@@ -156,6 +156,27 @@ An independent review of this round ran 400,000 more random programs and 2,000 f
 
 It also listed code that only checker guarantees keep safe; the return hint now also checks the type, and unused results of the bitmask encoder are asserted.
 
+## Where the compile time goes (2026-11-28)
+
+On the Ryzen 9 9900X with clang 22, pinned to one core, the bench takes 315–330 cycles per line to lex and parse, 425–438 to check and 299–311 to generate code without debug info (402–426 with it): 1,040–1,083 in all. No function takes more than a quarter of the cycles and no source line more than about 3%. The counters (`perf stat -M PipelineL1,PipelineL2`, debug info off) put 28.5% of issue slots to work, 37.8% waiting on instruction fetch (26.6% on latency: about 75 instruction-cache misses per line, since `walk` at 34.5 KB and `emit_function` at 40 KB each outgrow the 32 KB cache), 16.2% on mispredicted branches (12.6 per line) and 15.5% on data memory.
+
+Changes to the build, each against the same build without it, medians of alternating runs:
+
+| Build | lex + parse | check | arm64 | all four |
+|---|---|---|---|---|
+| `-march=x86-64-v3` (AVX2) | −4.6% | 0% | −1.4% | −1.5% |
+| `-march=x86-64-v4` (AVX-512) | −3.0% | +0.5% | −1.0% | −0.7% |
+| PGO | −1.6% | −2.8% | −0.6% | −2.2% |
+| PGO and `-fsplit-machine-functions` | −2.9% | −3.2% | +0.3% | −1.9% |
+
+So neither wider vectors nor code layout moves much: the per-token, per-node and per-instruction decisions cost the cycles, not the byte scanning, and splitting the cold code out of `walk` (48 KB of it) and `emit_function` gains no more than PGO's layout alone.
+
+Checking slows as the package grows, from 364 cycles per line for 200 functions (2 files) to 366 for 1,000, 389 for 5,000 and 425–438 for the corpus's 20,000; lexing, parsing and code generation stay flat. Each call reads the callee's name binding, declaration, function type, parameter list and members from separate arrays, one load waiting on the next.
+
+Number literals cost about 3.5% of all four phases (`exact_parse`, `scan_number`, `exact_float`, `exact_from_float`, `mag_divmod` and `int_fits`): the corpus has 0.46 integer and 0.06 float literals per line, and each float literal converted to `f64` goes through big-number division.
+
+With debug info, 101 cycles per line go to writing the DWARF (`symfile_write`, 56), the per-statement rows and trap sites (`next_line` 21, `place_trap_sites` 6), copying (11) and the locals' homes (`describe_locals`, 7). `write_var` built each location in a buffer and copied 32 bytes of it; it now writes the location in place: 402.1 against 406.2 cycles per line, with the same 6,524,320-byte object.
+
 ## Not measured
 
 - x86-64.

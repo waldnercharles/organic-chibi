@@ -1,4 +1,6 @@
-CC     ?= cc
+ifeq ($(origin CC),default)
+CC     := clang
+endif
 BUILD  := ../../build
 SRC    := ../../src/native.c ../../src/symfile.c ../../src/gdb_jit.c ../../src/jit.c ../../src/check.c ../../src/exact.c ../../src/lexer.c ../../src/parser.c ../../src/arena.c ../../src/names.c ../../src/str.c ../../vendor/xxhash/xxhash.c
 CORPUS := /tmp/check-bodies-corpus

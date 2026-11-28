@@ -84,7 +84,6 @@ enum
     TYPE_KEY = BASE_KEY - 1,
     TEXT_BYTE = TYPE_ID_NONE,
     DIE_QUEUED = 1,
-    HOME_BYTES = 32,
     BYTES_PER_VAR = 48,
     BYTES_PER_TYPE = 32,
     BYTES_PER_MEMBER = 32,
@@ -397,28 +396,32 @@ put_home(Bytes *x, u32 home, u32 sp)
     }
 }
 
-static u32
-var_home(Bytes *x, const Checker *c, u32 type, const u32 *homes, bool pair, u32 sp)
+static bool
+var_placed(const Checker *c, u32 type, const u32 *homes, bool pair)
 {
     if (!pair) {
-        if (homes[0] & HOME_KIND) {
-            put_home(x, homes[0], sp);
-        }
-        return (u32)x->count;
+        return homes[0] & HOME_KIND;
     }
+    return c->types.kinds[type] == TYPE_SLICE && ((homes[0] | homes[1]) & HOME_KIND);
+}
 
-    bool placed = ((homes[0] | homes[1]) & HOME_KIND) != 0;
-    if (c->types.kinds[type] != TYPE_SLICE || !placed) {
-        return 0;
-    }
-    for (u32 k = 0; k < 2; k++) {
-        if (homes[k] & HOME_KIND) {
-            put_home(x, homes[k], sp);
+static void
+put_var_home(Bytes *b, const u32 *homes, bool pair, u32 sp)
+{
+    u32 at = (u32)b->count;
+    b->count += 1;
+    if (!pair) {
+        put_home(b, homes[0], sp);
+    } else {
+        for (u32 k = 0; k < 2; k++) {
+            if (homes[k] & HOME_KIND) {
+                put_home(b, homes[k], sp);
+            }
+            bytes_u8(b, DW_OP_piece);
+            bytes_uleb(b, 8);
         }
-        bytes_u8(x, DW_OP_piece);
-        bytes_uleb(x, 8);
     }
-    return (u32)x->count;
+    b->at[at] = (u8)(b->count - at - 1);
 }
 
 static void
@@ -436,18 +439,15 @@ static void
 write_var(Bytes *b, const Checker *c, TypeDies *d, Strings *st, const IrSlot *slot,
           const u32 *homes, u32 flags, u32 sp)
 {
-    u8 expr[HOME_BYTES] = { 0 };
-    Bytes x = { expr, 0 };
-    u32 n = var_home(&x, c, slot->type, homes, flags & VAR_PAIR, sp);
+    bool pair = flags & VAR_PAIR;
+    bool placed = var_placed(c, slot->type, homes, pair);
 
     u32 abbrev = flags & VAR_PARAM ? ABBREV_PARAM : ABBREV_VARIABLE;
-    bytes_u8(b, n ? abbrev : abbrev + 2);
+    bytes_u8(b, placed ? abbrev : abbrev + 2);
     put_string(b, c, st, slot->name);
     put_type_ref(b, d, slot->type);
-    if (n) {
-        bytes_u8(b, n);
-        memcpy(b->at + b->count, expr, HOME_BYTES);
-        b->count += n;
+    if (placed) {
+        put_var_home(b, homes, pair, sp);
     }
 }
 
