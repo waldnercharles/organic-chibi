@@ -4,8 +4,7 @@ static const char NO_MEMORY[] = "the x86-64 backend doesn't support arrays, "
 static const char
     NO_C_CALLS[] = "the x86-64 backend doesn't support calls into C yet";
 static const char
-    NO_DIVISION[] = "the x86-64 backend doesn't support division, "
-                    "shifts or bit counts yet";
+    NO_WIDE[] = "the x86-64 backend doesn't support 128-bit integers yet";
 static const char NO_PAIRS[] = "the x86-64 backend doesn't support optionals, "
                                "errors or tuples yet";
 
@@ -193,11 +192,17 @@ free_reg(Emit *e, u32 reg, u32 avoid)
 }
 
 static void
-wide_product(Emit *e, u32 a, u32 b)
+free_rax_rdx(Emit *e)
 {
     u32 avoid = 1u << RAX | 1u << RDX;
     free_reg(e, RAX, avoid);
     free_reg(e, RDX, avoid);
+}
+
+static void
+wide_product(Emit *e, u32 a, u32 b)
+{
+    free_rax_rdx(e);
     u32 ra = fetch(e, a, SCRATCH);
     u32 rb = fetch(e, b, SCRATCH2);
     mov_rr(&e->as, 1, RAX, ra);
@@ -258,17 +263,6 @@ multiply(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
     }
 }
 
-static NOINLINE void
-divide(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
-{
-    (void)i;
-    (void)kind;
-    (void)type;
-    (void)a;
-    (void)b;
-    refuse(e, NO_DIVISION);
-}
-
 static bool
 tests_zero(const Emit *e, u32 i)
 {
@@ -280,6 +274,210 @@ tests_zero(const Emit *e, u32 i)
     u32 b = e->ir->bs[at];
     return (kind == IR_EQ || kind == IR_NE) && e->ir->as[at] == i &&
            (b & IR_CONST) && constant_bits(e, b) == 0;
+}
+
+static void
+test_mask(Emit *e, u32 w, u32 r, u64 mask, u32 tmp)
+{
+    if (mask <= 0x7FFFFFFFu) {
+        test_imm(&e->as, w, r, (int32_t)mask);
+        return;
+    }
+    mov_imm(&e->as, tmp, mask, 1);
+    test_rr(&e->as, w, r, tmp);
+}
+
+static void
+and_mask(Emit *e, u32 w, u32 d, u64 mask, u32 tmp)
+{
+    if (mask <= 0x7FFFFFFFu) {
+        alu_imm(&e->as, ALU_AND, w, d, (int32_t)mask);
+        return;
+    }
+    mov_imm(&e->as, tmp, mask, 1);
+    alu_rr(&e->as, ALU_AND, w, d, tmp);
+}
+
+static void
+signed_bias(Emit *e, u32 w, u32 bits, u32 k, u32 ra)
+{
+    mov_rr(&e->as, w, SCRATCH2, ra);
+    if (k > 1) {
+        shift_imm(&e->as, SHIFT_SAR, w, SCRATCH2, bits - 1);
+    }
+    shift_imm(&e->as, SHIFT_SHR, w, SCRATCH2, bits - k);
+}
+
+static void
+multiply_high(Emit *e, u8 t, u32 ra, u64 divisor)
+{
+    u32 w = width(t);
+    u32 bits = w ? 64 : 32;
+    if (is_signed(t)) {
+        int64_t magic;
+        u32 shift;
+        signed_magic((int64_t)divisor, bits, &magic, &shift);
+        mov_imm(&e->as, RAX, (u64)magic, w);
+        unary_r(&e->as, UNARY_IMUL, w, ra);
+        if ((int64_t)divisor > 0 && magic < 0) {
+            alu_rr(&e->as, ALU_ADD, w, RDX, ra);
+        } else if ((int64_t)divisor < 0 && magic > 0) {
+            alu_rr(&e->as, ALU_SUB, w, RDX, ra);
+        }
+        if (shift) {
+            shift_imm(&e->as, SHIFT_SAR, w, RDX, shift);
+        }
+        mov_rr(&e->as, w, RAX, RDX);
+        shift_imm(&e->as, SHIFT_SHR, w, RAX, bits - 1);
+        alu_rr(&e->as, ALU_ADD, w, RDX, RAX);
+        return;
+    }
+    u64 magic;
+    bool add;
+    u32 shift;
+    unsigned_magic(divisor, &magic, &add, &shift);
+    mov_imm(&e->as, RAX, magic, 1);
+    unary_r(&e->as, UNARY_MUL, 1, ra);
+    if (add) {
+        mov_rr(&e->as, 1, RAX, ra);
+        alu_rr(&e->as, ALU_SUB, 1, RAX, RDX);
+        shift_imm(&e->as, SHIFT_SHR, 1, RAX, 1);
+        alu_rr(&e->as, ALU_ADD, 1, RDX, RAX);
+        shift_imm(&e->as, SHIFT_SHR, 1, RDX, shift - 1);
+    } else if (shift) {
+        shift_imm(&e->as, SHIFT_SHR, 1, RDX, shift);
+    }
+}
+
+static void
+divide_constant(Emit *e, u32 i, u8 kind, u8 t, u32 a, u64 divisor)
+{
+    u32 w = width(t);
+    u32 bits = w ? 64 : 32;
+    bool s = is_signed(t);
+    bool rem = kind == IR_REM;
+    bool pow2 = (!s || (int64_t)divisor > 0) && !(divisor & (divisor - 1));
+    u32 k = (u32)__builtin_ctzll(divisor);
+    if (rem && pow2 && k > 0 && tests_zero(e, i)) {
+        u32 ra = fetch(e, a, SCRATCH);
+        release(e, a);
+        test_mask(e, w, ra, divisor - 1, SCRATCH2);
+        e->tested = i + 1;
+        return;
+    }
+    if (pow2) {
+        u32 ra = fetch(e, a, SCRATCH);
+        if (s && k > 0) {
+            signed_bias(e, w, bits, k, ra);
+        }
+        release(e, a);
+        u32 d = result(e, i, t);
+        if (k == 0) {
+            if (rem) {
+                mov_imm(&e->as, d, 0, 0);
+            } else {
+                mov_rr(&e->as, w, d, ra);
+            }
+            return;
+        }
+        mov_rr(&e->as, w, d, ra);
+        if (!s) {
+            if (rem) {
+                and_mask(e, w, d, divisor - 1, SCRATCH2);
+            } else {
+                shift_imm(&e->as, SHIFT_SHR, w, d, k);
+            }
+            return;
+        }
+        alu_rr(&e->as, ALU_ADD, w, d, SCRATCH2);
+        if (rem) {
+            and_mask(e, w, d, divisor - 1, SCRATCH);
+            alu_rr(&e->as, ALU_SUB, w, d, SCRATCH2);
+        } else {
+            shift_imm(&e->as, SHIFT_SAR, w, d, k);
+        }
+        return;
+    }
+
+    free_rax_rdx(e);
+    u32 ra = fetch(e, a, SCRATCH);
+    multiply_high(e, t, ra, divisor);
+    u32 from = RDX;
+    if (rem) {
+        if (!w || fits32((int64_t)divisor)) {
+            imul_imm(&e->as, w, RDX, RDX, (int32_t)divisor);
+        } else {
+            mov_imm(&e->as, RAX, divisor, 1);
+            imul_rr(&e->as, w, RDX, RAX);
+        }
+        mov_rr(&e->as, w, RAX, ra);
+        alu_rr(&e->as, ALU_SUB, w, RAX, RDX);
+        from = RAX;
+    }
+    release(e, a);
+    mov_rr(&e->as, w, result(e, i, t), from);
+}
+
+static NOINLINE void
+divide(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
+{
+    u8 t = e->info[type];
+    if (is_float(t)) {
+        refuse(e, NO_FLOATS);
+        return;
+    }
+    u32 w = width(t);
+    bool s = is_signed(t);
+    bool rem = kind == IR_REM;
+    bool known = (b & IR_CONST) != 0;
+    u64 divisor = 0;
+    if (known) {
+        divisor = constant_bits(e, b);
+        if (!w) {
+            divisor = s ? (u64)(int64_t)(int32_t)(u32)divisor : divisor & 0xFFFFFFFFu;
+        }
+        if (divisor != 0 && (!s || divisor != ~0ull)) {
+            divide_constant(e, i, kind, t, a, divisor);
+            return;
+        }
+    }
+
+    free_rax_rdx(e);
+    u32 ra = fetch(e, a, SCRATCH);
+    u32 rb = fetch(e, b, SCRATCH2);
+    if (!known || divisor == 0) {
+        trap_if_zero(e, rb, w, TRAP_DIVIDE);
+    }
+    bool full = bits_of(t) >= 32;
+    u32 done = 0;
+    if (s && full && (!known || divisor == ~0ull)) {
+        alu_imm(&e->as, ALU_CMP, w, rb, -1);
+        if (rem) {
+            mov_imm(&e->as, RDX, 0, 0);
+            jump_if(&e->as, &done, CC_E);
+        } else {
+            u32 skip = 0;
+            jump_if(&e->as, &skip, CC_NE);
+            alu_imm(&e->as, ALU_CMP, w, ra, 1);
+            trap_if(e, CC_O, TRAP_OVERFLOW);
+            patch(&e->as, skip, here(&e->as));
+        }
+    }
+    mov_rr(&e->as, w, RAX, ra);
+    if (s) {
+        sign_extend_rax(&e->as, w);
+    } else {
+        alu_rr(&e->as, ALU_XOR, 0, RDX, RDX);
+    }
+    unary_r(&e->as, s ? UNARY_IDIV : UNARY_DIV, w, rb);
+    patch(&e->as, done, here(&e->as));
+    release(e, a);
+    release(e, b);
+    u32 d = result(e, i, t);
+    mov_rr(&e->as, w, d, rem ? RDX : RAX);
+    if (!rem && s && !full) {
+        check_small(e, t, d);
+    }
 }
 
 static void
@@ -313,12 +511,43 @@ bitwise(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
 static NOINLINE void
 shift(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
 {
-    (void)i;
-    (void)kind;
-    (void)type;
-    (void)a;
-    (void)b;
-    refuse(e, NO_DIVISION);
+    u8 t = e->info[type];
+    u32 w = width(t);
+    u32 op = kind == IR_SHL ? SHIFT_SHL : is_signed(t) ? SHIFT_SAR : SHIFT_SHR;
+    bool renormalize = kind == IR_SHL && is_small(t);
+    if (b & IR_CONST) {
+        u32 ra = fetch(e, a, SCRATCH);
+        release(e, a);
+        u32 d = result(e, i, t);
+        mov_rr(&e->as, w, d, ra);
+        shift_imm(&e->as, op, w, d, (u32)constant_bits(e, b));
+        if (renormalize) {
+            normalize(e, t, d, d);
+        }
+        return;
+    }
+
+    u8 count = operand_info(e, b);
+    if (count & INFO_UNSUPPORTED) {
+        refuse(e, NO_WIDE);
+        return;
+    }
+    free_reg(e, RCX, 1u << RCX);
+    u32 ra = fetch(e, a, SCRATCH);
+    u32 rb = fetch(e, b, SCRATCH2);
+    alu_imm(&e->as, ALU_CMP, width(count), rb, (int32_t)bits_of(t));
+    trap_if(e, CC_AE, TRAP_SHIFT);
+    mov_rr(&e->as, 0, RCX, rb);
+    mov_rr(&e->as, w, SCRATCH, ra);
+    shift_cl(&e->as, op, w, SCRATCH);
+    release(e, a);
+    release(e, b);
+    u32 d = result(e, i, t);
+    if (renormalize) {
+        normalize(e, t, d, SCRATCH);
+    } else {
+        mov_rr(&e->as, w, d, SCRATCH);
+    }
 }
 
 static u8
@@ -438,11 +667,50 @@ unary(Emit *e, u32 i, u8 kind, u32 type, u32 a)
 static NOINLINE void
 count_bits(Emit *e, u32 i, u8 kind, u32 type, u32 a)
 {
-    (void)i;
-    (void)kind;
-    (void)type;
-    (void)a;
-    refuse(e, NO_DIVISION);
+    u8 from = operand_info(e, a);
+    if (from & INFO_UNSUPPORTED) {
+        refuse(e, NO_WIDE);
+        return;
+    }
+    u32 bits = bits_of(from);
+    u32 w = width(from);
+    u32 x = fetch(e, a, SCRATCH);
+    if (kind != IR_TRAILING_ZEROS && is_small(from) && is_signed(from)) {
+        extend(&e->as, bits, false, SCRATCH, x);
+        x = SCRATCH;
+    }
+    switch (kind) {
+        case IR_TRAILING_ZEROS:
+            if (w) {
+                bit_scan(&e->as, OP_BSF, 1, SCRATCH, x);
+                mov_imm(&e->as, SCRATCH2, 64, 0);
+                cmov(&e->as, CC_E, 1, SCRATCH, SCRATCH2);
+            } else {
+                mov_rr(&e->as, 0, SCRATCH, x);
+                set_bit(&e->as, SCRATCH, bits);
+                bit_scan(&e->as, OP_BSF, 1, SCRATCH, SCRATCH);
+            }
+            break;
+        case IR_LEADING_ZEROS:
+            if (w) {
+                bit_scan(&e->as, OP_BSR, 1, SCRATCH, x);
+                mov_imm(&e->as, SCRATCH2, ~0ull, 1);
+                cmov(&e->as, CC_E, 1, SCRATCH, SCRATCH2);
+                bits = 63;
+            } else {
+                mov_rr(&e->as, 0, SCRATCH, x);
+                alu_rr(&e->as, ALU_ADD, 1, SCRATCH, SCRATCH);
+                alu_imm(&e->as, ALU_OR, 1, SCRATCH, 1);
+                bit_scan(&e->as, OP_BSR, 1, SCRATCH, SCRATCH);
+            }
+            unary_r(&e->as, UNARY_NEG, 1, SCRATCH);
+            alu_imm(&e->as, ALU_ADD, 1, SCRATCH, (int32_t)bits);
+            break;
+        case IR_COUNT_ONES: bit_scan(&e->as, OP_POPCNT, w, SCRATCH, x); break;
+        default: assert(false && "not a bit count");
+    }
+    release(e, a);
+    mov_rr(&e->as, 1, result(e, i, e->info[type]), SCRATCH);
 }
 
 static void

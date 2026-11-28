@@ -17,7 +17,9 @@ The owner chose on 2026-11-25 to build the x86-64 development backend and debug 
    - 3x.3.3 Locals, parameters and their types in the debugger. Built 2026-11-28: one location per variable, since each slot has one home, and chibi's type names in both debuggers; 6.3% more code generation time with debug info (400.4 against 376.5 cycles per line), and the code is unchanged.
    - Compile speed, 2026-11-28: the debugger's object is written on another thread, a call skips its callee's members unless a parameter has a default, the checker tests for names before its `switch`, and the lexer's last-name test is branchless. All four phases take 2.0% fewer cycles on the generated corpus and 2.1% fewer on the translated compiler; with debug info, 7.9% fewer, code generation 17% fewer ([experiments/arm64-backend](../experiments/arm64-backend/README.md)). A second round the same day: register pinning and frame layout without per-slot branches, 3.2% and 4.2% less code generation on the two corpora, and `mem.prefetch`.
    - lldb: checked 2026-11-27 on x86-64 and arm64 Linux and on GitHub's macOS runner, and CI runs gdb and lldb on every push ([experiments/debuggers](../experiments/debuggers/README.md)).
-2. **3x.4** Division, shifts and bit counts on x86-64, then floats. Next.
+2. **3x.4** Division, shifts and bit counts on x86-64, then floats.
+   - 3x.4.1 Division, shifts and bit counts. Built 2026-11-28: constant divisors by shifts, masks and magic numbers as on arm64, `idiv` kept from faulting on `INT_MIN / -1`, shifts through `cl`, and bit counts from `bsf`, `bsr` and `popcnt` without a branch for zero below 64 bits; 159 functions agree with the reference interpreter, and CI now runs the x86-64 checks. The arm64 backend is unchanged.
+   - 3x.4.2 Floats. Next.
 3. **3x.5** Pointers, arrays, structs, slices, bounds checks and stack probes on x86-64.
 4. **3x.6** Calls into C on x86-64: System V's classes for structs, variadic calls, callbacks, exports and C globals.
 5. **3x.7** Optionals, errors and tuples, then 16- and 64-byte vectors and 128-bit integers. x86-64 hosts then use the x86-64 backend by default.

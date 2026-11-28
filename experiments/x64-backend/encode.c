@@ -155,6 +155,22 @@ main(void)
                 snprintf(text, sizeof text, "imul %s, %s", reg(w, d), reg(w, s));
                 line(text);
                 start();
+                bit_scan(&as, OP_BSF, w, d, s);
+                snprintf(text, sizeof text, "bsf %s, %s", reg(w, d), reg(w, s));
+                line(text);
+                start();
+                bit_scan(&as, OP_BSR, w, d, s);
+                snprintf(text, sizeof text, "bsr %s, %s", reg(w, d), reg(w, s));
+                line(text);
+                start();
+                bit_scan(&as, OP_POPCNT, w, d, s);
+                snprintf(text, sizeof text, "popcnt %s, %s", reg(w, d), reg(w, s));
+                line(text);
+                start();
+                cmov(&as, CC_E, w, d, s);
+                snprintf(text, sizeof text, "cmove %s, %s", reg(w, d), reg(w, s));
+                line(text);
+                start();
                 imul_imm(&as, w, d, s, 100);
                 snprintf(text, sizeof text, "imul %s, %s, 100", reg(w, d), reg(w, s));
                 line(text);
@@ -211,6 +227,34 @@ main(void)
             unary_r(&as, UNARY_MUL, w, d);
             snprintf(text, sizeof text, "mul %s", reg(w, d));
             line(text);
+            start();
+            unary_r(&as, UNARY_IMUL, w, d);
+            snprintf(text, sizeof text, "imul %s", reg(w, d));
+            line(text);
+            start();
+            unary_r(&as, UNARY_DIV, w, d);
+            snprintf(text, sizeof text, "div %s", reg(w, d));
+            line(text);
+            start();
+            unary_r(&as, UNARY_IDIV, w, d);
+            snprintf(text, sizeof text, "idiv %s", reg(w, d));
+            line(text);
+            static const char *const SHIFTS[8] = { "", "", "", "", "shl", "shr", "", "sar" };
+            for (u32 k = SHIFT_SHL; k <= SHIFT_SAR; k++) {
+                if (k == 6) {
+                    continue;
+                }
+                start();
+                shift_cl(&as, k, w, d);
+                snprintf(text, sizeof text, "%s %s, cl", SHIFTS[k], reg(w, d));
+                line(text);
+            }
+            if (w) {
+                start();
+                set_bit(&as, d, 32);
+                snprintf(text, sizeof text, "bts %s, 32", reg(w, d));
+                line(text);
+            }
             start();
             unary_r(&as, UNARY_NOT, w, d);
             snprintf(text, sizeof text, "not %s", reg(w, d));
@@ -324,6 +368,11 @@ main(void)
             snprintf(text, sizeof text, "prefetcht0 %s", m);
             line(text);
         }
+    }
+    for (u32 w = 0; w < 2; w++) {
+        start();
+        sign_extend_rax(&as, w);
+        line(w ? "cqo" : "cdq");
     }
     for (u32 k = 1; k < 16; k++) {
         start();

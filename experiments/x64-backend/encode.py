@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 
@@ -7,7 +8,7 @@ for raw in open(sys.argv[1]):
     pairs.append((code, text))
 
 source = '.intel_syntax noprefix\n' + ''.join(text + '\n' for _, text in pairs)
-out = subprocess.run(['llvm-mc', '-triple=x86_64', '-show-encoding'], input=source,
+out = subprocess.run([os.environ.get('LLVM_MC', 'llvm-mc'), '-triple=x86_64', '-show-encoding'], input=source,
                      capture_output=True, text=True)
 if out.returncode != 0:
     print(out.stderr[:2000])

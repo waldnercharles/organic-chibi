@@ -42,6 +42,9 @@ enum
     UNARY_NOT = 2,
     UNARY_NEG = 3,
     UNARY_MUL = 4,
+    UNARY_IMUL = 5,
+    UNARY_DIV = 6,
+    UNARY_IDIV = 7,
 };
 
 enum
@@ -58,6 +61,8 @@ enum
     OP_ALU_IMM8 = 0x83,
     OP_ALU_IMM32 = 0x81,
     OP_SHIFT_IMM = 0xC1,
+    OP_SHIFT_CL = 0xD3,
+    OP_CQO = 0x99,
     OP_MOV_RM_IMM8 = 0xC6,
     OP_MOV_RM_IMM = 0xC7,
     OP_UNARY = 0xF7,
@@ -72,6 +77,10 @@ enum
     OP_JMP32 = 0xE9,
     OP_IMUL = 0x0FAF,
     OP_PREFETCH = 0x0F18,
+    OP_POPCNT = 0x0FB8,
+    OP_BT_IMM = 0x0FBA,
+    OP_BSF = 0x0FBC,
+    OP_BSR = 0x0FBD,
     OP_MOVZX8 = 0x0FB6,
     OP_MOVZX16 = 0x0FB7,
     OP_MOVSX8 = 0x0FBE,
@@ -278,6 +287,38 @@ shift_imm(Assembler *as, u32 op, u32 w, u32 d, u32 count)
 {
     rr(as, 0, OP_SHIFT_IMM, w, op, d, false);
     put(as, (u8)count);
+}
+
+static void
+shift_cl(Assembler *as, u32 op, u32 w, u32 d)
+{
+    rr(as, 0, OP_SHIFT_CL, w, op, d, false);
+}
+
+static void
+sign_extend_rax(Assembler *as, u32 w)
+{
+    rex(as, w, 0, 0, false);
+    put(as, OP_CQO);
+}
+
+static void
+bit_scan(Assembler *as, u32 op, u32 w, u32 d, u32 s)
+{
+    rr(as, op == OP_POPCNT ? PREFIX_SINGLE : 0, op, w, d, s, false);
+}
+
+static void
+set_bit(Assembler *as, u32 d, u32 bit)
+{
+    rr(as, 0, OP_BT_IMM, 1, 5, d, false);
+    put(as, (u8)bit);
+}
+
+static void
+cmov(Assembler *as, u8 cond, u32 w, u32 d, u32 s)
+{
+    rr(as, 0, OP_CMOVCC | cond, w, d, s, false);
 }
 
 static void
