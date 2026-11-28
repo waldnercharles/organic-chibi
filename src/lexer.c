@@ -1124,9 +1124,8 @@ extend_last_name(const char *src, Tokens out, int last, u64 next_ident, u64 bloc
     }
 
     u32 length = out.ids[last];
-    bool continues = out.kinds[last] == TK_IDENT &&
-                     out.starts[last] + length == block_end;
-    out.ids[last] = length + (continues ? rest : 0);
+    u32 continues = (u32)(out.kinds[last] == TK_IDENT) & (u32)(out.starts[last] + length == block_end);
+    out.ids[last] = length + rest * continues;
 }
 
 int

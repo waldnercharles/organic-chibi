@@ -24,13 +24,16 @@ enum
     CHECK,
     EMIT,
     TOTAL,
+    WRITER,
     NPHASES,
 };
 
-static const char *const phase_names[NPHASES] = { "lex + parse", "check", "arm64", "all four" };
+static const char *const phase_names[NPHASES] = { "lex + parse", "check", "arm64", "all four",
+                                                  "debug info" };
 
 #ifndef __APPLE__
 static int perf_group = -1;
+static int process_cycles = -1;
 
 static void
 open_counters(void)
@@ -50,6 +53,16 @@ open_counters(void)
 
     a.config = PERF_COUNT_HW_INSTRUCTIONS;
     syscall(SYS_perf_event_open, &a, 0, -1, perf_group, 0);
+
+    struct perf_event_attr all = {
+        .type = PERF_TYPE_HARDWARE,
+        .size = sizeof all,
+        .config = PERF_COUNT_HW_CPU_CYCLES,
+        .exclude_kernel = 1,
+        .exclude_hv = 1,
+        .inherit = 1,
+    };
+    process_cycles = (int)syscall(SYS_perf_event_open, &all, 0, -1, -1, 0);
 }
 #endif
 
@@ -69,6 +82,20 @@ cpu_cycles(u64 *instructions)
     }
     *instructions = v[2];
     return v[1];
+#endif
+}
+
+static u64
+all_cycles(void)
+{
+#ifdef __APPLE__
+    return 0;
+#else
+    u64 v = 0;
+    if (process_cycles < 0 || read(process_cycles, &v, sizeof v) < 0) {
+        return 0;
+    }
+    return v;
 #endif
 }
 
@@ -193,6 +220,7 @@ main(int argc, char **argv)
         check_package(&c);
         double t2 = now();
         u64 c2 = cpu_cycles(&i2);
+        u64 a2 = all_cycles();
         diags = c.ndiags;
         if (diags) {
             check_print_diagnostics(stderr, &c);
@@ -206,6 +234,11 @@ main(int argc, char **argv)
         }
         double t3 = now();
         u64 c3 = cpu_cycles(&i3);
+        native_wait(&native);
+        double t4 = now();
+        u64 i4;
+        u64 c4 = cpu_cycles(&i4);
+        u64 a4 = all_cycles();
         ir_count = c.ir.code.count;
         words = native.code_size / sizeof(u32);
 
@@ -228,12 +261,15 @@ main(int argc, char **argv)
         seconds[CHECK][r] = t2 - t1;
         seconds[EMIT][r] = t3 - t2;
         seconds[TOTAL][r] = t3 - t0;
+        cycles[WRITER][r] = (double)((a4 - a2) - (c4 - c2));
+        instructions[WRITER][r] = 0;
+        seconds[WRITER][r] = t4 - t3;
     }
 
     if (lockstep) {
         for (int r = 0; r < RUNS; r++) {
             printf("run");
-            for (int k = 0; k < NPHASES; k++) {
+            for (int k = 0; k < WRITER; k++) {
                 printf(" %.4f %.0f", seconds[k][r] * 1e3, cycles[k][r]);
             }
             printf("\n");
@@ -252,6 +288,18 @@ main(int argc, char **argv)
         (double)words / ir_count
     );
     for (int k = 0; k < NPHASES; k++) {
+        if (k == WRITER && !(jit_flags & JIT_DEBUGGER)) {
+            continue;
+        }
+        if (k == WRITER) {
+            printf(
+                "  %-12s %7.1f cycles per line on another thread, %.1f ms waited after code generation\n",
+                phase_names[k],
+                median(cycles[k], RUNS) / lines,
+                median(seconds[k], RUNS) * 1e3
+            );
+            continue;
+        }
         double cy = median(cycles[k], RUNS), sec = median(seconds[k], RUNS),
                in = median(instructions[k], RUNS);
         printf(

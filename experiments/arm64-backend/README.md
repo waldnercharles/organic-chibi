@@ -177,6 +177,39 @@ Number literals cost about 3.5% of all four phases (`exact_parse`, `scan_number`
 
 With debug info, 101 cycles per line go to writing the DWARF (`symfile_write`, 56), the per-statement rows and trap sites (`next_line` 21, `place_trap_sites` 6), copying (11) and the locals' homes (`describe_locals`, 7). `write_var` built each location in a buffer and copied 32 bytes of it; it now writes the location in place: 402.1 against 406.2 cycles per line, with the same 6,524,320-byte object.
 
+### The changes of 2026-11-28
+
+- **The DWARF is written on another thread.** Code generation still records the rows, trap sites and homes, then hands them to a thread that writes the object and registers it with the debugger while the program starts. When a debugger is attached at compile time (`TracerPid` on Linux, `P_TRACED` on macOS), the object is written first, so breakpoints set before the run resolve before any code runs. `native_wait` waits for the writer; `native_free` waits too, so the checker must outlive the `Native`. The bench counts the writer's cycles with an inherited counter and prints them as "debug info".
+- **A call no longer reads its callee's members** unless a parameter has a default (`DECL_DEFAULTS` on the function).
+- **The checker tests for `NODE_NAME` before its `switch`.** Names are 53% of the nodes in the translated compiler, and a name follows a name 71% of the time; the conditional branch predicts them better than the indirect jump.
+- **`extend_last_name` is branchless.** Whether a block's last token is a name continuing into the next block was mispredicted on 40% of blocks.
+- **A fraction or float that fits in a word skips big-number arithmetic** (`finish`, `exact_from_float`).
+
+The generated code and the debug object are byte-identical before and after. Against 8c0dd13, medians of alternating runs, cycles per line:
+
+| Corpus | lex + parse | check | arm64 | all four |
+|---|---|---|---|---|
+| generated | 317.3 → 308.6 | 422.9 → 405.4 | 297.9 → 299.2 | 1,035.1 → 1,013.9 (−2.0%) |
+| generated, debug info, cores 10–11 | 318.1 → 314.3 | 425.6 → 405.2 | 406.9 → 337.7, and 69.1 on the writer | 1,148.3 → 1,057.0 (−7.9%) |
+| the translated compiler (41,822 lines) | 410.2 → 404.5 | 547.0 → 524.8 | 216.5 → 218.6 | 1,174.1 → 1,149.0 (−2.1%) |
+
+`make real` runs the bench on the compiler's translation, which `make translated` writes to `build/translated`; it links the bench with `-rdynamic`, so the translation's `extern fn`s find the C functions the bench defines. The translation changes with the compiler, so comparing two compilers needs one fixed copy of it, as the last row used 8c0dd13's.
+
+### Mispredicted branches
+
+The bench mispredicts 12.6 branches per line on the generated corpus (3.6% of branches) and 10.3 on the translated compiler (1.6%), about 2.0 and 1.3 per node. Zen 5's branch records (`perf record -b`) name the branches; they log taken branches only, so they undercount conditional branches that fall through. After the changes above, the share of recorded mispredictions, generated corpus and translated compiler:
+
+| Branch | Generated | Translated compiler | Mispredicted when taken |
+|---|---|---|---|
+| `switch` on the IR kind in `emit_function` | 21% | 15% | 52–53% |
+| `switch` on the node kind in `walk` (all but names and markers) | 10% | 8% | 36–43% |
+| `kind == NODE_NAME` in `walk` | 7% | 4% | 12–19% |
+| local or package name in `walk` | 4% | 3% | 45–58% |
+| parser: postfix, statement, binary and list decisions | 10% | 9% | 4–79% |
+| per function in code generation: `pin_locals`, `pin_by_weight`, `lay_out_frame` | 6% | 4% | 19–87% |
+
+Testing for `IR_LOAD`, the most common IR kind (27–32%), before the code generator's `switch` changed nothing, and neither did joining `ends_statement`'s four tests into one branch.
+
 ## Not measured
 
 - x86-64.

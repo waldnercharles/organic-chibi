@@ -20,6 +20,7 @@ typedef struct
     u8 *symfile;
     size_t symfile_size;
     JitCodeEntry *debugger;
+    void *writer;
     const char *error;
 } Native;
 
@@ -30,6 +31,7 @@ void *native_export(const Native *n, u32 i);
 void native_replace(Native *n, u32 decl, void *entry);
 void native_set_context(Native *n, void *context);
 void native_describe(Native *n, u8 *symfile, size_t size);
+void native_wait(Native *n);
 void native_free(Native *n);
 
 #endif

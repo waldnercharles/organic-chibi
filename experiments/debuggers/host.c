@@ -63,6 +63,7 @@ main(int argc, char **argv)
         fprintf(stderr, "debugger-host: %s\n", n.error);
         return 1;
     }
+    native_wait(&n);
     if (argc > 3) {
         FILE *out = fopen(argv[3], "wb");
         fwrite(n.symfile, 1, n.symfile_size, out);

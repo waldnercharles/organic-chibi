@@ -389,24 +389,28 @@ mag_divmod(Mag *q, Mag *r, const Mag *a, const Mag *b)
     mag_trim(r);
 }
 
+static u64
+gcd64(u64 x, u64 y)
+{
+    u32 shift = (u32)__builtin_ctzll(x | y);
+    x >>= __builtin_ctzll(x);
+    while (y) {
+        y >>= __builtin_ctzll(y);
+        if (x > y) {
+            u64 t = x;
+            x = y;
+            y = t;
+        }
+        y -= x;
+    }
+    return x << shift;
+}
+
 static void
 mag_gcd(Mag *g, const Mag *a, const Mag *b)
 {
     if (a->n == 1 && b->n == 1) {
-        u64 x = a->w[0];
-        u64 y = b->w[0];
-        u32 shift = (u32)__builtin_ctzll(x | y);
-        x >>= __builtin_ctzll(x);
-        while (y) {
-            y >>= __builtin_ctzll(y);
-            if (x > y) {
-                u64 t = x;
-                x = y;
-                y = t;
-            }
-            y -= x;
-        }
-        mag_set(g, x << shift);
+        mag_set(g, gcd64(a->w[0], b->w[0]));
         return;
     }
 
@@ -530,7 +534,11 @@ finish(Exacts *e, Mag *num, Mag *den, bool negative, u32 limit, ExactStatus *sta
     if (num->n == 0) {
         return EXACT_ZERO;
     }
-    if (!mag_is_one(den)) {
+    if (num->n == 1 && den->n == 1) {
+        u64 g = gcd64(num->w[0], den->w[0]);
+        num->w[0] /= g;
+        den->w[0] /= g;
+    } else if (!mag_is_one(den)) {
         Mag g, q, r;
         mag_gcd(&g, num, den);
         if (!mag_is_one(&g)) {
@@ -1113,6 +1121,10 @@ exact_from_float(Exacts *e, u64 bits, u32 width)
 
     Mag num, den;
     mag_set(&num, mant);
+    if (exp < 0 && exp > -64) {
+        mag_set(&den, (u64)1 << -exp);
+        return store(e, &num, &den, negative);
+    }
     mag_set(&den, 1);
     if (exp >= 0) {
         Mag t;

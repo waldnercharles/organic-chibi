@@ -1,6 +1,6 @@
 # Debuggers on JIT code
 
-`host.c` compiles `debug.chibi` with `JIT_DEBUGGER | JIT_PERF_MAP` and calls the function named on its command line. It uses the x86-64 backend on x86-64 hosts and the arm64 backend elsewhere. `host FILE FUNCTION SYMFILE` also writes the object that the debugger reads, for `llvm-dwarfdump` and `readelf`.
+`host.c` compiles `debug.chibi` with `JIT_DEBUGGER | JIT_PERF_MAP` and calls the function named on its command line. It uses the x86-64 backend on x86-64 hosts and the arm64 backend elsewhere. `host FILE FUNCTION SYMFILE` also writes the object that the debugger reads, for `llvm-dwarfdump` and `readelf`. Under a debugger the object is written before the code runs; otherwise another thread writes it, and `host` waits for it with `native_wait`. These checks run under the debugger, so they cover the first case; `test/symfile_test.c` and the arm64 differential test cover the second.
 
 `make gdb` and `make lldb` run the debugger on it twice and check the output:
 - a pending breakpoint on `debug.chibi:5` binds when the code registers, and stops in `fib`;

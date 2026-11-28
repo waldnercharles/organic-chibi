@@ -30,4 +30,10 @@ extern JitDescriptor __jit_debug_descriptor;
 
 void __jit_debug_register_code(void);
 
+void jit_register(JitCodeEntry *entry);
+void jit_unregister(JitCodeEntry *entry);
+bool debugger_attached(void);
+void *job_start(void (*run)(u8 *), u8 *arg);
+void job_wait(void *job);
+
 #endif

@@ -5081,9 +5081,11 @@ call_fn(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg, u32 
         nargs = n;
     }
     u32 defaults = 0;
-    while (defaults < n &&
-           c->members[d->members[decl] + n - 1 - defaults].value < MEMBER_NONE) {
-        defaults++;
+    if (d->flags[decl] & DECL_DEFAULTS) {
+        while (defaults < n &&
+               c->members[d->members[decl] + n - 1 - defaults].value < MEMBER_NONE) {
+            defaults++;
+        }
     }
     if (nargs > n || nargs < n - defaults) {
         bool variadic = c->types.arg1[fn] & FN_VARIADIC;
@@ -10697,6 +10699,44 @@ walk(Checker *c, u32 decl, u32 begin, u32 end)
     for (u32 i = begin; i < end; i++) {
         u8 kind = kinds[i];
         u32 token = tokens[i];
+        if (kind == NODE_NAME) {
+        u32 id = ids[token];
+        if (inside && id == NAME_DISCARD) {
+            if (kinds[i + 1] == NODE_VALUE ||
+                kinds[i + 1] == NODE_ASSIGN_TARGET || in_case_labels(c)) {
+                push(c, token, OPERAND_DISCARD, 0);
+            } else {
+                report(c, file, token, DIAG_DISCARD, 0, 0);
+                push_operand(c, token, poison);
+            }
+            continue;
+        }
+        if (inside) {
+            u64 binding = c->bindings[id];
+            if ((u32)(binding >> 32) == c->body.owner) {
+                u32 slot = (u32)binding;
+                if (takes_place[kinds[i + 1]]) {
+                    push(c, token, OPERAND_LOCAL, slot);
+                } else {
+                    push_operand(c, token, read_local(c, slot, token, kinds[i + 1]));
+                }
+                continue;
+            }
+            u32 decl_id = c->package_names[id];
+            if (kinds[i + 1] == NODE_CALL_ARGS && decl_id &&
+                c->decls.kinds[decl_id] == DECL_FN) {
+                need(c, decl_id, file, token);
+                if ((u32)c->types.arg1[c->decls.types[decl_id]] ==
+                    TYPE_ID_INFERRED) {
+                    need_body(c, decl_id, file, token);
+                }
+                push(c, token, OPERAND_FN, decl_id);
+                continue;
+            }
+        }
+        push_operand(c, token, resolve_name(c, file, i));
+        continue;
+        }
         if (kind >= NODE_FIRST_MARKER) {
             if (kind == NODE_FN_BODY) {
                 if (!inside && list_start(c, NODE_FN_START) == base) {
@@ -10734,44 +10774,6 @@ walk(Checker *c, u32 decl, u32 begin, u32 end)
         }
 
         switch (kind) {
-            case NODE_NAME: {
-                u32 id = ids[token];
-                if (inside && id == NAME_DISCARD) {
-                    if (kinds[i + 1] == NODE_VALUE ||
-                        kinds[i + 1] == NODE_ASSIGN_TARGET || in_case_labels(c)) {
-                        push(c, token, OPERAND_DISCARD, 0);
-                    } else {
-                        report(c, file, token, DIAG_DISCARD, 0, 0);
-                        push_operand(c, token, poison);
-                    }
-                    break;
-                }
-                if (inside) {
-                    u64 binding = c->bindings[id];
-                    if ((u32)(binding >> 32) == c->body.owner) {
-                        u32 slot = (u32)binding;
-                        if (takes_place[kinds[i + 1]]) {
-                            push(c, token, OPERAND_LOCAL, slot);
-                        } else {
-                            push_operand(c, token, read_local(c, slot, token, kinds[i + 1]));
-                        }
-                        break;
-                    }
-                    u32 decl_id = c->package_names[id];
-                    if (kinds[i + 1] == NODE_CALL_ARGS && decl_id &&
-                        c->decls.kinds[decl_id] == DECL_FN) {
-                        need(c, decl_id, file, token);
-                        if ((u32)c->types.arg1[c->decls.types[decl_id]] ==
-                            TYPE_ID_INFERRED) {
-                            need_body(c, decl_id, file, token);
-                        }
-                        push(c, token, OPERAND_FN, decl_id);
-                        break;
-                    }
-                }
-                push_operand(c, token, resolve_name(c, file, i));
-                break;
-            }
             case NODE_INT:
                 push_operand(c, token, number_literal(c, file, i, TYPE_ID_UNTYPED_INT));
                 break;
@@ -11316,10 +11318,12 @@ finish_signature(Checker *c, u32 decl)
     u32 count = c->nmembers - first;
     u32 list = reserve_list(c, count);
     bool general = is_called_generally(c, ret) || variadic || count + !external > 8;
+    bool defaults = false;
     for (u32 i = 0; i < count; i++) {
         Member p = c->members[first + i];
         c->lists[list + 1 + i] = p.type;
         general |= is_called_generally(c, p.type);
+        defaults |= p.value < MEMBER_NONE;
         if (external || exported) {
             refuse_non_c(c, file, c->files[file].nodes.tokens[p.node], p.type, not_c);
         }
@@ -11332,6 +11336,7 @@ finish_signature(Checker *c, u32 decl)
                 (rest ? FN_REST : 0);
     c->decls.types[decl] = fn_type(c, list, ret | flags);
     c->decls.flags[decl] |= general ? DECL_GENERAL_CALL : 0;
+    c->decls.flags[decl] |= defaults ? DECL_DEFAULTS : 0;
     c->decls.members[decl] = first;
     c->decls.member_counts[decl] = count;
     c->nscratch = c->stack[m].ref;

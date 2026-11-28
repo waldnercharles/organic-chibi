@@ -12,6 +12,11 @@ run:
 	@$(CC) -std=c23 -Wall -Wextra -Werror -O3 -flto -DNDEBUG -falign-functions=64 $(HOST) -o $(BUILD)/arm64-backend bench.c $(SRC)
 	@$(BUILD)/arm64-backend $(CORPUS)/*.chibi
 
+real:
+	@mkdir -p $(BUILD)
+	@$(CC) -std=c23 -Wall -Wextra -Werror -O3 -flto -DNDEBUG -falign-functions=64 -rdynamic $(HOST) -o $(BUILD)/arm64-backend-real bench.c $(SRC)
+	@$(BUILD)/arm64-backend-real ../../build/translated/entry.chibi ../../build/translated/host/*.chibi
+
 output:
 	@mkdir -p $(BUILD)
 	@sed 's/REF_/O0_/' reference.c > $(BUILD)/reference_o0.c
@@ -29,4 +34,4 @@ codehash:
 	@setarch -R $(BUILD)/codehash 3000 $(BUILD)/extracted.bin $(CORPUS)/*.chibi > $(BUILD)/codehash.txt
 	@echo "codehash: $(BUILD)/codehash.txt"
 
-.PHONY: run output codehash
+.PHONY: run real output codehash

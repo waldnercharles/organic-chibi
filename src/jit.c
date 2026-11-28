@@ -1487,6 +1487,26 @@ describe_locals(Emit *e)
     }
 }
 
+typedef struct
+{
+    Symfile symfile;
+    SymfileTarget target;
+    const Checker *c;
+    Native *n;
+} SymfileJob;
+
+static void
+write_symfile(u8 *arg)
+{
+    SymfileJob *job = (SymfileJob *)arg;
+    Native *n = job->n;
+    size_t size = 0;
+    u8 *bytes = symfile_write(&job->symfile, job->c, &job->target, n->code, n->code_size, &size);
+    native_describe(n, bytes, size);
+    symfile_free(&job->symfile);
+    free(job);
+}
+
 bool
 jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
 {
@@ -1597,18 +1617,25 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
     }
     native_end(n, used * sizeof(Code));
     if (e.symfile && !e.as.error) {
-        SymfileTarget target = { .machine = ELF_MACHINE,
-                                 .code_align = (u8)sizeof(Code),
-                                 .return_column = DWARF_RETURN,
-                                 .stack_column = DWARF_SP,
-                                 .entry_cfa = ENTRY_CFA };
-        if (flags & JIT_DEBUGGER) {
-            size_t size = 0;
-            u8 *bytes = symfile_write(&symfile, c, &target, n->code, n->code_size, &size);
-            native_describe(n, bytes, size);
-        }
         if (flags & JIT_PERF_MAP) {
             symfile_write_perf_map(&symfile, c, n->code);
+        }
+        if (flags & JIT_DEBUGGER) {
+            SymfileJob *job = malloc(sizeof *job);
+            *job = (SymfileJob){ .symfile = symfile,
+                                 .target = { .machine = ELF_MACHINE,
+                                             .code_align = (u8)sizeof(Code),
+                                             .return_column = DWARF_RETURN,
+                                             .stack_column = DWARF_SP,
+                                             .entry_cfa = ENTRY_CFA },
+                                 .c = c,
+                                 .n = n };
+            symfile = (Symfile){ 0 };
+            if (debugger_attached()) {
+                write_symfile((u8 *)job);
+            } else {
+                n->writer = job_start(write_symfile, (u8 *)job);
+            }
         }
     }
     symfile_free(&symfile);
