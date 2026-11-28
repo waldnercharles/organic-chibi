@@ -210,6 +210,10 @@ The bench mispredicts 12.6 branches per line on the generated corpus (3.6% of br
 
 Testing for `IR_LOAD`, the most common IR kind (27–32%), before the code generator's `switch` changed nothing, and neither did joining `ends_statement`'s four tests into one branch.
 
+### Grammar
+
+Statements that end at a new line cost less than enforced semicolons. With a `;` after each statement of the generated corpus (0.58 per line), the current parser takes 322.4 cycles per line to lex and parse, against 314.0 without them; a parser that ignores new lines and ends a statement only at `;`, at `}` or after a block takes 319.6 on the same input. The new-line tests it drops are worth about 3 cycles per line, and each added token costs about 14.5. Declarations that start with a keyword would add about 0.25 tokens per line, about 3.6 cycles, to remove the second-token test in `parse_statement`, which makes 0.7–0.8% of the recorded mispredictions, about 1.3 cycles per line. Parentheses around `if` conditions add two tokens and remove no test.
+
 ## Not measured
 
 - x86-64.

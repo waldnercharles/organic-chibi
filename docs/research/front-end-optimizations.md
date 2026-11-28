@@ -271,6 +271,8 @@ F1–F4 are available now; F5–F7 depend on open syntax decisions. Each group i
 
 ### F5. Declarations that start with a keyword cut parse cost by up to 3%
 
+> **Update, 2026-11-28: a net loss on the Ryzen 9 9900X.** Measured there, each added token costs about 14.5 cycles to lex and parse, so a keyword's 0.25 tokens per line cost about 3.6 cycles against about 1.3 for the test it removes; enforced semicolons measured +1.1% for all four phases ([experiments/arm64-backend](../../experiments/arm64-backend/README.md), "Grammar").
+
 - **Claim:** if every declaration starts with a keyword, the statement is decided by its first token. That removes the second-token test at `parse_statement` L565, about 7% of the parser's mispredictions, and up to 3% of parse cost.
 - **Why we think so:** `x := …` and `x: T = …` need the second token. The parser tests `next == TK_DASSIGN || next == TK_COLON` after the first-token `switch`. A keyword puts the choice into that `switch`, which already mispredicts as an indirect jump (9% of mispredictions). The choice between declaration and expression does not go away; only one test of it does. Zig uses `const` and `var` ([Parse.zig](https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/zig/Parse.zig)). Go has both `var` and `:=` ([Go spec, short variable declarations](https://go.dev/ref/spec#Short_variable_declarations)).
 - **Test:** add a keyword form to the scratch parser and generator, then compare mispredictions at the statement dispatch and cycles per token.
