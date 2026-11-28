@@ -181,11 +181,14 @@ static const char *const X64_PROGRAMS[] = {
     "    return x + y - z - 0x7FFFFFFFFFFF\n"
     "}\n",
 
+    "import \"std/mem\"\n"
     "fn pointers(a: int, b: int) -> int {\n"
     "    x := a\n"
     "    y := b\n"
     "    p := &x\n"
     "    q := &y\n"
+    "    mem.prefetch(p)\n"
+    "    mem.prefetch(q)\n"
     "    p.* = p.* + q.*\n"
     "    q.* = 3\n"
     "    return x * 10 + y\n"

@@ -5242,6 +5242,35 @@ call_unaligned_store(Checker *c, u32 file, u32 token, u32 first_arg, u32 nargs)
 }
 
 static NOINLINE Operand
+call_prefetch(Checker *c, u32 file, u32 token, u32 first_arg, u32 nargs)
+{
+    if (nargs != 1) {
+        report(c, file, token, DIAG_ARG_COUNT, 1, nargs);
+        return poison;
+    }
+    u32 p_token = c->stack_tokens[first_arg];
+    if (is_flagged(c, c->stack[first_arg])) {
+        c->stack[first_arg] = unflag(c, file, p_token, c->stack[first_arg]);
+    }
+    Operand p = c->stack[first_arg];
+    if (p.type == TYPE_ID_NONE) {
+        return poison;
+    }
+    if (!is_place(p) && !is_value_type(p.type)) {
+        report(c, file, p_token, DIAG_NOT_VALUE, 0, 0);
+        return poison;
+    }
+    if (is_place(p) || (!is_pointer(c, p.type) && !is_optional_pointer(c, p.type))) {
+        u32 type = is_place(p) ? place_type(c, p) : p.type;
+        report(c, file, p_token, DIAG_BUILTIN_POINTER, NAME_PREFETCH, type);
+        return poison;
+    }
+
+    emit(c, IR_PREFETCH, TYPE_ID_VOID, operand_ir(c, p), 0);
+    return (Operand){ TYPE_ID_VOID, 0 };
+}
+
+static NOINLINE Operand
 call_lookup(Checker *c, u32 file, u32 token, u32 first_arg, u32 nargs)
 {
     if (nargs != 2) {
@@ -5623,6 +5652,7 @@ call_builtin(Checker *c, u32 file, u32 node, Operand callee, u32 first_arg, u32 
         case NAME_SIZE_OF:
         case NAME_ALIGN_OF:
             return call_size_of(c, file, token, callee.ref, first_arg, nargs);
+        case NAME_PREFETCH: return call_prefetch(c, file, token, first_arg, nargs);
         case NAME_ASSERT: return call_assert(c, file, token, first_arg, nargs);
         default: break;
     }
@@ -8372,6 +8402,7 @@ copy_defer(Checker *c, const Defer *d)
             case IR_SPLAT:
             case IR_TOP_BITS:
             case IR_ZERO:
+            case IR_PREFETCH:
             case IR_DROP:
             case IR_ASSERT:
             case IR_ASSUME: a = moved(d, shift, a); break;
@@ -13452,6 +13483,7 @@ print_function(FILE *out, const Checker *c, const IrFunc *fn)
                 break;
             }
             case IR_DROP:
+            case IR_PREFETCH:
             case IR_ASSERT:
             case IR_ASSUME:
                 fputc(' ', out);

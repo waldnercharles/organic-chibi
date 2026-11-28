@@ -210,6 +210,14 @@ The bench mispredicts 12.6 branches per line on the generated corpus (3.6% of br
 
 Testing for `IR_LOAD`, the most common IR kind (27–32%), before the code generator's `switch` changed nothing, and neither did joining `ends_statement`'s four tests into one branch.
 
+### The second round of 2026-11-28
+
+- **Register pinning and frame layout collect their candidates without branches.** `collect_pins` writes every slot's index and advances by whether it qualifies, so `pin_by_weight` and `pin_in_order` see only candidates, in the same order; `lay_out_frame` counts each slot into a bucket, with one bucket for slots that aren't on the stack, and places structs and arrays by alignment from a list of them instead of scanning every slot once per alignment. Code generation took 298.5 → 288.9 cycles per line on the generated corpus and 218.1 → 208.9 on the translated compiler, and `make codehash` is byte-identical over its 18,370 compilations.
+- **`mem.prefetch(p)`** is built: the checker, the IR (`prefetch`), the C backend (`__builtin_prefetch`), both development backends (`prfm pldl1keep` and `prefetcht0`, checked against `llvm-mc`) and the reference interpreter, and the translator turns `__builtin_prefetch` into it. In the checker's call path, prefetching the callee's parameter list saved 4.9 cycles per line before the checker tested for names first, and nothing after (408.6 and 408.8 against 409.6, 15 pairs), so the checker doesn't use it.
+- **Dropping `load` from the IR was measured, not built.** Dispatches to `load` make 30–31% of the code generator's mispredicted dispatches on both corpora, the same rate as other kinds, and the `load` case with its recovery takes about 2.3% of all cycles on the generated corpus: the most that fusing loads into their users could save, before the test each operand would then need.
+
+Code layout alone moves a phase by up to 3%: two builds that differ only in the checker measured code generation 8 cycles per line apart. A change smaller than that needs alternating runs of both builds, more than once.
+
 ### Grammar
 
 Statements that end at a new line cost less than enforced semicolons. With a `;` after each statement of the generated corpus (0.58 per line), the current parser takes 322.4 cycles per line to lex and parse, against 314.0 without them; a parser that ignores new lines and ends a statement only at `;`, at `}` or after a block takes 319.6 on the same input. The new-line tests it drops are worth about 3 cycles per line, and each added token costs about 14.5. Declarations that start with a keyword would add about 0.25 tokens per line, about 3.6 cycles, to remove the second-token test in `parse_statement`, which makes 0.7–0.8% of the recorded mispredictions, about 1.3 cycles per line. Parentheses around `if` conditions add two tokens and remove no test.

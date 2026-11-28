@@ -1898,6 +1898,34 @@ static const Case ERRORS[] = {
         "fn f(p: [*]u8, q: *u8, s: []u8, x: u32, b: bool, st: S) -> void\n",
     },
     {
+        "import \"std/mem\"\n"
+        "struct S { a: int }\n"
+        "fn f(p: [*]u8, q: *u8, o: ?*u8, s: []u8, x: u32, st: S) -> void {\n"
+        "    mem.prefetch(p)\n"
+        "    mem.prefetch(q)\n"
+        "    mem.prefetch(o)\n"
+        "    mem.prefetch(p + 64)\n"
+        "    mem.prefetch()\n"
+        "    mem.prefetch(p, q)\n"
+        "    mem.prefetch(s)\n"
+        "    mem.prefetch(x)\n"
+        "    mem.prefetch(3)\n"
+        "    mem.prefetch(st)\n"
+        "    t := mem.prefetch(p)\n"
+        "    prefetch(p)\n"
+        "}\n",
+        "a:8:9: wrong number of arguments: expected 1, found 0\n"
+        "a:9:9: wrong number of arguments: expected 1, found 2\n"
+        "a:10:18: `mem.prefetch` takes a pointer, found `[]u8`\n"
+        "a:11:18: `mem.prefetch` takes a pointer, found `u32`\n"
+        "a:12:18: `mem.prefetch` takes a pointer, found `untyped integer`\n"
+        "a:13:18: `mem.prefetch` takes a pointer, found `S`\n"
+        "a:14:14: expected a value\n"
+        "a:15:5: `prefetch` is in the package `mem`; write `mem.prefetch` after `import \"std/mem\"`\n"
+        "struct S { a: int }\n"
+        "fn f(p: [*]u8, q: *u8, o: ?*u8, s: []u8, x: u32, st: S) -> void\n",
+    },
+    {
         "extern fn printf(fmt: *u8, ..) -> i32\n"
         "export fn give() -> [16]u8 {\n"
         "    v: [16]u8 = 1\n"

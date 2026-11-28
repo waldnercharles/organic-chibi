@@ -1677,6 +1677,7 @@ put_instruction(Source *s, u32 i)
         case IR_ZERO:
             put_line(s, "__builtin_memset(%o, 0, %U);", a, check_type_size(c, type));
             break;
+        case IR_PREFETCH: put_line(s, "__builtin_prefetch(%o);", a); break;
         case IR_RET: put_return(s, type, a, b); break;
         case IR_IF:
             if (a & IR_CONST) {

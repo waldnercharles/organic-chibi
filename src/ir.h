@@ -65,6 +65,7 @@
     X(IR_STORE_PAIR, "store-pair")                                             \
     X(IR_COPY, "copy")                                                         \
     X(IR_ZERO, "zero")                                                         \
+    X(IR_PREFETCH, "prefetch")                                                 \
     X(IR_DROP, "drop")                                                         \
     X(IR_RET, "ret")                                                           \
     X(IR_BLOCK, "block")                                                       \

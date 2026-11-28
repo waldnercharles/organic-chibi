@@ -1059,7 +1059,8 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 free(call_args);
                 break;
             }
-            case IR_DROP: break;
+            case IR_DROP:
+            case IR_PREFETCH: break;
             case IR_RET:
                 if (is_aggregate(c, type)) {
                     memcpy(result, (const void *)(uintptr_t)OPERAND(a), check_type_size(c, type));

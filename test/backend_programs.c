@@ -217,6 +217,7 @@ const char CONTROL[] =
     "}\n";
 
 const char POINTERS[] =
+    "import \"std/mem\"\n"
     "fn bump(p: *int, by: int) {\n"
     "    p.* += by\n"
     "}\n"
@@ -245,6 +246,12 @@ const char POINTERS[] =
     "}\n"
     "fn over(a: int, b: int) -> int {\n"
     "    n := a\n"
+    "    bump(&n, b)\n"
+    "    return n\n"
+    "}\n"
+    "fn warm(a: int, b: int) -> int {\n"
+    "    n := a\n"
+    "    mem.prefetch(&n)\n"
     "    bump(&n, b)\n"
     "    return n\n"
     "}\n"
@@ -4504,6 +4511,7 @@ const char INT128_GRID[] =
     "fn unaligned(a: int, b: int) -> int {\n"
     "    buf: [40]u8\n"
     "    p := buf[0..].ptr\n"
+    "    mem.prefetch(p + (b + 3))\n"
     "    mem.unaligned_store(p + (b + 3), BIG +% u128(a + 3))\n"
     "    return mix(mem.unaligned_load(u128, p + (b + 3))) + int(buf[b + 3])\n"
     "}\n"

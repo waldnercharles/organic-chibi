@@ -3378,6 +3378,13 @@ call(Tr *t, u32 e)
     if (strcmp(w, "__builtin_expect") == 0) {
         return ex(t, first_arg, 0, 0);
     }
+    if (strcmp(w, "__builtin_prefetch") == 0) {
+        use_package(t, PACKAGE_MEM);
+        put(&t->out, "mem.prefetch(");
+        ex(t, first_arg, 0, 0);
+        put(&t->out, ")");
+        return value(ctype(t, e), 0, P_POSTFIX);
+    }
     const char *count = bit_count_name(w);
     if (count != NULL) {
         char *ty = type_text(t, ctype(t, e), 0);

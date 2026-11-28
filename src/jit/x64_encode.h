@@ -71,6 +71,7 @@ enum
     OP_JMP8 = 0xEB,
     OP_JMP32 = 0xE9,
     OP_IMUL = 0x0FAF,
+    OP_PREFETCH = 0x0F18,
     OP_MOVZX8 = 0x0FB6,
     OP_MOVZX16 = 0x0FB7,
     OP_MOVSX8 = 0x0FBE,

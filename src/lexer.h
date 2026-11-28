@@ -162,6 +162,7 @@ enum
     OTHER(NAME_UNALIGNED_STORE, "unaligned_store")                             \
     OTHER(NAME_SIZE_OF, "size_of")                                             \
     OTHER(NAME_ALIGN_OF, "align_of")                                           \
+    OTHER(NAME_PREFETCH, "prefetch")                                           \
     OTHER(NAME_LOOKUP, "lookup")                                               \
     OTHER(NAME_TOP_BITS, "top_bits")                                           \
     OTHER(NAME_EQ, "eq")                                                       \

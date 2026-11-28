@@ -2390,37 +2390,16 @@ pin_locals(Emit *e)
         first = fn->nparams;
     }
 
-    u32 wanted[2] = { 0, 0 };
-    for (u32 s = first; s < fn->nslots; s++) {
-        u8 info = e->info[slots[s].type];
-        u32 w = slots[s].weight;
-        wanted[is_float(info)] += w != 0 && w != WEIGHT_ADDRESSED &&
-                                  !(info & INFO_MEMORY) && e->slot_regs[s] == NO_REG;
-    }
+    u32 counted[2];
+    u32 assignable[2];
+    collect_pins(e, first, counted, assignable);
     u32 callee[2] = { CALLEE_INT, CALLEE_FLOAT };
     for (u32 c = 0; c < 2; c++) {
-        if (wanted[c] > (u32)__builtin_popcount(cheap[c] | callee[c])) {
-            pin_by_weight(e, c, first, cheap[c], callee[c]);
-            continue;
-        }
-        u32 base = c ? 32 : 0;
-        for (u32 s = first; s < fn->nslots && wanted[c]; s++) {
-            u8 info = e->info[slots[s].type];
-            u32 w = slots[s].weight;
-            if (is_float(info) != c || !w || e->slot_regs[s] != NO_REG ||
-                (info & (INFO_UNSUPPORTED | INFO_MEMORY)) || w == WEIGHT_ADDRESSED) {
-                continue;
-            }
-            wanted[c]--;
-            if (cheap[c]) {
-                e->slot_regs[s] = (u8)(base + (u32)__builtin_ctz(cheap[c]));
-                cheap[c] &= cheap[c] - 1;
-            } else if (w >= 2) {
-                u32 r = (u32)__builtin_ctz(callee[c]);
-                callee[c] &= callee[c] - 1;
-                e->slot_regs[s] = (u8)(base + r);
-                *(c ? &e->saved_float : &e->saved_int) |= 1u << r;
-            }
+        const u32 *list = e->pins + c * fn->nslots;
+        if (counted[c] > (u32)__builtin_popcount(cheap[c] | callee[c])) {
+            pin_by_weight(e, c, list, assignable[c], cheap[c], callee[c]);
+        } else {
+            pin_in_order(e, c, list, assignable[c], cheap[c], callee[c]);
         }
     }
     e->pinned_int = e->saved_int;
@@ -3751,6 +3730,14 @@ store_at(Emit *e, u32 type, u32 a, u32 b)
     put(&e->as, store_op(t, r) | p << 5 | r);
     release(e, a);
     release(e, b);
+}
+
+static void
+prefetch_at(Emit *e, u32 a)
+{
+    u32 p = fetch(e, a, X16);
+    put(&e->as, OP_PRFM | p << 5);
+    release(e, a);
 }
 
 static void

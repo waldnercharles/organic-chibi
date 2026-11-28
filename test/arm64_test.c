@@ -529,6 +529,7 @@ TEST_CASE(pointers)
     REQUIRE(((I2 *)fn(&p, "run"))(CONTEXT, 7, -3) == 18);
     REQUIRE(call_i2((I2 *)fn(&p, "over"), 5, 6, &r) == 0 && r == 11);
     REQUIRE(call_i2((I2 *)fn(&p, "over"), INT64_MAX, 1, &r) == TRAP_OVERFLOW);
+    REQUIRE(call_i2((I2 *)fn(&p, "warm"), 5, 6, &r) == 0 && r == 11);
     REQUIRE(((I2 *)fn(&p, "reload"))(CONTEXT, 4, 1) == 20);
     REQUIRE(((I2 *)fn(&p, "reload"))(CONTEXT, -2, 0) == -8);
     REQUIRE(((I2 *)fn(&p, "alias"))(CONTEXT, 3, 1) == 24);

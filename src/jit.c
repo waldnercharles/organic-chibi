@@ -125,6 +125,8 @@ typedef struct
     u32 locals;
     u32 *slot_offsets;
     u32 slot_offsets_cap;
+    u32 *pins;
+    u32 pins_cap;
     const IrSlot *slots;
     IrSlot *retyped;
     u32 retyped_cap;
@@ -892,18 +894,54 @@ result_reg(Emit *e, u32 v, bool fl)
 }
 
 static void
-pin_by_weight(Emit *e, bool fl, u32 first, u32 cheap, u32 callee)
+collect_pins(Emit *e, u32 first, u32 counted[2], u32 assignable[2])
+{
+    const IrSlot *slots = e->slots;
+    u32 n = e->fn->nslots;
+    e->pins = grow(e->pins, &e->pins_cap, 2 * n + 1, sizeof *e->pins);
+    u32 *lists[2] = { e->pins, e->pins + n };
+    counted[0] = counted[1] = assignable[0] = assignable[1] = 0;
+    for (u32 s = first; s < n; s++) {
+        u8 info = e->info[slots[s].type];
+        u32 w = slots[s].weight;
+        u32 fl = is_float(info) != 0;
+        u32 counts = (u32)(w != 0) & (u32)(w != WEIGHT_ADDRESSED) & (u32)((info & INFO_MEMORY) == 0) &
+                     (u32)(e->slot_regs[s] == NO_REG);
+        lists[fl][assignable[fl]] = s;
+        assignable[fl] += counts & (u32)((info & INFO_UNSUPPORTED) == 0);
+        counted[fl] += counts;
+    }
+}
+
+static void
+pin_in_order(Emit *e, bool fl, const u32 *list, u32 n, u32 cheap, u32 callee)
+{
+    u32 base = fl ? 32 : 0;
+    for (u32 k = 0; k < n; k++) {
+        u32 s = list[k];
+        if (cheap) {
+            e->slot_regs[s] = (u8)(base + (u32)__builtin_ctz(cheap));
+            cheap &= cheap - 1;
+        } else if (e->slots[s].weight >= 2) {
+            u32 r = (u32)__builtin_ctz(callee);
+            callee &= callee - 1;
+            e->slot_regs[s] = (u8)(base + r);
+            *(fl ? &e->saved_float : &e->saved_int) |= 1u << r;
+        }
+    }
+}
+
+static void
+pin_by_weight(Emit *e, bool fl, const u32 *list, u32 n, u32 cheap, u32 callee)
 {
     const IrSlot *slots = e->slots;
     u32 top[32];
     u32 ntop = 0;
     u32 room = (u32)__builtin_popcount(cheap | callee);
-    for (u32 s = first; s < e->fn->nslots; s++) {
-        u8 info = e->info[slots[s].type];
+    for (u32 k = 0; k < n; k++) {
+        u32 s = list[k];
         u32 w = slots[s].weight;
-        if (!w || is_float(info) != fl || e->slot_regs[s] != NO_REG ||
-            (info & (INFO_UNSUPPORTED | INFO_MEMORY)) || w == WEIGHT_ADDRESSED ||
-            (ntop == room && w <= slots[top[room - 1]].weight)) {
+        if (ntop == room && w <= slots[top[room - 1]].weight) {
             continue;
         }
         u32 at = ntop < room ? ntop++ : room - 1;
@@ -913,20 +951,7 @@ pin_by_weight(Emit *e, bool fl, u32 first, u32 cheap, u32 callee)
         }
         top[at] = s;
     }
-
-    u32 base = fl ? 32 : 0;
-    for (u32 k = 0; k < ntop; k++) {
-        u32 s = top[k];
-        if (cheap) {
-            e->slot_regs[s] = (u8)(base + (u32)__builtin_ctz(cheap));
-            cheap &= cheap - 1;
-        } else if (slots[s].weight >= 2) {
-            u32 r = (u32)__builtin_ctz(callee);
-            callee &= callee - 1;
-            e->slot_regs[s] = (u8)(base + r);
-            *(fl ? &e->saved_float : &e->saved_int) |= 1u << r;
-        }
-    }
+    pin_in_order(e, fl, top, ntop, cheap, callee);
 }
 
 static u32
@@ -1101,51 +1126,56 @@ lay_out_frame(Emit *e)
         fn->nslots,
         sizeof *e->slot_offsets
     );
-    u32 counts[4] = { 0 };
-    u32 memory = 0;
+    e->pins = grow(e->pins, &e->pins_cap, 2 * fn->nslots + 1, sizeof *e->pins);
+    u32 *memory = e->pins;
+    u32 *aligns = e->pins + fn->nslots;
+    u32 counts[5] = { 0 };
+    u32 nmemory = 0;
     for (u32 s = 0; s < fn->nslots; s++) {
         u8 info = e->info[slots[s].type];
         if ((info & INFO_UNSUPPORTED) && !is_vector(info)) {
             e->as.error = UNSUPPORTED_TYPE;
         }
-        if (e->slot_regs[s] == NO_REG && slots[s].weight) {
-            memory += (info & INFO_MEMORY) != 0;
-            counts[info & INFO_SCALE] += (info & INFO_MEMORY) == 0;
-        }
+        u32 stack = (u32)(e->slot_regs[s] == NO_REG) & (u32)(slots[s].weight != 0);
+        u32 in_memory = (info & INFO_MEMORY) != 0;
+        memory[nmemory] = s;
+        nmemory += stack & in_memory;
+        counts[(stack & !in_memory) ? info & INFO_SCALE : 4] += 1;
     }
-    u32 bases[4];
+    u32 bases[5];
     u32 offset = outgoing_bytes(e);
     for (u32 k = 0; k < 4; k++) {
         offset = (offset + (1u << k) - 1) & ~((1u << k) - 1);
         bases[k] = offset;
         offset += counts[k] << k;
     }
+    bases[4] = 0;
     for (u32 s = 0; s < fn->nslots; s++) {
         u8 info = e->info[slots[s].type];
-        if (e->slot_regs[s] != NO_REG || !slots[s].weight || (info & INFO_MEMORY)) {
-            continue;
-        }
-        u32 k = info & INFO_SCALE;
+        u32 stack = (u32)(e->slot_regs[s] == NO_REG) & (u32)(slots[s].weight != 0) &
+                    (u32)((info & INFO_MEMORY) == 0);
+        u32 k = stack ? info & INFO_SCALE : 4;
         e->slot_offsets[s] = bases[k];
-        bases[k] += 1u << k;
+        bases[k] += k < 4 ? 1u << k : 0;
     }
 
-    for (u32 align = 16; memory && align > 0; align /= 2) {
-        for (u32 s = 0; s < fn->nslots; s++) {
-            u32 type = slots[s].type;
-            if (!(e->info[type] & INFO_MEMORY) || !slots[s].weight ||
-                frame_align(e->c, type) != align) {
+    for (u32 m = 0; m < nmemory; m++) {
+        aligns[m] = frame_align(e->c, slots[memory[m]].type);
+    }
+    for (u32 align = 16; nmemory && align > 0; align /= 2) {
+        for (u32 m = 0; m < nmemory; m++) {
+            if (aligns[m] != align) {
                 continue;
             }
+            u32 type = slots[memory[m]].type;
             offset = (offset + align - 1) & ~(align - 1);
             u64 size = check_type_size(e->c, type);
             if (size >= FRAME_LIMIT - offset) {
                 e->as.error = "a function's frame is larger than 16 MB";
                 return;
             }
-            e->slot_offsets[s] = offset;
+            e->slot_offsets[memory[m]] = offset;
             offset += (u32)size;
-            memory--;
         }
     }
 
@@ -1326,6 +1356,7 @@ emit_function(Emit *e, const IrFunc *fn, Code *code, const Native *n)
                     call(e, i, type, a, b, n, kind == IR_CALL ? FIRST_INT_ARG : 0);
                     break;
                 case IR_DROP: release(e, a); break;
+                case IR_PREFETCH: prefetch_at(e, a); break;
                 case IR_ASSERT: check_assert(e, a); break;
                 case IR_ASSUME: release(e, a); break;
                 case IR_RET:
@@ -1555,6 +1586,8 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
                .spill_free_cap = 16,
                .slot_offsets = malloc(16 * sizeof *e.slot_offsets),
                .slot_offsets_cap = 16,
+               .pins = malloc(16 * sizeof *e.pins),
+               .pins_cap = 16,
                .slots = ir->code.slots,
                .retyped = malloc(16 * sizeof *e.retyped),
                .retyped_cap = 16,
@@ -1650,6 +1683,7 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
     free(e.homes64);
     free(e.slot_offsets);
     free(e.slot_regs);
+    free(e.pins);
     free(e.retyped);
     free(e.aliases);
     free(e.alias_at);

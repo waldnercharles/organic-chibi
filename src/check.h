@@ -301,6 +301,7 @@ enum
     X(DIAG_BUILTIN_INT, "`%b` takes an integer, found `%U`")                                        \
     X(DIAG_BUILTIN_VECTOR, "`%b` takes a 16-byte or 64-byte array of integers, found `%U`")         \
     X(DIAG_BUILTIN_MANY, "`%b` takes a `[*]` pointer, found `%U`")                                  \
+    X(DIAG_BUILTIN_POINTER, "`%b` takes a pointer, found `%U`")                                     \
     X(DIAG_UNALIGNED_TYPE, "`%b` reads and writes numbers and 16-byte and 64-byte arrays of integers, found `%U`") \
     X(DIAG_LOAD_TYPE, "`mem.unaligned_load` takes a type first, as in `mem.unaligned_load([16]u8, p)`") \
     X(DIAG_SIZE_TYPE, "`%b` takes a type, as in `%b(u32)`")                                         \

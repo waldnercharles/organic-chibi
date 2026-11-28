@@ -12,7 +12,7 @@ A function tried alone keeps the top-level declarations that come before the pro
 
 The debugger checks for both backends are in [experiments/debuggers](../debuggers/README.md).
 
-`make encode` writes 28,933 instructions with the encoder, covering every register pair, the immediates and displacements at each size boundary, the memory forms that need a SIB byte or a zero displacement, and the indexed load of a jump table, then has `llvm-mc` assemble the same text and compares the bytes. The encoder picks the encodings `llvm-mc` picks.
+`make encode` writes 29,061 instructions with the encoder, covering every register pair, `prefetcht0` at every base register and displacement, the immediates and displacements at each size boundary, the memory forms that need a SIB byte or a zero displacement, and the indexed load of a jump table, then has `llvm-mc` assemble the same text and compares the bytes. The encoder picks the encodings `llvm-mc` picks.
 
 ## What the backend does (step 3x.2, 2026-11-26)
 

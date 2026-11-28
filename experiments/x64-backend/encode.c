@@ -316,6 +316,15 @@ main(void)
         snprintf(text, sizeof text, "movsd xmm12, %s", m);
         line(text);
     }
+    for (u32 b = 0; b < 16; b++) {
+        for (u32 j = 0; j < sizeof DISPS / sizeof DISPS[0]; j++) {
+            start();
+            rm(&as, 0, OP_PREFETCH, 0, 1, b, DISPS[j], false);
+            mem(m, sizeof m, "byte", b, DISPS[j]);
+            snprintf(text, sizeof text, "prefetcht0 %s", m);
+            line(text);
+        }
+    }
     for (u32 k = 1; k < 16; k++) {
         start();
         trap_kind(&as, k);

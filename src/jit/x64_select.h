@@ -1014,6 +1014,14 @@ store_at(Emit *e, u32 type, u32 a, u32 b)
     release(e, b);
 }
 
+static void
+prefetch_at(Emit *e, u32 a)
+{
+    u32 p = fetch(e, a, SCRATCH);
+    rm(&e->as, 0, OP_PREFETCH, 0, 1, p, 0, false);
+    release(e, a);
+}
+
 static NOINLINE void
 open_switch(Emit *e, u32 i, u32 type, u32 a, u32 b)
 {
@@ -1142,35 +1150,14 @@ pin_locals(Emit *e)
     e->slots = slots;
 
     u32 cheap = fn->calls == 0 ? 1u << RDI : 0;
-    u32 wanted = 0;
-    for (u32 s = 0; s < fn->nslots; s++) {
-        u8 info = e->info[slots[s].type];
-        u32 w = slots[s].weight;
-        wanted += w != 0 && w != WEIGHT_ADDRESSED && !is_float(info) &&
-                  !(info & (INFO_MEMORY | INFO_UNSUPPORTED));
-    }
+    u32 counted[2];
+    u32 assignable[2];
+    collect_pins(e, 0, counted, assignable);
     u32 callee = CALLEE_INT;
-    if (wanted > (u32)__builtin_popcount(cheap | callee)) {
-        pin_by_weight(e, false, 0, cheap, callee);
+    if (assignable[0] > (u32)__builtin_popcount(cheap | callee)) {
+        pin_by_weight(e, false, e->pins, assignable[0], cheap, callee);
     } else {
-        for (u32 s = 0; s < fn->nslots && wanted; s++) {
-            u8 info = e->info[slots[s].type];
-            u32 w = slots[s].weight;
-            if (is_float(info) || !w || (info & (INFO_UNSUPPORTED | INFO_MEMORY)) ||
-                w == WEIGHT_ADDRESSED) {
-                continue;
-            }
-            wanted--;
-            if (cheap) {
-                e->slot_regs[s] = (u8)__builtin_ctz(cheap);
-                cheap &= cheap - 1;
-            } else if (w >= 2) {
-                u32 r = (u32)__builtin_ctz(callee);
-                callee &= callee - 1;
-                e->slot_regs[s] = (u8)r;
-                e->saved_int |= 1u << r;
-            }
-        }
+        pin_in_order(e, false, e->pins, assignable[0], cheap, callee);
     }
     e->pinned_int = e->saved_int;
     e->pinned_float = 0;
