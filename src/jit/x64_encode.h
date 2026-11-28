@@ -16,6 +16,8 @@ enum
     CC_GE,
     CC_LE,
     CC_G,
+    CC_FEQ,
+    CC_FNE,
 };
 
 enum
@@ -75,6 +77,7 @@ enum
     OP_INT3 = 0xCC,
     OP_JMP8 = 0xEB,
     OP_JMP32 = 0xE9,
+    OP_JCC8 = 0x70,
     OP_IMUL = 0x0FAF,
     OP_PREFETCH = 0x0F18,
     OP_POPCNT = 0x0FB8,
@@ -94,6 +97,15 @@ enum
     OP_MOVAPS = 0x0F28,
     OP_XORPS = 0x0F57,
     OP_MOVQ_TO_XMM = 0x0F6E,
+    OP_MOVQ_FROM_XMM = 0x0F7E,
+    OP_CVTSI2S = 0x0F2A,
+    OP_CVTTS2SI = 0x0F2C,
+    OP_UCOMIS = 0x0F2E,
+    OP_ADDS = 0x0F58,
+    OP_MULS = 0x0F59,
+    OP_CVTS2S = 0x0F5A,
+    OP_SUBS = 0x0F5C,
+    OP_DIVS = 0x0F5E,
     PREFIX_16 = 0x66,
     PREFIX_DOUBLE = 0xF2,
     PREFIX_SINGLE = 0xF3,
@@ -313,6 +325,54 @@ set_bit(Assembler *as, u32 d, u32 bit)
 {
     rr(as, 0, OP_BT_IMM, 1, 5, d, false);
     put(as, (u8)bit);
+}
+
+static u32
+precision(bool dbl)
+{
+    return dbl ? PREFIX_DOUBLE : PREFIX_SINGLE;
+}
+
+static void
+float_op(Assembler *as, u32 op, bool dbl, u32 d, u32 s)
+{
+    rr(as, precision(dbl), op, 0, d, s, false);
+}
+
+static void
+float_compare(Assembler *as, bool dbl, u32 a, u32 b)
+{
+    rr(as, dbl ? PREFIX_16 : 0, OP_UCOMIS, 0, a, b, false);
+}
+
+static void
+int_to_float(Assembler *as, bool dbl, u32 w, u32 d, u32 s)
+{
+    rr(as, precision(dbl), OP_CVTSI2S, w, d, s, false);
+}
+
+static void
+float_to_int(Assembler *as, bool dbl, u32 w, u32 d, u32 s)
+{
+    rr(as, precision(dbl), OP_CVTTS2SI, w, d, s, false);
+}
+
+static void
+change_precision(Assembler *as, bool to_double, u32 d, u32 s)
+{
+    rr(as, precision(!to_double), OP_CVTS2S, 0, d, s, false);
+}
+
+static void
+move_to_xmm(Assembler *as, u32 w, u32 d, u32 s)
+{
+    rr(as, PREFIX_16, OP_MOVQ_TO_XMM, w, d, s, false);
+}
+
+static void
+move_from_xmm(Assembler *as, u32 w, u32 d, u32 s)
+{
+    rr(as, PREFIX_16, OP_MOVQ_FROM_XMM, w, s, d, false);
 }
 
 static void
@@ -606,6 +666,17 @@ skip_if_zero(Assembler *as, u32 *list, u32 reg)
 static void
 skip_unless_flags(Assembler *as, u32 *list, u8 cond)
 {
+    if (cond == CC_FEQ) {
+        jump_if(as, list, CC_NE);
+        jump_if(as, list, CC_P);
+        return;
+    }
+    if (cond == CC_FNE) {
+        put(as, OP_JCC8 | CC_P);
+        put(as, 6);
+        jump_if(as, list, CC_E);
+        return;
+    }
     jump_if(as, list, (u8)(cond ^ 1));
 }
 

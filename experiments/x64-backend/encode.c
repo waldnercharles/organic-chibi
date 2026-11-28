@@ -401,6 +401,53 @@ main(void)
         snprintf(text, sizeof text, "lea %s, [rip]", R64[d]);
         line(text);
     }
+    static const char *const SSE_OPS[] = { "add", "mul", "sub", "div" };
+    static const u32 SSE_CODES[] = { OP_ADDS, OP_MULS, OP_SUBS, OP_DIVS };
+    for (u32 d = 0; d < 16; d++) {
+        for (u32 s2 = 0; s2 < 16; s2++) {
+            for (u32 dbl = 0; dbl < 2; dbl++) {
+                const char *suffix = dbl ? "sd" : "ss";
+                for (u32 k = 0; k < 4; k++) {
+                    start();
+                    float_op(&as, SSE_CODES[k], dbl, d, s2);
+                    snprintf(text, sizeof text, "%s%s xmm%u, xmm%u", SSE_OPS[k], suffix, d, s2);
+                    line(text);
+                }
+                start();
+                float_compare(&as, dbl, d, s2);
+                snprintf(text, sizeof text, "ucomis%s xmm%u, xmm%u", dbl ? "d" : "s", d, s2);
+                line(text);
+                start();
+                change_precision(&as, dbl, d, s2);
+                snprintf(text, sizeof text, "%s xmm%u, xmm%u", dbl ? "cvtss2sd" : "cvtsd2ss", d, s2);
+                line(text);
+                for (u32 w = 0; w < 2; w++) {
+                    start();
+                    int_to_float(&as, dbl, w, d, s2);
+                    snprintf(text, sizeof text, "cvtsi2%s xmm%u, %s", suffix, d, reg(w, s2));
+                    line(text);
+                    start();
+                    float_to_int(&as, dbl, w, d, s2);
+                    snprintf(text, sizeof text, "cvtt%s2si %s, xmm%u", suffix, reg(w, d), s2);
+                    line(text);
+                }
+            }
+            for (u32 w = 0; w < 2; w++) {
+                start();
+                move_to_xmm(&as, w, d, s2);
+                snprintf(text, sizeof text, "mov%s xmm%u, %s", w ? "q" : "d", d, reg(w, s2));
+                line(text);
+                start();
+                move_from_xmm(&as, w, d, s2);
+                snprintf(text, sizeof text, "mov%s %s, xmm%u", w ? "q" : "d", reg(w, d), s2);
+                line(text);
+            }
+            start();
+            rr(&as, 0, OP_XORPS, 0, d, s2, false);
+            snprintf(text, sizeof text, "xorps xmm%u, xmm%u", d, s2);
+            line(text);
+        }
+    }
     start();
     move_reg(&as, 3, 12, true);
     line("movaps xmm3, xmm12");

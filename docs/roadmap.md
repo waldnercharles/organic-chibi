@@ -4,7 +4,7 @@ Updated 2026-11-28, and with every step that changes it. This page gives the ord
 
 ## Where things stand
 
-- **Built:** the lexer and parser; the checker and its typed IR, through step 3k; the one-pass arm64 development backend (JIT); the C backend with `chibi build` and `chibi c`; the C-to-chibi translator and the bootstrap check; the x86-64 development backend's integers, control flow and `switch` (3x.0–3x.2); and debug info for both development backends: functions, lines, frames, failed checks, parameters, locals and types (3x.3).
+- **Built:** the lexer and parser; the checker and its typed IR, through step 3k; the one-pass arm64 development backend (JIT); the C backend with `chibi build` and `chibi c`; the C-to-chibi translator and the bootstrap check; the x86-64 development backend's integers, control flow and `switch` (3x.0–3x.2), and its division, shifts, bit counts and floats (3x.4); and debug info for both development backends: functions, lines, frames, failed checks, parameters, locals and types (3x.3).
 - **The compiler's source is still C.** `make translated` translates it to chibi on every run, and the translated compiler rebuilds its own C byte for byte. On the Ryzen 9 9900X the translation runs within 1% of the C build's cycles.
 
 ## Now: before the switch
@@ -19,8 +19,8 @@ The owner chose on 2026-11-25 to build the x86-64 development backend and debug 
    - lldb: checked 2026-11-27 on x86-64 and arm64 Linux and on GitHub's macOS runner, and CI runs gdb and lldb on every push ([experiments/debuggers](../experiments/debuggers/README.md)).
 2. **3x.4** Division, shifts and bit counts on x86-64, then floats.
    - 3x.4.1 Division, shifts and bit counts. Built 2026-11-28: constant divisors by shifts, masks and magic numbers as on arm64, `idiv` kept from faulting on `INT_MIN / -1`, shifts through `cl`, and bit counts from `bsf`, `bsr` and `popcnt` without a branch for zero below 64 bits; 159 functions agree with the reference interpreter, and CI now runs the x86-64 checks. The arm64 backend is unchanged.
-   - 3x.4.2 Floats. Next.
-3. **3x.5** Pointers, arrays, structs, slices, bounds checks and stack probes on x86-64.
+   - 3x.4.2 Floats. Built 2026-11-28: scalar SSE2 arithmetic and conversions with arm64's range checks, NaN-correct comparisons through the parity flag, and System V's `xmm0`–`xmm7` for float arguments and `xmm0` for results; 185 functions agree with the reference interpreter, and the backend compiles the whole generated corpus, at 389.4 cycles per line of code generation against arm64's 291.
+3. **3x.5** Pointers, arrays, structs, slices, bounds checks and stack probes on x86-64. Next.
 4. **3x.6** Calls into C on x86-64: System V's classes for structs, variadic calls, callbacks, exports and C globals.
 5. **3x.7** Optionals, errors and tuples, then 16- and 64-byte vectors and 128-bit integers. x86-64 hosts then use the x86-64 backend by default.
 6. **3x.8** Time x86-64 code generation against arm64's on the corpus.
