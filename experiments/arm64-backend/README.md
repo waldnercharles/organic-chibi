@@ -222,6 +222,12 @@ Code layout alone moves a phase by up to 3%: two builds that differ only in the 
 
 Statements that end at a new line cost less than enforced semicolons. With a `;` after each statement of the generated corpus (0.58 per line), the current parser takes 322.4 cycles per line to lex and parse, against 314.0 without them; a parser that ignores new lines and ends a statement only at `;`, at `}` or after a block takes 319.6 on the same input. The new-line tests it drops are worth about 3 cycles per line, and each added token costs about 14.5. Declarations that start with a keyword would add about 0.25 tokens per line, about 3.6 cycles, to remove the second-token test in `parse_statement`, which makes 0.7–0.8% of the recorded mispredictions, about 1.3 cycles per line. Parentheses around `if` conditions add two tokens and remove no test.
 
+## Float constants (2026-11-28)
+
+The backend built every float constant other than zero in `x8` with one to four `movz`, `movn` or `movk`, then moved it with `fmov`: two to five instructions, even for 1.0. Since step 3x.4.3 a constant that fits the 8-bit float immediate (±n/16 × 2^e, n from 16 to 31, e from −3 to 4) is one `fmov d, #imm`, and any other loads with `ldr d, [pc + offset]` from a pool placed after the function's trap stubs, as the x86-64 backend does: `f64` entries first, 8-byte aligned, then `f32` entries, a constant reusing an entry among the last 8. The pool is in range wherever the trap stubs are, since a trap's `b.cond` has the same ±1 MB reach.
+
+On the generated corpus, pinned to one core on the Ryzen 9 9900X, the code is 1.4% smaller (14.80 MB against 15.02 MB), of which 0.35 MB is the pool; the instructions take 3.7% fewer bytes. Of the constants loaded, 6,587 take `fmov` and 54,417 the pool. Code generation runs at the same speed (295.0 against 294.4 cycles per line).
+
 ## Not measured
 
 - x86-64.

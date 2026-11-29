@@ -3814,6 +3814,25 @@ place_trap_sites(Emit *e)
     }
 }
 
+static NOINLINE void
+place_literals(Assembler *as)
+{
+    u32 wide = as->wide_literals;
+    u32 pad = wide ? here(as) & 1 : 0;
+    as->code[here(as)] = 0;
+    u32 doubles = here(as) + pad;
+    u32 singles = doubles + 2 * wide;
+    for (u32 k = 0; k < as->nliterals; k++) {
+        const Literal *l = &as->literals[k];
+        u32 slot = l->slot & ~WIDE_LITERAL;
+        bool dbl = (l->slot & WIDE_LITERAL) != 0;
+        u32 at = dbl ? doubles + 2 * slot : singles + slot;
+        memcpy(as->code + at, &l->bits, dbl ? 8 : 4);
+        patch(as, l->fixups, at);
+    }
+    as->at = as->code + singles + (as->nliterals - wide);
+}
+
 static u32
 finish_function(Emit *e, u32 *code)
 {
@@ -3859,6 +3878,9 @@ finish_function(Emit *e, u32 *code)
     }
     if (UNLIKELY(e->symfile != NULL)) {
         place_trap_sites(e);
+    }
+    if (e->as.nliterals) {
+        place_literals(&e->as);
     }
 
     if (frame >= FRAME_LIMIT) {

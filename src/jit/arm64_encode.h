@@ -127,6 +127,8 @@ enum
     OP_FCMP = 0x1E202000u,
     OP_FMOV_FROM_W = 0x1E270000u,
     OP_FMOV_FROM_X = 0x9E670000u,
+    OP_FMOV_IMM = 0x1E201000u,
+    OP_LDR_LITERAL = 0x1C000000u,
     OP_FCVT_TO_D = 0x1E22C000u,
     OP_FCVT_TO_S = 0x1E624000u,
     OP_SCVTF = 0x1E220000u,
@@ -275,6 +277,27 @@ fmov(Assembler *as, u32 d, u32 n)
     }
 }
 
+static NOINLINE void
+load_literal(Assembler *as, u32 reg, u64 bits, bool dbl)
+{
+    u32 slot = dbl ? WIDE_LITERAL : 0;
+    u32 n = as->nliterals < LITERAL_SEARCH ? as->nliterals : LITERAL_SEARCH;
+    u32 k = 0;
+    while (k < n && (as->literals[k].bits != bits || (as->literals[k].slot & WIDE_LITERAL) != slot)) {
+        k++;
+    }
+    if (k == n) {
+        k = as->nliterals;
+        as->literals = grow(as->literals, &as->literals_cap, k + 1, sizeof *as->literals);
+        u32 wide = as->wide_literals;
+        as->literals[k] = (Literal){ bits, 0, dbl ? WIDE_LITERAL | wide : k - wide };
+        as->wide_literals = wide + dbl;
+        as->nliterals = k + 1;
+    }
+    add_fixup(as, &as->literals[k].fixups);
+    put(as, OP_LDR_LITERAL | (u32)dbl << 30 | reg);
+}
+
 static void
 float_imm(Assembler *as, u32 reg, u64 bits, bool is_double)
 {
@@ -282,8 +305,15 @@ float_imm(Assembler *as, u32 reg, u64 bits, bool is_double)
         put(as, (is_double ? OP_FMOV_FROM_X : OP_FMOV_FROM_W) | ZR << 5 | reg);
         return;
     }
-    mov_imm(as, X8, bits, is_double ? SF : 0);
-    put(as, (is_double ? OP_FMOV_FROM_X : OP_FMOV_FROM_W) | X8 << 5 | reg);
+    bool low = is_double ? (bits & 0xFFFFFFFFFFFFull) != 0 : (bits & 0x7FFFF) != 0;
+    u32 high = is_double ? (u32)(bits >> 54) & 0x1FF : (u32)(bits >> 25) & 0x3F;
+    u32 ones = is_double ? 0x0FF : 0x1F;
+    if (!low && (high == ones || high == ones + 1)) {
+        u32 imm8 = (u32)(is_double ? (bits >> 56 & 0x80) | (bits >> 48 & 0x7F) : (bits >> 24 & 0x80) | (bits >> 19 & 0x7F));
+        put(as, OP_FMOV_IMM | (u32)is_double << 22 | imm8 << 13 | reg);
+        return;
+    }
+    load_literal(as, reg, bits, is_double);
 }
 
 static void

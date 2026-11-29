@@ -26,7 +26,8 @@ The owner chose on 2026-11-25 to build the x86-64 development backend and debug 
      - `tzcnt`, `lzcnt`, `shlx`, `shrx`, `sarx` and VEX three-operand float arithmetic run when `cpuid` reports BMI1, LZCNT, BMI2 and AVX, and `make check` runs every program with and without them;
      - float constants load from a pool after each function;
      - functions without calls keep float locals in `xmm8`–`xmm13`;
-     - additions and subtractions that need no flags use `lea` or `neg` and `add`.
+     - additions and subtractions that need no flags use `lea` or `neg` and `add`;
+     - on arm64, float constants take one `fmov` immediate or one `ldr` from the same kind of pool, where they took two to five instructions: its code is 1.4% smaller, at the same speed ([experiments/arm64-backend](../experiments/arm64-backend/README.md)).
 
      Code generation on the corpus takes 337.8 cycles per line against 389.0 (13% fewer; arm64 294.3) and 186.1 instructions per IR instruction against 199.6. The instructions take 2.1% fewer bytes, and the pool adds 0.41 MB to the 17.9 MB. 189 functions agree with the reference interpreter in each run ([experiments/x64-backend](../experiments/x64-backend/README.md)).
 3. **3x.5** Pointers, arrays, structs, slices, bounds checks and stack probes on x86-64. Next.
