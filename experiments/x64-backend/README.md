@@ -171,6 +171,15 @@ The instructions take 2.1% fewer bytes (17.50 MB), and the pool adds 413 KB for 
 - **Speed.** The corpus has no callbacks: its code, its 186.5 instructions per IR instruction and its time are unchanged.
 - **The compiler's translation** (`make real` in experiments/arm64-backend) now compiles on x86-64 up to its first optional, so it becomes the real-code benchmark for this backend after step 3x.7.
 
+## Optionals and errors (step 3x.7.1, 2026-11-29)
+
+- **Two words.** The IR keeps a value optional as two values and two slots, its payload and a `bool`, and an error union as its payload and an error code. Calls pass the two as separate words, as arm64 does: the payload takes the next register of its own class, integer or `xmm`, and the second word the next integer register, each falling to the stack on its own when its registers run out. A result comes back in `rax`, or `xmm0` for a float payload, with the second word in `rdx`, where arm64 uses `x1`.
+- **In memory.** An optional loads and stores its payload, then the flag byte right after it.
+- **In structs.** An optional field of a struct counts its payload's words by their own class and its flag as an integer word, so a `?f64` field fills one `xmm` word and one integer word, as System V classes the C struct `{ double; bool; }`. This is what `optional_c_calls` passes to C.
+- **Tuples** are structs in memory in the IR, so they needed nothing more.
+- **Tests:** 526 functions agree with the reference interpreter, up from 453, and the backend refuses only vectors and 128-bit integers. 55 of arm64's 59 cases pass here, adding `optional_c_calls`, `value_optionals`, `stored_optionals`, `optional_branches`, `error_unions` and `wide_error_codes`. Eleven of twelve deliberate breaks fail the check or the cases: the second word's register in a result and in a return, the float result's register, the second word's argument register and stack offset, the stack area for the pair, the flag's offset in memory, the order of loads when the pointer's register is reused, a struct's flag word, a float payload kept in an integer register, and the payload's class on receipt. The survivor gives an error code the value info of a `bool`, which changes nothing, since every move of the second word is 64 bits wide and comparisons take the IR's width.
+- **Speed.** The corpus has no optionals: the same code, in the same time.
+
 ## Against clang and gcc (2026-11-27)
 
 Measured on the Ryzen 9 9900X, pinned to one core, with clang 22 and gcc 16 under Fedora 44.

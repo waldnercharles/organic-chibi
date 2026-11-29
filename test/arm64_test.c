@@ -7038,9 +7038,7 @@ TEST_SUITE(arm64_tests)
     catch_traps();
     RUN_TEST_CASE(hidden_context);
     RUN_TEST_CASE(calls_into_c);
-#if defined(__aarch64__)
     RUN_TEST_CASE(optional_c_calls);
-#endif
     RUN_TEST_CASE(stack_arguments);
     RUN_TEST_CASE(variadic_calls);
     RUN_TEST_CASE(callbacks);
@@ -7074,12 +7072,12 @@ TEST_SUITE(arm64_tests)
     RUN_TEST_CASE(named_results);
 #if defined(__aarch64__)
     RUN_TEST_CASE(defers);
+#endif
     RUN_TEST_CASE(value_optionals);
     RUN_TEST_CASE(stored_optionals);
     RUN_TEST_CASE(optional_branches);
     RUN_TEST_CASE(error_unions);
     RUN_TEST_CASE(wide_error_codes);
-#endif
     RUN_TEST_CASE(narrow_parameters);
     RUN_TEST_CASE(constant_division);
     RUN_TEST_CASE(differential);

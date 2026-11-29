@@ -5,6 +5,7 @@ static const char
     NO_WIDE[] = "the x86-64 backend doesn't support 128-bit integers yet";
 static const char NO_PAIRS[] = "the x86-64 backend doesn't support optionals, "
                                "errors or tuples yet";
+static const char NO_VECTORS[] = "the x86-64 backend doesn't support vectors yet";
 
 static void
 refuse(Emit *e, const char *why)
@@ -1705,13 +1706,55 @@ move_halves(Emit *e, u32 type, u32 d0, u32 d1, u32 a, u32 b)
     move_into(e, d1, b, false);
 }
 
+static void
+load_value(Emit *e, u8 t, u32 d, u32 p, int32_t offset)
+{
+    if (is_float(t)) {
+        rm(&e->as, precision(bits_of(t) == 64), OP_MOVSD_LOAD, 0, d, p, offset, false);
+        return;
+    }
+    bool s = is_signed(t);
+    switch (bits_of(t)) {
+        case 8:
+            rm(&e->as, 0, s ? OP_MOVSX8 : OP_MOVZX8, 0, d, p, offset, false);
+            break;
+        case 16:
+            rm(&e->as, 0, s ? OP_MOVSX16 : OP_MOVZX16, 0, d, p, offset, false);
+            break;
+        case 32: rm(&e->as, 0, OP_MOV_R_RM, 0, d, p, offset, false); break;
+        default: rm(&e->as, 0, OP_MOV_R_RM, 1, d, p, offset, false); break;
+    }
+}
+
+static void
+store_value(Emit *e, u8 t, u32 r, u32 p, int32_t offset)
+{
+    if (is_float(t)) {
+        rm(&e->as, precision(bits_of(t) == 64), OP_MOVSD_STORE, 0, r, p, offset, false);
+        return;
+    }
+    switch (bits_of(t)) {
+        case 8: rm(&e->as, 0, OP_MOV_RM_R8, 0, r, p, offset, byte_reg(r)); break;
+        case 16: rm(&e->as, PREFIX_16, OP_MOV_RM_R, 0, r, p, offset, false); break;
+        case 32: rm(&e->as, 0, OP_MOV_RM_R, 0, r, p, offset, false); break;
+        default: rm(&e->as, 0, OP_MOV_RM_R, 1, r, p, offset, false); break;
+    }
+}
+
 static NOINLINE void
 store_flagged(Emit *e, u32 type, u32 a, u32 b)
 {
-    (void)type;
-    (void)a;
-    (void)b;
-    refuse(e, NO_PAIRS);
+    const u32 *x = e->ir->extra + e->fn->first_extra + b;
+    u8 t = e->info[type];
+    int32_t size = (int32_t)check_type_size(e->c, e->c->types.arg0[type]);
+    u32 p = fetch(e, a, SCRATCH);
+    u32 r = fetch(e, x[0], is_float(t) ? XMM15 : SCRATCH2);
+    store_value(e, t, r, p, 0);
+    release(e, x[0]);
+    u32 f = fetch(e, x[1], SCRATCH2);
+    rm(&e->as, 0, OP_MOV_RM_R8, 0, f, p, size, byte_reg(f));
+    release(e, x[1]);
+    release(e, a);
 }
 
 static void
@@ -1766,6 +1809,12 @@ mark_words(const Emit *e, u32 type, u64 offset, u32 *ints)
         for (u32 m = first; m < first + e->c->decls.member_counts[decl]; m++) {
             mark_words(e, e->c->members[m].type, offset + check_member_offset(e->c, decl, m), ints);
         }
+        return;
+    }
+    if (check_is_flag_optional(e->c, type)) {
+        u32 payload = t->arg0[type];
+        mark_words(e, payload, offset, ints);
+        *ints |= 1u << ((offset + check_type_size(e->c, payload)) / 8);
         return;
     }
     for (u64 w = offset / 8; w <= (offset + size - 1) / 8; w++) {
@@ -1913,7 +1962,10 @@ static const char *
 unsupported(const Emit *e, u32 type)
 {
     u8 t = e->info[type];
-    return (t & INFO_WIDE) == INFO_WIDE ? NO_WIDE : (t & INFO_MEMORY) ? NO_MEMORY : NO_PAIRS;
+    return (t & INFO_WIDE) == INFO_WIDE       ? NO_WIDE
+         : (t & INFO_VECTOR) == INFO_VECTOR ? NO_VECTORS
+         : (t & INFO_MEMORY)                ? NO_MEMORY
+                                            : NO_PAIRS;
 }
 
 static bool
@@ -1934,6 +1986,7 @@ enum
     ARG_FLOAT,
     ARG_PAIR,
     ARG_STRUCT,
+    ARG_HALVES,
     ARG_REFUSED,
     STACK_ARG = 0x80000000u,
 };
@@ -1952,11 +2005,25 @@ arg_class(const Emit *e, u32 type)
     if ((t & INFO_MEMORY) && !(t & INFO_UNSUPPORTED)) {
         return ARG_STRUCT;
     }
-    if ((t & (INFO_MEMORY | INFO_UNSUPPORTED)) || check_is_flag_optional(e->c, type) ||
-        check_is_error_pair(e->c, type)) {
+    if (t & (INFO_MEMORY | INFO_UNSUPPORTED)) {
         return ARG_REFUSED;
     }
+    if (check_is_flag_optional(e->c, type) || check_is_error_pair(e->c, type)) {
+        return ARG_HALVES;
+    }
     return is_float(t) ? ARG_FLOAT : ARG_INT;
+}
+
+static u32
+first_class(const Emit *e, u32 type)
+{
+    return is_float(e->info[type]) ? ARG_FLOAT : ARG_INT;
+}
+
+static u8
+second_info(const Emit *e, u32 type)
+{
+    return e->info[check_is_flag_optional(e->c, type) ? TYPE_ID_BOOL : TYPE_ID_ERROR];
 }
 
 static bool
@@ -2046,6 +2113,12 @@ stack_args(const Emit *e, u32 at)
     u32 j = 1;
     for (u32 k = 0; k < params[-1]; k++) {
         u32 cls = arg_class(e, params[k]);
+        if (cls == ARG_HALVES) {
+            place_arg(used, first_class(e, params[k]));
+            place_arg(used, ARG_INT);
+            j += 2;
+            continue;
+        }
         place_param(e, used, params[k], cls);
         j += cls == ARG_PAIR ? 2 : 1;
     }
@@ -2066,6 +2139,33 @@ store_arg(Emit *e, u32 at, u32 x, u8 info, u32 word)
         rm(&e->as, precision(bits_of(info) == 64), OP_MOVSD_STORE, 0, r, RSP, to, false);
     } else {
         rm(&e->as, 0, OP_MOV_RM_R, 1, r, RSP, to, false);
+    }
+}
+
+static NOINLINE void
+store_halves(Emit *e, u32 type, const u32 *x, u32 used[3])
+{
+    u32 at0 = place_arg(used, first_class(e, type));
+    u32 at1 = place_arg(used, ARG_INT);
+    if (at0 & STACK_ARG) {
+        store_arg(e, at0, x[0], e->info[type], 0);
+    }
+    if (at1 & STACK_ARG) {
+        store_arg(e, at1, x[1], second_info(e, type), 0);
+    }
+}
+
+static NOINLINE void
+pass_halves(Emit *e, u32 type, const u32 *x, u32 used[3])
+{
+    u32 cls = first_class(e, type);
+    u32 at0 = place_arg(used, cls);
+    u32 at1 = place_arg(used, ARG_INT);
+    if (!(at0 & STACK_ARG)) {
+        move_into(e, cls == ARG_FLOAT ? at0 : INT_ARG_REGS[at0], x[0], cls == ARG_FLOAT);
+    }
+    if (!(at1 & STACK_ARG)) {
+        move_into(e, INT_ARG_REGS[at1], x[1], false);
     }
 }
 
@@ -2101,6 +2201,11 @@ pass_args(Emit *e, const u32 *params, const u32 *args, u32 first)
     u32 j = 1;
     for (u32 k = 0; k < params[-1] && scan; k++) {
         u32 cls = arg_class(e, params[k]);
+        if (cls == ARG_HALVES) {
+            store_halves(e, params[k], args + j, used);
+            j += 2;
+            continue;
+        }
         u32 halves = cls == ARG_PAIR ? 2 : 1;
         u32 at = place_param(e, used, params[k], cls);
         if (cls == ARG_STRUCT && (at & STACK_ARG)) {
@@ -2126,6 +2231,11 @@ pass_args(Emit *e, const u32 *params, const u32 *args, u32 first)
             refuse(e, unsupported(e, params[k]));
             return used[1];
         }
+        if (cls == ARG_HALVES) {
+            pass_halves(e, params[k], args + j, used);
+            j += 2;
+            continue;
+        }
         u32 halves = cls == ARG_PAIR ? 2 : 1;
         u32 at = place_param(e, used, params[k], cls);
         if (cls == ARG_STRUCT) {
@@ -2145,6 +2255,18 @@ pass_args(Emit *e, const u32 *params, const u32 *args, u32 first)
         move_variadic(e, args, j, used);
     }
     return used[1];
+}
+
+static NOINLINE void
+halves_result(Emit *e, u32 i, u32 type)
+{
+    u8 t = e->info[type];
+    if (is_float(t)) {
+        move_reg(&e->as, half_result(e, i, 0, t), 0, true);
+    } else {
+        mov_rr(&e->as, 1, half_result(e, i, 0, t), RAX);
+    }
+    mov_rr(&e->as, 1, half_result(e, i, 1, second_info(e, type)), RDX);
 }
 
 static ALWAYS_INLINE void
@@ -2194,6 +2316,10 @@ call(Emit *e, u32 i, u32 type, u32 decl, u32 b, const Native *n, u32 ints)
         mov_rr(&e->as, 1, half_result(e, i, 1, e->info[TYPE_ID_I64]), RDX);
         return;
     }
+    if (check_is_flag_optional(e->c, type) || check_is_error_pair(e->c, type)) {
+        halves_result(e, i, type);
+        return;
+    }
     u32 d = result(e, i, t);
     if (!ints && !is_float(t)) {
         take_from_c(e, t, d, RAX);
@@ -2227,6 +2353,22 @@ hold_struct(Emit *e, u32 i, u32 a)
     e->vinfo[i] = INFO_MEMORY | 3;
 }
 
+static NOINLINE void
+load_flagged(Emit *e, u32 i, u32 p, u32 type)
+{
+    u8 t = e->info[type];
+    int32_t size = (int32_t)check_type_size(e->c, e->c->types.arg0[type]);
+    u32 d0 = half_result(e, i, 0, t);
+    u32 d1 = half_result(e, i, 1, e->info[TYPE_ID_BOOL]);
+    if (!is_float(t) && d0 == p) {
+        rm(&e->as, 0, OP_MOVZX8, 0, d1, p, size, false);
+        load_value(e, t, d0, p, 0);
+        return;
+    }
+    load_value(e, t, d0, p, 0);
+    rm(&e->as, 0, OP_MOVZX8, 0, d1, p, size, false);
+}
+
 static void
 load_at(Emit *e, u32 i, u32 type, u32 a)
 {
@@ -2241,28 +2383,21 @@ load_at(Emit *e, u32 i, u32 type, u32 a)
         hold_struct(e, i, a);
         return;
     }
+    if (cls == ARG_HALVES && !check_is_flag_optional(e->c, type)) {
+        refuse(e, NO_PAIRS);
+        return;
+    }
     u32 p = fetch(e, a, SCRATCH);
     release(e, a);
     if (pair) {
         load_pair(e, i, p, t);
         return;
     }
-    u32 d = result(e, i, t);
-    if (is_float(t)) {
-        rm(&e->as, precision(bits_of(t) == 64), OP_MOVSD_LOAD, 0, d, p, 0, false);
+    if (cls == ARG_HALVES) {
+        load_flagged(e, i, p, type);
         return;
     }
-    bool s = is_signed(t);
-    switch (bits_of(t)) {
-        case 8:
-            rm(&e->as, 0, s ? OP_MOVSX8 : OP_MOVZX8, 0, d, p, 0, false);
-            break;
-        case 16:
-            rm(&e->as, 0, s ? OP_MOVSX16 : OP_MOVZX16, 0, d, p, 0, false);
-            break;
-        case 32: rm(&e->as, 0, OP_MOV_R_RM, 0, d, p, 0, false); break;
-        default: rm(&e->as, 0, OP_MOV_R_RM, 1, d, p, 0, false); break;
-    }
+    load_value(e, t, result(e, i, t), p, 0);
 }
 
 static void
@@ -2276,19 +2411,14 @@ store_at(Emit *e, u32 type, u32 a, u32 b)
     if (is_float(t)) {
         u32 r = fetch(e, b, XMM15);
         u32 p = fetch(e, a, SCRATCH);
-        rm(&e->as, precision(bits_of(t) == 64), OP_MOVSD_STORE, 0, r, p, 0, false);
+        store_value(e, t, r, p, 0);
         release(e, a);
         release(e, b);
         return;
     }
     u32 p = fetch(e, a, SCRATCH);
     u32 r = fetch(e, b, SCRATCH2);
-    switch (bits_of(t)) {
-        case 8: rm(&e->as, 0, OP_MOV_RM_R8, 0, r, p, 0, byte_reg(r)); break;
-        case 16: rm(&e->as, PREFIX_16, OP_MOV_RM_R, 0, r, p, 0, false); break;
-        case 32: rm(&e->as, 0, OP_MOV_RM_R, 0, r, p, 0, false); break;
-        default: rm(&e->as, 0, OP_MOV_RM_R, 1, r, p, 0, false); break;
-    }
+    store_value(e, t, r, p, 0);
     release(e, a);
     release(e, b);
 }
@@ -2411,6 +2541,21 @@ outgoing_bytes(const Emit *e)
     return 8 * most;
 }
 
+static void
+keep_slot(Emit *e, u32 s, u32 at, u32 fixed, u32 *kept, u32 *room)
+{
+    if (*room == 0 || (at & STACK_ARG)) {
+        return;
+    }
+    u32 r = INT_ARG_REGS[at];
+    u32 w = e->slots[s].weight;
+    if (!((fixed >> r) & 1) && w != 0 && w != WEIGHT_ADDRESSED) {
+        e->slot_regs[s] = (u8)r;
+        *kept |= 1u << r;
+        (*room)--;
+    }
+}
+
 static u32
 keep_params(Emit *e)
 {
@@ -2427,18 +2572,24 @@ keep_params(Emit *e)
         if (cls == ARG_REFUSED) {
             break;
         }
-        u32 at = place_param(e, used, type, cls);
-        u32 halves = cls == ARG_PAIR ? 2 : cls == ARG_INT;
-        for (u32 h = 0; h < halves && !(at & STACK_ARG) && room; h++) {
-            u32 r = INT_ARG_REGS[at + h];
-            u32 w = slots[p + h].weight;
-            if (!((fixed >> r) & 1) && w != 0 && w != WEIGHT_ADDRESSED) {
-                e->slot_regs[p + h] = (u8)r;
-                kept |= 1u << r;
-                room--;
+        if (cls == ARG_HALVES) {
+            u32 first = first_class(e, type);
+            u32 at = place_arg(used, first);
+            if (first == ARG_INT) {
+                keep_slot(e, p, at, fixed, &kept, &room);
             }
+            p++;
+            keep_slot(e, p, place_arg(used, ARG_INT), fixed, &kept, &room);
+            continue;
         }
-        p += cls == ARG_PAIR;
+        u32 at = place_param(e, used, type, cls);
+        if (cls == ARG_INT || cls == ARG_PAIR) {
+            keep_slot(e, p, at, fixed, &kept, &room);
+        }
+        if (cls == ARG_PAIR) {
+            p++;
+            keep_slot(e, p, at + 1, fixed, &kept, &room);
+        }
     }
     return kept;
 }
@@ -2585,6 +2736,13 @@ begin_function(Emit *e, Code *code)
             refuse(e, unsupported(e, type));
             return;
         }
+        if (cls == ARG_HALVES) {
+            u32 first = first_class(e, type);
+            receive_param(e, p, place_arg(used, first), first == ARG_FLOAT);
+            p++;
+            receive_param(e, p, place_arg(used, ARG_INT), false);
+            continue;
+        }
         u32 at = place_param(e, used, type, cls);
         if (cls == ARG_STRUCT) {
             receive_struct(e, p, at);
@@ -2644,6 +2802,10 @@ return_value(Emit *e, u32 type, u32 a, u32 b)
         move_pair(e, RAX, RDX, a, b);
         return;
     }
+    if (check_is_flag_optional(e->c, type) || check_is_error_pair(e->c, type)) {
+        move_halves(e, type, is_float(e->info[type]) ? 0 : RAX, RDX, a, b);
+        return;
+    }
     if (arg_class(e, type) == ARG_STRUCT) {
         return_struct(e, type, a);
         return;
@@ -2661,11 +2823,10 @@ lanes(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b, const Native *n)
 {
     (void)i;
     (void)kind;
-    (void)type;
     (void)a;
     (void)b;
     (void)n;
-    refuse(e, NO_PAIRS);
+    refuse(e, unsupported(e, type));
 }
 
 static u32
@@ -2904,7 +3065,7 @@ emit_adapter(Emit *e, u32 decl, const Native *n)
     u32 out[3] = { FIRST_INT_ARG + hidden, 0, 0 };
     for (u32 k = 0; k < params[-1]; k++) {
         u32 cls = arg_class(e, params[k]);
-        if (cls == ARG_REFUSED) {
+        if (cls == ARG_REFUSED || cls == ARG_HALVES) {
             refuse(e, unsupported(e, params[k]));
             return;
         }
