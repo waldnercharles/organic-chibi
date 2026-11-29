@@ -1175,6 +1175,46 @@ can_take_over(const Emit *e, u32 i, u32 a)
     return !(a & IR_CONST) && e->regs[a] != NO_REG && !consumed_next(e, i);
 }
 
+static u8
+half_target(const Emit *e, u32 i, u32 half)
+{
+    u32 at = i + 2;
+    if (at + half >= e->fn->count) {
+        return NO_REG;
+    }
+    u32 g = e->fn->first + at;
+    u32 s = g + half;
+    if (e->ir->kinds[g] != IR_STORE || e->ir->kinds[s] != IR_STORE || e->ir->bs[s] != i + half) {
+        return NO_REG;
+    }
+    u8 h = e->slot_regs[e->ir->as[s]];
+    return h != NO_REG && !aliased(e, h) ? h : NO_REG;
+}
+
+static u32
+half_result(Emit *e, u32 i, u32 half, u8 info)
+{
+    u8 h = half_target(e, i, half);
+    if (h == NO_REG) {
+        return alloc(e, i + half, info);
+    }
+    add_alias(e, i + half, h, info);
+    return h & 31u;
+}
+
+static void
+move_half(Emit *e, u32 i, u32 half, u8 info, u32 x)
+{
+    u8 h = half_target(e, i, half);
+    if (h == NO_REG && !(x & IR_CONST) && e->regs[x] != NO_REG) {
+        take_over(e, x, i + half, info);
+        return;
+    }
+    u32 r = fetch(e, x, SCRATCH);
+    release(e, x);
+    mov_rr(&e->as, 1, half_result(e, i, half, info), r);
+}
+
 static NOINLINE void
 bitcast_to(Emit *e, u32 i, u32 to, u32 a)
 {
@@ -1347,22 +1387,132 @@ index_address(Emit *e, u32 i, u32 type, u32 a, u32 b)
 static NOINLINE void
 index_len(Emit *e, u32 i, u32 type, u32 a, u32 b)
 {
-    (void)i;
-    (void)type;
-    (void)a;
-    (void)b;
-    refuse(e, NO_MEMORY);
+    const u32 *x = e->ir->extra + e->fn->first_extra + b;
+    u32 len = x[0];
+    u32 at = x[1];
+    u64 size = check_type_size(e->c, e->c->types.arg0[type]);
+    if (at & IR_CONST) {
+        u64 k = constant_bits(e, at);
+        u32 n = fetch(e, len, SCRATCH2);
+        check_bound(e, n, k, CC_BE);
+        release(e, len);
+        offset_address(e, i, e->info[type], a, k * size);
+        return;
+    }
+
+    u32 r = fetch_index(e, at, SCRATCH2);
+    if (len & IR_CONST) {
+        check_bound(e, r, constant_bits(e, len), CC_AE);
+    } else {
+        u32 n = fetch(e, len, SCRATCH);
+        alu_rr(&e->as, ALU_CMP, 1, r, n);
+        trap_if(e, CC_AE, TRAP_BOUNDS);
+        release(e, len);
+    }
+    r = scale_index(e, r, size);
+    u32 p = fetch(e, a, SCRATCH);
+    release(e, a);
+    release(e, at);
+    u32 d = result(e, i, e->info[type]);
+    scaled_address(e, d, p, r, size);
+}
+
+static void
+check_order(Emit *e, u32 x, u32 y)
+{
+    if ((x & IR_CONST) && ((y & IR_CONST) || constant_bits(e, x) == 0)) {
+        return;
+    }
+    if (x & IR_CONST) {
+        check_bound(e, fetch_index(e, y, SCRATCH2), constant_bits(e, x), CC_B);
+        return;
+    }
+    u32 r = fetch_index(e, x, SCRATCH2);
+    if (y & IR_CONST) {
+        check_bound(e, r, constant_bits(e, y), CC_A);
+        return;
+    }
+    alu_rr(&e->as, ALU_CMP, 1, r, fetch_index(e, y, SCRATCH));
+    trap_if(e, CC_A, TRAP_BOUNDS);
+}
+
+static void
+add_offset(Emit *e, u32 d, u32 p, u64 offset)
+{
+    if (!fits32((int64_t)offset)) {
+        mov_imm(&e->as, SCRATCH2, offset, 1);
+        lea_index(&e->as, 1, d, p, SCRATCH2, 0);
+    } else if (offset == 0) {
+        mov_rr(&e->as, 1, d, p);
+    } else {
+        lea(&e->as, d, p, (int32_t)offset);
+    }
+}
+
+static void
+subtract_from(Emit *e, u32 d, u32 r, u64 k)
+{
+    mov_rr(&e->as, 1, d, r);
+    if (fits32((int64_t)k)) {
+        alu_imm(&e->as, ALU_SUB, 1, d, (int32_t)k);
+        return;
+    }
+    mov_imm(&e->as, SCRATCH, k, 1);
+    alu_rr(&e->as, ALU_SUB, 1, d, SCRATCH);
 }
 
 static NOINLINE void
 slice(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
 {
-    (void)i;
-    (void)kind;
-    (void)type;
-    (void)a;
-    (void)b;
-    refuse(e, NO_MEMORY);
+    const u32 *x = e->ir->extra + e->fn->first_extra + b;
+    u32 len = x[0];
+    u32 lo = x[1];
+    u32 hi = kind == IR_SLICE ? x[2] : len;
+    u64 size = check_type_size(e->c, e->c->types.arg0[type]);
+    u8 t = e->info[type];
+    u8 n = e->info[TYPE_ID_I64];
+    if (kind == IR_SLICE) {
+        check_order(e, hi, len);
+        release(e, len);
+    }
+    check_order(e, lo, hi);
+
+    if (lo & IR_CONST) {
+        u64 k = constant_bits(e, lo);
+        if (hi & IR_CONST) {
+            mov_imm(&e->as, half_result(e, i, 1, n), constant_bits(e, hi) - k, 1);
+        } else if (k == 0) {
+            move_half(e, i, 1, n, hi);
+        } else {
+            u32 r = fetch_index(e, hi, SCRATCH2);
+            release(e, hi);
+            subtract_from(e, half_result(e, i, 1, n), r, k);
+        }
+        if (k == 0) {
+            move_half(e, i, 0, t, a);
+        } else {
+            u32 p = fetch(e, a, SCRATCH);
+            release(e, a);
+            add_offset(e, half_result(e, i, 0, t), p, k * size);
+        }
+        return;
+    }
+
+    u32 d0 = half_result(e, i, 0, t);
+    u32 d1 = half_result(e, i, 1, n);
+    u32 r = fetch_index(e, lo, SCRATCH2);
+    if (hi & IR_CONST) {
+        mov_imm(&e->as, d1, constant_bits(e, hi), 1);
+    } else {
+        mov_rr(&e->as, 1, d1, fetch_index(e, hi, SCRATCH));
+    }
+    alu_rr(&e->as, ALU_SUB, 1, d1, r);
+    r = scale_index(e, r, size);
+    u32 p = fetch(e, a, SCRATCH);
+    scaled_address(e, d0, p, r, size);
+    release(e, a);
+    release(e, lo);
+    release(e, hi);
 }
 
 static void
@@ -1498,15 +1648,43 @@ move_into(Emit *e, u32 d, u32 x, bool fl)
     release(e, x);
 }
 
+static bool
+in_register(const Emit *e, u32 x, u32 r)
+{
+    if (x & IR_CONST) {
+        return false;
+    }
+    u8 h = e->regs[x];
+    return h != NO_REG && (h >= ALIAS ? h - ALIAS : h) == r;
+}
+
+static void
+move_pair(Emit *e, u32 d0, u32 d1, u32 a, u32 b)
+{
+    if (in_register(e, a, d1) && in_register(e, b, d0)) {
+        mov_rr(&e->as, 1, SCRATCH, d0);
+        mov_rr(&e->as, 1, d0, d1);
+        mov_rr(&e->as, 1, d1, SCRATCH);
+        release(e, a);
+        release(e, b);
+    } else if (in_register(e, b, d0)) {
+        move_into(e, d1, b, false);
+        move_into(e, d0, a, false);
+    } else {
+        move_into(e, d0, a, false);
+        move_into(e, d1, b, false);
+    }
+}
+
 static NOINLINE void
 move_halves(Emit *e, u32 type, u32 d0, u32 d1, u32 a, u32 b)
 {
-    (void)type;
-    (void)d0;
-    (void)d1;
-    (void)a;
-    (void)b;
-    refuse(e, NO_PAIRS);
+    if (!is_float(e->info[type])) {
+        move_pair(e, d0, d1, a, b);
+        return;
+    }
+    move_into(e, d0, a, true);
+    move_into(e, d1, b, false);
 }
 
 static NOINLINE void
@@ -1518,12 +1696,27 @@ store_flagged(Emit *e, u32 type, u32 a, u32 b)
     refuse(e, NO_PAIRS);
 }
 
+static void
+store_word(Emit *e, u32 p, int32_t offset, u32 x)
+{
+    int32_t imm = 0;
+    if (imm_operand(e, x, 1, &imm)) {
+        rm_imm(&e->as, 0, OP_MOV_RM_IMM, 1, 0, p, offset, (u32)imm, 4);
+        return;
+    }
+    u32 r = fetch(e, x, SCRATCH2);
+    rm(&e->as, 0, OP_MOV_RM_R, 1, r, p, offset, false);
+    release(e, x);
+}
+
 static NOINLINE void
 store_pair(Emit *e, u32 a, u32 b)
 {
-    (void)a;
-    (void)b;
-    refuse(e, NO_PAIRS);
+    const u32 *x = e->ir->extra + e->fn->first_extra + b;
+    u32 p = fetch(e, a, SCRATCH);
+    store_word(e, p, 0, x[0]);
+    store_word(e, p, 8, x[1]);
+    release(e, a);
 }
 
 static NOINLINE u32
@@ -1581,62 +1774,120 @@ plain_value(const Emit *e, u32 type)
     return plain_int(e, type) || (is_float(t) && !(t & (INFO_MEMORY | INFO_UNSUPPORTED)));
 }
 
+static const char *
+unsupported(const Emit *e, u32 type)
+{
+    u8 t = e->info[type];
+    return (t & INFO_WIDE) == INFO_WIDE ? NO_WIDE : (t & INFO_MEMORY) ? NO_MEMORY : NO_PAIRS;
+}
+
+static bool
+plain_slice(const Emit *e, u32 type)
+{
+    return e->c->types.kinds[type] == TYPE_SLICE;
+}
+
 static const u32 *
 param_types(const Emit *e, u32 decl)
 {
     return e->c->lists + e->c->types.arg0[e->c->decls.types[decl]] + 1;
 }
 
+enum
+{
+    ARG_INT,
+    ARG_FLOAT,
+    ARG_PAIR,
+    ARG_REFUSED,
+    STACK_ARG = 0x80000000u,
+};
+
 static u32
-stack_args(const Emit *e, u32 decl, u32 n)
+arg_class(const Emit *e, u32 type)
+{
+    u8 t = e->info[type];
+    if (t & INFO_PAIR) {
+        return plain_slice(e, type) ? ARG_PAIR : ARG_REFUSED;
+    }
+    if ((t & (INFO_MEMORY | INFO_UNSUPPORTED)) || check_is_flag_optional(e->c, type) ||
+        check_is_error_pair(e->c, type)) {
+        return ARG_REFUSED;
+    }
+    return is_float(t) ? ARG_FLOAT : ARG_INT;
+}
+
+static bool
+passable(const Emit *e, u32 type)
+{
+    return arg_class(e, type) != ARG_REFUSED;
+}
+
+static u32
+place_arg(u32 used[3], u32 cls)
+{
+    if (cls == ARG_PAIR) {
+        if (used[0] + 2 <= INT_ARGS) {
+            used[0] += 2;
+            return used[0] - 2;
+        }
+        used[2] += 2;
+        return STACK_ARG | (used[2] - 2);
+    }
+    bool fl = cls == ARG_FLOAT;
+    if (used[fl] < (fl ? FLOAT_ARGS : INT_ARGS)) {
+        return used[fl]++;
+    }
+    return STACK_ARG | used[2]++;
+}
+
+static u32
+stack_args(const Emit *e, u32 decl)
 {
     const u32 *params = param_types(e, decl);
-    u32 floats = 0;
-    for (u32 k = 0; k < n; k++) {
-        floats += is_float(e->info[params[k]]) != 0;
+    u32 used[3] = { FIRST_INT_ARG, 0, 0 };
+    for (u32 k = 0; k < params[-1]; k++) {
+        place_arg(used, arg_class(e, params[k]));
     }
-    u32 ints = FIRST_INT_ARG + n - floats;
-    return (ints > INT_ARGS ? ints - INT_ARGS : 0) + (floats > FLOAT_ARGS ? floats - FLOAT_ARGS : 0);
+    return used[2];
 }
 
 static void
-pass_args(Emit *e, u32 decl, const u32 *args)
+pass_args(Emit *e, const u32 *params, const u32 *args)
 {
-    const u32 *params = param_types(e, decl);
-    u32 ints = FIRST_INT_ARG;
-    u32 floats = 0;
-    u32 stack = 0;
-    for (u32 j = 1; j <= args[0]; j++) {
-        u8 t = e->info[params[j - 1]];
-        bool fl = is_float(t);
-        u32 *used = fl ? &floats : &ints;
-        u32 room = fl ? FLOAT_ARGS : INT_ARGS;
-        if ((*used)++ < room) {
-            continue;
+    u32 used[3] = { FIRST_INT_ARG, 0, 0 };
+    for (u32 k = 0, j = 1; k < params[-1] && args[0] + FIRST_INT_ARG > INT_ARGS; k++) {
+        u32 cls = arg_class(e, params[k]);
+        u32 halves = cls == ARG_PAIR ? 2 : 1;
+        u32 at = place_arg(used, cls);
+        for (u32 h = 0; h < halves && (at & STACK_ARG); h++) {
+            bool fl = cls == ARG_FLOAT;
+            u32 r = fetch(e, args[j + h], fl ? XMM15 : SCRATCH);
+            release(e, args[j + h]);
+            int32_t to = (int32_t)(8 * ((at & ~STACK_ARG) + h));
+            if (fl) {
+                rm(&e->as, precision(bits_of(e->info[params[k]]) == 64), OP_MOVSD_STORE, 0, r, RSP, to, false);
+            } else {
+                rm(&e->as, 0, OP_MOV_RM_R, 1, r, RSP, to, false);
+            }
         }
-        u32 r = fetch(e, args[j], fl ? XMM15 : SCRATCH);
-        release(e, args[j]);
-        int32_t at = (int32_t)(8 * stack++);
-        if (fl) {
-            rm(&e->as, precision(bits_of(t) == 64), OP_MOVSD_STORE, 0, r, RSP, at, false);
-        } else {
-            rm(&e->as, 0, OP_MOV_RM_R, 1, r, RSP, at, false);
-        }
+        j += halves;
     }
-    ints = FIRST_INT_ARG;
-    floats = 0;
-    for (u32 j = 1; j <= args[0]; j++) {
-        if (is_float(e->info[params[j - 1]])) {
-            if (floats < FLOAT_ARGS) {
-                move_into(e, floats, args[j], true);
-            }
-            floats++;
-        } else {
-            if (ints < INT_ARGS) {
-                move_into(e, INT_ARG_REGS[ints], args[j], false);
-            }
-            ints++;
+    used[0] = FIRST_INT_ARG;
+    used[1] = 0;
+    used[2] = 0;
+    for (u32 k = 0, j = 1; k < params[-1]; k++) {
+        u32 cls = arg_class(e, params[k]);
+        if (cls == ARG_REFUSED) {
+            refuse(e, unsupported(e, params[k]));
+            return;
         }
+        u32 halves = cls == ARG_PAIR ? 2 : 1;
+        u32 at = place_arg(used, cls);
+        for (u32 h = 0; h < halves && !(at & STACK_ARG); h++) {
+            bool fl = cls == ARG_FLOAT;
+            move_into(e, fl ? at : INT_ARG_REGS[at + h], args[j + h], fl);
+        }
+        j += halves;
     }
 }
 
@@ -1648,21 +1899,14 @@ call(Emit *e, u32 i, u32 type, u32 decl, u32 b, const Native *n, u32 ints)
         return;
     }
     const u32 *args = e->ir->extra + e->fn->first_extra + b;
-    if (type != TYPE_ID_VOID && !plain_value(e, type)) {
-        refuse(e, NO_PAIRS);
+    if (type != TYPE_ID_VOID && !passable(e, type)) {
+        refuse(e, unsupported(e, type));
         return;
-    }
-    for (u32 j = 1; j <= args[0]; j++) {
-        u8 t = operand_info(e, args[j]);
-        if (t & (INFO_MEMORY | INFO_PAIR)) {
-            refuse(e, NO_MEMORY);
-            return;
-        }
     }
 
     save_for_call(e, ~e->free_int & INT_POOL, false);
     save_for_call(e, ~e->free_float & FLOAT_POOL, true);
-    pass_args(e, decl, args);
+    pass_args(e, param_types(e, decl), args);
     if (e->called || inside_loop(e)) {
         rm(&e->as, 0, OP_MOV_R_RM, 1, RDI, RBP, -8, false);
         e->context_saved = true;
@@ -1670,23 +1914,48 @@ call(Emit *e, u32 i, u32 type, u32 decl, u32 b, const Native *n, u32 ints)
     e->called = true;
     call_through(&e->as, (u64)(uintptr_t)(n->entries + decl));
 
-    if (type != TYPE_ID_VOID) {
-        u8 t = e->info[type];
-        u32 d = result(e, i, t);
-        move_reg(&e->as, d, is_float(t) ? 0 : RAX, is_float(t));
+    if (type == TYPE_ID_VOID) {
+        return;
     }
+    u8 t = e->info[type];
+    if (t & INFO_PAIR) {
+        mov_rr(&e->as, 1, half_result(e, i, 0, t), RAX);
+        mov_rr(&e->as, 1, half_result(e, i, 1, e->info[TYPE_ID_I64]), RDX);
+        return;
+    }
+    u32 d = result(e, i, t);
+    move_reg(&e->as, d, is_float(t) ? 0 : RAX, is_float(t));
+}
+
+static NOINLINE void
+load_pair(Emit *e, u32 i, u32 p, u8 t)
+{
+    u32 d0 = half_result(e, i, 0, t);
+    u32 d1 = half_result(e, i, 1, e->info[TYPE_ID_I64]);
+    if (d0 == p) {
+        rm(&e->as, 0, OP_MOV_R_RM, 1, d1, p, 8, false);
+        rm(&e->as, 0, OP_MOV_R_RM, 1, d0, p, 0, false);
+        return;
+    }
+    rm(&e->as, 0, OP_MOV_R_RM, 1, d0, p, 0, false);
+    rm(&e->as, 0, OP_MOV_R_RM, 1, d1, p, 8, false);
 }
 
 static void
 load_at(Emit *e, u32 i, u32 type, u32 a)
 {
     u8 t = e->info[type];
-    if (!plain_value(e, type)) {
-        refuse(e, NO_MEMORY);
+    bool pair = plain_slice(e, type);
+    if (!passable(e, type)) {
+        refuse(e, unsupported(e, type));
         return;
     }
     u32 p = fetch(e, a, SCRATCH);
     release(e, a);
+    if (pair) {
+        load_pair(e, i, p, t);
+        return;
+    }
     u32 d = result(e, i, t);
     if (is_float(t)) {
         rm(&e->as, precision(bits_of(t) == 64), OP_MOVSD_LOAD, 0, d, p, 0, false);
@@ -1843,7 +2112,7 @@ outgoing_bytes(const Emit *e)
         if (e->ir->kinds[at] != IR_CALL) {
             continue;
         }
-        u32 n = stack_args(e, e->ir->as[at], e->ir->extra[fn->first_extra + e->ir->bs[at]]);
+        u32 n = stack_args(e, e->ir->as[at]);
         if (n > most) {
             most = n;
         }
@@ -1908,6 +2177,43 @@ param_address(Emit *e, u32 i, u32 p, u8 info)
 }
 
 static void
+receive_param(Emit *e, u32 p, u32 at, bool fl)
+{
+    const IrSlot *slots = e->slots;
+    u8 info = e->info[slots[p].type];
+    bool in_reg = !(at & STACK_ARG);
+    int32_t from = (int32_t)(16 + 8 * (at & ~STACK_ARG));
+    u8 h = e->slot_regs[p];
+    if (h == NO_REG && !slots[p].weight) {
+        return;
+    }
+    if (fl) {
+        u32 r = at;
+        if (!in_reg) {
+            e->wide_record = true;
+            r = h != NO_REG ? h & 31u : XMM15;
+            rm(&e->as, precision(bits_of(info) == 64), OP_MOVSD_LOAD, 0, r, RBP, from, false);
+        }
+        if (h != NO_REG) {
+            move_reg(&e->as, h & 31u, r, true);
+        } else {
+            store_typed(&e->as, info, r, e->slot_offsets[p]);
+        }
+        return;
+    }
+    u32 r = h != NO_REG ? h : SCRATCH;
+    if (in_reg) {
+        normalize(e, info, r, INT_ARG_REGS[at]);
+    } else {
+        e->wide_record = true;
+        rm(&e->as, 0, OP_MOV_R_RM, 1, r, RBP, from, false);
+    }
+    if (h == NO_REG) {
+        store_typed(&e->as, info, r, e->slot_offsets[p]);
+    }
+}
+
+static void
 begin_function(Emit *e, Code *code)
 {
     const IrFunc *fn = e->fn;
@@ -1919,48 +2225,19 @@ begin_function(Emit *e, Code *code)
     }
 
     const IrSlot *slots = e->slots;
-    u32 ints = FIRST_INT_ARG;
-    u32 floats = 0;
-    u32 stack = 0;
+    u32 used[3] = { FIRST_INT_ARG, 0, 0 };
     for (u32 p = 0; p < fn->nparams; p++) {
         u32 type = slots[p].type;
-        u8 info = e->info[type];
-        if (!plain_value(e, type)) {
-            refuse(e, NO_MEMORY);
+        if (!passable(e, type)) {
+            refuse(e, unsupported(e, type));
             return;
         }
-        bool fl = is_float(info);
-        u32 k = fl ? floats++ : ints++;
-        bool in_reg = k < (fl ? FLOAT_ARGS : INT_ARGS);
-        int32_t at = (int32_t)(16 + 8 * stack);
-        stack += !in_reg;
-        u8 h = e->slot_regs[p];
-        if (h == NO_REG && !slots[p].weight) {
-            continue;
-        }
-        if (fl) {
-            u32 r = k;
-            if (!in_reg) {
-                e->wide_record = true;
-                r = h != NO_REG ? h & 31u : XMM15;
-                rm(&e->as, precision(bits_of(info) == 64), OP_MOVSD_LOAD, 0, r, RBP, at, false);
-            }
-            if (h != NO_REG) {
-                move_reg(&e->as, h & 31u, r, true);
-            } else {
-                store_typed(&e->as, info, r, e->slot_offsets[p]);
-            }
-            continue;
-        }
-        u32 r = h != NO_REG ? h : SCRATCH;
-        if (in_reg) {
-            normalize(e, info, r, INT_ARG_REGS[k]);
-        } else {
-            e->wide_record = true;
-            rm(&e->as, 0, OP_MOV_R_RM, 1, r, RBP, at, false);
-        }
-        if (h == NO_REG) {
-            store_typed(&e->as, info, r, e->slot_offsets[p]);
+        u32 cls = arg_class(e, type);
+        u32 at = place_arg(used, cls);
+        receive_param(e, p, at, cls == ARG_FLOAT);
+        if (cls == ARG_PAIR) {
+            p++;
+            receive_param(e, p, at + 1, false);
         }
     }
 }
@@ -1986,8 +2263,12 @@ return_value(Emit *e, u32 type, u32 a, u32 b)
     if (type == TYPE_ID_VOID) {
         return;
     }
-    if (!plain_value(e, type)) {
-        refuse(e, NO_PAIRS);
+    if (plain_slice(e, type)) {
+        move_pair(e, RAX, RDX, a, b);
+        return;
+    }
+    if (!passable(e, type)) {
+        refuse(e, unsupported(e, type));
         return;
     }
     bool fl = is_float(e->info[type]);

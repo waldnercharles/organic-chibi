@@ -521,6 +521,17 @@ static const char *const X64_PROGRAMS[] = {
     "    }\n"
     "    r := m[a]\n"
     "    return int(r[2]) + int(m[8][2]) * 100\n"
+    "}\n"
+    "fn pick(s: []int, k: int, left: bool) -> []int {\n"
+    "    if k > 100 {\n"
+    "        return s\n"
+    "    }\n"
+    "    return if left then s[1..] else s[k..]\n"
+    "}\n"
+    "fn swapped_halves(a: int, b: int) -> int {\n"
+    "    x: [6]int = .[1, 2, 3, 4, 5, 6]\n"
+    "    t := pick(x, b & 7, a > 4)\n"
+    "    return t[0] * 100 + t.len\n"
     "}\n",
 };
 
