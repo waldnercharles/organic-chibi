@@ -4156,6 +4156,24 @@ TEST_CASE(callback_stack_limit)
 static const char EXPORTS[] =
     "extern fn chibi_c_each(f: extern fn(x: int) -> int, n: int) -> int\n"
     "\n"
+    "struct S2 { a: int, b: int }\n"
+    "struct M2 { n: int, x: f64 }\n"
+    "struct W3 { a: int, b: int, c: int }\n"
+    "\n"
+    "export fn spill_ints(a: int, b: int, c: int, d: int, s: S2, e: int) -> int {\n"
+    "    return a + 2 * b + 3 * c + 4 * d + 5 * s.a + 6 * s.b + 7 * e\n"
+    "}\n"
+    "\n"
+    "export fn spill_floats(a: int, b: int, c: int, d: int, e: int, m: M2, f1: f64, f2: f64, f3: f64, f4: f64, f5: f64, "
+    "f6: f64, f7: f64, f8: f64) -> f64 {\n"
+    "    return f64(a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * m.n) + m.x * 10.0 + f1 + 2.0 * f2 + 3.0 * f3 + 4.0 * f4 + "
+    "5.0 * f5 + 6.0 * f6 + 7.0 * f7 + 8.0 * f8\n"
+    "}\n"
+    "\n"
+    "export fn wide3(a: int, b: int) -> W3 {\n"
+    "    return W3.{ a, b, a + b }\n"
+    "}\n"
+    "\n"
     "export fn add3(a: int, b: i32, c: u8) -> int {\n"
     "    return a + int(b) * 10 + int(c) * 1000\n"
     "}\n"
@@ -4185,6 +4203,14 @@ static const char EXPORTS[] =
     "}\n";
 
 typedef int64_t ADD3(int64_t, int64_t, int64_t);
+typedef struct
+{
+    int64_t n;
+    double x;
+} CND;
+typedef int64_t SPILLI(int64_t, int64_t, int64_t, int64_t, CPoint, int64_t);
+typedef double SPILLF(int64_t, int64_t, int64_t, int64_t, int64_t, CND, double, double, double, double, double, double, double, double);
+typedef CW WIDE3(int64_t, int64_t);
 typedef int64_t NINE(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
 typedef void BUMP(int64_t *);
 typedef double HALF(double);
@@ -4212,7 +4238,19 @@ TEST_CASE(exports)
     BUMP *bump = (BUMP *)export_named(&p, "bump");
     HALF *half = (HALF *)export_named(&p, "half");
     FN1 *step = (FN1 *)export_named(&p, "step");
+    SPILLI *spill_ints = (SPILLI *)export_named(&p, "spill_ints");
+    SPILLF *spill_floats = (SPILLF *)export_named(&p, "spill_floats");
+    WIDE3 *wide3 = (WIDE3 *)export_named(&p, "wide3");
     for (int64_t x = 0; x < 20; x++) {
+        REQUIRE(spill_ints(1, 2, 3, 4, (CPoint){ x, 2 * x }, x + 1) == 37 + 24 * x);
+        double f[8];
+        for (int i = 0; i < 8; i++) {
+            f[i] = (double)(i + 1) + 0.25 * (double)x;
+        }
+        double want = (double)(55 + 6 * x) + 0.5 * 10.0 + f[0] + 2.0 * f[1] + 3.0 * f[2] + 4.0 * f[3] + 5.0 * f[4] + 6.0 * f[5] + 7.0 * f[6] + 8.0 * f[7];
+        REQUIRE(spill_floats(1, 2, 3, 4, 5, (CND){ x, 0.5 }, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]) == want);
+        CW w = wide3(x, 2 * x + 1);
+        REQUIRE(w.a == x && w.b == 2 * x + 1 && w.c == 3 * x + 1);
         int32_t b = (int32_t)(x * -1000);
         uint8_t c = (uint8_t)(x * 13);
         REQUIRE(add3(x, (int64_t)(JUNK << 32 | (uint32_t)b), (int64_t)(JUNK << 8 | c)) == x + b * 10LL + c * 1000LL);
@@ -7005,13 +7043,11 @@ TEST_SUITE(arm64_tests)
 #endif
     RUN_TEST_CASE(stack_arguments);
     RUN_TEST_CASE(variadic_calls);
-#if defined(__aarch64__)
     RUN_TEST_CASE(callbacks);
     RUN_TEST_CASE(callback_stack_limit);
     RUN_TEST_CASE(exports);
     RUN_TEST_CASE(many_pointers);
     RUN_TEST_CASE(top_level_code);
-#endif
     RUN_TEST_CASE(bit_counts);
     RUN_TEST_CASE(overflow_tests);
 #if defined(__aarch64__)

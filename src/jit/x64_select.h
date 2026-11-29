@@ -2,8 +2,6 @@ static const char NO_FLOATS[] = "the x86-64 backend doesn't support floats yet";
 static const char NO_MEMORY[] = "the x86-64 backend doesn't support arrays, "
                                 "structs or slices yet";
 static const char
-    NO_C_CALLS[] = "the x86-64 backend doesn't support calls into C yet";
-static const char
     NO_WIDE[] = "the x86-64 backend doesn't support 128-bit integers yet";
 static const char NO_PAIRS[] = "the x86-64 backend doesn't support optionals, "
                                "errors or tuples yet";
@@ -1873,12 +1871,17 @@ inside_loop(const Emit *e)
 static NOINLINE void
 callback_address(Emit *e, u32 i, u32 type, u32 k, u32 decl, const Native *n)
 {
-    (void)i;
-    (void)type;
-    (void)k;
-    (void)decl;
-    (void)n;
-    refuse(e, NO_C_CALLS);
+    if (e->c->decls.bodies[decl] != NO_BODY) {
+        u32 d = result(e, i, e->info[type]);
+        lea_absolute(&e->as, d, e->adapters[k]);
+        return;
+    }
+    if (!n->entries[decl] && !bind_c(e, n, decl)) {
+        return;
+    }
+
+    u32 d = result(e, i, e->info[type]);
+    load_absolute(&e->as, d, (u64)(uintptr_t)(n->entries + decl));
 }
 
 static NOINLINE void
@@ -2847,10 +2850,147 @@ finish_function(Emit *e, Code *code)
     return entry;
 }
 
+enum
+{
+    WORD_FLOAT = 0x40,
+};
+
+static u32
+word_count(const Emit *e, u32 type, u32 cls)
+{
+    if (cls == ARG_PAIR) {
+        return 2;
+    }
+    return cls == ARG_STRUCT ? (u32)((check_type_size(e->c, type) + 7) / 8) : 1;
+}
+
+static u32
+word_location(const Emit *e, u32 type, u32 cls, u32 at, u32 w)
+{
+    if (at & STACK_ARG) {
+        return at + w;
+    }
+    if (cls == ARG_FLOAT) {
+        return WORD_FLOAT | at;
+    }
+    if (cls != ARG_STRUCT) {
+        return at + w;
+    }
+    u32 sc = struct_class(e, type);
+    u32 ints = (u32)__builtin_popcount((sc >> 2) & ((1u << w) - 1));
+    return word_is_int(sc, w) ? (at & 0xFF) + ints : WORD_FLOAT | ((at >> 8) + w - ints);
+}
+
+static void
+adapter_store(Emit *e, u32 from, u32 slot)
+{
+    int32_t to = (int32_t)(8 * slot);
+    if (from & STACK_ARG) {
+        rm(&e->as, 0, OP_MOV_R_RM, 1, SCRATCH, RBP, (int32_t)(16 + 8 * (from & ~STACK_ARG)), false);
+        rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, to, false);
+    } else if (from & WORD_FLOAT) {
+        rm(&e->as, precision(true), OP_MOVSD_STORE, 0, from & ~WORD_FLOAT, RSP, to, false);
+    } else {
+        rm(&e->as, 0, OP_MOV_RM_R, 1, INT_ARG_REGS[from], RSP, to, false);
+    }
+}
+
 static NOINLINE void
 emit_adapter(Emit *e, u32 decl, const Native *n)
 {
-    (void)decl;
-    (void)n;
-    refuse(e, NO_C_CALLS);
+    const u32 *params = param_types(e, decl);
+    u32 hidden = hidden_result(e, decl);
+    u32 in[3] = { hidden, 0, 0 };
+    u32 out[3] = { FIRST_INT_ARG + hidden, 0, 0 };
+    for (u32 k = 0; k < params[-1]; k++) {
+        u32 cls = arg_class(e, params[k]);
+        if (cls == ARG_REFUSED) {
+            refuse(e, unsupported(e, params[k]));
+            return;
+        }
+        place_param(e, in, params[k], cls);
+        place_param(e, out, params[k], cls);
+    }
+    if (8 * in[2] > ADAPTER_STACK_LIMIT || 8 * out[2] > ADAPTER_STACK_LIMIT) {
+        e->as.error = "a callback for C needs over 4064 bytes of stack "
+                      "arguments";
+        return;
+    }
+
+    u32 frame = (8 * out[2] + 15) & ~15u;
+    assert(frame || in[2] == 0);
+    if (frame) {
+        push_reg(&e->as, RBP);
+        mov_rr(&e->as, 1, RBP, RSP);
+        sub_rsp(&e->as, frame);
+    }
+    u32 shifted = 0;
+    u8 float_from[FLOAT_ARGS];
+    u32 int_loads[INT_ARGS] = { 0 };
+    u32 float_loads[FLOAT_ARGS] = { 0 };
+    memset(float_from, NO_REG, sizeof float_from);
+    in[0] = hidden;
+    in[1] = in[2] = 0;
+    out[0] = FIRST_INT_ARG + hidden;
+    out[1] = out[2] = 0;
+    for (u32 k = 0; k < params[-1]; k++) {
+        u32 cls = arg_class(e, params[k]);
+        u32 from = place_param(e, in, params[k], cls);
+        u32 to = place_param(e, out, params[k], cls);
+        for (u32 w = 0; w < word_count(e, params[k], cls); w++) {
+            u32 a = word_location(e, params[k], cls, from, w);
+            u32 b = word_location(e, params[k], cls, to, w);
+            if (b & STACK_ARG) {
+                adapter_store(e, a, b & ~STACK_ARG);
+            } else if (a & STACK_ARG) {
+                *(b & WORD_FLOAT ? &float_loads[b & ~WORD_FLOAT] : &int_loads[b]) = (a & ~STACK_ARG) + 1;
+            } else if (b & WORD_FLOAT) {
+                float_from[b & ~WORD_FLOAT] = (u8)(a & ~WORD_FLOAT);
+            } else {
+                assert(b == a + 1 && b < INT_ARGS);
+                shifted |= 1u << a;
+            }
+        }
+    }
+    for (u32 r = INT_ARGS; r-- > 0;) {
+        if (shifted >> r & 1) {
+            mov_rr(&e->as, 1, INT_ARG_REGS[r + 1], INT_ARG_REGS[r]);
+        }
+    }
+    for (u32 x = 0; x < FLOAT_ARGS; x++) {
+        if (float_from[x] != NO_REG && float_from[x] != x) {
+            move_reg(&e->as, x, float_from[x], true);
+        }
+    }
+    for (u32 r = 0; r < INT_ARGS; r++) {
+        if (int_loads[r]) {
+            rm(&e->as, 0, OP_MOV_R_RM, 1, INT_ARG_REGS[r], RBP, (int32_t)(8 + 8 * int_loads[r]), false);
+        }
+    }
+    for (u32 x = 0; x < FLOAT_ARGS; x++) {
+        if (float_loads[x]) {
+            rm(&e->as, precision(true), OP_MOVSD_LOAD, 0, x, RBP, (int32_t)(8 + 8 * float_loads[x]), false);
+        }
+    }
+    load_absolute(&e->as, INT_ARG_REGS[hidden], (u64)(uintptr_t)(n->entries + e->c->decls.count));
+    if (!frame) {
+        jump_through(&e->as, (u64)(uintptr_t)(n->entries + decl));
+        return;
+    }
+    call_through(&e->as, (u64)(uintptr_t)(n->entries + decl));
+    put(&e->as, OP_LEAVE);
+    u32 popped = here(&e->as);
+    put(&e->as, OP_RET);
+    if (e->symfile) {
+        Cfa f = start_frame(e, 0);
+        frame_advance(&f, 1);
+        frame_cfa_offset(&f, 16);
+        frame_saved(&f, DWARF_RBP, 16);
+        frame_advance(&f, 4);
+        frame_cfa_register(&f, DWARF_RBP);
+        frame_advance(&f, popped);
+        frame_cfa(&f, DWARF_SP, 8);
+        frame_restore(&f, DWARF_RBP);
+        end_frame(e, f);
+    }
 }

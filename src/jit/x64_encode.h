@@ -595,6 +595,18 @@ call_through(Assembler *as, u64 slot)
 }
 
 static void
+jump_through(Assembler *as, u64 slot)
+{
+    int64_t disp = (int64_t)slot - (int64_t)(uintptr_t)(as->at + 6);
+    if (fits32(disp)) {
+        as->at = put_imm(put_head(as->at, 0, 0, OP_GROUP5, 0x25, 1), (u32)disp, 4);
+        return;
+    }
+    mov_imm(as, SCRATCH, slot, 1);
+    rm(as, 0, OP_GROUP5, 0, 4, SCRATCH, 0, false);
+}
+
+static void
 trap_kind(Assembler *as, u32 kind)
 {
     as->at = put_head(as->at, 0, 0, OP_UD1, 0x40 | kind << 8, 2);

@@ -562,6 +562,12 @@ main(void)
         }
     }
     start();
+    call_through(&as, (u64)(uintptr_t)buffer + 6 + 1000);
+    line("call qword ptr [rip + 1000]");
+    start();
+    jump_through(&as, (u64)(uintptr_t)buffer + 6 - 40);
+    line("jmp qword ptr [rip - 40]");
+    start();
     move_reg(&as, 3, 12, true);
     line("movaps xmm3, xmm12");
     start();

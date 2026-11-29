@@ -154,6 +154,23 @@ The instructions take 2.1% fewer bytes (17.50 MB), and the pool adds 413 KB for 
 - **Speed.** The variadic arguments first went through the loops every call runs, which made `pass_args` too large for the compiler to inline: code generation executed 2.1% more instructions per IR instruction. The variadic tails now sit in their own functions and `pass_args` is always inlined. Chibi calls and C calls also take separate cases in the dispatch, so the chibi path drops the C branches; with one shared case code generation took 2.5% more cycles. Now 186.5 instructions per IR instruction against 186.6, at the same speed, with the same code. The arm64 backend executes 160.6 instead of 162.0, its cycles within 1.5%, and `make codehash` gives the same hash on the same tests.
 - **Tests:** 44 of 44 of arm64's cases pass here, adding `calls_into_c`, `stack_arguments` and `variadic_calls`. The optionals that `calls_into_c` passed to C moved to their own case, `optional_c_calls`, which runs on arm64 until step 3x.7. `wide_moved` passes `chibi_c_wide` an argument other than its own parameter, after a deliberate break of the hidden pointer's register passed by chance: `wide` hands on the `x` that `rsi` already holds. Ten deliberate breaks fail the cases: `al`, the extension of results, the class, stack size, store, store offset, register move and float width of variadic arguments, the hidden pointer's register, and the global's load.
 
+## Callbacks and exports (step 3x.6.3, 2026-11-29)
+
+- **Adapters.** C passes its first integer argument in `rdi`, where chibi passes the context, so each chibi function that C may call gets an adapter. It works word by word, in an order that never overwrites a word it still needs:
+  1. it stores the words that chibi's convention puts on the stack, from C's registers or C's stack;
+  2. it moves integer registers up one, from the highest;
+  3. it moves `xmm` registers down, which happens only when a struct with an integer word falls to chibi's stack while C still had a register for it, freeing an `xmm` register too;
+  4. it loads the words that come from C's stack into chibi's registers, which happens in the same case;
+  5. it loads the default context into the context's register, `rsi` when a hidden result pointer stays in `rdi`.
+
+  An adapter without stack words jumps to the function. Otherwise it builds a frame aligned to 16 bytes, calls, and returns, and describes the frame to the debugger.
+- **Limit.** 4,064 bytes of stack arguments, with arm64's message, so the frame stays under a page and needs no stack probe.
+- **Callback addresses.** A chibi function's address is its adapter's, by `lea` relative to `rip`; a C function's loads from the entries table.
+- **Encoder.** `jump_through` (`jmp [rip + disp]`) and `call_through` are now checked by `make encode`: 66,457 instructions match `llvm-mc`.
+- **Tests:** 49 of 49 of arm64's cases pass here, adding `callbacks`, `callback_stack_limit`, `exports`, `many_pointers` and `top_level_code`. Three exports cover the adapter's rarer paths on both backends: `spill_ints` takes a struct that C passes in its last two registers and chibi on the stack, then an integer that C passes on the stack and chibi in `r9`; `spill_floats` does the same with a struct of an integer and a float, so eight floats move down one `xmm` register and the last loads from C's stack; `wide3` returns through a hidden pointer, so the context goes to `rsi`. Eight deliberate breaks fail the cases: the `xmm` moves, the integer and float loads, the order of the integer moves, the context's register, the width of a float word's store, the offset of C's stack, and the callback's address.
+- **Speed.** The corpus has no callbacks: its code, its 186.5 instructions per IR instruction and its time are unchanged.
+- **The compiler's translation** (`make real` in experiments/arm64-backend) now compiles on x86-64 up to its first optional, so it becomes the real-code benchmark for this backend after step 3x.7.
+
 ## Against clang and gcc (2026-11-27)
 
 Measured on the Ryzen 9 9900X, pinned to one core, with clang 22 and gcc 16 under Fedora 44.
