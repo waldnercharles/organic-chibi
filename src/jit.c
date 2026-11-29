@@ -11,6 +11,7 @@
 enum
 {
     NO_REG = 0xFF,
+    NO_CLASS = 0xFF,
     NO_VALUE = 0xFFFFFFFFu,
     ALIAS = 64,
 };
@@ -107,6 +108,11 @@ typedef struct
     const IrCode *ir;
     const IrFunc *fn;
     const u8 *info;
+    u8 *classes;
+    u32 *plan_at;
+    u32 *plans;
+    u32 nplans;
+    u32 plans_cap;
     const u8 *data;
     u8 *globals;
     u8 *regs;
@@ -1711,10 +1717,11 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
     Code *start = (Code *)n->code;
     size_t used = 0;
 
-    u8 *info = malloc(c->types.count);
+    u8 *info = malloc(2 * (size_t)c->types.count);
     for (u32 t = 0; t < c->types.count; t++) {
         info[t] = type_info(c, t);
     }
+    memset(info + c->types.count, NO_CLASS, c->types.count);
 
     Emit e = { .as = { .code = start,
                        .at = start,
@@ -1724,6 +1731,8 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
                .ir = &ir->code,
                .fn = &ir->funcs[0],
                .info = info,
+               .classes = info + c->types.count,
+               .plan_at = malloc(c->types.count * sizeof *e.plan_at),
                .data = n->data,
                .globals = n->globals,
                .regs = malloc(16 * sizeof *e.regs),
@@ -1757,6 +1766,7 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
                .homes64 = malloc(16 * sizeof *e.homes64),
                .homes64_cap = 16,
                .features = flags & JIT_BASELINE ? 0 : cpu_features() };
+    memset(e.plan_at, 0xFF, c->types.count * sizeof *e.plan_at);
     Symfile symfile = { 0 };
     e.symfile = flags & (JIT_DEBUGGER | JIT_PERF_MAP) ? &symfile : NULL;
     e.debugger = flags & JIT_DEBUGGER;
@@ -1831,6 +1841,8 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
     symfile_free(&symfile);
 
     free(info);
+    free(e.plan_at);
+    free(e.plans);
     free(e.regs);
     free(e.sites);
     free(e.vinfo);

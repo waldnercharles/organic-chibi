@@ -184,8 +184,8 @@ typedef struct
     u32 calls;
     u32 copies;
     u32 stack_args;
-    u32 most_args;
-    bool passes_aggregates;
+    u32 most_words;
+    bool passes_memory;
     u32 fixed_ops;
 } IrFunc;
 

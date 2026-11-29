@@ -2016,6 +2016,19 @@ enum
     CLASS_MEMORY = 16,
 };
 
+enum
+{
+    ARG_INT,
+    ARG_FLOAT,
+    ARG_PAIR,
+    ARG_STRUCT,
+    ARG_HALVES,
+    ARG_WIDE,
+    ARG_REFUSED,
+    ARG_BITS = 3,
+    STACK_ARG = 0x80000000u,
+};
+
 static void
 mark_words(const Emit *e, u32 type, u64 offset, u32 *ints)
 {
@@ -2053,7 +2066,7 @@ mark_words(const Emit *e, u32 type, u64 offset, u32 *ints)
 }
 
 static u32
-struct_class(const Emit *e, u32 type)
+words_class(const Emit *e, u32 type)
 {
     u64 size = check_type_size(e->c, type);
     if (size > 16) {
@@ -2065,12 +2078,68 @@ struct_class(const Emit *e, u32 type)
 }
 
 static bool
+plain_slice(const Emit *e, u32 type)
+{
+    return e->c->types.kinds[type] == TYPE_SLICE;
+}
+
+static u32
+kind_class(const Emit *e, u32 type)
+{
+    u8 t = e->info[type];
+    if ((t & INFO_WIDE) == INFO_WIDE) {
+        return ARG_WIDE;
+    }
+    if (t & INFO_PAIR) {
+        return plain_slice(e, type) ? ARG_PAIR : ARG_REFUSED;
+    }
+    if ((t & INFO_MEMORY) && !(t & INFO_UNSUPPORTED)) {
+        return ARG_STRUCT;
+    }
+    if (t & (INFO_MEMORY | INFO_UNSUPPORTED)) {
+        return ARG_REFUSED;
+    }
+    if (check_is_flag_optional(e->c, type) || check_is_error_pair(e->c, type)) {
+        return ARG_HALVES;
+    }
+    return is_float(t) ? ARG_FLOAT : ARG_INT;
+}
+
+static NOINLINE u32
+classify(const Emit *e, u32 type)
+{
+    u32 words = e->info[type] & INFO_MEMORY ? words_class(e, type) : 0;
+    u32 k = kind_class(e, type) | words << ARG_BITS;
+    e->classes[type] = (u8)k;
+    return k;
+}
+
+static ALWAYS_INLINE u32
+type_class(const Emit *e, u32 type)
+{
+    u32 k = e->classes[type];
+    return LIKELY(k != NO_CLASS) ? k : classify(e, type);
+}
+
+static u32
+arg_class(const Emit *e, u32 type)
+{
+    return type_class(e, type) & ((1u << ARG_BITS) - 1);
+}
+
+static u32
+struct_class(const Emit *e, u32 type)
+{
+    return type_class(e, type) >> ARG_BITS;
+}
+
+static bool
 word_is_int(u32 cls, u32 k)
 {
     return (cls >> (2 + k)) & 1;
 }
 
-static NOINLINE u32
+static u32
 by_pointer(const Emit *e, u32 type)
 {
     return (struct_class(e, type) & CLASS_MEMORY) != 0;
@@ -2198,55 +2267,15 @@ unsupported(const Emit *e, u32 type)
                                             : NO_PAIRS;
 }
 
-static bool
-plain_slice(const Emit *e, u32 type)
-{
-    return e->c->types.kinds[type] == TYPE_SLICE;
-}
-
 static const u32 *
 param_types(const Emit *e, u32 decl)
 {
     return e->c->lists + e->c->types.arg0[e->c->decls.types[decl]];
 }
 
-enum
-{
-    ARG_INT,
-    ARG_FLOAT,
-    ARG_PAIR,
-    ARG_STRUCT,
-    ARG_HALVES,
-    ARG_WIDE,
-    ARG_REFUSED,
-    STACK_ARG = 0x80000000u,
-};
-
 static const u8 FLOAT_ARG_REGS[FLOAT_ARGS] = { 0, 1, 2, 3, 4, 5, 6, 7 };
 static const u8 INT_RESULTS[2] = { RAX, RDX };
 static const u8 FLOAT_RESULTS[2] = { 0, 1 };
-
-static u32
-arg_class(const Emit *e, u32 type)
-{
-    u8 t = e->info[type];
-    if ((t & INFO_WIDE) == INFO_WIDE) {
-        return ARG_WIDE;
-    }
-    if (t & INFO_PAIR) {
-        return plain_slice(e, type) ? ARG_PAIR : ARG_REFUSED;
-    }
-    if ((t & INFO_MEMORY) && !(t & INFO_UNSUPPORTED)) {
-        return ARG_STRUCT;
-    }
-    if (t & (INFO_MEMORY | INFO_UNSUPPORTED)) {
-        return ARG_REFUSED;
-    }
-    if (check_is_flag_optional(e->c, type) || check_is_error_pair(e->c, type)) {
-        return ARG_HALVES;
-    }
-    return is_float(t) ? ARG_FLOAT : ARG_INT;
-}
 
 static u32
 first_class(const Emit *e, u32 type)
@@ -2307,9 +2336,9 @@ place_param(const Emit *e, u32 used[3], u32 type, u32 cls)
 }
 
 static NOINLINE void
-push_struct(Emit *e, u32 at, u32 v, u32 type)
+push_struct(Emit *e, u32 word, u32 v, u32 type)
 {
-    lea(&e->as, SCRATCH, RSP, (int32_t)(8 * (at & ~STACK_ARG)));
+    lea(&e->as, SCRATCH, RSP, (int32_t)(8 * word));
     u32 s = fetch(e, v, SCRATCH2);
     release(e, v);
     copy_between(e, SCRATCH, s, check_type_size(e->c, type));
@@ -2324,9 +2353,9 @@ pass_struct(Emit *e, u32 at, u32 v, u32 type)
 }
 
 static bool
-hidden_result(const Emit *e, u32 decl)
+hidden_result(const Emit *e, u32 fn)
 {
-    u32 ret = (u32)e->c->types.arg1[e->c->decls.types[decl]];
+    u32 ret = (u32)e->c->types.arg1[fn];
     return (e->info[ret] & INFO_MEMORY) && by_pointer(e, ret);
 }
 
@@ -2345,31 +2374,90 @@ variadic_class(const Emit *e, u32 x)
     return is_float(argument_info(e, x)) ? ARG_FLOAT : ARG_INT;
 }
 
-static u32
-stack_args(const Emit *e, u32 at)
+enum
 {
-    u32 decl = e->ir->as[at];
-    const u32 *list = param_types(e, decl);
+    PLAN_NAMED,
+    PLAN_INTS,
+    PLAN_FLOATS,
+    PLAN_STACK,
+    PLAN_REFUSED,
+    PLAN_HEAD,
+    PLAN_CLASS = 28,
+    PLAN_AT = (1u << PLAN_CLASS) - 1,
+};
+
+static NOINLINE u32
+build_plan(Emit *e, u32 fn)
+{
+    const u32 *list = e->c->lists + e->c->types.arg0[fn];
     const u32 *params = list + 1;
-    const u32 *args = e->ir->extra + e->fn->first_extra + e->ir->bs[at];
-    u32 first = (e->ir->kinds[at] == IR_CALL ? FIRST_INT_ARG : 0) + hidden_result(e, decl);
+    u32 at = e->nplans;
+    e->plans = grow(e->plans, &e->plans_cap, at + PLAN_HEAD + 2 * list[0], sizeof *e->plans);
+    u32 *plan = e->plans + at;
+
+    u32 first = (e->c->types.arg1[fn] & FN_C_CALL ? 0 : FIRST_INT_ARG) + hidden_result(e, fn);
     u32 used[3] = { first, 0, 0 };
-    u32 j = 1;
+    u32 refused = 0;
+    u32 j = PLAN_HEAD;
     for (u32 k = 0; k < list[0]; k++) {
         u32 cls = arg_class(e, params[k]);
         if (cls == ARG_HALVES) {
-            place_arg(used, first_class(e, params[k]));
-            place_arg(used, ARG_INT);
-            j += 2;
+            u32 half = first_class(e, params[k]);
+            plan[j++] = half << PLAN_CLASS | place_arg(used, half);
+            plan[j++] = ARG_INT << PLAN_CLASS | place_arg(used, ARG_INT);
             continue;
         }
-        place_param(e, used, params[k], cls);
-        j += cls == ARG_PAIR ? 2 : 1;
+        if (cls == ARG_REFUSED && refused == 0) {
+            refused = k + 1;
+        }
+        u32 place = place_param(e, used, params[k], cls);
+        if (cls == ARG_PAIR) {
+            plan[j++] = ARG_INT << PLAN_CLASS | place;
+            plan[j++] = ARG_INT << PLAN_CLASS | (place + 1);
+            continue;
+        }
+        plan[j++] = cls << PLAN_CLASS | place;
     }
-    for (; j <= args[0]; j++) {
+
+    plan[PLAN_NAMED] = j - PLAN_HEAD;
+    plan[PLAN_INTS] = used[0];
+    plan[PLAN_FLOATS] = used[1];
+    plan[PLAN_STACK] = used[2];
+    plan[PLAN_REFUSED] = refused;
+    e->nplans = at + j;
+    e->plan_at[fn] = at;
+    return at;
+}
+
+static const u32 *
+plan_of(Emit *e, u32 decl)
+{
+    u32 fn = e->c->decls.types[decl];
+    u32 at = e->plan_at[fn];
+    if (UNLIKELY(at == NO_VALUE)) {
+        at = build_plan(e, fn);
+    }
+    return e->plans + at;
+}
+
+static NOINLINE u32
+variadic_stack(const Emit *e, const u32 *plan, const u32 *args)
+{
+    u32 used[3] = { plan[PLAN_INTS], plan[PLAN_FLOATS], plan[PLAN_STACK] };
+    for (u32 j = plan[PLAN_NAMED] + 1; j <= args[0]; j++) {
         place_arg(used, variadic_class(e, args[j]));
     }
     return used[2];
+}
+
+static u32
+stack_args(Emit *e, u32 decl, const u32 *args)
+{
+    const u32 *plan = plan_of(e, decl);
+    if (LIKELY(plan[PLAN_NAMED] >= args[0])) {
+        return plan[PLAN_STACK];
+    }
+    return variadic_stack(e, plan, args);
 }
 
 static void
@@ -2383,33 +2471,6 @@ store_arg(Emit *e, u32 at, u32 x, u8 info, u32 word)
         rm(&e->as, precision(bits_of(info) == 64), OP_MOVSD_STORE, 0, r, RSP, to, false);
     } else {
         rm(&e->as, 0, OP_MOV_RM_R, 1, r, RSP, to, false);
-    }
-}
-
-static NOINLINE void
-store_halves(Emit *e, u32 type, const u32 *x, u32 used[3])
-{
-    u32 at0 = place_arg(used, first_class(e, type));
-    u32 at1 = place_arg(used, ARG_INT);
-    if (at0 & STACK_ARG) {
-        store_arg(e, at0, x[0], e->info[type], 0);
-    }
-    if (at1 & STACK_ARG) {
-        store_arg(e, at1, x[1], second_info(e, type), 0);
-    }
-}
-
-static NOINLINE void
-pass_halves(Emit *e, u32 type, const u32 *x, u32 used[3])
-{
-    u32 cls = first_class(e, type);
-    u32 at0 = place_arg(used, cls);
-    u32 at1 = place_arg(used, ARG_INT);
-    if (!(at0 & STACK_ARG)) {
-        move_into(e, cls == ARG_FLOAT ? at0 : INT_ARG_REGS[at0], x[0], cls == ARG_FLOAT);
-    }
-    if (!(at1 & STACK_ARG)) {
-        move_into(e, INT_ARG_REGS[at1], x[1], false);
     }
 }
 
@@ -2437,84 +2498,59 @@ move_variadic(Emit *e, const u32 *args, u32 j, u32 used[3])
     }
 }
 
-static ALWAYS_INLINE u32
-pass_args(Emit *e, const u32 *list, const u32 *args, u32 first)
+static NOINLINE void
+store_args(Emit *e, const u32 *plan, const u32 *args)
 {
-    const u32 *params = list + 1;
-    u32 used[3] = { first, 0, 0 };
-    bool scan = e->fn->passes_aggregates || args[0] + first > INT_ARGS;
-    u32 j = 1;
-    for (u32 k = 0; k < list[0] && scan; k++) {
-        u32 cls = arg_class(e, params[k]);
-        if (cls == ARG_HALVES) {
-            store_halves(e, params[k], args + j, used);
-            j += 2;
+    const u32 *entries = plan + PLAN_HEAD;
+    for (u32 j = 1; j <= plan[PLAN_NAMED]; j++) {
+        u32 p = entries[j - 1];
+        if (!(p & STACK_ARG)) {
             continue;
         }
-        u32 halves = cls == ARG_PAIR ? 2 : 1;
-        u32 at = place_param(e, used, params[k], cls);
-        if (cls == ARG_STRUCT && (at & STACK_ARG)) {
-            push_struct(e, at, args[j], params[k]);
-            j++;
-            continue;
-        }
-        if (cls == ARG_WIDE) {
-            if (at & STACK_ARG) {
-                fetch_wide(e, args[j], SCRATCH, SCRATCH2);
-                rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, (int32_t)(8 * (at & ~STACK_ARG)), false);
-                rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH2, RSP, (int32_t)(8 * (at & ~STACK_ARG) + 8), false);
-            }
-            j++;
-            continue;
-        }
-        for (u32 h = 0; h < halves && (at & STACK_ARG); h++) {
-            store_arg(e, at, args[j + h], e->info[params[k]], h);
-        }
-        j += halves;
-    }
-    if (scan && j <= args[0]) {
-        store_variadic(e, args, j, used);
-    }
-    used[0] = first;
-    used[1] = 0;
-    used[2] = 0;
-    j = 1;
-    for (u32 k = 0; k < list[0]; k++) {
-        u32 cls = arg_class(e, params[k]);
-        if (cls == ARG_REFUSED) {
-            refuse(e, unsupported(e, params[k]));
-            return used[1];
-        }
-        if (cls == ARG_HALVES) {
-            pass_halves(e, params[k], args + j, used);
-            j += 2;
-            continue;
-        }
-        u32 halves = cls == ARG_PAIR ? 2 : 1;
-        u32 at = place_param(e, used, params[k], cls);
+        u32 cls = (p >> PLAN_CLASS) & 7;
+        u32 word = p & PLAN_AT;
         if (cls == ARG_STRUCT) {
-            if (!(at & STACK_ARG)) {
-                pass_struct(e, at, args[j], params[k]);
-            }
-            j++;
+            push_struct(e, word, args[j], e->ir->types[e->fn->first + args[j]]);
+        } else if (cls == ARG_WIDE) {
+            fetch_wide(e, args[j], SCRATCH, SCRATCH2);
+            rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, (int32_t)(8 * word), false);
+            rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH2, RSP, (int32_t)(8 * word + 8), false);
+        } else {
+            store_arg(e, word, args[j], operand_info(e, args[j]), 0);
+        }
+    }
+    if (plan[PLAN_NAMED] < args[0]) {
+        u32 used[3] = { plan[PLAN_INTS], plan[PLAN_FLOATS], plan[PLAN_STACK] };
+        store_variadic(e, args, plan[PLAN_NAMED] + 1, used);
+    }
+}
+
+static ALWAYS_INLINE u32
+pass_args(Emit *e, const u32 *plan, const u32 *args)
+{
+    const u32 *entries = plan + PLAN_HEAD;
+    for (u32 j = 1; j <= plan[PLAN_NAMED]; j++) {
+        u32 p = entries[j - 1];
+        if (p & STACK_ARG) {
             continue;
         }
-        if (cls == ARG_WIDE) {
-            if (!(at & STACK_ARG)) {
-                fetch_wide(e, args[j], INT_ARG_REGS[at], INT_ARG_REGS[at + 1]);
-            }
-            j++;
-            continue;
+        u32 cls = p >> PLAN_CLASS;
+        u32 at = p & PLAN_AT;
+        if (cls == ARG_INT) {
+            move_into(e, INT_ARG_REGS[at], args[j], false);
+        } else if (cls == ARG_FLOAT) {
+            move_into(e, at, args[j], true);
+        } else if (cls == ARG_STRUCT) {
+            pass_struct(e, at, args[j], e->ir->types[e->fn->first + args[j]]);
+        } else if (cls == ARG_WIDE) {
+            fetch_wide(e, args[j], INT_ARG_REGS[at], INT_ARG_REGS[at + 1]);
         }
-        for (u32 h = 0; h < halves && !(at & STACK_ARG); h++) {
-            bool fl = cls == ARG_FLOAT;
-            move_into(e, fl ? at : INT_ARG_REGS[at + h], args[j + h], fl);
-        }
-        j += halves;
     }
-    if (j <= args[0]) {
-        move_variadic(e, args, j, used);
+    if (LIKELY(plan[PLAN_NAMED] >= args[0])) {
+        return plan[PLAN_FLOATS];
     }
+    u32 used[3] = { plan[PLAN_INTS], plan[PLAN_FLOATS], plan[PLAN_STACK] };
+    move_variadic(e, args, plan[PLAN_NAMED] + 1, used);
     return used[1];
 }
 
@@ -2534,6 +2570,7 @@ static ALWAYS_INLINE void
 call(Emit *e, u32 i, u32 type, u32 decl, u32 b, const Native *n, u32 ints)
 {
     const u32 *args = e->ir->extra + e->fn->first_extra + b;
+    const u32 *plan = plan_of(e, decl);
     if (type != TYPE_ID_VOID && !passable(e, type)) {
         refuse(e, unsupported(e, type));
         return;
@@ -2541,11 +2578,18 @@ call(Emit *e, u32 i, u32 type, u32 decl, u32 b, const Native *n, u32 ints)
     if (!ints && !n->entries[decl] && !bind_c(e, n, decl)) {
         return;
     }
+    if (UNLIKELY(plan[PLAN_REFUSED] != 0)) {
+        refuse(e, unsupported(e, param_types(e, decl)[plan[PLAN_REFUSED]]));
+        return;
+    }
 
     save_for_call(e, ~e->free_int & INT_POOL, false);
     save_for_call(e, ~e->free_float & FLOAT_POOL, true);
     u32 hidden = (e->info[type] & INFO_MEMORY) && by_pointer(e, type);
-    u32 floats = pass_args(e, param_types(e, decl), args, ints + hidden);
+    if (plan[PLAN_STACK] != 0 || plan[PLAN_NAMED] < args[0]) {
+        store_args(e, plan, args);
+    }
+    u32 floats = pass_args(e, plan, args);
     if (ints && (e->called || inside_loop(e))) {
         rm(&e->as, 0, OP_MOV_R_RM, 1, hidden ? RSI : RDI, RBP, -8, false);
         e->context_saved = true;
@@ -2786,10 +2830,10 @@ finish_switch(Emit *e, const Open *o)
 }
 
 static u32
-outgoing_bytes(const Emit *e)
+outgoing_bytes(Emit *e)
 {
     const IrFunc *fn = e->fn;
-    if (!fn->passes_aggregates && fn->most_args + FIRST_INT_ARG <= INT_ARGS) {
+    if (!fn->passes_memory && fn->most_words + FIRST_INT_ARG <= INT_ARGS) {
         return 0;
     }
     u32 most = 0;
@@ -2798,7 +2842,7 @@ outgoing_bytes(const Emit *e)
         if ((u8)(e->ir->kinds[at] - IR_CALL) > IR_CALL_C - IR_CALL) {
             continue;
         }
-        u32 n = stack_args(e, at);
+        u32 n = stack_args(e, e->ir->as[at], e->ir->extra + fn->first_extra + e->ir->bs[at]);
         if (n > most) {
             most = n;
         }
@@ -2830,7 +2874,7 @@ keep_params(Emit *e)
                 ((fn->fixed_ops & FIXED_SHIFT) && !(e->features & CPU_BMI2) ? 1u << RCX : 0);
     u32 kept = 0;
     u32 room = KEPT_PARAMS;
-    u32 used[3] = { FIRST_INT_ARG + hidden_result(e, fn->decl), 0, 0 };
+    u32 used[3] = { FIRST_INT_ARG + hidden_result(e, e->c->decls.types[fn->decl]), 0, 0 };
     for (u32 p = 0; p < fn->nparams && room; p++) {
         u32 type = slots[p].type;
         u32 cls = arg_class(e, type);
@@ -4524,7 +4568,7 @@ emit_adapter(Emit *e, u32 decl, const Native *n)
 {
     const u32 *list = param_types(e, decl);
     const u32 *params = list + 1;
-    u32 hidden = hidden_result(e, decl);
+    u32 hidden = hidden_result(e, e->c->decls.types[decl]);
     u32 in[3] = { hidden, 0, 0 };
     u32 out[3] = { FIRST_INT_ARG + hidden, 0, 0 };
     for (u32 k = 0; k < list[0]; k++) {

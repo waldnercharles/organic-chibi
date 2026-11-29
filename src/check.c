@@ -4979,6 +4979,7 @@ call_general(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg,
     u32 w = extra + 1;
     u32 copies = 0;
     u32 used[2] = { to_c ? 0 : FIRST_INT_ARG, 0 };
+    u32 more_words = 0;
     for (u32 i = 0; i < n; i++) {
         u32 type = c->lists[list + 1 + i];
         if (!is_passed(c, type)) {
@@ -5009,16 +5010,18 @@ call_general(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg,
             }
             u32 regs = check_struct_regs(c, type);
             u32 root = regs & REGS_POINTER ? copy_root(c, v, type, &copies, to_c) : 0;
-            c->body.passes_aggregates = true;
+            u64 size = check_type_size(c, type);
+            more_words += size > 8 && size <= 16;
+            if (size > 16) {
+                c->body.passes_memory = true;
+            }
             u32 address = place_address(c, v);
             code->extra[w++] = emit(c, IR_LOAD_AT, type, address, root);
             used[(regs & REGS_FLOAT) != 0] += regs & REGS_COUNT;
         } else {
             code->extra[w++] = operand_ir(c, v);
             bool wide = check_is_int128(type);
-            if (wide) {
-                c->body.passes_aggregates = true;
-            }
+            more_words += wide;
             used[is_float(c, type) || wide]++;
         }
     }
@@ -5038,11 +5041,12 @@ call_general(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg,
 
     code->extra[extra] = w - extra - 1;
     c->body.copies = copies > c->body.copies ? copies : c->body.copies;
+    u32 words = code->extra[extra] + more_words + (ret != TYPE_ID_VOID && check_type_size(c, ret) > 16);
+    c->body.most_words = words > c->body.most_words ? words : c->body.most_words;
     u32 slot = 0;
     if (is_aggregate(c, ret)) {
         slot = result_slot(c, file, node, first_arg - 2, ret);
         weigh(c, slot);
-        c->body.passes_aggregates = true;
         code->extra[w++] = slot;
     }
     if (code->nextra == extra + 2 * total + 2) {
@@ -5054,7 +5058,6 @@ call_general(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg,
     }
     u32 i = emit(c, to_c ? IR_CALL_C : IR_CALL, ret, decl, relative);
     c->body.calls++;
-    c->body.most_args = code->extra[extra] > c->body.most_args ? code->extra[extra] : c->body.most_args;
     drop_unread(c, first_arg - 2);
     if (is_pair_type(c, ret)) {
         return make_pair(c, ret, i, emit(c, IR_SECOND, second_type(c, ret), 0, 0));
@@ -5129,11 +5132,11 @@ call_fn(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg, u32 
     u32 relative = extra - c->body.first_extra;
 
     bool ok = true;
-    bool wide = false;
+    u32 words = n;
     for (u32 i = 0; i < n; i++) {
         u32 type = c->lists[list + 1 + i];
         assert(!is_compound(c, type));
-        wide = wide || check_is_int128(type);
+        words += check_is_int128(type);
         Operand v = i < nargs
                       ? convert(c, file, c->stack_tokens[first_arg + i], c->stack[first_arg + i], type)
                       : (Operand){ type, c->members[d->members[decl] + i].value };
@@ -5143,16 +5146,13 @@ call_fn(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg, u32 
     if (!ok) {
         return poison;
     }
-    if (wide) {
-        c->body.passes_aggregates = true;
-    }
 
     if (c->nunread != c->unread_done) {
         reserve_copies(c, first_arg - 2);
     }
     u32 i = emit(c, to_c ? IR_CALL_C : IR_CALL, ret, decl, relative);
     c->body.calls++;
-    c->body.most_args = n > c->body.most_args ? n : c->body.most_args;
+    c->body.most_words = words > c->body.most_words ? words : c->body.most_words;
     return ret == TYPE_ID_VOID ? (Operand){ TYPE_ID_VOID, 0 }
                                : (Operand){ ret, REF_VALUE | i };
 }
@@ -11542,8 +11542,8 @@ finish_ir(Checker *c, u32 decl, u32 nparams)
         .calls = b->calls,
         .copies = b->copies,
         .stack_args = b->stack_args,
-        .most_args = b->most_args,
-        .passes_aggregates = b->passes_aggregates,
+        .most_words = b->most_words,
+        .passes_memory = b->passes_memory,
         .fixed_ops = b->fixed_ops,
     };
 

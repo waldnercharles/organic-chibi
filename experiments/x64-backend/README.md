@@ -218,6 +218,32 @@ The instructions take 2.1% fewer bytes (17.50 MB), and the pool adds 413 KB for 
 - **macOS.** The universal test binary's x86-64 half runs under Rosetta on GitHub's Apple silicon runner, so the trap handler reads `rip` from macOS's `ucontext` there.
 - **Speed.** Unchanged: the same code on the corpus, 190.1 instructions per IR instruction.
 
+## Against arm64 (step 3x.8, 2026-11-29)
+
+- **How.** experiments/arm64-backend's bench, built twice from one tree, once with `CHIBI_JIT_ARM64`, on the Ryzen 9 9900X pinned to one core; the builds take turns for 10 to 15 rounds, each the median of 11 runs. arm64's code is written, not run. Two corpora: the compiler's translation, 21 files and 42,946 lines, with the bench linked `-rdynamic` so that its `extern fn`s bind; and the 694,816-line generated corpus.
+- **Where the gap was.** A cycle profile of the translation at step 3x.7.4 put 19% of x86-64's code generation in argument passing and calls, against 6% of arm64's:
+  - each call found its callee's parameter list through three dependent loads, declaration, function type and list, and classified every parameter again: `check_is_flag_optional` and `check_is_error_pair` for each, and a walk of a struct's members for each struct, 234,000 walks in 11 compiles;
+  - a function whose calls might pass stack arguments placed every call's arguments twice, once for the stack stores and once for the registers, and once more in the scan of its instructions that sizes the outgoing area. 63% of the calls sat in functions that ran the scan, and 48% took the second pass, while 9.5% pass stack arguments;
+  - arm64 does none of this: the checker computes its stack area in AAPCS64's terms, and its calls read each argument's own info byte.
+- **Classes per type.** `classify` stores a type's argument class and, for a struct, its System V words in one byte of `Emit.classes`, beside `info`, the first time it is asked; about 140 types per compile on the translation.
+- **Plans per function type.** `build_plan` places a function type's parameters once: one entry per IR argument, its class and its register or stack word, after a head with the cursor past the named arguments, the stack words and the first refused parameter. Every call through that type reads the plan, and so does the scan, so placing a callee's arguments costs the same however many calls it has. A call stores stack arguments only when its plan has stack words or it passes variadic arguments, which are still placed one at a time. Keyed by declaration, the plans missed the cache on the generated corpus, whose 20,001 functions call each other at random, and cost it 2–3%; keyed by function type, declarations with the same signature share one, and the index takes 4 bytes per type. A call fetches its plan before it saves live values, so the loads overlap that work.
+- **`most_words` and `passes_memory`.** The checker records the most 8-byte words any call passes, counting 128-bit integers and aggregates of 9 to 16 bytes as two and a result larger than 16 bytes as one more, and whether any call passes an aggregate larger than 16 bytes, which System V copies to the stack however many registers remain. They replace `most_args` and `passes_aggregates`, which counted IR values and any aggregate. The scan for stack arguments now runs in 358 of the translation's 1,293 functions, down from 495, and 353 of them pass stack arguments.
+- **Tried and dropped:** finding the calls 64 opcodes at a time through `simd.h` saved 0.4% of the translation's instructions, cost the generated corpus 1.3% by changing what LTO inlined, and moved the cycles less than the noise.
+- **Results,** code generation, one session:
+
+| | Translation, cycles per line | Instructions per IR instruction | Generated corpus, cycles per line | Instructions per IR instruction |
+|---|---|---|---|---|
+| step 3x.7.4 | 287.1 | 254.5 | 351.5 | 190.1 |
+| classes per type | 279.8 | 231.3 | 361.2 | 189.6 |
+| `most_words` and `passes_memory` | 270.6 | 230.0 | 357.3 | 189.8 |
+| plans per function type | 254.6 | 212.5 | 348.3 | 183.9 |
+| the plan fetched first: step 3x.8 | 251.6 | 212.3 | 346.2 | 183.7 |
+| arm64 | 218.4 | 185.1 | 302.7 | 160.6 |
+
+  Step 3x.8 takes 12.4% fewer cycles than step 3x.7.4 on the translation, 15% more than arm64, where step 3x.7.4 took 31% more; two other sessions measured 11.0% and 10.7% fewer. The generated corpus never passes stack arguments, and its cycles move by up to 3% between builds that run the same instructions, as the code moves; its instructions fell 3.4%, its cycles 1.5%, and it takes 14% more than arm64, where it took 16% more.
+- **What remains,** on the translation: argument passing and calls take 12% of x86-64's code generation cycles, against arm64's 6%, and the encoder 11%, against 8% for arm64's one word per instruction. x86-64 emits 1.54 instructions per IR instruction against arm64's 1.42 (186,180 against 171,613), and 1.60 against 1.32 on the generated corpus. Not yet measured: how much of that comes from the moves that two-operand instructions need, and how much from spills, with six value registers.
+- **Tests.** The code is byte for byte the same over the 18,370 compilations of `make codehash`'s programs and both compiles of the translation, built for x86-64. Seven deliberate breaks: the second word of a 128-bit stack argument, a slice's second register, the stack stores of variadic calls, the stack words of variadic calls, the first register of C calls and a call with one stack word each fail `make check` or `make test`. Dropping the refusal of a parameter passes: no parameter the checker lets through is refused on x86-64 any more.
+
 ## Against clang and gcc (2026-11-27)
 
 Measured on the Ryzen 9 9900X, pinned to one core, with clang 22 and gcc 16 under Fedora 44.
