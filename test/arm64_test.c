@@ -1,4 +1,4 @@
-#define _DEFAULT_SOURCE
+#define _GNU_SOURCE
 
 #include "../src/jit.h"
 #include "../vendor/pico_unit/pico_unit.h"
@@ -17,7 +17,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__aarch64__) || (defined(__x86_64__) && defined(CHIBI_JIT_X64))
+
 #if defined(__aarch64__)
+#define REQUIRE_ARM64_CODE(cond) REQUIRE(cond)
+#else
+#define REQUIRE_ARM64_CODE(cond) ((void)0)
+#endif
 
 typedef struct
 {
@@ -119,12 +125,17 @@ on_trap(int sig, siginfo_t *info, void *context)
     (void)sig;
     (void)info;
     ucontext_t *uc = context;
-#ifdef __APPLE__
+#if defined(__x86_64__)
+    const u8 *at = (const u8 *)(uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+    bool ud1 = sig == SIGILL && at[0] == 0x0F && at[1] == 0xB9 && at[2] == 0x40;
+    trap_kind = ud1 ? at[3] : 100 + sig;
+#elif defined(__APPLE__)
     u64 pc = uc->uc_mcontext->__ss.__pc;
+    trap_kind = (sig_atomic_t)((*(const u32 *)(uintptr_t)pc >> 5) & 0xFFFF);
 #else
     u64 pc = uc->uc_mcontext.pc;
-#endif
     trap_kind = (sig_atomic_t)((*(const u32 *)(uintptr_t)pc >> 5) & 0xFFFF);
+#endif
     siglongjmp(trap_jump, 1);
 }
 
@@ -136,6 +147,9 @@ catch_traps(void)
     sa.sa_flags = SA_SIGINFO;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGTRAP, &sa, NULL);
+#if defined(__x86_64__)
+    sigaction(SIGILL, &sa, NULL);
+#endif
 }
 
 typedef int64_t I2(void *, int64_t, int64_t);
@@ -1398,6 +1412,43 @@ typedef struct
 
 typedef double MIXL(void *, int64_t, CW, float, CF5, CBig, double, CD2, uint8_t);
 
+#if defined(__x86_64__)
+static CW
+c_eW(void *context, CW s, int64_t k)
+{
+    see_context(context);
+    return (CW){ s.a + k, s.b * 2, s.c - k };
+}
+
+static CBig
+c_eBig(void *context, CBig s)
+{
+    see_context(context);
+    CBig r;
+    for (int i = 0; i < 9; i++) {
+        r.a[i] = s.a[i] * 2;
+    }
+    return r;
+}
+
+static int64_t
+c_see(void *context, CW s)
+{
+    see_context(context);
+    CW *at = &s;
+    at->a = 999;
+    return 0;
+}
+
+static int64_t
+c_seeWA(void *context, CWA s)
+{
+    see_context(context);
+    CWA *at = &s;
+    at->a[0] = 999;
+    return 0;
+}
+#else
 static CW
 c_eW(void *context, const CW *s, int64_t k)
 {
@@ -1431,6 +1482,7 @@ c_seeWA(void *context, CWA *s)
     s->a[0] = 999;
     return 0;
 }
+#endif
 
 static const char *const LARGE_STRUCT_FUNCTIONS[] = {
     "alias",      "fieldAlias", "sliceAlias", "convertAlias", "derefAlias", "passAlias",
@@ -1528,12 +1580,13 @@ large_want(const char *name, int64_t a, int64_t b)
         }
         return total + x + 10 * y;
     }
-    if (strcmp(name, "seeLocal") == 0 || strcmp(name, "seeField") == 0 ||
-        strcmp(name, "seeElement") == 0) {
+    bool elided = TARGET_ARCH_HOST == NAME_ARM64;
+    if (elided && (strcmp(name, "seeLocal") == 0 || strcmp(name, "seeField") == 0 ||
+                   strcmp(name, "seeElement") == 0)) {
         return 999;
     }
     if (strcmp(name, "seeLoop") == 0) {
-        return 19980 + a;
+        return elided ? 19980 + a : 11 * a;
     }
     if (strcmp(name, "callEW") == 0) {
         return (x + 3 + 20 * y + 200) * 1000 + x + 10 * y + 500;
@@ -1643,7 +1696,8 @@ TEST_CASE(large_structs)
     REQUIRE(matches_by_hand(&p, SEE_FUNCTIONS, sees, large_want));
     REQUIRE(lost_contexts == 0);
     CW cw = { 5, 6, 7 };
-    REQUIRE(((int64_t(*)(void *, CW))fn(&p, "seeParam"))(CONTEXT, cw) == 999 && cw.a == 5);
+    int64_t seen = TARGET_ARCH_HOST == NAME_ARM64 ? 999 : 5;
+    REQUIRE(((int64_t(*)(void *, CW))fn(&p, "seeParam"))(CONTEXT, cw) == seen && cw.a == 5);
     REQUIRE(((int64_t(*)(void *, CW *))fn(&p, "seeDeref"))(CONTEXT, &cw) == 5 && cw.a == 5);
     release_program(&p);
     return true;
@@ -2245,6 +2299,7 @@ TEST_CASE(constant_division)
 }
 
 typedef int64_t W1(void *, uint64_t);
+typedef int64_t W9(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, uint64_t);
 
 TEST_CASE(narrow_parameters)
 {
@@ -2269,6 +2324,9 @@ TEST_CASE(narrow_parameters)
         "    }\n"
         "    return 0\n"
         "}\n"
+        "fn t_stack(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: u32) -> int {\n"
+        "    return a + b + c + d + e + f + g + h + int(i) * 10 + int(i / 3)\n"
+        "}\n"
     ));
     REQUIRE(((W1 *)fn(&p, "t"))(CONTEXT, 0x100000009ull) == 3);
     REQUIRE(((W1 *)fn(&p, "t_store"))(CONTEXT, 0x100000009ull) == 9);
@@ -2276,6 +2334,8 @@ TEST_CASE(narrow_parameters)
     REQUIRE(((W1 *)fn(&p, "t8"))(CONTEXT, 0xFFFFFF0Full) == 5);
     REQUIRE(((W1 *)fn(&p, "ti8"))(CONTEXT, 0x1F4ull) == -4);
     REQUIRE(((W1 *)fn(&p, "tb"))(CONTEXT, 0x100ull) == 0);
+    W9 *t_stack = (W9 *)fn(&p, "t_stack");
+    REQUIRE(t_stack(CONTEXT, 1, 2, 3, 4, 5, 6, 7, 8, 0x100000009ull) == 129);
     release_program(&p);
     return true;
 }
@@ -2458,12 +2518,21 @@ c_h(void *context, int64_t x)
     return x * 3 + 1;
 }
 
+#if defined(__x86_64__)
+static CW
+c_hw(void *context, CW w, int64_t k)
+{
+    see_context(context);
+    return (CW){ w.a + k, w.b * k, w.c - k };
+}
+#else
 static CW
 c_hw(void *context, const CW *w, int64_t k)
 {
     see_context(context);
     return (CW){ w->a + k, w->b * k, w->c - k };
 }
+#endif
 
 static int64_t
 c_hs(void *context, Slice s, int64_t k)
@@ -2517,15 +2586,15 @@ TEST_CASE(hidden_context)
     native_replace(&p.n, decl_named(&p, "hf"), (void *)c_hf);
     native_replace(&p.n, decl_named(&p, "h7"), (void *)c_h7);
 
-    REQUIRE(keeps_context(&p, "once", 0));
-    REQUIRE(keeps_context(&p, "twice", 1));
-    REQUIRE(keeps_context(&p, "nested", 1));
-    REQUIRE(keeps_context(&p, "looped", 1));
-    REQUIRE(keeps_context(&p, "evens", 1));
-    REQUIRE(keeps_context(&p, "arms", 1));
-    REQUIRE(keeps_context(&p, "mixed", 3));
-    REQUIRE(keeps_context(&p, "seven", 0));
-    REQUIRE(count_words(&p, "seven", WORD_MOV_X, MOV_REGS) == 0);
+    REQUIRE_ARM64_CODE(keeps_context(&p, "once", 0));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "twice", 1));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "nested", 1));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "looped", 1));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "evens", 1));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "arms", 1));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "mixed", 3));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "seven", 0));
+    REQUIRE_ARM64_CODE(count_words(&p, "seven", WORD_MOV_X, MOV_REGS) == 0);
 
     lost_contexts = 0;
     for (int64_t x = 0; x < 20; x++) {
@@ -2542,6 +2611,9 @@ TEST_CASE(hidden_context)
         REQUIRE(((I1 *)fn(&p, "arms"))(CONTEXT, -x) == (x > 0 ? 6 * x + 2 : 2));
         REQUIRE(((I1 *)fn(&p, "chain"))(CONTEXT, x) == 9 * x + 7);
         REQUIRE(((I1 *)fn(&p, "mixed"))(CONTEXT, x) == 8 * x + 480);
+        REQUIRE(((I1 *)fn(&p, "spreads"))(CONTEXT, x) == 3333 * x + 31741);
+        CW w = ((CW(*)(void *, int64_t))fn(&p, "spread"))(CONTEXT, x);
+        REQUIRE(w.a == 3 * x + 1 && w.b == 3 * x + 4 && w.c == 3 * x + 7);
     }
     REQUIRE(lost_contexts == 0);
     REQUIRE(((S7 *)fn(&p, "seven"))(CONTEXT, 1, 2, 3, 4, 5, 6, -7) == 42);
@@ -3005,13 +3077,13 @@ TEST_CASE(calls_into_c)
     REQUIRE(build(&p, CALLS_INTO_C));
     native_replace(&p.n, decl_named(&p, "h"), (void *)c_h);
 
-    REQUIRE(keeps_context(&p, "after_c", 1));
-    REQUIRE(keeps_context(&p, "only_c", 0));
-    REQUIRE(keeps_context(&p, "c_in_loop", 0));
-    REQUIRE(keeps_context(&p, "h_in_loop", 1));
-    REQUIRE(keeps_context(&p, "h_then_c", 0));
-    REQUIRE(keeps_context(&p, "eight", 0));
-    REQUIRE(count_words(&p, "eight", WORD_MOV_X7, MOV_FROM) == 0);
+    REQUIRE_ARM64_CODE(keeps_context(&p, "after_c", 1));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "only_c", 0));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "c_in_loop", 0));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "h_in_loop", 1));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "h_then_c", 0));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "eight", 0));
+    REQUIRE_ARM64_CODE(count_words(&p, "eight", WORD_MOV_X7, MOV_FROM) == 0);
 
     lost_contexts = 0;
     for (int64_t x = 0; x < 20; x++) {
@@ -3428,9 +3500,9 @@ TEST_CASE(stack_arguments)
 {
     Program p;
     REQUIRE(build(&p, STACK_ARGUMENTS));
-    REQUIRE(count_words(&p, "twelve", WORD_PUSH_CONTEXT_FRAME, 0) == 1);
-    REQUIRE(count_words(&p, "twelve", WORD_SAVE_CONTEXT, 0) == 0);
-    REQUIRE(count_words(&p, "kept", WORD_PUSH_CONTEXT_FRAME, 0) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "twelve", WORD_PUSH_CONTEXT_FRAME, 0) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "twelve", WORD_SAVE_CONTEXT, 0) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "kept", WORD_PUSH_CONTEXT_FRAME, 0) == 1);
 
     for (int64_t x = 0; x < 20; x++) {
         int8_t h = (int8_t)(x - 7);
@@ -3468,6 +3540,7 @@ TEST_CASE(stack_arguments)
     }
     release_program(&p);
 
+#if defined(__aarch64__)
     REQUIRE(check_text(&p, STACK_ARGUMENTS, false, false));
     REQUIRE(jit_compile(&p.n, &p.c, CONVENTION_APPLE, 0));
     for (int64_t x = 0; x < 20; x++) {
@@ -3490,6 +3563,7 @@ TEST_CASE(stack_arguments)
         REQUIRE(probes_agree(&p, x, CONVENTION_APPLE));
     }
     release_program(&p);
+#endif
     return true;
 }
 
@@ -3611,6 +3685,7 @@ TEST_CASE(variadic_calls)
     }
     release_program(&p);
 
+#if defined(__aarch64__)
     REQUIRE(check_text(&p, VARIADIC_CALLS, false, false));
     REQUIRE(jit_compile(&p.n, &p.c, CONVENTION_APPLE, 0));
     for (int64_t x = 0; x < 20; x++) {
@@ -3618,6 +3693,7 @@ TEST_CASE(variadic_calls)
         REQUIRE(named_then_variadic(&p, x));
     }
     release_program(&p);
+#endif
     return true;
 }
 
@@ -3878,8 +3954,12 @@ static bool sp_misaligned;
 void
 chibi_c_note_sp(void)
 {
+#if defined(__x86_64__)
+    uintptr_t sp = (uintptr_t)__builtin_frame_address(0);
+#else
     uintptr_t sp;
     __asm__ volatile("mov %0, sp" : "=r"(sp));
+#endif
     sp_misaligned |= (sp & 15) != 0;
 }
 
@@ -4017,6 +4097,7 @@ TEST_CASE(callbacks)
     REQUIRE(((GET1 *)fn(&p, "get_tap"))(CONTEXT) == tapped);
     release_program(&p);
 
+#if defined(__aarch64__)
     REQUIRE(check_text(&p, CALLBACKS, false, false));
     REQUIRE(jit_compile(&p.n, &p.c, CONVENTION_APPLE, 0));
     for (int64_t x = 0; x < 20; x++) {
@@ -4025,8 +4106,9 @@ TEST_CASE(callbacks)
 
         REQUIRE(mixed_agrees(&p, x, CONVENTION_APPLE));
     }
-    REQUIRE(!sp_misaligned);
     release_program(&p);
+#endif
+    REQUIRE(!sp_misaligned);
     return true;
 }
 
@@ -4338,7 +4420,7 @@ TEST_CASE(many_pointers)
     int64_t ints[] = { 10, 20, 30, 40 };
     REQUIRE(((MGET *)fn(&p, "get"))(CONTEXT, ints, 2) == 30);
     REQUIRE(((MGET *)fn(&p, "get"))(CONTEXT, ints + 3, -3) == 10);
-    REQUIRE(count_words(&p, "get", WORD_B_COND, B_COND_FIELDS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "get", WORD_B_COND, B_COND_FIELDS) == 0);
 
     int32_t words[] = { 1, 2, 3, 4 };
     ((MPUT *)fn(&p, "put"))(
@@ -4483,13 +4565,13 @@ TEST_CASE(bit_counts)
     REQUIRE(((I1 *)fn(&p, "tz64"))(CONTEXT, INT64_MIN) == 63);
     REQUIRE(((I1 *)fn(&p, "ones64"))(CONTEXT, -1) == 64);
     REQUIRE(((I1 *)fn(&p, "lz16"))(CONTEXT, (int64_t)(JUNK << 16 | 0x00F0u)) == 8);
-    REQUIRE(count_words(&p, "tz64", WORD_RBIT_X, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "tz64", WORD_CLZ_X, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "tz64", WORD_B_COND, B_COND_FIELDS) == 0);
-    REQUIRE(count_words(&p, "ones64", WORD_CNT_8B, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "ones64", WORD_ADDV_8B, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "lz16", WORD_CLZ_W, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "lz16", WORD_SUB_W_16, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "tz64", WORD_RBIT_X, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "tz64", WORD_CLZ_X, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "tz64", WORD_B_COND, B_COND_FIELDS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "ones64", WORD_CNT_8B, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "ones64", WORD_ADDV_8B, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "lz16", WORD_CLZ_W, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "lz16", WORD_SUB_W_16, REGISTER_FIELDS) == 1);
     release_program(&p);
 
     REQUIRE(build(&p, BIT_GRID));
@@ -4602,23 +4684,23 @@ TEST_CASE(overflow_tests)
     REQUIRE(from_pair(CONTEXT, (int64_t)(JUNK << 16 | 0x8000u), 1) == 65535);
     REQUIRE(from_pair(CONTEXT, 32767, -1) == -65535);
 
-    REQUIRE(count_words(&p, "carry", WORD_ADDS_X_ZR, SOURCE_FIELDS) == 1);
-    REQUIRE(count_words(&p, "carry", WORD_CSET_HS, RD_FIELD) == 1);
-    REQUIRE(count_words(&p, "carry", WORD_CSET_NE, CSET_FIELDS) == 1);
-    REQUIRE(count_words(&p, "signed_add", WORD_ADDS_X_ZR, SOURCE_FIELDS) == 1);
-    REQUIRE(count_words(&p, "signed_add", WORD_CSET_VS, RD_FIELD) == 1);
-    REQUIRE(count_words(&p, "mul64", WORD_SMULH, THREE_REGISTERS) == 1);
-    REQUIRE(count_words(&p, "mul64", WORD_CMP_ASR_63, SOURCE_FIELDS) == 1);
-    REQUIRE(count_words(&p, "mul64", WORD_CSET_NE, RD_FIELD) == 1);
-    REQUIRE(count_words(&p, "umul64", WORD_UMULH, THREE_REGISTERS) == 1);
-    REQUIRE(count_words(&p, "umul64", WORD_CMP_X_0, RN_FIELD) == 1);
-    REQUIRE(count_words(&p, "umul64", WORD_MUL_X, THREE_REGISTERS) == 0);
-    REQUIRE(count_words(&p, "mulu32", WORD_UMULL, THREE_REGISTERS) == 1);
-    REQUIRE(count_words(&p, "mulu32", WORD_CMP_UXTW, SOURCE_FIELDS) == 1);
-    REQUIRE(count_words(&p, "sub8", WORD_CMP_SXTB, SOURCE_FIELDS) == 1);
-    REQUIRE(count_words(&p, "add_one", WORD_ADDS_X_ZR_1, RN_FIELD) == 1);
-    REQUIRE(count_words(&p, "add_minus_one", WORD_SUBS_X_ZR_1, RN_FIELD) == 1);
-    REQUIRE(count_words(&p, "wrapped_mul", WORD_UMULL, THREE_REGISTERS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "carry", WORD_ADDS_X_ZR, SOURCE_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "carry", WORD_CSET_HS, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "carry", WORD_CSET_NE, CSET_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "signed_add", WORD_ADDS_X_ZR, SOURCE_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "signed_add", WORD_CSET_VS, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mul64", WORD_SMULH, THREE_REGISTERS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mul64", WORD_CMP_ASR_63, SOURCE_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mul64", WORD_CSET_NE, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "umul64", WORD_UMULH, THREE_REGISTERS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "umul64", WORD_CMP_X_0, RN_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "umul64", WORD_MUL_X, THREE_REGISTERS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "mulu32", WORD_UMULL, THREE_REGISTERS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mulu32", WORD_CMP_UXTW, SOURCE_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "sub8", WORD_CMP_SXTB, SOURCE_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "add_one", WORD_ADDS_X_ZR_1, RN_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "add_minus_one", WORD_SUBS_X_ZR_1, RN_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "wrapped_mul", WORD_UMULL, THREE_REGISTERS) == 0);
     release_program(&p);
 
     REQUIRE(build(&p, OVERFLOW_GRID));
@@ -4679,7 +4761,7 @@ TEST_CASE(mul_high_tests)
     REQUIRE(hash(CONTEXT, INT64_MIN, INT64_MAX) == mh_hash_want(INT64_MIN, INT64_MAX));
     REQUIRE(hash(CONTEXT, -1, INT64_MIN) == mh_hash_want(-1, INT64_MIN));
 
-    REQUIRE(count_words(&p, "mh_hash", WORD_UMULH, THREE_REGISTERS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mh_hash", WORD_UMULH, THREE_REGISTERS) == 1);
     release_program(&p);
     return true;
 }
@@ -5324,7 +5406,7 @@ TEST_CASE(asserts)
         }
     }
     REQUIRE(agree_on_grid(&p, ASSERT_FUNCTIONS, sizeof ASSERT_FUNCTIONS / sizeof ASSERT_FUNCTIONS[0]));
-    REQUIRE(count_words(&p, "as_range", WORD_STR_X_SP, Q_FIELDS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "as_range", WORD_STR_X_SP, Q_FIELDS) == 0);
     release_program(&p);
     return true;
 }
@@ -5332,9 +5414,9 @@ TEST_CASE(asserts)
 static const char *const TARGET_FUNCTIONS[] = { "tg_arch", "tg_os", "tg_value" };
 
 static const CallCase TARGET_CASES[] = {
-    { "tg_arch", 5, 3, 8, 0 },
+    { "tg_arch", 5, 3, TARGET_ARCH_HOST == NAME_ARM64 ? 8 : 2, 0 },
     { "tg_os", 2, 10, TARGET_OS_HOST == NAME_MACOS ? 20 : 16, 0 },
-    { "tg_value", 2, 1, TARGET_OS_HOST == NAME_MACOS ? 221 : 21, 0 },
+    { "tg_value", 2, 1, 2 * ((TARGET_ARCH_HOST == NAME_ARM64 ? 11 : 7) + (TARGET_OS_HOST == NAME_MACOS ? 100 : 0)) - 1, 0 },
 };
 
 TEST_CASE(targets)
@@ -5395,7 +5477,7 @@ TEST_CASE(release_fast)
         }
     }
     REQUIRE(agree_on_grid(&p, RELEASE_FAST_FUNCTIONS, sizeof RELEASE_FAST_FUNCTIONS / sizeof RELEASE_FAST_FUNCTIONS[0]));
-    REQUIRE(count_words(&p, "rf_range", WORD_STR_X_SP, Q_FIELDS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "rf_range", WORD_STR_X_SP, Q_FIELDS) == 0);
     release_program(&p);
     return true;
 }
@@ -5828,20 +5910,20 @@ TEST_CASE(vectors)
     REQUIRE(mask(CONTEXT, 122) == 255);
     REQUIRE(mask(CONTEXT, 64) == 0);
     REQUIRE(mask(CONTEXT, 123) == 0);
-    REQUIRE(count_words(&p, "mask", WORD_DUP_16B, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "mask", WORD_STR_Q_SP, Q_FIELDS) == 2);
-    REQUIRE(count_words(&p, "mask", WORD_LDR_Q_SP, Q_FIELDS) == 1);
-    REQUIRE(count_words(&p, "mask", WORD_MOVI_16B_32, RD_FIELD) == 1);
-    REQUIRE(count_words(&p, "mask", WORD_MOVI_16B_97, RD_FIELD) == 1);
-    REQUIRE(count_words(&p, "mask", WORD_MOVI_16B_25, RD_FIELD) == 1);
-    REQUIRE(count_words(&p, "mask", WORD_CMHS_16B, THREE_VECTORS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mask", WORD_DUP_16B, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mask", WORD_STR_Q_SP, Q_FIELDS) == 2);
+    REQUIRE_ARM64_CODE(count_words(&p, "mask", WORD_LDR_Q_SP, Q_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mask", WORD_MOVI_16B_32, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mask", WORD_MOVI_16B_97, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mask", WORD_MOVI_16B_25, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "mask", WORD_CMHS_16B, THREE_VECTORS) == 1);
 
     I2 *shifted = (I2 *)fn(&p, "shifted");
     REQUIRE(shifted(CONTEXT, 0xFF, -100) == 31 * 1000 - 50);
     REQUIRE(shifted(CONTEXT, 0x22, 99) == 17 * 1000 + 49);
-    REQUIRE(count_words(&p, "shifted", WORD_SHL_16B_2, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "shifted", WORD_USHR_16B_3, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "shifted", WORD_SSHR_16B_1, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "shifted", WORD_SHL_16B_2, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "shifted", WORD_USHR_16B_3, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "shifted", WORD_SSHR_16B_1, REGISTER_FIELDS) == 1);
 
     I2 *constants = (I2 *)fn(&p, "constants");
     REQUIRE(
@@ -5849,33 +5931,33 @@ TEST_CASE(vectors)
         3 + 4294967240ll * 10 + 74309ll * 100 + 65535000
     );
     REQUIRE(constants(CONTEXT, 7, 1) == 12 + 201 * 10 + 74566ll * 100 + 65535000);
-    REQUIRE(count_words(&p, "constants", WORD_MOVI_8H_5, RD_FIELD) == 1);
-    REQUIRE(count_words(&p, "constants", WORD_MOVI_4S_200, RD_FIELD) == 1);
-    REQUIRE(count_words(&p, "constants", WORD_DUP_4S_X16, RD_FIELD) == 1);
-    REQUIRE(count_words(&p, "constants", WORD_MOVI_2D_ZERO, RD_FIELD) == 1);
-    REQUIRE(count_words(&p, "constants", WORD_MOVI_2D_ONES, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "constants", WORD_MOVI_8H_5, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "constants", WORD_MOVI_4S_200, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "constants", WORD_DUP_4S_X16, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "constants", WORD_MOVI_2D_ZERO, RD_FIELD) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "constants", WORD_MOVI_2D_ONES, RD_FIELD) == 1);
 
     I2 *product = (I2 *)fn(&p, "product");
     REQUIRE(product(CONTEXT, 3, 0) == 9);
     REQUIRE(product(CONTEXT, -5, 1) == 25);
     REQUIRE(product(CONTEXT, 0x100000001, 1) == 0x200000001);
-    REQUIRE(count_words(&p, "product", WORD_UMOV_D, UMOV_FIELDS) == 4);
-    REQUIRE(count_words(&p, "product", WORD_INS_D1, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "product", WORD_FMOV_D_X, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "product", WORD_UMOV_D, UMOV_FIELDS) == 4);
+    REQUIRE_ARM64_CODE(count_words(&p, "product", WORD_INS_D1, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "product", WORD_FMOV_D_X, REGISTER_FIELDS) == 1);
 
     REQUIRE(((I2 *)fn(&p, "odd_home"))(CONTEXT, 2, 5) == 17);
     REQUIRE(((I2 *)fn(&p, "odd_home"))(CONTEXT, -1, 255) == 250);
-    REQUIRE(count_words(&p, "odd_home", WORD_STR_Q_X8, RD_FIELD) == 0);
-    REQUIRE(count_words(&p, "odd_home", WORD_LDR_Q_X8, RD_FIELD) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "odd_home", WORD_STR_Q_X8, RD_FIELD) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "odd_home", WORD_LDR_Q_X8, RD_FIELD) == 0);
     REQUIRE(((I1 *)fn(&p, "far"))(CONTEXT, 5) == 16);
-    REQUIRE(count_words(&p, "far", WORD_STR_Q_X8, RD_FIELD) >= 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "far", WORD_STR_Q_X8, RD_FIELD) >= 1);
     REQUIRE(((I1 *)fn(&p, "mixed_slots"))(CONTEXT, 5) == 13);
-    REQUIRE(count_words(&p, "mixed_slots", WORD_STR_Q_X8, RD_FIELD) == 0);
-    REQUIRE(count_words(&p, "mixed_slots", WORD_LDR_Q_X8, RD_FIELD) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "mixed_slots", WORD_STR_Q_X8, RD_FIELD) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "mixed_slots", WORD_LDR_Q_X8, RD_FIELD) == 0);
     REQUIRE(((I2 *)fn(&p, "odd_slot"))(CONTEXT, 5, 3) == 10);
     REQUIRE(((I2 *)fn(&p, "odd_slot"))(CONTEXT, 200, 15) == 144);
-    REQUIRE(count_words(&p, "odd_slot", WORD_STR_Q_X8, RD_FIELD) == 0);
-    REQUIRE(count_words(&p, "odd_slot", WORD_LDR_Q_X8, RD_FIELD) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "odd_slot", WORD_STR_Q_X8, RD_FIELD) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "odd_slot", WORD_LDR_Q_X8, RD_FIELD) == 0);
 
     REQUIRE(((I1 *)fn(&p, "across"))(CONTEXT, 5) == 0);
     REQUIRE(((I1 *)fn(&p, "across"))(CONTEXT, 200) == 0);
@@ -5889,9 +5971,9 @@ TEST_CASE(vectors)
             REQUIRE(((I2 *)fn(&p, "tree"))(CONTEXT, x, y) == want);
         }
     }
-    REQUIRE(count_words(&p, "tree", WORD_STR_Q_SP, Q_FIELDS) == 12);
-    REQUIRE(count_words(&p, "tree", WORD_LDR_Q_SP, Q_FIELDS) == 17);
-    REQUIRE(count_words(&p, "tree", WORD_SUB_SP_128, 0) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "tree", WORD_STR_Q_SP, Q_FIELDS) == 12);
+    REQUIRE_ARM64_CODE(count_words(&p, "tree", WORD_LDR_Q_SP, Q_FIELDS) == 17);
+    REQUIRE_ARM64_CODE(count_words(&p, "tree", WORD_SUB_SP_128, 0) == 1);
 
     REQUIRE(((I4 *)fn(&p, "slot_numbers"))(CONTEXT, 3, 0, 0, 0) == 4);
     REQUIRE(((I4 *)fn(&p, "address_numbers"))(CONTEXT, 7, 0, 0, 0) == 7);
@@ -5903,24 +5985,24 @@ TEST_CASE(vectors)
     REQUIRE(((VMASK *)fn(&p, "halves_mask"))(CONTEXT, raw + 1) == 212);
     REQUIRE(((VMASK *)fn(&p, "words_mask"))(CONTEXT, raw + 1) == 8);
     REQUIRE(((VMASK *)fn(&p, "longs_mask"))(CONTEXT, raw + 1) == 2);
-    REQUIRE(count_words(&p, "bytes_mask", WORD_USHR_16B_7, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "bytes_mask", WORD_USRA_8H_7, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "bytes_mask", WORD_USRA_4S_14, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "bytes_mask", WORD_USRA_2D_28, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "bytes_mask", WORD_UMOV_B0, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "bytes_mask", WORD_UMOV_B8, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "bytes_mask", WORD_ORR_LSL_8, THREE_VECTORS) == 1);
-    REQUIRE(count_words(&p, "bytes_mask", WORD_STR_Q_SP, Q_FIELDS) == 0);
-    REQUIRE(count_words(&p, "halves_mask", WORD_USRA_4S_15, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "halves_mask", WORD_USRA_2D_30, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "halves_mask", WORD_ORR_LSL_4, THREE_VECTORS) == 1);
-    REQUIRE(count_words(&p, "words_mask", WORD_USRA, USRA_FIELDS) == 1);
-    REQUIRE(count_words(&p, "words_mask", WORD_USRA_2D_31, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "words_mask", WORD_ORR_LSL_2, THREE_VECTORS) == 1);
-    REQUIRE(count_words(&p, "words_mask", WORD_STR_Q_SP, Q_FIELDS) == 0);
-    REQUIRE(count_words(&p, "longs_mask", WORD_USHR_2D_63, REGISTER_FIELDS) == 1);
-    REQUIRE(count_words(&p, "longs_mask", WORD_USRA, USRA_FIELDS) == 0);
-    REQUIRE(count_words(&p, "longs_mask", WORD_ORR_LSL_1, THREE_VECTORS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "bytes_mask", WORD_USHR_16B_7, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "bytes_mask", WORD_USRA_8H_7, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "bytes_mask", WORD_USRA_4S_14, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "bytes_mask", WORD_USRA_2D_28, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "bytes_mask", WORD_UMOV_B0, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "bytes_mask", WORD_UMOV_B8, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "bytes_mask", WORD_ORR_LSL_8, THREE_VECTORS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "bytes_mask", WORD_STR_Q_SP, Q_FIELDS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "halves_mask", WORD_USRA_4S_15, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "halves_mask", WORD_USRA_2D_30, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "halves_mask", WORD_ORR_LSL_4, THREE_VECTORS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "words_mask", WORD_USRA, USRA_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "words_mask", WORD_USRA_2D_31, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "words_mask", WORD_ORR_LSL_2, THREE_VECTORS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "words_mask", WORD_STR_Q_SP, Q_FIELDS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "longs_mask", WORD_USHR_2D_63, REGISTER_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "longs_mask", WORD_USRA, USRA_FIELDS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "longs_mask", WORD_ORR_LSL_1, THREE_VECTORS) == 1);
 
     uint8_t table[16] = { 9, 8, 7,   6,   5,   4,   3,   2,
                           1, 0, 200, 201, 202, 203, 204, 205 };
@@ -5930,7 +6012,7 @@ TEST_CASE(vectors)
                                         8, 7,   204, 203, 0, 202, 201, 5 };
     ((VLOOK *)fn(&p, "lookup_store"))(CONTEXT, table, q);
     REQUIRE(q[0] == 3 && memcmp(q + 1, looked, sizeof looked) == 0 && q[17] == 0x66);
-    REQUIRE(count_words(&p, "lookup_store", WORD_TBL, THREE_VECTORS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "lookup_store", WORD_TBL, THREE_VECTORS) == 1);
 
     uint8_t bytes[146];
     for (int k = 0; k < 146; k++) {
@@ -5939,15 +6021,15 @@ TEST_CASE(vectors)
     ((VLOOK *)fn(&p, "copy16"))(CONTEXT, bytes + 3, bytes + 20);
     REQUIRE(memcmp(bytes + 20, (uint8_t[]){ 21, 28, 35, 42, 49, 56, 63, 70 }, 8) == 0);
     REQUIRE(bytes[19] == 133 && bytes[35] == 126 && bytes[36] == 252);
-    REQUIRE(count_words(&p, "copy16", WORD_STR_Q_SP, Q_FIELDS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "copy16", WORD_STR_Q_SP, Q_FIELDS) == 0);
     ((VFILL *)fn(&p, "fill"))(CONTEXT, bytes + 1, 9);
     REQUIRE(bytes[0] == 0 && bytes[1] == 9 && bytes[144] == 9 && bytes[145] == 247);
-    REQUIRE(count_words(&p, "fill", WORD_STR_X_SP, Q_FIELDS) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "fill", WORD_STR_X_SP, Q_FIELDS) == 0);
 
     REQUIRE(((I2 *)fn(&p, "one_row"))(CONTEXT, 5, 3) == 6);
     REQUIRE(((I2 *)fn(&p, "one_row"))(CONTEXT, 255, 15) == 0);
-    REQUIRE(count_words(&p, "one_row", WORD_STR_Q_SP, Q_FIELDS) == 1);
-    REQUIRE(count_words(&p, "one_row", WORD_LDR_Q_SP, Q_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "one_row", WORD_STR_Q_SP, Q_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "one_row", WORD_LDR_Q_SP, Q_FIELDS) == 1);
     release_program(&p);
     return true;
 }
@@ -6159,11 +6241,11 @@ TEST_CASE(int128)
         }
     }
     REQUIRE(agree_on_grid(&p, INT128_SHAPE_FUNCTIONS, sizeof INT128_SHAPE_FUNCTIONS / sizeof INT128_SHAPE_FUNCTIONS[0]));
-    REQUIRE(count_words(&p, "leaf_divide", WORD_BL, B_OFFSET) == 2);
-    REQUIRE(count_words(&p, "leaf_locals", WORD_BL, B_OFFSET) == 1);
-    REQUIRE(count_words(&p, "crowded", WORD_BL, B_OFFSET) == 2);
-    REQUIRE(count_words(&p, "mixed_leaf", WORD_MOV_X | 1u << 16, RD_FIELD) == 0);
-    REQUIRE(count_words(&p, "mixed_leaf", WORD_MOV_X | 2u << 16, RD_FIELD) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "leaf_divide", WORD_BL, B_OFFSET) == 2);
+    REQUIRE_ARM64_CODE(count_words(&p, "leaf_locals", WORD_BL, B_OFFSET) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "crowded", WORD_BL, B_OFFSET) == 2);
+    REQUIRE_ARM64_CODE(count_words(&p, "mixed_leaf", WORD_MOV_X | 1u << 16, RD_FIELD) == 0);
+    REQUIRE_ARM64_CODE(count_words(&p, "mixed_leaf", WORD_MOV_X | 2u << 16, RD_FIELD) == 0);
     release_program(&p);
     return true;
 }
@@ -6640,7 +6722,7 @@ TEST_CASE(optional_branches)
         }
     }
     REQUIRE(agree_on_grid(&p, OPTIONAL_BRANCH_FUNCTIONS, sizeof OPTIONAL_BRANCH_FUNCTIONS / sizeof OPTIONAL_BRANCH_FUNCTIONS[0]));
-    REQUIRE(count_words(&p, "ob_pick2", WORD_MOV_X, MOV_REGS) == 4);
+    REQUIRE_ARM64_CODE(count_words(&p, "ob_pick2", WORD_MOV_X, MOV_REGS) == 4);
     release_program(&p);
     return true;
 }
@@ -6895,7 +6977,9 @@ TEST_CASE(top_level_code)
 
 TEST_SUITE(arm64_tests)
 {
+    catch_traps();
     RUN_TEST_CASE(hidden_context);
+#if defined(__aarch64__)
     RUN_TEST_CASE(calls_into_c);
     RUN_TEST_CASE(stack_arguments);
     RUN_TEST_CASE(variadic_calls);
@@ -6904,9 +6988,12 @@ TEST_SUITE(arm64_tests)
     RUN_TEST_CASE(exports);
     RUN_TEST_CASE(many_pointers);
     RUN_TEST_CASE(top_level_code);
+#endif
     RUN_TEST_CASE(bit_counts);
     RUN_TEST_CASE(overflow_tests);
+#if defined(__aarch64__)
     RUN_TEST_CASE(mul_high_tests);
+#endif
     RUN_TEST_CASE(bitcasts);
     RUN_TEST_CASE(optionals);
     RUN_TEST_CASE(strings);
@@ -6919,17 +7006,21 @@ TEST_SUITE(arm64_tests)
     RUN_TEST_CASE(asserts);
     RUN_TEST_CASE(targets);
     RUN_TEST_CASE(release_fast);
+#if defined(__aarch64__)
     RUN_TEST_CASE(vectors);
     RUN_TEST_CASE(int128);
+#endif
     RUN_TEST_CASE(string_views);
     RUN_TEST_CASE(tuples);
     RUN_TEST_CASE(named_results);
+#if defined(__aarch64__)
     RUN_TEST_CASE(defers);
     RUN_TEST_CASE(value_optionals);
     RUN_TEST_CASE(stored_optionals);
     RUN_TEST_CASE(optional_branches);
     RUN_TEST_CASE(error_unions);
     RUN_TEST_CASE(wide_error_codes);
+#endif
     RUN_TEST_CASE(narrow_parameters);
     RUN_TEST_CASE(constant_division);
     RUN_TEST_CASE(differential);

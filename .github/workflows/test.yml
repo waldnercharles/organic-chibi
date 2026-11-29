@@ -51,7 +51,7 @@ jobs:
 
       - name: x86-64 backend (x86-64 Linux)
         if: ${{ !cancelled() && matrix.os == 'ubuntu-24.04' }}
-        run: LLVM_MC=llvm-mc-18 make -k -C experiments/x64-backend check encode
+        run: LLVM_MC=llvm-mc-18 make -k -C experiments/x64-backend check cases encode
 
       - name: Debuggers (Linux)
         if: ${{ !cancelled() && runner.os == 'Linux' }}

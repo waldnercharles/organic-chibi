@@ -87,6 +87,19 @@ normalize(Emit *e, u8 t, u32 d, u32 n)
 }
 
 static void
+take_from_c(Emit *e, u8 info, u32 d, u32 r)
+{
+    u32 bits = bits_of(info);
+    if (bits < 32) {
+        extend(&e->as, bits, is_signed(info), d, r);
+    } else if (bits == 32) {
+        rr(&e->as, 0, OP_MOV_RM_R, 0, r, d, false);
+    } else {
+        mov_rr(&e->as, 1, d, r);
+    }
+}
+
+static void
 check_small(Emit *e, u8 t, u32 d)
 {
     if (is_signed(t)) {
@@ -2094,12 +2107,14 @@ call(Emit *e, u32 i, u32 type, u32 decl, u32 b, const Native *n, u32 ints)
     save_for_call(e, ~e->free_float & FLOAT_POOL, true);
     u32 hidden = (e->info[type] & INFO_MEMORY) && by_pointer(e, type);
     pass_args(e, param_types(e, decl), args, hidden);
-    if (hidden) {
-        sp_address(&e->as, INT_ARG_REGS[FIRST_INT_ARG], e->slot_offsets[args[args[0] + 1]]);
-    }
     if (e->called || inside_loop(e)) {
-        rm(&e->as, 0, OP_MOV_R_RM, 1, RDI, RBP, -8, false);
+        rm(&e->as, 0, OP_MOV_R_RM, 1, hidden ? RSI : RDI, RBP, -8, false);
         e->context_saved = true;
+    } else if (hidden) {
+        mov_rr(&e->as, 1, RSI, RDI);
+    }
+    if (hidden) {
+        sp_address(&e->as, RDI, e->slot_offsets[args[args[0] + 1]]);
     }
     e->called = true;
     call_through(&e->as, (u64)(uintptr_t)(n->entries + decl));
@@ -2448,17 +2463,21 @@ receive_param(Emit *e, u32 p, u32 at, bool fl)
         }
         return;
     }
-    u32 r = h != NO_REG ? h : SCRATCH;
-    if (in_reg && r == INT_ARG_REGS[at] && !width(info) && !is_small(info)) {
-        rr(&e->as, 0, OP_MOV_RM_R, 0, r, r, false);
-    } else if (in_reg) {
-        normalize(e, info, r, INT_ARG_REGS[at]);
-    } else {
-        e->wide_record = true;
-        rm(&e->as, 0, OP_MOV_R_RM, 1, r, RBP, from, false);
+    if (in_reg && h == NO_REG) {
+        store_typed(&e->as, info, INT_ARG_REGS[at], e->slot_offsets[p]);
+        return;
     }
+    if (in_reg) {
+        take_from_c(e, info, h, INT_ARG_REGS[at]);
+        return;
+    }
+    e->wide_record = true;
+    u32 r = h != NO_REG ? h : SCRATCH;
+    rm(&e->as, 0, OP_MOV_R_RM, 1, r, RBP, from, false);
     if (h == NO_REG) {
         store_typed(&e->as, info, r, e->slot_offsets[p]);
+    } else {
+        take_from_c(e, info, r, r);
     }
 }
 
@@ -2488,7 +2507,10 @@ begin_function(Emit *e, Code *code)
     e->as.at = code + PROLOGUE_BYTES;
     u32 hidden = e->result_at != NO_VALUE;
     if (hidden) {
-        rm(&e->as, 0, OP_MOV_RM_R, 1, INT_ARG_REGS[FIRST_INT_ARG], RSP, (int32_t)e->result_at, false);
+        rm(&e->as, 0, OP_MOV_RM_R, 1, RDI, RSP, (int32_t)e->result_at, false);
+        if (fn->calls) {
+            mov_rr(&e->as, 1, RDI, RSI);
+        }
     }
 
     const IrSlot *slots = e->slots;
@@ -2536,6 +2558,7 @@ return_struct(Emit *e, u32 type, u32 a)
         release(e, a);
         rm(&e->as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, (int32_t)e->result_at, false);
         copy_between(e, SCRATCH, s, check_type_size(e->c, type));
+        rm(&e->as, 0, OP_MOV_R_RM, 1, RAX, RSP, (int32_t)e->result_at, false);
         return;
     }
     u32 s = fetch(e, a, SCRATCH);
@@ -2735,7 +2758,7 @@ finish_function(Emit *e, Code *code)
         mov_rr(&pro, 1, RBP, RSP);
     }
     if (e->context_saved) {
-        push_reg(&pro, RDI);
+        push_reg(&pro, e->result_at != NO_VALUE ? RSI : RDI);
     }
     for (u32 r = 0; r < 16; r++) {
         if (e->saved_int >> r & 1) {

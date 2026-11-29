@@ -14,6 +14,8 @@ CI runs `make check` and `make encode` on GitHub's x86-64 Linux runner, with `LL
 
 `make check ARGS=-v` also names each refused program and the reason.
 
+`make cases` builds `test/arm64_test.c` with `CHIBI_JIT_X64` and runs its cases against this backend; see step 3x.6.1 below.
+
 `make output` times four functions compiled by the backend against clang at `-O0` and `-O2`, with `output.c` and `reference.c` from [experiments/arm64-backend](../arm64-backend/README.md).
 
 The debugger checks for both backends are in [experiments/debuggers](../debuggers/README.md).
@@ -107,7 +109,7 @@ The instructions take 2.1% fewer bytes (17.50 MB), and the pool adds 413 KB for 
 - **Classes.** A struct or array of at most 16 bytes is split into 8-byte words, and a word holding anything but floats is an integer word, as System V classifies them; a larger one is passed in memory. `check_member_offset` gives the field offsets for the walk.
 - **Arguments.** Integer words take the next integer registers, float words the next `xmm` registers, loaded from the struct with `mov`, `movsd` or `movss`; a word shorter than 8 bytes is loaded in 4-, 2- and 1-byte pieces joined with shifts in `r10`, so nothing past the struct is read. When the registers run out, or the struct is larger than 16 bytes, its bytes are copied to the outgoing stack area, and later arguments may still use registers.
 - **Parameters.** The callee stores the words from their registers into the parameter's slot in its frame, or copies the bytes from the caller's stack area into it.
-- **Results.** Up to 16 bytes come back in `rax` and `rdx` and in `xmm0` and `xmm1`, word by word, and the caller stores them into the result's slot. A larger result is written by the callee through a hidden pointer to the caller's slot, passed in `rsi`, the first argument register after the context in `rdi`, as System V passes it in the first argument register; the callee keeps it in its frame until the `return`.
+- **Results.** Up to 16 bytes come back in `rax` and `rdx` and in `xmm0` and `xmm1`, word by word, and the caller stores them into the result's slot. A larger result is written by the callee through a hidden pointer to the caller's slot, passed in `rsi`, the first argument register after the context in `rdi`, as System V passes it in the first argument register; the callee keeps it in its frame until the `return`. Step 3x.6.1 moved the pointer to `rdi`, ahead of the context.
 - **Speed.** Argument passing stays inlined for the common case: the struct paths sit in their own functions. A first version, with the struct case inside the placement of every argument, took 2.5% more code generation time on the corpus; now 339.9 cycles per line against 337.8, within noise, with the same code.
 - **Tests:** 451 functions agree with the reference interpreter, up from 343. Nine deliberate breaks fail the check: the pieces of a short word on load and on store, the hidden pointer, a struct received from and passed on the stack, the width of a float word, the result's slot, a large result's copy, and a result struct whose address sits in `rax`. A spilled struct address passes: a struct's address is loaded just before its use and is never spilled.
 - **Debuggers.** The debugger checks of `types.chibi`, which print a struct parameter, a float, an array, a string and a slice, now run on x86-64 as well: gdb 16 of 16 and lldb 14 of 14.
@@ -133,6 +135,14 @@ The instructions take 2.1% fewer bytes (17.50 MB), and the pool adds 413 KB for 
   | primes(2000000) | 248.3 | 250.7 | 214.0 | 1.16 | 1.03–1.08 |
 
   None of the four takes more than one parameter, so this step leaves them unchanged.
+
+## arm64's backend tests (step 3x.6.1, 2026-11-29)
+
+- **The cases.** `make cases` builds `test/arm64_test.c` with `CHIBI_JIT_X64` and runs it on x86-64, as `make test` runs it on arm64. 41 of its 58 cases run here; the other 17 need calls into C, callbacks and exports (steps 3x.6.2 and 3x.6.3) or optionals, errors, tuples, vectors and 128-bit integers (step 3x.7). On x86-64 the file reads a trap's kind from `ud1`, as `check.c` does, and skips the checks of arm64's instruction words (`REQUIRE_ARM64_CODE`) and the runs in Apple's convention.
+- **Where the ABIs differ.** AAPCS passes a struct over 16 bytes as a pointer to a copy, and the arm64 backend passes a local's own address when nothing reads the local after the call, which the cases observe through a C function that writes through the pointer. System V passes such a struct by value on the stack, so on x86-64 those C stand-ins take it by value and their writes never show.
+- **The hidden pointer.** A function that returns a struct through memory now takes the pointer in `rdi` and the context in `rsi`, its parameters from `rdx` on, and returns the pointer in `rax`, as System V does for `T f(void *context, ...)`: the 2026-11-20 decision makes the context an ordinary first parameter. Step 3x.5.3 had put the pointer after the context, which only chibi callers agreed with. The callee moves the context to `rdi` if it calls anything, its prologue saves `rsi` as the context, and its callers load the context into `rsi`.
+- **Parameters from C.** System V defines only the low 8 bits of a `bool` and the low 32 bits of a 32-bit argument. Parameters kept in a register are now extended by their width, as arm64's `take_from_c` does, `bool` with `movzx`, where `bool`, not being a small integer, got `mov r32, r32`; a parameter kept in a register that arrives on the stack is extended after its load. A parameter that lives in memory is stored straight from its argument register, without the move to `r11` it took before: the corpus's code is 0.11% smaller (17.89 MB against 17.91 MB), and code generation emits 186.6 instructions per IR instruction against 187.9, in the same time.
+- **Tests:** 41 of 41 cases pass. `spread` returns a 24-byte struct after three calls and `spreads` calls it twice, so the context passes through a function that returns through memory; `t_stack` takes a `u32` ninth parameter whose upper half the caller sets. Seven deliberate breaks fail the cases: the callee's move of the context, its prologue's save, the caller's load and move of the context, the zero-extension of 32-bit and the extension of 8-bit parameters, and the extension after a stack load. One passes: returning the pointer in `rax`, which System V requires but C callers don't read, as they keep the address they passed. 453 functions still agree in `make check`.
 
 ## Against clang and gcc (2026-11-27)
 

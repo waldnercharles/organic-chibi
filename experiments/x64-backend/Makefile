@@ -9,6 +9,11 @@ check:
 	@$(CC) $(FLAGS) -o $(BUILD)/x64-check check.c $(SRC) $(TEST) -lm
 	@$(BUILD)/x64-check $(ARGS)
 
+cases:
+	@mkdir -p $(BUILD)
+	@$(CC) $(FLAGS) -rdynamic -o $(BUILD)/x64-cases cases.c ../../test/arm64_test.c $(SRC) $(TEST) ../../test/vectors.c ../../test/random/*.c -lm
+	@$(BUILD)/x64-cases
+
 output:
 	@mkdir -p $(BUILD)
 	@sed 's/REF_/O0_/' ../arm64-backend/reference.c > $(BUILD)/x64_reference_o0.c
@@ -24,4 +29,4 @@ encode:
 	@$(BUILD)/x64-encode > $(BUILD)/x64-encode.txt
 	@python3 encode.py $(BUILD)/x64-encode.txt
 
-.PHONY: check output encode
+.PHONY: check cases output encode
