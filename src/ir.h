@@ -186,7 +186,7 @@ typedef struct
     u32 stack_args;
     u32 most_args;
     bool passes_aggregates;
-    u8 fixed_ops;
+    u32 fixed_ops;
 } IrFunc;
 
 typedef struct
