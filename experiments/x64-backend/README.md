@@ -4,15 +4,17 @@
 
 `make check` builds the backend with `CHIBI_JIT_X64` and runs, on an x86-64 host:
 - every function that takes two `int`s and returns one in the backend test programs (`test/backend_programs.c`), over the same grid of inputs as the C backend's test, against the IR reference interpreter, traps included. A program the backend refuses is split into its functions, and each function that checks on its own is tried alone;
-- ten programs written for this backend, in `check.c`: loops with more locals than registers, calls with stack arguments and values live across them, recursion, 8- to 64-bit arithmetic and narrowing, checked `u64` products with values live in `rax` and `rdx`, comparisons as values and as branches, expressions deep enough to spill, pointers to locals with `mem.prefetch`, division and remainder at every width by constants (powers of two, negative, magic and wide) and by variables, `INT_MIN / -1` and `INT_MIN % -1`, shifts and bit counts at every width, with counts of several types, counts that trap, zero and negative values, and floats: arithmetic in both precisions, every comparison with NaN as a branch and as a value, conversions to `u64` on both sides of 2^63 and from `u64` above it, conversions that trap on range, NaN and infinity, `f32` and `f64` round trips, bitcasts and −0.0, calls with ten float arguments and with mixed arguments, so both register files spill to the stack, floats through pointers, a float value `if` in a loop, more float values live at once in a function without calls than the registers its pinned locals leave, and subtractions whose result takes the register of their right operand.
+- twelve programs written for this backend, in `check.c`: loops with more locals than registers, calls with stack arguments and values live across them, recursion, 8- to 64-bit arithmetic and narrowing, checked `u64` products with values live in `rax` and `rdx`, comparisons as values and as branches, expressions deep enough to spill, pointers to locals with `mem.prefetch`, division and remainder at every width by constants (powers of two, negative, magic and wide) and by variables, `INT_MIN / -1` and `INT_MIN % -1`, shifts and bit counts at every width, with counts of several types, counts that trap, zero and negative values, and floats: arithmetic in both precisions, every comparison with NaN as a branch and as a value, conversions to `u64` on both sides of 2^63 and from `u64` above it, conversions that trap on range, NaN and infinity, `f32` and `f64` round trips, bitcasts and −0.0, calls with ten float arguments and with mixed arguments, so both register files spill to the stack, floats through pointers, a float value `if` in a loop, more float values live at once in a function without calls than the registers its pinned locals leave, subtractions whose result takes the register of their right operand, arrays, structs and slices zeroed, copied, passed and returned, and parameters kept in their registers past a shift by a variable and `bits.mul_overflow`.
 
-A function tried alone keeps the top-level declarations that come before the program's first function, such as its enums. At step 3x.2, 106 functions agree and none fail; at step 3x.4.1, 159; at step 3x.4.2, 185, and no program is refused for floats; at step 3x.4.3, 189; at step 3x.5.1, 302; at step 3x.5.2, 343; at step 3x.5.3, 451, and the backend refuses only optionals, errors, tuples and 128-bit integers.
+A function tried alone keeps the top-level declarations that come before the program's first function, such as its enums. At step 3x.2, 106 functions agree and none fail; at step 3x.4.1, 159; at step 3x.4.2, 185, and no program is refused for floats; at step 3x.4.3, 189; at step 3x.5.1, 302; at step 3x.5.2, 343; at step 3x.5.3, 451, and the backend refuses only optionals, errors, tuples and 128-bit integers; at step 3x.5.4, 453.
 
 `make check` runs everything twice: first with `JIT_BASELINE`, which limits the backend to x86-64-v2, then with every feature the host has among BMI1, BMI2, LZCNT and AVX. Each run prints its own summary line, which names the features it used.
 
 CI runs `make check` and `make encode` on GitHub's x86-64 Linux runner, with `LLVM_MC=llvm-mc-18`.
 
 `make check ARGS=-v` also names each refused program and the reason.
+
+`make output` times four functions compiled by the backend against clang at `-O0` and `-O2`, with `output.c` and `reference.c` from [experiments/arm64-backend](../arm64-backend/README.md).
 
 The debugger checks for both backends are in [experiments/debuggers](../debuggers/README.md).
 
@@ -110,6 +112,27 @@ The instructions take 2.1% fewer bytes (17.50 MB), and the pool adds 413 KB for 
 - **Tests:** 451 functions agree with the reference interpreter, up from 343. Nine deliberate breaks fail the check: the pieces of a short word on load and on store, the hidden pointer, a struct received from and passed on the stack, the width of a float word, the result's slot, a large result's copy, and a result struct whose address sits in `rax`. A spilled struct address passes: a struct's address is loaded just before its use and is never spilled.
 - **Debuggers.** The debugger checks of `types.chibi`, which print a struct parameter, a float, an array, a string and a slice, now run on x86-64 as well: gdb 16 of 16 and lldb 14 of 14.
 - **Choice open to review:** chibi functions use System V's classes for structs, with the hidden result pointer after the context, so the calls into C of step 3x.6 can share the layout instead of converting.
+
+## Parameters in argument registers (step 3x.5.4, 2026-11-29)
+
+- **Before.** In a function without calls, the first local took `rdi`, the other locals used twice or more took `rbx` and `r12`–`r15`, each with a `push` and a `pop` and the frame they need, and the rest went to the stack. So a parameter used once was stored and loaded again, and `clamp3(x, lo, hi)` took 20 instructions.
+- **Now.** Such a function keeps up to four integer parameters, slice halves included, in the registers they arrive in, as the arm64 backend keeps them in `x1`–`x7`. `clamp3` takes 10 instructions.
+- **Limits.** The argument registers are also the pool for temporaries, and code generation needs two of its six free at any point (with one it fails an assertion), so it keeps four at most. Division and checked unsigned 64-bit products use `rax` and `rdx`, and shifts by a variable without BMI2 use `rcx`, so a function with them keeps no parameter in that register. The checker records those operations for each function (`fixed_ops`), in the branch it already takes to report division by zero, so the backend knows before it emits.
+- **32-bit parameters** kept in place are zero-extended with `mov r32, r32`, as the move to another register did, because a C caller may leave the upper half set.
+- **Code.** The test programs take 152,752 bytes against 159,425 (4.2% less), with 120 spills against 113. 200 million calls take 206–210 ms against 247–250 into `clamp3` and 201 ms against 234 into a three-parameter `mix`.
+- **Speed.** Few functions of the generated corpus take parameters and make no calls, so its code shrinks by 336 bytes, and code generation and the checker execute the same instructions per line (755 and 937). In alternating runs the checker's cycles read 1–2% higher, but `perf stat` counts the same cycles for the whole process, with 20% more instruction cache misses: the code moved. The first version recorded the operations in a branch of its own and executed 4 more checker instructions per line.
+- **Tests:** 453 functions agree with the reference interpreter, up from 451. `shift_args` and `wide_args` reach parameters that a shift by a variable and `bits.mul_overflow` would overwrite. Seven deliberate breaks fail the check: dropping the guard for division, products or shifts, dropping the checker's record of shifts, of the overflow builtin or of unsigned products, and keeping six parameters. Three pass because they change the code but not its results: starting the walk without the hidden result pointer, keeping one slice half, and dropping the zero-extension, which only a C caller can observe (step 3x.6). `make codehash` in experiments/arm64-backend gives the same hash before and after, so the arm64 backend's code is unchanged.
+- **Debuggers.** `locals(n, scale)` and `shapes(k, at, scale)` in the debugger checks now keep their parameters in place, and gdb (16 of 16) and lldb (14 of 14) show them.
+- **Generated code against clang.** `make output` runs on x86-64 for the first time; best of 3, in ms, on the Ryzen:
+
+  | Function | chibi | clang -O0 | clang -O2 | chibi / -O2 | arm64 on the M4 Pro, / -O2 |
+  |---|---|---|---|---|---|
+  | fib(32) | 7.1 | 7.0 | 3.7 | 1.91 | 1.81–1.83 |
+  | sum(100000000) | 21.7 | 55.3 | 21.5 | 1.01 | 1.08–1.20 |
+  | collatz(300000) | 45.1 | 132.5 | 22.0 | 2.05 | 1.84–1.86 |
+  | primes(2000000) | 248.3 | 250.7 | 214.0 | 1.16 | 1.03–1.08 |
+
+  None of the four takes more than one parameter, so this step leaves them unchanged.
 
 ## Against clang and gcc (2026-11-27)
 

@@ -168,6 +168,12 @@ static const u8 binary_irs[256] = {
     [NODE_NE] = IR_NE,
 };
 
+static const u8 fixed_irs[NIR_KINDS] = {
+    [IR_MUL] = FIXED_PRODUCT,
+    [IR_DIV] = FIXED_DIVIDE,
+    [IR_REM] = FIXED_DIVIDE,
+};
+
 static const u8 wrapping_irs[NIR_KINDS] = {
     [IR_ADD] = IR_ADD_WRAP,
     [IR_SUB] = IR_SUB_WRAP,
@@ -3437,6 +3443,9 @@ shift(Checker *c, u32 file, u32 token, u8 kind, Operand a, Operand b)
     }
     u32 x = operand_ir(c, a);
     u32 y = operand_ir(c, b);
+    if (!is_constant(b)) {
+        c->body.fixed_ops |= FIXED_SHIFT;
+    }
     if (c->release_fast && !is_constant(b)) {
         y = emit(c, IR_AND, b.type, y, ir_const(c, b.type, c->types.arg0[a.type] - 1));
     }
@@ -3749,10 +3758,13 @@ binary(Checker *c, u32 file, u32 token, u8 kind, Operand a, Operand b)
     if (c->release_fast && wrapping_irs[ir] && is_int(c, type)) {
         ir = wrapping_irs[ir];
     }
-    if ((ir == IR_DIV || ir == IR_REM) && is_int(c, type) && is_constant(b) &&
-        exact_sign(&c->exacts, value_of(b)) == 0) {
-        report(c, file, token, DIAG_DIVIDE_BY_ZERO, 0, 0);
-        return poison;
+    u8 fixed = fixed_irs[ir];
+    if (UNLIKELY(fixed) && is_int(c, type)) {
+        if (fixed == FIXED_DIVIDE && is_constant(b) && exact_sign(&c->exacts, value_of(b)) == 0) {
+            report(c, file, token, DIAG_DIVIDE_BY_ZERO, 0, 0);
+            return poison;
+        }
+        c->body.fixed_ops |= ir != IR_MUL || !signed_type(c, type) ? fixed : 0;
     }
 
     u32 x = operand_ir(c, a);
@@ -5515,6 +5527,7 @@ call_overflow(Checker *c, u32 file, u32 node, u32 token, u32 name, u32 first_arg
             u32 x = operand_ir(c, held(c, a));
             u32 y = operand_ir(c, held(c, b));
             u32 test = emit(c, (u8)(IR_ADD_OVERFLOWS + k), type, x, y);
+            c->body.fixed_ops |= k == 2 && !signed_type(c, type) ? FIXED_PRODUCT : 0;
             overflowed = (Operand){ TYPE_ID_BOOL, REF_VALUE | test };
         }
     }
@@ -11522,6 +11535,7 @@ finish_ir(Checker *c, u32 decl, u32 nparams)
         .stack_args = b->stack_args,
         .most_args = b->most_args,
         .passes_aggregates = b->passes_aggregates,
+        .fixed_ops = b->fixed_ops,
     };
 
     if (code != &ir->code) {

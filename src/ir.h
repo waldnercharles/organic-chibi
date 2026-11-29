@@ -114,6 +114,13 @@ enum
 
 enum
 {
+    FIXED_DIVIDE = 1,
+    FIXED_PRODUCT = 2,
+    FIXED_SHIFT = 4,
+};
+
+enum
+{
     NO_SLOT = UINT32_MAX,
     DATA_ROOT = UINT32_MAX - 1,
 };
@@ -179,6 +186,7 @@ typedef struct
     u32 stack_args;
     u32 most_args;
     bool passes_aggregates;
+    u8 fixed_ops;
 } IrFunc;
 
 typedef struct

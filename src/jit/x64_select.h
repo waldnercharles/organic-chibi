@@ -2333,6 +2333,38 @@ outgoing_bytes(const Emit *e)
     return 8 * most;
 }
 
+static u32
+keep_params(Emit *e)
+{
+    const IrFunc *fn = e->fn;
+    const IrSlot *slots = e->slots;
+    u32 fixed = (fn->fixed_ops & (FIXED_DIVIDE | FIXED_PRODUCT) ? 1u << RDX : 0) |
+                ((fn->fixed_ops & FIXED_SHIFT) && !(e->features & CPU_BMI2) ? 1u << RCX : 0);
+    u32 kept = 0;
+    u32 room = KEPT_PARAMS;
+    u32 used[3] = { FIRST_INT_ARG + hidden_result(e, fn->decl), 0, 0 };
+    for (u32 p = 0; p < fn->nparams && room; p++) {
+        u32 type = slots[p].type;
+        u32 cls = arg_class(e, type);
+        if (cls == ARG_REFUSED) {
+            break;
+        }
+        u32 at = place_param(e, used, type, cls);
+        u32 halves = cls == ARG_PAIR ? 2 : cls == ARG_INT;
+        for (u32 h = 0; h < halves && !(at & STACK_ARG) && room; h++) {
+            u32 r = INT_ARG_REGS[at + h];
+            u32 w = slots[p + h].weight;
+            if (!((fixed >> r) & 1) && w != 0 && w != WEIGHT_ADDRESSED) {
+                e->slot_regs[p + h] = (u8)r;
+                kept |= 1u << r;
+                room--;
+            }
+        }
+        p += cls == ARG_PAIR;
+    }
+    return kept;
+}
+
 static void
 pin_locals(Emit *e)
 {
@@ -2351,6 +2383,7 @@ pin_locals(Emit *e)
     e->slots = slots;
 
     u32 cheap = fn->calls == 0 ? 1u << RDI : 0;
+    u32 kept = fn->calls == 0 ? keep_params(e) : 0;
     u32 counted[2];
     u32 assignable[2];
     collect_pins(e, 0, counted, assignable);
@@ -2360,7 +2393,8 @@ pin_locals(Emit *e)
     } else {
         pin_in_order(e, false, e->pins, assignable[0], cheap, callee);
     }
-    e->pinned_int = e->saved_int;
+    e->pinned_int = e->saved_int | kept;
+    e->free_int &= ~kept;
     e->pinned_float = 0;
     e->free_callee_int = CALLEE_INT & ~e->saved_int;
     e->free_callee_float = 0;
@@ -2415,7 +2449,9 @@ receive_param(Emit *e, u32 p, u32 at, bool fl)
         return;
     }
     u32 r = h != NO_REG ? h : SCRATCH;
-    if (in_reg) {
+    if (in_reg && r == INT_ARG_REGS[at] && !width(info) && !is_small(info)) {
+        rr(&e->as, 0, OP_MOV_RM_R, 0, r, r, false);
+    } else if (in_reg) {
         normalize(e, info, r, INT_ARG_REGS[at]);
     } else {
         e->wide_record = true;

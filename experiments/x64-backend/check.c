@@ -533,6 +533,21 @@ static const char *const X64_PROGRAMS[] = {
     "    t := pick(x, b & 7, a > 4)\n"
     "    return t[0] * 100 + t.len\n"
     "}\n",
+
+    "import \"std/bits\"\n"
+    "fn shift_third(a: int, b: int, c: int) -> int {\n"
+    "    return (a >> (b & 7)) + c\n"
+    "}\n"
+    "fn shift_args(a: int, b: int) -> int {\n"
+    "    return shift_third(a, b, a - b) * 3 + shift_third(b, a, 5)\n"
+    "}\n"
+    "fn wide_third(a: u64, b: u64, c: u64) -> int {\n"
+    "    p, o := bits.mul_overflow(a, b)\n"
+    "    return int(p >> 40) + (if o then 1000000 else 0) + int(b & 0xFFFF) * 10 + int(c)\n"
+    "}\n"
+    "fn wide_args(a: int, b: int) -> int {\n"
+    "    return wide_third(bitcast(u64, a) *% 0x1234567, bitcast(u64, b), u64(a & 255))\n"
+    "}\n",
 };
 
 static void

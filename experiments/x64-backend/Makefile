@@ -9,10 +9,19 @@ check:
 	@$(CC) $(FLAGS) -o $(BUILD)/x64-check check.c $(SRC) $(TEST) -lm
 	@$(BUILD)/x64-check $(ARGS)
 
+output:
+	@mkdir -p $(BUILD)
+	@sed 's/REF_/O0_/' ../arm64-backend/reference.c > $(BUILD)/x64_reference_o0.c
+	@sed 's/REF_/O2_/' ../arm64-backend/reference.c > $(BUILD)/x64_reference_o2.c
+	@$(CC) -O0 -c $(BUILD)/x64_reference_o0.c -o $(BUILD)/x64_reference_o0.o
+	@$(CC) -O2 -c $(BUILD)/x64_reference_o2.c -o $(BUILD)/x64_reference_o2.o
+	@$(CC) -std=c23 -O2 -DNDEBUG -DCHIBI_JIT_X64 -march=x86-64-v2 -o $(BUILD)/x64-output ../arm64-backend/output.c $(BUILD)/x64_reference_o0.o $(BUILD)/x64_reference_o2.o $(SRC)
+	@$(BUILD)/x64-output
+
 encode:
 	@mkdir -p $(BUILD)
 	@$(CC) $(FLAGS) -o $(BUILD)/x64-encode encode.c
 	@$(BUILD)/x64-encode > $(BUILD)/x64-encode.txt
 	@python3 encode.py $(BUILD)/x64-encode.txt
 
-.PHONY: check encode
+.PHONY: check output encode
