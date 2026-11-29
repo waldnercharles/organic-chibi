@@ -5036,6 +5036,7 @@ call_general(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg,
     }
     u32 i = emit(c, to_c ? IR_CALL_C : IR_CALL, ret, decl, relative);
     c->body.calls++;
+    c->body.most_args = code->extra[extra] > c->body.most_args ? code->extra[extra] : c->body.most_args;
     drop_unread(c, first_arg - 2);
     if (is_pair_type(c, ret)) {
         return make_pair(c, ret, i, emit(c, IR_SECOND, second_type(c, ret), 0, 0));
@@ -5128,6 +5129,7 @@ call_fn(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg, u32 
     }
     u32 i = emit(c, to_c ? IR_CALL_C : IR_CALL, ret, decl, relative);
     c->body.calls++;
+    c->body.most_args = n > c->body.most_args ? n : c->body.most_args;
     return ret == TYPE_ID_VOID ? (Operand){ TYPE_ID_VOID, 0 }
                                : (Operand){ ret, REF_VALUE | i };
 }
@@ -11516,6 +11518,7 @@ finish_ir(Checker *c, u32 decl, u32 nparams)
         .calls = b->calls,
         .copies = b->copies,
         .stack_args = b->stack_args,
+        .most_args = b->most_args,
     };
 
     if (code != &ir->code) {

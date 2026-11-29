@@ -10,6 +10,9 @@
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif
+#if defined(__x86_64__)
+#include <cpuid.h>
+#endif
 
 JitDescriptor __jit_debug_descriptor = { 1, JIT_NOACTION, NULL, NULL };
 
@@ -82,6 +85,29 @@ debugger_attached(void)
     }
     fclose(f);
     return tracer != 0;
+#endif
+}
+
+u32
+cpu_features(void)
+{
+#if defined(__x86_64__)
+    u32 a, b, c, d;
+    u32 features = 0;
+    if (__get_cpuid_count(7, 0, &a, &b, &c, &d)) {
+        features |= (b >> 3 & 1) * CPU_BMI1 | (b >> 8 & 1) * CPU_BMI2;
+    }
+    if (__get_cpuid(0x80000001, &a, &b, &c, &d)) {
+        features |= (c >> 5 & 1) * CPU_LZCNT;
+    }
+    if (__get_cpuid(1, &a, &b, &c, &d) && (c >> 27 & 1) && (c >> 28 & 1)) {
+        u32 lo, hi;
+        __asm__("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+        features |= (lo & 6) == 6 ? CPU_AVX : 0;
+    }
+    return features;
+#else
+    return 0;
 #endif
 }
 

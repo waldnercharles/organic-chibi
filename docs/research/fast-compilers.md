@@ -627,6 +627,29 @@ Carbon is the reference for a data-oriented front end. It has no backend of its 
 
 **macOS.** mold's README covers ELF only. Mach-O support is undocumented (**UNVERIFIED**).
 
+### 3.15 x86-64 encoders and code in one-pass compilers (2026-11-28)
+
+Read for step 3x.4.3, when chibi's x86-64 backend took 34% more cycles per line than its arm64 one. Commits read: TPDE `050927e`, fadec `c9f78f5`, LuaJIT `b82d612`, asmjit `c5e044a`, tcc `79ba990`; V8 `7c6a41f`, Go `3fabb12`, Zig master on Codeberg and Wasmtime main fetched as files. HotSpot C1, .NET tier-0 and SpiderMonkey's baseline compiler were not read.
+
+**Encoders.**
+- fadec v2, TPDE's encoder, generates one function per instruction form that writes through a raw pointer and returns the length. It always writes 4 displacement bytes and returns a shorter length when fewer are needed, and advances past the REX byte by `rex != 0` ([encode2.c L60, L133](https://github.com/aengelke/fadec/blob/master/encode2.c), [parseinstrs.py L1139](https://github.com/aengelke/fadec/blob/master/parseinstrs.py#L1139)). Its README measures v2 at about 3× the table-driven v1.
+- TPDE and asmjit check for space once per instruction (`ensure_space(16)`); asmjit copies the cursor into a local so it stays in a register ([CompilerX64.hpp L376](https://github.com/tpde2/tpde/blob/main/tpde/include/tpde/x64/CompilerX64.hpp#L376), [code_writer_p.h](https://github.com/asmjit/asmjit/blob/master/asmjit/core/code_writer_p.h)). LuaJIT threads a local pointer and checks a 64-byte red zone once per IR instruction ([lj_asm.c L139](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_asm.c#L139)). V8 checks a 32-byte gap per instruction but writes byte by byte through a member ([assembler-x64.h](https://github.com/v8/v8/blob/main/src/codegen/x64/assembler-x64.h)). tcc checks capacity on every byte ([x86_64-gen.c L172](https://repo.or.cz/tinycc.git/blob/HEAD:/x86_64-gen.c)), and Zig searches every encoding of a mnemonic for the shortest ([Encoding.zig L58](https://codeberg.org/ziglang/zig/src/branch/master/src/codegen/x86_64/Encoding.zig)).
+
+**Two-operand code.**
+- V8's Liftoff adds with `lea dst, [lhs + rhs]` or `[lhs + imm]` when `dst` isn't `lhs`, subtracts into the right operand's register with `neg` and `add`, swaps commutative operands, and uses `vaddsd` with AVX ([liftoff-assembler-x64-inl.h L1389–L1417](https://github.com/v8/v8/blob/main/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h)). Go uses the same `lea` rule ([amd64/ssa.go L264](https://github.com/golang/go/blob/master/src/cmd/compile/internal/amd64/ssa.go#L264)).
+- TPDE reuses a dying operand's register for the result ([ValuePartRef.hpp L188](https://github.com/tpde2/tpde/blob/main/tpde/include/tpde/ValuePartRef.hpp#L188)). In chibi this saved 0.24% of the code and cost 5 cycles per line, because register renaming already removes the `mov`s it saves.
+
+**Float constants.**
+- V8: `xorps` for zero, `pcmpeqd` and shifts for a constant made of one run of 1-bits, `mov` and `movq` otherwise ([macro-assembler-x64.cc L3339](https://github.com/v8/v8/blob/main/src/codegen/x64/macro-assembler-x64.cc#L3339)).
+- TPDE: `pxor` for zero, `pcmpeqb` for all ones, otherwise a load relative to `rip` from `.rodata`, not deduplicated ([CompilerX64.hpp L1276](https://github.com/tpde2/tpde/blob/main/tpde/include/tpde/x64/CompilerX64.hpp#L1276)).
+- LuaJIT loads relative to `rip` from the IR constant or from 8-byte slots at the end of the code area ([lj_emit_x86.h L391](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_emit_x86.h#L391)); Winch keeps a deduplicated pool after the code ([constant_pool.rs](https://github.com/bytecodealliance/wasmtime/blob/main/winch/codegen/src/constant_pool.rs)).
+
+**CPU features.** Every project read checks a flag at each emit site; none uses function tables. TPDE takes an x86-64-v1 to v4 level ([CompilerX64.hpp L291](https://github.com/tpde2/tpde/blob/main/tpde/include/tpde/x64/CompilerX64.hpp#L291)); V8 probes `cpuid` and has `--no-enable-avx`, `--no-enable-bmi1` and `--no-enable-lzcnt` to force the baseline ([flag-definitions.h L2978](https://github.com/v8/v8/blob/main/src/flags/flag-definitions.h#L2978)); LuaJIT detects BMI2 for `shlx` ([lj_asm_x86.h L2323](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_asm_x86.h#L2323)); Winch falls back from `lzcnt` and `tzcnt` to `bsr` and `bsf` with `cmov` ([masm.rs L1213](https://github.com/bytecodealliance/wasmtime/blob/main/winch/codegen/src/isa/x64/masm.rs#L1213)). Zig runs its tests on baseline x86-64, v2 and v3 ([tests.zig L2630](https://codeberg.org/ziglang/zig/src/branch/master/test/tests.zig)).
+
+**Short jumps.** TPDE, V8 and tcc use an 8-bit offset for a backward jump that fits and always 32 bits forward; V8 also allows a forward `kNear` jump the caller asserts is short. Go starts every branch short and reassembles until none changes ([asm6.go L2092](https://github.com/golang/go/blob/master/src/cmd/internal/obj/x86/asm6.go#L2092)). chibi's x86-64 backend does what TPDE does.
+
+**x86-64 against AArch64 in one compiler.** No published comparison per instruction was found. TPDE's 12.15× (x86-64) and 18.96× (AArch64) over LLVM -O0 come from different machines and different LLVM instruction selectors, so they don't compare.
+
 ---
 
 ## 4. Comparison table

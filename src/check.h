@@ -534,6 +534,7 @@ typedef struct
     u32 blocks;
     u32 copies;
     u32 stack_args;
+    u32 most_args;
     u32 facts;
     u32 tests;
     u32 addressed;

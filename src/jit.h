@@ -18,6 +18,7 @@ enum
 {
     JIT_DEBUGGER = 1,
     JIT_PERF_MAP = 2,
+    JIT_BASELINE = 4,
 };
 
 bool jit_compile(Native *n, const Checker *c, Convention convention, u32 flags);

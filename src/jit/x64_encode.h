@@ -18,6 +18,7 @@ enum
     CC_G,
     CC_FEQ,
     CC_FNE,
+    JUMP = 0xFF,
 };
 
 enum
@@ -80,7 +81,9 @@ enum
     OP_JCC8 = 0x70,
     OP_IMUL = 0x0FAF,
     OP_PREFETCH = 0x0F18,
-    OP_POPCNT = 0x0FB8,
+    OP_POPCNT = 0xF30FB8,
+    OP_TZCNT = 0xF30FBC,
+    OP_LZCNT = 0xF30FBD,
     OP_BT_IMM = 0x0FBA,
     OP_BSF = 0x0FBC,
     OP_BSR = 0x0FBD,
@@ -106,29 +109,25 @@ enum
     OP_CVTS2S = 0x0F5A,
     OP_SUBS = 0x0F5C,
     OP_DIVS = 0x0F5E,
+    OP_SHIFTX = 0xF7,
     PREFIX_16 = 0x66,
     PREFIX_DOUBLE = 0xF2,
     PREFIX_SINGLE = 0xF3,
+};
+
+enum
+{
+    VEX_66 = 1,
+    VEX_F3 = 2,
+    VEX_F2 = 3,
+    MAP_0F = 1,
+    MAP_0F38 = 2,
 };
 
 static void
 put(Assembler *as, u8 byte)
 {
     *as->at++ = byte;
-}
-
-static void
-put32(Assembler *as, u32 value)
-{
-    memcpy(as->at, &value, 4);
-    as->at += 4;
-}
-
-static void
-put64(Assembler *as, u64 value)
-{
-    memcpy(as->at, &value, 8);
-    as->at += 8;
 }
 
 static u32
@@ -149,22 +148,43 @@ fits32(int64_t v)
     return v >= INT32_MIN && v <= INT32_MAX;
 }
 
-static void
-rex(Assembler *as, u32 w, u32 reg, u32 base, bool force)
+static u32
+rex(u32 w, u32 reg, u32 base, bool force)
 {
     u32 bits = w << 3 | (reg >> 3) << 2 | base >> 3;
-    if (bits || force) {
-        put(as, (u8)(0x40 | bits));
-    }
+    return (0x40 | bits) & -((u32)(bits != 0) | (u32)force);
 }
 
-static void
-opcode(Assembler *as, u32 op)
+static Code *
+put_head(Code *at, u32 prefix, u32 rx, u32 op, u32 modrm, u32 modrm_bytes)
 {
-    if (op > 0xFF) {
-        put(as, (u8)(op >> 8));
-    }
-    put(as, (u8)op);
+    u32 two = op > 0xFF;
+    u64 bits = prefix;
+    u32 n = prefix != 0;
+    bits |= (u64)rx << (8 * n);
+    n += rx != 0;
+    bits |= (u64)(two ? 0x0F | (op & 0xFF) << 8 : op) << (8 * n);
+    n += 1 + two;
+    bits |= (u64)modrm << (8 * n);
+    n += modrm_bytes;
+    memcpy(at, &bits, 8);
+    return at + n;
+}
+
+static Code *
+put_short(Code *at, u32 rx, u32 op)
+{
+    u32 n = rx != 0;
+    u64 bits = rx | (u64)op << (8 * n);
+    memcpy(at, &bits, 8);
+    return at + n + 1;
+}
+
+static Code *
+put_imm(Code *at, u32 imm, u32 bytes)
+{
+    memcpy(at, &imm, 4);
+    return at + bytes;
 }
 
 static bool
@@ -173,36 +193,62 @@ byte_reg(u32 reg)
     return reg >= 4 && reg < 8;
 }
 
+static Code *
+put_rr(Code *at, u32 prefix, u32 op, u32 w, u32 reg, u32 rm, bool force)
+{
+    return put_head(at, prefix, rex(w, reg, rm, force), op, 0xC0 | (reg & 7) << 3 | (rm & 7), 1);
+}
+
 static void
 rr(Assembler *as, u32 prefix, u32 op, u32 w, u32 reg, u32 rm, bool force)
 {
-    if (prefix) {
-        put(as, (u8)prefix);
-    }
-    rex(as, w, reg, rm, force);
-    opcode(as, op);
-    put(as, (u8)(0xC0 | (reg & 7) << 3 | (rm & 7)));
+    as->at = put_rr(as->at, prefix, op, w, reg, rm, force);
+}
+
+static void
+rr_imm(Assembler *as, u32 op, u32 w, u32 reg, u32 rm, u32 imm, u32 bytes)
+{
+    as->at = put_imm(put_rr(as->at, 0, op, w, reg, rm, false), imm, bytes);
+}
+
+static Code *
+put_rm(Code *at, u32 prefix, u32 op, u32 w, u32 reg, u32 base, int32_t disp, bool force)
+{
+    u32 b = base & 7;
+    u32 mod = disp == 0 && b != 5 ? 0 : fits8(disp) ? 1 : 2;
+    u32 sib = b == 4;
+    u32 modrm = mod << 6 | (reg & 7) << 3 | b | sib * 0x2400;
+    at = put_head(at, prefix, rex(w, reg, base, force), op, modrm, 1 + sib);
+    return put_imm(at, (u32)disp, mod * mod);
 }
 
 static void
 rm(Assembler *as, u32 prefix, u32 op, u32 w, u32 reg, u32 base, int32_t disp, bool force)
 {
-    if (prefix) {
-        put(as, (u8)prefix);
+    as->at = put_rm(as->at, prefix, op, w, reg, base, disp, force);
+}
+
+static Code *
+put_vex(Code *at, u32 pp, u32 map, u32 w, u32 reg, u32 v, u32 rm, u32 op)
+{
+    u32 r = (~reg >> 3 & 1) << 7;
+    u32 tail = (~v & 15) << 3 | pp;
+    u32 modrm = 0xC0 | (reg & 7) << 3 | (rm & 7);
+    if (map == MAP_0F && !w && rm < 8) {
+        u32 bits = 0xC5 | (r | tail) << 8 | op << 16 | modrm << 24;
+        memcpy(at, &bits, 4);
+        return at + 4;
     }
-    rex(as, w, reg, base, force);
-    opcode(as, op);
-    u32 b = base & 7;
-    u32 mod = disp == 0 && b != 5 ? 0x00 : fits8(disp) ? 0x40 : 0x80;
-    put(as, (u8)(mod | (reg & 7) << 3 | b));
-    if (b == 4) {
-        put(as, 0x24);
-    }
-    if (mod == 0x40) {
-        put(as, (u8)disp);
-    } else if (mod == 0x80) {
-        put32(as, (u32)disp);
-    }
+    u32 b = (~rm >> 3 & 1) << 5;
+    u64 bits = 0xC4 | (r | 0x40 | b | map) << 8 | (w << 7 | tail) << 16 | op << 24 | (u64)modrm << 32;
+    memcpy(at, &bits, 8);
+    return at + 5;
+}
+
+static void
+rm_imm(Assembler *as, u32 prefix, u32 op, u32 w, u32 reg, u32 base, int32_t disp, u32 imm, u32 bytes)
+{
+    as->at = put_imm(put_rm(as->at, prefix, op, w, reg, base, disp, false), imm, bytes);
 }
 
 static void
@@ -217,16 +263,13 @@ static void
 mov_imm(Assembler *as, u32 reg, u64 value, u32 w)
 {
     if (!w || value <= 0xFFFFFFFFu) {
-        rex(as, 0, 0, reg, false);
-        put(as, (u8)(OP_MOV_IMM + (reg & 7)));
-        put32(as, (u32)value);
+        as->at = put_imm(put_short(as->at, rex(0, 0, reg, false), OP_MOV_IMM + (reg & 7)), (u32)value, 4);
     } else if (fits32((int64_t)value)) {
-        rr(as, 0, OP_MOV_RM_IMM, 1, 0, reg, false);
-        put32(as, (u32)value);
+        rr_imm(as, OP_MOV_RM_IMM, 1, 0, reg, (u32)value, 4);
     } else {
-        rex(as, 1, 0, reg, false);
-        put(as, (u8)(OP_MOV_IMM + (reg & 7)));
-        put64(as, value);
+        Code *at = put_short(as->at, rex(1, 0, reg, false), OP_MOV_IMM + (reg & 7));
+        memcpy(at, &value, 8);
+        as->at = at + 8;
     }
 }
 
@@ -240,15 +283,11 @@ static void
 alu_imm(Assembler *as, u32 alu, u32 w, u32 d, int32_t imm)
 {
     if (fits8(imm)) {
-        rr(as, 0, OP_ALU_IMM8, w, alu, d, false);
-        put(as, (u8)imm);
+        rr_imm(as, OP_ALU_IMM8, w, alu, d, (u32)imm, 1);
     } else if (d == RAX) {
-        rex(as, w, 0, 0, false);
-        put(as, (u8)(alu << 3 | 5));
-        put32(as, (u32)imm);
+        as->at = put_imm(put_short(as->at, rex(w, 0, 0, false), alu << 3 | 5), (u32)imm, 4);
     } else {
-        rr(as, 0, OP_ALU_IMM32, w, alu, d, false);
-        put32(as, (u32)imm);
+        rr_imm(as, OP_ALU_IMM32, w, alu, d, (u32)imm, 4);
     }
 }
 
@@ -262,12 +301,10 @@ static void
 test_imm(Assembler *as, u32 w, u32 a, int32_t imm)
 {
     if (a == RAX) {
-        rex(as, w, 0, 0, false);
-        put(as, 0xA9);
+        as->at = put_imm(put_short(as->at, rex(w, 0, 0, false), 0xA9), (u32)imm, 4);
     } else {
-        rr(as, 0, OP_UNARY, w, 0, a, false);
+        rr_imm(as, OP_UNARY, w, 0, a, (u32)imm, 4);
     }
-    put32(as, (u32)imm);
 }
 
 static void
@@ -280,11 +317,9 @@ static void
 imul_imm(Assembler *as, u32 w, u32 d, u32 s, int32_t imm)
 {
     if (fits8(imm)) {
-        rr(as, 0, OP_IMUL_IMM8, w, d, s, false);
-        put(as, (u8)imm);
+        rr_imm(as, OP_IMUL_IMM8, w, d, s, (u32)imm, 1);
     } else {
-        rr(as, 0, OP_IMUL_IMM32, w, d, s, false);
-        put32(as, (u32)imm);
+        rr_imm(as, OP_IMUL_IMM32, w, d, s, (u32)imm, 4);
     }
 }
 
@@ -297,8 +332,7 @@ unary_r(Assembler *as, u32 op, u32 w, u32 d)
 static void
 shift_imm(Assembler *as, u32 op, u32 w, u32 d, u32 count)
 {
-    rr(as, 0, OP_SHIFT_IMM, w, op, d, false);
-    put(as, (u8)count);
+    rr_imm(as, OP_SHIFT_IMM, w, op, d, count, 1);
 }
 
 static void
@@ -310,21 +344,26 @@ shift_cl(Assembler *as, u32 op, u32 w, u32 d)
 static void
 sign_extend_rax(Assembler *as, u32 w)
 {
-    rex(as, w, 0, 0, false);
-    put(as, OP_CQO);
+    as->at = put_short(as->at, rex(w, 0, 0, false), OP_CQO);
 }
 
 static void
 bit_scan(Assembler *as, u32 op, u32 w, u32 d, u32 s)
 {
-    rr(as, op == OP_POPCNT ? PREFIX_SINGLE : 0, op, w, d, s, false);
+    rr(as, op >> 16, op & 0xFFFF, w, d, s, false);
+}
+
+static void
+shift3(Assembler *as, u32 op, u32 w, u32 d, u32 s, u32 count)
+{
+    u32 pp = op == SHIFT_SHL ? VEX_66 : op == SHIFT_SHR ? VEX_F2 : VEX_F3;
+    as->at = put_vex(as->at, pp, MAP_0F38, w, d, count, s, OP_SHIFTX);
 }
 
 static void
 set_bit(Assembler *as, u32 d, u32 bit)
 {
-    rr(as, 0, OP_BT_IMM, 1, 5, d, false);
-    put(as, (u8)bit);
+    rr_imm(as, OP_BT_IMM, 1, 5, d, bit, 1);
 }
 
 static u32
@@ -337,6 +376,22 @@ static void
 float_op(Assembler *as, u32 op, bool dbl, u32 d, u32 s)
 {
     rr(as, precision(dbl), op, 0, d, s, false);
+}
+
+static void
+float_op3(Assembler *as, u32 op, bool dbl, u32 d, u32 a, u32 b)
+{
+    as->at = put_vex(as->at, dbl ? VEX_F2 : VEX_F3, MAP_0F, 0, d, a, b, op & 0xFF);
+}
+
+static void
+xorps3(Assembler *as, u32 d, u32 a, u32 b)
+{
+    if (b >= 8 && a < 8) {
+        as->at = put_vex(as->at, 0, MAP_0F, 0, d, b, a, OP_XORPS & 0xFF);
+        return;
+    }
+    as->at = put_vex(as->at, 0, MAP_0F, 0, d, a, b, OP_XORPS & 0xFF);
 }
 
 static void
@@ -361,6 +416,12 @@ static void
 change_precision(Assembler *as, bool to_double, u32 d, u32 s)
 {
     rr(as, precision(!to_double), OP_CVTS2S, 0, d, s, false);
+}
+
+static void
+change_precision3(Assembler *as, bool to_double, u32 d, u32 s)
+{
+    as->at = put_vex(as->at, to_double ? VEX_F3 : VEX_F2, MAP_0F, 0, d, s, s, OP_CVTS2S & 0xFF);
 }
 
 static void
@@ -415,15 +476,13 @@ setcc(Assembler *as, u8 cond, u32 d)
 static void
 push_reg(Assembler *as, u32 reg)
 {
-    rex(as, 0, 0, reg, false);
-    put(as, (u8)(OP_PUSH + (reg & 7)));
+    as->at = put_short(as->at, rex(0, 0, reg, false), OP_PUSH + (reg & 7));
 }
 
 static void
 pop_reg(Assembler *as, u32 reg)
 {
-    rex(as, 0, 0, reg, false);
-    put(as, (u8)(OP_POP + (reg & 7)));
+    as->at = put_short(as->at, rex(0, 0, reg, false), OP_POP + (reg & 7));
 }
 
 static void
@@ -433,32 +492,43 @@ lea(Assembler *as, u32 d, u32 base, int32_t disp)
 }
 
 static void
+lea_sum(Assembler *as, u32 w, u32 d, u32 base, u32 index)
+{
+    if ((base & 7) == 5) {
+        u32 t = base;
+        base = index;
+        index = t;
+    }
+    u32 bits = w << 3 | (d >> 3) << 2 | (index >> 3) << 1 | base >> 3;
+    u32 rx = (0x40 | bits) & -(u32)(bits != 0);
+    u32 disp = (base & 7) == 5;
+    u32 modrm = disp << 6 | (d & 7) << 3 | 4;
+    u32 sib = (index & 7) << 3 | (base & 7);
+    as->at = put_head(as->at, 0, rx, OP_LEA, modrm | sib << 8, 2 + disp);
+}
+
+static void
 sub_rsp(Assembler *as, u32 bytes)
 {
     if (fits8((int32_t)bytes)) {
-        rr(as, 0, OP_ALU_IMM8, 1, ALU_SUB, RSP, false);
-        put(as, (u8)bytes);
+        rr_imm(as, OP_ALU_IMM8, 1, ALU_SUB, RSP, bytes, 1);
     } else {
-        rr(as, 0, OP_ALU_IMM32, 1, ALU_SUB, RSP, false);
-        put32(as, bytes);
+        rr_imm(as, OP_ALU_IMM32, 1, ALU_SUB, RSP, bytes, 4);
     }
 }
 
 static void
 touch_stack(Assembler *as)
 {
-    rm(as, 0, OP_ALU_IMM8, 1, ALU_OR, RSP, 0, false);
-    put(as, 0);
+    rm_imm(as, 0, OP_ALU_IMM8, 1, ALU_OR, RSP, 0, 0, 1);
 }
 
 static u32
 lea_rip(Assembler *as, u32 d)
 {
-    rex(as, 1, d, 0, false);
-    put(as, OP_LEA);
-    put(as, (u8)(0x05 | (d & 7) << 3));
+    as->at = put_head(as->at, 0, rex(1, d, 0, false), OP_LEA, 0x05 | (d & 7) << 3, 1);
     u32 at = here(as);
-    put32(as, 0);
+    as->at = put_imm(as->at, 0, 4);
     return at;
 }
 
@@ -466,10 +536,9 @@ static void
 load_entry(Assembler *as, u32 d, u32 base, u32 index)
 {
     assert((base & 7) != 5 && index != RSP);
-    put(as, (u8)(0x48 | (d >> 3) << 2 | (index >> 3) << 1 | base >> 3));
-    put(as, OP_MOVSXD);
-    put(as, (u8)(0x04 | (d & 7) << 3));
-    put(as, (u8)(0x80 | (index & 7) << 3 | (base & 7)));
+    u32 rx = 0x48 | (d >> 3) << 2 | (index >> 3) << 1 | base >> 3;
+    u32 sib = 0x80 | (index & 7) << 3 | (base & 7);
+    as->at = put_head(as->at, 0, rx, OP_MOVSXD, (0x04 | (d & 7) << 3) | sib << 8, 2);
 }
 
 static void
@@ -483,9 +552,7 @@ call_through(Assembler *as, u64 slot)
 {
     int64_t disp = (int64_t)slot - (int64_t)(uintptr_t)(as->at + 6);
     if (fits32(disp)) {
-        put(as, (u8)OP_GROUP5);
-        put(as, 0x15);
-        put32(as, (u32)disp);
+        as->at = put_imm(put_head(as->at, 0, 0, OP_GROUP5, 0x15, 1), (u32)disp, 4);
         return;
     }
     mov_imm(as, SCRATCH, slot, 1);
@@ -495,9 +562,7 @@ call_through(Assembler *as, u64 slot)
 static void
 trap_kind(Assembler *as, u32 kind)
 {
-    opcode(as, OP_UD1);
-    put(as, 0x40);
-    put(as, (u8)kind);
+    as->at = put_head(as->at, 0, 0, OP_UD1, 0x40 | kind << 8, 2);
 }
 
 static void
@@ -553,19 +618,9 @@ static void
 store_imm(Assembler *as, u8 t, int32_t imm, u32 offset)
 {
     switch (bits_of(t)) {
-        case 8:
-            rm(as, 0, OP_MOV_RM_IMM8, 0, 0, RSP, (int32_t)offset, false);
-            put(as, (u8)imm);
-            break;
-        case 16:
-            rm(as, PREFIX_16, OP_MOV_RM_IMM, 0, 0, RSP, (int32_t)offset, false);
-            put(as, (u8)imm);
-            put(as, (u8)(imm >> 8));
-            break;
-        default:
-            rm(as, 0, OP_MOV_RM_IMM, bits_of(t) == 64, 0, RSP, (int32_t)offset, false);
-            put32(as, (u32)imm);
-            break;
+        case 8: rm_imm(as, 0, OP_MOV_RM_IMM8, 0, 0, RSP, (int32_t)offset, (u32)imm, 1); break;
+        case 16: rm_imm(as, PREFIX_16, OP_MOV_RM_IMM, 0, 0, RSP, (int32_t)offset, (u32)imm, 2); break;
+        default: rm_imm(as, 0, OP_MOV_RM_IMM, bits_of(t) == 64, 0, RSP, (int32_t)offset, (u32)imm, 4); break;
     }
 }
 
@@ -599,6 +654,28 @@ load_spill(Assembler *as, u32 reg, u32 offset, bool fl)
        false);
 }
 
+static NOINLINE void
+load_literal(Assembler *as, u32 reg, u64 bits, bool dbl)
+{
+    u32 slot = dbl ? WIDE_LITERAL : 0;
+    u32 n = as->nliterals < LITERAL_SEARCH ? as->nliterals : LITERAL_SEARCH;
+    u32 k = 0;
+    while (k < n && (as->literals[k].bits != bits || (as->literals[k].slot & WIDE_LITERAL) != slot)) {
+        k++;
+    }
+    if (k == n) {
+        k = as->nliterals;
+        as->literals = grow(as->literals, &as->literals_cap, k + 1, sizeof *as->literals);
+        u32 wide = as->wide_literals;
+        as->literals[k] = (Literal){ bits, 0, dbl ? WIDE_LITERAL | wide : k - wide };
+        as->wide_literals = wide + dbl;
+        as->nliterals = k + 1;
+    }
+    as->at = put_head(as->at, precision(dbl), rex(0, reg, 0, false), OP_MOVSD_LOAD, 0x05 | (reg & 7) << 3, 1);
+    add_fixup(as, &as->literals[k].fixups);
+    as->at = put_imm(as->at, 0, 4);
+}
+
 static void
 load_immediate(Assembler *as, u32 reg, u64 bits, u8 info)
 {
@@ -610,8 +687,7 @@ load_immediate(Assembler *as, u32 reg, u64 bits, u8 info)
         rr(as, 0, OP_XORPS, 0, reg, reg, false);
         return;
     }
-    mov_imm(as, SCRATCH, bits, 1);
-    rr(as, PREFIX_16, OP_MOVQ_TO_XMM, 1, reg, SCRATCH, false);
+    load_literal(as, reg, bits, bits_of(info) == 64);
 }
 
 static void
@@ -627,20 +703,32 @@ move_reg(Assembler *as, u32 d, u32 m, bool fl)
     }
 }
 
+static Code *
+put_jump(Code *at, u8 cond)
+{
+    u64 bits = cond == JUMP ? OP_JMP32 : 0x800F | (u32)cond << 8;
+    memcpy(at, &bits, 8);
+    return at + 1 + (cond != JUMP);
+}
+
+static void
+jump_to_list(Assembler *as, u32 *list, u8 cond)
+{
+    as->at = put_jump(as->at, cond);
+    add_fixup(as, list);
+    as->at += 4;
+}
+
 static void
 jump_later(Assembler *as, u32 *list)
 {
-    put(as, OP_JMP32);
-    add_fixup(as, list);
-    put32(as, 0);
+    jump_to_list(as, list, JUMP);
 }
 
 static void
 jump_if(Assembler *as, u32 *list, u8 cond)
 {
-    opcode(as, OP_JCC32 | cond);
-    add_fixup(as, list);
-    put32(as, 0);
+    jump_to_list(as, list, cond);
 }
 
 static void
@@ -648,12 +736,10 @@ jump_back(Assembler *as, u32 start)
 {
     int32_t rel = (int32_t)start - (int32_t)(here(as) + 2);
     if (fits8(rel)) {
-        put(as, OP_JMP8);
-        put(as, (u8)rel);
+        as->at = put_head(as->at, 0, 0, OP_JMP8, (u8)rel, 1);
         return;
     }
-    put(as, OP_JMP32);
-    put32(as, (u32)((int32_t)start - (int32_t)(here(as) + 4)));
+    as->at = put_imm(put_jump(as->at, JUMP), (u32)(rel - 3), 4);
 }
 
 static void
@@ -672,8 +758,7 @@ skip_unless_flags(Assembler *as, u32 *list, u8 cond)
         return;
     }
     if (cond == CC_FNE) {
-        put(as, OP_JCC8 | CC_P);
-        put(as, 6);
+        as->at = put_head(as->at, 0, 0, OP_JCC8 | CC_P, 6, 1);
         jump_if(as, list, CC_E);
         return;
     }

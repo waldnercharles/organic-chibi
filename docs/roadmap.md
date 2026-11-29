@@ -20,6 +20,15 @@ The owner chose on 2026-11-25 to build the x86-64 development backend and debug 
 2. **3x.4** Division, shifts and bit counts on x86-64, then floats.
    - 3x.4.1 Division, shifts and bit counts. Built 2026-11-28: constant divisors by shifts, masks and magic numbers as on arm64, `idiv` kept from faulting on `INT_MIN / -1`, shifts through `cl`, and bit counts from `bsf`, `bsr` and `popcnt` without a branch for zero below 64 bits; 159 functions agree with the reference interpreter, and CI now runs the x86-64 checks. The arm64 backend is unchanged.
    - 3x.4.2 Floats. Built 2026-11-28: scalar SSE2 arithmetic and conversions with arm64's range checks, NaN-correct comparisons through the parity flag, and System V's `xmm0`–`xmm7` for float arguments and `xmm0` for results; 185 functions agree with the reference interpreter, and the backend compiles the whole generated corpus, at 389.4 cycles per line of code generation against arm64's 291.
+   - 3x.4.3 Host features, float constants and float locals, taken up from 3x.4's open choices, and the gap to arm64. Built 2026-11-28:
+     - the encoder writes each instruction with one or two stores where it reloaded its cursor after every byte;
+     - a function whose calls fit in registers skips the scan for stack arguments, from the checker's new `most_args`;
+     - `tzcnt`, `lzcnt`, `shlx`, `shrx`, `sarx` and VEX three-operand float arithmetic run when `cpuid` reports BMI1, LZCNT, BMI2 and AVX, and `make check` runs every program with and without them;
+     - float constants load from a pool after each function;
+     - functions without calls keep float locals in `xmm8`–`xmm13`;
+     - additions and subtractions that need no flags use `lea` or `neg` and `add`.
+
+     Code generation on the corpus takes 337.8 cycles per line against 389.0 (13% fewer; arm64 294.3) and 186.1 instructions per IR instruction against 199.6. The instructions take 2.1% fewer bytes, and the pool adds 0.41 MB to the 17.9 MB. 189 functions agree with the reference interpreter in each run ([experiments/x64-backend](../experiments/x64-backend/README.md)).
 3. **3x.5** Pointers, arrays, structs, slices, bounds checks and stack probes on x86-64. Next.
 4. **3x.6** Calls into C on x86-64: System V's classes for structs, variadic calls, callbacks, exports and C globals.
 5. **3x.7** Optionals, errors and tuples, then 16- and 64-byte vectors and 128-bit integers. x86-64 hosts then use the x86-64 backend by default.

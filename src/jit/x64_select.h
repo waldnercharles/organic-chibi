@@ -132,6 +132,10 @@ float_arith(Emit *e, u32 i, u32 op, u8 t, u32 a, u32 b)
     release(e, a);
     release(e, b);
     u32 d = result(e, i, t);
+    if (e->features & CPU_AVX) {
+        float_op3(&e->as, op, dbl, d, ra, rb);
+        return;
+    }
     if (d == rb && d != ra) {
         if (op == OP_ADDS || op == OP_MULS) {
             float_op(&e->as, op, dbl, d, ra);
@@ -169,7 +173,19 @@ add_sub(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
     release(e, a);
     release(e, b);
     u32 d = result(e, i, t);
-    binary(e, sub ? ALU_SUB : ALU_ADD, w, d, ra, rb, is_imm ? &imm : NULL);
+    bool flags = checked && !small;
+    if (flags || d == ra || (sub && is_imm && imm == INT32_MIN)) {
+        binary(e, sub ? ALU_SUB : ALU_ADD, w, d, ra, rb, is_imm ? &imm : NULL);
+    } else if (is_imm) {
+        rm(&e->as, 0, OP_LEA, w, d, ra, sub ? -imm : imm, false);
+    } else if (!sub && d != rb) {
+        lea_sum(&e->as, w, d, ra, rb);
+    } else if (sub && d == rb) {
+        unary_r(&e->as, UNARY_NEG, w, d);
+        alu_rr(&e->as, ALU_ADD, w, d, ra);
+    } else {
+        binary(e, sub ? ALU_SUB : ALU_ADD, w, d, ra, rb, NULL);
+    }
     if (checked && !small) {
         trap_if(e, is_signed(t) ? CC_O : CC_B, TRAP_OVERFLOW);
     } else if (small && checked) {
@@ -555,11 +571,24 @@ shift(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
         refuse(e, NO_WIDE);
         return;
     }
-    free_reg(e, RCX, 1u << RCX);
+    bool bmi2 = (e->features & CPU_BMI2) != 0;
+    if (!bmi2) {
+        free_reg(e, RCX, 1u << RCX);
+    }
     u32 ra = fetch(e, a, SCRATCH);
     u32 rb = fetch(e, b, SCRATCH2);
     alu_imm(&e->as, ALU_CMP, width(count), rb, (int32_t)bits_of(t));
     trap_if(e, CC_AE, TRAP_SHIFT);
+    if (bmi2) {
+        release(e, a);
+        release(e, b);
+        u32 d = result(e, i, t);
+        shift3(&e->as, op, w, d, ra, rb);
+        if (renormalize) {
+            normalize(e, t, d, d);
+        }
+        return;
+    }
     mov_rr(&e->as, 0, RCX, rb);
     mov_rr(&e->as, w, SCRATCH, ra);
     shift_cl(&e->as, op, w, SCRATCH);
@@ -659,10 +688,13 @@ unary(Emit *e, u32 i, u8 kind, u32 type, u32 a)
         assert(kind == IR_NEG);
         bool dbl = bits_of(t) == 64;
         u32 ra = fetch(e, a, XMM14);
-        mov_imm(&e->as, SCRATCH, dbl ? 0x8000000000000000ull : 0x80000000u, dbl);
-        move_to_xmm(&e->as, dbl, XMM15, SCRATCH);
+        load_immediate(&e->as, XMM15, dbl ? 0x8000000000000000ull : 0x80000000u, t);
         release(e, a);
         u32 d = result(e, i, t);
+        if (e->features & CPU_AVX) {
+            xorps3(&e->as, d, ra, XMM15);
+            return;
+        }
         move_reg(&e->as, d, ra, true);
         rr(&e->as, 0, OP_XORPS, 0, d, XMM15, false);
         return;
@@ -724,6 +756,17 @@ count_bits(Emit *e, u32 i, u8 kind, u32 type, u32 a)
     if (kind != IR_TRAILING_ZEROS && is_small(from) && is_signed(from)) {
         extend(&e->as, bits, false, SCRATCH, x);
         x = SCRATCH;
+    }
+    bool tzcnt = kind == IR_TRAILING_ZEROS && bits >= 32 && (e->features & CPU_BMI1);
+    bool lzcnt = kind == IR_LEADING_ZEROS && (e->features & CPU_LZCNT);
+    if (tzcnt || lzcnt) {
+        release(e, a);
+        u32 d = result(e, i, e->info[type]);
+        bit_scan(&e->as, tzcnt ? OP_TZCNT : OP_LZCNT, w, d, x);
+        if (bits < 32) {
+            alu_imm(&e->as, ALU_SUB, 0, d, (int32_t)(32 - bits));
+        }
+        return;
     }
     switch (kind) {
         case IR_TRAILING_ZEROS:
@@ -826,6 +869,8 @@ convert_float(Emit *e, u32 i, u8 tt, u8 from, u32 a)
         u32 d = result(e, i, tt);
         if (bits_of(from) == bits_of(tt)) {
             move_reg(&e->as, d, ra, true);
+        } else if (e->features & CPU_AVX) {
+            change_precision3(&e->as, dbl, d, ra);
         } else {
             change_precision(&e->as, dbl, d, ra);
         }
@@ -875,11 +920,6 @@ convert(Emit *e, u32 i, u32 to, u32 a)
     }
 }
 
-enum
-{
-    JUMP = 0xFF,
-};
-
 static void
 compare_value(Emit *e, u32 reg, u64 v, u32 w)
 {
@@ -908,11 +948,7 @@ subtract_value(Emit *e, u32 d, u32 n, u64 v, u32 w)
 static void
 branch_to(Emit *e, u8 cond, u32 target, u8 trap)
 {
-    if (cond == JUMP) {
-        put(&e->as, OP_JMP32);
-    } else {
-        opcode(&e->as, OP_JCC32 | cond);
-    }
+    e->as.at = put_jump(e->as.at, cond);
     if (target == NO_VALUE) {
         add_fixup(&e->as, &e->traps[trap]);
     } else {
@@ -924,7 +960,7 @@ branch_to(Emit *e, u8 cond, u32 target, u8 trap)
         );
         e->branches[e->nbranches++] = (Branch){ here(&e->as), target };
     }
-    put32(&e->as, 0);
+    e->as.at += 4;
 }
 
 static void
@@ -1044,8 +1080,12 @@ narrow_float(Emit *e, u32 i, u8 tt, u8 from, u32 a)
     float_to_int(&e->as, dbl, 1, d, ra);
     jump_later(&e->as, &done);
     patch(&e->as, big, here(&e->as));
-    move_reg(&e->as, XMM14, ra, true);
-    float_op(&e->as, OP_SUBS, dbl, XMM14, XMM15);
+    if (e->features & CPU_AVX) {
+        float_op3(&e->as, OP_SUBS, dbl, XMM14, ra, XMM15);
+    } else {
+        move_reg(&e->as, XMM14, ra, true);
+        float_op(&e->as, OP_SUBS, dbl, XMM14, XMM15);
+    }
     float_to_int(&e->as, dbl, 1, d, XMM14);
     mov_imm(&e->as, SCRATCH, 1ull << 63, 1);
     alu_rr(&e->as, ALU_XOR, 1, d, SCRATCH);
@@ -1620,7 +1660,7 @@ static u32
 outgoing_bytes(const Emit *e)
 {
     const IrFunc *fn = e->fn;
-    if (fn->calls == 0) {
+    if (fn->most_args + FIRST_INT_ARG <= INT_ARGS) {
         return 0;
     }
     u32 most = 0;
@@ -1668,6 +1708,20 @@ pin_locals(Emit *e)
     e->pinned_float = 0;
     e->free_callee_int = CALLEE_INT & ~e->saved_int;
     e->free_callee_float = 0;
+    if (fn->calls != 0) {
+        return;
+    }
+    const u32 *floats = e->pins + fn->nslots;
+    if (assignable[1] > (u32)__builtin_popcount(FLOAT_PINS)) {
+        pin_by_weight(e, true, floats, assignable[1], FLOAT_PINS, 0);
+    } else {
+        pin_in_order(e, true, floats, assignable[1], FLOAT_PINS, 0);
+    }
+    for (u32 k = 0; k < assignable[1]; k++) {
+        u8 h = e->slot_regs[floats[k]];
+        e->pinned_float |= h != NO_REG ? 1u << (h - 32) : 0;
+    }
+    e->free_float &= ~e->pinned_float;
 }
 
 static void
@@ -1711,14 +1765,17 @@ begin_function(Emit *e, Code *code)
             continue;
         }
         if (fl) {
-            assert(h == NO_REG);
             u32 r = k;
             if (!in_reg) {
                 e->wide_record = true;
-                r = XMM15;
+                r = h != NO_REG ? h & 31u : XMM15;
                 rm(&e->as, precision(bits_of(info) == 64), OP_MOVSD_LOAD, 0, r, RBP, at, false);
             }
-            store_typed(&e->as, info, r, e->slot_offsets[p]);
+            if (h != NO_REG) {
+                move_reg(&e->as, h & 31u, r, true);
+            } else {
+                store_typed(&e->as, info, r, e->slot_offsets[p]);
+            }
             continue;
         }
         u32 r = h != NO_REG ? h : SCRATCH;
@@ -1833,6 +1890,24 @@ place_trap_sites(Emit *e)
     }
 }
 
+static NOINLINE void
+place_literals(Assembler *as)
+{
+    u32 wide = as->wide_literals;
+    u32 pad = -here(as) & (wide ? 7 : 3);
+    memset(as->at, OP_INT3, pad);
+    u32 doubles = here(as) + pad;
+    u32 singles = doubles + 8 * wide;
+    for (u32 k = 0; k < as->nliterals; k++) {
+        const Literal *l = &as->literals[k];
+        u32 slot = l->slot & ~WIDE_LITERAL;
+        u32 at = l->slot & WIDE_LITERAL ? doubles + 8 * slot : singles + 4 * slot;
+        memcpy(as->code + at, &l->bits, 8);
+        patch(as, l->fixups, at);
+    }
+    as->at = as->code + singles + 4 * (as->nliterals - wide);
+}
+
 static u32
 finish_function(Emit *e, Code *code)
 {
@@ -1889,18 +1964,21 @@ finish_function(Emit *e, Code *code)
         sub_rsp(&e->as, PROBE_INTERVAL);
         touch_stack(&e->as);
         rr(&e->as, 0, OP_GROUP5, 0, 1, SCRATCH, false);
-        opcode(&e->as, OP_JCC32 | CC_NE);
-        put32(&e->as, loop - (here(&e->as) + 4));
+        e->as.at = put_jump(e->as.at, CC_NE);
+        e->as.at = put_imm(e->as.at, loop - (here(&e->as) + 4), 4);
         if (frame % PROBE_INTERVAL) {
             sub_rsp(&e->as, frame % PROBE_INTERVAL);
             touch_stack(&e->as);
         }
-        put(&e->as, OP_JMP32);
+        e->as.at = put_jump(e->as.at, JUMP);
         back = here(&e->as);
-        put32(&e->as, 0);
+        e->as.at = put_imm(e->as.at, 0, 4);
+    }
+    if (e->as.nliterals) {
+        place_literals(&e->as);
     }
 
-    Code prologue[PROLOGUE_BYTES];
+    Code prologue[PROLOGUE_BYTES + 8];
     Assembler pro = { .code = prologue, .at = prologue };
     if (record) {
         push_reg(&pro, RBP);
@@ -1916,9 +1994,9 @@ finish_function(Emit *e, Code *code)
     }
     u32 jump = 0;
     if (probe) {
-        put(&pro, OP_JMP32);
+        pro.at = put_jump(pro.at, JUMP);
         jump = here(&pro);
-        put32(&pro, 0);
+        pro.at = put_imm(pro.at, 0, 4);
     } else if (frame) {
         sub_rsp(&pro, frame);
     }

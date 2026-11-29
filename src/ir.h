@@ -177,6 +177,7 @@ typedef struct
     u32 calls;
     u32 copies;
     u32 stack_args;
+    u32 most_args;
 } IrFunc;
 
 typedef struct

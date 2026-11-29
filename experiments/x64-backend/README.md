@@ -4,9 +4,11 @@
 
 `make check` builds the backend with `CHIBI_JIT_X64` and runs, on an x86-64 host:
 - every function that takes two `int`s and returns one in the backend test programs (`test/backend_programs.c`), over the same grid of inputs as the C backend's test, against the IR reference interpreter, traps included. A program the backend refuses is split into its functions, and each function that checks on its own is tried alone;
-- ten programs written for this backend, in `check.c`: loops with more locals than registers, calls with stack arguments and values live across them, recursion, 8- to 64-bit arithmetic and narrowing, checked `u64` products with values live in `rax` and `rdx`, comparisons as values and as branches, expressions deep enough to spill, pointers to locals with `mem.prefetch`, division and remainder at every width by constants (powers of two, negative, magic and wide) and by variables, `INT_MIN / -1` and `INT_MIN % -1`, shifts and bit counts at every width, with counts of several types, counts that trap, zero and negative values, and floats: arithmetic in both precisions, every comparison with NaN as a branch and as a value, conversions to `u64` on both sides of 2^63 and from `u64` above it, conversions that trap on range, NaN and infinity, `f32` and `f64` round trips, bitcasts and −0.0, calls with ten float arguments and with mixed arguments, so both register files spill to the stack, floats through pointers, and a float value `if` in a loop.
+- ten programs written for this backend, in `check.c`: loops with more locals than registers, calls with stack arguments and values live across them, recursion, 8- to 64-bit arithmetic and narrowing, checked `u64` products with values live in `rax` and `rdx`, comparisons as values and as branches, expressions deep enough to spill, pointers to locals with `mem.prefetch`, division and remainder at every width by constants (powers of two, negative, magic and wide) and by variables, `INT_MIN / -1` and `INT_MIN % -1`, shifts and bit counts at every width, with counts of several types, counts that trap, zero and negative values, and floats: arithmetic in both precisions, every comparison with NaN as a branch and as a value, conversions to `u64` on both sides of 2^63 and from `u64` above it, conversions that trap on range, NaN and infinity, `f32` and `f64` round trips, bitcasts and −0.0, calls with ten float arguments and with mixed arguments, so both register files spill to the stack, floats through pointers, a float value `if` in a loop, more float values live at once in a function without calls than the registers its pinned locals leave, and subtractions whose result takes the register of their right operand.
 
-A function tried alone keeps the top-level declarations that come before the program's first function, such as its enums. At step 3x.2, 106 functions agree and none fail; at step 3x.4.1, 159; at step 3x.4.2, 185, and no program is refused for floats.
+A function tried alone keeps the top-level declarations that come before the program's first function, such as its enums. At step 3x.2, 106 functions agree and none fail; at step 3x.4.1, 159; at step 3x.4.2, 185, and no program is refused for floats; at step 3x.4.3, 189.
+
+`make check` runs everything twice: first with `JIT_BASELINE`, which limits the backend to x86-64-v2, then with every feature the host has among BMI1, BMI2, LZCNT and AVX. Each run prints its own summary line, which names the features it used.
 
 CI runs `make check` and `make encode` on GitHub's x86-64 Linux runner, with `LLVM_MC=llvm-mc-18`.
 
@@ -14,7 +16,7 @@ CI runs `make check` and `make encode` on GitHub's x86-64 Linux runner, with `LL
 
 The debugger checks for both backends are in [experiments/debuggers](../debuggers/README.md).
 
-`make encode` writes 37,719 instructions with the encoder, covering every register pair (with `bsf`, `bsr`, `popcnt` and `cmove`), every pair of `xmm` registers and every `xmm` and general register for the scalar SSE instructions the backend uses, the one-operand `mul`, `imul`, `div` and `idiv`, shifts by `cl`, `bts`, `cdq` and `cqo`, `prefetcht0` at every base register and displacement, the immediates and displacements at each size boundary, the memory forms that need a SIB byte or a zero displacement, and the indexed load of a jump table, then has `llvm-mc` assemble the same text and compares the bytes. The encoder picks the encodings `llvm-mc` picks.
+`make encode` writes 56,567 instructions with the encoder, covering every register pair (with `bsf`, `bsr`, `popcnt`, `tzcnt`, `lzcnt`, `cmove` and `lea` of a sum), `shlx`, `shrx` and `sarx` with four count registers, the VEX forms `vaddsd`, `vsubsd`, `vmulsd`, `vdivsd`, their `ss` forms and `vxorps` with four first sources, `vcvtss2sd` and `vcvtsd2ss`, `movsd` and `movss` relative to `rip`, every pair of `xmm` registers and every `xmm` and general register for the scalar SSE instructions the backend uses, the one-operand `mul`, `imul`, `div` and `idiv`, shifts by `cl`, `bts`, `cdq` and `cqo`, `prefetcht0` at every base register and displacement, the immediates and displacements at each size boundary, the memory forms that need a SIB byte or a zero displacement, and the indexed load of a jump table, then has `llvm-mc` assemble the same text and compares the bytes. The encoder picks the encodings `llvm-mc` picks.
 
 ## What the backend does (step 3x.2, 2026-11-26)
 
@@ -35,7 +37,7 @@ The debugger checks for both backends are in [experiments/debuggers](../debugger
 - **Division by a constant** is arm64's. A power of two is a shift or a mask, with a bias for signed dividends; `x % 2^k == 0` is one `test`; other divisors multiply by the magic number of the shared `signed_magic` or `unsigned_magic` with the one-operand `imul` or `mul`, so they need `rax` and `rdx` too, and a remainder multiplies back and subtracts.
 - **Shifts by a variable** need the count in `cl`: `free_reg` empties `rcx`, the count is compared with the width in its own width and traps when it is as large or larger, as on arm64, and the shift runs in `r11`. A constant count is an immediate. A left shift of an 8- or 16-bit value is extended again.
 - **Bit counts** use x86-64-v2's `popcnt`, but `bsf` and `bsr` in place of `tzcnt` and `lzcnt`, which only x86-64-v3 has. For 8-, 16- and 32-bit values, `trailing_zeros` sets the bit just above the width with `bts` before `bsf`, and `leading_zeros` is the width less `bsr(2x + 1)`, so zero needs no branch; 64-bit values use `cmove` for zero. A signed 8- or 16-bit value is zero-extended first, except for `trailing_zeros`.
-- **Choice open to review:** the backend emits only x86-64-v2 instructions, the compiler's own baseline. A JIT knows its host and could test `cpuid` for BMI1, BMI2 and LZCNT and use `tzcnt`, `lzcnt` and `shlx`, which needs no `rcx`, as V8 does; both paths would then need tests, and this machine would run only the newer one.
+- **Choice open to review, taken up in step 3x.4.3:** the backend emitted only x86-64-v2 instructions, the compiler's own baseline.
 
 ## Floats (step 3x.4.2, 2026-11-28)
 
@@ -45,7 +47,36 @@ The debugger checks for both backends are in [experiments/debuggers](../debugger
 - **Conversions.** Integers become floats with `cvtsi2sd` or `cvtsi2ss` after `xorps` breaks the dependency on the destination, from 32 bits for narrow signed values and from 64 bits otherwise; a `u64` with its top bit set is halved with its low bit kept, converted and doubled. Floats become integers with `cvttsd2si` after arm64's range checks, which trap on NaN too: the upper bound with `jbe`, the lower with `jbe` or `jb`. A `u64` result at or above 2^63 subtracts 2^63 first and sets the top bit after. `cvtsd2ss` and `cvtss2sd` change precision, and `movq` and `movd` bitcast.
 - **Calls** pass floats in `xmm0`–`xmm7` and return them in `xmm0`, as System V does, so the calls into C of step 3x.6 need no second layout; arguments beyond the registers of their class go to 8-byte stack slots in order. Caller and callee place them by the callee's parameter types, because a value's IR type isn't always its own: a comparison's is its operands'.
 - **Code generation on the corpus.** With floats, the backend compiles the whole 694,816-line generated corpus: 389.4 cycles per line against arm64's 291 on the Ryzen 9 9900X, 199.6 instructions per IR instruction against 161.8, and 17.9 MB of code against 15.0 MB. Step 3x.8 is where that gap is studied.
-- **Choices open to review:** float locals aren't given registers, though in a function without calls any free `xmm` register would do, as arm64 gives its leaf functions' float parameters their argument registers; float constants take two instructions where a constant pool read relative to `rip` would take one; and only SSE2 is used, though a host with AVX could use its three-operand forms.
+- **Choices open to review, taken up in step 3x.4.3:** float locals weren't given registers, float constants took two instructions, and only SSE2 was used.
+
+## Host features, literals and leaf floats (step 3x.4.3, 2026-11-28)
+
+The owner took up the four choices left open by step 3x.4 and asked for the gap to arm64 to be closed where it can be.
+
+- **The encoder** builds each instruction's prefix, REX byte, opcode, ModRM and SIB bytes in a register, branch-free, and writes them with one 8-byte store, then the displacement and immediate with one 4-byte store each, advancing by the real lengths. It used to write a byte at a time through `as->at`, and since the buffer is `u8 *` the compiler reloaded and stored the cursor after every byte. The spare bytes each store writes land where the next instruction goes; the gaps between functions are filled with `int3`, and the prologue's buffer has 8 bytes to spare. fadec, the encoder TPDE uses, writes the same way ([encode2.c](https://github.com/aengelke/fadec/blob/master/encode2.c)). The code is byte for byte what it was.
+- **Stack arguments.** The checker records each function's widest call (`most_args`), so a function whose calls all fit in registers skips the scan of its instructions for stack arguments. The scan cost 1.3% of all instructions the benchmark runs.
+- **Host features.** Each compile reads `cpuid`, and `xgetbv` for AVX (`cpu_features` in `src/gdb_jit.c`), unless `JIT_BASELINE` is set:
+  - with BMI1, `trailing_zeros` of a 32- or 64-bit value is one `tzcnt`; with LZCNT, `leading_zeros` is one `lzcnt`, less `32 - width` for 8- and 16-bit values;
+  - with BMI2, a shift by a variable is `shlx`, `shrx` or `sarx` from any register into any register, so `rcx` stays as it is;
+  - with AVX, float arithmetic is `vaddsd d, a, b` and the like, negation `vxorps d, a, mask`, precision changes `vcvtss2sd d, a, a`, which no longer depend on the old `d`, and the `u64` conversion's subtraction of 2^63 takes one instruction. `vxorps` swaps its sources when that allows the 2-byte VEX prefix, as `llvm-mc` does.
+- **Float constants** other than zero load from a pool placed after the function's trap stubs and stack probe: `movsd xmm, [rip + d]` or `movss`, 8 or 9 bytes, where `mov r11, imm` and `movq` took 11 to 15 bytes and two instructions. `f64` entries come first, 8-byte aligned, then 4-byte `f32` entries; a constant reuses an entry among the last 8 added. Negation's sign mask and the range checks' bounds come from the pool too.
+- **Float locals** in a function without calls take `xmm8`–`xmm13`, by weight when more want them, and the pool of float values shrinks to `xmm0`–`xmm7`; a parameter moves into its register at entry. Functions with calls keep float locals on the stack, since System V preserves no `xmm` register.
+- **Addition and subtraction without flags.** A wrapping addition, or a checked 8- or 16-bit one, which is checked against its own extension rather than the flags, becomes `lea d, [a + b]` or `lea d, [a + imm]` when `d` isn't `a`; a subtraction into the register of its right operand is `neg d` then `add d, a`, where it was three instructions through `r11`. V8's Liftoff does both ([liftoff-assembler-x64-inl.h](https://github.com/v8/v8/blob/main/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h)).
+- **Tried and dropped:** allocating a result in its first operand's register when that register has just been freed, as TPDE does, saved 0.24% of the code and cost 5 cycles per line, and the `mov`s it saves are removed by register renaming; skipping the stack-argument pass of short calls changed nothing measurable.
+- **Tests:** deliberate breaks, seven of the feature paths, six of the pool, two of the float locals and three of `lea` and `neg`, each fail `make check`; two of them needed the new programs above. Two breaks pass: a pool constant loaded with `movsd` in place of `movss`, which reads the same low 32 bits, and a 64-bit `lea` for a 32-bit sum, which leaves the high half nonzero against the invariant, where no test can see it yet.
+
+On the Ryzen 9 9900X with `-march=x86-64-v2`, pinned to one core, 9 rounds taking turns, the generated corpus:
+
+| | Code generation, cycles per line | Instructions per IR instruction | Code |
+|---|---|---|---|
+| step 3x.4.2 | 389.0 | 199.6 | 17.87 MB |
+| byte-at-a-time stores removed | −5.9% | | the same |
+| `most_args` | −8.1% | | the same |
+| step 3x.4.3, host features | 337.8 | 186.1 | 17.91 MB, of which 0.41 MB constants |
+| step 3x.4.3, `JIT_BASELINE` | 338.9 | 186.4 | 17.95 MB |
+| arm64 | 294.3 | 162.9 | 15.02 MB |
+
+The instructions take 2.1% fewer bytes (17.50 MB), and the pool adds 413 KB for 63,086 constant loads, which share few entries: this corpus is denser in float constants than most code. The pool costs about 2.5 cycles per line. The remaining distance to arm64, 15%, is mostly the encoder's work for variable-length instructions, about 23 host instructions per IR instruction.
 
 ## Against clang and gcc (2026-11-27)
 

@@ -2,6 +2,7 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum
@@ -21,13 +22,34 @@ typedef struct
 
 typedef struct
 {
+    u64 bits;
+    u32 fixups;
+    u32 slot;
+} Literal;
+
+typedef struct
+{
     Code *code;
     Code *at;
     Fixup *fixups;
     u32 nfixups;
     u32 fixups_cap;
+    Literal *literals;
+    u32 nliterals;
+    u32 literals_cap;
+    u32 wide_literals;
     const char *error;
 } Assembler;
+
+static void *
+grow(void *p, u32 *cap, u32 need, size_t size)
+{
+    if (need <= *cap) {
+        return p;
+    }
+    *cap = need * 2;
+    return realloc(p, *cap * size);
+}
 
 static u32
 here(const Assembler *as)
@@ -150,6 +172,14 @@ main(void)
                 test_rr(&as, w, d, s);
                 snprintf(text, sizeof text, "test %s, %s", reg(w, d), reg(w, s));
                 line(text);
+                if (s != RSP) {
+                    for (u32 b2 = 0; b2 < 16; b2 += 5) {
+                        start();
+                        lea_sum(&as, w, d, b2, s);
+                        snprintf(text, sizeof text, "lea %s, [%s + %s]", reg(w, d), R64[(b2 & 7) == 5 ? s : b2], R64[(b2 & 7) == 5 ? b2 : s]);
+                        line(text);
+                    }
+                }
                 start();
                 imul_rr(&as, w, d, s);
                 snprintf(text, sizeof text, "imul %s, %s", reg(w, d), reg(w, s));
@@ -448,12 +478,76 @@ main(void)
             line(text);
         }
     }
+    static const char *const SHIFTX[8] = { [SHIFT_SHL] = "shlx", [SHIFT_SHR] = "shrx", [SHIFT_SAR] = "sarx" };
+    for (u32 w = 0; w < 2; w++) {
+        for (u32 d = 0; d < 16; d++) {
+            for (u32 s2 = 0; s2 < 16; s2++) {
+                start();
+                bit_scan(&as, OP_TZCNT, w, d, s2);
+                snprintf(text, sizeof text, "tzcnt %s, %s", reg(w, d), reg(w, s2));
+                line(text);
+                start();
+                bit_scan(&as, OP_LZCNT, w, d, s2);
+                snprintf(text, sizeof text, "lzcnt %s, %s", reg(w, d), reg(w, s2));
+                line(text);
+                for (u32 c = 0; c < 16; c += 5) {
+                    for (u32 k = SHIFT_SHL; k <= SHIFT_SAR; k++) {
+                        if (k == 6) {
+                            continue;
+                        }
+                        start();
+                        shift3(&as, k, w, d, s2, c);
+                        snprintf(text, sizeof text, "%s %s, %s, %s", SHIFTX[k], reg(w, d), reg(w, s2), reg(w, c));
+                        line(text);
+                    }
+                }
+            }
+        }
+    }
+    static const u32 FIRSTS[] = { 0, 3, 8, 14 };
+    for (u32 d = 0; d < 16; d++) {
+        for (u32 j = 0; j < sizeof FIRSTS / sizeof FIRSTS[0]; j++) {
+            u32 a = FIRSTS[j];
+            for (u32 s2 = 0; s2 < 16; s2++) {
+                for (u32 dbl = 0; dbl < 2; dbl++) {
+                    for (u32 k = 0; k < 4; k++) {
+                        start();
+                        float_op3(&as, SSE_CODES[k], dbl, d, a, s2);
+                        snprintf(text, sizeof text, "v%s%s xmm%u, xmm%u, xmm%u", SSE_OPS[k], dbl ? "sd" : "ss", d, a, s2);
+                        line(text);
+                    }
+                }
+                start();
+                xorps3(&as, d, a, s2);
+                snprintf(text, sizeof text, "vxorps xmm%u, xmm%u, xmm%u", d, a, s2);
+                line(text);
+            }
+        }
+        for (u32 s2 = 0; s2 < 16; s2++) {
+            for (u32 dbl = 0; dbl < 2; dbl++) {
+                start();
+                change_precision3(&as, dbl, d, s2);
+                snprintf(text, sizeof text, "%s xmm%u, xmm%u, xmm%u", dbl ? "vcvtss2sd" : "vcvtsd2ss", d, s2, s2);
+                line(text);
+            }
+        }
+    }
     start();
     move_reg(&as, 3, 12, true);
     line("movaps xmm3, xmm12");
     start();
     load_immediate(&as, 9, 0, INFO_FLOAT | 3);
     line("xorps xmm9, xmm9");
+    for (u32 d = 0; d < 16; d++) {
+        start();
+        load_immediate(&as, d, 0x3FF0000000000000ull, INFO_FLOAT | 3);
+        snprintf(text, sizeof text, "movsd xmm%u, qword ptr [rip]", d);
+        line(text);
+        start();
+        load_immediate(&as, d, 0x3F800000u, INFO_FLOAT | 2);
+        snprintf(text, sizeof text, "movss xmm%u, dword ptr [rip]", d);
+        line(text);
+    }
     start();
     put(&as, OP_LEAVE);
     line("leave");

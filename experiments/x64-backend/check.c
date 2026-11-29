@@ -28,6 +28,7 @@ static uint8_t CONTEXT[16];
 static sigjmp_buf trap_jump;
 static volatile sig_atomic_t trap_kind;
 static u32 agreed, refused, failed, skipped;
+static u32 jit_flags;
 
 static const char *const X64_PROGRAMS[] = {
     "fn many_locals(a: int, b: int) -> int {\n"
@@ -336,6 +337,19 @@ static const char *const X64_PROGRAMS[] = {
     "    r := bits.trailing_zeros(z) +% bits.leading_zeros(z) *% 100 +% bits.count_ones(z) *% 10000\n"
     "    return p +% q *% 1000000 +% r *% 1000000000000\n"
     "}\n"
+    "fn sub_into(a: int, b: int) -> int {\n"
+    "    x := a -% (b *% 5)\n"
+    "    y := i16(a & 0x7FF) - i16((b & 0x3FF) *% 3)\n"
+    "    z := u32(a & 0xFFFF) -% u32((b *% 7) & 0xFFFF)\n"
+    "    v := u32(a & 0xFFFF) +% u32(0xFFFFFFF0)\n"
+    "    return x +% int(y) *% 1000 +% int(z) *% 1000000 +% int(v)\n"
+    "}\n"
+    "fn sub_ret(a: int, b: int) -> int {\n"
+    "    return a -% (b *% 5)\n"
+    "}\n"
+    "fn sub_ret16(a: int, b: int) -> int {\n"
+    "    return int(i16(a & 0x7FF) - i16((b & 0x3FF) *% 3))\n"
+    "}\n"
     "fn counts8(a: int, b: int) -> int {\n"
     "    x := i8(((a *% 37) & 255) - 128) >> u8(b & 7)\n"
     "    y := u8((a *% 37) & 255) >> u8(b & 7)\n"
@@ -360,6 +374,14 @@ static const char *const X64_PROGRAMS[] = {
     "        r +%= int((x / y) * 10.0)\n"
     "    }\n"
     "    return r\n"
+    "}\n"
+    "fn fpressure(a: int, b: int) -> int {\n"
+    "    x := f64(a) + 0.5\n"
+    "    y := f64(b) - 1.5\n"
+    "    z := x * y\n"
+    "    w := x - y\n"
+    "    s := x * 1.0 + (y * 2.0 + (z * 3.0 + (w * 4.0 + (x * 5.0 + (y * 6.0 + (z * 7.0 + (w * 8.0 + (x * 9.0 + (y * 10.0 + (z * 11.0 + w * 12.0))))))))))\n"
+    "    return int(s * 4.0) +% int(x * 1000.0 + y)\n"
     "}\n"
     "fn fcompare(a: int, b: int) -> int {\n"
     "    x := f64(a) - 2.0\n"
@@ -610,7 +632,7 @@ run_text(const char *text, const char *label, bool verbose)
         skipped++;
         return false;
     }
-    if (!jit_compile(&p.n, &p.c, CONVENTION_HOST, 0)) {
+    if (!jit_compile(&p.n, &p.c, CONVENTION_HOST, jit_flags)) {
         if (verbose) {
             printf("no   %s: %s\n", label, p.n.error);
         }
@@ -648,7 +670,7 @@ run_functions(const char *text, const char *label)
         snprintf(name, sizeof name, "%s.%u", label, k++);
         Program p;
         if (check_text(&p, one)) {
-            if (jit_compile(&p.n, &p.c, CONVENTION_HOST, 0)) {
+            if (jit_compile(&p.n, &p.c, CONVENTION_HOST, jit_flags)) {
                 agree_on_grid(&p, name, false);
             } else {
                 refused++;
@@ -660,11 +682,9 @@ run_functions(const char *text, const char *label)
     free(one);
 }
 
-int
-main(int argc, char **argv)
+static void
+run_all(bool verbose)
 {
-    bool verbose = argc > 1 && strcmp(argv[1], "-v") == 0;
-    catch_traps();
     for (u32 k = 0; k < NBACKEND_PROGRAMS; k++) {
         char label[32];
         snprintf(label, sizeof label, "program %u", k);
@@ -675,17 +695,39 @@ main(int argc, char **argv)
     for (u32 k = 0; k < sizeof X64_PROGRAMS / sizeof X64_PROGRAMS[0]; k++) {
         char label[32];
         snprintf(label, sizeof label, "x64 program %u", k);
-        if (!run_text(X64_PROGRAMS[k], label, true)) {
+        if (!run_text(X64_PROGRAMS[k], label, verbose)) {
             failed++;
         }
     }
-    printf(
-        "x64 check: %u functions agree with the reference, %u failed, "
-        "%u refused, %u skipped\n",
-        agreed,
-        failed,
-        refused,
-        skipped
-    );
-    return failed != 0;
+}
+
+int
+main(int argc, char **argv)
+{
+    bool verbose = argc > 1 && strcmp(argv[1], "-v") == 0;
+    catch_traps();
+    u32 features = cpu_features();
+    u32 total_failed = 0;
+    for (u32 pass = 0; pass < 2; pass++) {
+        jit_flags = pass == 0 ? JIT_BASELINE : 0;
+        agreed = failed = refused = skipped = 0;
+        run_all(verbose);
+        char names[64] = "x86-64-v2";
+        if (pass == 1) {
+            snprintf(names, sizeof names, "x86-64-v2%s%s%s%s", features & CPU_BMI1 ? " BMI1" : "",
+                     features & CPU_BMI2 ? " BMI2" : "", features & CPU_LZCNT ? " LZCNT" : "",
+                     features & CPU_AVX ? " AVX" : "");
+        }
+        printf(
+            "x64 check (%s): %u functions agree with the reference, %u failed, "
+            "%u refused, %u skipped\n",
+            names,
+            agreed,
+            failed,
+            refused,
+            skipped
+        );
+        total_failed += failed;
+    }
+    return total_failed != 0;
 }

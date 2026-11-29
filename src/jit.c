@@ -43,11 +43,22 @@ typedef struct
 
 typedef struct
 {
+    u64 bits;
+    u32 fixups;
+    u32 slot;
+} Literal;
+
+typedef struct
+{
     Code *code;
     Code *at;
     Fixup *fixups;
     u32 nfixups;
     u32 fixups_cap;
+    Literal *literals;
+    u32 nliterals;
+    u32 literals_cap;
+    u32 wide_literals;
     const char *error;
 } Assembler;
 
@@ -176,6 +187,7 @@ typedef struct
     bool debugger;
     u32 line;
     u32 row_offset;
+    u32 features;
 } Emit;
 
 static void *
@@ -1204,6 +1216,8 @@ emit_function(Emit *e, const IrFunc *fn, Code *code, const Native *n)
     e->as.code = code;
     e->nopen = 0;
     e->as.nfixups = 1;
+    e->as.nliterals = 0;
+    e->as.wide_literals = 0;
     e->nspill_free = 0;
     e->nhomes = 0;
     e->nhomes64 = 0;
@@ -1603,9 +1617,10 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
                .homes = malloc(16 * sizeof *e.homes),
                .homes_cap = 16,
                .homes64 = malloc(16 * sizeof *e.homes64),
-               .homes64_cap = 16 };
+               .homes64_cap = 16,
+               .features = flags & JIT_BASELINE ? 0 : cpu_features() };
     Symfile symfile = { 0 };
-    e.symfile = flags ? &symfile : NULL;
+    e.symfile = flags & (JIT_DEBUGGER | JIT_PERF_MAP) ? &symfile : NULL;
     e.debugger = flags & JIT_DEBUGGER;
     if (e.debugger) {
         symfile.homes = malloc(ir->code.nslots * sizeof *symfile.homes + 1);
@@ -1616,7 +1631,9 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
         if (c->decls.bodies[decl] == NO_BODY) {
             continue;
         }
-        used = (used + FUNCTION_ALIGN - 1) & ~(size_t)(FUNCTION_ALIGN - 1);
+        size_t aligned = (used + FUNCTION_ALIGN - 1) & ~(size_t)(FUNCTION_ALIGN - 1);
+        memset(start + used, CODE_PAD, (aligned - used) * sizeof(Code));
+        used = aligned;
         e.as.code = e.as.at = start + used;
         e.base = (u32)used;
         if (e.symfile) {
@@ -1633,7 +1650,9 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
     e.adapters = adapters;
     for (u32 f = 0; f < ir->nfuncs && !e.as.error; f++) {
         const IrFunc *fn = &ir->funcs[f];
-        used = (used + FUNCTION_ALIGN - 1) & ~(size_t)(FUNCTION_ALIGN - 1);
+        size_t aligned = (used + FUNCTION_ALIGN - 1) & ~(size_t)(FUNCTION_ALIGN - 1);
+        memset(start + used, CODE_PAD, (aligned - used) * sizeof(Code));
+        used = aligned;
         Code *at = start + used;
         e.base = (u32)used;
         u32 entry = emit_function(&e, fn, at, n);
@@ -1689,6 +1708,7 @@ jit_compile(Native *n, const Checker *c, Convention convention, u32 flags)
     free(e.alias_at);
     free(e.open);
     free(e.as.fixups);
+    free(e.as.literals);
     free(e.branches);
     free(e.arm_at);
     free(e.ranges);
