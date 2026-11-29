@@ -7048,9 +7048,7 @@ TEST_SUITE(arm64_tests)
     RUN_TEST_CASE(top_level_code);
     RUN_TEST_CASE(bit_counts);
     RUN_TEST_CASE(overflow_tests);
-#if defined(__aarch64__)
     RUN_TEST_CASE(mul_high_tests);
-#endif
     RUN_TEST_CASE(bitcasts);
     RUN_TEST_CASE(optionals);
     RUN_TEST_CASE(strings);
@@ -7064,9 +7062,7 @@ TEST_SUITE(arm64_tests)
     RUN_TEST_CASE(targets);
     RUN_TEST_CASE(release_fast);
     RUN_TEST_CASE(vectors);
-#if defined(__aarch64__)
     RUN_TEST_CASE(int128);
-#endif
     RUN_TEST_CASE(string_views);
     RUN_TEST_CASE(tuples);
     RUN_TEST_CASE(named_results);

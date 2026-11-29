@@ -35,6 +35,7 @@ enum
 
 enum
 {
+    SHIFT_RCL = 2,
     SHIFT_SHL = 4,
     SHIFT_SHR = 5,
     SHIFT_SAR = 7,
@@ -64,6 +65,7 @@ enum
     OP_ALU_IMM8 = 0x83,
     OP_ALU_IMM32 = 0x81,
     OP_SHIFT_IMM = 0xC1,
+    OP_SHIFT_ONE = 0xD1,
     OP_SHIFT_CL = 0xD3,
     OP_CQO = 0x99,
     OP_MOV_RM_IMM8 = 0xC6,
@@ -78,6 +80,12 @@ enum
     OP_INT3 = 0xCC,
     OP_JMP8 = 0xEB,
     OP_JMP32 = 0xE9,
+    OP_CALL32 = 0xE8,
+    OP_SHLD_IMM = 0x0FA4,
+    OP_SHLD_CL = 0x0FA5,
+    OP_SHRD_IMM = 0x0FAC,
+    OP_SHRD_CL = 0x0FAD,
+    OP_TEST_RM8_IMM = 0xF6,
     OP_JCC8 = 0x70,
     OP_IMUL = 0x0FAF,
     OP_PREFETCH = 0x0F18,
@@ -347,6 +355,10 @@ unary_r(Assembler *as, u32 op, u32 w, u32 d)
 static void
 shift_imm(Assembler *as, u32 op, u32 w, u32 d, u32 count)
 {
+    if (count == 1) {
+        rr(as, 0, OP_SHIFT_ONE, w, op, d, false);
+        return;
+    }
     rr_imm(as, OP_SHIFT_IMM, w, op, d, count, 1);
 }
 
@@ -795,6 +807,14 @@ jump_to_list(Assembler *as, u32 *list, u8 cond)
     as->at = put_jump(as->at, cond);
     add_fixup(as, list);
     as->at += 4;
+}
+
+static void
+call_later(Assembler *as, u32 *list)
+{
+    put(as, OP_CALL32);
+    add_fixup(as, list);
+    as->at = put_imm(as->at, 0, 4);
 }
 
 static void

@@ -548,6 +548,23 @@ static const char *const X64_PROGRAMS[] = {
     "fn wide_args(a: int, b: int) -> int {\n"
     "    return wide_third(bitcast(u64, a) *% 0x1234567, bitcast(u64, b), u64(a & 255))\n"
     "}\n",
+
+    "fn wide_div(a: int, b: int) -> int {\n"
+    "    x := (i128(a) << 70) +% i128(b) * 12345\n"
+    "    y := (i128(b | 1) << 66) +% 7\n"
+    "    q := x / y\n"
+    "    r := x % y\n"
+    "    u := u128(bitcast(u64, a)) << 80 | 99\n"
+    "    v := (u128(bitcast(u64, b) | 1) << 65) | 5\n"
+    "    return int(q) *% 1000 +% int(r & 0xFFFF) +% int(u64((u / v) & 0xFFFF)) *% 7 +% int(u64((u % v) >> 64 & 0xFF))\n"
+    "}\n"
+    "fn pair_wide(s: []int, x: u128, y: u128, k: int) -> int {\n"
+    "    return s.len +% s[1] +% int(u64(x & 0xFF)) *% 10 +% int(u64(y >> 64) & 0xFF) *% 100 +% int(u64(y & 0xFFFF)) *% 7 +% k *% 1000\n"
+    "}\n"
+    "fn pair_wide_call(a: int, b: int) -> int {\n"
+    "    t := int.[a +% 11, b +% 22, 3]\n"
+    "    return pair_wide(t[0..], u128(bitcast(u64, a)) | 7, u128(bitcast(u64, b) *% 3) << 64 | 5, a +% b)\n"
+    "}\n",
 };
 
 static void

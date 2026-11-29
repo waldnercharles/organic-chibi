@@ -622,6 +622,51 @@ main(void)
             line(text);
         }
     }
+    static const char *const ALU_NAMES[] = { "add", "or", "adc", "sbb", "and", "sub", "xor", "cmp" };
+    for (u32 d = 0; d < 16; d++) {
+        for (u32 s2 = 0; s2 < 16; s2 += 3) {
+            start();
+            rr(&as, 0, OP_SHLD_CL, 1, s2, d, false);
+            snprintf(text, sizeof text, "shld %s, %s, cl", R64[d], R64[s2]);
+            line(text);
+            start();
+            rr(&as, 0, OP_SHRD_CL, 1, s2, d, false);
+            snprintf(text, sizeof text, "shrd %s, %s, cl", R64[d], R64[s2]);
+            line(text);
+            start();
+            as.at = put_imm(put_rr(as.at, 0, OP_SHLD_IMM, 1, s2, d, false), 13, 1);
+            snprintf(text, sizeof text, "shld %s, %s, 13", R64[d], R64[s2]);
+            line(text);
+            start();
+            as.at = put_imm(put_rr(as.at, 0, OP_SHRD_IMM, 1, s2, d, false), 50, 1);
+            snprintf(text, sizeof text, "shrd %s, %s, 50", R64[d], R64[s2]);
+            line(text);
+        }
+        for (u32 k = 0; k < 8; k++) {
+            start();
+            rm(&as, 0, (k << 3) | 3, 1, d, RSP, 24, false);
+            snprintf(text, sizeof text, "%s %s, qword ptr [rsp + 24]", ALU_NAMES[k], R64[d]);
+            line(text);
+        }
+        start();
+        rr(&as, 0, OP_UNARY, 1, 4, d, false);
+        snprintf(text, sizeof text, "mul %s", R64[d]);
+        line(text);
+        start();
+        rr(&as, 0, OP_UNARY, 1, 6, d, false);
+        snprintf(text, sizeof text, "div %s", R64[d]);
+        line(text);
+        start();
+        shift_imm(&as, SHIFT_RCL, 1, d, 1);
+        snprintf(text, sizeof text, "rcl %s, 1", R64[d]);
+        line(text);
+    }
+    start();
+    rr_imm(&as, OP_TEST_RM8_IMM, 0, 0, RCX, 64, 1);
+    line("test cl, 64");
+    start();
+    rr_imm(&as, OP_TEST_RM8_IMM, 0, 0, RBX, 2, 1);
+    line("test bl, 2");
     start();
     call_through(&as, (u64)(uintptr_t)buffer + 6 + 1000);
     line("call qword ptr [rip + 1000]");

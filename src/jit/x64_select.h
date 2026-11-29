@@ -557,6 +557,83 @@ bitwise(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
     binary(e, alu, w, d, ra, rb, is_imm ? &imm : NULL);
 }
 
+static void
+fetch_wide(Emit *e, u32 x, u32 lo, u32 hi)
+{
+    if (x & IR_CONST) {
+        mov_imm(&e->as, lo, constant_bits(e, x), 1);
+        mov_imm(&e->as, hi, constant_high(e, x), 1);
+        return;
+    }
+    u32 home = e->spills[x];
+    if (home == NO_VALUE) {
+        move_from_xmm(&e->as, 1, lo, LANES);
+        sse_imm(&e->as, PREFIX_16, OP_PSHUFD, XMM15, LANES, 0xEE);
+        move_from_xmm(&e->as, 1, hi, XMM15);
+        return;
+    }
+    rm(&e->as, 0, OP_MOV_R_RM, 1, lo, RSP, (int32_t)home, false);
+    rm(&e->as, 0, OP_MOV_R_RM, 1, hi, RSP, (int32_t)home + 8, false);
+    release_home(e, home);
+}
+
+static void
+put_words(Emit *e, u32 lo, u32 hi, u32 home)
+{
+    rm(&e->as, 0, OP_MOV_RM_R, 1, lo, RSP, (int32_t)home, false);
+    rm(&e->as, 0, OP_MOV_RM_R, 1, hi, RSP, (int32_t)home + 8, false);
+}
+
+static void
+keep_wide(Emit *e, u32 v, u8 t, u32 lo, u32 hi)
+{
+    u32 home = new_home(e);
+    put_words(e, lo, hi, home);
+    e->spills[v] = home;
+    e->vinfo[v] = t;
+}
+
+static u32
+wide_home(Emit *e, u32 x)
+{
+    if (x & IR_CONST) {
+        u32 home = new_home(e);
+        mov_imm(&e->as, SCRATCH, constant_bits(e, x), 1);
+        rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, (int32_t)home, false);
+        mov_imm(&e->as, SCRATCH, constant_high(e, x), 1);
+        rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, (int32_t)home + 8, false);
+        return home;
+    }
+    u32 home = e->spills[x];
+    if (home == NO_VALUE) {
+        home = new_home(e);
+        store_vector(&e->as, LANES, RSP, (int32_t)home);
+    }
+    return home;
+}
+
+static u32
+wide_count(Emit *e, u32 b, u32 bits, u32 scratch)
+{
+    u8 info = operand_info(e, b);
+    u32 r = scratch;
+    if (info & INFO_UNSUPPORTED) {
+        u32 hc = wide_home(e, b);
+        rm(&e->as, 0, OP_MOV_R_RM, 1, scratch, RSP, (int32_t)hc + 8, false);
+        test_rr(&e->as, 1, scratch, scratch);
+        trap_if(e, CC_NE, TRAP_SHIFT);
+        rm(&e->as, 0, OP_MOV_R_RM, 1, scratch, RSP, (int32_t)hc, false);
+        release_home(e, hc);
+        info = e->info[TYPE_ID_U64];
+    } else {
+        r = fetch(e, b, scratch);
+        release(e, b);
+    }
+    alu_imm(&e->as, ALU_CMP, width(info), r, (int32_t)bits);
+    trap_if(e, CC_AE, TRAP_SHIFT);
+    return r;
+}
+
 static NOINLINE void
 shift(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
 {
@@ -576,22 +653,14 @@ shift(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
         return;
     }
 
-    u8 count = operand_info(e, b);
-    if (count & INFO_UNSUPPORTED) {
-        refuse(e, NO_WIDE);
-        return;
-    }
     bool bmi2 = (e->features & CPU_BMI2) != 0;
     if (!bmi2) {
         free_reg(e, RCX, 1u << RCX);
     }
+    u32 rb = wide_count(e, b, bits_of(t), SCRATCH2);
     u32 ra = fetch(e, a, SCRATCH);
-    u32 rb = fetch(e, b, SCRATCH2);
-    alu_imm(&e->as, ALU_CMP, width(count), rb, (int32_t)bits_of(t));
-    trap_if(e, CC_AE, TRAP_SHIFT);
     if (bmi2) {
         release(e, a);
-        release(e, b);
         u32 d = result(e, i, t);
         shift3(&e->as, op, w, d, ra, rb);
         if (renormalize) {
@@ -603,7 +672,6 @@ shift(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
     mov_rr(&e->as, w, SCRATCH, ra);
     shift_cl(&e->as, op, w, SCRATCH);
     release(e, a);
-    release(e, b);
     u32 d = result(e, i, t);
     if (renormalize) {
         normalize(e, t, d, SCRATCH);
@@ -753,11 +821,49 @@ unary(Emit *e, u32 i, u8 kind, u32 type, u32 a)
 }
 
 static NOINLINE void
+count_wide(Emit *e, u32 i, u8 kind, u32 type, u32 a)
+{
+    fetch_wide(e, a, SCRATCH, SCRATCH2);
+    u32 d = result(e, i, e->info[type]);
+    if (kind == IR_COUNT_ONES) {
+        bit_scan(&e->as, OP_POPCNT, 1, d, SCRATCH);
+        bit_scan(&e->as, OP_POPCNT, 1, SCRATCH, SCRATCH2);
+        alu_rr(&e->as, ALU_ADD, 1, d, SCRATCH);
+        return;
+    }
+    bool tz = kind == IR_TRAILING_ZEROS;
+    u32 first = tz ? SCRATCH : SCRATCH2;
+    u32 second = tz ? SCRATCH2 : SCRATCH;
+    u32 other = 0;
+    u32 zero = 0;
+    u32 done = 0;
+    for (u32 k = 0; k < 2; k++) {
+        u32 x = k ? second : first;
+        test_rr(&e->as, 1, x, x);
+        jump_if(&e->as, k ? &zero : &other, CC_E);
+        bit_scan(&e->as, tz ? OP_BSF : OP_BSR, 1, d, x);
+        if (!tz) {
+            alu_imm(&e->as, ALU_XOR, 0, d, 63);
+        }
+        if (k) {
+            alu_imm(&e->as, ALU_ADD, 0, d, 64);
+        }
+        jump_later(&e->as, &done);
+        if (!k) {
+            patch(&e->as, other, here(&e->as));
+        }
+    }
+    patch(&e->as, zero, here(&e->as));
+    mov_imm(&e->as, d, 128, 0);
+    patch(&e->as, done, here(&e->as));
+}
+
+static NOINLINE void
 count_bits(Emit *e, u32 i, u8 kind, u32 type, u32 a)
 {
     u8 from = operand_info(e, a);
-    if (from & INFO_UNSUPPORTED) {
-        refuse(e, NO_WIDE);
+    if (is_wide(from)) {
+        count_wide(e, i, kind, type, a);
         return;
     }
     u32 bits = bits_of(from);
@@ -869,6 +975,42 @@ move_narrower(Emit *e, u8 tt, u8 from, u32 d, u32 ra)
     }
 }
 
+static void
+unsigned_to_float(Emit *e, bool dbl, u32 d, u32 ra)
+{
+    u32 big = 0;
+    u32 done = 0;
+    rr(&e->as, 0, OP_XORPS, 0, d, d, false);
+    test_rr(&e->as, 1, ra, ra);
+    jump_if(&e->as, &big, CC_S);
+    int_to_float(&e->as, dbl, 1, d, ra);
+    jump_later(&e->as, &done);
+    patch(&e->as, big, here(&e->as));
+    if (ra == SCRATCH) {
+        mov_rr(&e->as, 1, SCRATCH2, ra);
+        shift_imm(&e->as, SHIFT_SHR, 1, SCRATCH2, 1);
+        alu_imm(&e->as, ALU_AND, 0, SCRATCH, 1);
+    } else {
+        mov_rr(&e->as, 1, SCRATCH, ra);
+        alu_imm(&e->as, ALU_AND, 0, SCRATCH, 1);
+        mov_rr(&e->as, 1, SCRATCH2, ra);
+        shift_imm(&e->as, SHIFT_SHR, 1, SCRATCH2, 1);
+    }
+    alu_rr(&e->as, ALU_OR, 1, SCRATCH2, SCRATCH);
+    int_to_float(&e->as, dbl, 1, d, SCRATCH2);
+    float_op(&e->as, OP_ADDS, dbl, d, d);
+    patch(&e->as, done, here(&e->as));
+}
+
+static void
+negate_if(Emit *e, u32 lo, u32 hi, u32 mask)
+{
+    alu_rr(&e->as, ALU_XOR, 1, lo, mask);
+    alu_rr(&e->as, ALU_XOR, 1, hi, mask);
+    alu_rr(&e->as, ALU_SUB, 1, lo, mask);
+    alu_rr(&e->as, ALU_SBB, 1, hi, mask);
+}
+
 static NOINLINE void
 convert_float(Emit *e, u32 i, u8 tt, u8 from, u32 a)
 {
@@ -889,26 +1031,62 @@ convert_float(Emit *e, u32 i, u8 tt, u8 from, u32 a)
     u32 ra = fetch(e, a, SCRATCH);
     release(e, a);
     u32 d = result(e, i, tt);
-    rr(&e->as, 0, OP_XORPS, 0, d, d, false);
     if (is_signed(from) || bits_of(from) < 64) {
+        rr(&e->as, 0, OP_XORPS, 0, d, d, false);
         int_to_float(&e->as, dbl, is_signed(from) ? width(from) : 1, d, ra);
         return;
     }
+    unsigned_to_float(e, dbl, d, ra);
+}
+
+static NOINLINE void
+float_from_wide(Emit *e, u32 i, u8 tt, u8 from, u32 a)
+{
+    bool s = is_signed(from);
+    bool dbl = bits_of(tt) == 64;
+    u32 scale = take_reg(e, false);
+    u32 sign = s ? take_reg(e, false) : NO_REG;
+    fetch_wide(e, a, SCRATCH, SCRATCH2);
+    u32 d = result(e, i, tt);
+    if (s) {
+        mov_rr(&e->as, 1, sign, SCRATCH2);
+        shift_imm(&e->as, SHIFT_SAR, 1, sign, 63);
+        negate_if(e, SCRATCH, SCRATCH2, sign);
+    }
     u32 big = 0;
     u32 done = 0;
-    test_rr(&e->as, 1, ra, ra);
-    jump_if(&e->as, &big, CC_S);
-    int_to_float(&e->as, dbl, 1, d, ra);
+    test_rr(&e->as, 1, SCRATCH2, SCRATCH2);
+    jump_if(&e->as, &big, CC_NE);
+    unsigned_to_float(e, dbl, d, SCRATCH);
     jump_later(&e->as, &done);
     patch(&e->as, big, here(&e->as));
-    mov_rr(&e->as, 1, SCRATCH2, ra);
-    shift_imm(&e->as, SHIFT_SHR, 1, SCRATCH2, 1);
-    mov_rr(&e->as, 1, SCRATCH, ra);
-    alu_imm(&e->as, ALU_AND, 0, SCRATCH, 1);
+    push_reg(&e->as, RCX);
+    bit_scan(&e->as, OP_BSR, 1, RCX, SCRATCH2);
+    alu_imm(&e->as, ALU_XOR, 0, RCX, 63);
+    rr(&e->as, 0, OP_SHLD_CL, 1, SCRATCH, SCRATCH2, false);
+    shift_cl(&e->as, SHIFT_SHL, 1, SCRATCH);
+    mov_imm(&e->as, scale, dbl ? 1087 : 191, 0);
+    alu_rr(&e->as, ALU_SUB, 1, scale, RCX);
+    pop_reg(&e->as, RCX);
+    shift_imm(&e->as, SHIFT_SHL, 1, scale, dbl ? 52 : 23);
+    unary_r(&e->as, UNARY_NEG, 1, SCRATCH);
+    alu_rr(&e->as, ALU_SBB, 1, SCRATCH, SCRATCH);
+    unary_r(&e->as, UNARY_NEG, 1, SCRATCH);
     alu_rr(&e->as, ALU_OR, 1, SCRATCH2, SCRATCH);
-    int_to_float(&e->as, dbl, 1, d, SCRATCH2);
-    float_op(&e->as, OP_ADDS, dbl, d, d);
+    unsigned_to_float(e, dbl, d, SCRATCH2);
+    move_to_xmm(&e->as, dbl, XMM15, scale);
+    float_op(&e->as, OP_MULS, dbl, d, XMM15);
     patch(&e->as, done, here(&e->as));
+    if (s) {
+        u32 kept = 0;
+        test_rr(&e->as, 1, sign, sign);
+        jump_if(&e->as, &kept, CC_E);
+        load_immediate(&e->as, XMM15, dbl ? 1ull << 63 : 1ull << 31, tt);
+        rr(&e->as, 0, OP_XORPS, 0, d, XMM15, false);
+        patch(&e->as, kept, here(&e->as));
+        e->free_int |= 1u << sign;
+    }
+    e->free_int |= 1u << scale;
 }
 
 static void
@@ -916,6 +1094,10 @@ convert(Emit *e, u32 i, u32 to, u32 a)
 {
     u8 tt = e->info[to];
     u8 from = operand_info(e, a);
+    if (is_wide(from)) {
+        float_from_wide(e, i, tt, from, a);
+        return;
+    }
     if (is_float(from) || is_float(tt)) {
         convert_float(e, i, tt, from, a);
         return;
@@ -1030,6 +1212,25 @@ power_bits(u8 t, int32_t k)
 }
 
 static void
+float_to_unsigned(Emit *e, u8 from, u32 d, u32 ra)
+{
+    bool dbl = bits_of(from) == 64;
+    u32 big = 0;
+    u32 done = 0;
+    load_immediate(&e->as, XMM15, power_bits(from, 63), from);
+    float_compare(&e->as, dbl, ra, XMM15);
+    jump_if(&e->as, &big, CC_AE);
+    float_to_int(&e->as, dbl, 1, d, ra);
+    jump_later(&e->as, &done);
+    patch(&e->as, big, here(&e->as));
+    float_op(&e->as, OP_SUBS, dbl, ra, XMM15);
+    float_to_int(&e->as, dbl, 1, d, ra);
+    mov_imm(&e->as, SCRATCH, 1ull << 63, 1);
+    alu_rr(&e->as, ALU_XOR, 1, d, SCRATCH);
+    patch(&e->as, done, here(&e->as));
+}
+
+static void
 float_bound(Emit *e, u8 t, double value)
 {
     u64 bits = 0;
@@ -1102,6 +1303,24 @@ narrow_float(Emit *e, u32 i, u8 tt, u8 from, u32 a)
     patch(&e->as, done, here(&e->as));
 }
 
+static NOINLINE u8
+narrow_wide(Emit *e, u32 a, u8 from, bool to_signed)
+{
+    fetch_wide(e, a, SCRATCH, SCRATCH2);
+    if (is_signed(from) && to_signed) {
+        u32 t = take_reg(e, false);
+        mov_rr(&e->as, 1, t, SCRATCH);
+        shift_imm(&e->as, SHIFT_SAR, 1, t, 63);
+        alu_rr(&e->as, ALU_CMP, 1, t, SCRATCH2);
+        trap_if(e, CC_NE, TRAP_RANGE);
+        e->free_int |= 1u << t;
+        return e->info[TYPE_ID_I64];
+    }
+    test_rr(&e->as, 1, SCRATCH2, SCRATCH2);
+    trap_if(e, CC_NE, TRAP_RANGE);
+    return e->info[TYPE_ID_U64];
+}
+
 static void
 narrow(Emit *e, u32 i, u32 to, u32 a)
 {
@@ -1113,8 +1332,13 @@ narrow(Emit *e, u32 i, u32 to, u32 a)
     }
     u32 to_bits = bits_of(tt);
     bool to_signed = is_signed(tt);
-    u32 ra = fetch(e, a, SCRATCH);
-    release(e, a);
+    u32 ra = SCRATCH;
+    if (is_wide(from)) {
+        from = narrow_wide(e, a, from, to_signed);
+    } else {
+        ra = fetch(e, a, SCRATCH);
+        release(e, a);
+    }
     u32 w = width(from);
     u32 from_bits = bits_of(from);
     if (is_signed(from)) {
@@ -1161,8 +1385,14 @@ truncate_to(Emit *e, u32 i, u32 to, u32 a)
         refuse(e, NO_FLOATS);
         return;
     }
-    u32 ra = fetch(e, a, SCRATCH);
-    release(e, a);
+    u32 ra = SCRATCH;
+    if (is_wide(from)) {
+        fetch_wide(e, a, SCRATCH, SCRATCH2);
+        from = e->info[TYPE_ID_U64];
+    } else {
+        ra = fetch(e, a, SCRATCH);
+        release(e, a);
+    }
     u32 d = result(e, i, tt);
     if (is_small(tt)) {
         extend(&e->as, bits_of(tt), is_signed(tt), d, ra);
@@ -1987,6 +2217,7 @@ enum
     ARG_PAIR,
     ARG_STRUCT,
     ARG_HALVES,
+    ARG_WIDE,
     ARG_REFUSED,
     STACK_ARG = 0x80000000u,
 };
@@ -1999,6 +2230,9 @@ static u32
 arg_class(const Emit *e, u32 type)
 {
     u8 t = e->info[type];
+    if ((t & INFO_WIDE) == INFO_WIDE) {
+        return ARG_WIDE;
+    }
     if (t & INFO_PAIR) {
         return plain_slice(e, type) ? ARG_PAIR : ARG_REFUSED;
     }
@@ -2035,7 +2269,7 @@ passable(const Emit *e, u32 type)
 static u32
 place_arg(u32 used[3], u32 cls)
 {
-    if (cls == ARG_PAIR) {
+    if (cls == ARG_PAIR || cls == ARG_WIDE) {
         if (used[0] + 2 <= INT_ARGS) {
             used[0] += 2;
             return used[0] - 2;
@@ -2213,6 +2447,15 @@ pass_args(Emit *e, const u32 *params, const u32 *args, u32 first)
             j++;
             continue;
         }
+        if (cls == ARG_WIDE) {
+            if (at & STACK_ARG) {
+                fetch_wide(e, args[j], SCRATCH, SCRATCH2);
+                rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, (int32_t)(8 * (at & ~STACK_ARG)), false);
+                rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH2, RSP, (int32_t)(8 * (at & ~STACK_ARG) + 8), false);
+            }
+            j++;
+            continue;
+        }
         for (u32 h = 0; h < halves && (at & STACK_ARG); h++) {
             store_arg(e, at, args[j + h], e->info[params[k]], h);
         }
@@ -2241,6 +2484,13 @@ pass_args(Emit *e, const u32 *params, const u32 *args, u32 first)
         if (cls == ARG_STRUCT) {
             if (!(at & STACK_ARG)) {
                 pass_struct(e, at, args[j], params[k]);
+            }
+            j++;
+            continue;
+        }
+        if (cls == ARG_WIDE) {
+            if (!(at & STACK_ARG)) {
+                fetch_wide(e, args[j], INT_ARG_REGS[at], INT_ARG_REGS[at + 1]);
             }
             j++;
             continue;
@@ -2304,6 +2554,10 @@ call(Emit *e, u32 i, u32 type, u32 decl, u32 b, const Native *n, u32 ints)
         return;
     }
     u8 t = e->info[type];
+    if (is_wide(t)) {
+        keep_wide(e, i, t, RAX, RDX);
+        return;
+    }
     if (t & INFO_MEMORY) {
         u32 cls = struct_class(e, type);
         if (!(cls & CLASS_MEMORY)) {
@@ -2696,6 +2950,24 @@ receive_param(Emit *e, u32 p, u32 at, bool fl)
 }
 
 static NOINLINE void
+receive_wide(Emit *e, u32 p, u32 at)
+{
+    if (!e->slots[p].weight) {
+        return;
+    }
+    int32_t to = (int32_t)e->slot_offsets[p];
+    for (u32 w = 0; w < 2; w++) {
+        u32 r = INT_ARG_REGS[(at & 7) + w];
+        if (at & STACK_ARG) {
+            e->wide_record = true;
+            r = SCRATCH;
+            rm(&e->as, 0, OP_MOV_R_RM, 1, SCRATCH, RBP, (int32_t)(16 + 8 * ((at & ~STACK_ARG) + w)), false);
+        }
+        rm(&e->as, 0, OP_MOV_RM_R, 1, r, RSP, to + 8 * (int32_t)w, false);
+    }
+}
+
+static NOINLINE void
 receive_struct(Emit *e, u32 p, u32 at)
 {
     const IrSlot *slot = &e->slots[p];
@@ -2746,6 +3018,10 @@ begin_function(Emit *e, Code *code)
         u32 at = place_param(e, used, type, cls);
         if (cls == ARG_STRUCT) {
             receive_struct(e, p, at);
+            continue;
+        }
+        if (cls == ARG_WIDE) {
+            receive_wide(e, p, at);
             continue;
         }
         receive_param(e, p, at, cls == ARG_FLOAT);
@@ -2818,11 +3094,6 @@ return_value(Emit *e, u32 type, u32 a, u32 b)
     move_into(e, fl ? 0 : RAX, a, fl);
 }
 
-enum
-{
-    LANES = XMM14,
-};
-
 static const u32 LANE_ADD[4] = { 0x0FFC, 0x0FFD, 0x0FFE, 0x0FD4 };
 static const u32 LANE_SUB[4] = { 0x0FF8, 0x0FF9, 0x0FFA, 0x0FFB };
 static const u32 LANE_EQ[4] = { 0x0F74, 0x0F75, 0x0F76, 0x0F3829 };
@@ -2878,11 +3149,32 @@ lane_constant(Emit *e, u32 d, u8 t, u64 bits)
     sse(&e->as, OP_PUNPCKLQDQ, d, d);
 }
 
+static void
+wide_constant(Emit *e, u32 d, u64 lo, u64 hi)
+{
+    if ((lo == 0 || lo == ~0ull) && hi == lo) {
+        sse(&e->as, lo ? LANE_EQ[0] : OP_PXOR, d, d);
+        return;
+    }
+    u32 home = new_home(e);
+    mov_imm(&e->as, SCRATCH, lo, 1);
+    rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, (int32_t)home, false);
+    mov_imm(&e->as, SCRATCH, hi, 1);
+    rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, (int32_t)home + 8, false);
+    load_vector(&e->as, d, RSP, (int32_t)home);
+    release_home(e, home);
+}
+
 static u32
 fetch_lanes(Emit *e, u32 x, u32 scratch)
 {
     if (x & IR_CONST) {
-        lane_constant(e, scratch, operand_info(e, x), constant_bits(e, x));
+        u8 t = operand_info(e, x);
+        if (is_wide(t)) {
+            wide_constant(e, scratch, constant_bits(e, x), constant_high(e, x));
+        } else {
+            lane_constant(e, scratch, t, constant_bits(e, x));
+        }
         return scratch;
     }
     u32 home = e->spills[x];
@@ -3094,16 +3386,7 @@ count_lanes(Emit *e, u32 b, u32 bits, u32 *count)
         *count = (u32)constant_bits(e, b);
         return true;
     }
-    u8 info = operand_info(e, b);
-    if (info & INFO_UNSUPPORTED) {
-        refuse(e, unsupported(e, e->ir->types[e->fn->first + b]));
-        return true;
-    }
-    u32 r = fetch(e, b, SCRATCH);
-    release(e, b);
-    alu_imm(&e->as, ALU_CMP, width(info), r, (int32_t)bits);
-    trap_if(e, CC_AE, TRAP_SHIFT);
-    move_to_xmm(&e->as, 1, XMM15, r);
+    move_to_xmm(&e->as, 1, XMM15, wide_count(e, b, bits, SCRATCH));
     return false;
 }
 
@@ -3226,6 +3509,325 @@ load_at64(Emit *e, u32 a, u32 home)
     }
 }
 
+static void
+alu_home(Emit *e, u32 alu, u32 reg, u32 home)
+{
+    rm(&e->as, 0, (alu << 3) | 3, 1, reg, RSP, (int32_t)home, false);
+}
+
+static void
+add_sub_wide(Emit *e, u32 i, u8 kind, u8 t, u32 a, u32 b)
+{
+    bool sub = kind == IR_SUB || kind == IR_SUB_WRAP;
+    u32 hb = wide_home(e, b);
+    fetch_wide(e, a, SCRATCH, SCRATCH2);
+    alu_home(e, sub ? ALU_SUB : ALU_ADD, SCRATCH, hb);
+    alu_home(e, sub ? ALU_SBB : ALU_ADC, SCRATCH2, hb + 8);
+    if (kind == IR_ADD || kind == IR_SUB) {
+        trap_if(e, is_signed(t) ? CC_O : CC_B, TRAP_OVERFLOW);
+    }
+    release_home(e, hb);
+    keep_wide(e, i, t, SCRATCH, SCRATCH2);
+}
+
+static void
+compare_wide(Emit *e, u32 i, u8 kind, u8 t, u32 a, u32 b)
+{
+    if (kind == IR_EQ || kind == IR_NE) {
+        u32 hb = wide_home(e, b);
+        fetch_wide(e, a, SCRATCH, SCRATCH2);
+        alu_home(e, ALU_XOR, SCRATCH, hb);
+        alu_home(e, ALU_XOR, SCRATCH2, hb + 8);
+        alu_rr(&e->as, ALU_OR, 1, SCRATCH, SCRATCH2);
+        release_home(e, hb);
+        flag_result(e, i, kind == IR_EQ ? CC_E : CC_NE);
+        return;
+    }
+    bool swapped = kind == IR_GT || kind == IR_LE;
+    u32 r = wide_home(e, swapped ? a : b);
+    fetch_wide(e, swapped ? b : a, SCRATCH, SCRATCH2);
+    alu_home(e, ALU_CMP, SCRATCH, r);
+    alu_home(e, ALU_SBB, SCRATCH2, r + 8);
+    release_home(e, r);
+    bool less = kind == IR_LT || kind == IR_GT;
+    flag_result(e, i, is_signed(t) ? (less ? CC_L : CC_GE) : (less ? CC_B : CC_AE));
+}
+
+static void
+negate_wide(Emit *e, u32 i, u8 kind, u8 t, u32 a)
+{
+    u32 ha = wide_home(e, a);
+    if (kind == IR_NEG && !is_signed(t)) {
+        rm(&e->as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, (int32_t)ha, false);
+        alu_home(e, ALU_OR, SCRATCH, ha + 8);
+        trap_if(e, CC_NE, TRAP_OVERFLOW);
+        release_home(e, ha);
+        keep_wide(e, i, t, SCRATCH, SCRATCH);
+        return;
+    }
+    alu_rr(&e->as, ALU_XOR, 0, SCRATCH, SCRATCH);
+    alu_rr(&e->as, ALU_XOR, 0, SCRATCH2, SCRATCH2);
+    alu_home(e, ALU_SUB, SCRATCH, ha);
+    alu_home(e, ALU_SBB, SCRATCH2, ha + 8);
+    if (kind == IR_NEG) {
+        trap_if(e, CC_O, TRAP_OVERFLOW);
+    }
+    release_home(e, ha);
+    keep_wide(e, i, t, SCRATCH, SCRATCH2);
+}
+
+static void
+double_shift(Emit *e, u32 op, u32 d, u32 s, u32 count)
+{
+    e->as.at = put_imm(put_rr(e->as.at, 0, op, 1, s, d, false), count, 1);
+}
+
+static void
+shift_wide_by(Emit *e, u8 kind, bool s, u32 n)
+{
+    u32 shr = s ? SHIFT_SAR : SHIFT_SHR;
+    if (kind == IR_SHL && n >= 64) {
+        mov_rr(&e->as, 1, SCRATCH2, SCRATCH);
+        if (n > 64) {
+            shift_imm(&e->as, SHIFT_SHL, 1, SCRATCH2, n - 64);
+        }
+        alu_rr(&e->as, ALU_XOR, 0, SCRATCH, SCRATCH);
+    } else if (kind == IR_SHL && n > 0) {
+        double_shift(e, OP_SHLD_IMM, SCRATCH2, SCRATCH, n);
+        shift_imm(&e->as, SHIFT_SHL, 1, SCRATCH, n);
+    } else if (n >= 64) {
+        mov_rr(&e->as, 1, SCRATCH, SCRATCH2);
+        if (n > 64) {
+            shift_imm(&e->as, shr, 1, SCRATCH, n - 64);
+        }
+        if (s) {
+            shift_imm(&e->as, SHIFT_SAR, 1, SCRATCH2, 63);
+        } else {
+            alu_rr(&e->as, ALU_XOR, 0, SCRATCH2, SCRATCH2);
+        }
+    } else if (n > 0) {
+        double_shift(e, OP_SHRD_IMM, SCRATCH, SCRATCH2, n);
+        shift_imm(&e->as, shr, 1, SCRATCH2, n);
+    }
+}
+
+static void
+shift_wide(Emit *e, u32 i, u8 kind, u8 t, u32 a, u32 b)
+{
+    bool s = is_signed(t);
+    if (b & IR_CONST) {
+        fetch_wide(e, a, SCRATCH, SCRATCH2);
+        shift_wide_by(e, kind, s, (u32)constant_bits(e, b));
+        keep_wide(e, i, t, SCRATCH, SCRATCH2);
+        return;
+    }
+    u32 ha = wide_home(e, a);
+    u32 r = wide_count(e, b, 128, SCRATCH);
+    push_reg(&e->as, RCX);
+    if (r != RCX) {
+        mov_rr(&e->as, 0, RCX, r);
+    }
+    rm(&e->as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, (int32_t)ha + 8, false);
+    rm(&e->as, 0, OP_MOV_R_RM, 1, SCRATCH2, RSP, (int32_t)ha + 16, false);
+    u32 small = 0;
+    if (kind == IR_SHL) {
+        rr(&e->as, 0, OP_SHLD_CL, 1, SCRATCH, SCRATCH2, false);
+        shift_cl(&e->as, SHIFT_SHL, 1, SCRATCH);
+        rr_imm(&e->as, OP_TEST_RM8_IMM, 0, 0, RCX, 64, 1);
+        jump_if(&e->as, &small, CC_E);
+        mov_rr(&e->as, 1, SCRATCH2, SCRATCH);
+        alu_rr(&e->as, ALU_XOR, 0, SCRATCH, SCRATCH);
+    } else {
+        rr(&e->as, 0, OP_SHRD_CL, 1, SCRATCH2, SCRATCH, false);
+        shift_cl(&e->as, s ? SHIFT_SAR : SHIFT_SHR, 1, SCRATCH2);
+        rr_imm(&e->as, OP_TEST_RM8_IMM, 0, 0, RCX, 64, 1);
+        jump_if(&e->as, &small, CC_E);
+        mov_rr(&e->as, 1, SCRATCH, SCRATCH2);
+        if (s) {
+            shift_imm(&e->as, SHIFT_SAR, 1, SCRATCH2, 63);
+        } else {
+            alu_rr(&e->as, ALU_XOR, 0, SCRATCH2, SCRATCH2);
+        }
+    }
+    patch(&e->as, small, here(&e->as));
+    pop_reg(&e->as, RCX);
+    put_words(e, SCRATCH, SCRATCH2, ha);
+    e->spills[i] = ha;
+    e->vinfo[i] = t;
+}
+
+static u32
+call_wide(Emit *e, u32 a, u32 hb, u32 *calls, u32 mode)
+{
+    u32 ha = wide_home(e, a);
+    lea(&e->as, SCRATCH, RSP, (int32_t)ha);
+    lea(&e->as, SCRATCH2, RSP, (int32_t)(hb + mode));
+    call_later(&e->as, calls);
+    release_home(e, hb);
+    return ha;
+}
+
+static void
+multiply_wide(Emit *e, u32 i, u8 kind, u8 t, u32 a, u32 b)
+{
+    u32 mode = kind == IR_MUL_WRAP ? 0 : is_signed(t) ? 2 : 1;
+    e->spills[i] = call_wide(e, a, wide_home(e, b), &e->products, mode);
+    e->vinfo[i] = t;
+    if (mode) {
+        trap_if(e, CC_NE, TRAP_OVERFLOW);
+    }
+}
+
+static void
+divide_wide(Emit *e, u32 i, u8 kind, u8 t, u32 a, u32 b)
+{
+    u32 hb = wide_home(e, b);
+    rm(&e->as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, (int32_t)hb, false);
+    alu_home(e, ALU_OR, SCRATCH, hb + 8);
+    trap_if(e, CC_E, TRAP_DIVIDE);
+    bool rem = kind == IR_REM;
+    u32 mode = (is_signed(t) ? 2u : 0u) | (rem ? 1u : 0u);
+    e->spills[i] = call_wide(e, a, hb, &e->divisions, mode);
+    e->vinfo[i] = t;
+    if (is_signed(t) && !rem) {
+        trap_if(e, CC_NE, TRAP_OVERFLOW);
+    }
+}
+
+static void
+overflows_wide(Emit *e, u32 i, u8 kind, u8 t, u32 a, u32 b)
+{
+    bool s = is_signed(t);
+    if (kind == IR_MUL_OVERFLOWS) {
+        release_home(e, call_wide(e, a, wide_home(e, b), &e->products, s ? 2 : 1));
+        flag_result(e, i, CC_NE);
+        return;
+    }
+    bool sub = kind == IR_SUB_OVERFLOWS;
+    u32 hb = wide_home(e, b);
+    fetch_wide(e, a, SCRATCH, SCRATCH2);
+    alu_home(e, sub ? ALU_SUB : ALU_ADD, SCRATCH, hb);
+    alu_home(e, sub ? ALU_SBB : ALU_ADC, SCRATCH2, hb + 8);
+    release_home(e, hb);
+    flag_result(e, i, s ? CC_O : CC_B);
+}
+
+static NOINLINE void
+wide_from_float(Emit *e, u32 i, u8 t, u8 from, u32 a)
+{
+    bool s = is_signed(t);
+    bool dbl = bits_of(from) == 64;
+    u32 x = take_xmm(e);
+    u32 q = take_xmm(e);
+    u32 hi = take_reg(e, false);
+    u32 lo = take_reg(e, false);
+    u32 ra = fetch(e, a, x);
+    release(e, a);
+    check_float_range(e, ra, from, 128, s);
+    move_reg(&e->as, x, ra, true);
+    u32 sign = NO_REG;
+    if (s) {
+        sign = take_reg(e, false);
+        rr(&e->as, dbl ? PREFIX_16 : 0, OP_MOVMSK, 0, sign, x, false);
+        alu_imm(&e->as, ALU_AND, 0, sign, 1);
+        alu_rr(&e->as, ALU_SUB, 1, lo, lo);
+        alu_rr(&e->as, ALU_SUB, 1, lo, sign);
+        mov_rr(&e->as, 1, sign, lo);
+        load_immediate(&e->as, XMM15, dbl ? 0x7FFFFFFFFFFFFFFFull : 0x7FFFFFFFull, from);
+        sse(&e->as, OP_PAND, x, XMM15);
+    }
+    load_immediate(&e->as, q, power_bits(from, -64), from);
+    float_op(&e->as, OP_MULS, dbl, q, x);
+    float_to_unsigned(e, from, hi, q);
+    unsigned_to_float(e, dbl, q, hi);
+    load_immediate(&e->as, XMM15, power_bits(from, 64), from);
+    float_op(&e->as, OP_MULS, dbl, q, XMM15);
+    float_op(&e->as, OP_SUBS, dbl, x, q);
+    float_to_unsigned(e, from, lo, x);
+    if (s) {
+        negate_if(e, lo, hi, sign);
+        e->free_int |= 1u << sign;
+    }
+    keep_wide(e, i, t, lo, hi);
+    e->free_int |= 1u << hi | 1u << lo;
+    give_xmm(e, x);
+    give_xmm(e, q);
+}
+
+static void
+convert_to_wide(Emit *e, u32 i, u8 kind, u8 t, u32 a)
+{
+    u8 from = operand_info(e, a);
+    if (is_float(from)) {
+        wide_from_float(e, i, t, from, a);
+        return;
+    }
+    if (is_wide(from) && kind != IR_NARROW) {
+        move_lanes(e, LANES, a);
+        e->vinfo[i] = t;
+        keep_lanes(e, i);
+        return;
+    }
+    if (is_wide(from)) {
+        fetch_wide(e, a, SCRATCH, SCRATCH2);
+        test_rr(&e->as, 1, SCRATCH2, SCRATCH2);
+        trap_if(e, CC_S, TRAP_RANGE);
+        keep_wide(e, i, t, SCRATCH, SCRATCH2);
+        return;
+    }
+    u32 ra = fetch(e, a, SCRATCH);
+    release(e, a);
+    if (kind == IR_NARROW) {
+        test_rr(&e->as, width(from), ra, ra);
+        trap_if(e, CC_S, TRAP_RANGE);
+    }
+    if (width(from)) {
+        mov_rr(&e->as, 1, SCRATCH, ra);
+    } else {
+        extend(&e->as, 32, is_signed(from), SCRATCH, ra);
+    }
+    if (is_signed(from)) {
+        mov_rr(&e->as, 1, SCRATCH2, SCRATCH);
+        shift_imm(&e->as, SHIFT_SAR, 1, SCRATCH2, 63);
+    } else {
+        alu_rr(&e->as, ALU_XOR, 0, SCRATCH2, SCRATCH2);
+    }
+    keep_wide(e, i, t, SCRATCH, SCRATCH2);
+}
+
+static NOINLINE void
+wide_int(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
+{
+    u8 t = e->info[type];
+    switch (kind) {
+        case IR_ADD:
+        case IR_SUB:
+        case IR_ADD_WRAP:
+        case IR_SUB_WRAP: add_sub_wide(e, i, kind, t, a, b); break;
+        case IR_MUL:
+        case IR_MUL_WRAP: multiply_wide(e, i, kind, t, a, b); break;
+        case IR_DIV:
+        case IR_REM: divide_wide(e, i, kind, t, a, b); break;
+        case IR_SHL:
+        case IR_SHR: shift_wide(e, i, kind, t, a, b); break;
+        case IR_NEG:
+        case IR_NEG_WRAP: negate_wide(e, i, kind, t, a); break;
+        case IR_EQ:
+        case IR_NE:
+        case IR_LT:
+        case IR_LE:
+        case IR_GT:
+        case IR_GE: compare_wide(e, i, kind, t, a, b); break;
+        case IR_ADD_OVERFLOWS:
+        case IR_SUB_OVERFLOWS:
+        case IR_MUL_OVERFLOWS: overflows_wide(e, i, kind, t, a, b); break;
+        case IR_CONVERT:
+        case IR_NARROW:
+        case IR_TRUNCATE: convert_to_wide(e, i, kind, t, a); break;
+        default: refuse(e, NO_WIDE); break;
+    }
+}
+
 static NOINLINE void
 lanes64(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
 {
@@ -3341,11 +3943,11 @@ lanes64(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
 static NOINLINE void
 lanes(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b, const Native *n)
 {
-    (void)n;
     u8 t = e->info[type];
     u32 scale = t & INFO_SCALE;
-    if (is_wide(t)) {
-        refuse(e, NO_WIDE);
+    if (is_wide(t) && kind >= IR_ADD && kind <= IR_TRUNCATE && kind != IR_AND && kind != IR_OR &&
+        kind != IR_XOR && kind != IR_BIT_NOT) {
+        wide_int(e, i, kind, type, a, b);
         return;
     }
     if (is_vector64(t) && kind != IR_IF) {
@@ -3451,7 +4053,23 @@ lanes(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b, const Native *n)
             break;
         }
         case IR_CALL:
-        case IR_RET: refuse(e, NO_VECTORS); return;
+        case IR_CALL_C:
+            if (!is_wide(t)) {
+                refuse(e, NO_VECTORS);
+                return;
+            }
+            call(e, i, type, a, b, n, kind == IR_CALL ? FIRST_INT_ARG : 0);
+            return;
+        case IR_RET:
+            if (!is_wide(t)) {
+                refuse(e, NO_VECTORS);
+                return;
+            }
+            fetch_wide(e, a, RAX, RDX);
+            if (i + 1 < e->fn->count) {
+                jump_later(&e->as, &e->epilogue);
+            }
+            return;
         default:
             both_lanes(e, a, b);
             lane_kernel(e, kind, t);
@@ -3529,6 +4147,207 @@ place_literals(Assembler *as)
     as->at = as->code + singles + 4 * (as->nliterals - wide);
 }
 
+static const u8 ROUTINE_SAVES[] = { RAX, RCX, RDX, RSI, RDI, R8, R9, RBX };
+
+static void
+enter_routine(Assembler *as)
+{
+    for (u32 k = 0; k < sizeof ROUTINE_SAVES; k++) {
+        push_reg(as, ROUTINE_SAVES[k]);
+    }
+    mov_rr(as, 1, RBX, SCRATCH2);
+    alu_imm(as, ALU_AND, 0, RBX, 3);
+    alu_imm(as, ALU_AND, 1, SCRATCH2, -4);
+    rm(as, 0, OP_MOV_R_RM, 1, R8, SCRATCH, 0, false);
+    rm(as, 0, OP_MOV_R_RM, 1, R9, SCRATCH, 8, false);
+    rm(as, 0, OP_MOV_R_RM, 1, RSI, SCRATCH2, 0, false);
+    rm(as, 0, OP_MOV_R_RM, 1, RDI, SCRATCH2, 8, false);
+}
+
+static void
+leave_routine(Assembler *as, u32 lo, u32 hi, u32 flag)
+{
+    rm(as, 0, OP_MOV_RM_R, 1, lo, SCRATCH, 0, false);
+    rm(as, 0, OP_MOV_RM_R, 1, hi, SCRATCH, 8, false);
+    test_rr(as, 1, flag, flag);
+    for (u32 k = sizeof ROUTINE_SAVES; k-- > 0;) {
+        pop_reg(as, ROUTINE_SAVES[k]);
+    }
+    put(as, OP_RET);
+}
+
+static void
+take_signs(Emit *e)
+{
+    Assembler *as = &e->as;
+    mov_rr(as, 1, RAX, R9);
+    shift_imm(as, SHIFT_SAR, 1, RAX, 63);
+    negate_if(e, R8, R9, RAX);
+    mov_rr(as, 1, RAX, RDI);
+    shift_imm(as, SHIFT_SAR, 1, RAX, 63);
+    negate_if(e, RSI, RDI, RAX);
+}
+
+static NOINLINE void
+emit_wide_multiply(Emit *e)
+{
+    Assembler *as = &e->as;
+    enter_routine(as);
+    alu_rr(as, ALU_XOR, 0, RCX, RCX);
+    alu_rr(as, ALU_XOR, 0, SCRATCH2, SCRATCH2);
+    u32 plain = 0;
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RBX, 2, 1);
+    jump_if(as, &plain, CC_E);
+    mov_rr(as, 1, SCRATCH2, R9);
+    alu_rr(as, ALU_XOR, 1, SCRATCH2, RDI);
+    shift_imm(as, SHIFT_SAR, 1, SCRATCH2, 63);
+    take_signs(e);
+    patch(as, plain, here(as));
+
+    u32 wrap = 0;
+    u32 fix = 0;
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RBX, 3, 1);
+    jump_if(as, &wrap, CC_E);
+    u32 one_high = 0;
+    test_rr(as, 1, R9, R9);
+    jump_if(as, &one_high, CC_E);
+    test_rr(as, 1, RDI, RDI);
+    jump_if(as, &one_high, CC_E);
+    mov_imm(as, RCX, 1, 0);
+    patch(as, one_high, here(as));
+    mov_rr(as, 1, RAX, R8);
+    rr(as, 0, OP_UNARY, 1, 4, RDI, false);
+    alu_rr(as, ALU_OR, 1, RCX, RDX);
+    mov_rr(as, 1, RDI, RAX);
+    mov_rr(as, 1, RAX, R9);
+    rr(as, 0, OP_UNARY, 1, 4, RSI, false);
+    alu_rr(as, ALU_OR, 1, RCX, RDX);
+    alu_rr(as, ALU_ADD, 1, RDI, RAX);
+    mov_rr(as, 1, RAX, R8);
+    rr(as, 0, OP_UNARY, 1, 4, RSI, false);
+    alu_rr(as, ALU_ADD, 1, RDX, RDI);
+    rr_imm(as, OP_ALU_IMM8, 1, ALU_ADC, RCX, 0, 1);
+    jump_later(as, &fix);
+
+    patch(as, wrap, here(as));
+    rr(as, 0, OP_IMUL, 1, RDI, R8, false);
+    rr(as, 0, OP_IMUL, 1, R9, RSI, false);
+    alu_rr(as, ALU_ADD, 1, RDI, R9);
+    mov_rr(as, 1, RAX, R8);
+    rr(as, 0, OP_UNARY, 1, 4, RSI, false);
+    alu_rr(as, ALU_ADD, 1, RDX, RDI);
+
+    patch(as, fix, here(as));
+    u32 done = 0;
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RBX, 2, 1);
+    jump_if(as, &done, CC_E);
+    u32 fits = 0;
+    test_rr(as, 1, RDX, RDX);
+    jump_if(as, &fits, CC_NS);
+    u32 overflow = 0;
+    test_rr(as, 1, SCRATCH2, SCRATCH2);
+    jump_if(as, &overflow, CC_E);
+    mov_rr(as, 1, R9, RDX);
+    alu_rr(as, ALU_ADD, 1, R9, R9);
+    alu_rr(as, ALU_OR, 1, R9, RAX);
+    jump_if(as, &fits, CC_E);
+    patch(as, overflow, here(as));
+    mov_imm(as, RCX, 1, 0);
+    patch(as, fits, here(as));
+    negate_if(e, RAX, RDX, SCRATCH2);
+    patch(as, done, here(as));
+    leave_routine(as, RAX, RDX, RCX);
+}
+
+static NOINLINE void
+emit_wide_divmod(Emit *e)
+{
+    Assembler *as = &e->as;
+    enter_routine(as);
+    alu_rr(as, ALU_XOR, 0, RAX, RAX);
+    alu_rr(as, ALU_XOR, 0, RDX, RDX);
+    u32 plain = 0;
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RBX, 2, 1);
+    jump_if(as, &plain, CC_E);
+    mov_rr(as, 1, RDX, R9);
+    shift_imm(as, SHIFT_SAR, 1, RDX, 63);
+    mov_rr(as, 1, RCX, R9);
+    alu_rr(as, ALU_XOR, 1, RCX, RDI);
+    shift_imm(as, SHIFT_SAR, 1, RCX, 63);
+    push_reg(as, RCX);
+    push_reg(as, RDX);
+    take_signs(e);
+    pop_reg(as, RDX);
+    pop_reg(as, RAX);
+    patch(as, plain, here(as));
+    push_reg(as, RBX);
+    push_reg(as, RAX);
+    push_reg(as, RDX);
+
+    u32 long_divide = 0;
+    u32 select = 0;
+    test_rr(as, 1, RDI, RDI);
+    jump_if(as, &long_divide, CC_NE);
+    mov_rr(as, 1, RAX, R9);
+    alu_rr(as, ALU_XOR, 0, RDX, RDX);
+    rr(as, 0, OP_UNARY, 1, 6, RSI, false);
+    mov_rr(as, 1, RCX, RAX);
+    mov_rr(as, 1, RAX, R8);
+    rr(as, 0, OP_UNARY, 1, 6, RSI, false);
+    mov_rr(as, 1, R8, RAX);
+    mov_rr(as, 1, R9, RCX);
+    mov_rr(as, 1, SCRATCH2, RDX);
+    alu_rr(as, ALU_XOR, 0, RBX, RBX);
+    jump_later(as, &select);
+
+    patch(as, long_divide, here(as));
+    alu_rr(as, ALU_XOR, 0, SCRATCH2, SCRATCH2);
+    alu_rr(as, ALU_XOR, 0, RBX, RBX);
+    mov_imm(as, RCX, 128, 0);
+    u32 loop = here(as);
+    shift_imm(as, SHIFT_SHL, 1, R8, 1);
+    shift_imm(as, SHIFT_RCL, 1, R9, 1);
+    shift_imm(as, SHIFT_RCL, 1, SCRATCH2, 1);
+    shift_imm(as, SHIFT_RCL, 1, RBX, 1);
+    mov_rr(as, 1, RAX, SCRATCH2);
+    mov_rr(as, 1, RDX, RBX);
+    alu_rr(as, ALU_SUB, 1, RAX, RSI);
+    alu_rr(as, ALU_SBB, 1, RDX, RDI);
+    u32 skip = 0;
+    jump_if(as, &skip, CC_B);
+    mov_rr(as, 1, SCRATCH2, RAX);
+    mov_rr(as, 1, RBX, RDX);
+    alu_imm(as, ALU_OR, 1, R8, 1);
+    patch(as, skip, here(as));
+    alu_imm(as, ALU_SUB, 0, RCX, 1);
+    jump_back_if(as, loop, CC_NE);
+
+    patch(as, select, here(as));
+    pop_reg(as, RDX);
+    pop_reg(as, RAX);
+    pop_reg(as, RCX);
+    u32 quotient = 0;
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RCX, 1, 1);
+    jump_if(as, &quotient, CC_E);
+    mov_rr(as, 1, R8, SCRATCH2);
+    mov_rr(as, 1, R9, RBX);
+    mov_rr(as, 1, RAX, RDX);
+    patch(as, quotient, here(as));
+    alu_rr(as, ALU_XOR, 0, RDX, RDX);
+    u32 fits = 0;
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RCX, 2, 1);
+    jump_if(as, &fits, CC_E);
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RCX, 1, 1);
+    jump_if(as, &fits, CC_NE);
+    test_rr(as, 1, RAX, RAX);
+    jump_if(as, &fits, CC_NE);
+    mov_rr(as, 1, RDX, R9);
+    shift_imm(as, SHIFT_SHR, 1, RDX, 63);
+    patch(as, fits, here(as));
+    negate_if(e, R8, R9, RAX);
+    leave_routine(as, R8, R9, RDX);
+}
+
 static u32
 finish_function(Emit *e, Code *code)
 {
@@ -3553,6 +4372,14 @@ finish_function(Emit *e, Code *code)
     }
     e->popped = here(&e->as);
     put(&e->as, OP_RET);
+    if (e->products) {
+        patch(&e->as, e->products, here(&e->as));
+        emit_wide_multiply(e);
+    }
+    if (e->divisions) {
+        patch(&e->as, e->divisions, here(&e->as));
+        emit_wide_divmod(e);
+    }
     e->stubs = here(&e->as);
     if (UNLIKELY(e->symfile != NULL)) {
         open_stubs(e);
@@ -3643,7 +4470,7 @@ enum
 static u32
 word_count(const Emit *e, u32 type, u32 cls)
 {
-    if (cls == ARG_PAIR) {
+    if (cls == ARG_PAIR || cls == ARG_WIDE) {
         return 2;
     }
     return cls == ARG_STRUCT ? (u32)((check_type_size(e->c, type) + 7) / 8) : 1;

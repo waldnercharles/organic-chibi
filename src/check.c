@@ -5015,7 +5015,11 @@ call_general(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg,
             used[(regs & REGS_FLOAT) != 0] += regs & REGS_COUNT;
         } else {
             code->extra[w++] = operand_ir(c, v);
-            used[is_float(c, type) || check_is_int128(type)]++;
+            bool wide = check_is_int128(type);
+            if (wide) {
+                c->body.passes_aggregates = true;
+            }
+            used[is_float(c, type) || wide]++;
         }
     }
     for (u32 i = n; i < nargs; i++) {
@@ -5125,9 +5129,11 @@ call_fn(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg, u32 
     u32 relative = extra - c->body.first_extra;
 
     bool ok = true;
+    bool wide = false;
     for (u32 i = 0; i < n; i++) {
         u32 type = c->lists[list + 1 + i];
         assert(!is_compound(c, type));
+        wide = wide || check_is_int128(type);
         Operand v = i < nargs
                       ? convert(c, file, c->stack_tokens[first_arg + i], c->stack[first_arg + i], type)
                       : (Operand){ type, c->members[d->members[decl] + i].value };
@@ -5136,6 +5142,9 @@ call_fn(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg, u32 
     }
     if (!ok) {
         return poison;
+    }
+    if (wide) {
+        c->body.passes_aggregates = true;
     }
 
     if (c->nunread != c->unread_done) {

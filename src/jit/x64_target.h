@@ -20,6 +20,7 @@ enum
     SCRATCH2 = R10,
     XMM14 = 14,
     XMM15 = 15,
+    LANES = XMM14,
     INT_POOL = 0x00000347u,
     FLOAT_POOL = 0x00003FFFu,
     FLOAT_PINS = 0x00003F00u,
