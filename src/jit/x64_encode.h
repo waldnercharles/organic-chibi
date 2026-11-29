@@ -110,6 +110,21 @@ enum
     OP_SUBS = 0x0F5C,
     OP_DIVS = 0x0F5E,
     OP_SHIFTX = 0xF7,
+    OP_MOVMSK = 0x0F50,
+    OP_PUNPCKLBW = 0x0F60,
+    OP_PACKSSWB = 0x0F63,
+    OP_PACKUSWB = 0x0F67,
+    OP_PUNPCKHBW = 0x0F68,
+    OP_PUNPCKLQDQ = 0x0F6C,
+    OP_PSHUFD = 0x0F70,
+    OP_PMULLW = 0x0FD5,
+    OP_PMOVMSKB = 0x0FD7,
+    OP_PAND = 0x0FDB,
+    OP_PADDUSB = 0x0FDC,
+    OP_POR = 0x0FEB,
+    OP_PXOR = 0x0FEF,
+    OP_PSHUFB = 0x0F3800,
+    OP_PMULLD = 0x0F3840,
     PREFIX_16 = 0x66,
     PREFIX_DOUBLE = 0xF2,
     PREFIX_SINGLE = 0xF3,
@@ -540,6 +555,22 @@ static void
 store_vector(Assembler *as, u32 x, u32 base, int32_t disp)
 {
     rm(as, 0, OP_MOVSD_STORE, 0, x, base, disp, false);
+}
+
+static void
+sse(Assembler *as, u32 op, u32 d, u32 s)
+{
+    if (op > 0xFFFF) {
+        as->at = put_head(as->at, PREFIX_16, rex(0, d, s, false), op >> 8, (op & 0xFF) | (0xC0 | (d & 7) << 3 | (s & 7)) << 8, 2);
+        return;
+    }
+    rr(as, PREFIX_16, op, 0, d, s, false);
+}
+
+static void
+sse_imm(Assembler *as, u32 prefix, u32 op, u32 reg, u32 rm, u32 imm)
+{
+    as->at = put_imm(put_rr(as->at, prefix, op, 0, reg, rm, false), imm, 1);
 }
 
 static void

@@ -7063,16 +7063,14 @@ TEST_SUITE(arm64_tests)
     RUN_TEST_CASE(asserts);
     RUN_TEST_CASE(targets);
     RUN_TEST_CASE(release_fast);
-#if defined(__aarch64__)
     RUN_TEST_CASE(vectors);
+#if defined(__aarch64__)
     RUN_TEST_CASE(int128);
 #endif
     RUN_TEST_CASE(string_views);
     RUN_TEST_CASE(tuples);
     RUN_TEST_CASE(named_results);
-#if defined(__aarch64__)
     RUN_TEST_CASE(defers);
-#endif
     RUN_TEST_CASE(value_optionals);
     RUN_TEST_CASE(stored_optionals);
     RUN_TEST_CASE(optional_branches);

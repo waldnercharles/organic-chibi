@@ -1079,6 +1079,108 @@ bind_c(Emit *e, const Native *n, u32 decl)
     return true;
 }
 
+static void
+release_home(Emit *e, u32 home)
+{
+    e->homes = grow(e->homes, &e->homes_cap, e->nhomes + 1, sizeof *e->homes);
+    e->homes[e->nhomes++] = home;
+}
+
+static bool
+frames_lanes(const Emit *e, u32 v)
+{
+    if (v + 1 >= e->fn->count) {
+        return false;
+    }
+    u32 at = e->fn->first + v + 1;
+    u8 kind = e->ir->kinds[at];
+    return (kind == IR_LOAD_AT || kind == IR_STORE_AT) && e->ir->as[at] == v &&
+           is_vector(e->info[e->ir->types[at]]);
+}
+
+static bool
+reads_lanes_next(const Emit *e, u32 v)
+{
+    u32 at = e->fn->first + v + 1;
+    u32 end = e->fn->first + e->fn->count;
+    while (at < end && (e->ir->kinds[at] == IR_ADDR || e->ir->kinds[at] == IR_FIELD ||
+                        e->ir->kinds[at] == IR_INDEX)) {
+        at++;
+    }
+    if (at >= end) {
+        return false;
+    }
+    if (e->ir->kinds[at] == IR_CALL) {
+        const u32 *args = e->ir->extra + e->fn->first_extra + e->ir->bs[at];
+        for (u32 k = 1; k <= args[0]; k++) {
+            if (args[k] == v) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (!is_vector(e->info[e->ir->types[at]])) {
+        return false;
+    }
+    switch (e->ir->kinds[at]) {
+        case IR_STORE:
+        case IR_EXIT: return e->ir->bs[at] == v;
+        case IR_LOAD:
+        case IR_LOAD_AT:
+        case IR_SPLAT:
+        case IR_END: return false;
+        default: return e->ir->as[at] == v || e->ir->bs[at] == v;
+    }
+}
+
+static u32
+carve_home(Emit *e, u32 bytes)
+{
+    u32 offset = (e->locals + e->spill_top + 15) & ~15u;
+    e->spill_top = offset + bytes - e->locals;
+    if (e->spill_top > e->spill_max) {
+        e->spill_max = e->spill_top;
+    }
+    return offset;
+}
+
+static u32
+new_home(Emit *e)
+{
+    if (e->nhomes) {
+        return e->homes[--e->nhomes];
+    }
+    return carve_home(e, 16);
+}
+
+static u32
+new_home64(Emit *e)
+{
+    if (e->nhomes64) {
+        return e->homes64[--e->nhomes64];
+    }
+    return carve_home(e, 64);
+}
+
+static void
+release_quarters(Emit *e, u32 x)
+{
+    if (x & IR_CONST) {
+        return;
+    }
+    e->homes64 = grow(e->homes64, &e->homes64_cap, e->nhomes64 + 1, sizeof *e->homes64);
+    e->homes64[e->nhomes64++] = e->spills[x];
+}
+
+static u32
+transfer_home(Emit *e)
+{
+    if (e->transfer64 == NO_VALUE) {
+        e->transfer64 = carve_home(e, 64);
+    }
+    return e->transfer64;
+}
+
 #if defined(CHIBI_JIT_X64)
 #include "jit/x64_select.h"
 #else

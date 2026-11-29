@@ -180,6 +180,23 @@ The instructions take 2.1% fewer bytes (17.50 MB), and the pool adds 413 KB for 
 - **Tests:** 526 functions agree with the reference interpreter, up from 453, and the backend refuses only vectors and 128-bit integers. 55 of arm64's 59 cases pass here, adding `optional_c_calls`, `value_optionals`, `stored_optionals`, `optional_branches`, `error_unions` and `wide_error_codes`. Eleven of twelve deliberate breaks fail the check or the cases: the second word's register in a result and in a return, the float result's register, the second word's argument register and stack offset, the stack area for the pair, the flag's offset in memory, the order of loads when the pointer's register is reused, a struct's flag word, a float payload kept in an integer register, and the payload's class on receipt. The survivor gives an error code the value info of a `bool`, which changes nothing, since every move of the second word is 64 bits wide and comparisons take the IR's width.
 - **Speed.** The corpus has no optionals: the same code, in the same time.
 
+## Vectors (step 3x.7.2, 2026-11-29)
+
+- **Shape.** The IR turns a lanewise operation on a 16- or 64-byte integer array into vector values between a load and a store, so vectors never cross a call: calls pass the arrays as structs.
+- **Registers.** `xmm14` holds the vector being computed, as `v29` does on arm64. A result that the next instruction reads stays there, and any other goes to a 16-byte home on the stack. `xmm15` is the scratch register, and the rare operation that needs a third register takes one from the float pool for its duration. A 64-byte vector lives in a 64-byte home, and each operation runs four times, a quarter at a time, on the same registers. The bookkeeping of homes moved from the arm64 backend to `jit.c`, and arm64's code is byte for byte the same (`make codehash`).
+- **Instructions.** SSE4.2, which x86-64-v2 guarantees, has most of what arm64 uses. The rest are short sequences:
+  - byte multiplies: two 16-bit `pmullw`, one for the even bytes and one for the odd;
+  - byte shifts: the bytes widen to 16-bit lanes, sign- or zero-extended by unpacking the register with itself and shifting by 8, shift, and pack back;
+  - 64-bit multiplies: one `imul` per lane through the stack;
+  - 64-bit arithmetic right shifts: `((x ^ s) >> c) ^ s`, with the sign mask `s` from `pcmpgtq`;
+  - unsigned compares flip the lanes' sign bits and compare signed, and `!=`, `<=` and `>=` invert a compare;
+  - lookups: `pshufb`, after a saturating add of `0x70` sets the top bit of every index above 15, so those lanes read zero as `tbl` makes them on arm64;
+  - top bits: `pmovmskb`, `movmskps` and `movmskpd`, with `packsswb` first for 16-bit lanes;
+  - constants: zero by `pxor`, all ones by `pcmpeqb`, any other lane value from one 8-byte entry of the literal pool broadcast by `punpcklqdq`.
+- **Encoder.** `make encode` checks each new instruction at 64 register pairs: 69,209 instructions match `llvm-mc`.
+- **Tests:** 532 functions agree with the reference interpreter, up from 526, with `DEFERS` in full, and the backend refuses only 128-bit integers. 57 of arm64's 59 cases pass here, adding `vectors` and `defers`. Sixteen deliberate breaks fail the check or the cases: the unsigned bias, the swap for `<` and `>=`, the inversion for `>=`, the byte and 64-bit multiplies, the lookup's fix of large indices, the arithmetic byte shift, the 64-bit arithmetic shift, the trap on a shift count, the 16-bit top bits, the 16-bit splat, the spread of a constant across lanes, the order of operands when the right one is the current vector, the 64-byte top bits, the transfer of a 64-byte value out of an `if`, and the masking of a byte shift left.
+- **Speed.** The corpus has no vectors, so its code is the same, in the same cycles. Code generation executes 1.2% more instructions per IR instruction: the compiler inlines `fetch`, `release` and `result` differently now that the vector code calls them too.
+
 ## Against clang and gcc (2026-11-27)
 
 Measured on the Ryzen 9 9900X, pinned to one core, with clang 22 and gcc 16 under Fedora 44.

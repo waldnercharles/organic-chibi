@@ -2818,23 +2818,647 @@ return_value(Emit *e, u32 type, u32 a, u32 b)
     move_into(e, fl ? 0 : RAX, a, fl);
 }
 
-static void
-lanes(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b, const Native *n)
+enum
 {
-    (void)i;
-    (void)kind;
-    (void)a;
-    (void)b;
-    (void)n;
-    refuse(e, unsupported(e, type));
+    LANES = XMM14,
+};
+
+static const u32 LANE_ADD[4] = { 0x0FFC, 0x0FFD, 0x0FFE, 0x0FD4 };
+static const u32 LANE_SUB[4] = { 0x0FF8, 0x0FF9, 0x0FFA, 0x0FFB };
+static const u32 LANE_EQ[4] = { 0x0F74, 0x0F75, 0x0F76, 0x0F3829 };
+static const u32 LANE_GT[4] = { 0x0F64, 0x0F65, 0x0F66, 0x0F3837 };
+static const u32 LANE_SHIFT_IMM[4] = { 0x0F71, 0x0F71, 0x0F72, 0x0F73 };
+static const u32 LANE_SLL[4] = { 0x0FF1, 0x0FF1, 0x0FF2, 0x0FF3 };
+static const u32 LANE_SRL[4] = { 0x0FD1, 0x0FD1, 0x0FD2, 0x0FD3 };
+static const u32 LANE_SRA[4] = { 0x0FE1, 0x0FE1, 0x0FE2, 0x0FE2 };
+
+enum
+{
+    SHIFT_LANES_RIGHT = 2,
+    SHIFT_LANES_ARITH = 4,
+    SHIFT_LANES_LEFT = 6,
+};
+
+static u32
+take_xmm(Emit *e)
+{
+    return take_reg(e, true);
+}
+
+static void
+give_xmm(Emit *e, u32 r)
+{
+    e->free_float |= 1u << r;
+}
+
+static u64
+spread_lane(u64 lane, u32 scale)
+{
+    for (u32 bits = 8u << scale; bits < 64; bits *= 2) {
+        lane |= lane << bits;
+    }
+    return lane;
+}
+
+static void
+lane_constant(Emit *e, u32 d, u8 t, u64 bits)
+{
+    u32 scale = t & INFO_SCALE;
+    u64 ones = scale == 3 ? ~0ull : (1ull << (8u << scale)) - 1;
+    u64 lane = bits & ones;
+    if (lane == 0) {
+        sse(&e->as, OP_PXOR, d, d);
+        return;
+    }
+    if (lane == ones) {
+        sse(&e->as, LANE_EQ[0], d, d);
+        return;
+    }
+    load_literal(&e->as, d, spread_lane(lane, scale), true);
+    sse(&e->as, OP_PUNPCKLQDQ, d, d);
 }
 
 static u32
-frames_lanes(const Emit *e, u32 v)
+fetch_lanes(Emit *e, u32 x, u32 scratch)
 {
-    (void)e;
-    (void)v;
+    if (x & IR_CONST) {
+        lane_constant(e, scratch, operand_info(e, x), constant_bits(e, x));
+        return scratch;
+    }
+    u32 home = e->spills[x];
+    if (home == NO_VALUE) {
+        return LANES;
+    }
+    load_vector(&e->as, scratch, RSP, (int32_t)home);
+    release_home(e, home);
+    return scratch;
+}
+
+static void
+move_lanes(Emit *e, u32 d, u32 x)
+{
+    u32 r = fetch_lanes(e, x, d);
+    if (r != d) {
+        move_reg(&e->as, d, r, true);
+    }
+}
+
+static void
+keep_lanes(Emit *e, u32 v)
+{
+    if (reads_lanes_next(e, v)) {
+        e->spills[v] = NO_VALUE;
+        return;
+    }
+    u32 home = new_home(e);
+    store_vector(&e->as, LANES, RSP, (int32_t)home);
+    e->spills[v] = home;
+}
+
+static void
+both_lanes(Emit *e, u32 a, u32 b)
+{
+    if (!(b & IR_CONST) && e->spills[b] == NO_VALUE) {
+        move_reg(&e->as, XMM15, LANES, true);
+        move_lanes(e, LANES, a);
+        return;
+    }
+    move_lanes(e, LANES, a);
+    move_lanes(e, XMM15, b);
+}
+
+static void
+not_lanes(Emit *e)
+{
+    sse(&e->as, LANE_EQ[0], XMM15, XMM15);
+    sse(&e->as, OP_PXOR, LANES, XMM15);
+}
+
+static void
+shift_imm_lanes(Emit *e, u32 scale, u32 ext, u32 x, u32 count)
+{
+    sse_imm(&e->as, PREFIX_16, LANE_SHIFT_IMM[scale], ext, x, count);
+}
+
+static void
+multiply_bytes(Emit *e)
+{
+    u32 t = take_xmm(e);
+    move_reg(&e->as, t, LANES, true);
+    sse(&e->as, OP_PMULLW, t, XMM15);
+    shift_imm_lanes(e, 1, SHIFT_LANES_LEFT, t, 8);
+    shift_imm_lanes(e, 1, SHIFT_LANES_RIGHT, t, 8);
+    shift_imm_lanes(e, 1, SHIFT_LANES_RIGHT, LANES, 8);
+    shift_imm_lanes(e, 1, SHIFT_LANES_RIGHT, XMM15, 8);
+    sse(&e->as, OP_PMULLW, LANES, XMM15);
+    shift_imm_lanes(e, 1, SHIFT_LANES_LEFT, LANES, 8);
+    sse(&e->as, OP_POR, LANES, t);
+    give_xmm(e, t);
+}
+
+static void
+multiply_quads(Emit *e)
+{
+    u32 ha = new_home(e);
+    u32 hb = new_home(e);
+    store_vector(&e->as, LANES, RSP, (int32_t)ha);
+    store_vector(&e->as, XMM15, RSP, (int32_t)hb);
+    for (int32_t k = 0; k < 16; k += 8) {
+        rm(&e->as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, (int32_t)ha + k, false);
+        rm(&e->as, 0, OP_IMUL, 1, SCRATCH, RSP, (int32_t)hb + k, false);
+        rm(&e->as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, (int32_t)ha + k, false);
+    }
+    load_vector(&e->as, LANES, RSP, (int32_t)ha);
+    release_home(e, ha);
+    release_home(e, hb);
+}
+
+static void
+compare_kernel(Emit *e, u8 kind, u8 t)
+{
+    u32 scale = t & INFO_SCALE;
+    if (kind == IR_EQ || kind == IR_NE) {
+        sse(&e->as, LANE_EQ[scale], LANES, XMM15);
+    } else {
+        if (!is_signed(t)) {
+            u32 bias = take_xmm(e);
+            lane_constant(e, bias, t, 1ull << ((8u << scale) - 1));
+            sse(&e->as, OP_PXOR, LANES, bias);
+            sse(&e->as, OP_PXOR, XMM15, bias);
+            give_xmm(e, bias);
+        }
+        if (kind == IR_LT || kind == IR_GE) {
+            sse(&e->as, LANE_GT[scale], XMM15, LANES);
+            move_reg(&e->as, LANES, XMM15, true);
+        } else {
+            sse(&e->as, LANE_GT[scale], LANES, XMM15);
+        }
+    }
+    if (kind == IR_NE || kind == IR_LE || kind == IR_GE) {
+        not_lanes(e);
+    }
+}
+
+static void
+lane_kernel(Emit *e, u8 kind, u8 t)
+{
+    u32 scale = t & INFO_SCALE;
+    switch (kind) {
+        case IR_ADD_WRAP: sse(&e->as, LANE_ADD[scale], LANES, XMM15); break;
+        case IR_SUB_WRAP: sse(&e->as, LANE_SUB[scale], LANES, XMM15); break;
+        case IR_AND: sse(&e->as, OP_PAND, LANES, XMM15); break;
+        case IR_OR: sse(&e->as, OP_POR, LANES, XMM15); break;
+        case IR_XOR: sse(&e->as, OP_PXOR, LANES, XMM15); break;
+        case IR_MUL_WRAP:
+            if (scale == 0) {
+                multiply_bytes(e);
+            } else if (scale == 3) {
+                multiply_quads(e);
+            } else {
+                sse(&e->as, scale == 1 ? OP_PMULLW : OP_PMULLD, LANES, XMM15);
+            }
+            break;
+        case IR_LOOKUP: {
+            u32 r = take_xmm(e);
+            lane_constant(e, r, e->info[TYPE_ID_U8], 0x70);
+            sse(&e->as, OP_PADDUSB, r, XMM15);
+            sse(&e->as, OP_PSHUFB, LANES, r);
+            give_xmm(e, r);
+            break;
+        }
+        default: compare_kernel(e, kind, t); break;
+    }
+}
+
+static void
+shift_bytes(Emit *e, u8 kind, bool arith, bool constant, u32 count)
+{
+    u32 t = take_xmm(e);
+    move_reg(&e->as, t, LANES, true);
+    sse(&e->as, OP_PUNPCKLBW, LANES, LANES);
+    sse(&e->as, OP_PUNPCKHBW, t, t);
+    u32 widen = arith ? SHIFT_LANES_ARITH : SHIFT_LANES_RIGHT;
+    shift_imm_lanes(e, 1, widen, LANES, 8);
+    shift_imm_lanes(e, 1, widen, t, 8);
+    u32 ext = kind == IR_SHL ? SHIFT_LANES_LEFT : widen;
+    u32 op = kind == IR_SHL ? LANE_SLL[1] : arith ? LANE_SRA[1] : LANE_SRL[1];
+    for (u32 k = 0; k < 2; k++) {
+        u32 r = k ? t : LANES;
+        if (constant) {
+            shift_imm_lanes(e, 1, ext, r, count);
+        } else {
+            sse(&e->as, op, r, XMM15);
+        }
+        if (kind == IR_SHL) {
+            shift_imm_lanes(e, 1, SHIFT_LANES_LEFT, r, 8);
+            shift_imm_lanes(e, 1, SHIFT_LANES_RIGHT, r, 8);
+        }
+    }
+    sse(&e->as, arith ? OP_PACKSSWB : OP_PACKUSWB, LANES, t);
+    give_xmm(e, t);
+}
+
+static void
+shift_kernel(Emit *e, u8 kind, u8 t, bool constant, u32 count)
+{
+    u32 scale = t & INFO_SCALE;
+    bool arith = kind == IR_SHR && is_signed(t);
+    if (scale == 0) {
+        shift_bytes(e, kind, arith, constant, count);
+        return;
+    }
+    u32 sign = NO_REG;
+    if (arith && scale == 3) {
+        sign = take_xmm(e);
+        sse(&e->as, OP_PXOR, sign, sign);
+        sse(&e->as, LANE_GT[3], sign, LANES);
+        sse(&e->as, OP_PXOR, LANES, sign);
+        arith = false;
+    }
+    u32 ext = kind == IR_SHL ? SHIFT_LANES_LEFT : arith ? SHIFT_LANES_ARITH : SHIFT_LANES_RIGHT;
+    if (constant) {
+        shift_imm_lanes(e, scale, ext, LANES, count);
+    } else {
+        sse(&e->as, kind == IR_SHL ? LANE_SLL[scale] : arith ? LANE_SRA[scale] : LANE_SRL[scale], LANES, XMM15);
+    }
+    if (sign != NO_REG) {
+        sse(&e->as, OP_PXOR, LANES, sign);
+        give_xmm(e, sign);
+    }
+}
+
+static bool
+count_lanes(Emit *e, u32 b, u32 bits, u32 *count)
+{
+    if (b & IR_CONST) {
+        *count = (u32)constant_bits(e, b);
+        return true;
+    }
+    u8 info = operand_info(e, b);
+    if (info & INFO_UNSUPPORTED) {
+        refuse(e, unsupported(e, e->ir->types[e->fn->first + b]));
+        return true;
+    }
+    u32 r = fetch(e, b, SCRATCH);
+    release(e, b);
+    alu_imm(&e->as, ALU_CMP, width(info), r, (int32_t)bits);
+    trap_if(e, CC_AE, TRAP_SHIFT);
+    move_to_xmm(&e->as, 1, XMM15, r);
     return false;
+}
+
+static void
+top_bits_kernel(Emit *e, u32 scale, u32 r, u32 d)
+{
+    switch (scale) {
+        case 0: rr(&e->as, PREFIX_16, OP_PMOVMSKB, 0, d, r, false); break;
+        case 1:
+            if (r != XMM15) {
+                move_reg(&e->as, XMM15, r, true);
+            }
+            sse(&e->as, OP_PACKSSWB, XMM15, XMM15);
+            rr(&e->as, PREFIX_16, OP_PMOVMSKB, 0, d, XMM15, false);
+            extend(&e->as, 8, false, d, d);
+            break;
+        case 2: rr(&e->as, 0, OP_MOVMSK, 0, d, r, false); break;
+        default: rr(&e->as, PREFIX_16, OP_MOVMSK, 0, d, r, false); break;
+    }
+}
+
+static void
+splat_lanes(Emit *e, u32 scale, u32 a)
+{
+    u32 r = fetch(e, a, SCRATCH);
+    release(e, a);
+    move_to_xmm(&e->as, scale == 3, LANES, r);
+    switch (scale) {
+        case 0:
+            sse(&e->as, OP_PXOR, XMM15, XMM15);
+            sse(&e->as, OP_PSHUFB, LANES, XMM15);
+            break;
+        case 1:
+            sse_imm(&e->as, PREFIX_DOUBLE, OP_PSHUFD, LANES, LANES, 0);
+            sse(&e->as, OP_PUNPCKLQDQ, LANES, LANES);
+            break;
+        case 2: sse_imm(&e->as, PREFIX_16, OP_PSHUFD, LANES, LANES, 0); break;
+        default: sse(&e->as, OP_PUNPCKLQDQ, LANES, LANES); break;
+    }
+}
+
+static void
+quarter_into(Emit *e, u32 x, u32 q, u32 r)
+{
+    if (x & IR_CONST) {
+        lane_constant(e, r, operand_info(e, x), constant_bits(e, x));
+        return;
+    }
+    load_vector(&e->as, r, RSP, (int32_t)(e->spills[x] + 16 * q));
+}
+
+static void
+put_quarter(Emit *e, u32 r, u32 home, u32 q)
+{
+    store_vector(&e->as, r, RSP, (int32_t)(home + 16 * q));
+}
+
+static void
+copy_quarters(Emit *e, u32 home, u32 x)
+{
+    for (u32 q = 0; q < 4; q++) {
+        quarter_into(e, x, q, XMM15);
+        put_quarter(e, XMM15, home, q);
+    }
+    release_quarters(e, x);
+}
+
+static void
+top_bits64(Emit *e, u32 i, u8 t, u32 type, u32 a)
+{
+    u32 scale = t & INFO_SCALE;
+    u32 d = result(e, i, e->info[check_top_bits_type(e->c, type)]);
+    for (u32 q = 0; q < 4; q++) {
+        quarter_into(e, a, q, LANES);
+        top_bits_kernel(e, scale, LANES, q ? SCRATCH : d);
+        if (q) {
+            shift_imm(&e->as, SHIFT_SHL, 1, SCRATCH, q * (16u >> scale));
+            alu_rr(&e->as, ALU_OR, 1, d, SCRATCH);
+        }
+    }
+    release_quarters(e, a);
+}
+
+static void
+store_at64(Emit *e, u32 a, u32 b)
+{
+    u32 p = RSP;
+    int32_t base = (int32_t)e->framed_offset;
+    if (a != e->framed) {
+        p = fetch(e, a, SCRATCH2);
+        base = 0;
+    }
+    for (u32 q = 0; q < 4; q++) {
+        quarter_into(e, b, q, XMM15);
+        store_vector(&e->as, XMM15, p, base + (int32_t)(16 * q));
+    }
+    if (a == e->framed) {
+        e->framed = NO_VALUE;
+    } else {
+        release(e, a);
+    }
+    release_quarters(e, b);
+}
+
+static void
+load_at64(Emit *e, u32 a, u32 home)
+{
+    u32 p = RSP;
+    int32_t base = (int32_t)e->framed_offset;
+    if (a == e->framed) {
+        e->framed = NO_VALUE;
+    } else {
+        p = fetch(e, a, SCRATCH2);
+        release(e, a);
+        base = 0;
+    }
+    for (u32 q = 0; q < 4; q++) {
+        load_vector(&e->as, LANES, p, base + (int32_t)(16 * q));
+        put_quarter(e, LANES, home, q);
+    }
+}
+
+static NOINLINE void
+lanes64(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
+{
+    u8 t = e->info[type];
+    u32 scale = t & INFO_SCALE;
+    switch (kind) {
+        case IR_TOP_BITS: top_bits64(e, i, t, type, a); return;
+        case IR_STORE_AT: store_at64(e, a, b); return;
+        case IR_ELSE: {
+            Open *o = &e->open[e->nopen - 1];
+            copy_quarters(e, transfer_home(e), a);
+            jump_later(&e->as, &o->ends);
+            patch(&e->as, o->skip, here(&e->as));
+            o->skip = 0;
+            return;
+        }
+        case IR_EXIT: {
+            Open *o = find_open(e, a);
+            copy_quarters(e, transfer_home(e), b);
+            bool falls = i + 1 < e->fn->count && e->ir->kinds[e->fn->first + i + 1] == IR_END &&
+                         o == &e->open[e->nopen - 1];
+            if (!falls) {
+                jump_later(&e->as, &o->ends);
+            }
+            return;
+        }
+        case IR_BITCAST:
+            assert(!(a & IR_CONST));
+            e->spills[i] = e->spills[a];
+            e->vinfo[i] = t;
+            return;
+        default: break;
+    }
+
+    u32 home = new_home64(e);
+    switch (kind) {
+        case IR_LOAD_AT: load_at64(e, a, home); break;
+        case IR_SPLAT:
+            splat_lanes(e, scale, a);
+            for (u32 q = 0; q < 4; q++) {
+                put_quarter(e, LANES, home, q);
+            }
+            break;
+        case IR_SHL:
+        case IR_SHR: {
+            u32 count = 0;
+            bool constant = count_lanes(e, b, 8u << scale, &count);
+            for (u32 q = 0; q < 4; q++) {
+                quarter_into(e, a, q, LANES);
+                shift_kernel(e, kind, t, constant, count);
+                put_quarter(e, LANES, home, q);
+            }
+            release_quarters(e, a);
+            break;
+        }
+        case IR_NEG_WRAP:
+        case IR_BIT_NOT:
+            for (u32 q = 0; q < 4; q++) {
+                quarter_into(e, a, q, XMM15);
+                if (kind == IR_BIT_NOT) {
+                    move_reg(&e->as, LANES, XMM15, true);
+                    not_lanes(e);
+                } else {
+                    sse(&e->as, OP_PXOR, LANES, LANES);
+                    sse(&e->as, LANE_SUB[scale], LANES, XMM15);
+                }
+                put_quarter(e, LANES, home, q);
+            }
+            release_quarters(e, a);
+            break;
+        case IR_LOOKUP: {
+            u32 table = take_xmm(e);
+            move_lanes(e, table, a);
+            for (u32 q = 0; q < 4; q++) {
+                quarter_into(e, b, q, XMM15);
+                move_reg(&e->as, LANES, table, true);
+                lane_kernel(e, kind, t);
+                put_quarter(e, LANES, home, q);
+            }
+            give_xmm(e, table);
+            release_quarters(e, b);
+            break;
+        }
+        case IR_END: {
+            Open o = e->open[--e->nopen];
+            assert(o.kind == IR_BLOCK || o.kind == IR_IF);
+            if (o.kind == IR_IF) {
+                copy_quarters(e, transfer_home(e), a);
+            }
+            patch(&e->as, o.ends, here(&e->as));
+            for (u32 q = 0; q < 4; q++) {
+                load_vector(&e->as, LANES, RSP, (int32_t)(transfer_home(e) + 16 * q));
+                put_quarter(e, LANES, home, q);
+            }
+            break;
+        }
+        default:
+            assert(a != b || (a & IR_CONST));
+            for (u32 q = 0; q < 4; q++) {
+                quarter_into(e, a, q, LANES);
+                quarter_into(e, b, q, XMM15);
+                lane_kernel(e, kind, t);
+                put_quarter(e, LANES, home, q);
+            }
+            release_quarters(e, a);
+            release_quarters(e, b);
+            break;
+    }
+    e->spills[i] = home;
+    e->vinfo[i] = t;
+}
+
+static NOINLINE void
+lanes(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b, const Native *n)
+{
+    (void)n;
+    u8 t = e->info[type];
+    u32 scale = t & INFO_SCALE;
+    if (is_wide(t)) {
+        refuse(e, NO_WIDE);
+        return;
+    }
+    if (is_vector64(t) && kind != IR_IF) {
+        lanes64(e, i, kind, type, a, b);
+        return;
+    }
+    switch (kind) {
+        case IR_LOAD: load_vector(&e->as, LANES, RSP, (int32_t)e->slot_offsets[a]); break;
+        case IR_LOAD_AT:
+            if (a == e->framed) {
+                load_vector(&e->as, LANES, RSP, (int32_t)e->framed_offset);
+                e->framed = NO_VALUE;
+                break;
+            }
+            {
+                u32 p = fetch(e, a, SCRATCH);
+                release(e, a);
+                load_vector(&e->as, LANES, p, 0);
+            }
+            break;
+        case IR_SPLAT: splat_lanes(e, scale, a); break;
+        case IR_SHL:
+        case IR_SHR: {
+            u32 count = 0;
+            bool constant = count_lanes(e, b, 8u << scale, &count);
+            move_lanes(e, LANES, a);
+            shift_kernel(e, kind, t, constant, count);
+            break;
+        }
+        case IR_NEG_WRAP:
+            move_lanes(e, XMM15, a);
+            sse(&e->as, OP_PXOR, LANES, LANES);
+            sse(&e->as, LANE_SUB[scale], LANES, XMM15);
+            break;
+        case IR_BIT_NOT:
+            move_lanes(e, LANES, a);
+            not_lanes(e);
+            break;
+        case IR_STORE: {
+            u32 r = fetch_lanes(e, b, XMM15);
+            store_vector(&e->as, r, RSP, (int32_t)e->slot_offsets[a]);
+            return;
+        }
+        case IR_STORE_AT: {
+            u32 r = fetch_lanes(e, b, XMM15);
+            if (a == e->framed) {
+                store_vector(&e->as, r, RSP, (int32_t)e->framed_offset);
+                e->framed = NO_VALUE;
+                return;
+            }
+            u32 p = fetch(e, a, SCRATCH);
+            store_vector(&e->as, r, p, 0);
+            release(e, a);
+            return;
+        }
+        case IR_TOP_BITS: {
+            u32 r = fetch_lanes(e, a, XMM15);
+            top_bits_kernel(e, scale, r, result(e, i, e->info[check_top_bits_type(e->c, type)]));
+            return;
+        }
+        case IR_BITCAST: move_lanes(e, LANES, a); break;
+        case IR_IF: {
+            e->open = grow(e->open, &e->open_cap, e->nopen + 1, sizeof *e->open);
+            Open o = { .target = i, .kind = IR_IF, .result = NO_REG };
+            if (e->fused == a) {
+                spill_all(e);
+                skip_unless_flags(&e->as, &o.skip, e->fused_cond);
+                e->fused = NO_VALUE;
+            } else {
+                u32 r = fetch(e, a, SCRATCH);
+                release(e, a);
+                spill_all(e);
+                skip_if_zero(&e->as, &o.skip, r);
+            }
+            e->open[e->nopen++] = o;
+            return;
+        }
+        case IR_ELSE: {
+            Open *o = &e->open[e->nopen - 1];
+            move_lanes(e, LANES, a);
+            jump_later(&e->as, &o->ends);
+            patch(&e->as, o->skip, here(&e->as));
+            o->skip = 0;
+            return;
+        }
+        case IR_EXIT: {
+            Open *o = find_open(e, a);
+            move_lanes(e, LANES, b);
+            bool falls = i + 1 < e->fn->count && e->ir->kinds[e->fn->first + i + 1] == IR_END &&
+                         o == &e->open[e->nopen - 1];
+            if (!falls) {
+                jump_later(&e->as, &o->ends);
+            }
+            return;
+        }
+        case IR_END: {
+            Open o = e->open[--e->nopen];
+            assert(o.kind == IR_BLOCK || o.kind == IR_IF);
+            if (o.kind == IR_IF) {
+                move_lanes(e, LANES, a);
+            }
+            patch(&e->as, o.ends, here(&e->as));
+            break;
+        }
+        case IR_CALL:
+        case IR_RET: refuse(e, NO_VECTORS); return;
+        default:
+            both_lanes(e, a, b);
+            lane_kernel(e, kind, t);
+            break;
+    }
+    e->vinfo[i] = t;
+    keep_lanes(e, i);
 }
 
 static NOINLINE void

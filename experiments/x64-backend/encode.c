@@ -561,6 +561,67 @@ main(void)
             }
         }
     }
+    static const struct
+    {
+        u32 op;
+        const char *name;
+    } LANE_OPS[] = {
+        { 0x0FFC, "paddb" },     { 0x0FFD, "paddw" },     { 0x0FFE, "paddd" },     { 0x0FD4, "paddq" },
+        { 0x0FF8, "psubb" },     { 0x0FF9, "psubw" },     { 0x0FFA, "psubd" },     { 0x0FFB, "psubq" },
+        { 0x0F74, "pcmpeqb" },   { 0x0F75, "pcmpeqw" },   { 0x0F76, "pcmpeqd" },   { 0x0F3829, "pcmpeqq" },
+        { 0x0F64, "pcmpgtb" },   { 0x0F65, "pcmpgtw" },   { 0x0F66, "pcmpgtd" },   { 0x0F3837, "pcmpgtq" },
+        { 0x0FF1, "psllw" },     { 0x0FF2, "pslld" },     { 0x0FF3, "psllq" },     { 0x0FD1, "psrlw" },
+        { 0x0FD2, "psrld" },     { 0x0FD3, "psrlq" },     { 0x0FE1, "psraw" },     { 0x0FE2, "psrad" },
+        { OP_PMULLW, "pmullw" }, { OP_PMULLD, "pmulld" }, { OP_PAND, "pand" },     { OP_POR, "por" },
+        { OP_PXOR, "pxor" },     { OP_PSHUFB, "pshufb" }, { OP_PADDUSB, "paddusb" }, { OP_PUNPCKLBW, "punpcklbw" },
+        { OP_PUNPCKHBW, "punpckhbw" }, { OP_PUNPCKLQDQ, "punpcklqdq" }, { OP_PACKSSWB, "packsswb" },
+        { OP_PACKUSWB, "packuswb" },
+    };
+    static const struct
+    {
+        u32 op;
+        u32 ext;
+        const char *name;
+    } LANE_SHIFTS[] = {
+        { 0x0F71, 2, "psrlw" }, { 0x0F71, 4, "psraw" }, { 0x0F71, 6, "psllw" }, { 0x0F72, 2, "psrld" },
+        { 0x0F72, 4, "psrad" }, { 0x0F72, 6, "pslld" }, { 0x0F73, 2, "psrlq" }, { 0x0F73, 6, "psllq" },
+    };
+    for (u32 d = 0; d < 16; d++) {
+        for (u32 s2 = 0; s2 < 16; s2 += 5) {
+            for (u32 k = 0; k < sizeof LANE_OPS / sizeof LANE_OPS[0]; k++) {
+                start();
+                sse(&as, LANE_OPS[k].op, d, s2);
+                snprintf(text, sizeof text, "%s xmm%u, xmm%u", LANE_OPS[k].name, d, s2);
+                line(text);
+            }
+            start();
+            sse_imm(&as, PREFIX_16, OP_PSHUFD, d, s2, 0x1B);
+            snprintf(text, sizeof text, "pshufd xmm%u, xmm%u, 27", d, s2);
+            line(text);
+            start();
+            sse_imm(&as, PREFIX_DOUBLE, OP_PSHUFD, d, s2, 0);
+            snprintf(text, sizeof text, "pshuflw xmm%u, xmm%u, 0", d, s2);
+            line(text);
+            start();
+            rr(&as, PREFIX_16, OP_PMOVMSKB, 0, d, s2, false);
+            snprintf(text, sizeof text, "pmovmskb %s, xmm%u", R32[d], s2);
+            line(text);
+            start();
+            rr(&as, 0, OP_MOVMSK, 0, d, s2, false);
+            snprintf(text, sizeof text, "movmskps %s, xmm%u", R32[d], s2);
+            line(text);
+            start();
+            rr(&as, PREFIX_16, OP_MOVMSK, 0, d, s2, false);
+            snprintf(text, sizeof text, "movmskpd %s, xmm%u", R32[d], s2);
+            line(text);
+        }
+        for (u32 k = 0; k < sizeof LANE_SHIFTS / sizeof LANE_SHIFTS[0]; k++) {
+            start();
+            sse_imm(&as, PREFIX_16, LANE_SHIFTS[k].op, LANE_SHIFTS[k].ext, d, 9);
+            snprintf(text, sizeof text, "%s xmm%u, 9", LANE_SHIFTS[k].name, d);
+            line(text);
+        }
+    }
     start();
     call_through(&as, (u64)(uintptr_t)buffer + 6 + 1000);
     line("call qword ptr [rip + 1000]");
