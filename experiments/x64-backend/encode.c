@@ -175,9 +175,15 @@ main(void)
                 if (s != RSP) {
                     for (u32 b2 = 0; b2 < 16; b2 += 5) {
                         start();
-                        lea_sum(&as, w, d, b2, s);
+                        lea_index(&as, w, d, b2, s, 0);
                         snprintf(text, sizeof text, "lea %s, [%s + %s]", reg(w, d), R64[(b2 & 7) == 5 ? s : b2], R64[(b2 & 7) == 5 ? b2 : s]);
                         line(text);
+                        for (u32 scale = 1; scale < 4; scale++) {
+                            start();
+                            lea_index(&as, w, d, b2, s, scale);
+                            snprintf(text, sizeof text, "lea %s, [%s + %u*%s%s]", reg(w, d), R64[b2], 1u << scale, R64[s], (b2 & 7) == 5 ? " + 0" : "");
+                            line(text);
+                        }
                     }
                 }
                 start();
@@ -528,6 +534,25 @@ main(void)
                 start();
                 change_precision3(&as, dbl, d, s2);
                 snprintf(text, sizeof text, "%s xmm%u, xmm%u, xmm%u", dbl ? "vcvtss2sd" : "vcvtsd2ss", d, s2, s2);
+                line(text);
+            }
+        }
+    }
+    for (u32 d = 0; d < 16; d++) {
+        start();
+        lea_absolute(&as, d, (u64)(uintptr_t)buffer + 7 + 1000);
+        snprintf(text, sizeof text, "lea %s, [rip + 1000]", R64[d]);
+        line(text);
+        for (u32 b2 = 0; b2 < 16; b2++) {
+            for (u32 j = 0; j < sizeof DISPS / sizeof DISPS[0]; j++) {
+                start();
+                load_vector(&as, d, b2, DISPS[j]);
+                mem(m, sizeof m, "xmmword", b2, DISPS[j]);
+                snprintf(text, sizeof text, "movups xmm%u, %s", d, m);
+                line(text);
+                start();
+                store_vector(&as, d, b2, DISPS[j]);
+                snprintf(text, sizeof text, "movups %s, xmm%u", m, d);
                 line(text);
             }
         }

@@ -490,6 +490,38 @@ static const char *const X64_PROGRAMS[] = {
     "    }\n"
     "    return int(total * 4.0)\n"
     "}\n",
+
+    "struct Odd { a: u8, b: u8, c: u8 }\n"
+    "fn rezero_words(a: int, b: int) -> int {\n"
+    "    t := 0\n"
+    "    for k in 0..3 {\n"
+    "        s: [7]u8\n"
+    "        w: [3]u16\n"
+    "        t += int(s[4]) + int(s[5]) * 10 + int(w[2]) * 100 + int(w[1]) * 1000\n"
+    "        s[4] = u8(a & 255)\n"
+    "        s[5] = u8(b & 255)\n"
+    "        w[2] = 7\n"
+    "        w[1] = u16(a & 0xFF)\n"
+    "    }\n"
+    "    return t\n"
+    "}\n"
+    "fn odd_copies(a: int, b: int) -> int {\n"
+    "    x := Odd.{ u8(a & 255), u8(b & 255), 9 }\n"
+    "    y := x\n"
+    "    y.b +%= 1\n"
+    "    z: [5]Odd\n"
+    "    z[a & 3] = y\n"
+    "    w := z\n"
+    "    return int(w[a & 3].a) + int(w[a & 3].b) * 1000 + int(w[4].c) * 1000000 + int(y.c)\n"
+    "}\n"
+    "fn rows_of_three(a: int, b: int) -> int {\n"
+    "    m: [9][3]i16\n"
+    "    for i in 0..m.len {\n"
+    "        m[i][2] = i16(i) * i16(b & 7)\n"
+    "    }\n"
+    "    r := m[a]\n"
+    "    return int(r[2]) + int(m[8][2]) * 100\n"
+    "}\n",
 };
 
 static void

@@ -492,9 +492,9 @@ lea(Assembler *as, u32 d, u32 base, int32_t disp)
 }
 
 static void
-lea_sum(Assembler *as, u32 w, u32 d, u32 base, u32 index)
+lea_index(Assembler *as, u32 w, u32 d, u32 base, u32 index, u32 scale)
 {
-    if ((base & 7) == 5) {
+    if (scale == 0 && (base & 7) == 5) {
         u32 t = base;
         base = index;
         index = t;
@@ -503,8 +503,31 @@ lea_sum(Assembler *as, u32 w, u32 d, u32 base, u32 index)
     u32 rx = (0x40 | bits) & -(u32)(bits != 0);
     u32 disp = (base & 7) == 5;
     u32 modrm = disp << 6 | (d & 7) << 3 | 4;
-    u32 sib = (index & 7) << 3 | (base & 7);
+    u32 sib = scale << 6 | (index & 7) << 3 | (base & 7);
     as->at = put_head(as->at, 0, rx, OP_LEA, modrm | sib << 8, 2 + disp);
+}
+
+static void
+lea_absolute(Assembler *as, u32 d, u64 to)
+{
+    int64_t disp = (int64_t)to - (int64_t)(uintptr_t)(as->at + 7);
+    if (!fits32(disp)) {
+        mov_imm(as, d, to, 1);
+        return;
+    }
+    as->at = put_imm(put_head(as->at, 0, rex(1, d, 0, false), OP_LEA, 0x05 | (d & 7) << 3, 1), (u32)disp, 4);
+}
+
+static void
+load_vector(Assembler *as, u32 x, u32 base, int32_t disp)
+{
+    rm(as, 0, OP_MOVSD_LOAD, 0, x, base, disp, false);
+}
+
+static void
+store_vector(Assembler *as, u32 x, u32 base, int32_t disp)
+{
+    rm(as, 0, OP_MOVSD_STORE, 0, x, base, disp, false);
 }
 
 static void
@@ -740,6 +763,17 @@ jump_back(Assembler *as, u32 start)
         return;
     }
     as->at = put_imm(put_jump(as->at, JUMP), (u32)(rel - 3), 4);
+}
+
+static void
+jump_back_if(Assembler *as, u32 start, u8 cond)
+{
+    int32_t rel = (int32_t)start - (int32_t)(here(as) + 2);
+    if (fits8(rel)) {
+        as->at = put_head(as->at, 0, 0, OP_JCC8 | cond, (u8)rel, 1);
+        return;
+    }
+    as->at = put_imm(put_jump(as->at, cond), (u32)(rel - 4), 4);
 }
 
 static void

@@ -39,17 +39,15 @@ trap_unless_zero(Emit *e, u32 reg, u32 w, u8 kind)
 static NOINLINE void
 data_address(Emit *e, u32 i, u32 type, u32 offset)
 {
-    (void)i;
-    (void)type;
-    (void)offset;
-    refuse(e, NO_MEMORY);
+    u32 d = result(e, i, e->info[type]);
+    lea_absolute(&e->as, d, (u64)(uintptr_t)(e->data + offset));
 }
 
 static NOINLINE void
 global_address(Emit *e, u32 i, u32 type, u32 offset)
 {
     u32 d = result(e, i, e->info[type]);
-    mov_imm(&e->as, d, (u64)(uintptr_t)(e->globals + offset), 1);
+    lea_absolute(&e->as, d, (u64)(uintptr_t)(e->globals + offset));
 }
 
 static void
@@ -179,7 +177,7 @@ add_sub(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
     } else if (is_imm) {
         rm(&e->as, 0, OP_LEA, w, d, ra, sub ? -imm : imm, false);
     } else if (!sub && d != rb) {
-        lea_sum(&e->as, w, d, ra, rb);
+        lea_index(&e->as, w, d, ra, rb, 0);
     } else if (sub && d == rb) {
         unary_r(&e->as, UNARY_NEG, w, d);
         alu_rr(&e->as, ALU_ADD, w, d, ra);
@@ -1246,28 +1244,104 @@ check_assert(Emit *e, u32 a)
 static NOINLINE void
 offset_address(Emit *e, u32 i, u8 info, u32 a, u64 offset)
 {
-    if (!fits32((int64_t)offset)) {
-        refuse(e, NO_MEMORY);
+    if (offset == 0 && can_take_over(e, i, a)) {
+        take_over(e, a, i, info);
         return;
     }
     u32 ra = fetch(e, a, SCRATCH);
+    bool far = !fits32((int64_t)offset);
+    if (far) {
+        mov_imm(&e->as, SCRATCH2, offset, 1);
+    }
     release(e, a);
     u32 d = result(e, i, info);
-    if (offset == 0) {
+    if (far) {
+        lea_index(&e->as, 1, d, ra, SCRATCH2, 0);
+    } else if (offset == 0) {
         mov_rr(&e->as, 1, d, ra);
     } else {
         lea(&e->as, d, ra, (int32_t)offset);
     }
 }
 
+static u32
+fetch_index(Emit *e, u32 x, u32 scratch)
+{
+    u8 t = operand_info(e, x);
+    u32 r = fetch(e, x, scratch);
+    if (bits_of(t) < 64 && is_signed(t)) {
+        sign_extend_wide(&e->as, 32, scratch, r);
+        r = scratch;
+    }
+    return r;
+}
+
+static void
+check_bound(Emit *e, u32 r, u64 len, u8 cond)
+{
+    if (fits32((int64_t)len)) {
+        alu_imm(&e->as, ALU_CMP, 1, r, (int32_t)len);
+    } else {
+        mov_imm(&e->as, SCRATCH, len, 1);
+        alu_rr(&e->as, ALU_CMP, 1, r, SCRATCH);
+    }
+    trap_if(e, cond, TRAP_BOUNDS);
+}
+
+static u32
+scale_of(u64 size)
+{
+    return size != 0 && size <= 8 && !(size & (size - 1)) ? (u32)__builtin_ctzll(size) : NO_REG;
+}
+
+static u32
+scale_index(Emit *e, u32 r, u64 size)
+{
+    if (scale_of(size) != NO_REG) {
+        return r;
+    }
+    if (fits32((int64_t)size)) {
+        imul_imm(&e->as, 1, SCRATCH2, r, (int32_t)size);
+    } else {
+        mov_rr(&e->as, 1, SCRATCH2, r);
+        mov_imm(&e->as, SCRATCH, size, 1);
+        imul_rr(&e->as, 1, SCRATCH2, SCRATCH);
+    }
+    return SCRATCH2;
+}
+
+static void
+scaled_address(Emit *e, u32 d, u32 p, u32 r, u64 size)
+{
+    u32 scale = scale_of(size);
+    if (size == 0) {
+        mov_rr(&e->as, 1, d, p);
+    } else {
+        lea_index(&e->as, 1, d, p, r, scale == NO_REG ? 0 : scale);
+    }
+}
+
 static NOINLINE void
 index_address(Emit *e, u32 i, u32 type, u32 a, u32 b)
 {
-    (void)i;
-    (void)type;
-    (void)a;
-    (void)b;
-    refuse(e, NO_MEMORY);
+    const Types *t = &e->c->types;
+    u64 size = check_type_size(e->c, t->arg0[type]);
+    if (b & IR_CONST) {
+        offset_address(e, i, e->info[type], a, constant_bits(e, b) * size);
+        return;
+    }
+
+    u32 base = e->ir->types[e->fn->first + a];
+    u32 r = fetch_index(e, b, SCRATCH2);
+    if (t->kinds[base] == TYPE_POINTER) {
+        check_bound(e, r, t->arg1[t->arg0[base]], CC_AE);
+    }
+    r = scale_index(e, r, size);
+    u32 p = fetch(e, a, SCRATCH);
+    release(e, a);
+    release(e, b);
+    u32 d = result(e, i, e->info[type]);
+    scaled_address(e, d, p, r, size);
 }
 
 static NOINLINE void
@@ -1291,21 +1365,121 @@ slice(Emit *e, u32 i, u8 kind, u32 type, u32 a, u32 b)
     refuse(e, NO_MEMORY);
 }
 
+static void
+zero_bytes(Emit *e, u32 p, u64 size, u32 zero)
+{
+    int32_t k = 0;
+    for (; size >= 16; size -= 16, k += 16) {
+        store_vector(&e->as, XMM15, p, k);
+    }
+    if (size & 8) {
+        rm(&e->as, PREFIX_DOUBLE, OP_MOVSD_STORE, 0, XMM15, p, k, false);
+        k += 8;
+    }
+    if (size & 4) {
+        rm(&e->as, PREFIX_SINGLE, OP_MOVSD_STORE, 0, XMM15, p, k, false);
+        k += 4;
+    }
+    if (size & 3) {
+        alu_rr(&e->as, ALU_XOR, 0, zero, zero);
+    }
+    if (size & 2) {
+        rm(&e->as, PREFIX_16, OP_MOV_RM_R, 0, zero, p, k, false);
+        k += 2;
+    }
+    if (size & 1) {
+        rm(&e->as, 0, OP_MOV_RM_R8, 0, zero, p, k, byte_reg(zero));
+    }
+}
+
 static NOINLINE void
 zero_memory(Emit *e, u32 type, u32 a)
 {
-    (void)type;
-    (void)a;
-    refuse(e, NO_MEMORY);
+    u64 size = check_type_size(e->c, type);
+    u32 p = fetch(e, a, SCRATCH);
+    release(e, a);
+    rr(&e->as, 0, OP_XORPS, 0, XMM15, XMM15, false);
+    if (size <= UNROLLED_BYTES) {
+        zero_bytes(e, p, size, SCRATCH2);
+        return;
+    }
+    mov_rr(&e->as, 1, SCRATCH2, p);
+    mov_imm(&e->as, SCRATCH, size / 32, size / 32 > 0xFFFFFFFFu);
+    u32 loop = here(&e->as);
+    store_vector(&e->as, XMM15, SCRATCH2, 0);
+    store_vector(&e->as, XMM15, SCRATCH2, 16);
+    alu_imm(&e->as, ALU_ADD, 1, SCRATCH2, 32);
+    rr(&e->as, 0, OP_GROUP5, 1, 1, SCRATCH, false);
+    jump_back_if(&e->as, loop, CC_NE);
+    zero_bytes(e, SCRATCH2, size % 32, SCRATCH);
+}
+
+static void
+copy_bytes(Emit *e, u32 d, u32 s, u64 size, u32 temp)
+{
+    int32_t k = 0;
+    for (; size >= 16; size -= 16, k += 16) {
+        load_vector(&e->as, XMM15, s, k);
+        store_vector(&e->as, XMM15, d, k);
+    }
+    if (size & 8) {
+        rm(&e->as, PREFIX_DOUBLE, OP_MOVSD_LOAD, 0, XMM15, s, k, false);
+        rm(&e->as, PREFIX_DOUBLE, OP_MOVSD_STORE, 0, XMM15, d, k, false);
+        k += 8;
+    }
+    if (size & 4) {
+        rm(&e->as, PREFIX_SINGLE, OP_MOVSD_LOAD, 0, XMM15, s, k, false);
+        rm(&e->as, PREFIX_SINGLE, OP_MOVSD_STORE, 0, XMM15, d, k, false);
+        k += 4;
+    }
+    if (size & 2) {
+        rm(&e->as, 0, OP_MOVZX16, 0, temp, s, k, false);
+        rm(&e->as, PREFIX_16, OP_MOV_RM_R, 0, temp, d, k, false);
+        k += 2;
+    }
+    if (size & 1) {
+        rm(&e->as, 0, OP_MOVZX8, 0, temp, s, k, false);
+        rm(&e->as, 0, OP_MOV_RM_R8, 0, temp, d, k, byte_reg(temp));
+    }
 }
 
 static NOINLINE void
 copy_memory(Emit *e, u32 type, u32 a, u32 b)
 {
-    (void)type;
-    (void)a;
-    (void)b;
-    refuse(e, NO_MEMORY);
+    u64 size = check_type_size(e->c, type);
+    u32 d = fetch(e, a, SCRATCH);
+    u32 s = fetch(e, b, SCRATCH2);
+    release(e, a);
+    release(e, b);
+    if (size <= UNROLLED_BYTES) {
+        u32 temp = d != SCRATCH ? SCRATCH : s != SCRATCH2 ? SCRATCH2 : RAX;
+        bool borrowed = temp == RAX && (size & 3);
+        if (borrowed) {
+            e->wide_record = true;
+            push_reg(&e->as, RAX);
+        }
+        copy_bytes(e, d, s, size, temp);
+        if (borrowed) {
+            pop_reg(&e->as, RAX);
+        }
+        return;
+    }
+    e->wide_record = true;
+    mov_rr(&e->as, 1, SCRATCH, d);
+    mov_rr(&e->as, 1, SCRATCH2, s);
+    push_reg(&e->as, RAX);
+    mov_imm(&e->as, RAX, size / 32, size / 32 > 0xFFFFFFFFu);
+    u32 loop = here(&e->as);
+    load_vector(&e->as, XMM15, SCRATCH2, 0);
+    store_vector(&e->as, XMM15, SCRATCH, 0);
+    load_vector(&e->as, XMM15, SCRATCH2, 16);
+    store_vector(&e->as, XMM15, SCRATCH, 16);
+    alu_imm(&e->as, ALU_ADD, 1, SCRATCH2, 32);
+    alu_imm(&e->as, ALU_ADD, 1, SCRATCH, 32);
+    rr(&e->as, 0, OP_GROUP5, 1, 1, RAX, false);
+    jump_back_if(&e->as, loop, CC_NE);
+    copy_bytes(e, SCRATCH, SCRATCH2, size % 32, RAX);
+    pop_reg(&e->as, RAX);
 }
 
 static void

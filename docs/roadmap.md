@@ -30,7 +30,10 @@ The owner chose on 2026-11-25 to build the x86-64 development backend and debug 
      - on arm64, float constants take one `fmov` immediate or one `ldr` from the same kind of pool, where they took two to five instructions: its code is 1.4% smaller, at the same speed ([experiments/arm64-backend](../experiments/arm64-backend/README.md)).
 
      Code generation on the corpus takes 337.8 cycles per line against 389.0 (13% fewer; arm64 294.3) and 186.1 instructions per IR instruction against 199.6. The instructions take 2.1% fewer bytes, and the pool adds 0.41 MB to the 17.9 MB. 189 functions agree with the reference interpreter in each run ([experiments/x64-backend](../experiments/x64-backend/README.md)).
-3. **3x.5** Pointers, arrays, structs, slices, bounds checks and stack probes on x86-64. Next.
+3. **3x.5** Pointers, arrays, structs, slices, bounds checks and stack probes on x86-64.
+   - 3x.5.1 Constant data, fields, indexing with bounds checks, zeroing and copying, and large frames. Built 2026-11-28: `lea` relative to `rip` for constant data, `lea` with a scaled index, 16-byte `movups` through `xmm15` with loops above 64 bytes, and the stack probe stub exercised by a 40 KB frame; 302 functions agree with the reference interpreter, up from 189. The generated corpus has no arrays, so its code and speed are unchanged.
+   - 3x.5.2 Slices. Next.
+   - 3x.5.3 Structs as parameters, arguments and results, with System V's classes, so that the calls into C of 3x.6 need no second layout.
 4. **3x.6** Calls into C on x86-64: System V's classes for structs, variadic calls, callbacks, exports and C globals.
 5. **3x.7** Optionals, errors and tuples, then 16- and 64-byte vectors and 128-bit integers. x86-64 hosts then use the x86-64 backend by default.
 6. **3x.8** Time x86-64 code generation against arm64's on the corpus.
