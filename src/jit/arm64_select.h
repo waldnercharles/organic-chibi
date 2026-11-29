@@ -1977,38 +1977,6 @@ inside_loop(const Emit *e)
     return false;
 }
 
-static NOINLINE bool
-bind_c(Emit *e, const Native *n, u32 decl)
-{
-    Name name = names_get(e->c->names, e->c->decls.names[decl]);
-    bool global = e->c->decls.kinds[decl] == DECL_VAR;
-    char symbol[256];
-    if (name.len >= sizeof symbol) {
-        e->as.error = global
-                        ? "the name of an `extern` global is longer than 255 "
-                          "bytes"
-                        : "the name of an `extern fn` is longer than 255 bytes";
-        return false;
-    }
-    memcpy(symbol, name.text, name.len);
-    symbol[name.len] = 0;
-
-    if (!e->process) {
-        e->process = dlopen(NULL, RTLD_LAZY);
-    }
-    void *address = dlsym(e->process, symbol);
-    if (!address) {
-        e->as
-            .error = global
-                       ? "an `extern` global names a C variable that isn't "
-                         "loaded"
-                       : "an `extern fn` names a C function that is not loaded";
-        return false;
-    }
-    n->entries[decl] = (u64)(uintptr_t)address;
-    return true;
-}
-
 static NOINLINE void
 callback_address(Emit *e, u32 i, u32 type, u32 k, u32 decl, const Native *n)
 {

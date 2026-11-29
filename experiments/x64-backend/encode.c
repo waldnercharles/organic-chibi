@@ -543,6 +543,10 @@ main(void)
         lea_absolute(&as, d, (u64)(uintptr_t)buffer + 7 + 1000);
         snprintf(text, sizeof text, "lea %s, [rip + 1000]", R64[d]);
         line(text);
+        start();
+        load_absolute(&as, d, (u64)(uintptr_t)buffer + 7 - 24);
+        snprintf(text, sizeof text, "mov %s, qword ptr [rip - 24]", R64[d]);
+        line(text);
         for (u32 b2 = 0; b2 < 16; b2++) {
             for (u32 j = 0; j < sizeof DISPS / sizeof DISPS[0]; j++) {
                 start();

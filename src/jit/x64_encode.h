@@ -519,6 +519,18 @@ lea_absolute(Assembler *as, u32 d, u64 to)
 }
 
 static void
+load_absolute(Assembler *as, u32 d, u64 from)
+{
+    int64_t disp = (int64_t)from - (int64_t)(uintptr_t)(as->at + 7);
+    if (!fits32(disp)) {
+        mov_imm(as, d, from, 1);
+        rm(as, 0, OP_MOV_R_RM, 1, d, d, 0, false);
+        return;
+    }
+    as->at = put_imm(put_head(as->at, 0, rex(1, d, 0, false), OP_MOV_R_RM, 0x05 | (d & 7) << 3, 1), (u32)disp, 4);
+}
+
+static void
 load_vector(Assembler *as, u32 x, u32 base, int32_t disp)
 {
     rm(as, 0, OP_MOVSD_LOAD, 0, x, base, disp, false);

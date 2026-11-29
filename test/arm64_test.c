@@ -2630,10 +2630,6 @@ TEST_CASE(hidden_context)
 static const char CALLS_INTO_C
     [] = "struct P { x: int, y: int }\n"
          "struct W { a: int, b: int, c: int }\n"
-         "struct Mb { a: ?i32, b: ?u8 }\n"
-         "struct Mw { a: ?i32, b: ?u8, c: ?f32 }\n"
-         "struct Mf { a: ?f32 }\n"
-         "struct Md { a: ?f64 }\n"
          "\n"
          "const table := W.{ 7, 8, 9 }\n"
          "\n"
@@ -2655,15 +2651,11 @@ static const char CALLS_INTO_C
          "extern fn chibi_c_point(p: P, k: int) -> P\n"
          "extern fn chibi_c_scribble(w: W) -> int\n"
          "extern fn chibi_c_wide(k: int) -> W\n"
-         "extern fn chibi_c_maybes(m: Mb, w: Mw, k: int) -> Mw\n"
-         "extern fn chibi_c_halves(f: Mf, d: Md, k: int) -> Md\n"
-         "extern fn chibi_c_half(d: Md, k: int) -> Mf\n"
          "pub extern fn chibi_c_tick()\n"
          "\n"
          "extern chibi_c_ticks: int\n"
          "extern chibi_c_seen: [5]u64\n"
          "extern chibi_c_origin: P\n"
-         "extern chibi_c_maybe: ?i32\n"
          "extern " STDERR_NAME ": ?*u8\n"
          "\n"
          "fn h(x: int) -> int {\n"
@@ -2793,51 +2785,17 @@ static const char CALLS_INTO_C
          "    return chibi_c_origin.y\n"
          "}\n"
          "\n"
-         "fn swap_maybe(x: int) -> int {\n"
-         "    v := int(chibi_c_maybe ?\? -1)\n"
-         "    if x % 3 != 0 {\n"
-         "        chibi_c_maybe = i32(x)\n"
-         "    } else {\n"
-         "        chibi_c_maybe = nil\n"
-         "    }\n"
-         "    return v\n"
-         "}\n"
-         "\n"
-         "fn maybes(x: int) -> int {\n"
-         "    m: Mb\n"
-         "    if x % 2 == 0 {\n"
-         "        m.a = i32(x)\n"
-         "    }\n"
-         "    if x % 3 != 0 {\n"
-         "        m.b = u8(x & 127)\n"
-         "    }\n"
-         "    w := Mw.{ .b = 3 }\n"
-         "    if x > 2 {\n"
-         "        w.c = f32(x)\n"
-         "    }\n"
-         "    r := chibi_c_maybes(m, w, x)\n"
-         "    return int(r.a ?\? -1) * 10000 + int(r.b ?\? 7) * 100 + int((r.c ?\? 9.0) * 2.0)\n"
-         "}\n"
-         "\n"
-         "fn halves(x: int) -> int {\n"
-         "    f: Mf\n"
-         "    if x % 2 == 0 {\n"
-         "        f.a = f32(x) * 0.5\n"
-         "    }\n"
-         "    d := Md.{ if x > 3 then f64(x) * 0.25 else nil }\n"
-         "    r := chibi_c_halves(f, d, x)\n"
-         "    h := chibi_c_half(r, x)\n"
-         "    h2 := chibi_c_half(r, x + 3)\n"
-         "    t := int((r.a ?\? -1.0) * 4.0) * 1000 + int((h.a ?\? -2.0) * 4.0)\n"
-         "    return t + (if h.a != h2.a then 1000000000 else 0)\n"
-         "}\n"
-         "\n"
          "fn error_stream() -> ?*u8 {\n"
          "    return " STDERR_NAME "\n"
          "}\n"
          "\n"
          "fn wide(x: int) -> int {\n"
          "    w := chibi_c_wide(x)\n"
+         "    return w.a + w.b * 10 + w.c * 100\n"
+         "}\n"
+         "\n"
+         "fn wide_moved(x: int) -> int {\n"
+         "    w := chibi_c_wide(x * 2 + 5)\n"
          "    return w.a + w.b * 10 + w.c * 100\n"
          "}\n"
          "\n"
@@ -3104,6 +3062,7 @@ TEST_CASE(calls_into_c)
         REQUIRE(((I1 *)fn(&p, "point"))(CONTEXT, x) == 103 * x + 303);
         REQUIRE(((I1 *)fn(&p, "scribble"))(CONTEXT, x) == 1001 * x + 320005);
         REQUIRE(((I1 *)fn(&p, "wide"))(CONTEXT, x) == 111 * x + 210);
+        REQUIRE(((I1 *)fn(&p, "wide_moved"))(CONTEXT, x) == 111 * (2 * x + 5) + 210);
         REQUIRE(((I1 *)fn(&p, "fill"))(CONTEXT, x) == 8 * x);
         REQUIRE(((I1 *)fn(&p, "literal_length"))(CONTEXT, x) == 500 + x);
         REQUIRE(((I1 *)fn(&p, "c_strings"))(CONTEXT, x) == 274096 + x);
@@ -3128,21 +3087,6 @@ TEST_CASE(calls_into_c)
         REQUIRE(((I1 *)fn(&p, "move_origin"))(CONTEXT, x) == 2 * origin);
         REQUIRE(chibi_c_origin.x == origin && chibi_c_origin.y == 2 * origin);
 
-        int64_t maybe = chibi_c_maybe.present ? chibi_c_maybe.value : -1;
-        REQUIRE(((I1 *)fn(&p, "swap_maybe"))(CONTEXT, x) == maybe);
-        REQUIRE(chibi_c_maybe.present == (x % 3 != 0));
-        REQUIRE(!chibi_c_maybe.present || chibi_c_maybe.value == x);
-
-        int64_t ra = x % 3 != 0 ? (x & 127) + x : -1;
-        int64_t rb = x % 2 == 0 ? (uint8_t)(x * 2) : 3;
-        int64_t rc = x > 2 ? 4 * x : 18;
-        REQUIRE(((I1 *)fn(&p, "maybes"))(CONTEXT, x) == ra * 10000 + rb * 100 + rc);
-
-        bool present = x % 2 == 0 || x > 3;
-        double sum = (x % 2 == 0 ? (double)x * 0.5 : 0.0) + (x > 3 ? (double)x * 0.5 : 0.0) + (double)x;
-        int64_t whole = present ? (int64_t)(sum * 4.0) : -4;
-        int64_t half = present && x % 3 != 0 ? (int64_t)((float)(sum * 0.5) * 4.0f) : -8;
-        REQUIRE(((I1 *)fn(&p, "halves"))(CONTEXT, x) == whole * 1000 + half);
     }
     REQUIRE(lost_contexts == 0);
     REQUIRE(((R0 *)fn(&p, "error_stream"))(CONTEXT) == (uint64_t)(uintptr_t)stderr);
@@ -3494,6 +3438,82 @@ probes_agree(Program *p, int64_t x, Convention convention)
         ok &= low_float(chibi_c_words[3]) == 2.75f;
     }
     return ok;
+}
+
+static const char OPTIONAL_C_CALLS[] =
+    "struct Mb { a: ?i32, b: ?u8 }\n"
+    "struct Mw { a: ?i32, b: ?u8, c: ?f32 }\n"
+    "struct Mf { a: ?f32 }\n"
+    "struct Md { a: ?f64 }\n"
+    "\n"
+    "extern fn chibi_c_maybes(m: Mb, w: Mw, k: int) -> Mw\n"
+    "extern fn chibi_c_halves(f: Mf, d: Md, k: int) -> Md\n"
+    "extern fn chibi_c_half(d: Md, k: int) -> Mf\n"
+    "\n"
+    "extern chibi_c_maybe: ?i32\n"
+    "\n"
+    "fn swap_maybe(x: int) -> int {\n"
+    "    v := int(chibi_c_maybe ?\? -1)\n"
+    "    if x % 3 != 0 {\n"
+    "        chibi_c_maybe = i32(x)\n"
+    "    } else {\n"
+    "        chibi_c_maybe = nil\n"
+    "    }\n"
+    "    return v\n"
+    "}\n"
+    "\n"
+    "fn maybes(x: int) -> int {\n"
+    "    m: Mb\n"
+    "    if x % 2 == 0 {\n"
+    "        m.a = i32(x)\n"
+    "    }\n"
+    "    if x % 3 != 0 {\n"
+    "        m.b = u8(x & 127)\n"
+    "    }\n"
+    "    w := Mw.{ .b = 3 }\n"
+    "    if x > 2 {\n"
+    "        w.c = f32(x)\n"
+    "    }\n"
+    "    r := chibi_c_maybes(m, w, x)\n"
+    "    return int(r.a ?\? -1) * 10000 + int(r.b ?\? 7) * 100 + int((r.c ?\? 9.0) * 2.0)\n"
+    "}\n"
+    "\n"
+    "fn halves(x: int) -> int {\n"
+    "    f: Mf\n"
+    "    if x % 2 == 0 {\n"
+    "        f.a = f32(x) * 0.5\n"
+    "    }\n"
+    "    d := Md.{ if x > 3 then f64(x) * 0.25 else nil }\n"
+    "    r := chibi_c_halves(f, d, x)\n"
+    "    h := chibi_c_half(r, x)\n"
+    "    h2 := chibi_c_half(r, x + 3)\n"
+    "    t := int((r.a ?\? -1.0) * 4.0) * 1000 + int((h.a ?\? -2.0) * 4.0)\n"
+    "    return t + (if h.a != h2.a then 1000000000 else 0)\n"
+    "}\n";
+
+TEST_CASE(optional_c_calls)
+{
+    Program p;
+    REQUIRE(build(&p, OPTIONAL_C_CALLS));
+    for (int64_t x = 0; x < 20; x++) {
+        int64_t maybe = chibi_c_maybe.present ? chibi_c_maybe.value : -1;
+        REQUIRE(((I1 *)fn(&p, "swap_maybe"))(CONTEXT, x) == maybe);
+        REQUIRE(chibi_c_maybe.present == (x % 3 != 0));
+        REQUIRE(!chibi_c_maybe.present || chibi_c_maybe.value == x);
+
+        int64_t ra = x % 3 != 0 ? (x & 127) + x : -1;
+        int64_t rb = x % 2 == 0 ? (uint8_t)(x * 2) : 3;
+        int64_t rc = x > 2 ? 4 * x : 18;
+        REQUIRE(((I1 *)fn(&p, "maybes"))(CONTEXT, x) == ra * 10000 + rb * 100 + rc);
+
+        bool present = x % 2 == 0 || x > 3;
+        double sum = (x % 2 == 0 ? (double)x * 0.5 : 0.0) + (x > 3 ? (double)x * 0.5 : 0.0) + (double)x;
+        int64_t whole = present ? (int64_t)(sum * 4.0) : -4;
+        int64_t half = present && x % 3 != 0 ? (int64_t)((float)(sum * 0.5) * 4.0f) : -8;
+        REQUIRE(((I1 *)fn(&p, "halves"))(CONTEXT, x) == whole * 1000 + half);
+    }
+    release_program(&p);
+    return true;
 }
 
 TEST_CASE(stack_arguments)
@@ -6979,10 +6999,13 @@ TEST_SUITE(arm64_tests)
 {
     catch_traps();
     RUN_TEST_CASE(hidden_context);
-#if defined(__aarch64__)
     RUN_TEST_CASE(calls_into_c);
+#if defined(__aarch64__)
+    RUN_TEST_CASE(optional_c_calls);
+#endif
     RUN_TEST_CASE(stack_arguments);
     RUN_TEST_CASE(variadic_calls);
+#if defined(__aarch64__)
     RUN_TEST_CASE(callbacks);
     RUN_TEST_CASE(callback_stack_limit);
     RUN_TEST_CASE(exports);

@@ -1884,11 +1884,11 @@ callback_address(Emit *e, u32 i, u32 type, u32 k, u32 decl, const Native *n)
 static NOINLINE void
 c_global_address(Emit *e, u32 i, u32 type, u32 decl, const Native *n)
 {
-    (void)i;
-    (void)type;
-    (void)decl;
-    (void)n;
-    refuse(e, NO_C_CALLS);
+    if (!n->entries[decl] && !bind_c(e, n, decl)) {
+        return;
+    }
+    u32 d = result(e, i, e->info[type]);
+    load_absolute(&e->as, d, (u64)(uintptr_t)(n->entries + decl));
 }
 
 static bool
@@ -2027,22 +2027,76 @@ hidden_result(const Emit *e, u32 decl)
 }
 
 static u32
-stack_args(const Emit *e, u32 decl)
+variadic_class(const Emit *e, u32 x)
 {
+    return is_float(operand_info(e, x)) ? ARG_FLOAT : ARG_INT;
+}
+
+static u32
+stack_args(const Emit *e, u32 at)
+{
+    u32 decl = e->ir->as[at];
     const u32 *params = param_types(e, decl);
-    u32 used[3] = { FIRST_INT_ARG + hidden_result(e, decl), 0, 0 };
+    const u32 *args = e->ir->extra + e->fn->first_extra + e->ir->bs[at];
+    u32 first = (e->ir->kinds[at] == IR_CALL ? FIRST_INT_ARG : 0) + hidden_result(e, decl);
+    u32 used[3] = { first, 0, 0 };
+    u32 j = 1;
     for (u32 k = 0; k < params[-1]; k++) {
-        place_param(e, used, params[k], arg_class(e, params[k]));
+        u32 cls = arg_class(e, params[k]);
+        place_param(e, used, params[k], cls);
+        j += cls == ARG_PAIR ? 2 : 1;
+    }
+    for (; j <= args[0]; j++) {
+        place_arg(used, variadic_class(e, args[j]));
     }
     return used[2];
 }
 
 static void
-pass_args(Emit *e, const u32 *params, const u32 *args, u32 hidden)
+store_arg(Emit *e, u32 at, u32 x, u8 info, u32 word)
 {
-    u32 used[3] = { FIRST_INT_ARG + hidden, 0, 0 };
-    bool scan = e->fn->passes_aggregates || args[0] + FIRST_INT_ARG > INT_ARGS;
-    for (u32 k = 0, j = 1; k < params[-1] && scan; k++) {
+    bool fl = is_float(info);
+    u32 r = fetch(e, x, fl ? XMM15 : SCRATCH);
+    release(e, x);
+    int32_t to = (int32_t)(8 * ((at & ~STACK_ARG) + word));
+    if (fl) {
+        rm(&e->as, precision(bits_of(info) == 64), OP_MOVSD_STORE, 0, r, RSP, to, false);
+    } else {
+        rm(&e->as, 0, OP_MOV_RM_R, 1, r, RSP, to, false);
+    }
+}
+
+static NOINLINE void
+store_variadic(Emit *e, const u32 *args, u32 j, u32 used[3])
+{
+    for (; j <= args[0]; j++) {
+        u32 at = place_arg(used, variadic_class(e, args[j]));
+        if (at & STACK_ARG) {
+            store_arg(e, at, args[j], operand_info(e, args[j]), 0);
+        }
+    }
+}
+
+static NOINLINE void
+move_variadic(Emit *e, const u32 *args, u32 j, u32 used[3])
+{
+    for (; j <= args[0]; j++) {
+        u32 cls = variadic_class(e, args[j]);
+        u32 at = place_arg(used, cls);
+        if (!(at & STACK_ARG)) {
+            bool fl = cls == ARG_FLOAT;
+            move_into(e, fl ? at : INT_ARG_REGS[at], args[j], fl);
+        }
+    }
+}
+
+static ALWAYS_INLINE u32
+pass_args(Emit *e, const u32 *params, const u32 *args, u32 first)
+{
+    u32 used[3] = { first, 0, 0 };
+    bool scan = e->fn->passes_aggregates || args[0] + first > INT_ARGS;
+    u32 j = 1;
+    for (u32 k = 0; k < params[-1] && scan; k++) {
         u32 cls = arg_class(e, params[k]);
         u32 halves = cls == ARG_PAIR ? 2 : 1;
         u32 at = place_param(e, used, params[k], cls);
@@ -2052,26 +2106,22 @@ pass_args(Emit *e, const u32 *params, const u32 *args, u32 hidden)
             continue;
         }
         for (u32 h = 0; h < halves && (at & STACK_ARG); h++) {
-            bool fl = cls == ARG_FLOAT;
-            u32 r = fetch(e, args[j + h], fl ? XMM15 : SCRATCH);
-            release(e, args[j + h]);
-            int32_t to = (int32_t)(8 * ((at & ~STACK_ARG) + h));
-            if (fl) {
-                rm(&e->as, precision(bits_of(e->info[params[k]]) == 64), OP_MOVSD_STORE, 0, r, RSP, to, false);
-            } else {
-                rm(&e->as, 0, OP_MOV_RM_R, 1, r, RSP, to, false);
-            }
+            store_arg(e, at, args[j + h], e->info[params[k]], h);
         }
         j += halves;
     }
-    used[0] = FIRST_INT_ARG + hidden;
+    if (scan && j <= args[0]) {
+        store_variadic(e, args, j, used);
+    }
+    used[0] = first;
     used[1] = 0;
     used[2] = 0;
-    for (u32 k = 0, j = 1; k < params[-1]; k++) {
+    j = 1;
+    for (u32 k = 0; k < params[-1]; k++) {
         u32 cls = arg_class(e, params[k]);
         if (cls == ARG_REFUSED) {
             refuse(e, unsupported(e, params[k]));
-            return;
+            return used[1];
         }
         u32 halves = cls == ARG_PAIR ? 2 : 1;
         u32 at = place_param(e, used, params[k], cls);
@@ -2088,33 +2138,39 @@ pass_args(Emit *e, const u32 *params, const u32 *args, u32 hidden)
         }
         j += halves;
     }
+    if (j <= args[0]) {
+        move_variadic(e, args, j, used);
+    }
+    return used[1];
 }
 
 static ALWAYS_INLINE void
 call(Emit *e, u32 i, u32 type, u32 decl, u32 b, const Native *n, u32 ints)
 {
-    if (!ints) {
-        refuse(e, NO_C_CALLS);
-        return;
-    }
     const u32 *args = e->ir->extra + e->fn->first_extra + b;
     if (type != TYPE_ID_VOID && !passable(e, type)) {
         refuse(e, unsupported(e, type));
+        return;
+    }
+    if (!ints && !n->entries[decl] && !bind_c(e, n, decl)) {
         return;
     }
 
     save_for_call(e, ~e->free_int & INT_POOL, false);
     save_for_call(e, ~e->free_float & FLOAT_POOL, true);
     u32 hidden = (e->info[type] & INFO_MEMORY) && by_pointer(e, type);
-    pass_args(e, param_types(e, decl), args, hidden);
-    if (e->called || inside_loop(e)) {
+    u32 floats = pass_args(e, param_types(e, decl), args, ints + hidden);
+    if (ints && (e->called || inside_loop(e))) {
         rm(&e->as, 0, OP_MOV_R_RM, 1, hidden ? RSI : RDI, RBP, -8, false);
         e->context_saved = true;
-    } else if (hidden) {
+    } else if (ints && hidden) {
         mov_rr(&e->as, 1, RSI, RDI);
     }
     if (hidden) {
         sp_address(&e->as, RDI, e->slot_offsets[args[args[0] + 1]]);
+    }
+    if (!ints && (e->c->types.arg1[e->c->decls.types[decl]] & FN_VARIADIC)) {
+        mov_imm(&e->as, RAX, floats, 0);
     }
     e->called = true;
     call_through(&e->as, (u64)(uintptr_t)(n->entries + decl));
@@ -2136,6 +2192,10 @@ call(Emit *e, u32 i, u32 type, u32 decl, u32 b, const Native *n, u32 ints)
         return;
     }
     u32 d = result(e, i, t);
+    if (!ints && !is_float(t)) {
+        take_from_c(e, t, d, RAX);
+        return;
+    }
     move_reg(&e->as, d, is_float(t) ? 0 : RAX, is_float(t));
 }
 
@@ -2337,10 +2397,10 @@ outgoing_bytes(const Emit *e)
     u32 most = 0;
     for (u32 i = 0; i < fn->count; i++) {
         u32 at = fn->first + i;
-        if (e->ir->kinds[at] != IR_CALL) {
+        if ((u8)(e->ir->kinds[at] - IR_CALL) > IR_CALL_C - IR_CALL) {
             continue;
         }
-        u32 n = stack_args(e, e->ir->as[at]);
+        u32 n = stack_args(e, at);
         if (n > most) {
             most = n;
         }

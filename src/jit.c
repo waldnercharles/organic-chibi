@@ -1047,11 +1047,49 @@ unsigned_magic(u64 d, u64 *magic, bool *add, u32 *shift)
     *shift = p - 64;
 }
 
+static NOINLINE bool
+bind_c(Emit *e, const Native *n, u32 decl)
+{
+    Name name = names_get(e->c->names, e->c->decls.names[decl]);
+    bool global = e->c->decls.kinds[decl] == DECL_VAR;
+    char symbol[256];
+    if (name.len >= sizeof symbol) {
+        e->as.error = global
+                        ? "the name of an `extern` global is longer than 255 "
+                          "bytes"
+                        : "the name of an `extern fn` is longer than 255 bytes";
+        return false;
+    }
+    memcpy(symbol, name.text, name.len);
+    symbol[name.len] = 0;
+
+    if (!e->process) {
+        e->process = dlopen(NULL, RTLD_LAZY);
+    }
+    void *address = dlsym(e->process, symbol);
+    if (!address) {
+        e->as
+            .error = global
+                       ? "an `extern` global names a C variable that isn't "
+                         "loaded"
+                       : "an `extern fn` names a C function that is not loaded";
+        return false;
+    }
+    n->entries[decl] = (u64)(uintptr_t)address;
+    return true;
+}
+
 #if defined(CHIBI_JIT_X64)
 #include "jit/x64_select.h"
 #else
 #include "jit/arm64_select.h"
 #endif
+
+static NOINLINE void
+call_c(Emit *e, u32 i, u32 type, u32 decl, u32 b, const Native *n)
+{
+    call(e, i, type, decl, b, n, 0);
+}
 
 static void
 start_arm(Emit *e, u32 i)
@@ -1365,10 +1403,8 @@ emit_function(Emit *e, const IrFunc *fn, Code *code, const Native *n)
                 case IR_BITCAST: bitcast_to(e, i, type, a); break;
                 case IR_CHECK_ALIGN: check_align(e, i, type, a, b); break;
                 case IR_CHECK_NIL: check_nil(e, i, type, a); break;
-                case IR_CALL:
-                case IR_CALL_C:
-                    call(e, i, type, a, b, n, kind == IR_CALL ? FIRST_INT_ARG : 0);
-                    break;
+                case IR_CALL: call(e, i, type, a, b, n, FIRST_INT_ARG); break;
+                case IR_CALL_C: call_c(e, i, type, a, b, n); break;
                 case IR_DROP: release(e, a); break;
                 case IR_PREFETCH: prefetch_at(e, a); break;
                 case IR_ASSERT: check_assert(e, a); break;
