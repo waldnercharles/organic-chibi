@@ -178,6 +178,7 @@ typedef struct
     u32 copies;
     u32 stack_args;
     u32 most_args;
+    bool passes_aggregates;
 } IrFunc;
 
 typedef struct

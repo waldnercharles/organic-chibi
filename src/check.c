@@ -4997,6 +4997,7 @@ call_general(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg,
             }
             u32 regs = check_struct_regs(c, type);
             u32 root = regs & REGS_POINTER ? copy_root(c, v, type, &copies, to_c) : 0;
+            c->body.passes_aggregates = true;
             u32 address = place_address(c, v);
             code->extra[w++] = emit(c, IR_LOAD_AT, type, address, root);
             used[(regs & REGS_FLOAT) != 0] += regs & REGS_COUNT;
@@ -5025,6 +5026,7 @@ call_general(Checker *c, u32 file, u32 node, u32 token, u32 decl, u32 first_arg,
     if (is_aggregate(c, ret)) {
         slot = result_slot(c, file, node, first_arg - 2, ret);
         weigh(c, slot);
+        c->body.passes_aggregates = true;
         code->extra[w++] = slot;
     }
     if (code->nextra == extra + 2 * total + 2) {
@@ -11519,6 +11521,7 @@ finish_ir(Checker *c, u32 decl, u32 nparams)
         .copies = b->copies,
         .stack_args = b->stack_args,
         .most_args = b->most_args,
+        .passes_aggregates = b->passes_aggregates,
     };
 
     if (code != &ir->code) {

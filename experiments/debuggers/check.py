@@ -1,4 +1,3 @@
-import platform
 import re
 import subprocess
 import sys
@@ -9,7 +8,6 @@ host = sys.argv[3]
 
 ADDR = r"0x[0-9a-f]+"
 TRAPS = r"(SIGILL|SIGTRAP|EXC_BREAKPOINT|EXC_BAD_INSTRUCTION)"
-ARM64 = platform.machine() in ("arm64", "aarch64")
 
 
 def run(args):
@@ -64,14 +62,13 @@ if debugger == "gdb":
         ("types keep their chibi names", r"\ntype = i32\n", out),
         ("the backtrace shows the arguments", r"locals \(n=7, scale=-3\) at debug\.chibi:42", out),
     ]
-    if ARM64:
-        out = gdb("run", ["break types.chibi:17", "run", "print k", "print at", "print scale", "print p", "print xs", "print name", "print part.len", "print *q", "print mode", "print total"], "types.chibi")
-        checks += [
-            ("a struct parameter and a float show their values", r"\$1 = 10\n\$2 = \{x = 7, y = 8\}\n\$3 = 1\.5\n", out),
-            ("a struct and an array show their values", r"\$4 = \{x = 5, y = -4\}\n\$5 = \{1, 2, 3\}\n", out),
-            ("a string and a slice show their values", rf"\$6 = \{{ptr = {ADDR} \"chibi.*, len = 5\}}\n\$7 = 2\n", out),
-            ("a pointer, an enum and an int show their values", r"\$8 = \{x = 5, y = -4\}\n\$9 = busy\n\$10 = 38\n", out),
-        ]
+    out = gdb("run", ["break types.chibi:17", "run", "print k", "print at", "print scale", "print p", "print xs", "print name", "print part.len", "print *q", "print mode", "print total"], "types.chibi")
+    checks += [
+        ("a struct parameter and a float show their values", r"\$1 = 10\n\$2 = \{x = 7, y = 8\}\n\$3 = 1\.5\n", out),
+        ("a struct and an array show their values", r"\$4 = \{x = 5, y = -4\}\n\$5 = \{1, 2, 3\}\n", out),
+        ("a string and a slice show their values", rf"\$6 = \{{ptr = {ADDR} \"chibi.*, len = 5\}}\n\$7 = 2\n", out),
+        ("a pointer, an enum and an int show their values", r"\$8 = \{x = 5, y = -4\}\n\$9 = busy\n\$10 = 38\n", out),
+    ]
 else:
     out = lldb("run", ["breakpoint set --file debug.chibi --line 5", "run", "bt", "next", "next", "finish", "breakpoint delete -f", "continue"], [])
     checks += [
@@ -92,14 +89,13 @@ else:
         ("parameters show their values", r"\(int\) n = 7\n\(i32\) scale = -3\n", out),
         ("locals show their values", r"\(int\) count = 11\n\(u8\) small = '\\xc8'\n\(bool\) ok = true\n\(Mode\) mode = busy\n", out),
     ]
-    if ARM64:
-        out = lldb("run", ["breakpoint set --file types.chibi --line 17", "run", "frame variable", "expression *q"], [], "types.chibi")
-        checks += [
-            ("a struct parameter and a float show their values", r"\(int\) k = 10\n\(Point\) at = \{\n  x = 7\n  y = 8\n\}\n\(f64\) scale = 1\.5\n", out),
-            ("a struct and an array show their values", r"\(Point\) p = \{\n  x = 5\n  y = -4\n\}\n\(int\[3\]\) xs = \(\[0\] = 1, \[1\] = 2, \[2\] = 3\)\n", out),
-            ("a string and a slice show their values", rf"\(string\) name = \(ptr = \"chibi\", len = 5\)\n.*part = \{{\n  ptr = {ADDR}\n  len = 2\n\}}\n", out),
-            ("a pointer, an enum and an int show their values", r"\(Mode\) mode = busy\n\(int\) total = 38\n(.*\n)*.*\(Point\) \$0 = \{\n  x = 5\n  y = -4\n\}", out),
-        ]
+    out = lldb("run", ["breakpoint set --file types.chibi --line 17", "run", "frame variable", "expression *q"], [], "types.chibi")
+    checks += [
+        ("a struct parameter and a float show their values", r"\(int\) k = 10\n\(Point\) at = \{\n  x = 7\n  y = 8\n\}\n\(f64\) scale = 1\.5\n", out),
+        ("a struct and an array show their values", r"\(Point\) p = \{\n  x = 5\n  y = -4\n\}\n\(int\[3\]\) xs = \(\[0\] = 1, \[1\] = 2, \[2\] = 3\)\n", out),
+        ("a string and a slice show their values", rf"\(string\) name = \(ptr = \"chibi\", len = 5\)\n.*part = \{{\n  ptr = {ADDR}\n  len = 2\n\}}\n", out),
+        ("a pointer, an enum and an int show their values", r"\(Mode\) mode = busy\n\(int\) total = 38\n(.*\n)*.*\(Point\) \$0 = \{\n  x = 5\n  y = -4\n\}", out),
+    ]
 
 failed = 0
 for name, pattern, text in checks:

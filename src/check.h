@@ -535,6 +535,7 @@ typedef struct
     u32 copies;
     u32 stack_args;
     u32 most_args;
+    bool passes_aggregates;
     u32 facts;
     u32 tests;
     u32 addressed;

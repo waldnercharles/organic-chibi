@@ -4,7 +4,7 @@ Updated 2026-11-28, and with every step that changes it. This page gives the ord
 
 ## Where things stand
 
-- **Built:** the lexer and parser; the checker and its typed IR, through step 3k; the one-pass arm64 development backend (JIT); the C backend with `chibi build` and `chibi c`; the C-to-chibi translator and the bootstrap check; the x86-64 development backend's integers, control flow and `switch` (3x.0–3x.2), and its division, shifts, bit counts and floats (3x.4); and debug info for both development backends: functions, lines, frames, failed checks, parameters, locals and types (3x.3).
+- **Built:** the lexer and parser; the checker and its typed IR, through step 3k; the one-pass arm64 development backend (JIT); the C backend with `chibi build` and `chibi c`; the C-to-chibi translator and the bootstrap check; the x86-64 development backend's integers, control flow and `switch` (3x.0–3x.2), its division, shifts, bit counts and floats (3x.4), and its pointers, arrays, structs and slices (3x.5); and debug info for both development backends: functions, lines, frames, failed checks, parameters, locals and types (3x.3).
 - **The compiler's source is still C.** `make translated` translates it to chibi on every run, and the translated compiler rebuilds its own C byte for byte. On the Ryzen 9 9900X the translation runs within 1% of the C build's cycles.
 
 ## Now: before the switch
@@ -33,8 +33,8 @@ The owner chose on 2026-11-25 to build the x86-64 development backend and debug 
 3. **3x.5** Pointers, arrays, structs, slices, bounds checks and stack probes on x86-64.
    - 3x.5.1 Constant data, fields, indexing with bounds checks, zeroing and copying, and large frames. Built 2026-11-28: `lea` relative to `rip` for constant data, `lea` with a scaled index, 16-byte `movups` through `xmm15` with loops above 64 bytes, and the stack probe stub exercised by a 40 KB frame; 302 functions agree with the reference interpreter, up from 189. The generated corpus has no arrays, so its code and speed are unchanged.
    - 3x.5.2 Slices. Built 2026-11-28: indexing and slicing with unsigned bounds checks, slices in memory as two words, and slices passed in two integer registers or on the stack and returned in `rax` and `rdx`, as System V passes 16-byte structs; 343 functions agree with the reference interpreter, up from 302. Code generation on the corpus is unchanged at 338.7 cycles per line.
-   - 3x.5.3 Structs as parameters, arguments and results, with System V's classes, so that the calls into C of 3x.6 need no second layout.
-4. **3x.6** Calls into C on x86-64: System V's classes for structs, variadic calls, callbacks, exports and C globals.
+   - 3x.5.3 Structs as parameters, arguments and results, with System V's classes, so that the calls into C of 3x.6 need no second layout. Built 2026-11-28: up to 16 bytes in integer and `xmm` registers by word, larger ones copied to the stack, and large results written through a hidden pointer in `rsi`; 451 functions agree with the reference interpreter, up from 343, and the backend refuses only optionals, errors, tuples and 128-bit integers. Code generation on the corpus is unchanged at 339.9 cycles per line.
+4. **3x.6** Next. Calls into C on x86-64: System V's classes for structs, variadic calls, callbacks, exports and C globals.
 5. **3x.7** Optionals, errors and tuples, then 16- and 64-byte vectors and 128-bit integers. x86-64 hosts then use the x86-64 backend by default.
 6. **3x.8** Time x86-64 code generation against arm64's on the corpus.
 7. **The switch.** chibi becomes the compiler's source (the Compiler rows of 2026-11-17 and 2026-11-23). The merged source must run on GitHub's macOS runner.
