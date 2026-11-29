@@ -11,7 +11,7 @@ typedef enum
 {
     CONVENTION_AAPCS64,
     CONVENTION_APPLE,
-#if defined(__APPLE__)
+#if defined(__APPLE__) && defined(__aarch64__)
     CONVENTION_HOST = CONVENTION_APPLE,
 #else
     CONVENTION_HOST = CONVENTION_AAPCS64,

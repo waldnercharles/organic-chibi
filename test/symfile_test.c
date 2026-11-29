@@ -392,7 +392,11 @@ TEST_CASE(line_tables_leave_code_unchanged)
     }
     unlink(path);
     REQUIRE(failed == 0);
+#if defined(CHIBI_JIT_X64)
+    REQUIRE(compared == NBACKEND_PROGRAMS);
+#else
     REQUIRE(compared > 20);
+#endif
     return true;
 }
 

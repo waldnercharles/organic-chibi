@@ -35,13 +35,17 @@ native_begin(Native *n, const Checker *c, size_t code_size, bool executable)
     if (size == code) {
         size += page;
     }
+    size_t globals_size = ((size_t)ir->globals_size + page - 1) & ~(page - 1);
 
     int prot = PROT_READ | PROT_WRITE | (executable ? PROT_EXEC : 0);
     int flags = MAP_PRIVATE | MAP_ANON;
 #if defined(__APPLE__) && defined(__aarch64__)
     flags |= executable ? MAP_JIT : 0;
+    size_t joined = 0;
+#else
+    size_t joined = globals_size;
 #endif
-    void *memory = mmap(NULL, size, prot, flags, -1, 0);
+    u8 *memory = mmap(NULL, size + joined, prot, flags, -1, 0);
     if (memory == MAP_FAILED) {
         n->error = "can't map memory for machine code";
         return false;
@@ -49,14 +53,18 @@ native_begin(Native *n, const Checker *c, size_t code_size, bool executable)
 
     n->memory = memory;
     n->size = size;
-    n->entries = memory;
+    n->entries = (u64 *)memory;
     n->nentries = c->decls.count;
     n->data = n->memory + table;
     n->code = n->memory + code;
 
-    if (ir->globals_size) {
-        size_t globals_size = ((size_t)ir->globals_size + page - 1) & ~(page - 1);
-        void *globals = mmap(NULL, globals_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (globals_size) {
+        u8 *globals = memory + size;
+        if (!joined) {
+            globals = mmap(NULL, globals_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        } else if (executable) {
+            mprotect(globals, globals_size, PROT_READ | PROT_WRITE);
+        }
         if (globals == MAP_FAILED) {
             n->error = "can't map memory for globals";
             return false;
