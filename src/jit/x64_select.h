@@ -2207,7 +2207,7 @@ plain_slice(const Emit *e, u32 type)
 static const u32 *
 param_types(const Emit *e, u32 decl)
 {
-    return e->c->lists + e->c->types.arg0[e->c->decls.types[decl]] + 1;
+    return e->c->lists + e->c->types.arg0[e->c->decls.types[decl]];
 }
 
 enum
@@ -2330,22 +2330,32 @@ hidden_result(const Emit *e, u32 decl)
     return (e->info[ret] & INFO_MEMORY) && by_pointer(e, ret);
 }
 
+static u8
+argument_info(const Emit *e, u32 x)
+{
+    if (x & IR_CONST) {
+        return operand_info(e, x);
+    }
+    return e->info[e->ir->types[e->fn->first + x]];
+}
+
 static u32
 variadic_class(const Emit *e, u32 x)
 {
-    return is_float(operand_info(e, x)) ? ARG_FLOAT : ARG_INT;
+    return is_float(argument_info(e, x)) ? ARG_FLOAT : ARG_INT;
 }
 
 static u32
 stack_args(const Emit *e, u32 at)
 {
     u32 decl = e->ir->as[at];
-    const u32 *params = param_types(e, decl);
+    const u32 *list = param_types(e, decl);
+    const u32 *params = list + 1;
     const u32 *args = e->ir->extra + e->fn->first_extra + e->ir->bs[at];
     u32 first = (e->ir->kinds[at] == IR_CALL ? FIRST_INT_ARG : 0) + hidden_result(e, decl);
     u32 used[3] = { first, 0, 0 };
     u32 j = 1;
-    for (u32 k = 0; k < params[-1]; k++) {
+    for (u32 k = 0; k < list[0]; k++) {
         u32 cls = arg_class(e, params[k]);
         if (cls == ARG_HALVES) {
             place_arg(used, first_class(e, params[k]));
@@ -2409,7 +2419,7 @@ store_variadic(Emit *e, const u32 *args, u32 j, u32 used[3])
     for (; j <= args[0]; j++) {
         u32 at = place_arg(used, variadic_class(e, args[j]));
         if (at & STACK_ARG) {
-            store_arg(e, at, args[j], operand_info(e, args[j]), 0);
+            store_arg(e, at, args[j], argument_info(e, args[j]), 0);
         }
     }
 }
@@ -2428,12 +2438,13 @@ move_variadic(Emit *e, const u32 *args, u32 j, u32 used[3])
 }
 
 static ALWAYS_INLINE u32
-pass_args(Emit *e, const u32 *params, const u32 *args, u32 first)
+pass_args(Emit *e, const u32 *list, const u32 *args, u32 first)
 {
+    const u32 *params = list + 1;
     u32 used[3] = { first, 0, 0 };
     bool scan = e->fn->passes_aggregates || args[0] + first > INT_ARGS;
     u32 j = 1;
-    for (u32 k = 0; k < params[-1] && scan; k++) {
+    for (u32 k = 0; k < list[0] && scan; k++) {
         u32 cls = arg_class(e, params[k]);
         if (cls == ARG_HALVES) {
             store_halves(e, params[k], args + j, used);
@@ -2468,7 +2479,7 @@ pass_args(Emit *e, const u32 *params, const u32 *args, u32 first)
     used[1] = 0;
     used[2] = 0;
     j = 1;
-    for (u32 k = 0; k < params[-1]; k++) {
+    for (u32 k = 0; k < list[0]; k++) {
         u32 cls = arg_class(e, params[k]);
         if (cls == ARG_REFUSED) {
             refuse(e, unsupported(e, params[k]));
@@ -2957,11 +2968,12 @@ receive_wide(Emit *e, u32 p, u32 at)
     }
     int32_t to = (int32_t)e->slot_offsets[p];
     for (u32 w = 0; w < 2; w++) {
-        u32 r = INT_ARG_REGS[(at & 7) + w];
+        u32 r = SCRATCH;
         if (at & STACK_ARG) {
             e->wide_record = true;
-            r = SCRATCH;
             rm(&e->as, 0, OP_MOV_R_RM, 1, SCRATCH, RBP, (int32_t)(16 + 8 * ((at & ~STACK_ARG) + w)), false);
+        } else {
+            r = INT_ARG_REGS[at + w];
         }
         rm(&e->as, 0, OP_MOV_RM_R, 1, r, RSP, to + 8 * (int32_t)w, false);
     }
@@ -4510,11 +4522,12 @@ adapter_store(Emit *e, u32 from, u32 slot)
 static NOINLINE void
 emit_adapter(Emit *e, u32 decl, const Native *n)
 {
-    const u32 *params = param_types(e, decl);
+    const u32 *list = param_types(e, decl);
+    const u32 *params = list + 1;
     u32 hidden = hidden_result(e, decl);
     u32 in[3] = { hidden, 0, 0 };
     u32 out[3] = { FIRST_INT_ARG + hidden, 0, 0 };
-    for (u32 k = 0; k < params[-1]; k++) {
+    for (u32 k = 0; k < list[0]; k++) {
         u32 cls = arg_class(e, params[k]);
         if (cls == ARG_REFUSED || cls == ARG_HALVES) {
             refuse(e, unsupported(e, params[k]));
@@ -4545,7 +4558,7 @@ emit_adapter(Emit *e, u32 decl, const Native *n)
     in[1] = in[2] = 0;
     out[0] = FIRST_INT_ARG + hidden;
     out[1] = out[2] = 0;
-    for (u32 k = 0; k < params[-1]; k++) {
+    for (u32 k = 0; k < list[0]; k++) {
         u32 cls = arg_class(e, params[k]);
         u32 from = place_param(e, in, params[k], cls);
         u32 to = place_param(e, out, params[k], cls);

@@ -1,6 +1,6 @@
 # The x86-64 development backend
 
-`src/jit/x64_target.h`, `x64_encode.h` and `x64_select.h` are the x86-64 parts of the JIT, built into `src/jit.c` in place of the arm64 parts when `CHIBI_JIT_X64` is defined. Every build still uses the arm64 parts by default until the x86-64 backend compiles everything the arm64 one does (step 3x.7); then the default follows the host.
+`src/jit/x64_target.h`, `x64_encode.h` and `x64_select.h` are the x86-64 parts of the JIT, built into `src/jit.c` in place of the arm64 parts. Since step 3x.7.4 they are the default on x86-64 hosts: `src/jit.h` defines `CHIBI_JIT_X64` there unless `CHIBI_JIT_ARM64` asks for the arm64 parts, as experiments/arm64-backend's bench and codehash do to measure arm64's code on any host.
 
 `make check` builds the backend with `CHIBI_JIT_X64` and runs, on an x86-64 host:
 - every function that takes two `int`s and returns one in the backend test programs (`test/backend_programs.c`), over the same grid of inputs as the C backend's test, against the IR reference interpreter, traps included. A program the backend refuses is split into its functions, and each function that checks on its own is tried alone;
@@ -14,7 +14,7 @@ CI runs `make check` and `make encode` on GitHub's x86-64 Linux runner, with `LL
 
 `make check ARGS=-v` also names each refused program and the reason.
 
-`make cases` builds `test/arm64_test.c` with `CHIBI_JIT_X64` and runs its cases against this backend; see step 3x.6.1 below.
+`make test` at the top of the repository runs `test/jit_test.c`, the backend test cases written for arm64, against this backend on x86-64 hosts, with the address and undefined-behavior sanitizers; see steps 3x.6.1 and 3x.7.4 below.
 
 `make output` times four functions compiled by the backend against clang at `-O0` and `-O2`, with `output.c` and `reference.c` from [experiments/arm64-backend](../arm64-backend/README.md).
 
@@ -207,6 +207,16 @@ The instructions take 2.1% fewer bytes (17.50 MB), and the pool adds 413 KB for 
 - **Tests:** nothing in the tests is refused any more. 557 functions agree with the reference interpreter, and all 59 of arm64's cases pass on x86-64, adding `int128` and `mul_high_tests`. `wide_div` divides by values of 2^64 and more, signed and unsigned, and `pair_wide_call` passes a slice and two 128-bit values, so the last one goes to the stack. 24 deliberate breaks fail the check or the cases, two of them only after those tests: the carry in an addition, the swap for `>` and `<=`, the high word in equality, the trap on negation, the large constant shift, the fix for variable shifts of 64 and more, the cross products and the carry of a multiply, the sign of a remainder, the overflow of a signed division, the division's fast path, the signed product's range, sign extension, a narrowing check, the exponent and the sticky bit of a conversion to float, the remainder of a conversion from float, a constant's high word, the order of a bit count's words, the second stack word of an argument and of a parameter, and the checker's count in both of its call paths. The random programs of `differential` caught one regression on the way: the scalar shift released its count twice after it began reading counts through the 128-bit helper.
 - **Encoder.** `make encode` adds `shld`, `shrd`, `mul`, `div`, `rcl`, the ALU instructions with a stack operand and `test r8, imm8`: 69,771 instructions match `llvm-mc`. A shift by one now takes the one-byte-shorter `D1` form, as `llvm-mc` writes it.
 - **Speed.** The corpus has no 128-bit values. Its code is 0.015% smaller from the shorter shifts, and code generation took 343.1 cycles per line against 347.8, with 190.0 instructions per IR instruction against 187.5 as the compiler inlines differently around the new code.
+
+## The default on x86-64 (step 3x.7.4, 2026-11-29)
+
+- **The switch.** `src/jit.h` defines `CHIBI_JIT_X64` on x86-64 hosts unless `CHIBI_JIT_ARM64` is defined, so `make test`, the translated compiler's tests and the debugger checks now compile and run x86-64 code there. experiments/arm64-backend's bench and codehash pass `CHIBI_JIT_ARM64`, so they keep measuring and hashing arm64's code on any host: its codehash is unchanged.
+- **One test file.** `test/arm64_test.c` became `test/jit_test.c`, its suite `jit_tests`, and `make test` runs all 59 cases with whichever backend the host runs. `make cases` and its runner are gone. On x86-64 the cases now run under the address and undefined-behavior sanitizers, which found two bugs that the plain build hid:
+  - A variadic call to C sized its stack arguments before the function was emitted, from the per-value types that only emission fills in, so it read another function's: under the sanitizers' memory layout `snprintf`'s twelve arguments got a stack area too small, and one overwrote a spilled value. The classes of variadic arguments now come from the IR's types, as everywhere else. The bug dates from step 3x.6.2.
+  - A 128-bit parameter passed on the stack indexed the register table one past its end, without using the value.
+- **The translation.** `make translated` now translates the x86-64 backend into chibi. It refused `params[-1]`, a constant negative index that C allows, so the parameter list now comes with its count at index 0. The translated compiler passes the tests, including the 59 cases, and the bootstrap.
+- **macOS.** The universal test binary's x86-64 half runs under Rosetta on GitHub's Apple silicon runner, so the trap handler reads `rip` from macOS's `ucontext` there.
+- **Speed.** Unchanged: the same code on the corpus, 190.1 instructions per IR instruction.
 
 ## Against clang and gcc (2026-11-27)
 

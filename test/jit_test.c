@@ -50,7 +50,7 @@ check_text(Program *p, const char *text, bool release_fast, bool entry)
     Parser parser;
     int count = parser_parse(&parser, tokens, ntokens, nodes);
     if (count < 0) {
-        fprintf(stderr, "arm64 test: the program does not parse\n%s", text);
+        fprintf(stderr, "jit test: the program does not parse\n%s", text);
         return false;
     }
 
@@ -74,7 +74,7 @@ build(Program *p, const char *text)
         return false;
     }
     if (!jit_compile(&p->n, &p->c, CONVENTION_HOST, 0)) {
-        fprintf(stderr, "arm64 test: %s\n", p->n.error);
+        fprintf(stderr, "jit test: %s\n", p->n.error);
         return false;
     }
     return true;
@@ -87,7 +87,7 @@ decl_named(Program *p, const char *name)
     u32 id = names_intern(&p->lx.names, name, (u32)strlen(name));
     u32 decl = id <= before ? p->c.package_names[id] : 0;
     if (!decl) {
-        fprintf(stderr, "arm64 test: no function `%s`\n", name);
+        fprintf(stderr, "jit test: no function `%s`\n", name);
         abort();
     }
     return decl;
@@ -126,7 +126,11 @@ on_trap(int sig, siginfo_t *info, void *context)
     (void)info;
     ucontext_t *uc = context;
 #if defined(__x86_64__)
+#if defined(__APPLE__)
+    const u8 *at = (const u8 *)(uintptr_t)uc->uc_mcontext->__ss.__rip;
+#else
     const u8 *at = (const u8 *)(uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+#endif
     bool ud1 = sig == SIGILL && at[0] == 0x0F && at[1] == 0xB9 && at[2] == 0x40;
     trap_kind = ud1 ? at[3] : 100 + sig;
 #elif defined(__APPLE__)
@@ -511,7 +515,7 @@ rejects(const char *text)
     bool ok = count >= 0 && p.c.ndiags == 0 && !jit_compile(&p.n, &p.c, CONVENTION_HOST, 0) &&
               p.n.error && strstr(p.n.error, "supports only") != NULL;
     if (!ok) {
-        fprintf(stderr, "arm64 test: expected the backend to reject\n%s", text);
+        fprintf(stderr, "jit test: expected the backend to reject\n%s", text);
     }
     release_program(&p);
     return ok;
@@ -693,7 +697,7 @@ agree_on_grid(Program *p, const char *const *names, size_t count)
                 if (want_trap != got_trap || (!want_trap && (int64_t)want != got)) {
                     fprintf(
                         stderr,
-                        "arm64 test: %s(%lld, %lld): reference %lld (trap %d), "
+                        "jit test: %s(%lld, %lld): reference %lld (trap %d), "
                         "native %lld (trap %d)\n",
                         names[f],
                         (long long)x,
@@ -1092,7 +1096,7 @@ passes_to_c(Program *p)
                 ((I2 *)fn(p, "callS"))(CONTEXT, a, b) != (6 - off) * 100 + 1 + off) {
                 fprintf(
                     stderr,
-                    "arm64 test: a call to C with structs at (%lld, %lld)\n",
+                    "jit test: a call to C with structs at (%lld, %lld)\n",
                     (long long)a,
                     (long long)b
                 );
@@ -1350,7 +1354,7 @@ TEST_CASE(left_to_right)
                 if (got != want) {
                     fprintf(
                         stderr,
-                        "arm64 test: %s(%lld, %lld) = %lld, want %lld\n",
+                        "jit test: %s(%lld, %lld) = %lld, want %lld\n",
                         name,
                         (long long)a,
                         (long long)b,
@@ -1610,7 +1614,7 @@ matches_by_hand(Program *p, const char *const *names, size_t count, Want *rule)
                 if (got != want) {
                     fprintf(
                         stderr,
-                        "arm64 test: %s(%lld, %lld) = %lld, want %lld\n",
+                        "jit test: %s(%lld, %lld) = %lld, want %lld\n",
                         names[f],
                         (long long)a,
                         (long long)b,
@@ -2556,6 +2560,7 @@ c_h7(void *context, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, CPoin
     return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * p.x + 7 * p.y;
 }
 
+#if defined(__aarch64__)
 static u32
 count_words(Program *p, const char *name, u32 word, u32 ignored)
 {
@@ -2575,6 +2580,7 @@ keeps_context(Program *p, const char *name, u32 loads)
            count_words(p, name, WORD_PUSH_CONTEXT_FRAME, 0) == saves &&
            count_words(p, name, WORD_POP_CONTEXT_FRAME, 0) == saves;
 }
+#endif
 
 TEST_CASE(hidden_context)
 {
@@ -3374,6 +3380,7 @@ word_double(uint64_t w)
     return d;
 }
 
+#if defined(__aarch64__)
 static uint64_t
 float_pair(float lo, float hi)
 {
@@ -3382,6 +3389,7 @@ float_pair(float lo, float hi)
     memcpy(&b, &hi, sizeof b);
     return a | (uint64_t)b << 32;
 }
+#endif
 
 static int64_t
 many_value(int64_t x)
@@ -4224,7 +4232,7 @@ export_named(Program *p, const char *name)
             return native_export(&p->n, i);
         }
     }
-    fprintf(stderr, "arm64 test: `%s` is not exported\n", name);
+    fprintf(stderr, "jit test: `%s` is not exported\n", name);
     abort();
 }
 
@@ -4884,7 +4892,7 @@ TEST_CASE(bitcasts)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -4993,7 +5001,7 @@ TEST_CASE(optionals)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5037,7 +5045,7 @@ TEST_CASE(strings)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5101,7 +5109,7 @@ TEST_CASE(value_ifs)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5154,7 +5162,7 @@ TEST_CASE(string_tables)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5217,7 +5225,7 @@ TEST_CASE(struct_ifs)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5281,7 +5289,7 @@ TEST_CASE(optional_fns)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5365,7 +5373,7 @@ TEST_CASE(rest_args)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5414,7 +5422,7 @@ TEST_CASE(inline_marks)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5459,7 +5467,7 @@ TEST_CASE(asserts)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5487,7 +5495,7 @@ TEST_CASE(targets)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5530,7 +5538,7 @@ TEST_CASE(release_fast)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -5561,7 +5569,7 @@ vector_runs_agree(const char *text, const VectorRun *runs, size_t n, bool releas
         return false;
     }
     if (!jit_compile(&p.n, &p.c, CONVENTION_HOST, 0)) {
-        fprintf(stderr, "arm64 test: %s\n", p.n.error);
+        fprintf(stderr, "jit test: %s\n", p.n.error);
         return false;
     }
     bool ok = true;
@@ -5572,7 +5580,7 @@ vector_runs_agree(const char *text, const VectorRun *runs, size_t n, bool releas
         if (trap != r->trap || (!trap && got != r->want)) {
             fprintf(
                 stderr,
-                "arm64 test: %s(%lld, %lld, %lld) gave %lld (trap %d), want "
+                "jit test: %s(%lld, %lld, %lld) gave %lld (trap %d), want "
                 "%lld (trap %d)\n",
                 r->name,
                 (long long)r->args[0],
@@ -5617,7 +5625,7 @@ vector_grid_agrees(Program *p, const GridFunction *g)
                 if (trap || (((u64)got ^ want) & mask)) {
                     fprintf(
                         stderr,
-                        "arm64 test: %s(%lld, %lld, %lld, %lld) gave %llu "
+                        "jit test: %s(%lld, %lld, %lld, %lld) gave %llu "
                         "(trap %d), want %llu\n",
                         g->name,
                         (long long)a,
@@ -6294,7 +6302,7 @@ TEST_CASE(int128)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -6354,7 +6362,7 @@ TEST_CASE(string_views)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -6411,7 +6419,7 @@ TEST_CASE(tuples)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -6469,7 +6477,7 @@ TEST_CASE(named_results)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -6535,7 +6543,7 @@ TEST_CASE(defers)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -6624,7 +6632,7 @@ TEST_CASE(value_optionals)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -6700,7 +6708,7 @@ TEST_CASE(stored_optionals)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -6775,7 +6783,7 @@ TEST_CASE(optional_branches)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -6972,7 +6980,7 @@ TEST_CASE(error_unions)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -6999,7 +7007,7 @@ TEST_CASE(wide_error_codes)
         int64_t got = 0;
         int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
         if (trap != t.trap || (!trap && got != t.want)) {
-            fprintf(stderr, "arm64 test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
             REQUIRE(false);
         }
     }
@@ -7033,7 +7041,7 @@ TEST_CASE(top_level_code)
     return true;
 }
 
-TEST_SUITE(arm64_tests)
+TEST_SUITE(jit_tests)
 {
     catch_traps();
     RUN_TEST_CASE(hidden_context);
@@ -7099,6 +7107,6 @@ TEST_SUITE(arm64_tests)
 
 #else
 
-TEST_SUITE(arm64_tests) {}
+TEST_SUITE(jit_tests) {}
 
 #endif

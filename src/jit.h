@@ -3,6 +3,10 @@
 
 #include "native.h"
 
+#if !defined(CHIBI_JIT_X64) && !defined(CHIBI_JIT_ARM64) && defined(__x86_64__)
+#define CHIBI_JIT_X64
+#endif
+
 typedef enum
 {
     CONVENTION_AAPCS64,
