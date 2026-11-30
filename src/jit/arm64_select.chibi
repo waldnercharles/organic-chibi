@@ -1213,7 +1213,7 @@ fn index_address(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
     base := e.ir.types[e.fn.first +% a]
     p := fetch(e, a, X16)
     r := fetch_index(e, b, X17)
-    if t.kinds[base] == TYPE_POINTER {
+    if check_index_checked(e.c, base) {
         compare_imm(e, r, t.arg1[t.arg0[base]], SF, false)
         trap_if(e, COND_HS, TRAP_BOUNDS)
     }

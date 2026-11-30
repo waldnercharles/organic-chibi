@@ -843,7 +843,7 @@ fn put_index(s: *Source, i: u32, type: u32, a: u32, b: u32) {
     }
     assert(a & IR_CONST == 0)
     base := c_source_value_type(s, a)
-    if c.types.kinds[base] == TYPE_POINTER {
+    if check_index_checked(c, base) {
         n := c.types.arg1[c.types.arg0[base]]
         put_line(s, "if ((uint64_t)%o >= %U) %T;", u64(b), n, TRAP_BOUNDS)
     }

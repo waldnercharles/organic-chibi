@@ -276,6 +276,42 @@ TEST_CASE(writes_assumptions)
     return true;
 }
 
+static u32
+bounds_checks(const char *source, bool release_fast)
+{
+    char *text = NULL;
+    size_t len = 0;
+    FILE *out = open_memstream(&text, &len);
+    assert(out);
+    Package p;
+    bool ok = check_files(&p, &source, (const char *const[]){ "a" }, 1, NULL, release_fast) &&
+              c_source_package(out, &p.c, "b_") == NULL;
+    release(&p);
+    fclose(out);
+
+    char trap[32];
+    snprintf(trap, sizeof trap, "chibi_trap(%d)", TRAP_BOUNDS);
+    u32 n = ok ? count_text(text, trap) : 1000;
+    free(text);
+    return n;
+}
+
+TEST_CASE(drops_enum_bounds_in_release_fast)
+{
+    const char *source = "enum Suit: u8 { clubs, hearts }\n"
+                         "const ranks: [Suit]int = .[3, 7]\n"
+                         "const plain: [2]int = .[5, 9]\n"
+                         "export fn rank(s: Suit) -> int {\n"
+                         "    return ranks[s]\n"
+                         "}\n"
+                         "export fn pick(i: int) -> int {\n"
+                         "    return plain[i]\n"
+                         "}\n";
+    REQUIRE(bounds_checks(source, false) == 2);
+    REQUIRE(bounds_checks(source, true) == 1);
+    return true;
+}
+
 static const char INT128_FORMS[] = "import \"std/bits\"\n"
                                    "\n"
                                    "fn to_wide(v: [2]u64) -> u128 {\n"
@@ -510,7 +546,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 505,
+    GRID_FUNCTIONS = 507,
 };
 
 typedef struct
@@ -2372,6 +2408,7 @@ TEST_SUITE(c_source_tests)
     RUN_TEST_CASE(emits_doubling_structs);
     RUN_TEST_CASE(writes_inline_marks);
     RUN_TEST_CASE(writes_assumptions);
+    RUN_TEST_CASE(drops_enum_bounds_in_release_fast);
     RUN_TEST_CASE(writes_128_bit_forms);
     RUN_TEST_CASE(writes_target_guards);
     RUN_TEST_CASE(writes_layouts);

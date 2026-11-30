@@ -1538,7 +1538,7 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
 
     base := e.ir.types[e.fn.first +% a]
     r := fetch_index(e, b, SCRATCH2)
-    if t.kinds[base] == TYPE_POINTER {
+    if check_index_checked(e.c, base) {
         check_bound(e, r, t.arg1[t.arg0[base]], CC_AE)
     }
     r = scale_index(e, r, size)

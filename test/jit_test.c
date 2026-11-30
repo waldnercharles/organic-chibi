@@ -2073,11 +2073,14 @@ TEST_CASE(enum_tables)
     REQUIRE(call_i2((I2 *)fn(&p, "e2"), 9, 1, &got) == 0 && got == 10);
     REQUIRE(call_i2((I2 *)fn(&p, "e2"), 70000, 0, &got) == TRAP_RANGE);
     REQUIRE(call_i2((I2 *)fn(&p, "e3"), 300, 0, &got) == TRAP_RANGE);
+    REQUIRE(call_i2((I2 *)fn(&p, "e4"), 2, 1, &got) == 0 && got == 1110);
+    REQUIRE(call_i2((I2 *)fn(&p, "e5"), 0, 0, &got) == 0 && got == 1);
+    REQUIRE(call_i2((I2 *)fn(&p, "e5"), 1, 0, &got) == 0 && got == 3);
 
     IrReference ref;
     ir_reference_init(&ref, &p.c);
     static const int64_t bs[] = { -1, 0, 5 };
-    for (int f = 0; f <= 3; f++) {
+    for (int f = 0; f <= 5; f++) {
         char name[8];
         snprintf(name, sizeof name, "e%d", f);
         u32 decl = decl_named(&p, name);

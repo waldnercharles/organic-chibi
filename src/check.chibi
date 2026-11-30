@@ -1017,6 +1017,10 @@ fn has_slow_store(c: *Checker, type: u32) -> bool {
     return 2 *% check_type_size(c, c.types.arg0[type])
 }
 
+export fn check_index_checked(c: *Checker, base: u32) -> bool {
+    return c.types.kinds[base] == TYPE_POINTER and !(c.release_fast and c.types.indexes[c.types.arg0[base]] != 0)
+}
+
 export fn check_type_size(c: *Checker, type: u32) -> u64 {
     t := &c.types
     switch t.kinds[type] {
@@ -3651,6 +3655,15 @@ fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operan
     type := unify(c, file, token, &a, &b)
     if type == TYPE_ID_NONE {
         return poison
+    }
+    if i32(cls) == OP_COMPARE and c.types.kinds[type] == TYPE_ENUM {
+        backing := scalar_type(c, type)
+        a = from_enum(c, file, token, a, backing)
+        b = from_enum(c, file, token, b, backing)
+        if a.type == TYPE_ID_NONE or b.type == TYPE_ID_NONE {
+            return poison
+        }
+        type = backing
     }
     if !applies(c, cls, type) {
         return lanewise(c, file, token, kind, type, a, b)

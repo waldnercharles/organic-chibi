@@ -61,7 +61,7 @@ build/kinds.chibi: build/generate
 build/kinds.h: build/kinds.chibi
 
 build/chibi.c: build/chibi0 $(CHIBI) $($(BACKEND))
-	@build/chibi0 c -o $@ $(CHIBI) $($(BACKEND))
+	@build/chibi0 c --release-fast -o $@ $(CHIBI) $($(BACKEND))
 
 build/chibi: build/chibi.c $(C_ONLY)
 	@$(CC) $(FAST) -fno-lto -w -g -o $@ build/chibi.c $(C_ONLY)
@@ -99,7 +99,8 @@ bootstrap: build/chibi
 	@$(CC) $(SAFE) -w -o build/chibi-2 build/chibi.2.c $(C_ONLY)
 	@build/chibi-2 c -o build/chibi.3.c $(CHIBI) $($(BACKEND))
 	@cmp build/chibi.2.c build/chibi.3.c
-	@cmp -s build/chibi.c build/chibi.2.c || echo "bootstrap: $(SEED) is older than the source"
+	@build/chibi0 c -o build/chibi.0.c $(CHIBI) $($(BACKEND))
+	@cmp -s build/chibi.0.c build/chibi.2.c || echo "bootstrap: $(SEED) is older than the source"
 	@echo "bootstrap: passed ($(TARGET))"
 ifneq ($(QEMU),)
 	@build/chibi c --target arm64-linux -o build/chibi-arm64.2.c $(CHIBI) $(arm64)
