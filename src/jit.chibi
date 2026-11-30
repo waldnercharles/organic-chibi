@@ -62,7 +62,7 @@ struct Open {
     span: u32,
     stub: u32,
     min: u64,
-    kind: u8,
+    kind: IrKind,
     result: u8,
     result2: u8,
     dead_else: bool,
@@ -626,18 +626,18 @@ fn result(e: *Emit, v: u32, info: u8) -> u32 {
     if v +% 1 < e.fn.count {
         at := e.fn.first +% v +% 1
         kind := e.ir.kinds[at]
-        if i32(kind) == IR_STORE and e.ir.bs[at] == v {
+        if kind == .store and e.ir.bs[at] == v {
             h := e.slot_regs!![e.ir.as[at]]
             if u32(h) != NO_REG and !aliased(e, u32(h)) {
                 add_alias(e, v, u32(h), info)
                 return bitcast(u32, i32(h) & 31)
             }
-        } else if ALIAS_ARGUMENTS != 0 and i32(kind) == IR_RET and e.ir.as[at] == v and e.ir.types[at] != TYPE_ID_VOID {
+        } else if ALIAS_ARGUMENTS != 0 and kind == .ret and e.ir.as[at] == v and e.ir.types[at] != TYPE_ID_VOID {
             add_alias(e, v, if jit_is_float(info) then 32 else 0, info)
             return 0
-        } else if ALIAS_ARGUMENTS != 0 and (i32(kind) == IR_CALL or i32(kind) == IR_CALL_C) {
+        } else if ALIAS_ARGUMENTS != 0 and (kind == .call or kind == .call_c) {
             args := e.ir.extra + e.fn.first_extra + e.ir.bs[at]
-            ints: u32 = if i32(kind) == IR_CALL then FIRST_INT_ARG else 0
+            ints: u32 = if kind == .call then FIRST_INT_ARG else 0
             fl := jit_is_float(info)
             same := if fl then 0 else ints
             {
@@ -763,14 +763,14 @@ fn arm_end(e: *Emit, i: u32) -> u32 {
         k := i +% 1
         while true {
             kind := kinds[k]
-            if i32(kind) == IR_BLOCK or i32(kind) == IR_LOOP or i32(kind) == IR_IF or i32(kind) == IR_SWITCH {
+            if kind == .block or kind == .loop or kind == .if or kind == .switch {
                 depth +%= 1
-            } else if i32(kind) == IR_END {
+            } else if kind == .end {
                 if depth == 0 {
                     return k
                 }
                 depth -%= 1
-            } else if i32(kind) == IR_ELSE and depth == 0 {
+            } else if kind == .else and depth == 0 {
                 return k
             }
             k +%= 1
@@ -859,7 +859,7 @@ fn pin_by_weight(e: *Emit, fl: bool, list: ?[*]u32, n: u32, cheap: u32, callee: 
 }
 
 fn frame_align(c: *Checker, type: u32) -> u32 {
-    lanes := i32(c.types.kinds[type]) == TYPE_ARRAY and i32(c.types.kinds[c.types.arg0[type]]) == TYPE_INT and (check_type_size(c, type) == 16 or check_type_size(c, type) == 64)
+    lanes := c.types.kinds[type] == TYPE_ARRAY and c.types.kinds[c.types.arg0[type]] == TYPE_INT and (check_type_size(c, type) == 16 or check_type_size(c, type) == 64)
     return if lanes then 16 else check_type_align(c, type)
 }
 
@@ -943,7 +943,7 @@ fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
 
 @noinline fn bind_c(e: *Emit, n: *Native, decl: u32) -> bool {
     name := names_get(e.c.names, e.c.decls.names[decl])
-    global := i32(e.c.decls.kinds[decl]) == DECL_VAR
+    global := e.c.decls.kinds[decl] == DECL_VAR
     symbol: [256]u8 = undefined
     if u64(name.len) >= mem.size_of([256]u8) {
         e.as.error = if global then "the name of an `extern` global is longer than 255 bytes" else "the name of an `extern fn` is longer than 255 bytes"
@@ -976,19 +976,19 @@ fn frames_lanes(e: *Emit, v: u32) -> bool {
     }
     at := e.fn.first +% v +% 1
     kind := e.ir.kinds[at]
-    return (i32(kind) == IR_LOAD_AT or i32(kind) == IR_STORE_AT) and e.ir.as[at] == v and jit_is_vector(e.info[e.ir.types[at]])
+    return (kind == .load_at or kind == .store_at) and e.ir.as[at] == v and jit_is_vector(e.info[e.ir.types[at]])
 }
 
 fn reads_lanes_next(e: *Emit, v: u32) -> bool {
     at := e.fn.first +% v +% 1
     end := e.fn.first +% e.fn.count
-    while at < end and (i32(e.ir.kinds[at]) == IR_ADDR or i32(e.ir.kinds[at]) == IR_FIELD or i32(e.ir.kinds[at]) == IR_INDEX) {
+    while at < end and (e.ir.kinds[at] == .addr or e.ir.kinds[at] == .field or e.ir.kinds[at] == .index) {
         at +%= 1
     }
     if at >= end {
         return false
     }
-    if i32(e.ir.kinds[at]) == IR_CALL {
+    if e.ir.kinds[at] == .call {
         args := e.ir.extra + e.fn.first_extra + e.ir.bs[at]
         {
             k: u32 = 1
@@ -1004,11 +1004,11 @@ fn reads_lanes_next(e: *Emit, v: u32) -> bool {
     if !jit_is_vector(e.info[e.ir.types[at]]) {
         return false
     }
-    switch i32(e.ir.kinds[at]) {
-        IR_STORE, IR_EXIT => {
+    switch e.ir.kinds[at] {
+        .store, .exit => {
             return e.ir.bs[at] == v
         }
-        IR_LOAD, IR_LOAD_AT, IR_SPLAT, IR_END => {
+        .load, .load_at, .splat, .end => {
             return false
         }
         _ => {
@@ -1065,7 +1065,7 @@ fn transfer_home(e: *Emit) -> u32 {
 fn start_arm(e: *Emit, i: u32) {
     o := &e.open!![e.nopen -% 1]
     before := e.ir.kinds[e.fn.first +% i -% 1]
-    if i32(before) != IR_RET and i32(before) != IR_EXIT and i32(before) != IR_REPEAT {
+    if before != .ret and before != .exit and before != .repeat {
         jump_later(&e.as, &o.ends)
     }
     e.arm_at = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.arm_at), &e.arms_cap, e.narms +% 1, mem.size_of(u32)))
@@ -1277,8 +1277,8 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
             if i32(e.info[type]) & INFO_UNSUPPORTED != 0 {
                 break
             }
-            sw486: switch i32(kind) {
-                IR_LOAD => {
+            sw486: switch kind {
+                .load => {
                     {
                         st := slot_type(e, a)
                         if u32(e.slot_regs!![a]) != NO_REG {
@@ -1290,7 +1290,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         break sw486
                     }
                 }
-                IR_STORE => {
+                .store => {
                     {
                         h := e.slot_regs!![a]
                         if u32(h) != NO_REG {
@@ -1301,7 +1301,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         break sw486
                     }
                 }
-                IR_ADDR => {
+                .addr => {
                     if (if a < 32 then e.by_ref >> a & 1 else if a < fn_.nparams and e.slots[a].type != slot_type(e, a) then u32(1) else u32(0)) != 0 {
                         param_address(e, i, a, e.info[type])
                         break sw486
@@ -1313,142 +1313,142 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     }
                     sp_address(&e.as, result(e, i, e.info[type]), e.slot_offsets!![a])
                 }
-                IR_DATA => {
+                .data => {
                     data_address(e, i, type, a)
                 }
-                IR_GLOBAL => {
+                .global => {
                     global_address(e, i, type, a)
                 }
-                IR_C_GLOBAL => {
+                .c_global => {
                     c_global_address(e, i, type, b, n)
                 }
-                IR_CALLBACK => {
+                .callback => {
                     callback_address(e, i, type, a, b, n)
                 }
-                IR_LOAD_AT => {
+                .load_at => {
                     select_load_at(e, i, type, a)
                 }
-                IR_INDEX => {
+                .index => {
                     index_address(e, i, type, a, b)
                 }
-                IR_FIELD => {
+                .field => {
                     offset_address(e, i, e.info[type], a, check_field_offset(e.c, b))
                 }
-                IR_INDEX_LEN => {
+                .index_len => {
                     index_len(e, i, type, a, b)
                 }
-                IR_SLICE, IR_SLICE_FROM => {
+                .slice, .slice_from => {
                     slice(e, i, kind, type, a, b)
                 }
-                IR_SECOND => {}
-                IR_COPY => {
+                .second => {}
+                .copy => {
                     copy_memory(e, type, a, b)
                 }
-                IR_ZERO => {
+                .zero => {
                     zero_memory(e, type, a)
                 }
-                IR_STORE_AT => {
+                .store_at => {
                     select_store_at(e, type, a, b)
                 }
-                IR_STORE_PAIR => {
+                .store_pair => {
                     if check_is_flag_optional(e.c, type) {
                         store_flagged(e, type, a, b)
                         break sw486
                     }
                     select_store_pair(e, a, b)
                 }
-                IR_ADD, IR_SUB, IR_ADD_WRAP, IR_SUB_WRAP => {
+                .add, .sub, .add_wrap, .sub_wrap => {
                     add_sub(e, i, kind, type, a, b)
                 }
-                IR_MUL, IR_MUL_WRAP => {
+                .mul, .mul_wrap => {
                     multiply(e, i, kind, type, a, b)
                 }
-                IR_DIV, IR_REM => {
+                .div, .rem => {
                     divide(e, i, kind, type, a, b)
                 }
-                IR_AND, IR_OR, IR_XOR => {
+                .and, .or, .xor => {
                     select_bitwise(e, i, kind, type, a, b)
                 }
-                IR_SHL, IR_SHR => {
+                .shl, .shr => {
                     select_shift(e, i, kind, type, a, b)
                 }
-                IR_NEG, IR_NEG_WRAP, IR_NOT, IR_BIT_NOT => {
+                .neg, .neg_wrap, .not, .bit_not => {
                     select_unary(e, i, kind, type, a)
                 }
-                IR_TRAILING_ZEROS, IR_LEADING_ZEROS, IR_COUNT_ONES => {
+                .trailing_zeros, .leading_zeros, .count_ones => {
                     count_bits(e, i, kind, type, a)
                 }
-                IR_EQ, IR_NE, IR_LT, IR_LE, IR_GT, IR_GE => {
+                .eq, .ne, .lt, .le, .gt, .ge => {
                     compare(e, i, kind, type, a, b)
                 }
-                IR_ADD_OVERFLOWS, IR_SUB_OVERFLOWS, IR_MUL_OVERFLOWS => {
+                .add_overflows, .sub_overflows, .mul_overflows => {
                     test_overflow(e, i, kind, type, a, b)
                 }
-                IR_CONVERT => {
+                .convert => {
                     select_convert(e, i, type, a)
                 }
-                IR_NARROW => {
+                .narrow => {
                     select_narrow(e, i, type, a)
                 }
-                IR_TRUNCATE => {
+                .truncate => {
                     truncate_to(e, i, type, a)
                 }
-                IR_BITCAST => {
+                .bitcast => {
                     bitcast_to(e, i, type, a)
                 }
-                IR_CHECK_ALIGN => {
+                .check_align => {
                     check_align(e, i, type, a, b)
                 }
-                IR_CHECK_NIL => {
+                .check_nil => {
                     check_nil(e, i, type, a)
                 }
-                IR_CALL => {
+                .call => {
                     select_call(e, i, type, a, b, n, FIRST_INT_ARG)
                 }
-                IR_CALL_C => {
+                .call_c => {
                     call_c(e, i, type, a, b, n)
                 }
-                IR_DROP => {
+                .drop => {
                     release(e, a)
                 }
-                IR_PREFETCH => {
+                .prefetch => {
                     prefetch_at(e, a)
                 }
-                IR_ASSERT => {
+                .assert => {
                     check_assert(e, a)
                 }
-                IR_ASSUME => {
+                .assume => {
                     release(e, a)
                 }
-                IR_RET => {
+                .ret => {
                     select_return_value(e, type, a, b)
                     if i +% 1 < fn_.count {
                         jump_later(&e.as, &e.epilogue)
                     }
                 }
-                IR_BLOCK, IR_LOOP, IR_IF => {
+                .block, .loop, .if => {
                     {
                         e.open = bitcast(?[*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen +% 1, mem.size_of(Open)))
-                        if i32(kind) == IR_IF and a & IR_CONST != 0 {
+                        if kind == .if and a & IR_CONST != 0 {
                             assert(type == TYPE_ID_NONE)
                             if jit_constant_bits(e, a) != 0 {
                                 e.open!![e.nopen] = Open.{
                                     .target = i,
-                                    .kind = IR_IF,
+                                    .kind = .if,
                                     .dead_else = true,
                                 }
                                 e.nopen +%= 1
                                 break sw486
                             }
                             i = arm_end(e, i)
-                            if i32(ir.kinds[first +% i]) == IR_ELSE {
-                                e.open!![e.nopen] = Open.{ .target = i, .kind = IR_BLOCK }
+                            if ir.kinds[first +% i] == .else {
+                                e.open!![e.nopen] = Open.{ .target = i, .kind = .block }
                                 e.nopen +%= 1
                             }
                             break sw486
                         }
 
-                        if i32(kind) == IR_IF and e.fused != a {
+                        if kind == .if and e.fused != a {
                             r := fetch(e, a, SCRATCH)
                             release(e, a)
                             spill_all(e)
@@ -1460,11 +1460,11 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         }
 
                         spill_all(e)
-                        if i32(kind) == IR_LOOP {
+                        if kind == .loop {
                             align_loop(&e.as)
                         }
                         o := Open.{ .target = i, .start = here(&e.as), .kind = kind, .result = NO_REG }
-                        if i32(kind) == IR_IF {
+                        if kind == .if {
                             skip_unless_flags(&e.as, &o.skip, e.fused_cond)
                             e.fused = NO_VALUE
                         }
@@ -1473,7 +1473,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         break sw486
                     }
                 }
-                IR_ELSE => {
+                .else => {
                     {
                         o := &e.open!![e.nopen -% 1]
                         if o.dead_else {
@@ -1492,15 +1492,15 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         break sw486
                     }
                 }
-                IR_END => {
+                .end => {
                     {
                         e.nopen -%= 1
                         o := e.open!![e.nopen]
                         if type != TYPE_ID_NONE {
                             fl := jit_is_float(e.info[type])
-                            if i32(o.kind) == IR_IF and jit_is_pair(e, type) {
+                            if o.kind == .if and jit_is_pair(e, type) {
                                 jit_end_pair(e, &o, i, type, a, b)
-                            } else if i32(o.kind) == IR_IF {
+                            } else if o.kind == .if {
                                 move_into(e, u32(o.result), a, fl)
                             } else if u32(o.result) == NO_REG {
                                 o.result = u8(take_reg(e, fl) & 255)
@@ -1516,39 +1516,39 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         }
                         patch(&e.as, o.skip, here(&e.as))
                         patch(&e.as, o.ends, here(&e.as))
-                        if i32(o.kind) == IR_SWITCH {
+                        if o.kind == .switch {
                             finish_switch(e, &o)
                         }
                         break sw486
                     }
                 }
-                IR_EXIT => {
+                .exit => {
                     {
                         o := find_open(e, a)
                         if type != TYPE_ID_NONE {
                             hand_over(e, o!!, type, b)
                         }
-                        falls := i +% 1 < fn_.count and i32(ir.kinds[first +% i +% 1]) == IR_END and o == &e.open!![e.nopen -% 1]
+                        falls := i +% 1 < fn_.count and ir.kinds[first +% i +% 1] == .end and o == &e.open!![e.nopen -% 1]
                         if !falls {
                             jump_later(&e.as, &o!!.ends)
                         }
                         break sw486
                     }
                 }
-                IR_REPEAT => {
+                .repeat => {
                     {
                         jump_back(&e.as, find_open(e, a)!!.start)
                         break sw486
                     }
                 }
-                IR_NOP => {}
-                IR_SWITCH => {
+                .nop => {}
+                .switch => {
                     select_open_switch(e, i, type, a, b)
                 }
-                IR_CASE => {
+                .case => {
                     start_arm(e, i)
                 }
-                _ => {
+                .splat, .lookup, .top_bits => {
                     assert(false)
                 }
             }
@@ -1570,7 +1570,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
         i +%= 1
     }
 
-    if fn_.count == 0 or i32(ir.kinds[fn_.first +% fn_.count -% 1]) != IR_RET {
+    if fn_.count == 0 or ir.kinds[fn_.first +% fn_.count -% 1] != .ret {
         jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
     }
     return finish_function(e, code)

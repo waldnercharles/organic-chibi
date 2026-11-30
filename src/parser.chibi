@@ -11,7 +11,7 @@ const PREC_MUL := 6
 const MAX_DIMS := 4
 
 struct Nodes {
-    kinds: [*]u8,
+    kinds: [*]NodeKind,
     tokens: [*]u32,
     top_ends: [*]u32,
 }
@@ -32,73 +32,73 @@ struct Parser {
 
 struct BinaryOp {
     prec: u8,
-    node: u8,
-    marker: u8,
+    node: NodeKind,
+    marker: NodeKind,
 }
 
 struct BindingNodes {
-    inferred: u8,
-    typed: u8,
-    typed_value: u8,
+    inferred: NodeKind,
+    typed: NodeKind,
+    typed_value: NodeKind,
     allows_undefined: bool,
 }
 
-const array_nodes: [5]u8 = .[
-    NODE_NONE, NODE_ARRAY_TYPE, NODE_ARRAY2_TYPE, NODE_ARRAY3_TYPE, NODE_ARRAY4_TYPE,
+const array_nodes: [5]NodeKind = .[
+    NodeKind.none, .array_type, .array2_type, .array3_type, .array4_type,
 ]
 
-const slice_nodes: [2][2]u32 = .[
-    .[NODE_SLICE_TO, NODE_SLICE_TO_INCLUSIVE],
-    .[NODE_SLICE, NODE_SLICE_INCLUSIVE],
+const slice_nodes: [2][2]NodeKind = .[
+    .[.slice_to, .slice_to_inclusive],
+    .[.slice, .slice_inclusive],
 ]
 
 const var_nodes := BindingNodes.{
-    .inferred = NODE_VAR_INIT,
-    .typed = NODE_VAR_TYPE,
-    .typed_value = NODE_VAR_TYPE_INIT,
+    .inferred = .var_init,
+    .typed = .var_type,
+    .typed_value = .var_type_init,
     .allows_undefined = true,
 }
 
 const param_nodes := BindingNodes.{
-    .inferred = NODE_PARAM_INIT,
-    .typed = NODE_PARAM_TYPE,
-    .typed_value = NODE_PARAM_TYPE_INIT,
+    .inferred = .param_init,
+    .typed = .param_type,
+    .typed_value = .param_type_init,
     .allows_undefined = false,
 }
 
 const const_nodes := BindingNodes.{
-    .inferred = NODE_CONST_INIT,
-    .typed = NODE_NONE,
-    .typed_value = NODE_CONST_TYPE_INIT,
+    .inferred = .const_init,
+    .typed = .none,
+    .typed_value = .const_type_init,
     .allows_undefined = false,
 }
 
 const member_nodes := BindingNodes.{
-    .inferred = NODE_MEMBER_INIT,
-    .typed = NODE_MEMBER_TYPE,
-    .typed_value = NODE_MEMBER_TYPE_INIT,
+    .inferred = .member_init,
+    .typed = .member_type,
+    .typed_value = .member_type_init,
     .allows_undefined = true,
 }
 
 fn parser_fail(p: *Parser, msg: [*]u8) {
     if p.error == nil {
-        kind := u32(p.tokens.kinds[p.pos])
-        p.error = if kind == TK_ANDAND then "use `and` instead of `&&`" else if kind == TK_OROR then "use `or` instead of `||`" else msg
+        kind := p.tokens.kinds[p.pos]
+        p.error = if kind == .andand then "use `and` instead of `&&`" else if kind == .oror then "use `or` instead of `||`" else msg
         p.error_pos = p.tokens.starts[p.pos]
     }
     p.pos = p.end
 }
 
-fn parser_emit(p: *Parser, kind: u32, token: i32) {
+fn parser_emit(p: *Parser, kind: NodeKind, token: i32) {
     count := p.count
     kinds := p.out.kinds
     p.out.tokens[count] = bitcast(u32, token)
     p.count = count + 1
-    kinds[count] = u8(kind & 255)
+    kinds[count] = kind
 }
 
-fn expect(p: *Parser, kind: u32, msg: [*]u8) {
-    if u32(p.tokens.kinds[p.pos]) != kind {
+fn expect(p: *Parser, kind: TokenKind, msg: [*]u8) {
+    if p.tokens.kinds[p.pos] != kind {
         parser_fail(p, msg)
         return
     }
@@ -120,38 +120,38 @@ fn starts_line(p: *Parser) -> bool {
 
 @inline fn mark_item(p: *Parser) {
     last := &p.out.kinds[p.count - 1]
-    if i32(last.*) == NODE_LABELED_VALUE {
-        last.* = NODE_LABELED_ITEM
-    } else if i32(last.*) == NODE_VALUE_SWITCH {
-        last.* = NODE_SWITCH_ITEM
-    } else if i32(last.*) == NODE_VALUE_IF {
-        last.* = NODE_VALUE_IF_ITEM
+    if last.* == .labeled_value {
+        last.* = .labeled_item
+    } else if last.* == .value_switch {
+        last.* = .switch_item
+    } else if last.* == .value_if {
+        last.* = .value_if_item
     }
 }
 
-@inline fn parse_items(p: *Parser, close: u32) -> void {
-    while u32(p.tokens.kinds[p.pos]) != close {
+@inline fn parse_items(p: *Parser, close: TokenKind) -> void {
+    while p.tokens.kinds[p.pos] != close {
         at := p.pos
         kinds := p.tokens.kinds
-        if i32(kinds[at]) == TK_PERIOD and lexer_kind_has_id(u32(kinds[at + 1])) and i32(kinds[at + 2]) == TK_EQ {
-            parser_emit(p, NODE_ARG_NAME, at + 1)
-            parser_emit(p, NODE_VALUE, at + 2)
+        if kinds[at] == .period and lexer_kind_has_id(kinds[at + 1]) and kinds[at + 2] == .eq {
+            parser_emit(p, .arg_name, at + 1)
+            parser_emit(p, .value, at + 2)
             p.pos += 3
             parse_binary(p, PREC_OR)
-            parser_emit(p, NODE_NAMED_ARG, at)
+            parser_emit(p, .named_arg, at)
         } else {
             parse_binary(p, PREC_OR)
             mark_item(p)
         }
 
-        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+        if p.tokens.kinds[p.pos] != .comma {
             return
         }
         p.pos += 1
     }
 }
 
-fn parse_literal(p: *Parser, node: u32, start: u32, close: u32) {
+fn parse_literal(p: *Parser, node: NodeKind, start: NodeKind, close: TokenKind) {
     if !descend(p) {
         return
     }
@@ -165,8 +165,8 @@ fn parse_literal(p: *Parser, node: u32, start: u32, close: u32) {
     p.brackets -= 1
     p.depth -= 1
 
-    if u32(p.tokens.kinds[p.pos]) != close {
-        parser_fail(p, if close == TK_RBRACE then "expected `,` or `}`" else "expected `,` or `]`")
+    if p.tokens.kinds[p.pos] != close {
+        parser_fail(p, if close == .rbrace then "expected `,` or `}`" else "expected `,` or `]`")
         return
     }
     pos_old2 := p.pos
@@ -180,7 +180,7 @@ fn parse_indices(p: *Parser) -> i32 {
         parse_binary(p, PREC_OR)
         n += 1
 
-        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+        if p.tokens.kinds[p.pos] != .comma {
             return n
         }
         if n == MAX_DIMS {
@@ -192,117 +192,117 @@ fn parse_indices(p: *Parser) -> i32 {
 }
 
 @noinline fn parse_slice(p: *Parser, at: i32, has_start: bool) -> void {
-    inclusive := i32(p.tokens.kinds[p.pos]) == TK_RANGE_INCLUSIVE
+    inclusive := p.tokens.kinds[p.pos] == .range_inclusive
     p.pos += 1
-    if has_start and !inclusive and i32(p.tokens.kinds[p.pos]) == TK_RBRACK {
+    if has_start and !inclusive and p.tokens.kinds[p.pos] == .rbrack {
         p.pos += 1
-        parser_emit(p, NODE_SLICE_FROM, at)
+        parser_emit(p, .slice_from, at)
         return
     }
 
     parse_binary(p, PREC_OR)
-    expect(p, TK_RBRACK, "expected `]`")
+    expect(p, .rbrack, "expected `]`")
     parser_emit(p, slice_nodes[if has_start then 1 else 0][if inclusive then 1 else 0], at)
 }
 
 fn names_error_set(p: *Parser, period: i32) -> bool {
     last := p.count - 1
-    return i32(p.out.kinds[last]) == NODE_NAME and p.out.tokens[last] == bitcast(u32, period - 1) and p.tokens.ids[period - 1] == NAME_ERROR
+    return p.out.kinds[last] == .name and p.out.tokens[last] == bitcast(u32, period - 1) and p.tokens.ids[period - 1] == NAME_ERROR
 }
 
 @noinline fn parse_error_set(p: *Parser) {
-    p.out.kinds[p.count - 1] = NODE_ERROR_SET_START
+    p.out.kinds[p.count - 1] = .error_set_start
     p.pos += 2
     while true {
-        if !lexer_kind_has_id(u32(p.tokens.kinds[p.pos])) {
+        if !lexer_kind_has_id(p.tokens.kinds[p.pos]) {
             parser_fail(p, "expected an error name")
             return
         }
         pos_old := p.pos
         p.pos += 1
-        parser_emit(p, NODE_ERROR_NAME, pos_old)
-        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+        parser_emit(p, .error_name, pos_old)
+        if p.tokens.kinds[p.pos] != .comma {
             break
         }
         p.pos += 1
-        if i32(p.tokens.kinds[p.pos]) == TK_RBRACE {
+        if p.tokens.kinds[p.pos] == .rbrace {
             break
         }
     }
 
-    if i32(p.tokens.kinds[p.pos]) != TK_RBRACE {
+    if p.tokens.kinds[p.pos] != .rbrace {
         parser_fail(p, "expected `,` or `}`")
         return
     }
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_ERROR_SET, pos_old)
+    parser_emit(p, .error_set, pos_old)
 }
 
 fn parse_postfix(p: *Parser) -> void {
     while true {
         at := p.pos
-        kind := u32(p.tokens.kinds[at])
-        if kind < TK_LPAREN or kind > TK_COLON {
+        kind := p.tokens.kinds[at]
+        if u8(kind) < u8(TokenKind.lparen) or u8(kind) > u8(TokenKind.colon) {
             return
         }
 
         sw50: switch kind {
-            TK_PERIOD => {
+            .period => {
                 if p.in_arm and p.brackets == 0 and starts_line(p) {
                     return
                 }
-                if i32(p.tokens.kinds[at + 1]) == TK_LBRACE {
+                if p.tokens.kinds[at + 1] == .lbrace {
                     if names_error_set(p, at) {
                         parse_error_set(p)
                     } else {
-                        parse_literal(p, NODE_LITERAL, NODE_LITERAL_START, TK_RBRACE)
+                        parse_literal(p, .literal, .literal_start, .rbrace)
                     }
                     break sw50
                 }
-                if i32(p.tokens.kinds[at + 1]) == TK_LBRACK {
-                    parse_literal(p, NODE_ARRAY_LITERAL, NODE_LITERAL_START, TK_RBRACK)
+                if p.tokens.kinds[at + 1] == .lbrack {
+                    parse_literal(p, .array_literal, .literal_start, .rbrack)
                     break sw50
                 }
                 p.pos += 1
-                if !lexer_kind_has_id(u32(p.tokens.kinds[p.pos])) {
+                if !lexer_kind_has_id(p.tokens.kinds[p.pos]) {
                     parser_fail(p, "expected a field name after `.`")
                     return
                 }
                 pos_old := p.pos
                 p.pos += 1
-                parser_emit(p, NODE_FIELD, pos_old)
+                parser_emit(p, .field, pos_old)
             }
-            TK_DEREF => {
+            .deref => {
                 if p.in_arm and p.brackets == 0 and starts_line(p) {
                     return
                 }
                 pos_old := p.pos
                 p.pos += 1
-                parser_emit(p, NODE_DEREF, pos_old)
+                parser_emit(p, .deref, pos_old)
             }
-            TK_UNWRAP => {
+            .unwrap => {
                 if p.brackets == 0 and starts_line(p) {
                     return
                 }
                 pos_old := p.pos
                 p.pos += 1
-                parser_emit(p, NODE_UNWRAP, pos_old)
+                parser_emit(p, .unwrap, pos_old)
             }
-            TK_COLON => {
+            .colon => {
                 {
                     last := p.count - 1
-                    if i32(p.tokens.kinds[at + 1]) != TK_LBRACE or i32(p.out.kinds[last]) != NODE_NAME or p.out.tokens[last] != bitcast(u32, at - 1) {
+                    if p.tokens.kinds[at + 1] != .lbrace or p.out.kinds[last] != .name or p.out.tokens[last] != bitcast(u32, at - 1) {
                         return
                     }
-                    p.out.kinds[last] = NODE_VALUE_LABEL_START
+                    p.out.kinds[last] = .value_label_start
                     p.pos += 1
                     parse_block(p)
-                    parser_emit(p, NODE_LABELED_VALUE, at - 1)
+                    parser_emit(p, .labeled_value, at - 1)
                     break sw50
                 }
             }
-            TK_LBRACK => {
+            .lbrack => {
                 if p.brackets == 0 and starts_line(p) {
                     return
                 }
@@ -311,16 +311,16 @@ fn parse_postfix(p: *Parser) -> void {
                 }
                 p.pos += 1
                 p.brackets += 1
-                first := u32(p.tokens.kinds[p.pos])
-                if first == TK_RANGE or first == TK_RANGE_INCLUSIVE {
+                first := p.tokens.kinds[p.pos]
+                if first == .range or first == .range_inclusive {
                     parse_slice(p, at, false)
                 } else {
                     n := parse_indices(p)
-                    kind2 := u32(p.tokens.kinds[p.pos])
-                    if kind2 == TK_RBRACK {
+                    kind2 := p.tokens.kinds[p.pos]
+                    if kind2 == .rbrack {
                         p.pos += 1
-                        parser_emit(p, bitcast(u32, NODE_INDEX - 1 + n), at)
-                    } else if n == 1 and (kind2 == TK_RANGE or kind2 == TK_RANGE_INCLUSIVE) {
+                        parser_emit(p, NodeKind(i32(NodeKind.index) - 1 + n), at)
+                    } else if n == 1 and (kind2 == .range or kind2 == .range_inclusive) {
                         parse_slice(p, at, true)
                     } else {
                         parser_fail(p, "expected `]`")
@@ -329,7 +329,7 @@ fn parse_postfix(p: *Parser) -> void {
                 p.brackets -= 1
                 p.depth -= 1
             }
-            TK_LPAREN => {
+            .lparen => {
                 if p.brackets == 0 and starts_line(p) {
                     return
                 }
@@ -338,18 +338,18 @@ fn parse_postfix(p: *Parser) -> void {
                 }
                 pos_old := p.pos
                 p.pos += 1
-                parser_emit(p, NODE_CALL_ARGS, pos_old)
+                parser_emit(p, .call_args, pos_old)
                 p.brackets += 1
-                parse_items(p, TK_RPAREN)
+                parse_items(p, .rparen)
                 p.brackets -= 1
                 p.depth -= 1
-                if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+                if p.tokens.kinds[p.pos] != .rparen {
                     parser_fail(p, "expected `,` or `)`")
                     return
                 }
                 pos_old2 := p.pos
                 p.pos += 1
-                parser_emit(p, NODE_CALL, pos_old2)
+                parser_emit(p, .call, pos_old2)
             }
             _ => {
                 return
@@ -361,7 +361,7 @@ fn parse_postfix(p: *Parser) -> void {
 @noinline fn parse_bitcast(p: *Parser) -> void {
     at := p.pos
     p.pos += 1
-    if i32(p.tokens.kinds[p.pos]) != TK_LPAREN {
+    if p.tokens.kinds[p.pos] != .lparen {
         parser_fail(p, "expected `(`")
         return
     }
@@ -372,65 +372,65 @@ fn parse_postfix(p: *Parser) -> void {
     p.pos += 1
     p.brackets += 1
     parse_type(p)
-    expect(p, TK_COMMA, "expected `,`")
+    expect(p, .comma, "expected `,`")
     parse_binary(p, PREC_OR)
-    expect(p, TK_RPAREN, "expected `)`")
+    expect(p, .rparen, "expected `)`")
     p.brackets -= 1
     p.depth -= 1
 
-    parser_emit(p, NODE_BITCAST, at)
+    parser_emit(p, .bitcast, at)
     parse_postfix(p)
 }
 
 fn parse_operand(p: *Parser) -> void {
     at := p.pos
-    kind := u32(p.tokens.kinds[at])
-    node := u32(prefix_nodes[kind])
+    kind := p.tokens.kinds[at]
+    node := prefix_nodes[kind]
 
-    if node != NODE_NONE and i32(parser_node_arity[node]) == 0 {
+    if node != .none and i32(node_arity[node]) == 0 {
         p.pos += 1
         parser_emit(p, node, at)
         parse_postfix(p)
         return
     }
 
-    if kind == TK_PERIOD {
-        next := u32(p.tokens.kinds[at + 1])
-        if next == TK_LBRACE {
-            parse_literal(p, NODE_ANON_LITERAL, NODE_ANON_LITERAL_START, TK_RBRACE)
+    if kind == .period {
+        next := p.tokens.kinds[at + 1]
+        if next == .lbrace {
+            parse_literal(p, .anon_literal, .anon_literal_start, .rbrace)
             parse_postfix(p)
             return
         }
-        if next == TK_LBRACK {
-            parse_literal(p, NODE_ANON_ARRAY_LITERAL, NODE_ANON_LITERAL_START, TK_RBRACK)
+        if next == .lbrack {
+            parse_literal(p, .anon_array_literal, .anon_literal_start, .rbrack)
             parse_postfix(p)
             return
         }
         if lexer_kind_has_id(next) {
             p.pos += 2
-            parser_emit(p, NODE_ENUM_LITERAL, at + 1)
+            parser_emit(p, .enum_literal, at + 1)
             parse_postfix(p)
             return
         }
     }
 
-    if kind == TK_STAR {
+    if kind == .star {
         if !descend(p) {
             return
         }
         p.pos += 1
         parse_type(p)
-        next := u32(p.tokens.kinds[p.pos + 1])
-        literal := i32(p.tokens.kinds[p.pos]) == TK_PERIOD and (next == TK_LBRACE or next == TK_LBRACK)
-        parser_emit(p, if literal then NODE_POINTER_TYPE else NODE_POINTER_OPERAND, at)
+        next := p.tokens.kinds[p.pos + 1]
+        literal := p.tokens.kinds[p.pos] == .period and (next == .lbrace or next == .lbrack)
+        parser_emit(p, if literal then NodeKind.pointer_type else NodeKind.pointer_operand, at)
         p.depth -= 1
         parse_postfix(p)
         return
     }
 
-    if kind == TK_LBRACK {
+    if kind == .lbrack {
         parse_composite_type(p)
-        if i32(p.tokens.kinds[p.pos]) == TK_LBRACE {
+        if p.tokens.kinds[p.pos] == .lbrace {
             parser_fail(p, "expected `.{` or `.[` after a type")
             return
         }
@@ -438,40 +438,40 @@ fn parse_operand(p: *Parser) -> void {
         return
     }
 
-    if kind == TK_QUESTION {
+    if kind == .question {
         parse_composite_type(p)
         parse_postfix(p)
         return
     }
 
-    if kind == TK_FN {
+    if kind == .fn {
         parse_function(p, false)
         return
     }
 
-    if kind == TK_IMPORT {
-        if i32(p.tokens.kinds[at + 1]) != TK_STRING {
+    if kind == .import {
+        if p.tokens.kinds[at + 1] != .string {
             p.pos += 1
             parser_fail(p, "expected a path in quotes")
             return
         }
         p.pos += 2
-        parser_emit(p, NODE_IMPORT, at + 1)
+        parser_emit(p, .import, at + 1)
         parse_postfix(p)
         return
     }
 
-    if node == NODE_NONE and kind != TK_LPAREN {
-        if kind == TK_BITCAST {
+    if node == .none and kind != .lparen {
+        if kind == .bitcast {
             parse_bitcast(p)
             return
         }
-        if kind == TK_SWITCH {
+        if kind == .switch {
             parse_switch(p, true)
             return
         }
 
-        msg: [*]u8 = if kind == TK_UNDEFINED then "use `undefined` only as `name: Type = undefined`" else if kind == TK_UNWRAP then "use `!!` only after a value on the same line" else if kind == TK_IF then "put parentheses around an `if` expression inside another expression" else "expected an expression"
+        msg: [*]u8 = if kind == .undefined then "use `undefined` only as `name: Type = undefined`" else if kind == .unwrap then "use `!!` only after a value on the same line" else if kind == .if then "put parentheses around an `if` expression inside another expression" else "expected an expression"
         parser_fail(p, msg)
         return
     }
@@ -481,10 +481,10 @@ fn parse_operand(p: *Parser) -> void {
     }
 
     p.pos += 1
-    if kind == TK_LPAREN {
+    if kind == .lparen {
         p.brackets += 1
         parse_binary(p, PREC_OR)
-        expect(p, TK_RPAREN, "expected `)`")
+        expect(p, .rparen, "expected `)`")
         p.brackets -= 1
         p.depth -= 1
         parse_postfix(p)
@@ -496,24 +496,24 @@ fn parse_operand(p: *Parser) -> void {
 }
 
 @noinline fn parse_catch_handler(p: *Parser, at: i32) -> bool {
-    kind := u32(p.tokens.kinds[p.pos])
-    if kind == TK_LBRACE {
+    kind := p.tokens.kinds[p.pos]
+    if kind == .lbrace {
         parse_block(p)
-        parser_emit(p, NODE_CATCH, at)
+        parser_emit(p, .catch, at)
         return true
     }
-    if kind != TK_IDENT or i32(p.tokens.kinds[p.pos + 1]) != TK_FAT_ARROW {
+    if kind != .ident or p.tokens.kinds[p.pos + 1] != .fat_arrow {
         return false
     }
 
-    parser_emit(p, NODE_CATCH_NAME, p.pos)
+    parser_emit(p, .catch_name, p.pos)
     p.pos += 2
-    if i32(p.tokens.kinds[p.pos]) == TK_LBRACE {
+    if p.tokens.kinds[p.pos] == .lbrace {
         parse_block(p)
     } else {
         parse_binary(p, PREC_OR)
     }
-    parser_emit(p, NODE_CATCH_NAMED, at)
+    parser_emit(p, .catch_named, at)
     return true
 }
 
@@ -525,28 +525,28 @@ fn parse_operand(p: *Parser) -> void {
     at := p.pos
     p.pos += 1
     parse_binary(p, PREC_OR)
-    if i32(p.tokens.kinds[p.pos]) != TK_THEN {
+    if p.tokens.kinds[p.pos] != .then {
         parser_fail(p, "expected `then` after the condition")
         return
     }
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_VALUE_IF_THEN, pos_old)
+    parser_emit(p, .value_if_then, pos_old)
     parse_binary(p, PREC_OR)
-    if i32(p.tokens.kinds[p.pos]) != TK_ELSE {
+    if p.tokens.kinds[p.pos] != .else {
         parser_fail(p, "expected `else`; an `if` expression needs both values")
         return
     }
     pos_old2 := p.pos
     p.pos += 1
-    parser_emit(p, NODE_VALUE_IF_ELSE, pos_old2)
+    parser_emit(p, .value_if_else, pos_old2)
     parse_binary(p, PREC_OR)
-    parser_emit(p, NODE_VALUE_IF, at)
+    parser_emit(p, .value_if, at)
     p.depth -= 1
 }
 
 fn parse_binary(p: *Parser, min_prec: i32) -> void {
-    if min_prec == PREC_OR and i32(p.tokens.kinds[p.pos]) == TK_IF {
+    if min_prec == PREC_OR and p.tokens.kinds[p.pos] == .if {
         parse_value_if(p)
         return
     }
@@ -572,73 +572,73 @@ fn parse_binary(p: *Parser, min_prec: i32) -> void {
 
         at := p.pos
         p.pos += 1
-        if i32(op.marker) != NODE_NONE {
-            parser_emit(p, u32(op.marker), at)
-            if i32(op.node) == NODE_CATCH and parse_catch_handler(p, at) {
+        if op.marker != .none {
+            parser_emit(p, op.marker, at)
+            if op.node == .catch and parse_catch_handler(p, at) {
                 continue
             }
         }
         parse_binary(p, i32(op.prec) + 1)
-        parser_emit(p, u32(op.node), at)
+        parser_emit(p, op.node, at)
     }
 }
 
 fn ends_statement(p: *Parser) -> bool {
-    kind := u32(p.tokens.kinds[p.pos])
-    return kind == TK_SEMI or kind == TK_RBRACE or starts_line(p) or p.in_arm and kind == TK_COMMA
+    kind := p.tokens.kinds[p.pos]
+    return kind == .semi or kind == .rbrace or starts_line(p) or p.in_arm and kind == .comma
 }
 
 fn parse_type(p: *Parser) -> void {
-    next := u32(p.tokens.kinds[p.pos + 1])
-    if i32(p.tokens.kinds[p.pos]) == TK_IDENT and next != TK_PERIOD and next != TK_NOT {
+    next := p.tokens.kinds[p.pos + 1]
+    if p.tokens.kinds[p.pos] == .ident and next != .period and next != .not {
         pos_old := p.pos
         p.pos += 1
-        parser_emit(p, NODE_NAME, pos_old)
+        parser_emit(p, .name, pos_old)
         return
     }
     parse_composite_type(p)
 }
 
 fn starts_results(p: *Parser) -> bool {
-    return i32(p.tokens.kinds[p.pos]) == TK_LPAREN and i32(p.tokens.kinds[p.pos + 1]) == TK_IDENT and i32(p.tokens.kinds[p.pos + 2]) == TK_COLON
+    return p.tokens.kinds[p.pos] == .lparen and p.tokens.kinds[p.pos + 1] == .ident and p.tokens.kinds[p.pos + 2] == .colon
 }
 
 fn parse_fn_type(p: *Parser) {
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_FN_START, pos_old)
+    parser_emit(p, .fn_start, pos_old)
     open := p.pos
-    if i32(p.tokens.kinds[open]) != TK_LPAREN {
+    if p.tokens.kinds[open] != .lparen {
         parser_fail(p, "expected `(`")
         return
     }
 
     p.pos += 1
     p.brackets += 1
-    while i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+    while p.tokens.kinds[p.pos] != .rparen {
         name := p.pos
-        if i32(p.tokens.kinds[name]) == TK_IDENT and i32(p.tokens.kinds[name + 1]) == TK_COLON {
+        if p.tokens.kinds[name] == .ident and p.tokens.kinds[name + 1] == .colon {
             p.pos += 2
             parse_type(p)
-            parser_emit(p, NODE_PARAM_TYPE, name)
+            parser_emit(p, .param_type, name)
         } else {
             parse_type(p)
         }
 
-        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+        if p.tokens.kinds[p.pos] != .comma {
             break
         }
         p.pos += 1
     }
     p.brackets -= 1
 
-    if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+    if p.tokens.kinds[p.pos] != .rparen {
         parser_fail(p, "expected `,` or `)`")
         return
     }
     p.pos += 1
 
-    if i32(p.tokens.kinds[p.pos]) == TK_ARROW {
+    if p.tokens.kinds[p.pos] == .arrow {
         arrow := p.pos
         p.pos += 1
         if starts_results(p) {
@@ -647,14 +647,14 @@ fn parse_fn_type(p: *Parser) {
             return
         }
         parse_type(p)
-        parser_emit(p, NODE_FN_RETURN, arrow)
+        parser_emit(p, .fn_return, arrow)
     }
-    parser_emit(p, NODE_FN_TYPE, open)
+    parser_emit(p, .fn_type, open)
 }
 
 fn expect_value_type(p: *Parser, bang: i32) -> bool {
-    kind := u32(p.tokens.kinds[p.pos])
-    type := kind == TK_IDENT or kind == TK_STAR or kind == TK_QUESTION or kind == TK_OR_ELSE or kind == TK_LBRACK or kind == TK_FN or kind == TK_EXTERN or kind == TK_LPAREN
+    kind := p.tokens.kinds[p.pos]
+    type := kind == .ident or kind == .star or kind == .question or kind == .or_else or kind == .lbrack or kind == .fn or kind == .extern or kind == .lparen
     if type and (p.brackets > 0 or !starts_line(p)) {
         return true
     }
@@ -667,23 +667,23 @@ fn expect_value_type(p: *Parser, bang: i32) -> bool {
 @noinline fn parse_tuple_type(p: *Parser) {
     open := p.pos
     p.pos += 1
-    parser_emit(p, NODE_TUPLE_START, open)
+    parser_emit(p, .tuple_start, open)
     p.brackets += 1
-    while i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+    while p.tokens.kinds[p.pos] != .rparen {
         parse_type(p)
-        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+        if p.tokens.kinds[p.pos] != .comma {
             break
         }
         p.pos += 1
     }
     p.brackets -= 1
 
-    if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+    if p.tokens.kinds[p.pos] != .rparen {
         parser_fail(p, "expected `,` or `)`")
         return
     }
     p.pos += 1
-    parser_emit(p, NODE_TUPLE_TYPE, open)
+    parser_emit(p, .tuple_type, open)
 }
 
 fn starts_set_union(p: *Parser) -> bool {
@@ -691,17 +691,17 @@ fn starts_set_union(p: *Parser) -> bool {
     {
         i := p.pos + 1
         while true {
-            k := u32(p.tokens.kinds[i])
-            if k == TK_LPAREN or k == TK_LBRACK or k == TK_LBRACE {
+            k := p.tokens.kinds[i]
+            if k == .lparen or k == .lbrack or k == .lbrace {
                 depth += 1
-            } else if k == TK_RPAREN or k == TK_RBRACK or k == TK_RBRACE {
+            } else if k == .rparen or k == .rbrack or k == .rbrace {
                 if depth == 0 {
                     return false
                 }
                 depth -= 1
-            } else if k == TK_EOF or depth == 0 and k == TK_COMMA {
+            } else if k == .eof or depth == 0 and k == .comma {
                 return false
-            } else if depth == 0 and k == TK_PIPE {
+            } else if depth == 0 and k == .pipe {
                 return true
             }
             i += 1
@@ -713,20 +713,20 @@ fn starts_set_union(p: *Parser) -> bool {
     p.pos += 1
     p.brackets += 1
     parse_type(p)
-    while i32(p.tokens.kinds[p.pos]) == TK_PIPE {
+    while p.tokens.kinds[p.pos] == .pipe {
         pipe := p.pos
         p.pos += 1
         parse_type(p)
-        parser_emit(p, NODE_BIT_OR, pipe)
+        parser_emit(p, .bit_or, pipe)
     }
     p.brackets -= 1
 
-    if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+    if p.tokens.kinds[p.pos] != .rparen {
         parser_fail(p, "expected `|` or `)`")
         return
     }
     p.pos += 1
-    if i32(p.tokens.kinds[p.pos]) != TK_NOT {
+    if p.tokens.kinds[p.pos] != .not {
         return
     }
 
@@ -734,25 +734,25 @@ fn starts_set_union(p: *Parser) -> bool {
     p.pos += 1
     if expect_value_type(p, bang) {
         parse_type(p)
-        parser_emit(p, NODE_ERROR_UNION, bang)
+        parser_emit(p, .error_union, bang)
     }
 }
 
 fn parse_composite_type(p: *Parser) {
     at := p.pos
-    kind := u32(p.tokens.kinds[at])
-    if kind == TK_IDENT {
+    kind := p.tokens.kinds[at]
+    if kind == .ident {
         pos_old := p.pos
         p.pos += 1
-        parser_emit(p, NODE_NAME, pos_old)
-        if i32(p.tokens.kinds[p.pos]) == TK_PERIOD and i32(p.tokens.kinds[p.pos + 1]) == TK_LBRACE and names_error_set(p, p.pos) {
+        parser_emit(p, .name, pos_old)
+        if p.tokens.kinds[p.pos] == .period and p.tokens.kinds[p.pos + 1] == .lbrace and names_error_set(p, p.pos) {
             parse_error_set(p)
         }
-        while i32(p.tokens.kinds[p.pos]) == TK_PERIOD and lexer_kind_has_id(u32(p.tokens.kinds[p.pos + 1])) {
-            parser_emit(p, NODE_FIELD, p.pos + 1)
+        while p.tokens.kinds[p.pos] == .period and lexer_kind_has_id(p.tokens.kinds[p.pos + 1]) {
+            parser_emit(p, .field, p.pos + 1)
             p.pos += 2
         }
-        if i32(p.tokens.kinds[p.pos]) == TK_NOT {
+        if p.tokens.kinds[p.pos] == .not {
             if !descend(p) {
                 return
             }
@@ -760,19 +760,19 @@ fn parse_composite_type(p: *Parser) {
             p.pos += 1
             if expect_value_type(p, bang) {
                 parse_type(p)
-                parser_emit(p, NODE_ERROR_UNION, bang)
+                parser_emit(p, .error_union, bang)
             }
             p.depth -= 1
         }
         return
     }
 
-    optional := kind == TK_QUESTION or kind == TK_OR_ELSE
-    if kind != TK_STAR and kind != TK_LBRACK and kind != TK_FN and kind != TK_EXTERN and kind != TK_NOT and kind != TK_LPAREN and !optional {
+    optional := kind == .question or kind == .or_else
+    if kind != .star and kind != .lbrack and kind != .fn and kind != .extern and kind != .not and kind != .lparen and !optional {
         parser_fail(p, "expected a type")
         return
     }
-    if kind == TK_EXTERN and i32(p.tokens.kinds[at + 1]) != TK_FN {
+    if kind == .extern and p.tokens.kinds[at + 1] != .fn {
         p.pos += 1
         parser_fail(p, "expected `fn` after `extern`")
         return
@@ -781,99 +781,99 @@ fn parse_composite_type(p: *Parser) {
         return
     }
 
-    if kind == TK_FN {
+    if kind == .fn {
         parse_fn_type(p)
-    } else if kind == TK_LPAREN and starts_set_union(p) {
+    } else if kind == .lparen and starts_set_union(p) {
         parse_set_union(p)
-    } else if kind == TK_LPAREN {
+    } else if kind == .lparen {
         parse_tuple_type(p)
-    } else if kind == TK_EXTERN {
+    } else if kind == .extern {
         p.pos += 1
         parse_fn_type(p)
-        parser_emit(p, NODE_EXTERN, at)
-    } else if kind == TK_STAR {
+        parser_emit(p, .extern, at)
+    } else if kind == .star {
         p.pos += 1
         parse_type(p)
-        parser_emit(p, NODE_POINTER_TYPE, at)
-    } else if kind == TK_NOT {
+        parser_emit(p, .pointer_type, at)
+    } else if kind == .not {
         p.pos += 1
         if expect_value_type(p, at) {
             parse_type(p)
-            parser_emit(p, NODE_ERROR_UNION_INFERRED, at)
+            parser_emit(p, .error_union_inferred, at)
         }
     } else if optional {
         p.pos += 1
         parse_type(p)
-        parser_emit(p, NODE_OPTIONAL_TYPE, at)
-        if kind == TK_OR_ELSE {
-            parser_emit(p, NODE_OPTIONAL_TYPE, at)
+        parser_emit(p, .optional_type, at)
+        if kind == .or_else {
+            parser_emit(p, .optional_type, at)
         }
-    } else if i32(p.tokens.kinds[at + 1]) == TK_RBRACK {
+    } else if p.tokens.kinds[at + 1] == .rbrack {
         p.pos += 2
         parse_type(p)
-        parser_emit(p, NODE_SLICE_TYPE, at)
-    } else if i32(p.tokens.kinds[at + 1]) == TK_STAR and i32(p.tokens.kinds[at + 2]) == TK_RBRACK {
+        parser_emit(p, .slice_type, at)
+    } else if p.tokens.kinds[at + 1] == .star and p.tokens.kinds[at + 2] == .rbrack {
         p.pos += 3
         parse_type(p)
-        parser_emit(p, NODE_MANY_TYPE, at)
+        parser_emit(p, .many_type, at)
     } else {
         p.pos += 1
         p.brackets += 1
         n := parse_indices(p)
         p.brackets -= 1
-        if i32(p.tokens.kinds[p.pos]) != TK_RBRACK {
+        if p.tokens.kinds[p.pos] != .rbrack {
             parser_fail(p, "expected `]`")
             return
         }
         p.pos += 1
         parse_type(p)
-        parser_emit(p, u32(array_nodes[n]), at)
+        parser_emit(p, array_nodes[n], at)
     }
     p.depth -= 1
 }
 
 fn parse_binding(p: *Parser, nodes: BindingNodes) {
     name := p.pos
-    inferred := i32(p.tokens.kinds[name + 1]) == TK_DASSIGN
+    inferred := p.tokens.kinds[name + 1] == .dassign
     p.pos += 2
 
     if inferred {
         parse_binary(p, PREC_OR)
-        parser_emit(p, u32(nodes.inferred), name)
+        parser_emit(p, nodes.inferred, name)
         return
     }
 
     parse_type(p)
-    if i32(p.tokens.kinds[p.pos]) == TK_EQ {
+    if p.tokens.kinds[p.pos] == .eq {
         pos_old := p.pos
         p.pos += 1
-        parser_emit(p, NODE_VALUE, pos_old)
-        if i32(p.tokens.kinds[p.pos]) == TK_UNDEFINED and nodes.allows_undefined {
+        parser_emit(p, .value, pos_old)
+        if p.tokens.kinds[p.pos] == .undefined and nodes.allows_undefined {
             pos_old2 := p.pos
             p.pos += 1
-            parser_emit(p, NODE_UNDEFINED, pos_old2)
+            parser_emit(p, .undefined, pos_old2)
         } else {
             parse_binary(p, PREC_OR)
         }
-        parser_emit(p, u32(nodes.typed_value), name)
+        parser_emit(p, nodes.typed_value, name)
         return
     }
 
-    if i32(nodes.typed) == NODE_NONE {
+    if nodes.typed == .none {
         parser_fail(p, "expected `=`")
         return
     }
-    parser_emit(p, u32(nodes.typed), name)
+    parser_emit(p, nodes.typed, name)
 }
 
-@noinline fn parse_values(p: *Parser, op: i32, kind: u32) {
+@noinline fn parse_values(p: *Parser, op: i32, kind: NodeKind) {
     kinds := p.tokens.kinds
     marker := p.count
-    parser_emit(p, NODE_DESTRUCTURE_VALUE, op)
+    parser_emit(p, .destructure_value, op)
     parse_binary(p, PREC_OR)
-    if i32(kinds[p.pos]) == TK_COMMA {
-        p.out.kinds[marker] = NODE_DESTRUCTURE_VALUES
-        while i32(kinds[p.pos]) == TK_COMMA {
+    if kinds[p.pos] == .comma {
+        p.out.kinds[marker] = .destructure_values
+        while kinds[p.pos] == .comma {
             p.pos += 1
             parse_binary(p, PREC_OR)
         }
@@ -892,7 +892,7 @@ fn parse_binding(p: *Parser, nodes: BindingNodes) {
             i -= 1
         }
     }
-    p.out.kinds[first] = NODE_TARGETS_START
+    p.out.kinds[first] = .targets_start
     p.out.tokens[first] = bitcast(u32, p.pos)
     p.count += 1
 
@@ -900,16 +900,16 @@ fn parse_binding(p: *Parser, nodes: BindingNodes) {
     while true {
         root := p.out.kinds[p.count - 1]
         token := bitcast(i32, p.out.tokens[p.count - 1])
-        if i32(root) != NODE_NAME and i32(root) != NODE_FIELD and i32(root) != NODE_DEREF and (i32(root) < NODE_INDEX or i32(root) > NODE_INDEX4) {
+        if root != .name and root != .field and root != .deref and (u8(root) < u8(NodeKind.index) or u8(root) > u8(NodeKind.index4)) {
             p.pos = at
             parser_fail(p, "expected a name, a field, an element or `p.*`")
             return
         }
-        if unnamed < 0 and (i32(root) != NODE_NAME or token != at) {
+        if unnamed < 0 and (root != .name or token != at) {
             unnamed = at
         }
-        parser_emit(p, NODE_ASSIGN_TARGET, token)
-        if i32(kinds[p.pos]) != TK_COMMA {
+        parser_emit(p, .assign_target, token)
+        if kinds[p.pos] != .comma {
             break
         }
         p.pos += 1
@@ -918,23 +918,23 @@ fn parse_binding(p: *Parser, nodes: BindingNodes) {
     }
 
     op := p.pos
-    if i32(kinds[op]) == TK_DASSIGN and unnamed >= 0 {
+    if kinds[op] == .dassign and unnamed >= 0 {
         p.pos = unnamed
         parser_fail(p, "expected a name")
         return
     }
-    if i32(kinds[op]) != TK_DASSIGN and i32(kinds[op]) != TK_EQ {
+    if kinds[op] != .dassign and kinds[op] != .eq {
         parser_fail(p, "expected `:=` or `=`")
         return
     }
 
-    declare := i32(kinds[op]) == TK_DASSIGN
+    declare := kinds[op] == .dassign
     if declare {
         n := first + 1
         {
             i := first + 1
             while i < p.count {
-                p.out.kinds[n] = NODE_TARGET
+                p.out.kinds[n] = .target
                 p.out.tokens[n] = p.out.tokens[i]
                 n += 1
                 i += 2
@@ -943,7 +943,7 @@ fn parse_binding(p: *Parser, nodes: BindingNodes) {
         p.count = n
     }
     p.pos += 1
-    parse_values(p, op, if declare then NODE_DESTRUCTURE_INIT else NODE_DESTRUCTURE_ASSIGN)
+    parse_values(p, op, if declare then NodeKind.destructure_init else NodeKind.destructure_assign)
 }
 
 fn parse_simple(p: *Parser) {
@@ -951,23 +951,23 @@ fn parse_simple(p: *Parser) {
     first := p.count
     parse_binary(p, PREC_OR)
 
-    assign := u32(assign_nodes[p.tokens.kinds[p.pos]])
-    if assign == NODE_NONE {
-        if i32(p.tokens.kinds[p.pos]) == TK_COMMA and !p.in_arm {
+    assign := assign_nodes[p.tokens.kinds[p.pos]]
+    if assign == .none {
+        if p.tokens.kinds[p.pos] == .comma and !p.in_arm {
             parse_targets(p, first, at)
             return
         }
-        parser_emit(p, NODE_EXPR_STMT, at)
+        parser_emit(p, .expr_stmt, at)
         return
     }
 
     op := p.pos
     p.pos += 1
-    parser_emit(p, if assign == NODE_OR_ELSE_ASSIGN then NODE_OR_ELSE_TARGET else NODE_VALUE, op)
+    parser_emit(p, if assign == .or_else_assign then NodeKind.or_else_target else NodeKind.value, op)
     parse_binary(p, PREC_OR)
     parser_emit(p, assign, op)
 
-    if i32(assign_nodes[p.tokens.kinds[p.pos]]) != NODE_NONE {
+    if assign_nodes[p.tokens.kinds[p.pos]] != .none {
         parser_fail(p, "assignments cannot be chained")
     }
 }
@@ -982,50 +982,50 @@ fn parse_simple(p: *Parser) {
             i -= 1
         }
     }
-    p.out.kinds[first] = NODE_ANON_LITERAL_START
+    p.out.kinds[first] = .anon_literal_start
     p.out.tokens[first] = bitcast(u32, comma)
     p.count += 1
     mark_item(p)
 
-    while i32(p.tokens.kinds[p.pos]) == TK_COMMA {
+    while p.tokens.kinds[p.pos] == .comma {
         p.pos += 1
         parse_binary(p, PREC_OR)
         mark_item(p)
     }
-    parser_emit(p, NODE_ANON_LITERAL, comma)
+    parser_emit(p, .anon_literal, comma)
 }
 
 fn parse_return(p: *Parser) {
     at := p.pos
     p.pos += 1
     if ends_statement(p) {
-        parser_emit(p, NODE_RETURN, at)
+        parser_emit(p, .return, at)
         return
     }
 
-    parser_emit(p, NODE_RETURN_START, at)
+    parser_emit(p, .return_start, at)
     first := p.count
     parse_binary(p, PREC_OR)
-    if i32(p.tokens.kinds[p.pos]) == TK_COMMA and !p.in_arm {
+    if p.tokens.kinds[p.pos] == .comma and !p.in_arm {
         parse_return_list(p, first)
     }
-    parser_emit(p, NODE_RETURN_VALUE, at)
+    parser_emit(p, .return_value, at)
 }
 
 fn fail_statement_end(p: *Parser) {
-    next := u32(p.tokens.kinds[p.pos])
-    msg: [*]u8 = if next == TK_DCOLON then "use `const name := value` instead of `::`" else if next == TK_QUESTION_EQ then "use `??=` instead of `?=`" else "expected `;` or a new line"
+    next := p.tokens.kinds[p.pos]
+    msg: [*]u8 = if next == .dcolon then "use `const name := value` instead of `::`" else if next == .question_eq then "use `??=` instead of `?=`" else "expected `;` or a new line"
     parser_fail(p, msg)
 }
 
 fn parse_statements(p: *Parser) -> void {
     while true {
-        kind := u32(p.tokens.kinds[p.pos])
-        if kind == TK_SEMI {
+        kind := p.tokens.kinds[p.pos]
+        if kind == .semi {
             p.pos += 1
             continue
         }
-        if kind == TK_RBRACE or kind == TK_EOF {
+        if kind == .rbrace or kind == .eof {
             return
         }
 
@@ -1037,7 +1037,7 @@ fn parse_statements(p: *Parser) -> void {
 }
 
 fn parse_block(p: *Parser) {
-    if i32(p.tokens.kinds[p.pos]) != TK_LBRACE {
+    if p.tokens.kinds[p.pos] != .lbrace {
         parser_fail(p, "expected `{`")
         return
     }
@@ -1051,92 +1051,92 @@ fn parse_block(p: *Parser) {
     p.in_arm = false
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_BLOCK_START, pos_old)
+    parser_emit(p, .block_start, pos_old)
     parse_statements(p)
     p.brackets = brackets
     p.in_arm = in_arm
     p.depth -= 1
 
-    if i32(p.tokens.kinds[p.pos]) != TK_RBRACE {
+    if p.tokens.kinds[p.pos] != .rbrace {
         parser_fail(p, "expected `}`")
         return
     }
     pos_old2 := p.pos
     p.pos += 1
-    parser_emit(p, NODE_BLOCK, pos_old2)
+    parser_emit(p, .block, pos_old2)
 }
 
 fn parse_if(p: *Parser) {
     at := p.pos
-    parser_emit(p, NODE_IF_START, at)
+    parser_emit(p, .if_start, at)
 
     while true {
         p.pos += 1
         parse_binary(p, PREC_OR)
-        parser_emit(p, NODE_IF_THEN, p.pos)
+        parser_emit(p, .if_then, p.pos)
         parse_block(p)
 
-        if i32(p.tokens.kinds[p.pos]) != TK_ELSE {
+        if p.tokens.kinds[p.pos] != .else {
             break
         }
 
         else_at := p.pos
         p.pos += 1
-        if i32(p.tokens.kinds[p.pos]) != TK_IF {
-            parser_emit(p, NODE_ELSE, else_at)
+        if p.tokens.kinds[p.pos] != .if {
+            parser_emit(p, .else, else_at)
             parse_block(p)
             break
         }
-        parser_emit(p, NODE_ELSE_IF, else_at)
+        parser_emit(p, .else_if, else_at)
     }
 
-    parser_emit(p, NODE_IF, at)
+    parser_emit(p, .if, at)
 }
 
 fn parse_while(p: *Parser) {
     at := p.pos
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_WHILE_START, pos_old)
+    parser_emit(p, .while_start, pos_old)
 
     parse_binary(p, PREC_OR)
-    parser_emit(p, NODE_WHILE_BODY, p.pos)
+    parser_emit(p, .while_body, p.pos)
     parse_block(p)
 
-    parser_emit(p, NODE_WHILE, at)
+    parser_emit(p, .while, at)
 }
 
 fn parse_range(p: *Parser) {
     parse_binary(p, PREC_OR)
 
-    kind := u32(p.tokens.kinds[p.pos])
-    if kind != TK_RANGE and kind != TK_RANGE_INCLUSIVE {
+    kind := p.tokens.kinds[p.pos]
+    if kind != .range and kind != .range_inclusive {
         return
     }
 
     at := p.pos
     p.pos += 1
     parse_binary(p, PREC_OR)
-    parser_emit(p, if kind == TK_RANGE then NODE_RANGE else NODE_RANGE_INCLUSIVE, at)
+    parser_emit(p, if kind == .range then NodeKind.range else NodeKind.range_inclusive, at)
 }
 
 fn parse_for(p: *Parser) {
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_FOR_START, pos_old)
+    parser_emit(p, .for_start, pos_old)
 
     value := p.pos
-    if i32(p.tokens.kinds[value]) != TK_IDENT {
+    if p.tokens.kinds[value] != .ident {
         parser_fail(p, "expected a name")
         return
     }
     p.pos += 1
 
     index: i32 = -1
-    if i32(p.tokens.kinds[p.pos]) == TK_COMMA {
+    if p.tokens.kinds[p.pos] == .comma {
         p.pos += 1
         index = p.pos
-        if i32(p.tokens.kinds[index]) != TK_IDENT {
+        if p.tokens.kinds[index] != .ident {
             parser_fail(p, "expected a name")
             return
         }
@@ -1144,25 +1144,25 @@ fn parse_for(p: *Parser) {
     }
 
     in_ := p.pos
-    expect(p, TK_IN, "expected `in`")
+    expect(p, .in, "expected `in`")
     parse_range(p)
 
-    parser_emit(p, NODE_FOR_VALUE, value)
+    parser_emit(p, .for_value, value)
     if index >= 0 {
-        parser_emit(p, NODE_FOR_INDEX, index)
+        parser_emit(p, .for_index, index)
     }
     parse_block(p)
 
-    parser_emit(p, NODE_FOR, in_)
+    parser_emit(p, .for, in_)
 }
 
 fn next_member(p: *Parser) -> bool {
-    kind := u32(p.tokens.kinds[p.pos])
-    if kind == TK_COMMA or kind == TK_SEMI {
+    kind := p.tokens.kinds[p.pos]
+    if kind == .comma or kind == .semi {
         p.pos += 1
         return true
     }
-    if kind == TK_RBRACE or kind == TK_EOF or starts_line(p) {
+    if kind == .rbrace or kind == .eof or starts_line(p) {
         return true
     }
 
@@ -1170,8 +1170,8 @@ fn next_member(p: *Parser) -> bool {
     return false
 }
 
-fn leaves_arm(kind: u32) -> bool {
-    return kind == TK_LBRACE or kind == TK_RETURN or kind == TK_BREAK or kind == TK_CONTINUE
+fn leaves_arm(kind: TokenKind) -> bool {
+    return kind == .lbrace or kind == .return or kind == .break or kind == .continue
 }
 
 fn parse_switch(p: *Parser, value: bool) -> void {
@@ -1182,48 +1182,48 @@ fn parse_switch(p: *Parser, value: bool) -> void {
     at := p.pos
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, if value then NODE_VALUE_SWITCH_START else NODE_SWITCH_START, pos_old)
+    parser_emit(p, if value then NodeKind.value_switch_start else NodeKind.switch_start, pos_old)
 
-    by_pointer := i32(p.tokens.kinds[p.pos]) == TK_AMP
+    by_pointer := p.tokens.kinds[p.pos] == .amp
     name := p.pos + (if by_pointer then i32(1) else i32(0))
-    if i32(p.tokens.kinds[name]) == TK_IDENT and i32(p.tokens.kinds[name + 1]) == TK_IN {
+    if p.tokens.kinds[name] == .ident and p.tokens.kinds[name + 1] == .in {
         p.pos = name + 2
         parse_binary(p, PREC_OR)
-        parser_emit(p, if by_pointer then NODE_SWITCH_REF else NODE_SWITCH_VALUE, name)
+        parser_emit(p, if by_pointer then NodeKind.switch_ref else NodeKind.switch_value, name)
     } else {
         parse_binary(p, PREC_OR)
     }
-    expect(p, TK_LBRACE, "expected `{`")
+    expect(p, .lbrace, "expected `{`")
 
     brackets := p.brackets
     p.brackets = 0
-    while i32(p.tokens.kinds[p.pos]) != TK_RBRACE and i32(p.tokens.kinds[p.pos]) != TK_EOF {
-        parser_emit(p, NODE_CASE_START, p.pos)
+    while p.tokens.kinds[p.pos] != .rbrace and p.tokens.kinds[p.pos] != .eof {
+        parser_emit(p, .case_start, p.pos)
         while true {
             parse_range(p)
-            if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+            if p.tokens.kinds[p.pos] != .comma {
                 break
             }
             p.pos += 1
         }
 
         arrow := p.pos
-        if i32(p.tokens.kinds[arrow]) != TK_FAT_ARROW {
+        if p.tokens.kinds[arrow] != .fat_arrow {
             parser_fail(p, "expected `,` or `=>`")
             return
         }
         pos_old2 := p.pos
         p.pos += 1
-        parser_emit(p, NODE_CASE_BODY, pos_old2)
+        parser_emit(p, .case_body, pos_old2)
         in_arm := p.in_arm
         p.in_arm = true
-        if value and !leaves_arm(u32(p.tokens.kinds[p.pos])) {
+        if value and !leaves_arm(p.tokens.kinds[p.pos]) {
             parse_binary(p, PREC_OR)
         } else {
             parse_statement(p)
         }
         p.in_arm = in_arm
-        parser_emit(p, NODE_CASE, arrow)
+        parser_emit(p, .case, arrow)
 
         if !next_member(p) {
             return
@@ -1232,12 +1232,12 @@ fn parse_switch(p: *Parser, value: bool) -> void {
     p.brackets = brackets
     p.depth -= 1
 
-    if i32(p.tokens.kinds[p.pos]) != TK_RBRACE {
+    if p.tokens.kinds[p.pos] != .rbrace {
         parser_fail(p, "expected `}`")
         return
     }
     p.pos += 1
-    parser_emit(p, if value then NODE_VALUE_SWITCH else NODE_SWITCH, at)
+    parser_emit(p, if value then NodeKind.value_switch else NodeKind.switch, at)
 }
 
 fn parse_defer(p: *Parser) -> void {
@@ -1248,15 +1248,15 @@ fn parse_defer(p: *Parser) -> void {
 
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_DEFER_START, pos_old)
-    node: u32 = NODE_DEFER
-    if i32(p.tokens.kinds[p.pos]) == TK_CATCH {
+    parser_emit(p, .defer_start, pos_old)
+    node: NodeKind = .defer
+    if p.tokens.kinds[p.pos] == .catch {
         p.pos += 1
-        node = NODE_DEFER_CATCH
-        if i32(p.tokens.kinds[p.pos]) == TK_IDENT and i32(p.tokens.kinds[p.pos + 1]) == TK_FAT_ARROW {
-            parser_emit(p, NODE_CATCH_NAME, p.pos)
+        node = .defer_catch
+        if p.tokens.kinds[p.pos] == .ident and p.tokens.kinds[p.pos + 1] == .fat_arrow {
+            parser_emit(p, .catch_name, p.pos)
             p.pos += 2
-            node = NODE_DEFER_CATCH_NAMED
+            node = .defer_catch_named
         }
     }
     parse_statement(p)
@@ -1265,48 +1265,48 @@ fn parse_defer(p: *Parser) -> void {
 }
 
 fn parse_params(p: *Parser, variadic: bool) {
-    while i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
-        if i32(p.tokens.kinds[p.pos]) == TK_RANGE {
+    while p.tokens.kinds[p.pos] != .rparen {
+        if p.tokens.kinds[p.pos] == .range {
             if !variadic {
                 parser_fail(p, "only an `extern fn` can end with `..`")
                 return
             }
-            if i32(p.tokens.kinds[p.pos + 1]) != TK_RPAREN {
+            if p.tokens.kinds[p.pos + 1] != .rparen {
                 parser_fail(p, "`..` must be the last parameter")
                 return
             }
             pos_old := p.pos
             p.pos += 1
-            parser_emit(p, NODE_VARIADIC, pos_old)
+            parser_emit(p, .variadic, pos_old)
             return
         }
-        if i32(p.tokens.kinds[p.pos]) != TK_IDENT {
+        if p.tokens.kinds[p.pos] != .ident {
             parser_fail(p, "expected a parameter name")
             return
         }
 
-        next := u32(p.tokens.kinds[p.pos + 1])
-        if next == TK_COLON and i32(p.tokens.kinds[p.pos + 2]) == TK_RANGE {
+        next := p.tokens.kinds[p.pos + 1]
+        if next == .colon and p.tokens.kinds[p.pos + 2] == .range {
             name := p.pos
             dots := p.pos + 2
             p.pos += 3
             parse_type(p)
-            parser_emit(p, NODE_REST_TYPE, dots)
-            parser_emit(p, NODE_PARAM_TYPE, name)
-            if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+            parser_emit(p, .rest_type, dots)
+            parser_emit(p, .param_type, name)
+            if p.tokens.kinds[p.pos] != .rparen {
                 parser_fail(p, "`..` must be the last parameter")
             }
             return
         }
-        if next == TK_DASSIGN or next == TK_COLON {
+        if next == .dassign or next == .colon {
             parse_binding(p, param_nodes)
         } else {
             pos_old := p.pos
             p.pos += 1
-            parser_emit(p, NODE_PARAM, pos_old)
+            parser_emit(p, .param, pos_old)
         }
 
-        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+        if p.tokens.kinds[p.pos] != .comma {
             return
         }
         p.pos += 1
@@ -1316,41 +1316,41 @@ fn parse_params(p: *Parser, variadic: bool) {
 @noinline fn parse_results(p: *Parser) {
     open := p.pos
     p.pos += 1
-    parser_emit(p, NODE_TUPLE_START, open)
+    parser_emit(p, .tuple_start, open)
     p.brackets += 1
-    while i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+    while p.tokens.kinds[p.pos] != .rparen {
         name := p.pos
-        if i32(p.tokens.kinds[name]) != TK_IDENT or i32(p.tokens.kinds[name + 1]) != TK_COLON {
+        if p.tokens.kinds[name] != .ident or p.tokens.kinds[name + 1] != .colon {
             parser_fail(p, "name every result or none")
             return
         }
         p.pos += 2
         parse_type(p)
-        parser_emit(p, NODE_RESULT, name)
-        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+        parser_emit(p, .result, name)
+        if p.tokens.kinds[p.pos] != .comma {
             break
         }
         p.pos += 1
     }
     p.brackets -= 1
 
-    if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+    if p.tokens.kinds[p.pos] != .rparen {
         parser_fail(p, "expected `,` or `)`")
         return
     }
     p.pos += 1
-    parser_emit(p, NODE_RESULTS, open)
+    parser_emit(p, .results, open)
 }
 
 fn parse_signature(p: *Parser, named: bool, variadic: bool) -> i32 {
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_FN_START, pos_old)
+    parser_emit(p, .fn_start, pos_old)
     if named {
         p.pos += 1
     }
 
-    if i32(p.tokens.kinds[p.pos]) != TK_LPAREN {
+    if p.tokens.kinds[p.pos] != .lparen {
         parser_fail(p, "expected `(`")
         return -1
     }
@@ -1358,14 +1358,14 @@ fn parse_signature(p: *Parser, named: bool, variadic: bool) -> i32 {
     p.brackets += 1
     parse_params(p, variadic)
     p.brackets -= 1
-    if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+    if p.tokens.kinds[p.pos] != .rparen {
         parser_fail(p, "expected `,` or `)`")
         return -1
     }
     close := p.pos
     p.pos += 1
 
-    if i32(p.tokens.kinds[p.pos]) == TK_ARROW {
+    if p.tokens.kinds[p.pos] == .arrow {
         arrow := p.pos
         p.pos += 1
         if starts_results(p) {
@@ -1373,7 +1373,7 @@ fn parse_signature(p: *Parser, named: bool, variadic: bool) -> i32 {
         } else {
             parse_type(p)
         }
-        parser_emit(p, NODE_FN_RETURN, arrow)
+        parser_emit(p, .fn_return, arrow)
     }
     return close
 }
@@ -1390,35 +1390,35 @@ fn parse_function(p: *Parser, named: bool) {
     }
 
     body := p.pos
-    kind := u32(p.tokens.kinds[body])
-    if kind != TK_LBRACE and kind != TK_FAT_ARROW {
+    kind := p.tokens.kinds[body]
+    if kind != .lbrace and kind != .fat_arrow {
         parser_fail(p, "expected `{` or `=>`")
         return
     }
 
-    parser_emit(p, NODE_FN_BODY, body)
-    if kind == TK_LBRACE {
+    parser_emit(p, .fn_body, body)
+    if kind == .lbrace {
         parse_block(p)
     } else {
         p.pos += 1
-        parser_emit(p, NODE_RETURN_START, close)
+        parser_emit(p, .return_start, close)
         parse_binary(p, PREC_OR)
-        parser_emit(p, NODE_RETURN_VALUE, body)
+        parser_emit(p, .return_value, body)
     }
 
-    parser_emit(p, if named then NODE_FN else NODE_FN_LITERAL, name)
+    parser_emit(p, if named then NodeKind.fn else NodeKind.fn_literal, name)
     p.depth -= 1
 }
 
 fn parse_const(p: *Parser) {
     p.pos += 1
-    if i32(p.tokens.kinds[p.pos]) != TK_IDENT {
+    if p.tokens.kinds[p.pos] != .ident {
         parser_fail(p, "expected a name")
         return
     }
 
-    next := u32(p.tokens.kinds[p.pos + 1])
-    if next != TK_DASSIGN and next != TK_COLON {
+    next := p.tokens.kinds[p.pos + 1]
+    if next != .dassign and next != .colon {
         p.pos += 1
         parser_fail(p, "expected `:=` or `:`")
         return
@@ -1428,7 +1428,7 @@ fn parse_const(p: *Parser) {
 
 fn parse_decl_name(p: *Parser) -> i32 {
     name := p.pos
-    if i32(p.tokens.kinds[name]) != TK_IDENT {
+    if p.tokens.kinds[name] != .ident {
         parser_fail(p, "expected a name")
         return -1
     }
@@ -1436,8 +1436,8 @@ fn parse_decl_name(p: *Parser) -> i32 {
     return name
 }
 
-fn close_members(p: *Parser, node: u32, name: i32) {
-    if i32(p.tokens.kinds[p.pos]) != TK_RBRACE {
+fn close_members(p: *Parser, node: NodeKind, name: i32) {
+    if p.tokens.kinds[p.pos] != .rbrace {
         parser_fail(p, "expected `}`")
         return
     }
@@ -1448,21 +1448,21 @@ fn close_members(p: *Parser, node: u32, name: i32) {
 fn parse_union_members(p: *Parser, tagged: bool) {
     brackets := p.brackets
     p.brackets = 0
-    while i32(p.tokens.kinds[p.pos]) != TK_RBRACE and i32(p.tokens.kinds[p.pos]) != TK_EOF {
+    while p.tokens.kinds[p.pos] != .rbrace and p.tokens.kinds[p.pos] != .eof {
         member := p.pos
-        if !lexer_kind_has_id(u32(p.tokens.kinds[member])) {
+        if !lexer_kind_has_id(p.tokens.kinds[member]) {
             parser_fail(p, "expected a name")
             return
         }
 
-        if i32(p.tokens.kinds[member + 1]) == TK_COLON {
+        if p.tokens.kinds[member + 1] == .colon {
             p.pos += 2
             parse_type(p)
-            parser_emit(p, NODE_MEMBER_TYPE, member)
+            parser_emit(p, .member_type, member)
         } else if tagged {
             pos_old := p.pos
             p.pos += 1
-            parser_emit(p, NODE_EMPTY_MEMBER, pos_old)
+            parser_emit(p, .empty_member, pos_old)
         } else {
             p.pos += 1
             parser_fail(p, "expected `:`")
@@ -1482,10 +1482,10 @@ fn parse_anon_union(p: *Parser) {
     }
 
     at := p.pos
-    parser_emit(p, NODE_UNION_START, at)
+    parser_emit(p, .union_start, at)
     p.pos += 2
     parse_union_members(p, false)
-    close_members(p, NODE_ANON_UNION, at)
+    close_members(p, .anon_union, at)
     p.depth -= 1
 }
 
@@ -1496,24 +1496,24 @@ fn parse_struct(p: *Parser) {
 
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_STRUCT_START, pos_old)
+    parser_emit(p, .struct_start, pos_old)
     name := parse_decl_name(p)
     if name < 0 {
         return
     }
-    expect(p, TK_LBRACE, "expected `{`")
+    expect(p, .lbrace, "expected `{`")
 
     brackets := p.brackets
     p.brackets = 0
-    while i32(p.tokens.kinds[p.pos]) != TK_RBRACE and i32(p.tokens.kinds[p.pos]) != TK_EOF {
-        kind := u32(p.tokens.kinds[p.pos])
-        next := u32(p.tokens.kinds[p.pos + 1])
-        if kind == TK_UNION and next == TK_LBRACE {
+    while p.tokens.kinds[p.pos] != .rbrace and p.tokens.kinds[p.pos] != .eof {
+        kind := p.tokens.kinds[p.pos]
+        next := p.tokens.kinds[p.pos + 1]
+        if kind == .union and next == .lbrace {
             parse_anon_union(p)
         } else if !lexer_kind_has_id(kind) {
             parser_fail(p, "expected a field name")
             return
-        } else if next != TK_COLON and next != TK_DASSIGN {
+        } else if next != .colon and next != .dassign {
             p.pos += 1
             parser_fail(p, "expected `:` or `:=`")
             return
@@ -1527,7 +1527,7 @@ fn parse_struct(p: *Parser) {
     }
     p.brackets = brackets
 
-    close_members(p, NODE_STRUCT, name)
+    close_members(p, .struct, name)
     p.depth -= 1
 }
 
@@ -1538,37 +1538,37 @@ fn parse_enum(p: *Parser) {
 
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_ENUM_START, pos_old)
+    parser_emit(p, .enum_start, pos_old)
     name := parse_decl_name(p)
     if name < 0 {
         return
     }
 
-    if i32(p.tokens.kinds[p.pos]) == TK_COLON {
+    if p.tokens.kinds[p.pos] == .colon {
         colon := p.pos
         p.pos += 1
         parse_type(p)
-        parser_emit(p, NODE_ENUM_BACKING, colon)
+        parser_emit(p, .enum_backing, colon)
     }
-    expect(p, TK_LBRACE, "expected `{`")
+    expect(p, .lbrace, "expected `{`")
 
     brackets := p.brackets
     p.brackets = 0
-    while i32(p.tokens.kinds[p.pos]) != TK_RBRACE and i32(p.tokens.kinds[p.pos]) != TK_EOF {
+    while p.tokens.kinds[p.pos] != .rbrace and p.tokens.kinds[p.pos] != .eof {
         member := p.pos
-        if !lexer_kind_has_id(u32(p.tokens.kinds[member])) {
+        if !lexer_kind_has_id(p.tokens.kinds[member]) {
             parser_fail(p, "expected a name")
             return
         }
 
-        if i32(p.tokens.kinds[member + 1]) == TK_EQ {
+        if p.tokens.kinds[member + 1] == .eq {
             p.pos += 2
             parse_binary(p, PREC_OR)
-            parser_emit(p, NODE_ENUM_VALUE, member)
+            parser_emit(p, .enum_value, member)
         } else {
             pos_old2 := p.pos
             p.pos += 1
-            parser_emit(p, NODE_ENUM_MEMBER, pos_old2)
+            parser_emit(p, .enum_member, pos_old2)
         }
 
         if !next_member(p) {
@@ -1577,7 +1577,7 @@ fn parse_enum(p: *Parser) {
     }
     p.brackets = brackets
 
-    close_members(p, NODE_ENUM, name)
+    close_members(p, .enum, name)
     p.depth -= 1
 }
 
@@ -1588,27 +1588,27 @@ fn parse_enum(p: *Parser) {
 
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_UNION_START, pos_old)
+    parser_emit(p, .union_start, pos_old)
     name := parse_decl_name(p)
     if name < 0 {
         return
     }
 
-    tagged := i32(p.tokens.kinds[p.pos]) == TK_COLON
+    tagged := p.tokens.kinds[p.pos] == .colon
     if tagged {
         colon := p.pos
         p.pos += 1
         parse_type(p)
-        parser_emit(p, NODE_UNION_TAG, colon)
+        parser_emit(p, .union_tag, colon)
     }
-    expect(p, TK_LBRACE, "expected `{`")
+    expect(p, .lbrace, "expected `{`")
 
     parse_union_members(p, tagged)
-    close_members(p, NODE_UNION, name)
+    close_members(p, .union, name)
     p.depth -= 1
 }
 
-@noinline fn parse_jump(p: *Parser, bare: u32) {
+@noinline fn parse_jump(p: *Parser, bare: NodeKind) {
     at := p.pos
     p.pos += 1
     if ends_statement(p) {
@@ -1617,18 +1617,18 @@ fn parse_enum(p: *Parser) {
     }
 
     label := p.pos
-    if i32(p.tokens.kinds[label]) != TK_IDENT {
+    if p.tokens.kinds[label] != .ident {
         parser_fail(p, "expected a label")
         return
     }
     p.pos += 1
     if ends_statement(p) {
-        parser_emit(p, bare +% 1, label)
+        parser_emit(p, NodeKind(u8(bare) + 1), label)
         return
     }
 
     parse_binary(p, PREC_OR)
-    parser_emit(p, bare +% 2, label)
+    parser_emit(p, NodeKind(u8(bare) + 2), label)
 }
 
 @noinline fn parse_package(p: *Parser) {
@@ -1638,52 +1638,52 @@ fn parse_enum(p: *Parser) {
     }
 
     p.pos += 1
-    if i32(p.tokens.kinds[p.pos]) != TK_IDENT {
+    if p.tokens.kinds[p.pos] != .ident {
         parser_fail(p, "expected a package name")
         return
     }
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_PACKAGE, pos_old)
+    parser_emit(p, .package, pos_old)
 }
 
 @noinline fn parse_import(p: *Parser) {
     p.pos += 1
-    if i32(p.tokens.kinds[p.pos]) != TK_STRING {
+    if p.tokens.kinds[p.pos] != .string {
         parser_fail(p, "expected a path in quotes")
         return
     }
     pos_old := p.pos
     p.pos += 1
-    parser_emit(p, NODE_IMPORT_DECL, pos_old)
+    parser_emit(p, .import_decl, pos_old)
 }
 
 @noinline fn parse_export(p: *Parser) {
     at := p.pos
-    if i32(p.tokens.kinds[at + 1]) != TK_FN or i32(p.tokens.kinds[at + 2]) != TK_IDENT {
+    if p.tokens.kinds[at + 1] != .fn or p.tokens.kinds[at + 2] != .ident {
         parser_fail(p, "`export` must come before `fn`")
         return
     }
 
     p.pos += 1
     parse_function(p, true)
-    parser_emit(p, NODE_EXPORT, at)
+    parser_emit(p, .export, at)
 }
 
 @noinline fn parse_extern(p: *Parser) {
     at := p.pos
-    if i32(p.tokens.kinds[at + 1]) == TK_IDENT and i32(p.tokens.kinds[at + 2]) == TK_COLON {
+    if p.tokens.kinds[at + 1] == .ident and p.tokens.kinds[at + 2] == .colon {
         p.pos += 3
         parse_type(p)
-        if i32(p.tokens.kinds[p.pos]) == TK_EQ {
+        if p.tokens.kinds[p.pos] == .eq {
             parser_fail(p, "an `extern` global has no starting value")
             return
         }
-        parser_emit(p, NODE_VAR_TYPE, at + 1)
-        parser_emit(p, NODE_EXTERN, at)
+        parser_emit(p, .var_type, at + 1)
+        parser_emit(p, .extern, at)
         return
     }
-    if i32(p.tokens.kinds[at + 1]) != TK_FN or i32(p.tokens.kinds[at + 2]) != TK_IDENT {
+    if p.tokens.kinds[at + 1] != .fn or p.tokens.kinds[at + 2] != .ident {
         parser_fail(p, "`extern` must come before `fn` or `name: type`")
         return
     }
@@ -1692,20 +1692,20 @@ fn parse_enum(p: *Parser) {
     if parse_signature(p, true, true) < 0 {
         return
     }
-    next := u32(p.tokens.kinds[p.pos])
-    if next == TK_LBRACE or next == TK_FAT_ARROW {
+    next := p.tokens.kinds[p.pos]
+    if next == .lbrace or next == .fat_arrow {
         parser_fail(p, "an `extern fn` has no body")
         return
     }
-    parser_emit(p, NODE_FN, at + 2)
-    parser_emit(p, NODE_EXTERN, at)
+    parser_emit(p, .fn, at + 2)
+    parser_emit(p, .extern, at)
 }
 
 @noinline fn parse_pub(p: *Parser) -> void {
     at := p.pos
-    kind := u32(p.tokens.kinds[at + 1])
-    after := u32(p.tokens.kinds[at + 2])
-    declaration := kind == TK_STRUCT or kind == TK_ENUM or kind == TK_UNION or kind == TK_CONST or kind == TK_EXPORT or kind == TK_EXTERN or kind == TK_FN and after == TK_IDENT or kind == TK_IDENT and (after == TK_DASSIGN or after == TK_COLON)
+    kind := p.tokens.kinds[at + 1]
+    after := p.tokens.kinds[at + 2]
+    declaration := kind == .struct or kind == .enum or kind == .union or kind == .const or kind == .export or kind == .extern or kind == .fn and after == .ident or kind == .ident and (after == .dassign or after == .colon)
     if !declaration {
         parser_fail(p, "`pub` must come before a declaration")
         return
@@ -1713,12 +1713,12 @@ fn parse_enum(p: *Parser) {
 
     p.pos += 1
     parse_statement(p)
-    parser_emit(p, NODE_PUB, at)
+    parser_emit(p, .pub, at)
 }
 
 @noinline fn parse_attribute(p: *Parser) -> void {
     at := p.pos
-    name := if i32(p.tokens.kinds[at + 1]) == TK_IDENT then p.tokens.ids[at + 1] else 0
+    name := if p.tokens.kinds[at + 1] == .ident then p.tokens.ids[at + 1] else 0
     if name != NAME_INLINE and name != NAME_NOINLINE and name != NAME_COLD {
         p.pos += 1
         parser_fail(p, "expected `@inline`, `@noinline` or `@cold`")
@@ -1726,123 +1726,123 @@ fn parse_enum(p: *Parser) {
     }
 
     fn_ := at + 2
-    fn_ += if i32(p.tokens.kinds[fn_]) == TK_PUB then i32(1) else i32(0)
-    fn_ += if i32(p.tokens.kinds[fn_]) == TK_EXPORT then i32(1) else i32(0)
-    if i32(p.tokens.kinds[fn_]) != TK_FN or i32(p.tokens.kinds[fn_ + 1]) != TK_IDENT {
+    fn_ += if p.tokens.kinds[fn_] == .pub then i32(1) else i32(0)
+    fn_ += if p.tokens.kinds[fn_] == .export then i32(1) else i32(0)
+    if p.tokens.kinds[fn_] != .fn or p.tokens.kinds[fn_ + 1] != .ident {
         parser_fail(p, "`@inline`, `@noinline` and `@cold` must come before a function with a body")
         return
     }
 
     p.pos += 2
     parse_statement(p)
-    mark: u32 = if name == NAME_INLINE then NODE_INLINE else if name == NAME_NOINLINE then NODE_NOINLINE else NODE_COLD
+    mark: NodeKind = if name == NAME_INLINE then NodeKind.inline else if name == NAME_NOINLINE then NodeKind.noinline else NodeKind.cold
     parser_emit(p, mark, at)
 }
 
-fn starts_labeled(kind: u32) -> bool {
-    return kind == TK_FOR or kind == TK_WHILE or kind == TK_SWITCH or kind == TK_LBRACE
+fn starts_labeled(kind: TokenKind) -> bool {
+    return kind == .for or kind == .while or kind == .switch or kind == .lbrace
 }
 
 @noinline fn parse_labeled(p: *Parser) -> void {
     name := p.pos
-    parser_emit(p, NODE_LABEL_START, name)
+    parser_emit(p, .label_start, name)
     p.pos += 2
     parse_statement(p)
-    parser_emit(p, NODE_LABELED, name)
+    parser_emit(p, .labeled, name)
 }
 
 fn parse_statement(p: *Parser) {
-    sw72: switch i32(p.tokens.kinds[p.pos]) {
-        TK_LBRACE => {
+    sw72: switch p.tokens.kinds[p.pos] {
+        .lbrace => {
             parse_block(p)
             return
         }
-        TK_IF => {
+        .if => {
             parse_if(p)
             return
         }
-        TK_WHILE => {
+        .while => {
             parse_while(p)
             return
         }
-        TK_FOR => {
+        .for => {
             parse_for(p)
             return
         }
-        TK_SWITCH => {
+        .switch => {
             parse_switch(p, false)
             return
         }
-        TK_RETURN => {
+        .return => {
             parse_return(p)
             return
         }
-        TK_BREAK => {
-            parse_jump(p, NODE_BREAK)
+        .break => {
+            parse_jump(p, .break)
             return
         }
-        TK_CONTINUE => {
-            parse_jump(p, NODE_CONTINUE)
+        .continue => {
+            parse_jump(p, .continue)
             return
         }
-        TK_DEFER => {
+        .defer => {
             parse_defer(p)
             return
         }
-        TK_CONST => {
+        .const => {
             parse_const(p)
             return
         }
-        TK_STRUCT => {
+        .struct => {
             parse_struct(p)
             return
         }
-        TK_ENUM => {
+        .enum => {
             parse_enum(p)
             return
         }
-        TK_UNION => {
+        .union => {
             parse_union(p)
             return
         }
-        TK_PACKAGE => {
+        .package => {
             parse_package(p)
             return
         }
-        TK_IMPORT => {
+        .import => {
             parse_import(p)
             return
         }
-        TK_PUB => {
+        .pub => {
             parse_pub(p)
             return
         }
-        TK_EXPORT => {
+        .export => {
             parse_export(p)
             return
         }
-        TK_EXTERN => {
+        .extern => {
             parse_extern(p)
             return
         }
-        TK_AT => {
+        .at => {
             parse_attribute(p)
             return
         }
-        TK_FN => {
-            if i32(p.tokens.kinds[p.pos + 1]) == TK_IDENT {
+        .fn => {
+            if p.tokens.kinds[p.pos + 1] == .ident {
                 parse_function(p, true)
                 return
             }
         }
-        TK_IDENT => {
+        .ident => {
             {
-                next := u32(p.tokens.kinds[p.pos + 1])
-                if next == TK_COLON and starts_labeled(u32(p.tokens.kinds[p.pos + 2])) {
+                next := p.tokens.kinds[p.pos + 1]
+                if next == .colon and starts_labeled(p.tokens.kinds[p.pos + 2]) {
                     parse_labeled(p)
                     return
                 }
-                if next == TK_DASSIGN or next == TK_COLON {
+                if next == .dassign or next == .colon {
                     parse_binding(p, var_nodes)
                     return
                 }
@@ -1857,17 +1857,17 @@ fn parse_statement(p: *Parser) {
 
 export fn parser_parse(p: *Parser, tokens: Tokens, ntokens: i32, out: Nodes) -> i32 {
     assert(ntokens > 0)
-    assert(i32(tokens.kinds[ntokens - 1]) == TK_EOF)
+    assert(tokens.kinds[ntokens - 1] == .eof)
     p.* = Parser.{ .tokens = tokens, .end = ntokens - 1, .out = out }
 
     top_count: i32 = 0
     while true {
-        kind := u32(p.tokens.kinds[p.pos])
-        if kind == TK_SEMI {
+        kind := p.tokens.kinds[p.pos]
+        if kind == .semi {
             p.pos += 1
             continue
         }
-        if kind == TK_RBRACE or kind == TK_EOF {
+        if kind == .rbrace or kind == .eof {
             break
         }
 
@@ -1880,7 +1880,7 @@ export fn parser_parse(p: *Parser, tokens: Tokens, ntokens: i32, out: Nodes) -> 
     }
     p.top_count = top_count
 
-    if i32(p.tokens.kinds[p.pos]) == TK_RBRACE {
+    if p.tokens.kinds[p.pos] == .rbrace {
         parser_fail(p, "unmatched `}`")
     }
 
@@ -1894,14 +1894,14 @@ export fn parser_print_error(out: *u8, p: *Parser, path: [*]u8, src: [*]u8) -> v
 export fn parser_alloc_nodes(arena: *Arena, ntokens: i32) -> Nodes {
     n := 2 *% bitcast(u64, int(ntokens))
     return Nodes.{
-        .kinds = bitcast([*]u8, arena_alloc(arena, n, 1)),
+        .kinds = bitcast([*]NodeKind, arena_alloc(arena, n, 1)),
         .tokens = bitcast([*]u32, arena_alloc(arena, n *% mem.size_of(u32), mem.align_of(u32))),
         .top_ends = bitcast([*]u32, arena_alloc(arena, bitcast(u64, int(ntokens)) *% mem.size_of(u32), mem.align_of(u32))),
     }
 }
 
 fn parser_print_token(out: *u8, src: [*]u8, tokens: Tokens, token: u32) -> void {
-    kind := u32(tokens.kinds[token])
+    kind := tokens.kinds[token]
     start := tokens.starts[token]
     _ = fprintf(out, "%.*s", bitcast(i32, lexer_token_length(src, kind, start)), src + start)
 }
@@ -1914,17 +1914,17 @@ export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nod
 
     nroots: i32 = 0
     for i in 0..n {
-        kind := u32(nodes.kinds[i])
-        start := u32(parser_list_starts[kind])
-        if start != NODE_NONE {
-            while u32(nodes.kinds[roots[nroots - 1]]) != start {
+        kind := nodes.kinds[i]
+        start := list_starts[kind]
+        if start != .none {
+            while nodes.kinds[roots[nroots - 1]] != start {
                 nroots -= 1
             }
             nroots -= 1
         }
-        nroots -= i32(parser_node_arity[kind])
+        nroots -= i32(node_arity[kind])
         assert(nroots >= 0)
-        leaf := i32(parser_node_arity[kind]) == 0 and start == NODE_NONE
+        leaf := i32(node_arity[kind]) == 0 and start == .none
         first[i] = if leaf then i else first[roots[nroots]]
         roots[nroots] = i
         nroots += 1
@@ -1940,7 +1940,7 @@ export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nod
             item := todo[ntodo]
             if item < 0 {
                 closed := -1 - item
-                if i32(nodes.kinds[closed]) == NODE_FIELD {
+                if nodes.kinds[closed] == .field {
                     _ = fputc(' ', out)
                     parser_print_token(out, src, tokens, nodes.tokens[closed])
                 }
@@ -1949,8 +1949,8 @@ export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nod
             }
 
             i := item
-            kind := u32(nodes.kinds[i])
-            if kind == NODE_EXPR_STMT or kind == NODE_ASSIGN_TARGET {
+            kind := nodes.kinds[i]
+            if kind == .expr_stmt or kind == .assign_target {
                 todo[ntodo] = i - 1
                 ntodo += 1
                 continue
@@ -1961,9 +1961,9 @@ export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nod
             }
             root = false
 
-            arity := i32(parser_node_arity[kind])
-            start := u32(parser_list_starts[kind])
-            if arity == 0 and start == NODE_NONE and node_labels[kind] == nil {
+            arity := i32(node_arity[kind])
+            start := list_starts[kind]
+            if arity == 0 and start == .none and node_labels[kind] == nil {
                 parser_print_token(out, src, tokens, nodes.tokens[i])
                 continue
             }
@@ -1982,8 +1982,8 @@ export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nod
             ntodo += 1
 
             child := i - 1
-            if start != NODE_NONE {
-                while u32(nodes.kinds[child]) != start {
+            if start != .none {
+                while nodes.kinds[child] != start {
                     if !is_marker[nodes.kinds[child]] {
                         todo[ntodo] = child
                         ntodo += 1

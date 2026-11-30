@@ -40,7 +40,7 @@ struct IrLine {
 }
 
 struct IrCode {
-    kinds: [*]u8 = undefined,
+    kinds: [*]IrKind = undefined,
     types: [*]u32 = undefined,
     as: [*]u32 = undefined,
     bs: [*]u32 = undefined,

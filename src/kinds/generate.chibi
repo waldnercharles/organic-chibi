@@ -18,6 +18,12 @@ enum NodeColumn: u8 {
     op,
 }
 
+enum NodeFlag: u8 {
+    marker,
+    shows_name,
+    takes_place,
+}
+
 fn same(a: string, b: string) -> bool {
     if a.len != b.len {
         return false
@@ -85,16 +91,6 @@ fn builtin_type_count() -> int {
     n := 0
     for row in NAME_ROWS {
         if row.type.len != 0 {
-            n += 1
-        }
-    }
-    return n
-}
-
-fn marker_count() -> int {
-    n := 0
-    for row in NODE_ROWS {
-        if row.shape == .marker {
             n += 1
         }
     }
@@ -326,14 +322,45 @@ fn end(f: *u8) {
     put(f, ",\n]\n\n")
 }
 
-fn write_constants(f: *u8) {
-    for row, i in TOKEN_ROWS {
-        put_constant(f, "TK_", row.name, i)
-    }
-    put_count(f, "NKINDS", TOKEN_ROWS.len)
-    put_count(f, "NKEYWORDS", keyword_count())
-    put(f, "\n")
+fn begin_enum(f: *u8, name: string) {
+    put(f, "enum ")
+    put(f, name)
+    put(f, ": u8 {\n")
+}
 
+fn put_member_line(f: *u8, name: string) {
+    put(f, "    ")
+    put(f, name)
+    put(f, ",\n")
+}
+
+fn write_kinds(f: *u8) {
+    begin_enum(f, "TokenKind")
+    for row in TOKEN_ROWS {
+        put_member_line(f, row.name)
+    }
+    put(f, "}\n\n")
+
+    begin_enum(f, "NodeKind")
+    put_member_line(f, "none")
+    for row in NODE_ROWS {
+        put_member_line(f, row.name)
+    }
+    put(f, "}\n\n")
+
+    begin_enum(f, "IrKind")
+    for row in IR_ROWS {
+        put_member_line(f, row.name)
+    }
+    put(f, "}\n\n")
+
+    begin_enum(f, "DiagnosticKind")
+    for row in DIAGNOSTIC_ROWS {
+        put_member_line(f, row.name)
+    }
+    put(f, "}\n\n")
+
+    put_count(f, "NKEYWORDS", keyword_count())
     put_count(f, "NAME_LAST_KEYWORD", keyword_count())
     for row, i in NAME_ROWS {
         put_constant(f, "NAME_", row.name, keyword_count() + 1 + i)
@@ -342,32 +369,11 @@ fn write_constants(f: *u8) {
     put_count(f, "NFIXED_NAMES", keyword_count() + NAME_ROWS.len)
     put(f, "\n")
 
-    put_constant(f, "NODE_", "none", 0)
-    for row, i in NODE_ROWS {
-        put_constant(f, "NODE_", row.name, i + 1)
-    }
-    put_count(f, "NNODES", NODE_ROWS.len + 1)
-    put_count(f, "NMARKERS", marker_count())
-    put_count(f, "NODE_FIRST_MARKER", NODE_ROWS.len + 1 - marker_count())
-    put(f, "\n")
-
     put_constant(f, "TYPE_ID_", "none", 0)
     for row, i in TYPE_ROWS {
         put_constant(f, "TYPE_ID_", row.name, i + 1)
     }
     put_count(f, "NFIXED_TYPES", TYPE_ROWS.len + 1)
-    put(f, "\n")
-
-    for row, i in DIAGNOSTIC_ROWS {
-        put_constant(f, "DIAG_", row.name, i)
-    }
-    put_count(f, "NDIAGNOSTICS", DIAGNOSTIC_ROWS.len)
-    put(f, "\n")
-
-    for row, i in IR_ROWS {
-        put_constant(f, "IR_", row.name, i)
-    }
-    put_count(f, "NIR_KINDS", IR_ROWS.len)
     put(f, "\n")
 }
 
@@ -471,9 +477,7 @@ fn write_lexer_tables(f: *u8) {
     }
     end(f)
 
-    put(f, "kind_names: [")
-    put_int(f, TOKEN_ROWS.len)
-    put(f, "][")
+    put(f, "kind_names: [TokenKind][")
     put_int(f, NAME_WIDTH)
     put(f, "]u8 = .[\n")
     for row in TOKEN_ROWS {
@@ -493,6 +497,20 @@ fn write_lexer_tables(f: *u8) {
     put(f, "]\n\n")
 }
 
+fn begin_indexed(f: *u8, declaration: string, index: string, element: string) {
+    put(f, declaration)
+    put(f, ": [")
+    put(f, index)
+    put(f, "]")
+    put(f, element)
+    put(f, " = .[\n")
+}
+
+fn put_member(f: *u8, name: string, absent: string) {
+    put(f, ".")
+    put(f, if name.len != 0 then name else absent)
+}
+
 fn node_arity(row: NodeRow) -> int {
     switch row.shape {
         .leaf, .marker => return 0
@@ -503,35 +521,9 @@ fn node_arity(row: NodeRow) -> int {
     }
 }
 
-fn write_node_arity(f: *u8, declaration: string, n: int) {
-    begin(f, declaration, n, "u8")
-    item(f, 0)
-    put(f, "0")
-    for row, i in NODE_ROWS {
-        item(f, i + 1)
-        put_int(f, node_arity(row))
-    }
-    for k in NODE_ROWS.len + 1..n {
-        item(f, k)
-        put(f, "0")
-    }
-    end(f)
-}
-
-fn write_list_starts(f: *u8, declaration: string) {
-    begin(f, declaration, NODE_ROWS.len + 1, "u8")
-    item(f, 0)
-    put(f, "0")
-    for row, i in NODE_ROWS {
-        item(f, i + 1)
-        put_value(f, "NODE_", row.start)
-    }
-    end(f)
-}
-
 fn token_node(f: *u8, declaration: string, shape: NodeShape, other: NodeShape) {
-    begin(f, declaration, 256, "u8")
-    for t in 0..256 {
+    begin_indexed(f, declaration, "TokenKind", "NodeKind")
+    for t in 0..TOKEN_ROWS.len {
         item(f, t)
         name := ""
         for row in NODE_ROWS {
@@ -539,7 +531,24 @@ fn token_node(f: *u8, declaration: string, shape: NodeShape, other: NodeShape) {
                 name = row.name
             }
         }
-        put_value(f, "NODE_", name)
+        put_member(f, name, "none")
+    }
+    end(f)
+}
+
+fn node_flags(f: *u8, declaration: string, flag: NodeFlag) {
+    begin_indexed(f, declaration, "NodeKind", "bool")
+    item(f, 0)
+    put(f, "false")
+    for row, i in NODE_ROWS {
+        item(f, i + 1)
+        set := false
+        switch flag {
+            .marker => set = row.shape == .marker
+            .shows_name => set = row.shows_name
+            .takes_place => set = row.takes_place
+        }
+        put(f, if set then "true" else "false")
     }
     end(f)
 }
@@ -547,17 +556,17 @@ fn token_node(f: *u8, declaration: string, shape: NodeShape, other: NodeShape) {
 fn write_parser_tables(f: *u8) {
     token_node(f, "const prefix_nodes", .leaf, .unary)
 
-    put(f, "const binary_ops: [256]BinaryOp = .[\n")
-    for t in 0..256 {
+    put(f, "const binary_ops: [TokenKind]BinaryOp = .[\n")
+    for t in 0..TOKEN_ROWS.len {
         put(f, "    BinaryOp.{")
         for row in NODE_ROWS {
             if row.shape == .binary and token_index(row.token) == t {
                 put(f, " .prec = ")
                 put_name(f, "PREC_", row.prec)
                 put(f, ", .node = ")
-                put_name(f, "NODE_", row.name)
+                put_member(f, row.name, "none")
                 put(f, ", .marker = ")
-                put_value(f, "NODE_", row.marker)
+                put_member(f, row.marker, "none")
                 put(f, " ")
             }
         }
@@ -566,28 +575,29 @@ fn write_parser_tables(f: *u8) {
     put(f, "]\n\n")
 
     token_node(f, "const assign_nodes", .assign, .assign)
-    write_node_arity(f, "const parser_node_arity", 256)
-    write_list_starts(f, "const parser_list_starts")
 
-    begin(f, "const is_marker", NODE_ROWS.len + 1, "bool")
+    begin_indexed(f, "const node_arity", "NodeKind", "u8")
     item(f, 0)
-    put(f, "false")
+    put(f, "0")
     for row, i in NODE_ROWS {
         item(f, i + 1)
-        put(f, if row.shape == .marker then "true" else "false")
+        put_int(f, node_arity(row))
     }
     end(f)
 
-    begin(f, "const shows_name", NODE_ROWS.len + 1, "bool")
+    begin_indexed(f, "const list_starts", "NodeKind", "NodeKind")
     item(f, 0)
-    put(f, "false")
+    put(f, ".none")
     for row, i in NODE_ROWS {
         item(f, i + 1)
-        put(f, if row.shows_name then "true" else "false")
+        put_member(f, row.start, "none")
     }
     end(f)
 
-    begin(f, "const node_labels", NODE_ROWS.len + 1, "?[*]u8")
+    node_flags(f, "const is_marker", .marker)
+    node_flags(f, "const shows_name", .shows_name)
+
+    begin_indexed(f, "const node_labels", "NodeKind", "?[*]u8")
     item(f, 0)
     put(f, "nil")
     for row, i in NODE_ROWS {
@@ -597,64 +607,48 @@ fn write_parser_tables(f: *u8) {
     end(f)
 }
 
-fn node_values(f: *u8, declaration: string, n: int, prefix: string, column: NodeColumn) {
-    begin(f, declaration, n, "u8")
+fn put_node_column(f: *u8, row: NodeRow, column: NodeColumn) {
+    switch column {
+        .decl => put_value(f, "DECL_", row.decl)
+        .op_class => put_value(f, "OP_", row.op_class)
+        .ir => put_member(f, row.ir, "load")
+        .exact => put_value(f, "EXACT_", row.exact)
+        .op => put_member(f, row.op, "none")
+    }
+}
+
+fn node_values(f: *u8, declaration: string, element: string, column: NodeColumn) {
+    begin_indexed(f, declaration, "NodeKind", element)
     item(f, 0)
-    put(f, "0")
+    put_node_column(f, NodeRow.{}, column)
     for row, i in NODE_ROWS {
         item(f, i + 1)
-        switch column {
-            .decl => put_value(f, prefix, row.decl)
-            .op_class => put_value(f, prefix, row.op_class)
-            .ir => put_value(f, prefix, row.ir)
-            .exact => put_value(f, prefix, row.exact)
-            .op => put_value(f, prefix, row.op)
-        }
-    }
-    for k in NODE_ROWS.len + 1..n {
-        item(f, k)
-        put(f, "0")
+        put_node_column(f, row, column)
     }
     end(f)
 }
 
 fn write_check_tables(f: *u8) {
-    write_node_arity(f, "const check_node_arity", NODE_ROWS.len + 1)
-    write_list_starts(f, "const check_list_starts")
+    node_flags(f, "const takes_place", .takes_place)
+    node_values(f, "const decl_kinds", "u8", .decl)
+    node_values(f, "const operator_classes", "u8", .op_class)
+    node_values(f, "const binary_irs", "IrKind", .ir)
+    node_values(f, "const exact_ops", "u8", .exact)
+    node_values(f, "const assign_ops", "NodeKind", .op)
 
-    begin(f, "const takes_place", 256, "bool")
-    item(f, 0)
-    put(f, "false")
-    for row, i in NODE_ROWS {
-        item(f, i + 1)
-        put(f, if row.takes_place then "true" else "false")
-    }
-    for k in NODE_ROWS.len + 1..256 {
-        item(f, k)
-        put(f, "false")
-    }
-    end(f)
-
-    node_values(f, "const decl_kinds", NODE_ROWS.len + 1, "DECL_", .decl)
-    node_values(f, "const operator_classes", 256, "OP_", .op_class)
-    node_values(f, "const binary_irs", 256, "IR_", .ir)
-
-    begin(f, "const fixed_irs", IR_ROWS.len, "u8")
+    begin_indexed(f, "const fixed_irs", "IrKind", "u8")
     for row, i in IR_ROWS {
         item(f, i)
         put_value(f, "FIXED_", row.fixed)
     }
     end(f)
 
-    begin(f, "const wrapping_irs", IR_ROWS.len, "u8")
+    begin_indexed(f, "const wrapping_irs", "IrKind", "IrKind")
     for row, i in IR_ROWS {
         item(f, i)
-        put_value(f, "IR_", row.wrapping)
+        put_member(f, row.wrapping, "load")
     }
     end(f)
-
-    node_values(f, "const exact_ops", NODE_ROWS.len + 1, "EXACT_", .exact)
-    node_values(f, "const assign_ops", NODE_ROWS.len + 1, "NODE_", .op)
 
     begin(f, "const fixed_kinds", TYPE_ROWS.len + 1, "u8")
     item(f, 0)
@@ -714,14 +708,14 @@ fn write_check_tables(f: *u8) {
     }
     end(f)
 
-    begin(f, "const diagnostic_texts", DIAGNOSTIC_ROWS.len, "[*]u8")
+    begin_indexed(f, "const diagnostic_texts", "DiagnosticKind", "[*]u8")
     for row, i in DIAGNOSTIC_ROWS {
         item(f, i)
         put_text(f, row.text)
     }
     end(f)
 
-    begin(f, "const ir_texts", IR_ROWS.len, "[*]u8")
+    begin_indexed(f, "const ir_texts", "IrKind", "[*]u8")
     for row, i in IR_ROWS {
         item(f, i)
         put_byte(f, '"')
@@ -734,14 +728,14 @@ fn write_check_tables(f: *u8) {
 }
 
 fn write_backend_tables(f: *u8) {
-    begin(f, "const operators", IR_ROWS.len, "?[*]u8")
+    begin_indexed(f, "const operators", "IrKind", "?[*]u8")
     for row, i in IR_ROWS {
         item(f, i)
         put_optional_text(f, row.c_operator)
     }
     end(f)
 
-    begin(f, "const builtins", IR_ROWS.len, "?[*]u8")
+    begin_indexed(f, "const builtins", "IrKind", "?[*]u8")
     for row, i in IR_ROWS {
         item(f, i)
         put_optional_text(f, row.c_builtin)
@@ -912,7 +906,7 @@ check_diagnostic_rows()
 check_ir_rows()
 
 chibi := open(os.args[1])
-write_constants(chibi)
+write_kinds(chibi)
 write_lexer_tables(chibi)
 write_parser_tables(chibi)
 write_check_tables(chibi)

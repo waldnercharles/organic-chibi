@@ -416,7 +416,7 @@ fn var_placed(c: *Checker, type: u32, homes: [*]u32, pair: bool) -> bool {
     if !pair {
         return homes[0] & HOME_KIND != 0
     }
-    return i32(c.types.kinds[type]) == TYPE_SLICE and (homes[0] | homes[1]) & HOME_KIND != 0
+    return c.types.kinds[type] == TYPE_SLICE and (homes[0] | homes[1]) & HOME_KIND != 0
 }
 
 fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
@@ -490,7 +490,7 @@ fn write_base(b: *Bytes, name: [*]u8, encoding: u32, size: u32) {
 }
 
 fn base_name(c: *Checker, type: u32) -> [*]u8 {
-    return if i32(c.types.kinds[type]) == TYPE_ERROR then "error" else symfile_fixed_names[type]
+    return if c.types.kinds[type] == TYPE_ERROR then "error" else symfile_fixed_names[type]
 }
 
 fn write_typedef(b: *Bytes, c: *Checker, d: *TypeDies, type: u32) {
@@ -589,7 +589,7 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
 fn write_enum(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, type: u32) {
     t := &c.types
     under := u32(t.arg1[type] & 0xFFFFFFFF)
-    sign := i32(t.kinds[under]) == TYPE_INT and t.arg1[under] != 0
+    sign := t.kinds[under] == TYPE_INT and t.arg1[under] != 0
     first := c.decls.members[decl]
     n := c.decls.member_counts[decl]
     name := names_get(c.names, c.decls.names[decl])
@@ -669,13 +669,13 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
         write_pointer(b, d, TEXT_BYTE)
         return
     }
-    sw363: switch i32(t.kinds[type]) {
+    sw363: switch t.kinds[type] {
         TYPE_BOOL => {
             write_base(b, "bool", DW_ATE_boolean, 1)
             return
         }
         TYPE_INT, TYPE_FLOAT, TYPE_UINTPTR, TYPE_ERROR => {
-            assert(type < NFIXED_TYPES or i32(t.kinds[type]) == TYPE_ERROR)
+            assert(type < NFIXED_TYPES or t.kinds[type] == TYPE_ERROR)
             write_typedef(b, c, d, type)
             return
         }
