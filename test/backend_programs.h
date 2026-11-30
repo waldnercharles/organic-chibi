@@ -47,6 +47,7 @@ extern const char VALUE_OPTIONALS[];
 extern const char STORED_OPTIONALS[];
 extern const char OPTIONAL_BRANCHES[];
 extern const char ERROR_UNIONS[];
+extern const char ENUM_TABLES[];
 extern const char WIDE_ERRORS[];
 
 enum

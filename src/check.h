@@ -85,6 +85,7 @@ enum
     DECL_TUPLE = 1024,
     DECL_RESULTS = 2048,
     DECL_COLD = 4096,
+    DECL_OPEN = 8192,
 };
 
 enum
@@ -372,6 +373,7 @@ typedef struct
     u32 *pointers;
     u32 *optionals;
     u32 *slices;
+    u32 *indexes;
     u32 count;
     u32 cap;
     u32 *map;

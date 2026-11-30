@@ -156,4 +156,11 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "switch_any_from", "the switch can get any error, which comes from %o, so it needs a `_` arm" },
     .{ "arm_end", "this arm can reach its end without a value" },
     .{ "unsupported", "the checker doesn't support this yet" },
+    .{ "index_enum", "an index here must be a `%U`, found `%T`" },
+    .{ "index_gaps", "an array indexed by `%U` needs its members' values to run from 0 without gaps" },
+    .{ "length_type", "an array's length is a constant or an enum, not `%U`" },
+    .{ "open_backing", "an open enum needs a backing type, as in `enum Id: u32 { none, _ }`" },
+    .{ "open_last", "`_` must be the last member, where it makes the enum open" },
+    .{ "open_value", "`_` stands for every value without a member, so it takes no value" },
+    .{ "open_switch", "`%U` is open, so the switch needs a `_` arm" },
 ]

@@ -2061,6 +2061,46 @@ TEST_CASE(switches)
     return true;
 }
 
+TEST_CASE(enum_tables)
+{
+    Program p;
+    REQUIRE(build(&p, ENUM_TABLES));
+    catch_traps();
+    int64_t got = 0;
+    REQUIRE(call_i2((I2 *)fn(&p, "e0"), 2, 1, &got) == 0 && got == 30);
+    REQUIRE(call_i2((I2 *)fn(&p, "e0"), 4, 1, &got) == TRAP_RANGE);
+    REQUIRE(call_i2((I2 *)fn(&p, "e1"), 2, 1, &got) == 0 && got == 1869);
+    REQUIRE(call_i2((I2 *)fn(&p, "e2"), 9, 1, &got) == 0 && got == 10);
+    REQUIRE(call_i2((I2 *)fn(&p, "e2"), 70000, 0, &got) == TRAP_RANGE);
+    REQUIRE(call_i2((I2 *)fn(&p, "e3"), 300, 0, &got) == TRAP_RANGE);
+
+    IrReference ref;
+    ir_reference_init(&ref, &p.c);
+    static const int64_t bs[] = { -1, 0, 5 };
+    for (int f = 0; f <= 3; f++) {
+        char name[8];
+        snprintf(name, sizeof name, "e%d", f);
+        u32 decl = decl_named(&p, name);
+        I2 *native = (I2 *)native_entry(&p.n, decl);
+        for (int k = -300; k < 300 + (int)(sizeof SWITCH_EDGES / sizeof SWITCH_EDGES[0]); k++) {
+            int64_t a = k < 300 ? k : SWITCH_EDGES[k - 300];
+            for (int j = 0; j < 3; j++) {
+                u64 slots[2] = { (u64)a, (u64)bs[j] };
+                u64 want = 0;
+                int want_trap = ir_reference_run(&ref, decl, slots, &want);
+                int got_trap = call_i2(native, a, bs[j], &got);
+                if (want_trap != got_trap || (!want_trap && (int64_t)want != got)) {
+                    fprintf(stderr, "enum_tables: %s(%lld, %lld): reference %lld (trap %d), native %lld (trap %d)\n", name, (long long)a, (long long)bs[j], (long long)want, want_trap, (long long)got, got_trap);
+                    REQUIRE(false);
+                }
+            }
+        }
+    }
+    ir_reference_free(&ref);
+    release_program(&p);
+    return true;
+}
+
 TEST_CASE(store_while_loaded)
 {
     Program p;
@@ -7103,6 +7143,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(wide_integers);
     RUN_TEST_CASE(control_flow);
     RUN_TEST_CASE(switches);
+    RUN_TEST_CASE(enum_tables);
 }
 
 #else

@@ -6944,6 +6944,39 @@ const char ERROR_UNIONS[] =
     "    return t\n"
     "}\n";
 
+const char ENUM_TABLES[] =
+    "enum Suit: u8 { clubs, diamonds, hearts, spades }\n"
+    "enum Code: u16 { ok, warn, fail, _ }\n"
+    "const suit_ranks: [Suit]int = .[3, 7, 11, 19]\n"
+    "const suit_next: [Suit]Suit = .[.diamonds, .hearts, .spades, .clubs]\n"
+    "fn e0(a: int, b: int) -> int {\n"
+    "    s := Suit(a)\n"
+    "    return suit_ranks[s] * b + suit_ranks[suit_next[s]]\n"
+    "}\n"
+    "fn e1(a: int, b: int) -> int {\n"
+    "    counts: [Suit]int\n"
+    "    counts[.hearts] = a\n"
+    "    counts[Suit(b & 3)] += 5\n"
+    "    total := 0\n"
+    "    for n, s in counts {\n"
+    "        total = total * 7 + n * suit_ranks[s]\n"
+    "    }\n"
+    "    return total\n"
+    "}\n"
+    "fn e2(a: int, b: int) -> int {\n"
+    "    c := Code(a)\n"
+    "    switch c {\n"
+    "        .ok => return b\n"
+    "        .warn => return b * 2\n"
+    "        _ => return int(u16(c)) + b\n"
+    "    }\n"
+    "}\n"
+    "fn e3(a: int, b: int) -> int {\n"
+    "    c := Code(a & 0xFFFF)\n"
+    "    z: Code\n"
+    "    return int(u8(c)) + int(u16(z)) + b\n"
+    "}\n";
+
 const char WIDE_ERRORS[] =
     "struct EwBox { e: ErWide, n: int }\n"
     "\n"
@@ -7059,6 +7092,7 @@ const char *const BACKEND_PROGRAMS[] = {
     STORED_OPTIONALS,
     OPTIONAL_BRANCHES,
     ERROR_UNIONS,
+    ENUM_TABLES,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];
