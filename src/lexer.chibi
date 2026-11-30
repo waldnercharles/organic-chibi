@@ -117,7 +117,7 @@ key_mask: [17][2]u64 = .[
 ]
 
 fn lexer_kind_has_id(kind: TokenKind) -> bool {
-    return kind == .ident or u8(kind) -% u8(TokenKind.if) < NKEYWORDS
+    return kind == .ident or kind >= FIRST_KEYWORD and kind <= LAST_KEYWORD
 }
 
 export fn lexer_max_tokens(len: u64) -> u64 {

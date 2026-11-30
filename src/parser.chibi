@@ -243,7 +243,7 @@ fn parse_postfix(p: *Parser) -> void {
     while true {
         at := p.pos
         kind := p.tokens.kinds[at]
-        if u8(kind) < u8(TokenKind.lparen) or u8(kind) > u8(TokenKind.colon) {
+        if kind < .lparen or kind > .colon {
             return
         }
 
@@ -900,7 +900,7 @@ fn parse_binding(p: *Parser, nodes: BindingNodes) {
     while true {
         root := p.out.kinds[p.count - 1]
         token := bitcast(i32, p.out.tokens[p.count - 1])
-        if root != .name and root != .field and root != .deref and (u8(root) < u8(NodeKind.index) or u8(root) > u8(NodeKind.index4)) {
+        if root != .name and root != .field and root != .deref and (root < .index or root > .index4) {
             p.pos = at
             parser_fail(p, "expected a name, a field, an element or `p.*`")
             return

@@ -8382,7 +8382,7 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v: Operand) {
 }
 
 fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
-    is_break := u8(kind) <= u8(NodeKind.break_value)
+    is_break := kind <= .break_value
     form := u32(kind) - u32(if is_break then NodeKind.break else NodeKind.continue)
     v_token := if form == 2 then c.stack_tokens[c.sp -% 1] else token
     v := if form == 2 then pop(c) else poison
@@ -13155,7 +13155,7 @@ fn print_function(out: *u8, c: *Checker, fn_: *IrFunc) {
             assert(u64(depth) < mem.size_of([1024]u8))
             _ = fprintf(out, "%*s", 4 *% depth, "")
 
-            value := u8(kind) < u8(IrKind.call) or u8(kind) <= u8(IrKind.call_c) and type != TYPE_ID_VOID and !is_aggregate(c, type) or kind == .end and type != TYPE_ID_NONE
+            value := kind < .call or kind <= .call_c and type != TYPE_ID_VOID and !is_aggregate(c, type) or kind == .end and type != TYPE_ID_NONE
             if value {
                 _ = fprintf(out, "%%%u = ", i)
             }

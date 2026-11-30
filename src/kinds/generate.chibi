@@ -87,6 +87,15 @@ fn keyword_count() -> int {
     return n
 }
 
+fn first_keyword() -> int {
+    for row, i in TOKEN_ROWS {
+        if row.shape == .keyword {
+            return i
+        }
+    }
+    return 0
+}
+
 fn builtin_type_count() -> int {
     n := 0
     for row in NAME_ROWS {
@@ -107,6 +116,12 @@ fn check_token_rows() {
         }
         if row.text.len >= NAME_WIDTH {
             fail("token", row.name, "is too long for the kind names", row.text)
+        }
+    }
+    for row, i in TOKEN_ROWS {
+        inside := i >= first_keyword() and i < first_keyword() + keyword_count()
+        if inside != (row.shape == .keyword) {
+            fail("token", row.name, "breaks the run of keywords at", row.name)
         }
     }
     if TOKEN_ROWS.len > SLOW {
@@ -360,6 +375,11 @@ fn write_kinds(f: *u8) {
     }
     put(f, "}\n\n")
 
+    put(f, "const FIRST_KEYWORD := TokenKind.")
+    put(f, TOKEN_ROWS[first_keyword()].name)
+    put(f, "\nconst LAST_KEYWORD := TokenKind.")
+    put(f, TOKEN_ROWS[first_keyword() + keyword_count() - 1].name)
+    put(f, "\n")
     put_count(f, "NKEYWORDS", keyword_count())
     put_count(f, "NAME_LAST_KEYWORD", keyword_count())
     for row, i in NAME_ROWS {

@@ -197,7 +197,7 @@ fn c_source_value_type(s: *Source, i: u32) -> u32 {
     g := s.fn!!.first +% i
     kind := s.code.kinds[g]
     type := s.code.types[g]
-    if u8(kind) >= u8(IrKind.eq) and u8(kind) <= u8(IrKind.mul_overflows) {
+    if kind >= .eq and kind <= .mul_overflows {
         return if s.c.types.kinds[type] == TYPE_VECTOR then type else TYPE_ID_BOOL
     }
     if kind == .top_bits {
@@ -214,7 +214,7 @@ fn produces(s: *Source, i: u32) -> bool {
         k := s.c.types.kinds[type]
         return type != TYPE_ID_VOID and i32(k) != TYPE_STRUCT and i32(k) != TYPE_ARRAY
     }
-    return u8(kind) < u8(IrKind.call) or kind == .end and type != TYPE_ID_NONE
+    return kind < .call or kind == .end and type != TYPE_ID_NONE
 }
 
 fn extra(s: *Source, b: u32) -> [*]u32 {

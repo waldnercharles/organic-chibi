@@ -587,11 +587,11 @@ fn compare(e: *Emit, i: u32, kind_in: IrKind, type: u32, a_in: u32, b_in: u32) {
         if a & IR_CONST != 0 and b & IR_CONST == 0 {
             swap(&a, &b)
 
-            kind = if u8(kind) >= u8(IrKind.lt) then compare_mirrored[u8(kind) - u8(IrKind.lt)] else kind
+            kind = if kind >= .lt then compare_mirrored[u8(kind) - u8(IrKind.lt)] else kind
         }
         field: u32 = undefined
         flip: bool = undefined
-        imm := arith_imm(e, b, t, is_signed(t) or u8(kind) <= u8(IrKind.ne), &field, &flip)
+        imm := arith_imm(e, b, t, is_signed(t) or kind <= .ne, &field, &flip)
         ra := fetch(e, a, X16)
         rb := if imm then 0 else fetch(e, b, X17)
         release(e, a)
@@ -3078,7 +3078,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
 
 @noinline fn lanes(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32, n: *Native) {
     t := e.info[type]
-    if is_wide(t) and u8(kind) >= u8(IrKind.add) and u8(kind) <= u8(IrKind.truncate) and kind != .and and kind != .or and kind != .xor and kind != .bit_not {
+    if is_wide(t) and kind >= .add and kind <= .truncate and kind != .and and kind != .or and kind != .xor and kind != .bit_not {
         wide_int(e, i, kind, type, a, b)
         return
     }
