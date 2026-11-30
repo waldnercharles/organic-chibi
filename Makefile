@@ -36,7 +36,8 @@ ARM64  := $(WARN) -g -O1 -fsanitize=undefined -fsanitize-trap=all -fno-omit-fram
 SEEDED := -std=c23 -O0 -w $(HOST)
 LIB    := -w -Dchibi_trap=chibi_trap_lib -Dchibi_context=chibi_context_lib
 
-LIBRARY := $(filter-out src/main.chibi, $(sort $(wildcard src/*.chibi)))
+KINDS   := src/kinds/generate.chibi $(filter-out src/kinds/generate.chibi, $(sort $(wildcard src/kinds/*.chibi)))
+LIBRARY := $(filter-out src/main.chibi, $(sort $(wildcard src/*.chibi))) build/kinds.chibi
 CHIBI   := src/main.chibi $(LIBRARY)
 x64     := $(sort $(wildcard src/jit/x64_*.chibi))
 arm64   := $(sort $(wildcard src/jit/arm64_*.chibi))
@@ -51,6 +52,14 @@ build/chibi0: $(SEED) $(C_ONLY)
 	@mkdir -p build
 	@$(CC) $(SEEDED) -o $@ $(SEED) $(C_ONLY)
 
+build/generate: build/chibi0 $(KINDS)
+	@CC=$(CC) build/chibi0 build -o $@ $(KINDS)
+
+build/kinds.chibi: build/generate
+	@build/generate build/kinds.chibi build/kinds.h
+
+build/kinds.h: build/kinds.chibi
+
 build/chibi.c: build/chibi0 $(CHIBI) $($(BACKEND))
 	@build/chibi0 c -o $@ $(CHIBI) $($(BACKEND))
 
@@ -64,7 +73,7 @@ build/entry.chibi:
 build/lib.c: build/chibi0 build/entry.chibi $(LIBRARY) $($(BACKEND))
 	@build/chibi0 c -o $@ build/entry.chibi $(LIBRARY) $($(BACKEND))
 
-test: build/lib.c
+test: build/lib.c build/kinds.h
 	@build/chibi0 c --layouts -o build/layouts.c build/entry.chibi $(LIBRARY) $($(BACKEND))
 	@$(CC) $(WARN) $(HOST) -fsyntax-only $(foreach h,$(wildcard src/*.h),-include $(h)) build/layouts.c
 	@$(CC) $(SAFE) $(LIB) -c -o build/lib.o build/lib.c
@@ -109,7 +118,7 @@ translator:
 	@mkdir -p build
 	@$(CC) $(WARN) -g -O2 -o build/translate translate/*.c
 
-bench: build/chibi0 build/entry.chibi
+bench: build/chibi0 build/entry.chibi build/kinds.chibi
 	@build/chibi0 c --release-fast -o build/lib-fast.c build/entry.chibi $(LIBRARY) $($(BACKEND))
 	@$(CC) $(BENCH) -fno-lto $(LIB) -c -o build/lib-fast.o build/lib-fast.c
 	@$(CC) $(BENCH) -o build/bench bench/*.c test/random/*.c build/lib-fast.o $(C_ONLY)

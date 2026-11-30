@@ -41,20 +41,6 @@ struct Source {
     open: bool,
 }
 
-const operators: [73]?[*]u8 = .[
-    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "+", "-", "*", "/", "%", "+", "-", "*", nil,
-    nil, "&", "|", "^", nil, nil, nil, nil, nil, nil, nil, "==", "!=", "<", "<=", ">", ">=", nil,
-    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
-    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
-]
-
-const builtins: [73]?[*]u8 = .[
-    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "add", "sub", "mul", nil, nil, nil, nil, nil,
-    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "add",
-    "sub", "mul", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
-    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
-]
-
 const scalar_name_ints: [2][5][*]u8 = .[
     .["uint8_t", "uint16_t", "uint32_t", "uint64_t", "chibi_u128"],
     .["int8_t", "int16_t", "int32_t", "int64_t", "chibi_i128"],

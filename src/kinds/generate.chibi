@@ -1,0 +1,928 @@
+import "std/os"
+
+extern fn fopen(path: [*]u8, mode: [*]u8) -> ?*u8
+extern fn fclose(f: *u8) -> i32
+extern fn fwrite(p: [*]u8, size: u64, n: u64, f: *u8) -> u64
+extern fn fputc(c: i32, f: *u8) -> i32
+extern fn printf(format: [*]u8, ..) -> i32
+extern fn exit(status: i32)
+
+const SLOW := 0x80
+const NAME_WIDTH := 12
+
+enum NodeColumn: u8 {
+    decl,
+    op_class,
+    ir,
+    exact,
+    op,
+}
+
+fn same(a: string, b: string) -> bool {
+    if a.len != b.len {
+        return false
+    }
+    for c, i in a {
+        if c != b[i] {
+            return false
+        }
+    }
+    return true
+}
+
+fn fail(set: string, name: string, what: string, value: string) {
+    _ = printf("kinds: %.*s row `%.*s`: %.*s `%.*s`\n", i32(set.len), set.ptr, i32(name.len), name.ptr, i32(what.len), what.ptr, i32(value.len), value.ptr)
+    exit(1)
+}
+
+fn token_index(name: string) -> int {
+    for row, i in TOKEN_ROWS {
+        if same(row.name, name) {
+            return i
+        }
+    }
+    return -1
+}
+
+fn node_index(name: string) -> int {
+    for row, i in NODE_ROWS {
+        if same(row.name, name) {
+            return i + 1
+        }
+    }
+    return -1
+}
+
+fn type_index(name: string) -> int {
+    for row, i in TYPE_ROWS {
+        if same(row.name, name) {
+            return i + 1
+        }
+    }
+    return -1
+}
+
+fn ir_index(name: string) -> int {
+    for row, i in IR_ROWS {
+        if same(row.name, name) {
+            return i
+        }
+    }
+    return -1
+}
+
+fn keyword_count() -> int {
+    n := 0
+    for row in TOKEN_ROWS {
+        if row.shape == .keyword {
+            n += 1
+        }
+    }
+    return n
+}
+
+fn builtin_type_count() -> int {
+    n := 0
+    for row in NAME_ROWS {
+        if row.type.len != 0 {
+            n += 1
+        }
+    }
+    return n
+}
+
+fn marker_count() -> int {
+    n := 0
+    for row in NODE_ROWS {
+        if row.shape == .marker {
+            n += 1
+        }
+    }
+    return n
+}
+
+fn check_token_rows() {
+    for row, i in TOKEN_ROWS {
+        if token_index(row.name) != i {
+            fail("token", row.name, "repeats", row.name)
+        }
+        if row.shape == .op and (row.text.len == 0 or row.text.len > 3) {
+            fail("token", row.name, "needs one to three characters, not", row.text)
+        }
+        if row.text.len >= NAME_WIDTH {
+            fail("token", row.name, "is too long for the kind names", row.text)
+        }
+    }
+    if TOKEN_ROWS.len > SLOW {
+        fail("token", "op", "leaves no room for the slow mark in", "kind2")
+    }
+}
+
+fn check_name_rows() {
+    types_done := false
+    for row, i in NAME_ROWS {
+        for other, j in NAME_ROWS {
+            if j < i and same(other.name, row.name) {
+                fail("name", row.name, "repeats", row.name)
+            }
+        }
+        if row.type.len == 0 {
+            types_done = true
+        } else if types_done {
+            fail("name", row.name, "must come before every name without a type, as", row.type)
+        } else if type_index(row.type) < 0 {
+            fail("name", row.name, "names no fixed type", row.type)
+        }
+    }
+}
+
+fn check_node_rows() {
+    markers := false
+    for row, i in NODE_ROWS {
+        if node_index(row.name) != i + 1 {
+            fail("node", row.name, "repeats", row.name)
+        }
+        if row.shape == .marker {
+            markers = true
+        } else if markers {
+            fail("node", row.name, "must come before every marker, as", row.name)
+        }
+        if row.token.len != 0 and token_index(row.token) < 0 {
+            fail("node", row.name, "names no token", row.token)
+        }
+        if row.marker.len != 0 and node_index(row.marker) < 0 {
+            fail("node", row.name, "names no marker", row.marker)
+        }
+        if row.start.len != 0 and node_index(row.start) < 0 {
+            fail("node", row.name, "names no start", row.start)
+        }
+        if row.op.len != 0 and node_index(row.op) < 0 {
+            fail("node", row.name, "names no operator node", row.op)
+        }
+        if row.ir.len != 0 and ir_index(row.ir) < 0 {
+            fail("node", row.name, "names no IR kind", row.ir)
+        }
+    }
+}
+
+fn check_type_rows() {
+    for row, i in TYPE_ROWS {
+        if type_index(row.name) != i + 1 {
+            fail("type", row.name, "repeats", row.name)
+        }
+        if row.elem.len != 0 and type_index(row.elem) < 0 {
+            fail("type", row.name, "names no element type", row.elem)
+        }
+        if row.lanes.len != 0 and type_index(row.lanes) < 0 {
+            fail("type", row.name, "names no vector type", row.lanes)
+        }
+    }
+}
+
+fn check_diagnostic_rows() {
+    for row, i in DIAGNOSTIC_ROWS {
+        for other, j in DIAGNOSTIC_ROWS {
+            if j < i and same(other.name, row.name) {
+                fail("diagnostic", row.name, "repeats", row.name)
+            }
+        }
+    }
+}
+
+fn check_ir_rows() {
+    for row, i in IR_ROWS {
+        if ir_index(row.name) != i {
+            fail("IR", row.name, "repeats", row.name)
+        }
+        if row.wrapping.len != 0 and ir_index(row.wrapping) < 0 {
+            fail("IR", row.name, "names no wrapping kind", row.wrapping)
+        }
+    }
+}
+
+fn put(f: *u8, s: string) {
+    _ = fwrite(s.ptr, 1, u64(s.len), f)
+}
+
+fn put_byte(f: *u8, b: u8) {
+    _ = fputc(i32(b), f)
+}
+
+fn put_int(f: *u8, n: int) {
+    digits: [20]u8 = undefined
+    at := 20
+    v := n
+    while true {
+        at -= 1
+        digits[at] = u8('0' + v % 10)
+        v /= 10
+        if v == 0 {
+            break
+        }
+    }
+    put(f, digits[at..])
+}
+
+fn put_upper(f: *u8, s: string) {
+    for c in s {
+        if c >= 'a' and c <= 'z' {
+            put_byte(f, c - 32)
+        } else {
+            put_byte(f, c)
+        }
+    }
+}
+
+fn put_name(f: *u8, prefix: string, name: string) {
+    put(f, prefix)
+    put_upper(f, name)
+}
+
+fn put_value(f: *u8, prefix: string, name: string) {
+    if name.len == 0 {
+        put(f, "0")
+    } else {
+        put_name(f, prefix, name)
+    }
+}
+
+fn put_text(f: *u8, s: string) {
+    put_byte(f, '"')
+    for c in s {
+        if c == '"' or c == '\\' {
+            put_byte(f, '\\')
+        }
+        put_byte(f, c)
+    }
+    put_byte(f, '"')
+}
+
+fn put_optional_text(f: *u8, s: string) {
+    if s.len == 0 {
+        put(f, "nil")
+    } else {
+        put_text(f, s)
+    }
+}
+
+fn put_c_text(f: *u8, s: string) {
+    put_byte(f, '"')
+    question := false
+    for c in s {
+        if c == '"' or c == '\\' or (c == '?' and question) {
+            put_byte(f, '\\')
+        }
+        put_byte(f, c)
+        question = c == '?'
+    }
+    put_byte(f, '"')
+}
+
+fn put_c_char(f: *u8, c: u8) {
+    put_byte(f, '\'')
+    if c == '\'' or c == '\\' {
+        put_byte(f, '\\')
+    }
+    put_byte(f, c)
+    put_byte(f, '\'')
+}
+
+fn put_constant(f: *u8, prefix: string, name: string, value: int) {
+    put(f, "const ")
+    put_name(f, prefix, name)
+    put(f, " := ")
+    put_int(f, value)
+    put(f, "\n")
+}
+
+fn put_count(f: *u8, name: string, value: int) {
+    put(f, "const ")
+    put(f, name)
+    put(f, " := ")
+    put_int(f, value)
+    put(f, "\n")
+}
+
+fn begin(f: *u8, declaration: string, n: int, element: string) {
+    put(f, declaration)
+    put(f, ": [")
+    put_int(f, n)
+    put(f, "]")
+    put(f, element)
+    put(f, " = .[\n")
+}
+
+fn item(f: *u8, i: int) {
+    if i == 0 {
+        put(f, "    ")
+    } else if i % 16 == 0 {
+        put(f, ",\n    ")
+    } else {
+        put(f, ", ")
+    }
+}
+
+fn end(f: *u8) {
+    put(f, ",\n]\n\n")
+}
+
+fn write_constants(f: *u8) {
+    for row, i in TOKEN_ROWS {
+        put_constant(f, "TK_", row.name, i)
+    }
+    put_count(f, "NKINDS", TOKEN_ROWS.len)
+    put_count(f, "NKEYWORDS", keyword_count())
+    put(f, "\n")
+
+    put_count(f, "NAME_LAST_KEYWORD", keyword_count())
+    for row, i in NAME_ROWS {
+        put_constant(f, "NAME_", row.name, keyword_count() + 1 + i)
+    }
+    put_count(f, "NBUILTIN_TYPES", builtin_type_count())
+    put_count(f, "NFIXED_NAMES", keyword_count() + NAME_ROWS.len)
+    put(f, "\n")
+
+    put_constant(f, "NODE_", "none", 0)
+    for row, i in NODE_ROWS {
+        put_constant(f, "NODE_", row.name, i + 1)
+    }
+    put_count(f, "NNODES", NODE_ROWS.len + 1)
+    put_count(f, "NMARKERS", marker_count())
+    put_count(f, "NODE_FIRST_MARKER", NODE_ROWS.len + 1 - marker_count())
+    put(f, "\n")
+
+    put_constant(f, "TYPE_ID_", "none", 0)
+    for row, i in TYPE_ROWS {
+        put_constant(f, "TYPE_ID_", row.name, i + 1)
+    }
+    put_count(f, "NFIXED_TYPES", TYPE_ROWS.len + 1)
+    put(f, "\n")
+
+    for row, i in DIAGNOSTIC_ROWS {
+        put_constant(f, "DIAG_", row.name, i)
+    }
+    put_count(f, "NDIAGNOSTICS", DIAGNOSTIC_ROWS.len)
+    put(f, "\n")
+
+    for row, i in IR_ROWS {
+        put_constant(f, "IR_", row.name, i)
+    }
+    put_count(f, "NIR_KINDS", IR_ROWS.len)
+    put(f, "\n")
+}
+
+fn fill_first(pairs: []u8, t: int, lo: int, hi: int, value: int) {
+    for second in 0..256 {
+        for first in lo..=hi {
+            pairs[t * 65536 + second * 256 + first] = u8(value)
+        }
+    }
+}
+
+fn fill_pair(pairs: []u8, t: int, first: u8, second: u8, value: int) {
+    pairs[t * 65536 + int(second) * 256 + int(first)] = u8(value)
+}
+
+fn fill_pairs(pairs: []u8, t: int) {
+    fill_first(pairs, t, 0x00, 0x20, SLOW)
+    fill_first(pairs, t, 0x21, 0xFF, token_index("op"))
+    fill_first(pairs, t, '0', '9', token_index("int"))
+    fill_first(pairs, t, 'a', 'z', token_index("ident"))
+    fill_first(pairs, t, 'A', 'Z', token_index("ident"))
+    fill_first(pairs, t, '_', '_', token_index("ident"))
+    fill_first(pairs, t, '"', '"', token_index("string"))
+    fill_first(pairs, t, '\'', '\'', token_index("char"))
+    for row, k in TOKEN_ROWS {
+        if row.shape == .op and row.text.len == 1 {
+            fill_first(pairs, t, row.text[0], row.text[0], k)
+        }
+    }
+    for row, k in TOKEN_ROWS {
+        if row.shape == .op and row.text.len == 2 {
+            fill_pair(pairs, t, row.text[0], row.text[1], k)
+        }
+    }
+    fill_pair(pairs, t, '/', '/', SLOW)
+    for second in '0'..='9' {
+        fill_pair(pairs, t, '0', u8(second), SLOW)
+    }
+}
+
+fn write_lexer_tables(f: *u8) {
+    begin(f, "const lexer_fixed_names", keyword_count() + NAME_ROWS.len, "[*]u8")
+    n := 0
+    for row in TOKEN_ROWS {
+        if row.shape == .keyword {
+            item(f, n)
+            put_text(f, row.text)
+            n += 1
+        }
+    }
+    for row in NAME_ROWS {
+        item(f, n)
+        put_text(f, row.text)
+        n += 1
+    }
+    end(f)
+
+    pairs: [2 * 256 * 256]u8
+    fill_pairs(pairs[0..], 0)
+    fill_pairs(pairs[0..], 1)
+    fill_first(pairs[0..], 1, '0', '9', SLOW)
+    fill_first(pairs[0..], 1, '"', '"', SLOW)
+    fill_first(pairs[0..], 1, '\'', '\'', SLOW)
+    for row in TOKEN_ROWS {
+        if row.shape == .op and row.text.len == 3 {
+            fill_pair(pairs[0..], 1, row.text[0], row.text[1], SLOW)
+        }
+    }
+    put(f, "kind2: [2][256][256]u8 = .[\n")
+    for t in 0..2 {
+        put(f, "    .[\n")
+        for second in 0..256 {
+            put(f, "        .[")
+            for first in 0..256 {
+                if first != 0 {
+                    put(f, ", ")
+                }
+                put_int(f, int(pairs[t * 65536 + second * 256 + first]))
+            }
+            put(f, "],\n")
+        }
+        put(f, "    ],\n")
+    }
+    put(f, "]\n\n")
+
+    begin(f, "const kind_len", SLOW, "u8")
+    for k in 0..SLOW {
+        item(f, k)
+        if k >= TOKEN_ROWS.len {
+            put(f, "1")
+        } else {
+            row := TOKEN_ROWS[k]
+            if row.shape == .op and row.text.len > 1 {
+                put_int(f, row.text.len)
+            } else if same(row.name, "ident") or same(row.name, "int") or same(row.name, "string") or same(row.name, "char") or same(row.name, "eof") {
+                put(f, "0")
+            } else {
+                put(f, "1")
+            }
+        }
+    }
+    end(f)
+
+    put(f, "kind_names: [")
+    put_int(f, TOKEN_ROWS.len)
+    put(f, "][")
+    put_int(f, NAME_WIDTH)
+    put(f, "]u8 = .[\n")
+    for row in TOKEN_ROWS {
+        put(f, "    .[")
+        for j in 0..NAME_WIDTH {
+            if j != 0 {
+                put(f, ", ")
+            }
+            if j < row.text.len {
+                put_int(f, int(row.text[j]))
+            } else {
+                put(f, "0")
+            }
+        }
+        put(f, "],\n")
+    }
+    put(f, "]\n\n")
+}
+
+fn node_arity(row: NodeRow) -> int {
+    switch row.shape {
+        .leaf, .marker => return 0
+        .unary => return 1
+        .binary => return if row.marker.len != 0 then 3 else 2
+        .assign => return 3
+        .node, .list => return int(row.arity)
+    }
+}
+
+fn write_node_arity(f: *u8, declaration: string, n: int) {
+    begin(f, declaration, n, "u8")
+    item(f, 0)
+    put(f, "0")
+    for row, i in NODE_ROWS {
+        item(f, i + 1)
+        put_int(f, node_arity(row))
+    }
+    for k in NODE_ROWS.len + 1..n {
+        item(f, k)
+        put(f, "0")
+    }
+    end(f)
+}
+
+fn write_list_starts(f: *u8, declaration: string) {
+    begin(f, declaration, NODE_ROWS.len + 1, "u8")
+    item(f, 0)
+    put(f, "0")
+    for row, i in NODE_ROWS {
+        item(f, i + 1)
+        put_value(f, "NODE_", row.start)
+    }
+    end(f)
+}
+
+fn token_node(f: *u8, declaration: string, shape: NodeShape, other: NodeShape) {
+    begin(f, declaration, 256, "u8")
+    for t in 0..256 {
+        item(f, t)
+        name := ""
+        for row in NODE_ROWS {
+            if (row.shape == shape or row.shape == other) and token_index(row.token) == t {
+                name = row.name
+            }
+        }
+        put_value(f, "NODE_", name)
+    }
+    end(f)
+}
+
+fn write_parser_tables(f: *u8) {
+    token_node(f, "const prefix_nodes", .leaf, .unary)
+
+    put(f, "const binary_ops: [256]BinaryOp = .[\n")
+    for t in 0..256 {
+        put(f, "    BinaryOp.{")
+        for row in NODE_ROWS {
+            if row.shape == .binary and token_index(row.token) == t {
+                put(f, " .prec = ")
+                put_name(f, "PREC_", row.prec)
+                put(f, ", .node = ")
+                put_name(f, "NODE_", row.name)
+                put(f, ", .marker = ")
+                put_value(f, "NODE_", row.marker)
+                put(f, " ")
+            }
+        }
+        put(f, "},\n")
+    }
+    put(f, "]\n\n")
+
+    token_node(f, "const assign_nodes", .assign, .assign)
+    write_node_arity(f, "const parser_node_arity", 256)
+    write_list_starts(f, "const parser_list_starts")
+
+    begin(f, "const is_marker", NODE_ROWS.len + 1, "bool")
+    item(f, 0)
+    put(f, "false")
+    for row, i in NODE_ROWS {
+        item(f, i + 1)
+        put(f, if row.shape == .marker then "true" else "false")
+    }
+    end(f)
+
+    begin(f, "const shows_name", NODE_ROWS.len + 1, "bool")
+    item(f, 0)
+    put(f, "false")
+    for row, i in NODE_ROWS {
+        item(f, i + 1)
+        put(f, if row.shows_name then "true" else "false")
+    }
+    end(f)
+
+    begin(f, "const node_labels", NODE_ROWS.len + 1, "?[*]u8")
+    item(f, 0)
+    put(f, "nil")
+    for row, i in NODE_ROWS {
+        item(f, i + 1)
+        put_optional_text(f, row.label)
+    }
+    end(f)
+}
+
+fn node_values(f: *u8, declaration: string, n: int, prefix: string, column: NodeColumn) {
+    begin(f, declaration, n, "u8")
+    item(f, 0)
+    put(f, "0")
+    for row, i in NODE_ROWS {
+        item(f, i + 1)
+        switch column {
+            .decl => put_value(f, prefix, row.decl)
+            .op_class => put_value(f, prefix, row.op_class)
+            .ir => put_value(f, prefix, row.ir)
+            .exact => put_value(f, prefix, row.exact)
+            .op => put_value(f, prefix, row.op)
+        }
+    }
+    for k in NODE_ROWS.len + 1..n {
+        item(f, k)
+        put(f, "0")
+    }
+    end(f)
+}
+
+fn write_check_tables(f: *u8) {
+    write_node_arity(f, "const check_node_arity", NODE_ROWS.len + 1)
+    write_list_starts(f, "const check_list_starts")
+
+    begin(f, "const takes_place", 256, "bool")
+    item(f, 0)
+    put(f, "false")
+    for row, i in NODE_ROWS {
+        item(f, i + 1)
+        put(f, if row.takes_place then "true" else "false")
+    }
+    for k in NODE_ROWS.len + 1..256 {
+        item(f, k)
+        put(f, "false")
+    }
+    end(f)
+
+    node_values(f, "const decl_kinds", NODE_ROWS.len + 1, "DECL_", .decl)
+    node_values(f, "const operator_classes", 256, "OP_", .op_class)
+    node_values(f, "const binary_irs", 256, "IR_", .ir)
+
+    begin(f, "const fixed_irs", IR_ROWS.len, "u8")
+    for row, i in IR_ROWS {
+        item(f, i)
+        put_value(f, "FIXED_", row.fixed)
+    }
+    end(f)
+
+    begin(f, "const wrapping_irs", IR_ROWS.len, "u8")
+    for row, i in IR_ROWS {
+        item(f, i)
+        put_value(f, "IR_", row.wrapping)
+    }
+    end(f)
+
+    node_values(f, "const exact_ops", NODE_ROWS.len + 1, "EXACT_", .exact)
+    node_values(f, "const assign_ops", NODE_ROWS.len + 1, "NODE_", .op)
+
+    begin(f, "const fixed_kinds", TYPE_ROWS.len + 1, "u8")
+    item(f, 0)
+    put(f, "0")
+    for row, i in TYPE_ROWS {
+        item(f, i + 1)
+        put_name(f, "TYPE_", row.kind)
+    }
+    end(f)
+
+    begin(f, "const fixed_arg0", TYPE_ROWS.len + 1, "u8")
+    item(f, 0)
+    put(f, "0")
+    for row, i in TYPE_ROWS {
+        item(f, i + 1)
+        if row.elem.len != 0 {
+            put_name(f, "TYPE_ID_", row.elem)
+        } else {
+            put_int(f, int(row.arg0))
+        }
+    }
+    end(f)
+
+    begin(f, "const fixed_arg1", TYPE_ROWS.len + 1, "u8")
+    item(f, 0)
+    put(f, "0")
+    for row, i in TYPE_ROWS {
+        item(f, i + 1)
+        put_int(f, int(row.arg1))
+    }
+    end(f)
+
+    begin(f, "const fixed_texts", TYPE_ROWS.len + 1, "[*]u8")
+    item(f, 0)
+    put_text(f, "?")
+    for row, i in TYPE_ROWS {
+        item(f, i + 1)
+        put_text(f, row.text)
+    }
+    end(f)
+
+    begin(f, "const lane_vectors", TYPE_ROWS.len + 1, "u8")
+    item(f, 0)
+    put(f, "0")
+    for row, i in TYPE_ROWS {
+        item(f, i + 1)
+        put_value(f, "TYPE_ID_", row.lanes)
+    }
+    end(f)
+
+    begin(f, "const builtin_types", builtin_type_count(), "u8")
+    for row, i in NAME_ROWS {
+        if row.type.len != 0 {
+            item(f, i)
+            put_name(f, "TYPE_ID_", row.type)
+        }
+    }
+    end(f)
+
+    begin(f, "const diagnostic_texts", DIAGNOSTIC_ROWS.len, "[*]u8")
+    for row, i in DIAGNOSTIC_ROWS {
+        item(f, i)
+        put_text(f, row.text)
+    }
+    end(f)
+
+    begin(f, "const ir_texts", IR_ROWS.len, "[*]u8")
+    for row, i in IR_ROWS {
+        item(f, i)
+        put_byte(f, '"')
+        for c in row.name {
+            put_byte(f, if c == '_' then '-' else c)
+        }
+        put_byte(f, '"')
+    }
+    end(f)
+}
+
+fn write_backend_tables(f: *u8) {
+    begin(f, "const operators", IR_ROWS.len, "?[*]u8")
+    for row, i in IR_ROWS {
+        item(f, i)
+        put_optional_text(f, row.c_operator)
+    }
+    end(f)
+
+    begin(f, "const builtins", IR_ROWS.len, "?[*]u8")
+    for row, i in IR_ROWS {
+        item(f, i)
+        put_optional_text(f, row.c_builtin)
+    }
+    end(f)
+
+    begin(f, "const symfile_fixed_names", TYPE_ROWS.len + 1, "[*]u8")
+    item(f, 0)
+    put_text(f, "")
+    for row, i in TYPE_ROWS {
+        item(f, i + 1)
+        put_text(f, row.text)
+    }
+    end(f)
+}
+
+fn write_c_tokens(f: *u8) {
+    put(f, "#define CHIBI_TOKENS(OTHER, KW, OP3, OP2, OP1) \\\n")
+    for row in TOKEN_ROWS {
+        switch row.shape {
+            .other => put(f, "    OTHER(")
+            .keyword => put(f, "    KW(")
+            .op => {
+                put(f, "    OP")
+                put_int(f, row.text.len)
+                put(f, "(")
+            }
+        }
+        put_name(f, "TK_", row.name)
+        if row.shape == .op {
+            for c in row.text {
+                put(f, ", ")
+                put_c_char(f, c)
+            }
+        } else {
+            put(f, ", ")
+            put_c_text(f, row.text)
+        }
+        put(f, ") \\\n")
+    }
+    put(f, "\n")
+
+    put(f, "#define CHIBI_BUILTIN_NAMES(TYPE, OTHER) \\\n")
+    for row in NAME_ROWS {
+        put(f, if row.type.len != 0 then "    TYPE(" else "    OTHER(")
+        put_name(f, "NAME_", row.name)
+        put(f, ", ")
+        put_c_text(f, row.text)
+        put(f, ") \\\n")
+    }
+    put(f, "\n")
+}
+
+fn write_c_nodes(f: *u8) {
+    put(f, "#define CHIBI_NODES(LEAF, UNARY, BINARY, ASSIGN, NODE, LIST, MARKER) \\\n")
+    for row in NODE_ROWS {
+        switch row.shape {
+            .leaf => put(f, "    LEAF(")
+            .unary => put(f, "    UNARY(")
+            .binary => put(f, "    BINARY(")
+            .assign => put(f, "    ASSIGN(")
+            .node => put(f, "    NODE(")
+            .list => put(f, "    LIST(")
+            .marker => put(f, "    MARKER(")
+        }
+        put_name(f, "NODE_", row.name)
+        switch row.shape {
+            .leaf, .unary, .assign => {
+                put(f, ", ")
+                put_name(f, "TK_", row.token)
+            }
+            .binary => {
+                put(f, ", ")
+                put_name(f, "TK_", row.token)
+                put(f, ", ")
+                put_name(f, "PREC_", row.prec)
+                put(f, ", ")
+                put_name(f, "NODE_", if row.marker.len != 0 then row.marker else "none")
+            }
+            .node => {
+                put(f, ", ")
+                put_int(f, int(row.arity))
+                put(f, ", ")
+                if row.label.len != 0 {
+                    put_c_text(f, row.label)
+                } else {
+                    put(f, "NULL")
+                }
+            }
+            .list => {
+                put(f, ", ")
+                put_name(f, "NODE_", row.start)
+                put(f, ", ")
+                put_int(f, int(row.arity))
+                put(f, ", ")
+                put_c_text(f, row.label)
+            }
+            .marker => {}
+        }
+        put(f, ") \\\n")
+    }
+    put(f, "\n")
+}
+
+fn write_c_rest(f: *u8) {
+    put(f, "#define CHIBI_FIXED_TYPES(X) \\\n")
+    for row in TYPE_ROWS {
+        put(f, "    X(")
+        put_name(f, "TYPE_ID_", row.name)
+        put(f, ", ")
+        put_name(f, "TYPE_", row.kind)
+        put(f, ", ")
+        if row.elem.len != 0 {
+            put_name(f, "TYPE_ID_", row.elem)
+        } else {
+            put_int(f, int(row.arg0))
+        }
+        put(f, ", ")
+        put_int(f, int(row.arg1))
+        put(f, ", ")
+        put_c_text(f, row.text)
+        put(f, ") \\\n")
+    }
+    put(f, "\n")
+
+    put(f, "#define CHIBI_DIAGNOSTICS(X) \\\n")
+    for row in DIAGNOSTIC_ROWS {
+        put(f, "    X(")
+        put_name(f, "DIAG_", row.name)
+        put(f, ", ")
+        put_c_text(f, row.text)
+        put(f, ") \\\n")
+    }
+    put(f, "\n")
+
+    put(f, "#define CHIBI_IR(X) \\\n")
+    for row in IR_ROWS {
+        put(f, "    X(")
+        put_name(f, "IR_", row.name)
+        put(f, ", \"")
+        for c in row.name {
+            put_byte(f, if c == '_' then '-' else c)
+        }
+        put(f, "\") \\\n")
+    }
+    put(f, "\n")
+}
+
+fn open(path: [*]u8) -> *u8 {
+    f := fopen(path, "w")
+    if f == nil {
+        _ = printf("kinds: cannot write %s\n", path)
+        exit(1)
+    }
+    return f!!
+}
+
+if os.args.len != 3 {
+    _ = printf("usage: generate kinds.chibi kinds.h\n")
+    exit(2)
+}
+
+check_token_rows()
+check_name_rows()
+check_node_rows()
+check_type_rows()
+check_diagnostic_rows()
+check_ir_rows()
+
+chibi := open(os.args[1])
+write_constants(chibi)
+write_lexer_tables(chibi)
+write_parser_tables(chibi)
+write_check_tables(chibi)
+write_backend_tables(chibi)
+_ = fclose(chibi)
+
+header := open(os.args[2])
+put(header, "#ifndef CHIBI_KINDS_H\n#define CHIBI_KINDS_H\n\n")
+write_c_tokens(header)
+write_c_nodes(header)
+write_c_rest(header)
+put(header, "#endif\n")
+_ = fclose(header)

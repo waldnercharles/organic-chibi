@@ -179,14 +179,6 @@ abbrevs: [195]u8 = .[
     0,
 ]
 
-const symfile_fixed_names: [43][*]u8 = .[
-    "", "void", "bool", "i8", "i16", "i32", "int", "i128", "u8", "u16", "u32", "u64", "u128", "f32",
-    "f64", "uintptr", "error", "type", "untyped integer", "untyped float", "untyped string",
-    "undefined", "(inferred)", "enum literal", "nil", "u8x16", "i8x16", "u16x8", "i16x8", "u32x4",
-    "i32x4", "u64x2", "i64x2", "u8x64", "i8x64", "u16x32", "i16x32", "u32x16", "i32x16", "u64x8",
-    "i64x8", "string", "cstring",
-]
-
 opcode_lengths: [12]u8 = .[0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
 
 fn bytes_u8(b: *Bytes, v: u32) {

@@ -1,6 +1,6 @@
 CHIBI0  := ../../build/chibi0
 ENTRY   := ../../build/entry.chibi
-LIBRARY := $(filter-out ../../src/main.chibi, $(sort $(wildcard ../../src/*.chibi)))
+LIBRARY := $(filter-out ../../src/main.chibi, $(sort $(wildcard ../../src/*.chibi))) ../../build/kinds.chibi
 x64     := $(sort $(wildcard ../../src/jit/x64_*.chibi))
 arm64   := $(sort $(wildcard ../../src/jit/arm64_*.chibi))
 BACKEND := $(if $(filter x86_64 amd64,$(shell uname -m)),x64,arm64)
