@@ -49,6 +49,25 @@ jobs:
         if: ${{ !cancelled() }}
         run: make translated
 
+      - name: Translation for x86-64 macOS
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          mkdir -p build/translated/x86_64
+          args=""
+          for f in src/arena.c src/str.c src/names.c src/exact.c src/parser.c src/lexer.c src/check.c src/native.c src/symfile.c src/jit.c src/driver.c src/c_source.c src/main.c; do
+            json=build/translated/x86_64/$(basename "$f" .c).json
+            clang -std=c23 -arch x86_64 -mmacosx-version-min=11.0 -DCHIBI_SIMD_GENERIC -D_FORTIFY_SOURCE=0 -Xclang -ast-dump=json -fsyntax-only "$f" > "$json"
+            args="$args $json $f"
+          done
+          build/translate build/translated/x86_64 $args
+
+      - name: Keep the translations
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: translations-${{ matrix.os }}
+          path: build/translated/*/*.chibi
+
       - name: x86-64 backend (x86-64 Linux)
         if: ${{ !cancelled() && matrix.os == 'ubuntu-24.04' }}
         run: LLVM_MC=llvm-mc-18 make -k -C experiments/x64-backend check encode
