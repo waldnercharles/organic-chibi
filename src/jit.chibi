@@ -585,13 +585,9 @@ fn drop_alias(e: *Emit, k: u32) {
 }
 
 fn aliased(e: *Emit, h: u32) -> bool {
-    {
-        k: u32 = 0
-        while k < e.naliases {
-            if e.regs[e.aliases[k]] == ALIAS + h {
-                return true
-            }
-            k += 1
+    for k in u32(0)..e.naliases {
+        if e.regs[e.aliases[k]] == ALIAS + h {
+            return true
         }
     }
     return false
@@ -1163,16 +1159,12 @@ fn lay_out_frame(e: *Emit) {
         offset +%= counts[k] << k
     }
     bases[4] = 0
-    {
-        s: u32 = 0
-        while s < fn_.nslots {
-            info := e.info[slots[s].type]
-            stack := (if u32(e.slot_regs!![s]) == NO_REG then u32(1) else u32(0)) & (if slots[s].weight != 0 then u32(1) else u32(0)) & (if i32(info) & INFO_MEMORY == 0 then u32(1) else u32(0))
-            k := bitcast(u32, if stack != 0 then i32(info) & INFO_SCALE else 4)
-            e.slot_offsets!![s] = bases[k]
-            bases[k] +%= if k < 4 then u32(1) << k else 0
-            s += 1
-        }
+    for s in u32(0)..fn_.nslots {
+        info := e.info[slots[s].type]
+        stack := (if u32(e.slot_regs!![s]) == NO_REG then u32(1) else u32(0)) & (if slots[s].weight != 0 then u32(1) else u32(0)) & (if i32(info) & INFO_MEMORY == 0 then u32(1) else u32(0))
+        k := bitcast(u32, if stack != 0 then i32(info) & INFO_SCALE else 4)
+        e.slot_offsets!![s] = bases[k]
+        bases[k] +%= if k < 4 then u32(1) << k else 0
     }
 
     for m in 0..nmemory {
@@ -1604,22 +1596,14 @@ fn write_symfile(arg: *u8) {
 export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
     ir := &c.ir
     units: u64 = 0
-    {
-        f: u32 = 0
-        while f < ir.nfuncs {
-            fn_ := &ir.funcs[f]
-            units += CODE_PER_FUNCTION + u64(CODE_PER_INSTRUCTION) * u64(fn_.count) + u64(CODE_PER_ARGUMENT) * u64(fn_.nextra)
-            f += 1
-        }
+    for f in u32(0)..ir.nfuncs {
+        fn_ := &ir.funcs[f]
+        units += CODE_PER_FUNCTION + u64(CODE_PER_INSTRUCTION) * u64(fn_.count) + u64(CODE_PER_ARGUMENT) * u64(fn_.nextra)
     }
-    {
-        k: u32 = 0
-        while k < ir.ncallbacks {
-            type := c.decls.types[ir.callbacks!![k]]
-            nparams := c.lists[c.types.arg0[type]]
-            units += CODE_PER_ADAPTER + u64(CODE_PER_ADAPTER_PARAM) * u64(nparams)
-            k += 1
-        }
+    for k in u32(0)..ir.ncallbacks {
+        type := c.decls.types[ir.callbacks!![k]]
+        nparams := c.lists[c.types.arg0[type]]
+        units += CODE_PER_ADAPTER + u64(CODE_PER_ADAPTER_PARAM) * u64(nparams)
     }
     if !native_begin(n, c, units * CODE_BYTES, HOST_RUNS_CODE) {
         return false

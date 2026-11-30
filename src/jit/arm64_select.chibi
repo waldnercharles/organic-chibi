@@ -1764,31 +1764,25 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
 @noinline fn pass_args(e: *Emit, args: [*]u32, ints: u32, named: u32) {
     at := ArgCursor.{ .ints = ints, .floats = 0, .stack = 0 }
     e.copied = 0
-    {
-        j: u32 = 1
-        while j <= named {
-            next425: {
-                info := operand_info(e, args[j])
-                if info & INFO_MEMORY != 0 {
-                    if jit_is_vector(info) {
-                        pass_vector(e, args[j], &at)
-                    } else {
-                        pass_struct(e, args[j], &at)
-                    }
-                    break next425
-                }
-                fl := jit_is_float(info)
-                next := if fl then &at.floats else &at.ints
-                if next.* +% (if info & INFO_PAIR != 0 then 1 else 0) < 8 {
-                    next_old := next.*
-                    next.* +%= 1
-                    move_into(e, next_old, args[j], fl)
-                    break next425
-                }
-                stack_arg(e, args[j], info, &at, e.place)
+    for j in u32(1)..=named {
+        info := operand_info(e, args[j])
+        if info & INFO_MEMORY != 0 {
+            if jit_is_vector(info) {
+                pass_vector(e, args[j], &at)
+            } else {
+                pass_struct(e, args[j], &at)
             }
-            j +%= 1
+            continue
         }
+        fl := jit_is_float(info)
+        next := if fl then &at.floats else &at.ints
+        if next.* +% (if info & INFO_PAIR != 0 then 1 else 0) < 8 {
+            next_old := next.*
+            next.* +%= 1
+            move_into(e, next_old, args[j], fl)
+            continue
+        }
+        stack_arg(e, args[j], info, &at, e.place)
     }
     {
         j := named +% 1
@@ -1821,13 +1815,9 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
 }
 
 fn inside_loop(e: *Emit) -> bool {
-    {
-        k: u32 = 0
-        while k < e.nopen {
-            if e.open!![k].kind == .loop {
-                return true
-            }
-            k +%= 1
+    for k in u32(0)..e.nopen {
+        if e.open!![k].kind == .loop {
+            return true
         }
     }
     return false
@@ -2087,12 +2077,8 @@ fn finish_switch(e: *Emit, o: *Open) {
     if o.table != NO_VALUE {
         x := e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first +% o.target]
         fallback := if x[1] == NO_VALUE then o.stub else arms[x[1]]
-        {
-            k: u32 = 0
-            while k < o.span {
-                e.as.code!![o.table +% k] = (fallback -% o.table) *% 4
-                k +%= 1
-            }
+        for k in u32(0)..o.span {
+            e.as.code!![o.table +% k] = (fallback -% o.table) *% 4
         }
         {
             k: u32 = 0
@@ -2101,12 +2087,8 @@ fn finish_switch(e: *Emit, o: *Open) {
                 lo := u32((u64(w[0]) | u64(w[1]) << 32 -% o.min) & 0xFFFFFFFF)
                 hi := u32((u64(w[2]) | u64(w[3]) << 32 -% o.min) & 0xFFFFFFFF)
                 offset := (arms[w[4]] -% o.table) *% 4
-                {
-                    v := lo
-                    while v <= hi {
-                        e.as.code!![o.table +% v] = offset
-                        v +%= 1
-                    }
+                for v in lo..=hi {
+                    e.as.code!![o.table +% v] = offset
                 }
                 k +%= 1
             }

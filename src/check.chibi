@@ -817,13 +817,9 @@ fn report_cycle(c: *Checker, decl: u32) {
             break
         }
     }
-    {
-        i := k
-        while i < c.nclaims {
-            if d.flags[c.claims[i]] & DECL_CYCLE != 0 {
-                return
-            }
-            i += 1
+    for i in k..c.nclaims {
+        if d.flags[c.claims[i]] & DECL_CYCLE != 0 {
+            return
         }
     }
 
@@ -847,12 +843,8 @@ fn report_cycle(c: *Checker, decl: u32) {
         report(c, d.files[at], token, .cycle_through, d.names[next], 0)
     }
 
-    {
-        i := k
-        while i < c.nclaims {
-            d.flags[c.claims[i]] |= u16(DECL_CYCLE)
-            i += 1
-        }
+    for i in k..c.nclaims {
+        d.flags[c.claims[i]] |= u16(DECL_CYCLE)
     }
 }
 
@@ -1574,13 +1566,9 @@ fn narrowable(c: *Checker, slot: u32) -> bool {
     }
 
     name := slot_at(c, slot).name
-    {
-        k := c.body.addressed
-        while k < c.naddressed {
-            if c.addressed[k] == name {
-                return false
-            }
-            k += 1
+    for k in c.body.addressed..c.naddressed {
+        if c.addressed[k] == name {
+            return false
         }
     }
     return true
@@ -1633,15 +1621,11 @@ fn undo_facts(c: *Checker, mark: u32) {
 }
 
 @noinline fn hide_facts(c: *Checker) {
-    {
-        k := c.body.facts
-        while k < c.nfacts {
-            fact := c.facts[k]
-            if fact < FACT_HIDDEN and c.body.narrowed!![fact] == NARROW_ON {
-                c.body.narrowed!![fact] = NARROW_OFF
-                c.facts[k] = fact | FACT_HIDDEN
-            }
-            k += 1
+    for k in c.body.facts..c.nfacts {
+        fact := c.facts[k]
+        if fact < FACT_HIDDEN and c.body.narrowed!![fact] == NARROW_ON {
+            c.body.narrowed!![fact] = NARROW_OFF
+            c.facts[k] = fact | FACT_HIDDEN
         }
     }
 }
@@ -2325,21 +2309,15 @@ fn compare_codes(a: *u8, b: *u8) -> i32 {
     qsort(bitcast(?[*]u8, codes + 1), u64(n), mem.size_of(u32), compare_codes)
 
     kept: u32 = 0
-    {
-        k: u32 = 1
-        while k <= n {
-            next141: {
-                if kept > 0 and codes[kept] == codes[k] {
-                    if k == n or codes[k + 1] != codes[k] {
-                        report_error_twice(c, file, m, codes[k])
-                    }
-                    break next141
-                }
-                kept += 1
-                codes[kept] = codes[k]
+    for k in u32(1)..=n {
+        if kept > 0 and codes[kept] == codes[k] {
+            if k == n or codes[k + 1] != codes[k] {
+                report_error_twice(c, file, m, codes[k])
             }
-            k += 1
+            continue
         }
+        kept += 1
+        codes[kept] = codes[k]
     }
     codes[0] = kept
     c.nlists = list + kept + 1
@@ -3981,12 +3959,8 @@ fn collect_members(c: *Checker, file: u32, from: u32, kind: DiagnosticKind) -> u
         }
     }
 
-    {
-        i := first
-        while i < c.nmembers {
-            c.bound[c.members[i].name] = 0
-            i += 1
-        }
+    for i in first..c.nmembers {
+        c.bound[c.members[i].name] = 0
     }
     return first
 }
@@ -5556,13 +5530,9 @@ fn check_call(c: *Checker, file: u32, node: u32) {
     callee := c.stack[m -% 1]
     callee_token := c.stack_tokens[m -% 1]
     nargs := c.sp -% m -% 1
-    {
-        i := m + 1
-        while i < c.sp {
-            if c.stack[i].type == TYPE_ID_NONE {
-                callee = poison
-            }
-            i += 1
+    for i in m + 1..c.sp {
+        if c.stack[i].type == TYPE_ID_NONE {
+            callee = poison
         }
     }
 
@@ -8050,26 +8020,18 @@ fn drop_between(c: *Checker, file: u32, node: u32, last: u32) {
 }
 
 fn in_defer(c: *Checker, from: u32) -> bool {
-    {
-        k := from
-        while k < c.ndefers {
-            if c.defers[k].open {
-                return true
-            }
-            k += 1
+    for k in from..c.ndefers {
+        if c.defers[k].open {
+            return true
         }
     }
     return false
 }
 
 fn catch_pending(c: *Checker, from: u32) -> bool {
-    {
-        k := from
-        while k < c.ndefers {
-            if c.defers[k].catches {
-                return true
-            }
-            k += 1
+    for k in from..c.ndefers {
+        if c.defers[k].catches {
+            return true
         }
     }
     return false
@@ -8781,12 +8743,8 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
     }
 
     count: u32 = 0
-    {
-        k := s.first_case
-        while k < c.ncases {
-            count += if c.cases[k].arm == s.arms then u32(1) else u32(0)
-            k += 1
-        }
+    for k in s.first_case..c.ncases {
+        count += if c.cases[k].arm == s.arms then u32(1) else u32(0)
     }
     if count == 0 {
         return
@@ -8794,27 +8752,19 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
     list := reserve_list(c, count)
     codes := c.lists + list
     n: u32 = 0
-    {
-        k := s.first_case
-        while k < c.ncases {
-            if c.cases[k].arm == s.arms {
-                n += 1
-                codes[n] = u32(c.cases[k].lo & 0xFFFFFFFF)
-            }
-            k += 1
+    for k in s.first_case..c.ncases {
+        if c.cases[k].arm == s.arms {
+            n += 1
+            codes[n] = u32(c.cases[k].lo & 0xFFFFFFFF)
         }
     }
     qsort(bitcast(?[*]u8, codes + 1), u64(n), mem.size_of(u32), compare_codes)
 
     kept: u32 = 0
-    {
-        i: u32 = 1
-        while i <= n {
-            if kept == 0 or codes[kept] != codes[i] {
-                kept += 1
-                codes[kept] = codes[i]
-            }
-            i += 1
+    for i in u32(1)..=n {
+        if kept == 0 or codes[kept] != codes[i] {
+            kept += 1
+            codes[kept] = codes[i]
         }
     }
     codes[0] = kept
@@ -11190,16 +11140,12 @@ fn check_decl(c: *Checker, decl: u32) {
         append_code(deferred, code, b.first, b.first_extra, b.first_slot, b.first_const, b.first_line)
     } else if ir.nfuncs > c.flushed {
         deferred := &c.deferred
-        {
-            i := c.flushed
-            while i < ir.nfuncs {
-                ir.funcs[i].first += code.count
-                ir.funcs[i].first_extra += code.nextra
-                ir.funcs[i].first_slot += code.nslots
-                ir.funcs[i].first_const += code.nconsts
-                ir.funcs[i].first_line += code.nlines
-                i += 1
-            }
+        for i in c.flushed..ir.nfuncs {
+            ir.funcs[i].first += code.count
+            ir.funcs[i].first_extra += code.nextra
+            ir.funcs[i].first_slot += code.nslots
+            ir.funcs[i].first_const += code.nconsts
+            ir.funcs[i].first_line += code.nlines
         }
         append_code(code, deferred, 0, 0, 0, 0, 0)
         deferred.nslots = 0
@@ -12006,14 +11952,10 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         qsort(bitcast(?[*]u8, codes + 1), u64(filled), mem.size_of(u32), compare_codes)
 
         kept: u32 = 0
-        {
-            i: u32 = 1
-            while i <= filled {
-                if kept == 0 or codes[kept] != codes[i] {
-                    kept += 1
-                    codes[kept] = codes[i]
-                }
-                i += 1
+        for i in u32(1)..=filled {
+            if kept == 0 or codes[kept] != codes[i] {
+                kept += 1
+                codes[kept] = codes[i]
             }
         }
         codes[0] = kept
@@ -12148,25 +12090,17 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     queue := seen + n
     order := queue + n
 
-    {
-        i: u32 = 0
-        while i < c.nset_inputs {
-            first[c.set_inputs!![i].var + 1] += 1
-            i += 1
-        }
+    for i in u32(0)..c.nset_inputs {
+        first[c.set_inputs!![i].var + 1] += 1
     }
     for v in 0..n {
         first[v + 1] += first[v]
     }
     _ = memcpy(bitcast(?[*]u8, next), bitcast(?[*]u8, first), u64(n +% 1) *% mem.size_of(u32))
-    {
-        i: u32 = 0
-        while i < c.nset_inputs {
-            v := c.set_inputs!![i].var
-            order[next[v]] = i
-            next[v] += 1
-            i += 1
-        }
+    for i in u32(0)..c.nset_inputs {
+        v := c.set_inputs!![i].var
+        order[next[v]] = i
+        next[v] += 1
     }
     g := SetGraph.{ .first = first, .order = order, .seen = seen, .queue = queue, .visit = 0 }
 
@@ -12391,13 +12325,9 @@ fn place_zeroed(c: *Checker) {
     ir := &c.ir
     base := (ir.nglobals +% c.zeroed_align -% 1) & ~(c.zeroed_align -% 1)
     assert(u64(base) + u64(c.zeroed) <= GLOBALS_LIMIT)
-    {
-        decl: u32 = 1
-        while decl < d.count {
-            if d.kinds[decl] == DECL_VAR and d.flags[decl] & DECL_ZEROED != 0 {
-                d.values[decl] += base
-            }
-            decl += 1
+    for decl in u32(1)..d.count {
+        if d.kinds[decl] == DECL_VAR and d.flags[decl] & DECL_ZEROED != 0 {
+            d.values[decl] += base
         }
     }
     ir.globals_size = base + c.zeroed
@@ -12432,12 +12362,8 @@ export fn check_package(c: *Checker) {
         place_zeroed(c)
     }
     nodes: u32 = 0
-    {
-        f: u32 = 0
-        while f < c.nfiles {
-            nodes += c.files[f].count
-            f += 1
-        }
+    for f in u32(0)..c.nfiles {
+        nodes += c.files[f].count
     }
     reserve_code(&c.ir.code, nodes, nodes / 4, nodes / 4, nodes / 4, nodes / 8)
     if c.entry != 0 {
@@ -12605,27 +12531,19 @@ fn print_float(out: *u8, bits_in: u64, width: u32) {
         b := u32(bits & 0xFFFFFFFF)
         f: f32 = undefined
         _ = memcpy(bitcast(?[*]u8, &f), bitcast(?[*]u8, &b), mem.size_of(f32))
-        {
-            digits: i32 = 1
-            while digits <= 9 {
-                _ = snprintf(buf[0..].ptr, mem.size_of([40]u8), "%.*g", digits, f64(f))
-                if strtof(buf[0..].ptr, nil) == f {
-                    break
-                }
-                digits += 1
+        for digits in i32(1)..=9 {
+            _ = snprintf(buf[0..].ptr, mem.size_of([40]u8), "%.*g", digits, f64(f))
+            if strtof(buf[0..].ptr, nil) == f {
+                break
             }
         }
     } else {
         d: f64 = undefined
         _ = memcpy(bitcast(?[*]u8, &d), bitcast(?[*]u8, &bits), mem.size_of(f64))
-        {
-            digits: i32 = 1
-            while digits <= 17 {
-                _ = snprintf(buf[0..].ptr, mem.size_of([40]u8), "%.*g", digits, d)
-                if strtod(buf[0..].ptr, nil) == d {
-                    break
-                }
-                digits += 1
+        for digits in i32(1)..=17 {
+            _ = snprintf(buf[0..].ptr, mem.size_of([40]u8), "%.*g", digits, d)
+            if strtod(buf[0..].ptr, nil) == d {
+                break
             }
         }
     }

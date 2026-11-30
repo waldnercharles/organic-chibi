@@ -2087,13 +2087,9 @@ fn move_words(e: *Emit, load: bool, type: u32, cls: u32, base: u32, offset: i32,
 }
 
 fn inside_loop(e: *Emit) -> bool {
-    {
-        k: u32 = 0
-        while k < e.nopen {
-            if e.open!![k].kind == .loop {
-                return true
-            }
-            k += 1
+    for k in u32(0)..e.nopen {
+        if e.open!![k].kind == .loop {
+            return true
         }
     }
     return false
@@ -2664,12 +2660,8 @@ fn prefetch_at(e: *Emit, a: u32) {
                 lo := u32((u64(v[0]) | u64(v[1]) << 32 -% o.min) & 0xFFFFFFFF)
                 hi := u32((u64(v[2]) | u64(v[3]) << 32 -% o.min) & 0xFFFFFFFF)
                 entry = arms[v[4]] -% o.table
-                {
-                    m := lo
-                    while m <= hi {
-                        mem.unaligned_store(e.as.code!! + o.table + 4 * m, entry)
-                        m += 1
-                    }
+                for m in lo..=hi {
+                    mem.unaligned_store(e.as.code!! + o.table + 4 * m, entry)
                 }
                 k += 1
             }

@@ -126,18 +126,14 @@ fn names_grow(t: *Names) {
     mask := nslots -% 1
     slots := alloc_slots(t.arena, nslots)
 
-    {
-        id: u32 = 1
-        while id < t.count {
-            s := t.slots[t.names[id].slot]
-            j := u32(s.hash & 0xFFFFFFFF) & mask
-            while slots[j].id != 0 {
-                j = (j +% 1) & mask
-            }
-            slots[j] = s
-            t.names[id].slot = j
-            id +%= 1
+    for id in u32(1)..t.count {
+        s := t.slots[t.names[id].slot]
+        j := u32(s.hash & 0xFFFFFFFF) & mask
+        while slots[j].id != 0 {
+            j = (j +% 1) & mask
         }
+        slots[j] = s
+        t.names[id].slot = j
     }
 
     t.slots = slots

@@ -163,27 +163,19 @@ fn c_source_element_of(c: *Checker, type_in: u32) -> u32 {
 }
 
 export fn c_source_unsupported(c: *Checker) -> ?[*]u8 {
-    {
-        d: u32 = 1
-        while d < c.decls.count {
-            type := c.decls.types[d]
-            if c.decls.kinds[d] == DECL_FN and c.decls.bodies[d] == NO_BODY and c.types.arg1[type] & FN_VARIADIC != 0 and c.lists[c.types.arg0[type]] == 0 {
-                return "C11 can't declare an `extern fn` that takes only `..`"
-            }
-            d += 1
+    for d in u32(1)..c.decls.count {
+        type := c.decls.types[d]
+        if c.decls.kinds[d] == DECL_FN and c.decls.bodies[d] == NO_BODY and c.types.arg1[type] & FN_VARIADIC != 0 and c.lists[c.types.arg0[type]] == 0 {
+            return "C11 can't declare an `extern fn` that takes only `..`"
         }
     }
     return nil
 }
 
 fn needs_vector_helpers(code: *IrCode) -> bool {
-    {
-        g: u32 = 0
-        while g < code.count {
-            if code.kinds[g] == .lookup or code.kinds[g] == .top_bits {
-                return true
-            }
-            g += 1
+    for g in u32(0)..code.count {
+        if code.kinds[g] == .lookup or code.kinds[g] == .top_bits {
+            return true
         }
     }
     return false
@@ -1561,19 +1553,15 @@ fn slot_name_kind(s: *Source, id: u32) -> u8 {
 
     lower := false
     numbered := n.len > 1
-    {
-        i: u32 = 0
-        while i < n.len {
-            b := n.text[i]
-            letter := i32(b) | 32 >= 'a' and i32(b) | 32 <= 'z'
-            digit := b >= '0' and b <= '9'
-            if !letter and !digit and b != '_' {
-                return SLOT_NAME_NONE
-            }
-            lower = b >= 'a' and b <= 'z' or lower
-            numbered = (i == 0 or digit) and numbered
-            i += 1
+    for i in u32(0)..n.len {
+        b := n.text[i]
+        letter := i32(b) | 32 >= 'a' and i32(b) | 32 <= 'z'
+        digit := b >= '0' and b <= '9'
+        if !letter and !digit and b != '_' {
+            return SLOT_NAME_NONE
         }
+        lower = b >= 'a' and b <= 'z' or lower
+        numbered = (i == 0 or digit) and numbered
     }
 
     generated := numbered and (first == 'a' or first == 's' or first == 'v')
@@ -1710,20 +1698,12 @@ export fn c_source_package(out: *u8, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
 
     ir := &c.ir
     cap: u32 = 1
-    {
-        f: u32 = 0
-        while f < ir.nfuncs {
-            cap = if ir.funcs[f].count + 1 > cap then ir.funcs[f].count + 1 else cap
-            f += 1
-        }
+    for f in u32(0)..ir.nfuncs {
+        cap = if ir.funcs[f].count + 1 > cap then ir.funcs[f].count + 1 else cap
     }
     nslots: u32 = 1
-    {
-        f: u32 = 0
-        while f < ir.nfuncs {
-            nslots = if ir.funcs[f].nslots > nslots then ir.funcs[f].nslots else nslots
-            f += 1
-        }
+    for f in u32(0)..ir.nfuncs {
+        nslots = if ir.funcs[f].nslots > nslots then ir.funcs[f].nslots else nslots
     }
     nnames := c.names.count
     words := bitcast([*]u32, malloc(6 *% u64(cap) *% mem.size_of(u32))!!)

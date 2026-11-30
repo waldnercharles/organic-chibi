@@ -637,12 +637,8 @@ fn type_bytes(c: *Checker) -> u64 {
 
 fn names_bytes(names: *Names) -> u64 {
     bytes: u64 = 1
-    {
-        k: u32 = 0
-        while k < names.count {
-            bytes += u64(names.names[k].len + 1)
-            k += 1
-        }
+    for k in u32(0)..names.count {
+        bytes += u64(names.names[k].len + 1)
     }
     return bytes
 }
@@ -962,20 +958,12 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     _ = memset(bitcast(?[*]u8, b.at + b.count), 0, SECTION_HEADER_BYTES)
     b.count += SECTION_HEADER_BYTES
     write_section(&b, name_offsets[SECTION_TEXT], SHT_NOBITS, SHF_ALLOC | SHF_EXECINSTR, bitcast(u64, code), ELF_HEADER_BYTES, code_size, 0, 0, 16, 0)
-    {
-        k: u32 = SECTION_ABBREV
-        while k <= SECTION_FRAME {
-            write_section(&b, name_offsets[k], SHT_PROGBITS, 0, 0, offsets[k], sizes[k], 0, 0, 1, 0)
-            k += 1
-        }
+    for k in SECTION_ABBREV..=SECTION_FRAME {
+        write_section(&b, name_offsets[k], SHT_PROGBITS, 0, 0, offsets[k], sizes[k], 0, 0, 1, 0)
     }
     write_section(&b, name_offsets[SECTION_SYMTAB], SHT_SYMTAB, 0, 0, offsets[SECTION_SYMTAB], sizes[SECTION_SYMTAB], SECTION_STRTAB, 1, 8, SYMBOL_BYTES)
-    {
-        k: u32 = SECTION_STRTAB
-        while k <= SECTION_SHSTRTAB {
-            write_section(&b, name_offsets[k], SHT_STRTAB, 0, 0, offsets[k], sizes[k], 0, 0, 1, 0)
-            k += 1
-        }
+    for k in SECTION_STRTAB..=SECTION_SHSTRTAB {
+        write_section(&b, name_offsets[k], SHT_STRTAB, 0, 0, offsets[k], sizes[k], 0, 0, 1, 0)
     }
     assert(b.count <= cap)
     h := Bytes.{ .at = out, .count = 0 }
