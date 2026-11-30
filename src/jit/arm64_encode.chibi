@@ -194,11 +194,11 @@ fn put(as: *Assembler, word: u32) {
 }
 
 fn width(info: u8) -> u32 {
-    return if i32(info) & INFO_SCALE == 3 then SF else 0
+    return if info & INFO_SCALE == 3 then SF else 0
 }
 
 fn precision(info: u8) -> u32 {
-    return if i32(info) & INFO_SCALE == 3 then DOUBLE else 0
+    return if info & INFO_SCALE == 3 then DOUBLE else 0
 }
 
 fn patch_one(as: *Assembler, at: u32, target: u32) {

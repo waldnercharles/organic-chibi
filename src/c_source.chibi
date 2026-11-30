@@ -140,7 +140,7 @@ fn wide_name(c: *Checker, type: u32) -> [*]u8 {
 
 fn is_address(c: *Checker, type: u32) -> bool {
     kind := c.types.kinds[type]
-    return i32(kind) == TYPE_POINTER or i32(kind) == TYPE_MANY or i32(kind) == TYPE_SLICE or i32(kind) == TYPE_STRUCT or i32(kind) == TYPE_ARRAY or i32(kind) == TYPE_FN or i32(kind) == TYPE_OPTIONAL and c.types.arg1[type] != 0
+    return kind == TYPE_POINTER or kind == TYPE_MANY or kind == TYPE_SLICE or kind == TYPE_STRUCT or kind == TYPE_ARRAY or kind == TYPE_FN or kind == TYPE_OPTIONAL and c.types.arg1[type] != 0
 }
 
 fn value_name(c: *Checker, type_in: u32) -> [*]u8 {
@@ -212,7 +212,7 @@ fn produces(s: *Source, i: u32) -> bool {
     type := s.code.types[g]
     if kind == .call or kind == .call_c {
         k := s.c.types.kinds[type]
-        return type != TYPE_ID_VOID and i32(k) != TYPE_STRUCT and i32(k) != TYPE_ARRAY
+        return type != TYPE_ID_VOID and k != TYPE_STRUCT and k != TYPE_ARRAY
     }
     return kind < .call or kind == .end and type != TYPE_ID_NONE
 }
@@ -322,7 +322,7 @@ fn put_slot(s: *Source, slot: u32, object: bool) {
 }
 
 fn put_name(s: *Source, decl: u32) {
-    if i32(s.c.decls.flags[decl]) & DECL_TUPLE != 0 {
+    if s.c.decls.flags[decl] & DECL_TUPLE != 0 {
         _ = fprintf(s.out, "chibi_%stuple_%u", s.prefix, decl)
         return
     }
@@ -364,12 +364,12 @@ fn end_statement(s: *Source) {
 
 fn put_object_type(s: *Source, type: u32) {
     kind := s.c.types.kinds[type]
-    if i32(kind) == TYPE_STRUCT {
+    if kind == TYPE_STRUCT {
         _ = fputs("struct ", s.out)
         put_name(s, s.c.types.arg0[type])
-    } else if i32(kind) == TYPE_ARRAY {
+    } else if kind == TYPE_ARRAY {
         _ = fprintf(s.out, "struct chibi_%sarray_%u", s.prefix, type)
-    } else if i32(kind) == TYPE_SLICE {
+    } else if kind == TYPE_SLICE {
         _ = fputs("chibi_slice", s.out)
     } else {
         _ = fputs(value_name(s.c, type), s.out)
@@ -384,7 +384,7 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
         p := format
         while p[0] != 0 {
             next506: {
-                if i32(p[0]) != '%' {
+                if p[0] != '%' {
                     _ = putc(i32(p[0]), s.out)
                     break next506
                 }
@@ -503,12 +503,12 @@ fn put_stored_type(s: *Source, type: u32) {
 fn put_declaration(s: *Source, type: u32, tag: u8, id: u32) {
     c := s.c
     elem := c_source_element_of(c, type)
-    if i32(tag) == 'f' or elem != type {
+    if tag == 'f' or elem != type {
         put_stored_type(s, elem)
     } else {
         put_object_type(s, elem)
     }
-    if i32(tag) == 'n' {
+    if tag == 'n' {
         _ = putc(' ', s.out)
         put_slot_name(s, id)
     } else {
@@ -582,7 +582,7 @@ fn put_array_type(s: *Source, type: u32, seen: [*]u8) {
 }
 
 fn put_string_byte(out: *u8, b: u8) {
-    if i32(b) >= 32 and i32(b) < 127 and i32(b) != '"' and i32(b) != '\\' and i32(b) != '?' {
+    if b >= 32 and b < 127 and b != '"' and b != '\\' and b != '?' {
         _ = putc(i32(b), out)
     } else {
         _ = fprintf(out, "\\%03o", i32(b))
@@ -667,7 +667,7 @@ fn put_result(s: *Source, type: u32) {
 fn put_signature(s: *Source, fn_: *IrFunc) {
     c := s.c
     flags := c.decls.flags[fn_.decl]
-    _ = fputs(if i32(flags) & DECL_INLINE != 0 then "CHIBI_FN __attribute__((always_inline)) " else if i32(flags) & DECL_NOINLINE != 0 then "CHIBI_FN __attribute__((noinline)) " else if i32(flags) & DECL_COLD != 0 then "CHIBI_FN __attribute__((noinline, cold)) " else "CHIBI_FN ", s.out)
+    _ = fputs(if flags & DECL_INLINE != 0 then "CHIBI_FN __attribute__((always_inline)) " else if flags & DECL_NOINLINE != 0 then "CHIBI_FN __attribute__((noinline)) " else if flags & DECL_COLD != 0 then "CHIBI_FN __attribute__((noinline, cold)) " else "CHIBI_FN ", s.out)
     put_result(s, u32(c.types.arg1[c.decls.types[fn_.decl]] & 0xFFFFFFFF))
     _ = putc(' ', s.out)
     put_name(s, fn_.decl)
@@ -765,7 +765,7 @@ fn put_adapter(s: *Source, decl: u32, exported: bool) {
     put_position(s, decl)
     _ = fputs(if exported then "" else "static ", s.out)
     put_c_signature(s, decl)
-    _ = fputs(if u32(c.types.arg1[type] & 0xFFFFFFFF) == TYPE_ID_VOID then " { " else " { return ", s.out)
+    _ = fputs(if c.types.arg1[type] & 0xFFFFFFFF == TYPE_ID_VOID then " { " else " { return ", s.out)
     put_name(s, decl)
     _ = fputs("(chibi_context", s.out)
     {
@@ -816,9 +816,9 @@ fn find_ends(s: *Source) {
 
 fn put_load(s: *Source, i: u32, type: u32, a: u32) {
     kind := s.c.types.kinds[type]
-    if i32(kind) == TYPE_STRUCT or i32(kind) == TYPE_ARRAY {
+    if kind == TYPE_STRUCT or kind == TYPE_ARRAY {
         put_line(s, "v%u = %o;", u64(i), u64(a))
-    } else if i32(kind) == TYPE_SLICE {
+    } else if kind == TYPE_SLICE {
         put_line(s, "__builtin_memcpy(&v%u, %o, 8);", u64(i), u64(a))
         put_line(s, "__builtin_memcpy(&v%u, %o + 8, 8);", u64(i + 1), u64(a))
     } else {
@@ -1074,12 +1074,12 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
     flagged := check_is_flag_optional(c, type)
     failable := check_is_error_pair(c, type)
 
-    block := i32(result) == TYPE_SLICE or i32(result) == TYPE_ARRAY or flagged or failable
+    block := result == TYPE_SLICE or result == TYPE_ARRAY or flagged or failable
     {
         p: u32 = 0
         while p < params[0] {
             k := c.types.kinds[params[1 + p]]
-            block = i32(k) == TYPE_STRUCT or i32(k) == TYPE_ARRAY or block
+            block = k == TYPE_STRUCT or k == TYPE_ARRAY or block
             p += 1
         }
     }
@@ -1093,17 +1093,17 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
         while p < params[0] {
             t := params[1 + p]
             k := c.types.kinds[t]
-            if i32(k) == TYPE_STRUCT or i32(k) == TYPE_ARRAY {
+            if k == TYPE_STRUCT or k == TYPE_ARRAY {
                 put_line(s, "%O a%u;", u64(t), u64(o))
                 put_line(s, "__builtin_memcpy(&a%u, %o, sizeof a%u);", u64(o), u64(list[o]), u64(o))
             }
-            o += if i32(k) == TYPE_SLICE or check_is_flag_optional(c, t) then u32(2) else 1
+            o += if k == TYPE_SLICE or check_is_flag_optional(c, t) then u32(2) else 1
             p += 1
         }
     }
 
     start_statement(s)
-    if i32(result) == TYPE_SLICE {
+    if result == TYPE_SLICE {
         _ = fputs("chibi_slice r_ = ", s.out)
     } else if flagged {
         put_flagged_name(s, type)
@@ -1111,10 +1111,10 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
     } else if failable {
         put_failable_name(s, type)
         _ = fputs(" r_ = ", s.out)
-    } else if i32(result) == TYPE_ARRAY {
+    } else if result == TYPE_ARRAY {
         put_object_type(s, type)
         _ = fputs(" r_ = ", s.out)
-    } else if i32(result) == TYPE_STRUCT {
+    } else if result == TYPE_STRUCT {
         put_slot_name(s, list[n + 1])
         _ = fputs(" = ", s.out)
     } else if type != TYPE_ID_VOID {
@@ -1136,9 +1136,9 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
             k := c.types.kinds[params[1 + p]]
             _ = fputs(separator, s.out)
             separator = ", "
-            if i32(k) == TYPE_STRUCT or i32(k) == TYPE_ARRAY {
+            if k == TYPE_STRUCT or k == TYPE_ARRAY {
                 _ = fprintf(s.out, "a%u", o)
-            } else if i32(k) == TYPE_SLICE {
+            } else if k == TYPE_SLICE {
                 _ = fputs("(chibi_slice){ ", s.out)
                 put_operand(s, list[o])
                 _ = fputs(", ", s.out)
@@ -1171,7 +1171,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
     _ = fputs(");", s.out)
     end_statement(s)
 
-    if i32(result) == TYPE_SLICE {
+    if result == TYPE_SLICE {
         put_line(s, "v%u = r_.ptr;", u64(i))
         put_line(s, "v%u = r_.len;", u64(i + 1))
     } else if flagged {
@@ -1180,7 +1180,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
     } else if failable {
         put_line(s, "v%u = r_.value;", u64(i))
         put_line(s, "v%u = r_.code;", u64(i + 1))
-    } else if i32(result) == TYPE_ARRAY {
+    } else if result == TYPE_ARRAY {
         put_line(s, "__builtin_memcpy(&%S, &r_, sizeof r_);", u64(list[n + 1]))
     }
     if block {
@@ -1193,7 +1193,7 @@ fn put_return(s: *Source, type: u32, a: u32, b: u32) {
     kind := s.c.types.kinds[type]
     if type == TYPE_ID_VOID {
         put_line(s, "return;")
-    } else if i32(kind) == TYPE_STRUCT or i32(kind) == TYPE_ARRAY {
+    } else if kind == TYPE_STRUCT or kind == TYPE_ARRAY {
         put_line(s, "{")
         s.depth += 1
         put_line(s, "%O r;", u64(type))
@@ -1201,7 +1201,7 @@ fn put_return(s: *Source, type: u32, a: u32, b: u32) {
         put_line(s, "return r;")
         s.depth -%= 1
         put_line(s, "}")
-    } else if i32(kind) == TYPE_SLICE {
+    } else if kind == TYPE_SLICE {
         put_line(s, "return (chibi_slice){ %o, %o };", u64(a), u64(b))
     } else if check_is_flag_optional(s.c, type) or check_is_error_pair(s.c, type) {
         start_statement(s)
@@ -1566,20 +1566,20 @@ fn slot_name_kind(s: *Source, id: u32) -> u8 {
         while i < n.len {
             b := n.text[i]
             letter := i32(b) | 32 >= 'a' and i32(b) | 32 <= 'z'
-            digit := i32(b) >= '0' and i32(b) <= '9'
-            if !letter and !digit and i32(b) != '_' {
+            digit := b >= '0' and b <= '9'
+            if !letter and !digit and b != '_' {
                 return SLOT_NAME_NONE
             }
-            lower = i32(b) >= 'a' and i32(b) <= 'z' or lower
+            lower = b >= 'a' and b <= 'z' or lower
             numbered = (i == 0 or digit) and numbered
             i += 1
         }
     }
 
-    generated := numbered and (i32(first) == 'a' or i32(first) == 's' or i32(first) == 'v')
+    generated := numbered and (first == 'a' or first == 's' or first == 'v')
     last := n.text[n.len -% 1]
-    type_like := n.len >= 2 and i32(last) == 't' and i32(n.text[n.len -% 2]) == '_'
-    if !lower or generated or i32(last) == '_' or type_like or is_c_reserved(n) or name_starts_with(n, "chibi_") or name_starts_with(n, "CHIBI_") or name_starts_with(n, s.prefix) {
+    type_like := n.len >= 2 and last == 't' and n.text[n.len -% 2] == '_'
+    if !lower or generated or last == '_' or type_like or is_c_reserved(n) or name_starts_with(n, "chibi_") or name_starts_with(n, "CHIBI_") or name_starts_with(n, s.prefix) {
         return SLOT_NAME_DECORATED
     }
     return SLOT_NAME_PLAIN
@@ -1769,7 +1769,7 @@ export fn c_source_package(out: *u8, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
     {
         d: u32 = 1
         while d < c.decls.count {
-            if c.decls.kinds[d] == DECL_STRUCT and i32(c.decls.flags[d]) & DECL_STORED != 0 and done[d] == 0 {
+            if c.decls.kinds[d] == DECL_STRUCT and c.decls.flags[d] & DECL_STORED != 0 and done[d] == 0 {
                 put_struct(&s, d, done)
             }
             d += 1
@@ -1913,9 +1913,9 @@ export fn c_source_layouts(out: *u8, c: *Checker) {
         depth -%= 1
         type := stack[depth]
         kind := t.kinds[type]
-        if i32(kind) == TYPE_POINTER or i32(kind) == TYPE_OPTIONAL or i32(kind) == TYPE_MANY or i32(kind) == TYPE_SLICE or i32(kind) == TYPE_ARRAY {
+        if kind == TYPE_POINTER or kind == TYPE_OPTIONAL or kind == TYPE_MANY or kind == TYPE_SLICE or kind == TYPE_ARRAY {
             depth = c_source_push_type(stack, depth, seen, t.arg0[type])
-        } else if i32(kind) == TYPE_FN {
+        } else if kind == TYPE_FN {
             params := c.lists + t.arg0[type]
             {
                 p: u32 = 0
@@ -1925,7 +1925,7 @@ export fn c_source_layouts(out: *u8, c: *Checker) {
                 }
             }
             depth = c_source_push_type(stack, depth, seen, u32(t.arg1[type] & 0xFFFFFFFF))
-        } else if i32(kind) == TYPE_STRUCT {
+        } else if kind == TYPE_STRUCT {
             decl := t.arg0[type]
             reached[decl] = 1
             end := d.members[decl] + d.member_counts[decl]
@@ -1940,7 +1940,7 @@ export fn c_source_layouts(out: *u8, c: *Checker) {
         decl: u32 = 1
         while decl < d.count {
             next557: {
-                if reached[decl] == 0 or i32(d.flags[decl]) & DECL_TUPLE != 0 {
+                if reached[decl] == 0 or d.flags[decl] & DECL_TUPLE != 0 {
                     break next557
                 }
                 n := names_get(c.names, d.names[decl])

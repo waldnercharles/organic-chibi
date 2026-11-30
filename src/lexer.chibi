@@ -136,7 +136,7 @@ export fn lexer_token_starts_line(t: Tokens, i: i32) -> bool {
 fn advance_line_col(src: [*]u8, lc_in: LineCol, from: u32, to: u32) -> LineCol {
     lc := lc_in
     for i in from..to {
-        if i32(src[i]) == '\n' {
+        if src[i] == '\n' {
             lc.line += 1
             lc.col = 1
         } else {
@@ -246,15 +246,15 @@ fn escaped_bytes(backslash: u64, carry: *u64) -> u64 {
 }
 
 fn byte_is_digit(c: u8) -> bool {
-    return i32(u8(bitcast(u32, i32(c) - '0') & 255)) <= 9
+    return u8(bitcast(u32, i32(c) - '0') & 255) <= 9
 }
 
 fn byte_is_hex(c: u8) -> bool {
-    return byte_is_digit(c) or i32(u8(bitcast(u32, i32(c) | 32 - 'a') & 255)) < 6
+    return byte_is_digit(c) or u8(bitcast(u32, i32(c) | 32 - 'a') & 255) < 6
 }
 
 fn byte_is_ident(c: u8) -> bool {
-    return byte_is_digit(c) or i32(u8(bitcast(u32, i32(c) | 32 - 'a') & 255)) < 26 or i32(c) == '_'
+    return byte_is_digit(c) or u8(bitcast(u32, i32(c) | 32 - 'a') & 255) < 26 or c == '_'
 }
 
 fn escapes_valid(p: [*]u8, escaped_in: u64) -> bool {
@@ -265,7 +265,7 @@ fn escapes_valid(p: [*]u8, escaped_in: u64) -> bool {
         hex4 := hex2 and byte_is_hex(e[3]) and byte_is_hex(e[4])
 
         code := escape_code[e[0]]
-        valid := i32(code) == ESCAPE_BYTE or i32(code) == ESCAPE_ZERO and !byte_is_digit(e[1]) or i32(code) == ESCAPE_HEX2 and hex2 or i32(code) == ESCAPE_HEX4 and hex4
+        valid := code == ESCAPE_BYTE or code == ESCAPE_ZERO and !byte_is_digit(e[1]) or code == ESCAPE_HEX2 and hex2 or code == ESCAPE_HEX4 and hex4
         if !valid {
             return false
         }
@@ -369,11 +369,11 @@ fn literals_after(m: BlockMasks, p: [*]u8, r: u64) -> Literals {
 }
 
 fn is_triple(p: [*]u8) -> bool {
-    shift_assign := (i32(p[0]) == '<' or i32(p[0]) == '>') and i32(p[1]) == i32(p[0]) and i32(p[2]) == '='
-    range := i32(p[0]) == '.' and i32(p[1]) == '.' and i32(p[2]) == '='
-    wrap_assign := (i32(p[0]) == '+' or i32(p[0]) == '-' or i32(p[0]) == '*') and i32(p[1]) == '%' and i32(p[2]) == '='
-    or_else_assign := i32(p[0]) == '?' and i32(p[1]) == '?' and i32(p[2]) == '='
-    return (if shift_assign then i32(1) else i32(0)) | (if range then i32(1) else i32(0)) | (if wrap_assign then i32(1) else i32(0)) | (if or_else_assign then i32(1) else i32(0)) != 0
+    shift_assign := (p[0] == '<' or p[0] == '>') and i32(p[1]) == i32(p[0]) and p[2] == '='
+    range := p[0] == '.' and p[1] == '.' and p[2] == '='
+    wrap_assign := (p[0] == '+' or p[0] == '-' or p[0] == '*') and p[1] == '%' and p[2] == '='
+    or_else_assign := p[0] == '?' and p[1] == '?' and p[2] == '='
+    return (if shift_assign then 1 else 0) | (if range then 1 else 0) | (if wrap_assign then 1 else 0) | (if or_else_assign then 1 else 0) != 0
 }
 
 @noinline fn operators_from_left(p: [*]u8, candidates_in: u64, triples: *u64) -> u64 {
@@ -417,7 +417,7 @@ fn first_on_line(carry: *Carry, line_end: u64, starts: u64) -> u64 {
     overflowed: bool = undefined
     sum, overflowed = bits.add_overflow(sum, carry.line_break)
     over = overflowed or over
-    carry.line_break = if over then u64(1) else u64(0)
+    carry.line_break = if over then 1 else 0
 
     return sum & starts
 }
@@ -430,7 +430,7 @@ fn has_unusual_number(m: BlockMasks, starts: u64) -> bool {
 }
 
 fn byte_is_ws(c: u8) -> bool {
-    return i32(c) == ' ' or i32(c) == '\t' or i32(c) == '\n' or i32(c) == '\r'
+    return c == ' ' or c == '\t' or c == '\n' or c == '\r'
 }
 
 fn restart_at(starts_in: u64, r: u32, byte: u8) -> u64 {
@@ -454,7 +454,7 @@ fn kind2_index(p: [*]u8) -> u32 {
 }
 
 fn byte_in_base(c: u8, base: u32) -> bool {
-    return (if base == 16 then if byte_is_hex(c) then i32(1) else i32(0) else if u32(u8(bitcast(u32, i32(c) - '0') & 255)) < base then i32(1) else i32(0)) != 0
+    return (if base == 16 then if byte_is_hex(c) then 1 else 0 else if u32(u8(bitcast(u32, i32(c) - '0') & 255)) < base then 1 else 0) != 0
 }
 
 fn digits_end(p_in: [*]u8, base: u32, error_: *[*]u8) -> [*]u8 {
@@ -463,7 +463,7 @@ fn digits_end(p_in: [*]u8, base: u32, error_: *[*]u8) -> [*]u8 {
         while byte_in_base(p[0], base) {
             p += 1
         }
-        if i32(p[0]) != '_' {
+        if p[0] != '_' {
             return p
         }
         if !byte_in_base(p[1], base) {
@@ -476,26 +476,26 @@ fn digits_end(p_in: [*]u8, base: u32, error_: *[*]u8) -> [*]u8 {
 
 fn scan_number(p_in: [*]u8) -> Number {
     p := p_in
-    if i32(p[0]) == '0' and (i32(p[1]) == 'X' or i32(p[1]) == 'B' or i32(p[1]) == 'O') {
+    if p[0] == '0' and (p[1] == 'X' or p[1] == 'B' or p[1] == 'O') {
         return Number.{ .end = p + 1, .error = "use a lowercase prefix like `0x`", .kind = .int }
     }
 
     error_: ?[*]u8 = nil
     kind: TokenKind = .int
     base: u32 = 10
-    if i32(p[0]) == '0' and (i32(p[1]) == 'x' or i32(p[1]) == 'b' or i32(p[1]) == 'o') {
-        base = if i32(p[1]) == 'x' then 16 else if i32(p[1]) == 'b' then 2 else 8
+    if p[0] == '0' and (p[1] == 'x' or p[1] == 'b' or p[1] == 'o') {
+        base = if p[1] == 'x' then 16 else if p[1] == 'b' then 2 else 8
         p += 2
         if !byte_in_base(p[0], base) {
             return Number.{
                 .end = p,
-                .error = if i32(p[0]) == '_' then "`_` must sit between two digits" else scan_number_expected[base],
+                .error = if p[0] == '_' then "`_` must sit between two digits" else scan_number_expected[base],
                 .kind = kind,
             }
         }
         p = digits_end(p, base, bitcast(*[*]u8, &error_))
     } else {
-        if i32(p[0]) == '0' and (byte_is_digit(p[1]) or i32(p[1]) == '_' and byte_is_digit(p[2])) {
+        if p[0] == '0' and (byte_is_digit(p[1]) or p[1] == '_' and byte_is_digit(p[2])) {
             return Number.{
                 .end = p,
                 .error = "leading zeros are not allowed; use `0o` for octal",
@@ -504,11 +504,11 @@ fn scan_number(p_in: [*]u8) -> Number {
         }
 
         p = digits_end(p, 10, bitcast(*[*]u8, &error_))
-        if error_ == nil and i32(p[0]) == '.' and byte_is_digit(p[1]) {
+        if error_ == nil and p[0] == '.' and byte_is_digit(p[1]) {
             kind = .float
             p = digits_end(p + 1, 10, bitcast(*[*]u8, &error_))
         }
-        if error_ == nil and (i32(p[0]) == 'e' or i32(p[0]) == 'E') {
+        if error_ == nil and (p[0] == 'e' or p[0] == 'E') {
             digits := p + 1 + (if i32(p[1]) == '+' or i32(p[1]) == '-' then i32(1) else i32(0))
             if byte_is_digit(digits[0]) {
                 kind = .float
@@ -525,11 +525,11 @@ fn scan_number(p_in: [*]u8) -> Number {
 
 fn escape_len(lx: *Lexer, src: [*]u8, q: [*]u8) -> i32 {
     esc := q[1]
-    if i32(esc) == '"' or i32(esc) == '\'' or i32(esc) == '\\' or i32(esc) == '/' or i32(esc) == 'b' or i32(esc) == 'f' or i32(esc) == 'n' or i32(esc) == 'r' or i32(esc) == 't' {
+    if esc == '"' or esc == '\'' or esc == '\\' or esc == '/' or esc == 'b' or esc == 'f' or esc == 'n' or esc == 'r' or esc == 't' {
         return 2
     }
 
-    if i32(esc) == '0' {
+    if esc == '0' {
         if byte_is_digit(q[2]) {
             lexer_fail(lx, u32(bitcast(u64, bitcast(int, q) - bitcast(int, src)) & 0xFFFFFFFF), "a digit can't follow `\\0`; use `\\x00`")
             return 0
@@ -537,7 +537,7 @@ fn escape_len(lx: *Lexer, src: [*]u8, q: [*]u8) -> i32 {
         return 2
     }
 
-    if i32(esc) == 'x' {
+    if esc == 'x' {
         if !byte_is_hex(q[2]) or !byte_is_hex(q[3]) {
             lexer_fail(lx, u32(bitcast(u64, bitcast(int, q) - bitcast(int, src)) & 0xFFFFFFFF), "invalid hex escape")
             return 0
@@ -545,7 +545,7 @@ fn escape_len(lx: *Lexer, src: [*]u8, q: [*]u8) -> i32 {
         return 4
     }
 
-    if i32(esc) == 'u' {
+    if esc == 'u' {
         for i in i32(2)..6 {
             if !byte_is_hex(q[i]) {
                 lexer_fail(lx, u32(bitcast(u64, bitcast(int, q) - bitcast(int, src)) & 0xFFFFFFFF), "invalid unicode hex escape")
@@ -572,8 +572,8 @@ fn closing_quote(lx: *Lexer, src: [*]u8, open: [*]u8, quote: u8) -> ?[*]u8 {
         q += simd_first16(hit)
 
         ch := q[0]
-        if i32(ch) == '\0' or i32(ch) == '\n' {
-            lexer_fail(lx, u32(bitcast(u64, bitcast(int, q) - bitcast(int, src)) & 0xFFFFFFFF), if i32(quote) == '"' then "unterminated string" else "unterminated character literal")
+        if ch == '\0' or ch == '\n' {
+            lexer_fail(lx, u32(bitcast(u64, bitcast(int, q) - bitcast(int, src)) & 0xFFFFFFFF), if quote == '"' then "unterminated string" else "unterminated character literal")
             return nil
         }
         if i32(ch) == i32(quote) {
@@ -617,59 +617,59 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         return u32(bitcast(u64, bitcast(int, n.end) - bitcast(int, src)) & 0xFFFFFFFF)
     }
 
-    if i32(c) == '"' or i32(c) == '\'' {
+    if c == '"' or c == '\'' {
         close := closing_quote(lx, src, p, c)
         if close == nil {
             emitted.* = STOP
             return at
         }
-        out.kinds[ntok] = if i32(c) == '"' then TokenKind.string else TokenKind.char
+        out.kinds[ntok] = if c == '"' then TokenKind.string else TokenKind.char
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
         return u32(bitcast(u64, bitcast(int, close!! + 1) - bitcast(int, src)) & 0xFFFFFFFF)
     }
 
-    if i32(c) == '<' or i32(c) == '>' {
-        assign := i32(p[2]) == '='
-        shift: TokenKind = if i32(c) == '<' then TokenKind.shl else TokenKind.shr
-        out.kinds[ntok] = if assign then if i32(c) == '<' then TokenKind.shleq else TokenKind.shreq else shift
+    if c == '<' or c == '>' {
+        assign := p[2] == '='
+        shift: TokenKind = if c == '<' then TokenKind.shl else TokenKind.shr
+        out.kinds[ntok] = if assign then if c == '<' then TokenKind.shleq else TokenKind.shreq else shift
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
         return at +% 2 +% (if assign then u32(1) else u32(0))
     }
 
-    if i32(c) == '.' {
-        inclusive := i32(p[2]) == '='
+    if c == '.' {
+        inclusive := p[2] == '='
         out.kinds[ntok] = if inclusive then TokenKind.range_inclusive else TokenKind.range
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
         return at +% 2 +% (if inclusive then u32(1) else u32(0))
     }
 
-    if (i32(c) == '+' or i32(c) == '-' or i32(c) == '*') and i32(p[1]) == '%' {
-        assign := i32(p[2]) == '='
-        wrap: TokenKind = if i32(c) == '+' then TokenKind.add_wrap else if i32(c) == '-' then TokenKind.sub_wrap else TokenKind.mul_wrap
-        wrap_assign: TokenKind = if i32(c) == '+' then TokenKind.add_wrap_eq else if i32(c) == '-' then TokenKind.sub_wrap_eq else TokenKind.mul_wrap_eq
+    if (c == '+' or c == '-' or c == '*') and p[1] == '%' {
+        assign := p[2] == '='
+        wrap: TokenKind = if c == '+' then TokenKind.add_wrap else if c == '-' then TokenKind.sub_wrap else TokenKind.mul_wrap
+        wrap_assign: TokenKind = if c == '+' then TokenKind.add_wrap_eq else if c == '-' then TokenKind.sub_wrap_eq else TokenKind.mul_wrap_eq
         out.kinds[ntok] = if assign then wrap_assign else wrap
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
         return at +% 2 +% (if assign then u32(1) else u32(0))
     }
 
-    if i32(c) == '?' {
-        assign := i32(p[2]) == '='
+    if c == '?' {
+        assign := p[2] == '='
         out.kinds[ntok] = if assign then TokenKind.or_else_eq else TokenKind.or_else
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
         return at +% 2 +% (if assign then u32(1) else u32(0))
     }
 
-    if i32(c) == '/' {
+    if c == '/' {
         emitted.* = NO_TOKEN
         return u32(bitcast(u64, bitcast(int, line_end(p + 2)) - bitcast(int, src)) & 0xFFFFFFFF)
     }
 
-    if i32(c) != 0 {
+    if c != 0 {
         lexer_fail(lx, at, "unexpected character")
     }
     emitted.* = STOP
@@ -876,7 +876,7 @@ export fn lexer_alloc_tokens(arena: *Arena, len: u64) -> Tokens {
 fn quoted_end(p: [*]u8) -> [*]u8 {
     q := p + 1
     while i32(q[0]) != i32(p[0]) {
-        q += if i32(q[0]) == '\\' then if i32(q[1]) == 'u' then i32(6) else 2 else 1
+        q += if q[0] == '\\' then if q[1] == 'u' then i32(6) else 2 else 1
     }
     return q + 1
 }

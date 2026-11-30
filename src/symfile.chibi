@@ -503,7 +503,7 @@ fn write_typedef(b: *Bytes, c: *Checker, d: *TypeDies, type: u32) {
 fn write_named_base(b: *Bytes, c: *Checker, type: u32) {
     t := &c.types
     kind := t.kinds[type]
-    encoding: u32 = if i32(kind) == TYPE_FLOAT then DW_ATE_float else if i32(kind) == TYPE_INT and t.arg1[type] != 0 then DW_ATE_signed else DW_ATE_unsigned
+    encoding: u32 = if kind == TYPE_FLOAT then DW_ATE_float else if kind == TYPE_INT and t.arg1[type] != 0 then DW_ATE_signed else DW_ATE_unsigned
     write_base(b, base_name(c, type), encoding, u32(check_type_size(c, type) & 0xFFFFFFFF))
 }
 
@@ -560,7 +560,7 @@ fn member_names(c: *Checker, decl: u32) -> u64 {
 fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
     first := c.decls.members[decl]
     n := c.decls.member_counts[decl]
-    tuple := i32(c.decls.flags[decl]) & DECL_TUPLE != 0
+    tuple := c.decls.flags[decl] & DECL_TUPLE != 0
 
     if tuple {
         bytes_u8(b, ABBREV_ANONYMOUS_STRUCT)
@@ -624,9 +624,9 @@ fn type_bytes(c: *Checker) -> u64 {
         while type < t.count {
             kind := t.kinds[type]
             bytes += 3 * BYTES_PER_TYPE
-            if i32(kind) == TYPE_STRUCT or i32(kind) == TYPE_ENUM {
+            if kind == TYPE_STRUCT or kind == TYPE_ENUM {
                 bytes += member_names(c, t.arg0[type])
-            } else if i32(kind) == TYPE_SLICE {
+            } else if kind == TYPE_SLICE {
                 bytes += 2 * BYTES_PER_MEMBER
             }
             type += 1
@@ -690,8 +690,8 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
         TYPE_OPTIONAL => {
             {
                 inner := t.kinds[arg0]
-                if i32(inner) == TYPE_POINTER or i32(inner) == TYPE_MANY or i32(inner) == TYPE_FN {
-                    write_pointer(b, d, if i32(inner) == TYPE_FN then TYPE_ID_VOID else t.arg0[arg0])
+                if inner == TYPE_POINTER or inner == TYPE_MANY or inner == TYPE_FN {
+                    write_pointer(b, d, if inner == TYPE_FN then TYPE_ID_VOID else t.arg0[arg0])
                     return
                 }
                 break sw363

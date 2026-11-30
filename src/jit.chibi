@@ -369,23 +369,23 @@ fn frame_recall(f: *Cfa) {
 }
 
 fn jit_is_float(info: u8) -> bool {
-    return i32(info) & INFO_FLOAT != 0
+    return info & INFO_FLOAT != 0
 }
 
 fn bits_of(info: u8) -> u32 {
-    return u32(8) << (i32(info) & INFO_SCALE)
+    return u32(8) << (info & INFO_SCALE)
 }
 
 fn is_signed(info: u8) -> bool {
-    return i32(info) & INFO_SIGNED != 0
+    return info & INFO_SIGNED != 0
 }
 
 fn is_small(info: u8) -> bool {
-    return i32(info) & INFO_SMALL != 0
+    return info & INFO_SMALL != 0
 }
 
 fn jit_is_vector(info: u8) -> bool {
-    return i32(info) & INFO_VECTOR == INFO_VECTOR
+    return info & INFO_VECTOR == INFO_VECTOR
 }
 
 fn is_wide(info: u8) -> bool {
@@ -393,41 +393,41 @@ fn is_wide(info: u8) -> bool {
 }
 
 fn jit_is_vector64(info: u8) -> bool {
-    return i32(info) & INFO_VECTOR64 == INFO_VECTOR64
+    return info & INFO_VECTOR64 == INFO_VECTOR64
 }
 
 fn type_info(c: *Checker, type: u32) -> u8 {
     kind := c.types.kinds[type]
-    if i32(kind) == TYPE_ENUM {
+    if kind == TYPE_ENUM {
         backing := u32(c.types.arg1[type] & 0xFFFFFFFF)
         return u8(bitcast(u32, if backing != 0 then i32(type_info(c, backing)) else INFO_UNSUPPORTED) & 255)
     }
     if check_is_flag_optional(c, type) {
         return type_info(c, c.types.arg0[type])
     }
-    if i32(kind) == TYPE_ERROR_UNION {
+    if kind == TYPE_ERROR_UNION {
         return type_info(c, check_error_union_first(c, type))
     }
-    if i32(kind) == TYPE_POINTER or i32(kind) == TYPE_MANY or i32(kind) == TYPE_FN or i32(kind) == TYPE_OPTIONAL {
+    if kind == TYPE_POINTER or kind == TYPE_MANY or kind == TYPE_FN or kind == TYPE_OPTIONAL {
         return 3
     }
-    if i32(kind) == TYPE_SLICE {
+    if kind == TYPE_SLICE {
         return 3 | INFO_PAIR
     }
-    if i32(kind) == TYPE_ARRAY or i32(kind) == TYPE_STRUCT {
+    if kind == TYPE_ARRAY or kind == TYPE_STRUCT {
         return INFO_MEMORY
     }
-    if i32(kind) == TYPE_VECTOR {
+    if kind == TYPE_VECTOR {
         return u8(bitcast(u32, (if check_type_size(c, type) == 64 then i32(INFO_VECTOR64) else INFO_VECTOR) | i32(type_info(c, c.types.arg0[type])) & (INFO_SCALE | INFO_SIGNED)) & 255)
     }
     bits := c.types.arg0[type]
     scale: u8 = if bits == 64 then 3 else if bits == 32 then 2 else if bits == 16 then 1 else 0
-    integer := i32(kind) == TYPE_INT or i32(kind) == TYPE_ERROR
+    integer := kind == TYPE_INT or kind == TYPE_ERROR
     if integer and bits == 128 {
         return u8(bitcast(u32, INFO_WIDE | (if c.types.arg1[type] != 0 then i32(INFO_SIGNED) else 0)) & 255)
     }
-    supported := i32(kind) == TYPE_NONE or i32(kind) == TYPE_VOID or i32(kind) == TYPE_BOOL or integer and bits <= 64 or i32(kind) == TYPE_UINTPTR or i32(kind) == TYPE_FLOAT
-    return u8(bitcast(u32, i32(scale) | (if i32(kind) == TYPE_FLOAT then i32(INFO_FLOAT) else 0) | (if supported then i32(0) else INFO_UNSUPPORTED) | (if i32(kind) == TYPE_INT and c.types.arg1[type] != 0 then i32(INFO_SIGNED) else 0) | (if integer and bits < 32 then i32(INFO_SMALL) else 0)) & 255)
+    supported := kind == TYPE_NONE or kind == TYPE_VOID or kind == TYPE_BOOL or integer and bits <= 64 or kind == TYPE_UINTPTR or kind == TYPE_FLOAT
+    return u8(bitcast(u32, i32(scale) | (if kind == TYPE_FLOAT then i32(INFO_FLOAT) else 0) | (if supported then i32(0) else INFO_UNSUPPORTED) | (if kind == TYPE_INT and c.types.arg1[type] != 0 then i32(INFO_SIGNED) else 0) | (if integer and bits < 32 then i32(INFO_SMALL) else 0)) & 255)
 }
 
 fn operand_info(e: *Emit, x: u32) -> u8 {
@@ -588,7 +588,7 @@ fn aliased(e: *Emit, h: u32) -> bool {
     {
         k: u32 = 0
         while k < e.naliases {
-            if u32(e.regs[e.aliases[k]]) == ALIAS + h {
+            if e.regs[e.aliases[k]] == ALIAS + h {
                 return true
             }
             k += 1
@@ -610,9 +610,9 @@ fn aliased(e: *Emit, h: u32) -> bool {
             t := operand_info(e, args[j])
             if jit_is_vector(t) {
                 same += if fl then u32(1) else u32(0)
-            } else if i32(t) & INFO_MEMORY != 0 {
+            } else if t & INFO_MEMORY != 0 {
                 regs := check_struct_regs(e.c, e.ir.types[e.fn.first + args[j]])
-                same +%= if (if regs & REGS_FLOAT != 0 then i32(1) else i32(0)) == (if fl then i32(1) else i32(0)) then regs & REGS_COUNT else 0
+                same +%= if (if regs & REGS_FLOAT != 0 then 1 else 0) == (if fl then 1 else 0) then regs & REGS_COUNT else 0
             } else {
                 same += if (if jit_is_float(t) then i32(1) else i32(0)) == (if fl then i32(1) else i32(0)) then u32(1) else u32(0)
             }
@@ -628,7 +628,7 @@ fn result(e: *Emit, v: u32, info: u8) -> u32 {
         kind := e.ir.kinds[at]
         if kind == .store and e.ir.bs[at] == v {
             h := e.slot_regs!![e.ir.as[at]]
-            if u32(h) != NO_REG and !aliased(e, u32(h)) {
+            if h != NO_REG and !aliased(e, u32(h)) {
                 add_alias(e, v, u32(h), info)
                 return bitcast(u32, i32(h) & 31)
             }
@@ -648,7 +648,7 @@ fn result(e: *Emit, v: u32, info: u8) -> u32 {
                         return same
                     }
                     t := operand_info(e, args[j])
-                    if i32(t) & INFO_MEMORY != 0 {
+                    if t & INFO_MEMORY != 0 {
                         return late_arg(e, args, v, info, ints)
                     }
                     same += if (if jit_is_float(t) then i32(1) else i32(0)) == (if fl then i32(1) else i32(0)) then u32(1) else u32(0)
@@ -666,7 +666,7 @@ fn fetch(e: *Emit, x: u32, scratch: u32) -> u32 {
         return scratch
     }
     h := e.regs[x]
-    if u32(h) != NO_REG {
+    if h != NO_REG {
         return bitcast(u32, i32(h) & 31)
     }
     load_spill(&e.as, scratch, e.spills[x], jit_is_float(e.vinfo[x]))
@@ -678,7 +678,7 @@ fn take_over(e: *Emit, from: u32, v: u32, info: u8) -> u32 {
     e.regs[from] = NO_REG
     e.regs[v] = h
     e.vinfo[v] = info
-    if u32(h) >= ALIAS {
+    if h >= ALIAS {
         k := e.alias_at[from]
         e.aliases[k] = v
         e.alias_at[v] = k
@@ -693,13 +693,13 @@ fn release(e: *Emit, x: u32) {
         return
     }
     h := e.regs[x]
-    if u32(h) == NO_REG {
+    if h == NO_REG {
         e.spill_free = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.spill_free), &e.spill_free_cap, e.nspill_free +% 1, mem.size_of(u32)))
         e.spill_free!![e.nspill_free] = e.spills[x]
         e.nspill_free += 1
         return
     }
-    if u32(h) >= ALIAS {
+    if h >= ALIAS {
         drop_alias(e, e.alias_at[x])
     } else {
         free_holder(e, u32(h))
@@ -783,7 +783,7 @@ fn in_pool(h: u8) -> bool {
 }
 
 fn jit_is_pair(e: *Emit, type: u32) -> bool {
-    return i32(e.info[type]) & INFO_PAIR != 0 or check_is_flag_optional(e.c, type) or check_is_error_pair(e.c, type)
+    return e.info[type] & INFO_PAIR != 0 or check_is_flag_optional(e.c, type) or check_is_error_pair(e.c, type)
 }
 
 fn result_reg(e: *Emit, v: u32, fl: bool) -> u8 {
@@ -1076,7 +1076,7 @@ fn start_arm(e: *Emit, i: u32) {
 
 fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
     fl := jit_is_float(e.info[type])
-    if u32(o.result) == NO_REG {
+    if o.result == NO_REG {
         if v & IR_CONST == 0 and in_pool(e.regs[v]) {
             o.result = u8(u32(e.regs[v]) & 31 & 255)
         } else {
@@ -1114,17 +1114,17 @@ fn store_pinned(e: *Emit, h: u8, type: u32, b: u32) {
         while k > 0 {
             k -%= 1
             v := e.aliases[k]
-            if v != b and u32(e.regs[v]) == ALIAS + u32(h) {
+            if v != b and e.regs[v] == ALIAS + u32(h) {
                 jit_materialize(e, k)
             }
         }
     }
-    fl := i32(h) >= 32
+    fl := h >= 32
     r := u32(h) & 31
     t := e.info[type]
     if b & IR_CONST != 0 {
         load_immediate(&e.as, r, jit_constant_bits(e, b), t)
-    } else if u32(e.regs[b]) == ALIAS + u32(h) {
+    } else if e.regs[b] == ALIAS + u32(h) {
         release(e, b)
     } else {
         move_into(e, r, b, fl)
@@ -1144,14 +1144,14 @@ fn lay_out_frame(e: *Emit) {
         s: u32 = 0
         while s < fn_.nslots {
             info := e.info[slots[s].type]
-            if i32(info) & INFO_UNSUPPORTED != 0 and !jit_is_vector(info) {
+            if info & INFO_UNSUPPORTED != 0 and !jit_is_vector(info) {
                 e.as.error = UNSUPPORTED_TYPE[0..].ptr
             }
             stack := (if u32(e.slot_regs!![s]) == NO_REG then u32(1) else u32(0)) & (if slots[s].weight != 0 then u32(1) else u32(0))
             in_memory := if i32(info) & INFO_MEMORY != 0 then u32(1) else u32(0)
             memory!![nmemory] = s
             nmemory +%= stack & in_memory
-            counts[if stack & (if in_memory == 0 then u32(1) else u32(0)) != 0 then i32(info) & INFO_SCALE else 4] +%= 1
+            counts[if stack & (if in_memory == 0 then 1 else 0) != 0 then info & INFO_SCALE else 4] +%= 1
             s += 1
         }
     }
@@ -1209,7 +1209,7 @@ fn lay_out_frame(e: *Emit) {
 
     ret := u32(e.c.types.arg1[e.c.decls.types[fn_.decl]] & 0xFFFFFFFF)
     e.result_at = NO_VALUE
-    if i32(e.info[ret]) & INFO_MEMORY != 0 and by_pointer(e, ret) != 0 {
+    if e.info[ret] & INFO_MEMORY != 0 and by_pointer(e, ret) != 0 {
         e.result_at = offset
         offset += 8
     }
@@ -1274,14 +1274,14 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
             type := ir.types[at]
             a := ir.as[at]
             b := ir.bs[at]
-            if i32(e.info[type]) & INFO_UNSUPPORTED != 0 {
+            if e.info[type] & INFO_UNSUPPORTED != 0 {
                 break
             }
             sw486: switch kind {
                 .load => {
                     {
                         st := slot_type(e, a)
-                        if u32(e.slot_regs!![a]) != NO_REG {
+                        if e.slot_regs!![a] != NO_REG {
                             add_alias(e, i, u32(e.slot_regs!![a]), e.info[st])
                             break sw486
                         }
@@ -1293,7 +1293,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 .store => {
                     {
                         h := e.slot_regs!![a]
-                        if u32(h) != NO_REG {
+                        if h != NO_REG {
                             store_pinned(e, h, type, b)
                             break sw486
                         }
@@ -1502,7 +1502,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                                 jit_end_pair(e, &o, i, type, a, b)
                             } else if o.kind == .if {
                                 move_into(e, u32(o.result), a, fl)
-                            } else if u32(o.result) == NO_REG {
+                            } else if o.result == NO_REG {
                                 o.result = u8(take_reg(e, fl) & 255)
                                 (if fl then &e.free_float else &e.free_int).* |= u32(1) << i32(o.result)
                             }
@@ -1584,7 +1584,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
         while k < fn_.nslots {
             r := e.slot_regs!![k]
             by_ref := (if k < 32 then e.by_ref >> k & 1 else if k < fn_.nparams and e.slots[k].type != slot_type(e, k) then u32(1) else u32(0)) != 0
-            home := if u32(r) != NO_REG then HOME_REGISTER | dwarf_register(u32(r)) else if e.slots[k].weight != 0 then HOME_STACK | e.slot_offsets!![k] else HOME_NONE
+            home := if r != NO_REG then HOME_REGISTER | dwarf_register(u32(r)) else if e.slots[k].weight != 0 then HOME_STACK | e.slot_offsets!![k] else HOME_NONE
             homes[k] = home | (if by_ref then u32(HOME_BY_POINTER) else 0)
             k += 1
         }

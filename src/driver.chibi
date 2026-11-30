@@ -81,7 +81,7 @@ fn dump_tokens(out: *u8, err: *u8, path: [*]u8) -> i32 {
         lexer_dump(out, src!!, tokens, ntok - 1)
     }
     arena_free(&arena)
-    return if ntok == 0 then i32(1) else i32(0)
+    return if ntok == 0 then 1 else 0
 }
 
 fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: bool) -> bool {
@@ -113,7 +113,7 @@ fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: b
                 o.cc_args = bitcast(?[*][*]u8, argv + i + 1)
                 o.ncc_args = bitcast(u32, argc - i - 1)
                 break
-            } else if i32(argv[i][0]) == '-' {
+            } else if argv[i][0] == '-' {
                 _ = fprintf(err, "chibi: unknown option %s\n%s", argv[i], USAGE[0..].ptr)
                 return false
             } else {
@@ -216,10 +216,10 @@ fn has_main(err: *u8, p: *Program) -> bool {
         while d < c.decls.count {
             next497: {
                 n := names_get(c.names, c.decls.names[d])
-                if c.decls.kinds[d] != DECL_FN or i32(c.decls.flags[d]) & DECL_EXPORT == 0 or n.len != 4 or memcmp(bitcast(?[*]u8, n.text), "main", 4) != 0 {
+                if c.decls.kinds[d] != DECL_FN or c.decls.flags[d] & DECL_EXPORT == 0 or n.len != 4 or memcmp(bitcast(?[*]u8, n.text), "main", 4) != 0 {
                     break next497
                 }
-                if u32(c.types.arg1[c.decls.types[d]] & 0xFFFFFFFF) == TYPE_ID_I32 {
+                if c.types.arg1[c.decls.types[d]] & 0xFFFFFFFF == TYPE_ID_I32 {
                     return true
                 }
 
@@ -245,7 +245,7 @@ fn put_quoted(out: ?*u8, s_in: ?[*]u8) {
     s := s_in
     _ = fputs(" '", out)
     while s!![0] != 0 {
-        if i32(s!![0]) == '\'' {
+        if s!![0] == '\'' {
             _ = fputs("'\\''", out)
         } else {
             _ = fputc(i32(s!![0]), out)
@@ -323,7 +323,7 @@ fn compile_program(out: *u8, err: *u8, argc: i32, argv: [*][*]u8, executable: bo
         ok = false
     }
     ok = ok and (!executable or has_main(err, &p))
-    ok = ok and (if executable then if build_program(err, &p.c, &o) then i32(1) else i32(0) else if write_c(out, err, &p.c, &o) then i32(1) else i32(0)) != 0
+    ok = ok and (if executable then if build_program(err, &p.c, &o) then 1 else 0 else if write_c(out, err, &p.c, &o) then 1 else 0) != 0
 
     if p.checked {
         check_free(&p.c)
@@ -331,7 +331,7 @@ fn compile_program(out: *u8, err: *u8, argc: i32, argv: [*][*]u8, executable: bo
     arena_free(&p.arena)
     free(o.named)
     free(bitcast(?[*]u8, o.files))
-    return if !ok then i32(1) else i32(0)
+    return if !ok then 1 else 0
 }
 
 export fn driver_run(out: *u8, err: *u8, argc: i32, argv: [*][*]u8) -> i32 {
@@ -340,7 +340,7 @@ export fn driver_run(out: *u8, err: *u8, argc: i32, argv: [*][*]u8) -> i32 {
         return dump_tokens(out, err, argv[2])
     }
     if strcmp(command, "build") == 0 or strcmp(command, "c") == 0 {
-        return compile_program(out, err, argc, argv, i32(command[0]) == 'b')
+        return compile_program(out, err, argc, argv, command[0] == 'b')
     }
     _ = fputs(USAGE[0..].ptr, err)
     return 1

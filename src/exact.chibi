@@ -62,7 +62,7 @@ fn mag_trim(m: *Mag) {
 
 fn mag_set(m: *Mag, v: u64) {
     m.w[0] = v
-    m.n = if v != 0 then u32(1) else u32(0)
+    m.n = if v != 0 then 1 else 0
 }
 
 fn mag_bits(m: *Mag) -> u32 {
@@ -105,7 +105,7 @@ fn mag_add(r: *Mag, a: *Mag, b: *Mag) {
         v := x.w[i]
         s := v +% (if i < m then y.w[i] else 0)
         t := s +% carry
-        carry = if s < v or t < s then u64(1) else u64(0)
+        carry = if s < v or t < s then 1 else 0
         r.w[i] = t
     }
 
@@ -396,7 +396,7 @@ fn mag_divmod(q: *Mag, r: *Mag, a: *Mag, b: *Mag) {
                 for i in 0..n {
                     s2 := un[i +% j] +% vn[i]
                     t := s2 +% c
-                    c = if s2 < vn[i] or t < s2 then u64(1) else u64(0)
+                    c = if s2 < vn[i] or t < s2 then 1 else 0
                     un[i +% j] = t
                 }
                 un[j +% n] +%= c
@@ -583,11 +583,11 @@ fn add_digits(m: *Mag, p: [*]u8, base: u32, ndigits: *u32) -> u32 {
         next32: {
             d: u32 = undefined
             ch := q[0]
-            if i32(ch) >= '0' and i32(ch) <= '9' {
+            if ch >= '0' and ch <= '9' {
                 d = bitcast(u32, i32(ch) - '0')
             } else if base == 16 and i32(ch) | 32 >= 'a' and i32(ch) | 32 <= 'f' {
                 d = bitcast(u32, i32(ch) | 32 - 'a' + 10)
-            } else if i32(ch) == '_' {
+            } else if ch == '_' {
                 break next32
             } else {
                 break
@@ -617,15 +617,15 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
     status.* = EXACT_OK
     p := text
     base: u32 = 10
-    if i32(p[0]) == '0' and (i32(p[1]) == 'x' or i32(p[1]) == 'b' or i32(p[1]) == 'o') {
-        base = if i32(p[1]) == 'x' then 16 else if i32(p[1]) == 'b' then 2 else 8
+    if p[0] == '0' and (p[1] == 'x' or p[1] == 'b' or p[1] == 'o') {
+        base = if p[1] == 'x' then 16 else if p[1] == 'b' then 2 else 8
         p += 2
     }
 
     fast: u64 = 0
     q := p
-    while i32(q[0]) >= '0' and i32(q[0]) <= '9' or i32(q[0]) == '_' {
-        if i32(q[0]) != '_' {
+    while q[0] >= '0' and q[0] <= '9' or q[0] == '_' {
+        if q[0] != '_' {
             d := bitcast(u64, int(i32(q[0]) - '0'))
             if fast > (0xFFFFFFFFFFFFFFFF -% d) / 10 {
                 break
@@ -635,10 +635,10 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
         q += 1
     }
     places: u32 = 0
-    if base == 10 and i32(q[0]) == '.' and i32(q[1]) >= '0' and i32(q[1]) <= '9' {
+    if base == 10 and q[0] == '.' and q[1] >= '0' and q[1] <= '9' {
         q += 1
-        while i32(q[0]) >= '0' and i32(q[0]) <= '9' or i32(q[0]) == '_' {
-            if i32(q[0]) != '_' {
+        while q[0] >= '0' and q[0] <= '9' or q[0] == '_' {
+            if q[0] != '_' {
                 d := bitcast(u64, int(i32(q[0]) - '0'))
                 if places == 19 or fast > (0xFFFFFFFFFFFFFFFF -% d) / 10 {
                     break
@@ -649,7 +649,7 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
             q += 1
         }
     }
-    plain := base == 10 and i32(q[0]) != 'e' and i32(q[0]) != 'E' and !(i32(q[0]) >= '0' and i32(q[0]) <= '9' or i32(q[0]) == '_')
+    plain := base == 10 and q[0] != 'e' and q[0] != 'E' and !(q[0] >= '0' and q[0] <= '9' or q[0] == '_')
     if plain and places == 0 and fast <= u64(0x7FFFFFFFFFFFFFFF) {
         return exact_int(e, bitcast(int, fast))
     }
@@ -671,12 +671,12 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
     }
     p += used
     mag_set(&den, 1)
-    if base != 10 or i32(p[0]) != '.' and i32(p[0]) != 'e' and i32(p[0]) != 'E' {
+    if base != 10 or p[0] != '.' and p[0] != 'e' and p[0] != 'E' {
         return finish(e, &num, &den, false, limit, status)
     }
 
     scale: int = 0
-    if i32(p[0]) == '.' and i32(p[1]) >= '0' and i32(p[1]) <= '9' {
+    if p[0] == '.' and p[1] >= '0' and p[1] <= '9' {
         used = add_digits(&num, p + 1, 10, &ndigits)
         if used == 0 {
             status.* = EXACT_TOO_LARGE
@@ -685,13 +685,13 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
         p += 1 +% used
         scale = -int(ndigits)
     }
-    if i32(p[0]) == 'e' or i32(p[0]) == 'E' {
+    if p[0] == 'e' or p[0] == 'E' {
         p += 1
-        minus := i32(p[0]) == '-'
-        p += if i32(p[0]) == '-' or i32(p[0]) == '+' then i32(1) else i32(0)
+        minus := p[0] == '-'
+        p += if p[0] == '-' or p[0] == '+' then 1 else 0
         exponent: int = 0
-        while i32(p[0]) >= '0' and i32(p[0]) <= '9' or i32(p[0]) == '_' {
-            if i32(p[0]) != '_' and exponent < 1000000 {
+        while p[0] >= '0' and p[0] <= '9' or p[0] == '_' {
+            if p[0] != '_' and exponent < 1000000 {
                 exponent = exponent * 10 + int(i32(p[0]) - '0')
             }
             p += 1
@@ -705,7 +705,7 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
 
     bits := int(mag_bits(&num))
     scale_bits := (if scale < 0 then -scale else scale) * 3321928 / 1000000
-    if (if scale > 0 then if bits + scale_bits > int(limit) + 1 then i32(1) else i32(0) else if scale_bits - bits > int(limit) + 1 then i32(1) else i32(0)) != 0 {
+    if (if scale > 0 then if bits + scale_bits > int(limit) + 1 then 1 else 0 else if scale_bits - bits > int(limit) + 1 then 1 else 0) != 0 {
         status.* = EXACT_TOO_LARGE
         return EXACT_ZERO
     }
@@ -780,7 +780,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
             }
             mag_mul(&x, &an, &bd)
             mag_mul(&y, &bn, &ad)
-            if (if as then i32(1) else i32(0)) == (if bs then i32(1) else i32(0)) {
+            if (if as then 1 else 0) == (if bs then 1 else 0) {
                 mag_add(&rn, &x, &y)
                 rs = as
             } else if mag_cmp(&x, &y) >= 0 {
@@ -795,7 +795,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
         EXACT_MUL => {
             mag_mul(&rn, &an, &bn)
             mag_mul(&rd, &ad, &bd)
-            rs = (if as then i32(1) else i32(0)) != (if bs then i32(1) else i32(0))
+            rs = (if as then 1 else 0) != (if bs then 1 else 0)
         }
         EXACT_QUO => {
             if bn.n == 0 {
@@ -804,7 +804,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
             }
             mag_mul(&rn, &an, &bd)
             mag_mul(&rd, &ad, &bn)
-            rs = (if as then i32(1) else i32(0)) != (if bs then i32(1) else i32(0))
+            rs = (if as then 1 else 0) != (if bs then 1 else 0)
         }
         EXACT_DIV, EXACT_REM => {
             assert(mag_is_one(&ad))
@@ -815,7 +815,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
             }
             mag_divmod(&x, &y, &an, &bn)
             mag_copy(&rn, if op == EXACT_DIV then &x else &y)
-            rs = (if op == EXACT_DIV then if (if as then i32(1) else i32(0)) != (if bs then i32(1) else i32(0)) then i32(1) else i32(0) else if as then i32(1) else i32(0)) != 0
+            rs = (if op == EXACT_DIV then if (if as then 1 else 0) != (if bs then 1 else 0) then 1 else 0 else if as then 1 else 0) != 0
         }
         EXACT_AND, EXACT_OR, EXACT_XOR => {
             assert(mag_is_one(&ad))
@@ -972,20 +972,20 @@ export fn exact_compare(e: *Exacts, a: u32, b: u32) -> i32 {
 
 export fn exact_is_int(e: *Exacts, a: u32) -> bool {
     x := e.values[a]
-    return !x.big or i32(x.den) == 0
+    return !x.big or x.den == 0
 }
 
 @noinline fn big_fits(e: *Exacts, x: Exact, bits_: u32, is_signed: bool) -> bool {
-    if i32(x.den) != 0 or x.negative and !is_signed {
+    if x.den != 0 or x.negative and !is_signed {
         return false
     }
 
     top := e.limbs[x.small + int(x.num) - 1]
     length := bitcast(u32, 64 * i32(x.num)) -% bitcast(u32, i32(bits.leading_zeros(top)))
-    if length <= bits_ -% (if is_signed then u32(1) else u32(0)) {
+    if length <= bits_ -% (if is_signed then 1 else 0) {
         return true
     }
-    power := top & (top -% 1) == 0 and (i32(x.num) == 1 or e.limbs[x.small] == 0)
+    power := top & (top -% 1) == 0 and (x.num == 1 or e.limbs[x.small] == 0)
     return x.negative and length == bits_ and power
 }
 
@@ -1011,7 +1011,7 @@ export fn exact_bits(e: *Exacts, a: u32) -> u64 {
     if !x.big {
         return bitcast(u64, x.small)
     }
-    assert(i32(x.den) == 0)
+    assert(x.den == 0)
     low := e.limbs[x.small]
     return if x.negative then 0 -% low else low
 }
@@ -1021,9 +1021,9 @@ export fn exact_bits_high(e: *Exacts, a: u32) -> u64 {
     if !x.big {
         return if x.small < 0 then 0xFFFFFFFFFFFFFFFF else 0
     }
-    assert(i32(x.den) == 0)
+    assert(x.den == 0)
     low := e.limbs[x.small]
-    high := if i32(x.num) > 1 then e.limbs[x.small + 1] else 0
+    high := if x.num > 1 then e.limbs[x.small + 1] else 0
     return if x.negative then ~high +% (if low == 0 then u64(1) else u64(0)) else high
 }
 
@@ -1111,7 +1111,7 @@ export fn exact_float(e: *Exacts, a: u32, width: u32, status: *u32) -> u64 {
     if !x.big and x.small > -bitcast(int, limit) and x.small < bitcast(int, limit) {
         return float_bits(f64(x.small), width)
     }
-    if x.big and i32(x.num) == 1 and i32(x.den) == 1 {
+    if x.big and x.num == 1 and x.den == 1 {
         n := e.limbs[x.small]
         d := e.limbs[x.small + 1]
         if n < limit and d < limit {
@@ -1209,7 +1209,7 @@ export fn exact_print(out: *u8, e: *Exacts, a: u32) {
     negative: bool = undefined
     load(e, a, &num, &den, &negative)
     _ = fputs(if negative then "-" else "", out)
-    if i32(x.den) == 0 {
+    if x.den == 0 {
         _ = fputs(mag_decimal(&num, end), out)
         return
     }

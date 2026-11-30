@@ -387,7 +387,7 @@ fn parse_operand(p: *Parser) -> void {
     kind := p.tokens.kinds[at]
     node := prefix_nodes[kind]
 
-    if node != .none and i32(node_arity[node]) == 0 {
+    if node != .none and node_arity[node] == 0 {
         p.pos += 1
         parser_emit(p, node, at)
         parse_postfix(p)
@@ -563,7 +563,7 @@ fn parse_binary(p: *Parser, min_prec: i32) -> void {
             return
         }
 
-        if i32(op.prec) == PREC_COMPARE and last == PREC_COMPARE {
+        if op.prec == PREC_COMPARE and last == PREC_COMPARE {
             parser_fail(p, "comparisons cannot be chained; add parentheses")
             return
         }
@@ -1924,7 +1924,7 @@ export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nod
         }
         nroots -= i32(node_arity[kind])
         assert(nroots >= 0)
-        leaf := i32(node_arity[kind]) == 0 and start == .none
+        leaf := node_arity[kind] == 0 and start == .none
         first[i] = if leaf then i else first[roots[nroots]]
         roots[nroots] = i
         nroots += 1
