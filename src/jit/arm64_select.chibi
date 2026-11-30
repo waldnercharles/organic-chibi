@@ -262,10 +262,10 @@ fn lsl_imm(e: *Emit, d: u32, n: u32, count: u32) {
 }
 
 fn tests_zero(e: *Emit, i: u32) -> bool {
-    if i + 1 >= e.fn.count {
+    if i +% 1 >= e.fn.count {
         return false
     }
-    at := e.fn.first + i + 1
+    at := e.fn.first +% i +% 1
     kind := e.ir.kinds[at]
     b := e.ir.bs[at]
     return (kind == .eq or kind == .ne) and e.ir.as[at] == i and b & IR_CONST != 0 and jit_constant_bits(e, b) == 0
@@ -285,7 +285,7 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, divisor: u64) 
         mask := logical_imm(divisor -% 1, sf, &field)
         assert(mask)
         put(&e.as, OP_ANDS_IMM | sf | field | ra << 5 | ZR)
-        e.tested = i + 1
+        e.tested = i +% 1
         return
     }
 
@@ -449,7 +449,7 @@ fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: u32, a_in: u32, b_in: u3
     release(e, b)
     if kind == .and and tests_zero(e, i) {
         put(&e.as, (if imm then OP_ANDS_IMM | field else OP_ANDS | rb << 16) | sf | ra << 5 | ZR)
-        e.tested = i + 1
+        e.tested = i +% 1
         return
     }
     d := result(e, i, t)
@@ -560,8 +560,8 @@ fn compare_cond(e: *Emit, kind: IrKind, type: u32) -> u8 {
 }
 
 fn flag_result(e: *Emit, i: u32, cond: u8) {
-    next := e.fn.first + i + 1
-    if i + 1 < e.fn.count and e.ir.kinds[next] == .if and e.ir.as[next] == i {
+    next := e.fn.first +% i +% 1
+    if i +% 1 < e.fn.count and e.ir.kinds[next] == .if and e.ir.as[next] == i {
         e.fused = i
         e.fused_cond = cond
         return
@@ -954,7 +954,7 @@ fn branch_to(e: *Emit, op: u32, target: u32, trap: u8) {
     } else {
         e.branches = bitcast(?[*]Branch, jit_grow(bitcast(?[*]u8, e.branches), &e.branches_cap, e.nbranches +% 1, mem.size_of(Branch)))
         nbranches_old := e.nbranches
-        e.nbranches += 1
+        e.nbranches +%= 1
         e.branches!![nbranches_old] = Branch.{ .at = here(&e.as), .target = target }
     }
     put(&e.as, op)
@@ -994,7 +994,7 @@ fn check_member(e: *Emit, d: u32, t: u8, runs: [*]u32) {
     n := runs[0] / 4
     e.ranges = bitcast(?[*]Range, jit_grow(bitcast(?[*]u8, e.ranges), &e.ranges_cap, n +% 1, mem.size_of(Range)))
     for k in 0..n {
-        w := runs + 1 + 4 * k
+        w := runs + 1 + 4 *% k
         e.ranges!![k] = Range.{
             .lo = u64(w[0]) | u64(w[1]) << 32,
             .hi = u64(w[2]) | u64(w[3]) << 32,
@@ -1007,7 +1007,7 @@ fn check_member(e: *Emit, d: u32, t: u8, runs: [*]u32) {
         k := first
         while k < e.nbranches {
             patch_one(&e.as, e.branches!![k].at, here(&e.as))
-            k += 1
+            k +%= 1
         }
     }
     e.nbranches = first
@@ -1072,7 +1072,7 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
         mov(&e.as, width(tt), d, ra)
     }
     if e.c.types.kinds[to] == TYPE_ENUM {
-        check_member(e, d, tt, e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first + i])
+        check_member(e, d, tt, e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first +% i])
     }
 }
 
@@ -1094,10 +1094,10 @@ fn truncate_to(e: *Emit, i: u32, to: u32, a: u32) {
 }
 
 fn consumed_next(e: *Emit, v: u32) -> bool {
-    if v + 1 >= e.fn.count {
+    if v +% 1 >= e.fn.count {
         return false
     }
-    kind := e.ir.kinds[e.fn.first + v + 1]
+    kind := e.ir.kinds[e.fn.first +% v +% 1]
     return kind == .store or kind == .ret or kind == .call or kind == .call_c
 }
 
@@ -1206,11 +1206,11 @@ fn index_address(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
     t := &e.c.types
     size := check_type_size(e.c, t.arg0[type])
     if b & IR_CONST != 0 {
-        _ = offset_address_at(e, i, e.info[type], a, jit_constant_bits(e, b) * size)
+        _ = offset_address_at(e, i, e.info[type], a, jit_constant_bits(e, b) *% size)
         return
     }
 
-    base := e.ir.types[e.fn.first + a]
+    base := e.ir.types[e.fn.first +% a]
     p := fetch(e, a, X16)
     r := fetch_index(e, b, X17)
     if check_index_checked(e.c, base) {
@@ -1235,7 +1235,7 @@ fn index_len(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
         compare_imm(e, n, k, SF, false)
         trap_if(e, COND_LS, TRAP_BOUNDS)
         release(e, len)
-        _ = offset_address_at(e, i, e.info[type], a, k * size)
+        _ = offset_address_at(e, i, e.info[type], a, k *% size)
         return
     }
 
@@ -1257,17 +1257,17 @@ fn index_len(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
 }
 
 fn half_target(e: *Emit, i: u32, half: u32) -> u8 {
-    v := i + half
-    at := i + 2
+    v := i +% half
+    at := i +% 2
     if at >= e.fn.count {
         return NO_REG
     }
-    g := e.fn.first + at
+    g := e.fn.first +% at
     switch e.ir.kinds[g] {
         .store => {
             {
-                s := g + half
-                if at + half >= e.fn.count or e.ir.kinds[s] != .store or e.ir.bs[s] != v {
+                s := g +% half
+                if at +% half >= e.fn.count or e.ir.kinds[s] != .store or e.ir.bs[s] != v {
                     return NO_REG
                 }
                 h := e.slot_regs!![e.ir.as[s]]
@@ -1289,8 +1289,8 @@ fn half_target(e: *Emit, i: u32, half: u32) -> u8 {
                         }
                         t := operand_info(e, args[j])
                         assert(args[j] == i or t & INFO_MEMORY == 0 or jit_is_vector(t))
-                        same += if args[j] == i or !(jit_is_float(t) or jit_is_vector(t)) then u32(1) else u32(0)
-                        j += 1
+                        same +%= if args[j] == i or !(jit_is_float(t) or jit_is_vector(t)) then u32(1) else u32(0)
+                        j +%= 1
                     }
                 }
                 return NO_REG
@@ -1305,16 +1305,16 @@ fn half_target(e: *Emit, i: u32, half: u32) -> u8 {
 fn half_result(e: *Emit, i: u32, half: u32, info: u8) -> u32 {
     h := half_target(e, i, half)
     if h == NO_REG {
-        return alloc(e, i + half, info)
+        return alloc(e, i +% half, info)
     }
-    add_alias(e, i + half, u32(h), info)
+    add_alias(e, i +% half, u32(h), info)
     return u32(h) & 31
 }
 
 fn move_half(e: *Emit, i: u32, half: u32, info: u8, x: u32) {
     h := half_target(e, i, half)
     if h == NO_REG and x & IR_CONST == 0 and e.regs[x] != NO_REG {
-        _ = take_over(e, x, i + half, info)
+        _ = take_over(e, x, i +% half, info)
         return
     }
     r := fetch(e, x, X16)
@@ -1376,7 +1376,7 @@ fn slice(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
             p := fetch(e, a, X16)
             release(e, a)
             d := half_result(e, i, 0, t)
-            add_offset(e, d, p, k * size)
+            add_offset(e, d, p, k *% size)
         }
         return
     }
@@ -1402,19 +1402,19 @@ fn store_zeros(e: *Emit, p: u32, size_in: u64) {
     while size >= 16 {
         put(&e.as, OP_STP_X | k / 8 << 15 | ZR << 10 | p << 5 | ZR)
         size -%= 16
-        k += 16
+        k +%= 16
     }
     if size & 8 != 0 {
         put(&e.as, OP_STRX | k / 8 << 10 | p << 5 | ZR)
-        k += 8
+        k +%= 8
     }
     if size & 4 != 0 {
         put(&e.as, OP_STRW | k / 4 << 10 | p << 5 | ZR)
-        k += 4
+        k +%= 4
     }
     if size & 2 != 0 {
         put(&e.as, OP_STRH | k / 2 << 10 | p << 5 | ZR)
-        k += 2
+        k +%= 2
     }
     if size & 1 != 0 {
         put(&e.as, OP_STRB | k << 10 | p << 5 | ZR)
@@ -1445,27 +1445,27 @@ fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64) {
         put(&e.as, OP_LDP_Q | k / 16 << 15 | V31 << 10 | s << 5 | V30)
         put(&e.as, OP_STP_Q | k / 16 << 15 | V31 << 10 | d << 5 | V30)
         size -%= 32
-        k += 32
+        k +%= 32
     }
     if size & 16 != 0 {
         put(&e.as, OP_LDR_Q | k / 16 << 10 | s << 5 | V30)
         put(&e.as, OP_STR_Q | k / 16 << 10 | d << 5 | V30)
-        k += 16
+        k +%= 16
     }
     if size & 8 != 0 {
         put(&e.as, OP_LDRX | k / 8 << 10 | s << 5 | X8)
         put(&e.as, OP_STRX | k / 8 << 10 | d << 5 | X8)
-        k += 8
+        k +%= 8
     }
     if size & 4 != 0 {
         put(&e.as, OP_LDRW | k / 4 << 10 | s << 5 | X8)
         put(&e.as, OP_STRW | k / 4 << 10 | d << 5 | X8)
-        k += 4
+        k +%= 4
     }
     if size & 2 != 0 {
         put(&e.as, OP_LDRH | k / 2 << 10 | s << 5 | X8)
         put(&e.as, OP_STRH | k / 2 << 10 | d << 5 | X8)
-        k += 2
+        k +%= 2
     }
     if size & 1 != 0 {
         put(&e.as, OP_LDRB | k << 10 | s << 5 | X8)
@@ -1542,7 +1542,7 @@ fn load_chunk(e: *Emit, d: u32, base: u32, offset: u32, n: u32) {
     done := u32(1) << s
     while done < n {
         s = if n -% done >= 2 then 1 else 0
-        piece(e, load_chunk_ops[s], s, X17, base, offset + done)
+        piece(e, load_chunk_ops[s], s, X17, base, offset +% done)
         put(&e.as, OP_ORR | SF | X17 << 16 | done *% 8 << 10 | d << 5 | d)
         done +%= u32(1) << s
     }
@@ -1554,8 +1554,8 @@ fn store_chunk(e: *Emit, r: u32, base: u32, offset: u32, n: u32) {
     done := u32(1) << s
     while done < n {
         s = if n -% done >= 2 then 1 else 0
-        shift_imm(e, OP_LSR_IMM, SF, X17, r, done * 8)
-        piece(e, store_chunk_ops[s], s, X17, base, offset + done)
+        shift_imm(e, OP_LSR_IMM, SF, X17, r, done *% 8)
+        piece(e, store_chunk_ops[s], s, X17, base, offset +% done)
         done +%= u32(1) << s
     }
 }
@@ -1572,15 +1572,15 @@ fn move_struct(e: *Emit, load: bool, type: u32, first: u32, base: u32, offset: u
             k: u32 = 0
             while k < n {
                 at := offset +% k << scale
-                if k + 1 < n and pairs_at(at, scale) {
+                if k +% 1 < n and pairs_at(at, scale) {
                     put(&e.as, two | at >> scale << 15 | (first +% k +% 1) << 10 | base << 5 | (first +% k))
                 } else {
-                    piece(e, one, scale, first + k, base, at)
-                    if k + 1 < n {
+                    piece(e, one, scale, first +% k, base, at)
+                    if k +% 1 < n {
                         piece(e, one, scale, first +% k +% 1, base, at +% u32(1) << scale)
                     }
                 }
-                k += 2
+                k +%= 2
             }
         }
         return
@@ -1592,11 +1592,11 @@ fn move_struct(e: *Emit, load: bool, type: u32, first: u32, base: u32, offset: u
         return
     }
     for k in 0..n {
-        bytes := if size -% 8 * k < 8 then size -% 8 * k else 8
+        bytes := if size -% 8 *% k < 8 then size -% 8 *% k else 8
         if load {
-            load_chunk(e, first + k, base, offset + 8 * k, bytes)
+            load_chunk(e, first +% k, base, offset +% 8 *% k, bytes)
         } else {
-            store_chunk(e, first + k, base, offset + 8 * k, bytes)
+            store_chunk(e, first +% k, base, offset +% 8 *% k, bytes)
         }
     }
 }
@@ -1605,14 +1605,14 @@ fn pass_pointer(e: *Emit, v: u32, type: u32, d: u32) {
     s := fetch(e, v, X17)
     release(e, v)
 
-    root := e.ir.bs[e.fn.first + v]
-    if root == DATA_ROOT or root < DATA_ROOT and e.ir.slots[e.fn.first_slot + root].weight != WEIGHT_ADDRESSED {
+    root := e.ir.bs[e.fn.first +% v]
+    if root == DATA_ROOT or root < DATA_ROOT and e.ir.slots[e.fn.first_slot +% root].weight != WEIGHT_ADDRESSED {
         mov(&e.as, SF, d, s)
         return
     }
 
     size := check_type_size(e.c, type)
-    sp_address(&e.as, d, e.copies_at + e.copied)
+    sp_address(&e.as, d, e.copies_at +% e.copied)
     copy_between(e, d, s, size)
     e.copied +%= u32((size +% 7) & ~u64(u64(7)) & 0xFFFFFFFF)
     assert(e.copied <= e.fn.copies)
@@ -1622,9 +1622,9 @@ fn place_struct(e: *Emit, at: *ArgCursor, regs: u32) -> u32 {
     n := regs & REGS_COUNT
     if regs & REGS_FLOAT != 0 {
         m: u32 = if regs & REGS_DOUBLE != 0 then 8 else 4
-        return check_place_arg(at, regs, n * m, m, e.place)
+        return check_place_arg(at, regs, n *% m, m, e.place)
     }
-    return check_place_arg(at, regs, 8 * n, 8, e.place)
+    return check_place_arg(at, regs, 8 *% n, 8, e.place)
 }
 
 @noinline fn stack_struct(e: *Emit, v: u32, type: u32, regs: u32, offset: u32) {
@@ -1636,14 +1636,14 @@ fn place_struct(e: *Emit, at: *ArgCursor, regs: u32) -> u32 {
         return
     }
 
-    root := e.ir.bs[e.fn.first + v]
-    if root == DATA_ROOT or root < DATA_ROOT and e.ir.slots[e.fn.first_slot + root].weight != WEIGHT_ADDRESSED {
+    root := e.ir.bs[e.fn.first +% v]
+    if root == DATA_ROOT or root < DATA_ROOT and e.ir.slots[e.fn.first_slot +% root].weight != WEIGHT_ADDRESSED {
         memory(&e.as, OP_STRX, 3, s, offset, X16)
         return
     }
 
     size := check_type_size(e.c, type)
-    copy := e.copies_at + e.copied
+    copy := e.copies_at +% e.copied
     sp_address(&e.as, X16, copy)
     copy_between(e, X16, s, size)
     e.copied +%= u32((size +% 7) & ~u64(u64(7)) & 0xFFFFFFFF)
@@ -1712,7 +1712,7 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
 @noinline fn pass_vector(e: *Emit, v: u32, at: *ArgCursor) {
     if at.floats < 8 {
         floats_old := at.floats
-        at.floats += 1
+        at.floats +%= 1
         move_lanes(e, floats_old, v)
         return
     }
@@ -1724,7 +1724,7 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
 }
 
 @noinline fn pass_struct(e: *Emit, v: u32, at: *ArgCursor) {
-    type := e.ir.types[e.fn.first + v]
+    type := e.ir.types[e.fn.first +% v]
     regs := check_struct_regs(e.c, type)
     next := if regs & REGS_FLOAT != 0 then &at.floats else &at.ints
     if next.* +% regs & REGS_COUNT > 8 {
@@ -1781,20 +1781,20 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
                 next := if fl then &at.floats else &at.ints
                 if next.* +% (if info & INFO_PAIR != 0 then 1 else 0) < 8 {
                     next_old := next.*
-                    next.* += 1
+                    next.* +%= 1
                     move_into(e, next_old, args[j], fl)
                     break next425
                 }
                 stack_arg(e, args[j], info, &at, e.place)
             }
-            j += 1
+            j +%= 1
         }
     }
     {
-        j := named + 1
+        j := named +% 1
         while j <= args[0] {
             stack_arg(e, args[j], operand_info(e, args[j]), &at, PLACE_APPLE | PLACE_VARIADIC)
-            j += 1
+            j +%= 1
         }
     }
     assert(at.stack <= e.fn.stack_args)
@@ -1806,7 +1806,7 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
 
 @noinline fn point_result(e: *Emit, type: u32, args: [*]u32) {
     if by_pointer(e, type) != 0 {
-        sp_address(&e.as, X8, e.slot_offsets!![args[args[0] + 1]])
+        sp_address(&e.as, X8, e.slot_offsets!![args[args[0] +% 1]])
     }
 }
 
@@ -1816,7 +1816,7 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
         return
     }
     if by_pointer(e, type) == 0 {
-        move_struct(e, false, type, 0, SP, e.slot_offsets!![args[args[0] + 1]])
+        move_struct(e, false, type, 0, SP, e.slot_offsets!![args[args[0] +% 1]])
     }
 }
 
@@ -1827,7 +1827,7 @@ fn inside_loop(e: *Emit) -> bool {
             if e.open!![k].kind == .loop {
                 return true
             }
-            k += 1
+            k +%= 1
         }
     }
     return false
@@ -1867,7 +1867,7 @@ fn inside_loop(e: *Emit) -> bool {
 @noinline fn pair_result(e: *Emit, i: u32, t: u8, second: u8) {
     if jit_is_float(t) {
         fmov(&e.as, alloc(e, i, t), 0)
-        mov(&e.as, SF, alloc(e, i + 1, second), 1)
+        mov(&e.as, SF, alloc(e, i +% 1, second), 1)
         return
     }
     d0 := half_result(e, i, 0, t)
@@ -2033,7 +2033,7 @@ fn select_open_switch(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
     e.ranges = bitcast(?[*]Range, jit_grow(bitcast(?[*]u8, e.ranges), &e.ranges_cap, n +% 1, mem.size_of(Range)))
     count: u64 = 0
     for k in 0..n {
-        w := x + 2 + 5 * k
+        w := x + 2 + 5 *% k
         range := Range.{
             .lo = u64(w[0]) | u64(w[1]) << 32,
             .hi = u64(w[2]) | u64(w[3]) << 32,
@@ -2044,7 +2044,7 @@ fn select_open_switch(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
     }
 
     span := if n != 0 then (e.ranges!![n -% 1].hi -% e.ranges!![0].lo) & mask +% 1 else 0
-    if n >= 4 and span != 0 and span <= 8 * u64(n) and 10 * count >= 4 * span {
+    if n >= 4 and span != 0 and span <= 8 *% u64(n) and 10 *% count >= 4 *% span {
         o.min = e.ranges!![0].lo
         o.span = u32(span & 0xFFFFFFFF)
         subtract_imm(e, X17, r, o.min, sf)
@@ -2068,11 +2068,11 @@ fn select_open_switch(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
 
     e.arm_at = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.arm_at), &e.arms_cap, e.narms +% 1, mem.size_of(u32)))
     narms_old := e.narms
-    e.narms += 1
+    e.narms +%= 1
     e.arm_at!![narms_old] = here(&e.as)
     e.open = bitcast(?[*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen +% 1, mem.size_of(Open)))
     e.open!![e.nopen] = o
-    e.nopen += 1
+    e.nopen +%= 1
 }
 
 fn finish_switch(e: *Emit, o: *Open) {
@@ -2081,34 +2081,34 @@ fn finish_switch(e: *Emit, o: *Open) {
         k := o.first_branch
         while k < e.nbranches {
             patch_one(&e.as, e.branches!![k].at, arms[e.branches!![k].target])
-            k += 1
+            k +%= 1
         }
     }
     if o.table != NO_VALUE {
-        x := e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first + o.target]
+        x := e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first +% o.target]
         fallback := if x[1] == NO_VALUE then o.stub else arms[x[1]]
         {
             k: u32 = 0
             while k < o.span {
-                e.as.code!![o.table + k] = (fallback -% o.table) * 4
-                k += 1
+                e.as.code!![o.table +% k] = (fallback -% o.table) *% 4
+                k +%= 1
             }
         }
         {
             k: u32 = 0
             while k < x[0] {
-                w := x + 2 + 5 * k
+                w := x + 2 + 5 *% k
                 lo := u32((u64(w[0]) | u64(w[1]) << 32 -% o.min) & 0xFFFFFFFF)
                 hi := u32((u64(w[2]) | u64(w[3]) << 32 -% o.min) & 0xFFFFFFFF)
-                offset := (arms[w[4]] -% o.table) * 4
+                offset := (arms[w[4]] -% o.table) *% 4
                 {
                     v := lo
                     while v <= hi {
-                        e.as.code!![o.table + v] = offset
-                        v += 1
+                        e.as.code!![o.table +% v] = offset
+                        v +%= 1
                     }
                 }
-                k += 1
+                k +%= 1
             }
         }
     }
@@ -2118,7 +2118,7 @@ fn finish_switch(e: *Emit, o: *Open) {
 
 @noinline fn skip_memory_param(e: *Emit, type: u32, used: [*]u32) {
     if jit_is_vector(e.info[type]) {
-        used[1] += 1
+        used[1] +%= 1
         return
     }
     regs := check_struct_regs(e.c, type)
@@ -2146,7 +2146,7 @@ fn late_by_pointer(e: *Emit, slots: [*]IrSlot, p: u32) -> bool {
             if late_by_pointer(e, slots!!, p) {
                 e.retyped!![p].type = TYPE_ID_I64
             }
-            p += 1
+            p +%= 1
         }
     }
     return e.retyped
@@ -2159,7 +2159,7 @@ fn outgoing_bytes(e: *Emit) -> u32 {
 fn pin_locals(e: *Emit) {
     fn_ := e.fn
     slots: ?[*]IrSlot = e.ir.slots + fn_.first_slot
-    e.slot_regs = jit_grow(e.slot_regs, &e.slot_regs_cap, fn_.nslots + 1, mem.size_of(u8))
+    e.slot_regs = jit_grow(e.slot_regs, &e.slot_regs_cap, fn_.nslots +% 1, mem.size_of(u8))
     _ = memset(e.slot_regs, NO_REG, u64(fn_.nslots))
     e.saved_int = 0
     e.saved_float = 0
@@ -2170,7 +2170,7 @@ fn pin_locals(e: *Emit) {
             if e.info[slots!![p].type] & INFO_MEMORY != 0 {
                 e.by_ref |= by_pointer(e, slots!![p].type) << p
             }
-            p += 1
+            p +%= 1
         }
     }
     late := false
@@ -2178,7 +2178,7 @@ fn pin_locals(e: *Emit) {
         p: u32 = 32
         while p < fn_.nparams {
             late = late_by_pointer(e, slots!!, p) or late
-            p += 1
+            p +%= 1
         }
     }
     if e.by_ref != 0 or late {
@@ -2203,13 +2203,13 @@ fn pin_locals(e: *Emit) {
                     }
                     fl := jit_is_float(info)
                     r := used[if fl then 1 else 0]
-                    used[if fl then 1 else 0] += 1
+                    used[if fl then 1 else 0] +%= 1
                     if r < 8 and slots!![p].weight != 0 {
                         e.slot_regs!![p] = u8(((if fl then u32(32) else 0) +% r) & 255)
                         cheap[if fl then 1 else 0] &= ~(u32(1) << r)
                     }
                 }
-                p += 1
+                p +%= 1
             }
         }
         first = fn_.nparams
@@ -2220,7 +2220,7 @@ fn pin_locals(e: *Emit) {
     collect_pins(e, first, counted[0..].ptr, assignable[0..].ptr)
     callee: [2]u32 = .[CALLEE_INT, CALLEE_FLOAT]
     for c in u32(0)..2 {
-        list := e.pins!! + c * fn_.nslots
+        list := e.pins!! + c *% fn_.nslots
         if counted[c] > bitcast(u32, i32(bits.count_ones(cheap[c] | callee[c]))) {
             pin_by_weight(e, c != 0, list, assignable[c], cheap[c], callee[c])
         } else {
@@ -2241,9 +2241,9 @@ fn callee_words(out: ?[*]u32, load: bool, saved_int: u32, saved_float: u32) -> u
             if saved_int & (u32(3) << r) != 0 {
                 imm := bitcast(u32, -bitcast(i32, 2 *% (n +% 1))) & 127
                 out!![n] = (if load then u32(OP_LDP_X) else OP_STP_X) | imm << 15 | (r +% 1) << 10 | X29 << 5 | r
-                n += 1
+                n +%= 1
             }
-            r += 2
+            r +%= 2
         }
     }
     {
@@ -2252,9 +2252,9 @@ fn callee_words(out: ?[*]u32, load: bool, saved_int: u32, saved_float: u32) -> u
             if saved_float & (u32(3) << r) != 0 {
                 imm := bitcast(u32, -bitcast(i32, 2 *% (n +% 1))) & 127
                 out!![n] = (if load then u32(OP_LDP_D) else OP_STP_D) | imm << 15 | (r +% 1) << 10 | X29 << 5 | r
-                n += 1
+                n +%= 1
             }
-            r += 2
+            r +%= 2
         }
     }
     return n
@@ -2262,7 +2262,7 @@ fn callee_words(out: ?[*]u32, load: bool, saved_int: u32, saved_float: u32) -> u
 
 fn incoming_address(e: *Emit, d: u32, offset_in: u32) {
     offset := offset_in
-    offset += 32
+    offset +%= 32
     if offset < 4096 {
         put(&e.as, OP_ADD_IMM | SF | offset << 10 | X29 << 5 | d)
         return
@@ -2277,7 +2277,7 @@ fn incoming_address(e: *Emit, d: u32, offset_in: u32) {
         if used {
             memory(&e.as, OP_STR_Q, 4, at.floats, e.slot_offsets!![p], X16)
         }
-        at.floats += 1
+        at.floats +%= 1
         return
     }
 
@@ -2432,8 +2432,8 @@ fn gather_bits(e: *Emit, scale: u32, r: u32, d: u32) {
         w := bits
         while w < 64 {
             put(&e.as, OP_USRA | (3 *% w +% n) << 16 | V29 << 5 | V29)
-            n *= 2
-            w *= 2
+            n *%= 2
+            w *%= 2
         }
     }
     put(&e.as, OP_UMOV_B | V29 << 5 | X16)
@@ -2871,13 +2871,13 @@ fn constant_quarter(e: *Emit, x: u32, r: u32) {
 
 fn quarter(e: *Emit, x: u32, q: u32, r: u32) -> u32 {
     if x & IR_CONST == 0 {
-        memory(&e.as, OP_LDR_Q, 4, r, e.spills[x] + 16 * q, X8)
+        memory(&e.as, OP_LDR_Q, 4, r, e.spills[x] +% 16 *% q, X8)
     }
     return r
 }
 
 fn put_quarter(e: *Emit, r: u32, home: u32, q: u32) {
-    memory(&e.as, OP_STR_Q, 4, r, home + 16 * q, X8)
+    memory(&e.as, OP_STR_Q, 4, r, home +% 16 *% q, X8)
 }
 
 fn copy_quarters(e: *Emit, home: u32, x: u32) {
@@ -2921,7 +2921,7 @@ fn store_at64(e: *Emit, a: u32, b: u32) {
 fn load_at64(e: *Emit, a: u32, home: u32) {
     if a == e.framed {
         for q in u32(0)..4 {
-            memory(&e.as, OP_LDR_Q, 4, V29, e.framed_offset + 16 * q, X8)
+            memory(&e.as, OP_LDR_Q, 4, V29, e.framed_offset +% 16 *% q, X8)
             put_quarter(e, V29, home, q)
         }
         e.framed = NO_VALUE
@@ -3007,7 +3007,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
             {
                 o := find_open(e, a)
                 copy_quarters(e, transfer_home(e), b)
-                falls := i + 1 < e.fn.count and e.ir.kinds[e.fn.first + i + 1] == .end and o == &e.open!![e.nopen -% 1]
+                falls := i +% 1 < e.fn.count and e.ir.kinds[e.fn.first +% i +% 1] == .end and o == &e.open!![e.nopen -% 1]
                 if !falls {
                     add_fixup(&e.as, &o!!.ends)
                     put(&e.as, OP_B)
@@ -3062,7 +3062,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
                 }
                 patch(&e.as, o.ends, here(&e.as))
                 for q in u32(0)..4 {
-                    memory(&e.as, OP_LDR_Q, 4, V29, transfer_home(e) + 16 * q, X8)
+                    memory(&e.as, OP_LDR_Q, 4, V29, transfer_home(e) +% 16 *% q, X8)
                     put_quarter(e, V29, home, q)
                 }
                 break sw455
@@ -3161,7 +3161,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
         }
         .ret => {
             move_lanes(e, 0, a)
-            if i + 1 < e.fn.count {
+            if i +% 1 < e.fn.count {
                 add_fixup(&e.as, &e.epilogue)
                 put(&e.as, OP_B)
             }
@@ -3184,7 +3184,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
                     put(&e.as, OP_CBZ | r)
                 }
                 e.open!![e.nopen] = o
-                e.nopen += 1
+                e.nopen +%= 1
                 return
             }
         }
@@ -3203,7 +3203,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
             {
                 o := find_open(e, a)
                 _ = fetch_lanes(e, b, V29)
-                falls := i + 1 < e.fn.count and e.ir.kinds[e.fn.first + i + 1] == .end and o == &e.open!![e.nopen -% 1]
+                falls := i +% 1 < e.fn.count and e.ir.kinds[e.fn.first +% i +% 1] == .end and o == &e.open!![e.nopen -% 1]
                 if !falls {
                     add_fixup(&e.as, &o!!.ends)
                     put(&e.as, OP_B)
@@ -3252,7 +3252,7 @@ fn save_routine_regs(e: *Emit) {
         while u64(k) < mem.size_of([5]u8) {
             r := u32(routine_saves[k])
             put(&e.as, OP_STP_X_PRE | 126 << 15 | (r +% 1) << 10 | SP << 5 | r)
-            k += 1
+            k +%= 1
         }
     }
 }
@@ -3404,7 +3404,7 @@ fn begin_function(e: *Emit, code: [*]u32) {
                     break next461
                 }
                 r := next.*
-                next.* += 1
+                next.* +%= 1
                 h := e.slot_regs!![p]
                 if h != NO_REG {
                     if fl {
@@ -3416,7 +3416,7 @@ fn begin_function(e: *Emit, code: [*]u32) {
                     store_typed(&e.as, e.info[type], r, e.slot_offsets!![p])
                 }
             }
-            p += 1
+            p +%= 1
         }
     }
 }
@@ -3493,34 +3493,34 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
     popped := e.popped
 
     f := start_frame(e, entry)
-    frame_advance(&f, entry + 1)
+    frame_advance(&f, entry +% 1)
     frame_cfa_offset(&f, rec)
     frame_saved(&f, X29, rec)
     frame_saved(&f, DWARF_RETURN, rec -% 8)
-    frame_advance(&f, entry + 2)
+    frame_advance(&f, entry +% 2)
     frame_cfa_register(&f, X29)
-    frame_advance(&f, entry + words)
+    frame_advance(&f, entry +% words)
     below := rec
     {
         r: u32 = 19
         while r < 29 {
             if e.saved_int & (u32(3) << r) != 0 {
-                below += 16
+                below +%= 16
                 frame_saved(&f, r, below)
-                frame_saved(&f, r + 1, below -% 8)
+                frame_saved(&f, r +% 1, below -% 8)
             }
-            r += 2
+            r +%= 2
         }
     }
     {
         r: u32 = 8
         while r < 16 {
             if e.saved_float & (u32(3) << r) != 0 {
-                below += 16
-                frame_saved(&f, DWARF_D0 + r, below)
-                frame_saved(&f, DWARF_D0 + r + 1, below -% 8)
+                below +%= 16
+                frame_saved(&f, DWARF_D0 +% r, below)
+                frame_saved(&f, DWARF_D0 +% r +% 1, below -% 8)
             }
-            r += 2
+            r +%= 2
         }
     }
     frame_advance(&f, popped)
@@ -3542,7 +3542,7 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
             patch(&e.as, e.sites!![k].fixups, here(&e.as))
             mark_row(e, e.sites!![k].token)
             put(&e.as, OP_BRK | u32(e.sites!![k].kind) << 5)
-            k += 1
+            k +%= 1
         }
     }
 }
@@ -3551,18 +3551,18 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
     wide := as.wide_literals
     pad := if wide != 0 then here(as) & 1 else 0
     as.code!![here(as)] = 0
-    doubles := here(as) + pad
-    singles := doubles + 2 * wide
+    doubles := here(as) +% pad
+    singles := doubles +% 2 *% wide
     {
         k: u32 = 0
         while k < as.nliterals {
             l := &as.literals!![k]
             slot := l.slot & ~u32(WIDE_LITERAL)
             dbl := l.slot & WIDE_LITERAL != 0
-            at := if dbl then doubles + 2 * slot else singles + slot
+            at := if dbl then doubles +% 2 *% slot else singles +% slot
             _ = memcpy(bitcast(?[*]u8, as.code!! + at), bitcast(?[*]u8, &l.bits), if dbl then 8 else 4)
             patch(as, l.fixups, at)
-            k += 1
+            k +%= 1
         }
     }
     as.at = as.code!! + singles + (as.nliterals -% wide)
@@ -3638,33 +3638,33 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
     k: u32 = 0
     if record {
         prologue[k] = if wide then OP_PUSH_CONTEXT_FRAME else OP_PUSH_FRAME
-        k += 1
+        k +%= 1
         prologue[k] = OP_SET_FRAME
-        k += 1
+        k +%= 1
     }
     if e.context_saved {
         prologue[k] = OP_SAVE_CONTEXT
-        k += 1
+        k +%= 1
     }
     jump := k
     if probe != 0 {
         prologue[k] = OP_B
-        k += 1
+        k +%= 1
     } else if frame != 0 {
         prologue[k] = OP_SUB_SP | frame & 4095 << 10
-        k += 1
+        k +%= 1
         if frame >> 12 != 0 {
             prologue[k] = OP_SUB_SP_HIGH | frame >> 12 << 10
-            k += 1
+            k +%= 1
         }
     }
     _ = memcpy(bitcast(?[*]u8, prologue[0..].ptr + k), bitcast(?[*]u8, saves[0..].ptr), u64(nsaves) *% mem.size_of(u32))
-    k += nsaves
+    k +%= nsaves
     assert(k <= PROLOGUE_WORDS)
     entry := PROLOGUE_WORDS -% k
     _ = memcpy(bitcast(?[*]u8, code + entry), bitcast(?[*]u8, prologue[0..].ptr), u64(k) *% mem.size_of(u32))
     if probe != 0 {
-        from := entry + jump
+        from := entry +% jump
         back := here(&e.as) -% 1
         code[from] = OP_B | (probe -% from) & 0x3FFFFFF
         code[back] = OP_B | (from +% 1 -% back) & 0x3FFFFFF
@@ -3714,12 +3714,12 @@ fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *u32) -> u32 {
                         put(&e.as, unit_loads[scale] | offset >> scale << 10 | X29 << 5 | X16)
                     } else {
                         assert(regs & REGS_FLOAT == 0)
-                        r = from + u
+                        r = from +% u
                     }
                     put(&e.as, unit_stores[scale] | (to +% step) >> scale << 10 | SP << 5 | r)
                 }
             }
-            j += 1
+            j +%= 1
         }
     }
 }
@@ -3734,7 +3734,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *u32) -> u32 {
             regs: u32 = undefined
             _ = place_param(e, &in_, params[j], &regs)
             _ = place_param(e, &out, params[j], &regs)
-            j += 1
+            j +%= 1
         }
     }
     if in_.stack > ADAPTER_STACK_LIMIT or out.stack > ADAPTER_STACK_LIMIT {
@@ -3755,7 +3755,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *u32) -> u32 {
         r := if in_.ints < 7 then in_.ints else 7
         while r > 0 {
             r -%= 1
-            mov(&e.as, SF, r + 1, r)
+            mov(&e.as, SF, r +% 1, r)
         }
     }
 

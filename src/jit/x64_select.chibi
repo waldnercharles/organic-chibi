@@ -1953,7 +1953,7 @@ fn mark_words(e: *Emit, type: u32, offset: u64, ints: *u32) -> void {
     }
     {
         w := offset / 8
-        while w <= (offset + size -% 1) / 8 {
+        while w <= (offset +% size -% 1) / 8 {
             ints.* |= u32(1) << w
             w += 1
         }
@@ -2068,7 +2068,7 @@ fn move_words(e: *Emit, load: bool, type: u32, cls: u32, base: u32, offset: i32,
     {
         k: u32 = 0
         while k < cls & CLASS_WORDS {
-            bytes := if size -% 8 * k < 8 then size -% 8 * k else 8
+            bytes := if size -% 8 *% k < 8 then size -% 8 *% k else 8
             at := offset + bitcast(i32, 8 *% k)
             if !word_is_int(cls, k) {
                 x := u32(floats[nf])
@@ -2179,7 +2179,7 @@ fn place_arg(used: [*]u32, cls: u32) -> u32 {
     if sc & CLASS_MEMORY == 0 and used[0] +% ints <= INT_ARGS and used[1] +% words -% ints <= FLOAT_ARGS {
         at := used[0] | used[1] << 8
         used[0] += ints
-        used[1] += words -% ints
+        used[1] +%= words -% ints
         return at
     }
     used[2] += words
@@ -2616,7 +2616,7 @@ fn prefetch_at(e: *Emit, a: u32) {
         alu_rr(&e.as, ALU_ADD, 1, SCRATCH, SCRATCH2)
         jump_reg(&e.as, SCRATCH)
         o.table = here(&e.as)
-        rel := o.table -% (disp + 4)
+        rel := o.table -% (disp +% 4)
         mem.unaligned_store(e.as.code!! + disp, rel)
         _ = memset(e.as.at, 0, 4 * span)
         e.as.at = e.as.at!! + 4 * span
@@ -3694,7 +3694,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
             {
                 o := find_open(e, a)
                 copy_quarters(e, transfer_home(e), b)
-                falls := i + 1 < e.fn.count and e.ir.kinds[e.fn.first + i + 1] == .end and o == &e.open!![e.nopen -% 1]
+                falls := i +% 1 < e.fn.count and e.ir.kinds[e.fn.first +% i +% 1] == .end and o == &e.open!![e.nopen -% 1]
                 if !falls {
                     jump_later(&e.as, &o!!.ends)
                 }
@@ -3907,7 +3907,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
             {
                 o := find_open(e, a)
                 move_lanes(e, LANES, b)
-                falls := i + 1 < e.fn.count and e.ir.kinds[e.fn.first + i + 1] == .end and o == &e.open!![e.nopen -% 1]
+                falls := i +% 1 < e.fn.count and e.ir.kinds[e.fn.first +% i +% 1] == .end and o == &e.open!![e.nopen -% 1]
                 if !falls {
                     jump_later(&e.as, &o!!.ends)
                 }
@@ -4021,7 +4021,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
             k += 1
         }
     }
-    as.at = as.code!! + singles + 4 * (as.nliterals -% wide)
+    as.at = as.code!! + singles + 4 *% (as.nliterals -% wide)
 }
 
 fn enter_routine(as: *Assembler) {
@@ -4226,7 +4226,7 @@ fn finish_function(e: *Emit, code: [*]u8) -> u32 {
     nsaves := bitcast(u32, i32(bits.count_ones(e.saved_int)))
     pushes := nsaves + (if e.context_saved then u32(1) else u32(0))
     frame := e.locals + e.spill_max
-    frame += (16 -% (frame + 8 * pushes) % 16) % 16
+    frame +%= (16 -% (frame +% 8 *% pushes) % 16) % 16
     record := fn_.calls != 0 or frame != 0 or pushes != 0 or e.wide_record
 
     patch(&e.as, e.epilogue, here(&e.as))
@@ -4287,7 +4287,7 @@ fn finish_function(e: *Emit, code: [*]u8) -> u32 {
         touch_stack(&e.as)
         rr(&e.as, 0, OP_GROUP5, 0, 1, SCRATCH, false)
         e.as.at = put_jump(e.as.at, CC_NE)
-        e.as.at = put_imm(e.as.at, loop -% (here(&e.as) + 4), 4)
+        e.as.at = put_imm(e.as.at, loop -% (here(&e.as) +% 4), 4)
         if frame % PROBE_INTERVAL != 0 {
             sub_rsp(&e.as, frame % PROBE_INTERVAL)
             touch_stack(&e.as)
@@ -4328,9 +4328,9 @@ fn finish_function(e: *Emit, code: [*]u8) -> u32 {
     _ = memcpy(bitcast(?[*]u8, code + entry), bitcast(?[*]u8, prologue[0..].ptr), u64(k))
     if probe != 0 {
         from := entry + jump
-        rel := probe -% (from + 4)
+        rel := probe -% (from +% 4)
         mem.unaligned_store(code + from, rel)
-        rel = PROLOGUE_BYTES -% (back + 4)
+        rel = PROLOGUE_BYTES -% (back +% 4)
         mem.unaligned_store(code + back, rel)
     }
     return entry

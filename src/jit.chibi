@@ -1019,7 +1019,7 @@ fn reads_lanes_next(e: *Emit, v: u32) -> bool {
 
 fn carve_home(e: *Emit, bytes: u32) -> u32 {
     offset := (e.locals +% e.spill_top +% 15) & ~u32(15)
-    e.spill_top = offset + bytes -% e.locals
+    e.spill_top = offset +% bytes -% e.locals
     if e.spill_top > e.spill_max {
         e.spill_max = e.spill_top
     }
@@ -1064,7 +1064,7 @@ fn transfer_home(e: *Emit) -> u32 {
 
 fn start_arm(e: *Emit, i: u32) {
     o := &e.open!![e.nopen -% 1]
-    before := e.ir.kinds[e.fn.first + i -% 1]
+    before := e.ir.kinds[e.fn.first +% i -% 1]
     if before != .ret and before != .exit and before != .repeat {
         jump_later(&e.as, &o.ends)
     }
@@ -1528,7 +1528,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         if type != TYPE_ID_NONE {
                             hand_over(e, o!!, type, b)
                         }
-                        falls := i + 1 < fn_.count and ir.kinds[first + i + 1] == .end and o == &e.open!![e.nopen -% 1]
+                        falls := i +% 1 < fn_.count and ir.kinds[first +% i +% 1] == .end and o == &e.open!![e.nopen -% 1]
                         if !falls {
                             jump_later(&e.as, &o!!.ends)
                         }
@@ -1570,7 +1570,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
         i += 1
     }
 
-    if fn_.count == 0 or ir.kinds[fn_.first + fn_.count -% 1] != .ret {
+    if fn_.count == 0 or ir.kinds[fn_.first +% fn_.count -% 1] != .ret {
         jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
     }
     return finish_function(e, code)
