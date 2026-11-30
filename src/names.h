@@ -37,11 +37,7 @@ typedef struct
 
 void names_init(Names *t, Arena *arena, u32 expected);
 
-static inline Name
-names_get(const Names *t, u32 id)
-{
-    return t->names[id];
-}
+Name names_get(const Names *t, u32 id);
 
 u32 names_insert(Names *t, u32 slot, const char *s, u32 len, u64 k0, u64 k1, u64 hash);
 
@@ -62,14 +58,7 @@ names_hash_short(u64 k0, u64 k1)
     return folded_multiply(a, b);
 }
 
-static inline u64
-names_hash(const char *s, u32 len, u64 k0, u64 k1)
-{
-    if (len > 16) {
-        return XXH3_64bits(s, len);
-    }
-    return names_hash_short(k0, k1);
-}
+u64 names_hash(const char *s, u32 len, u64 k0, u64 k1);
 
 static inline u32
 names_intern_hashed(Names *t, const char *s, u32 len, u64 k0, u64 k1, u64 h)
@@ -91,17 +80,6 @@ names_intern_hashed(Names *t, const char *s, u32 len, u64 k0, u64 k1, u64 h)
     }
 }
 
-static inline u32
-names_intern(Names *t, const char *s, u32 len)
-{
-    u8 buf[16] = { 0 };
-    memcpy(buf, s, len < 16 ? len : 16);
-
-    u64 k0, k1;
-    memcpy(&k0, buf, 8);
-    memcpy(&k1, buf + 8, 8);
-
-    return names_intern_hashed(t, s, len, k0, k1, names_hash(s, len, k0, k1));
-}
+u32 names_intern(Names *t, const char *s, u32 len);
 
 #endif

@@ -1,0 +1,74 @@
+const RAX := 0
+const RCX := 1
+const RDX := 2
+const RBX := 3
+const RSP := 4
+const RBP := 5
+const RSI := 6
+const RDI := 7
+const R8 := 8
+const R9 := 9
+const SCRATCH := 11
+const SCRATCH2 := 10
+const XMM14 := 14
+const XMM15 := 15
+const LANES := 14
+const INT_POOL := 839
+const FLOAT_POOL := 16383
+const FLOAT_PINS := 16128
+const CALLEE_INT := 61448
+const CALLEE_FLOAT := 0
+const INT_ARGS := 6
+const FLOAT_ARGS := 8
+const KEPT_PARAMS := 4
+const ALIAS_ARGUMENTS := 0
+const PROLOGUE_BYTES := 48
+const PROBE_INTERVAL := 4096
+const FRAME_LIMIT := 16777216
+const UNROLLED_BYTES := 64
+const CODE_PER_FUNCTION := 512
+const CODE_PER_INSTRUCTION := 160
+const LITERAL_SEARCH := 8
+const WIDE_LITERAL := 0x80000000
+const CODE_PER_ARGUMENT := 48
+const CODE_PER_ADAPTER := 128
+const CODE_PER_ADAPTER_PARAM := 48
+const ADAPTER_STACK_LIMIT := 4064
+const FUNCTION_ALIGN := 16
+const CODE_PAD := 204
+const ELF_MACHINE := 62
+const DWARF_RETURN := 16
+const DWARF_SP := 7
+const DWARF_RBP := 6
+const DWARF_XMM0 := 17
+const ENTRY_CFA := 8
+
+const DWARF_REGS: [16]u8 = .[0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15]
+
+INT_ARG_REGS: [6]u8 = .[RDI, RSI, RDX, RCX, R8, R9]
+
+UNSUPPORTED_TYPE: [68]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 115, 117, 112, 112, 111, 114, 116, 115, 32, 111, 110, 108, 121, 32, 105, 110, 116, 101, 103, 101, 114, 115, 44, 32, 98, 111, 111, 108, 32, 97, 110, 100, 32, 112, 111, 105, 110, 116, 101, 114, 115, 32, 115, 111, 32, 102, 97, 114, 0]
+
+fn dwarf_register(r: u32) -> u32 {
+    return if r < 32 then u32(DWARF_REGS[r]) else DWARF_XMM0 +% r -% 32
+}
+
+const CODE_BYTES := 1
+const HOST_RUNS_CODE := target_arch == .x86_64
+
+struct Assembler {
+    code: ?[*]u8,
+    at: ?[*]u8,
+    fixups: ?[*]Fixup,
+    nfixups: u32,
+    fixups_cap: u32,
+    literals: ?[*]Literal,
+    nliterals: u32,
+    literals_cap: u32,
+    wide_literals: u32,
+    error: ?[*]u8,
+}
+
+fn here(as: *Assembler) -> u32 {
+    return u32(bitcast(u64, bitcast(int, as.at) - bitcast(int, as.code)) & 0xFFFFFFFF)
+}

@@ -1,0 +1,32 @@
+import "std/bits"
+import "std/mem"
+import "std/simd"
+
+fn simd_load(p: [*]u8) -> [16]u8 {
+    v: [16]u8 = undefined
+    v = mem.unaligned_load([16]u8, p)
+    return v
+}
+
+fn simd_any_bits(a: [64]u8, b: [64]u8) -> [64]u8 {
+    return simd.ne(a & b, 0)
+}
+
+fn simd_in_range(v: [64]u8, lo: u8, hi: u8) -> [64]u8 {
+    return simd.le(v -% lo, u8(bitcast(u32, i32(hi) - i32(lo)) & 255))
+}
+
+fn simd_first16(mask: u64) -> u32 {
+    return bitcast(u32, i32(bits.trailing_zeros(mask)))
+}
+
+fn simd_load64(p: [*]u8) -> [64]u8 {
+    v: [64]u8 = undefined
+    v = mem.unaligned_load([64]u8, p)
+    return v
+}
+
+fn simd_next64(v: [64]u8, p: [*]u8) -> [64]u8 {
+    _ = v
+    return simd_load64(p + 1)
+}

@@ -1,0 +1,68 @@
+const _SC_PAGESIZE := if target_os == .macos then 29 else 30
+extern fn fclose(__stream: ?*u8) -> i32
+extern fn fopen(p0: ?[*]u8, p1: ?[*]u8) -> ?*u8
+extern fn fprintf(p0: ?*u8, p1: ?[*]u8, ..) -> i32
+extern fn snprintf(p0: ?[*]u8, p1: u64, p2: ?[*]u8, ..) -> i32
+extern fn fputc(__c: i32, __stream: ?*u8) -> i32
+extern fn putc(__c: i32, __stream: ?*u8) -> i32
+extern fn fputs(__s: ?[*]u8, __stream: ?*u8) -> i32
+extern fn fwrite(p0: ?[*]u8, p1: u64, p2: u64, p3: ?*u8) -> u64
+extern fn strtod(p0: ?[*]u8, p1: ?*?*u8) -> f64
+extern fn strtof(p0: ?[*]u8, p1: ?*?*u8) -> f32
+extern fn malloc(p0: u64) -> ?*u8
+extern fn calloc(p0: u64, p1: u64) -> ?*u8
+extern fn realloc(p0: ?[*]u8, p1: u64) -> ?[*]u8
+extern fn free(p0: ?[*]u8)
+extern fn exit(p0: i32)
+extern fn getenv(__name: ?[*]u8) -> ?*u8
+extern fn qsort(__base: ?[*]u8, __nmemb: u64, __size: u64, __compar: ?extern fn(*u8, *u8) -> i32)
+extern fn memcpy(p0: ?[*]u8, p1: ?[*]u8, p2: u64) -> ?*u8
+extern fn memset(p0: ?[*]u8, p1: i32, p2: u64) -> ?*u8
+extern fn memcmp(p0: ?[*]u8, p1: ?[*]u8, p2: u64) -> i32
+extern fn memchr(p0: ?[*]u8, p1: i32, p2: u64) -> ?*u8
+extern fn strcmp(p0: ?[*]u8, p1: ?[*]u8) -> i32
+extern fn strncmp(p0: ?[*]u8, p1: ?[*]u8, p2: u64) -> i32
+extern fn strchr(p0: ?[*]u8, p1: i32) -> ?[*]u8
+extern fn strrchr(p0: ?[*]u8, p1: i32) -> ?[*]u8
+extern fn strlen(p0: ?[*]u8) -> u64
+extern fn XXH64(input: ?[*]u8, length: u64, seed: u64) -> u64
+extern fn XXH3_64bits(input: ?[*]u8, length: u64) -> u64
+extern fn open_memstream(__bufloc: ?*?*u8, __sizeloc: ?*u64) -> ?*u8
+extern fn pclose(__stream: ?*u8) -> i32
+extern fn popen(__command: ?*u8, __modes: ?[*]u8) -> ?*u8
+extern fn jit_register(entry: ?*JitCodeEntry)
+extern fn jit_unregister(entry: ?*JitCodeEntry)
+extern fn debugger_attached() -> bool
+extern fn cpu_features() -> u32
+extern fn job_start(run: ?extern fn(*u8), arg: ?*u8) -> ?*u8
+extern fn job_wait(job: ?*u8)
+extern fn mmap(__addr: ?*u8, __len: u64, __prot: i32, __flags: i32, __fd: i32, __offset: int) -> ?*u8
+extern fn munmap(__addr: ?[*]u8, __len: u64) -> i32
+extern fn mprotect(__addr: ?[*]u8, __len: u64, __prot: i32) -> i32
+extern fn lseek(__fd: i32, __offset: int, __whence: i32) -> int
+extern fn close(__fd: i32) -> i32
+extern fn read(__fd: i32, __buf: ?[*]u8, __nbytes: u64) -> int
+extern fn getcwd(__buf: ?[*]u8, __size: u64) -> ?*u8
+extern fn sysconf(__name: i32) -> int
+extern fn getpid() -> i32
+extern fn dlopen(__file: ?*u8, __mode: i32) -> ?*u8
+extern fn dlclose(__handle: ?*u8) -> i32
+extern fn dlsym(__handle: ?*u8, __name: ?[*]u8) -> ?*u8
+extern fn open(__file: ?[*]u8, __oflag: i32, ..) -> i32
+extern fn signal(__sig: i32, __handler: ?extern fn(i32)) -> ?extern fn(i32)
+extern fn ldexp(p0: f64, p1: i32) -> f64
+extern fn __clear_cache(begin: ?[*]u8, end: ?[*]u8)
+extern fn pthread_jit_write_protect_np(enabled: i32)
+extern fn sys_icache_invalidate(start: ?[*]u8, len: u64)
+extern stdout: *u8
+extern stderr: *u8
+extern __stdoutp: *u8
+extern __stderrp: *u8
+
+fn c_stdout() -> *u8 {
+    return if target_os == .macos then __stdoutp else stdout
+}
+
+fn c_stderr() -> *u8 {
+    return if target_os == .macos then __stderrp else stderr
+}

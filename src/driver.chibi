@@ -1,0 +1,347 @@
+import "std/mem"
+
+struct Options {
+    output: ?[*]u8,
+    named: ?[*]u8,
+    files: [*][*]u8,
+    nfiles: u32,
+    cc_args: ?[*][*]u8,
+    ncc_args: u32,
+    target: ?[*]u8,
+    release_fast: bool,
+    layouts: bool,
+}
+
+struct Program {
+    arena: Arena,
+    lx: Lexer,
+    files: [*]ParsedFile,
+    c: Checker,
+    target: ?[*]u8,
+    checked: bool,
+    release_fast: bool,
+}
+
+USAGE: [232]u8 = .[117, 115, 97, 103, 101, 58, 32, 99, 104, 105, 98, 105, 32, 98, 117, 105, 108, 100, 32, 91, 45, 45, 114, 101, 108, 101, 97, 115, 101, 45, 102, 97, 115, 116, 93, 32, 91, 45, 45, 116, 97, 114, 103, 101, 116, 32, 97, 114, 99, 104, 45, 111, 115, 93, 32, 91, 45, 111, 32, 112, 114, 111, 103, 114, 97, 109, 93, 32, 102, 105, 108, 101, 46, 99, 104, 105, 98, 105, 46, 46, 46, 32, 91, 45, 45, 32, 67, 32, 99, 111, 109, 112, 105, 108, 101, 114, 32, 97, 114, 103, 117, 109, 101, 110, 116, 115, 93, 10, 32, 32, 32, 32, 32, 32, 32, 99, 104, 105, 98, 105, 32, 99, 32, 91, 45, 45, 114, 101, 108, 101, 97, 115, 101, 45, 102, 97, 115, 116, 93, 32, 91, 45, 45, 116, 97, 114, 103, 101, 116, 32, 97, 114, 99, 104, 45, 111, 115, 93, 32, 91, 45, 45, 108, 97, 121, 111, 117, 116, 115, 93, 32, 91, 45, 111, 32, 112, 114, 111, 103, 114, 97, 109, 46, 99, 93, 32, 102, 105, 108, 101, 46, 99, 104, 105, 98, 105, 46, 46, 46, 10, 32, 32, 32, 32, 32, 32, 32, 99, 104, 105, 98, 105, 32, 116, 111, 107, 101, 110, 115, 32, 102, 105, 108, 101, 46, 99, 104, 105, 98, 105, 10, 0]
+
+fn cannot_read(err: *u8, fd: i32, path: [*]u8, msg: [*]u8) -> ?[*]u8 {
+    _ = fprintf(err, "chibi: %s: %s\n", path, msg)
+    if fd >= 0 {
+        _ = close(fd)
+    }
+    return nil
+}
+
+fn read_source(err: *u8, arena: *Arena, path: [*]u8, out_len: *u64) -> ?[*]u8 {
+    fd := open(path, 0 | 0)
+    end := if fd < 0 then -1 else lseek(fd, 0, 2)
+    if end < 0 or lseek(fd, 0, 0) != 0 {
+        return cannot_read(err, fd, path, "cannot open")
+    }
+
+    len := bitcast(u64, end)
+    if len > u64(0x7FFFFFFF) -% 256 {
+        return cannot_read(err, fd, path, "too large")
+    }
+
+    src := bitcast([*]u8, arena_alloc(arena, len +% 256, 16))
+    {
+        got: u64 = 0
+        while got < len {
+            n := read(fd, bitcast(?[*]u8, src + got), len -% got)
+            if n <= 0 {
+                return cannot_read(err, fd, path, "cannot read")
+            }
+            got +%= bitcast(u64, n)
+        }
+    }
+    _ = close(fd)
+
+    _ = memset(bitcast(?[*]u8, src + len), 0, 256)
+    out_len.* = len
+    return src
+}
+
+fn dump_tokens(out: *u8, err: *u8, path: [*]u8) -> i32 {
+    arena := Arena.{}
+    len: u64 = undefined
+    src := read_source(err, &arena, path, &len)
+    if src == nil {
+        arena_free(&arena)
+        return 1
+    }
+
+    tokens := lexer_alloc_tokens(&arena, len)
+    lx: Lexer = undefined
+    lexer_init(&lx, &arena, len)
+    ntok := lexer_tokenize(&lx, src!!, tokens)
+    if ntok == 0 {
+        lexer_print_error(err, &lx, path, src!!)
+    } else {
+        lexer_dump(out, src!!, tokens, ntok - 1)
+    }
+    arena_free(&arena)
+    return if ntok == 0 then i32(1) else i32(0)
+}
+
+fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: bool) -> bool {
+    o.* = Options.{
+        .files = bitcast([*][*]u8, malloc(bitcast(u64, int(argc)) *% mem.size_of(*u8))!!),
+    }
+    {
+        i: i32 = 2
+        while i < argc {
+            if strcmp(argv[i], "-o") == 0 {
+                if i + 1 == argc {
+                    _ = fputs("chibi: -o needs a file name\n", err)
+                    return false
+                }
+                i += 1
+                o.output = argv[i]
+            } else if strcmp(argv[i], "--release-fast") == 0 {
+                o.release_fast = true
+            } else if !executable and strcmp(argv[i], "--layouts") == 0 {
+                o.layouts = true
+            } else if strcmp(argv[i], "--target") == 0 {
+                if i + 1 == argc {
+                    _ = fputs("chibi: --target needs a target, such as arm64-linux\n", err)
+                    return false
+                }
+                i += 1
+                o.target = argv[i]
+            } else if executable and strcmp(argv[i], "--") == 0 {
+                o.cc_args = bitcast(?[*][*]u8, argv + i + 1)
+                o.ncc_args = bitcast(u32, argc - i - 1)
+                break
+            } else if i32(argv[i][0]) == '-' {
+                _ = fprintf(err, "chibi: unknown option %s\n%s", argv[i], USAGE[0..].ptr)
+                return false
+            } else {
+                o.files[o.nfiles] = argv[i]
+                o.nfiles +%= 1
+            }
+            i += 1
+        }
+    }
+    if o.nfiles == 0 {
+        _ = fputs(USAGE[0..].ptr, err)
+        return false
+    }
+    if !executable or o.output != nil {
+        return true
+    }
+
+    slash := strrchr(o.files[0], '/')
+    base := if slash != nil then slash!! + 1 else o.files[0]
+    n := strlen(base)
+    if n <= 6 or strcmp(base + n + -%u64(6), ".chibi") != 0 {
+        _ = fputs("chibi: name the program with -o\n", err)
+        return false
+    }
+    o.named = bitcast(?[*]u8, malloc(n -% 5))
+    _ = memcpy(o.named, bitcast(?[*]u8, base), n -% 6)
+    o.named!![n -% 6] = '\0'
+    o.output = o.named
+    return true
+}
+
+fn set_target(err: *u8, c: *Checker, text: ?[*]u8) -> bool {
+    dash := strchr(text, '-')
+    if dash != nil and check_target(c, TARGET_ARCH, text, u32(bitcast(u64, bitcast(int, dash) - bitcast(int, text)) & 0xFFFFFFFF)) and check_target(c, TARGET_OS, dash!! + 1, u32(strlen(dash!! + 1) & 0xFFFFFFFF)) {
+        return true
+    }
+    _ = fprintf(err, "chibi: unknown target %s; a target is an arch and an OS, such as arm64-linux\n", text)
+    return false
+}
+
+fn check_program(err: *u8, p: *Program, paths: [*][*]u8, n: u32) -> bool {
+    srcs := bitcast([*][*]u8, arena_alloc(&p.arena, u64(n) *% mem.size_of(*u8), mem.align_of(*u8)))
+    lens := bitcast([*]u64, arena_alloc(&p.arena, u64(n) *% mem.size_of(u64), mem.align_of(u64)))
+    total: u64 = 0
+    for i in 0..n {
+        src := read_source(err, &p.arena, paths[i], &lens[i])
+        if src == nil {
+            return false
+        }
+        srcs[i] = src!!
+        total +%= lens[i]
+    }
+
+    lexer_init(&p.lx, &p.arena, total)
+    p.files = bitcast([*]ParsedFile, arena_alloc(&p.arena, u64(n) *% mem.size_of(ParsedFile), mem.align_of(ParsedFile)))
+    for i in 0..n {
+        tokens := lexer_alloc_tokens(&p.arena, lens[i])
+        ntokens := lexer_tokenize(&p.lx, srcs[i], tokens)
+        if ntokens == 0 {
+            lexer_print_error(err, &p.lx, paths[i], srcs[i])
+            return false
+        }
+
+        nodes := parser_alloc_nodes(&p.arena, ntokens)
+        parser: Parser = undefined
+        count := parser_parse(&parser, tokens, ntokens, nodes)
+        if count < 0 {
+            parser_print_error(err, &parser, paths[i], srcs[i])
+            return false
+        }
+        p.files[i] = ParsedFile.{
+            .path = paths[i],
+            .src = srcs[i],
+            .tokens = tokens,
+            .nodes = nodes,
+            .count = bitcast(u32, count),
+            .top_count = bitcast(u32, parser.top_count),
+            .entry = i == 0,
+        }
+    }
+
+    check_init(&p.c, &p.lx.names, p.files, n)
+    p.c.release_fast = p.release_fast
+    p.checked = true
+    if p.target != nil and !set_target(err, &p.c, p.target) {
+        return false
+    }
+    check_package(&p.c)
+    if p.c.ndiags != 0 {
+        check_print_diagnostics(err, &p.c)
+        return false
+    }
+    return true
+}
+
+fn has_main(err: *u8, p: *Program) -> bool {
+    c := &p.c
+    {
+        d: u32 = 1
+        while d < c.decls.count {
+            next497: {
+                n := names_get(c.names, c.decls.names[d])
+                if i32(c.decls.kinds[d]) != DECL_FN or i32(c.decls.flags[d]) & DECL_EXPORT == 0 or n.len != 4 or memcmp(bitcast(?[*]u8, n.text), "main", 4) != 0 {
+                    break next497
+                }
+                if u32(c.types.arg1[c.decls.types[d]] & 0xFFFFFFFF) == TYPE_ID_I32 {
+                    return true
+                }
+
+                f := &p.files[c.decls.files[d]]
+                pos := f.tokens.starts[f.nodes.tokens[c.decls.roots[d]]]
+                print_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
+                return false
+            }
+            d +%= 1
+        }
+    }
+    _ = fprintf(err, "chibi: the program has no code at the top level of %s and no `export fn main`\n", p.files[0].path)
+    return false
+}
+
+fn put_program(out: *u8, c: *Checker) -> void {
+    c_source_prelude(out)
+    c_source_runtime(out)
+    _ = c_source_package(out, c, "p_")
+}
+
+fn put_quoted(out: ?*u8, s_in: ?[*]u8) {
+    s := s_in
+    _ = fputs(" '", out)
+    while s!![0] != 0 {
+        if i32(s!![0]) == '\'' {
+            _ = fputs("'\\''", out)
+        } else {
+            _ = fputc(i32(s!![0]), out)
+        }
+        s = s!! + 1
+    }
+    _ = fputc('\'', out)
+}
+
+fn build_program(err: *u8, c: *Checker, o: *Options) -> bool {
+    command: ?*u8 = nil
+    size: u64 = 0
+    m := open_memstream(bitcast(?*?*u8, &command), &size)
+    cc := getenv("CC")
+    _ = fprintf(m, "%s -std=c11 -O2 -w -o", if cc != nil and cc!!.* != 0 then bitcast(?[*]u8, cc)!! else "cc")
+    put_quoted(m, o.output)
+    _ = fputs(" -x c - -x none", m)
+    {
+        i: u32 = 0
+        while i < o.ncc_args {
+            put_quoted(m, o.cc_args!![i])
+            i +%= 1
+        }
+    }
+    _ = fclose(m)
+
+    on_pipe := signal(13, bitcast(?extern fn(i32), int(1)))
+    pipe := popen(command, "w")
+    status: i32 = -1
+    if pipe != nil {
+        put_program(pipe!!, c)
+        status = pclose(pipe)
+    }
+    _ = signal(13, on_pipe)
+
+    if status != 0 {
+        _ = fprintf(err, "chibi: the C compiler failed: %s\n", command)
+    }
+    free(bitcast(?[*]u8, command))
+    return status == 0
+}
+
+fn write_c(out: *u8, err: *u8, c: *Checker, o: *Options) -> bool {
+    f := if o.output != nil then fopen(o.output, "w") else out
+    if f == nil {
+        _ = fprintf(err, "chibi: %s: cannot create\n", o.output)
+        return false
+    }
+
+    if o.layouts {
+        c_source_layouts(f!!, c)
+    } else {
+        put_program(f!!, c)
+    }
+    if o.output != nil and fclose(f) != 0 {
+        _ = fprintf(err, "chibi: %s: cannot write\n", o.output)
+        return false
+    }
+    return true
+}
+
+fn compile_program(out: *u8, err: *u8, argc: i32, argv: [*][*]u8, executable: bool) -> i32 {
+    o: Options = undefined
+    p: Program = undefined
+    p.arena = Arena.{}
+    p.checked = false
+    ok := parse_options(err, &o, argc, argv, executable)
+    p.target = o.target
+    p.release_fast = o.release_fast
+    ok = ok and check_program(err, &p, o.files, o.nfiles)
+
+    unsupported: ?[*]u8 = if ok then c_source_unsupported(&p.c) else nil
+    if unsupported != nil {
+        _ = fprintf(err, "chibi: %s\n", unsupported)
+        ok = false
+    }
+    ok = ok and (!executable or has_main(err, &p))
+    ok = ok and (if executable then if build_program(err, &p.c, &o) then i32(1) else i32(0) else if write_c(out, err, &p.c, &o) then i32(1) else i32(0)) != 0
+
+    if p.checked {
+        check_free(&p.c)
+    }
+    arena_free(&p.arena)
+    free(o.named)
+    free(bitcast(?[*]u8, o.files))
+    return if !ok then i32(1) else i32(0)
+}
+
+export fn driver_run(out: *u8, err: *u8, argc: i32, argv: [*][*]u8) -> i32 {
+    command: [*]u8 = if argc > 1 then argv[1] else ""
+    if argc == 3 and strcmp(command, "tokens") == 0 {
+        return dump_tokens(out, err, argv[2])
+    }
+    if strcmp(command, "build") == 0 or strcmp(command, "c") == 0 {
+        return compile_program(out, err, argc, argv, i32(command[0]) == 'b')
+    }
+    _ = fputs(USAGE[0..].ptr, err)
+    return 1
+}

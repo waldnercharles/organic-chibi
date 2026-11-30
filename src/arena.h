@@ -23,20 +23,7 @@ typedef struct
 
 RETURNS_NONNULL void *arena_alloc_slow(Arena *a, size_t n, size_t align);
 
-static inline ALWAYS_INLINE RETURNS_NONNULL void *
-arena_alloc(Arena *a, size_t n, size_t align)
-{
-    if (UNLIKELY(n >= ARENA_MAX_ALLOC)) {
-        return arena_alloc_slow(a, n, align);
-    }
-
-    uintptr_t t = ((uintptr_t)a->top - n) & ~(uintptr_t)(align - 1);
-    if (UNLIKELY((intptr_t)t <= (intptr_t)a->bottom)) {
-        return arena_alloc_slow(a, n, align);
-    }
-    a->top = (u8 *)t;
-    return (void *)t;
-}
+RETURNS_NONNULL void *arena_alloc(Arena *a, size_t n, size_t align);
 
 bool arena_reserve(Arena *a, size_t cap);
 
@@ -46,11 +33,7 @@ typedef struct
     ArenaChunk *cur;
 } ArenaMark;
 
-static inline ArenaMark
-arena_mark(const Arena *a)
-{
-    return (ArenaMark){ a->top, a->cur };
-}
+ArenaMark arena_mark(const Arena *a);
 
 void arena_restore(Arena *a, ArenaMark m);
 

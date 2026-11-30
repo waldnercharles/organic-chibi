@@ -2,8 +2,8 @@ CC      := clang
 GDB     := gdb
 LLDB    := lldb
 BUILD   := ../../build
-SRC     := ../../src/native.c ../../src/symfile.c ../../src/gdb_jit.c ../../src/jit.c ../../src/check.c ../../src/exact.c ../../src/lexer.c ../../src/parser.c ../../src/arena.c ../../src/names.c ../../src/str.c ../../vendor/xxhash/xxhash.c
 FLAGS   := -std=c23 -g -O1 -Wall -Wextra -Werror -Wno-unused-function
+include ../compiler.mk
 
 gdb: host
 	@python3 check.py gdb $(GDB) $(BUILD)/debugger-host
@@ -13,6 +13,9 @@ lldb: host
 
 host:
 	@mkdir -p $(BUILD)
-	@$(CC) $(FLAGS) -o $(BUILD)/debugger-host host.c $(SRC)
+	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi
+	@$(CHIBI0) c -o $(BUILD)/lib-host.c $(ENTRY) $(LIBRARY) $($(BACKEND))
+	@$(CC) -std=c23 -g -O1 $(LIB) -c -o $(BUILD)/lib-host.o $(BUILD)/lib-host.c
+	@$(CC) $(FLAGS) -o $(BUILD)/debugger-host host.c $(BUILD)/lib-host.o $(C_ONLY)
 
 .PHONY: gdb lldb host

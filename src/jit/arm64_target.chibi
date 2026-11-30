@@ -1,0 +1,63 @@
+import "std/mem"
+
+const X8 := 8
+const X16 := 16
+const X17 := 17
+const SCRATCH := 16
+const X29 := 29
+const ZR := 31
+const SP := 31
+const V29 := 29
+const V30 := 30
+const V31 := 31
+const INT_POOL := 65024
+const FLOAT_POOL := 536805376
+const CALLEE_INT := 536346624
+const CALLEE_FLOAT := 65280
+const ARGUMENTS := 255
+const PROLOGUE_WORDS := 13
+const PROBE_INTERVAL := 4096
+const FRAME_LIMIT := 16777216
+const UNROLLED_BYTES := 64
+const CODE_PER_FUNCTION := 96
+const CODE_PER_INSTRUCTION := 32
+const LITERAL_SEARCH := 8
+const WIDE_LITERAL := 0x80000000
+const CODE_PER_ARGUMENT := 8
+const CODE_PER_ADAPTER := 24
+const CODE_PER_ADAPTER_PARAM := 8
+const FUNCTION_ALIGN := 4
+const CODE_PAD := 0
+const ADAPTER_STACK_LIMIT := 4064
+const ALIAS_ARGUMENTS := 1
+const ELF_MACHINE := 183
+const DWARF_RETURN := 30
+const DWARF_SP := 31
+const DWARF_D0 := 64
+const ENTRY_CFA := 0
+
+UNSUPPORTED_TYPE: [100]u8 = .[116, 104, 101, 32, 97, 114, 109, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 115, 117, 112, 112, 111, 114, 116, 115, 32, 111, 110, 108, 121, 32, 105, 110, 116, 101, 103, 101, 114, 115, 44, 32, 102, 108, 111, 97, 116, 115, 44, 32, 98, 111, 111, 108, 44, 32, 112, 111, 105, 110, 116, 101, 114, 115, 44, 32, 97, 114, 114, 97, 121, 115, 44, 32, 115, 108, 105, 99, 101, 115, 32, 97, 110, 100, 32, 118, 101, 99, 116, 111, 114, 115, 32, 115, 111, 32, 102, 97, 114, 0]
+
+fn dwarf_register(r: u32) -> u32 {
+    return if r < 32 then r else DWARF_D0 +% r -% 32
+}
+
+const CODE_BYTES := 4
+const HOST_RUNS_CODE := target_arch == .arm64
+
+struct Assembler {
+    code: ?[*]u32,
+    at: ?[*]u32,
+    fixups: ?[*]Fixup,
+    nfixups: u32,
+    fixups_cap: u32,
+    literals: ?[*]Literal,
+    nliterals: u32,
+    literals_cap: u32,
+    wide_literals: u32,
+    error: ?[*]u8,
+}
+
+fn here(as: *Assembler) -> u32 {
+    return u32(bitcast(u64, (bitcast(int, as.at) - bitcast(int, as.code)) / mem.size_of(u32)) & 0xFFFFFFFF)
+}

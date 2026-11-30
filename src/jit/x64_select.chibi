@@ -1,0 +1,4492 @@
+import "std/bits"
+import "std/mem"
+
+const CLASS_WORDS := 3
+const CLASS_MEMORY := 16
+
+const ARG_INT := 0
+const ARG_FLOAT := 1
+const ARG_PAIR := 2
+const ARG_STRUCT := 3
+const ARG_HALVES := 4
+const ARG_WIDE := 5
+const ARG_REFUSED := 6
+const ARG_BITS := 3
+const STACK_ARG := 0x80000000
+
+const PLAN_NAMED := 0
+const PLAN_INTS := 1
+const PLAN_FLOATS := 2
+const PLAN_STACK := 3
+const PLAN_REFUSED := 4
+const PLAN_HEAD := 5
+const PLAN_CLASS := 28
+const PLAN_AT := 0xFFFFFFF
+
+const SHIFT_LANES_RIGHT := 2
+const SHIFT_LANES_ARITH := 4
+const SHIFT_LANES_LEFT := 6
+
+const WORD_FLOAT := 64
+
+NO_FLOATS: [46]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 117, 112, 112, 111, 114, 116, 32, 102, 108, 111, 97, 116, 115, 32, 121, 101, 116, 0]
+
+NO_MEMORY: [65]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 117, 112, 112, 111, 114, 116, 32, 97, 114, 114, 97, 121, 115, 44, 32, 115, 116, 114, 117, 99, 116, 115, 32, 111, 114, 32, 115, 108, 105, 99, 101, 115, 32, 121, 101, 116, 0]
+
+NO_WIDE: [56]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 117, 112, 112, 111, 114, 116, 32, 49, 50, 56, 45, 98, 105, 116, 32, 105, 110, 116, 101, 103, 101, 114, 115, 32, 121, 101, 116, 0]
+
+NO_PAIRS: [67]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 117, 112, 112, 111, 114, 116, 32, 111, 112, 116, 105, 111, 110, 97, 108, 115, 44, 32, 101, 114, 114, 111, 114, 115, 32, 111, 114, 32, 116, 117, 112, 108, 101, 115, 32, 121, 101, 116, 0]
+
+NO_VECTORS: [47]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 117, 112, 112, 111, 114, 116, 32, 118, 101, 99, 116, 111, 114, 115, 32, 121, 101, 116, 0]
+
+const compare_cond_conds: [6]u8 = .[CC_FEQ, CC_FNE, CC_A, CC_AE, CC_A, CC_AE]
+
+const compare_cond_conds2: [4]u8 = .[CC_L, CC_LE, CC_G, CC_GE]
+
+const compare_cond_conds3: [4]u8 = .[CC_B, CC_BE, CC_A, CC_AE]
+
+const compare_mirrored: [4]u8 = .[IR_GT, IR_GE, IR_LT, IR_LE]
+
+FLOAT_ARG_REGS: [8]u8 = .[0, 1, 2, 3, 4, 5, 6, 7]
+
+INT_RESULTS: [2]u8 = .[RAX, RDX]
+
+FLOAT_RESULTS: [2]u8 = .[0, 1]
+
+const LANE_ADD: [4]u32 = .[4092, 4093, 4094, 4052]
+
+const LANE_SUB: [4]u32 = .[4088, 4089, 4090, 4091]
+
+const LANE_EQ: [4]u32 = .[3956, 3957, 3958, 997417]
+
+const LANE_GT: [4]u32 = .[3940, 3941, 3942, 997431]
+
+const LANE_SHIFT_IMM: [4]u32 = .[3953, 3953, 3954, 3955]
+
+const LANE_SLL: [4]u32 = .[4081, 4081, 4082, 4083]
+
+const LANE_SRL: [4]u32 = .[4049, 4049, 4050, 4051]
+
+const LANE_SRA: [4]u32 = .[4065, 4065, 4066, 4066]
+
+const ROUTINE_SAVES: [8]u8 = .[RAX, RCX, RDX, RSI, RDI, R8, R9, RBX]
+
+fn refuse(e: *Emit, why: [*]u8) {
+    if e.as.error == nil {
+        e.as.error = why
+    }
+}
+
+fn trap_if(e: *Emit, cond: u8, kind: u8) {
+    jump_if(&e.as, &e.traps[kind], cond)
+}
+
+fn trap_if_zero(e: *Emit, reg: u32, w: u32, kind: u8) {
+    test_rr(&e.as, w, reg, reg)
+    trap_if(e, CC_E, kind)
+}
+
+fn trap_unless_zero(e: *Emit, reg: u32, w: u32, kind: u8) {
+    test_rr(&e.as, w, reg, reg)
+    trap_if(e, CC_NE, kind)
+}
+
+@noinline fn data_address(e: *Emit, i: u32, type: u32, offset: u32) {
+    d := result(e, i, e.info[type])
+    lea_absolute(&e.as, d, bitcast(u64, e.data!! + offset))
+}
+
+@noinline fn global_address(e: *Emit, i: u32, type: u32, offset: u32) {
+    d := result(e, i, e.info[type])
+    lea_absolute(&e.as, d, bitcast(u64, e.globals!! + offset))
+}
+
+fn swap(a: *u32, b: *u32) {
+    t := a.*
+    a.* = b.*
+    b.* = t
+}
+
+fn imm_operand(e: *Emit, x: u32, w: u32, imm: *i32) -> bool {
+    if x & IR_CONST == 0 {
+        return false
+    }
+    v := jit_constant_bits(e, x)
+    if w == 0 {
+        imm.* = bitcast(i32, u32(v & 0xFFFFFFFF))
+        return true
+    }
+    if !fits32(bitcast(int, v)) {
+        return false
+    }
+    imm.* = bitcast(i32, u32(v & 0xFFFFFFFF))
+    return true
+}
+
+fn normalize(e: *Emit, t: u8, d: u32, n: u32) {
+    if is_small(t) {
+        extend(&e.as, bits_of(t), is_signed(t), d, n)
+    } else {
+        mov_rr(&e.as, width(t), d, n)
+    }
+}
+
+fn take_from_c(e: *Emit, info: u8, d: u32, r: u32) {
+    bits := bits_of(info)
+    if bits < 32 {
+        extend(&e.as, bits, is_signed(info), d, r)
+    } else if bits == 32 {
+        rr(&e.as, 0, OP_MOV_RM_R, 0, r, d, false)
+    } else {
+        mov_rr(&e.as, 1, d, r)
+    }
+}
+
+fn check_small(e: *Emit, t: u8, d: u32) {
+    if is_signed(t) {
+        extend(&e.as, bits_of(t), true, SCRATCH, d)
+        alu_rr(&e.as, ALU_CMP, 0, d, SCRATCH)
+        trap_if(e, CC_NE, TRAP_OVERFLOW)
+        return
+    }
+    alu_imm(&e.as, ALU_CMP, 0, d, if bits_of(t) == 8 then 255 else 65535)
+    trap_if(e, CC_A, TRAP_OVERFLOW)
+}
+
+fn select_binary(e: *Emit, alu: u32, w: u32, d: u32, ra: u32, rb: u32, imm: ?*i32) {
+    if imm != nil {
+        mov_rr(&e.as, w, d, ra)
+        alu_imm(&e.as, alu, w, d, imm!!.*)
+        return
+    }
+    if d == rb and d != ra {
+        if alu != ALU_SUB {
+            alu_rr(&e.as, alu, w, d, ra)
+            return
+        }
+        mov_rr(&e.as, w, SCRATCH, ra)
+        alu_rr(&e.as, alu, w, SCRATCH, rb)
+        mov_rr(&e.as, w, d, SCRATCH)
+        return
+    }
+    mov_rr(&e.as, w, d, ra)
+    alu_rr(&e.as, alu, w, d, rb)
+}
+
+fn float_arith(e: *Emit, i: u32, op: u32, t: u8, a: u32, b: u32) {
+    dbl := bits_of(t) == 64
+    ra := fetch(e, a, XMM14)
+    rb := fetch(e, b, XMM15)
+    release(e, a)
+    release(e, b)
+    d := result(e, i, t)
+    if e.features & CPU_AVX != 0 {
+        float_op3(&e.as, op, dbl, d, ra, rb)
+        return
+    }
+    if d == rb and d != ra {
+        if op == OP_ADDS or op == OP_MULS {
+            float_op(&e.as, op, dbl, d, ra)
+            return
+        }
+        move_reg(&e.as, XMM14, ra, true)
+        float_op(&e.as, op, dbl, XMM14, rb)
+        move_reg(&e.as, d, XMM14, true)
+        return
+    }
+    move_reg(&e.as, d, ra, true)
+    float_op(&e.as, op, dbl, d, rb)
+}
+
+fn add_sub(e: *Emit, i: u32, kind: u8, type: u32, a_in: u32, b_in: u32) {
+    a := a_in
+    b := b_in
+    t := e.info[type]
+    sub := i32(kind) == IR_SUB or i32(kind) == IR_SUB_WRAP
+    if jit_is_float(t) {
+        float_arith(e, i, if sub then OP_SUBS else OP_ADDS, t, a, b)
+        return
+    }
+
+    checked := i32(kind) == IR_ADD or i32(kind) == IR_SUB
+    small := is_small(t)
+    if !sub and a & IR_CONST != 0 and b & IR_CONST == 0 {
+        swap(&a, &b)
+    }
+    w := width(t)
+    imm: i32 = 0
+    is_imm := imm_operand(e, b, w, &imm)
+    ra := fetch(e, a, SCRATCH)
+    rb := if is_imm then 0 else fetch(e, b, SCRATCH2)
+    release(e, a)
+    release(e, b)
+    d := result(e, i, t)
+    flags := checked and !small
+    if flags or d == ra or sub and is_imm and imm == -0x7FFFFFFF - 1 {
+        select_binary(e, if sub then ALU_SUB else ALU_ADD, w, d, ra, rb, if is_imm then &imm else nil)
+    } else if is_imm {
+        rm(&e.as, 0, OP_LEA, w, d, ra, if sub then -imm else imm, false)
+    } else if !sub and d != rb {
+        lea_index(&e.as, w, d, ra, rb, 0)
+    } else if sub and d == rb {
+        unary_r(&e.as, UNARY_NEG, w, d)
+        alu_rr(&e.as, ALU_ADD, w, d, ra)
+    } else {
+        select_binary(e, if sub then ALU_SUB else ALU_ADD, w, d, ra, rb, nil)
+    }
+    if checked and !small {
+        trap_if(e, if is_signed(t) then CC_O else CC_B, TRAP_OVERFLOW)
+    } else if small and checked {
+        check_small(e, t, d)
+    } else if small {
+        normalize(e, t, d, d)
+    }
+}
+
+fn product(e: *Emit, w: u32, d: u32, ra: u32, rb: u32, imm: ?*i32) {
+    if imm != nil {
+        imul_imm(&e.as, w, d, ra, imm!!.*)
+    } else if d == ra {
+        imul_rr(&e.as, w, d, rb)
+    } else if d == rb {
+        imul_rr(&e.as, w, d, ra)
+    } else {
+        mov_rr(&e.as, w, d, ra)
+        imul_rr(&e.as, w, d, rb)
+    }
+}
+
+fn free_reg(e: *Emit, reg: u32, avoid: u32) {
+    v := e.holders[reg]
+    if v == NO_VALUE {
+        return
+    }
+    spare := e.free_int & ~avoid
+    if spare == 0 {
+        spill_reg(e, reg)
+        return
+    }
+    to := bitcast(u32, i32(bits.trailing_zeros(spare)))
+    mov_rr(&e.as, 1, to, reg)
+    e.free_int = e.free_int & ~(u32(1) << to) | u32(1) << reg
+    e.holders[to] = v
+    e.holders[reg] = NO_VALUE
+    e.regs[v] = u8(to & 255)
+}
+
+fn free_rax_rdx(e: *Emit) {
+    avoid: u32 = 1 << RAX | 1 << RDX
+    free_reg(e, RAX, avoid)
+    free_reg(e, RDX, avoid)
+}
+
+fn wide_product(e: *Emit, a: u32, b: u32) {
+    free_rax_rdx(e)
+    ra := fetch(e, a, SCRATCH)
+    rb := fetch(e, b, SCRATCH2)
+    mov_rr(&e.as, 1, RAX, ra)
+    unary_r(&e.as, UNARY_MUL, 1, rb)
+    release(e, a)
+    release(e, b)
+}
+
+fn check_high_half(e: *Emit, d: u32) {
+    mov_rr(&e.as, 1, SCRATCH, d)
+    shift_imm(&e.as, SHIFT_SHR, 1, SCRATCH, 32)
+}
+
+fn multiply(e: *Emit, i: u32, kind: u8, type: u32, a_in: u32, b_in: u32) {
+    a := a_in
+    b := b_in
+    t := e.info[type]
+    if jit_is_float(t) {
+        float_arith(e, i, OP_MULS, t, a, b)
+        return
+    }
+
+    wrap := i32(kind) == IR_MUL_WRAP
+    small := is_small(t)
+    s := is_signed(t)
+    w := width(t)
+    if !wrap and !small and !s and w != 0 {
+        wide_product(e, a, b)
+        trap_if(e, CC_O, TRAP_OVERFLOW)
+        mov_rr(&e.as, 1, result(e, i, t), RAX)
+        return
+    }
+    if a & IR_CONST != 0 and b & IR_CONST == 0 {
+        swap(&a, &b)
+    }
+    op_w := if !wrap and !small and !s then 1 else w
+    imm: i32 = 0
+    is_imm := imm_operand(e, b, op_w, &imm)
+    ra := fetch(e, a, SCRATCH)
+    rb := if is_imm then 0 else fetch(e, b, SCRATCH2)
+    release(e, a)
+    release(e, b)
+    d := result(e, i, t)
+    product(e, op_w, d, ra, rb, if is_imm then &imm else nil)
+    if wrap {
+        if small {
+            normalize(e, t, d, d)
+        }
+    } else if small {
+        check_small(e, t, d)
+    } else if s {
+        trap_if(e, CC_O, TRAP_OVERFLOW)
+    } else {
+        check_high_half(e, d)
+        trap_if(e, CC_NE, TRAP_OVERFLOW)
+    }
+}
+
+fn tests_zero(e: *Emit, i: u32) -> bool {
+    if i +% 1 >= e.fn.count {
+        return false
+    }
+    at := e.fn.first +% i +% 1
+    kind := e.ir.kinds[at]
+    b := e.ir.bs[at]
+    return (i32(kind) == IR_EQ or i32(kind) == IR_NE) and e.ir.as[at] == i and b & IR_CONST != 0 and jit_constant_bits(e, b) == 0
+}
+
+fn test_mask(e: *Emit, w: u32, r: u32, mask: u64, tmp: u32) {
+    if mask <= 0x7FFFFFFF {
+        test_imm(&e.as, w, r, bitcast(i32, u32(mask & 0xFFFFFFFF)))
+        return
+    }
+    mov_imm(&e.as, tmp, mask, 1)
+    test_rr(&e.as, w, r, tmp)
+}
+
+fn and_mask(e: *Emit, w: u32, d: u32, mask: u64, tmp: u32) {
+    if mask <= 0x7FFFFFFF {
+        alu_imm(&e.as, ALU_AND, w, d, bitcast(i32, u32(mask & 0xFFFFFFFF)))
+        return
+    }
+    mov_imm(&e.as, tmp, mask, 1)
+    alu_rr(&e.as, ALU_AND, w, d, tmp)
+}
+
+fn signed_bias(e: *Emit, w: u32, bits: u32, k: u32, ra: u32) {
+    mov_rr(&e.as, w, SCRATCH2, ra)
+    if k > 1 {
+        shift_imm(&e.as, SHIFT_SAR, w, SCRATCH2, bits -% 1)
+    }
+    shift_imm(&e.as, SHIFT_SHR, w, SCRATCH2, bits -% k)
+}
+
+fn multiply_high(e: *Emit, t: u8, ra: u32, divisor: u64) {
+    w := width(t)
+    bits: u32 = if w != 0 then 64 else 32
+    if is_signed(t) {
+        magic: int = undefined
+        shift: u32 = undefined
+        signed_magic(bitcast(int, divisor), bits, &magic, &shift)
+        mov_imm(&e.as, RAX, bitcast(u64, magic), w)
+        unary_r(&e.as, UNARY_IMUL, w, ra)
+        if bitcast(int, divisor) > 0 and magic < 0 {
+            alu_rr(&e.as, ALU_ADD, w, RDX, ra)
+        } else if bitcast(int, divisor) < 0 and magic > 0 {
+            alu_rr(&e.as, ALU_SUB, w, RDX, ra)
+        }
+        if shift != 0 {
+            shift_imm(&e.as, SHIFT_SAR, w, RDX, shift)
+        }
+        mov_rr(&e.as, w, RAX, RDX)
+        shift_imm(&e.as, SHIFT_SHR, w, RAX, bits -% 1)
+        alu_rr(&e.as, ALU_ADD, w, RDX, RAX)
+        return
+    }
+    magic: u64 = undefined
+    add: bool = undefined
+    shift: u32 = undefined
+    unsigned_magic(divisor, &magic, &add, &shift)
+    mov_imm(&e.as, RAX, magic, 1)
+    unary_r(&e.as, UNARY_MUL, 1, ra)
+    if add {
+        mov_rr(&e.as, 1, RAX, ra)
+        alu_rr(&e.as, ALU_SUB, 1, RAX, RDX)
+        shift_imm(&e.as, SHIFT_SHR, 1, RAX, 1)
+        alu_rr(&e.as, ALU_ADD, 1, RDX, RAX)
+        shift_imm(&e.as, SHIFT_SHR, 1, RDX, shift -% 1)
+    } else if shift != 0 {
+        shift_imm(&e.as, SHIFT_SHR, 1, RDX, shift)
+    }
+}
+
+fn divide_constant(e: *Emit, i: u32, kind: u8, t: u8, a: u32, divisor: u64) {
+    w := width(t)
+    bits_: u32 = if w != 0 then 64 else 32
+    s := is_signed(t)
+    rem := i32(kind) == IR_REM
+    pow2 := (!s or bitcast(int, divisor) > 0) and divisor & (divisor -% 1) == 0
+    k := bitcast(u32, i32(bits.trailing_zeros(divisor)))
+    if rem and pow2 and k > 0 and tests_zero(e, i) {
+        ra := fetch(e, a, SCRATCH)
+        release(e, a)
+        test_mask(e, w, ra, divisor -% 1, SCRATCH2)
+        e.tested = i +% 1
+        return
+    }
+    if pow2 {
+        ra := fetch(e, a, SCRATCH)
+        if s and k > 0 {
+            signed_bias(e, w, bits_, k, ra)
+        }
+        release(e, a)
+        d := result(e, i, t)
+        if k == 0 {
+            if rem {
+                mov_imm(&e.as, d, 0, 0)
+            } else {
+                mov_rr(&e.as, w, d, ra)
+            }
+            return
+        }
+        mov_rr(&e.as, w, d, ra)
+        if !s {
+            if rem {
+                and_mask(e, w, d, divisor -% 1, SCRATCH2)
+            } else {
+                shift_imm(&e.as, SHIFT_SHR, w, d, k)
+            }
+            return
+        }
+        alu_rr(&e.as, ALU_ADD, w, d, SCRATCH2)
+        if rem {
+            and_mask(e, w, d, divisor -% 1, SCRATCH)
+            alu_rr(&e.as, ALU_SUB, w, d, SCRATCH2)
+        } else {
+            shift_imm(&e.as, SHIFT_SAR, w, d, k)
+        }
+        return
+    }
+
+    free_rax_rdx(e)
+    ra := fetch(e, a, SCRATCH)
+    multiply_high(e, t, ra, divisor)
+    from: u32 = RDX
+    if rem {
+        if w == 0 or fits32(bitcast(int, divisor)) {
+            imul_imm(&e.as, w, RDX, RDX, bitcast(i32, u32(divisor & 0xFFFFFFFF)))
+        } else {
+            mov_imm(&e.as, RAX, divisor, 1)
+            imul_rr(&e.as, w, RDX, RAX)
+        }
+        mov_rr(&e.as, w, RAX, ra)
+        alu_rr(&e.as, ALU_SUB, w, RAX, RDX)
+        from = RAX
+    }
+    release(e, a)
+    mov_rr(&e.as, w, result(e, i, t), from)
+}
+
+@noinline fn divide(e: *Emit, i: u32, kind: u8, type: u32, a: u32, b: u32) {
+    t := e.info[type]
+    if jit_is_float(t) {
+        float_arith(e, i, OP_DIVS, t, a, b)
+        return
+    }
+    w := width(t)
+    s := is_signed(t)
+    rem := i32(kind) == IR_REM
+    known := b & IR_CONST != 0
+    divisor: u64 = 0
+    if known {
+        divisor = jit_constant_bits(e, b)
+        if w == 0 {
+            divisor = if s then bitcast(u64, int(bitcast(i32, u32(divisor & 0xFFFFFFFF)))) else divisor & 0xFFFFFFFF
+        }
+        if divisor != 0 and (!s or divisor != ~u64(0)) {
+            divide_constant(e, i, kind, t, a, divisor)
+            return
+        }
+    }
+
+    free_rax_rdx(e)
+    ra := fetch(e, a, SCRATCH)
+    rb := fetch(e, b, SCRATCH2)
+    if !known or divisor == 0 {
+        trap_if_zero(e, rb, w, TRAP_DIVIDE)
+    }
+    full := bits_of(t) >= 32
+    done: u32 = 0
+    if s and full and (!known or divisor == ~u64(0)) {
+        alu_imm(&e.as, ALU_CMP, w, rb, -1)
+        if rem {
+            mov_imm(&e.as, RDX, 0, 0)
+            jump_if(&e.as, &done, CC_E)
+        } else {
+            skip: u32 = 0
+            jump_if(&e.as, &skip, CC_NE)
+            alu_imm(&e.as, ALU_CMP, w, ra, 1)
+            trap_if(e, CC_O, TRAP_OVERFLOW)
+            patch(&e.as, skip, here(&e.as))
+        }
+    }
+    mov_rr(&e.as, w, RAX, ra)
+    if s {
+        sign_extend_rax(&e.as, w)
+    } else {
+        alu_rr(&e.as, ALU_XOR, 0, RDX, RDX)
+    }
+    unary_r(&e.as, if s then UNARY_IDIV else UNARY_DIV, w, rb)
+    patch(&e.as, done, here(&e.as))
+    release(e, a)
+    release(e, b)
+    d := result(e, i, t)
+    mov_rr(&e.as, w, d, if rem then RDX else RAX)
+    if !rem and s and !full {
+        check_small(e, t, d)
+    }
+}
+
+fn select_bitwise(e: *Emit, i: u32, kind: u8, type: u32, a_in: u32, b_in: u32) {
+    a := a_in
+    b := b_in
+    t := e.info[type]
+    w := width(t)
+    if a & IR_CONST != 0 and b & IR_CONST == 0 {
+        swap(&a, &b)
+    }
+    imm: i32 = 0
+    is_imm := imm_operand(e, b, w, &imm)
+    ra := fetch(e, a, SCRATCH)
+    rb := if is_imm then 0 else fetch(e, b, SCRATCH2)
+    release(e, a)
+    release(e, b)
+    if i32(kind) == IR_AND and tests_zero(e, i) {
+        if is_imm {
+            test_imm(&e.as, w, ra, imm)
+        } else {
+            test_rr(&e.as, w, ra, rb)
+        }
+        e.tested = i +% 1
+        return
+    }
+    d := result(e, i, t)
+    alu: u32 = if i32(kind) == IR_AND then ALU_AND else if i32(kind) == IR_OR then ALU_OR else ALU_XOR
+    select_binary(e, alu, w, d, ra, rb, if is_imm then &imm else nil)
+}
+
+fn fetch_wide(e: *Emit, x: u32, lo: u32, hi: u32) {
+    if x & IR_CONST != 0 {
+        mov_imm(&e.as, lo, jit_constant_bits(e, x), 1)
+        mov_imm(&e.as, hi, constant_high(e, x), 1)
+        return
+    }
+    home := e.spills[x]
+    if home == NO_VALUE {
+        move_from_xmm(&e.as, 1, lo, LANES)
+        sse_imm(&e.as, PREFIX_16, OP_PSHUFD, XMM15, LANES, 238)
+        move_from_xmm(&e.as, 1, hi, XMM15)
+        return
+    }
+    rm(&e.as, 0, OP_MOV_R_RM, 1, lo, RSP, bitcast(i32, home), false)
+    rm(&e.as, 0, OP_MOV_R_RM, 1, hi, RSP, bitcast(i32, home) + 8, false)
+    release_home(e, home)
+}
+
+fn put_words(e: *Emit, lo: u32, hi: u32, home: u32) {
+    rm(&e.as, 0, OP_MOV_RM_R, 1, lo, RSP, bitcast(i32, home), false)
+    rm(&e.as, 0, OP_MOV_RM_R, 1, hi, RSP, bitcast(i32, home) + 8, false)
+}
+
+fn keep_wide(e: *Emit, v: u32, t: u8, lo: u32, hi: u32) {
+    home := new_home(e)
+    put_words(e, lo, hi, home)
+    e.spills[v] = home
+    e.vinfo[v] = t
+}
+
+fn wide_home(e: *Emit, x: u32) -> u32 {
+    if x & IR_CONST != 0 {
+        home := new_home(e)
+        mov_imm(&e.as, SCRATCH, jit_constant_bits(e, x), 1)
+        rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, home), false)
+        mov_imm(&e.as, SCRATCH, constant_high(e, x), 1)
+        rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, home) + 8, false)
+        return home
+    }
+    home := e.spills[x]
+    if home == NO_VALUE {
+        home = new_home(e)
+        store_vector(&e.as, LANES, RSP, bitcast(i32, home))
+    }
+    return home
+}
+
+fn wide_count(e: *Emit, b: u32, bits: u32, scratch: u32) -> u32 {
+    info := operand_info(e, b)
+    r := scratch
+    if i32(info) & INFO_UNSUPPORTED != 0 {
+        hc := wide_home(e, b)
+        rm(&e.as, 0, OP_MOV_R_RM, 1, scratch, RSP, bitcast(i32, hc) + 8, false)
+        test_rr(&e.as, 1, scratch, scratch)
+        trap_if(e, CC_NE, TRAP_SHIFT)
+        rm(&e.as, 0, OP_MOV_R_RM, 1, scratch, RSP, bitcast(i32, hc), false)
+        release_home(e, hc)
+        info = e.info[TYPE_ID_U64]
+    } else {
+        r = fetch(e, b, scratch)
+        release(e, b)
+    }
+    alu_imm(&e.as, ALU_CMP, width(info), r, bitcast(i32, bits))
+    trap_if(e, CC_AE, TRAP_SHIFT)
+    return r
+}
+
+@noinline fn select_shift(e: *Emit, i: u32, kind: u8, type: u32, a: u32, b: u32) {
+    t := e.info[type]
+    w := width(t)
+    op: u32 = if i32(kind) == IR_SHL then SHIFT_SHL else if is_signed(t) then SHIFT_SAR else SHIFT_SHR
+    renormalize := i32(kind) == IR_SHL and is_small(t)
+    if b & IR_CONST != 0 {
+        ra := fetch(e, a, SCRATCH)
+        release(e, a)
+        d := result(e, i, t)
+        mov_rr(&e.as, w, d, ra)
+        shift_imm(&e.as, op, w, d, u32(jit_constant_bits(e, b) & 0xFFFFFFFF))
+        if renormalize {
+            normalize(e, t, d, d)
+        }
+        return
+    }
+
+    bmi2 := e.features & CPU_BMI2 != 0
+    if !bmi2 {
+        free_reg(e, RCX, 1 << RCX)
+    }
+    rb := wide_count(e, b, bits_of(t), SCRATCH2)
+    ra := fetch(e, a, SCRATCH)
+    if bmi2 {
+        release(e, a)
+        d := result(e, i, t)
+        shift3(&e.as, op, w, d, ra, rb)
+        if renormalize {
+            normalize(e, t, d, d)
+        }
+        return
+    }
+    mov_rr(&e.as, 0, RCX, rb)
+    mov_rr(&e.as, w, SCRATCH, ra)
+    shift_cl(&e.as, op, w, SCRATCH)
+    release(e, a)
+    d := result(e, i, t)
+    if renormalize {
+        normalize(e, t, d, SCRATCH)
+    } else {
+        mov_rr(&e.as, w, d, SCRATCH)
+    }
+}
+
+fn compare_cond(e: *Emit, kind: u8, type: u32) -> u8 {
+    t := e.info[type]
+    if jit_is_float(t) {
+        return compare_cond_conds[i32(kind) - IR_EQ]
+    }
+    if i32(kind) == IR_EQ {
+        return CC_E
+    }
+    if i32(kind) == IR_NE {
+        return CC_NE
+    }
+    if is_signed(t) {
+        return compare_cond_conds2[i32(kind) - IR_LT]
+    }
+
+    return compare_cond_conds3[i32(kind) - IR_LT]
+}
+
+fn flag_result(e: *Emit, i: u32, cond: u8) {
+    next := e.fn.first +% i +% 1
+    if i +% 1 < e.fn.count and i32(e.ir.kinds[next]) == IR_IF and e.ir.as[next] == i {
+        e.fused = i
+        e.fused_cond = cond
+        return
+    }
+    d := result(e, i, e.info[TYPE_ID_BOOL])
+    if i32(cond) >= CC_FEQ {
+        eq := i32(cond) == CC_FEQ
+        setcc(&e.as, if eq then CC_E else CC_NE, d)
+        setcc(&e.as, if eq then CC_NP else CC_P, SCRATCH)
+        alu_rr(&e.as, if eq then ALU_AND else ALU_OR, 0, d, SCRATCH)
+        return
+    }
+    setcc(&e.as, cond, d)
+}
+
+fn compare(e: *Emit, i: u32, kind_in: u8, type: u32, a_in: u32, b_in: u32) {
+    kind := kind_in
+    a := a_in
+    b := b_in
+    t := e.info[type]
+    if e.tested == i {
+        e.tested = NO_VALUE
+    } else if jit_is_float(t) {
+        ra := fetch(e, a, XMM14)
+        rb := fetch(e, b, XMM15)
+        release(e, a)
+        release(e, b)
+        swapped := i32(kind) == IR_LT or i32(kind) == IR_LE
+        float_compare(&e.as, bits_of(t) == 64, if swapped then rb else ra, if swapped then ra else rb)
+    } else {
+        if a & IR_CONST != 0 and b & IR_CONST == 0 {
+            swap(&a, &b)
+
+            kind = u8(bitcast(u32, if i32(kind) >= IR_LT then i32(compare_mirrored[i32(kind) - IR_LT]) else i32(kind)) & 255)
+        }
+        w := width(t)
+        imm: i32 = 0
+        is_imm := imm_operand(e, b, w, &imm)
+        ra := fetch(e, a, SCRATCH)
+        rb := if is_imm then 0 else fetch(e, b, SCRATCH2)
+        release(e, a)
+        release(e, b)
+        if is_imm {
+            alu_imm(&e.as, ALU_CMP, w, ra, imm)
+        } else {
+            alu_rr(&e.as, ALU_CMP, w, ra, rb)
+        }
+    }
+
+    flag_result(e, i, compare_cond(e, kind, type))
+}
+
+fn select_unary(e: *Emit, i: u32, kind: u8, type: u32, a: u32) {
+    t := e.info[type]
+    if jit_is_float(t) {
+        assert(i32(kind) == IR_NEG)
+        dbl := bits_of(t) == 64
+        ra := fetch(e, a, XMM14)
+        load_immediate(&e.as, XMM15, if dbl then 0x8000000000000000 else 0x80000000, t)
+        release(e, a)
+        d := result(e, i, t)
+        if e.features & CPU_AVX != 0 {
+            xorps3(&e.as, d, ra, XMM15)
+            return
+        }
+        move_reg(&e.as, d, ra, true)
+        rr(&e.as, 0, OP_XORPS, 0, d, XMM15, false)
+        return
+    }
+
+    ra := fetch(e, a, SCRATCH)
+    release(e, a)
+    d := result(e, i, t)
+    w := width(t)
+    small := is_small(t)
+    switch i32(kind) {
+        IR_NOT => {
+            mov_rr(&e.as, 0, d, ra)
+            alu_imm(&e.as, ALU_XOR, 0, d, 1)
+        }
+        IR_BIT_NOT => {
+            mov_rr(&e.as, w, d, ra)
+            unary_r(&e.as, UNARY_NOT, w, d)
+            if small and !is_signed(t) {
+                normalize(e, t, d, d)
+            }
+        }
+        IR_NEG_WRAP => {
+            mov_rr(&e.as, w, d, ra)
+            unary_r(&e.as, UNARY_NEG, w, d)
+            if small {
+                normalize(e, t, d, d)
+            }
+        }
+        IR_NEG => {
+            if !is_signed(t) {
+                trap_unless_zero(e, ra, w, TRAP_OVERFLOW)
+                mov_imm(&e.as, d, 0, 0)
+            } else if small {
+                mov_rr(&e.as, 0, d, ra)
+                unary_r(&e.as, UNARY_NEG, 0, d)
+                check_small(e, t, d)
+            } else {
+                mov_rr(&e.as, w, d, ra)
+                unary_r(&e.as, UNARY_NEG, w, d)
+                trap_if(e, CC_O, TRAP_OVERFLOW)
+            }
+        }
+        _ => {
+            assert(false)
+        }
+    }
+}
+
+@noinline fn count_wide(e: *Emit, i: u32, kind: u8, type: u32, a: u32) {
+    fetch_wide(e, a, SCRATCH, SCRATCH2)
+    d := result(e, i, e.info[type])
+    if i32(kind) == IR_COUNT_ONES {
+        bit_scan(&e.as, OP_POPCNT, 1, d, SCRATCH)
+        bit_scan(&e.as, OP_POPCNT, 1, SCRATCH, SCRATCH2)
+        alu_rr(&e.as, ALU_ADD, 1, d, SCRATCH)
+        return
+    }
+    tz := i32(kind) == IR_TRAILING_ZEROS
+    first: u32 = if tz then SCRATCH else SCRATCH2
+    second: u32 = if tz then SCRATCH2 else SCRATCH
+    other: u32 = 0
+    zero: u32 = 0
+    done: u32 = 0
+    for k in u32(0)..2 {
+        x := if k != 0 then second else first
+        test_rr(&e.as, 1, x, x)
+        jump_if(&e.as, if k != 0 then &zero else &other, CC_E)
+        bit_scan(&e.as, if tz then OP_BSF else OP_BSR, 1, d, x)
+        if !tz {
+            alu_imm(&e.as, ALU_XOR, 0, d, 63)
+        }
+        if k != 0 {
+            alu_imm(&e.as, ALU_ADD, 0, d, 64)
+        }
+        jump_later(&e.as, &done)
+        if k == 0 {
+            patch(&e.as, other, here(&e.as))
+        }
+    }
+    patch(&e.as, zero, here(&e.as))
+    mov_imm(&e.as, d, 128, 0)
+    patch(&e.as, done, here(&e.as))
+}
+
+@noinline fn count_bits(e: *Emit, i: u32, kind: u8, type: u32, a: u32) {
+    from := operand_info(e, a)
+    if is_wide(from) {
+        count_wide(e, i, kind, type, a)
+        return
+    }
+    bits := bits_of(from)
+    w := width(from)
+    x := fetch(e, a, SCRATCH)
+    if i32(kind) != IR_TRAILING_ZEROS and is_small(from) and is_signed(from) {
+        extend(&e.as, bits, false, SCRATCH, x)
+        x = SCRATCH
+    }
+    tzcnt := i32(kind) == IR_TRAILING_ZEROS and bits >= 32 and e.features & CPU_BMI1 != 0
+    lzcnt := i32(kind) == IR_LEADING_ZEROS and e.features & CPU_LZCNT != 0
+    if tzcnt or lzcnt {
+        release(e, a)
+        d := result(e, i, e.info[type])
+        bit_scan(&e.as, if tzcnt then OP_TZCNT else OP_LZCNT, w, d, x)
+        if bits < 32 {
+            alu_imm(&e.as, ALU_SUB, 0, d, bitcast(i32, 32 -% bits))
+        }
+        return
+    }
+    switch i32(kind) {
+        IR_TRAILING_ZEROS => {
+            if w != 0 {
+                bit_scan(&e.as, OP_BSF, 1, SCRATCH, x)
+                mov_imm(&e.as, SCRATCH2, 64, 0)
+                cmov(&e.as, CC_E, 1, SCRATCH, SCRATCH2)
+            } else {
+                mov_rr(&e.as, 0, SCRATCH, x)
+                set_bit(&e.as, SCRATCH, bits)
+                bit_scan(&e.as, OP_BSF, 1, SCRATCH, SCRATCH)
+            }
+        }
+        IR_LEADING_ZEROS => {
+            if w != 0 {
+                bit_scan(&e.as, OP_BSR, 1, SCRATCH, x)
+                mov_imm(&e.as, SCRATCH2, ~u64(0), 1)
+                cmov(&e.as, CC_E, 1, SCRATCH, SCRATCH2)
+                bits = 63
+            } else {
+                mov_rr(&e.as, 0, SCRATCH, x)
+                alu_rr(&e.as, ALU_ADD, 1, SCRATCH, SCRATCH)
+                alu_imm(&e.as, ALU_OR, 1, SCRATCH, 1)
+                bit_scan(&e.as, OP_BSR, 1, SCRATCH, SCRATCH)
+            }
+            unary_r(&e.as, UNARY_NEG, 1, SCRATCH)
+            alu_imm(&e.as, ALU_ADD, 1, SCRATCH, bitcast(i32, bits))
+        }
+        IR_COUNT_ONES => {
+            bit_scan(&e.as, OP_POPCNT, w, SCRATCH, x)
+        }
+        _ => {
+            assert(false)
+        }
+    }
+    release(e, a)
+    mov_rr(&e.as, 1, result(e, i, e.info[type]), SCRATCH)
+}
+
+fn test_overflow(e: *Emit, i: u32, kind: u8, type: u32, a_in: u32, b_in: u32) {
+    a := a_in
+    b := b_in
+    t := e.info[type]
+    w := width(t)
+    s := is_signed(t)
+    small := is_small(t)
+    mul := i32(kind) == IR_MUL_OVERFLOWS
+    sub := i32(kind) == IR_SUB_OVERFLOWS
+    if mul and !small and !s and w != 0 {
+        wide_product(e, a, b)
+        flag_result(e, i, CC_O)
+        return
+    }
+    if !sub and a & IR_CONST != 0 and b & IR_CONST == 0 {
+        swap(&a, &b)
+    }
+    op_w := if mul and !small and !s then 1 else w
+    imm: i32 = 0
+    is_imm := imm_operand(e, b, op_w, &imm)
+    ra := fetch(e, a, SCRATCH)
+    rb := if is_imm then 0 else fetch(e, b, SCRATCH2)
+    release(e, a)
+    release(e, b)
+
+    if mul {
+        product(e, op_w, SCRATCH, ra, rb, if is_imm then &imm else nil)
+    } else {
+        select_binary(e, if sub then ALU_SUB else ALU_ADD, w, SCRATCH, ra, rb, if is_imm then &imm else nil)
+    }
+    cond: u8 = if s then CC_O else CC_B
+    if small {
+        if s {
+            extend(&e.as, bits_of(t), true, SCRATCH2, SCRATCH)
+            alu_rr(&e.as, ALU_CMP, 0, SCRATCH, SCRATCH2)
+            cond = CC_NE
+        } else {
+            alu_imm(&e.as, ALU_CMP, 0, SCRATCH, if bits_of(t) == 8 then 255 else 65535)
+            cond = CC_A
+        }
+    } else if mul and !s {
+        shift_imm(&e.as, SHIFT_SHR, 1, SCRATCH, 32)
+        cond = CC_NE
+    }
+    flag_result(e, i, cond)
+}
+
+fn move_narrower(e: *Emit, tt: u8, from: u8, d: u32, ra: u32) {
+    if width(tt) == 0 and width(from) != 0 {
+        extend(&e.as, 32, false, d, ra)
+    } else {
+        mov_rr(&e.as, width(tt), d, ra)
+    }
+}
+
+fn unsigned_to_float(e: *Emit, dbl: bool, d: u32, ra: u32) {
+    big: u32 = 0
+    done: u32 = 0
+    rr(&e.as, 0, OP_XORPS, 0, d, d, false)
+    test_rr(&e.as, 1, ra, ra)
+    jump_if(&e.as, &big, CC_S)
+    int_to_float(&e.as, dbl, 1, d, ra)
+    jump_later(&e.as, &done)
+    patch(&e.as, big, here(&e.as))
+    if ra == SCRATCH {
+        mov_rr(&e.as, 1, SCRATCH2, ra)
+        shift_imm(&e.as, SHIFT_SHR, 1, SCRATCH2, 1)
+        alu_imm(&e.as, ALU_AND, 0, SCRATCH, 1)
+    } else {
+        mov_rr(&e.as, 1, SCRATCH, ra)
+        alu_imm(&e.as, ALU_AND, 0, SCRATCH, 1)
+        mov_rr(&e.as, 1, SCRATCH2, ra)
+        shift_imm(&e.as, SHIFT_SHR, 1, SCRATCH2, 1)
+    }
+    alu_rr(&e.as, ALU_OR, 1, SCRATCH2, SCRATCH)
+    int_to_float(&e.as, dbl, 1, d, SCRATCH2)
+    float_op(&e.as, OP_ADDS, dbl, d, d)
+    patch(&e.as, done, here(&e.as))
+}
+
+fn negate_if(e: *Emit, lo: u32, hi: u32, mask: u32) {
+    alu_rr(&e.as, ALU_XOR, 1, lo, mask)
+    alu_rr(&e.as, ALU_XOR, 1, hi, mask)
+    alu_rr(&e.as, ALU_SUB, 1, lo, mask)
+    alu_rr(&e.as, ALU_SBB, 1, hi, mask)
+}
+
+@noinline fn convert_float(e: *Emit, i: u32, tt: u8, from: u8, a: u32) {
+    dbl := bits_of(tt) == 64
+    if jit_is_float(from) {
+        ra := fetch(e, a, XMM14)
+        release(e, a)
+        d := result(e, i, tt)
+        if bits_of(from) == bits_of(tt) {
+            move_reg(&e.as, d, ra, true)
+        } else if e.features & CPU_AVX != 0 {
+            change_precision3(&e.as, dbl, d, ra)
+        } else {
+            change_precision(&e.as, dbl, d, ra)
+        }
+        return
+    }
+    ra := fetch(e, a, SCRATCH)
+    release(e, a)
+    d := result(e, i, tt)
+    if is_signed(from) or bits_of(from) < 64 {
+        rr(&e.as, 0, OP_XORPS, 0, d, d, false)
+        int_to_float(&e.as, dbl, if is_signed(from) then width(from) else 1, d, ra)
+        return
+    }
+    unsigned_to_float(e, dbl, d, ra)
+}
+
+@noinline fn float_from_wide(e: *Emit, i: u32, tt: u8, from: u8, a: u32) {
+    s := is_signed(from)
+    dbl := bits_of(tt) == 64
+    scale := take_reg(e, false)
+    sign := if s then take_reg(e, false) else NO_REG
+    fetch_wide(e, a, SCRATCH, SCRATCH2)
+    d := result(e, i, tt)
+    if s {
+        mov_rr(&e.as, 1, sign, SCRATCH2)
+        shift_imm(&e.as, SHIFT_SAR, 1, sign, 63)
+        negate_if(e, SCRATCH, SCRATCH2, sign)
+    }
+    big: u32 = 0
+    done: u32 = 0
+    test_rr(&e.as, 1, SCRATCH2, SCRATCH2)
+    jump_if(&e.as, &big, CC_NE)
+    unsigned_to_float(e, dbl, d, SCRATCH)
+    jump_later(&e.as, &done)
+    patch(&e.as, big, here(&e.as))
+    push_reg(&e.as, RCX)
+    bit_scan(&e.as, OP_BSR, 1, RCX, SCRATCH2)
+    alu_imm(&e.as, ALU_XOR, 0, RCX, 63)
+    rr(&e.as, 0, OP_SHLD_CL, 1, SCRATCH, SCRATCH2, false)
+    shift_cl(&e.as, SHIFT_SHL, 1, SCRATCH)
+    mov_imm(&e.as, scale, if dbl then 1087 else 191, 0)
+    alu_rr(&e.as, ALU_SUB, 1, scale, RCX)
+    pop_reg(&e.as, RCX)
+    shift_imm(&e.as, SHIFT_SHL, 1, scale, if dbl then 52 else 23)
+    unary_r(&e.as, UNARY_NEG, 1, SCRATCH)
+    alu_rr(&e.as, ALU_SBB, 1, SCRATCH, SCRATCH)
+    unary_r(&e.as, UNARY_NEG, 1, SCRATCH)
+    alu_rr(&e.as, ALU_OR, 1, SCRATCH2, SCRATCH)
+    unsigned_to_float(e, dbl, d, SCRATCH2)
+    move_to_xmm(&e.as, if dbl then u32(1) else u32(0), XMM15, scale)
+    float_op(&e.as, OP_MULS, dbl, d, XMM15)
+    patch(&e.as, done, here(&e.as))
+    if s {
+        kept: u32 = 0
+        test_rr(&e.as, 1, sign, sign)
+        jump_if(&e.as, &kept, CC_E)
+        load_immediate(&e.as, XMM15, if dbl then 0x8000000000000000 else 0x80000000, tt)
+        rr(&e.as, 0, OP_XORPS, 0, d, XMM15, false)
+        patch(&e.as, kept, here(&e.as))
+        e.free_int |= u32(1) << sign
+    }
+    e.free_int |= u32(1) << scale
+}
+
+fn select_convert(e: *Emit, i: u32, to: u32, a: u32) {
+    tt := e.info[to]
+    from := operand_info(e, a)
+    if is_wide(from) {
+        float_from_wide(e, i, tt, from, a)
+        return
+    }
+    if jit_is_float(from) or jit_is_float(tt) {
+        convert_float(e, i, tt, from, a)
+        return
+    }
+    ra := fetch(e, a, SCRATCH)
+    release(e, a)
+    d := result(e, i, tt)
+    if width(tt) != 0 and width(from) == 0 {
+        extend(&e.as, 32, is_signed(from), d, ra)
+    } else {
+        move_narrower(e, tt, from, d, ra)
+    }
+}
+
+fn compare_value(e: *Emit, reg: u32, v: u64, w: u32) {
+    sv := if w != 0 then bitcast(int, v) else int(bitcast(i32, u32(v & 0xFFFFFFFF)))
+    if fits32(sv) {
+        alu_imm(&e.as, ALU_CMP, w, reg, bitcast(i32, u32(bitcast(u64, sv) & 0xFFFFFFFF)))
+        return
+    }
+    mov_imm(&e.as, RAX, v, 1)
+    alu_rr(&e.as, ALU_CMP, 1, reg, RAX)
+}
+
+fn subtract_value(e: *Emit, d: u32, n: u32, v: u64, w: u32) {
+    mov_rr(&e.as, w, d, n)
+    sv := if w != 0 then bitcast(int, v) else int(bitcast(i32, u32(v & 0xFFFFFFFF)))
+    if fits32(sv) {
+        alu_imm(&e.as, ALU_SUB, w, d, bitcast(i32, u32(bitcast(u64, sv) & 0xFFFFFFFF)))
+        return
+    }
+    mov_imm(&e.as, RAX, v, 1)
+    alu_rr(&e.as, ALU_SUB, 1, d, RAX)
+}
+
+fn branch_to(e: *Emit, cond: u8, target: u32, trap: u8) {
+    e.as.at = put_jump(e.as.at, cond)
+    if target == NO_VALUE {
+        add_fixup(&e.as, &e.traps[trap])
+    } else {
+        e.branches = bitcast(?[*]Branch, jit_grow(bitcast(?[*]u8, e.branches), &e.branches_cap, e.nbranches +% 1, mem.size_of(Branch)))
+        nbranches_old := e.nbranches
+        e.nbranches +%= 1
+        e.branches!![nbranches_old] = Branch.{ .at = here(&e.as), .target = target }
+    }
+    e.as.at = e.as.at!! + 4
+}
+
+fn test_range(e: *Emit, r: u32, t: u8, range: Range, trap: u8) {
+    w := width(t)
+    if range.lo == range.hi {
+        compare_value(e, r, range.lo, w)
+        branch_to(e, CC_E, range.target, trap)
+        return
+    }
+    subtract_value(e, SCRATCH2, r, range.lo, w)
+    compare_value(e, SCRATCH2, range.hi -% range.lo, w)
+    branch_to(e, CC_BE, range.target, trap)
+}
+
+fn search(e: *Emit, r: u32, t: u8, ranges: ?[*]Range, n: u32, fallback: u32, trap: u8) -> void {
+    if n <= 3 {
+        for k in 0..n {
+            test_range(e, r, t, ranges!![k], trap)
+        }
+        branch_to(e, JUMP, fallback, trap)
+        return
+    }
+    mid := n / 2
+    compare_value(e, r, ranges!![mid].lo, width(t))
+    left: u32 = 0
+    jump_if(&e.as, &left, if is_signed(t) then CC_L else CC_B)
+    search(e, r, t, ranges!! + mid, n -% mid, fallback, trap)
+    patch(&e.as, left, here(&e.as))
+    search(e, r, t, ranges, mid, fallback, trap)
+}
+
+fn check_member(e: *Emit, d: u32, t: u8, runs: [*]u32) {
+    n := runs[0] / 4
+    e.ranges = bitcast(?[*]Range, jit_grow(bitcast(?[*]u8, e.ranges), &e.ranges_cap, n +% 1, mem.size_of(Range)))
+    for k in 0..n {
+        v := runs + 1 + 4 *% k
+        e.ranges!![k] = Range.{
+            .lo = u64(v[0]) | u64(v[1]) << 32,
+            .hi = u64(v[2]) | u64(v[3]) << 32,
+            .target = 0,
+        }
+    }
+    first := e.nbranches
+    search(e, d, t, e.ranges, n, NO_VALUE, TRAP_RANGE)
+    {
+        k := first
+        while k < e.nbranches {
+            patch_one(&e.as, e.branches!![k].at, here(&e.as))
+            k +%= 1
+        }
+    }
+    e.nbranches = first
+}
+
+fn power_bits(t: u8, k: i32) -> u64 {
+    return if bits_of(t) == 64 then bitcast(u64, int(1023 + k)) << 52 else bitcast(u64, int(127 + k)) << 23
+}
+
+fn float_to_unsigned(e: *Emit, from: u8, d: u32, ra: u32) {
+    dbl := bits_of(from) == 64
+    big: u32 = 0
+    done: u32 = 0
+    load_immediate(&e.as, XMM15, power_bits(from, 63), from)
+    float_compare(&e.as, dbl, ra, XMM15)
+    jump_if(&e.as, &big, CC_AE)
+    float_to_int(&e.as, dbl, 1, d, ra)
+    jump_later(&e.as, &done)
+    patch(&e.as, big, here(&e.as))
+    float_op(&e.as, OP_SUBS, dbl, ra, XMM15)
+    float_to_int(&e.as, dbl, 1, d, ra)
+    mov_imm(&e.as, SCRATCH, 1 << 63, 1)
+    alu_rr(&e.as, ALU_XOR, 1, d, SCRATCH)
+    patch(&e.as, done, here(&e.as))
+}
+
+fn float_bound(e: *Emit, t: u8, value_in: f64) {
+    value := value_in
+    bits: u64 = 0
+    if bits_of(t) == 64 {
+        bits = mem.unaligned_load(u64, bitcast([*]f64, &value))
+    } else {
+        f := f32(value)
+        single: u32 = undefined
+        single = mem.unaligned_load(u32, bitcast([*]f32, &f))
+        bits = u64(single)
+    }
+    load_immediate(&e.as, XMM15, bits, t)
+}
+
+fn check_float_range(e: *Emit, ra: u32, from: u8, to_bits: u32, to_signed: bool) {
+    dbl := bits_of(from) == 64
+    mantissa: u32 = if dbl then 53 else 24
+    load_immediate(&e.as, XMM15, power_bits(from, bitcast(i32, if to_signed then to_bits -% 1 else to_bits)), from)
+    float_compare(&e.as, dbl, XMM15, ra)
+    trap_if(e, CC_BE, TRAP_RANGE)
+    if !to_signed {
+        float_bound(e, from, -1.0)
+        float_compare(&e.as, dbl, ra, XMM15)
+        trap_if(e, CC_BE, TRAP_RANGE)
+    } else if to_bits -% 1 < mantissa {
+        float_bound(e, from, -f64(u64(1) << (to_bits -% 1)) - 1.0)
+        float_compare(&e.as, dbl, ra, XMM15)
+        trap_if(e, CC_BE, TRAP_RANGE)
+    } else {
+        sign: u64 = if dbl then 0x8000000000000000 else 0x80000000
+        load_immediate(&e.as, XMM15, sign | power_bits(from, bitcast(i32, to_bits) - 1), from)
+        float_compare(&e.as, dbl, ra, XMM15)
+        trap_if(e, CC_B, TRAP_RANGE)
+    }
+}
+
+@noinline fn narrow_float(e: *Emit, i: u32, tt: u8, from: u8, a: u32) {
+    dbl := bits_of(from) == 64
+    to_bits := bits_of(tt)
+    to_signed := is_signed(tt)
+    ra := fetch(e, a, XMM14)
+    release(e, a)
+    check_float_range(e, ra, from, to_bits, to_signed)
+    d := result(e, i, tt)
+    if to_signed or to_bits < 64 {
+        float_to_int(&e.as, dbl, if to_bits == 64 or !to_signed and to_bits == 32 then u32(1) else u32(0), d, ra)
+        return
+    }
+    load_immediate(&e.as, XMM15, power_bits(from, 63), from)
+    big: u32 = 0
+    done: u32 = 0
+    float_compare(&e.as, dbl, ra, XMM15)
+    jump_if(&e.as, &big, CC_AE)
+    float_to_int(&e.as, dbl, 1, d, ra)
+    jump_later(&e.as, &done)
+    patch(&e.as, big, here(&e.as))
+    if e.features & CPU_AVX != 0 {
+        float_op3(&e.as, OP_SUBS, dbl, XMM14, ra, XMM15)
+    } else {
+        move_reg(&e.as, XMM14, ra, true)
+        float_op(&e.as, OP_SUBS, dbl, XMM14, XMM15)
+    }
+    float_to_int(&e.as, dbl, 1, d, XMM14)
+    mov_imm(&e.as, SCRATCH, 1 << 63, 1)
+    alu_rr(&e.as, ALU_XOR, 1, d, SCRATCH)
+    patch(&e.as, done, here(&e.as))
+}
+
+@noinline fn narrow_wide(e: *Emit, a: u32, from: u8, to_signed: bool) -> u8 {
+    fetch_wide(e, a, SCRATCH, SCRATCH2)
+    if is_signed(from) and to_signed {
+        t := take_reg(e, false)
+        mov_rr(&e.as, 1, t, SCRATCH)
+        shift_imm(&e.as, SHIFT_SAR, 1, t, 63)
+        alu_rr(&e.as, ALU_CMP, 1, t, SCRATCH2)
+        trap_if(e, CC_NE, TRAP_RANGE)
+        e.free_int |= u32(1) << t
+        return e.info[TYPE_ID_I64]
+    }
+    test_rr(&e.as, 1, SCRATCH2, SCRATCH2)
+    trap_if(e, CC_NE, TRAP_RANGE)
+    return e.info[TYPE_ID_U64]
+}
+
+fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
+    tt := e.info[to]
+    from := operand_info(e, a)
+    if jit_is_float(from) {
+        narrow_float(e, i, tt, from, a)
+        return
+    }
+    to_bits := bits_of(tt)
+    to_signed := is_signed(tt)
+    ra: u32 = SCRATCH
+    if is_wide(from) {
+        from = narrow_wide(e, a, from, to_signed)
+    } else {
+        ra = fetch(e, a, SCRATCH)
+        release(e, a)
+    }
+    w := width(from)
+    from_bits := bits_of(from)
+    if is_signed(from) {
+        if to_signed and to_bits >= from_bits {
+        } else if to_bits >= from_bits {
+            test_rr(&e.as, w, ra, ra)
+            trap_if(e, CC_S, TRAP_RANGE)
+        } else {
+            if w != 0 and to_signed {
+                sign_extend_wide(&e.as, to_bits, SCRATCH2, ra)
+            } else {
+                extend(&e.as, to_bits, to_signed, SCRATCH2, ra)
+            }
+            alu_rr(&e.as, ALU_CMP, w, ra, SCRATCH2)
+            trap_if(e, CC_NE, TRAP_RANGE)
+        }
+    } else if to_bits -% (if to_signed then u32(1) else u32(0)) < from_bits {
+        mov_rr(&e.as, w, SCRATCH2, ra)
+        shift_imm(&e.as, SHIFT_SHR, w, SCRATCH2, to_bits -% (if to_signed then u32(1) else u32(0)))
+        trap_if(e, CC_NE, TRAP_RANGE)
+    }
+    d := result(e, i, tt)
+    if width(tt) != 0 and w == 0 {
+        extend(&e.as, 32, is_signed(from) and to_signed, d, ra)
+    } else {
+        move_narrower(e, tt, from, d, ra)
+    }
+    if i32(e.c.types.kinds[to]) == TYPE_ENUM {
+        check_member(e, d, tt, e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first +% i])
+    }
+}
+
+fn truncate_to(e: *Emit, i: u32, to: u32, a: u32) {
+    tt := e.info[to]
+    from := operand_info(e, a)
+    if jit_is_float(tt) or jit_is_float(from) {
+        refuse(e, NO_FLOATS[0..].ptr)
+        return
+    }
+    ra: u32 = SCRATCH
+    if is_wide(from) {
+        fetch_wide(e, a, SCRATCH, SCRATCH2)
+        from = e.info[TYPE_ID_U64]
+    } else {
+        ra = fetch(e, a, SCRATCH)
+        release(e, a)
+    }
+    d := result(e, i, tt)
+    if is_small(tt) {
+        extend(&e.as, bits_of(tt), is_signed(tt), d, ra)
+    } else {
+        move_narrower(e, tt, from, d, ra)
+    }
+}
+
+fn consumed_next(e: *Emit, v: u32) -> bool {
+    if v +% 1 >= e.fn.count {
+        return false
+    }
+    kind := e.ir.kinds[e.fn.first +% v +% 1]
+    return i32(kind) == IR_STORE or i32(kind) == IR_RET or i32(kind) == IR_CALL or i32(kind) == IR_CALL_C
+}
+
+fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
+    return a & IR_CONST == 0 and u32(e.regs[a]) != NO_REG and !consumed_next(e, i)
+}
+
+fn half_target(e: *Emit, i: u32, half: u32) -> u8 {
+    at := i +% 2
+    if at +% half >= e.fn.count {
+        return NO_REG
+    }
+    g := e.fn.first +% at
+    s := g +% half
+    if i32(e.ir.kinds[g]) != IR_STORE or i32(e.ir.kinds[s]) != IR_STORE or e.ir.bs[s] != i +% half {
+        return NO_REG
+    }
+    h := e.slot_regs!![e.ir.as[s]]
+    return u8((if u32(h) != NO_REG and !aliased(e, u32(h)) then u32(h) else NO_REG) & 255)
+}
+
+fn half_result(e: *Emit, i: u32, half: u32, info: u8) -> u32 {
+    h := half_target(e, i, half)
+    if u32(h) == NO_REG {
+        return alloc(e, i +% half, info)
+    }
+    add_alias(e, i +% half, u32(h), info)
+    return u32(h) & 31
+}
+
+fn move_half(e: *Emit, i: u32, half: u32, info: u8, x: u32) {
+    h := half_target(e, i, half)
+    if u32(h) == NO_REG and x & IR_CONST == 0 and u32(e.regs[x]) != NO_REG {
+        _ = take_over(e, x, i +% half, info)
+        return
+    }
+    r := fetch(e, x, SCRATCH)
+    release(e, x)
+    mov_rr(&e.as, 1, half_result(e, i, half, info), r)
+}
+
+@noinline fn bitcast_to(e: *Emit, i: u32, to: u32, a: u32) {
+    tt := e.info[to]
+    from := operand_info(e, a)
+    if (if jit_is_float(from) then i32(1) else i32(0)) != (if jit_is_float(tt) then i32(1) else i32(0)) {
+        wide := bits_of(tt) == 64
+        ra := fetch(e, a, if jit_is_float(from) then XMM14 else SCRATCH)
+        release(e, a)
+        d := result(e, i, tt)
+        if jit_is_float(tt) {
+            move_to_xmm(&e.as, if wide then u32(1) else u32(0), d, ra)
+        } else {
+            move_from_xmm(&e.as, if wide then u32(1) else u32(0), d, ra)
+        }
+        return
+    }
+    if jit_is_float(from) and !(bits_of(tt) == 64 and can_take_over(e, i, a)) {
+        ra := fetch(e, a, XMM14)
+        release(e, a)
+        move_reg(&e.as, result(e, i, tt), ra, true)
+        return
+    }
+    if bits_of(tt) == 64 and can_take_over(e, i, a) {
+        _ = take_over(e, a, i, tt)
+        return
+    }
+    truncate_to(e, i, to, a)
+}
+
+fn keep_or_copy(e: *Emit, i: u32, type: u32, a: u32, ra: u32) {
+    if can_take_over(e, i, a) {
+        _ = take_over(e, a, i, e.info[type])
+        return
+    }
+    release(e, a)
+    mov_rr(&e.as, 1, result(e, i, e.info[type]), ra)
+}
+
+@noinline fn check_align(e: *Emit, i: u32, type: u32, a: u32, align: u32) {
+    ra := fetch(e, a, SCRATCH)
+    test_imm(&e.as, 1, ra, bitcast(i32, align -% 1))
+    trap_if(e, CC_NE, TRAP_ALIGN)
+    keep_or_copy(e, i, type, a, ra)
+}
+
+@noinline fn check_nil(e: *Emit, i: u32, type: u32, a: u32) {
+    ra := fetch(e, a, SCRATCH)
+    trap_if_zero(e, ra, 1, TRAP_NIL)
+    keep_or_copy(e, i, type, a, ra)
+}
+
+@noinline fn check_assert(e: *Emit, a: u32) {
+    ra := fetch(e, a, SCRATCH)
+    trap_if_zero(e, ra, 0, TRAP_ASSERT)
+    release(e, a)
+}
+
+@noinline fn offset_address(e: *Emit, i: u32, info: u8, a: u32, offset: u64) {
+    if offset == 0 and can_take_over(e, i, a) {
+        _ = take_over(e, a, i, info)
+        return
+    }
+    ra := fetch(e, a, SCRATCH)
+    far := !fits32(bitcast(int, offset))
+    if far {
+        mov_imm(&e.as, SCRATCH2, offset, 1)
+    }
+    release(e, a)
+    d := result(e, i, info)
+    if far {
+        lea_index(&e.as, 1, d, ra, SCRATCH2, 0)
+    } else if offset == 0 {
+        mov_rr(&e.as, 1, d, ra)
+    } else {
+        lea(&e.as, d, ra, bitcast(i32, u32(offset & 0xFFFFFFFF)))
+    }
+}
+
+fn fetch_index(e: *Emit, x: u32, scratch: u32) -> u32 {
+    t := operand_info(e, x)
+    r := fetch(e, x, scratch)
+    if bits_of(t) < 64 and is_signed(t) {
+        sign_extend_wide(&e.as, 32, scratch, r)
+        r = scratch
+    }
+    return r
+}
+
+fn check_bound(e: *Emit, r: u32, len: u64, cond: u8) {
+    if fits32(bitcast(int, len)) {
+        alu_imm(&e.as, ALU_CMP, 1, r, bitcast(i32, u32(len & 0xFFFFFFFF)))
+    } else {
+        mov_imm(&e.as, SCRATCH, len, 1)
+        alu_rr(&e.as, ALU_CMP, 1, r, SCRATCH)
+    }
+    trap_if(e, cond, TRAP_BOUNDS)
+}
+
+fn scale_of(size: u64) -> u32 {
+    return if size != 0 and size <= 8 and size & (size -% 1) == 0 then bitcast(u32, i32(bits.trailing_zeros(size))) else NO_REG
+}
+
+fn scale_index(e: *Emit, r: u32, size: u64) -> u32 {
+    if scale_of(size) != NO_REG {
+        return r
+    }
+    if fits32(bitcast(int, size)) {
+        imul_imm(&e.as, 1, SCRATCH2, r, bitcast(i32, u32(size & 0xFFFFFFFF)))
+    } else {
+        mov_rr(&e.as, 1, SCRATCH2, r)
+        mov_imm(&e.as, SCRATCH, size, 1)
+        imul_rr(&e.as, 1, SCRATCH2, SCRATCH)
+    }
+    return SCRATCH2
+}
+
+fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
+    scale := scale_of(size)
+    if size == 0 {
+        mov_rr(&e.as, 1, d, p)
+    } else {
+        lea_index(&e.as, 1, d, p, r, if scale == NO_REG then 0 else scale)
+    }
+}
+
+@noinline fn index_address(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
+    t := &e.c.types
+    size := check_type_size(e.c, t.arg0[type])
+    if b & IR_CONST != 0 {
+        offset_address(e, i, e.info[type], a, jit_constant_bits(e, b) *% size)
+        return
+    }
+
+    base := e.ir.types[e.fn.first +% a]
+    r := fetch_index(e, b, SCRATCH2)
+    if i32(t.kinds[base]) == TYPE_POINTER {
+        check_bound(e, r, t.arg1[t.arg0[base]], CC_AE)
+    }
+    r = scale_index(e, r, size)
+    p := fetch(e, a, SCRATCH)
+    release(e, a)
+    release(e, b)
+    d := result(e, i, e.info[type])
+    scaled_address(e, d, p, r, size)
+}
+
+@noinline fn index_len(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
+    x := e.ir.extra + e.fn.first_extra + b
+    len := x[0]
+    at := x[1]
+    size := check_type_size(e.c, e.c.types.arg0[type])
+    if at & IR_CONST != 0 {
+        k := jit_constant_bits(e, at)
+        n := fetch(e, len, SCRATCH2)
+        check_bound(e, n, k, CC_BE)
+        release(e, len)
+        offset_address(e, i, e.info[type], a, k *% size)
+        return
+    }
+
+    r := fetch_index(e, at, SCRATCH2)
+    if len & IR_CONST != 0 {
+        check_bound(e, r, jit_constant_bits(e, len), CC_AE)
+    } else {
+        n := fetch(e, len, SCRATCH)
+        alu_rr(&e.as, ALU_CMP, 1, r, n)
+        trap_if(e, CC_AE, TRAP_BOUNDS)
+        release(e, len)
+    }
+    r = scale_index(e, r, size)
+    p := fetch(e, a, SCRATCH)
+    release(e, a)
+    release(e, at)
+    d := result(e, i, e.info[type])
+    scaled_address(e, d, p, r, size)
+}
+
+fn check_order(e: *Emit, x: u32, y: u32) {
+    if x & IR_CONST != 0 and (y & IR_CONST != 0 or jit_constant_bits(e, x) == 0) {
+        return
+    }
+    if x & IR_CONST != 0 {
+        check_bound(e, fetch_index(e, y, SCRATCH2), jit_constant_bits(e, x), CC_B)
+        return
+    }
+    r := fetch_index(e, x, SCRATCH2)
+    if y & IR_CONST != 0 {
+        check_bound(e, r, jit_constant_bits(e, y), CC_A)
+        return
+    }
+    alu_rr(&e.as, ALU_CMP, 1, r, fetch_index(e, y, SCRATCH))
+    trap_if(e, CC_A, TRAP_BOUNDS)
+}
+
+fn add_offset(e: *Emit, d: u32, p: u32, offset: u64) {
+    if !fits32(bitcast(int, offset)) {
+        mov_imm(&e.as, SCRATCH2, offset, 1)
+        lea_index(&e.as, 1, d, p, SCRATCH2, 0)
+    } else if offset == 0 {
+        mov_rr(&e.as, 1, d, p)
+    } else {
+        lea(&e.as, d, p, bitcast(i32, u32(offset & 0xFFFFFFFF)))
+    }
+}
+
+fn subtract_from(e: *Emit, d: u32, r: u32, k: u64) {
+    mov_rr(&e.as, 1, d, r)
+    if fits32(bitcast(int, k)) {
+        alu_imm(&e.as, ALU_SUB, 1, d, bitcast(i32, u32(k & 0xFFFFFFFF)))
+        return
+    }
+    mov_imm(&e.as, SCRATCH, k, 1)
+    alu_rr(&e.as, ALU_SUB, 1, d, SCRATCH)
+}
+
+@noinline fn slice(e: *Emit, i: u32, kind: u8, type: u32, a: u32, b: u32) {
+    x := e.ir.extra + e.fn.first_extra + b
+    len := x[0]
+    lo := x[1]
+    hi := if i32(kind) == IR_SLICE then x[2] else len
+    size := check_type_size(e.c, e.c.types.arg0[type])
+    t := e.info[type]
+    n := e.info[TYPE_ID_I64]
+    if i32(kind) == IR_SLICE {
+        check_order(e, hi, len)
+        release(e, len)
+    }
+    check_order(e, lo, hi)
+
+    if lo & IR_CONST != 0 {
+        k := jit_constant_bits(e, lo)
+        if hi & IR_CONST != 0 {
+            mov_imm(&e.as, half_result(e, i, 1, n), jit_constant_bits(e, hi) -% k, 1)
+        } else if k == 0 {
+            move_half(e, i, 1, n, hi)
+        } else {
+            r := fetch_index(e, hi, SCRATCH2)
+            release(e, hi)
+            subtract_from(e, half_result(e, i, 1, n), r, k)
+        }
+        if k == 0 {
+            move_half(e, i, 0, t, a)
+        } else {
+            p := fetch(e, a, SCRATCH)
+            release(e, a)
+            add_offset(e, half_result(e, i, 0, t), p, k *% size)
+        }
+        return
+    }
+
+    d0 := half_result(e, i, 0, t)
+    d1 := half_result(e, i, 1, n)
+    r := fetch_index(e, lo, SCRATCH2)
+    if hi & IR_CONST != 0 {
+        mov_imm(&e.as, d1, jit_constant_bits(e, hi), 1)
+    } else {
+        mov_rr(&e.as, 1, d1, fetch_index(e, hi, SCRATCH))
+    }
+    alu_rr(&e.as, ALU_SUB, 1, d1, r)
+    r = scale_index(e, r, size)
+    p := fetch(e, a, SCRATCH)
+    scaled_address(e, d0, p, r, size)
+    release(e, a)
+    release(e, lo)
+    release(e, hi)
+}
+
+fn zero_bytes(e: *Emit, p: u32, size_in: u64, zero: u32) {
+    size := size_in
+    k: i32 = 0
+    while size >= 16 {
+        store_vector(&e.as, XMM15, p, k)
+        size -%= 16
+        k += 16
+    }
+    if size & 8 != 0 {
+        rm(&e.as, PREFIX_DOUBLE, OP_MOVSD_STORE, 0, XMM15, p, k, false)
+        k += 8
+    }
+    if size & 4 != 0 {
+        rm(&e.as, PREFIX_SINGLE, OP_MOVSD_STORE, 0, XMM15, p, k, false)
+        k += 4
+    }
+    if size & 3 != 0 {
+        alu_rr(&e.as, ALU_XOR, 0, zero, zero)
+    }
+    if size & 2 != 0 {
+        rm(&e.as, PREFIX_16, OP_MOV_RM_R, 0, zero, p, k, false)
+        k += 2
+    }
+    if size & 1 != 0 {
+        rm(&e.as, 0, OP_MOV_RM_R8, 0, zero, p, k, byte_reg(zero))
+    }
+}
+
+@noinline fn zero_memory(e: *Emit, type: u32, a: u32) {
+    size := check_type_size(e.c, type)
+    p := fetch(e, a, SCRATCH)
+    release(e, a)
+    rr(&e.as, 0, OP_XORPS, 0, XMM15, XMM15, false)
+    if size <= UNROLLED_BYTES {
+        zero_bytes(e, p, size, SCRATCH2)
+        return
+    }
+    mov_rr(&e.as, 1, SCRATCH2, p)
+    mov_imm(&e.as, SCRATCH, size / 32, if size / 32 > 0xFFFFFFFF then u32(1) else u32(0))
+    loop := here(&e.as)
+    store_vector(&e.as, XMM15, SCRATCH2, 0)
+    store_vector(&e.as, XMM15, SCRATCH2, 16)
+    alu_imm(&e.as, ALU_ADD, 1, SCRATCH2, 32)
+    rr(&e.as, 0, OP_GROUP5, 1, 1, SCRATCH, false)
+    jump_back_if(&e.as, loop, CC_NE)
+    zero_bytes(e, SCRATCH2, size % 32, SCRATCH)
+}
+
+fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64, temp: u32) {
+    size := size_in
+    k: i32 = 0
+    while size >= 16 {
+        load_vector(&e.as, XMM15, s, k)
+        store_vector(&e.as, XMM15, d, k)
+        size -%= 16
+        k += 16
+    }
+    if size & 8 != 0 {
+        rm(&e.as, PREFIX_DOUBLE, OP_MOVSD_LOAD, 0, XMM15, s, k, false)
+        rm(&e.as, PREFIX_DOUBLE, OP_MOVSD_STORE, 0, XMM15, d, k, false)
+        k += 8
+    }
+    if size & 4 != 0 {
+        rm(&e.as, PREFIX_SINGLE, OP_MOVSD_LOAD, 0, XMM15, s, k, false)
+        rm(&e.as, PREFIX_SINGLE, OP_MOVSD_STORE, 0, XMM15, d, k, false)
+        k += 4
+    }
+    if size & 2 != 0 {
+        rm(&e.as, 0, OP_MOVZX16, 0, temp, s, k, false)
+        rm(&e.as, PREFIX_16, OP_MOV_RM_R, 0, temp, d, k, false)
+        k += 2
+    }
+    if size & 1 != 0 {
+        rm(&e.as, 0, OP_MOVZX8, 0, temp, s, k, false)
+        rm(&e.as, 0, OP_MOV_RM_R8, 0, temp, d, k, byte_reg(temp))
+    }
+}
+
+@noinline fn copy_between(e: *Emit, d: u32, s: u32, size: u64) {
+    assert(d != SCRATCH2)
+    assert(s != SCRATCH)
+    if size <= UNROLLED_BYTES {
+        temp: u32 = if d != SCRATCH then SCRATCH else if s != SCRATCH2 then SCRATCH2 else RAX
+        borrowed := temp == RAX and size & 3 != 0
+        if borrowed {
+            e.wide_record = true
+            push_reg(&e.as, RAX)
+        }
+        copy_bytes(e, d, s, size, temp)
+        if borrowed {
+            pop_reg(&e.as, RAX)
+        }
+        return
+    }
+    e.wide_record = true
+    mov_rr(&e.as, 1, SCRATCH, d)
+    mov_rr(&e.as, 1, SCRATCH2, s)
+    push_reg(&e.as, RAX)
+    mov_imm(&e.as, RAX, size / 32, if size / 32 > 0xFFFFFFFF then u32(1) else u32(0))
+    loop := here(&e.as)
+    load_vector(&e.as, XMM15, SCRATCH2, 0)
+    store_vector(&e.as, XMM15, SCRATCH, 0)
+    load_vector(&e.as, XMM15, SCRATCH2, 16)
+    store_vector(&e.as, XMM15, SCRATCH, 16)
+    alu_imm(&e.as, ALU_ADD, 1, SCRATCH2, 32)
+    alu_imm(&e.as, ALU_ADD, 1, SCRATCH, 32)
+    rr(&e.as, 0, OP_GROUP5, 1, 1, RAX, false)
+    jump_back_if(&e.as, loop, CC_NE)
+    copy_bytes(e, SCRATCH, SCRATCH2, size % 32, RAX)
+    pop_reg(&e.as, RAX)
+}
+
+@noinline fn copy_memory(e: *Emit, type: u32, a: u32, b: u32) {
+    size := check_type_size(e.c, type)
+    d := fetch(e, a, SCRATCH)
+    s := fetch(e, b, SCRATCH2)
+    release(e, a)
+    release(e, b)
+    copy_between(e, d, s, size)
+}
+
+fn move_into(e: *Emit, d: u32, x: u32, fl: bool) {
+    t := operand_info(e, x)
+    if x & IR_CONST != 0 {
+        load_immediate(&e.as, d, jit_constant_bits(e, x), t)
+        return
+    }
+    if u32(e.regs[x]) != NO_REG {
+        move_reg(&e.as, d, u32(e.regs[x]) & 31, fl)
+    } else {
+        load_spill(&e.as, d, e.spills[x], fl)
+    }
+    release(e, x)
+}
+
+fn in_register(e: *Emit, x: u32, r: u32) -> bool {
+    if x & IR_CONST != 0 {
+        return false
+    }
+    h := e.regs[x]
+    return u32(h) != NO_REG and (if u32(h) >= ALIAS then u32(h) -% ALIAS else u32(h)) == r
+}
+
+fn move_pair(e: *Emit, d0: u32, d1: u32, a: u32, b: u32) {
+    if in_register(e, a, d1) and in_register(e, b, d0) {
+        mov_rr(&e.as, 1, SCRATCH, d0)
+        mov_rr(&e.as, 1, d0, d1)
+        mov_rr(&e.as, 1, d1, SCRATCH)
+        release(e, a)
+        release(e, b)
+    } else if in_register(e, b, d0) {
+        move_into(e, d1, b, false)
+        move_into(e, d0, a, false)
+    } else {
+        move_into(e, d0, a, false)
+        move_into(e, d1, b, false)
+    }
+}
+
+@noinline fn move_halves(e: *Emit, type: u32, d0: u32, d1: u32, a: u32, b: u32) {
+    if !jit_is_float(e.info[type]) {
+        move_pair(e, d0, d1, a, b)
+        return
+    }
+    move_into(e, d0, a, true)
+    move_into(e, d1, b, false)
+}
+
+fn load_value(e: *Emit, t: u8, d: u32, p: u32, offset: i32) {
+    if jit_is_float(t) {
+        rm(&e.as, precision(bits_of(t) == 64), OP_MOVSD_LOAD, 0, d, p, offset, false)
+        return
+    }
+    s := is_signed(t)
+    switch bits_of(t) {
+        8 => {
+            rm(&e.as, 0, if s then OP_MOVSX8 else OP_MOVZX8, 0, d, p, offset, false)
+        }
+        16 => {
+            rm(&e.as, 0, if s then OP_MOVSX16 else OP_MOVZX16, 0, d, p, offset, false)
+        }
+        32 => {
+            rm(&e.as, 0, OP_MOV_R_RM, 0, d, p, offset, false)
+        }
+        _ => {
+            rm(&e.as, 0, OP_MOV_R_RM, 1, d, p, offset, false)
+        }
+    }
+}
+
+fn store_value(e: *Emit, t: u8, r: u32, p: u32, offset: i32) {
+    if jit_is_float(t) {
+        rm(&e.as, precision(bits_of(t) == 64), OP_MOVSD_STORE, 0, r, p, offset, false)
+        return
+    }
+    switch bits_of(t) {
+        8 => {
+            rm(&e.as, 0, OP_MOV_RM_R8, 0, r, p, offset, byte_reg(r))
+        }
+        16 => {
+            rm(&e.as, PREFIX_16, OP_MOV_RM_R, 0, r, p, offset, false)
+        }
+        32 => {
+            rm(&e.as, 0, OP_MOV_RM_R, 0, r, p, offset, false)
+        }
+        _ => {
+            rm(&e.as, 0, OP_MOV_RM_R, 1, r, p, offset, false)
+        }
+    }
+}
+
+@noinline fn store_flagged(e: *Emit, type: u32, a: u32, b: u32) {
+    x := e.ir.extra + e.fn.first_extra + b
+    t := e.info[type]
+    size := bitcast(i32, u32(check_type_size(e.c, e.c.types.arg0[type]) & 0xFFFFFFFF))
+    p := fetch(e, a, SCRATCH)
+    r := fetch(e, x[0], if jit_is_float(t) then XMM15 else SCRATCH2)
+    store_value(e, t, r, p, 0)
+    release(e, x[0])
+    f := fetch(e, x[1], SCRATCH2)
+    rm(&e.as, 0, OP_MOV_RM_R8, 0, f, p, size, byte_reg(f))
+    release(e, x[1])
+    release(e, a)
+}
+
+fn store_word(e: *Emit, p: u32, offset: i32, x: u32) {
+    imm: i32 = 0
+    if imm_operand(e, x, 1, &imm) {
+        rm_imm(&e.as, 0, OP_MOV_RM_IMM, 1, 0, p, offset, bitcast(u32, imm), 4)
+        return
+    }
+    r := fetch(e, x, SCRATCH2)
+    rm(&e.as, 0, OP_MOV_RM_R, 1, r, p, offset, false)
+    release(e, x)
+}
+
+@noinline fn select_store_pair(e: *Emit, a: u32, b: u32) {
+    x := e.ir.extra + e.fn.first_extra + b
+    p := fetch(e, a, SCRATCH)
+    store_word(e, p, 0, x[0])
+    store_word(e, p, 8, x[1])
+    release(e, a)
+}
+
+fn mark_words(e: *Emit, type: u32, offset: u64, ints: *u32) -> void {
+    t := &e.c.types
+    kind := t.kinds[type]
+    size := check_type_size(e.c, type)
+    if size == 0 or i32(kind) == TYPE_FLOAT {
+        return
+    }
+    if i32(kind) == TYPE_ARRAY {
+        elem := t.arg0[type]
+        step := check_type_size(e.c, elem)
+        {
+            k: u64 = 0
+            while k < size / step {
+                mark_words(e, elem, offset +% k *% step, ints)
+                k +%= 1
+            }
+        }
+        return
+    }
+    if i32(kind) == TYPE_STRUCT {
+        decl := t.arg0[type]
+        first := e.c.decls.members[decl]
+        {
+            m := first
+            while m < first +% e.c.decls.member_counts[decl] {
+                mark_words(e, e.c.members[m].type, offset +% check_member_offset(e.c, decl, m), ints)
+                m +%= 1
+            }
+        }
+        return
+    }
+    if check_is_flag_optional(e.c, type) {
+        payload := t.arg0[type]
+        mark_words(e, payload, offset, ints)
+        ints.* |= u32(1) << ((offset +% check_type_size(e.c, payload)) / 8)
+        return
+    }
+    {
+        w := offset / 8
+        while w <= (offset +% size -% 1) / 8 {
+            ints.* |= u32(1) << w
+            w +%= 1
+        }
+    }
+}
+
+fn words_class(e: *Emit, type: u32) -> u32 {
+    size := check_type_size(e.c, type)
+    if size > 16 {
+        return CLASS_MEMORY
+    }
+    ints: u32 = 0
+    mark_words(e, type, 0, &ints)
+    return u32((size +% 7) / 8 & 0xFFFFFFFF) | ints << 2
+}
+
+fn plain_slice(e: *Emit, type: u32) -> bool {
+    return i32(e.c.types.kinds[type]) == TYPE_SLICE
+}
+
+fn kind_class(e: *Emit, type: u32) -> u32 {
+    t := e.info[type]
+    if i32(t) & INFO_WIDE == INFO_WIDE {
+        return ARG_WIDE
+    }
+    if i32(t) & INFO_PAIR != 0 {
+        return if plain_slice(e, type) then ARG_PAIR else ARG_REFUSED
+    }
+    if i32(t) & INFO_MEMORY != 0 and i32(t) & INFO_UNSUPPORTED == 0 {
+        return ARG_STRUCT
+    }
+    if i32(t) & (INFO_MEMORY | INFO_UNSUPPORTED) != 0 {
+        return ARG_REFUSED
+    }
+    if check_is_flag_optional(e.c, type) or check_is_error_pair(e.c, type) {
+        return ARG_HALVES
+    }
+    return if jit_is_float(t) then ARG_FLOAT else ARG_INT
+}
+
+@noinline fn classify(e: *Emit, type: u32) -> u32 {
+    words := if i32(e.info[type]) & INFO_MEMORY != 0 then words_class(e, type) else 0
+    k := kind_class(e, type) | words << ARG_BITS
+    e.classes[type] = u8(k & 255)
+    return k
+}
+
+@inline fn type_class(e: *Emit, type: u32) -> u32 {
+    k := u32(e.classes[type])
+    return if k != NO_CLASS then k else classify(e, type)
+}
+
+fn arg_class(e: *Emit, type: u32) -> u32 {
+    return type_class(e, type) & (1 << ARG_BITS -% 1)
+}
+
+fn struct_class(e: *Emit, type: u32) -> u32 {
+    return type_class(e, type) >> ARG_BITS
+}
+
+fn word_is_int(cls: u32, k: u32) -> bool {
+    return cls >> (2 +% k) & 1 != 0
+}
+
+fn by_pointer(e: *Emit, type: u32) -> u32 {
+    return if struct_class(e, type) & CLASS_MEMORY != 0 then u32(1) else u32(0)
+}
+
+fn load_bytes(e: *Emit, d: u32, s: u32, offset: i32, n: u32) {
+    done: u32 = if n >= 8 then 8 else if n >= 4 then 4 else if n >= 2 then 2 else 1
+    op: u32 = if done == 1 then OP_MOVZX8 else if done == 2 then OP_MOVZX16 else OP_MOV_R_RM
+    rm(&e.as, 0, op, if done == 8 then u32(1) else u32(0), d, s, offset, false)
+    while done < n {
+        piece: u32 = if n -% done >= 2 then 2 else 1
+        rm(&e.as, 0, if piece == 2 then OP_MOVZX16 else OP_MOVZX8, 0, SCRATCH2, s, offset + bitcast(i32, done), false)
+        shift_imm(&e.as, SHIFT_SHL, 1, SCRATCH2, 8 *% done)
+        alu_rr(&e.as, ALU_OR, 1, d, SCRATCH2)
+        done +%= piece
+    }
+}
+
+fn store_bytes(e: *Emit, r: u32, base: u32, offset: i32, n: u32) {
+    if n == 8 or n == 4 {
+        rm(&e.as, 0, OP_MOV_RM_R, if n == 8 then u32(1) else u32(0), r, base, offset, false)
+        return
+    }
+    mov_rr(&e.as, 1, SCRATCH2, r)
+    {
+        done: u32 = 0
+        while done < n {
+            piece: u32 = if n -% done >= 4 then 4 else if n -% done >= 2 then 2 else 1
+            at := offset + bitcast(i32, done)
+            if piece == 4 {
+                rm(&e.as, 0, OP_MOV_RM_R, 0, SCRATCH2, base, at, false)
+            } else if piece == 2 {
+                rm(&e.as, PREFIX_16, OP_MOV_RM_R, 0, SCRATCH2, base, at, false)
+            } else {
+                rm(&e.as, 0, OP_MOV_RM_R8, 0, SCRATCH2, base, at, false)
+            }
+            done +%= piece
+            if done < n {
+                shift_imm(&e.as, SHIFT_SHR, 1, SCRATCH2, 8 *% piece)
+            }
+        }
+    }
+}
+
+fn move_words(e: *Emit, load: bool, type: u32, cls: u32, base: u32, offset: i32, ints: [*]u8, floats: [*]u8) {
+    size := u32(check_type_size(e.c, type) & 0xFFFFFFFF)
+    ni: u32 = 0
+    nf: u32 = 0
+    {
+        k: u32 = 0
+        while k < cls & CLASS_WORDS {
+            bytes := if size -% 8 *% k < 8 then size -% 8 *% k else 8
+            at := offset + bitcast(i32, 8 *% k)
+            if !word_is_int(cls, k) {
+                x := u32(floats[nf])
+                nf +%= 1
+                rm(&e.as, precision(bytes == 8), if load then OP_MOVSD_LOAD else OP_MOVSD_STORE, 0, x, base, at, false)
+            } else if load {
+                load_bytes(e, u32(ints[ni]), base, at, bytes)
+                ni +%= 1
+            } else {
+                store_bytes(e, u32(ints[ni]), base, at, bytes)
+                ni +%= 1
+            }
+            k +%= 1
+        }
+    }
+}
+
+fn inside_loop(e: *Emit) -> bool {
+    {
+        k: u32 = 0
+        while k < e.nopen {
+            if i32(e.open!![k].kind) == IR_LOOP {
+                return true
+            }
+            k +%= 1
+        }
+    }
+    return false
+}
+
+@noinline fn callback_address(e: *Emit, i: u32, type: u32, k: u32, decl: u32, n: *Native) {
+    if e.c.decls.bodies[decl] != NO_BODY {
+        d := result(e, i, e.info[type])
+        lea_absolute(&e.as, d, e.adapters!![k])
+        return
+    }
+    if n.entries!![decl] == 0 and !bind_c(e, n, decl) {
+        return
+    }
+
+    d := result(e, i, e.info[type])
+    load_absolute(&e.as, d, bitcast(u64, n.entries!! + decl))
+}
+
+@noinline fn c_global_address(e: *Emit, i: u32, type: u32, decl: u32, n: *Native) {
+    if n.entries!![decl] == 0 and !bind_c(e, n, decl) {
+        return
+    }
+    d := result(e, i, e.info[type])
+    load_absolute(&e.as, d, bitcast(u64, n.entries!! + decl))
+}
+
+fn plain_int(e: *Emit, type: u32) -> bool {
+    t := e.info[type]
+    return i32(t) & (INFO_MEMORY | INFO_PAIR | INFO_UNSUPPORTED) == 0 and !jit_is_float(t) and !check_is_flag_optional(e.c, type) and !check_is_error_pair(e.c, type)
+}
+
+fn plain_value(e: *Emit, type: u32) -> bool {
+    t := e.info[type]
+    return plain_int(e, type) or jit_is_float(t) and i32(t) & (INFO_MEMORY | INFO_UNSUPPORTED) == 0
+}
+
+fn select_unsupported(e: *Emit, type: u32) -> [*]u8 {
+    t := e.info[type]
+    return if i32(t) & INFO_WIDE == INFO_WIDE then NO_WIDE[0..].ptr else if i32(t) & INFO_VECTOR == INFO_VECTOR then NO_VECTORS[0..].ptr else if i32(t) & INFO_MEMORY != 0 then NO_MEMORY[0..].ptr else NO_PAIRS[0..].ptr
+}
+
+fn param_types(e: *Emit, decl: u32) -> [*]u32 {
+    return e.c.lists + e.c.types.arg0[e.c.decls.types[decl]]
+}
+
+fn first_class(e: *Emit, type: u32) -> u32 {
+    return if jit_is_float(e.info[type]) then ARG_FLOAT else ARG_INT
+}
+
+fn second_info(e: *Emit, type: u32) -> u8 {
+    return e.info[if check_is_flag_optional(e.c, type) then i32(TYPE_ID_BOOL) else TYPE_ID_ERROR]
+}
+
+fn passable(e: *Emit, type: u32) -> bool {
+    return arg_class(e, type) != ARG_REFUSED
+}
+
+fn place_arg(used: [*]u32, cls: u32) -> u32 {
+    if cls == ARG_PAIR or cls == ARG_WIDE {
+        if used[0] +% 2 <= INT_ARGS {
+            used[0] +%= 2
+            return used[0] -% 2
+        }
+        used[2] +%= 2
+        return STACK_ARG | (used[2] -% 2)
+    }
+    fl := cls == ARG_FLOAT
+    if used[if fl then 1 else 0] < (if fl then u32(FLOAT_ARGS) else INT_ARGS) {
+        used_old := used[if fl then 1 else 0]
+        used[if fl then 1 else 0] +%= 1
+        return used_old
+    }
+    used_old := used[2]
+    used[2] +%= 1
+    return STACK_ARG | used_old
+}
+
+@noinline fn place_struct(e: *Emit, used: [*]u32, type: u32) -> u32 {
+    sc := struct_class(e, type)
+    words := if sc & CLASS_MEMORY != 0 then u32((check_type_size(e.c, type) +% 7) / 8 & 0xFFFFFFFF) else sc & CLASS_WORDS
+    ints := bitcast(u32, i32(bits.count_ones(sc >> 2 & (u32(1) << (sc & CLASS_WORDS) -% 1))))
+    if sc & CLASS_MEMORY == 0 and used[0] +% ints <= INT_ARGS and used[1] +% words -% ints <= FLOAT_ARGS {
+        at := used[0] | used[1] << 8
+        used[0] +%= ints
+        used[1] +%= words -% ints
+        return at
+    }
+    used[2] +%= words
+    return STACK_ARG | (used[2] -% words)
+}
+
+@inline fn place_param(e: *Emit, used: [*]u32, type: u32, cls: u32) -> u32 {
+    return if cls == ARG_STRUCT then place_struct(e, used, type) else place_arg(used, cls)
+}
+
+@noinline fn push_struct(e: *Emit, word: u32, v: u32, type: u32) {
+    lea(&e.as, SCRATCH, RSP, bitcast(i32, 8 *% word))
+    s := fetch(e, v, SCRATCH2)
+    release(e, v)
+    copy_between(e, SCRATCH, s, check_type_size(e.c, type))
+}
+
+@noinline fn pass_struct(e: *Emit, at: u32, v: u32, type: u32) {
+    s := fetch(e, v, SCRATCH)
+    move_words(e, true, type, struct_class(e, type), s, 0, INT_ARG_REGS[0..].ptr + at & 255, FLOAT_ARG_REGS[0..].ptr + at >> 8)
+    release(e, v)
+}
+
+fn hidden_result(e: *Emit, fn_: u32) -> bool {
+    ret := u32(e.c.types.arg1[fn_] & 0xFFFFFFFF)
+    return i32(e.info[ret]) & INFO_MEMORY != 0 and by_pointer(e, ret) != 0
+}
+
+fn argument_info(e: *Emit, x: u32) -> u8 {
+    if x & IR_CONST != 0 {
+        return operand_info(e, x)
+    }
+    return e.info[e.ir.types[e.fn.first +% x]]
+}
+
+fn variadic_class(e: *Emit, x: u32) -> u32 {
+    return if jit_is_float(argument_info(e, x)) then ARG_FLOAT else ARG_INT
+}
+
+@noinline fn build_plan(e: *Emit, fn_: u32) -> u32 {
+    list := e.c.lists + e.c.types.arg0[fn_]
+    params := list + 1
+    at := e.nplans
+    e.plans = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.plans), &e.plans_cap, at +% PLAN_HEAD +% 2 *% list[0], mem.size_of(u32)))
+    plan := e.plans!! + at
+
+    first := (if e.c.types.arg1[fn_] & FN_C_CALL != 0 then u32(0) else FIRST_INT_ARG) +% (if hidden_result(e, fn_) then u32(1) else u32(0))
+    used: [3]u32 = .[first, 0, 0]
+    refused: u32 = 0
+    j: u32 = PLAN_HEAD
+    {
+        k: u32 = 0
+        while k < list[0] {
+            next424: {
+                cls := arg_class(e, params[k])
+                if cls == ARG_HALVES {
+                    half := first_class(e, params[k])
+                    plan[j] = half << PLAN_CLASS | place_arg(used[0..].ptr, half)
+                    j +%= 1
+                    plan[j] = ARG_INT << PLAN_CLASS | place_arg(used[0..].ptr, ARG_INT)
+                    j +%= 1
+                    break next424
+                }
+                if cls == ARG_REFUSED and refused == 0 {
+                    refused = k +% 1
+                }
+                place := place_param(e, used[0..].ptr, params[k], cls)
+                if cls == ARG_PAIR {
+                    plan[j] = ARG_INT << PLAN_CLASS | place
+                    j +%= 1
+                    plan[j] = ARG_INT << PLAN_CLASS | (place +% 1)
+                    j +%= 1
+                    break next424
+                }
+                plan[j] = cls << PLAN_CLASS | place
+                j +%= 1
+            }
+            k +%= 1
+        }
+    }
+
+    plan[PLAN_NAMED] = j -% PLAN_HEAD
+    plan[PLAN_INTS] = used[0]
+    plan[PLAN_FLOATS] = used[1]
+    plan[PLAN_STACK] = used[2]
+    plan[PLAN_REFUSED] = refused
+    e.nplans = at +% j
+    e.plan_at[fn_] = at
+    return at
+}
+
+fn plan_of(e: *Emit, decl: u32) -> [*]u32 {
+    fn_ := e.c.decls.types[decl]
+    at := e.plan_at[fn_]
+    if at == NO_VALUE {
+        at = build_plan(e, fn_)
+    }
+    return e.plans!! + at
+}
+
+@noinline fn variadic_stack(e: *Emit, plan: [*]u32, args: [*]u32) -> u32 {
+    used: [3]u32 = .[plan[PLAN_INTS], plan[PLAN_FLOATS], plan[PLAN_STACK]]
+    {
+        j := plan[PLAN_NAMED] +% 1
+        while j <= args[0] {
+            _ = place_arg(used[0..].ptr, variadic_class(e, args[j]))
+            j +%= 1
+        }
+    }
+    return used[2]
+}
+
+fn stack_args(e: *Emit, decl: u32, args: [*]u32) -> u32 {
+    plan := plan_of(e, decl)
+    if plan[PLAN_NAMED] >= args[0] {
+        return plan[PLAN_STACK]
+    }
+    return variadic_stack(e, plan, args)
+}
+
+fn store_arg(e: *Emit, at: u32, x: u32, info: u8, word: u32) {
+    fl := jit_is_float(info)
+    r := fetch(e, x, if fl then XMM15 else SCRATCH)
+    release(e, x)
+    to := bitcast(i32, 8 *% (at & ~u32(STACK_ARG) +% word))
+    if fl {
+        rm(&e.as, precision(bits_of(info) == 64), OP_MOVSD_STORE, 0, r, RSP, to, false)
+    } else {
+        rm(&e.as, 0, OP_MOV_RM_R, 1, r, RSP, to, false)
+    }
+}
+
+@noinline fn store_variadic(e: *Emit, args: [*]u32, j_in: u32, used: [*]u32) {
+    j := j_in
+    while j <= args[0] {
+        at := place_arg(used, variadic_class(e, args[j]))
+        if at & STACK_ARG != 0 {
+            store_arg(e, at, args[j], argument_info(e, args[j]), 0)
+        }
+        j +%= 1
+    }
+}
+
+@noinline fn move_variadic(e: *Emit, args: [*]u32, j_in: u32, used: [*]u32) {
+    j := j_in
+    while j <= args[0] {
+        cls := variadic_class(e, args[j])
+        at := place_arg(used, cls)
+        if at & STACK_ARG == 0 {
+            fl := cls == ARG_FLOAT
+            move_into(e, if fl then at else u32(INT_ARG_REGS[at]), args[j], fl)
+        }
+        j +%= 1
+    }
+}
+
+@noinline fn select_store_args(e: *Emit, plan: [*]u32, args: [*]u32) {
+    entries := plan + PLAN_HEAD
+    {
+        j: u32 = 1
+        while j <= plan[PLAN_NAMED] {
+            next428: {
+                p := entries[j -% 1]
+                if p & STACK_ARG == 0 {
+                    break next428
+                }
+                cls := p >> PLAN_CLASS & 7
+                word := p & PLAN_AT
+                if cls == ARG_STRUCT {
+                    push_struct(e, word, args[j], e.ir.types[e.fn.first +% args[j]])
+                } else if cls == ARG_WIDE {
+                    fetch_wide(e, args[j], SCRATCH, SCRATCH2)
+                    rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, 8 *% word), false)
+                    rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH2, RSP, bitcast(i32, 8 *% word +% 8), false)
+                } else {
+                    store_arg(e, word, args[j], operand_info(e, args[j]), 0)
+                }
+            }
+            j +%= 1
+        }
+    }
+    if plan[PLAN_NAMED] < args[0] {
+        used: [3]u32 = .[plan[PLAN_INTS], plan[PLAN_FLOATS], plan[PLAN_STACK]]
+        store_variadic(e, args, plan[PLAN_NAMED] +% 1, used[0..].ptr)
+    }
+}
+
+@inline fn pass_args(e: *Emit, plan: [*]u32, args: [*]u32) -> u32 {
+    entries := plan + PLAN_HEAD
+    {
+        j: u32 = 1
+        while j <= plan[PLAN_NAMED] {
+            next429: {
+                p := entries[j -% 1]
+                if p & STACK_ARG != 0 {
+                    break next429
+                }
+                cls := p >> PLAN_CLASS
+                at := p & PLAN_AT
+                if cls == ARG_INT {
+                    move_into(e, u32(INT_ARG_REGS[at]), args[j], false)
+                } else if cls == ARG_FLOAT {
+                    move_into(e, at, args[j], true)
+                } else if cls == ARG_STRUCT {
+                    pass_struct(e, at, args[j], e.ir.types[e.fn.first +% args[j]])
+                } else if cls == ARG_WIDE {
+                    fetch_wide(e, args[j], u32(INT_ARG_REGS[at]), u32(INT_ARG_REGS[at +% 1]))
+                }
+            }
+            j +%= 1
+        }
+    }
+    if plan[PLAN_NAMED] >= args[0] {
+        return plan[PLAN_FLOATS]
+    }
+    used: [3]u32 = .[plan[PLAN_INTS], plan[PLAN_FLOATS], plan[PLAN_STACK]]
+    move_variadic(e, args, plan[PLAN_NAMED] +% 1, used[0..].ptr)
+    return used[1]
+}
+
+@noinline fn halves_result(e: *Emit, i: u32, type: u32) {
+    t := e.info[type]
+    if jit_is_float(t) {
+        move_reg(&e.as, half_result(e, i, 0, t), 0, true)
+    } else {
+        mov_rr(&e.as, 1, half_result(e, i, 0, t), RAX)
+    }
+    mov_rr(&e.as, 1, half_result(e, i, 1, second_info(e, type)), RDX)
+}
+
+@inline fn select_call(e: *Emit, i: u32, type: u32, decl: u32, b: u32, n: *Native, ints: u32) {
+    args := e.ir.extra + e.fn.first_extra + b
+    plan := plan_of(e, decl)
+    if type != TYPE_ID_VOID and !passable(e, type) {
+        refuse(e, select_unsupported(e, type))
+        return
+    }
+    if ints == 0 and n.entries!![decl] == 0 and !bind_c(e, n, decl) {
+        return
+    }
+    if plan[PLAN_REFUSED] != 0 {
+        refuse(e, select_unsupported(e, param_types(e, decl)[plan[PLAN_REFUSED]]))
+        return
+    }
+
+    save_for_call(e, ~e.free_int & INT_POOL, false)
+    save_for_call(e, ~e.free_float & FLOAT_POOL, true)
+    hidden := if i32(e.info[type]) & INFO_MEMORY != 0 and by_pointer(e, type) != 0 then u32(1) else u32(0)
+    if plan[PLAN_STACK] != 0 or plan[PLAN_NAMED] < args[0] {
+        select_store_args(e, plan, args)
+    }
+    floats := pass_args(e, plan, args)
+    if ints != 0 and (e.called or inside_loop(e)) {
+        rm(&e.as, 0, OP_MOV_R_RM, 1, if hidden != 0 then RSI else RDI, RBP, -8, false)
+        e.context_saved = true
+    } else if ints != 0 and hidden != 0 {
+        mov_rr(&e.as, 1, RSI, RDI)
+    }
+    if hidden != 0 {
+        sp_address(&e.as, RDI, e.slot_offsets!![args[args[0] +% 1]])
+    }
+    if ints == 0 and e.c.types.arg1[e.c.decls.types[decl]] & FN_VARIADIC != 0 {
+        mov_imm(&e.as, RAX, u64(floats), 0)
+    }
+    e.called = true
+    call_through(&e.as, bitcast(u64, n.entries!! + decl))
+
+    if type == TYPE_ID_VOID {
+        return
+    }
+    t := e.info[type]
+    if is_wide(t) {
+        keep_wide(e, i, t, RAX, RDX)
+        return
+    }
+    if i32(t) & INFO_MEMORY != 0 {
+        cls := struct_class(e, type)
+        if cls & CLASS_MEMORY == 0 {
+            move_words(e, false, type, cls, RSP, bitcast(i32, e.slot_offsets!![args[args[0] +% 1]]), INT_RESULTS[0..].ptr, FLOAT_RESULTS[0..].ptr)
+        }
+        return
+    }
+    if i32(t) & INFO_PAIR != 0 {
+        mov_rr(&e.as, 1, half_result(e, i, 0, t), RAX)
+        mov_rr(&e.as, 1, half_result(e, i, 1, e.info[TYPE_ID_I64]), RDX)
+        return
+    }
+    if check_is_flag_optional(e.c, type) or check_is_error_pair(e.c, type) {
+        halves_result(e, i, type)
+        return
+    }
+    d := result(e, i, t)
+    if ints == 0 and !jit_is_float(t) {
+        take_from_c(e, t, d, RAX)
+        return
+    }
+    move_reg(&e.as, d, if jit_is_float(t) then 0 else RAX, jit_is_float(t))
+}
+
+@noinline fn load_pair(e: *Emit, i: u32, p: u32, t: u8) {
+    d0 := half_result(e, i, 0, t)
+    d1 := half_result(e, i, 1, e.info[TYPE_ID_I64])
+    if d0 == p {
+        rm(&e.as, 0, OP_MOV_R_RM, 1, d1, p, 8, false)
+        rm(&e.as, 0, OP_MOV_R_RM, 1, d0, p, 0, false)
+        return
+    }
+    rm(&e.as, 0, OP_MOV_R_RM, 1, d0, p, 0, false)
+    rm(&e.as, 0, OP_MOV_R_RM, 1, d1, p, 8, false)
+}
+
+@noinline fn hold_struct(e: *Emit, i: u32, a: u32) {
+    if u32(e.regs[a]) != NO_REG {
+        _ = take_over(e, a, i, INFO_MEMORY | 3)
+        return
+    }
+    e.spills[i] = e.spills[a]
+    e.vinfo[i] = INFO_MEMORY | 3
+}
+
+@noinline fn load_flagged(e: *Emit, i: u32, p: u32, type: u32) {
+    t := e.info[type]
+    size := bitcast(i32, u32(check_type_size(e.c, e.c.types.arg0[type]) & 0xFFFFFFFF))
+    d0 := half_result(e, i, 0, t)
+    d1 := half_result(e, i, 1, e.info[TYPE_ID_BOOL])
+    if !jit_is_float(t) and d0 == p {
+        rm(&e.as, 0, OP_MOVZX8, 0, d1, p, size, false)
+        load_value(e, t, d0, p, 0)
+        return
+    }
+    load_value(e, t, d0, p, 0)
+    rm(&e.as, 0, OP_MOVZX8, 0, d1, p, size, false)
+}
+
+fn select_load_at(e: *Emit, i: u32, type: u32, a: u32) {
+    t := e.info[type]
+    pair := plain_slice(e, type)
+    cls := arg_class(e, type)
+    if cls == ARG_REFUSED {
+        refuse(e, select_unsupported(e, type))
+        return
+    }
+    if cls == ARG_STRUCT {
+        hold_struct(e, i, a)
+        return
+    }
+    if cls == ARG_HALVES and !check_is_flag_optional(e.c, type) {
+        refuse(e, NO_PAIRS[0..].ptr)
+        return
+    }
+    p := fetch(e, a, SCRATCH)
+    release(e, a)
+    if pair {
+        load_pair(e, i, p, t)
+        return
+    }
+    if cls == ARG_HALVES {
+        load_flagged(e, i, p, type)
+        return
+    }
+    load_value(e, t, result(e, i, t), p, 0)
+}
+
+fn select_store_at(e: *Emit, type: u32, a: u32, b: u32) {
+    t := e.info[type]
+    if !plain_value(e, type) {
+        refuse(e, NO_MEMORY[0..].ptr)
+        return
+    }
+    if jit_is_float(t) {
+        r := fetch(e, b, XMM15)
+        p := fetch(e, a, SCRATCH)
+        store_value(e, t, r, p, 0)
+        release(e, a)
+        release(e, b)
+        return
+    }
+    p := fetch(e, a, SCRATCH)
+    r := fetch(e, b, SCRATCH2)
+    store_value(e, t, r, p, 0)
+    release(e, a)
+    release(e, b)
+}
+
+fn prefetch_at(e: *Emit, a: u32) {
+    p := fetch(e, a, SCRATCH)
+    rm(&e.as, 0, OP_PREFETCH, 0, 1, p, 0, false)
+    release(e, a)
+}
+
+@noinline fn select_open_switch(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
+    t := e.info[type]
+    w := width(t)
+    mask: u64 = if w != 0 then 0xFFFFFFFFFFFFFFFF else 0xFFFFFFFF
+    x := e.ir.extra + e.fn.first_extra + b
+    n := x[0]
+    fallback := x[1]
+    r := fetch(e, a, SCRATCH)
+    release(e, a)
+    spill_all(e)
+    mov_rr(&e.as, 1, SCRATCH, r)
+
+    o := Open.{
+        .target = i,
+        .first_branch = e.nbranches,
+        .first_arm = e.narms,
+        .table = NO_VALUE,
+        .stub = NO_VALUE,
+        .kind = IR_SWITCH,
+        .result = NO_REG,
+    }
+    e.ranges = bitcast(?[*]Range, jit_grow(bitcast(?[*]u8, e.ranges), &e.ranges_cap, n +% 1, mem.size_of(Range)))
+    count: u64 = 0
+    for k in 0..n {
+        v := x + 2 + 5 *% k
+        range := Range.{
+            .lo = u64(v[0]) | u64(v[1]) << 32,
+            .hi = u64(v[2]) | u64(v[3]) << 32,
+            .target = v[4],
+        }
+        e.ranges!![k] = range
+        count +%= (range.hi -% range.lo) & mask +% 1
+    }
+
+    span := if n != 0 then (e.ranges!![n -% 1].hi -% e.ranges!![0].lo) & mask +% 1 else 0
+    if n >= 4 and span != 0 and span <= 8 *% u64(n) and 10 *% count >= 4 *% span {
+        o.min = e.ranges!![0].lo
+        o.span = u32(span & 0xFFFFFFFF)
+        subtract_value(e, SCRATCH2, SCRATCH, o.min, w)
+        compare_value(e, SCRATCH2, span -% 1, w)
+        branch_to(e, CC_A, fallback, TRAP_UNREACHABLE)
+        disp := lea_rip(&e.as, SCRATCH)
+        load_entry(&e.as, SCRATCH2, SCRATCH, SCRATCH2)
+        alu_rr(&e.as, ALU_ADD, 1, SCRATCH, SCRATCH2)
+        jump_reg(&e.as, SCRATCH)
+        o.table = here(&e.as)
+        rel := o.table -% (disp +% 4)
+        mem.unaligned_store(e.as.code!! + disp, rel)
+        _ = memset(e.as.at, 0, 4 *% span)
+        e.as.at = e.as.at!! + 4 *% span
+        if count < span and fallback == NO_VALUE {
+            o.stub = here(&e.as)
+            branch_to(e, JUMP, NO_VALUE, TRAP_UNREACHABLE)
+        }
+    } else {
+        search(e, SCRATCH, t, e.ranges, n, fallback, TRAP_UNREACHABLE)
+    }
+
+    e.arm_at = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.arm_at), &e.arms_cap, e.narms +% 1, mem.size_of(u32)))
+    narms_old := e.narms
+    e.narms +%= 1
+    e.arm_at!![narms_old] = here(&e.as)
+    e.open = bitcast(?[*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen +% 1, mem.size_of(Open)))
+    e.open!![e.nopen] = o
+    e.nopen +%= 1
+}
+
+@noinline fn finish_switch(e: *Emit, o: *Open) {
+    arms := e.arm_at!! + o.first_arm
+    {
+        k := o.first_branch
+        while k < e.nbranches {
+            patch_one(&e.as, e.branches!![k].at, arms[e.branches!![k].target])
+            k +%= 1
+        }
+    }
+    if o.table != NO_VALUE {
+        x := e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first +% o.target]
+        fallback := if x[1] == NO_VALUE then o.stub else arms[x[1]]
+        entry := fallback -% o.table
+        {
+            k: u32 = 0
+            while k < o.span {
+                mem.unaligned_store(e.as.code!! + o.table + 4 *% k, entry)
+                k +%= 1
+            }
+        }
+        {
+            k: u32 = 0
+            while k < x[0] {
+                v := x + 2 + 5 *% k
+                lo := u32((u64(v[0]) | u64(v[1]) << 32 -% o.min) & 0xFFFFFFFF)
+                hi := u32((u64(v[2]) | u64(v[3]) << 32 -% o.min) & 0xFFFFFFFF)
+                entry = arms[v[4]] -% o.table
+                {
+                    m := lo
+                    while m <= hi {
+                        mem.unaligned_store(e.as.code!! + o.table + 4 *% m, entry)
+                        m +%= 1
+                    }
+                }
+                k +%= 1
+            }
+        }
+    }
+    e.nbranches = o.first_branch
+    e.narms = o.first_arm
+}
+
+fn outgoing_bytes(e: *Emit) -> u32 {
+    fn_ := e.fn
+    if !fn_.passes_memory and fn_.most_words +% FIRST_INT_ARG <= INT_ARGS {
+        return 0
+    }
+    most: u32 = 0
+    {
+        i: u32 = 0
+        while i < fn_.count {
+            next435: {
+                at := fn_.first +% i
+                if i32(u8(bitcast(u32, i32(e.ir.kinds[at]) - IR_CALL) & 255)) > IR_CALL_C - IR_CALL {
+                    break next435
+                }
+                n := stack_args(e, e.ir.as[at], e.ir.extra + fn_.first_extra + e.ir.bs[at])
+                if n > most {
+                    most = n
+                }
+            }
+            i +%= 1
+        }
+    }
+    return 8 *% most
+}
+
+fn keep_slot(e: *Emit, s: u32, at: u32, fixed: u32, kept: *u32, room: *u32) {
+    if room.* == 0 or at & STACK_ARG != 0 {
+        return
+    }
+    r := u32(INT_ARG_REGS[at])
+    w := e.slots[s].weight
+    if fixed >> r & 1 == 0 and w != 0 and w != WEIGHT_ADDRESSED {
+        e.slot_regs!![s] = u8(r & 255)
+        kept.* |= u32(1) << r
+        room.* -%= 1
+    }
+}
+
+fn keep_params(e: *Emit) -> u32 {
+    fn_ := e.fn
+    slots := e.slots
+    fixed := (if fn_.fixed_ops & (FIXED_DIVIDE | FIXED_PRODUCT) != 0 then u32(4) else 0) | (if fn_.fixed_ops & FIXED_SHIFT != 0 and e.features & CPU_BMI2 == 0 then u32(2) else 0)
+    kept: u32 = 0
+    room: u32 = KEPT_PARAMS
+    used: [3]u32 = .[
+        FIRST_INT_ARG +% (if hidden_result(e, e.c.decls.types[fn_.decl]) then u32(1) else u32(0)), 0,
+        0,
+    ]
+    {
+        p: u32 = 0
+        while p < fn_.nparams and room != 0 {
+            next436: {
+                type := slots[p].type
+                cls := arg_class(e, type)
+                if cls == ARG_REFUSED {
+                    break
+                }
+                if cls == ARG_HALVES {
+                    first := first_class(e, type)
+                    at := place_arg(used[0..].ptr, first)
+                    if first == ARG_INT {
+                        keep_slot(e, p, at, fixed, &kept, &room)
+                    }
+                    p +%= 1
+                    keep_slot(e, p, place_arg(used[0..].ptr, ARG_INT), fixed, &kept, &room)
+                    break next436
+                }
+                at := place_param(e, used[0..].ptr, type, cls)
+                if cls == ARG_INT or cls == ARG_PAIR {
+                    keep_slot(e, p, at, fixed, &kept, &room)
+                }
+                if cls == ARG_PAIR {
+                    p +%= 1
+                    keep_slot(e, p, at +% 1, fixed, &kept, &room)
+                }
+            }
+            p +%= 1
+        }
+    }
+    return kept
+}
+
+fn pin_locals(e: *Emit) {
+    fn_ := e.fn
+    slots := e.ir.slots + fn_.first_slot
+    e.slot_regs = jit_grow(e.slot_regs, &e.slot_regs_cap, fn_.nslots +% 1, mem.size_of(u8))
+    _ = memset(e.slot_regs, NO_REG, u64(fn_.nslots))
+    e.saved_int = 0
+    e.saved_float = 0
+    e.by_ref = 0
+    e.slots = slots
+
+    cheap: u32 = if fn_.calls == 0 then 128 else 0
+    kept := if fn_.calls == 0 then keep_params(e) else 0
+    counted: [2]u32 = undefined
+    assignable: [2]u32 = undefined
+    collect_pins(e, 0, counted[0..].ptr, assignable[0..].ptr)
+    callee: u32 = CALLEE_INT
+    if assignable[0] > bitcast(u32, i32(bits.count_ones(cheap | callee))) {
+        pin_by_weight(e, false, e.pins, assignable[0], cheap, callee)
+    } else {
+        pin_in_order(e, false, e.pins, assignable[0], cheap, callee)
+    }
+    e.pinned_int = e.saved_int | kept
+    e.free_int &= ~kept
+    e.pinned_float = 0
+    e.free_callee_int = CALLEE_INT & ~e.saved_int
+    e.free_callee_float = 0
+    if fn_.calls != 0 {
+        return
+    }
+    floats := e.pins!! + fn_.nslots
+    if assignable[1] > bitcast(u32, i32(bits.count_ones(FLOAT_PINS))) {
+        pin_by_weight(e, true, floats, assignable[1], FLOAT_PINS, 0)
+    } else {
+        pin_in_order(e, true, floats, assignable[1], FLOAT_PINS, 0)
+    }
+    {
+        k: u32 = 0
+        while k < assignable[1] {
+            h := e.slot_regs!![floats[k]]
+            e.pinned_float |= if u32(h) != NO_REG then u32(1) << (i32(h) - 32) else 0
+            k +%= 1
+        }
+    }
+    e.free_float &= ~e.pinned_float
+}
+
+fn param_address(e: *Emit, i: u32, p: u32, info: u8) {
+    _ = i
+    _ = p
+    _ = info
+    refuse(e, NO_MEMORY[0..].ptr)
+}
+
+fn receive_param(e: *Emit, p: u32, at: u32, fl: bool) {
+    slots := e.slots
+    info := e.info[slots[p].type]
+    in_reg := at & STACK_ARG == 0
+    from := bitcast(i32, 16 +% 8 *% (at & ~u32(STACK_ARG)))
+    h := e.slot_regs!![p]
+    if u32(h) == NO_REG and slots[p].weight == 0 {
+        return
+    }
+    if fl {
+        r := at
+        if !in_reg {
+            e.wide_record = true
+            r = if u32(h) != NO_REG then u32(h) & 31 else XMM15
+            rm(&e.as, precision(bits_of(info) == 64), OP_MOVSD_LOAD, 0, r, RBP, from, false)
+        }
+        if u32(h) != NO_REG {
+            move_reg(&e.as, u32(h) & 31, r, true)
+        } else {
+            store_typed(&e.as, info, r, e.slot_offsets!![p])
+        }
+        return
+    }
+    if in_reg and u32(h) == NO_REG {
+        store_typed(&e.as, info, u32(INT_ARG_REGS[at]), e.slot_offsets!![p])
+        return
+    }
+    if in_reg {
+        take_from_c(e, info, u32(h), u32(INT_ARG_REGS[at]))
+        return
+    }
+    e.wide_record = true
+    r := if u32(h) != NO_REG then u32(h) else SCRATCH
+    rm(&e.as, 0, OP_MOV_R_RM, 1, r, RBP, from, false)
+    if u32(h) == NO_REG {
+        store_typed(&e.as, info, r, e.slot_offsets!![p])
+    } else {
+        take_from_c(e, info, r, r)
+    }
+}
+
+@noinline fn receive_wide(e: *Emit, p: u32, at: u32) {
+    if e.slots[p].weight == 0 {
+        return
+    }
+    to := bitcast(i32, e.slot_offsets!![p])
+    for w in u32(0)..2 {
+        r: u32 = SCRATCH
+        if at & STACK_ARG != 0 {
+            e.wide_record = true
+            rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RBP, bitcast(i32, 16 +% 8 *% (at & ~u32(STACK_ARG) +% w)), false)
+        } else {
+            r = u32(INT_ARG_REGS[at +% w])
+        }
+        rm(&e.as, 0, OP_MOV_RM_R, 1, r, RSP, to + 8 * bitcast(i32, w), false)
+    }
+}
+
+@noinline fn receive_struct(e: *Emit, p: u32, at: u32) {
+    slot := &e.slots[p]
+    if slot.weight == 0 {
+        return
+    }
+    to := bitcast(i32, e.slot_offsets!![p])
+    if at & STACK_ARG != 0 {
+        e.wide_record = true
+        lea(&e.as, SCRATCH2, RBP, bitcast(i32, 16 +% 8 *% (at & ~u32(STACK_ARG))))
+        lea(&e.as, SCRATCH, RSP, to)
+        copy_between(e, SCRATCH, SCRATCH2, check_type_size(e.c, slot.type))
+        return
+    }
+    move_words(e, false, slot.type, struct_class(e, slot.type), RSP, to, INT_ARG_REGS[0..].ptr + at & 255, FLOAT_ARG_REGS[0..].ptr + at >> 8)
+}
+
+fn begin_function(e: *Emit, code: [*]u8) {
+    fn_ := e.fn
+    _ = memset(bitcast(?[*]u8, code), OP_INT3, PROLOGUE_BYTES)
+    e.as.at = code + PROLOGUE_BYTES
+    hidden := if e.result_at != NO_VALUE then u32(1) else u32(0)
+    if hidden != 0 {
+        rm(&e.as, 0, OP_MOV_RM_R, 1, RDI, RSP, bitcast(i32, e.result_at), false)
+        if fn_.calls != 0 {
+            mov_rr(&e.as, 1, RDI, RSI)
+        }
+    }
+
+    slots := e.slots
+    used: [3]u32 = .[FIRST_INT_ARG +% hidden, 0, 0]
+    {
+        p: u32 = 0
+        while p < fn_.nparams {
+            next439: {
+                type := slots[p].type
+                cls := arg_class(e, type)
+                if cls == ARG_REFUSED {
+                    refuse(e, select_unsupported(e, type))
+                    return
+                }
+                if cls == ARG_HALVES {
+                    first := first_class(e, type)
+                    receive_param(e, p, place_arg(used[0..].ptr, first), first == ARG_FLOAT)
+                    p +%= 1
+                    receive_param(e, p, place_arg(used[0..].ptr, ARG_INT), false)
+                    break next439
+                }
+                at := place_param(e, used[0..].ptr, type, cls)
+                if cls == ARG_STRUCT {
+                    receive_struct(e, p, at)
+                    break next439
+                }
+                if cls == ARG_WIDE {
+                    receive_wide(e, p, at)
+                    break next439
+                }
+                receive_param(e, p, at, cls == ARG_FLOAT)
+                if cls == ARG_PAIR {
+                    p +%= 1
+                    receive_param(e, p, at +% 1, false)
+                }
+            }
+            p +%= 1
+        }
+    }
+}
+
+fn select_store_local(e: *Emit, type: u32, slot: u32, b: u32) {
+    t := e.info[type]
+    imm: i32 = 0
+    if !jit_is_float(t) and imm_operand(e, b, width(t), &imm) {
+        store_imm(&e.as, t, imm, e.slot_offsets!![slot])
+        return
+    }
+    r := fetch(e, b, if jit_is_float(t) then XMM15 else SCRATCH)
+    release(e, b)
+    store_typed(&e.as, t, r, e.slot_offsets!![slot])
+}
+
+@noinline fn return_struct(e: *Emit, type: u32, a: u32) {
+    cls := struct_class(e, type)
+    if cls & CLASS_MEMORY != 0 {
+        s := fetch(e, a, SCRATCH2)
+        release(e, a)
+        rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, e.result_at), false)
+        copy_between(e, SCRATCH, s, check_type_size(e.c, type))
+        rm(&e.as, 0, OP_MOV_R_RM, 1, RAX, RSP, bitcast(i32, e.result_at), false)
+        return
+    }
+    s := fetch(e, a, SCRATCH)
+    if s == RAX or s == RDX {
+        mov_rr(&e.as, 1, SCRATCH, s)
+        s = SCRATCH
+    }
+    release(e, a)
+    move_words(e, true, type, cls, s, 0, INT_RESULTS[0..].ptr, FLOAT_RESULTS[0..].ptr)
+}
+
+fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
+    _ = b
+    if type == TYPE_ID_VOID {
+        return
+    }
+    if plain_slice(e, type) {
+        move_pair(e, RAX, RDX, a, b)
+        return
+    }
+    if check_is_flag_optional(e.c, type) or check_is_error_pair(e.c, type) {
+        move_halves(e, type, if jit_is_float(e.info[type]) then 0 else RAX, RDX, a, b)
+        return
+    }
+    if arg_class(e, type) == ARG_STRUCT {
+        return_struct(e, type, a)
+        return
+    }
+    if !passable(e, type) {
+        refuse(e, select_unsupported(e, type))
+        return
+    }
+    fl := jit_is_float(e.info[type])
+    move_into(e, if fl then 0 else RAX, a, fl)
+}
+
+fn take_xmm(e: *Emit) -> u32 {
+    return take_reg(e, true)
+}
+
+fn give_xmm(e: *Emit, r: u32) {
+    e.free_float |= u32(1) << r
+}
+
+fn spread_lane(lane_in: u64, scale: u32) -> u64 {
+    lane := lane_in
+    {
+        bits := u32(8) << scale
+        while bits < 64 {
+            lane |= lane << bits
+            bits *%= 2
+        }
+    }
+    return lane
+}
+
+fn lane_constant(e: *Emit, d: u32, t: u8, bits: u64) {
+    scale := bitcast(u32, i32(t) & INFO_SCALE)
+    ones := if scale == 3 then ~u64(0) else u64(1) << (u32(8) << scale) -% 1
+    lane := bits & ones
+    if lane == 0 {
+        sse(&e.as, OP_PXOR, d, d)
+        return
+    }
+    if lane == ones {
+        sse(&e.as, LANE_EQ[0], d, d)
+        return
+    }
+    load_literal(&e.as, d, spread_lane(lane, scale), true)
+    sse(&e.as, OP_PUNPCKLQDQ, d, d)
+}
+
+fn wide_constant(e: *Emit, d: u32, lo: u64, hi: u64) {
+    if (lo == 0 or lo == ~u64(0)) and hi == lo {
+        sse(&e.as, if lo != 0 then LANE_EQ[0] else OP_PXOR, d, d)
+        return
+    }
+    home := new_home(e)
+    mov_imm(&e.as, SCRATCH, lo, 1)
+    rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, home), false)
+    mov_imm(&e.as, SCRATCH, hi, 1)
+    rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, home) + 8, false)
+    load_vector(&e.as, d, RSP, bitcast(i32, home))
+    release_home(e, home)
+}
+
+fn fetch_lanes(e: *Emit, x: u32, scratch: u32) -> u32 {
+    if x & IR_CONST != 0 {
+        t := operand_info(e, x)
+        if is_wide(t) {
+            wide_constant(e, scratch, jit_constant_bits(e, x), constant_high(e, x))
+        } else {
+            lane_constant(e, scratch, t, jit_constant_bits(e, x))
+        }
+        return scratch
+    }
+    home := e.spills[x]
+    if home == NO_VALUE {
+        return LANES
+    }
+    load_vector(&e.as, scratch, RSP, bitcast(i32, home))
+    release_home(e, home)
+    return scratch
+}
+
+fn move_lanes(e: *Emit, d: u32, x: u32) {
+    r := fetch_lanes(e, x, d)
+    if r != d {
+        move_reg(&e.as, d, r, true)
+    }
+}
+
+fn keep_lanes(e: *Emit, v: u32) {
+    if reads_lanes_next(e, v) {
+        e.spills[v] = NO_VALUE
+        return
+    }
+    home := new_home(e)
+    store_vector(&e.as, LANES, RSP, bitcast(i32, home))
+    e.spills[v] = home
+}
+
+fn both_lanes(e: *Emit, a: u32, b: u32) {
+    if b & IR_CONST == 0 and e.spills[b] == NO_VALUE {
+        move_reg(&e.as, XMM15, LANES, true)
+        move_lanes(e, LANES, a)
+        return
+    }
+    move_lanes(e, LANES, a)
+    move_lanes(e, XMM15, b)
+}
+
+fn not_lanes(e: *Emit) {
+    sse(&e.as, LANE_EQ[0], XMM15, XMM15)
+    sse(&e.as, OP_PXOR, LANES, XMM15)
+}
+
+fn shift_imm_lanes(e: *Emit, scale: u32, ext: u32, x: u32, count: u32) {
+    sse_imm(&e.as, PREFIX_16, LANE_SHIFT_IMM[scale], ext, x, count)
+}
+
+fn multiply_bytes(e: *Emit) {
+    t := take_xmm(e)
+    move_reg(&e.as, t, LANES, true)
+    sse(&e.as, OP_PMULLW, t, XMM15)
+    shift_imm_lanes(e, 1, SHIFT_LANES_LEFT, t, 8)
+    shift_imm_lanes(e, 1, SHIFT_LANES_RIGHT, t, 8)
+    shift_imm_lanes(e, 1, SHIFT_LANES_RIGHT, LANES, 8)
+    shift_imm_lanes(e, 1, SHIFT_LANES_RIGHT, XMM15, 8)
+    sse(&e.as, OP_PMULLW, LANES, XMM15)
+    shift_imm_lanes(e, 1, SHIFT_LANES_LEFT, LANES, 8)
+    sse(&e.as, OP_POR, LANES, t)
+    give_xmm(e, t)
+}
+
+fn multiply_quads(e: *Emit) {
+    ha := new_home(e)
+    hb := new_home(e)
+    store_vector(&e.as, LANES, RSP, bitcast(i32, ha))
+    store_vector(&e.as, XMM15, RSP, bitcast(i32, hb))
+    {
+        k: i32 = 0
+        while k < 16 {
+            rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, ha) + k, false)
+            rm(&e.as, 0, OP_IMUL, 1, SCRATCH, RSP, bitcast(i32, hb) + k, false)
+            rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, ha) + k, false)
+            k += 8
+        }
+    }
+    load_vector(&e.as, LANES, RSP, bitcast(i32, ha))
+    release_home(e, ha)
+    release_home(e, hb)
+}
+
+fn compare_kernel(e: *Emit, kind: u8, t: u8) {
+    scale := bitcast(u32, i32(t) & INFO_SCALE)
+    if i32(kind) == IR_EQ or i32(kind) == IR_NE {
+        sse(&e.as, LANE_EQ[scale], LANES, XMM15)
+    } else {
+        if !is_signed(t) {
+            bias := take_xmm(e)
+            lane_constant(e, bias, t, u64(1) << (u32(8) << scale -% 1))
+            sse(&e.as, OP_PXOR, LANES, bias)
+            sse(&e.as, OP_PXOR, XMM15, bias)
+            give_xmm(e, bias)
+        }
+        if i32(kind) == IR_LT or i32(kind) == IR_GE {
+            sse(&e.as, LANE_GT[scale], XMM15, LANES)
+            move_reg(&e.as, LANES, XMM15, true)
+        } else {
+            sse(&e.as, LANE_GT[scale], LANES, XMM15)
+        }
+    }
+    if i32(kind) == IR_NE or i32(kind) == IR_LE or i32(kind) == IR_GE {
+        not_lanes(e)
+    }
+}
+
+fn lane_kernel(e: *Emit, kind: u8, t: u8) {
+    scale := bitcast(u32, i32(t) & INFO_SCALE)
+    sw442: switch i32(kind) {
+        IR_ADD_WRAP => {
+            sse(&e.as, LANE_ADD[scale], LANES, XMM15)
+        }
+        IR_SUB_WRAP => {
+            sse(&e.as, LANE_SUB[scale], LANES, XMM15)
+        }
+        IR_AND => {
+            sse(&e.as, OP_PAND, LANES, XMM15)
+        }
+        IR_OR => {
+            sse(&e.as, OP_POR, LANES, XMM15)
+        }
+        IR_XOR => {
+            sse(&e.as, OP_PXOR, LANES, XMM15)
+        }
+        IR_MUL_WRAP => {
+            if scale == 0 {
+                multiply_bytes(e)
+            } else if scale == 3 {
+                multiply_quads(e)
+            } else {
+                sse(&e.as, if scale == 1 then OP_PMULLW else OP_PMULLD, LANES, XMM15)
+            }
+        }
+        IR_LOOKUP => {
+            {
+                r := take_xmm(e)
+                lane_constant(e, r, e.info[TYPE_ID_U8], 112)
+                sse(&e.as, OP_PADDUSB, r, XMM15)
+                sse(&e.as, OP_PSHUFB, LANES, r)
+                give_xmm(e, r)
+                break sw442
+            }
+        }
+        _ => {
+            compare_kernel(e, kind, t)
+        }
+    }
+}
+
+fn shift_bytes(e: *Emit, kind: u8, arith: bool, constant: bool, count: u32) {
+    t := take_xmm(e)
+    move_reg(&e.as, t, LANES, true)
+    sse(&e.as, OP_PUNPCKLBW, LANES, LANES)
+    sse(&e.as, OP_PUNPCKHBW, t, t)
+    widen: u32 = if arith then SHIFT_LANES_ARITH else SHIFT_LANES_RIGHT
+    shift_imm_lanes(e, 1, widen, LANES, 8)
+    shift_imm_lanes(e, 1, widen, t, 8)
+    ext := if i32(kind) == IR_SHL then SHIFT_LANES_LEFT else widen
+    op := if i32(kind) == IR_SHL then LANE_SLL[1] else if arith then LANE_SRA[1] else LANE_SRL[1]
+    for k in u32(0)..2 {
+        r := if k != 0 then t else LANES
+        if constant {
+            shift_imm_lanes(e, 1, ext, r, count)
+        } else {
+            sse(&e.as, op, r, XMM15)
+        }
+        if i32(kind) == IR_SHL {
+            shift_imm_lanes(e, 1, SHIFT_LANES_LEFT, r, 8)
+            shift_imm_lanes(e, 1, SHIFT_LANES_RIGHT, r, 8)
+        }
+    }
+    sse(&e.as, if arith then OP_PACKSSWB else OP_PACKUSWB, LANES, t)
+    give_xmm(e, t)
+}
+
+fn shift_kernel(e: *Emit, kind: u8, t: u8, constant: bool, count: u32) {
+    scale := bitcast(u32, i32(t) & INFO_SCALE)
+    arith := i32(kind) == IR_SHR and is_signed(t)
+    if scale == 0 {
+        shift_bytes(e, kind, arith, constant, count)
+        return
+    }
+    sign: u32 = NO_REG
+    if arith and scale == 3 {
+        sign = take_xmm(e)
+        sse(&e.as, OP_PXOR, sign, sign)
+        sse(&e.as, LANE_GT[3], sign, LANES)
+        sse(&e.as, OP_PXOR, LANES, sign)
+        arith = false
+    }
+    ext: u32 = if i32(kind) == IR_SHL then SHIFT_LANES_LEFT else if arith then SHIFT_LANES_ARITH else SHIFT_LANES_RIGHT
+    if constant {
+        shift_imm_lanes(e, scale, ext, LANES, count)
+    } else {
+        sse(&e.as, if i32(kind) == IR_SHL then LANE_SLL[scale] else if arith then LANE_SRA[scale] else LANE_SRL[scale], LANES, XMM15)
+    }
+    if sign != NO_REG {
+        sse(&e.as, OP_PXOR, LANES, sign)
+        give_xmm(e, sign)
+    }
+}
+
+fn count_lanes(e: *Emit, b: u32, bits: u32, count: *u32) -> bool {
+    if b & IR_CONST != 0 {
+        count.* = u32(jit_constant_bits(e, b) & 0xFFFFFFFF)
+        return true
+    }
+    move_to_xmm(&e.as, 1, XMM15, wide_count(e, b, bits, SCRATCH))
+    return false
+}
+
+fn top_bits_kernel(e: *Emit, scale: u32, r: u32, d: u32) {
+    switch scale {
+        0 => {
+            rr(&e.as, PREFIX_16, OP_PMOVMSKB, 0, d, r, false)
+        }
+        1 => {
+            if r != XMM15 {
+                move_reg(&e.as, XMM15, r, true)
+            }
+            sse(&e.as, OP_PACKSSWB, XMM15, XMM15)
+            rr(&e.as, PREFIX_16, OP_PMOVMSKB, 0, d, XMM15, false)
+            extend(&e.as, 8, false, d, d)
+        }
+        2 => {
+            rr(&e.as, 0, OP_MOVMSK, 0, d, r, false)
+        }
+        _ => {
+            rr(&e.as, PREFIX_16, OP_MOVMSK, 0, d, r, false)
+        }
+    }
+}
+
+fn splat_lanes(e: *Emit, scale: u32, a: u32) {
+    r := fetch(e, a, SCRATCH)
+    release(e, a)
+    move_to_xmm(&e.as, if scale == 3 then u32(1) else u32(0), LANES, r)
+    switch scale {
+        0 => {
+            sse(&e.as, OP_PXOR, XMM15, XMM15)
+            sse(&e.as, OP_PSHUFB, LANES, XMM15)
+        }
+        1 => {
+            sse_imm(&e.as, PREFIX_DOUBLE, OP_PSHUFD, LANES, LANES, 0)
+            sse(&e.as, OP_PUNPCKLQDQ, LANES, LANES)
+        }
+        2 => {
+            sse_imm(&e.as, PREFIX_16, OP_PSHUFD, LANES, LANES, 0)
+        }
+        _ => {
+            sse(&e.as, OP_PUNPCKLQDQ, LANES, LANES)
+        }
+    }
+}
+
+fn quarter_into(e: *Emit, x: u32, q: u32, r: u32) {
+    if x & IR_CONST != 0 {
+        lane_constant(e, r, operand_info(e, x), jit_constant_bits(e, x))
+        return
+    }
+    load_vector(&e.as, r, RSP, bitcast(i32, e.spills[x] +% 16 *% q))
+}
+
+fn put_quarter(e: *Emit, r: u32, home: u32, q: u32) {
+    store_vector(&e.as, r, RSP, bitcast(i32, home +% 16 *% q))
+}
+
+fn copy_quarters(e: *Emit, home: u32, x: u32) {
+    for q in u32(0)..4 {
+        quarter_into(e, x, q, XMM15)
+        put_quarter(e, XMM15, home, q)
+    }
+    release_quarters(e, x)
+}
+
+fn top_bits64(e: *Emit, i: u32, t: u8, type: u32, a: u32) {
+    scale := bitcast(u32, i32(t) & INFO_SCALE)
+    d := result(e, i, e.info[check_top_bits_type(e.c, type)])
+    for q in u32(0)..4 {
+        quarter_into(e, a, q, LANES)
+        top_bits_kernel(e, scale, LANES, if q != 0 then SCRATCH else d)
+        if q != 0 {
+            shift_imm(&e.as, SHIFT_SHL, 1, SCRATCH, q *% (u32(16) >> scale))
+            alu_rr(&e.as, ALU_OR, 1, d, SCRATCH)
+        }
+    }
+    release_quarters(e, a)
+}
+
+fn store_at64(e: *Emit, a: u32, b: u32) {
+    p: u32 = RSP
+    base := bitcast(i32, e.framed_offset)
+    if a != e.framed {
+        p = fetch(e, a, SCRATCH2)
+        base = 0
+    }
+    for q in u32(0)..4 {
+        quarter_into(e, b, q, XMM15)
+        store_vector(&e.as, XMM15, p, base + bitcast(i32, 16 *% q))
+    }
+    if a == e.framed {
+        e.framed = NO_VALUE
+    } else {
+        release(e, a)
+    }
+    release_quarters(e, b)
+}
+
+fn load_at64(e: *Emit, a: u32, home: u32) {
+    p: u32 = RSP
+    base := bitcast(i32, e.framed_offset)
+    if a == e.framed {
+        e.framed = NO_VALUE
+    } else {
+        p = fetch(e, a, SCRATCH2)
+        release(e, a)
+        base = 0
+    }
+    for q in u32(0)..4 {
+        load_vector(&e.as, LANES, p, base + bitcast(i32, 16 *% q))
+        put_quarter(e, LANES, home, q)
+    }
+}
+
+fn alu_home(e: *Emit, alu: u32, reg: u32, home: u32) {
+    rm(&e.as, 0, alu << 3 | 3, 1, reg, RSP, bitcast(i32, home), false)
+}
+
+fn add_sub_wide(e: *Emit, i: u32, kind: u8, t: u8, a: u32, b: u32) {
+    sub := i32(kind) == IR_SUB or i32(kind) == IR_SUB_WRAP
+    hb := wide_home(e, b)
+    fetch_wide(e, a, SCRATCH, SCRATCH2)
+    alu_home(e, if sub then ALU_SUB else ALU_ADD, SCRATCH, hb)
+    alu_home(e, if sub then ALU_SBB else ALU_ADC, SCRATCH2, hb +% 8)
+    if i32(kind) == IR_ADD or i32(kind) == IR_SUB {
+        trap_if(e, if is_signed(t) then CC_O else CC_B, TRAP_OVERFLOW)
+    }
+    release_home(e, hb)
+    keep_wide(e, i, t, SCRATCH, SCRATCH2)
+}
+
+fn compare_wide(e: *Emit, i: u32, kind: u8, t: u8, a: u32, b: u32) {
+    if i32(kind) == IR_EQ or i32(kind) == IR_NE {
+        hb := wide_home(e, b)
+        fetch_wide(e, a, SCRATCH, SCRATCH2)
+        alu_home(e, ALU_XOR, SCRATCH, hb)
+        alu_home(e, ALU_XOR, SCRATCH2, hb +% 8)
+        alu_rr(&e.as, ALU_OR, 1, SCRATCH, SCRATCH2)
+        release_home(e, hb)
+        flag_result(e, i, if i32(kind) == IR_EQ then CC_E else CC_NE)
+        return
+    }
+    swapped := i32(kind) == IR_GT or i32(kind) == IR_LE
+    r := wide_home(e, if swapped then a else b)
+    fetch_wide(e, if swapped then b else a, SCRATCH, SCRATCH2)
+    alu_home(e, ALU_CMP, SCRATCH, r)
+    alu_home(e, ALU_SBB, SCRATCH2, r +% 8)
+    release_home(e, r)
+    less := i32(kind) == IR_LT or i32(kind) == IR_GT
+    flag_result(e, i, if is_signed(t) then if less then CC_L else CC_GE else if less then CC_B else CC_AE)
+}
+
+fn negate_wide(e: *Emit, i: u32, kind: u8, t: u8, a: u32) {
+    ha := wide_home(e, a)
+    if i32(kind) == IR_NEG and !is_signed(t) {
+        rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, ha), false)
+        alu_home(e, ALU_OR, SCRATCH, ha +% 8)
+        trap_if(e, CC_NE, TRAP_OVERFLOW)
+        release_home(e, ha)
+        keep_wide(e, i, t, SCRATCH, SCRATCH)
+        return
+    }
+    alu_rr(&e.as, ALU_XOR, 0, SCRATCH, SCRATCH)
+    alu_rr(&e.as, ALU_XOR, 0, SCRATCH2, SCRATCH2)
+    alu_home(e, ALU_SUB, SCRATCH, ha)
+    alu_home(e, ALU_SBB, SCRATCH2, ha +% 8)
+    if i32(kind) == IR_NEG {
+        trap_if(e, CC_O, TRAP_OVERFLOW)
+    }
+    release_home(e, ha)
+    keep_wide(e, i, t, SCRATCH, SCRATCH2)
+}
+
+fn double_shift(e: *Emit, op: u32, d: u32, s: u32, count: u32) {
+    e.as.at = put_imm(put_rr(e.as.at, 0, op, 1, s, d, false), count, 1)
+}
+
+fn shift_wide_by(e: *Emit, kind: u8, s: bool, n: u32) {
+    shr: u32 = if s then SHIFT_SAR else SHIFT_SHR
+    if i32(kind) == IR_SHL and n >= 64 {
+        mov_rr(&e.as, 1, SCRATCH2, SCRATCH)
+        if n > 64 {
+            shift_imm(&e.as, SHIFT_SHL, 1, SCRATCH2, n -% 64)
+        }
+        alu_rr(&e.as, ALU_XOR, 0, SCRATCH, SCRATCH)
+    } else if i32(kind) == IR_SHL and n > 0 {
+        double_shift(e, OP_SHLD_IMM, SCRATCH2, SCRATCH, n)
+        shift_imm(&e.as, SHIFT_SHL, 1, SCRATCH, n)
+    } else if n >= 64 {
+        mov_rr(&e.as, 1, SCRATCH, SCRATCH2)
+        if n > 64 {
+            shift_imm(&e.as, shr, 1, SCRATCH, n -% 64)
+        }
+        if s {
+            shift_imm(&e.as, SHIFT_SAR, 1, SCRATCH2, 63)
+        } else {
+            alu_rr(&e.as, ALU_XOR, 0, SCRATCH2, SCRATCH2)
+        }
+    } else if n > 0 {
+        double_shift(e, OP_SHRD_IMM, SCRATCH, SCRATCH2, n)
+        shift_imm(&e.as, shr, 1, SCRATCH2, n)
+    }
+}
+
+fn shift_wide(e: *Emit, i: u32, kind: u8, t: u8, a: u32, b: u32) {
+    s := is_signed(t)
+    if b & IR_CONST != 0 {
+        fetch_wide(e, a, SCRATCH, SCRATCH2)
+        shift_wide_by(e, kind, s, u32(jit_constant_bits(e, b) & 0xFFFFFFFF))
+        keep_wide(e, i, t, SCRATCH, SCRATCH2)
+        return
+    }
+    ha := wide_home(e, a)
+    r := wide_count(e, b, 128, SCRATCH)
+    push_reg(&e.as, RCX)
+    if r != RCX {
+        mov_rr(&e.as, 0, RCX, r)
+    }
+    rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, ha) + 8, false)
+    rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH2, RSP, bitcast(i32, ha) + 16, false)
+    small: u32 = 0
+    if i32(kind) == IR_SHL {
+        rr(&e.as, 0, OP_SHLD_CL, 1, SCRATCH, SCRATCH2, false)
+        shift_cl(&e.as, SHIFT_SHL, 1, SCRATCH)
+        rr_imm(&e.as, OP_TEST_RM8_IMM, 0, 0, RCX, 64, 1)
+        jump_if(&e.as, &small, CC_E)
+        mov_rr(&e.as, 1, SCRATCH2, SCRATCH)
+        alu_rr(&e.as, ALU_XOR, 0, SCRATCH, SCRATCH)
+    } else {
+        rr(&e.as, 0, OP_SHRD_CL, 1, SCRATCH2, SCRATCH, false)
+        shift_cl(&e.as, if s then SHIFT_SAR else SHIFT_SHR, 1, SCRATCH2)
+        rr_imm(&e.as, OP_TEST_RM8_IMM, 0, 0, RCX, 64, 1)
+        jump_if(&e.as, &small, CC_E)
+        mov_rr(&e.as, 1, SCRATCH, SCRATCH2)
+        if s {
+            shift_imm(&e.as, SHIFT_SAR, 1, SCRATCH2, 63)
+        } else {
+            alu_rr(&e.as, ALU_XOR, 0, SCRATCH2, SCRATCH2)
+        }
+    }
+    patch(&e.as, small, here(&e.as))
+    pop_reg(&e.as, RCX)
+    put_words(e, SCRATCH, SCRATCH2, ha)
+    e.spills[i] = ha
+    e.vinfo[i] = t
+}
+
+fn call_wide(e: *Emit, a: u32, hb: u32, calls: *u32, mode: u32) -> u32 {
+    ha := wide_home(e, a)
+    lea(&e.as, SCRATCH, RSP, bitcast(i32, ha))
+    lea(&e.as, SCRATCH2, RSP, bitcast(i32, hb +% mode))
+    call_later(&e.as, calls)
+    release_home(e, hb)
+    return ha
+}
+
+fn multiply_wide(e: *Emit, i: u32, kind: u8, t: u8, a: u32, b: u32) {
+    mode: u32 = if i32(kind) == IR_MUL_WRAP then 0 else if is_signed(t) then 2 else 1
+    e.spills[i] = call_wide(e, a, wide_home(e, b), &e.products, mode)
+    e.vinfo[i] = t
+    if mode != 0 {
+        trap_if(e, CC_NE, TRAP_OVERFLOW)
+    }
+}
+
+fn divide_wide(e: *Emit, i: u32, kind: u8, t: u8, a: u32, b: u32) {
+    hb := wide_home(e, b)
+    rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, hb), false)
+    alu_home(e, ALU_OR, SCRATCH, hb +% 8)
+    trap_if(e, CC_E, TRAP_DIVIDE)
+    rem := i32(kind) == IR_REM
+    mode := (if is_signed(t) then u32(2) else 0) | (if rem then u32(1) else 0)
+    e.spills[i] = call_wide(e, a, hb, &e.divisions, mode)
+    e.vinfo[i] = t
+    if is_signed(t) and !rem {
+        trap_if(e, CC_NE, TRAP_OVERFLOW)
+    }
+}
+
+fn overflows_wide(e: *Emit, i: u32, kind: u8, t: u8, a: u32, b: u32) {
+    s := is_signed(t)
+    if i32(kind) == IR_MUL_OVERFLOWS {
+        release_home(e, call_wide(e, a, wide_home(e, b), &e.products, if s then 2 else 1))
+        flag_result(e, i, CC_NE)
+        return
+    }
+    sub := i32(kind) == IR_SUB_OVERFLOWS
+    hb := wide_home(e, b)
+    fetch_wide(e, a, SCRATCH, SCRATCH2)
+    alu_home(e, if sub then ALU_SUB else ALU_ADD, SCRATCH, hb)
+    alu_home(e, if sub then ALU_SBB else ALU_ADC, SCRATCH2, hb +% 8)
+    release_home(e, hb)
+    flag_result(e, i, if s then CC_O else CC_B)
+}
+
+@noinline fn wide_from_float(e: *Emit, i: u32, t: u8, from: u8, a: u32) {
+    s := is_signed(t)
+    dbl := bits_of(from) == 64
+    x := take_xmm(e)
+    q := take_xmm(e)
+    hi := take_reg(e, false)
+    lo := take_reg(e, false)
+    ra := fetch(e, a, x)
+    release(e, a)
+    check_float_range(e, ra, from, 128, s)
+    move_reg(&e.as, x, ra, true)
+    sign: u32 = NO_REG
+    if s {
+        sign = take_reg(e, false)
+        rr(&e.as, if dbl then PREFIX_16 else 0, OP_MOVMSK, 0, sign, x, false)
+        alu_imm(&e.as, ALU_AND, 0, sign, 1)
+        alu_rr(&e.as, ALU_SUB, 1, lo, lo)
+        alu_rr(&e.as, ALU_SUB, 1, lo, sign)
+        mov_rr(&e.as, 1, sign, lo)
+        load_immediate(&e.as, XMM15, if dbl then 0x7FFFFFFFFFFFFFFF else 0x7FFFFFFF, from)
+        sse(&e.as, OP_PAND, x, XMM15)
+    }
+    load_immediate(&e.as, q, power_bits(from, -64), from)
+    float_op(&e.as, OP_MULS, dbl, q, x)
+    float_to_unsigned(e, from, hi, q)
+    unsigned_to_float(e, dbl, q, hi)
+    load_immediate(&e.as, XMM15, power_bits(from, 64), from)
+    float_op(&e.as, OP_MULS, dbl, q, XMM15)
+    float_op(&e.as, OP_SUBS, dbl, x, q)
+    float_to_unsigned(e, from, lo, x)
+    if s {
+        negate_if(e, lo, hi, sign)
+        e.free_int |= u32(1) << sign
+    }
+    keep_wide(e, i, t, lo, hi)
+    e.free_int |= u32(1) << hi | u32(1) << lo
+    give_xmm(e, x)
+    give_xmm(e, q)
+}
+
+fn convert_to_wide(e: *Emit, i: u32, kind: u8, t: u8, a: u32) {
+    from := operand_info(e, a)
+    if jit_is_float(from) {
+        wide_from_float(e, i, t, from, a)
+        return
+    }
+    if is_wide(from) and i32(kind) != IR_NARROW {
+        move_lanes(e, LANES, a)
+        e.vinfo[i] = t
+        keep_lanes(e, i)
+        return
+    }
+    if is_wide(from) {
+        fetch_wide(e, a, SCRATCH, SCRATCH2)
+        test_rr(&e.as, 1, SCRATCH2, SCRATCH2)
+        trap_if(e, CC_S, TRAP_RANGE)
+        keep_wide(e, i, t, SCRATCH, SCRATCH2)
+        return
+    }
+    ra := fetch(e, a, SCRATCH)
+    release(e, a)
+    if i32(kind) == IR_NARROW {
+        test_rr(&e.as, width(from), ra, ra)
+        trap_if(e, CC_S, TRAP_RANGE)
+    }
+    if width(from) != 0 {
+        mov_rr(&e.as, 1, SCRATCH, ra)
+    } else {
+        extend(&e.as, 32, is_signed(from), SCRATCH, ra)
+    }
+    if is_signed(from) {
+        mov_rr(&e.as, 1, SCRATCH2, SCRATCH)
+        shift_imm(&e.as, SHIFT_SAR, 1, SCRATCH2, 63)
+    } else {
+        alu_rr(&e.as, ALU_XOR, 0, SCRATCH2, SCRATCH2)
+    }
+    keep_wide(e, i, t, SCRATCH, SCRATCH2)
+}
+
+@noinline fn wide_int(e: *Emit, i: u32, kind: u8, type: u32, a: u32, b: u32) {
+    t := e.info[type]
+    switch i32(kind) {
+        IR_ADD, IR_SUB, IR_ADD_WRAP, IR_SUB_WRAP => {
+            add_sub_wide(e, i, kind, t, a, b)
+        }
+        IR_MUL, IR_MUL_WRAP => {
+            multiply_wide(e, i, kind, t, a, b)
+        }
+        IR_DIV, IR_REM => {
+            divide_wide(e, i, kind, t, a, b)
+        }
+        IR_SHL, IR_SHR => {
+            shift_wide(e, i, kind, t, a, b)
+        }
+        IR_NEG, IR_NEG_WRAP => {
+            negate_wide(e, i, kind, t, a)
+        }
+        IR_EQ, IR_NE, IR_LT, IR_LE, IR_GT, IR_GE => {
+            compare_wide(e, i, kind, t, a, b)
+        }
+        IR_ADD_OVERFLOWS, IR_SUB_OVERFLOWS, IR_MUL_OVERFLOWS => {
+            overflows_wide(e, i, kind, t, a, b)
+        }
+        IR_CONVERT, IR_NARROW, IR_TRUNCATE => {
+            convert_to_wide(e, i, kind, t, a)
+        }
+        _ => {
+            refuse(e, NO_WIDE[0..].ptr)
+        }
+    }
+}
+
+@noinline fn lanes64(e: *Emit, i: u32, kind: u8, type: u32, a: u32, b: u32) {
+    t := e.info[type]
+    scale := bitcast(u32, i32(t) & INFO_SCALE)
+    switch i32(kind) {
+        IR_TOP_BITS => {
+            top_bits64(e, i, t, type, a)
+            return
+        }
+        IR_STORE_AT => {
+            store_at64(e, a, b)
+            return
+        }
+        IR_ELSE => {
+            {
+                o := &e.open!![e.nopen -% 1]
+                copy_quarters(e, transfer_home(e), a)
+                jump_later(&e.as, &o.ends)
+                patch(&e.as, o.skip, here(&e.as))
+                o.skip = 0
+                return
+            }
+        }
+        IR_EXIT => {
+            {
+                o := find_open(e, a)
+                copy_quarters(e, transfer_home(e), b)
+                falls := i +% 1 < e.fn.count and i32(e.ir.kinds[e.fn.first +% i +% 1]) == IR_END and o == &e.open!![e.nopen -% 1]
+                if !falls {
+                    jump_later(&e.as, &o!!.ends)
+                }
+                return
+            }
+        }
+        IR_BITCAST => {
+            assert(a & IR_CONST == 0)
+            e.spills[i] = e.spills[a]
+            e.vinfo[i] = t
+            return
+        }
+        _ => {}
+    }
+
+    home := new_home64(e)
+    sw452: switch i32(kind) {
+        IR_LOAD_AT => {
+            load_at64(e, a, home)
+        }
+        IR_SPLAT => {
+            splat_lanes(e, scale, a)
+            for q in u32(0)..4 {
+                put_quarter(e, LANES, home, q)
+            }
+        }
+        IR_SHL, IR_SHR => {
+            {
+                count: u32 = 0
+                constant := count_lanes(e, b, u32(8) << scale, &count)
+                for q in u32(0)..4 {
+                    quarter_into(e, a, q, LANES)
+                    shift_kernel(e, kind, t, constant, count)
+                    put_quarter(e, LANES, home, q)
+                }
+                release_quarters(e, a)
+                break sw452
+            }
+        }
+        IR_NEG_WRAP, IR_BIT_NOT => {
+            for q in u32(0)..4 {
+                quarter_into(e, a, q, XMM15)
+                if i32(kind) == IR_BIT_NOT {
+                    move_reg(&e.as, LANES, XMM15, true)
+                    not_lanes(e)
+                } else {
+                    sse(&e.as, OP_PXOR, LANES, LANES)
+                    sse(&e.as, LANE_SUB[scale], LANES, XMM15)
+                }
+                put_quarter(e, LANES, home, q)
+            }
+            release_quarters(e, a)
+        }
+        IR_LOOKUP => {
+            {
+                table := take_xmm(e)
+                move_lanes(e, table, a)
+                for q in u32(0)..4 {
+                    quarter_into(e, b, q, XMM15)
+                    move_reg(&e.as, LANES, table, true)
+                    lane_kernel(e, kind, t)
+                    put_quarter(e, LANES, home, q)
+                }
+                give_xmm(e, table)
+                release_quarters(e, b)
+                break sw452
+            }
+        }
+        IR_END => {
+            {
+                e.nopen -%= 1
+                o := e.open!![e.nopen]
+                assert(i32(o.kind) == IR_BLOCK or i32(o.kind) == IR_IF)
+                if i32(o.kind) == IR_IF {
+                    copy_quarters(e, transfer_home(e), a)
+                }
+                patch(&e.as, o.ends, here(&e.as))
+                for q in u32(0)..4 {
+                    load_vector(&e.as, LANES, RSP, bitcast(i32, transfer_home(e) +% 16 *% q))
+                    put_quarter(e, LANES, home, q)
+                }
+                break sw452
+            }
+        }
+        _ => {
+            assert(a != b or a & IR_CONST != 0)
+            for q in u32(0)..4 {
+                quarter_into(e, a, q, LANES)
+                quarter_into(e, b, q, XMM15)
+                lane_kernel(e, kind, t)
+                put_quarter(e, LANES, home, q)
+            }
+            release_quarters(e, a)
+            release_quarters(e, b)
+        }
+    }
+    e.spills[i] = home
+    e.vinfo[i] = t
+}
+
+@noinline fn lanes(e: *Emit, i: u32, kind: u8, type: u32, a: u32, b: u32, n: *Native) {
+    t := e.info[type]
+    scale := bitcast(u32, i32(t) & INFO_SCALE)
+    if is_wide(t) and i32(kind) >= IR_ADD and i32(kind) <= IR_TRUNCATE and i32(kind) != IR_AND and i32(kind) != IR_OR and i32(kind) != IR_XOR and i32(kind) != IR_BIT_NOT {
+        wide_int(e, i, kind, type, a, b)
+        return
+    }
+    if jit_is_vector64(t) and i32(kind) != IR_IF {
+        lanes64(e, i, kind, type, a, b)
+        return
+    }
+    sw459: switch i32(kind) {
+        IR_LOAD => {
+            load_vector(&e.as, LANES, RSP, bitcast(i32, e.slot_offsets!![a]))
+        }
+        IR_LOAD_AT => {
+            if a == e.framed {
+                load_vector(&e.as, LANES, RSP, bitcast(i32, e.framed_offset))
+                e.framed = NO_VALUE
+                break sw459
+            }
+            {
+                p := fetch(e, a, SCRATCH)
+                release(e, a)
+                load_vector(&e.as, LANES, p, 0)
+            }
+        }
+        IR_SPLAT => {
+            splat_lanes(e, scale, a)
+        }
+        IR_SHL, IR_SHR => {
+            {
+                count: u32 = 0
+                constant := count_lanes(e, b, u32(8) << scale, &count)
+                move_lanes(e, LANES, a)
+                shift_kernel(e, kind, t, constant, count)
+                break sw459
+            }
+        }
+        IR_NEG_WRAP => {
+            move_lanes(e, XMM15, a)
+            sse(&e.as, OP_PXOR, LANES, LANES)
+            sse(&e.as, LANE_SUB[scale], LANES, XMM15)
+        }
+        IR_BIT_NOT => {
+            move_lanes(e, LANES, a)
+            not_lanes(e)
+        }
+        IR_STORE => {
+            {
+                r := fetch_lanes(e, b, XMM15)
+                store_vector(&e.as, r, RSP, bitcast(i32, e.slot_offsets!![a]))
+                return
+            }
+        }
+        IR_STORE_AT => {
+            {
+                r := fetch_lanes(e, b, XMM15)
+                if a == e.framed {
+                    store_vector(&e.as, r, RSP, bitcast(i32, e.framed_offset))
+                    e.framed = NO_VALUE
+                    return
+                }
+                p := fetch(e, a, SCRATCH)
+                store_vector(&e.as, r, p, 0)
+                release(e, a)
+                return
+            }
+        }
+        IR_TOP_BITS => {
+            {
+                r := fetch_lanes(e, a, XMM15)
+                top_bits_kernel(e, scale, r, result(e, i, e.info[check_top_bits_type(e.c, type)]))
+                return
+            }
+        }
+        IR_BITCAST => {
+            move_lanes(e, LANES, a)
+        }
+        IR_IF => {
+            {
+                e.open = bitcast(?[*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen +% 1, mem.size_of(Open)))
+                o := Open.{ .target = i, .kind = IR_IF, .result = NO_REG }
+                if e.fused == a {
+                    spill_all(e)
+                    skip_unless_flags(&e.as, &o.skip, e.fused_cond)
+                    e.fused = NO_VALUE
+                } else {
+                    r := fetch(e, a, SCRATCH)
+                    release(e, a)
+                    spill_all(e)
+                    skip_if_zero(&e.as, &o.skip, r)
+                }
+                e.open!![e.nopen] = o
+                e.nopen +%= 1
+                return
+            }
+        }
+        IR_ELSE => {
+            {
+                o := &e.open!![e.nopen -% 1]
+                move_lanes(e, LANES, a)
+                jump_later(&e.as, &o.ends)
+                patch(&e.as, o.skip, here(&e.as))
+                o.skip = 0
+                return
+            }
+        }
+        IR_EXIT => {
+            {
+                o := find_open(e, a)
+                move_lanes(e, LANES, b)
+                falls := i +% 1 < e.fn.count and i32(e.ir.kinds[e.fn.first +% i +% 1]) == IR_END and o == &e.open!![e.nopen -% 1]
+                if !falls {
+                    jump_later(&e.as, &o!!.ends)
+                }
+                return
+            }
+        }
+        IR_END => {
+            {
+                e.nopen -%= 1
+                o := e.open!![e.nopen]
+                assert(i32(o.kind) == IR_BLOCK or i32(o.kind) == IR_IF)
+                if i32(o.kind) == IR_IF {
+                    move_lanes(e, LANES, a)
+                }
+                patch(&e.as, o.ends, here(&e.as))
+                break sw459
+            }
+        }
+        IR_CALL, IR_CALL_C => {
+            if !is_wide(t) {
+                refuse(e, NO_VECTORS[0..].ptr)
+                return
+            }
+            select_call(e, i, type, a, b, n, if i32(kind) == IR_CALL then FIRST_INT_ARG else 0)
+            return
+        }
+        IR_RET => {
+            if !is_wide(t) {
+                refuse(e, NO_VECTORS[0..].ptr)
+                return
+            }
+            fetch_wide(e, a, RAX, RDX)
+            if i +% 1 < e.fn.count {
+                jump_later(&e.as, &e.epilogue)
+            }
+            return
+        }
+        _ => {
+            both_lanes(e, a, b)
+            lane_kernel(e, kind, t)
+        }
+    }
+    e.vinfo[i] = t
+    keep_lanes(e, i)
+}
+
+@noinline fn describe_frame(e: *Emit, entry: u32) {
+    fn_ := e.fn
+    nsaves := bitcast(u32, i32(bits.count_ones(e.saved_int)))
+    pushes := nsaves +% (if e.context_saved then u32(1) else u32(0))
+    record := fn_.calls != 0 or e.locals +% e.spill_max != 0 or pushes != 0 or e.wide_record
+    if !record {
+        return
+    }
+    pushed := bitcast(u32, 4 + (if e.context_saved then i32(1) else i32(0)))
+    for r in u32(0)..16 {
+        pushed +%= e.saved_int >> r & 1 *% bitcast(u32, 1 + (if r >= 8 then i32(1) else i32(0)))
+    }
+
+    f := start_frame(e, entry)
+    frame_advance(&f, entry +% 1)
+    frame_cfa_offset(&f, 16)
+    frame_saved(&f, DWARF_RBP, 16)
+    frame_advance(&f, entry +% 4)
+    frame_cfa_register(&f, DWARF_RBP)
+    frame_advance(&f, entry +% pushed)
+    below := bitcast(u32, 16 + 8 * (if e.context_saved then i32(1) else i32(0)))
+    for r in u32(0)..16 {
+        if e.saved_int >> r & 1 != 0 {
+            below +%= 8
+            frame_saved(&f, u32(DWARF_REGS[r]), below)
+        }
+    }
+    frame_advance(&f, e.popped)
+    frame_remember(&f)
+    frame_cfa(&f, DWARF_SP, 8)
+    frame_restore(&f, DWARF_RBP)
+    if e.stubs < here(&e.as) {
+        frame_advance(&f, e.stubs)
+        frame_recall(&f)
+    }
+    end_frame(e, f)
+}
+
+@noinline fn place_trap_sites(e: *Emit) {
+    {
+        k: u32 = 0
+        while k < e.nsites {
+            patch(&e.as, e.sites!![k].fixups, here(&e.as))
+            mark_row(e, e.sites!![k].token)
+            trap_kind(&e.as, u32(e.sites!![k].kind))
+            k +%= 1
+        }
+    }
+}
+
+@noinline fn place_literals(as: *Assembler) {
+    wide := as.wide_literals
+    pad := -%here(as) & (if wide != 0 then u32(7) else 3)
+    _ = memset(as.at, OP_INT3, u64(pad))
+    doubles := here(as) +% pad
+    singles := doubles +% 8 *% wide
+    {
+        k: u32 = 0
+        while k < as.nliterals {
+            l := &as.literals!![k]
+            slot := l.slot & ~u32(WIDE_LITERAL)
+            at := if l.slot & WIDE_LITERAL != 0 then doubles +% 8 *% slot else singles +% 4 *% slot
+            _ = memcpy(bitcast(?[*]u8, as.code!! + at), bitcast(?[*]u8, &l.bits), 8)
+            patch(as, l.fixups, at)
+            k +%= 1
+        }
+    }
+    as.at = as.code!! + singles + 4 *% (as.nliterals -% wide)
+}
+
+fn enter_routine(as: *Assembler) {
+    {
+        k: u32 = 0
+        while u64(k) < mem.size_of([8]u8) {
+            push_reg(as, u32(ROUTINE_SAVES[k]))
+            k +%= 1
+        }
+    }
+    mov_rr(as, 1, RBX, SCRATCH2)
+    alu_imm(as, ALU_AND, 0, RBX, 3)
+    alu_imm(as, ALU_AND, 1, SCRATCH2, -4)
+    rm(as, 0, OP_MOV_R_RM, 1, R8, SCRATCH, 0, false)
+    rm(as, 0, OP_MOV_R_RM, 1, R9, SCRATCH, 8, false)
+    rm(as, 0, OP_MOV_R_RM, 1, RSI, SCRATCH2, 0, false)
+    rm(as, 0, OP_MOV_R_RM, 1, RDI, SCRATCH2, 8, false)
+}
+
+fn leave_routine(as: *Assembler, lo: u32, hi: u32, flag: u32) {
+    rm(as, 0, OP_MOV_RM_R, 1, lo, SCRATCH, 0, false)
+    rm(as, 0, OP_MOV_RM_R, 1, hi, SCRATCH, 8, false)
+    test_rr(as, 1, flag, flag)
+    {
+        k := u32(mem.size_of([8]u8) & 0xFFFFFFFF)
+        while k > 0 {
+            k -%= 1
+            pop_reg(as, u32(ROUTINE_SAVES[k]))
+        }
+    }
+    put(as, OP_RET)
+}
+
+fn take_signs(e: *Emit) {
+    as := &e.as
+    mov_rr(as, 1, RAX, R9)
+    shift_imm(as, SHIFT_SAR, 1, RAX, 63)
+    negate_if(e, R8, R9, RAX)
+    mov_rr(as, 1, RAX, RDI)
+    shift_imm(as, SHIFT_SAR, 1, RAX, 63)
+    negate_if(e, RSI, RDI, RAX)
+}
+
+@noinline fn emit_wide_multiply(e: *Emit) {
+    as := &e.as
+    enter_routine(as)
+    alu_rr(as, ALU_XOR, 0, RCX, RCX)
+    alu_rr(as, ALU_XOR, 0, SCRATCH2, SCRATCH2)
+    plain: u32 = 0
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RBX, 2, 1)
+    jump_if(as, &plain, CC_E)
+    mov_rr(as, 1, SCRATCH2, R9)
+    alu_rr(as, ALU_XOR, 1, SCRATCH2, RDI)
+    shift_imm(as, SHIFT_SAR, 1, SCRATCH2, 63)
+    take_signs(e)
+    patch(as, plain, here(as))
+
+    wrap: u32 = 0
+    fix: u32 = 0
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RBX, 3, 1)
+    jump_if(as, &wrap, CC_E)
+    one_high: u32 = 0
+    test_rr(as, 1, R9, R9)
+    jump_if(as, &one_high, CC_E)
+    test_rr(as, 1, RDI, RDI)
+    jump_if(as, &one_high, CC_E)
+    mov_imm(as, RCX, 1, 0)
+    patch(as, one_high, here(as))
+    mov_rr(as, 1, RAX, R8)
+    rr(as, 0, OP_UNARY, 1, 4, RDI, false)
+    alu_rr(as, ALU_OR, 1, RCX, RDX)
+    mov_rr(as, 1, RDI, RAX)
+    mov_rr(as, 1, RAX, R9)
+    rr(as, 0, OP_UNARY, 1, 4, RSI, false)
+    alu_rr(as, ALU_OR, 1, RCX, RDX)
+    alu_rr(as, ALU_ADD, 1, RDI, RAX)
+    mov_rr(as, 1, RAX, R8)
+    rr(as, 0, OP_UNARY, 1, 4, RSI, false)
+    alu_rr(as, ALU_ADD, 1, RDX, RDI)
+    rr_imm(as, OP_ALU_IMM8, 1, ALU_ADC, RCX, 0, 1)
+    jump_later(as, &fix)
+
+    patch(as, wrap, here(as))
+    rr(as, 0, OP_IMUL, 1, RDI, R8, false)
+    rr(as, 0, OP_IMUL, 1, R9, RSI, false)
+    alu_rr(as, ALU_ADD, 1, RDI, R9)
+    mov_rr(as, 1, RAX, R8)
+    rr(as, 0, OP_UNARY, 1, 4, RSI, false)
+    alu_rr(as, ALU_ADD, 1, RDX, RDI)
+
+    patch(as, fix, here(as))
+    done: u32 = 0
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RBX, 2, 1)
+    jump_if(as, &done, CC_E)
+    fits: u32 = 0
+    test_rr(as, 1, RDX, RDX)
+    jump_if(as, &fits, CC_NS)
+    overflow: u32 = 0
+    test_rr(as, 1, SCRATCH2, SCRATCH2)
+    jump_if(as, &overflow, CC_E)
+    mov_rr(as, 1, R9, RDX)
+    alu_rr(as, ALU_ADD, 1, R9, R9)
+    alu_rr(as, ALU_OR, 1, R9, RAX)
+    jump_if(as, &fits, CC_E)
+    patch(as, overflow, here(as))
+    mov_imm(as, RCX, 1, 0)
+    patch(as, fits, here(as))
+    negate_if(e, RAX, RDX, SCRATCH2)
+    patch(as, done, here(as))
+    leave_routine(as, RAX, RDX, RCX)
+}
+
+@noinline fn emit_wide_divmod(e: *Emit) {
+    as := &e.as
+    enter_routine(as)
+    alu_rr(as, ALU_XOR, 0, RAX, RAX)
+    alu_rr(as, ALU_XOR, 0, RDX, RDX)
+    plain: u32 = 0
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RBX, 2, 1)
+    jump_if(as, &plain, CC_E)
+    mov_rr(as, 1, RDX, R9)
+    shift_imm(as, SHIFT_SAR, 1, RDX, 63)
+    mov_rr(as, 1, RCX, R9)
+    alu_rr(as, ALU_XOR, 1, RCX, RDI)
+    shift_imm(as, SHIFT_SAR, 1, RCX, 63)
+    push_reg(as, RCX)
+    push_reg(as, RDX)
+    take_signs(e)
+    pop_reg(as, RDX)
+    pop_reg(as, RAX)
+    patch(as, plain, here(as))
+    push_reg(as, RBX)
+    push_reg(as, RAX)
+    push_reg(as, RDX)
+
+    long_divide: u32 = 0
+    select: u32 = 0
+    test_rr(as, 1, RDI, RDI)
+    jump_if(as, &long_divide, CC_NE)
+    mov_rr(as, 1, RAX, R9)
+    alu_rr(as, ALU_XOR, 0, RDX, RDX)
+    rr(as, 0, OP_UNARY, 1, 6, RSI, false)
+    mov_rr(as, 1, RCX, RAX)
+    mov_rr(as, 1, RAX, R8)
+    rr(as, 0, OP_UNARY, 1, 6, RSI, false)
+    mov_rr(as, 1, R8, RAX)
+    mov_rr(as, 1, R9, RCX)
+    mov_rr(as, 1, SCRATCH2, RDX)
+    alu_rr(as, ALU_XOR, 0, RBX, RBX)
+    jump_later(as, &select)
+
+    patch(as, long_divide, here(as))
+    alu_rr(as, ALU_XOR, 0, SCRATCH2, SCRATCH2)
+    alu_rr(as, ALU_XOR, 0, RBX, RBX)
+    mov_imm(as, RCX, 128, 0)
+    loop := here(as)
+    shift_imm(as, SHIFT_SHL, 1, R8, 1)
+    shift_imm(as, SHIFT_RCL, 1, R9, 1)
+    shift_imm(as, SHIFT_RCL, 1, SCRATCH2, 1)
+    shift_imm(as, SHIFT_RCL, 1, RBX, 1)
+    mov_rr(as, 1, RAX, SCRATCH2)
+    mov_rr(as, 1, RDX, RBX)
+    alu_rr(as, ALU_SUB, 1, RAX, RSI)
+    alu_rr(as, ALU_SBB, 1, RDX, RDI)
+    skip: u32 = 0
+    jump_if(as, &skip, CC_B)
+    mov_rr(as, 1, SCRATCH2, RAX)
+    mov_rr(as, 1, RBX, RDX)
+    alu_imm(as, ALU_OR, 1, R8, 1)
+    patch(as, skip, here(as))
+    alu_imm(as, ALU_SUB, 0, RCX, 1)
+    jump_back_if(as, loop, CC_NE)
+
+    patch(as, select, here(as))
+    pop_reg(as, RDX)
+    pop_reg(as, RAX)
+    pop_reg(as, RCX)
+    quotient: u32 = 0
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RCX, 1, 1)
+    jump_if(as, &quotient, CC_E)
+    mov_rr(as, 1, R8, SCRATCH2)
+    mov_rr(as, 1, R9, RBX)
+    mov_rr(as, 1, RAX, RDX)
+    patch(as, quotient, here(as))
+    alu_rr(as, ALU_XOR, 0, RDX, RDX)
+    fits: u32 = 0
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RCX, 2, 1)
+    jump_if(as, &fits, CC_E)
+    rr_imm(as, OP_TEST_RM8_IMM, 0, 0, RCX, 1, 1)
+    jump_if(as, &fits, CC_NE)
+    test_rr(as, 1, RAX, RAX)
+    jump_if(as, &fits, CC_NE)
+    mov_rr(as, 1, RDX, R9)
+    shift_imm(as, SHIFT_SHR, 1, RDX, 63)
+    patch(as, fits, here(as))
+    negate_if(e, R8, R9, RAX)
+    leave_routine(as, R8, R9, RDX)
+}
+
+fn finish_function(e: *Emit, code: [*]u8) -> u32 {
+    fn_ := e.fn
+    nsaves := bitcast(u32, i32(bits.count_ones(e.saved_int)))
+    pushes := nsaves +% (if e.context_saved then u32(1) else u32(0))
+    frame := e.locals +% e.spill_max
+    frame +%= (16 -% (frame +% 8 *% pushes) % 16) % 16
+    record := fn_.calls != 0 or frame != 0 or pushes != 0 or e.wide_record
+
+    patch(&e.as, e.epilogue, here(&e.as))
+    if nsaves != 0 and frame != 0 {
+        lea(&e.as, RSP, RBP, -bitcast(i32, 8 *% pushes))
+    }
+    {
+        r: u32 = 16
+        while r > 0 {
+            r -%= 1
+            if e.saved_int >> r & 1 != 0 {
+                pop_reg(&e.as, r)
+            }
+        }
+    }
+    if record {
+        put(&e.as, OP_LEAVE)
+    }
+    e.popped = here(&e.as)
+    put(&e.as, OP_RET)
+    if e.products != 0 {
+        patch(&e.as, e.products, here(&e.as))
+        emit_wide_multiply(e)
+    }
+    if e.divisions != 0 {
+        patch(&e.as, e.divisions, here(&e.as))
+        emit_wide_divmod(e)
+    }
+    e.stubs = here(&e.as)
+    if e.symfile != nil {
+        open_stubs(e)
+    }
+    kinds: u32 = 0
+    for k in u32(1)..NTRAPS {
+        kinds |= (if e.traps[k] != 0 then u32(1) else u32(0)) << k
+    }
+    while kinds != 0 {
+        k := bitcast(u32, i32(bits.trailing_zeros(kinds)))
+        patch(&e.as, e.traps[k], here(&e.as))
+        trap_kind(&e.as, k)
+        kinds &= kinds -% 1
+    }
+    if e.symfile != nil {
+        place_trap_sites(e)
+    }
+
+    if frame >= FRAME_LIMIT {
+        e.as.error = "a function's frame is larger than 16 MB"
+        return 0
+    }
+    probe: u32 = 0
+    back: u32 = 0
+    if frame >= PROBE_INTERVAL {
+        probe = here(&e.as)
+        mov_imm(&e.as, SCRATCH, u64(frame / PROBE_INTERVAL), 0)
+        loop := here(&e.as)
+        sub_rsp(&e.as, PROBE_INTERVAL)
+        touch_stack(&e.as)
+        rr(&e.as, 0, OP_GROUP5, 0, 1, SCRATCH, false)
+        e.as.at = put_jump(e.as.at, CC_NE)
+        e.as.at = put_imm(e.as.at, loop -% (here(&e.as) +% 4), 4)
+        if frame % PROBE_INTERVAL != 0 {
+            sub_rsp(&e.as, frame % PROBE_INTERVAL)
+            touch_stack(&e.as)
+        }
+        e.as.at = put_jump(e.as.at, JUMP)
+        back = here(&e.as)
+        e.as.at = put_imm(e.as.at, 0, 4)
+    }
+    if e.as.nliterals != 0 {
+        place_literals(&e.as)
+    }
+
+    prologue: [56]u8 = undefined
+    pro := Assembler.{ .code = prologue[0..].ptr, .at = prologue[0..].ptr }
+    if record {
+        push_reg(&pro, RBP)
+        mov_rr(&pro, 1, RBP, RSP)
+    }
+    if e.context_saved {
+        push_reg(&pro, if e.result_at != NO_VALUE then RSI else RDI)
+    }
+    for r in u32(0)..16 {
+        if e.saved_int >> r & 1 != 0 {
+            push_reg(&pro, r)
+        }
+    }
+    jump: u32 = 0
+    if probe != 0 {
+        pro.at = put_jump(pro.at, JUMP)
+        jump = here(&pro)
+        pro.at = put_imm(pro.at, 0, 4)
+    } else if frame != 0 {
+        sub_rsp(&pro, frame)
+    }
+    k := here(&pro)
+    assert(k <= PROLOGUE_BYTES)
+    entry := PROLOGUE_BYTES -% k
+    _ = memcpy(bitcast(?[*]u8, code + entry), bitcast(?[*]u8, prologue[0..].ptr), u64(k))
+    if probe != 0 {
+        from := entry +% jump
+        rel := probe -% (from +% 4)
+        mem.unaligned_store(code + from, rel)
+        rel = PROLOGUE_BYTES -% (back +% 4)
+        mem.unaligned_store(code + back, rel)
+    }
+    return entry
+}
+
+fn word_count(e: *Emit, type: u32, cls: u32) -> u32 {
+    if cls == ARG_PAIR or cls == ARG_WIDE {
+        return 2
+    }
+    return if cls == ARG_STRUCT then u32((check_type_size(e.c, type) +% 7) / 8 & 0xFFFFFFFF) else 1
+}
+
+fn word_location(e: *Emit, type: u32, cls: u32, at: u32, w: u32) -> u32 {
+    if at & STACK_ARG != 0 {
+        return at +% w
+    }
+    if cls == ARG_FLOAT {
+        return WORD_FLOAT | at
+    }
+    if cls != ARG_STRUCT {
+        return at +% w
+    }
+    sc := struct_class(e, type)
+    ints := bitcast(u32, i32(bits.count_ones(sc >> 2 & (u32(1) << w -% 1))))
+    return if word_is_int(sc, w) then at & 255 +% ints else WORD_FLOAT | (at >> 8 +% w -% ints)
+}
+
+fn adapter_store(e: *Emit, from: u32, slot: u32) {
+    to := bitcast(i32, 8 *% slot)
+    if from & STACK_ARG != 0 {
+        rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RBP, bitcast(i32, 16 +% 8 *% (from & ~u32(STACK_ARG))), false)
+        rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, to, false)
+    } else if from & WORD_FLOAT != 0 {
+        rm(&e.as, precision(true), OP_MOVSD_STORE, 0, from & 0xFFFFFFBF, RSP, to, false)
+    } else {
+        rm(&e.as, 0, OP_MOV_RM_R, 1, u32(INT_ARG_REGS[from]), RSP, to, false)
+    }
+}
+
+@noinline fn emit_adapter(e: *Emit, decl: u32, n: *Native) {
+    list := param_types(e, decl)
+    params := list + 1
+    hidden := if hidden_result(e, e.c.decls.types[decl]) then u32(1) else u32(0)
+    in_: [3]u32 = .[hidden, 0, 0]
+    out: [3]u32 = .[FIRST_INT_ARG +% hidden, 0, 0]
+    {
+        k: u32 = 0
+        while k < list[0] {
+            cls := arg_class(e, params[k])
+            if cls == ARG_REFUSED or cls == ARG_HALVES {
+                refuse(e, select_unsupported(e, params[k]))
+                return
+            }
+            _ = place_param(e, in_[0..].ptr, params[k], cls)
+            _ = place_param(e, out[0..].ptr, params[k], cls)
+            k +%= 1
+        }
+    }
+    if 8 *% in_[2] > ADAPTER_STACK_LIMIT or 8 *% out[2] > ADAPTER_STACK_LIMIT {
+        e.as.error = "a callback for C needs over 4064 bytes of stack arguments"
+        return
+    }
+
+    frame := (8 *% out[2] +% 15) & ~u32(15)
+    assert(frame != 0 or in_[2] == 0)
+    if frame != 0 {
+        push_reg(&e.as, RBP)
+        mov_rr(&e.as, 1, RBP, RSP)
+        sub_rsp(&e.as, frame)
+    }
+    shifted: u32 = 0
+    float_from: [8]u8 = undefined
+    int_loads: [6]u32 = .[0, 0, 0, 0, 0, 0]
+    float_loads: [8]u32 = .[0, 0, 0, 0, 0, 0, 0, 0]
+    _ = memset(bitcast(?[*]u8, float_from[0..].ptr), NO_REG, mem.size_of([8]u8))
+    in_[0] = hidden
+    in_[2] = 0
+    in_[1] = in_[2]
+    out[0] = FIRST_INT_ARG +% hidden
+    out[2] = 0
+    out[1] = out[2]
+    {
+        k: u32 = 0
+        while k < list[0] {
+            cls := arg_class(e, params[k])
+            from := place_param(e, in_[0..].ptr, params[k], cls)
+            to := place_param(e, out[0..].ptr, params[k], cls)
+            {
+                w: u32 = 0
+                while w < word_count(e, params[k], cls) {
+                    a := word_location(e, params[k], cls, from, w)
+                    b := word_location(e, params[k], cls, to, w)
+                    if b & STACK_ARG != 0 {
+                        adapter_store(e, a, b & ~u32(STACK_ARG))
+                    } else if a & STACK_ARG != 0 {
+                        (if b & WORD_FLOAT != 0 then &float_loads[b & 0xFFFFFFBF] else &int_loads[b]).* = a & ~u32(STACK_ARG) +% 1
+                    } else if b & WORD_FLOAT != 0 {
+                        float_from[b & 0xFFFFFFBF] = u8(a & 0xFFFFFFBF & 255)
+                    } else {
+                        assert(b == a +% 1)
+                        assert(b < INT_ARGS)
+                        shifted |= u32(1) << a
+                    }
+                    w +%= 1
+                }
+            }
+            k +%= 1
+        }
+    }
+    {
+        r: u32 = INT_ARGS
+        while r > 0 {
+            r -%= 1
+            if shifted >> r & 1 != 0 {
+                mov_rr(&e.as, 1, u32(INT_ARG_REGS[r +% 1]), u32(INT_ARG_REGS[r]))
+            }
+        }
+    }
+    for x in u32(0)..FLOAT_ARGS {
+        if u32(float_from[x]) != NO_REG and u32(float_from[x]) != x {
+            move_reg(&e.as, x, u32(float_from[x]), true)
+        }
+    }
+    for r in u32(0)..INT_ARGS {
+        if int_loads[r] != 0 {
+            rm(&e.as, 0, OP_MOV_R_RM, 1, u32(INT_ARG_REGS[r]), RBP, bitcast(i32, 8 +% 8 *% int_loads[r]), false)
+        }
+    }
+    for x in u32(0)..FLOAT_ARGS {
+        if float_loads[x] != 0 {
+            rm(&e.as, precision(true), OP_MOVSD_LOAD, 0, x, RBP, bitcast(i32, 8 +% 8 *% float_loads[x]), false)
+        }
+    }
+    load_absolute(&e.as, u32(INT_ARG_REGS[hidden]), bitcast(u64, n.entries!! + e.c.decls.count))
+    if frame == 0 {
+        jump_through(&e.as, bitcast(u64, n.entries!! + decl))
+        return
+    }
+    call_through(&e.as, bitcast(u64, n.entries!! + decl))
+    put(&e.as, OP_LEAVE)
+    popped := here(&e.as)
+    put(&e.as, OP_RET)
+    if e.symfile != nil {
+        f := start_frame(e, 0)
+        frame_advance(&f, 1)
+        frame_cfa_offset(&f, 16)
+        frame_saved(&f, DWARF_RBP, 16)
+        frame_advance(&f, 4)
+        frame_cfa_register(&f, DWARF_RBP)
+        frame_advance(&f, popped)
+        frame_cfa(&f, DWARF_SP, 8)
+        frame_restore(&f, DWARF_RBP)
+        end_frame(e, f)
+    }
+}
+
+fn code_start(n: *Native) -> ?[*]u8 {
+    return n.code
+}

@@ -1,0 +1,463 @@
+import "std/mem"
+
+const COND_EQ := 0
+const COND_NE := 1
+const COND_HS := 2
+const COND_LO := 3
+const COND_MI := 4
+const COND_PL := 5
+const COND_VS := 6
+const COND_HI := 8
+const COND_LS := 9
+const COND_GE := 10
+const COND_LT := 11
+const COND_GT := 12
+const COND_LE := 13
+
+const OP_ADD := 184549376
+const OP_ADDS := 721420288
+const OP_SUB := 1258291200
+const OP_SUBS := 1795162112
+const OP_AND := 167772160
+const OP_ORR := 704643072
+const OP_EOR := 1241513984
+const OP_ORN := 706740224
+const OP_LSLV := 448798720
+const OP_LSRV := 448799744
+const OP_ASRV := 448800768
+const OP_SDIV := 448793600
+const OP_UDIV := 448792576
+const OP_MUL := 453016576
+const OP_MADD := 452984832
+const OP_MSUB := 453017600
+const OP_SMULL := 0x9B207C00
+const OP_UMULL := 0x9BA07C00
+const OP_SMULH := 0x9B407C00
+const OP_UMULH := 0x9BC07C00
+const OP_ADD_IMM := 285212672
+const OP_ADDS_IMM := 822083584
+const OP_SUB_IMM := 1358954496
+const OP_SUBS_IMM := 1895825408
+const OP_MOVZ := 1384120320
+const OP_MOVN := 310378496
+const OP_MOVK := 1920991232
+const OP_SXTB := 318774272
+const OP_SXTH := 318782464
+const OP_SXTW := 0x93407C00
+const OP_UXTB := 1392516096
+const OP_UXTH := 1392524288
+const OP_CSET := 446629856
+const OP_CSNEG := 1518339072
+const OP_AND_IMM := 301989888
+const OP_ORR_IMM := 838860800
+const OP_EOR_IMM := 1375731712
+const OP_ANDS_IMM := 1912602624
+const OP_ASR_IMM := 318798848
+const OP_LSR_IMM := 1392540672
+const SHIFT_LSR := 4194304
+const SHIFT_ASR := 8388608
+const SHIFT_IMM12 := 4194304
+const OP_SUBS_EXT := 1797259264
+const OP_ANDS := 1778384896
+const OP_EOR_ONE := 1375731712
+const OP_B := 335544320
+const OP_B_COND := 1409286144
+const OP_CBZ := 872415232
+const OP_CBNZ := 889192448
+const OP_BLR_X16 := 0xD63F0200
+const OP_BR := 0xD61F0000
+const OP_ADR := 268435456
+const OP_LDRSW_SCALED := 0xB8A07800
+const OP_RET := 0xD65F03C0
+const OP_BRK := 0xD4200000
+const OP_NOP := 0xD503201F
+const OP_ADRP := 0x90000000
+const OP_LDR_X16_X16 := 0xF9400210
+const OP_PUSH_FRAME := 0xA9BF7BFD
+const OP_PUSH_CONTEXT_FRAME := 0xA9BE7BFD
+const OP_SAVE_CONTEXT := 0xF9000BA0
+const OP_LOAD_CONTEXT := 0xF9400BA0
+const OP_SET_FRAME := 0x910003FD
+const OP_RESET_SP := 0x910003BF
+const OP_POP_FRAME := 0xA8C17BFD
+const OP_POP_CONTEXT_FRAME := 0xA8C27BFD
+const OP_SUB_SP := 0xD10003FF
+const OP_STP_X := 0xA9000000
+const OP_STP_X_POST := 0xA8800000
+const OP_LDP_Q := 0xAD400000
+const OP_STP_Q := 0xAD000000
+const OP_LDP_Q_POST := 0xACC00000
+const OP_STP_Q_POST := 0xAC800000
+const OP_LDR_Q := 1035993088
+const OP_STR_Q := 1031798784
+const OP_STR_ZR_SP := 0xF90003FF
+const OP_LDP_X := 0xA9400000
+const OP_STP_D := 1828716544
+const OP_LDP_D := 1832910848
+const OP_STP_S := 754974720
+const OP_LDP_S := 759169024
+const OP_SUB_SP_HIGH := 0xD14003FF
+const OP_ADD_FROM_SP := 0x910003E0
+const OP_ADD_HIGH := 0x91400000
+const OP_LDRB := 960495616
+const OP_LDRSB := 968884224
+const OP_LDRH := 2034237440
+const OP_LDRSH := 2042626048
+const OP_LDRW := 0xB9400000
+const OP_LDRX := 0xF9400000
+const OP_PRFM := 0xF9800000
+const OP_STRB := 956301312
+const OP_STRH := 2030043136
+const OP_STRW := 0xB9000000
+const OP_STRX := 0xF9000000
+const OP_LDRS := 0xBD400000
+const OP_LDRD := 0xFD400000
+const OP_STRS := 0xBD000000
+const OP_STRD := 0xFD000000
+const OP_FADD := 505423872
+const OP_FSUB := 505427968
+const OP_FMUL := 505415680
+const OP_FDIV := 505419776
+const OP_FNEG := 505495552
+const OP_FMOV := 505430016
+const OP_FCMP := 505421824
+const OP_FMOV_FROM_W := 505872384
+const OP_FMOV_FROM_X := 0x9E670000
+const OP_FMOV_IMM := 505417728
+const OP_LDR_LITERAL := 469762048
+const OP_FCVT_TO_D := 505593856
+const OP_FCVT_TO_S := 509755392
+const OP_SCVTF := 505544704
+const OP_UCVTF := 505610240
+const OP_FCVTZS := 506986496
+const OP_FCVTZU := 507052032
+const OP_FMOV_TO_W := 505806848
+const OP_FMOV_TO_X := 0x9E660000
+const OP_CNT_8B := 237000704
+const OP_ADDV_8B := 238139392
+const OP_RBIT := 1522532352
+const OP_CLZ := 1522536448
+const OP_VADD := 1310753792
+const OP_VSUB := 1847624704
+const OP_VMUL := 1310759936
+const OP_VAND := 1310727168
+const OP_VORR := 1319115776
+const OP_VEOR := 1847598080
+const OP_CMEQ := 1847626752
+const OP_CMGT := 1310733312
+const OP_CMGE := 1310735360
+const OP_CMHI := 1847604224
+const OP_CMHS := 1847606272
+const OP_TBL := 1308622848
+const OP_SSHL := 1310737408
+const OP_USHL := 1847608320
+const OP_VNEG := 1847638016
+const OP_VNOT := 1847613440
+const OP_DUP := 1308625920
+const OP_UMOV_D := 1309162496
+const OP_UMOV_B := 234961920
+const OP_INS_D1 := 1310202880
+const OP_SHL_IMM := 1325421568
+const OP_SSHR_IMM := 1325401088
+const OP_USHR_IMM := 1862272000
+const OP_USRA := 1862276096
+const OP_MOVI_8 := 1325458432
+const OP_MOVI_16 := 1325433856
+const OP_MOVI_32 := 1325401088
+const OP_MOVI_64 := 1862329344
+const OP_ADC := 436207616
+const OP_ADCS := 973078528
+const OP_SBC := 1509949440
+const OP_SBCS := 2046820352
+const OP_BICS := 1780482048
+const OP_CCMP := 2051014656
+const OP_CCMP_IMM := 2051016704
+const OP_CSEL := 444596224
+const OP_CSINC := 444597248
+const OP_CSINV := 1518338048
+const OP_EXTR := 0x93C00000
+const OP_LSL_IMM := 0xD3400000
+const OP_BL := 0x94000000
+const OP_TBZ := 905969664
+const OP_TBNZ := 922746880
+const OP_LDP_X_POST := 0xA8C00000
+const OP_STP_X_PRE := 0xA9800000
+const OP_FABS := 505462784
+const OP_FCMP_ZERO := 505421832
+const OP_FCSEL := 505416704
+const SF := 0x80000000
+const DOUBLE := 4194304
+
+fn put(as: *Assembler, word: u32) {
+    as.at!![0] = word
+    as.at = as.at!! + 1
+}
+
+fn width(info: u8) -> u32 {
+    return if i32(info) & INFO_SCALE == 3 then SF else 0
+}
+
+fn precision(info: u8) -> u32 {
+    return if i32(info) & INFO_SCALE == 3 then DOUBLE else 0
+}
+
+fn patch_one(as: *Assembler, at: u32, target: u32) {
+    delta := bitcast(i32, target) - bitcast(i32, at)
+    word := as.code!![at]
+    if word & 2080374784 == OP_B {
+        as.code!![at] = word | bitcast(u32, delta) & 0x3FFFFFF
+    } else {
+        if delta < -(1 << 18) or delta >= 1 << 18 {
+            as.error = "a function is too large for a conditional branch"
+        }
+        as.code!![at] = word | bitcast(u32, delta) & 0x7FFFF << 5
+    }
+}
+
+fn mov_imm(as: *Assembler, reg: u32, value_in: u64, sf: u32) {
+    value := value_in
+    halves: u32 = if sf != 0 then 4 else 2
+    if sf == 0 {
+        value &= 0xFFFFFFFF
+    }
+    zeros: u32 = 0
+    ones: u32 = 0
+    for i in 0..halves {
+        h := u32(value >> (16 *% i) & 0xFFFFFFFF) & 65535
+        zeros +%= if h == 0 then u32(1) else u32(0)
+        ones +%= if h == 65535 then u32(1) else u32(0)
+    }
+
+    inverted := ones > zeros
+    fill: u32 = if inverted then 65535 else 0
+    first := true
+    for i in 0..halves {
+        h := u32(value >> (16 *% i) & 0xFFFFFFFF) & 65535
+        if h == fill {
+            continue
+        }
+        if first {
+            imm := if inverted then ~h & 65535 else h
+            put(as, (if inverted then u32(OP_MOVN) else OP_MOVZ) | sf | i << 21 | imm << 5 | reg)
+            first = false
+        } else {
+            put(as, OP_MOVK | sf | i << 21 | h << 5 | reg)
+        }
+    }
+    if first {
+        put(as, (if inverted then u32(OP_MOVN) else OP_MOVZ) | sf | reg)
+    }
+}
+
+fn mov(as: *Assembler, sf: u32, d: u32, m: u32) {
+    if d != m {
+        put(as, OP_ORR | sf | m << 16 | ZR << 5 | d)
+    }
+}
+
+fn fmov(as: *Assembler, d: u32, n: u32) {
+    if d != n {
+        put(as, OP_FMOV | DOUBLE | n << 5 | d)
+    }
+}
+
+@noinline fn load_literal(as: *Assembler, reg: u32, bits: u64, dbl: bool) {
+    slot: u32 = if dbl then WIDE_LITERAL else 0
+    n := if as.nliterals < LITERAL_SEARCH then as.nliterals else LITERAL_SEARCH
+    k: u32 = 0
+    while k < n and (as.literals!![k].bits != bits or as.literals!![k].slot & WIDE_LITERAL != slot) {
+        k +%= 1
+    }
+    if k == n {
+        k = as.nliterals
+        as.literals = bitcast(?[*]Literal, jit_grow(bitcast(?[*]u8, as.literals), &as.literals_cap, k +% 1, mem.size_of(Literal)))
+        wide := as.wide_literals
+        as.literals!![k] = Literal.{
+            .bits = bits,
+            .fixups = 0,
+            .slot = if dbl then WIDE_LITERAL | wide else k -% wide,
+        }
+        as.wide_literals = wide +% (if dbl then u32(1) else u32(0))
+        as.nliterals = k +% 1
+    }
+    add_fixup(as, &as.literals!![k].fixups)
+    put(as, OP_LDR_LITERAL | (if dbl then u32(1) else u32(0)) << 30 | reg)
+}
+
+fn float_imm(as: *Assembler, reg: u32, bits: u64, is_double: bool) {
+    if bits == 0 {
+        put(as, (if is_double then u32(OP_FMOV_FROM_X) else OP_FMOV_FROM_W) | ZR << 5 | reg)
+        return
+    }
+    low := (if is_double then if bits & 0xFFFFFFFFFFFF != 0 then i32(1) else i32(0) else if bits & 0x7FFFF != 0 then i32(1) else i32(0)) != 0
+    high := if is_double then u32(bits >> 54 & 0xFFFFFFFF) & 511 else u32(bits >> 25 & 0xFFFFFFFF) & 63
+    ones: u32 = if is_double then 255 else 31
+    if !low and (high == ones or high == ones +% 1) {
+        imm8 := u32((if is_double then bits >> 56 & 128 | bits >> 48 & 127 else bits >> 24 & 128 | bits >> 19 & 127) & 0xFFFFFFFF)
+        put(as, OP_FMOV_IMM | (if is_double then u32(1) else u32(0)) << 22 | imm8 << 13 | reg)
+        return
+    }
+    load_literal(as, reg, bits, is_double)
+}
+
+fn adrp(as: *Assembler, d: u32, to: u64) {
+    pc := bitcast(u64, as.code!! + here(as))
+    pages := bitcast(int, to & ~u64(4095) -% pc & ~u64(4095)) >> 12
+    put(as, OP_ADRP | u32(bitcast(u64, pages) & 0xFFFFFFFF) & 3 << 29 | u32(bitcast(u64, pages) & 0xFFFFFFFF) >> 2 & 0x7FFFF << 5 | d)
+}
+
+fn sp_address(as: *Assembler, d: u32, offset: u32) {
+    if offset >= 1 << 24 {
+        as.error = "a function's frame is larger than 16 MB"
+        return
+    }
+    put(as, OP_ADD_FROM_SP | offset & 4095 << 10 | d)
+    if offset >> 12 != 0 {
+        put(as, OP_ADD_HIGH | offset >> 12 << 10 | d << 5 | d)
+    }
+}
+
+fn memory(as: *Assembler, op: u32, scale: u32, rt: u32, offset: u32, address: u32) {
+    if offset & (u32(1) << scale -% 1) == 0 and offset >> scale < 4096 {
+        put(as, op | offset >> scale << 10 | SP << 5 | rt)
+        return
+    }
+    sp_address(as, address, offset)
+    put(as, op | address << 5 | rt)
+}
+
+fn load_typed(as: *Assembler, t: u8, rt: u32, offset: u32) {
+    if jit_is_float(t) {
+        d := bits_of(t) == 64
+        memory(as, if d then OP_LDRD else OP_LDRS, if d then 3 else 2, rt, offset, X8)
+        return
+    }
+    s := is_signed(t)
+    switch bits_of(t) {
+        8 => {
+            memory(as, if s then OP_LDRSB else OP_LDRB, 0, rt, offset, rt)
+        }
+        16 => {
+            memory(as, if s then OP_LDRSH else OP_LDRH, 1, rt, offset, rt)
+        }
+        32 => {
+            memory(as, OP_LDRW, 2, rt, offset, rt)
+        }
+        _ => {
+            memory(as, OP_LDRX, 3, rt, offset, rt)
+        }
+    }
+}
+
+fn store_typed(as: *Assembler, t: u8, rt: u32, offset: u32) {
+    if jit_is_float(t) and rt != ZR {
+        d := bits_of(t) == 64
+        memory(as, if d then OP_STRD else OP_STRS, if d then 3 else 2, rt, offset, X8)
+        return
+    }
+    switch bits_of(t) {
+        8 => {
+            memory(as, OP_STRB, 0, rt, offset, X8)
+        }
+        16 => {
+            memory(as, OP_STRH, 1, rt, offset, X8)
+        }
+        32 => {
+            memory(as, OP_STRW, 2, rt, offset, X8)
+        }
+        _ => {
+            memory(as, OP_STRX, 3, rt, offset, X8)
+        }
+    }
+}
+
+fn load_op(t: u8) -> u32 {
+    if jit_is_float(t) {
+        return if bits_of(t) == 64 then OP_LDRD else OP_LDRS
+    }
+    s := is_signed(t)
+    switch bits_of(t) {
+        8 => {
+            return if s then OP_LDRSB else OP_LDRB
+        }
+        16 => {
+            return if s then OP_LDRSH else OP_LDRH
+        }
+        32 => {
+            return OP_LDRW
+        }
+        _ => {
+            return OP_LDRX
+        }
+    }
+}
+
+fn store_op(t: u8, rt: u32) -> u32 {
+    if jit_is_float(t) and rt != ZR {
+        return if bits_of(t) == 64 then OP_STRD else OP_STRS
+    }
+    switch bits_of(t) {
+        8 => {
+            return OP_STRB
+        }
+        16 => {
+            return OP_STRH
+        }
+        32 => {
+            return OP_STRW
+        }
+        _ => {
+            return OP_STRX
+        }
+    }
+}
+
+fn store_spill(as: *Assembler, h: u32, offset: u32) {
+    memory(as, if h >= 32 then OP_STRD else OP_STRX, 3, h & 31, offset, X8)
+}
+
+fn load_spill(as: *Assembler, reg: u32, offset: u32, fl: bool) {
+    memory(as, if fl then OP_LDRD else OP_LDRX, 3, reg, offset, if fl then X8 else reg)
+}
+
+fn load_immediate(as: *Assembler, reg: u32, bits: u64, info: u8) {
+    if jit_is_float(info) {
+        float_imm(as, reg, bits, bits_of(info) == 64)
+    } else {
+        mov_imm(as, reg, bits, width(info))
+    }
+}
+
+fn move_reg(as: *Assembler, d: u32, m: u32, fl: bool) {
+    if fl {
+        fmov(as, d, m)
+    } else {
+        mov(as, SF, d, m)
+    }
+}
+
+fn jump_later(as: *Assembler, list: *u32) {
+    add_fixup(as, list)
+    put(as, OP_B)
+}
+
+fn jump_back(as: *Assembler, start: u32) {
+    put(as, OP_B | (start -% here(as)) & 0x3FFFFFF)
+}
+
+fn skip_if_zero(as: *Assembler, list: *u32, reg: u32) {
+    add_fixup(as, list)
+    put(as, OP_CBZ | reg)
+}
+
+fn skip_unless_flags(as: *Assembler, list: *u32, cond: u8) {
+    add_fixup(as, list)
+    put(as, OP_B_COND | bitcast(u32, i32(cond) ^ 1))
+}
+
+fn align_loop(as: *Assembler) {
+    put(as, OP_NOP)
+    while bitcast(u64, as.at) & 15 != 0 {
+        put(as, OP_NOP)
+    }
+}

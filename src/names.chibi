@@ -1,0 +1,178 @@
+import "std/mem"
+
+struct NameSlot {
+    k0: u64,
+    k1: u64,
+    hash: u64,
+    len: u32,
+    id: u32,
+}
+
+struct Name {
+    text: [*]u8,
+    len: u32,
+    slot: u32,
+}
+
+struct Names {
+    slots: [*]NameSlot,
+    mask: u32,
+    names: [*]Name,
+    count: u32,
+    cap: u32,
+    arena: *Arena,
+}
+
+export fn names_get(t: *Names, id: u32) -> Name {
+    return t.names[id]
+}
+
+fn folded_multiply(a: u64, b: u64) -> u64 {
+    m := u128(a) *% u128(b)
+    return u64(m & 0xFFFFFFFFFFFFFFFF) ^ u64(m >> 64 & 0xFFFFFFFFFFFFFFFF)
+}
+
+fn names_hash_short(k0: u64, k1: u64) -> u64 {
+    a := k0 ^ 0x2D358DCCAA6C78A5
+    b := k1 ^ 0x8BB84B93962EACC9
+    return folded_multiply(a, b)
+}
+
+export fn names_hash(s: [*]u8, len: u32, k0: u64, k1: u64) -> u64 {
+    if len > 16 {
+        return XXH3_64bits(bitcast(?[*]u8, s), u64(len))
+    }
+    return names_hash_short(k0, k1)
+}
+
+fn names_intern_hashed(t: *Names, s: [*]u8, len: u32, k0: u64, k1: u64, h: u64) -> u32 {
+    home := u32(h & 0xFFFFFFFF) & t.mask
+    {
+        i := home
+        while true {
+            slot := &t.slots[i]
+            if slot.id == 0 {
+                return names_insert(t, i, s, len, k0, k1, h)
+            }
+            if slot.k0 == k0 and slot.k1 == k1 and slot.len == len and (len <= 16 or memcmp(bitcast(?[*]u8, t.names[slot.id].text + 16), bitcast(?[*]u8, s + 16), u64(len -% 16)) == 0) {
+                id := slot.id
+                if i != home and len <= 16 {
+                    names_move_home(t, i, home)
+                }
+                return id
+            }
+            i = (i +% 1) & t.mask
+        }
+    }
+}
+
+export fn names_intern(t: *Names, s: [*]u8, len: u32) -> u32 {
+    buf: [16]u8 = .[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    _ = memcpy(bitcast(?[*]u8, buf[0..].ptr), bitcast(?[*]u8, s), u64(if len < 16 then len else 16))
+
+    k0: u64 = undefined
+    k1: u64 = undefined
+    k0 = mem.unaligned_load(u64, buf[0..].ptr)
+    k1 = mem.unaligned_load(u64, buf[0..].ptr + 8)
+
+    return names_intern_hashed(t, s, len, k0, k1, names_hash(s, len, k0, k1))
+}
+
+fn next_pow2(x: u64) -> u32 {
+    p: u64 = 1
+    while p < x {
+        p <<= 1
+    }
+
+    if p > 1 << 31 {
+        _ = fprintf(c_stderr(), "chibi: name table too large\n")
+        exit(1)
+    }
+
+    return u32(p & 0xFFFFFFFF)
+}
+
+fn alloc_slots(arena: *Arena, nslots: u32) -> [*]NameSlot {
+    slots := bitcast([*]NameSlot, arena_alloc(arena, u64(nslots) *% mem.size_of(NameSlot), 64))
+    _ = memset(bitcast(?[*]u8, slots), 0, u64(nslots) *% mem.size_of(NameSlot))
+    return slots
+}
+
+export fn names_init(t: *Names, arena: *Arena, expected_in: u32) {
+    expected := expected_in
+    if expected < 32 {
+        expected = 32
+    }
+
+    nslots := next_pow2(u64(expected) *% 2)
+    slots := alloc_slots(arena, nslots)
+
+    cap := next_pow2(u64(expected) +% 1)
+    names := bitcast([*]Name, arena_alloc(arena, u64(cap) *% mem.size_of(Name), mem.align_of(Name)))
+    names[0] = Name.{ .text = "", .len = 0, .slot = 0 }
+
+    t.* = Names.{
+        .slots = slots,
+        .mask = nslots -% 1,
+        .names = names,
+        .count = 1,
+        .cap = cap,
+        .arena = arena,
+    }
+}
+
+fn names_grow(t: *Names) {
+    nslots := next_pow2(u64(t.mask +% 1) *% 2)
+    mask := nslots -% 1
+    slots := alloc_slots(t.arena, nslots)
+
+    {
+        id: u32 = 1
+        while id < t.count {
+            s := t.slots[t.names[id].slot]
+            j := u32(s.hash & 0xFFFFFFFF) & mask
+            while slots[j].id != 0 {
+                j = (j +% 1) & mask
+            }
+            slots[j] = s
+            t.names[id].slot = j
+            id +%= 1
+        }
+    }
+
+    t.slots = slots
+    t.mask = mask
+}
+
+export fn names_insert(t: *Names, slot_in: u32, s: [*]u8, len: u32, k0: u64, k1: u64, hash: u64) -> u32 {
+    slot := slot_in
+    if u64(t.count) *% 2 > u64(t.mask) +% 1 {
+        names_grow(t)
+        slot = u32(hash & 0xFFFFFFFF) & t.mask
+        while t.slots[slot].id != 0 {
+            slot = (slot +% 1) & t.mask
+        }
+    }
+
+    if t.count == t.cap {
+        names := bitcast([*]Name, arena_alloc(t.arena, u64(t.cap) *% 2 *% mem.size_of(Name), mem.align_of(Name)))
+        _ = memcpy(bitcast(?[*]u8, names), bitcast(?[*]u8, t.names), u64(t.cap) *% mem.size_of(Name))
+        t.names = names
+        t.cap *%= 2
+    }
+
+    id := t.count
+    t.count +%= 1
+    t.names[id] = Name.{ .text = s, .len = len, .slot = slot }
+    t.slots[slot] = NameSlot.{ .k0 = k0, .k1 = k1, .hash = hash, .len = len, .id = id }
+    return id
+}
+
+export fn names_move_home(t: *Names, i: u32, home: u32) {
+    moved := t.slots[i]
+    evicted := t.slots[home]
+    t.slots[home] = moved
+    t.slots[i] = evicted
+    t.names[moved.id].slot = home
+    t.names[evicted.id].slot = i
+}

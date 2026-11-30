@@ -1,0 +1,11 @@
+const CPU_BMI1 := 1
+const CPU_BMI2 := 2
+const CPU_LZCNT := 4
+const CPU_AVX := 8
+
+struct JitCodeEntry {
+    next_entry: ?*JitCodeEntry,
+    prev_entry: ?*JitCodeEntry,
+    symfile_addr: [*]u8,
+    symfile_size: u64,
+}

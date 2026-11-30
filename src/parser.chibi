@@ -1,0 +1,2576 @@
+import "std/mem"
+
+const NODE_NONE := 0
+const NODE_NAME := 1
+const NODE_INT := 2
+const NODE_FLOAT := 3
+const NODE_STRING := 4
+const NODE_CHAR := 5
+const NODE_TRUE := 6
+const NODE_FALSE := 7
+const NODE_NIL := 8
+const NODE_NEG := 9
+const NODE_NOT := 10
+const NODE_BIT_NOT := 11
+const NODE_ADDR := 12
+const NODE_NEG_WRAP := 13
+const NODE_TRY := 14
+const NODE_MUL := 15
+const NODE_MUL_WRAP := 16
+const NODE_DIV := 17
+const NODE_MOD := 18
+const NODE_SHL := 19
+const NODE_SHR := 20
+const NODE_BIT_AND := 21
+const NODE_ADD := 22
+const NODE_SUB := 23
+const NODE_ADD_WRAP := 24
+const NODE_SUB_WRAP := 25
+const NODE_BIT_OR := 26
+const NODE_BIT_XOR := 27
+const NODE_OR_ELSE := 28
+const NODE_CATCH := 29
+const NODE_EQ := 30
+const NODE_NE := 31
+const NODE_LT := 32
+const NODE_LE := 33
+const NODE_GT := 34
+const NODE_GE := 35
+const NODE_IS := 36
+const NODE_AND := 37
+const NODE_OR := 38
+const NODE_ASSIGN := 39
+const NODE_ADD_ASSIGN := 40
+const NODE_SUB_ASSIGN := 41
+const NODE_MUL_ASSIGN := 42
+const NODE_ADD_WRAP_ASSIGN := 43
+const NODE_SUB_WRAP_ASSIGN := 44
+const NODE_MUL_WRAP_ASSIGN := 45
+const NODE_DIV_ASSIGN := 46
+const NODE_MOD_ASSIGN := 47
+const NODE_BIT_AND_ASSIGN := 48
+const NODE_BIT_OR_ASSIGN := 49
+const NODE_BIT_XOR_ASSIGN := 50
+const NODE_SHL_ASSIGN := 51
+const NODE_SHR_ASSIGN := 52
+const NODE_OR_ELSE_ASSIGN := 53
+const NODE_FIELD := 54
+const NODE_INDEX := 55
+const NODE_INDEX4 := 58
+const NODE_SLICE := 59
+const NODE_SLICE_INCLUSIVE := 60
+const NODE_SLICE_FROM := 61
+const NODE_SLICE_TO := 62
+const NODE_SLICE_TO_INCLUSIVE := 63
+const NODE_DEREF := 64
+const NODE_UNWRAP := 65
+const NODE_BITCAST := 66
+const NODE_CATCH_NAME := 67
+const NODE_CATCH_NAMED := 68
+const NODE_ENUM_LITERAL := 69
+const NODE_IMPORT := 70
+const NODE_POINTER_TYPE := 71
+const NODE_POINTER_OPERAND := 72
+const NODE_OPTIONAL_TYPE := 73
+const NODE_ERROR_UNION := 74
+const NODE_ERROR_UNION_INFERRED := 75
+const NODE_SLICE_TYPE := 76
+const NODE_MANY_TYPE := 77
+const NODE_ARRAY_TYPE := 78
+const NODE_ARRAY2_TYPE := 79
+const NODE_ARRAY3_TYPE := 80
+const NODE_ARRAY4_TYPE := 81
+const NODE_EXPR_STMT := 82
+const NODE_VAR_INIT := 83
+const NODE_VAR_TYPE := 84
+const NODE_VAR_TYPE_INIT := 85
+const NODE_TARGET := 86
+const NODE_ASSIGN_TARGET := 87
+const NODE_UNDEFINED := 88
+const NODE_PARAM := 89
+const NODE_PARAM_INIT := 90
+const NODE_PARAM_TYPE := 91
+const NODE_PARAM_TYPE_INIT := 92
+const NODE_VARIADIC := 93
+const NODE_REST_TYPE := 94
+const NODE_CONST_INIT := 95
+const NODE_CONST_TYPE_INIT := 96
+const NODE_MEMBER_INIT := 97
+const NODE_MEMBER_TYPE := 98
+const NODE_MEMBER_TYPE_INIT := 99
+const NODE_ENUM_BACKING := 100
+const NODE_ENUM_MEMBER := 101
+const NODE_UNION_TAG := 102
+const NODE_EMPTY_MEMBER := 103
+const NODE_ENUM_VALUE := 104
+const NODE_FN_RETURN := 105
+const NODE_ARG_NAME := 106
+const NODE_NAMED_ARG := 107
+const NODE_WHILE := 108
+const NODE_RETURN := 109
+const NODE_RETURN_VALUE := 110
+const NODE_BREAK := 111
+const NODE_BREAK_LABEL := 112
+const NODE_BREAK_VALUE := 113
+const NODE_CONTINUE := 114
+const NODE_CONTINUE_LABEL := 115
+const NODE_CONTINUE_VALUE := 116
+const NODE_DEFER := 117
+const NODE_DEFER_CATCH := 118
+const NODE_DEFER_CATCH_NAMED := 119
+const NODE_RANGE := 120
+const NODE_RANGE_INCLUSIVE := 121
+const NODE_FOR_VALUE := 122
+const NODE_SWITCH_VALUE := 123
+const NODE_SWITCH_REF := 124
+const NODE_FOR_INDEX := 125
+const NODE_PACKAGE := 126
+const NODE_IMPORT_DECL := 127
+const NODE_PUB := 128
+const NODE_EXPORT := 129
+const NODE_EXTERN := 130
+const NODE_INLINE := 131
+const NODE_NOINLINE := 132
+const NODE_COLD := 133
+const NODE_VALUE_IF := 134
+const NODE_VALUE_IF_ITEM := 135
+const NODE_RESULT := 136
+const NODE_CALL := 137
+const NODE_BLOCK := 138
+const NODE_IF := 139
+const NODE_FN := 140
+const NODE_FN_LITERAL := 141
+const NODE_FN_TYPE := 142
+const NODE_LITERAL := 143
+const NODE_ANON_LITERAL := 144
+const NODE_ARRAY_LITERAL := 145
+const NODE_ANON_ARRAY_LITERAL := 146
+const NODE_STRUCT := 147
+const NODE_ENUM := 148
+const NODE_UNION := 149
+const NODE_ANON_UNION := 150
+const NODE_LABELED := 151
+const NODE_LABELED_VALUE := 152
+const NODE_LABELED_ITEM := 153
+const NODE_FOR := 154
+const NODE_CASE := 155
+const NODE_SWITCH := 156
+const NODE_VALUE_SWITCH := 157
+const NODE_SWITCH_ITEM := 158
+const NODE_TUPLE_TYPE := 159
+const NODE_DESTRUCTURE_INIT := 160
+const NODE_DESTRUCTURE_ASSIGN := 161
+const NODE_RESULTS := 162
+const NODE_ERROR_NAME := 163
+const NODE_ERROR_SET := 164
+const NODE_CALL_ARGS := 165
+const NODE_AND_LEFT := 166
+const NODE_OR_LEFT := 167
+const NODE_OR_ELSE_LEFT := 168
+const NODE_OR_ELSE_TARGET := 169
+const NODE_CATCH_LEFT := 170
+const NODE_BLOCK_START := 171
+const NODE_IF_START := 172
+const NODE_IF_THEN := 173
+const NODE_ELSE_IF := 174
+const NODE_ELSE := 175
+const NODE_VALUE_IF_THEN := 176
+const NODE_VALUE_IF_ELSE := 177
+const NODE_WHILE_START := 178
+const NODE_WHILE_BODY := 179
+const NODE_DEFER_START := 180
+const NODE_FN_START := 181
+const NODE_FN_BODY := 182
+const NODE_LITERAL_START := 183
+const NODE_ANON_LITERAL_START := 184
+const NODE_STRUCT_START := 185
+const NODE_ENUM_START := 186
+const NODE_UNION_START := 187
+const NODE_LABEL_START := 188
+const NODE_VALUE_LABEL_START := 189
+const NODE_FOR_START := 190
+const NODE_CASE_START := 191
+const NODE_CASE_BODY := 192
+const NODE_SWITCH_START := 193
+const NODE_VALUE_SWITCH_START := 194
+const NODE_VALUE := 195
+const NODE_RETURN_START := 196
+const NODE_TUPLE_START := 197
+const NODE_TARGETS_START := 198
+const NODE_DESTRUCTURE_VALUE := 199
+const NODE_DESTRUCTURE_VALUES := 200
+const NODE_ERROR_SET_START := 201
+
+const NODE_FIRST_MARKER := 165
+
+const PREC_NONE := 0
+const PREC_OR := 1
+const PREC_AND := 2
+const PREC_COMPARE := 3
+const PREC_OR_ELSE := 4
+const PREC_ADD := 5
+const PREC_MUL := 6
+
+const MAX_DIMS := 4
+
+struct Nodes {
+    kinds: [*]u8,
+    tokens: [*]u32,
+    top_ends: [*]u32,
+}
+
+struct Parser {
+    tokens: Tokens,
+    pos: i32,
+    end: i32,
+    depth: i32,
+    brackets: i32,
+    in_arm: bool,
+    out: Nodes,
+    count: i32,
+    top_count: i32,
+    error: ?[*]u8,
+    error_pos: u32,
+}
+
+struct BinaryOp {
+    prec: u8,
+    node: u8,
+    marker: u8,
+}
+
+struct BindingNodes {
+    inferred: u8,
+    typed: u8,
+    typed_value: u8,
+    allows_undefined: bool,
+}
+
+const prefix_nodes: [256]u8 = .[
+    0, NODE_INT, NODE_FLOAT, NODE_STRING, NODE_CHAR, NODE_NAME, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, NODE_TRUE, NODE_FALSE, NODE_NIL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NODE_TRY, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, NODE_NEG_WRAP, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, NODE_NEG, 0, 0, 0, 0, NODE_NOT, 0, 0, 0, NODE_ADDR, 0, 0,
+    NODE_BIT_NOT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+const binary_ops: [256]BinaryOp = .[
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{ .prec = PREC_COMPARE, .node = NODE_IS, .marker = NODE_NONE },
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{ .prec = PREC_AND, .node = NODE_AND, .marker = NODE_AND_LEFT },
+    BinaryOp.{ .prec = PREC_OR, .node = NODE_OR, .marker = NODE_OR_LEFT },
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{ .prec = PREC_OR_ELSE, .node = NODE_CATCH, .marker = NODE_CATCH_LEFT },
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{ .prec = PREC_MUL, .node = NODE_SHL, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_MUL, .node = NODE_SHR, .marker = NODE_NONE },
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{ .prec = PREC_ADD, .node = NODE_ADD_WRAP, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_ADD, .node = NODE_SUB_WRAP, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_MUL, .node = NODE_MUL_WRAP, .marker = NODE_NONE },
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{ .prec = PREC_COMPARE, .node = NODE_EQ, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_COMPARE, .node = NODE_NE, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_COMPARE, .node = NODE_LE, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_COMPARE, .node = NODE_GE, .marker = NODE_NONE },
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{ .prec = PREC_OR_ELSE, .node = NODE_OR_ELSE, .marker = NODE_OR_ELSE_LEFT },
+    BinaryOp.{},
+    BinaryOp.{ .prec = PREC_ADD, .node = NODE_ADD, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_ADD, .node = NODE_SUB, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_MUL, .node = NODE_MUL, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_MUL, .node = NODE_DIV, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_MUL, .node = NODE_MOD, .marker = NODE_NONE },
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{ .prec = PREC_MUL, .node = NODE_BIT_AND, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_ADD, .node = NODE_BIT_OR, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_ADD, .node = NODE_BIT_XOR, .marker = NODE_NONE },
+    BinaryOp.{},
+    BinaryOp.{ .prec = PREC_COMPARE, .node = NODE_LT, .marker = NODE_NONE },
+    BinaryOp.{ .prec = PREC_COMPARE, .node = NODE_GT, .marker = NODE_NONE },
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+    BinaryOp.{},
+]
+
+const assign_nodes: [256]u8 = .[
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, NODE_SHL_ASSIGN, NODE_SHR_ASSIGN, 0, NODE_ADD_WRAP_ASSIGN,
+    NODE_SUB_WRAP_ASSIGN, NODE_MUL_WRAP_ASSIGN, NODE_OR_ELSE_ASSIGN, 0, 0, 0, 0, NODE_ADD_ASSIGN,
+    NODE_SUB_ASSIGN, NODE_MUL_ASSIGN, 0, 0, 0, NODE_DIV_ASSIGN, NODE_MOD_ASSIGN, NODE_BIT_AND_ASSIGN,
+    NODE_BIT_OR_ASSIGN, NODE_BIT_XOR_ASSIGN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    NODE_ASSIGN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+const parser_node_arity: [256]u8 = .[
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 2, 2,
+    2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1, 2, 3, 4, 5, 3, 3, 2, 2, 2,
+    1, 1, 2, 0, 4, 0, 0, 1, 1, 1, 2, 1, 1, 1, 2, 3, 4, 5, 1, 1, 1, 3, 0, 1, 0, 0, 1, 1, 3, 0, 1, 1,
+    3, 1, 1, 3, 1, 0, 1, 0, 1, 1, 0, 3, 4, 0, 2, 0, 0, 1, 0, 0, 1, 2, 2, 3, 2, 2, 0, 0, 0, 0, 0, 0,
+    1, 1, 1, 1, 1, 1, 5, 5, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+const array_nodes: [5]u8 = .[
+    NODE_NONE, NODE_ARRAY_TYPE, NODE_ARRAY2_TYPE, NODE_ARRAY3_TYPE, NODE_ARRAY4_TYPE,
+]
+
+const slice_nodes: [2][2]u32 = .[
+    .[NODE_SLICE_TO, NODE_SLICE_TO_INCLUSIVE],
+    .[NODE_SLICE, NODE_SLICE_INCLUSIVE],
+]
+
+const var_nodes := BindingNodes.{
+    .inferred = NODE_VAR_INIT,
+    .typed = NODE_VAR_TYPE,
+    .typed_value = NODE_VAR_TYPE_INIT,
+    .allows_undefined = true,
+}
+
+const param_nodes := BindingNodes.{
+    .inferred = NODE_PARAM_INIT,
+    .typed = NODE_PARAM_TYPE,
+    .typed_value = NODE_PARAM_TYPE_INIT,
+    .allows_undefined = false,
+}
+
+const const_nodes := BindingNodes.{
+    .inferred = NODE_CONST_INIT,
+    .typed = NODE_NONE,
+    .typed_value = NODE_CONST_TYPE_INIT,
+    .allows_undefined = false,
+}
+
+const member_nodes := BindingNodes.{
+    .inferred = NODE_MEMBER_INIT,
+    .typed = NODE_MEMBER_TYPE,
+    .typed_value = NODE_MEMBER_TYPE_INIT,
+    .allows_undefined = true,
+}
+
+const parser_list_starts: [202]u8 = .[
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, NODE_CALL_ARGS, NODE_BLOCK_START, NODE_IF_START, NODE_FN_START,
+    NODE_FN_START, NODE_FN_START, NODE_LITERAL_START, NODE_ANON_LITERAL_START, NODE_LITERAL_START,
+    NODE_ANON_LITERAL_START, NODE_STRUCT_START, NODE_ENUM_START, NODE_UNION_START, NODE_UNION_START,
+    NODE_LABEL_START, NODE_VALUE_LABEL_START, NODE_VALUE_LABEL_START, NODE_FOR_START,
+    NODE_CASE_START, NODE_SWITCH_START, NODE_VALUE_SWITCH_START, NODE_VALUE_SWITCH_START,
+    NODE_TUPLE_START, NODE_TARGETS_START, NODE_TARGETS_START, NODE_TUPLE_START, 0,
+    NODE_ERROR_SET_START, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+const is_marker: [202]bool = .[
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, true,
+]
+
+const shows_name: [202]bool = .[
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, true,
+    true, false, false, false, false, false, false, false, false, false, false, false, false, true,
+    true, true, false, false, false, false, true, true, true, false, false, true, true, true, true,
+    true, false, false, false, false, true, false, false, false, false, false, false, false, true,
+    true, false, true, true, false, false, false, false, false, false, false, true, false, true,
+    true, false, false, false, false, false, false, false, false, true, false, false, false, true,
+    false, false, false, false, false, false, true, true, true, false, true, true, true, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false,
+]
+
+const node_labels: [202]?[*]u8 = .[
+    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "field", "index",
+    "index", "index", "index", "slice", "slice-inclusive", "slice-from", "slice-to",
+    "slice-to-inclusive", "deref", "unwrap", "bitcast", nil, "catch", ".", "import", "ptr", "ptr",
+    "optional", "!", "!", "slice", "many", "array", "array", "array", "array", nil, ":=", ":", ":",
+    nil, nil, nil, nil, ":=", ":", ":", nil, "..", "const", "const", ":=", ":", ":", ":", nil, ":",
+    nil, "=", "->", nil, "arg", "while", nil, "return", nil, "break", "break", nil, "continue",
+    "continue", "defer", "defer-catch", "defer-catch", "..", "..=", nil, nil, "&", nil, "package",
+    "import", "pub", "export", "extern", "@inline", "@noinline", "@cold", "if", "if", ":", "call",
+    "block", "if", "fn", "fn-literal", "fn-type", "literal", "literal", "array-literal",
+    "array-literal", "struct", "enum", "union", "union", "label", "label", "label", "for", "case",
+    "switch", "switch", "switch", "tuple", ":=", "=", "results", nil, "error-set", nil, nil, nil,
+    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+    nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+]
+
+fn parser_fail(p: *Parser, msg: [*]u8) {
+    if p.error == nil {
+        kind := u32(p.tokens.kinds[p.pos])
+        p.error = if kind == TK_ANDAND then "use `and` instead of `&&`" else if kind == TK_OROR then "use `or` instead of `||`" else msg
+        p.error_pos = p.tokens.starts[p.pos]
+    }
+    p.pos = p.end
+}
+
+fn parser_emit(p: *Parser, kind: u32, token: i32) {
+    count := p.count
+    kinds := p.out.kinds
+    p.out.tokens[count] = bitcast(u32, token)
+    p.count = count + 1
+    kinds[count] = u8(kind & 255)
+}
+
+fn expect(p: *Parser, kind: u32, msg: [*]u8) {
+    if u32(p.tokens.kinds[p.pos]) != kind {
+        parser_fail(p, msg)
+        return
+    }
+    p.pos += 1
+}
+
+fn descend(p: *Parser) -> bool {
+    if p.depth == 256 {
+        parser_fail(p, "nested too deeply")
+        return false
+    }
+    p.depth += 1
+    return true
+}
+
+fn starts_line(p: *Parser) -> bool {
+    return lexer_token_starts_line(p.tokens, p.pos)
+}
+
+@inline fn mark_item(p: *Parser) {
+    last := &p.out.kinds[p.count - 1]
+    if i32(last.*) == NODE_LABELED_VALUE {
+        last.* = NODE_LABELED_ITEM
+    } else if i32(last.*) == NODE_VALUE_SWITCH {
+        last.* = NODE_SWITCH_ITEM
+    } else if i32(last.*) == NODE_VALUE_IF {
+        last.* = NODE_VALUE_IF_ITEM
+    }
+}
+
+@inline fn parse_items(p: *Parser, close: u32) -> void {
+    while u32(p.tokens.kinds[p.pos]) != close {
+        at := p.pos
+        kinds := p.tokens.kinds
+        if i32(kinds[at]) == TK_PERIOD and lexer_kind_has_id(u32(kinds[at + 1])) and i32(kinds[at + 2]) == TK_EQ {
+            parser_emit(p, NODE_ARG_NAME, at + 1)
+            parser_emit(p, NODE_VALUE, at + 2)
+            p.pos += 3
+            parse_binary(p, PREC_OR)
+            parser_emit(p, NODE_NAMED_ARG, at)
+        } else {
+            parse_binary(p, PREC_OR)
+            mark_item(p)
+        }
+
+        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+            return
+        }
+        p.pos += 1
+    }
+}
+
+fn parse_literal(p: *Parser, node: u32, start: u32, close: u32) {
+    if !descend(p) {
+        return
+    }
+
+    p.pos += 1
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, start, pos_old)
+    p.brackets += 1
+    parse_items(p, close)
+    p.brackets -= 1
+    p.depth -= 1
+
+    if u32(p.tokens.kinds[p.pos]) != close {
+        parser_fail(p, if close == TK_RBRACE then "expected `,` or `}`" else "expected `,` or `]`")
+        return
+    }
+    pos_old2 := p.pos
+    p.pos += 1
+    parser_emit(p, node, pos_old2)
+}
+
+fn parse_indices(p: *Parser) -> i32 {
+    n: i32 = 0
+    while true {
+        parse_binary(p, PREC_OR)
+        n += 1
+
+        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+            return n
+        }
+        if n == MAX_DIMS {
+            parser_fail(p, "at most 4 dimensions")
+            return n
+        }
+        p.pos += 1
+    }
+}
+
+@noinline fn parse_slice(p: *Parser, at: i32, has_start: bool) -> void {
+    inclusive := i32(p.tokens.kinds[p.pos]) == TK_RANGE_INCLUSIVE
+    p.pos += 1
+    if has_start and !inclusive and i32(p.tokens.kinds[p.pos]) == TK_RBRACK {
+        p.pos += 1
+        parser_emit(p, NODE_SLICE_FROM, at)
+        return
+    }
+
+    parse_binary(p, PREC_OR)
+    expect(p, TK_RBRACK, "expected `]`")
+    parser_emit(p, slice_nodes[if has_start then 1 else 0][if inclusive then 1 else 0], at)
+}
+
+fn names_error_set(p: *Parser, period: i32) -> bool {
+    last := p.count - 1
+    return i32(p.out.kinds[last]) == NODE_NAME and p.out.tokens[last] == bitcast(u32, period - 1) and p.tokens.ids[period - 1] == NAME_ERROR
+}
+
+@noinline fn parse_error_set(p: *Parser) {
+    p.out.kinds[p.count - 1] = NODE_ERROR_SET_START
+    p.pos += 2
+    while true {
+        if !lexer_kind_has_id(u32(p.tokens.kinds[p.pos])) {
+            parser_fail(p, "expected an error name")
+            return
+        }
+        pos_old := p.pos
+        p.pos += 1
+        parser_emit(p, NODE_ERROR_NAME, pos_old)
+        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+            break
+        }
+        p.pos += 1
+        if i32(p.tokens.kinds[p.pos]) == TK_RBRACE {
+            break
+        }
+    }
+
+    if i32(p.tokens.kinds[p.pos]) != TK_RBRACE {
+        parser_fail(p, "expected `,` or `}`")
+        return
+    }
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_ERROR_SET, pos_old)
+}
+
+fn parse_postfix(p: *Parser) -> void {
+    while true {
+        at := p.pos
+        kind := u32(p.tokens.kinds[at])
+        if kind < TK_LPAREN or kind > TK_COLON {
+            return
+        }
+
+        sw50: switch kind {
+            TK_PERIOD => {
+                if p.in_arm and p.brackets == 0 and starts_line(p) {
+                    return
+                }
+                if i32(p.tokens.kinds[at + 1]) == TK_LBRACE {
+                    if names_error_set(p, at) {
+                        parse_error_set(p)
+                    } else {
+                        parse_literal(p, NODE_LITERAL, NODE_LITERAL_START, TK_RBRACE)
+                    }
+                    break sw50
+                }
+                if i32(p.tokens.kinds[at + 1]) == TK_LBRACK {
+                    parse_literal(p, NODE_ARRAY_LITERAL, NODE_LITERAL_START, TK_RBRACK)
+                    break sw50
+                }
+                p.pos += 1
+                if !lexer_kind_has_id(u32(p.tokens.kinds[p.pos])) {
+                    parser_fail(p, "expected a field name after `.`")
+                    return
+                }
+                pos_old := p.pos
+                p.pos += 1
+                parser_emit(p, NODE_FIELD, pos_old)
+            }
+            TK_DEREF => {
+                if p.in_arm and p.brackets == 0 and starts_line(p) {
+                    return
+                }
+                pos_old := p.pos
+                p.pos += 1
+                parser_emit(p, NODE_DEREF, pos_old)
+            }
+            TK_UNWRAP => {
+                if p.brackets == 0 and starts_line(p) {
+                    return
+                }
+                pos_old := p.pos
+                p.pos += 1
+                parser_emit(p, NODE_UNWRAP, pos_old)
+            }
+            TK_COLON => {
+                {
+                    last := p.count - 1
+                    if i32(p.tokens.kinds[at + 1]) != TK_LBRACE or i32(p.out.kinds[last]) != NODE_NAME or p.out.tokens[last] != bitcast(u32, at - 1) {
+                        return
+                    }
+                    p.out.kinds[last] = NODE_VALUE_LABEL_START
+                    p.pos += 1
+                    parse_block(p)
+                    parser_emit(p, NODE_LABELED_VALUE, at - 1)
+                    break sw50
+                }
+            }
+            TK_LBRACK => {
+                if p.brackets == 0 and starts_line(p) {
+                    return
+                }
+                if !descend(p) {
+                    return
+                }
+                p.pos += 1
+                p.brackets += 1
+                first := u32(p.tokens.kinds[p.pos])
+                if first == TK_RANGE or first == TK_RANGE_INCLUSIVE {
+                    parse_slice(p, at, false)
+                } else {
+                    n := parse_indices(p)
+                    kind2 := u32(p.tokens.kinds[p.pos])
+                    if kind2 == TK_RBRACK {
+                        p.pos += 1
+                        parser_emit(p, bitcast(u32, NODE_INDEX - 1 + n), at)
+                    } else if n == 1 and (kind2 == TK_RANGE or kind2 == TK_RANGE_INCLUSIVE) {
+                        parse_slice(p, at, true)
+                    } else {
+                        parser_fail(p, "expected `]`")
+                    }
+                }
+                p.brackets -= 1
+                p.depth -= 1
+            }
+            TK_LPAREN => {
+                if p.brackets == 0 and starts_line(p) {
+                    return
+                }
+                if !descend(p) {
+                    return
+                }
+                pos_old := p.pos
+                p.pos += 1
+                parser_emit(p, NODE_CALL_ARGS, pos_old)
+                p.brackets += 1
+                parse_items(p, TK_RPAREN)
+                p.brackets -= 1
+                p.depth -= 1
+                if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+                    parser_fail(p, "expected `,` or `)`")
+                    return
+                }
+                pos_old2 := p.pos
+                p.pos += 1
+                parser_emit(p, NODE_CALL, pos_old2)
+            }
+            _ => {
+                return
+            }
+        }
+    }
+}
+
+@noinline fn parse_bitcast(p: *Parser) -> void {
+    at := p.pos
+    p.pos += 1
+    if i32(p.tokens.kinds[p.pos]) != TK_LPAREN {
+        parser_fail(p, "expected `(`")
+        return
+    }
+    if !descend(p) {
+        return
+    }
+
+    p.pos += 1
+    p.brackets += 1
+    parse_type(p)
+    expect(p, TK_COMMA, "expected `,`")
+    parse_binary(p, PREC_OR)
+    expect(p, TK_RPAREN, "expected `)`")
+    p.brackets -= 1
+    p.depth -= 1
+
+    parser_emit(p, NODE_BITCAST, at)
+    parse_postfix(p)
+}
+
+fn parse_operand(p: *Parser) -> void {
+    at := p.pos
+    kind := u32(p.tokens.kinds[at])
+    node := u32(prefix_nodes[kind])
+
+    if node != NODE_NONE and i32(parser_node_arity[node]) == 0 {
+        p.pos += 1
+        parser_emit(p, node, at)
+        parse_postfix(p)
+        return
+    }
+
+    if kind == TK_PERIOD {
+        next := u32(p.tokens.kinds[at + 1])
+        if next == TK_LBRACE {
+            parse_literal(p, NODE_ANON_LITERAL, NODE_ANON_LITERAL_START, TK_RBRACE)
+            parse_postfix(p)
+            return
+        }
+        if next == TK_LBRACK {
+            parse_literal(p, NODE_ANON_ARRAY_LITERAL, NODE_ANON_LITERAL_START, TK_RBRACK)
+            parse_postfix(p)
+            return
+        }
+        if lexer_kind_has_id(next) {
+            p.pos += 2
+            parser_emit(p, NODE_ENUM_LITERAL, at + 1)
+            parse_postfix(p)
+            return
+        }
+    }
+
+    if kind == TK_STAR {
+        if !descend(p) {
+            return
+        }
+        p.pos += 1
+        parse_type(p)
+        next := u32(p.tokens.kinds[p.pos + 1])
+        literal := i32(p.tokens.kinds[p.pos]) == TK_PERIOD and (next == TK_LBRACE or next == TK_LBRACK)
+        parser_emit(p, if literal then NODE_POINTER_TYPE else NODE_POINTER_OPERAND, at)
+        p.depth -= 1
+        parse_postfix(p)
+        return
+    }
+
+    if kind == TK_LBRACK {
+        parse_composite_type(p)
+        if i32(p.tokens.kinds[p.pos]) == TK_LBRACE {
+            parser_fail(p, "expected `.{` or `.[` after a type")
+            return
+        }
+        parse_postfix(p)
+        return
+    }
+
+    if kind == TK_QUESTION {
+        parse_composite_type(p)
+        parse_postfix(p)
+        return
+    }
+
+    if kind == TK_FN {
+        parse_function(p, false)
+        return
+    }
+
+    if kind == TK_IMPORT {
+        if i32(p.tokens.kinds[at + 1]) != TK_STRING {
+            p.pos += 1
+            parser_fail(p, "expected a path in quotes")
+            return
+        }
+        p.pos += 2
+        parser_emit(p, NODE_IMPORT, at + 1)
+        parse_postfix(p)
+        return
+    }
+
+    if node == NODE_NONE and kind != TK_LPAREN {
+        if kind == TK_BITCAST {
+            parse_bitcast(p)
+            return
+        }
+        if kind == TK_SWITCH {
+            parse_switch(p, true)
+            return
+        }
+
+        msg: [*]u8 = if kind == TK_UNDEFINED then "use `undefined` only as `name: Type = undefined`" else if kind == TK_UNWRAP then "use `!!` only after a value on the same line" else if kind == TK_IF then "put parentheses around an `if` expression inside another expression" else "expected an expression"
+        parser_fail(p, msg)
+        return
+    }
+
+    if !descend(p) {
+        return
+    }
+
+    p.pos += 1
+    if kind == TK_LPAREN {
+        p.brackets += 1
+        parse_binary(p, PREC_OR)
+        expect(p, TK_RPAREN, "expected `)`")
+        p.brackets -= 1
+        p.depth -= 1
+        parse_postfix(p)
+    } else {
+        parse_operand(p)
+        parser_emit(p, node, at)
+        p.depth -= 1
+    }
+}
+
+@noinline fn parse_catch_handler(p: *Parser, at: i32) -> bool {
+    kind := u32(p.tokens.kinds[p.pos])
+    if kind == TK_LBRACE {
+        parse_block(p)
+        parser_emit(p, NODE_CATCH, at)
+        return true
+    }
+    if kind != TK_IDENT or i32(p.tokens.kinds[p.pos + 1]) != TK_FAT_ARROW {
+        return false
+    }
+
+    parser_emit(p, NODE_CATCH_NAME, p.pos)
+    p.pos += 2
+    if i32(p.tokens.kinds[p.pos]) == TK_LBRACE {
+        parse_block(p)
+    } else {
+        parse_binary(p, PREC_OR)
+    }
+    parser_emit(p, NODE_CATCH_NAMED, at)
+    return true
+}
+
+@noinline fn parse_value_if(p: *Parser) -> void {
+    if !descend(p) {
+        return
+    }
+
+    at := p.pos
+    p.pos += 1
+    parse_binary(p, PREC_OR)
+    if i32(p.tokens.kinds[p.pos]) != TK_THEN {
+        parser_fail(p, "expected `then` after the condition")
+        return
+    }
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_VALUE_IF_THEN, pos_old)
+    parse_binary(p, PREC_OR)
+    if i32(p.tokens.kinds[p.pos]) != TK_ELSE {
+        parser_fail(p, "expected `else`; an `if` expression needs both values")
+        return
+    }
+    pos_old2 := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_VALUE_IF_ELSE, pos_old2)
+    parse_binary(p, PREC_OR)
+    parser_emit(p, NODE_VALUE_IF, at)
+    p.depth -= 1
+}
+
+fn parse_binary(p: *Parser, min_prec: i32) -> void {
+    if min_prec == PREC_OR and i32(p.tokens.kinds[p.pos]) == TK_IF {
+        parse_value_if(p)
+        return
+    }
+    parse_operand(p)
+
+    last: i32 = PREC_NONE
+    while true {
+        op := binary_ops[p.tokens.kinds[p.pos]]
+
+        if i32(op.prec) < min_prec {
+            return
+        }
+        if p.in_arm and p.brackets == 0 and starts_line(p) {
+            return
+        }
+
+        if i32(op.prec) == PREC_COMPARE and last == PREC_COMPARE {
+            parser_fail(p, "comparisons cannot be chained; add parentheses")
+            return
+        }
+
+        last = i32(op.prec)
+
+        at := p.pos
+        p.pos += 1
+        if i32(op.marker) != NODE_NONE {
+            parser_emit(p, u32(op.marker), at)
+            if i32(op.node) == NODE_CATCH and parse_catch_handler(p, at) {
+                continue
+            }
+        }
+        parse_binary(p, i32(op.prec) + 1)
+        parser_emit(p, u32(op.node), at)
+    }
+}
+
+fn ends_statement(p: *Parser) -> bool {
+    kind := u32(p.tokens.kinds[p.pos])
+    return kind == TK_SEMI or kind == TK_RBRACE or starts_line(p) or p.in_arm and kind == TK_COMMA
+}
+
+fn parse_type(p: *Parser) -> void {
+    next := u32(p.tokens.kinds[p.pos + 1])
+    if i32(p.tokens.kinds[p.pos]) == TK_IDENT and next != TK_PERIOD and next != TK_NOT {
+        pos_old := p.pos
+        p.pos += 1
+        parser_emit(p, NODE_NAME, pos_old)
+        return
+    }
+    parse_composite_type(p)
+}
+
+fn starts_results(p: *Parser) -> bool {
+    return i32(p.tokens.kinds[p.pos]) == TK_LPAREN and i32(p.tokens.kinds[p.pos + 1]) == TK_IDENT and i32(p.tokens.kinds[p.pos + 2]) == TK_COLON
+}
+
+fn parse_fn_type(p: *Parser) {
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_FN_START, pos_old)
+    open := p.pos
+    if i32(p.tokens.kinds[open]) != TK_LPAREN {
+        parser_fail(p, "expected `(`")
+        return
+    }
+
+    p.pos += 1
+    p.brackets += 1
+    while i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+        name := p.pos
+        if i32(p.tokens.kinds[name]) == TK_IDENT and i32(p.tokens.kinds[name + 1]) == TK_COLON {
+            p.pos += 2
+            parse_type(p)
+            parser_emit(p, NODE_PARAM_TYPE, name)
+        } else {
+            parse_type(p)
+        }
+
+        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+            break
+        }
+        p.pos += 1
+    }
+    p.brackets -= 1
+
+    if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+        parser_fail(p, "expected `,` or `)`")
+        return
+    }
+    p.pos += 1
+
+    if i32(p.tokens.kinds[p.pos]) == TK_ARROW {
+        arrow := p.pos
+        p.pos += 1
+        if starts_results(p) {
+            p.pos += 1
+            parser_fail(p, "only a function declaration can name its results")
+            return
+        }
+        parse_type(p)
+        parser_emit(p, NODE_FN_RETURN, arrow)
+    }
+    parser_emit(p, NODE_FN_TYPE, open)
+}
+
+fn expect_value_type(p: *Parser, bang: i32) -> bool {
+    kind := u32(p.tokens.kinds[p.pos])
+    type := kind == TK_IDENT or kind == TK_STAR or kind == TK_QUESTION or kind == TK_OR_ELSE or kind == TK_LBRACK or kind == TK_FN or kind == TK_EXTERN or kind == TK_LPAREN
+    if type and (p.brackets > 0 or !starts_line(p)) {
+        return true
+    }
+
+    p.pos = bang
+    parser_fail(p, "expected a type after `!`, such as `void`")
+    return false
+}
+
+@noinline fn parse_tuple_type(p: *Parser) {
+    open := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_TUPLE_START, open)
+    p.brackets += 1
+    while i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+        parse_type(p)
+        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+            break
+        }
+        p.pos += 1
+    }
+    p.brackets -= 1
+
+    if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+        parser_fail(p, "expected `,` or `)`")
+        return
+    }
+    p.pos += 1
+    parser_emit(p, NODE_TUPLE_TYPE, open)
+}
+
+fn starts_set_union(p: *Parser) -> bool {
+    depth: i32 = 0
+    {
+        i := p.pos + 1
+        while true {
+            k := u32(p.tokens.kinds[i])
+            if k == TK_LPAREN or k == TK_LBRACK or k == TK_LBRACE {
+                depth += 1
+            } else if k == TK_RPAREN or k == TK_RBRACK or k == TK_RBRACE {
+                if depth == 0 {
+                    return false
+                }
+                depth -= 1
+            } else if k == TK_EOF or depth == 0 and k == TK_COMMA {
+                return false
+            } else if depth == 0 and k == TK_PIPE {
+                return true
+            }
+            i += 1
+        }
+    }
+}
+
+@noinline fn parse_set_union(p: *Parser) {
+    p.pos += 1
+    p.brackets += 1
+    parse_type(p)
+    while i32(p.tokens.kinds[p.pos]) == TK_PIPE {
+        pipe := p.pos
+        p.pos += 1
+        parse_type(p)
+        parser_emit(p, NODE_BIT_OR, pipe)
+    }
+    p.brackets -= 1
+
+    if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+        parser_fail(p, "expected `|` or `)`")
+        return
+    }
+    p.pos += 1
+    if i32(p.tokens.kinds[p.pos]) != TK_NOT {
+        return
+    }
+
+    bang := p.pos
+    p.pos += 1
+    if expect_value_type(p, bang) {
+        parse_type(p)
+        parser_emit(p, NODE_ERROR_UNION, bang)
+    }
+}
+
+fn parse_composite_type(p: *Parser) {
+    at := p.pos
+    kind := u32(p.tokens.kinds[at])
+    if kind == TK_IDENT {
+        pos_old := p.pos
+        p.pos += 1
+        parser_emit(p, NODE_NAME, pos_old)
+        if i32(p.tokens.kinds[p.pos]) == TK_PERIOD and i32(p.tokens.kinds[p.pos + 1]) == TK_LBRACE and names_error_set(p, p.pos) {
+            parse_error_set(p)
+        }
+        while i32(p.tokens.kinds[p.pos]) == TK_PERIOD and lexer_kind_has_id(u32(p.tokens.kinds[p.pos + 1])) {
+            parser_emit(p, NODE_FIELD, p.pos + 1)
+            p.pos += 2
+        }
+        if i32(p.tokens.kinds[p.pos]) == TK_NOT {
+            if !descend(p) {
+                return
+            }
+            bang := p.pos
+            p.pos += 1
+            if expect_value_type(p, bang) {
+                parse_type(p)
+                parser_emit(p, NODE_ERROR_UNION, bang)
+            }
+            p.depth -= 1
+        }
+        return
+    }
+
+    optional := kind == TK_QUESTION or kind == TK_OR_ELSE
+    if kind != TK_STAR and kind != TK_LBRACK and kind != TK_FN and kind != TK_EXTERN and kind != TK_NOT and kind != TK_LPAREN and !optional {
+        parser_fail(p, "expected a type")
+        return
+    }
+    if kind == TK_EXTERN and i32(p.tokens.kinds[at + 1]) != TK_FN {
+        p.pos += 1
+        parser_fail(p, "expected `fn` after `extern`")
+        return
+    }
+    if !descend(p) {
+        return
+    }
+
+    if kind == TK_FN {
+        parse_fn_type(p)
+    } else if kind == TK_LPAREN and starts_set_union(p) {
+        parse_set_union(p)
+    } else if kind == TK_LPAREN {
+        parse_tuple_type(p)
+    } else if kind == TK_EXTERN {
+        p.pos += 1
+        parse_fn_type(p)
+        parser_emit(p, NODE_EXTERN, at)
+    } else if kind == TK_STAR {
+        p.pos += 1
+        parse_type(p)
+        parser_emit(p, NODE_POINTER_TYPE, at)
+    } else if kind == TK_NOT {
+        p.pos += 1
+        if expect_value_type(p, at) {
+            parse_type(p)
+            parser_emit(p, NODE_ERROR_UNION_INFERRED, at)
+        }
+    } else if optional {
+        p.pos += 1
+        parse_type(p)
+        parser_emit(p, NODE_OPTIONAL_TYPE, at)
+        if kind == TK_OR_ELSE {
+            parser_emit(p, NODE_OPTIONAL_TYPE, at)
+        }
+    } else if i32(p.tokens.kinds[at + 1]) == TK_RBRACK {
+        p.pos += 2
+        parse_type(p)
+        parser_emit(p, NODE_SLICE_TYPE, at)
+    } else if i32(p.tokens.kinds[at + 1]) == TK_STAR and i32(p.tokens.kinds[at + 2]) == TK_RBRACK {
+        p.pos += 3
+        parse_type(p)
+        parser_emit(p, NODE_MANY_TYPE, at)
+    } else {
+        p.pos += 1
+        p.brackets += 1
+        n := parse_indices(p)
+        p.brackets -= 1
+        if i32(p.tokens.kinds[p.pos]) != TK_RBRACK {
+            parser_fail(p, "expected `]`")
+            return
+        }
+        p.pos += 1
+        parse_type(p)
+        parser_emit(p, u32(array_nodes[n]), at)
+    }
+    p.depth -= 1
+}
+
+fn parse_binding(p: *Parser, nodes: BindingNodes) {
+    name := p.pos
+    inferred := i32(p.tokens.kinds[name + 1]) == TK_DASSIGN
+    p.pos += 2
+
+    if inferred {
+        parse_binary(p, PREC_OR)
+        parser_emit(p, u32(nodes.inferred), name)
+        return
+    }
+
+    parse_type(p)
+    if i32(p.tokens.kinds[p.pos]) == TK_EQ {
+        pos_old := p.pos
+        p.pos += 1
+        parser_emit(p, NODE_VALUE, pos_old)
+        if i32(p.tokens.kinds[p.pos]) == TK_UNDEFINED and nodes.allows_undefined {
+            pos_old2 := p.pos
+            p.pos += 1
+            parser_emit(p, NODE_UNDEFINED, pos_old2)
+        } else {
+            parse_binary(p, PREC_OR)
+        }
+        parser_emit(p, u32(nodes.typed_value), name)
+        return
+    }
+
+    if i32(nodes.typed) == NODE_NONE {
+        parser_fail(p, "expected `=`")
+        return
+    }
+    parser_emit(p, u32(nodes.typed), name)
+}
+
+@noinline fn parse_values(p: *Parser, op: i32, kind: u32) {
+    kinds := p.tokens.kinds
+    marker := p.count
+    parser_emit(p, NODE_DESTRUCTURE_VALUE, op)
+    parse_binary(p, PREC_OR)
+    if i32(kinds[p.pos]) == TK_COMMA {
+        p.out.kinds[marker] = NODE_DESTRUCTURE_VALUES
+        while i32(kinds[p.pos]) == TK_COMMA {
+            p.pos += 1
+            parse_binary(p, PREC_OR)
+        }
+    }
+    parser_emit(p, kind, op)
+}
+
+@noinline fn parse_targets(p: *Parser, first: i32, at_in: i32) {
+    at := at_in
+    kinds := p.tokens.kinds
+    {
+        i := p.count
+        while i > first {
+            p.out.kinds[i] = p.out.kinds[i - 1]
+            p.out.tokens[i] = p.out.tokens[i - 1]
+            i -= 1
+        }
+    }
+    p.out.kinds[first] = NODE_TARGETS_START
+    p.out.tokens[first] = bitcast(u32, p.pos)
+    p.count += 1
+
+    unnamed: i32 = -1
+    while true {
+        root := p.out.kinds[p.count - 1]
+        token := bitcast(i32, p.out.tokens[p.count - 1])
+        if i32(root) != NODE_NAME and i32(root) != NODE_FIELD and i32(root) != NODE_DEREF and (i32(root) < NODE_INDEX or i32(root) > NODE_INDEX4) {
+            p.pos = at
+            parser_fail(p, "expected a name, a field, an element or `p.*`")
+            return
+        }
+        if unnamed < 0 and (i32(root) != NODE_NAME or token != at) {
+            unnamed = at
+        }
+        parser_emit(p, NODE_ASSIGN_TARGET, token)
+        if i32(kinds[p.pos]) != TK_COMMA {
+            break
+        }
+        p.pos += 1
+        at = p.pos
+        parse_binary(p, PREC_OR)
+    }
+
+    op := p.pos
+    if i32(kinds[op]) == TK_DASSIGN and unnamed >= 0 {
+        p.pos = unnamed
+        parser_fail(p, "expected a name")
+        return
+    }
+    if i32(kinds[op]) != TK_DASSIGN and i32(kinds[op]) != TK_EQ {
+        parser_fail(p, "expected `:=` or `=`")
+        return
+    }
+
+    declare := i32(kinds[op]) == TK_DASSIGN
+    if declare {
+        n := first + 1
+        {
+            i := first + 1
+            while i < p.count {
+                p.out.kinds[n] = NODE_TARGET
+                p.out.tokens[n] = p.out.tokens[i]
+                n += 1
+                i += 2
+            }
+        }
+        p.count = n
+    }
+    p.pos += 1
+    parse_values(p, op, if declare then NODE_DESTRUCTURE_INIT else NODE_DESTRUCTURE_ASSIGN)
+}
+
+fn parse_simple(p: *Parser) {
+    at := p.pos
+    first := p.count
+    parse_binary(p, PREC_OR)
+
+    assign := u32(assign_nodes[p.tokens.kinds[p.pos]])
+    if assign == NODE_NONE {
+        if i32(p.tokens.kinds[p.pos]) == TK_COMMA and !p.in_arm {
+            parse_targets(p, first, at)
+            return
+        }
+        parser_emit(p, NODE_EXPR_STMT, at)
+        return
+    }
+
+    op := p.pos
+    p.pos += 1
+    parser_emit(p, if assign == NODE_OR_ELSE_ASSIGN then NODE_OR_ELSE_TARGET else NODE_VALUE, op)
+    parse_binary(p, PREC_OR)
+    parser_emit(p, assign, op)
+
+    if i32(assign_nodes[p.tokens.kinds[p.pos]]) != NODE_NONE {
+        parser_fail(p, "assignments cannot be chained")
+    }
+}
+
+@noinline fn parse_return_list(p: *Parser, first: i32) {
+    comma := p.pos
+    {
+        i := p.count
+        while i > first {
+            p.out.kinds[i] = p.out.kinds[i - 1]
+            p.out.tokens[i] = p.out.tokens[i - 1]
+            i -= 1
+        }
+    }
+    p.out.kinds[first] = NODE_ANON_LITERAL_START
+    p.out.tokens[first] = bitcast(u32, comma)
+    p.count += 1
+    mark_item(p)
+
+    while i32(p.tokens.kinds[p.pos]) == TK_COMMA {
+        p.pos += 1
+        parse_binary(p, PREC_OR)
+        mark_item(p)
+    }
+    parser_emit(p, NODE_ANON_LITERAL, comma)
+}
+
+fn parse_return(p: *Parser) {
+    at := p.pos
+    p.pos += 1
+    if ends_statement(p) {
+        parser_emit(p, NODE_RETURN, at)
+        return
+    }
+
+    parser_emit(p, NODE_RETURN_START, at)
+    first := p.count
+    parse_binary(p, PREC_OR)
+    if i32(p.tokens.kinds[p.pos]) == TK_COMMA and !p.in_arm {
+        parse_return_list(p, first)
+    }
+    parser_emit(p, NODE_RETURN_VALUE, at)
+}
+
+fn fail_statement_end(p: *Parser) {
+    next := u32(p.tokens.kinds[p.pos])
+    msg: [*]u8 = if next == TK_DCOLON then "use `const name := value` instead of `::`" else if next == TK_QUESTION_EQ then "use `??=` instead of `?=`" else "expected `;` or a new line"
+    parser_fail(p, msg)
+}
+
+fn parse_statements(p: *Parser) -> void {
+    while true {
+        kind := u32(p.tokens.kinds[p.pos])
+        if kind == TK_SEMI {
+            p.pos += 1
+            continue
+        }
+        if kind == TK_RBRACE or kind == TK_EOF {
+            return
+        }
+
+        parse_statement(p)
+        if !ends_statement(p) {
+            fail_statement_end(p)
+        }
+    }
+}
+
+fn parse_block(p: *Parser) {
+    if i32(p.tokens.kinds[p.pos]) != TK_LBRACE {
+        parser_fail(p, "expected `{`")
+        return
+    }
+    if !descend(p) {
+        return
+    }
+
+    brackets := p.brackets
+    in_arm := p.in_arm
+    p.brackets = 0
+    p.in_arm = false
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_BLOCK_START, pos_old)
+    parse_statements(p)
+    p.brackets = brackets
+    p.in_arm = in_arm
+    p.depth -= 1
+
+    if i32(p.tokens.kinds[p.pos]) != TK_RBRACE {
+        parser_fail(p, "expected `}`")
+        return
+    }
+    pos_old2 := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_BLOCK, pos_old2)
+}
+
+fn parse_if(p: *Parser) {
+    at := p.pos
+    parser_emit(p, NODE_IF_START, at)
+
+    while true {
+        p.pos += 1
+        parse_binary(p, PREC_OR)
+        parser_emit(p, NODE_IF_THEN, p.pos)
+        parse_block(p)
+
+        if i32(p.tokens.kinds[p.pos]) != TK_ELSE {
+            break
+        }
+
+        else_at := p.pos
+        p.pos += 1
+        if i32(p.tokens.kinds[p.pos]) != TK_IF {
+            parser_emit(p, NODE_ELSE, else_at)
+            parse_block(p)
+            break
+        }
+        parser_emit(p, NODE_ELSE_IF, else_at)
+    }
+
+    parser_emit(p, NODE_IF, at)
+}
+
+fn parse_while(p: *Parser) {
+    at := p.pos
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_WHILE_START, pos_old)
+
+    parse_binary(p, PREC_OR)
+    parser_emit(p, NODE_WHILE_BODY, p.pos)
+    parse_block(p)
+
+    parser_emit(p, NODE_WHILE, at)
+}
+
+fn parse_range(p: *Parser) {
+    parse_binary(p, PREC_OR)
+
+    kind := u32(p.tokens.kinds[p.pos])
+    if kind != TK_RANGE and kind != TK_RANGE_INCLUSIVE {
+        return
+    }
+
+    at := p.pos
+    p.pos += 1
+    parse_binary(p, PREC_OR)
+    parser_emit(p, if kind == TK_RANGE then NODE_RANGE else NODE_RANGE_INCLUSIVE, at)
+}
+
+fn parse_for(p: *Parser) {
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_FOR_START, pos_old)
+
+    value := p.pos
+    if i32(p.tokens.kinds[value]) != TK_IDENT {
+        parser_fail(p, "expected a name")
+        return
+    }
+    p.pos += 1
+
+    index: i32 = -1
+    if i32(p.tokens.kinds[p.pos]) == TK_COMMA {
+        p.pos += 1
+        index = p.pos
+        if i32(p.tokens.kinds[index]) != TK_IDENT {
+            parser_fail(p, "expected a name")
+            return
+        }
+        p.pos += 1
+    }
+
+    in_ := p.pos
+    expect(p, TK_IN, "expected `in`")
+    parse_range(p)
+
+    parser_emit(p, NODE_FOR_VALUE, value)
+    if index >= 0 {
+        parser_emit(p, NODE_FOR_INDEX, index)
+    }
+    parse_block(p)
+
+    parser_emit(p, NODE_FOR, in_)
+}
+
+fn next_member(p: *Parser) -> bool {
+    kind := u32(p.tokens.kinds[p.pos])
+    if kind == TK_COMMA or kind == TK_SEMI {
+        p.pos += 1
+        return true
+    }
+    if kind == TK_RBRACE or kind == TK_EOF or starts_line(p) {
+        return true
+    }
+
+    parser_fail(p, "expected `,`, `;` or a new line")
+    return false
+}
+
+fn leaves_arm(kind: u32) -> bool {
+    return kind == TK_LBRACE or kind == TK_RETURN or kind == TK_BREAK or kind == TK_CONTINUE
+}
+
+fn parse_switch(p: *Parser, value: bool) -> void {
+    if !descend(p) {
+        return
+    }
+
+    at := p.pos
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, if value then NODE_VALUE_SWITCH_START else NODE_SWITCH_START, pos_old)
+
+    by_pointer := i32(p.tokens.kinds[p.pos]) == TK_AMP
+    name := p.pos + (if by_pointer then i32(1) else i32(0))
+    if i32(p.tokens.kinds[name]) == TK_IDENT and i32(p.tokens.kinds[name + 1]) == TK_IN {
+        p.pos = name + 2
+        parse_binary(p, PREC_OR)
+        parser_emit(p, if by_pointer then NODE_SWITCH_REF else NODE_SWITCH_VALUE, name)
+    } else {
+        parse_binary(p, PREC_OR)
+    }
+    expect(p, TK_LBRACE, "expected `{`")
+
+    brackets := p.brackets
+    p.brackets = 0
+    while i32(p.tokens.kinds[p.pos]) != TK_RBRACE and i32(p.tokens.kinds[p.pos]) != TK_EOF {
+        parser_emit(p, NODE_CASE_START, p.pos)
+        while true {
+            parse_range(p)
+            if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+                break
+            }
+            p.pos += 1
+        }
+
+        arrow := p.pos
+        if i32(p.tokens.kinds[arrow]) != TK_FAT_ARROW {
+            parser_fail(p, "expected `,` or `=>`")
+            return
+        }
+        pos_old2 := p.pos
+        p.pos += 1
+        parser_emit(p, NODE_CASE_BODY, pos_old2)
+        in_arm := p.in_arm
+        p.in_arm = true
+        if value and !leaves_arm(u32(p.tokens.kinds[p.pos])) {
+            parse_binary(p, PREC_OR)
+        } else {
+            parse_statement(p)
+        }
+        p.in_arm = in_arm
+        parser_emit(p, NODE_CASE, arrow)
+
+        if !next_member(p) {
+            return
+        }
+    }
+    p.brackets = brackets
+    p.depth -= 1
+
+    if i32(p.tokens.kinds[p.pos]) != TK_RBRACE {
+        parser_fail(p, "expected `}`")
+        return
+    }
+    p.pos += 1
+    parser_emit(p, if value then NODE_VALUE_SWITCH else NODE_SWITCH, at)
+}
+
+fn parse_defer(p: *Parser) -> void {
+    at := p.pos
+    if !descend(p) {
+        return
+    }
+
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_DEFER_START, pos_old)
+    node: u32 = NODE_DEFER
+    if i32(p.tokens.kinds[p.pos]) == TK_CATCH {
+        p.pos += 1
+        node = NODE_DEFER_CATCH
+        if i32(p.tokens.kinds[p.pos]) == TK_IDENT and i32(p.tokens.kinds[p.pos + 1]) == TK_FAT_ARROW {
+            parser_emit(p, NODE_CATCH_NAME, p.pos)
+            p.pos += 2
+            node = NODE_DEFER_CATCH_NAMED
+        }
+    }
+    parse_statement(p)
+    parser_emit(p, node, at)
+    p.depth -= 1
+}
+
+fn parse_params(p: *Parser, variadic: bool) {
+    while i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+        if i32(p.tokens.kinds[p.pos]) == TK_RANGE {
+            if !variadic {
+                parser_fail(p, "only an `extern fn` can end with `..`")
+                return
+            }
+            if i32(p.tokens.kinds[p.pos + 1]) != TK_RPAREN {
+                parser_fail(p, "`..` must be the last parameter")
+                return
+            }
+            pos_old := p.pos
+            p.pos += 1
+            parser_emit(p, NODE_VARIADIC, pos_old)
+            return
+        }
+        if i32(p.tokens.kinds[p.pos]) != TK_IDENT {
+            parser_fail(p, "expected a parameter name")
+            return
+        }
+
+        next := u32(p.tokens.kinds[p.pos + 1])
+        if next == TK_COLON and i32(p.tokens.kinds[p.pos + 2]) == TK_RANGE {
+            name := p.pos
+            dots := p.pos + 2
+            p.pos += 3
+            parse_type(p)
+            parser_emit(p, NODE_REST_TYPE, dots)
+            parser_emit(p, NODE_PARAM_TYPE, name)
+            if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+                parser_fail(p, "`..` must be the last parameter")
+            }
+            return
+        }
+        if next == TK_DASSIGN or next == TK_COLON {
+            parse_binding(p, param_nodes)
+        } else {
+            pos_old := p.pos
+            p.pos += 1
+            parser_emit(p, NODE_PARAM, pos_old)
+        }
+
+        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+            return
+        }
+        p.pos += 1
+    }
+}
+
+@noinline fn parse_results(p: *Parser) {
+    open := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_TUPLE_START, open)
+    p.brackets += 1
+    while i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+        name := p.pos
+        if i32(p.tokens.kinds[name]) != TK_IDENT or i32(p.tokens.kinds[name + 1]) != TK_COLON {
+            parser_fail(p, "name every result or none")
+            return
+        }
+        p.pos += 2
+        parse_type(p)
+        parser_emit(p, NODE_RESULT, name)
+        if i32(p.tokens.kinds[p.pos]) != TK_COMMA {
+            break
+        }
+        p.pos += 1
+    }
+    p.brackets -= 1
+
+    if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+        parser_fail(p, "expected `,` or `)`")
+        return
+    }
+    p.pos += 1
+    parser_emit(p, NODE_RESULTS, open)
+}
+
+fn parse_signature(p: *Parser, named: bool, variadic: bool) -> i32 {
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_FN_START, pos_old)
+    if named {
+        p.pos += 1
+    }
+
+    if i32(p.tokens.kinds[p.pos]) != TK_LPAREN {
+        parser_fail(p, "expected `(`")
+        return -1
+    }
+    p.pos += 1
+    p.brackets += 1
+    parse_params(p, variadic)
+    p.brackets -= 1
+    if i32(p.tokens.kinds[p.pos]) != TK_RPAREN {
+        parser_fail(p, "expected `,` or `)`")
+        return -1
+    }
+    close := p.pos
+    p.pos += 1
+
+    if i32(p.tokens.kinds[p.pos]) == TK_ARROW {
+        arrow := p.pos
+        p.pos += 1
+        if starts_results(p) {
+            parse_results(p)
+        } else {
+            parse_type(p)
+        }
+        parser_emit(p, NODE_FN_RETURN, arrow)
+    }
+    return close
+}
+
+fn parse_function(p: *Parser, named: bool) {
+    if !descend(p) {
+        return
+    }
+
+    name := p.pos + 1
+    close := parse_signature(p, named, false)
+    if close < 0 {
+        return
+    }
+
+    body := p.pos
+    kind := u32(p.tokens.kinds[body])
+    if kind != TK_LBRACE and kind != TK_FAT_ARROW {
+        parser_fail(p, "expected `{` or `=>`")
+        return
+    }
+
+    parser_emit(p, NODE_FN_BODY, body)
+    if kind == TK_LBRACE {
+        parse_block(p)
+    } else {
+        p.pos += 1
+        parser_emit(p, NODE_RETURN_START, close)
+        parse_binary(p, PREC_OR)
+        parser_emit(p, NODE_RETURN_VALUE, body)
+    }
+
+    parser_emit(p, if named then NODE_FN else NODE_FN_LITERAL, name)
+    p.depth -= 1
+}
+
+fn parse_const(p: *Parser) {
+    p.pos += 1
+    if i32(p.tokens.kinds[p.pos]) != TK_IDENT {
+        parser_fail(p, "expected a name")
+        return
+    }
+
+    next := u32(p.tokens.kinds[p.pos + 1])
+    if next != TK_DASSIGN and next != TK_COLON {
+        p.pos += 1
+        parser_fail(p, "expected `:=` or `:`")
+        return
+    }
+    parse_binding(p, const_nodes)
+}
+
+fn parse_decl_name(p: *Parser) -> i32 {
+    name := p.pos
+    if i32(p.tokens.kinds[name]) != TK_IDENT {
+        parser_fail(p, "expected a name")
+        return -1
+    }
+    p.pos += 1
+    return name
+}
+
+fn close_members(p: *Parser, node: u32, name: i32) {
+    if i32(p.tokens.kinds[p.pos]) != TK_RBRACE {
+        parser_fail(p, "expected `}`")
+        return
+    }
+    parser_emit(p, node, name)
+    p.pos += 1
+}
+
+fn parse_union_members(p: *Parser, tagged: bool) {
+    brackets := p.brackets
+    p.brackets = 0
+    while i32(p.tokens.kinds[p.pos]) != TK_RBRACE and i32(p.tokens.kinds[p.pos]) != TK_EOF {
+        member := p.pos
+        if !lexer_kind_has_id(u32(p.tokens.kinds[member])) {
+            parser_fail(p, "expected a name")
+            return
+        }
+
+        if i32(p.tokens.kinds[member + 1]) == TK_COLON {
+            p.pos += 2
+            parse_type(p)
+            parser_emit(p, NODE_MEMBER_TYPE, member)
+        } else if tagged {
+            pos_old := p.pos
+            p.pos += 1
+            parser_emit(p, NODE_EMPTY_MEMBER, pos_old)
+        } else {
+            p.pos += 1
+            parser_fail(p, "expected `:`")
+            return
+        }
+
+        if !next_member(p) {
+            return
+        }
+    }
+    p.brackets = brackets
+}
+
+fn parse_anon_union(p: *Parser) {
+    if !descend(p) {
+        return
+    }
+
+    at := p.pos
+    parser_emit(p, NODE_UNION_START, at)
+    p.pos += 2
+    parse_union_members(p, false)
+    close_members(p, NODE_ANON_UNION, at)
+    p.depth -= 1
+}
+
+fn parse_struct(p: *Parser) {
+    if !descend(p) {
+        return
+    }
+
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_STRUCT_START, pos_old)
+    name := parse_decl_name(p)
+    if name < 0 {
+        return
+    }
+    expect(p, TK_LBRACE, "expected `{`")
+
+    brackets := p.brackets
+    p.brackets = 0
+    while i32(p.tokens.kinds[p.pos]) != TK_RBRACE and i32(p.tokens.kinds[p.pos]) != TK_EOF {
+        kind := u32(p.tokens.kinds[p.pos])
+        next := u32(p.tokens.kinds[p.pos + 1])
+        if kind == TK_UNION and next == TK_LBRACE {
+            parse_anon_union(p)
+        } else if !lexer_kind_has_id(kind) {
+            parser_fail(p, "expected a field name")
+            return
+        } else if next != TK_COLON and next != TK_DASSIGN {
+            p.pos += 1
+            parser_fail(p, "expected `:` or `:=`")
+            return
+        } else {
+            parse_binding(p, member_nodes)
+        }
+
+        if !next_member(p) {
+            return
+        }
+    }
+    p.brackets = brackets
+
+    close_members(p, NODE_STRUCT, name)
+    p.depth -= 1
+}
+
+fn parse_enum(p: *Parser) {
+    if !descend(p) {
+        return
+    }
+
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_ENUM_START, pos_old)
+    name := parse_decl_name(p)
+    if name < 0 {
+        return
+    }
+
+    if i32(p.tokens.kinds[p.pos]) == TK_COLON {
+        colon := p.pos
+        p.pos += 1
+        parse_type(p)
+        parser_emit(p, NODE_ENUM_BACKING, colon)
+    }
+    expect(p, TK_LBRACE, "expected `{`")
+
+    brackets := p.brackets
+    p.brackets = 0
+    while i32(p.tokens.kinds[p.pos]) != TK_RBRACE and i32(p.tokens.kinds[p.pos]) != TK_EOF {
+        member := p.pos
+        if !lexer_kind_has_id(u32(p.tokens.kinds[member])) {
+            parser_fail(p, "expected a name")
+            return
+        }
+
+        if i32(p.tokens.kinds[member + 1]) == TK_EQ {
+            p.pos += 2
+            parse_binary(p, PREC_OR)
+            parser_emit(p, NODE_ENUM_VALUE, member)
+        } else {
+            pos_old2 := p.pos
+            p.pos += 1
+            parser_emit(p, NODE_ENUM_MEMBER, pos_old2)
+        }
+
+        if !next_member(p) {
+            return
+        }
+    }
+    p.brackets = brackets
+
+    close_members(p, NODE_ENUM, name)
+    p.depth -= 1
+}
+
+@noinline fn parse_union(p: *Parser) {
+    if !descend(p) {
+        return
+    }
+
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_UNION_START, pos_old)
+    name := parse_decl_name(p)
+    if name < 0 {
+        return
+    }
+
+    tagged := i32(p.tokens.kinds[p.pos]) == TK_COLON
+    if tagged {
+        colon := p.pos
+        p.pos += 1
+        parse_type(p)
+        parser_emit(p, NODE_UNION_TAG, colon)
+    }
+    expect(p, TK_LBRACE, "expected `{`")
+
+    parse_union_members(p, tagged)
+    close_members(p, NODE_UNION, name)
+    p.depth -= 1
+}
+
+@noinline fn parse_jump(p: *Parser, bare: u32) {
+    at := p.pos
+    p.pos += 1
+    if ends_statement(p) {
+        parser_emit(p, bare, at)
+        return
+    }
+
+    label := p.pos
+    if i32(p.tokens.kinds[label]) != TK_IDENT {
+        parser_fail(p, "expected a label")
+        return
+    }
+    p.pos += 1
+    if ends_statement(p) {
+        parser_emit(p, bare +% 1, label)
+        return
+    }
+
+    parse_binary(p, PREC_OR)
+    parser_emit(p, bare +% 2, label)
+}
+
+@noinline fn parse_package(p: *Parser) {
+    if p.count != 0 or p.depth != 0 {
+        parser_fail(p, "`package` must be the first line")
+        return
+    }
+
+    p.pos += 1
+    if i32(p.tokens.kinds[p.pos]) != TK_IDENT {
+        parser_fail(p, "expected a package name")
+        return
+    }
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_PACKAGE, pos_old)
+}
+
+@noinline fn parse_import(p: *Parser) {
+    p.pos += 1
+    if i32(p.tokens.kinds[p.pos]) != TK_STRING {
+        parser_fail(p, "expected a path in quotes")
+        return
+    }
+    pos_old := p.pos
+    p.pos += 1
+    parser_emit(p, NODE_IMPORT_DECL, pos_old)
+}
+
+@noinline fn parse_export(p: *Parser) {
+    at := p.pos
+    if i32(p.tokens.kinds[at + 1]) != TK_FN or i32(p.tokens.kinds[at + 2]) != TK_IDENT {
+        parser_fail(p, "`export` must come before `fn`")
+        return
+    }
+
+    p.pos += 1
+    parse_function(p, true)
+    parser_emit(p, NODE_EXPORT, at)
+}
+
+@noinline fn parse_extern(p: *Parser) {
+    at := p.pos
+    if i32(p.tokens.kinds[at + 1]) == TK_IDENT and i32(p.tokens.kinds[at + 2]) == TK_COLON {
+        p.pos += 3
+        parse_type(p)
+        if i32(p.tokens.kinds[p.pos]) == TK_EQ {
+            parser_fail(p, "an `extern` global has no starting value")
+            return
+        }
+        parser_emit(p, NODE_VAR_TYPE, at + 1)
+        parser_emit(p, NODE_EXTERN, at)
+        return
+    }
+    if i32(p.tokens.kinds[at + 1]) != TK_FN or i32(p.tokens.kinds[at + 2]) != TK_IDENT {
+        parser_fail(p, "`extern` must come before `fn` or `name: type`")
+        return
+    }
+
+    p.pos += 1
+    if parse_signature(p, true, true) < 0 {
+        return
+    }
+    next := u32(p.tokens.kinds[p.pos])
+    if next == TK_LBRACE or next == TK_FAT_ARROW {
+        parser_fail(p, "an `extern fn` has no body")
+        return
+    }
+    parser_emit(p, NODE_FN, at + 2)
+    parser_emit(p, NODE_EXTERN, at)
+}
+
+@noinline fn parse_pub(p: *Parser) -> void {
+    at := p.pos
+    kind := u32(p.tokens.kinds[at + 1])
+    after := u32(p.tokens.kinds[at + 2])
+    declaration := kind == TK_STRUCT or kind == TK_ENUM or kind == TK_UNION or kind == TK_CONST or kind == TK_EXPORT or kind == TK_EXTERN or kind == TK_FN and after == TK_IDENT or kind == TK_IDENT and (after == TK_DASSIGN or after == TK_COLON)
+    if !declaration {
+        parser_fail(p, "`pub` must come before a declaration")
+        return
+    }
+
+    p.pos += 1
+    parse_statement(p)
+    parser_emit(p, NODE_PUB, at)
+}
+
+@noinline fn parse_attribute(p: *Parser) -> void {
+    at := p.pos
+    name := if i32(p.tokens.kinds[at + 1]) == TK_IDENT then p.tokens.ids[at + 1] else 0
+    if name != NAME_INLINE and name != NAME_NOINLINE and name != NAME_COLD {
+        p.pos += 1
+        parser_fail(p, "expected `@inline`, `@noinline` or `@cold`")
+        return
+    }
+
+    fn_ := at + 2
+    fn_ += if i32(p.tokens.kinds[fn_]) == TK_PUB then i32(1) else i32(0)
+    fn_ += if i32(p.tokens.kinds[fn_]) == TK_EXPORT then i32(1) else i32(0)
+    if i32(p.tokens.kinds[fn_]) != TK_FN or i32(p.tokens.kinds[fn_ + 1]) != TK_IDENT {
+        parser_fail(p, "`@inline`, `@noinline` and `@cold` must come before a function with a body")
+        return
+    }
+
+    p.pos += 2
+    parse_statement(p)
+    mark: u32 = if name == NAME_INLINE then NODE_INLINE else if name == NAME_NOINLINE then NODE_NOINLINE else NODE_COLD
+    parser_emit(p, mark, at)
+}
+
+fn starts_labeled(kind: u32) -> bool {
+    return kind == TK_FOR or kind == TK_WHILE or kind == TK_SWITCH or kind == TK_LBRACE
+}
+
+@noinline fn parse_labeled(p: *Parser) -> void {
+    name := p.pos
+    parser_emit(p, NODE_LABEL_START, name)
+    p.pos += 2
+    parse_statement(p)
+    parser_emit(p, NODE_LABELED, name)
+}
+
+fn parse_statement(p: *Parser) {
+    sw72: switch i32(p.tokens.kinds[p.pos]) {
+        TK_LBRACE => {
+            parse_block(p)
+            return
+        }
+        TK_IF => {
+            parse_if(p)
+            return
+        }
+        TK_WHILE => {
+            parse_while(p)
+            return
+        }
+        TK_FOR => {
+            parse_for(p)
+            return
+        }
+        TK_SWITCH => {
+            parse_switch(p, false)
+            return
+        }
+        TK_RETURN => {
+            parse_return(p)
+            return
+        }
+        TK_BREAK => {
+            parse_jump(p, NODE_BREAK)
+            return
+        }
+        TK_CONTINUE => {
+            parse_jump(p, NODE_CONTINUE)
+            return
+        }
+        TK_DEFER => {
+            parse_defer(p)
+            return
+        }
+        TK_CONST => {
+            parse_const(p)
+            return
+        }
+        TK_STRUCT => {
+            parse_struct(p)
+            return
+        }
+        TK_ENUM => {
+            parse_enum(p)
+            return
+        }
+        TK_UNION => {
+            parse_union(p)
+            return
+        }
+        TK_PACKAGE => {
+            parse_package(p)
+            return
+        }
+        TK_IMPORT => {
+            parse_import(p)
+            return
+        }
+        TK_PUB => {
+            parse_pub(p)
+            return
+        }
+        TK_EXPORT => {
+            parse_export(p)
+            return
+        }
+        TK_EXTERN => {
+            parse_extern(p)
+            return
+        }
+        TK_AT => {
+            parse_attribute(p)
+            return
+        }
+        TK_FN => {
+            if i32(p.tokens.kinds[p.pos + 1]) == TK_IDENT {
+                parse_function(p, true)
+                return
+            }
+        }
+        TK_IDENT => {
+            {
+                next := u32(p.tokens.kinds[p.pos + 1])
+                if next == TK_COLON and starts_labeled(u32(p.tokens.kinds[p.pos + 2])) {
+                    parse_labeled(p)
+                    return
+                }
+                if next == TK_DASSIGN or next == TK_COLON {
+                    parse_binding(p, var_nodes)
+                    return
+                }
+                break sw72
+            }
+        }
+        _ => {}
+    }
+
+    parse_simple(p)
+}
+
+export fn parser_parse(p: *Parser, tokens: Tokens, ntokens: i32, out: Nodes) -> i32 {
+    assert(ntokens > 0)
+    assert(i32(tokens.kinds[ntokens - 1]) == TK_EOF)
+    p.* = Parser.{ .tokens = tokens, .end = ntokens - 1, .out = out }
+
+    top_count: i32 = 0
+    while true {
+        kind := u32(p.tokens.kinds[p.pos])
+        if kind == TK_SEMI {
+            p.pos += 1
+            continue
+        }
+        if kind == TK_RBRACE or kind == TK_EOF {
+            break
+        }
+
+        parse_statement(p)
+        if !ends_statement(p) {
+            fail_statement_end(p)
+        }
+        out.top_ends[top_count] = bitcast(u32, p.count)
+        top_count += 1
+    }
+    p.top_count = top_count
+
+    if i32(p.tokens.kinds[p.pos]) == TK_RBRACE {
+        parser_fail(p, "unmatched `}`")
+    }
+
+    return if p.error == nil then p.count else -1
+}
+
+export fn parser_print_error(out: *u8, p: *Parser, path: [*]u8, src: [*]u8) -> void {
+    print_error_at(out, path, src, p.error_pos, p.error)
+}
+
+export fn parser_alloc_nodes(arena: *Arena, ntokens: i32) -> Nodes {
+    n := 2 *% bitcast(u64, int(ntokens))
+    return Nodes.{
+        .kinds = bitcast([*]u8, arena_alloc(arena, n, 1)),
+        .tokens = bitcast([*]u32, arena_alloc(arena, n *% mem.size_of(u32), mem.align_of(u32))),
+        .top_ends = bitcast([*]u32, arena_alloc(arena, bitcast(u64, int(ntokens)) *% mem.size_of(u32), mem.align_of(u32))),
+    }
+}
+
+fn parser_print_token(out: *u8, src: [*]u8, tokens: Tokens, token: u32) -> void {
+    kind := u32(tokens.kinds[token])
+    start := tokens.starts[token]
+    _ = fprintf(out, "%.*s", bitcast(i32, lexer_token_length(src, kind, start)), src + start)
+}
+
+export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes: Nodes, n: i32) {
+    mark := arena_mark(scratch)
+    first := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) *% mem.size_of(i32), mem.align_of(i32)))
+    roots := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) *% mem.size_of(i32), mem.align_of(i32)))
+    todo := bitcast([*]i32, arena_alloc(scratch, (2 *% bitcast(u64, int(n)) +% 1) *% mem.size_of(i32), mem.align_of(i32)))
+
+    nroots: i32 = 0
+    for i in 0..n {
+        kind := u32(nodes.kinds[i])
+        start := u32(parser_list_starts[kind])
+        if start != NODE_NONE {
+            while u32(nodes.kinds[roots[nroots - 1]]) != start {
+                nroots -= 1
+            }
+            nroots -= 1
+        }
+        nroots -= i32(parser_node_arity[kind])
+        assert(nroots >= 0)
+        leaf := i32(parser_node_arity[kind]) == 0 and start == NODE_NONE
+        first[i] = if leaf then i else first[roots[nroots]]
+        roots[nroots] = i
+        nroots += 1
+    }
+
+    for r in 0..nroots {
+        ntodo: i32 = 0
+        todo[ntodo] = roots[r]
+        ntodo += 1
+        root := true
+        while ntodo > 0 {
+            ntodo -= 1
+            item := todo[ntodo]
+            if item < 0 {
+                closed := -1 - item
+                if i32(nodes.kinds[closed]) == NODE_FIELD {
+                    _ = fputc(' ', out)
+                    parser_print_token(out, src, tokens, nodes.tokens[closed])
+                }
+                _ = fputc(')', out)
+                continue
+            }
+
+            i := item
+            kind := u32(nodes.kinds[i])
+            if kind == NODE_EXPR_STMT or kind == NODE_ASSIGN_TARGET {
+                todo[ntodo] = i - 1
+                ntodo += 1
+                continue
+            }
+
+            if !root {
+                _ = fputc(' ', out)
+            }
+            root = false
+
+            arity := i32(parser_node_arity[kind])
+            start := u32(parser_list_starts[kind])
+            if arity == 0 and start == NODE_NONE and node_labels[kind] == nil {
+                parser_print_token(out, src, tokens, nodes.tokens[i])
+                continue
+            }
+
+            _ = fputc('(', out)
+            if node_labels[kind] != nil {
+                _ = fputs(node_labels[kind], out)
+            } else {
+                parser_print_token(out, src, tokens, nodes.tokens[i])
+            }
+            if shows_name[kind] {
+                _ = fputc(' ', out)
+                parser_print_token(out, src, tokens, nodes.tokens[i])
+            }
+            todo[ntodo] = -1 - i
+            ntodo += 1
+
+            child := i - 1
+            if start != NODE_NONE {
+                while u32(nodes.kinds[child]) != start {
+                    if !is_marker[nodes.kinds[child]] {
+                        todo[ntodo] = child
+                        ntodo += 1
+                    }
+                    child = first[child] - 1
+                }
+                child -= 1
+            }
+            for k in 0..arity {
+                if !is_marker[nodes.kinds[child]] {
+                    todo[ntodo] = child
+                    ntodo += 1
+                }
+                child = first[child] - 1
+            }
+        }
+        _ = fputc('\n', out)
+    }
+
+    arena_restore(scratch, mark)
+}

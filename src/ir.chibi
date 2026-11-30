@@ -1,0 +1,195 @@
+import "std/mem"
+
+const IR_LOAD := 0
+const IR_LOAD_AT := 1
+const IR_ADDR := 2
+const IR_DATA := 3
+const IR_INDEX := 4
+const IR_INDEX_LEN := 5
+const IR_FIELD := 6
+const IR_SLICE := 7
+const IR_SLICE_FROM := 8
+const IR_SECOND := 9
+const IR_ADD := 10
+const IR_SUB := 11
+const IR_MUL := 12
+const IR_DIV := 13
+const IR_REM := 14
+const IR_ADD_WRAP := 15
+const IR_SUB_WRAP := 16
+const IR_MUL_WRAP := 17
+const IR_SHL := 18
+const IR_SHR := 19
+const IR_AND := 20
+const IR_OR := 21
+const IR_XOR := 22
+const IR_NEG := 23
+const IR_NEG_WRAP := 24
+const IR_NOT := 25
+const IR_BIT_NOT := 26
+const IR_TRAILING_ZEROS := 27
+const IR_LEADING_ZEROS := 28
+const IR_COUNT_ONES := 29
+const IR_EQ := 30
+const IR_NE := 31
+const IR_LT := 32
+const IR_LE := 33
+const IR_GT := 34
+const IR_GE := 35
+const IR_ADD_OVERFLOWS := 36
+const IR_SUB_OVERFLOWS := 37
+const IR_MUL_OVERFLOWS := 38
+const IR_CONVERT := 39
+const IR_NARROW := 40
+const IR_TRUNCATE := 41
+const IR_BITCAST := 42
+const IR_CHECK_ALIGN := 43
+const IR_CHECK_NIL := 44
+const IR_SPLAT := 45
+const IR_LOOKUP := 46
+const IR_TOP_BITS := 47
+const IR_GLOBAL := 48
+const IR_C_GLOBAL := 49
+const IR_CALLBACK := 50
+const IR_CALL := 51
+const IR_CALL_C := 52
+const IR_STORE := 53
+const IR_STORE_AT := 54
+const IR_STORE_PAIR := 55
+const IR_COPY := 56
+const IR_ZERO := 57
+const IR_PREFETCH := 58
+const IR_DROP := 59
+const IR_RET := 60
+const IR_BLOCK := 61
+const IR_LOOP := 62
+const IR_IF := 63
+const IR_ELSE := 64
+const IR_END := 65
+const IR_EXIT := 66
+const IR_REPEAT := 67
+const IR_NOP := 68
+const IR_SWITCH := 69
+const IR_CASE := 70
+const IR_ASSERT := 71
+const IR_ASSUME := 72
+
+const IR_CONST := 0x80000000
+
+const TRAP_OVERFLOW := 1
+const TRAP_DIVIDE := 2
+const TRAP_SHIFT := 3
+const TRAP_RANGE := 4
+const TRAP_UNREACHABLE := 5
+const TRAP_BOUNDS := 6
+const TRAP_ALIGN := 7
+const TRAP_NIL := 8
+const TRAP_ASSERT := 9
+const NTRAPS := 10
+
+const WEIGHT_ADDRESSED := 0xFFFFFFFF
+
+const FIXED_DIVIDE := 1
+const FIXED_PRODUCT := 2
+const FIXED_SHIFT := 4
+
+const NO_SLOT := 0xFFFFFFFF
+const DATA_ROOT := 0xFFFFFFFE
+
+struct IrSlot {
+    name: u32,
+    type: u32,
+    node: u32,
+    weight: u32,
+}
+
+struct IrConst {
+    bits: u64,
+    type: u32,
+}
+
+struct IrLine {
+    end: u32,
+    token: u32,
+}
+
+struct IrCode {
+    kinds: [*]u8 = undefined,
+    types: [*]u32 = undefined,
+    as: [*]u32 = undefined,
+    bs: [*]u32 = undefined,
+    count: u32,
+    cap: u32,
+    extra: [*]u32 = undefined,
+    nextra: u32,
+    extra_cap: u32,
+    slots: [*]IrSlot = undefined,
+    nslots: u32,
+    slots_cap: u32,
+    consts: [*]IrConst = undefined,
+    nconsts: u32,
+    consts_cap: u32,
+    lines: [*]IrLine = undefined,
+    nlines: u32,
+    lines_cap: u32,
+}
+
+struct IrFunc {
+    decl: u32,
+    nparams: u32,
+    first: u32,
+    count: u32,
+    first_extra: u32,
+    nextra: u32,
+    first_slot: u32,
+    nslots: u32,
+    first_const: u32,
+    nconsts: u32,
+    first_line: u32,
+    nlines: u32,
+    calls: u32,
+    copies: u32,
+    stack_args: u32,
+    most_words: u32,
+    passes_memory: bool,
+    fixed_ops: u32,
+}
+
+struct IrRelocs {
+    offsets: ?[*]u32,
+    count: u32,
+    cap: u32,
+}
+
+struct Ir {
+    code: IrCode,
+    funcs: [*]IrFunc = undefined,
+    nfuncs: u32,
+    funcs_cap: u32,
+    data: ?[*]u8,
+    ndata: u32,
+    data_cap: u32,
+    data_relocs: IrRelocs,
+    globals: ?[*]u8,
+    nglobals: u32,
+    globals_cap: u32,
+    globals_size: u32,
+    global_relocs: IrRelocs,
+    callbacks: ?[*]u32,
+    ncallbacks: u32,
+    callbacks_cap: u32,
+    nexports: u32,
+}
+
+export fn ir_relocate(image: ?[*]u8, relocs: IrRelocs, data: ?[*]u8) {
+    {
+        k: u32 = 0
+        while k < relocs.count {
+            v: u64 = undefined
+            v = mem.unaligned_load(u64, image!! + relocs.offsets!![k])
+            v +%= bitcast(u64, data)
+            mem.unaligned_store(image!! + relocs.offsets!![k], v)
+            k +%= 1
+        }
+    }
+}

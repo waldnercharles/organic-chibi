@@ -217,15 +217,6 @@ typedef struct
     u32 nexports;
 } Ir;
 
-static inline void
-ir_relocate(u8 *image, IrRelocs relocs, const u8 *data)
-{
-    for (u32 k = 0; k < relocs.count; k++) {
-        u64 v;
-        memcpy(&v, image + relocs.offsets[k], sizeof v);
-        v += (u64)(uintptr_t)data;
-        memcpy(image + relocs.offsets[k], &v, sizeof v);
-    }
-}
+void ir_relocate(u8 *image, IrRelocs relocs, const u8 *data);
 
 #endif

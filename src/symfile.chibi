@@ -1,0 +1,1040 @@
+import "std/mem"
+
+const DW_CFA_advance_loc := 64
+const DW_CFA_advance_loc1 := 2
+const DW_CFA_advance_loc2 := 3
+const DW_CFA_advance_loc4 := 4
+const DW_CFA_offset_extended := 5
+const DW_CFA_restore_extended := 6
+const DW_CFA_remember_state := 10
+const DW_CFA_restore_state := 11
+const DW_CFA_def_cfa := 12
+const DW_CFA_def_cfa_register := 13
+const DW_CFA_def_cfa_offset := 14
+const DW_CFA_offset := 128
+const DW_CFA_restore := 192
+
+const SYMBOL_ADAPTER := 1
+const FRAME_BYTES_PER_SYMBOL := 128
+const NO_LINE := 0xFFFFFFFF
+
+const HOME_NONE := 0
+const HOME_BY_POINTER := 536870912
+const HOME_REGISTER := 1073741824
+const HOME_STACK := 0x80000000
+const HOME_KIND := 0xC0000000
+const HOME_VALUE := 0x1FFFFFFF
+
+const SECTION_TEXT := 1
+const SECTION_ABBREV := 2
+const SECTION_INFO := 3
+const SECTION_STR := 4
+const SECTION_LINE := 5
+const SECTION_FRAME := 6
+const SECTION_SYMTAB := 7
+const SECTION_STRTAB := 8
+const SECTION_SHSTRTAB := 9
+const NSECTIONS := 10
+
+const ELF_HEADER_BYTES := 64
+const SECTION_HEADER_BYTES := 64
+const SYMBOL_BYTES := 24
+const ET_REL := 1
+const SHT_PROGBITS := 1
+const SHT_SYMTAB := 2
+const SHT_STRTAB := 3
+const SHT_NOBITS := 8
+const SHF_ALLOC := 2
+const SHF_EXECINSTR := 4
+const STT_FUNC := 2
+const STB_GLOBAL := 1
+const DW_LANG_C99 := 12
+const DW_ATE_boolean := 2
+const DW_ATE_float := 4
+const DW_ATE_signed := 5
+const DW_ATE_unsigned := 7
+const DW_ATE_unsigned_char := 8
+const DW_OP_deref := 6
+const DW_OP_reg0 := 80
+const DW_OP_breg0 := 112
+const DW_OP_regx := 144
+const DW_OP_bregx := 146
+const DW_OP_piece := 147
+const DW_OP_call_frame_cfa := 156
+const DW_LNS_advance_pc := 2
+const DW_LNS_advance_line := 3
+const DW_LNS_set_file := 4
+const DW_LNE_end_sequence := 1
+const DW_LNE_set_address := 2
+const LINE_BIAS := 5
+const LINE_RANGE := 14
+const OPCODE_BASE := 13
+const ABBREV_UNIT := 1
+const ABBREV_FUNCTION := 2
+const ABBREV_PARAM := 3
+const ABBREV_VARIABLE := 4
+const ABBREV_PARAM_UNPLACED := 5
+const ABBREV_VARIABLE_UNPLACED := 6
+const ABBREV_BASE := 7
+const ABBREV_POINTER := 8
+const ABBREV_VOID_POINTER := 9
+const ABBREV_STRUCT := 10
+const ABBREV_ANONYMOUS_STRUCT := 11
+const ABBREV_MEMBER := 12
+const ABBREV_ARRAY := 13
+const ABBREV_VECTOR := 14
+const ABBREV_SUBRANGE := 15
+const ABBREV_ENUM := 16
+const ABBREV_ENUMERATOR := 17
+const ABBREV_UNSIGNED_ENUMERATOR := 18
+const ABBREV_TYPEDEF := 19
+const VAR_PARAM := 1
+const VAR_PAIR := 2
+const POINTER_KEY := 0x80000000
+const BASE_KEY := 1073741824
+const TYPE_KEY := 0x3FFFFFFF
+const TEXT_BYTE := 0
+const DIE_QUEUED := 1
+const BYTES_PER_VAR := 48
+const BYTES_PER_TYPE := 32
+const BYTES_PER_MEMBER := 32
+const ADAPTER_SUFFIX_BYTES := 8
+const BYTES_PER_SYMBOL := 160
+const BYTES_PER_ROW := 13
+
+struct Symbol {
+    decl: u32,
+    flags: u32,
+    low: u32,
+    high: u32,
+    first_row: u32,
+    nrows: u32,
+    first_frame: u32,
+    nframe: u32,
+}
+
+struct SymbolRow {
+    offset: u32,
+    token: u32,
+}
+
+struct SymfileTarget {
+    machine: u16,
+    code_align: u8,
+    return_column: u8,
+    stack_column: u8,
+    entry_cfa: u8,
+}
+
+struct Symfile {
+    symbols: ?[*]Symbol,
+    nsymbols: u32,
+    symbols_cap: u32,
+    rows: ?[*]SymbolRow,
+    nrows: u32,
+    rows_cap: u32,
+    frames: ?[*]u8,
+    nframes: u32,
+    frames_cap: u32,
+    homes: ?[*]u32,
+}
+
+struct Bytes {
+    at: [*]u8,
+    count: u64,
+}
+
+struct Strings {
+    at: [*]u32,
+    text: Bytes,
+}
+
+struct TypeDies {
+    dies: [*]u32,
+    pointer_dies: [*]u32,
+    base_dies: [*]u32,
+    queue: [*]u32,
+    nqueue: u32,
+    refs: ?[*]u32,
+    nrefs: u32,
+    refs_cap: u32,
+}
+
+const section_names: [10][*]u8 = .[
+    "", ".text", ".debug_abbrev", ".debug_info", ".debug_str", ".debug_line", ".debug_frame",
+    ".symtab", ".strtab", ".shstrtab",
+]
+
+abbrevs: [195]u8 = .[
+    ABBREV_UNIT, 17, 1, 37, 8, 19, 5, 3, 8, 27, 8, 17, 1, 18, 7, 16, 23, 0, 0, ABBREV_FUNCTION, 46,
+    1, 3, 8, 58, 15, 59, 15, 17, 1, 18, 6, 64, 24, 63, 25, 0, 0, ABBREV_PARAM, 5, 0, 3, 14, 73, 19,
+    2, 24, 0, 0, ABBREV_VARIABLE, 52, 0, 3, 14, 73, 19, 2, 24, 0, 0, ABBREV_PARAM_UNPLACED, 5, 0, 3,
+    14, 73, 19, 0, 0, ABBREV_VARIABLE_UNPLACED, 52, 0, 3, 14, 73, 19, 0, 0, ABBREV_BASE, 36, 0, 3, 8,
+    62, 11, 11, 11, 0, 0, ABBREV_POINTER, 15, 0, 73, 19, 11, 11, 0, 0, ABBREV_VOID_POINTER, 15, 0,
+    11, 11, 0, 0, ABBREV_STRUCT, 19, 1, 3, 8, 11, 15, 0, 0, ABBREV_ANONYMOUS_STRUCT, 19, 1, 11, 15,
+    0, 0, ABBREV_MEMBER, 13, 0, 3, 8, 73, 19, 56, 15, 0, 0, ABBREV_ARRAY, 1, 1, 73, 19, 0, 0,
+    ABBREV_VECTOR, 1, 1, 73, 19, 135, 66, 25, 0, 0, ABBREV_SUBRANGE, 33, 0, 55, 15, 0, 0,
+    ABBREV_ENUM, 4, 1, 3, 8, 73, 19, 11, 11, 0, 0, ABBREV_ENUMERATOR, 40, 0, 3, 8, 28, 13, 0, 0,
+    ABBREV_UNSIGNED_ENUMERATOR, 40, 0, 3, 8, 28, 15, 0, 0, ABBREV_TYPEDEF, 22, 0, 3, 8, 73, 19, 0, 0,
+    0,
+]
+
+const symfile_fixed_names: [43][*]u8 = .[
+    "", "void", "bool", "i8", "i16", "i32", "int", "i128", "u8", "u16", "u32", "u64", "u128", "f32",
+    "f64", "uintptr", "error", "type", "untyped integer", "untyped float", "untyped string",
+    "undefined", "(inferred)", "enum literal", "nil", "u8x16", "i8x16", "u16x8", "i16x8", "u32x4",
+    "i32x4", "u64x2", "i64x2", "u8x64", "i8x64", "u16x32", "i16x32", "u32x16", "i32x16", "u64x8",
+    "i64x8", "string", "cstring",
+]
+
+opcode_lengths: [12]u8 = .[0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
+
+fn bytes_u8(b: *Bytes, v: u32) {
+    b.at[b.count] = u8(v & 255)
+    b.count +%= 1
+}
+
+fn bytes_u16(b: *Bytes, v: u32) {
+    x := u16(v & 65535)
+    mem.unaligned_store(b.at + b.count, x)
+    b.count +%= mem.size_of(u16)
+}
+
+fn bytes_u32(b: *Bytes, v_in: u32) {
+    v := v_in
+    mem.unaligned_store(b.at + b.count, v)
+    b.count +%= mem.size_of(u32)
+}
+
+fn bytes_u64(b: *Bytes, v_in: u64) {
+    v := v_in
+    mem.unaligned_store(b.at + b.count, v)
+    b.count +%= mem.size_of(u64)
+}
+
+fn bytes_uleb(b: *Bytes, v_in: u64) {
+    v := v_in
+    while v >= 128 {
+        bytes_u8(b, u32(v & 127 & 0xFFFFFFFF) | 128)
+        v >>= 7
+    }
+    bytes_u8(b, u32(v & 0xFFFFFFFF))
+}
+
+fn bytes_sleb(b: *Bytes, v_in: int) {
+    v := v_in
+    while v < -64 or v > 63 {
+        bytes_u8(b, u32(bitcast(u64, v & 127) & 0xFFFFFFFF) | 128)
+        v >>= 7
+    }
+    bytes_u8(b, u32(bitcast(u64, v & 127) & 0xFFFFFFFF))
+}
+
+fn bytes_text(b: *Bytes, s: [*]u8, len: u64) {
+    _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, s), len)
+    b.count +%= len
+    bytes_u8(b, 0)
+}
+
+fn bytes_name(b: *Bytes, n: Name, flags: u32) {
+    _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, n.text), u64(n.len))
+    b.count +%= u64(n.len)
+    if flags & SYMBOL_ADAPTER != 0 {
+        _ = memcpy(bitcast(?[*]u8, b.at + b.count), ".adapter", ADAPTER_SUFFIX_BYTES)
+        b.count +%= ADAPTER_SUFFIX_BYTES
+    }
+    bytes_u8(b, 0)
+}
+
+fn bytes_align(b: *Bytes, n: u64) {
+    while b.count % n != 0 {
+        bytes_u8(b, 0)
+    }
+}
+
+fn bytes_patch32(b: *Bytes, at: u64, v: u64) {
+    x := u32(v & 0xFFFFFFFF)
+    mem.unaligned_store(b.at + at, x)
+}
+
+fn line_row(b: *Bytes, at: *u32, line: *u32, to: u32, to_line: u32) {
+    step := to -% at.*
+    delta := int(to_line) - int(line.*)
+    if delta + LINE_BIAS < 0 or delta + LINE_BIAS >= LINE_RANGE {
+        bytes_u8(b, DW_LNS_advance_line)
+        bytes_sleb(b, delta)
+        delta = 0
+    }
+    op := bitcast(u64, delta + LINE_BIAS) +% u64(LINE_RANGE) *% u64(step) +% OPCODE_BASE
+    if op > 255 {
+        bytes_u8(b, DW_LNS_advance_pc)
+        bytes_uleb(b, u64(step))
+        op = bitcast(u64, delta + LINE_BIAS) +% OPCODE_BASE
+    }
+    bytes_u8(b, u32(op & 0xFFFFFFFF))
+    at.* = to
+    line.* = to_line
+}
+
+fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u8, decl_lines: [*]u32) {
+    start := b.count
+    bytes_u32(b, 0)
+    bytes_u16(b, 4)
+    header := b.count
+    bytes_u32(b, 0)
+    bytes_u8(b, u32(t.code_align))
+    bytes_u8(b, 1)
+    bytes_u8(b, 1)
+    bytes_u8(b, 256 -% LINE_BIAS)
+    bytes_u8(b, LINE_RANGE)
+    bytes_u8(b, OPCODE_BASE)
+    _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, opcode_lengths[0..].ptr), mem.size_of([12]u8))
+    b.count +%= mem.size_of([12]u8)
+    bytes_u8(b, 0)
+    {
+        f: u32 = 0
+        while f < c.nfiles {
+            bytes_text(b, c.files[f].path, strlen(c.files[f].path))
+            bytes_u8(b, 0)
+            bytes_u8(b, 0)
+            bytes_u8(b, 0)
+            f +%= 1
+        }
+    }
+    bytes_u8(b, 0)
+    bytes_patch32(b, header, b.count -% header -% 4)
+
+    starts := bitcast([*]LineStarts, calloc(u64(c.nfiles), mem.size_of(LineStarts))!!)
+    align := u32(t.code_align)
+    {
+        k: u32 = 0
+        while k < s.nsymbols {
+            sym := &s.symbols!![k]
+            decl := sym.decl
+            file := c.decls.files[decl]
+            token := c.files[file].nodes.tokens[c.decls.roots[decl]]
+            decl_line := check_line(c, &starts[file], file, token)
+            decl_lines[k] = decl_line
+
+            bytes_u8(b, 0)
+            bytes_u8(b, 9)
+            bytes_u8(b, DW_LNE_set_address)
+            bytes_u64(b, bitcast(u64, code!! + sym.low))
+            if file != 0 {
+                bytes_u8(b, DW_LNS_set_file)
+                bytes_uleb(b, u64(file +% 1))
+            }
+
+            at: u32 = 0
+            line: u32 = 1
+            any := false
+            rows := s.rows!! + sym.first_row
+            if sym.nrows == 0 or rows[0].offset > sym.low {
+                line_row(b, &at, &line, 0, decl_line)
+                any = true
+            }
+            {
+                r: u32 = 0
+                while r < sym.nrows {
+                    next354: {
+                        row_token := rows[r].token
+                        l := if row_token == NO_LINE then 0 else check_line(c, &starts[file], file, row_token)
+                        if any and l == line {
+                            break next354
+                        }
+                        line_row(b, &at, &line, (rows[r].offset -% sym.low) / align, l)
+                        any = true
+                    }
+                    r +%= 1
+                }
+            }
+            end := (sym.high -% sym.low) / align
+            if end > at {
+                bytes_u8(b, DW_LNS_advance_pc)
+                bytes_uleb(b, u64(end -% at))
+            }
+            bytes_u8(b, 0)
+            bytes_u8(b, 1)
+            bytes_u8(b, DW_LNE_end_sequence)
+            k +%= 1
+        }
+    }
+    {
+        f: u32 = 0
+        while f < c.nfiles {
+            check_free_lines(&starts[f])
+            f +%= 1
+        }
+    }
+    free(bitcast(?[*]u8, starts))
+    bytes_patch32(b, start, b.count -% start -% 4)
+}
+
+fn die_of(d: *TypeDies, key: u32) -> *u32 {
+    type := key & TYPE_KEY
+    return if key & POINTER_KEY != 0 then &d.pointer_dies[type] else if key & BASE_KEY != 0 then &d.base_dies[type] else &d.dies[type]
+}
+
+fn put_type_ref(b: *Bytes, d: *TypeDies, key: u32) {
+    die := die_of(d, key)
+    if die.* == 0 {
+        die.* = DIE_QUEUED
+        d.queue[d.nqueue] = key
+        d.nqueue +%= 1
+    }
+    if d.nrefs +% 2 > d.refs_cap {
+        d.refs_cap = (d.nrefs +% 2) *% 2
+        d.refs = bitcast(?[*]u32, realloc(bitcast(?[*]u8, d.refs), u64(d.refs_cap) *% mem.size_of(u32)))
+    }
+    d.refs!![d.nrefs] = u32(b.count & 0xFFFFFFFF)
+    d.refs!![d.nrefs +% 1] = key
+    d.nrefs +%= 2
+    bytes_u32(b, 0)
+}
+
+fn put_breg(x: *Bytes, reg: u32, offset: int) {
+    if reg < 32 {
+        bytes_u8(x, DW_OP_breg0 +% reg)
+    } else {
+        bytes_u8(x, DW_OP_bregx)
+        bytes_uleb(x, u64(reg))
+    }
+    bytes_sleb(x, offset)
+}
+
+fn put_home(x: *Bytes, home: u32, sp: u32) {
+    by_pointer := home & HOME_BY_POINTER != 0
+    v := home & HOME_VALUE
+    if home & HOME_KIND == HOME_STACK {
+        put_breg(x, sp, int(v))
+        if by_pointer {
+            bytes_u8(x, DW_OP_deref)
+        }
+    } else if by_pointer {
+        put_breg(x, v, 0)
+    } else if v < 32 {
+        bytes_u8(x, DW_OP_reg0 +% v)
+    } else {
+        bytes_u8(x, DW_OP_regx)
+        bytes_uleb(x, u64(v))
+    }
+}
+
+fn var_placed(c: *Checker, type: u32, homes: [*]u32, pair: bool) -> bool {
+    if !pair {
+        return homes[0] & HOME_KIND != 0
+    }
+    return i32(c.types.kinds[type]) == TYPE_SLICE and (homes[0] | homes[1]) & HOME_KIND != 0
+}
+
+fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
+    at := u32(b.count & 0xFFFFFFFF)
+    b.count +%= 1
+    if !pair {
+        put_home(b, homes[0], sp)
+    } else {
+        for k in u32(0)..2 {
+            if homes[k] & HOME_KIND != 0 {
+                put_home(b, homes[k], sp)
+            }
+            bytes_u8(b, DW_OP_piece)
+            bytes_uleb(b, 8)
+        }
+    }
+    b.at[at] = u8((b.count -% u64(at) -% 1) & 255)
+}
+
+fn put_string(b: *Bytes, c: *Checker, st: *Strings, name: u32) {
+    if st.at[name] == 0 {
+        n := names_get(c.names, name)
+        st.at[name] = u32(st.text.count & 0xFFFFFFFF)
+        bytes_text(&st.text, n.text, u64(n.len))
+    }
+    bytes_u32(b, st.at[name])
+}
+
+fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slot: *IrSlot, homes: [*]u32, flags: u32, sp: u32) {
+    pair := flags & VAR_PAIR != 0
+    placed := var_placed(c, slot.type, homes, pair)
+
+    abbrev: u32 = if flags & VAR_PARAM != 0 then ABBREV_PARAM else ABBREV_VARIABLE
+    bytes_u8(b, if placed then abbrev else abbrev +% 2)
+    put_string(b, c, st, slot.name)
+    put_type_ref(b, d, slot.type)
+    if placed {
+        put_var_home(b, homes, pair, sp)
+    }
+}
+
+fn write_vars(b: *Bytes, s: *Symfile, c: *Checker, d: *TypeDies, st: *Strings, decl: u32, sp: u32) {
+    fn_ := &c.ir.funcs[c.decls.funcs[decl] -% 1]
+    slots := c.ir.code.slots + fn_.first_slot
+    homes := s.homes!! + fn_.first_slot
+    {
+        k: u32 = 0
+        while k < fn_.nslots {
+            next357: {
+                name := slots[k].name
+                node := slots[k].node
+                second := k > 0 and name == slots[k -% 1].name and node == slots[k -% 1].node
+                if name == 0 or second {
+                    break next357
+                }
+
+                pair := k +% 1 < fn_.nslots and slots[k +% 1].name == name and slots[k +% 1].node == node
+                flags := (if k < fn_.nparams then u32(VAR_PARAM) else 0) | (if pair then u32(VAR_PAIR) else 0)
+                write_var(b, c, d, st, &slots[k], homes + k, flags, sp)
+            }
+            k +%= 1
+        }
+    }
+}
+
+fn write_base(b: *Bytes, name: [*]u8, encoding: u32, size: u32) {
+    bytes_u8(b, ABBREV_BASE)
+    bytes_text(b, name, strlen(name))
+    bytes_u8(b, encoding)
+    bytes_u8(b, size)
+}
+
+fn base_name(c: *Checker, type: u32) -> [*]u8 {
+    return if i32(c.types.kinds[type]) == TYPE_ERROR then "error" else symfile_fixed_names[type]
+}
+
+fn write_typedef(b: *Bytes, c: *Checker, d: *TypeDies, type: u32) {
+    name := base_name(c, type)
+    bytes_u8(b, ABBREV_TYPEDEF)
+    bytes_text(b, name, strlen(name))
+    put_type_ref(b, d, BASE_KEY | type)
+}
+
+fn write_named_base(b: *Bytes, c: *Checker, type: u32) {
+    t := &c.types
+    kind := t.kinds[type]
+    encoding: u32 = if i32(kind) == TYPE_FLOAT then DW_ATE_float else if i32(kind) == TYPE_INT and t.arg1[type] != 0 then DW_ATE_signed else DW_ATE_unsigned
+    write_base(b, base_name(c, type), encoding, u32(check_type_size(c, type) & 0xFFFFFFFF))
+}
+
+fn write_pointer(b: *Bytes, d: *TypeDies, to: u32) {
+    if to == TYPE_ID_VOID {
+        bytes_u8(b, ABBREV_VOID_POINTER)
+        bytes_u8(b, 8)
+        return
+    }
+    bytes_u8(b, ABBREV_POINTER)
+    put_type_ref(b, d, to)
+    bytes_u8(b, 8)
+}
+
+fn write_member(b: *Bytes, d: *TypeDies, name: Name, type: u32, offset: u64) {
+    bytes_u8(b, ABBREV_MEMBER)
+    bytes_text(b, name.text, u64(name.len))
+    put_type_ref(b, d, type)
+    bytes_uleb(b, offset)
+}
+
+fn write_slice(b: *Bytes, d: *TypeDies, type: u32, elem: u32) {
+    if type == TYPE_ID_STRING {
+        bytes_u8(b, ABBREV_STRUCT)
+        bytes_text(b, "string", 6)
+    } else {
+        bytes_u8(b, ABBREV_ANONYMOUS_STRUCT)
+    }
+    bytes_uleb(b, 16)
+    to := if type == TYPE_ID_STRING then TEXT_BYTE else elem
+    write_member(b, d, Name.{ .text = "ptr", .len = 3, .slot = 0 }, POINTER_KEY | to, 0)
+    write_member(b, d, Name.{ .text = "len", .len = 3, .slot = 0 }, TYPE_ID_I64, 8)
+    bytes_u8(b, 0)
+}
+
+fn write_array(b: *Bytes, d: *TypeDies, abbrev: u32, elem: u32, count: u64) {
+    bytes_u8(b, abbrev)
+    put_type_ref(b, d, elem)
+    bytes_u8(b, ABBREV_SUBRANGE)
+    bytes_uleb(b, count)
+    bytes_u8(b, 0)
+}
+
+fn member_names(c: *Checker, decl: u32) -> u64 {
+    first := c.decls.members[decl]
+    n := c.decls.member_counts[decl]
+    bytes := u64(names_get(c.names, c.decls.names[decl]).len +% BYTES_PER_TYPE)
+    for i in 0..n {
+        bytes +%= u64(names_get(c.names, c.members[first +% i].name).len +% BYTES_PER_MEMBER)
+    }
+    return bytes
+}
+
+fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
+    first := c.decls.members[decl]
+    n := c.decls.member_counts[decl]
+    tuple := i32(c.decls.flags[decl]) & DECL_TUPLE != 0
+
+    if tuple {
+        bytes_u8(b, ABBREV_ANONYMOUS_STRUCT)
+    } else {
+        name := names_get(c.names, c.decls.names[decl])
+        bytes_u8(b, ABBREV_STRUCT)
+        bytes_text(b, name.text, u64(name.len))
+    }
+    bytes_uleb(b, size)
+    for i in 0..n {
+        m := &c.members[first +% i]
+        digits: [12]u8 = undefined
+        field := names_get(c.names, m.name)
+        if tuple {
+            field = Name.{
+                .text = digits[0..].ptr,
+                .len = bitcast(u32, snprintf(digits[0..].ptr, mem.size_of([12]u8), "%u", i)),
+                .slot = 0,
+            }
+        }
+        write_member(b, d, field, m.type, check_member_offset(c, decl, first +% i))
+    }
+    bytes_u8(b, 0)
+}
+
+fn write_enum(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, type: u32) {
+    t := &c.types
+    under := u32(t.arg1[type] & 0xFFFFFFFF)
+    sign := i32(t.kinds[under]) == TYPE_INT and t.arg1[under] != 0
+    first := c.decls.members[decl]
+    n := c.decls.member_counts[decl]
+    name := names_get(c.names, c.decls.names[decl])
+
+    bytes_u8(b, ABBREV_ENUM)
+    bytes_text(b, name.text, u64(name.len))
+    put_type_ref(b, d, under)
+    bytes_u8(b, u32(check_type_size(c, type) & 0xFFFFFFFF))
+    for i in 0..n {
+        m := &c.members[first +% i]
+        if m.value >= MEMBER_NONE {
+            continue
+        }
+        item := names_get(c.names, m.name)
+        bits := exact_bits(&c.exacts, m.value)
+        bytes_u8(b, if sign then ABBREV_ENUMERATOR else ABBREV_UNSIGNED_ENUMERATOR)
+        bytes_text(b, item.text, u64(item.len))
+        if sign {
+            bytes_sleb(b, bitcast(int, bits))
+        } else {
+            bytes_uleb(b, bits)
+        }
+    }
+    bytes_u8(b, 0)
+}
+
+fn type_bytes(c: *Checker) -> u64 {
+    t := &c.types
+    bytes: u64 = 0
+    {
+        type: u32 = 0
+        while type < t.count {
+            kind := t.kinds[type]
+            bytes +%= 3 *% BYTES_PER_TYPE
+            if i32(kind) == TYPE_STRUCT or i32(kind) == TYPE_ENUM {
+                bytes +%= member_names(c, t.arg0[type])
+            } else if i32(kind) == TYPE_SLICE {
+                bytes +%= 2 *% BYTES_PER_MEMBER
+            }
+            type +%= 1
+        }
+    }
+    return bytes
+}
+
+fn names_bytes(names: *Names) -> u64 {
+    bytes: u64 = 1
+    {
+        k: u32 = 0
+        while k < names.count {
+            bytes +%= u64(names.names[k].len +% 1)
+            k +%= 1
+        }
+    }
+    return bytes
+}
+
+fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
+    t := &c.types
+    type := key & TYPE_KEY
+    die_of(d, key).* = u32((b.count -% unit) & 0xFFFFFFFF)
+    if key & POINTER_KEY != 0 {
+        write_pointer(b, d, type)
+        return
+    }
+    if key & BASE_KEY != 0 {
+        write_named_base(b, c, type)
+        return
+    }
+
+    arg0 := t.arg0[type]
+    if type == TEXT_BYTE {
+        write_base(b, "char", DW_ATE_unsigned_char, 1)
+        return
+    }
+    if type == TYPE_ID_CSTRING {
+        write_pointer(b, d, TEXT_BYTE)
+        return
+    }
+    sw363: switch i32(t.kinds[type]) {
+        TYPE_BOOL => {
+            write_base(b, "bool", DW_ATE_boolean, 1)
+            return
+        }
+        TYPE_INT, TYPE_FLOAT, TYPE_UINTPTR, TYPE_ERROR => {
+            assert(type < NFIXED_TYPES or i32(t.kinds[type]) == TYPE_ERROR)
+            write_typedef(b, c, d, type)
+            return
+        }
+        TYPE_POINTER, TYPE_MANY => {
+            write_pointer(b, d, arg0)
+            return
+        }
+        TYPE_FN => {
+            write_pointer(b, d, TYPE_ID_VOID)
+            return
+        }
+        TYPE_OPTIONAL => {
+            {
+                inner := t.kinds[arg0]
+                if i32(inner) == TYPE_POINTER or i32(inner) == TYPE_MANY or i32(inner) == TYPE_FN {
+                    write_pointer(b, d, if i32(inner) == TYPE_FN then TYPE_ID_VOID else t.arg0[arg0])
+                    return
+                }
+                break sw363
+            }
+        }
+        TYPE_SLICE => {
+            write_slice(b, d, type, arg0)
+            return
+        }
+        TYPE_ARRAY => {
+            write_array(b, d, ABBREV_ARRAY, arg0, t.arg1[type])
+            return
+        }
+        TYPE_VECTOR => {
+            write_array(b, d, ABBREV_VECTOR, arg0, t.arg1[type])
+            return
+        }
+        TYPE_STRUCT => {
+            write_struct(b, c, d, arg0, t.arg1[type])
+            return
+        }
+        TYPE_ENUM => {
+            write_enum(b, c, d, arg0, type)
+            return
+        }
+        _ => {}
+    }
+    write_array(b, d, ABBREV_ARRAY, TYPE_ID_U8, check_type_size(c, type))
+}
+
+fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strings, code: ?[*]u8, code_size: u64, decl_lines: [*]u32, cwd: [*]u8) {
+    unit_file: u32 = 0
+    {
+        f := c.nfiles
+        while f > 0 {
+            f -%= 1
+            if c.files[f].entry {
+                unit_file = f
+            }
+        }
+    }
+
+    ntypes := c.types.count
+    d := TypeDies.{
+        .dies = bitcast([*]u32, calloc(u64(ntypes), mem.size_of(u32))!!),
+        .pointer_dies = bitcast([*]u32, calloc(u64(ntypes), mem.size_of(u32))!!),
+        .base_dies = bitcast([*]u32, calloc(u64(ntypes), mem.size_of(u32))!!),
+        .queue = bitcast([*]u32, malloc(3 *% u64(ntypes) *% mem.size_of(u32))!!),
+        .nqueue = 0,
+        .refs = nil,
+        .nrefs = 0,
+        .refs_cap = 0,
+    }
+
+    start := b.count
+    bytes_u32(b, 0)
+    bytes_u16(b, 4)
+    bytes_u32(b, 0)
+    bytes_u8(b, 8)
+    bytes_u8(b, ABBREV_UNIT)
+    bytes_text(b, "chibi", 5)
+    bytes_u16(b, DW_LANG_C99)
+    bytes_text(b, c.files[unit_file].path, strlen(c.files[unit_file].path))
+    bytes_text(b, cwd, strlen(cwd))
+    bytes_u64(b, bitcast(u64, code))
+    bytes_u64(b, code_size)
+    bytes_u32(b, 0)
+    {
+        k: u32 = 0
+        while k < s.nsymbols {
+            sym := &s.symbols!![k]
+            name := names_get(c.names, c.decls.names[sym.decl])
+            bytes_u8(b, ABBREV_FUNCTION)
+            bytes_name(b, name, sym.flags)
+            bytes_uleb(b, u64(c.decls.files[sym.decl] +% 1))
+            bytes_uleb(b, u64(decl_lines[k]))
+            bytes_u64(b, bitcast(u64, code!! + sym.low))
+            bytes_u32(b, sym.high -% sym.low)
+            bytes_u8(b, 1)
+            bytes_u8(b, DW_OP_call_frame_cfa)
+            if sym.flags & SYMBOL_ADAPTER == 0 {
+                write_vars(b, s, c, &d, st, sym.decl, u32(t.stack_column))
+            }
+            bytes_u8(b, 0)
+            k +%= 1
+        }
+    }
+    {
+        q: u32 = 0
+        while q < d.nqueue {
+            write_type(b, c, &d, d.queue[q], start)
+            q +%= 1
+        }
+    }
+    bytes_u8(b, 0)
+
+    {
+        r: u32 = 0
+        while r < d.nrefs {
+            bytes_patch32(b, u64(d.refs!![r]), u64(die_of(&d, d.refs!![r +% 1]).*))
+            r +%= 2
+        }
+    }
+    free(bitcast(?[*]u8, d.dies))
+    free(bitcast(?[*]u8, d.pointer_dies))
+    free(bitcast(?[*]u8, d.base_dies))
+    free(bitcast(?[*]u8, d.queue))
+    free(bitcast(?[*]u8, d.refs))
+    bytes_patch32(b, start, b.count -% start -% 4)
+}
+
+fn write_frames(b: *Bytes, s: *Symfile, t: *SymfileTarget, code: ?[*]u8) {
+    cie := b.count
+    bytes_u32(b, 0)
+    bytes_u32(b, 0xFFFFFFFF)
+    bytes_u8(b, 1)
+    bytes_u8(b, 0)
+    bytes_uleb(b, u64(t.code_align))
+    bytes_sleb(b, -8)
+    bytes_u8(b, u32(t.return_column))
+    bytes_u8(b, DW_CFA_def_cfa)
+    bytes_uleb(b, u64(t.stack_column))
+    bytes_uleb(b, u64(t.entry_cfa))
+    if t.entry_cfa != 0 {
+        bytes_u8(b, bitcast(u32, DW_CFA_offset | i32(t.return_column)))
+        bytes_uleb(b, u64(u32(t.entry_cfa) / 8))
+    }
+    bytes_align(b, 8)
+    bytes_patch32(b, cie, b.count -% cie -% 4)
+
+    {
+        k: u32 = 0
+        while k < s.nsymbols {
+            sym := &s.symbols!![k]
+            fde := b.count
+            bytes_u32(b, 0)
+            bytes_u32(b, 0)
+            bytes_u64(b, bitcast(u64, code!! + sym.low))
+            bytes_u64(b, u64(sym.high -% sym.low))
+            _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, s.frames!! + sym.first_frame), u64(sym.nframe))
+            b.count +%= u64(sym.nframe)
+            bytes_align(b, 8)
+            bytes_patch32(b, fde, b.count -% fde -% 4)
+            k +%= 1
+        }
+    }
+}
+
+fn write_section(b: *Bytes, name: u32, type: u32, flags: u64, addr: u64, offset: u64, size: u64, link: u32, info: u32, align: u64, entsize: u64) {
+    bytes_u32(b, name)
+    bytes_u32(b, type)
+    bytes_u64(b, flags)
+    bytes_u64(b, addr)
+    bytes_u64(b, offset)
+    bytes_u64(b, size)
+    bytes_u32(b, link)
+    bytes_u32(b, info)
+    bytes_u64(b, align)
+    bytes_u64(b, entsize)
+}
+
+export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u8, code_size: u64, size: *u64) -> [*]u8 {
+    cwd: [4096]u8 = undefined
+    if getcwd(cwd[0..].ptr, mem.size_of([4096]u8)) == nil {
+        cwd[0] = 0
+    }
+
+    names: u64 = 0
+    {
+        k: u32 = 0
+        while k < s.nsymbols {
+            names +%= u64(names_get(c.names, c.decls.names[s.symbols!![k].decl]).len +% ADAPTER_SUFFIX_BYTES +% 1)
+            k +%= 1
+        }
+    }
+    paths := strlen(cwd[0..].ptr) +% 1
+    {
+        f: u32 = 0
+        while f < c.nfiles {
+            paths +%= strlen(c.files[f].path) +% 4
+            f +%= 1
+        }
+    }
+    cap := 1024 +% 2 *% names +% 2 *% paths +% u64(s.nsymbols) *% BYTES_PER_SYMBOL +% u64(s.nrows) *% BYTES_PER_ROW +% u64(s.nframes) +% u64(NSECTIONS) *% SECTION_HEADER_BYTES +% u64(c.ir.code.nslots) *% BYTES_PER_VAR +% type_bytes(c) +% names_bytes(c.names)
+    out := bitcast([*]u8, malloc(cap)!!)
+    decl_lines := bitcast([*]u32, malloc(u64(s.nsymbols) *% mem.size_of(u32) +% 1)!!)
+    b := Bytes.{ .at = out, .count = ELF_HEADER_BYTES }
+    offsets: [10]u64 = undefined
+    sizes: [10]u64 = undefined
+    _ = memset(bitcast(?[*]u8, offsets[0..].ptr), 0, mem.size_of([10]u64))
+    _ = memset(bitcast(?[*]u8, sizes[0..].ptr), 0, mem.size_of([10]u64))
+
+    offsets[SECTION_ABBREV] = b.count
+    _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, abbrevs[0..].ptr), mem.size_of([195]u8))
+    b.count +%= mem.size_of([195]u8)
+    sizes[SECTION_ABBREV] = b.count -% offsets[SECTION_ABBREV]
+
+    offsets[SECTION_LINE] = b.count
+    write_lines(&b, s, c, t, code, decl_lines)
+    sizes[SECTION_LINE] = b.count -% offsets[SECTION_LINE]
+
+    st := Strings.{
+        .at = bitcast([*]u32, calloc(u64(c.names.count), mem.size_of(u32))!!),
+        .text = Bytes.{ .at = bitcast([*]u8, malloc(names_bytes(c.names))!!), .count = 1 },
+    }
+    st.text.at[0] = 0
+    offsets[SECTION_INFO] = b.count
+    write_info(&b, s, c, t, &st, code, code_size, decl_lines, cwd[0..].ptr)
+    sizes[SECTION_INFO] = b.count -% offsets[SECTION_INFO]
+
+    offsets[SECTION_STR] = b.count
+    _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, st.text.at), st.text.count)
+    b.count +%= st.text.count
+    sizes[SECTION_STR] = st.text.count
+    free(bitcast(?[*]u8, st.at))
+    free(bitcast(?[*]u8, st.text.at))
+
+    bytes_align(&b, 8)
+    offsets[SECTION_FRAME] = b.count
+    write_frames(&b, s, t, code)
+    sizes[SECTION_FRAME] = b.count -% offsets[SECTION_FRAME]
+
+    offsets[SECTION_SYMTAB] = b.count
+    _ = memset(bitcast(?[*]u8, b.at + b.count), 0, SYMBOL_BYTES)
+    b.count +%= SYMBOL_BYTES
+    name_at: u32 = 1
+    {
+        k: u32 = 0
+        while k < s.nsymbols {
+            sym := &s.symbols!![k]
+            bytes_u32(&b, name_at)
+            bytes_u8(&b, STB_GLOBAL << 4 | STT_FUNC)
+            bytes_u8(&b, 0)
+            bytes_u16(&b, SECTION_TEXT)
+            bytes_u64(&b, u64(sym.low))
+            bytes_u64(&b, u64(sym.high -% sym.low))
+            name_at +%= names_get(c.names, c.decls.names[sym.decl]).len +% 1
+            if sym.flags & SYMBOL_ADAPTER != 0 {
+                name_at +%= ADAPTER_SUFFIX_BYTES
+            }
+            k +%= 1
+        }
+    }
+    sizes[SECTION_SYMTAB] = b.count -% offsets[SECTION_SYMTAB]
+
+    offsets[SECTION_STRTAB] = b.count
+    bytes_u8(&b, 0)
+    {
+        k: u32 = 0
+        while k < s.nsymbols {
+            sym := &s.symbols!![k]
+            bytes_name(&b, names_get(c.names, c.decls.names[sym.decl]), sym.flags)
+            k +%= 1
+        }
+    }
+    sizes[SECTION_STRTAB] = b.count -% offsets[SECTION_STRTAB]
+
+    offsets[SECTION_SHSTRTAB] = b.count
+    name_offsets: [10]u32 = undefined
+    for k in u32(0)..NSECTIONS {
+        name_offsets[k] = u32((b.count -% offsets[SECTION_SHSTRTAB]) & 0xFFFFFFFF)
+        bytes_text(&b, section_names[k], strlen(section_names[k]))
+    }
+    sizes[SECTION_SHSTRTAB] = b.count -% offsets[SECTION_SHSTRTAB]
+
+    bytes_align(&b, 8)
+    headers := b.count
+    _ = memset(bitcast(?[*]u8, b.at + b.count), 0, SECTION_HEADER_BYTES)
+    b.count +%= SECTION_HEADER_BYTES
+    write_section(&b, name_offsets[SECTION_TEXT], SHT_NOBITS, SHF_ALLOC | SHF_EXECINSTR, bitcast(u64, code), ELF_HEADER_BYTES, code_size, 0, 0, 16, 0)
+    {
+        k: u32 = SECTION_ABBREV
+        while k <= SECTION_FRAME {
+            write_section(&b, name_offsets[k], SHT_PROGBITS, 0, 0, offsets[k], sizes[k], 0, 0, 1, 0)
+            k +%= 1
+        }
+    }
+    write_section(&b, name_offsets[SECTION_SYMTAB], SHT_SYMTAB, 0, 0, offsets[SECTION_SYMTAB], sizes[SECTION_SYMTAB], SECTION_STRTAB, 1, 8, SYMBOL_BYTES)
+    {
+        k: u32 = SECTION_STRTAB
+        while k <= SECTION_SHSTRTAB {
+            write_section(&b, name_offsets[k], SHT_STRTAB, 0, 0, offsets[k], sizes[k], 0, 0, 1, 0)
+            k +%= 1
+        }
+    }
+    assert(b.count <= cap)
+    h := Bytes.{ .at = out, .count = 0 }
+    bytes_u32(&h, 1179403647)
+    bytes_u8(&h, 2)
+    bytes_u8(&h, 1)
+    bytes_u8(&h, 1)
+    _ = memset(bitcast(?[*]u8, h.at + h.count), 0, 9)
+    h.count +%= 9
+    bytes_u16(&h, ET_REL)
+    bytes_u16(&h, u32(t.machine))
+    bytes_u32(&h, 1)
+    bytes_u64(&h, 0)
+    bytes_u64(&h, 0)
+    bytes_u64(&h, headers)
+    bytes_u32(&h, 0)
+    bytes_u16(&h, ELF_HEADER_BYTES)
+    bytes_u16(&h, 0)
+    bytes_u16(&h, 0)
+    bytes_u16(&h, SECTION_HEADER_BYTES)
+    bytes_u16(&h, NSECTIONS)
+    bytes_u16(&h, SECTION_SHSTRTAB)
+    assert(h.count == ELF_HEADER_BYTES)
+    free(bitcast(?[*]u8, decl_lines))
+    size.* = b.count
+    return out
+}
+
+export fn symfile_write_perf_map(s: *Symfile, c: *Checker, code: ?[*]u8) -> bool {
+    path: [64]u8 = undefined
+    _ = snprintf(path[0..].ptr, mem.size_of([64]u8), "/tmp/perf-%d.map", getpid())
+    f := fopen(path[0..].ptr, "a")
+    if f == nil {
+        return false
+    }
+    {
+        k: u32 = 0
+        while k < s.nsymbols {
+            sym := &s.symbols!![k]
+            n := names_get(c.names, c.decls.names[sym.decl])
+            _ = fprintf(f, "%llx %x %.*s%s\n", bitcast(u64, code!! + sym.low), sym.high -% sym.low, bitcast(i32, n.len), n.text, if sym.flags & SYMBOL_ADAPTER != 0 then [*]u8(".adapter") else "")
+            k +%= 1
+        }
+    }
+    return fclose(f) == 0
+}
+
+export fn symfile_free(s: *Symfile) {
+    free(bitcast(?[*]u8, s.symbols))
+    free(bitcast(?[*]u8, s.rows))
+    free(s.frames)
+    free(bitcast(?[*]u8, s.homes))
+    s.* = Symfile.{}
+}

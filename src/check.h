@@ -102,11 +102,7 @@ enum
     CHIBI_FIXED_TYPES(CHIBI_FIXED_TYPE_ID) NFIXED_TYPES,
 };
 
-static inline bool
-check_is_int128(u32 type)
-{
-    return type == TYPE_ID_I128 || type == TYPE_ID_U128;
-}
+bool check_is_int128(u32 type);
 
 typedef enum
 {
@@ -698,36 +694,13 @@ typedef struct
     u32 errors_cap;
 } Checker;
 
-static inline bool
-check_is_flag_optional(const Checker *c, u32 type)
-{
-    return type >= NFIXED_TYPES && c->types.kinds[type] == TYPE_OPTIONAL &&
-           !c->types.arg1[type];
-}
+bool check_is_flag_optional(const Checker *c, u32 type);
 
-static inline bool
-check_is_error_pair(const Checker *c, u32 type)
-{
-    return type >= NFIXED_TYPES && c->types.kinds[type] == TYPE_ERROR_UNION &&
-           c->types.arg0[type] != TYPE_ID_VOID;
-}
+bool check_is_error_pair(const Checker *c, u32 type);
 
-static inline u32
-check_error_union_first(const Checker *c, u32 type)
-{
-    u32 value = (u32)c->types.arg0[type];
-    return value == TYPE_ID_VOID ? TYPE_ID_ERROR : value;
-}
+u32 check_error_union_first(const Checker *c, u32 type);
 
-static inline u32
-check_top_bits_type(const Checker *c, u32 vector)
-{
-    u64 lanes = c->types.arg1[vector];
-    return lanes <= 8  ? TYPE_ID_U8
-         : lanes == 16 ? TYPE_ID_U16
-         : lanes == 32 ? TYPE_ID_U32
-                       : TYPE_ID_U64;
-}
+u32 check_top_bits_type(const Checker *c, u32 vector);
 
 void check_init(Checker *c, const Names *names, const ParsedFile *files, u32 nfiles);
 

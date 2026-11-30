@@ -1,13 +1,13 @@
 # Roadmap
 
-Updated 2026-11-28, and with every step that changes it. This page gives the order of the work and where it stands. The owner's decisions behind the order are in [decisions.md](decisions.md), each built step's details and measurements are in [research/checker-and-ir.md](research/checker-and-ir.md) section 8, and open questions are in [research/README.md](research/README.md).
+Updated 2026-11-30, and with every step that changes it. This page gives the order of the work and where it stands. The owner's decisions behind the order are in [decisions.md](decisions.md), each built step's details and measurements are in [research/checker-and-ir.md](research/checker-and-ir.md) section 8, and open questions are in [research/README.md](research/README.md).
 
 ## Where things stand
 
-- **Built:** the lexer and parser; the checker and its typed IR, through step 3k; the one-pass arm64 development backend (JIT); the C backend with `chibi build` and `chibi c`; the C-to-chibi translator and the bootstrap check; the x86-64 development backend's integers, control flow and `switch` (3x.0–3x.2), its division, shifts, bit counts and floats (3x.4), its pointers, arrays, structs and slices (3x.5), its calls into C, callbacks and exports (3x.6), and its optionals, errors, vectors and 128-bit integers, which made it the default on x86-64 hosts (3x.7); and debug info for both development backends: functions, lines, frames, failed checks, parameters, locals and types (3x.3).
-- **The compiler's source is still C.** `make translated` translates it to chibi on every run, and the translated compiler rebuilds its own C byte for byte. On the Ryzen 9 9900X the translation runs within 1% of the C build's cycles.
+- **Built:** the lexer and parser; the checker and its typed IR, through step 3k; the one-pass arm64 development backend (JIT); the C backend with `chibi build` and `chibi c`; the C-to-chibi translator and the bootstrap check; the x86-64 development backend's integers, control flow and `switch` (3x.0–3x.2), its division, shifts, bit counts and floats (3x.4), its pointers, arrays, structs and slices (3x.5), its calls into C, callbacks and exports (3x.6), and its optionals, errors, vectors and 128-bit integers, which made it the default on x86-64 hosts (3x.7); debug info for both development backends: functions, lines, frames, failed checks, parameters, locals and types (3x.3); and the switch (2026-11-30).
+- **The compiler's source is chibi.** `src/main.chibi` and the other files of `src/` hold it, with each development backend's files in `src/jit/`, which the Makefile picks by host. `make` builds it from a seed, the C that `chibi c` writes for the host, in `bootstrap/`, and `make bootstrap` checks that the compiler and the compiler it builds write the same C. The C tests still link the compiler's code through the headers in `src/`. On the Ryzen 9 9900X the chibi build takes 0.4% more cycles than the last C build, all of it in code generation.
 
-## Now: before the switch
+## Before the switch
 
 The owner chose on 2026-11-25 to build the x86-64 development backend and debug info in C, translated, before chibi becomes the compiler's source.
 
@@ -50,11 +50,11 @@ The owner chose on 2026-11-25 to build the x86-64 development backend and debug 
    - the checker's `most_words` and `passes_memory` replace `most_args` and `passes_aggregates`: the most 8-byte words a call passes, and whether it passes an aggregate larger than 16 bytes, which System V always copies to the stack, so fewer functions run the scan.
 
    The code is byte for byte the same over 18,370 compilations and both compiles of the translation. x86-64 now takes 251.6 cycles per line on the translation (12.4% fewer, 15% more than arm64) and 212.3 instructions per IR instruction, and 346.2 on the generated corpus (1.5% fewer, 14% more than arm64) and 183.7. What remains: argument passing and calls take 12% of x86-64's code generation cycles (19% before) against arm64's 6%, its encoder 11% against arm64's 8%, and x86-64 emits 1.54 instructions per IR instruction against arm64's 1.42 on the translation and 1.60 against 1.32 on the generated corpus ([experiments/x64-backend](../experiments/x64-backend/README.md)).
-7. **The switch.** Next. chibi becomes the compiler's source (the Compiler rows of 2026-11-17 and 2026-11-23). The merged source must run on GitHub's macOS runner.
+7. **The switch.** Built 2026-11-30: chibi is the compiler's source (the Compiler rows of 2026-11-17, 2026-11-23 and 2026-11-29). The per-target translations merged into one source, with each backend's files chosen per target and the other differences as tests of `target_os` and `target_arch`; three seeds bootstrap it; the C tests now call 14 chibi functions that the headers used to define inline. Both backends generate the same code as before, byte for byte. Compile speed on the generated corpus, against the last C build on the Ryzen 9 9900X: 1,059.1 → 1,063.6 cycles per line (+0.4%), lexing and parsing −1.6%, checking −0.5%, code generation +3.7%; on GitHub's arm64 runner the translation took 2.0% more cycles than the C build at 65b320f ([research/checker-and-ir.md](research/checker-and-ir.md) section 8, [research/translator.md](research/translator.md)).
 
-## After the switch
+## Now: after the switch
 
-- **Compile-time code:** `$` marks compile-time names and expressions, `const` always evaluates at compile time, and a top-level `$if` may declare (decided 2026-11-25 and 2026-11-26).
+- **Compile-time code:** next. `$` marks compile-time names and expressions, `const` always evaluates at compile time, and a top-level `$if` may declare (decided 2026-11-25 and 2026-11-26).
 - **The build program** as compile-time code in any file, adding steps to a graph that may grow (decided 2026-11-26).
 - **Dependencies:** a flat list pinned by git commit or hash, fetched through the `git` command at first. The curated libraries: SDL2, SDL3, Box2D, Box3D, stb_truetype, kb_text_shape, stb_image, stb_vorbis, cgltf, Dear ImGui, ENet and Vulkan-Headers ([libraries.md](libraries.md)).
 - **Generics and packages.**

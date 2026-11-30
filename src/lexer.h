@@ -239,28 +239,15 @@ void print_error_at(FILE *out, const char *path, const char *src, u32 pos, const
 
 void lexer_print_error(FILE *out, const Lexer *lx, const char *path, const char *src);
 
-static inline size_t
-lexer_max_tokens(size_t len)
-{
-    return len + 1 + 8;
-}
+size_t lexer_max_tokens(size_t len);
 
-static inline size_t
-lexer_line_words(size_t len)
-{
-    return len / 64 + 1;
-}
+size_t lexer_line_words(size_t len);
 
 Tokens lexer_alloc_tokens(Arena *arena, size_t len);
 
 u32 lexer_token_length(const char *src, TokenKind kind, u32 start);
 
-static inline bool
-lexer_token_starts_line(Tokens t, int i)
-{
-    u32 at = t.starts[i];
-    return t.line_starts[at / 64] >> (at % 64) & 1;
-}
+bool lexer_token_starts_line(Tokens t, int i);
 
 const char *lexer_kind_name(TokenKind k);
 

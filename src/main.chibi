@@ -1,0 +1,3 @@
+import "std/os"
+
+return driver_run(c_stdout(), c_stderr(), i32(os.args.len), bitcast([*][*]u8, os.args.ptr))

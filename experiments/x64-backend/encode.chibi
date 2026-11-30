@@ -1,0 +1,770 @@
+import "std/mem"
+
+extern fn printf(p0: ?[*]u8, ..) -> i32
+extern fn snprintf(p0: ?[*]u8, p1: u64, p2: ?[*]u8, ..) -> i32
+extern fn realloc(p0: ?[*]u8, p1: u64) -> ?[*]u8
+extern fn memcpy(p0: ?[*]u8, p1: ?[*]u8, p2: u64) -> ?*u8
+const INFO_SCALE := 3
+const INFO_FLOAT := 4
+const INFO_SIGNED := 8
+
+struct Fixup {
+    at: u32,
+    next: u32,
+}
+
+struct Literal {
+    bits: u64,
+    fixups: u32,
+    slot: u32,
+}
+
+struct LaneOp {
+    op: u32,
+    name: [*]u8,
+}
+
+struct LaneShift {
+    op: u32,
+    ext: u32,
+    name: [*]u8,
+}
+
+const R64: [16][*]u8 = .[
+    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13",
+    "r14", "r15",
+]
+
+const R32: [16][*]u8 = .[
+    "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d",
+    "r13d", "r14d", "r15d",
+]
+
+const R16: [16][*]u8 = .[
+    "ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r9w", "r10w", "r11w", "r12w", "r13w",
+    "r14w", "r15w",
+]
+
+const R8N: [16][*]u8 = .[
+    "al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b", "r13b",
+    "r14b", "r15b",
+]
+
+const ALU: [8][*]u8 = .["add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"]
+
+const CC: [16][*]u8 = .[
+    "o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g",
+]
+
+buffer: [64]u8
+
+as: Assembler
+
+const main_IMMS: [9]int = .[0, 1, -1, 127, 128, -128, -129, 0x7FFFFFFF, -0x80000000]
+
+const main_MOVS: [7]u64 = .[
+    0, 5, 0xFFFFFFFF, 0x100000000, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF80000000, 0x123456789ABCDEF,
+]
+
+const main_DISPS: [8]i32 = .[0, 8, -8, 127, 128, -129, 4096, 2147483632]
+
+const main_SHIFTS: [8][*]u8 = .["", "", "", "", "shl", "shr", "", "sar"]
+
+const main_SSE_OPS: [4][*]u8 = .["add", "mul", "sub", "div"]
+
+const main_SSE_CODES: [4]u32 = .[OP_ADDS, OP_MULS, OP_SUBS, OP_DIVS]
+
+const main_SHIFTX: [8]?[*]u8 = .[nil, nil, nil, nil, "shlx", "shrx", nil, "sarx"]
+
+const main_FIRSTS: [4]u32 = .[0, 3, 8, 14]
+
+const main_LANE_OPS: [36]LaneOp = .[
+    LaneOp.{ .op = 4092, .name = "paddb" },
+    LaneOp.{ .op = 4093, .name = "paddw" },
+    LaneOp.{ .op = 4094, .name = "paddd" },
+    LaneOp.{ .op = 4052, .name = "paddq" },
+    LaneOp.{ .op = 4088, .name = "psubb" },
+    LaneOp.{ .op = 4089, .name = "psubw" },
+    LaneOp.{ .op = 4090, .name = "psubd" },
+    LaneOp.{ .op = 4091, .name = "psubq" },
+    LaneOp.{ .op = 3956, .name = "pcmpeqb" },
+    LaneOp.{ .op = 3957, .name = "pcmpeqw" },
+    LaneOp.{ .op = 3958, .name = "pcmpeqd" },
+    LaneOp.{ .op = 997417, .name = "pcmpeqq" },
+    LaneOp.{ .op = 3940, .name = "pcmpgtb" },
+    LaneOp.{ .op = 3941, .name = "pcmpgtw" },
+    LaneOp.{ .op = 3942, .name = "pcmpgtd" },
+    LaneOp.{ .op = 997431, .name = "pcmpgtq" },
+    LaneOp.{ .op = 4081, .name = "psllw" },
+    LaneOp.{ .op = 4082, .name = "pslld" },
+    LaneOp.{ .op = 4083, .name = "psllq" },
+    LaneOp.{ .op = 4049, .name = "psrlw" },
+    LaneOp.{ .op = 4050, .name = "psrld" },
+    LaneOp.{ .op = 4051, .name = "psrlq" },
+    LaneOp.{ .op = 4065, .name = "psraw" },
+    LaneOp.{ .op = 4066, .name = "psrad" },
+    LaneOp.{ .op = OP_PMULLW, .name = "pmullw" },
+    LaneOp.{ .op = OP_PMULLD, .name = "pmulld" },
+    LaneOp.{ .op = OP_PAND, .name = "pand" },
+    LaneOp.{ .op = OP_POR, .name = "por" },
+    LaneOp.{ .op = OP_PXOR, .name = "pxor" },
+    LaneOp.{ .op = OP_PSHUFB, .name = "pshufb" },
+    LaneOp.{ .op = OP_PADDUSB, .name = "paddusb" },
+    LaneOp.{ .op = OP_PUNPCKLBW, .name = "punpcklbw" },
+    LaneOp.{ .op = OP_PUNPCKHBW, .name = "punpckhbw" },
+    LaneOp.{ .op = OP_PUNPCKLQDQ, .name = "punpcklqdq" },
+    LaneOp.{ .op = OP_PACKSSWB, .name = "packsswb" },
+    LaneOp.{ .op = OP_PACKUSWB, .name = "packuswb" },
+]
+
+const main_LANE_SHIFTS: [8]LaneShift = .[
+    LaneShift.{ .op = 3953, .ext = 2, .name = "psrlw" },
+    LaneShift.{ .op = 3953, .ext = 4, .name = "psraw" },
+    LaneShift.{ .op = 3953, .ext = 6, .name = "psllw" },
+    LaneShift.{ .op = 3954, .ext = 2, .name = "psrld" },
+    LaneShift.{ .op = 3954, .ext = 4, .name = "psrad" },
+    LaneShift.{ .op = 3954, .ext = 6, .name = "pslld" },
+    LaneShift.{ .op = 3955, .ext = 2, .name = "psrlq" },
+    LaneShift.{ .op = 3955, .ext = 6, .name = "psllq" },
+]
+
+const main_ALU_NAMES: [8][*]u8 = .["add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"]
+
+fn jit_grow(p: ?[*]u8, cap: *u32, need: u32, size: u64) -> ?[*]u8 {
+    if need <= cap.* {
+        return p
+    }
+    cap.* = need *% 2
+    return realloc(p, u64(cap.*) *% size)
+}
+
+fn add_fixup(as: *Assembler, list: *u32) {
+    _ = list
+    as.nfixups +%= 1
+}
+
+fn jit_is_float(info: u8) -> bool {
+    return i32(info) & INFO_FLOAT != 0
+}
+
+fn bits_of(info: u8) -> u32 {
+    return u32(8) << (i32(info) & INFO_SCALE)
+}
+
+fn is_signed(info: u8) -> bool {
+    return i32(info) & INFO_SIGNED != 0
+}
+
+fn start() {
+    as = Assembler.{ .code = buffer[0..].ptr, .at = buffer[0..].ptr }
+}
+
+fn line(text: [*]u8) {
+    {
+        p := buffer[0..].ptr
+        while bitcast(u64, p) < bitcast(u64, as.at) {
+            _ = printf("%02x", i32(p[0]))
+            p += 1
+        }
+    }
+    _ = printf("\t%s\n", text)
+}
+
+fn reg(w: u32, r: u32) -> [*]u8 {
+    return if w != 0 then R64[r] else R32[r]
+}
+
+fn mem_text(out: [*]u8, size: u64, kind: [*]u8, base: u32, disp: i32) {
+    if disp != 0 {
+        _ = snprintf(out, size, "%s ptr [%s %c %d]", kind, R64[base], if disp < 0 then i32('-') else '+', if disp < 0 then -disp else disp)
+    } else {
+        _ = snprintf(out, size, "%s ptr [%s]", kind, R64[base])
+    }
+}
+
+export fn main() -> i32 {
+    text: [160]u8 = undefined
+    m: [96]u8 = undefined
+
+    for w in u32(0)..2 {
+        for d in u32(0)..16 {
+            for s in u32(0)..16 {
+                if d != s {
+                    start()
+                    mov_rr(&as, w, d, s)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov %s, %s", reg(w, d), reg(w, s))
+                    line(text[0..].ptr)
+                }
+                for k in u32(0)..8 {
+                    start()
+                    alu_rr(&as, k, w, d, s)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "%s %s, %s", ALU[k], reg(w, d), reg(w, s))
+                    line(text[0..].ptr)
+                }
+                start()
+                test_rr(&as, w, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "test %s, %s", reg(w, d), reg(w, s))
+                line(text[0..].ptr)
+                if s != RSP {
+                    {
+                        b2: u32 = 0
+                        while b2 < 16 {
+                            start()
+                            lea_index(&as, w, d, b2, s, 0)
+                            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "lea %s, [%s + %s]", reg(w, d), R64[if b2 & 7 == 5 then s else b2], R64[if b2 & 7 == 5 then b2 else s])
+                            line(text[0..].ptr)
+                            for scale in u32(1)..4 {
+                                start()
+                                lea_index(&as, w, d, b2, s, scale)
+                                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "lea %s, [%s + %u*%s%s]", reg(w, d), R64[b2], u32(1) << scale, R64[s], if b2 & 7 == 5 then [*]u8(" + 0") else "")
+                                line(text[0..].ptr)
+                            }
+                            b2 +%= 5
+                        }
+                    }
+                }
+                start()
+                imul_rr(&as, w, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "imul %s, %s", reg(w, d), reg(w, s))
+                line(text[0..].ptr)
+                start()
+                bit_scan(&as, OP_BSF, w, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "bsf %s, %s", reg(w, d), reg(w, s))
+                line(text[0..].ptr)
+                start()
+                bit_scan(&as, OP_BSR, w, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "bsr %s, %s", reg(w, d), reg(w, s))
+                line(text[0..].ptr)
+                start()
+                bit_scan(&as, OP_POPCNT, w, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "popcnt %s, %s", reg(w, d), reg(w, s))
+                line(text[0..].ptr)
+                start()
+                cmov(&as, CC_E, w, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "cmove %s, %s", reg(w, d), reg(w, s))
+                line(text[0..].ptr)
+                start()
+                imul_imm(&as, w, d, s, 100)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "imul %s, %s, 100", reg(w, d), reg(w, s))
+                line(text[0..].ptr)
+                start()
+                imul_imm(&as, w, d, s, 1000)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "imul %s, %s, 1000", reg(w, d), reg(w, s))
+                line(text[0..].ptr)
+                start()
+                extend(&as, 8, false, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movzx %s, %s", R32[d], R8N[s])
+                line(text[0..].ptr)
+                start()
+                extend(&as, 8, true, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movsx %s, %s", R32[d], R8N[s])
+                line(text[0..].ptr)
+                start()
+                extend(&as, 16, false, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movzx %s, %s", R32[d], R16[s])
+                line(text[0..].ptr)
+                start()
+                extend(&as, 16, true, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movsx %s, %s", R32[d], R16[s])
+                line(text[0..].ptr)
+                start()
+                extend(&as, 32, true, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movsxd %s, %s", R64[d], R32[s])
+                line(text[0..].ptr)
+                start()
+                sign_extend_wide(&as, 8, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movsx %s, %s", R64[d], R8N[s])
+                line(text[0..].ptr)
+                start()
+                sign_extend_wide(&as, 16, d, s)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movsx %s, %s", R64[d], R16[s])
+                line(text[0..].ptr)
+            }
+            for k in u32(0)..8 {
+                {
+                    j: u32 = 0
+                    while u64(j) < mem.size_of([9]int) / mem.size_of(int) {
+                        start()
+                        alu_imm(&as, k, w, d, bitcast(i32, u32(bitcast(u64, main_IMMS[j]) & 0xFFFFFFFF)))
+                        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "%s %s, %lld", ALU[k], reg(w, d), main_IMMS[j])
+                        line(text[0..].ptr)
+                        j +%= 1
+                    }
+                }
+            }
+            start()
+            test_imm(&as, w, d, 4096)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "test %s, 4096", reg(w, d))
+            line(text[0..].ptr)
+            start()
+            unary_r(&as, UNARY_NEG, w, d)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "neg %s", reg(w, d))
+            line(text[0..].ptr)
+            start()
+            unary_r(&as, UNARY_MUL, w, d)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mul %s", reg(w, d))
+            line(text[0..].ptr)
+            start()
+            unary_r(&as, UNARY_IMUL, w, d)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "imul %s", reg(w, d))
+            line(text[0..].ptr)
+            start()
+            unary_r(&as, UNARY_DIV, w, d)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "div %s", reg(w, d))
+            line(text[0..].ptr)
+            start()
+            unary_r(&as, UNARY_IDIV, w, d)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "idiv %s", reg(w, d))
+            line(text[0..].ptr)
+
+            {
+                k: u32 = SHIFT_SHL
+                while k <= SHIFT_SAR {
+                    next11: {
+                        if k == 6 {
+                            break next11
+                        }
+                        start()
+                        shift_cl(&as, k, w, d)
+                        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "%s %s, cl", main_SHIFTS[k], reg(w, d))
+                        line(text[0..].ptr)
+                    }
+                    k +%= 1
+                }
+            }
+            if w != 0 {
+                start()
+                set_bit(&as, d, 32)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "bts %s, 32", reg(w, d))
+                line(text[0..].ptr)
+            }
+            start()
+            unary_r(&as, UNARY_NOT, w, d)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "not %s", reg(w, d))
+            line(text[0..].ptr)
+            start()
+            shift_imm(&as, SHIFT_SHR, w, d, 7)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "shr %s, 7", reg(w, d))
+            line(text[0..].ptr)
+            {
+                j: u32 = 0
+                while u64(j) < mem.size_of([7]u64) / mem.size_of(u64) {
+                    start()
+                    mov_imm(&as, d, main_MOVS[j], w)
+                    v := if w != 0 then main_MOVS[j] else main_MOVS[j] & 0xFFFFFFFF
+                    if w != 0 and v > 0xFFFFFFFF and bitcast(int, v) >= -0x7FFFFFFF - 1 and bitcast(int, v) < 0 {
+                        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov %s, %lld", R64[d], bitcast(int, v))
+                    } else if w != 0 and v > 0xFFFFFFFF {
+                        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movabs %s, %llu", R64[d], v)
+                    } else {
+                        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov %s, %llu", R32[d], v)
+                    }
+                    line(text[0..].ptr)
+                    j +%= 1
+                }
+            }
+        }
+    }
+    for d in u32(0)..16 {
+        for c in u32(0)..16 {
+            start()
+            rr(&as, 0, OP_SETCC | c, 0, 0, d, byte_reg(d))
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "set%s %s", CC[c], R8N[d])
+            line(text[0..].ptr)
+        }
+        start()
+        push_reg(&as, d)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "push %s", R64[d])
+        line(text[0..].ptr)
+        start()
+        pop_reg(&as, d)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "pop %s", R64[d])
+        line(text[0..].ptr)
+        for b in u32(0)..16 {
+            {
+                j: u32 = 0
+                while u64(j) < mem.size_of([8]i32) / mem.size_of(i32) {
+                    disp := main_DISPS[j]
+                    start()
+                    lea(&as, d, b, disp)
+                    mem_text(m[0..].ptr, mem.size_of([96]u8), "qword", b, disp)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "lea %s, %s", R64[d], m[0..].ptr + 10)
+                    line(text[0..].ptr)
+                    start()
+                    rm(&as, 0, OP_MOV_RM_R, 1, d, b, disp, false)
+                    mem_text(m[0..].ptr, mem.size_of([96]u8), "qword", b, disp)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov %s, %s", m[0..].ptr, R64[d])
+                    line(text[0..].ptr)
+                    start()
+                    rm(&as, 0, OP_MOV_R_RM, 0, d, b, disp, false)
+                    mem_text(m[0..].ptr, mem.size_of([96]u8), "dword", b, disp)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov %s, %s", R32[d], m[0..].ptr)
+                    line(text[0..].ptr)
+                    start()
+                    rm(&as, 0, OP_MOV_RM_R8, 0, d, b, disp, byte_reg(d))
+                    mem_text(m[0..].ptr, mem.size_of([96]u8), "byte", b, disp)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov %s, %s", m[0..].ptr, R8N[d])
+                    line(text[0..].ptr)
+                    start()
+                    rm(&as, PREFIX_16, OP_MOV_RM_R, 0, d, b, disp, false)
+                    mem_text(m[0..].ptr, mem.size_of([96]u8), "word", b, disp)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov %s, %s", m[0..].ptr, R16[d])
+                    line(text[0..].ptr)
+                    start()
+                    rm(&as, 0, OP_MOVSX16, 0, d, b, disp, false)
+                    mem_text(m[0..].ptr, mem.size_of([96]u8), "word", b, disp)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movsx %s, %s", R32[d], m[0..].ptr)
+                    line(text[0..].ptr)
+                    j +%= 1
+                }
+            }
+        }
+    }
+    {
+        j: u32 = 0
+        while u64(j) < mem.size_of([8]i32) / mem.size_of(i32) {
+            disp := main_DISPS[j]
+            {
+                bits: u32 = 8
+                while bits <= 64 {
+                    start()
+                    store_imm(&as, u8(if bits == 8 then 0 else if bits == 16 then 1 else if bits == 32 then 2 else 3), -5, bitcast(u32, disp))
+                    kind: [*]u8 = if bits == 8 then "byte" else if bits == 16 then "word" else if bits == 32 then "dword" else "qword"
+                    mem_text(m[0..].ptr, mem.size_of([96]u8), kind, RSP, disp)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov %s, -5", m[0..].ptr)
+                    line(text[0..].ptr)
+                    bits *%= 2
+                }
+            }
+            start()
+            store_spill(&as, 32 + 3, bitcast(u32, disp))
+            mem_text(m[0..].ptr, mem.size_of([96]u8), "qword", RSP, disp)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movsd %s, xmm3", m[0..].ptr)
+            line(text[0..].ptr)
+            start()
+            load_spill(&as, 12, bitcast(u32, disp), true)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movsd xmm12, %s", m[0..].ptr)
+            line(text[0..].ptr)
+            j +%= 1
+        }
+    }
+    for b in u32(0)..16 {
+        {
+            j: u32 = 0
+            while u64(j) < mem.size_of([8]i32) / mem.size_of(i32) {
+                start()
+                rm(&as, 0, OP_PREFETCH, 0, 1, b, main_DISPS[j], false)
+                mem_text(m[0..].ptr, mem.size_of([96]u8), "byte", b, main_DISPS[j])
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "prefetcht0 %s", m[0..].ptr)
+                line(text[0..].ptr)
+                j +%= 1
+            }
+        }
+    }
+    for w in u32(0)..2 {
+        start()
+        sign_extend_rax(&as, w)
+        line(if w != 0 then "cqo" else "cdq")
+    }
+    for k in u32(1)..16 {
+        start()
+        trap_kind(&as, k)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "ud1 eax, dword ptr [rax + %u]", k)
+        line(text[0..].ptr)
+    }
+    for d in u32(0)..16 {
+        for b in u32(0)..16 {
+            for x in u32(0)..16 {
+                if b & 7 == 5 or x == RSP {
+                    continue
+                }
+                start()
+                load_entry(&as, d, b, x)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movsxd %s, dword ptr [%s + 4*%s]", R64[d], R64[b], R64[x])
+                line(text[0..].ptr)
+            }
+        }
+        start()
+        jump_reg(&as, d)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "jmp %s", R64[d])
+        line(text[0..].ptr)
+        start()
+        _ = lea_rip(&as, d)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "lea %s, [rip]", R64[d])
+        line(text[0..].ptr)
+    }
+
+    for d in u32(0)..16 {
+        for s2 in u32(0)..16 {
+            for dbl in u32(0)..2 {
+                suffix: [*]u8 = if dbl != 0 then "sd" else "ss"
+                for k in u32(0)..4 {
+                    start()
+                    float_op(&as, main_SSE_CODES[k], dbl != 0, d, s2)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "%s%s xmm%u, xmm%u", main_SSE_OPS[k], suffix, d, s2)
+                    line(text[0..].ptr)
+                }
+                start()
+                float_compare(&as, dbl != 0, d, s2)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "ucomis%s xmm%u, xmm%u", if dbl != 0 then [*]u8("d") else "s", d, s2)
+                line(text[0..].ptr)
+                start()
+                change_precision(&as, dbl != 0, d, s2)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "%s xmm%u, xmm%u", if dbl != 0 then [*]u8("cvtss2sd") else "cvtsd2ss", d, s2)
+                line(text[0..].ptr)
+                for w in u32(0)..2 {
+                    start()
+                    int_to_float(&as, dbl != 0, w, d, s2)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "cvtsi2%s xmm%u, %s", suffix, d, reg(w, s2))
+                    line(text[0..].ptr)
+                    start()
+                    float_to_int(&as, dbl != 0, w, d, s2)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "cvtt%s2si %s, xmm%u", suffix, reg(w, d), s2)
+                    line(text[0..].ptr)
+                }
+            }
+            for w in u32(0)..2 {
+                start()
+                move_to_xmm(&as, w, d, s2)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov%s xmm%u, %s", if w != 0 then [*]u8("q") else "d", d, reg(w, s2))
+                line(text[0..].ptr)
+                start()
+                move_from_xmm(&as, w, d, s2)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov%s %s, xmm%u", if w != 0 then [*]u8("q") else "d", reg(w, d), s2)
+                line(text[0..].ptr)
+            }
+            start()
+            rr(&as, 0, OP_XORPS, 0, d, s2, false)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "xorps xmm%u, xmm%u", d, s2)
+            line(text[0..].ptr)
+        }
+    }
+
+    for w in u32(0)..2 {
+        for d in u32(0)..16 {
+            for s2 in u32(0)..16 {
+                start()
+                bit_scan(&as, OP_TZCNT, w, d, s2)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "tzcnt %s, %s", reg(w, d), reg(w, s2))
+                line(text[0..].ptr)
+                start()
+                bit_scan(&as, OP_LZCNT, w, d, s2)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "lzcnt %s, %s", reg(w, d), reg(w, s2))
+                line(text[0..].ptr)
+                {
+                    c: u32 = 0
+                    while c < 16 {
+                        {
+                            k: u32 = SHIFT_SHL
+                            while k <= SHIFT_SAR {
+                                next36: {
+                                    if k == 6 {
+                                        break next36
+                                    }
+                                    start()
+                                    shift3(&as, k, w, d, s2, c)
+                                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "%s %s, %s, %s", main_SHIFTX[k], reg(w, d), reg(w, s2), reg(w, c))
+                                    line(text[0..].ptr)
+                                }
+                                k +%= 1
+                            }
+                        }
+                        c +%= 5
+                    }
+                }
+            }
+        }
+    }
+
+    for d in u32(0)..16 {
+        {
+            j: u32 = 0
+            while u64(j) < mem.size_of([4]u32) / mem.size_of(u32) {
+                a := main_FIRSTS[j]
+                for s2 in u32(0)..16 {
+                    for dbl in u32(0)..2 {
+                        for k in u32(0)..4 {
+                            start()
+                            float_op3(&as, main_SSE_CODES[k], dbl != 0, d, a, s2)
+                            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "v%s%s xmm%u, xmm%u, xmm%u", main_SSE_OPS[k], if dbl != 0 then [*]u8("sd") else "ss", d, a, s2)
+                            line(text[0..].ptr)
+                        }
+                    }
+                    start()
+                    xorps3(&as, d, a, s2)
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "vxorps xmm%u, xmm%u, xmm%u", d, a, s2)
+                    line(text[0..].ptr)
+                }
+                j +%= 1
+            }
+        }
+        for s2 in u32(0)..16 {
+            for dbl in u32(0)..2 {
+                start()
+                change_precision3(&as, dbl != 0, d, s2)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "%s xmm%u, xmm%u, xmm%u", if dbl != 0 then [*]u8("vcvtss2sd") else "vcvtsd2ss", d, s2, s2)
+                line(text[0..].ptr)
+            }
+        }
+    }
+    for d in u32(0)..16 {
+        start()
+        lea_absolute(&as, d, bitcast(u64, buffer[0..].ptr) +% 7 +% 1000)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "lea %s, [rip + 1000]", R64[d])
+        line(text[0..].ptr)
+        start()
+        load_absolute(&as, d, bitcast(u64, buffer[0..].ptr) +% 7 -% 24)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mov %s, qword ptr [rip - 24]", R64[d])
+        line(text[0..].ptr)
+        for b2 in u32(0)..16 {
+            {
+                j: u32 = 0
+                while u64(j) < mem.size_of([8]i32) / mem.size_of(i32) {
+                    start()
+                    load_vector(&as, d, b2, main_DISPS[j])
+                    mem_text(m[0..].ptr, mem.size_of([96]u8), "xmmword", b2, main_DISPS[j])
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movups xmm%u, %s", d, m[0..].ptr)
+                    line(text[0..].ptr)
+                    start()
+                    store_vector(&as, d, b2, main_DISPS[j])
+                    _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movups %s, xmm%u", m[0..].ptr, d)
+                    line(text[0..].ptr)
+                    j +%= 1
+                }
+            }
+        }
+    }
+
+    for d in u32(0)..16 {
+        {
+            s2: u32 = 0
+            while s2 < 16 {
+                {
+                    k: u32 = 0
+                    while u64(k) < mem.size_of([36]LaneOp) / mem.size_of(LaneOp) {
+                        start()
+                        sse(&as, main_LANE_OPS[k].op, d, s2)
+                        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "%s xmm%u, xmm%u", main_LANE_OPS[k].name, d, s2)
+                        line(text[0..].ptr)
+                        k +%= 1
+                    }
+                }
+                start()
+                sse_imm(&as, PREFIX_16, OP_PSHUFD, d, s2, 27)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "pshufd xmm%u, xmm%u, 27", d, s2)
+                line(text[0..].ptr)
+                start()
+                sse_imm(&as, PREFIX_DOUBLE, OP_PSHUFD, d, s2, 0)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "pshuflw xmm%u, xmm%u, 0", d, s2)
+                line(text[0..].ptr)
+                start()
+                rr(&as, PREFIX_16, OP_PMOVMSKB, 0, d, s2, false)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "pmovmskb %s, xmm%u", R32[d], s2)
+                line(text[0..].ptr)
+                start()
+                rr(&as, 0, OP_MOVMSK, 0, d, s2, false)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movmskps %s, xmm%u", R32[d], s2)
+                line(text[0..].ptr)
+                start()
+                rr(&as, PREFIX_16, OP_MOVMSK, 0, d, s2, false)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movmskpd %s, xmm%u", R32[d], s2)
+                line(text[0..].ptr)
+                s2 +%= 5
+            }
+        }
+        {
+            k: u32 = 0
+            while u64(k) < mem.size_of([8]LaneShift) / mem.size_of(LaneShift) {
+                start()
+                sse_imm(&as, PREFIX_16, main_LANE_SHIFTS[k].op, main_LANE_SHIFTS[k].ext, d, 9)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "%s xmm%u, 9", main_LANE_SHIFTS[k].name, d)
+                line(text[0..].ptr)
+                k +%= 1
+            }
+        }
+    }
+
+    for d in u32(0)..16 {
+        {
+            s2: u32 = 0
+            while s2 < 16 {
+                start()
+                rr(&as, 0, OP_SHLD_CL, 1, s2, d, false)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "shld %s, %s, cl", R64[d], R64[s2])
+                line(text[0..].ptr)
+                start()
+                rr(&as, 0, OP_SHRD_CL, 1, s2, d, false)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "shrd %s, %s, cl", R64[d], R64[s2])
+                line(text[0..].ptr)
+                start()
+                as.at = put_imm(put_rr(as.at, 0, OP_SHLD_IMM, 1, s2, d, false), 13, 1)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "shld %s, %s, 13", R64[d], R64[s2])
+                line(text[0..].ptr)
+                start()
+                as.at = put_imm(put_rr(as.at, 0, OP_SHRD_IMM, 1, s2, d, false), 50, 1)
+                _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "shrd %s, %s, 50", R64[d], R64[s2])
+                line(text[0..].ptr)
+                s2 +%= 3
+            }
+        }
+        for k in u32(0)..8 {
+            start()
+            rm(&as, 0, k << 3 | 3, 1, d, RSP, 24, false)
+            _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "%s %s, qword ptr [rsp + 24]", main_ALU_NAMES[k], R64[d])
+            line(text[0..].ptr)
+        }
+        start()
+        rr(&as, 0, OP_UNARY, 1, 4, d, false)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "mul %s", R64[d])
+        line(text[0..].ptr)
+        start()
+        rr(&as, 0, OP_UNARY, 1, 6, d, false)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "div %s", R64[d])
+        line(text[0..].ptr)
+        start()
+        shift_imm(&as, SHIFT_RCL, 1, d, 1)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "rcl %s, 1", R64[d])
+        line(text[0..].ptr)
+    }
+    start()
+    rr_imm(&as, OP_TEST_RM8_IMM, 0, 0, RCX, 64, 1)
+    line("test cl, 64")
+    start()
+    rr_imm(&as, OP_TEST_RM8_IMM, 0, 0, RBX, 2, 1)
+    line("test bl, 2")
+    start()
+    call_through(&as, bitcast(u64, buffer[0..].ptr) +% 6 +% 1000)
+    line("call qword ptr [rip + 1000]")
+    start()
+    jump_through(&as, bitcast(u64, buffer[0..].ptr) +% 6 -% 40)
+    line("jmp qword ptr [rip - 40]")
+    start()
+    move_reg(&as, 3, 12, true)
+    line("movaps xmm3, xmm12")
+    start()
+    load_immediate(&as, 9, 0, INFO_FLOAT | 3)
+    line("xorps xmm9, xmm9")
+    for d in u32(0)..16 {
+        start()
+        load_immediate(&as, d, 0x3FF0000000000000, INFO_FLOAT | 3)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movsd xmm%u, qword ptr [rip]", d)
+        line(text[0..].ptr)
+        start()
+        load_immediate(&as, d, 1065353216, INFO_FLOAT | 2)
+        _ = snprintf(text[0..].ptr, mem.size_of([160]u8), "movss xmm%u, dword ptr [rip]", d)
+        line(text[0..].ptr)
+    }
+    start()
+    put(&as, OP_LEAVE)
+    line("leave")
+    start()
+    touch_stack(&as)
+    line("or qword ptr [rsp], 0")
+    start()
+    sub_rsp(&as, 4096)
+    line("sub rsp, 4096")
+    start()
+    sub_rsp(&as, 24)
+    line("sub rsp, 24")
+    return 0
+}

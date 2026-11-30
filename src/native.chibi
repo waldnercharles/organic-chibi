@@ -1,0 +1,156 @@
+import "std/mem"
+
+const MAP_ANON := if target_os == .macos then 0x1000 else 0x20
+const MAP_JIT := 0x800
+
+struct Native {
+    memory: ?[*]u8,
+    size: u64,
+    entries: ?[*]u64,
+    nentries: u32,
+    exports: ?[*]u64,
+    nexports: u32,
+    data: ?[*]u8,
+    code: ?[*]u8,
+    code_size: u64,
+    globals: ?[*]u8,
+    globals_size: u64,
+    symfile: ?[*]u8,
+    symfile_size: u64,
+    debugger: ?*JitCodeEntry,
+    writer: ?*u8,
+    error: ?[*]u8,
+}
+
+fn jit_write(enable: bool) {
+    if target_os == .macos and target_arch == .arm64 {
+        pthread_jit_write_protect_np(if enable then 0 else 1)
+    }
+}
+
+export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool) -> bool {
+    n.* = Native.{}
+    ir := &c.ir
+    page := bitcast(u64, sysconf(_SC_PAGESIZE))
+    slots := u64(c.decls.count) +% 1
+    table := (slots *% mem.size_of(u64) +% page -% 1) & ~(page -% 1)
+    code := table +% (u64(ir.ndata) +% page -% 1) & ~(page -% 1)
+    size := code +% (code_size +% page -% 1) & ~(page -% 1)
+    if size == code {
+        size +%= page
+    }
+    globals_size := (u64(ir.globals_size) +% page -% 1) & ~(page -% 1)
+
+    prot := 1 | 2 | (if executable then i32(4) else 0)
+    flags: i32 = 2 | MAP_ANON
+    if target_os == .macos and target_arch == .arm64 {
+        flags |= if executable then i32(MAP_JIT) else 0
+    }
+    joined := if target_os == .macos and target_arch == .arm64 then u64(0) else globals_size
+
+    memory := bitcast(?[*]u8, mmap(nil, size +% joined, prot, flags, -1, 0))
+    if memory == bitcast(?[*]u8, bitcast(?*u8, int(-1))) {
+        n.error = "can't map memory for machine code"
+        return false
+    }
+
+    n.memory = memory
+    n.size = size
+    n.entries = bitcast(?[*]u64, memory)
+    n.nentries = c.decls.count
+    n.data = n.memory!! + table
+    n.code = n.memory!! + code
+
+    if globals_size != 0 {
+        globals: ?[*]u8 = memory!! + size
+        if joined == 0 {
+            globals = bitcast(?[*]u8, mmap(nil, globals_size, 1 | 2, 2 | MAP_ANON, -1, 0))
+        } else if executable {
+            _ = mprotect(globals, globals_size, 1 | 2)
+        }
+        if globals == bitcast(?[*]u8, bitcast(?*u8, int(-1))) {
+            n.error = "can't map memory for globals"
+            return false
+        }
+        n.globals = globals
+        n.globals_size = globals_size
+        if ir.nglobals != 0 {
+            _ = memcpy(n.globals, ir.globals, u64(ir.nglobals))
+            ir_relocate(n.globals, ir.global_relocs, n.data)
+        }
+    }
+
+    jit_write(true)
+    if ir.ndata != 0 {
+        _ = memcpy(n.data, ir.data, u64(ir.ndata))
+        ir_relocate(n.data, ir.data_relocs, n.data)
+    }
+    return true
+}
+
+export fn native_end(n: *Native, code_size: u64) {
+    assert(bitcast(u64, n.code!! + code_size) <= bitcast(u64, n.memory!! + n.size))
+    n.code_size = code_size
+    jit_write(false)
+
+    if target_os == .macos and target_arch == .arm64 {
+        sys_icache_invalidate(n.code, code_size)
+    } else if target_arch == .arm64 {
+        __clear_cache(n.code, bitcast(?[*]u8, n.code!! + code_size))
+    }
+}
+
+export fn native_entry(n: *Native, decl: u32) -> ?*u8 {
+    return bitcast(?*u8, n.entries!![decl])
+}
+
+export fn native_export(n: *Native, i: u32) -> ?*u8 {
+    assert(i < n.nexports)
+    return bitcast(?*u8, n.exports!![i])
+}
+
+export fn native_replace(n: *Native, decl: u32, entry: *u8) {
+    jit_write(true)
+    n.entries!![decl] = bitcast(u64, entry)
+    jit_write(false)
+}
+
+export fn native_set_context(n: *Native, context: *u8) {
+    jit_write(true)
+    n.entries!![n.nentries] = bitcast(u64, context)
+    jit_write(false)
+}
+
+export fn native_describe(n: *Native, symfile: [*]u8, size: u64) {
+    entry := bitcast(*JitCodeEntry, malloc(mem.size_of(JitCodeEntry))!!)
+    entry.* = JitCodeEntry.{ .symfile_addr = symfile, .symfile_size = size }
+    jit_register(entry)
+
+    n.symfile = symfile
+    n.symfile_size = size
+    n.debugger = entry
+}
+
+export fn native_wait(n: *Native) {
+    if n.writer != nil {
+        job_wait(n.writer)
+        n.writer = nil
+    }
+}
+
+export fn native_free(n: *Native) {
+    native_wait(n)
+    if n.debugger != nil {
+        jit_unregister(n.debugger)
+        free(bitcast(?[*]u8, n.debugger))
+    }
+    free(n.symfile)
+    if n.memory != nil {
+        _ = munmap(n.memory, n.size)
+    }
+    if n.globals != nil {
+        _ = munmap(n.globals, n.globals_size)
+    }
+    free(bitcast(?[*]u8, n.exports))
+    n.* = Native.{}
+}
