@@ -54,12 +54,15 @@ The owner chose on 2026-11-25 to build the x86-64 development backend and debug 
 
 ## Now: after the switch
 
-- **Compile-time code:** next. `$` marks compile-time names and expressions, `const` always evaluates at compile time, and a top-level `$if` may declare (decided 2026-11-25 and 2026-11-26).
+Each feature is followed by a refactor that uses it to its fullest extent in the compiler and its tests (decided 2026-11-30).
+
+- **Typed kind tables:** next, so that compile-time code adds no rows to tables written out by hand. Each closed set of kinds (tokens, fixed names, nodes, fixed types, diagnostics and IR) becomes one table of rows, from which its enum and every array about it are generated, and the compiler's 4,100 uses of the kind constants become enum members (decided 2026-11-30). Type IDs and name IDs need open enums, and tables indexed by kind need arrays indexed by an enum. Since the switch, the 31 arrays and their constants are written out by hand, and nothing checks that they agree.
+- **Compile-time code.** `$` marks compile-time names and expressions, `const` always evaluates at compile time, and a top-level `$if` may declare (decided 2026-11-25 and 2026-11-26). In order: the design of the checker's wait for generated names (the 2026-11-25 row); the interpreter, which runs the functions a `const` calls; `$if`, `$for` and `$switch`; inserted code; and types as values.
+- **The C tests in chibi,** after compile-time code, in a form that uses it, which a sheet of options explores first (decided 2026-11-30).
 - **The build program** as compile-time code in any file, adding steps to a graph that may grow (decided 2026-11-26).
 - **Dependencies:** a flat list pinned by git commit or hash, fetched through the `git` command at first. The curated libraries: SDL2, SDL3, Box2D, Box3D, stb_truetype, kb_text_shape, stb_image, stb_vorbis, cgltf, Dear ImGui, ENet and Vulkan-Headers ([libraries.md](libraries.md)).
 - **Generics and packages.**
 - **chibi's own optimizing backend,** written in chibi once compile-time code, generics and packages exist (decided 2026-11-27). Debug builds start on the one-pass backend's code and swap in its code for hot functions while the program runs, and it replaces the C backend for release builds.
-- **The C tests in chibi,** translated once chibi has what they need, such as `@test` and calls through function values (the Compiler row of 2026-11-25).
 - **Still to decide,** in [research/README.md](research/README.md) under "After self-hosting": reflection, tasks and coroutines, the memory model, hot reload, targets such as WebAssembly, and the GPU recommendations.
 
 ## Long term
