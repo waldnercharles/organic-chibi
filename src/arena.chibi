@@ -63,9 +63,9 @@ fn push_chunk(a: *Arena, need: u64) -> bool {
     }
 
     if c == nil {
-        cap := u64(64) *% 1024 -% mem.size_of(ArenaChunk)
+        cap := u64(64) * 1024 -% mem.size_of(ArenaChunk)
         if a.cur != nil and a.cur!!.cap < u64(1) << 62 / 4 {
-            doubled := (a.cur!!.cap +% mem.size_of(ArenaChunk)) *% 2 -% mem.size_of(ArenaChunk)
+            doubled := (a.cur!!.cap + mem.size_of(ArenaChunk)) * 2 -% mem.size_of(ArenaChunk)
             if doubled > cap {
                 cap = doubled
             }

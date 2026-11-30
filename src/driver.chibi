@@ -118,7 +118,7 @@ fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: b
                 return false
             } else {
                 o.files[o.nfiles] = argv[i]
-                o.nfiles +%= 1
+                o.nfiles += 1
             }
             i += 1
         }
@@ -164,7 +164,7 @@ fn check_program(err: *u8, p: *Program, paths: [*][*]u8, n: u32) -> bool {
             return false
         }
         srcs[i] = src!!
-        total +%= lens[i]
+        total += lens[i]
     }
 
     lexer_init(&p.lx, &p.arena, total)
@@ -228,7 +228,7 @@ fn has_main(err: *u8, p: *Program) -> bool {
                 print_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
                 return false
             }
-            d +%= 1
+            d += 1
         }
     }
     _ = fprintf(err, "chibi: the program has no code at the top level of %s and no `export fn main`\n", p.files[0].path)
@@ -267,7 +267,7 @@ fn build_program(err: *u8, c: *Checker, o: *Options) -> bool {
         i: u32 = 0
         while i < o.ncc_args {
             put_quoted(m, o.cc_args!![i])
-            i +%= 1
+            i += 1
         }
     }
     _ = fclose(m)
