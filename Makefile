@@ -55,7 +55,7 @@ build/chibi.c: build/chibi0 $(CHIBI) $($(BACKEND))
 	@build/chibi0 c -o $@ $(CHIBI) $($(BACKEND))
 
 build/chibi: build/chibi.c $(C_ONLY)
-	@$(CC) $(FAST) -w -g -o $@ build/chibi.c $(C_ONLY)
+	@$(CC) $(FAST) -fno-lto -w -g -o $@ build/chibi.c $(C_ONLY)
 
 build/entry.chibi:
 	@mkdir -p build
