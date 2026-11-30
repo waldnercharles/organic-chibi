@@ -847,7 +847,9 @@ fn put_slice(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, x: [*]u32) {
     put_line(s, "{")
     s.depth += 1
     put_line(s, "int64_t lo_ = %o, hi_ = %o;", u64(x[1]), u64(if kind == .slice then x[2] else x[0]))
-    put_line(s, "if (lo_ < 0 || lo_ > hi_ || hi_ > %o) %T;", u64(x[0]), TRAP_BOUNDS)
+    if !s.c.release_fast {
+        put_line(s, "if (lo_ < 0 || lo_ > hi_ || hi_ > %o) %T;", u64(x[0]), TRAP_BOUNDS)
+    }
     put_line(s, "v%u = lo_ ? %o + (int64_t)((uint64_t)lo_ * %U) : %o;", u64(i), u64(a), size, u64(a))
     put_line(s, "v%u = hi_ - lo_;", u64(i + 1))
     s.depth -%= 1
@@ -1286,7 +1288,9 @@ fn put_instruction(s: *Source, i: u32) {
             {
                 x := extra(s, b)
                 size := check_type_size(c, c.types.arg0[type])
-                put_line(s, "if ((uint64_t)%o >= (uint64_t)%o) %T;", u64(x[1]), u64(x[0]), TRAP_BOUNDS)
+                if !c.release_fast {
+                    put_line(s, "if ((uint64_t)%o >= (uint64_t)%o) %T;", u64(x[1]), u64(x[0]), TRAP_BOUNDS)
+                }
                 put_line(s, "v%u = %o + (int64_t)((uint64_t)%o * %U);", u64(i), u64(a), u64(x[1]), size)
                 break sw529
             }

@@ -1231,16 +1231,21 @@ fn index_len(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
     size := check_type_size(e.c, e.c.types.arg0[type])
     if at & IR_CONST != 0 {
         k := jit_constant_bits(e, at)
-        n := fetch(e, len, X17)
-        compare_imm(e, n, k, SF, false)
-        trap_if(e, COND_LS, TRAP_BOUNDS)
+        if !e.c.release_fast {
+            compare_imm(e, fetch(e, len, X17), k, SF, false)
+            trap_if(e, COND_LS, TRAP_BOUNDS)
+        }
         release(e, len)
         _ = offset_address_at(e, i, e.info[type], a, k *% size)
         return
     }
 
     r := fetch_index(e, at, X17)
-    if len & IR_CONST != 0 {
+    if e.c.release_fast {
+        if len & IR_CONST == 0 {
+            release(e, len)
+        }
+    } else if len & IR_CONST != 0 {
         compare_imm(e, r, jit_constant_bits(e, len), SF, false)
     } else {
         n := fetch(e, len, X16)
@@ -1324,7 +1329,7 @@ fn move_half(e: *Emit, i: u32, half: u32, info: u8, x: u32) {
 }
 
 fn check_order(e: *Emit, x: u32, y: u32) {
-    if x & IR_CONST != 0 and (y & IR_CONST != 0 or jit_constant_bits(e, x) == 0) {
+    if e.c.release_fast or x & IR_CONST != 0 and (y & IR_CONST != 0 or jit_constant_bits(e, x) == 0) {
         return
     }
     if x & IR_CONST != 0 {

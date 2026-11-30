@@ -1010,7 +1010,7 @@ fn has_slow_store(c: *Checker, type: u32) -> bool {
 }
 
 export fn check_index_checked(c: *Checker, base: u32) -> bool {
-    return c.types.kinds[base] == TYPE_POINTER and !(c.release_fast and c.types.indexes[c.types.arg0[base]] != 0)
+    return c.types.kinds[base] == TYPE_POINTER and !c.release_fast
 }
 
 export fn check_type_size(c: *Checker, type: u32) -> u64 {
@@ -6386,7 +6386,7 @@ fn inclusive_end(c: *Checker, hi: Operand) -> u32 {
         type = TYPE_ID_I64
         v = check_emit(c, .convert, type, v, 0)
     }
-    return check_emit(c, .add, type, v, ir_const(c, type, 1))
+    return check_emit(c, if c.release_fast then IrKind.add_wrap else IrKind.add, type, v, ir_const(c, type, 1))
 }
 
 @noinline fn slice_range(c: *Checker, file: u32, kind: NodeKind) -> Operand {

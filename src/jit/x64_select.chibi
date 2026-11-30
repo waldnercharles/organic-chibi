@@ -1556,15 +1556,20 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
     size := check_type_size(e.c, e.c.types.arg0[type])
     if at & IR_CONST != 0 {
         k := jit_constant_bits(e, at)
-        n := fetch(e, len, SCRATCH2)
-        check_bound(e, n, k, CC_BE)
+        if !e.c.release_fast {
+            check_bound(e, fetch(e, len, SCRATCH2), k, CC_BE)
+        }
         release(e, len)
         offset_address(e, i, e.info[type], a, k * size)
         return
     }
 
     r := fetch_index(e, at, SCRATCH2)
-    if len & IR_CONST != 0 {
+    if e.c.release_fast {
+        if len & IR_CONST == 0 {
+            release(e, len)
+        }
+    } else if len & IR_CONST != 0 {
         check_bound(e, r, jit_constant_bits(e, len), CC_AE)
     } else {
         n := fetch(e, len, SCRATCH)
@@ -1581,7 +1586,7 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
 }
 
 fn check_order(e: *Emit, x: u32, y: u32) {
-    if x & IR_CONST != 0 and (y & IR_CONST != 0 or jit_constant_bits(e, x) == 0) {
+    if e.c.release_fast or x & IR_CONST != 0 and (y & IR_CONST != 0 or jit_constant_bits(e, x) == 0) {
         return
     }
     if x & IR_CONST != 0 {

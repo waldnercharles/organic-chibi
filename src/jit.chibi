@@ -533,28 +533,30 @@ fn spill_all(e: *Emit) {
     e.naliases = 0
 }
 
-fn take_reg(e: *Emit, fl: bool) -> u32 {
+@noinline fn spill_oldest(e: *Emit, fl: bool) {
+    oldest: u32 = NO_VALUE
+    at: u32 = 0
+    base: u32 = if fl then 32 else 0
+    used: u32 = if fl then FLOAT_POOL else INT_POOL
+    while used != 0 {
+        h := base + bitcast(u32, i32(bits.trailing_zeros(used)))
+        if e.holders[h] < oldest {
+            oldest = e.holders[h]
+            at = h
+        }
+        used &= used - 1
+    }
+    assert(oldest != NO_VALUE)
+    spill_reg(e, at)
+}
+
+@inline fn take_reg(e: *Emit, fl: bool) -> u32 {
     free_mask := if fl then &e.free_float else &e.free_int
     if free_mask.* == 0 {
-        oldest: u32 = NO_VALUE
-        at: u32 = 0
-        base: u32 = if fl then 32 else 0
-        {
-            used: u32 = if fl then FLOAT_POOL else INT_POOL
-            while used != 0 {
-                h := base +% bitcast(u32, i32(bits.trailing_zeros(used)))
-                if e.holders[h] < oldest {
-                    oldest = e.holders[h]
-                    at = h
-                }
-                used &= used -% 1
-            }
-        }
-        assert(oldest != NO_VALUE)
-        spill_reg(e, at)
+        spill_oldest(e, fl)
     }
     reg := bitcast(u32, i32(bits.trailing_zeros(free_mask.*)))
-    free_mask.* &= free_mask.* -% 1
+    free_mask.* &= free_mask.* - 1
     return reg
 }
 

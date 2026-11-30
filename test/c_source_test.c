@@ -296,7 +296,7 @@ bounds_checks(const char *source, bool release_fast)
     return n;
 }
 
-TEST_CASE(drops_enum_bounds_in_release_fast)
+TEST_CASE(drops_bounds_in_release_fast)
 {
     const char *source = "enum Suit: u8 { clubs, hearts }\n"
                          "const ranks: [Suit]int = .[3, 7]\n"
@@ -306,9 +306,18 @@ TEST_CASE(drops_enum_bounds_in_release_fast)
                          "}\n"
                          "export fn pick(i: int) -> int {\n"
                          "    return plain[i]\n"
+                         "}\n"
+                         "fn at(xs: []int, i: int) -> int {\n"
+                         "    return xs[i]\n"
+                         "}\n"
+                         "fn part(xs: []int, i: int, j: int) -> int {\n"
+                         "    return xs[i..=j].len\n"
+                         "}\n"
+                         "export fn both(p: [*]int, n: int, i: int) -> int {\n"
+                         "    return at(p[0..n], i) + part(p[0..n], i, n - 1)\n"
                          "}\n";
-    REQUIRE(bounds_checks(source, false) == 2);
-    REQUIRE(bounds_checks(source, true) == 1);
+    REQUIRE(bounds_checks(source, false) == 6);
+    REQUIRE(bounds_checks(source, true) == 0);
     return true;
 }
 
@@ -2408,7 +2417,7 @@ TEST_SUITE(c_source_tests)
     RUN_TEST_CASE(emits_doubling_structs);
     RUN_TEST_CASE(writes_inline_marks);
     RUN_TEST_CASE(writes_assumptions);
-    RUN_TEST_CASE(drops_enum_bounds_in_release_fast);
+    RUN_TEST_CASE(drops_bounds_in_release_fast);
     RUN_TEST_CASE(writes_128_bit_forms);
     RUN_TEST_CASE(writes_target_guards);
     RUN_TEST_CASE(writes_layouts);

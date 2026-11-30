@@ -20,10 +20,10 @@ CORE=${CORE:-11}
 FLAGS="-std=c23 -O3 -flto -falign-functions=64 $HOST -DNDEBUG -pthread"
 for side in a b; do
     if [ $side = a ]; then R=$A; else R=$B; fi
-    make -s -C "$R" build/chibi0 build/entry.chibi > /dev/null
+    make -s -C "$R" build/chibi build/entry.chibi > /dev/null
     if grep -q "^KINDS" "$R/Makefile"; then make -s -C "$R" build/kinds.chibi > /dev/null; KINDS="$R/build/kinds.chibi"; else KINDS=""; fi
     LIBRARY="$(ls "$R"/src/*.chibi | grep -v '/main.chibi$' | sort) $KINDS"
-    "$R/build/chibi0" c --release-fast -o "$W/lib-$side.c" "$R/build/entry.chibi" $LIBRARY $(ls "$R"/src/jit/${BACKEND}_*.chibi | sort)
+    "$R/build/chibi" c --release-fast -o "$W/lib-$side.c" "$R/build/entry.chibi" $LIBRARY $(ls "$R"/src/jit/${BACKEND}_*.chibi | sort)
     sed "s/^#define RUNS 11$/#define RUNS $N/" "$R/experiments/arm64-backend/bench.c" > "$R/experiments/arm64-backend/bench-trees.c"
     clang $FLAGS -fno-lto -w -Dchibi_trap=chibi_trap_lib -Dchibi_context=chibi_context_lib -c -o "$W/lib-$side.o" "$W/lib-$side.c"
     clang $FLAGS -Wall -Wextra -Werror -o "$W/bench-$side" "$R/experiments/arm64-backend/bench-trees.c" "$W/lib-$side.o" "$R/src/gdb_jit.c" "$R"/vendor/*/*.c
