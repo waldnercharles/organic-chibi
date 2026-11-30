@@ -160,26 +160,26 @@ fn fits32(v: int) -> bool {
 
 fn rex(w: u32, reg: u32, base: u32, force: bool) -> u32 {
     bits := w << 3 | reg >> 3 << 2 | base >> 3
-    return (64 | bits) & -%((if bits != 0 then u32(1) else u32(0)) | (if force then u32(1) else u32(0)))
+    return if bits != 0 or force then 64 | bits else 0
 }
 
 fn put_head(at: ?[*]u8, prefix: u32, rx: u32, op: u32, modrm: u32, modrm_bytes: u32) -> [*]u8 {
     two := if op > 255 then u32(1) else u32(0)
     bits := u64(prefix)
     n := if prefix != 0 then u32(1) else u32(0)
-    bits |= u64(rx) << (8 *% n)
-    n +%= if rx != 0 then u32(1) else u32(0)
-    bits |= u64(if two != 0 then 15 | op & 255 << 8 else op) << (8 *% n)
-    n +%= 1 +% two
-    bits |= u64(modrm) << (8 *% n)
-    n +%= modrm_bytes
+    bits |= u64(rx) << (8 * n)
+    n += if rx != 0 then u32(1) else u32(0)
+    bits |= u64(if two != 0 then 15 | op & 255 << 8 else op) << (8 * n)
+    n += 1 + two
+    bits |= u64(modrm) << (8 * n)
+    n += modrm_bytes
     mem.unaligned_store(at!!, bits)
     return at!! + n
 }
 
 fn put_short(at: ?[*]u8, rx: u32, op: u32) -> [*]u8 {
     n := if rx != 0 then u32(1) else u32(0)
-    bits := u64(rx) | u64(op) << (8 *% n)
+    bits := u64(rx) | u64(op) << (8 * n)
     mem.unaligned_store(at!!, bits)
     return at!! + n + 1
 }
@@ -211,9 +211,9 @@ fn put_rm(at_in: ?[*]u8, prefix: u32, op: u32, w: u32, reg: u32, base: u32, disp
     b := base & 7
     mod: u32 = if disp == 0 and b != 5 then 0 else if fits8(int(disp)) then 1 else 2
     sib := if b == 4 then u32(1) else u32(0)
-    modrm := mod << 6 | reg & 7 << 3 | b | sib *% 9216
-    at = put_head(at, prefix, rex(w, reg, base, force), op, modrm, 1 +% sib)
-    return put_imm(at, bitcast(u32, disp), mod *% mod)
+    modrm := mod << 6 | reg & 7 << 3 | b | sib * 9216
+    at = put_head(at, prefix, rex(w, reg, base, force), op, modrm, 1 + sib)
+    return put_imm(at, bitcast(u32, disp), mod * mod)
 }
 
 fn rm(as: *Assembler, prefix: u32, op: u32, w: u32, reg: u32, base: u32, disp: i32, force: bool) {
@@ -248,11 +248,11 @@ fn mov_rr(as: *Assembler, w: u32, d: u32, s: u32) {
 fn mov_imm(as: *Assembler, reg: u32, value_in: u64, w: u32) {
     value := value_in
     if w == 0 or value <= 0xFFFFFFFF {
-        as.at = put_imm(put_short(as.at, rex(0, 0, reg, false), OP_MOV_IMM +% reg & 7), u32(value & 0xFFFFFFFF), 4)
+        as.at = put_imm(put_short(as.at, rex(0, 0, reg, false), OP_MOV_IMM + reg & 7), u32(value & 0xFFFFFFFF), 4)
     } else if fits32(bitcast(int, value)) {
         rr_imm(as, OP_MOV_RM_IMM, 1, 0, reg, u32(value & 0xFFFFFFFF), 4)
     } else {
-        at := put_short(as.at, rex(1, 0, reg, false), OP_MOV_IMM +% reg & 7)
+        at := put_short(as.at, rex(1, 0, reg, false), OP_MOV_IMM + reg & 7)
         mem.unaligned_store(at, value)
         as.at = at + 8
     }
@@ -407,11 +407,11 @@ fn setcc(as: *Assembler, cond: u8, d: u32) {
 }
 
 fn push_reg(as: *Assembler, reg: u32) {
-    as.at = put_short(as.at, rex(0, 0, reg, false), OP_PUSH +% reg & 7)
+    as.at = put_short(as.at, rex(0, 0, reg, false), OP_PUSH + reg & 7)
 }
 
 fn pop_reg(as: *Assembler, reg: u32) {
-    as.at = put_short(as.at, rex(0, 0, reg, false), OP_POP +% reg & 7)
+    as.at = put_short(as.at, rex(0, 0, reg, false), OP_POP + reg & 7)
 }
 
 fn lea(as: *Assembler, d: u32, base: u32, disp: i32) {
@@ -427,11 +427,11 @@ fn lea_index(as: *Assembler, w: u32, d: u32, base_in: u32, index_in: u32, scale:
         index = t
     }
     bits := w << 3 | d >> 3 << 2 | index >> 3 << 1 | base >> 3
-    rx := (64 | bits) & -%(if bits != 0 then u32(1) else u32(0))
+    rx: u32 = if bits != 0 then 64 | bits else 0
     disp := if base & 7 == 5 then u32(1) else u32(0)
     modrm := disp << 6 | d & 7 << 3 | 4
     sib := scale << 6 | index & 7 << 3 | base & 7
-    as.at = put_head(as.at, 0, rx, OP_LEA, modrm | sib << 8, 2 +% disp)
+    as.at = put_head(as.at, 0, rx, OP_LEA, modrm | sib << 8, 2 + disp)
 }
 
 fn lea_absolute(as: *Assembler, d: u32, to: u64) {
@@ -588,7 +588,7 @@ fn store_imm(as: *Assembler, t: u8, imm: i32, offset: u32) {
 }
 
 fn patch_one(as: *Assembler, at: u32, target: u32) {
-    rel := target -% (at +% 4)
+    rel := target -% (at + 4)
     mem.unaligned_store(as.code!! + at, rel)
 }
 
@@ -609,19 +609,19 @@ fn load_spill(as: *Assembler, reg: u32, offset: u32, fl: bool) {
     n := if as.nliterals < LITERAL_SEARCH then as.nliterals else LITERAL_SEARCH
     k: u32 = 0
     while k < n and (as.literals!![k].bits != bits or as.literals!![k].slot & WIDE_LITERAL != slot) {
-        k +%= 1
+        k += 1
     }
     if k == n {
         k = as.nliterals
-        as.literals = bitcast(?[*]Literal, jit_grow(bitcast(?[*]u8, as.literals), &as.literals_cap, k +% 1, mem.size_of(Literal)))
+        as.literals = bitcast(?[*]Literal, jit_grow(bitcast(?[*]u8, as.literals), &as.literals_cap, k + 1, mem.size_of(Literal)))
         wide := as.wide_literals
         as.literals!![k] = Literal.{
             .bits = bits,
             .fixups = 0,
-            .slot = if dbl then WIDE_LITERAL | wide else k -% wide,
+            .slot = if dbl then WIDE_LITERAL | wide else k - wide,
         }
-        as.wide_literals = wide +% (if dbl then u32(1) else u32(0))
-        as.nliterals = k +% 1
+        as.wide_literals = wide + (if dbl then u32(1) else u32(0))
+        as.nliterals = k + 1
     }
     as.at = put_head(as.at, precision(dbl), rex(0, reg, 0, false), OP_MOVSD_LOAD, 5 | reg & 7 << 3, 1)
     add_fixup(as, &as.literals!![k].fixups)
@@ -678,7 +678,7 @@ fn jump_if(as: *Assembler, list: *u32, cond: u8) {
 }
 
 fn jump_back(as: *Assembler, start: u32) {
-    rel := bitcast(i32, start) - bitcast(i32, here(as) +% 2)
+    rel := bitcast(i32, start) - bitcast(i32, here(as) + 2)
     if fits8(int(rel)) {
         as.at = put_head(as.at, 0, 0, OP_JMP8, u32(u8(bitcast(u32, rel) & 255)), 1)
         return
@@ -687,7 +687,7 @@ fn jump_back(as: *Assembler, start: u32) {
 }
 
 fn jump_back_if(as: *Assembler, start: u32, cond: u8) {
-    rel := bitcast(i32, start) - bitcast(i32, here(as) +% 2)
+    rel := bitcast(i32, start) - bitcast(i32, here(as) + 2)
     if fits8(int(rel)) {
         as.at = put_head(as.at, 0, 0, bitcast(u32, OP_JCC8 | i32(cond)), u32(u8(bitcast(u32, rel) & 255)), 1)
         return
@@ -720,7 +720,7 @@ fn align_loop(as: *Assembler) {
         n := if pad > 8 then 8 else pad
         _ = memcpy(as.at, bitcast(?[*]u8, align_loop_nops[n][0..].ptr), u64(n))
         as.at = as.at!! + n
-        pad -%= n
+        pad -= n
     }
 }
 

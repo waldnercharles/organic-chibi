@@ -121,11 +121,11 @@ fn lexer_kind_has_id(kind: TokenKind) -> bool {
 }
 
 export fn lexer_max_tokens(len: u64) -> u64 {
-    return len +% 1 +% 8
+    return len + 1 + 8
 }
 
 export fn lexer_line_words(len: u64) -> u64 {
-    return len / 64 +% 1
+    return len / 64 + 1
 }
 
 export fn lexer_token_starts_line(t: Tokens, i: i32) -> bool {
@@ -164,7 +164,7 @@ export fn lexer_init(lx: *Lexer, arena: *Arena, total_source_bytes: u64) {
     for i in u32(0)..NFIXED_NAMES {
         name := lexer_fixed_names[i]
         id := names_intern(&lx.names, name, u32(strlen(name) & 0xFFFFFFFF))
-        assert(id == i +% 1)
+        assert(id == i + 1)
     }
 }
 
@@ -269,7 +269,7 @@ fn escapes_valid(p: [*]u8, escaped_in: u64) -> bool {
         if !valid {
             return false
         }
-        escaped &= escaped -% 1
+        escaped &= escaped - 1
     }
 
     return true
@@ -440,7 +440,7 @@ fn restart_at(starts_in: u64, r: u32, byte: u8) -> u64 {
 }
 
 fn starts_from(src: [*]u8, starts: u64, base: u64, end: u32) -> u64 {
-    r := u64(end) -% base
+    r := u64(end) - base
     if r >= 64 {
         return 0
     }
@@ -635,7 +635,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         out.kinds[ntok] = if assign then if c == '<' then TokenKind.shleq else TokenKind.shreq else shift
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
-        return at +% 2 +% (if assign then u32(1) else u32(0))
+        return at + 2 + (if assign then u32(1) else u32(0))
     }
 
     if c == '.' {
@@ -643,7 +643,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         out.kinds[ntok] = if inclusive then TokenKind.range_inclusive else TokenKind.range
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
-        return at +% 2 +% (if inclusive then u32(1) else u32(0))
+        return at + 2 + (if inclusive then u32(1) else u32(0))
     }
 
     if (c == '+' or c == '-' or c == '*') and p[1] == '%' {
@@ -653,7 +653,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         out.kinds[ntok] = if assign then wrap_assign else wrap
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
-        return at +% 2 +% (if assign then u32(1) else u32(0))
+        return at + 2 + (if assign then u32(1) else u32(0))
     }
 
     if c == '?' {
@@ -661,7 +661,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         out.kinds[ntok] = if assign then TokenKind.or_else_eq else TokenKind.or_else
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
-        return at +% 2 +% (if assign then u32(1) else u32(0))
+        return at + 2 + (if assign then u32(1) else u32(0))
     }
 
     if c == '/' {
@@ -699,7 +699,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
     while true {
         stop := u64(simd.top_bits(~is_ident(simd_load64(p))))
         if stop != 0 {
-            return u32(bitcast(u64, bitcast(int, p) - bitcast(int, s)) & 0xFFFFFFFF) +% bitcast(u32, i32(bits.trailing_zeros(stop)))
+            return u32(bitcast(u64, bitcast(int, p) - bitcast(int, s)) & 0xFFFFFFFF) + bitcast(u32, i32(bits.trailing_zeros(stop)))
         }
         p += 64
     }
@@ -754,7 +754,7 @@ fn extend_last_name(src: [*]u8, out: Tokens, last: i32, next_ident: u64, block_e
 
     length := out.ids[last]
     continues := (if out.kinds[last] == .ident then u32(1) else u32(0)) & (if u64(out.starts[last] +% length) == block_end then u32(1) else u32(0))
-    out.ids[last] = length +% rest *% continues
+    out.ids[last] = length + rest * continues
 }
 
 export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
@@ -775,13 +775,13 @@ export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
         base: u64 = 0
         while true {
             if u64(resume) >= base {
-                lit = literals_after(cur, src + base, u64(resume) -% base)
+                lit = literals_after(cur, src + base, u64(resume) - base)
             } else if lit.fallback and lit.in.in_string | lit.in.in_comment != 0 {
                 resume = finish_literal(lx, src, base, lit.in)
                 if resume == 0xFFFFFFFF {
                     return 0
                 }
-                lit = literals_after(cur, src + base, u64(resume) -% base)
+                lit = literals_after(cur, src + base, u64(resume) - base)
             }
 
             triples: u64 = undefined
@@ -800,8 +800,8 @@ export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
 
             while starts != 0 {
                 pos := bitcast(u32, i32(bits.trailing_zeros(starts)))
-                starts &= starts -% 1
-                at := u32((base +% u64(pos)) & 0xFFFFFFFF)
+                starts &= starts - 1
+                at := u32((base + u64(pos)) & 0xFFFFFFFF)
 
                 kind := kinds[kind2_index(src + at)]
                 if kind & 128 != 0 {
@@ -830,12 +830,12 @@ export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
                 nnames += if kind == u8(TokenKind.ident) then i32(1) else i32(0)
                 t.kinds[ntok] = TokenKind(kind)
                 t.starts[ntok] = at
-                t.ids[ntok] = bitcast(u32, i32(bits.trailing_zeros(name_last >> pos))) +% 1
+                t.ids[ntok] = bitcast(u32, i32(bits.trailing_zeros(name_last >> pos))) + 1
                 ntok += 1
             }
 
             if ntok > 0 {
-                extend_last_name(src, t, ntok - 1, next.ident, base +% 64)
+                extend_last_name(src, t, ntok - 1, next.ident, base + 64)
             }
 
             if base / 64 % 64 == 64 - 1 {
@@ -845,7 +845,7 @@ export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
 
             cur = next
             lit = next_lit
-            base +%= 64
+            base += 64
         }
     }
 }
@@ -867,9 +867,9 @@ export fn lexer_alloc_tokens(arena: *Arena, len: u64) -> Tokens {
     n := lexer_max_tokens(len)
     return Tokens.{
         .kinds = bitcast([*]TokenKind, arena_alloc(arena, n, 1)),
-        .starts = bitcast([*]u32, arena_alloc(arena, n *% mem.size_of(u32), mem.align_of(u32))),
-        .ids = bitcast([*]u32, arena_alloc(arena, n *% mem.size_of(u32), mem.align_of(u32))),
-        .line_starts = bitcast([*]u64, arena_alloc(arena, lexer_line_words(len) *% mem.size_of(u64), mem.align_of(u64))),
+        .starts = bitcast([*]u32, arena_alloc(arena, n * mem.size_of(u32), mem.align_of(u32))),
+        .ids = bitcast([*]u32, arena_alloc(arena, n * mem.size_of(u32), mem.align_of(u32))),
+        .line_starts = bitcast([*]u64, arena_alloc(arena, lexer_line_words(len) * mem.size_of(u64), mem.align_of(u64))),
     }
 }
 

@@ -33,13 +33,13 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
     ir := &c.ir
     page := bitcast(u64, sysconf(_SC_PAGESIZE))
     slots := u64(c.decls.count) + 1
-    table := (slots *% mem.size_of(u64) +% page -% 1) & ~(page -% 1)
-    code := table +% (u64(ir.ndata) +% page -% 1) & ~(page -% 1)
-    size := code +% (code_size +% page -% 1) & ~(page -% 1)
+    table := (slots * mem.size_of(u64) + page - 1) & ~(page - 1)
+    code := table + (u64(ir.ndata) + page - 1) & ~(page - 1)
+    size := code + (code_size + page - 1) & ~(page - 1)
     if size == code {
         size += page
     }
-    globals_size := (u64(ir.globals_size) +% page -% 1) & ~(page -% 1)
+    globals_size := (u64(ir.globals_size) + page - 1) & ~(page - 1)
 
     prot := 1 | 2 | (if executable then i32(4) else 0)
     flags: i32 = 2 | MAP_ANON
@@ -48,7 +48,7 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
     }
     joined := if target_os == .macos and target_arch == .arm64 then u64(0) else globals_size
 
-    memory := bitcast(?[*]u8, mmap(nil, size +% joined, prot, flags, -1, 0))
+    memory := bitcast(?[*]u8, mmap(nil, size + joined, prot, flags, -1, 0))
     if memory == bitcast(?[*]u8, bitcast(?*u8, int(-1))) {
         n.error = "can't map memory for machine code"
         return false

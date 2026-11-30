@@ -223,16 +223,16 @@ fn mov_imm(as: *Assembler, reg: u32, value_in: u64, sf: u32) {
     zeros: u32 = 0
     ones: u32 = 0
     for i in 0..halves {
-        h := u32(value >> (16 *% i) & 0xFFFFFFFF) & 65535
-        zeros +%= if h == 0 then u32(1) else u32(0)
-        ones +%= if h == 65535 then u32(1) else u32(0)
+        h := u32(value >> (16 * i) & 0xFFFFFFFF) & 65535
+        zeros += if h == 0 then u32(1) else u32(0)
+        ones += if h == 65535 then u32(1) else u32(0)
     }
 
     inverted := ones > zeros
     fill: u32 = if inverted then 65535 else 0
     first := true
     for i in 0..halves {
-        h := u32(value >> (16 *% i) & 0xFFFFFFFF) & 65535
+        h := u32(value >> (16 * i) & 0xFFFFFFFF) & 65535
         if h == fill {
             continue
         }
@@ -266,19 +266,19 @@ fn fmov(as: *Assembler, d: u32, n: u32) {
     n := if as.nliterals < LITERAL_SEARCH then as.nliterals else LITERAL_SEARCH
     k: u32 = 0
     while k < n and (as.literals!![k].bits != bits or as.literals!![k].slot & WIDE_LITERAL != slot) {
-        k +%= 1
+        k += 1
     }
     if k == n {
         k = as.nliterals
-        as.literals = bitcast(?[*]Literal, jit_grow(bitcast(?[*]u8, as.literals), &as.literals_cap, k +% 1, mem.size_of(Literal)))
+        as.literals = bitcast(?[*]Literal, jit_grow(bitcast(?[*]u8, as.literals), &as.literals_cap, k + 1, mem.size_of(Literal)))
         wide := as.wide_literals
         as.literals!![k] = Literal.{
             .bits = bits,
             .fixups = 0,
-            .slot = if dbl then WIDE_LITERAL | wide else k -% wide,
+            .slot = if dbl then WIDE_LITERAL | wide else k - wide,
         }
-        as.wide_literals = wide +% (if dbl then u32(1) else u32(0))
-        as.nliterals = k +% 1
+        as.wide_literals = wide + (if dbl then u32(1) else u32(0))
+        as.nliterals = k + 1
     }
     add_fixup(as, &as.literals!![k].fixups)
     put(as, OP_LDR_LITERAL | (if dbl then u32(1) else u32(0)) << 30 | reg)
@@ -292,7 +292,7 @@ fn float_imm(as: *Assembler, reg: u32, bits: u64, is_double: bool) {
     low := (if is_double then if bits & 0xFFFFFFFFFFFF != 0 then i32(1) else i32(0) else if bits & 0x7FFFF != 0 then i32(1) else i32(0)) != 0
     high := if is_double then u32(bits >> 54 & 0xFFFFFFFF) & 511 else u32(bits >> 25 & 0xFFFFFFFF) & 63
     ones: u32 = if is_double then 255 else 31
-    if !low and (high == ones or high == ones +% 1) {
+    if !low and (high == ones or high == ones + 1) {
         imm8 := u32((if is_double then bits >> 56 & 128 | bits >> 48 & 127 else bits >> 24 & 128 | bits >> 19 & 127) & 0xFFFFFFFF)
         put(as, OP_FMOV_IMM | (if is_double then u32(1) else u32(0)) << 22 | imm8 << 13 | reg)
         return
@@ -318,7 +318,7 @@ fn sp_address(as: *Assembler, d: u32, offset: u32) {
 }
 
 fn memory(as: *Assembler, op: u32, scale: u32, rt: u32, offset: u32, address: u32) {
-    if offset & (u32(1) << scale -% 1) == 0 and offset >> scale < 4096 {
+    if offset & (u32(1) << scale - 1) == 0 and offset >> scale < 4096 {
         put(as, op | offset >> scale << 10 | SP << 5 | rt)
         return
     }

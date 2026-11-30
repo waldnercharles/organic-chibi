@@ -15,8 +15,8 @@ export fn str_slice(str: String, start: u64, len_in: u64) -> String {
     if start > str.len {
         return String.{ .len = 0, .p = "" }
     }
-    if len > str.len -% start {
-        len = str.len -% start
+    if len > str.len - start {
+        len = str.len - start
     }
 
     s := str.p + start
@@ -25,7 +25,7 @@ export fn str_slice(str: String, start: u64, len_in: u64) -> String {
 
 export fn str_concat(a: *Arena, x: String, y: String) -> String {
     len := x.len + y.len
-    s := bitcast(?[*]u8, arena_alloc(a, len +% 1, 1))
+    s := bitcast(?[*]u8, arena_alloc(a, len + 1, 1))
     if s == nil {
         return String.{ .len = 0, .p = "" }
     }

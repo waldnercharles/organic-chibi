@@ -269,7 +269,7 @@ fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
 
 fn put_operand(s: *Source, x: u32) {
     if x & IR_CONST != 0 {
-        k := bitcast([*]IrConst, &s.code.consts[s.fn!!.first_const +% x & ~u32(IR_CONST)])
+        k := bitcast([*]IrConst, &s.code.consts[s.fn!!.first_const + x & ~u32(IR_CONST)])
         if check_is_int128(k[0].type) {
             put_constant_128(s, k[0].bits, k[1].bits, k[0].type)
         } else {
@@ -282,7 +282,7 @@ fn put_operand(s: *Source, x: u32) {
 
 fn is_length(s: *Source, slot: u32) -> bool {
     slots := s.code.slots + s.fn!!.first_slot
-    return slot > 0 and s.c.types.kinds[slots[slot -% 1].type] == TYPE_SLICE
+    return slot > 0 and s.c.types.kinds[slots[slot - 1].type] == TYPE_SLICE
 }
 
 fn put_slot_name(s: *Source, slot: u32) {
@@ -303,7 +303,7 @@ fn put_slot_name(s: *Source, slot: u32) {
 fn put_slot(s: *Source, slot: u32, object: bool) {
     slots := s.code.slots + s.fn!!.first_slot
     if is_length(s, slot) {
-        put_slot_name(s, slot -% 1)
+        put_slot_name(s, slot - 1)
         _ = fputs(".len", s.out)
     } else if !object and s.c.types.kinds[slots[slot].type] == TYPE_SLICE {
         put_slot_name(s, slot)
@@ -533,7 +533,7 @@ fn put_struct(s: *Source, decl: u32, done: [*]u8) -> void {
     put_line(s, "{")
     for i in first..end {
         _ = fputs("    ", s.out)
-        put_declaration(s, c.members[i].type, 'f', i -% first)
+        put_declaration(s, c.members[i].type, 'f', i - first)
         _ = fputs(";\n", s.out)
     }
     put_line(s, "};")
@@ -613,7 +613,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
             assert(slot % 8 == 0)
             assert(slot >= at)
             if slot > at {
-                _ = fprintf(out, "    uint8_t b%u[%u] CHIBI_NONSTRING;\n", at, slot -% at)
+                _ = fprintf(out, "    uint8_t b%u[%u] CHIBI_NONSTRING;\n", at, slot - at)
             }
             _ = fprintf(out, "    const uint8_t *p%u;\n", slot)
             at = slot + 8
@@ -621,7 +621,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
         }
     }
     if size > at {
-        _ = fprintf(out, "    uint8_t b%u[%u] CHIBI_NONSTRING;\n", at, size -% at)
+        _ = fprintf(out, "    uint8_t b%u[%u] CHIBI_NONSTRING;\n", at, size - at)
     }
 
     _ = fprintf(out, "} chibi_%s%s __attribute__((aligned(16))) = {", s.prefix, what)
@@ -631,7 +631,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
         while k < relocs.count {
             slot := relocs.offsets!![k]
             if slot > at {
-                put_bytes(out, bytes!! + at, slot -% at)
+                put_bytes(out, bytes!! + at, slot - at)
                 _ = fputc(',', out)
             }
 
@@ -643,7 +643,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
         }
     }
     if size > at {
-        put_bytes(out, bytes!! + at, if n > at then n -% at else 0)
+        put_bytes(out, bytes!! + at, if n > at then n - at else 0)
     }
     _ = fputs("\n};\n", out)
 }
@@ -785,11 +785,11 @@ fn find_ends(s: *Source) {
                 s.last[depth] = i
                 depth += 1
             } else if kind == .else or kind == .case {
-                s.links[s.last[depth -% 1]] = i
-                s.last[depth -% 1] = i
-                s.opens[i] = s.stack[depth -% 1]
+                s.links[s.last[depth - 1]] = i
+                s.last[depth - 1] = i
+                s.opens[i] = s.stack[depth - 1]
             } else if kind == .end {
-                depth -%= 1
+                depth -= 1
                 open := s.stack[depth]
                 s.opens[i] = open
                 {
@@ -825,7 +825,7 @@ fn put_index(s: *Source, i: u32, type: u32, a: u32, b: u32) {
     c := s.c
     size := check_type_size(c, c.types.arg0[type])
     if b & IR_CONST != 0 {
-        offset := s.code.consts[s.fn!!.first_const +% b & ~u32(IR_CONST)].bits *% size
+        offset := s.code.consts[s.fn!!.first_const + b & ~u32(IR_CONST)].bits *% size
         if offset != 0 {
             put_line(s, "v%u = %o + %D;", u64(i), u64(a), bitcast(u64, bitcast(int, offset)))
         } else {
@@ -852,7 +852,7 @@ fn put_slice(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, x: [*]u32) {
     }
     put_line(s, "v%u = lo_ ? %o + (int64_t)((uint64_t)lo_ * %U) : %o;", u64(i), u64(a), size, u64(a))
     put_line(s, "v%u = hi_ - lo_;", u64(i + 1))
-    s.depth -%= 1
+    s.depth -= 1
     put_line(s, "}")
 }
 
@@ -870,7 +870,7 @@ fn put_slice(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, x: [*]u32) {
     } else {
         put_line(s, "v%u = over_;", u64(i))
     }
-    s.depth -%= 1
+    s.depth -= 1
     put_line(s, "}")
 }
 
@@ -890,7 +890,7 @@ fn put_divide(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
         if t.bits > 64 {
             put_line(s, "if (%o == (chibi_i128)((chibi_u128)1 << 127) && %o == -1) %T;", u64(a), u64(b), TRAP_OVERFLOW)
         } else {
-            min := ~u64(0) << (t.bits -% 1)
+            min := ~u64(0) << (t.bits - 1)
             put_line(s, "if (%o == %k && %o == -1) %T;", u64(a), min, u64(type), u64(b), TRAP_OVERFLOW)
         }
         put_line(s, "v%u = %o / %o;", u64(i), u64(a), u64(b))
@@ -924,7 +924,7 @@ fn put_shift(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     } else {
         put_line(s, "v%u = (%t)(hi_ ? __builtin_clzll(hi_) : lo_ ? 64 + __builtin_clzll(lo_) : 128);", u64(i), u64(type))
     }
-    s.depth -%= 1
+    s.depth -= 1
     put_line(s, "}")
 }
 
@@ -941,7 +941,7 @@ fn put_count(s: *Source, i: u32, kind: IrKind, type: u32, a: u32) {
     } else if kind == .trailing_zeros {
         put_line(s, "v%u = (%t)((%c)%o == 0 ? %u : __builtin_ctzll((%c)%o));", u64(i), u64(type), bitcast(u64, u), u64(a), u64(bits), bitcast(u64, u), u64(a))
     } else {
-        put_line(s, "v%u = (%t)((%c)%o == 0 ? %u : __builtin_clzll((%c)%o) - %u);", u64(i), u64(type), bitcast(u64, u), u64(a), u64(bits), bitcast(u64, u), u64(a), u64(64 -% bits))
+        put_line(s, "v%u = (%t)((%c)%o == 0 ? %u : __builtin_clzll((%c)%o) - %u);", u64(i), u64(type), bitcast(u64, u), u64(a), u64(bits), bitcast(u64, u), u64(a), u64(64 - bits))
     }
 }
 
@@ -951,8 +951,8 @@ fn put_count(s: *Source, i: u32, kind: IrKind, type: u32, a: u32) {
         return
     }
     name: [*]u8 = if from.sign then "chibi_i128" else "chibi_u128"
-    to_max := ~u64(0) >> (64 -% to.bits +% (if to.sign then u32(1) else u32(0)))
-    to_min := if to.sign then ~u64(0) << (to.bits -% 1) else 0
+    to_max := ~u64(0) >> (64 - to.bits + (if to.sign then u32(1) else u32(0)))
+    to_min := if to.sign then ~u64(0) << (to.bits - 1) else 0
     if from.sign {
         put_line(s, "if (%o < (%c)%k || %o > (%c)%k) %T;", u64(a), bitcast(u64, name), to_min, TYPE_ID_I64, u64(a), bitcast(u64, name), to_max, TYPE_ID_U64, TRAP_RANGE)
     } else {
@@ -971,9 +971,9 @@ fn put_range(s: *Source, a: u32, from_type: u32, from: Scalar, to: Scalar) {
         }
         return
     }
-    from_max := ~u64(0) >> (64 -% from.bits +% (if from.sign then u32(1) else u32(0)))
-    to_max := ~u64(0) >> (64 -% to.bits +% (if to.sign then u32(1) else u32(0)))
-    to_min := if to.sign then ~u64(0) << (to.bits -% 1) else 0
+    from_max := ~u64(0) >> (64 - from.bits + (if from.sign then u32(1) else u32(0)))
+    to_max := ~u64(0) >> (64 - to.bits + (if to.sign then u32(1) else u32(0)))
+    to_min := if to.sign then ~u64(0) << (to.bits - 1) else 0
     low := from.sign and (!to.sign or to.bits < from.bits)
     high := to_max < from_max
     if low and high {
@@ -1015,13 +1015,13 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     to := scalar_of(c, type)
     if from.fl and !to.fl {
         lo := if to.sign then -ldexp(f64(1), bitcast(i32, to.bits) - 1) else f64(0)
-        hi := ldexp(f64(1), bitcast(i32, if to.sign then to.bits -% 1 else to.bits))
+        hi := ldexp(f64(1), bitcast(i32, if to.sign then to.bits - 1 else to.bits))
         put_line(s, "{")
         s.depth += 1
         put_line(s, "double d_ = __builtin_trunc(%o);", u64(a))
         put_line(s, "if (!(d_ >= %F && d_ < %F)) %T;", bitcast(u64, lo), bitcast(u64, hi), TRAP_RANGE)
         put_line(s, "v%u = (%t)d_;", u64(i), u64(type))
-        s.depth -%= 1
+        s.depth -= 1
         put_line(s, "}")
         return
     }
@@ -1036,7 +1036,7 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
 }
 
 fn put_bitcast(s: *Source, i: u32, type: u32, a: u32) {
-    from := if a & IR_CONST != 0 then s.code.consts[s.fn!!.first_const +% a & ~u32(IR_CONST)].type else c_source_value_type(s, a)
+    from := if a & IR_CONST != 0 then s.code.consts[s.fn!!.first_const + a & ~u32(IR_CONST)].type else c_source_value_type(s, a)
     if s.c.types.kinds[type] == TYPE_VECTOR or s.c.types.kinds[from] == TYPE_VECTOR {
         put_line(s, "v%u = (%t)%o;", u64(i), u64(type), u64(a))
         return
@@ -1151,12 +1151,12 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
             o += 1
         }
     }
-    assert(o == n +% 1 or c.types.arg1[fn_] & FN_VARIADIC != 0)
+    assert(o == n + 1 or c.types.arg1[fn_] & FN_VARIADIC != 0)
     while o <= n {
         _ = fputs(separator, s.out)
         separator = ", "
         if list[o] & IR_CONST != 0 {
-            t := s.code.consts[s.fn!!.first_const +% list[o] & ~u32(IR_CONST)].type
+            t := s.code.consts[s.fn!!.first_const + list[o] & ~u32(IR_CONST)].type
             _ = fprintf(s.out, "(%s)", value_name(c, t))
         }
         put_operand(s, list[o])
@@ -1178,7 +1178,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
         put_line(s, "__builtin_memcpy(&%S, &r_, sizeof r_);", u64(list[n + 1]))
     }
     if block {
-        s.depth -%= 1
+        s.depth -= 1
         put_line(s, "}")
     }
 }
@@ -1193,7 +1193,7 @@ fn put_return(s: *Source, type: u32, a: u32, b: u32) {
         put_line(s, "%O r;", u64(type))
         put_line(s, "__builtin_memcpy(&r, %o, sizeof r);", u64(a))
         put_line(s, "return r;")
-        s.depth -%= 1
+        s.depth -= 1
         put_line(s, "}")
     } else if kind == TYPE_SLICE {
         put_line(s, "return (chibi_slice){ %o, %o };", u64(a), u64(b))
@@ -1248,7 +1248,7 @@ fn put_switch(s: *Source, i: u32, type: u32, a: u32, x: [*]u32) {
 }
 
 fn is_true(s: *Source, x: u32) -> bool {
-    return s.code.consts[s.fn!!.first_const +% x & ~u32(IR_CONST)].bits != 0
+    return s.code.consts[s.fn!!.first_const + x & ~u32(IR_CONST)].bits != 0
 }
 
 fn c_source_is_pair(c: *Checker, type: u32) -> bool {
@@ -1366,7 +1366,7 @@ fn put_instruction(s: *Source, i: u32) {
             put_bitcast(s, i, type, a)
         }
         .check_align => {
-            put_line(s, "if ((uintptr_t)%o & %uu) %T;", u64(a), u64(b -% 1), TRAP_ALIGN)
+            put_line(s, "if ((uintptr_t)%o & %uu) %T;", u64(a), u64(b - 1), TRAP_ALIGN)
             put_line(s, "v%u = %o;", u64(i), u64(a))
         }
         .check_nil => {
@@ -1465,7 +1465,7 @@ fn put_instruction(s: *Source, i: u32) {
                         put_line(s, "v%u = %o;", u64(s.ends[i] + 1), u64(b))
                     }
                 }
-                s.depth -%= 1
+                s.depth -= 1
                 put_line(s, "} else {")
                 s.depth += 1
                 break sw529
@@ -1480,7 +1480,7 @@ fn put_instruction(s: *Source, i: u32) {
                     }
                 }
                 assert(s.depth > 1)
-                s.depth -%= 1
+                s.depth -= 1
                 put_line(s, "}")
             }
         }
@@ -1519,7 +1519,7 @@ fn go_to_line(s: *Source, line: u32) {
         s.line += 1
     }
 
-    if s.line != 0 and line -% s.line <= BLANK_LINES {
+    if s.line != 0 and line >= s.line and line - s.line <= BLANK_LINES {
         while s.line < line {
             _ = putc('\n', s.out)
             s.line += 1
@@ -1569,8 +1569,8 @@ fn slot_name_kind(s: *Source, id: u32) -> u8 {
     }
 
     generated := numbered and (first == 'a' or first == 's' or first == 'v')
-    last := n.text[n.len -% 1]
-    type_like := n.len >= 2 and last == 't' and n.text[n.len -% 2] == '_'
+    last := n.text[n.len - 1]
+    type_like := n.len >= 2 and last == 't' and n.text[n.len - 2] == '_'
     if !lower or generated or last == '_' or type_like or is_c_reserved(n) or name_starts_with(n, "chibi_") or name_starts_with(n, "CHIBI_") or name_starts_with(n, s.prefix) {
         return SLOT_NAME_DECORATED
     }
@@ -1586,7 +1586,7 @@ fn name_slots(s: *Source) {
         while k < fn_.nslots {
             next533: {
                 name := slots[k].name
-                second := k > 0 and name == slots[k -% 1].name and slots[k].node == slots[k -% 1].node
+                second := k > 0 and name == slots[k - 1].name and slots[k].node == slots[k - 1].node
                 if name == 0 or second {
                     s.slot_names[k] = 0
                     break next533
@@ -1686,7 +1686,7 @@ fn put_target_guards(out: *u8, c: *Checker) {
         if c.target_read[k] {
             name := names_get(c.names, NAME_TARGET_OS + k)
             value := names_get(c.names, c.target[k])
-            _ = fprintf(out, "\n#ifndef %s\n", put_target_guards_macros[c.target[k] -% NAME_LINUX])
+            _ = fprintf(out, "\n#ifndef %s\n", put_target_guards_macros[c.target[k] - NAME_LINUX])
             _ = fprintf(out, "#error \"chibi wrote this C for %.*s %.*s\"\n", bitcast(i32, name.len), name.text, bitcast(i32, value.len), value.text)
             _ = fputs("#endif\n", out)
         }
@@ -1710,10 +1710,10 @@ export fn c_source_package(out: *u8, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         nslots = if ir.funcs[f].nslots > nslots then ir.funcs[f].nslots else nslots
     }
     nnames := c.names.count
-    words := bitcast([*]u32, malloc(6 *% u64(cap) *% mem.size_of(u32))!!)
-    slot_names := bitcast([*]u32, malloc(u64(nslots) *% mem.size_of(u32))!!)
+    words := bitcast([*]u32, malloc(6 * u64(cap) * mem.size_of(u32))!!)
+    slot_names := bitcast([*]u32, malloc(u64(nslots) * mem.size_of(u32))!!)
     name_marks := bitcast([*]u32, calloc(u64(nnames), mem.size_of(u32))!!)
-    name_counts := bitcast([*]u32, malloc(u64(nnames) *% mem.size_of(u32))!!)
+    name_counts := bitcast([*]u32, malloc(u64(nnames) * mem.size_of(u32))!!)
     name_kinds := bitcast([*]u8, calloc(u64(nnames), 1)!!)
     labels := bitcast([*]u8, malloc(u64(cap))!!)
     done := bitcast([*]u8, calloc(u64(c.decls.count), 1)!!)
@@ -1873,7 +1873,7 @@ export fn c_source_layouts(out: *u8, c: *Checker) {
 
     seen := bitcast([*]u8, calloc(u64(t.count), 1)!!)
     reached := bitcast([*]u8, calloc(u64(d.count), 1)!!)
-    stack := bitcast([*]u32, malloc(u64(t.count) *% mem.size_of(u32))!!)
+    stack := bitcast([*]u32, malloc(u64(t.count) * mem.size_of(u32))!!)
 
     depth: u32 = 0
     {
@@ -1894,7 +1894,7 @@ export fn c_source_layouts(out: *u8, c: *Checker) {
         }
     }
     while depth != 0 {
-        depth -%= 1
+        depth -= 1
         type := stack[depth]
         kind := t.kinds[type]
         if kind == TYPE_POINTER or kind == TYPE_OPTIONAL or kind == TYPE_MANY or kind == TYPE_SLICE or kind == TYPE_ARRAY {

@@ -188,9 +188,9 @@ fn jit_grow(p: ?[*]u8, cap: *u32, need: u32, size: u64) -> ?[*]u8 {
 
 @noinline fn open_symbol(e: *Emit, decl: u32, flags: u32, rows: u32) {
     s := e.symfile!!
-    s.symbols = bitcast(?[*]Symbol, jit_grow(bitcast(?[*]u8, s.symbols), &s.symbols_cap, s.nsymbols +% 1, mem.size_of(Symbol)))
+    s.symbols = bitcast(?[*]Symbol, jit_grow(bitcast(?[*]u8, s.symbols), &s.symbols_cap, s.nsymbols + 1, mem.size_of(Symbol)))
     s.frames = jit_grow(s.frames, &s.frames_cap, s.nframes + FRAME_BYTES_PER_SYMBOL, 1)
-    s.rows = bitcast(?[*]SymbolRow, jit_grow(bitcast(?[*]u8, s.rows), &s.rows_cap, s.nrows +% rows, mem.size_of(SymbolRow)))
+    s.rows = bitcast(?[*]SymbolRow, jit_grow(bitcast(?[*]u8, s.rows), &s.rows_cap, s.nrows + rows, mem.size_of(SymbolRow)))
     e.row_offset = 0xFFFFFFFF
     e.nsites = 0
     s.symbols!![s.nsymbols] = Symbol.{
@@ -207,14 +207,14 @@ fn jit_grow(p: ?[*]u8, cap: *u32, need: u32, size: u64) -> ?[*]u8 {
     s.nsymbols += 1
     sym.low = (e.base + low) * CODE_BYTES
     sym.high = (e.base + high) * CODE_BYTES
-    sym.nrows = s.nrows -% sym.first_row
-    sym.nframe = s.nframes -% sym.first_frame
+    sym.nrows = s.nrows - sym.first_row
+    sym.nframe = s.nframes - sym.first_frame
 }
 
 fn mark_row(e: *Emit, token: u32) {
     s := e.symfile!!
     offset := (e.base + here(&e.as)) * CODE_BYTES
-    n := s.nrows -% (if offset == e.row_offset then u32(1) else u32(0))
+    n := s.nrows - (if offset == e.row_offset then u32(1) else u32(0))
     assert(n < s.rows_cap)
     s.rows!![n] = SymbolRow.{ .offset = offset, .token = token }
     s.nrows = n + 1
@@ -225,16 +225,16 @@ fn mark_row(e: *Emit, token: u32) {
     kinds := kinds_in
     s := e.symfile!!
     first := s.symbols!![s.nsymbols].first_row
-    token := if s.nrows > first then s.rows!![s.nrows -% 1].token else NO_LINE
+    token := if s.nrows > first then s.rows!![s.nrows - 1].token else NO_LINE
 
-    e.sites = bitcast(?[*]TrapSite, jit_grow(bitcast(?[*]u8, e.sites), &e.sites_cap, e.nsites +% NTRAPS, mem.size_of(TrapSite)))
+    e.sites = bitcast(?[*]TrapSite, jit_grow(bitcast(?[*]u8, e.sites), &e.sites_cap, e.nsites + NTRAPS, mem.size_of(TrapSite)))
     at := e.sites!! + e.nsites
     while kinds != 0 {
         k := bitcast(u32, i32(bits.trailing_zeros(kinds)))
         at[0] = TrapSite.{ .fixups = e.traps[k], .token = token, .kind = u8(k & 255) }
         at += 1
         e.traps[k] = 0
-        kinds &= kinds -% 1
+        kinds &= kinds - 1
     }
     e.nsites = u32(bitcast(u64, (bitcast(int, at) - bitcast(int, e.sites)) / mem.size_of(TrapSite)) & 0xFFFFFFFF)
 }
@@ -255,7 +255,7 @@ fn mark_row(e: *Emit, token: u32) {
     }
 
     s := e.symfile!!
-    s.rows = bitcast(?[*]SymbolRow, jit_grow(bitcast(?[*]u8, s.rows), &s.rows_cap, s.nrows +% 1 +% e.nsites, mem.size_of(SymbolRow)))
+    s.rows = bitcast(?[*]SymbolRow, jit_grow(bitcast(?[*]u8, s.rows), &s.rows_cap, s.nrows + 1 + e.nsites, mem.size_of(SymbolRow)))
     mark_row(e, NO_LINE)
 }
 
@@ -303,7 +303,7 @@ fn frame_uleb(f: *Cfa, v_in: u32) {
 }
 
 fn frame_advance(f: *Cfa, to: u32) {
-    delta := to -% f.code
+    delta := to - f.code
     f.code = to
     if delta == 0 {
         return
@@ -320,7 +320,7 @@ fn frame_advance(f: *Cfa, to: u32) {
     } else {
         frame_byte(f, DW_CFA_advance_loc4)
         for k in u32(0)..4 {
-            frame_byte(f, delta >> (8 *% k) & 255)
+            frame_byte(f, delta >> (8 * k) & 255)
         }
     }
 }
@@ -432,21 +432,21 @@ fn type_info(c: *Checker, type: u32) -> u8 {
 
 fn operand_info(e: *Emit, x: u32) -> u8 {
     if x & IR_CONST != 0 {
-        return e.info[e.ir.consts[e.fn.first_const +% x & ~u32(IR_CONST)].type]
+        return e.info[e.ir.consts[e.fn.first_const + x & ~u32(IR_CONST)].type]
     }
     return e.vinfo[x]
 }
 
 fn jit_constant_bits(e: *Emit, x: u32) -> u64 {
-    return e.ir.consts[e.fn.first_const +% x & ~u32(IR_CONST)].bits
+    return e.ir.consts[e.fn.first_const + x & ~u32(IR_CONST)].bits
 }
 
 fn constant_high(e: *Emit, x: u32) -> u64 {
-    return e.ir.consts[e.fn.first_const +% x & ~u32(IR_CONST) +% 1].bits
+    return e.ir.consts[e.fn.first_const + x & ~u32(IR_CONST) + 1].bits
 }
 
 fn add_fixup(as: *Assembler, list: *u32) {
-    as.fixups = bitcast(?[*]Fixup, jit_grow(bitcast(?[*]u8, as.fixups), &as.fixups_cap, as.nfixups +% 1, mem.size_of(Fixup)))
+    as.fixups = bitcast(?[*]Fixup, jit_grow(bitcast(?[*]u8, as.fixups), &as.fixups_cap, as.nfixups + 1, mem.size_of(Fixup)))
     as.fixups!![as.nfixups] = Fixup.{ .at = here(as), .next = list.* }
     list.* = as.nfixups
     as.nfixups += 1
@@ -468,7 +468,7 @@ fn patch(as: *Assembler, list: u32, target: u32) {
 
 fn new_spill(e: *Emit) -> u32 {
     if e.nspill_free != 0 {
-        e.nspill_free -%= 1
+        e.nspill_free -= 1
         return e.spill_free!![e.nspill_free]
     }
     offset := e.locals + e.spill_top
@@ -482,7 +482,7 @@ fn new_spill(e: *Emit) -> u32 {
 fn free_holder(e: *Emit, h: u32) {
     e.holders[h] = NO_VALUE
     if h >= 32 {
-        bit := u32(1) << (h -% 32)
+        bit := u32(1) << (h - 32)
         (if bit & CALLEE_FLOAT != 0 then &e.free_callee_float else &e.free_float).* |= bit
     } else {
         bit := u32(1) << h
@@ -502,11 +502,11 @@ fn spill_reg(e: *Emit, h: u32) {
 fn spill_holders(e: *Emit, used_in: u32, base: u32) {
     used := used_in
     while used != 0 {
-        h := base +% bitcast(u32, i32(bits.trailing_zeros(used)))
+        h := base + bitcast(u32, i32(bits.trailing_zeros(used)))
         if e.holders[h] != NO_VALUE {
             spill_reg(e, h)
         }
-        used &= used -% 1
+        used &= used - 1
     }
 }
 
@@ -522,7 +522,7 @@ fn spill_all(e: *Emit) {
         k: u32 = 0
         while k < e.naliases {
             v := e.aliases[k]
-            h := u32(e.regs[v]) -% ALIAS
+            h := u32(e.regs[v]) - ALIAS
             offset := new_spill(e)
             store_spill(&e.as, h, offset)
             e.regs[v] = NO_REG
@@ -574,13 +574,13 @@ fn add_alias(e: *Emit, v: u32, h: u32, info: u8) {
     e.alias_at[v] = e.naliases
     e.aliases[e.naliases] = v
     e.naliases += 1
-    e.regs[v] = u8((ALIAS +% h) & 255)
+    e.regs[v] = u8((ALIAS + h) & 255)
     e.vinfo[v] = info
 }
 
 fn drop_alias(e: *Emit, k: u32) {
     assert(k < e.naliases)
-    e.naliases -%= 1
+    e.naliases -= 1
     last := e.aliases[e.naliases]
     e.aliases[k] = last
     e.alias_at[last] = k
@@ -610,7 +610,7 @@ fn aliased(e: *Emit, h: u32) -> bool {
                 same += if fl then u32(1) else u32(0)
             } else if t & INFO_MEMORY != 0 {
                 regs := check_struct_regs(e.c, e.ir.types[e.fn.first + args[j]])
-                same +%= if (if regs & REGS_FLOAT != 0 then 1 else 0) == (if fl then 1 else 0) then regs & REGS_COUNT else 0
+                same += if (if regs & REGS_FLOAT != 0 then 1 else 0) == (if fl then 1 else 0) then regs & REGS_COUNT else 0
             } else {
                 same += if (if jit_is_float(t) then i32(1) else i32(0)) == (if fl then i32(1) else i32(0)) then u32(1) else u32(0)
             }
@@ -680,7 +680,7 @@ fn take_over(e: *Emit, from: u32, v: u32, info: u8) -> u32 {
         k := e.alias_at[from]
         e.aliases[k] = v
         e.alias_at[v] = k
-        return (u32(h) -% ALIAS) & 31
+        return (u32(h) - ALIAS) & 31
     }
     e.holders[h] = v
     return u32(h) & 31
@@ -692,7 +692,7 @@ fn release(e: *Emit, x: u32) {
     }
     h := e.regs[x]
     if h == NO_REG {
-        e.spill_free = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.spill_free), &e.spill_free_cap, e.nspill_free +% 1, mem.size_of(u32)))
+        e.spill_free = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.spill_free), &e.spill_free_cap, e.nspill_free + 1, mem.size_of(u32)))
         e.spill_free!![e.nspill_free] = e.spills[x]
         e.nspill_free += 1
         return
@@ -721,20 +721,20 @@ fn release(e: *Emit, x: u32) {
                 break next395
             }
             to := bitcast(u32, i32(bits.trailing_zeros(callee.*)))
-            callee.* &= callee.* -% 1
+            callee.* &= callee.* - 1
             (if fl then &e.saved_float else &e.saved_int).* |= u32(1) << to
             move_reg(&e.as, to, reg, fl)
             free_holder(e, base + reg)
             e.holders[base + to] = v
-            e.regs[v] = u8((base +% to) & 255)
+            e.regs[v] = u8((base + to) & 255)
         }
-        used &= used -% 1
+        used &= used - 1
     }
 }
 
 fn jit_materialize(e: *Emit, k: u32) {
     v := e.aliases[k]
-    h := u32(e.regs[v]) -% ALIAS
+    h := u32(e.regs[v]) - ALIAS
     drop_alias(e, k)
     r := alloc(e, v, e.vinfo[v])
     move_reg(&e.as, r, h & 31, h >= 32)
@@ -744,7 +744,7 @@ fn find_open(e: *Emit, target: u32) -> ?*Open {
     {
         k := e.nopen
         while k > 0 {
-            k -%= 1
+            k -= 1
             if e.open!![k].target == target {
                 return &e.open!![k]
             }
@@ -767,7 +767,7 @@ fn arm_end(e: *Emit, i: u32) -> u32 {
                 if depth == 0 {
                     return k
                 }
-                depth -%= 1
+                depth -= 1
             } else if kind == .else and depth == 0 {
                 return k
             }
@@ -794,7 +794,7 @@ fn result_reg(e: *Emit, v: u32, fl: bool) -> u8 {
 fn collect_pins(e: *Emit, first: u32, counted: [*]u32, assignable: [*]u32) {
     slots := e.slots
     n := e.fn.nslots
-    e.pins = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.pins), &e.pins_cap, 2 *% n +% 1, mem.size_of(u32)))
+    e.pins = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.pins), &e.pins_cap, 2 * n + 1, mem.size_of(u32)))
     lists: [2]?[*]u32 = .[e.pins, e.pins!! + n]
     assignable[1] = 0
     assignable[0] = assignable[1]
@@ -806,7 +806,7 @@ fn collect_pins(e: *Emit, first: u32, counted: [*]u32, assignable: [*]u32) {
         fl := if (if jit_is_float(info) then i32(1) else i32(0)) != 0 then u32(1) else u32(0)
         counts := (if w != 0 then u32(1) else u32(0)) & (if w != WEIGHT_ADDRESSED then u32(1) else u32(0)) & (if i32(info) & INFO_MEMORY == 0 then u32(1) else u32(0)) & (if u32(e.slot_regs!![s]) == NO_REG then u32(1) else u32(0))
         lists[fl]!![assignable[fl]] = s
-        assignable[fl] +%= counts & (if i32(info) & INFO_UNSUPPORTED == 0 then u32(1) else u32(0))
+        assignable[fl] += counts & (if i32(info) & INFO_UNSUPPORTED == 0 then u32(1) else u32(0))
         counted[fl] += counts
     }
 }
@@ -818,12 +818,12 @@ fn pin_in_order(e: *Emit, fl: bool, list: ?[*]u32, n: u32, cheap_in: u32, callee
     for k in 0..n {
         s := list!![k]
         if cheap != 0 {
-            e.slot_regs!![s] = u8((base +% bitcast(u32, i32(bits.trailing_zeros(cheap)))) & 255)
-            cheap &= cheap -% 1
+            e.slot_regs!![s] = u8((base + bitcast(u32, i32(bits.trailing_zeros(cheap)))) & 255)
+            cheap &= cheap - 1
         } else if e.slots[s].weight >= 2 {
             r := bitcast(u32, i32(bits.trailing_zeros(callee)))
-            callee &= callee -% 1
-            e.slot_regs!![s] = u8((base +% r) & 255)
+            callee &= callee - 1
+            e.slot_regs!![s] = u8((base + r) & 255)
             (if fl then &e.saved_float else &e.saved_int).* |= u32(1) << r
         }
     }
@@ -837,7 +837,7 @@ fn pin_by_weight(e: *Emit, fl: bool, list: ?[*]u32, n: u32, cheap: u32, callee: 
     for k in 0..n {
         s := list!![k]
         w := slots[s].weight
-        if ntop == room and w <= slots[top[room -% 1]].weight {
+        if ntop == room and w <= slots[top[room - 1]].weight {
             continue
         }
         at: u32 = undefined
@@ -845,11 +845,11 @@ fn pin_by_weight(e: *Emit, fl: bool, list: ?[*]u32, n: u32, cheap: u32, callee: 
             at = ntop
             ntop += 1
         } else {
-            at = room -% 1
+            at = room - 1
         }
-        while at > 0 and slots[top[at -% 1]].weight < w {
-            top[at] = top[at -% 1]
-            at -%= 1
+        while at > 0 and slots[top[at - 1]].weight < w {
+            top[at] = top[at - 1]
+            at -= 1
         }
         top[at] = s
     }
@@ -963,7 +963,7 @@ fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
 }
 
 fn release_home(e: *Emit, home: u32) {
-    e.homes = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.homes), &e.homes_cap, e.nhomes +% 1, mem.size_of(u32)))
+    e.homes = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.homes), &e.homes_cap, e.nhomes + 1, mem.size_of(u32)))
     e.homes!![e.nhomes] = home
     e.nhomes += 1
 }
@@ -1016,8 +1016,8 @@ fn reads_lanes_next(e: *Emit, v: u32) -> bool {
 }
 
 fn carve_home(e: *Emit, bytes: u32) -> u32 {
-    offset := (e.locals +% e.spill_top +% 15) & ~u32(15)
-    e.spill_top = offset +% bytes -% e.locals
+    offset := (e.locals + e.spill_top + 15) & ~u32(15)
+    e.spill_top = offset + bytes - e.locals
     if e.spill_top > e.spill_max {
         e.spill_max = e.spill_top
     }
@@ -1026,7 +1026,7 @@ fn carve_home(e: *Emit, bytes: u32) -> u32 {
 
 fn new_home(e: *Emit) -> u32 {
     if e.nhomes != 0 {
-        e.nhomes -%= 1
+        e.nhomes -= 1
         return e.homes!![e.nhomes]
     }
     return carve_home(e, 16)
@@ -1034,7 +1034,7 @@ fn new_home(e: *Emit) -> u32 {
 
 fn new_home64(e: *Emit) -> u32 {
     if e.nhomes64 != 0 {
-        e.nhomes64 -%= 1
+        e.nhomes64 -= 1
         return e.homes64!![e.nhomes64]
     }
     return carve_home(e, 64)
@@ -1044,7 +1044,7 @@ fn release_quarters(e: *Emit, x: u32) {
     if x & IR_CONST != 0 {
         return
     }
-    e.homes64 = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.homes64), &e.homes64_cap, e.nhomes64 +% 1, mem.size_of(u32)))
+    e.homes64 = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.homes64), &e.homes64_cap, e.nhomes64 + 1, mem.size_of(u32)))
     e.homes64!![e.nhomes64] = e.spills[x]
     e.nhomes64 += 1
 }
@@ -1061,12 +1061,12 @@ fn transfer_home(e: *Emit) -> u32 {
 }
 
 fn start_arm(e: *Emit, i: u32) {
-    o := &e.open!![e.nopen -% 1]
-    before := e.ir.kinds[e.fn.first +% i -% 1]
+    o := &e.open!![e.nopen - 1]
+    before := e.ir.kinds[e.fn.first + i - 1]
     if before != .ret and before != .exit and before != .repeat {
         jump_later(&e.as, &o.ends)
     }
-    e.arm_at = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.arm_at), &e.arms_cap, e.narms +% 1, mem.size_of(u32)))
+    e.arm_at = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.arm_at), &e.arms_cap, e.narms + 1, mem.size_of(u32)))
     narms_old := e.narms
     e.narms += 1
     e.arm_at!![narms_old] = here(&e.as)
@@ -1102,7 +1102,7 @@ fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
     assert(e.free_int & (u32(1) << r) != 0)
     e.free_int &= ~(u32(1) << r)
     e.holders[r] = i + 1
-    e.regs[i +% 1] = u8(r & 255)
+    e.regs[i + 1] = u8(r & 255)
     e.vinfo[i + 1] = e.info[e.ir.types[e.fn.first + i + 1]]
 }
 
@@ -1110,7 +1110,7 @@ fn store_pinned(e: *Emit, h: u8, type: u32, b: u32) {
     {
         k := e.naliases
         while k > 0 {
-            k -%= 1
+            k -= 1
             v := e.aliases[k]
             if v != b and e.regs[v] == ALIAS + u32(h) {
                 jit_materialize(e, k)
@@ -1133,7 +1133,7 @@ fn lay_out_frame(e: *Emit) {
     fn_ := e.fn
     slots := e.slots
     e.slot_offsets = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.slot_offsets), &e.slot_offsets_cap, fn_.nslots, mem.size_of(u32)))
-    e.pins = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.pins), &e.pins_cap, 2 *% fn_.nslots +% 1, mem.size_of(u32)))
+    e.pins = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.pins), &e.pins_cap, 2 * fn_.nslots + 1, mem.size_of(u32)))
     memory := e.pins
     aligns := e.pins!! + fn_.nslots
     counts: [5]u32 = .[0, 0, 0, 0, 0]
@@ -1148,17 +1148,17 @@ fn lay_out_frame(e: *Emit) {
             stack := (if u32(e.slot_regs!![s]) == NO_REG then u32(1) else u32(0)) & (if slots[s].weight != 0 then u32(1) else u32(0))
             in_memory := if i32(info) & INFO_MEMORY != 0 then u32(1) else u32(0)
             memory!![nmemory] = s
-            nmemory +%= stack & in_memory
-            counts[if stack & (if in_memory == 0 then 1 else 0) != 0 then info & INFO_SCALE else 4] +%= 1
+            nmemory += stack & in_memory
+            counts[if stack & (if in_memory == 0 then 1 else 0) != 0 then info & INFO_SCALE else 4] += 1
             s += 1
         }
     }
     bases: [5]u32 = undefined
     offset := outgoing_bytes(e)
     for k in u32(0)..4 {
-        offset = (offset +% u32(1) << k -% 1) & ~(u32(1) << k -% 1)
+        offset = (offset + u32(1) << k - 1) & ~(u32(1) << k - 1)
         bases[k] = offset
-        offset +%= counts[k] << k
+        offset += counts[k] << k
     }
     bases[4] = 0
     for s in u32(0)..fn_.nslots {
@@ -1166,7 +1166,7 @@ fn lay_out_frame(e: *Emit) {
         stack := (if u32(e.slot_regs!![s]) == NO_REG then u32(1) else u32(0)) & (if slots[s].weight != 0 then u32(1) else u32(0)) & (if i32(info) & INFO_MEMORY == 0 then u32(1) else u32(0))
         k := bitcast(u32, if stack != 0 then i32(info) & INFO_SCALE else 4)
         e.slot_offsets!![s] = bases[k]
-        bases[k] +%= if k < 4 then u32(1) << k else 0
+        bases[k] += if k < 4 then u32(1) << k else 0
     }
 
     for m in 0..nmemory {
@@ -1180,21 +1180,21 @@ fn lay_out_frame(e: *Emit) {
                     continue
                 }
                 type := slots[memory!![m]].type
-                offset = (offset +% align -% 1) & ~(align -% 1)
+                offset = (offset + align - 1) & ~(align - 1)
                 size := check_type_size(e.c, type)
-                if size >= u64(FRAME_LIMIT -% offset) {
+                if offset >= FRAME_LIMIT or size >= u64(FRAME_LIMIT - offset) {
                     e.as.error = "a function's frame is larger than 16 MB"
                     return
                 }
                 e.slot_offsets!![memory!![m]] = offset
-                offset +%= u32(size & 0xFFFFFFFF)
+                offset += u32(size & 0xFFFFFFFF)
             }
             align /= 2
         }
     }
 
-    offset = (offset +% 7) & ~u32(7)
-    if fn_.copies >= FRAME_LIMIT -% offset {
+    offset = (offset + 7) & ~u32(7)
+    if offset >= FRAME_LIMIT or fn_.copies >= FRAME_LIMIT - offset {
         e.as.error = "a function's frame is larger than 16 MB"
         return
     }
@@ -1240,11 +1240,11 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
     _ = memset(bitcast(?[*]u8, e.holders[0..].ptr), 255, mem.size_of([64]u32))
     if fn_.count > e.values_cap {
         e.values_cap = fn_.count * 2
-        e.regs = bitcast([*]u8, realloc(bitcast(?[*]u8, e.regs), u64(e.values_cap) *% mem.size_of(u8))!!)
-        e.spills = bitcast([*]u32, realloc(bitcast(?[*]u8, e.spills), u64(e.values_cap) *% mem.size_of(u32))!!)
-        e.vinfo = bitcast([*]u8, realloc(bitcast(?[*]u8, e.vinfo), u64(e.values_cap) *% mem.size_of(u8))!!)
-        e.aliases = bitcast([*]u32, realloc(bitcast(?[*]u8, e.aliases), u64(e.values_cap) *% mem.size_of(u32))!!)
-        e.alias_at = bitcast([*]u32, realloc(bitcast(?[*]u8, e.alias_at), u64(e.values_cap) *% mem.size_of(u32))!!)
+        e.regs = bitcast([*]u8, realloc(bitcast(?[*]u8, e.regs), u64(e.values_cap) * mem.size_of(u8))!!)
+        e.spills = bitcast([*]u32, realloc(bitcast(?[*]u8, e.spills), u64(e.values_cap) * mem.size_of(u32))!!)
+        e.vinfo = bitcast([*]u8, realloc(bitcast(?[*]u8, e.vinfo), u64(e.values_cap) * mem.size_of(u8))!!)
+        e.aliases = bitcast([*]u32, realloc(bitcast(?[*]u8, e.aliases), u64(e.values_cap) * mem.size_of(u32))!!)
+        e.alias_at = bitcast([*]u32, realloc(bitcast(?[*]u8, e.alias_at), u64(e.values_cap) * mem.size_of(u32))!!)
     }
     _ = memset(bitcast(?[*]u8, e.regs), NO_REG, u64(fn_.count))
     if e.symfile != nil {
@@ -1422,7 +1422,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 }
                 .block, .loop, .if => {
                     {
-                        e.open = bitcast(?[*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen +% 1, mem.size_of(Open)))
+                        e.open = bitcast(?[*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen + 1, mem.size_of(Open)))
                         if kind == .if and a & IR_CONST != 0 {
                             assert(type == TYPE_ID_NONE)
                             if jit_constant_bits(e, a) != 0 {
@@ -1469,9 +1469,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 }
                 .else => {
                     {
-                        o := &e.open!![e.nopen -% 1]
+                        o := &e.open!![e.nopen - 1]
                         if o.dead_else {
-                            e.nopen -%= 1
+                            e.nopen -= 1
                             i = arm_end(e, i)
                             break sw486
                         }
@@ -1488,7 +1488,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 }
                 .end => {
                     {
-                        e.nopen -%= 1
+                        e.nopen -= 1
                         o := e.open!![e.nopen]
                         if type != TYPE_ID_NONE {
                             fl := jit_is_float(e.info[type])
@@ -1522,7 +1522,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         if type != TYPE_ID_NONE {
                             hand_over(e, o!!, type, b)
                         }
-                        falls := i +% 1 < fn_.count and ir.kinds[first +% i +% 1] == .end and o == &e.open!![e.nopen -% 1]
+                        falls := i + 1 < fn_.count and ir.kinds[first + i + 1] == .end and o == &e.open!![e.nopen - 1]
                         if !falls {
                             jump_later(&e.as, &o!!.ends)
                         }
@@ -1564,7 +1564,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
         i += 1
     }
 
-    if fn_.count == 0 or ir.kinds[fn_.first +% fn_.count -% 1] != .ret {
+    if fn_.count == 0 or ir.kinds[fn_.first + fn_.count - 1] != .ret {
         jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
     }
     return finish_function(e, code)
@@ -1613,7 +1613,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     start := code_start(n)
     used: u64 = 0
 
-    info := bitcast([*]u8, malloc(2 *% u64(c.types.count))!!)
+    info := bitcast([*]u8, malloc(2 * u64(c.types.count))!!)
     {
         t: u32 = 0
         while t < c.types.count {
@@ -1627,7 +1627,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         .as = Assembler.{
             .code = start,
             .at = start,
-            .fixups = bitcast(?[*]Fixup, malloc(16 *% mem.size_of(Fixup))),
+            .fixups = bitcast(?[*]Fixup, malloc(16 * mem.size_of(Fixup))),
             .fixups_cap = 16,
         },
         .c = c,
@@ -1635,49 +1635,49 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         .fn = &ir.funcs[0],
         .info = info,
         .classes = info + c.types.count,
-        .plan_at = bitcast([*]u32, malloc(u64(c.types.count) *% mem.size_of(u32))!!),
+        .plan_at = bitcast([*]u32, malloc(u64(c.types.count) * mem.size_of(u32))!!),
         .data = n.data,
         .globals = n.globals,
-        .regs = bitcast([*]u8, malloc(16 *% mem.size_of(u8))!!),
-        .vinfo = bitcast([*]u8, malloc(16 *% mem.size_of(u8))!!),
-        .spills = bitcast([*]u32, malloc(16 *% mem.size_of(u32))!!),
+        .regs = bitcast([*]u8, malloc(16 * mem.size_of(u8))!!),
+        .vinfo = bitcast([*]u8, malloc(16 * mem.size_of(u8))!!),
+        .spills = bitcast([*]u32, malloc(16 * mem.size_of(u32))!!),
         .values_cap = 16,
-        .slot_regs = bitcast(?[*]u8, malloc(16 *% mem.size_of(u8))),
+        .slot_regs = bitcast(?[*]u8, malloc(16 * mem.size_of(u8))),
         .slot_regs_cap = 16,
-        .aliases = bitcast([*]u32, malloc(16 *% mem.size_of(u32))!!),
-        .alias_at = bitcast([*]u32, malloc(16 *% mem.size_of(u32))!!),
-        .spill_free = bitcast(?[*]u32, malloc(16 *% mem.size_of(u32))),
+        .aliases = bitcast([*]u32, malloc(16 * mem.size_of(u32))!!),
+        .alias_at = bitcast([*]u32, malloc(16 * mem.size_of(u32))!!),
+        .spill_free = bitcast(?[*]u32, malloc(16 * mem.size_of(u32))),
         .spill_free_cap = 16,
-        .slot_offsets = bitcast(?[*]u32, malloc(16 *% mem.size_of(u32))),
+        .slot_offsets = bitcast(?[*]u32, malloc(16 * mem.size_of(u32))),
         .slot_offsets_cap = 16,
-        .pins = bitcast(?[*]u32, malloc(16 *% mem.size_of(u32))),
+        .pins = bitcast(?[*]u32, malloc(16 * mem.size_of(u32))),
         .pins_cap = 16,
         .slots = ir.code.slots,
-        .retyped = bitcast(?[*]IrSlot, malloc(16 *% mem.size_of(IrSlot))),
+        .retyped = bitcast(?[*]IrSlot, malloc(16 * mem.size_of(IrSlot))),
         .retyped_cap = 16,
         .place = if convention == CONVENTION_APPLE then PLACE_APPLE else 0,
-        .open = bitcast(?[*]Open, malloc(16 *% mem.size_of(Open))),
+        .open = bitcast(?[*]Open, malloc(16 * mem.size_of(Open))),
         .open_cap = 16,
-        .branches = bitcast(?[*]Branch, malloc(16 *% mem.size_of(Branch))),
+        .branches = bitcast(?[*]Branch, malloc(16 * mem.size_of(Branch))),
         .branches_cap = 16,
-        .arm_at = bitcast(?[*]u32, malloc(16 *% mem.size_of(u32))),
+        .arm_at = bitcast(?[*]u32, malloc(16 * mem.size_of(u32))),
         .arms_cap = 16,
-        .ranges = bitcast(?[*]Range, malloc(16 *% mem.size_of(Range))),
+        .ranges = bitcast(?[*]Range, malloc(16 * mem.size_of(Range))),
         .ranges_cap = 16,
-        .homes = bitcast(?[*]u32, malloc(16 *% mem.size_of(u32))),
+        .homes = bitcast(?[*]u32, malloc(16 * mem.size_of(u32))),
         .homes_cap = 16,
-        .homes64 = bitcast(?[*]u32, malloc(16 *% mem.size_of(u32))),
+        .homes64 = bitcast(?[*]u32, malloc(16 * mem.size_of(u32))),
         .homes64_cap = 16,
         .features = if flags & JIT_BASELINE != 0 then 0 else cpu_features(),
     }
-    _ = memset(bitcast(?[*]u8, e.plan_at), 255, u64(c.types.count) *% mem.size_of(u32))
+    _ = memset(bitcast(?[*]u8, e.plan_at), 255, u64(c.types.count) * mem.size_of(u32))
     symfile := Symfile.{}
     e.symfile = if flags & (JIT_DEBUGGER | JIT_PERF_MAP) != 0 then &symfile else nil
     e.debugger = flags & JIT_DEBUGGER != 0
     if e.debugger {
-        symfile.homes = bitcast(?[*]u32, malloc(u64(ir.code.nslots) *% mem.size_of(u32) +% 1))
+        symfile.homes = bitcast(?[*]u32, malloc(u64(ir.code.nslots) * mem.size_of(u32) + 1))
     }
-    adapters := bitcast([*]u64, malloc(u64(ir.ncallbacks) *% mem.size_of(u64))!!)
+    adapters := bitcast([*]u64, malloc(u64(ir.ncallbacks) * mem.size_of(u64))!!)
     {
         k: u32 = 0
         while k < ir.ncallbacks and e.as.error == nil {
@@ -1686,8 +1686,8 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
                 if c.decls.bodies[decl] == NO_BODY {
                     break next491
                 }
-                aligned := (used +% FUNCTION_ALIGN -% 1) & ~u64(FUNCTION_ALIGN -% 1)
-                _ = memset(bitcast(?[*]u8, start!! + used), CODE_PAD, (aligned -% used) *% CODE_BYTES)
+                aligned := (used + FUNCTION_ALIGN - 1) & ~u64(FUNCTION_ALIGN - 1)
+                _ = memset(bitcast(?[*]u8, start!! + used), CODE_PAD, (aligned - used) * CODE_BYTES)
                 used = aligned
                 e.as.at = start!! + used
                 e.as.code = e.as.at
@@ -1711,8 +1711,8 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         f: u32 = 0
         while f < ir.nfuncs and e.as.error == nil {
             fn_ := &ir.funcs[f]
-            aligned := (used +% FUNCTION_ALIGN -% 1) & ~u64(FUNCTION_ALIGN -% 1)
-            _ = memset(bitcast(?[*]u8, start!! + used), CODE_PAD, (aligned -% used) *% CODE_BYTES)
+            aligned := (used + FUNCTION_ALIGN - 1) & ~u64(FUNCTION_ALIGN - 1)
+            _ = memset(bitcast(?[*]u8, start!! + used), CODE_PAD, (aligned - used) * CODE_BYTES)
             used = aligned
             at := start!! + used
             e.base = u32(used & 0xFFFFFFFF)

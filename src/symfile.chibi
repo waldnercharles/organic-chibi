@@ -250,18 +250,18 @@ fn bytes_patch32(b: *Bytes, at: u64, v: u64) {
 }
 
 fn line_row(b: *Bytes, at: *u32, line: *u32, to: u32, to_line: u32) {
-    step := to -% at.*
+    step := to - at.*
     delta := int(to_line) - int(line.*)
     if delta + LINE_BIAS < 0 or delta + LINE_BIAS >= LINE_RANGE {
         bytes_u8(b, DW_LNS_advance_line)
         bytes_sleb(b, delta)
         delta = 0
     }
-    op := bitcast(u64, delta + LINE_BIAS) +% u64(LINE_RANGE) *% u64(step) +% OPCODE_BASE
+    op := bitcast(u64, delta + LINE_BIAS) + u64(LINE_RANGE) * u64(step) + OPCODE_BASE
     if op > 255 {
         bytes_u8(b, DW_LNS_advance_pc)
         bytes_uleb(b, u64(step))
-        op = bitcast(u64, delta + LINE_BIAS) +% OPCODE_BASE
+        op = bitcast(u64, delta + LINE_BIAS) + OPCODE_BASE
     }
     bytes_u8(b, u32(op & 0xFFFFFFFF))
     at.* = to
@@ -277,7 +277,7 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
     bytes_u8(b, u32(t.code_align))
     bytes_u8(b, 1)
     bytes_u8(b, 1)
-    bytes_u8(b, 256 -% LINE_BIAS)
+    bytes_u8(b, 256 - LINE_BIAS)
     bytes_u8(b, LINE_RANGE)
     bytes_u8(b, OPCODE_BASE)
     _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, opcode_lengths[0..].ptr), mem.size_of([12]u8))
@@ -294,7 +294,7 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
         }
     }
     bytes_u8(b, 0)
-    bytes_patch32(b, header, b.count -% header -% 4)
+    bytes_patch32(b, header, b.count - header - 4)
 
     starts := bitcast([*]LineStarts, calloc(u64(c.nfiles), mem.size_of(LineStarts))!!)
     align := u32(t.code_align)
@@ -334,16 +334,16 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
                         if any and l == line {
                             break next354
                         }
-                        line_row(b, &at, &line, (rows[r].offset -% sym.low) / align, l)
+                        line_row(b, &at, &line, (rows[r].offset - sym.low) / align, l)
                         any = true
                     }
                     r += 1
                 }
             }
-            end := (sym.high -% sym.low) / align
+            end := (sym.high - sym.low) / align
             if end > at {
                 bytes_u8(b, DW_LNS_advance_pc)
-                bytes_uleb(b, u64(end -% at))
+                bytes_uleb(b, u64(end - at))
             }
             bytes_u8(b, 0)
             bytes_u8(b, 1)
@@ -359,7 +359,7 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
         }
     }
     free(bitcast(?[*]u8, starts))
-    bytes_patch32(b, start, b.count -% start -% 4)
+    bytes_patch32(b, start, b.count - start - 4)
 }
 
 fn die_of(d: *TypeDies, key: u32) -> *u32 {
@@ -376,7 +376,7 @@ fn put_type_ref(b: *Bytes, d: *TypeDies, key: u32) {
     }
     if d.nrefs + 2 > d.refs_cap {
         d.refs_cap = (d.nrefs + 2) * 2
-        d.refs = bitcast(?[*]u32, realloc(bitcast(?[*]u8, d.refs), u64(d.refs_cap) *% mem.size_of(u32)))
+        d.refs = bitcast(?[*]u32, realloc(bitcast(?[*]u8, d.refs), u64(d.refs_cap) * mem.size_of(u32)))
     }
     d.refs!![d.nrefs] = u32(b.count & 0xFFFFFFFF)
     d.refs!![d.nrefs + 1] = key
@@ -433,7 +433,7 @@ fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
             bytes_uleb(b, 8)
         }
     }
-    b.at[at] = u8((b.count -% u64(at) -% 1) & 255)
+    b.at[at] = u8((b.count - u64(at) - 1) & 255)
 }
 
 fn put_string(b: *Bytes, c: *Checker, st: *Strings, name: u32) {
@@ -459,7 +459,7 @@ fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slot: *IrSlot, 
 }
 
 fn write_vars(b: *Bytes, s: *Symfile, c: *Checker, d: *TypeDies, st: *Strings, decl: u32, sp: u32) {
-    fn_ := &c.ir.funcs[c.decls.funcs[decl] -% 1]
+    fn_ := &c.ir.funcs[c.decls.funcs[decl] - 1]
     slots := c.ir.code.slots + fn_.first_slot
     homes := s.homes!! + fn_.first_slot
     {
@@ -468,7 +468,7 @@ fn write_vars(b: *Bytes, s: *Symfile, c: *Checker, d: *TypeDies, st: *Strings, d
             next357: {
                 name := slots[k].name
                 node := slots[k].node
-                second := k > 0 and name == slots[k -% 1].name and node == slots[k -% 1].node
+                second := k > 0 and name == slots[k - 1].name and node == slots[k - 1].node
                 if name == 0 or second {
                     break next357
                 }
@@ -646,7 +646,7 @@ fn names_bytes(names: *Names) -> u64 {
 fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
     t := &c.types
     type := key & TYPE_KEY
-    die_of(d, key).* = u32((b.count -% unit) & 0xFFFFFFFF)
+    die_of(d, key).* = u32((b.count - unit) & 0xFFFFFFFF)
     if key & POINTER_KEY != 0 {
         write_pointer(b, d, type)
         return
@@ -723,7 +723,7 @@ fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strin
     {
         f := c.nfiles
         while f > 0 {
-            f -%= 1
+            f -= 1
             if c.files[f].entry {
                 unit_file = f
             }
@@ -735,7 +735,7 @@ fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strin
         .dies = bitcast([*]u32, calloc(u64(ntypes), mem.size_of(u32))!!),
         .pointer_dies = bitcast([*]u32, calloc(u64(ntypes), mem.size_of(u32))!!),
         .base_dies = bitcast([*]u32, calloc(u64(ntypes), mem.size_of(u32))!!),
-        .queue = bitcast([*]u32, malloc(3 *% u64(ntypes) *% mem.size_of(u32))!!),
+        .queue = bitcast([*]u32, malloc(3 * u64(ntypes) * mem.size_of(u32))!!),
         .nqueue = 0,
         .refs = nil,
         .nrefs = 0,
@@ -765,7 +765,7 @@ fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strin
             bytes_uleb(b, u64(c.decls.files[sym.decl] + 1))
             bytes_uleb(b, u64(decl_lines[k]))
             bytes_u64(b, bitcast(u64, code!! + sym.low))
-            bytes_u32(b, sym.high -% sym.low)
+            bytes_u32(b, sym.high - sym.low)
             bytes_u8(b, 1)
             bytes_u8(b, DW_OP_call_frame_cfa)
             if sym.flags & SYMBOL_ADAPTER == 0 {
@@ -796,7 +796,7 @@ fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strin
     free(bitcast(?[*]u8, d.base_dies))
     free(bitcast(?[*]u8, d.queue))
     free(bitcast(?[*]u8, d.refs))
-    bytes_patch32(b, start, b.count -% start -% 4)
+    bytes_patch32(b, start, b.count - start - 4)
 }
 
 fn write_frames(b: *Bytes, s: *Symfile, t: *SymfileTarget, code: ?[*]u8) {
@@ -816,7 +816,7 @@ fn write_frames(b: *Bytes, s: *Symfile, t: *SymfileTarget, code: ?[*]u8) {
         bytes_uleb(b, u64(u32(t.entry_cfa) / 8))
     }
     bytes_align(b, 8)
-    bytes_patch32(b, cie, b.count -% cie -% 4)
+    bytes_patch32(b, cie, b.count - cie - 4)
 
     {
         k: u32 = 0
@@ -826,11 +826,11 @@ fn write_frames(b: *Bytes, s: *Symfile, t: *SymfileTarget, code: ?[*]u8) {
             bytes_u32(b, 0)
             bytes_u32(b, 0)
             bytes_u64(b, bitcast(u64, code!! + sym.low))
-            bytes_u64(b, u64(sym.high -% sym.low))
+            bytes_u64(b, u64(sym.high - sym.low))
             _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, s.frames!! + sym.first_frame), u64(sym.nframe))
             b.count += u64(sym.nframe)
             bytes_align(b, 8)
-            bytes_patch32(b, fde, b.count -% fde -% 4)
+            bytes_patch32(b, fde, b.count - fde - 4)
             k += 1
         }
     }
@@ -873,7 +873,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     }
     cap := 1024 + 2 * names + 2 * paths + u64(s.nsymbols) * BYTES_PER_SYMBOL + u64(s.nrows) * BYTES_PER_ROW + u64(s.nframes) + u64(NSECTIONS) * SECTION_HEADER_BYTES + u64(c.ir.code.nslots) * BYTES_PER_VAR + type_bytes(c) + names_bytes(c.names)
     out := bitcast([*]u8, malloc(cap)!!)
-    decl_lines := bitcast([*]u32, malloc(u64(s.nsymbols) *% mem.size_of(u32) +% 1)!!)
+    decl_lines := bitcast([*]u32, malloc(u64(s.nsymbols) * mem.size_of(u32) + 1)!!)
     b := Bytes.{ .at = out, .count = ELF_HEADER_BYTES }
     offsets: [10]u64 = undefined
     sizes: [10]u64 = undefined
@@ -883,11 +883,11 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     offsets[SECTION_ABBREV] = b.count
     _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, abbrevs[0..].ptr), mem.size_of([195]u8))
     b.count += mem.size_of([195]u8)
-    sizes[SECTION_ABBREV] = b.count -% offsets[SECTION_ABBREV]
+    sizes[SECTION_ABBREV] = b.count - offsets[SECTION_ABBREV]
 
     offsets[SECTION_LINE] = b.count
     write_lines(&b, s, c, t, code, decl_lines)
-    sizes[SECTION_LINE] = b.count -% offsets[SECTION_LINE]
+    sizes[SECTION_LINE] = b.count - offsets[SECTION_LINE]
 
     st := Strings.{
         .at = bitcast([*]u32, calloc(u64(c.names.count), mem.size_of(u32))!!),
@@ -896,7 +896,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     st.text.at[0] = 0
     offsets[SECTION_INFO] = b.count
     write_info(&b, s, c, t, &st, code, code_size, decl_lines, cwd[0..].ptr)
-    sizes[SECTION_INFO] = b.count -% offsets[SECTION_INFO]
+    sizes[SECTION_INFO] = b.count - offsets[SECTION_INFO]
 
     offsets[SECTION_STR] = b.count
     _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, st.text.at), st.text.count)
@@ -908,7 +908,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     bytes_align(&b, 8)
     offsets[SECTION_FRAME] = b.count
     write_frames(&b, s, t, code)
-    sizes[SECTION_FRAME] = b.count -% offsets[SECTION_FRAME]
+    sizes[SECTION_FRAME] = b.count - offsets[SECTION_FRAME]
 
     offsets[SECTION_SYMTAB] = b.count
     _ = memset(bitcast(?[*]u8, b.at + b.count), 0, SYMBOL_BYTES)
@@ -923,7 +923,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
             bytes_u8(&b, 0)
             bytes_u16(&b, SECTION_TEXT)
             bytes_u64(&b, u64(sym.low))
-            bytes_u64(&b, u64(sym.high -% sym.low))
+            bytes_u64(&b, u64(sym.high - sym.low))
             name_at += names_get(c.names, c.decls.names[sym.decl]).len + 1
             if sym.flags & SYMBOL_ADAPTER != 0 {
                 name_at += ADAPTER_SUFFIX_BYTES
@@ -931,7 +931,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
             k += 1
         }
     }
-    sizes[SECTION_SYMTAB] = b.count -% offsets[SECTION_SYMTAB]
+    sizes[SECTION_SYMTAB] = b.count - offsets[SECTION_SYMTAB]
 
     offsets[SECTION_STRTAB] = b.count
     bytes_u8(&b, 0)
@@ -943,15 +943,15 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
             k += 1
         }
     }
-    sizes[SECTION_STRTAB] = b.count -% offsets[SECTION_STRTAB]
+    sizes[SECTION_STRTAB] = b.count - offsets[SECTION_STRTAB]
 
     offsets[SECTION_SHSTRTAB] = b.count
     name_offsets: [10]u32 = undefined
     for k in u32(0)..NSECTIONS {
-        name_offsets[k] = u32((b.count -% offsets[SECTION_SHSTRTAB]) & 0xFFFFFFFF)
+        name_offsets[k] = u32((b.count - offsets[SECTION_SHSTRTAB]) & 0xFFFFFFFF)
         bytes_text(&b, section_names[k], strlen(section_names[k]))
     }
-    sizes[SECTION_SHSTRTAB] = b.count -% offsets[SECTION_SHSTRTAB]
+    sizes[SECTION_SHSTRTAB] = b.count - offsets[SECTION_SHSTRTAB]
 
     bytes_align(&b, 8)
     headers := b.count
@@ -1004,7 +1004,7 @@ export fn symfile_write_perf_map(s: *Symfile, c: *Checker, code: ?[*]u8) -> bool
         while k < s.nsymbols {
             sym := &s.symbols!![k]
             n := names_get(c.names, c.decls.names[sym.decl])
-            _ = fprintf(f, "%llx %x %.*s%s\n", bitcast(u64, code!! + sym.low), sym.high -% sym.low, bitcast(i32, n.len), n.text, if sym.flags & SYMBOL_ADAPTER != 0 then [*]u8(".adapter") else "")
+            _ = fprintf(f, "%llx %x %.*s%s\n", bitcast(u64, code!! + sym.low), sym.high - sym.low, bitcast(i32, n.len), n.text, if sym.flags & SYMBOL_ADAPTER != 0 then [*]u8(".adapter") else "")
             k += 1
         }
     }

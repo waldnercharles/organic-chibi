@@ -2104,6 +2104,53 @@ TEST_CASE(enum_tables)
     return true;
 }
 
+TEST_CASE(extreme_constants)
+{
+    Program p;
+    REQUIRE(build(&p, EXTREMES));
+    catch_traps();
+    int64_t got = 0;
+    REQUIRE(call_i2((I2 *)fn(&p, "x0"), 1, 2, &got) == 0 && got == 3515);
+    REQUIRE(call_i2((I2 *)fn(&p, "x1"), 0, 0, &got) == 0 && got == INT64_MAX);
+    REQUIRE(call_i2((I2 *)fn(&p, "x2"), -1, 5, &got) == 0 && got == 5);
+    REQUIRE(call_i2((I2 *)fn(&p, "x2"), 1, 5, &got) == 0 && got == 4);
+    REQUIRE(call_i2((I2 *)fn(&p, "x2"), 2, 5, &got) == TRAP_RANGE);
+    REQUIRE(call_i2((I2 *)fn(&p, "x3"), INT64_MAX, 5, &got) == 0 && got == 5);
+    REQUIRE(call_i2((I2 *)fn(&p, "x3"), INT64_MIN, 5, &got) == 0 && got == 4);
+    REQUIRE(call_i2((I2 *)fn(&p, "x3"), 0, 5, &got) == TRAP_RANGE);
+    REQUIRE(call_i2((I2 *)fn(&p, "x4"), 7, 9, &got) == 0 && got == 10);
+    REQUIRE(call_i2((I2 *)fn(&p, "x5"), INT64_MIN, 9, &got) == 0 && got == 1);
+    REQUIRE(call_i2((I2 *)fn(&p, "x5"), INT64_MAX, 9, &got) == 0 && got == 2);
+    REQUIRE(call_i2((I2 *)fn(&p, "x5"), -1, 9, &got) == 0 && got == 3);
+    REQUIRE(call_i2((I2 *)fn(&p, "x5"), 0, 9, &got) == 0 && got == 9);
+    REQUIRE(call_i2((I2 *)fn(&p, "x6"), 0, 0, &got) == 0 && got == 0x4800000000000000);
+
+    IrReference ref;
+    ir_reference_init(&ref, &p.c);
+    static const int64_t bs[] = { -1, 0, 5 };
+    for (int f = 0; f <= 6; f++) {
+        char name[8];
+        snprintf(name, sizeof name, "x%d", f);
+        u32 decl = decl_named(&p, name);
+        I2 *native = (I2 *)native_entry(&p.n, decl);
+        for (size_t k = 0; k < sizeof EDGES_64 / sizeof EDGES_64[0]; k++) {
+            for (int j = 0; j < 3; j++) {
+                u64 slots[2] = { (u64)EDGES_64[k], (u64)bs[j] };
+                u64 want = 0;
+                int want_trap = ir_reference_run(&ref, decl, slots, &want);
+                int got_trap = call_i2(native, EDGES_64[k], bs[j], &got);
+                if (want_trap != got_trap || (!want_trap && (int64_t)want != got)) {
+                    fprintf(stderr, "extreme_constants: %s(%lld, %lld): reference %lld (trap %d), native %lld (trap %d)\n", name, (long long)EDGES_64[k], (long long)bs[j], (long long)want, want_trap, (long long)got, got_trap);
+                    REQUIRE(false);
+                }
+            }
+        }
+    }
+    ir_reference_free(&ref);
+    release_program(&p);
+    return true;
+}
+
 TEST_CASE(store_while_loaded)
 {
     Program p;
@@ -4180,6 +4227,35 @@ TEST_CASE(callbacks)
     release_program(&p);
 #endif
     REQUIRE(!sp_misaligned);
+    return true;
+}
+
+static const char *const HUGE_ARGUMENTS[] = {
+    "struct Big { a: [1 << 62]u64, b: u8 }\n"
+    "fn f(x: Big) -> u8 {\n"
+    "    return x.b\n"
+    "}\n"
+    "fn g(p: *Big) -> u8 {\n"
+    "    return f(p.*)\n"
+    "}\n",
+    "struct S { a: [(1 << 32) - 1]u64 }\n"
+    "fn take(x: S, y: S) -> u64 {\n"
+    "    return 0\n"
+    "}\n"
+    "fn g(p: *S) -> u64 {\n"
+    "    return take(p.*, p.*)\n"
+    "}\n",
+};
+
+TEST_CASE(huge_arguments)
+{
+    for (size_t k = 0; k < sizeof HUGE_ARGUMENTS / sizeof HUGE_ARGUMENTS[0]; k++) {
+        Program p;
+        REQUIRE(check_text(&p, HUGE_ARGUMENTS[k], false, false));
+        REQUIRE(!jit_compile(&p.n, &p.c, CONVENTION_HOST, 0));
+        REQUIRE(strcmp(p.n.error, "a function's frame is larger than 16 MB") == 0);
+        release_program(&p);
+    }
     return true;
 }
 
@@ -7094,6 +7170,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(variadic_calls);
     RUN_TEST_CASE(callbacks);
     RUN_TEST_CASE(callback_stack_limit);
+    RUN_TEST_CASE(huge_arguments);
     RUN_TEST_CASE(exports);
     RUN_TEST_CASE(many_pointers);
     RUN_TEST_CASE(top_level_code);
@@ -7147,6 +7224,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(control_flow);
     RUN_TEST_CASE(switches);
     RUN_TEST_CASE(enum_tables);
+    RUN_TEST_CASE(extreme_constants);
 }
 
 #else

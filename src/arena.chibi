@@ -22,7 +22,7 @@ struct ArenaMark {
         return arena_alloc_slow(a, n, align)
     }
 
-    t := (bitcast(u64, a.top) -% n) & ~(align -% 1)
+    t := (bitcast(u64, a.top) -% n) & ~(align - 1)
     if bitcast(int, t) <= bitcast(int, a.bottom) {
         return arena_alloc_slow(a, n, align)
     }
@@ -35,7 +35,7 @@ export fn arena_mark(a: *Arena) -> ArenaMark {
 }
 
 fn new_chunk(cap: u64) -> ?*ArenaChunk {
-    c := bitcast(?*ArenaChunk, malloc(mem.size_of(ArenaChunk) +% cap))
+    c := bitcast(?*ArenaChunk, malloc(mem.size_of(ArenaChunk) + cap))
     if c != nil {
         c!!.cap = cap
     }
@@ -63,9 +63,9 @@ fn push_chunk(a: *Arena, need: u64) -> bool {
     }
 
     if c == nil {
-        cap := u64(64) *% 1024 -% mem.size_of(ArenaChunk)
+        cap := u64(64) * 1024 - mem.size_of(ArenaChunk)
         if a.cur != nil and a.cur!!.cap < u64(1) << 62 / 4 {
-            doubled := (a.cur!!.cap +% mem.size_of(ArenaChunk)) *% 2 -% mem.size_of(ArenaChunk)
+            doubled := (a.cur!!.cap + mem.size_of(ArenaChunk)) * 2 - mem.size_of(ArenaChunk)
             if doubled > cap {
                 cap = doubled
             }
@@ -85,12 +85,12 @@ fn push_chunk(a: *Arena, need: u64) -> bool {
 }
 
 export fn arena_alloc_slow(a: *Arena, n: u64, align: u64) -> *u8 {
-    if n >= u64(1) << 62 or align >= u64(1) << 62 or !push_chunk(a, n +% (align -% 1)) {
+    if n >= u64(1) << 62 or align >= u64(1) << 62 or !push_chunk(a, n + (align - 1)) {
         _ = fputs("chibi: out of memory\n", c_stderr())
         exit(1)
     }
 
-    t := (bitcast(u64, a.top) -% n) & ~(align -% 1)
+    t := (bitcast(u64, a.top) - n) & ~(align - 1)
     a.top = bitcast(?[*]u8, t)
     return bitcast(*u8, t)
 }

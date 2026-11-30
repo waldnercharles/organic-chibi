@@ -7002,6 +7002,49 @@ const char ENUM_TABLES[] =
     "    return if x < y then 1 else if x > y then 2 else 3\n"
     "}\n";
 
+const char EXTREMES[] =
+    "enum Wide: u64 { low = 1, top = 0xFFFF_FFFF_FFFF_FFFF, same = 0xFFFF_FFFF_FFFF_FFFF }\n"
+    "enum Tall: i64 { least = -0x8000_0000_0000_0000, most = 0x7FFF_FFFF_FFFF_FFFF, again = 0x7FFF_FFFF_FFFF_FFFF }\n"
+    "const QUOTIENT := ((1 << 191) + 3) / ((1 << 189) + 1)\n"
+    "const REMAINDER := ((1 << 191) + 3) % ((1 << 189) + 1) >> 180\n"
+    "const MASKED := (-(1 << 64) & ((1 << 127) - 1)) >> 64\n"
+    "const NUMERATOR := 0x2000_0000_0000_0000_7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_0000_0000_0000_0000\n"
+    "const DENOMINATOR := 0x4000_0000_0000_0000_7FFF_FFFF_FFFF_FFFF_0000_0000_0000_0002\n"
+    "fn x0(a: int, b: int) -> int {\n"
+    "    return QUOTIENT * 1000 + REMAINDER + (a ^ b)\n"
+    "}\n"
+    "fn x1(a: int, b: int) -> int {\n"
+    "    return MASKED ^ a ^ b\n"
+    "}\n"
+    "fn x2(a: int, b: int) -> int {\n"
+    "    w := Wide(bitcast(u64, a))\n"
+    "    return if w == .top then b else int(u64(w) & 255) ^ b\n"
+    "}\n"
+    "fn x3(a: int, b: int) -> int {\n"
+    "    t := Tall(a)\n"
+    "    return if t == .most then b else 1 ^ b\n"
+    "}\n"
+    "fn x4(a: int, b: int) -> int {\n"
+    "    cells: [4]int = .[a, b, 3, 4]\n"
+    "    p := cells[0..].ptr\n"
+    "    s := cells[0..]\n"
+    "    if a == 0x5EED_5EED and b == 0x1234_5678 {\n"
+    "        return p[0x2000_0000_0000_0001] + s[0x2000_0000_0000_0001] + int(s[0x2000_0000_0000_0001..].len)\n"
+    "    }\n"
+    "    return p[1] ^ s[2]\n"
+    "}\n"
+    "fn x5(a: int, b: int) -> int {\n"
+    "    switch a {\n"
+    "        -0x8000_0000_0000_0000..=-0x7FFF_FFFF_FFFF_FFF0 => return 1\n"
+    "        0x7FFF_FFFF_FFFF_FFF0..=0x7FFF_FFFF_FFFF_FFFF => return 2\n"
+    "        -3..0 => return 3\n"
+    "        _ => return b\n"
+    "    }\n"
+    "}\n"
+    "fn x6(a: int, b: int) -> int {\n"
+    "    return (NUMERATOR / DENOMINATOR >> 4 | NUMERATOR % DENOMINATOR >> 128) ^ a ^ b\n"
+    "}\n";
+
 const char WIDE_ERRORS[] =
     "struct EwBox { e: ErWide, n: int }\n"
     "\n"
@@ -7118,6 +7161,7 @@ const char *const BACKEND_PROGRAMS[] = {
     OPTIONAL_BRANCHES,
     ERROR_UNIONS,
     ENUM_TABLES,
+    EXTREMES,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];

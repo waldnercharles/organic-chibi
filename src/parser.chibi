@@ -1892,11 +1892,11 @@ export fn parser_print_error(out: *u8, p: *Parser, path: [*]u8, src: [*]u8) -> v
 }
 
 export fn parser_alloc_nodes(arena: *Arena, ntokens: i32) -> Nodes {
-    n := 2 *% bitcast(u64, int(ntokens))
+    n := 2 * bitcast(u64, int(ntokens))
     return Nodes.{
         .kinds = bitcast([*]NodeKind, arena_alloc(arena, n, 1)),
-        .tokens = bitcast([*]u32, arena_alloc(arena, n *% mem.size_of(u32), mem.align_of(u32))),
-        .top_ends = bitcast([*]u32, arena_alloc(arena, bitcast(u64, int(ntokens)) *% mem.size_of(u32), mem.align_of(u32))),
+        .tokens = bitcast([*]u32, arena_alloc(arena, n * mem.size_of(u32), mem.align_of(u32))),
+        .top_ends = bitcast([*]u32, arena_alloc(arena, bitcast(u64, int(ntokens)) * mem.size_of(u32), mem.align_of(u32))),
     }
 }
 
@@ -1908,9 +1908,9 @@ fn parser_print_token(out: *u8, src: [*]u8, tokens: Tokens, token: u32) -> void 
 
 export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes: Nodes, n: i32) {
     mark := arena_mark(scratch)
-    first := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) *% mem.size_of(i32), mem.align_of(i32)))
-    roots := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) *% mem.size_of(i32), mem.align_of(i32)))
-    todo := bitcast([*]i32, arena_alloc(scratch, (2 *% bitcast(u64, int(n)) +% 1) *% mem.size_of(i32), mem.align_of(i32)))
+    first := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) * mem.size_of(i32), mem.align_of(i32)))
+    roots := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) * mem.size_of(i32), mem.align_of(i32)))
+    todo := bitcast([*]i32, arena_alloc(scratch, (2 * bitcast(u64, int(n)) + 1) * mem.size_of(i32), mem.align_of(i32)))
 
     nroots: i32 = 0
     for i in 0..n {
