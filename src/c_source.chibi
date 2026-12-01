@@ -241,10 +241,10 @@ fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
         if t.bits == 32 {
             b := u32(bits & 0xFFFFFFFF)
             f: f32 = undefined
-            _ = memcpy(bitcast(?[*]u8, &f), bitcast(?[*]u8, &b), mem.size_of(f32))
+            _ = memcpy(bitcast(?[*]u8, &f), bitcast(?[*]u8, &b), sizeof(f32))
             d = f64(f)
         } else {
-            _ = memcpy(bitcast(?[*]u8, &d), bitcast(?[*]u8, &bits), mem.size_of(f64))
+            _ = memcpy(bitcast(?[*]u8, &d), bitcast(?[*]u8, &bits), sizeof(f64))
         }
         assert(bitcast(u64, d) & 0x7FF0000000000000 != 0x7FF0000000000000)
         _ = fprintf(out, if bitcast(int, d) < 0 then "(%a%s)" else "%a%s", d, if t.bits == 32 then [*]u8("f") else "")
@@ -1542,7 +1542,7 @@ fn go_to_line(s: *Source, line: u32) {
 fn is_c_reserved(n: Name) -> bool {
     {
         k: u32 = 0
-        while u64(k) < mem.size_of([50]*u8) / mem.size_of(*u8) {
+        while u64(k) < sizeof([50]*u8) / sizeof(*u8) {
             if strlen(is_c_reserved_words[k]) == u64(n.len) and memcmp(bitcast(?[*]u8, is_c_reserved_words[k]), bitcast(?[*]u8, n.text), u64(n.len)) == 0 {
                 return true
             }
@@ -1723,14 +1723,14 @@ export fn c_source_package(out: *u8, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         nslots = if ir.funcs[f].nslots > nslots then ir.funcs[f].nslots else nslots
     }
     nnames := c.names.count
-    words := bitcast([*]u32, malloc(6 * u64(cap) * mem.size_of(u32))!!)
-    slot_names := bitcast([*]u32, malloc(u64(nslots) * mem.size_of(u32))!!)
-    name_marks := bitcast([*]u32, calloc(u64(nnames), mem.size_of(u32))!!)
-    name_counts := bitcast([*]u32, malloc(u64(nnames) * mem.size_of(u32))!!)
+    words := bitcast([*]u32, malloc(6 * u64(cap) * sizeof(u32))!!)
+    slot_names := bitcast([*]u32, malloc(u64(nslots) * sizeof(u32))!!)
+    name_marks := bitcast([*]u32, calloc(u64(nnames), sizeof(u32))!!)
+    name_counts := bitcast([*]u32, malloc(u64(nnames) * sizeof(u32))!!)
     name_kinds := bitcast([*]u8, calloc(u64(nnames), 1)!!)
     labels := bitcast([*]u8, malloc(u64(cap))!!)
     done := bitcast([*]u8, calloc(u64(c.decls.count), 1)!!)
-    line_starts := bitcast([*]LineStarts, calloc(u64(c.nfiles), mem.size_of(LineStarts))!!)
+    line_starts := bitcast([*]LineStarts, calloc(u64(c.nfiles), sizeof(LineStarts))!!)
     s := Source.{
         .out = out,
         .c = c,
@@ -1886,7 +1886,7 @@ export fn c_source_layouts(out: *u8, c: *Checker) {
 
     seen := bitcast([*]u8, calloc(u64(t.count), 1)!!)
     reached := bitcast([*]u8, calloc(u64(d.count), 1)!!)
-    stack := bitcast([*]u32, malloc(u64(t.count) * mem.size_of(u32))!!)
+    stack := bitcast([*]u32, malloc(u64(t.count) * sizeof(u32))!!)
 
     depth: u32 = 0
     {

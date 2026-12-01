@@ -1,5 +1,3 @@
-import "std/mem"
-
 const COND_EQ := 0
 const COND_NE := 1
 const COND_HS := 2
@@ -270,7 +268,7 @@ fn fmov(as: *Assembler, d: u32, n: u32) {
     }
     if k == n {
         k = as.nliterals
-        as.literals = bitcast(?[*]Literal, jit_grow(bitcast(?[*]u8, as.literals), &as.literals_cap, k + 1, mem.size_of(Literal)))
+        as.literals = bitcast(?[*]Literal, jit_grow(bitcast(?[*]u8, as.literals), &as.literals_cap, k + 1, sizeof(Literal)))
         wide := as.wide_literals
         as.literals!![k] = Literal.{
             .bits = bits,

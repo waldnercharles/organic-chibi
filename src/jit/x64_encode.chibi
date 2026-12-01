@@ -617,7 +617,7 @@ fn load_spill(as: *Assembler, reg: u32, offset: u32, fl: bool) {
     }
     if k == n {
         k = as.nliterals
-        as.literals = bitcast(?[*]Literal, jit_grow(bitcast(?[*]u8, as.literals), &as.literals_cap, k + 1, mem.size_of(Literal)))
+        as.literals = bitcast(?[*]Literal, jit_grow(bitcast(?[*]u8, as.literals), &as.literals_cap, k + 1, sizeof(Literal)))
         wide := as.wide_literals
         as.literals!![k] = Literal.{
             .bits = bits,

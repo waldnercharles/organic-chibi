@@ -1,5 +1,3 @@
-import "std/mem"
-
 const X8 := 8
 const X16 := 16
 const X17 := 17

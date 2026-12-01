@@ -1,5 +1,3 @@
-import "std/mem"
-
 struct Options {
     output: ?[*]u8,
     named: ?[*]u8,
@@ -86,7 +84,7 @@ fn dump_tokens(out: *u8, err: *u8, path: [*]u8) -> i32 {
 
 fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: bool) -> bool {
     o.* = Options.{
-        .files = bitcast([*][*]u8, malloc(bitcast(u64, int(argc)) * mem.size_of(*u8))!!),
+        .files = bitcast([*][*]u8, malloc(bitcast(u64, int(argc)) * sizeof(*u8))!!),
     }
     {
         i: i32 = 2
@@ -155,8 +153,8 @@ fn set_target(err: *u8, c: *Checker, text: ?[*]u8) -> bool {
 }
 
 fn check_program(err: *u8, p: *Program, paths: [*][*]u8, n: u32) -> bool {
-    srcs := bitcast([*][*]u8, arena_alloc(&p.arena, u64(n) * mem.size_of(*u8), mem.align_of(*u8)))
-    lens := bitcast([*]u64, arena_alloc(&p.arena, u64(n) * mem.size_of(u64), mem.align_of(u64)))
+    srcs := bitcast([*][*]u8, arena_alloc(&p.arena, u64(n) * sizeof(*u8), alignof(*u8)))
+    lens := bitcast([*]u64, arena_alloc(&p.arena, u64(n) * sizeof(u64), alignof(u64)))
     total: u64 = 0
     for i in 0..n {
         src := read_source(err, &p.arena, paths[i], &lens[i])
@@ -168,7 +166,7 @@ fn check_program(err: *u8, p: *Program, paths: [*][*]u8, n: u32) -> bool {
     }
 
     lexer_init(&p.lx, &p.arena, total)
-    p.files = bitcast([*]ParsedFile, arena_alloc(&p.arena, u64(n) * mem.size_of(ParsedFile), mem.align_of(ParsedFile)))
+    p.files = bitcast([*]ParsedFile, arena_alloc(&p.arena, u64(n) * sizeof(ParsedFile), alignof(ParsedFile)))
     for i in 0..n {
         tokens := lexer_alloc_tokens(&p.arena, lens[i])
         ntokens := lexer_tokenize(&p.lx, srcs[i], tokens)

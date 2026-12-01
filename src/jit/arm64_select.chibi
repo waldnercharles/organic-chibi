@@ -961,7 +961,7 @@ fn branch_to(e: *Emit, op: u32, target: u32, trap: u8) {
     if target == NO_VALUE {
         add_fixup(&e.as, &e.traps[trap])
     } else {
-        e.branches = bitcast(?[*]Branch, jit_grow(bitcast(?[*]u8, e.branches), &e.branches_cap, e.nbranches + 1, mem.size_of(Branch)))
+        e.branches = bitcast(?[*]Branch, jit_grow(bitcast(?[*]u8, e.branches), &e.branches_cap, e.nbranches + 1, sizeof(Branch)))
         nbranches_old := e.nbranches
         e.nbranches += 1
         e.branches!![nbranches_old] = Branch.{ .at = here(&e.as), .target = target }
@@ -1003,7 +1003,7 @@ fn search(e: *Emit, r: u32, t: u8, ranges: ?[*]Range, n: u32, fallback: u32, tra
 
 fn check_member(e: *Emit, d: u32, t: u8, runs: [*]u32) {
     n := runs[0] / 4
-    e.ranges = bitcast(?[*]Range, jit_grow(bitcast(?[*]u8, e.ranges), &e.ranges_cap, n + 1, mem.size_of(Range)))
+    e.ranges = bitcast(?[*]Range, jit_grow(bitcast(?[*]u8, e.ranges), &e.ranges_cap, n + 1, sizeof(Range)))
     for k in 0..n {
         w := runs + 1 + 4 * k
         e.ranges!![k] = Range.{
@@ -2041,7 +2041,7 @@ fn select_open_switch(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
         .kind = .switch,
         .result = NO_REG,
     }
-    e.ranges = bitcast(?[*]Range, jit_grow(bitcast(?[*]u8, e.ranges), &e.ranges_cap, n + 1, mem.size_of(Range)))
+    e.ranges = bitcast(?[*]Range, jit_grow(bitcast(?[*]u8, e.ranges), &e.ranges_cap, n + 1, sizeof(Range)))
     count: u64 = 0
     for k in 0..n {
         w := x + 2 + 5 * k
@@ -2081,11 +2081,11 @@ fn select_open_switch(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
         search(e, r, t, e.ranges, n, fallback, TRAP_UNREACHABLE)
     }
 
-    e.arm_at = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.arm_at), &e.arms_cap, e.narms + 1, mem.size_of(u32)))
+    e.arm_at = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.arm_at), &e.arms_cap, e.narms + 1, sizeof(u32)))
     narms_old := e.narms
     e.narms += 1
     e.arm_at!![narms_old] = here(&e.as)
-    e.open = bitcast(?[*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen + 1, mem.size_of(Open)))
+    e.open = bitcast(?[*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen + 1, sizeof(Open)))
     e.open!![e.nopen] = o
     e.nopen += 1
 }
@@ -2138,8 +2138,8 @@ fn late_by_pointer(e: *Emit, slots: [*]IrSlot, p: u32) -> bool {
 
 @noinline fn retype_params(e: *Emit, slots: ?[*]IrSlot) -> ?[*]IrSlot {
     n := e.fn.nslots
-    e.retyped = bitcast(?[*]IrSlot, jit_grow(bitcast(?[*]u8, e.retyped), &e.retyped_cap, n, mem.size_of(IrSlot)))
-    _ = memcpy(bitcast(?[*]u8, e.retyped), bitcast(?[*]u8, slots), u64(n) * mem.size_of(IrSlot))
+    e.retyped = bitcast(?[*]IrSlot, jit_grow(bitcast(?[*]u8, e.retyped), &e.retyped_cap, n, sizeof(IrSlot)))
+    _ = memcpy(bitcast(?[*]u8, e.retyped), bitcast(?[*]u8, slots), u64(n) * sizeof(IrSlot))
     {
         m := e.by_ref
         while m != 0 {
@@ -2166,7 +2166,7 @@ fn outgoing_bytes(e: *Emit) -> u32 {
 fn pin_locals(e: *Emit) {
     fn_ := e.fn
     slots: ?[*]IrSlot = e.ir.slots + fn_.first_slot
-    e.slot_regs = jit_grow(e.slot_regs, &e.slot_regs_cap, fn_.nslots + 1, mem.size_of(u8))
+    e.slot_regs = jit_grow(e.slot_regs, &e.slot_regs_cap, fn_.nslots + 1, sizeof(u8))
     _ = memset(e.slot_regs, NO_REG, u64(fn_.nslots))
     e.saved_int = 0
     e.saved_float = 0
@@ -3178,7 +3178,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
         }
         .if => {
             {
-                e.open = bitcast(?[*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen + 1, mem.size_of(Open)))
+                e.open = bitcast(?[*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen + 1, sizeof(Open)))
                 o := Open.{ .target = i, .kind = .if, .result = NO_REG }
                 if e.fused == a {
                     spill_all(e)
@@ -3258,7 +3258,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
 fn save_routine_regs(e: *Emit) {
     {
         k: u32 = 0
-        while u64(k) < mem.size_of([5]u8) {
+        while u64(k) < sizeof([5]u8) {
             r := u32(routine_saves[k])
             put(&e.as, OP_STP_X_PRE | 126 << 15 | (r + 1) << 10 | SP << 5 | r)
             k += 1
@@ -3268,7 +3268,7 @@ fn save_routine_regs(e: *Emit) {
 
 fn restore_routine_regs(e: *Emit) {
     {
-        k := u32(mem.size_of([5]u8) & 0xFFFFFFFF)
+        k := u32(sizeof([5]u8) & 0xFFFFFFFF)
         while k > 0 {
             k -= 1
             r := u32(routine_saves[k])
@@ -3392,7 +3392,7 @@ fn patch_test(e: *Emit, at: u32) {
 
 fn begin_function(e: *Emit, code: [*]u32) {
     fn_ := e.fn
-    _ = memset(bitcast(?[*]u8, code), 0, PROLOGUE_WORDS * mem.size_of(u32))
+    _ = memset(bitcast(?[*]u8, code), 0, PROLOGUE_WORDS * sizeof(u32))
     e.as.at = code + PROLOGUE_WORDS
 
     slots := e.slots
@@ -3671,11 +3671,11 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
             k += 1
         }
     }
-    _ = memcpy(bitcast(?[*]u8, prologue[0..].ptr + k), bitcast(?[*]u8, saves[0..].ptr), u64(nsaves) * mem.size_of(u32))
+    _ = memcpy(bitcast(?[*]u8, prologue[0..].ptr + k), bitcast(?[*]u8, saves[0..].ptr), u64(nsaves) * sizeof(u32))
     k += nsaves
     assert(k <= PROLOGUE_WORDS)
     entry := PROLOGUE_WORDS - k
-    _ = memcpy(bitcast(?[*]u8, code + entry), bitcast(?[*]u8, prologue[0..].ptr), u64(k) * mem.size_of(u32))
+    _ = memcpy(bitcast(?[*]u8, code + entry), bitcast(?[*]u8, prologue[0..].ptr), u64(k) * sizeof(u32))
     if probe != 0 {
         from := entry + jump
         back := here(&e.as) - 1

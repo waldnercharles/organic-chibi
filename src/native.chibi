@@ -1,5 +1,3 @@
-import "std/mem"
-
 const MAP_ANON := if target_os == .macos then 0x1000 else 0x20
 const MAP_JIT := 0x800
 
@@ -33,7 +31,7 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
     ir := &c.ir
     page := bitcast(u64, sysconf(_SC_PAGESIZE))
     slots := u64(c.decls.count) + 1
-    table := (slots * mem.size_of(u64) + page - 1) & ~(page - 1)
+    table := (slots * sizeof(u64) + page - 1) & ~(page - 1)
     code := table + (u64(ir.ndata) + page - 1) & ~(page - 1)
     size := code + (code_size + page - 1) & ~(page - 1)
     if size == code {
@@ -122,7 +120,7 @@ export fn native_set_context(n: *Native, context: *u8) {
 }
 
 export fn native_describe(n: *Native, symfile: [*]u8, size: u64) {
-    entry := bitcast(*JitCodeEntry, malloc(mem.size_of(JitCodeEntry))!!)
+    entry := bitcast(*JitCodeEntry, malloc(sizeof(JitCodeEntry))!!)
     entry.* = JitCodeEntry.{ .symfile_addr = symfile, .symfile_size = size }
     jit_register(entry)
 

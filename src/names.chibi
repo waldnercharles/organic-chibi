@@ -93,8 +93,8 @@ fn next_pow2(x: u64) -> u32 {
 }
 
 fn alloc_slots(arena: *Arena, nslots: u32) -> [*]NameSlot {
-    slots := bitcast([*]NameSlot, arena_alloc(arena, u64(nslots) * mem.size_of(NameSlot), 64))
-    _ = memset(bitcast(?[*]u8, slots), 0, u64(nslots) * mem.size_of(NameSlot))
+    slots := bitcast([*]NameSlot, arena_alloc(arena, u64(nslots) * sizeof(NameSlot), 64))
+    _ = memset(bitcast(?[*]u8, slots), 0, u64(nslots) * sizeof(NameSlot))
     return slots
 }
 
@@ -108,7 +108,7 @@ export fn names_init(t: *Names, arena: *Arena, expected_in: u32) {
     slots := alloc_slots(arena, nslots)
 
     cap := next_pow2(u64(expected) + 1)
-    names := bitcast([*]Name, arena_alloc(arena, u64(cap) * mem.size_of(Name), mem.align_of(Name)))
+    names := bitcast([*]Name, arena_alloc(arena, u64(cap) * sizeof(Name), alignof(Name)))
     names[0] = Name.{ .text = "", .len = 0, .slot = 0 }
 
     t.* = Names.{
@@ -151,8 +151,8 @@ export fn names_insert(t: *Names, slot_in: u32, s: [*]u8, len: u32, k0: u64, k1:
     }
 
     if t.count == t.cap {
-        names := bitcast([*]Name, arena_alloc(t.arena, u64(t.cap) * 2 * mem.size_of(Name), mem.align_of(Name)))
-        _ = memcpy(bitcast(?[*]u8, names), bitcast(?[*]u8, t.names), u64(t.cap) * mem.size_of(Name))
+        names := bitcast([*]Name, arena_alloc(t.arena, u64(t.cap) * 2 * sizeof(Name), alignof(Name)))
+        _ = memcpy(bitcast(?[*]u8, names), bitcast(?[*]u8, t.names), u64(t.cap) * sizeof(Name))
         t.names = names
         t.cap *= 2
     }

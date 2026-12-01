@@ -91,7 +91,7 @@ fn mag_cmp(a: *Mag, b: *Mag) -> i32 {
 
 fn mag_copy(r: *Mag, a: *Mag) {
     r.n = a.n
-    _ = memcpy(bitcast(?[*]u8, r.w[0..].ptr), bitcast(?[*]u8, a.w[0..].ptr), u64(a.n) * mem.size_of(u64))
+    _ = memcpy(bitcast(?[*]u8, r.w[0..].ptr), bitcast(?[*]u8, a.w[0..].ptr), u64(a.n) * sizeof(u64))
 }
 
 fn mag_add(r: *Mag, a: *Mag, b: *Mag) {
@@ -162,7 +162,7 @@ fn mag_mul(r: *Mag, a: *Mag, b: *Mag) {
         return
     }
     assert(a.n + b.n <= 2 * ((4095 + 64) / 64) + 24)
-    _ = memset(bitcast(?[*]u8, r.w[0..].ptr), 0, u64(a.n + b.n) * mem.size_of(u64))
+    _ = memset(bitcast(?[*]u8, r.w[0..].ptr), 0, u64(a.n + b.n) * sizeof(u64))
     {
         i: u32 = 0
         while i < a.n {
@@ -222,7 +222,7 @@ fn mag_shl(r: *Mag, a: *Mag, shift: u32) {
         }
     }
     r.w[words] = a.w[0] << bits
-    _ = memset(bitcast(?[*]u8, r.w[0..].ptr), 0, u64(words) * mem.size_of(u64))
+    _ = memset(bitcast(?[*]u8, r.w[0..].ptr), 0, u64(words) * sizeof(u64))
 
     r.n = n
     mag_trim(r)
@@ -458,7 +458,7 @@ fn mag_pow10(m: *Mag, k_in: u32) {
 fn add_value(e: *Exacts) -> *Exact {
     if e.count == e.cap {
         e.cap *= 2
-        e.values = bitcast([*]Exact, realloc(bitcast(?[*]u8, e.values), u64(e.cap) * mem.size_of(Exact))!!)
+        e.values = bitcast([*]Exact, realloc(bitcast(?[*]u8, e.values), u64(e.cap) * sizeof(Exact))!!)
     }
     count_old := e.count
     e.count += 1
@@ -474,9 +474,9 @@ export fn exact_int(e: *Exacts, v: int) -> u32 {
 export fn exacts_init(e: *Exacts) {
     e.* = Exacts.{}
     e.cap = 64
-    e.values = bitcast([*]Exact, malloc(u64(e.cap) * mem.size_of(Exact))!!)
+    e.values = bitcast([*]Exact, malloc(u64(e.cap) * sizeof(Exact))!!)
     e.limbs_cap = 64
-    e.limbs = bitcast([*]u64, malloc(u64(e.limbs_cap) * mem.size_of(u64))!!)
+    e.limbs = bitcast([*]u64, malloc(u64(e.limbs_cap) * sizeof(u64))!!)
 
     zero := exact_int(e, 0)
     one := exact_int(e, 1)
@@ -501,10 +501,10 @@ fn load(e: *Exacts, a: u32, num: *Mag, den: *Mag, negative: *bool) {
     }
 
     num.n = u32(x.num)
-    _ = memcpy(bitcast(?[*]u8, num.w[0..].ptr), bitcast(?[*]u8, e.limbs + x.small), u64(x.num) * mem.size_of(u64))
+    _ = memcpy(bitcast(?[*]u8, num.w[0..].ptr), bitcast(?[*]u8, e.limbs + x.small), u64(x.num) * sizeof(u64))
     if x.den != 0 {
         den.n = u32(x.den)
-        _ = memcpy(bitcast(?[*]u8, den.w[0..].ptr), bitcast(?[*]u8, e.limbs + x.small + i32(x.num)), u64(x.den) * mem.size_of(u64))
+        _ = memcpy(bitcast(?[*]u8, den.w[0..].ptr), bitcast(?[*]u8, e.limbs + x.small + i32(x.num)), u64(x.den) * sizeof(u64))
     } else {
         mag_set(den, 1)
     }
@@ -524,12 +524,12 @@ fn store(e: *Exacts, num: *Mag, den: *Mag, negative: bool) -> u32 {
     need := num.n + dn
     if e.nlimbs + need > e.limbs_cap {
         e.limbs_cap = (e.nlimbs + need) * 2
-        e.limbs = bitcast([*]u64, realloc(bitcast(?[*]u8, e.limbs), u64(e.limbs_cap) * mem.size_of(u64))!!)
+        e.limbs = bitcast([*]u64, realloc(bitcast(?[*]u8, e.limbs), u64(e.limbs_cap) * sizeof(u64))!!)
     }
 
     first := e.nlimbs
-    _ = memcpy(bitcast(?[*]u8, e.limbs + first), bitcast(?[*]u8, num.w[0..].ptr), u64(num.n) * mem.size_of(u64))
-    _ = memcpy(bitcast(?[*]u8, e.limbs + first + num.n), bitcast(?[*]u8, den.w[0..].ptr), u64(dn) * mem.size_of(u64))
+    _ = memcpy(bitcast(?[*]u8, e.limbs + first), bitcast(?[*]u8, num.w[0..].ptr), u64(num.n) * sizeof(u64))
+    _ = memcpy(bitcast(?[*]u8, e.limbs + first + num.n), bitcast(?[*]u8, den.w[0..].ptr), u64(dn) * sizeof(u64))
     e.nlimbs += need
 
     x := add_value(e)
@@ -1199,7 +1199,7 @@ export fn exact_print(out: *u8, e: *Exacts, a: u32) {
     }
 
     buf: [3041]u8 = undefined
-    end := buf[0..].ptr + mem.size_of([3041]u8)
+    end := buf[0..].ptr + sizeof([3041]u8)
     num: Mag = undefined
     den: Mag = undefined
     negative: bool = undefined

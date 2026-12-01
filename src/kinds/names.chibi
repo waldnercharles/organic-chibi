@@ -39,8 +39,6 @@ const NAME_ROWS := NameRow.[
     .{ "mul_overflow", "mul_overflow", "" },
     .{ "unaligned_load", "unaligned_load", "" },
     .{ "unaligned_store", "unaligned_store", "" },
-    .{ "size_of", "size_of", "" },
-    .{ "align_of", "align_of", "" },
     .{ "prefetch", "prefetch", "" },
     .{ "lookup", "lookup", "" },
     .{ "top_bits", "top_bits", "" },

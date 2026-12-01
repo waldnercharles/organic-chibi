@@ -870,9 +870,9 @@ export fn lexer_alloc_tokens(arena: *Arena, len: u64) -> Tokens {
     n := lexer_max_tokens(len)
     return Tokens.{
         .kinds = bitcast([*]TokenKind, arena_alloc(arena, n, 1)),
-        .starts = bitcast([*]u32, arena_alloc(arena, n * mem.size_of(u32), mem.align_of(u32))),
-        .ids = bitcast([*]u32, arena_alloc(arena, n * mem.size_of(u32), mem.align_of(u32))),
-        .line_starts = bitcast([*]u64, arena_alloc(arena, lexer_line_words(len) * mem.size_of(u64), mem.align_of(u64))),
+        .starts = bitcast([*]u32, arena_alloc(arena, n * sizeof(u32), alignof(u32))),
+        .ids = bitcast([*]u32, arena_alloc(arena, n * sizeof(u32), alignof(u32))),
+        .line_starts = bitcast([*]u64, arena_alloc(arena, lexer_line_words(len) * sizeof(u64), alignof(u64))),
     }
 }
 
