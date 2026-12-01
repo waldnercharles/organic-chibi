@@ -219,9 +219,11 @@ enum
     P_AND,
     P_COMPARE,
     P_OR_ELSE,
-    P_ADD,
+    P_BIT_OR,
+    P_BIT_XOR,
     P_BIT_AND,
     P_SHIFT,
+    P_ADD,
     P_MUL,
     P_UNARY,
     P_POSTFIX,
@@ -3744,13 +3746,13 @@ binary_prec(Op o)
         case OP_MUL:
         case OP_DIV:
         case OP_MOD: return P_MUL;
+        case OP_ADD:
+        case OP_SUB: return P_ADD;
         case OP_SHL:
         case OP_SHR: return P_SHIFT;
         case OP_AND: return P_BIT_AND;
-        case OP_ADD:
-        case OP_SUB:
-        case OP_OR:
-        case OP_XOR: return P_ADD;
+        case OP_XOR: return P_BIT_XOR;
+        case OP_OR: return P_BIT_OR;
         case OP_EQ:
         case OP_NE:
         case OP_LT:

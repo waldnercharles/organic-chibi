@@ -2024,7 +2024,7 @@ fn kind_class(e: *Emit, type: u32) -> u32 {
 }
 
 fn arg_class(e: *Emit, type: u32) -> u32 {
-    return type_class(e, type) & (1 << ARG_BITS - 1)
+    return type_class(e, type) & ((1 << ARG_BITS) - 1)
 }
 
 fn struct_class(e: *Emit, type: u32) -> u32 {
@@ -2193,7 +2193,7 @@ fn memory_words(e: *Emit, type: u32) -> u32 {
 @noinline fn place_struct(e: *Emit, used: [*]u32, type: u32) -> u32 {
     sc := struct_class(e, type)
     words := if sc & CLASS_MEMORY != 0 then memory_words(e, type) else sc & CLASS_WORDS
-    ints := u32(bits.count_ones(sc >> 2 & (u32(1) << (sc & CLASS_WORDS) - 1)))
+    ints := u32(bits.count_ones(sc >> 2 & ((u32(1) << (sc & CLASS_WORDS)) - 1)))
     if sc & CLASS_MEMORY == 0 and used[0] + ints <= INT_ARGS and used[1] + words - ints <= FLOAT_ARGS {
         at := used[0] | used[1] << 8
         used[0] += ints
@@ -2221,7 +2221,7 @@ fn memory_words(e: *Emit, type: u32) -> u32 {
 
 @noinline fn pass_struct(e: *Emit, at: u32, v: u32, type: u32) {
     s := fetch(e, v, SCRATCH)
-    move_words(e, true, type, struct_class(e, type), s, 0, INT_ARG_REGS[0..].ptr + at & 255, FLOAT_ARG_REGS[0..].ptr + at >> 8)
+    move_words(e, true, type, struct_class(e, type), s, 0, INT_ARG_REGS[0..].ptr + (at & 255), FLOAT_ARG_REGS[0..].ptr + (at >> 8))
     release(e, v)
 }
 
@@ -2326,7 +2326,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: u8, word: u32) {
     fl := jit_is_float(info)
     r := fetch(e, x, if fl then XMM15 else SCRATCH)
     release(e, x)
-    to := bitcast(i32, 8 * (at & ~u32(STACK_ARG) + word))
+    to := bitcast(i32, 8 * ((at & ~u32(STACK_ARG)) + word))
     if fl {
         rm(&e.as, precision(bits_of(info) == 64), OP_MOVSD_STORE, 0, r, RSP, to, false)
     } else {
@@ -2623,10 +2623,10 @@ fn prefetch_at(e: *Emit, a: u32) {
             .target = v[4],
         }
         e.ranges!![k] = range
-        count +%= (range.hi -% range.lo) & mask +% 1
+        count +%= ((range.hi -% range.lo) & mask) +% 1
     }
 
-    span := if n != 0 then (e.ranges!![n -% 1].hi -% e.ranges!![0].lo) & mask +% 1 else 0
+    span := if n != 0 then ((e.ranges!![n -% 1].hi -% e.ranges!![0].lo) & mask) +% 1 else 0
     if n >= 4 and span != 0 and span <= 8 * u64(n) and 10 * count >= 4 * span {
         o.min = e.ranges!![0].lo
         o.span = u32(span & 0xFFFFFFFF)
@@ -2687,8 +2687,8 @@ fn prefetch_at(e: *Emit, a: u32) {
             k: u32 = 0
             while k < x[0] {
                 v := x + 2 + 5 * k
-                lo := u32((u64(v[0]) | u64(v[1]) << 32 -% o.min) & 0xFFFFFFFF)
-                hi := u32((u64(v[2]) | u64(v[3]) << 32 -% o.min) & 0xFFFFFFFF)
+                lo := u32(((u64(v[0]) | u64(v[1]) << 32) -% o.min) & 0xFFFFFFFF)
+                hi := u32(((u64(v[2]) | u64(v[3]) << 32) -% o.min) & 0xFFFFFFFF)
                 entry = arms[v[4]] -% o.table
                 for m in lo..=hi {
                     mem.unaligned_store(e.as.code!! + o.table + 4 * m, entry)
@@ -2886,7 +2886,7 @@ fn receive_param(e: *Emit, p: u32, at: u32, fl: bool) {
         r: u32 = SCRATCH
         if at & STACK_ARG != 0 {
             e.wide_record = true
-            rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RBP, bitcast(i32, 16 + 8 * (at & ~u32(STACK_ARG) + w)), false)
+            rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RBP, bitcast(i32, 16 + 8 * ((at & ~u32(STACK_ARG)) + w)), false)
         } else {
             r = u32(INT_ARG_REGS[at + w])
         }
@@ -2907,7 +2907,7 @@ fn receive_param(e: *Emit, p: u32, at: u32, fl: bool) {
         copy_between(e, SCRATCH, SCRATCH2, check_type_size(e.c, slot.type))
         return
     }
-    move_words(e, false, slot.type, struct_class(e, slot.type), RSP, to, INT_ARG_REGS[0..].ptr + at & 255, FLOAT_ARG_REGS[0..].ptr + at >> 8)
+    move_words(e, false, slot.type, struct_class(e, slot.type), RSP, to, INT_ARG_REGS[0..].ptr + (at & 255), FLOAT_ARG_REGS[0..].ptr + (at >> 8))
 }
 
 fn begin_function(e: *Emit, code: [*]u8) {
@@ -3039,7 +3039,7 @@ fn spread_lane(lane_in: u64, scale: u32) -> u64 {
 
 fn lane_constant(e: *Emit, d: u32, t: u8, bits: u64) {
     scale := bitcast(u32, i32(t) & INFO_SCALE)
-    ones := if scale == 3 then ~u64(0) else u64(1) << (u32(8) << scale) - 1
+    ones := if scale == 3 then ~u64(0) else (u64(1) << (u32(8) << scale)) - 1
     lane := bits & ones
     if lane == 0 {
         sse(&e.as, OP_PXOR, d, d)
@@ -3162,7 +3162,7 @@ fn compare_kernel(e: *Emit, kind: IrKind, t: u8) {
     } else {
         if !is_signed(t) {
             bias := take_xmm(e)
-            lane_constant(e, bias, t, u64(1) << (u32(8) << scale - 1))
+            lane_constant(e, bias, t, u64(1) << ((u32(8) << scale) - 1))
             sse(&e.as, OP_PXOR, LANES, bias)
             sse(&e.as, OP_PXOR, XMM15, bias)
             give_xmm(e, bias)
@@ -4380,8 +4380,8 @@ fn word_location(e: *Emit, type: u32, cls: u32, at: u32, w: u32) -> u32 {
         return at + w
     }
     sc := struct_class(e, type)
-    ints := u32(bits.count_ones(sc >> 2 & (u32(1) << w - 1)))
-    return if word_is_int(sc, w) then at & 255 + ints else WORD_FLOAT | (at >> 8 + w - ints)
+    ints := u32(bits.count_ones(sc >> 2 & ((u32(1) << w) - 1)))
+    return if word_is_int(sc, w) then (at & 255) + ints else WORD_FLOAT | ((at >> 8) + w - ints)
 }
 
 fn adapter_store(e: *Emit, from: u32, slot: u32) {
@@ -4452,7 +4452,7 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
                     if b & STACK_ARG != 0 {
                         adapter_store(e, a, b & ~u32(STACK_ARG))
                     } else if a & STACK_ARG != 0 {
-                        (if b & WORD_FLOAT != 0 then &float_loads[b & 0xFFFFFFBF] else &int_loads[b]).* = a & ~u32(STACK_ARG) + 1
+                        (if b & WORD_FLOAT != 0 then &float_loads[b & 0xFFFFFFBF] else &int_loads[b]).* = (a & ~u32(STACK_ARG)) + 1
                     } else if b & WORD_FLOAT != 0 {
                         float_from[b & 0xFFFFFFBF] = u8(a & 0xFFFFFFBF & 255)
                     } else {

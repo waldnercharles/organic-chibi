@@ -227,7 +227,7 @@ fn logical_imm(value_in: u64, sf: u32, field: *u32) -> bool {
     }
     while size > 2 {
         half := size / 2
-        mask := u64(1) << half - 1
+        mask := (u64(1) << half) - 1
         if value & mask != value >> half & mask {
             break
         }
@@ -1071,7 +1071,7 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
         }
     } else if to_bits - u32(to_signed) < from_bits {
         field: u32 = 0
-        mask := logical_imm(~(u64(1) << (to_bits - u32(to_signed)) - 1), sf, &field)
+        mask := logical_imm(~((u64(1) << (to_bits - u32(to_signed))) - 1), sf, &field)
         assert(mask)
         put(&e.as, OP_ANDS_IMM | sf | field | ra << 5 | ZR)
         trap_if(e, COND_NE, TRAP_RANGE)
@@ -1554,7 +1554,7 @@ fn piece(e: *Emit, op: u32, scale: u32, rt: u32, base: u32, offset: u32) {
 }
 
 fn pairs_at(offset: u32, scale: u32) -> bool {
-    return offset & (u32(1) << scale - 1) == 0 and offset >> scale < 64
+    return offset & ((u32(1) << scale) - 1) == 0 and offset >> scale < 64
 }
 
 fn load_chunk(e: *Emit, d: u32, base: u32, offset: u32, n: u32) {
@@ -1592,13 +1592,13 @@ fn move_struct(e: *Emit, load: bool, type: u32, first: u32, base: u32, offset: u
         {
             k: u32 = 0
             while k < n {
-                at := offset + k << scale
+                at := offset + (k << scale)
                 if k + 1 < n and pairs_at(at, scale) {
                     put(&e.as, two | at >> scale << 15 | (first + k + 1) << 10 | base << 5 | (first + k))
                 } else {
                     piece(e, one, scale, first + k, base, at)
                     if k + 1 < n {
-                        piece(e, one, scale, first + k + 1, base, at + u32(1) << scale)
+                        piece(e, one, scale, first + k + 1, base, at + (u32(1) << scale))
                     }
                 }
                 k += 2
@@ -1675,7 +1675,7 @@ fn place_struct(e: *Emit, at: *ArgCursor, regs: u32) -> u32 {
 
 fn lane_constant(e: *Emit, d: u32, t: u8, bits: u64) {
     scale := bitcast(u32, i32(t) & INFO_SCALE)
-    ones := if scale == 3 then ~u64(0) else u64(1) << (u32(8) << scale) - 1
+    ones := if scale == 3 then ~u64(0) else (u64(1) << (u32(8) << scale)) - 1
     lane := bits & ones
     if lane == 0 or lane == ones {
         imm: u32 = if lane != 0 then 255 else 0
@@ -1748,7 +1748,7 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
     type := e.ir.types[e.fn.first + v]
     regs := check_struct_regs(e.c, type)
     next := if regs & REGS_FLOAT != 0 then &at.floats else &at.ints
-    if next.* + regs & REGS_COUNT > 8 {
+    if next.* + (regs & REGS_COUNT) > 8 {
         place := place_struct(e, at, regs)
         assert(place & PLACE_STACK != 0)
         stack_struct(e, v, type, regs, place & ~u32(PLACE_STACK))
@@ -2051,10 +2051,10 @@ fn select_open_switch(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
             .target = w[4],
         }
         e.ranges!![k] = range
-        count +%= (range.hi -% range.lo) & mask +% 1
+        count +%= ((range.hi -% range.lo) & mask) +% 1
     }
 
-    span := if n != 0 then (e.ranges!![n -% 1].hi -% e.ranges!![0].lo) & mask +% 1 else 0
+    span := if n != 0 then ((e.ranges!![n -% 1].hi -% e.ranges!![0].lo) & mask) +% 1 else 0
     if n >= 4 and span != 0 and span <= 8 * u64(n) and 10 * count >= 4 * span {
         o.min = e.ranges!![0].lo
         o.span = u32(span & 0xFFFFFFFF)
@@ -2109,8 +2109,8 @@ fn finish_switch(e: *Emit, o: *Open) {
             k: u32 = 0
             while k < x[0] {
                 w := x + 2 + 5 * k
-                lo := u32((u64(w[0]) | u64(w[1]) << 32 -% o.min) & 0xFFFFFFFF)
-                hi := u32((u64(w[2]) | u64(w[3]) << 32 -% o.min) & 0xFFFFFFFF)
+                lo := u32(((u64(w[0]) | u64(w[1]) << 32) -% o.min) & 0xFFFFFFFF)
+                hi := u32(((u64(w[2]) | u64(w[3]) << 32) -% o.min) & 0xFFFFFFFF)
                 offset := (arms[w[4]] -% o.table) *% 4
                 for v in lo..=hi {
                     e.as.code!![o.table + v] = offset
@@ -2306,7 +2306,7 @@ fn incoming_address(e: *Emit, d: u32, offset_in: u32) {
     }
     regs := check_struct_regs(e.c, slot[0].type)
     next := if regs & REGS_FLOAT != 0 then &at.floats else &at.ints
-    if next.* + regs & REGS_COUNT <= 8 {
+    if next.* + (regs & REGS_COUNT) <= 8 {
         if slot[0].weight != 0 {
             move_struct(e, false, slot[0].type, next.*, SP, e.slot_offsets!![p])
         }
@@ -2337,8 +2337,8 @@ fn incoming_address(e: *Emit, d: u32, offset_in: u32) {
         return
     }
     r: u32 = if h != NO_REG then u32(h) & 31 else if fl then V30 else X17
-    offset := place & ~u32(PLACE_STACK) + 32
-    assert(offset & (u32(1) << scale - 1) == 0)
+    offset := (place & ~u32(PLACE_STACK)) + 32
+    assert(offset & ((u32(1) << scale) - 1) == 0)
     if offset >> scale < 4096 {
         put(&e.as, load_op(info) | offset >> scale << 10 | X29 << 5 | r)
     } else {
@@ -3723,7 +3723,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *u32) -> u32 {
                     step := u << scale
                     r: u32 = X16
                     if from & PLACE_STACK != 0 {
-                        offset := 16 + from & ~u32(PLACE_STACK) + step
+                        offset := 16 + (from & ~u32(PLACE_STACK)) + step
                         put(&e.as, unit_loads[scale] | offset >> scale << 10 | X29 << 5 | X16)
                     } else {
                         assert(regs & REGS_FLOAT == 0)

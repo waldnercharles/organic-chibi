@@ -238,7 +238,7 @@ fn escaped_bytes(backslash: u64, carry: *u64) -> u64 {
     odd: u64 = 0xAAAAAAAAAAAAAAAA
 
     potential := backslash & ~carry.*
-    code := potential << 1 | odd -% potential ^ odd
+    code := (potential << 1 | odd) -% potential ^ odd
     escaped := code ^ (backslash | carry.*)
     carry.* = (code & backslash) >> 63
 
@@ -250,11 +250,11 @@ fn byte_is_digit(c: u8) -> bool {
 }
 
 fn byte_is_hex(c: u8) -> bool {
-    return byte_is_digit(c) or u8(bitcast(u32, i32(c) | 32 - 'a') & 255) < 6
+    return byte_is_digit(c) or u8(bitcast(u32, (i32(c) | 32) - 'a') & 255) < 6
 }
 
 fn byte_is_ident(c: u8) -> bool {
-    return byte_is_digit(c) or u8(bitcast(u32, i32(c) | 32 - 'a') & 255) < 26 or c == '_'
+    return byte_is_digit(c) or u8(bitcast(u32, (i32(c) | 32) - 'a') & 255) < 26 or c == '_'
 }
 
 fn escapes_valid(p: [*]u8, escaped_in: u64) -> bool {
@@ -291,7 +291,7 @@ fn escapes_valid(p: [*]u8, escaped_in: u64) -> bool {
     comment: u64 = 0
     if in_.in_comment != 0 {
         ends := m.line_end & active
-        comment = (ends & -%ends -% 1) & active
+        comment = ((ends & -%ends) -% 1) & active
         quote &= ~comment
         squote &= ~comment
         comment_starts &= ~comment
@@ -312,12 +312,12 @@ fn escapes_valid(p: [*]u8, escaped_in: u64) -> bool {
         if c & squote != 0 {
             later := squote & -%(c << 1)
             close := later & -%later
-            span = close << 1 -% c
+            span = (close << 1) -% c
             chars |= span & ~c
             unclosed |= if close == 0 then c else 0
         } else {
             ends := m.line_end & -%c
-            span = ends & -%ends -% c
+            span = (ends & -%ends) -% c
             comment |= span
         }
         quote &= ~span
@@ -709,7 +709,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
 }
 
 fn past_runs(run: u64, first: u64) -> u64 {
-    return (run +% first & run) & ~run
+    return (run +% (first & run)) & ~run
 }
 
 @noinline fn intern_names(names: *Names, src: [*]u8, out: Tokens, name_tokens: [*]u32, n: i32) {

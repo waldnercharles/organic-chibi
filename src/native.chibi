@@ -32,8 +32,8 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
     page := bitcast(u64, sysconf(_SC_PAGESIZE))
     slots := u64(c.decls.count) + 1
     table := (slots * sizeof(u64) + page - 1) & ~(page - 1)
-    code := table + (u64(ir.ndata) + page - 1) & ~(page - 1)
-    size := code + (code_size + page - 1) & ~(page - 1)
+    code := table + ((u64(ir.ndata) + page - 1) & ~(page - 1))
+    size := code + ((code_size + page - 1) & ~(page - 1))
     if size == code {
         size += page
     }

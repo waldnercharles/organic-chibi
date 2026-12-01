@@ -248,11 +248,11 @@ fn mov_rr(as: *Assembler, w: u32, d: u32, s: u32) {
 fn mov_imm(as: *Assembler, reg: u32, value_in: u64, w: u32) {
     value := value_in
     if w == 0 or value <= 0xFFFFFFFF {
-        as.at = put_imm(put_short(as.at, rex(0, 0, reg, false), OP_MOV_IMM + reg & 7), u32(value & 0xFFFFFFFF), 4)
+        as.at = put_imm(put_short(as.at, rex(0, 0, reg, false), OP_MOV_IMM + (reg & 7)), u32(value & 0xFFFFFFFF), 4)
     } else if fits32(bitcast(int, value)) {
         rr_imm(as, OP_MOV_RM_IMM, 1, 0, reg, u32(value & 0xFFFFFFFF), 4)
     } else {
-        at := put_short(as.at, rex(1, 0, reg, false), OP_MOV_IMM + reg & 7)
+        at := put_short(as.at, rex(1, 0, reg, false), OP_MOV_IMM + (reg & 7))
         mem.unaligned_store(at, value)
         as.at = at + 8
     }
@@ -407,11 +407,11 @@ fn setcc(as: *Assembler, cond: u8, d: u32) {
 }
 
 fn push_reg(as: *Assembler, reg: u32) {
-    as.at = put_short(as.at, rex(0, 0, reg, false), OP_PUSH + reg & 7)
+    as.at = put_short(as.at, rex(0, 0, reg, false), OP_PUSH + (reg & 7))
 }
 
 fn pop_reg(as: *Assembler, reg: u32) {
-    as.at = put_short(as.at, rex(0, 0, reg, false), OP_POP + reg & 7)
+    as.at = put_short(as.at, rex(0, 0, reg, false), OP_POP + (reg & 7))
 }
 
 fn lea(as: *Assembler, d: u32, base: u32, disp: i32) {

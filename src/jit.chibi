@@ -431,17 +431,17 @@ fn type_info(c: *Checker, type: u32) -> u8 {
 
 fn operand_info(e: *Emit, x: u32) -> u8 {
     if x & IR_CONST != 0 {
-        return e.info[e.ir.consts[e.fn.first_const + x & ~u32(IR_CONST)].type]
+        return e.info[e.ir.consts[e.fn.first_const + (x & ~u32(IR_CONST))].type]
     }
     return e.vinfo[x]
 }
 
 fn jit_constant_bits(e: *Emit, x: u32) -> u64 {
-    return e.ir.consts[e.fn.first_const + x & ~u32(IR_CONST)].bits
+    return e.ir.consts[e.fn.first_const + (x & ~u32(IR_CONST))].bits
 }
 
 fn constant_high(e: *Emit, x: u32) -> u64 {
-    return e.ir.consts[e.fn.first_const + x & ~u32(IR_CONST) + 1].bits
+    return e.ir.consts[e.fn.first_const + (x & ~u32(IR_CONST)) + 1].bits
 }
 
 fn add_fixup(as: *Assembler, list: *u32) {
@@ -1155,7 +1155,7 @@ fn lay_out_frame(e: *Emit) {
     bases: [5]u32 = undefined
     offset := outgoing_bytes(e)
     for k in u32(0)..4 {
-        offset = (offset + u32(1) << k - 1) & ~(u32(1) << k - 1)
+        offset = (offset + (u32(1) << k) - 1) & ~((u32(1) << k) - 1)
         bases[k] = offset
         offset += counts[k] << k
     }

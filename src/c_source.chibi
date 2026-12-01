@@ -269,7 +269,7 @@ fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
 
 fn put_operand(s: *Source, x: u32) {
     if x & IR_CONST != 0 {
-        k := bitcast([*]IrConst, &s.code.consts[s.fn!!.first_const + x & ~u32(IR_CONST)])
+        k := bitcast([*]IrConst, &s.code.consts[s.fn!!.first_const + (x & ~u32(IR_CONST))])
         if check_is_int128(k[0].type) {
             put_constant_128(s, k[0].bits, k[1].bits, k[0].type)
         } else {
@@ -825,7 +825,7 @@ fn put_index(s: *Source, i: u32, type: u32, a: u32, b: u32) {
     c := s.c
     size := check_type_size(c, c.types.arg0[type])
     if b & IR_CONST != 0 {
-        offset := s.code.consts[s.fn!!.first_const + b & ~u32(IR_CONST)].bits *% size
+        offset := s.code.consts[s.fn!!.first_const + (b & ~u32(IR_CONST))].bits *% size
         if offset != 0 {
             put_line(s, "v%u = %o + %D;", u64(i), u64(a), bitcast(u64, bitcast(int, offset)))
         } else {
@@ -1041,7 +1041,7 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
 }
 
 fn put_bitcast(s: *Source, i: u32, type: u32, a: u32) {
-    from := if a & IR_CONST != 0 then s.code.consts[s.fn!!.first_const + a & ~u32(IR_CONST)].type else c_source_value_type(s, a)
+    from := if a & IR_CONST != 0 then s.code.consts[s.fn!!.first_const + (a & ~u32(IR_CONST))].type else c_source_value_type(s, a)
     if s.c.types.kinds[type] == TYPE_VECTOR or s.c.types.kinds[from] == TYPE_VECTOR {
         put_line(s, "v%u = (%t)%o;", u64(i), u64(type), u64(a))
         return
@@ -1161,7 +1161,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
         _ = fputs(separator, s.out)
         separator = ", "
         if list[o] & IR_CONST != 0 {
-            t := s.code.consts[s.fn!!.first_const + list[o] & ~u32(IR_CONST)].type
+            t := s.code.consts[s.fn!!.first_const + (list[o] & ~u32(IR_CONST))].type
             _ = fprintf(s.out, "(%s)", value_name(c, t))
         }
         put_operand(s, list[o])
@@ -1255,7 +1255,7 @@ fn put_switch(s: *Source, i: u32, type: u32, a: u32, x: [*]u32) {
 }
 
 fn is_true(s: *Source, x: u32) -> bool {
-    return s.code.consts[s.fn!!.first_const + x & ~u32(IR_CONST)].bits != 0
+    return s.code.consts[s.fn!!.first_const + (x & ~u32(IR_CONST))].bits != 0
 }
 
 fn c_source_is_pair(c: *Checker, type: u32) -> bool {

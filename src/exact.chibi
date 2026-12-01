@@ -142,10 +142,10 @@ fn mul_add(a: u64, b: u64, c: u64, d: u64) -> Wide {
     mid0 := a0 * b1
     mid1 := a1 * b0
     high := a1 * b1
-    mid := low >> 32 + mid0 & 0xFFFFFFFF + mid1 & 0xFFFFFFFF
+    mid := (low >> 32) + (mid0 & 0xFFFFFFFF) + (mid1 & 0xFFFFFFFF)
 
     lo := mid << 32 | low & 0xFFFFFFFF
-    hi := high + mid0 >> 32 + mid1 >> 32 + mid >> 32
+    hi := high + (mid0 >> 32) + (mid1 >> 32) + (mid >> 32)
 
     s := lo +% c
     hi += u64(s < c)
@@ -284,7 +284,7 @@ fn div_wide(hi_in: u64, lo_in: u64, d_in: u64, rem: *u64) -> u64 {
         }
     }
 
-    mid := hi << 32 | l1 -% q1 *% d
+    mid := (hi << 32 | l1) -% q1 *% d
     q0 := mid / d1
     r = mid - q0 * d1
     while q0 >> 32 != 0 or q0 * d0 > r << 32 | l0 {
@@ -295,7 +295,7 @@ fn div_wide(hi_in: u64, lo_in: u64, d_in: u64, rem: *u64) -> u64 {
         }
     }
 
-    rem.* = (mid << 32 | l0 -% q0 *% d) >> s
+    rem.* = ((mid << 32 | l0) -% q0 *% d) >> s
     return q1 << 32 | q0
 }
 
@@ -582,7 +582,7 @@ fn add_digits(m: *Mag, p: [*]u8, base: u32, ndigits: *u32) -> u32 {
             if ch >= '0' and ch <= '9' {
                 d = bitcast(u32, i32(ch) - '0')
             } else if base == 16 and i32(ch) | 32 >= 'a' and i32(ch) | 32 <= 'f' {
-                d = bitcast(u32, i32(ch) | 32 - 'a' + 10)
+                d = bitcast(u32, (i32(ch) | 32) - 'a' + 10)
             } else if ch == '_' {
                 break next32
             } else {
@@ -996,7 +996,7 @@ export fn exact_fits(e: *Exacts, a: u32, bits: u32, is_signed: bool) -> bool {
         return is_signed or x.small >= 0
     }
     if is_signed {
-        max := int(1) << (bits - 1) - 1
+        max := (int(1) << (bits - 1)) - 1
         return x.small >= -max - 1 and x.small <= max
     }
     return x.small >= 0 and bitcast(u64, x.small) < u64(1) << bits
@@ -1083,7 +1083,7 @@ fn float_slow(e: *Exacts, a: u32, width: u32, status: *u32) -> u64 {
         status.* = EXACT_TOO_LARGE
         return 0
     }
-    return sign | bitcast(u64, int(biased)) << (p - 1) | (mant - u64(1) << (p - 1))
+    return sign | bitcast(u64, int(biased)) << (p - 1) | (mant - (u64(1) << (p - 1)))
 }
 
 fn float_bits(v_in: f64, width: u32) -> u64 {
@@ -1123,9 +1123,9 @@ export fn exact_from_float(e: *Exacts, bits_: u64, width: u32) -> u32 {
     bias: i32 = if width == 32 then 127 else 1023
     exp_bits := width - bitcast(u32, p)
     negative := bits_ >> (width - 1) & 1 != 0
-    biased := bitcast(i32, u32(bits_ >> (p - 1) & (u64(1) << exp_bits - 1) & 0xFFFFFFFF))
-    mant := bits_ & (u64(1) << (p - 1) - 1)
-    assert(biased != i32(1) << exp_bits - 1)
+    biased := bitcast(i32, u32(bits_ >> (p - 1) & ((u64(1) << exp_bits) - 1) & 0xFFFFFFFF))
+    mant := bits_ & ((u64(1) << (p - 1)) - 1)
+    assert(biased != (i32(1) << exp_bits) - 1)
     exp := 1 - bias - (p - 1)
     if biased != 0 {
         mant |= u64(1) << (p - 1)
