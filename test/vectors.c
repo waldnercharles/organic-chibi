@@ -2137,7 +2137,6 @@ const VectorRun INT128_RELEASE_FAST_RUNS[] = {
     { "byte", { 300 }, 44, 0 },
     { "byte", { -129 }, 127, 0 },
     { "byte", { 200 }, -56, 0 },
-    { "quotient", { 1, 0 }, 0, TRAP_DIVIDE },
     { "quotient", { INT64_MIN, -1 }, INT64_MIN, 0 },
     { "quotient", { 7, -2 }, -3, 0 },
 };

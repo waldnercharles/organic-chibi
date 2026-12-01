@@ -1564,7 +1564,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
         i += 1
     }
 
-    if fn_.count == 0 or ir.kinds[fn_.first + fn_.count - 1] != .ret {
+    if !e.c.release_fast and (fn_.count == 0 or ir.kinds[fn_.first + fn_.count - 1] != .ret) {
         jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
     }
     return finish_function(e, code)

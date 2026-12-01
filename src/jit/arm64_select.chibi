@@ -410,11 +410,11 @@ fn divide(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     release(e, a)
     release(e, b)
     d := result(e, i, t)
-    if !known or divisor == 0 {
+    if (!known or divisor == 0) and !e.c.release_fast {
         trap_if_zero(e, rb, sf, TRAP_DIVIDE)
     }
     full := bits_of(t) >= 32
-    if s and kind == .div and full and (!known or divisor == minus_one) {
+    if s and kind == .div and full and (!known or divisor == minus_one) and !e.c.release_fast {
         put(&e.as, OP_ADDS_IMM | sf | 1 << 10 | rb << 5 | ZR)
         skip := here(&e.as)
         put(&e.as, OP_B_COND | COND_NE)
@@ -427,7 +427,9 @@ fn divide(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     op: u32 = if s then OP_SDIV else OP_UDIV
     if kind == .div {
         put(&e.as, op | sf | rb << 16 | ra << 5 | d)
-        if s and !full {
+        if s and !full and e.c.release_fast {
+            normalize(e, t, d, d)
+        } else if s and !full {
             check_small(e, t, d)
         }
     } else {
@@ -492,9 +494,11 @@ fn fetch_wide(e: *Emit, x: u32, lo: u32, hi: u32) {
 
 @noinline fn check_wide_count(e: *Emit, b: u32, bits: u32, d: u32) {
     fetch_wide(e, b, d, X8)
-    trap_unless_zero(e, X8, SF, TRAP_SHIFT)
-    put(&e.as, OP_SUBS_IMM | SF | bits << 10 | d << 5 | ZR)
-    trap_if(e, COND_HS, TRAP_SHIFT)
+    if !e.c.release_fast {
+        trap_unless_zero(e, X8, SF, TRAP_SHIFT)
+        put(&e.as, OP_SUBS_IMM | SF | bits << 10 | d << 5 | ZR)
+        trap_if(e, COND_HS, TRAP_SHIFT)
+    }
 }
 
 fn shift_by(e: *Emit, kind: IrKind, t: u8, d: u32, n: u32, count: u32) {
@@ -539,8 +543,10 @@ fn select_shift(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     release(e, a)
     release(e, b)
     d := result(e, i, t)
-    put(&e.as, OP_SUBS_IMM | width(count_info) | bits_of(t) << 10 | rb << 5 | ZR)
-    trap_if(e, COND_HS, TRAP_SHIFT)
+    if !e.c.release_fast {
+        put(&e.as, OP_SUBS_IMM | width(count_info) | bits_of(t) << 10 | rb << 5 | ZR)
+        trap_if(e, COND_HS, TRAP_SHIFT)
+    }
     shift_by(e, kind, t, d, ra, rb)
 }
 
@@ -980,7 +986,9 @@ fn search(e: *Emit, r: u32, t: u8, ranges: ?[*]Range, n: u32, fallback: u32, tra
         for k in 0..n {
             test_range(e, r, t, ranges!![k], trap)
         }
-        branch_to(e, OP_B, fallback, trap)
+        if fallback != NO_VALUE or !e.c.release_fast {
+            branch_to(e, OP_B, fallback, trap)
+        }
         return
     }
     mid := n / 2
@@ -1035,7 +1043,9 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
     if jit_is_float(from) {
         ra := fetch(e, a, V30)
         release(e, a)
-        check_float_range(e, ra, from, to_bits, to_signed)
+        if !e.c.release_fast {
+            check_float_range(e, ra, from, to_bits, to_signed)
+        }
         d := result(e, i, tt)
         put(&e.as, (if to_signed then u32(OP_FCVTZS) else OP_FCVTZU) | width(tt) | precision(from) | ra << 5 | d)
         return
@@ -1145,7 +1155,9 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
 
 @noinline fn check_nil(e: *Emit, i: u32, type: u32, a: u32) {
     ra := fetch(e, a, X16)
-    trap_if_zero(e, ra, SF, TRAP_NIL)
+    if !e.c.release_fast {
+        trap_if_zero(e, ra, SF, TRAP_NIL)
+    }
     if can_take_over(e, i, a) {
         _ = take_over(e, a, i, e.info[type])
         return
@@ -2047,8 +2059,10 @@ fn select_open_switch(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
         o.min = e.ranges!![0].lo
         o.span = u32(span & 0xFFFFFFFF)
         subtract_imm(e, X17, r, o.min, sf)
-        compare_imm(e, X17, span - 1, sf, false)
-        branch_to(e, OP_B_COND | COND_HI, fallback, TRAP_UNREACHABLE)
+        if fallback != NO_VALUE or !e.c.release_fast {
+            compare_imm(e, X17, span - 1, sf, false)
+            branch_to(e, OP_B_COND | COND_HI, fallback, TRAP_UNREACHABLE)
+        }
         put(&e.as, OP_ADR | 4 << 5 | X16)
         put(&e.as, OP_LDRSW_SCALED | X17 << 16 | X16 << 5 | X17)
         put(&e.as, OP_ADD | SF | X17 << 16 | X16 << 5 | X16)
@@ -2059,7 +2073,9 @@ fn select_open_switch(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
         }
         if count < span and fallback == NO_VALUE {
             o.stub = here(&e.as)
-            branch_to(e, OP_B, NO_VALUE, TRAP_UNREACHABLE)
+            if !e.c.release_fast {
+                branch_to(e, OP_B, NO_VALUE, TRAP_UNREACHABLE)
+            }
         }
     } else {
         search(e, r, t, e.ranges, n, fallback, TRAP_UNREACHABLE)
@@ -2754,7 +2770,9 @@ fn overflows_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, b: u32) {
     fp := precision(from)
     ra := fetch(e, a, V30)
     release(e, a)
-    check_float_range(e, ra, from, 128, s)
+    if !e.c.release_fast {
+        check_float_range(e, ra, from, 128, s)
+    }
 
     src := ra
     if s {
@@ -3267,8 +3285,10 @@ fn patch_test(e: *Emit, at: u32) {
     save_routine_regs(e)
     put(&e.as, OP_LDP_X | 1 << 10 | X16 << 5 | 0)
     put(&e.as, OP_LDP_X | 3 << 10 | X17 << 5 | 2)
-    put(&e.as, OP_ORR | SF | 3 << 16 | 2 << 5 | 9)
-    trap_if_zero(e, 9, SF, TRAP_DIVIDE)
+    if !e.c.release_fast {
+        put(&e.as, OP_ORR | SF | 3 << 16 | 2 << 5 | 9)
+        trap_if_zero(e, 9, SF, TRAP_DIVIDE)
+    }
 
     to_unsigned := here(&e.as)
     put(&e.as, OP_TBZ | 1 << 19 | X8)
@@ -3317,8 +3337,10 @@ fn patch_test(e: *Emit, at: u32) {
     shift_imm(e, OP_ASR_IMM, SF, 10, 10, 63)
     to_negate := here(&e.as)
     put(&e.as, OP_TBNZ | X8)
-    put(&e.as, OP_BICS | SF | 10 << 16 | 1 << 5 | ZR)
-    trap_if(e, COND_MI, TRAP_OVERFLOW)
+    if !e.c.release_fast {
+        put(&e.as, OP_BICS | SF | 10 << 16 | 1 << 5 | ZR)
+        trap_if(e, COND_MI, TRAP_OVERFLOW)
+    }
     patch_test(e, to_negate)
     negate_if(e, 0, 1, 10)
     patch_test(e, to_store)

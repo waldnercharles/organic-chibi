@@ -507,12 +507,12 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, divisor: u64) 
     free_rax_rdx(e)
     ra := fetch(e, a, SCRATCH)
     rb := fetch(e, b, SCRATCH2)
-    if !known or divisor == 0 {
+    if (!known or divisor == 0) and !e.c.release_fast {
         trap_if_zero(e, rb, w, TRAP_DIVIDE)
     }
     full := bits_of(t) >= 32
     done: u32 = 0
-    if s and full and (!known or divisor == ~u64(0)) {
+    if s and full and (!known or divisor == ~u64(0)) and (rem or !e.c.release_fast) {
         alu_imm(&e.as, ALU_CMP, w, rb, -1)
         if rem {
             mov_imm(&e.as, RDX, 0, 0)
@@ -537,7 +537,9 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, divisor: u64) 
     release(e, b)
     d := result(e, i, t)
     mov_rr(&e.as, w, d, if rem then RDX else RAX)
-    if !rem and s and !full {
+    if !rem and s and !full and e.c.release_fast {
+        normalize(e, t, d, d)
+    } else if !rem and s and !full {
         check_small(e, t, d)
     }
 }
@@ -622,9 +624,11 @@ fn wide_count(e: *Emit, b: u32, bits: u32, scratch: u32) -> u32 {
     r := scratch
     if info & INFO_UNSUPPORTED != 0 {
         hc := wide_home(e, b)
-        rm(&e.as, 0, OP_MOV_R_RM, 1, scratch, RSP, bitcast(i32, hc) + 8, false)
-        test_rr(&e.as, 1, scratch, scratch)
-        trap_if(e, CC_NE, TRAP_SHIFT)
+        if !e.c.release_fast {
+            rm(&e.as, 0, OP_MOV_R_RM, 1, scratch, RSP, bitcast(i32, hc) + 8, false)
+            test_rr(&e.as, 1, scratch, scratch)
+            trap_if(e, CC_NE, TRAP_SHIFT)
+        }
         rm(&e.as, 0, OP_MOV_R_RM, 1, scratch, RSP, bitcast(i32, hc), false)
         release_home(e, hc)
         info = e.info[TYPE_ID_U64]
@@ -632,8 +636,10 @@ fn wide_count(e: *Emit, b: u32, bits: u32, scratch: u32) -> u32 {
         r = fetch(e, b, scratch)
         release(e, b)
     }
-    alu_imm(&e.as, ALU_CMP, width(info), r, bitcast(i32, bits))
-    trap_if(e, CC_AE, TRAP_SHIFT)
+    if !e.c.release_fast {
+        alu_imm(&e.as, ALU_CMP, width(info), r, bitcast(i32, bits))
+        trap_if(e, CC_AE, TRAP_SHIFT)
+    }
     return r
 }
 
@@ -1147,7 +1153,9 @@ fn search(e: *Emit, r: u32, t: u8, ranges: ?[*]Range, n: u32, fallback: u32, tra
         for k in 0..n {
             test_range(e, r, t, ranges!![k], trap)
         }
-        branch_to(e, JUMP, fallback, trap)
+        if fallback != NO_VALUE or !e.c.release_fast {
+            branch_to(e, JUMP, fallback, trap)
+        }
         return
     }
     mid := n / 2
@@ -1245,7 +1253,9 @@ fn check_float_range(e: *Emit, ra: u32, from: u8, to_bits: u32, to_signed: bool)
     to_signed := is_signed(tt)
     ra := fetch(e, a, XMM14)
     release(e, a)
-    check_float_range(e, ra, from, to_bits, to_signed)
+    if !e.c.release_fast {
+        check_float_range(e, ra, from, to_bits, to_signed)
+    }
     d := result(e, i, tt)
     if to_signed or to_bits < 64 {
         float_to_int(&e.as, dbl, if to_bits == 64 or !to_signed and to_bits == 32 then 1 else 0, d, ra)
@@ -1450,7 +1460,9 @@ fn keep_or_copy(e: *Emit, i: u32, type: u32, a: u32, ra: u32) {
 
 @noinline fn check_nil(e: *Emit, i: u32, type: u32, a: u32) {
     ra := fetch(e, a, SCRATCH)
-    trap_if_zero(e, ra, 1, TRAP_NIL)
+    if !e.c.release_fast {
+        trap_if_zero(e, ra, 1, TRAP_NIL)
+    }
     keep_or_copy(e, i, type, a, ra)
 }
 
@@ -2619,8 +2631,10 @@ fn prefetch_at(e: *Emit, a: u32) {
         o.min = e.ranges!![0].lo
         o.span = u32(span & 0xFFFFFFFF)
         subtract_value(e, SCRATCH2, SCRATCH, o.min, w)
-        compare_value(e, SCRATCH2, span - 1, w)
-        branch_to(e, CC_A, fallback, TRAP_UNREACHABLE)
+        if fallback != NO_VALUE or !e.c.release_fast {
+            compare_value(e, SCRATCH2, span - 1, w)
+            branch_to(e, CC_A, fallback, TRAP_UNREACHABLE)
+        }
         disp := lea_rip(&e.as, SCRATCH)
         load_entry(&e.as, SCRATCH2, SCRATCH, SCRATCH2)
         alu_rr(&e.as, ALU_ADD, 1, SCRATCH, SCRATCH2)
@@ -2632,7 +2646,9 @@ fn prefetch_at(e: *Emit, a: u32) {
         e.as.at = e.as.at!! + 4 * span
         if count < span and fallback == NO_VALUE {
             o.stub = here(&e.as)
-            branch_to(e, JUMP, NO_VALUE, TRAP_UNREACHABLE)
+            if !e.c.release_fast {
+                branch_to(e, JUMP, NO_VALUE, TRAP_UNREACHABLE)
+            }
         }
     } else {
         search(e, SCRATCH, t, e.ranges, n, fallback, TRAP_UNREACHABLE)
@@ -3534,14 +3550,16 @@ fn multiply_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, b: u32) {
 
 fn divide_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, b: u32) {
     hb := wide_home(e, b)
-    rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, hb), false)
-    alu_home(e, ALU_OR, SCRATCH, hb + 8)
-    trap_if(e, CC_E, TRAP_DIVIDE)
+    if !e.c.release_fast {
+        rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, hb), false)
+        alu_home(e, ALU_OR, SCRATCH, hb + 8)
+        trap_if(e, CC_E, TRAP_DIVIDE)
+    }
     rem := kind == .rem
     mode := (if is_signed(t) then u32(2) else 0) | (if rem then u32(1) else 0)
     e.spills[i] = call_wide(e, a, hb, &e.divisions, mode)
     e.vinfo[i] = t
-    if is_signed(t) and !rem {
+    if is_signed(t) and !rem and !e.c.release_fast {
         trap_if(e, CC_NE, TRAP_OVERFLOW)
     }
 }
@@ -3571,7 +3589,9 @@ fn overflows_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, b: u32) {
     lo := take_reg(e, false)
     ra := fetch(e, a, x)
     release(e, a)
-    check_float_range(e, ra, from, 128, s)
+    if !e.c.release_fast {
+        check_float_range(e, ra, from, 128, s)
+    }
     move_reg(&e.as, x, ra, true)
     sign: u32 = NO_REG
     if s {

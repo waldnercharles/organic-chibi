@@ -296,6 +296,75 @@ bounds_checks(const char *source, bool release_fast)
     return n;
 }
 
+static u32
+traps(const char *source, bool release_fast)
+{
+    char *text = NULL;
+    size_t len = 0;
+    FILE *out = open_memstream(&text, &len);
+    assert(out);
+    Package p;
+    bool ok = check_files(&p, &source, (const char *const[]){ "a" }, 1, NULL, release_fast) &&
+              c_source_package(out, &p.c, "t_") == NULL;
+    release(&p);
+    fclose(out);
+
+    u32 n = ok ? 0 : 1000;
+    for (int kind = TRAP_OVERFLOW; ok && kind < NTRAPS; kind++) {
+        char trap[32];
+        snprintf(trap, sizeof trap, "chibi_trap(%d)", kind);
+        n += count_text(text, trap);
+    }
+    free(text);
+    return n;
+}
+
+TEST_CASE(drops_checks_in_release_fast)
+{
+    const char *source = "enum Suit: u8 { clubs, hearts, spades }\n"
+                         "export fn pick(s: Suit) -> int {\n"
+                         "    switch s {\n"
+                         "        .clubs => return 1\n"
+                         "        .hearts => return 2\n"
+                         "        .spades => return 3\n"
+                         "    }\n"
+                         "}\n"
+                         "export fn divide(a: int, b: int) -> int {\n"
+                         "    return a / b + a % b\n"
+                         "}\n"
+                         "export fn small(a: i8, b: i8) -> i8 {\n"
+                         "    return a / b\n"
+                         "}\n"
+                         "export fn unwrap(p: ?*int) -> int {\n"
+                         "    return p!!.*\n"
+                         "}\n"
+                         "export fn to_int(x: f64) -> i32 {\n"
+                         "    return i32(x)\n"
+                         "}\n"
+                         "export fn shift(a: u32, b: u32) -> u32 {\n"
+                         "    return a << b\n"
+                         "}\n"
+                         "export fn add(a: int, b: int) -> int {\n"
+                         "    return a + b\n"
+                         "}\n"
+                         "export fn narrow(a: int) -> u8 {\n"
+                         "    return u8(a)\n"
+                         "}\n"
+                         "export fn member(a: u8) -> int {\n"
+                         "    return pick(Suit(a))\n"
+                         "}\n"
+                         "export fn checked(a: int) -> int {\n"
+                         "    assert(a > 0)\n"
+                         "    return a\n"
+                         "}\n"
+                         "export fn at(p: [*]int, n: int, i: int) -> int {\n"
+                         "    return p[0..n][i]\n"
+                         "}\n";
+    REQUIRE(traps(source, false) > 10);
+    REQUIRE(traps(source, true) == 0);
+    return true;
+}
+
 TEST_CASE(drops_bounds_in_release_fast)
 {
     const char *source = "enum Suit: u8 { clubs, hearts }\n"
@@ -2418,6 +2487,7 @@ TEST_SUITE(c_source_tests)
     RUN_TEST_CASE(writes_inline_marks);
     RUN_TEST_CASE(writes_assumptions);
     RUN_TEST_CASE(drops_bounds_in_release_fast);
+    RUN_TEST_CASE(drops_checks_in_release_fast);
     RUN_TEST_CASE(writes_128_bit_forms);
     RUN_TEST_CASE(writes_target_guards);
     RUN_TEST_CASE(writes_layouts);

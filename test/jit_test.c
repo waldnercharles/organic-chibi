@@ -5686,7 +5686,7 @@ TEST_CASE(targets)
 }
 
 static const char *const RELEASE_FAST_FUNCTIONS[] = {
-    "rf_wrap", "rf_shift", "rf_convert", "rf_enum", "rf_div", "rf_float", "rf_assert", "rf_range",
+    "rf_wrap", "rf_shift", "rf_convert", "rf_enum", "rf_assert", "rf_range",
 };
 
 static const CallCase RELEASE_FAST_CASES[] = {
@@ -5698,10 +5698,10 @@ static const CallCase RELEASE_FAST_CASES[] = {
     { "rf_convert", -3, -3, 247, 0 },
     { "rf_enum", -3, -3, 328674, 0 },
     { "rf_enum", INT64_MIN, -1, 764, 0 },
-    { "rf_div", 5, 0, 0, TRAP_DIVIDE },
-    { "rf_div", INT64_MIN, -1, 0, TRAP_OVERFLOW },
+    { "rf_div", 17, 5, 3, 0 },
+    { "rf_div", -17, 5, -3, 0 },
     { "rf_float", -1, 7, -93, 0 },
-    { "rf_float", 13, 12, 0, TRAP_RANGE },
+    { "rf_float", 1, -3, 97, 0 },
     { "rf_assert", 5, 3, 12, 0 },
     { "rf_checked", 5, 3, 8, 0 },
     { "rf_range", 5, 3, 53, 0 },

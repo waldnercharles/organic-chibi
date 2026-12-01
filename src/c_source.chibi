@@ -881,13 +881,14 @@ fn put_divide(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
         put_line(s, "v%u = %o / %o;", u64(i), u64(a), u64(b))
         return
     }
-    if b & IR_CONST == 0 {
+    if b & IR_CONST == 0 and !s.c.release_fast {
         put_line(s, "if (%o == 0) %T;", u64(b), TRAP_DIVIDE)
     }
     if !t.sign {
         put_line(s, "v%u = %o %c %o;", u64(i), u64(a), bitcast(u64, operators[kind]), u64(b))
     } else if kind == .div {
-        if t.bits > 64 {
+        if s.c.release_fast {
+        } else if t.bits > 64 {
             put_line(s, "if (%o == (chibi_i128)((chibi_u128)1 << 127) && %o == -1) %T;", u64(a), u64(b), TRAP_OVERFLOW)
         } else {
             min := ~u64(0) << (t.bits - 1)
@@ -902,7 +903,7 @@ fn put_divide(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
 fn put_shift(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     c := s.c
     lane := if c.types.kinds[type] == TYPE_VECTOR then c.types.arg0[type] else type
-    if b & IR_CONST == 0 {
+    if b & IR_CONST == 0 and !c.release_fast {
         count: [*]u8 = if check_is_int128(c_source_value_type(s, b)) then "chibi_u128" else "uint64_t"
         put_line(s, "if ((%c)%o >= %u) %T;", bitcast(u64, count), u64(b), u64(scalar_of(c, lane).bits), TRAP_SHIFT)
     }
@@ -1013,6 +1014,10 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     from_type := c_source_value_type(s, a)
     from := scalar_of(c, from_type)
     to := scalar_of(c, type)
+    if from.fl and !to.fl and c.release_fast {
+        put_line(s, "v%u = (%t)%o;", u64(i), u64(type), u64(a))
+        return
+    }
     if from.fl and !to.fl {
         lo := if to.sign then -ldexp(f64(1), bitcast(i32, to.bits) - 1) else f64(0)
         hi := ldexp(f64(1), bitcast(i32, if to.sign then to.bits - 1 else to.bits))
@@ -1239,7 +1244,9 @@ fn put_switch(s: *Source, i: u32, type: u32, a: u32, x: [*]u32) {
             k += 1
         }
     }
-    if x[1] == NONE {
+    if x[1] == NONE and s.c.release_fast {
+        put_line(s, "default: __builtin_unreachable();")
+    } else if x[1] == NONE {
         put_line(s, "default: %T;", TRAP_UNREACHABLE)
     } else {
         put_line(s, "default: goto %L;", u64(s.arms[x[1]]))
@@ -1370,7 +1377,9 @@ fn put_instruction(s: *Source, i: u32) {
             put_line(s, "v%u = %o;", u64(i), u64(a))
         }
         .check_nil => {
-            put_line(s, "if (!%o) %T;", u64(a), TRAP_NIL)
+            if !c.release_fast {
+                put_line(s, "if (!%o) %T;", u64(a), TRAP_NIL)
+            }
             put_line(s, "v%u = %o;", u64(i), u64(a))
         }
         .splat => {
@@ -1675,7 +1684,11 @@ fn put_function(s: *Source, fn_: *IrFunc) {
         }
     }
     assert(i == fn_.count)
-    put_line(s, "%T;", TRAP_UNREACHABLE)
+    if s.c.release_fast {
+        put_line(s, "__builtin_unreachable();")
+    } else {
+        put_line(s, "%T;", TRAP_UNREACHABLE)
+    }
     _ = fputs(if s.open then "\n}\n" else "}\n", s.out)
     s.line = 0
     s.open = false
