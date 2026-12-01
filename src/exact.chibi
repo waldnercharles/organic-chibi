@@ -1233,12 +1233,8 @@ fn write_exact(out: *Writer, e: *Exacts, a: u32) {
     len := strlen(digits)
     if len <= u64(k) {
         write(out, "0.")
-        {
-            i := len
-            while i < u64(k) {
-                write_byte(out, '0')
-                i += 1
-            }
+        for i in len..u64(k) {
+            write_byte(out, '0')
         }
         write_cstring(out, digits)
         return

@@ -4307,12 +4307,8 @@ fn resize_zeroed(p: [*]u8, old: u32, cap: u32, size: u64) -> [*]u8 {
 
 fn tuple_key(c: *Checker, first: u32, n: u32) -> u64 {
     h := u64(n) *% 0x9E3779B97F4A7C15
-    {
-        i := first
-        while i < first + n {
-            h = (h ^ u64(c.members[i].type)) *% 0xFF51AFD7ED558CCD
-            i += 1
-        }
+    for i in first..first + n {
+        h = (h ^ u64(c.members[i].type)) *% 0xFF51AFD7ED558CCD
     }
     return h ^ h >> 32
 }
@@ -5668,12 +5664,8 @@ fn cond_tests(c: *Checker, cond: Operand) -> u32 {
     n := c.ntests
     if n >= c.body.tests + 2 and c.tests[n - 1] == at {
         count := c.tests[n - 2]
-        {
-            k := n - 2 - count
-            while k < n - 2 {
-                c.tests[k] ^= flip
-                k += 1
-            }
+        for k in n - 2 - count..n - 2 {
+            c.tests[k] ^= flip
         }
         return count
     }
@@ -5689,13 +5681,9 @@ fn cond_tests(c: *Checker, cond: Operand) -> u32 {
 
 fn narrow_tests(c: *Checker, count: u32, when: u32) {
     first := c.ntests - 2 - count
-    {
-        k := first
-        while k < first + count {
-            if c.tests[k] & 1 == when {
-                check_narrow(c, c.tests[k] >> 1)
-            }
-            k += 1
+    for k in first..first + count {
+        if c.tests[k] & 1 == when {
+            check_narrow(c, c.tests[k] >> 1)
         }
     }
     c.ntests = first
@@ -5716,14 +5704,10 @@ fn narrow_tests(c: *Checker, count: u32, when: u32) {
     count := cond_tests(c, b)
     first := if count != 0 then c.ntests - 2 - count else c.ntests
     n := first
-    {
-        k := first
-        while k < first + count {
-            if c.tests[k] & 1 == when {
-                c.tests[n] = c.tests[k]
-                n += 1
-            }
-            k += 1
+    for k in first..first + count {
+        if c.tests[k] & 1 == when {
+            c.tests[n] = c.tests[k]
+            n += 1
         }
     }
     c.ntests = n
@@ -7058,19 +7042,15 @@ fn literal_fields(c: *Checker, file: u32, m: u32, type: u32, token: u32, items: 
         return ok
     }
 
-    {
-        i := first
-        while i < first + count {
-            mem := c.members[i]
-            if c.bound[mem.name] == 0 and mem.value == MEMBER_NONE and !has_zero(c, mem.type) {
-                if is_tuple(c, type) {
-                    report(c, file, token, .no_zero_element, mem.type, type)
-                } else {
-                    report(c, file, token, .missing_field, mem.name, 0)
-                }
-                return false
+    for i in first..first + count {
+        mem := c.members[i]
+        if c.bound[mem.name] == 0 and mem.value == MEMBER_NONE and !has_zero(c, mem.type) {
+            if is_tuple(c, type) {
+                report(c, file, token, .no_zero_element, mem.type, type)
+            } else {
+                report(c, file, token, .missing_field, mem.name, 0)
             }
-            i += 1
+            return false
         }
     }
     return true
@@ -7327,13 +7307,9 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
     if !is_number(c, elem) {
         return false
     }
-    {
-        k := first
-        while k < first + n {
-            if !is_constant(c.stack[k]) {
-                return false
-            }
-            k += 1
+    for k in first..first + n {
+        if !is_constant(c.stack[k]) {
+            return false
         }
     }
     return true
@@ -7342,13 +7318,9 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
 @noinline fn fill_from_data(c: *Checker, file: u32, token: u32, first: u32, n: u32, slot: u32, type: u32) -> bool {
     elem := c.types.arg0[type]
     ok := true
-    {
-        k := first
-        while k < first + n {
-            c.stack[k] = check_convert(c, file, c.stack_tokens[k], c.stack[k], elem)
-            ok = ok and c.stack[k].type != TYPE_ID_NONE
-            k += 1
-        }
+    for k in first..first + n {
+        c.stack[k] = check_convert(c, file, c.stack_tokens[k], c.stack[k], elem)
+        ok = ok and c.stack[k].type != TYPE_ID_NONE
     }
     at := if ok then reserve_data(c, file, token, type) else NO_SLOT
     if at == NO_SLOT {
@@ -9119,14 +9091,10 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
 
     first := c.ntests - 2 - count
     pending: u32 = 0
-    {
-        k := first
-        while k < first + count {
-            if c.tests[k] & 1 == 0 {
-                push_fact(c, FACT_PENDING | c.tests[k] >> 1)
-                pending += 1
-            }
-            k += 1
+    for k in first..first + count {
+        if c.tests[k] & 1 == 0 {
+            push_fact(c, FACT_PENDING | c.tests[k] >> 1)
+            pending += 1
         }
     }
     narrow_tests(c, count, 1)
@@ -12681,14 +12649,10 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: u32) -> vo
         first := c.decls.members[decl]
         count := c.decls.member_counts[decl]
         write_cstring(out, if count != 0 then ".{ " else ".{}")
-        {
-            k := first
-            while k < first + count {
-                write_cstring(out, if k > first then ", " else "")
-                offset := check_field_offset(c, field_layout(c, decl, k))
-                print_data(out, c, global, at + offset, c.members[k].type)
-                k += 1
-            }
+        for k in first..first + count {
+            write_cstring(out, if k > first then ", " else "")
+            offset := check_field_offset(c, field_layout(c, decl, k))
+            print_data(out, c, global, at + offset, c.members[k].type)
         }
         write_cstring(out, if count != 0 then " }" else "")
         return

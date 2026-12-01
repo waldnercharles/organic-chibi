@@ -1937,12 +1937,8 @@ fn mark_words(e: *Emit, type: u32, offset: u64, ints: *u32) -> void {
     if kind == TYPE_ARRAY {
         elem := t.arg0[type]
         step := check_type_size(e.c, elem)
-        {
-            k: u64 = 0
-            while k < size / step {
-                mark_words(e, elem, offset + k * step, ints)
-                k += 1
-            }
+        for k in 0..size / step {
+            mark_words(e, elem, offset + k * step, ints)
         }
         return
     }
@@ -2074,23 +2070,19 @@ fn move_words(e: *Emit, load: bool, type: u32, cls: u32, base: u32, offset: i32,
     size := u32(check_type_size(e.c, type))
     ni: u32 = 0
     nf: u32 = 0
-    {
-        k: u32 = 0
-        while k < cls & CLASS_WORDS {
-            bytes := if size - 8 * k < 8 then size - 8 * k else 8
-            at := offset + bitcast(i32, 8 * k)
-            if !word_is_int(cls, k) {
-                x := u32(floats[nf])
-                nf += 1
-                rm(&e.as, precision(bytes == 8), if load then OP_MOVSD_LOAD else OP_MOVSD_STORE, 0, x, base, at, false)
-            } else if load {
-                load_bytes(e, u32(ints[ni]), base, at, bytes)
-                ni += 1
-            } else {
-                store_bytes(e, u32(ints[ni]), base, at, bytes)
-                ni += 1
-            }
-            k += 1
+    for k in 0..cls & CLASS_WORDS {
+        bytes := if size - 8 * k < 8 then size - 8 * k else 8
+        at := offset + bitcast(i32, 8 * k)
+        if !word_is_int(cls, k) {
+            x := u32(floats[nf])
+            nf += 1
+            rm(&e.as, precision(bytes == 8), if load then OP_MOVSD_LOAD else OP_MOVSD_STORE, 0, x, base, at, false)
+        } else if load {
+            load_bytes(e, u32(ints[ni]), base, at, bytes)
+            ni += 1
+        } else {
+            store_bytes(e, u32(ints[ni]), base, at, bytes)
+            ni += 1
         }
     }
 }
