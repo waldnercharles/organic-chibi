@@ -108,14 +108,10 @@ struct Ir {
 }
 
 export fn ir_relocate(image: ?[*]u8, relocs: IrRelocs, data: ?[*]u8) {
-    {
-        k: u32 = 0
-        while k < relocs.count {
-            v: u64 = undefined
-            v = mem.unaligned_load(u64, image!! + relocs.offsets!![k])
-            v += bitcast(u64, data)
-            mem.unaligned_store(image!! + relocs.offsets!![k], v)
-            k += 1
-        }
+    for k in 0..relocs.count {
+        v: u64 = undefined
+        v = mem.unaligned_load(u64, image!! + relocs.offsets!![k])
+        v += bitcast(u64, data)
+        mem.unaligned_store(image!! + relocs.offsets!![k], v)
     }
 }

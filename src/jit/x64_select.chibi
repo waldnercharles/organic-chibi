@@ -1180,12 +1180,8 @@ fn check_member(e: *Emit, d: u32, t: u8, runs: [*]u32) {
     }
     first := e.nbranches
     search(e, d, t, e.ranges, n, NO_VALUE, TRAP_RANGE)
-    {
-        k := first
-        while k < e.nbranches {
-            patch_one(&e.as, e.branches!![k].at, here(&e.as))
-            k += 1
-        }
+    for k in first..e.nbranches {
+        patch_one(&e.as, e.branches!![k].at, here(&e.as))
     }
     e.nbranches = first
 }
@@ -1953,12 +1949,8 @@ fn mark_words(e: *Emit, type: u32, offset: u64, ints: *u32) -> void {
     if kind == TYPE_STRUCT {
         decl := t.arg0[type]
         first := e.c.decls.members[decl]
-        {
-            m := first
-            while m < first + e.c.decls.member_counts[decl] {
-                mark_words(e, e.c.members[m].type, offset + check_member_offset(e.c, decl, m), ints)
-                m += 1
-            }
+        for m in first..first + e.c.decls.member_counts[decl] {
+            mark_words(e, e.c.members[m].type, offset + check_member_offset(e.c, decl, m), ints)
         }
         return
     }
@@ -2252,35 +2244,29 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
     used: [3]u32 = .[first, 0, 0]
     refused: u32 = 0
     j: u32 = PLAN_HEAD
-    {
-        k: u32 = 0
-        while k < list[0] {
-            next424: {
-                cls := arg_class(e, params[k])
-                if cls == ARG_HALVES {
-                    half := first_class(e, params[k])
-                    plan[j] = half << PLAN_CLASS | place_arg(used[0..].ptr, half)
-                    j += 1
-                    plan[j] = ARG_INT << PLAN_CLASS | place_arg(used[0..].ptr, ARG_INT)
-                    j += 1
-                    break next424
-                }
-                if cls == ARG_REFUSED and refused == 0 {
-                    refused = k + 1
-                }
-                place := place_param(e, used[0..].ptr, params[k], cls)
-                if cls == ARG_PAIR {
-                    plan[j] = ARG_INT << PLAN_CLASS | place
-                    j += 1
-                    plan[j] = ARG_INT << PLAN_CLASS | (place + 1)
-                    j += 1
-                    break next424
-                }
-                plan[j] = cls << PLAN_CLASS | place
-                j += 1
-            }
-            k += 1
+    for k in 0..list[0] {
+        cls := arg_class(e, params[k])
+        if cls == ARG_HALVES {
+            half := first_class(e, params[k])
+            plan[j] = half << PLAN_CLASS | place_arg(used[0..].ptr, half)
+            j += 1
+            plan[j] = ARG_INT << PLAN_CLASS | place_arg(used[0..].ptr, ARG_INT)
+            j += 1
+            continue
         }
+        if cls == ARG_REFUSED and refused == 0 {
+            refused = k + 1
+        }
+        place := place_param(e, used[0..].ptr, params[k], cls)
+        if cls == ARG_PAIR {
+            plan[j] = ARG_INT << PLAN_CLASS | place
+            j += 1
+            plan[j] = ARG_INT << PLAN_CLASS | (place + 1)
+            j += 1
+            continue
+        }
+        plan[j] = cls << PLAN_CLASS | place
+        j += 1
     }
 
     plan[PLAN_NAMED] = j - PLAN_HEAD
@@ -2665,35 +2651,23 @@ fn prefetch_at(e: *Emit, a: u32) {
 
 @noinline fn finish_switch(e: *Emit, o: *Open) {
     arms := e.arm_at!! + o.first_arm
-    {
-        k := o.first_branch
-        while k < e.nbranches {
-            patch_one(&e.as, e.branches!![k].at, arms[e.branches!![k].target])
-            k += 1
-        }
+    for k in o.first_branch..e.nbranches {
+        patch_one(&e.as, e.branches!![k].at, arms[e.branches!![k].target])
     }
     if o.table != NO_VALUE {
         x := e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first + o.target]
         fallback := if x[1] == NO_VALUE then o.stub else arms[x[1]]
         entry := fallback -% o.table
-        {
-            k: u32 = 0
-            while k < o.span {
-                mem.unaligned_store(e.as.code!! + o.table + 4 * k, entry)
-                k += 1
-            }
+        for k in 0..o.span {
+            mem.unaligned_store(e.as.code!! + o.table + 4 * k, entry)
         }
-        {
-            k: u32 = 0
-            while k < x[0] {
-                v := x + 2 + 5 * k
-                lo := u32(((u64(v[0]) | u64(v[1]) << 32) -% o.min) & 0xFFFFFFFF)
-                hi := u32(((u64(v[2]) | u64(v[3]) << 32) -% o.min) & 0xFFFFFFFF)
-                entry = arms[v[4]] -% o.table
-                for m in lo..=hi {
-                    mem.unaligned_store(e.as.code!! + o.table + 4 * m, entry)
-                }
-                k += 1
+        for k in 0..x[0] {
+            v := x + 2 + 5 * k
+            lo := u32(((u64(v[0]) | u64(v[1]) << 32) -% o.min) & 0xFFFFFFFF)
+            hi := u32(((u64(v[2]) | u64(v[3]) << 32) -% o.min) & 0xFFFFFFFF)
+            entry = arms[v[4]] -% o.table
+            for m in lo..=hi {
+                mem.unaligned_store(e.as.code!! + o.table + 4 * m, entry)
             }
         }
     }
@@ -2707,20 +2681,14 @@ fn outgoing_bytes(e: *Emit) -> u32 {
         return 0
     }
     most: u32 = 0
-    {
-        i: u32 = 0
-        while i < fn_.count {
-            next435: {
-                at := fn_.first + i
-                if e.ir.kinds[at] < .call or e.ir.kinds[at] > .call_c {
-                    break next435
-                }
-                n := stack_args(e, e.ir.as[at], e.ir.extra + fn_.first_extra + e.ir.bs[at])
-                if n > most {
-                    most = n
-                }
-            }
-            i += 1
+    for i in 0..fn_.count {
+        at := fn_.first + i
+        if e.ir.kinds[at] < .call or e.ir.kinds[at] > .call_c {
+            continue
+        }
+        n := stack_args(e, e.ir.as[at], e.ir.extra + fn_.first_extra + e.ir.bs[at])
+        if n > most {
+            most = n
         }
     }
     return 8 * most
@@ -2818,13 +2786,9 @@ fn pin_locals(e: *Emit) {
     } else {
         pin_in_order(e, true, floats, assignable[1], FLOAT_PINS, 0)
     }
-    {
-        k: u32 = 0
-        while k < assignable[1] {
-            h := e.slot_regs!![floats[k]]
-            e.pinned_float |= if h != NO_REG then u32(1) << (i32(h) - 32) else 0
-            k += 1
-        }
+    for k in 0..assignable[1] {
+        h := e.slot_regs!![floats[k]]
+        e.pinned_float |= if h != NO_REG then u32(1) << (i32(h) - 32) else 0
     }
     e.free_float &= ~e.pinned_float
 }
@@ -4019,14 +3983,10 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
 }
 
 @noinline fn place_trap_sites(e: *Emit) {
-    {
-        k: u32 = 0
-        while k < e.nsites {
-            patch(&e.as, e.sites!![k].fixups, here(&e.as))
-            mark_row(e, e.sites!![k].token)
-            trap_kind(&e.as, u32(e.sites!![k].kind))
-            k += 1
-        }
+    for k in 0..e.nsites {
+        patch(&e.as, e.sites!![k].fixups, here(&e.as))
+        mark_row(e, e.sites!![k].token)
+        trap_kind(&e.as, u32(e.sites!![k].kind))
     }
 }
 
@@ -4036,16 +3996,12 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
     _ = memset(as.at, OP_INT3, u64(pad))
     doubles := here(as) + pad
     singles := doubles + 8 * wide
-    {
-        k: u32 = 0
-        while k < as.nliterals {
-            l := &as.literals!![k]
-            slot := l.slot & ~u32(WIDE_LITERAL)
-            at := if l.slot & WIDE_LITERAL != 0 then doubles + 8 * slot else singles + 4 * slot
-            _ = memcpy(bitcast(?[*]u8, as.code!! + at), bitcast(?[*]u8, &l.bits), 8)
-            patch(as, l.fixups, at)
-            k += 1
-        }
+    for k in 0..as.nliterals {
+        l := &as.literals!![k]
+        slot := l.slot & ~u32(WIDE_LITERAL)
+        at := if l.slot & WIDE_LITERAL != 0 then doubles + 8 * slot else singles + 4 * slot
+        _ = memcpy(bitcast(?[*]u8, as.code!! + at), bitcast(?[*]u8, &l.bits), 8)
+        patch(as, l.fixups, at)
     }
     as.at = as.code!! + singles + 4 * (as.nliterals - wide)
 }
@@ -4402,18 +4358,14 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
     hidden := u32(hidden_result(e, e.c.decls.types[decl]))
     in_: [3]u32 = .[hidden, 0, 0]
     out: [3]u32 = .[FIRST_INT_ARG + hidden, 0, 0]
-    {
-        k: u32 = 0
-        while k < list[0] {
-            cls := arg_class(e, params[k])
-            if cls == ARG_REFUSED or cls == ARG_HALVES {
-                refuse(e, select_unsupported(e, params[k]))
-                return
-            }
-            _ = place_param(e, in_[0..].ptr, params[k], cls)
-            _ = place_param(e, out[0..].ptr, params[k], cls)
-            k += 1
+    for k in 0..list[0] {
+        cls := arg_class(e, params[k])
+        if cls == ARG_REFUSED or cls == ARG_HALVES {
+            refuse(e, select_unsupported(e, params[k]))
+            return
         }
+        _ = place_param(e, in_[0..].ptr, params[k], cls)
+        _ = place_param(e, out[0..].ptr, params[k], cls)
     }
     if in_[2] > ADAPTER_STACK_LIMIT / 8 or out[2] > ADAPTER_STACK_LIMIT / 8 {
         e.as.error = "a callback for C needs over 4064 bytes of stack arguments"
@@ -4444,23 +4396,19 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
             cls := arg_class(e, params[k])
             from := place_param(e, in_[0..].ptr, params[k], cls)
             to := place_param(e, out[0..].ptr, params[k], cls)
-            {
-                w: u32 = 0
-                while w < word_count(e, params[k], cls) {
-                    a := word_location(e, params[k], cls, from, w)
-                    b := word_location(e, params[k], cls, to, w)
-                    if b & STACK_ARG != 0 {
-                        adapter_store(e, a, b & ~u32(STACK_ARG))
-                    } else if a & STACK_ARG != 0 {
-                        (if b & WORD_FLOAT != 0 then &float_loads[b & 0xFFFFFFBF] else &int_loads[b]).* = (a & ~u32(STACK_ARG)) + 1
-                    } else if b & WORD_FLOAT != 0 {
-                        float_from[b & 0xFFFFFFBF] = u8(a & 0xFFFFFFBF & 255)
-                    } else {
-                        assert(b == a + 1)
-                        assert(b < INT_ARGS)
-                        shifted |= u32(1) << a
-                    }
-                    w += 1
+            for w in 0..word_count(e, params[k], cls) {
+                a := word_location(e, params[k], cls, from, w)
+                b := word_location(e, params[k], cls, to, w)
+                if b & STACK_ARG != 0 {
+                    adapter_store(e, a, b & ~u32(STACK_ARG))
+                } else if a & STACK_ARG != 0 {
+                    (if b & WORD_FLOAT != 0 then &float_loads[b & 0xFFFFFFBF] else &int_loads[b]).* = (a & ~u32(STACK_ARG)) + 1
+                } else if b & WORD_FLOAT != 0 {
+                    float_from[b & 0xFFFFFFBF] = u8(a & 0xFFFFFFBF & 255)
+                } else {
+                    assert(b == a + 1)
+                    assert(b < INT_ARGS)
+                    shifted |= u32(1) << a
                 }
             }
             k += 1

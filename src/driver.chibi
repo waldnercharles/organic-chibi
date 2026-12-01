@@ -218,25 +218,19 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
 
 fn has_main(err: *Writer, p: *Program) -> bool {
     c := &p.c
-    {
-        d: u32 = 1
-        while d < c.decls.count {
-            next497: {
-                n := names_get(c.names, c.decls.names[d])
-                if c.decls.kinds[d] != DECL_FN or c.decls.flags[d] & DECL_EXPORT == 0 or n.len != 4 or memcmp(bitcast(?[*]u8, n.text), "main", 4) != 0 {
-                    break next497
-                }
-                if c.types.arg1[c.decls.types[d]] & 0xFFFFFFFF == TYPE_ID_I32 {
-                    return true
-                }
-
-                f := &p.files[c.decls.files[d]]
-                pos := f.tokens.starts[f.nodes.tokens[c.decls.roots[d]]]
-                write_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
-                return false
-            }
-            d += 1
+    for d in 1..c.decls.count {
+        n := names_get(c.names, c.decls.names[d])
+        if c.decls.kinds[d] != DECL_FN or c.decls.flags[d] & DECL_EXPORT == 0 or n.len != 4 or memcmp(bitcast(?[*]u8, n.text), "main", 4) != 0 {
+            continue
         }
+        if c.types.arg1[c.decls.types[d]] & 0xFFFFFFFF == TYPE_ID_I32 {
+            return true
+        }
+
+        f := &p.files[c.decls.files[d]]
+        pos := f.tokens.starts[f.nodes.tokens[c.decls.roots[d]]]
+        write_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
+        return false
     }
     write(err, "chibi: the program has no code at the top level of ")
     write_cstring(err, p.files[0].path)
@@ -275,12 +269,8 @@ fn build_program(err: *Writer, c: *Checker, o: *Options) -> bool {
     write(&m, " -std=c11 -O2 -w -o")
     put_quoted(&m, o.output)
     write(&m, " -x c - -x none")
-    {
-        i: u32 = 0
-        while i < o.ncc_args {
-            put_quoted(&m, o.cc_args!![i])
-            i += 1
-        }
+    for i in 0..o.ncc_args {
+        put_quoted(&m, o.cc_args!![i])
     }
     flush(&m)
     _ = fclose(stream)

@@ -517,17 +517,13 @@ fn spill_all(e: *Emit) {
     }
     spill_holders(e, ints, 0)
     spill_holders(e, floats, 32)
-    {
-        k: u32 = 0
-        while k < e.naliases {
-            v := e.aliases[k]
-            h := u32(e.regs[v]) - ALIAS
-            offset := new_spill(e)
-            store_spill(&e.as, h, offset)
-            e.regs[v] = NO_REG
-            e.spills[v] = offset
-            k += 1
-        }
+    for k in 0..e.naliases {
+        v := e.aliases[k]
+        h := u32(e.regs[v]) - ALIAS
+        offset := new_spill(e)
+        store_spill(&e.as, h, offset)
+        e.regs[v] = NO_REG
+        e.spills[v] = offset
     }
     e.naliases = 0
 }
@@ -1137,20 +1133,16 @@ fn lay_out_frame(e: *Emit) {
     aligns := e.pins!! + fn_.nslots
     counts: [5]u32 = .[0, 0, 0, 0, 0]
     nmemory: u32 = 0
-    {
-        s: u32 = 0
-        while s < fn_.nslots {
-            info := e.info[slots[s].type]
-            if info & INFO_UNSUPPORTED != 0 and !jit_is_vector(info) {
-                e.as.error = UNSUPPORTED_TYPE
-            }
-            stack := u32(e.slot_regs!![s] == NO_REG) & u32(slots[s].weight != 0)
-            in_memory := u32(info & INFO_MEMORY != 0)
-            memory!![nmemory] = s
-            nmemory += stack & in_memory
-            counts[if stack != 0 and in_memory == 0 then info & INFO_SCALE else 4] += 1
-            s += 1
+    for s in 0..fn_.nslots {
+        info := e.info[slots[s].type]
+        if info & INFO_UNSUPPORTED != 0 and !jit_is_vector(info) {
+            e.as.error = UNSUPPORTED_TYPE
         }
+        stack := u32(e.slot_regs!![s] == NO_REG) & u32(slots[s].weight != 0)
+        in_memory := u32(info & INFO_MEMORY != 0)
+        memory!![nmemory] = s
+        nmemory += stack & in_memory
+        counts[if stack != 0 and in_memory == 0 then info & INFO_SCALE else 4] += 1
     }
     bases: [5]u32 = undefined
     offset := outgoing_bytes(e)
@@ -1572,15 +1564,11 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
 @noinline fn describe_locals(e: *Emit) {
     fn_ := e.fn
     homes := e.symfile!!.homes!! + fn_.first_slot
-    {
-        k: u32 = 0
-        while k < fn_.nslots {
-            r := e.slot_regs!![k]
-            by_ref := if k < 32 then e.by_ref >> k & 1 != 0 else k < fn_.nparams and e.slots[k].type != slot_type(e, k)
-            home := if r != NO_REG then HOME_REGISTER | dwarf_register(u32(r)) else if e.slots[k].weight != 0 then HOME_STACK | e.slot_offsets!![k] else HOME_NONE
-            homes[k] = home | (if by_ref then u32(HOME_BY_POINTER) else 0)
-            k += 1
-        }
+    for k in 0..fn_.nslots {
+        r := e.slot_regs!![k]
+        by_ref := if k < 32 then e.by_ref >> k & 1 != 0 else k < fn_.nparams and e.slots[k].type != slot_type(e, k)
+        home := if r != NO_REG then HOME_REGISTER | dwarf_register(u32(r)) else if e.slots[k].weight != 0 then HOME_STACK | e.slot_offsets!![k] else HOME_NONE
+        homes[k] = home | (if by_ref then u32(HOME_BY_POINTER) else 0)
     }
 }
 
@@ -1613,12 +1601,8 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     used: u64 = 0
 
     info := bitcast([*]u8, malloc(2 * u64(c.types.count))!!)
-    {
-        t: u32 = 0
-        while t < c.types.count {
-            info[t] = type_info(c, t)
-            t += 1
-        }
+    for t in 0..c.types.count {
+        info[t] = type_info(c, t)
     }
     _ = memset(bitcast(?[*]u8, info + c.types.count), NO_CLASS, u64(c.types.count))
 

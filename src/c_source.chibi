@@ -234,13 +234,9 @@ fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
         write(out, "(")
         write(out, value_name(c, type))
         write(out, "){ ")
-        {
-            k: u64 = 0
-            while k < c.types.arg1[type] {
-                write_cstring(out, if k != 0 then ", " else "")
-                put_constant(s, bits, c.types.arg0[type])
-                k += 1
-            }
+        for k in 0..c.types.arg1[type] {
+            write_cstring(out, if k != 0 then ", " else "")
+            put_constant(s, bits, c.types.arg0[type])
         }
         write(out, " }")
         return
@@ -383,12 +379,8 @@ fn put_c_name(s: *Source, decl: u32) {
 }
 
 fn indent(s: *Source) {
-    {
-        d: u32 = 0
-        while d < s.depth {
-            write(s.out, "    ")
-            d += 1
-        }
+    for d in 0..s.depth {
+        write(s.out, "    ")
     }
 }
 
@@ -700,25 +692,21 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
     write_cstring(out, qualifier)
     write(out, "struct {\n")
     at: u32 = 0
-    {
-        k: u32 = 0
-        while k < relocs.count {
-            slot := relocs.offsets!![k]
-            assert(slot % 8 == 0)
-            assert(slot >= at)
-            if slot > at {
-                write(out, "    uint8_t b")
-                write_u64(out, at)
-                write(out, "[")
-                write_u64(out, u64(slot - at))
-                write(out, "] CHIBI_NONSTRING;\n")
-            }
-            write(out, "    const uint8_t *p")
-            write_u64(out, slot)
-            write(out, ";\n")
-            at = slot + 8
-            k += 1
+    for k in 0..relocs.count {
+        slot := relocs.offsets!![k]
+        assert(slot % 8 == 0)
+        assert(slot >= at)
+        if slot > at {
+            write(out, "    uint8_t b")
+            write_u64(out, at)
+            write(out, "[")
+            write_u64(out, u64(slot - at))
+            write(out, "] CHIBI_NONSTRING;\n")
         }
+        write(out, "    const uint8_t *p")
+        write_u64(out, slot)
+        write(out, ";\n")
+        at = slot + 8
     }
     if size > at {
         write(out, "    uint8_t b")
@@ -733,25 +721,21 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
     write_cstring(out, what)
     write(out, " __attribute__((aligned(16))) = {")
     at = 0
-    {
-        k: u32 = 0
-        while k < relocs.count {
-            slot := relocs.offsets!![k]
-            if slot > at {
-                put_bytes(out, bytes!! + at, slot - at)
-                write_byte(out, ',')
-            }
-
-            offset: u64 = undefined
-            offset = mem.unaligned_load(u64, bytes!! + slot)
-            write(out, "\n    (const uint8_t *)&chibi_")
-            write_cstring(out, s.prefix)
-            write(out, "data + ")
-            write_u64(out, offset)
-            write(out, ",")
-            at = slot + 8
-            k += 1
+    for k in 0..relocs.count {
+        slot := relocs.offsets!![k]
+        if slot > at {
+            put_bytes(out, bytes!! + at, slot - at)
+            write_byte(out, ',')
         }
+
+        offset: u64 = undefined
+        offset = mem.unaligned_load(u64, bytes!! + slot)
+        write(out, "\n    (const uint8_t *)&chibi_")
+        write_cstring(out, s.prefix)
+        write(out, "data + ")
+        write_u64(out, offset)
+        write(out, ",")
+        at = slot + 8
     }
     if size > at {
         put_bytes(out, bytes!! + at, if n > at then n - at else 0)
@@ -803,13 +787,9 @@ fn put_c_signature(s: *Source, decl: u32) {
     write_byte(s.out, ' ')
     put_c_name(s, decl)
     write_byte(s.out, '(')
-    {
-        p: u32 = 0
-        while p < params[0] {
-            write_cstring(s.out, if p != 0 then ", " else "")
-            put_declaration(s, params[1 + p], 's', p)
-            p += 1
-        }
+    for p in 0..params[0] {
+        write_cstring(s.out, if p != 0 then ", " else "")
+        put_declaration(s, params[1 + p], 's', p)
     }
     if c.types.arg1[type] & FN_VARIADIC != 0 {
         write(s.out, ", ...")
@@ -877,13 +857,9 @@ fn put_adapter(s: *Source, decl: u32, exported: bool) {
     write_cstring(s.out, if c.types.arg1[type] & 0xFFFFFFFF == TYPE_ID_VOID then " { " else " { return ")
     put_name(s, decl)
     write(s.out, "(chibi_context")
-    {
-        p: u32 = 0
-        while p < c.lists[c.types.arg0[type]] {
-            write(s.out, ", s")
-            write_u64(s.out, p)
-            p += 1
-        }
+    for p in 0..c.lists[c.types.arg0[type]] {
+        write(s.out, ", s")
+        write_u64(s.out, p)
     }
     write(s.out, "); }\n")
 }
@@ -891,34 +867,30 @@ fn put_adapter(s: *Source, decl: u32, exported: bool) {
 fn find_ends(s: *Source) {
     kinds := s.code.kinds + s.fn!!.first
     depth: u32 = 0
-    {
-        i: u32 = 0
-        while i < s.fn!!.count {
-            s.ends[i] = NONE
-            s.links[i] = NONE
-            s.labels[i] = 0
-            kind := kinds[i]
-            if kind == .block or kind == .loop or kind == .if or kind == .switch {
-                s.stack[depth] = i
-                s.last[depth] = i
-                depth += 1
-            } else if kind == .else or kind == .case {
-                s.links[s.last[depth - 1]] = i
-                s.last[depth - 1] = i
-                s.opens[i] = s.stack[depth - 1]
-            } else if kind == .end {
-                depth -= 1
-                open := s.stack[depth]
-                s.opens[i] = open
-                {
-                    m := open
-                    while m != NONE {
-                        s.ends[m] = i
-                        m = s.links[m]
-                    }
+    for i in 0..s.fn!!.count {
+        s.ends[i] = NONE
+        s.links[i] = NONE
+        s.labels[i] = 0
+        kind := kinds[i]
+        if kind == .block or kind == .loop or kind == .if or kind == .switch {
+            s.stack[depth] = i
+            s.last[depth] = i
+            depth += 1
+        } else if kind == .else or kind == .case {
+            s.links[s.last[depth - 1]] = i
+            s.last[depth - 1] = i
+            s.opens[i] = s.stack[depth - 1]
+        } else if kind == .end {
+            depth -= 1
+            open := s.stack[depth]
+            s.opens[i] = open
+            {
+                m := open
+                while m != NONE {
+                    s.ends[m] = i
+                    m = s.links[m]
                 }
             }
-            i += 1
         }
     }
     assert(depth == 0)
@@ -1174,13 +1146,9 @@ fn put_splat(s: *Source, i: u32, type: u32, a: u32) {
     write(s.out, " = (")
     write(s.out, value_name(s.c, type))
     write(s.out, "){ ")
-    {
-        k: u64 = 0
-        while k < s.c.types.arg1[type] {
-            write_cstring(s.out, if k != 0 then ", " else "")
-            put_operand(s, a)
-            k += 1
-        }
+    for k in 0..s.c.types.arg1[type] {
+        write_cstring(s.out, if k != 0 then ", " else "")
+        put_operand(s, a)
     }
     write(s.out, " };")
     end_statement(s)
@@ -1196,13 +1164,9 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
     failable := check_is_error_pair(c, type)
 
     block := result == TYPE_SLICE or result == TYPE_ARRAY or flagged or failable
-    {
-        p: u32 = 0
-        while p < params[0] {
-            k := c.types.kinds[params[1 + p]]
-            block = k == TYPE_STRUCT or k == TYPE_ARRAY or block
-            p += 1
-        }
+    for p in 0..params[0] {
+        k := c.types.kinds[params[1 + p]]
+        block = k == TYPE_STRUCT or k == TYPE_ARRAY or block
     }
     if block {
         put_line(s, "{")
@@ -1356,19 +1320,15 @@ fn put_switch(s: *Source, i: u32, type: u32, a: u32, x: [*]u32) {
     }
 
     put_line(s, "switch (%o) {", u64(a))
-    {
-        k: u32 = 0
-        while k < x[0] {
-            w := x + 2 + 5 * k
-            lo := u64(w[0]) | u64(w[1]) << 32
-            hi := u64(w[2]) | u64(w[3]) << 32
-            assert(w[4] < narms)
-            if lo == hi {
-                put_line(s, "case %k: goto %L;", lo, u64(type), u64(s.arms[w[4]]))
-            } else {
-                put_line(s, "case %k ... %k: goto %L;", lo, u64(type), hi, u64(type), u64(s.arms[w[4]]))
-            }
-            k += 1
+    for k in 0..x[0] {
+        w := x + 2 + 5 * k
+        lo := u64(w[0]) | u64(w[1]) << 32
+        hi := u64(w[2]) | u64(w[3]) << 32
+        assert(w[4] < narms)
+        if lo == hi {
+            put_line(s, "case %k: goto %L;", lo, u64(type), u64(s.arms[w[4]]))
+        } else {
+            put_line(s, "case %k ... %k: goto %L;", lo, u64(type), hi, u64(type), u64(s.arms[w[4]]))
         }
     }
     if x[1] == NONE and s.c.release_fast {
@@ -1719,35 +1679,29 @@ fn name_slots(s: *Source) {
     fn_ := s.fn!!
     slots := s.code.slots + fn_.first_slot
     s.mark += 1
-    {
-        k: u32 = 0
-        while k < fn_.nslots {
-            next533: {
-                name := slots[k].name
-                second := k > 0 and name == slots[k - 1].name and slots[k].node == slots[k - 1].node
-                if name == 0 or second {
-                    s.slot_names[k] = 0
-                    break next533
-                }
-
-                if s.name_kinds[name] == SLOT_NAME_UNKNOWN {
-                    s.name_kinds[name] = slot_name_kind(s, name)
-                }
-                if s.name_kinds[name] == SLOT_NAME_NONE {
-                    s.slot_names[k] = 0
-                    break next533
-                }
-
-                if s.name_marks[name] != s.mark {
-                    s.name_marks[name] = s.mark
-                    s.name_counts[name] = 0
-                }
-                s.name_counts[name] += 1
-                count := s.name_counts[name]
-                s.slot_names[k] = count << 1 | u32(count > 1 or s.name_kinds[name] == SLOT_NAME_DECORATED)
-            }
-            k += 1
+    for k in 0..fn_.nslots {
+        name := slots[k].name
+        second := k > 0 and name == slots[k - 1].name and slots[k].node == slots[k - 1].node
+        if name == 0 or second {
+            s.slot_names[k] = 0
+            continue
         }
+
+        if s.name_kinds[name] == SLOT_NAME_UNKNOWN {
+            s.name_kinds[name] = slot_name_kind(s, name)
+        }
+        if s.name_kinds[name] == SLOT_NAME_NONE {
+            s.slot_names[k] = 0
+            continue
+        }
+
+        if s.name_marks[name] != s.mark {
+            s.name_marks[name] = s.mark
+            s.name_counts[name] = 0
+        }
+        s.name_counts[name] += 1
+        count := s.name_counts[name]
+        s.slot_names[k] = count << 1 | u32(count > 1 or s.name_kinds[name] == SLOT_NAME_DECORATED)
     }
 }
 
@@ -1763,53 +1717,39 @@ fn put_function(s: *Source, fn_: *IrFunc) {
     s.depth = 1
 
     slots := s.code.slots + fn_.first_slot
-    {
-        k := fn_.nparams
-        while k < fn_.nslots {
-            if !is_length(s, k) {
-                indent(s)
-                put_declaration(s, slots[k].type, 'n', k)
-                write(s.out, ";\n")
-            }
-            k += 1
+    for k in fn_.nparams..fn_.nslots {
+        if !is_length(s, k) {
+            indent(s)
+            put_declaration(s, slots[k].type, 'n', k)
+            write(s.out, ";\n")
         }
     }
-    {
-        i: u32 = 0
-        while i < fn_.count {
-            if produces(s, i) {
-                put_line(s, "%t v%u;", u64(c_source_value_type(s, i)), u64(i))
-            }
-            i += 1
+    for i in 0..fn_.count {
+        if produces(s, i) {
+            put_line(s, "%t v%u;", u64(c_source_value_type(s, i)), u64(i))
         }
     }
 
     file := s.c.decls.files[fn_.decl]
     lines := s.code.lines + fn_.first_line
     i: u32 = 0
-    {
-        k: u32 = 0
-        while k < fn_.nlines {
-            next536: {
-                if lines[k].end <= s.skip {
-                    i = lines[k].end
-                    break next536
+    for k in 0..fn_.nlines {
+        if lines[k].end <= s.skip {
+            i = lines[k].end
+            continue
+        }
+        go_to_line(s, line_at(s, file, lines[k].token))
+        while i < lines[k].end {
+            next537: {
+                if i < s.skip {
+                    break next537
                 }
-                go_to_line(s, line_at(s, file, lines[k].token))
-                while i < lines[k].end {
-                    next537: {
-                        if i < s.skip {
-                            break next537
-                        }
-                        put_instruction(s, i)
-                        if s.labels[i] != 0 or s.code.kinds[fn_.first + i] == .loop {
-                            put_line(s, "L%u:;", u64(i))
-                        }
-                    }
-                    i += 1
+                put_instruction(s, i)
+                if s.labels[i] != 0 or s.code.kinds[fn_.first + i] == .loop {
+                    put_line(s, "L%u:;", u64(i))
                 }
             }
-            k += 1
+            i += 1
         }
     }
     assert(i == fn_.count)
@@ -1890,21 +1830,13 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         put_vector_helpers(out)
     }
     seen := bitcast([*]u8, calloc(u64(c.types.count), 1)!!)
-    {
-        t: u32 = NFIXED_TYPES
-        while t < c.types.count {
-            put_flagged_type(&s, t, seen)
-            put_failable_type(&s, t)
-            t += 1
-        }
+    for t in NFIXED_TYPES..c.types.count {
+        put_flagged_type(&s, t, seen)
+        put_failable_type(&s, t)
     }
-    {
-        d: u32 = 1
-        while d < c.decls.count {
-            if c.decls.kinds[d] == DECL_STRUCT and c.decls.flags[d] & DECL_STORED != 0 and done[d] == 0 {
-                put_struct(&s, d, done)
-            }
-            d += 1
+    for d in 1..c.decls.count {
+        if c.decls.kinds[d] == DECL_STRUCT and c.decls.flags[d] & DECL_STORED != 0 and done[d] == 0 {
+            put_struct(&s, d, done)
         }
     }
     {
@@ -1913,12 +1845,8 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
             fn_ := &ir.funcs[f]
             slots := ir.code.slots + fn_.first_slot
             put_array_type(&s, return_type(c, c.decls.types[fn_.decl]), seen)
-            {
-                p: u32 = 0
-                while p < fn_.nparams {
-                    put_array_type(&s, slots[p].type, seen)
-                    p += 1
-                }
+            for p in 0..fn_.nparams {
+                put_array_type(&s, slots[p].type, seen)
             }
             f += 1
         }
@@ -1932,59 +1860,35 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
     }
 
     write(out, "\n")
-    {
-        f: u32 = 0
-        while f < ir.nfuncs {
-            s.fn = &ir.funcs[f]
-            name_slots(&s)
-            put_signature(&s, &ir.funcs[f])
-            write(out, ";\n")
-            f += 1
+    for f in 0..ir.nfuncs {
+        s.fn = &ir.funcs[f]
+        name_slots(&s)
+        put_signature(&s, &ir.funcs[f])
+        write(out, ";\n")
+    }
+    for d in 1..c.decls.count {
+        if c.decls.kinds[d] == DECL_FN and c.decls.bodies[d] == NO_BODY {
+            put_c_signature(&s, d)
+            put_symbol(&s, d)
+        } else if c.decls.kinds[d] == DECL_VAR and c.decls.bodies[d] == NO_BODY and c.decls.types[d] != TYPE_ID_NONE {
+            put_c_global(&s, d)
         }
     }
-    {
-        d: u32 = 1
-        while d < c.decls.count {
-            if c.decls.kinds[d] == DECL_FN and c.decls.bodies[d] == NO_BODY {
-                put_c_signature(&s, d)
-                put_symbol(&s, d)
-            } else if c.decls.kinds[d] == DECL_VAR and c.decls.bodies[d] == NO_BODY and c.decls.types[d] != TYPE_ID_NONE {
-                put_c_global(&s, d)
-            }
-            d += 1
+    for k in 0..ir.nexports {
+        put_c_signature(&s, ir.callbacks!![k])
+        put_symbol(&s, ir.callbacks!![k])
+    }
+    for k in 0..ir.ncallbacks {
+        if c.decls.bodies[ir.callbacks!![k]] != NO_BODY {
+            put_adapter(&s, ir.callbacks!![k], k < ir.nexports)
         }
     }
-    {
-        k: u32 = 0
-        while k < ir.nexports {
-            put_c_signature(&s, ir.callbacks!![k])
-            put_symbol(&s, ir.callbacks!![k])
-            k += 1
-        }
-    }
-    {
-        k: u32 = 0
-        while k < ir.ncallbacks {
-            if c.decls.bodies[ir.callbacks!![k]] != NO_BODY {
-                put_adapter(&s, ir.callbacks!![k], k < ir.nexports)
-            }
-            k += 1
-        }
-    }
-    {
-        f: u32 = 0
-        while f < ir.nfuncs {
-            put_function(&s, &ir.funcs[f])
-            f += 1
-        }
+    for f in 0..ir.nfuncs {
+        put_function(&s, &ir.funcs[f])
     }
 
-    {
-        f: u32 = 0
-        while f < c.nfiles {
-            check_free_lines(&line_starts[f])
-            f += 1
-        }
+    for f in 0..c.nfiles {
+        check_free_lines(&line_starts[f])
     }
     free(bitcast(?[*]u8, line_starts))
     free(bitcast(?[*]u8, done))
@@ -2043,22 +1947,14 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
     stack := bitcast([*]u32, malloc(u64(t.count) * sizeof(u32))!!)
 
     depth: u32 = 0
-    {
-        decl: u32 = 1
-        while decl < d.count {
-            external := d.bodies[decl] == NO_BODY and (d.kinds[decl] == DECL_FN or d.kinds[decl] == DECL_VAR)
-            if external {
-                depth = c_source_push_type(stack, depth, seen, d.types[decl])
-            }
-            decl += 1
+    for decl in 1..d.count {
+        external := d.bodies[decl] == NO_BODY and (d.kinds[decl] == DECL_FN or d.kinds[decl] == DECL_VAR)
+        if external {
+            depth = c_source_push_type(stack, depth, seen, d.types[decl])
         }
     }
-    {
-        k: u32 = 0
-        while k < ir.ncallbacks {
-            depth = c_source_push_type(stack, depth, seen, d.types[ir.callbacks!![k]])
-            k += 1
-        }
+    for k in 0..ir.ncallbacks {
+        depth = c_source_push_type(stack, depth, seen, d.types[ir.callbacks!![k]])
     }
     while depth != 0 {
         depth -= 1
@@ -2068,12 +1964,8 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
             depth = c_source_push_type(stack, depth, seen, t.arg0[type])
         } else if kind == TYPE_FN {
             params := c.lists + t.arg0[type]
-            {
-                p: u32 = 0
-                while p < params[0] {
-                    depth = c_source_push_type(stack, depth, seen, params[1 + p])
-                    p += 1
-                }
+            for p in 0..params[0] {
+                depth = c_source_push_type(stack, depth, seen, params[1 + p])
             }
             depth = c_source_push_type(stack, depth, seen, return_type(c, type))
         } else if kind == TYPE_STRUCT {
@@ -2087,44 +1979,38 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
     }
 
     write(out, "#include <stddef.h>\n")
-    {
-        decl: u32 = 1
-        while decl < d.count {
-            next557: {
-                if reached[decl] == 0 or d.flags[decl] & DECL_TUPLE != 0 {
-                    break next557
-                }
-                n := names_get(c.names, d.names[decl])
-                len := bitcast(i32, n.len)
-                write(out, "\n_Static_assert(sizeof(")
-                write_bytes(out, n.text, u64(len))
-                write(out, ") == ")
-                write_u64(out, check_type_size(c, d.types[decl]))
-                write(out, " && _Alignof(")
-                write_bytes(out, n.text, u64(len))
-                write(out, ") == ")
-                write_u64(out, check_type_align(c, d.types[decl]))
-                write(out, ", \"")
-                write_bytes(out, n.text, u64(len))
-                write(out, "\");\n")
+    for decl in 1..d.count {
+        if reached[decl] == 0 or d.flags[decl] & DECL_TUPLE != 0 {
+            continue
+        }
+        n := names_get(c.names, d.names[decl])
+        len := bitcast(i32, n.len)
+        write(out, "\n_Static_assert(sizeof(")
+        write_bytes(out, n.text, u64(len))
+        write(out, ") == ")
+        write_u64(out, check_type_size(c, d.types[decl]))
+        write(out, " && _Alignof(")
+        write_bytes(out, n.text, u64(len))
+        write(out, ") == ")
+        write_u64(out, check_type_align(c, d.types[decl]))
+        write(out, ", \"")
+        write_bytes(out, n.text, u64(len))
+        write(out, "\");\n")
 
-                end := d.members[decl] + d.member_counts[decl]
-                for i in d.members[decl]..end {
-                    f := names_get(c.names, c.members[i].name)
-                    write(out, "_Static_assert(offsetof(")
-                    write_bytes(out, n.text, u64(len))
-                    write(out, ", ")
-                    write_bytes(out, f.text, u64(f.len))
-                    write(out, ") == ")
-                    write_u64(out, check_member_offset(c, decl, i))
-                    write(out, ", \"")
-                    write_bytes(out, n.text, u64(len))
-                    write(out, ".")
-                    write_bytes(out, f.text, u64(f.len))
-                    write(out, "\");\n")
-                }
-            }
-            decl += 1
+        end := d.members[decl] + d.member_counts[decl]
+        for i in d.members[decl]..end {
+            f := names_get(c.names, c.members[i].name)
+            write(out, "_Static_assert(offsetof(")
+            write_bytes(out, n.text, u64(len))
+            write(out, ", ")
+            write_bytes(out, f.text, u64(f.len))
+            write(out, ") == ")
+            write_u64(out, check_member_offset(c, decl, i))
+            write(out, ", \"")
+            write_bytes(out, n.text, u64(len))
+            write(out, ".")
+            write_bytes(out, f.text, u64(f.len))
+            write(out, "\");\n")
         }
     }
 

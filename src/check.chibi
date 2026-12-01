@@ -825,13 +825,9 @@ fn report_cycle(c: *Checker, decl: u32) {
     }
 
     first := k
-    {
-        i := k + 1
-        while i < c.nclaims {
-            if earlier(c, c.claims[i], c.claims[first]) {
-                first = i
-            }
-            i += 1
+    for i in k + 1..c.nclaims {
+        if earlier(c, c.claims[i], c.claims[first]) {
+            first = i
         }
     }
 
@@ -1815,18 +1811,14 @@ fn index_members(c: *Checker, decl: u32, first: u32) {
         }
         grow_member_map(c, grown)
     }
-    {
-        i := first
-        while i < c.nmembers {
-            key := u64(decl) << 32 | u64(c.members[i].name)
-            h := u32(member_hash(key) & 0xFFFFFFFF) & c.member_mask
-            while c.member_keys!![h] != 0 {
-                h = (h + 1) & c.member_mask
-            }
-            c.member_keys!![h] = key
-            c.member_slots!![h] = i
-            i += 1
+    for i in first..c.nmembers {
+        key := u64(decl) << 32 | u64(c.members[i].name)
+        h := u32(member_hash(key) & 0xFFFFFFFF) & c.member_mask
+        while c.member_keys!![h] != 0 {
+            h = (h + 1) & c.member_mask
         }
+        c.member_keys!![h] = key
+        c.member_slots!![h] = i
     }
     c.member_count = need_count
 }
@@ -2290,20 +2282,14 @@ fn compare_codes(a: *u8, b: *u8) -> i32 {
 
 @noinline fn report_error_twice(c: *Checker, file: u32, m: u32, code: u32) {
     first: u32 = 0
-    {
-        k := m + 1
-        while k < c.sp {
-            next138: {
-                if code_of(c, c.stack[k]) != code {
-                    break next138
-                }
-                if first != 0 {
-                    report(c, file, c.stack_tokens[k], .error_twice, c.error_names!![code], c.stack_tokens[first])
-                } else {
-                    first = k
-                }
-            }
-            k += 1
+    for k in m + 1..c.sp {
+        if code_of(c, c.stack[k]) != code {
+            continue
+        }
+        if first != 0 {
+            report(c, file, c.stack_tokens[k], .error_twice, c.error_names!![code], c.stack_tokens[first])
+        } else {
+            first = k
         }
     }
 }
@@ -4027,29 +4013,23 @@ fn is_builtin_type_name(name: u32) -> bool {
 fn collect_members(c: *Checker, file: u32, from: u32, kind: DiagnosticKind) -> u32 {
     first := c.nmembers
     reserve_members(c, c.sp - from)
-    {
-        i := from
-        while i < c.sp {
-            next149: {
-                if c.stack[i].type != OPERAND_MEMBER {
-                    break next149
-                }
-
-                m := c.scratch[c.stack[i].ref]
-                token := c.files[file].nodes.tokens[m.node]
-                if kind == .duplicate_param and is_builtin_type_name(m.name) {
-                    report(c, file, token, .reserved, 0, 0)
-                } else if c.bound[m.name] != 0 and (kind != .duplicate_param or m.name != NAME_DISCARD) {
-                    report(c, file, token, kind, 0, c.bound[m.name] - 1)
-                    break next149
-                }
-
-                c.bound[m.name] = m.node + 1
-                c.members[c.nmembers] = m
-                c.nmembers += 1
-            }
-            i += 1
+    for i in from..c.sp {
+        if c.stack[i].type != OPERAND_MEMBER {
+            continue
         }
+
+        m := c.scratch[c.stack[i].ref]
+        token := c.files[file].nodes.tokens[m.node]
+        if kind == .duplicate_param and is_builtin_type_name(m.name) {
+            report(c, file, token, .reserved, 0, 0)
+        } else if c.bound[m.name] != 0 and (kind != .duplicate_param or m.name != NAME_DISCARD) {
+            report(c, file, token, kind, 0, c.bound[m.name] - 1)
+            continue
+        }
+
+        c.bound[m.name] = m.node + 1
+        c.members[c.nmembers] = m
+        c.nmembers += 1
     }
 
     for i in first..c.nmembers {
@@ -4480,12 +4460,8 @@ fn tuple_type(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> u32 {
     d := &c.decls
     file := d.files[decl]
     token := c.files[file].nodes.tokens[d.roots[decl]]
-    {
-        i: u32 = 0
-        while i < d.member_counts[decl] {
-            claim_contained(c, c.members[d.members[decl] + i].type, file, token)
-            i += 1
-        }
+    for i in 0..d.member_counts[decl] {
+        claim_contained(c, c.members[d.members[decl] + i].type, file, token)
     }
     lay_out_struct(c, decl)
     d.phases[decl] = PHASE_RESOLVED
@@ -7555,30 +7531,24 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
 }
 
 @noinline fn settle_values(c: *Checker, node: u32, first: u32, snapshot: bool) {
-    {
-        k := first
-        while k < c.sp {
-            next212: {
-                v := c.stack[k]
-                if !is_place(v) {
-                    break next212
-                }
-                block := if c.nunread != 0 then early_block(c, k, v) else NO_SLOT
-                if block == NO_SLOT and !(snapshot and k > first and may_change(c, v)) {
-                    break next212
-                }
-
-                type := place_type(c, v)
-                copy := Operand.{ .type = OPERAND_LOCAL, .ref = add_slot(c, 0, type, node) }
-                if block != NO_SLOT {
-                    fill_block(c, block, copy.ref, .nop, 0, type, v)
-                } else {
-                    copy_place(c, copy, v)
-                }
-                c.stack[k] = copy
-            }
-            k += 1
+    for k in first..c.sp {
+        v := c.stack[k]
+        if !is_place(v) {
+            continue
         }
+        block := if c.nunread != 0 then early_block(c, k, v) else NO_SLOT
+        if block == NO_SLOT and !(snapshot and k > first and may_change(c, v)) {
+            continue
+        }
+
+        type := place_type(c, v)
+        copy := Operand.{ .type = OPERAND_LOCAL, .ref = add_slot(c, 0, type, node) }
+        if block != NO_SLOT {
+            fill_block(c, block, copy.ref, .nop, 0, type, v)
+        } else {
+            copy_place(c, copy, v)
+        }
+        c.stack[k] = copy
     }
 }
 
@@ -7663,12 +7633,8 @@ fn put_defaults(c: *Checker, to: [*]u8, type: u32) -> void {
     if is_array(c, type) {
         elem := c.types.arg0[type]
         size := check_type_size(c, elem)
-        {
-            k: u64 = 0
-            while k < c.types.arg1[type] {
-                put_defaults(c, to + k * size, elem)
-                k += 1
-            }
+        for k in 0..c.types.arg1[type] {
+            put_defaults(c, to + k * size, elem)
         }
         return
     }
@@ -8869,30 +8835,24 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
 @noinline fn case_labels(c: *Checker, file: u32) {
     s := top_switch(c)
     m := list_start(c, .case_start)
-    {
-        k := m + 1
-        while k < c.sp {
-            next238: {
-                o := c.stack[k]
-                token := c.stack_tokens[k]
-                if o.type == OPERAND_RANGE {
-                    break next238
-                }
-                if o.type == OPERAND_DISCARD {
-                    if s.default_arm != NO_SLOT {
-                        report(c, file, token, .case_twice, 0, s.default_token)
-                    } else {
-                        s.default_arm = s.arms
-                        s.default_token = token
-                    }
-                    break next238
-                }
-                key: u64 = undefined
-                if case_value(c, file, token, o, &key) {
-                    add_case(c, key, key, token)
-                }
+    for k in m + 1..c.sp {
+        o := c.stack[k]
+        token := c.stack_tokens[k]
+        if o.type == OPERAND_RANGE {
+            continue
+        }
+        if o.type == OPERAND_DISCARD {
+            if s.default_arm != NO_SLOT {
+                report(c, file, token, .case_twice, 0, s.default_token)
+            } else {
+                s.default_arm = s.arms
+                s.default_token = token
             }
-            k += 1
+            continue
+        }
+        key: u64 = undefined
+        if case_value(c, file, token, o, &key) {
+            add_case(c, key, key, token)
         }
     }
     c.sp = m + 1
@@ -9029,15 +8989,11 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
                     }
                     decl := c.types.arg0[type]
                     first := c.decls.members[decl]
-                    {
-                        i: u32 = 0
-                        while i < c.decls.member_counts[decl] {
-                            m := c.members[first + i]
-                            if m.value < MEMBER_NONE and order_key(c, type, exact_bits(&c.exacts, m.value)) == key {
-                                report(c, file, s.token, .missing_member, m.name, 0)
-                                break
-                            }
-                            i += 1
+                    for i in 0..c.decls.member_counts[decl] {
+                        m := c.members[first + i]
+                        if m.value < MEMBER_NONE and order_key(c, type, exact_bits(&c.exacts, m.value)) == key {
+                            report(c, file, s.token, .missing_member, m.name, 0)
+                            break
                         }
                     }
                 }
@@ -11544,17 +11500,13 @@ fn check_body(c: *Checker, decl: u32) {
     reserve_stack(c, 1)
     push(c, token, OPERAND_MARKER + u32(NodeKind.block_start), c.nscope)
     end: u32 = 0
-    {
-        k: u32 = 0
-        while k < c.nentry_code {
-            s := c.entry_code[k]
-            begin := if s != 0 then f.nodes.top_ends[s - 1] else 0
-            end = f.nodes.top_ends[s]
-            reserve_stack(c, end - begin + 1)
-            walk(c, decl, begin, end)
-            c.sp = base + 1
-            k += 1
-        }
+    for k in 0..c.nentry_code {
+        s := c.entry_code[k]
+        begin := if s != 0 then f.nodes.top_ends[s - 1] else 0
+        end = f.nodes.top_ends[s]
+        reserve_stack(c, end - begin + 1)
+        walk(c, decl, begin, end)
+        c.sp = base + 1
     }
     c.sp = base
 
@@ -11664,14 +11616,10 @@ fn check_body(c: *Checker, decl: u32) {
         at := d.files[declared]
         report(c, at, c.files[at].nodes.tokens[d.roots[declared]], .main_beside_code, 0, 0)
     }
-    {
-        k: u32 = 0
-        while k < c.nfiles {
-            if c.imports[k * NPACKAGES + NAME_OS - NAME_BITS] != 0 {
-                declare_args(c, file, node)
-                return
-            }
-            k += 1
+    for k in 0..c.nfiles {
+        if c.imports[k * NPACKAGES + NAME_OS - NAME_BITS] != 0 {
+            declare_args(c, file, node)
+            return
         }
     }
 }
@@ -11690,91 +11638,81 @@ fn declare(c: *Checker) {
             }
 
             first: u32 = 0
-            {
-                s: u32 = 0
-                while s < file.top_count {
-                    next270: {
-                        end := file.nodes.top_ends[s]
-                        root := end - 1
-                        flags: u16 = 0
-                        external := false
-                        while kinds[root] == .pub or kinds[root] == .export or kinds[root] == .extern or kinds[root] == .inline or kinds[root] == .noinline or kinds[root] == .cold {
-                            flags |= if kinds[root] == .pub then u16(DECL_PUB) else if kinds[root] == .export then u16(DECL_EXPORT) else if kinds[root] == .inline then u16(DECL_INLINE) else if kinds[root] == .noinline then u16(DECL_NOINLINE) else if kinds[root] == .cold then u16(DECL_COLD) else 0
-                            external = kinds[root] == .extern or external
-                            root -= 1
-                        }
-
-                        kind := decl_kinds[kinds[root]]
-                        if kind == DECL_VAR and file.entry and !external {
-                            if flags != 0 {
-                                report(c, f, tokens[root], .unsupported, 0, 0)
-                            } else {
-                                c.entry_code[c.nentry_code] = s
-                                c.nentry_code += 1
-                            }
-                            first = end
-                            break next270
-                        }
-                        if kind == DECL_NONE {
-                            if kinds[root] == .import_decl {
-                                declare_import(c, f, tokens[root])
-                            } else if kinds[root] != .package and file.entry {
-                                c.entry_code[c.nentry_code] = s
-                                c.nentry_code += 1
-                            } else if kinds[root] != .package {
-                                report(c, f, tokens[first], .code_outside_entry, 0, 0)
-                            }
-                            first = end
-                            break next270
-                        }
-
-                        name := node_name(c, f, root)
-                        if is_builtin_type_name(name) {
-                            report(c, f, tokens[root], .reserved, 0, 0)
-                            first = end
-                            break next270
-                        }
-
-                        id := d.count
-                        d.count += 1
-                        d.names[id] = name
-                        d.kinds[id] = kind
-                        d.flags[id] = flags
-                        d.files[id] = f
-                        d.firsts[id] = first
-                        d.roots[id] = root
-                        d.phases[id] = PHASE_DECLARED
-                        if external {
-                            d.bodies[id] = NO_BODY
-                        }
-                        if kind == DECL_STRUCT or kind == DECL_ENUM or kind == DECL_UNION {
-                            type_kind: u8 = if kind == DECL_STRUCT then TYPE_STRUCT else if kind == DECL_ENUM then TYPE_ENUM else TYPE_UNION
-                            d.types[id] = add_type(c, type_kind, id, 0)
-                        }
-
-                        prev := c.package_names[name]
-                        if prev != 0 {
-                            report(c, f, tokens[root], .duplicate, 0, prev)
-                        } else {
-                            c.package_names[name] = id
-                        }
-                        first = end
-                    }
-                    s += 1
+            for s in 0..file.top_count {
+                end := file.nodes.top_ends[s]
+                root := end - 1
+                flags: u16 = 0
+                external := false
+                while kinds[root] == .pub or kinds[root] == .export or kinds[root] == .extern or kinds[root] == .inline or kinds[root] == .noinline or kinds[root] == .cold {
+                    flags |= if kinds[root] == .pub then u16(DECL_PUB) else if kinds[root] == .export then u16(DECL_EXPORT) else if kinds[root] == .inline then u16(DECL_INLINE) else if kinds[root] == .noinline then u16(DECL_NOINLINE) else if kinds[root] == .cold then u16(DECL_COLD) else 0
+                    external = kinds[root] == .extern or external
+                    root -= 1
                 }
+
+                kind := decl_kinds[kinds[root]]
+                if kind == DECL_VAR and file.entry and !external {
+                    if flags != 0 {
+                        report(c, f, tokens[root], .unsupported, 0, 0)
+                    } else {
+                        c.entry_code[c.nentry_code] = s
+                        c.nentry_code += 1
+                    }
+                    first = end
+                    continue
+                }
+                if kind == DECL_NONE {
+                    if kinds[root] == .import_decl {
+                        declare_import(c, f, tokens[root])
+                    } else if kinds[root] != .package and file.entry {
+                        c.entry_code[c.nentry_code] = s
+                        c.nentry_code += 1
+                    } else if kinds[root] != .package {
+                        report(c, f, tokens[first], .code_outside_entry, 0, 0)
+                    }
+                    first = end
+                    continue
+                }
+
+                name := node_name(c, f, root)
+                if is_builtin_type_name(name) {
+                    report(c, f, tokens[root], .reserved, 0, 0)
+                    first = end
+                    continue
+                }
+
+                id := d.count
+                d.count += 1
+                d.names[id] = name
+                d.kinds[id] = kind
+                d.flags[id] = flags
+                d.files[id] = f
+                d.firsts[id] = first
+                d.roots[id] = root
+                d.phases[id] = PHASE_DECLARED
+                if external {
+                    d.bodies[id] = NO_BODY
+                }
+                if kind == DECL_STRUCT or kind == DECL_ENUM or kind == DECL_UNION {
+                    type_kind: u8 = if kind == DECL_STRUCT then TYPE_STRUCT else if kind == DECL_ENUM then TYPE_ENUM else TYPE_UNION
+                    d.types[id] = add_type(c, type_kind, id, 0)
+                }
+
+                prev := c.package_names[name]
+                if prev != 0 {
+                    report(c, f, tokens[root], .duplicate, 0, prev)
+                } else {
+                    c.package_names[name] = id
+                }
+                first = end
             }
             f += 1
         }
     }
 
-    {
-        i: u32 = 0
-        while i < c.nfiles * NPACKAGES {
-            decl := c.package_names[NAME_BITS + i % NPACKAGES]
-            if c.imports[i] != 0 and decl != 0 {
-                report(c, i / NPACKAGES, c.imports[i], .import_clash, NAME_BITS + i % NPACKAGES, decl)
-            }
-            i += 1
+    for i in 0..c.nfiles * NPACKAGES {
+        decl := c.package_names[NAME_BITS + i % NPACKAGES]
+        if c.imports[i] != 0 and decl != 0 {
+            report(c, i / NPACKAGES, c.imports[i], .import_clash, NAME_BITS + i % NPACKAGES, decl)
         }
     }
     if c.nentry_code > 0 {
@@ -11818,17 +11756,13 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     for k in 0..n {
         v := members[k]
         g.queue[v] = k
-        {
-            e := g.first[v]
-            while e < g.first[v + 1] {
-                in_ := c.set_inputs!![g.order[e]]
-                from := resolved_type(c, in_.from)
-                if in_.code != 0 {
-                    total += 1
-                } else if !is_inside(c, in_, components, component) and is_set(c, from) {
-                    total += set_size(c, from)
-                }
-                e += 1
+        for e in g.first[v]..g.first[v + 1] {
+            in_ := c.set_inputs!![g.order[e]]
+            from := resolved_type(c, in_.from)
+            if in_.code != 0 {
+                total += 1
+            } else if !is_inside(c, in_, components, component) and is_set(c, from) {
+                total += set_size(c, from)
             }
         }
     }
@@ -11837,26 +11771,22 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     nu: u32 = 0
     for k in 0..n {
         v := members[k]
-        {
-            e := g.first[v]
-            while e < g.first[v + 1] {
-                in_ := c.set_inputs!![g.order[e]]
-                from := resolved_type(c, in_.from)
-                if in_.code != 0 {
-                    universe[nu] = in_.code
-                    nu += 1
-                } else if !is_inside(c, in_, components, component) and is_set(c, from) {
-                    more := c.lists + c.types.arg1[from]
-                    {
-                        i: u32 = 1
-                        while i <= more[0] {
-                            universe[nu] = more[i]
-                            nu += 1
-                            i += 1
-                        }
+        for e in g.first[v]..g.first[v + 1] {
+            in_ := c.set_inputs!![g.order[e]]
+            from := resolved_type(c, in_.from)
+            if in_.code != 0 {
+                universe[nu] = in_.code
+                nu += 1
+            } else if !is_inside(c, in_, components, component) and is_set(c, from) {
+                more := c.lists + c.types.arg1[from]
+                {
+                    i: u32 = 1
+                    while i <= more[0] {
+                        universe[nu] = more[i]
+                        nu += 1
+                        i += 1
                     }
                 }
-                e += 1
             }
         }
     }
@@ -11877,36 +11807,30 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     for k in 0..n {
         v := members[k]
         row := bits_ + u64(k) * u64(words)
-        {
-            e := g.first[v]
-            while e < g.first[v + 1] {
-                next281: {
-                    in_ := c.set_inputs!![g.order[e]]
-                    if in_.code != 0 {
-                        i := code_index(universe, nu, in_.code)
-                        row[i / 64] |= u64(1) << i % 64
-                        break next281
-                    }
-                    if is_inside(c, in_, components, component) {
-                        break next281
-                    }
-                    assert(in_.minus == 0)
-                    from := resolved_type(c, in_.from)
-                    if !is_set(c, from) {
-                        row[nu / 64] |= u64(1) << nu % 64
-                        break next281
-                    }
-                    more := c.lists + c.types.arg1[from]
-                    {
-                        j: u32 = 1
-                        while j <= more[0] {
-                            i := code_index(universe, nu, more[j])
-                            row[i / 64] |= u64(1) << i % 64
-                            j += 1
-                        }
-                    }
+        for e in g.first[v]..g.first[v + 1] {
+            in_ := c.set_inputs!![g.order[e]]
+            if in_.code != 0 {
+                i := code_index(universe, nu, in_.code)
+                row[i / 64] |= u64(1) << i % 64
+                continue
+            }
+            if is_inside(c, in_, components, component) {
+                continue
+            }
+            assert(in_.minus == 0)
+            from := resolved_type(c, in_.from)
+            if !is_set(c, from) {
+                row[nu / 64] |= u64(1) << nu % 64
+                continue
+            }
+            more := c.lists + c.types.arg1[from]
+            {
+                j: u32 = 1
+                while j <= more[0] {
+                    i := code_index(universe, nu, more[j])
+                    row[i / 64] |= u64(1) << i % 64
+                    j += 1
                 }
-                e += 1
             }
         }
     }
@@ -11917,28 +11841,22 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         for k in 0..n {
             v := members[k]
             row := bits_ + u64(k) * u64(words)
-            {
-                e := g.first[v]
-                while e < g.first[v + 1] {
-                    next285: {
-                        in_ := c.set_inputs!![g.order[e]]
-                        if !is_inside(c, in_, components, component) {
-                            break next285
-                        }
-                        src := bits_ + u64(g.queue[var_of(c, in_.from)]) * u64(words)
-                        for w in 0..words {
-                            add := src[w] & ~row[w]
-                            while add != 0 {
-                                b := u32(bits.trailing_zeros(add))
-                                add &= add - 1
-                                if !removes(c, in_, universe[w * 64 + b]) {
-                                    row[w] |= u64(1) << b
-                                    changed = true
-                                }
-                            }
+            for e in g.first[v]..g.first[v + 1] {
+                in_ := c.set_inputs!![g.order[e]]
+                if !is_inside(c, in_, components, component) {
+                    continue
+                }
+                src := bits_ + u64(g.queue[var_of(c, in_.from)]) * u64(words)
+                for w in 0..words {
+                    add := src[w] & ~row[w]
+                    while add != 0 {
+                        b := u32(bits.trailing_zeros(add))
+                        add &= add - 1
+                        if !removes(c, in_, universe[w * 64 + b]) {
+                            row[w] |= u64(1) << b
+                            changed = true
                         }
                     }
-                    e += 1
                 }
             }
         }
@@ -11978,27 +11896,23 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     count: u32 = 0
     for k in 0..n {
         v := members[k]
-        {
-            e := g.first[v]
-            while e < g.first[v + 1] {
-                in_ := c.set_inputs!![g.order[e]]
-                if in_.code != 0 {
-                    count += 1
-                } else if is_set(c, in_.from) {
-                    count += set_size(c, in_.from)
-                } else if !is_var(c, in_.from) {
-                    any = true
-                } else if components[var_of(c, in_.from)] != component {
-                    r := c.set_vars!![var_of(c, in_.from)].resolved
-                    if is_set(c, r) {
-                        count += set_size(c, r)
-                    } else {
-                        any = true
-                    }
+        for e in g.first[v]..g.first[v + 1] {
+            in_ := c.set_inputs!![g.order[e]]
+            if in_.code != 0 {
+                count += 1
+            } else if is_set(c, in_.from) {
+                count += set_size(c, in_.from)
+            } else if !is_var(c, in_.from) {
+                any = true
+            } else if components[var_of(c, in_.from)] != component {
+                r := c.set_vars!![var_of(c, in_.from)].resolved
+                if is_set(c, r) {
+                    count += set_size(c, r)
                 } else {
-                    cycle = in_.minus != 0 or cycle
+                    any = true
                 }
-                e += 1
+            } else {
+                cycle = in_.minus != 0 or cycle
             }
         }
     }
@@ -12014,34 +11928,28 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         filled: u32 = 0
         for k in 0..n {
             v := members[k]
-            {
-                e := g.first[v]
-                while e < g.first[v + 1] {
-                    next294: {
-                        in_ := c.set_inputs!![g.order[e]]
-                        from := in_.from
-                        if in_.code != 0 {
+            for e in g.first[v]..g.first[v + 1] {
+                in_ := c.set_inputs!![g.order[e]]
+                from := in_.from
+                if in_.code != 0 {
+                    filled += 1
+                    codes[filled] = in_.code
+                    continue
+                }
+                if is_var(c, from) and components[var_of(c, from)] == component {
+                    continue
+                }
+                from = resolved_type(c, from)
+                more := c.lists + c.types.arg1[from]
+                {
+                    i: u32 = 1
+                    while i <= more[0] {
+                        if !removes(c, in_, more[i]) {
                             filled += 1
-                            codes[filled] = in_.code
-                            break next294
+                            codes[filled] = more[i]
                         }
-                        if is_var(c, from) and components[var_of(c, from)] == component {
-                            break next294
-                        }
-                        from = resolved_type(c, from)
-                        more := c.lists + c.types.arg1[from]
-                        {
-                            i: u32 = 1
-                            while i <= more[0] {
-                                if !removes(c, in_, more[i]) {
-                                    filled += 1
-                                    codes[filled] = more[i]
-                                }
-                                i += 1
-                            }
-                        }
+                        i += 1
                     }
-                    e += 1
                 }
             }
         }
@@ -12073,35 +11981,25 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     while head < tail {
         v := g.queue[head]
         head += 1
-        {
-            e := g.first[v]
-            while e < g.first[v + 1] {
-                in_ := c.set_inputs!![g.order[e]]
-                gives := if code != 0 then in_.code == code or in_.code == 0 and is_set(c, in_.from) and set_has(c, in_.from, code) else in_.code == 0 and in_.from == TYPE_ID_ERROR
-                if gives {
-                    return in_
-                }
-                e += 1
+        for e in g.first[v]..g.first[v + 1] {
+            in_ := c.set_inputs!![g.order[e]]
+            gives := if code != 0 then in_.code == code or in_.code == 0 and is_set(c, in_.from) and set_has(c, in_.from, code) else in_.code == 0 and in_.from == TYPE_ID_ERROR
+            if gives {
+                return in_
             }
         }
-        {
-            e := g.first[v]
-            while e < g.first[v + 1] {
-                next300: {
-                    in_ := c.set_inputs!![g.order[e]]
-                    if in_.code != 0 or !is_var(c, in_.from) {
-                        break next300
-                    }
-                    w := var_of(c, in_.from)
-                    r := c.set_vars!![w].resolved
-                    holds := if code != 0 then is_set(c, r) and set_has(c, r, code) else !is_set(c, r)
-                    if holds and g.seen[w] != g.visit {
-                        g.seen[w] = g.visit
-                        g.queue[tail] = w
-                        tail += 1
-                    }
-                }
-                e += 1
+        for e in g.first[v]..g.first[v + 1] {
+            in_ := c.set_inputs!![g.order[e]]
+            if in_.code != 0 or !is_var(c, in_.from) {
+                continue
+            }
+            w := var_of(c, in_.from)
+            r := c.set_vars!![w].resolved
+            holds := if code != 0 then is_set(c, r) and set_has(c, r, code) else !is_set(c, r)
+            if holds and g.seen[w] != g.visit {
+                g.seen[w] = g.visit
+                g.queue[tail] = w
+                tail += 1
             }
         }
     }
@@ -12261,18 +12159,14 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         }
     }
 
-    {
-        i: u32 = 0
-        while i < c.nset_checks {
-            k := c.set_checks!![i]
-            if k.kind == CHECK_SWITCH {
-                check_switch_set(c, &g, k)
-            } else if k.kind == CHECK_FIT {
-                check_set_fit(c, &g, k)
-            } else {
-                check_catch_runs(c, k)
-            }
-            i += 1
+    for i in 0..c.nset_checks {
+        k := c.set_checks!![i]
+        if k.kind == CHECK_SWITCH {
+            check_switch_set(c, &g, k)
+        } else if k.kind == CHECK_FIT {
+            check_set_fit(c, &g, k)
+        } else {
+            check_catch_runs(c, k)
         }
     }
 
@@ -12402,15 +12296,11 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
 }
 
 export fn check_target(c: *Checker, k: u32, text: ?[*]u8, len: u32) -> bool {
-    {
-        id := target_names[k]
-        while id < target_names[k + 1] {
-            name := names_get(c.names, id)
-            if name.len == len and memcmp(bitcast(?[*]u8, name.text), text, u64(len)) == 0 {
-                c.target[k] = id
-                return true
-            }
-            id += 1
+    for id in target_names[k]..target_names[k + 1] {
+        name := names_get(c.names, id)
+        if name.len == len and memcmp(bitcast(?[*]u8, name.text), text, u64(len)) == 0 {
+            c.target[k] = id
+            return true
         }
     }
     return false
@@ -12595,13 +12485,9 @@ fn print_type(out: *Writer, c: *Checker, type: u32) -> void {
                 }
                 m := c.members + c.decls.members[decl]
                 write_byte(out, '(')
-                {
-                    i: u32 = 0
-                    while i < c.decls.member_counts[decl] {
-                        write_cstring(out, if i != 0 then ", " else "")
-                        print_type(out, c, m[i].type)
-                        i += 1
-                    }
+                for i in 0..c.decls.member_counts[decl] {
+                    write_cstring(out, if i != 0 then ", " else "")
+                    print_type(out, c, m[i].type)
                 }
                 write_byte(out, ')')
                 return
@@ -12664,16 +12550,12 @@ fn print_bits(out: *Writer, c: *Checker, type: u32, bits: u64) {
     if c.types.kinds[type] == TYPE_ENUM {
         decl := c.types.arg0[type]
         first := c.decls.members[decl]
-        {
-            i: u32 = 0
-            while i < c.decls.member_counts[decl] {
-                m := c.members[first + i]
-                if m.value < MEMBER_NONE and exact_bits(&c.exacts, m.value) == bits {
-                    write_byte(out, '.')
-                    print_name(out, c, m.name)
-                    return
-                }
-                i += 1
+        for i in 0..c.decls.member_counts[decl] {
+            m := c.members[first + i]
+            if m.value < MEMBER_NONE and exact_bits(&c.exacts, m.value) == bits {
+                write_byte(out, '.')
+                print_name(out, c, m.name)
+                return
             }
         }
     }
@@ -12791,13 +12673,9 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: u32) -> vo
         elem := c.types.arg0[type]
         size := check_type_size(c, elem)
         write(out, ".[")
-        {
-            k: u64 = 0
-            while k < c.types.arg1[type] {
-                write_cstring(out, if k != 0 then ", " else "")
-                print_data(out, c, global, at + k * size, elem)
-                k += 1
-            }
+        for k in 0..c.types.arg1[type] {
+            write_cstring(out, if k != 0 then ", " else "")
+            print_data(out, c, global, at + k * size, elem)
         }
         write(out, "]")
         return
@@ -12903,94 +12781,90 @@ fn print_location(out: *Writer, f: *ParsedFile, token: u32) {
 }
 
 fn write_diagnostics(out: *Writer, c: *Checker) {
-    {
-        i: u32 = 0
-        while i < c.ndiags {
-            d := c.diags!![i]
-            f := &c.files[d.file]
-            write_cstring(out, f.path)
-            write(out, ":")
-            print_location(out, f, d.token)
-            write(out, ": ")
+    for i in 0..c.ndiags {
+        d := c.diags!![i]
+        f := &c.files[d.file]
+        write_cstring(out, f.path)
+        write(out, ":")
+        print_location(out, f, d.token)
+        write(out, ": ")
 
-            {
-                p := diagnostic_texts[d.kind]
-                while p[0] != 0 {
-                    next335: {
-                        if p[0] != '%' {
-                            write_byte(out, p[0])
-                            break next335
+        {
+            p := diagnostic_texts[d.kind]
+            while p[0] != 0 {
+                next335: {
+                    if p[0] != '%' {
+                        write_byte(out, p[0])
+                        break next335
+                    }
+
+                    p += 1
+                    sw336: switch i32(p[0]) {
+                        't' => {
+                            check_print_token(out, c, f, d.token)
                         }
-
-                        p += 1
-                        sw336: switch i32(p[0]) {
-                            't' => {
-                                check_print_token(out, c, f, d.token)
+                        'n' => {
+                            print_name(out, c, d.arg)
+                        }
+                        'b' => {
+                            print_name(out, c, NAME_BITS + builtin_package(d.arg))
+                            write_byte(out, '.')
+                            print_name(out, c, d.arg)
+                        }
+                        'd' => {
+                            {
+                                g := &c.files[c.decls.files[d.arg2]]
+                                write_cstring(out, g.path)
+                                write(out, ":")
+                                print_location(out, g, g.nodes.tokens[c.decls.roots[d.arg2]])
+                                break sw336
                             }
-                            'n' => {
-                                print_name(out, c, d.arg)
+                        }
+                        'm' => {
+                            print_location(out, f, f.nodes.tokens[d.arg2])
+                        }
+                        'l' => {
+                            print_location(out, f, d.arg2)
+                        }
+                        'o' => {
+                            {
+                                g := &c.files[d.origin_file]
+                                write_cstring(out, g.path)
+                                write(out, ":")
+                                print_location(out, g, d.origin_token)
+                                break sw336
                             }
-                            'b' => {
-                                print_name(out, c, NAME_BITS + builtin_package(d.arg))
-                                write_byte(out, '.')
-                                print_name(out, c, d.arg)
-                            }
-                            'd' => {
-                                {
-                                    g := &c.files[c.decls.files[d.arg2]]
-                                    write_cstring(out, g.path)
-                                    write(out, ":")
-                                    print_location(out, g, g.nodes.tokens[c.decls.roots[d.arg2]])
-                                    break sw336
-                                }
-                            }
-                            'm' => {
-                                print_location(out, f, f.nodes.tokens[d.arg2])
-                            }
-                            'l' => {
-                                print_location(out, f, d.arg2)
-                            }
-                            'o' => {
-                                {
-                                    g := &c.files[d.origin_file]
-                                    write_cstring(out, g.path)
-                                    write(out, ":")
-                                    print_location(out, g, d.origin_token)
-                                    break sw336
-                                }
-                            }
-                            'w' => {
-                                print_constant(out, c, d.arg2, d.arg)
-                            }
-                            'v' => {
-                                write_exact(out, &c.exacts, d.arg)
-                            }
-                            'c' => {
-                                write_u64(out, d.arg)
-                            }
-                            'C' => {
-                                write_u64(out, d.arg2)
-                            }
-                            'T' => {
-                                print_user_type(out, c, d.arg)
-                            }
-                            'U' => {
-                                print_user_type(out, c, d.arg2)
-                            }
-                            '%' => {
-                                write_byte(out, '%')
-                            }
-                            _ => {
-                                assert(false)
-                            }
+                        }
+                        'w' => {
+                            print_constant(out, c, d.arg2, d.arg)
+                        }
+                        'v' => {
+                            write_exact(out, &c.exacts, d.arg)
+                        }
+                        'c' => {
+                            write_u64(out, d.arg)
+                        }
+                        'C' => {
+                            write_u64(out, d.arg2)
+                        }
+                        'T' => {
+                            print_user_type(out, c, d.arg)
+                        }
+                        'U' => {
+                            print_user_type(out, c, d.arg2)
+                        }
+                        '%' => {
+                            write_byte(out, '%')
+                        }
+                        _ => {
+                            assert(false)
                         }
                     }
-                    p += 1
                 }
+                p += 1
             }
-            write_byte(out, '\n')
-            i += 1
         }
+        write_byte(out, '\n')
     }
 }
 
@@ -13107,13 +12981,9 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
 }
 
 fn write_declarations(out: *Writer, c: *Checker) {
-    {
-        decl: u32 = 1
-        while decl < c.decls.count {
-            if c.decls.flags[decl] & DECL_TUPLE == 0 {
-                print_decl(out, c, decl)
-            }
-            decl += 1
+    for decl in 1..c.decls.count {
+        if c.decls.flags[decl] & DECL_TUPLE == 0 {
+            print_decl(out, c, decl)
         }
     }
 }
@@ -13163,15 +13033,11 @@ fn print_slot(out: *Writer, c: *Checker, fn_: *IrFunc, slot: u32) {
 fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
     code := &c.ir.code
     write(out, "    slots:")
-    {
-        i: u32 = 0
-        while i < fn_.nslots {
-            write_cstring(out, if i != 0 then ", " else " ")
-            print_slot(out, c, fn_, i)
-            write(out, ": ")
-            print_type(out, c, code.slots[fn_.first_slot + i].type)
-            i += 1
-        }
+    for i in 0..fn_.nslots {
+        write_cstring(out, if i != 0 then ", " else " ")
+        print_slot(out, c, fn_, i)
+        write(out, ": ")
+        print_type(out, c, code.slots[fn_.first_slot + i].type)
     }
     write_byte(out, '\n')
     if fn_.copies != 0 {
@@ -13393,22 +13259,18 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                         print_operand(out, c, fn_, a)
                         x := code.extra + fn_.first_extra + b
                         write(out, " [")
-                        {
-                            k: u32 = 0
-                            while k < x[0] {
-                                e := x + 2 + 5 * k
-                                lo := u64(e[0]) | u64(e[1]) << 32
-                                hi := u64(e[2]) | u64(e[3]) << 32
-                                write_cstring(out, if k != 0 then ", " else "")
-                                print_bits(out, c, type, lo)
-                                if hi != lo {
-                                    write(out, "..=")
-                                    print_bits(out, c, type, hi)
-                                }
-                                write(out, " => ")
-                                write_u64(out, e[4])
-                                k += 1
+                        for k in 0..x[0] {
+                            e := x + 2 + 5 * k
+                            lo := u64(e[0]) | u64(e[1]) << 32
+                            hi := u64(e[2]) | u64(e[3]) << 32
+                            write_cstring(out, if k != 0 then ", " else "")
+                            print_bits(out, c, type, lo)
+                            if hi != lo {
+                                write(out, "..=")
+                                print_bits(out, c, type, hi)
                             }
+                            write(out, " => ")
+                            write_u64(out, e[4])
                         }
                         if x[1] != NO_SLOT {
                             write_cstring(out, if x[0] != 0 then [*]u8(", ") else "")
@@ -13443,14 +13305,10 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
 }
 
 fn write_ir(out: *Writer, c: *Checker) {
-    {
-        decl: u32 = 1
-        while decl < c.decls.count {
-            if c.decls.funcs[decl] != 0 {
-                print_decl(out, c, decl)
-                print_function(out, c, &c.ir.funcs[c.decls.funcs[decl] - 1])
-            }
-            decl += 1
+    for decl in 1..c.decls.count {
+        if c.decls.funcs[decl] != 0 {
+            print_decl(out, c, decl)
+            print_function(out, c, &c.ir.funcs[c.decls.funcs[decl] - 1])
         }
     }
 }

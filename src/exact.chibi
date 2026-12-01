@@ -167,14 +167,10 @@ fn mag_mul(r: *Mag, a: *Mag, b: *Mag) {
         i: u32 = 0
         while i < a.n {
             carry: u64 = 0
-            {
-                j: u32 = 0
-                while j < b.n {
-                    t := mul_add(a.w[i], b.w[j], r.w[i + j], carry)
-                    r.w[i + j] = t.lo
-                    carry = t.hi
-                    j += 1
-                }
+            for j in 0..b.n {
+                t := mul_add(a.w[i], b.w[j], r.w[i + j], carry)
+                r.w[i + j] = t.lo
+                carry = t.hi
             }
             r.w[i + b.n] = carry
             i += 1
@@ -187,14 +183,10 @@ fn mag_mul(r: *Mag, a: *Mag, b: *Mag) {
 
 fn mag_mul_add(m: *Mag, factor: u64, add: u64) {
     carry := add
-    {
-        i: u32 = 0
-        while i < m.n {
-            t := mul_add(m.w[i], factor, carry, 0)
-            m.w[i] = t.lo
-            carry = t.hi
-            i += 1
-        }
+    for i in 0..m.n {
+        t := mul_add(m.w[i], factor, carry, 0)
+        m.w[i] = t.lo
+        carry = t.hi
     }
     if carry != 0 {
         assert(m.n < 2 * ((4095 + 64) / 64) + 24)
