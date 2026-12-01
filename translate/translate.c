@@ -220,6 +220,8 @@ enum
     P_COMPARE,
     P_OR_ELSE,
     P_ADD,
+    P_BIT_AND,
+    P_SHIFT,
     P_MUL,
     P_UNARY,
     P_POSTFIX,
@@ -3216,7 +3218,7 @@ integral_cast(Tr *t, u32 e, bool explicit_cast, u32 want_type)
         } else {
             u64 inner = t->out.len;
             Val iv = ex(t, x, 0, 0);
-            parens(t, inner, iv, P_MUL);
+            parens(t, inner, iv, P_BIT_AND);
         }
         put(&t->out, " & ");
         put_int(t, g.bits == 64 ? ~0ull : (1ull << g.bits) - 1);
@@ -3407,7 +3409,7 @@ call(Tr *t, u32 e)
         if (small_lanes(t, index)) {
             ex(t, index, 0, 0);
         } else {
-            operand(t, index, P_MUL);
+            operand(t, index, P_BIT_AND);
             put(&t->out, " & 15");
         }
         put(&t->out, ")");
@@ -3741,10 +3743,10 @@ binary_prec(Op o)
     switch (o) {
         case OP_MUL:
         case OP_DIV:
-        case OP_MOD:
+        case OP_MOD: return P_MUL;
         case OP_SHL:
-        case OP_SHR:
-        case OP_AND: return P_MUL;
+        case OP_SHR: return P_SHIFT;
+        case OP_AND: return P_BIT_AND;
         case OP_ADD:
         case OP_SUB:
         case OP_OR:

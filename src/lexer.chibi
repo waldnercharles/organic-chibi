@@ -240,7 +240,7 @@ fn escaped_bytes(backslash: u64, carry: *u64) -> u64 {
     potential := backslash & ~carry.*
     code := potential << 1 | odd -% potential ^ odd
     escaped := code ^ (backslash | carry.*)
-    carry.* = code & backslash >> 63
+    carry.* = (code & backslash) >> 63
 
     return escaped
 }

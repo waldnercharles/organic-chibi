@@ -6,7 +6,9 @@ const PREC_AND := 2
 const PREC_COMPARE := 3
 const PREC_OR_ELSE := 4
 const PREC_ADD := 5
-const PREC_MUL := 6
+const PREC_BIT_AND := 6
+const PREC_SHIFT := 7
+const PREC_MUL := 8
 
 const MAX_DIMS := 4
 

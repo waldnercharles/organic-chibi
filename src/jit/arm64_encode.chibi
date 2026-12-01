@@ -210,7 +210,7 @@ fn patch_one(as: *Assembler, at: u32, target: u32) {
         if delta < -(1 << 18) or delta >= 1 << 18 {
             as.error = "a function is too large for a conditional branch"
         }
-        as.code!![at] = word | bitcast(u32, delta) & 0x7FFFF << 5
+        as.code!![at] = word | (bitcast(u32, delta) & 0x7FFFF) << 5
     }
 }
 
@@ -303,7 +303,7 @@ fn float_imm(as: *Assembler, reg: u32, bits: u64, is_double: bool) {
 fn adrp(as: *Assembler, d: u32, to: u64) {
     pc := bitcast(u64, as.code!! + here(as))
     pages := bitcast(int, to & ~u64(4095) -% pc & ~u64(4095)) >> 12
-    put(as, OP_ADRP | u32(bitcast(u64, pages) & 0xFFFFFFFF) & 3 << 29 | u32(bitcast(u64, pages) & 0xFFFFFFFF) >> 2 & 0x7FFFF << 5 | d)
+    put(as, OP_ADRP | (u32(bitcast(u64, pages) & 0xFFFFFFFF) & 3) << 29 | (u32(bitcast(u64, pages) & 0xFFFFFFFF) >> 2 & 0x7FFFF) << 5 | d)
 }
 
 fn sp_address(as: *Assembler, d: u32, offset: u32) {
@@ -311,7 +311,7 @@ fn sp_address(as: *Assembler, d: u32, offset: u32) {
         as.error = "a function's frame is larger than 16 MB"
         return
     }
-    put(as, OP_ADD_FROM_SP | offset & 4095 << 10 | d)
+    put(as, OP_ADD_FROM_SP | (offset & 4095) << 10 | d)
     if offset >> 12 != 0 {
         put(as, OP_ADD_HIGH | offset >> 12 << 10 | d << 5 | d)
     }
