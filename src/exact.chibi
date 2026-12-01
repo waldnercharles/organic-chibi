@@ -163,18 +163,14 @@ fn mag_mul(r: *Mag, a: *Mag, b: *Mag) {
     }
     assert(a.n + b.n <= 2 * ((4095 + 64) / 64) + 24)
     _ = memset(bitcast(?[*]u8, r.w[0..].ptr), 0, u64(a.n + b.n) * sizeof(u64))
-    {
-        i: u32 = 0
-        while i < a.n {
-            carry: u64 = 0
-            for j in 0..b.n {
-                t := mul_add(a.w[i], b.w[j], r.w[i + j], carry)
-                r.w[i + j] = t.lo
-                carry = t.hi
-            }
-            r.w[i + b.n] = carry
-            i += 1
+    for i in 0..a.n {
+        carry: u64 = 0
+        for j in 0..b.n {
+            t := mul_add(a.w[i], b.w[j], r.w[i + j], carry)
+            r.w[i + j] = t.lo
+            carry = t.hi
         }
+        r.w[i + b.n] = carry
     }
 
     r.n = a.n + b.n

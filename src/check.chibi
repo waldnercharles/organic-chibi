@@ -11627,85 +11627,81 @@ fn check_body(c: *Checker, decl: u32) {
 fn declare(c: *Checker) {
     d := &c.decls
     entry_file: u32 = 0
-    {
-        f: u32 = 0
-        while f < c.nfiles {
-            file := &c.files[f]
-            kinds := file.nodes.kinds
-            tokens := file.nodes.tokens
-            if file.entry {
-                entry_file = f
+    for f in 0..c.nfiles {
+        file := &c.files[f]
+        kinds := file.nodes.kinds
+        tokens := file.nodes.tokens
+        if file.entry {
+            entry_file = f
+        }
+
+        first: u32 = 0
+        for s in 0..file.top_count {
+            end := file.nodes.top_ends[s]
+            root := end - 1
+            flags: u16 = 0
+            external := false
+            while kinds[root] == .pub or kinds[root] == .export or kinds[root] == .extern or kinds[root] == .inline or kinds[root] == .noinline or kinds[root] == .cold {
+                flags |= if kinds[root] == .pub then u16(DECL_PUB) else if kinds[root] == .export then u16(DECL_EXPORT) else if kinds[root] == .inline then u16(DECL_INLINE) else if kinds[root] == .noinline then u16(DECL_NOINLINE) else if kinds[root] == .cold then u16(DECL_COLD) else 0
+                external = kinds[root] == .extern or external
+                root -= 1
             }
 
-            first: u32 = 0
-            for s in 0..file.top_count {
-                end := file.nodes.top_ends[s]
-                root := end - 1
-                flags: u16 = 0
-                external := false
-                while kinds[root] == .pub or kinds[root] == .export or kinds[root] == .extern or kinds[root] == .inline or kinds[root] == .noinline or kinds[root] == .cold {
-                    flags |= if kinds[root] == .pub then u16(DECL_PUB) else if kinds[root] == .export then u16(DECL_EXPORT) else if kinds[root] == .inline then u16(DECL_INLINE) else if kinds[root] == .noinline then u16(DECL_NOINLINE) else if kinds[root] == .cold then u16(DECL_COLD) else 0
-                    external = kinds[root] == .extern or external
-                    root -= 1
-                }
-
-                kind := decl_kinds[kinds[root]]
-                if kind == DECL_VAR and file.entry and !external {
-                    if flags != 0 {
-                        report(c, f, tokens[root], .unsupported, 0, 0)
-                    } else {
-                        c.entry_code[c.nentry_code] = s
-                        c.nentry_code += 1
-                    }
-                    first = end
-                    continue
-                }
-                if kind == DECL_NONE {
-                    if kinds[root] == .import_decl {
-                        declare_import(c, f, tokens[root])
-                    } else if kinds[root] != .package and file.entry {
-                        c.entry_code[c.nentry_code] = s
-                        c.nentry_code += 1
-                    } else if kinds[root] != .package {
-                        report(c, f, tokens[first], .code_outside_entry, 0, 0)
-                    }
-                    first = end
-                    continue
-                }
-
-                name := node_name(c, f, root)
-                if is_builtin_type_name(name) {
-                    report(c, f, tokens[root], .reserved, 0, 0)
-                    first = end
-                    continue
-                }
-
-                id := d.count
-                d.count += 1
-                d.names[id] = name
-                d.kinds[id] = kind
-                d.flags[id] = flags
-                d.files[id] = f
-                d.firsts[id] = first
-                d.roots[id] = root
-                d.phases[id] = PHASE_DECLARED
-                if external {
-                    d.bodies[id] = NO_BODY
-                }
-                if kind == DECL_STRUCT or kind == DECL_ENUM or kind == DECL_UNION {
-                    type_kind: u8 = if kind == DECL_STRUCT then TYPE_STRUCT else if kind == DECL_ENUM then TYPE_ENUM else TYPE_UNION
-                    d.types[id] = add_type(c, type_kind, id, 0)
-                }
-
-                prev := c.package_names[name]
-                if prev != 0 {
-                    report(c, f, tokens[root], .duplicate, 0, prev)
+            kind := decl_kinds[kinds[root]]
+            if kind == DECL_VAR and file.entry and !external {
+                if flags != 0 {
+                    report(c, f, tokens[root], .unsupported, 0, 0)
                 } else {
-                    c.package_names[name] = id
+                    c.entry_code[c.nentry_code] = s
+                    c.nentry_code += 1
                 }
                 first = end
+                continue
             }
-            f += 1
+            if kind == DECL_NONE {
+                if kinds[root] == .import_decl {
+                    declare_import(c, f, tokens[root])
+                } else if kinds[root] != .package and file.entry {
+                    c.entry_code[c.nentry_code] = s
+                    c.nentry_code += 1
+                } else if kinds[root] != .package {
+                    report(c, f, tokens[first], .code_outside_entry, 0, 0)
+                }
+                first = end
+                continue
+            }
+
+            name := node_name(c, f, root)
+            if is_builtin_type_name(name) {
+                report(c, f, tokens[root], .reserved, 0, 0)
+                first = end
+                continue
+            }
+
+            id := d.count
+            d.count += 1
+            d.names[id] = name
+            d.kinds[id] = kind
+            d.flags[id] = flags
+            d.files[id] = f
+            d.firsts[id] = first
+            d.roots[id] = root
+            d.phases[id] = PHASE_DECLARED
+            if external {
+                d.bodies[id] = NO_BODY
+            }
+            if kind == DECL_STRUCT or kind == DECL_ENUM or kind == DECL_UNION {
+                type_kind: u8 = if kind == DECL_STRUCT then TYPE_STRUCT else if kind == DECL_ENUM then TYPE_ENUM else TYPE_UNION
+                d.types[id] = add_type(c, type_kind, id, 0)
+            }
+
+            prev := c.package_names[name]
+            if prev != 0 {
+                report(c, f, tokens[root], .duplicate, 0, prev)
+            } else {
+                c.package_names[name] = id
+            }
+            first = end
         }
     }
 
@@ -13053,254 +13049,250 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
 
     depth: u32 = 1
     openers: [1024]IrKind = undefined
-    {
-        i: u32 = 0
-        while i < fn_.count {
-            at := fn_.first + i
-            kind := code.kinds[at]
-            type := code.types[at]
-            a := code.as[at]
-            b := code.bs[at]
-            depth -= u32(kind == .end or kind == .else or kind == .case)
-            assert(u64(depth) < sizeof([1024]u8))
-            write_spaces(out, u64(4 * depth))
+    for i in 0..fn_.count {
+        at := fn_.first + i
+        kind := code.kinds[at]
+        type := code.types[at]
+        a := code.as[at]
+        b := code.bs[at]
+        depth -= u32(kind == .end or kind == .else or kind == .case)
+        assert(u64(depth) < sizeof([1024]u8))
+        write_spaces(out, u64(4 * depth))
 
-            value := kind < .call or kind <= .call_c and type != TYPE_ID_VOID and !is_aggregate(c, type) or kind == .end and type != TYPE_ID_NONE
-            if value {
-                write(out, "%")
-                write_u64(out, i)
-                write(out, " = ")
-            }
-            write_cstring(out, ir_texts[kind])
-
-            sw342: switch kind {
-                .load, .addr => {
-                    write_byte(out, ' ')
-                    print_type(out, c, type)
-                    write_byte(out, ' ')
-                    print_slot(out, c, fn_, a)
-                }
-                .data, .global, .c_global, .callback => {
-                    write_byte(out, ' ')
-                    print_type(out, c, type)
-                    write_byte(out, ' ')
-                    if kind == .data and b == 0 and c.types.arg0[type] == TYPE_ID_U8 {
-                        print_string(out, c, string_at(c, a))
-                    } else if kind == .data and b == 0 {
-                        print_data(out, c, false, u64(a), c.types.arg0[type])
-                    } else {
-                        print_name(out, c, c.decls.names[b])
-                    }
-                }
-                .store => {
-                    write_byte(out, ' ')
-                    print_type(out, c, type)
-                    write_byte(out, ' ')
-                    print_slot(out, c, fn_, a)
-                    write(out, ", ")
-                    print_operand(out, c, fn_, b)
-                }
-                .load_at => {
-                    write_byte(out, ' ')
-                    print_type(out, c, type)
-                    write_byte(out, ' ')
-                    print_operand(out, c, fn_, a)
-                    if is_aggregate(c, type) and check_struct_regs(c, type) & REGS_POINTER != 0 and b < DATA_ROOT {
-                        write(out, ", ")
-                        print_slot(out, c, fn_, b)
-                    }
-                }
-                .zero, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .convert, .narrow, .truncate, .bitcast, .splat, .top_bits => {
-                    write_byte(out, ' ')
-                    print_type(out, c, type)
-                    write_byte(out, ' ')
-                    print_operand(out, c, fn_, a)
-                }
-                .check_align => {
-                    write_byte(out, ' ')
-                    print_type(out, c, type)
-                    write_byte(out, ' ')
-                    print_operand(out, c, fn_, a)
-                    write(out, ", ")
-                    write_u64(out, b)
-                }
-                .check_nil => {
-                    write_byte(out, ' ')
-                    print_type(out, c, type)
-                    write_byte(out, ' ')
-                    print_operand(out, c, fn_, a)
-                }
-                .call, .call_c => {
-                    {
-                        write_byte(out, ' ')
-                        print_type(out, c, type)
-                        write_byte(out, ' ')
-                        print_name(out, c, c.decls.names[a])
-                        args := code.extra + fn_.first_extra + b
-                        write_byte(out, '(')
-                        {
-                            j: u32 = 1
-                            while j <= args[0] {
-                                write_cstring(out, if j > 1 then ", " else "")
-                                print_operand(out, c, fn_, args[j])
-                                j += 1
-                            }
-                        }
-                        write_byte(out, ')')
-                        if is_aggregate(c, type) {
-                            write(out, " -> ")
-                            print_slot(out, c, fn_, args[args[0] + 1])
-                        }
-                        break sw342
-                    }
-                }
-                .index_len, .slice, .slice_from, .store_pair => {
-                    {
-                        write_byte(out, ' ')
-                        print_type(out, c, type)
-                        write_byte(out, ' ')
-                        print_operand(out, c, fn_, a)
-                        x := code.extra + fn_.first_extra + b
-                        n: u32 = if kind == .slice then 3 else 2
-                        for k in 0..n {
-                            write(out, ", ")
-                            print_operand(out, c, fn_, x[k])
-                        }
-                        break sw342
-                    }
-                }
-                .second => {
-                    write_byte(out, ' ')
-                    print_type(out, c, type)
-                }
-                .field => {
-                    {
-                        decl := c.types.arg0[c.types.arg0[code.types[fn_.first + a]]]
-                        member := c.decls.members[decl] + (b - c.decls.values[decl] - 2) / 2
-                        write_byte(out, ' ')
-                        print_type(out, c, type)
-                        write_byte(out, ' ')
-                        print_operand(out, c, fn_, a)
-                        write(out, ", .")
-                        if c.decls.flags[decl] & DECL_TUPLE != 0 {
-                            write_u64(out, u64(member - c.decls.members[decl]))
-                        } else {
-                            print_name(out, c, c.members[member].name)
-                        }
-                        break sw342
-                    }
-                }
-                .drop, .prefetch, .assert, .assume => {
-                    write_byte(out, ' ')
-                    print_operand(out, c, fn_, a)
-                }
-                .ret => {
-                    write_byte(out, ' ')
-                    print_type(out, c, type)
-                    if !returns_nothing(type) {
-                        write_byte(out, ' ')
-                        print_operand(out, c, fn_, a)
-                    }
-                    if is_pair_type(c, type) {
-                        write(out, ", ")
-                        print_operand(out, c, fn_, b)
-                    }
-                }
-                .block, .loop => {
-                    write(out, " @")
-                    write_u64(out, i)
-                }
-                .if => {
-                    write(out, " @")
-                    write_u64(out, i)
-                    write(out, " ")
-                    if type != TYPE_ID_NONE {
-                        print_type(out, c, type)
-                        write_byte(out, ' ')
-                    }
-                    print_operand(out, c, fn_, a)
-                }
-                .else, .end => {
-                    if type != TYPE_ID_NONE {
-                        write_byte(out, ' ')
-                        print_type(out, c, type)
-                        if openers[depth] == .if {
-                            write_byte(out, ' ')
-                            print_operand(out, c, fn_, a)
-                        }
-                        if openers[depth] == .if and is_pair_type(c, type) {
-                            write(out, ", ")
-                            print_operand(out, c, fn_, b)
-                        }
-                    }
-                }
-                .exit => {
-                    write(out, " @")
-                    write_u64(out, a)
-                    if type != TYPE_ID_NONE {
-                        write_byte(out, ' ')
-                        print_type(out, c, type)
-                        write_byte(out, ' ')
-                        print_operand(out, c, fn_, b)
-                    }
-                }
-                .repeat => {
-                    write(out, " @")
-                    write_u64(out, a)
-                }
-                .nop => {}
-                .switch => {
-                    {
-                        write(out, " @")
-                        write_u64(out, i)
-                        write(out, " ")
-                        print_type(out, c, type)
-                        write_byte(out, ' ')
-                        print_operand(out, c, fn_, a)
-                        x := code.extra + fn_.first_extra + b
-                        write(out, " [")
-                        for k in 0..x[0] {
-                            e := x + 2 + 5 * k
-                            lo := u64(e[0]) | u64(e[1]) << 32
-                            hi := u64(e[2]) | u64(e[3]) << 32
-                            write_cstring(out, if k != 0 then ", " else "")
-                            print_bits(out, c, type, lo)
-                            if hi != lo {
-                                write(out, "..=")
-                                print_bits(out, c, type, hi)
-                            }
-                            write(out, " => ")
-                            write_u64(out, e[4])
-                        }
-                        if x[1] != NO_SLOT {
-                            write_cstring(out, if x[0] != 0 then [*]u8(", ") else "")
-                            write(out, "_ => ")
-                            write_u64(out, x[1])
-                        }
-                        write_byte(out, ']')
-                        break sw342
-                    }
-                }
-                .case => {
-                    write(out, " ")
-                    write_u64(out, a)
-                }
-                _ => {
-                    write_byte(out, ' ')
-                    print_type(out, c, type)
-                    write_byte(out, ' ')
-                    print_operand(out, c, fn_, a)
-                    write(out, ", ")
-                    print_operand(out, c, fn_, b)
-                }
-            }
-            write_byte(out, '\n')
-            if kind == .block or kind == .loop or kind == .if or kind == .switch {
-                openers[depth] = kind
-            }
-            depth += u32(kind == .block or kind == .loop or kind == .if or kind == .else or kind == .switch or kind == .case)
-            i += 1
+        value := kind < .call or kind <= .call_c and type != TYPE_ID_VOID and !is_aggregate(c, type) or kind == .end and type != TYPE_ID_NONE
+        if value {
+            write(out, "%")
+            write_u64(out, i)
+            write(out, " = ")
         }
+        write_cstring(out, ir_texts[kind])
+
+        sw342: switch kind {
+            .load, .addr => {
+                write_byte(out, ' ')
+                print_type(out, c, type)
+                write_byte(out, ' ')
+                print_slot(out, c, fn_, a)
+            }
+            .data, .global, .c_global, .callback => {
+                write_byte(out, ' ')
+                print_type(out, c, type)
+                write_byte(out, ' ')
+                if kind == .data and b == 0 and c.types.arg0[type] == TYPE_ID_U8 {
+                    print_string(out, c, string_at(c, a))
+                } else if kind == .data and b == 0 {
+                    print_data(out, c, false, u64(a), c.types.arg0[type])
+                } else {
+                    print_name(out, c, c.decls.names[b])
+                }
+            }
+            .store => {
+                write_byte(out, ' ')
+                print_type(out, c, type)
+                write_byte(out, ' ')
+                print_slot(out, c, fn_, a)
+                write(out, ", ")
+                print_operand(out, c, fn_, b)
+            }
+            .load_at => {
+                write_byte(out, ' ')
+                print_type(out, c, type)
+                write_byte(out, ' ')
+                print_operand(out, c, fn_, a)
+                if is_aggregate(c, type) and check_struct_regs(c, type) & REGS_POINTER != 0 and b < DATA_ROOT {
+                    write(out, ", ")
+                    print_slot(out, c, fn_, b)
+                }
+            }
+            .zero, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .convert, .narrow, .truncate, .bitcast, .splat, .top_bits => {
+                write_byte(out, ' ')
+                print_type(out, c, type)
+                write_byte(out, ' ')
+                print_operand(out, c, fn_, a)
+            }
+            .check_align => {
+                write_byte(out, ' ')
+                print_type(out, c, type)
+                write_byte(out, ' ')
+                print_operand(out, c, fn_, a)
+                write(out, ", ")
+                write_u64(out, b)
+            }
+            .check_nil => {
+                write_byte(out, ' ')
+                print_type(out, c, type)
+                write_byte(out, ' ')
+                print_operand(out, c, fn_, a)
+            }
+            .call, .call_c => {
+                {
+                    write_byte(out, ' ')
+                    print_type(out, c, type)
+                    write_byte(out, ' ')
+                    print_name(out, c, c.decls.names[a])
+                    args := code.extra + fn_.first_extra + b
+                    write_byte(out, '(')
+                    {
+                        j: u32 = 1
+                        while j <= args[0] {
+                            write_cstring(out, if j > 1 then ", " else "")
+                            print_operand(out, c, fn_, args[j])
+                            j += 1
+                        }
+                    }
+                    write_byte(out, ')')
+                    if is_aggregate(c, type) {
+                        write(out, " -> ")
+                        print_slot(out, c, fn_, args[args[0] + 1])
+                    }
+                    break sw342
+                }
+            }
+            .index_len, .slice, .slice_from, .store_pair => {
+                {
+                    write_byte(out, ' ')
+                    print_type(out, c, type)
+                    write_byte(out, ' ')
+                    print_operand(out, c, fn_, a)
+                    x := code.extra + fn_.first_extra + b
+                    n: u32 = if kind == .slice then 3 else 2
+                    for k in 0..n {
+                        write(out, ", ")
+                        print_operand(out, c, fn_, x[k])
+                    }
+                    break sw342
+                }
+            }
+            .second => {
+                write_byte(out, ' ')
+                print_type(out, c, type)
+            }
+            .field => {
+                {
+                    decl := c.types.arg0[c.types.arg0[code.types[fn_.first + a]]]
+                    member := c.decls.members[decl] + (b - c.decls.values[decl] - 2) / 2
+                    write_byte(out, ' ')
+                    print_type(out, c, type)
+                    write_byte(out, ' ')
+                    print_operand(out, c, fn_, a)
+                    write(out, ", .")
+                    if c.decls.flags[decl] & DECL_TUPLE != 0 {
+                        write_u64(out, u64(member - c.decls.members[decl]))
+                    } else {
+                        print_name(out, c, c.members[member].name)
+                    }
+                    break sw342
+                }
+            }
+            .drop, .prefetch, .assert, .assume => {
+                write_byte(out, ' ')
+                print_operand(out, c, fn_, a)
+            }
+            .ret => {
+                write_byte(out, ' ')
+                print_type(out, c, type)
+                if !returns_nothing(type) {
+                    write_byte(out, ' ')
+                    print_operand(out, c, fn_, a)
+                }
+                if is_pair_type(c, type) {
+                    write(out, ", ")
+                    print_operand(out, c, fn_, b)
+                }
+            }
+            .block, .loop => {
+                write(out, " @")
+                write_u64(out, i)
+            }
+            .if => {
+                write(out, " @")
+                write_u64(out, i)
+                write(out, " ")
+                if type != TYPE_ID_NONE {
+                    print_type(out, c, type)
+                    write_byte(out, ' ')
+                }
+                print_operand(out, c, fn_, a)
+            }
+            .else, .end => {
+                if type != TYPE_ID_NONE {
+                    write_byte(out, ' ')
+                    print_type(out, c, type)
+                    if openers[depth] == .if {
+                        write_byte(out, ' ')
+                        print_operand(out, c, fn_, a)
+                    }
+                    if openers[depth] == .if and is_pair_type(c, type) {
+                        write(out, ", ")
+                        print_operand(out, c, fn_, b)
+                    }
+                }
+            }
+            .exit => {
+                write(out, " @")
+                write_u64(out, a)
+                if type != TYPE_ID_NONE {
+                    write_byte(out, ' ')
+                    print_type(out, c, type)
+                    write_byte(out, ' ')
+                    print_operand(out, c, fn_, b)
+                }
+            }
+            .repeat => {
+                write(out, " @")
+                write_u64(out, a)
+            }
+            .nop => {}
+            .switch => {
+                {
+                    write(out, " @")
+                    write_u64(out, i)
+                    write(out, " ")
+                    print_type(out, c, type)
+                    write_byte(out, ' ')
+                    print_operand(out, c, fn_, a)
+                    x := code.extra + fn_.first_extra + b
+                    write(out, " [")
+                    for k in 0..x[0] {
+                        e := x + 2 + 5 * k
+                        lo := u64(e[0]) | u64(e[1]) << 32
+                        hi := u64(e[2]) | u64(e[3]) << 32
+                        write_cstring(out, if k != 0 then ", " else "")
+                        print_bits(out, c, type, lo)
+                        if hi != lo {
+                            write(out, "..=")
+                            print_bits(out, c, type, hi)
+                        }
+                        write(out, " => ")
+                        write_u64(out, e[4])
+                    }
+                    if x[1] != NO_SLOT {
+                        write_cstring(out, if x[0] != 0 then [*]u8(", ") else "")
+                        write(out, "_ => ")
+                        write_u64(out, x[1])
+                    }
+                    write_byte(out, ']')
+                    break sw342
+                }
+            }
+            .case => {
+                write(out, " ")
+                write_u64(out, a)
+            }
+            _ => {
+                write_byte(out, ' ')
+                print_type(out, c, type)
+                write_byte(out, ' ')
+                print_operand(out, c, fn_, a)
+                write(out, ", ")
+                print_operand(out, c, fn_, b)
+            }
+        }
+        write_byte(out, '\n')
+        if kind == .block or kind == .loop or kind == .if or kind == .switch {
+            openers[depth] = kind
+        }
+        depth += u32(kind == .block or kind == .loop or kind == .if or kind == .else or kind == .switch or kind == .case)
     }
 }
 

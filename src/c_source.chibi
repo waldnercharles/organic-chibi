@@ -1173,9 +1173,8 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
         s.depth += 1
     }
     {
-        p: u32 = 0
         o: u32 = 1
-        while p < params[0] {
+        for p in 0..params[0] {
             t := params[1 + p]
             k := c.types.kinds[t]
             if k == TYPE_STRUCT or k == TYPE_ARRAY {
@@ -1183,7 +1182,6 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
                 put_line(s, "__builtin_memcpy(&a%u, %o, sizeof a%u);", u64(o), u64(list[o]), u64(o))
             }
             o += if k == TYPE_SLICE or check_is_flag_optional(c, t) then u32(2) else 1
-            p += 1
         }
     }
 
@@ -1839,16 +1837,12 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
             put_struct(&s, d, done)
         }
     }
-    {
-        f: u32 = 0
-        while f < ir.nfuncs {
-            fn_ := &ir.funcs[f]
-            slots := ir.code.slots + fn_.first_slot
-            put_array_type(&s, return_type(c, c.decls.types[fn_.decl]), seen)
-            for p in 0..fn_.nparams {
-                put_array_type(&s, slots[p].type, seen)
-            }
-            f += 1
+    for f in 0..ir.nfuncs {
+        fn_ := &ir.funcs[f]
+        slots := ir.code.slots + fn_.first_slot
+        put_array_type(&s, return_type(c, c.decls.types[fn_.decl]), seen)
+        for p in 0..fn_.nparams {
+            put_array_type(&s, slots[p].type, seen)
         }
     }
     free(bitcast(?[*]u8, seen))

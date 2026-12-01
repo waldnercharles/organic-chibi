@@ -294,52 +294,48 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
 
     starts := bitcast([*]LineStarts, calloc(u64(c.nfiles), sizeof(LineStarts))!!)
     align := u32(t.code_align)
-    {
-        k: u32 = 0
-        while k < s.nsymbols {
-            sym := &s.symbols!![k]
-            decl := sym.decl
-            file := c.decls.files[decl]
-            token := c.files[file].nodes.tokens[c.decls.roots[decl]]
-            decl_line := check_line(c, &starts[file], file, token)
-            decl_lines[k] = decl_line
+    for k in 0..s.nsymbols {
+        sym := &s.symbols!![k]
+        decl := sym.decl
+        file := c.decls.files[decl]
+        token := c.files[file].nodes.tokens[c.decls.roots[decl]]
+        decl_line := check_line(c, &starts[file], file, token)
+        decl_lines[k] = decl_line
 
-            bytes_u8(b, 0)
-            bytes_u8(b, 9)
-            bytes_u8(b, DW_LNE_set_address)
-            bytes_u64(b, bitcast(u64, code!! + sym.low))
-            if file != 0 {
-                bytes_u8(b, DW_LNS_set_file)
-                bytes_uleb(b, u64(file + 1))
-            }
-
-            at: u32 = 0
-            line: u32 = 1
-            any := false
-            rows := s.rows!! + sym.first_row
-            if sym.nrows == 0 or rows[0].offset > sym.low {
-                line_row(b, &at, &line, 0, decl_line)
-                any = true
-            }
-            for r in 0..sym.nrows {
-                row_token := rows[r].token
-                l := if row_token == NO_LINE then 0 else check_line(c, &starts[file], file, row_token)
-                if any and l == line {
-                    continue
-                }
-                line_row(b, &at, &line, (rows[r].offset - sym.low) / align, l)
-                any = true
-            }
-            end := (sym.high - sym.low) / align
-            if end > at {
-                bytes_u8(b, DW_LNS_advance_pc)
-                bytes_uleb(b, u64(end - at))
-            }
-            bytes_u8(b, 0)
-            bytes_u8(b, 1)
-            bytes_u8(b, DW_LNE_end_sequence)
-            k += 1
+        bytes_u8(b, 0)
+        bytes_u8(b, 9)
+        bytes_u8(b, DW_LNE_set_address)
+        bytes_u64(b, bitcast(u64, code!! + sym.low))
+        if file != 0 {
+            bytes_u8(b, DW_LNS_set_file)
+            bytes_uleb(b, u64(file + 1))
         }
+
+        at: u32 = 0
+        line: u32 = 1
+        any := false
+        rows := s.rows!! + sym.first_row
+        if sym.nrows == 0 or rows[0].offset > sym.low {
+            line_row(b, &at, &line, 0, decl_line)
+            any = true
+        }
+        for r in 0..sym.nrows {
+            row_token := rows[r].token
+            l := if row_token == NO_LINE then 0 else check_line(c, &starts[file], file, row_token)
+            if any and l == line {
+                continue
+            }
+            line_row(b, &at, &line, (rows[r].offset - sym.low) / align, l)
+            any = true
+        }
+        end := (sym.high - sym.low) / align
+        if end > at {
+            bytes_u8(b, DW_LNS_advance_pc)
+            bytes_uleb(b, u64(end - at))
+        }
+        bytes_u8(b, 0)
+        bytes_u8(b, 1)
+        bytes_u8(b, DW_LNE_end_sequence)
     }
     for f in 0..c.nfiles {
         check_free_lines(&starts[f])
