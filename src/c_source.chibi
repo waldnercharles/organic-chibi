@@ -96,7 +96,7 @@ fn scalar_of(c: *Checker, type_in: u32) -> Scalar {
         type = check_error_union_first(c, type)
     }
     if c.types.kinds[type] == TYPE_ENUM {
-        type = u32(c.types.arg1[type] & 0xFFFFFFFF)
+        type = u32(c.types.arg1[type])
     }
     switch c.types.kinds[type] {
         TYPE_INT => {
@@ -445,23 +445,23 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                 p += 1
                 sw507: switch i32(p[0]) {
                     'o' => {
-                        put_operand(s, u32(args[ap] & 0xFFFFFFFF))
+                        put_operand(s, u32(args[ap]))
                         ap += 1
                     }
                     's' => {
-                        put_slot(s, u32(args[ap] & 0xFFFFFFFF), false)
+                        put_slot(s, u32(args[ap]), false)
                         ap += 1
                     }
                     'S' => {
-                        put_slot(s, u32(args[ap] & 0xFFFFFFFF), true)
+                        put_slot(s, u32(args[ap]), true)
                         ap += 1
                     }
                     't' => {
-                        write(s.out, value_name(s.c, u32(args[ap] & 0xFFFFFFFF)))
+                        write(s.out, value_name(s.c, u32(args[ap])))
                         ap += 1
                     }
                     'u' => {
-                        write_u64(s.out, u32(args[ap] & 0xFFFFFFFF))
+                        write_u64(s.out, u32(args[ap]))
                         ap += 1
                     }
                     'U' => {
@@ -489,7 +489,7 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                         {
                             bits := args[ap]
                             ap += 1
-                            put_constant(s, bits, u32(args[ap] & 0xFFFFFFFF))
+                            put_constant(s, bits, u32(args[ap]))
                             ap += 1
                             break sw507
                         }
@@ -499,26 +499,26 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                         ap += 1
                     }
                     'n' => {
-                        put_name(s, u32(args[ap] & 0xFFFFFFFF))
+                        put_name(s, u32(args[ap]))
                         ap += 1
                     }
                     'O' => {
-                        put_object_type(s, u32(args[ap] & 0xFFFFFFFF))
+                        put_object_type(s, u32(args[ap]))
                         ap += 1
                     }
                     'e' => {
-                        put_c_name(s, u32(args[ap] & 0xFFFFFFFF))
+                        put_c_name(s, u32(args[ap]))
                         ap += 1
                     }
                     'T' => {
                         write(s.out, "chibi_trap(")
-                        write_int(s.out, bitcast(i32, u32(args[ap] & 0xFFFFFFFF)))
+                        write_int(s.out, bitcast(i32, u32(args[ap])))
                         write(s.out, ")")
                         ap += 1
                     }
                     'L' => {
                         {
-                            at := u32(args[ap] & 0xFFFFFFFF)
+                            at := u32(args[ap])
                             ap += 1
                             s.labels[at] = 1
                             write(s.out, "L")
@@ -771,7 +771,7 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
     c := s.c
     flags := c.decls.flags[fn_.decl]
     write_cstring(s.out, if flags & DECL_INLINE != 0 then "CHIBI_FN __attribute__((always_inline)) " else if flags & DECL_NOINLINE != 0 then "CHIBI_FN __attribute__((noinline)) " else if flags & DECL_COLD != 0 then "CHIBI_FN __attribute__((noinline, cold)) " else "CHIBI_FN ")
-    put_result(s, u32(c.types.arg1[c.decls.types[fn_.decl]] & 0xFFFFFFFF))
+    put_result(s, return_type(c, c.decls.types[fn_.decl]))
     write_byte(s.out, ' ')
     put_name(s, fn_.decl)
     write(s.out, "(void *ctx")
@@ -799,7 +799,7 @@ fn put_c_signature(s: *Source, decl: u32) {
     type := c.decls.types[decl]
     params := c.lists + c.types.arg0[type]
 
-    put_result(s, u32(c.types.arg1[type] & 0xFFFFFFFF))
+    put_result(s, return_type(c, type))
     write_byte(s.out, ' ')
     put_c_name(s, decl)
     write_byte(s.out, '(')
@@ -1912,7 +1912,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         while f < ir.nfuncs {
             fn_ := &ir.funcs[f]
             slots := ir.code.slots + fn_.first_slot
-            put_array_type(&s, u32(c.types.arg1[c.decls.types[fn_.decl]] & 0xFFFFFFFF), seen)
+            put_array_type(&s, return_type(c, c.decls.types[fn_.decl]), seen)
             {
                 p: u32 = 0
                 while p < fn_.nparams {
@@ -2075,7 +2075,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
                     p += 1
                 }
             }
-            depth = c_source_push_type(stack, depth, seen, u32(t.arg1[type] & 0xFFFFFFFF))
+            depth = c_source_push_type(stack, depth, seen, return_type(c, type))
         } else if kind == TYPE_STRUCT {
             decl := t.arg0[type]
             reached[decl] = 1

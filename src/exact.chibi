@@ -708,7 +708,7 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
 
     power: Mag = undefined
     t: Mag = undefined
-    mag_pow10(&power, u32(bitcast(u64, if scale < 0 then -scale else scale) & 0xFFFFFFFF))
+    mag_pow10(&power, u32(if scale < 0 then -scale else scale))
     if scale > 0 {
         mag_mul(&t, &num, &power)
         mag_copy(&num, &t)
@@ -830,14 +830,14 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
                         status.* = EXACT_TOO_LARGE
                         return EXACT_ZERO
                     }
-                    mag_shl(&rn, &an, u32(count & 0xFFFFFFFF))
+                    mag_shl(&rn, &an, u32(count))
                 } else if !as {
-                    mag_shr(&rn, &an, if count > 64 * (2 * ((4095 + 64) / 64) + 24) then 64 * (2 * ((4095 + 64) / 64) + 24) else u32(count & 0xFFFFFFFF))
+                    mag_shr(&rn, &an, if count > 64 * (2 * ((4095 + 64) / 64) + 24) then 64 * (2 * ((4095 + 64) / 64) + 24) else u32(count))
                 } else {
                     one: Mag = undefined
                     mag_set(&one, 1)
                     mag_sub(&x, &an, &one)
-                    mag_shr(&y, &x, if count > 64 * (2 * ((4095 + 64) / 64) + 24) then 64 * (2 * ((4095 + 64) / 64) + 24) else u32(count & 0xFFFFFFFF))
+                    mag_shr(&y, &x, if count > 64 * (2 * ((4095 + 64) / 64) + 24) then 64 * (2 * ((4095 + 64) / 64) + 24) else u32(count))
                     mag_add(&rn, &y, &one)
                 }
                 break sw39
@@ -1123,7 +1123,7 @@ export fn exact_from_float(e: *Exacts, bits_: u64, width: u32) -> u32 {
     bias: i32 = if width == 32 then 127 else 1023
     exp_bits := width - bitcast(u32, p)
     negative := bits_ >> (width - 1) & 1 != 0
-    biased := bitcast(i32, u32(bits_ >> (p - 1) & ((u64(1) << exp_bits) - 1) & 0xFFFFFFFF))
+    biased := bitcast(i32, u32(bits_ >> (p - 1) & ((u64(1) << exp_bits) - 1)))
     mant := bits_ & ((u64(1) << (p - 1)) - 1)
     assert(biased != (i32(1) << exp_bits) - 1)
     exp := 1 - bias - (p - 1)

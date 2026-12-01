@@ -159,11 +159,11 @@ export fn lexer_init(lx: *Lexer, arena: *Arena, total_source_bytes: u64) {
     }
 
     names: Names = undefined
-    names_init(&names, arena, u32(expected & 0xFFFFFFFF))
+    names_init(&names, arena, u32(expected))
     lx.* = Lexer.{ .names = names }
     for i in u32(0)..NFIXED_NAMES {
         name := lexer_fixed_names[i]
-        id := names_intern(&lx.names, name, u32(strlen(name) & 0xFFFFFFFF))
+        id := names_intern(&lx.names, name, u32(strlen(name)))
         assert(id == i + 1)
     }
 }
@@ -365,7 +365,7 @@ fn literals_after(m: BlockMasks, p: [*]u8, r: u64) -> Literals {
         return Literals.{}
     }
 
-    return resolve_literals(m, LiteralState.{}, p, u32(r & 0xFFFFFFFF))
+    return resolve_literals(m, LiteralState.{}, p, u32(r))
 }
 
 fn is_triple(p: [*]u8) -> bool {
@@ -447,7 +447,7 @@ fn starts_from(src: [*]u8, starts: u64, base: u64, end: u32) -> u64 {
     if r >= 64 {
         return 0
     }
-    return restart_at(starts, u32(r & 0xFFFFFFFF), src[end])
+    return restart_at(starts, u32(r), src[end])
 }
 
 fn kind2_index(p: [*]u8) -> u32 {

@@ -221,7 +221,7 @@ fn mov_imm(as: *Assembler, reg: u32, value_in: u64, sf: u32) {
     zeros: u32 = 0
     ones: u32 = 0
     for i in 0..halves {
-        h := u32(value >> 16 * i & 0xFFFFFFFF) & 65535
+        h := u32(value >> 16 * i & 65535)
         zeros += u32(h == 0)
         ones += u32(h == 65535)
     }
@@ -230,7 +230,7 @@ fn mov_imm(as: *Assembler, reg: u32, value_in: u64, sf: u32) {
     fill: u32 = if inverted then 65535 else 0
     first := true
     for i in 0..halves {
-        h := u32(value >> 16 * i & 0xFFFFFFFF) & 65535
+        h := u32(value >> 16 * i & 65535)
         if h == fill {
             continue
         }
@@ -288,10 +288,10 @@ fn float_imm(as: *Assembler, reg: u32, bits: u64, is_double: bool) {
         return
     }
     low := if is_double then bits & 0xFFFFFFFFFFFF != 0 else bits & 0x7FFFF != 0
-    high := if is_double then u32(bits >> 54 & 0xFFFFFFFF) & 511 else u32(bits >> 25 & 0xFFFFFFFF) & 63
+    high := if is_double then u32(bits >> 54 & 511) else u32(bits >> 25 & 63)
     ones: u32 = if is_double then 255 else 31
     if !low and (high == ones or high == ones + 1) {
-        imm8 := u32((if is_double then bits >> 56 & 128 | bits >> 48 & 127 else bits >> 24 & 128 | bits >> 19 & 127) & 0xFFFFFFFF)
+        imm8 := u32(if is_double then bits >> 56 & 128 | bits >> 48 & 127 else bits >> 24 & 128 | bits >> 19 & 127)
         put(as, OP_FMOV_IMM | u32(is_double) << 22 | imm8 << 13 | reg)
         return
     }
@@ -301,7 +301,7 @@ fn float_imm(as: *Assembler, reg: u32, bits: u64, is_double: bool) {
 fn adrp(as: *Assembler, d: u32, to: u64) {
     pc := bitcast(u64, as.code!! + here(as))
     pages := bitcast(int, (to & ~u64(4095)) -% (pc & ~u64(4095))) >> 12
-    put(as, OP_ADRP | (u32(bitcast(u64, pages) & 0xFFFFFFFF) & 3) << 29 | (u32(bitcast(u64, pages) & 0xFFFFFFFF) >> 2 & 0x7FFFF) << 5 | d)
+    put(as, OP_ADRP | u32(bitcast(u64, pages) & 3) << 29 | u32(bitcast(u64, pages) >> 2 & 0x7FFFF) << 5 | d)
 }
 
 fn sp_address(as: *Assembler, d: u32, offset: u32) {

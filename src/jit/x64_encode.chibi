@@ -719,7 +719,7 @@ fn skip_unless_flags(as: *Assembler, list: *u32, cond: u8) {
 }
 
 fn align_loop(as: *Assembler) {
-    pad := u32(-%bitcast(u64, as.at) & 15 & 0xFFFFFFFF)
+    pad := u32(-%bitcast(u64, as.at) & 15)
     while pad != 0 {
         n := if pad > 8 then 8 else pad
         _ = memcpy(as.at, bitcast(?[*]u8, align_loop_nops[n][0..].ptr), u64(n))

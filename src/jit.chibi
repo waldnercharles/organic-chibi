@@ -398,7 +398,7 @@ fn jit_is_vector64(info: u8) -> bool {
 fn type_info(c: *Checker, type: u32) -> u8 {
     kind := c.types.kinds[type]
     if kind == TYPE_ENUM {
-        backing := u32(c.types.arg1[type] & 0xFFFFFFFF)
+        backing := u32(c.types.arg1[type])
         return u8(bitcast(u32, if backing != 0 then i32(type_info(c, backing)) else INFO_UNSUPPORTED) & 255)
     }
     if check_is_flag_optional(c, type) {
@@ -1186,7 +1186,7 @@ fn lay_out_frame(e: *Emit) {
                     return
                 }
                 e.slot_offsets!![memory!![m]] = offset
-                offset += u32(size & 0xFFFFFFFF)
+                offset += u32(size)
             }
             align /= 2
         }
@@ -1200,7 +1200,7 @@ fn lay_out_frame(e: *Emit) {
     e.copies_at = offset
     offset += fn_.copies
 
-    ret := u32(e.c.types.arg1[e.c.decls.types[fn_.decl]] & 0xFFFFFFFF)
+    ret := return_type(e.c, e.c.decls.types[fn_.decl])
     e.result_at = NO_VALUE
     if e.info[ret] & INFO_MEMORY != 0 and by_pointer(e, ret) != 0 {
         e.result_at = offset

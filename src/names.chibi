@@ -89,7 +89,7 @@ fn next_pow2(x: u64) -> u32 {
         exit(1)
     }
 
-    return u32(p & 0xFFFFFFFF)
+    return u32(p)
 }
 
 fn alloc_slots(arena: *Arena, nslots: u32) -> [*]NameSlot {

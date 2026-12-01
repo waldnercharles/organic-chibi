@@ -207,19 +207,19 @@ fn bytes_u64(b: *Bytes, v_in: u64) {
 fn bytes_uleb(b: *Bytes, v_in: u64) {
     v := v_in
     while v >= 128 {
-        bytes_u8(b, u32(v & 127 & 0xFFFFFFFF) | 128)
+        bytes_u8(b, u32(v & 127) | 128)
         v >>= 7
     }
-    bytes_u8(b, u32(v & 0xFFFFFFFF))
+    bytes_u8(b, u32(v))
 }
 
 fn bytes_sleb(b: *Bytes, v_in: int) {
     v := v_in
     while v < -64 or v > 63 {
-        bytes_u8(b, u32(bitcast(u64, v & 127) & 0xFFFFFFFF) | 128)
+        bytes_u8(b, u32(v & 127) | 128)
         v >>= 7
     }
-    bytes_u8(b, u32(bitcast(u64, v & 127) & 0xFFFFFFFF))
+    bytes_u8(b, u32(v & 127))
 }
 
 fn bytes_text(b: *Bytes, s: [*]u8, len: u64) {
@@ -245,7 +245,7 @@ fn bytes_align(b: *Bytes, n: u64) {
 }
 
 fn bytes_patch32(b: *Bytes, at: u64, v: u64) {
-    x := u32(v & 0xFFFFFFFF)
+    x := u32(v)
     mem.unaligned_store(b.at + at, x)
 }
 
@@ -263,7 +263,7 @@ fn line_row(b: *Bytes, at: *u32, line: *u32, to: u32, to_line: u32) {
         bytes_uleb(b, u64(step))
         op = bitcast(u64, delta + LINE_BIAS) + OPCODE_BASE
     }
-    bytes_u8(b, u32(op & 0xFFFFFFFF))
+    bytes_u8(b, u32(op))
     at.* = to
     line.* = to_line
 }
@@ -378,7 +378,7 @@ fn put_type_ref(b: *Bytes, d: *TypeDies, key: u32) {
         d.refs_cap = (d.nrefs + 2) * 2
         d.refs = bitcast(?[*]u32, realloc(bitcast(?[*]u8, d.refs), u64(d.refs_cap) * sizeof(u32)))
     }
-    d.refs!![d.nrefs] = u32(b.count & 0xFFFFFFFF)
+    d.refs!![d.nrefs] = u32(b.count)
     d.refs!![d.nrefs + 1] = key
     d.nrefs += 2
     bytes_u32(b, 0)
@@ -420,7 +420,7 @@ fn var_placed(c: *Checker, type: u32, homes: [*]u32, pair: bool) -> bool {
 }
 
 fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
-    at := u32(b.count & 0xFFFFFFFF)
+    at := u32(b.count)
     b.count += 1
     if !pair {
         put_home(b, homes[0], sp)
@@ -439,7 +439,7 @@ fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
 fn put_string(b: *Bytes, c: *Checker, st: *Strings, name: u32) {
     if st.at[name] == 0 {
         n := names_get(c.names, name)
-        st.at[name] = u32(st.text.count & 0xFFFFFFFF)
+        st.at[name] = u32(st.text.count)
         bytes_text(&st.text, n.text, u64(n.len))
     }
     bytes_u32(b, st.at[name])
@@ -504,7 +504,7 @@ fn write_named_base(b: *Bytes, c: *Checker, type: u32) {
     t := &c.types
     kind := t.kinds[type]
     encoding: u32 = if kind == TYPE_FLOAT then DW_ATE_float else if kind == TYPE_INT and t.arg1[type] != 0 then DW_ATE_signed else DW_ATE_unsigned
-    write_base(b, base_name(c, type), encoding, u32(check_type_size(c, type) & 0xFFFFFFFF))
+    write_base(b, base_name(c, type), encoding, u32(check_type_size(c, type)))
 }
 
 fn write_pointer(b: *Bytes, d: *TypeDies, to: u32) {
@@ -588,7 +588,7 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
 
 fn write_enum(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, type: u32) {
     t := &c.types
-    under := u32(t.arg1[type] & 0xFFFFFFFF)
+    under := u32(t.arg1[type])
     sign := t.kinds[under] == TYPE_INT and t.arg1[under] != 0
     first := c.decls.members[decl]
     n := c.decls.member_counts[decl]
@@ -597,7 +597,7 @@ fn write_enum(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, type: u32) {
     bytes_u8(b, ABBREV_ENUM)
     bytes_text(b, name.text, u64(name.len))
     put_type_ref(b, d, under)
-    bytes_u8(b, u32(check_type_size(c, type) & 0xFFFFFFFF))
+    bytes_u8(b, u32(check_type_size(c, type)))
     for i in 0..n {
         m := &c.members[first + i]
         if m.value >= MEMBER_NONE {
@@ -646,7 +646,7 @@ fn names_bytes(names: *Names) -> u64 {
 fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
     t := &c.types
     type := key & TYPE_KEY
-    die_of(d, key).* = u32((b.count - unit) & 0xFFFFFFFF)
+    die_of(d, key).* = u32(b.count - unit)
     if key & POINTER_KEY != 0 {
         write_pointer(b, d, type)
         return
@@ -948,7 +948,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     offsets[SECTION_SHSTRTAB] = b.count
     name_offsets: [10]u32 = undefined
     for k in u32(0)..NSECTIONS {
-        name_offsets[k] = u32((b.count - offsets[SECTION_SHSTRTAB]) & 0xFFFFFFFF)
+        name_offsets[k] = u32(b.count - offsets[SECTION_SHSTRTAB])
         bytes_text(&b, section_names[k], strlen(section_names[k]))
     }
     sizes[SECTION_SHSTRTAB] = b.count - offsets[SECTION_SHSTRTAB]

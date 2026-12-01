@@ -653,7 +653,7 @@ fn wide_count(e: *Emit, b: u32, bits: u32, scratch: u32) -> u32 {
         release(e, a)
         d := result(e, i, t)
         mov_rr(&e.as, w, d, ra)
-        shift_imm(&e.as, op, w, d, u32(jit_constant_bits(e, b) & 0xFFFFFFFF))
+        shift_imm(&e.as, op, w, d, u32(jit_constant_bits(e, b)))
         if renormalize {
             normalize(e, t, d, d)
         }
@@ -1901,7 +1901,7 @@ fn store_value(e: *Emit, t: u8, r: u32, p: u32, offset: i32) {
 @noinline fn store_flagged(e: *Emit, type: u32, a: u32, b: u32) {
     x := e.ir.extra + e.fn.first_extra + b
     t := e.info[type]
-    size := bitcast(i32, u32(check_type_size(e.c, e.c.types.arg0[type]) & 0xFFFFFFFF))
+    size := i32(check_type_size(e.c, e.c.types.arg0[type]))
     p := fetch(e, a, SCRATCH)
     r := fetch(e, x[0], if jit_is_float(t) then XMM15 else SCRATCH2)
     store_value(e, t, r, p, 0)
@@ -1984,7 +1984,7 @@ fn words_class(e: *Emit, type: u32) -> u32 {
     }
     ints: u32 = 0
     mark_words(e, type, 0, &ints)
-    return u32((size + 7) / 8 & 0xFFFFFFFF) | ints << 2
+    return u32((size + 7) / 8) | ints << 2
 }
 
 fn plain_slice(e: *Emit, type: u32) -> bool {
@@ -2079,7 +2079,7 @@ fn store_bytes(e: *Emit, r: u32, base: u32, offset: i32, n: u32) {
 }
 
 fn move_words(e: *Emit, load: bool, type: u32, cls: u32, base: u32, offset: i32, ints: [*]u8, floats: [*]u8) {
-    size := u32(check_type_size(e.c, type) & 0xFFFFFFFF)
+    size := u32(check_type_size(e.c, type))
     ni: u32 = 0
     nf: u32 = 0
     {
@@ -2187,7 +2187,7 @@ fn place_arg(used: [*]u32, cls: u32) -> u32 {
 
 fn memory_words(e: *Emit, type: u32) -> u32 {
     size := check_type_size(e.c, type)
-    return if size <= STACK_ARGS_LIMIT then u32((size + 7) / 8 & 0xFFFFFFFF) else STACK_ARGS_LIMIT / 8 + 1
+    return if size <= STACK_ARGS_LIMIT then u32((size + 7) / 8) else STACK_ARGS_LIMIT / 8 + 1
 }
 
 @noinline fn place_struct(e: *Emit, used: [*]u32, type: u32) -> u32 {
@@ -2226,7 +2226,7 @@ fn memory_words(e: *Emit, type: u32) -> u32 {
 }
 
 fn hidden_result(e: *Emit, fn_: u32) -> bool {
-    ret := u32(e.c.types.arg1[fn_] & 0xFFFFFFFF)
+    ret := return_type(e.c, fn_)
     return e.info[ret] & INFO_MEMORY != 0 and by_pointer(e, ret) != 0
 }
 
@@ -2524,7 +2524,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: u8, word: u32) {
 
 @noinline fn load_flagged(e: *Emit, i: u32, p: u32, type: u32) {
     t := e.info[type]
-    size := bitcast(i32, u32(check_type_size(e.c, e.c.types.arg0[type]) & 0xFFFFFFFF))
+    size := i32(check_type_size(e.c, e.c.types.arg0[type]))
     d0 := half_result(e, i, 0, t)
     d1 := half_result(e, i, 1, e.info[TYPE_ID_BOOL])
     if !jit_is_float(t) and d0 == p {
@@ -2629,7 +2629,7 @@ fn prefetch_at(e: *Emit, a: u32) {
     span := if n != 0 then ((e.ranges!![n -% 1].hi -% e.ranges!![0].lo) & mask) +% 1 else 0
     if n >= 4 and span != 0 and span <= 8 * u64(n) and 10 * count >= 4 * span {
         o.min = e.ranges!![0].lo
-        o.span = u32(span & 0xFFFFFFFF)
+        o.span = u32(span)
         subtract_value(e, SCRATCH2, SCRATCH, o.min, w)
         if fallback != NO_VALUE or !e.c.release_fast {
             compare_value(e, SCRATCH2, span - 1, w)
@@ -3277,7 +3277,7 @@ fn shift_kernel(e: *Emit, kind: IrKind, t: u8, constant: bool, count: u32) {
 
 fn count_lanes(e: *Emit, b: u32, bits: u32, count: *u32) -> bool {
     if b & IR_CONST != 0 {
-        count.* = u32(jit_constant_bits(e, b) & 0xFFFFFFFF)
+        count.* = u32(jit_constant_bits(e, b))
         return true
     }
     move_to_xmm(&e.as, 1, XMM15, wide_count(e, b, bits, SCRATCH))
@@ -3491,7 +3491,7 @@ fn shift_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, b: u32) {
     s := is_signed(t)
     if b & IR_CONST != 0 {
         fetch_wide(e, a, SCRATCH, SCRATCH2)
-        shift_wide_by(e, kind, s, u32(jit_constant_bits(e, b) & 0xFFFFFFFF))
+        shift_wide_by(e, kind, s, u32(jit_constant_bits(e, b)))
         keep_wide(e, i, t, SCRATCH, SCRATCH2)
         return
     }
@@ -4072,7 +4072,7 @@ fn leave_routine(as: *Assembler, lo: u32, hi: u32, flag: u32) {
     rm(as, 0, OP_MOV_RM_R, 1, hi, SCRATCH, 8, false)
     test_rr(as, 1, flag, flag)
     {
-        k := u32(sizeof([8]u8) & 0xFFFFFFFF)
+        k: u32 = sizeof([8]u8)
         while k > 0 {
             k -= 1
             pop_reg(as, u32(ROUTINE_SAVES[k]))

@@ -152,7 +152,7 @@ fn parse_options(err: *Writer, o: *Options, argc: i32, argv: [*][*]u8, executabl
 
 fn set_target(err: *Writer, c: *Checker, text: ?[*]u8) -> bool {
     dash := strchr(text, '-')
-    if dash != nil and check_target(c, TARGET_ARCH, text, u32(dash - text!!)) and check_target(c, TARGET_OS, dash!! + 1, u32(strlen(dash!! + 1) & 0xFFFFFFFF)) {
+    if dash != nil and check_target(c, TARGET_ARCH, text, u32(dash - text!!)) and check_target(c, TARGET_OS, dash!! + 1, u32(strlen(dash!! + 1))) {
         return true
     }
     write(err, "chibi: unknown target ")
