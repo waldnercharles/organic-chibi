@@ -6397,6 +6397,9 @@ fn slice_pair(c: *Checker, o: Operand) -> Pair {
         }
     }
 
+    if base.type == TYPE_ID_UNTYPED_STRING {
+        return index_place(c, file, token, check_convert(c, file, token, base, TYPE_ID_STRING), index, index_token, next)
+    }
     type := if is_place(base) then place_type(c, base) else base.type
     if !is_value_type(type) {
         report(c, file, token, .not_value, 0, 0)
