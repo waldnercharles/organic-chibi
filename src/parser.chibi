@@ -202,7 +202,7 @@ fn parse_indices(p: *Parser) -> i32 {
 
     parse_binary(p, PREC_OR)
     expect(p, .rbrack, "expected `]`")
-    parser_emit(p, slice_nodes[if has_start then 1 else 0][if inclusive then 1 else 0], at)
+    parser_emit(p, slice_nodes[int(has_start)][int(inclusive)], at)
 }
 
 fn names_error_set(p: *Parser, period: i32) -> bool {
@@ -1185,7 +1185,7 @@ fn parse_switch(p: *Parser, value: bool) -> void {
     parser_emit(p, if value then NodeKind.value_switch_start else NodeKind.switch_start, pos_old)
 
     by_pointer := p.tokens.kinds[p.pos] == .amp
-    name := p.pos + (if by_pointer then i32(1) else i32(0))
+    name := p.pos + i32(by_pointer)
     if p.tokens.kinds[name] == .ident and p.tokens.kinds[name + 1] == .in {
         p.pos = name + 2
         parse_binary(p, PREC_OR)
@@ -1726,8 +1726,8 @@ fn parse_enum(p: *Parser) {
     }
 
     fn_ := at + 2
-    fn_ += if p.tokens.kinds[fn_] == .pub then i32(1) else i32(0)
-    fn_ += if p.tokens.kinds[fn_] == .export then i32(1) else i32(0)
+    fn_ += i32(p.tokens.kinds[fn_] == .pub)
+    fn_ += i32(p.tokens.kinds[fn_] == .export)
     if p.tokens.kinds[fn_] != .fn or p.tokens.kinds[fn_ + 1] != .ident {
         parser_fail(p, "`@inline`, `@noinline` and `@cold` must come before a function with a body")
         return

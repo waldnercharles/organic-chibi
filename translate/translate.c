@@ -2787,11 +2787,13 @@ is_condition(Tr *t, u32 e)
 static Val
 bool_to_int(Tr *t, u64 at, u32 type)
 {
-    insert(&t->out, at, "if ", 3);
     char *ty = type_text(t, type, 0);
-    putf(&t->out, " then %s(1) else %s(0)", ty, ty);
+    u64 n = strlen(ty);
+    insert(&t->out, at, ty, n);
+    insert(&t->out, at + n, "(", 1);
+    put(&t->out, ")");
     free(ty);
-    return value(type, 0, P_LOWEST);
+    return value(type, 0, P_POSTFIX);
 }
 
 static Val ex(Tr *t, u32 e, u32 type, u32 bits);
@@ -3986,8 +3988,8 @@ put_index(Tr *t, u32 index)
     u64 at = t->out.len;
     Val v = ex(t, index, 0, 0);
     if (is_kind(t, v.type, CT_BOOL)) {
-        insert(&t->out, at, "if ", 3);
-        put(&t->out, " then 1 else 0");
+        insert(&t->out, at, "int(", 4);
+        put(&t->out, ")");
     }
     put(&t->out, "]");
 }

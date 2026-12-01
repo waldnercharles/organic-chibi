@@ -24,7 +24,7 @@ struct Native {
 
 fn jit_write(enable: bool) {
     if target_os == .macos and target_arch == .arm64 {
-        pthread_jit_write_protect_np(if enable then 0 else 1)
+        pthread_jit_write_protect_np(i32(!enable))
     }
 }
 

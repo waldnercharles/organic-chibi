@@ -214,7 +214,7 @@ fn jit_grow(p: ?[*]u8, cap: *u32, need: u32, size: u64) -> ?[*]u8 {
 fn mark_row(e: *Emit, token: u32) {
     s := e.symfile!!
     offset := (e.base + here(&e.as)) * CODE_BYTES
-    n := s.nrows - (if offset == e.row_offset then u32(1) else u32(0))
+    n := s.nrows - u32(offset == e.row_offset)
     assert(n < s.rows_cap)
     s.rows!![n] = SymbolRow.{ .offset = offset, .token = token }
     s.nrows = n + 1
@@ -242,7 +242,7 @@ fn mark_row(e: *Emit, token: u32) {
 @inline fn close_traps(e: *Emit) {
     kinds: u32 = 0
     for k in u32(1)..NTRAPS {
-        kinds |= (if e.traps[k] != 0 then u32(1) else u32(0)) << k
+        kinds |= u32(e.traps[k] != 0) << k
     }
     if kinds != 0 {
         add_trap_sites(e, kinds)
@@ -607,12 +607,12 @@ fn aliased(e: *Emit, h: u32) -> bool {
             }
             t := operand_info(e, args[j])
             if jit_is_vector(t) {
-                same += if fl then u32(1) else u32(0)
+                same += u32(fl)
             } else if t & INFO_MEMORY != 0 {
                 regs := check_struct_regs(e.c, e.ir.types[e.fn.first + args[j]])
                 same += if (regs & REGS_FLOAT != 0) == fl then regs & REGS_COUNT else 0
             } else {
-                same += if (if jit_is_float(t) then i32(1) else i32(0)) == (if fl then i32(1) else i32(0)) then u32(1) else u32(0)
+                same += u32(jit_is_float(t) == fl)
             }
             j += 1
         }
@@ -649,7 +649,7 @@ fn result(e: *Emit, v: u32, info: u8) -> u32 {
                     if t & INFO_MEMORY != 0 {
                         return late_arg(e, args, v, info, ints)
                     }
-                    same += if (if jit_is_float(t) then i32(1) else i32(0)) == (if fl then i32(1) else i32(0)) then u32(1) else u32(0)
+                    same += u32(jit_is_float(t) == fl)
                     j += 1
                 }
             }
@@ -803,10 +803,10 @@ fn collect_pins(e: *Emit, first: u32, counted: [*]u32, assignable: [*]u32) {
     for s in first..n {
         info := e.info[slots[s].type]
         w := slots[s].weight
-        fl := if (if jit_is_float(info) then i32(1) else i32(0)) != 0 then u32(1) else u32(0)
-        counts := (if w != 0 then u32(1) else u32(0)) & (if w != WEIGHT_ADDRESSED then u32(1) else u32(0)) & (if i32(info) & INFO_MEMORY == 0 then u32(1) else u32(0)) & (if u32(e.slot_regs!![s]) == NO_REG then u32(1) else u32(0))
+        fl := u32(jit_is_float(info))
+        counts := u32(w != 0) & u32(w != WEIGHT_ADDRESSED) & u32(info & INFO_MEMORY == 0) & u32(e.slot_regs!![s] == NO_REG)
         lists[fl]!![assignable[fl]] = s
-        assignable[fl] += counts & (if i32(info) & INFO_UNSUPPORTED == 0 then u32(1) else u32(0))
+        assignable[fl] += counts & u32(info & INFO_UNSUPPORTED == 0)
         counted[fl] += counts
     }
 }
@@ -864,7 +864,7 @@ fn frame_align(c: *Checker, type: u32) -> u32 {
 fn signed_magic(d: int, w: u32, magic: *int, shift: *u32) {
     two := u64(1) << (w -% 1)
     ad := if d < 0 then 0 -% bitcast(u64, d) else bitcast(u64, d)
-    t := two +% (if d < 0 then u64(1) else u64(0))
+    t := two +% u64(d < 0)
     anc := t -% 1 -% t % ad
     p := w -% 1
     q1 := two / anc
@@ -1145,8 +1145,8 @@ fn lay_out_frame(e: *Emit) {
             if info & INFO_UNSUPPORTED != 0 and !jit_is_vector(info) {
                 e.as.error = UNSUPPORTED_TYPE
             }
-            stack := (if u32(e.slot_regs!![s]) == NO_REG then u32(1) else u32(0)) & (if slots[s].weight != 0 then u32(1) else u32(0))
-            in_memory := if i32(info) & INFO_MEMORY != 0 then u32(1) else u32(0)
+            stack := u32(e.slot_regs!![s] == NO_REG) & u32(slots[s].weight != 0)
+            in_memory := u32(info & INFO_MEMORY != 0)
             memory!![nmemory] = s
             nmemory += stack & in_memory
             counts[if stack != 0 and in_memory == 0 then info & INFO_SCALE else 4] += 1
@@ -1163,7 +1163,7 @@ fn lay_out_frame(e: *Emit) {
     bases[4] = 0
     for s in u32(0)..fn_.nslots {
         info := e.info[slots[s].type]
-        stack := (if u32(e.slot_regs!![s]) == NO_REG then u32(1) else u32(0)) & (if slots[s].weight != 0 then u32(1) else u32(0)) & (if i32(info) & INFO_MEMORY == 0 then u32(1) else u32(0))
+        stack := u32(e.slot_regs!![s] == NO_REG) & u32(slots[s].weight != 0) & u32(info & INFO_MEMORY == 0)
         k := bitcast(u32, if stack != 0 then i32(info) & INFO_SCALE else 4)
         e.slot_offsets!![s] = bases[k]
         bases[k] += if k < 4 then u32(1) << k else 0

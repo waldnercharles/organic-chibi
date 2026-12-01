@@ -1066,7 +1066,7 @@ fn negate_if(e: *Emit, lo: u32, hi: u32, mask: u32) {
     unary_r(&e.as, UNARY_NEG, 1, SCRATCH)
     alu_rr(&e.as, ALU_OR, 1, SCRATCH2, SCRATCH)
     unsigned_to_float(e, dbl, d, SCRATCH2)
-    move_to_xmm(&e.as, if dbl then 1 else 0, XMM15, scale)
+    move_to_xmm(&e.as, u32(dbl), XMM15, scale)
     float_op(&e.as, OP_MULS, dbl, d, XMM15)
     patch(&e.as, done, here(&e.as))
     if s {
@@ -1258,7 +1258,7 @@ fn check_float_range(e: *Emit, ra: u32, from: u8, to_bits: u32, to_signed: bool)
     }
     d := result(e, i, tt)
     if to_signed or to_bits < 64 {
-        float_to_int(&e.as, dbl, if to_bits == 64 or !to_signed and to_bits == 32 then 1 else 0, d, ra)
+        float_to_int(&e.as, dbl, u32(to_bits == 64 or !to_signed and to_bits == 32), d, ra)
         return
     }
     load_immediate(&e.as, XMM15, power_bits(from, 63), from)
@@ -1329,9 +1329,9 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
             alu_rr(&e.as, ALU_CMP, w, ra, SCRATCH2)
             trap_if(e, CC_NE, TRAP_RANGE)
         }
-    } else if to_bits - (if to_signed then 1 else 0) < from_bits {
+    } else if to_bits - u32(to_signed) < from_bits {
         mov_rr(&e.as, w, SCRATCH2, ra)
-        shift_imm(&e.as, SHIFT_SHR, w, SCRATCH2, to_bits - (if to_signed then u32(1) else u32(0)))
+        shift_imm(&e.as, SHIFT_SHR, w, SCRATCH2, to_bits - u32(to_signed))
         trap_if(e, CC_NE, TRAP_RANGE)
     }
     d := result(e, i, tt)
@@ -1417,15 +1417,15 @@ fn move_half(e: *Emit, i: u32, half: u32, info: u8, x: u32) {
 @noinline fn bitcast_to(e: *Emit, i: u32, to: u32, a: u32) {
     tt := e.info[to]
     from := operand_info(e, a)
-    if (if jit_is_float(from) then 1 else 0) != (if jit_is_float(tt) then 1 else 0) {
+    if jit_is_float(from) != jit_is_float(tt) {
         wide := bits_of(tt) == 64
         ra := fetch(e, a, if jit_is_float(from) then XMM14 else SCRATCH)
         release(e, a)
         d := result(e, i, tt)
         if jit_is_float(tt) {
-            move_to_xmm(&e.as, if wide then 1 else 0, d, ra)
+            move_to_xmm(&e.as, u32(wide), d, ra)
         } else {
-            move_from_xmm(&e.as, if wide then 1 else 0, d, ra)
+            move_from_xmm(&e.as, u32(wide), d, ra)
         }
         return
     }
@@ -1725,7 +1725,7 @@ fn zero_bytes(e: *Emit, p: u32, size_in: u64, zero: u32) {
         return
     }
     mov_rr(&e.as, 1, SCRATCH2, p)
-    mov_imm(&e.as, SCRATCH, size / 32, if size / 32 > 0xFFFFFFFF then 1 else 0)
+    mov_imm(&e.as, SCRATCH, size / 32, u32(size / 32 > 0xFFFFFFFF))
     loop := here(&e.as)
     store_vector(&e.as, XMM15, SCRATCH2, 0)
     store_vector(&e.as, XMM15, SCRATCH2, 16)
@@ -1785,7 +1785,7 @@ fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64, temp: u32) {
     mov_rr(&e.as, 1, SCRATCH, d)
     mov_rr(&e.as, 1, SCRATCH2, s)
     push_reg(&e.as, RAX)
-    mov_imm(&e.as, RAX, size / 32, if size / 32 > 0xFFFFFFFF then 1 else 0)
+    mov_imm(&e.as, RAX, size / 32, u32(size / 32 > 0xFFFFFFFF))
     loop := here(&e.as)
     load_vector(&e.as, XMM15, SCRATCH2, 0)
     store_vector(&e.as, XMM15, SCRATCH, 0)
@@ -2036,13 +2036,13 @@ fn word_is_int(cls: u32, k: u32) -> bool {
 }
 
 fn by_pointer(e: *Emit, type: u32) -> u32 {
-    return if struct_class(e, type) & CLASS_MEMORY != 0 then 1 else 0
+    return u32(struct_class(e, type) & CLASS_MEMORY != 0)
 }
 
 fn load_bytes(e: *Emit, d: u32, s: u32, offset: i32, n: u32) {
     done: u32 = if n >= 8 then 8 else if n >= 4 then 4 else if n >= 2 then 2 else 1
     op: u32 = if done == 1 then OP_MOVZX8 else if done == 2 then OP_MOVZX16 else OP_MOV_R_RM
-    rm(&e.as, 0, op, if done == 8 then 1 else 0, d, s, offset, false)
+    rm(&e.as, 0, op, u32(done == 8), d, s, offset, false)
     while done < n {
         piece: u32 = if n - done >= 2 then 2 else 1
         rm(&e.as, 0, if piece == 2 then OP_MOVZX16 else OP_MOVZX8, 0, SCRATCH2, s, offset + bitcast(i32, done), false)
@@ -2054,7 +2054,7 @@ fn load_bytes(e: *Emit, d: u32, s: u32, offset: i32, n: u32) {
 
 fn store_bytes(e: *Emit, r: u32, base: u32, offset: i32, n: u32) {
     if n == 8 or n == 4 {
-        rm(&e.as, 0, OP_MOV_RM_R, if n == 8 then 1 else 0, r, base, offset, false)
+        rm(&e.as, 0, OP_MOV_RM_R, u32(n == 8), r, base, offset, false)
         return
     }
     mov_rr(&e.as, 1, SCRATCH2, r)
@@ -2175,9 +2175,9 @@ fn place_arg(used: [*]u32, cls: u32) -> u32 {
         return STACK_ARG | (used[2] - 2)
     }
     fl := cls == ARG_FLOAT
-    if used[if fl then 1 else 0] < (if fl then u32(FLOAT_ARGS) else INT_ARGS) {
-        used_old := used[if fl then 1 else 0]
-        used[if fl then 1 else 0] += 1
+    if used[int(fl)] < (if fl then u32(FLOAT_ARGS) else INT_ARGS) {
+        used_old := used[int(fl)]
+        used[int(fl)] += 1
         return used_old
     }
     used_old := used[2]
@@ -2248,7 +2248,7 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
     e.plans = bitcast(?[*]u32, jit_grow(bitcast(?[*]u8, e.plans), &e.plans_cap, at + PLAN_HEAD + 2 * list[0], mem.size_of(u32)))
     plan := e.plans!! + at
 
-    first := (if e.c.types.arg1[fn_] & FN_C_CALL != 0 then u32(0) else FIRST_INT_ARG) + (if hidden_result(e, fn_) then u32(1) else u32(0))
+    first := (if e.c.types.arg1[fn_] & FN_C_CALL != 0 then u32(0) else FIRST_INT_ARG) + u32(hidden_result(e, fn_))
     used: [3]u32 = .[first, 0, 0]
     refused: u32 = 0
     j: u32 = PLAN_HEAD
@@ -2449,7 +2449,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: u8, word: u32) {
 
     save_for_call(e, ~e.free_int & INT_POOL, false)
     save_for_call(e, ~e.free_float & FLOAT_POOL, true)
-    hidden := if i32(e.info[type]) & INFO_MEMORY != 0 and by_pointer(e, type) != 0 then u32(1) else u32(0)
+    hidden := u32(e.info[type] & INFO_MEMORY != 0 and by_pointer(e, type) != 0)
     if plan[PLAN_STACK] != 0 or plan[PLAN_NAMED] < args[0] {
         select_store_args(e, plan, args)
     }
@@ -2746,7 +2746,7 @@ fn keep_params(e: *Emit) -> u32 {
     kept: u32 = 0
     room: u32 = KEPT_PARAMS
     used: [3]u32 = .[
-        FIRST_INT_ARG + (if hidden_result(e, e.c.decls.types[fn_.decl]) then u32(1) else u32(0)), 0,
+        FIRST_INT_ARG + u32(hidden_result(e, e.c.decls.types[fn_.decl])), 0,
         0,
     ]
     {
@@ -2914,7 +2914,7 @@ fn begin_function(e: *Emit, code: [*]u8) {
     fn_ := e.fn
     _ = memset(bitcast(?[*]u8, code), OP_INT3, PROLOGUE_BYTES)
     e.as.at = code + PROLOGUE_BYTES
-    hidden := if e.result_at != NO_VALUE then u32(1) else u32(0)
+    hidden := u32(e.result_at != NO_VALUE)
     if hidden != 0 {
         rm(&e.as, 0, OP_MOV_RM_R, 1, RDI, RSP, bitcast(i32, e.result_at), false)
         if fn_.calls != 0 {
@@ -3309,7 +3309,7 @@ fn top_bits_kernel(e: *Emit, scale: u32, r: u32, d: u32) {
 fn splat_lanes(e: *Emit, scale: u32, a: u32) {
     r := fetch(e, a, SCRATCH)
     release(e, a)
-    move_to_xmm(&e.as, if scale == 3 then 1 else 0, LANES, r)
+    move_to_xmm(&e.as, u32(scale == 3), LANES, r)
     switch scale {
         0 => {
             sse(&e.as, OP_PXOR, XMM15, XMM15)
@@ -3556,7 +3556,7 @@ fn divide_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, b: u32) {
         trap_if(e, CC_E, TRAP_DIVIDE)
     }
     rem := kind == .rem
-    mode := (if is_signed(t) then u32(2) else 0) | (if rem then u32(1) else 0)
+    mode := (if is_signed(t) then u32(2) else 0) | u32(rem)
     e.spills[i] = call_wide(e, a, hb, &e.divisions, mode)
     e.vinfo[i] = t
     if is_signed(t) and !rem and !e.c.release_fast {
@@ -3983,14 +3983,14 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
 @noinline fn describe_frame(e: *Emit, entry: u32) {
     fn_ := e.fn
     nsaves := u32(bits.count_ones(e.saved_int))
-    pushes := nsaves + (if e.context_saved then u32(1) else u32(0))
+    pushes := nsaves + u32(e.context_saved)
     record := fn_.calls != 0 or e.locals + e.spill_max != 0 or pushes != 0 or e.wide_record
     if !record {
         return
     }
-    pushed := bitcast(u32, 4 + (if e.context_saved then i32(1) else i32(0)))
+    pushed := 4 + u32(e.context_saved)
     for r in u32(0)..16 {
-        pushed += e.saved_int >> r & 1 * bitcast(u32, 1 + (if r >= 8 then i32(1) else i32(0)))
+        pushed += (e.saved_int >> r & 1) * (1 + u32(r >= 8))
     }
 
     f := start_frame(e, entry)
@@ -4000,7 +4000,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
     frame_advance(&f, entry + 4)
     frame_cfa_register(&f, DWARF_RBP)
     frame_advance(&f, entry + pushed)
-    below := bitcast(u32, 16 + 8 * (if e.context_saved then i32(1) else i32(0)))
+    below := 16 + 8 * u32(e.context_saved)
     for r in u32(0)..16 {
         if e.saved_int >> r & 1 != 0 {
             below += 8
@@ -4250,7 +4250,7 @@ fn take_signs(e: *Emit) {
 fn finish_function(e: *Emit, code: [*]u8) -> u32 {
     fn_ := e.fn
     nsaves := u32(bits.count_ones(e.saved_int))
-    pushes := nsaves + (if e.context_saved then u32(1) else u32(0))
+    pushes := nsaves + u32(e.context_saved)
     frame := e.locals + e.spill_max
     frame += (16 - (frame + 8 * pushes) % 16) % 16
     record := fn_.calls != 0 or frame != 0 or pushes != 0 or e.wide_record
@@ -4287,7 +4287,7 @@ fn finish_function(e: *Emit, code: [*]u8) -> u32 {
     }
     kinds: u32 = 0
     for k in u32(1)..NTRAPS {
-        kinds |= (if e.traps[k] != 0 then u32(1) else u32(0)) << k
+        kinds |= u32(e.traps[k] != 0) << k
     }
     while kinds != 0 {
         k := u32(bits.trailing_zeros(kinds))
@@ -4399,7 +4399,7 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
 @noinline fn emit_adapter(e: *Emit, decl: u32, n: *Native) {
     list := param_types(e, decl)
     params := list + 1
-    hidden := if hidden_result(e, e.c.decls.types[decl]) then u32(1) else u32(0)
+    hidden := u32(hidden_result(e, e.c.decls.types[decl]))
     in_: [3]u32 = .[hidden, 0, 0]
     out: [3]u32 = .[FIRST_INT_ARG + hidden, 0, 0]
     {

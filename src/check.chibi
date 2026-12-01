@@ -626,7 +626,7 @@ fn is_never_nil(c: *Checker, type: u32) -> bool {
 fn optional_type(c: *Checker, elem: u32) -> u32 {
     id := c.types.optionals[elem]
     if id == 0 {
-        id = add_type(c, TYPE_OPTIONAL, elem, if is_never_nil(c, elem) then 1 else 0)
+        id = add_type(c, TYPE_OPTIONAL, elem, u64(is_never_nil(c, elem)))
         c.types.optionals[elem] = id
     }
     return id
@@ -1904,7 +1904,7 @@ fn narrowed_value(c: *Checker, o: Operand) -> Operand {
 fn compare_keys(a: *u8, b: *u8) -> i32 {
     x := bitcast(*u64, a).*
     y := bitcast(*u64, b).*
-    return (if x > y then i32(1) else i32(0)) - (if x < y then i32(1) else i32(0))
+    return i32(x > y) - i32(x < y)
 }
 
 fn enum_runs(c: *Checker, decl: u32) {
@@ -1924,7 +1924,7 @@ fn enum_runs(c: *Checker, decl: u32) {
 
     runs: u32 = 0
     for i in 0..count {
-        runs += if i == 0 or keys[i] - keys[i - 1] > 1 then u32(1) else u32(0)
+        runs += u32(i == 0 or keys[i] - keys[i - 1] > 1)
     }
     list := reserve_list(c, 4 * runs)
     flip := order_key(c, type, 0)
@@ -2201,8 +2201,8 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
     n: u32 = 0
     while i <= na and j <= nb {
         next := if x[i] < y[j] then x[i] else y[j]
-        i += if x[i] == next then u32(1) else u32(0)
-        j += if y[j] == next then u32(1) else u32(0)
+        i += u32(x[i] == next)
+        j += u32(y[j] == next)
         n += 1
         out[n] = next
     }
@@ -2273,7 +2273,7 @@ fn join_sets(c: *Checker, file: u32, token: u32, a: Operand, b: Operand) -> u32 
 fn compare_codes(a: *u8, b: *u8) -> i32 {
     x := bitcast(*u32, a).*
     y := bitcast(*u32, b).*
-    return (if x > y then i32(1) else i32(0)) - (if x < y then i32(1) else i32(0))
+    return i32(x > y) - i32(x < y)
 }
 
 @noinline fn report_error_twice(c: *Checker, file: u32, m: u32, code: u32) {
@@ -2749,7 +2749,7 @@ fn bits_fit(bits: u64, from_signed: bool, to_bits: u32, to_signed: bool) -> bool
     if from_signed and bitcast(int, bits) < 0 {
         return to_signed and (to_bits >= 64 or bitcast(int, bits) >= -bitcast(int, u64(1) << (to_bits - 1)))
     }
-    room := to_bits - (if to_signed then u32(1) else u32(0))
+    room := to_bits - u32(to_signed)
     return room >= 64 or bits < u64(1) << room
 }
 
@@ -2943,7 +2943,7 @@ fn peer_type(c: *Checker, a: u32, b: u32) -> u32 {
 
 @noinline fn unify_vector(c: *Checker, file: u32, token: u32, a: *Operand, b: *Operand) -> u32 {
     vector := check_is_vector(c, a.type)
-    if (if vector then 1 else 0) == (if check_is_vector(c, b.type) then 1 else 0) {
+    if vector == check_is_vector(c, b.type) {
         if c.types.kinds[a.type] == TYPE_ERROR and c.types.kinds[b.type] == TYPE_ERROR {
             return unify_sets(c, file, token, a, b)
         }
@@ -3046,7 +3046,7 @@ fn fold(c: *Checker, file: u32, token: u32, kind: NodeKind, type: u32, a: Operan
     cls := operator_classes[kind]
     if cls == OP_COMPARE or cls == OP_EQUALITY {
         cmp := exact_compare(e, value_of(a), value_of(b))
-        r := (if kind == .eq then if cmp == 0 then i32(1) else i32(0) else if kind == .ne then if cmp != 0 then i32(1) else i32(0) else if kind == .lt then if cmp < 0 then i32(1) else i32(0) else if kind == .le then if cmp <= 0 then i32(1) else i32(0) else if kind == .gt then if cmp > 0 then i32(1) else i32(0) else if cmp >= 0 then i32(1) else i32(0)) != 0
+        r := if kind == .eq then cmp == 0 else if kind == .ne then cmp != 0 else if kind == .lt then cmp < 0 else if kind == .le then cmp <= 0 else if kind == .gt then cmp > 0 else cmp >= 0
         return Operand.{ .type = TYPE_ID_BOOL, .ref = if r then EXACT_ONE else EXACT_ZERO }
     }
 
@@ -3594,7 +3594,7 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
 fn flag_half(c: *Checker, o: Operand) -> Operand {
     second := if is_constant(o) then 0 else pair_of(c, o).second
     if is_constant(o) or second & IR_CONST != 0 {
-        present := (if is_constant(o) then if o.ref & REF_NONNIL != 0 then i32(1) else i32(0) else if const_bits(c, second) != 0 then i32(1) else i32(0)) != 0
+        present := if is_constant(o) then o.ref & REF_NONNIL != 0 else const_bits(c, second) != 0
         return Operand.{ .type = TYPE_ID_BOOL, .ref = if present then EXACT_ONE else EXACT_ZERO }
     }
     return Operand.{ .type = TYPE_ID_BOOL, .ref = REF_VALUE | second }
@@ -4928,7 +4928,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: u32) 
             code.extra[w] = p.second
             w += 1
             used[0] += 1
-            used[if !is_slice(c, type) and check_is_float(c, c.types.arg0[type]) then 1 else 0] += 1
+            used[int(!is_slice(c, type) and check_is_float(c, c.types.arg0[type]))] += 1
         } else if is_aggregate(c, type) {
             block := if c.nunread != 0 and i < nargs then early_block(c, first_arg + i, c.stack[first_arg + i]) else NO_SLOT
             if block != NO_SLOT {
@@ -4939,20 +4939,20 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: u32) 
             regs := check_struct_regs(c, type)
             root := if regs & REGS_POINTER != 0 then copy_root(c, v, type, &copies, to_c) else 0
             size := check_type_size(c, type)
-            more_words += if size > 8 and size <= 16 then u32(1) else u32(0)
+            more_words += u32(size > 8 and size <= 16)
             if size > 16 {
                 c.body.passes_memory = true
             }
             address := place_address(c, v)
             code.extra[w] = check_emit(c, .load_at, type, address, root)
             w += 1
-            used[if regs & REGS_FLOAT != 0 then 1 else 0] += regs & REGS_COUNT
+            used[int(regs & REGS_FLOAT != 0)] += regs & REGS_COUNT
         } else {
             code.extra[w] = operand_ir(c, v)
             w += 1
             wide := check_is_int128(type)
-            more_words += if wide then u32(1) else u32(0)
-            used[if check_is_float(c, type) or wide then 1 else 0] += 1
+            more_words += u32(wide)
+            used[int(check_is_float(c, type) or wide)] += 1
         }
     }
     for i in n..nargs {
@@ -4972,7 +4972,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: u32) 
 
     code.extra[extra] = w - extra - 1
     c.body.copies = if copies > c.body.copies then copies else c.body.copies
-    words := code.extra[extra] + more_words + (if ret != TYPE_ID_VOID and check_type_size(c, ret) > 16 then u32(1) else u32(0))
+    words := code.extra[extra] + more_words + u32(ret != TYPE_ID_VOID and check_type_size(c, ret) > 16)
     c.body.most_words = if words > c.body.most_words then words else c.body.most_words
     slot: u32 = 0
     if is_aggregate(c, ret) {
@@ -5068,7 +5068,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: u32) 
     for i in 0..n {
         type := c.lists[list + 1 + i]
         assert(!is_compound(c, type))
-        words += if check_is_int128(type) then u32(1) else u32(0)
+        words += u32(check_is_int128(type))
         v := if i < nargs then check_convert(c, file, c.stack_tokens[first_arg + i], c.stack[first_arg + i], type) else Operand.{
             .type = type,
             .ref = c.members[d.members[decl] + i].value,
@@ -5330,7 +5330,7 @@ fn reserve_data(c: *Checker, file: u32, token: u32, type: u32) -> u32 {
     bits := check_constant_bits(c, Operand.{ .type = inner, .ref = value_of(v) })
     size := check_type_size(c, inner)
     _ = memcpy(bitcast(?[*]u8, to), bitcast(?[*]u8, &bits), size)
-    to[size] = if v.ref & REF_NONNIL != 0 then 1 else 0
+    to[size] = u8(v.ref & REF_NONNIL != 0)
 }
 
 fn put_bits(c: *Checker, to: [*]u8, type: u32, v: Operand) {
@@ -5663,7 +5663,7 @@ fn leaf_test(c: *Checker, at: u32) -> u32 {
     if nil_ & IR_CONST == 0 or load & IR_CONST != 0 or code.consts[c.body.first_const + nil_ & ~u32(IR_CONST)].bits != 0 or code.kinds[c.body.first + load] != .load {
         return NO_TEST
     }
-    return code.as[c.body.first + load] << 1 | (if kind == .ne then u32(1) else u32(0))
+    return code.as[c.body.first + load] << 1 | u32(kind == .ne)
 }
 
 fn cond_tests(c: *Checker, cond: Operand) -> u32 {
@@ -5720,12 +5720,12 @@ fn narrow_tests(c: *Checker, count: u32, when: u32) {
         return SHORT_VALUE
     }
     push_fact(c, FACT_REGION)
-    narrow_tests(c, count, if kind == .and_left then 1 else 0)
+    narrow_tests(c, count, u32(kind == .and_left))
     return SHORT_TESTED
 }
 
 @noinline fn narrow_logical(c: *Checker, kind: NodeKind, b: Operand, r: Operand, tested: bool) {
-    when := if kind == .and then u32(1) else u32(0)
+    when := u32(kind == .and)
     count := cond_tests(c, b)
     first := if count != 0 then c.ntests - 2 - count else c.ntests
     n := first
@@ -5773,7 +5773,7 @@ fn logical_left(c: *Checker, file: u32, token: u32, kind: NodeKind) {
     }
     if a.type == TYPE_ID_BOOL and in_body(c) {
         if is_constant(a) {
-            decides := (if exact_sign(&c.exacts, value_of(a)) == 0 then i32(1) else i32(0)) == (if kind == .and_left then i32(1) else i32(0))
+            decides := (exact_sign(&c.exacts, value_of(a)) == 0) == (kind == .and_left)
             mode = if decides then SHORT_SKIP else SHORT_PASS
             if decides {
                 _ = check_emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
@@ -5817,7 +5817,7 @@ fn logical(c: *Checker, file: u32, kind: NodeKind) -> Operand {
         assert(is_constant(b))
         x := exact_sign(&c.exacts, value_of(a)) != 0
         y := exact_sign(&c.exacts, value_of(b)) != 0
-        r := (if kind == .and then if x and y then i32(1) else i32(0) else if x or y then i32(1) else i32(0)) != 0
+        r := if kind == .and then x and y else x or y
         return Operand.{ .type = TYPE_ID_BOOL, .ref = if r then EXACT_ONE else EXACT_ZERO }
     }
 
@@ -6424,7 +6424,7 @@ fn slice_pair(c: *Checker, o: Operand) -> Pair {
     p := if slice then slice_pair(c, base) else Pair.{}
     at := value_of(index)
     if is_constant(index) {
-        known := (if slice then if p.second & IR_CONST != 0 then i32(1) else i32(0) else if !many then i32(1) else i32(0)) != 0
+        known := if slice then p.second & IR_CONST != 0 else !many
         n := if !known then 0 else if slice then const_bits(c, p.second) else c.types.arg1[type]
         if !exact_fits(&c.exacts, at, 64, false) or known and exact_bits(&c.exacts, at) >= n {
             report(c, file, index_token, .index_range, at, type)
@@ -6549,7 +6549,7 @@ fn inclusive_end(c: *Checker, hi: Operand) -> u32 {
     known := len & IR_CONST != 0
     n := if known then const_bits(c, len) else 0
     start := if is_constant(lo) then exact_bits(e, value_of(lo)) else 0
-    end := if !has_hi then n else if is_constant(hi) then exact_bits(e, value_of(hi)) + (if inclusive then u64(1) else u64(0)) else 0
+    end := if !has_hi then n else if is_constant(hi) then exact_bits(e, value_of(hi)) + u64(inclusive) else 0
     if known and has_hi and is_constant(hi) and end > n {
         report(c, file, hi_token, .index_range, value_of(hi), type)
         return poison
@@ -6925,8 +6925,8 @@ fn first_result(kinds: [*]NodeKind, list: u32) -> u32 {
     i := list - 1
     depth: u32 = 0
     while kinds[i] != .tuple_start or depth > 0 {
-        depth += if kinds[i] == .tuple_type then u32(1) else u32(0)
-        depth -= if kinds[i] == .tuple_start then u32(1) else u32(0)
+        depth += u32(kinds[i] == .tuple_type)
+        depth -= u32(kinds[i] == .tuple_start)
         i -= 1
     }
     while true {
@@ -7507,7 +7507,7 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
 
     needed: u32 = 0
     for i in 0..n {
-        needed += if c.stack[targets + i].type != OPERAND_DISCARD then u32(1) else u32(0)
+        needed += u32(c.stack[targets + i].type != OPERAND_DISCARD)
     }
     held: u32 = NO_SLOT
     if v.type == OPERAND_ADDRESS and needed == 0 {
@@ -8069,7 +8069,7 @@ fn closing_node(kinds: [*]NodeKind, node: u32, start: NodeKind, end: NodeKind, i
     {
         i := node + 1
         while true {
-            depth += if kinds[i] == start then u32(1) else u32(0)
+            depth += u32(kinds[i] == start)
             if kinds[i] == end or kinds[i] == item {
                 if depth == 0 {
                     return i
@@ -8188,7 +8188,7 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
                 .call, .call_c => {
                     {
                         n := code.extra[c.body.first_extra + b]
-                        b = copy_list(c, d, shift, b, n + 1 + (if is_aggregate(c, type) then u32(1) else u32(0)), 1, n + 1)
+                        b = copy_list(c, d, shift, b, n + 1 + u32(is_aggregate(c, type)), 1, n + 1)
                         break sw229
                     }
                 }
@@ -8214,7 +8214,7 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
                 }
                 .end => {
                     depth -= 1
-                    c.body.depth -= if openers[depth] == .loop then u32(1) else u32(0)
+                    c.body.depth -= u32(openers[depth] == .loop)
                     if type != TYPE_ID_NONE and openers[depth] == .if {
                         a = moved(d, shift, a)
                         b = if is_pair_type(c, type) then moved(d, shift, b) else b
@@ -8824,7 +8824,7 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
 
     count: u32 = 0
     for k in s.first_case..c.ncases {
-        count += if c.cases[k].arm == s.arms then u32(1) else u32(0)
+        count += u32(c.cases[k].arm == s.arms)
     }
     if count == 0 {
         return
@@ -8922,7 +8922,7 @@ fn compare_cases(a: *u8, b: *u8) -> i32 {
     if x.lo != y.lo {
         return if x.lo < y.lo then -1 else 1
     }
-    return (if x.token > y.token then i32(1) else i32(0)) - (if x.token < y.token then i32(1) else i32(0))
+    return i32(x.token > y.token) - i32(x.token < y.token)
 }
 
 fn exact_from_key(c: *Checker, type: u32, key: u64) -> u32 {
@@ -9858,7 +9858,7 @@ fn catch_runs(c: *Checker, file: u32, token: u32) -> bool {
     code.nlines = d.lines
     c.body.marked = d.marked
     c.body.reachable = d.reachable
-    c.ndefers -= if !keep then u32(1) else u32(0)
+    c.ndefers -= u32(!keep)
     c.sp = m
     push(c, token, OPERAND_STMT, 0)
 }
@@ -9939,7 +9939,7 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
 @noinline fn catch_left(c: *Checker, file: u32, node: u32, token: u32) {
     a := c.stack[c.sp - 1]
     kinds := c.files[file].nodes.kinds
-    first := node + 1 + (if kinds[node + 1] == .catch_name then u32(1) else u32(0))
+    first := node + 1 + u32(kinds[node + 1] == .catch_name)
     block := kinds[first] == .block_start
     mode: u32 = SHORT_SKIP
     held: u32 = NO_SLOT
@@ -9960,8 +9960,8 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
         }
     }
     push(c, token, OPERAND_STMT, c.nfacts)
-    push(c, token, OPERAND_STMT, if c.body.reachable then 1 else 0)
-    push(c, token, OPERAND_STMT, if block then 1 else 0)
+    push(c, token, OPERAND_STMT, u32(c.body.reachable))
+    push(c, token, OPERAND_STMT, u32(block))
     push(c, token, OPERAND_STMT, held)
     push(c, token, OPERAND_MARKER + u32(NodeKind.catch_left), mode)
 }
@@ -10156,7 +10156,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) {
                 _ = check_emit(c, .if, 0, condition(c, file, cond_token, cond), 0)
                 mark_line(c, cond_token)
                 push(c, cond_token, OPERAND_STMT, 0)
-                push(c, token, OPERAND_MARKER + u32(kind), if forever then 1 else 0)
+                push(c, token, OPERAND_MARKER + u32(kind), u32(forever))
                 return
             }
         }
@@ -11035,14 +11035,14 @@ fn finish_signature(c: *Checker, decl: u32) {
         }
     }
     variadic := end > m + 1 and c.stack[end - 1].type == OPERAND_VARIADIC
-    end -= if variadic then u32(1) else u32(0)
+    end -= u32(variadic)
     rest := end > m + 1 and c.stack[end - 1].type == OPERAND_REST
 
     c.sp = end
     first := collect_members(c, file, m + 1, .duplicate_param)
     count := c.nmembers - first
     list := reserve_list(c, count)
-    general := is_called_generally(c, ret) or variadic or count + (if !external then u32(1) else u32(0)) > 8
+    general := is_called_generally(c, ret) or variadic or count + u32(!external) > 8
     defaults := false
     for i in 0..count {
         p := c.members[first + i]
@@ -11170,7 +11170,7 @@ fn check_decl(c: *Checker, decl: u32) {
 
     global := d.kinds[decl] == DECL_VAR
     external := d.bodies[decl] == NO_BODY
-    walk(c, decl, first, root + (if !(global or external) then u32(1) else u32(0)))
+    walk(c, decl, first, root + u32(!(global or external)))
     if d.kinds[decl] == DECL_FN {
         finish_signature(c, decl)
     } else if global {
@@ -12059,7 +12059,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
             e := g.first[v]
             while e < g.first[v + 1] {
                 in_ := c.set_inputs!![g.order[e]]
-                gives := (if code != 0 then if in_.code == code or in_.code == 0 and is_set(c, in_.from) and set_has(c, in_.from, code) then i32(1) else i32(0) else if in_.code == 0 and in_.from == TYPE_ID_ERROR then i32(1) else i32(0)) != 0
+                gives := if code != 0 then in_.code == code or in_.code == 0 and is_set(c, in_.from) and set_has(c, in_.from, code) else in_.code == 0 and in_.from == TYPE_ID_ERROR
                 if gives {
                     return in_
                 }
@@ -12076,7 +12076,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
                     }
                     w := var_of(c, in_.from)
                     r := c.set_vars!![w].resolved
-                    holds := (if code != 0 then if is_set(c, r) and set_has(c, r, code) then i32(1) else i32(0) else if !is_set(c, r) then i32(1) else i32(0)) != 0
+                    holds := if code != 0 then is_set(c, r) and set_has(c, r, code) else !is_set(c, r)
                     if holds and g.seen[w] != g.visit {
                         g.seen[w] = g.visit
                         g.queue[tail] = w
@@ -12726,7 +12726,7 @@ fn print_128(out: *u8, low_in: u64, high_in: u64, is_signed: bool) {
     if is_signed and bitcast(int, high) < 0 {
         _ = fputc('-', out)
         low = ~low +% 1
-        high = ~high + (if low == 0 then u64(1) else u64(0))
+        high = ~high + u64(low == 0)
     }
 
     limbs: [4]u32 = .[
@@ -12871,7 +12871,7 @@ fn print_location(out: *u8, f: *ParsedFile, token: u32) {
     line: u32 = 1
     col: u32 = 1
     for i in 0..pos {
-        line += if i32(f.src[i]) == '\n' then u32(1) else u32(0)
+        line += u32(f.src[i] == '\n')
         col = if f.src[i] == '\n' then 1 else col + 1
     }
     _ = fprintf(out, "%u:%u", line, col)
@@ -13147,7 +13147,7 @@ fn print_function(out: *u8, c: *Checker, fn_: *IrFunc) {
             type := code.types[at]
             a := code.as[at]
             b := code.bs[at]
-            depth -= if kind == .end or kind == .else or kind == .case then u32(1) else u32(0)
+            depth -= u32(kind == .end or kind == .else or kind == .case)
             assert(u64(depth) < mem.size_of([1024]u8))
             _ = fprintf(out, "%*s", 4 * depth, "")
 
@@ -13374,7 +13374,7 @@ fn print_function(out: *u8, c: *Checker, fn_: *IrFunc) {
             if kind == .block or kind == .loop or kind == .if or kind == .switch {
                 openers[depth] = kind
             }
-            depth += if kind == .block or kind == .loop or kind == .if or kind == .else or kind == .switch or kind == .case then u32(1) else u32(0)
+            depth += u32(kind == .block or kind == .loop or kind == .if or kind == .else or kind == .switch or kind == .case)
             i += 1
         }
     }

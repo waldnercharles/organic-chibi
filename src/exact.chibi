@@ -62,7 +62,7 @@ fn mag_trim(m: *Mag) {
 
 fn mag_set(m: *Mag, v: u64) {
     m.w[0] = v
-    m.n = if v != 0 then 1 else 0
+    m.n = u32(v != 0)
 }
 
 fn mag_bits(m: *Mag) -> u32 {
@@ -105,7 +105,7 @@ fn mag_add(r: *Mag, a: *Mag, b: *Mag) {
         v := x.w[i]
         s := v +% (if i < m then y.w[i] else 0)
         t := s +% carry
-        carry = if s < v or t < s then 1 else 0
+        carry = u64(s < v or t < s)
         r.w[i] = t
     }
 
@@ -124,7 +124,7 @@ fn mag_sub(r: *Mag, a: *Mag, b: *Mag) {
         x := a.w[i]
         y := if i < b.n then b.w[i] else 0
         d := x -% y
-        next := if x < y or d < borrow then u64(1) else u64(0)
+        next := u64(x < y or d < borrow)
         r.w[i] = d -% borrow
         borrow = next
     }
@@ -148,9 +148,9 @@ fn mul_add(a: u64, b: u64, c: u64, d: u64) -> Wide {
     hi := high + mid0 >> 32 + mid1 >> 32 + mid >> 32
 
     s := lo +% c
-    hi += if s < c then u64(1) else u64(0)
+    hi += u64(s < c)
     t := s +% d
-    hi += if t < d then u64(1) else u64(0)
+    hi += u64(t < d)
     return Wide.{ .lo = t, .hi = hi }
 }
 
@@ -376,7 +376,7 @@ fn mag_divmod(q: *Mag, r: *Mag, a: *Mag, b: *Mag) {
                 lo := p.lo
                 x := un[i + j]
                 d := x -% lo
-                next := if x < lo or d < borrow then u64(1) else u64(0)
+                next := u64(x < lo or d < borrow)
                 un[i + j] = d -% borrow
                 borrow = next
             }
@@ -392,7 +392,7 @@ fn mag_divmod(q: *Mag, r: *Mag, a: *Mag, b: *Mag) {
                 for i in 0..n {
                     s2 := un[i + j] +% vn[i]
                     t := s2 +% c
-                    c = if s2 < vn[i] or t < s2 then 1 else 0
+                    c = u64(s2 < vn[i] or t < s2)
                     un[i + j] = t
                 }
                 un[j + n] +%= c
@@ -515,7 +515,7 @@ fn store(e: *Exacts, num: *Mag, den: *Mag, negative: bool) -> u32 {
     integer := mag_is_one(den)
     if integer and num.n <= 1 {
         m := if num.n != 0 then num.w[0] else 0
-        if m <= u64(0x7FFFFFFFFFFFFFFF) + (if negative then u64(1) else u64(0)) {
+        if m <= u64(0x7FFFFFFFFFFFFFFF) + u64(negative) {
             return exact_int(e, if negative then bitcast(int, 0 -% m) else bitcast(int, m))
         }
     }
@@ -684,7 +684,7 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
     if p[0] == 'e' or p[0] == 'E' {
         p += 1
         minus := p[0] == '-'
-        p += if p[0] == '-' or p[0] == '+' then 1 else 0
+        p += int(p[0] == '-' or p[0] == '+')
         exponent: int = 0
         while p[0] >= '0' and p[0] <= '9' or p[0] == '_' {
             if p[0] != '_' and exponent < 1000000 {
@@ -726,7 +726,7 @@ fn to_twos(w: [*]u64, n: u32, m: *Mag, negative: bool) {
         carry: u64 = 1
         for i in 0..n {
             t := ~w[i] +% carry
-            carry &= if t == 0 then u64(1) else u64(0)
+            carry &= u64(t == 0)
             w[i] = t
         }
     }
@@ -932,7 +932,7 @@ export fn exact_binary(e: *Exacts, op: u32, a: u32, b: u32, limit: u32, status: 
 export fn exact_sign(e: *Exacts, a: u32) -> i32 {
     x := e.values[a]
     if !x.big {
-        return (if x.small > 0 then i32(1) else i32(0)) - (if x.small < 0 then i32(1) else i32(0))
+        return i32(x.small > 0) - i32(x.small < 0)
     }
     return if x.negative then -1 else 1
 }
@@ -941,7 +941,7 @@ export fn exact_compare(e: *Exacts, a: u32, b: u32) -> i32 {
     x := e.values[a]
     y := e.values[b]
     if !x.big and !y.big {
-        return (if x.small > y.small then i32(1) else i32(0)) - (if x.small < y.small then i32(1) else i32(0))
+        return i32(x.small > y.small) - i32(x.small < y.small)
     }
 
     sa := exact_sign(e, a)
@@ -978,7 +978,7 @@ export fn exact_is_int(e: *Exacts, a: u32) -> bool {
 
     top := e.limbs[x.small + int(x.num) - 1]
     length := bitcast(u32, 64 * i32(x.num)) - u32(bits.leading_zeros(top))
-    if length <= bits_ - (if is_signed then 1 else 0) {
+    if length <= bits_ - u32(is_signed) {
         return true
     }
     power := top & (top - 1) == 0 and (x.num == 1 or e.limbs[x.small] == 0)
@@ -1020,7 +1020,7 @@ export fn exact_bits_high(e: *Exacts, a: u32) -> u64 {
     assert(x.den == 0)
     low := e.limbs[x.small]
     high := if x.num > 1 then e.limbs[x.small + 1] else 0
-    return if x.negative then ~high + (if low == 0 then u64(1) else u64(0)) else high
+    return if x.negative then ~high + u64(low == 0) else high
 }
 
 fn float_slow(e: *Exacts, a: u32, width: u32, status: *u32) -> u64 {
@@ -1032,16 +1032,16 @@ fn float_slow(e: *Exacts, a: u32, width: u32, status: *u32) -> u64 {
     p: i32 = if width == 32 then 24 else 53
     emin: i32 = if width == 32 then -126 else -1022
     emax: i32 = if width == 32 then 127 else 1023
-    sign := (if negative then u64(1) else u64(0)) << (width - 1)
+    sign := u64(negative) << (width - 1)
 
     exp := bitcast(i32, mag_bits(&n)) - bitcast(i32, mag_bits(&d))
     t: Mag = undefined
     if exp >= 0 {
         mag_shl(&t, &d, bitcast(u32, exp))
-        exp -= if mag_cmp(&n, &t) < 0 then i32(1) else i32(0)
+        exp -= i32(mag_cmp(&n, &t) < 0)
     } else {
         mag_shl(&t, &n, bitcast(u32, -exp))
-        exp -= if mag_cmp(&t, &d) < 0 then i32(1) else i32(0)
+        exp -= i32(mag_cmp(&t, &d) < 0)
     }
     if exp > emax {
         status.* = EXACT_TOO_LARGE

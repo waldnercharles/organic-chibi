@@ -118,7 +118,7 @@ fn scalar_name(t: Scalar) -> [*]u8 {
     if t.fl {
         return if t.bits == 32 then "float" else "double"
     }
-    return scalar_name_ints[if t.sign then 1 else 0][i32(bits.trailing_zeros(t.bits)) - 3]
+    return scalar_name_ints[int(t.sign)][i32(bits.trailing_zeros(t.bits)) - 3]
 }
 
 fn c_source_is_vector64(c: *Checker, type: u32) -> bool {
@@ -127,7 +127,7 @@ fn c_source_is_vector64(c: *Checker, type: u32) -> bool {
 
 @noinline fn vector_name(c: *Checker, type: u32, wide: bool) -> [*]u8 {
     lane := scalar_of(c, c.types.arg0[type])
-    return vector_name_vectors[if c_source_is_vector64(c, type) then 1 else 0][if lane.sign and !wide then 1 else 0][i32(bits.trailing_zeros(lane.bits)) - 3]
+    return vector_name_vectors[int(c_source_is_vector64(c, type))][int(lane.sign and !wide)][i32(bits.trailing_zeros(lane.bits)) - 3]
 }
 
 fn wide_name(c: *Checker, type: u32) -> [*]u8 {
@@ -952,7 +952,7 @@ fn put_count(s: *Source, i: u32, kind: IrKind, type: u32, a: u32) {
         return
     }
     name: [*]u8 = if from.sign then "chibi_i128" else "chibi_u128"
-    to_max := ~u64(0) >> (64 - to.bits + (if to.sign then u32(1) else u32(0)))
+    to_max := ~u64(0) >> (64 - to.bits + u32(to.sign))
     to_min := if to.sign then ~u64(0) << (to.bits - 1) else 0
     if from.sign {
         put_line(s, "if (%o < (%c)%k || %o > (%c)%k) %T;", u64(a), bitcast(u64, name), to_min, TYPE_ID_I64, u64(a), bitcast(u64, name), to_max, TYPE_ID_U64, TRAP_RANGE)
@@ -972,8 +972,8 @@ fn put_range(s: *Source, a: u32, from_type: u32, from: Scalar, to: Scalar) {
         }
         return
     }
-    from_max := ~u64(0) >> (64 - from.bits + (if from.sign then u32(1) else u32(0)))
-    to_max := ~u64(0) >> (64 - to.bits + (if to.sign then u32(1) else u32(0)))
+    from_max := ~u64(0) >> (64 - from.bits + u32(from.sign))
+    to_max := ~u64(0) >> (64 - to.bits + u32(to.sign))
     to_min := if to.sign then ~u64(0) << (to.bits - 1) else 0
     low := from.sign and (!to.sign or to.bits < from.bits)
     high := to_max < from_max
@@ -1615,7 +1615,7 @@ fn name_slots(s: *Source) {
                 }
                 s.name_counts[name] += 1
                 count := s.name_counts[name]
-                s.slot_names[k] = count << 1 | (if count > 1 or s.name_kinds[name] == SLOT_NAME_DECORATED then u32(1) else u32(0))
+                s.slot_names[k] = count << 1 | u32(count > 1 or s.name_kinds[name] == SLOT_NAME_DECORATED)
             }
             k += 1
         }

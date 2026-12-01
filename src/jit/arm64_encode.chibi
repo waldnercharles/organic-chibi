@@ -224,8 +224,8 @@ fn mov_imm(as: *Assembler, reg: u32, value_in: u64, sf: u32) {
     ones: u32 = 0
     for i in 0..halves {
         h := u32(value >> (16 * i) & 0xFFFFFFFF) & 65535
-        zeros += if h == 0 then u32(1) else u32(0)
-        ones += if h == 65535 then u32(1) else u32(0)
+        zeros += u32(h == 0)
+        ones += u32(h == 65535)
     }
 
     inverted := ones > zeros
@@ -277,11 +277,11 @@ fn fmov(as: *Assembler, d: u32, n: u32) {
             .fixups = 0,
             .slot = if dbl then WIDE_LITERAL | wide else k - wide,
         }
-        as.wide_literals = wide + (if dbl then u32(1) else u32(0))
+        as.wide_literals = wide + u32(dbl)
         as.nliterals = k + 1
     }
     add_fixup(as, &as.literals!![k].fixups)
-    put(as, OP_LDR_LITERAL | (if dbl then u32(1) else u32(0)) << 30 | reg)
+    put(as, OP_LDR_LITERAL | u32(dbl) << 30 | reg)
 }
 
 fn float_imm(as: *Assembler, reg: u32, bits: u64, is_double: bool) {
@@ -289,12 +289,12 @@ fn float_imm(as: *Assembler, reg: u32, bits: u64, is_double: bool) {
         put(as, (if is_double then u32(OP_FMOV_FROM_X) else OP_FMOV_FROM_W) | ZR << 5 | reg)
         return
     }
-    low := (if is_double then if bits & 0xFFFFFFFFFFFF != 0 then i32(1) else i32(0) else if bits & 0x7FFFF != 0 then i32(1) else i32(0)) != 0
+    low := if is_double then bits & 0xFFFFFFFFFFFF != 0 else bits & 0x7FFFF != 0
     high := if is_double then u32(bits >> 54 & 0xFFFFFFFF) & 511 else u32(bits >> 25 & 0xFFFFFFFF) & 63
     ones: u32 = if is_double then 255 else 31
     if !low and (high == ones or high == ones + 1) {
         imm8 := u32((if is_double then bits >> 56 & 128 | bits >> 48 & 127 else bits >> 24 & 128 | bits >> 19 & 127) & 0xFFFFFFFF)
-        put(as, OP_FMOV_IMM | (if is_double then u32(1) else u32(0)) << 22 | imm8 << 13 | reg)
+        put(as, OP_FMOV_IMM | u32(is_double) << 22 | imm8 << 13 | reg)
         return
     }
     load_literal(as, reg, bits, is_double)

@@ -149,7 +149,7 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: u32, a_in: u32, b_in: u32) {
     release(e, b)
     d := result(e, i, t)
     flags := checked and !small
-    negative := (if sub then i32(1) else i32(0)) != (if flip then i32(1) else i32(0))
+    negative := sub != flip
     op: u32 = if imm then if negative then if flags then OP_SUBS_IMM else OP_SUB_IMM else if flags then OP_ADDS_IMM else OP_ADD_IMM else if sub then if flags then OP_SUBS else OP_SUB else if flags then OP_ADDS else OP_ADD
     operand := if imm then field else rb << 16
     put(&e.as, op | sf | operand | ra << 5 | d)
@@ -761,7 +761,7 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32) {
     release(e, b)
 
     operand := if imm then field else rb << 16
-    negative := (if sub then i32(1) else i32(0)) != (if flip then i32(1) else i32(0))
+    negative := sub != flip
     extend := extension(bits_of(t), s) << 13
     cond: u8 = COND_NE
     if kind == .mul_overflows and sf == 0 {
@@ -1069,9 +1069,9 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
             put(&e.as, OP_SUBS_EXT | sf | ra << 16 | extension(to_bits, to_signed) << 13 | ra << 5 | ZR)
             trap_if(e, COND_NE, TRAP_RANGE)
         }
-    } else if to_bits - (if to_signed then 1 else 0) < from_bits {
+    } else if to_bits - u32(to_signed) < from_bits {
         field: u32 = 0
-        mask := logical_imm(~(u64(1) << (to_bits - (if to_signed then u32(1) else u32(0))) - 1), sf, &field)
+        mask := logical_imm(~(u64(1) << (to_bits - u32(to_signed)) - 1), sf, &field)
         assert(mask)
         put(&e.as, OP_ANDS_IMM | sf | field | ra << 5 | ZR)
         trap_if(e, COND_NE, TRAP_RANGE)
@@ -1121,7 +1121,7 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
 @noinline fn bitcast_to(e: *Emit, i: u32, to: u32, a: u32) {
     tt := e.info[to]
     from := operand_info(e, a)
-    if (if jit_is_float(from) then 1 else 0) == (if jit_is_float(tt) then 1 else 0) {
+    if jit_is_float(from) == jit_is_float(tt) {
         if bits_of(tt) == 64 and can_take_over(e, i, a) {
             _ = take_over(e, a, i, tt)
         } else {
@@ -1310,7 +1310,7 @@ fn half_target(e: *Emit, i: u32, half: u32) -> u8 {
                         }
                         t := operand_info(e, args[j])
                         assert(args[j] == i or t & INFO_MEMORY == 0 or jit_is_vector(t))
-                        same += if args[j] == i or !(jit_is_float(t) or jit_is_vector(t)) then u32(1) else u32(0)
+                        same += u32(args[j] == i or !(jit_is_float(t) or jit_is_vector(t)))
                         j += 1
                     }
                 }
@@ -1797,7 +1797,7 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
         }
         fl := jit_is_float(info)
         next := if fl then &at.floats else &at.ints
-        if next.* + (if info & INFO_PAIR != 0 then 1 else 0) < 8 {
+        if next.* + u32(info & INFO_PAIR != 0) < 8 {
             next_old := next.*
             next.* += 1
             move_into(e, next_old, args[j], fl)
@@ -1816,7 +1816,7 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
 }
 
 @noinline fn by_pointer(e: *Emit, type: u32) -> u32 {
-    return if check_struct_regs(e.c, type) & REGS_POINTER != 0 then 1 else 0
+    return u32(check_struct_regs(e.c, type) & REGS_POINTER != 0)
 }
 
 @noinline fn point_result(e: *Emit, type: u32, args: [*]u32) {
@@ -2129,7 +2129,7 @@ fn finish_switch(e: *Emit, o: *Open) {
         return
     }
     regs := check_struct_regs(e.c, type)
-    used[if regs & REGS_FLOAT != 0 then 1 else 0] += regs & REGS_COUNT
+    used[int(regs & REGS_FLOAT != 0)] += regs & REGS_COUNT
 }
 
 fn late_by_pointer(e: *Emit, slots: [*]IrSlot, p: u32) -> bool {
@@ -2209,11 +2209,11 @@ fn pin_locals(e: *Emit) {
                         break next438
                     }
                     fl := jit_is_float(info)
-                    r := used[if fl then 1 else 0]
-                    used[if fl then 1 else 0] += 1
+                    r := used[int(fl)]
+                    used[int(fl)] += 1
                     if r < 8 and slots!![p].weight != 0 {
                         e.slot_regs!![p] = u8(((if fl then u32(32) else 0) + r) & 255)
-                        cheap[if fl then 1 else 0] &= ~(u32(1) << r)
+                        cheap[int(fl)] &= ~(u32(1) << r)
                     }
                 }
                 p += 1
@@ -2845,7 +2845,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
         }
         .div, .rem => {
             {
-                mode := (if is_signed(t) then u32(2) else 0) | (if kind == .rem then u32(1) else 0)
+                mode := (if is_signed(t) then u32(2) else 0) | u32(kind == .rem)
                 e.spills[i] = call_routine(e, a, b, &e.divisions, mode)
                 e.vinfo[i] = t
                 break sw444
@@ -3412,7 +3412,7 @@ fn begin_function(e: *Emit, code: [*]u32) {
                 }
                 fl := jit_is_float(info)
                 next := if fl then &args.floats else &args.ints
-                if next.* + (if info & INFO_PAIR != 0 then 1 else 0) >= 8 {
+                if next.* + u32(info & INFO_PAIR != 0) >= 8 {
                     receive_stack(e, p, info, &args)
                     break next461
                 }
@@ -3613,7 +3613,7 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
     }
     kinds: u32 = 0
     for k in u32(1)..NTRAPS {
-        kinds |= (if e.traps[k] != 0 then u32(1) else u32(0)) << k
+        kinds |= u32(e.traps[k] != 0) << k
     }
     while kinds != 0 {
         k := u32(bits.trailing_zeros(kinds))
@@ -3708,7 +3708,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *u32) -> u32 {
                 to := place_param(e, out, type, &regs)
                 if to & PLACE_STACK == 0 {
                     assert(from & PLACE_STACK == 0)
-                    assert(to == from + (if regs & REGS_FLOAT == 0 then 1 else 0))
+                    assert(to == from + u32(regs & REGS_FLOAT == 0))
                     break next468
                 }
 
