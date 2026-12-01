@@ -1,4 +1,10 @@
+import "std/bits"
+import "std/mem"
+
 const WRITER_BYTES := 65536
+const SHORT_COPY := 32
+
+const POWERS_OF_TEN: [20]u64 = .[1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000, 10000000000000000, 100000000000000000, 1000000000000000000, 10000000000000000000]
 
 struct Writer {
     file: *u8,
@@ -11,14 +17,14 @@ fn writer_init(w: *Writer, file: *u8) {
     w.len = 0
 }
 
-fn flush(w: *Writer) {
+@cold fn flush(w: *Writer) {
     if w.len != 0 {
         _ = fwrite(w.bytes[0..].ptr, 1, u64(w.len), w.file)
         w.len = 0
     }
 }
 
-fn write_bytes(w: *Writer, p: [*]u8, n: u64) {
+@cold fn write_long(w: *Writer, p: [*]u8, n: u64) {
     if u64(w.len) + n > WRITER_BYTES {
         flush(w)
         if n > WRITER_BYTES {
@@ -28,6 +34,38 @@ fn write_bytes(w: *Writer, p: [*]u8, n: u64) {
     }
     _ = memcpy(w.bytes[w.len..].ptr, p, n)
     w.len += u32(n)
+}
+
+fn copy_short(to: [*]u8, from: [*]u8, n: u64) {
+    if n >= 16 {
+        head := mem.unaligned_load([16]u8, from)
+        tail := mem.unaligned_load([16]u8, from + (n - 16))
+        mem.unaligned_store(to, head)
+        mem.unaligned_store(to + (n - 16), tail)
+    } else if n >= 8 {
+        head := mem.unaligned_load(u64, from)
+        tail := mem.unaligned_load(u64, from + (n - 8))
+        mem.unaligned_store(to, head)
+        mem.unaligned_store(to + (n - 8), tail)
+    } else if n >= 4 {
+        head := mem.unaligned_load(u32, from)
+        tail := mem.unaligned_load(u32, from + (n - 4))
+        mem.unaligned_store(to, head)
+        mem.unaligned_store(to + (n - 4), tail)
+    } else if n != 0 {
+        to[0] = from[0]
+        to[n / 2] = from[n / 2]
+        to[n - 1] = from[n - 1]
+    }
+}
+
+@inline fn write_bytes(w: *Writer, p: [*]u8, n: u64) {
+    if n <= SHORT_COPY and u64(w.len) + n <= WRITER_BYTES {
+        copy_short(w.bytes[w.len..].ptr, p, n)
+        w.len += u32(n)
+        return
+    }
+    write_long(w, p, n)
 }
 
 fn write(w: *Writer, s: string) {
@@ -46,6 +84,49 @@ fn write_byte(w: *Writer, b: u8) {
     w.len += 1
 }
 
+fn room(w: *Writer, n: u32) -> [*]u8 {
+    if w.len > WRITER_BYTES - n {
+        flush(w)
+    }
+    return w.bytes[w.len..].ptr
+}
+
+fn digit_count(n: u64) -> u32 {
+    v := n | 1
+    t := (64 - u32(bits.leading_zeros(v))) * 1233 >> 12
+    return if v < POWERS_OF_TEN[t] then t else t + 1
+}
+
+fn write_u64(w: *Writer, n: u64) {
+    count := digit_count(n)
+    to := room(w, 20)
+    at := count
+    v := n
+    while v >= 100 {
+        pair := v % 100
+        v /= 100
+        at -= 2
+        to[at] = '0' + u8(pair / 10)
+        to[at + 1] = '0' + u8(pair % 10)
+    }
+    if v >= 10 {
+        to[0] = '0' + u8(v / 10)
+        to[1] = '0' + u8(v % 10)
+    } else {
+        to[0] = '0' + u8(v)
+    }
+    w.len += count
+}
+
+fn write_int(w: *Writer, n: int) {
+    if n < 0 {
+        write_byte(w, '-')
+        write_u64(w, 0 -% bitcast(u64, n))
+        return
+    }
+    write_u64(w, u64(n))
+}
+
 fn write_digits(w: *Writer, n: u64, base: u64, width: u32, letters: u8) {
     digits: [64]u8 = undefined
     at: u32 = 64
@@ -60,19 +141,6 @@ fn write_digits(w: *Writer, n: u64, base: u64, width: u32, letters: u8) {
         }
     }
     write(w, digits[at..])
-}
-
-fn write_u64(w: *Writer, n: u64) {
-    write_digits(w, n, 10, 1, 'A')
-}
-
-fn write_int(w: *Writer, n: int) {
-    if n < 0 {
-        write_byte(w, '-')
-        write_digits(w, 0 -% bitcast(u64, n), 10, 1, 'A')
-        return
-    }
-    write_digits(w, u64(n), 10, 1, 'A')
 }
 
 fn write_hex(w: *Writer, n: u64) {

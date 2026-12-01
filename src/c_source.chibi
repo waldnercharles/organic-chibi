@@ -41,12 +41,12 @@ struct Source {
     open: bool,
 }
 
-const scalar_name_ints: [2][5][*]u8 = .[
+const scalar_name_ints: [2][5]string = .[
     .["uint8_t", "uint16_t", "uint32_t", "uint64_t", "chibi_u128"],
     .["int8_t", "int16_t", "int32_t", "int64_t", "chibi_i128"],
 ]
 
-const vector_name_vectors: [2][2][4][*]u8 = .[
+const vector_name_vectors: [2][2][4]string = .[
     .[
         .["chibi_u8x16", "chibi_u16x8", "chibi_u32x4", "chibi_u64x2"],
         .["chibi_i8x16", "chibi_i16x8", "chibi_i32x4", "chibi_i64x2"],
@@ -121,7 +121,7 @@ fn scalar_of(c: *Checker, type_in: u32) -> Scalar {
     }
 }
 
-fn scalar_name(t: Scalar) -> [*]u8 {
+fn scalar_name(t: Scalar) -> string {
     if t.fl {
         return if t.bits == 32 then "float" else "double"
     }
@@ -132,12 +132,12 @@ fn c_source_is_vector64(c: *Checker, type: u32) -> bool {
     return c.types.kinds[type] == TYPE_VECTOR and check_type_size(c, type) == 64
 }
 
-@noinline fn vector_name(c: *Checker, type: u32, wide: bool) -> [*]u8 {
+@noinline fn vector_name(c: *Checker, type: u32, wide: bool) -> string {
     lane := scalar_of(c, c.types.arg0[type])
     return vector_name_vectors[int(c_source_is_vector64(c, type))][int(lane.sign and !wide)][i32(bits.trailing_zeros(lane.bits)) - 3]
 }
 
-fn wide_name(c: *Checker, type: u32) -> [*]u8 {
+fn wide_name(c: *Checker, type: u32) -> string {
     if c.types.kinds[type] == TYPE_VECTOR {
         return vector_name(c, type, true)
     }
@@ -150,7 +150,7 @@ fn is_address(c: *Checker, type: u32) -> bool {
     return kind == TYPE_POINTER or kind == TYPE_MANY or kind == TYPE_SLICE or kind == TYPE_STRUCT or kind == TYPE_ARRAY or kind == TYPE_FN or kind == TYPE_OPTIONAL and c.types.arg1[type] != 0
 }
 
-fn value_name(c: *Checker, type_in: u32) -> [*]u8 {
+fn value_name(c: *Checker, type_in: u32) -> string {
     type := type_in
     if c.types.kinds[type] == TYPE_VECTOR {
         return vector_name(c, type, false)
@@ -232,7 +232,7 @@ fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
     }
     if c.types.kinds[type] == TYPE_VECTOR {
         write(out, "(")
-        write_cstring(out, value_name(c, type))
+        write(out, value_name(c, type))
         write(out, "){ ")
         {
             k: u64 = 0
@@ -273,13 +273,13 @@ fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
     name := value_name(s.c, type)
     if high == 0 or type == TYPE_ID_I128 and high == ~u64(0) and bitcast(int, low) < 0 {
         write(s.out, "(")
-        write_cstring(s.out, name)
+        write(s.out, name)
         write(s.out, ")")
         put_constant(s, low, if high == 0 then TYPE_ID_U64 else TYPE_ID_I64)
         return
     }
     write(s.out, "(")
-    write_cstring(s.out, name)
+    write(s.out, name)
     write(s.out, ")((chibi_u128)")
     write_u64(s.out, high)
     write(s.out, "u << 64 | ")
@@ -421,7 +421,7 @@ fn put_object_type(s: *Source, type: u32) {
     } else if kind == TYPE_SLICE {
         write(s.out, "chibi_slice")
     } else {
-        write_cstring(s.out, value_name(s.c, type))
+        write(s.out, value_name(s.c, type))
     }
 }
 
@@ -434,7 +434,12 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
         while p[0] != 0 {
             next506: {
                 if p[0] != '%' {
-                    write_byte(s.out, p[0])
+                    n: u64 = 1
+                    while p[n] != 0 and p[n] != '%' {
+                        n += 1
+                    }
+                    write_bytes(s.out, p, n)
+                    p += n - 1
                     break next506
                 }
                 p += 1
@@ -452,7 +457,7 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                         ap += 1
                     }
                     't' => {
-                        write_cstring(s.out, value_name(s.c, u32(args[ap] & 0xFFFFFFFF)))
+                        write(s.out, value_name(s.c, u32(args[ap] & 0xFFFFFFFF)))
                         ap += 1
                     }
                     'u' => {
@@ -619,7 +624,7 @@ fn put_flagged_type(s: *Source, type: u32, seen: [*]u8) {
     write(s.out, "\n")
     put_flagged_name(s, type)
     write(s.out, "\n{\n    ")
-    write_cstring(s.out, value_name(s.c, type))
+    write(s.out, value_name(s.c, type))
     write(s.out, " value;\n    uint8_t present;\n};\n")
 }
 
@@ -630,7 +635,7 @@ fn put_failable_type(s: *Source, type: u32) {
     write(s.out, "\n")
     put_failable_name(s, type)
     write(s.out, "\n{\n    ")
-    write_cstring(s.out, value_name(s.c, type))
+    write(s.out, value_name(s.c, type))
     write(s.out, " value;\n    uint16_t code;\n};\n")
 }
 
@@ -651,10 +656,14 @@ fn put_array_type(s: *Source, type: u32, seen: [*]u8) {
 fn put_string_byte(out: *Writer, b: u8) {
     if b >= 32 and b < 127 and b != '"' and b != '\\' and b != '?' {
         write_byte(out, b)
-    } else {
-        write(out, "\\")
-        write_digits(out, u64(i32(b)), 8, 3, 'A')
+        return
     }
+    to := room(out, 4)
+    to[0] = '\\'
+    to[1] = '0' + (b >> 6)
+    to[2] = '0' + (b >> 3 & 7)
+    to[3] = '0' + (b & 7)
+    out.len += 4
 }
 
 fn put_bytes(out: *Writer, bytes: ?[*]u8, n: u32) {
@@ -1017,7 +1026,7 @@ fn put_shift(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
         put_line(s, "if ((%c)%o >= %u) %T;", bitcast(u64, count), u64(b), u64(scalar_of(c, lane).bits), TRAP_SHIFT)
     }
     if kind == .shl {
-        put_line(s, "v%u = (%t)((%c)%o << %o);", u64(i), u64(type), bitcast(u64, wide_name(c, type)), u64(a), u64(b))
+        put_line(s, "v%u = (%t)((%c)%o << %o);", u64(i), u64(type), bitcast(u64, wide_name(c, type).ptr), u64(a), u64(b))
     } else {
         put_line(s, "v%u = %o >> %o;", u64(i), u64(a), u64(b))
     }
@@ -1047,11 +1056,11 @@ fn put_count(s: *Source, i: u32, kind: IrKind, type: u32, a: u32) {
     }
     u := scalar_name(Scalar.{ .fl = false, .sign = false, .bits = bits })
     if kind == .count_ones {
-        put_line(s, "v%u = (%t)__builtin_popcountll((%c)%o);", u64(i), u64(type), bitcast(u64, u), u64(a))
+        put_line(s, "v%u = (%t)__builtin_popcountll((%c)%o);", u64(i), u64(type), bitcast(u64, u.ptr), u64(a))
     } else if kind == .trailing_zeros {
-        put_line(s, "v%u = (%t)((%c)%o == 0 ? %u : __builtin_ctzll((%c)%o));", u64(i), u64(type), bitcast(u64, u), u64(a), u64(bits), bitcast(u64, u), u64(a))
+        put_line(s, "v%u = (%t)((%c)%o == 0 ? %u : __builtin_ctzll((%c)%o));", u64(i), u64(type), bitcast(u64, u.ptr), u64(a), u64(bits), bitcast(u64, u.ptr), u64(a))
     } else {
-        put_line(s, "v%u = (%t)((%c)%o == 0 ? %u : __builtin_clzll((%c)%o) - %u);", u64(i), u64(type), bitcast(u64, u), u64(a), u64(bits), bitcast(u64, u), u64(a), u64(64 - bits))
+        put_line(s, "v%u = (%t)((%c)%o == 0 ? %u : __builtin_clzll((%c)%o) - %u);", u64(i), u64(type), bitcast(u64, u.ptr), u64(a), u64(bits), bitcast(u64, u.ptr), u64(a), u64(64 - bits))
     }
 }
 
@@ -1163,7 +1172,7 @@ fn put_splat(s: *Source, i: u32, type: u32, a: u32) {
     write(s.out, "v")
     write_u64(s.out, i)
     write(s.out, " = (")
-    write_cstring(s.out, value_name(s.c, type))
+    write(s.out, value_name(s.c, type))
     write(s.out, "){ ")
     {
         k: u64 = 0
@@ -1279,7 +1288,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
         if list[o] & IR_CONST != 0 {
             t := s.code.consts[s.fn!!.first_const + (list[o] & ~u32(IR_CONST))].type
             write(s.out, "(")
-            write_cstring(s.out, value_name(c, t))
+            write(s.out, value_name(c, t))
             write(s.out, ")")
         }
         put_operand(s, list[o])
@@ -1441,7 +1450,7 @@ fn put_instruction(s: *Source, i: u32) {
         .add_wrap, .sub_wrap, .mul_wrap => {
             {
                 w := wide_name(c, type)
-                put_line(s, "v%u = (%t)((%c)%o %c (%c)%o);", u64(i), u64(type), bitcast(u64, w), u64(a), bitcast(u64, operators[kind]), bitcast(u64, w), u64(b))
+                put_line(s, "v%u = (%t)((%c)%o %c (%c)%o);", u64(i), u64(type), bitcast(u64, w.ptr), u64(a), bitcast(u64, operators[kind]), bitcast(u64, w.ptr), u64(b))
                 break sw529
             }
         }
@@ -1459,7 +1468,7 @@ fn put_instruction(s: *Source, i: u32) {
             }
         }
         .neg_wrap => {
-            put_line(s, "v%u = (%t)-(%c)%o;", u64(i), u64(type), bitcast(u64, wide_name(c, type)), u64(a))
+            put_line(s, "v%u = (%t)-(%c)%o;", u64(i), u64(type), bitcast(u64, wide_name(c, type).ptr), u64(a))
         }
         .not => {
             put_line(s, "v%u = !%o;", u64(i), u64(a))
@@ -1512,9 +1521,9 @@ fn put_instruction(s: *Source, i: u32) {
         }
         .top_bits => {
             if c_source_is_vector64(c, type) {
-                put_line(s, "v%u = %c_top_bits(&%o);", u64(i), bitcast(u64, wide_name(c, type)), u64(a))
+                put_line(s, "v%u = %c_top_bits(&%o);", u64(i), bitcast(u64, wide_name(c, type).ptr), u64(a))
             } else {
-                put_line(s, "v%u = %c_top_bits((%c)%o);", u64(i), bitcast(u64, wide_name(c, type)), bitcast(u64, wide_name(c, type)), u64(a))
+                put_line(s, "v%u = %c_top_bits((%c)%o);", u64(i), bitcast(u64, wide_name(c, type).ptr), bitcast(u64, wide_name(c, type).ptr), u64(a))
             }
         }
         .callback => {

@@ -5342,11 +5342,21 @@ fn put_bits(c: *Checker, to: [*]u8, type: u32, v: Operand) {
         put_flagged(c, to, type, v)
         return
     }
-    bits: [2]u64 = .[check_constant_bits(c, v), 0]
-    if check_is_int128(type) {
-        bits[1] = exact_bits_high(&c.exacts, value_of(v))
+    bits := check_constant_bits(c, v)
+    size := check_type_size(c, type)
+    if size == 1 {
+        to[0] = u8(bits & 0xFF)
+    } else if size == 2 {
+        mem.unaligned_store(to, u16(bits & 0xFFFF))
+    } else if size == 4 {
+        mem.unaligned_store(to, u32(bits & 0xFFFFFFFF))
+    } else {
+        assert(size == 8 or size == 16)
+        mem.unaligned_store(to, bits)
+        if size == 16 {
+            mem.unaligned_store(to + 8, exact_bits_high(&c.exacts, value_of(v)))
+        }
     }
-    _ = memcpy(bitcast(?[*]u8, to), bitcast(?[*]u8, bits[0..].ptr), check_type_size(c, type))
 }
 
 fn field_layout(c: *Checker, decl: u32, member: u32) -> u32 {
