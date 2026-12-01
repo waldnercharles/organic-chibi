@@ -4,6 +4,10 @@ import "std/mem"
 const WRITER_BYTES := 65536
 const SHORT_COPY := 32
 
+const DIGIT_PAIRS := "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+
+const SPACES := "                                "
+
 const POWERS_OF_TEN: [20]u64 = .[1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000, 10000000000000000, 100000000000000000, 1000000000000000000, 10000000000000000000]
 
 struct Writer {
@@ -103,15 +107,15 @@ fn write_u64(w: *Writer, n: u64) {
     at := count
     v := n
     while v >= 100 {
-        pair := v % 100
+        pair := v % 100 * 2
         v /= 100
         at -= 2
-        to[at] = '0' + u8(pair / 10)
-        to[at + 1] = '0' + u8(pair % 10)
+        to[at] = DIGIT_PAIRS[pair]
+        to[at + 1] = DIGIT_PAIRS[pair + 1]
     }
     if v >= 10 {
-        to[0] = '0' + u8(v / 10)
-        to[1] = '0' + u8(v % 10)
+        to[0] = DIGIT_PAIRS[v * 2]
+        to[1] = DIGIT_PAIRS[v * 2 + 1]
     } else {
         to[0] = '0' + u8(v)
     }
@@ -154,7 +158,11 @@ fn write_hex_float(w: *Writer, d: f64) {
 }
 
 fn write_spaces(w: *Writer, n: u64) {
-    for _ in 0..n {
-        write_byte(w, ' ')
+    spaces: string = SPACES
+    left := n
+    while left > 0 {
+        k := if left < u64(spaces.len) then left else u64(spaces.len)
+        write(w, spaces[0..k])
+        left -= k
     }
 }
