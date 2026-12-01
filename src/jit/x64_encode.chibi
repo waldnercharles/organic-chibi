@@ -167,11 +167,11 @@ fn put_head(at: ?[*]u8, prefix: u32, rx: u32, op: u32, modrm: u32, modrm_bytes: 
     two := u32(op > 255)
     bits := u64(prefix)
     n := u32(prefix != 0)
-    bits |= u64(rx) << (8 * n)
+    bits |= u64(rx) << 8 * n
     n += u32(rx != 0)
-    bits |= u64(if two != 0 then 15 | (op & 255) << 8 else op) << (8 * n)
+    bits |= u64(if two != 0 then 15 | (op & 255) << 8 else op) << 8 * n
     n += 1 + two
-    bits |= u64(modrm) << (8 * n)
+    bits |= u64(modrm) << 8 * n
     n += modrm_bytes
     mem.unaligned_store(at!!, bits)
     return at!! + n
@@ -179,7 +179,7 @@ fn put_head(at: ?[*]u8, prefix: u32, rx: u32, op: u32, modrm: u32, modrm_bytes: 
 
 fn put_short(at: ?[*]u8, rx: u32, op: u32) -> [*]u8 {
     n := u32(rx != 0)
-    bits := u64(rx) | u64(op) << (8 * n)
+    bits := u64(rx) | u64(op) << 8 * n
     mem.unaligned_store(at!!, bits)
     return at!! + n + 1
 }

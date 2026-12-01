@@ -1965,7 +1965,7 @@ fn mark_words(e: *Emit, type: u32, offset: u64, ints: *u32) -> void {
     if check_is_flag_optional(e.c, type) {
         payload := t.arg0[type]
         mark_words(e, payload, offset, ints)
-        ints.* |= u32(1) << ((offset + check_type_size(e.c, payload)) / 8)
+        ints.* |= u32(1) << (offset + check_type_size(e.c, payload)) / 8
         return
     }
     {

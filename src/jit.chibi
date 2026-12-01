@@ -320,7 +320,7 @@ fn frame_advance(f: *Cfa, to: u32) {
     } else {
         frame_byte(f, DW_CFA_advance_loc4)
         for k in u32(0)..4 {
-            frame_byte(f, delta >> (8 * k) & 255)
+            frame_byte(f, delta >> 8 * k & 255)
         }
     }
 }
@@ -1099,7 +1099,7 @@ fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
     move_halves(e, type, u32(o.result), u32(o.result2), a, b)
 
     r := u32(o.result2)
-    assert(e.free_int & (u32(1) << r) != 0)
+    assert(e.free_int & u32(1) << r != 0)
     e.free_int &= ~(u32(1) << r)
     e.holders[r] = i + 1
     e.regs[i + 1] = u8(r & 255)
@@ -1501,7 +1501,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                                 (if fl then &e.free_float else &e.free_int).* |= u32(1) << i32(o.result)
                             }
                             free_mask := if fl then &e.free_float else &e.free_int
-                            assert(free_mask.* & (u32(1) << i32(o.result)) != 0)
+                            assert(free_mask.* & u32(1) << i32(o.result) != 0)
                             free_mask.* &= ~(u32(1) << i32(o.result))
                             h := bitcast(u32, (if fl then i32(32) else 0) + i32(o.result))
                             e.holders[h] = i

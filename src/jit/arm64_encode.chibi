@@ -223,7 +223,7 @@ fn mov_imm(as: *Assembler, reg: u32, value_in: u64, sf: u32) {
     zeros: u32 = 0
     ones: u32 = 0
     for i in 0..halves {
-        h := u32(value >> (16 * i) & 0xFFFFFFFF) & 65535
+        h := u32(value >> 16 * i & 0xFFFFFFFF) & 65535
         zeros += u32(h == 0)
         ones += u32(h == 65535)
     }
@@ -232,7 +232,7 @@ fn mov_imm(as: *Assembler, reg: u32, value_in: u64, sf: u32) {
     fill: u32 = if inverted then 65535 else 0
     first := true
     for i in 0..halves {
-        h := u32(value >> (16 * i) & 0xFFFFFFFF) & 65535
+        h := u32(value >> 16 * i & 0xFFFFFFFF) & 65535
         if h == fill {
             continue
         }

@@ -2245,7 +2245,7 @@ fn callee_words(out: ?[*]u32, load: bool, saved_int: u32, saved_float: u32) -> u
     {
         r: u32 = 19
         while r < 29 {
-            if saved_int & (u32(3) << r) != 0 {
+            if saved_int & u32(3) << r != 0 {
                 imm := bitcast(u32, -bitcast(i32, 2 * (n + 1))) & 127
                 out!![n] = (if load then u32(OP_LDP_X) else OP_STP_X) | imm << 15 | (r + 1) << 10 | X29 << 5 | r
                 n += 1
@@ -2256,7 +2256,7 @@ fn callee_words(out: ?[*]u32, load: bool, saved_int: u32, saved_float: u32) -> u
     {
         r: u32 = 8
         while r < 16 {
-            if saved_float & (u32(3) << r) != 0 {
+            if saved_float & u32(3) << r != 0 {
                 imm := bitcast(u32, -bitcast(i32, 2 * (n + 1))) & 127
                 out!![n] = (if load then u32(OP_LDP_D) else OP_STP_D) | imm << 15 | (r + 1) << 10 | X29 << 5 | r
                 n += 1
@@ -3517,7 +3517,7 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
     {
         r: u32 = 19
         while r < 29 {
-            if e.saved_int & (u32(3) << r) != 0 {
+            if e.saved_int & u32(3) << r != 0 {
                 below += 16
                 frame_saved(&f, r, below)
                 frame_saved(&f, r + 1, below - 8)
@@ -3528,7 +3528,7 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
     {
         r: u32 = 8
         while r < 16 {
-            if e.saved_float & (u32(3) << r) != 0 {
+            if e.saved_float & u32(3) << r != 0 {
                 below += 16
                 frame_saved(&f, DWARF_D0 + r, below)
                 frame_saved(&f, DWARF_D0 + r + 1, below - 8)

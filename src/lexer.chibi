@@ -130,7 +130,7 @@ export fn lexer_line_words(len: u64) -> u64 {
 
 export fn lexer_token_starts_line(t: Tokens, i: i32) -> bool {
     at := t.starts[i]
-    return t.line_starts[at / 64] >> (at % 64) & 1 != 0
+    return t.line_starts[at / 64] >> at % 64 & 1 != 0
 }
 
 fn advance_line_col(src: [*]u8, lc_in: LineCol, from: u32, to: u32) -> LineCol {
@@ -400,7 +400,7 @@ fn token_starts(carry: *Carry, m: BlockMasks, quiet: u64, p: [*]u8, triples: *u6
 
     firsts := m.pairs & starts
     triples.* = 0
-    if firsts & (firsts >> 1 | m.dot & (m.dot >> 1)) != 0 {
+    if firsts & (firsts >> 1 | m.dot & m.dot >> 1) != 0 {
         firsts = operators_from_left(p, firsts, triples)
     } else if firsts >> 63 != 0 and is_triple(p + 63) {
         triples.* = 1 << 63
@@ -820,7 +820,7 @@ export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
                         t.kinds[ntok] = .eof
                         t.starts[ntok] = at
                         t.ids[ntok] = 0
-                        t.line_starts[at / 64] |= u64(1) << (at % 64)
+                        t.line_starts[at / 64] |= u64(1) << at % 64
                         return ntok + 1
                     }
                     ntok += emitted
