@@ -236,7 +236,7 @@ fn mark_row(e: *Emit, token: u32) {
         e.traps[k] = 0
         kinds &= kinds - 1
     }
-    e.nsites = u32(bitcast(u64, (bitcast(int, at) - bitcast(int, e.sites)) / mem.size_of(TrapSite)) & 0xFFFFFFFF)
+    e.nsites = u32(at - e.sites!!)
 }
 
 @inline fn close_traps(e: *Emit) {
@@ -284,7 +284,7 @@ fn start_frame(e: *Emit, code: u32) -> Cfa {
 
 fn end_frame(e: *Emit, f: Cfa) {
     s := e.symfile!!
-    s.nframes = u32(bitcast(u64, bitcast(int, f.at) - bitcast(int, s.frames)) & 0xFFFFFFFF)
+    s.nframes = u32(f.at - s.frames!!)
     assert(s.nframes <= s.frames_cap)
 }
 

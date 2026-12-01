@@ -531,7 +531,7 @@ fn escape_len(lx: *Lexer, src: [*]u8, q: [*]u8) -> i32 {
 
     if esc == '0' {
         if byte_is_digit(q[2]) {
-            lexer_fail(lx, u32(bitcast(u64, bitcast(int, q) - bitcast(int, src)) & 0xFFFFFFFF), "a digit can't follow `\\0`; use `\\x00`")
+            lexer_fail(lx, u32(q - src), "a digit can't follow `\\0`; use `\\x00`")
             return 0
         }
         return 2
@@ -539,7 +539,7 @@ fn escape_len(lx: *Lexer, src: [*]u8, q: [*]u8) -> i32 {
 
     if esc == 'x' {
         if !byte_is_hex(q[2]) or !byte_is_hex(q[3]) {
-            lexer_fail(lx, u32(bitcast(u64, bitcast(int, q) - bitcast(int, src)) & 0xFFFFFFFF), "invalid hex escape")
+            lexer_fail(lx, u32(q - src), "invalid hex escape")
             return 0
         }
         return 4
@@ -548,14 +548,14 @@ fn escape_len(lx: *Lexer, src: [*]u8, q: [*]u8) -> i32 {
     if esc == 'u' {
         for i in i32(2)..6 {
             if !byte_is_hex(q[i]) {
-                lexer_fail(lx, u32(bitcast(u64, bitcast(int, q) - bitcast(int, src)) & 0xFFFFFFFF), "invalid unicode hex escape")
+                lexer_fail(lx, u32(q - src), "invalid unicode hex escape")
                 return 0
             }
         }
         return 6
     }
 
-    lexer_fail(lx, u32(bitcast(u64, bitcast(int, q) - bitcast(int, src)) & 0xFFFFFFFF), "unknown escape sequence")
+    lexer_fail(lx, u32(q - src), "unknown escape sequence")
     return 0
 }
 
@@ -573,7 +573,7 @@ fn closing_quote(lx: *Lexer, src: [*]u8, open: [*]u8, quote: u8) -> ?[*]u8 {
 
         ch := q[0]
         if ch == '\0' or ch == '\n' {
-            lexer_fail(lx, u32(bitcast(u64, bitcast(int, q) - bitcast(int, src)) & 0xFFFFFFFF), if quote == '"' then "unterminated string" else "unterminated character literal")
+            lexer_fail(lx, u32(q - src), if quote == '"' then "unterminated string" else "unterminated character literal")
             return nil
         }
         if i32(ch) == i32(quote) {
@@ -607,14 +607,14 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
     if byte_is_digit(c) {
         n := scan_number(p)
         if n.error != nil {
-            lexer_fail(lx, u32(bitcast(u64, bitcast(int, n.end) - bitcast(int, src)) & 0xFFFFFFFF), n.error)
+            lexer_fail(lx, u32(n.end - src), n.error)
             emitted.* = STOP
             return at
         }
         out.kinds[ntok] = n.kind
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
-        return u32(bitcast(u64, bitcast(int, n.end) - bitcast(int, src)) & 0xFFFFFFFF)
+        return u32(n.end - src)
     }
 
     if c == '"' or c == '\'' {
@@ -626,7 +626,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         out.kinds[ntok] = if c == '"' then TokenKind.string else TokenKind.char
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
-        return u32(bitcast(u64, bitcast(int, close!! + 1) - bitcast(int, src)) & 0xFFFFFFFF)
+        return u32(close!! + 1 - src)
     }
 
     if c == '<' or c == '>' {
@@ -666,7 +666,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
 
     if c == '/' {
         emitted.* = NO_TOKEN
-        return u32(bitcast(u64, bitcast(int, line_end(p + 2)) - bitcast(int, src)) & 0xFFFFFFFF)
+        return u32(line_end(p + 2) - src)
     }
 
     if c != 0 {
@@ -678,15 +678,15 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
 
 @noinline fn finish_literal(lx: *Lexer, src: [*]u8, base: u64, in_: LiteralState) -> u32 {
     if in_.in_comment != 0 {
-        return u32(bitcast(u64, bitcast(int, line_end(src + base)) - bitcast(int, src)) & 0xFFFFFFFF)
+        return u32(line_end(src + base) - src)
     }
 
-    close := closing_quote(lx, src, src + base + -%u64(1) + -%in_.escaped, '"')
+    close := closing_quote(lx, src, src + base - 1 - in_.escaped, '"')
     if close == nil {
         return 0xFFFFFFFF
     }
 
-    return u32(bitcast(u64, bitcast(int, close!! + 1) - bitcast(int, src)) & 0xFFFFFFFF)
+    return u32(close!! + 1 - src)
 }
 
 @noinline fn intern_cold(names: *Names, s: [*]u8, len: u32, k0: u64, k1: u64) -> u32 {
@@ -699,7 +699,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
     while true {
         stop := u64(simd.top_bits(~is_ident(simd_load64(p))))
         if stop != 0 {
-            return u32(bitcast(u64, bitcast(int, p) - bitcast(int, s)) & 0xFFFFFFFF) + bitcast(u32, i32(bits.trailing_zeros(stop)))
+            return u32(p - s) + bitcast(u32, i32(bits.trailing_zeros(stop)))
         }
         p += 64
     }
@@ -889,11 +889,11 @@ export fn lexer_token_length(src: [*]u8, kind: TokenKind, start: u32) -> u32 {
     }
 
     if kind == .int or kind == .float {
-        return u32(bitcast(u64, bitcast(int, scan_number(p).end) - bitcast(int, p)) & 0xFFFFFFFF)
+        return u32(scan_number(p).end - p)
     }
 
     if kind == .string or kind == .char {
-        return u32(bitcast(u64, bitcast(int, quoted_end(p)) - bitcast(int, p)) & 0xFFFFFFFF)
+        return u32(quoted_end(p) - p)
     }
 
     return u32(kind_len[u8(kind)])

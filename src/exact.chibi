@@ -606,7 +606,7 @@ fn add_digits(m: *Mag, p: [*]u8, base: u32, ndigits: *u32) -> u32 {
     mag_mul_add(m, scale, chunk)
     mag_trim(m)
     ndigits.* = n
-    return u32(bitcast(u64, bitcast(int, q) - bitcast(int, p)) & 0xFFFFFFFF)
+    return u32(q - p)
 }
 
 export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 {
@@ -1159,7 +1159,7 @@ export fn exact_from_float(e: *Exacts, bits_: u64, width: u32) -> u32 {
 
 fn mag_decimal(m: *Mag, end: [*]u8) -> [*]u8 {
     p := end
-    p += -%u64(1)
+    p -= 1
     p[0] = 0
 
     x: Mag = undefined
@@ -1172,7 +1172,7 @@ fn mag_decimal(m: *Mag, end: [*]u8) -> [*]u8 {
         mag_divmod(&q, &r, &x, &chunk)
         v := if r.n != 0 then r.w[0] else 0
         for i in i32(0)..19 {
-            p += -%u64(1)
+            p -= 1
             p[0] = u8(('0' + v % 10) & 255)
             v /= 10
         }
@@ -1181,7 +1181,7 @@ fn mag_decimal(m: *Mag, end: [*]u8) -> [*]u8 {
 
     v := if x.n != 0 then x.w[0] else 0
     while true {
-        p += -%u64(1)
+        p -= 1
         p[0] = u8(('0' + v % 10) & 255)
         v /= 10
         if v == 0 {
@@ -1257,5 +1257,5 @@ export fn exact_print(out: *u8, e: *Exacts, a: u32) {
     }
     _ = fwrite(bitcast(?[*]u8, digits), 1, len - u64(k), out)
     _ = fputc('.', out)
-    _ = fputs(digits + len + -%u64(k), out)
+    _ = fputs(digits + len - k, out)
 }

@@ -7231,7 +7231,7 @@ fn escape_value(s: [*]u8, value: *u32) -> u32 {
     k: u32 = 0
     while true {
         slash := bitcast(?[*]u8, memchr(bitcast(?[*]u8, s + k), '\\', u64(raw - k)))
-        run := if slash != nil then u32(bitcast(u64, bitcast(int, slash) - bitcast(int, s)) & 0xFFFFFFFF) - k else raw - k
+        run := if slash != nil then u32(slash - s) - k else raw - k
         _ = memcpy(bitcast(?[*]u8, to + n), bitcast(?[*]u8, s + k), u64(run))
         n += run
         k += run
