@@ -7086,6 +7086,42 @@ const char POINTER_DIFFERENCES[] =
     "    return int((q - k)[0]) + (q - k - p) * 7 + b\n"
     "}\n";
 
+const char BOOL_NUMBERS[] =
+    "struct Flags { on: bool, count: u8 }\n"
+    "fn below(a: int, b: int) -> bool {\n"
+    "    return a < b\n"
+    "}\n"
+    "fn n0(a: int, b: int) -> int {\n"
+    "    return int(a < b) + int(a == b) * 2 + int(a > b) * 4 + int(true) * 100 + b\n"
+    "}\n"
+    "fn n1(a: int, b: int) -> int {\n"
+    "    n := u8(a < 0) + u8(true)\n"
+    "    n += u8(b & 1 == 0)\n"
+    "    return int(n) * 10 + int(i8(a & 1 != 0)) - int(u64(below(b, 0)))\n"
+    "}\n"
+    "fn n2(a: int, b: int) -> int {\n"
+    "    flags: [3]bool = .[a < 0, b < 0, a == b]\n"
+    "    k: i16 = 0\n"
+    "    for i in 0..3 {\n"
+    "        k += i16(flags[i])\n"
+    "    }\n"
+    "    return int(k) * 100 + int(u32(!flags[0])) * 8\n"
+    "}\n"
+    "fn n3(a: int, b: int) -> int {\n"
+    "    f := Flags.{ .on = a > b, .count = u8(b & 7) }\n"
+    "    return int(f.count) * int(f.on) * 10 + int(uintptr(!f.on)) + int(i8(false)) - int(u64(true))\n"
+    "}\n"
+    "fn n4(a: int, b: int) -> int {\n"
+    "    o: ?bool = nil\n"
+    "    if a > b {\n"
+    "        o = a > 100\n"
+    "    }\n"
+    "    if o != nil {\n"
+    "        return int(o) + 10\n"
+    "    }\n"
+    "    return int(i128(below(a, b)) * 3) + int(u16(a == b))\n"
+    "}\n";
+
 const char WIDE_ERRORS[] =
     "struct EwBox { e: ErWide, n: int }\n"
     "\n"
@@ -7204,6 +7240,7 @@ const char *const BACKEND_PROGRAMS[] = {
     ENUM_TABLES,
     EXTREMES,
     POINTER_DIFFERENCES,
+    BOOL_NUMBERS,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];

@@ -37,6 +37,8 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "globals_too_large", "globals can't take more than 2 GB in all" },
     .{ "does_not_fit", "%v does not fit in `%U`" },
     .{ "mismatch", "`%T` and `%U` don't mix without a conversion" },
+    .{ "bool_to_float", "a `bool` converts to an integer, as in `u8(b)`, not to `%U`" },
+    .{ "bool_from_number", "a number becomes a `bool` through a comparison, as in `x != 0`" },
     .{ "bitcast_untyped", "`bitcast` needs a typed value, as in `u64(1)`" },
     .{ "bitcast_slice", "`bitcast` can't change a slice, because its length would need rescaling" },
     .{ "bitcast_type", "`bitcast` changes numbers, pointers and 16-byte and 64-byte arrays of integers, not `%U`" },

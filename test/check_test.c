@@ -850,6 +850,21 @@ static const Case ERRORS[] = {
       "a:7:12: `untyped integer` and `[*]int` don't mix without a conversion\n"
       "struct Z {}\n"
       "fn f(p: [*]int, q: [*]u8, o: ?[*]int, z: [*]Z) -> void\n" },
+    { "fn f(x: int, b: bool, y: f32) -> u8 {\n"
+      "    a := f32(b)\n"
+      "    c := bool(x)\n"
+      "    d := bool(1)\n"
+      "    e := bool(y)\n"
+      "    g: u8 = b\n"
+      "    return b\n"
+      "}\n",
+      "a:2:14: a `bool` converts to an integer, as in `u8(b)`, not to `f32`\n"
+      "a:3:15: a number becomes a `bool` through a comparison, as in `x != 0`\n"
+      "a:4:15: a number becomes a `bool` through a comparison, as in `x != 0`\n"
+      "a:5:15: a number becomes a `bool` through a comparison, as in `x != 0`\n"
+      "a:6:13: `bool` and `u8` don't mix without a conversion\n"
+      "a:7:12: `bool` and `u8` don't mix without a conversion\n"
+      "fn f(x: int, b: bool, y: f32) -> u8\n" },
     { "import \"std/bits\"\n"
       "struct S { a: int }\n"
       "enum Color { red }\n"
@@ -4634,6 +4649,25 @@ static const Case ERRORS[] = {
 };
 
 static const Case BODIES[] = {
+    { "fn f(a: int, b: bool) -> int {\n"
+      "    n := u8(a < 0) + u8(true)\n"
+      "    return int(b) * 3 + int(n) + i8(false)\n"
+      "}\n",
+      "fn f(a: int, b: bool) -> int\n"
+      "    slots: a: int, b: bool, n: u8\n"
+      "    %0 = load int a\n"
+      "    %1 = lt int %0, 0\n"
+      "    %2 = convert u8 %1\n"
+      "    %3 = add u8 %2, 1\n"
+      "    store u8 n, %3\n"
+      "    %5 = load bool b\n"
+      "    %6 = convert int %5\n"
+      "    %7 = mul int %6, 3\n"
+      "    %8 = load u8 n\n"
+      "    %9 = convert int %8\n"
+      "    %10 = add int %7, %9\n"
+      "    %11 = add int %10, 0\n"
+      "    ret int %11\n" },
     { "struct Trio { a: u32, b: u32, c: u32 }\n"
       "fn f(p: [*]Trio, n: u8, q: [*]Trio) -> int {\n"
       "    r := p - n\n"

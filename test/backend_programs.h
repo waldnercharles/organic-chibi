@@ -50,6 +50,7 @@ extern const char ERROR_UNIONS[];
 extern const char ENUM_TABLES[];
 extern const char EXTREMES[];
 extern const char POINTER_DIFFERENCES[];
+extern const char BOOL_NUMBERS[];
 extern const char WIDE_ERRORS[];
 
 enum

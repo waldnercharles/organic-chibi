@@ -2190,6 +2190,51 @@ TEST_CASE(pointer_differences)
     return true;
 }
 
+TEST_CASE(bool_numbers)
+{
+    Program p;
+    REQUIRE(build(&p, BOOL_NUMBERS));
+    catch_traps();
+    int64_t got = 0;
+    REQUIRE(call_i2((I2 *)fn(&p, "n0"), 2, 5, &got) == 0 && got == 106);
+    REQUIRE(call_i2((I2 *)fn(&p, "n0"), 5, 5, &got) == 0 && got == 107);
+    REQUIRE(call_i2((I2 *)fn(&p, "n1"), -3, 4, &got) == 0 && got == 31);
+    REQUIRE(call_i2((I2 *)fn(&p, "n1"), 2, -1, &got) == 0 && got == 9);
+    REQUIRE(call_i2((I2 *)fn(&p, "n2"), -1, -1, &got) == 0 && got == 300);
+    REQUIRE(call_i2((I2 *)fn(&p, "n2"), 3, 5, &got) == 0 && got == 8);
+    REQUIRE(call_i2((I2 *)fn(&p, "n3"), 4, 2, &got) == 0 && got == 19);
+    REQUIRE(call_i2((I2 *)fn(&p, "n3"), 1, 5, &got) == 0 && got == 0);
+    REQUIRE(call_i2((I2 *)fn(&p, "n4"), 200, 5, &got) == 0 && got == 11);
+    REQUIRE(call_i2((I2 *)fn(&p, "n4"), 50, 5, &got) == 0 && got == 10);
+    REQUIRE(call_i2((I2 *)fn(&p, "n4"), 1, 5, &got) == 0 && got == 3);
+    REQUIRE(call_i2((I2 *)fn(&p, "n4"), 5, 5, &got) == 0 && got == 1);
+
+    IrReference ref;
+    ir_reference_init(&ref, &p.c);
+    static const int64_t bs[] = { -1, 0, 5 };
+    for (int f = 0; f <= 4; f++) {
+        char name[8];
+        snprintf(name, sizeof name, "n%d", f);
+        u32 decl = decl_named(&p, name);
+        I2 *native = (I2 *)native_entry(&p.n, decl);
+        for (size_t k = 0; k < sizeof EDGES_64 / sizeof EDGES_64[0]; k++) {
+            for (int j = 0; j < 3; j++) {
+                u64 slots[2] = { (u64)EDGES_64[k], (u64)bs[j] };
+                u64 want = 0;
+                int want_trap = ir_reference_run(&ref, decl, slots, &want);
+                int got_trap = call_i2(native, EDGES_64[k], bs[j], &got);
+                if (want_trap != got_trap || (!want_trap && (int64_t)want != got)) {
+                    fprintf(stderr, "bool_numbers: %s(%lld, %lld): reference %lld (trap %d), native %lld (trap %d)\n", name, (long long)EDGES_64[k], (long long)bs[j], (long long)want, want_trap, (long long)got, got_trap);
+                    REQUIRE(false);
+                }
+            }
+        }
+    }
+    ir_reference_free(&ref);
+    release_program(&p);
+    return true;
+}
+
 TEST_CASE(store_while_loaded)
 {
     Program p;
@@ -7288,6 +7333,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(enum_tables);
     RUN_TEST_CASE(extreme_constants);
     RUN_TEST_CASE(pointer_differences);
+    RUN_TEST_CASE(bool_numbers);
 }
 
 #else

@@ -2834,7 +2834,16 @@ fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, bits_: u32) -> Operand {
 
 @noinline fn refuse_cast(c: *Checker, file: u32, token: u32, o: Operand, to: u32) {
     from := if is_place(o) then place_type(c, o) else o.type
-    diag: DiagnosticKind = if check_is_vector(c, from) or lane_vector(c, from) != 0 or lane_vector(c, to) != 0 then DiagnosticKind.unsupported else if !is_value_type(o.type) then DiagnosticKind.not_value else DiagnosticKind.mismatch
+    diag := DiagnosticKind.mismatch
+    if check_is_vector(c, from) or lane_vector(c, from) != 0 or lane_vector(c, to) != 0 {
+        diag = .unsupported
+    } else if !is_value_type(o.type) {
+        diag = .not_value
+    } else if o.type == TYPE_ID_BOOL and check_is_float(c, to) {
+        diag = .bool_to_float
+    } else if to == TYPE_ID_BOOL and is_number(c, o.type) {
+        diag = .bool_from_number
+    }
     report(c, file, token, diag, o.type, to)
 }
 
@@ -2872,6 +2881,9 @@ fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, bits_: u32) -> Operand {
     }
     if to_int and is_value_type(o.type) and t.kinds[o.type] == TYPE_ENUM {
         return from_enum(c, file, token, o, to)
+    }
+    if to_int and o.type == TYPE_ID_BOOL {
+        return if is_constant(o) then Operand.{ .type = to, .ref = value_of(o) } else emit_value(c, .convert, to, value_of(o), 0)
     }
     if !is_value_type(o.type) or !is_number(c, o.type) or !to_int and to_kind != TYPE_FLOAT {
         if is_flagged(c, o) {
