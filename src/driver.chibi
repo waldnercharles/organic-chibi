@@ -22,15 +22,19 @@ struct Program {
 
 const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n       chibi tokens file.chibi\n"
 
-fn cannot_read(err: *u8, fd: i32, path: [*]u8, msg: [*]u8) -> ?[*]u8 {
-    _ = fprintf(err, "chibi: %s: %s\n", path, msg)
+fn cannot_read(err: *Writer, fd: i32, path: [*]u8, msg: [*]u8) -> ?[*]u8 {
+    write(err, "chibi: ")
+    write_cstring(err, path)
+    write(err, ": ")
+    write_cstring(err, msg)
+    write(err, "\n")
     if fd >= 0 {
         _ = close(fd)
     }
     return nil
 }
 
-fn read_source(err: *u8, arena: *Arena, path: [*]u8, out_len: *u64) -> ?[*]u8 {
+fn read_source(err: *Writer, arena: *Arena, path: [*]u8, out_len: *u64) -> ?[*]u8 {
     fd := open(path, 0 | 0)
     end := if fd < 0 then -1 else lseek(fd, 0, 2)
     if end < 0 or lseek(fd, 0, 0) != 0 {
@@ -60,7 +64,7 @@ fn read_source(err: *u8, arena: *Arena, path: [*]u8, out_len: *u64) -> ?[*]u8 {
     return src
 }
 
-fn dump_tokens(out: *u8, err: *u8, path: [*]u8) -> i32 {
+fn dump_tokens(out: *Writer, err: *Writer, path: [*]u8) -> i32 {
     arena := Arena.{}
     len: u64 = undefined
     src := read_source(err, &arena, path, &len)
@@ -74,15 +78,15 @@ fn dump_tokens(out: *u8, err: *u8, path: [*]u8) -> i32 {
     lexer_init(&lx, &arena, len)
     ntok := lexer_tokenize(&lx, src!!, tokens)
     if ntok == 0 {
-        lexer_print_error(err, &lx, path, src!!)
+        write_lexer_error(err, &lx, path, src!!)
     } else {
-        lexer_dump(out, src!!, tokens, ntok - 1)
+        write_tokens(out, src!!, tokens, ntok - 1)
     }
     arena_free(&arena)
     return i32(ntok == 0)
 }
 
-fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: bool) -> bool {
+fn parse_options(err: *Writer, o: *Options, argc: i32, argv: [*][*]u8, executable: bool) -> bool {
     o.* = Options.{
         .files = bitcast([*][*]u8, malloc(bitcast(u64, int(argc)) * sizeof(*u8))!!),
     }
@@ -91,7 +95,7 @@ fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: b
         while i < argc {
             if strcmp(argv[i], "-o") == 0 {
                 if i + 1 == argc {
-                    _ = fputs("chibi: -o needs a file name\n", err)
+                    write(err, "chibi: -o needs a file name\n")
                     return false
                 }
                 i += 1
@@ -102,7 +106,7 @@ fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: b
                 o.layouts = true
             } else if strcmp(argv[i], "--target") == 0 {
                 if i + 1 == argc {
-                    _ = fputs("chibi: --target needs a target, such as arm64-linux\n", err)
+                    write(err, "chibi: --target needs a target, such as arm64-linux\n")
                     return false
                 }
                 i += 1
@@ -112,7 +116,10 @@ fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: b
                 o.ncc_args = bitcast(u32, argc - i - 1)
                 break
             } else if argv[i][0] == '-' {
-                _ = fprintf(err, "chibi: unknown option %s\n%s", argv[i], USAGE)
+                write(err, "chibi: unknown option ")
+                write_cstring(err, argv[i])
+                write(err, "\n")
+                write_cstring(err, USAGE)
                 return false
             } else {
                 o.files[o.nfiles] = argv[i]
@@ -122,7 +129,7 @@ fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: b
         }
     }
     if o.nfiles == 0 {
-        _ = fputs(USAGE, err)
+        write_cstring(err, USAGE)
         return false
     }
     if !executable or o.output != nil {
@@ -133,7 +140,7 @@ fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: b
     base := if slash != nil then slash!! + 1 else o.files[0]
     n := strlen(base)
     if n <= 6 or strcmp(base + (n - 6), ".chibi") != 0 {
-        _ = fputs("chibi: name the program with -o\n", err)
+        write(err, "chibi: name the program with -o\n")
         return false
     }
     o.named = bitcast(?[*]u8, malloc(n - 5))
@@ -143,16 +150,18 @@ fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: b
     return true
 }
 
-fn set_target(err: *u8, c: *Checker, text: ?[*]u8) -> bool {
+fn set_target(err: *Writer, c: *Checker, text: ?[*]u8) -> bool {
     dash := strchr(text, '-')
     if dash != nil and check_target(c, TARGET_ARCH, text, u32(dash - text!!)) and check_target(c, TARGET_OS, dash!! + 1, u32(strlen(dash!! + 1) & 0xFFFFFFFF)) {
         return true
     }
-    _ = fprintf(err, "chibi: unknown target %s; a target is an arch and an OS, such as arm64-linux\n", text)
+    write(err, "chibi: unknown target ")
+    write_cstring(err, text!!)
+    write(err, "; a target is an arch and an OS, such as arm64-linux\n")
     return false
 }
 
-fn check_program(err: *u8, p: *Program, paths: [*][*]u8, n: u32) -> bool {
+fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
     srcs := bitcast([*][*]u8, arena_alloc(&p.arena, u64(n) * sizeof(*u8), alignof(*u8)))
     lens := bitcast([*]u64, arena_alloc(&p.arena, u64(n) * sizeof(u64), alignof(u64)))
     total: u64 = 0
@@ -171,7 +180,7 @@ fn check_program(err: *u8, p: *Program, paths: [*][*]u8, n: u32) -> bool {
         tokens := lexer_alloc_tokens(&p.arena, lens[i])
         ntokens := lexer_tokenize(&p.lx, srcs[i], tokens)
         if ntokens == 0 {
-            lexer_print_error(err, &p.lx, paths[i], srcs[i])
+            write_lexer_error(err, &p.lx, paths[i], srcs[i])
             return false
         }
 
@@ -179,7 +188,7 @@ fn check_program(err: *u8, p: *Program, paths: [*][*]u8, n: u32) -> bool {
         parser: Parser = undefined
         count := parser_parse(&parser, tokens, ntokens, nodes)
         if count < 0 {
-            parser_print_error(err, &parser, paths[i], srcs[i])
+            write_parser_error(err, &parser, paths[i], srcs[i])
             return false
         }
         p.files[i] = ParsedFile.{
@@ -201,13 +210,13 @@ fn check_program(err: *u8, p: *Program, paths: [*][*]u8, n: u32) -> bool {
     }
     check_package(&p.c)
     if p.c.ndiags != 0 {
-        check_print_diagnostics(err, &p.c)
+        write_diagnostics(err, &p.c)
         return false
     }
     return true
 }
 
-fn has_main(err: *u8, p: *Program) -> bool {
+fn has_main(err: *Writer, p: *Program) -> bool {
     c := &p.c
     {
         d: u32 = 1
@@ -223,89 +232,114 @@ fn has_main(err: *u8, p: *Program) -> bool {
 
                 f := &p.files[c.decls.files[d]]
                 pos := f.tokens.starts[f.nodes.tokens[c.decls.roots[d]]]
-                print_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
+                write_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
                 return false
             }
             d += 1
         }
     }
-    _ = fprintf(err, "chibi: the program has no code at the top level of %s and no `export fn main`\n", p.files[0].path)
+    write(err, "chibi: the program has no code at the top level of ")
+    write_cstring(err, p.files[0].path)
+    write(err, " and no `export fn main`\n")
     return false
 }
 
-fn put_program(out: *u8, c: *Checker) -> void {
-    c_source_prelude(out)
-    c_source_runtime(out)
-    _ = c_source_package(out, c, "p_")
+fn put_program(out: *Writer, c: *Checker) -> void {
+    write_c_prelude(out)
+    write_c_runtime(out)
+    _ = write_c_package(out, c, "p_")
 }
 
-fn put_quoted(out: ?*u8, s_in: ?[*]u8) {
+fn put_quoted(out: *Writer, s_in: ?[*]u8) {
     s := s_in
-    _ = fputs(" '", out)
+    write(out, " '")
     while s!![0] != 0 {
         if s!![0] == '\'' {
-            _ = fputs("'\\''", out)
+            write(out, "'\\''")
         } else {
-            _ = fputc(i32(s!![0]), out)
+            write_byte(out, s!![0])
         }
         s = s!! + 1
     }
-    _ = fputc('\'', out)
+    write_byte(out, '\'')
 }
 
-fn build_program(err: *u8, c: *Checker, o: *Options) -> bool {
+fn build_program(err: *Writer, c: *Checker, o: *Options) -> bool {
     command: ?*u8 = nil
     size: u64 = 0
-    m := open_memstream(bitcast(?*?*u8, &command), &size)
+    stream := open_memstream(bitcast(?*?*u8, &command), &size)
+    m: Writer = undefined
+    writer_init(&m, stream!!)
     cc := getenv("CC")
-    _ = fprintf(m, "%s -std=c11 -O2 -w -o", if cc != nil and cc!!.* != 0 then bitcast(?[*]u8, cc)!! else "cc")
-    put_quoted(m, o.output)
-    _ = fputs(" -x c - -x none", m)
+    write_cstring(&m, if cc != nil and cc!!.* != 0 then bitcast(?[*]u8, cc)!! else "cc")
+    write(&m, " -std=c11 -O2 -w -o")
+    put_quoted(&m, o.output)
+    write(&m, " -x c - -x none")
     {
         i: u32 = 0
         while i < o.ncc_args {
-            put_quoted(m, o.cc_args!![i])
+            put_quoted(&m, o.cc_args!![i])
             i += 1
         }
     }
-    _ = fclose(m)
+    flush(&m)
+    _ = fclose(stream)
 
     on_pipe := signal(13, bitcast(?extern fn(i32), int(1)))
+    flush(err)
     pipe := popen(command, "w")
     status: i32 = -1
     if pipe != nil {
-        put_program(pipe!!, c)
+        p: Writer = undefined
+        writer_init(&p, pipe!!)
+        put_program(&p, c)
+        flush(&p)
         status = pclose(pipe)
     }
     _ = signal(13, on_pipe)
 
     if status != 0 {
-        _ = fprintf(err, "chibi: the C compiler failed: %s\n", command)
+        write(err, "chibi: the C compiler failed: ")
+        write_cstring(err, bitcast([*]u8, command!!))
+        write(err, "\n")
     }
     free(bitcast(?[*]u8, command))
     return status == 0
 }
 
-fn write_c(out: *u8, err: *u8, c: *Checker, o: *Options) -> bool {
-    f := if o.output != nil then fopen(o.output, "w") else out
-    if f == nil {
-        _ = fprintf(err, "chibi: %s: cannot create\n", o.output)
+fn write_c(out: *Writer, err: *Writer, c: *Checker, o: *Options) -> bool {
+    f := if o.output != nil then fopen(o.output, "w") else nil
+    if o.output != nil and f == nil {
+        write(err, "chibi: ")
+        write_cstring(err, o.output!!)
+        write(err, ": cannot create\n")
         return false
     }
 
-    if o.layouts {
-        c_source_layouts(f!!, c)
-    } else {
-        put_program(f!!, c)
+    file: Writer = undefined
+    w := out
+    if f != nil {
+        writer_init(&file, f!!)
+        w = &file
     }
-    if o.output != nil and fclose(f) != 0 {
-        _ = fprintf(err, "chibi: %s: cannot write\n", o.output)
-        return false
+    if o.layouts {
+        write_c_layouts(w, c)
+    } else {
+        put_program(w, c)
+    }
+    if f != nil {
+        flush(w)
+        if fclose(f) != 0 {
+            write(err, "chibi: ")
+            write_cstring(err, o.output!!)
+            write(err, ": cannot write\n")
+            return false
+        }
     }
     return true
 }
 
-fn compile_program(out: *u8, err: *u8, argc: i32, argv: [*][*]u8, executable: bool) -> i32 {
+fn compile_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, executable: bool) -> i32 {
     o: Options = undefined
     p: Program = undefined
     p.arena = Arena.{}
@@ -317,7 +351,9 @@ fn compile_program(out: *u8, err: *u8, argc: i32, argv: [*][*]u8, executable: bo
 
     unsupported: ?[*]u8 = if ok then c_source_unsupported(&p.c) else nil
     if unsupported != nil {
-        _ = fprintf(err, "chibi: %s\n", unsupported)
+        write(err, "chibi: ")
+        write_cstring(err, unsupported)
+        write(err, "\n")
         ok = false
     }
     ok = ok and (!executable or has_main(err, &p))
@@ -332,7 +368,18 @@ fn compile_program(out: *u8, err: *u8, argc: i32, argv: [*][*]u8, executable: bo
     return i32(!ok)
 }
 
-export fn driver_run(out: *u8, err: *u8, argc: i32, argv: [*][*]u8) -> i32 {
+export fn driver_run(out_file: *u8, err_file: *u8, argc: i32, argv: [*][*]u8) -> i32 {
+    out: Writer = undefined
+    writer_init(&out, out_file)
+    err: Writer = undefined
+    writer_init(&err, err_file)
+    status := run(&out, &err, argc, argv)
+    flush(&out)
+    flush(&err)
+    return status
+}
+
+fn run(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
     command: [*]u8 = if argc > 1 then argv[1] else ""
     if argc == 3 and strcmp(command, "tokens") == 0 {
         return dump_tokens(out, err, argv[2])
@@ -340,6 +387,6 @@ export fn driver_run(out: *u8, err: *u8, argc: i32, argv: [*][*]u8) -> i32 {
     if strcmp(command, "build") == 0 or strcmp(command, "c") == 0 {
         return compile_program(out, err, argc, argv, command[0] == 'b')
     }
-    _ = fputs(USAGE, err)
+    write_cstring(err, USAGE)
     return 1
 }

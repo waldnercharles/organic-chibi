@@ -1191,10 +1191,10 @@ fn mag_decimal(m: *Mag, end: [*]u8) -> [*]u8 {
     return p
 }
 
-export fn exact_print(out: *u8, e: *Exacts, a: u32) {
+fn write_exact(out: *Writer, e: *Exacts, a: u32) {
     x := e.values[a]
     if !x.big {
-        _ = fprintf(out, "%lld", x.small)
+        write_int(out, x.small)
         return
     }
 
@@ -1204,9 +1204,9 @@ export fn exact_print(out: *u8, e: *Exacts, a: u32) {
     den: Mag = undefined
     negative: bool = undefined
     load(e, a, &num, &den, &negative)
-    _ = fputs(if negative then "-" else "", out)
+    write_cstring(out, if negative then "-" else "")
     if x.den == 0 {
-        _ = fputs(mag_decimal(&num, end), out)
+        write_cstring(out, mag_decimal(&num, end))
         return
     }
 
@@ -1229,9 +1229,9 @@ export fn exact_print(out: *u8, e: *Exacts, a: u32) {
 
     k := if twos > fives then twos else fives
     if !mag_is_one(&odd) or k > 60 {
-        _ = fputs(mag_decimal(&num, end), out)
-        _ = fputc('/', out)
-        _ = fputs(mag_decimal(&den, end), out)
+        write_cstring(out, mag_decimal(&num, end))
+        write_byte(out, '/')
+        write_cstring(out, mag_decimal(&den, end))
         return
     }
 
@@ -1244,18 +1244,25 @@ export fn exact_print(out: *u8, e: *Exacts, a: u32) {
     digits := mag_decimal(&q, end)
     len := strlen(digits)
     if len <= u64(k) {
-        _ = fputs("0.", out)
+        write(out, "0.")
         {
             i := len
             while i < u64(k) {
-                _ = fputc('0', out)
+                write_byte(out, '0')
                 i += 1
             }
         }
-        _ = fputs(digits, out)
+        write_cstring(out, digits)
         return
     }
-    _ = fwrite(bitcast(?[*]u8, digits), 1, len - u64(k), out)
-    _ = fputc('.', out)
-    _ = fputs(digits + len - k, out)
+    write_bytes(out, bitcast([*]u8, digits), len - u64(k))
+    write_byte(out, '.')
+    write_cstring(out, digits + len - k)
+}
+
+export fn exact_print(file: *u8, e: *Exacts, a: u32) {
+    out: Writer = undefined
+    writer_init(&out, file)
+    write_exact(&out, e, a)
+    flush(&out)
 }

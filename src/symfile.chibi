@@ -999,15 +999,24 @@ export fn symfile_write_perf_map(s: *Symfile, c: *Checker, code: ?[*]u8) -> bool
     if f == nil {
         return false
     }
+    w: Writer = undefined
+    writer_init(&w, f!!)
     {
         k: u32 = 0
         while k < s.nsymbols {
             sym := &s.symbols!![k]
             n := names_get(c.names, c.decls.names[sym.decl])
-            _ = fprintf(f, "%llx %x %.*s%s\n", bitcast(u64, code!! + sym.low), sym.high - sym.low, bitcast(i32, n.len), n.text, if sym.flags & SYMBOL_ADAPTER != 0 then [*]u8(".adapter") else "")
+            write_hex(&w, u64(bitcast(u64, code!! + sym.low)))
+            write(&w, " ")
+            write_hex(&w, u64(sym.high - sym.low))
+            write(&w, " ")
+            write_bytes(&w, n.text, u64(n.len))
+            write_cstring(&w, if sym.flags & SYMBOL_ADAPTER != 0 then [*]u8(".adapter") else "")
+            write(&w, "\n")
             k += 1
         }
     }
+    flush(&w)
     return fclose(f) == 0
 }
 

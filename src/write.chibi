@@ -1,0 +1,92 @@
+const WRITER_BYTES := 65536
+
+struct Writer {
+    file: *u8,
+    len: u32,
+    bytes: [WRITER_BYTES]u8 = undefined,
+}
+
+fn writer_init(w: *Writer, file: *u8) {
+    w.file = file
+    w.len = 0
+}
+
+fn flush(w: *Writer) {
+    if w.len != 0 {
+        _ = fwrite(w.bytes[0..].ptr, 1, u64(w.len), w.file)
+        w.len = 0
+    }
+}
+
+fn write_bytes(w: *Writer, p: [*]u8, n: u64) {
+    if u64(w.len) + n > WRITER_BYTES {
+        flush(w)
+        if n > WRITER_BYTES {
+            _ = fwrite(p, 1, n, w.file)
+            return
+        }
+    }
+    _ = memcpy(w.bytes[w.len..].ptr, p, n)
+    w.len += u32(n)
+}
+
+fn write(w: *Writer, s: string) {
+    write_bytes(w, s.ptr, u64(s.len))
+}
+
+fn write_cstring(w: *Writer, s: [*]u8) {
+    write_bytes(w, s, strlen(s))
+}
+
+fn write_byte(w: *Writer, b: u8) {
+    if w.len == WRITER_BYTES {
+        flush(w)
+    }
+    w.bytes[w.len] = b
+    w.len += 1
+}
+
+fn write_digits(w: *Writer, n: u64, base: u64, width: u32, letters: u8) {
+    digits: [64]u8 = undefined
+    at: u32 = 64
+    v := n
+    while true {
+        at -= 1
+        d := u8(v % base)
+        digits[at] = if d < 10 then '0' + d else letters + d - 10
+        v /= base
+        if v == 0 and 64 - at >= width {
+            break
+        }
+    }
+    write(w, digits[at..])
+}
+
+fn write_u64(w: *Writer, n: u64) {
+    write_digits(w, n, 10, 1, 'A')
+}
+
+fn write_int(w: *Writer, n: int) {
+    if n < 0 {
+        write_byte(w, '-')
+        write_digits(w, 0 -% bitcast(u64, n), 10, 1, 'A')
+        return
+    }
+    write_digits(w, u64(n), 10, 1, 'A')
+}
+
+fn write_hex(w: *Writer, n: u64) {
+    write_digits(w, n, 16, 1, 'a')
+}
+
+fn write_hex_float(w: *Writer, d: f64) {
+    text: [64]u8 = undefined
+    n := snprintf(text[0..].ptr, 64, "%a", d)
+    write_bytes(w, text[0..].ptr, u64(n))
+}
+
+fn write_spaces(w: *Writer, n: u64) {
+    for _ in 0..n {
+        write_byte(w, ' ')
+    }
+}

@@ -1277,6 +1277,10 @@ fn check_emit(c: *Checker, kind: IrKind, type: u32, a: u32, b: u32) -> u32 {
     return i - c.body.first
 }
 
+fn emit(c: *Checker, kind: IrKind, type: u32, a: u32, b: u32) {
+    _ = check_emit(c, kind, type, a, b)
+}
+
 fn emit_value(c: *Checker, kind: IrKind, type: u32, a: u32, b: u32) -> Operand {
     return Operand.{ .type = type, .ref = REF_VALUE | check_emit(c, kind, type, a, b) }
 }
@@ -1494,7 +1498,7 @@ fn copy_place(c: *Checker, to: Operand, from: Operand) {
     type := place_type(c, to)
     dst := place_address(c, to)
     src := place_address(c, from)
-    _ = check_emit(c, .copy, type, dst, src)
+    emit(c, .copy, type, dst, src)
 }
 
 fn load_local(c: *Checker, slot: u32) -> Operand {
@@ -1705,7 +1709,7 @@ fn check_store_local(c: *Checker, slot: u32, v: Operand) {
     type := slot_at(c, slot).type
     if type != TYPE_ID_NONE and v.type != TYPE_ID_NONE {
         weigh(c, slot)
-        _ = check_emit(c, .store, type, slot, operand_ir(c, v))
+        emit(c, .store, type, slot, operand_ir(c, v))
     }
 }
 
@@ -1717,30 +1721,30 @@ fn check_store_local(c: *Checker, slot: u32, v: Operand) {
 
     p := pair_of(c, v)
     weigh(c, slot)
-    _ = check_emit(c, .store, type, slot, p.first)
+    emit(c, .store, type, slot, p.first)
     weigh(c, slot + 1)
-    _ = check_emit(c, .store, second_type(c, type), slot + 1, p.second)
+    emit(c, .store, second_type(c, type), slot + 1, p.second)
 }
 
 fn check_store_at(c: *Checker, type: u32, address: u32, v: Operand) {
     if is_place(v) {
-        _ = check_emit(c, .copy, type, address, place_address(c, v))
+        emit(c, .copy, type, address, place_address(c, v))
     } else if check_is_pair(c, v) {
         p := pair_of(c, v)
         words: [2]u32 = .[p.first, p.second]
         _ = emit_extra(c, .store_pair, type, address, words[0..].ptr, 2)
     } else {
-        _ = check_emit(c, .store_at, type, address, operand_ir(c, v))
+        emit(c, .store_at, type, address, operand_ir(c, v))
     }
 }
 
 fn drop_pair(c: *Checker, v: Operand) {
     p := pair_of(c, v)
     if p.first & IR_CONST == 0 {
-        _ = check_emit(c, .drop, 0, p.first, 0)
+        emit(c, .drop, 0, p.first, 0)
     }
     if p.second & IR_CONST == 0 {
-        _ = check_emit(c, .drop, 0, p.second, 0)
+        emit(c, .drop, 0, p.second, 0)
     }
 }
 
@@ -1761,7 +1765,7 @@ fn drop_branch(c: *Checker, v: Operand) {
     if check_is_pair(c, v) {
         drop_pair(c, v)
     } else if !is_constant(v) and !is_place(v) {
-        _ = check_emit(c, .drop, 0, value_of(v), 0)
+        emit(c, .drop, 0, value_of(v), 0)
     }
 }
 
@@ -2447,7 +2451,7 @@ fn fill_block(c: *Checker, block: u32, slot: u32, kind: IrKind, b: u32, type: u3
         return poison
     }
     place := Operand.{ .type = OPERAND_LOCAL, .ref = add_slot(c, 0, type, c.decls.roots[c.body.decl]) }
-    _ = check_emit(c, .store_at, v.type, place_address(c, place), operand_ir(c, v))
+    emit(c, .store_at, v.type, place_address(c, place), operand_ir(c, v))
     return place
 }
 
@@ -3578,7 +3582,7 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
     }
     p := pair_of(c, o)
     if p.first & IR_CONST == 0 {
-        _ = check_emit(c, .drop, 0, p.first, 0)
+        emit(c, .drop, 0, p.first, 0)
     }
     if p.second & IR_CONST != 0 {
         present := const_bits(c, p.second) != 0
@@ -4763,9 +4767,9 @@ fn may_change(c: *Checker, o: Operand) -> bool {
                 break next176
             }
             u.block = check_emit(c, .nop, 0, 0, 0)
-            _ = check_emit(c, .nop, 0, 0, 0)
-            _ = check_emit(c, .nop, 0, 0, 0)
-            _ = check_emit(c, .nop, 0, 0, 0)
+            emit(c, .nop, 0, 0, 0)
+            emit(c, .nop, 0, 0, 0)
+            emit(c, .nop, 0, 0, 0)
             u.writes = writes
         }
         k += 1
@@ -5186,7 +5190,7 @@ fn many_argument(c: *Checker, file: u32, name: u32, m: u32) -> bool {
     }
 
     p := operand_ir(c, c.stack[first_arg])
-    _ = check_emit(c, .store_at, v.type, p, operand_ir(c, v))
+    emit(c, .store_at, v.type, p, operand_ir(c, v))
     return Operand.{ .type = TYPE_ID_VOID, .ref = 0 }
 }
 
@@ -5213,7 +5217,7 @@ fn many_argument(c: *Checker, file: u32, name: u32, m: u32) -> bool {
         return poison
     }
 
-    _ = check_emit(c, .prefetch, TYPE_ID_VOID, operand_ir(c, p), 0)
+    emit(c, .prefetch, TYPE_ID_VOID, operand_ir(c, p), 0)
     return Operand.{ .type = TYPE_ID_VOID, .ref = 0 }
 }
 
@@ -5510,9 +5514,9 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: u32) -> u32 {
     a = check_convert(c, file, a_token, a, TYPE_ID_BOOL)
     kind: IrKind = if c.release_fast then IrKind.assume else IrKind.assert
     if !is_constant(a) {
-        _ = check_emit(c, kind, 0, value_of(a), 0)
+        emit(c, kind, 0, value_of(a), 0)
     } else if exact_sign(&c.exacts, value_of(a)) == 0 {
-        _ = check_emit(c, kind, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
+        emit(c, kind, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
     }
     return Operand.{ .type = TYPE_ID_VOID, .ref = 0 }
 }
@@ -5765,12 +5769,12 @@ fn logical_left(c: *Checker, file: u32, token: u32, kind: NodeKind) {
             decides := (exact_sign(&c.exacts, value_of(a)) == 0) == (kind == .and_left)
             mode = if decides then SHORT_SKIP else SHORT_PASS
             if decides {
-                _ = check_emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
+                emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
             }
         } else {
-            _ = check_emit(c, .if, TYPE_ID_BOOL, value_of(a), 0)
+            emit(c, .if, TYPE_ID_BOOL, value_of(a), 0)
             if kind == .or_left {
-                _ = check_emit(c, .else, TYPE_ID_BOOL, ir_const(c, TYPE_ID_BOOL, 1), 0)
+                emit(c, .else, TYPE_ID_BOOL, ir_const(c, TYPE_ID_BOOL, 1), 0)
             }
             mode = if c.body.narrows then narrow_left(c, kind, a) else SHORT_VALUE
             c.stack[c.sp - 1] = Operand.{ .type = OPERAND_STMT, .ref = 0 }
@@ -5793,9 +5797,9 @@ fn logical(c: *Checker, file: u32, kind: NodeKind) -> Operand {
     }
     if mode == SHORT_SKIP {
         if b.type != TYPE_ID_NONE and !is_constant(b) {
-            _ = check_emit(c, .drop, 0, value_of(b), 0)
+            emit(c, .drop, 0, value_of(b), 0)
         }
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         return a
     }
     if mode == SHORT_FOLD {
@@ -5812,7 +5816,7 @@ fn logical(c: *Checker, file: u32, kind: NodeKind) -> Operand {
 
     v := if b.type == TYPE_ID_BOOL then operand_ir(c, b) else ir_const(c, TYPE_ID_BOOL, 0)
     if kind == .and {
-        _ = check_emit(c, .else, TYPE_ID_BOOL, v, 0)
+        emit(c, .else, TYPE_ID_BOOL, v, 0)
         v = ir_const(c, TYPE_ID_BOOL, 0)
     }
     r := emit_value(c, .end, TYPE_ID_BOOL, v, 0)
@@ -5832,7 +5836,7 @@ fn logical(c: *Checker, file: u32, kind: NodeKind) -> Operand {
     }
     p := pair_of(c, o)
     if p.second & IR_CONST == 0 {
-        _ = check_emit(c, .drop, 0, check_emit(c, .check_nil, TYPE_ID_BOOL, p.second, 0), 0)
+        emit(c, .drop, 0, check_emit(c, .check_nil, TYPE_ID_BOOL, p.second, 0), 0)
     } else if const_bits(c, p.second) == 0 {
         report(c, file, token, .always_nil, 0, 0)
         return poison
@@ -5877,14 +5881,14 @@ fn logical(c: *Checker, file: u32, kind: NodeKind) -> Operand {
     inner := c.types.arg0[a.type]
     if p.second & IR_CONST == 0 {
         at := check_emit(c, .if, inner, p.second, 0)
-        _ = check_emit(c, .else, inner, p.first, 0)
+        emit(c, .else, inner, p.first, 0)
         c.stack[c.sp - 1] = Operand.{ .type = OPERAND_STMT, .ref = 0 }
         return at
     }
     if const_bits(c, p.second) == 0 {
         return SHORT_PASS
     }
-    _ = check_emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
+    emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
     return SHORT_FOLD
 }
 
@@ -5909,7 +5913,7 @@ fn logical(c: *Checker, file: u32, kind: NodeKind) -> Operand {
         test := check_emit(c, .ne, a.type, value_of(load_local(c, slot)), ir_const(c, a.type, 0))
         weigh(c, slot)
         mode = check_emit(c, .if, inner, test, 0)
-        _ = check_emit(c, .else, inner, check_emit(c, .load, inner, slot, 0), 0)
+        emit(c, .else, inner, check_emit(c, .load, inner, slot, 0), 0)
         c.stack[c.sp - 1] = Operand.{ .type = OPERAND_STMT, .ref = 0 }
     }
     push(c, token, OPERAND_MARKER + u32(NodeKind.or_else_left), mode)
@@ -5943,13 +5947,13 @@ fn logical(c: *Checker, file: u32, kind: NodeKind) -> Operand {
         if check_is_pair(c, v) {
             drop_pair(c, v)
         } else if v.type != TYPE_ID_NONE and !is_constant(v) {
-            _ = check_emit(c, .drop, 0, value_of(v), 0)
+            emit(c, .drop, 0, value_of(v), 0)
         }
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         return if type == optional then a else value_half(c, a)
     }
     if v.type == TYPE_ID_NONE {
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         return poison
     }
     if flagged and type == optional {
@@ -6017,7 +6021,7 @@ fn assign_at(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
     } else if check_is_pair(c, v) {
         drop_pair(c, v)
     } else if !is_constant(v) {
-        _ = check_emit(c, .drop, 0, value_of(v), 0)
+        emit(c, .drop, 0, value_of(v), 0)
     }
 }
 
@@ -6078,7 +6082,7 @@ fn assign_at(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
     old := emit_value(c, .load_at, vector, value_of(load_local(c, hidden)), 0)
     v = check_convert(c, file, token, check_binary(c, file, token, op, old, v), vector)
     if v.type != TYPE_ID_NONE {
-        _ = check_emit(c, .store_at, vector, value_of(load_local(c, hidden)), operand_ir(c, v))
+        emit(c, .store_at, vector, value_of(load_local(c, hidden)), operand_ir(c, v))
     }
 }
 
@@ -6095,14 +6099,14 @@ fn assign_to(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
             report(c, file, target_token, .discard, 0, 0)
         } else if is_place(v) {
             if v.type == OPERAND_ADDRESS {
-                _ = check_emit(c, .drop, 0, value_of(v), 0)
+                emit(c, .drop, 0, value_of(v), 0)
             }
         } else if v.type != TYPE_ID_NONE and !is_value_type(v.type) {
             report(c, file, v_token, .not_value, 0, 0)
         } else if has_slow_store(c, v.type) {
             discard_slow(c, file, v_token, v)
         } else if v.type != TYPE_ID_NONE and !is_constant(v) {
-            _ = check_emit(c, .drop, 0, value_of(v), 0)
+            emit(c, .drop, 0, value_of(v), 0)
         }
         return
     }
@@ -6129,7 +6133,7 @@ fn assign_to(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
             return
         }
         if to != type {
-            _ = check_emit(c, .store_at, to, place_address(c, target), operand_ir(c, from))
+            emit(c, .store_at, to, place_address(c, target), operand_ir(c, from))
         } else {
             copy_place(c, target, from)
         }
@@ -6200,7 +6204,7 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     type := place_type(c, target)
     if is_value_optional(c, type) and target.type == OPERAND_LOCAL {
         present := value_of(load_local(c, target.ref + 1))
-        _ = check_emit(c, .if, 0, check_emit(c, .not, TYPE_ID_BOOL, present, 0), 0)
+        emit(c, .if, 0, check_emit(c, .not, TYPE_ID_BOOL, present, 0), 0)
         return SHORT_PASS
     }
     if !is_nilable(c, type) {
@@ -6218,7 +6222,7 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
         check_store_local(c, mode, Operand.{ .type = pointer, .ref = target.ref })
         old = emit_value(c, .load_at, type, value_of(load_local(c, mode)), 0)
     }
-    _ = check_emit(c, .if, 0, check_emit(c, .eq, type, value_of(old), ir_const(c, type, 0)), 0)
+    emit(c, .if, 0, check_emit(c, .eq, type, value_of(old), ir_const(c, type, 0)), 0)
     return mode
 }
 
@@ -6246,7 +6250,7 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     } else if converted.type != TYPE_ID_NONE {
         check_store_at(c, type, value_of(load_local(c, mode)), converted)
     }
-    _ = check_emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
 }
 
 fn expression_statement(c: *Checker, file: u32, token: u32) {
@@ -6578,7 +6582,7 @@ fn slice_ptr(c: *Checker, o: Operand, type: u32) -> Operand {
     } else {
         p := pair_of(c, if is_place(o) then read_slice(c, o) else o)
         if p.second & IR_CONST == 0 {
-            _ = check_emit(c, .drop, 0, p.second, 0)
+            emit(c, .drop, 0, p.second, 0)
         }
         first = p.first
     }
@@ -6597,7 +6601,7 @@ fn slice_ptr(c: *Checker, o: Operand, type: u32) -> Operand {
         if check_is_pair(c, o) {
             drop_pair(c, o)
         } else if o.type == OPERAND_ADDRESS {
-            _ = check_emit(c, .drop, 0, value_of(o), 0)
+            emit(c, .drop, 0, value_of(o), 0)
         }
         report(c, file, token, .no_member, name, type)
         return poison
@@ -6608,7 +6612,7 @@ fn slice_ptr(c: *Checker, o: Operand, type: u32) -> Operand {
 
     p := pair_of(c, if is_place(o) then read_slice(c, o) else o)
     if p.first & IR_CONST == 0 {
-        _ = check_emit(c, .drop, 0, p.first, 0)
+        emit(c, .drop, 0, p.first, 0)
     }
     if p.second & IR_CONST != 0 {
         n := const_bits(c, p.second)
@@ -6620,7 +6624,7 @@ fn slice_ptr(c: *Checker, o: Operand, type: u32) -> Operand {
 fn array_field(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
     type := place_type(c, o)
     if o.type == OPERAND_ADDRESS {
-        _ = check_emit(c, .drop, 0, value_of(o), 0)
+        emit(c, .drop, 0, value_of(o), 0)
     }
 
     name := c.files[file].tokens.ids[token]
@@ -6646,7 +6650,7 @@ fn struct_field(c: *Checker, file: u32, token: u32, o: Operand, place: bool) -> 
     field := if member != NO_SLOT then c.members[member].type else TYPE_ID_NONE
     if member == NO_SLOT or !is_storable(c, field) {
         if o.type == OPERAND_ADDRESS {
-            _ = check_emit(c, .drop, 0, value_of(o), 0)
+            emit(c, .drop, 0, value_of(o), 0)
         }
         if member == NO_SLOT {
             report(c, file, token, .no_member, name, type)
@@ -6713,7 +6717,7 @@ fn struct_field(c: *Checker, file: u32, token: u32, o: Operand, place: bool) -> 
     t := if is_place(o) then type else if is_value_type(o.type) then o.type else TYPE_ID_NONE
     if is_scalar(c, t) {
         if o.type == OPERAND_ADDRESS {
-            _ = check_emit(c, .drop, 0, value_of(o), 0)
+            emit(c, .drop, 0, value_of(o), 0)
         }
         if is_optional_pointer(c, t) and is_nonnil(o) {
             return member_access(c, file, token, narrowed_value(c, o), place)
@@ -6792,17 +6796,17 @@ fn fill_defaults(c: *Checker, node: u32, base: u32, indirect: bool, type: u32) -
         c.body.depth += 1
         i := value_of(load_local(c, index))
         n := ir_const(c, TYPE_ID_I64, c.types.arg1[type])
-        _ = check_emit(c, .if, 0, check_emit(c, .lt, TYPE_ID_I64, i, n), 0)
+        emit(c, .if, 0, check_emit(c, .lt, TYPE_ID_I64, i, n), 0)
         at := check_emit(c, .index, pointer_type(c, elem), base_address(c, base, indirect), value_of(load_local(c, index)))
         fill_defaults(c, node, hold_address(c, node, elem, at), true, elem)
 
         i = value_of(load_local(c, index))
         next := check_emit(c, .add_wrap, TYPE_ID_I64, i, ir_const(c, TYPE_ID_I64, 1))
         weigh(c, index)
-        _ = check_emit(c, .store, TYPE_ID_I64, index, next)
-        _ = check_emit(c, .repeat, 0, loop, 0)
-        _ = check_emit(c, .end, 0, 0, 0)
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .store, TYPE_ID_I64, index, next)
+        emit(c, .repeat, 0, loop, 0)
+        emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         c.body.depth -= 1
         return
     }
@@ -6822,7 +6826,7 @@ fn fill_defaults(c: *Checker, node: u32, base: u32, indirect: bool, type: u32) -
                 .ref = m.value,
             }))
         } else if m.value < MEMBER_NONE {
-            _ = check_emit(c, .store_at, m.type, at, operand_ir(c, Operand.{
+            emit(c, .store_at, m.type, at, operand_ir(c, Operand.{
                 .type = m.type,
                 .ref = m.value,
             }))
@@ -6904,7 +6908,7 @@ fn can_zero(c: *Checker, file: u32, token: u32, type: u32) -> bool {
     if !zero or !aggregate {
         return
     }
-    _ = check_emit(c, .zero, t, place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot }), 0)
+    emit(c, .zero, t, place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot }), 0)
     if has_defaults(c, elem) {
         fill_defaults(c, node, slot, false, t)
     }
@@ -7359,7 +7363,7 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
         put_bits(c, c.ir.data!! + at + u64(k) * size, elem, c.stack[first + k])
     }
     data := check_emit(c, .data, pointer_type(c, type), at, 0)
-    _ = check_emit(c, .copy, type, place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot }), data)
+    emit(c, .copy, type, place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot }), data)
     return true
 }
 
@@ -7402,7 +7406,7 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
     slot := if ok then result_slot(c, file, node, base, type) else 0
     zeroed := false
     if ok and items < count {
-        _ = check_emit(c, .zero, type, place_address(c, Operand.{
+        emit(c, .zero, type, place_address(c, Operand.{
             .type = OPERAND_LOCAL,
             .ref = slot,
         }), 0)
@@ -7500,7 +7504,7 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
     }
     held: u32 = NO_SLOT
     if v.type == OPERAND_ADDRESS and needed == 0 {
-        _ = check_emit(c, .drop, 0, value_of(v), 0)
+        emit(c, .drop, 0, value_of(v), 0)
     } else if v.type == OPERAND_ADDRESS and needed > 1 {
         held = hold_address(c, node, type, value_of(v))
     }
@@ -7859,7 +7863,7 @@ fn exit_to_peers(c: *Checker, file: u32, token: u32, peers: *Peers, kind: IrKind
     }
 
     if may_widen(c, v) {
-        _ = check_emit(c, .nop, 0, 0, 0)
+        emit(c, .nop, 0, 0, 0)
     }
     value := if is_constant(v) then 0 else value_of(v)
     at := if kind == .ret then check_emit(c, .ret, 0, value, 0) else check_emit(c, .exit, 0, loop, value)
@@ -7950,11 +7954,11 @@ fn result_value(c: *Checker, file: u32, node: u32) -> Operand {
     v = check_convert(c, file, token, v, ret)
     if check_is_pair(c, v) {
         p := pair_of(c, v)
-        _ = check_emit(c, .ret, ret, p.first, p.second)
+        emit(c, .ret, ret, p.first, p.second)
     } else if is_place(v) {
-        _ = check_emit(c, .ret, ret, place_address(c, v), 0)
+        emit(c, .ret, ret, place_address(c, v), 0)
     } else if v.type != TYPE_ID_NONE {
-        _ = check_emit(c, .ret, ret, operand_ir(c, v), 0)
+        emit(c, .ret, ret, operand_ir(c, v), 0)
     }
 }
 
@@ -7981,7 +7985,7 @@ fn result_value(c: *Checker, file: u32, node: u32) -> Operand {
     }
     if !has_value {
         if returns_nothing(ret) {
-            _ = check_emit(c, .ret, ret, 0, 0)
+            emit(c, .ret, ret, 0, 0)
         } else {
             return_results(c, file, token, ret)
         }
@@ -8222,7 +8226,7 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
                     assert(false)
                 }
             }
-            _ = check_emit(c, kind, type, a, b)
+            emit(c, kind, type, a, b)
             k += 1
         }
     }
@@ -8250,7 +8254,7 @@ fn code_slot(c: *Checker) -> u32 {
 fn store_caught(c: *Checker, d: *Defer, code: u32) {
     value := if code == NO_SLOT then value_of(load_local(c, c.body.code_slot)) else ir_const(c, TYPE_ID_ERROR, u64(code))
     weigh(c, d.name)
-    _ = check_emit(c, .store, TYPE_ID_ERROR, d.name, value)
+    emit(c, .store, TYPE_ID_ERROR, d.name, value)
 }
 
 @noinline fn run_defers(c: *Checker, from: u32, token: u32, leave: u8, code: u32) {
@@ -8269,9 +8273,9 @@ fn store_caught(c: *Checker, d: *Defer, code: u32) {
             tested := d.catches and leave == LEAVE_MAYBE
             if tested and !guarded {
                 again := value_of(load_local(c, c.body.code_slot))
-                _ = check_emit(c, .if, 0, check_emit(c, .ne, TYPE_ID_ERROR, again, ir_const(c, TYPE_ID_ERROR, 0)), 0)
+                emit(c, .if, 0, check_emit(c, .ne, TYPE_ID_ERROR, again, ir_const(c, TYPE_ID_ERROR, 0)), 0)
             } else if !tested and guarded {
-                _ = check_emit(c, .end, 0, 0, 0)
+                emit(c, .end, 0, 0, 0)
             }
             guarded = tested
             if d.catches and d.name != NO_SLOT {
@@ -8288,7 +8292,7 @@ fn store_caught(c: *Checker, d: *Defer, code: u32) {
         }
     }
     if guarded {
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
     }
 }
 
@@ -8324,7 +8328,7 @@ fn hold_failure(c: *Checker, v: Operand) {
     code := if c.types.kinds[v.type] == TYPE_ERROR_UNION then error_code_of(c, v) else operand_ir(c, v)
     slot := code_slot(c)
     weigh(c, slot)
-    _ = check_emit(c, .store, TYPE_ID_ERROR, slot, code)
+    emit(c, .store, TYPE_ID_ERROR, slot, code)
 }
 
 fn reload_failure(c: *Checker, v: Operand) -> Operand {
@@ -8398,7 +8402,7 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v: Operand) {
         return
     }
     if x.type != TYPE_ID_NONE {
-        _ = check_emit(c, .exit, x.type, target.loop, operand_ir(c, x))
+        emit(c, .exit, x.type, target.loop, operand_ir(c, x))
     }
 }
 
@@ -8439,9 +8443,9 @@ fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
         } else if target!!.block {
             report(c, file, token, .continue_block, 0, 0)
         } else if target!!.next == target!!.loop {
-            _ = check_emit(c, .repeat, 0, target!!.loop, 0)
+            emit(c, .repeat, 0, target!!.loop, 0)
         } else {
-            _ = check_emit(c, .exit, 0, target!!.next, 0)
+            emit(c, .exit, 0, target!!.next, 0)
         }
         return
     }
@@ -8451,7 +8455,7 @@ fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
         if target!!.value {
             report(c, file, token, .break_empty, 0, 0)
         } else {
-            _ = check_emit(c, .exit, 0, target!!.loop, 0)
+            emit(c, .exit, 0, target!!.loop, 0)
         }
         return
     }
@@ -8605,7 +8609,7 @@ fn close_labeled_block(c: *Checker, file: u32, token: u32) -> Operand {
     reachable := c.body.reachable
     c.body.reachable = target.before and (reachable or target.broken)
     if !target.value {
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         return Operand.{ .type = OPERAND_STMT, .ref = 0 }
     }
     if reachable {
@@ -8616,7 +8620,7 @@ fn close_labeled_block(c: *Checker, file: u32, token: u32) -> Operand {
         target.type = settle_peers(c, file, target.peers, c.body.code.bs)
     }
     if target.type == TYPE_ID_NONE {
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         return poison
     }
     i := check_emit(c, .end, target.type, 0, 0)
@@ -9099,7 +9103,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
     if top_switch(c).at == NO_SLOT {
         check_open_switch(c, file)
     }
-    _ = check_emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
     finish_cases(c, file)
     c.sp = list_start(c, if kind == .switch then NodeKind.switch_start else NodeKind.value_switch_start)
 
@@ -9123,7 +9127,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
         target.type = settle_peers(c, file, target.peers, c.body.code.bs)
     }
     if target.type == TYPE_ID_NONE {
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         return poison
     }
     i := check_emit(c, .end, target.type, 0, 0)
@@ -9201,7 +9205,7 @@ fn close_if(c: *Checker, token: u32) {
     {
         n := state / IF_OPENED
         while n > 0 {
-            _ = check_emit(c, .end, 0, 0, 0)
+            emit(c, .end, 0, 0, 0)
             n -= 1
         }
     }
@@ -9218,9 +9222,9 @@ fn close_while(c: *Checker, token: u32) {
     if c.nfacts != loop.facts {
         undo_facts(c, loop.facts)
     }
-    _ = check_emit(c, .repeat, 0, loop.loop, 0)
-    _ = check_emit(c, .end, 0, 0, 0)
-    _ = check_emit(c, .end, 0, 0, 0)
+    emit(c, .repeat, 0, loop.loop, 0)
+    emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
     c.body.depth -= 1
 
     forever := c.stack[m + 2].ref != 0
@@ -9289,7 +9293,7 @@ fn add_local(c: *Checker, name: u32, type: u32, node: u32) -> u32 {
 fn take_element(c: *Checker, value: u32, elem: u32, at: u32) {
     if is_aggregate(c, elem) {
         to := place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = value })
-        _ = check_emit(c, .copy, elem, to, at)
+        emit(c, .copy, elem, to, at)
     } else if is_pair_type(c, elem) {
         check_store_pair(c, value, check_load_at(c, elem, at))
     } else {
@@ -9327,7 +9331,7 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
     c.body.depth += 1
     i := value_of(load_local(c, index))
     n := ir_const(c, TYPE_ID_I64, c.types.arg1[type])
-    _ = check_emit(c, .if, 0, check_emit(c, .lt, TYPE_ID_I64, i, n), 0)
+    emit(c, .if, 0, check_emit(c, .lt, TYPE_ID_I64, i, n), 0)
     push_loop(c, Loop.{
         .loop = loop,
         .next = check_emit(c, .block, 0, 0, 0),
@@ -9377,7 +9381,7 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
     c.body.depth += 1
     i := value_of(load_local(c, index))
     n := value_of(load_local(c, base + 1))
-    _ = check_emit(c, .if, 0, check_emit(c, .lt, TYPE_ID_I64, i, n), 0)
+    emit(c, .if, 0, check_emit(c, .lt, TYPE_ID_I64, i, n), 0)
     push_loop(c, Loop.{
         .loop = loop,
         .next = check_emit(c, .block, 0, 0, 0),
@@ -9420,7 +9424,7 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
         }
         loop := check_emit(c, .loop, 0, 0, 0)
         c.body.depth += 1
-        _ = check_emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
+        emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
         push_loop(c, Loop.{
             .loop = loop,
             .next = check_emit(c, .block, 0, 0, 0),
@@ -9442,7 +9446,7 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     i := value_of(load_local(c, slot))
     n := value_of(load_local(c, slot + 1))
     test := check_emit(c, if inclusive then IrKind.le else IrKind.lt, type, i, n)
-    _ = check_emit(c, .if, 0, test, 0)
+    emit(c, .if, 0, test, 0)
     push_loop(c, Loop.{
         .loop = loop,
         .next = check_emit(c, .block, 0, 0, 0),
@@ -9459,24 +9463,24 @@ fn close_for(c: *Checker, token: u32) {
     if c.nfacts != loop.facts {
         undo_facts(c, loop.facts)
     }
-    _ = check_emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
     if loop.slot != NO_SLOT {
         type := slot_at(c, loop.slot).type
         if loop.inclusive {
             i := value_of(load_local(c, loop.slot))
             n := value_of(load_local(c, loop.slot + 1))
-            _ = check_emit(c, .if, 0, check_emit(c, .eq, type, i, n), 0)
-            _ = check_emit(c, .exit, 0, loop.loop, 0)
-            _ = check_emit(c, .end, 0, 0, 0)
+            emit(c, .if, 0, check_emit(c, .eq, type, i, n), 0)
+            emit(c, .exit, 0, loop.loop, 0)
+            emit(c, .end, 0, 0, 0)
         }
         i := value_of(load_local(c, loop.slot))
         next := check_emit(c, .add_wrap, type, i, ir_const(c, type, 1))
         weigh(c, loop.slot)
-        _ = check_emit(c, .store, type, loop.slot, next)
-        _ = check_emit(c, .repeat, 0, loop.loop, 0)
+        emit(c, .store, type, loop.slot, next)
+        emit(c, .repeat, 0, loop.loop, 0)
     }
-    _ = check_emit(c, .end, 0, 0, 0)
-    _ = check_emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
     c.body.depth -= 1
 
     unbind_to(c, c.stack[m].ref)
@@ -9498,7 +9502,7 @@ fn close_for(c: *Checker, token: u32) {
     } else if cond.type == TYPE_ID_BOOL and is_constant(cond) {
         mode = if exact_sign(&c.exacts, value_of(cond)) != 0 then SHORT_SKIP else SHORT_PASS
         if mode == SHORT_PASS and in_body(c) {
-            _ = check_emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
+            emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
         }
     } else if cond.type == TYPE_ID_BOOL {
         assert(in_body(c))
@@ -9567,10 +9571,10 @@ fn close_for(c: *Checker, token: u32) {
     shared := c.stack[c.sp - 5].ref
     at: u32 = 0
     if mode == SHORT_SKIP and in_body(c) {
-        _ = check_emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
+        emit(c, .if, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
     } else if mode == SHORT_PASS and in_body(c) {
         drop_branch(c, a)
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
     } else if mode < SHORT_TESTED {
         if is_place(a) and !check_is_vector(c, expected) {
             a = hold_value_if(c, file, node, a_token, a, expected, mode, shared)
@@ -9583,7 +9587,7 @@ fn close_for(c: *Checker, token: u32) {
             at = branch_value(c, .else, TYPE_ID_STRING, a)
         } else if !is_constant(a) {
             if may_widen(c, a) {
-                _ = check_emit(c, .nop, 0, 0, 0)
+                emit(c, .nop, 0, 0, 0)
             }
             at = branch_value(c, .else, a.type, a)
         } else {
@@ -9672,7 +9676,7 @@ fn close_for(c: *Checker, token: u32) {
     if mode == SHORT_SKIP or mode == SHORT_PASS {
         if mode == SHORT_SKIP and in_body(c) {
             drop_branch(c, b)
-            _ = check_emit(c, .end, 0, 0, 0)
+            emit(c, .end, 0, 0, 0)
         }
         v := if mode == SHORT_SKIP then a else b
         v_token := if mode == SHORT_SKIP then a_token else b_token
@@ -9684,18 +9688,18 @@ fn close_for(c: *Checker, token: u32) {
         to := stored_type(c, type, b)
         x := check_convert(c, file, b_token, b, to)
         if x.type != TYPE_ID_NONE and to != type {
-            _ = check_emit(c, .store_at, to, place_address(c, a), operand_ir(c, x))
+            emit(c, .store_at, to, place_address(c, a), operand_ir(c, x))
         } else if x.type != TYPE_ID_NONE and (x.type != OPERAND_LOCAL or x.ref != a.ref) {
             copy_place(c, a, x)
         }
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         return if x.type == TYPE_ID_NONE then poison else a
     }
     if is_place(b) and a.type != TYPE_ID_NONE {
         want := if expected != TYPE_ID_NONE then expected else a.type
         if !check_is_vector(c, want) or lane_vector(c, place_type(c, b)) != want {
             report(c, file, b_token, .mismatch, place_type(c, b), want)
-            _ = check_emit(c, .end, 0, 0, 0)
+            emit(c, .end, 0, 0, 0)
             return poison
         }
         b = load_lanes(c, NO_SLOT, b, want)
@@ -9707,7 +9711,7 @@ fn close_for(c: *Checker, token: u32) {
     }
     v := if type == TYPE_ID_NONE or a.type == TYPE_ID_NONE then poison else check_convert(c, file, b_token, b, type)
     if v.type == TYPE_ID_NONE {
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         return poison
     }
     if check_is_pair(c, v) {
@@ -9862,7 +9866,7 @@ fn catch_runs(c: *Checker, file: u32, token: u32) -> bool {
 
 fn hold_code(c: *Checker, slot: u32, code: u32) -> u32 {
     weigh(c, slot)
-    _ = check_emit(c, .store, TYPE_ID_ERROR, slot, code)
+    emit(c, .store, TYPE_ID_ERROR, slot, code)
     return value_of(load_local(c, slot))
 }
 
@@ -9898,7 +9902,7 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
     slot := code_slot(c)
     code := hold_code(c, slot, error_code_of(c, o))
     test := check_emit(c, .ne, TYPE_ID_ERROR, code, ir_const(c, TYPE_ID_ERROR, 0))
-    _ = check_emit(c, .if, 0, test, 0)
+    emit(c, .if, 0, test, 0)
     reachable := c.body.reachable
     if c.ndefers != c.body.defers {
         run_defers(c, c.body.defers, token, LEAVE_FAILED, NO_SLOT)
@@ -9915,12 +9919,12 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
                 .next = 0,
             })
         } else if c.types.arg0[ret] == TYPE_ID_VOID {
-            _ = check_emit(c, .ret, ret, again, 0)
+            emit(c, .ret, ret, again, 0)
         } else {
-            _ = check_emit(c, .ret, ret, ir_const(c, c.types.arg0[ret], 0), again)
+            emit(c, .ret, ret, ir_const(c, c.types.arg0[ret], 0), again)
         }
     }
-    _ = check_emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
     c.body.reachable = reachable
     return value_of_failable(c, o)
 }
@@ -9945,7 +9949,7 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
         test := check_emit(c, if typed then IrKind.eq else IrKind.ne, TYPE_ID_ERROR, code, ir_const(c, TYPE_ID_ERROR, 0))
         mode = check_emit(c, .if, if typed then value else 0, test, 0)
         if typed {
-            _ = check_emit(c, .else, value, pair_of(c, a).first, 0)
+            emit(c, .else, value, pair_of(c, a).first, 0)
         }
     }
     push(c, token, OPERAND_STMT, c.nfacts)
@@ -10010,13 +10014,13 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
         } else if !block and h.type != TYPE_ID_NONE and h.type != TYPE_ID_VOID {
             report(c, file, h_token, if h.type == TYPE_ID_TYPE then DiagnosticKind.not_value else DiagnosticKind.unused, 0, 0)
         }
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         return value_of_failable(c, a)
     }
 
     v := check_convert(c, file, h_token, h, value)
     if v.type == TYPE_ID_NONE {
-        _ = check_emit(c, .end, 0, 0, 0)
+        emit(c, .end, 0, 0, 0)
         return poison
     }
     return emit_value(c, .end, value, operand_ir(c, v), 0)
@@ -10048,7 +10052,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) {
                 cond_token := c.stack_tokens[c.sp - 1]
                 mark := c.nfacts
                 pending := if c.body.narrows then narrow_then(c, c.stack[c.sp - 1]) else 0
-                _ = check_emit(c, .if, 0, condition(c, file, cond_token, pop(c)), 0)
+                emit(c, .if, 0, condition(c, file, cond_token, pop(c)), 0)
                 mark_line(c, cond_token)
                 push(c, cond_token, OPERAND_STMT, mark)
                 c.stack[list_start(c, .if_start)].ref += IF_OPENED
@@ -10068,7 +10072,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) {
                 start.ref |= if c.body.reachable then u32(IF_ANY) else 0
                 start.ref |= if kind == .else then u32(IF_ELSE) else 0
                 c.body.reachable = start.ref & IF_BEFORE != 0
-                _ = check_emit(c, .else, 0, 0, 0)
+                emit(c, .else, 0, 0, 0)
                 if c.nfacts != c.stack[then_ - 1].ref {
                     narrow_else(c, c.stack[then_ - 1].ref, c.stack[then_].ref)
                 }
@@ -10126,7 +10130,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) {
                 case_labels(c, file)
                 s := top_switch(c)
                 if s.arms > 0 {
-                    _ = check_emit(c, .case, 0, s.arms, 0)
+                    emit(c, .case, 0, s.arms, 0)
                 }
                 s.arms += 1
                 c.body.reachable = s.before
@@ -10142,7 +10146,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) {
                 if c.body.narrows {
                     narrow_body(c, cond)
                 }
-                _ = check_emit(c, .if, 0, condition(c, file, cond_token, cond), 0)
+                emit(c, .if, 0, condition(c, file, cond_token, cond), 0)
                 mark_line(c, cond_token)
                 push(c, cond_token, OPERAND_STMT, 0)
                 push(c, token, OPERAND_MARKER + u32(kind), u32(forever))
@@ -11473,9 +11477,9 @@ fn check_body(c: *Checker, decl: u32) {
     }
     if c.body.reachable {
         if returns_nothing(c.body.ret) {
-            _ = check_emit(c, .ret, c.body.ret, 0, 0)
+            emit(c, .ret, c.body.ret, 0, 0)
         } else if is_error_void(c, c.body.ret) {
-            _ = check_emit(c, .ret, c.body.ret, ir_const(c, c.body.ret, 0), 0)
+            emit(c, .ret, c.body.ret, ir_const(c, c.body.ret, 0), 0)
         } else if c.body.ret != TYPE_ID_NONE {
             report(c, file, c.files[file].nodes.tokens[end - 1], .missing_return, 0, c.body.ret)
         }
@@ -12462,55 +12466,57 @@ export fn check_package(c: *Checker) {
     }
 }
 
-fn print_name(out: *u8, c: *Checker, name: u32) {
+fn print_name(out: *Writer, c: *Checker, name: u32) {
     n := names_get(c.names, name)
-    _ = fwrite(bitcast(?[*]u8, n.text), 1, u64(n.len), out)
+    write_bytes(out, n.text, u64(n.len))
 }
 
-fn check_print_token(out: *u8, c: *Checker, f: *ParsedFile, token: u32) {
+fn check_print_token(out: *Writer, c: *Checker, f: *ParsedFile, token: u32) {
     if lexer_kind_has_id(f.tokens.kinds[token]) {
         print_name(out, c, f.tokens.ids[token])
         return
     }
     start := f.tokens.starts[token]
-    _ = fwrite(bitcast(?[*]u8, f.src + start), 1, u64(lexer_token_length(f.src, f.tokens.kinds[token], start)), out)
+    write_bytes(out, f.src + start, u64(lexer_token_length(f.src, f.tokens.kinds[token], start)))
 }
 
-fn print_type(out: *u8, c: *Checker, type: u32) -> void {
+fn print_type(out: *Writer, c: *Checker, type: u32) -> void {
     if type < NFIXED_TYPES {
-        _ = fputs(fixed_texts[type], out)
+        write_cstring(out, fixed_texts[type])
         return
     }
 
     t := &c.types
     switch t.kinds[type] {
         TYPE_POINTER => {
-            _ = fputc('*', out)
+            write_byte(out, '*')
             print_type(out, c, t.arg0[type])
             return
         }
         TYPE_OPTIONAL => {
-            _ = fputc('?', out)
+            write_byte(out, '?')
             print_type(out, c, t.arg0[type])
             return
         }
         TYPE_SLICE => {
-            _ = fputs("[]", out)
+            write(out, "[]")
             print_type(out, c, t.arg0[type])
             return
         }
         TYPE_MANY => {
-            _ = fputs("[*]", out)
+            write(out, "[*]")
             print_type(out, c, t.arg0[type])
             return
         }
         TYPE_ARRAY => {
             if t.indexes[type] != 0 {
-                _ = fputs("[", out)
+                write(out, "[")
                 print_type(out, c, t.indexes[type])
-                _ = fputs("]", out)
+                write(out, "]")
             } else {
-                _ = fprintf(out, "[%llu]", t.arg1[type])
+                write(out, "[")
+                write_u64(out, t.arg1[type])
+                write(out, "]")
             }
             print_type(out, c, t.arg0[type])
             return
@@ -12522,16 +12528,16 @@ fn print_type(out: *u8, c: *Checker, type: u32) -> void {
                     return
                 }
                 codes := c.lists + t.arg1[type]
-                _ = fputs(if codes[0] != 0 then "error.{ " else "error.{", out)
+                write_cstring(out, if codes[0] != 0 then "error.{ " else "error.{")
                 {
                     i: u32 = 1
                     while i <= codes[0] {
-                        _ = fputs(if i > 1 then ", " else "", out)
+                        write_cstring(out, if i > 1 then ", " else "")
                         print_name(out, c, c.error_names!![codes[i]])
                         i += 1
                     }
                 }
-                _ = fputs(if codes[0] != 0 then " }" else "}", out)
+                write_cstring(out, if codes[0] != 0 then " }" else "}")
                 return
             }
         }
@@ -12539,26 +12545,26 @@ fn print_type(out: *u8, c: *Checker, type: u32) -> void {
             if t.arg1[type] != 0 and !is_var(c, u32(t.arg1[type] & 0xFFFFFFFF)) {
                 print_type(out, c, u32(t.arg1[type] & 0xFFFFFFFF))
             }
-            _ = fputc('!', out)
+            write_byte(out, '!')
             print_type(out, c, t.arg0[type])
             return
         }
         TYPE_FN => {
             {
                 list := c.lists + t.arg0[type]
-                _ = fputs(if t.arg1[type] & FN_C_CALL != 0 then "extern fn(" else "fn(", out)
+                write_cstring(out, if t.arg1[type] & FN_C_CALL != 0 then "extern fn(" else "fn(")
                 {
                     i: u32 = 1
                     while i <= list[0] {
                         rest := i == list[0] and t.arg1[type] & FN_REST != 0
-                        _ = fputs(if i > 1 then ", " else "", out)
-                        _ = fputs(if rest then ".." else "", out)
+                        write_cstring(out, if i > 1 then ", " else "")
+                        write_cstring(out, if rest then ".." else "")
                         print_type(out, c, if rest then t.arg0[list[i]] else list[i])
                         i += 1
                     }
                 }
                 variadic := t.arg1[type] & FN_VARIADIC != 0
-                _ = fputs(if variadic then if list[0] != 0 then ", ..) -> " else "..) -> " else ") -> ", out)
+                write_cstring(out, if variadic then if list[0] != 0 then ", ..) -> " else "..) -> " else ") -> ")
                 print_type(out, c, u32(t.arg1[type] & 0xFFFFFFFF))
                 return
             }
@@ -12571,16 +12577,16 @@ fn print_type(out: *u8, c: *Checker, type: u32) -> void {
                     return
                 }
                 m := c.members + c.decls.members[decl]
-                _ = fputc('(', out)
+                write_byte(out, '(')
                 {
                     i: u32 = 0
                     while i < c.decls.member_counts[decl] {
-                        _ = fputs(if i != 0 then ", " else "", out)
+                        write_cstring(out, if i != 0 then ", " else "")
                         print_type(out, c, m[i].type)
                         i += 1
                     }
                 }
-                _ = fputc(')', out)
+                write_byte(out, ')')
                 return
             }
         }
@@ -12590,16 +12596,18 @@ fn print_type(out: *u8, c: *Checker, type: u32) -> void {
     }
 }
 
-fn print_user_type(out: *u8, c: *Checker, type_in: u32) {
+fn print_user_type(out: *Writer, c: *Checker, type_in: u32) {
     type := type_in
     if check_is_vector(c, type) {
-        _ = fprintf(out, "[%u]", u32(c.types.arg1[type] & 0xFFFFFFFF))
+        write(out, "[")
+        write_u64(out, u32(c.types.arg1[type] & 0xFFFFFFFF))
+        write(out, "]")
         type = c.types.arg0[type]
     }
     print_type(out, c, type)
 }
 
-fn print_float(out: *u8, bits_in: u64, width: u32) {
+fn print_float(out: *Writer, bits_in: u64, width: u32) {
     bits := bits_in
     buf: [40]u8 = undefined
     if width == 32 {
@@ -12622,17 +12630,17 @@ fn print_float(out: *u8, bits_in: u64, width: u32) {
             }
         }
     }
-    _ = fputs(buf[0..].ptr, out)
+    write_cstring(out, buf[0..].ptr)
 }
 
-fn print_bits(out: *u8, c: *Checker, type: u32, bits: u64) {
+fn print_bits(out: *Writer, c: *Checker, type: u32, bits: u64) {
     if type == TYPE_ID_BOOL {
-        _ = fputs(if bits != 0 then "true" else "false", out)
+        write_cstring(out, if bits != 0 then "true" else "false")
         return
     }
     kind := c.types.kinds[type]
     if (kind == TYPE_ERROR or kind == TYPE_ERROR_UNION) and bits >= 1 and bits <= u64(c.nerrors) {
-        _ = fputs("error.", out)
+        write(out, "error.")
         print_name(out, c, c.error_names!![bits])
         return
     }
@@ -12644,7 +12652,7 @@ fn print_bits(out: *u8, c: *Checker, type: u32, bits: u64) {
             while i < c.decls.member_counts[decl] {
                 m := c.members[first + i]
                 if m.value < MEMBER_NONE and exact_bits(&c.exacts, m.value) == bits {
-                    _ = fputc('.', out)
+                    write_byte(out, '.')
                     print_name(out, c, m.name)
                     return
                 }
@@ -12653,52 +12661,53 @@ fn print_bits(out: *u8, c: *Checker, type: u32, bits: u64) {
         }
     }
     if bits == 0 and c.types.kinds[type] == TYPE_OPTIONAL {
-        _ = fputs("nil", out)
+        write(out, "nil")
     } else if signed_type(c, type) {
-        _ = fprintf(out, "%lld", bitcast(int, bits))
+        write_int(out, bitcast(int, bits))
     } else {
-        _ = fprintf(out, "%llu", bits)
+        write_u64(out, bits)
     }
 }
 
-fn print_string(out: *u8, c: *Checker, string_: u32) {
+fn print_string(out: *Writer, c: *Checker, string_: u32) {
     s := c.ir.data!! + c.string_offsets[string_]
     n := c.string_lengths[string_]
-    _ = fputc('"', out)
+    write_byte(out, '"')
     for k in 0..n {
         ch := s[k]
         switch i32(ch) {
             '"' => {
-                _ = fputs("\\\"", out)
+                write(out, "\\\"")
             }
             '\\' => {
-                _ = fputs("\\\\", out)
+                write(out, "\\\\")
             }
             '\b' => {
-                _ = fputs("\\b", out)
+                write(out, "\\b")
             }
             '\f' => {
-                _ = fputs("\\f", out)
+                write(out, "\\f")
             }
             '\n' => {
-                _ = fputs("\\n", out)
+                write(out, "\\n")
             }
             '\r' => {
-                _ = fputs("\\r", out)
+                write(out, "\\r")
             }
             '\t' => {
-                _ = fputs("\\t", out)
+                write(out, "\\t")
             }
             _ => {
                 if ch < 32 or ch == 127 {
-                    _ = fprintf(out, "\\u%04X", i32(ch))
+                    write(out, "\\u")
+                    write_digits(out, u64(i32(ch)), 16, 4, 'A')
                 } else {
-                    _ = fputc(i32(ch), out)
+                    write_byte(out, ch)
                 }
             }
         }
     }
-    _ = fputc('"', out)
+    write_byte(out, '"')
 }
 
 fn string_at(c: *Checker, offset: u32) -> u32 {
@@ -12717,11 +12726,11 @@ fn string_at(c: *Checker, offset: u32) -> u32 {
     return lo
 }
 
-fn print_128(out: *u8, low_in: u64, high_in: u64, is_signed: bool) {
+fn print_128(out: *Writer, low_in: u64, high_in: u64, is_signed: bool) {
     low := low_in
     high := high_in
     if is_signed and bitcast(int, high) < 0 {
-        _ = fputc('-', out)
+        write_byte(out, '-')
         low = ~low +% 1
         high = ~high + u64(low == 0)
     }
@@ -12750,47 +12759,47 @@ fn print_128(out: *u8, low_in: u64, high_in: u64, is_signed: bool) {
         }
     }
 
-    _ = fprintf(out, "%u", groups[n - 1])
+    write_u64(out, groups[n - 1])
     {
         i := n - 1
         while i > 0 {
             i -= 1
-            _ = fprintf(out, "%09u", groups[i])
+            write_digits(out, u64(groups[i]), 10, 9, 'A')
         }
     }
 }
 
-fn print_data(out: *u8, c: *Checker, global: bool, at: u64, type: u32) -> void {
+fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: u32) -> void {
     if is_array(c, type) {
         elem := c.types.arg0[type]
         size := check_type_size(c, elem)
-        _ = fputs(".[", out)
+        write(out, ".[")
         {
             k: u64 = 0
             while k < c.types.arg1[type] {
-                _ = fputs(if k != 0 then ", " else "", out)
+                write_cstring(out, if k != 0 then ", " else "")
                 print_data(out, c, global, at + k * size, elem)
                 k += 1
             }
         }
-        _ = fputs("]", out)
+        write(out, "]")
         return
     }
     if is_struct(c, type) {
         decl := c.types.arg0[type]
         first := c.decls.members[decl]
         count := c.decls.member_counts[decl]
-        _ = fputs(if count != 0 then ".{ " else ".{}", out)
+        write_cstring(out, if count != 0 then ".{ " else ".{}")
         {
             k := first
             while k < first + count {
-                _ = fputs(if k > first then ", " else "", out)
+                write_cstring(out, if k > first then ", " else "")
                 offset := check_field_offset(c, field_layout(c, decl, k))
                 print_data(out, c, global, at + offset, c.members[k].type)
                 k += 1
             }
         }
-        _ = fputs(if count != 0 then " }" else "", out)
+        write_cstring(out, if count != 0 then " }" else "")
         return
     }
     if check_is_flag_optional(c, type) {
@@ -12798,7 +12807,7 @@ fn print_data(out: *u8, c: *Checker, global: bool, at: u64, type: u32) -> void {
         if (if global then c.ir.globals else c.ir.data)!![at + check_type_size(c, inner)] != 0 {
             print_data(out, c, global, at, inner)
         } else {
-            _ = fputs("nil", out)
+            write(out, "nil")
         }
         return
     }
@@ -12810,7 +12819,7 @@ fn print_data(out: *u8, c: *Checker, global: bool, at: u64, type: u32) -> void {
             offset = mem.unaligned_load(u64, (if global then c.ir.globals else c.ir.data)!! + at)
             print_string(out, c, string_at(c, u32(offset & 0xFFFFFFFF)))
         } else {
-            _ = fputs(".[]", out)
+            write(out, ".[]")
         }
         return
     }
@@ -12840,14 +12849,14 @@ fn print_data(out: *u8, c: *Checker, global: bool, at: u64, type: u32) -> void {
     print_bits(out, c, type, bits)
 }
 
-fn print_constant(out: *u8, c: *Checker, type: u32, value: u32) -> void {
+fn print_constant(out: *Writer, c: *Checker, type: u32, value: u32) -> void {
     kind := c.types.kinds[type]
     if type == TYPE_ID_UNTYPED_STRING {
         print_string(out, c, value)
     } else if is_aggregate(c, type) {
         print_data(out, c, false, u64(value), type)
     } else if type == TYPE_ID_BOOL {
-        _ = fputs(if exact_sign(&c.exacts, value) != 0 then "true" else "false", out)
+        write_cstring(out, if exact_sign(&c.exacts, value) != 0 then "true" else "false")
     } else if kind == TYPE_ERROR {
         print_bits(out, c, type, exact_bits(&c.exacts, value))
     } else if kind == TYPE_FLOAT {
@@ -12857,13 +12866,13 @@ fn print_constant(out: *u8, c: *Checker, type: u32, value: u32) -> void {
     } else if kind == TYPE_OPTIONAL and value & REF_NONNIL != 0 {
         print_constant(out, c, c.types.arg0[type], value & REF_INDEX)
     } else if kind == TYPE_OPTIONAL and exact_sign(&c.exacts, value) == 0 {
-        _ = fputs("nil", out)
+        write(out, "nil")
     } else {
-        exact_print(out, &c.exacts, value)
+        write_exact(out, &c.exacts, value)
     }
 }
 
-fn print_location(out: *u8, f: *ParsedFile, token: u32) {
+fn print_location(out: *Writer, f: *ParsedFile, token: u32) {
     pos := f.tokens.starts[token]
     line: u32 = 1
     col: u32 = 1
@@ -12871,25 +12880,28 @@ fn print_location(out: *u8, f: *ParsedFile, token: u32) {
         line += u32(f.src[i] == '\n')
         col = if f.src[i] == '\n' then 1 else col + 1
     }
-    _ = fprintf(out, "%u:%u", line, col)
+    write_u64(out, line)
+    write(out, ":")
+    write_u64(out, col)
 }
 
-export fn check_print_diagnostics(out: *u8, c: *Checker) {
+fn write_diagnostics(out: *Writer, c: *Checker) {
     {
         i: u32 = 0
         while i < c.ndiags {
             d := c.diags!![i]
             f := &c.files[d.file]
-            _ = fprintf(out, "%s:", f.path)
+            write_cstring(out, f.path)
+            write(out, ":")
             print_location(out, f, d.token)
-            _ = fputs(": ", out)
+            write(out, ": ")
 
             {
                 p := diagnostic_texts[d.kind]
                 while p[0] != 0 {
                     next335: {
                         if p[0] != '%' {
-                            _ = fputc(i32(p[0]), out)
+                            write_byte(out, p[0])
                             break next335
                         }
 
@@ -12903,13 +12915,14 @@ export fn check_print_diagnostics(out: *u8, c: *Checker) {
                             }
                             'b' => {
                                 print_name(out, c, NAME_BITS + builtin_package(d.arg))
-                                _ = fputc('.', out)
+                                write_byte(out, '.')
                                 print_name(out, c, d.arg)
                             }
                             'd' => {
                                 {
                                     g := &c.files[c.decls.files[d.arg2]]
-                                    _ = fprintf(out, "%s:", g.path)
+                                    write_cstring(out, g.path)
+                                    write(out, ":")
                                     print_location(out, g, g.nodes.tokens[c.decls.roots[d.arg2]])
                                     break sw336
                                 }
@@ -12923,7 +12936,8 @@ export fn check_print_diagnostics(out: *u8, c: *Checker) {
                             'o' => {
                                 {
                                     g := &c.files[d.origin_file]
-                                    _ = fprintf(out, "%s:", g.path)
+                                    write_cstring(out, g.path)
+                                    write(out, ":")
                                     print_location(out, g, d.origin_token)
                                     break sw336
                                 }
@@ -12932,13 +12946,13 @@ export fn check_print_diagnostics(out: *u8, c: *Checker) {
                                 print_constant(out, c, d.arg2, d.arg)
                             }
                             'v' => {
-                                exact_print(out, &c.exacts, d.arg)
+                                write_exact(out, &c.exacts, d.arg)
                             }
                             'c' => {
-                                _ = fprintf(out, "%u", d.arg)
+                                write_u64(out, d.arg)
                             }
                             'C' => {
-                                _ = fprintf(out, "%u", d.arg2)
+                                write_u64(out, d.arg2)
                             }
                             'T' => {
                                 print_user_type(out, c, d.arg)
@@ -12947,7 +12961,7 @@ export fn check_print_diagnostics(out: *u8, c: *Checker) {
                                 print_user_type(out, c, d.arg2)
                             }
                             '%' => {
-                                _ = fputc('%', out)
+                                write_byte(out, '%')
                             }
                             _ => {
                                 assert(false)
@@ -12957,88 +12971,95 @@ export fn check_print_diagnostics(out: *u8, c: *Checker) {
                     p += 1
                 }
             }
-            _ = fputc('\n', out)
+            write_byte(out, '\n')
             i += 1
         }
     }
 }
 
-fn print_value(out: *u8, c: *Checker, type: u32, value: u32) {
+export fn check_print_diagnostics(file: *u8, c: *Checker) {
+    out: Writer = undefined
+    writer_init(&out, file)
+    write_diagnostics(&out, c)
+    flush(&out)
+}
+
+fn print_value(out: *Writer, c: *Checker, type: u32, value: u32) {
     if value == MEMBER_UNDEFINED {
-        _ = fputs(" = undefined", out)
+        write(out, " = undefined")
     } else if value != MEMBER_NONE {
-        _ = fputs(" = ", out)
+        write(out, " = ")
         print_constant(out, c, type, value)
     }
 }
 
-fn print_members(out: *u8, c: *Checker, decl: u32, open: [*]u8, close: [*]u8) {
+fn print_members(out: *Writer, c: *Checker, decl: u32, open: [*]u8, close: [*]u8) {
     d := &c.decls
     count := d.member_counts[decl]
-    _ = fputs(if count != 0 then open else "", out)
+    write_cstring(out, if count != 0 then open else "")
     for i in 0..count {
         m := c.members[d.members[decl] + i]
         rest := d.kinds[decl] == DECL_FN and i == count - 1 and c.types.arg1[d.types[decl]] & FN_REST != 0
-        _ = fputs(if i != 0 then ", " else "", out)
+        write_cstring(out, if i != 0 then ", " else "")
         print_name(out, c, m.name)
         if d.kinds[decl] != DECL_ENUM and (d.kinds[decl] != DECL_UNION or m.type != 0) {
-            _ = fputs(if rest then ": .." else ": ", out)
+            write_cstring(out, if rest then ": .." else ": ")
             print_type(out, c, if rest then c.types.arg0[m.type] else m.type)
         }
         print_value(out, c, m.type, m.value)
     }
-    _ = fputs(if count != 0 then close else "", out)
+    write_cstring(out, if count != 0 then close else "")
 }
 
-fn print_decl(out: *u8, c: *Checker, decl: u32) {
+fn print_decl(out: *Writer, c: *Checker, decl: u32) {
     d := &c.decls
-    _ = fputs(if d.flags[decl] & DECL_INLINE != 0 then "@inline " else if d.flags[decl] & DECL_NOINLINE != 0 then "@noinline " else if d.flags[decl] & DECL_COLD != 0 then "@cold " else "", out)
-    _ = fputs(if d.flags[decl] & DECL_PUB != 0 then "pub " else "", out)
-    _ = fputs(if d.flags[decl] & DECL_EXPORT != 0 then "export " else "", out)
+    write_cstring(out, if d.flags[decl] & DECL_INLINE != 0 then "@inline " else if d.flags[decl] & DECL_NOINLINE != 0 then "@noinline " else if d.flags[decl] & DECL_COLD != 0 then "@cold " else "")
+    write_cstring(out, if d.flags[decl] & DECL_PUB != 0 then "pub " else "")
+    write_cstring(out, if d.flags[decl] & DECL_EXPORT != 0 then "export " else "")
     type := d.types[decl]
     sw338: switch d.kinds[decl] {
         DECL_CONST => {
-            _ = fputs("const ", out)
+            write(out, "const ")
             print_name(out, c, d.names[decl])
             if type == TYPE_ID_TYPE {
-                _ = fputs(" = ", out)
+                write(out, " = ")
                 print_type(out, c, d.values[decl])
             } else if type == TYPE_ID_NONE {
-                _ = fputs(" = ?", out)
+                write(out, " = ?")
             } else {
                 if !is_untyped(type) and type != TYPE_ID_UNTYPED_STRING {
-                    _ = fputs(": ", out)
+                    write(out, ": ")
                     print_type(out, c, type)
                 }
-                _ = fputs(" = ", out)
+                write(out, " = ")
                 print_constant(out, c, type, d.values[decl])
             }
         }
         DECL_STRUCT => {
-            _ = fputs("struct ", out)
+            write(out, "struct ")
             print_name(out, c, d.names[decl])
-            _ = fputs(if d.member_counts[decl] != 0 then "" else " {}", out)
+            write_cstring(out, if d.member_counts[decl] != 0 then "" else " {}")
             print_members(out, c, decl, " { ", " }")
         }
         DECL_ENUM, DECL_UNION => {
-            _ = fputs(if d.kinds[decl] == DECL_ENUM then "enum " else "union ", out)
+            write_cstring(out, if d.kinds[decl] == DECL_ENUM then "enum " else "union ")
             print_name(out, c, d.names[decl])
             if c.types.arg1[type] != 0 {
-                _ = fputs(": ", out)
+                write(out, ": ")
                 print_type(out, c, u32(c.types.arg1[type] & 0xFFFFFFFF))
             }
             open := d.flags[decl] & DECL_OPEN != 0
-            _ = fputs(if d.member_counts[decl] != 0 then "" else if open then " { _ }" else " {}", out)
+            write_cstring(out, if d.member_counts[decl] != 0 then "" else if open then " { _ }" else " {}")
             print_members(out, c, decl, " { ", if open then ", _ }" else " }")
         }
         DECL_FN => {
             {
                 variadic := c.types.arg1[type] & FN_VARIADIC != 0
-                _ = fputs(if d.bodies[decl] == NO_BODY then "extern fn " else "fn ", out)
+                write_cstring(out, if d.bodies[decl] == NO_BODY then "extern fn " else "fn ")
                 print_name(out, c, d.names[decl])
-                _ = fputs(if d.member_counts[decl] != 0 then "" else if variadic then "(..)" else "()", out)
+                write_cstring(out, if d.member_counts[decl] != 0 then "" else if variadic then "(..)" else "()")
                 print_members(out, c, decl, "(", if variadic then ", ..)" else ")")
-                _ = fputs(" -> ", out)
+                write(out, " -> ")
                 ret := u32(c.types.arg1[type] & 0xFFFFFFFF)
                 if is_inferred_union(c, ret) {
                     print_type(out, c, u32(c.types.arg1[ret] & 0xFFFFFFFF))
@@ -13048,16 +13069,16 @@ fn print_decl(out: *u8, c: *Checker, decl: u32) {
             }
         }
         DECL_VAR => {
-            _ = fputs(if d.bodies[decl] == NO_BODY then "extern " else "", out)
+            write_cstring(out, if d.bodies[decl] == NO_BODY then "extern " else "")
             print_name(out, c, d.names[decl])
             if type == TYPE_ID_NONE {
-                _ = fputs(" = ?", out)
+                write(out, " = ?")
                 break sw338
             }
-            _ = fputs(": ", out)
+            write(out, ": ")
             print_type(out, c, type)
             if d.flags[decl] & DECL_ZEROED == 0 and d.bodies[decl] != NO_BODY {
-                _ = fputs(" = ", out)
+                write(out, " = ")
                 print_data(out, c, true, u64(d.values[decl]), type)
             }
         }
@@ -13065,10 +13086,10 @@ fn print_decl(out: *u8, c: *Checker, decl: u32) {
             assert(false)
         }
     }
-    _ = fputc('\n', out)
+    write_byte(out, '\n')
 }
 
-export fn check_dump(out: *u8, c: *Checker) {
+fn write_declarations(out: *Writer, c: *Checker) {
     {
         decl: u32 = 1
         while decl < c.decls.count {
@@ -13080,9 +13101,17 @@ export fn check_dump(out: *u8, c: *Checker) {
     }
 }
 
-fn print_operand(out: *u8, c: *Checker, fn_: *IrFunc, operand: u32) {
+export fn check_dump(file: *u8, c: *Checker) {
+    out: Writer = undefined
+    writer_init(&out, file)
+    write_declarations(&out, c)
+    flush(&out)
+}
+
+fn print_operand(out: *Writer, c: *Checker, fn_: *IrFunc, operand: u32) {
     if operand & IR_CONST == 0 {
-        _ = fprintf(out, "%%%u", operand)
+        write(out, "%")
+        write_u64(out, operand)
         return
     }
 
@@ -13100,38 +13129,43 @@ fn print_operand(out: *u8, c: *Checker, fn_: *IrFunc, operand: u32) {
     }
 }
 
-fn print_slot(out: *u8, c: *Checker, fn_: *IrFunc, slot: u32) {
+fn print_slot(out: *Writer, c: *Checker, fn_: *IrFunc, slot: u32) {
     slots := c.ir.code.slots + fn_.first_slot
     s := slots[slot]
     if s.name == 0 {
-        _ = fprintf(out, "$%u", slot)
+        write(out, "$")
+        write_u64(out, slot)
         return
     }
     print_name(out, c, s.name)
     if slot > 0 and slots[slot - 1].name == s.name and slots[slot - 1].node == s.node and c.types.kinds[slots[slot - 1].type] == TYPE_SLICE {
-        _ = fputs(".len", out)
+        write(out, ".len")
     }
 }
 
-fn print_function(out: *u8, c: *Checker, fn_: *IrFunc) {
+fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
     code := &c.ir.code
-    _ = fputs("    slots:", out)
+    write(out, "    slots:")
     {
         i: u32 = 0
         while i < fn_.nslots {
-            _ = fputs(if i != 0 then ", " else " ", out)
+            write_cstring(out, if i != 0 then ", " else " ")
             print_slot(out, c, fn_, i)
-            _ = fputs(": ", out)
+            write(out, ": ")
             print_type(out, c, code.slots[fn_.first_slot + i].type)
             i += 1
         }
     }
-    _ = fputc('\n', out)
+    write_byte(out, '\n')
     if fn_.copies != 0 {
-        _ = fprintf(out, "    copies: %u bytes\n", fn_.copies)
+        write(out, "    copies: ")
+        write_u64(out, fn_.copies)
+        write(out, " bytes\n")
     }
     if fn_.stack_args != 0 {
-        _ = fprintf(out, "    stack arguments: %u bytes\n", fn_.stack_args)
+        write(out, "    stack arguments: ")
+        write_u64(out, fn_.stack_args)
+        write(out, " bytes\n")
     }
 
     depth: u32 = 1
@@ -13146,25 +13180,27 @@ fn print_function(out: *u8, c: *Checker, fn_: *IrFunc) {
             b := code.bs[at]
             depth -= u32(kind == .end or kind == .else or kind == .case)
             assert(u64(depth) < sizeof([1024]u8))
-            _ = fprintf(out, "%*s", 4 * depth, "")
+            write_spaces(out, u64(4 * depth))
 
             value := kind < .call or kind <= .call_c and type != TYPE_ID_VOID and !is_aggregate(c, type) or kind == .end and type != TYPE_ID_NONE
             if value {
-                _ = fprintf(out, "%%%u = ", i)
+                write(out, "%")
+                write_u64(out, i)
+                write(out, " = ")
             }
-            _ = fputs(ir_texts[kind], out)
+            write_cstring(out, ir_texts[kind])
 
             sw342: switch kind {
                 .load, .addr => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_type(out, c, type)
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_slot(out, c, fn_, a)
                 }
                 .data, .global, .c_global, .callback => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_type(out, c, type)
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     if kind == .data and b == 0 and c.types.arg0[type] == TYPE_ID_U8 {
                         print_string(out, c, string_at(c, a))
                     } else if kind == .data and b == 0 {
@@ -13174,61 +13210,62 @@ fn print_function(out: *u8, c: *Checker, fn_: *IrFunc) {
                     }
                 }
                 .store => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_type(out, c, type)
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_slot(out, c, fn_, a)
-                    _ = fputs(", ", out)
+                    write(out, ", ")
                     print_operand(out, c, fn_, b)
                 }
                 .load_at => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_type(out, c, type)
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_operand(out, c, fn_, a)
                     if is_aggregate(c, type) and check_struct_regs(c, type) & REGS_POINTER != 0 and b < DATA_ROOT {
-                        _ = fputs(", ", out)
+                        write(out, ", ")
                         print_slot(out, c, fn_, b)
                     }
                 }
                 .zero, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .convert, .narrow, .truncate, .bitcast, .splat, .top_bits => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_type(out, c, type)
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_operand(out, c, fn_, a)
                 }
                 .check_align => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_type(out, c, type)
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_operand(out, c, fn_, a)
-                    _ = fprintf(out, ", %u", b)
+                    write(out, ", ")
+                    write_u64(out, b)
                 }
                 .check_nil => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_type(out, c, type)
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_operand(out, c, fn_, a)
                 }
                 .call, .call_c => {
                     {
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_type(out, c, type)
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_name(out, c, c.decls.names[a])
                         args := code.extra + fn_.first_extra + b
-                        _ = fputc('(', out)
+                        write_byte(out, '(')
                         {
                             j: u32 = 1
                             while j <= args[0] {
-                                _ = fputs(if j > 1 then ", " else "", out)
+                                write_cstring(out, if j > 1 then ", " else "")
                                 print_operand(out, c, fn_, args[j])
                                 j += 1
                             }
                         }
-                        _ = fputc(')', out)
+                        write_byte(out, ')')
                         if is_aggregate(c, type) {
-                            _ = fputs(" -> ", out)
+                            write(out, " -> ")
                             print_slot(out, c, fn_, args[args[0] + 1])
                         }
                         break sw342
@@ -13236,34 +13273,34 @@ fn print_function(out: *u8, c: *Checker, fn_: *IrFunc) {
                 }
                 .index_len, .slice, .slice_from, .store_pair => {
                     {
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_type(out, c, type)
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_operand(out, c, fn_, a)
                         x := code.extra + fn_.first_extra + b
                         n: u32 = if kind == .slice then 3 else 2
                         for k in 0..n {
-                            _ = fputs(", ", out)
+                            write(out, ", ")
                             print_operand(out, c, fn_, x[k])
                         }
                         break sw342
                     }
                 }
                 .second => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_type(out, c, type)
                 }
                 .field => {
                     {
                         decl := c.types.arg0[c.types.arg0[code.types[fn_.first + a]]]
                         member := c.decls.members[decl] + (b - c.decls.values[decl] - 2) / 2
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_type(out, c, type)
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_operand(out, c, fn_, a)
-                        _ = fputs(", .", out)
+                        write(out, ", .")
                         if c.decls.flags[decl] & DECL_TUPLE != 0 {
-                            _ = fprintf(out, "%u", member - c.decls.members[decl])
+                            write_u64(out, u64(member - c.decls.members[decl]))
                         } else {
                             print_name(out, c, c.members[member].name)
                         }
@@ -13271,103 +13308,114 @@ fn print_function(out: *u8, c: *Checker, fn_: *IrFunc) {
                     }
                 }
                 .drop, .prefetch, .assert, .assume => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_operand(out, c, fn_, a)
                 }
                 .ret => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_type(out, c, type)
                     if !returns_nothing(type) {
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_operand(out, c, fn_, a)
                     }
                     if is_pair_type(c, type) {
-                        _ = fputs(", ", out)
+                        write(out, ", ")
                         print_operand(out, c, fn_, b)
                     }
                 }
                 .block, .loop => {
-                    _ = fprintf(out, " @%u", i)
+                    write(out, " @")
+                    write_u64(out, i)
                 }
                 .if => {
-                    _ = fprintf(out, " @%u ", i)
+                    write(out, " @")
+                    write_u64(out, i)
+                    write(out, " ")
                     if type != TYPE_ID_NONE {
                         print_type(out, c, type)
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                     }
                     print_operand(out, c, fn_, a)
                 }
                 .else, .end => {
                     if type != TYPE_ID_NONE {
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_type(out, c, type)
                         if openers[depth] == .if {
-                            _ = fputc(' ', out)
+                            write_byte(out, ' ')
                             print_operand(out, c, fn_, a)
                         }
                         if openers[depth] == .if and is_pair_type(c, type) {
-                            _ = fputs(", ", out)
+                            write(out, ", ")
                             print_operand(out, c, fn_, b)
                         }
                     }
                 }
                 .exit => {
-                    _ = fprintf(out, " @%u", a)
+                    write(out, " @")
+                    write_u64(out, a)
                     if type != TYPE_ID_NONE {
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_type(out, c, type)
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_operand(out, c, fn_, b)
                     }
                 }
                 .repeat => {
-                    _ = fprintf(out, " @%u", a)
+                    write(out, " @")
+                    write_u64(out, a)
                 }
                 .nop => {}
                 .switch => {
                     {
-                        _ = fprintf(out, " @%u ", i)
+                        write(out, " @")
+                        write_u64(out, i)
+                        write(out, " ")
                         print_type(out, c, type)
-                        _ = fputc(' ', out)
+                        write_byte(out, ' ')
                         print_operand(out, c, fn_, a)
                         x := code.extra + fn_.first_extra + b
-                        _ = fputs(" [", out)
+                        write(out, " [")
                         {
                             k: u32 = 0
                             while k < x[0] {
                                 e := x + 2 + 5 * k
                                 lo := u64(e[0]) | u64(e[1]) << 32
                                 hi := u64(e[2]) | u64(e[3]) << 32
-                                _ = fputs(if k != 0 then ", " else "", out)
+                                write_cstring(out, if k != 0 then ", " else "")
                                 print_bits(out, c, type, lo)
                                 if hi != lo {
-                                    _ = fputs("..=", out)
+                                    write(out, "..=")
                                     print_bits(out, c, type, hi)
                                 }
-                                _ = fprintf(out, " => %u", e[4])
+                                write(out, " => ")
+                                write_u64(out, e[4])
                                 k += 1
                             }
                         }
                         if x[1] != NO_SLOT {
-                            _ = fprintf(out, "%s_ => %u", if x[0] != 0 then [*]u8(", ") else "", x[1])
+                            write_cstring(out, if x[0] != 0 then [*]u8(", ") else "")
+                            write(out, "_ => ")
+                            write_u64(out, x[1])
                         }
-                        _ = fputc(']', out)
+                        write_byte(out, ']')
                         break sw342
                     }
                 }
                 .case => {
-                    _ = fprintf(out, " %u", a)
+                    write(out, " ")
+                    write_u64(out, a)
                 }
                 _ => {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_type(out, c, type)
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     print_operand(out, c, fn_, a)
-                    _ = fputs(", ", out)
+                    write(out, ", ")
                     print_operand(out, c, fn_, b)
                 }
             }
-            _ = fputc('\n', out)
+            write_byte(out, '\n')
             if kind == .block or kind == .loop or kind == .if or kind == .switch {
                 openers[depth] = kind
             }
@@ -13377,7 +13425,7 @@ fn print_function(out: *u8, c: *Checker, fn_: *IrFunc) {
     }
 }
 
-export fn check_dump_ir(out: *u8, c: *Checker) {
+fn write_ir(out: *Writer, c: *Checker) {
     {
         decl: u32 = 1
         while decl < c.decls.count {
@@ -13388,6 +13436,13 @@ export fn check_dump_ir(out: *u8, c: *Checker) {
             decl += 1
         }
     }
+}
+
+export fn check_dump_ir(file: *u8, c: *Checker) {
+    out: Writer = undefined
+    writer_init(&out, file)
+    write_ir(&out, c)
+    flush(&out)
 }
 
 fn code_free(code: *IrCode) {

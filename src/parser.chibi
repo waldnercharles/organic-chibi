@@ -1915,8 +1915,15 @@ export fn parser_parse(p: *Parser, tokens: Tokens, ntokens: i32, out: Nodes) -> 
     return if p.error == nil then p.count else -1
 }
 
-export fn parser_print_error(out: *u8, p: *Parser, path: [*]u8, src: [*]u8) -> void {
-    print_error_at(out, path, src, p.error_pos, p.error)
+fn write_parser_error(out: *Writer, p: *Parser, path: [*]u8, src: [*]u8) -> void {
+    write_error_at(out, path, src, p.error_pos, p.error)
+}
+
+export fn parser_print_error(file: *u8, p: *Parser, path: [*]u8, src: [*]u8) -> void {
+    out: Writer = undefined
+    writer_init(&out, file)
+    write_parser_error(&out, p, path, src)
+    flush(&out)
 }
 
 export fn parser_alloc_nodes(arena: *Arena, ntokens: i32) -> Nodes {
@@ -1928,13 +1935,13 @@ export fn parser_alloc_nodes(arena: *Arena, ntokens: i32) -> Nodes {
     }
 }
 
-fn parser_print_token(out: *u8, src: [*]u8, tokens: Tokens, token: u32) -> void {
+fn parser_print_token(out: *Writer, src: [*]u8, tokens: Tokens, token: u32) -> void {
     kind := tokens.kinds[token]
     start := tokens.starts[token]
-    _ = fprintf(out, "%.*s", bitcast(i32, lexer_token_length(src, kind, start)), src + start)
+    write_bytes(out, src + start, u64(lexer_token_length(src, kind, start)))
 }
 
-export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes: Nodes, n: i32) {
+fn write_nodes(out: *Writer, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes: Nodes, n: i32) {
     mark := arena_mark(scratch)
     first := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) * sizeof(i32), alignof(i32)))
     roots := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) * sizeof(i32), alignof(i32)))
@@ -1969,10 +1976,10 @@ export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nod
             if item < 0 {
                 closed := -1 - item
                 if nodes.kinds[closed] == .field {
-                    _ = fputc(' ', out)
+                    write_byte(out, ' ')
                     parser_print_token(out, src, tokens, nodes.tokens[closed])
                 }
-                _ = fputc(')', out)
+                write_byte(out, ')')
                 continue
             }
 
@@ -1985,7 +1992,7 @@ export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nod
             }
 
             if !root {
-                _ = fputc(' ', out)
+                write_byte(out, ' ')
             }
             root = false
 
@@ -1996,14 +2003,14 @@ export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nod
                 continue
             }
 
-            _ = fputc('(', out)
+            write_byte(out, '(')
             if node_labels[kind] != nil {
-                _ = fputs(node_labels[kind], out)
+                write_cstring(out, node_labels[kind]!!)
             } else {
                 parser_print_token(out, src, tokens, nodes.tokens[i])
             }
             if shows_name[kind] {
-                _ = fputc(' ', out)
+                write_byte(out, ' ')
                 parser_print_token(out, src, tokens, nodes.tokens[i])
             }
             todo[ntodo] = -1 - i
@@ -2028,8 +2035,15 @@ export fn parser_dump(out: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nod
                 child = first[child] - 1
             }
         }
-        _ = fputc('\n', out)
+        write_byte(out, '\n')
     }
 
     arena_restore(scratch, mark)
+}
+
+export fn parser_dump(file: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes: Nodes, n: i32) {
+    out: Writer = undefined
+    writer_init(&out, file)
+    write_nodes(&out, scratch, src, tokens, nodes, n)
+    flush(&out)
 }

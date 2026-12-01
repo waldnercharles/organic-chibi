@@ -857,13 +857,20 @@ export fn lexer_kind_name(k: TokenKind) -> [*]u8 {
     return kind_names[k][0..].ptr
 }
 
-export fn print_error_at(out: *u8, path: [*]u8, src: [*]u8, pos: u32, msg: ?[*]u8) {
+fn write_error_at(out: *Writer, path: [*]u8, src: [*]u8, pos: u32, msg: ?[*]u8) {
     lc := advance_line_col(src, LineCol.{ .line = 1, .col = 1 }, 0, pos)
-    _ = fprintf(out, "%s:%d:%d: %s\n", path, lc.line, lc.col, msg)
+    write_cstring(out, path)
+    write(out, ":")
+    write_int(out, lc.line)
+    write(out, ":")
+    write_int(out, lc.col)
+    write(out, ": ")
+    write_cstring(out, msg!!)
+    write(out, "\n")
 }
 
-export fn lexer_print_error(out: *u8, lx: *Lexer, path: [*]u8, src: [*]u8) {
-    print_error_at(out, path, src, lx.error_pos, lx.error)
+fn write_lexer_error(out: *Writer, lx: *Lexer, path: [*]u8, src: [*]u8) {
+    write_error_at(out, path, src, lx.error_pos, lx.error)
 }
 
 export fn lexer_alloc_tokens(arena: *Arena, len: u64) -> Tokens {
@@ -902,7 +909,7 @@ export fn lexer_token_length(src: [*]u8, kind: TokenKind, start: u32) -> u32 {
     return u32(kind_len[u8(kind)])
 }
 
-export fn lexer_dump(out: *u8, src: [*]u8, tokens: Tokens, n: i32) {
+fn write_tokens(out: *Writer, src: [*]u8, tokens: Tokens, n: i32) {
     lc := LineCol.{ .line = 1, .col = 1 }
     at: u32 = 0
     for i in 0..n {
@@ -912,10 +919,30 @@ export fn lexer_dump(out: *u8, src: [*]u8, tokens: Tokens, n: i32) {
         lc = advance_line_col(src, lc, at, start)
         at = start
 
-        _ = fprintf(out, "%-10s @ %d:%d \"%.*s\"", lexer_kind_name(kind), lc.line, lc.col, bitcast(i32, lexer_token_length(src, kind, start)), src + start)
-        if lexer_kind_has_id(kind) {
-            _ = fprintf(out, " id=%u", tokens.ids[i])
+        name := lexer_kind_name(kind)
+        length := strlen(name)
+        write_bytes(out, name, length)
+        if length < 10 {
+            write_spaces(out, 10 - length)
         }
-        _ = fputc('\n', out)
+        write(out, " @ ")
+        write_int(out, lc.line)
+        write_byte(out, ':')
+        write_int(out, lc.col)
+        write(out, " \"")
+        write_bytes(out, src + start, u64(lexer_token_length(src, kind, start)))
+        write_byte(out, '"')
+        if lexer_kind_has_id(kind) {
+            write(out, " id=")
+            write_u64(out, tokens.ids[i])
+        }
+        write_byte(out, '\n')
     }
+}
+
+export fn lexer_dump(file: *u8, src: [*]u8, tokens: Tokens, n: i32) {
+    out: Writer = undefined
+    writer_init(&out, file)
+    write_tokens(&out, src, tokens, n)
+    flush(&out)
 }

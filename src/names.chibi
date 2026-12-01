@@ -85,7 +85,7 @@ fn next_pow2(x: u64) -> u32 {
     }
 
     if p > 1 << 31 {
-        _ = fprintf(c_stderr(), "chibi: name table too large\n")
+        _ = fputs("chibi: name table too large\n", c_stderr())
         exit(1)
     }
 

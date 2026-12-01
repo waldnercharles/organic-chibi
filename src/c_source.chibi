@@ -17,7 +17,7 @@ struct Scalar {
 }
 
 struct Source {
-    out: *u8,
+    out: *Writer,
     c: *Checker,
     prefix: [*]u8,
     code: *IrCode,
@@ -76,8 +76,15 @@ const c_source_runtime_texts: [10]?[*]u8 = .[
     "assertion failed",
 ]
 
-export fn c_source_prelude(out: *u8) {
-    _ = fputs("#include <stdint.h>\n\n#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#endif\n\n#ifndef CHIBI_FN\n#define CHIBI_FN static\n#endif\n\n#define CHIBI_STRING(x) #x\n#define CHIBI_EXPAND(x) CHIBI_STRING(x)\n#define CHIBI_SYMBOL(name) __asm__(CHIBI_EXPAND(__USER_LABEL_PREFIX__) name)\n\n#if defined(__has_attribute)\n#if __has_attribute(nonstring)\n#define CHIBI_NONSTRING __attribute__((nonstring))\n#endif\n#endif\n#ifndef CHIBI_NONSTRING\n#define CHIBI_NONSTRING\n#endif\n\ntypedef struct\n{\n    uint8_t *ptr;\n    int64_t len;\n} chibi_slice;\n\ntypedef uint8_t chibi_u8x16 __attribute__((vector_size(16)));\ntypedef int8_t chibi_i8x16 __attribute__((vector_size(16)));\ntypedef uint16_t chibi_u16x8 __attribute__((vector_size(16)));\ntypedef int16_t chibi_i16x8 __attribute__((vector_size(16)));\ntypedef uint32_t chibi_u32x4 __attribute__((vector_size(16)));\ntypedef int32_t chibi_i32x4 __attribute__((vector_size(16)));\ntypedef uint64_t chibi_u64x2 __attribute__((vector_size(16)));\ntypedef int64_t chibi_i64x2 __attribute__((vector_size(16)));\ntypedef uint8_t chibi_u8x64 __attribute__((vector_size(64)));\ntypedef int8_t chibi_i8x64 __attribute__((vector_size(64)));\ntypedef uint16_t chibi_u16x32 __attribute__((vector_size(64)));\ntypedef int16_t chibi_i16x32 __attribute__((vector_size(64)));\ntypedef uint32_t chibi_u32x16 __attribute__((vector_size(64)));\ntypedef int32_t chibi_i32x16 __attribute__((vector_size(64)));\ntypedef uint64_t chibi_u64x8 __attribute__((vector_size(64)));\ntypedef int64_t chibi_i64x8 __attribute__((vector_size(64)));\n__extension__ typedef unsigned __int128 chibi_u128;\n__extension__ typedef __int128 chibi_i128;\n\n__attribute__((noreturn, cold)) void chibi_trap(int kind);\nextern void *chibi_context;\n", out)
+fn write_c_prelude(out: *Writer) {
+    write(out, "#include <stdint.h>\n\n#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#endif\n\n#ifndef CHIBI_FN\n#define CHIBI_FN static\n#endif\n\n#define CHIBI_STRING(x) #x\n#define CHIBI_EXPAND(x) CHIBI_STRING(x)\n#define CHIBI_SYMBOL(name) __asm__(CHIBI_EXPAND(__USER_LABEL_PREFIX__) name)\n\n#if defined(__has_attribute)\n#if __has_attribute(nonstring)\n#define CHIBI_NONSTRING __attribute__((nonstring))\n#endif\n#endif\n#ifndef CHIBI_NONSTRING\n#define CHIBI_NONSTRING\n#endif\n\ntypedef struct\n{\n    uint8_t *ptr;\n    int64_t len;\n} chibi_slice;\n\ntypedef uint8_t chibi_u8x16 __attribute__((vector_size(16)));\ntypedef int8_t chibi_i8x16 __attribute__((vector_size(16)));\ntypedef uint16_t chibi_u16x8 __attribute__((vector_size(16)));\ntypedef int16_t chibi_i16x8 __attribute__((vector_size(16)));\ntypedef uint32_t chibi_u32x4 __attribute__((vector_size(16)));\ntypedef int32_t chibi_i32x4 __attribute__((vector_size(16)));\ntypedef uint64_t chibi_u64x2 __attribute__((vector_size(16)));\ntypedef int64_t chibi_i64x2 __attribute__((vector_size(16)));\ntypedef uint8_t chibi_u8x64 __attribute__((vector_size(64)));\ntypedef int8_t chibi_i8x64 __attribute__((vector_size(64)));\ntypedef uint16_t chibi_u16x32 __attribute__((vector_size(64)));\ntypedef int16_t chibi_i16x32 __attribute__((vector_size(64)));\ntypedef uint32_t chibi_u32x16 __attribute__((vector_size(64)));\ntypedef int32_t chibi_i32x16 __attribute__((vector_size(64)));\ntypedef uint64_t chibi_u64x8 __attribute__((vector_size(64)));\ntypedef int64_t chibi_i64x8 __attribute__((vector_size(64)));\n__extension__ typedef unsigned __int128 chibi_u128;\n__extension__ typedef __int128 chibi_i128;\n\n__attribute__((noreturn, cold)) void chibi_trap(int kind);\nextern void *chibi_context;\n")
+}
+
+export fn c_source_prelude(file: *u8) {
+    out: Writer = undefined
+    writer_init(&out, file)
+    write_c_prelude(&out)
+    flush(&out)
 }
 
 fn scalar_of(c: *Checker, type_in: u32) -> Scalar {
@@ -181,8 +188,8 @@ fn needs_vector_helpers(code: *IrCode) -> bool {
     return false
 }
 
-fn put_vector_helpers(out: *u8) {
-    _ = fputs("\n#ifndef CHIBI_VECTORS\n#define CHIBI_VECTORS\n\n#if defined(__aarch64__) && !defined(CHIBI_SIMD_GENERIC)\n#define CHIBI_NEON 1\n#include <arm_neon.h>\n#elif defined(__SSE2__) && !defined(CHIBI_SIMD_GENERIC)\n#define CHIBI_SSE2 1\n#include <emmintrin.h>\n#ifdef __SSSE3__\n#define CHIBI_SSSE3 1\n#include <tmmintrin.h>\n#endif\n#endif\n\nstatic inline __attribute__((unused)) chibi_u8x16\nchibi_u8x16_lookup(chibi_u8x16 t, chibi_u8x16 i)\n{\n#if defined(CHIBI_NEON)\n    return (chibi_u8x16)vqtbl1q_u8((uint8x16_t)t, (uint8x16_t)i);\n#elif defined(CHIBI_SSSE3)\n    return (chibi_u8x16)_mm_shuffle_epi8((__m128i)t, _mm_adds_epu8((__m128i)i, _mm_set1_epi8(0x70)));\n#else\n    chibi_u8x16 r;\n    for (int k = 0; k < 16; k++) {\n        r[k] = i[k] < 16 ? t[i[k]] : 0;\n    }\n    return r;\n#endif\n}\n\nstatic inline __attribute__((unused)) void\nchibi_u8x64_lookup(void *r, chibi_u8x16 t, const void *i)\n{\n    chibi_u8x16 q[4];\n    __builtin_memcpy(q, i, 64);\n    for (int k = 0; k < 4; k++) {\n        q[k] = chibi_u8x16_lookup(t, q[k]);\n    }\n    __builtin_memcpy(r, q, 64);\n}\n\nstatic inline __attribute__((unused)) uint16_t\nchibi_u8x16_top_bits(chibi_u8x16 v)\n{\n#if defined(CHIBI_NEON)\n    uint16x8_t a = vreinterpretq_u16_u8(vshrq_n_u8((uint8x16_t)v, 7));\n    uint32x4_t b = vreinterpretq_u32_u16(vsraq_n_u16(a, a, 7));\n    uint64x2_t c = vreinterpretq_u64_u32(vsraq_n_u32(b, b, 14));\n    uint8x16_t d = vreinterpretq_u8_u64(vsraq_n_u64(c, c, 28));\n    return (uint16_t)(vgetq_lane_u8(d, 0) | vgetq_lane_u8(d, 8) << 8);\n#elif defined(CHIBI_SSE2)\n    return (uint16_t)_mm_movemask_epi8((__m128i)v);\n#else\n    uint16_t m = 0;\n    for (int k = 0; k < 16; k++) {\n        m |= (uint16_t)(v[k] >> 7 << k);\n    }\n    return m;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u16x8_top_bits(chibi_u16x8 v)\n{\n#if defined(CHIBI_NEON)\n    uint32x4_t a = vreinterpretq_u32_u16(vshrq_n_u16((uint16x8_t)v, 15));\n    uint64x2_t b = vreinterpretq_u64_u32(vsraq_n_u32(a, a, 15));\n    uint8x16_t c = vreinterpretq_u8_u64(vsraq_n_u64(b, b, 30));\n    return (uint8_t)(vgetq_lane_u8(c, 0) | vgetq_lane_u8(c, 8) << 4);\n#elif defined(CHIBI_SSE2)\n    return (uint8_t)_mm_movemask_epi8(_mm_packs_epi16((__m128i)v, _mm_setzero_si128()));\n#else\n    uint8_t m = 0;\n    for (int k = 0; k < 8; k++) {\n        m |= (uint8_t)(v[k] >> 15 << k);\n    }\n    return m;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u32x4_top_bits(chibi_u32x4 v)\n{\n#if defined(CHIBI_NEON)\n    uint64x2_t a = vreinterpretq_u64_u32(vshrq_n_u32((uint32x4_t)v, 31));\n    uint8x16_t b = vreinterpretq_u8_u64(vsraq_n_u64(a, a, 31));\n    return (uint8_t)(vgetq_lane_u8(b, 0) | vgetq_lane_u8(b, 8) << 2);\n#elif defined(CHIBI_SSE2)\n    return (uint8_t)_mm_movemask_ps(_mm_castsi128_ps((__m128i)v));\n#else\n    uint8_t m = 0;\n    for (int k = 0; k < 4; k++) {\n        m |= (uint8_t)(v[k] >> 31 << k);\n    }\n    return m;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u64x2_top_bits(chibi_u64x2 v)\n{\n#if defined(CHIBI_NEON)\n    uint64x2_t a = vshrq_n_u64((uint64x2_t)v, 63);\n    return (uint8_t)(vgetq_lane_u64(a, 0) | vgetq_lane_u64(a, 1) << 1);\n#elif defined(CHIBI_SSE2)\n    return (uint8_t)_mm_movemask_pd(_mm_castsi128_pd((__m128i)v));\n#else\n    return (uint8_t)(v[0] >> 63 | v[1] >> 63 << 1);\n#endif\n}\n\nstatic inline __attribute__((unused)) uint64_t\nchibi_u8x64_top_bits(const void *v)\n{\n    chibi_u8x16 q[4];\n    __builtin_memcpy(q, v, 64);\n#if defined(CHIBI_NEON)\n    uint8x16_t w = { 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128 };\n    uint8x16_t a = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[0], 7)), w);\n    uint8x16_t b = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[1], 7)), w);\n    uint8x16_t c = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[2], 7)), w);\n    uint8x16_t d = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[3], 7)), w);\n    uint8x16_t s = vpaddq_u8(vpaddq_u8(a, b), vpaddq_u8(c, d));\n    return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(s, s)), 0);\n#else\n    return (uint64_t)chibi_u8x16_top_bits(q[0]) | (uint64_t)chibi_u8x16_top_bits(q[1]) << 16 |\n           (uint64_t)chibi_u8x16_top_bits(q[2]) << 32 | (uint64_t)chibi_u8x16_top_bits(q[3]) << 48;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint32_t\nchibi_u16x32_top_bits(const void *v)\n{\n    chibi_u16x8 q[4];\n    __builtin_memcpy(q, v, 64);\n    return (uint32_t)chibi_u16x8_top_bits(q[0]) | (uint32_t)chibi_u16x8_top_bits(q[1]) << 8 |\n           (uint32_t)chibi_u16x8_top_bits(q[2]) << 16 | (uint32_t)chibi_u16x8_top_bits(q[3]) << 24;\n}\n\nstatic inline __attribute__((unused)) uint16_t\nchibi_u32x16_top_bits(const void *v)\n{\n    chibi_u32x4 q[4];\n    __builtin_memcpy(q, v, 64);\n    return (uint16_t)(chibi_u32x4_top_bits(q[0]) | chibi_u32x4_top_bits(q[1]) << 4 |\n                      chibi_u32x4_top_bits(q[2]) << 8 | chibi_u32x4_top_bits(q[3]) << 12);\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u64x8_top_bits(const void *v)\n{\n    chibi_u64x2 q[4];\n    __builtin_memcpy(q, v, 64);\n    return (uint8_t)(chibi_u64x2_top_bits(q[0]) | chibi_u64x2_top_bits(q[1]) << 2 |\n                     chibi_u64x2_top_bits(q[2]) << 4 | chibi_u64x2_top_bits(q[3]) << 6);\n}\n\n#endif\n", out)
+fn put_vector_helpers(out: *Writer) {
+    write(out, "\n#ifndef CHIBI_VECTORS\n#define CHIBI_VECTORS\n\n#if defined(__aarch64__) && !defined(CHIBI_SIMD_GENERIC)\n#define CHIBI_NEON 1\n#include <arm_neon.h>\n#elif defined(__SSE2__) && !defined(CHIBI_SIMD_GENERIC)\n#define CHIBI_SSE2 1\n#include <emmintrin.h>\n#ifdef __SSSE3__\n#define CHIBI_SSSE3 1\n#include <tmmintrin.h>\n#endif\n#endif\n\nstatic inline __attribute__((unused)) chibi_u8x16\nchibi_u8x16_lookup(chibi_u8x16 t, chibi_u8x16 i)\n{\n#if defined(CHIBI_NEON)\n    return (chibi_u8x16)vqtbl1q_u8((uint8x16_t)t, (uint8x16_t)i);\n#elif defined(CHIBI_SSSE3)\n    return (chibi_u8x16)_mm_shuffle_epi8((__m128i)t, _mm_adds_epu8((__m128i)i, _mm_set1_epi8(0x70)));\n#else\n    chibi_u8x16 r;\n    for (int k = 0; k < 16; k++) {\n        r[k] = i[k] < 16 ? t[i[k]] : 0;\n    }\n    return r;\n#endif\n}\n\nstatic inline __attribute__((unused)) void\nchibi_u8x64_lookup(void *r, chibi_u8x16 t, const void *i)\n{\n    chibi_u8x16 q[4];\n    __builtin_memcpy(q, i, 64);\n    for (int k = 0; k < 4; k++) {\n        q[k] = chibi_u8x16_lookup(t, q[k]);\n    }\n    __builtin_memcpy(r, q, 64);\n}\n\nstatic inline __attribute__((unused)) uint16_t\nchibi_u8x16_top_bits(chibi_u8x16 v)\n{\n#if defined(CHIBI_NEON)\n    uint16x8_t a = vreinterpretq_u16_u8(vshrq_n_u8((uint8x16_t)v, 7));\n    uint32x4_t b = vreinterpretq_u32_u16(vsraq_n_u16(a, a, 7));\n    uint64x2_t c = vreinterpretq_u64_u32(vsraq_n_u32(b, b, 14));\n    uint8x16_t d = vreinterpretq_u8_u64(vsraq_n_u64(c, c, 28));\n    return (uint16_t)(vgetq_lane_u8(d, 0) | vgetq_lane_u8(d, 8) << 8);\n#elif defined(CHIBI_SSE2)\n    return (uint16_t)_mm_movemask_epi8((__m128i)v);\n#else\n    uint16_t m = 0;\n    for (int k = 0; k < 16; k++) {\n        m |= (uint16_t)(v[k] >> 7 << k);\n    }\n    return m;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u16x8_top_bits(chibi_u16x8 v)\n{\n#if defined(CHIBI_NEON)\n    uint32x4_t a = vreinterpretq_u32_u16(vshrq_n_u16((uint16x8_t)v, 15));\n    uint64x2_t b = vreinterpretq_u64_u32(vsraq_n_u32(a, a, 15));\n    uint8x16_t c = vreinterpretq_u8_u64(vsraq_n_u64(b, b, 30));\n    return (uint8_t)(vgetq_lane_u8(c, 0) | vgetq_lane_u8(c, 8) << 4);\n#elif defined(CHIBI_SSE2)\n    return (uint8_t)_mm_movemask_epi8(_mm_packs_epi16((__m128i)v, _mm_setzero_si128()));\n#else\n    uint8_t m = 0;\n    for (int k = 0; k < 8; k++) {\n        m |= (uint8_t)(v[k] >> 15 << k);\n    }\n    return m;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u32x4_top_bits(chibi_u32x4 v)\n{\n#if defined(CHIBI_NEON)\n    uint64x2_t a = vreinterpretq_u64_u32(vshrq_n_u32((uint32x4_t)v, 31));\n    uint8x16_t b = vreinterpretq_u8_u64(vsraq_n_u64(a, a, 31));\n    return (uint8_t)(vgetq_lane_u8(b, 0) | vgetq_lane_u8(b, 8) << 2);\n#elif defined(CHIBI_SSE2)\n    return (uint8_t)_mm_movemask_ps(_mm_castsi128_ps((__m128i)v));\n#else\n    uint8_t m = 0;\n    for (int k = 0; k < 4; k++) {\n        m |= (uint8_t)(v[k] >> 31 << k);\n    }\n    return m;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u64x2_top_bits(chibi_u64x2 v)\n{\n#if defined(CHIBI_NEON)\n    uint64x2_t a = vshrq_n_u64((uint64x2_t)v, 63);\n    return (uint8_t)(vgetq_lane_u64(a, 0) | vgetq_lane_u64(a, 1) << 1);\n#elif defined(CHIBI_SSE2)\n    return (uint8_t)_mm_movemask_pd(_mm_castsi128_pd((__m128i)v));\n#else\n    return (uint8_t)(v[0] >> 63 | v[1] >> 63 << 1);\n#endif\n}\n\nstatic inline __attribute__((unused)) uint64_t\nchibi_u8x64_top_bits(const void *v)\n{\n    chibi_u8x16 q[4];\n    __builtin_memcpy(q, v, 64);\n#if defined(CHIBI_NEON)\n    uint8x16_t w = { 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128 };\n    uint8x16_t a = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[0], 7)), w);\n    uint8x16_t b = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[1], 7)), w);\n    uint8x16_t c = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[2], 7)), w);\n    uint8x16_t d = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[3], 7)), w);\n    uint8x16_t s = vpaddq_u8(vpaddq_u8(a, b), vpaddq_u8(c, d));\n    return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(s, s)), 0);\n#else\n    return (uint64_t)chibi_u8x16_top_bits(q[0]) | (uint64_t)chibi_u8x16_top_bits(q[1]) << 16 |\n           (uint64_t)chibi_u8x16_top_bits(q[2]) << 32 | (uint64_t)chibi_u8x16_top_bits(q[3]) << 48;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint32_t\nchibi_u16x32_top_bits(const void *v)\n{\n    chibi_u16x8 q[4];\n    __builtin_memcpy(q, v, 64);\n    return (uint32_t)chibi_u16x8_top_bits(q[0]) | (uint32_t)chibi_u16x8_top_bits(q[1]) << 8 |\n           (uint32_t)chibi_u16x8_top_bits(q[2]) << 16 | (uint32_t)chibi_u16x8_top_bits(q[3]) << 24;\n}\n\nstatic inline __attribute__((unused)) uint16_t\nchibi_u32x16_top_bits(const void *v)\n{\n    chibi_u32x4 q[4];\n    __builtin_memcpy(q, v, 64);\n    return (uint16_t)(chibi_u32x4_top_bits(q[0]) | chibi_u32x4_top_bits(q[1]) << 4 |\n                      chibi_u32x4_top_bits(q[2]) << 8 | chibi_u32x4_top_bits(q[3]) << 12);\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u64x8_top_bits(const void *v)\n{\n    chibi_u64x2 q[4];\n    __builtin_memcpy(q, v, 64);\n    return (uint8_t)(chibi_u64x2_top_bits(q[0]) | chibi_u64x2_top_bits(q[1]) << 2 |\n                     chibi_u64x2_top_bits(q[2]) << 4 | chibi_u64x2_top_bits(q[3]) << 6);\n}\n\n#endif\n")
 }
 
 fn c_source_value_type(s: *Source, i: u32) -> u32 {
@@ -218,20 +225,24 @@ fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
     c := s.c
     out := s.out
     if is_address(c, type) {
-        _ = fprintf(out, "(uint8_t *)(uintptr_t)%lluu", bits)
+        write(out, "(uint8_t *)(uintptr_t)")
+        write_u64(out, bits)
+        write(out, "u")
         return
     }
     if c.types.kinds[type] == TYPE_VECTOR {
-        _ = fprintf(out, "(%s){ ", value_name(c, type))
+        write(out, "(")
+        write_cstring(out, value_name(c, type))
+        write(out, "){ ")
         {
             k: u64 = 0
             while k < c.types.arg1[type] {
-                _ = fputs(if k != 0 then ", " else "", out)
+                write_cstring(out, if k != 0 then ", " else "")
                 put_constant(s, bits, c.types.arg0[type])
                 k += 1
             }
         }
-        _ = fputs(" }", out)
+        write(out, " }")
         return
     }
 
@@ -247,24 +258,33 @@ fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
             _ = memcpy(bitcast(?[*]u8, &d), bitcast(?[*]u8, &bits), sizeof(f64))
         }
         assert(bitcast(u64, d) & 0x7FF0000000000000 != 0x7FF0000000000000)
-        _ = fprintf(out, if bitcast(int, d) < 0 then "(%a%s)" else "%a%s", d, if t.bits == 32 then [*]u8("f") else "")
+        put_hex_float(out, d, if t.bits == 32 then "f" else "")
     } else if !t.sign {
-        _ = fprintf(out, "%lluu", bits)
+        write_u64(out, bits)
+        write(out, "u")
     } else if bitcast(int, bits) == -0x7FFFFFFFFFFFFFFF - 1 {
-        _ = fputs("(-9223372036854775807 - 1)", out)
+        write(out, "(-9223372036854775807 - 1)")
     } else {
-        _ = fprintf(out, if bitcast(int, bits) < 0 then "(%lld)" else "%lld", bitcast(int, bits))
+        put_signed(out, bitcast(int, bits))
     }
 }
 
 @noinline fn put_constant_128(s: *Source, low: u64, high: u64, type: u32) {
     name := value_name(s.c, type)
     if high == 0 or type == TYPE_ID_I128 and high == ~u64(0) and bitcast(int, low) < 0 {
-        _ = fprintf(s.out, "(%s)", name)
+        write(s.out, "(")
+        write_cstring(s.out, name)
+        write(s.out, ")")
         put_constant(s, low, if high == 0 then TYPE_ID_U64 else TYPE_ID_I64)
         return
     }
-    _ = fprintf(s.out, "(%s)((chibi_u128)%lluu << 64 | %lluu)", name, high, low)
+    write(s.out, "(")
+    write_cstring(s.out, name)
+    write(s.out, ")((chibi_u128)")
+    write_u64(s.out, high)
+    write(s.out, "u << 64 | ")
+    write_u64(s.out, low)
+    write(s.out, "u)")
 }
 
 fn put_operand(s: *Source, x: u32) {
@@ -277,7 +297,8 @@ fn put_operand(s: *Source, x: u32) {
         }
         return
     }
-    _ = fprintf(s.out, "v%u", x)
+    write(s.out, "v")
+    write_u64(s.out, x)
 }
 
 fn is_length(s: *Source, slot: u32) -> bool {
@@ -288,15 +309,19 @@ fn is_length(s: *Source, slot: u32) -> bool {
 fn put_slot_name(s: *Source, slot: u32) {
     tag := s.slot_names[slot]
     if tag == 0 {
-        _ = fprintf(s.out, "s%u", slot)
+        write(s.out, "s")
+        write_u64(s.out, slot)
         return
     }
 
     n := names_get(s.c.names, s.code.slots[s.fn!!.first_slot + slot].name)
     if tag & 1 != 0 {
-        _ = fprintf(s.out, "%.*s_%u_", bitcast(i32, n.len), n.text, tag >> 1)
+        write_bytes(s.out, n.text, u64(n.len))
+        write(s.out, "_")
+        write_u64(s.out, u64(tag >> 1))
+        write(s.out, "_")
     } else {
-        _ = fprintf(s.out, "%.*s", bitcast(i32, n.len), n.text)
+        write_bytes(s.out, n.text, u64(n.len))
     }
 }
 
@@ -304,35 +329,64 @@ fn put_slot(s: *Source, slot: u32, object: bool) {
     slots := s.code.slots + s.fn!!.first_slot
     if is_length(s, slot) {
         put_slot_name(s, slot - 1)
-        _ = fputs(".len", s.out)
+        write(s.out, ".len")
     } else if !object and s.c.types.kinds[slots[slot].type] == TYPE_SLICE {
         put_slot_name(s, slot)
-        _ = fputs(".ptr", s.out)
+        write(s.out, ".ptr")
     } else {
         put_slot_name(s, slot)
     }
 }
 
+fn put_signed(out: *Writer, v: int) {
+    if v < 0 {
+        write_byte(out, '(')
+        write_int(out, v)
+        write_byte(out, ')')
+        return
+    }
+    write_int(out, v)
+}
+
+fn put_hex_float(out: *Writer, d: f64, suffix: string) {
+    negative := bitcast(int, d) < 0
+    if negative {
+        write_byte(out, '(')
+    }
+    write_hex_float(out, d)
+    write(out, suffix)
+    if negative {
+        write_byte(out, ')')
+    }
+}
+
 fn put_name(s: *Source, decl: u32) {
     if s.c.decls.flags[decl] & DECL_TUPLE != 0 {
-        _ = fprintf(s.out, "chibi_%stuple_%u", s.prefix, decl)
+        write(s.out, "chibi_")
+        write_cstring(s.out, s.prefix)
+        write(s.out, "tuple_")
+        write_u64(s.out, decl)
         return
     }
     n := names_get(s.c.names, s.c.decls.names[decl])
-    _ = fprintf(s.out, "%s%.*s", s.prefix, bitcast(i32, n.len), n.text)
+    write_cstring(s.out, s.prefix)
+    write_bytes(s.out, n.text, u64(n.len))
 }
 
 fn put_c_name(s: *Source, decl: u32) {
     n := names_get(s.c.names, s.c.decls.names[decl])
     role: [*]u8 = if s.c.decls.bodies[decl] == NO_BODY then "c_" else "adapter_"
-    _ = fprintf(s.out, "chibi_%s%s%.*s", s.prefix, role, bitcast(i32, n.len), n.text)
+    write(s.out, "chibi_")
+    write_cstring(s.out, s.prefix)
+    write_cstring(s.out, role)
+    write_bytes(s.out, n.text, u64(n.len))
 }
 
 fn indent(s: *Source) {
     {
         d: u32 = 0
         while d < s.depth {
-            _ = fputs("    ", s.out)
+            write(s.out, "    ")
             d += 1
         }
     }
@@ -340,7 +394,7 @@ fn indent(s: *Source) {
 
 fn start_statement(s: *Source) {
     if s.open {
-        _ = putc(' ', s.out)
+        write_byte(s.out, ' ')
     } else {
         indent(s)
     }
@@ -350,21 +404,24 @@ fn end_statement(s: *Source) {
     if s.line != 0 {
         s.open = true
     } else {
-        _ = putc('\n', s.out)
+        write_byte(s.out, '\n')
     }
 }
 
 fn put_object_type(s: *Source, type: u32) {
     kind := s.c.types.kinds[type]
     if kind == TYPE_STRUCT {
-        _ = fputs("struct ", s.out)
+        write(s.out, "struct ")
         put_name(s, s.c.types.arg0[type])
     } else if kind == TYPE_ARRAY {
-        _ = fprintf(s.out, "struct chibi_%sarray_%u", s.prefix, type)
+        write(s.out, "struct chibi_")
+        write_cstring(s.out, s.prefix)
+        write(s.out, "array_")
+        write_u64(s.out, type)
     } else if kind == TYPE_SLICE {
-        _ = fputs("chibi_slice", s.out)
+        write(s.out, "chibi_slice")
     } else {
-        _ = fputs(value_name(s.c, type), s.out)
+        write_cstring(s.out, value_name(s.c, type))
     }
 }
 
@@ -377,7 +434,7 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
         while p[0] != 0 {
             next506: {
                 if p[0] != '%' {
-                    _ = putc(i32(p[0]), s.out)
+                    write_byte(s.out, p[0])
                     break next506
                 }
                 p += 1
@@ -395,22 +452,23 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                         ap += 1
                     }
                     't' => {
-                        _ = fputs(value_name(s.c, u32(args[ap] & 0xFFFFFFFF)), s.out)
+                        write_cstring(s.out, value_name(s.c, u32(args[ap] & 0xFFFFFFFF)))
                         ap += 1
                     }
                     'u' => {
-                        _ = fprintf(s.out, "%u", u32(args[ap] & 0xFFFFFFFF))
+                        write_u64(s.out, u32(args[ap] & 0xFFFFFFFF))
                         ap += 1
                     }
                     'U' => {
-                        _ = fprintf(s.out, "%lluu", args[ap])
+                        write_u64(s.out, args[ap])
+                        write(s.out, "u")
                         ap += 1
                     }
                     'D' => {
                         {
                             v := bitcast(int, args[ap])
                             ap += 1
-                            _ = fprintf(s.out, if v < 0 then "(%lld)" else "%lld", v)
+                            put_signed(s.out, v)
                             break sw507
                         }
                     }
@@ -418,7 +476,7 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                         {
                             v := bitcast(f64, args[ap])
                             ap += 1
-                            _ = fprintf(s.out, if bitcast(int, v) < 0 then "(%a)" else "%a", v)
+                            put_hex_float(s.out, v, "")
                             break sw507
                         }
                     }
@@ -432,7 +490,7 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                         }
                     }
                     'c' => {
-                        _ = fputs(bitcast(?[*]u8, args[ap]), s.out)
+                        write_cstring(s.out, bitcast([*]u8, args[ap]))
                         ap += 1
                     }
                     'n' => {
@@ -448,7 +506,9 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                         ap += 1
                     }
                     'T' => {
-                        _ = fprintf(s.out, "chibi_trap(%d)", bitcast(i32, u32(args[ap] & 0xFFFFFFFF)))
+                        write(s.out, "chibi_trap(")
+                        write_int(s.out, bitcast(i32, u32(args[ap] & 0xFFFFFFFF)))
+                        write(s.out, ")")
                         ap += 1
                     }
                     'L' => {
@@ -456,12 +516,13 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                             at := u32(args[ap] & 0xFFFFFFFF)
                             ap += 1
                             s.labels[at] = 1
-                            _ = fprintf(s.out, "L%u", at)
+                            write(s.out, "L")
+                            write_u64(s.out, at)
                             break sw507
                         }
                     }
                     '%' => {
-                        _ = putc('%', s.out)
+                        write_byte(s.out, '%')
                     }
                     _ => {
                         assert(false)
@@ -475,11 +536,17 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
 }
 
 fn put_flagged_name(s: *Source, type: u32) {
-    _ = fprintf(s.out, "struct chibi_%sflagged_%u", s.prefix, type)
+    write(s.out, "struct chibi_")
+    write_cstring(s.out, s.prefix)
+    write(s.out, "flagged_")
+    write_u64(s.out, type)
 }
 
 fn put_failable_name(s: *Source, type: u32) {
-    _ = fprintf(s.out, "struct chibi_%sfailable_%u", s.prefix, type)
+    write(s.out, "struct chibi_")
+    write_cstring(s.out, s.prefix)
+    write(s.out, "failable_")
+    write_u64(s.out, type)
 }
 
 fn put_stored_type(s: *Source, type: u32) {
@@ -501,15 +568,19 @@ fn put_declaration(s: *Source, type: u32, tag: u8, id: u32) {
         put_object_type(s, elem)
     }
     if tag == 'n' {
-        _ = putc(' ', s.out)
+        write_byte(s.out, ' ')
         put_slot_name(s, id)
     } else {
-        _ = fprintf(s.out, " %c%u", i32(tag), id)
+        write(s.out, " ")
+        write_byte(s.out, tag)
+        write_u64(s.out, id)
     }
     {
         t := type
         while c.types.kinds[t] == TYPE_ARRAY {
-            _ = fprintf(s.out, "[%llu]", c.types.arg1[t])
+            write(s.out, "[")
+            write_u64(s.out, c.types.arg1[t])
+            write(s.out, "]")
             t = c.types.arg0[t]
         }
     }
@@ -532,9 +603,9 @@ fn put_struct(s: *Source, decl: u32, done: [*]u8) -> void {
     put_line(s, "\nstruct %n", u64(decl))
     put_line(s, "{")
     for i in first..end {
-        _ = fputs("    ", s.out)
+        write(s.out, "    ")
         put_declaration(s, c.members[i].type, 'f', i - first)
-        _ = fputs(";\n", s.out)
+        write(s.out, ";\n")
     }
     put_line(s, "};")
     put_line(s, "_Static_assert(sizeof(struct %n) == %U && _Alignof(struct %n) == %u, \"\");", u64(decl), check_type_size(c, type), u64(decl), u64(check_type_align(c, type)))
@@ -545,18 +616,22 @@ fn put_flagged_type(s: *Source, type: u32, seen: [*]u8) {
         return
     }
     seen[type] = 1
-    _ = fputs("\n", s.out)
+    write(s.out, "\n")
     put_flagged_name(s, type)
-    _ = fprintf(s.out, "\n{\n    %s value;\n    uint8_t present;\n};\n", value_name(s.c, type))
+    write(s.out, "\n{\n    ")
+    write_cstring(s.out, value_name(s.c, type))
+    write(s.out, " value;\n    uint8_t present;\n};\n")
 }
 
 fn put_failable_type(s: *Source, type: u32) {
     if !check_is_error_pair(s.c, type) {
         return
     }
-    _ = fputs("\n", s.out)
+    write(s.out, "\n")
     put_failable_name(s, type)
-    _ = fprintf(s.out, "\n{\n    %s value;\n    uint16_t code;\n};\n", value_name(s.c, type))
+    write(s.out, "\n{\n    ")
+    write_cstring(s.out, value_name(s.c, type))
+    write(s.out, " value;\n    uint16_t code;\n};\n")
 }
 
 fn put_array_type(s: *Source, type: u32, seen: [*]u8) {
@@ -567,44 +642,54 @@ fn put_array_type(s: *Source, type: u32, seen: [*]u8) {
     s.depth = 0
     put_line(s, "\n%O", u64(type))
     put_line(s, "{")
-    _ = fputs("    ", s.out)
+    write(s.out, "    ")
     put_declaration(s, type, 'v', 0)
-    _ = fputs(";\n", s.out)
+    write(s.out, ";\n")
     put_line(s, "};")
 }
 
-fn put_string_byte(out: *u8, b: u8) {
+fn put_string_byte(out: *Writer, b: u8) {
     if b >= 32 and b < 127 and b != '"' and b != '\\' and b != '?' {
-        _ = putc(i32(b), out)
+        write_byte(out, b)
     } else {
-        _ = fprintf(out, "\\%03o", i32(b))
+        write(out, "\\")
+        write_digits(out, u64(i32(b)), 8, 3, 'A')
     }
 }
 
-fn put_bytes(out: *u8, bytes: ?[*]u8, n: u32) {
-    _ = fputs("\n    \"", out)
+fn put_bytes(out: *Writer, bytes: ?[*]u8, n: u32) {
+    write(out, "\n    \"")
     for i in 0..n {
         if i != 0 and i % BYTES_PER_LINE == 0 {
-            _ = fputs("\"\n    \"", out)
+            write(out, "\"\n    \"")
         }
         put_string_byte(out, bytes!![i])
     }
-    _ = fputc('"', out)
+    write_byte(out, '"')
 }
 
 fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, size: u32, relocs: IrRelocs) {
     out := s.out
     if relocs.count == 0 {
-        _ = fprintf(out, "\nstatic %suint8_t chibi_%s%s[%u] CHIBI_NONSTRING __attribute__((aligned(16)))", qualifier, s.prefix, what, size)
+        write(out, "\nstatic ")
+        write_cstring(out, qualifier)
+        write(out, "uint8_t chibi_")
+        write_cstring(out, s.prefix)
+        write_cstring(out, what)
+        write(out, "[")
+        write_u64(out, size)
+        write(out, "] CHIBI_NONSTRING __attribute__((aligned(16)))")
         if n != 0 {
-            _ = fputs(" =", out)
+            write(out, " =")
             put_bytes(out, bytes, n)
         }
-        _ = fputs(";\n", out)
+        write(out, ";\n")
         return
     }
 
-    _ = fprintf(out, "\nstatic %sstruct {\n", qualifier)
+    write(out, "\nstatic ")
+    write_cstring(out, qualifier)
+    write(out, "struct {\n")
     at: u32 = 0
     {
         k: u32 = 0
@@ -613,18 +698,31 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
             assert(slot % 8 == 0)
             assert(slot >= at)
             if slot > at {
-                _ = fprintf(out, "    uint8_t b%u[%u] CHIBI_NONSTRING;\n", at, slot - at)
+                write(out, "    uint8_t b")
+                write_u64(out, at)
+                write(out, "[")
+                write_u64(out, u64(slot - at))
+                write(out, "] CHIBI_NONSTRING;\n")
             }
-            _ = fprintf(out, "    const uint8_t *p%u;\n", slot)
+            write(out, "    const uint8_t *p")
+            write_u64(out, slot)
+            write(out, ";\n")
             at = slot + 8
             k += 1
         }
     }
     if size > at {
-        _ = fprintf(out, "    uint8_t b%u[%u] CHIBI_NONSTRING;\n", at, size - at)
+        write(out, "    uint8_t b")
+        write_u64(out, at)
+        write(out, "[")
+        write_u64(out, u64(size - at))
+        write(out, "] CHIBI_NONSTRING;\n")
     }
 
-    _ = fprintf(out, "} chibi_%s%s __attribute__((aligned(16))) = {", s.prefix, what)
+    write(out, "} chibi_")
+    write_cstring(out, s.prefix)
+    write_cstring(out, what)
+    write(out, " __attribute__((aligned(16))) = {")
     at = 0
     {
         k: u32 = 0
@@ -632,12 +730,16 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
             slot := relocs.offsets!![k]
             if slot > at {
                 put_bytes(out, bytes!! + at, slot - at)
-                _ = fputc(',', out)
+                write_byte(out, ',')
             }
 
             offset: u64 = undefined
             offset = mem.unaligned_load(u64, bytes!! + slot)
-            _ = fprintf(out, "\n    (const uint8_t *)&chibi_%sdata + %llu,", s.prefix, offset)
+            write(out, "\n    (const uint8_t *)&chibi_")
+            write_cstring(out, s.prefix)
+            write(out, "data + ")
+            write_u64(out, offset)
+            write(out, ",")
             at = slot + 8
             k += 1
         }
@@ -645,12 +747,12 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
     if size > at {
         put_bytes(out, bytes!! + at, if n > at then n - at else 0)
     }
-    _ = fputs("\n};\n", out)
+    write(out, "\n};\n")
 }
 
 fn put_result(s: *Source, type: u32) {
     if type == TYPE_ID_VOID {
-        _ = fputs("void", s.out)
+        write(s.out, "void")
     } else {
         put_stored_type(s, type)
     }
@@ -659,20 +761,20 @@ fn put_result(s: *Source, type: u32) {
 fn put_signature(s: *Source, fn_: *IrFunc) {
     c := s.c
     flags := c.decls.flags[fn_.decl]
-    _ = fputs(if flags & DECL_INLINE != 0 then "CHIBI_FN __attribute__((always_inline)) " else if flags & DECL_NOINLINE != 0 then "CHIBI_FN __attribute__((noinline)) " else if flags & DECL_COLD != 0 then "CHIBI_FN __attribute__((noinline, cold)) " else "CHIBI_FN ", s.out)
+    write_cstring(s.out, if flags & DECL_INLINE != 0 then "CHIBI_FN __attribute__((always_inline)) " else if flags & DECL_NOINLINE != 0 then "CHIBI_FN __attribute__((noinline)) " else if flags & DECL_COLD != 0 then "CHIBI_FN __attribute__((noinline, cold)) " else "CHIBI_FN ")
     put_result(s, u32(c.types.arg1[c.decls.types[fn_.decl]] & 0xFFFFFFFF))
-    _ = putc(' ', s.out)
+    write_byte(s.out, ' ')
     put_name(s, fn_.decl)
-    _ = fputs("(void *ctx", s.out)
+    write(s.out, "(void *ctx")
 
     slots := s.code.slots + fn_.first_slot
     {
         p: u32 = 0
         while p < fn_.nparams {
-            _ = fputs(", ", s.out)
+            write(s.out, ", ")
             if c.types.kinds[slots[p].type] == TYPE_ARRAY {
                 put_object_type(s, slots[p].type)
-                _ = putc(' ', s.out)
+                write_byte(s.out, ' ')
                 put_slot_name(s, p)
             } else {
                 put_declaration(s, slots[p].type, 'n', p)
@@ -680,7 +782,7 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
             p += if c.types.kinds[slots[p].type] == TYPE_SLICE then u32(2) else 1
         }
     }
-    _ = putc(')', s.out)
+    write_byte(s.out, ')')
 }
 
 fn put_c_signature(s: *Source, decl: u32) {
@@ -689,41 +791,45 @@ fn put_c_signature(s: *Source, decl: u32) {
     params := c.lists + c.types.arg0[type]
 
     put_result(s, u32(c.types.arg1[type] & 0xFFFFFFFF))
-    _ = putc(' ', s.out)
+    write_byte(s.out, ' ')
     put_c_name(s, decl)
-    _ = putc('(', s.out)
+    write_byte(s.out, '(')
     {
         p: u32 = 0
         while p < params[0] {
-            _ = fputs(if p != 0 then ", " else "", s.out)
+            write_cstring(s.out, if p != 0 then ", " else "")
             put_declaration(s, params[1 + p], 's', p)
             p += 1
         }
     }
     if c.types.arg1[type] & FN_VARIADIC != 0 {
-        _ = fputs(", ...", s.out)
+        write(s.out, ", ...")
     } else if params[0] == 0 {
-        _ = fputs("void", s.out)
+        write(s.out, "void")
     }
-    _ = putc(')', s.out)
+    write_byte(s.out, ')')
 }
 
 fn put_symbol(s: *Source, decl: u32) {
     n := names_get(s.c.names, s.c.decls.names[decl])
-    _ = fprintf(s.out, " CHIBI_SYMBOL(\"%.*s\");\n", bitcast(i32, n.len), n.text)
+    write(s.out, " CHIBI_SYMBOL(\"")
+    write_bytes(s.out, n.text, u64(n.len))
+    write(s.out, "\");\n")
 }
 
 fn put_c_global(s: *Source, decl: u32) {
     c := s.c
     type := c.decls.types[decl]
-    _ = fputs("extern ", s.out)
+    write(s.out, "extern ")
     put_stored_type(s, c_source_element_of(c, type))
-    _ = putc(' ', s.out)
+    write_byte(s.out, ' ')
     put_c_name(s, decl)
     {
         t := type
         while c.types.kinds[t] == TYPE_ARRAY {
-            _ = fprintf(s.out, "[%llu]", c.types.arg1[t])
+            write(s.out, "[")
+            write_u64(s.out, c.types.arg1[t])
+            write(s.out, "]")
             t = c.types.arg0[t]
         }
     }
@@ -738,7 +844,9 @@ fn put_position(s: *Source, decl: u32) {
     c := s.c
     file := c.decls.files[decl]
     token := c.files[file].nodes.tokens[c.decls.roots[decl]]
-    _ = fprintf(s.out, "#line %u \"", line_at(s, file, token))
+    write(s.out, "#line ")
+    write_u64(s.out, line_at(s, file, token))
+    write(s.out, " \"")
     {
         p := c.files[file].path
         while p[0] != 0 {
@@ -746,28 +854,29 @@ fn put_position(s: *Source, decl: u32) {
             p += 1
         }
     }
-    _ = fputs("\"\n", s.out)
+    write(s.out, "\"\n")
 }
 
 fn put_adapter(s: *Source, decl: u32, exported: bool) {
     c := s.c
     type := c.decls.types[decl]
 
-    _ = fputs("\n", s.out)
+    write(s.out, "\n")
     put_position(s, decl)
-    _ = fputs(if exported then "" else "static ", s.out)
+    write_cstring(s.out, if exported then "" else "static ")
     put_c_signature(s, decl)
-    _ = fputs(if c.types.arg1[type] & 0xFFFFFFFF == TYPE_ID_VOID then " { " else " { return ", s.out)
+    write_cstring(s.out, if c.types.arg1[type] & 0xFFFFFFFF == TYPE_ID_VOID then " { " else " { return ")
     put_name(s, decl)
-    _ = fputs("(chibi_context", s.out)
+    write(s.out, "(chibi_context")
     {
         p: u32 = 0
         while p < c.lists[c.types.arg0[type]] {
-            _ = fprintf(s.out, ", s%u", p)
+            write(s.out, ", s")
+            write_u64(s.out, p)
             p += 1
         }
     }
-    _ = fputs("); }\n", s.out)
+    write(s.out, "); }\n")
 }
 
 fn find_ends(s: *Source) {
@@ -1051,16 +1160,20 @@ fn put_bitcast(s: *Source, i: u32, type: u32, a: u32) {
 
 fn put_splat(s: *Source, i: u32, type: u32, a: u32) {
     start_statement(s)
-    _ = fprintf(s.out, "v%u = (%s){ ", i, value_name(s.c, type))
+    write(s.out, "v")
+    write_u64(s.out, i)
+    write(s.out, " = (")
+    write_cstring(s.out, value_name(s.c, type))
+    write(s.out, "){ ")
     {
         k: u64 = 0
         while k < s.c.types.arg1[type] {
-            _ = fputs(if k != 0 then ", " else "", s.out)
+            write_cstring(s.out, if k != 0 then ", " else "")
             put_operand(s, a)
             k += 1
         }
     }
-    _ = fputs(" };", s.out)
+    write(s.out, " };")
     end_statement(s)
 }
 
@@ -1103,50 +1216,53 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
 
     start_statement(s)
     if result == TYPE_SLICE {
-        _ = fputs("chibi_slice r_ = ", s.out)
+        write(s.out, "chibi_slice r_ = ")
     } else if flagged {
         put_flagged_name(s, type)
-        _ = fputs(" r_ = ", s.out)
+        write(s.out, " r_ = ")
     } else if failable {
         put_failable_name(s, type)
-        _ = fputs(" r_ = ", s.out)
+        write(s.out, " r_ = ")
     } else if result == TYPE_ARRAY {
         put_object_type(s, type)
-        _ = fputs(" r_ = ", s.out)
+        write(s.out, " r_ = ")
     } else if result == TYPE_STRUCT {
         put_slot_name(s, list[n + 1])
-        _ = fputs(" = ", s.out)
+        write(s.out, " = ")
     } else if type != TYPE_ID_VOID {
-        _ = fprintf(s.out, "v%u = ", i)
+        write(s.out, "v")
+        write_u64(s.out, i)
+        write(s.out, " = ")
     }
     separator: [*]u8 = ", "
     if kind == .call_c {
         put_c_name(s, decl)
-        _ = putc('(', s.out)
+        write_byte(s.out, '(')
         separator = ""
     } else {
         put_name(s, decl)
-        _ = fputs("(ctx", s.out)
+        write(s.out, "(ctx")
     }
     o: u32 = 1
     {
         p: u32 = 0
         while p < params[0] {
             k := c.types.kinds[params[1 + p]]
-            _ = fputs(separator, s.out)
+            write_cstring(s.out, separator)
             separator = ", "
             if k == TYPE_STRUCT or k == TYPE_ARRAY {
-                _ = fprintf(s.out, "a%u", o)
+                write(s.out, "a")
+                write_u64(s.out, o)
             } else if k == TYPE_SLICE {
-                _ = fputs("(chibi_slice){ ", s.out)
+                write(s.out, "(chibi_slice){ ")
                 put_operand(s, list[o])
-                _ = fputs(", ", s.out)
+                write(s.out, ", ")
                 o += 1
                 put_operand(s, list[o])
-                _ = fputs(" }", s.out)
+                write(s.out, " }")
             } else if check_is_flag_optional(c, params[1 + p]) {
                 put_operand(s, list[o])
-                _ = fputs(", ", s.out)
+                write(s.out, ", ")
                 o += 1
                 put_operand(s, list[o])
             } else {
@@ -1158,16 +1274,18 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
     }
     assert(o == n + 1 or c.types.arg1[fn_] & FN_VARIADIC != 0)
     while o <= n {
-        _ = fputs(separator, s.out)
+        write_cstring(s.out, separator)
         separator = ", "
         if list[o] & IR_CONST != 0 {
             t := s.code.consts[s.fn!!.first_const + (list[o] & ~u32(IR_CONST))].type
-            _ = fprintf(s.out, "(%s)", value_name(c, t))
+            write(s.out, "(")
+            write_cstring(s.out, value_name(c, t))
+            write(s.out, ")")
         }
         put_operand(s, list[o])
         o += 1
     }
-    _ = fputs(");", s.out)
+    write(s.out, ");")
     end_statement(s)
 
     if result == TYPE_SLICE {
@@ -1204,13 +1322,13 @@ fn put_return(s: *Source, type: u32, a: u32, b: u32) {
         put_line(s, "return (chibi_slice){ %o, %o };", u64(a), u64(b))
     } else if check_is_flag_optional(s.c, type) or check_is_error_pair(s.c, type) {
         start_statement(s)
-        _ = fputs("return (", s.out)
+        write(s.out, "return (")
         put_stored_type(s, type)
-        _ = fputs("){ ", s.out)
+        write(s.out, "){ ")
         put_operand(s, a)
-        _ = fputs(", ", s.out)
+        write(s.out, ", ")
         put_operand(s, b)
-        _ = fputs(" };", s.out)
+        write(s.out, " };")
         end_statement(s)
     } else {
         put_line(s, "return %o;", u64(a))
@@ -1523,18 +1641,20 @@ fn go_to_line(s: *Source, line: u32) {
         return
     }
     if s.open {
-        _ = putc('\n', s.out)
+        write_byte(s.out, '\n')
         s.open = false
         s.line += 1
     }
 
     if s.line != 0 and line >= s.line and line - s.line <= BLANK_LINES {
         while s.line < line {
-            _ = putc('\n', s.out)
+            write_byte(s.out, '\n')
             s.line += 1
         }
     } else {
-        _ = fprintf(s.out, "#line %u\n", line)
+        write(s.out, "#line ")
+        write_u64(s.out, line)
+        write(s.out, "\n")
         s.line = line
     }
 }
@@ -1627,10 +1747,10 @@ fn put_function(s: *Source, fn_: *IrFunc) {
     s.skip = 0
     find_ends(s)
     name_slots(s)
-    _ = fputs("\n", s.out)
+    write(s.out, "\n")
     put_position(s, fn_.decl)
     put_signature(s, fn_)
-    _ = fputs("\n{\n", s.out)
+    write(s.out, "\n{\n")
     s.depth = 1
 
     slots := s.code.slots + fn_.first_slot
@@ -1640,7 +1760,7 @@ fn put_function(s: *Source, fn_: *IrFunc) {
             if !is_length(s, k) {
                 indent(s)
                 put_declaration(s, slots[k].type, 'n', k)
-                _ = fputs(";\n", s.out)
+                write(s.out, ";\n")
             }
             k += 1
         }
@@ -1689,24 +1809,30 @@ fn put_function(s: *Source, fn_: *IrFunc) {
     } else {
         put_line(s, "%T;", TRAP_UNREACHABLE)
     }
-    _ = fputs(if s.open then "\n}\n" else "}\n", s.out)
+    write_cstring(s.out, if s.open then "\n}\n" else "}\n")
     s.line = 0
     s.open = false
 }
 
-fn put_target_guards(out: *u8, c: *Checker) {
+fn put_target_guards(out: *Writer, c: *Checker) {
     for k in u32(0)..NTARGETS {
         if c.target_read[k] {
             name := names_get(c.names, NAME_TARGET_OS + k)
             value := names_get(c.names, c.target[k])
-            _ = fprintf(out, "\n#ifndef %s\n", put_target_guards_macros[c.target[k] - NAME_LINUX])
-            _ = fprintf(out, "#error \"chibi wrote this C for %.*s %.*s\"\n", bitcast(i32, name.len), name.text, bitcast(i32, value.len), value.text)
-            _ = fputs("#endif\n", out)
+            write(out, "\n#ifndef ")
+            write_cstring(out, put_target_guards_macros[c.target[k] - NAME_LINUX])
+            write(out, "\n")
+            write(out, "#error \"chibi wrote this C for ")
+            write_bytes(out, name.text, u64(name.len))
+            write(out, " ")
+            write_bytes(out, value.text, u64(value.len))
+            write(out, "\"\n")
+            write(out, "#endif\n")
         }
     }
 }
 
-export fn c_source_package(out: *u8, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
+fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
     assert(strncmp(prefix, "chibi_", if strlen(prefix) < 6 then strlen(prefix) else 6) != 0)
     error_ := c_source_unsupported(c)
     if error_ != nil {
@@ -1796,14 +1922,14 @@ export fn c_source_package(out: *u8, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         put_memory(&s, "", "globals", ir.globals, ir.nglobals, ir.globals_size, ir.global_relocs)
     }
 
-    _ = fputs("\n", out)
+    write(out, "\n")
     {
         f: u32 = 0
         while f < ir.nfuncs {
             s.fn = &ir.funcs[f]
             name_slots(&s)
             put_signature(&s, &ir.funcs[f])
-            _ = fputs(";\n", out)
+            write(out, ";\n")
             f += 1
         }
     }
@@ -1862,12 +1988,31 @@ export fn c_source_package(out: *u8, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
     return nil
 }
 
-export fn c_source_runtime(out: *u8) {
-    _ = fputs("\n#include <stdio.h>\n#include <stdlib.h>\n\nvoid *chibi_context;\n\nvoid\nchibi_trap(int kind)\n{\n    static const char *const texts[] = {\n", out)
+export fn c_source_package(file: *u8, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
+    out: Writer = undefined
+    writer_init(&out, file)
+    unsupported := write_c_package(&out, c, prefix)
+    flush(&out)
+    return unsupported
+}
+
+fn write_c_runtime(out: *Writer) {
+    write(out, "\n#include <stdio.h>\n#include <stdlib.h>\n\nvoid *chibi_context;\n\nvoid\nchibi_trap(int kind)\n{\n    static const char *const texts[] = {\n")
     for k in u32(TRAP_OVERFLOW)..NTRAPS {
-        _ = fprintf(out, "        [%u] = \"%s\",\n", k, c_source_runtime_texts[k])
+        write(out, "        [")
+        write_u64(out, k)
+        write(out, "] = \"")
+        write_cstring(out, c_source_runtime_texts[k]!!)
+        write(out, "\",\n")
     }
-    _ = fputs("    };\n    fflush(NULL);\n    fprintf(stderr, \"trap: %s\\n\", texts[kind]);\n    abort();\n}\n", out)
+    write(out, "    };\n    fflush(NULL);\n    fprintf(stderr, \"trap: %s\\n\", texts[kind]);\n    abort();\n}\n")
+}
+
+export fn c_source_runtime(file: *u8) {
+    out: Writer = undefined
+    writer_init(&out, file)
+    write_c_runtime(&out)
+    flush(&out)
 }
 
 fn c_source_push_type(stack: [*]u32, depth: u32, seen: [*]u8, type: u32) -> u32 {
@@ -1879,7 +2024,7 @@ fn c_source_push_type(stack: [*]u32, depth: u32, seen: [*]u8, type: u32) -> u32 
     return depth + 1
 }
 
-export fn c_source_layouts(out: *u8, c: *Checker) {
+fn write_c_layouts(out: *Writer, c: *Checker) {
     d := &c.decls
     t := &c.types
     ir := &c.ir
@@ -1932,7 +2077,7 @@ export fn c_source_layouts(out: *u8, c: *Checker) {
         }
     }
 
-    _ = fputs("#include <stddef.h>\n", out)
+    write(out, "#include <stddef.h>\n")
     {
         decl: u32 = 1
         while decl < d.count {
@@ -1942,12 +2087,32 @@ export fn c_source_layouts(out: *u8, c: *Checker) {
                 }
                 n := names_get(c.names, d.names[decl])
                 len := bitcast(i32, n.len)
-                _ = fprintf(out, "\n_Static_assert(sizeof(%.*s) == %llu && _Alignof(%.*s) == %u, \"%.*s\");\n", len, n.text, check_type_size(c, d.types[decl]), len, n.text, check_type_align(c, d.types[decl]), len, n.text)
+                write(out, "\n_Static_assert(sizeof(")
+                write_bytes(out, n.text, u64(len))
+                write(out, ") == ")
+                write_u64(out, check_type_size(c, d.types[decl]))
+                write(out, " && _Alignof(")
+                write_bytes(out, n.text, u64(len))
+                write(out, ") == ")
+                write_u64(out, check_type_align(c, d.types[decl]))
+                write(out, ", \"")
+                write_bytes(out, n.text, u64(len))
+                write(out, "\");\n")
 
                 end := d.members[decl] + d.member_counts[decl]
                 for i in d.members[decl]..end {
                     f := names_get(c.names, c.members[i].name)
-                    _ = fprintf(out, "_Static_assert(offsetof(%.*s, %.*s) == %llu, \"%.*s.%.*s\");\n", len, n.text, bitcast(i32, f.len), f.text, check_member_offset(c, decl, i), len, n.text, bitcast(i32, f.len), f.text)
+                    write(out, "_Static_assert(offsetof(")
+                    write_bytes(out, n.text, u64(len))
+                    write(out, ", ")
+                    write_bytes(out, f.text, u64(f.len))
+                    write(out, ") == ")
+                    write_u64(out, check_member_offset(c, decl, i))
+                    write(out, ", \"")
+                    write_bytes(out, n.text, u64(len))
+                    write(out, ".")
+                    write_bytes(out, f.text, u64(f.len))
+                    write(out, "\");\n")
                 }
             }
             decl += 1
@@ -1957,4 +2122,11 @@ export fn c_source_layouts(out: *u8, c: *Checker) {
     free(bitcast(?[*]u8, stack))
     free(bitcast(?[*]u8, reached))
     free(bitcast(?[*]u8, seen))
+}
+
+export fn c_source_layouts(file: *u8, c: *Checker) {
+    out: Writer = undefined
+    writer_init(&out, file)
+    write_c_layouts(&out, c)
+    flush(&out)
 }
