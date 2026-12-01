@@ -40,6 +40,8 @@ const TOKEN_ROWS := TokenRow.[
     .{ "is", .keyword, "is" },
     .{ "in", .keyword, "in" },
     .{ "bitcast", .keyword, "bitcast" },
+    .{ "sizeof", .keyword, "sizeof" },
+    .{ "alignof", .keyword, "alignof" },
     .{ "and", .keyword, "and" },
     .{ "or", .keyword, "or" },
     .{ "const", .keyword, "const" },

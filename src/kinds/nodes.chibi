@@ -93,6 +93,8 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "deref", .shape = .node, .arity = 1, .label = "deref" },
     .{ .name = "unwrap", .shape = .node, .arity = 1, .label = "unwrap" },
     .{ .name = "bitcast", .shape = .node, .arity = 2, .label = "bitcast" },
+    .{ .name = "sizeof", .shape = .node, .arity = 1, .label = "sizeof" },
+    .{ .name = "alignof", .shape = .node, .arity = 1, .label = "alignof" },
     .{ .name = "catch_name", .shape = .node },
     .{ .name = "catch_named", .shape = .node, .arity = 4, .label = "catch" },
     .{ .name = "enum_literal", .shape = .node, .label = ".", .shows_name = true },

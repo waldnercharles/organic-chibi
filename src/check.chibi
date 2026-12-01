@@ -5460,6 +5460,30 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: u32) -> u32 {
     return place
 }
 
+@noinline fn layout_value(c: *Checker, file: u32, token: u32, type: u32, size: bool) -> Operand {
+    if type == TYPE_ID_NONE {
+        return poison
+    }
+    claim_contained(c, type, file, token)
+    if !has_layout(c, type) {
+        base := type
+        while is_array(c, base) {
+            base = c.types.arg0[base]
+        }
+        if !is_struct(c, base) or c.decls.flags[c.types.arg0[base]] & DECL_CYCLE == 0 {
+            report(c, file, token, .unsupported, 0, 0)
+        }
+        return poison
+    }
+
+    n := if size then check_type_size(c, type) else u64(check_type_align(c, type))
+    if n > 0x7FFFFFFFFFFFFFFF {
+        report(c, file, token, .size_too_large, type, 0)
+        return poison
+    }
+    return Operand.{ .type = TYPE_ID_UNTYPED_INT, .ref = exact_int(&c.exacts, bitcast(int, n)) }
+}
+
 @noinline fn call_size_of(c: *Checker, file: u32, token: u32, name: u32, first_arg: u32, nargs: u32) -> Operand {
     if nargs != 1 {
         report(c, file, token, .arg_count, 1, nargs)
@@ -5471,25 +5495,7 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: u32) -> u32 {
         report(c, file, t_token, .size_type, name, 0)
         return poison
     }
-
-    claim_contained(c, t.ref, file, t_token)
-    if !has_layout(c, t.ref) {
-        base := t.ref
-        while is_array(c, base) {
-            base = c.types.arg0[base]
-        }
-        if !is_struct(c, base) or c.decls.flags[c.types.arg0[base]] & DECL_CYCLE == 0 {
-            report(c, file, t_token, .unsupported, 0, 0)
-        }
-        return poison
-    }
-
-    n := if name == NAME_SIZE_OF then check_type_size(c, t.ref) else u64(check_type_align(c, t.ref))
-    if n > 0x7FFFFFFFFFFFFFFF {
-        report(c, file, t_token, .size_too_large, t.ref, 0)
-        return poison
-    }
-    return Operand.{ .type = TYPE_ID_UNTYPED_INT, .ref = exact_int(&c.exacts, bitcast(int, n)) }
+    return layout_value(c, file, t_token, t.ref, name == NAME_SIZE_OF)
 }
 
 @noinline fn call_assert(c: *Checker, file: u32, token: u32, first_arg: u32, nargs: u32) -> Operand {
@@ -10668,6 +10674,14 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     }
                     .call => {
                         check_call(c, file, i)
+                    }
+                    .sizeof, .alignof => {
+                        {
+                            type_token := c.stack_tokens[c.sp - 1]
+                            t := type_operand(c, file, type_token, pop(c))
+                            push_operand(c, token, layout_value(c, file, type_token, t, kind == .sizeof))
+                            break sw258
+                        }
                     }
                     .bitcast => {
                         {

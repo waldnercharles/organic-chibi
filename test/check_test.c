@@ -259,6 +259,22 @@ static const Case DECLARATIONS[] = {
       "const Bytes = [3]u16\n"
       "struct Later { p: P, q: [2]P, r: f64 }\n"
       "buf: [12]u8\n" },
+    { "struct P { a: u8, b: u32, c: u16 }\n"
+      "struct N { next: *N, pad: [sizeof(*N)]u8 }\n"
+      "const A := sizeof(u8) * 100 + alignof(u8)\n"
+      "const B := sizeof([3]u16) * 100 + alignof([3]u16)\n"
+      "const C := sizeof(P) * 100 + alignof(P)\n"
+      "const D := sizeof(N) * 100 + alignof(N)\n"
+      "const V: u32 = sizeof(f32)\n"
+      "buf: [sizeof(P)]u8\n",
+      "struct P { a: u8, b: u32, c: u16 }\n"
+      "struct N { next: *N, pad: [8]u8 }\n"
+      "const A = 101\n"
+      "const B = 602\n"
+      "const C = 1204\n"
+      "const D = 1608\n"
+      "const V: u32 = 4\n"
+      "buf: [12]u8\n" },
     { "import \"std/mem\"\n"
       "struct N { next: ?*N, prev: ?[*]N, v: u8 }\n"
       "const A := mem.size_of(?*N) * 100 + mem.align_of(?*N)\n"
@@ -2195,6 +2211,17 @@ static const Case ERRORS[] = {
         "const K2 = 5\n"
         "fn f(p: *i32, x: i32) -> i32\n"
         "fn g(v: i32) -> i32\n",
+    },
+    {
+        "struct S { a: [sizeof(S)]u8 }\n"
+        "fn f(x: i32) -> u64 {\n"
+        "    return sizeof(x) + alignof(void)\n"
+        "}\n",
+        "a:1:8: `S` depends on itself\n"
+        "a:3:19: expected a type\n"
+        "a:3:32: the checker doesn't support this yet\n"
+        "struct S { a: ? }\n"
+        "fn f(x: i32) -> u64\n",
     },
     {
         "struct Node { next: ?*Node, v: int }\n"

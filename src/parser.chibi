@@ -384,6 +384,28 @@ fn parse_postfix(p: *Parser) -> void {
     parse_postfix(p)
 }
 
+@noinline fn parse_layout(p: *Parser, node: NodeKind) -> void {
+    at := p.pos
+    p.pos += 1
+    if p.tokens.kinds[p.pos] != .lparen {
+        parser_fail(p, "expected `(`")
+        return
+    }
+    if !descend(p) {
+        return
+    }
+
+    p.pos += 1
+    p.brackets += 1
+    parse_type(p)
+    expect(p, .rparen, "expected `)`")
+    p.brackets -= 1
+    p.depth -= 1
+
+    parser_emit(p, node, at)
+    parse_postfix(p)
+}
+
 fn parse_operand(p: *Parser) -> void {
     at := p.pos
     kind := p.tokens.kinds[at]
@@ -466,6 +488,10 @@ fn parse_operand(p: *Parser) -> void {
     if node == .none and kind != .lparen {
         if kind == .bitcast {
             parse_bitcast(p)
+            return
+        }
+        if kind == .sizeof or kind == .alignof {
+            parse_layout(p, if kind == .sizeof then .sizeof else .alignof)
             return
         }
         if kind == .switch {

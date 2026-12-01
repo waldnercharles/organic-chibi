@@ -3844,8 +3844,7 @@ pointer_difference(Tr *t, u32 e, u32 l, u32 r)
     put(&t->out, ")");
     if (!bytes) {
         char *ty = type_text(t, pointee, 0);
-        use_package(t, PACKAGE_MEM);
-        putf(&t->out, ") / mem.size_of(%s)", ty);
+        putf(&t->out, ") / sizeof(%s)", ty);
         free(ty);
     }
     return value(ctype(t, e), 0, bytes ? P_ADD : P_MUL);
@@ -4494,8 +4493,7 @@ ex(Tr *t, u32 e, u32 want_type, u32 want_bits)
                                 : ctype(t, child(t, e, 0));
             const char *w = text(t, t->a.names[e]);
             char *ty = type_text(t, type, 0);
-            use_package(t, PACKAGE_MEM);
-            putf(&t->out, "mem.%s(%s)", strcmp(w, "sizeof") == 0 ? "size_of" : "align_of", ty);
+            putf(&t->out, "%s(%s)", strcmp(w, "sizeof") == 0 ? "sizeof" : "alignof", ty);
             free(ty);
             return (Val){ ctype(t, e), 0, P_POSTFIX, true, false, false };
         }
@@ -6437,9 +6435,7 @@ packages_used(Tr *t, u32 fn)
             used |= 1u << PACKAGE_BITS;
         } else if (builtin != NULL || lane_compare(t, i) != NULL) {
             used |= 1u << PACKAGE_SIMD;
-        } else if (strcmp(w, "memcpy") == 0 || t->kinds[i] == K_TYPE_TRAIT ||
-                   (t->kinds[i] == K_BINARY && op(t, i) == OP_SUB &&
-                    is_pointer(t, child(t, i, 0)))) {
+        } else if (strcmp(w, "memcpy") == 0) {
             used |= 1u << PACKAGE_MEM;
         }
     }
