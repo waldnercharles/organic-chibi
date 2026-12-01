@@ -4245,17 +4245,40 @@ static const char *const HUGE_ARGUMENTS[] = {
     "fn g(p: *S) -> u64 {\n"
     "    return take(p.*, p.*)\n"
     "}\n",
+    "struct M { a: [1 << 21]u64, b: u8 }\n"
+    "fn take(x: M) -> u64 {\n"
+    "    return x.a[3]\n"
+    "}\n"
+    "fn g(p: *M) -> u64 {\n"
+    "    return take(p.*)\n"
+    "}\n",
 };
+
+static const char UNUSED_LARGE_ARGUMENT[] =
+    "struct M { a: [1 << 21]u64, b: u8 }\n"
+    "fn take(x: M) -> u64 {\n"
+    "    return 7\n"
+    "}\n";
 
 TEST_CASE(huge_arguments)
 {
+    static const char frame[] = "a function's frame is larger than 16 MB";
+#if defined(__x86_64__)
+    static const char stack[] = "a function needs over 1 GB of stack arguments";
+    static const char *const errors[] = { frame, stack, frame };
+#else
+    static const char *const errors[] = { frame, frame, frame };
+#endif
     for (size_t k = 0; k < sizeof HUGE_ARGUMENTS / sizeof HUGE_ARGUMENTS[0]; k++) {
         Program p;
         REQUIRE(check_text(&p, HUGE_ARGUMENTS[k], false, false));
         REQUIRE(!jit_compile(&p.n, &p.c, CONVENTION_HOST, 0));
-        REQUIRE(strcmp(p.n.error, "a function's frame is larger than 16 MB") == 0);
+        REQUIRE(strcmp(p.n.error, errors[k]) == 0);
         release_program(&p);
     }
+    Program p;
+    REQUIRE(build(&p, UNUSED_LARGE_ARGUMENT));
+    release_program(&p);
     return true;
 }
 

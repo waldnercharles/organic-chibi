@@ -2175,11 +2175,7 @@ fn place_arg(used: [*]u32, cls: u32) -> u32 {
 
 fn memory_words(e: *Emit, type: u32) -> u32 {
     size := check_type_size(e.c, type)
-    if size >= FRAME_LIMIT {
-        refuse(e, "a function's frame is larger than 16 MB")
-        return 1
-    }
-    return u32((size + 7) / 8 & 0xFFFFFFFF)
+    return if size <= STACK_ARGS_LIMIT then u32((size + 7) / 8 & 0xFFFFFFFF) else STACK_ARGS_LIMIT / 8 + 1
 }
 
 @noinline fn place_struct(e: *Emit, used: [*]u32, type: u32) -> u32 {
@@ -2191,6 +2187,10 @@ fn memory_words(e: *Emit, type: u32) -> u32 {
         used[0] += ints
         used[1] += words - ints
         return at
+    }
+    if used[2] + words > STACK_ARGS_LIMIT / 8 {
+        refuse(e, "a function needs over 1 GB of stack arguments")
+        return STACK_ARG | used[2]
     }
     used[2] += words
     return STACK_ARG | (used[2] - words)
