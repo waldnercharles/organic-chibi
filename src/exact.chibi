@@ -66,7 +66,7 @@ fn mag_set(m: *Mag, v: u64) {
 }
 
 fn mag_bits(m: *Mag) -> u32 {
-    return if m.n != 0 then 64 * m.n - bitcast(u32, i32(bits.leading_zeros(m.w[m.n - 1]))) else 0
+    return if m.n != 0 then 64 * m.n - u32(bits.leading_zeros(m.w[m.n - 1])) else 0
 }
 
 fn mag_is_one(m: *Mag) -> bool {
@@ -251,7 +251,7 @@ fn mag_ctz(m: *Mag) -> u32 {
     while m.w[i] == 0 {
         i += 1
     }
-    return 64 * i + bitcast(u32, i32(bits.trailing_zeros(m.w[i])))
+    return 64 * i + u32(bits.trailing_zeros(m.w[i]))
 }
 
 fn div_wide(hi_in: u64, lo_in: u64, d_in: u64, rem: *u64) -> u64 {
@@ -264,7 +264,7 @@ fn div_wide(hi_in: u64, lo_in: u64, d_in: u64, rem: *u64) -> u64 {
         return lo / d
     }
 
-    s := bitcast(u32, i32(bits.leading_zeros(d)))
+    s := u32(bits.leading_zeros(d))
     d <<= s
     hi = hi << s | (if s != 0 then lo >> (64 - s) else 0)
     lo <<= s
@@ -326,7 +326,7 @@ fn mag_divmod(q: *Mag, r: *Mag, a: *Mag, b: *Mag) {
         return
     }
 
-    s := bitcast(u32, i32(bits.leading_zeros(b.w[n - 1])))
+    s := u32(bits.leading_zeros(b.w[n - 1]))
     vn: [152]u64 = undefined
     un: [153]u64 = undefined
     {
@@ -412,7 +412,7 @@ fn mag_divmod(q: *Mag, r: *Mag, a: *Mag, b: *Mag) {
 fn gcd64(x_in: u64, y_in: u64) -> u64 {
     x := x_in
     y := y_in
-    shift := bitcast(u32, i32(bits.trailing_zeros(x | y)))
+    shift := u32(bits.trailing_zeros(x | y))
     x >>= i32(bits.trailing_zeros(x))
     while y != 0 {
         y >>= i32(bits.trailing_zeros(y))
@@ -701,7 +701,7 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
 
     bits := int(mag_bits(&num))
     scale_bits := (if scale < 0 then -scale else scale) * 3321928 / 1000000
-    if (if scale > 0 then if bits + scale_bits > int(limit) + 1 then 1 else 0 else if scale_bits - bits > int(limit) + 1 then 1 else 0) != 0 {
+    if (if scale > 0 then bits + scale_bits > int(limit) + 1 else scale_bits - bits > int(limit) + 1) {
         status.* = EXACT_TOO_LARGE
         return EXACT_ZERO
     }
@@ -776,7 +776,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
             }
             mag_mul(&x, &an, &bd)
             mag_mul(&y, &bn, &ad)
-            if (if as then 1 else 0) == (if bs then 1 else 0) {
+            if as == bs {
                 mag_add(&rn, &x, &y)
                 rs = as
             } else if mag_cmp(&x, &y) >= 0 {
@@ -791,7 +791,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
         EXACT_MUL => {
             mag_mul(&rn, &an, &bn)
             mag_mul(&rd, &ad, &bd)
-            rs = (if as then 1 else 0) != (if bs then 1 else 0)
+            rs = as != bs
         }
         EXACT_QUO => {
             if bn.n == 0 {
@@ -800,7 +800,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
             }
             mag_mul(&rn, &an, &bd)
             mag_mul(&rd, &ad, &bn)
-            rs = (if as then 1 else 0) != (if bs then 1 else 0)
+            rs = as != bs
         }
         EXACT_DIV, EXACT_REM => {
             assert(mag_is_one(&ad))
@@ -811,7 +811,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
             }
             mag_divmod(&x, &y, &an, &bn)
             mag_copy(&rn, if op == EXACT_DIV then &x else &y)
-            rs = (if op == EXACT_DIV then if (if as then 1 else 0) != (if bs then 1 else 0) then 1 else 0 else if as then 1 else 0) != 0
+            rs = if op == EXACT_DIV then as != bs else as
         }
         EXACT_AND, EXACT_OR, EXACT_XOR => {
             assert(mag_is_one(&ad))
@@ -977,7 +977,7 @@ export fn exact_is_int(e: *Exacts, a: u32) -> bool {
     }
 
     top := e.limbs[x.small + int(x.num) - 1]
-    length := bitcast(u32, 64 * i32(x.num)) - bitcast(u32, i32(bits.leading_zeros(top)))
+    length := bitcast(u32, 64 * i32(x.num)) - u32(bits.leading_zeros(top))
     if length <= bits_ - (if is_signed then 1 else 0) {
         return true
     }

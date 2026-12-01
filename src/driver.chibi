@@ -22,7 +22,7 @@ struct Program {
     release_fast: bool,
 }
 
-USAGE: [232]u8 = .[117, 115, 97, 103, 101, 58, 32, 99, 104, 105, 98, 105, 32, 98, 117, 105, 108, 100, 32, 91, 45, 45, 114, 101, 108, 101, 97, 115, 101, 45, 102, 97, 115, 116, 93, 32, 91, 45, 45, 116, 97, 114, 103, 101, 116, 32, 97, 114, 99, 104, 45, 111, 115, 93, 32, 91, 45, 111, 32, 112, 114, 111, 103, 114, 97, 109, 93, 32, 102, 105, 108, 101, 46, 99, 104, 105, 98, 105, 46, 46, 46, 32, 91, 45, 45, 32, 67, 32, 99, 111, 109, 112, 105, 108, 101, 114, 32, 97, 114, 103, 117, 109, 101, 110, 116, 115, 93, 10, 32, 32, 32, 32, 32, 32, 32, 99, 104, 105, 98, 105, 32, 99, 32, 91, 45, 45, 114, 101, 108, 101, 97, 115, 101, 45, 102, 97, 115, 116, 93, 32, 91, 45, 45, 116, 97, 114, 103, 101, 116, 32, 97, 114, 99, 104, 45, 111, 115, 93, 32, 91, 45, 45, 108, 97, 121, 111, 117, 116, 115, 93, 32, 91, 45, 111, 32, 112, 114, 111, 103, 114, 97, 109, 46, 99, 93, 32, 102, 105, 108, 101, 46, 99, 104, 105, 98, 105, 46, 46, 46, 10, 32, 32, 32, 32, 32, 32, 32, 99, 104, 105, 98, 105, 32, 116, 111, 107, 101, 110, 115, 32, 102, 105, 108, 101, 46, 99, 104, 105, 98, 105, 10, 0]
+const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n       chibi tokens file.chibi\n"
 
 fn cannot_read(err: *u8, fd: i32, path: [*]u8, msg: [*]u8) -> ?[*]u8 {
     _ = fprintf(err, "chibi: %s: %s\n", path, msg)
@@ -114,7 +114,7 @@ fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: b
                 o.ncc_args = bitcast(u32, argc - i - 1)
                 break
             } else if argv[i][0] == '-' {
-                _ = fprintf(err, "chibi: unknown option %s\n%s", argv[i], USAGE[0..].ptr)
+                _ = fprintf(err, "chibi: unknown option %s\n%s", argv[i], USAGE)
                 return false
             } else {
                 o.files[o.nfiles] = argv[i]
@@ -124,7 +124,7 @@ fn parse_options(err: *u8, o: *Options, argc: i32, argv: [*][*]u8, executable: b
         }
     }
     if o.nfiles == 0 {
-        _ = fputs(USAGE[0..].ptr, err)
+        _ = fputs(USAGE, err)
         return false
     }
     if !executable or o.output != nil {
@@ -323,7 +323,7 @@ fn compile_program(out: *u8, err: *u8, argc: i32, argv: [*][*]u8, executable: bo
         ok = false
     }
     ok = ok and (!executable or has_main(err, &p))
-    ok = ok and (if executable then if build_program(err, &p.c, &o) then 1 else 0 else if write_c(out, err, &p.c, &o) then 1 else 0) != 0
+    ok = ok and (if executable then build_program(err, &p.c, &o) else write_c(out, err, &p.c, &o))
 
     if p.checked {
         check_free(&p.c)
@@ -342,6 +342,6 @@ export fn driver_run(out: *u8, err: *u8, argc: i32, argv: [*][*]u8) -> i32 {
     if strcmp(command, "build") == 0 or strcmp(command, "c") == 0 {
         return compile_program(out, err, argc, argv, command[0] == 'b')
     }
-    _ = fputs(USAGE[0..].ptr, err)
+    _ = fputs(USAGE, err)
     return 1
 }

@@ -373,7 +373,7 @@ fn is_triple(p: [*]u8) -> bool {
     range := p[0] == '.' and p[1] == '.' and p[2] == '='
     wrap_assign := (p[0] == '+' or p[0] == '-' or p[0] == '*') and p[1] == '%' and p[2] == '='
     or_else_assign := p[0] == '?' and p[1] == '?' and p[2] == '='
-    return (if shift_assign then 1 else 0) | (if range then 1 else 0) | (if wrap_assign then 1 else 0) | (if or_else_assign then 1 else 0) != 0
+    return shift_assign or range or wrap_assign or or_else_assign
 }
 
 @noinline fn operators_from_left(p: [*]u8, candidates_in: u64, triples: *u64) -> u64 {
@@ -454,7 +454,7 @@ fn kind2_index(p: [*]u8) -> u32 {
 }
 
 fn byte_in_base(c: u8, base: u32) -> bool {
-    return (if base == 16 then if byte_is_hex(c) then 1 else 0 else if u32(u8(bitcast(u32, i32(c) - '0') & 255)) < base then 1 else 0) != 0
+    return if base == 16 then byte_is_hex(c) else u32(u8(bitcast(u32, i32(c) - '0') & 255)) < base
 }
 
 fn digits_end(p_in: [*]u8, base: u32, error_: *[*]u8) -> [*]u8 {
@@ -699,7 +699,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
     while true {
         stop := u64(simd.top_bits(~is_ident(simd_load64(p))))
         if stop != 0 {
-            return u32(p - s) + bitcast(u32, i32(bits.trailing_zeros(stop)))
+            return u32(p - s) + u32(bits.trailing_zeros(stop))
         }
         p += 64
     }
@@ -743,7 +743,7 @@ fn past_runs(run: u64, first: u64) -> u64 {
 }
 
 fn trailing_zeros(x: u64, if_zero: u32) -> u32 {
-    return if x != 0 then bitcast(u32, i32(bits.trailing_zeros(x))) else if_zero
+    return if x != 0 then u32(bits.trailing_zeros(x)) else if_zero
 }
 
 fn extend_last_name(src: [*]u8, out: Tokens, last: i32, next_ident: u64, block_end: u64) {
@@ -799,7 +799,7 @@ export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
             t.line_starts[base / 64] = first_on_line(&carry, cur.line_end, starts)
 
             while starts != 0 {
-                pos := bitcast(u32, i32(bits.trailing_zeros(starts)))
+                pos := u32(bits.trailing_zeros(starts))
                 starts &= starts - 1
                 at := u32((base + u64(pos)) & 0xFFFFFFFF)
 
@@ -830,7 +830,7 @@ export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
                 nnames += if kind == u8(TokenKind.ident) then i32(1) else i32(0)
                 t.kinds[ntok] = TokenKind(kind)
                 t.starts[ntok] = at
-                t.ids[ntok] = bitcast(u32, i32(bits.trailing_zeros(name_last >> pos))) + 1
+                t.ids[ntok] = u32(bits.trailing_zeros(name_last >> pos)) + 1
                 ntok += 1
             }
 

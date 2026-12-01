@@ -29,15 +29,15 @@ const SHIFT_LANES_LEFT := 6
 
 const WORD_FLOAT := 64
 
-NO_FLOATS: [46]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 117, 112, 112, 111, 114, 116, 32, 102, 108, 111, 97, 116, 115, 32, 121, 101, 116, 0]
+const NO_FLOATS := "the x86-64 backend doesn't support floats yet"
 
-NO_MEMORY: [65]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 117, 112, 112, 111, 114, 116, 32, 97, 114, 114, 97, 121, 115, 44, 32, 115, 116, 114, 117, 99, 116, 115, 32, 111, 114, 32, 115, 108, 105, 99, 101, 115, 32, 121, 101, 116, 0]
+const NO_MEMORY := "the x86-64 backend doesn't support arrays, structs or slices yet"
 
-NO_WIDE: [56]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 117, 112, 112, 111, 114, 116, 32, 49, 50, 56, 45, 98, 105, 116, 32, 105, 110, 116, 101, 103, 101, 114, 115, 32, 121, 101, 116, 0]
+const NO_WIDE := "the x86-64 backend doesn't support 128-bit integers yet"
 
-NO_PAIRS: [67]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 117, 112, 112, 111, 114, 116, 32, 111, 112, 116, 105, 111, 110, 97, 108, 115, 44, 32, 101, 114, 114, 111, 114, 115, 32, 111, 114, 32, 116, 117, 112, 108, 101, 115, 32, 121, 101, 116, 0]
+const NO_PAIRS := "the x86-64 backend doesn't support optionals, errors or tuples yet"
 
-NO_VECTORS: [47]u8 = .[116, 104, 101, 32, 120, 56, 54, 45, 54, 52, 32, 98, 97, 99, 107, 101, 110, 100, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 117, 112, 112, 111, 114, 116, 32, 118, 101, 99, 116, 111, 114, 115, 32, 121, 101, 116, 0]
+const NO_VECTORS := "the x86-64 backend doesn't support vectors yet"
 
 const compare_cond_conds: [6]u8 = .[CC_FEQ, CC_FNE, CC_A, CC_AE, CC_A, CC_AE]
 
@@ -266,7 +266,7 @@ fn free_reg(e: *Emit, reg: u32, avoid: u32) {
         spill_reg(e, reg)
         return
     }
-    to := bitcast(u32, i32(bits.trailing_zeros(spare)))
+    to := u32(bits.trailing_zeros(spare))
     mov_rr(&e.as, 1, to, reg)
     e.free_int = e.free_int & ~(u32(1) << to) | u32(1) << reg
     e.holders[to] = v
@@ -421,7 +421,7 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, divisor: u64) 
     s := is_signed(t)
     rem := kind == .rem
     pow2 := (!s or bitcast(int, divisor) > 0) and divisor & (divisor - 1) == 0
-    k := bitcast(u32, i32(bits.trailing_zeros(divisor)))
+    k := u32(bits.trailing_zeros(divisor))
     if rem and pow2 and k > 0 and tests_zero(e, i) {
         ra := fetch(e, a, SCRATCH)
         release(e, a)
@@ -1349,7 +1349,7 @@ fn truncate_to(e: *Emit, i: u32, to: u32, a: u32) {
     tt := e.info[to]
     from := operand_info(e, a)
     if jit_is_float(tt) or jit_is_float(from) {
-        refuse(e, NO_FLOATS[0..].ptr)
+        refuse(e, NO_FLOATS)
         return
     }
     ra: u32 = SCRATCH
@@ -1514,7 +1514,7 @@ fn check_bound(e: *Emit, r: u32, len: u64, cond: u8) {
 }
 
 fn scale_of(size: u64) -> u32 {
-    return if size != 0 and size <= 8 and size & (size - 1) == 0 then bitcast(u32, i32(bits.trailing_zeros(size))) else NO_REG
+    return if size != 0 and size <= 8 and size & (size - 1) == 0 then u32(bits.trailing_zeros(size)) else NO_REG
 }
 
 fn scale_index(e: *Emit, r: u32, size: u64) -> u32 {
@@ -2146,7 +2146,7 @@ fn plain_value(e: *Emit, type: u32) -> bool {
 
 fn select_unsupported(e: *Emit, type: u32) -> [*]u8 {
     t := e.info[type]
-    return if t & INFO_WIDE == INFO_WIDE then NO_WIDE[0..].ptr else if t & INFO_VECTOR == INFO_VECTOR then NO_VECTORS[0..].ptr else if t & INFO_MEMORY != 0 then NO_MEMORY[0..].ptr else NO_PAIRS[0..].ptr
+    return if t & INFO_WIDE == INFO_WIDE then NO_WIDE else if t & INFO_VECTOR == INFO_VECTOR then NO_VECTORS else if t & INFO_MEMORY != 0 then NO_MEMORY else NO_PAIRS
 }
 
 fn param_types(e: *Emit, decl: u32) -> [*]u32 {
@@ -2193,7 +2193,7 @@ fn memory_words(e: *Emit, type: u32) -> u32 {
 @noinline fn place_struct(e: *Emit, used: [*]u32, type: u32) -> u32 {
     sc := struct_class(e, type)
     words := if sc & CLASS_MEMORY != 0 then memory_words(e, type) else sc & CLASS_WORDS
-    ints := bitcast(u32, i32(bits.count_ones(sc >> 2 & (u32(1) << (sc & CLASS_WORDS) - 1))))
+    ints := u32(bits.count_ones(sc >> 2 & (u32(1) << (sc & CLASS_WORDS) - 1)))
     if sc & CLASS_MEMORY == 0 and used[0] + ints <= INT_ARGS and used[1] + words - ints <= FLOAT_ARGS {
         at := used[0] | used[1] << 8
         used[0] += ints
@@ -2549,7 +2549,7 @@ fn select_load_at(e: *Emit, i: u32, type: u32, a: u32) {
         return
     }
     if cls == ARG_HALVES and !check_is_flag_optional(e.c, type) {
-        refuse(e, NO_PAIRS[0..].ptr)
+        refuse(e, NO_PAIRS)
         return
     }
     p := fetch(e, a, SCRATCH)
@@ -2568,7 +2568,7 @@ fn select_load_at(e: *Emit, i: u32, type: u32, a: u32) {
 fn select_store_at(e: *Emit, type: u32, a: u32, b: u32) {
     t := e.info[type]
     if !plain_value(e, type) {
-        refuse(e, NO_MEMORY[0..].ptr)
+        refuse(e, NO_MEMORY)
         return
     }
     if jit_is_float(t) {
@@ -2799,7 +2799,7 @@ fn pin_locals(e: *Emit) {
     assignable: [2]u32 = undefined
     collect_pins(e, 0, counted[0..].ptr, assignable[0..].ptr)
     callee: u32 = CALLEE_INT
-    if assignable[0] > bitcast(u32, i32(bits.count_ones(cheap | callee))) {
+    if assignable[0] > u32(bits.count_ones(cheap | callee)) {
         pin_by_weight(e, false, e.pins, assignable[0], cheap, callee)
     } else {
         pin_in_order(e, false, e.pins, assignable[0], cheap, callee)
@@ -2813,7 +2813,7 @@ fn pin_locals(e: *Emit) {
         return
     }
     floats := e.pins!! + fn_.nslots
-    if assignable[1] > bitcast(u32, i32(bits.count_ones(FLOAT_PINS))) {
+    if assignable[1] > u32(bits.count_ones(FLOAT_PINS)) {
         pin_by_weight(e, true, floats, assignable[1], FLOAT_PINS, 0)
     } else {
         pin_in_order(e, true, floats, assignable[1], FLOAT_PINS, 0)
@@ -2833,7 +2833,7 @@ fn param_address(e: *Emit, i: u32, p: u32, info: u8) {
     _ = i
     _ = p
     _ = info
-    refuse(e, NO_MEMORY[0..].ptr)
+    refuse(e, NO_MEMORY)
 }
 
 fn receive_param(e: *Emit, p: u32, at: u32, fl: bool) {
@@ -3689,7 +3689,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
             convert_to_wide(e, i, kind, t, a)
         }
         _ => {
-            refuse(e, NO_WIDE[0..].ptr)
+            refuse(e, NO_WIDE)
         }
     }
 }
@@ -3954,7 +3954,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
         }
         .call, .call_c => {
             if !is_wide(t) {
-                refuse(e, NO_VECTORS[0..].ptr)
+                refuse(e, NO_VECTORS)
                 return
             }
             select_call(e, i, type, a, b, n, if kind == .call then FIRST_INT_ARG else 0)
@@ -3962,7 +3962,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
         }
         .ret => {
             if !is_wide(t) {
-                refuse(e, NO_VECTORS[0..].ptr)
+                refuse(e, NO_VECTORS)
                 return
             }
             fetch_wide(e, a, RAX, RDX)
@@ -3982,7 +3982,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
 
 @noinline fn describe_frame(e: *Emit, entry: u32) {
     fn_ := e.fn
-    nsaves := bitcast(u32, i32(bits.count_ones(e.saved_int)))
+    nsaves := u32(bits.count_ones(e.saved_int))
     pushes := nsaves + (if e.context_saved then u32(1) else u32(0))
     record := fn_.calls != 0 or e.locals + e.spill_max != 0 or pushes != 0 or e.wide_record
     if !record {
@@ -4249,7 +4249,7 @@ fn take_signs(e: *Emit) {
 
 fn finish_function(e: *Emit, code: [*]u8) -> u32 {
     fn_ := e.fn
-    nsaves := bitcast(u32, i32(bits.count_ones(e.saved_int)))
+    nsaves := u32(bits.count_ones(e.saved_int))
     pushes := nsaves + (if e.context_saved then u32(1) else u32(0))
     frame := e.locals + e.spill_max
     frame += (16 - (frame + 8 * pushes) % 16) % 16
@@ -4290,7 +4290,7 @@ fn finish_function(e: *Emit, code: [*]u8) -> u32 {
         kinds |= (if e.traps[k] != 0 then u32(1) else u32(0)) << k
     }
     while kinds != 0 {
-        k := bitcast(u32, i32(bits.trailing_zeros(kinds)))
+        k := u32(bits.trailing_zeros(kinds))
         patch(&e.as, e.traps[k], here(&e.as))
         trap_kind(&e.as, k)
         kinds &= kinds - 1
@@ -4380,7 +4380,7 @@ fn word_location(e: *Emit, type: u32, cls: u32, at: u32, w: u32) -> u32 {
         return at + w
     }
     sc := struct_class(e, type)
-    ints := bitcast(u32, i32(bits.count_ones(sc >> 2 & (u32(1) << w - 1))))
+    ints := u32(bits.count_ones(sc >> 2 & (u32(1) << w - 1)))
     return if word_is_int(sc, w) then at & 255 + ints else WORD_FLOAT | (at >> 8 + w - ints)
 }
 

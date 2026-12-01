@@ -230,7 +230,7 @@ fn mark_row(e: *Emit, token: u32) {
     e.sites = bitcast(?[*]TrapSite, jit_grow(bitcast(?[*]u8, e.sites), &e.sites_cap, e.nsites + NTRAPS, mem.size_of(TrapSite)))
     at := e.sites!! + e.nsites
     while kinds != 0 {
-        k := bitcast(u32, i32(bits.trailing_zeros(kinds)))
+        k := u32(bits.trailing_zeros(kinds))
         at[0] = TrapSite.{ .fixups = e.traps[k], .token = token, .kind = u8(k & 255) }
         at += 1
         e.traps[k] = 0
@@ -502,7 +502,7 @@ fn spill_reg(e: *Emit, h: u32) {
 fn spill_holders(e: *Emit, used_in: u32, base: u32) {
     used := used_in
     while used != 0 {
-        h := base + bitcast(u32, i32(bits.trailing_zeros(used)))
+        h := base + u32(bits.trailing_zeros(used))
         if e.holders[h] != NO_VALUE {
             spill_reg(e, h)
         }
@@ -539,7 +539,7 @@ fn spill_all(e: *Emit) {
     base: u32 = if fl then 32 else 0
     used: u32 = if fl then FLOAT_POOL else INT_POOL
     while used != 0 {
-        h := base + bitcast(u32, i32(bits.trailing_zeros(used)))
+        h := base + u32(bits.trailing_zeros(used))
         if e.holders[h] < oldest {
             oldest = e.holders[h]
             at = h
@@ -555,7 +555,7 @@ fn spill_all(e: *Emit) {
     if free_mask.* == 0 {
         spill_oldest(e, fl)
     }
-    reg := bitcast(u32, i32(bits.trailing_zeros(free_mask.*)))
+    reg := u32(bits.trailing_zeros(free_mask.*))
     free_mask.* &= free_mask.* - 1
     return reg
 }
@@ -610,7 +610,7 @@ fn aliased(e: *Emit, h: u32) -> bool {
                 same += if fl then u32(1) else u32(0)
             } else if t & INFO_MEMORY != 0 {
                 regs := check_struct_regs(e.c, e.ir.types[e.fn.first + args[j]])
-                same += if (if regs & REGS_FLOAT != 0 then 1 else 0) == (if fl then 1 else 0) then regs & REGS_COUNT else 0
+                same += if (regs & REGS_FLOAT != 0) == fl then regs & REGS_COUNT else 0
             } else {
                 same += if (if jit_is_float(t) then i32(1) else i32(0)) == (if fl then i32(1) else i32(0)) then u32(1) else u32(0)
             }
@@ -711,7 +711,7 @@ fn release(e: *Emit, x: u32) {
     callee := if fl then &e.free_callee_float else &e.free_callee_int
     while used != 0 {
         next395: {
-            reg := bitcast(u32, i32(bits.trailing_zeros(used)))
+            reg := u32(bits.trailing_zeros(used))
             v := e.holders[base + reg]
             if v == NO_VALUE {
                 break next395
@@ -720,7 +720,7 @@ fn release(e: *Emit, x: u32) {
                 spill_reg(e, base + reg)
                 break next395
             }
-            to := bitcast(u32, i32(bits.trailing_zeros(callee.*)))
+            to := u32(bits.trailing_zeros(callee.*))
             callee.* &= callee.* - 1
             (if fl then &e.saved_float else &e.saved_int).* |= u32(1) << to
             move_reg(&e.as, to, reg, fl)
@@ -777,7 +777,7 @@ fn arm_end(e: *Emit, i: u32) -> u32 {
 }
 
 fn in_pool(h: u8) -> bool {
-    return (if i32(h) < 32 then u32(INT_POOL) >> i32(h) & 1 else if i32(h) < 64 and u32(FLOAT_POOL) >> (i32(h) - 32) & 1 != 0 then u32(1) else u32(0)) != 0
+    return if i32(h) < 32 then u32(INT_POOL) >> i32(h) & 1 != 0 else i32(h) < 64 and u32(FLOAT_POOL) >> (i32(h) - 32) & 1 != 0
 }
 
 fn jit_is_pair(e: *Emit, type: u32) -> bool {
@@ -818,10 +818,10 @@ fn pin_in_order(e: *Emit, fl: bool, list: ?[*]u32, n: u32, cheap_in: u32, callee
     for k in 0..n {
         s := list!![k]
         if cheap != 0 {
-            e.slot_regs!![s] = u8((base + bitcast(u32, i32(bits.trailing_zeros(cheap)))) & 255)
+            e.slot_regs!![s] = u8((base + u32(bits.trailing_zeros(cheap))) & 255)
             cheap &= cheap - 1
         } else if e.slots[s].weight >= 2 {
-            r := bitcast(u32, i32(bits.trailing_zeros(callee)))
+            r := u32(bits.trailing_zeros(callee))
             callee &= callee - 1
             e.slot_regs!![s] = u8((base + r) & 255)
             (if fl then &e.saved_float else &e.saved_int).* |= u32(1) << r
@@ -833,7 +833,7 @@ fn pin_by_weight(e: *Emit, fl: bool, list: ?[*]u32, n: u32, cheap: u32, callee: 
     slots := e.slots
     top: [32]u32 = undefined
     ntop: u32 = 0
-    room := bitcast(u32, i32(bits.count_ones(cheap | callee)))
+    room := u32(bits.count_ones(cheap | callee))
     for k in 0..n {
         s := list!![k]
         w := slots[s].weight
@@ -1143,13 +1143,13 @@ fn lay_out_frame(e: *Emit) {
         while s < fn_.nslots {
             info := e.info[slots[s].type]
             if info & INFO_UNSUPPORTED != 0 and !jit_is_vector(info) {
-                e.as.error = UNSUPPORTED_TYPE[0..].ptr
+                e.as.error = UNSUPPORTED_TYPE
             }
             stack := (if u32(e.slot_regs!![s]) == NO_REG then u32(1) else u32(0)) & (if slots[s].weight != 0 then u32(1) else u32(0))
             in_memory := if i32(info) & INFO_MEMORY != 0 then u32(1) else u32(0)
             memory!![nmemory] = s
             nmemory += stack & in_memory
-            counts[if stack & (if in_memory == 0 then 1 else 0) != 0 then info & INFO_SCALE else 4] += 1
+            counts[if stack != 0 and in_memory == 0 then info & INFO_SCALE else 4] += 1
             s += 1
         }
     }
@@ -1296,7 +1296,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     }
                 }
                 .addr => {
-                    if (if a < 32 then e.by_ref >> a & 1 else if a < fn_.nparams and e.slots[a].type != slot_type(e, a) then u32(1) else u32(0)) != 0 {
+                    if (if a < 32 then e.by_ref >> a & 1 != 0 else a < fn_.nparams and e.slots[a].type != slot_type(e, a)) {
                         param_address(e, i, a, e.info[type])
                         break sw486
                     }
@@ -1557,7 +1557,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
         }
         at := first + i
         if !jit_is_vector(e.info[ir.types[at]]) {
-            e.as.error = UNSUPPORTED_TYPE[0..].ptr
+            e.as.error = UNSUPPORTED_TYPE
             break
         }
         lanes(e, i, ir.kinds[at], ir.types[at], ir.as[at], ir.bs[at], n)
@@ -1577,7 +1577,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
         k: u32 = 0
         while k < fn_.nslots {
             r := e.slot_regs!![k]
-            by_ref := (if k < 32 then e.by_ref >> k & 1 else if k < fn_.nparams and e.slots[k].type != slot_type(e, k) then u32(1) else u32(0)) != 0
+            by_ref := if k < 32 then e.by_ref >> k & 1 != 0 else k < fn_.nparams and e.slots[k].type != slot_type(e, k)
             home := if r != NO_REG then HOME_REGISTER | dwarf_register(u32(r)) else if e.slots[k].weight != 0 then HOME_STACK | e.slot_offsets!![k] else HOME_NONE
             homes[k] = home | (if by_ref then u32(HOME_BY_POINTER) else 0)
             k += 1

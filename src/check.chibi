@@ -806,7 +806,7 @@ fn node_name(c: *Checker, file: u32, node: u32) -> u32 {
 
 fn earlier(c: *Checker, a: u32, b: u32) -> bool {
     d := &c.decls
-    return (if d.files[a] != d.files[b] then if d.files[a] < d.files[b] then 1 else 0 else if d.roots[a] < d.roots[b] then 1 else 0) != 0
+    return if d.files[a] != d.files[b] then d.files[a] < d.files[b] else d.roots[a] < d.roots[b]
 }
 
 fn report_cycle(c: *Checker, decl: u32) {
@@ -1238,7 +1238,7 @@ fn int_widens(c: *Checker, from: u32, to: u32) -> bool {
     to_bits := t.arg0[to]
     from_signed := t.arg1[from] != 0
     to_signed := t.arg1[to] != 0
-    return (if (if from_signed then 1 else 0) == (if to_signed then 1 else 0) then if from_bits <= to_bits then 1 else 0 else if !from_signed and to_signed and from_bits < to_bits then 1 else 0) != 0
+    return if from_signed == to_signed then from_bits <= to_bits else !from_signed and to_signed and from_bits < to_bits
 }
 
 fn widens(c: *Checker, from: u32, to: u32) -> bool {
@@ -2734,7 +2734,7 @@ fn masked(c: *Checker, value: u32, to: u32) -> bool {
         if ops[i] & IR_CONST != 0 {
             k := bitcast([*]IrConst, &code.consts[c.body.first_const + ops[i] & ~u32(IR_CONST)])
             mask := k[0].bits
-            if (if wide then if k[1].bits != 0 then 1 else 0 else if bitcast(int, mask) < 0 then 1 else 0) != 0 {
+            if (if wide then k[1].bits != 0 else bitcast(int, mask) < 0) {
                 continue
             }
             if bits >= 64 or mask >> bits == 0 {
@@ -2756,7 +2756,7 @@ fn bits_fit(bits: u64, from_signed: bool, to_bits: u32, to_signed: bool) -> bool
 fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, bits_: u32) -> Operand {
     v := v_in
     if bits_ > c.types.arg0[from] {
-        v = check_emit(c, .convert, TYPE_ID_I8 + bitcast(u32, i32(bits.trailing_zeros(bits_))) - 3, v, 0)
+        v = check_emit(c, .convert, TYPE_ID_I8 + u32(bits.trailing_zeros(bits_)) - 3, v, 0)
     }
     return emit_value(c, .truncate, to, v, 0)
 }
@@ -3561,7 +3561,7 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
 @noinline fn present_test(c: *Checker, kind: NodeKind, o: Operand) -> Operand {
     if is_constant(o) {
         present := o.ref & REF_NONNIL != 0
-        v: u32 = if (if present then 1 else 0) == (if kind == .ne then 1 else 0) then EXACT_ONE else EXACT_ZERO
+        v: u32 = if present == (kind == .ne) then EXACT_ONE else EXACT_ZERO
         return Operand.{ .type = TYPE_ID_BOOL, .ref = v }
     }
     p := pair_of(c, o)
@@ -3570,7 +3570,7 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
     }
     if p.second & IR_CONST != 0 {
         present := const_bits(c, p.second) != 0
-        v: u32 = if (if present then 1 else 0) == (if kind == .ne then 1 else 0) then EXACT_ONE else EXACT_ZERO
+        v: u32 = if present == (kind == .ne) then EXACT_ONE else EXACT_ZERO
         return Operand.{ .type = TYPE_ID_BOOL, .ref = v }
     }
     if kind == .ne {
@@ -3624,7 +3624,7 @@ fn bool_not(c: *Checker, x: Operand) -> Operand {
             equal := exact_sign(&c.exacts, value_of(fa)) == 0
             return Operand.{
                 .type = TYPE_ID_BOOL,
-                .ref = if (if equal then 1 else 0) != (if ne then 1 else 0) then EXACT_ONE else EXACT_ZERO,
+                .ref = if equal != ne then EXACT_ONE else EXACT_ZERO,
             }
         }
         return if ne then fa else bool_not(c, fa)
@@ -3805,7 +3805,7 @@ fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operan
     }
 
     needs_int := kind != .neg
-    if (if needs_int then if !is_int(c, a.type) then 1 else 0 else if !is_number(c, a.type) then 1 else 0) != 0 {
+    if (if needs_int then !is_int(c, a.type) else !is_number(c, a.type)) {
         return refuse_unary(c, file, token, kind, a)
     }
 
@@ -4064,7 +4064,7 @@ fn has_defaults(c: *Checker, type_in: u32) -> bool {
 }
 
 fn sets_default(c: *Checker, m: Member) -> bool {
-    return (if m.value < MEMBER_NONE then if m.value & REF_NONNIL != 0 or exact_sign(&c.exacts, m.value) != 0 then 1 else 0 else if m.value == MEMBER_NONE and has_defaults(c, m.type) then 1 else 0) != 0
+    return if m.value < MEMBER_NONE then m.value & REF_NONNIL != 0 or exact_sign(&c.exacts, m.value) != 0 else m.value == MEMBER_NONE and has_defaults(c, m.type)
 }
 
 fn has_layout(c: *Checker, type_in: u32) -> bool {
@@ -5515,15 +5515,15 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: u32) -> u32 {
 
 fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
     if kind == .count_ones {
-        return bitcast(u32, i32(bits.count_ones(low)) + i32(bits.count_ones(high)))
+        return u32(bits.count_ones(low) + bits.count_ones(high))
     }
     if low | high == 0 {
         return 128
     }
     if kind == .trailing_zeros {
-        return if low != 0 then bitcast(u32, i32(bits.trailing_zeros(low))) else 64 + bitcast(u32, i32(bits.trailing_zeros(high)))
+        return if low != 0 then u32(bits.trailing_zeros(low)) else 64 + u32(bits.trailing_zeros(high))
     }
-    return if high != 0 then bitcast(u32, i32(bits.leading_zeros(high))) else 64 + bitcast(u32, i32(bits.leading_zeros(low)))
+    return if high != 0 then u32(bits.leading_zeros(high)) else 64 + u32(bits.leading_zeros(low))
 }
 
 @noinline fn call_builtin(c: *Checker, file: u32, node: u32, callee: Operand, first_arg: u32, nargs: u32) -> Operand {
@@ -5590,7 +5590,7 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
         return Operand.{ .type = TYPE_ID_I64, .ref = exact_int(&c.exacts, int(n)) }
     }
     x := exact_bits(&c.exacts, value_of(a)) & (~u64(0) >> (64 - bits_))
-    n := if kind == .count_ones then bitcast(u32, i32(bits.count_ones(x))) else if x == 0 then bits_ else if kind == .trailing_zeros then bitcast(u32, i32(bits.trailing_zeros(x))) else bitcast(u32, i32(bits.leading_zeros(x))) - (64 - bits_)
+    n := if kind == .count_ones then u32(bits.count_ones(x)) else if x == 0 then bits_ else if kind == .trailing_zeros then u32(bits.trailing_zeros(x)) else u32(bits.leading_zeros(x)) - (64 - bits_)
     return Operand.{ .type = TYPE_ID_I64, .ref = exact_int(&c.exacts, int(n)) }
 }
 
@@ -6318,7 +6318,7 @@ fn deref(c: *Checker, file: u32, token: u32, p_in: Operand, place: bool) -> Oper
     }
 
     type := c.types.arg0[p.type]
-    if (if is_compound(c, type) then if !is_storable(c, type) then 1 else 0 else if !is_scalar(c, type) and !is_value_optional(c, type) then 1 else 0) != 0 {
+    if (if is_compound(c, type) then !is_storable(c, type) else !is_scalar(c, type) and !is_value_optional(c, type)) {
         report(c, file, token, .unsupported, 0, 0)
         return poison
     }
@@ -8792,7 +8792,7 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
     if !ok {
         return
     }
-    if (if inclusive then if b < a then 1 else 0 else if b <= a then 1 else 0) != 0 {
+    if (if inclusive then b < a else b <= a) {
         report(c, file, token, .empty_range, 0, 0)
         s.skipped = true
         return
@@ -11899,7 +11899,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
                         for w in 0..words {
                             add := src[w] & ~row[w]
                             while add != 0 {
-                                b := bitcast(u32, i32(bits.trailing_zeros(add)))
+                                b := u32(bits.trailing_zeros(add))
                                 add &= add - 1
                                 if !removes(c, in_, universe[w * 64 + b]) {
                                     row[w] |= u64(1) << b
@@ -11920,7 +11920,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         if row[nu / 64] >> (nu % 64) & 1 == 0 {
             count: u32 = 0
             for w in 0..words {
-                count += bitcast(u32, i32(bits.count_ones(row[w])))
+                count += u32(bits.count_ones(row[w]))
             }
             list := reserve_list(c, count)
             codes := c.lists + list
@@ -13403,7 +13403,7 @@ fn count_lines(l: *LineStarts, src: [*]u8, to: u32) {
         newlines := u64(simd.top_bits(simd.eq(simd_load64(src + u64(k) * LINE_BLOCK_BYTES), '\n')))
         l.newlines!![k] = newlines
         l.before!![k] = total
-        total += bitcast(u32, i32(bits.count_ones(newlines)))
+        total += u32(bits.count_ones(newlines))
     }
     l.total = total
     l.count = to
@@ -13417,7 +13417,7 @@ export fn check_line(c: *Checker, l: *LineStarts, file: u32, token: u32) -> u32 
     }
 
     earlier := l.newlines!![block] & (u64(1) << (pos % LINE_BLOCK_BYTES) - 1)
-    return l.before!![block] + bitcast(u32, i32(bits.count_ones(earlier))) + 1
+    return l.before!![block] + u32(bits.count_ones(earlier)) + 1
 }
 
 export fn check_free_lines(l: *LineStarts) {

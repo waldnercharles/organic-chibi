@@ -238,16 +238,16 @@ fn logical_imm(value_in: u64, sf: u32, field: *u32) -> bool {
     zeros: u32 = undefined
     ones: u32 = undefined
     if shifted_mask(v) {
-        zeros = bitcast(u32, i32(bits.trailing_zeros(v)))
-        ones = bitcast(u32, i32(bits.trailing_zeros(~(v >> zeros))))
+        zeros = u32(bits.trailing_zeros(v))
+        ones = u32(bits.trailing_zeros(~(v >> zeros)))
     } else {
         v |= ~mask
         if !shifted_mask(~v) {
             return false
         }
-        leading := bitcast(u32, i32(bits.leading_zeros(~v)))
+        leading := u32(bits.leading_zeros(~v))
         zeros = 64 - leading
-        ones = leading + bitcast(u32, i32(bits.trailing_zeros(~v))) - (64 - size)
+        ones = leading + u32(bits.trailing_zeros(~v)) - (64 - size)
     }
     immr := (size - zeros) & (size - 1)
     nimms := ~u64(size - 1) << 1 | u64(ones - 1)
@@ -280,7 +280,7 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, divisor: u64) 
     s := is_signed(t)
     rem := kind == .rem
     pow2 := (!s or bitcast(int, divisor) > 0) and divisor & (divisor - 1) == 0
-    k := bitcast(u32, i32(bits.trailing_zeros(divisor)))
+    k := u32(bits.trailing_zeros(divisor))
     field: u32 = 0
     if rem and pow2 and k > 0 and tests_zero(e, i) {
         ra := fetch(e, a, X16)
@@ -1209,7 +1209,7 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
     if size == 0 {
         mov(&e.as, SF, d, p)
     } else if size & (size - 1) == 0 {
-        shift := bitcast(u32, i32(bits.trailing_zeros(size)))
+        shift := u32(bits.trailing_zeros(size))
         put(&e.as, OP_ADD | SF | r << 16 | shift << 10 | p << 5 | d)
     } else {
         mov_imm(&e.as, X8, size, SF)
@@ -1894,7 +1894,7 @@ fn inside_loop(e: *Emit) -> bool {
 }
 
 @inline fn select_call(e: *Emit, i: u32, type: u32, decl: u32, b: u32, n: *Native, ints: u32) {
-    assert((if ints == 0 then 1 else 0) == (if e.c.decls.bodies[decl] == NO_BODY then 1 else 0))
+    assert((ints == 0) == (e.c.decls.bodies[decl] == NO_BODY))
     t := e.info[type]
     args := e.ir.extra + e.fn.first_extra + b
     if ints == 0 and n.entries!![decl] == 0 and !bind_c(e, n, decl) {
@@ -2228,7 +2228,7 @@ fn pin_locals(e: *Emit) {
     callee: [2]u32 = .[CALLEE_INT, CALLEE_FLOAT]
     for c in u32(0)..2 {
         list := e.pins!! + c * fn_.nslots
-        if counted[c] > bitcast(u32, i32(bits.count_ones(cheap[c] | callee[c]))) {
+        if counted[c] > u32(bits.count_ones(cheap[c] | callee[c])) {
             pin_by_weight(e, c != 0, list, assignable[c], cheap[c], callee[c])
         } else {
             pin_in_order(e, c != 0, list, assignable[c], cheap[c], callee[c])
@@ -3616,7 +3616,7 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
         kinds |= (if e.traps[k] != 0 then u32(1) else u32(0)) << k
     }
     while kinds != 0 {
-        k := bitcast(u32, i32(bits.trailing_zeros(kinds)))
+        k := u32(bits.trailing_zeros(kinds))
         patch(&e.as, e.traps[k], here(&e.as))
         put(&e.as, OP_BRK | k << 5)
         kinds &= kinds - 1
