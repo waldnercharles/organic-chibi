@@ -2151,6 +2151,45 @@ TEST_CASE(extreme_constants)
     return true;
 }
 
+TEST_CASE(pointer_differences)
+{
+    Program p;
+    REQUIRE(build(&p, POINTER_DIFFERENCES));
+    catch_traps();
+    int64_t got = 0;
+    REQUIRE(call_i2((I2 *)fn(&p, "d0"), 2, 0, &got) == 0 && got == 515);
+    REQUIRE(call_i2((I2 *)fn(&p, "d1"), 1, 0, &got) == 0 && got == 3962);
+    REQUIRE(call_i2((I2 *)fn(&p, "d2"), 0, 0, &got) == 0 && got == 91);
+    REQUIRE(call_i2((I2 *)fn(&p, "d2"), 1, 0, &got) == 0 && got == 69);
+    REQUIRE(call_i2((I2 *)fn(&p, "d3"), 1, 0, &got) == 0 && got == -6);
+    REQUIRE(call_i2((I2 *)fn(&p, "d4"), 2, 0, &got) == 0 && got == 9);
+
+    IrReference ref;
+    ir_reference_init(&ref, &p.c);
+    static const int64_t bs[] = { -1, 0, 5 };
+    for (int f = 0; f <= 4; f++) {
+        char name[8];
+        snprintf(name, sizeof name, "d%d", f);
+        u32 decl = decl_named(&p, name);
+        I2 *native = (I2 *)native_entry(&p.n, decl);
+        for (size_t k = 0; k < sizeof EDGES_64 / sizeof EDGES_64[0]; k++) {
+            for (int j = 0; j < 3; j++) {
+                u64 slots[2] = { (u64)EDGES_64[k], (u64)bs[j] };
+                u64 want = 0;
+                int want_trap = ir_reference_run(&ref, decl, slots, &want);
+                int got_trap = call_i2(native, EDGES_64[k], bs[j], &got);
+                if (want_trap != got_trap || (!want_trap && (int64_t)want != got)) {
+                    fprintf(stderr, "pointer_differences: %s(%lld, %lld): reference %lld (trap %d), native %lld (trap %d)\n", name, (long long)EDGES_64[k], (long long)bs[j], (long long)want, want_trap, (long long)got, got_trap);
+                    REQUIRE(false);
+                }
+            }
+        }
+    }
+    ir_reference_free(&ref);
+    release_program(&p);
+    return true;
+}
+
 TEST_CASE(store_while_loaded)
 {
     Program p;
@@ -7248,6 +7287,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(switches);
     RUN_TEST_CASE(enum_tables);
     RUN_TEST_CASE(extreme_constants);
+    RUN_TEST_CASE(pointer_differences);
 }
 
 #else

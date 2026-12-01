@@ -3377,6 +3377,58 @@ fn check_shift(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operand
     }
 }
 
+fn odd_inverse(odd: u64) -> u64 {
+    x := odd
+    for _ in 0..5 {
+        x *%= 2 -% odd *% x
+    }
+    return x
+}
+
+@noinline fn pointer_difference(c: *Checker, file: u32, token: u32, p: Operand, q_in: Operand) -> Operand {
+    q := q_in
+    if c.types.kinds[q.type] == TYPE_OPTIONAL {
+        if !is_nonnil(q) {
+            report(c, file, token, if is_optional_pointer(c, q.type) then DiagnosticKind.maybe_nil else DiagnosticKind.bad_operator, q.type, 0)
+            return poison
+        }
+        q = narrowed_value(c, q)
+    }
+    if q.type != p.type {
+        report(c, file, token, .mismatch, p.type, q.type)
+        return poison
+    }
+    size := check_type_size(c, c.types.arg0[p.type])
+    if size == 0 {
+        report(c, file, token, .zero_size_difference, p.type, 0)
+        return poison
+    }
+
+    x := check_emit(c, .bitcast, TYPE_ID_I64, value_of(p), 0)
+    y := check_emit(c, .bitcast, TYPE_ID_I64, value_of(q), 0)
+    d := check_emit(c, .sub_wrap, TYPE_ID_I64, x, y)
+
+    shift := bits.trailing_zeros(size)
+    if shift != 0 {
+        d = check_emit(c, .shr, TYPE_ID_I64, d, ir_const(c, TYPE_ID_I64, u64(shift)))
+    }
+    odd := size >> shift
+    if odd != 1 {
+        d = check_emit(c, .mul_wrap, TYPE_ID_I64, d, ir_const(c, TYPE_ID_I64, odd_inverse(odd)))
+    }
+    return Operand.{ .type = TYPE_ID_I64, .ref = REF_VALUE | REF_RESULT | d }
+}
+
+fn negated_offset(c: *Checker, n: Operand) -> u32 {
+    type := n.type
+    v := value_of(n)
+    if c.types.arg0[type] < 64 {
+        type = TYPE_ID_I64
+        v = check_emit(c, .convert, type, v, 0)
+    }
+    return check_emit(c, .neg_wrap, type, v, 0)
+}
+
 @noinline fn advance(c: *Checker, file: u32, token: u32, kind: NodeKind, p_in: Operand, n: Operand) -> Operand {
     p := p_in
     if c.types.kinds[p.type] == TYPE_OPTIONAL {
@@ -3390,9 +3442,12 @@ fn check_shift(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operand
             return poison
         }
     }
-    if kind != .add {
+    if kind != .add and kind != .sub {
         report(c, file, token, .bad_operator, p.type, 0)
         return poison
+    }
+    if kind == .sub and n.type >= NFIXED_TYPES and (c.types.kinds[n.type] == TYPE_MANY or c.types.kinds[n.type] == TYPE_OPTIONAL) {
+        return pointer_difference(c, file, token, p, n)
     }
     if !is_int(c, n.type) {
         report(c, file, token, .not_offset, n.type, 0)
@@ -3409,7 +3464,10 @@ fn check_shift(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operand
             report(c, file, token, .index_range, at, p.type)
             return poison
         }
-        at = ir_const(c, TYPE_ID_I64, exact_bits(&c.exacts, at))
+        offset := exact_bits(&c.exacts, at)
+        at = ir_const(c, TYPE_ID_I64, if kind == .sub then 0 -% offset else offset)
+    } else if kind == .sub {
+        at = negated_offset(c, n)
     }
     return emit_value(c, .index, p.type, value_of(p), at)
 }

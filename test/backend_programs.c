@@ -7045,6 +7045,47 @@ const char EXTREMES[] =
     "    return (NUMERATOR / DENOMINATOR >> 4 | NUMERATOR % DENOMINATOR >> 128) ^ a ^ b\n"
     "}\n";
 
+const char POINTER_DIFFERENCES[] =
+    "struct Trio { a: u32, b: u32, c: u32 }\n"
+    "struct Pair { x: u8, y: u8 }\n"
+    "fn d0(a: int, b: int) -> int {\n"
+    "    xs: [8]u64 = .[10, 11, 12, 13, 14, 15, 16, 17]\n"
+    "    p := xs[0..].ptr\n"
+    "    q := p + 7\n"
+    "    q -= a & 7\n"
+    "    return (q - p) * 100 + int(q[0]) + b\n"
+    "}\n"
+    "fn d1(a: int, b: int) -> int {\n"
+    "    ts: [6]Trio = undefined\n"
+    "    for i in 0..6 {\n"
+    "        ts[i] = Trio.{ .a = u32(i), .b = u32(i * 2), .c = u32(i * 3) }\n"
+    "    }\n"
+    "    t := ts[0..].ptr\n"
+    "    u := t + 5\n"
+    "    v := u - u8(a & 3)\n"
+    "    return (v - t) * 1000 + (t - u) * 10 + int(v[0].c) + b\n"
+    "}\n"
+    "fn d2(a: int, b: int) -> int {\n"
+    "    xs: [8]i32 = .[5, 6, 7, 8, 9, 10, 11, 12]\n"
+    "    p := xs[0..].ptr + 3\n"
+    "    n := (a & 1) * 2 - 1\n"
+    "    q := p - n\n"
+    "    return int(q[0]) * 10 + (q - p) + b\n"
+    "}\n"
+    "fn d3(a: int, b: int) -> int {\n"
+    "    ps: [5]Pair = undefined\n"
+    "    p := ps[0..].ptr\n"
+    "    q := p + 4 - u32(a & 3)\n"
+    "    return (q - p) + (p - q) * 3 + b\n"
+    "}\n"
+    "fn d4(a: int, b: int) -> int {\n"
+    "    xs: [4]u64 = .[1, 2, 3, 4]\n"
+    "    p := xs[0..].ptr\n"
+    "    q := p + 3\n"
+    "    k: u64 = u64(a & 3)\n"
+    "    return int((q - k)[0]) + (q - k - p) * 7 + b\n"
+    "}\n";
+
 const char WIDE_ERRORS[] =
     "struct EwBox { e: ErWide, n: int }\n"
     "\n"
@@ -7162,6 +7203,7 @@ const char *const BACKEND_PROGRAMS[] = {
     ERROR_UNIONS,
     ENUM_TABLES,
     EXTREMES,
+    POINTER_DIFFERENCES,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];
