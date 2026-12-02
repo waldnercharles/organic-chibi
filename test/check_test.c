@@ -4738,6 +4738,18 @@ static const Case ERRORS[] = {
       "a:11:8: `?bool` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:14:32: expected `bool`, found `int`\n"
       "fn f(n: int, o: ?int, t: u32, b: ?bool) -> int\n" },
+    { "fn f(x: u32, r: u32) {\n"
+      "    a := x & 1 << r\n"
+      "    b := x & ~(1 << r)\n"
+      "    c := (1 << r) & x\n"
+      "    d: bool = a\n"
+      "    e: bool = b\n"
+      "    g: bool = c\n"
+      "}\n",
+      "a:5:15: `u32` and `bool` don't mix without a conversion\n"
+      "a:6:15: `u32` and `bool` don't mix without a conversion\n"
+      "a:7:15: `int` and `bool` don't mix without a conversion\n"
+      "fn f(x: u32, r: u32) -> void\n" },
     { "struct Pair: u8 { lo: u4, hi: i4 }\n"
       "const P := Pair.{ .lo = 3, .hi = -2 }\n"
       "const H := P.hi\n",
