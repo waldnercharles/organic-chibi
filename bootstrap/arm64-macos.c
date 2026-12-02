@@ -44298,43 +44298,45 @@ CHIBI_FN __attribute__((noinline)) uint32_t p_field_expected(void *ctx, uint8_t 
     uint8_t v83;
     uint32_t v87;
     uint8_t v93;
-    uint8_t v94;
+    uint8_t v98;
     uint8_t v99;
     uint8_t v100;
-    uint8_t * v105;
-    uint8_t * v106;
-    uint8_t * v107;
-    uint8_t * v109;
-    uint32_t v110;
-    uint8_t v113;
-    uint32_t v118;
-    uint8_t v123;
-    uint32_t v127;
-    uint32_t v128;
-    uint8_t * v130;
-    uint8_t * v131;
-    uint8_t * v132;
-    uint8_t * v134;
-    uint32_t v135;
-    uint8_t v136;
-    uint8_t v138;
-    uint8_t * v141;
-    uint8_t * v142;
-    uint8_t * v143;
-    uint8_t * v145;
-    uint32_t v146;
-    uint32_t v148;
-    uint32_t v150;
-    uint32_t v151;
-    uint32_t v153;
+    uint8_t v105;
+    uint8_t v106;
+    uint8_t * v111;
+    uint8_t * v112;
+    uint8_t * v113;
+    uint8_t * v115;
+    uint32_t v116;
+    uint8_t v119;
+    uint32_t v124;
+    uint8_t v129;
+    uint32_t v133;
+    uint32_t v134;
+    uint8_t * v136;
+    uint8_t * v137;
+    uint8_t * v138;
+    uint8_t * v140;
+    uint32_t v141;
+    uint8_t v142;
+    uint8_t v144;
+    uint8_t * v147;
+    uint8_t * v148;
+    uint8_t * v149;
+    uint8_t * v151;
+    uint32_t v152;
     uint32_t v154;
-    uint8_t v157;
-    uint8_t * v160;
-    uint8_t * v161;
-    uint8_t * v163;
-    uint8_t * v164;
-    uint32_t v165;
-    uint32_t v167;
+    uint32_t v156;
+    uint32_t v157;
+    uint32_t v159;
+    uint32_t v160;
+    uint8_t v163;
+    uint8_t * v166;
+    uint8_t * v167;
+    uint8_t * v169;
+    uint8_t * v170;
+    uint32_t v171;
+    uint32_t v173;
 #line 3329
     m = m_in;
     name = 4294967295u;
@@ -44360,13 +44362,13 @@ CHIBI_FN __attribute__((noinline)) uint32_t p_field_expected(void *ctx, uint8_t 
     } else { v77 = c + 360u; __builtin_memcpy(&v78, v77, sizeof v78); v80 = v78 + (int64_t)((uint64_t)m * 8u); v81 = v80 + 0u; __builtin_memcpy(&v82, v81, sizeof v82); v83 = v82 == 4294967231u; if (v83) {
             v87 = p_expected_at(ctx, c, m); type = v87;
 
-        } } v93 = p_is_struct(ctx, c, type); v94 = !v93; if (v94) { v100 = 1u; } else { v99 = p_array_marker(ctx, c, m); v100 = v99; } if (v100) {
+        } } v93 = p_is_struct(ctx, c, type); if (v93) { v99 = 1u; } else { v98 = p_is_packed(ctx, c, type); v99 = v98; } v100 = !v99; if (v100) { v106 = 1u; } else { v105 = p_array_marker(ctx, c, m); v106 = v105; } if (v106) {
         return 0u;
 
 
-    } v105 = c + 160u; v106 = v105 + 8u; __builtin_memcpy(&v107, v106, sizeof v107); v109 = v107 + (int64_t)((uint64_t)type * 4u); __builtin_memcpy(&v110, v109, sizeof v110); decl = v110;
-    v113 = name != 4294967295u; if (v113) { v118 = p_find_member(ctx, c, decl, name); v154 = v118; } else { v123 = top > m; if (v123) { if (__builtin_sub_overflow(top, m, &v127)) chibi_trap(1); if (__builtin_sub_overflow(v127, 1u, &v128)) chibi_trap(1); v130 = c + 40u; v131 = v130 + 88u; __builtin_memcpy(&v132, v131, sizeof v132); v134 = v132 + (int64_t)((uint64_t)decl * 4u); __builtin_memcpy(&v135, v134, sizeof v135); v136 = v128 < v135; v138 = v136; } else { v138 = 0u; } if (v138) { v141 = c + 40u; v142 = v141 + 80u; __builtin_memcpy(&v143, v142, sizeof v143); v145 = v143 + (int64_t)((uint64_t)decl * 4u); __builtin_memcpy(&v146, v145, sizeof v146); if (__builtin_add_overflow(v146, top, &v148)) chibi_trap(1); if (__builtin_sub_overflow(v148, m, &v150)) chibi_trap(1); if (__builtin_sub_overflow(v150, 1u, &v151)) chibi_trap(1); v153 = v151; } else { v153 = 4294967295u; } v154 = v153; } member = v154;
-    v157 = member != 4294967295u; if (v157) { v160 = c + 264u; __builtin_memcpy(&v161, v160, sizeof v161); v163 = v161 + (int64_t)((uint64_t)member * 16u); v164 = v163 + 4u; __builtin_memcpy(&v165, v164, sizeof v165); v167 = v165; } else { v167 = 0u; } return v167; chibi_trap(5);
+    } v111 = c + 160u; v112 = v111 + 8u; __builtin_memcpy(&v113, v112, sizeof v113); v115 = v113 + (int64_t)((uint64_t)type * 4u); __builtin_memcpy(&v116, v115, sizeof v116); decl = v116;
+    v119 = name != 4294967295u; if (v119) { v124 = p_find_member(ctx, c, decl, name); v160 = v124; } else { v129 = top > m; if (v129) { if (__builtin_sub_overflow(top, m, &v133)) chibi_trap(1); if (__builtin_sub_overflow(v133, 1u, &v134)) chibi_trap(1); v136 = c + 40u; v137 = v136 + 88u; __builtin_memcpy(&v138, v137, sizeof v138); v140 = v138 + (int64_t)((uint64_t)decl * 4u); __builtin_memcpy(&v141, v140, sizeof v141); v142 = v134 < v141; v144 = v142; } else { v144 = 0u; } if (v144) { v147 = c + 40u; v148 = v147 + 80u; __builtin_memcpy(&v149, v148, sizeof v149); v151 = v149 + (int64_t)((uint64_t)decl * 4u); __builtin_memcpy(&v152, v151, sizeof v152); if (__builtin_add_overflow(v152, top, &v154)) chibi_trap(1); if (__builtin_sub_overflow(v154, m, &v156)) chibi_trap(1); if (__builtin_sub_overflow(v156, 1u, &v157)) chibi_trap(1); v159 = v157; } else { v159 = 4294967295u; } v160 = v159; } member = v160;
+    v163 = member != 4294967295u; if (v163) { v166 = c + 264u; __builtin_memcpy(&v167, v166, sizeof v167); v169 = v167 + (int64_t)((uint64_t)member * 16u); v170 = v169 + 4u; __builtin_memcpy(&v171, v170, sizeof v171); v173 = v171; } else { v173 = 0u; } return v173; chibi_trap(5);
 }
 
 #line 3357 "src/check.chibi"
@@ -59670,100 +59672,104 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_packed_literal(void *ctx, 
     uint32_t v116;
     uint64_t v117;
     uint64_t v119;
-    uint8_t * v124;
-    uint8_t * v125;
+    uint32_t v123;
+    uint8_t v124;
+    uint8_t * v126;
     uint8_t * v127;
-    uint32_t v128;
-    uint8_t * v130;
-    uint8_t * v131;
     uint8_t * v133;
-    uint8_t * v135;
-    uint8_t * v137;
-    uint8_t * v138;
-    uint32_t v139;
-    uint8_t v140;
-    uint8_t * v143;
+    uint8_t * v134;
+    uint8_t * v136;
+    uint32_t v137;
+    uint8_t * v139;
+    uint8_t * v140;
+    uint8_t * v142;
     uint8_t * v144;
-    uint32_t v148;
-    uint8_t * v149;
-    uint32_t v150;
+    uint8_t * v147;
+    uint8_t * v148;
+    uint32_t v149;
+    uint8_t v150;
+    uint8_t * v153;
     uint8_t * v154;
-    uint8_t * v155;
-    uint8_t v156;
-    uint8_t v158;
-    uint8_t * v161;
-    uint8_t * v162;
-    uint64_t v163;
-    uint32_t v166;
-    uint64_t v167;
-    uint64_t v168;
-    uint64_t v170;
-    uint64_t v172;
-    uint8_t * v181;
-    uint8_t * v182;
-    uint32_t v183;
-    uint8_t v186;
-    uint32_t v194;
-    uint32_t v195;
-    uint32_t v201;
-    uint8_t v212;
-    uint8_t * v216;
-    uint8_t * v217;
-    uint32_t v220;
-    uint8_t * v221;
-    uint8_t * v222;
-    uint64_t v226;
-    uint64_t v227;
-    uint8_t v228;
-    uint8_t * v230;
+    uint32_t v158;
+    uint8_t * v159;
+    uint32_t v160;
+    uint8_t * v164;
+    uint8_t * v165;
+    uint8_t v166;
+    uint8_t v168;
+    uint8_t * v171;
+    uint8_t * v172;
+    uint64_t v173;
+    uint32_t v176;
+    uint64_t v177;
+    uint64_t v178;
+    uint64_t v180;
+    uint64_t v182;
+    uint8_t * v191;
+    uint8_t * v192;
+    uint32_t v193;
+    uint8_t v196;
+    uint32_t v204;
+    uint32_t v205;
+    uint32_t v211;
+    uint8_t v222;
+    uint8_t * v226;
+    uint8_t * v227;
+    uint32_t v230;
     uint8_t * v231;
-    uint32_t v232;
-    uint8_t v233;
-    uint8_t v235;
-    uint8_t * v238;
-    uint8_t * v239;
+    uint8_t * v232;
+    uint64_t v236;
+    uint64_t v237;
+    uint8_t v238;
     uint8_t * v240;
-    uint32_t v241;
-    uint64_t v242;
-    uint8_t * v244;
-    uint8_t * v245;
-    uint32_t v246;
-    uint32_t v247;
-    uint64_t v248;
-    uint64_t v249;
-    uint8_t * v251;
-    uint8_t * v252;
+    uint8_t * v241;
+    uint32_t v242;
+    uint8_t v243;
+    uint8_t v245;
+    uint8_t * v248;
+    uint8_t * v249;
+    uint8_t * v250;
+    uint32_t v251;
+    uint64_t v252;
+    uint8_t * v254;
+    uint8_t * v255;
+    uint32_t v256;
     uint32_t v257;
-    uint32_t v258;
-    uint8_t * v259;
-    uint32_t v260;
-    uint64_t v261;
-    uint64_t v263;
+    uint64_t v258;
+    uint64_t v259;
+    uint8_t * v261;
+    uint8_t * v262;
+    uint32_t v267;
     uint32_t v268;
-    uint8_t v274;
-    uint8_t * v276;
-    uint8_t v280;
-    uint32_t v282;
-    uint8_t * v284;
-    int64_t v286;
-    uint32_t v287;
-    uint8_t * v288;
-    uint8_t * v289;
-    uint8_t * v291;
-    uint8_t * v292;
+    uint8_t * v269;
+    uint32_t v270;
+    uint64_t v271;
+    uint64_t v273;
+    uint32_t v278;
+    uint8_t v284;
+    uint8_t * v286;
+    uint8_t v290;
+    uint32_t v292;
     uint8_t * v294;
-    uint8_t v298;
-    uint8_t * v300;
-    uint32_t v301;
-    uint32_t v302;
-    uint32_t v306;
-    uint32_t v307;
+    int64_t v296;
+    uint32_t v297;
+    uint8_t * v298;
+    uint8_t * v299;
+    uint8_t * v301;
+    uint8_t * v302;
+    uint8_t * v304;
+    uint8_t v308;
+    uint8_t * v310;
+    uint32_t v311;
     uint32_t v312;
-    uint8_t * v313;
-    uint8_t * v314;
-    uint8_t * v316;
-    uint8_t * v317;
-    uint8_t * v319;
+    uint32_t v316;
+    uint32_t v317;
+    uint32_t v322;
+    uint8_t * v323;
+    uint8_t * v324;
+    uint8_t * v326;
+    uint8_t * v327;
+    uint8_t * v329;
 #line 8204
     ok = ok_in;
     v3 = c + 160u; v4 = v3 + 8u; __builtin_memcpy(&v5, v4, sizeof v5); v7 = v5 + (int64_t)((uint64_t)type * 4u); __builtin_memcpy(&v8, v7, sizeof v8); decl = v8;
@@ -59788,41 +59794,41 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_packed_literal(void *ctx, 
         } if (ok) { v102 = member != 4294967295u; v104 = v102; } else { v104 = 0u; } if (v104) {
             v107 = c + 264u; __builtin_memcpy(&v108, v107, sizeof v108); v110 = v108 + (int64_t)((uint64_t)member * 16u); v111 = v110 + 4u; __builtin_memcpy(&v112, v111, sizeof v112); field = v112;
             if (__builtin_sub_overflow(member, first, &v116)) chibi_trap(1); if ((uint64_t)v116 >= 64) chibi_trap(3); v117 = (uint64_t)((uint64_t)1u << v116); v119 = given | v117; given = v119;
-            v124 = c + 368u; __builtin_memcpy(&v125, v124, sizeof v125); v127 = v125 + (int64_t)((uint64_t)k * 4u); __builtin_memcpy(&v128, v127, sizeof v128); v130 = c + 360u; __builtin_memcpy(&v131, v130, sizeof v131); v133 = v131 + (int64_t)((uint64_t)k * 8u); v135 = v133; { struct p_Operand a4; __builtin_memcpy(&a4, v135, sizeof a4); v = p_check_convert(ctx, c, file, v128, a4, field); }
-            v137 = (uint8_t *)&v; v138 = v137 + 0u; __builtin_memcpy(&v139, v138, sizeof v139); v140 = v139 != 0u; ok = v140;
-            v143 = c + 296u; __builtin_memcpy(&v144, v143, sizeof v144); v148 = p_field_layout(ctx, c, decl, member); v149 = v144 + (int64_t)((uint64_t)v148 * 4u); __builtin_memcpy(&v150, v149, sizeof v150); offset = v150;
-            if (ok) { v154 = (uint8_t *)&v; v155 = v154; { struct p_Operand a1; __builtin_memcpy(&a1, v155, sizeof a1); v156 = p_is_constant(ctx, a1); } v158 = v156; } else { v158 = 0u; } if (v158) {
-                v161 = (uint8_t *)&v; v162 = v161; { struct p_Operand a2; __builtin_memcpy(&a2, v162, sizeof a2); v163 = p_check_constant_bits(ctx, c, a2); } v166 = p_packed_width(ctx, c, field); v167 = p_field_mask(ctx, v166); v168 = v163 & v167; if ((uint64_t)offset >= 64) chibi_trap(3); v170 = (uint64_t)((uint64_t)v168 << offset); v172 = constant | v170; constant = v172;
+            v123 = p_packed_width(ctx, c, field); v124 = v123 == 0u; if (v124) { v126 = (uint8_t *)&chibi_p_data + 2896; v127 = (uint8_t *)&v; __builtin_memmove(v127, v126, 8u); } else { v133 = c + 368u; __builtin_memcpy(&v134, v133, sizeof v134); v136 = v134 + (int64_t)((uint64_t)k * 4u); __builtin_memcpy(&v137, v136, sizeof v137); v139 = c + 360u; __builtin_memcpy(&v140, v139, sizeof v140); v142 = v140 + (int64_t)((uint64_t)k * 8u); v144 = v142; { struct p_Operand a4; __builtin_memcpy(&a4, v144, sizeof a4); v = p_check_convert(ctx, c, file, v137, a4, field); } }
+            v147 = (uint8_t *)&v; v148 = v147 + 0u; __builtin_memcpy(&v149, v148, sizeof v149); v150 = v149 != 0u; ok = v150;
+            v153 = c + 296u; __builtin_memcpy(&v154, v153, sizeof v154); v158 = p_field_layout(ctx, c, decl, member); v159 = v154 + (int64_t)((uint64_t)v158 * 4u); __builtin_memcpy(&v160, v159, sizeof v160); offset = v160;
+            if (ok) { v164 = (uint8_t *)&v; v165 = v164; { struct p_Operand a1; __builtin_memcpy(&a1, v165, sizeof a1); v166 = p_is_constant(ctx, a1); } v168 = v166; } else { v168 = 0u; } if (v168) {
+                v171 = (uint8_t *)&v; v172 = v171; { struct p_Operand a2; __builtin_memcpy(&a2, v172, sizeof a2); v173 = p_check_constant_bits(ctx, c, a2); } v176 = p_packed_width(ctx, c, field); v177 = p_field_mask(ctx, v176); v178 = v173 & v177; if ((uint64_t)offset >= 64) chibi_trap(3); v180 = (uint64_t)((uint64_t)v178 << offset); v182 = constant | v180; constant = v182;
             } else { if (ok) {
-                    v181 = (uint8_t *)&v; v182 = v181; { struct p_Operand a5; __builtin_memcpy(&a5, v182, sizeof a5); v183 = p_field_piece(ctx, c, r, offset, field, a5); } piece = v183;
-                    v186 = value == 4294967295u; if (v186) { v195 = piece; } else { v194 = p_check_emit(ctx, c, 21u, r, value, piece); v195 = v194; } value = v195;
+                    v191 = (uint8_t *)&v; v192 = v191; { struct p_Operand a5; __builtin_memcpy(&a5, v192, sizeof a5); v193 = p_field_piece(ctx, c, r, offset, field, a5); } piece = v193;
+                    v196 = value == 4294967295u; if (v196) { v205 = piece; } else { v204 = p_check_emit(ctx, c, 21u, r, value, piece); v205 = v204; } value = v205;
 
 
-                } } } if (__builtin_add_overflow(k, 1u, &v201)) chibi_trap(1); k = v201;
+                } } } if (__builtin_add_overflow(k, 1u, &v211)) chibi_trap(1); k = v211;
 #line 8215
         goto L55; }
 #line 8239
-    i = 0u; s23 = count; L209:; v212 = i < s23; if (v212) {
-        v216 = c + 264u; __builtin_memcpy(&v217, v216, sizeof v217); if (__builtin_add_overflow(first, i, &v220)) chibi_trap(1); v221 = v217 + (int64_t)((uint64_t)v220 * 16u); v222 = (uint8_t *)&mem; __builtin_memmove(v222, v221, 16u);
-        if ((uint64_t)i >= 64) chibi_trap(3); v226 = given >> i; v227 = v226 & 1u; v228 = v227 == 0u; if (v228) { v230 = (uint8_t *)&mem; v231 = v230 + 12u; __builtin_memcpy(&v232, v231, sizeof v232); v233 = v232 < 4294967294u; v235 = v233; } else { v235 = 0u; } if (v235) {
-            v238 = c + 312u; v239 = (uint8_t *)&mem; v240 = v239 + 12u; __builtin_memcpy(&v241, v240, sizeof v241); v242 = p_exact_bits(ctx, v238, v241); v244 = (uint8_t *)&mem; v245 = v244 + 4u; __builtin_memcpy(&v246, v245, sizeof v246); v247 = p_packed_width(ctx, c, v246); v248 = p_field_mask(ctx, v247); v249 = v242 & v248; v251 = c + 296u; __builtin_memcpy(&v252, v251, sizeof v252); if (__builtin_add_overflow(first, i, &v257)) chibi_trap(1); v258 = p_field_layout(ctx, c, decl, v257); v259 = v252 + (int64_t)((uint64_t)v258 * 4u); __builtin_memcpy(&v260, v259, sizeof v260); if ((uint64_t)v260 >= 64) chibi_trap(3); v261 = (uint64_t)((uint64_t)v249 << v260); v263 = constant | v261; constant = v263;
+    i = 0u; s23 = count; L219:; v222 = i < s23; if (v222) {
+        v226 = c + 264u; __builtin_memcpy(&v227, v226, sizeof v227); if (__builtin_add_overflow(first, i, &v230)) chibi_trap(1); v231 = v227 + (int64_t)((uint64_t)v230 * 16u); v232 = (uint8_t *)&mem; __builtin_memmove(v232, v231, 16u);
+        if ((uint64_t)i >= 64) chibi_trap(3); v236 = given >> i; v237 = v236 & 1u; v238 = v237 == 0u; if (v238) { v240 = (uint8_t *)&mem; v241 = v240 + 12u; __builtin_memcpy(&v242, v241, sizeof v242); v243 = v242 < 4294967294u; v245 = v243; } else { v245 = 0u; } if (v245) {
+            v248 = c + 312u; v249 = (uint8_t *)&mem; v250 = v249 + 12u; __builtin_memcpy(&v251, v250, sizeof v251); v252 = p_exact_bits(ctx, v248, v251); v254 = (uint8_t *)&mem; v255 = v254 + 4u; __builtin_memcpy(&v256, v255, sizeof v256); v257 = p_packed_width(ctx, c, v256); v258 = p_field_mask(ctx, v257); v259 = v252 & v258; v261 = c + 296u; __builtin_memcpy(&v262, v261, sizeof v262); if (__builtin_add_overflow(first, i, &v267)) chibi_trap(1); v268 = p_field_layout(ctx, c, decl, v267); v269 = v262 + (int64_t)((uint64_t)v268 * 4u); __builtin_memcpy(&v270, v269, sizeof v270); if ((uint64_t)v270 >= 64) chibi_trap(3); v271 = (uint64_t)((uint64_t)v259 << v270); v273 = constant | v271; constant = v273;
 #line 8239
-        } v268 = (uint32_t)((uint32_t)i + (uint32_t)1u); i = v268; goto L209; }
+        } v278 = (uint32_t)((uint32_t)i + (uint32_t)1u); i = v278; goto L219; }
 
 
 
 
 
-    v274 = !ok; if (v274) {
-        v276 = (uint8_t *)&chibi_p_data + 2896; { struct p_Operand r; __builtin_memcpy(&r, v276, sizeof r); return r; }
+    v284 = !ok; if (v284) {
+        v286 = (uint8_t *)&chibi_p_data + 2896; { struct p_Operand r; __builtin_memcpy(&r, v286, sizeof r); return r; }
 
-    } v280 = value == 4294967295u; if (v280) {
-        v282 = type; v284 = c + 312u; __builtin_memcpy(&v286, &(uint64_t){ constant }, sizeof v286); v287 = p_exact_int(ctx, v284, v286); v288 = (uint8_t *)&s25; v289 = v288 + 0u; __builtin_memcpy(v289, &(uint32_t){ v282 }, sizeof(uint32_t)); v291 = (uint8_t *)&s25; v292 = v291 + 4u; __builtin_memcpy(v292, &(uint32_t){ v287 }, sizeof(uint32_t)); v294 = (uint8_t *)&s25; { struct p_Operand r; __builtin_memcpy(&r, v294, sizeof r); return r; }
+    } v290 = value == 4294967295u; if (v290) {
+        v292 = type; v294 = c + 312u; __builtin_memcpy(&v296, &(uint64_t){ constant }, sizeof v296); v297 = p_exact_int(ctx, v294, v296); v298 = (uint8_t *)&s25; v299 = v298 + 0u; __builtin_memcpy(v299, &(uint32_t){ v292 }, sizeof(uint32_t)); v301 = (uint8_t *)&s25; v302 = v301 + 4u; __builtin_memcpy(v302, &(uint32_t){ v297 }, sizeof(uint32_t)); v304 = (uint8_t *)&s25; { struct p_Operand r; __builtin_memcpy(&r, v304, sizeof r); return r; }
 
-    } v298 = constant != 0u; if (v298) {
-        v300 = c; v301 = r; v302 = value; v306 = p_ir_const(ctx, c, r, constant); v307 = p_check_emit(ctx, v300, 21u, v301, v302, v306); value = v307;
+    } v308 = constant != 0u; if (v308) {
+        v310 = c; v311 = r; v312 = value; v316 = p_ir_const(ctx, c, r, constant); v317 = p_check_emit(ctx, v310, 21u, v311, v312, v316); value = v317;
 
-    } v312 = 2147483648u | value; v313 = (uint8_t *)&s26; v314 = v313 + 0u; __builtin_memcpy(v314, &(uint32_t){ type }, sizeof(uint32_t)); v316 = (uint8_t *)&s26; v317 = v316 + 4u; __builtin_memcpy(v317, &(uint32_t){ v312 }, sizeof(uint32_t)); v319 = (uint8_t *)&s26; { struct p_Operand r; __builtin_memcpy(&r, v319, sizeof r); return r; } chibi_trap(5);
+    } v322 = 2147483648u | value; v323 = (uint8_t *)&s26; v324 = v323 + 0u; __builtin_memcpy(v324, &(uint32_t){ type }, sizeof(uint32_t)); v326 = (uint8_t *)&s26; v327 = v326 + 4u; __builtin_memcpy(v327, &(uint32_t){ v322 }, sizeof(uint32_t)); v329 = (uint8_t *)&s26; { struct p_Operand r; __builtin_memcpy(&r, v329, sizeof r); return r; } chibi_trap(5);
 }
 
 #line 8334 "src/check.chibi"
