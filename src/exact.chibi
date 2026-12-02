@@ -995,10 +995,10 @@ export fn exact_fits(e: *Exacts, a: u32, bits: u32, is_signed: bool) -> bool {
         return is_signed or x.small >= 0
     }
     if is_signed {
-        max := (int(1) << (bits - 1)) - 1
+        max := (1 << (bits - 1)) - 1
         return x.small in -max - 1..=max
     }
-    return x.small >= 0 and bitcast(u64, x.small) < u64(1) << bits
+    return x.small >= 0 and bitcast(u64, x.small) < 1 << bits
 }
 
 export fn exact_bits(e: *Exacts, a: u32) -> u64 {
@@ -1063,18 +1063,18 @@ fn float_slow(e: *Exacts, a: u32, width: u32, status: *u32) -> u64 {
 
     mant := if m.n != 0 then m.w[0] else 0
     assert(m.n <= 1)
-    assert(mant < u64(1) << p)
+    assert(mant < 1 << p)
     mag_shl(&t, &r, 1)
     half := mag_cmp(&t, &den)
     if half > 0 or half == 0 and mant & 1 {
         mant += 1
     }
-    if mant == u64(1) << p {
+    if mant == 1 << p {
         mant >>= 1
         q += 1
     }
 
-    if mant < u64(1) << (p - 1) {
+    if mant < 1 << (p - 1) {
         return sign | mant
     }
     biased := q + (p - 1) + emax
@@ -1082,7 +1082,7 @@ fn float_slow(e: *Exacts, a: u32, width: u32, status: *u32) -> u64 {
         status.* = EXACT_TOO_LARGE
         return 0
     }
-    return sign | bitcast(u64, int(biased)) << (p - 1) | (mant - (u64(1) << (p - 1)))
+    return sign | bitcast(u64, int(biased)) << (p - 1) | (mant - (1 << (p - 1)))
 }
 
 fn float_bits(v_in: f64, width: u32) -> u64 {
@@ -1127,7 +1127,7 @@ export fn exact_from_float(e: *Exacts, bits_: u64, width: u32) -> u32 {
     assert(biased != (i32(1) << exp_bits) - 1)
     exp := 1 - bias - (p - 1)
     if biased != 0 {
-        mant |= u64(1) << (p - 1)
+        mant |= 1 << (p - 1)
         exp = biased - bias - (p - 1)
     }
     if mant == 0 {
@@ -1142,7 +1142,7 @@ export fn exact_from_float(e: *Exacts, bits_: u64, width: u32) -> u32 {
     den: Mag = undefined
     mag_set(&num, mant)
     if exp < 0 and exp > -64 {
-        mag_set(&den, u64(1) << -exp)
+        mag_set(&den, 1 << -exp)
         return store(e, &num, &den, negative)
     }
     mag_set(&den, 1)

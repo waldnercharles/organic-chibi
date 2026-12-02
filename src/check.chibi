@@ -1058,7 +1058,7 @@ export fn check_index_checked(c: *Checker, base: u32) -> bool {
 
 export fn check_int_size(width: u32) -> u64 {
     bytes := u64(width + 7) / 8
-    return if !(bytes & (bytes - 1)) then bytes else u64(1) << (64 - u64(bits.leading_zeros(bytes)))
+    return if !(bytes & (bytes - 1)) then bytes else 1 << (64 - u64(bits.leading_zeros(bytes)))
 }
 
 export fn check_type_size(c: *Checker, type: u32) -> u64 {
@@ -2793,7 +2793,7 @@ fn bits_fit(bits: u64, from_signed: bool, to_bits: u32, to_signed: bool) -> bool
         return to_signed and (to_bits >= 64 or bitcast(int, bits) >= -bitcast(int, u64(1) << (to_bits - 1)))
     }
     room := to_bits - u32(to_signed)
-    return room >= 64 or bits < u64(1) << room
+    return room >= 64 or bits < 1 << room
 }
 
 fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, width: u32) -> Operand {
@@ -3146,7 +3146,7 @@ fn pointee_align(c: *Checker, type_in: u32) -> u32 {
 fn exact_can_hold(bits: u64, width: u32) -> bool {
     exponent_bits: u32 = if width == 32 then 8 else 11
     ones := (u64(1) << exponent_bits) - 1
-    return bits >> (width - 1 - exponent_bits) & ones != ones and bits != u64(1) << (width - 1)
+    return bits >> (width - 1 - exponent_bits) & ones != ones and bits != 1 << (width - 1)
 }
 
 fn bit_width(c: *Checker, type: u32) -> u64 {
@@ -3491,7 +3491,7 @@ fn unsigned_sized(c: *Checker, type: u32) -> u32 {
         v = check_emit(c, .bitcast, r, v, 0)
     }
     if kind == .trailing_zeros {
-        return check_emit(c, .trailing_zeros, TYPE_ID_I64, check_emit(c, .or, r, v, ir_const(c, r, u64(1) << width)), 0)
+        return check_emit(c, .trailing_zeros, TYPE_ID_I64, check_emit(c, .or, r, v, ir_const(c, r, 1 << width)), 0)
     }
     if c.types.arg1[type] != 0 {
         v = check_emit(c, .and, r, v, ir_const(c, r, int_mask(c, type)))
@@ -7373,7 +7373,7 @@ fn field_mask(width: u32) -> u64 {
     total := c.types.arg0[r]
     v := value_of(x)
     if c.types.kinds[field] == TYPE_BOOL {
-        bit := check_emit(c, .and, r, v, ir_const(c, r, u64(1) << offset))
+        bit := check_emit(c, .and, r, v, ir_const(c, r, 1 << offset))
         return Operand.{ .type = TYPE_ID_BOOL, .ref = REF_VALUE | check_emit(c, .ne, r, bit, ir_const(c, r, 0)) }
     }
     if signed {
@@ -8223,7 +8223,7 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
         }
         if ok and member != NO_SLOT {
             field := c.members[member].type
-            given |= u64(1) << (member - first)
+            given |= 1 << (member - first)
             v := check_convert(c, file, c.stack_tokens[k], c.stack[k], field)
             ok = v.type != TYPE_ID_NONE
             offset := c.lists[field_layout(c, decl, member)]
@@ -12713,7 +12713,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
             in_ := c.set_inputs[g.order[e]]
             if in_.code != 0 {
                 i := code_index(universe, nu, in_.code)
-                row[i / 64] |= u64(1) << i % 64
+                row[i / 64] |= 1 << i % 64
                 continue
             }
             if is_inside(c, in_, components, component) {
@@ -12722,7 +12722,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
             assert(in_.minus == 0)
             from := resolved_type(c, in_.from)
             if !is_set(c, from) {
-                row[nu / 64] |= u64(1) << nu % 64
+                row[nu / 64] |= 1 << nu % 64
                 continue
             }
             more := c.lists + c.types.arg1[from]
@@ -12730,7 +12730,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
                 j: u32 = 1
                 while j <= more[0] {
                     i := code_index(universe, nu, more[j])
-                    row[i / 64] |= u64(1) << i % 64
+                    row[i / 64] |= 1 << i % 64
                     j += 1
                 }
             }
@@ -12755,7 +12755,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
                         b := u32(bits.trailing_zeros(add))
                         add &= add - 1
                         if !removes(c, in_, universe[w * 64 + b]) {
-                            row[w] |= u64(1) << b
+                            row[w] |= 1 << b
                             changed = true
                         }
                     }

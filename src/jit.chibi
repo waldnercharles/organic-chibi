@@ -371,7 +371,7 @@ fn jit_is_float(info: Info) -> bool {
 }
 
 fn bits_of(info: Info) -> u32 {
-    return u32(8) << u32(info.scale)
+    return 8 << u32(info.scale)
 }
 
 fn is_signed(info: Info) -> bool {
@@ -732,7 +732,7 @@ fn release(e: *Emit, x: u32) {
             }
             to := u32(bits.trailing_zeros(callee.*))
             callee.* &= callee.* - 1
-            (if fl then &e.saved_float else &e.saved_int).* |= u32(1) << to
+            (if fl then &e.saved_float else &e.saved_int).* |= 1 << to
             move_reg(&e.as, to, reg, fl)
             free_holder(e, base + reg)
             e.holders[base + to] = v
@@ -834,7 +834,7 @@ fn pin_in_order(e: *Emit, fl: bool, list: ?[*]u32, n: u32, cheap_in: u32, callee
             r := u32(bits.trailing_zeros(callee))
             callee &= callee - 1
             e.slot_regs[s] = u8((base + r) & 255)
-            (if fl then &e.saved_float else &e.saved_int).* |= u32(1) << r
+            (if fl then &e.saved_float else &e.saved_int).* |= 1 << r
         }
     }
 }
@@ -1089,7 +1089,7 @@ fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
             o.result = u8(u32(e.regs[v]) & 31 & 255)
         } else {
             o.result = u8(take_reg(e, fl) & 255)
-            (if fl then &e.free_float else &e.free_int).* |= u32(1) << i32(o.result)
+            (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
         }
     }
     move_into(e, u32(o.result), v, fl)
@@ -1101,16 +1101,16 @@ fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
     o.result2 = result_reg(e, b, false)
     assert(fl or i32(o.result) != i32(o.result2))
     move_halves(e, type, u32(o.result), u32(o.result2), a, b)
-    (if fl then &e.free_float else &e.free_int).* |= u32(1) << i32(o.result)
-    e.free_int |= u32(1) << i32(o.result2)
+    (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
+    e.free_int |= 1 << i32(o.result2)
 }
 
 @noinline fn jit_end_pair(e: *Emit, o: *Open, i: u32, type: u32, a: u32, b: u32) {
     move_halves(e, type, u32(o.result), u32(o.result2), a, b)
 
     r := u32(o.result2)
-    assert(e.free_int & u32(1) << r != 0)
-    e.free_int &= ~(u32(1) << r)
+    assert(e.free_int & 1 << r != 0)
+    e.free_int &= ~(1 << r)
     e.holders[r] = i + 1
     e.regs[i + 1] = u8(r & 255)
     e.vinfo[i + 1] = e.info[e.ir.types[e.fn.first + i + 1]]
@@ -1162,7 +1162,7 @@ fn lay_out_frame(e: *Emit) {
     bases: [5]u32 = undefined
     offset := outgoing_bytes(e)
     for k in u32(0)..4 {
-        offset = (offset + (u32(1) << k) - 1) & ~((u32(1) << k) - 1)
+        offset = (offset + (1 << k) - 1) & ~((1 << k) - 1)
         bases[k] = offset
         offset += counts[k] << k
     }
@@ -1504,11 +1504,11 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                                 move_into(e, u32(o.result), a, fl)
                             } else if o.result == NO_REG {
                                 o.result = u8(take_reg(e, fl) & 255)
-                                (if fl then &e.free_float else &e.free_int).* |= u32(1) << i32(o.result)
+                                (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
                             }
                             free_mask := if fl then &e.free_float else &e.free_int
-                            assert(free_mask.* & u32(1) << i32(o.result) != 0)
-                            free_mask.* &= ~(u32(1) << i32(o.result))
+                            assert(free_mask.* & 1 << i32(o.result) != 0)
+                            free_mask.* &= ~(1 << i32(o.result))
                             h := bitcast(u32, (if fl then i32(32) else 0) + i32(o.result))
                             e.holders[h] = i
                             e.regs[i] = u8(h & 255)

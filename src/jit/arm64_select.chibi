@@ -826,7 +826,7 @@ fn negate_if(e: *Emit, lo: u32, hi: u32, mask: u32) {
     put(&e.as, OP_ORR | SF | t1 << 16 | X17 << 5 | X17)
     put(&e.as, OP_LSLV | SF | X8 << 16 | X16 << 5 | X16)
     put(&e.as, OP_SUBS_IMM | SF | X16 << 5 | ZR)
-    put(&e.as, OP_CSET | u32(0) << 12 | t1)
+    put(&e.as, OP_CSET | 0 << 12 | t1)
     put(&e.as, OP_ORR | SF | t1 << 16 | X17 << 5 | X17)
     put(&e.as, OP_UCVTF | SF | precision(tt) | X17 << 5 | d)
 
@@ -841,9 +841,9 @@ fn negate_if(e: *Emit, lo: u32, hi: u32, mask: u32) {
         put(&e.as, OP_SUBS_IMM | SF | sign << 5 | ZR)
         put(&e.as, OP_FNEG | precision(tt) | d << 5 | V31)
         put(&e.as, OP_FCSEL | precision(tt) | d << 16 | u32(COND_NE) << 12 | V31 << 5 | d)
-        e.free_int |= u32(1) << sign
+        e.free_int |= 1 << sign
     }
-    e.free_int |= u32(1) << t0 | u32(1) << t1
+    e.free_int |= 1 << t0 | 1 << t1
 }
 
 fn select_convert(e: *Emit, i: u32, to: u32, a: u32) {
@@ -1080,7 +1080,7 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
         trap_unless_zero(e, ra, sf, trap)
     } else if to_bits - u32(to_signed) < from_bits {
         field: u32 = 0
-        mask := logical_imm(~((u64(1) << (to_bits - u32(to_signed))) - 1), sf, &field)
+        mask := logical_imm(~((1 << (to_bits - u32(to_signed))) - 1), sf, &field)
         assert(mask)
         put(&e.as, OP_ANDS_IMM | sf | field | ra << 5 | ZR)
         trap_if(e, COND_NE, trap)
@@ -1577,7 +1577,7 @@ fn load_chunk(e: *Emit, d: u32, base: u32, offset: u32, n: u32) {
         s = if n - done >= 2 then 1 else 0
         piece(e, load_chunk_ops[s], s, X17, base, offset + done)
         put(&e.as, OP_ORR | SF | X17 << 16 | done * 8 << 10 | d << 5 | d)
-        done += u32(1) << s
+        done += 1 << s
     }
 }
 
@@ -1589,7 +1589,7 @@ fn store_chunk(e: *Emit, r: u32, base: u32, offset: u32, n: u32) {
         s = if n - done >= 2 then 1 else 0
         shift_imm(e, OP_LSR_IMM, SF, X17, r, done * 8)
         piece(e, store_chunk_ops[s], s, X17, base, offset + done)
-        done += u32(1) << s
+        done += 1 << s
     }
 }
 
@@ -1610,7 +1610,7 @@ fn move_struct(e: *Emit, load: bool, type: u32, first: u32, base: u32, offset: u
                 } else {
                     piece(e, one, scale, first + k, base, at)
                     if k + 1 < n {
-                        piece(e, one, scale, first + k + 1, base, at + (u32(1) << scale))
+                        piece(e, one, scale, first + k + 1, base, at + (1 << scale))
                     }
                 }
                 k += 2
@@ -1783,7 +1783,7 @@ fn move_lanes(e: *Emit, d: u32, x: u32) {
     fl := jit_is_float(info)
     scale := u32(info.scale)
     regs := Regs.{ .count = if info.pair then u3(2) else 1, .float = fl }
-    place := check_place_arg(at, regs, u32(1) << scale, u32(1) << scale, how)
+    place := check_place_arg(at, regs, 1 << scale, 1 << scale, how)
     assert(place & PLACE_STACK != 0)
     r := fetch(e, x, if fl then V30 else X17)
     release(e, x)
@@ -2206,7 +2206,7 @@ fn pin_locals(e: *Emit) {
             used[int(fl)] += 1
             if r < 8 and slots!![p].weight != 0 {
                 e.slot_regs[p] = u8(((if fl then u32(32) else 0) + r) & 255)
-                cheap[int(fl)] &= ~(u32(1) << r)
+                cheap[int(fl)] &= ~(1 << r)
             }
         }
         first = fn_.nparams
@@ -2235,7 +2235,7 @@ fn callee_words(out: ?[*]u32, load: bool, saved_int: u32, saved_float: u32) -> u
     {
         r: u32 = 19
         while r < 29 {
-            if saved_int & u32(3) << r {
+            if saved_int & 3 << r {
                 imm := bitcast(u32, -bitcast(i32, 2 * (n + 1))) & 127
                 out!![n] = (if load then u32(OP_LDP_X) else OP_STP_X) | imm << 15 | (r + 1) << 10 | X29 << 5 | r
                 n += 1
@@ -2246,7 +2246,7 @@ fn callee_words(out: ?[*]u32, load: bool, saved_int: u32, saved_float: u32) -> u
     {
         r: u32 = 8
         while r < 16 {
-            if saved_float & u32(3) << r {
+            if saved_float & 3 << r {
                 imm := bitcast(u32, -bitcast(i32, 2 * (n + 1))) & 127
                 out!![n] = (if load then u32(OP_LDP_D) else OP_STP_D) | imm << 15 | (r + 1) << 10 | X29 << 5 | r
                 n += 1
@@ -2318,7 +2318,7 @@ fn incoming_address(e: *Emit, d: u32, offset_in: u32) {
     fl := jit_is_float(info)
     scale := u32(info.scale)
     regs := Regs.{ .count = if info.pair then u3(2) else 1, .float = fl }
-    place := check_place_arg(at, regs, u32(1) << scale, u32(1) << scale, e.place)
+    place := check_place_arg(at, regs, 1 << scale, 1 << scale, e.place)
     assert(place & PLACE_STACK != 0)
     e.wide_record = true
 
@@ -2557,7 +2557,7 @@ fn add_sub_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
     if checked {
         trap_if(e, if is_signed(t) then COND_VS else if sub then COND_LO else COND_HS, TRAP_OVERFLOW)
     }
-    e.free_int |= u32(1) << b1
+    e.free_int |= 1 << b1
     keep_wide(e, i, t, X16, X17)
 }
 
@@ -2603,7 +2603,7 @@ fn multiply_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
         put(&e.as, OP_ADD | SF | b1 << 16 | X17 << 5 | X17)
         put(&e.as, OP_MUL | SF | b0 << 16 | X16 << 5 | X16)
     }
-    e.free_int |= u32(1) << b0 | u32(1) << b1
+    e.free_int |= 1 << b0 | 1 << b1
     keep_wide(e, i, t, X16, X17)
 }
 
@@ -2676,7 +2676,7 @@ fn shift_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
         }
         put(&e.as, OP_CSEL | SF | X8 << 16 | u32(COND_NE) << 12 | fill << 5 | X17)
     }
-    e.free_int |= u32(1) << c | u32(1) << t1
+    e.free_int |= 1 << c | 1 << t1
     keep_wide(e, i, t, X16, X17)
 }
 
@@ -2717,7 +2717,7 @@ fn compare_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
         less := kind in .{.lt, .gt}
         cond = if is_signed(t) then if less then COND_LT else COND_GE else if less then COND_LO else COND_HS
     }
-    e.free_int |= u32(1) << b1
+    e.free_int |= 1 << b1
     flag_result(e, i, cond)
 }
 
@@ -2740,7 +2740,7 @@ fn overflows_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
         unsigned_product(e, b0, b1, &done)
         put(&e.as, OP_MOVZ | d)
         patch(&e.as, done, here(&e.as))
-        e.free_int |= u32(1) << b0 | u32(1) << b1
+        e.free_int |= 1 << b0 | 1 << b1
         return
     }
 
@@ -2750,7 +2750,7 @@ fn overflows_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
     fetch_wide(e, b, X8, b1)
     put(&e.as, (if sub then u32(OP_SUBS) else OP_ADDS) | SF | X8 << 16 | X16 << 5 | ZR)
     put(&e.as, (if sub then u32(OP_SBCS) else OP_ADCS) | SF | b1 << 16 | X17 << 5 | ZR)
-    e.free_int |= u32(1) << b1
+    e.free_int |= 1 << b1
     flag_result(e, i, if s then COND_VS else if sub then COND_LO else COND_HS)
 }
 
@@ -2779,7 +2779,7 @@ fn overflows_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
     put(&e.as, OP_FSUB | fp | V31 << 16 | src << 5 | V31)
     put(&e.as, OP_FCVTZU | SF | fp | V31 << 5 | X16)
     if s {
-        put(&e.as, OP_CSINV | SF | ZR << 16 | u32(5) << 12 | ZR << 5 | X8)
+        put(&e.as, OP_CSINV | SF | ZR << 16 | 5 << 12 | ZR << 5 | X8)
         negate_if(e, X16, X17, X8)
     }
     keep_wide(e, i, t, X16, X17)
@@ -3354,7 +3354,7 @@ fn patch_test(e: *Emit, at: u32) {
 
     put(&e.as, OP_SUBS_IMM | SF | 1 << 5 | ZR)
     put(&e.as, OP_CCMP_IMM | SF | u32(COND_NE) << 12 | 3 << 5 | 4)
-    put(&e.as, OP_CSET | u32(0) << 12 | 6)
+    put(&e.as, OP_CSET | 0 << 12 | 6)
     put(&e.as, OP_UMULH | 2 << 16 | 1 << 5 | 4)
     put(&e.as, OP_UMULH | 3 << 16 | 0 << 5 | 5)
     put(&e.as, OP_ORR | SF | 5 << 16 | 4 << 5 | 4)
@@ -3501,7 +3501,7 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
     {
         r: u32 = 19
         while r < 29 {
-            if e.saved_int & u32(3) << r {
+            if e.saved_int & 3 << r {
                 below += 16
                 frame_saved(&f, r, below)
                 frame_saved(&f, r + 1, below - 8)
@@ -3512,7 +3512,7 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
     {
         r: u32 = 8
         while r < 16 {
-            if e.saved_float & u32(3) << r {
+            if e.saved_float & 3 << r {
                 below += 16
                 frame_saved(&f, DWARF_D0 + r, below)
                 frame_saved(&f, DWARF_D0 + r + 1, below - 8)

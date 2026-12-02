@@ -437,7 +437,7 @@ fn restart_at(starts_in: u64, r: u32, byte: u8) -> u64 {
     starts := starts_in
     starts &= ~u64(0) << r
     if !byte_is_ws(byte) {
-        starts |= u64(1) << r
+        starts |= 1 << r
     }
     return starts
 }
@@ -824,7 +824,7 @@ export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
                         t.kinds[ntok] = .eof
                         t.starts[ntok] = at
                         t.ids[ntok] = 0
-                        t.line_starts[at / 64] |= u64(1) << at % 64
+                        t.line_starts[at / 64] |= 1 << at % 64
                         return ntok + 1
                     }
                     ntok += emitted

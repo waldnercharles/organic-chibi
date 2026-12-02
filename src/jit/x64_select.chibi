@@ -268,7 +268,7 @@ fn free_reg(e: *Emit, reg: u32, avoid: u32) {
     }
     to := u32(bits.trailing_zeros(spare))
     mov_rr(&e.as, 1, to, reg)
-    e.free_int = e.free_int & ~(u32(1) << to) | u32(1) << reg
+    e.free_int = e.free_int & ~(1 << to) | 1 << reg
     e.holders[to] = v
     e.holders[reg] = NO_VALUE
     e.regs[v] = u8(to & 255)
@@ -1076,9 +1076,9 @@ fn negate_if(e: *Emit, lo: u32, hi: u32, mask: u32) {
         load_immediate(&e.as, XMM15, if dbl then 0x8000000000000000 else 0x80000000, tt)
         rr(&e.as, 0, OP_XORPS, 0, d, XMM15, false)
         patch(&e.as, kept, here(&e.as))
-        e.free_int |= u32(1) << sign
+        e.free_int |= 1 << sign
     }
-    e.free_int |= u32(1) << scale
+    e.free_int |= 1 << scale
 }
 
 fn select_convert(e: *Emit, i: u32, to: u32, a: u32) {
@@ -1285,7 +1285,7 @@ fn check_float_range(e: *Emit, ra: u32, from: Info, to_bits: u32, to_signed: boo
         shift_imm(&e.as, SHIFT_SAR, 1, t, 63)
         alu_rr(&e.as, ALU_CMP, 1, t, SCRATCH2)
         trap_if(e, CC_NE, TRAP_RANGE)
-        e.free_int |= u32(1) << t
+        e.free_int |= 1 << t
         return e.info[TYPE_ID_I64]
     }
     test_rr(&e.as, 1, SCRATCH2, SCRATCH2)
@@ -1956,13 +1956,13 @@ fn mark_words(e: *Emit, type: u32, offset: u64, ints: *u32) -> void {
     if check_is_flag_optional(e.c, type) {
         payload := t.arg0[type]
         mark_words(e, payload, offset, ints)
-        ints.* |= u32(1) << (offset + check_type_size(e.c, payload)) / 8
+        ints.* |= 1 << (offset + check_type_size(e.c, payload)) / 8
         return
     }
     {
         w := offset / 8
         while w <= (offset + size - 1) / 8 {
-            ints.* |= u32(1) << w
+            ints.* |= 1 << w
             w += 1
         }
     }
@@ -2697,7 +2697,7 @@ fn keep_slot(e: *Emit, s: u32, at: u32, fixed: u32, kept: *u32, room: *u32) {
     w := e.slots[s].weight
     if !(fixed >> r & 1) and w != 0 and w != WEIGHT_ADDRESSED {
         e.slot_regs[s] = u8(r & 255)
-        kept.* |= u32(1) << r
+        kept.* |= 1 << r
         room.* -= 1
     }
 }
@@ -2981,7 +2981,7 @@ fn take_xmm(e: *Emit) -> u32 {
 }
 
 fn give_xmm(e: *Emit, r: u32) {
-    e.free_float |= u32(1) << r
+    e.free_float |= 1 << r
 }
 
 fn spread_lane(lane_in: u64, scale: u32) -> u64 {
@@ -3121,7 +3121,7 @@ fn compare_kernel(e: *Emit, kind: IrKind, t: Info) {
     } else {
         if !is_signed(t) {
             bias := take_xmm(e)
-            lane_constant(e, bias, t, u64(1) << ((u32(8) << scale) - 1))
+            lane_constant(e, bias, t, 1 << ((u32(8) << scale) - 1))
             sse(&e.as, OP_PXOR, LANES, bias)
             sse(&e.as, OP_PXOR, XMM15, bias)
             give_xmm(e, bias)
@@ -3573,10 +3573,10 @@ fn overflows_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
     float_to_unsigned(e, from, lo, x)
     if s {
         negate_if(e, lo, hi, sign)
-        e.free_int |= u32(1) << sign
+        e.free_int |= 1 << sign
     }
     keep_wide(e, i, t, lo, hi)
-    e.free_int |= u32(1) << hi | u32(1) << lo
+    e.free_int |= 1 << hi | 1 << lo
     give_xmm(e, x)
     give_xmm(e, q)
 }
@@ -3709,7 +3709,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
         .shl, .shr => {
             {
                 count: u32 = 0
-                constant := count_lanes(e, b, u32(8) << scale, &count)
+                constant := count_lanes(e, b, 8 << scale, &count)
                 for q in u32(0)..4 {
                     quarter_into(e, a, q, LANES)
                     shift_kernel(e, kind, t, constant, count)
@@ -3813,7 +3813,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
         .shl, .shr => {
             {
                 count: u32 = 0
-                constant := count_lanes(e, b, u32(8) << scale, &count)
+                constant := count_lanes(e, b, 8 << scale, &count)
                 move_lanes(e, LANES, a)
                 shift_kernel(e, kind, t, constant, count)
                 break sw459
@@ -4401,7 +4401,7 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
             } else {
                 assert(b == a + 1)
                 assert(b < INT_ARGS)
-                shifted |= u32(1) << a
+                shifted |= 1 << a
             }
         }
     }
