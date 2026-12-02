@@ -9,7 +9,8 @@ include ../compiler.mk
 
 run:
 	@mkdir -p $(BUILD) $(CORPUS)
-	@python3 ../check-bodies/gen.py 200 100 $(CORPUS)
+	@$(MAKE) -s -C ../.. build/chibi
+	@$(CHIBI) run $(SCRIPTS)/generate-bodies.chibi 200 100 $(CORPUS)
 	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.chibi
 	@$(CHIBI0) c --release-fast -o $(BUILD)/lib-arm64-fast.c $(ENTRY) $(LIBRARY) $(arm64)
 	@$(CC) $(FAST) $(LIB) -c -o $(BUILD)/lib-arm64-fast.o $(BUILD)/lib-arm64-fast.c
@@ -38,7 +39,8 @@ output:
 
 codehash:
 	@mkdir -p $(BUILD) $(CORPUS)
-	@python3 ../check-bodies/gen.py 200 100 $(CORPUS) > /dev/null
+	@$(MAKE) -s -C ../.. build/chibi
+	@$(CHIBI) run $(SCRIPTS)/generate-bodies.chibi 200 100 $(CORPUS)
 	@python3 extract.py $(BUILD)/extracted.bin ../../test/jit_test.c ../../test/c_source_test.c ../../test/driver_test.c
 	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.chibi
 	@$(CHIBI0) c -o $(BUILD)/lib-arm64.c $(ENTRY) $(LIBRARY) $(arm64)

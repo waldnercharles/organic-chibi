@@ -8,7 +8,7 @@ make run   # generates 200 files into /tmp/check-decls-corpus, then -O3 -flto -D
 
 ## The corpus
 
-`gen.py` writes 200 files of 500 declarations each: 25% structs with 2–7 fields, 10% enums with a `u8` backing and 3–9 members, 20% constants with integer arithmetic, and 45% functions with 0–4 parameters and empty bodies. Types refer to other declarations uniformly at random, in any file, before or after their use. That is a worst case for caches: real code mostly refers to nearby declarations and a few common types.
+`scripts/generate-decls.chibi` writes 200 files of 500 declarations each: 25% structs with 2–7 fields, 10% enums with a `u8` backing and 3–9 members, 20% constants with integer arithmetic, and 45% functions with 0–4 parameters and empty bodies. Types refer to other declarations uniformly at random, in any file, before or after their use. That is a worst case for caches: real code mostly refers to nearby declarations and a few common types.
 
 | Measure | Value |
 |---|---|
@@ -31,7 +31,7 @@ The timed part is `check_init`, `check_package` and `check_free`. Lexing and par
 
 Cycle counts are comparable only at similar load; instruction counts are comparable across all rows. Since 2026-11-14 the benchmark also reports lines per second from wall-clock time: 32 million lines per second on one core at 4.09 GHz (127 cycles per line, at low load). My estimate before measuring was about 150 cycles per line. H5 allows 3,000 cycles per line for all of checking.
 
-**Since step 2 (2026-11-13).** Step 2 checks function bodies, so a function that declares a return type and has an empty body is now an error. `gen.py` therefore gives those functions the body `while true {}`, which adds about 35,000 lines. On that corpus the step-1 checker runs at 80 instructions per node (122–132 cycles per line), and the step-2 checker at 126 (155–166). [check-bodies](../check-bodies/README.md) explains the difference.
+**Since step 2 (2026-11-13).** Step 2 checks function bodies, so a function that declares a return type and has an empty body is now an error. The generator therefore gives those functions the body `while true {}`, which adds about 35,000 lines. On that corpus the step-1 checker runs at 80 instructions per node (122–132 cycles per line), and the step-2 checker at 126 (155–166). [check-bodies](../check-bodies/README.md) explains the difference.
 
 Two changes didn't help and were reverted:
 - **A fingerprint in each type-map slot,** so that a probe compares hashes before reading a type record. Predicted −5%; measured no change.

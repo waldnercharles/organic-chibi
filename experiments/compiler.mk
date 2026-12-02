@@ -1,4 +1,6 @@
 CHIBI0  := ../../build/chibi0
+CHIBI   := ../../build/chibi
+SCRIPTS := ../../scripts
 ENTRY   := ../../build/entry.chibi
 LIBRARY := $(filter-out ../../src/main.chibi, $(sort $(wildcard ../../src/*.chibi))) ../../build/kinds.chibi
 x64     := $(sort $(wildcard ../../src/jit/x64_*.chibi))

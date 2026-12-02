@@ -1,0 +1,265 @@
+#!/usr/bin/env -S chibi run
+import "std/bits"
+import "std/os"
+
+extern fn atoi(s: cstring) -> i32
+extern fn malloc(n: u64) -> ?[*]u8
+extern fn fopen(path: cstring, mode: cstring) -> ?*u8
+extern fn fwrite(p: [*]u8, size: u64, n: u64, f: *u8) -> u64
+extern fn fclose(f: *u8) -> i32
+extern fn write(fd: i32, p: [*]u8, n: u64) -> int
+extern fn strlen(s: cstring) -> u64
+extern fn exit(code: i32)
+
+const N := 624
+const M := 397
+const STRUCT := 0
+const ENUM := 1
+const CONST := 2
+const FN := 3
+const SCALARS := string.["int", "u8", "u16", "u32", "i32", "f32", "f64", "bool", "uintptr"]
+
+fn fail(text: string) {
+    _ = write(2, text.ptr, u64(text.len))
+    exit(1)
+}
+
+fn seed(key: u32) {
+    mt[0] = 19650218
+    for i in 1..N {
+        prev := mt[i - 1]
+        mt[i] = 1812433253 *% (prev ^ prev >> 30) +% u32(i)
+    }
+
+    i := 1
+    for k in 0..N {
+        prev := mt[i - 1]
+        mt[i] = (mt[i] ^ (prev ^ prev >> 30) *% 1664525) +% key
+        i += 1
+        if i >= N {
+            mt[0] = mt[N - 1]
+            i = 1
+        }
+    }
+    for k in 0..N - 1 {
+        prev := mt[i - 1]
+        mt[i] = (mt[i] ^ (prev ^ prev >> 30) *% 1566083941) -% u32(i)
+        i += 1
+        if i >= N {
+            mt[0] = mt[N - 1]
+            i = 1
+        }
+    }
+    mt[0] = 0x80000000
+    mti = N
+}
+
+fn twist(a: u32, b: u32, c: u32) -> u32 {
+    y := a & 0x80000000 | b & 0x7FFFFFFF
+    return c ^ y >> 1 ^ (if y & 1 != 0 then u32(0x9908B0DF) else 0)
+}
+
+fn next_word() -> u32 {
+    if mti >= N {
+        for k in 0..N - M {
+            mt[k] = twist(mt[k], mt[k + 1], mt[k + M])
+        }
+        for k in N - M..N - 1 {
+            mt[k] = twist(mt[k], mt[k + 1], mt[k + M - N])
+        }
+        mt[N - 1] = twist(mt[N - 1], mt[0], mt[M - 1])
+        mti = 0
+    }
+
+    y := mt[mti]
+    mti += 1
+    y ^= y >> 11
+    y ^= y << 7 & 0x9D2C5680
+    y ^= y << 15 & 0xEFC60000
+    return y ^ y >> 18
+}
+
+fn random() -> f64 {
+    a := next_word() >> 5
+    b := next_word() >> 6
+    return (f64(a) * 67108864.0 + f64(b)) * (1.0 / 9007199254740992.0)
+}
+
+fn below(n: int) -> int {
+    shift := u32(bits.leading_zeros(u64(n))) - 32
+    r := int(next_word() >> shift)
+    while r >= n {
+        r = int(next_word() >> shift)
+    }
+    return r
+}
+
+fn range(lo: int, hi: int) -> int {
+    return lo + below(hi - lo)
+}
+
+fn cat(parts: ..string) -> string {
+    start := used
+    for p in parts {
+        heap[used:p.len] = p[0..]
+        used += p.len
+    }
+    return heap[start..used]
+}
+
+fn number(n: int) -> string {
+    digits: [20]u8
+    k := 20
+    m := n
+    while true {
+        k -= 1
+        digits[k] = u8(48 + m % 10)
+        m /= 10
+        if m == 0 {
+            break
+        }
+    }
+    return cat(digits[k..])
+}
+
+fn line(text: string) {
+    out[nout:text.len] = text[0..]
+    nout += text.len
+    out[nout] = '\n'
+    nout += 1
+}
+
+fn name_of(i: int) -> string {
+    return cat(if kinds[i] == STRUCT then "S" else if kinds[i] == ENUM then "E" else if kinds[i] == CONST then "C" else "f", number(i))
+}
+
+fn pick(first: int, n: int) -> string {
+    return name_of(pools[first + below(n)])
+}
+
+fn type_expr() -> string {
+    r := random()
+    if r < 0.45 {
+        return SCALARS[below(9)]
+    }
+    if r < 0.65 and nstructs != 0 {
+        return cat("*", pick(0, nstructs))
+    }
+    if r < 0.75 and nstructs != 0 {
+        return cat("?*", pick(0, nstructs))
+    }
+    if r < 0.85 {
+        return cat("[]", SCALARS[below(9)])
+    }
+    if r < 0.92 and nenums != 0 {
+        return pick(nstructs, nenums)
+    }
+    n := if nconsts != 0 and random() < 0.5 then pick(nstructs + nenums, nconsts) else number(range(1, 64))
+    return cat("[", n, "]", SCALARS[below(9)])
+}
+
+if os.args.len != 4 {
+    fail("usage: generate-decls.chibi files declarations-per-file directory\n")
+}
+files := int(atoi(os.args[1]))
+per_file := int(atoi(os.args[2]))
+dir := bitcast([*]u8, os.args[3])[0..int(strlen(os.args[3]))]
+
+mt: [624]u32
+mti := 0
+heap := malloc(1 << 30)!!
+used := 0
+out := malloc(1 << 26)!!
+nout := 0
+
+total := files * per_file
+kinds := malloc(u64(total))!!
+pools := bitcast([*]int, malloc(u64(total) * sizeof(int))!!)
+nstructs := 0
+nenums := 0
+nconsts := 0
+
+seed(1)
+for i in 0..total {
+    r := random()
+    kinds[i] = if r < 0.25 then STRUCT else if r < 0.35 then ENUM else if r < 0.55 then CONST else FN
+    nstructs += int(kinds[i] == STRUCT)
+    nenums += int(kinds[i] == ENUM)
+    nconsts += int(kinds[i] == CONST)
+}
+{
+    next: [3]int = .[0, nstructs, nstructs + nenums]
+    for i in 0..total {
+        if kinds[i] != FN {
+            pools[next[kinds[i]]] = i
+            next[kinds[i]] += 1
+        }
+    }
+}
+
+consts_before := 0
+for f in 0..files {
+    used = 0
+    nout = 0
+    line(cat("package bench", number(f)))
+    line("")
+    for i in f * per_file..(f + 1) * per_file {
+        pub_ := random() < 0.3
+        prefix := if pub_ then "pub " else ""
+        name := name_of(i)
+        if kinds[i] == STRUCT {
+            line(cat(prefix, "struct ", name, " {"))
+            for m in 0..range(2, 8) {
+                line(cat("    field", number(m), ": ", type_expr(), ","))
+            }
+            line("}")
+        } else if kinds[i] == ENUM {
+            line(cat(prefix, "enum ", name, ": u8 {"))
+            v := 0
+            for m in 0..range(3, 10) {
+                if random() < 0.2 {
+                    v += range(1, 5)
+                    line(cat("    member", number(m), " = ", number(v), ","))
+                } else {
+                    line(cat("    member", number(m), ","))
+                }
+                v += 1
+            }
+            line("}")
+        } else if kinds[i] == CONST {
+            if consts_before != 0 and random() < 0.6 {
+                a := pick(nstructs + nenums, consts_before)
+                scale := range(1, 8)
+                line(cat(prefix, "const ", name, " := ", a, " % 1000 * ", number(scale), " + ", number(range(0, 100)), " % 7"))
+            } else {
+                value := range(0, 1 << 20)
+                line(cat(prefix, "const ", name, ": u32 = ", number(value), " >> ", number(range(0, 8))))
+            }
+            consts_before += 1
+        } else {
+            params := ""
+            for p in 0..range(0, 5) {
+                param := cat("p", number(p), ": ", type_expr())
+                params = if p == 0 then param else cat(params, ", ", param)
+            }
+            returns := random() < 0.7 or pub_
+            result := if returns then cat(" -> ", type_expr()) else ""
+            line(cat(prefix, "fn ", name, "(", params, ")", result, " {"))
+            if returns {
+                line("    while true {}")
+            }
+            line("}")
+        }
+        if i + 1 < (f + 1) * per_file {
+            line("")
+        }
+    }
+
+    path := cat(dir, "/bench", number(f), ".chibi\x00")
+    file := fopen(bitcast(cstring, path.ptr), "w")
+    if !file {
+        fail(cat("generate-decls: can't write ", path[0..path.len - 1], "\n"))
+    }
+    _ = fwrite(out, 1, u64(nout), file!!)
+    _ = fclose(file!!)
+}

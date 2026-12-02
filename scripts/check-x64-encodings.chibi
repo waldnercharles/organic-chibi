@@ -1,0 +1,217 @@
+#!/usr/bin/env -S chibi run
+import "std/os"
+
+extern fn malloc(n: u64) -> ?[*]u8
+extern fn open(path: cstring, flags: i32, ..) -> i32
+extern fn creat(path: cstring, mode: u32) -> i32
+extern fn read(fd: i32, p: [*]u8, n: u64) -> int
+extern fn write(fd: i32, p: [*]u8, n: u64) -> int
+extern fn lseek(fd: i32, offset: int, whence: i32) -> int
+extern fn close(fd: i32) -> i32
+extern fn fork() -> i32
+extern fn execvp(file: cstring, argv: [*]?cstring) -> i32
+extern fn waitpid(pid: i32, status: *i32, options: i32) -> i32
+extern fn dup2(from: i32, to: i32) -> i32
+extern fn getenv(name: cstring) -> ?cstring
+extern fn strlen(s: cstring) -> u64
+extern fn exit(code: i32)
+extern fn _exit(code: i32)
+
+fn cat(parts: ..string) -> string {
+    start := used
+    for p in parts {
+        heap[used:p.len] = p[0..]
+        used += p.len
+    }
+    return heap[start..used]
+}
+
+fn number(n: int) -> string {
+    digits: [20]u8
+    k := 20
+    m := n
+    while true {
+        k -= 1
+        digits[k] = u8(48 + m % 10)
+        m /= 10
+        if m == 0 {
+            break
+        }
+    }
+    return cat(digits[k..])
+}
+
+fn print(fd: i32, text: string) {
+    _ = write(fd, text.ptr, u64(text.len))
+}
+
+fn fail(text: string) {
+    print(2, text)
+    exit(1)
+}
+
+fn text_of(s: cstring) -> string {
+    return bitcast([*]u8, s)[0..int(strlen(s))]
+}
+
+fn c_text(s: string) -> cstring {
+    return bitcast(cstring, cat(s, "\x00").ptr)
+}
+
+fn read_file(path: string) -> string {
+    fd := open(c_text(path), 0)
+    end := if fd < 0 then -1 else lseek(fd, 0, 2)
+    if end < 0 or lseek(fd, 0, 0) != 0 {
+        fail(cat("check-x64-encodings: can't read ", path, "\n"))
+    }
+
+    buf := malloc(u64(end) + 1)!!
+    got := 0
+    while got < end {
+        n := read(fd, buf + got, u64(end - got))
+        if n <= 0 {
+            fail(cat("check-x64-encodings: can't read ", path, "\n"))
+        }
+        got += n
+    }
+    _ = close(fd)
+    return buf[0..end]
+}
+
+fn write_file(path: string, text: string) {
+    fd := creat(c_text(path), 0o644)
+    if fd < 0 or write(fd, text.ptr, u64(text.len)) != text.len or close(fd) != 0 {
+        fail(cat("check-x64-encodings: can't write ", path, "\n"))
+    }
+}
+
+fn run(argv: [*]?cstring, out: string, err: string) -> i32 {
+    out_path := c_text(out)
+    err_path := c_text(err)
+    pid := fork()
+    if pid == 0 {
+        _ = dup2(creat(out_path, 0o644), 1)
+        _ = dup2(creat(err_path, 0o644), 2)
+        _ = execvp(argv[0]!!, argv)
+        print(2, cat("check-x64-encodings: can't run ", text_of(argv[0]!!), "\n"))
+        _exit(127)
+    }
+
+    status: i32 = 0
+    if pid < 0 or waitpid(pid, &status, 0) != pid {
+        return -1
+    }
+    return status
+}
+
+fn line_at(text: string, at: *int) -> string {
+    start := at.*
+    end := start
+    while end < text.len and text[end] != '\n' {
+        end += 1
+    }
+    at.* = end + 1
+    return text[start..end]
+}
+
+fn find(text: string, part: string) -> int {
+    for k in 0..text.len - part.len + 1 {
+        if text[k:part.len] == part {
+            return k
+        }
+    }
+    return -1
+}
+
+fn encoding_of(line: string) -> string {
+    marker: string = "# encoding: ["
+    body := line[find(line, marker) + marker.len..]
+    while body.len != 0 and body[body.len - 1] == ']' {
+        body = body[0..body.len - 1]
+    }
+
+    hex := ""
+    while true {
+        comma := find(body, ",")
+        byte := if comma < 0 then body else body[0..comma]
+        digits := if byte.len > 2 then byte[2..] else byte[0..0]
+        hex = cat(hex, if digits.len == 1 then "0" else "", if digits.len == 0 then "00" else digits)
+        if comma < 0 {
+            break
+        }
+        body = body[comma + 1..]
+    }
+    return hex
+}
+
+if os.args.len != 2 {
+    fail("usage: check-x64-encodings.chibi pairs.txt\n")
+}
+heap := malloc(1 << 30)!!
+used := 0
+
+input := text_of(os.args[1])
+pairs := read_file(input)
+npairs := 0
+for ch in pairs {
+    npairs += int(ch == '\n')
+}
+codes := bitcast([*]string, malloc(u64(npairs) * sizeof(string))!!)
+texts := bitcast([*]string, malloc(u64(npairs) * sizeof(string))!!)
+
+{
+    at := 0
+    for k in 0..npairs {
+        line := line_at(pairs, &at)
+        tab := find(line, "\t")
+        codes[k] = line[0..tab]
+        texts[k] = line[tab + 1..]
+    }
+}
+start := used
+_ = cat(".intel_syntax noprefix\n")
+for k in 0..npairs {
+    _ = cat(texts[k], "\n")
+}
+source := heap[start..used]
+
+assembly := cat(input, ".s")
+listing := cat(input, ".out")
+errors := cat(input, ".err")
+write_file(assembly, source)
+llvm_mc := getenv("LLVM_MC") ?? "llvm-mc"
+argv: [5]?cstring = .[llvm_mc, "-triple=x86_64", "-show-encoding", c_text(assembly), nil]
+if run(argv[0..].ptr, listing, errors) != 0 {
+    message := read_file(errors)
+    print(1, if message.len > 2000 then message[0..2000] else message)
+    print(1, "\n")
+    exit(1)
+}
+
+out := read_file(listing)
+nencodings := 0
+bad := 0
+{
+    at := 0
+    while at < out.len {
+        line := line_at(out, &at)
+        if find(line, "# encoding:") < 0 {
+            continue
+        }
+        if nencodings < npairs {
+            want := encoding_of(line)
+            if codes[nencodings] != want {
+                if bad < 40 {
+                    print(1, cat(texts[nencodings], ": encoder ", codes[nencodings], ", llvm-mc ", want, "\n"))
+                }
+                bad += 1
+            }
+        }
+        nencodings += 1
+    }
+}
+if nencodings != npairs {
+    fail(cat("check-x64-encodings: llvm-mc wrote ", number(nencodings), " encodings for ", number(npairs), " instructions\n"))
+}
+print(1, cat("x64 encode: ", number(npairs - bad), " of ", number(npairs), " instructions match llvm-mc\n"))
+return if bad != 0 then 1 else 0

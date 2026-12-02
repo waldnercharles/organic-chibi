@@ -8,7 +8,7 @@ make run   # generates 200 files into /tmp/check-bodies-corpus, then -O3 -flto -
 
 ## The corpus
 
-`gen.py` writes 200 files of 100 functions. Each function has 0–3 parameters and 4–15 top-level statements, with nested blocks up to 4 deep:
+`scripts/generate-bodies.chibi` writes 200 files of 100 functions. Each function has 0–3 parameters and 4–15 top-level statements, with nested blocks up to 4 deep:
 - locals, written as `x := e` or `x: T = e`;
 - assignments, including `+=`, `-=`, `*=`, `|=` and `^=`, to locals only, because parameters and `for` variables are read-only (2026-11-14);
 - `if` and `else`, `for` over a range, and `while` with a counter;

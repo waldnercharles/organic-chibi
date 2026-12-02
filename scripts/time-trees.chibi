@@ -1,0 +1,534 @@
+#!/usr/bin/env -S chibi run
+import "std/os"
+
+extern fn malloc(n: u64) -> ?[*]u8
+extern fn open(path: cstring, flags: i32, ..) -> i32
+extern fn creat(path: cstring, mode: u32) -> i32
+extern fn read(fd: i32, p: [*]u8, n: u64) -> int
+extern fn write(fd: i32, p: [*]u8, n: u64) -> int
+extern fn lseek(fd: i32, offset: int, whence: i32) -> int
+extern fn close(fd: i32) -> i32
+extern fn pipe(fds: [*]i32) -> i32
+extern fn fork() -> i32
+extern fn execvp(file: cstring, argv: [*]?cstring) -> i32
+extern fn waitpid(pid: i32, status: *i32, options: i32) -> i32
+extern fn dup2(from: i32, to: i32) -> i32
+extern fn setenv(name: cstring, value: cstring, overwrite: i32) -> i32
+extern fn getenv(name: cstring) -> ?cstring
+extern fn realpath(path: cstring, resolved: ?[*]u8) -> ?cstring
+extern fn mkdir(path: cstring, mode: u32) -> i32
+extern fn unlink(path: cstring) -> i32
+extern fn glob(pattern: cstring, flags: i32, errors: ?*u8, result: [*]u64) -> i32
+extern fn strlen(s: cstring) -> u64
+extern fn strtod(s: [*]u8, end: ?*?[*]u8) -> f64
+extern fn snprintf(buf: [*]u8, n: u64, format: cstring, ..) -> i32
+extern fn atoi(s: cstring) -> i32
+extern fn exit(code: i32)
+extern fn _exit(code: i32)
+
+struct Args {
+    items: [*]?cstring,
+    count: int,
+}
+
+struct Phase {
+    name: string,
+    cycles: [*]f64,
+    instructions: [*]f64,
+    count: int,
+}
+
+struct Report {
+    phases: [8]Phase = undefined,
+    nphases: int,
+    runs: [*]f64,
+    nruns: int,
+}
+
+const ARGS_CAP := 4096
+const VALUES_CAP := 1 << 16
+const RUN_FIELDS := 8
+
+fn cat(parts: ..string) -> string {
+    start := used
+    for p in parts {
+        heap[used:p.len] = p[0..]
+        used += p.len
+    }
+    return heap[start..used]
+}
+
+fn number(n: int) -> string {
+    digits: [20]u8
+    k := 20
+    m := n
+    while true {
+        k -= 1
+        digits[k] = u8(48 + m % 10)
+        m /= 10
+        if m == 0 {
+            break
+        }
+    }
+    return cat(digits[k..])
+}
+
+fn print(fd: i32, text: string) {
+    _ = write(fd, text.ptr, u64(text.len))
+}
+
+fn fail(text: string) {
+    print(2, text)
+    exit(1)
+}
+
+fn text_of(s: cstring) -> string {
+    return bitcast([*]u8, s)[0..int(strlen(s))]
+}
+
+fn c_text(s: string) -> cstring {
+    return bitcast(cstring, cat(s, "\x00").ptr)
+}
+
+fn find(text: string, part: string) -> int {
+    for k in 0..text.len - part.len + 1 {
+        if text[k:part.len] == part {
+            return k
+        }
+    }
+    return -1
+}
+
+fn find_last(text: string, part: string) -> int {
+    k := text.len - part.len
+    while k >= 0 {
+        if text[k:part.len] == part {
+            return k
+        }
+        k -= 1
+    }
+    return -1
+}
+
+fn real(path: string) -> string {
+    resolved := realpath(c_text(path), nil)
+    if !resolved {
+        fail(cat("time-trees: can't find ", path, "\n"))
+    }
+    return text_of(resolved!!)
+}
+
+fn parent(path: string) -> string {
+    return path[0..find_last(path, "/")]
+}
+
+fn make_dirs(path: string) {
+    for k in 1..path.len + 1 {
+        if k == path.len or path[k] == '/' {
+            _ = mkdir(c_text(path[0..k]), 0o755)
+        }
+    }
+}
+
+fn read_file(path: string) -> string {
+    fd := open(c_text(path), 0)
+    end := if fd < 0 then -1 else lseek(fd, 0, 2)
+    if end < 0 or lseek(fd, 0, 0) != 0 {
+        fail(cat("time-trees: can't read ", path, "\n"))
+    }
+
+    buf := malloc(u64(end) + 1)!!
+    got := 0
+    while got < end {
+        n := read(fd, buf + got, u64(end - got))
+        if n <= 0 {
+            fail(cat("time-trees: can't read ", path, "\n"))
+        }
+        got += n
+    }
+    _ = close(fd)
+    return buf[0..end]
+}
+
+fn write_file(path: string, text: string) {
+    fd := creat(c_text(path), 0o644)
+    if fd < 0 or write(fd, text.ptr, u64(text.len)) != text.len or close(fd) != 0 {
+        fail(cat("time-trees: can't write ", path, "\n"))
+    }
+}
+
+fn new_args() -> Args {
+    return Args.{ .items = bitcast([*]?cstring, malloc(u64(ARGS_CAP) * sizeof(?cstring))!!), .count = 0 }
+}
+
+fn add(list: *Args, s: string) {
+    if list.count + 1 >= ARGS_CAP {
+        fail("time-trees: too many arguments\n")
+    }
+    list.items[list.count] = c_text(s)
+    list.count += 1
+}
+
+fn add_matches(list: *Args, pattern: string, skip: string) {
+    result: [16]u64
+    if glob(c_text(pattern), 0, nil, result[0..].ptr) != 0 {
+        return
+    }
+    paths := bitcast([*]cstring, result[if target_os == .macos then 4 else 1])
+    for k in 0..int(result[0]) {
+        path := text_of(paths[k])
+        if skip.len == 0 or path.len < skip.len or path[path.len - skip.len..] != skip {
+            add(list, path)
+        }
+    }
+}
+
+fn spawn(argv: *Args, out: i32, closes: []i32, lockstep: string) -> i32 {
+    argv.items[argv.count] = nil
+    turns := c_text(lockstep)
+    pid := fork()
+    if pid == 0 {
+        if out >= 0 {
+            _ = dup2(out, 1)
+        }
+        for fd in closes {
+            _ = close(fd)
+        }
+        if lockstep.len != 0 {
+            _ = setenv("CHIBI_BENCH_LOCKSTEP", turns, 1)
+        }
+        _ = execvp(argv.items[0]!!, argv.items)
+        print(2, cat("time-trees: can't run ", text_of(argv.items[0]!!), "\n"))
+        _exit(127)
+    }
+    if pid < 0 {
+        fail("time-trees: can't start a process\n")
+    }
+    return pid
+}
+
+fn finished(pid: i32) -> bool {
+    status: i32 = 0
+    return waitpid(pid, &status, 0) == pid and status == 0
+}
+
+fn run(argv: *Args, out: i32) {
+    none: [1]i32 = .[-1]
+    if !finished(spawn(argv, out, none[0..0], "")) {
+        fail(cat("time-trees: ", text_of(argv.items[0]!!), " failed\n"))
+    }
+}
+
+fn command(words: ..string) -> Args {
+    list := new_args()
+    for w in words {
+        add(&list, w)
+    }
+    return list
+}
+
+fn add_flags(list: *Args) {
+    for flag in string.["-std=c23", "-O3", "-flto", "-falign-functions=64"] {
+        add(list, flag)
+    }
+    if target_os == .macos {
+        add(list, "-arch")
+        add(list, if target_arch == .arm64 then "arm64" else "x86_64")
+        add(list, "-mmacosx-version-min=11.0")
+    } else if target_arch == .x86_64 {
+        add(list, "-march=x86-64-v2")
+    }
+    add(list, "-DNDEBUG")
+    add(list, "-pthread")
+}
+
+fn build_bench(tree: string, side: string) {
+    makes := command("make", "-s", "-C", tree, "build/chibi", "build/entry.chibi")
+    run(&makes, devnull)
+    kinds := ""
+    if find(read_file(cat(tree, "/Makefile")), "\nKINDS") >= 0 {
+        kinds_make := command("make", "-s", "-C", tree, "build/kinds.chibi")
+        run(&kinds_make, devnull)
+        kinds = cat(tree, "/build/kinds.chibi")
+    }
+
+    lib_c := cat(work, "/lib-", side, ".c")
+    lib_o := cat(work, "/lib-", side, ".o")
+    compile := command(cat(tree, "/build/chibi"), "c", "--release-fast", "-o", lib_c, cat(tree, "/build/entry.chibi"))
+    add_matches(&compile, cat(tree, "/src/*.chibi"), "/main.chibi")
+    if kinds.len != 0 {
+        add(&compile, kinds)
+    }
+    add_matches(&compile, cat(tree, "/src/jit/", backend, "_*.chibi"), "")
+    run(&compile, -1)
+
+    bench_c := cat(tree, "/experiments/arm64-backend/bench-trees.c")
+    source := read_file(cat(tree, "/experiments/arm64-backend/bench.c"))
+    at := find(source, "\n#define RUNS 11\n")
+    if at < 0 {
+        fail(cat("time-trees: ", tree, "/experiments/arm64-backend/bench.c has no `#define RUNS 11`\n"))
+    }
+    write_file(bench_c, cat(source[0..at], "\n#define RUNS ", number(runs), "\n", source[at + 17..]))
+
+    object := command("clang")
+    add_flags(&object)
+    for word in string.["-fno-lto", "-w", "-Dchibi_trap=chibi_trap_lib", "-Dchibi_context=chibi_context_lib", "-c", "-o"] {
+        add(&object, word)
+    }
+    add(&object, lib_o)
+    add(&object, lib_c)
+    run(&object, -1)
+
+    link := command("clang")
+    add_flags(&link)
+    if backend != host_backend {
+        add(&link, if backend == "arm64" then "-DCHIBI_JIT_ARM64" else "-DCHIBI_JIT_X64")
+    }
+    for word in string.["-Wall", "-Wextra", "-Werror", "-o"] {
+        add(&link, word)
+    }
+    add(&link, cat(work, "/bench-", side))
+    add(&link, bench_c)
+    add(&link, lib_o)
+    add(&link, cat(tree, "/src/gdb_jit.c"))
+    add_matches(&link, cat(tree, "/vendor/*/*.c"), "")
+    run(&link, -1)
+    _ = unlink(c_text(bench_c))
+}
+
+fn pin(list: *Args) {
+    if target_os == .linux {
+        add(list, "taskset")
+        add(list, "-c")
+        add(list, core)
+    }
+}
+
+fn run_pair(i: int) {
+    to_a: [2]i32
+    to_b: [2]i32
+    if pipe(to_a[0..].ptr) != 0 or pipe(to_b[0..].ptr) != 0 {
+        fail("time-trees: can't make a pipe\n")
+    }
+
+    a_argv := new_args()
+    b_argv := new_args()
+    pin(&a_argv)
+    pin(&b_argv)
+    add(&a_argv, cat(work, "/bench-a"))
+    add(&b_argv, cat(work, "/bench-b"))
+    for k in 0..corpus.count {
+        a_argv.items[a_argv.count + k] = corpus.items[k]
+        b_argv.items[b_argv.count + k] = corpus.items[k]
+    }
+    a_argv.count += corpus.count
+    b_argv.count += corpus.count
+
+    a_closes: [3]i32 = .[to_a[1], to_b[0], b_out]
+    b_closes: [3]i32 = .[to_b[1], to_a[0], a_out]
+    a_pid := spawn(&a_argv, a_out, a_closes[0..], cat(number(int(to_a[0])), " ", number(int(to_b[1]))))
+    b_pid := spawn(&b_argv, b_out, b_closes[0..], cat(number(int(to_b[0])), " ", number(int(to_a[1]))))
+    token: string = "t"
+    _ = write(if i % 2 == 0 then to_a[1] else to_b[1], token.ptr, 1)
+    _ = close(to_a[1])
+    _ = close(to_b[1])
+    if !finished(a_pid) or !finished(b_pid) {
+        fail("time-trees: a bench failed\n")
+    }
+    _ = close(to_a[0])
+    _ = close(to_b[0])
+}
+
+fn line_at(text: string, at: *int) -> string {
+    start := at.*
+    end := start
+    while end < text.len and text[end] != '\n' {
+        end += 1
+    }
+    at.* = end + 1
+    return text[start..end]
+}
+
+fn number_at(s: string) -> f64 {
+    return strtod(s.ptr, nil)
+}
+
+fn phase_named(r: *Report, name: string) -> *Phase {
+    for k in 0..r.nphases {
+        if r.phases[k].name == name {
+            return &r.phases[k]
+        }
+    }
+    if r.nphases == 8 {
+        fail("time-trees: too many phases\n")
+    }
+    p := &r.phases[r.nphases]
+    r.nphases += 1
+    p.* = Phase.{
+        .name = name,
+        .cycles = bitcast([*]f64, malloc(u64(VALUES_CAP) * sizeof(f64))!!),
+        .instructions = bitcast([*]f64, malloc(u64(VALUES_CAP) * sizeof(f64))!!),
+        .count = 0,
+    }
+    return p
+}
+
+fn load(path: string) -> Report {
+    r := Report.{ .runs = bitcast([*]f64, malloc(u64(VALUES_CAP) * RUN_FIELDS * sizeof(f64))!!) }
+    text := read_file(path)
+    at := 0
+    while at < text.len {
+        line := line_at(text, &at)
+        if line.len >= 4 and line[0..4] == "run " {
+            if r.nruns == VALUES_CAP {
+                fail("time-trees: too many runs\n")
+            }
+            rest := line[3..]
+            for k in 0..RUN_FIELDS {
+                while rest.len != 0 and rest[0] == ' ' {
+                    rest = rest[1..]
+                }
+                r.runs[r.nruns * RUN_FIELDS + k] = number_at(rest)
+                while rest.len != 0 and rest[0] != ' ' {
+                    rest = rest[1..]
+                }
+            }
+            r.nruns += 1
+            continue
+        }
+
+        marker := find(line, "cycles per line")
+        if marker < 0 {
+            continue
+        }
+        while line.len != 0 and line[0] == ' ' {
+            line = line[1..]
+            marker -= 1
+        }
+        gap := find(line, "  ")
+        p := phase_named(&r, if gap < 0 then line else line[0..gap])
+        if p.count == VALUES_CAP {
+            fail("time-trees: too many rows\n")
+        }
+
+        start := marker - 1
+        while start > 0 and line[start - 1] != ' ' {
+            start -= 1
+        }
+        cycles := number_at(line[start..marker])
+        p.cycles[p.count] = cycles
+        p.instructions[p.count] = cycles * number_at(line[find_last(line, "IPC") + 3..])
+        p.count += 1
+    }
+    return r
+}
+
+fn sorted(values: [*]f64, n: int) -> [*]f64 {
+    copy := bitcast([*]f64, malloc(u64(n) * sizeof(f64) + 8)!!)
+    for k in 0..n {
+        v := values[k]
+        j := k
+        while j > 0 and copy[j - 1] > v {
+            copy[j] = copy[j - 1]
+            j -= 1
+        }
+        copy[j] = v
+    }
+    return copy
+}
+
+fn median(values: [*]f64, n: int) -> f64 {
+    s := sorted(values, n)
+    return if n % 2 == 1 then s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2.0
+}
+
+fn quartile(values: [*]f64, n: int, i: int) -> f64 {
+    s := sorted(values, n)
+    m := n + 1
+    j := i * m / 4
+    j = if j < 1 then 1 else if j > n - 1 then n - 1 else j
+    delta := f64(i * m - j * 4)
+    return (s[j - 1] * (4.0 - delta) + s[j] * delta) / 4.0
+}
+
+fn formatted(buf: [*]u8, pattern: cstring, values: ..f64) -> string {
+    n: i32 = 0
+    if values.len == 2 {
+        n = snprintf(buf, 256, pattern, values[0], values[1])
+    }
+    return buf[0..int(n)]
+}
+
+if os.args.len < 4 or os.args.len > 6 {
+    fail("usage: time-trees.chibi before-tree after-tree work-directory [pairs] [runs]\n")
+}
+heap := malloc(1 << 30)!!
+used := 0
+
+root := parent(parent(real(text_of(os.args[0]))))
+before := real(text_of(os.args[1]))
+after := real(text_of(os.args[2]))
+make_dirs(text_of(os.args[3]))
+work := real(text_of(os.args[3]))
+pairs := if os.args.len > 4 then int(atoi(os.args[4])) else 7
+runs := if os.args.len > 5 then int(atoi(os.args[5])) else 41
+core := text_of(getenv("CORE") ?? "11")
+host_backend := if target_arch == .x86_64 then "x64" else "arm64"
+backend := text_of(getenv("BACKEND") ?? c_text(host_backend))
+devnull := open("/dev/null", 1)
+
+build_bench(before, "a")
+build_bench(after, "b")
+
+{
+    old := new_args()
+    add_matches(&old, cat(work, "/corpus/*.chibi"), "")
+    for k in 0..old.count {
+        _ = unlink(old.items[k]!!)
+    }
+    make_dirs(cat(work, "/corpus"))
+    chibi := command("make", "-s", "-C", root, "build/chibi")
+    run(&chibi, devnull)
+    corpus_command := command(cat(root, "/build/chibi"), "run", cat(root, "/scripts/generate-bodies.chibi"), "200", "100", cat(work, "/corpus"))
+    run(&corpus_command, devnull)
+}
+corpus := new_args()
+add_matches(&corpus, cat(work, "/corpus/*.chibi"), "")
+
+a_out := creat(c_text(cat(work, "/a.txt")), 0o644)
+b_out := creat(c_text(cat(work, "/b.txt")), 0o644)
+if a_out < 0 or b_out < 0 {
+    fail(cat("time-trees: can't write in ", work, "\n"))
+}
+for i in 0..pairs {
+    run_pair(i)
+}
+_ = close(a_out)
+_ = close(b_out)
+
+a := load(cat(work, "/a.txt"))
+b := load(cat(work, "/b.txt"))
+n := if a.nruns < b.nruns then a.nruns else b.nruns
+buf := malloc(256)!!
+print(1, cat("phase          before    after  ratio ins before  ins after  paired cyc ratio, quartiles (", number(a.nruns), " pairs)\n"))
+ratios := bitcast([*]f64, malloc(u64(n + 1) * sizeof(f64))!!)
+for k in 0..a.nphases {
+    pa := &a.phases[k]
+    pb := phase_named(&b, pa.name)
+    ma := median(pa.cycles, pa.count)
+    mb := median(pb.cycles, pb.count)
+    ia := median(pa.instructions, pa.count)
+    ib := median(pb.instructions, pb.count)
+    for r in 0..n {
+        ratios[r] = b.runs[r * RUN_FIELDS + 2 * k + 1] / a.runs[r * RUN_FIELDS + 2 * k + 1]
+    }
+
+    name := pa.name
+    for pad in name.len..12 {
+        name = cat(name, " ")
+    }
+    print(1, cat(name, " ", formatted(buf, "%8.1f %8.1f", ma, mb)))
+    print(1, cat(" ", formatted(buf, "%6.3f %10.1f", mb / ma, ia)))
+    print(1, cat(" ", formatted(buf, "%10.1f  %.4f", ib, median(ratios, n))))
+    print(1, cat(" ", formatted(buf, "%.4f-%.4f", quartile(ratios, n, 1), quartile(ratios, n, 3)), "\n"))
+}

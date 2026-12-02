@@ -29,6 +29,7 @@ encode:
 	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.chibi
 	@CC=$(CC) $(CHIBI0) build -o $(BUILD)/x64-encode $(ENTRY) encode.chibi ../../src/jit/x64_target.chibi ../../src/jit/x64_encode.chibi
 	@$(BUILD)/x64-encode > $(BUILD)/x64-encode.txt
-	@python3 encode.py $(BUILD)/x64-encode.txt
+	@$(MAKE) -s -C ../.. build/chibi
+	@$(CHIBI) run $(SCRIPTS)/check-x64-encodings.chibi $(BUILD)/x64-encode.txt
 
 .PHONY: check output encode

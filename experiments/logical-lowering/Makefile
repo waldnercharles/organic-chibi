@@ -7,7 +7,8 @@ DENSE  := /tmp/logical-dense-corpus
 
 run:
 	@mkdir -p $(BUILD) $(BODIES) $(DENSE)
-	@python3 ../check-bodies/gen.py 200 100 $(BODIES)
+	@$(MAKE) -s -C ../.. build/chibi
+	@../../build/chibi run ../../scripts/generate-bodies.chibi 200 100 $(BODIES)
 	@python3 gen_dense.py 200 100 $(DENSE)
 	@$(CC) $(FLAGS) -o $(BUILD)/logical-a ../check-bodies/bench.c check_a.c $(COMMON)
 	@$(CC) $(FLAGS) -o $(BUILD)/logical-b ../check-bodies/bench.c ../../src/check.c $(COMMON)
