@@ -5896,6 +5896,105 @@ fn logical(c: *Checker, file: u32, kind: NodeKind) -> Operand {
     return r
 }
 
+fn join_bools(c: *Checker, kind: IrKind, a: Operand, b: Operand) -> Operand {
+    if a.type == TYPE_ID_NONE or b.type == TYPE_ID_NONE {
+        return poison
+    }
+    if is_constant(a) and is_constant(b) {
+        x := exact_sign(&c.exacts, value_of(a)) != 0
+        y := exact_sign(&c.exacts, value_of(b)) != 0
+        r := if kind == .and then x and y else x or y
+        return Operand.{ .type = TYPE_ID_BOOL, .ref = if r then EXACT_ONE else EXACT_ZERO }
+    }
+    return emit_value(c, kind, TYPE_ID_BOOL, operand_ir(c, a), operand_ir(c, b))
+}
+
+fn in_list(c: *Checker, file: u32, node: u32, token: u32) -> Operand {
+    m := list_start(c, .in_start)
+    x := c.stack[m - 1]
+    value := is_value_type(x.type)
+    kept := if value then hold(c, node, x) else x
+    result := if x.type != TYPE_ID_NONE then Operand.{ .type = TYPE_ID_BOOL, .ref = EXACT_ZERO } else poison
+    for k in m + 1..c.sp {
+        e := check_binary(c, file, c.stack_tokens[k], .eq, if value then held(c, kept) else kept, c.stack[k])
+        result = if k == m + 1 then e else join_bools(c, .or, result, e)
+    }
+    c.sp = m - 1
+    return result
+}
+
+fn unsigned_sized(c: *Checker, type: u32) -> u32 {
+    size := check_type_size(c, type)
+    return if size == 1 then TYPE_ID_U8 else if size == 2 then TYPE_ID_U16 else if size == 4 then TYPE_ID_U32 else TYPE_ID_U64
+}
+
+fn packs_range(c: *Checker, x: Operand, lo: Operand, hi: Operand) -> bool {
+    if is_constant(x) or !is_value_type(x.type) or !is_constant(lo) or !is_constant(hi) {
+        return false
+    }
+    t := scalar_type(c, x.type)
+    if !is_int(c, t) or check_type_size(c, t) > 8 {
+        return false
+    }
+    lo_fits := lo.type == x.type or lo.type == TYPE_ID_UNTYPED_INT or lo.type == TYPE_ID_ENUM_LITERAL
+    hi_fits := hi.type == x.type or hi.type == TYPE_ID_UNTYPED_INT or hi.type == TYPE_ID_ENUM_LITERAL
+    return lo_fits and hi_fits
+}
+
+fn in_constant_range(c: *Checker, file: u32, x: Operand, lo_token: u32, lo_in: Operand, hi_token: u32, hi_in: Operand, inclusive: bool) -> Operand {
+    lo := check_convert(c, file, lo_token, lo_in, x.type)
+    hi := check_convert(c, file, hi_token, hi_in, x.type)
+    if lo.type == TYPE_ID_NONE or hi.type == TYPE_ID_NONE {
+        return poison
+    }
+
+    order := exact_compare(&c.exacts, value_of(lo), value_of(hi))
+    if order > 0 or order == 0 and !inclusive {
+        drop_branch(c, x)
+        return Operand.{ .type = TYPE_ID_BOOL, .ref = EXACT_ZERO }
+    }
+
+    unsigned := unsigned_sized(c, scalar_type(c, x.type))
+    width := check_type_size(c, unsigned) * 8
+    mask := if width == 64 then u64(0xFFFFFFFFFFFFFFFF) else (u64(1) << width) - 1
+    low := exact_bits(&c.exacts, value_of(lo)) & mask
+    span := (exact_bits(&c.exacts, value_of(hi)) -% low) & mask
+
+    v := value_of(x)
+    if x.type != unsigned {
+        v = check_emit(c, .bitcast, unsigned, v, 0)
+    }
+    if low != 0 {
+        v = check_emit(c, .sub_wrap, unsigned, v, ir_const(c, unsigned, low))
+    }
+    ir: IrKind = if inclusive then IrKind.le else IrKind.lt
+    return Operand.{ .type = TYPE_ID_BOOL, .ref = REF_VALUE | REF_RESULT | check_emit(c, ir, unsigned, v, ir_const(c, unsigned, span)) }
+}
+
+fn in_range(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) -> Operand {
+    hi_token := c.stack_tokens[c.sp - 1]
+    hi := pop(c)
+    lo_token := c.stack_tokens[c.sp - 1]
+    lo := pop(c)
+    x_token := c.stack_tokens[c.sp - 1]
+    x := pop(c)
+    if x.type == TYPE_ID_NONE or lo.type == TYPE_ID_NONE or hi.type == TYPE_ID_NONE {
+        return poison
+    }
+    if !is_value_type(x.type) {
+        report(c, file, x_token, .not_value, 0, 0)
+        return poison
+    }
+    if packs_range(c, x, lo, hi) {
+        return in_constant_range(c, file, x, lo_token, lo, hi_token, hi, inclusive)
+    }
+
+    kept := hold(c, node, x)
+    low := check_binary(c, file, lo_token, .le, lo, held(c, kept))
+    high := check_binary(c, file, hi_token, if inclusive then NodeKind.le else NodeKind.lt, held(c, kept), hi)
+    return join_bools(c, .and, low, high)
+}
+
 @noinline fn unwrap_flagged(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
     if is_constant(o) and o.ref & REF_NONNIL == 0 {
         report(c, file, token, .always_nil, 0, 0)
@@ -10758,6 +10857,14 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             constant_array(c, file, kind)
                         }
                     }
+                    .in_list => {}
+                    .in => {
+                        if kinds[i - 1] == .in_list {
+                            push_operand(c, token, in_list(c, file, i, token))
+                        } else {
+                            push_operand(c, token, in_range(c, file, i, token, kinds[i - 1] == .range_inclusive))
+                        }
+                    }
                     .literal, .anon_literal => {
                         if inside {
                             struct_literal(c, file, i, kind)
@@ -11160,7 +11267,8 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         mark_line(c, token)
                     }
                     .range, .range_inclusive => {
-                        if inside and kinds[i + 1] == .for_value {
+                        if kinds[i + 1] == .in {
+                        } else if inside and kinds[i + 1] == .for_value {
                             for_range(c, file, i, token)
                         } else if inside and in_case_labels(c) {
                             case_range(c, file, token, kind == .range_inclusive)

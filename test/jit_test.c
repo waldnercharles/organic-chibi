@@ -6542,6 +6542,41 @@ TEST_CASE(int128)
     return true;
 }
 
+static const char *const MEMBERSHIP_FUNCTIONS[] = { "m0", "m1", "m2", "m3", "m4" };
+
+static const CallCase MEMBERSHIP_CASES[] = {
+    { "m0", 2, 1, 111, 0 },
+    { "m0", 5, 3, 4, 0 },
+    { "m1", '7', 200, 1, 0 },
+    { "m1", 'z', -128, 10, 0 },
+    { "m1", '\t', 0, 12, 0 },
+    { "m2", 12, 5, 1, 0 },
+    { "m2", 0, 0, 27, 0 },
+    { "m3", -4, 1, 9, 0 },
+    { "m3", 15, 0, 6, 0 },
+    { "m4", 2, 5, 5, 0 },
+    { "m4", 200, 4, 2, 0 },
+};
+
+TEST_CASE(membership)
+{
+    Program p;
+    REQUIRE(build(&p, MEMBERSHIP));
+    catch_traps();
+    for (size_t i = 0; i < sizeof MEMBERSHIP_CASES / sizeof MEMBERSHIP_CASES[0]; i++) {
+        const CallCase t = MEMBERSHIP_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, MEMBERSHIP_FUNCTIONS, sizeof MEMBERSHIP_FUNCTIONS / sizeof MEMBERSHIP_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -7359,6 +7394,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(extreme_constants);
     RUN_TEST_CASE(pointer_differences);
     RUN_TEST_CASE(bool_numbers);
+    RUN_TEST_CASE(membership);
 }
 
 #else

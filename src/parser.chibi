@@ -578,6 +578,24 @@ fn parse_operand(p: *Parser) -> void {
     p.depth -= 1
 }
 
+fn parse_in_right(p: *Parser) {
+    if p.tokens.kinds[p.pos] == .period and p.tokens.kinds[p.pos + 1] == .lbrace {
+        parse_literal(p, .in_list, .in_start, .rbrace)
+        return
+    }
+
+    parse_binary(p, PREC_COMPARE + 1)
+    kind := p.tokens.kinds[p.pos]
+    if kind != .range and kind != .range_inclusive {
+        parser_fail(p, "expected `..` or `..=`; `in` takes a range such as `lo..=hi` or a list such as `.{.a, .b}`")
+        return
+    }
+    at := p.pos
+    p.pos += 1
+    parse_binary(p, PREC_COMPARE + 1)
+    parser_emit(p, if kind == .range then NodeKind.range else NodeKind.range_inclusive, at)
+}
+
 fn parse_binary(p: *Parser, min_prec: i32) -> void {
     if min_prec == PREC_OR and p.tokens.kinds[p.pos] == .if {
         parse_value_if(p)
@@ -611,7 +629,11 @@ fn parse_binary(p: *Parser, min_prec: i32) -> void {
                 continue
             }
         }
-        parse_binary(p, i32(op.prec) + 1)
+        if op.node == .in {
+            parse_in_right(p)
+        } else {
+            parse_binary(p, i32(op.prec) + 1)
+        }
         parser_emit(p, op.node, at)
     }
 }

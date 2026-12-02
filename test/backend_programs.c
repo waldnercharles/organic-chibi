@@ -7165,6 +7165,31 @@ const char BOOL_NUMBERS[] =
     "    return int(i128(below(a, b)) * 3) + int(u16(a == b))\n"
     "}\n";
 
+const char MEMBERSHIP[] =
+    "enum MbKind { block, loop, if_, switch_, call, ret, add, sub, mul, div }\n"
+    "enum MbSmall: i8 { neg = -3, zero = 0, pos = 4 }\n"
+    "fn m0(a: int, b: int) -> int {\n"
+    "    k := MbKind(a & 7)\n"
+    "    j := MbKind((b & 3) + 6)\n"
+    "    return int(k in .{.block, .loop, .if_, .switch_}) * 10 + int(j in .add..=.mul) * 100 + int(k in .{.ret}) + b\n"
+    "}\n"
+    "fn m1(a: int, b: int) -> int {\n"
+    "    c := u8(a & 255)\n"
+    "    return int(c in '0'..='9') + int(c in 'a'..'{') * 2 + int(c in .{' ', '\\t', '\\n'}) * 4 + int(b in -128..128) * 8\n"
+    "}\n"
+    "fn m2(a: int, b: int) -> int {\n"
+    "    return int(a in b..b + 10) + int(b in a..=a) * 2 + int(a in 5..3) * 4 + int(a in 0..=0) * 8 + int(i8(a & 127) in -3..=3) * 16\n"
+    "}\n"
+    "fn m3(a: int, b: int) -> int {\n"
+    "    s: MbSmall = if a < 0 then .neg else if a == 0 then .zero else .pos\n"
+    "    return int(s in .neg..=.zero) + int(s in .{.pos}) * 2 + int(bitcast(u64, a) in 10..20) * 4 + int(i32(b & 3) - 2 in .{-1, 0, 1}) * 8\n"
+    "}\n"
+    "fn m4(a: int, b: int) -> int {\n"
+    "    x := a in .{1, 2, 3} and b in .{4, 5}\n"
+    "    y := !(a in 0..100)\n"
+    "    return int(x) + int(y) * 2 + int(i128(a) in -5..=5) * 4 + int(b in .{}) * 8\n"
+    "}\n";
+
 const char WIDE_ERRORS[] =
     "struct EwBox { e: ErWide, n: int }\n"
     "\n"
@@ -7284,6 +7309,7 @@ const char *const BACKEND_PROGRAMS[] = {
     EXTREMES,
     POINTER_DIFFERENCES,
     BOOL_NUMBERS,
+    MEMBERSHIP,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];
