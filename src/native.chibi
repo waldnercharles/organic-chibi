@@ -4,12 +4,12 @@ const MAP_JIT := 0x800
 struct Native {
     memory: ?[*]u8,
     size: u64,
-    entries: ?[*]u64,
+    entries: [*]u64 = undefined,
     nentries: u32,
-    exports: ?[*]u64,
+    exports: [*]u64 = undefined,
     nexports: u32,
-    data: ?[*]u8,
-    code: ?[*]u8,
+    data: [*]u8 = undefined,
+    code: [*]u8 = undefined,
     code_size: u64,
     globals: ?[*]u8,
     globals_size: u64,
@@ -54,7 +54,7 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
 
     n.memory = memory
     n.size = size
-    n.entries = bitcast(?[*]u64, memory)
+    n.entries = bitcast([*]u64, memory!!)
     n.nentries = c.decls.count
     n.data = n.memory!! + table
     n.code = n.memory!! + code
@@ -73,49 +73,49 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
         n.globals = globals
         n.globals_size = globals_size
         if ir.nglobals != 0 {
-            n.globals!![0:ir.nglobals] = ir.globals!![0:ir.nglobals]
+            n.globals!![0:ir.nglobals] = ir.globals[0:ir.nglobals]
             ir_relocate(n.globals, ir.global_relocs, n.data)
         }
     }
 
     jit_write(true)
     if ir.ndata != 0 {
-        n.data!![0:ir.ndata] = ir.data!![0:ir.ndata]
+        n.data[0:ir.ndata] = ir.data[0:ir.ndata]
         ir_relocate(n.data, ir.data_relocs, n.data)
     }
     return true
 }
 
 export fn native_end(n: *Native, code_size: u64) {
-    assert(bitcast(u64, n.code!! + code_size) <= bitcast(u64, n.memory!! + n.size))
+    assert(bitcast(u64, n.code + code_size) <= bitcast(u64, n.memory!! + n.size))
     n.code_size = code_size
     jit_write(false)
 
     if target_os == .macos and target_arch == .arm64 {
         sys_icache_invalidate(n.code, code_size)
     } else if target_arch == .arm64 {
-        __clear_cache(n.code, bitcast(?[*]u8, n.code!! + code_size))
+        __clear_cache(n.code, bitcast(?[*]u8, n.code + code_size))
     }
 }
 
 export fn native_entry(n: *Native, decl: u32) -> ?*u8 {
-    return bitcast(?*u8, n.entries!![decl])
+    return bitcast(?*u8, n.entries[decl])
 }
 
 export fn native_export(n: *Native, i: u32) -> ?*u8 {
     assert(i < n.nexports)
-    return bitcast(?*u8, n.exports!![i])
+    return bitcast(?*u8, n.exports[i])
 }
 
 export fn native_replace(n: *Native, decl: u32, entry: *u8) {
     jit_write(true)
-    n.entries!![decl] = bitcast(u64, entry)
+    n.entries[decl] = bitcast(u64, entry)
     jit_write(false)
 }
 
 export fn native_set_context(n: *Native, context: *u8) {
     jit_write(true)
-    n.entries!![n.nentries] = bitcast(u64, context)
+    n.entries[n.nentries] = bitcast(u64, context)
     jit_write(false)
 }
 

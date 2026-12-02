@@ -23,7 +23,7 @@ struct Source {
     c: *Checker,
     prefix: string,
     code: *IrCode,
-    fn: ?*IrFunc,
+    fn: *IrFunc = undefined,
     ends: [*]u32,
     opens: [*]u32,
     links: [*]u32,
@@ -208,7 +208,7 @@ fn put_vector_helpers(out: *Writer) {
 }
 
 fn c_source_value_type(s: *Source, i: u32) -> u32 {
-    g := s.fn!!.first + i
+    g := s.fn.first + i
     kind := s.code.kinds[g]
     type := s.code.types[g]
     if kind >= .eq and kind <= .mul_overflows {
@@ -221,7 +221,7 @@ fn c_source_value_type(s: *Source, i: u32) -> u32 {
 }
 
 fn produces(s: *Source, i: u32) -> bool {
-    g := s.fn!!.first + i
+    g := s.fn.first + i
     kind := s.code.kinds[g]
     type := s.code.types[g]
     if kind == .call or kind == .call_c {
@@ -232,7 +232,7 @@ fn produces(s: *Source, i: u32) -> bool {
 }
 
 fn extra(s: *Source, b: u32) -> [*]u32 {
-    return s.code.extra + s.fn!!.first_extra + b
+    return s.code.extra + s.fn.first_extra + b
 }
 
 fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
@@ -292,7 +292,7 @@ fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
 
 fn put_operand(s: *Source, x: u32) {
     if x & IR_CONST != 0 {
-        k := bitcast([*]IrConst, &s.code.consts[s.fn!!.first_const + (x & ~u32(IR_CONST))])
+        k := bitcast([*]IrConst, &s.code.consts[s.fn.first_const + (x & ~u32(IR_CONST))])
         if check_is_int128(k[0].type) {
             put_constant_128(s, k[0].bits, k[1].bits, k[0].type)
         } else {
@@ -309,7 +309,7 @@ fn put_operand(s: *Source, x: u32) {
 }
 
 fn is_length(s: *Source, slot: u32) -> bool {
-    slots := s.code.slots + s.fn!!.first_slot
+    slots := s.code.slots + s.fn.first_slot
     return slot > 0 and s.c.types.kinds[slots[slot - 1].type] == TYPE_SLICE
 }
 
@@ -321,7 +321,7 @@ fn put_slot_name(s: *Source, slot: u32) {
         return
     }
 
-    n := names_get(s.c.names, s.code.slots[s.fn!!.first_slot + slot].name)
+    n := names_get(s.c.names, s.code.slots[s.fn.first_slot + slot].name)
     if tag & 1 != 0 {
         write_bytes(s.out, n.text, u64(n.len))
         write(s.out, "_")
@@ -333,7 +333,7 @@ fn put_slot_name(s: *Source, slot: u32) {
 }
 
 fn put_slot(s: *Source, slot: u32, object: bool) {
-    slots := s.code.slots + s.fn!!.first_slot
+    slots := s.code.slots + s.fn.first_slot
     if is_length(s, slot) {
         put_slot_name(s, slot - 1)
         write(s.out, ".len")
@@ -736,7 +736,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
     write(out, "struct {\n")
     at: u32 = 0
     for k in 0..relocs.count {
-        slot := relocs.offsets!![k]
+        slot := relocs.offsets[k]
         assert(slot % 8 == 0)
         assert(slot >= at)
         if slot > at {
@@ -765,7 +765,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
     write(out, " __attribute__((aligned(16))) = {")
     at = 0
     for k in 0..relocs.count {
-        slot := relocs.offsets!![k]
+        slot := relocs.offsets[k]
         if slot > at {
             put_bytes(out, bytes!! + at, slot - at)
             write_byte(out, ',')
@@ -921,7 +921,7 @@ fn consume(s: *Source, x: u32) -> u32 {
 }
 
 fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
-    g := s.fn!!.first + i
+    g := s.fn.first + i
     kind := s.code.kinds[g]
     type := s.code.types[g]
     a := s.code.as[g]
@@ -955,7 +955,7 @@ fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
             }
         }
         .else, .end => {
-            if type != TYPE_ID_NONE and s.code.kinds[s.fn!!.first + s.stack[depth - 1]] == .if {
+            if type != TYPE_ID_NONE and s.code.kinds[s.fn.first + s.stack[depth - 1]] == .if {
                 n += consume(s, a)
                 if is_pair_type(s.c, type) {
                     n += consume(s, b)
@@ -997,7 +997,7 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
 }
 
 @noinline fn find_ends(s: *Source) {
-    fn_ := s.fn!!
+    fn_ := s.fn
     kinds := s.code.kinds + fn_.first
     slots := s.code.slots + fn_.first_slot
     depth: u32 = 0
@@ -1078,7 +1078,7 @@ fn put_index(s: *Source, i: u32, type: u32, a: u32, b: u32) {
     c := s.c
     size := check_type_size(c, c.types.arg0[type])
     if b & IR_CONST != 0 {
-        offset := s.code.consts[s.fn!!.first_const + (b & ~u32(IR_CONST))].bits *% size
+        offset := s.code.consts[s.fn.first_const + (b & ~u32(IR_CONST))].bits *% size
         if offset != 0 {
             put_line(s, "v%u = %o + %D;", u64(i), u64(a), bitcast(u64, bitcast(int, offset)))
         } else {
@@ -1294,7 +1294,7 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
 }
 
 fn put_bitcast(s: *Source, i: u32, type: u32, a: u32) {
-    from := if a & IR_CONST != 0 then s.code.consts[s.fn!!.first_const + (a & ~u32(IR_CONST))].type else c_source_value_type(s, a)
+    from := if a & IR_CONST != 0 then s.code.consts[s.fn.first_const + (a & ~u32(IR_CONST))].type else c_source_value_type(s, a)
     if s.c.types.kinds[type] == TYPE_VECTOR or s.c.types.kinds[from] == TYPE_VECTOR {
         put_line(s, "v%u = (%t)%o;", u64(i), u64(type), u64(a))
         return
@@ -1411,7 +1411,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
         write_cstring(s.out, separator)
         separator = ", "
         if list[o] & IR_CONST != 0 {
-            t := s.code.consts[s.fn!!.first_const + (list[o] & ~u32(IR_CONST))].type
+            t := s.code.consts[s.fn.first_const + (list[o] & ~u32(IR_CONST))].type
             write(s.out, "(")
             write(s.out, value_name(c, t))
             write(s.out, ")")
@@ -1503,7 +1503,7 @@ fn put_switch(s: *Source, i: u32, type: u32, a: u32, x: [*]u32) {
 }
 
 fn is_true(s: *Source, x: u32) -> bool {
-    return s.code.consts[s.fn!!.first_const + (x & ~u32(IR_CONST))].bits != 0
+    return s.code.consts[s.fn.first_const + (x & ~u32(IR_CONST))].bits != 0
 }
 
 fn c_source_is_pair(c: *Checker, type: u32) -> bool {
@@ -1512,7 +1512,7 @@ fn c_source_is_pair(c: *Checker, type: u32) -> bool {
 
 fn put_instruction(s: *Source, i: u32) {
     c := s.c
-    g := s.fn!!.first + i
+    g := s.fn.first + i
     kind := s.code.kinds[g]
     type := s.code.types[g]
     a := s.code.as[g]
@@ -1711,7 +1711,7 @@ fn put_instruction(s: *Source, i: u32) {
         }
         .else => {
             {
-                cond := s.code.as[s.fn!!.first + s.opens[i]]
+                cond := s.code.as[s.fn.first + s.opens[i]]
                 if cond & IR_CONST != 0 {
                     if is_true(s, cond) {
                         s.skip = s.ends[i]
@@ -1731,7 +1731,7 @@ fn put_instruction(s: *Source, i: u32) {
             }
         }
         .end => {
-            if s.code.kinds[s.fn!!.first + s.opens[i]] == .if {
+            if s.code.kinds[s.fn.first + s.opens[i]] == .if {
                 if type != TYPE_ID_NONE {
                     put_line(s, "v%u = %o;", u64(i), u64(a))
                     if c_source_is_pair(s.c, type) {
@@ -1834,7 +1834,7 @@ fn slot_name_kind(s: *Source, id: u32) -> u8 {
 }
 
 fn name_slots(s: *Source) {
-    fn_ := s.fn!!
+    fn_ := s.fn
     slots := s.code.slots + fn_.first_slot
     s.mark += 1
     for k in 0..fn_.nslots {
@@ -2036,12 +2036,12 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         }
     }
     for k in 0..ir.nexports {
-        put_c_signature(&s, ir.callbacks!![k])
-        put_symbol(&s, ir.callbacks!![k])
+        put_c_signature(&s, ir.callbacks[k])
+        put_symbol(&s, ir.callbacks[k])
     }
     for k in 0..ir.ncallbacks {
-        if c.decls.bodies[ir.callbacks!![k]] != NO_BODY {
-            put_adapter(&s, ir.callbacks!![k], k < ir.nexports)
+        if c.decls.bodies[ir.callbacks[k]] != NO_BODY {
+            put_adapter(&s, ir.callbacks[k], k < ir.nexports)
         }
     }
     for f in 0..ir.nfuncs {
@@ -2119,7 +2119,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
         }
     }
     for k in 0..ir.ncallbacks {
-        depth = c_source_push_type(stack, depth, seen, d.types[ir.callbacks!![k]])
+        depth = c_source_push_type(stack, depth, seen, d.types[ir.callbacks[k]])
     }
     while depth != 0 {
         depth -= 1

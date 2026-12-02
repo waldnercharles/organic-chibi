@@ -398,7 +398,7 @@ struct Checker {
     nlists: u32,
     lists_cap: u32,
     exacts: Exacts,
-    diags: ?[*]Diagnostic,
+    diags: [*]Diagnostic = undefined,
     ndiags: u32,
     diags_cap: u32,
     stack: [*]Operand = undefined,
@@ -458,7 +458,7 @@ struct Checker {
     naddressed: u32,
     addressed_cap: u32,
     member_keys: ?[*]u64,
-    member_slots: ?[*]u32,
+    member_slots: [*]u32 = undefined,
     member_mask: u32,
     member_count: u32,
     tuple_map: [*]u32 = undefined,
@@ -467,13 +467,13 @@ struct Checker {
     set_map: [*]u32 = undefined,
     set_mask: u32,
     set_count: u32,
-    set_vars: ?[*]SetVar,
+    set_vars: [*]SetVar = undefined,
     nset_vars: u32,
     set_vars_cap: u32,
-    set_inputs: ?[*]SetInput,
+    set_inputs: [*]SetInput = undefined,
     nset_inputs: u32,
     set_inputs_cap: u32,
-    set_checks: ?[*]SetCheck,
+    set_checks: [*]SetCheck = undefined,
     nset_checks: u32,
     set_checks_cap: u32,
     zeroed: u32,
@@ -483,7 +483,7 @@ struct Checker {
     entry: u32,
     args: u32,
     error_refs: ?[*]u32,
-    error_names: ?[*]u32,
+    error_names: [*]u32 = undefined,
     nerrors: u32,
     errors_cap: u32,
 }
@@ -557,9 +557,9 @@ export fn check_top_bits_type(c: *Checker, vector: u32) -> u32 {
 @cold fn report(c: *Checker, file: u32, token: u32, kind: DiagnosticKind, arg: u32, arg2: u32) {
     if c.ndiags == c.diags_cap {
         c.diags_cap = if c.diags_cap != 0 then c.diags_cap * 2 else 16
-        c.diags = bitcast(?[*]Diagnostic, resize(bitcast(?[*]u8, c.diags), u64(c.diags_cap), sizeof(Diagnostic)))
+        c.diags = bitcast([*]Diagnostic, resize(bitcast(?[*]u8, c.diags), u64(c.diags_cap), sizeof(Diagnostic)))
     }
-    c.diags!![c.ndiags] = Diagnostic.{
+    c.diags[c.ndiags] = Diagnostic.{
         .file = file,
         .token = token,
         .arg = arg,
@@ -571,7 +571,7 @@ export fn check_top_bits_type(c: *Checker, vector: u32) -> u32 {
 
 @cold fn report_from(c: *Checker, file: u32, token: u32, kind: DiagnosticKind, arg: u32, arg2: u32, origin: SetInput) {
     report(c, file, token, kind, arg, arg2)
-    d := &c.diags!![c.ndiags - 1]
+    d := &c.diags[c.ndiags - 1]
     d.origin_file = origin.file
     d.origin_token = origin.token
 }
@@ -1786,7 +1786,7 @@ fn grow_member_map(c: *Checker, cap: u32) {
     slots := c.member_slots
     old := if keys != nil then c.member_mask + 1 else 0
     c.member_keys = bitcast(?[*]u64, calloc(u64(cap), sizeof(u64)))
-    c.member_slots = bitcast(?[*]u32, malloc(u64(cap) * sizeof(u32)))
+    c.member_slots = bitcast([*]u32, malloc(u64(cap) * sizeof(u32))!!)
     c.member_mask = cap - 1
     for i in 0..old {
         if keys!![i] != 0 {
@@ -1795,7 +1795,7 @@ fn grow_member_map(c: *Checker, cap: u32) {
                 h = (h + 1) & c.member_mask
             }
             c.member_keys!![h] = keys!![i]
-            c.member_slots!![h] = slots!![i]
+            c.member_slots[h] = slots[i]
         }
     }
     free(bitcast(?[*]u8, keys))
@@ -1819,7 +1819,7 @@ fn index_members(c: *Checker, decl: u32, first: u32) {
             h = (h + 1) & c.member_mask
         }
         c.member_keys!![h] = key
-        c.member_slots!![h] = i
+        c.member_slots[h] = i
     }
     c.member_count = need_count
 }
@@ -1833,7 +1833,7 @@ fn find_member(c: *Checker, decl: u32, name: u32) -> u32 {
         h := u32(member_hash(key) & 0xFFFFFFFF) & c.member_mask
         while c.member_keys!![h] != 0 {
             if c.member_keys!![h] == key {
-                return c.member_slots!![h]
+                return c.member_slots[h]
             }
             h = (h + 1) & c.member_mask
         }
@@ -1983,7 +1983,7 @@ fn smallest_backing(c: *Checker, file: u32, lo: u32, lo_token: u32, hi: u32, hi_
     if c.error_refs == nil {
         c.error_refs = bitcast(?[*]u32, calloc(u64(c.names.count), sizeof(u32)))
         c.errors_cap = 16
-        c.error_names = bitcast(?[*]u32, malloc(u64(c.errors_cap) * sizeof(u32)))
+        c.error_names = bitcast([*]u32, malloc(u64(c.errors_cap) * sizeof(u32))!!)
     }
     if c.error_refs!![name] != 0 {
         return Operand.{ .type = TYPE_ID_ERROR, .ref = c.error_refs!![name] }
@@ -1997,9 +1997,9 @@ fn smallest_backing(c: *Checker, file: u32, lo: u32, lo_token: u32, hi: u32, hi_
     code := c.nerrors
     if code == c.errors_cap {
         c.errors_cap *= 2
-        c.error_names = bitcast(?[*]u32, resize(bitcast(?[*]u8, c.error_names), u64(c.errors_cap), sizeof(u32)))
+        c.error_names = bitcast([*]u32, resize(bitcast(?[*]u8, c.error_names), u64(c.errors_cap), sizeof(u32)))
     }
-    c.error_names!![code] = name
+    c.error_names[code] = name
     c.error_refs!![name] = exact_int(&c.exacts, int(code))
     return Operand.{ .type = TYPE_ID_ERROR, .ref = c.error_refs!![name] }
 }
@@ -2127,11 +2127,11 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
 @noinline fn add_set_var(c: *Checker, decl: u32) -> u32 {
     if c.nset_vars == c.set_vars_cap {
         c.set_vars_cap = if c.set_vars_cap != 0 then c.set_vars_cap * 2 else 16
-        c.set_vars = bitcast(?[*]SetVar, resize(bitcast(?[*]u8, c.set_vars), u64(c.set_vars_cap), sizeof(SetVar)))
+        c.set_vars = bitcast([*]SetVar, resize(bitcast(?[*]u8, c.set_vars), u64(c.set_vars_cap), sizeof(SetVar)))
     }
 
     type := add_type(c, TYPE_ERROR, c.types.arg0[TYPE_ID_ERROR], SET_VAR | u64(c.nset_vars))
-    c.set_vars!![c.nset_vars] = SetVar.{ .type = type, .decl = decl, .resolved = 0 }
+    c.set_vars[c.nset_vars] = SetVar.{ .type = type, .decl = decl, .resolved = 0 }
     c.nset_vars += 1
     return type
 }
@@ -2139,7 +2139,7 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
 @noinline fn add_input(c: *Checker, file: u32, token: u32, var: u32, from: u32, code: u32, minus: u32) {
     if c.nset_inputs == c.set_inputs_cap {
         c.set_inputs_cap = if c.set_inputs_cap != 0 then c.set_inputs_cap * 2 else 64
-        c.set_inputs = bitcast(?[*]SetInput, resize(bitcast(?[*]u8, c.set_inputs), u64(c.set_inputs_cap), sizeof(SetInput)))
+        c.set_inputs = bitcast([*]SetInput, resize(bitcast(?[*]u8, c.set_inputs), u64(c.set_inputs_cap), sizeof(SetInput)))
     }
     in_ := SetInput.{
         .var = var_of(c, var),
@@ -2149,16 +2149,16 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
         .token = token,
         .minus = minus,
     }
-    c.set_inputs!![c.nset_inputs] = in_
+    c.set_inputs[c.nset_inputs] = in_
     c.nset_inputs += 1
 }
 
 @noinline fn add_check(c: *Checker, check: SetCheck) {
     if c.nset_checks == c.set_checks_cap {
         c.set_checks_cap = if c.set_checks_cap != 0 then c.set_checks_cap * 2 else 16
-        c.set_checks = bitcast(?[*]SetCheck, resize(bitcast(?[*]u8, c.set_checks), u64(c.set_checks_cap), sizeof(SetCheck)))
+        c.set_checks = bitcast([*]SetCheck, resize(bitcast(?[*]u8, c.set_checks), u64(c.set_checks_cap), sizeof(SetCheck)))
     }
-    c.set_checks!![c.nset_checks] = check
+    c.set_checks[c.nset_checks] = check
     c.nset_checks += 1
 }
 
@@ -2188,7 +2188,7 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
         missing = first_outside(c, from, to)
     }
     if missing != 0 {
-        report(c, file, token, .not_in_set, c.error_names!![missing], to)
+        report(c, file, token, .not_in_set, c.error_names[missing], to)
     }
     return missing == 0
 }
@@ -2235,7 +2235,7 @@ fn pass_set(c: *Checker, file: u32, token: u32, from: u32, to: u32, code: u32) -
     if !is_var(c, to) {
         return set_fits(c, file, token, from, to, code)
     }
-    assert(c.set_vars!![var_of(c, to)].decl == c.body.decl or c.set_vars!![var_of(c, to)].decl == 0)
+    assert(c.set_vars[var_of(c, to)].decl == c.body.decl or c.set_vars[var_of(c, to)].decl == 0)
     add_input(c, file, token, to, from, code, 0)
     return true
 }
@@ -2288,7 +2288,7 @@ fn compare_codes(a: *u8, b: *u8) -> i32 {
             continue
         }
         if first != 0 {
-            report(c, file, c.stack_tokens[k], .error_twice, c.error_names!![code], c.stack_tokens[first])
+            report(c, file, c.stack_tokens[k], .error_twice, c.error_names[code], c.stack_tokens[first])
         } else {
             first = k
         }
@@ -5384,7 +5384,7 @@ fn reserve_bytes(c: *Checker, file: u32, token: u32, size: u64, align: u32) -> u
     end := at + u32(size)
     if end >= ir.data_cap {
         ir.data_cap = 2 * end + 64
-        ir.data = bitcast(?[*]u8, resize(ir.data, u64(ir.data_cap), 1))
+        ir.data = bitcast([*]u8, resize(ir.data, u64(ir.data_cap), 1))
     }
     ir.ndata = end
     return at
@@ -5394,7 +5394,7 @@ fn reserve_data(c: *Checker, file: u32, token: u32, type: u32) -> u32 {
     from := c.ir.ndata
     at := reserve_bytes(c, file, token, check_type_size(c, type), check_type_align(c, type))
     if at != NO_SLOT {
-        c.ir.data!![from:c.ir.ndata - from] = 0
+        c.ir.data[from:c.ir.ndata - from] = 0
     }
     return at
 }
@@ -5528,7 +5528,7 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: u32) -> u32 {
         if at == NO_SLOT {
             return poison
         }
-        to := c.ir.data!! + at
+        to := c.ir.data + at
         put_bits(c, to, type, value)
         put_bits(c, to + check_field_offset(c, field_layout(c, decl, first + 1)), TYPE_ID_BOOL, overflowed)
         return Operand.{ .type = tuple, .ref = at }
@@ -7266,16 +7266,16 @@ fn literal_fields(c: *Checker, file: u32, m: u32, type: u32, token: u32, items: 
 fn add_reloc(r: *IrRelocs, at: u32) {
     if r.count == r.cap {
         r.cap = if r.cap != 0 then r.cap * 2 else 64
-        r.offsets = bitcast(?[*]u32, resize(bitcast(?[*]u8, r.offsets), u64(r.cap), sizeof(u32)))
+        r.offsets = bitcast([*]u32, resize(bitcast(?[*]u8, r.offsets), u64(r.cap), sizeof(u32)))
     }
 
     k := r.count
     r.count += 1
-    while k != 0 and r.offsets!![k - 1] > at {
-        r.offsets!![k] = r.offsets!![k - 1]
+    while k != 0 and r.offsets[k - 1] > at {
+        r.offsets[k] = r.offsets[k - 1]
         k -= 1
     }
-    r.offsets!![k] = at
+    r.offsets[k] = at
 }
 
 fn first_reloc(r: *IrRelocs, at: u64) -> u32 {
@@ -7283,7 +7283,7 @@ fn first_reloc(r: *IrRelocs, at: u64) -> u32 {
     hi := r.count
     while lo < hi {
         mid := lo + (hi - lo) / 2
-        if u64(r.offsets!![mid]) < at {
+        if u64(r.offsets[mid]) < at {
             lo = mid + 1
         } else {
             hi = mid
@@ -7293,7 +7293,7 @@ fn first_reloc(r: *IrRelocs, at: u64) -> u32 {
 }
 
 fn put_data(c: *Checker, global: bool, at: u32, type: u32, v: Operand) {
-    to := (if global then c.ir.globals else c.ir.data)!! + at
+    to := (if global then c.ir.globals else c.ir.data) + at
     relocs := if global then &c.ir.global_relocs else &c.ir.data_relocs
     if v.type == TYPE_ID_UNTYPED_STRING {
         offset := u64(c.string_offsets[value_of(v)])
@@ -7313,12 +7313,12 @@ fn put_data(c: *Checker, global: bool, at: u32, type: u32, v: Operand) {
     from := value_of(v)
     size := check_type_size(c, type)
     assert(global or u64(from) + size <= u64(at))
-    to[0:size] = c.ir.data!![from:size]
+    to[0:size] = c.ir.data[from:size]
 
     own := &c.ir.data_relocs
     end := first_reloc(own, u64(from) + size)
     for k in first_reloc(own, u64(from))..end {
-        add_reloc(relocs, at + (own.offsets!![k] - from))
+        add_reloc(relocs, at + (own.offsets[k] - from))
     }
 }
 
@@ -7415,7 +7415,7 @@ fn escape_value(s: [*]u8, value: *u32) -> u32 {
         return poison
     }
 
-    to := c.ir.data!! + at
+    to := c.ir.data + at
     n: u32 = 0
     k: u32 = 0
     while true {
@@ -7536,7 +7536,7 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
 
     size := check_type_size(c, elem)
     for k in 0..n {
-        put_bits(c, c.ir.data!! + at + u64(k) * size, elem, c.stack[first + k])
+        put_bits(c, c.ir.data + at + u64(k) * size, elem, c.stack[first + k])
     }
     data := check_emit(c, .data, pointer_type(c, type), at, 0)
     emit(c, .copy, type, place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot }), data)
@@ -7786,9 +7786,9 @@ fn reserve_global(c: *Checker, file: u32, token: u32, type: u32) -> u32 {
     end := at + u32(size)
     if end >= ir.globals_cap {
         ir.globals_cap = if end < GLOBALS_LIMIT / 2 then 2 * end + 64 else GLOBALS_LIMIT
-        ir.globals = bitcast(?[*]u8, resize(ir.globals, u64(ir.globals_cap), 1))
+        ir.globals = bitcast([*]u8, resize(ir.globals, u64(ir.globals_cap), 1))
     }
-    ir.globals!![ir.nglobals:end - ir.nglobals] = 0
+    ir.globals[ir.nglobals:end - ir.nglobals] = 0
     ir.nglobals = end
     return at
 }
@@ -7902,7 +7902,7 @@ fn constant_item(c: *Checker, file: u32, token: u32, v: Operand, type: u32) -> O
 
     at := if ok then reserve_data(c, file, token, type) else NO_SLOT
     if at != NO_SLOT {
-        put_defaults(c, c.ir.data!! + at, type)
+        put_defaults(c, c.ir.data + at, type)
     }
 
     decl := c.types.arg0[type]
@@ -9134,7 +9134,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
             missing := false
             _ = first_missing(cases, n, &j, u64(codes[i]), u64(codes[i]), &missing)
             if missing {
-                report(c, file, s.token, .missing_error, c.error_names!![codes[i]], 0)
+                report(c, file, s.token, .missing_error, c.error_names[codes[i]], 0)
                 return
             }
             i += 1
@@ -10356,9 +10356,9 @@ fn add_callback(c: *Checker, decl: u32) -> u32 {
     ir := &c.ir
     if ir.ncallbacks == ir.callbacks_cap {
         ir.callbacks_cap = if ir.callbacks_cap != 0 then ir.callbacks_cap * 2 else 16
-        ir.callbacks = bitcast(?[*]u32, resize(bitcast(?[*]u8, ir.callbacks), u64(ir.callbacks_cap), sizeof(u32)))
+        ir.callbacks = bitcast([*]u32, resize(bitcast(?[*]u8, ir.callbacks), u64(ir.callbacks_cap), sizeof(u32)))
     }
-    ir.callbacks!![ir.ncallbacks] = decl
+    ir.callbacks[ir.ncallbacks] = decl
     ir.ncallbacks += 1
     c.decls.values[decl] = ir.ncallbacks
     return ir.ncallbacks
@@ -11296,7 +11296,7 @@ fn finish_signature(c: *Checker, decl: u32) {
         if at != NO_SLOT and given {
             put_data(c, true, at, t, x)
         } else if at != NO_SLOT {
-            put_defaults(c, c.ir.globals!! + at, t)
+            put_defaults(c, c.ir.globals + at, t)
         }
     } else {
         at = reserve_zeroed(c, file, token, t)
@@ -11897,7 +11897,7 @@ fn declare(c: *Checker) {
 }
 
 fn resolved_type(c: *Checker, type: u32) -> u32 {
-    return if is_var(c, type) then c.set_vars!![var_of(c, type)].resolved else type
+    return if is_var(c, type) then c.set_vars[var_of(c, type)].resolved else type
 }
 
 fn set_size(c: *Checker, set: u32) -> u32 {
@@ -11933,7 +11933,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         v := members[k]
         g.queue[v] = k
         for e in g.first[v]..g.first[v + 1] {
-            in_ := c.set_inputs!![g.order[e]]
+            in_ := c.set_inputs[g.order[e]]
             from := resolved_type(c, in_.from)
             if in_.code != 0 {
                 total += 1
@@ -11948,7 +11948,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     for k in 0..n {
         v := members[k]
         for e in g.first[v]..g.first[v + 1] {
-            in_ := c.set_inputs!![g.order[e]]
+            in_ := c.set_inputs[g.order[e]]
             from := resolved_type(c, in_.from)
             if in_.code != 0 {
                 universe[nu] = in_.code
@@ -11984,7 +11984,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         v := members[k]
         row := bits_ + u64(k) * u64(words)
         for e in g.first[v]..g.first[v + 1] {
-            in_ := c.set_inputs!![g.order[e]]
+            in_ := c.set_inputs[g.order[e]]
             if in_.code != 0 {
                 i := code_index(universe, nu, in_.code)
                 row[i / 64] |= u64(1) << i % 64
@@ -12018,7 +12018,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
             v := members[k]
             row := bits_ + u64(k) * u64(words)
             for e in g.first[v]..g.first[v + 1] {
-                in_ := c.set_inputs!![g.order[e]]
+                in_ := c.set_inputs[g.order[e]]
                 if !is_inside(c, in_, components, component) {
                     continue
                 }
@@ -12059,7 +12059,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
             c.nlists = list + filled + 1
             resolved = set_type(c, list)
         }
-        c.set_vars!![members[k]].resolved = resolved
+        c.set_vars[members[k]].resolved = resolved
     }
     free(bitcast(?[*]u8, universe))
     free(bitcast(?[*]u8, bits_))
@@ -12073,7 +12073,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     for k in 0..n {
         v := members[k]
         for e in g.first[v]..g.first[v + 1] {
-            in_ := c.set_inputs!![g.order[e]]
+            in_ := c.set_inputs[g.order[e]]
             if in_.code != 0 {
                 count += 1
             } else if is_set(c, in_.from) {
@@ -12081,7 +12081,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
             } else if !is_var(c, in_.from) {
                 any = true
             } else if components[var_of(c, in_.from)] != component {
-                r := c.set_vars!![var_of(c, in_.from)].resolved
+                r := c.set_vars[var_of(c, in_.from)].resolved
                 if is_set(c, r) {
                     count += set_size(c, r)
                 } else {
@@ -12105,7 +12105,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         for k in 0..n {
             v := members[k]
             for e in g.first[v]..g.first[v + 1] {
-                in_ := c.set_inputs!![g.order[e]]
+                in_ := c.set_inputs[g.order[e]]
                 from := in_.from
                 if in_.code != 0 {
                     filled += 1
@@ -12143,7 +12143,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         resolved = set_type(c, list)
     }
     for k in 0..n {
-        c.set_vars!![members[k]].resolved = resolved
+        c.set_vars[members[k]].resolved = resolved
     }
 }
 
@@ -12158,19 +12158,19 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         v := g.queue[head]
         head += 1
         for e in g.first[v]..g.first[v + 1] {
-            in_ := c.set_inputs!![g.order[e]]
+            in_ := c.set_inputs[g.order[e]]
             gives := if code != 0 then in_.code == code or in_.code == 0 and is_set(c, in_.from) and set_has(c, in_.from, code) else in_.code == 0 and in_.from == TYPE_ID_ERROR
             if gives {
                 return in_
             }
         }
         for e in g.first[v]..g.first[v + 1] {
-            in_ := c.set_inputs!![g.order[e]]
+            in_ := c.set_inputs[g.order[e]]
             if in_.code != 0 or !is_var(c, in_.from) {
                 continue
             }
             w := var_of(c, in_.from)
-            r := c.set_vars!![w].resolved
+            r := c.set_vars[w].resolved
             holds := if code != 0 then is_set(c, r) and set_has(c, r, code) else !is_set(c, r)
             if holds and g.seen[w] != g.visit {
                 g.seen[w] = g.visit
@@ -12180,7 +12180,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         }
     }
     assert(false)
-    return c.set_inputs!![0]
+    return c.set_inputs[0]
 }
 
 @noinline fn check_switch_set(c: *Checker, g: *SetGraph, k: SetCheck) {
@@ -12196,7 +12196,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
         while i <= codes[0] {
             if !list_has(c, k.cases, codes[i]) {
                 origin := find_origin(c, g, k.from, codes[i])
-                report_from(c, k.file, k.token, .missing_error_from, c.error_names!![codes[i]], 0, origin)
+                report_from(c, k.file, k.token, .missing_error_from, c.error_names[codes[i]], 0, origin)
                 return
             }
             i += 1
@@ -12228,9 +12228,9 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     }
     if missing != 0 and inferred {
         origin := find_origin(c, g, k.from, missing)
-        report_from(c, k.file, k.token, .not_in_set_from, c.error_names!![missing], k.to, origin)
+        report_from(c, k.file, k.token, .not_in_set_from, c.error_names[missing], k.to, origin)
     } else if missing != 0 {
-        report(c, k.file, k.token, .not_in_set, c.error_names!![missing], k.to)
+        report(c, k.file, k.token, .not_in_set, c.error_names[missing], k.to)
     }
 }
 
@@ -12261,14 +12261,14 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     order := queue + n
 
     for i in u32(0)..c.nset_inputs {
-        first[c.set_inputs!![i].var + 1] += 1
+        first[c.set_inputs[i].var + 1] += 1
     }
     for v in 0..n {
         first[v + 1] += first[v]
     }
     next[0:n + 1] = first[0:n + 1]
     for i in u32(0)..c.nset_inputs {
-        v := c.set_inputs!![i].var
+        v := c.set_inputs[i].var
         order[next[v]] = i
         next[v] += 1
     }
@@ -12302,7 +12302,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
 
             v := path[depth - 1]
             if next[v] < g.first[v + 1] {
-                in_ := c.set_inputs!![g.order[next[v]]]
+                in_ := c.set_inputs[g.order[next[v]]]
                 next[v] += 1
                 if in_.code != 0 or !is_var(c, in_.from) {
                     continue
@@ -12336,7 +12336,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     }
 
     for i in 0..c.nset_checks {
-        k := c.set_checks!![i]
+        k := c.set_checks[i]
         if k.kind == CHECK_SWITCH {
             check_switch_set(c, &g, k)
         } else if k.kind == CHECK_FIT {
@@ -12458,6 +12458,24 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
     c.addressed = bitcast([*]u32, malloc(u64(c.addressed_cap) * sizeof(u32))!!)
     c.ir.funcs_cap = 64
     c.ir.funcs = bitcast([*]IrFunc, malloc(u64(c.ir.funcs_cap) * sizeof(IrFunc))!!)
+    c.ir.data_cap = 64
+    c.ir.data = bitcast([*]u8, malloc(u64(c.ir.data_cap))!!)
+    c.ir.globals_cap = 64
+    c.ir.globals = bitcast([*]u8, malloc(u64(c.ir.globals_cap))!!)
+    c.ir.callbacks_cap = 16
+    c.ir.callbacks = bitcast([*]u32, malloc(u64(c.ir.callbacks_cap) * sizeof(u32))!!)
+    c.ir.data_relocs.cap = 64
+    c.ir.data_relocs.offsets = bitcast([*]u32, malloc(u64(c.ir.data_relocs.cap) * sizeof(u32))!!)
+    c.ir.global_relocs.cap = 64
+    c.ir.global_relocs.offsets = bitcast([*]u32, malloc(u64(c.ir.global_relocs.cap) * sizeof(u32))!!)
+    c.diags_cap = 16
+    c.diags = bitcast([*]Diagnostic, malloc(u64(c.diags_cap) * sizeof(Diagnostic))!!)
+    c.set_vars_cap = 16
+    c.set_vars = bitcast([*]SetVar, malloc(u64(c.set_vars_cap) * sizeof(SetVar))!!)
+    c.set_inputs_cap = 64
+    c.set_inputs = bitcast([*]SetInput, malloc(u64(c.set_inputs_cap) * sizeof(SetInput))!!)
+    c.set_checks_cap = 16
+    c.set_checks = bitcast([*]SetCheck, malloc(u64(c.set_checks_cap) * sizeof(SetCheck))!!)
     code_init(&c.ir.code)
     c.body.code = &c.ir.code
     code_init(&c.deferred)
@@ -12607,7 +12625,7 @@ fn print_type(out: *Writer, c: *Checker, type: u32) -> void {
         TYPE_ERROR => {
             {
                 if is_var(c, type) {
-                    print_type(out, c, c.set_vars!![var_of(c, type)].resolved)
+                    print_type(out, c, c.set_vars[var_of(c, type)].resolved)
                     return
                 }
                 codes := c.lists + t.arg1[type]
@@ -12616,7 +12634,7 @@ fn print_type(out: *Writer, c: *Checker, type: u32) -> void {
                     i: u32 = 1
                     while i <= codes[0] {
                         write_cstring(out, if i > 1 then ", " else "")
-                        print_name(out, c, c.error_names!![codes[i]])
+                        print_name(out, c, c.error_names[codes[i]])
                         i += 1
                     }
                 }
@@ -12717,7 +12735,7 @@ fn print_bits(out: *Writer, c: *Checker, type: u32, bits: u64) {
     kind := c.types.kinds[type]
     if (kind == TYPE_ERROR or kind == TYPE_ERROR_UNION) and bits >= 1 and bits <= u64(c.nerrors) {
         write(out, "error.")
-        print_name(out, c, c.error_names!![bits])
+        print_name(out, c, c.error_names[bits])
         return
     }
     if c.types.kinds[type] == TYPE_ENUM {
@@ -12742,7 +12760,7 @@ fn print_bits(out: *Writer, c: *Checker, type: u32, bits: u64) {
 }
 
 fn print_string(out: *Writer, c: *Checker, string_: u32) {
-    s := c.ir.data!! + c.string_offsets[string_]
+    s := c.ir.data + c.string_offsets[string_]
     n := c.string_lengths[string_]
     write_byte(out, '"')
     for k in 0..n {
@@ -12868,7 +12886,7 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: u32) -> vo
     }
     if check_is_flag_optional(c, type) {
         inner := c.types.arg0[type]
-        if (if global then c.ir.globals else c.ir.data)!![at + check_type_size(c, inner)] != 0 {
+        if (if global then c.ir.globals else c.ir.data)[at + check_type_size(c, inner)] != 0 {
             print_data(out, c, global, at, inner)
         } else {
             write(out, "nil")
@@ -12878,9 +12896,9 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: u32) -> vo
     relocs := if global then &c.ir.global_relocs else &c.ir.data_relocs
     if is_slice(c, type) {
         k := first_reloc(relocs, at)
-        if k < relocs.count and u64(relocs.offsets!![k]) == at {
+        if k < relocs.count and u64(relocs.offsets[k]) == at {
             offset: u64 = undefined
-            offset = mem.unaligned_load(u64, (if global then c.ir.globals else c.ir.data)!! + at)
+            offset = mem.unaligned_load(u64, (if global then c.ir.globals else c.ir.data) + at)
             print_string(out, c, string_at(c, u32(offset)))
         } else {
             write(out, ".[]")
@@ -12891,13 +12909,13 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: u32) -> vo
     size := check_type_size(c, type)
     bits: u64 = 0
     if check_is_int128(type) {
-        p := (if global then c.ir.globals else c.ir.data)!! + at
+        p := (if global then c.ir.globals else c.ir.data) + at
         print_128(out, mem.unaligned_load(u64, p), mem.unaligned_load(u64, p + 8), type == TYPE_ID_I128)
         return
     }
-    bitcast([*]u8, &bits)[0:size] = (if global then c.ir.globals else c.ir.data)!![at:size]
+    bitcast([*]u8, &bits)[0:size] = (if global then c.ir.globals else c.ir.data)[at:size]
     k := first_reloc(relocs, at)
-    if k < relocs.count and u64(relocs.offsets!![k]) == at {
+    if k < relocs.count and u64(relocs.offsets[k]) == at {
         print_string(out, c, string_at(c, u32(bits)))
         return
     }
@@ -12950,7 +12968,7 @@ fn print_location(out: *Writer, f: *ParsedFile, token: u32) {
 
 fn write_diagnostics(out: *Writer, c: *Checker) {
     for i in 0..c.ndiags {
-        d := c.diags!![i]
+        d := c.diags[i]
         f := &c.files[d.file]
         write_cstring(out, f.path)
         write(out, ":")

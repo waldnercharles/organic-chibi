@@ -58,12 +58,12 @@ const CODE_BYTES := 1
 const HOST_RUNS_CODE := target_arch == .x86_64
 
 struct Assembler {
-    code: ?[*]u8,
-    at: ?[*]u8,
-    fixups: ?[*]Fixup,
+    code: [*]u8,
+    at: [*]u8,
+    fixups: [*]Fixup = undefined,
     nfixups: u32,
     fixups_cap: u32,
-    literals: ?[*]Literal,
+    literals: [*]Literal = undefined,
     nliterals: u32,
     literals_cap: u32,
     wide_literals: u32,
@@ -71,5 +71,5 @@ struct Assembler {
 }
 
 fn here(as: *Assembler) -> u32 {
-    return u32(as.at!! - as.code!!)
+    return u32(as.at - as.code)
 }

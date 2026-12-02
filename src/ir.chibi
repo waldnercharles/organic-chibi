@@ -82,7 +82,7 @@ struct IrFunc {
 }
 
 struct IrRelocs {
-    offsets: ?[*]u32,
+    offsets: [*]u32 = undefined,
     count: u32,
     cap: u32,
 }
@@ -92,16 +92,16 @@ struct Ir {
     funcs: [*]IrFunc = undefined,
     nfuncs: u32,
     funcs_cap: u32,
-    data: ?[*]u8,
+    data: [*]u8 = undefined,
     ndata: u32,
     data_cap: u32,
     data_relocs: IrRelocs,
-    globals: ?[*]u8,
+    globals: [*]u8 = undefined,
     nglobals: u32,
     globals_cap: u32,
     globals_size: u32,
     global_relocs: IrRelocs,
-    callbacks: ?[*]u32,
+    callbacks: [*]u32 = undefined,
     ncallbacks: u32,
     callbacks_cap: u32,
     nexports: u32,
@@ -110,8 +110,8 @@ struct Ir {
 export fn ir_relocate(image: ?[*]u8, relocs: IrRelocs, data: ?[*]u8) {
     for k in 0..relocs.count {
         v: u64 = undefined
-        v = mem.unaligned_load(u64, image!! + relocs.offsets!![k])
+        v = mem.unaligned_load(u64, image!! + relocs.offsets[k])
         v += bitcast(u64, data)
-        mem.unaligned_store(image!! + relocs.offsets!![k], v)
+        mem.unaligned_store(image!! + relocs.offsets[k], v)
     }
 }
