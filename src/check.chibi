@@ -51,6 +51,8 @@ const DECL_TUPLE := 1024
 const DECL_RESULTS := 2048
 const DECL_COLD := 4096
 const DECL_OPEN := 8192
+const DECL_UNDEFINED := 16384
+const UNDEFINED_SKIP := 64
 
 const NO_BODY := 0xFFFFFFFF
 
@@ -457,7 +459,7 @@ struct Checker {
     addressed: [*]u32 = undefined,
     naddressed: u32,
     addressed_cap: u32,
-    member_keys: ?[*]u64,
+    member_keys: [*]u64 = undefined,
     member_slots: [*]u32 = undefined,
     member_mask: u32,
     member_count: u32,
@@ -482,7 +484,7 @@ struct Checker {
     nentry_code: u32,
     entry: u32,
     args: u32,
-    error_refs: ?[*]u32,
+    error_refs: [*]u32 = undefined,
     error_names: [*]u32 = undefined,
     nerrors: u32,
     errors_cap: u32,
@@ -1784,17 +1786,17 @@ fn member_hash(key: u64) -> u64 {
 fn grow_member_map(c: *Checker, cap: u32) {
     keys := c.member_keys
     slots := c.member_slots
-    old := if keys != nil then c.member_mask + 1 else 0
-    c.member_keys = bitcast(?[*]u64, calloc(u64(cap), sizeof(u64)))
+    old := c.member_mask + 1
+    c.member_keys = bitcast([*]u64, calloc(u64(cap), sizeof(u64))!!)
     c.member_slots = bitcast([*]u32, malloc(u64(cap) * sizeof(u32))!!)
     c.member_mask = cap - 1
     for i in 0..old {
-        if keys!![i] != 0 {
-            h := u32(member_hash(keys!![i]) & 0xFFFFFFFF) & c.member_mask
-            while c.member_keys!![h] != 0 {
+        if keys[i] != 0 {
+            h := u32(member_hash(keys[i]) & 0xFFFFFFFF) & c.member_mask
+            while c.member_keys[h] != 0 {
                 h = (h + 1) & c.member_mask
             }
-            c.member_keys!![h] = keys!![i]
+            c.member_keys[h] = keys[i]
             c.member_slots[h] = slots[i]
         }
     }
@@ -1804,9 +1806,8 @@ fn grow_member_map(c: *Checker, cap: u32) {
 
 fn index_members(c: *Checker, decl: u32, first: u32) {
     need_count := c.member_count + c.nmembers - first
-    cap := if c.member_keys != nil then c.member_mask + 1 else 0
-    if 2 * need_count > cap {
-        grown := if cap != 0 then cap else 64
+    if 2 * need_count > c.member_mask + 1 {
+        grown := c.member_mask + 1
         while 2 * need_count > grown {
             grown *= 2
         }
@@ -1815,24 +1816,21 @@ fn index_members(c: *Checker, decl: u32, first: u32) {
     for i in first..c.nmembers {
         key := u64(decl) << 32 | u64(c.members[i].name)
         h := u32(member_hash(key) & 0xFFFFFFFF) & c.member_mask
-        while c.member_keys!![h] != 0 {
+        while c.member_keys[h] != 0 {
             h = (h + 1) & c.member_mask
         }
-        c.member_keys!![h] = key
+        c.member_keys[h] = key
         c.member_slots[h] = i
     }
     c.member_count = need_count
 }
 
 fn find_member(c: *Checker, decl: u32, name: u32) -> u32 {
-    if c.member_keys == nil {
-        return NO_SLOT
-    }
     key := u64(decl) << 32 | u64(name)
     {
         h := u32(member_hash(key) & 0xFFFFFFFF) & c.member_mask
-        while c.member_keys!![h] != 0 {
-            if c.member_keys!![h] == key {
+        while c.member_keys[h] != 0 {
+            if c.member_keys[h] == key {
                 return c.member_slots[h]
             }
             h = (h + 1) & c.member_mask
@@ -1980,13 +1978,8 @@ fn smallest_backing(c: *Checker, file: u32, lo: u32, lo_token: u32, hi: u32, hi_
 
 @noinline fn error_value(c: *Checker, file: u32, token: u32) -> Operand {
     name := c.files[file].tokens.ids[token]
-    if c.error_refs == nil {
-        c.error_refs = bitcast(?[*]u32, calloc(u64(c.names.count), sizeof(u32)))
-        c.errors_cap = 16
-        c.error_names = bitcast([*]u32, malloc(u64(c.errors_cap) * sizeof(u32))!!)
-    }
-    if c.error_refs!![name] != 0 {
-        return Operand.{ .type = TYPE_ID_ERROR, .ref = c.error_refs!![name] }
+    if c.error_refs[name] != 0 {
+        return Operand.{ .type = TYPE_ID_ERROR, .ref = c.error_refs[name] }
     }
     if c.nerrors == 65535 {
         report(c, file, token, .too_many_errors, 0, 0)
@@ -2000,8 +1993,8 @@ fn smallest_backing(c: *Checker, file: u32, lo: u32, lo_token: u32, hi: u32, hi_
         c.error_names = bitcast([*]u32, resize(bitcast(?[*]u8, c.error_names), u64(c.errors_cap), sizeof(u32)))
     }
     c.error_names[code] = name
-    c.error_refs!![name] = exact_int(&c.exacts, int(code))
-    return Operand.{ .type = TYPE_ID_ERROR, .ref = c.error_refs!![name] }
+    c.error_refs[name] = exact_int(&c.exacts, int(code))
+    return Operand.{ .type = TYPE_ID_ERROR, .ref = c.error_refs[name] }
 }
 
 fn set_key(codes: [*]u32) -> u64 {
@@ -4161,6 +4154,14 @@ fn sets_default(c: *Checker, m: Member) -> bool {
     return if m.value < MEMBER_NONE then m.value & REF_NONNIL != 0 or exact_sign(&c.exacts, m.value) != 0 else m.value == MEMBER_NONE and has_defaults(c, m.type)
 }
 
+fn keeps_undefined(c: *Checker, type: u32) -> bool {
+    return is_struct(c, type) and c.decls.flags[c.types.arg0[type]] & DECL_UNDEFINED != 0
+}
+
+fn skips_zero(c: *Checker, m: Member) -> bool {
+    return m.value == MEMBER_UNDEFINED and check_type_size(c, m.type) >= UNDEFINED_SKIP or keeps_undefined(c, m.type)
+}
+
 fn has_layout(c: *Checker, type_in: u32) -> bool {
     type := type_in
     while is_array(c, type) {
@@ -4183,6 +4184,7 @@ fn lay_out_struct(c: *Checker, decl: u32) {
         }
         flags |= if sets_default(c, m) then u16(DECL_DEFAULTS) else 0
         flags |= if m.value == MEMBER_NONE and !has_zero(c, m.type) then u16(DECL_NO_ZERO) else 0
+        flags |= if skips_zero(c, m) then u16(DECL_UNDEFINED) else 0
 
         a := check_type_align(c, m.type)
         a = if a != 0 then a else 1
@@ -6967,6 +6969,45 @@ fn base_address(c: *Checker, base: u32, indirect: bool) -> u32 {
     return place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = base })
 }
 
+fn zero_run(c: *Checker, base: u32, indirect: bool, decl: u32, member: u32, n: u64) {
+    if n == 0 {
+        return
+    }
+    type := intern_type(c, TYPE_ARRAY, TYPE_ID_U8, n)
+    at := check_emit(c, .field, pointer_type(c, type), base_address(c, base, indirect), field_layout(c, decl, member))
+    emit(c, .zero, type, at, 0)
+}
+
+fn zero_defined(c: *Checker, node: u32, base: u32, indirect: bool, type: u32) -> void {
+    decl := c.types.arg0[type]
+    first := c.decls.members[decl]
+    end := first + c.decls.member_counts[decl]
+    run := first
+    for k in first..end {
+        m := c.members[k]
+        if !skips_zero(c, m) {
+            continue
+        }
+        zero_run(c, base, indirect, decl, run, check_member_offset(c, decl, k) - check_member_offset(c, decl, run))
+        if keeps_undefined(c, m.type) {
+            at := check_emit(c, .field, pointer_type(c, m.type), base_address(c, base, indirect), field_layout(c, decl, k))
+            zero_defined(c, node, hold_address(c, node, m.type, at), true, m.type)
+        }
+        run = k + 1
+    }
+    if run < end {
+        zero_run(c, base, indirect, decl, run, check_type_size(c, type) - check_member_offset(c, decl, run))
+    }
+}
+
+fn zero_local(c: *Checker, node: u32, slot: u32, type: u32) {
+    if keeps_undefined(c, type) {
+        zero_defined(c, node, slot, false, type)
+        return
+    }
+    emit(c, .zero, type, place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot }), 0)
+}
+
 fn hold_address(c: *Checker, node: u32, type: u32, address: u32) -> u32 {
     pointer := pointer_type(c, type)
     slot := add_slot(c, 0, pointer, node)
@@ -7096,7 +7137,7 @@ fn can_zero(c: *Checker, file: u32, token: u32, type: u32) -> bool {
     if !zero or !aggregate {
         return
     }
-    emit(c, .zero, t, place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot }), 0)
+    zero_local(c, node, slot, t)
     if has_defaults(c, elem) {
         fill_defaults(c, node, slot, false, t)
     }
@@ -7582,10 +7623,7 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
     slot := if ok then result_slot(c, file, node, base, type) else 0
     zeroed := false
     if ok and items < count {
-        emit(c, .zero, type, place_address(c, Operand.{
-            .type = OPERAND_LOCAL,
-            .ref = slot,
-        }), 0)
+        zero_local(c, node, slot, type)
         if c.decls.flags[decl] & DECL_DEFAULTS != 0 {
             fill_defaults(c, node, slot, false, type)
         }
@@ -12382,6 +12420,9 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
     c.package_names = bitcast([*]u32, calloc(u64(names.count), sizeof(u32))!!)
     c.bound = bitcast([*]u32, calloc(u64(names.count), sizeof(u32))!!)
     c.bindings = bitcast([*]u64, calloc(u64(names.count), sizeof(u64))!!)
+    c.error_refs = bitcast([*]u32, calloc(u64(names.count), sizeof(u32))!!)
+    c.errors_cap = 16
+    c.error_names = bitcast([*]u32, malloc(u64(c.errors_cap) * sizeof(u32))!!)
 
     c.decls.names = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
     c.decls.kinds = bitcast([*]u8, calloc(u64(cap), sizeof(u8))!!)
@@ -12416,6 +12457,9 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
     c.tuple_map = bitcast([*]u32, calloc(u64(c.tuple_mask + 1), sizeof(u32))!!)
     c.set_mask = 15
     c.set_map = bitcast([*]u32, calloc(u64(c.set_mask + 1), sizeof(u32))!!)
+    c.member_mask = 63
+    c.member_keys = bitcast([*]u64, calloc(u64(c.member_mask + 1), sizeof(u64))!!)
+    c.member_slots = bitcast([*]u32, malloc(u64(c.member_mask + 1) * sizeof(u32))!!)
 
     c.lists_cap = 64
     c.lists = bitcast([*]u32, malloc(u64(c.lists_cap) * sizeof(u32))!!)
@@ -13055,8 +13099,7 @@ fn write_diagnostics(out: *Writer, c: *Checker) {
 }
 
 export fn check_print_diagnostics(file: *u8, c: *Checker) {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     write_diagnostics(&out, c)
     flush(&out)
 }
@@ -13175,8 +13218,7 @@ fn write_declarations(out: *Writer, c: *Checker) {
 }
 
 export fn check_dump(file: *u8, c: *Checker) {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     write_declarations(&out, c)
     flush(&out)
 }
@@ -13496,8 +13538,7 @@ fn write_ir(out: *Writer, c: *Checker) {
 }
 
 export fn check_dump_ir(file: *u8, c: *Checker) {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     write_ir(&out, c)
     flush(&out)
 }

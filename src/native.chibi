@@ -145,10 +145,10 @@ export fn native_free(n: *Native) {
     free(n.symfile)
     if n.memory != nil {
         _ = munmap(n.memory, n.size)
+        free(bitcast(?[*]u8, n.exports))
     }
     if n.globals != nil {
         _ = munmap(n.globals, n.globals_size)
     }
-    free(bitcast(?[*]u8, n.exports))
     n.* = Native.{}
 }

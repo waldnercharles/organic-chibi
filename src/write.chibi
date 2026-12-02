@@ -16,11 +16,6 @@ struct Writer {
     bytes: [WRITER_BYTES]u8 = undefined,
 }
 
-fn writer_init(w: *Writer, file: *u8) {
-    w.file = file
-    w.len = 0
-}
-
 @cold fn flush(w: *Writer) {
     if w.len != 0 {
         _ = fwrite(w.bytes[0..].ptr, 1, u64(w.len), w.file)

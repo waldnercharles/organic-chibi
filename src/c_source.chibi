@@ -96,8 +96,7 @@ fn write_c_prelude(out: *Writer) {
 }
 
 export fn c_source_prelude(file: *u8) {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     write_c_prelude(&out)
     flush(&out)
 }
@@ -2067,8 +2066,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
 }
 
 export fn c_source_package(file: *u8, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     unsupported := write_c_package(&out, c, prefix)
     flush(&out)
     return unsupported
@@ -2087,8 +2085,7 @@ fn write_c_runtime(out: *Writer) {
 }
 
 export fn c_source_runtime(file: *u8) {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     write_c_runtime(&out)
     flush(&out)
 }
@@ -2185,8 +2182,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
 }
 
 export fn c_source_layouts(file: *u8, c: *Checker) {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     write_c_layouts(&out, c)
     flush(&out)
 }

@@ -1245,8 +1245,7 @@ fn write_exact(out: *Writer, e: *Exacts, a: u32) {
 }
 
 export fn exact_print(file: *u8, e: *Exacts, a: u32) {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     write_exact(&out, e, a)
     flush(&out)
 }

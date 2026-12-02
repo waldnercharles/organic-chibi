@@ -941,8 +941,7 @@ fn write_tokens(out: *Writer, src: [*]u8, tokens: Tokens, n: i32) {
 }
 
 export fn lexer_dump(file: *u8, src: [*]u8, tokens: Tokens, n: i32) {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     write_tokens(&out, src, tokens, n)
     flush(&out)
 }

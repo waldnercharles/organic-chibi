@@ -946,8 +946,7 @@ export fn symfile_write_perf_map(s: *Symfile, c: *Checker, code: ?[*]u8) -> bool
     if f == nil {
         return false
     }
-    w: Writer = undefined
-    writer_init(&w, f!!)
+    w := Writer.{ .file = f!! }
     for k in 0..s.nsymbols {
         sym := &s.symbols!![k]
         n := names_get(c.names, c.decls.names[sym.decl])

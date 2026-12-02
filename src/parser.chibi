@@ -1925,8 +1925,7 @@ fn write_parser_error(out: *Writer, p: *Parser, path: [*]u8, src: [*]u8) -> void
 }
 
 export fn parser_print_error(file: *u8, p: *Parser, path: [*]u8, src: [*]u8) -> void {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     write_parser_error(&out, p, path, src)
     flush(&out)
 }
@@ -2047,8 +2046,7 @@ fn write_nodes(out: *Writer, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes:
 }
 
 export fn parser_dump(file: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes: Nodes, n: i32) {
-    out: Writer = undefined
-    writer_init(&out, file)
+    out := Writer.{ .file = file }
     write_nodes(&out, scratch, src, tokens, nodes, n)
     flush(&out)
 }
