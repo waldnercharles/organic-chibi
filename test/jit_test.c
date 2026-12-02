@@ -6617,6 +6617,38 @@ TEST_CASE(odd_widths)
     return true;
 }
 
+static const char *const PACKED_FUNCTIONS[] = { "pk0", "pk1", "pk2", "pk3", "pk4", "pk5", "pk6" };
+
+static const CallCase PACKED_CASES[] = {
+    { "pk0", 2, 1, 12070, 0 },
+    { "pk1", 5, 9, -15793107671, 0 },
+    { "pk2", 4, 3, 10307363, 0 },
+    { "pk3", 1, 77, 12910873865, 0 },
+    { "pk4", 10, -3, -2999999999970, 0 },
+    { "pk5", 1, 6, 3149890, 0 },
+    { "pk6", 3, 4, 4099, 0 },
+    { "pk6", 40, 0, 0, TRAP_RANGE },
+};
+
+TEST_CASE(packed_structs)
+{
+    Program p;
+    REQUIRE(build(&p, PACKED_STRUCTS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof PACKED_CASES / sizeof PACKED_CASES[0]; i++) {
+        const CallCase t = PACKED_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, PACKED_FUNCTIONS, sizeof PACKED_FUNCTIONS / sizeof PACKED_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -7436,6 +7468,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(bool_numbers);
     RUN_TEST_CASE(membership);
     RUN_TEST_CASE(odd_widths);
+    RUN_TEST_CASE(packed_structs);
 }
 
 #else

@@ -111,7 +111,7 @@ fn scalar_of(c: *Checker, type_in: u32) -> Scalar {
     if c.types.kinds[type] == TYPE_ERROR_UNION {
         type = check_error_union_first(c, type)
     }
-    if c.types.kinds[type] == TYPE_ENUM {
+    if c.types.kinds[type] in .{TYPE_ENUM, TYPE_PACKED} {
         type = u32(c.types.arg1[type])
     }
     switch c.types.kinds[type] {

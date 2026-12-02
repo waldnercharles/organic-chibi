@@ -4685,6 +4685,44 @@ static const Case ERRORS[] = {
       "a:8:11: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
       "enum K: u8 { a = 0, b = 1, c = 2 }\n"
       "fn f(k: K, n: int, s: string, a: [2]int) -> void\n" },
+    { "enum Mode: u2 { off, on }\n"
+      "enum Big { a }\n"
+      "struct Short: u8 { a: u3, b: u4 }\n"
+      "struct Signed: i8 { a: u8 }\n"
+      "struct Mixed: u16 { a: u8, p: *int, s: Big }\n"
+      "struct Ok: u8 { m: Mode, x: u6 }\n"
+      "fn f(o: Ok) -> u8 {\n"
+      "    p := &o.x\n"
+      "    q := o\n"
+      "    q.y = 1\n"
+      "    q.x = 70\n"
+      "    q.m = 1\n"
+      "    o.x = 2\n"
+      "    v := q.x.z\n"
+      "    return q.x\n"
+      "}\n",
+      "a:3:8: the fields take 7 bits, but the backing type has 8\n"
+      "a:4:16: a packed struct's backing type is an unsigned integer, not `i8`\n"
+      "a:5:28: a packed struct's field is a `bool`, an integer, an enum with a backing type or a packed struct, not `*int`\n"
+      "a:8:13: a field of a packed struct has no address\n"
+      "a:10:7: `Ok` has no member `y`\n"
+      "a:11:11: 70 does not fit in `u6`\n"
+      "a:12:11: `untyped integer` and `Mode` don't mix without a conversion\n"
+      "a:13:7: `o` is a parameter, so it can't be assigned\n"
+      "a:14:14: `u6` has no member `z`\n"
+      "enum Mode: u2 { off = 0, on = 1 }\n"
+      "enum Big: u8 { a = 0 }\n"
+      "struct Short: u8 { a: u3, b: u4 }\n"
+      "struct Signed { a: u8 }\n"
+      "struct Mixed: u16 { a: u8, p: *int, s: Big }\n"
+      "struct Ok: u8 { m: Mode, x: u6 }\n"
+      "fn f(o: Ok) -> u8\n" },
+    { "struct Pair: u8 { lo: u4, hi: i4 }\n"
+      "const P := Pair.{ .lo = 3, .hi = -2 }\n"
+      "const H := P.hi\n",
+      "struct Pair: u8 { lo: u4, hi: i4 }\n"
+      "const P: Pair = 227\n"
+      "const H: i4 = -2\n" },
     { "extern fn ext(a: u5) -> int\n"
       "enum E: i3 { a = -4, b = 3 }\n"
       "export fn exp(e: E) {}\n"
@@ -14751,6 +14789,77 @@ static const char ODD_WIDTH_RELEASE_FAST_IR[] =
     "    %50 = add-wrap int %44, %49\n"
     "    ret int %50\n";
 
+static const char PACKED_PROGRAM[] =
+    "enum Mode: u2 { off, on, auto }\n"
+    "struct Flags: u8 { mode: Mode, wide: bool, count: u3, delta: i2 = -1 }\n"
+    "const START := Flags.{ .mode = .on, .count = 2 }\n"
+    "fn packed(f: Flags, n: u3, p: *Flags) -> int {\n"
+    "    g := Flags.{ .wide = true, .count = n }\n"
+    "    g.count += 1\n"
+    "    g.wide = false\n"
+    "    p.mode = .auto\n"
+    "    return int(f.count) + int(g.delta) + int(f.wide) + int(START.count) + int(f == g)\n"
+    "}\n";
+
+static const char PACKED_IR[] =
+    "fn packed(f: Flags, n: u3, p: *Flags) -> int\n"
+    "    slots: f: Flags, n: u3, p: *Flags, g: Flags, $4: *Flags\n"
+    "    %0 = load u3 n\n"
+    "    %1 = convert u32 %0\n"
+    "    %2 = shl u32 %1, 3\n"
+    "    %3 = or u32 %2, 196\n"
+    "    store Flags g, %3\n"
+    "    %5 = load Flags g\n"
+    "    %6 = shr u32 %5, 3\n"
+    "    %7 = and u32 %6, 7\n"
+    "    %8 = add-wrap u32 %7, 1\n"
+    "    %9 = narrow u3 %8, overflow\n"
+    "    %10 = load Flags g\n"
+    "    %11 = and u32 %10, 4294967239\n"
+    "    %12 = convert u32 %9\n"
+    "    %13 = shl u32 %12, 3\n"
+    "    %14 = or u32 %11, %13\n"
+    "    store Flags g, %14\n"
+    "    %16 = load Flags g\n"
+    "    %17 = and u32 %16, 4294967291\n"
+    "    store Flags g, %17\n"
+    "    %19 = load *Flags p\n"
+    "    store *Flags $4, %19\n"
+    "    %21 = load *Flags $4\n"
+    "    %22 = load-at Flags %21\n"
+    "    %23 = and u32 %22, 4294967292\n"
+    "    %24 = or u32 %23, 2\n"
+    "    %25 = load *Flags $4\n"
+    "    store-at Flags %25, %24\n"
+    "    %27 = load Flags f\n"
+    "    %28 = shr u32 %27, 3\n"
+    "    %29 = and u32 %28, 7\n"
+    "    %30 = convert int %29\n"
+    "    %31 = load Flags g\n"
+    "    %32 = shl u32 %31, 24\n"
+    "    %33 = bitcast i32 %32\n"
+    "    %34 = shr i32 %33, 30\n"
+    "    %35 = convert int %34\n"
+    "    %36 = add int %30, %35\n"
+    "    %37 = load Flags f\n"
+    "    %38 = and u32 %37, 4\n"
+    "    %39 = ne u32 %38, 0\n"
+    "    %40 = convert int %39\n"
+    "    %41 = add int %36, %40\n"
+    "    %42 = add int %41, 2\n"
+    "    %43 = load Flags f\n"
+    "    %44 = load Flags g\n"
+    "    %45 = eq Flags %43, %44\n"
+    "    %46 = convert int %45\n"
+    "    %47 = add int %42, %46\n"
+    "    ret int %47\n";
+
+TEST_CASE(packed_ir)
+{
+    REQUIRE(dumps_ir(PACKED_PROGRAM, false, PACKED_IR));
+    return true;
+}
+
 TEST_CASE(odd_width_ir)
 {
     REQUIRE(dumps_ir(ODD_WIDTH_PROGRAM, false, ODD_WIDTH_IR));
@@ -15240,6 +15349,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(release_fast);
     RUN_TEST_CASE(asserts);
     RUN_TEST_CASE(odd_width_ir);
+    RUN_TEST_CASE(packed_ir);
     RUN_TEST_CASE(int128);
     RUN_TEST_CASE(targets);
     RUN_TEST_CASE(positions);

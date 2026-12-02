@@ -23,7 +23,7 @@ static Ty
 ty(const Checker *c, u32 type)
 {
     u8 kind = c->types.kinds[type];
-    if (kind == TYPE_ENUM) {
+    if (kind == TYPE_ENUM || kind == TYPE_PACKED) {
         return ty(c, (u32)c->types.arg1[type]);
     }
     if (check_is_flag_optional(c, type)) {

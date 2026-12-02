@@ -7272,6 +7272,63 @@ const char ODD_WIDTHS[] =
     "    return int(x >> 60) + int(s >> 60) * 16 + int(bits.count_ones(s)) * 256\n"
     "}\n";
 
+const char PACKED_STRUCTS[] =
+    "enum PkCond: u4 { eq, ne, lt = 11, gt = 12 }\n"
+    "struct PkInfo: u8 { scale: u2, float: bool, signed: bool, small: bool, unsupported: bool, memory: bool, pair: bool }\n"
+    "struct PkWord: u32 { rd: u5, rn: u5, imm: u12, cond: PkCond, sign: i6 }\n"
+    "struct PkOuter: u16 { info: PkInfo, low: u3 = 5, high: i5 }\n"
+    "struct PkWide: u64 { a: u40, b: i24 }\n"
+    "struct PkHolder { n: int, info: PkInfo, word: PkWord }\n"
+    "\n"
+    "const PK_DEFAULT := PkInfo.{ .scale = 2, .pair = true }\n"
+    "\n"
+    "pk_global: PkInfo = .{ .small = true }\n"
+    "\n"
+    "fn pk0(a: int, b: int) -> int {\n"
+    "    info := PkInfo.{ .scale = u2(a & 3), .memory = b & 1 != 0, .float = true }\n"
+    "    return int(bitcast(u8, info)) + int(info.scale) * 1000 + int(info.memory) * 10000 + int(info.signed) * 100000\n"
+    "}\n"
+    "fn pk1(a: int, b: int) -> int {\n"
+    "    w := PkWord.{ .rd = u5(a & 31), .rn = u5(b & 31), .imm = u12(a & 4095), .cond = .lt, .sign = i6(b & 31) - 16 }\n"
+    "    w.sign += i6(a & 7)\n"
+    "    w.rd = w.rn\n"
+    "    return int(bitcast(u32, w)) + int(w.sign) * 10000000000\n"
+    "}\n"
+    "fn pk2(a: int, b: int) -> int {\n"
+    "    o := PkOuter.{ .info = PK_DEFAULT, .high = i5(b & 15) }\n"
+    "    o.info.memory = a > 3\n"
+    "    o.info.scale += 1\n"
+    "    o.low = u3(a & 7)\n"
+    "    return int(bitcast(u16, o)) + int(o.high) * 100000 + int(o.info.pair) * 10000000\n"
+    "}\n"
+    "fn pk3(a: int, b: int) -> int {\n"
+    "    h := PkHolder.{ .n = a, .info = PkInfo.{ .signed = true }, .word = bitcast(PkWord, u32(b & 0xFFFFFFFF)) }\n"
+    "    p := &h\n"
+    "    p.info.scale = u2(a & 3)\n"
+    "    p.word.imm = 99\n"
+    "    h.word.cond = .gt\n"
+    "    return int(bitcast(u8, h.info)) + int(bitcast(u32, p.word)) * 256\n"
+    "}\n"
+    "fn pk4(a: int, b: int) -> int {\n"
+    "    w := PkWide.{ .a = u40(a & 0xFFFFFFFFFF), .b = i24(b) }\n"
+    "    w.a *= 3\n"
+    "    return int(w.a) + int(w.b) * 1000000000000\n"
+    "}\n"
+    "fn pk5(a: int, b: int) -> int {\n"
+    "    pk_global = .{ .small = true }\n"
+    "    infos: [3]PkInfo = .[PK_DEFAULT, .{ .memory = true }, pk_global]\n"
+    "    infos[int(a & 1)].scale = u2(b & 3)\n"
+    "    pk_global.unsupported = b > 5\n"
+    "    x := infos[int(a & 1)]\n"
+    "    return int(bitcast(u8, x)) + int(bitcast(u8, infos[2])) * 256 + int(bitcast(u8, pk_global)) * 65536 + int(x == PK_DEFAULT) * 16777216\n"
+    "}\n"
+    "fn pk6(a: int, b: int) -> int {\n"
+    "    w := PkWord.{ .cond = .eq }\n"
+    "    w.rd = u5(a)\n"
+    "    w.imm += u12(b)\n"
+    "    return int(bitcast(u32, w))\n"
+    "}\n";
+
 const char WIDE_ERRORS[] =
     "struct EwBox { e: ErWide, n: int }\n"
     "\n"
@@ -7393,6 +7450,7 @@ const char *const BACKEND_PROGRAMS[] = {
     BOOL_NUMBERS,
     MEMBERSHIP,
     ODD_WIDTHS,
+    PACKED_STRUCTS,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];

@@ -1556,6 +1556,14 @@ fn parse_struct(p: *Parser) {
     if name < 0 {
         return
     }
+
+    packed := p.tokens.kinds[p.pos] == .colon
+    if packed {
+        colon := p.pos
+        p.pos += 1
+        parse_type(p)
+        parser_emit(p, .struct_backing, colon)
+    }
     expect(p, .lbrace, "expected `{`")
 
     brackets := p.brackets
@@ -1563,7 +1571,10 @@ fn parse_struct(p: *Parser) {
     while p.tokens.kinds[p.pos] != .rbrace and p.tokens.kinds[p.pos] != .eof {
         kind := p.tokens.kinds[p.pos]
         next := p.tokens.kinds[p.pos + 1]
-        if kind == .union and next == .lbrace {
+        if kind == .union and next == .lbrace and packed {
+            parser_fail(p, "a packed struct can't hold a union")
+            return
+        } else if kind == .union and next == .lbrace {
             parse_anon_union(p)
         } else if !lexer_kind_has_id(kind) {
             parser_fail(p, "expected a field name")
@@ -1582,7 +1593,7 @@ fn parse_struct(p: *Parser) {
     }
     p.brackets = brackets
 
-    close_members(p, .struct, name)
+    close_members(p, if packed then NodeKind.packed else NodeKind.struct, name)
     p.depth -= 1
 }
 

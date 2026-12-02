@@ -48,6 +48,7 @@ typedef enum
     TYPE_UNION,
     TYPE_MANY,
     TYPE_NIL,
+    TYPE_PACKED,
 } TypeKind;
 
 #define CHIBI_FIXED_TYPE_ID(id, kind, arg0, arg1, text) id,
@@ -184,6 +185,14 @@ typedef struct
     u32 first;
     u32 second;
 } Pair;
+
+typedef struct
+{
+    Operand container;
+    u32 packed;
+    u32 offset;
+    u32 field;
+} BitPlace;
 
 typedef struct
 {
@@ -494,6 +503,9 @@ typedef struct
     u32 *error_names;
     u32 nerrors;
     u32 errors_cap;
+    BitPlace *bit_places;
+    u32 nbit_places;
+    u32 bit_places_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

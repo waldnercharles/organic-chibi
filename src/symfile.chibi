@@ -703,6 +703,15 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
             write_enum(b, c, d, arg0, type)
             return
         }
+        TYPE_PACKED => {
+            backing := u32(t.arg1[type])
+            if backing >= NFIXED_TYPES {
+                write_odd_base(b, c, backing)
+            } else {
+                write_typedef(b, c, d, backing)
+            }
+            return
+        }
         _ => {}
     }
     write_array(b, d, ABBREV_ARRAY, TYPE_ID_U8, check_type_size(c, type))
