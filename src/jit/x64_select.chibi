@@ -1300,8 +1300,10 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
         narrow_float(e, i, tt, from, a)
         return
     }
-    to_bits := bits_of(tt)
+    to_bits := exact_width(e.c, to)
     to_signed := is_signed(tt)
+    members := e.c.types.kinds[to] == TYPE_ENUM
+    trap := if members then u8(TRAP_RANGE) else u8(e.ir.bs[e.fn.first + i])
     ra: u32 = SCRATCH
     if is_wide(from) {
         from = narrow_wide(e, a, from, to_signed)
@@ -1311,24 +1313,24 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
     }
     w := width(from)
     from_bits := bits_of(from)
+    room := to_bits - u32(to_signed)
     if is_signed(from) {
         if to_signed and to_bits >= from_bits {
         } else if to_bits >= from_bits {
             test_rr(&e.as, w, ra, ra)
-            trap_if(e, CC_S, TRAP_RANGE)
+            trap_if(e, CC_S, trap)
         } else {
-            if w != 0 and to_signed {
-                sign_extend_wide(&e.as, to_bits, SCRATCH2, ra)
-            } else {
-                extend(&e.as, to_bits, to_signed, SCRATCH2, ra)
-            }
+            extend_bits(&e.as, to_bits, to_signed, w, SCRATCH2, ra)
             alu_rr(&e.as, ALU_CMP, w, ra, SCRATCH2)
-            trap_if(e, CC_NE, TRAP_RANGE)
+            trap_if(e, CC_NE, trap)
         }
-    } else if to_bits - u32(to_signed) < from_bits {
+    } else if room < from_bits and room < 32 {
+        alu_imm(&e.as, ALU_CMP, w, ra, bitcast(i32, (u32(1) << room) - 1))
+        trap_if(e, CC_A, trap)
+    } else if room < from_bits {
         mov_rr(&e.as, w, SCRATCH2, ra)
-        shift_imm(&e.as, SHIFT_SHR, w, SCRATCH2, to_bits - u32(to_signed))
-        trap_if(e, CC_NE, TRAP_RANGE)
+        shift_imm(&e.as, SHIFT_SHR, w, SCRATCH2, room)
+        trap_if(e, CC_NE, trap)
     }
     d := result(e, i, tt)
     if width(tt) != 0 and w == 0 {
@@ -1336,7 +1338,7 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
     } else {
         move_narrower(e, tt, from, d, ra)
     }
-    if e.c.types.kinds[to] == TYPE_ENUM {
+    if members {
         check_member(e, d, tt, e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first + i])
     }
 }
@@ -1357,8 +1359,9 @@ fn truncate_to(e: *Emit, i: u32, to: u32, a: u32) {
         release(e, a)
     }
     d := result(e, i, tt)
-    if is_small(tt) {
-        extend(&e.as, bits_of(tt), is_signed(tt), d, ra)
+    bits := exact_width(e.c, to)
+    if is_small(tt) or bits != bits_of(tt) {
+        extend_bits(&e.as, bits, is_signed(tt), 0, d, ra)
     } else {
         move_narrower(e, tt, from, d, ra)
     }
@@ -1462,9 +1465,9 @@ fn keep_or_copy(e: *Emit, i: u32, type: u32, a: u32, ra: u32) {
     keep_or_copy(e, i, type, a, ra)
 }
 
-@noinline fn check_assert(e: *Emit, a: u32) {
+@noinline fn check_assert(e: *Emit, a: u32, kind: u8) {
     ra := fetch(e, a, SCRATCH)
-    trap_if_zero(e, ra, 0, TRAP_ASSERT)
+    trap_if_zero(e, ra, 0, kind)
     release(e, a)
 }
 

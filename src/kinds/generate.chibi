@@ -106,6 +106,23 @@ fn builtin_type_count() -> int {
     return n
 }
 
+fn is_int_width(bits: int) -> bool {
+    return !(bits in .{8, 16, 32})
+}
+
+fn int_name_count() -> int {
+    n := 0
+    for bits in 1..64 {
+        n += int(is_int_width(bits))
+    }
+    return 2 * n
+}
+
+fn put_int_name(f: *u8, sign: u8, bits: int) {
+    put_byte(f, sign)
+    put_int(f, bits)
+}
+
 fn check_token_rows() {
     for row, i in TOKEN_ROWS {
         if token_index(row.name) != i {
@@ -383,10 +400,12 @@ fn write_kinds(f: *u8) {
     put_count(f, "NKEYWORDS", keyword_count())
     put_count(f, "NAME_LAST_KEYWORD", keyword_count())
     for row, i in NAME_ROWS {
-        put_constant(f, "NAME_", row.name, keyword_count() + 1 + i)
+        put_constant(f, "NAME_", row.name, keyword_count() + 1 + i + (if i >= builtin_type_count() then int_name_count() else 0))
     }
+    put_count(f, "NAME_INTS", keyword_count() + 1 + builtin_type_count())
+    put_count(f, "NINT_NAMES", int_name_count())
     put_count(f, "NBUILTIN_TYPES", builtin_type_count())
-    put_count(f, "NFIXED_NAMES", keyword_count() + NAME_ROWS.len)
+    put_count(f, "NFIXED_NAMES", keyword_count() + NAME_ROWS.len + int_name_count())
     put(f, "\n")
 
     put_constant(f, "TYPE_ID_", "none", 0)
@@ -435,7 +454,7 @@ fn fill_pairs(pairs: []u8, t: int) {
 }
 
 fn write_lexer_tables(f: *u8) {
-    begin(f, "const lexer_fixed_names", keyword_count() + NAME_ROWS.len, "[*]u8")
+    begin(f, "const lexer_fixed_names", keyword_count() + NAME_ROWS.len + int_name_count(), "[*]u8")
     n := 0
     for row in TOKEN_ROWS {
         if row.shape == .keyword {
@@ -444,9 +463,25 @@ fn write_lexer_tables(f: *u8) {
             n += 1
         }
     }
-    for row in NAME_ROWS {
+    for i in 0..builtin_type_count() {
         item(f, n)
-        put_text(f, row.text)
+        put_text(f, NAME_ROWS[i].text)
+        n += 1
+    }
+    for signed in 0..2 {
+        for bits in 1..64 {
+            if is_int_width(bits) {
+                item(f, n)
+                put_byte(f, '"')
+                put_int_name(f, if signed != 0 then 'i' else 'u', bits)
+                put_byte(f, '"')
+                n += 1
+            }
+        }
+    }
+    for i in builtin_type_count()..NAME_ROWS.len {
+        item(f, n)
+        put_text(f, NAME_ROWS[i].text)
         n += 1
     }
     end(f)
@@ -728,6 +763,19 @@ fn write_check_tables(f: *u8) {
     }
     end(f)
 
+    begin(f, "const int_names", int_name_count(), "u8")
+    n := 0
+    for signed in 0..2 {
+        for bits in 1..64 {
+            if is_int_width(bits) {
+                item(f, n)
+                put_int(f, bits + 128 * signed)
+                n += 1
+            }
+        }
+    }
+    end(f)
+
     begin_indexed(f, "const diagnostic_texts", "DiagnosticKind", "[*]u8")
     for row, i in DIAGNOSTIC_ROWS {
         item(f, i)
@@ -799,11 +847,29 @@ fn write_c_tokens(f: *u8) {
     put(f, "\n")
 
     put(f, "#define CHIBI_BUILTIN_NAMES(TYPE, OTHER) \\\n")
-    for row in NAME_ROWS {
-        put(f, if row.type.len != 0 then "    TYPE(" else "    OTHER(")
-        put_name(f, "NAME_", row.name)
+    for i in 0..builtin_type_count() {
+        put(f, "    TYPE(")
+        put_name(f, "NAME_", NAME_ROWS[i].name)
         put(f, ", ")
-        put_c_text(f, row.text)
+        put_c_text(f, NAME_ROWS[i].text)
+        put(f, ") \\\n")
+    }
+    for signed in 0..2 {
+        for bits in 1..64 {
+            if is_int_width(bits) {
+                put(f, "    OTHER(NAME_")
+                put_int_name(f, if signed != 0 then 'I' else 'U', bits)
+                put(f, ", \"")
+                put_int_name(f, if signed != 0 then 'i' else 'u', bits)
+                put(f, "\") \\\n")
+            }
+        }
+    }
+    for i in builtin_type_count()..NAME_ROWS.len {
+        put(f, "    OTHER(")
+        put_name(f, "NAME_", NAME_ROWS[i].name)
+        put(f, ", ")
+        put_c_text(f, NAME_ROWS[i].text)
         put(f, ") \\\n")
     }
     put(f, "\n")

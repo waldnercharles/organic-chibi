@@ -6577,6 +6577,46 @@ TEST_CASE(membership)
     return true;
 }
 
+static const char *const ODD_WIDTH_FUNCTIONS[] = {
+    "ow0", "ow1", "ow2", "ow3", "ow4", "ow5", "ow6", "ow7", "ow8", "ow9", "ow10", "ow11", "ow12",
+};
+
+static const CallCase ODD_WIDTH_CASES[] = {
+    { "ow0", 3, 4, 700, 0 },
+    { "ow0", 30, 2, 0, TRAP_OVERFLOW },
+    { "ow1", 9, 5, 4 + 14 * 32 + 4 * 1024 + 13 * 32768 + 22 * 1048576, 0 },
+    { "ow1", 5, 9, 0, TRAP_OVERFLOW },
+    { "ow2", 3, 2, -3 * 1000 + 9 * 10 + 6 + -4 * 100000, 0 },
+    { "ow2", 14, 0, 0, TRAP_OVERFLOW },
+    { "ow3", 5, 2, 20 + 1 * 64 + -1 * 4096, 0 },
+    { "ow3", 5, 5, 0, TRAP_SHIFT },
+    { "ow6", 40, 1, 0, TRAP_RANGE },
+    { "ow9", 5, 0, 0, TRAP_RANGE },
+    { "ow9", 6, 2, 63, 0 },
+    { "ow10", 7, 0, 0, TRAP_DIVIDE },
+    { "ow11", 1, 1, 0, TRAP_OVERFLOW },
+    { "ow11", 0, 1, 1, 0 },
+};
+
+TEST_CASE(odd_widths)
+{
+    Program p;
+    REQUIRE(build(&p, ODD_WIDTHS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof ODD_WIDTH_CASES / sizeof ODD_WIDTH_CASES[0]; i++) {
+        const CallCase t = ODD_WIDTH_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, ODD_WIDTH_FUNCTIONS, sizeof ODD_WIDTH_FUNCTIONS / sizeof ODD_WIDTH_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -7395,6 +7435,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(pointer_differences);
     RUN_TEST_CASE(bool_numbers);
     RUN_TEST_CASE(membership);
+    RUN_TEST_CASE(odd_widths);
 }
 
 #else

@@ -52,6 +52,7 @@ extern const char EXTREMES[];
 extern const char POINTER_DIFFERENCES[];
 extern const char BOOL_NUMBERS[];
 extern const char MEMBERSHIP[];
+extern const char ODD_WIDTHS[];
 extern const char WIDE_ERRORS[];
 
 enum

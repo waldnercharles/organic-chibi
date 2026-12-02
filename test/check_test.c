@@ -3264,7 +3264,7 @@ static const Case ERRORS[] = {
         "fn m1() -> (q: int, r: int) {\n"
         "    q = 1\n"
         "}\n"
-        "fn u1() -> (q: Nope, r: int) {\n"
+        "fn n1() -> (q: Nope, r: int) {\n"
         "    q = 1\n"
         "    r = q + 2\n"
         "    return\n"
@@ -3317,7 +3317,7 @@ static const Case ERRORS[] = {
         "fn d4() -> (int, int)\n"
         "fn s1() -> (int, int)\n"
         "fn m1() -> (int, int)\n"
-        "fn u1() -> ?\n"
+        "fn n1() -> ?\n"
         "fn e1() -> (int, int)\n"
         "fn v1() -> (int, int)\n"
         "fn v2() -> int\n"
@@ -3330,12 +3330,12 @@ static const Case ERRORS[] = {
         "fn k3() -> ?\n",
     },
     {
-        "fn u2() -> (q: int, r: Nope) {\n"
+        "fn n2() -> (q: int, r: Nope) {\n"
         "    q = 7\n"
         "    return\n"
         "}\n",
         "a:1:24: unknown name `Nope`\n"
-        "fn u2() -> ?\n",
+        "fn n2() -> ?\n",
     },
     {
         "fn f(n: int) -> int {\n"
@@ -4685,6 +4685,26 @@ static const Case ERRORS[] = {
       "a:8:11: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
       "enum K: u8 { a = 0, b = 1, c = 2 }\n"
       "fn f(k: K, n: int, s: string, a: [2]int) -> void\n" },
+    { "extern fn ext(a: u5) -> int\n"
+      "enum E: i3 { a = -4, b = 3 }\n"
+      "export fn exp(e: E) {}\n"
+      "fn f(x: u5, s: i47) -> u8 {\n"
+      "    u3 := 1\n"
+      "    y: u5 = 40\n"
+      "    z := bitcast(u8, x)\n"
+      "    w := bitcast(i5, x)\n"
+      "    t := bitcast(u47, s)\n"
+      "    return x\n"
+      "}\n",
+      "a:1:15: C has no `u5`, so an `extern fn` can't pass or return it\n"
+      "a:3:15: C has no `E`, so an `export fn` can't pass or return it\n"
+      "a:5:5: `u3` is a builtin type name\n"
+      "a:6:13: 40 does not fit in `u5`\n"
+      "a:7:10: `u5` and `u8` differ in size, so `bitcast` can't change one into the other\n"
+      "extern fn ext(a: u5) -> int\n"
+      "enum E: i3 { a = -4, b = 3 }\n"
+      "export fn exp(e: E) -> void\n"
+      "fn f(x: u5, s: i47) -> u8\n" },
 };
 
 static const Case BODIES[] = {
@@ -14601,6 +14621,143 @@ dumps_ir(const char *text, bool release_fast, const char *want)
     return same;
 }
 
+static const char ODD_WIDTH_PROGRAM[] =
+    "fn odd(a: u5, b: u5, s: i5, n: int) -> int {\n"
+    "    x := a + b\n"
+    "    y := a - b\n"
+    "    z := s * s\n"
+    "    w := a << n\n"
+    "    v := s >> n\n"
+    "    return int(x) + int(y) + int(z) + int(w) + int(v) + int(~a) + int(a +% b)\n"
+    "}\n";
+
+static const char ODD_WIDTH_IR[] =
+    "fn odd(a: u5, b: u5, s: i5, n: int) -> int\n"
+    "    slots: a: u5, b: u5, s: i5, n: int, x: u5, y: u5, z: i5, $7: int, w: u5, $9: int, v: i5\n"
+    "    %0 = load u5 a\n"
+    "    %1 = load u5 b\n"
+    "    %2 = add-wrap u32 %0, %1\n"
+    "    %3 = narrow u5 %2, overflow\n"
+    "    store u5 x, %3\n"
+    "    %5 = load u5 a\n"
+    "    %6 = load u5 b\n"
+    "    %7 = sub u5 %5, %6\n"
+    "    store u5 y, %7\n"
+    "    %9 = load i5 s\n"
+    "    %10 = load i5 s\n"
+    "    %11 = mul-wrap i32 %9, %10\n"
+    "    %12 = narrow i5 %11, overflow\n"
+    "    store i5 z, %12\n"
+    "    %14 = load u5 a\n"
+    "    %15 = load int n\n"
+    "    store int $7, %15\n"
+    "    %17 = load int $7\n"
+    "    %18 = bitcast u64 %17\n"
+    "    %19 = lt u64 %18, 5\n"
+    "    assert %19, shift\n"
+    "    %21 = load int $7\n"
+    "    %22 = shl u32 %14, %21\n"
+    "    %23 = truncate u5 %22\n"
+    "    store u5 w, %23\n"
+    "    %25 = load i5 s\n"
+    "    %26 = load int n\n"
+    "    store int $9, %26\n"
+    "    %28 = load int $9\n"
+    "    %29 = bitcast u64 %28\n"
+    "    %30 = lt u64 %29, 5\n"
+    "    assert %30, shift\n"
+    "    %32 = load int $9\n"
+    "    %33 = shr i5 %25, %32\n"
+    "    store i5 v, %33\n"
+    "    %35 = load u5 x\n"
+    "    %36 = convert int %35\n"
+    "    %37 = load u5 y\n"
+    "    %38 = convert int %37\n"
+    "    %39 = add int %36, %38\n"
+    "    %40 = load i5 z\n"
+    "    %41 = convert int %40\n"
+    "    %42 = add int %39, %41\n"
+    "    %43 = load u5 w\n"
+    "    %44 = convert int %43\n"
+    "    %45 = add int %42, %44\n"
+    "    %46 = load i5 v\n"
+    "    %47 = convert int %46\n"
+    "    %48 = add int %45, %47\n"
+    "    %49 = load u5 a\n"
+    "    %50 = xor u5 %49, 31\n"
+    "    %51 = convert int %50\n"
+    "    %52 = add int %48, %51\n"
+    "    %53 = load u5 a\n"
+    "    %54 = load u5 b\n"
+    "    %55 = add-wrap u32 %53, %54\n"
+    "    %56 = truncate u5 %55\n"
+    "    %57 = convert int %56\n"
+    "    %58 = add int %52, %57\n"
+    "    ret int %58\n";
+
+static const char ODD_WIDTH_RELEASE_FAST_IR[] =
+    "fn odd(a: u5, b: u5, s: i5, n: int) -> int\n"
+    "    slots: a: u5, b: u5, s: i5, n: int, x: u5, y: u5, z: i5, w: u5, v: i5\n"
+    "    %0 = load u5 a\n"
+    "    %1 = load u5 b\n"
+    "    %2 = add-wrap u32 %0, %1\n"
+    "    %3 = truncate u5 %2\n"
+    "    store u5 x, %3\n"
+    "    %5 = load u5 a\n"
+    "    %6 = load u5 b\n"
+    "    %7 = sub-wrap u32 %5, %6\n"
+    "    %8 = truncate u5 %7\n"
+    "    store u5 y, %8\n"
+    "    %10 = load i5 s\n"
+    "    %11 = load i5 s\n"
+    "    %12 = mul-wrap i32 %10, %11\n"
+    "    %13 = truncate i5 %12\n"
+    "    store i5 z, %13\n"
+    "    %15 = load u5 a\n"
+    "    %16 = load int n\n"
+    "    %17 = and int %16, 31\n"
+    "    %18 = shl u32 %15, %17\n"
+    "    %19 = truncate u5 %18\n"
+    "    store u5 w, %19\n"
+    "    %21 = load i5 s\n"
+    "    %22 = load int n\n"
+    "    %23 = and int %22, 31\n"
+    "    %24 = shr i32 %21, %23\n"
+    "    %25 = truncate i5 %24\n"
+    "    store i5 v, %25\n"
+    "    %27 = load u5 x\n"
+    "    %28 = convert int %27\n"
+    "    %29 = load u5 y\n"
+    "    %30 = convert int %29\n"
+    "    %31 = add-wrap int %28, %30\n"
+    "    %32 = load i5 z\n"
+    "    %33 = convert int %32\n"
+    "    %34 = add-wrap int %31, %33\n"
+    "    %35 = load u5 w\n"
+    "    %36 = convert int %35\n"
+    "    %37 = add-wrap int %34, %36\n"
+    "    %38 = load i5 v\n"
+    "    %39 = convert int %38\n"
+    "    %40 = add-wrap int %37, %39\n"
+    "    %41 = load u5 a\n"
+    "    %42 = xor u5 %41, 31\n"
+    "    %43 = convert int %42\n"
+    "    %44 = add-wrap int %40, %43\n"
+    "    %45 = load u5 a\n"
+    "    %46 = load u5 b\n"
+    "    %47 = add-wrap u32 %45, %46\n"
+    "    %48 = truncate u5 %47\n"
+    "    %49 = convert int %48\n"
+    "    %50 = add-wrap int %44, %49\n"
+    "    ret int %50\n";
+
+TEST_CASE(odd_width_ir)
+{
+    REQUIRE(dumps_ir(ODD_WIDTH_PROGRAM, false, ODD_WIDTH_IR));
+    REQUIRE(dumps_ir(ODD_WIDTH_PROGRAM, true, ODD_WIDTH_RELEASE_FAST_IR));
+    return true;
+}
+
 TEST_CASE(asserts)
 {
     REQUIRE(dumps_ir(ASSERT_PROGRAM, false, ASSERT_IR));
@@ -15082,6 +15239,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(vectors);
     RUN_TEST_CASE(release_fast);
     RUN_TEST_CASE(asserts);
+    RUN_TEST_CASE(odd_width_ir);
     RUN_TEST_CASE(int128);
     RUN_TEST_CASE(targets);
     RUN_TEST_CASE(positions);

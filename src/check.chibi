@@ -731,6 +731,18 @@ fn intern_type(c: *Checker, kind: u8, arg0: u32, arg1: u64) -> u32 {
     return intern_indexed(c, kind, arg0, arg1, 0)
 }
 
+fn is_odd_int(c: *Checker, type: u32) -> bool {
+    return type >= NFIXED_TYPES and c.types.kinds[type] == TYPE_INT
+}
+
+fn int_type(c: *Checker, width: u32, signed: bool) -> u32 {
+    if width >= 8 and width & (width - 1) == 0 {
+        first: u32 = if signed then TYPE_ID_I8 else TYPE_ID_U8
+        return first + u32(bits.trailing_zeros(width)) - 3
+    }
+    return intern_type(c, TYPE_INT, width, u64(signed))
+}
+
 fn fn_type(c: *Checker, list: u32, ret: u64) -> u32 {
     id := intern_type(c, TYPE_FN, list, ret)
     if c.types.arg0[id] != list {
@@ -1020,11 +1032,19 @@ export fn check_index_checked(c: *Checker, base: u32) -> bool {
     return c.types.kinds[base] == TYPE_POINTER and !c.release_fast
 }
 
+export fn check_int_size(width: u32) -> u64 {
+    bytes := u64(width + 7) / 8
+    return if bytes & (bytes - 1) == 0 then bytes else u64(1) << (64 - u64(bits.leading_zeros(bytes)))
+}
+
 export fn check_type_size(c: *Checker, type: u32) -> u64 {
     t := &c.types
     switch t.kinds[type] {
-        TYPE_BOOL, TYPE_INT, TYPE_UINTPTR, TYPE_FLOAT, TYPE_ERROR => {
+        TYPE_BOOL, TYPE_UINTPTR, TYPE_FLOAT, TYPE_ERROR => {
             return u64(t.arg0[type] / 8)
+        }
+        TYPE_INT => {
+            return if type < NFIXED_TYPES then u64(t.arg0[type] / 8) else check_int_size(t.arg0[type])
         }
         TYPE_POINTER, TYPE_MANY, TYPE_FN => {
             return 8
@@ -2746,10 +2766,10 @@ fn bits_fit(bits: u64, from_signed: bool, to_bits: u32, to_signed: bool) -> bool
     return room >= 64 or bits < u64(1) << room
 }
 
-fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, bits_: u32) -> Operand {
+fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, width: u32) -> Operand {
     v := v_in
-    if bits_ > c.types.arg0[from] {
-        v = check_emit(c, .convert, TYPE_ID_I8 + u32(bits.trailing_zeros(bits_)) - 3, v, 0)
+    if width > c.types.arg0[from] {
+        v = check_emit(c, .convert, int_type(c, width, true), v, 0)
     }
     return emit_value(c, .truncate, to, v, 0)
 }
@@ -2822,7 +2842,7 @@ fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, bits_: u32) -> Operand {
         return wrap_to(c, value_of(o), backing, to, bits)
     }
     kind: IrKind = if !fits then IrKind.narrow else if widens(c, backing, to) then IrKind.convert else IrKind.truncate
-    return emit_value(c, kind, to, value_of(o), 0)
+    return emit_value(c, kind, to, value_of(o), if kind == .narrow then TRAP_RANGE else 0)
 }
 
 @noinline fn refuse_cast(c: *Checker, file: u32, token: u32, o: Operand, to: u32) {
@@ -2914,7 +2934,10 @@ fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, bits_: u32) -> Operand {
     if is_int(c, o.type) and masked(c, v, to) {
         return emit_value(c, .truncate, to, v, 0)
     }
-    return emit_value(c, .narrow, to, v, 0)
+    if !is_int(c, o.type) and is_odd_int(c, to) {
+        v = check_emit(c, .narrow, register_int(c, to), v, TRAP_RANGE)
+    }
+    return emit_value(c, .narrow, to, v, TRAP_RANGE)
 }
 
 fn peer_type(c: *Checker, a: u32, b: u32) -> u32 {
@@ -3096,6 +3119,10 @@ fn exact_can_hold(bits: u64, width: u32) -> bool {
     return bits >> (width - 1 - exponent_bits) & ones != ones and bits != u64(1) << (width - 1)
 }
 
+fn bit_width(c: *Checker, type: u32) -> u64 {
+    return if is_odd_int(c, type) then u64(c.types.arg0[type]) else check_type_size(c, type) * 8
+}
+
 @noinline fn bitcast_(c: *Checker, file: u32, token: u32, type_token: u32, to_in: u32, value_token: u32, o_in: Operand) -> Operand {
     to := to_in
     o := o_in
@@ -3125,7 +3152,7 @@ fn exact_can_hold(bits: u64, width: u32) -> bool {
     if refuse_bitcast(c, file, value_token, from) or refuse_bitcast(c, file, type_token, to) {
         return poison
     }
-    if check_type_size(c, from) != check_type_size(c, to) {
+    if bit_width(c, from) != bit_width(c, to) {
         report(c, file, token, .bitcast_size, from, to)
         return poison
     }
@@ -3331,6 +3358,152 @@ fn check_element_of(c: *Checker, type_in: u32, depth_in: u32) -> u32 {
     }
 }
 
+fn register_int(c: *Checker, type: u32) -> u32 {
+    signed := c.types.arg1[type] != 0
+    if c.types.arg0[type] > 32 {
+        return if signed then TYPE_ID_I64 else TYPE_ID_U64
+    }
+    return if signed then TYPE_ID_I32 else TYPE_ID_U32
+}
+
+fn int_mask(c: *Checker, type: u32) -> u64 {
+    return ~u64(0) >> (64 - c.types.arg0[type])
+}
+
+fn fit_odd(c: *Checker, type: u32, v: u32, trap: u32) -> u32 {
+    if c.release_fast {
+        return check_emit(c, .truncate, type, v, 0)
+    }
+    return check_emit(c, .narrow, type, v, trap)
+}
+
+@noinline fn odd_binary(c: *Checker, ir: IrKind, type: u32, x: u32, y: u32) -> u32 {
+    r := register_int(c, type)
+    switch ir {
+        .add, .sub => {
+            if ir == .sub and c.types.arg1[type] == 0 {
+                return check_emit(c, .sub, type, x, y)
+            }
+            v := check_emit(c, if ir == .add then IrKind.add_wrap else IrKind.sub_wrap, r, x, y)
+            return fit_odd(c, type, v, TRAP_OVERFLOW)
+        }
+        .mul => {
+            exact := 2 * c.types.arg0[type] <= c.types.arg0[r]
+            v := check_emit(c, if exact then IrKind.mul_wrap else IrKind.mul, r, x, y)
+            return fit_odd(c, type, v, TRAP_OVERFLOW)
+        }
+        .div => {
+            if c.types.arg1[type] == 0 {
+                return check_emit(c, ir, type, x, y)
+            }
+            return fit_odd(c, type, check_emit(c, .div, r, x, y), TRAP_OVERFLOW)
+        }
+        .add_wrap, .sub_wrap, .mul_wrap => {
+            return check_emit(c, .truncate, type, check_emit(c, ir, r, x, y), 0)
+        }
+        _ => {
+            return check_emit(c, ir, type, x, y)
+        }
+    }
+}
+
+fn hold(c: *Checker, node: u32, v: Operand) -> Operand {
+    if is_constant(v) {
+        return v
+    }
+    slot := add_slot(c, 0, v.type, node)
+    check_store_local(c, slot, v)
+    return Operand.{ .type = OPERAND_LOCAL, .ref = slot }
+}
+
+fn held(c: *Checker, v: Operand) -> Operand {
+    return if v.type == OPERAND_LOCAL then load_local(c, v.ref) else v
+}
+
+fn unsigned_sized(c: *Checker, type: u32) -> u32 {
+    size := check_type_size(c, type)
+    return if size == 1 then TYPE_ID_U8 else if size == 2 then TYPE_ID_U16 else if size == 4 then TYPE_ID_U32 else TYPE_ID_U64
+}
+
+@noinline fn odd_shift(c: *Checker, kind: NodeKind, a: Operand, b_in: Operand) -> u32 {
+    b := b_in
+    count_type := b.type
+    r := register_int(c, a.type)
+    x := operand_ir(c, a)
+    y: u32 = 0
+    if is_constant(b) {
+        y = operand_ir(c, b)
+    } else if c.release_fast {
+        y = check_emit(c, .and, count_type, operand_ir(c, b), ir_const(c, count_type, u64(c.types.arg0[r] - 1)))
+    } else {
+        b = hold(c, 0, b)
+        unsigned := unsigned_sized(c, count_type)
+        n := operand_ir(c, held(c, b))
+        if unsigned != count_type {
+            n = check_emit(c, .bitcast, unsigned, n, 0)
+        }
+        emit(c, .assert, 0, check_emit(c, .lt, unsigned, n, ir_const(c, unsigned, u64(c.types.arg0[a.type]))), TRAP_SHIFT)
+        y = operand_ir(c, held(c, b))
+    }
+    if kind == .shr and !c.release_fast {
+        return check_emit(c, .shr, a.type, x, y)
+    }
+    return check_emit(c, .truncate, a.type, check_emit(c, binary_irs[kind], r, x, y), 0)
+}
+
+@noinline fn odd_count(c: *Checker, kind: IrKind, type: u32, x: u32) -> u32 {
+    width := c.types.arg0[type]
+    r: u32 = if width > 32 then TYPE_ID_U64 else TYPE_ID_U32
+    wide := register_int(c, type)
+    v := check_emit(c, .convert, wide, x, 0)
+    if wide != r {
+        v = check_emit(c, .bitcast, r, v, 0)
+    }
+    if kind == .trailing_zeros {
+        return check_emit(c, .trailing_zeros, TYPE_ID_I64, check_emit(c, .or, r, v, ir_const(c, r, u64(1) << width)), 0)
+    }
+    if c.types.arg1[type] != 0 {
+        v = check_emit(c, .and, r, v, ir_const(c, r, int_mask(c, type)))
+    }
+    n := check_emit(c, kind, TYPE_ID_I64, v, 0)
+    if kind == .count_ones {
+        return n
+    }
+    return check_emit(c, .sub_wrap, TYPE_ID_I64, n, ir_const(c, TYPE_ID_I64, u64(c.types.arg0[r] - width)))
+}
+
+@noinline fn odd_overflows(c: *Checker, k: u32, type: u32, a: Operand, b: Operand) -> u32 {
+    r := register_int(c, type)
+    v := Operand.{ .type = r, .ref = REF_VALUE | check_emit(c, IrKind(u32(IrKind.add_wrap) + k), r, operand_ir(c, held(c, a)), operand_ir(c, held(c, b))) }
+    v = hold(c, 0, v)
+    back := check_emit(c, .convert, r, check_emit(c, .truncate, type, operand_ir(c, held(c, v)), 0), 0)
+    out := check_emit(c, .ne, r, back, operand_ir(c, held(c, v)))
+    if k == 2 and 2 * c.types.arg0[type] > c.types.arg0[r] {
+        c.body.fixed_ops |= if c.types.arg1[type] == 0 then u32(FIXED_PRODUCT) else 0
+        out = check_emit(c, .or, TYPE_ID_BOOL, out, check_emit(c, .mul_overflows, r, operand_ir(c, held(c, a)), operand_ir(c, held(c, b))))
+    }
+    return out
+}
+
+fn emit_arith(c: *Checker, ir: IrKind, type: u32, x: u32, y: u32) -> u32 {
+    if is_odd_int(c, type) {
+        return odd_binary(c, ir, type, x, y)
+    }
+    return check_emit(c, ir, type, x, y)
+}
+
+fn emit_unary(c: *Checker, ir: IrKind, type: u32, x: u32) -> u32 {
+    if !is_odd_int(c, type) or ir == .bit_not and c.types.arg1[type] != 0 {
+        return check_emit(c, ir, type, x, 0)
+    }
+    if ir == .bit_not {
+        return check_emit(c, .xor, type, x, ir_const(c, type, int_mask(c, type)))
+    }
+    r := register_int(c, type)
+    v := check_emit(c, .sub_wrap, r, ir_const(c, r, 0), x)
+    return if ir == .neg then fit_odd(c, type, v, TRAP_OVERFLOW) else check_emit(c, .truncate, type, v, 0)
+}
+
 fn check_shift(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operand, b_in: Operand) -> Operand {
     a := a_in
     b := b_in
@@ -3368,11 +3541,14 @@ fn check_shift(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operand
     if b.type == TYPE_ID_UNTYPED_INT {
         b = Operand.{ .type = a.type, .ref = b.ref }
     }
-    x := operand_ir(c, a)
-    y := operand_ir(c, b)
     if !is_constant(b) {
         c.body.fixed_ops |= FIXED_SHIFT
     }
+    if is_odd_int(c, a.type) {
+        return Operand.{ .type = a.type, .ref = REF_VALUE | REF_RESULT | odd_shift(c, kind, a, b) }
+    }
+    x := operand_ir(c, a)
+    y := operand_ir(c, b)
     if c.release_fast and !is_constant(b) {
         y = check_emit(c, .and, b.type, y, ir_const(c, b.type, u64(c.types.arg0[a.type] - 1)))
     }
@@ -3826,7 +4002,7 @@ fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operan
     x := operand_ir(c, a)
     y := operand_ir(c, b)
     result := if cls >= OP_COMPARE then TYPE_ID_BOOL else type
-    return Operand.{ .type = result, .ref = REF_VALUE | REF_RESULT | check_emit(c, ir, type, x, y) }
+    return Operand.{ .type = result, .ref = REF_VALUE | REF_RESULT | emit_arith(c, ir, type, x, y) }
 }
 
 @noinline fn unary_lanes(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand) -> Operand {
@@ -3910,7 +4086,7 @@ fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operan
         }
         return Operand.{
             .type = a.type,
-            .ref = REF_VALUE | REF_RESULT | check_emit(c, ir, a.type, value_of(a), 0),
+            .ref = REF_VALUE | REF_RESULT | emit_unary(c, ir, a.type, value_of(a)),
         }
     }
 
@@ -4090,8 +4266,12 @@ fn inferred_type(c: *Checker, file: u32, token: u32, v: Operand) -> u32 {
     return if v.type == TYPE_ID_UNTYPED_INT then TYPE_ID_I64 else if v.type == TYPE_ID_UNTYPED_FLOAT then TYPE_ID_F32 else if v.type == TYPE_ID_UNTYPED_STRING then TYPE_ID_STRING else if check_is_vector(c, v.type) then lane_array(c, v.type) else v.type
 }
 
-fn is_builtin_type_name(name: u32) -> bool {
+fn is_fixed_type_name(name: u32) -> bool {
     return name > NAME_LAST_KEYWORD and name <= NAME_LAST_KEYWORD + NBUILTIN_TYPES
+}
+
+fn is_builtin_type_name(name: u32) -> bool {
+    return name > NAME_LAST_KEYWORD and name < NAME_INTS + NINT_NAMES
 }
 
 fn collect_members(c: *Checker, file: u32, from: u32, kind: DiagnosticKind) -> u32 {
@@ -4577,7 +4757,7 @@ fn holds_128_bit(c: *Checker, type_in: u32, ints: bool) -> bool {
 }
 
 fn refuse_non_c(c: *Checker, file: u32, token: u32, type: u32, not_c: DiagnosticKind) {
-    if is_slice(c, type) or is_array(c, type) or is_tuple(c, type) or check_is_flag_optional(c, type) or c.types.kinds[type] == TYPE_ERROR_UNION {
+    if is_slice(c, type) or is_array(c, type) or is_tuple(c, type) or check_is_flag_optional(c, type) or c.types.kinds[type] == TYPE_ERROR_UNION or is_odd_int(c, scalar_type(c, type)) {
         report(c, file, token, not_c, 0, type)
     } else if c.types.kinds[type] == TYPE_FN and c.types.arg1[type] & FN_C_CALL == 0 {
         report(c, file, token, .c_fn_type, 0, type)
@@ -5439,19 +5619,6 @@ fn field_layout(c: *Checker, decl: u32, member: u32) -> u32 {
     return c.decls.values[decl] + 2 + 2 * (member - c.decls.members[decl])
 }
 
-fn hold(c: *Checker, node: u32, v: Operand) -> Operand {
-    if is_constant(v) {
-        return v
-    }
-    slot := add_slot(c, 0, v.type, node)
-    check_store_local(c, slot, v)
-    return Operand.{ .type = OPERAND_LOCAL, .ref = slot }
-}
-
-fn held(c: *Checker, v: Operand) -> Operand {
-    return if v.type == OPERAND_LOCAL then load_local(c, v.ref) else v
-}
-
 fn flagged_type(c: *Checker, file: u32, node: u32, type: u32) -> u32 {
     first := c.nmembers
     reserve_members(c, 2)
@@ -5506,16 +5673,18 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: u32) -> u32 {
         value = Operand.{ .type = type, .ref = wrap(c, r, type) }
         overflowed = Operand.{ .type = TYPE_ID_BOOL, .ref = if fits then EXACT_ZERO else EXACT_ONE }
     } else {
-        if wraps and tests {
+        if wraps and tests or tests and is_odd_int(c, type) {
             a = hold(c, node, a)
             b = hold(c, node, b)
         }
         if wraps {
             x := operand_ir(c, held(c, a))
             y := operand_ir(c, held(c, b))
-            value = emit_value(c, IrKind(u32(IrKind.add_wrap) + k), type, x, y)
+            value = Operand.{ .type = type, .ref = REF_VALUE | emit_arith(c, IrKind(u32(IrKind.add_wrap) + k), type, x, y) }
         }
-        if tests {
+        if tests and is_odd_int(c, type) {
+            overflowed = Operand.{ .type = TYPE_ID_BOOL, .ref = REF_VALUE | odd_overflows(c, k, type, a, b) }
+        } else if tests {
             x := operand_ir(c, held(c, a))
             y := operand_ir(c, held(c, b))
             test := check_emit(c, IrKind(u32(IrKind.add_overflows) + k), type, x, y)
@@ -5600,9 +5769,9 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: u32) -> u32 {
     a = check_convert(c, file, a_token, a, TYPE_ID_BOOL)
     kind: IrKind = if c.release_fast then IrKind.assume else IrKind.assert
     if !is_constant(a) {
-        emit(c, kind, 0, value_of(a), 0)
+        emit(c, kind, 0, value_of(a), TRAP_ASSERT)
     } else if exact_sign(&c.exacts, value_of(a)) == 0 {
-        emit(c, kind, 0, ir_const(c, TYPE_ID_BOOL, 0), 0)
+        emit(c, kind, 0, ir_const(c, TYPE_ID_BOOL, 0), TRAP_ASSERT)
     }
     return Operand.{ .type = TYPE_ID_VOID, .ref = 0 }
 }
@@ -5670,6 +5839,9 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
     }
 
     kind := IrKind(u32(IrKind.trailing_zeros) + callee.ref - NAME_TRAILING_ZEROS)
+    if !is_constant(a) and is_odd_int(c, a.type) {
+        return Operand.{ .type = TYPE_ID_I64, .ref = REF_VALUE | odd_count(c, kind, a.type, value_of(a)) }
+    }
     if !is_constant(a) {
         return emit_value(c, kind, TYPE_ID_I64, value_of(a), 0)
     }
@@ -5925,11 +6097,6 @@ fn in_list(c: *Checker, file: u32, node: u32, token: u32) -> Operand {
     }
     c.sp = m - 1
     return result
-}
-
-fn unsigned_sized(c: *Checker, type: u32) -> u32 {
-    size := check_type_size(c, type)
-    return if size == 1 then TYPE_ID_U8 else if size == 2 then TYPE_ID_U16 else if size == 4 then TYPE_ID_U32 else TYPE_ID_U64
 }
 
 fn packs_range(c: *Checker, x: Operand, lo: Operand, hi: Operand) -> bool {
@@ -10622,6 +10789,10 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
 }
 
 @noinline fn resolve_builtin(c: *Checker, file: u32, node: u32, token: u32, id: u32) -> Operand {
+    if id in NAME_INTS..NAME_INTS + NINT_NAMES {
+        k := int_names[id - NAME_INTS]
+        return Operand.{ .type = TYPE_ID_TYPE, .ref = int_type(c, u32(k & 127), k >= 128) }
+    }
     if id in NAME_TARGET_OS..NAME_TARGET_OS + NTARGETS {
         k := id - NAME_TARGET_OS
         c.target_read[k] = true
@@ -10654,7 +10825,7 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
     token := f.nodes.tokens[node]
     id := f.tokens.ids[token]
 
-    if is_builtin_type_name(id) {
+    if is_fixed_type_name(id) {
         return Operand.{ .type = TYPE_ID_TYPE, .ref = u32(builtin_types[id - (NAME_LAST_KEYWORD + 1)]) }
     }
 
@@ -12742,6 +12913,11 @@ fn print_type(out: *Writer, c: *Checker, type: u32) -> void {
 
     t := &c.types
     switch t.kinds[type] {
+        TYPE_INT => {
+            write_byte(out, if t.arg1[type] != 0 then 'i' else 'u')
+            write_u64(out, u64(t.arg0[type]))
+            return
+        }
         TYPE_POINTER => {
             write_byte(out, '*')
             print_type(out, c, t.arg0[type])
@@ -13450,6 +13626,9 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                 print_type(out, c, type)
                 write_byte(out, ' ')
                 print_operand(out, c, fn_, a)
+                if kind == .narrow and b == TRAP_OVERFLOW and c.types.kinds[type] != TYPE_ENUM {
+                    write(out, ", overflow")
+                }
             }
             .check_align => {
                 write_byte(out, ' ')
@@ -13528,6 +13707,9 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
             .drop, .prefetch, .assert, .assume => {
                 write_byte(out, ' ')
                 print_operand(out, c, fn_, a)
+                if kind == .assert and b == TRAP_SHIFT {
+                    write(out, ", shift")
+                }
             }
             .ret => {
                 write_byte(out, ' ')

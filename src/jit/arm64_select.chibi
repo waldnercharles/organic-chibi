@@ -100,6 +100,11 @@ fn normalize(e: *Emit, t: u8, d: u32, n: u32) {
     }
 }
 
+fn extract_op(s: bool, wide: bool, lsb: u32, bits: u32) -> u32 {
+    base: u32 = if wide then (if s then u32(0x93400000) else 0xD3400000) else if s then u32(0x13000000) else 0x53000000
+    return base | lsb << 16 | (lsb + bits - 1) << 10
+}
+
 fn extension(bits: u32, s: bool) -> u32 {
     return (if bits == 8 then u32(0) else if bits == 16 then u32(1) else 2) | (if s then u32(4) else 0)
 }
@@ -1034,8 +1039,10 @@ fn check_member(e: *Emit, d: u32, t: u8, runs: [*]u32) {
 fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
     tt := e.info[to]
     from := operand_info(e, a)
-    to_bits := bits_of(tt)
+    to_bits := exact_width(e.c, to)
     to_signed := is_signed(tt)
+    members := e.c.types.kinds[to] == TYPE_ENUM
+    trap := if members then u8(TRAP_RANGE) else u8(e.ir.bs[e.fn.first + i])
     if jit_is_float(from) {
         ra := fetch(e, a, V30)
         release(e, a)
@@ -1060,17 +1067,23 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
         if to_signed and to_bits >= from_bits {
         } else if to_bits >= from_bits {
             put(&e.as, OP_SUBS_IMM | sf | ra << 5 | ZR)
-            trap_if(e, COND_LT, TRAP_RANGE)
-        } else {
+            trap_if(e, COND_LT, trap)
+        } else if to_bits in .{8, 16, 32} {
             put(&e.as, OP_SUBS_EXT | sf | ra << 16 | extension(to_bits, to_signed) << 13 | ra << 5 | ZR)
-            trap_if(e, COND_NE, TRAP_RANGE)
+            trap_if(e, COND_NE, trap)
+        } else {
+            put(&e.as, extract_op(to_signed, sf != 0, 0, to_bits) | ra << 5 | X17)
+            put(&e.as, OP_SUBS | sf | X17 << 16 | ra << 5 | ZR)
+            trap_if(e, COND_NE, trap)
         }
+    } else if to_bits - u32(to_signed) == 0 {
+        trap_unless_zero(e, ra, sf, trap)
     } else if to_bits - u32(to_signed) < from_bits {
         field: u32 = 0
         mask := logical_imm(~((u64(1) << (to_bits - u32(to_signed))) - 1), sf, &field)
         assert(mask)
         put(&e.as, OP_ANDS_IMM | sf | field | ra << 5 | ZR)
-        trap_if(e, COND_NE, TRAP_RANGE)
+        trap_if(e, COND_NE, trap)
     }
     d := result(e, i, tt)
     if width(tt) != 0 and sf == 0 and is_signed(from) and to_signed {
@@ -1080,7 +1093,7 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
     } else {
         mov(&e.as, width(tt), d, ra)
     }
-    if e.c.types.kinds[to] == TYPE_ENUM {
+    if members {
         check_member(e, d, tt, e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first + i])
     }
 }
@@ -1095,7 +1108,10 @@ fn truncate_to(e: *Emit, i: u32, to: u32, a: u32) {
         release(e, a)
     }
     d := result(e, i, tt)
-    if is_small(tt) {
+    bits := exact_width(e.c, to)
+    if bits != bits_of(tt) {
+        put(&e.as, extract_op(is_signed(tt), bits > 32, 0, bits) | ra << 5 | d)
+    } else if is_small(tt) {
         put(&e.as, extend_op(tt) | ra << 5 | d)
     } else {
         put(&e.as, OP_ORR | width(tt) | ra << 16 | ZR << 5 | d)
@@ -1162,9 +1178,9 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
     mov(&e.as, SF, result(e, i, e.info[type]), ra)
 }
 
-@noinline fn check_assert(e: *Emit, a: u32) {
+@noinline fn check_assert(e: *Emit, a: u32, kind: u8) {
     ra := fetch(e, a, X16)
-    trap_if_zero(e, ra, 0, TRAP_ASSERT)
+    trap_if_zero(e, ra, 0, kind)
     release(e, a)
 }
 

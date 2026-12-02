@@ -44,6 +44,13 @@ ty(const Checker *c, u32 type)
                  c->types.arg0[type] };
 }
 
+static u32
+bytes_of(Ty t)
+{
+    u32 n = (t.bits + 7) / 8;
+    return n <= 1 ? 1 : n <= 2 ? 2 : n <= 4 ? 4 : n <= 8 ? 8 : 16;
+}
+
 static u64
 canon(u64 v, Ty t)
 {
@@ -701,7 +708,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                     }
                     out = from.bits > 64 ? WIDE128(a) : extend(OPERAND(a), from);
                     if (kind == IR_NARROW && !fits_128(out, from.sign, t)) {
-                        fail = TRAP_RANGE;
+                        fail = c->types.kinds[type] == TYPE_ENUM ? TRAP_RANGE : (int)b;
                     }
                     break;
                 }
@@ -808,18 +815,18 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 }
                 u64 raw = 0;
                 const u8 *p = (const u8 *)(uintptr_t)OPERAND(a);
-                memcpy(&raw, p, t.bits / 8);
+                memcpy(&raw, p, bytes_of(t));
                 v = canon(raw, t);
                 if (c->types.kinds[type] == TYPE_SLICE) {
                     memcpy(&second, p + 8, sizeof second);
                 } else if (check_is_flag_optional(c, type)) {
-                    second = p[t.bits / 8];
+                    second = p[bytes_of(t)];
                 }
                 break;
             }
             case IR_STORE_AT: {
                 u64 raw = OPERAND(b);
-                memcpy((void *)(uintptr_t)OPERAND(a), &raw, t.bits / 8);
+                memcpy((void *)(uintptr_t)OPERAND(a), &raw, bytes_of(t));
                 break;
             }
             case IR_STORE_PAIR: {
@@ -827,8 +834,8 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 u64 words[2] = { OPERAND(x[0]), OPERAND(x[1]) };
                 u8 *p = (u8 *)(uintptr_t)OPERAND(a);
                 if (check_is_flag_optional(c, type)) {
-                    memcpy(p, words, t.bits / 8);
-                    p[t.bits / 8] = (u8)words[1];
+                    memcpy(p, words, bytes_of(t));
+                    p[bytes_of(t)] = (u8)words[1];
                     break;
                 }
                 memcpy(p, words, sizeof words);
@@ -973,7 +980,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                          !is_member(ir->extra + fn->first_extra + b, t, canon((u64)w, t)))
                     ) {
                         assert(kind == IR_NARROW);
-                        fail = TRAP_RANGE;
+                        fail = c->types.kinds[type] == TYPE_ENUM ? TRAP_RANGE : (int)b;
                     } else {
                         v = canon((u64)w, t);
                     }
@@ -1005,7 +1012,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                      !is_member(ir->extra + fn->first_extra + b, t, canon(s, t)))
                 ) {
                     assert(kind == IR_NARROW);
-                    fail = TRAP_RANGE;
+                    fail = c->types.kinds[type] == TYPE_ENUM ? TRAP_RANGE : (int)b;
                 } else {
                     v = canon(s, t);
                 }
@@ -1031,7 +1038,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             case IR_ASSERT:
             case IR_ASSUME:
                 if (OPERAND(a) == 0) {
-                    fail = TRAP_ASSERT;
+                    fail = (int)b;
                 }
                 break;
             case IR_CALL: {

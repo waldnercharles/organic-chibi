@@ -401,6 +401,27 @@ fn sign_extend_wide(as: *Assembler, bits: u32, d: u32, n: u32) {
     rr(as, 0, op, 1, d, n, false)
 }
 
+fn extend_bits(as: *Assembler, bits: u32, s: bool, w: u32, d: u32, n: u32) {
+    if bits in .{8, 16, 32} and s and w != 0 {
+        sign_extend_wide(as, bits, d, n)
+        return
+    }
+    if bits in .{8, 16, 32} {
+        extend(as, bits, s, d, n)
+        return
+    }
+    if !s and bits < 32 {
+        mov_rr(as, 0, d, n)
+        alu_imm(as, ALU_AND, 0, d, bitcast(i32, (u32(1) << bits) - 1))
+        return
+    }
+    wide: u32 = if w != 0 or bits > 32 then 1 else 0
+    shift := (if wide != 0 then u32(64) else 32) - bits
+    mov_rr(as, wide, d, n)
+    shift_imm(as, SHIFT_SHL, wide, d, shift)
+    shift_imm(as, if s then SHIFT_SAR else SHIFT_SHR, wide, d, shift)
+}
+
 fn setcc(as: *Assembler, cond: u8, d: u32) {
     rr(as, 0, bitcast(u32, OP_SETCC | i32(cond)), 0, 0, d, byte_reg(d))
     rr(as, 0, OP_MOVZX8, 0, d, d, byte_reg(d))

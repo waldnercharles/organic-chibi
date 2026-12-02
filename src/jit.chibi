@@ -420,13 +420,22 @@ fn type_info(c: *Checker, type: u32) -> u8 {
         return u8(bitcast(u32, (if check_type_size(c, type) == 64 then i32(INFO_VECTOR64) else INFO_VECTOR) | i32(type_info(c, c.types.arg0[type])) & (INFO_SCALE | INFO_SIGNED)) & 255)
     }
     bits := c.types.arg0[type]
-    scale: u8 = if bits == 64 then 3 else if bits == 32 then 2 else if bits == 16 then 1 else 0
     integer := kind in .{TYPE_INT, TYPE_ERROR}
     if integer and bits == 128 {
         return u8(bitcast(u32, INFO_WIDE | (if c.types.arg1[type] != 0 then i32(INFO_SIGNED) else 0)) & 255)
     }
+    width := if integer then u32(check_int_size(bits)) * 8 else bits
+    scale: u8 = if width == 64 then 3 else if width == 32 then 2 else if width == 16 then 1 else 0
     supported := kind in .{TYPE_NONE, TYPE_VOID, TYPE_BOOL} or integer and bits <= 64 or kind in .{TYPE_UINTPTR, TYPE_FLOAT}
-    return u8(bitcast(u32, i32(scale) | (if kind == TYPE_FLOAT then i32(INFO_FLOAT) else 0) | (if supported then i32(0) else INFO_UNSUPPORTED) | (if kind == TYPE_INT and c.types.arg1[type] != 0 then i32(INFO_SIGNED) else 0) | (if integer and bits < 32 then i32(INFO_SMALL) else 0)) & 255)
+    return u8(bitcast(u32, i32(scale) | (if kind == TYPE_FLOAT then i32(INFO_FLOAT) else 0) | (if supported then i32(0) else INFO_UNSUPPORTED) | (if kind == TYPE_INT and c.types.arg1[type] != 0 then i32(INFO_SIGNED) else 0) | (if integer and width < 32 then i32(INFO_SMALL) else 0)) & 255)
+}
+
+fn exact_width(c: *Checker, type_in: u32) -> u32 {
+    type := type_in
+    if c.types.kinds[type] == TYPE_ENUM and c.types.arg1[type] != 0 {
+        type = u32(c.types.arg1[type])
+    }
+    return if c.types.kinds[type] == TYPE_INT then c.types.arg0[type] else u32(check_type_size(c, type)) * 8
 }
 
 fn operand_info(e: *Emit, x: u32) -> u8 {
@@ -1400,7 +1409,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     prefetch_at(e, a)
                 }
                 .assert => {
-                    check_assert(e, a)
+                    check_assert(e, a, u8(b))
                 }
                 .assume => {
                     release(e, a)
