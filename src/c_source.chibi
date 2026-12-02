@@ -3,6 +3,7 @@ import "std/mem"
 
 const NONE := 0xFFFFFFFF
 const BYTES_PER_LINE := 64
+const FORMAT_SLOTS := 1024
 const BLANK_LINES := 8
 
 const SLOT_NAME_UNKNOWN := 0
@@ -39,6 +40,17 @@ struct Source {
     line: u32,
     skip: u32,
     open: bool,
+    formats: [*]FormatSlot,
+    format_ops: [*]u32,
+    nformat_ops: u32,
+    format_ops_cap: u32,
+    nformats: u32,
+}
+
+struct FormatSlot {
+    key: u64,
+    first: u32,
+    count: u32,
 }
 
 const scalar_name_ints: [2][5]string = .[
@@ -409,116 +421,148 @@ fn put_object_type(s: *Source, type: u32) {
     }
 }
 
+fn add_format_op(s: *Source, op: u32) {
+    if s.nformat_ops == s.format_ops_cap {
+        s.format_ops_cap *= 2
+        s.format_ops = bitcast([*]u32, resize(bitcast(?[*]u8, s.format_ops), u64(s.format_ops_cap), sizeof(u32)))
+    }
+    s.format_ops[s.nformat_ops] = op
+    s.nformat_ops += 1
+}
+
+@noinline fn parse_format(s: *Source, format: [*]u8) -> FormatSlot {
+    first := s.nformat_ops
+    k: u32 = 0
+    while format[k] != 0 {
+        if format[k] == '%' {
+            add_format_op(s, u32(format[k + 1]))
+            k += 2
+            continue
+        }
+        start := k
+        while format[k] != 0 and format[k] != '%' {
+            k += 1
+        }
+        assert(k < 4096)
+        add_format_op(s, start << 8 | (k - start) << 20)
+    }
+    s.nformats += 1
+    assert(s.nformats < FORMAT_SLOTS / 2)
+    return FormatSlot.{ .key = bitcast(u64, format), .first = first, .count = s.nformat_ops - first }
+}
+
+fn format_of(s: *Source, format: [*]u8) -> FormatSlot {
+    key := bitcast(u64, format)
+    at := u32(key *% 0x9E3779B97F4A7C15 >> 54)
+    while s.formats[at].key != key {
+        if s.formats[at].key == 0 {
+            s.formats[at] = parse_format(s, format)
+            break
+        }
+        at = (at + 1) & (FORMAT_SLOTS - 1)
+    }
+    return s.formats[at]
+}
+
 fn put_line(s: *Source, format: [*]u8, args: ..u64) {
-    ap: int = undefined
-    ap = 0
+    f := format_of(s, format)
+    ap: int = 0
     start_statement(s)
-    {
-        p := format
-        while p[0] != 0 {
-            next506: {
-                if p[0] != '%' {
-                    n: u64 = 1
-                    while p[n] != 0 and p[n] != '%' {
-                        n += 1
-                    }
-                    write_bytes(s.out, p, n)
-                    p += n - 1
-                    break next506
-                }
-                p += 1
-                sw507: switch i32(p[0]) {
-                    'o' => {
-                        put_operand(s, u32(args[ap]))
-                        ap += 1
-                    }
-                    's' => {
-                        put_slot(s, u32(args[ap]), false)
-                        ap += 1
-                    }
-                    'S' => {
-                        put_slot(s, u32(args[ap]), true)
-                        ap += 1
-                    }
-                    't' => {
-                        write(s.out, value_name(s.c, u32(args[ap])))
-                        ap += 1
-                    }
-                    'u' => {
-                        write_u64(s.out, u32(args[ap]))
-                        ap += 1
-                    }
-                    'U' => {
-                        write_u64(s.out, args[ap])
-                        write(s.out, "u")
-                        ap += 1
-                    }
-                    'D' => {
-                        {
-                            v := bitcast(int, args[ap])
-                            ap += 1
-                            put_signed(s.out, v)
-                            break sw507
-                        }
-                    }
-                    'F' => {
-                        {
-                            v := bitcast(f64, args[ap])
-                            ap += 1
-                            put_hex_float(s.out, v, "")
-                            break sw507
-                        }
-                    }
-                    'k' => {
-                        {
-                            bits := args[ap]
-                            ap += 1
-                            put_constant(s, bits, u32(args[ap]))
-                            ap += 1
-                            break sw507
-                        }
-                    }
-                    'c' => {
-                        write_cstring(s.out, bitcast([*]u8, args[ap]))
-                        ap += 1
-                    }
-                    'n' => {
-                        put_name(s, u32(args[ap]))
-                        ap += 1
-                    }
-                    'O' => {
-                        put_object_type(s, u32(args[ap]))
-                        ap += 1
-                    }
-                    'e' => {
-                        put_c_name(s, u32(args[ap]))
-                        ap += 1
-                    }
-                    'T' => {
-                        write(s.out, "chibi_trap(")
-                        write_int(s.out, bitcast(i32, u32(args[ap])))
-                        write(s.out, ")")
-                        ap += 1
-                    }
-                    'L' => {
-                        {
-                            at := u32(args[ap])
-                            ap += 1
-                            s.labels[at] = 1
-                            write(s.out, "L")
-                            write_u64(s.out, at)
-                            break sw507
-                        }
-                    }
-                    '%' => {
-                        write_byte(s.out, '%')
-                    }
-                    _ => {
-                        assert(false)
-                    }
+    for k in f.first..f.first + f.count {
+        op := s.format_ops[k]
+        if op & 255 == 0 {
+            write_bytes(s.out, format + (op >> 8 & 4095), u64(op >> 20))
+            continue
+        }
+        sw507: switch i32(op & 255) {
+            'o' => {
+                put_operand(s, u32(args[ap]))
+                ap += 1
+            }
+            's' => {
+                put_slot(s, u32(args[ap]), false)
+                ap += 1
+            }
+            'S' => {
+                put_slot(s, u32(args[ap]), true)
+                ap += 1
+            }
+            't' => {
+                write(s.out, value_name(s.c, u32(args[ap])))
+                ap += 1
+            }
+            'u' => {
+                write_u64(s.out, u32(args[ap]))
+                ap += 1
+            }
+            'U' => {
+                write_u64(s.out, args[ap])
+                write(s.out, "u")
+                ap += 1
+            }
+            'D' => {
+                {
+                    v := bitcast(int, args[ap])
+                    ap += 1
+                    put_signed(s.out, v)
+                    break sw507
                 }
             }
-            p += 1
+            'F' => {
+                {
+                    v := bitcast(f64, args[ap])
+                    ap += 1
+                    put_hex_float(s.out, v, "")
+                    break sw507
+                }
+            }
+            'k' => {
+                {
+                    bits := args[ap]
+                    ap += 1
+                    put_constant(s, bits, u32(args[ap]))
+                    ap += 1
+                    break sw507
+                }
+            }
+            'c' => {
+                write_cstring(s.out, bitcast([*]u8, args[ap]))
+                ap += 1
+            }
+            'n' => {
+                put_name(s, u32(args[ap]))
+                ap += 1
+            }
+            'O' => {
+                put_object_type(s, u32(args[ap]))
+                ap += 1
+            }
+            'e' => {
+                put_c_name(s, u32(args[ap]))
+                ap += 1
+            }
+            'T' => {
+                write(s.out, "chibi_trap(")
+                write_int(s.out, bitcast(i32, u32(args[ap])))
+                write(s.out, ")")
+                ap += 1
+            }
+            'L' => {
+                {
+                    at := u32(args[ap])
+                    ap += 1
+                    s.labels[at] = 1
+                    write(s.out, "L")
+                    write_u64(s.out, at)
+                    break sw507
+                }
+            }
+            '%' => {
+                write_byte(s.out, '%')
+            }
+            _ => {
+                assert(false)
+            }
         }
     }
     end_statement(s)
@@ -1808,6 +1852,9 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         .name_marks = name_marks,
         .name_counts = name_counts,
         .name_kinds = name_kinds,
+        .formats = bitcast([*]FormatSlot, calloc(FORMAT_SLOTS, sizeof(FormatSlot))!!),
+        .format_ops = bitcast([*]u32, malloc(1024 * sizeof(u32))!!),
+        .format_ops_cap = 1024,
     }
 
     put_target_guards(out, c)
@@ -1875,6 +1922,8 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
     free(bitcast(?[*]u8, done))
     free(bitcast(?[*]u8, labels))
     free(bitcast(?[*]u8, name_kinds))
+    free(bitcast(?[*]u8, s.formats))
+    free(bitcast(?[*]u8, s.format_ops))
     free(bitcast(?[*]u8, name_counts))
     free(bitcast(?[*]u8, name_marks))
     free(bitcast(?[*]u8, slot_names))
