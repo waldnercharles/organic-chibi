@@ -7049,6 +7049,10 @@ fn slice_pair(c: *Checker, o: Operand) -> Pair {
     report(c, file, token, diag, type, 0)
 }
 
+fn is_open_enum(c: *Checker, type: u32) -> bool {
+    return c.types.kinds[type] == TYPE_ENUM and c.decls.flags[c.types.arg0[type]].open
+}
+
 @noinline fn index_place(c: *Checker, file: u32, token: u32, base: Operand, index_in: Operand, index_token: u32, next: NodeKind) -> Operand {
     index := index_in
     if base.type == TYPE_ID_NONE or index.type == TYPE_ID_NONE {
@@ -7093,6 +7097,8 @@ fn slice_pair(c: *Checker, o: Operand) -> Pair {
             return poison
         }
         index = from_enum(c, file, index_token, index, scalar_type(c, index_enum))
+    } else if (many or is_slice(c, type)) and !is_place(index) and is_open_enum(c, index.type) {
+        index = Operand.{ .type = scalar_type(c, index.type), .ref = index.ref }
     }
     if !check_index(c, file, index_token, index) {
         return poison

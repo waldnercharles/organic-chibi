@@ -7334,6 +7334,24 @@ const char PACKED_STRUCTS[] =
     "    return int(bitcast(u32, w)) + int(bitcast(u16, o)) * 10000000000\n"
     "}\n";
 
+const char OPEN_INDEX[] =
+    "enum OiId: u32 { none, first, second, _ }\n"
+    "enum OiSmall: u8 { zero, _ }\n"
+    "\n"
+    "fn oi0(a: int, b: int) -> int {\n"
+    "    table: [6]int = .[3, 5, 7, 11, 13, 17]\n"
+    "    s := table[0..]\n"
+    "    p := s.ptr\n"
+    "    id := OiId(u32(a & 3))\n"
+    "    small := OiSmall(u8(b & 3))\n"
+    "    return s[id] + p[OiId.second] * 100 + p[small] * 10000 + s[OiId(u32(b & 1) + 4)] * 1000000\n"
+    "}\n"
+    "fn oi1(a: int, b: int) -> int {\n"
+    "    table: [4]int = .[1, 2, 3, 4]\n"
+    "    s := table[0..]\n"
+    "    return s[OiId(u32(a & 0xFFFF))] + b\n"
+    "}\n";
+
 const char WIDE_ERRORS[] =
     "struct EwBox { e: ErWide, n: int }\n"
     "\n"
@@ -7456,6 +7474,7 @@ const char *const BACKEND_PROGRAMS[] = {
     MEMBERSHIP,
     ODD_WIDTHS,
     PACKED_STRUCTS,
+    OPEN_INDEX,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];

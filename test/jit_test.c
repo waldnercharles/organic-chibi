@@ -6651,6 +6651,34 @@ TEST_CASE(packed_structs)
     return true;
 }
 
+static const char *const OPEN_INDEX_FUNCTIONS[] = { "oi0", "oi1" };
+
+static const CallCase OPEN_INDEX_CASES[] = {
+    { "oi0", 1, 2, 13070705, 0 },
+    { "oi0", 3, 1, 17050711, 0 },
+    { "oi1", 2, 5, 8, 0 },
+    { "oi1", 9, 0, 0, TRAP_BOUNDS },
+};
+
+TEST_CASE(open_index)
+{
+    Program p;
+    REQUIRE(build(&p, OPEN_INDEX));
+    catch_traps();
+    for (size_t i = 0; i < sizeof OPEN_INDEX_CASES / sizeof OPEN_INDEX_CASES[0]; i++) {
+        const CallCase t = OPEN_INDEX_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, OPEN_INDEX_FUNCTIONS, sizeof OPEN_INDEX_FUNCTIONS / sizeof OPEN_INDEX_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -7471,6 +7499,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(membership);
     RUN_TEST_CASE(odd_widths);
     RUN_TEST_CASE(packed_structs);
+    RUN_TEST_CASE(open_index);
 }
 
 #else

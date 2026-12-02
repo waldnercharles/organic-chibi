@@ -4717,6 +4717,16 @@ static const Case ERRORS[] = {
       "struct Mixed: u16 { a: u8, p: *int, s: Big }\n"
       "struct Ok: u8 { m: Mode, x: u6 }\n"
       "fn f(o: Ok) -> u8\n" },
+    { "enum Color: u8 { red, green }\n"
+      "enum Id: u32 { none, _ }\n"
+      "fn f(p: [*]int, a: [4]int, c: Color, id: Id) -> int {\n"
+      "    return p[c] + a[id] + p[id]\n"
+      "}\n",
+      "a:4:14: an index must be an integer, found `Color`\n"
+      "a:4:21: an index must be an integer, found `Id`\n"
+      "enum Color: u8 { red = 0, green = 1 }\n"
+      "enum Id: u32 { none = 0, _ }\n"
+      "fn f(p: [*]int, a: [4]int, c: Color, id: Id) -> int\n" },
     { "struct Point { x: int, y: int }\n"
       "struct Bad: u8 { p: Point, b: bool }\n"
       "fn f(q: Point) -> u8 {\n"
