@@ -23,7 +23,7 @@ const NO_SLOT := 0xFFFFFFFF
 const DATA_ROOT := 0xFFFFFFFE
 
 struct IrSlot {
-    name: u32,
+    name: NameId,
     type: TypeId,
     node: u32,
     weight: u32,

@@ -419,7 +419,7 @@ fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
     b.at[at] = u8((b.count - u64(at) - 1) & 255)
 }
 
-fn put_string(b: *Bytes, c: *Checker, st: *Strings, name: u32) {
+fn put_string(b: *Bytes, c: *Checker, st: *Strings, name: NameId) {
     if st.at[name] == 0 {
         n := names_get(c.names, name)
         st.at[name] = u32(st.text.count)
@@ -449,7 +449,7 @@ fn write_vars(b: *Bytes, s: *Symfile, c: *Checker, d: *TypeDies, st: *Strings, d
         name := slots[k].name
         node := slots[k].node
         second := k > 0 and name == slots[k - 1].name and node == slots[k - 1].node
-        if name == 0 or second {
+        if name == .none or second {
             continue
         }
 

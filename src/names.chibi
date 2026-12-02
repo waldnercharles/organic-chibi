@@ -5,7 +5,7 @@ struct NameSlot {
     k1: u64,
     hash: u64,
     len: u32,
-    id: u32,
+    id: NameId,
 }
 
 struct Name {
@@ -23,7 +23,7 @@ struct Names {
     arena: *Arena,
 }
 
-export fn names_get(t: *Names, id: u32) -> Name {
+export fn names_get(t: *Names, id: NameId) -> Name {
     return t.names[id]
 }
 
@@ -45,13 +45,13 @@ export fn names_hash(s: [*]u8, len: u32, k0: u64, k1: u64) -> u64 {
     return names_hash_short(k0, k1)
 }
 
-fn names_intern_hashed(t: *Names, s: [*]u8, len: u32, k0: u64, k1: u64, h: u64) -> u32 {
+fn names_intern_hashed(t: *Names, s: [*]u8, len: u32, k0: u64, k1: u64, h: u64) -> NameId {
     home := u32(h & 0xFFFFFFFF) & t.mask
     {
         i := home
         while true {
             slot := &t.slots[i]
-            if slot.id == 0 {
+            if slot.id == .none {
                 return names_insert(t, i, s, len, k0, k1, h)
             }
             if slot.k0 == k0 and slot.k1 == k1 and slot.len == len and (len <= 16 or t.names[slot.id].text[16:len - 16] == s[16:len - 16]) {
@@ -66,7 +66,7 @@ fn names_intern_hashed(t: *Names, s: [*]u8, len: u32, k0: u64, k1: u64, h: u64) 
     }
 }
 
-export fn names_intern(t: *Names, s: [*]u8, len: u32) -> u32 {
+export fn names_intern(t: *Names, s: [*]u8, len: u32) -> NameId {
     buf: [16]u8 = .[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     head := if len < 16 then len else 16
     buf[0:head] = s[0:head]
@@ -130,7 +130,7 @@ fn names_grow(t: *Names) {
     for id in u32(1)..t.count {
         s := t.slots[t.names[id].slot]
         j := u32(s.hash & 0xFFFFFFFF) & mask
-        while slots[j].id != 0 {
+        while slots[j].id != .none {
             j = (j + 1) & mask
         }
         slots[j] = s
@@ -141,12 +141,12 @@ fn names_grow(t: *Names) {
     t.mask = mask
 }
 
-export fn names_insert(t: *Names, slot_in: u32, s: [*]u8, len: u32, k0: u64, k1: u64, hash: u64) -> u32 {
+export fn names_insert(t: *Names, slot_in: u32, s: [*]u8, len: u32, k0: u64, k1: u64, hash: u64) -> NameId {
     slot := slot_in
     if u64(t.count) * 2 > u64(t.mask) + 1 {
         names_grow(t)
         slot = u32(hash & 0xFFFFFFFF) & t.mask
-        while t.slots[slot].id != 0 {
+        while t.slots[slot].id != .none {
             slot = (slot + 1) & t.mask
         }
     }
@@ -158,7 +158,7 @@ export fn names_insert(t: *Names, slot_in: u32, s: [*]u8, len: u32, k0: u64, k1:
         t.cap *= 2
     }
 
-    id := t.count
+    id := NameId(t.count)
     t.count += 1
     t.names[id] = Name.{ .text = s, .len = len, .slot = slot }
     t.slots[slot] = NameSlot.{ .k0 = k0, .k1 = k1, .hash = hash, .len = len, .id = id }

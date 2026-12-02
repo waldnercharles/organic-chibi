@@ -1825,7 +1825,7 @@ fn name_starts_with(n: Name, prefix: string) -> bool {
     return n.len >= prefix.len and n.text[0:prefix.len] == prefix
 }
 
-fn slot_name_kind(s: *Source, id: u32) -> u8 {
+fn slot_name_kind(s: *Source, id: NameId) -> u8 {
     n := names_get(s.c.names, id)
     first := n.text[0]
     if i32(first) | 32 < 'a' or i32(first) | 32 > 'z' {
@@ -1861,7 +1861,7 @@ fn name_slots(s: *Source) {
     for k in 0..fn_.nslots {
         name := slots[k].name
         second := k > 0 and name == slots[k - 1].name and slots[k].node == slots[k - 1].node
-        if name == 0 or second {
+        if name == .none or second {
             s.slot_names[k] = 0
             continue
         }
@@ -1945,10 +1945,10 @@ fn put_function(s: *Source, fn_: *IrFunc) {
 fn put_target_guards(out: *Writer, c: *Checker) {
     for k in u32(0)..NTARGETS {
         if c.target_read[k] {
-            name := names_get(c.names, NAME_TARGET_OS + k)
+            name := names_get(c.names, NameId(u32(NameId.target_os) + k))
             value := names_get(c.names, c.target[k])
             write(out, "\n#ifndef ")
-            write_cstring(out, put_target_guards_macros[c.target[k] - NAME_LINUX])
+            write_cstring(out, put_target_guards_macros[u32(c.target[k]) - u32(NameId.linux)])
             write(out, "\n")
             write(out, "#error \"chibi wrote this C for ")
             write_bytes(out, name.text, u64(name.len))

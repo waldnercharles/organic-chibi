@@ -209,7 +209,7 @@ fn parse_indices(p: *Parser) -> i32 {
 
 fn names_error_set(p: *Parser, period: i32) -> bool {
     last := p.count - 1
-    return p.out.kinds[last] == .name and p.out.tokens[last] == bitcast(u32, period - 1) and p.tokens.ids[period - 1] == NAME_ERROR
+    return p.out.kinds[last] == .name and p.out.tokens[last] == bitcast(u32, period - 1) and NameId(p.tokens.ids[period - 1]) == .error
 }
 
 @noinline fn parse_error_set(p: *Parser) {
@@ -1784,8 +1784,8 @@ fn parse_enum(p: *Parser) {
 
 @noinline fn parse_attribute(p: *Parser) -> void {
     at := p.pos
-    name := if p.tokens.kinds[at + 1] == .ident then p.tokens.ids[at + 1] else 0
-    if !(name in .{NAME_INLINE, NAME_NOINLINE, NAME_COLD}) {
+    name := if p.tokens.kinds[at + 1] == .ident then NameId(p.tokens.ids[at + 1]) else .none
+    if !(name in .{.inline, .noinline, .cold}) {
         p.pos += 1
         parser_fail(p, "expected `@inline`, `@noinline` or `@cold`")
         return
@@ -1801,7 +1801,7 @@ fn parse_enum(p: *Parser) {
 
     p.pos += 2
     parse_statement(p)
-    mark: NodeKind = if name == NAME_INLINE then NodeKind.inline else if name == NAME_NOINLINE then NodeKind.noinline else NodeKind.cold
+    mark: NodeKind = if name == .inline then NodeKind.inline else if name == .noinline then NodeKind.noinline else NodeKind.cold
     parser_emit(p, mark, at)
 }
 

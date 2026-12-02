@@ -164,7 +164,7 @@ export fn lexer_init(lx: *Lexer, arena: *Arena, total_source_bytes: u64) {
     for i in u32(0)..NFIXED_NAMES {
         name := lexer_fixed_names[i]
         id := names_intern(&lx.names, name, u32(strlen(name)))
-        assert(id == i + 1)
+        assert(u32(id) == i + 1)
     }
 }
 
@@ -692,7 +692,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
     return u32(close!! + 1 - src)
 }
 
-@noinline fn intern_cold(names: *Names, s: [*]u8, len: u32, k0: u64, k1: u64) -> u32 {
+@noinline fn intern_cold(names: *Names, s: [*]u8, len: u32, k0: u64, k1: u64) -> NameId {
     return names_intern_hashed(names, s, len, k0, k1, names_hash(s, len, k0, k1))
 }
 
@@ -733,9 +733,9 @@ fn past_runs(run: u64, first: u64) -> u64 {
         slot := &slots[u32(names_hash_short(k0, k1) & 0xFFFFFFFF) & mask]
         id: u32 = undefined
         if slot.k0 ^ k0 | (slot.k1 ^ k1) | u64(slot.len ^ len) == 0 and len <= 16 {
-            id = slot.id
+            id = u32(slot.id)
         } else {
-            id = intern_cold(names, s, len, k0, k1)
+            id = u32(intern_cold(names, s, len, k0, k1))
             slots = names.slots
             mask = names.mask
         }
