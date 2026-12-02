@@ -38,21 +38,25 @@ const DECL_UNION := 4
 const DECL_FN := 5
 const DECL_VAR := 6
 
-const DECL_PUB := 1
-const DECL_EXPORT := 2
-const DECL_CYCLE := 4
-const DECL_GENERAL_CALL := 8
-const DECL_STORED := 16
-const DECL_DEFAULTS := 32
-const DECL_NO_ZERO := 64
-const DECL_ZEROED := 128
-const DECL_INLINE := 256
-const DECL_NOINLINE := 512
-const DECL_TUPLE := 1024
-const DECL_RESULTS := 2048
-const DECL_COLD := 4096
-const DECL_OPEN := 8192
-const DECL_UNDEFINED := 16384
+struct DeclFlags: u16 {
+    public: bool,
+    exported: bool,
+    cycle: bool,
+    general_call: bool,
+    stored: bool,
+    defaults: bool,
+    no_zero: bool,
+    zeroed: bool,
+    inline_always: bool,
+    inline_never: bool,
+    tuple: bool,
+    results: bool,
+    cold: bool,
+    open: bool,
+    keeps_undefined: bool,
+    unused: bool,
+}
+
 const UNDEFINED_SKIP := 64
 
 const NO_BODY := 0xFFFFFFFF
@@ -77,10 +81,13 @@ const TARGET_ARCH_HOST := if target_arch == .arm64 then NAME_ARM64 else NAME_X86
 const MEMBER_NONE := 0xFFFFFFFE
 const MEMBER_UNDEFINED := 0xFFFFFFFF
 
-const REGS_COUNT := 7
-const REGS_FLOAT := 8
-const REGS_DOUBLE := 16
-const REGS_POINTER := 32
+struct Regs: u8 {
+    count: u3,
+    float: bool,
+    double: bool,
+    pointer: bool,
+    unused: u2,
+}
 
 const FIRST_INT_ARG := 1
 const PLACE_APPLE := 1
@@ -356,7 +363,7 @@ struct Body {
 struct Decls {
     names: [*]u32 = undefined,
     kinds: [*]u8 = undefined,
-    flags: [*]u16 = undefined,
+    flags: [*]DeclFlags = undefined,
     phases: [*]u8 = undefined,
     busy: [*]u8 = undefined,
     files: [*]u32 = undefined,
@@ -848,7 +855,7 @@ fn report_cycle(c: *Checker, decl: u32) {
         }
     }
     for i in k..c.nclaims {
-        if d.flags[c.claims[i]] & DECL_CYCLE != 0 {
+        if d.flags[c.claims[i]].cycle {
             return
         }
     }
@@ -870,7 +877,7 @@ fn report_cycle(c: *Checker, decl: u32) {
     }
 
     for i in k..c.nclaims {
-        d.flags[c.claims[i]] |= u16(DECL_CYCLE)
+        d.flags[c.claims[i]].cycle = true
     }
 }
 
@@ -973,7 +980,7 @@ fn is_packed(c: *Checker, type: u32) -> bool {
 }
 
 fn is_tuple(c: *Checker, type: u32) -> bool {
-    return is_struct(c, type) and c.decls.flags[c.types.arg0[type]] & DECL_TUPLE != 0
+    return is_struct(c, type) and c.decls.flags[c.types.arg0[type]].tuple
 }
 
 fn check_is_vector(c: *Checker, type: u32) -> bool {
@@ -1008,7 +1015,7 @@ fn is_aggregate(c: *Checker, type: u32) -> bool {
         type = c.types.arg0[type]
     }
     if is_struct(c, type) {
-        return c.decls.flags[c.types.arg0[type]] & DECL_STORED != 0
+        return c.decls.flags[c.types.arg0[type]].stored
     }
     return is_scalar(c, type) and !is_untyped(type) or is_value_optional(c, type)
 }
@@ -1152,25 +1159,25 @@ fn all_floats(c: *Checker, type_in: u32, base: *u32) -> bool {
     return true
 }
 
-export fn check_struct_regs(c: *Checker, type: u32) -> u32 {
+export fn check_struct_regs(c: *Checker, type: u32) -> Regs {
     size := check_type_size(c, type)
     if size == 0 {
-        return 0
+        return Regs.{}
     }
 
     base: u32 = TYPE_ID_NONE
     if size <= 32 and all_floats(c, type, &base) and base != TYPE_ID_NONE {
         m := check_type_size(c, base)
         if size / m <= 4 {
-            return u32(size / m) | REGS_FLOAT | (if m == 8 then u32(REGS_DOUBLE) else 0)
+            return Regs.{ .count = u3(size / m), .float = true, .double = m == 8 }
         }
     }
-    return if size <= 16 then u32(size + 7) / 8 else 1 | REGS_POINTER
+    return if size <= 16 then Regs.{ .count = u3((size + 7) / 8) } else Regs.{ .count = 1, .pointer = true }
 }
 
-export fn check_place_arg(at: *ArgCursor, regs: u32, size: u32, align: u32, how: u32) -> u32 {
-    n := regs & REGS_COUNT
-    next := if regs & REGS_FLOAT != 0 then &at.floats else &at.ints
+export fn check_place_arg(at: *ArgCursor, regs: Regs, size: u32, align: u32, how: u32) -> u32 {
+    n := u32(regs.count)
+    next := if regs.float then &at.floats else &at.ints
     if how != PLACE_APPLE | PLACE_VARIADIC {
         if next.* + n <= 8 {
             r := next.*
@@ -1193,7 +1200,7 @@ export fn check_place_arg(at: *ArgCursor, regs: u32, size: u32, align: u32, how:
     if !is_storable(c, type) {
         return false
     }
-    return is_slice(c, type) or is_nilable(c, type) or is_value_optional(c, type) or is_aggregate(c, type) and check_struct_regs(c, type) != 0
+    return is_slice(c, type) or is_nilable(c, type) or is_value_optional(c, type) or is_aggregate(c, type) and check_struct_regs(c, type).count != 0
 }
 
 @inline fn is_passed(c: *Checker, type: u32) -> bool {
@@ -2803,7 +2810,7 @@ fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, width: u32) -> Operand {
     if backing == 0 {
         return poison
     }
-    if c.decls.flags[c.types.arg0[to]] & DECL_OPEN != 0 {
+    if c.decls.flags[c.types.arg0[to]].open {
         r := cast(c, file, token, o, backing)
         if r.type == TYPE_ID_NONE {
             return poison
@@ -2852,7 +2859,7 @@ fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, width: u32) -> Operand {
     }
 
     backing := u32(c.types.arg1[o.type])
-    if c.decls.flags[c.types.arg0[o.type]] & DECL_OPEN != 0 {
+    if c.decls.flags[c.types.arg0[o.type]].open {
         return cast(c, file, token, emit_value(c, .convert, backing, value_of(o), 0), to)
     }
     list := c.decls.values[c.types.arg0[o.type]]
@@ -4336,10 +4343,10 @@ fn has_zero(c: *Checker, type_in: u32) -> bool {
             return false
         }
         TYPE_ENUM => {
-            return c.decls.flags[c.types.arg0[type]] & DECL_OPEN != 0 or enum_has(c, type, order_key(c, type, 0))
+            return c.decls.flags[c.types.arg0[type]].open or enum_has(c, type, order_key(c, type, 0))
         }
         TYPE_STRUCT => {
-            return c.decls.flags[c.types.arg0[type]] & DECL_NO_ZERO == 0
+            return !c.decls.flags[c.types.arg0[type]].no_zero
         }
         _ => {
             return true
@@ -4352,7 +4359,7 @@ fn has_defaults(c: *Checker, type_in: u32) -> bool {
     while is_array(c, type) {
         type = c.types.arg0[type]
     }
-    return is_struct(c, type) and c.decls.flags[c.types.arg0[type]] & DECL_DEFAULTS != 0
+    return is_struct(c, type) and c.decls.flags[c.types.arg0[type]].defaults
 }
 
 fn sets_default(c: *Checker, m: Member) -> bool {
@@ -4360,7 +4367,7 @@ fn sets_default(c: *Checker, m: Member) -> bool {
 }
 
 fn keeps_undefined(c: *Checker, type: u32) -> bool {
-    return is_struct(c, type) and c.decls.flags[c.types.arg0[type]] & DECL_UNDEFINED != 0
+    return is_struct(c, type) and c.decls.flags[c.types.arg0[type]].keeps_undefined
 }
 
 fn skips_zero(c: *Checker, m: Member) -> bool {
@@ -4381,15 +4388,16 @@ fn lay_out_struct(c: *Checker, decl: u32) {
     layout := reserve_list(c, 1 + 2 * (end - first))
     size: u64 = 0
     align: u32 = 1
-    flags: u16 = DECL_STORED
+    stored := true
+    defaults := false
+    no_zero := false
+    undefined_ := false
     for i in first..end {
         m := c.members[i]
-        if !has_layout(c, m.type) {
-            flags &= u16(65519)
-        }
-        flags |= if sets_default(c, m) then u16(DECL_DEFAULTS) else 0
-        flags |= if m.value == MEMBER_NONE and !has_zero(c, m.type) then u16(DECL_NO_ZERO) else 0
-        flags |= if skips_zero(c, m) then u16(DECL_UNDEFINED) else 0
+        stored = stored and has_layout(c, m.type)
+        defaults = defaults or sets_default(c, m)
+        no_zero = no_zero or m.value == MEMBER_NONE and !has_zero(c, m.type)
+        undefined_ = undefined_ or skips_zero(c, m)
 
         a := check_type_align(c, m.type)
         a = if a != 0 then a else 1
@@ -4406,7 +4414,11 @@ fn lay_out_struct(c: *Checker, decl: u32) {
     c.types.arg1[c.decls.types[decl]] = size
     c.lists[layout + 1] = align
     c.decls.values[decl] = layout
-    c.decls.flags[decl] |= flags
+    f := &c.decls.flags[decl]
+    f.stored = f.stored or stored
+    f.defaults = f.defaults or defaults
+    f.no_zero = f.no_zero or no_zero
+    f.keeps_undefined = f.keeps_undefined or undefined_
 }
 
 fn close_struct(c: *Checker, decl: u32, file: u32) {
@@ -4549,7 +4561,7 @@ fn close_enum(c: *Checker, decl: u32, file: u32) {
     c.decls.members[decl] = first
     c.decls.member_counts[decl] = c.nmembers - first
     if open {
-        c.decls.flags[decl] |= u16(DECL_OPEN)
+        c.decls.flags[decl].open = true
     }
     c.nscratch = c.stack[m].ref
     c.sp = m
@@ -4639,7 +4651,7 @@ fn resize_zeroed(p: [*]u8, old: u32, cap: u32, size: u64) -> [*]u8 {
     cap := 2 * old
     d.names = bitcast([*]u32, resize_zeroed(bitcast([*]u8, d.names), old, cap, sizeof(u32)))
     d.kinds = resize_zeroed(d.kinds, old, cap, sizeof(u8))
-    d.flags = bitcast([*]u16, resize_zeroed(bitcast([*]u8, d.flags), old, cap, sizeof(u16)))
+    d.flags = bitcast([*]DeclFlags, resize_zeroed(bitcast([*]u8, d.flags), old, cap, sizeof(DeclFlags)))
     d.phases = resize_zeroed(d.phases, old, cap, sizeof(u8))
     d.busy = resize_zeroed(d.busy, old, cap, sizeof(u8))
     d.files = bitcast([*]u32, resize_zeroed(bitcast([*]u8, d.files), old, cap, sizeof(u32)))
@@ -4709,7 +4721,7 @@ fn add_tuple(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> u32 {
     decl := d.count
     d.count += 1
     d.kinds[decl] = DECL_STRUCT
-    d.flags[decl] = DECL_TUPLE
+    d.flags[decl] = DeclFlags.{ .tuple = true }
     d.files[decl] = file
     d.roots[decl] = node
     d.members[decl] = first
@@ -4748,7 +4760,7 @@ fn tuple_type(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> u32 {
     m := list_start(c, .tuple_start)
     n := c.sp - m - 1
     if c.files[file].nodes.kinds[node] == .results {
-        c.decls.flags[c.body.decl] |= u16(DECL_RESULTS)
+        c.decls.flags[c.body.decl].results = true
         if n == 1 {
             c.sp = m
             return type_operand(c, file, c.stack_tokens[m + 1], c.stack[m + 1])
@@ -5152,11 +5164,11 @@ fn may_change(c: *Checker, o: Operand) -> bool {
             type = c.types.arg0[type]
         }
         wide := check_is_int128(type)
-        regs: u32 = if is_slice(c, type) then 2 else if is_aggregate(c, type) then check_struct_regs(c, type) else if check_is_float(c, type) or wide then 9 else 1
-        size := if regs & REGS_POINTER != 0 then 8 else u32(check_type_size(c, type))
+        regs := if is_slice(c, type) then Regs.{ .count = 2 } else if is_aggregate(c, type) then check_struct_regs(c, type) else Regs.{ .count = 1, .float = check_is_float(c, type) or wide }
+        size := if regs.pointer then 8 else u32(check_type_size(c, type))
         _ = check_place_arg(&at, regs, size, if wide then 16 else 8, 0)
         if flagged {
-            _ = check_place_arg(&at, 1, 1, 8, 0)
+            _ = check_place_arg(&at, Regs.{ .count = 1 }, 1, 8, 0)
         }
     }
 
@@ -5270,7 +5282,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: u32) 
                 v = Operand.{ .type = OPERAND_LOCAL, .ref = copy }
             }
             regs := check_struct_regs(c, type)
-            root := if regs & REGS_POINTER != 0 then copy_root(c, v, type, &copies, to_c) else 0
+            root := if regs.pointer then copy_root(c, v, type, &copies, to_c) else 0
             size := check_type_size(c, type)
             more_words += u32(size > 8 and size <= 16)
             if size > 16 {
@@ -5279,7 +5291,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: u32) 
             address := place_address(c, v)
             code.extra[w] = check_emit(c, .load_at, type, address, root)
             w += 1
-            used[int(regs & REGS_FLOAT != 0)] += regs & REGS_COUNT
+            used[int(regs.float)] += u32(regs.count)
         } else {
             code.extra[w] = operand_ir(c, v)
             w += 1
@@ -5372,7 +5384,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: u32) 
         nargs = n
     }
     defaults: u32 = 0
-    if d.flags[decl] & DECL_DEFAULTS != 0 {
+    if d.flags[decl].defaults {
         while defaults < n and c.members[d.members[decl] + n - 1 - defaults].value < MEMBER_NONE {
             defaults += 1
         }
@@ -5385,7 +5397,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: u32) 
             return poison
         }
     }
-    if d.flags[decl] & DECL_GENERAL_CALL != 0 {
+    if d.flags[decl].general_call {
         return call_general(c, file, node, token, decl, first_arg, nargs)
     }
 
@@ -5805,7 +5817,7 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: u32) -> u32 {
         while is_array(c, base) {
             base = c.types.arg0[base]
         }
-        if !is_struct(c, base) or c.decls.flags[c.types.arg0[base]] & DECL_CYCLE == 0 {
+        if !is_struct(c, base) or !c.decls.flags[c.types.arg0[base]].cycle {
             report(c, file, token, .unsupported, 0, 0)
         }
         return poison
@@ -8219,7 +8231,7 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
     zeroed := false
     if ok and items < count {
         zero_local(c, node, slot, type)
-        if c.decls.flags[decl] & DECL_DEFAULTS != 0 {
+        if c.decls.flags[decl].defaults {
             fill_defaults(c, node, slot, false, type)
         }
         zeroed = true
@@ -8696,7 +8708,7 @@ fn result_value(c: *Checker, file: u32, node: u32) -> Operand {
 }
 
 @noinline fn named_results(c: *Checker, file: u32, token: u32, ret: u32) -> Operand {
-    if c.decls.flags[c.body.decl] & DECL_RESULTS == 0 {
+    if !c.decls.flags[c.body.decl].results {
         if c.body.decl == c.entry {
             return Operand.{ .type = TYPE_ID_I32, .ref = exact_int(&c.exacts, 0) }
         }
@@ -9795,7 +9807,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
         return
     }
     if c.types.kinds[type] == TYPE_ENUM {
-        if c.decls.flags[c.types.arg0[type]] & DECL_OPEN != 0 {
+        if c.decls.flags[c.types.arg0[type]].open {
             report(c, file, s.token, .open_switch, 0, type)
             return
         }
@@ -11832,10 +11844,10 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
 fn finish_signature(c: *Checker, decl: u32) {
     file := c.decls.files[decl]
     external := c.decls.bodies[decl] == NO_BODY
-    exported := c.decls.flags[decl] & DECL_EXPORT != 0
+    exported := c.decls.flags[decl].exported
     not_c: DiagnosticKind = if external then DiagnosticKind.not_c else DiagnosticKind.not_c_export
     m := list_start(c, .fn_start)
-    ret: u32 = if i32(c.decls.flags[decl]) & (DECL_PUB | DECL_EXPORT) != 0 or external then TYPE_ID_VOID else TYPE_ID_INFERRED
+    ret: u32 = if c.decls.flags[decl].public or c.decls.flags[decl].exported or external then TYPE_ID_VOID else TYPE_ID_INFERRED
     end := c.sp
     if end > m + 1 and c.stack[end - 1].type == OPERAND_RETURN {
         end -= 1
@@ -11872,8 +11884,8 @@ fn finish_signature(c: *Checker, decl: u32) {
 
     flags := (if external then u64(FN_C_CALL) else 0) | (if variadic then u64(FN_VARIADIC) else 0) | (if rest then u64(FN_REST) else 0)
     c.decls.types[decl] = fn_type(c, list, u64(ret) | flags)
-    c.decls.flags[decl] |= if general then u16(DECL_GENERAL_CALL) else 0
-    c.decls.flags[decl] |= if defaults then u16(DECL_DEFAULTS) else 0
+    c.decls.flags[decl].general_call = c.decls.flags[decl].general_call or general
+    c.decls.flags[decl].defaults = c.decls.flags[decl].defaults or defaults
     c.decls.members[decl] = first
     c.decls.member_counts[decl] = count
     c.nscratch = c.stack[m].ref
@@ -11955,7 +11967,7 @@ fn finish_signature(c: *Checker, decl: u32) {
         }
     } else {
         at = reserve_zeroed(c, file, token, t)
-        d.flags[decl] |= u16(DECL_ZEROED)
+        d.flags[decl].zeroed = true
     }
     if at == NO_SLOT {
         return
@@ -11966,7 +11978,7 @@ fn finish_signature(c: *Checker, decl: u32) {
 
 fn check_decl(c: *Checker, decl: u32) {
     d := &c.decls
-    if d.flags[decl] & DECL_TUPLE != 0 {
+    if d.flags[decl].tuple {
         finish_tuple(c, decl)
         return
     }
@@ -12279,7 +12291,7 @@ fn check_body(c: *Checker, decl: u32) {
     param_slots := code.nslots - c.body.first_slot
 
     reserve_stack(c, end - begin + 1)
-    if d.flags[decl] & DECL_RESULTS != 0 {
+    if d.flags[decl].results {
         declare_results(c, file, d.bodies[decl] - 2)
     }
     walk(c, decl, begin, end)
@@ -12302,7 +12314,7 @@ fn check_body(c: *Checker, decl: u32) {
     if c.types.arg1[fn_] & 0xFFFFFFFF == TYPE_ID_INFERRED {
         flags := c.types.arg1[fn_] & ~u64(0xFFFFFFFF)
         d.types[decl] = intern_type(c, TYPE_FN, c.types.arg0[fn_], u64(c.body.ret) | flags)
-        d.flags[decl] |= if is_called_generally(c, c.body.ret) then u16(DECL_GENERAL_CALL) else 0
+        d.flags[decl].general_call = d.flags[decl].general_call or is_called_generally(c, c.body.ret)
     }
 
     close_body(c, decl, &outer, param_slots)
@@ -12392,7 +12404,7 @@ fn check_body(c: *Checker, decl: u32) {
     d.count += 1
     d.names[decl] = NAME_ARGS
     d.kinds[decl] = DECL_VAR
-    d.flags[decl] = DECL_ZEROED
+    d.flags[decl] = DeclFlags.{ .zeroed = true }
     d.files[decl] = file
     d.firsts[decl] = node
     d.roots[decl] = node
@@ -12436,7 +12448,7 @@ fn check_body(c: *Checker, decl: u32) {
     d.count += 1
     d.names[decl] = NAME_MAIN
     d.kinds[decl] = DECL_FN
-    d.flags[decl] = DECL_EXPORT
+    d.flags[decl] = DeclFlags.{ .exported = true }
     d.files[decl] = file
     d.firsts[decl] = node
     d.roots[decl] = node
@@ -12476,17 +12488,21 @@ fn declare(c: *Checker) {
         for s in 0..file.top_count {
             end := file.nodes.top_ends[s]
             root := end - 1
-            flags: u16 = 0
+            flags := DeclFlags.{}
             external := false
             while kinds[root] in .{.pub, .export, .extern, .inline, .noinline, .cold} {
-                flags |= if kinds[root] == .pub then u16(DECL_PUB) else if kinds[root] == .export then u16(DECL_EXPORT) else if kinds[root] == .inline then u16(DECL_INLINE) else if kinds[root] == .noinline then u16(DECL_NOINLINE) else if kinds[root] == .cold then u16(DECL_COLD) else 0
+                flags.public = flags.public or kinds[root] == .pub
+                flags.exported = flags.exported or kinds[root] == .export
+                flags.inline_always = flags.inline_always or kinds[root] == .inline
+                flags.inline_never = flags.inline_never or kinds[root] == .noinline
+                flags.cold = flags.cold or kinds[root] == .cold
                 external = kinds[root] == .extern or external
                 root -= 1
             }
 
             kind := decl_kinds[kinds[root]]
             if kind == DECL_VAR and file.entry and !external {
-                if flags != 0 {
+                if bitcast(u16, flags) != 0 {
                     report(c, f, tokens[root], .unsupported, 0, 0)
                 } else {
                     c.entry_code[c.nentry_code] = s
@@ -13045,7 +13061,7 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
 
     c.decls.names = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
     c.decls.kinds = bitcast([*]u8, calloc(u64(cap), sizeof(u8))!!)
-    c.decls.flags = bitcast([*]u16, calloc(u64(cap), sizeof(u16))!!)
+    c.decls.flags = bitcast([*]DeclFlags, calloc(u64(cap), sizeof(DeclFlags))!!)
     c.decls.phases = bitcast([*]u8, calloc(u64(cap), sizeof(u8))!!)
     c.decls.busy = bitcast([*]u8, calloc(u64(cap), sizeof(u8))!!)
     c.decls.files = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
@@ -13171,7 +13187,7 @@ fn place_zeroed(c: *Checker) {
     base := (ir.nglobals + c.zeroed_align - 1) & ~(c.zeroed_align - 1)
     assert(u64(base) + u64(c.zeroed) <= GLOBALS_LIMIT)
     for decl in u32(1)..d.count {
-        if d.kinds[decl] == DECL_VAR and d.flags[decl] & DECL_ZEROED != 0 {
+        if d.kinds[decl] == DECL_VAR and d.flags[decl].zeroed {
             d.values[decl] += base
         }
     }
@@ -13343,7 +13359,7 @@ fn print_type(out: *Writer, c: *Checker, type: u32) -> void {
         TYPE_STRUCT, TYPE_ENUM, TYPE_UNION, TYPE_PACKED => {
             {
                 decl := t.arg0[type]
-                if c.decls.flags[decl] & DECL_TUPLE == 0 {
+                if !c.decls.flags[decl].tuple {
                     print_name(out, c, c.decls.names[decl])
                     return
                 }
@@ -13759,9 +13775,9 @@ fn print_members(out: *Writer, c: *Checker, decl: u32, open: [*]u8, close: [*]u8
 
 fn print_decl(out: *Writer, c: *Checker, decl: u32) {
     d := &c.decls
-    write_cstring(out, if d.flags[decl] & DECL_INLINE != 0 then "@inline " else if d.flags[decl] & DECL_NOINLINE != 0 then "@noinline " else if d.flags[decl] & DECL_COLD != 0 then "@cold " else "")
-    write_cstring(out, if d.flags[decl] & DECL_PUB != 0 then "pub " else "")
-    write_cstring(out, if d.flags[decl] & DECL_EXPORT != 0 then "export " else "")
+    write_cstring(out, if d.flags[decl].inline_always then "@inline " else if d.flags[decl].inline_never then "@noinline " else if d.flags[decl].cold then "@cold " else "")
+    write_cstring(out, if d.flags[decl].public then "pub " else "")
+    write_cstring(out, if d.flags[decl].exported then "export " else "")
     type := d.types[decl]
     sw338: switch d.kinds[decl] {
         DECL_CONST => {
@@ -13798,7 +13814,7 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
                 write(out, ": ")
                 print_type(out, c, u32(c.types.arg1[type]))
             }
-            open := d.flags[decl] & DECL_OPEN != 0
+            open := d.flags[decl].open
             write_cstring(out, if d.member_counts[decl] != 0 then "" else if open then " { _ }" else " {}")
             print_members(out, c, decl, " { ", if open then ", _ }" else " }")
         }
@@ -13827,7 +13843,7 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
             }
             write(out, ": ")
             print_type(out, c, type)
-            if d.flags[decl] & DECL_ZEROED == 0 and d.bodies[decl] != NO_BODY {
+            if !d.flags[decl].zeroed and d.bodies[decl] != NO_BODY {
                 write(out, " = ")
                 print_data(out, c, true, u64(d.values[decl]), type)
             }
@@ -13841,7 +13857,7 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
 
 fn write_declarations(out: *Writer, c: *Checker) {
     for decl in 1..c.decls.count {
-        if c.decls.flags[decl] & DECL_TUPLE == 0 {
+        if !c.decls.flags[decl].tuple {
             print_decl(out, c, decl)
         }
     }
@@ -13961,7 +13977,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                 print_type(out, c, type)
                 write_byte(out, ' ')
                 print_operand(out, c, fn_, a)
-                if is_aggregate(c, type) and check_struct_regs(c, type) & REGS_POINTER != 0 and b < DATA_ROOT {
+                if is_aggregate(c, type) and check_struct_regs(c, type).pointer and b < DATA_ROOT {
                     write(out, ", ")
                     print_slot(out, c, fn_, b)
                 }
@@ -14041,7 +14057,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                     write_byte(out, ' ')
                     print_operand(out, c, fn_, a)
                     write(out, ", .")
-                    if c.decls.flags[decl] & DECL_TUPLE != 0 {
+                    if c.decls.flags[decl].tuple {
                         write_u64(out, u64(member - c.decls.members[decl]))
                     } else {
                         print_name(out, c, c.members[member].name)

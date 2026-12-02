@@ -220,7 +220,7 @@ fn has_main(err: *Writer, p: *Program) -> bool {
     c := &p.c
     for d in 1..c.decls.count {
         n := names_get(c.names, c.decls.names[d])
-        if c.decls.kinds[d] != DECL_FN or c.decls.flags[d] & DECL_EXPORT == 0 or n.text[0:n.len] != "main" {
+        if c.decls.kinds[d] != DECL_FN or !c.decls.flags[d].exported or n.text[0:n.len] != "main" {
             continue
         }
         if c.types.arg1[c.decls.types[d]] & 0xFFFFFFFF == TYPE_ID_I32 {

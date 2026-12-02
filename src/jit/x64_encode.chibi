@@ -146,8 +146,8 @@ fn put(as: *Assembler, byte: u8) {
     as.at = as.at + 1
 }
 
-fn width(info: u8) -> u32 {
-    return u32(info & INFO_SCALE == 3)
+fn width(info: Info) -> u32 {
+    return u32(info.scale == 3)
 }
 
 fn fits8(v: int) -> bool {
@@ -549,7 +549,7 @@ fn trap_kind(as: *Assembler, kind: u32) {
     as.at = put_head(as.at, 0, 0, OP_UD1, 64 | kind << 8, 2)
 }
 
-fn load_typed(as: *Assembler, t: u8, rt: u32, offset: u32) {
+fn load_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
     if jit_is_float(t) {
         prefix: u32 = if bits_of(t) == 64 then PREFIX_DOUBLE else PREFIX_SINGLE
         rm(as, prefix, OP_MOVSD_LOAD, 0, rt, RSP, bitcast(i32, offset), false)
@@ -572,7 +572,7 @@ fn load_typed(as: *Assembler, t: u8, rt: u32, offset: u32) {
     }
 }
 
-fn store_typed(as: *Assembler, t: u8, rt: u32, offset: u32) {
+fn store_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
     if jit_is_float(t) {
         prefix: u32 = if bits_of(t) == 64 then PREFIX_DOUBLE else PREFIX_SINGLE
         rm(as, prefix, OP_MOVSD_STORE, 0, rt, RSP, bitcast(i32, offset), false)
@@ -594,7 +594,7 @@ fn store_typed(as: *Assembler, t: u8, rt: u32, offset: u32) {
     }
 }
 
-fn store_imm(as: *Assembler, t: u8, imm: i32, offset: u32) {
+fn store_imm(as: *Assembler, t: Info, imm: i32, offset: u32) {
     switch bits_of(t) {
         8 => {
             rm_imm(as, 0, OP_MOV_RM_IMM8, 0, 0, RSP, bitcast(i32, offset), bitcast(u32, imm), 1)
@@ -653,7 +653,7 @@ fn load_spill(as: *Assembler, reg: u32, offset: u32, fl: bool) {
     as.at = put_imm(as.at, 0, 4)
 }
 
-fn load_immediate(as: *Assembler, reg: u32, bits: u64, info: u8) {
+fn load_immediate(as: *Assembler, reg: u32, bits: u64, info: Info) {
     if !jit_is_float(info) {
         mov_imm(as, reg, bits, width(info))
         return

@@ -73,24 +73,6 @@ typedef enum
 
 enum
 {
-    DECL_PUB = 1,
-    DECL_EXPORT = 2,
-    DECL_CYCLE = 4,
-    DECL_GENERAL_CALL = 8,
-    DECL_STORED = 16,
-    DECL_DEFAULTS = 32,
-    DECL_NO_ZERO = 64,
-    DECL_ZEROED = 128,
-    DECL_INLINE = 256,
-    DECL_NOINLINE = 512,
-    DECL_TUPLE = 1024,
-    DECL_RESULTS = 2048,
-    DECL_COLD = 4096,
-    DECL_OPEN = 8192,
-};
-
-enum
-{
     NO_BODY = UINT32_MAX,
 };
 
@@ -549,15 +531,8 @@ u32 check_line(const Checker *c, LineStarts *l, u32 file, u32 token);
 
 void check_free_lines(LineStarts *l);
 
-enum
-{
-    REGS_COUNT = 7,
-    REGS_FLOAT = 8,
-    REGS_DOUBLE = 16,
-    REGS_POINTER = 32,
-};
 
-u32 check_struct_regs(const Checker *c, u32 type);
+u8 check_struct_regs(const Checker *c, u32 type);
 
 enum
 {
@@ -574,7 +549,7 @@ typedef struct
     u32 stack;
 } ArgCursor;
 
-u32 check_place_arg(ArgCursor *at, u32 regs, u32 size, u32 align, u32 how);
+u32 check_place_arg(ArgCursor *at, u8 regs, u32 size, u32 align, u32 how);
 
 void check_free(Checker *c);
 

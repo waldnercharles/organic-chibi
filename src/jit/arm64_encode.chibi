@@ -191,12 +191,12 @@ fn put(as: *Assembler, word: u32) {
     as.at = as.at + 1
 }
 
-fn width(info: u8) -> u32 {
-    return if info & INFO_SCALE == 3 then SF else 0
+fn width(info: Info) -> u32 {
+    return if info.scale == 3 then SF else 0
 }
 
-fn precision(info: u8) -> u32 {
-    return if info & INFO_SCALE == 3 then DOUBLE else 0
+fn precision(info: Info) -> u32 {
+    return if info.scale == 3 then DOUBLE else 0
 }
 
 fn patch_one(as: *Assembler, at: u32, target: u32) {
@@ -324,7 +324,7 @@ fn memory(as: *Assembler, op: u32, scale: u32, rt: u32, offset: u32, address: u3
     put(as, op | address << 5 | rt)
 }
 
-fn load_typed(as: *Assembler, t: u8, rt: u32, offset: u32) {
+fn load_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
     if jit_is_float(t) {
         d := bits_of(t) == 64
         memory(as, if d then OP_LDRD else OP_LDRS, if d then 3 else 2, rt, offset, X8)
@@ -347,7 +347,7 @@ fn load_typed(as: *Assembler, t: u8, rt: u32, offset: u32) {
     }
 }
 
-fn store_typed(as: *Assembler, t: u8, rt: u32, offset: u32) {
+fn store_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
     if jit_is_float(t) and rt != ZR {
         d := bits_of(t) == 64
         memory(as, if d then OP_STRD else OP_STRS, if d then 3 else 2, rt, offset, X8)
@@ -369,7 +369,7 @@ fn store_typed(as: *Assembler, t: u8, rt: u32, offset: u32) {
     }
 }
 
-fn load_op(t: u8) -> u32 {
+fn load_op(t: Info) -> u32 {
     if jit_is_float(t) {
         return if bits_of(t) == 64 then OP_LDRD else OP_LDRS
     }
@@ -390,7 +390,7 @@ fn load_op(t: u8) -> u32 {
     }
 }
 
-fn store_op(t: u8, rt: u32) -> u32 {
+fn store_op(t: Info, rt: u32) -> u32 {
     if jit_is_float(t) and rt != ZR {
         return if bits_of(t) == 64 then OP_STRD else OP_STRS
     }
@@ -418,7 +418,7 @@ fn load_spill(as: *Assembler, reg: u32, offset: u32, fl: bool) {
     memory(as, if fl then OP_LDRD else OP_LDRX, 3, reg, offset, if fl then X8 else reg)
 }
 
-fn load_immediate(as: *Assembler, reg: u32, bits: u64, info: u8) {
+fn load_immediate(as: *Assembler, reg: u32, bits: u64, info: Info) {
     if jit_is_float(info) {
         float_imm(as, reg, bits, bits_of(info) == 64)
     } else {

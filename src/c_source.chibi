@@ -369,7 +369,7 @@ fn put_hex_float(out: *Writer, d: f64, suffix: string) {
 }
 
 fn put_name(s: *Source, decl: u32) {
-    if s.c.decls.flags[decl] & DECL_TUPLE != 0 {
+    if s.c.decls.flags[decl].tuple {
         write(s.out, "chibi_")
         write(s.out, s.prefix)
         write(s.out, "tuple_")
@@ -798,7 +798,7 @@ fn put_result(s: *Source, type: u32) {
 fn put_signature(s: *Source, fn_: *IrFunc) {
     c := s.c
     flags := c.decls.flags[fn_.decl]
-    write_cstring(s.out, if flags & DECL_INLINE != 0 then "CHIBI_FN __attribute__((always_inline)) " else if flags & DECL_NOINLINE != 0 then "CHIBI_FN __attribute__((noinline)) " else if flags & DECL_COLD != 0 then "CHIBI_FN __attribute__((noinline, cold)) " else "CHIBI_FN ")
+    write_cstring(s.out, if flags.inline_always then "CHIBI_FN __attribute__((always_inline)) " else if flags.inline_never then "CHIBI_FN __attribute__((noinline)) " else if flags.cold then "CHIBI_FN __attribute__((noinline, cold)) " else "CHIBI_FN ")
     put_result(s, return_type(c, c.decls.types[fn_.decl]))
     write_byte(s.out, ' ')
     put_name(s, fn_.decl)
@@ -2021,7 +2021,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         put_failable_type(&s, t)
     }
     for d in 1..c.decls.count {
-        if c.decls.kinds[d] == DECL_STRUCT and c.decls.flags[d] & DECL_STORED != 0 and done[d] == 0 {
+        if c.decls.kinds[d] == DECL_STRUCT and c.decls.flags[d].stored and done[d] == 0 {
             put_struct(&s, d, done)
         }
     }
@@ -2164,7 +2164,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
 
     write(out, "#include <stddef.h>\n")
     for decl in 1..d.count {
-        if reached[decl] == 0 or d.flags[decl] & DECL_TUPLE != 0 {
+        if reached[decl] == 0 or d.flags[decl].tuple {
             continue
         }
         n := names_get(c.names, d.names[decl])
