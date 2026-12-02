@@ -104,6 +104,7 @@ const OPERAND_RANGE := 0xFFFFFE0B
 const OPERAND_DISCARD := 0xFFFFFE0C
 const OPERAND_FIELD := 0xFFFFFE0D
 const OPERAND_TARGET := 0xFFFFFE0E
+const OPERAND_SLICE_TARGET := 0xFFFFFE0F
 const OPERAND_MARKER := 0xFFFFFF00
 
 const DATA_LIMIT := 268435456
@@ -3683,11 +3684,100 @@ fn bool_not(c: *Checker, x: Operand) -> Operand {
     return check_binary(c, file, token, kind, a, b)
 }
 
+fn is_slice_like(c: *Checker, o: Operand) -> bool {
+    type := if is_place(o) then place_type(c, o) else o.type
+    return type == TYPE_ID_UNTYPED_STRING or type < OPERAND_MEMBER and is_slice(c, type)
+}
+
+fn slice_value(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
+    if o.type == TYPE_ID_UNTYPED_STRING {
+        return check_convert(c, file, token, o, TYPE_ID_STRING)
+    }
+    return if is_place(o) then read_slice(c, o) else o
+}
+
+fn slice_slot(c: *Checker, node: u32, v: Operand) -> u32 {
+    slot := add_local(c, 0, v.type, node)
+    check_store_pair(c, slot, v)
+    return slot
+}
+
+fn element_at(c: *Checker, slice: u32, elem: u32, index: u32) -> u32 {
+    return check_emit(c, .index, pointer_type(c, elem), value_of(load_local(c, slice)), value_of(load_local(c, index)))
+}
+
+fn count_from(c: *Checker, node: u32, start: Operand) -> u32 {
+    index := add_slot(c, 0, TYPE_ID_I64, node)
+    check_store_local(c, index, start)
+    return index
+}
+
+fn step_index(c: *Checker, index: u32, kind: IrKind) {
+    next := check_emit(c, kind, TYPE_ID_I64, value_of(load_local(c, index)), ir_const(c, TYPE_ID_I64, 1))
+    weigh(c, index)
+    emit(c, .store, TYPE_ID_I64, index, next)
+}
+
+fn bitwise_comparable(c: *Checker, type: u32) -> bool {
+    kind := c.types.kinds[type]
+    return is_int(c, type) or type == TYPE_ID_BOOL or kind == TYPE_ENUM or kind == TYPE_POINTER or kind == TYPE_MANY
+}
+
+@noinline fn equal_slices(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    x := slice_value(c, file, token, a)
+    y := slice_value(c, file, token, b)
+    if x.type == TYPE_ID_NONE or y.type == TYPE_ID_NONE {
+        return poison
+    }
+    elem := c.types.arg0[x.type]
+    if c.types.arg0[y.type] != elem {
+        drop_pair(c, x)
+        drop_pair(c, y)
+        report(c, file, token, .mismatch, x.type, y.type)
+        return poison
+    }
+    if !bitwise_comparable(c, elem) {
+        drop_pair(c, x)
+        drop_pair(c, y)
+        report(c, file, token, .bad_operator, x.type, 0)
+        return poison
+    }
+
+    p := slice_slot(c, 0, x)
+    q := slice_slot(c, 0, y)
+    same := add_slot(c, 0, TYPE_ID_BOOL, 0)
+    lengths := check_emit(c, .eq, TYPE_ID_I64, value_of(load_local(c, p + 1)), value_of(load_local(c, q + 1)))
+    check_store_local(c, same, Operand.{ .type = TYPE_ID_BOOL, .ref = REF_VALUE | lengths })
+    emit(c, .if, 0, value_of(load_local(c, same)), 0)
+    index := count_from(c, 0, Operand.{ .type = TYPE_ID_I64, .ref = EXACT_ZERO })
+    loop := check_emit(c, .loop, 0, 0, 0)
+    c.body.depth += 1
+    emit(c, .if, 0, check_emit(c, .lt, TYPE_ID_I64, value_of(load_local(c, index)), value_of(load_local(c, p + 1))), 0)
+    left := check_load_at(c, elem, element_at(c, p, elem, index))
+    right := check_load_at(c, elem, element_at(c, q, elem, index))
+    emit(c, .if, 0, check_emit(c, .ne, scalar_type(c, elem), value_of(left), value_of(right)), 0)
+    check_store_local(c, same, Operand.{ .type = TYPE_ID_BOOL, .ref = EXACT_ZERO })
+    emit(c, .exit, 0, loop, 0)
+    emit(c, .end, 0, 0, 0)
+    step_index(c, index, .add_wrap)
+    emit(c, .repeat, 0, loop, 0)
+    emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
+    c.body.depth -= 1
+    emit(c, .end, 0, 0, 0)
+
+    r := value_of(load_local(c, same))
+    return Operand.{ .type = TYPE_ID_BOOL, .ref = REF_VALUE | (if kind == .ne then check_emit(c, .not, TYPE_ID_BOOL, r, 0) else r) }
+}
+
 fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operand, b_in: Operand) -> Operand {
     a := a_in
     b := b_in
     if a.type == TYPE_ID_NONE or b.type == TYPE_ID_NONE {
         return poison
+    }
+    if (kind == .eq or kind == .ne) and is_slice_like(c, a) and is_slice_like(c, b) {
+        return equal_slices(c, file, token, kind, a, b)
     }
     if !is_value_type(a.type) or !is_value_type(b.type) {
         return binary_places(c, file, token, kind, a, b)
@@ -6069,9 +6159,118 @@ fn stored_type(c: *Checker, type: u32, v: Operand) -> u32 {
     return if vector != 0 then vector else type
 }
 
+@noinline fn fill_slice(c: *Checker, file: u32, node: u32, to: u32, elem: u32, v_in: Operand, v_token: u32) {
+    v := check_convert(c, file, v_token, v_in, elem)
+    if v.type == TYPE_ID_NONE {
+        return
+    }
+    if is_pair_type(c, elem) or is_aggregate(c, elem) and !is_place(v) {
+        report(c, file, v_token, .unsupported, 0, 0)
+        return
+    }
+    kept := if is_aggregate(c, elem) then Operand.{ .type = OPERAND_LOCAL, .ref = hold_address(c, node, elem, place_address(c, v)) } else hold(c, node, v)
+
+    index := count_from(c, node, Operand.{ .type = TYPE_ID_I64, .ref = EXACT_ZERO })
+    loop := check_emit(c, .loop, 0, 0, 0)
+    c.body.depth += 1
+    emit(c, .if, 0, check_emit(c, .lt, TYPE_ID_I64, value_of(load_local(c, index)), value_of(load_local(c, to + 1))), 0)
+    at := element_at(c, to, elem, index)
+    value := if is_aggregate(c, elem) then Operand.{ .type = OPERAND_ADDRESS, .ref = load_local(c, kept.ref).ref } else held(c, kept)
+    check_store_at(c, elem, at, value)
+    step_index(c, index, .add_wrap)
+    emit(c, .repeat, 0, loop, 0)
+    emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
+    c.body.depth -= 1
+}
+
+fn bound_by(c: *Checker, slice: u32, elem: u32, len: u32) {
+    words: [3]u32 = .[value_of(load_local(c, slice + 1)), ir_const(c, TYPE_ID_I64, 0), value_of(load_local(c, len))]
+    ptr := emit_extra(c, .slice, slice_type(c, elem), value_of(load_local(c, slice)), words[0..].ptr, 3)
+    second := check_emit(c, .second, TYPE_ID_I64, 0, 0)
+    emit(c, .drop, 0, ptr, 0)
+    emit(c, .drop, 0, second, 0)
+}
+
+fn move_element(c: *Checker, to: u32, from: u32, elem: u32, index: u32) {
+    at := element_at(c, to, elem, index)
+    source := element_at(c, from, elem, index)
+    if is_aggregate(c, elem) {
+        emit(c, .copy, elem, at, source)
+    } else {
+        check_store_at(c, elem, at, check_load_at(c, elem, source))
+    }
+}
+
+@noinline fn copy_slice(c: *Checker, node: u32, to: u32, from: u32, elem: u32) {
+    bound_by(c, to, elem, from + 1)
+    bound_by(c, from, elem, to + 1)
+
+    later := check_emit(c, .gt, TYPE_ID_U64, check_emit(c, .bitcast, TYPE_ID_U64, value_of(load_local(c, to)), 0), check_emit(c, .bitcast, TYPE_ID_U64, value_of(load_local(c, from)), 0))
+    emit(c, .if, 0, later, 0)
+    down := count_from(c, node, load_local(c, to + 1))
+    loop := check_emit(c, .loop, 0, 0, 0)
+    c.body.depth += 1
+    emit(c, .if, 0, check_emit(c, .gt, TYPE_ID_I64, value_of(load_local(c, down)), ir_const(c, TYPE_ID_I64, 0)), 0)
+    step_index(c, down, .sub_wrap)
+    move_element(c, to, from, elem, down)
+    emit(c, .repeat, 0, loop, 0)
+    emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
+    c.body.depth -= 1
+    emit(c, .else, 0, 0, 0)
+    up := count_from(c, node, Operand.{ .type = TYPE_ID_I64, .ref = EXACT_ZERO })
+    forward := check_emit(c, .loop, 0, 0, 0)
+    c.body.depth += 1
+    emit(c, .if, 0, check_emit(c, .lt, TYPE_ID_I64, value_of(load_local(c, up)), value_of(load_local(c, to + 1))), 0)
+    move_element(c, to, from, elem, up)
+    step_index(c, up, .add_wrap)
+    emit(c, .repeat, 0, forward, 0)
+    emit(c, .end, 0, 0, 0)
+    emit(c, .end, 0, 0, 0)
+    c.body.depth -= 1
+    emit(c, .end, 0, 0, 0)
+}
+
+fn is_slice_node(kind: NodeKind) -> bool {
+    return kind == .slice or kind == .slice_inclusive or kind == .slice_from or kind == .slice_to or kind == .slice_to_inclusive or kind == .slice_count
+}
+
+@noinline fn assign_slice(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, to: u32, v: Operand, v_token: u32) {
+    type := slot_at(c, to).type
+    if kind != .assign {
+        report(c, file, token, .bad_operator, type, 0)
+        return
+    }
+    if type == TYPE_ID_STRING {
+        report(c, file, token, .string_read_only, 0, 0)
+        return
+    }
+    elem := c.types.arg0[type]
+    if !is_slice_node(c.files[file].nodes.kinds[node - 1]) {
+        fill_slice(c, file, node, to, elem, v, v_token)
+        return
+    }
+
+    from := slice_value(c, file, v_token, v)
+    if from.type == TYPE_ID_NONE {
+        return
+    }
+    if c.types.arg0[from.type] != elem {
+        drop_pair(c, from)
+        report(c, file, v_token, .mismatch, from.type, type)
+        return
+    }
+    copy_slice(c, node, to, slice_slot(c, node, from), elem)
+}
+
 fn assign_to(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, target: Operand, target_token: u32, v_in: Operand, v_token_in: u32) {
     v := v_in
     v_token := v_token_in
+    if target.type == OPERAND_SLICE_TARGET {
+        assign_slice(c, file, node, token, kind, target.ref, v, v_token)
+        return
+    }
     if target.type == OPERAND_DISCARD {
         if kind != .assign {
             report(c, file, target_token, .discard, 0, 0)
@@ -10504,7 +10703,12 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     .slice, .slice_inclusive, .slice_from, .slice_to, .slice_to_inclusive, .slice_count => {
                         if inside {
                             base_token := c.stack_tokens[c.sp - u32(node_arity[kind])]
-                            push_operand(c, base_token, slice_range(c, file, i, kind))
+                            v := slice_range(c, file, i, kind)
+                            if (kinds[i + 1] == .value or kinds[i + 1] == .assign_target) and v.type != TYPE_ID_NONE {
+                                push(c, base_token, OPERAND_SLICE_TARGET, slice_slot(c, i, v))
+                                break sw258
+                            }
+                            push_operand(c, base_token, v)
                         } else {
                             check_unsupported(c, file, i)
                         }

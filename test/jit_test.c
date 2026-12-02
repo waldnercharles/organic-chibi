@@ -6543,7 +6543,7 @@ TEST_CASE(int128)
 }
 
 static const char *const STRING_VIEW_FUNCTIONS[] = {
-    "sv_index", "sv_constant", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
+    "sv_index", "sv_constant", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
 
 static const CallCase STRING_VIEW_CASES[] = {
@@ -6555,6 +6555,22 @@ static const CallCase STRING_VIEW_CASES[] = {
     { "sv_constant", 4, 9, 11149, 0 },
     { "sv_constant", 12, 0, 0, TRAP_BOUNDS },
     { "sv_constant", -1, 0, 0, TRAP_BOUNDS },
+    { "sv_fill", 1, 2, 199456, 0 },
+    { "sv_fill", 0, 6, 999999, 0 },
+    { "sv_fill", 6, 0, 123456, 0 },
+    { "sv_fill", 4, 3, 0, TRAP_BOUNDS },
+    { "sv_copy", 0, 3, 456456, 0 },
+    { "sv_copy", 2, 0, 121236, 0 },
+    { "sv_copy", 0, 2, 345456, 0 },
+    { "sv_copy", 4, 0, 0, TRAP_BOUNDS },
+    { "sv_mismatch", 2, 2, 453456, 0 },
+    { "sv_mismatch", 3, 3, 456456, 0 },
+    { "sv_mismatch", 2, 3, 0, TRAP_BOUNDS },
+    { "sv_mismatch", 3, 2, 0, TRAP_BOUNDS },
+    { "sv_equal", 0, 3, 0, 0 },
+    { "sv_equal", 0, 0, 10, 0 },
+    { "sv_equal", 3, 3, 11, 0 },
+    { "sv_equal", 1, 2, 1, 0 },
     { "sv_count", 2, 3, 399, 0 },
     { "sv_count", 0, 8, 897, 0 },
     { "sv_count", 8, 0, 0, 0 },

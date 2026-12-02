@@ -1328,12 +1328,10 @@ static const Case ERRORS[] = {
         "a:17:7: `[]int` doesn't support `+=`\n"
         "a:18:11: `[]int` doesn't support `+`\n"
         "a:19:9: `[]int` doesn't support `-`\n"
-        "a:20:11: `[]int` doesn't support `==`\n"
         "a:23:13: `row` is a loop variable, so a slice can't point into it\n"
         "a:26:9: `v` is a loop variable, so it can't be assigned\n"
         "a:28:15: `[3]int` and `[]u8` don't mix without a conversion\n"
         "a:29:17: `[]int` and `[3]int` don't mix without a conversion\n"
-        "a:31:5: the checker doesn't support this yet\n"
         "a:33:22: the checker doesn't support this yet\n"
         "fn errs(s: []int, n: int, f: f32) -> int\n",
     },
@@ -1348,6 +1346,24 @@ static const Case ERRORS[] = {
         "a:3:13: index 5 is out of range for `[4]int`\n"
         "a:5:13: index -1 is out of range for `[4]int`\n"
         "fn counts(s: []int, i: u32, k: int) -> int\n",
+    },
+    {
+        "fn bad(s: string, b: []u8, f: []f32, w: []u32) -> int {\n"
+        "    b[0..1] += 1\n"
+        "    s[0..1] = 0\n"
+        "    b[0..2] = w[0..2]\n"
+        "    _ = f == f\n"
+        "    _ = b == w\n"
+        "    b[0..1] = 300\n"
+        "    return 0\n"
+        "}\n",
+        "a:2:13: `[]u8` doesn't support `+=`\n"
+        "a:3:13: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
+        "a:4:15: `[]u32` and `[]u8` don't mix without a conversion\n"
+        "a:5:11: `[]f32` doesn't support `==`\n"
+        "a:6:11: `[]u8` and `[]u32` don't mix without a conversion\n"
+        "a:7:15: 300 does not fit in `u8`\n"
+        "fn bad(s: string, b: []u8, f: []f32, w: []u32) -> int\n",
     },
     {
         "struct Point { x: int, y: int = 7 }\n"
@@ -3027,10 +3043,6 @@ static const Case ERRORS[] = {
         "a:18:16: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
         "a:19:19: `[]int` and `string` don't mix without a conversion\n"
         "a:20:20: `[]int` and `string` don't mix without a conversion\n"
-        "a:21:12: the checker doesn't support this yet\n"
-        "a:22:12: the checker doesn't support this yet\n"
-        "a:23:18: the checker doesn't support this yet\n"
-        "a:24:15: the checker doesn't support this yet\n"
         "a:25:13: `string` is never nil\n"
         "a:26:13: `string` and `bool` don't mix without a conversion\n"
         "a:27:12: `string` doesn't support `+`\n"
