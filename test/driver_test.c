@@ -393,6 +393,9 @@ run(char **argv, bool driver, char *out, size_t cap)
         n += (size_t)got;
     }
     out[n] = '\0';
+    char rest[4096];
+    while (read(fds[0], rest, sizeof rest) > 0) {
+    }
     close(fds[0]);
 
     int status = -1;
