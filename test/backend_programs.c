@@ -7359,6 +7359,37 @@ const char OPEN_INDEX[] =
     "    return s[OiId(u32(a & 0xFFFF))] + b\n"
     "}\n";
 
+const char STRING_DEFAULTS[] =
+    "struct SdRow {\n"
+    "    name: string = \"row\",\n"
+    "    tag: cstring = \"t\",\n"
+    "    p: ?[*]u8 = \"pq\",\n"
+    "    n: int = 2,\n"
+    "    word := \"word\",\n"
+    "}\n"
+    "\n"
+    "const sd_fixed := SdRow.{ .n = 5 }\n"
+    "sd_global: SdRow\n"
+    "\n"
+    "fn sd_suffix(s: string = \"abc\", c: cstring = \"z\") -> int {\n"
+    "    return int(s.len) * 1000 + int(s[0]) + int(bitcast([*]u8, c)[0]) * 1000000\n"
+    "}\n"
+    "fn sd0(a: int, b: int) -> int {\n"
+    "    r := SdRow.{ .n = a }\n"
+    "    return r.n * 1000 + int(r.name.len) * 100 + int(r.word.len) * 10 + b\n"
+    "}\n"
+    "fn sd1(a: int, b: int) -> int {\n"
+    "    rows: [3]SdRow\n"
+    "    r := rows[a]\n"
+    "    return int(r.name[b & 1]) + int(bitcast([*]u8, r.tag)[0]) * 1000 + int(r.p!![1]) * 1000000\n"
+    "}\n"
+    "fn sd2(a: int, b: int) -> int {\n"
+    "    return sd_fixed.n * 100 + int(sd_global.word[a & 3]) + int(sd_global.name.len) * b\n"
+    "}\n"
+    "fn sd3(a: int, b: int) -> int {\n"
+    "    return if a > 0 then sd_suffix() else if b > 0 then sd_suffix(\"xy\") else sd_suffix(\"q\", \"y\")\n"
+    "}\n";
+
 const char WIDE_ERRORS[] =
     "struct EwBox { e: ErWide, n: int }\n"
     "\n"
@@ -7482,6 +7513,7 @@ const char *const BACKEND_PROGRAMS[] = {
     ODD_WIDTHS,
     PACKED_STRUCTS,
     OPEN_INDEX,
+    STRING_DEFAULTS,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];

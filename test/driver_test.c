@@ -21,6 +21,7 @@
 static const char USAGE[] =
     "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n"
     "       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n"
+    "       chibi run file.chibi [arguments...]\n"
     "       chibi tokens file.chibi\n";
 
 static const char FIB_MAIN[] =
@@ -146,6 +147,42 @@ static const char TOP_LIBRARY[] =
     "    return i32(strlen(os.args[os.args.len - 1]))\n"
     "}\n";
 
+static const char RUN_MAIN[] =
+    "#!/usr/bin/env -S chibi run\n"
+    "import \"std/os\"\n"
+    "extern fn puts(s: cstring) -> i32\n"
+    "\n"
+    "struct Greeting {\n"
+    "    text: cstring = \"hi\",\n"
+    "    times: int = 2,\n"
+    "}\n"
+    "\n"
+    "fn greet() {\n"
+    "    for i in 0..greeting.times {\n"
+    "        _ = puts(greeting.text)\n"
+    "    }\n"
+    "    count += 1\n"
+    "}\n"
+    "\n"
+    "count := 0\n"
+    "greeting: Greeting\n"
+    "greet()\n"
+    "for a in os.args[1..] {\n"
+    "    _ = puts(a)\n"
+    "    greeting.times = 1\n"
+    "    greet()\n"
+    "}\n"
+    "return i32(count)\n";
+
+static const char RUN_TRAP[] =
+    "import \"std/os\"\n"
+    "extern fn puts(s: cstring) -> i32\n"
+    "\n"
+    "_ = puts(\"before\")\n"
+    "n := 100 / (int(os.args.len) - 2)\n"
+    "_ = puts(\"after\")\n"
+    "return i32(n)\n";
+
 static const char ODD_NAME[] = "b \"q\\?\?=.chibi";
 
 static const char FIB[] =
@@ -237,7 +274,7 @@ static const BadArgs BAD_ARGS[] = {
     { { "chibi" }, "", true },
     { { "chibi", "build" }, "", true },
     { { "chibi", "c" }, "", true },
-    { { "chibi", "run", "a.chibi" }, "", true },
+    { { "chibi", "run" }, "", true },
     { { "chibi", "tokens" }, "", true },
     { { "chibi", "tokens", "a.chibi", "b.chibi" }, "", true },
     { { "chibi", "build", "-x", "a.chibi" }, "chibi: unknown option -x\n", true },
@@ -322,13 +359,14 @@ drives_to(char **argv, int status, const char *out, const char *err)
 }
 
 static int
-run(char **argv, char *out, size_t cap)
+run(char **argv, bool driver, char *out, size_t cap)
 {
     int fds[2];
     if (pipe(fds) != 0) {
         return -1;
     }
 
+    fflush(NULL);
     pid_t pid = fork();
     if (pid == 0) {
         setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 });
@@ -336,6 +374,15 @@ run(char **argv, char *out, size_t cap)
         dup2(fds[1], 2);
         close(fds[0]);
         close(fds[1]);
+        if (driver) {
+            int argc = 0;
+            while (argv[argc]) {
+                argc++;
+            }
+            int status = driver_run(stdout, stderr, argc, argv);
+            fflush(NULL);
+            _exit(status);
+        }
         execv(argv[0], argv);
         _exit(127);
     }
@@ -354,10 +401,10 @@ run(char **argv, char *out, size_t cap)
 }
 
 static bool
-runs_to(char **argv, const char *want, int code, int signal)
+finishes_as(char **argv, bool driver, const char *want, int code, int signal)
 {
     char out[4096];
-    int status = run(argv, out, sizeof out);
+    int status = run(argv, driver, out, sizeof out);
     bool ok = strcmp(out, want) == 0 &&
               (signal ? WIFSIGNALED(status) && WTERMSIG(status) == signal
                       : WIFEXITED(status) && WEXITSTATUS(status) == code);
@@ -369,6 +416,12 @@ runs_to(char **argv, const char *want, int code, int signal)
         fprintf(stderr, " gave status %d and\n%s  want exit %d, signal %d and\n%s", status, out, code, signal, want);
     }
     return ok;
+}
+
+static bool
+runs_to(char **argv, const char *want, int code, int signal)
+{
+    return finishes_as(argv, false, want, code, signal);
 }
 
 TEST_CASE(builds_programs)
@@ -430,6 +483,30 @@ TEST_CASE(builds_top_level_code)
     ok = ok && runs_to((char *[]){ program, "x", NULL }, "x\nend\n", 11, 0);
 
     static const char *const files[] = { "top.chibi", "library.chibi", "assign.chibi", "top" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
+TEST_CASE(runs_programs)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+
+    char main_path[64], trap[64], library[64], want[192];
+    snprintf(main_path, sizeof main_path, "%s/main.chibi", dir);
+    snprintf(trap, sizeof trap, "%s/trap.chibi", dir);
+    snprintf(library, sizeof library, "%s/library.chibi", dir);
+    bool ok = write_file(dir, "main.chibi", RUN_MAIN) && write_file(dir, "trap.chibi", RUN_TRAP) && write_file(dir, "library.chibi", FIB);
+
+    ok = ok && finishes_as((char *[]){ "chibi", "run", main_path, NULL }, true, "hi\nhi\n", 1, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", main_path, "a", "b", NULL }, true, "hi\nhi\na\nhi\nb\nhi\n", 3, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", trap, NULL }, true, "before\nafter\n", 156, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", trap, "x", NULL }, true, "before\ntrap: division by zero\n", 0, SIGABRT);
+    snprintf(want, sizeof want, "chibi: the program has no code at the top level of %s and no `export fn main`\n", library);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", library, NULL }, true, want, 1, 0);
+
+    static const char *const files[] = { "main.chibi", "trap.chibi", "library.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;
@@ -725,6 +802,7 @@ TEST_SUITE(driver_tests)
 #ifdef CHIBI_TEST_CC
     RUN_TEST_CASE(builds_programs);
     RUN_TEST_CASE(builds_top_level_code);
+    RUN_TEST_CASE(runs_programs);
     RUN_TEST_CASE(builds_release_fast);
     RUN_TEST_CASE(names_programs);
     RUN_TEST_CASE(builds_for_target);

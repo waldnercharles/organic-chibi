@@ -56,6 +56,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "code_outside_entry", "only the file you run may contain code" },
     .{ "main_beside_code", "the program starts at the code in the file you run, so it can't declare `main`" },
     .{ "args_need_code", "`os.args` is set only when the program starts at the code in the file you run" },
+    .{ "before_declaration", "`%t` is used before its declaration at %d" },
     .{ "shadow", "`%t` is already a local at %m" },
     .{ "not_value", "expected a value" },
     .{ "not_bool", "expected `bool`, found `%T`" },

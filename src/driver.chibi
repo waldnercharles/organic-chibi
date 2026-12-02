@@ -20,7 +20,23 @@ struct Program {
     release_fast: bool,
 }
 
-const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n       chibi tokens file.chibi\n"
+struct LinuxSigaction {
+    action: ?extern fn(i32, [*]u8, [*]u8),
+    mask: [16]u64,
+    flags: i32,
+    restorer: ?*u8,
+}
+
+struct MacSigaction {
+    action: ?extern fn(i32, [*]u8, [*]u8),
+    mask: u32,
+    flags: i32,
+}
+
+const SIGILL := 4
+const SIGTRAP := 5
+
+const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n       chibi run file.chibi [arguments...]\n       chibi tokens file.chibi\n"
 
 fn cannot_read(err: *Writer, fd: i32, path: [*]u8, msg: [*]u8) -> ?[*]u8 {
     write(err, "chibi: ")
@@ -60,6 +76,10 @@ fn read_source(err: *Writer, arena: *Arena, path: [*]u8, out_len: *u64) -> ?[*]u
     _ = close(fd)
 
     src[len:256] = 0
+    if len >= 2 and src[0] == '#' and src[1] == '!' {
+        line := memchr(src, '\n', len)
+        src[0:if line then u64(bitcast([*]u8, line!!) - src) else len] = ' '
+    }
     out_len.* = len
     return src
 }
@@ -216,7 +236,7 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
     return true
 }
 
-fn has_main(err: *Writer, p: *Program) -> bool {
+fn main_of(err: *Writer, p: *Program) -> u32 {
     c := &p.c
     for d in 1..c.decls.count {
         n := names_get(c.names, c.decls.names[d])
@@ -224,18 +244,18 @@ fn has_main(err: *Writer, p: *Program) -> bool {
             continue
         }
         if c.types.arg1[c.decls.types[d]] & 0xFFFFFFFF == u64(TypeId.i32) {
-            return true
+            return d
         }
 
         f := &p.files[c.decls.files[d]]
         pos := f.tokens.starts[f.nodes.tokens[c.decls.roots[d]]]
         write_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
-        return false
+        return 0
     }
     write(err, "chibi: the program has no code at the top level of ")
     write_cstring(err, p.files[0].path)
     write(err, " and no `export fn main`\n")
-    return false
+    return 0
 }
 
 fn put_program(out: *Writer, c: *Checker) -> void {
@@ -346,7 +366,7 @@ fn compile_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, execut
         write(err, "\n")
         ok = false
     }
-    ok = ok and (!executable or has_main(err, &p))
+    ok = ok and (!executable or main_of(err, &p) != 0)
     ok = ok and (if executable then build_program(err, &p.c, &o) else write_c(out, err, &p.c, &o))
 
     if p.checked {
@@ -356,6 +376,82 @@ fn compile_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, execut
     free(o.named)
     free(bitcast(?[*]u8, o.files))
     return i32(!ok)
+}
+
+fn decode_trap(at: [*]u8) -> u32 {
+    if target_arch == .x86_64 {
+        return if at[0] == 0x0F and at[1] == 0xB9 and at[2] == 0x40 then u32(at[3]) else 0
+    }
+    return bitcast(*u32, at).* >> 5 & 0xFFFF
+}
+
+fn trap_pc(info: [*]u8, context: [*]u8) -> [*]u8 {
+    if target_os == .macos {
+        mcontext := bitcast(*[*]u8, context + 48).*
+        return bitcast(*[*]u8, mcontext + (if target_arch == .arm64 then 272 else 144)).*
+    }
+    return bitcast(*[*]u8, info + 16).*
+}
+
+fn on_trap(sig: i32, info: [*]u8, context: [*]u8) {
+    kind := decode_trap(trap_pc(info, context))
+    if !(kind in u32(TRAP_OVERFLOW)..NTRAPS) {
+        _ = signal(sig, nil)
+        return
+    }
+
+    _ = fflush(nil)
+    _ = fputs("trap: ", c_stderr())
+    _ = fputs(c_source_runtime_texts[kind], c_stderr())
+    _ = fputs("\n", c_stderr())
+    abort()
+}
+
+fn catch_traps() {
+    if target_os == .macos {
+        sa := MacSigaction.{ .action = on_trap, .flags = 0x40 }
+        _ = sigaction(SIGILL, bitcast(*u8, &sa), nil)
+        _ = sigaction(SIGTRAP, bitcast(*u8, &sa), nil)
+    } else {
+        sa := LinuxSigaction.{ .action = on_trap, .flags = 4 }
+        _ = sigaction(SIGILL, bitcast(*u8, &sa), nil)
+        _ = sigaction(SIGTRAP, bitcast(*u8, &sa), nil)
+    }
+}
+
+fn run_program(err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
+    p: Program = undefined
+    p.arena = Arena.{}
+    p.checked = false
+    p.target = nil
+    p.release_fast = false
+    main: u32 = 0
+    if check_program(err, &p, argv + 2, 1) {
+        main = main_of(err, &p)
+    }
+
+    n := Native.{}
+    if main != 0 and !jit_compile(&n, &p.c, if target_os == .macos and target_arch == .arm64 then CONVENTION_APPLE else 0, 0) {
+        write(err, "chibi: ")
+        write_cstring(err, n.error!!)
+        write(err, "\n")
+        main = 0
+    }
+
+    status: i32 = 1
+    if main != 0 {
+        entry := bitcast(extern fn(i32, [*][*]u8) -> i32, native_export(&n, p.c.decls.values[main] - 1)!!)
+        catch_traps()
+        flush(err)
+        status = call_main(entry, argc - 2, argv + 2)
+    }
+
+    native_free(&n)
+    if p.checked {
+        check_free(&p.c)
+    }
+    arena_free(&p.arena)
+    return status
 }
 
 export fn driver_run(out_file: *u8, err_file: *u8, argc: i32, argv: [*][*]u8) -> i32 {
@@ -374,6 +470,9 @@ fn run(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
     }
     if strcmp(command, "build") == 0 or strcmp(command, "c") == 0 {
         return compile_program(out, err, argc, argv, command[0] == 'b')
+    }
+    if argc >= 3 and strcmp(command, "run") == 0 {
+        return run_program(err, argc, argv)
     }
     write_cstring(err, USAGE)
     return 1

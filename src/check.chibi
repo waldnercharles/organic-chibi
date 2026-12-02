@@ -54,7 +54,7 @@ struct DeclFlags: u16 {
     cold: bool,
     open: bool,
     keeps_undefined: bool,
-    unused: bool,
+    entry: bool,
 }
 
 const UNDEFINED_SKIP := 64
@@ -80,6 +80,7 @@ const TARGET_ARCH_HOST := if target_arch == .arm64 then NameId.arm64 else NameId
 
 const MEMBER_NONE := 0xFFFFFFFE
 const MEMBER_UNDEFINED := 0xFFFFFFFF
+const MEMBER_STRING := 0x40000000
 
 struct Regs: u8 {
     count: u3,
@@ -4293,6 +4294,9 @@ fn default_value(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
     if v.type == .undefined {
         return MEMBER_UNDEFINED
     }
+    if v.type == .untyped_string and (points_to_bytes(c, type) or type == .string) {
+        return MEMBER_STRING | value_of(v)
+    }
     return member_default(c, file, token, check_convert(c, file, token, v, type))
 }
 
@@ -4407,7 +4411,7 @@ fn has_defaults(c: *Checker, type_in: TypeId) -> bool {
 }
 
 fn sets_default(c: *Checker, m: Member) -> bool {
-    return if m.value < MEMBER_NONE then m.value & REF_NONNIL != 0 or exact_sign(&c.exacts, m.value) != 0 else m.value == MEMBER_NONE and has_defaults(c, m.type)
+    return if m.value < MEMBER_NONE then m.value & (REF_NONNIL | MEMBER_STRING) != 0 or exact_sign(&c.exacts, m.value) != 0 else m.value == MEMBER_NONE and has_defaults(c, m.type)
 }
 
 fn keeps_undefined(c: *Checker, type: TypeId) -> bool {
@@ -5267,6 +5271,9 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
 }
 
 @noinline fn default_arg(c: *Checker, type: TypeId, value: u32) -> Operand {
+    if value & MEMBER_STRING {
+        return string_pointer(c, 0, 0, Operand.{ .type = .untyped_string, .ref = value & REF_INDEX }, type)
+    }
     v := Operand.{ .type = type, .ref = value }
     return if check_is_flag_optional(c, type) then flagged_constant(c, v) else v
 }
@@ -5461,10 +5468,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
         type := TypeId(c.lists[list + 1 + i])
         assert(!is_compound(c, type))
         words += u32(check_is_int128(type))
-        v := if i < nargs then check_convert(c, file, c.stack_tokens[first_arg + i], c.stack[first_arg + i], type) else Operand.{
-            .type = type,
-            .ref = c.members[d.members[decl] + i].value,
-        }
+        v := if i < nargs then check_convert(c, file, c.stack_tokens[first_arg + i], c.stack[first_arg + i], type) else default_arg(c, type, c.members[d.members[decl] + i].value)
         ok = v.type != .none and ok
         c.body.code.extra[extra + 1 + i] = if ok then operand_ir(c, v) else 0
     }
@@ -6452,6 +6456,9 @@ fn assign_at(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
     v_token := v_token_in
     type := place_type(c, target)
     address := value_of(target)
+    code := c.body.code
+    at := c.body.first + address
+    global := !(address & IR_CONST) and code.kinds[at] in .{.global, .c_global}
     hidden: u32 = 0
     if kind != .assign {
         op := assign_ops[kind]
@@ -6463,10 +6470,15 @@ fn assign_at(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
             report(c, file, token, .bad_operator, u32(type), 0)
             return
         }
-        pointer := pointer_type(c, type)
-        hidden = add_slot(c, .none, pointer, node)
-        check_store_local(c, hidden, Operand.{ .type = pointer, .ref = target.ref })
-        old := emit_value(c, .load_at, type, value_of(load_local(c, hidden)), 0)
+        old: Operand = undefined
+        if global {
+            old = emit_value(c, .load_at, type, address, 0)
+        } else {
+            pointer := pointer_type(c, type)
+            hidden = add_slot(c, .none, pointer, node)
+            check_store_local(c, hidden, Operand.{ .type = pointer, .ref = target.ref })
+            old = emit_value(c, .load_at, type, value_of(load_local(c, hidden)), 0)
+        }
         v = check_binary(c, file, token, op, old, v)
         v_token = token
     }
@@ -6475,7 +6487,9 @@ fn assign_at(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
     if converted.type == .none {
         return
     }
-    if kind != .assign {
+    if kind != .assign and global {
+        address = check_emit(c, code.kinds[at], code.types[at], code.as[at], code.bs[at])
+    } else if kind != .assign {
         address = value_of(load_local(c, hidden))
     }
     check_store_at(c, type, address, converted)
@@ -7647,7 +7661,9 @@ fn fill_defaults(c: *Checker, node: u32, base: u32, indirect: bool, type: TypeId
             continue
         }
         at := check_emit(c, .field, pointer_type(c, m.type), base_address(c, base, indirect), field_layout(c, decl, k))
-        if m.value < MEMBER_NONE and check_is_flag_optional(c, m.type) {
+        if m.value < MEMBER_NONE and m.value & MEMBER_STRING != 0 {
+            check_store_at(c, m.type, at, default_arg(c, m.type, m.value))
+        } else if m.value < MEMBER_NONE and check_is_flag_optional(c, m.type) {
             check_store_at(c, m.type, at, flagged_constant(c, Operand.{
                 .type = m.type,
                 .ref = m.value,
@@ -7715,6 +7731,80 @@ fn can_zero(c: *Checker, file: u32, token: u32, type: TypeId) -> bool {
             report(c, file, token, .unsupported, 0, 0)
             return false
         }
+    }
+}
+
+fn entry_var(c: *Checker, file: u32, node: u32) -> u32 {
+    if c.body.decl != c.entry {
+        return 0
+    }
+    decl := c.package_names[node_name(c, file, node)]
+    return if decl != 0 and c.decls.flags[decl].entry and c.decls.roots[decl] == node and c.decls.files[decl] == file then decl else 0
+}
+
+fn entry_address(c: *Checker, decl: u32) -> u32 {
+    return check_emit(c, .global, pointer_type(c, c.decls.types[decl]), c.decls.values[decl], decl)
+}
+
+@noinline fn define_entry_var(c: *Checker, file: u32, token: u32, decl: u32, t: TypeId) -> bool {
+    d := &c.decls
+    d.phases[decl] = PHASE_CHECKED
+    if t == .none {
+        return false
+    }
+    claim_contained(c, t, file, token)
+    if !has_layout(c, t) or holds_128_bit(c, t, false) {
+        report(c, file, token, .unsupported, 0, 0)
+        return false
+    }
+
+    size := global_size(c, t)
+    align := check_type_align(c, t)
+    at := (c.ir.globals_size + align - 1) & ~(align - 1)
+    if u64(at) + 16 > GLOBALS_LIMIT or size > GLOBALS_LIMIT - u64(at) - 16 {
+        report(c, file, token, .globals_too_large, 0, 0)
+        return false
+    }
+    c.ir.globals_size = at + u32(size)
+
+    d.types[decl] = t
+    d.values[decl] = at
+    d.flags[decl].zeroed = true
+    return true
+}
+
+@noinline fn init_entry_var(c: *Checker, file: u32, node: u32, token: u32, decl: u32, t: TypeId, v: Operand, v_token: u32) {
+    if define_entry_var(c, file, token, decl, t) and v.type != .undefined {
+        assign_to(c, file, node, token, .assign, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | entry_address(c, decl) }, token, v, v_token)
+    }
+}
+
+@noinline fn zero_entry_var(c: *Checker, file: u32, node: u32, token: u32, decl: u32, type_token: u32) {
+    t := local_type(c, file, type_token, type_operand(c, file, type_token, pop(c)))
+    elem := t
+    while is_array(c, elem) {
+        elem = TypeId(c.types.arg0[elem])
+    }
+    if t != .none and !can_zero(c, file, token, elem) {
+        t = .none
+    }
+
+    if !define_entry_var(c, file, token, decl, t) {
+        return
+    }
+    if !is_aggregate(c, t) {
+        v := if is_pair_type(c, t) then make_pair(c, t, ir_const(c, t, 0), ir_const(c, second_type(c, t), 0)) else Operand.{ .type = t, .ref = EXACT_ZERO }
+        assign_to(c, file, node, token, .assign, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | entry_address(c, decl) }, token, v, token)
+        return
+    }
+
+    if keeps_undefined(c, t) {
+        zero_defined(c, node, hold_address(c, node, t, entry_address(c, decl)), true, t)
+    } else {
+        emit(c, .zero, t, entry_address(c, decl), 0)
+    }
+    if has_defaults(c, elem) {
+        fill_defaults(c, node, hold_address(c, node, t, entry_address(c, decl)), true, t)
     }
 }
 
@@ -8505,12 +8595,12 @@ fn reserve_zeroed(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
     return at
 }
 
-fn put_defaults(c: *Checker, to: [*]u8, type: TypeId) -> void {
+fn put_defaults(c: *Checker, global: bool, at: u64, type: TypeId) -> void {
     if is_array(c, type) {
         elem := TypeId(c.types.arg0[type])
         size := check_type_size(c, elem)
         for k in 0..c.types.arg1[type] {
-            put_defaults(c, to + k * size, elem)
+            put_defaults(c, global, at + k * size, elem)
         }
         return
     }
@@ -8523,11 +8613,13 @@ fn put_defaults(c: *Checker, to: [*]u8, type: TypeId) -> void {
         if !sets_default(c, m) {
             continue
         }
-        field := to + check_field_offset(c, field_layout(c, decl, k))
-        if m.value < MEMBER_NONE {
-            put_bits(c, field, m.type, Operand.{ .type = m.type, .ref = m.value })
+        field := at + check_field_offset(c, field_layout(c, decl, k))
+        if m.value < MEMBER_NONE and m.value & MEMBER_STRING != 0 {
+            put_data(c, global, u32(field), m.type, Operand.{ .type = .untyped_string, .ref = m.value & REF_INDEX })
+        } else if m.value < MEMBER_NONE {
+            put_bits(c, (if global then c.ir.globals else c.ir.data) + field, m.type, Operand.{ .type = m.type, .ref = m.value })
         } else {
-            put_defaults(c, field, m.type)
+            put_defaults(c, global, field, m.type)
         }
     }
 }
@@ -8605,7 +8697,7 @@ fn constant_item(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
 
     at := if ok then reserve_data(c, file, token, type) else NO_SLOT
     if at != NO_SLOT {
-        put_defaults(c, c.ir.data + at, type)
+        put_defaults(c, false, u64(at), type)
     }
 
     decl := c.types.arg0[type]
@@ -11095,6 +11187,10 @@ fn add_callback(c: *Checker, decl: u32) -> u32 {
         report(c, file, token, .not_constant, 0, 0)
         return poison
     }
+    if c.decls.flags[decl].entry and c.decls.phases[decl] < PHASE_CHECKED {
+        report(c, file, token, .before_declaration, 0, decl)
+        return poison
+    }
     need(c, decl, file, token)
     type := c.decls.types[decl]
     if type == .none {
@@ -11667,7 +11763,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         {
                             v := pop(c)
                             t := inferred_type(c, file, token, v)
-                            push_member(c, file, i, t, if t != .none then member_default(c, file, token, check_convert(c, file, token, v, t)) else MEMBER_NONE)
+                            push_member(c, file, i, t, if t != .none then default_value(c, file, token, v, t) else MEMBER_NONE)
                             break sw258
                         }
                     }
@@ -11749,7 +11845,12 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             v_token := c.stack_tokens[c.sp - 1]
                             v := pop(c)
                             t := if is_place(v) then place_type(c, v) else check_value_type(c, file, v_token, v)
-                            _ = declare_local(c, file, i, t, if t != .none then check_convert(c, file, v_token, v, t) else poison)
+                            global := entry_var(c, file, i)
+                            if global != 0 {
+                                init_entry_var(c, file, i, token, global, t, v, v_token)
+                            } else {
+                                _ = declare_local(c, file, i, t, if t != .none then check_convert(c, file, v_token, v, t) else poison)
+                            }
                             mark_line(c, token)
                             push(c, token, OPERAND_STMT, 0)
                             break sw258
@@ -11764,7 +11865,12 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         mark_line(c, token)
                     }
                     .var_type => {
-                        declare_zeroed(c, file, i, token, child_token(tokens, begin, i))
+                        global := entry_var(c, file, i)
+                        if global != 0 {
+                            zero_entry_var(c, file, i, token, global, child_token(tokens, begin, i))
+                        } else {
+                            declare_zeroed(c, file, i, token, child_token(tokens, begin, i))
+                        }
                         mark_line(c, token)
                         push(c, token, OPERAND_STMT, 0)
                     }
@@ -11775,7 +11881,12 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             _ = pop(c)
                             t_token := c.stack_tokens[c.sp - 1]
                             t := local_type(c, file, t_token, type_operand(c, file, t_token, pop(c)))
-                            _ = declare_local(c, file, i, t, if v.type == .undefined then v else check_convert(c, file, v_token, v, t))
+                            global := entry_var(c, file, i)
+                            if global != 0 {
+                                init_entry_var(c, file, i, token, global, t, v, v_token)
+                            } else {
+                                _ = declare_local(c, file, i, t, if v.type == .undefined then v else check_convert(c, file, v_token, v, t))
+                            }
                             mark_line(c, token)
                             push(c, token, OPERAND_STMT, 0)
                             break sw258
@@ -12023,7 +12134,7 @@ fn finish_signature(c: *Checker, decl: u32) {
         if at != NO_SLOT and given {
             put_data(c, true, at, t, x)
         } else if at != NO_SLOT {
-            put_defaults(c, c.ir.globals + at, t)
+            put_defaults(c, true, u64(at), t)
         }
     } else {
         at = reserve_zeroed(c, file, token, t)
@@ -12564,12 +12675,12 @@ fn declare(c: *Checker) {
             if kind == DECL_VAR and file.entry and !external {
                 if bitcast(u16, flags) != 0 {
                     report(c, f, tokens[root], .unsupported, 0, 0)
-                } else {
-                    c.entry_code[c.nentry_code] = s
-                    c.nentry_code += 1
+                    first = end
+                    continue
                 }
-                first = end
-                continue
+                c.entry_code[c.nentry_code] = s
+                c.nentry_code += 1
+                flags.entry = true
             }
             if kind == DECL_NONE {
                 if kinds[root] == .import_decl {
@@ -13271,7 +13382,7 @@ export fn check_package(c: *Checker) {
     {
         decl: u32 = 1
         while decl < d.count {
-            if d.phases[decl] < PHASE_RESOLVED {
+            if d.phases[decl] < PHASE_RESOLVED and !d.flags[decl].entry {
                 check_decl(c, decl)
             }
             decl += 1
@@ -13809,6 +13920,9 @@ export fn check_print_diagnostics(file: *u8, c: *Checker) {
 fn print_value(out: *Writer, c: *Checker, type: TypeId, value: u32) {
     if value == MEMBER_UNDEFINED {
         write(out, " = undefined")
+    } else if value != MEMBER_NONE and value & MEMBER_STRING != 0 {
+        write(out, " = ")
+        print_string(out, c, value & REF_INDEX)
     } else if value != MEMBER_NONE {
         write(out, " = ")
         print_constant(out, c, type, value)

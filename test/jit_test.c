@@ -6684,6 +6684,39 @@ TEST_CASE(open_index)
     return true;
 }
 
+static const char *const STRING_DEFAULT_FUNCTIONS[] = { "sd0", "sd1", "sd2", "sd3" };
+
+static const CallCase STRING_DEFAULT_CASES[] = {
+    { "sd0", 5, 3, 5343, 0 },
+    { "sd1", 0, 0, 113116114, 0 },
+    { "sd1", 2, 1, 113116111, 0 },
+    { "sd1", 3, 0, 0, TRAP_BOUNDS },
+    { "sd2", 0, 2, 625, 0 },
+    { "sd2", 3, 10, 630, 0 },
+    { "sd3", 1, 0, 122003097, 0 },
+    { "sd3", 0, 1, 122002120, 0 },
+    { "sd3", 0, 0, 121001113, 0 },
+};
+
+TEST_CASE(string_defaults)
+{
+    Program p;
+    REQUIRE(build(&p, STRING_DEFAULTS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof STRING_DEFAULT_CASES / sizeof STRING_DEFAULT_CASES[0]; i++) {
+        const CallCase t = STRING_DEFAULT_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, STRING_DEFAULT_FUNCTIONS, sizeof STRING_DEFAULT_FUNCTIONS / sizeof STRING_DEFAULT_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -7505,6 +7538,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(odd_widths);
     RUN_TEST_CASE(packed_structs);
     RUN_TEST_CASE(open_index);
+    RUN_TEST_CASE(string_defaults);
 }
 
 #else

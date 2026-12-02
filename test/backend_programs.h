@@ -55,6 +55,7 @@ extern const char MEMBERSHIP[];
 extern const char ODD_WIDTHS[];
 extern const char PACKED_STRUCTS[];
 extern const char OPEN_INDEX[];
+extern const char STRING_DEFAULTS[];
 extern const char WIDE_ERRORS[];
 
 enum
