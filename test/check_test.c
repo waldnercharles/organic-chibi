@@ -1189,7 +1189,7 @@ static const Case ERRORS[] = {
       "=> { y := 2 }\n}\nconst C: [1]int = .[b: { g() }]\nfn g() {}\n",
       "a:1:12: the checker doesn't support this yet\n"
       "a:5:12: the checker doesn't support this yet\n"
-      "a:8:21: the checker doesn't support this yet\n"
+      "a:8:30: the block can reach its end without a value; end it with `break` and a value\n"
       "const A = ?\nconst B = ?\nconst C = ?\nfn g() -> void\n" },
     {
         "fn errs(n: int, f: f32) -> int {\n"
@@ -1646,7 +1646,7 @@ static const Case ERRORS[] = {
         "fn g(p: Point = P) -> int {\n"
         "    return p.x\n"
         "}\n",
-        "a:1:20: `f` is a function, so it can't be used here\n"
+        "a:1:7: a call can compute only an integer, float, `bool` or enum constant for now, not `[2]int`\n"
         "a:2:7: `[2]u8` and `[]u8` don't mix without a conversion\n"
         "a:3:12: constants can't take more than 256 MB in all\n"
         "a:4:14: the checker doesn't support this yet\n"
@@ -15446,6 +15446,206 @@ TEST_CASE(statement_positions)
     return true;
 }
 
+static const Case COMPILE_TIME[] = {
+    { "fn twice(x: int) -> int {\n"
+      "    return x * 2\n"
+      "}\n"
+      "fn fib(n: int) -> int {\n"
+      "    return if n < 2 then n else fib(n - 1) + fib(n - 2)\n"
+      "}\n"
+      "const A := twice(21)\n"
+      "const B: u8 = u8(fib(12))\n"
+      "const C := fib(20) + A\n"
+      "const N := twice(2)\n"
+      "g: [N]u8\n",
+      "fn twice(x: int) -> int\n"
+      "fn fib(n: int) -> int\n"
+      "const A: int = 42\n"
+      "const B: u8 = 144\n"
+      "const C: int = 6807\n"
+      "const N: int = 4\n"
+      "g: [4]u8\n" },
+    { "struct Pair { a: int, b: int }\n"
+      "enum Color: u8 { red, green, blue }\n"
+      "fn sum_to(n: int) -> int {\n"
+      "    total := 0\n"
+      "    for i in 0..n + 1 {\n"
+      "        total += i\n"
+      "    }\n"
+      "    return total\n"
+      "}\n"
+      "fn area(p: Pair) -> int {\n"
+      "    return p.a * p.b\n"
+      "}\n"
+      "fn vowels(s: string) -> int {\n"
+      "    n := 0\n"
+      "    for ch in s {\n"
+      "        if ch == 'a' or ch == 'e' or ch == 'i' or ch == 'o' or ch == 'u' {\n"
+      "            n += 1\n"
+      "        }\n"
+      "    }\n"
+      "    return n\n"
+      "}\n"
+      "fn squares() -> int {\n"
+      "    t: [8]int = undefined\n"
+      "    for i in 0..8 {\n"
+      "        t[i] = i * i\n"
+      "    }\n"
+      "    s := 0\n"
+      "    for x in t[2..] {\n"
+      "        s += x\n"
+      "    }\n"
+      "    return s\n"
+      "}\n"
+      "fn pick(n: int) -> Color {\n"
+      "    return if n == 0 then .red else if n == 1 then .green else .blue\n"
+      "}\n"
+      "fn half(x: f64) -> f64 {\n"
+      "    return x / 2.0\n"
+      "}\n"
+      "fn even(n: int) -> bool {\n"
+      "    return n % 2 == 0\n"
+      "}\n"
+      "const S := sum_to(100)\n"
+      "const P := area(Pair.{ .a = 6, .b = 7 })\n"
+      "const V := vowels(\"education is great\")\n"
+      "const T := squares()\n"
+      "const K := pick(2)\n"
+      "const H := half(5.0)\n"
+      "const E := even(10)\n"
+      "const W: f32 = f32(half(3.0))\n",
+      "struct Pair { a: int, b: int }\n"
+      "enum Color: u8 { red = 0, green = 1, blue = 2 }\n"
+      "fn sum_to(n: int) -> int\n"
+      "fn area(p: Pair) -> int\n"
+      "fn vowels(s: string) -> int\n"
+      "fn squares() -> int\n"
+      "fn pick(n: int) -> Color\n"
+      "fn half(x: f64) -> f64\n"
+      "fn even(n: int) -> bool\n"
+      "const S: int = 5050\n"
+      "const P: int = 42\n"
+      "const V: int = 8\n"
+      "const T: int = 139\n"
+      "const K: Color = 2\n"
+      "const H: f64 = 2.5\n"
+      "const E: bool = true\n"
+      "const W: f32 = 1.5\n" },
+    { "const A := h()\n"
+      "fn h() -> int {\n"
+      "    return K + 1\n"
+      "}\n"
+      "const K := twice(5)\n"
+      "fn twice(x: int) -> int {\n"
+      "    return x * 2\n"
+      "}\n",
+      "const A: int = 11\nfn h() -> int\nconst K: int = 10\nfn twice(x: int) -> int\n" },
+    { "fn big(x: i32) -> i32 {\n"
+      "    return x * 1000000\n"
+      "}\n"
+      "const A := big(5000)\n",
+      "a:2:5: integer overflow while computing the constant at a:4:7\n"
+      "fn big(x: i32) -> i32\nconst A = ?\n" },
+    { "fn div(a: int, b: int) -> int {\n"
+      "    return a / b\n"
+      "}\n"
+      "const A := div(1, 0)\n",
+      "a:2:5: division by zero while computing the constant at a:4:7\n"
+      "fn div(a: int, b: int) -> int\nconst A = ?\n" },
+    { "fn at(i: int) -> int {\n"
+      "    t: [4]int = .[1, 2, 3, 4]\n"
+      "    return t[i]\n"
+      "}\n"
+      "const A := at(9)\n",
+      "a:3:5: index out of bounds while computing the constant at a:5:7\n"
+      "fn at(i: int) -> int\nconst A = ?\n" },
+    { "fn check(x: int) -> int {\n"
+      "    assert(x > 10)\n"
+      "    return x\n"
+      "}\n"
+      "const A := check(3)\n",
+      "a:2:5: assertion failed while computing the constant at a:5:7\n"
+      "fn check(x: int) -> int\nconst A = ?\n" },
+    { "fn down(n: int) -> int {\n"
+      "    return down(n + 1) + 1\n"
+      "}\n"
+      "const A := down(0)\n",
+      "a:2:5: calls nest more than 1000 deep while computing the constant at a:4:7\n"
+      "fn down(n: int) -> int\nconst A = ?\n" },
+    { "fn nan() -> f64 {\n"
+      "    z: f64 = 0.0\n"
+      "    return z / z\n"
+      "}\n"
+      "const A := nan()\n",
+      "a:5:7: the constant's value is NaN or infinite, and a constant must be a finite number\n"
+      "fn nan() -> f64\nconst A = ?\n" },
+    { "struct Pair { a: int, b: int }\n"
+      "fn make() -> Pair {\n"
+      "    return Pair.{ .a = 1, .b = 2 }\n"
+      "}\n"
+      "const A := make()\n",
+      "a:5:7: a call can compute only an integer, float, `bool` or enum constant for now, not `Pair`\n"
+      "struct Pair { a: int, b: int }\nfn make() -> Pair\nconst A = ?\n" },
+    { "extern fn abs(x: i32) -> i32\n"
+      "fn call_c() -> i32 {\n"
+      "    return abs(-3)\n"
+      "}\n"
+      "const A := call_c()\n",
+      "a:3:5: compile-time code doesn't support this yet, needed for the constant at a:5:7\n"
+      "extern fn abs(x: i32) -> i32\nfn call_c() -> i32\nconst A = ?\n" },
+    { "counter: int = 3\n"
+      "fn read() -> int {\n"
+      "    return counter\n"
+      "}\n"
+      "const A := read()\n",
+      "a:3:5: compile-time code doesn't support this yet, needed for the constant at a:5:7\n"
+      "counter: int = 3\nfn read() -> int\nconst A = ?\n" },
+    { "fn uses() -> int {\n"
+      "    return A + 1\n"
+      "}\n"
+      "const A := uses()\n",
+      "a:1:4: `uses` depends on itself through `A`\nfn uses() -> int\nconst A = ?\n" },
+    { "fn bad() -> int {\n"
+      "    return \"x\"\n"
+      "}\n"
+      "const A := bad()\n"
+      "const B := A + 1\n",
+      "a:2:12: `untyped string` and `int` don't mix without a conversion\n"
+      "fn bad() -> int\nconst A = ?\nconst B = ?\n" },
+    { "fn poke(s: string) -> int {\n"
+      "    p := bitcast(*u8, s.ptr)\n"
+      "    p.* = 1\n"
+      "    return 0\n"
+      "}\n"
+      "const A := poke(\"abc\")\n",
+      "a:3:9: compile-time code can't read or write this memory, while computing the constant at a:6:7\n"
+      "fn poke(s: string) -> int\nconst A = ?\n" },
+};
+
+TEST_CASE(compile_time)
+{
+    for (size_t i = 0; i < sizeof COMPILE_TIME / sizeof COMPILE_TIME[0]; i++) {
+        REQUIRE(checks_to(&COMPILE_TIME[i].src, 1, 1, COMPILE_TIME[i].want));
+    }
+    return true;
+}
+
+TEST_CASE(compile_time_ir)
+{
+    static const char text[] = "fn twice(x: int) -> int {\n"
+                               "    return x * 2\n"
+                               "}\n"
+                               "const A := twice(21)\n";
+    const char *texts[] = { text };
+    REQUIRE(compiles_to(texts, 1, 1, true,
+                        "fn twice(x: int) -> int\n"
+                        "    slots: x: int\n"
+                        "    %0 = load int x\n"
+                        "    %1 = mul int %0, 2\n"
+                        "    ret int %1\n"));
+    return true;
+}
+
 TEST_SUITE(check_tests)
 {
     RUN_TEST_CASE(declarations);
@@ -15456,6 +15656,8 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(export_list);
     RUN_TEST_CASE(files);
     RUN_TEST_CASE(constants_across_files);
+    RUN_TEST_CASE(compile_time);
+    RUN_TEST_CASE(compile_time_ir);
     RUN_TEST_CASE(globals_across_files);
     RUN_TEST_CASE(extern_globals);
     RUN_TEST_CASE(entry_file);

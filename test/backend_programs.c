@@ -7390,6 +7390,28 @@ const char STRING_DEFAULTS[] =
     "    return if a > 0 then sd_suffix() else if b > 0 then sd_suffix(\"xy\") else sd_suffix(\"q\", \"y\")\n"
     "}\n";
 
+const char COMPILE_TIME_CALLS[] =
+    "fn ct_fib(n: int) -> int {\n"
+    "    return if n < 2 then n else ct_fib(n - 1) + ct_fib(n - 2)\n"
+    "}\n"
+    "fn ct_squares(n: int) -> int {\n"
+    "    s := 0\n"
+    "    for i in 0..n {\n"
+    "        s += i * i\n"
+    "    }\n"
+    "    return s\n"
+    "}\n"
+    "\n"
+    "const CT_F := ct_fib(15)\n"
+    "const CT_S: u16 = u16(ct_squares(10))\n"
+    "\n"
+    "fn ct0(a: int, b: int) -> int {\n"
+    "    return CT_F * a + int(CT_S) + b\n"
+    "}\n"
+    "fn ct1(a: int, b: int) -> int {\n"
+    "    return ct_fib(a & 15) + b\n"
+    "}\n";
+
 const char WIDE_ERRORS[] =
     "struct EwBox { e: ErWide, n: int }\n"
     "\n"
@@ -7514,6 +7536,7 @@ const char *const BACKEND_PROGRAMS[] = {
     PACKED_STRUCTS,
     OPEN_INDEX,
     STRING_DEFAULTS,
+    COMPILE_TIME_CALLS,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];

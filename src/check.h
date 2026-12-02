@@ -422,6 +422,9 @@ typedef struct
     u32 nbuilders;
     IrCode deferred;
     u32 flushed;
+    u32 eval_copied;
+    u32 eval_relocated;
+    u64 eval_used;
     u32 nbodies;
     Body body;
     u32 owners;

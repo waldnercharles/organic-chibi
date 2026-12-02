@@ -443,6 +443,9 @@ struct Checker {
     nbuilders: u32,
     deferred: IrCode,
     flushed: u32,
+    eval_copied: u32,
+    eval_relocated: u32,
+    eval_used: u64,
     nbodies: u32,
     body: Body,
     owners: u32,
@@ -12147,36 +12150,24 @@ fn finish_signature(c: *Checker, decl: u32) {
     d.values[decl] = at
 }
 
-fn check_decl(c: *Checker, decl: u32) {
-    d := &c.decls
-    if d.flags[decl].tuple {
-        finish_tuple(c, decl)
-        return
+fn flush_deferred(c: *Checker) {
+    ir := &c.ir
+    code := &ir.code
+    deferred := &c.deferred
+    for i in c.flushed..ir.nfuncs {
+        ir.funcs[i].first += code.count
+        ir.funcs[i].first_extra += code.nextra
+        ir.funcs[i].first_slot += code.nslots
+        ir.funcs[i].first_const += code.nconsts
+        ir.funcs[i].first_line += code.nlines
     }
-    first := d.firsts[decl]
-    root := d.roots[decl]
-    base := c.sp
-    outer := c.body
-    c.body = Body.{ .code = &c.ir.code, .decl = decl, .code_slot = NO_SLOT }
-
-    d.busy[decl] = 1
-    c.claims[c.nclaims] = decl
-    c.nclaims += 1
-    reserve_stack(c, root - first + 1)
-
-    global := d.kinds[decl] == DECL_VAR
-    external := d.bodies[decl] == NO_BODY
-    walk(c, decl, first, root + u32(!(global or external)))
-    if d.kinds[decl] == DECL_FN {
-        finish_signature(c, decl)
-    } else if global {
-        set_global(c, decl, root)
-    }
-    assert(c.sp == base)
-    c.nclaims -= 1
-    d.busy[decl] = 0
-    d.phases[decl] = if external then PHASE_CHECKED else PHASE_RESOLVED
-    c.body = outer
+    append_code(code, deferred, 0, 0, 0, 0, 0)
+    deferred.nslots = 0
+    deferred.nextra = deferred.nslots
+    deferred.count = deferred.nextra
+    deferred.nlines = 0
+    deferred.nconsts = deferred.nlines
+    c.flushed = ir.nfuncs
 }
 
 @inline fn finish_ir(c: *Checker, decl: u32, nparams: u32) -> u32 {
@@ -12213,20 +12204,7 @@ fn check_decl(c: *Checker, decl: u32) {
         fn_.first_line = deferred.nlines
         append_code(deferred, code, b.first, b.first_extra, b.first_slot, b.first_const, b.first_line)
     } else if ir.nfuncs > c.flushed {
-        deferred := &c.deferred
-        for i in c.flushed..ir.nfuncs {
-            ir.funcs[i].first += code.count
-            ir.funcs[i].first_extra += code.nextra
-            ir.funcs[i].first_slot += code.nslots
-            ir.funcs[i].first_const += code.nconsts
-            ir.funcs[i].first_line += code.nlines
-        }
-        append_code(code, deferred, 0, 0, 0, 0, 0)
-        deferred.nslots = 0
-        deferred.nextra = deferred.nslots
-        deferred.count = deferred.nextra
-        deferred.nlines = 0
-        deferred.nconsts = deferred.nlines
+        flush_deferred(c)
     }
 
     ir.funcs = bitcast([*]IrFunc, check_grow(bitcast([*]u8, ir.funcs), &ir.funcs_cap, ir.nfuncs + 1, sizeof(IrFunc)))
@@ -12256,11 +12234,7 @@ fn code_init(code: *IrCode) {
     }
 }
 
-@inline fn open_body(c: *Checker, decl: u32, fn_: TypeId) -> Outer {
-    c.decls.busy[decl] = 1
-    c.claims[c.nclaims] = decl
-    c.nclaims += 1
-
+@inline fn begin_body(c: *Checker, decl: u32, ret: TypeId) -> Outer {
     outer := Outer.{ .body = c.body }
     code := if c.nbodies == 0 then &c.ir.code else &c.builders[c.nbodies]
     if c.nbodies > c.nbuilders {
@@ -12284,7 +12258,7 @@ fn code_init(code: *IrCode) {
         .first_line = code.nlines,
         .decl = decl,
         .owner = c.owners,
-        .ret = return_type(c, fn_),
+        .ret = ret,
         .loops = c.nloops,
         .breaks = c.nbreaks,
         .defers = c.ndefers,
@@ -12304,6 +12278,13 @@ fn code_init(code: *IrCode) {
         c.unread_done = outer.unread
     }
     return outer
+}
+
+@inline fn open_body(c: *Checker, decl: u32, fn_: TypeId) -> Outer {
+    c.decls.busy[decl] = 1
+    c.claims[c.nclaims] = decl
+    c.nclaims += 1
+    return begin_body(c, decl, return_type(c, fn_))
 }
 
 @noinline fn settle_failure(c: *Checker, file: u32, value: TypeId) -> TypeId {
@@ -12404,7 +12385,7 @@ fn code_init(code: *IrCode) {
     c.body.ret = settle_failure(c, file, value)
 }
 
-@inline fn close_body(c: *Checker, decl: u32, outer: *Outer, param_slots: u32) {
+@inline fn restore_outer(c: *Checker, outer: *Outer) {
     assert(c.ndefers == c.body.defers)
     unbind_to(c, outer.scope)
     c.nloops = c.body.loops
@@ -12417,6 +12398,10 @@ fn code_init(code: *IrCode) {
     c.nbit_places = outer.bit_places
     c.nunread = outer.unread
     c.unread_done = outer.unread_done
+}
+
+@inline fn close_body(c: *Checker, decl: u32, outer: *Outer, param_slots: u32) {
+    restore_outer(c, outer)
     c.decls.funcs[decl] = finish_ir(c, decl, param_slots)
     c.body = outer.body
     c.nbodies -= 1
@@ -12424,6 +12409,144 @@ fn code_init(code: *IrCode) {
     c.nclaims -= 1
     c.decls.busy[decl] = 0
     c.decls.phases[decl] = PHASE_CHECKED
+}
+
+fn abandon_body(c: *Checker, outer: *Outer) {
+    restore_outer(c, outer)
+    b := &c.body
+    code := b.code
+    code.count = b.first
+    code.nextra = b.first_extra
+    code.nslots = b.first_slot
+    code.nconsts = b.first_const
+    code.nlines = b.first_line
+    c.body = outer.body
+    c.nbodies -= 1
+}
+
+fn calls_fn(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
+    f := &c.files[c.decls.files[decl]]
+    kinds := f.nodes.kinds
+    for i in first + 1..root {
+        if kinds[i] == .call_args and kinds[i - 1] == .name {
+            callee := c.package_names[f.tokens.ids[f.nodes.tokens[i - 1]]]
+            if callee != 0 and c.decls.kinds[callee] == DECL_FN {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn evaluates_to(c: *Checker, type: TypeId) -> bool {
+    t := if c.types.kinds[type] == TYPE_ENUM then TypeId(c.types.arg1[type]) else type
+    return c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL} and !check_is_int128(t)
+}
+
+@cold fn report_eval(c: *Checker, e: *Evaluator, file: u32, token: u32) {
+    failure := e.failure
+    if failure == EVAL_REPORTED {
+        return
+    }
+
+    at_file := file
+    at := token
+    if e.fail_at != EVAL_NONE {
+        at_file = c.decls.files[e.fail_decl]
+        at = e.fail_at
+    }
+    kind := if failure < EVAL_ACCESS then u32(DiagnosticKind.eval_overflow) + failure - 1 else u32(DiagnosticKind.eval_access) + failure - EVAL_ACCESS
+    limit: u32 = if failure == EVAL_STEPS_OUT then EVAL_STEPS else EVAL_DEPTH
+    report_from(c, at_file, at, DiagnosticKind(kind), limit, 0, SetInput.{ .file = file, .token = token })
+}
+
+fn evaluate_const(c: *Checker, decl: u32, first: u32, root: u32) {
+    file := c.decls.files[decl]
+    nodes := &c.files[file].nodes
+    token := nodes.tokens[root]
+    typed := nodes.kinds[root] == .const_type_init
+
+    ndiags := c.ndiags
+    outer := begin_body(c, decl, .none)
+    walk(c, decl, first, root)
+    v := pop(c)
+    if typed {
+        _ = pop(c)
+        t := type_operand(c, file, token, pop(c))
+        v = if t != .none then check_convert(c, file, token, v, t) else poison
+    }
+    place := is_place(v)
+    if v.type == .none or !place and is_constant(v) {
+        abandon_body(c, &outer)
+        set_const(c, decl, v)
+        return
+    }
+
+    type := if place then place_type(c, v) else v.type
+    if c.ndiags == ndiags and !evaluates_to(c, type) {
+        report(c, file, token, .eval_result, 0, u32(type))
+    } else if place {
+        v = check_convert(c, file, token, v, type)
+    }
+    if c.ndiags != 0 {
+        abandon_body(c, &outer)
+        set_const(c, decl, poison)
+        return
+    }
+
+    emit(c, .ret, v.type, value_of(v), 0)
+    mark_line(c, token)
+    e: Evaluator = undefined
+    result: [2]u64 = .[0, 0]
+    failure := eval_open_body(c, &e, result[0..].ptr)
+    abandon_body(c, &outer)
+    if failure != 0 {
+        report_eval(c, &e, file, token)
+        set_const(c, decl, poison)
+        return
+    }
+    if c.types.kinds[v.type] == TYPE_FLOAT and !eval_finite(result[0], c.types.arg0[v.type]) {
+        report(c, file, token, .eval_float, 0, 0)
+        set_const(c, decl, poison)
+        return
+    }
+    set_const(c, decl, Operand.{ .type = v.type, .ref = bits_exact(c, v.type, result[0]) })
+}
+
+fn check_decl(c: *Checker, decl: u32) {
+    d := &c.decls
+    if d.flags[decl].tuple {
+        finish_tuple(c, decl)
+        return
+    }
+    first := d.firsts[decl]
+    root := d.roots[decl]
+    base := c.sp
+    outer := c.body
+    c.body = Body.{ .code = &c.ir.code, .decl = decl, .code_slot = NO_SLOT }
+
+    d.busy[decl] = 1
+    c.claims[c.nclaims] = decl
+    c.nclaims += 1
+    reserve_stack(c, root - first + 1)
+
+    global := d.kinds[decl] == DECL_VAR
+    external := d.bodies[decl] == NO_BODY
+    if d.kinds[decl] == DECL_CONST and calls_fn(c, decl, first, root) {
+        evaluate_const(c, decl, first, root)
+    } else {
+        walk(c, decl, first, root + u32(!(global or external)))
+    }
+    if d.kinds[decl] == DECL_FN {
+        finish_signature(c, decl)
+    } else if global {
+        set_global(c, decl, root)
+    }
+    assert(c.sp == base)
+    c.nclaims -= 1
+    d.busy[decl] = 0
+    d.phases[decl] = if external then PHASE_CHECKED else PHASE_RESOLVED
+    c.body = outer
 }
 
 fn check_body(c: *Checker, decl: u32) {
@@ -13409,6 +13532,9 @@ export fn check_package(c: *Checker) {
             }
             decl += 1
         }
+    }
+    if c.ir.nfuncs > c.flushed {
+        flush_deferred(c)
     }
     if c.nset_vars != 0 {
         solve_sets(c)
