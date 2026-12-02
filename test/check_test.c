@@ -1646,7 +1646,7 @@ static const Case ERRORS[] = {
         "fn g(p: Point = P) -> int {\n"
         "    return p.x\n"
         "}\n",
-        "a:1:7: a call can compute only an integer, float, `bool` or enum constant for now, not `[2]int`\n"
+        "a:1:7: a call can compute only an integer, float, `bool` or enum value for now, not `[2]int`\n"
         "a:2:7: `[2]u8` and `[]u8` don't mix without a conversion\n"
         "a:3:12: constants can't take more than 256 MB in all\n"
         "a:4:14: the checker doesn't support this yet\n"
@@ -15544,61 +15544,61 @@ static const Case COMPILE_TIME[] = {
       "    return x * 1000000\n"
       "}\n"
       "const A := big(5000)\n",
-      "a:2:5: integer overflow while computing the constant at a:4:7\n"
+      "a:2:5: integer overflow while computing `A` at a:4:7\n"
       "fn big(x: i32) -> i32\nconst A = ?\n" },
     { "fn div(a: int, b: int) -> int {\n"
       "    return a / b\n"
       "}\n"
       "const A := div(1, 0)\n",
-      "a:2:5: division by zero while computing the constant at a:4:7\n"
+      "a:2:5: division by zero while computing `A` at a:4:7\n"
       "fn div(a: int, b: int) -> int\nconst A = ?\n" },
     { "fn at(i: int) -> int {\n"
       "    t: [4]int = .[1, 2, 3, 4]\n"
       "    return t[i]\n"
       "}\n"
       "const A := at(9)\n",
-      "a:3:5: index out of bounds while computing the constant at a:5:7\n"
+      "a:3:5: index out of bounds while computing `A` at a:5:7\n"
       "fn at(i: int) -> int\nconst A = ?\n" },
     { "fn check(x: int) -> int {\n"
       "    assert(x > 10)\n"
       "    return x\n"
       "}\n"
       "const A := check(3)\n",
-      "a:2:5: assertion failed while computing the constant at a:5:7\n"
+      "a:2:5: assertion failed while computing `A` at a:5:7\n"
       "fn check(x: int) -> int\nconst A = ?\n" },
     { "fn down(n: int) -> int {\n"
       "    return down(n + 1) + 1\n"
       "}\n"
       "const A := down(0)\n",
-      "a:2:5: calls nest more than 1000 deep while computing the constant at a:4:7\n"
+      "a:2:5: calls nest more than 1000 deep while computing `A` at a:4:7\n"
       "fn down(n: int) -> int\nconst A = ?\n" },
     { "fn nan() -> f64 {\n"
       "    z: f64 = 0.0\n"
       "    return z / z\n"
       "}\n"
       "const A := nan()\n",
-      "a:5:7: the constant's value is NaN or infinite, and a constant must be a finite number\n"
+      "a:5:7: `A` comes out NaN or infinite, and a computed value must be a finite number\n"
       "fn nan() -> f64\nconst A = ?\n" },
     { "struct Pair { a: int, b: int }\n"
       "fn make() -> Pair {\n"
       "    return Pair.{ .a = 1, .b = 2 }\n"
       "}\n"
       "const A := make()\n",
-      "a:5:7: a call can compute only an integer, float, `bool` or enum constant for now, not `Pair`\n"
+      "a:5:7: a call can compute only an integer, float, `bool` or enum value for now, not `Pair`\n"
       "struct Pair { a: int, b: int }\nfn make() -> Pair\nconst A = ?\n" },
     { "extern fn abs(x: i32) -> i32\n"
       "fn call_c() -> i32 {\n"
       "    return abs(-3)\n"
       "}\n"
       "const A := call_c()\n",
-      "a:3:5: compile-time code doesn't support this yet, needed for the constant at a:5:7\n"
+      "a:3:5: compile-time code doesn't support this yet, needed for `A` at a:5:7\n"
       "extern fn abs(x: i32) -> i32\nfn call_c() -> i32\nconst A = ?\n" },
     { "counter: int = 3\n"
       "fn read() -> int {\n"
       "    return counter\n"
       "}\n"
       "const A := read()\n",
-      "a:3:5: compile-time code doesn't support this yet, needed for the constant at a:5:7\n"
+      "a:3:5: compile-time code doesn't support this yet, needed for `A` at a:5:7\n"
       "counter: int = 3\nfn read() -> int\nconst A = ?\n" },
     { "fn uses() -> int {\n"
       "    return A + 1\n"
@@ -15612,13 +15612,28 @@ static const Case COMPILE_TIME[] = {
       "const B := A + 1\n",
       "a:2:12: `untyped string` and `int` don't mix without a conversion\n"
       "fn bad() -> int\nconst A = ?\nconst B = ?\n" },
+    { "fn twice(x: int) -> int {\n"
+      "    return x * 2\n"
+      "}\n"
+      "g := twice(21)\n"
+      "h: u8 = u8(twice(100))\n"
+      "k: f64 = f64(twice(3)) / 4.0\n"
+      "n: u8 = twice(200)\n",
+      "a:7:9: `int` and `u8` don't mix without a conversion\n"
+      "fn twice(x: int) -> int\ng: int = 42\nh: u8 = 200\nk: f64 = 1.5\nn = ?\n" },
+    { "fn big(x: i32) -> i32 {\n"
+      "    return x * 1000000\n"
+      "}\n"
+      "g := big(5000)\n",
+      "a:2:5: integer overflow while computing `g` at a:4:1\n"
+      "fn big(x: i32) -> i32\ng = ?\n" },
     { "fn poke(s: string) -> int {\n"
       "    p := bitcast(*u8, s.ptr)\n"
       "    p.* = 1\n"
       "    return 0\n"
       "}\n"
       "const A := poke(\"abc\")\n",
-      "a:3:9: compile-time code can't read or write this memory, while computing the constant at a:6:7\n"
+      "a:3:9: compile-time code can't read or write this memory, while computing `A` at a:6:7\n"
       "fn poke(s: string) -> int\nconst A = ?\n" },
 };
 

@@ -12443,12 +12443,13 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
     return c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL} and !check_is_int128(t)
 }
 
-@cold fn report_eval(c: *Checker, e: *Evaluator, file: u32, token: u32) {
+@cold fn report_eval(c: *Checker, e: *Evaluator, decl: u32, token: u32) {
     failure := e.failure
     if failure == EVAL_REPORTED {
         return
     }
 
+    file := c.decls.files[decl]
     at_file := file
     at := token
     if e.fail_at != EVAL_NONE {
@@ -12457,29 +12458,15 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
     }
     kind := if failure < EVAL_ACCESS then u32(DiagnosticKind.eval_overflow) + failure - 1 else u32(DiagnosticKind.eval_access) + failure - EVAL_ACCESS
     limit: u32 = if failure == EVAL_STEPS_OUT then EVAL_STEPS else EVAL_DEPTH
-    report_from(c, at_file, at, DiagnosticKind(kind), limit, 0, SetInput.{ .file = file, .token = token })
+    report_from(c, at_file, at, DiagnosticKind(kind), u32(c.decls.names[decl]), limit, SetInput.{ .file = file, .token = token })
 }
 
-@noinline fn evaluate_const(c: *Checker, decl: u32, first: u32, root: u32) {
+fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32) -> Operand {
+    v := v_in
     file := c.decls.files[decl]
-    nodes := &c.files[file].nodes
-    token := nodes.tokens[root]
-    typed := nodes.kinds[root] == .const_type_init
-
-    ndiags := c.ndiags
-    outer := begin_body(c, decl, .none)
-    walk(c, decl, first, root)
-    v := pop(c)
-    if typed {
-        _ = pop(c)
-        t := type_operand(c, file, token, pop(c))
-        v = if t != .none then check_convert(c, file, token, v, t) else poison
-    }
     place := is_place(v)
     if v.type == .none or !place and is_constant(v) {
-        abandon_body(c, &outer)
-        set_const(c, decl, v)
-        return
+        return v
     }
 
     type := if place then place_type(c, v) else v.type
@@ -12489,28 +12476,47 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
         v = check_convert(c, file, token, v, type)
     }
     if c.ndiags != 0 {
-        abandon_body(c, &outer)
-        set_const(c, decl, poison)
-        return
+        return poison
     }
 
     emit(c, .ret, v.type, value_of(v), 0)
     mark_line(c, token)
     e: Evaluator = undefined
     result: [2]u64 = .[0, 0]
-    failure := eval_open_body(c, &e, result[0..].ptr)
-    abandon_body(c, &outer)
-    if failure != 0 {
-        report_eval(c, &e, file, token)
-        set_const(c, decl, poison)
-        return
+    if eval_open_body(c, &e, result[0..].ptr) != 0 {
+        report_eval(c, &e, decl, token)
+        return poison
     }
     if c.types.kinds[v.type] == TYPE_FLOAT and !eval_finite(result[0], c.types.arg0[v.type]) {
         report(c, file, token, .eval_float, 0, 0)
-        set_const(c, decl, poison)
-        return
+        return poison
     }
-    set_const(c, decl, Operand.{ .type = v.type, .ref = bits_exact(c, v.type, result[0]) })
+    return Operand.{ .type = v.type, .ref = bits_exact(c, v.type, result[0]) }
+}
+
+@noinline fn evaluate_initializer(c: *Checker, decl: u32, first: u32, root: u32) {
+    file := c.decls.files[decl]
+    nodes := &c.files[file].nodes
+    token := nodes.tokens[root]
+
+    ndiags := c.ndiags
+    outer := begin_body(c, decl, .none)
+    walk(c, decl, first, root)
+    v_token := c.stack_tokens[c.sp - 1]
+    v := pop(c)
+    if nodes.kinds[root] == .const_type_init {
+        _ = pop(c)
+        t := type_operand(c, file, token, pop(c))
+        v = if t != .none then check_convert(c, file, token, v, t) else poison
+    }
+    v = evaluate_value(c, decl, token, v, ndiags)
+    abandon_body(c, &outer)
+
+    if c.decls.kinds[decl] == DECL_CONST {
+        set_const(c, decl, v)
+    } else {
+        push(c, v_token, v.type, v.ref)
+    }
 }
 
 fn check_decl(c: *Checker, decl: u32) {
@@ -12532,8 +12538,8 @@ fn check_decl(c: *Checker, decl: u32) {
 
     global := d.kinds[decl] == DECL_VAR
     external := d.bodies[decl] == NO_BODY
-    if d.kinds[decl] == DECL_CONST and calls_fn(c, decl, first, root) {
-        evaluate_const(c, decl, first, root)
+    if d.kinds[decl] in .{DECL_CONST, DECL_VAR} and calls_fn(c, decl, first, root) {
+        evaluate_initializer(c, decl, first, root)
     } else {
         walk(c, decl, first, root + u32(!(global or external)))
     }

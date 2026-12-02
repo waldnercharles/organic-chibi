@@ -7404,12 +7404,16 @@ const char COMPILE_TIME_CALLS[] =
     "\n"
     "const CT_F := ct_fib(15)\n"
     "const CT_S: u16 = u16(ct_squares(10))\n"
+    "ct_start := ct_squares(4)\n"
     "\n"
     "fn ct0(a: int, b: int) -> int {\n"
     "    return CT_F * a + int(CT_S) + b\n"
     "}\n"
     "fn ct1(a: int, b: int) -> int {\n"
     "    return ct_fib(a & 15) + b\n"
+    "}\n"
+    "fn ct2(a: int, b: int) -> int {\n"
+    "    return ct_start * a + b\n"
     "}\n";
 
 const char WIDE_ERRORS[] =
