@@ -4,6 +4,7 @@ import "std/mem"
 const NONE := 0xFFFFFFFF
 const BYTES_PER_LINE := 64
 const FORMAT_SLOTS := 1024
+const FOLD_PENDING := 0x80000000
 const BLANK_LINES := 8
 
 const SLOT_NAME_UNKNOWN := 0
@@ -42,6 +43,8 @@ struct Source {
     open: bool,
     formats: [*]FormatSlot,
     format_ops: [*]u32,
+    folded: [*]u32,
+    pending: [*]u32,
     nformat_ops: u32,
     format_ops_cap: u32,
     nformats: u32,
@@ -295,6 +298,10 @@ fn put_operand(s: *Source, x: u32) {
         } else {
             put_constant(s, k[0].bits, k[0].type)
         }
+        return
+    }
+    if s.folded[x] != 0 {
+        put_slot(s, s.folded[x] - 1, false)
         return
     }
     write(s.out, "v")
@@ -900,14 +907,131 @@ fn put_adapter(s: *Source, decl: u32, exported: bool) {
     write(s.out, "); }\n")
 }
 
-fn find_ends(s: *Source) {
-    kinds := s.code.kinds + s.fn!!.first
+fn folds(c: *Checker, type: u32) -> bool {
+    kind := c.types.kinds[type]
+    return kind != TYPE_STRUCT and kind != TYPE_ARRAY and kind != TYPE_VECTOR and !check_is_flag_optional(c, type) and !check_is_error_pair(c, type)
+}
+
+fn consume(s: *Source, x: u32) -> u32 {
+    if x & IR_CONST != 0 or s.folded[x] & FOLD_PENDING == 0 {
+        return 0
+    }
+    s.folded[x] &= ~u32(FOLD_PENDING)
+    return 1
+}
+
+fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
+    g := s.fn!!.first + i
+    kind := s.code.kinds[g]
+    type := s.code.types[g]
+    a := s.code.as[g]
+    b := s.code.bs[g]
+    n: u32 = 0
+    switch kind {
+        .load, .addr, .data, .second, .global, .c_global, .callback, .block, .loop, .repeat, .nop, .case => {}
+        .store => {
+            n += consume(s, b)
+        }
+        .load_at, .field, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .convert, .narrow, .truncate, .bitcast, .check_align, .check_nil, .splat, .top_bits, .zero, .prefetch, .drop, .assert, .assume, .if, .switch => {
+            n += consume(s, a)
+        }
+        .index_len, .slice_from, .store_pair => {
+            x := extra(s, b)
+            n += consume(s, a)
+            n += consume(s, x[0])
+            n += consume(s, x[1])
+        }
+        .slice => {
+            x := extra(s, b)
+            n += consume(s, a)
+            n += consume(s, x[0])
+            n += consume(s, x[1])
+            n += consume(s, x[2])
+        }
+        .call, .call_c => {
+            x := extra(s, b)
+            for k in 1..x[0] + 1 {
+                n += consume(s, x[k])
+            }
+        }
+        .else, .end => {
+            if type != TYPE_ID_NONE and s.code.kinds[s.fn!!.first + s.stack[depth - 1]] == .if {
+                n += consume(s, a)
+                if is_pair_type(s.c, type) {
+                    n += consume(s, b)
+                }
+            }
+        }
+        .exit => {
+            if type != TYPE_ID_NONE {
+                n += consume(s, b)
+            }
+        }
+        .ret => {
+            if type != TYPE_ID_VOID and type != TYPE_ID_NONE {
+                n += consume(s, a)
+                if is_pair_type(s.c, type) {
+                    n += consume(s, b)
+                }
+            }
+        }
+        _ => {
+            n += consume(s, a)
+            n += consume(s, b)
+        }
+    }
+    return n
+}
+
+fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
+    n: u32 = 0
+    for k in 0..npending {
+        x := s.pending[k]
+        f := s.folded[x]
+        if f & FOLD_PENDING != 0 and (slot == NONE or (f & ~u32(FOLD_PENDING)) - 1 == slot) {
+            s.folded[x] = 0
+            n += 1
+        }
+    }
+    return n
+}
+
+@noinline fn find_ends(s: *Source) {
+    fn_ := s.fn!!
+    kinds := s.code.kinds + fn_.first
+    slots := s.code.slots + fn_.first_slot
     depth: u32 = 0
-    for i in 0..s.fn!!.count {
+    npending: u32 = 0
+    unconsumed: u32 = 0
+    for i in 0..fn_.count {
         s.ends[i] = NONE
         s.links[i] = NONE
         s.labels[i] = 0
+        s.folded[i] = 0
         kind := kinds[i]
+        if unconsumed != 0 and kind == .store {
+            unconsumed -= invalidate(s, npending, s.code.as[fn_.first + i])
+        }
+        if unconsumed != 0 {
+            unconsumed -= consume_operands(s, i, depth)
+        }
+        if unconsumed != 0 {
+            if kind == .call or kind == .call_c or kind == .store_at or kind == .store_pair or kind == .copy or kind == .zero or kind == .ret or kind == .block or kind == .loop or kind == .if or kind == .else or kind == .end or kind == .exit or kind == .repeat or kind == .switch or kind == .case {
+                unconsumed -= invalidate(s, npending, NONE)
+            }
+        }
+        if kind == .load {
+            a := s.code.as[fn_.first + i]
+            if is_length(s, a) or folds(s.c, slots[a].type) {
+                if unconsumed == 0 {
+                    npending = 0
+                }
+                s.folded[i] = a + 1 | FOLD_PENDING
+                s.pending[npending] = i
+                npending += 1
+                unconsumed += 1
+            }
+        }
         if kind == .block or kind == .loop or kind == .if or kind == .switch {
             s.stack[depth] = i
             s.last[depth] = i
@@ -930,6 +1054,9 @@ fn find_ends(s: *Source) {
         }
     }
     assert(depth == 0)
+    for k in 0..npending {
+        s.folded[s.pending[k]] &= ~u32(FOLD_PENDING)
+    }
 }
 
 fn put_load(s: *Source, i: u32, type: u32, a: u32) {
@@ -1392,7 +1519,9 @@ fn put_instruction(s: *Source, i: u32) {
     b := s.code.bs[g]
     sw529: switch kind {
         .load => {
-            put_line(s, "v%u = %s;", u64(i), u64(a))
+            if s.folded[i] == 0 {
+                put_line(s, "v%u = %s;", u64(i), u64(a))
+            }
         }
         .load_at => {
             put_load(s, i, type, a)
@@ -1753,9 +1882,9 @@ fn put_function(s: *Source, fn_: *IrFunc) {
             write(s.out, ";\n")
         }
     }
-    for i in 0..fn_.count {
-        if produces(s, i) {
-            put_line(s, "%t v%u;", u64(c_source_value_type(s, i)), u64(i))
+    for v in 0..fn_.count {
+        if produces(s, v) and s.folded[v] == 0 {
+            put_line(s, "%t v%u;", u64(c_source_value_type(s, v)), u64(v))
         }
     }
 
@@ -1833,6 +1962,8 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
     name_counts := bitcast([*]u32, malloc(u64(nnames) * sizeof(u32))!!)
     name_kinds := bitcast([*]u8, calloc(u64(nnames), 1)!!)
     labels := bitcast([*]u8, malloc(u64(cap))!!)
+    folded := bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
+    pending := bitcast([*]u32, malloc(u64(cap) * sizeof(u32))!!)
     done := bitcast([*]u8, calloc(u64(c.decls.count), 1)!!)
     line_starts := bitcast([*]LineStarts, calloc(u64(c.nfiles), sizeof(LineStarts))!!)
     s := Source.{
@@ -1855,6 +1986,8 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         .formats = bitcast([*]FormatSlot, calloc(FORMAT_SLOTS, sizeof(FormatSlot))!!),
         .format_ops = bitcast([*]u32, malloc(1024 * sizeof(u32))!!),
         .format_ops_cap = 1024,
+        .folded = folded,
+        .pending = pending,
     }
 
     put_target_guards(out, c)
@@ -1923,6 +2056,8 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
     free(bitcast(?[*]u8, labels))
     free(bitcast(?[*]u8, name_kinds))
     free(bitcast(?[*]u8, s.formats))
+    free(bitcast(?[*]u8, folded))
+    free(bitcast(?[*]u8, pending))
     free(bitcast(?[*]u8, s.format_ops))
     free(bitcast(?[*]u8, name_counts))
     free(bitcast(?[*]u8, name_marks))

@@ -178,42 +178,28 @@ static const char ARCH_GUARD[] =
 static const char TARGET_TG_ARCH_C[] =
     "CHIBI_FN int64_t t_tg_arch(void *ctx, int64_t a, int64_t b)\n"
     "{\n"
-    "    int64_t v1;\n"
-    "    int64_t v2;\n"
     "    int64_t v3;\n"
-    "    int64_t v6;\n"
-    "    int64_t v7;\n"
     "    int64_t v8;\n"
     "#line 4\n"
     "\n"
     "\n"
     "\n"
-    "    v6 = a; v7 = b; if (__builtin_sub_overflow(v6, v7, &v8)) chibi_trap(1); return v8; chibi_trap(5);\n"
+    "    if (__builtin_sub_overflow(a, b, &v8)) chibi_trap(1); return v8; chibi_trap(5);\n"
     "}\n";
 
 static const char TARGET_TG_OS_C[] =
     "CHIBI_FN int64_t t_tg_os(void *ctx, int64_t a, int64_t b)\n"
     "{\n"
     "    int64_t x;\n"
-    "    int64_t v0;\n"
-    "    int64_t v4;\n"
-    "    int64_t v5;\n"
     "    uint8_t v6;\n"
-    "    int64_t v8;\n"
     "    int64_t v9;\n"
-    "    int64_t v10;\n"
     "    int64_t v11;\n"
-    "    int64_t v18;\n"
     "    int64_t v19;\n"
-    "    int64_t v20;\n"
     "    int64_t v21;\n"
-    "    int64_t v24;\n"
     "    int64_t v25;\n"
-    "    int64_t v26;\n"
     "    int64_t v27;\n"
-    "    int64_t v31;\n"
     "#line 11\n"
-    "    v0 = a; x = v0;\n"
+    "    x = a;\n"
     "    {\n"
     "\n"
     "\n"
@@ -221,9 +207,9 @@ static const char TARGET_TG_OS_C[] =
     "        {\n"
     "\n"
     "\n"
-    "            v24 = x; if (__builtin_mul_overflow(v24, 3, &v25)) chibi_trap(1); v26 = b; if (__builtin_add_overflow(v25, v26, &v27)) chibi_trap(1); x = v27;\n"
+    "            if (__builtin_mul_overflow(x, 3, &v25)) chibi_trap(1); if (__builtin_add_overflow(v25, b, &v27)) chibi_trap(1); x = v27;\n"
     "\n"
-    "        } } v31 = x; return v31; chibi_trap(5);\n"
+    "        } } return x; chibi_trap(5);\n"
     "}\n";
 
 static char *
@@ -428,10 +414,10 @@ TEST_CASE(writes_128_bit_forms)
     release(&p);
     fclose(out);
 
-    ok = ok && count_text(text, " = (chibi_u128)v1;") == 1 && count_text(text, " = (chibi_u64x2)v0;") == 1 &&
-         count_text(text, " = (chibi_i64x2)v0;") == 1 && count_text(text, "__builtin_memcpy") == 5;
+    ok = ok && count_text(text, " = (chibi_u128)v1;") == 1 && count_text(text, " = (chibi_u64x2)x;") == 1 &&
+         count_text(text, " = (chibi_i64x2)x;") == 1 && count_text(text, "__builtin_memcpy") == 5;
     ok = ok && count_text(text, "__builtin_mul_overflow(x_, y_, &product_)") == 2 &&
-         count_text(text, "__builtin_mul_overflow(v") == 1;
+         count_text(text, "__builtin_mul_overflow(a, b") == 1;
     free(text);
     REQUIRE(ok);
     return true;
@@ -618,7 +604,8 @@ TEST_CASE(writes_layouts)
 #define FLAGS                                                                  \
     "-std=c11 -O2 -fPIC -Wall -Wextra -Werror -Wno-unused-parameter "          \
     "-Wno-unused-variable -Wno-unused-but-set-variable -Wno-type-limits "      \
-    "-fno-lax-vector-conversions -fsanitize=undefined "                        \
+    "-Wno-tautological-compare -fno-lax-vector-conversions "                   \
+    "-fsanitize=undefined "                                                    \
     "-fno-sanitize-recover=all -DCHIBI_FN="
 
 enum
