@@ -2818,7 +2818,7 @@ fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, width: u32) -> Operand {
         if is_constant(r) {
             return Operand.{ .type = to, .ref = value_of(r) }
         }
-        return emit_value(c, .convert, to, value_of(r), 0)
+        return Operand.{ .type = to, .ref = r.ref & ~u32(REF_RESULT) }
     }
     if is_constant(o) {
         v := value_of(o)
@@ -2860,7 +2860,7 @@ fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, width: u32) -> Operand {
 
     backing := u32(c.types.arg1[o.type])
     if c.decls.flags[c.types.arg0[o.type]].open {
-        return cast(c, file, token, emit_value(c, .convert, backing, value_of(o), 0), to)
+        return cast(c, file, token, Operand.{ .type = backing, .ref = o.ref & ~u32(REF_RESULT) }, to)
     }
     list := c.decls.values[c.types.arg0[o.type]]
     n := c.lists[list]
