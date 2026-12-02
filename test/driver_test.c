@@ -7,6 +7,7 @@
 #include "backend_programs.h"
 
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -389,13 +390,26 @@ run(char **argv, bool driver, char *out, size_t cap)
     close(fds[1]);
 
     size_t n = 0;
-    for (ssize_t got; n + 1 < cap && (got = read(fds[0], out + n, cap - 1 - n)) > 0;) {
-        n += (size_t)got;
+    char rest[4096];
+    bool stopped = false;
+    for (;;) {
+        struct pollfd ready = { fds[0], POLLIN, 0 };
+        if (poll(&ready, 1, 10000) == 0) {
+            if (stopped) {
+                break;
+            }
+            kill(pid, SIGSEGV);
+            stopped = true;
+            continue;
+        }
+        bool keep = n + 1 < cap;
+        ssize_t got = read(fds[0], keep ? out + n : rest, keep ? cap - 1 - n : sizeof rest);
+        if (got <= 0) {
+            break;
+        }
+        n += keep ? (size_t)got : 0;
     }
     out[n] = '\0';
-    char rest[4096];
-    while (read(fds[0], rest, sizeof rest) > 0) {
-    }
     close(fds[0]);
 
     int status = -1;
