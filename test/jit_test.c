@@ -585,6 +585,11 @@ TEST_CASE(arrays)
     REQUIRE(call_i2((I2 *)fn(&p, "lit"), 3, 0, &r) == TRAP_BOUNDS);
     REQUIRE(call_i2((I2 *)fn(&p, "lit"), -1, 0, &r) == TRAP_BOUNDS);
     REQUIRE(call_i2((I2 *)fn(&p, "lit"), 0, 2, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "lit_enums"), 0, 0, &r) == 0 && r == 3300);
+    REQUIRE(call_i2((I2 *)fn(&p, "lit_enums"), 3, 1, &r) == 0 && r == -300);
+    REQUIRE(call_i2((I2 *)fn(&p, "lit_enums"), 1, 2, &r) == 0 && r == 1000);
+    REQUIRE(call_i2((I2 *)fn(&p, "lit_enums"), 4, 0, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "lit_enums"), 0, 3, &r) == TRAP_BOUNDS);
     REQUIRE(call_i2((I2 *)fn(&p, "via"), 5, 0, &r) == 0 && r == 10007);
     REQUIRE(call_i2((I2 *)fn(&p, "via"), 5, 1, &r) == 0 && r == 15005);
     REQUIRE(call_i2((I2 *)fn(&p, "via"), 5, 2, &r) == 0 && r == 18005);

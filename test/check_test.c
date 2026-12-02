@@ -4833,12 +4833,11 @@ static const Case BODIES[] = {
       "    %25 = end bool false\n"
       "    if @26 bool %25\n"
       "        %27 = load K k\n"
-      "        %28 = bitcast u8 %27\n"
-      "        %29 = sub-wrap u8 %28, 1\n"
-      "        %30 = le u8 %29, 2\n"
-      "    else bool %30\n"
-      "    %32 = end bool false\n"
-      "    ret bool %32\n" },
+      "        %28 = sub-wrap u8 %27, 1\n"
+      "        %29 = le u8 %28, 2\n"
+      "    else bool %29\n"
+      "    %31 = end bool false\n"
+      "    ret bool %31\n" },
     { "fn f(a: int, b: bool) -> int {\n"
       "    n := u8(a < 0) + u8(true)\n"
       "    return int(b) * 3 + int(n) + i8(false)\n"

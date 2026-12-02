@@ -6266,7 +6266,7 @@ fn in_constant_range(c: *Checker, file: u32, x: Operand, lo_token: u32, lo_in: O
     span := (exact_bits(&c.exacts, value_of(hi)) -% low) & mask
 
     v := value_of(x)
-    if x.type != unsigned {
+    if scalar_type(c, x.type) != unsigned {
         v = check_emit(c, .bitcast, unsigned, v, 0)
     }
     if low != 0 {
@@ -8150,7 +8150,7 @@ fn utf8_value(s: [*]u8, cp: *u32) -> u32 {
 }
 
 fn constant_items(c: *Checker, first: u32, n: u32, elem: TypeId) -> bool {
-    if !is_number(c, elem) {
+    if !is_number(c, elem) and c.types.kinds[elem] != TYPE_ENUM {
         return false
     }
     for k in first..first + n {

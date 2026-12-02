@@ -262,6 +262,32 @@ TEST_CASE(writes_assumptions)
     return true;
 }
 
+TEST_CASE(writes_enum_constants)
+{
+    char *text = NULL;
+    size_t len = 0;
+    FILE *out = open_memstream(&text, &len);
+    assert(out);
+    Package p;
+    bool ok = check_source(&p, "enum EcKind: u8 { a, b, c, d }\n"
+                               "fn ec_in(k: EcKind) -> bool {\n"
+                               "    return k in EcKind.b..=EcKind.c\n"
+                               "}\n"
+                               "fn ec_lit(i: int) -> EcKind {\n"
+                               "    k := EcKind.[.d, .b, .c, .a]\n"
+                               "    return k[i]\n"
+                               "}\n") &&
+              c_source_package(out, &p.c, "e_") == NULL;
+    release(&p);
+    fclose(out);
+
+    ok = ok && count_text(text, "&(uint8_t){ k }") == 0 && count_text(text, "&(uint8_t){ 3u }") == 0 &&
+         count_text(text, "__builtin_memmove(") == 1;
+    free(text);
+    REQUIRE(ok);
+    return true;
+}
+
 static u32
 bounds_checks(const char *source, bool release_fast)
 {
@@ -611,7 +637,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 558,
+    GRID_FUNCTIONS = 559,
 };
 
 typedef struct
@@ -2473,6 +2499,7 @@ TEST_SUITE(c_source_tests)
     RUN_TEST_CASE(emits_doubling_structs);
     RUN_TEST_CASE(writes_inline_marks);
     RUN_TEST_CASE(writes_assumptions);
+    RUN_TEST_CASE(writes_enum_constants);
     RUN_TEST_CASE(drops_bounds_in_release_fast);
     RUN_TEST_CASE(drops_checks_in_release_fast);
     RUN_TEST_CASE(writes_128_bit_forms);
