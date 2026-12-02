@@ -54,7 +54,7 @@ fn names_intern_hashed(t: *Names, s: [*]u8, len: u32, k0: u64, k1: u64, h: u64) 
             if slot.id == 0 {
                 return names_insert(t, i, s, len, k0, k1, h)
             }
-            if slot.k0 == k0 and slot.k1 == k1 and slot.len == len and (len <= 16 or memcmp(bitcast(?[*]u8, t.names[slot.id].text + 16), bitcast(?[*]u8, s + 16), u64(len - 16)) == 0) {
+            if slot.k0 == k0 and slot.k1 == k1 and slot.len == len and (len <= 16 or t.names[slot.id].text[16:len - 16] == s[16:len - 16]) {
                 id := slot.id
                 if i != home and len <= 16 {
                     names_move_home(t, i, home)
@@ -68,7 +68,8 @@ fn names_intern_hashed(t: *Names, s: [*]u8, len: u32, k0: u64, k1: u64, h: u64) 
 
 export fn names_intern(t: *Names, s: [*]u8, len: u32) -> u32 {
     buf: [16]u8 = .[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    _ = memcpy(bitcast(?[*]u8, buf[0..].ptr), bitcast(?[*]u8, s), u64(if len < 16 then len else 16))
+    head := if len < 16 then len else 16
+    buf[0:head] = s[0:head]
 
     k0: u64 = undefined
     k1: u64 = undefined
@@ -94,7 +95,7 @@ fn next_pow2(x: u64) -> u32 {
 
 fn alloc_slots(arena: *Arena, nslots: u32) -> [*]NameSlot {
     slots := bitcast([*]NameSlot, arena_alloc(arena, u64(nslots) * sizeof(NameSlot), 64))
-    _ = memset(bitcast(?[*]u8, slots), 0, u64(nslots) * sizeof(NameSlot))
+    slots[0:nslots] = NameSlot.{}
     return slots
 }
 
@@ -152,7 +153,7 @@ export fn names_insert(t: *Names, slot_in: u32, s: [*]u8, len: u32, k0: u64, k1:
 
     if t.count == t.cap {
         names := bitcast([*]Name, arena_alloc(t.arena, u64(t.cap) * 2 * sizeof(Name), alignof(Name)))
-        _ = memcpy(bitcast(?[*]u8, names), bitcast(?[*]u8, t.names), u64(t.cap) * sizeof(Name))
+        names[0:t.cap] = t.names[0:t.cap]
         t.names = names
         t.cap *= 2
     }

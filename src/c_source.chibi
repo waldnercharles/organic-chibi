@@ -19,7 +19,7 @@ struct Scalar {
 struct Source {
     out: *Writer,
     c: *Checker,
-    prefix: [*]u8,
+    prefix: string,
     code: *IrCode,
     fn: ?*IrFunc,
     ends: [*]u32,
@@ -57,7 +57,7 @@ const vector_name_vectors: [2][2][4]string = .[
     ],
 ]
 
-const is_c_reserved_words: [50][*]u8 = .[
+const is_c_reserved_words: [50]string = .[
     "alignas", "alignof", "asm", "auto", "bool", "break", "case", "char", "const", "constexpr",
     "continue", "ctx", "default", "do", "double", "else", "enum", "extern", "false", "float", "for",
     "goto", "i386", "if", "inline", "int", "linux", "long", "nullptr", "register", "restrict",
@@ -244,15 +244,7 @@ fn put_constant(s: *Source, bits_in: u64, type: u32) -> void {
 
     t := scalar_of(c, type)
     if t.fl {
-        d: f64 = undefined
-        if t.bits == 32 {
-            b := u32(bits & 0xFFFFFFFF)
-            f: f32 = undefined
-            _ = memcpy(bitcast(?[*]u8, &f), bitcast(?[*]u8, &b), sizeof(f32))
-            d = f64(f)
-        } else {
-            _ = memcpy(bitcast(?[*]u8, &d), bitcast(?[*]u8, &bits), sizeof(f64))
-        }
+        d := if t.bits == 32 then f64(bitcast(f32, u32(bits & 0xFFFFFFFF))) else bitcast(f64, bits)
         assert(bitcast(u64, d) & 0x7FF0000000000000 != 0x7FF0000000000000)
         put_hex_float(out, d, if t.bits == 32 then "f" else "")
     } else if !t.sign {
@@ -359,13 +351,13 @@ fn put_hex_float(out: *Writer, d: f64, suffix: string) {
 fn put_name(s: *Source, decl: u32) {
     if s.c.decls.flags[decl] & DECL_TUPLE != 0 {
         write(s.out, "chibi_")
-        write_cstring(s.out, s.prefix)
+        write(s.out, s.prefix)
         write(s.out, "tuple_")
         write_u64(s.out, decl)
         return
     }
     n := names_get(s.c.names, s.c.decls.names[decl])
-    write_cstring(s.out, s.prefix)
+    write(s.out, s.prefix)
     write_bytes(s.out, n.text, u64(n.len))
 }
 
@@ -373,7 +365,7 @@ fn put_c_name(s: *Source, decl: u32) {
     n := names_get(s.c.names, s.c.decls.names[decl])
     role: [*]u8 = if s.c.decls.bodies[decl] == NO_BODY then "c_" else "adapter_"
     write(s.out, "chibi_")
-    write_cstring(s.out, s.prefix)
+    write(s.out, s.prefix)
     write_cstring(s.out, role)
     write_bytes(s.out, n.text, u64(n.len))
 }
@@ -407,7 +399,7 @@ fn put_object_type(s: *Source, type: u32) {
         put_name(s, s.c.types.arg0[type])
     } else if kind == TYPE_ARRAY {
         write(s.out, "struct chibi_")
-        write_cstring(s.out, s.prefix)
+        write(s.out, s.prefix)
         write(s.out, "array_")
         write_u64(s.out, type)
     } else if kind == TYPE_SLICE {
@@ -534,14 +526,14 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
 
 fn put_flagged_name(s: *Source, type: u32) {
     write(s.out, "struct chibi_")
-    write_cstring(s.out, s.prefix)
+    write(s.out, s.prefix)
     write(s.out, "flagged_")
     write_u64(s.out, type)
 }
 
 fn put_failable_name(s: *Source, type: u32) {
     write(s.out, "struct chibi_")
-    write_cstring(s.out, s.prefix)
+    write(s.out, s.prefix)
     write(s.out, "failable_")
     write_u64(s.out, type)
 }
@@ -675,7 +667,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
         write(out, "\nstatic ")
         write_cstring(out, qualifier)
         write(out, "uint8_t chibi_")
-        write_cstring(out, s.prefix)
+        write(out, s.prefix)
         write_cstring(out, what)
         write(out, "[")
         write_u64(out, size)
@@ -717,7 +709,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
     }
 
     write(out, "} chibi_")
-    write_cstring(out, s.prefix)
+    write(out, s.prefix)
     write_cstring(out, what)
     write(out, " __attribute__((aligned(16))) = {")
     at = 0
@@ -731,7 +723,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
         offset: u64 = undefined
         offset = mem.unaligned_load(u64, bytes!! + slot)
         write(out, "\n    (const uint8_t *)&chibi_")
-        write_cstring(out, s.prefix)
+        write(out, s.prefix)
         write(out, "data + ")
         write_u64(out, offset)
         write(out, ",")
@@ -1365,10 +1357,10 @@ fn put_instruction(s: *Source, i: u32) {
             put_line(s, "v%u = (uint8_t *)&%S;", u64(i), u64(a))
         }
         .data => {
-            put_line(s, "v%u = (uint8_t *)&chibi_%cdata + %u;", u64(i), bitcast(u64, s.prefix), u64(a))
+            put_line(s, "v%u = (uint8_t *)&chibi_%cdata + %u;", u64(i), bitcast(u64, s.prefix.ptr), u64(a))
         }
         .global => {
-            put_line(s, "v%u = (uint8_t *)&chibi_%cglobals + %u;", u64(i), bitcast(u64, s.prefix), u64(a))
+            put_line(s, "v%u = (uint8_t *)&chibi_%cglobals + %u;", u64(i), bitcast(u64, s.prefix.ptr), u64(a))
         }
         .c_global => {
             put_line(s, "v%u = (uint8_t *)&%e;", u64(i), u64(b))
@@ -1627,21 +1619,16 @@ fn go_to_line(s: *Source, line: u32) {
 }
 
 fn is_c_reserved(n: Name) -> bool {
-    {
-        k: u32 = 0
-        while u64(k) < sizeof([50]*u8) / sizeof(*u8) {
-            if strlen(is_c_reserved_words[k]) == u64(n.len) and memcmp(bitcast(?[*]u8, is_c_reserved_words[k]), bitcast(?[*]u8, n.text), u64(n.len)) == 0 {
-                return true
-            }
-            k += 1
+    for word in is_c_reserved_words {
+        if n.text[0:n.len] == word {
+            return true
         }
     }
     return false
 }
 
-fn name_starts_with(n: Name, prefix: [*]u8) -> bool {
-    len := strlen(prefix)
-    return u64(n.len) >= len and memcmp(bitcast(?[*]u8, n.text), bitcast(?[*]u8, prefix), len) == 0
+fn name_starts_with(n: Name, prefix: string) -> bool {
+    return n.len >= prefix.len and n.text[0:prefix.len] == prefix
 }
 
 fn slot_name_kind(s: *Source, id: u32) -> u8 {
@@ -1807,7 +1794,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
     s := Source.{
         .out = out,
         .c = c,
-        .prefix = prefix,
+        .prefix = prefix[0:strlen(prefix)],
         .code = &ir.code,
         .ends = words,
         .opens = words + cap,

@@ -91,7 +91,7 @@ fn mag_cmp(a: *Mag, b: *Mag) -> i32 {
 
 fn mag_copy(r: *Mag, a: *Mag) {
     r.n = a.n
-    _ = memcpy(bitcast(?[*]u8, r.w[0..].ptr), bitcast(?[*]u8, a.w[0..].ptr), u64(a.n) * sizeof(u64))
+    r.w[0:a.n] = a.w[0:a.n]
 }
 
 fn mag_add(r: *Mag, a: *Mag, b: *Mag) {
@@ -162,7 +162,7 @@ fn mag_mul(r: *Mag, a: *Mag, b: *Mag) {
         return
     }
     assert(a.n + b.n <= 2 * ((4095 + 64) / 64) + 24)
-    _ = memset(bitcast(?[*]u8, r.w[0..].ptr), 0, u64(a.n + b.n) * sizeof(u64))
+    r.w[0:a.n + b.n] = 0
     for i in 0..a.n {
         carry: u64 = 0
         for j in 0..b.n {
@@ -210,7 +210,7 @@ fn mag_shl(r: *Mag, a: *Mag, shift: u32) {
         }
     }
     r.w[words] = a.w[0] << bits
-    _ = memset(bitcast(?[*]u8, r.w[0..].ptr), 0, u64(words) * sizeof(u64))
+    r.w[0:words] = 0
 
     r.n = n
     mag_trim(r)
@@ -489,10 +489,10 @@ fn load(e: *Exacts, a: u32, num: *Mag, den: *Mag, negative: *bool) {
     }
 
     num.n = u32(x.num)
-    _ = memcpy(bitcast(?[*]u8, num.w[0..].ptr), bitcast(?[*]u8, e.limbs + x.small), u64(x.num) * sizeof(u64))
+    num.w[0:x.num] = e.limbs[x.small:x.num]
     if x.den != 0 {
         den.n = u32(x.den)
-        _ = memcpy(bitcast(?[*]u8, den.w[0..].ptr), bitcast(?[*]u8, e.limbs + x.small + i32(x.num)), u64(x.den) * sizeof(u64))
+        den.w[0:x.den] = e.limbs[x.small + int(x.num):x.den]
     } else {
         mag_set(den, 1)
     }
@@ -516,8 +516,8 @@ fn store(e: *Exacts, num: *Mag, den: *Mag, negative: bool) -> u32 {
     }
 
     first := e.nlimbs
-    _ = memcpy(bitcast(?[*]u8, e.limbs + first), bitcast(?[*]u8, num.w[0..].ptr), u64(num.n) * sizeof(u64))
-    _ = memcpy(bitcast(?[*]u8, e.limbs + first + num.n), bitcast(?[*]u8, den.w[0..].ptr), u64(dn) * sizeof(u64))
+    e.limbs[first:num.n] = num.w[0:num.n]
+    e.limbs[first + num.n:dn] = den.w[0:dn]
     e.nlimbs += need
 
     x := add_value(e)

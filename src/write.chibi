@@ -36,7 +36,7 @@ fn writer_init(w: *Writer, file: *u8) {
             return
         }
     }
-    _ = memcpy(w.bytes[w.len..].ptr, p, n)
+    w.bytes[w.len:n] = p[0:n]
     w.len += u32(n)
 }
 

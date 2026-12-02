@@ -59,7 +59,7 @@ fn read_source(err: *Writer, arena: *Arena, path: [*]u8, out_len: *u64) -> ?[*]u
     }
     _ = close(fd)
 
-    _ = memset(bitcast(?[*]u8, src + len), 0, 256)
+    src[len:256] = 0
     out_len.* = len
     return src
 }
@@ -144,7 +144,7 @@ fn parse_options(err: *Writer, o: *Options, argc: i32, argv: [*][*]u8, executabl
         return false
     }
     o.named = bitcast(?[*]u8, malloc(n - 5))
-    _ = memcpy(o.named, bitcast(?[*]u8, base), n - 6)
+    o.named!![0:n - 6] = base[0:n - 6]
     o.named!![n - 6] = '\0'
     o.output = o.named
     return true
@@ -220,7 +220,7 @@ fn has_main(err: *Writer, p: *Program) -> bool {
     c := &p.c
     for d in 1..c.decls.count {
         n := names_get(c.names, c.decls.names[d])
-        if c.decls.kinds[d] != DECL_FN or c.decls.flags[d] & DECL_EXPORT == 0 or n.len != 4 or memcmp(bitcast(?[*]u8, n.text), "main", 4) != 0 {
+        if c.decls.kinds[d] != DECL_FN or c.decls.flags[d] & DECL_EXPORT == 0 or n.text[0:n.len] != "main" {
             continue
         }
         if c.types.arg1[c.decls.types[d]] & 0xFFFFFFFF == TYPE_ID_I32 {

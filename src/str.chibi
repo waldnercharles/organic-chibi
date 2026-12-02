@@ -30,18 +30,15 @@ export fn str_concat(a: *Arena, x: String, y: String) -> String {
         return String.{ .len = 0, .p = "" }
     }
 
-    _ = memcpy(s, bitcast(?[*]u8, x.p), x.len)
-    _ = memcpy(bitcast(?[*]u8, s!! + x.len), bitcast(?[*]u8, y.p), y.len)
+    s!![0:x.len] = x.p[0:x.len]
+    s!![x.len:y.len] = y.p[0:y.len]
     s!![len] = '\0'
 
     return String.{ .hash = XXH64(s, len, 0), .len = len, .p = s!! }
 }
 
 export fn str_eq(a: String, b: String) -> bool {
-    if a.len != b.len {
-        return false
-    }
-    return memcmp(bitcast(?[*]u8, a.p), bitcast(?[*]u8, b.p), a.len) == 0
+    return a.p[0:a.len] == b.p[0:b.len]
 }
 
 export fn str_at(str: String, idx: u64) -> u8 {

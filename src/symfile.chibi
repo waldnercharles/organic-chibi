@@ -223,16 +223,17 @@ fn bytes_sleb(b: *Bytes, v_in: int) {
 }
 
 fn bytes_text(b: *Bytes, s: [*]u8, len: u64) {
-    _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, s), len)
+    b.at[b.count:len] = s[0:len]
     b.count += len
     bytes_u8(b, 0)
 }
 
 fn bytes_name(b: *Bytes, n: Name, flags: u32) {
-    _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, n.text), u64(n.len))
+    b.at[b.count:n.len] = n.text[0:n.len]
     b.count += u64(n.len)
     if flags & SYMBOL_ADAPTER != 0 {
-        _ = memcpy(bitcast(?[*]u8, b.at + b.count), ".adapter", ADAPTER_SUFFIX_BYTES)
+        suffix: string = ".adapter"
+        b.at[b.count:ADAPTER_SUFFIX_BYTES] = suffix[0..]
         b.count += ADAPTER_SUFFIX_BYTES
     }
     bytes_u8(b, 0)
@@ -280,7 +281,7 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
     bytes_u8(b, 256 - LINE_BIAS)
     bytes_u8(b, LINE_RANGE)
     bytes_u8(b, OPCODE_BASE)
-    _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, opcode_lengths[0..].ptr), sizeof([12]u8))
+    b.at[b.count:sizeof([12]u8)] = opcode_lengths[0..]
     b.count += sizeof([12]u8)
     bytes_u8(b, 0)
     for f in 0..c.nfiles {
@@ -793,7 +794,7 @@ fn write_frames(b: *Bytes, s: *Symfile, t: *SymfileTarget, code: ?[*]u8) {
         bytes_u32(b, 0)
         bytes_u64(b, bitcast(u64, code!! + sym.low))
         bytes_u64(b, u64(sym.high - sym.low))
-        _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, s.frames!! + sym.first_frame), u64(sym.nframe))
+        b.at[b.count:sym.nframe] = s.frames!![sym.first_frame:sym.nframe]
         b.count += u64(sym.nframe)
         bytes_align(b, 8)
         bytes_patch32(b, fde, b.count - fde - 4)
@@ -831,13 +832,11 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     out := bitcast([*]u8, malloc(cap)!!)
     decl_lines := bitcast([*]u32, malloc(u64(s.nsymbols) * sizeof(u32) + 1)!!)
     b := Bytes.{ .at = out, .count = ELF_HEADER_BYTES }
-    offsets: [10]u64 = undefined
-    sizes: [10]u64 = undefined
-    _ = memset(bitcast(?[*]u8, offsets[0..].ptr), 0, sizeof([10]u64))
-    _ = memset(bitcast(?[*]u8, sizes[0..].ptr), 0, sizeof([10]u64))
+    offsets: [10]u64
+    sizes: [10]u64
 
     offsets[SECTION_ABBREV] = b.count
-    _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, abbrevs[0..].ptr), sizeof([195]u8))
+    b.at[b.count:sizeof([195]u8)] = abbrevs[0..]
     b.count += sizeof([195]u8)
     sizes[SECTION_ABBREV] = b.count - offsets[SECTION_ABBREV]
 
@@ -855,7 +854,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     sizes[SECTION_INFO] = b.count - offsets[SECTION_INFO]
 
     offsets[SECTION_STR] = b.count
-    _ = memcpy(bitcast(?[*]u8, b.at + b.count), bitcast(?[*]u8, st.text.at), st.text.count)
+    b.at[b.count:st.text.count] = st.text.at[0:st.text.count]
     b.count += st.text.count
     sizes[SECTION_STR] = st.text.count
     free(bitcast(?[*]u8, st.at))
@@ -867,7 +866,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     sizes[SECTION_FRAME] = b.count - offsets[SECTION_FRAME]
 
     offsets[SECTION_SYMTAB] = b.count
-    _ = memset(bitcast(?[*]u8, b.at + b.count), 0, SYMBOL_BYTES)
+    b.at[b.count:SYMBOL_BYTES] = 0
     b.count += SYMBOL_BYTES
     name_at: u32 = 1
     for k in 0..s.nsymbols {
@@ -903,7 +902,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
 
     bytes_align(&b, 8)
     headers := b.count
-    _ = memset(bitcast(?[*]u8, b.at + b.count), 0, SECTION_HEADER_BYTES)
+    b.at[b.count:SECTION_HEADER_BYTES] = 0
     b.count += SECTION_HEADER_BYTES
     write_section(&b, name_offsets[SECTION_TEXT], SHT_NOBITS, SHF_ALLOC | SHF_EXECINSTR, bitcast(u64, code), ELF_HEADER_BYTES, code_size, 0, 0, 16, 0)
     for k in SECTION_ABBREV..=SECTION_FRAME {
@@ -919,7 +918,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     bytes_u8(&h, 2)
     bytes_u8(&h, 1)
     bytes_u8(&h, 1)
-    _ = memset(bitcast(?[*]u8, h.at + h.count), 0, 9)
+    h.at[h.count:9] = 0
     h.count += 9
     bytes_u16(&h, ET_REL)
     bytes_u16(&h, u32(t.machine))

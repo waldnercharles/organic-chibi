@@ -2620,7 +2620,7 @@ fn prefetch_at(e: *Emit, a: u32) {
         o.table = here(&e.as)
         rel := o.table - (disp + 4)
         mem.unaligned_store(e.as.code!! + disp, rel)
-        _ = memset(e.as.at, 0, 4 * span)
+        e.as.at!![0:4 * span] = 0
         e.as.at = e.as.at!! + 4 * span
         if count < span and fallback == NO_VALUE {
             o.stub = here(&e.as)
@@ -2747,7 +2747,7 @@ fn pin_locals(e: *Emit) {
     fn_ := e.fn
     slots := e.ir.slots + fn_.first_slot
     e.slot_regs = jit_grow(e.slot_regs, &e.slot_regs_cap, fn_.nslots + 1, sizeof(u8))
-    _ = memset(e.slot_regs, NO_REG, u64(fn_.nslots))
+    e.slot_regs!![0:fn_.nslots] = NO_REG
     e.saved_int = 0
     e.saved_float = 0
     e.by_ref = 0
@@ -2868,7 +2868,7 @@ fn receive_param(e: *Emit, p: u32, at: u32, fl: bool) {
 
 fn begin_function(e: *Emit, code: [*]u8) {
     fn_ := e.fn
-    _ = memset(bitcast(?[*]u8, code), OP_INT3, PROLOGUE_BYTES)
+    code[0:PROLOGUE_BYTES] = OP_INT3
     e.as.at = code + PROLOGUE_BYTES
     hidden := u32(e.result_at != NO_VALUE)
     if hidden != 0 {
@@ -3985,14 +3985,14 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32) {
 @noinline fn place_literals(as: *Assembler) {
     wide := as.wide_literals
     pad := -%here(as) & (if wide != 0 then u32(7) else 3)
-    _ = memset(as.at, OP_INT3, u64(pad))
+    as.at!![0:pad] = OP_INT3
     doubles := here(as) + pad
     singles := doubles + 8 * wide
     for k in 0..as.nliterals {
         l := &as.literals!![k]
         slot := l.slot & ~u32(WIDE_LITERAL)
         at := if l.slot & WIDE_LITERAL != 0 then doubles + 8 * slot else singles + 4 * slot
-        _ = memcpy(bitcast(?[*]u8, as.code!! + at), bitcast(?[*]u8, &l.bits), 8)
+        mem.unaligned_store(as.code!! + at, l.bits)
         patch(as, l.fixups, at)
     }
     as.at = as.code!! + singles + 4 * (as.nliterals - wide)
@@ -4299,7 +4299,7 @@ fn finish_function(e: *Emit, code: [*]u8) -> u32 {
     k := here(&pro)
     assert(k <= PROLOGUE_BYTES)
     entry := PROLOGUE_BYTES - k
-    _ = memcpy(bitcast(?[*]u8, code + entry), bitcast(?[*]u8, prologue[0..].ptr), u64(k))
+    code[entry:k] = prologue[0:k]
     if probe != 0 {
         from := entry + jump
         rel := probe - (from + 4)
@@ -4375,7 +4375,7 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
     float_from: [8]u8 = undefined
     int_loads: [6]u32 = .[0, 0, 0, 0, 0, 0]
     float_loads: [8]u32 = .[0, 0, 0, 0, 0, 0, 0, 0]
-    _ = memset(bitcast(?[*]u8, float_from[0..].ptr), NO_REG, sizeof([8]u8))
+    float_from[0..] = NO_REG
     in_[0] = hidden
     in_[2] = 0
     in_[1] = in_[2]

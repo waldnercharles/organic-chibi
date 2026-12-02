@@ -2127,7 +2127,7 @@ fn late_by_pointer(e: *Emit, slots: [*]IrSlot, p: u32) -> bool {
 @noinline fn retype_params(e: *Emit, slots: ?[*]IrSlot) -> ?[*]IrSlot {
     n := e.fn.nslots
     e.retyped = bitcast(?[*]IrSlot, jit_grow(bitcast(?[*]u8, e.retyped), &e.retyped_cap, n, sizeof(IrSlot)))
-    _ = memcpy(bitcast(?[*]u8, e.retyped), bitcast(?[*]u8, slots), u64(n) * sizeof(IrSlot))
+    e.retyped!![0:n] = slots!![0:n]
     {
         m := e.by_ref
         while m != 0 {
@@ -2151,7 +2151,7 @@ fn pin_locals(e: *Emit) {
     fn_ := e.fn
     slots: ?[*]IrSlot = e.ir.slots + fn_.first_slot
     e.slot_regs = jit_grow(e.slot_regs, &e.slot_regs_cap, fn_.nslots + 1, sizeof(u8))
-    _ = memset(e.slot_regs, NO_REG, u64(fn_.nslots))
+    e.slot_regs!![0:fn_.nslots] = NO_REG
     e.saved_int = 0
     e.saved_float = 0
     e.by_ref = 0
@@ -3366,7 +3366,7 @@ fn patch_test(e: *Emit, at: u32) {
 
 fn begin_function(e: *Emit, code: [*]u32) {
     fn_ := e.fn
-    _ = memset(bitcast(?[*]u8, code), 0, PROLOGUE_WORDS * sizeof(u32))
+    code[0:PROLOGUE_WORDS] = 0
     e.as.at = code + PROLOGUE_WORDS
 
     slots := e.slots
@@ -3535,7 +3535,11 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
         slot := l.slot & ~u32(WIDE_LITERAL)
         dbl := l.slot & WIDE_LITERAL != 0
         at := if dbl then doubles + 2 * slot else singles + slot
-        _ = memcpy(bitcast(?[*]u8, as.code!! + at), bitcast(?[*]u8, &l.bits), if dbl then 8 else 4)
+        if dbl {
+            mem.unaligned_store(as.code!! + at, l.bits)
+        } else {
+            mem.unaligned_store(as.code!! + at, u32(l.bits & 0xFFFFFFFF))
+        }
         patch(as, l.fixups, at)
     }
     as.at = as.code!! + singles + (as.nliterals - wide)
@@ -3631,11 +3635,11 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
             k += 1
         }
     }
-    _ = memcpy(bitcast(?[*]u8, prologue[0..].ptr + k), bitcast(?[*]u8, saves[0..].ptr), u64(nsaves) * sizeof(u32))
+    prologue[k:nsaves] = saves[0:nsaves]
     k += nsaves
     assert(k <= PROLOGUE_WORDS)
     entry := PROLOGUE_WORDS - k
-    _ = memcpy(bitcast(?[*]u8, code + entry), bitcast(?[*]u8, prologue[0..].ptr), u64(k) * sizeof(u32))
+    code[entry:k] = prologue[0:k]
     if probe != 0 {
         from := entry + jump
         back := here(&e.as) - 1

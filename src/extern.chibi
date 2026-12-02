@@ -16,9 +16,6 @@ extern fn free(p0: ?[*]u8)
 extern fn exit(p0: i32)
 extern fn getenv(__name: ?[*]u8) -> ?*u8
 extern fn qsort(__base: ?[*]u8, __nmemb: u64, __size: u64, __compar: ?extern fn(*u8, *u8) -> i32)
-extern fn memcpy(p0: ?[*]u8, p1: ?[*]u8, p2: u64) -> ?*u8
-extern fn memset(p0: ?[*]u8, p1: i32, p2: u64) -> ?*u8
-extern fn memcmp(p0: ?[*]u8, p1: ?[*]u8, p2: u64) -> i32
 extern fn memchr(p0: ?[*]u8, p1: i32, p2: u64) -> ?*u8
 extern fn strcmp(p0: ?[*]u8, p1: ?[*]u8) -> i32
 extern fn strncmp(p0: ?[*]u8, p1: ?[*]u8, p2: u64) -> i32

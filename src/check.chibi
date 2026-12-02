@@ -673,7 +673,7 @@ fn same_type(c: *Checker, id: u32, kind: u8, arg0: u32, arg1: u64, index: u32) -
 
     a := c.lists + t.arg0[id]
     b := c.lists + arg0
-    return a[0] == b[0] and memcmp(bitcast(?[*]u8, a + 1), bitcast(?[*]u8, b + 1), u64(a[0]) * sizeof(u32)) == 0
+    return a[1:a[0]] == b[1:b[0]]
 }
 
 fn grow_type_map(c: *Checker, cap: u32) {
@@ -1289,7 +1289,7 @@ fn emit_extra(c: *Checker, kind: IrKind, type: u32, a: u32, words: [*]u32, n: u3
         code.extra = bitcast([*]u32, resize(bitcast(?[*]u8, code.extra), u64(code.extra_cap), sizeof(u32)))
     }
     extra := code.nextra
-    _ = memcpy(bitcast(?[*]u8, code.extra + extra), bitcast(?[*]u8, words), u64(n) * sizeof(u32))
+    code.extra[extra:n] = words[0:n]
     code.nextra += n
     return check_emit(c, kind, type, a, extra - c.body.first_extra)
 }
@@ -1589,7 +1589,7 @@ fn claim_narrow(c: *Checker, slot: u32) -> bool {
         cap := b.narrowed_cap
         b.narrowed_cap = if slot < 32 then 64 else slot * 2
         b.narrowed = bitcast(?[*]u8, resize(b.narrowed, u64(b.narrowed_cap), 1))
-        _ = memset(bitcast(?[*]u8, b.narrowed!! + cap), NARROW_OFF, u64(b.narrowed_cap - cap))
+        b.narrowed!![cap:b.narrowed_cap - cap] = NARROW_OFF
     }
     if b.narrowed!![slot] != NARROW_OFF {
         return false
@@ -2056,7 +2056,7 @@ fn set_type(c: *Checker, list: u32) -> u32 {
                 return type
             }
             other := c.lists + c.types.arg1[type]
-            if other[0] == codes[0] and memcmp(bitcast(?[*]u8, other + 1), bitcast(?[*]u8, codes + 1), u64(codes[0]) * sizeof(u32)) == 0 {
+            if other[1:other[0]] == codes[1:codes[0]] {
                 c.nlists = list
                 return type
             }
@@ -2798,7 +2798,7 @@ fn wrap_to(c: *Checker, v_in: u32, from: u32, to: u32, bits_: u32) -> Operand {
         code.extra_cap = (code.nextra + words) * 2
         code.extra = bitcast([*]u32, resize(bitcast(?[*]u8, code.extra), u64(code.extra_cap), sizeof(u32)))
     }
-    _ = memcpy(bitcast(?[*]u8, code.extra + code.nextra), bitcast(?[*]u8, c.lists + list), u64(words) * sizeof(u32))
+    code.extra[code.nextra:words] = c.lists[list:words]
     runs := code.nextra - c.body.first_extra
     code.nextra += words
     return emit_value(c, .narrow, to, value_of(o), runs)
@@ -4370,7 +4370,7 @@ fn close_fn_type(c: *Checker) -> u32 {
 
 fn resize_zeroed(p: [*]u8, old: u32, cap: u32, size: u64) -> [*]u8 {
     q := resize(p, u64(cap), size)
-    _ = memset(bitcast(?[*]u8, q + u64(old) * size), 0, u64(cap - old) * size)
+    q[u64(old) * size:u64(cap - old) * size] = 0
     return q
 }
 
@@ -5394,7 +5394,7 @@ fn reserve_data(c: *Checker, file: u32, token: u32, type: u32) -> u32 {
     from := c.ir.ndata
     at := reserve_bytes(c, file, token, check_type_size(c, type), check_type_align(c, type))
     if at != NO_SLOT {
-        _ = memset(bitcast(?[*]u8, c.ir.data!! + from), 0, u64(c.ir.ndata - from))
+        c.ir.data!![from:c.ir.ndata - from] = 0
     }
     return at
 }
@@ -5403,7 +5403,7 @@ fn reserve_data(c: *Checker, file: u32, token: u32, type: u32) -> u32 {
     inner := c.types.arg0[type]
     bits := check_constant_bits(c, Operand.{ .type = inner, .ref = value_of(v) })
     size := check_type_size(c, inner)
-    _ = memcpy(bitcast(?[*]u8, to), bitcast(?[*]u8, &bits), size)
+    to[0:size] = bitcast([*]u8, &bits)[0:size]
     to[size] = u8(v.ref & REF_NONNIL != 0)
 }
 
@@ -7313,7 +7313,7 @@ fn put_data(c: *Checker, global: bool, at: u32, type: u32, v: Operand) {
     from := value_of(v)
     size := check_type_size(c, type)
     assert(global or u64(from) + size <= u64(at))
-    _ = memcpy(bitcast(?[*]u8, to), bitcast(?[*]u8, c.ir.data!! + from), size)
+    to[0:size] = c.ir.data!![from:size]
 
     own := &c.ir.data_relocs
     end := first_reloc(own, u64(from) + size)
@@ -7421,7 +7421,7 @@ fn escape_value(s: [*]u8, value: *u32) -> u32 {
     while true {
         slash := bitcast(?[*]u8, memchr(bitcast(?[*]u8, s + k), '\\', u64(raw - k)))
         run := if slash != nil then u32(slash - s) - k else raw - k
-        _ = memcpy(bitcast(?[*]u8, to + n), bitcast(?[*]u8, s + k), u64(run))
+        to[n:run] = s[k:run]
         n += run
         k += run
         if k == raw {
@@ -7788,7 +7788,7 @@ fn reserve_global(c: *Checker, file: u32, token: u32, type: u32) -> u32 {
         ir.globals_cap = if end < GLOBALS_LIMIT / 2 then 2 * end + 64 else GLOBALS_LIMIT
         ir.globals = bitcast(?[*]u8, resize(ir.globals, u64(ir.globals_cap), 1))
     }
-    _ = memset(bitcast(?[*]u8, ir.globals!! + ir.nglobals), 0, u64(end - ir.nglobals))
+    ir.globals!![ir.nglobals:end - ir.nglobals] = 0
     ir.nglobals = end
     return at
 }
@@ -8199,22 +8199,22 @@ fn append_code(to: *IrCode, from: *IrCode, first: u32, first_extra: u32, first_s
     reserve_code(to, count, nextra, nslots, nconsts, nlines)
 
     if count != 0 {
-        _ = memcpy(bitcast(?[*]u8, to.kinds + to.count), bitcast(?[*]u8, from.kinds + first), u64(count) * sizeof(u8))
-        _ = memcpy(bitcast(?[*]u8, to.types + to.count), bitcast(?[*]u8, from.types + first), u64(count) * sizeof(u32))
-        _ = memcpy(bitcast(?[*]u8, to.as + to.count), bitcast(?[*]u8, from.as + first), u64(count) * sizeof(u32))
-        _ = memcpy(bitcast(?[*]u8, to.bs + to.count), bitcast(?[*]u8, from.bs + first), u64(count) * sizeof(u32))
+        to.kinds[to.count:count] = from.kinds[first:count]
+        to.types[to.count:count] = from.types[first:count]
+        to.as[to.count:count] = from.as[first:count]
+        to.bs[to.count:count] = from.bs[first:count]
     }
     if nextra != 0 {
-        _ = memcpy(bitcast(?[*]u8, to.extra + to.nextra), bitcast(?[*]u8, from.extra + first_extra), u64(nextra) * sizeof(u32))
+        to.extra[to.nextra:nextra] = from.extra[first_extra:nextra]
     }
     if nslots != 0 {
-        _ = memcpy(bitcast(?[*]u8, to.slots + to.nslots), bitcast(?[*]u8, from.slots + first_slot), u64(nslots) * sizeof(IrSlot))
+        to.slots[to.nslots:nslots] = from.slots[first_slot:nslots]
     }
     if nconsts != 0 {
-        _ = memcpy(bitcast(?[*]u8, to.consts + to.nconsts), bitcast(?[*]u8, from.consts + first_const), u64(nconsts) * sizeof(IrConst))
+        to.consts[to.nconsts:nconsts] = from.consts[first_const:nconsts]
     }
     if nlines != 0 {
-        _ = memcpy(bitcast(?[*]u8, to.lines + to.nlines), bitcast(?[*]u8, from.lines + first_line), u64(nlines) * sizeof(IrLine))
+        to.lines[to.nlines:nlines] = from.lines[first_line:nlines]
     }
     to.count += count
     to.nextra += nextra
@@ -11707,12 +11707,12 @@ fn check_body(c: *Checker, decl: u32) {
     start := f.tokens.starts[token]
     len := lexer_token_length(f.src, .string, start)
     path := f.src + start
-    in_std := len > 6 and memcmp(bitcast(?[*]u8, path), "\"std/", 5) == 0
+    in_std := len > 6 and path[0:5] == "\"std/"
     {
         k: u32 = 0
         while in_std and k < NPACKAGES {
             name := names_get(c.names, NAME_BITS + k)
-            if len == name.len + 6 and memcmp(bitcast(?[*]u8, path + 5), bitcast(?[*]u8, name.text), u64(name.len)) == 0 {
+            if len == name.len + 6 and path[5:name.len] == name.text[0:name.len] {
                 import_ := &c.imports[file * NPACKAGES + k]
                 if import_.* != 0 {
                     report(c, file, token, .import_twice, 0, import_.*)
@@ -12266,7 +12266,7 @@ fn code_index(universe: [*]u32, n: u32, code: u32) -> u32 {
     for v in 0..n {
         first[v + 1] += first[v]
     }
-    _ = memcpy(bitcast(?[*]u8, next), bitcast(?[*]u8, first), u64(n + 1) * sizeof(u32))
+    next[0:n + 1] = first[0:n + 1]
     for i in u32(0)..c.nset_inputs {
         v := c.set_inputs!![i].var
         order[next[v]] = i
@@ -12474,7 +12474,7 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
 export fn check_target(c: *Checker, k: u32, text: ?[*]u8, len: u32) -> bool {
     for id in target_names[k]..target_names[k + 1] {
         name := names_get(c.names, id)
-        if name.len == len and memcmp(bitcast(?[*]u8, name.text), text, u64(len)) == 0 {
+        if name.text[0:name.len] == text!![0:len] {
             c.target[k] = id
             return true
         }
@@ -12690,9 +12690,7 @@ fn print_float(out: *Writer, bits_in: u64, width: u32) {
     bits := bits_in
     buf: [40]u8 = undefined
     if width == 32 {
-        b := u32(bits & 0xFFFFFFFF)
-        f: f32 = undefined
-        _ = memcpy(bitcast(?[*]u8, &f), bitcast(?[*]u8, &b), sizeof(f32))
+        f := bitcast(f32, u32(bits & 0xFFFFFFFF))
         for digits in i32(1)..=9 {
             _ = snprintf(buf[0..].ptr, sizeof([40]u8), "%.*g", digits, f64(f))
             if strtof(buf[0..].ptr, nil) == f {
@@ -12700,8 +12698,7 @@ fn print_float(out: *Writer, bits_in: u64, width: u32) {
             }
         }
     } else {
-        d: f64 = undefined
-        _ = memcpy(bitcast(?[*]u8, &d), bitcast(?[*]u8, &bits), sizeof(f64))
+        d := bitcast(f64, bits)
         for digits in i32(1)..=17 {
             _ = snprintf(buf[0..].ptr, sizeof([40]u8), "%.*g", digits, d)
             if strtod(buf[0..].ptr, nil) == d {
@@ -12894,12 +12891,11 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: u32) -> vo
     size := check_type_size(c, type)
     bits: u64 = 0
     if check_is_int128(type) {
-        words: [2]u64 = undefined
-        _ = memcpy(bitcast(?[*]u8, words[0..].ptr), bitcast(?[*]u8, (if global then c.ir.globals else c.ir.data)!! + at), sizeof([2]u64))
-        print_128(out, words[0], words[1], type == TYPE_ID_I128)
+        p := (if global then c.ir.globals else c.ir.data)!! + at
+        print_128(out, mem.unaligned_load(u64, p), mem.unaligned_load(u64, p + 8), type == TYPE_ID_I128)
         return
     }
-    _ = memcpy(bitcast(?[*]u8, &bits), bitcast(?[*]u8, (if global then c.ir.globals else c.ir.data)!! + at), size)
+    bitcast([*]u8, &bits)[0:size] = (if global then c.ir.globals else c.ir.data)!![at:size]
     k := first_reloc(relocs, at)
     if k < relocs.count and u64(relocs.offsets!![k]) == at {
         print_string(out, c, string_at(c, u32(bits)))

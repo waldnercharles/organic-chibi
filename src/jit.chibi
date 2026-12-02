@@ -942,7 +942,7 @@ fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
         e.as.error = if global then "the name of an `extern` global is longer than 255 bytes" else "the name of an `extern fn` is longer than 255 bytes"
         return false
     }
-    _ = memcpy(bitcast(?[*]u8, symbol[0..].ptr), bitcast(?[*]u8, name.text), u64(name.len))
+    symbol[0:name.len] = name.text[0:name.len]
     symbol[name.len] = 0
 
     if e.process == nil {
@@ -1227,8 +1227,8 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
     e.tested = NO_VALUE
     e.divisions = 0
     e.products = 0
-    _ = memset(bitcast(?[*]u8, e.traps[0..].ptr), 0, sizeof([10]u32))
-    _ = memset(bitcast(?[*]u8, e.holders[0..].ptr), 255, sizeof([64]u32))
+    e.traps[0..] = 0
+    e.holders[0..] = 0xFFFFFFFF
     if fn_.count > e.values_cap {
         e.values_cap = fn_.count * 2
         e.regs = bitcast([*]u8, realloc(bitcast(?[*]u8, e.regs), u64(e.values_cap) * sizeof(u8))!!)
@@ -1237,7 +1237,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
         e.aliases = bitcast([*]u32, realloc(bitcast(?[*]u8, e.aliases), u64(e.values_cap) * sizeof(u32))!!)
         e.alias_at = bitcast([*]u32, realloc(bitcast(?[*]u8, e.alias_at), u64(e.values_cap) * sizeof(u32))!!)
     }
-    _ = memset(bitcast(?[*]u8, e.regs), NO_REG, u64(fn_.count))
+    e.regs[0:fn_.count] = NO_REG
     if e.symfile != nil {
         open_symbol(e, fn_.decl, 0, fn_.nlines)
     }
@@ -1604,7 +1604,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     for t in 0..c.types.count {
         info[t] = type_info(c, t)
     }
-    _ = memset(bitcast(?[*]u8, info + c.types.count), NO_CLASS, u64(c.types.count))
+    info[c.types.count:c.types.count] = NO_CLASS
 
     e := Emit.{
         .as = Assembler.{
@@ -1653,7 +1653,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         .homes64_cap = 16,
         .features = if flags & JIT_BASELINE != 0 then 0 else cpu_features(),
     }
-    _ = memset(bitcast(?[*]u8, e.plan_at), 255, u64(c.types.count) * sizeof(u32))
+    e.plan_at[0:c.types.count] = 0xFFFFFFFF
     symfile := Symfile.{}
     e.symfile = if flags & (JIT_DEBUGGER | JIT_PERF_MAP) != 0 then &symfile else nil
     e.debugger = flags & JIT_DEBUGGER != 0
@@ -1670,7 +1670,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
                     break next491
                 }
                 aligned := (used + FUNCTION_ALIGN - 1) & ~u64(FUNCTION_ALIGN - 1)
-                _ = memset(bitcast(?[*]u8, start!! + used), CODE_PAD, (aligned - used) * CODE_BYTES)
+                start!![used:aligned - used] = CODE_PAD
                 used = aligned
                 e.as.at = start!! + used
                 e.as.code = e.as.at
@@ -1695,7 +1695,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         while f < ir.nfuncs and e.as.error == nil {
             fn_ := &ir.funcs[f]
             aligned := (used + FUNCTION_ALIGN - 1) & ~u64(FUNCTION_ALIGN - 1)
-            _ = memset(bitcast(?[*]u8, start!! + used), CODE_PAD, (aligned - used) * CODE_BYTES)
+            start!![used:aligned - used] = CODE_PAD
             used = aligned
             at := start!! + used
             e.base = u32(used & 0xFFFFFFFF)

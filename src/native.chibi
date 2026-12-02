@@ -73,14 +73,14 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
         n.globals = globals
         n.globals_size = globals_size
         if ir.nglobals != 0 {
-            _ = memcpy(n.globals, ir.globals, u64(ir.nglobals))
+            n.globals!![0:ir.nglobals] = ir.globals!![0:ir.nglobals]
             ir_relocate(n.globals, ir.global_relocs, n.data)
         }
     }
 
     jit_write(true)
     if ir.ndata != 0 {
-        _ = memcpy(n.data, ir.data, u64(ir.ndata))
+        n.data!![0:ir.ndata] = ir.data!![0:ir.ndata]
         ir_relocate(n.data, ir.data_relocs, n.data)
     }
     return true
