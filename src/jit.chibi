@@ -445,7 +445,7 @@ fn exact_width(c: *Checker, type_in: u32) -> u32 {
 }
 
 fn operand_info(e: *Emit, x: u32) -> Info {
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         return e.info[e.ir.consts[e.fn.first_const + (x & ~u32(IR_CONST))].type]
     }
     return e.vinfo[x]
@@ -497,10 +497,10 @@ fn free_holder(e: *Emit, h: u32) {
     e.holders[h] = NO_VALUE
     if h >= 32 {
         bit := u32(1) << (h - 32)
-        (if bit & CALLEE_FLOAT != 0 then &e.free_callee_float else &e.free_float).* |= bit
+        (if bit & CALLEE_FLOAT then &e.free_callee_float else &e.free_float).* |= bit
     } else {
         bit := u32(1) << h
-        (if bit & CALLEE_INT != 0 then &e.free_callee_int else &e.free_int).* |= bit
+        (if bit & CALLEE_INT then &e.free_callee_int else &e.free_int).* |= bit
     }
 }
 
@@ -669,7 +669,7 @@ fn result(e: *Emit, v: u32, info: Info) -> u32 {
 }
 
 fn fetch(e: *Emit, x: u32, scratch: u32) -> u32 {
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         load_immediate(&e.as, scratch, jit_constant_bits(e, x), operand_info(e, x))
         return scratch
     }
@@ -697,7 +697,7 @@ fn take_over(e: *Emit, from: u32, v: u32, info: Info) -> u32 {
 }
 
 fn release(e: *Emit, x: u32) {
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         return
     }
     h := e.regs[x]
@@ -795,7 +795,7 @@ fn jit_is_pair(e: *Emit, type: u32) -> bool {
 }
 
 fn result_reg(e: *Emit, v: u32, fl: bool) -> u8 {
-    if v & IR_CONST == 0 and in_pool(e.regs[v]) {
+    if !(v & IR_CONST) and in_pool(e.regs[v]) {
         return u8(u32(e.regs[v]) & 31 & 255)
     }
     return u8(take_reg(e, fl) & 255)
@@ -960,11 +960,11 @@ fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
     symbol[0:name.len] = name.text[0:name.len]
     symbol[name.len] = 0
 
-    if e.process == nil {
+    if !e.process {
         e.process = dlopen(nil, 1)
     }
     address := dlsym(e.process, symbol[0..].ptr)
-    if address == nil {
+    if !address {
         e.as.error = if global then "an `extern` global names a C variable that isn't loaded" else "an `extern fn` names a C function that is not loaded"
         return false
     }
@@ -1051,7 +1051,7 @@ fn new_home64(e: *Emit) -> u32 {
 }
 
 fn release_quarters(e: *Emit, x: u32) {
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         return
     }
     e.homes64 = bitcast([*]u32, jit_grow(bitcast(?[*]u8, e.homes64), &e.homes64_cap, e.nhomes64 + 1, sizeof(u32))!!)
@@ -1085,7 +1085,7 @@ fn start_arm(e: *Emit, i: u32) {
 fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
     fl := jit_is_float(e.info[type])
     if o.result == NO_REG {
-        if v & IR_CONST == 0 and in_pool(e.regs[v]) {
+        if !(v & IR_CONST) and in_pool(e.regs[v]) {
             o.result = u8(u32(e.regs[v]) & 31 & 255)
         } else {
             o.result = u8(take_reg(e, fl) & 255)
@@ -1130,7 +1130,7 @@ fn store_pinned(e: *Emit, h: u8, type: u32, b: u32) {
     fl := h >= 32
     r := u32(h) & 31
     t := e.info[type]
-    if b & IR_CONST != 0 {
+    if b & IR_CONST {
         load_immediate(&e.as, r, jit_constant_bits(e, b), t)
     } else if e.regs[b] == ALIAS + u32(h) {
         release(e, b)
@@ -1253,7 +1253,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
         e.alias_at = bitcast([*]u32, realloc(bitcast(?[*]u8, e.alias_at), u64(e.values_cap) * sizeof(u32))!!)
     }
     e.regs[0:fn_.count] = NO_REG
-    if e.symfile != nil {
+    if e.symfile {
         open_symbol(e, fn_.decl, 0, fn_.nlines)
     }
     pin_locals(e)
@@ -1263,12 +1263,12 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
     i: u32 = 0
     first := fn_.first
     stop := fn_.count
-    if e.symfile != nil {
+    if e.symfile {
         e.line = 0
         stop = next_line(e, 0)
     }
-    while i < fn_.count and e.as.error == nil {
-        while i < stop and e.as.error == nil {
+    while i < fn_.count and !e.as.error {
+        while i < stop and !e.as.error {
             at := first + i
             kind := ir.kinds[at]
             type := ir.types[at]
@@ -1429,7 +1429,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 .block, .loop, .if => {
                     {
                         e.open = bitcast([*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen + 1, sizeof(Open))!!)
-                        if kind == .if and a & IR_CONST != 0 {
+                        if kind == .if and a & IR_CONST {
                             assert(type == TYPE_ID_NONE)
                             if jit_constant_bits(e, a) != 0 {
                                 e.open[e.nopen] = Open.{
@@ -1554,7 +1554,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
             }
             i += 1
         }
-        if i >= fn_.count or e.as.error != nil {
+        if i >= fn_.count or e.as.error {
             break
         }
         if i >= stop {
@@ -1673,11 +1673,11 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         .plans_cap = 16,
         .sites = bitcast([*]TrapSite, malloc(16 * sizeof(TrapSite))!!),
         .sites_cap = 16,
-        .features = if flags & JIT_BASELINE != 0 then 0 else cpu_features(),
+        .features = if flags & JIT_BASELINE then 0 else cpu_features(),
     }
     e.plan_at[0:c.types.count] = 0xFFFFFFFF
     symfile := Symfile.{}
-    e.symfile = if flags & (JIT_DEBUGGER | JIT_PERF_MAP) != 0 then &symfile else nil
+    e.symfile = if flags & (JIT_DEBUGGER | JIT_PERF_MAP) then &symfile else nil
     e.debugger = flags & JIT_DEBUGGER != 0
     if e.debugger {
         symfile.homes = bitcast(?[*]u32, malloc(u64(ir.code.nslots) * sizeof(u32) + 1))
@@ -1685,7 +1685,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     adapters := bitcast([*]u64, malloc(u64(ir.ncallbacks) * sizeof(u64))!!)
     {
         k: u32 = 0
-        while k < ir.ncallbacks and e.as.error == nil {
+        while k < ir.ncallbacks and !e.as.error {
             next491: {
                 decl := ir.callbacks[k]
                 if c.decls.bodies[decl] == NO_BODY {
@@ -1697,11 +1697,11 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
                 e.as.at = start + used
                 e.as.code = e.as.at
                 e.base = u32(used & 0xFFFFFFFF)
-                if e.symfile != nil {
+                if e.symfile {
                     open_symbol(&e, decl, SYMBOL_ADAPTER, 0)
                 }
                 emit_adapter(&e, decl, n)
-                if e.symfile != nil {
+                if e.symfile {
                     close_symbol(&e, 0, here(&e.as))
                 }
                 adapters[k] = bitcast(u64, e.as.code)
@@ -1714,7 +1714,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     e.adapters = adapters
     {
         f: u32 = 0
-        while f < ir.nfuncs and e.as.error == nil {
+        while f < ir.nfuncs and !e.as.error {
             fn_ := &ir.funcs[f]
             aligned := (used + FUNCTION_ALIGN - 1) & ~u64(FUNCTION_ALIGN - 1)
             start[used:aligned - used] = CODE_PAD
@@ -1723,7 +1723,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
             e.base = u32(used & 0xFFFFFFFF)
             e.as.code = at
             entry := emit_function(&e, fn_, n)
-            if e.symfile != nil {
+            if e.symfile {
                 describe_frame(&e, entry)
                 if e.debugger {
                     describe_locals(&e)
@@ -1737,11 +1737,11 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         }
     }
     native_end(n, used * CODE_BYTES)
-    if e.symfile != nil and e.as.error == nil {
-        if flags & JIT_PERF_MAP != 0 {
+    if e.symfile and !e.as.error {
+        if flags & JIT_PERF_MAP {
             _ = symfile_write_perf_map(&symfile, c, n.code)
         }
-        if flags & JIT_DEBUGGER != 0 {
+        if flags & JIT_DEBUGGER {
             job := bitcast(*SymfileJob, malloc(sizeof(SymfileJob))!!)
             job.* = SymfileJob.{
                 .symfile = symfile,
@@ -1787,7 +1787,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     free(bitcast(?[*]u8, e.branches))
     free(bitcast(?[*]u8, e.arm_at))
     free(bitcast(?[*]u8, e.ranges))
-    if e.process != nil {
+    if e.process {
         _ = dlclose(e.process)
     }
     n.exports = adapters

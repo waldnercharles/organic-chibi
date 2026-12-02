@@ -26,7 +26,7 @@ export fn str_slice(str: String, start: u64, len_in: u64) -> String {
 export fn str_concat(a: *Arena, x: String, y: String) -> String {
     len := x.len + y.len
     s := bitcast(?[*]u8, arena_alloc(a, len + 1, 1))
-    if s == nil {
+    if !s {
         return String.{ .len = 0, .p = "" }
     }
 

@@ -231,7 +231,7 @@ fn bytes_text(b: *Bytes, s: [*]u8, len: u64) {
 fn bytes_name(b: *Bytes, n: Name, flags: u32) {
     b.at[b.count:n.len] = n.text[0:n.len]
     b.count += u64(n.len)
-    if flags & SYMBOL_ADAPTER != 0 {
+    if flags & SYMBOL_ADAPTER {
         suffix: string = ".adapter"
         b.at[b.count:ADAPTER_SUFFIX_BYTES] = suffix[0..]
         b.count += ADAPTER_SUFFIX_BYTES
@@ -347,7 +347,7 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
 
 fn die_of(d: *TypeDies, key: u32) -> *u32 {
     type := key & TYPE_KEY
-    return if key & POINTER_KEY != 0 then &d.pointer_dies[type] else if key & BASE_KEY != 0 then &d.base_dies[type] else &d.dies[type]
+    return if key & POINTER_KEY then &d.pointer_dies[type] else if key & BASE_KEY then &d.base_dies[type] else &d.dies[type]
 }
 
 fn put_type_ref(b: *Bytes, d: *TypeDies, key: u32) {
@@ -399,7 +399,7 @@ fn var_placed(c: *Checker, type: u32, homes: [*]u32, pair: bool) -> bool {
     if !pair {
         return homes[0] & HOME_KIND != 0
     }
-    return c.types.kinds[type] == TYPE_SLICE and (homes[0] | homes[1]) & HOME_KIND != 0
+    return c.types.kinds[type] == TYPE_SLICE and (homes[0] | homes[1]) & HOME_KIND
 }
 
 fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
@@ -409,7 +409,7 @@ fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
         put_home(b, homes[0], sp)
     } else {
         for k in u32(0)..2 {
-            if homes[k] & HOME_KIND != 0 {
+            if homes[k] & HOME_KIND {
                 put_home(b, homes[k], sp)
             }
             bytes_u8(b, DW_OP_piece)
@@ -432,7 +432,7 @@ fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slot: *IrSlot, 
     pair := flags & VAR_PAIR != 0
     placed := var_placed(c, slot.type, homes, pair)
 
-    abbrev: u32 = if flags & VAR_PARAM != 0 then ABBREV_PARAM else ABBREV_VARIABLE
+    abbrev: u32 = if flags & VAR_PARAM then ABBREV_PARAM else ABBREV_VARIABLE
     bytes_u8(b, if placed then abbrev else abbrev + 2)
     put_string(b, c, st, slot.name)
     put_type_ref(b, d, slot.type)
@@ -633,11 +633,11 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
     t := &c.types
     type := key & TYPE_KEY
     die_of(d, key).* = u32(b.count - unit)
-    if key & POINTER_KEY != 0 {
+    if key & POINTER_KEY {
         write_pointer(b, d, type)
         return
     }
-    if key & BASE_KEY != 0 {
+    if key & BASE_KEY {
         write_named_base(b, c, type)
         return
     }
@@ -765,7 +765,7 @@ fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strin
         bytes_u32(b, sym.high - sym.low)
         bytes_u8(b, 1)
         bytes_u8(b, DW_OP_call_frame_cfa)
-        if sym.flags & SYMBOL_ADAPTER == 0 {
+        if !(sym.flags & SYMBOL_ADAPTER) {
             write_vars(b, s, c, &d, st, sym.decl, u32(t.stack_column))
         }
         bytes_u8(b, 0)
@@ -842,7 +842,7 @@ fn write_section(b: *Bytes, name: u32, type: u32, flags: u64, addr: u64, offset:
 
 export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u8, code_size: u64, size: *u64) -> [*]u8 {
     cwd: [4096]u8 = undefined
-    if getcwd(cwd[0..].ptr, sizeof([4096]u8)) == nil {
+    if !getcwd(cwd[0..].ptr, sizeof([4096]u8)) {
         cwd[0] = 0
     }
 
@@ -904,7 +904,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
         bytes_u64(&b, u64(sym.low))
         bytes_u64(&b, u64(sym.high - sym.low))
         name_at += names_get(c.names, c.decls.names[sym.decl]).len + 1
-        if sym.flags & SYMBOL_ADAPTER != 0 {
+        if sym.flags & SYMBOL_ADAPTER {
             name_at += ADAPTER_SUFFIX_BYTES
         }
     }
@@ -969,7 +969,7 @@ export fn symfile_write_perf_map(s: *Symfile, c: *Checker, code: ?[*]u8) -> bool
     path: [64]u8 = undefined
     _ = snprintf(path[0..].ptr, sizeof([64]u8), "/tmp/perf-%d.map", getpid())
     f := fopen(path[0..].ptr, "a")
-    if f == nil {
+    if !f {
         return false
     }
     w := Writer.{ .file = f!! }
@@ -981,7 +981,7 @@ export fn symfile_write_perf_map(s: *Symfile, c: *Checker, code: ?[*]u8) -> bool
         write_hex(&w, u64(sym.high - sym.low))
         write(&w, " ")
         write_bytes(&w, n.text, u64(n.len))
-        write_cstring(&w, if sym.flags & SYMBOL_ADAPTER != 0 then [*]u8(".adapter") else "")
+        write_cstring(&w, if sym.flags & SYMBOL_ADAPTER then [*]u8(".adapter") else "")
         write(&w, "\n")
     }
     flush(&w)

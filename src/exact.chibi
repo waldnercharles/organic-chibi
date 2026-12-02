@@ -980,7 +980,7 @@ export fn exact_is_int(e: *Exacts, a: u32) -> bool {
     if length <= bits_ - u32(is_signed) {
         return true
     }
-    power := top & (top - 1) == 0 and (x.num == 1 or e.limbs[x.small] == 0)
+    power := !(top & (top - 1)) and (x.num == 1 or e.limbs[x.small] == 0)
     return x.negative and length == bits_ and power
 }
 
@@ -1066,7 +1066,7 @@ fn float_slow(e: *Exacts, a: u32, width: u32, status: *u32) -> u64 {
     assert(mant < u64(1) << p)
     mag_shl(&t, &r, 1)
     half := mag_cmp(&t, &den)
-    if half > 0 or half == 0 and mant & 1 != 0 {
+    if half > 0 or half == 0 and mant & 1 {
         mant += 1
     }
     if mant == u64(1) << p {

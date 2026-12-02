@@ -41,7 +41,7 @@ fn trap_if_zero(e: *Emit, reg: u32, sf: u32, kind: u8) {
     to := bitcast(u64, e.data + offset)
 
     adrp(&e.as, d, to)
-    if to & 4095 != 0 {
+    if to & 4095 {
         put(&e.as, SF | OP_ADD_IMM | u32(to & 4095) << 10 | d << 5 | d)
     }
 }
@@ -56,7 +56,7 @@ fn imm12(v: u64, field: *u32) -> bool {
         field.* = u32(v) << 10
         return true
     }
-    if v & 4095 == 0 and v >> 12 < 4096 {
+    if !(v & 4095) and v >> 12 < 4096 {
         field.* = SHIFT_IMM12 | u32(v >> 12) << 10
         return true
     }
@@ -65,7 +65,7 @@ fn imm12(v: u64, field: *u32) -> bool {
 
 fn arith_imm(e: *Emit, x: u32, t: Info, negate: bool, field: *u32, flip: *bool) -> bool {
     flip.* = false
-    if x & IR_CONST == 0 or jit_is_float(t) {
+    if !(x & IR_CONST) or jit_is_float(t) {
         return false
     }
     v := jit_constant_bits(e, x)
@@ -141,7 +141,7 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: u32, a_in: u32, b_in: u32) {
 
     checked := kind in .{.add, .sub}
     small := is_small(t)
-    if !sub and a & IR_CONST != 0 and b & IR_CONST == 0 {
+    if !sub and a & IR_CONST and !(b & IR_CONST) {
         swap(&a, &b)
     }
     field: u32 = undefined
@@ -276,7 +276,7 @@ fn tests_zero(e: *Emit, i: u32) -> bool {
     at := e.fn.first + i + 1
     kind := e.ir.kinds[at]
     b := e.ir.bs[at]
-    return kind in .{.eq, .ne} and e.ir.as[at] == i and b & IR_CONST != 0 and jit_constant_bits(e, b) == 0
+    return kind in .{.eq, .ne} and e.ir.as[at] == i and b & IR_CONST and jit_constant_bits(e, b) == 0
 }
 
 fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, divisor: u64) {
@@ -284,7 +284,7 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, divisor: u64
     w: u32 = if sf != 0 then 64 else 32
     s := is_signed(t)
     rem := kind == .rem
-    pow2 := (!s or bitcast(int, divisor) > 0) and divisor & (divisor - 1) == 0
+    pow2 := (!s or bitcast(int, divisor) > 0) and !(divisor & (divisor - 1))
     k := u32(bits.trailing_zeros(divisor))
     field: u32 = 0
     if rem and pow2 and k > 0 and tests_zero(e, i) {
@@ -390,7 +390,7 @@ fn divide(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
         put(&e.as, OP_FDIV | precision(t) | rb << 16 | ra << 5 | d)
         return
     }
-    if b & IR_CONST != 0 {
+    if b & IR_CONST {
         divisor := jit_constant_bits(e, b)
         if width(t) == 0 {
             divisor = if is_signed(t) then bitcast(u64, int(bitcast(i32, u32(divisor & 0xFFFFFFFF)))) else divisor & 0xFFFFFFFF
@@ -448,11 +448,11 @@ fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: u32, a_in: u32, b_in: u3
     b := b_in
     t := e.info[type]
     sf := width(t)
-    if a & IR_CONST != 0 and b & IR_CONST == 0 {
+    if a & IR_CONST and !(b & IR_CONST) {
         swap(&a, &b)
     }
     field: u32 = 0
-    imm := b & IR_CONST != 0 and logical_imm(jit_constant_bits(e, b), sf, &field)
+    imm := b & IR_CONST and logical_imm(jit_constant_bits(e, b), sf, &field)
     ra := fetch(e, a, X16)
     rb := if imm then 0 else fetch(e, b, X17)
     release(e, a)
@@ -482,7 +482,7 @@ fn pair_at(e: *Emit, op: u32, lo: u32, hi: u32, home: u32) {
 }
 
 fn fetch_wide(e: *Emit, x: u32, lo: u32, hi: u32) {
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         mov_imm(&e.as, lo, jit_constant_bits(e, x), SF)
         mov_imm(&e.as, hi, constant_high(e, x), SF)
         return
@@ -520,7 +520,7 @@ fn select_shift(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     bits: u32 = if sf != 0 then 64 else 32
     s := is_signed(t)
     ra := fetch(e, a, X16)
-    if b & IR_CONST != 0 {
+    if b & IR_CONST {
         count := u32(jit_constant_bits(e, b))
         release(e, a)
         d := result(e, i, t)
@@ -598,7 +598,7 @@ fn compare(e: *Emit, i: u32, kind_in: IrKind, type: u32, a_in: u32, b_in: u32) {
         release(e, b)
         put(&e.as, OP_FCMP | precision(t) | rb << 16 | ra << 5)
     } else {
-        if a & IR_CONST != 0 and b & IR_CONST == 0 {
+        if a & IR_CONST and !(b & IR_CONST) {
             swap(&a, &b)
 
             kind = if kind >= .lt then compare_mirrored[u8(kind) - u8(IrKind.lt)] else kind
@@ -754,7 +754,7 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32) {
     sf := width(t)
     s := is_signed(t)
     sub := kind == .sub_overflows
-    if !sub and a & IR_CONST != 0 and b & IR_CONST == 0 {
+    if !sub and a & IR_CONST and !(b & IR_CONST) {
         swap(&a, &b)
     }
     field: u32 = 0
@@ -1127,7 +1127,7 @@ fn consumed_next(e: *Emit, v: u32) -> bool {
 }
 
 fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
-    return a & IR_CONST == 0 and e.regs[a] != NO_REG and !consumed_next(e, i)
+    return !(a & IR_CONST) and e.regs[a] != NO_REG and !consumed_next(e, i)
 }
 
 @noinline fn bitcast_to(e: *Emit, i: u32, to: u32, a: u32) {
@@ -1220,7 +1220,7 @@ fn offset_address_at(e: *Emit, i: u32, info: Info, a: u32, offset: u64) -> u32 {
 fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
     if size == 0 {
         mov(&e.as, SF, d, p)
-    } else if size & (size - 1) == 0 {
+    } else if !(size & (size - 1)) {
         shift := u32(bits.trailing_zeros(size))
         put(&e.as, OP_ADD | SF | r << 16 | shift << 10 | p << 5 | d)
     } else {
@@ -1232,7 +1232,7 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
 fn index_address(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
     t := &e.c.types
     size := check_type_size(e.c, t.arg0[type])
-    if b & IR_CONST != 0 {
+    if b & IR_CONST {
         _ = offset_address_at(e, i, e.info[type], a, jit_constant_bits(e, b) *% size)
         return
     }
@@ -1256,7 +1256,7 @@ fn index_len(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
     len := x[0]
     at := x[1]
     size := check_type_size(e.c, e.c.types.arg0[type])
-    if at & IR_CONST != 0 {
+    if at & IR_CONST {
         k := jit_constant_bits(e, at)
         if !e.c.release_fast {
             compare_imm(e, fetch(e, len, X17), k, SF, false)
@@ -1269,10 +1269,10 @@ fn index_len(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
 
     r := fetch_index(e, at, X17)
     if e.c.release_fast {
-        if len & IR_CONST == 0 {
+        if !(len & IR_CONST) {
             release(e, len)
         }
-    } else if len & IR_CONST != 0 {
+    } else if len & IR_CONST {
         compare_imm(e, r, jit_constant_bits(e, len), SF, false)
         trap_if(e, COND_HS, TRAP_BOUNDS)
     } else {
@@ -1346,7 +1346,7 @@ fn half_result(e: *Emit, i: u32, half: u32, info: Info) -> u32 {
 
 fn move_half(e: *Emit, i: u32, half: u32, info: Info, x: u32) {
     h := half_target(e, i, half)
-    if h == NO_REG and x & IR_CONST == 0 and e.regs[x] != NO_REG {
+    if h == NO_REG and !(x & IR_CONST) and e.regs[x] != NO_REG {
         _ = take_over(e, x, i + half, info)
         return
     }
@@ -1357,17 +1357,17 @@ fn move_half(e: *Emit, i: u32, half: u32, info: Info, x: u32) {
 }
 
 fn check_order(e: *Emit, x: u32, y: u32) {
-    if e.c.release_fast or x & IR_CONST != 0 and (y & IR_CONST != 0 or jit_constant_bits(e, x) == 0) {
+    if e.c.release_fast or x & IR_CONST and (y & IR_CONST != 0 or jit_constant_bits(e, x) == 0) {
         return
     }
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         r := fetch_index(e, y, X16)
         compare_imm(e, r, jit_constant_bits(e, x), SF, false)
         trap_if(e, COND_LO, TRAP_BOUNDS)
         return
     }
     r := fetch_index(e, x, X16)
-    if y & IR_CONST != 0 {
+    if y & IR_CONST {
         compare_imm(e, r, jit_constant_bits(e, y), SF, false)
     } else {
         q := fetch_index(e, y, X17)
@@ -1390,9 +1390,9 @@ fn slice(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     }
     check_order(e, lo, hi)
 
-    if lo & IR_CONST != 0 {
+    if lo & IR_CONST {
         k := jit_constant_bits(e, lo)
-        if hi & IR_CONST != 0 {
+        if hi & IR_CONST {
             d := half_result(e, i, 1, n)
             mov_imm(&e.as, d, jit_constant_bits(e, hi) - k, SF)
         } else if k == 0 {
@@ -1417,8 +1417,8 @@ fn slice(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     d0 := half_result(e, i, 0, t)
     d1 := half_result(e, i, 1, n)
     r := fetch_index(e, lo, X17)
-    q := if hi & IR_CONST != 0 then X16 else fetch_index(e, hi, X16)
-    if hi & IR_CONST != 0 {
+    q := if hi & IR_CONST then X16 else fetch_index(e, hi, X16)
+    if hi & IR_CONST {
         mov_imm(&e.as, X16, jit_constant_bits(e, hi), SF)
     }
     put(&e.as, OP_SUB | SF | r << 16 | q << 5 | d1)
@@ -1437,19 +1437,19 @@ fn store_zeros(e: *Emit, p: u32, size_in: u64) {
         size -= 16
         k += 16
     }
-    if size & 8 != 0 {
+    if size & 8 {
         put(&e.as, OP_STRX | k / 8 << 10 | p << 5 | ZR)
         k += 8
     }
-    if size & 4 != 0 {
+    if size & 4 {
         put(&e.as, OP_STRW | k / 4 << 10 | p << 5 | ZR)
         k += 4
     }
-    if size & 2 != 0 {
+    if size & 2 {
         put(&e.as, OP_STRH | k / 2 << 10 | p << 5 | ZR)
         k += 2
     }
-    if size & 1 != 0 {
+    if size & 1 {
         put(&e.as, OP_STRB | k << 10 | p << 5 | ZR)
     }
 }
@@ -1480,27 +1480,27 @@ fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64) {
         size -= 32
         k += 32
     }
-    if size & 16 != 0 {
+    if size & 16 {
         put(&e.as, OP_LDR_Q | k / 16 << 10 | s << 5 | V30)
         put(&e.as, OP_STR_Q | k / 16 << 10 | d << 5 | V30)
         k += 16
     }
-    if size & 8 != 0 {
+    if size & 8 {
         put(&e.as, OP_LDRX | k / 8 << 10 | s << 5 | X8)
         put(&e.as, OP_STRX | k / 8 << 10 | d << 5 | X8)
         k += 8
     }
-    if size & 4 != 0 {
+    if size & 4 {
         put(&e.as, OP_LDRW | k / 4 << 10 | s << 5 | X8)
         put(&e.as, OP_STRW | k / 4 << 10 | d << 5 | X8)
         k += 4
     }
-    if size & 2 != 0 {
+    if size & 2 {
         put(&e.as, OP_LDRH | k / 2 << 10 | s << 5 | X8)
         put(&e.as, OP_STRH | k / 2 << 10 | d << 5 | X8)
         k += 2
     }
-    if size & 1 != 0 {
+    if size & 1 {
         put(&e.as, OP_LDRB | k << 10 | s << 5 | X8)
         put(&e.as, OP_STRB | k << 10 | d << 5 | X8)
     }
@@ -1537,7 +1537,7 @@ fn copy_memory(e: *Emit, type: u32, a: u32, b: u32) {
 
 fn move_into(e: *Emit, d: u32, x: u32, fl: bool) {
     t := operand_info(e, x)
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         if fl {
             float_imm(&e.as, d, jit_constant_bits(e, x), bits_of(t) == 64)
         } else {
@@ -1566,7 +1566,7 @@ fn piece(e: *Emit, op: u32, scale: u32, rt: u32, base: u32, offset: u32) {
 }
 
 fn pairs_at(offset: u32, scale: u32) -> bool {
-    return offset & ((u32(1) << scale) - 1) == 0 and offset >> scale < 64
+    return !(offset & ((u32(1) << scale) - 1)) and offset >> scale < 64
 }
 
 fn load_chunk(e: *Emit, d: u32, base: u32, offset: u32, n: u32) {
@@ -1717,7 +1717,7 @@ fn wide_constant(e: *Emit, d: u32, lo: u64, hi: u64) {
 }
 
 fn fetch_lanes(e: *Emit, x: u32, scratch: u32) -> u32 {
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         t := operand_info(e, x)
         if is_wide(t) {
             wide_constant(e, scratch, jit_constant_bits(e, x), constant_high(e, x))
@@ -1861,7 +1861,7 @@ fn inside_loop(e: *Emit) -> bool {
         d := result(e, i, e.info[type])
         to := e.adapters!![k]
         adrp(&e.as, d, to)
-        if to & 4095 != 0 {
+        if to & 4095 {
             put(&e.as, SF | OP_ADD_IMM | u32(to & 4095) << 10 | d << 5 | d)
         }
         return
@@ -1955,7 +1955,7 @@ fn inside_loop(e: *Emit) -> bool {
 }
 
 fn in_register(e: *Emit, x: u32, r: u32) -> bool {
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         return false
     }
     h := e.regs[x]
@@ -1987,8 +1987,8 @@ fn in_register(e: *Emit, x: u32, r: u32) -> bool {
     x := e.ir.extra + e.fn.first_extra + b
     t := e.info[type]
     p := fetch(e, a, X16)
-    r0 := if x[0] & IR_CONST != 0 and jit_constant_bits(e, x[0]) == 0 then ZR else fetch(e, x[0], if jit_is_float(t) then V30 else X17)
-    r1 := if x[1] & IR_CONST != 0 and jit_constant_bits(e, x[1]) == 0 then ZR else fetch(e, x[1], X8)
+    r0 := if x[0] & IR_CONST and jit_constant_bits(e, x[0]) == 0 then ZR else fetch(e, x[0], if jit_is_float(t) then V30 else X17)
+    r1 := if x[1] & IR_CONST and jit_constant_bits(e, x[1]) == 0 then ZR else fetch(e, x[1], X8)
     size := u32(check_type_size(e.c, e.c.types.arg0[type]))
     put(&e.as, store_op(t, r0) | p << 5 | r0)
     put(&e.as, OP_STRB | size << 10 | p << 5 | r1)
@@ -2000,8 +2000,8 @@ fn in_register(e: *Emit, x: u32, r: u32) -> bool {
 @noinline fn select_store_pair(e: *Emit, a: u32, b: u32) {
     x := e.ir.extra + e.fn.first_extra + b
     p := fetch(e, a, X16)
-    r0 := if x[0] & IR_CONST != 0 and jit_constant_bits(e, x[0]) == 0 then ZR else fetch(e, x[0], X17)
-    r1 := if x[1] & IR_CONST != 0 and jit_constant_bits(e, x[1]) == 0 then ZR else fetch(e, x[1], X8)
+    r0 := if x[0] & IR_CONST and jit_constant_bits(e, x[0]) == 0 then ZR else fetch(e, x[0], X17)
+    r1 := if x[1] & IR_CONST and jit_constant_bits(e, x[1]) == 0 then ZR else fetch(e, x[1], X8)
     put(&e.as, OP_STP_X | r1 << 10 | p << 5 | r0)
     release(e, a)
     release(e, x[0])
@@ -2235,7 +2235,7 @@ fn callee_words(out: ?[*]u32, load: bool, saved_int: u32, saved_float: u32) -> u
     {
         r: u32 = 19
         while r < 29 {
-            if saved_int & u32(3) << r != 0 {
+            if saved_int & u32(3) << r {
                 imm := bitcast(u32, -bitcast(i32, 2 * (n + 1))) & 127
                 out!![n] = (if load then u32(OP_LDP_X) else OP_STP_X) | imm << 15 | (r + 1) << 10 | X29 << 5 | r
                 n += 1
@@ -2246,7 +2246,7 @@ fn callee_words(out: ?[*]u32, load: bool, saved_int: u32, saved_float: u32) -> u
     {
         r: u32 = 8
         while r < 16 {
-            if saved_float & u32(3) << r != 0 {
+            if saved_float & u32(3) << r {
                 imm := bitcast(u32, -bitcast(i32, 2 * (n + 1))) & 127
                 out!![n] = (if load then u32(OP_LDP_D) else OP_STP_D) | imm << 15 | (r + 1) << 10 | X29 << 5 | r
                 n += 1
@@ -2389,7 +2389,7 @@ fn keep_lanes(e: *Emit, v: u32) {
 fn lane_shift(e: *Emit, kind: IrKind, t: Info, b: u32) -> u32 {
     scale := u32(t.scale)
     bits := u32(8) << scale
-    if b & IR_CONST != 0 {
+    if b & IR_CONST {
         count := u32(jit_constant_bits(e, b))
         if kind == .shl or count == 0 {
             return OP_SHL_IMM | (bits + count) << 16
@@ -2511,7 +2511,7 @@ fn keep_wide(e: *Emit, v: u32, t: Info, lo: u32, hi: u32) {
 }
 
 fn wide_home(e: *Emit, x: u32) -> u32 {
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         home := new_home(e)
         fetch_wide(e, x, X16, X17)
         pair_at(e, OP_STP_X, X16, X17, home)
@@ -2610,7 +2610,7 @@ fn multiply_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
 fn shift_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
     s := is_signed(t)
     shr: u32 = if s then OP_ASR_IMM else OP_LSR_IMM
-    if b & IR_CONST != 0 {
+    if b & IR_CONST {
         n := u32(jit_constant_bits(e, b))
         fetch_wide(e, a, X16, X17)
         lo: u32 = X16
@@ -2863,13 +2863,13 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
 }
 
 fn constant_quarter(e: *Emit, x: u32, r: u32) {
-    if x & IR_CONST != 0 {
+    if x & IR_CONST {
         lane_constant(e, r, operand_info(e, x), jit_constant_bits(e, x))
     }
 }
 
 fn quarter(e: *Emit, x: u32, q: u32, r: u32) -> u32 {
-    if x & IR_CONST == 0 {
+    if !(x & IR_CONST) {
         memory(&e.as, OP_LDR_Q, 4, r, e.spills[x] + 16 * q, X8)
     }
     return r
@@ -3420,7 +3420,7 @@ fn begin_function(e: *Emit, code: [*]u32) {
 
 fn select_store_local(e: *Emit, type: u32, slot: u32, b: u32) {
     r: u32 = undefined
-    if b & IR_CONST != 0 and jit_constant_bits(e, b) == 0 {
+    if b & IR_CONST and jit_constant_bits(e, b) == 0 {
         r = ZR
     } else {
         r = fetch(e, b, if jit_is_float(e.info[type]) then V30 else X16)
@@ -3452,7 +3452,7 @@ fn select_load_at(e: *Emit, i: u32, type: u32, a: u32) {
 fn select_store_at(e: *Emit, type: u32, a: u32, b: u32) {
     t := e.info[type]
     p := fetch(e, a, X16)
-    r := if b & IR_CONST != 0 and jit_constant_bits(e, b) == 0 then ZR else fetch(e, b, if jit_is_float(t) then V30 else X17)
+    r := if b & IR_CONST and jit_constant_bits(e, b) == 0 then ZR else fetch(e, b, if jit_is_float(t) then V30 else X17)
     put(&e.as, store_op(t, r) | p << 5 | r)
     release(e, a)
     release(e, b)
@@ -3501,7 +3501,7 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
     {
         r: u32 = 19
         while r < 29 {
-            if e.saved_int & u32(3) << r != 0 {
+            if e.saved_int & u32(3) << r {
                 below += 16
                 frame_saved(&f, r, below)
                 frame_saved(&f, r + 1, below - 8)
@@ -3512,7 +3512,7 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
     {
         r: u32 = 8
         while r < 16 {
-            if e.saved_float & u32(3) << r != 0 {
+            if e.saved_float & u32(3) << r {
                 below += 16
                 frame_saved(&f, DWARF_D0 + r, below)
                 frame_saved(&f, DWARF_D0 + r + 1, below - 8)
@@ -3580,7 +3580,7 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
     e.popped = here(&e.as)
     put(&e.as, OP_RET)
     e.stubs = here(&e.as)
-    if e.symfile != nil {
+    if e.symfile {
         open_stubs(e)
     }
     if e.divisions != 0 {
@@ -3601,7 +3601,7 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
         put(&e.as, OP_BRK | k << 5)
         kinds &= kinds - 1
     }
-    if e.symfile != nil {
+    if e.symfile {
         place_trap_sites(e)
     }
     if e.as.nliterals != 0 {
@@ -3686,7 +3686,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *Regs) -> u32 {
                 regs: Regs = undefined
                 from := place_param(e, in_, type, &regs)
                 to := place_param(e, out, type, &regs)
-                if to & PLACE_STACK == 0 {
+                if !(to & PLACE_STACK) {
                     assert(from & PLACE_STACK == 0)
                     assert(to == from + u32(!regs.float))
                     break next468
@@ -3702,7 +3702,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *Regs) -> u32 {
                 for u in 0..units {
                     step := u << scale
                     r: u32 = X16
-                    if from & PLACE_STACK != 0 {
+                    if from & PLACE_STACK {
                         offset := 16 + (from & ~u32(PLACE_STACK)) + step
                         put(&e.as, unit_loads[scale] | offset >> scale << 10 | X29 << 5 | X16)
                     } else {
@@ -3767,7 +3767,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *Regs) -> u32 {
     put(&e.as, OP_POP_FRAME)
     popped := here(&e.as)
     put(&e.as, OP_RET)
-    if e.symfile != nil {
+    if e.symfile {
         f := start_frame(e, 0)
         frame_advance(&f, 1)
         frame_cfa_offset(&f, 16)

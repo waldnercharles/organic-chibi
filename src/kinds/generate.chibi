@@ -972,7 +972,7 @@ fn write_c_rest(f: *u8) {
 
 fn open(path: [*]u8) -> *u8 {
     f := fopen(path, "w")
-    if f == nil {
+    if !f {
         _ = printf("kinds: cannot write %s\n", path)
         exit(1)
     }

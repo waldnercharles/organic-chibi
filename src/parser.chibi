@@ -83,7 +83,7 @@ const member_nodes := BindingNodes.{
 }
 
 fn parser_fail(p: *Parser, msg: [*]u8) {
-    if p.error == nil {
+    if !p.error {
         kind := p.tokens.kinds[p.pos]
         p.error = if kind == .andand then "use `and` instead of `&&`" else if kind == .oror then "use `or` instead of `||`" else msg
         p.error_pos = p.tokens.starts[p.pos]
@@ -1950,7 +1950,7 @@ export fn parser_parse(p: *Parser, tokens: Tokens, ntokens: i32, out: Nodes) -> 
         parser_fail(p, "unmatched `}`")
     }
 
-    return if p.error == nil then p.count else -1
+    return if !p.error then p.count else -1
 }
 
 fn write_parser_error(out: *Writer, p: *Parser, path: [*]u8, src: [*]u8) -> void {
@@ -2035,13 +2035,13 @@ fn write_nodes(out: *Writer, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes:
 
             arity := i32(node_arity[kind])
             start := list_starts[kind]
-            if arity == 0 and start == .none and node_labels[kind] == nil {
+            if arity == 0 and start == .none and !node_labels[kind] {
                 parser_print_token(out, src, tokens, nodes.tokens[i])
                 continue
             }
 
             write_byte(out, '(')
-            if node_labels[kind] != nil {
+            if node_labels[kind] {
                 write_cstring(out, node_labels[kind]!!)
             } else {
                 parser_print_token(out, src, tokens, nodes.tokens[i])

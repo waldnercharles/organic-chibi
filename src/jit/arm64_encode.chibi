@@ -316,7 +316,7 @@ fn sp_address(as: *Assembler, d: u32, offset: u32) {
 }
 
 fn memory(as: *Assembler, op: u32, scale: u32, rt: u32, offset: u32, address: u32) {
-    if offset & ((u32(1) << scale) - 1) == 0 and offset >> scale < 4096 {
+    if !(offset & ((u32(1) << scale) - 1)) and offset >> scale < 4096 {
         put(as, op | offset >> scale << 10 | SP << 5 | rt)
         return
     }
@@ -455,7 +455,7 @@ fn skip_unless_flags(as: *Assembler, list: *u32, cond: u8) {
 
 fn align_loop(as: *Assembler) {
     put(as, OP_NOP)
-    while bitcast(u64, as.at) & 15 != 0 {
+    while bitcast(u64, as.at) & 15 {
         put(as, OP_NOP)
     }
 }

@@ -130,7 +130,7 @@ export fn native_describe(n: *Native, symfile: [*]u8, size: u64) {
 }
 
 export fn native_wait(n: *Native) {
-    if n.writer != nil {
+    if n.writer {
         job_wait(n.writer)
         n.writer = nil
     }
@@ -138,16 +138,16 @@ export fn native_wait(n: *Native) {
 
 export fn native_free(n: *Native) {
     native_wait(n)
-    if n.debugger != nil {
+    if n.debugger {
         jit_unregister(n.debugger)
         free(bitcast(?[*]u8, n.debugger))
     }
     free(n.symfile)
-    if n.memory != nil {
+    if n.memory {
         _ = munmap(n.memory, n.size)
         free(bitcast(?[*]u8, n.exports))
     }
-    if n.globals != nil {
+    if n.globals {
         _ = munmap(n.globals, n.globals_size)
     }
     n.* = Native.{}

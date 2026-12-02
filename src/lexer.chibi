@@ -309,7 +309,7 @@ fn escapes_valid(p: [*]u8, escaped_in: u64) -> bool {
         c &= -%c
 
         span: u64 = undefined
-        if c & squote != 0 {
+        if c & squote {
             later := squote & -%(c << 1)
             close := later & -%later
             span = (close << 1) -% c
@@ -326,7 +326,7 @@ fn escapes_valid(p: [*]u8, escaped_in: u64) -> bool {
     }
 
     body := inside << 1 | in_.in_string | chars
-    fallback := unclosed | backslash & ~comment & ~body | m.line_end & body != 0 or escaped & body != 0 and !escapes_valid(p, escaped & body)
+    fallback := unclosed | backslash & ~comment & ~body | m.line_end & body != 0 or escaped & body and !escapes_valid(p, escaped & body)
     keep := -%u64(!fallback)
     return Literals.{
         .quiet = (body | comment) & keep,
@@ -400,7 +400,7 @@ fn token_starts(carry: *Carry, m: BlockMasks, quiet: u64, p: [*]u8, triples: *u6
 
     firsts := m.pairs & starts
     triples.* = 0
-    if firsts & (firsts >> 1 | m.dot & m.dot >> 1) != 0 {
+    if firsts & (firsts >> 1 | m.dot & m.dot >> 1) {
         firsts = operators_from_left(p, firsts, triples)
     } else if firsts >> 63 != 0 and is_triple(p + 63) {
         triples.* = 1 << 63
@@ -426,7 +426,7 @@ fn has_unusual_number(m: BlockMasks, starts: u64) -> bool {
     sum: u64 = undefined
     crosses: bool = undefined
     sum, crosses = bits.add_overflow(m.digit, starts & m.digit)
-    return crosses or sum & ~m.digit & (m.ident | m.dot) != 0
+    return crosses or sum & ~m.digit & (m.ident | m.dot)
 }
 
 fn byte_is_ws(c: u8) -> bool {
@@ -507,11 +507,11 @@ fn scan_number(p_in: [*]u8) -> Number {
         }
 
         p = digits_end(p, 10, bitcast(*[*]u8, &error_))
-        if error_ == nil and p[0] == '.' and byte_is_digit(p[1]) {
+        if !error_ and p[0] == '.' and byte_is_digit(p[1]) {
             kind = .float
             p = digits_end(p + 1, 10, bitcast(*[*]u8, &error_))
         }
-        if error_ == nil and p[0] in .{'e', 'E'} {
+        if !error_ and p[0] in .{'e', 'E'} {
             digits := p + 1 + int(p[1] in .{'+', '-'})
             if byte_is_digit(digits[0]) {
                 kind = .float
@@ -520,7 +520,7 @@ fn scan_number(p_in: [*]u8) -> Number {
         }
     }
 
-    if error_ == nil and byte_is_ident(p[0]) {
+    if !error_ and byte_is_ident(p[0]) {
         error_ = scan_number_invalid[base]
     }
     return Number.{ .end = p, .error = error_, .kind = kind }
@@ -609,7 +609,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
 
     if byte_is_digit(c) {
         n := scan_number(p)
-        if n.error != nil {
+        if n.error {
             lexer_fail(lx, u32(n.end - src), n.error)
             emitted.* = STOP
             return at
@@ -622,7 +622,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
 
     if c in .{'"', '\''} {
         close := closing_quote(lx, src, p, c)
-        if close == nil {
+        if !close {
             emitted.* = STOP
             return at
         }
@@ -685,7 +685,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
     }
 
     close := closing_quote(lx, src, src + base - 1 - in_.escaped, '"')
-    if close == nil {
+    if !close {
         return 0xFFFFFFFF
     }
 
@@ -811,11 +811,11 @@ export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
                 at := u32((base + u64(pos)) & 0xFFFFFFFF)
 
                 kind := kinds[kind2_index(src + at)]
-                if kind & 128 != 0 {
+                if kind & 128 {
                     emitted: i32 = undefined
                     after := slow_token(lx, src, at, t, ntok, &emitted)
                     if emitted == STOP {
-                        if lx.error != nil {
+                        if lx.error {
                             return 0
                         }
 
