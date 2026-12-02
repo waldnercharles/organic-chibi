@@ -12460,7 +12460,7 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
     report_from(c, at_file, at, DiagnosticKind(kind), limit, 0, SetInput.{ .file = file, .token = token })
 }
 
-fn evaluate_const(c: *Checker, decl: u32, first: u32, root: u32) {
+@noinline fn evaluate_const(c: *Checker, decl: u32, first: u32, root: u32) {
     file := c.decls.files[decl]
     nodes := &c.files[file].nodes
     token := nodes.tokens[root]
