@@ -359,6 +359,27 @@ drives_to(char **argv, int status, const char *out, const char *err)
     return ok;
 }
 
+static size_t
+describe_child(pid_t pid, char *out, size_t cap)
+{
+    size_t n = (size_t)snprintf(out, cap, "child %d is stuck:\n", (int)pid);
+    static const char *const files[] = { "stat", "wchan", "syscall" };
+    for (size_t k = 0; k < sizeof files / sizeof files[0] && n + 1 < cap; k++) {
+        char path[64];
+        snprintf(path, sizeof path, "/proc/%d/%s", (int)pid, files[k]);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) {
+            continue;
+        }
+        n += (size_t)snprintf(out + n, cap - n, "%s: ", files[k]);
+        ssize_t got = n + 1 < cap ? read(fd, out + n, cap - 1 - n) : 0;
+        n += got > 0 ? (size_t)got : 0;
+        n += n + 1 < cap ? (size_t)snprintf(out + n, cap - n, "\n") : 0;
+        close(fd);
+    }
+    return n < cap ? n : cap - 1;
+}
+
 static int
 run(char **argv, bool driver, char *out, size_t cap)
 {
@@ -391,16 +412,12 @@ run(char **argv, bool driver, char *out, size_t cap)
 
     size_t n = 0;
     char rest[4096];
-    bool stopped = false;
     for (;;) {
         struct pollfd ready = { fds[0], POLLIN, 0 };
-        if (poll(&ready, 1, 10000) == 0) {
-            if (stopped) {
-                break;
-            }
-            kill(pid, SIGSEGV);
-            stopped = true;
-            continue;
+        if (poll(&ready, 1, 8000) == 0) {
+            n += describe_child(pid, out + n, cap - n);
+            kill(pid, SIGKILL);
+            break;
         }
         bool keep = n + 1 < cap;
         ssize_t got = read(fds[0], keep ? out + n : rest, keep ? cap - 1 - n : sizeof rest);
