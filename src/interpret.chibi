@@ -204,6 +204,9 @@ fn eval_map_memory() -> ?[*]u8 {
     if memory == bitcast(?[*]u8, bitcast(?*u8, int(-1))) {
         return nil
     }
+    if target_os == .linux {
+        _ = madvise(memory, EVAL_SIZE, MADV_DONTDUMP)
+    }
     eval_memory = memory
     return memory
 }

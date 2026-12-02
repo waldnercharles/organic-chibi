@@ -37,6 +37,7 @@ extern fn call_main(main: extern fn(i32, [*][*]u8) -> i32, argc: i32, argv: [*][
 extern fn mmap(__addr: ?*u8, __len: u64, __prot: i32, __flags: i32, __fd: i32, __offset: int) -> ?*u8
 extern fn munmap(__addr: ?[*]u8, __len: u64) -> i32
 extern fn mprotect(__addr: ?[*]u8, __len: u64, __prot: i32) -> i32
+extern fn madvise(__addr: ?[*]u8, __len: u64, __advice: i32) -> i32
 extern fn lseek(__fd: i32, __offset: int, __whence: i32) -> int
 extern fn close(__fd: i32) -> i32
 extern fn read(__fd: i32, __buf: ?[*]u8, __nbytes: u64) -> int

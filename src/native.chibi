@@ -1,6 +1,7 @@
 const MAP_ANON := if target_os == .macos then 0x1000 else 0x20
 const MAP_JIT := 0x800
 const MAP_NORESERVE := if target_os == .linux then 0x4000 else 0
+const MADV_DONTDUMP := 16
 
 struct Native {
     memory: ?[*]u8,
