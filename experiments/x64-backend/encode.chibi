@@ -2,9 +2,15 @@ extern fn printf(p0: ?[*]u8, ..) -> i32
 extern fn snprintf(p0: ?[*]u8, p1: u64, p2: ?[*]u8, ..) -> i32
 extern fn realloc(p0: ?[*]u8, p1: u64) -> ?[*]u8
 extern fn memcpy(p0: ?[*]u8, p1: ?[*]u8, p2: u64) -> ?*u8
-const INFO_SCALE := 3
-const INFO_FLOAT := 4
-const INFO_SIGNED := 8
+struct Info: u8 {
+    scale: u2,
+    float: bool,
+    signed: bool,
+    small: bool,
+    unsupported: bool,
+    memory: bool,
+    pair: bool,
+}
 
 struct Fixup {
     at: u32,
@@ -141,16 +147,16 @@ fn add_fixup(as: *Assembler, list: *u32) {
     as.nfixups +%= 1
 }
 
-fn jit_is_float(info: u8) -> bool {
-    return i32(info) & INFO_FLOAT != 0
+fn jit_is_float(info: Info) -> bool {
+    return info.float
 }
 
-fn bits_of(info: u8) -> u32 {
-    return u32(8) << (i32(info) & INFO_SCALE)
+fn bits_of(info: Info) -> u32 {
+    return u32(8) << u32(info.scale)
 }
 
-fn is_signed(info: u8) -> bool {
-    return i32(info) & INFO_SIGNED != 0
+fn is_signed(info: Info) -> bool {
+    return info.signed
 }
 
 fn start() {
@@ -426,7 +432,7 @@ export fn main() -> i32 {
                 bits: u32 = 8
                 while bits <= 64 {
                     start()
-                    store_imm(&as, u8(if bits == 8 then 0 else if bits == 16 then 1 else if bits == 32 then 2 else 3), -5, bitcast(u32, disp))
+                    store_imm(&as, Info.{ .scale = u2(if bits == 8 then 0 else if bits == 16 then 1 else if bits == 32 then 2 else 3) }, -5, bitcast(u32, disp))
                     kind: [*]u8 = if bits == 8 then "byte" else if bits == 16 then "word" else if bits == 32 then "dword" else "qword"
                     mem_text(m[0..].ptr, sizeof([96]u8), kind, RSP, disp)
                     _ = snprintf(text[0..].ptr, sizeof([160]u8), "mov %s, -5", m[0..].ptr)
@@ -740,15 +746,15 @@ export fn main() -> i32 {
     move_reg(&as, 3, 12, true)
     line("movaps xmm3, xmm12")
     start()
-    load_immediate(&as, 9, 0, INFO_FLOAT | 3)
+    load_immediate(&as, 9, 0, Info.{ .scale = 3, .float = true })
     line("xorps xmm9, xmm9")
     for d in u32(0)..16 {
         start()
-        load_immediate(&as, d, 0x3FF0000000000000, INFO_FLOAT | 3)
+        load_immediate(&as, d, 0x3FF0000000000000, Info.{ .scale = 3, .float = true })
         _ = snprintf(text[0..].ptr, sizeof([160]u8), "movsd xmm%u, qword ptr [rip]", d)
         line(text[0..].ptr)
         start()
-        load_immediate(&as, d, 1065353216, INFO_FLOAT | 2)
+        load_immediate(&as, d, 1065353216, Info.{ .scale = 2, .float = true })
         _ = snprintf(text[0..].ptr, sizeof([160]u8), "movss xmm%u, dword ptr [rip]", d)
         line(text[0..].ptr)
     }
