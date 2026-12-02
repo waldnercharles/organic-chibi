@@ -71,7 +71,9 @@ The checker runs on one thread today. It checks a declaration's phase on demand 
   - Cons: today a declaration needed on demand is checked in nested C calls (`need`, then `check_decl`, then `walk`), which can't be set aside. The checker's control flow would have to move into data first.
 - **W4. Make every generator declare its names first (option B3, Swift's rule).** No lookup would ever wait. The owner chose B4 over this on 2026-11-25. It stays as an optional hint (section 4.7).
 
-**Recommendation: W1,** with W2 kept for names that only a watching program could add (section 5). W1 is the same mechanism the checker already uses for declarations, extended to one more phase. It changes the checker's lookup and nothing else. The later steps build on it: the interpreter, `$if` and `$for`, then inserted code.
+**Recommendation: W1 now, and W3 for what W1 can't run on demand.** W1 is the same mechanism the checker already uses for declarations, extended to one more phase. It changes the checker's lookup and nothing else. W3 comes with the watching program (section 5), the only thing a lookup may have to wait for that can't run on the spot.
+
+**The owner's choice (2026-12-02):** "My preference I think is W3 as long as it does not incur a large cost. I'm okay with adding a TODO for it though if you think it's better to do W1 now, and then W3 later. This is a key feature of the language so I don't want to sacrifice power in this area. Handling a program that watches the compiler should be supported." So W1 is built with inserted code, and W3 is a TODO for the watching program, which must be able to add names that nothing declared in advance.
 
 ## 4. The design
 
@@ -155,7 +157,11 @@ Option N lets a program receive the compiler's messages and add code, as Jai's m
   - Pros: no placeholders.
   - Cons: everything W2 costs, in section 3.
 
-**Recommendation: decide when the watching program is built, starting with N1,** which needs no new machinery. N2 can be added later for programs that can't name what they add. W1 rules out neither.
+**Decided 2026-12-02: N2, through W3 rather than W2.** A watching program may add any name, with no placeholder, so a lookup that W1 can't satisfy while such a program runs sets its job aside, and the job resumes where it stopped once the program has answered. Placeholders may still come as an optional way to document a name, as in Jai. What W3 needs:
+- **A stack per suspended job.** A job keeps its C call chain intact on its own stack while it waits: a fiber with a small context switch per target, or a thread used as one. Without a watching program nothing suspends, so nothing runs on a second stack and the cost is zero.
+- **The checker's per-body state per job.** The operand stack and the stacks of loops, breaks, defers, facts, tests, pairs and unread places live in the `Checker` and grow last in, first out across nested bodies. Each job gets its own, so a switch swaps a few dozen pointers and counts. The locals array, indexed by name, is shared, so a job undoes its bindings when it stops and replays them when it resumes. A body's IR builder belongs to its job.
+- **Claims with owners.** A declaration's busy mark records the job that holds it. A job that needs a declaration held by a suspended job waits for it, and a cycle is a loop in what jobs wait for, as on many threads (section 4.8).
+- **Deterministic results.** The IR keeps its functions in declaration order whatever order jobs finish in, and diagnostics are sorted, as section 3.3 of [checker-and-ir.md](checker-and-ir.md) asks.
 
 ## 6. What the next steps build
 
@@ -166,6 +172,6 @@ Option N lets a program receive the compiler's messages and add code, as Jai's m
 
 ## 7. Questions for the owner
 
-1. **W1, generators run on demand when a lookup misses**, as recommended? The alternatives are W2, Jai's way, which sets jobs aside and runs them again, and W3, which resumes them where they stopped.
-2. **The watching program:** start with placeholders (N1) when it is built, as recommended, or set jobs aside (N2)?
+Questions 1 and 2 were answered on 2026-12-02 (sections 3 and 5).
+
 3. **Cross-package generation**, still open on sheet 7. A generator that could declare names in another package would make that package's lookups wait on it, and its cached results depend on it. Recommendation: a generator declares only into its own package.
