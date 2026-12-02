@@ -219,6 +219,7 @@ struct Loop {
     peer: bool,
     dispatch: bool,
     before: bool,
+    refused: bool,
     label: u32,
     type: u32,
     marker: u32,
@@ -5109,6 +5110,9 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: u32) 
             return poison
         }
         c.stack[rest] = Operand.{ .type = OPERAND_LOCAL, .ref = slot }
+        if nargs + 1 == n {
+            c.stack_tokens[rest] = token
+        }
         nargs = n
     }
     defaults: u32 = 0
@@ -8702,6 +8706,7 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v: Operand) {
     x := check_convert(c, file, token, v, target.type)
     if is_place(x) or check_is_pair(c, x) {
         report(c, file, token, .unsupported, 0, 0)
+        target.refused = true
         return
     }
     if x.type != TYPE_ID_NONE {
@@ -8903,6 +8908,18 @@ fn settle_peers(c: *Checker, file: u32, peers: Peers, operands: [*]u32) -> u32 {
     return type
 }
 
+fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
+    if target.peer {
+        target.type = settle_peers(c, file, target.peers, c.body.code.bs)
+    }
+    if target.type == TYPE_ID_NONE or target.refused {
+        emit(c, .end, 0, 0, 0)
+        return poison
+    }
+    i := check_emit(c, .end, target.type, 0, 0)
+    return Operand.{ .type = target.type, .ref = REF_VALUE | target.peers.result | i }
+}
+
 fn close_labeled_block(c: *Checker, file: u32, token: u32) -> Operand {
     c.nloops -= 1
     target := c.loops[c.nloops]
@@ -8919,15 +8936,7 @@ fn close_labeled_block(c: *Checker, file: u32, token: u32) -> Operand {
         report(c, file, token, .block_end, 0, 0)
     }
     c.body.reachable = target.before and target.broken
-    if target.peer {
-        target.type = settle_peers(c, file, target.peers, c.body.code.bs)
-    }
-    if target.type == TYPE_ID_NONE {
-        emit(c, .end, 0, 0, 0)
-        return poison
-    }
-    i := check_emit(c, .end, target.type, 0, 0)
-    return Operand.{ .type = target.type, .ref = REF_VALUE | target.peers.result | i }
+    return close_value(c, file, &target)
 }
 
 fn top_switch(c: *Checker) -> *Switch {
@@ -9416,15 +9425,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
     c.nloops -= 1
     target := c.loops[c.nloops]
     c.body.reachable = target.before and target.broken
-    if target.peer {
-        target.type = settle_peers(c, file, target.peers, c.body.code.bs)
-    }
-    if target.type == TYPE_ID_NONE {
-        emit(c, .end, 0, 0, 0)
-        return poison
-    }
-    i := check_emit(c, .end, target.type, 0, 0)
-    return Operand.{ .type = target.type, .ref = REF_VALUE | target.peers.result | i }
+    return close_value(c, file, &target)
 }
 
 @noinline fn narrow_then(c: *Checker, cond: Operand) -> u32 {

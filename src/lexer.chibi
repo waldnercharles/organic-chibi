@@ -750,13 +750,17 @@ fn trailing_zeros(x: u64, if_zero: u32) -> u32 {
 }
 
 fn extend_last_name(src: [*]u8, out: Tokens, last: i32, next_ident: u64, block_end: u64) {
+    if out.kinds[last] != .ident {
+        return
+    }
+
     rest := trailing_zeros(~next_ident, 64)
     if rest == 64 {
         rest = ident_run_len(src + block_end)
     }
 
     length := out.ids[last]
-    continues := u32(out.kinds[last] == .ident) & u32(u64(out.starts[last] +% length) == block_end)
+    continues := u32(u64(out.starts[last] +% length) == block_end)
     out.ids[last] = length + rest * continues
 }
 

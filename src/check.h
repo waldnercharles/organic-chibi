@@ -213,6 +213,7 @@ typedef struct
     bool peer;
     bool dispatch;
     bool before;
+    bool refused;
     u32 label;
     u32 type;
     u32 marker;
