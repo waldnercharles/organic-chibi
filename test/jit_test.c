@@ -6543,7 +6543,7 @@ TEST_CASE(int128)
 }
 
 static const char *const STRING_VIEW_FUNCTIONS[] = {
-    "sv_index", "sv_constant", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
+    "sv_index", "sv_constant", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
 
 static const CallCase STRING_VIEW_CASES[] = {
@@ -6555,6 +6555,11 @@ static const CallCase STRING_VIEW_CASES[] = {
     { "sv_constant", 4, 9, 11149, 0 },
     { "sv_constant", 12, 0, 0, TRAP_BOUNDS },
     { "sv_constant", -1, 0, 0, TRAP_BOUNDS },
+    { "sv_count", 2, 3, 399, 0 },
+    { "sv_count", 0, 8, 897, 0 },
+    { "sv_count", 8, 0, 0, 0 },
+    { "sv_count", 7, 2, 0, TRAP_BOUNDS },
+    { "sv_count", -1, 2, 0, TRAP_BOUNDS },
     { "sv_slice", 2, 3, 6399, 0 },
     { "sv_slice", 7, 1, 1204, 0 },
     { "sv_slice", 6, 3, 0, TRAP_BOUNDS },

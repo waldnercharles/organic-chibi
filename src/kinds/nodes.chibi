@@ -90,6 +90,7 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "slice_from", .shape = .node, .arity = 2, .label = "slice-from" },
     .{ .name = "slice_to", .shape = .node, .arity = 2, .label = "slice-to" },
     .{ .name = "slice_to_inclusive", .shape = .node, .arity = 2, .label = "slice-to-inclusive" },
+    .{ .name = "slice_count", .shape = .node, .arity = 3, .label = "slice-count" },
     .{ .name = "deref", .shape = .node, .arity = 1, .label = "deref" },
     .{ .name = "unwrap", .shape = .node, .arity = 1, .label = "unwrap" },
     .{ .name = "bitcast", .shape = .node, .arity = 2, .label = "bitcast" },

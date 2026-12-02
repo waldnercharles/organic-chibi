@@ -324,6 +324,11 @@ fn parse_postfix(p: *Parser) -> void {
                         parser_emit(p, NodeKind(i32(NodeKind.index) - 1 + n), at)
                     } else if n == 1 and (kind2 == .range or kind2 == .range_inclusive) {
                         parse_slice(p, at, true)
+                    } else if n == 1 and kind2 == .colon {
+                        p.pos += 1
+                        parse_binary(p, PREC_OR)
+                        expect(p, .rbrack, "expected `]`")
+                        parser_emit(p, .slice_count, at)
                     } else {
                         parser_fail(p, "expected `]`")
                     }

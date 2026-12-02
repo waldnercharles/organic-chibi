@@ -1338,6 +1338,18 @@ static const Case ERRORS[] = {
         "fn errs(s: []int, n: int, f: f32) -> int\n",
     },
     {
+        "fn counts(s: []int, i: u32, k: int) -> int {\n"
+        "    a: [4]int\n"
+        "    _ = a[2:3]\n"
+        "    _ = s[i:k]\n"
+        "    _ = a[1:-2]\n"
+        "    return 0\n"
+        "}\n",
+        "a:3:13: index 5 is out of range for `[4]int`\n"
+        "a:5:13: index -1 is out of range for `[4]int`\n"
+        "fn counts(s: []int, i: u32, k: int) -> int\n",
+    },
+    {
         "struct Point { x: int, y: int = 7 }\n"
         "struct Node { next: *Node, v: int }\n"
         "enum Color: u8 { red = 1, green }\n"
