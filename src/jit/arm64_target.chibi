@@ -1,3 +1,7 @@
+fn reg_span(first: u32, last: u32) -> u32 {
+    return (u32(2) << last) -% (u32(1) << first)
+}
+
 const X8 := 8
 const X16 := 16
 const X17 := 17

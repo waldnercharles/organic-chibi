@@ -172,18 +172,6 @@ struct SymfileJob {
     n: *Native,
 }
 
-fn reg_mask(regs: ..u32) -> u32 {
-    mask: u32 = 0
-    for r in regs {
-        mask |= 1 << r
-    }
-    return mask
-}
-
-fn reg_span(first: u32, last: u32) -> u32 {
-    return (u32(2) << last) -% (u32(1) << first)
-}
-
 fn jit_grow(p: ?[*]u8, cap: *u32, need: u32, size: u64) -> ?[*]u8 {
     if need <= cap.* {
         return p

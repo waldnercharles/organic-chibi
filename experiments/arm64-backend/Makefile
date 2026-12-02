@@ -14,7 +14,7 @@ run:
 	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.chibi
 	@$(CHIBI0) c --release-fast -o $(BUILD)/lib-arm64-fast.c $(ENTRY) $(LIBRARY) $(arm64)
 	@$(CC) $(FAST) $(LIB) -c -o $(BUILD)/lib-arm64-fast.o $(BUILD)/lib-arm64-fast.c
-	@$(CC) $(FAST) -flto -Wall -Wextra -Werror -DCHIBI_JIT_ARM64 -o $(BUILD)/arm64-backend bench.c $(BUILD)/lib-arm64-fast.o $(C_ONLY)
+	@$(CC) $(FAST) -flto -Wall -Wextra -Werror -DCHIBI_JIT_ARM64 -o $(BUILD)/arm64-backend bench.c $(BUILD)/lib-arm64-fast.o $(C_ONLY) -lm
 	@$(BUILD)/arm64-backend $(CORPUS)/*.chibi
 
 real:
@@ -22,7 +22,7 @@ real:
 	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.chibi
 	@$(CHIBI0) c --release-fast -o $(BUILD)/lib-arm64-fast.c $(ENTRY) $(LIBRARY) $(arm64)
 	@$(CC) $(FAST) $(LIB) -c -o $(BUILD)/lib-arm64-fast.o $(BUILD)/lib-arm64-fast.c
-	@$(CC) $(FAST) -flto -Wall -Wextra -Werror -DCHIBI_JIT_ARM64 -rdynamic -o $(BUILD)/arm64-backend-real bench.c $(BUILD)/lib-arm64-fast.o $(C_ONLY)
+	@$(CC) $(FAST) -flto -Wall -Wextra -Werror -DCHIBI_JIT_ARM64 -rdynamic -o $(BUILD)/arm64-backend-real bench.c $(BUILD)/lib-arm64-fast.o $(C_ONLY) -lm
 	@$(BUILD)/arm64-backend-real ../../src/main.chibi $(LIBRARY) $($(BACKEND))
 
 output:
@@ -34,7 +34,7 @@ output:
 	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.chibi
 	@$(CHIBI0) c -o $(BUILD)/lib-host.c $(ENTRY) $(LIBRARY) $($(BACKEND))
 	@$(CC) -std=c23 -O2 $(HOST) $(LIB) -c -o $(BUILD)/lib-host.o $(BUILD)/lib-host.c
-	@$(CC) -std=c23 -O2 -DNDEBUG $(HOST) -o $(BUILD)/arm64-output output.c $(BUILD)/reference_o0.o $(BUILD)/reference_o2.o $(BUILD)/lib-host.o $(C_ONLY)
+	@$(CC) -std=c23 -O2 -DNDEBUG $(HOST) -o $(BUILD)/arm64-output output.c $(BUILD)/reference_o0.o $(BUILD)/reference_o2.o $(BUILD)/lib-host.o $(C_ONLY) -lm
 	@$(BUILD)/arm64-output
 
 codehash:
@@ -45,7 +45,7 @@ codehash:
 	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.chibi
 	@$(CHIBI0) c -o $(BUILD)/lib-arm64.c $(ENTRY) $(LIBRARY) $(arm64)
 	@clang -std=c23 -O2 $(LIB) -c -o $(BUILD)/lib-arm64.o $(BUILD)/lib-arm64.c
-	@clang -std=c23 -w -O2 -DCHIBI_JIT_ARM64 -o $(BUILD)/codehash codehash.c $(BUILD)/lib-arm64.o $(C_ONLY) ../../test/backend_programs.c ../../test/random/program.c ../../test/random/code.c
+	@clang -std=c23 -w -O2 -DCHIBI_JIT_ARM64 -o $(BUILD)/codehash codehash.c $(BUILD)/lib-arm64.o $(C_ONLY) ../../test/backend_programs.c ../../test/random/program.c ../../test/random/code.c -lm
 	@setarch -R $(BUILD)/codehash 3000 $(BUILD)/extracted.bin $(CORPUS)/*.chibi > $(BUILD)/codehash.txt
 	@echo "codehash: $(BUILD)/codehash.txt"
 

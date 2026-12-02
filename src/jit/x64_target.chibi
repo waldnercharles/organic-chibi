@@ -1,3 +1,15 @@
+fn reg_mask(regs: ..u32) -> u32 {
+    mask: u32 = 0
+    for r in regs {
+        mask |= 1 << r
+    }
+    return mask
+}
+
+fn reg_span(first: u32, last: u32) -> u32 {
+    return (u32(2) << last) -% (u32(1) << first)
+}
+
 const RAX := 0
 const RCX := 1
 const RDX := 2
