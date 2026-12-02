@@ -4076,6 +4076,20 @@ fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operan
     return check_unary(c, file, token, kind, a)
 }
 
+@noinline fn as_condition(c: *Checker, file: u32, node: u32, token: u32, o: Operand) -> Operand {
+    if c.files[file].nodes.kinds[node - 1] == .bit_and and is_int(c, o.type) {
+        return check_binary(c, file, token, .ne, o, Operand.{ .type = TYPE_ID_UNTYPED_INT, .ref = EXACT_ZERO })
+    }
+    if is_nilable(c, o.type) {
+        return check_binary(c, file, token, .ne, o, Operand.{ .type = TYPE_ID_NIL, .ref = 0 })
+    }
+    return o
+}
+
+fn condition_of(c: *Checker, file: u32, node: u32, token: u32, o: Operand) -> Operand {
+    return if o.type == TYPE_ID_BOOL or !is_value_type(o.type) then o else as_condition(c, file, node, token, o)
+}
+
 @inline fn check_unary(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand) -> Operand {
     if a.type == TYPE_ID_NONE {
         return poison
@@ -6090,9 +6104,10 @@ fn narrow_tests(c: *Checker, count: u32, when: u32) {
     push_test(c, value_of(r))
 }
 
-fn logical_left(c: *Checker, file: u32, token: u32, kind: NodeKind) {
-    a := c.stack[c.sp - 1]
+fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     a_token := c.stack_tokens[c.sp - 1]
+    a := condition_of(c, file, node, a_token, c.stack[c.sp - 1])
+    c.stack[c.sp - 1] = a
     mode: u32 = SHORT_FOLD
     if a.type != TYPE_ID_NONE and a.type != TYPE_ID_BOOL {
         a = not_bool(c, file, a_token, a)
@@ -6117,9 +6132,9 @@ fn logical_left(c: *Checker, file: u32, token: u32, kind: NodeKind) {
     push(c, token, OPERAND_MARKER + u32(kind), mode)
 }
 
-fn logical(c: *Checker, file: u32, kind: NodeKind) -> Operand {
+fn logical(c: *Checker, file: u32, node: u32, kind: NodeKind) -> Operand {
     b_token := c.stack_tokens[c.sp - 1]
-    b := pop(c)
+    b := condition_of(c, file, node, b_token, pop(c))
     mode := pop(c).ref
     a := pop(c)
     if b.type != TYPE_ID_NONE and b.type != TYPE_ID_BOOL {
@@ -10291,7 +10306,8 @@ fn close_for(c: *Checker, token: u32) {
 
 @noinline fn value_if_then(c: *Checker, file: u32, node: u32, token: u32) {
     cond_token := c.stack_tokens[c.sp - 1]
-    cond := c.stack[c.sp - 1]
+    cond := condition_of(c, file, node, cond_token, c.stack[c.sp - 1])
+    c.stack[c.sp - 1] = cond
     end := closing_node(c.files[file].nodes.kinds, node, .value_if_then, .value_if, .value_if_item)
     expected := carried_type(c, file, end, 1, .value_if_item)
     mark := c.nfacts
@@ -10850,6 +10866,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) {
         .if_then => {
             {
                 cond_token := c.stack_tokens[c.sp - 1]
+                c.stack[c.sp - 1] = condition_of(c, file, node, cond_token, c.stack[c.sp - 1])
                 mark := c.nfacts
                 pending := if c.body.narrows then narrow_then(c, c.stack[c.sp - 1]) else 0
                 emit(c, .if, 0, condition(c, file, cond_token, pop(c)), 0)
@@ -10941,7 +10958,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) {
         .while_body => {
             {
                 cond_token := c.stack_tokens[c.sp - 1]
-                cond := pop(c)
+                cond := condition_of(c, file, node, cond_token, pop(c))
                 forever := cond.type == TYPE_ID_BOOL and is_constant(cond) and exact_sign(&c.exacts, value_of(cond)) != 0
                 if c.body.narrows {
                     narrow_body(c, cond)
@@ -10957,7 +10974,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) {
             if c.nunread != c.unread_done {
                 reserve_copies(c, c.sp)
             }
-            logical_left(c, file, token, kind)
+            logical_left(c, file, node, token, kind)
             return
         }
         .or_else_left => {
@@ -11292,7 +11309,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     if inside {
                         body_marker(c, file, i, kind, token)
                     } else if kind in .{.and_left, .or_left} {
-                        logical_left(c, file, token, kind)
+                        logical_left(c, file, i, token, kind)
                     } else if kind == .or_else_left {
                         or_else_left(c, file, i, token)
                     } else if kind == .value_if_then {
@@ -11445,8 +11462,11 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     .undefined => {
                         push(c, token, TYPE_ID_UNDEFINED, 0)
                     }
-                    .neg, .neg_wrap, .not, .bit_not => {
+                    .neg, .neg_wrap, .bit_not => {
                         push_operand(c, token, check_unary(c, file, token, kind, pop(c)))
+                    }
+                    .not => {
+                        push_operand(c, token, check_unary(c, file, token, kind, condition_of(c, file, i, token, pop(c))))
                     }
                     .addr => {
                         if inside {
@@ -11474,7 +11494,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         }
                     }
                     .and, .or => {
-                        push_operand(c, token, logical(c, file, kind))
+                        push_operand(c, token, logical(c, file, i, kind))
                     }
                     .call => {
                         check_call(c, file, i)

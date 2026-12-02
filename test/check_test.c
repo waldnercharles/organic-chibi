@@ -4717,6 +4717,27 @@ static const Case ERRORS[] = {
       "struct Mixed: u16 { a: u8, p: *int, s: Big }\n"
       "struct Ok: u8 { m: Mode, x: u6 }\n"
       "fn f(o: Ok) -> u8\n" },
+    { "fn f(n: int, o: ?int, t: u32, b: ?bool) -> int {\n"
+      "    if n {\n"
+      "        return 1\n"
+      "    }\n"
+      "    if o {\n"
+      "        return 2\n"
+      "    }\n"
+      "    if t | 4 {\n"
+      "        return 3\n"
+      "    }\n"
+      "    if b {\n"
+      "        return 4\n"
+      "    }\n"
+      "    return int(!(t & 2)) + int(!n)\n"
+      "}\n",
+      "a:2:8: expected `bool`, found `int`\n"
+      "a:5:8: `?int` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
+      "a:8:10: expected `bool`, found `u32`\n"
+      "a:11:8: `?bool` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
+      "a:14:32: expected `bool`, found `int`\n"
+      "fn f(n: int, o: ?int, t: u32, b: ?bool) -> int\n" },
     { "struct Pair: u8 { lo: u4, hi: i4 }\n"
       "const P := Pair.{ .lo = 3, .hi = -2 }\n"
       "const H := P.hi\n",
@@ -14789,6 +14810,64 @@ static const char ODD_WIDTH_RELEASE_FAST_IR[] =
     "    %50 = add-wrap int %44, %49\n"
     "    ret int %50\n";
 
+static const char CONDITION_PROGRAM[] =
+    "struct Cell { next: ?*Cell, v: int }\n"
+    "fn cond(p: ?*Cell, t: u32) -> int {\n"
+    "    if !p {\n"
+    "        return 0\n"
+    "    }\n"
+    "    r := p.v\n"
+    "    if t & 4 and p.next {\n"
+    "        r += 1\n"
+    "    }\n"
+    "    return r + (if !(t & 1) then 2 else 3)\n"
+    "}\n";
+
+static const char CONDITION_IR[] =
+    "fn cond(p: ?*Cell, t: u32) -> int\n"
+    "    slots: p: ?*Cell, t: u32, r: int\n"
+    "    %0 = load ?*Cell p\n"
+    "    %1 = ne ?*Cell %0, nil\n"
+    "    %2 = not bool %1\n"
+    "    if @3 %2\n"
+    "        ret int 0\n"
+    "    end\n"
+    "    %6 = load *Cell p\n"
+    "    %7 = field *int %6, .v\n"
+    "    %8 = load-at int %7\n"
+    "    store int r, %8\n"
+    "    %10 = load u32 t\n"
+    "    %11 = and u32 %10, 4\n"
+    "    %12 = ne u32 %11, 0\n"
+    "    if @13 bool %12\n"
+    "        %14 = load *Cell p\n"
+    "        %15 = field *?*Cell %14, .next\n"
+    "        %16 = load-at ?*Cell %15\n"
+    "        %17 = ne ?*Cell %16, nil\n"
+    "    else bool %17\n"
+    "    %19 = end bool false\n"
+    "    if @20 %19\n"
+    "        %21 = load int r\n"
+    "        %22 = add int %21, 1\n"
+    "        store int r, %22\n"
+    "    end\n"
+    "    %25 = load int r\n"
+    "    %26 = load u32 t\n"
+    "    %27 = and u32 %26, 1\n"
+    "    %28 = ne u32 %27, 0\n"
+    "    %29 = not bool %28\n"
+    "    if @30 int %29\n"
+    "    else int 2\n"
+    "    %32 = end int 3\n"
+    "    %33 = add int %25, %32\n"
+    "    ret int %33\n";
+
+TEST_CASE(condition_ir)
+{
+    REQUIRE(dumps_ir(CONDITION_PROGRAM, false, CONDITION_IR));
+    return true;
+}
+
 static const char PACKED_PROGRAM[] =
     "enum Mode: u2 { off, on, auto }\n"
     "struct Flags: u8 { mode: Mode, wide: bool, count: u3, delta: i2 = -1 }\n"
@@ -15350,6 +15429,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(asserts);
     RUN_TEST_CASE(odd_width_ir);
     RUN_TEST_CASE(packed_ir);
+    RUN_TEST_CASE(condition_ir);
     RUN_TEST_CASE(int128);
     RUN_TEST_CASE(targets);
     RUN_TEST_CASE(positions);
