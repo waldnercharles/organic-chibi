@@ -24,14 +24,14 @@ const DATA_ROOT := 0xFFFFFFFE
 
 struct IrSlot {
     name: u32,
-    type: u32,
+    type: TypeId,
     node: u32,
     weight: u32,
 }
 
 struct IrConst {
     bits: u64,
-    type: u32,
+    type: TypeId,
 }
 
 struct IrLine {
@@ -41,7 +41,7 @@ struct IrLine {
 
 struct IrCode {
     kinds: [*]IrKind = undefined,
-    types: [*]u32 = undefined,
+    types: [*]TypeId = undefined,
     as: [*]u32 = undefined,
     bs: [*]u32 = undefined,
     count: u32,

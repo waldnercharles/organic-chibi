@@ -394,14 +394,14 @@ fn jit_is_vector64(info: Info) -> bool {
     return info.memory and info.unsupported and info.small
 }
 
-fn type_info(c: *Checker, type: u32) -> Info {
+fn type_info(c: *Checker, type: TypeId) -> Info {
     kind := c.types.kinds[type]
     if kind in .{TYPE_ENUM, TYPE_PACKED} {
-        backing := u32(c.types.arg1[type])
-        return if backing != 0 then type_info(c, backing) else Info.{ .unsupported = true }
+        backing := TypeId(c.types.arg1[type])
+        return if backing != .none then type_info(c, backing) else Info.{ .unsupported = true }
     }
     if check_is_flag_optional(c, type) {
-        return type_info(c, c.types.arg0[type])
+        return type_info(c, TypeId(c.types.arg0[type]))
     }
     if kind == TYPE_ERROR_UNION {
         return type_info(c, check_error_union_first(c, type))
@@ -416,7 +416,7 @@ fn type_info(c: *Checker, type: u32) -> Info {
         return Info.{ .memory = true }
     }
     if kind == TYPE_VECTOR {
-        lane := type_info(c, c.types.arg0[type])
+        lane := type_info(c, TypeId(c.types.arg0[type]))
         return Info.{ .scale = lane.scale, .signed = lane.signed, .small = check_type_size(c, type) == 64, .unsupported = true, .memory = true }
     }
     bits := c.types.arg0[type]
@@ -436,10 +436,10 @@ fn type_info(c: *Checker, type: u32) -> Info {
     }
 }
 
-fn exact_width(c: *Checker, type_in: u32) -> u32 {
+fn exact_width(c: *Checker, type_in: TypeId) -> u32 {
     type := type_in
     if c.types.kinds[type] in .{TYPE_ENUM, TYPE_PACKED} and c.types.arg1[type] != 0 {
-        type = u32(c.types.arg1[type])
+        type = TypeId(c.types.arg1[type])
     }
     return if c.types.kinds[type] == TYPE_INT then c.types.arg0[type] else u32(check_type_size(c, type)) * 8
 }
@@ -466,7 +466,7 @@ fn add_fixup(as: *Assembler, list: *u32) {
     as.nfixups += 1
 }
 
-fn slot_type(e: *Emit, slot: u32) -> u32 {
+fn slot_type(e: *Emit, slot: u32) -> TypeId {
     return e.ir.slots[e.fn.first_slot + slot].type
 }
 
@@ -640,7 +640,7 @@ fn result(e: *Emit, v: u32, info: Info) -> u5 {
                 add_alias(e, v, u32(h), info)
                 return u5(h & 31)
             }
-        } else if ALIAS_ARGUMENTS != 0 and kind == .ret and e.ir.as[at] == v and e.ir.types[at] != TYPE_ID_VOID {
+        } else if ALIAS_ARGUMENTS != 0 and kind == .ret and e.ir.as[at] == v and e.ir.types[at] != .void {
             add_alias(e, v, if jit_is_float(info) then 32 else 0, info)
             return 0
         } else if ALIAS_ARGUMENTS != 0 and kind in .{.call, .call_c} {
@@ -790,7 +790,7 @@ fn in_pool(h: u8) -> bool {
     return if i32(h) < 32 then u32(INT_POOL) >> i32(h) & 1 != 0 else i32(h) < 64 and u32(FLOAT_POOL) >> (i32(h) - 32) & 1 != 0
 }
 
-fn jit_is_pair(e: *Emit, type: u32) -> bool {
+fn jit_is_pair(e: *Emit, type: TypeId) -> bool {
     return e.info[type].pair or check_is_flag_optional(e.c, type) or check_is_error_pair(e.c, type)
 }
 
@@ -866,7 +866,7 @@ fn pin_by_weight(e: *Emit, fl: bool, list: ?[*]u32, n: u32, cheap: u32, callee: 
     pin_in_order(e, fl, top[0..].ptr, ntop, cheap, callee)
 }
 
-fn frame_align(c: *Checker, type: u32) -> u32 {
+fn frame_align(c: *Checker, type: TypeId) -> u32 {
     lanes := c.types.kinds[type] == TYPE_ARRAY and c.types.kinds[c.types.arg0[type]] == TYPE_INT and (check_type_size(c, type) == 16 or check_type_size(c, type) == 64)
     return if lanes then 16 else check_type_align(c, type)
 }
@@ -1066,7 +1066,7 @@ fn transfer_home(e: *Emit) -> u32 {
     return e.transfer64
 }
 
-@noinline fn call_c(e: *Emit, i: u32, type: u32, decl: u32, b: u32, n: *Native) {
+@noinline fn call_c(e: *Emit, i: u32, type: TypeId, decl: u32, b: u32, n: *Native) {
     select_call(e, i, type, decl, b, n, 0)
 }
 
@@ -1082,7 +1082,7 @@ fn start_arm(e: *Emit, i: u32) {
     e.arm_at[narms_old] = here(&e.as)
 }
 
-fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
+fn hand_over(e: *Emit, o: *Open, type: TypeId, v: u32) {
     fl := jit_is_float(e.info[type])
     if o.result == NO_REG {
         if !(v & IR_CONST) and in_pool(e.regs[v]) {
@@ -1095,7 +1095,7 @@ fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
     move_into(e, u5(o.result), v, fl)
 }
 
-@noinline fn hand_over_pair(e: *Emit, o: *Open, type: u32, a: u32, b: u32) {
+@noinline fn hand_over_pair(e: *Emit, o: *Open, type: TypeId, a: u32, b: u32) {
     fl := jit_is_float(e.info[type])
     o.result = result_reg(e, a, fl)
     o.result2 = result_reg(e, b, false)
@@ -1105,7 +1105,7 @@ fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
     e.free_int |= 1 << i32(o.result2)
 }
 
-@noinline fn jit_end_pair(e: *Emit, o: *Open, i: u32, type: u32, a: u32, b: u32) {
+@noinline fn jit_end_pair(e: *Emit, o: *Open, i: u32, type: TypeId, a: u32, b: u32) {
     move_halves(e, type, u5(o.result), u5(o.result2), a, b)
 
     r := u32(o.result2)
@@ -1116,7 +1116,7 @@ fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
     e.vinfo[i + 1] = e.info[e.ir.types[e.fn.first + i + 1]]
 }
 
-fn store_pinned(e: *Emit, h: u8, type: u32, b: u32) {
+fn store_pinned(e: *Emit, h: u8, type: TypeId, b: u32) {
     {
         k := e.naliases
         while k > 0 {
@@ -1430,7 +1430,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     {
                         e.open = bitcast([*]Open, jit_grow(bitcast(?[*]u8, e.open), &e.open_cap, e.nopen + 1, sizeof(Open))!!)
                         if kind == .if and a & IR_CONST {
-                            assert(type == TYPE_ID_NONE)
+                            assert(type == .none)
                             if jit_constant_bits(e, a) != 0 {
                                 e.open[e.nopen] = Open.{
                                     .target = i,
@@ -1481,9 +1481,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                             i = arm_end(e, i)
                             break sw486
                         }
-                        if type != TYPE_ID_NONE and jit_is_pair(e, type) {
+                        if type != .none and jit_is_pair(e, type) {
                             hand_over_pair(e, o, type, a, b)
-                        } else if type != TYPE_ID_NONE {
+                        } else if type != .none {
                             hand_over(e, o, type, a)
                         }
                         jump_later(&e.as, &o.ends)
@@ -1496,7 +1496,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     {
                         e.nopen -= 1
                         o := e.open[e.nopen]
-                        if type != TYPE_ID_NONE {
+                        if type != .none {
                             fl := jit_is_float(e.info[type])
                             if o.kind == .if and jit_is_pair(e, type) {
                                 jit_end_pair(e, &o, i, type, a, b)
@@ -1525,7 +1525,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 .exit => {
                     {
                         o := find_open(e, a)
-                        if type != TYPE_ID_NONE {
+                        if type != .none {
                             hand_over(e, o!!, type, b)
                         }
                         falls := i + 1 < fn_.count and ir.kinds[first + i + 1] == .end and o == &e.open[e.nopen - 1]
@@ -1617,7 +1617,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
 
     info := bitcast([*]Info, malloc(2 * u64(c.types.count))!!)
     for t in 0..c.types.count {
-        info[t] = type_info(c, t)
+        info[t] = type_info(c, TypeId(t))
     }
     classes := bitcast([*]u8, info + c.types.count)
     classes[0:c.types.count] = NO_CLASS

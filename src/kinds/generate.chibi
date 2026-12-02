@@ -315,6 +315,16 @@ fn put_c_char(f: *u8, c: u8) {
     put_byte(f, '\'')
 }
 
+fn type_number(name: string) -> int {
+    for row, i in TYPE_ROWS {
+        if row.name == name {
+            return i + 1
+        }
+    }
+    assert(false)
+    return 0
+}
+
 fn put_constant(f: *u8, prefix: string, name: string, value: int) {
     put(f, "const ")
     put_name(f, prefix, name)
@@ -408,10 +418,12 @@ fn write_kinds(f: *u8) {
     put_count(f, "NFIXED_NAMES", keyword_count() + NAME_ROWS.len + int_name_count())
     put(f, "\n")
 
-    put_constant(f, "TYPE_ID_", "none", 0)
-    for row, i in TYPE_ROWS {
-        put_constant(f, "TYPE_ID_", row.name, i + 1)
+    put(f, "enum TypeId: u32 {\n")
+    put_member_line(f, "none")
+    for row in TYPE_ROWS {
+        put_member_line(f, row.name)
     }
+    put(f, "    _,\n}\n\n")
     put_count(f, "NFIXED_TYPES", TYPE_ROWS.len + 1)
     put(f, "\n")
 }
@@ -720,7 +732,7 @@ fn write_check_tables(f: *u8) {
     for row, i in TYPE_ROWS {
         item(f, i + 1)
         if row.elem.len != 0 {
-            put_name(f, "TYPE_ID_", row.elem)
+            put_int(f, type_number(row.elem))
         } else {
             put_int(f, int(row.arg0))
         }
@@ -750,7 +762,7 @@ fn write_check_tables(f: *u8) {
     put(f, "0")
     for row, i in TYPE_ROWS {
         item(f, i + 1)
-        put_value(f, "TYPE_ID_", row.lanes)
+        put_int(f, if row.lanes.len != 0 then type_number(row.lanes) else 0)
     }
     end(f)
 
@@ -758,7 +770,7 @@ fn write_check_tables(f: *u8) {
     for row, i in NAME_ROWS {
         if row.type.len != 0 {
             item(f, i)
-            put_name(f, "TYPE_ID_", row.type)
+            put_int(f, type_number(row.type))
         }
     }
     end(f)

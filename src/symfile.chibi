@@ -395,7 +395,7 @@ fn put_home(x: *Bytes, home: u32, sp: u32) {
     }
 }
 
-fn var_placed(c: *Checker, type: u32, homes: [*]u32, pair: bool) -> bool {
+fn var_placed(c: *Checker, type: TypeId, homes: [*]u32, pair: bool) -> bool {
     if !pair {
         return homes[0] & HOME_KIND != 0
     }
@@ -435,7 +435,7 @@ fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slot: *IrSlot, 
     abbrev: u32 = if flags & VAR_PARAM then ABBREV_PARAM else ABBREV_VARIABLE
     bytes_u8(b, if placed then abbrev else abbrev + 2)
     put_string(b, c, st, slot.name)
-    put_type_ref(b, d, slot.type)
+    put_type_ref(b, d, u32(slot.type))
     if placed {
         put_var_home(b, homes, pair, sp)
     }
@@ -466,25 +466,25 @@ fn write_base(b: *Bytes, name: [*]u8, encoding: u32, size: u32) {
     bytes_u8(b, size)
 }
 
-fn base_name(c: *Checker, type: u32) -> [*]u8 {
-    return if c.types.kinds[type] == TYPE_ERROR then "error" else symfile_fixed_names[type]
+fn base_name(c: *Checker, type: TypeId) -> [*]u8 {
+    return if c.types.kinds[type] == TYPE_ERROR then "error" else symfile_fixed_names[u32(type)]
 }
 
-fn write_typedef(b: *Bytes, c: *Checker, d: *TypeDies, type: u32) {
+fn write_typedef(b: *Bytes, c: *Checker, d: *TypeDies, type: TypeId) {
     name := base_name(c, type)
     bytes_u8(b, ABBREV_TYPEDEF)
     bytes_text(b, name, strlen(name))
-    put_type_ref(b, d, BASE_KEY | type)
+    put_type_ref(b, d, BASE_KEY | u32(type))
 }
 
-fn write_named_base(b: *Bytes, c: *Checker, type: u32) {
+fn write_named_base(b: *Bytes, c: *Checker, type: TypeId) {
     t := &c.types
     kind := t.kinds[type]
     encoding: u32 = if kind == TYPE_FLOAT then DW_ATE_float else if kind == TYPE_INT and t.arg1[type] != 0 then DW_ATE_signed else DW_ATE_unsigned
     write_base(b, base_name(c, type), encoding, u32(check_type_size(c, type)))
 }
 
-fn write_odd_base(b: *Bytes, c: *Checker, type: u32) {
+fn write_odd_base(b: *Bytes, c: *Checker, type: TypeId) {
     width := c.types.arg0[type]
     signed := c.types.arg1[type] != 0
     name: [4]u8 = .[if signed then 'i' else 'u', 0, 0, 0]
@@ -498,7 +498,7 @@ fn write_odd_base(b: *Bytes, c: *Checker, type: u32) {
 }
 
 fn write_pointer(b: *Bytes, d: *TypeDies, to: u32) {
-    if to == TYPE_ID_VOID {
+    if to == u32(TypeId.void) {
         bytes_u8(b, ABBREV_VOID_POINTER)
         bytes_u8(b, 8)
         return
@@ -515,17 +515,17 @@ fn write_member(b: *Bytes, d: *TypeDies, name: Name, type: u32, offset: u64) {
     bytes_uleb(b, offset)
 }
 
-fn write_slice(b: *Bytes, d: *TypeDies, type: u32, elem: u32) {
-    if type == TYPE_ID_STRING {
+fn write_slice(b: *Bytes, d: *TypeDies, type: TypeId, elem: u32) {
+    if type == .string {
         bytes_u8(b, ABBREV_STRUCT)
         bytes_text(b, "string", 6)
     } else {
         bytes_u8(b, ABBREV_ANONYMOUS_STRUCT)
     }
     bytes_uleb(b, 16)
-    to := if type == TYPE_ID_STRING then TEXT_BYTE else elem
+    to := if type == .string then TEXT_BYTE else elem
     write_member(b, d, Name.{ .text = "ptr", .len = 3, .slot = 0 }, POINTER_KEY | to, 0)
-    write_member(b, d, Name.{ .text = "len", .len = 3, .slot = 0 }, TYPE_ID_I64, 8)
+    write_member(b, d, Name.{ .text = "len", .len = 3, .slot = 0 }, u32(TypeId.i64), 8)
     bytes_u8(b, 0)
 }
 
@@ -571,12 +571,12 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
                 .slot = 0,
             }
         }
-        write_member(b, d, field, m.type, check_member_offset(c, decl, first + i))
+        write_member(b, d, field, u32(m.type), check_member_offset(c, decl, first + i))
     }
     bytes_u8(b, 0)
 }
 
-fn write_enum(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, type: u32) {
+fn write_enum(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, type: TypeId) {
     t := &c.types
     under := u32(t.arg1[type])
     sign := t.kinds[under] == TYPE_INT and t.arg1[under] != 0
@@ -631,10 +631,10 @@ fn names_bytes(names: *Names) -> u64 {
 
 fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
     t := &c.types
-    type := key & TYPE_KEY
+    type := TypeId(key & TYPE_KEY)
     die_of(d, key).* = u32(b.count - unit)
     if key & POINTER_KEY {
-        write_pointer(b, d, type)
+        write_pointer(b, d, u32(type))
         return
     }
     if key & BASE_KEY {
@@ -643,11 +643,11 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
     }
 
     arg0 := t.arg0[type]
-    if type == TEXT_BYTE {
+    if u32(type) == TEXT_BYTE {
         write_base(b, "char", DW_ATE_unsigned_char, 1)
         return
     }
-    if type == TYPE_ID_CSTRING {
+    if type == .cstring {
         write_pointer(b, d, TEXT_BYTE)
         return
     }
@@ -657,11 +657,11 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
             return
         }
         TYPE_INT, TYPE_FLOAT, TYPE_UINTPTR, TYPE_ERROR => {
-            if type >= NFIXED_TYPES and t.kinds[type] == TYPE_INT {
+            if u32(type) >= NFIXED_TYPES and t.kinds[type] == TYPE_INT {
                 write_odd_base(b, c, type)
                 return
             }
-            assert(type < NFIXED_TYPES or t.kinds[type] == TYPE_ERROR)
+            assert(u32(type) < NFIXED_TYPES or t.kinds[type] == TYPE_ERROR)
             write_typedef(b, c, d, type)
             return
         }
@@ -670,14 +670,14 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
             return
         }
         TYPE_FN => {
-            write_pointer(b, d, TYPE_ID_VOID)
+            write_pointer(b, d, u32(TypeId.void))
             return
         }
         TYPE_OPTIONAL => {
             {
                 inner := t.kinds[arg0]
                 if inner in .{TYPE_POINTER, TYPE_MANY, TYPE_FN} {
-                    write_pointer(b, d, if inner == TYPE_FN then TYPE_ID_VOID else t.arg0[arg0])
+                    write_pointer(b, d, if inner == TYPE_FN then u32(TypeId.void) else t.arg0[arg0])
                     return
                 }
                 break sw363
@@ -704,8 +704,8 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
             return
         }
         TYPE_PACKED => {
-            backing := u32(t.arg1[type])
-            if backing >= NFIXED_TYPES {
+            backing := TypeId(t.arg1[type])
+            if u32(backing) >= NFIXED_TYPES {
                 write_odd_base(b, c, backing)
             } else {
                 write_typedef(b, c, d, backing)
@@ -714,7 +714,7 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
         }
         _ => {}
     }
-    write_array(b, d, ABBREV_ARRAY, TYPE_ID_U8, check_type_size(c, type))
+    write_array(b, d, ABBREV_ARRAY, u32(TypeId.u8), check_type_size(c, type))
 }
 
 fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strings, code: ?[*]u8, code_size: u64, decl_lines: [*]u32, cwd: [*]u8) {

@@ -36,7 +36,7 @@ fn trap_if_zero(e: *Emit, reg: u5, sf: bool, kind: u8) {
     put_branch_zero(&e.as, .{ .sf = sf, .rt = reg })
 }
 
-@noinline fn data_address(e: *Emit, i: u32, type: u32, offset: u32) {
+@noinline fn data_address(e: *Emit, i: u32, type: TypeId, offset: u32) {
     d := result(e, i, e.info[type])
     to := bitcast(u64, e.data + offset)
 
@@ -46,7 +46,7 @@ fn trap_if_zero(e: *Emit, reg: u5, sf: bool, kind: u8) {
     }
 }
 
-@noinline fn global_address(e: *Emit, i: u32, type: u32, offset: u32) {
+@noinline fn global_address(e: *Emit, i: u32, type: TypeId, offset: u32) {
     d := result(e, i, e.info[type])
     mov_imm(&e.as, d, bitcast(u64, e.globals!! + offset), true)
 }
@@ -136,7 +136,7 @@ fn check_small(e: *Emit, t: Info, d: u5) {
     trap_if(e, .ne, TRAP_OVERFLOW)
 }
 
-fn add_sub(e: *Emit, i: u32, kind: IrKind, type: u32, a_in: u32, b_in: u32) {
+fn add_sub(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: u32) {
     a := a_in
     b := b_in
     t := e.info[type]
@@ -184,7 +184,7 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: u32, a_in: u32, b_in: u32) {
     }
 }
 
-fn multiply(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
+fn multiply(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     t := e.info[type]
     if jit_is_float(t) {
         ra := fetch(e, a, V30)
@@ -393,7 +393,7 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, divisor: u64
     }
 }
 
-fn divide(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
+fn divide(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     t := e.info[type]
     if jit_is_float(t) {
         ra := fetch(e, a, V30)
@@ -457,7 +457,7 @@ fn divide(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     }
 }
 
-fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: u32, a_in: u32, b_in: u32) {
+fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: u32) {
     a := a_in
     b := b_in
     t := e.info[type]
@@ -531,7 +531,7 @@ fn shift_by(e: *Emit, kind: IrKind, t: Info, d: u5, n: u5, count: u5) {
     }
 }
 
-fn select_shift(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
+fn select_shift(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     t := e.info[type]
     sf := wide(t)
     bits: u32 = if sf then 64 else 32
@@ -571,7 +571,7 @@ fn select_shift(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
     shift_by(e, kind, t, d, ra, rb)
 }
 
-fn compare_cond(e: *Emit, kind: IrKind, type: u32) -> Cond {
+fn compare_cond(e: *Emit, kind: IrKind, type: TypeId) -> Cond {
     t := e.info[type]
     if kind == .eq {
         return .eq
@@ -596,11 +596,11 @@ fn flag_result(e: *Emit, i: u32, cond: Cond) {
         e.fused_cond = u8(cond)
         return
     }
-    d := result(e, i, e.info[TYPE_ID_BOOL])
+    d := result(e, i, e.info[TypeId.bool])
     cset(&e.as, d, cond)
 }
 
-fn compare(e: *Emit, i: u32, kind_in: IrKind, type: u32, a_in: u32, b_in: u32) {
+fn compare(e: *Emit, i: u32, kind_in: IrKind, type: TypeId, a_in: u32, b_in: u32) {
     kind := kind_in
     a := a_in
     b := b_in
@@ -637,7 +637,7 @@ fn compare(e: *Emit, i: u32, kind_in: IrKind, type: u32, a_in: u32, b_in: u32) {
     flag_result(e, i, compare_cond(e, kind, type))
 }
 
-fn select_unary(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32) {
+fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
     t := e.info[type]
     if jit_is_float(t) {
         ra := fetch(e, a, V30)
@@ -686,7 +686,7 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32) {
     }
 }
 
-@noinline fn count_wide(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32) {
+@noinline fn count_wide(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
     fetch_wide(e, a, X16, X17)
     d := result(e, i, e.info[type])
 
@@ -720,7 +720,7 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32) {
     }
 }
 
-@noinline fn count_bits(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32) {
+@noinline fn count_bits(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
     from := operand_info(e, a)
     if from.unsupported {
         count_wide(e, i, kind, type, a)
@@ -763,7 +763,7 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32) {
     }
 }
 
-@noinline fn test_overflow(e: *Emit, i: u32, kind: IrKind, type: u32, a_in: u32, b_in: u32) {
+@noinline fn test_overflow(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: u32) {
     a := a_in
     b := b_in
     t := e.info[type]
@@ -869,7 +869,7 @@ fn negate_if(e: *Emit, lo: u5, hi: u5, mask: u5) {
     e.free_int |= 1 << t0 | 1 << t1
 }
 
-fn select_convert(e: *Emit, i: u32, to: u32, a: u32) {
+fn select_convert(e: *Emit, i: u32, to: TypeId, a: u32) {
     tt := e.info[to]
     from := operand_info(e, a)
     if from.unsupported {
@@ -1055,13 +1055,13 @@ fn check_member(e: *Emit, d: u5, t: Info, runs: [*]u32) {
     if is_signed(from) and to_signed {
         put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X17, .rm = X16, .shift = .asr, .amount = 63 })
         trap_if(e, .ne, TRAP_RANGE)
-        return e.info[TYPE_ID_I64]
+        return e.info[TypeId.i64]
     }
     trap_unless_zero(e, X17, true, TRAP_RANGE)
-    return e.info[TYPE_ID_U64]
+    return e.info[TypeId.u64]
 }
 
-fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
+fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
     tt := e.info[to]
     from := operand_info(e, a)
     to_bits := exact_width(e.c, to)
@@ -1123,7 +1123,7 @@ fn select_narrow(e: *Emit, i: u32, to: u32, a: u32) {
     }
 }
 
-fn truncate_to(e: *Emit, i: u32, to: u32, a: u32) {
+fn truncate_to(e: *Emit, i: u32, to: TypeId, a: u32) {
     tt := e.info[to]
     ra: u5 = X16
     if operand_info(e, a).unsupported {
@@ -1155,7 +1155,7 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
     return !(a & IR_CONST) and e.regs[a] != NO_REG and !consumed_next(e, i)
 }
 
-@noinline fn bitcast_to(e: *Emit, i: u32, to: u32, a: u32) {
+@noinline fn bitcast_to(e: *Emit, i: u32, to: TypeId, a: u32) {
     tt := e.info[to]
     from := operand_info(e, a)
     if jit_is_float(from) == jit_is_float(tt) {
@@ -1174,7 +1174,7 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
     put_float_int(&e.as, .{ .op = if jit_is_float(tt) then .from_int else .to_int, .sf = dbl, .double = dbl, .rd = d, .rn = ra })
 }
 
-@noinline fn check_align(e: *Emit, i: u32, type: u32, a: u32, align: u32) {
+@noinline fn check_align(e: *Emit, i: u32, type: TypeId, a: u32, align: u32) {
     field: Bitmask = undefined
     mask := logical_imm(u64(align - 1), true, &field)
     assert(mask)
@@ -1189,7 +1189,7 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
     mov(&e.as, true, result(e, i, e.info[type]), ra)
 }
 
-@noinline fn check_nil(e: *Emit, i: u32, type: u32, a: u32) {
+@noinline fn check_nil(e: *Emit, i: u32, type: TypeId, a: u32) {
     ra := fetch(e, a, X16)
     if !e.c.release_fast {
         trap_if_zero(e, ra, true, TRAP_NIL)
@@ -1253,9 +1253,9 @@ fn scaled_address(e: *Emit, d: u5, p: u5, r: u5, size: u64) {
     }
 }
 
-fn index_address(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
+fn index_address(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     t := &e.c.types
-    size := check_type_size(e.c, t.arg0[type])
+    size := check_type_size(e.c, TypeId(t.arg0[type]))
     if b & IR_CONST {
         _ = offset_address_at(e, i, e.info[type], a, jit_constant_bits(e, b) *% size)
         return
@@ -1275,11 +1275,11 @@ fn index_address(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
     scaled_address(e, d, p, r, size)
 }
 
-fn index_len(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
+fn index_len(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     x := e.ir.extra + e.fn.first_extra + b
     len := x[0]
     at := x[1]
-    size := check_type_size(e.c, e.c.types.arg0[type])
+    size := check_type_size(e.c, TypeId(e.c.types.arg0[type]))
     if at & IR_CONST {
         k := jit_constant_bits(e, at)
         if !e.c.release_fast {
@@ -1400,14 +1400,14 @@ fn check_order(e: *Emit, x: u32, y: u32) {
     trap_if(e, .hi, TRAP_BOUNDS)
 }
 
-fn slice(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
+fn slice(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     x := e.ir.extra + e.fn.first_extra + b
     len := x[0]
     lo := x[1]
     hi := if kind == .slice then x[2] else len
-    size := check_type_size(e.c, e.c.types.arg0[type])
+    size := check_type_size(e.c, TypeId(e.c.types.arg0[type]))
     t := e.info[type]
-    n := e.info[TYPE_ID_I64]
+    n := e.info[TypeId.i64]
     if kind == .slice {
         check_order(e, hi, len)
         release(e, len)
@@ -1478,7 +1478,7 @@ fn store_zeros(e: *Emit, p: u5, size_in: u64) {
     }
 }
 
-fn zero_memory(e: *Emit, type: u32, a: u32) {
+fn zero_memory(e: *Emit, type: TypeId, a: u32) {
     size := check_type_size(e.c, type)
     p := fetch(e, a, X16)
     release(e, a)
@@ -1550,7 +1550,7 @@ fn copy_between(e: *Emit, d_in: u5, s_in: u5, size_in: u64) {
     copy_bytes(e, d, s, size)
 }
 
-fn copy_memory(e: *Emit, type: u32, a: u32, b: u32) {
+fn copy_memory(e: *Emit, type: TypeId, a: u32, b: u32) {
     size := check_type_size(e.c, type)
     d := fetch(e, a, X16)
     s := fetch(e, b, X17)
@@ -1617,7 +1617,7 @@ fn store_chunk(e: *Emit, r: u5, base: u5, offset: u32, n: u32) {
     }
 }
 
-fn move_struct(e: *Emit, load: bool, type: u32, first: u32, base: u5, offset: u32) {
+fn move_struct(e: *Emit, load: bool, type: TypeId, first: u32, base: u5, offset: u32) {
     regs := check_struct_regs(e.c, type)
     n := u32(regs.count)
     if regs.float {
@@ -1658,7 +1658,7 @@ fn move_struct(e: *Emit, load: bool, type: u32, first: u32, base: u5, offset: u3
     }
 }
 
-fn pass_pointer(e: *Emit, v: u32, type: u32, d: u5) {
+fn pass_pointer(e: *Emit, v: u32, type: TypeId, d: u5) {
     s := fetch(e, v, X17)
     release(e, v)
 
@@ -1684,7 +1684,7 @@ fn place_struct(e: *Emit, at: *ArgCursor, regs: Regs) -> u32 {
     return check_place_arg(at, regs, 8 * n, 8, e.place)
 }
 
-@noinline fn stack_struct(e: *Emit, v: u32, type: u32, regs: Regs, offset: u32) {
+@noinline fn stack_struct(e: *Emit, v: u32, type: TypeId, regs: Regs, offset: u32) {
     s := fetch(e, v, X17)
     release(e, v)
     if !regs.pointer {
@@ -1857,17 +1857,17 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
     assert(at.stack <= e.fn.stack_args)
 }
 
-@noinline fn by_pointer(e: *Emit, type: u32) -> u32 {
+@noinline fn by_pointer(e: *Emit, type: TypeId) -> u32 {
     return u32(check_struct_regs(e.c, type).pointer)
 }
 
-@noinline fn point_result(e: *Emit, type: u32, args: [*]u32) {
+@noinline fn point_result(e: *Emit, type: TypeId, args: [*]u32) {
     if by_pointer(e, type) != 0 {
         sp_address(&e.as, X8, e.slot_offsets[args[args[0] + 1]])
     }
 }
 
-@noinline fn receive_result(e: *Emit, type: u32, args: [*]u32) {
+@noinline fn receive_result(e: *Emit, type: TypeId, args: [*]u32) {
     if jit_is_vector(e.info[type]) {
         put_vector_binary(&e.as, .{ .op = .and, .q = true, .size = 2, .rd = V29, .rn = 0, .rm = 0 })
         return
@@ -1886,7 +1886,7 @@ fn inside_loop(e: *Emit) -> bool {
     return false
 }
 
-@noinline fn callback_address(e: *Emit, i: u32, type: u32, k: u32, decl: u32, n: *Native) {
+@noinline fn callback_address(e: *Emit, i: u32, type: TypeId, k: u32, decl: u32, n: *Native) {
     if e.c.decls.bodies[decl] != NO_BODY {
         d := result(e, i, e.info[type])
         to := e.adapters!![k]
@@ -1906,7 +1906,7 @@ fn inside_loop(e: *Emit) -> bool {
     put_load_store(&e.as, .{ .op = .ldrx, .rt = d, .rn = d, .offset = u12((slot & 4095) >> 3) })
 }
 
-@noinline fn c_global_address(e: *Emit, i: u32, type: u32, decl: u32, n: *Native) {
+@noinline fn c_global_address(e: *Emit, i: u32, type: TypeId, decl: u32, n: *Native) {
     if n.entries[decl] == 0 and !bind_c(e, n, decl) {
         return
     }
@@ -1935,7 +1935,7 @@ fn inside_loop(e: *Emit) -> bool {
     }
 }
 
-@inline fn select_call(e: *Emit, i: u32, type: u32, decl: u32, b: u32, n: *Native, ints: u32) {
+@inline fn select_call(e: *Emit, i: u32, type: TypeId, decl: u32, b: u32, n: *Native, ints: u32) {
     assert((ints == 0) == (e.c.decls.bodies[decl] == NO_BODY))
     t := e.info[type]
     args := e.ir.extra + e.fn.first_extra + b
@@ -1966,12 +1966,12 @@ fn inside_loop(e: *Emit) -> bool {
     if t.memory {
         receive_result(e, type, args)
     } else if t.pair {
-        pair_result(e, i, t, e.info[TYPE_ID_I64])
+        pair_result(e, i, t, e.info[TypeId.i64])
     } else if check_is_flag_optional(e.c, type) {
-        pair_result(e, i, t, e.info[TYPE_ID_BOOL])
+        pair_result(e, i, t, e.info[TypeId.bool])
     } else if check_is_error_pair(e.c, type) {
-        pair_result(e, i, t, e.info[TYPE_ID_ERROR])
-    } else if type != TYPE_ID_VOID {
+        pair_result(e, i, t, e.info[TypeId.error])
+    } else if type != .void {
         fl := jit_is_float(t)
         d := result(e, i, e.info[type])
         if fl {
@@ -1994,15 +1994,15 @@ fn in_register(e: *Emit, x: u32, r: u5) -> bool {
 
 @noinline fn load_pair(e: *Emit, i: u32, p: u5, t: Info) {
     d0 := half_result(e, i, 0, t)
-    d1 := half_result(e, i, 1, e.info[TYPE_ID_I64])
+    d1 := half_result(e, i, 1, e.info[TypeId.i64])
     put_load_store_pair(&e.as, .{ .op = .ldp_x, .rt = d0, .rn = p, .rt2 = d1 })
 }
 
-@noinline fn load_flagged(e: *Emit, i: u32, p: u5, type: u32) {
+@noinline fn load_flagged(e: *Emit, i: u32, p: u5, type: TypeId) {
     t := e.info[type]
     d0 := half_result(e, i, 0, t)
-    d1 := half_result(e, i, 1, e.info[TYPE_ID_BOOL])
-    size := u32(check_type_size(e.c, e.c.types.arg0[type]))
+    d1 := half_result(e, i, 1, e.info[TypeId.bool])
+    size := u32(check_type_size(e.c, TypeId(e.c.types.arg0[type])))
     flag := LoadStore.{ .op = .ldrb, .rt = d1, .rn = p, .offset = u12(size) }
     if d1 == p {
         put_load_store(&e.as, .{ .op = load_op(t), .rt = d0, .rn = p })
@@ -2013,13 +2013,13 @@ fn in_register(e: *Emit, x: u32, r: u5) -> bool {
     put_load_store(&e.as, .{ .op = load_op(t), .rt = d0, .rn = p })
 }
 
-@noinline fn store_flagged(e: *Emit, type: u32, a: u32, b: u32) {
+@noinline fn store_flagged(e: *Emit, type: TypeId, a: u32, b: u32) {
     x := e.ir.extra + e.fn.first_extra + b
     t := e.info[type]
     p := fetch(e, a, X16)
     r0 := if x[0] & IR_CONST and jit_constant_bits(e, x[0]) == 0 then ZR else fetch(e, x[0], if jit_is_float(t) then V30 else X17)
     r1 := if x[1] & IR_CONST and jit_constant_bits(e, x[1]) == 0 then ZR else fetch(e, x[1], X8)
-    size := u32(check_type_size(e.c, e.c.types.arg0[type]))
+    size := u32(check_type_size(e.c, TypeId(e.c.types.arg0[type])))
     put_load_store(&e.as, .{ .op = store_op(t, r0), .rt = r0, .rn = p })
     put_load_store(&e.as, .{ .op = .strb, .rt = r1, .rn = p, .offset = u12(size) })
     release(e, a)
@@ -2054,7 +2054,7 @@ fn move_pair(e: *Emit, d0: u5, d1: u5, a: u32, b: u32) {
     }
 }
 
-@noinline fn move_halves(e: *Emit, type: u32, d0: u5, d1: u5, a: u32, b: u32) {
+@noinline fn move_halves(e: *Emit, type: TypeId, d0: u5, d1: u5, a: u32, b: u32) {
     if !jit_is_float(e.info[type]) {
         move_pair(e, d0, d1, a, b)
         return
@@ -2063,7 +2063,7 @@ fn move_pair(e: *Emit, d0: u5, d1: u5, a: u32, b: u32) {
     move_into(e, d1, b, false)
 }
 
-fn select_open_switch(e: *Emit, i: u32, type: u32, a: u32, b: u32) {
+fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     t := e.info[type]
     sf := wide(t)
     mask: u64 = if sf then 0xFFFFFFFFFFFFFFFF else 0xFFFFFFFF
@@ -2159,7 +2159,7 @@ fn finish_switch(e: *Emit, o: *Open) {
     e.narms = o.first_arm
 }
 
-@noinline fn skip_memory_param(e: *Emit, type: u32, used: [*]u32) {
+@noinline fn skip_memory_param(e: *Emit, type: TypeId, used: [*]u32) {
     if jit_is_vector(e.info[type]) {
         used[1] += 1
         return
@@ -2179,13 +2179,13 @@ fn late_by_pointer(e: *Emit, slots: [*]IrSlot, p: u32) -> bool {
     {
         m := e.by_ref
         while m != 0 {
-            e.retyped[i32(bits.trailing_zeros(m))].type = TYPE_ID_I64
+            e.retyped[i32(bits.trailing_zeros(m))].type = .i64
             m &= m - 1
         }
     }
     for p in 32..e.fn.nparams {
         if late_by_pointer(e, slots!!, p) {
-            e.retyped[p].type = TYPE_ID_I64
+            e.retyped[p].type = .i64
         }
     }
     return e.retyped
@@ -2390,7 +2390,7 @@ fn param_address(e: *Emit, i: u32, p: u32, info: Info) {
     memory(&e.as, .ldrx, 3, d, e.slot_offsets[p], d)
 }
 
-@noinline fn return_struct(e: *Emit, type: u32, a: u32) {
+@noinline fn return_struct(e: *Emit, type: TypeId, a: u32) {
     if e.result_at != NO_VALUE {
         s := fetch(e, a, X17)
         release(e, a)
@@ -2471,7 +2471,7 @@ fn gather_bits(e: *Emit, scale: u32, r: u5, d: u5) {
 
 fn gather_top_bits(e: *Emit, i: u32, t: Info, a: u32) {
     scale := u32(t.scale)
-    d := result(e, i, e.info[if scale != 0 then i32(TYPE_ID_U8) else TYPE_ID_U16])
+    d := result(e, i, e.info[if scale != 0 then i32(TypeId.u8) else i32(TypeId.u16)])
     gather_bits(e, scale, fetch_lanes(e, a, V30), d)
 }
 
@@ -2763,7 +2763,7 @@ fn overflows_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
         b1 := u5(take_reg(e, false))
         fetch_wide(e, a, X16, X17)
         fetch_wide(e, b, b0, b1)
-        d := result(e, i, e.info[TYPE_ID_BOOL])
+        d := result(e, i, e.info[TypeId.bool])
 
         done: u32 = 0
         put_move_wide(&e.as, .{ .op = .movz, .rd = d, .imm16 = 1 })
@@ -2853,7 +2853,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
     keep_wide(e, i, t, X16, hi)
 }
 
-@noinline fn wide_int(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
+@noinline fn wide_int(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     t := e.info[type]
     sw444: switch kind {
         .add, .sub, .add_wrap, .sub_wrap => {
@@ -2916,7 +2916,7 @@ fn copy_quarters(e: *Emit, home: u32, x: u32) {
     release_quarters(e, x)
 }
 
-fn top_bits64(e: *Emit, i: u32, t: Info, type: u32, a: u32) {
+fn top_bits64(e: *Emit, i: u32, t: Info, type: TypeId, a: u32) {
     scale := u32(t.scale)
     d := result(e, i, e.info[check_top_bits_type(e.c, type)])
     constant_quarter(e, a, V30)
@@ -3007,7 +3007,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
     release_quarters(e, b)
 }
 
-@noinline fn lanes64(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32) {
+@noinline fn lanes64(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     t := e.info[type]
     switch kind {
         .top_bits => {
@@ -3102,7 +3102,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
     e.vinfo[i] = t
 }
 
-@noinline fn lanes(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32, n: *Native) {
+@noinline fn lanes(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32, n: *Native) {
     t := e.info[type]
     if is_wide(t) and kind in .add..=.truncate and !(kind in .{.and, .or, .xor, .bit_not}) {
         wide_int(e, i, kind, type, a, b)
@@ -3446,7 +3446,7 @@ fn begin_function(e: *Emit, code: [*]u32) {
     }
 }
 
-fn select_store_local(e: *Emit, type: u32, slot: u32, b: u32) {
+fn select_store_local(e: *Emit, type: TypeId, slot: u32, b: u32) {
     r: u5 = undefined
     if b & IR_CONST and jit_constant_bits(e, b) == 0 {
         r = ZR
@@ -3457,7 +3457,7 @@ fn select_store_local(e: *Emit, type: u32, slot: u32, b: u32) {
     store_typed(&e.as, e.info[type], r, e.slot_offsets[slot])
 }
 
-fn select_load_at(e: *Emit, i: u32, type: u32, a: u32) {
+fn select_load_at(e: *Emit, i: u32, type: TypeId, a: u32) {
     t := e.info[type]
     if t.memory {
         hold_struct(e, i, a)
@@ -3477,7 +3477,7 @@ fn select_load_at(e: *Emit, i: u32, type: u32, a: u32) {
     put_load_store(&e.as, .{ .op = load_op(t), .rt = d, .rn = p })
 }
 
-fn select_store_at(e: *Emit, type: u32, a: u32, b: u32) {
+fn select_store_at(e: *Emit, type: TypeId, a: u32, b: u32) {
     t := e.info[type]
     p := fetch(e, a, X16)
     r := if b & IR_CONST and jit_constant_bits(e, b) == 0 then ZR else fetch(e, b, if jit_is_float(t) then V30 else X17)
@@ -3492,14 +3492,14 @@ fn prefetch_at(e: *Emit, a: u32) {
     release(e, a)
 }
 
-fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
+fn select_return_value(e: *Emit, type: TypeId, a: u32, b: u32) {
     if e.info[type].pair {
         move_pair(e, 0, 1, a, b)
     } else if check_is_flag_optional(e.c, type) or check_is_error_pair(e.c, type) {
         move_halves(e, type, 0, 1, a, b)
     } else if e.info[type].memory {
         return_struct(e, type, a)
-    } else if type != TYPE_ID_VOID {
+    } else if type != .void {
         move_into(e, 0, a, jit_is_float(e.info[type]))
     }
 }
@@ -3693,7 +3693,7 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
     return entry
 }
 
-fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *Regs) -> u32 {
+fn place_param(e: *Emit, at: *ArgCursor, type: TypeId, regs: *Regs) -> u32 {
     info := e.info[type]
     if info.memory {
         regs.* = check_struct_regs(e.c, type)
@@ -3709,7 +3709,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *Regs) -> u32 {
         j: u32 = 1
         while j <= params[0] {
             next468: {
-                type := params[j]
+                type := TypeId(params[j])
                 info := e.info[type]
                 regs: Regs = undefined
                 from := place_param(e, in_, type, &regs)
@@ -3753,8 +3753,8 @@ fn place_param(e: *Emit, at: *ArgCursor, type: u32, regs: *Regs) -> u32 {
         j: u32 = 1
         while j <= params[0] {
             regs: Regs = undefined
-            _ = place_param(e, &in_, params[j], &regs)
-            _ = place_param(e, &out, params[j], &regs)
+            _ = place_param(e, &in_, TypeId(params[j]), &regs)
+            _ = place_param(e, &out, TypeId(params[j]), &regs)
             j += 1
         }
     }
