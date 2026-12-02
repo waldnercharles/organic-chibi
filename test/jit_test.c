@@ -6617,7 +6617,7 @@ TEST_CASE(odd_widths)
     return true;
 }
 
-static const char *const PACKED_FUNCTIONS[] = { "pk0", "pk1", "pk2", "pk3", "pk4", "pk5", "pk6" };
+static const char *const PACKED_FUNCTIONS[] = { "pk0", "pk1", "pk2", "pk3", "pk4", "pk5", "pk6", "pk7" };
 
 static const CallCase PACKED_CASES[] = {
     { "pk0", 2, 1, 12070, 0 },
@@ -6628,6 +6628,8 @@ static const CallCase PACKED_CASES[] = {
     { "pk5", 1, 6, 3149890, 0 },
     { "pk6", 3, 4, 4099, 0 },
     { "pk6", 40, 0, 0, TRAP_RANGE },
+    { "pk7", 5, 2, 608010050338818, 0 },
+    { "pk7", 2, 7, 608030046146567, 0 },
 };
 
 TEST_CASE(packed_structs)

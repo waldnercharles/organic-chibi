@@ -7327,6 +7327,11 @@ const char PACKED_STRUCTS[] =
     "    w.rd = u5(a)\n"
     "    w.imm += u12(b)\n"
     "    return int(bitcast(u32, w))\n"
+    "}\n"
+    "fn pk7(a: int, b: int) -> int {\n"
+    "    w := PkWord.{ .cond = if a > b then .gt else .lt, .imm = if a & 1 != 0 then 7 else 9, .rd = u5(b & 31) }\n"
+    "    o := PkOuter.{ .info = .{ .scale = if b > 2 then 3 else 1, .pair = true }, .high = -3 }\n"
+    "    return int(bitcast(u32, w)) + int(bitcast(u16, o)) * 10000000000\n"
     "}\n";
 
 const char WIDE_ERRORS[] =

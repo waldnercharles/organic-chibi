@@ -4717,6 +4717,16 @@ static const Case ERRORS[] = {
       "struct Mixed: u16 { a: u8, p: *int, s: Big }\n"
       "struct Ok: u8 { m: Mode, x: u6 }\n"
       "fn f(o: Ok) -> u8\n" },
+    { "struct Point { x: int, y: int }\n"
+      "struct Bad: u8 { p: Point, b: bool }\n"
+      "fn f(q: Point) -> u8 {\n"
+      "    w := Bad.{ .p = q, .b = true }\n"
+      "    return 0\n"
+      "}\n",
+      "a:2:18: a packed struct's field is a `bool`, an integer, an enum with a backing type or a packed struct, not `Point`\n"
+      "struct Point { x: int, y: int }\n"
+      "struct Bad: u8 { p: Point, b: bool }\n"
+      "fn f(q: Point) -> u8\n" },
     { "fn f(n: int, o: ?int, t: u32, b: ?bool) -> int {\n"
       "    if n {\n"
       "        return 1\n"

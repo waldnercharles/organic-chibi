@@ -3345,7 +3345,7 @@ fn check_element_of(c: *Checker, type_in: u32, depth_in: u32) -> u32 {
     } else if c.stack[m].type == OPERAND_MARKER + u32(NodeKind.anon_literal_start) {
         type = expected_at(c, m)
     }
-    if !is_struct(c, type) or array_marker(c, m) {
+    if !(is_struct(c, type) or is_packed(c, type)) or array_marker(c, m) {
         return TYPE_ID_NONE
     }
 
@@ -8224,7 +8224,7 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: u32) -> bool {
         if ok and member != NO_SLOT {
             field := c.members[member].type
             given |= 1 << (member - first)
-            v := check_convert(c, file, c.stack_tokens[k], c.stack[k], field)
+            v := if packed_width(c, field) == 0 then poison else check_convert(c, file, c.stack_tokens[k], c.stack[k], field)
             ok = v.type != TYPE_ID_NONE
             offset := c.lists[field_layout(c, decl, member)]
             if ok and is_constant(v) {
