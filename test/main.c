@@ -39,7 +39,12 @@ main(void)
 {
     const char *seconds = getenv("CHIBI_TEST_SECONDS");
     alarm(seconds ? (unsigned)strtoul(seconds, NULL, 10) : 30);
-    pu_display_quiet(true);
+    bool ci = getenv("CI") != NULL;
+    if (ci) {
+        setvbuf(stdout, NULL, _IONBF, 0);
+        pu_display_time(true);
+    }
+    pu_display_quiet(!ci);
 
     RUN_TEST_SUITE(lexer_tests);
     RUN_TEST_SUITE(parser_tests);
