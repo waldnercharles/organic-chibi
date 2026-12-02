@@ -1,265 +1,830 @@
-const COND_EQ := 0
-const COND_NE := 1
-const COND_HS := 2
-const COND_LO := 3
-const COND_MI := 4
-const COND_PL := 5
-const COND_VS := 6
-const COND_HI := 8
-const COND_LS := 9
-const COND_GE := 10
-const COND_LT := 11
-const COND_GT := 12
-const COND_LE := 13
+enum Cond: u4 {
+    eq,
+    ne,
+    hs,
+    lo,
+    mi,
+    pl,
+    vs,
+    vc,
+    hi,
+    ls,
+    ge,
+    lt,
+    gt,
+    le,
+    al,
+    nv,
+}
 
-const OP_ADD := 184549376
-const OP_ADDS := 721420288
-const OP_SUB := 1258291200
-const OP_SUBS := 1795162112
-const OP_AND := 167772160
-const OP_ORR := 704643072
-const OP_EOR := 1241513984
-const OP_ORN := 706740224
-const OP_LSLV := 448798720
-const OP_LSRV := 448799744
-const OP_ASRV := 448800768
-const OP_SDIV := 448793600
-const OP_UDIV := 448792576
-const OP_MUL := 453016576
-const OP_MADD := 452984832
-const OP_MSUB := 453017600
-const OP_SMULL := 0x9B207C00
-const OP_UMULL := 0x9BA07C00
-const OP_SMULH := 0x9B407C00
-const OP_UMULH := 0x9BC07C00
-const OP_ADD_IMM := 285212672
-const OP_ADDS_IMM := 822083584
-const OP_SUB_IMM := 1358954496
-const OP_SUBS_IMM := 1895825408
-const OP_MOVZ := 1384120320
-const OP_MOVN := 310378496
-const OP_MOVK := 1920991232
-const OP_SXTB := 318774272
-const OP_SXTH := 318782464
-const OP_SXTW := 0x93407C00
-const OP_UXTB := 1392516096
-const OP_UXTH := 1392524288
-const OP_CSET := 446629856
-const OP_CSNEG := 1518339072
-const OP_AND_IMM := 301989888
-const OP_ORR_IMM := 838860800
-const OP_EOR_IMM := 1375731712
-const OP_ANDS_IMM := 1912602624
-const OP_ASR_IMM := 318798848
-const OP_LSR_IMM := 1392540672
-const SHIFT_LSR := 4194304
-const SHIFT_ASR := 8388608
-const SHIFT_IMM12 := 4194304
-const OP_SUBS_EXT := 1797259264
-const OP_ANDS := 1778384896
-const OP_EOR_ONE := 1375731712
-const OP_B := 335544320
-const OP_B_COND := 1409286144
-const OP_CBZ := 872415232
-const OP_CBNZ := 889192448
-const OP_BLR_X16 := 0xD63F0200
-const OP_BR := 0xD61F0000
-const OP_ADR := 268435456
-const OP_LDRSW_SCALED := 0xB8A07800
-const OP_RET := 0xD65F03C0
-const OP_BRK := 0xD4200000
-const OP_NOP := 0xD503201F
-const OP_ADRP := 0x90000000
-const OP_LDR_X16_X16 := 0xF9400210
-const OP_PUSH_FRAME := 0xA9BF7BFD
-const OP_PUSH_CONTEXT_FRAME := 0xA9BE7BFD
-const OP_SAVE_CONTEXT := 0xF9000BA0
-const OP_LOAD_CONTEXT := 0xF9400BA0
-const OP_SET_FRAME := 0x910003FD
-const OP_RESET_SP := 0x910003BF
-const OP_POP_FRAME := 0xA8C17BFD
-const OP_POP_CONTEXT_FRAME := 0xA8C27BFD
-const OP_SUB_SP := 0xD10003FF
-const OP_STP_X := 0xA9000000
-const OP_STP_X_POST := 0xA8800000
-const OP_LDP_Q := 0xAD400000
-const OP_STP_Q := 0xAD000000
-const OP_LDP_Q_POST := 0xACC00000
-const OP_STP_Q_POST := 0xAC800000
-const OP_LDR_Q := 1035993088
-const OP_STR_Q := 1031798784
-const OP_STR_ZR_SP := 0xF90003FF
-const OP_LDP_X := 0xA9400000
-const OP_STP_D := 1828716544
-const OP_LDP_D := 1832910848
-const OP_STP_S := 754974720
-const OP_LDP_S := 759169024
-const OP_SUB_SP_HIGH := 0xD14003FF
-const OP_ADD_FROM_SP := 0x910003E0
-const OP_ADD_HIGH := 0x91400000
-const OP_LDRB := 960495616
-const OP_LDRSB := 968884224
-const OP_LDRH := 2034237440
-const OP_LDRSH := 2042626048
-const OP_LDRW := 0xB9400000
-const OP_LDRX := 0xF9400000
-const OP_PRFM := 0xF9800000
-const OP_STRB := 956301312
-const OP_STRH := 2030043136
-const OP_STRW := 0xB9000000
-const OP_STRX := 0xF9000000
-const OP_LDRS := 0xBD400000
-const OP_LDRD := 0xFD400000
-const OP_STRS := 0xBD000000
-const OP_STRD := 0xFD000000
-const OP_FADD := 505423872
-const OP_FSUB := 505427968
-const OP_FMUL := 505415680
-const OP_FDIV := 505419776
-const OP_FNEG := 505495552
-const OP_FMOV := 505430016
-const OP_FCMP := 505421824
-const OP_FMOV_FROM_W := 505872384
-const OP_FMOV_FROM_X := 0x9E670000
-const OP_FMOV_IMM := 505417728
-const OP_LDR_LITERAL := 469762048
-const OP_FCVT_TO_D := 505593856
-const OP_FCVT_TO_S := 509755392
-const OP_SCVTF := 505544704
-const OP_UCVTF := 505610240
-const OP_FCVTZS := 506986496
-const OP_FCVTZU := 507052032
-const OP_FMOV_TO_W := 505806848
-const OP_FMOV_TO_X := 0x9E660000
-const OP_CNT_8B := 237000704
-const OP_ADDV_8B := 238139392
-const OP_RBIT := 1522532352
-const OP_CLZ := 1522536448
-const OP_VADD := 1310753792
-const OP_VSUB := 1847624704
-const OP_VMUL := 1310759936
-const OP_VAND := 1310727168
-const OP_VORR := 1319115776
-const OP_VEOR := 1847598080
-const OP_CMEQ := 1847626752
-const OP_CMGT := 1310733312
-const OP_CMGE := 1310735360
-const OP_CMHI := 1847604224
-const OP_CMHS := 1847606272
-const OP_TBL := 1308622848
-const OP_SSHL := 1310737408
-const OP_USHL := 1847608320
-const OP_VNEG := 1847638016
-const OP_VNOT := 1847613440
-const OP_DUP := 1308625920
-const OP_UMOV_D := 1309162496
-const OP_UMOV_B := 234961920
-const OP_INS_D1 := 1310202880
-const OP_SHL_IMM := 1325421568
-const OP_SSHR_IMM := 1325401088
-const OP_USHR_IMM := 1862272000
-const OP_USRA := 1862276096
-const OP_MOVI_8 := 1325458432
-const OP_MOVI_16 := 1325433856
-const OP_MOVI_32 := 1325401088
-const OP_MOVI_64 := 1862329344
-const OP_ADC := 436207616
-const OP_ADCS := 973078528
-const OP_SBC := 1509949440
-const OP_SBCS := 2046820352
-const OP_BICS := 1780482048
-const OP_CCMP := 2051014656
-const OP_CCMP_IMM := 2051016704
-const OP_CSEL := 444596224
-const OP_CSINC := 444597248
-const OP_CSINV := 1518338048
-const OP_EXTR := 0x93C00000
-const OP_LSL_IMM := 0xD3400000
-const OP_BL := 0x94000000
-const OP_TBZ := 905969664
-const OP_TBNZ := 922746880
-const OP_LDP_X_POST := 0xA8C00000
-const OP_STP_X_PRE := 0xA9800000
-const OP_FABS := 505462784
-const OP_FCMP_ZERO := 505421832
-const OP_FCSEL := 505416704
-const SF := 0x80000000
-const DOUBLE := 4194304
+enum Shift: u2 {
+    lsl,
+    lsr,
+    asr,
+    ror,
+}
+
+enum Extend: u3 {
+    uxtb,
+    uxth,
+    uxtw,
+    uxtx,
+    sxtb,
+    sxth,
+    sxtw,
+    sxtx,
+}
+
+enum AddOp: u2 {
+    add,
+    adds,
+    sub,
+    subs,
+}
+
+enum LogicOp: u2 {
+    and,
+    orr,
+    eor,
+    ands,
+}
+
+enum BitfieldOp: u2 {
+    sbfm,
+    bfm,
+    ubfm,
+}
+
+enum MoveOp: u2 {
+    movn,
+    movz = 2,
+    movk,
+}
+
+enum Source1Op: u6 {
+    rbit,
+    clz = 4,
+}
+
+enum Source2Op: u6 {
+    udiv = 2,
+    sdiv,
+    lslv = 8,
+    lsrv,
+    asrv,
+}
+
+enum MultiplyOp: u3 {
+    madd,
+    smaddl,
+    smulh,
+    umaddl = 5,
+    umulh,
+}
+
+enum JumpOp: u4 {
+    br,
+    blr,
+    ret,
+}
+
+enum LoadStoreOp: u10 {
+    strb = 0b00_111_0_01_00,
+    ldrb = 0b00_111_0_01_01,
+    ldrsb = 0b00_111_0_01_11,
+    strq = 0b00_111_1_01_10,
+    ldrq = 0b00_111_1_01_11,
+    strh = 0b01_111_0_01_00,
+    ldrh = 0b01_111_0_01_01,
+    ldrsh = 0b01_111_0_01_11,
+    strw = 0b10_111_0_01_00,
+    ldrw = 0b10_111_0_01_01,
+    strs = 0b10_111_1_01_00,
+    ldrs = 0b10_111_1_01_01,
+    strx = 0b11_111_0_01_00,
+    ldrx = 0b11_111_0_01_01,
+    prfm = 0b11_111_0_01_10,
+    strd = 0b11_111_1_01_00,
+    ldrd = 0b11_111_1_01_01,
+}
+
+enum PairOp: u10 {
+    stp_s = 0b00_101_1_0_10_0,
+    ldp_s = 0b00_101_1_0_10_1,
+    stp_d = 0b01_101_1_0_10_0,
+    ldp_d = 0b01_101_1_0_10_1,
+    stp_x_post = 0b10_101_0_0_01_0,
+    ldp_x_post = 0b10_101_0_0_01_1,
+    stp_x = 0b10_101_0_0_10_0,
+    ldp_x = 0b10_101_0_0_10_1,
+    stp_x_pre = 0b10_101_0_0_11_0,
+    stp_q_post = 0b10_101_1_0_01_0,
+    ldp_q_post = 0b10_101_1_0_01_1,
+    stp_q = 0b10_101_1_0_10_0,
+    ldp_q = 0b10_101_1_0_10_1,
+}
+
+enum FloatUnaryOp: u6 {
+    fmov,
+    fabs,
+    fneg,
+    fsqrt,
+    to_single,
+    to_double,
+}
+
+enum FloatBinaryOp: u4 {
+    fmul,
+    fdiv,
+    fadd,
+    fsub,
+}
+
+enum FloatIntOp: u5 {
+    scvtf = 0b00_010,
+    ucvtf = 0b00_011,
+    to_int = 0b00_110,
+    from_int = 0b00_111,
+    fcvtzs = 0b11_000,
+    fcvtzu = 0b11_001,
+}
+
+enum CopyOp: u4 {
+    dup = 0b0001,
+    ins = 0b0011,
+    umov = 0b0111,
+}
+
+enum VectorOp: u5 {
+    and = 0b00011,
+    cmgt = 0b00110,
+    cmge = 0b00111,
+    sshl = 0b01000,
+    add = 0b10000,
+    cmtst = 0b10001,
+    mul = 0b10011,
+}
+
+enum VectorUnaryOp: u5 {
+    cnt = 0b00101,
+    neg = 0b01011,
+    addv = 0b11011,
+}
+
+enum VectorShiftOp: u5 {
+    shr = 0b00000,
+    sra = 0b00010,
+    shl = 0b01010,
+}
+
+struct AddReg: u32 {
+    rd: u5,
+    rn: u5,
+    amount: u6,
+    rm: u5,
+    fixed21: bool = false,
+    shift: Shift,
+    fixed24: u5 = 0b01011,
+    op: AddOp,
+    sf: bool,
+}
+
+struct AddExt: u32 {
+    rd: u5,
+    rn: u5,
+    amount: u3,
+    extend: Extend,
+    rm: u5,
+    fixed21: u8 = 0b01011_00_1,
+    op: AddOp,
+    sf: bool,
+}
+
+struct Imm12: u13 {
+    value: u12,
+    lsl12: bool,
+}
+
+struct AddImm: u32 {
+    rd: u5,
+    rn: u5,
+    imm: Imm12,
+    fixed23: u6 = 0b100010,
+    op: AddOp,
+    sf: bool,
+}
+
+struct AddCarry: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: u6 = 0,
+    rm: u5,
+    fixed21: u8 = 0b11010000,
+    op: AddOp,
+    sf: bool,
+}
+
+struct LogicReg: u32 {
+    rd: u5,
+    rn: u5,
+    amount: u6,
+    rm: u5,
+    invert: bool,
+    shift: Shift,
+    fixed24: u5 = 0b01010,
+    op: LogicOp,
+    sf: bool,
+}
+
+struct Bitmask: u13 {
+    imms: u6,
+    immr: u6,
+    n: bool,
+}
+
+struct LogicImm: u32 {
+    rd: u5,
+    rn: u5,
+    mask: Bitmask,
+    fixed23: u6 = 0b100100,
+    op: LogicOp,
+    sf: bool,
+}
+
+struct Bitfield: u32 {
+    rd: u5,
+    rn: u5,
+    imms: u6,
+    immr: u6,
+    n: bool,
+    fixed23: u6 = 0b100110,
+    op: BitfieldOp,
+    sf: bool,
+}
+
+struct Extract: u32 {
+    rd: u5,
+    rn: u5,
+    lsb: u6,
+    rm: u5,
+    fixed21: bool = false,
+    n: bool,
+    fixed23: u8 = 0b00_100111,
+    sf: bool,
+}
+
+struct MoveWide: u32 {
+    rd: u5,
+    imm16: u16,
+    hw: u2,
+    fixed23: u6 = 0b100101,
+    op: MoveOp,
+    sf: bool,
+}
+
+struct PcRel: u32 {
+    rd: u5,
+    high: i19,
+    fixed24: u5 = 0b10000,
+    low: u2,
+    page: bool,
+}
+
+struct Source1: u32 {
+    rd: u5,
+    rn: u5,
+    op: Source1Op,
+    fixed16: u15 = 0b10_11010110_00000,
+    sf: bool,
+}
+
+struct Source2: u32 {
+    rd: u5,
+    rn: u5,
+    op: Source2Op,
+    rm: u5,
+    fixed21: u10 = 0b00_11010110,
+    sf: bool,
+}
+
+struct Multiply: u32 {
+    rd: u5,
+    rn: u5,
+    ra: u5,
+    sub: bool,
+    rm: u5,
+    op: MultiplyOp,
+    fixed24: u7 = 0b00_11011,
+    sf: bool,
+}
+
+struct Select: u32 {
+    rd: u5,
+    rn: u5,
+    increment: bool,
+    fixed11: bool = false,
+    cond: Cond,
+    rm: u5,
+    fixed21: u9 = 0b0_11010100,
+    invert: bool,
+    sf: bool,
+}
+
+struct CompareIf: u32 {
+    nzcv: u4,
+    fixed4: bool = false,
+    rn: u5,
+    fixed10: bool = false,
+    immediate: bool,
+    cond: Cond,
+    rm: u5,
+    fixed21: u10 = 0b11_11010010,
+    sf: bool,
+}
+
+struct BranchAlways: u32 {
+    offset: i26,
+    fixed26: u5 = 0b00101,
+    link: bool,
+}
+
+struct BranchIf: u32 {
+    cond: Cond,
+    fixed4: bool = false,
+    offset: i19,
+    fixed24: u8 = 0b01010100,
+}
+
+struct BranchZero: u32 {
+    rt: u5,
+    offset: i19,
+    nonzero: bool,
+    fixed25: u6 = 0b011010,
+    sf: bool,
+}
+
+struct BranchBit: u32 {
+    rt: u5,
+    offset: i14,
+    bit: u5,
+    nonzero: bool,
+    fixed25: u6 = 0b011011,
+    high: bool,
+}
+
+struct Jump: u32 {
+    fixed0: u5 = 0,
+    rn: u5,
+    fixed10: u11 = 0b11111_000000,
+    op: JumpOp,
+    fixed25: u7 = 0b1101011,
+}
+
+struct Breakpoint: u32 {
+    fixed0: u5 = 0,
+    imm16: u16,
+    fixed21: u11 = 0b11010100_001,
+}
+
+struct LoadStore: u32 {
+    rt: u5,
+    rn: u5,
+    offset: u12,
+    op: LoadStoreOp,
+}
+
+struct LoadIndexed: u32 {
+    rt: u5,
+    rn: u5,
+    fixed10: u2 = 0b10,
+    scaled: bool,
+    extend: Extend,
+    rm: u5,
+    fixed21: u11 = 0b10_111_0_00_10_1,
+}
+
+struct LoadStorePair: u32 {
+    rt: u5,
+    rn: u5,
+    rt2: u5,
+    offset: i7,
+    op: PairOp,
+}
+
+struct LoadLiteral: u32 {
+    rt: u5,
+    offset: i19,
+    fixed24: u6 = 0b011100,
+    double: bool,
+    fixed31: bool = false,
+}
+
+struct FloatUnary: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: u5 = 0b10000,
+    op: FloatUnaryOp,
+    fixed21: bool = true,
+    double: bool,
+    fixed23: u9 = 0b00011110_0,
+}
+
+struct FloatBinary: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: u2 = 0b10,
+    op: FloatBinaryOp,
+    rm: u5,
+    fixed21: bool = true,
+    double: bool,
+    fixed23: u9 = 0b00011110_0,
+}
+
+struct FloatCompare: u32 {
+    fixed0: u3 = 0,
+    zero: bool,
+    fixed4: bool = false,
+    rn: u5,
+    fixed10: u6 = 0b001000,
+    rm: u5,
+    fixed21: bool = true,
+    double: bool,
+    fixed23: u9 = 0b00011110_0,
+}
+
+struct FloatSelect: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: u2 = 0b11,
+    cond: Cond,
+    rm: u5,
+    fixed21: bool = true,
+    double: bool,
+    fixed23: u9 = 0b00011110_0,
+}
+
+struct FloatImm: u32 {
+    rd: u5,
+    fixed5: u8 = 0b100_00000,
+    imm8: u8,
+    fixed21: bool = true,
+    double: bool,
+    fixed23: u9 = 0b00011110_0,
+}
+
+struct FloatInt: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: u6 = 0,
+    op: FloatIntOp,
+    fixed21: bool = true,
+    double: bool,
+    fixed23: u8 = 0b0_0_11110_0,
+    sf: bool,
+}
+
+struct VectorBinary: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: bool = true,
+    op: VectorOp,
+    rm: u5,
+    fixed21: bool = true,
+    size: u2,
+    fixed24: u5 = 0b01110,
+    u: bool,
+    q: bool,
+    fixed31: bool = false,
+}
+
+struct VectorUnary: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: u2 = 0b10,
+    op: VectorUnaryOp,
+    fixed17: u3 = 0,
+    across: bool,
+    fixed21: bool = true,
+    size: u2,
+    fixed24: u5 = 0b01110,
+    u: bool,
+    q: bool,
+    fixed31: bool = false,
+}
+
+struct Copy: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: bool = true,
+    op: CopyOp,
+    fixed15: bool = false,
+    lane: u5,
+    fixed21: u9 = 0b0_01110_000,
+    q: bool,
+    fixed31: bool = false,
+}
+
+struct VectorShift: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: bool = true,
+    op: VectorShiftOp,
+    shift: u7,
+    fixed23: u6 = 0b011110,
+    u: bool,
+    q: bool,
+    fixed31: bool = false,
+}
+
+struct VectorImm: u32 {
+    rd: u5,
+    low: u5,
+    fixed10: u2 = 0b01,
+    mode: u4,
+    high: u3,
+    fixed19: u10 = 0b0111100000,
+    op: bool,
+    q: bool,
+    fixed31: bool = false,
+}
+
+struct Table: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: u6 = 0,
+    rm: u5,
+    fixed21: u9 = 0b0_01110_000,
+    q: bool,
+    fixed31: bool = false,
+}
+
+const NOP := 0xD503201F
+
+const BITMASK_ONE := Bitmask.{}
+
+const PUSH_FRAME := LoadStorePair.{ .op = .stp_x_pre, .rt = X29, .rn = SP, .rt2 = X30, .offset = -2 }
+
+const PUSH_CONTEXT_FRAME := LoadStorePair.{ .op = .stp_x_pre, .rt = X29, .rn = SP, .rt2 = X30, .offset = -4 }
+
+const POP_FRAME := LoadStorePair.{ .op = .ldp_x_post, .rt = X29, .rn = SP, .rt2 = X30, .offset = 2 }
+
+const POP_CONTEXT_FRAME := LoadStorePair.{ .op = .ldp_x_post, .rt = X29, .rn = SP, .rt2 = X30, .offset = 4 }
+
+const SET_FRAME := AddImm.{ .op = .add, .sf = true, .rd = X29, .rn = SP }
+
+const RESET_SP := AddImm.{ .op = .add, .sf = true, .rd = SP, .rn = X29 }
+
+const RET := Jump.{ .op = .ret, .rn = X30 }
+
+struct Offset19: u32 {
+    low: u5,
+    offset: i19,
+    high: u8,
+}
+
+struct RdRn: u32 {
+    rd: u5,
+    rn: u5,
+    rest: u22,
+}
 
 fn put(as: *Assembler, word: u32) {
     as.at[0] = word
     as.at = as.at + 1
 }
 
-fn width(info: Info) -> u32 {
-    return if info.scale == 3 then SF else 0
+fn put_add_reg(as: *Assembler, w: AddReg) {
+    put(as, bitcast(u32, w))
 }
 
-fn precision(info: Info) -> u32 {
-    return if info.scale == 3 then DOUBLE else 0
+fn put_add_ext(as: *Assembler, w: AddExt) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_add_imm(as: *Assembler, w: AddImm) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_add_carry(as: *Assembler, w: AddCarry) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_logic_reg(as: *Assembler, w: LogicReg) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_logic_imm(as: *Assembler, w: LogicImm) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_bitfield(as: *Assembler, w: Bitfield) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_extract(as: *Assembler, w: Extract) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_move_wide(as: *Assembler, w: MoveWide) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_pc_rel(as: *Assembler, w: PcRel) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_source1(as: *Assembler, w: Source1) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_source2(as: *Assembler, w: Source2) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_multiply(as: *Assembler, w: Multiply) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_select(as: *Assembler, w: Select) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_compare_if(as: *Assembler, w: CompareIf) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_branch_always(as: *Assembler, w: BranchAlways) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_branch_if(as: *Assembler, w: BranchIf) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_branch_zero(as: *Assembler, w: BranchZero) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_branch_bit(as: *Assembler, w: BranchBit) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_jump(as: *Assembler, w: Jump) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_breakpoint(as: *Assembler, w: Breakpoint) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_load_store(as: *Assembler, w: LoadStore) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_load_indexed(as: *Assembler, w: LoadIndexed) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_load_store_pair(as: *Assembler, w: LoadStorePair) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_load_literal(as: *Assembler, w: LoadLiteral) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_float_unary(as: *Assembler, w: FloatUnary) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_float_binary(as: *Assembler, w: FloatBinary) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_float_compare(as: *Assembler, w: FloatCompare) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_float_select(as: *Assembler, w: FloatSelect) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_float_imm(as: *Assembler, w: FloatImm) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_float_int(as: *Assembler, w: FloatInt) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_vector_binary(as: *Assembler, w: VectorBinary) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_vector_unary(as: *Assembler, w: VectorUnary) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_copy(as: *Assembler, w: Copy) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_vector_shift(as: *Assembler, w: VectorShift) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_vector_imm(as: *Assembler, w: VectorImm) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_table(as: *Assembler, w: Table) {
+    put(as, bitcast(u32, w))
+}
+
+fn put_rd_rn(as: *Assembler, word: u32, d: u5, n: u5) {
+    w := bitcast(RdRn, word)
+    w.rd = d
+    w.rn = n
+    put(as, bitcast(u32, w))
+}
+
+fn wide(info: Info) -> bool {
+    return info.scale == 3
+}
+
+fn invert(cond: Cond) -> Cond {
+    return Cond(u4(cond) ^ 1)
+}
+
+fn cset(as: *Assembler, d: u5, cond: Cond) {
+    put_select(as, .{ .increment = true, .rd = d, .rn = ZR, .rm = ZR, .cond = invert(cond) })
 }
 
 fn patch_one(as: *Assembler, at: u32, target: u32) {
     delta := bitcast(i32, target) - bitcast(i32, at)
-    word := as.code[at]
-    if word & 2080374784 == OP_B {
-        as.code[at] = word | bitcast(u32, delta) & 0x3FFFFFF
-    } else {
-        if delta < -(1 << 18) or delta >= 1 << 18 {
-            as.error = "a function is too large for a conditional branch"
-        }
-        as.code[at] = word | (bitcast(u32, delta) & 0x7FFFF) << 5
+    branch := bitcast(BranchAlways, as.code[at])
+    if branch.fixed26 == 0b00101 {
+        branch.offset = i26(delta)
+        as.code[at] = bitcast(u32, branch)
+        return
     }
+
+    if delta < -(1 << 18) or delta >= 1 << 18 {
+        as.error = "a function is too large for a conditional branch"
+        return
+    }
+    w := bitcast(Offset19, as.code[at])
+    w.offset = i19(delta)
+    as.code[at] = bitcast(u32, w)
 }
 
-fn mov_imm(as: *Assembler, reg: u32, value_in: u64, sf: u32) {
+fn mov_imm(as: *Assembler, reg: u5, value_in: u64, sf: bool) {
     value := value_in
-    halves: u32 = if sf != 0 then 4 else 2
-    if sf == 0 {
+    halves: u32 = if sf then 4 else 2
+    if !sf {
         value &= 0xFFFFFFFF
     }
     zeros: u32 = 0
     ones: u32 = 0
     for i in 0..halves {
-        h := u32(value >> 16 * i & 65535)
+        h := u16(value >> 16 * i & 65535)
         zeros += u32(h == 0)
         ones += u32(h == 65535)
     }
 
     inverted := ones > zeros
-    fill: u32 = if inverted then 65535 else 0
+    fill: u16 = if inverted then 65535 else 0
     first := true
     for i in 0..halves {
-        h := u32(value >> 16 * i & 65535)
+        h := u16(value >> 16 * i & 65535)
         if h == fill {
             continue
         }
         if first {
-            imm := if inverted then ~h & 65535 else h
-            put(as, (if inverted then u32(OP_MOVN) else OP_MOVZ) | sf | i << 21 | imm << 5 | reg)
+            put_move_wide(as, .{ .op = if inverted then .movn else .movz, .sf = sf, .rd = reg, .imm16 = if inverted then ~h else h, .hw = u2(i) })
             first = false
         } else {
-            put(as, OP_MOVK | sf | i << 21 | h << 5 | reg)
+            put_move_wide(as, .{ .op = .movk, .sf = sf, .rd = reg, .imm16 = h, .hw = u2(i) })
         }
     }
     if first {
-        put(as, (if inverted then u32(OP_MOVN) else OP_MOVZ) | sf | reg)
+        put_move_wide(as, .{ .op = if inverted then .movn else .movz, .sf = sf, .rd = reg })
     }
 }
 
-fn mov(as: *Assembler, sf: u32, d: u32, m: u32) {
+fn mov(as: *Assembler, sf: bool, d: u5, m: u5) {
     if d != m {
-        put(as, OP_ORR | sf | m << 16 | ZR << 5 | d)
+        put_logic_reg(as, .{ .op = .orr, .sf = sf, .rd = d, .rn = ZR, .rm = m })
     }
 }
 
-fn fmov(as: *Assembler, d: u32, n: u32) {
+fn fmov(as: *Assembler, d: u5, n: u5) {
     if d != n {
-        put(as, OP_FMOV | DOUBLE | n << 5 | d)
+        put_float_unary(as, .{ .op = .fmov, .double = true, .rd = d, .rn = n })
     }
 }
 
-@noinline fn load_literal(as: *Assembler, reg: u32, bits: u64, dbl: bool) {
+@noinline fn load_literal(as: *Assembler, reg: u5, bits: u64, dbl: bool) {
     slot: u32 = if dbl then WIDE_LITERAL else 0
     n := if as.nliterals < LITERAL_SEARCH then as.nliterals else LITERAL_SEARCH
     k: u32 = 0
@@ -279,183 +844,183 @@ fn fmov(as: *Assembler, d: u32, n: u32) {
         as.nliterals = k + 1
     }
     add_fixup(as, &as.literals[k].fixups)
-    put(as, OP_LDR_LITERAL | u32(dbl) << 30 | reg)
+    put_load_literal(as, .{ .double = dbl, .rt = reg })
 }
 
-fn float_imm(as: *Assembler, reg: u32, bits: u64, is_double: bool) {
+fn float_imm(as: *Assembler, reg: u5, bits: u64, is_double: bool) {
     if bits == 0 {
-        put(as, (if is_double then u32(OP_FMOV_FROM_X) else OP_FMOV_FROM_W) | ZR << 5 | reg)
+        put_float_int(as, .{ .op = .from_int, .sf = is_double, .double = is_double, .rd = reg, .rn = ZR })
         return
     }
     low := if is_double then bits & 0xFFFFFFFFFFFF != 0 else bits & 0x7FFFF != 0
     high := if is_double then u32(bits >> 54 & 511) else u32(bits >> 25 & 63)
     ones: u32 = if is_double then 255 else 31
     if !low and (high == ones or high == ones + 1) {
-        imm8 := u32(if is_double then bits >> 56 & 128 | bits >> 48 & 127 else bits >> 24 & 128 | bits >> 19 & 127)
-        put(as, OP_FMOV_IMM | u32(is_double) << 22 | imm8 << 13 | reg)
+        imm8 := u8(if is_double then bits >> 56 & 128 | bits >> 48 & 127 else bits >> 24 & 128 | bits >> 19 & 127)
+        put_float_imm(as, .{ .double = is_double, .rd = reg, .imm8 = imm8 })
         return
     }
     load_literal(as, reg, bits, is_double)
 }
 
-fn adrp(as: *Assembler, d: u32, to: u64) {
+fn adrp(as: *Assembler, d: u5, to: u64) {
     pc := bitcast(u64, as.code + here(as))
     pages := bitcast(int, (to & ~u64(4095)) -% (pc & ~u64(4095))) >> 12
-    put(as, OP_ADRP | u32(bitcast(u64, pages) & 3) << 29 | u32(bitcast(u64, pages) >> 2 & 0x7FFFF) << 5 | d)
+    put_pc_rel(as, .{ .page = true, .rd = d, .low = u2(pages & 3), .high = i19(pages >> 2) })
 }
 
-fn sp_address(as: *Assembler, d: u32, offset: u32) {
+fn sp_address(as: *Assembler, d: u5, offset: u32) {
     if offset >= 1 << 24 {
         as.error = "a function's frame is larger than 16 MB"
         return
     }
-    put(as, OP_ADD_FROM_SP | (offset & 4095) << 10 | d)
+    put_add_imm(as, .{ .op = .add, .sf = true, .rd = d, .rn = SP, .imm = Imm12.{ .value = u12(offset & 4095) } })
     if offset >> 12 != 0 {
-        put(as, OP_ADD_HIGH | offset >> 12 << 10 | d << 5 | d)
+        put_add_imm(as, .{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = Imm12.{ .value = u12(offset >> 12), .lsl12 = true } })
     }
 }
 
-fn memory(as: *Assembler, op: u32, scale: u32, rt: u32, offset: u32, address: u32) {
-    if !(offset & ((u32(1) << scale) - 1)) and offset >> scale < 4096 {
-        put(as, op | offset >> scale << 10 | SP << 5 | rt)
+fn memory(as: *Assembler, op: LoadStoreOp, scale: u32, rt: u5, offset: u32, address: u5) {
+    if !(offset & ((1 << scale) - 1)) and offset >> scale < 4096 {
+        put_load_store(as, .{ .op = op, .rt = rt, .rn = SP, .offset = u12(offset >> scale) })
         return
     }
     sp_address(as, address, offset)
-    put(as, op | address << 5 | rt)
+    put_load_store(as, .{ .op = op, .rt = rt, .rn = address })
 }
 
-fn load_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
+fn load_typed(as: *Assembler, t: Info, rt: u5, offset: u32) {
     if jit_is_float(t) {
         d := bits_of(t) == 64
-        memory(as, if d then OP_LDRD else OP_LDRS, if d then 3 else 2, rt, offset, X8)
+        memory(as, if d then .ldrd else .ldrs, if d then 3 else 2, rt, offset, X8)
         return
     }
     s := is_signed(t)
     switch bits_of(t) {
         8 => {
-            memory(as, if s then OP_LDRSB else OP_LDRB, 0, rt, offset, rt)
+            memory(as, if s then .ldrsb else .ldrb, 0, rt, offset, rt)
         }
         16 => {
-            memory(as, if s then OP_LDRSH else OP_LDRH, 1, rt, offset, rt)
+            memory(as, if s then .ldrsh else .ldrh, 1, rt, offset, rt)
         }
         32 => {
-            memory(as, OP_LDRW, 2, rt, offset, rt)
+            memory(as, .ldrw, 2, rt, offset, rt)
         }
         _ => {
-            memory(as, OP_LDRX, 3, rt, offset, rt)
+            memory(as, .ldrx, 3, rt, offset, rt)
         }
     }
 }
 
-fn store_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
+fn store_typed(as: *Assembler, t: Info, rt: u5, offset: u32) {
     if jit_is_float(t) and rt != ZR {
         d := bits_of(t) == 64
-        memory(as, if d then OP_STRD else OP_STRS, if d then 3 else 2, rt, offset, X8)
+        memory(as, if d then .strd else .strs, if d then 3 else 2, rt, offset, X8)
         return
     }
     switch bits_of(t) {
         8 => {
-            memory(as, OP_STRB, 0, rt, offset, X8)
+            memory(as, .strb, 0, rt, offset, X8)
         }
         16 => {
-            memory(as, OP_STRH, 1, rt, offset, X8)
+            memory(as, .strh, 1, rt, offset, X8)
         }
         32 => {
-            memory(as, OP_STRW, 2, rt, offset, X8)
+            memory(as, .strw, 2, rt, offset, X8)
         }
         _ => {
-            memory(as, OP_STRX, 3, rt, offset, X8)
+            memory(as, .strx, 3, rt, offset, X8)
         }
     }
 }
 
-fn load_op(t: Info) -> u32 {
+fn load_op(t: Info) -> LoadStoreOp {
     if jit_is_float(t) {
-        return if bits_of(t) == 64 then OP_LDRD else OP_LDRS
+        return if bits_of(t) == 64 then .ldrd else .ldrs
     }
     s := is_signed(t)
     switch bits_of(t) {
         8 => {
-            return if s then OP_LDRSB else OP_LDRB
+            return if s then .ldrsb else .ldrb
         }
         16 => {
-            return if s then OP_LDRSH else OP_LDRH
+            return if s then .ldrsh else .ldrh
         }
         32 => {
-            return OP_LDRW
+            return .ldrw
         }
         _ => {
-            return OP_LDRX
+            return .ldrx
         }
     }
 }
 
-fn store_op(t: Info, rt: u32) -> u32 {
+fn store_op(t: Info, rt: u5) -> LoadStoreOp {
     if jit_is_float(t) and rt != ZR {
-        return if bits_of(t) == 64 then OP_STRD else OP_STRS
+        return if bits_of(t) == 64 then .strd else .strs
     }
     switch bits_of(t) {
         8 => {
-            return OP_STRB
+            return .strb
         }
         16 => {
-            return OP_STRH
+            return .strh
         }
         32 => {
-            return OP_STRW
+            return .strw
         }
         _ => {
-            return OP_STRX
+            return .strx
         }
     }
 }
 
 fn store_spill(as: *Assembler, h: u32, offset: u32) {
-    memory(as, if h >= 32 then OP_STRD else OP_STRX, 3, h & 31, offset, X8)
+    memory(as, if h >= 32 then .strd else .strx, 3, u5(h & 31), offset, X8)
 }
 
-fn load_spill(as: *Assembler, reg: u32, offset: u32, fl: bool) {
-    memory(as, if fl then OP_LDRD else OP_LDRX, 3, reg, offset, if fl then X8 else reg)
+fn load_spill(as: *Assembler, reg: u5, offset: u32, fl: bool) {
+    memory(as, if fl then .ldrd else .ldrx, 3, reg, offset, if fl then X8 else reg)
 }
 
-fn load_immediate(as: *Assembler, reg: u32, bits: u64, info: Info) {
+fn load_immediate(as: *Assembler, reg: u5, bits: u64, info: Info) {
     if jit_is_float(info) {
         float_imm(as, reg, bits, bits_of(info) == 64)
     } else {
-        mov_imm(as, reg, bits, width(info))
+        mov_imm(as, reg, bits, wide(info))
     }
 }
 
-fn move_reg(as: *Assembler, d: u32, m: u32, fl: bool) {
+fn move_reg(as: *Assembler, d: u5, m: u5, fl: bool) {
     if fl {
         fmov(as, d, m)
     } else {
-        mov(as, SF, d, m)
+        mov(as, true, d, m)
     }
 }
 
 fn jump_later(as: *Assembler, list: *u32) {
     add_fixup(as, list)
-    put(as, OP_B)
+    put_branch_always(as, .{})
 }
 
 fn jump_back(as: *Assembler, start: u32) {
-    put(as, OP_B | (start -% here(as)) & 0x3FFFFFF)
+    put_branch_always(as, .{ .offset = i26(bitcast(i32, start -% here(as))) })
 }
 
-fn skip_if_zero(as: *Assembler, list: *u32, reg: u32) {
+fn skip_if_zero(as: *Assembler, list: *u32, reg: u5) {
     add_fixup(as, list)
-    put(as, OP_CBZ | reg)
+    put_branch_zero(as, .{ .rt = reg })
 }
 
 fn skip_unless_flags(as: *Assembler, list: *u32, cond: u8) {
     add_fixup(as, list)
-    put(as, OP_B_COND | bitcast(u32, i32(cond) ^ 1))
+    put_branch_if(as, .{ .cond = invert(Cond(cond)) })
 }
 
 fn align_loop(as: *Assembler) {
-    put(as, OP_NOP)
+    put(as, NOP)
     while bitcast(u64, as.at) & 15 {
-        put(as, OP_NOP)
+        put(as, NOP)
     }
 }

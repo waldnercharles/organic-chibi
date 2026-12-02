@@ -3,6 +3,7 @@ const X16 := 16
 const X17 := 17
 const SCRATCH := 16
 const X29 := 29
+const X30 := 30
 const ZR := 31
 const SP := 31
 const V29 := 29

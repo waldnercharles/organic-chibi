@@ -570,14 +570,14 @@ fn spill_all(e: *Emit) {
     return reg
 }
 
-fn alloc(e: *Emit, v: u32, info: Info) -> u32 {
+fn alloc(e: *Emit, v: u32, info: Info) -> u5 {
     fl := jit_is_float(info)
     reg := take_reg(e, fl)
     h := (if fl then u32(32) else 0) + reg
     e.holders[h] = v
     e.regs[v] = u8(h & 255)
     e.vinfo[v] = info
-    return reg
+    return u5(reg)
 }
 
 fn add_alias(e: *Emit, v: u32, h: u32, info: Info) {
@@ -605,7 +605,7 @@ fn aliased(e: *Emit, h: u32) -> bool {
     return false
 }
 
-@noinline fn late_arg(e: *Emit, args: [*]u32, v: u32, info: Info, ints: u32) -> u32 {
+@noinline fn late_arg(e: *Emit, args: [*]u32, v: u32, info: Info, ints: u32) -> u5 {
     fl := jit_is_float(info)
     same := if fl then 0 else ints
     {
@@ -613,7 +613,7 @@ fn aliased(e: *Emit, h: u32) -> bool {
         while j <= args[0] and same < 8 {
             if args[j] == v {
                 add_alias(e, v, (if fl then u32(32) else 0) + same, info)
-                return same
+                return u5(same)
             }
             t := operand_info(e, args[j])
             if jit_is_vector(t) {
@@ -630,7 +630,7 @@ fn aliased(e: *Emit, h: u32) -> bool {
     return alloc(e, v, info)
 }
 
-fn result(e: *Emit, v: u32, info: Info) -> u32 {
+fn result(e: *Emit, v: u32, info: Info) -> u5 {
     if v + 1 < e.fn.count {
         at := e.fn.first + v + 1
         kind := e.ir.kinds[at]
@@ -638,7 +638,7 @@ fn result(e: *Emit, v: u32, info: Info) -> u32 {
             h := e.slot_regs[e.ir.as[at]]
             if h != NO_REG and !aliased(e, u32(h)) {
                 add_alias(e, v, u32(h), info)
-                return bitcast(u32, i32(h) & 31)
+                return u5(h & 31)
             }
         } else if ALIAS_ARGUMENTS != 0 and kind == .ret and e.ir.as[at] == v and e.ir.types[at] != TYPE_ID_VOID {
             add_alias(e, v, if jit_is_float(info) then 32 else 0, info)
@@ -653,7 +653,7 @@ fn result(e: *Emit, v: u32, info: Info) -> u32 {
                 while j <= args[0] and same < 8 {
                     if args[j] == v {
                         add_alias(e, v, (if fl then u32(32) else 0) + same, info)
-                        return same
+                        return u5(same)
                     }
                     t := operand_info(e, args[j])
                     if t.memory {
@@ -668,20 +668,20 @@ fn result(e: *Emit, v: u32, info: Info) -> u32 {
     return alloc(e, v, info)
 }
 
-fn fetch(e: *Emit, x: u32, scratch: u32) -> u32 {
+fn fetch(e: *Emit, x: u32, scratch: u5) -> u5 {
     if x & IR_CONST {
         load_immediate(&e.as, scratch, jit_constant_bits(e, x), operand_info(e, x))
         return scratch
     }
     h := e.regs[x]
     if h != NO_REG {
-        return bitcast(u32, i32(h) & 31)
+        return u5(h & 31)
     }
     load_spill(&e.as, scratch, e.spills[x], jit_is_float(e.vinfo[x]))
     return scratch
 }
 
-fn take_over(e: *Emit, from: u32, v: u32, info: Info) -> u32 {
+fn take_over(e: *Emit, from: u32, v: u32, info: Info) -> u5 {
     h := e.regs[from]
     e.regs[from] = NO_REG
     e.regs[v] = h
@@ -690,10 +690,10 @@ fn take_over(e: *Emit, from: u32, v: u32, info: Info) -> u32 {
         k := e.alias_at[from]
         e.aliases[k] = v
         e.alias_at[v] = k
-        return (u32(h) - ALIAS) & 31
+        return u5((h - ALIAS) & 31)
     }
     e.holders[h] = v
-    return u32(h) & 31
+    return u5(h & 31)
 }
 
 fn release(e: *Emit, x: u32) {
@@ -721,7 +721,7 @@ fn release(e: *Emit, x: u32) {
     callee := if fl then &e.free_callee_float else &e.free_callee_int
     while used != 0 {
         next395: {
-            reg := u32(bits.trailing_zeros(used))
+            reg := u5(bits.trailing_zeros(used))
             v := e.holders[base + reg]
             if v == NO_VALUE {
                 break next395
@@ -730,7 +730,7 @@ fn release(e: *Emit, x: u32) {
                 spill_reg(e, base + reg)
                 break next395
             }
-            to := u32(bits.trailing_zeros(callee.*))
+            to := u5(bits.trailing_zeros(callee.*))
             callee.* &= callee.* - 1
             (if fl then &e.saved_float else &e.saved_int).* |= 1 << to
             move_reg(&e.as, to, reg, fl)
@@ -747,7 +747,7 @@ fn jit_materialize(e: *Emit, k: u32) {
     h := u32(e.regs[v]) - ALIAS
     drop_alias(e, k)
     r := alloc(e, v, e.vinfo[v])
-    move_reg(&e.as, r, h & 31, h >= 32)
+    move_reg(&e.as, r, u5(h & 31), h >= 32)
 }
 
 fn find_open(e: *Emit, target: u32) -> ?*Open {
@@ -1092,7 +1092,7 @@ fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
             (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
         }
     }
-    move_into(e, u32(o.result), v, fl)
+    move_into(e, u5(o.result), v, fl)
 }
 
 @noinline fn hand_over_pair(e: *Emit, o: *Open, type: u32, a: u32, b: u32) {
@@ -1100,13 +1100,13 @@ fn hand_over(e: *Emit, o: *Open, type: u32, v: u32) {
     o.result = result_reg(e, a, fl)
     o.result2 = result_reg(e, b, false)
     assert(fl or i32(o.result) != i32(o.result2))
-    move_halves(e, type, u32(o.result), u32(o.result2), a, b)
+    move_halves(e, type, u5(o.result), u5(o.result2), a, b)
     (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
     e.free_int |= 1 << i32(o.result2)
 }
 
 @noinline fn jit_end_pair(e: *Emit, o: *Open, i: u32, type: u32, a: u32, b: u32) {
-    move_halves(e, type, u32(o.result), u32(o.result2), a, b)
+    move_halves(e, type, u5(o.result), u5(o.result2), a, b)
 
     r := u32(o.result2)
     assert(e.free_int & 1 << r != 0)
@@ -1128,7 +1128,7 @@ fn store_pinned(e: *Emit, h: u8, type: u32, b: u32) {
         }
     }
     fl := h >= 32
-    r := u32(h) & 31
+    r := u5(h & 31)
     t := e.info[type]
     if b & IR_CONST {
         load_immediate(&e.as, r, jit_constant_bits(e, b), t)
@@ -1501,7 +1501,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                             if o.kind == .if and jit_is_pair(e, type) {
                                 jit_end_pair(e, &o, i, type, a, b)
                             } else if o.kind == .if {
-                                move_into(e, u32(o.result), a, fl)
+                                move_into(e, u5(o.result), a, fl)
                             } else if o.result == NO_REG {
                                 o.result = u8(take_reg(e, fl) & 255)
                                 (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)

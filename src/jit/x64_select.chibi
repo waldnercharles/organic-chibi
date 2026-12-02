@@ -619,7 +619,7 @@ fn wide_home(e: *Emit, x: u32) -> u32 {
     return home
 }
 
-fn wide_count(e: *Emit, b: u32, bits: u32, scratch: u32) -> u32 {
+fn wide_count(e: *Emit, b: u32, bits: u32, scratch: u5) -> u32 {
     info := operand_info(e, b)
     r := scratch
     if info.unsupported {
@@ -1492,7 +1492,7 @@ fn keep_or_copy(e: *Emit, i: u32, type: u32, a: u32, ra: u32) {
     }
 }
 
-fn fetch_index(e: *Emit, x: u32, scratch: u32) -> u32 {
+fn fetch_index(e: *Emit, x: u32, scratch: u5) -> u32 {
     t := operand_info(e, x)
     r := fetch(e, x, scratch)
     if bits_of(t) < 64 and is_signed(t) {
@@ -2976,8 +2976,8 @@ fn select_return_value(e: *Emit, type: u32, a: u32, b: u32) {
     move_into(e, if fl then 0 else RAX, a, fl)
 }
 
-fn take_xmm(e: *Emit) -> u32 {
-    return take_reg(e, true)
+fn take_xmm(e: *Emit) -> u5 {
+    return u5(take_reg(e, true))
 }
 
 fn give_xmm(e: *Emit, r: u32) {
