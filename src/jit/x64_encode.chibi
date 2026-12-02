@@ -151,11 +151,11 @@ fn width(info: u8) -> u32 {
 }
 
 fn fits8(v: int) -> bool {
-    return v >= -128 and v < 128
+    return v in -128..128
 }
 
 fn fits32(v: int) -> bool {
-    return v >= -0x7FFFFFFF - 1 and v <= 0x7FFFFFFF
+    return v in -0x7FFFFFFF - 1..=0x7FFFFFFF
 }
 
 fn rex(w: u32, reg: u32, base: u32, force: bool) -> u32 {
@@ -191,7 +191,7 @@ fn put_imm(at: [*]u8, imm_in: u32, bytes: u32) -> [*]u8 {
 }
 
 fn byte_reg(reg: u32) -> bool {
-    return reg >= 4 and reg < 8
+    return reg in 4..8
 }
 
 fn put_rr(at: [*]u8, prefix: u32, op: u32, w: u32, reg: u32, rm: u32, force: bool) -> [*]u8 {

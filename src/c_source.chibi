@@ -161,7 +161,7 @@ fn wide_name(c: *Checker, type: u32) -> string {
 
 fn is_address(c: *Checker, type: u32) -> bool {
     kind := c.types.kinds[type]
-    return kind == TYPE_POINTER or kind == TYPE_MANY or kind == TYPE_SLICE or kind == TYPE_STRUCT or kind == TYPE_ARRAY or kind == TYPE_FN or kind == TYPE_OPTIONAL and c.types.arg1[type] != 0
+    return kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_STRUCT, TYPE_ARRAY, TYPE_FN} or kind == TYPE_OPTIONAL and c.types.arg1[type] != 0
 }
 
 fn value_name(c: *Checker, type_in: u32) -> string {
@@ -195,7 +195,7 @@ export fn c_source_unsupported(c: *Checker) -> ?[*]u8 {
 
 fn needs_vector_helpers(code: *IrCode) -> bool {
     for g in u32(0)..code.count {
-        if code.kinds[g] == .lookup or code.kinds[g] == .top_bits {
+        if code.kinds[g] in .{.lookup, .top_bits} {
             return true
         }
     }
@@ -210,7 +210,7 @@ fn c_source_value_type(s: *Source, i: u32) -> u32 {
     g := s.fn.first + i
     kind := s.code.kinds[g]
     type := s.code.types[g]
-    if kind >= .eq and kind <= .mul_overflows {
+    if kind in .eq..=.mul_overflows {
         return if s.c.types.kinds[type] == TYPE_VECTOR then type else TYPE_ID_BOOL
     }
     if kind == .top_bits {
@@ -223,7 +223,7 @@ fn produces(s: *Source, i: u32) -> bool {
     g := s.fn.first + i
     kind := s.code.kinds[g]
     type := s.code.types[g]
-    if kind == .call or kind == .call_c {
+    if kind in .{.call, .call_c} {
         k := s.c.types.kinds[type]
         return type != TYPE_ID_VOID and k != TYPE_STRUCT and k != TYPE_ARRAY
     }
@@ -688,7 +688,7 @@ fn put_array_type(s: *Source, type: u32, seen: [*]u8) {
 }
 
 fn put_string_byte(out: *Writer, b: u8) {
-    if b >= 32 and b < 127 and b != '"' and b != '\\' and b != '?' {
+    if b in 32..127 and !(b in .{'"', '\\', '?'}) {
         write_byte(out, b)
         return
     }
@@ -908,7 +908,7 @@ fn put_adapter(s: *Source, decl: u32, exported: bool) {
 
 fn folds(c: *Checker, type: u32) -> bool {
     kind := c.types.kinds[type]
-    return kind != TYPE_STRUCT and kind != TYPE_ARRAY and kind != TYPE_VECTOR and !check_is_flag_optional(c, type) and !check_is_error_pair(c, type)
+    return !(kind in .{TYPE_STRUCT, TYPE_ARRAY, TYPE_VECTOR}) and !check_is_flag_optional(c, type) and !check_is_error_pair(c, type)
 }
 
 fn consume(s: *Source, x: u32) -> u32 {
@@ -1015,7 +1015,7 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
             unconsumed -= consume_operands(s, i, depth)
         }
         if unconsumed != 0 {
-            if kind == .call or kind == .call_c or kind == .store_at or kind == .store_pair or kind == .copy or kind == .zero or kind == .ret or kind == .block or kind == .loop or kind == .if or kind == .else or kind == .end or kind == .exit or kind == .repeat or kind == .switch or kind == .case {
+            if kind in .{.call, .call_c, .store_at, .store_pair, .copy, .zero, .ret, .block, .loop, .if, .else, .end, .exit, .repeat, .switch, .case} {
                 unconsumed -= invalidate(s, npending, NONE)
             }
         }
@@ -1031,11 +1031,11 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
                 unconsumed += 1
             }
         }
-        if kind == .block or kind == .loop or kind == .if or kind == .switch {
+        if kind in .{.block, .loop, .if, .switch} {
             s.stack[depth] = i
             s.last[depth] = i
             depth += 1
-        } else if kind == .else or kind == .case {
+        } else if kind in .{.else, .case} {
             s.links[s.last[depth - 1]] = i
             s.last[depth - 1] = i
             s.opens[i] = s.stack[depth - 1]
@@ -1060,7 +1060,7 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
 
 fn put_load(s: *Source, i: u32, type: u32, a: u32) {
     kind := s.c.types.kinds[type]
-    if kind == TYPE_STRUCT or kind == TYPE_ARRAY {
+    if kind in .{TYPE_STRUCT, TYPE_ARRAY} {
         put_line(s, "v%u = %o;", u64(i), u64(a))
     } else if kind == TYPE_SLICE {
         put_line(s, "__builtin_memcpy(&v%u, %o, 8);", u64(i), u64(a))
@@ -1325,10 +1325,10 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
     flagged := check_is_flag_optional(c, type)
     failable := check_is_error_pair(c, type)
 
-    block := result == TYPE_SLICE or result == TYPE_ARRAY or flagged or failable
+    block := result in .{TYPE_SLICE, TYPE_ARRAY} or flagged or failable
     for p in 0..params[0] {
         k := c.types.kinds[params[1 + p]]
-        block = k == TYPE_STRUCT or k == TYPE_ARRAY or block
+        block = k in .{TYPE_STRUCT, TYPE_ARRAY} or block
     }
     if block {
         put_line(s, "{")
@@ -1339,7 +1339,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
         for p in 0..params[0] {
             t := params[1 + p]
             k := c.types.kinds[t]
-            if k == TYPE_STRUCT or k == TYPE_ARRAY {
+            if k in .{TYPE_STRUCT, TYPE_ARRAY} {
                 put_line(s, "%O a%u;", u64(t), u64(o))
                 put_line(s, "__builtin_memcpy(&a%u, %o, sizeof a%u);", u64(o), u64(list[o]), u64(o))
             }
@@ -1383,7 +1383,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: u32, decl: u32, list: [*]u32
             k := c.types.kinds[params[1 + p]]
             write_cstring(s.out, separator)
             separator = ", "
-            if k == TYPE_STRUCT or k == TYPE_ARRAY {
+            if k in .{TYPE_STRUCT, TYPE_ARRAY} {
                 write(s.out, "a")
                 write_u64(s.out, o)
             } else if k == TYPE_SLICE {
@@ -1443,7 +1443,7 @@ fn put_return(s: *Source, type: u32, a: u32, b: u32) {
     kind := s.c.types.kinds[type]
     if type == TYPE_ID_VOID {
         put_line(s, "return;")
-    } else if kind == TYPE_STRUCT or kind == TYPE_ARRAY {
+    } else if kind in .{TYPE_STRUCT, TYPE_ARRAY} {
         put_line(s, "{")
         s.depth += 1
         put_line(s, "%O r;", u64(type))
@@ -1815,15 +1815,15 @@ fn slot_name_kind(s: *Source, id: u32) -> u8 {
     for i in u32(0)..n.len {
         b := n.text[i]
         letter := i32(b) | 32 >= 'a' and i32(b) | 32 <= 'z'
-        digit := b >= '0' and b <= '9'
+        digit := b in '0'..='9'
         if !letter and !digit and b != '_' {
             return SLOT_NAME_NONE
         }
-        lower = b >= 'a' and b <= 'z' or lower
+        lower = b in 'a'..='z' or lower
         numbered = (i == 0 or digit) and numbered
     }
 
-    generated := numbered and (first == 'a' or first == 's' or first == 'v')
+    generated := numbered and first in .{'a', 's', 'v'}
     last := n.text[n.len - 1]
     type_like := n.len >= 2 and last == 't' and n.text[n.len - 2] == '_'
     if !lower or generated or last == '_' or type_like or is_c_reserved(n) or name_starts_with(n, "chibi_") or name_starts_with(n, "CHIBI_") or name_starts_with(n, s.prefix) {
@@ -2110,7 +2110,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
 
     depth: u32 = 0
     for decl in 1..d.count {
-        external := d.bodies[decl] == NO_BODY and (d.kinds[decl] == DECL_FN or d.kinds[decl] == DECL_VAR)
+        external := d.bodies[decl] == NO_BODY and d.kinds[decl] in .{DECL_FN, DECL_VAR}
         if external {
             depth = c_source_push_type(stack, depth, seen, d.types[decl])
         }
@@ -2122,7 +2122,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
         depth -= 1
         type := stack[depth]
         kind := t.kinds[type]
-        if kind == TYPE_POINTER or kind == TYPE_OPTIONAL or kind == TYPE_MANY or kind == TYPE_SLICE or kind == TYPE_ARRAY {
+        if kind in .{TYPE_POINTER, TYPE_OPTIONAL, TYPE_MANY, TYPE_SLICE, TYPE_ARRAY} {
             depth = c_source_push_type(stack, depth, seen, t.arg0[type])
         } else if kind == TYPE_FN {
             params := c.lists + t.arg0[type]

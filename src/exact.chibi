@@ -567,7 +567,7 @@ fn add_digits(m: *Mag, p: [*]u8, base: u32, ndigits: *u32) -> u32 {
         next32: {
             d: u32 = undefined
             ch := q[0]
-            if ch >= '0' and ch <= '9' {
+            if ch in '0'..='9' {
                 d = bitcast(u32, i32(ch) - '0')
             } else if base == 16 and i32(ch) | 32 >= 'a' and i32(ch) | 32 <= 'f' {
                 d = bitcast(u32, (i32(ch) | 32) - 'a' + 10)
@@ -601,39 +601,45 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
     status.* = EXACT_OK
     p := text
     base: u32 = 10
-    if p[0] == '0' and (p[1] == 'x' or p[1] == 'b' or p[1] == 'o') {
+    if p[0] == '0' and p[1] in .{'x', 'b', 'o'} {
         base = if p[1] == 'x' then 16 else if p[1] == 'b' then 2 else 8
         p += 2
     }
 
     fast: u64 = 0
     q := p
-    while q[0] >= '0' and q[0] <= '9' or q[0] == '_' {
-        if q[0] != '_' {
-            d := bitcast(u64, int(i32(q[0]) - '0'))
+    while true {
+        ch := q[0]
+        if ch in '0'..='9' {
+            d := u64(ch - '0')
             if fast > (0xFFFFFFFFFFFFFFFF - d) / 10 {
                 break
             }
             fast = fast * 10 + d
+        } else if ch != '_' {
+            break
         }
         q += 1
     }
     places: u32 = 0
-    if base == 10 and q[0] == '.' and q[1] >= '0' and q[1] <= '9' {
+    if base == 10 and q[0] == '.' and q[1] in '0'..='9' {
         q += 1
-        while q[0] >= '0' and q[0] <= '9' or q[0] == '_' {
-            if q[0] != '_' {
-                d := bitcast(u64, int(i32(q[0]) - '0'))
+        while true {
+            ch := q[0]
+            if ch in '0'..='9' {
+                d := u64(ch - '0')
                 if places == 19 or fast > (0xFFFFFFFFFFFFFFFF - d) / 10 {
                     break
                 }
                 fast = fast * 10 + d
                 places += 1
+            } else if ch != '_' {
+                break
             }
             q += 1
         }
     }
-    plain := base == 10 and q[0] != 'e' and q[0] != 'E' and !(q[0] >= '0' and q[0] <= '9' or q[0] == '_')
+    plain := base == 10 and q[0] != 'e' and q[0] != 'E' and !(q[0] in '0'..='9' or q[0] == '_')
     if plain and places == 0 and fast <= u64(0x7FFFFFFFFFFFFFFF) {
         return exact_int(e, bitcast(int, fast))
     }
@@ -655,12 +661,12 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
     }
     p += used
     mag_set(&den, 1)
-    if base != 10 or p[0] != '.' and p[0] != 'e' and p[0] != 'E' {
+    if base != 10 or !(p[0] in .{'.', 'e', 'E'}) {
         return finish(e, &num, &den, false, limit, status)
     }
 
     scale: int = 0
-    if p[0] == '.' and p[1] >= '0' and p[1] <= '9' {
+    if p[0] == '.' and p[1] in '0'..='9' {
         used = add_digits(&num, p + 1, 10, &ndigits)
         if used == 0 {
             status.* = EXACT_TOO_LARGE
@@ -669,14 +675,19 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
         p += 1 + used
         scale = -int(ndigits)
     }
-    if p[0] == 'e' or p[0] == 'E' {
+    if p[0] in .{'e', 'E'} {
         p += 1
         minus := p[0] == '-'
-        p += int(p[0] == '-' or p[0] == '+')
+        p += int(p[0] in .{'-', '+'})
         exponent: int = 0
-        while p[0] >= '0' and p[0] <= '9' or p[0] == '_' {
-            if p[0] != '_' and exponent < 1000000 {
-                exponent = exponent * 10 + int(i32(p[0]) - '0')
+        while true {
+            ch := p[0]
+            if ch in '0'..='9' {
+                if exponent < 1000000 {
+                    exponent = exponent * 10 + int(ch - '0')
+                }
+            } else if ch != '_' {
+                break
             }
             p += 1
         }
@@ -985,7 +996,7 @@ export fn exact_fits(e: *Exacts, a: u32, bits: u32, is_signed: bool) -> bool {
     }
     if is_signed {
         max := (int(1) << (bits - 1)) - 1
-        return x.small >= -max - 1 and x.small <= max
+        return x.small in -max - 1..=max
     }
     return x.small >= 0 and bitcast(u64, x.small) < u64(1) << bits
 }

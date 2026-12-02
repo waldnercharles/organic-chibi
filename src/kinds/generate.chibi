@@ -236,7 +236,7 @@ fn put_int(f: *u8, n: int) {
 
 fn put_upper(f: *u8, s: string) {
     for c in s {
-        if c >= 'a' and c <= 'z' {
+        if c in 'a'..='z' {
             put_byte(f, c - 32)
         } else {
             put_byte(f, c)
@@ -260,7 +260,7 @@ fn put_value(f: *u8, prefix: string, name: string) {
 fn put_text(f: *u8, s: string) {
     put_byte(f, '"')
     for c in s {
-        if c == '"' or c == '\\' {
+        if c in .{'"', '\\'} {
             put_byte(f, '\\')
         }
         put_byte(f, c)
@@ -280,7 +280,7 @@ fn put_c_text(f: *u8, s: string) {
     put_byte(f, '"')
     question := false
     for c in s {
-        if c == '"' or c == '\\' or (c == '?' and question) {
+        if c in .{'"', '\\'} or (c == '?' and question) {
             put_byte(f, '\\')
         }
         put_byte(f, c)
@@ -291,7 +291,7 @@ fn put_c_text(f: *u8, s: string) {
 
 fn put_c_char(f: *u8, c: u8) {
     put_byte(f, '\'')
-    if c == '\'' or c == '\\' {
+    if c in .{'\'', '\\'} {
         put_byte(f, '\\')
     }
     put_byte(f, c)

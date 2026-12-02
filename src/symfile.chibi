@@ -215,7 +215,7 @@ fn bytes_uleb(b: *Bytes, v_in: u64) {
 
 fn bytes_sleb(b: *Bytes, v_in: int) {
     v := v_in
-    while v < -64 or v > 63 {
+    while !(v in -64..=63) {
         bytes_u8(b, u32(v & 127) | 128)
         v >>= 7
     }
@@ -599,7 +599,7 @@ fn type_bytes(c: *Checker) -> u64 {
     for type in 0..t.count {
         kind := t.kinds[type]
         bytes += 3 * BYTES_PER_TYPE
-        if kind == TYPE_STRUCT or kind == TYPE_ENUM {
+        if kind in .{TYPE_STRUCT, TYPE_ENUM} {
             bytes += member_names(c, t.arg0[type])
         } else if kind == TYPE_SLICE {
             bytes += 2 * BYTES_PER_MEMBER
@@ -659,7 +659,7 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
         TYPE_OPTIONAL => {
             {
                 inner := t.kinds[arg0]
-                if inner == TYPE_POINTER or inner == TYPE_MANY or inner == TYPE_FN {
+                if inner in .{TYPE_POINTER, TYPE_MANY, TYPE_FN} {
                     write_pointer(b, d, if inner == TYPE_FN then TYPE_ID_VOID else t.arg0[arg0])
                     return
                 }

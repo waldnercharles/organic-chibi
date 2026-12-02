@@ -123,7 +123,7 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: u32, a_in: u32, b_in: u32) {
     a := a_in
     b := b_in
     t := e.info[type]
-    sub := kind == .sub or kind == .sub_wrap
+    sub := kind in .{.sub, .sub_wrap}
     if jit_is_float(t) {
         ra := fetch(e, a, V30)
         rb := fetch(e, b, V31)
@@ -134,7 +134,7 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: u32, a_in: u32, b_in: u32) {
         return
     }
 
-    checked := kind == .add or kind == .sub
+    checked := kind in .{.add, .sub}
     small := is_small(t)
     if !sub and a & IR_CONST != 0 and b & IR_CONST == 0 {
         swap(&a, &b)
@@ -271,7 +271,7 @@ fn tests_zero(e: *Emit, i: u32) -> bool {
     at := e.fn.first + i + 1
     kind := e.ir.kinds[at]
     b := e.ir.bs[at]
-    return (kind == .eq or kind == .ne) and e.ir.as[at] == i and b & IR_CONST != 0 and jit_constant_bits(e, b) == 0
+    return kind in .{.eq, .ne} and e.ir.as[at] == i and b & IR_CONST != 0 and jit_constant_bits(e, b) == 0
 }
 
 fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, divisor: u64) {
@@ -1107,7 +1107,7 @@ fn consumed_next(e: *Emit, v: u32) -> bool {
         return false
     }
     kind := e.ir.kinds[e.fn.first + v + 1]
-    return kind == .store or kind == .ret or kind == .call or kind == .call_c
+    return kind in .{.store, .ret, .call, .call_c}
 }
 
 fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
@@ -2529,8 +2529,8 @@ fn call_routine(e: *Emit, a: u32, b: u32, calls: *u32, mode: u32) -> u32 {
 }
 
 fn add_sub_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, b: u32) {
-    sub := kind == .sub or kind == .sub_wrap
-    checked := kind == .add or kind == .sub
+    sub := kind in .{.sub, .sub_wrap}
+    checked := kind in .{.add, .sub}
     b1 := take_reg(e, false)
     fetch_wide(e, a, X16, X17)
     fetch_wide(e, b, X8, b1)
@@ -2686,19 +2686,19 @@ fn compare_wide(e: *Emit, i: u32, kind: IrKind, t: u8, a: u32, b: u32) {
     fetch_wide(e, b, X8, b1)
 
     cond: u8 = undefined
-    if kind == .eq or kind == .ne {
+    if kind in .{.eq, .ne} {
         put(&e.as, OP_SUBS | SF | X8 << 16 | X16 << 5 | ZR)
         put(&e.as, OP_CCMP | SF | b1 << 16 | u32(COND_EQ) << 12 | X17 << 5)
         cond = if kind == .eq then COND_EQ else COND_NE
     } else {
-        swapped := kind == .gt or kind == .le
+        swapped := kind in .{.gt, .le}
         l0: u32 = if swapped then X8 else X16
         l1 := if swapped then b1 else X17
         r0: u32 = if swapped then X16 else X8
         r1 := if swapped then X17 else b1
         put(&e.as, OP_SUBS | SF | r0 << 16 | l0 << 5 | ZR)
         put(&e.as, OP_SBCS | SF | r1 << 16 | l1 << 5 | ZR)
-        less := kind == .lt or kind == .gt
+        less := kind in .{.lt, .gt}
         cond = if is_signed(t) then if less then COND_LT else COND_GE else if less then COND_LO else COND_HS
     }
     e.free_int |= u32(1) << b1
@@ -2950,7 +2950,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
         if kind == .mul_wrap and t & INFO_SCALE == 3 {
             multiply_wide_lanes(e, ra, rb)
         } else {
-            if kind == .lt or kind == .le {
+            if kind in .{.lt, .le} {
                 swap(&ra, &rb)
             }
             put(&e.as, lane_op(kind, t) | rb << 16 | ra << 5 | V29)
@@ -3061,7 +3061,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
 
 @noinline fn lanes(e: *Emit, i: u32, kind: IrKind, type: u32, a: u32, b: u32, n: *Native) {
     t := e.info[type]
-    if is_wide(t) and kind >= .add and kind <= .truncate and kind != .and and kind != .or and kind != .xor and kind != .bit_not {
+    if is_wide(t) and kind in .add..=.truncate and !(kind in .{.and, .or, .xor, .bit_not}) {
         wide_int(e, i, kind, type, a, b)
         return
     }
@@ -3214,7 +3214,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: u8, a: u32, b: u32, home: u32) {
                     multiply_wide_lanes(e, ra, rb)
                     break sw458
                 }
-                if kind == .lt or kind == .le {
+                if kind in .{.lt, .le} {
                     swap(&ra, &rb)
                 }
                 put(&e.as, lane_op(kind, t) | rb << 16 | ra << 5 | V29)

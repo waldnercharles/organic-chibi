@@ -245,7 +245,7 @@ fn parse_postfix(p: *Parser) -> void {
     while true {
         at := p.pos
         kind := p.tokens.kinds[at]
-        if kind < .lparen or kind > .colon {
+        if !(kind in .lparen..=.colon) {
             return
         }
 
@@ -314,7 +314,7 @@ fn parse_postfix(p: *Parser) -> void {
                 p.pos += 1
                 p.brackets += 1
                 first := p.tokens.kinds[p.pos]
-                if first == .range or first == .range_inclusive {
+                if first in .{.range, .range_inclusive} {
                     parse_slice(p, at, false)
                 } else {
                     n := parse_indices(p)
@@ -322,7 +322,7 @@ fn parse_postfix(p: *Parser) -> void {
                     if kind2 == .rbrack {
                         p.pos += 1
                         parser_emit(p, NodeKind(i32(NodeKind.index) - 1 + n), at)
-                    } else if n == 1 and (kind2 == .range or kind2 == .range_inclusive) {
+                    } else if n == 1 and kind2 in .{.range, .range_inclusive} {
                         parse_slice(p, at, true)
                     } else if n == 1 and kind2 == .colon {
                         p.pos += 1
@@ -450,7 +450,7 @@ fn parse_operand(p: *Parser) -> void {
         p.pos += 1
         parse_type(p)
         next := p.tokens.kinds[p.pos + 1]
-        literal := p.tokens.kinds[p.pos] == .period and (next == .lbrace or next == .lbrack)
+        literal := p.tokens.kinds[p.pos] == .period and next in .{.lbrace, .lbrack}
         parser_emit(p, if literal then NodeKind.pointer_type else NodeKind.pointer_operand, at)
         p.depth -= 1
         parse_postfix(p)
@@ -495,7 +495,7 @@ fn parse_operand(p: *Parser) -> void {
             parse_bitcast(p)
             return
         }
-        if kind == .sizeof or kind == .alignof {
+        if kind in .{.sizeof, .alignof} {
             parse_layout(p, if kind == .sizeof then .sizeof else .alignof)
             return
         }
@@ -640,7 +640,7 @@ fn parse_binary(p: *Parser, min_prec: i32) -> void {
 
 fn ends_statement(p: *Parser) -> bool {
     kind := p.tokens.kinds[p.pos]
-    return kind == .semi or kind == .rbrace or starts_line(p) or p.in_arm and kind == .comma
+    return kind in .{.semi, .rbrace} or starts_line(p) or p.in_arm and kind == .comma
 }
 
 fn parse_type(p: *Parser) -> void {
@@ -709,7 +709,7 @@ fn parse_fn_type(p: *Parser) {
 
 fn expect_value_type(p: *Parser, bang: i32) -> bool {
     kind := p.tokens.kinds[p.pos]
-    type := kind == .ident or kind == .star or kind == .question or kind == .or_else or kind == .lbrack or kind == .fn or kind == .extern or kind == .lparen
+    type := kind in .{.ident, .star, .question, .or_else, .lbrack, .fn, .extern, .lparen}
     if type and (p.brackets > 0 or !starts_line(p)) {
         return true
     }
@@ -747,9 +747,9 @@ fn starts_set_union(p: *Parser) -> bool {
         i := p.pos + 1
         while true {
             k := p.tokens.kinds[i]
-            if k == .lparen or k == .lbrack or k == .lbrace {
+            if k in .{.lparen, .lbrack, .lbrace} {
                 depth += 1
-            } else if k == .rparen or k == .rbrack or k == .rbrace {
+            } else if k in .{.rparen, .rbrack, .rbrace} {
                 if depth == 0 {
                     return false
                 }
@@ -822,8 +822,8 @@ fn parse_composite_type(p: *Parser) {
         return
     }
 
-    optional := kind == .question or kind == .or_else
-    if kind != .star and kind != .lbrack and kind != .fn and kind != .extern and kind != .not and kind != .lparen and !optional {
+    optional := kind in .{.question, .or_else}
+    if !(kind in .{.star, .lbrack, .fn, .extern, .not, .lparen}) and !optional {
         parser_fail(p, "expected a type")
         return
     }
@@ -955,7 +955,7 @@ fn parse_binding(p: *Parser, nodes: BindingNodes) {
     while true {
         root := p.out.kinds[p.count - 1]
         token := bitcast(i32, p.out.tokens[p.count - 1])
-        if root != .name and root != .field and root != .deref and (root < .index or root > .index4) {
+        if !(root in .{.name, .field, .deref}) and !(root in .index..=.index4) {
             p.pos = at
             parser_fail(p, "expected a name, a field, an element or `p.*`")
             return
@@ -1080,7 +1080,7 @@ fn parse_statements(p: *Parser) -> void {
             p.pos += 1
             continue
         }
-        if kind == .rbrace or kind == .eof {
+        if kind in .{.rbrace, .eof} {
             return
         }
 
@@ -1213,11 +1213,11 @@ fn parse_for(p: *Parser) {
 
 fn next_member(p: *Parser) -> bool {
     kind := p.tokens.kinds[p.pos]
-    if kind == .comma or kind == .semi {
+    if kind in .{.comma, .semi} {
         p.pos += 1
         return true
     }
-    if kind == .rbrace or kind == .eof or starts_line(p) {
+    if kind in .{.rbrace, .eof} or starts_line(p) {
         return true
     }
 
@@ -1226,7 +1226,7 @@ fn next_member(p: *Parser) -> bool {
 }
 
 fn leaves_arm(kind: TokenKind) -> bool {
-    return kind == .lbrace or kind == .return or kind == .break or kind == .continue
+    return kind in .{.lbrace, .return, .break, .continue}
 }
 
 fn parse_switch(p: *Parser, value: bool) -> void {
@@ -1353,7 +1353,7 @@ fn parse_params(p: *Parser, variadic: bool) {
             }
             return
         }
-        if next == .dassign or next == .colon {
+        if next in .{.dassign, .colon} {
             parse_binding(p, param_nodes)
         } else {
             pos_old := p.pos
@@ -1748,7 +1748,7 @@ fn parse_enum(p: *Parser) {
         return
     }
     next := p.tokens.kinds[p.pos]
-    if next == .lbrace or next == .fat_arrow {
+    if next in .{.lbrace, .fat_arrow} {
         parser_fail(p, "an `extern fn` has no body")
         return
     }
@@ -1760,7 +1760,7 @@ fn parse_enum(p: *Parser) {
     at := p.pos
     kind := p.tokens.kinds[at + 1]
     after := p.tokens.kinds[at + 2]
-    declaration := kind == .struct or kind == .enum or kind == .union or kind == .const or kind == .export or kind == .extern or kind == .fn and after == .ident or kind == .ident and (after == .dassign or after == .colon)
+    declaration := kind in .{.struct, .enum, .union, .const, .export, .extern} or kind == .fn and after == .ident or kind == .ident and after in .{.dassign, .colon}
     if !declaration {
         parser_fail(p, "`pub` must come before a declaration")
         return
@@ -1774,7 +1774,7 @@ fn parse_enum(p: *Parser) {
 @noinline fn parse_attribute(p: *Parser) -> void {
     at := p.pos
     name := if p.tokens.kinds[at + 1] == .ident then p.tokens.ids[at + 1] else 0
-    if name != NAME_INLINE and name != NAME_NOINLINE and name != NAME_COLD {
+    if !(name in .{NAME_INLINE, NAME_NOINLINE, NAME_COLD}) {
         p.pos += 1
         parser_fail(p, "expected `@inline`, `@noinline` or `@cold`")
         return
@@ -1795,7 +1795,7 @@ fn parse_enum(p: *Parser) {
 }
 
 fn starts_labeled(kind: TokenKind) -> bool {
-    return kind == .for or kind == .while or kind == .switch or kind == .lbrace
+    return kind in .{.for, .while, .switch, .lbrace}
 }
 
 @noinline fn parse_labeled(p: *Parser) -> void {
@@ -1897,7 +1897,7 @@ fn parse_statement(p: *Parser) {
                     parse_labeled(p)
                     return
                 }
-                if next == .dassign or next == .colon {
+                if next in .{.dassign, .colon} {
                     parse_binding(p, var_nodes)
                     return
                 }
@@ -1922,7 +1922,7 @@ export fn parser_parse(p: *Parser, tokens: Tokens, ntokens: i32, out: Nodes) -> 
             p.pos += 1
             continue
         }
-        if kind == .rbrace or kind == .eof {
+        if kind in .{.rbrace, .eof} {
             break
         }
 
@@ -2011,7 +2011,7 @@ fn write_nodes(out: *Writer, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes:
 
             i := item
             kind := nodes.kinds[i]
-            if kind == .expr_stmt or kind == .assign_target {
+            if kind in .{.expr_stmt, .assign_target} {
                 todo[ntodo] = i - 1
                 ntodo += 1
                 continue

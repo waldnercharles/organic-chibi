@@ -117,7 +117,7 @@ key_mask: [17][2]u64 = .[
 ]
 
 fn lexer_kind_has_id(kind: TokenKind) -> bool {
-    return kind == .ident or kind >= FIRST_KEYWORD and kind <= LAST_KEYWORD
+    return kind == .ident or kind in FIRST_KEYWORD..=LAST_KEYWORD
 }
 
 export fn lexer_max_tokens(len: u64) -> u64 {
@@ -369,9 +369,9 @@ fn literals_after(m: BlockMasks, p: [*]u8, r: u64) -> Literals {
 }
 
 fn is_triple(p: [*]u8) -> bool {
-    shift_assign := (p[0] == '<' or p[0] == '>') and i32(p[1]) == i32(p[0]) and p[2] == '='
+    shift_assign := p[0] in .{'<', '>'} and i32(p[1]) == i32(p[0]) and p[2] == '='
     range := p[0] == '.' and p[1] == '.' and p[2] == '='
-    wrap_assign := (p[0] == '+' or p[0] == '-' or p[0] == '*') and p[1] == '%' and p[2] == '='
+    wrap_assign := p[0] in .{'+', '-', '*'} and p[1] == '%' and p[2] == '='
     or_else_assign := p[0] == '?' and p[1] == '?' and p[2] == '='
     return shift_assign or range or wrap_assign or or_else_assign
 }
@@ -430,7 +430,7 @@ fn has_unusual_number(m: BlockMasks, starts: u64) -> bool {
 }
 
 fn byte_is_ws(c: u8) -> bool {
-    return c == ' ' or c == '\t' or c == '\n' or c == '\r'
+    return c in .{' ', '\t', '\n', '\r'}
 }
 
 fn restart_at(starts_in: u64, r: u32, byte: u8) -> u64 {
@@ -479,14 +479,14 @@ fn digits_end(p_in: [*]u8, base: u32, error_: *[*]u8) -> [*]u8 {
 
 fn scan_number(p_in: [*]u8) -> Number {
     p := p_in
-    if p[0] == '0' and (p[1] == 'X' or p[1] == 'B' or p[1] == 'O') {
+    if p[0] == '0' and p[1] in .{'X', 'B', 'O'} {
         return Number.{ .end = p + 1, .error = "use a lowercase prefix like `0x`", .kind = .int }
     }
 
     error_: ?[*]u8 = nil
     kind: TokenKind = .int
     base: u32 = 10
-    if p[0] == '0' and (p[1] == 'x' or p[1] == 'b' or p[1] == 'o') {
+    if p[0] == '0' and p[1] in .{'x', 'b', 'o'} {
         base = if p[1] == 'x' then 16 else if p[1] == 'b' then 2 else 8
         p += 2
         if !byte_in_base(p[0], base) {
@@ -511,8 +511,8 @@ fn scan_number(p_in: [*]u8) -> Number {
             kind = .float
             p = digits_end(p + 1, 10, bitcast(*[*]u8, &error_))
         }
-        if error_ == nil and (p[0] == 'e' or p[0] == 'E') {
-            digits := p + 1 + int(p[1] == '+' or p[1] == '-')
+        if error_ == nil and p[0] in .{'e', 'E'} {
+            digits := p + 1 + int(p[1] in .{'+', '-'})
             if byte_is_digit(digits[0]) {
                 kind = .float
                 p = digits_end(digits, 10, bitcast(*[*]u8, &error_))
@@ -528,7 +528,7 @@ fn scan_number(p_in: [*]u8) -> Number {
 
 fn escape_len(lx: *Lexer, src: [*]u8, q: [*]u8) -> i32 {
     esc := q[1]
-    if esc == '"' or esc == '\'' or esc == '\\' or esc == '/' or esc == 'b' or esc == 'f' or esc == 'n' or esc == 'r' or esc == 't' {
+    if esc in .{'"', '\'', '\\', '/', 'b', 'f', 'n', 'r', 't'} {
         return 2
     }
 
@@ -575,7 +575,7 @@ fn closing_quote(lx: *Lexer, src: [*]u8, open: [*]u8, quote: u8) -> ?[*]u8 {
         q += simd_first16(hit)
 
         ch := q[0]
-        if ch == '\0' or ch == '\n' {
+        if ch in .{'\0', '\n'} {
             lexer_fail(lx, u32(q - src), if quote == '"' then "unterminated string" else "unterminated character literal")
             return nil
         }
@@ -620,7 +620,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         return u32(n.end - src)
     }
 
-    if c == '"' or c == '\'' {
+    if c in .{'"', '\''} {
         close := closing_quote(lx, src, p, c)
         if close == nil {
             emitted.* = STOP
@@ -632,7 +632,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         return u32(close!! + 1 - src)
     }
 
-    if c == '<' or c == '>' {
+    if c in .{'<', '>'} {
         assign := p[2] == '='
         shift: TokenKind = if c == '<' then TokenKind.shl else TokenKind.shr
         out.kinds[ntok] = if assign then if c == '<' then TokenKind.shleq else TokenKind.shreq else shift
@@ -649,7 +649,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         return at + 2 + u32(inclusive)
     }
 
-    if (c == '+' or c == '-' or c == '*') and p[1] == '%' {
+    if c in .{'+', '-', '*'} and p[1] == '%' {
         assign := p[2] == '='
         wrap: TokenKind = if c == '+' then TokenKind.add_wrap else if c == '-' then TokenKind.sub_wrap else TokenKind.mul_wrap
         wrap_assign: TokenKind = if c == '+' then TokenKind.add_wrap_eq else if c == '-' then TokenKind.sub_wrap_eq else TokenKind.mul_wrap_eq
@@ -898,11 +898,11 @@ export fn lexer_token_length(src: [*]u8, kind: TokenKind, start: u32) -> u32 {
         return ident_run_len(p)
     }
 
-    if kind == .int or kind == .float {
+    if kind in .{.int, .float} {
         return u32(scan_number(p).end - p)
     }
 
-    if kind == .string or kind == .char {
+    if kind in .{.string, .char} {
         return u32(quoted_end(p) - p)
     }
 
