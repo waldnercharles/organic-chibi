@@ -23,6 +23,7 @@ Written 2026-11-09 from primary sources: official docs, the projects' own code a
 | [optimizer-from-lowir.md](optimizer-from-lowir.md) | What an optimizer of chibi's own can take from cppgm's LowIR: what each LowIR pass is worth on the compiler's own code, where LowIR still trails clang there, and the bugs' lessons (2026-11-23) |
 | [simd-and-builtins.md](simd-and-builtins.md) | What self-hosting needs for SIMD and overflow: the compiler's own uses, a vector type, lane masks and table lookups, and how other languages return an overflow check's two results (2026-11-21) |
 | [translator.md](translator.md) | The C-to-chibi translator: how it reads clang's AST, the rules it follows, and what it doesn't translate yet |
+| [generated-names.md](generated-names.md) | How a lookup that misses waits for compile-time code that could declare the name: where waits happen, what rustc, Swift, D, Zig and Jai do, the options, and a design that runs generators on demand, for the owner's review |
 
 ## The shape the four notes agree on
 
