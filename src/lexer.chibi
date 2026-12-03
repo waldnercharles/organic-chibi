@@ -72,18 +72,19 @@ struct Number {
     kind: TokenKind,
 }
 
-const escape_code: [256]u8 = .[
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, ESCAPE_BYTE, 0, 0, 0, 0, ESCAPE_BYTE, 0, 0, 0, 0, 0, 0, 0, ESCAPE_BYTE, ESCAPE_ZERO, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, ESCAPE_BYTE, 0, 0, 0, 0, 0, ESCAPE_BYTE, 0, 0, 0, ESCAPE_BYTE, 0, 0,
-    0, 0, 0, 0, 0, ESCAPE_BYTE, 0, 0, 0, ESCAPE_BYTE, 0, ESCAPE_BYTE, ESCAPE_HEX4, 0, 0, ESCAPE_HEX2,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0,
-]
+fn escape_codes() -> [256]u8 {
+    codes: [256]u8
+    escapes: string = "\"'/\\bfnrt"
+    for ch in escapes {
+        codes[ch] = ESCAPE_BYTE
+    }
+    codes['0'] = ESCAPE_ZERO
+    codes['u'] = ESCAPE_HEX4
+    codes['x'] = ESCAPE_HEX2
+    return codes
+}
+
+const escape_code := escape_codes()
 
 const scan_number_expected: [17]?[*]u8 = .[
     nil, nil, "expected a binary digit", nil, nil, nil, nil, nil, "expected an octal digit", nil,
@@ -96,25 +97,19 @@ const scan_number_invalid: [17]?[*]u8 = .[
     "invalid digit in hex number",
 ]
 
-key_mask: [17][2]u64 = .[
-    .[0, 0],
-    .[255, 0],
-    .[65535, 0],
-    .[0xFFFFFF, 0],
-    .[0xFFFFFFFF, 0],
-    .[0xFFFFFFFFFF, 0],
-    .[0xFFFFFFFFFFFF, 0],
-    .[0xFFFFFFFFFFFFFF, 0],
-    .[0xFFFFFFFFFFFFFFFF, 0],
-    .[0xFFFFFFFFFFFFFFFF, 255],
-    .[0xFFFFFFFFFFFFFFFF, 65535],
-    .[0xFFFFFFFFFFFFFFFF, 0xFFFFFF],
-    .[0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF],
-    .[0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFF],
-    .[0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFF],
-    .[0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFF],
-    .[0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF],
-]
+fn key_masks() -> [17][2]u64 {
+    masks: [17][2]u64
+    for n in 1..17 {
+        low := if n < 8 then n else 8
+        masks[n][0] = ~u64(0) >> (64 - 8 * low)
+        if n > 8 {
+            masks[n][1] = ~u64(0) >> (128 - 8 * n)
+        }
+    }
+    return masks
+}
+
+key_mask := key_masks()
 
 fn lexer_kind_has_id(kind: TokenKind) -> bool {
     return kind == .ident or kind in FIRST_KEYWORD..=LAST_KEYWORD

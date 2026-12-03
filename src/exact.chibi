@@ -48,12 +48,6 @@ struct Wide {
     hi: u64,
 }
 
-const pow10_u64: [20]u64 = .[
-    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 0x2540BE400,
-    0x174876E800, 0xE8D4A51000, 0x9184E72A000, 0x5AF3107A4000, 0x38D7EA4C68000, 0x2386F26FC10000,
-    0x16345785D8A0000, 0xDE0B6B3A7640000, 0x8AC7230489E80000,
-]
-
 fn mag_trim(m: *Mag) {
     while m.n > 0 and m.w[m.n - 1] == 0 {
         m.n -= 1
@@ -436,9 +430,9 @@ fn mag_gcd(g: *Mag, a: *Mag, b: *Mag) {
 
 fn mag_pow10(m: *Mag, k_in: u32) {
     k := k_in
-    mag_set(m, pow10_u64[k % 19])
+    mag_set(m, POWERS_OF_TEN[k % 19])
     while k >= 19 {
-        mag_mul_add(m, pow10_u64[19], 0)
+        mag_mul_add(m, POWERS_OF_TEN[19], 0)
         k -= 19
     }
 }
@@ -648,7 +642,7 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
     den: Mag = undefined
     if plain {
         mag_set(&num, fast)
-        mag_set(&den, pow10_u64[places])
+        mag_set(&den, POWERS_OF_TEN[places])
         return finish(e, &num, &den, false, limit, status)
     }
 
@@ -1166,8 +1160,8 @@ fn mag_decimal(m: *Mag, end: [*]u8) -> [*]u8 {
     r: Mag = undefined
     chunk: Mag = undefined
     mag_copy(&x, m)
-    mag_set(&chunk, pow10_u64[19])
-    while x.n > 1 or x.n == 1 and x.w[0] >= pow10_u64[19] {
+    mag_set(&chunk, POWERS_OF_TEN[19])
+    while x.n > 1 or x.n == 1 and x.w[0] >= POWERS_OF_TEN[19] {
         mag_divmod(&q, &r, &x, &chunk)
         v := if r.n != 0 then r.w[0] else 0
         for i in i32(0)..19 {
