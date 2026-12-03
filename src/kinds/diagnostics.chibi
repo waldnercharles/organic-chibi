@@ -187,5 +187,10 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "eval_escape", "`%t` points at memory that compile-time code doesn't keep; a computed value can point only at constant data" },
     .{ "eval_result", "compile-time code can compute only an integer, float, `bool`, enum, struct, array or `string` for now, not `%U`" },
     .{ "eval_local", "a `$` expression runs while compiling, so it can't use the local `%t`" },
+    .{ "untaken_name", "`%t` is declared only at %d, in a branch that isn't compiled" },
+    .{ "choice_cycle", "choosing the branch at %d needs `%t`, which only its branches declare" },
+    .{ "for_type", "`$for` goes over a range, an array or a `string`, not `%U`" },
+    .{ "for_count", "a `$for` can copy its body at most %C times" },
+    .{ "top_for", "a `$for` can stand only inside a function for now" },
     .{ "eval_float", "`%t` comes out NaN or infinite, and a computed value must be a finite number" },
 ]

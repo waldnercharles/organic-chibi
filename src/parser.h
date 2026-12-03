@@ -42,6 +42,7 @@ typedef struct
     int depth;
     int brackets;
     bool in_arm;
+    bool top;
     Nodes out;
     int count;
     int top_count;

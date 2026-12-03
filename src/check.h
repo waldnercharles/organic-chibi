@@ -194,6 +194,13 @@ typedef struct
 
 typedef struct
 {
+    Operand value;
+    u32 owner;
+    u32 node;
+} LocalConst;
+
+typedef struct
+{
     u32 loop;
     u32 next;
     u32 slot;
@@ -205,6 +212,7 @@ typedef struct
     bool dispatch;
     bool before;
     bool refused;
+    bool continued;
     u32 label;
     u32 type;
     u32 marker;
@@ -354,6 +362,8 @@ typedef struct
     u32 *member_counts;
     u32 *bodies;
     u32 *funcs;
+    u32 *guards;
+    u32 *links;
     u32 count;
     u32 cap;
 } Decls;
@@ -492,6 +502,14 @@ typedef struct
     BitPlace *bit_places;
     u32 nbit_places;
     u32 bit_places_cap;
+    u32 *entry_guards;
+    u64 *branches;
+    u32 nbranches;
+    u32 branches_cap;
+    u32 *guarded;
+    LocalConst *local_consts;
+    u32 nlocal_consts;
+    u32 local_consts_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

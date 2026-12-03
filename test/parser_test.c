@@ -527,6 +527,10 @@ static const struct
     { "fn f() -> (\n  q: int,\n  r: (u8, bool),\n) {}", "(fn f (-> (results (: q int) (: r (tuple u8 bool)))) (block))" },
     { "fn f() -> (\n  e: !\n  u8,\n) {}", "(fn f (-> (results (: e (! u8)))) (block))" },
     { "extern fn f() -> (n: i32)", "(extern (fn f (-> (results (: n i32)))))" },
+    { "$if a { b } else if c {} else { d }", "($if a (then) b (else-if) c (then) (else) d)" },
+    { "$switch k { 1, 2 => a, _ => { b } }", "($switch k (then) (case) 1 2 (then) a (case) _ (then) b)" },
+    { "$for x, i in a { b }", "($for a x i (block b))" },
+    { "fn f() { $if a { x := 1 } }", "(fn f (block ($if a (then) (:= x 1))))" },
 };
 
 static const struct
@@ -755,6 +759,9 @@ static const struct
     { "fn f() -> (q: int r: int) {}", "expected `,` or `)`", 18 },
     { "g: fn() -> (q: int, r: int)", "only a function declaration can name its results", 12 },
     { "fn f() -> (if: int) {}", "expected a type", 11 },
+    { "$if a b", "expected `{`", 6 },
+    { "$switch a { 1 2 }", "expected `,` or `=>`", 14 },
+    { "$for 1 in a {}", "expected a name", 5 },
 };
 // clang-format on
 
@@ -883,6 +890,12 @@ static const struct
     { "a.x, b = 1, 2", "TARGETS_START NAME FIELD ASSIGN_TARGET NAME ASSIGN_TARGET DESTRUCTURE_VALUES INT INT DESTRUCTURE_ASSIGN" },
     { "fn f() -> (q: int, r: (u8, bool)) {}",
       "FN_START TUPLE_START NAME RESULT TUPLE_START NAME NAME TUPLE_TYPE RESULT RESULTS FN_RETURN FN_BODY BLOCK_START BLOCK FN" },
+    { "$if a { b }", "COMPTIME_IF_START NAME COMPTIME_THEN NAME EXPR_STMT COMPTIME_IF" },
+    { "$if a {} else if b {} else { c }",
+      "COMPTIME_IF_START NAME COMPTIME_THEN COMPTIME_ELSE_IF NAME COMPTIME_THEN COMPTIME_ELSE NAME EXPR_STMT COMPTIME_IF" },
+    { "$switch k { 1, 2 => a\n_ => { b } }",
+      "COMPTIME_SWITCH_START NAME COMPTIME_THEN COMPTIME_CASE INT INT COMPTIME_THEN NAME EXPR_STMT COMPTIME_CASE NAME COMPTIME_THEN NAME EXPR_STMT COMPTIME_SWITCH" },
+    { "$for x, i in a { b }", "COMPTIME_FOR_START NAME FOR_VALUE FOR_INDEX BLOCK_START NAME EXPR_STMT BLOCK COMPTIME_FOR" },
 };
 // clang-format on
 
@@ -950,6 +963,16 @@ static const struct
       "PACKAGE | IMPORT_DECL | FN_START FN_BODY BLOCK_START BLOCK FN PUB" },
     { "struct S { x: int }\nif a {}\nf()",
       "STRUCT_START NAME MEMBER_TYPE STRUCT | IF_START NAME IF_THEN BLOCK_START BLOCK IF | NAME CALL_ARGS CALL EXPR_STMT" },
+    { "$if a {\n    const X := 1\n    f()\n} else {\n    g()\n}\nh()",
+      "COMPTIME_IF_START NAME COMPTIME_THEN | INT CONST_INIT | NAME CALL_ARGS CALL EXPR_STMT | COMPTIME_ELSE | NAME CALL_ARGS CALL EXPR_STMT | COMPTIME_IF | NAME CALL_ARGS CALL EXPR_STMT" },
+    { "$switch k {\n    .a => const X := 1\n    _ => {}\n}",
+      "COMPTIME_SWITCH_START NAME COMPTIME_THEN | COMPTIME_CASE ENUM_LITERAL COMPTIME_THEN | INT CONST_INIT | COMPTIME_CASE NAME COMPTIME_THEN | COMPTIME_SWITCH" },
+    { "$if a {\n    $if b {\n        f()\n    }\n}",
+      "COMPTIME_IF_START NAME COMPTIME_THEN | COMPTIME_IF_START NAME COMPTIME_THEN | NAME CALL_ARGS CALL EXPR_STMT | COMPTIME_IF | COMPTIME_IF" },
+    { "$for x in a {}\n$assert(a)",
+      "COMPTIME_FOR_START NAME FOR_VALUE BLOCK_START BLOCK COMPTIME_FOR | COMPTIME_START NAME CALL_ARGS NAME CALL COMPTIME EXPR_STMT" },
+    { "fn f() {\n    $if a {\n        g()\n    }\n}",
+      "FN_START FN_BODY BLOCK_START COMPTIME_IF_START NAME COMPTIME_THEN NAME CALL_ARGS CALL EXPR_STMT COMPTIME_IF BLOCK FN" },
 };
 // clang-format on
 

@@ -240,7 +240,7 @@ fn main_of(err: *Writer, p: *Program) -> u32 {
     c := &p.c
     for d in 1..c.decls.count {
         n := names_get(c.names, c.decls.names[d])
-        if c.decls.kinds[d] != DECL_FN or !c.decls.flags[d].exported or n.text[0:n.len] != "main" {
+        if c.decls.kinds[d] != DECL_FN or !c.decls.flags[d].exported or c.decls.phases[d] != PHASE_CHECKED or n.text[0:n.len] != "main" {
             continue
         }
         if c.types.arg1[c.decls.types[d]] & 0xFFFFFFFF == u64(TypeId.i32) {
