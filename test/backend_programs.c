@@ -7467,6 +7467,11 @@ const char COMPILE_TIME_CALLS[] =
     "fn ct5(a: int, b: int) -> int {\n"
     "    w: string = CT_WORD\n"
     "    return int(w[a & 1]) * 1000 + int(w.len) + b\n"
+    "}\n"
+    "fn ct6(a: int, b: int) -> int {\n"
+    "    t := $ct_primes()\n"
+    "    $assert(ct_fib(10) == 55)\n"
+    "    return t[a & 7] * 1000 + $ct_fib(12) + b\n"
     "}\n";
 
 const char WIDE_ERRORS[] =

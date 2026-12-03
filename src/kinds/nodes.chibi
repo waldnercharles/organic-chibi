@@ -198,6 +198,8 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "results", .shape = .list, .start = "tuple_start", .label = "results" },
     .{ .name = "error_name", .shape = .node },
     .{ .name = "error_set", .shape = .list, .start = "error_set_start", .label = "error-set" },
+    .{ .name = "comptime", .shape = .list, .start = "comptime_start", .label = "$" },
+    .{ .name = "comptime_start", .shape = .node },
     .{ .name = "call_args", .shape = .marker },
     .{ .name = "and_left", .shape = .marker },
     .{ .name = "or_left", .shape = .marker },

@@ -15582,7 +15582,7 @@ static const Case COMPILE_TIME[] = {
       "    return 3\n"
       "}\n"
       "const A := find()\n",
-      "a:4:7: a call can compute only an integer, float, `bool`, enum, struct, array or `string` for now, not `?int`\n"
+      "a:4:7: compile-time code can compute only an integer, float, `bool`, enum, struct, array or `string` for now, not `?int`\n"
       "fn find() -> ?int\nconst A = ?\n" },
     { "struct Entry { name: string, n: int }\n"
       "fn squares() -> [4]int {\n"
@@ -15641,6 +15641,64 @@ static const Case COMPILE_TIME[] = {
       "const L := local()\n",
       "a:5:7: `L` points at memory that compile-time code doesn't keep; a computed value can point only at constant data\n"
       "fn local() -> string\nconst L = ?\n" },
+    { "fn fib(n: int) -> int {\n"
+      "    return if n < 2 then n else fib(n - 1) + fib(n - 2)\n"
+      "}\n"
+      "struct S { a: int = $fib(9), b: [$fib(5)]u8 }\n"
+      "fn scaled(x: int, by: int = $fib(6)) -> int {\n"
+      "    return x * by\n"
+      "}\n"
+      "const N := $fib(7) + 1\n"
+      "g := $fib(8)\n",
+      "fn fib(n: int) -> int\n"
+      "struct S { a: int = 34, b: [5]u8 }\n"
+      "fn scaled(x: int, by: int = 8) -> int\n"
+      "const N: int = 14\n"
+      "g: int = 21\n" },
+    { "fn fib(n: int) -> int {\n"
+      "    return if n < 2 then n else fib(n - 1) + fib(n - 2)\n"
+      "}\n"
+      "fn f(x: int) -> int {\n"
+      "    return $fib(x)\n"
+      "}\n",
+      "a:5:17: a `$` expression runs while compiling, so it can't use the local `x`\n"
+      "fn fib(n: int) -> int\nfn f(x: int) -> int\n" },
+    { "fn fib(n: int) -> int {\n"
+      "    return if n < 2 then n else fib(n - 1) + fib(n - 2)\n"
+      "}\n"
+      "fn f() {\n"
+      "    $assert(fib(10) == 54)\n"
+      "}\n",
+      "a:5:5: assertion failed while computing `$` at a:5:5\n"
+      "fn fib(n: int) -> int\nfn f() -> void\n" },
+    { "fn big(x: i32) -> i32 {\n"
+      "    return x * 1000000\n"
+      "}\n"
+      "fn f() -> i32 {\n"
+      "    return $big(5000)\n"
+      "}\n",
+      "a:2:5: integer overflow while computing `$` at a:5:12\n"
+      "fn big(x: i32) -> i32\nfn f() -> i32\n" },
+    { "fn seven() -> int {\n"
+      "    return 7\n"
+      "}\n"
+      "fn f() {\n"
+      "    $seven()\n"
+      "}\n",
+      "a:5:5: this value is not used; discard it with `_ = ...`\n"
+      "fn seven() -> int\nfn f() -> void\n" },
+    { "fn opt() -> ?int {\n"
+      "    return 3\n"
+      "}\n"
+      "fn f() {\n"
+      "    _ = $opt()\n"
+      "}\n",
+      "a:5:9: compile-time code can compute only an integer, float, `bool`, enum, struct, array or `string` for now, not `?int`\n"
+      "fn opt() -> ?int\nfn f() -> void\n" },
+    { "fn f() -> int {\n"
+      "    return $f() + 1\n"
+      "}\n",
+      "a:1:4: `f` depends on itself\nfn f() -> int\n" },
     { "extern fn abs(x: i32) -> i32\n"
       "fn call_c() -> i32 {\n"
       "    return abs(-3)\n"
@@ -15712,6 +15770,27 @@ TEST_CASE(compile_time_ir)
                         "    slots: x: int\n"
                         "    %0 = load int x\n"
                         "    %1 = mul int %0, 2\n"
+                        "    ret int %1\n"));
+
+    static const char dollar[] = "fn twice(x: int) -> int {\n"
+                                 "    return x * 2\n"
+                                 "}\n"
+                                 "fn f() -> int {\n"
+                                 "    x := $twice(21)\n"
+                                 "    $assert(twice(2) == 4)\n"
+                                 "    return x\n"
+                                 "}\n";
+    const char *dollars[] = { dollar };
+    REQUIRE(compiles_to(dollars, 1, 1, true,
+                        "fn twice(x: int) -> int\n"
+                        "    slots: x: int\n"
+                        "    %0 = load int x\n"
+                        "    %1 = mul int %0, 2\n"
+                        "    ret int %1\n"
+                        "fn f() -> int\n"
+                        "    slots: x: int\n"
+                        "    store int x, 42\n"
+                        "    %1 = load int x\n"
                         "    ret int %1\n"));
     return true;
 }

@@ -478,6 +478,18 @@ fn parse_operand(p: *Parser) -> void {
         return
     }
 
+    if kind == .dollar {
+        if !descend(p) {
+            return
+        }
+        p.pos += 1
+        parser_emit(p, .comptime_start, at)
+        parse_operand(p)
+        parser_emit(p, .comptime, at)
+        p.depth -= 1
+        return
+    }
+
     if kind == .import {
         if p.tokens.kinds[at + 1] != .string {
             p.pos += 1

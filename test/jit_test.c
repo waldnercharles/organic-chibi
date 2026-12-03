@@ -6717,7 +6717,7 @@ TEST_CASE(string_defaults)
     return true;
 }
 
-static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5" };
+static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6" };
 
 static const CallCase COMPILE_TIME_CASES[] = {
     { "ct0", 1, 0, 895, 0 },
@@ -6732,6 +6732,8 @@ static const CallCase COMPILE_TIME_CASES[] = {
     { "ct4", 2, 0, 52105, 0 },
     { "ct5", 0, 1, 111004, 0 },
     { "ct5", 1, 0, 117003, 0 },
+    { "ct6", 0, 1, 2145, 0 },
+    { "ct6", 7, -5, 19139, 0 },
 };
 
 TEST_CASE(compile_time_calls)

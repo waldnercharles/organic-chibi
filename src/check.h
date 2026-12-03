@@ -335,6 +335,7 @@ typedef struct
     bool returns_value;
     bool narrows;
     bool scanned;
+    u32 dollar;
 } Body;
 
 typedef struct
