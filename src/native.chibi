@@ -23,7 +23,7 @@ struct Native {
 }
 
 fn jit_write(enable: bool) {
-    if target_os == .macos and target_arch == .arm64 {
+    $if target_os == .macos and target_arch == .arm64 {
         pthread_jit_write_protect_np(i32(!enable))
     }
 }
@@ -93,7 +93,7 @@ export fn native_end(n: *Native, code_size: u64) {
     n.code_size = code_size
     jit_write(false)
 
-    if target_os == .macos and target_arch == .arm64 {
+    $if target_os == .macos and target_arch == .arm64 {
         sys_icache_invalidate(n.code, code_size)
     } else if target_arch == .arm64 {
         __clear_cache(n.code, bitcast(?[*]u8, n.code + code_size))

@@ -54,17 +54,29 @@ extern fn fflush(stream: ?*u8) -> i32
 extern fn abort()
 extern fn ldexp(p0: f64, p1: i32) -> f64
 extern fn __clear_cache(begin: ?[*]u8, end: ?[*]u8)
-extern fn pthread_jit_write_protect_np(enabled: i32)
-extern fn sys_icache_invalidate(start: ?[*]u8, len: u64)
-extern stdout: *u8
-extern stderr: *u8
-extern __stdoutp: *u8
-extern __stderrp: *u8
 
-fn c_stdout() -> *u8 {
-    return if target_os == .macos then __stdoutp else stdout
-}
+$if target_os == .macos {
+    extern fn pthread_jit_write_protect_np(enabled: i32)
+    extern fn sys_icache_invalidate(start: ?[*]u8, len: u64)
+    extern __stdoutp: *u8
+    extern __stderrp: *u8
 
-fn c_stderr() -> *u8 {
-    return if target_os == .macos then __stderrp else stderr
+    fn c_stdout() -> *u8 {
+        return __stdoutp
+    }
+
+    fn c_stderr() -> *u8 {
+        return __stderrp
+    }
+} else {
+    extern stdout: *u8
+    extern stderr: *u8
+
+    fn c_stdout() -> *u8 {
+        return stdout
+    }
+
+    fn c_stderr() -> *u8 {
+        return stderr
+    }
 }
