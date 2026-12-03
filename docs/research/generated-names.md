@@ -2,7 +2,7 @@
 
 Written 2026-12-02, as the first step of compile-time code on the roadmap, for the owner's review. On 2026-11-25 the owner chose that compile-time code may generate any declaration (option B4 of [comptime-generics-reflection.md](comptime-generics-reflection.md) 7.2), so a generated name can come from data, and the checker can't know every name before it starts. A lookup that misses waits until every generator that could declare the name has run, and a name is reported as undeclared only when nothing is left to run. On 2026-11-26 the owner chose that a top-level `$if` may declare names, registered with their condition. Both rows ask for the checker's design for this wait before compile-time code is built, and the row on a program that watches the compiler (option N) asks that the design cover it too. This note gives that design.
 
-Inserted code is spelled `$insert(…)` (owner, 2026-12-03). This note writes it `$insert(text)`.
+Inserted code is placed by a `$` whose value is code, and `parse(text)` turns text into code (owner, 2026-12-03). This note, written before that, writes it `$insert(text)`.
 
 Sources:
 - rustc: the [rustc dev guide](https://rustc-dev-guide.rust-lang.org/macro-expansion.html), "Expansion and AST Integration" and "Error Recovery", and the [Name Resolution](https://rustc-dev-guide.rust-lang.org/name-resolution.html) chapter, "Overall strategy" and "Scopes and ribs".
