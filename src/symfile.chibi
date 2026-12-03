@@ -656,7 +656,7 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
             write_base(b, "bool", DW_ATE_boolean, 1)
             return
         }
-        TYPE_INT, TYPE_FLOAT, TYPE_UINTPTR, TYPE_ERROR => {
+        TYPE_INT, TYPE_FLOAT, TYPE_UINTPTR, TYPE_ERROR, TYPE_CODE => {
             if u32(type) >= NFIXED_TYPES and t.kinds[type] == TYPE_INT {
                 write_odd_base(b, c, type)
                 return

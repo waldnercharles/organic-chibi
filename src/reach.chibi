@@ -65,6 +65,41 @@ fn reach_funcs(c: *Checker, r: *Reach) {
     free(bitcast(?[*]u8, todo))
 }
 
+fn quote_at(code: *IrCode, f: *IrFunc) -> u32 {
+    for i in 0..f.count {
+        if code.kinds[f.first + i] == .quote {
+            return i
+        }
+    }
+    return NO_SLOT
+}
+
+fn line_token(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
+    for k in 0..f.nlines {
+        line := code.lines[f.first_line + k]
+        if i < line.end {
+            return line.token
+        }
+    }
+    return code.lines[f.first_line + f.nlines - 1].token
+}
+
+@noinline fn reject_run_time_code(c: *Checker) {
+    ir := &c.ir
+    r := Reach.{
+        .funcs = bitcast([*]bool, calloc(u64(ir.nfuncs) + 1, 1)!!),
+    }
+    reach_funcs(c, &r)
+    for f in 0..ir.nfuncs {
+        fn_ := &ir.funcs[f]
+        at := if r.funcs[f] then quote_at(&ir.code, fn_) else NO_SLOT
+        if at != NO_SLOT {
+            report(c, c.decls.files[fn_.decl], line_token(&ir.code, fn_, at), .code_run_time, 0, 0)
+        }
+    }
+    free(bitcast(?[*]u8, r.funcs))
+}
+
 fn mark_object(live: [*]bool, todo: [*]u32, n: *u32, k: u32) {
     if !live[k] {
         live[k] = true

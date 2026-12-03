@@ -54,6 +54,9 @@ struct Evaluator {
     second: u64,
     maps: [*]?*EvalMaps = undefined,
     nmaps: u32,
+    opens_base: u32,
+    stack_base: u32,
+    text_base: u32,
 }
 
 eval_memory: ?[*]u8 = nil
@@ -476,6 +479,216 @@ fn eval_arith(kind: IrKind, x: u64, y: u64, t: EvalTy, out: *u64) -> u32 {
     return if eval_fits(w, t) then 0 else u32(TRAP_OVERFLOW)
 }
 
+fn eval_push_entry(c: *Checker, node: u32, value: Operand) -> u32 {
+    if c.ncode_entries + c.ncode_stack >= CODE_LIMIT {
+        return EVAL_MEMORY
+    }
+    if c.ncode_stack == c.code_stack_cap {
+        c.code_stack_cap *= 2
+        c.code_stack = bitcast([*]CodeEntry, resize(bitcast(?[*]u8, c.code_stack), u64(c.code_stack_cap), sizeof(CodeEntry)))
+    }
+    c.code_stack[c.ncode_stack] = CodeEntry.{ .node = node, .value = value }
+    c.ncode_stack += 1
+    return 0
+}
+
+fn eval_text(c: *Checker, n: u64) -> u32 {
+    if u64(c.ncode_text) + n > u64(DATA_LIMIT) {
+        return EVAL_MEMORY
+    }
+    need := c.ncode_text + u32(n)
+    if need > c.code_text_cap {
+        c.code_text_cap = 2 * need
+        c.code_text = resize(c.code_text, u64(c.code_text_cap), 1)
+    }
+    return 0
+}
+
+fn eval_site_token(c: *Checker, node: u32) -> u32 {
+    file := c.code_opens[c.ncode_opens - 1].value.file
+    return c.files[file].nodes.tokens[node]
+}
+
+fn eval_site_file(c: *Checker) -> u32 {
+    return c.code_opens[c.ncode_opens - 1].value.file
+}
+
+@noinline fn eval_site_value(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, x: [*]u32) -> u32 {
+    c := e.c
+    bits := eval_operand(f, vals, x[1])
+    if type == .code {
+        return eval_push_entry(c, x[0], Operand.{ .type = .code, .ref = exact_int(&c.exacts, bitcast(int, bits)) })
+    }
+    if type == .string {
+        n := eval_operand(f, vals, x[2])
+        if n != 0 and !eval_valid(e, bits, n) {
+            return EVAL_ACCESS
+        }
+        at := reserve_bytes(c, eval_site_file(c), eval_site_token(c, x[0]), n + 1, 1)
+        if at == NO_SLOT {
+            return EVAL_REPORTED
+        }
+        data := c.ir.data
+        if n != 0 {
+            data[at:n] = bitcast([*]u8, bits)[0:n]
+        }
+        data[u64(at) + n] = 0
+        return eval_push_entry(c, x[0], add_string(c, at, u32(n)))
+    }
+    t := eval_ty(c, type)
+    if t.float and !eval_finite(bits, t.bits) {
+        report(c, eval_site_file(c), eval_site_token(c, x[0]), .eval_float, 0, 0)
+        return EVAL_REPORTED
+    }
+    return eval_push_entry(c, x[0], Operand.{ .type = type, .ref = bits_exact(c, type, eval_canon(bits, t)) })
+}
+
+@noinline fn eval_part(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, x: [*]u32, constant: bool) -> u32 {
+    c := e.c
+    if !constant and type == .string {
+        p := eval_operand(f, vals, x[1])
+        n := eval_operand(f, vals, x[2])
+        if n != 0 and !eval_valid(e, p, n) {
+            return EVAL_ACCESS
+        }
+        if eval_text(c, n) != 0 {
+            return EVAL_MEMORY
+        }
+        if n != 0 {
+            c.code_text[c.ncode_text:n] = bitcast([*]u8, p)[0:n]
+        }
+        c.ncode_text += u32(n)
+        return 0
+    }
+
+    o := Operand.{ .type = type, .ref = x[1] }
+    if !constant {
+        o.ref = bits_exact(c, type, eval_canon(eval_operand(f, vals, x[1]), eval_ty(c, type)))
+    }
+    n := write_hole_part(c, o, nil)
+    if n == HOLE_INVALID {
+        report(c, eval_site_file(c), eval_site_token(c, x[0]), .hole_part, 0, u32(type))
+        return EVAL_REPORTED
+    }
+    if eval_text(c, n) != 0 {
+        return EVAL_MEMORY
+    }
+    _ = write_hole_part(c, o, c.code_text + c.ncode_text)
+    c.ncode_text += u32(n)
+    return 0
+}
+
+@noinline fn eval_name(e: *Evaluator, node: u32) -> u32 {
+    c := e.c
+    text := c.code_text + e.text_base
+    len := c.ncode_text - e.text_base
+    c.ncode_text = e.text_base
+    arena := c.names.arena
+    mark := arena_mark(arena)
+    kept := bitcast([*]u8, arena_alloc(arena, u64(len), 1))
+    if len != 0 {
+        kept[0:len] = text[0:len]
+    }
+    count := c.names.count
+    name := names_intern(c.names, kept, len)
+    if c.names.count == count {
+        arena_restore(arena, mark)
+    } else {
+        grow_name_tables(c)
+    }
+    if !is_name_text(kept, u64(len)) {
+        report(c, eval_site_file(c), eval_site_token(c, node), .hole_text, u32(name), 0)
+        return EVAL_REPORTED
+    }
+    return eval_push_entry(c, node, Operand.{ .ref = u32(name) })
+}
+
+@noinline fn eval_drop_opens(e: *Evaluator) {
+    c := e.c
+    while c.ncode_opens > e.opens_base and c.code_opens[c.ncode_opens - 1].depth >= e.depth {
+        c.ncode_stack = c.code_opens[c.ncode_opens - 1].mark
+        c.ncode_opens -= 1
+    }
+}
+
+@noinline fn eval_close(e: *Evaluator, open: u32, out: *u64) -> u32 {
+    c := e.c
+    while c.ncode_opens > e.opens_base {
+        top := &c.code_opens[c.ncode_opens - 1]
+        if top.depth == e.depth and top.open == open {
+            break
+        }
+        c.ncode_stack = top.mark
+        c.ncode_opens -= 1
+    }
+    if c.ncode_opens == e.opens_base {
+        return EVAL_UNSUPPORTED
+    }
+
+    c.ncode_opens -= 1
+    r := c.code_opens[c.ncode_opens]
+    n := c.ncode_stack - r.mark
+    if c.ncodes == c.codes_cap {
+        c.codes_cap *= 2
+        c.codes = bitcast([*]CodeValue, resize(bitcast(?[*]u8, c.codes), u64(c.codes_cap), sizeof(CodeValue)))
+    }
+    if c.ncode_entries + n > c.code_entries_cap {
+        c.code_entries_cap = 2 * (c.ncode_entries + n)
+        c.code_entries = bitcast([*]CodeEntry, resize(bitcast(?[*]u8, c.code_entries), u64(c.code_entries_cap), sizeof(CodeEntry)))
+    }
+    if n != 0 {
+        c.code_entries[c.ncode_entries:n] = c.code_stack[r.mark:n]
+    }
+    v := r.value
+    v.first = c.ncode_entries
+    v.count = n
+    c.ncode_entries += n
+    c.codes[c.ncodes] = v
+    c.ncodes += 1
+    c.ncode_stack = r.mark
+    out.* = u64(c.ncodes)
+    return 0
+}
+
+@noinline fn eval_quote(e: *Evaluator, f: *EvalFunc, vals: [*]u64, i: u32, type: TypeId, a: u32, b: u32, out: *u64) -> u32 {
+    c := e.c
+    if a == QUOTE_CLOSE {
+        return eval_close(e, b, out)
+    }
+    if a == QUOTE_NAME {
+        return eval_name(e, b)
+    }
+
+    x := f.code.extra + f.first_extra + b
+    if a == QUOTE_OPEN {
+        if c.ncodes >= CODE_LIMIT {
+            return EVAL_MEMORY
+        }
+        if c.ncode_opens == c.code_opens_cap {
+            c.code_opens_cap *= 2
+            c.code_opens = bitcast([*]CodeOpen, resize(bitcast(?[*]u8, c.code_opens), u64(c.code_opens_cap), sizeof(CodeOpen)))
+        }
+        c.code_opens[c.ncode_opens] = CodeOpen.{
+            .open = i,
+            .depth = e.depth,
+            .mark = c.ncode_stack,
+            .value = CodeValue.{ .file = x[0], .begin = x[1], .end = x[2], .first_item = x[3], .nitems = x[4], .kind = CodeKind(u8(x[5])) },
+        }
+        c.ncode_opens += 1
+        return 0
+    }
+    if a == QUOTE_CONST {
+        return eval_push_entry(c, x[0], Operand.{ .type = TypeId(x[2]), .ref = x[1] })
+    }
+    if a == QUOTE_VALUE {
+        return eval_site_value(e, f, vals, type, x)
+    }
+    if a == QUOTE_PART_CONST {
+        return eval_part(e, f, vals, TypeId(x[2]), x, true)
+    }
+    return eval_part(e, f, vals, type, x, false)
+}
+
 fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]u64) -> u32 {
     c := e.c
     if e.depth == EVAL_DEPTH {
@@ -776,6 +989,9 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             }
             .drop, .prefetch, .block, .loop, .nop => {}
             .ret => {
+                if c.ncode_opens > e.opens_base {
+                    eval_drop_opens(e)
+                }
                 if is_aggregate(c, type) {
                     size := check_type_size(c, type)
                     from := eval_operand(f, vals, a)
@@ -850,6 +1066,9 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 i = m.ends[i] + 1
                 continue
             }
+            .quote => {
+                fail = eval_quote(e, f, vals, i, type, a, b, &v)
+            }
             _ => {
                 fail = EVAL_UNSUPPORTED
             }
@@ -884,10 +1103,21 @@ fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
         return EVAL_MEMORY
     }
 
-    e.* = Evaluator.{ .c = c, .memory = memory!!, .base = c.eval_used, .top = c.eval_used }
+    e.* = Evaluator.{
+        .c = c,
+        .memory = memory!!,
+        .base = c.eval_used,
+        .top = c.eval_used,
+        .opens_base = c.ncode_opens,
+        .stack_base = c.ncode_stack,
+        .text_base = c.ncode_text,
+    }
     m := eval_maps(c, &f)
     none: [1]u64 = .[0]
     failure := eval_run(e, &f, m, none[0..].ptr, result)
+    c.ncode_opens = e.opens_base
+    c.ncode_stack = e.stack_base
+    c.ncode_text = e.text_base
     eval_free_maps(m)
     for k in 0..e.nmaps {
         if e.maps[k] {

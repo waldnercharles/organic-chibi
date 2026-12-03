@@ -196,6 +196,18 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "hole_part", "a name is made from strings, integers and enum members, not `%U`" },
     .{ "hole_text", "`%n` can't be a name: a name starts with a letter or `_` and holds only letters, digits and `_`" },
     .{ "eval_float", "`%t` comes out NaN or infinite, and a computed value must be a finite number" },
+    .{ "quote_nested", "a `$code` inside another `$code` isn't supported yet" },
+    .{ "quote_local", "`%t` is a local of the function building this code; write `$%t` to use its value" },
+    .{ "quote_value", "a `$` inside `$code` stands for code, a number, a `bool`, an enum member or a string, not `%U`" },
+    .{ "quote_jump", "a `$for` inside `$code` can't hold `break` or `continue` yet" },
+    .{ "quote_switch", "a `$switch` inside `$code` isn't supported yet" },
+    .{ "code_statements", "this code holds statements, so it can't stand where a value goes" },
+    .{ "code_empty", "this code is empty, so it can't stand where a value goes" },
+    .{ "code_top", "code placed at the top level holds only declarations for now" },
+    .{ "code_depth", "code places code more than %C deep" },
+    .{ "code_narrowed", "placed code changes `%t`, which the code around it narrows; check it again after the `$`" },
+    .{ "code_run_time", "code exists only while compiling, but the program can reach this `$code` while it runs" },
+    .{ "shadow_placed", "`%t` is already a local, declared in another file" },
 ]
 
 enum DiagnosticKind: u8 {

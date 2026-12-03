@@ -16038,10 +16038,217 @@ static const Case COMPILE_TIME[] = {
       "fn f() -> int\nfn g() -> int\nconst a = 1\nconst a = 1\n" },
 };
 
+static const Case QUOTES[] = {
+    { "struct Point { x: f64, y: f64 }\n"
+      "fn getter(field: string) -> code {\n"
+      "    return $code {\n"
+      "        fn $(\"get_\", field)(p: Point) -> f64 {\n"
+      "            return p.$field\n"
+      "        }\n"
+      "    }\n"
+      "}\n"
+      "fn getters(fields: [2]string) -> code {\n"
+      "    return $code {\n"
+      "        $for f in fields {\n"
+      "            $getter(f)\n"
+      "        }\n"
+      "    }\n"
+      "}\n"
+      "$getters(string.[\"x\", \"y\"])\n"
+      "const ANSWER := $code(2 * 21)\n"
+      "const A := $ANSWER\n"
+      "const B := get_x(Point.{ 1, 2 }) + 1\n",
+      "struct Point { x: f64, y: f64 }\n"
+      "fn getter(field: string) -> code\n"
+      "fn getters(fields: [2]string) -> code\n"
+      "const ANSWER: code = $code\n"
+      "const A = 42\n"
+      "const B: f64 = 2\n"
+      "fn get_x(p: Point) -> f64\n"
+      "fn get_y(p: Point) -> f64\n" },
+    { "fn bad_local(field: string) -> code {\n"
+      "    y := 2\n"
+      "    return $code {\n"
+      "        x := field\n"
+      "        y := 1\n"
+      "        z := y + $y\n"
+      "    }\n"
+      "}\n"
+      "fn nested() -> code {\n"
+      "    return $code {\n"
+      "        fn f() -> code {\n"
+      "            return $code(1)\n"
+      "        }\n"
+      "    }\n"
+      "}\n"
+      "fn bad_value(p: *int) -> code {\n"
+      "    return $code($p)\n"
+      "}\n"
+      "fn jumps(n: int) -> code {\n"
+      "    return $code {\n"
+      "        $for i in 0..n {\n"
+      "            break\n"
+      "        }\n"
+      "    }\n"
+      "}\n"
+      "fn switches(n: int) -> code {\n"
+      "    return $code {\n"
+      "        $switch n {\n"
+      "            _ => {}\n"
+      "        }\n"
+      "    }\n"
+      "}\n"
+      "fn holes(n: f64) -> code {\n"
+      "    return $code {\n"
+      "        fn $(\"f\", n)() {}\n"
+      "        fn $(\"g\", 1.5)() {}\n"
+      "    }\n"
+      "}\n",
+      "a:4:14: `field` is a local of the function building this code; write `$field` to use its value\n"
+      "a:12:20: a `$code` inside another `$code` isn't supported yet\n"
+      "a:17:19: a `$` inside `$code` stands for code, a number, a `bool`, an enum member or a string, not `*int`\n"
+      "a:21:9: a `$for` inside `$code` can't hold `break` or `continue` yet\n"
+      "a:28:9: a `$switch` inside `$code` isn't supported yet\n"
+      "a:35:19: a name is made from strings, integers and enum members, not `f64`\n"
+      "a:36:19: a name is made from strings, integers and enum members, not `untyped float`\n"
+      "fn bad_local(field: string) -> code\n"
+      "fn nested() -> code\n"
+      "fn bad_value(p: *int) -> code\n"
+      "fn jumps(n: int) -> code\n"
+      "fn switches(n: int) -> code\n"
+      "fn holes(n: f64) -> code\n" },
+    { "fn block() -> code {\n"
+      "    return $code {\n"
+      "        y := 1\n"
+      "    }\n"
+      "}\n"
+      "fn run() {\n"
+      "    v := $block()\n"
+      "}\n",
+      "a:7:10: this code holds statements, so it can't stand where a value goes\n"
+      "fn block() -> code\n"
+      "fn run() -> void\n" },
+    { "fn empty() -> code {\n"
+      "    c: code\n"
+      "    return c\n"
+      "}\n"
+      "fn run() -> int {\n"
+      "    $empty()\n"
+      "    return $empty()\n"
+      "}\n",
+      "a:7:12: this code is empty, so it can't stand where a value goes\n"
+      "fn empty() -> code\n"
+      "fn run() -> int\n" },
+    { "fn named(s: string) -> code {\n"
+      "    return $code {\n"
+      "        fn $(s)() {}\n"
+      "    }\n"
+      "}\n"
+      "$named(\"1x\")\n",
+      "a:3:12: `1x` can't be a name: a name starts with a letter or `_` and holds only letters, digits and `_`\n"
+      "fn named(s: string) -> code\n" },
+    { "fn statements() -> code {\n"
+      "    return $code {\n"
+      "        f()\n"
+      "        const K := 1\n"
+      "    }\n"
+      "}\n"
+      "fn f() {}\n"
+      "$statements()\n",
+      "a:3:9: code placed at the top level holds only declarations for now\n"
+      "fn statements() -> code\n"
+      "fn f() -> void\n"
+      "const K = 1\n" },
+    { "fn clear(v: code) -> code {\n"
+      "    return $code {\n"
+      "        $v = nil\n"
+      "    }\n"
+      "}\n"
+      "fn run(p: ?*int) {\n"
+      "    q := p\n"
+      "    if q != nil {\n"
+      "        for k in 0..3 {\n"
+      "            _ = q.*\n"
+      "            $clear($code(q))\n"
+      "        }\n"
+      "    }\n"
+      "}\n",
+      "a:11:26: placed code changes `q`, which the code around it narrows; check it again after the `$`\n"
+      "fn clear(v: code) -> code\n"
+      "fn run(p: ?*int) -> void\n" },
+    { "fn make() -> code {\n"
+      "    return $code(1)\n"
+      "}\n"
+      "export fn f() -> i32 {\n"
+      "    c := make()\n"
+      "    return 0\n"
+      "}\n",
+      "a:2:12: code exists only while compiling, but the program can reach this `$code` while it runs\n"
+      "fn make() -> code\n"
+      "export fn f() -> i32\n" },
+};
+
 TEST_CASE(compile_time)
 {
     for (size_t i = 0; i < sizeof COMPILE_TIME / sizeof COMPILE_TIME[0]; i++) {
         REQUIRE(checks_to(&COMPILE_TIME[i].src, 1, 1, COMPILE_TIME[i].want));
+    }
+    for (size_t i = 0; i < sizeof QUOTES / sizeof QUOTES[0]; i++) {
+        REQUIRE(checks_to(&QUOTES[i].src, 1, 1, QUOTES[i].want));
+    }
+
+    static const char placed_lib[] = "fn swap(a: code, b: code) -> code {\n"
+                                     "    return $code {\n"
+                                     "        tmp := $a\n"
+                                     "        $a = $b\n"
+                                     "        $b = tmp\n"
+                                     "    }\n"
+                                     "}\n"
+                                     "fn count(body: code) -> code {\n"
+                                     "    return $code {\n"
+                                     "        for k in 0..2 {\n"
+                                     "            k = 1\n"
+                                     "            $body\n"
+                                     "        }\n"
+                                     "    }\n"
+                                     "}\n";
+    static const char *const placed_uses[] = {
+        "fn run(p: int) -> int {\n"
+        "    x := 1\n"
+        "    $swap($code(p), $code(x))\n"
+        "    return x\n"
+        "}\n",
+        "fn run() -> int {\n"
+        "    x := 1\n"
+        "    $swap($code(x), $code(x))\n"
+        "    tmp := 2\n"
+        "    return x\n"
+        "}\n",
+        "fn run() -> int {\n"
+        "    x := 1\n"
+        "    tmp := 2\n"
+        "    $swap($code(x), $code(tmp))\n"
+        "    return x\n"
+        "}\n",
+        "fn run() -> int {\n"
+        "    x := 1\n"
+        "    $count($code { x += k })\n"
+        "    return x\n"
+        "}\n",
+    };
+    static const char *const placed_wants[] = {
+        ("a:4:9: `p` is a parameter, so it can't be assigned\n"
+         "fn swap(a: code, b: code) -> code\nfn count(body: code) -> code\nfn run(p: int) -> int\n"),
+        ("b:4:5: `tmp` is already a local, declared in another file\n"
+         "fn swap(a: code, b: code) -> code\nfn count(body: code) -> code\nfn run() -> int\n"),
+        ("a:3:9: `tmp` is already a local, declared in another file\n"
+         "fn swap(a: code, b: code) -> code\nfn count(body: code) -> code\nfn run() -> int\n"),
+        ("a:11:13: `k` is a loop variable, so it can't be assigned\n"
+         "fn swap(a: code, b: code) -> code\nfn count(body: code) -> code\nfn run() -> int\n"),
+    };
+    for (size_t i = 0; i < sizeof placed_uses / sizeof placed_uses[0]; i++) {
+        const char *placed[] = { placed_lib, placed_uses[i] };
+        REQUIRE(checks_to(placed, 2, 1, placed_wants[i]));
     }
 
     static const char entry_for[] = "$for x in 0..2 {\n"
@@ -16152,6 +16359,49 @@ TEST_CASE(compile_time_ir)
                         "    end\n"
                         "    %27 = load int t\n"
                         "    ret int %27\n"));
+
+    static const char quoted[] = "fn getter(field: string) -> code {\n"
+                                 "    return $code {\n"
+                                 "        fn $(\"get_\", field)(p: int) -> int {\n"
+                                 "            return p\n"
+                                 "        }\n"
+                                 "    }\n"
+                                 "}\n"
+                                 "fn square(v: code) -> code {\n"
+                                 "    return $code($v * $v)\n"
+                                 "}\n"
+                                 "fn f(a: int) -> int {\n"
+                                 "    return $square($code(a + 1))\n"
+                                 "}\n";
+    const char *quotes[] = { quoted };
+    REQUIRE(compiles_to(quotes, 1, 1, true,
+                        "fn getter(field: string) -> code\n"
+                        "    slots: field: string, field.len: int\n"
+                        "    quote open\n"
+                        "    %1 = load string field\n"
+                        "    %2 = load int field.len\n"
+                        "    quote part \"get_\"\n"
+                        "    quote part string %1, %2\n"
+                        "    quote name\n"
+                        "    %6 = quote close @0\n"
+                        "    ret code %6\n"
+                        "fn square(v: code) -> code\n"
+                        "    slots: v: code\n"
+                        "    quote open\n"
+                        "    %1 = load code v\n"
+                        "    quote value code %1\n"
+                        "    %3 = load code v\n"
+                        "    quote value code %3\n"
+                        "    %5 = quote close @0\n"
+                        "    ret code %5\n"
+                        "fn f(a: int) -> int\n"
+                        "    slots: a: int\n"
+                        "    %0 = load int a\n"
+                        "    %1 = add int %0, 1\n"
+                        "    %2 = load int a\n"
+                        "    %3 = add int %2, 1\n"
+                        "    %4 = mul int %1, %3\n"
+                        "    ret int %4\n"));
     return true;
 }
 

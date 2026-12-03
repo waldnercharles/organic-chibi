@@ -45,6 +45,9 @@ typedef struct
     Nodes out;
     int count;
     int top_count;
+    int pending;
+    int kept;
+    int quoting;
     const char *error;
     u32 error_pos;
 } Parser;

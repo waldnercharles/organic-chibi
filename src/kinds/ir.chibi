@@ -84,6 +84,7 @@ const IR_ROWS := IrRow.[
     .{ .name = "case" },
     .{ .name = "assert" },
     .{ .name = "assume" },
+    .{ .name = "quote" },
 ]
 
 enum IrKind: u8 {

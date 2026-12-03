@@ -547,6 +547,10 @@ static const struct
       "(:= ($name v) 1)\n(: ($name v 2) int 3)\n(export (fn ($name n) (block)))\n(extern (fn ($name m) (-> int)))\n(pub (fn ($name p) (block)))" },
     { "x := p.$f.y + T.$(\"a\", 1)(2) + .$k",
       "(:= x (+ (+ (field (field p ($name f)) y) (call (field T ($name \"a\" 1)) 2)) (. ($name k))))" },
+    { "x := $code { a := $b\nfn $(c)() {} }",
+      "(:= x ($code (:= a ($ b)) (fn ($name c) (block))))" },
+    { "x := $code($a * b) + $code(1)",
+      "(:= x (+ ($code (* ($ a) b)) ($code 1)))" },
 };
 
 static const struct
@@ -928,6 +932,8 @@ static const struct
     { "enum E { $(a, b), $c }", "ENUM_START HOLE_START NAME HOLE_PART NAME HOLE ENUM_MEMBER HOLE_START NAME HOLE ENUM_MEMBER ENUM" },
     { "enum E { $for x in a { $x } }", "ENUM_START COMPTIME_FOR_START NAME FOR_VALUE HOLE_START NAME HOLE ENUM_MEMBER COMPTIME_FOR ENUM" },
     { "p.$f[0]\n.$(g)", "NAME HOLE_START NAME HOLE FIELD INT INDEX HOLE_START NAME HOLE FIELD EXPR_STMT" },
+    { "x := $code { a }", "QUOTE_START NAME EXPR_STMT QUOTE VAR_INIT" },
+    { "$code($a)", "QUOTE_START COMPTIME_START NAME COMPTIME QUOTE_EXPR EXPR_STMT" },
 };
 // clang-format on
 
@@ -1014,6 +1020,76 @@ TEST_CASE(top_level)
 {
     for (size_t i = 0; i < sizeof TOP_LEVEL / sizeof TOP_LEVEL[0]; i++) {
         REQUIRE(top_level_is(TOP_LEVEL[i].src, TOP_LEVEL[i].want));
+    }
+    return true;
+}
+
+static bool
+quote_items_are(const char *text, const char *want)
+{
+    Arena arena = { 0 };
+    Parse r = parse(&arena, text);
+
+    char got[512] = "";
+    size_t got_len = 0;
+    bool ordered = r.count >= 0;
+    for (int q = 0; q < r.count; q++) {
+        if (r.nodes.kinds[q] != NODE_QUOTE) {
+            continue;
+        }
+        int start = q;
+        int depth = 0;
+        while (r.nodes.kinds[start] != NODE_QUOTE_START || depth != 0) {
+            depth += r.nodes.kinds[start] == NODE_QUOTE;
+            start--;
+            depth -= r.nodes.kinds[start] == NODE_QUOTE_START && depth > 0;
+        }
+        u32 first = r.tokens.ids[r.nodes.tokens[start] + 1];
+        u32 n = r.tokens.ids[r.nodes.tokens[q]];
+        ordered = ordered && first + n <= (u32)r.ntokens && (n == 0 || r.nodes.top_ends[first + n - 1] == (u32)q);
+        u32 item = first;
+        got_len += (size_t)snprintf(got + got_len, sizeof got - got_len, "%s[", got_len == 0 ? "" : " ");
+        for (int i = start + 1; i < q; i++) {
+            const char *gap = i == start + 1 ? "" : " ";
+            if (item < first + n && (u32)i == r.nodes.top_ends[item]) {
+                gap = " | ";
+                item++;
+            }
+            const char *name = node_kind_names[r.nodes.kinds[i]] + strlen("NODE_");
+            got_len += (size_t)snprintf(got + got_len, sizeof got - got_len, "%s%s", gap, name);
+        }
+        got_len += (size_t)snprintf(got + got_len, sizeof got - got_len, "]");
+    }
+
+    bool same = ordered && top_ends_cover_nodes(r) && strcmp(got, want) == 0;
+    if (!same) {
+        fprintf(stderr, "parse \"%s\"\n  got:  %s\n  want: %s\n", text, got, want);
+    }
+
+    arena_free(&arena);
+    return same;
+}
+
+// clang-format off
+static const struct
+{
+    const char *src;
+    const char *want;
+} QUOTE_ITEMS[] = {
+    { "x := $code {}", "[]" },
+    { "x := $code {\n    a := 1\n    f()\n}",
+      "[INT VAR_INIT | NAME CALL_ARGS CALL EXPR_STMT]" },
+    { "fn g() -> code {\n    return $code {\n        $for x in a {\n            fn $x() {}\n        }\n        $if b {\n            c()\n        }\n    }\n}",
+      "[COMPTIME_FOR_START NAME FOR_VALUE | FN_START HOLE_START NAME HOLE FN_BODY BLOCK_START BLOCK FN | COMPTIME_FOR | COMPTIME_IF_START NAME COMPTIME_THEN | NAME CALL_ARGS CALL EXPR_STMT | COMPTIME_IF]" },
+    { "x := $code {\n    a := $(f($code { b() }))\n    c()\n}\ny := $code { d() }",
+      "[NAME CALL_ARGS CALL EXPR_STMT] [COMPTIME_START NAME CALL_ARGS QUOTE_START NAME CALL_ARGS CALL EXPR_STMT QUOTE CALL COMPTIME VAR_INIT | NAME CALL_ARGS CALL EXPR_STMT] [NAME CALL_ARGS CALL EXPR_STMT]" },
+};
+// clang-format on
+
+TEST_CASE(quote_items)
+{
+    for (size_t i = 0; i < sizeof QUOTE_ITEMS / sizeof QUOTE_ITEMS[0]; i++) {
+        REQUIRE(quote_items_are(QUOTE_ITEMS[i].src, QUOTE_ITEMS[i].want));
     }
     return true;
 }
@@ -1197,6 +1273,7 @@ TEST_SUITE(parser_tests)
     RUN_TEST_CASE(trees);
     RUN_TEST_CASE(postorders);
     RUN_TEST_CASE(top_level);
+    RUN_TEST_CASE(quote_items);
     RUN_TEST_CASE(errors);
     RUN_TEST_CASE(depth_limit);
     RUN_TEST_CASE(long_chains);

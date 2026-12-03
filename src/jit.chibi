@@ -420,7 +420,7 @@ fn type_info(c: *Checker, type: TypeId) -> Info {
         return Info.{ .scale = lane.scale, .signed = lane.signed, .small = check_type_size(c, type) == 64, .unsupported = true, .memory = true }
     }
     bits := c.types.arg0[type]
-    integer := kind in .{TYPE_INT, TYPE_ERROR}
+    integer := kind in .{TYPE_INT, TYPE_ERROR, TYPE_CODE}
     if integer and bits == 128 {
         return Info.{ .scale = 3, .signed = c.types.arg1[type] != 0, .unsupported = true, .memory = true, .pair = true }
     }
@@ -788,6 +788,20 @@ fn arm_end(e: *Emit, i: u32) -> u32 {
 
 fn in_pool(h: u8) -> bool {
     return if i32(h) < 32 then u32(INT_POOL) >> i32(h) & 1 != 0 else i32(h) < 64 and u32(FLOAT_POOL) >> (i32(h) - 32) & 1 != 0
+}
+
+@noinline fn quote_op(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
+    if a == QUOTE_OPEN {
+        jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
+    } else if a in .{QUOTE_VALUE, QUOTE_PART} {
+        x := e.ir.extra + e.fn.first_extra + b
+        release(e, x[1])
+        if jit_is_pair(e, type) {
+            release(e, x[2])
+        }
+    } else if a == QUOTE_CLOSE {
+        load_immediate(&e.as, result(e, i, e.info[type]), 0, e.info[type])
+    }
 }
 
 fn jit_is_pair(e: *Emit, type: TypeId) -> bool {
@@ -1416,6 +1430,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 }
                 .assert => {
                     check_assert(e, a, u8(b))
+                }
+                .quote => {
+                    quote_op(e, i, type, a, b)
                 }
                 .assume => {
                     release(e, a)

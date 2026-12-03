@@ -25,6 +25,7 @@ const TYPE_UNION := 23
 const TYPE_MANY := 24
 const TYPE_NIL := 25
 const TYPE_PACKED := 26
+const TYPE_CODE := 27
 
 struct TypeRow {
     name: string,
@@ -79,6 +80,7 @@ const TYPE_ROWS := TypeRow.[
     .{ .name = "i64x8", .kind = TYPE_VECTOR, .elem = "i64", .arg1 = 8, .text = "i64x8" },
     .{ .name = "string", .kind = TYPE_SLICE, .elem = "u8", .arg1 = 1, .text = "string" },
     .{ .name = "cstring", .kind = TYPE_MANY, .elem = "u8", .arg1 = 1, .text = "cstring" },
+    .{ .name = "code", .kind = TYPE_CODE, .arg0 = 32, .text = "code" },
 ]
 
 enum TypeId: u32 {

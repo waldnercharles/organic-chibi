@@ -123,7 +123,7 @@ fn scalar_of(c: *Checker, type_in: TypeId) -> Scalar {
                 .bits = c.types.arg0[type],
             }
         }
-        TYPE_ERROR => {
+        TYPE_ERROR, TYPE_CODE => {
             return Scalar.{ .fl = false, .sign = false, .bits = c.types.arg0[type] }
         }
         TYPE_FLOAT => {
@@ -230,7 +230,7 @@ fn produces(s: *Source, i: u32) -> bool {
         k := s.c.types.kinds[type]
         return type != .void and k != TYPE_STRUCT and k != TYPE_ARRAY
     }
-    return kind < .call or kind == .end and type != .none
+    return kind < .call or kind == .end and type != .none or kind == .quote and s.code.as[g] == QUOTE_CLOSE
 }
 
 fn extra(s: *Source, b: u32) -> [*]u32 {
@@ -974,6 +974,15 @@ fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
                 n += consume(s, a)
                 if is_pair_type(s.c, type) {
                     n += consume(s, b)
+                }
+            }
+        }
+        .quote => {
+            if a in .{QUOTE_VALUE, QUOTE_PART} {
+                x := extra(s, b)
+                n += consume(s, x[1])
+                if is_pair_type(s.c, type) {
+                    n += consume(s, x[2])
                 }
             }
         }
@@ -1785,6 +1794,13 @@ fn put_instruction(s: *Source, i: u32) {
         }
         .assume => {
             put_line(s, "if (!%o) __builtin_unreachable();", u64(a))
+        }
+        .quote => {
+            if a == QUOTE_OPEN {
+                put_line(s, "%T;", TRAP_UNREACHABLE)
+            } else if a == QUOTE_CLOSE {
+                put_line(s, "v%u = 0;", u64(i))
+            }
         }
         .second, .drop, .block, .loop, .nop => {}
     }

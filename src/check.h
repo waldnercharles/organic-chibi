@@ -49,6 +49,7 @@ typedef enum
     TYPE_MANY,
     TYPE_NIL,
     TYPE_PACKED,
+    TYPE_CODE,
 } TypeKind;
 
 #define CHIBI_FIXED_TYPE_ID(id, kind, arg0, arg1, text) id,
@@ -207,7 +208,34 @@ typedef struct
     Operand value;
     Operand index;
     u32 parent;
+    u32 code;
 } ForCopy;
+
+typedef struct
+{
+    u32 file;
+    u32 begin;
+    u32 end;
+    u32 first_item;
+    u32 nitems;
+    u32 first;
+    u32 count;
+    u8 kind;
+} CodeValue;
+
+typedef struct
+{
+    u32 node;
+    Operand value;
+} CodeEntry;
+
+typedef struct
+{
+    u32 open;
+    u32 depth;
+    u32 mark;
+    CodeValue value;
+} CodeOpen;
 
 typedef struct
 {
@@ -255,6 +283,7 @@ typedef struct
     u32 marked;
     u32 last;
     u32 name;
+    u32 file;
     bool open;
     bool reachable;
     bool ends;
@@ -354,6 +383,10 @@ typedef struct
     bool narrows;
     bool scanned;
     u32 dollar;
+    u32 file;
+    u32 home;
+    u32 foreign_from;
+    u32 points;
 } Body;
 
 typedef struct
@@ -525,10 +558,31 @@ typedef struct
     ForCopy *copies;
     u32 ncopies;
     u32 copies_cap;
-    u32 *fors;
-    u32 nfors;
-    u32 fors_cap;
-    u32 fors_done;
+    u32 *gens;
+    u32 ngens;
+    u32 gens_cap;
+    u32 gens_done;
+    CodeValue *codes;
+    u32 ncodes;
+    u32 codes_cap;
+    CodeEntry *code_entries;
+    u32 ncode_entries;
+    u32 code_entries_cap;
+    CodeOpen *code_opens;
+    u32 ncode_opens;
+    u32 code_opens_cap;
+    CodeEntry *code_stack;
+    u32 ncode_stack;
+    u32 code_stack_cap;
+    u8 *code_text;
+    u32 ncode_text;
+    u32 code_text_cap;
+    u32 placing;
+    u32 place_depth;
+    u32 quotes;
+    u32 *slot_points;
+    u32 nslot_points;
+    u32 slot_points_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

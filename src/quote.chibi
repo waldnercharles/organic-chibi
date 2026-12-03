@@ -1,0 +1,560 @@
+fn mark_slot_file(c: *Checker, file: u32) {
+    if c.nslot_points + 2 > c.slot_points_cap {
+        c.slot_points_cap = 2 * c.slot_points_cap + 2
+        c.slot_points = bitcast([*]u32, resize(bitcast(?[*]u8, c.slot_points), u64(c.slot_points_cap), sizeof(u32)))
+    }
+    at := c.body.code.nslots - c.body.first_slot
+    if c.body.foreign_from == NO_SLOT {
+        c.body.foreign_from = at
+    }
+    c.slot_points[c.nslot_points] = at
+    c.slot_points[c.nslot_points + 1] = file
+    c.nslot_points += 2
+}
+
+@noinline fn foreign_temp(c: *Checker, type: TypeId) -> u32 {
+    mark_slot_file(c, c.body.home)
+    slot := add_slot(c, .none, type, c.decls.roots[c.body.decl])
+    mark_slot_file(c, c.body.file)
+    return slot
+}
+
+@noinline fn foreign_file(c: *Checker, slot: u32) -> u32 {
+    file := c.body.home
+    k := c.body.points
+    while k < c.nslot_points and c.slot_points[k] <= slot {
+        file = c.slot_points[k + 1]
+        k += 2
+    }
+    return file
+}
+
+fn code_handle(c: *Checker, o: Operand) -> u32 {
+    return u32(exact_bits(&c.exacts, value_of(o)))
+}
+
+fn item_after(ends: [*]u32, lo_in: u32, hi_in: u32, node: u32) -> u32 {
+    lo := lo_in
+    hi := hi_in
+    while lo < hi {
+        mid := lo + (hi - lo) / 2
+        if ends[mid] <= node {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return lo
+}
+
+fn quote_jumps(kinds: [*]NodeKind, begin: u32, end: u32) -> bool {
+    depth: u32 = 0
+    for i in begin..end {
+        k := kinds[i]
+        if k in .{.for_start, .while_start} {
+            depth += 1
+        } else if k in .{.for, .while} {
+            depth -= 1
+        } else if depth == 0 and k in .{.break, .continue} {
+            return true
+        }
+    }
+    return false
+}
+
+fn quote_open(c: *Checker, file: u32, begin: u32, end: u32, first: u32, n: u32, kind: CodeKind) -> u32 {
+    words: [6]u32 = .[file, begin, end, first, n, u32(kind)]
+    c.quotes += 1
+    return emit_extra(c, .quote, .none, QUOTE_OPEN, words[0..].ptr, 6)
+}
+
+fn quote_add(c: *Checker, node: u32, h: u32) {
+    words: [3]u32 = .[node, h, 0]
+    _ = emit_extra(c, .quote, .code, QUOTE_VALUE, words[0..].ptr, 3)
+}
+
+@noinline fn quote_locals(c: *Checker, file: u32, begin: u32, end: u32) {
+    f := &c.files[file]
+    kinds := f.nodes.kinds
+    tokens := f.nodes.tokens
+    for i in begin..end {
+        if kinds[i] != .name and f.tokens.kinds[tokens[i]] == .ident {
+            c.bound[f.tokens.ids[tokens[i]]] = 1
+        }
+    }
+
+    {
+        i := begin
+        while i < end {
+            k := kinds[i]
+            if k == .comptime_start {
+                i = closing_node(kinds, i, .comptime_start, .comptime, .comptime)
+            } else if k == .hole_start {
+                i = closing_node(kinds, i, .hole_start, .hole, .hole)
+            } else if k == .quote_start {
+                i = closing_node(kinds, i, .quote_start, .quote, .quote_expr)
+            } else if k == .comptime_for_start {
+                i = for_value_node(kinds, i)
+            } else if k in .{.comptime_if_start, .comptime_else_if, .comptime_switch_start, .comptime_case} {
+                i = choice_then(kinds, i)
+            } else if k == .name {
+                id := f.tokens.ids[tokens[i]]
+                if u32(c.bindings[id] >> 32) == c.body.owner and c.bound[id] == 0 {
+                    report(c, file, tokens[i], .quote_local, 0, 0)
+                }
+            }
+            i += 1
+        }
+    }
+
+    for i in begin..end {
+        if kinds[i] != .name and f.tokens.kinds[tokens[i]] == .ident {
+            c.bound[f.tokens.ids[tokens[i]]] = 0
+        }
+    }
+}
+
+fn quotes_value(c: *Checker, type: TypeId) -> bool {
+    k := c.types.kinds[type]
+    return type == .string or k in .{TYPE_CODE, TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_ENUM} and !check_is_int128(type)
+}
+
+@noinline fn quote_value(c: *Checker, decl: u32, file: u32, node: u32) -> u32 {
+    kinds := c.files[file].nodes.kinds
+    last := closing_node(kinds, node, .comptime_start, .comptime, .comptime)
+    reserve_stack(c, last - node + 1)
+    walk(c, decl, node + 1, last)
+    v_token := c.stack_tokens[c.sp - 1]
+    v := pop(c)
+    if v.type == .void and kinds[last + 1] == .expr_stmt {
+        return last
+    }
+
+    words: [3]u32 = .[node, 0, 0]
+    if is_value_type(v.type) and is_constant(v) {
+        words[1] = v.ref
+        words[2] = u32(v.type)
+        _ = emit_extra(c, .quote, .none, QUOTE_CONST, words[0..].ptr, 3)
+        return last
+    }
+    type := if is_place(v) then place_type(c, v) else check_value_type(c, file, v_token, v)
+    if type != .none and !quotes_value(c, type) {
+        report(c, file, v_token, .quote_value, 0, u32(type))
+        type = .none
+    }
+    v = check_convert(c, file, v_token, v, type)
+    if v.type == .none {
+        return last
+    }
+    if type == .string {
+        p := pair_of(c, v)
+        words[1] = p.first
+        words[2] = p.second
+    } else {
+        words[1] = operand_ir(c, v)
+    }
+    _ = emit_extra(c, .quote, type, QUOTE_VALUE, words[0..].ptr, 3)
+    return last
+}
+
+@noinline fn quote_hole(c: *Checker, decl: u32, file: u32, node: u32) -> u32 {
+    kinds := c.files[file].nodes.kinds
+    base := c.sp
+    failed := false
+    begin := node + 1
+    end: u32 = 0
+    while true {
+        end = hole_part_end(kinds, begin)
+        reserve_stack(c, end - begin + 2)
+        walk(c, decl, begin, end)
+        v_token := c.stack_tokens[c.sp - 1]
+        v := pop(c)
+        if is_value_type(v.type) and is_constant(v) {
+            if write_hole_part(c, v, nil) == HOLE_INVALID {
+                report(c, file, v_token, .hole_part, 0, u32(v.type))
+                v = poison
+            }
+        } else {
+            type := if is_place(v) then place_type(c, v) else check_value_type(c, file, v_token, v)
+            if type != .none and (type != .string and !(c.types.kinds[type] in .{TYPE_INT, TYPE_ENUM}) or check_is_int128(type)) {
+                report(c, file, v_token, .hole_part, 0, u32(type))
+                type = .none
+            }
+            v = check_convert(c, file, v_token, v, type)
+        }
+        failed = failed or v.type == .none
+        push_operand(c, v_token, v)
+        if kinds[end] == .hole {
+            break
+        }
+        begin = end + 1
+    }
+    if failed {
+        c.sp = base
+        return end
+    }
+
+    for k in base..c.sp {
+        o := c.stack[k]
+        words: [3]u32 = .[node, 0, 0]
+        if is_constant(o) {
+            words[1] = o.ref
+            words[2] = u32(o.type)
+            _ = emit_extra(c, .quote, .none, QUOTE_PART_CONST, words[0..].ptr, 3)
+        } else if o.type == .string {
+            p := pair_of(c, o)
+            words[1] = p.first
+            words[2] = p.second
+            _ = emit_extra(c, .quote, o.type, QUOTE_PART, words[0..].ptr, 3)
+        } else {
+            words[1] = operand_ir(c, o)
+            _ = emit_extra(c, .quote, o.type, QUOTE_PART, words[0..].ptr, 3)
+        }
+    }
+    _ = check_emit(c, .quote, .none, QUOTE_NAME, node)
+    c.sp = base
+    return end
+}
+
+@noinline fn quote_for(c: *Checker, decl: u32, file: u32, node: u32, first: u32, n: u32) -> u32 {
+    f := &c.files[file]
+    kinds := f.nodes.kinds
+    tokens := f.nodes.tokens
+    token := tokens[node] - 1
+    end := closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for)
+    value := for_value_node(kinds, node)
+    body := value + 1 + u32(kinds[value + 1] == .for_index)
+    if quote_jumps(kinds, body, end) {
+        report(c, file, token, .quote_jump, 0, 0)
+        return end
+    }
+
+    lo := item_after(f.nodes.top_ends, first, first + n, body)
+    hi := item_after(f.nodes.top_ends, first, first + n, end)
+    list := quote_open(c, file, body, end, lo, hi - lo, .list)
+    reserve_stack(c, value - node + 2)
+    push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.for_start)), c.nscope)
+    walk(c, decl, node + 1, value)
+    if c.nfacts != c.body.facts {
+        drop_between(c, file, value, end)
+    }
+    open_for(c, file, value, tokens[value], kinds[value - 1] == .range_inclusive)
+    mark_line(c, token)
+    open := quote_open(c, file, body, end, lo, hi - lo, .block)
+    quote_sites(c, decl, file, body, end, lo, hi - lo)
+    quote_add(c, node, check_emit(c, .quote, .code, QUOTE_CLOSE, open))
+    close_for(c, token)
+    mark_line(c, token)
+    c.sp -= 1
+    quote_add(c, node, check_emit(c, .quote, .code, QUOTE_CLOSE, list))
+    return end
+}
+
+fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u32, first: u32, n: u32) {
+    ends := c.files[file].nodes.top_ends
+    lo := item_after(ends, first, first + n, begin)
+    hi := item_after(ends, first, first + n, end)
+    open := quote_open(c, file, begin, end, lo, hi - lo, .block)
+    quote_sites(c, decl, file, begin, end, lo, hi - lo)
+    quote_add(c, node, check_emit(c, .quote, .code, QUOTE_CLOSE, open))
+}
+
+@noinline fn quote_if(c: *Checker, decl: u32, file: u32, node: u32, first: u32, n: u32) -> u32 {
+    kinds := c.files[file].nodes.kinds
+    end := choice_end(kinds, node)
+    opened: u32 = 0
+    i := node
+    while kinds[i] != .comptime_if {
+        if kinds[i] == .comptime_else {
+            quote_branch(c, decl, file, node, i + 1, next_branch(kinds, i), first, n)
+            break
+        }
+        header := choice_then(kinds, i)
+        reserve_stack(c, header - i + 1)
+        walk(c, decl, i + 1, header)
+        cond_token := c.stack_tokens[c.sp - 1]
+        cond := condition_of(c, file, header, cond_token, pop(c))
+        emit(c, .if, .none, condition(c, file, cond_token, cond), 0)
+        quote_branch(c, decl, file, node, header + 1, next_branch(kinds, i), first, n)
+        emit(c, .else, .none, 0, 0)
+        opened += 1
+        i = next_branch(kinds, i)
+    }
+    for _ in 0..opened {
+        emit(c, .end, .none, 0, 0)
+    }
+    return end
+}
+
+@noinline fn quote_sites(c: *Checker, decl: u32, file: u32, begin: u32, end: u32, first: u32, n: u32) {
+    kinds := c.files[file].nodes.kinds
+    tokens := c.files[file].nodes.tokens
+    i := begin
+    while i < end {
+        switch kinds[i] {
+            .comptime_start => {
+                i = quote_value(c, decl, file, i)
+            }
+            .hole_start => {
+                i = quote_hole(c, decl, file, i)
+            }
+            .comptime_for_start => {
+                i = quote_for(c, decl, file, i, first, n)
+            }
+            .comptime_if_start => {
+                i = quote_if(c, decl, file, i, first, n)
+            }
+            .comptime_switch_start => {
+                report(c, file, tokens[i], .quote_switch, 0, 0)
+                i = choice_end(kinds, i)
+            }
+            .quote_start => {
+                report(c, file, tokens[i], .quote_nested, 0, 0)
+                i = closing_node(kinds, i, .quote_start, .quote, .quote_expr)
+            }
+            _ => {}
+        }
+        i += 1
+    }
+}
+
+@noinline fn build_quote(c: *Checker, decl: u32, node: u32) -> u32 {
+    file := c.body.file
+    f := &c.files[file]
+    kinds := f.nodes.kinds
+    tokens := f.nodes.tokens
+    token := tokens[node]
+    end := closing_node(kinds, node, .quote_start, .quote, .quote_expr)
+    if !in_body(c) {
+        report(c, file, token, .unsupported, 0, 0)
+        push_operand(c, token, poison)
+        return end
+    }
+
+    kind: CodeKind = .expr
+    first: u32 = 0
+    n: u32 = 0
+    if kinds[end] == .quote {
+        kind = .block
+        first = f.tokens.ids[token + 1]
+        n = f.tokens.ids[tokens[end]]
+    }
+    quote_locals(c, file, node + 1, end)
+    open := quote_open(c, file, node + 1, end, first, n, kind)
+    mark_line(c, token)
+    quote_sites(c, decl, file, node + 1, end, first, n)
+    push(c, token, .code, REF_VALUE | check_emit(c, .quote, .code, QUOTE_CLOSE, open))
+    mark_line(c, token)
+    return end
+}
+
+fn placed(c: *Checker, node: u32) -> bool {
+    p := &c.codes[c.placing - 1]
+    return p.file == c.body.file and node >= p.begin and node < p.end
+}
+
+fn code_entry(c: *Checker, handle: u32, node: u32) -> u32 {
+    v := &c.codes[handle - 1]
+    lo := v.first
+    hi := v.first + v.count
+    while lo < hi {
+        mid := lo + (hi - lo) / 2
+        if c.code_entries[mid].node < node {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return if lo < v.first + v.count and c.code_entries[lo].node == node then lo else NO_SLOT
+}
+
+fn never_narrow(c: *Checker, slot: u32) {
+    b := &c.body
+    if slot >= b.narrowed_cap {
+        cap := b.narrowed_cap
+        b.narrowed_cap = if slot < 32 then 64 else slot * 2
+        b.narrowed = bitcast(?[*]u8, resize(b.narrowed, u64(b.narrowed_cap), 1))
+        b.narrowed!![cap:b.narrowed_cap - cap] = NARROW_OFF
+    }
+    b.narrowed!![slot] = NARROW_NEVER
+}
+
+@noinline fn check_placed_writes(c: *Checker, file: u32, begin: u32, end: u32, parent: NodeKind) {
+    f := &c.files[file]
+    kinds := f.nodes.kinds
+    held := c.nloops > c.body.loops or c.nswitches != 0
+    for i in begin..end {
+        next := if i + 1 == end then parent else kinds[i + 1]
+        if kinds[i] != .name or !takes_place[next] {
+            continue
+        }
+        binding := c.bindings[f.tokens.ids[f.nodes.tokens[i]]]
+        if u32(binding >> 32) != c.body.owner {
+            continue
+        }
+        slot := u32(binding & 0xFFFFFFFF)
+        if is_narrowed(c, slot) and (next == .addr or held) {
+            report(c, file, f.nodes.tokens[i], .code_narrowed, 0, 0)
+        } else if next == .addr {
+            never_narrow(c, slot)
+        }
+    }
+}
+
+@noinline fn place_walk(c: *Checker, decl: u32, handle: u32, token: u32, parent: NodeKind) {
+    v := c.codes[handle - 1]
+    file := c.body.file
+    code := c.body.code
+    nlines := code.nlines
+    defer_lines := c.defer_code.nlines
+    kinds := c.files[v.file].nodes.kinds
+    saved := kinds[v.end]
+    placing := c.placing
+    if in_body(c) {
+        check_placed_writes(c, v.file, v.begin, v.end, if v.kind == .expr then parent else NodeKind.none)
+    }
+
+    foreign := v.file != file and in_body(c)
+    if foreign {
+        mark_slot_file(c, v.file)
+    }
+    c.placing = handle
+    c.place_depth += 1
+    c.body.file = v.file
+    if v.kind == .expr {
+        kinds[v.end] = parent
+    }
+    reserve_stack(c, v.end - v.begin + 1)
+    walk(c, decl, v.begin, v.end)
+    kinds[v.end] = saved
+    c.body.file = file
+    c.place_depth -= 1
+    c.placing = placing
+    if foreign {
+        mark_slot_file(c, file)
+    }
+
+    if v.file != file {
+        for k in nlines..code.nlines {
+            code.lines[k].token = token
+        }
+        for k in defer_lines..c.defer_code.nlines {
+            c.defer_code.lines[k].token = token
+        }
+    }
+}
+
+@noinline fn place_code(c: *Checker, decl: u32, handle: u32, token: u32, parent: NodeKind, statement: bool) -> Operand {
+    file := c.body.file
+    if handle == 0 {
+        if !statement {
+            report(c, file, token, .code_empty, 0, 0)
+            return poison
+        }
+        return Operand.{ .type = .void }
+    }
+    v := c.codes[handle - 1]
+    if c.place_depth == PLACE_DEPTH or v.kind != .expr and !statement {
+        report(c, file, token, if v.kind != .expr and !statement then DiagnosticKind.code_statements else DiagnosticKind.code_depth, 0, PLACE_DEPTH)
+        return poison
+    }
+
+    base := c.sp
+    if v.kind == .list {
+        c.place_depth += 1
+        for k in v.first..v.first + v.count {
+            _ = place_code(c, decl, code_handle(c, c.code_entries[k].value), token, parent, true)
+        }
+        c.place_depth -= 1
+    } else {
+        place_walk(c, decl, handle, token, parent)
+    }
+    if v.kind == .expr {
+        return pop(c)
+    }
+    if in_body(c) {
+        c.sp = base
+    }
+    return Operand.{ .type = .void }
+}
+
+@noinline fn place_operand(c: *Checker, decl: u32, last: u32, token: u32, v: Operand) -> Operand {
+    parent := c.files[c.body.file].nodes.kinds[last + 1]
+    h := code_handle(c, v)
+    statement := parent == .expr_stmt and (h == 0 or c.codes[h - 1].kind != .expr)
+    return place_code(c, decl, h, token, parent, statement)
+}
+
+@noinline fn site_value(c: *Checker, decl: u32, node: u32, last: u32) -> Operand {
+    f := &c.files[c.body.file]
+    token := f.nodes.tokens[node]
+    k := code_entry(c, c.placing, node)
+    if k == NO_SLOT {
+        return if f.nodes.kinds[last + 1] == .expr_stmt then Operand.{ .type = .void } else poison
+    }
+    v := c.code_entries[k].value
+    return if v.type == .code then place_operand(c, decl, last, token, v) else v
+}
+
+@noinline fn place_hole(c: *Checker, node: u32) -> u32 {
+    f := &c.files[c.body.file]
+    end := closing_node(f.nodes.kinds, node, .hole_start, .hole, .hole)
+    k := code_entry(c, c.placing, node)
+    f.tokens.ids[f.nodes.tokens[node]] = if k != NO_SLOT then c.code_entries[k].value.ref else 0
+    return end
+}
+
+@noinline fn place_choice(c: *Checker, decl: u32, node: u32) -> u32 {
+    f := &c.files[c.body.file]
+    kinds := f.nodes.kinds
+    token := f.nodes.tokens[node]
+    end := if kinds[node] == .comptime_for_start then closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for) else choice_end(kinds, node)
+    k := code_entry(c, c.placing, node)
+    h := if k != NO_SLOT then code_handle(c, c.code_entries[k].value) else 0
+    _ = place_code(c, decl, h, token, .none, true)
+    if in_body(c) {
+        push(c, token, OPERAND_STMT, 0)
+    }
+    return end
+}
+
+@noinline fn place_top(c: *Checker, gen: u32, handle: u32, parent: u32) -> void {
+    if handle == 0 {
+        return
+    }
+    d := &c.decls
+    file := d.files[gen]
+    token := c.files[file].nodes.tokens[d.firsts[gen]]
+    v := c.codes[handle - 1]
+    if c.place_depth == PLACE_DEPTH or v.kind == .expr {
+        report(c, file, token, if v.kind == .expr then DiagnosticKind.code_top else DiagnosticKind.code_depth, 0, PLACE_DEPTH)
+        return
+    }
+
+    c.place_depth += 1
+    if v.kind == .list {
+        for k in v.first..v.first + v.count {
+            place_top(c, gen, code_handle(c, c.code_entries[k].value), parent)
+        }
+    } else {
+        copy := add_copy(c, ForCopy.{ .gen = gen, .node = NO_SLOT, .parent = parent, .code = handle })
+        reserve_decls(c, v.nitems)
+        declare_items(c, v.file, v.first_item, v.first_item + v.nitems, copy, v.begin)
+    }
+    c.place_depth -= 1
+}
+
+fn place_entry(c: *Checker, copy: u32, node: u32) {
+    r := c.copies[copy]
+    k := code_entry(c, r.code, node)
+    if k == NO_SLOT {
+        return
+    }
+    v := c.code_entries[k].value
+    if v.type == .code {
+        place_top(c, r.gen, code_handle(c, v), copy)
+    } else if v.type != .none {
+        file := c.codes[r.code - 1].file
+        report(c, file, c.files[file].nodes.tokens[node], .unused, u32(v.type), 0)
+    }
+}

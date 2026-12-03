@@ -13,6 +13,14 @@ const TRAP_NIL := 8
 const TRAP_ASSERT := 9
 const NTRAPS := 10
 
+const QUOTE_OPEN := 0
+const QUOTE_CONST := 1
+const QUOTE_VALUE := 2
+const QUOTE_PART_CONST := 3
+const QUOTE_PART := 4
+const QUOTE_NAME := 5
+const QUOTE_CLOSE := 6
+
 const WEIGHT_ADDRESSED := 0xFFFFFFFF
 
 const NO_SLOT := 0xFFFFFFFF

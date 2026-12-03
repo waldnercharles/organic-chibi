@@ -16,6 +16,9 @@ struct Parser {
     out: Nodes,
     count: i32,
     top_count: i32,
+    pending: i32,
+    kept: i32,
+    quoting: i32,
     error: ?[*]u8,
     error_pos: u32,
 }
@@ -548,6 +551,10 @@ fn parse_operand(p: *Parser) -> void {
     }
 
     if kind == .dollar {
+        if p.tokens.kinds[at + 1] == .ident and NameId(p.tokens.ids[at + 1]) == .code and p.tokens.kinds[at + 2] in .{.lbrace, .lparen} {
+            parse_quote(p)
+            return
+        }
         if !descend(p) {
             return
         }
@@ -1162,8 +1169,12 @@ fn fail_statement_end(p: *Parser) {
 
 fn end_item(p: *Parser, top: bool) {
     if top {
-        p.out.top_ends[p.top_count] = bitcast(u32, p.count)
-        p.top_count += 1
+        p.out.top_ends[p.top_count + p.pending] = bitcast(u32, p.count)
+        if p.quoting != 0 {
+            p.pending += 1
+        } else {
+            p.top_count += 1
+        }
     }
 }
 
@@ -1202,6 +1213,61 @@ fn parse_top_statements(p: *Parser) -> void {
         }
         end_item(p, true)
     }
+}
+
+fn keep_quote_items(p: *Parser, mark: i32, code_token: i32, end_token: i32) {
+    n := p.pending - mark
+    first := p.end + 1 - p.kept - n
+    assert(first >= p.top_count + p.pending)
+    p.out.top_ends[first:n] = p.out.top_ends[p.top_count + mark:n]
+    p.kept += n
+    p.pending = mark
+    p.tokens.ids[code_token] = bitcast(u32, first)
+    p.tokens.ids[end_token] = bitcast(u32, n)
+}
+
+fn parse_quote(p: *Parser) {
+    if !descend(p) {
+        return
+    }
+
+    at := p.pos
+    p.tokens.ids[at] = 0
+    parser_emit(p, .quote_start, at)
+    brackets := p.brackets
+    in_arm := p.in_arm
+    p.in_arm = false
+    p.pos += 3
+    if p.tokens.kinds[at + 2] == .lparen {
+        p.brackets += 1
+        parse_binary(p, PREC_OR)
+        p.brackets = brackets
+        p.in_arm = in_arm
+        p.depth -= 1
+        if p.tokens.kinds[p.pos] != .rparen {
+            parser_fail(p, "expected `)`")
+            return
+        }
+        parser_emit(p, .quote_expr, p.pos)
+        p.pos += 1
+        return
+    }
+
+    p.brackets = 0
+    mark := p.pending
+    p.quoting += 1
+    parse_top_statements(p)
+    p.quoting -= 1
+    p.brackets = brackets
+    p.in_arm = in_arm
+    p.depth -= 1
+    if p.tokens.kinds[p.pos] != .rbrace {
+        parser_fail(p, "expected `}`")
+        return
+    }
+    keep_quote_items(p, mark, at + 1, p.pos)
+    parser_emit(p, .quote, p.pos)
+    p.pos += 1
 }
 
 fn parse_block(p: *Parser) {
