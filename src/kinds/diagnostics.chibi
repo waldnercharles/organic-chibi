@@ -196,3 +196,9 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "hole_text", "`%n` can't be a name: a name starts with a letter or `_` and holds only letters, digits and `_`" },
     .{ "eval_float", "`%t` comes out NaN or infinite, and a computed value must be a finite number" },
 ]
+
+enum DiagnosticKind: u8 {
+    $for row in DIAGNOSTIC_ROWS {
+        $(row.name)
+    }
+}

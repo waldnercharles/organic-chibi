@@ -113,3 +113,32 @@ const TOKEN_ROWS := TokenRow.[
     .{ "rbrack", .op, "]" },
     .{ "op", .other, "op" },
 ]
+
+enum TokenKind: u8 {
+    $for row in TOKEN_ROWS {
+        $(row.name)
+    }
+}
+
+fn keyword_count() -> int {
+    n := 0
+    for row in TOKEN_ROWS {
+        if row.shape == .keyword {
+            n += 1
+        }
+    }
+    return n
+}
+
+fn first_keyword() -> int {
+    for row, i in TOKEN_ROWS {
+        if row.shape == .keyword {
+            return i
+        }
+    }
+    return 0
+}
+
+const NKEYWORDS: u32 = u32(keyword_count())
+const FIRST_KEYWORD := TokenKind(u8(first_keyword()))
+const LAST_KEYWORD := TokenKind(u8(first_keyword() + keyword_count() - 1))

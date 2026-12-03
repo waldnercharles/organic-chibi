@@ -5,18 +5,6 @@ const EXACT_OK := 0
 const EXACT_TOO_LARGE := 1
 const EXACT_DIVIDE_BY_ZERO := 2
 
-const EXACT_ADD := 0
-const EXACT_SUB := 1
-const EXACT_MUL := 2
-const EXACT_QUO := 3
-const EXACT_DIV := 4
-const EXACT_REM := 5
-const EXACT_AND := 6
-const EXACT_OR := 7
-const EXACT_XOR := 8
-const EXACT_SHL := 9
-const EXACT_SHR := 10
-
 const EXACT_ZERO := 0
 const EXACT_ONE := 1
 const EXACT_MINUS_ONE := 2

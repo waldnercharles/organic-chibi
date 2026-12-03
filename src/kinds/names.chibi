@@ -67,3 +67,45 @@ const NAME_ROWS := NameRow.[
     .{ "argc", "argc", "" },
     .{ "argv", "argv", "" },
 ]
+
+fn builtin_type_count() -> int {
+    n := 0
+    for row in NAME_ROWS {
+        if row.type.len != 0 {
+            n += 1
+        }
+    }
+    return n
+}
+
+fn is_int_width(bits: int) -> bool {
+    return !(bits in .{8, 16, 32})
+}
+
+fn int_name_count() -> int {
+    n := 0
+    for bits in 1..64 {
+        n += int(is_int_width(bits))
+    }
+    return 2 * n
+}
+
+const NAME_LAST_KEYWORD: u32 = NKEYWORDS
+const NBUILTIN_TYPES: u32 = u32(builtin_type_count())
+const NINT_NAMES: u32 = u32(int_name_count())
+const NAME_INTS: u32 = NKEYWORDS + 1 + NBUILTIN_TYPES
+const NFIXED_NAMES: u32 = NKEYWORDS + u32(NAME_ROWS.len) + NINT_NAMES
+
+enum NameId: u32 {
+    none
+    $for row, i in NAME_ROWS {
+        $if i == 0 {
+            $(row.name) = NAME_LAST_KEYWORD + 1
+        } else if i == NBUILTIN_TYPES {
+            $(row.name) = NAME_INTS + NINT_NAMES
+        } else {
+            $(row.name)
+        }
+    }
+    _
+}

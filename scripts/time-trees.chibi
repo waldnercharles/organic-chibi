@@ -245,8 +245,9 @@ fn add_flags(list: *Args) {
 fn build_bench(tree: string, side: string) {
     makes := command("make", "-s", "-C", tree, "build/chibi", "build/entry.chibi")
     run(&makes, devnull)
+    makefile := read_file(cat(tree, "/Makefile"))
     kinds := ""
-    if find(read_file(cat(tree, "/Makefile")), "\nKINDS") >= 0 {
+    if find(makefile, "\nbuild/kinds.chibi:") >= 0 {
         kinds_make := command("make", "-s", "-C", tree, "build/kinds.chibi")
         run(&kinds_make, devnull)
         kinds = cat(tree, "/build/kinds.chibi")
@@ -258,6 +259,8 @@ fn build_bench(tree: string, side: string) {
     add_matches(&compile, cat(tree, "/src/*.chibi"), "/main.chibi")
     if kinds.len != 0 {
         add(&compile, kinds)
+    } else if find(makefile, "\nKINDS") >= 0 {
+        add_matches(&compile, cat(tree, "/src/kinds/*.chibi"), "/generate.chibi")
     }
     add_matches(&compile, cat(tree, "/src/jit/", backend, "_*.chibi"), "")
     run(&compile, -1)

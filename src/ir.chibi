@@ -15,10 +15,6 @@ const NTRAPS := 10
 
 const WEIGHT_ADDRESSED := 0xFFFFFFFF
 
-const FIXED_DIVIDE := 1
-const FIXED_PRODUCT := 2
-const FIXED_SHIFT := 4
-
 const NO_SLOT := 0xFFFFFFFF
 const DATA_ROOT := 0xFFFFFFFE
 

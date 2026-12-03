@@ -1,6 +1,10 @@
+const FIXED_DIVIDE := 1
+const FIXED_PRODUCT := 2
+const FIXED_SHIFT := 4
+
 struct IrRow {
     name: string,
-    fixed: string,
+    fixed: u8,
     wrapping: string,
     c_operator: string,
     c_builtin: string,
@@ -19,9 +23,9 @@ const IR_ROWS := IrRow.[
     .{ .name = "second" },
     .{ .name = "add", .wrapping = "add_wrap", .c_operator = "+", .c_builtin = "add" },
     .{ .name = "sub", .wrapping = "sub_wrap", .c_operator = "-", .c_builtin = "sub" },
-    .{ .name = "mul", .fixed = "product", .wrapping = "mul_wrap", .c_operator = "*", .c_builtin = "mul" },
-    .{ .name = "div", .fixed = "divide", .c_operator = "/" },
-    .{ .name = "rem", .fixed = "divide", .c_operator = "%" },
+    .{ .name = "mul", .fixed = FIXED_PRODUCT, .wrapping = "mul_wrap", .c_operator = "*", .c_builtin = "mul" },
+    .{ .name = "div", .fixed = FIXED_DIVIDE, .c_operator = "/" },
+    .{ .name = "rem", .fixed = FIXED_DIVIDE, .c_operator = "%" },
     .{ .name = "add_wrap", .c_operator = "+" },
     .{ .name = "sub_wrap", .c_operator = "-" },
     .{ .name = "mul_wrap", .c_operator = "*" },
@@ -81,3 +85,9 @@ const IR_ROWS := IrRow.[
     .{ .name = "assert" },
     .{ .name = "assume" },
 ]
+
+enum IrKind: u8 {
+    $for row in IR_ROWS {
+        $(row.name)
+    }
+}

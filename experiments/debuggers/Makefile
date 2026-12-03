@@ -13,7 +13,7 @@ lldb: host
 
 host:
 	@mkdir -p $(BUILD)
-	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.chibi
+	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi
 	@$(CHIBI0) c -o $(BUILD)/lib-host.c $(ENTRY) $(LIBRARY) $($(BACKEND))
 	@$(CC) -std=c23 -g -O1 $(LIB) -c -o $(BUILD)/lib-host.o $(BUILD)/lib-host.c
 	@$(CC) $(FLAGS) -o $(BUILD)/debugger-host host.c $(BUILD)/lib-host.o $(C_ONLY) -lm

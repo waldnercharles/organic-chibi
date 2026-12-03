@@ -1,0 +1,457 @@
+const SLOW := 128
+const NAME_WIDTH := 12
+const FIXED_NAME_WIDTH := 16
+
+enum NodeFlag: u8 {
+    marker,
+    shows_name,
+    takes_place,
+}
+
+enum NodeColumn: u8 {
+    decl,
+    op_class,
+    exact,
+}
+
+fn token_rows_fit() -> bool {
+    keywords := false
+    ended := false
+    for row in TOKEN_ROWS {
+        if row.shape == .op and (row.text.len == 0 or row.text.len > 3) or row.text.len >= NAME_WIDTH {
+            return false
+        }
+        if row.shape == .keyword and ended {
+            return false
+        }
+        ended = ended or keywords and row.shape != .keyword
+        keywords = keywords or row.shape == .keyword
+    }
+    return TOKEN_ROWS.len <= SLOW
+}
+
+fn name_rows_fit() -> bool {
+    typed := true
+    for row in NAME_ROWS {
+        if row.type.len != 0 and !typed or row.text.len >= FIXED_NAME_WIDTH {
+            return false
+        }
+        typed = typed and row.type.len != 0
+    }
+    return true
+}
+
+fn node_rows_fit() -> bool {
+    markers := false
+    for row in NODE_ROWS {
+        if row.shape != .marker and markers {
+            return false
+        }
+        markers = markers or row.shape == .marker
+    }
+    return true
+}
+
+fn ir_rows_fit() -> bool {
+    for row in IR_ROWS {
+        if row.name.len >= FIXED_NAME_WIDTH {
+            return false
+        }
+    }
+    return true
+}
+
+$assert(token_rows_fit())
+$assert(name_rows_fit())
+$assert(node_rows_fit())
+$assert(ir_rows_fit())
+
+fn token_pairs() -> [2][256][256]u8 {
+    pairs: [2][256][256]u8
+    for t in 0..2 {
+        first: [256]u8
+        first[0x00..=0x20] = SLOW
+        first[0x21..=0xFF] = u8(TokenKind.op)
+        first['0'..='9'] = u8(TokenKind.int)
+        first['a'..='z'] = u8(TokenKind.ident)
+        first['A'..='Z'] = u8(TokenKind.ident)
+        first['_'] = u8(TokenKind.ident)
+        first['"'] = u8(TokenKind.string)
+        first['\''] = u8(TokenKind.char)
+        for row, k in TOKEN_ROWS {
+            if row.shape == .op and row.text.len == 1 {
+                first[row.text[0]] = u8(k)
+            }
+        }
+        if t == 1 {
+            first['0'..='9'] = SLOW
+            first['"'] = SLOW
+            first['\''] = SLOW
+        }
+
+        for second in 0..256 {
+            pairs[t][second] = first
+        }
+        for row, k in TOKEN_ROWS {
+            if row.shape == .op and row.text.len == 2 {
+                pairs[t][row.text[1]][row.text[0]] = u8(k)
+            }
+        }
+        pairs[t]['/']['/'] = SLOW
+        for second in '0'..='9' {
+            pairs[t][second]['0'] = SLOW
+        }
+    }
+    for row in TOKEN_ROWS {
+        if row.shape == .op and row.text.len == 3 {
+            pairs[1][row.text[1]][row.text[0]] = SLOW
+        }
+    }
+    return pairs
+}
+
+fn token_lengths() -> [SLOW]u8 {
+    lengths: [SLOW]u8
+    lengths[0..] = 1
+    for row, k in TOKEN_ROWS {
+        if row.shape == .op and row.text.len > 1 {
+            lengths[k] = u8(row.text.len)
+        } else if TokenKind(u8(k)) in .{.ident, .int, .string, .char, .eof} {
+            lengths[k] = 0
+        }
+    }
+    return lengths
+}
+
+fn token_texts() -> [TokenKind][NAME_WIDTH]u8 {
+    texts: [TokenKind][NAME_WIDTH]u8
+    for row, k in TOKEN_ROWS {
+        texts[TokenKind(u8(k))][0:row.text.len] = row.text.ptr[0:row.text.len]
+    }
+    return texts
+}
+
+fn fixed_name_texts() -> [NFIXED_NAMES][FIXED_NAME_WIDTH]u8 {
+    texts: [NFIXED_NAMES][FIXED_NAME_WIDTH]u8
+    n := 0
+    for row in TOKEN_ROWS {
+        if row.shape == .keyword {
+            texts[n][0:row.text.len] = row.text.ptr[0:row.text.len]
+            n += 1
+        }
+    }
+    for i in 0..NBUILTIN_TYPES {
+        text := NAME_ROWS[i].text
+        texts[n][0:text.len] = text.ptr[0:text.len]
+        n += 1
+    }
+    for signed in 0..2 {
+        for bits in 1..64 {
+            if is_int_width(bits) {
+                texts[n][0] = if signed != 0 then 'i' else 'u'
+                if bits >= 10 {
+                    texts[n][1] = u8('0' + bits / 10)
+                    texts[n][2] = u8('0' + bits % 10)
+                } else {
+                    texts[n][1] = u8('0' + bits)
+                }
+                n += 1
+            }
+        }
+    }
+    for i in NBUILTIN_TYPES..NAME_ROWS.len {
+        text := NAME_ROWS[i].text
+        texts[n][0:text.len] = text.ptr[0:text.len]
+        n += 1
+    }
+    return texts
+}
+
+fn prefix_node_table() -> [TokenKind]NodeKind {
+    nodes: [TokenKind]NodeKind
+    $for row in NODE_ROWS {
+        $if row.shape == .leaf or row.shape == .unary {
+            nodes[.$(row.token)] = .$(row.name)
+        }
+    }
+    return nodes
+}
+
+fn binary_op_table() -> [TokenKind]BinaryOp {
+    ops: [TokenKind]BinaryOp
+    $for row in NODE_ROWS {
+        $if row.shape == .binary {
+            ops[.$(row.token)] = .{ .prec = row.prec, .node = .$(row.name) }
+            $if row.marker.len != 0 {
+                ops[.$(row.token)].marker = .$(row.marker)
+            }
+        }
+    }
+    return ops
+}
+
+fn assign_node_table() -> [TokenKind]NodeKind {
+    nodes: [TokenKind]NodeKind
+    $for row in NODE_ROWS {
+        $if row.shape == .assign {
+            nodes[.$(row.token)] = .$(row.name)
+        }
+    }
+    return nodes
+}
+
+fn node_arity_of(row: NodeRow) -> u8 {
+    switch row.shape {
+        .leaf, .marker => return 0
+        .unary => return 1
+        .binary => return if row.marker.len != 0 then 3 else 2
+        .assign => return 3
+        .node, .list => return row.arity
+    }
+}
+
+fn node_arity_table() -> [NodeKind]u8 {
+    arity: [NodeKind]u8
+    for row, i in NODE_ROWS {
+        arity[NodeKind(u8(i + 1))] = node_arity_of(row)
+    }
+    return arity
+}
+
+fn list_start_table() -> [NodeKind]NodeKind {
+    starts: [NodeKind]NodeKind
+    $for row in NODE_ROWS {
+        $if row.start.len != 0 {
+            starts[.$(row.name)] = .$(row.start)
+        }
+    }
+    return starts
+}
+
+fn node_flag_table(flag: NodeFlag) -> [NodeKind]bool {
+    flags: [NodeKind]bool
+    for row, i in NODE_ROWS {
+        k := NodeKind(u8(i + 1))
+        switch flag {
+            .marker => flags[k] = row.shape == .marker
+            .shows_name => flags[k] = row.shows_name
+            .takes_place => flags[k] = row.takes_place
+        }
+    }
+    return flags
+}
+
+fn node_label_table() -> [NodeKind]?[*]u8 {
+    labels: [NodeKind]?[*]u8
+    for row, i in NODE_ROWS {
+        if row.label.len != 0 {
+            labels[NodeKind(u8(i + 1))] = row.label.ptr
+        }
+    }
+    return labels
+}
+
+fn node_column_table(column: NodeColumn) -> [NodeKind]u8 {
+    values: [NodeKind]u8
+    for row, i in NODE_ROWS {
+        k := NodeKind(u8(i + 1))
+        switch column {
+            .decl => values[k] = row.decl
+            .op_class => values[k] = row.op_class
+            .exact => values[k] = row.exact
+        }
+    }
+    return values
+}
+
+fn binary_ir_table() -> [NodeKind]IrKind {
+    irs: [NodeKind]IrKind
+    $for row in NODE_ROWS {
+        $if row.ir.len != 0 {
+            irs[.$(row.name)] = .$(row.ir)
+        }
+    }
+    return irs
+}
+
+fn assign_op_table() -> [NodeKind]NodeKind {
+    ops: [NodeKind]NodeKind
+    $for row in NODE_ROWS {
+        $if row.op.len != 0 {
+            ops[.$(row.name)] = .$(row.op)
+        }
+    }
+    return ops
+}
+
+fn fixed_ir_table() -> [IrKind]u8 {
+    fixed: [IrKind]u8
+    for row, i in IR_ROWS {
+        fixed[IrKind(u8(i))] = row.fixed
+    }
+    return fixed
+}
+
+fn wrapping_ir_table() -> [IrKind]IrKind {
+    wrapping: [IrKind]IrKind
+    $for row in IR_ROWS {
+        $if row.wrapping.len != 0 {
+            wrapping[.$(row.name)] = .$(row.wrapping)
+        }
+    }
+    return wrapping
+}
+
+fn fixed_kind_table() -> [NFIXED_TYPES]u8 {
+    kinds: [NFIXED_TYPES]u8
+    for row, i in TYPE_ROWS {
+        kinds[i + 1] = row.kind
+    }
+    return kinds
+}
+
+fn fixed_arg0_table() -> [NFIXED_TYPES]u8 {
+    args: [NFIXED_TYPES]u8
+    $for row, i in TYPE_ROWS {
+        $if row.elem.len != 0 {
+            args[i + 1] = u8(TypeId.$(row.elem))
+        } else {
+            args[i + 1] = row.arg0
+        }
+    }
+    return args
+}
+
+fn fixed_arg1_table() -> [NFIXED_TYPES]u8 {
+    args: [NFIXED_TYPES]u8
+    for row, i in TYPE_ROWS {
+        args[i + 1] = row.arg1
+    }
+    return args
+}
+
+fn fixed_text_table() -> [NFIXED_TYPES][*]u8 {
+    texts: [NFIXED_TYPES][*]u8 = undefined
+    texts[0] = "?"
+    for row, i in TYPE_ROWS {
+        texts[i + 1] = row.text.ptr
+    }
+    return texts
+}
+
+fn lane_vector_table() -> [NFIXED_TYPES]u8 {
+    lanes: [NFIXED_TYPES]u8
+    $for row, i in TYPE_ROWS {
+        $if row.lanes.len != 0 {
+            lanes[i + 1] = u8(TypeId.$(row.lanes))
+        }
+    }
+    return lanes
+}
+
+fn builtin_type_table() -> [NBUILTIN_TYPES]u8 {
+    types: [NBUILTIN_TYPES]u8
+    $for row, i in NAME_ROWS {
+        $if row.type.len != 0 {
+            types[i] = u8(TypeId.$(row.type))
+        }
+    }
+    return types
+}
+
+fn int_name_table() -> [NINT_NAMES]u8 {
+    names: [NINT_NAMES]u8
+    n := 0
+    for signed in 0..2 {
+        for bits in 1..64 {
+            if is_int_width(bits) {
+                names[n] = u8(bits + 128 * signed)
+                n += 1
+            }
+        }
+    }
+    return names
+}
+
+fn diagnostic_text_table() -> [DiagnosticKind][*]u8 {
+    texts: [DiagnosticKind][*]u8 = undefined
+    for row, i in DIAGNOSTIC_ROWS {
+        texts[DiagnosticKind(u8(i))] = row.text.ptr
+    }
+    return texts
+}
+
+fn ir_text_table() -> [IrKind][FIXED_NAME_WIDTH]u8 {
+    texts: [IrKind][FIXED_NAME_WIDTH]u8
+    for row, i in IR_ROWS {
+        for c, j in row.name {
+            texts[IrKind(u8(i))][j] = if c == '_' then '-' else c
+        }
+    }
+    return texts
+}
+
+fn c_operator_table() -> [IrKind]?[*]u8 {
+    ops: [IrKind]?[*]u8
+    for row, i in IR_ROWS {
+        if row.c_operator.len != 0 {
+            ops[IrKind(u8(i))] = row.c_operator.ptr
+        }
+    }
+    return ops
+}
+
+fn c_builtin_table() -> [IrKind]?[*]u8 {
+    builtins: [IrKind]?[*]u8
+    for row, i in IR_ROWS {
+        if row.c_builtin.len != 0 {
+            builtins[IrKind(u8(i))] = row.c_builtin.ptr
+        }
+    }
+    return builtins
+}
+
+fn symfile_name_table() -> [NFIXED_TYPES][*]u8 {
+    names: [NFIXED_TYPES][*]u8 = undefined
+    names[0] = ""
+    for row, i in TYPE_ROWS {
+        names[i + 1] = row.text.ptr
+    }
+    return names
+}
+
+kind2 := token_pairs()
+const kind_len := token_lengths()
+kind_names := token_texts()
+lexer_fixed_names := fixed_name_texts()
+
+const prefix_nodes := prefix_node_table()
+const binary_ops := binary_op_table()
+const assign_nodes := assign_node_table()
+const node_arity := node_arity_table()
+const list_starts := list_start_table()
+const is_marker := node_flag_table(.marker)
+const shows_name := node_flag_table(.shows_name)
+const node_labels := node_label_table()
+
+const takes_place := node_flag_table(.takes_place)
+const decl_kinds := node_column_table(.decl)
+const operator_classes := node_column_table(.op_class)
+const binary_irs := binary_ir_table()
+const exact_ops := node_column_table(.exact)
+const assign_ops := assign_op_table()
+const fixed_irs := fixed_ir_table()
+const wrapping_irs := wrapping_ir_table()
+const fixed_kinds := fixed_kind_table()
+const fixed_arg0 := fixed_arg0_table()
+const fixed_arg1 := fixed_arg1_table()
+const fixed_texts := fixed_text_table()
+const lane_vectors := lane_vector_table()
+const builtin_types := builtin_type_table()
+const int_names := int_name_table()
+const diagnostic_texts := diagnostic_text_table()
+ir_texts := ir_text_table()
+
+const operators := c_operator_table()
+const builtins := c_builtin_table()
+const symfile_fixed_names := symfile_name_table()

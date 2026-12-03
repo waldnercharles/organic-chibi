@@ -1,3 +1,43 @@
+const PREC_NONE := 0
+const PREC_OR := 1
+const PREC_AND := 2
+const PREC_COMPARE := 3
+const PREC_OR_ELSE := 4
+const PREC_BIT_OR := 5
+const PREC_BIT_XOR := 6
+const PREC_BIT_AND := 7
+const PREC_SHIFT := 8
+const PREC_ADD := 9
+const PREC_MUL := 10
+
+const DECL_NONE := 0
+const DECL_CONST := 1
+const DECL_STRUCT := 2
+const DECL_ENUM := 3
+const DECL_UNION := 4
+const DECL_FN := 5
+const DECL_VAR := 6
+const DECL_CHOICE := 7
+const DECL_RUN := 8
+
+const OP_ARITH := 1
+const OP_INT := 2
+const OP_SHIFT := 3
+const OP_COMPARE := 4
+const OP_EQUALITY := 5
+
+const EXACT_ADD := 0
+const EXACT_SUB := 1
+const EXACT_MUL := 2
+const EXACT_QUO := 3
+const EXACT_DIV := 4
+const EXACT_REM := 5
+const EXACT_AND := 6
+const EXACT_OR := 7
+const EXACT_XOR := 8
+const EXACT_SHL := 9
+const EXACT_SHR := 10
+
 enum NodeShape: u8 {
     leaf,
     unary,
@@ -12,17 +52,17 @@ struct NodeRow {
     name: string,
     shape: NodeShape,
     token: string,
-    prec: string,
+    prec: u8,
     marker: string,
     arity: u8,
     start: string,
     label: string,
     shows_name: bool,
     takes_place: bool,
-    decl: string,
-    op_class: string,
+    decl: u8,
+    op_class: u8,
     ir: string,
-    exact: string,
+    exact: u8,
     op: string,
 }
 
@@ -41,31 +81,31 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "addr", .shape = .unary, .token = "amp", .takes_place = true },
     .{ .name = "neg_wrap", .shape = .unary, .token = "sub_wrap" },
     .{ .name = "try", .shape = .unary, .token = "try" },
-    .{ .name = "mul", .shape = .binary, .token = "star", .prec = "mul", .op_class = "arith", .ir = "mul", .exact = "mul" },
-    .{ .name = "mul_wrap", .shape = .binary, .token = "mul_wrap", .prec = "mul", .op_class = "int", .ir = "mul_wrap", .exact = "mul" },
-    .{ .name = "div", .shape = .binary, .token = "slash", .prec = "mul", .op_class = "arith", .ir = "div", .exact = "div" },
-    .{ .name = "mod", .shape = .binary, .token = "percent", .prec = "mul", .op_class = "int", .ir = "rem", .exact = "rem" },
-    .{ .name = "shl", .shape = .binary, .token = "shl", .prec = "shift", .op_class = "shift", .ir = "shl", .exact = "shl" },
-    .{ .name = "shr", .shape = .binary, .token = "shr", .prec = "shift", .op_class = "shift", .ir = "shr", .exact = "shr" },
-    .{ .name = "bit_and", .shape = .binary, .token = "amp", .prec = "bit_and", .op_class = "int", .ir = "and", .exact = "and" },
-    .{ .name = "add", .shape = .binary, .token = "plus", .prec = "add", .op_class = "arith", .ir = "add", .exact = "add" },
-    .{ .name = "sub", .shape = .binary, .token = "minus", .prec = "add", .op_class = "arith", .ir = "sub", .exact = "sub" },
-    .{ .name = "add_wrap", .shape = .binary, .token = "add_wrap", .prec = "add", .op_class = "int", .ir = "add_wrap", .exact = "add" },
-    .{ .name = "sub_wrap", .shape = .binary, .token = "sub_wrap", .prec = "add", .op_class = "int", .ir = "sub_wrap", .exact = "sub" },
-    .{ .name = "bit_or", .shape = .binary, .token = "pipe", .prec = "bit_or", .op_class = "int", .ir = "or", .exact = "or" },
-    .{ .name = "bit_xor", .shape = .binary, .token = "xor", .prec = "bit_xor", .op_class = "int", .ir = "xor", .exact = "xor" },
-    .{ .name = "or_else", .shape = .binary, .token = "or_else", .prec = "or_else", .marker = "or_else_left" },
-    .{ .name = "catch", .shape = .binary, .token = "catch", .prec = "or_else", .marker = "catch_left" },
-    .{ .name = "eq", .shape = .binary, .token = "eqeq", .prec = "compare", .op_class = "equality", .ir = "eq" },
-    .{ .name = "ne", .shape = .binary, .token = "neq", .prec = "compare", .op_class = "equality", .ir = "ne" },
-    .{ .name = "lt", .shape = .binary, .token = "lt", .prec = "compare", .op_class = "compare", .ir = "lt" },
-    .{ .name = "le", .shape = .binary, .token = "lte", .prec = "compare", .op_class = "compare", .ir = "le" },
-    .{ .name = "gt", .shape = .binary, .token = "gt", .prec = "compare", .op_class = "compare", .ir = "gt" },
-    .{ .name = "ge", .shape = .binary, .token = "gte", .prec = "compare", .op_class = "compare", .ir = "ge" },
-    .{ .name = "is", .shape = .binary, .token = "is", .prec = "compare" },
-    .{ .name = "in", .shape = .binary, .token = "in", .prec = "compare" },
-    .{ .name = "and", .shape = .binary, .token = "and", .prec = "and", .marker = "and_left" },
-    .{ .name = "or", .shape = .binary, .token = "or", .prec = "or", .marker = "or_left" },
+    .{ .name = "mul", .shape = .binary, .token = "star", .prec = PREC_MUL, .op_class = OP_ARITH, .ir = "mul", .exact = EXACT_MUL },
+    .{ .name = "mul_wrap", .shape = .binary, .token = "mul_wrap", .prec = PREC_MUL, .op_class = OP_INT, .ir = "mul_wrap", .exact = EXACT_MUL },
+    .{ .name = "div", .shape = .binary, .token = "slash", .prec = PREC_MUL, .op_class = OP_ARITH, .ir = "div", .exact = EXACT_DIV },
+    .{ .name = "mod", .shape = .binary, .token = "percent", .prec = PREC_MUL, .op_class = OP_INT, .ir = "rem", .exact = EXACT_REM },
+    .{ .name = "shl", .shape = .binary, .token = "shl", .prec = PREC_SHIFT, .op_class = OP_SHIFT, .ir = "shl", .exact = EXACT_SHL },
+    .{ .name = "shr", .shape = .binary, .token = "shr", .prec = PREC_SHIFT, .op_class = OP_SHIFT, .ir = "shr", .exact = EXACT_SHR },
+    .{ .name = "bit_and", .shape = .binary, .token = "amp", .prec = PREC_BIT_AND, .op_class = OP_INT, .ir = "and", .exact = EXACT_AND },
+    .{ .name = "add", .shape = .binary, .token = "plus", .prec = PREC_ADD, .op_class = OP_ARITH, .ir = "add", .exact = EXACT_ADD },
+    .{ .name = "sub", .shape = .binary, .token = "minus", .prec = PREC_ADD, .op_class = OP_ARITH, .ir = "sub", .exact = EXACT_SUB },
+    .{ .name = "add_wrap", .shape = .binary, .token = "add_wrap", .prec = PREC_ADD, .op_class = OP_INT, .ir = "add_wrap", .exact = EXACT_ADD },
+    .{ .name = "sub_wrap", .shape = .binary, .token = "sub_wrap", .prec = PREC_ADD, .op_class = OP_INT, .ir = "sub_wrap", .exact = EXACT_SUB },
+    .{ .name = "bit_or", .shape = .binary, .token = "pipe", .prec = PREC_BIT_OR, .op_class = OP_INT, .ir = "or", .exact = EXACT_OR },
+    .{ .name = "bit_xor", .shape = .binary, .token = "xor", .prec = PREC_BIT_XOR, .op_class = OP_INT, .ir = "xor", .exact = EXACT_XOR },
+    .{ .name = "or_else", .shape = .binary, .token = "or_else", .prec = PREC_OR_ELSE, .marker = "or_else_left" },
+    .{ .name = "catch", .shape = .binary, .token = "catch", .prec = PREC_OR_ELSE, .marker = "catch_left" },
+    .{ .name = "eq", .shape = .binary, .token = "eqeq", .prec = PREC_COMPARE, .op_class = OP_EQUALITY, .ir = "eq" },
+    .{ .name = "ne", .shape = .binary, .token = "neq", .prec = PREC_COMPARE, .op_class = OP_EQUALITY, .ir = "ne" },
+    .{ .name = "lt", .shape = .binary, .token = "lt", .prec = PREC_COMPARE, .op_class = OP_COMPARE, .ir = "lt" },
+    .{ .name = "le", .shape = .binary, .token = "lte", .prec = PREC_COMPARE, .op_class = OP_COMPARE, .ir = "le" },
+    .{ .name = "gt", .shape = .binary, .token = "gt", .prec = PREC_COMPARE, .op_class = OP_COMPARE, .ir = "gt" },
+    .{ .name = "ge", .shape = .binary, .token = "gte", .prec = PREC_COMPARE, .op_class = OP_COMPARE, .ir = "ge" },
+    .{ .name = "is", .shape = .binary, .token = "is", .prec = PREC_COMPARE },
+    .{ .name = "in", .shape = .binary, .token = "in", .prec = PREC_COMPARE },
+    .{ .name = "and", .shape = .binary, .token = "and", .prec = PREC_AND, .marker = "and_left" },
+    .{ .name = "or", .shape = .binary, .token = "or", .prec = PREC_OR, .marker = "or_left" },
     .{ .name = "assign", .shape = .assign, .token = "eq" },
     .{ .name = "add_assign", .shape = .assign, .token = "addeq", .op = "add" },
     .{ .name = "sub_assign", .shape = .assign, .token = "subeq", .op = "sub" },
@@ -113,9 +153,9 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "array3_type", .shape = .node, .arity = 4, .label = "array" },
     .{ .name = "array4_type", .shape = .node, .arity = 5, .label = "array" },
     .{ .name = "expr_stmt", .shape = .node, .arity = 1 },
-    .{ .name = "var_init", .shape = .node, .arity = 1, .label = ":=", .shows_name = true, .decl = "var" },
-    .{ .name = "var_type", .shape = .node, .arity = 1, .label = ":", .shows_name = true, .decl = "var" },
-    .{ .name = "var_type_init", .shape = .node, .arity = 3, .label = ":", .shows_name = true, .decl = "var" },
+    .{ .name = "var_init", .shape = .node, .arity = 1, .label = ":=", .shows_name = true, .decl = DECL_VAR },
+    .{ .name = "var_type", .shape = .node, .arity = 1, .label = ":", .shows_name = true, .decl = DECL_VAR },
+    .{ .name = "var_type_init", .shape = .node, .arity = 3, .label = ":", .shows_name = true, .decl = DECL_VAR },
     .{ .name = "target", .shape = .node },
     .{ .name = "assign_target", .shape = .node, .arity = 1, .takes_place = true },
     .{ .name = "undefined", .shape = .node },
@@ -125,8 +165,8 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "param_type_init", .shape = .node, .arity = 3, .label = ":", .shows_name = true },
     .{ .name = "variadic", .shape = .node },
     .{ .name = "rest_type", .shape = .node, .arity = 1, .label = ".." },
-    .{ .name = "const_init", .shape = .node, .arity = 1, .label = "const", .shows_name = true, .decl = "const" },
-    .{ .name = "const_type_init", .shape = .node, .arity = 3, .label = "const", .shows_name = true, .decl = "const" },
+    .{ .name = "const_init", .shape = .node, .arity = 1, .label = "const", .shows_name = true, .decl = DECL_CONST },
+    .{ .name = "const_type_init", .shape = .node, .arity = 3, .label = "const", .shows_name = true, .decl = DECL_CONST },
     .{ .name = "member_init", .shape = .node, .arity = 1, .label = ":=", .shows_name = true },
     .{ .name = "member_type", .shape = .node, .arity = 1, .label = ":", .shows_name = true },
     .{ .name = "member_type_init", .shape = .node, .arity = 3, .label = ":", .shows_name = true },
@@ -171,7 +211,7 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "call", .shape = .list, .start = "call_args", .arity = 1, .label = "call" },
     .{ .name = "block", .shape = .list, .start = "block_start", .label = "block" },
     .{ .name = "if", .shape = .list, .start = "if_start", .label = "if" },
-    .{ .name = "fn", .shape = .list, .start = "fn_start", .label = "fn", .shows_name = true, .decl = "fn" },
+    .{ .name = "fn", .shape = .list, .start = "fn_start", .label = "fn", .shows_name = true, .decl = DECL_FN },
     .{ .name = "fn_literal", .shape = .list, .start = "fn_start", .label = "fn-literal" },
     .{ .name = "fn_type", .shape = .list, .start = "fn_start", .label = "fn-type" },
     .{ .name = "literal", .shape = .list, .start = "literal_start", .arity = 1, .label = "literal" },
@@ -179,11 +219,11 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "array_literal", .shape = .list, .start = "literal_start", .arity = 1, .label = "array-literal" },
     .{ .name = "anon_array_literal", .shape = .list, .start = "anon_literal_start", .label = "array-literal" },
     .{ .name = "in_list", .shape = .list, .start = "in_start", .label = "in-list" },
-    .{ .name = "struct", .shape = .list, .start = "struct_start", .label = "struct", .shows_name = true, .decl = "struct" },
-    .{ .name = "enum", .shape = .list, .start = "enum_start", .label = "enum", .shows_name = true, .decl = "enum" },
-    .{ .name = "union", .shape = .list, .start = "union_start", .label = "union", .shows_name = true, .decl = "union" },
+    .{ .name = "struct", .shape = .list, .start = "struct_start", .label = "struct", .shows_name = true, .decl = DECL_STRUCT },
+    .{ .name = "enum", .shape = .list, .start = "enum_start", .label = "enum", .shows_name = true, .decl = DECL_ENUM },
+    .{ .name = "union", .shape = .list, .start = "union_start", .label = "union", .shows_name = true, .decl = DECL_UNION },
     .{ .name = "anon_union", .shape = .list, .start = "union_start", .label = "union" },
-    .{ .name = "packed", .shape = .list, .start = "struct_start", .label = "struct", .shows_name = true, .decl = "struct" },
+    .{ .name = "packed", .shape = .list, .start = "struct_start", .label = "struct", .shows_name = true, .decl = DECL_STRUCT },
     .{ .name = "labeled", .shape = .list, .start = "label_start", .label = "label", .shows_name = true },
     .{ .name = "labeled_value", .shape = .list, .start = "value_label_start", .label = "label", .shows_name = true },
     .{ .name = "labeled_item", .shape = .list, .start = "value_label_start", .label = "label", .shows_name = true },
@@ -252,3 +292,10 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "error_set_start", .shape = .marker },
     .{ .name = "hole_part", .shape = .marker },
 ]
+
+enum NodeKind: u8 {
+    none
+    $for row in NODE_ROWS {
+        $(row.name)
+    }
+}
