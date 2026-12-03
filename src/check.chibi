@@ -8137,6 +8137,19 @@ fn escape_value(s: [*]u8, value: *u32) -> u32 {
     return 12
 }
 
+fn add_string(c: *Checker, at: u32, n: u32) -> Operand {
+    if c.nstrings == c.strings_cap {
+        c.strings_cap *= 2
+        c.string_offsets = bitcast([*]u32, resize(bitcast(?[*]u8, c.string_offsets), u64(c.strings_cap), sizeof(u32)))
+        c.string_lengths = bitcast([*]u32, resize(bitcast(?[*]u8, c.string_lengths), u64(c.strings_cap), sizeof(u32)))
+    }
+    c.string_offsets[c.nstrings] = at
+    c.string_lengths[c.nstrings] = n
+    nstrings_old := c.nstrings
+    c.nstrings += 1
+    return Operand.{ .type = .untyped_string, .ref = nstrings_old }
+}
+
 @noinline fn string_literal(c: *Checker, file: u32, token: u32) -> Operand {
     f := &c.files[file]
     start := f.tokens.starts[token]
@@ -8177,17 +8190,7 @@ fn escape_value(s: [*]u8, value: *u32) -> u32 {
     }
     to[n] = 0
     c.ir.ndata = at + n + 1
-
-    if c.nstrings == c.strings_cap {
-        c.strings_cap *= 2
-        c.string_offsets = bitcast([*]u32, resize(bitcast(?[*]u8, c.string_offsets), u64(c.strings_cap), sizeof(u32)))
-        c.string_lengths = bitcast([*]u32, resize(bitcast(?[*]u8, c.string_lengths), u64(c.strings_cap), sizeof(u32)))
-    }
-    c.string_offsets[c.nstrings] = at
-    c.string_lengths[c.nstrings] = n
-    nstrings_old := c.nstrings
-    c.nstrings += 1
-    return Operand.{ .type = .untyped_string, .ref = nstrings_old }
+    return add_string(c, at, n)
 }
 
 fn utf8_value(s: [*]u8, cp: *u32) -> u32 {
@@ -12439,8 +12442,11 @@ fn calls_fn(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
 }
 
 fn evaluates_to(c: *Checker, type: TypeId) -> bool {
+    if is_aggregate(c, type) {
+        return has_layout(c, type)
+    }
     t := if c.types.kinds[type] == TYPE_ENUM then TypeId(c.types.arg1[type]) else type
-    return c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL} and !check_is_int128(t)
+    return type == .string or c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL} and !check_is_int128(t)
 }
 
 @cold fn report_eval(c: *Checker, e: *Evaluator, decl: u32, token: u32) {
@@ -12461,6 +12467,39 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
     report_from(c, at_file, at, DiagnosticKind(kind), u32(c.decls.names[decl]), limit, SetInput.{ .file = file, .token = token })
 }
 
+fn keep_aggregate(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeId, result: [*]u8) -> Operand {
+    at := reserve_data(c, c.decls.files[decl], token, type)
+    if at == NO_SLOT {
+        return poison
+    }
+
+    size := check_type_size(c, type)
+    c.ir.data[at:size] = result[0:size]
+    if !eval_keep(e, type, u64(at)) {
+        report(c, c.decls.files[decl], token, .eval_escape, u32(c.decls.names[decl]), 0)
+        return poison
+    }
+    return Operand.{ .type = type, .ref = at }
+}
+
+fn keep_string(c: *Checker, e: *Evaluator, decl: u32, token: u32, p: u64, n: u64) -> Operand {
+    if (p != 0 or n != 0) and !eval_in_data(e, p, n) {
+        report(c, c.decls.files[decl], token, .eval_escape, u32(c.decls.names[decl]), 0)
+        return poison
+    }
+    at := reserve_bytes(c, c.decls.files[decl], token, n + 1, 1)
+    if at == NO_SLOT {
+        return poison
+    }
+
+    data := c.ir.data
+    if n != 0 {
+        data[at:n] = data[p - bitcast(u64, e.memory):n]
+    }
+    data[u64(at) + n] = 0
+    return add_string(c, at, u32(n))
+}
+
 fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32) -> Operand {
     v := v_in
     file := c.decls.files[decl]
@@ -12470,28 +12509,49 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     }
 
     type := if place then place_type(c, v) else v.type
+    aggregate := is_aggregate(c, type)
+    size := if aggregate then check_type_size(c, type) else 0
     if c.ndiags == ndiags and !evaluates_to(c, type) {
         report(c, file, token, .eval_result, 0, u32(type))
-    } else if place {
+    } else if size > u64(DATA_LIMIT - c.ir.ndata) {
+        report(c, file, token, .data_too_large, 0, 0)
+    } else if place and !aggregate {
         v = check_convert(c, file, token, v, type)
     }
     if c.ndiags != 0 {
         return poison
     }
 
-    emit(c, .ret, v.type, value_of(v), 0)
+    if aggregate {
+        emit(c, .ret, type, place_address(c, v), 0)
+    } else if check_is_pair(c, v) {
+        p := pair_of(c, v)
+        emit(c, .ret, type, p.first, p.second)
+    } else {
+        emit(c, .ret, type, value_of(v), 0)
+    }
     mark_line(c, token)
     e: Evaluator = undefined
-    result: [2]u64 = .[0, 0]
-    if eval_open_body(c, &e, result[0..].ptr) != 0 {
+    pair: [2]u64 = .[0, 0]
+    result := if aggregate then bitcast([*]u64, malloc(size + 8)!!) else pair[0..].ptr
+    failure := eval_open_body(c, &e, result)
+
+    k := poison
+    if failure != 0 {
         report_eval(c, &e, decl, token)
-        return poison
-    }
-    if c.types.kinds[v.type] == TYPE_FLOAT and !eval_finite(result[0], c.types.arg0[v.type]) {
+    } else if aggregate {
+        k = keep_aggregate(c, &e, decl, token, type, bitcast([*]u8, result))
+    } else if type == .string {
+        k = keep_string(c, &e, decl, token, result[0], result[1])
+    } else if c.types.kinds[type] == TYPE_FLOAT and !eval_finite(result[0], c.types.arg0[type]) {
         report(c, file, token, .eval_float, 0, 0)
-        return poison
+    } else {
+        k = Operand.{ .type = type, .ref = bits_exact(c, type, result[0]) }
     }
-    return Operand.{ .type = v.type, .ref = bits_exact(c, v.type, result[0]) }
+    if aggregate {
+        free(bitcast(?[*]u8, result))
+    }
+    return k
 }
 
 @noinline fn evaluate_initializer(c: *Checker, decl: u32, first: u32, root: u32) {
@@ -13748,9 +13808,7 @@ fn print_bits(out: *Writer, c: *Checker, type: TypeId, bits: u64) {
     }
 }
 
-fn print_string(out: *Writer, c: *Checker, string_: u32) {
-    s := c.ir.data + c.string_offsets[string_]
-    n := c.string_lengths[string_]
+fn print_bytes(out: *Writer, s: [*]u8, n: u64) {
     write_byte(out, '"')
     for k in 0..n {
         ch := s[k]
@@ -13789,7 +13847,11 @@ fn print_string(out: *Writer, c: *Checker, string_: u32) {
     write_byte(out, '"')
 }
 
-fn string_at(c: *Checker, offset: u32) -> u32 {
+fn print_string(out: *Writer, c: *Checker, string_: u32) {
+    print_bytes(out, c.ir.data + c.string_offsets[string_], u64(c.string_lengths[string_]))
+}
+
+fn find_string(c: *Checker, offset: u32) -> u32 {
     lo: u32 = 0
     hi := c.nstrings
     while lo < hi {
@@ -13800,6 +13862,11 @@ fn string_at(c: *Checker, offset: u32) -> u32 {
             hi = mid
         }
     }
+    return lo
+}
+
+fn string_at(c: *Checker, offset: u32) -> u32 {
+    lo := find_string(c, offset)
     assert(lo < c.nstrings)
     assert(c.string_offsets[lo] == offset)
     return lo
@@ -13885,13 +13952,25 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: TypeId) ->
     relocs := if global then &c.ir.global_relocs else &c.ir.data_relocs
     if is_slice(c, type) {
         k := first_reloc(relocs, at)
-        if k < relocs.count and u64(relocs.offsets[k]) == at {
-            offset: u64 = undefined
-            offset = mem.unaligned_load(u64, (if global then c.ir.globals else c.ir.data) + at)
-            print_string(out, c, string_at(c, u32(offset)))
-        } else {
+        if k == relocs.count or u64(relocs.offsets[k]) != at {
             write(out, ".[]")
+            return
         }
+        from := (if global then c.ir.globals else c.ir.data) + at
+        offset := mem.unaligned_load(u64, from)
+        n := mem.unaligned_load(u64, from + 8)
+        elem := TypeId(c.types.arg0[type])
+        if elem == .u8 {
+            print_bytes(out, c.ir.data + offset, n)
+            return
+        }
+        size := check_type_size(c, elem)
+        write(out, ".[")
+        for i in 0..n {
+            write_cstring(out, if i != 0 then ", " else "")
+            print_data(out, c, false, offset + i * size, elem)
+        }
+        write(out, "]")
         return
     }
 
@@ -13905,7 +13984,13 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: TypeId) ->
     bitcast([*]u8, &bits)[0:size] = (if global then c.ir.globals else c.ir.data)[at:size]
     k := first_reloc(relocs, at)
     if k < relocs.count and u64(relocs.offsets[k]) == at {
-        print_string(out, c, string_at(c, u32(bits)))
+        string_ := find_string(c, u32(bits))
+        if string_ < c.nstrings and u64(c.string_offsets[string_]) == bits {
+            print_string(out, c, string_)
+        } else {
+            write(out, "data+")
+            write_u64(out, bits)
+        }
         return
     }
     if c.types.kinds[type] == TYPE_FLOAT {

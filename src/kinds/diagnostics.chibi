@@ -184,6 +184,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "eval_depth", "calls nest more than %C deep while computing `%n` at %o" },
     .{ "eval_unsupported", "compile-time code doesn't support this yet, needed for `%n` at %o" },
     .{ "eval_memory", "compile-time code ran out of memory while computing `%n` at %o" },
-    .{ "eval_result", "a call can compute only an integer, float, `bool` or enum value for now, not `%U`" },
+    .{ "eval_escape", "`%n` points at memory that compile-time code doesn't keep; a computed value can point only at constant data" },
+    .{ "eval_result", "a call can compute only an integer, float, `bool`, enum, struct, array or `string` for now, not `%U`" },
     .{ "eval_float", "`%t` comes out NaN or infinite, and a computed value must be a finite number" },
 ]

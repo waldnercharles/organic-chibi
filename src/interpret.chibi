@@ -235,10 +235,14 @@ fn eval_writable(e: *Evaluator, p: u64, n: u64) -> bool {
     return p >= frames and p - frames <= e.top and n <= e.top - (p - frames)
 }
 
-fn eval_valid(e: *Evaluator, p: u64, n: u64) -> bool {
+fn eval_in_data(e: *Evaluator, p: u64, n: u64) -> bool {
     data := bitcast(u64, e.memory)
     copied := u64(e.c.eval_copied)
-    return p >= data and p - data <= copied and n <= copied - (p - data) or eval_writable(e, p, n)
+    return p >= data and p - data <= copied and n <= copied - (p - data)
+}
+
+fn eval_valid(e: *Evaluator, p: u64, n: u64) -> bool {
+    return eval_in_data(e, p, n) or eval_writable(e, p, n)
 }
 
 fn eval_alloc(e: *Evaluator, n: u64) -> u64 {
@@ -895,4 +899,76 @@ fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
     }
     c.eval_used = e.base
     return failure
+}
+
+fn eval_holds_pointer(c: *Checker, type_in: TypeId) -> bool {
+    type := type_in
+    while is_array(c, type) {
+        type = TypeId(c.types.arg0[type])
+    }
+    if !is_struct(c, type) {
+        return c.types.kinds[type] in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_FN} or is_nilable(c, type)
+    }
+
+    decl := c.types.arg0[type]
+    first := c.decls.members[decl]
+    for k in first..first + c.decls.member_counts[decl] {
+        if eval_holds_pointer(c, c.members[k].type) {
+            return true
+        }
+    }
+    return false
+}
+
+fn eval_keep_word(e: *Evaluator, at: u64, n: u64) -> bool {
+    c := e.c
+    to := c.ir.data + at
+    p := mem.unaligned_load(u64, to)
+    if p == 0 {
+        return true
+    }
+    if !eval_in_data(e, p, n) {
+        return false
+    }
+    mem.unaligned_store(to, p - bitcast(u64, e.memory))
+    add_reloc(&c.ir.data_relocs, u32(at))
+    return true
+}
+
+fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
+    c := e.c
+    t := &c.types
+    if is_array(c, type) {
+        elem := TypeId(t.arg0[type])
+        if !eval_holds_pointer(c, elem) {
+            return true
+        }
+        size := check_type_size(c, elem)
+        for k in 0..t.arg1[type] {
+            if !eval_keep(e, elem, at + k * size) {
+                return false
+            }
+        }
+        return true
+    }
+    if is_struct(c, type) {
+        decl := t.arg0[type]
+        first := c.decls.members[decl]
+        for k in first..first + c.decls.member_counts[decl] {
+            if !eval_keep(e, c.members[k].type, at + check_field_offset(c, field_layout(c, decl, k))) {
+                return false
+            }
+        }
+        return true
+    }
+    if is_slice(c, type) {
+        n := mem.unaligned_load(u64, c.ir.data + at + 8)
+        size := check_type_size(c, TypeId(t.arg0[type]))
+        return (size == 0 or n <= EVAL_DATA / size) and eval_keep_word(e, at, n * size)
+    }
+    inner := if is_nilable(c, type) then TypeId(t.arg0[type]) else type
+    if is_pointer(c, inner) {
+        return eval_keep_word(e, at, 0)
+    }
+    return t.kinds[inner] != TYPE_FN or mem.unaligned_load(u64, c.ir.data + at) == 0
 }
