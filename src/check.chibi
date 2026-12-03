@@ -5818,6 +5818,12 @@ fn reserve_bytes(c: *Checker, file: u32, token: u32, size: u64, align: u32) -> u
         ir.data_cap = 2 * end + 64
         ir.data = bitcast([*]u8, resize(ir.data, u64(ir.data_cap), 1))
     }
+    if ir.nobjects == ir.objects_cap {
+        ir.objects_cap *= 2
+        ir.objects = bitcast([*]u32, resize(bitcast(?[*]u8, ir.objects), u64(ir.objects_cap), sizeof(u32)))
+    }
+    ir.objects[ir.nobjects] = at
+    ir.nobjects += 1
     ir.ndata = end
     return at
 }
@@ -8359,6 +8365,7 @@ fn add_string(c: *Checker, at: u32, n: u32) -> Operand {
         if len == 0 {
             report(c, file, token, .surrogate, 0, 0)
             c.ir.ndata = at
+            c.ir.nobjects -= 1
             return poison
         }
         if s[k + 1] == 'u' {
@@ -8854,6 +8861,9 @@ fn constant_item(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
         }
     }
 
+    while adopt and c.ir.objects[c.ir.nobjects - 1] > first {
+        c.ir.nobjects -= 1
+    }
     at := if !ok then NO_SLOT else if adopt then first else reserve_data(c, file, token, type)
     {
         k: u32 = 0
@@ -14938,6 +14948,8 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
     c.ir.callbacks = bitcast([*]u32, malloc(u64(c.ir.callbacks_cap) * sizeof(u32))!!)
     c.ir.data_relocs.cap = 64
     c.ir.data_relocs.offsets = bitcast([*]u32, malloc(u64(c.ir.data_relocs.cap) * sizeof(u32))!!)
+    c.ir.objects_cap = 64
+    c.ir.objects = bitcast([*]u32, malloc(u64(c.ir.objects_cap) * sizeof(u32))!!)
     c.ir.global_relocs.cap = 64
     c.ir.global_relocs.offsets = bitcast([*]u32, malloc(u64(c.ir.global_relocs.cap) * sizeof(u32))!!)
     c.diags_cap = 16
@@ -16125,6 +16137,7 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, c.ir.funcs))
     free(c.ir.data)
     free(bitcast(?[*]u8, c.ir.data_relocs.offsets))
+    free(bitcast(?[*]u8, c.ir.objects))
     free(c.ir.globals)
     free(bitcast(?[*]u8, c.ir.global_relocs.offsets))
     free(bitcast(?[*]u8, c.ir.callbacks))

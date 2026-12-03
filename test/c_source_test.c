@@ -97,7 +97,7 @@ TEST_CASE(reports_unsupported)
     for (u32 k = 0; ok && k < sizeof UNSUPPORTED / sizeof UNSUPPORTED[0]; k++) {
         Package p;
         ok = check_source(&p, UNSUPPORTED[k][0]);
-        const char *error = ok ? c_source_package(out, &p.c, "u_") : NULL;
+        const char *error = ok ? c_source_package(out, &p.c, "u_", true) : NULL;
         release(&p);
         if (ok && (!error || strcmp(error, UNSUPPORTED[k][1]) != 0)) {
             fprintf(stderr, "c_source test: expected \"%s\", got \"%s\"\n%s", UNSUPPORTED[k][1], error ? error : "no error", UNSUPPORTED[k][0]);
@@ -125,7 +125,7 @@ TEST_CASE(emits_doubling_structs)
     FILE *out = fopen("/dev/null", "w");
     assert(out);
     Package p;
-    bool ok = check_source(&p, text) && c_source_package(out, &p.c, "d_") == NULL;
+    bool ok = check_source(&p, text) && c_source_package(out, &p.c, "d_", true) == NULL;
     release(&p);
     fclose(out);
     REQUIRE(ok);
@@ -139,7 +139,7 @@ TEST_CASE(writes_inline_marks)
     FILE *out = open_memstream(&text, &len);
     assert(out);
     Package p;
-    bool ok = check_source(&p, INLINE_MARKS) && c_source_package(out, &p.c, "m_") == NULL;
+    bool ok = check_source(&p, INLINE_MARKS) && c_source_package(out, &p.c, "m_", true) == NULL;
     release(&p);
     fclose(out);
 
@@ -155,6 +155,62 @@ TEST_CASE(writes_inline_marks)
     for (size_t k = 0; ok && k < sizeof want / sizeof want[0]; k++) {
         if (!strstr(text, want[k])) {
             fprintf(stderr, "c_source test: missing %s", want[k]);
+            ok = false;
+        }
+    }
+    free(text);
+    REQUIRE(ok);
+    return true;
+}
+
+static const char REACHED[] =
+    "const ROWS := string.[\"alpha_row\", \"beta_row\"]\n"
+    "\n"
+    "fn count_rows() -> int {\n"
+    "    n := 0\n"
+    "    for r in ROWS {\n"
+    "        n += r.len\n"
+    "    }\n"
+    "    return n\n"
+    "}\n"
+    "\n"
+    "const ROW_BYTES := count_rows()\n"
+    "\n"
+    "fn helper(a: int) -> int {\n"
+    "    return a * ROW_BYTES\n"
+    "}\n"
+    "\n"
+    "fn unused(a: int) -> int {\n"
+    "    return a + 1\n"
+    "}\n"
+    "\n"
+    "export fn reached(a: int) -> int {\n"
+    "    s := \"kept_text\"\n"
+    "    return helper(a) + s.len\n"
+    "}\n";
+
+TEST_CASE(writes_only_reached)
+{
+    char *text = NULL;
+    size_t len = 0;
+    FILE *out = open_memstream(&text, &len);
+    assert(out);
+    Package p;
+    bool ok = check_source(&p, REACHED) && c_source_package(out, &p.c, "w_", false) == NULL;
+    release(&p);
+    fclose(out);
+
+    static const char *const want[] = { "w_reached(void *ctx", "w_helper(void *ctx", "kept_text" };
+    static const char *const unwanted[] = { "w_count_rows", "w_unused", "alpha_row", "beta_row" };
+    for (size_t k = 0; ok && k < sizeof want / sizeof want[0]; k++) {
+        if (!strstr(text, want[k])) {
+            fprintf(stderr, "c_source test: missing %s\n", want[k]);
+            ok = false;
+        }
+    }
+    for (size_t k = 0; ok && k < sizeof unwanted / sizeof unwanted[0]; k++) {
+        if (strstr(text, unwanted[k])) {
+            fprintf(stderr, "c_source test: wrote %s, which run time never reaches\n", unwanted[k]);
             ok = false;
         }
     }
@@ -221,7 +277,7 @@ target_source(const char *text, const u32 *target)
     assert(out);
     Package p;
     bool ok = check_files(&p, &text, (const char *const[]){ "a" }, 1, target, false) &&
-              c_source_package(out, &p.c, "t_") == NULL;
+              c_source_package(out, &p.c, "t_", true) == NULL;
     release(&p);
     fclose(out);
     if (!ok) {
@@ -250,7 +306,7 @@ TEST_CASE(writes_assumptions)
     const char *source = RELEASE_FAST_GRID;
     Package p;
     bool ok = check_files(&p, &source, (const char *const[]){ "a" }, 1, NULL, true) &&
-              c_source_package(out, &p.c, "r_") == NULL;
+              c_source_package(out, &p.c, "r_", true) == NULL;
     release(&p);
     fclose(out);
 
@@ -277,7 +333,7 @@ TEST_CASE(writes_enum_constants)
                                "    k := EcKind.[.d, .b, .c, .a]\n"
                                "    return k[i]\n"
                                "}\n") &&
-              c_source_package(out, &p.c, "e_") == NULL;
+              c_source_package(out, &p.c, "e_", true) == NULL;
     release(&p);
     fclose(out);
 
@@ -297,7 +353,7 @@ bounds_checks(const char *source, bool release_fast)
     assert(out);
     Package p;
     bool ok = check_files(&p, &source, (const char *const[]){ "a" }, 1, NULL, release_fast) &&
-              c_source_package(out, &p.c, "b_") == NULL;
+              c_source_package(out, &p.c, "b_", true) == NULL;
     release(&p);
     fclose(out);
 
@@ -317,7 +373,7 @@ traps(const char *source, bool release_fast)
     assert(out);
     Package p;
     bool ok = check_files(&p, &source, (const char *const[]){ "a" }, 1, NULL, release_fast) &&
-              c_source_package(out, &p.c, "t_") == NULL;
+              c_source_package(out, &p.c, "t_", true) == NULL;
     release(&p);
     fclose(out);
 
@@ -436,7 +492,7 @@ TEST_CASE(writes_128_bit_forms)
     FILE *out = open_memstream(&text, &len);
     assert(out);
     Package p;
-    bool ok = check_source(&p, INT128_FORMS) && c_source_package(out, &p.c, "b_") == NULL;
+    bool ok = check_source(&p, INT128_FORMS) && c_source_package(out, &p.c, "b_", true) == NULL;
     release(&p);
     fclose(out);
 
@@ -1471,7 +1527,7 @@ add_package(Build *b, u32 k, const char *text, char tag, bool wrap)
     if (ok) {
         char prefix[32];
         snprintf(prefix, sizeof prefix, "%c%u_", tag, k);
-        const char *error = c_source_package(b->outs[k % b->jobs], &p.c, prefix);
+        const char *error = c_source_package(b->outs[k % b->jobs], &p.c, prefix, true);
         if (error) {
             fprintf(stderr, "c_source test: %s\n%s", error, text);
             ok = false;
@@ -2349,7 +2405,7 @@ TEST_CASE(maps_lines)
     );
     Package p;
     bool ok = check_files(&p, LINE_TEXTS, LINE_PATHS, 2, NULL, false) &&
-              c_source_package(b.outs[0], &p.c, "l0_") == NULL;
+              c_source_package(b.outs[0], &p.c, "l0_", true) == NULL;
     release(&p);
     ok = finish_build(&b, "") && ok;
 
@@ -2498,6 +2554,7 @@ TEST_SUITE(c_source_tests)
     RUN_TEST_CASE(reports_unsupported);
     RUN_TEST_CASE(emits_doubling_structs);
     RUN_TEST_CASE(writes_inline_marks);
+    RUN_TEST_CASE(writes_only_reached);
     RUN_TEST_CASE(writes_assumptions);
     RUN_TEST_CASE(writes_enum_constants);
     RUN_TEST_CASE(drops_bounds_in_release_fast);

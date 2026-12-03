@@ -139,6 +139,9 @@ typedef struct
     u32 ncallbacks;
     u32 callbacks_cap;
     u32 nexports;
+    u32 *objects;
+    u32 nobjects;
+    u32 objects_cap;
 } Ir;
 
 void ir_relocate(u8 *image, IrRelocs relocs, const u8 *data);

@@ -261,7 +261,7 @@ fn main_of(err: *Writer, p: *Program) -> u32 {
 fn put_program(out: *Writer, c: *Checker) -> void {
     write_c_prelude(out)
     write_c_runtime(out)
-    _ = write_c_package(out, c, "p_")
+    _ = write_c_package(out, c, "p_", false)
 }
 
 fn put_quoted(out: *Writer, s_in: ?[*]u8) {

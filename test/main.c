@@ -34,11 +34,23 @@ TEST_SUITE(symfile_tests);
 TEST_SUITE(c_source_tests);
 TEST_SUITE(driver_tests);
 
+static unsigned alarm_seconds = 30;
+
+static void
+restart_alarm(void)
+{
+    alarm(alarm_seconds);
+}
+
 int
 main(void)
 {
     const char *seconds = getenv("CHIBI_TEST_SECONDS");
-    alarm(seconds ? (unsigned)strtoul(seconds, NULL, 10) : 30);
+    if (seconds) {
+        alarm_seconds = (unsigned)strtoul(seconds, NULL, 10);
+    }
+    alarm(alarm_seconds);
+    pu_setup(restart_alarm, NULL);
     bool ci = getenv("CI") != NULL;
     if (ci) {
         setvbuf(stdout, NULL, _IONBF, 0);

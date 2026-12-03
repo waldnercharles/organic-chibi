@@ -117,7 +117,7 @@ translator:
 	@mkdir -p build
 	@$(CC) $(WARN) -g -O2 -o build/translate translate/*.c
 
-bench: build/chibi0 build/entry.chibi
+bench: build/chibi0 build/entry.chibi build/kinds.h
 	@build/chibi0 c --release-fast -o build/lib-fast.c build/entry.chibi $(LIBRARY) $($(BACKEND))
 	@$(CC) $(BENCH) -fno-lto $(LIB) -c -o build/lib-fast.o build/lib-fast.c
 	@$(CC) $(BENCH) -o build/bench bench/*.c test/random/*.c build/lib-fast.o $(C_ONLY)

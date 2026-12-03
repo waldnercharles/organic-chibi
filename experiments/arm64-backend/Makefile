@@ -11,7 +11,7 @@ run:
 	@mkdir -p $(BUILD) $(CORPUS)
 	@$(MAKE) -s -C ../.. build/chibi
 	@$(CHIBI) run $(SCRIPTS)/generate-bodies.chibi 200 100 $(CORPUS)
-	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi
+	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.h
 	@$(CHIBI0) c --release-fast -o $(BUILD)/lib-arm64-fast.c $(ENTRY) $(LIBRARY) $(arm64)
 	@$(CC) $(FAST) $(LIB) -c -o $(BUILD)/lib-arm64-fast.o $(BUILD)/lib-arm64-fast.c
 	@$(CC) $(FAST) -flto -Wall -Wextra -Werror -DCHIBI_JIT_ARM64 -o $(BUILD)/arm64-backend bench.c $(BUILD)/lib-arm64-fast.o $(C_ONLY) -lm
@@ -19,7 +19,7 @@ run:
 
 real:
 	@mkdir -p $(BUILD)
-	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi
+	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.h
 	@$(CHIBI0) c --release-fast -o $(BUILD)/lib-arm64-fast.c $(ENTRY) $(LIBRARY) $(arm64)
 	@$(CC) $(FAST) $(LIB) -c -o $(BUILD)/lib-arm64-fast.o $(BUILD)/lib-arm64-fast.c
 	@$(CC) $(FAST) -flto -Wall -Wextra -Werror -DCHIBI_JIT_ARM64 -rdynamic -o $(BUILD)/arm64-backend-real bench.c $(BUILD)/lib-arm64-fast.o $(C_ONLY) -lm
@@ -31,7 +31,7 @@ output:
 	@sed 's/REF_/O2_/' reference.c > $(BUILD)/reference_o2.c
 	@$(CC) -O0 -c $(BUILD)/reference_o0.c -o $(BUILD)/reference_o0.o
 	@$(CC) -O2 -c $(BUILD)/reference_o2.c -o $(BUILD)/reference_o2.o
-	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi
+	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.h
 	@$(CHIBI0) c -o $(BUILD)/lib-host.c $(ENTRY) $(LIBRARY) $($(BACKEND))
 	@$(CC) -std=c23 -O2 $(HOST) $(LIB) -c -o $(BUILD)/lib-host.o $(BUILD)/lib-host.c
 	@$(CC) -std=c23 -O2 -DNDEBUG $(HOST) -o $(BUILD)/arm64-output output.c $(BUILD)/reference_o0.o $(BUILD)/reference_o2.o $(BUILD)/lib-host.o $(C_ONLY) -lm
@@ -42,7 +42,7 @@ codehash:
 	@$(MAKE) -s -C ../.. build/chibi
 	@$(CHIBI) run $(SCRIPTS)/generate-bodies.chibi 200 100 $(CORPUS)
 	@python3 extract.py $(BUILD)/extracted.bin ../../test/jit_test.c ../../test/c_source_test.c ../../test/driver_test.c
-	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi
+	@$(MAKE) -s -C ../.. build/chibi0 build/entry.chibi build/kinds.h
 	@$(CHIBI0) c -o $(BUILD)/lib-arm64.c $(ENTRY) $(LIBRARY) $(arm64)
 	@clang -std=c23 -O2 $(LIB) -c -o $(BUILD)/lib-arm64.o $(BUILD)/lib-arm64.c
 	@clang -std=c23 -w -O2 -DCHIBI_JIT_ARM64 -o $(BUILD)/codehash codehash.c $(BUILD)/lib-arm64.o $(C_ONLY) ../../test/backend_programs.c ../../test/random/program.c ../../test/random/code.c -lm

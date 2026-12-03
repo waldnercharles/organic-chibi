@@ -21,6 +21,7 @@ struct Scalar {
 struct Source {
     out: *Writer,
     c: *Checker,
+    reach: *Reach,
     prefix: string,
     code: *IrCode,
     fn: *IrFunc = undefined,
@@ -1551,7 +1552,7 @@ fn put_instruction(s: *Source, i: u32) {
             put_line(s, "v%u = (uint8_t *)&%S;", u64(i), u64(a))
         }
         .data => {
-            put_line(s, "v%u = (uint8_t *)&chibi_%cdata + %u;", u64(i), bitcast(u64, s.prefix.ptr), u64(a))
+            put_line(s, "v%u = (uint8_t *)&chibi_%cdata + %u;", u64(i), bitcast(u64, s.prefix.ptr), u64(reach_offset(s.c, s.reach, a)))
         }
         .global => {
             put_line(s, "v%u = (uint8_t *)&chibi_%cglobals + %u;", u64(i), bitcast(u64, s.prefix.ptr), u64(a))
@@ -1960,7 +1961,7 @@ fn put_target_guards(out: *Writer, c: *Checker) {
     }
 }
 
-fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
+fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u8 {
     assert(strncmp(prefix, "chibi_", if strlen(prefix) < 6 then strlen(prefix) else 6) != 0)
     error_ := c_source_unsupported(c)
     if error_ {
@@ -1987,9 +1988,12 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
     pending := bitcast([*]u32, malloc(u64(cap) * sizeof(u32))!!)
     done := bitcast([*]u8, calloc(u64(c.decls.count), 1)!!)
     line_starts := bitcast([*]LineStarts, calloc(u64(c.nfiles), sizeof(LineStarts))!!)
+    reach := Reach.{}
+    reach_init(&reach, c, all)
     s := Source.{
         .out = out,
         .c = c,
+        .reach = &reach,
         .prefix = prefix[0:strlen(prefix)],
         .code = &ir.code,
         .ends = words,
@@ -2026,6 +2030,9 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         }
     }
     for f in 0..ir.nfuncs {
+        if !reach.funcs[f] {
+            continue
+        }
         fn_ := &ir.funcs[f]
         slots := ir.code.slots + fn_.first_slot
         put_array_type(&s, return_type(c, c.decls.types[fn_.decl]), seen)
@@ -2034,15 +2041,18 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         }
     }
     free(bitcast(?[*]u8, seen))
-    if ir.ndata != 0 {
-        put_memory(&s, "const ", "data", ir.data, ir.ndata, ir.ndata, ir.data_relocs)
+    if reach.ndata != 0 {
+        put_memory(&s, "const ", "data", reach.data, reach.ndata, reach.ndata, reach.relocs)
     }
     if ir.globals_size != 0 {
-        put_memory(&s, "", "globals", ir.globals, ir.nglobals, ir.globals_size, ir.global_relocs)
+        put_memory(&s, "", "globals", reach.globals, ir.nglobals, ir.globals_size, ir.global_relocs)
     }
 
     write(out, "\n")
     for f in 0..ir.nfuncs {
+        if !reach.funcs[f] {
+            continue
+        }
         s.fn = &ir.funcs[f]
         name_slots(&s)
         put_signature(&s, &ir.funcs[f])
@@ -2064,17 +2074,21 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
         put_symbol(&s, ir.callbacks[k])
     }
     for k in 0..ir.ncallbacks {
-        if c.decls.bodies[ir.callbacks[k]] != NO_BODY {
-            put_adapter(&s, ir.callbacks[k], k < ir.nexports)
+        decl := ir.callbacks[k]
+        if c.decls.bodies[decl] != NO_BODY and reach.funcs[c.decls.funcs[decl] - 1] {
+            put_adapter(&s, decl, k < ir.nexports)
         }
     }
     for f in 0..ir.nfuncs {
-        put_function(&s, &ir.funcs[f])
+        if reach.funcs[f] {
+            put_function(&s, &ir.funcs[f])
+        }
     }
 
     for f in 0..c.nfiles {
         check_free_lines(&line_starts[f])
     }
+    reach_free(&reach)
     free(bitcast(?[*]u8, line_starts))
     free(bitcast(?[*]u8, done))
     free(bitcast(?[*]u8, labels))
@@ -2090,9 +2104,9 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
     return nil
 }
 
-export fn c_source_package(file: *u8, c: *Checker, prefix: [*]u8) -> ?[*]u8 {
+export fn c_source_package(file: *u8, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u8 {
     out := Writer.{ .file = file }
-    unsupported := write_c_package(&out, c, prefix)
+    unsupported := write_c_package(&out, c, prefix, all)
     flush(&out)
     return unsupported
 }

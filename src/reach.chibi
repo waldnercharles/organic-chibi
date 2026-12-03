@@ -1,0 +1,189 @@
+import "std/mem"
+
+struct Reach {
+    funcs: [*]bool = undefined,
+    moved: [*]u32 = undefined,
+    data: [*]u8 = undefined,
+    ndata: u32,
+    relocs: IrRelocs,
+    globals: ?[*]u8,
+}
+
+fn object_of(ir: *Ir, at: u32) -> u32 {
+    lo: u32 = 0
+    hi := ir.nobjects
+    while lo < hi {
+        mid := lo + (hi - lo) / 2
+        if ir.objects[mid] <= at {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    assert(lo != 0)
+    return lo - 1
+}
+
+fn object_end(ir: *Ir, k: u32) -> u32 {
+    return if k + 1 < ir.nobjects then ir.objects[k + 1] else ir.ndata
+}
+
+fn object_align(start: u32) -> u32 {
+    low := start & (0 -% start)
+    return if low == 0 or low > 64 then 64 else low
+}
+
+fn mark_func(c: *Checker, r: *Reach, todo: [*]u32, n: *u32, decl: u32) {
+    f := c.decls.funcs[decl]
+    if f != 0 and !r.funcs[f - 1] {
+        r.funcs[f - 1] = true
+        todo[n.*] = f - 1
+        n.* += 1
+    }
+}
+
+fn reach_funcs(c: *Checker, r: *Reach) {
+    ir := &c.ir
+    code := &ir.code
+    todo := bitcast([*]u32, malloc(u64(ir.nfuncs) * sizeof(u32) + sizeof(u32))!!)
+    n: u32 = 0
+    for k in 0..ir.nexports {
+        mark_func(c, r, todo, &n, ir.callbacks[k])
+    }
+    while n != 0 {
+        n -= 1
+        fn_ := &ir.funcs[todo[n]]
+        for i in fn_.first..fn_.first + fn_.count {
+            kind := code.kinds[i]
+            if kind == .call {
+                mark_func(c, r, todo, &n, code.as[i])
+            } else if kind == .callback {
+                mark_func(c, r, todo, &n, code.bs[i])
+            }
+        }
+    }
+    free(bitcast(?[*]u8, todo))
+}
+
+fn mark_object(live: [*]bool, todo: [*]u32, n: *u32, k: u32) {
+    if !live[k] {
+        live[k] = true
+        todo[n.*] = k
+        n.* += 1
+    }
+}
+
+fn reach_objects(c: *Checker, r: *Reach, live: [*]bool) {
+    ir := &c.ir
+    code := &ir.code
+    todo := bitcast([*]u32, malloc(u64(ir.nobjects) * sizeof(u32) + sizeof(u32))!!)
+    n: u32 = 0
+    for f in 0..ir.nfuncs {
+        if r.funcs[f] {
+            fn_ := &ir.funcs[f]
+            for i in fn_.first..fn_.first + fn_.count {
+                if code.kinds[i] == .data {
+                    mark_object(live, todo, &n, object_of(ir, code.as[i]))
+                }
+            }
+        }
+    }
+    for k in 0..ir.global_relocs.count {
+        target := mem.unaligned_load(u64, ir.globals + ir.global_relocs.offsets[k])
+        mark_object(live, todo, &n, object_of(ir, u32(target)))
+    }
+    while n != 0 {
+        n -= 1
+        k := todo[n]
+        first := first_reloc(&ir.data_relocs, u64(ir.objects[k]))
+        end := first_reloc(&ir.data_relocs, u64(object_end(ir, k)))
+        for j in first..end {
+            target := mem.unaligned_load(u64, ir.data + ir.data_relocs.offsets[j])
+            mark_object(live, todo, &n, object_of(ir, u32(target)))
+        }
+    }
+    free(bitcast(?[*]u8, todo))
+}
+
+fn reach_offset(c: *Checker, r: *Reach, at: u32) -> u32 {
+    k := object_of(&c.ir, at)
+    assert(r.moved[k] != NO_SLOT)
+    return r.moved[k] + (at - c.ir.objects[k])
+}
+
+fn move_objects(c: *Checker, r: *Reach, live: [*]bool) {
+    ir := &c.ir
+    r.moved = bitcast([*]u32, malloc(u64(ir.nobjects) * sizeof(u32) + sizeof(u32))!!)
+    at: u32 = 0
+    for k in 0..ir.nobjects {
+        if !live[k] {
+            r.moved[k] = NO_SLOT
+            continue
+        }
+        align := object_align(ir.objects[k])
+        at = (at + align - 1) & ~(align - 1)
+        r.moved[k] = at
+        at += object_end(ir, k) - ir.objects[k]
+    }
+    r.ndata = at
+
+    r.data = bitcast([*]u8, calloc(u64(at) + 1, 1)!!)
+    r.relocs = IrRelocs.{
+        .offsets = bitcast([*]u32, malloc(u64(ir.data_relocs.count) * sizeof(u32) + sizeof(u32))!!),
+        .cap = ir.data_relocs.count,
+    }
+    for k in 0..ir.nobjects {
+        if !live[k] {
+            continue
+        }
+        from := ir.objects[k]
+        to := r.moved[k]
+        size := object_end(ir, k) - from
+        r.data[to:size] = ir.data[from:size]
+        first := first_reloc(&ir.data_relocs, u64(from))
+        end := first_reloc(&ir.data_relocs, u64(from + size))
+        for j in first..end {
+            slot := to + (ir.data_relocs.offsets[j] - from)
+            target := mem.unaligned_load(u64, ir.data + ir.data_relocs.offsets[j])
+            mem.unaligned_store(r.data + slot, u64(reach_offset(c, r, u32(target))))
+            r.relocs.offsets[r.relocs.count] = slot
+            r.relocs.count += 1
+        }
+    }
+
+    if ir.nglobals != 0 {
+        globals := bitcast([*]u8, malloc(u64(ir.nglobals))!!)
+        globals[0:ir.nglobals] = ir.globals[0:ir.nglobals]
+        for k in 0..ir.global_relocs.count {
+            slot := ir.global_relocs.offsets[k]
+            target := mem.unaligned_load(u64, ir.globals + slot)
+            mem.unaligned_store(globals + slot, u64(reach_offset(c, r, u32(target))))
+        }
+        r.globals = globals
+    }
+}
+
+fn reach_init(r: *Reach, c: *Checker, all: bool) {
+    ir := &c.ir
+    r.* = Reach.{
+        .funcs = bitcast([*]bool, calloc(u64(ir.nfuncs) + 1, 1)!!),
+    }
+    live := bitcast([*]bool, calloc(u64(ir.nobjects) + 1, 1)!!)
+    if all {
+        r.funcs[0:ir.nfuncs] = true
+        live[0:ir.nobjects] = true
+    } else {
+        reach_funcs(c, r)
+        reach_objects(c, r, live)
+    }
+    move_objects(c, r, live)
+    free(bitcast(?[*]u8, live))
+}
+
+fn reach_free(r: *Reach) {
+    free(bitcast(?[*]u8, r.funcs))
+    free(bitcast(?[*]u8, r.moved))
+    free(r.data)
+    free(bitcast(?[*]u8, r.relocs.offsets))
+    free(r.globals)
+}
