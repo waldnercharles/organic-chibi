@@ -15885,6 +15885,34 @@ static const Case COMPILE_TIME[] = {
       "a:1:4: `uses` depends on itself through `A`\n"
       "a:11:5: choosing the branch at a:8:1 needs `C`, which only its branches declare\n"
       "fn uses() -> int\nconst A = ?\n" },
+    { "const WIDE := 2 > 1\n"
+      "struct S {\n"
+      "    a: u8\n"
+      "    $if WIDE {\n"
+      "        b: [4]int\n"
+      "    } else {\n"
+      "        c: missing\n"
+      "    }\n"
+      "    $switch 3 {\n"
+      "        1, 2 => d: missing\n"
+      "        _ => e: u16\n"
+      "    }\n"
+      "}\n"
+      "enum E: u8 {\n"
+      "    x\n"
+      "    $if !WIDE {\n"
+      "        y\n"
+      "    }\n"
+      "    z\n"
+      "}\n"
+      "union U {\n"
+      "    i: int\n"
+      "    $if WIDE {\n"
+      "        i: f64\n"
+      "    }\n"
+      "}\n",
+      "a:24:9: `i` is already a member at 22:5\n"
+      "const WIDE: bool = true\nstruct S { a: u8, b: [4]int, e: u16 }\nenum E: u8 { x = 0, z = 1 }\nunion U { i: int }\n" },
 };
 
 TEST_CASE(compile_time)

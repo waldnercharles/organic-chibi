@@ -25,7 +25,6 @@ struct Parser {
     depth: i32,
     brackets: i32,
     in_arm: bool,
-    top: bool,
     out: Nodes,
     count: i32,
     top_count: i32,
@@ -1086,6 +1085,13 @@ fn fail_statement_end(p: *Parser) {
     parser_fail(p, msg)
 }
 
+fn end_item(p: *Parser, top: bool) {
+    if top {
+        p.out.top_ends[p.top_count] = bitcast(u32, p.count)
+        p.top_count += 1
+    }
+}
+
 fn parse_statements(p: *Parser) -> void {
     while true {
         kind := p.tokens.kinds[p.pos]
@@ -1097,10 +1103,29 @@ fn parse_statements(p: *Parser) -> void {
             return
         }
 
-        parse_statement(p)
+        parse_statement(p, false)
         if !ends_statement(p) {
             fail_statement_end(p)
         }
+    }
+}
+
+fn parse_top_statements(p: *Parser) -> void {
+    while true {
+        kind := p.tokens.kinds[p.pos]
+        if kind == .semi {
+            p.pos += 1
+            continue
+        }
+        if kind in .{.rbrace, .eof} {
+            return
+        }
+
+        parse_statement(p, true)
+        if !ends_statement(p) {
+            fail_statement_end(p)
+        }
+        end_item(p, true)
     }
 }
 
@@ -1288,7 +1313,7 @@ fn parse_switch(p: *Parser, value: bool) -> void {
         if value and !leaves_arm(p.tokens.kinds[p.pos]) {
             parse_binary(p, PREC_OR)
         } else {
-            parse_statement(p)
+            parse_statement(p, false)
         }
         p.in_arm = in_arm
         parser_emit(p, .case, arrow)
@@ -1308,14 +1333,7 @@ fn parse_switch(p: *Parser, value: bool) -> void {
     parser_emit(p, if value then NodeKind.value_switch else NodeKind.switch, at)
 }
 
-fn end_item(p: *Parser, top: bool) {
-    if top {
-        p.out.top_ends[p.top_count] = bitcast(u32, p.count)
-        p.top_count += 1
-    }
-}
-
-fn parse_branch(p: *Parser, top: bool) -> void {
+fn parse_branch(p: *Parser, top: bool, within: NodeKind) -> void {
     if p.tokens.kinds[p.pos] != .lbrace {
         parser_fail(p, "expected `{`")
         return
@@ -1329,22 +1347,12 @@ fn parse_branch(p: *Parser, top: bool) -> void {
     p.brackets = 0
     p.in_arm = false
     p.pos += 1
-    while true {
-        kind := p.tokens.kinds[p.pos]
-        if kind == .semi {
-            p.pos += 1
-            continue
-        }
-        if kind in .{.rbrace, .eof} {
-            break
-        }
-
-        p.top = top
-        parse_statement(p)
-        if !ends_statement(p) {
-            fail_statement_end(p)
-        }
-        end_item(p, top)
+    if within != .none {
+        parse_members(p, within)
+    } else if top {
+        parse_top_statements(p)
+    } else {
+        parse_statements(p)
     }
     p.brackets = brackets
     p.in_arm = in_arm
@@ -1357,14 +1365,14 @@ fn parse_branch(p: *Parser, top: bool) -> void {
     p.pos += 1
 }
 
-fn parse_comptime_if(p: *Parser, top: bool) {
+fn parse_comptime_if(p: *Parser, top: bool, within: NodeKind) {
     at := p.pos
     parser_emit(p, .comptime_if_start, at)
     p.pos += 2
     parse_binary(p, PREC_OR)
     parser_emit(p, .comptime_then, at + 1)
     end_item(p, top)
-    parse_branch(p, top)
+    parse_branch(p, top, within)
 
     while p.tokens.kinds[p.pos] == .else {
         else_at := p.pos
@@ -1372,7 +1380,7 @@ fn parse_comptime_if(p: *Parser, top: bool) {
         if p.tokens.kinds[p.pos] != .if {
             parser_emit(p, .comptime_else, else_at)
             end_item(p, top)
-            parse_branch(p, top)
+            parse_branch(p, top, within)
             break
         }
         p.pos += 1
@@ -1380,12 +1388,12 @@ fn parse_comptime_if(p: *Parser, top: bool) {
         parse_binary(p, PREC_OR)
         parser_emit(p, .comptime_then, else_at + 1)
         end_item(p, top)
-        parse_branch(p, top)
+        parse_branch(p, top, within)
     }
     parser_emit(p, .comptime_if, at)
 }
 
-fn parse_comptime_switch(p: *Parser, top: bool) -> void {
+fn parse_comptime_switch(p: *Parser, top: bool, within: NodeKind) -> void {
     if !descend(p) {
         return
     }
@@ -1419,12 +1427,15 @@ fn parse_comptime_switch(p: *Parser, top: bool) -> void {
         parser_emit(p, .comptime_then, arrow)
         end_item(p, top)
         if p.tokens.kinds[p.pos] == .lbrace {
-            parse_branch(p, top)
+            parse_branch(p, top, within)
+        } else if within != .none {
+            if !parse_member(p, within) {
+                return
+            }
         } else {
             in_arm := p.in_arm
             p.in_arm = true
-            p.top = top
-            parse_statement(p)
+            parse_statement(p, top)
             p.in_arm = in_arm
             end_item(p, top)
         }
@@ -1463,7 +1474,7 @@ fn parse_defer(p: *Parser) -> void {
             node = .defer_catch_named
         }
     }
-    parse_statement(p)
+    parse_statement(p, false)
     parser_emit(p, node, at)
     p.depth -= 1
 }
@@ -1649,34 +1660,100 @@ fn close_members(p: *Parser, node: NodeKind, name: i32) {
     p.pos += 1
 }
 
-fn parse_union_members(p: *Parser, tagged: bool) {
-    brackets := p.brackets
-    p.brackets = 0
+fn parse_struct_member(p: *Parser, packed: bool) -> bool {
+    kind := p.tokens.kinds[p.pos]
+    next := p.tokens.kinds[p.pos + 1]
+    if kind == .union and next == .lbrace and packed {
+        parser_fail(p, "a packed struct can't hold a union")
+        return false
+    }
+    if kind == .union and next == .lbrace {
+        parse_anon_union(p)
+        return true
+    }
+    if !lexer_kind_has_id(kind) {
+        parser_fail(p, "expected a field name")
+        return false
+    }
+    if next != .colon and next != .dassign {
+        p.pos += 1
+        parser_fail(p, "expected `:` or `:=`")
+        return false
+    }
+    parse_binding(p, member_nodes)
+    return true
+}
+
+fn parse_enum_member(p: *Parser) -> bool {
+    member := p.pos
+    if !lexer_kind_has_id(p.tokens.kinds[member]) {
+        parser_fail(p, "expected a name")
+        return false
+    }
+
+    if p.tokens.kinds[member + 1] == .eq {
+        p.pos += 2
+        parse_binary(p, PREC_OR)
+        parser_emit(p, .enum_value, member)
+    } else {
+        p.pos += 1
+        parser_emit(p, .enum_member, member)
+    }
+    return true
+}
+
+fn parse_union_member(p: *Parser, tagged: bool) -> bool {
+    member := p.pos
+    if !lexer_kind_has_id(p.tokens.kinds[member]) {
+        parser_fail(p, "expected a name")
+        return false
+    }
+
+    if p.tokens.kinds[member + 1] == .colon {
+        p.pos += 2
+        parse_type(p)
+        parser_emit(p, .member_type, member)
+    } else if tagged {
+        p.pos += 1
+        parser_emit(p, .empty_member, member)
+    } else {
+        p.pos += 1
+        parser_fail(p, "expected `:`")
+        return false
+    }
+    return true
+}
+
+fn parse_member(p: *Parser, within: NodeKind) -> bool {
+    if p.tokens.kinds[p.pos] == .dollar and p.tokens.kinds[p.pos + 1] == .if {
+        parse_comptime_if(p, false, within)
+        return true
+    }
+    if p.tokens.kinds[p.pos] == .dollar and p.tokens.kinds[p.pos + 1] == .switch {
+        parse_comptime_switch(p, false, within)
+        return true
+    }
+    if within in .{.struct, .packed} {
+        return parse_struct_member(p, within == .packed)
+    }
+    if within == .enum {
+        return parse_enum_member(p)
+    }
+    return parse_union_member(p, within == .union)
+}
+
+fn parse_members(p: *Parser, within: NodeKind) -> void {
     while p.tokens.kinds[p.pos] != .rbrace and p.tokens.kinds[p.pos] != .eof {
-        member := p.pos
-        if !lexer_kind_has_id(p.tokens.kinds[member]) {
-            parser_fail(p, "expected a name")
-            return
-        }
-
-        if p.tokens.kinds[member + 1] == .colon {
-            p.pos += 2
-            parse_type(p)
-            parser_emit(p, .member_type, member)
-        } else if tagged {
-            pos_old := p.pos
-            p.pos += 1
-            parser_emit(p, .empty_member, pos_old)
-        } else {
-            p.pos += 1
-            parser_fail(p, "expected `:`")
-            return
-        }
-
-        if !next_member(p) {
+        if !parse_member(p, within) or !next_member(p) {
             return
         }
     }
+}
+
+fn parse_union_members(p: *Parser, tagged: bool) {
+    brackets := p.brackets
+    p.brackets = 0
+    parse_members(p, if tagged then NodeKind.union else NodeKind.anon_union)
     p.brackets = brackets
 }
 
@@ -1717,29 +1794,7 @@ fn parse_struct(p: *Parser) {
 
     brackets := p.brackets
     p.brackets = 0
-    while p.tokens.kinds[p.pos] != .rbrace and p.tokens.kinds[p.pos] != .eof {
-        kind := p.tokens.kinds[p.pos]
-        next := p.tokens.kinds[p.pos + 1]
-        if kind == .union and next == .lbrace and packed {
-            parser_fail(p, "a packed struct can't hold a union")
-            return
-        } else if kind == .union and next == .lbrace {
-            parse_anon_union(p)
-        } else if !lexer_kind_has_id(kind) {
-            parser_fail(p, "expected a field name")
-            return
-        } else if next != .colon and next != .dassign {
-            p.pos += 1
-            parser_fail(p, "expected `:` or `:=`")
-            return
-        } else {
-            parse_binding(p, member_nodes)
-        }
-
-        if !next_member(p) {
-            return
-        }
-    }
+    parse_members(p, if packed then NodeKind.packed else NodeKind.struct)
     p.brackets = brackets
 
     close_members(p, if packed then NodeKind.packed else NodeKind.struct, name)
@@ -1769,27 +1824,7 @@ fn parse_enum(p: *Parser) {
 
     brackets := p.brackets
     p.brackets = 0
-    while p.tokens.kinds[p.pos] != .rbrace and p.tokens.kinds[p.pos] != .eof {
-        member := p.pos
-        if !lexer_kind_has_id(p.tokens.kinds[member]) {
-            parser_fail(p, "expected a name")
-            return
-        }
-
-        if p.tokens.kinds[member + 1] == .eq {
-            p.pos += 2
-            parse_binary(p, PREC_OR)
-            parser_emit(p, .enum_value, member)
-        } else {
-            pos_old2 := p.pos
-            p.pos += 1
-            parser_emit(p, .enum_member, pos_old2)
-        }
-
-        if !next_member(p) {
-            return
-        }
-    }
+    parse_members(p, .enum)
     p.brackets = brackets
 
     close_members(p, .enum, name)
@@ -1927,7 +1962,7 @@ fn parse_enum(p: *Parser) {
     }
 
     p.pos += 1
-    parse_statement(p)
+    parse_statement(p, false)
     parser_emit(p, .pub, at)
 }
 
@@ -1949,7 +1984,7 @@ fn parse_enum(p: *Parser) {
     }
 
     p.pos += 2
-    parse_statement(p)
+    parse_statement(p, false)
     mark: NodeKind = if name == .inline then NodeKind.inline else if name == .noinline then NodeKind.noinline else NodeKind.cold
     parser_emit(p, mark, at)
 }
@@ -1962,13 +1997,11 @@ fn starts_labeled(kind: TokenKind) -> bool {
     name := p.pos
     parser_emit(p, .label_start, name)
     p.pos += 2
-    parse_statement(p)
+    parse_statement(p, false)
     parser_emit(p, .labeled, name)
 }
 
-fn parse_statement(p: *Parser) {
-    top := p.top
-    p.top = false
+fn parse_statement(p: *Parser, top: bool) {
     sw72: switch p.tokens.kinds[p.pos] {
         .lbrace => {
             parse_block(p)
@@ -2055,11 +2088,11 @@ fn parse_statement(p: *Parser) {
         .dollar => {
             next := p.tokens.kinds[p.pos + 1]
             if next == .if {
-                parse_comptime_if(p, top)
+                parse_comptime_if(p, top, .none)
                 return
             }
             if next == .switch {
-                parse_comptime_switch(p, top)
+                parse_comptime_switch(p, top, .none)
                 return
             }
             if next == .for {
@@ -2093,23 +2126,7 @@ export fn parser_parse(p: *Parser, tokens: Tokens, ntokens: i32, out: Nodes) -> 
     assert(tokens.kinds[ntokens - 1] == .eof)
     p.* = Parser.{ .tokens = tokens, .end = ntokens - 1, .out = out }
 
-    while true {
-        kind := p.tokens.kinds[p.pos]
-        if kind == .semi {
-            p.pos += 1
-            continue
-        }
-        if kind in .{.rbrace, .eof} {
-            break
-        }
-
-        p.top = true
-        parse_statement(p)
-        if !ends_statement(p) {
-            fail_statement_end(p)
-        }
-        end_item(p, true)
-    }
+    parse_top_statements(p)
 
     if p.tokens.kinds[p.pos] == .rbrace {
         parser_fail(p, "unmatched `}`")

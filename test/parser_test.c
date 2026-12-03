@@ -531,6 +531,9 @@ static const struct
     { "$switch k { 1, 2 => a, _ => { b } }", "($switch k (then) (case) 1 2 (then) a (case) _ (then) b)" },
     { "$for x, i in a { b }", "($for a x i (block b))" },
     { "fn f() { $if a { x := 1 } }", "(fn f (block ($if a (then) (:= x 1))))" },
+    { "struct S { a: int, $if b { c: u8 } else { d: u8, union { e: int } }, f: int }",
+      "(struct S (: a int) ($if b (then) (: c u8) (else) (: d u8) (union (: e int))) (: f int))" },
+    { "enum E { a, $switch k { 1 => b, _ => { c = 3 } } }", "(enum E a ($switch k (then) (case) 1 (then) b (case) _ (then) (= c 3)))" },
 };
 
 static const struct
@@ -762,6 +765,7 @@ static const struct
     { "$if a b", "expected `{`", 6 },
     { "$switch a { 1 2 }", "expected `,` or `=>`", 14 },
     { "$for 1 in a {}", "expected a name", 5 },
+    { "struct S { $if a { 1 } }", "expected a field name", 19 },
 };
 // clang-format on
 
