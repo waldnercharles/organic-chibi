@@ -7583,6 +7583,16 @@ const char COMPILE_TIME_CALLS[] =
     "    }\n"
     "    k: CtKind = .$(\"if\")\n"
     "    return t + int(u8(k))\n"
+    "}\n"
+    "\n"
+    "$for r, i in CT_ROWS {\n"
+    "    fn $(\"ct_weight_\", r.name)(a: int) -> int {\n"
+    "        return a * int(r.weight) + i\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "fn ct14(a: int, b: int) -> int {\n"
+    "    return ct_weight_light(a) + ct_weight_heavy(b) + ct_weight_if(1)\n"
     "}\n";
 
 const char WIDE_ERRORS[] =

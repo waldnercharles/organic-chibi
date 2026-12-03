@@ -19,6 +19,7 @@ const DECL_FN := 5
 const DECL_VAR := 6
 const DECL_CHOICE := 7
 const DECL_RUN := 8
+const DECL_FOR := 9
 
 const OP_ARITH := 1
 const OP_INT := 2

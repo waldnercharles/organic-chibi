@@ -202,6 +202,15 @@ typedef struct
 
 typedef struct
 {
+    u32 gen;
+    u32 node;
+    Operand value;
+    Operand index;
+    u32 parent;
+} ForCopy;
+
+typedef struct
+{
     u32 loop;
     u32 next;
     u32 slot;
@@ -365,6 +374,7 @@ typedef struct
     u32 *funcs;
     u32 *guards;
     u32 *links;
+    u32 *copies;
     u32 count;
     u32 cap;
 } Decls;
@@ -512,6 +522,13 @@ typedef struct
     u32 nlocal_consts;
     u32 local_consts_cap;
     u32 name_cap;
+    ForCopy *copies;
+    u32 ncopies;
+    u32 copies_cap;
+    u32 *fors;
+    u32 nfors;
+    u32 fors_cap;
+    u32 fors_done;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

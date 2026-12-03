@@ -15830,7 +15830,6 @@ static const Case COMPILE_TIME[] = {
       "a:2:15: `$for` goes over a range, an array or a `string`, not `untyped integer`\n"
       "a:4:5: a `$for` can copy its body at most 100000 times\n"
       "a:7:9: `i` is already a local at 6:10\n"
-      "a:10:1: a `$for` can stand only inside a function or among a type's members for now\n"
       "fn f() -> void\n" },
     { "fn f(x: int) {\n"
       "    $if 5 {\n"
@@ -15981,6 +15980,62 @@ static const Case COMPILE_TIME[] = {
       "a:10:13: `E` has no member `d`\n"
       "enum E: u8 { a = 0, b = 1 }\nstruct P { x: int, b2: int }\nconst X = ?\nconst Y = ?\nconst Z: E = 1\n"
       "fn f(p: P, s: string) -> int\nfn g() -> E\n" },
+    { "struct Point { x: f64, y: f64 }\n"
+      "$for f in string.[\"x\", \"y\"] {\n"
+      "    fn $(\"get_\", f)(p: Point) -> f64 {\n"
+      "        return p.$f\n"
+      "    }\n"
+      "}\n"
+      "fn length2(p: Point) -> f64 {\n"
+      "    return get_x(p) * get_x(p) + get_y(p) * get_y(p)\n"
+      "}\n"
+      "struct Row { name: string, bits: u8 }\n"
+      "const ROWS := Row.[.{ \"byte\", 8 }, .{ \"half\", 16 }]\n"
+      "$for r, i in ROWS {\n"
+      "    const $(r.name, \"_bits\") := r.bits\n"
+      "    $assert(r.bits % 8 == 0)\n"
+      "    $for k in 0..2 {\n"
+      "        const $(r.name, \"_\", k) := i * 10 + k\n"
+      "    }\n"
+      "    struct $(\"Box_\", r.name) { value: [r.bits]u8 }\n"
+      "}\n"
+      "const B := half_1 + byte_bits\n"
+      "const S := sizeof(Box_half)\n",
+      "struct Point { x: f64, y: f64 }\nfn length2(p: Point) -> f64\nstruct Row { name: string, bits: u8 }\n"
+      "const ROWS: [2]Row = .[.{ \"byte\", 8 }, .{ \"half\", 16 }]\nconst B: u8 = 19\nconst S = 16\n"
+      "fn get_x(p: Point) -> f64\nfn get_y(p: Point) -> f64\nconst byte_bits: u8 = 8\nstruct Box_byte { value: [8]u8 }\n"
+      "const half_bits: u8 = 16\nstruct Box_half { value: [16]u8 }\n"
+      "const byte_0 = 0\nconst byte_1 = 1\nconst half_0 = 10\nconst half_1 = 11\n" },
+    { "$for s in string.[\"a\", \"a\"] {\n"
+      "    const $s := 1\n"
+      "}\n"
+      "const $(\"top\") := 2\n"
+      "$for x in 0..1 {\n"
+      "    $if x == 0 {\n"
+      "        const $(\"c\", x) := 3\n"
+      "    }\n"
+      "    fn $(\"1bad\")() {}\n"
+      "}\n"
+      "fn f() -> int {\n"
+      "    return missing\n"
+      "}\n"
+      "fn g() -> int {\n"
+      "    t := 0\n"
+      "    $for i in 0..3 {\n"
+      "        $(\"v\", i) := i\n"
+      "        t += i\n"
+      "    }\n"
+      "    x := 1\n"
+      "    $(\"x\") := 2\n"
+      "    return t + x\n"
+      "}\n",
+      "a:2:11: `a` is already declared at a:2:11\n"
+      "a:4:7: a hole names a top-level declaration only directly inside a `$for` for now\n"
+      "a:7:15: a hole names a top-level declaration only directly inside a `$for` for now\n"
+      "a:9:8: `1bad` can't be a name: a name starts with a letter or `_` and holds only letters, digits and `_`\n"
+      "a:12:12: unknown name `missing`\n"
+      "a:21:5: `x` is already a local at 20:5\n"
+      "fn f() -> int\nfn g() -> int\nconst a = 1\nconst a = 1\n" },
 };
 
 TEST_CASE(compile_time)
@@ -15988,6 +16043,15 @@ TEST_CASE(compile_time)
     for (size_t i = 0; i < sizeof COMPILE_TIME / sizeof COMPILE_TIME[0]; i++) {
         REQUIRE(checks_to(&COMPILE_TIME[i].src, 1, 1, COMPILE_TIME[i].want));
     }
+
+    static const char entry_for[] = "$for x in 0..2 {\n"
+                                    "    y := x\n"
+                                    "    fn $(\"f\", x)() {}\n"
+                                    "}\n";
+    const char *entry_fors[] = { entry_for };
+    REQUIRE(checks_to(entry_fors, 1, 0,
+                      "a:2:5: a `$for` at the top level holds only declarations for now\n"
+                      "fn f0() -> void\nfn f1() -> void\n"));
     return true;
 }
 

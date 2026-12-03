@@ -229,8 +229,31 @@ fn names_error_set(p: *Parser, period: i32) -> bool {
     parser_emit(p, .error_set, pos_old)
 }
 
+fn hole_declares(p: *Parser) -> bool {
+    at := p.pos + 1
+    if p.tokens.kinds[at] == .ident {
+        return p.tokens.kinds[at + 1] in .{.dassign, .colon}
+    }
+    if p.tokens.kinds[at] != .lparen {
+        return false
+    }
+    depth := 0
+    while true {
+        kind := p.tokens.kinds[at]
+        if kind == .eof {
+            return false
+        }
+        depth += int(kind in .{.lparen, .lbrack, .lbrace}) - int(kind in .{.rparen, .rbrack, .rbrace})
+        at += 1
+        if depth == 0 {
+            return p.tokens.kinds[at] in .{.dassign, .colon}
+        }
+    }
+}
+
 fn parse_hole(p: *Parser, declares: bool) -> i32 {
     at := p.pos
+    p.tokens.ids[at] = 0
     p.pos += 1
     parser_emit(p, .hole_start, at)
     kind := p.tokens.kinds[p.pos]
@@ -238,7 +261,7 @@ fn parse_hole(p: *Parser, declares: bool) -> i32 {
         parser_emit(p, .name, p.pos)
         parser_emit(p, .hole, p.pos)
         p.pos += 1
-        if declares and p.tokens.kinds[p.pos] in .{.period, .lparen, .lbrack} {
+        if declares and p.tokens.kinds[p.pos] in .{.period, .lbrack} {
             parser_fail(p, "put an expression that makes a name in parentheses, as in `$(row.name)`")
             return -1
         }
@@ -528,6 +551,7 @@ fn parse_operand(p: *Parser) -> void {
         if !descend(p) {
             return
         }
+        p.tokens.ids[at] = 0
         p.pos += 1
         parser_emit(p, .comptime_start, at)
         parse_operand(p)
@@ -1513,14 +1537,15 @@ fn parse_comptime_switch(p: *Parser, top: bool, within: NodeKind) -> void {
     parser_emit(p, .comptime_switch, at)
 }
 
-fn parse_comptime_for(p: *Parser, within: NodeKind) {
+fn parse_comptime_for(p: *Parser, top: bool, within: NodeKind) {
     p.pos += 1
     in_ := parse_for_head(p, .comptime_for_start)
     if in_ < 0 {
         return
     }
-    if within != .none {
-        parse_branch(p, false, within)
+    if top or within != .none {
+        end_item(p, top)
+        parse_branch(p, top, within)
     } else {
         parse_block(p)
     }
@@ -1633,7 +1658,11 @@ fn parse_signature(p: *Parser, named: bool, variadic: bool) -> i32 {
     pos_old := p.pos
     p.pos += 1
     parser_emit(p, .fn_start, pos_old)
-    if named {
+    if named and p.tokens.kinds[p.pos] == .dollar {
+        if parse_hole(p, true) < 0 {
+            return -1
+        }
+    } else if named {
         p.pos += 1
     }
 
@@ -1699,22 +1728,22 @@ fn parse_function(p: *Parser, named: bool) {
 
 fn parse_const(p: *Parser) {
     p.pos += 1
-    if p.tokens.kinds[p.pos] != .ident {
-        parser_fail(p, "expected a name")
+    name := parse_decl_name(p)
+    if name < 0 {
         return
     }
-
-    next := p.tokens.kinds[p.pos + 1]
-    if next != .dassign and next != .colon {
-        p.pos += 1
+    if !(p.tokens.kinds[p.pos] in .{.dassign, .colon}) {
         parser_fail(p, "expected `:=` or `:`")
         return
     }
-    parse_binding(p, const_nodes)
+    parse_binding_after(p, const_nodes, name)
 }
 
 fn parse_decl_name(p: *Parser) -> i32 {
     name := p.pos
+    if p.tokens.kinds[name] == .dollar {
+        return parse_hole(p, true)
+    }
     if p.tokens.kinds[name] != .ident {
         parser_fail(p, "expected a name")
         return -1
@@ -1807,15 +1836,18 @@ fn parse_member(p: *Parser, within: NodeKind) -> bool {
     if p.tokens.kinds[p.pos] == .dollar {
         next := p.tokens.kinds[p.pos + 1]
         if next == .if {
+            p.tokens.ids[p.pos] = 0
             parse_comptime_if(p, false, within)
             return true
         }
         if next == .switch {
+            p.tokens.ids[p.pos] = 0
             parse_comptime_switch(p, false, within)
             return true
         }
         if next == .for {
-            parse_comptime_for(p, within)
+            p.tokens.ids[p.pos] = 0
+            parse_comptime_for(p, false, within)
             return true
         }
     }
@@ -1996,7 +2028,7 @@ fn parse_enum(p: *Parser) {
 
 @noinline fn parse_export(p: *Parser) {
     at := p.pos
-    if p.tokens.kinds[at + 1] != .fn or p.tokens.kinds[at + 2] != .ident {
+    if p.tokens.kinds[at + 1] != .fn or !(p.tokens.kinds[at + 2] in .{.ident, .dollar}) {
         parser_fail(p, "`export` must come before `fn`")
         return
     }
@@ -2019,7 +2051,7 @@ fn parse_enum(p: *Parser) {
         parser_emit(p, .extern, at)
         return
     }
-    if p.tokens.kinds[at + 1] != .fn or p.tokens.kinds[at + 2] != .ident {
+    if p.tokens.kinds[at + 1] != .fn or !(p.tokens.kinds[at + 2] in .{.ident, .dollar}) {
         parser_fail(p, "`extern` must come before `fn` or `name: type`")
         return
     }
@@ -2041,7 +2073,7 @@ fn parse_enum(p: *Parser) {
     at := p.pos
     kind := p.tokens.kinds[at + 1]
     after := p.tokens.kinds[at + 2]
-    declaration := kind in .{.struct, .enum, .union, .const, .export, .extern} or kind == .fn and after == .ident or kind == .ident and after in .{.dassign, .colon}
+    declaration := kind in .{.struct, .enum, .union, .const, .export, .extern} or kind == .fn and after in .{.ident, .dollar} or kind == .ident and after in .{.dassign, .colon}
     if !declaration {
         parser_fail(p, "`pub` must come before a declaration")
         return
@@ -2166,12 +2198,13 @@ fn parse_statement(p: *Parser, top: bool) {
             return
         }
         .fn => {
-            if p.tokens.kinds[p.pos + 1] == .ident {
+            if p.tokens.kinds[p.pos + 1] in .{.ident, .dollar} {
                 parse_function(p, true)
                 return
             }
         }
         .dollar => {
+            p.tokens.ids[p.pos] = 0
             next := p.tokens.kinds[p.pos + 1]
             if next == .if {
                 parse_comptime_if(p, top, .none)
@@ -2182,7 +2215,14 @@ fn parse_statement(p: *Parser, top: bool) {
                 return
             }
             if next == .for {
-                parse_comptime_for(p, .none)
+                parse_comptime_for(p, top, .none)
+                return
+            }
+            if hole_declares(p) {
+                name := parse_hole(p, true)
+                if name >= 0 {
+                    parse_binding_after(p, var_nodes, name)
+                }
                 return
             }
         }
