@@ -7571,6 +7571,18 @@ const char COMPILE_TIME_CALLS[] =
     "        t += int(r.weight) * a + r.name.len\n"
     "    }\n"
     "    return t + b\n"
+    "}\n"
+    "fn ct13(a: int, b: int) -> int {\n"
+    "    box := CtBox.{ .light = a, .heavy = b }\n"
+    "    t := 0\n"
+    "    $for r, i in CT_ROWS {\n"
+    "        t += box.$(r.name) * int(u8(CtKind.$(r.name)))\n"
+    "        if a == int(r.weight) and CtKind.$(r.name, \"_\", i) == .heavy_1 {\n"
+    "            t += 1000\n"
+    "        }\n"
+    "    }\n"
+    "    k: CtKind = .$(\"if\")\n"
+    "    return t + int(u8(k))\n"
     "}\n";
 
 const char WIDE_ERRORS[] =

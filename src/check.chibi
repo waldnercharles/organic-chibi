@@ -119,7 +119,6 @@ const OPERAND_FIELD := TypeId(0xFFFFFE0D)
 const OPERAND_TARGET := TypeId(0xFFFFFE0E)
 const OPERAND_SLICE_TARGET := TypeId(0xFFFFFE0F)
 const OPERAND_BITS := TypeId(0xFFFFFE10)
-const OPERAND_HOLE := TypeId(0xFFFFFE11)
 const OPERAND_MARKER := 0xFFFFFF00
 const CONST_OWNER := 0xFFFFFFFF
 const LAYOUT_OWNER := 0x80000000
@@ -4317,14 +4316,14 @@ fn is_union_value(c: *Checker, value: TypeId) -> bool {
     return intern_type(c, TYPE_ERROR_UNION, u32(value), u64(set))
 }
 
-fn push_member(c: *Checker, file: u32, node: u32, type: TypeId, value: u32, name: NameId) {
+fn push_member(c: *Checker, file: u32, node: u32, type: TypeId, value: u32) {
     if c.nscratch == c.scratch_cap {
         c.scratch_cap *= 2
         c.scratch = bitcast([*]Member, resize(bitcast(?[*]u8, c.scratch), u64(c.scratch_cap), sizeof(Member)))
     }
 
     c.scratch[c.nscratch] = Member.{
-        .name = name,
+        .name = node_name(c, file, node),
         .type = type,
         .node = node,
         .value = value,
@@ -4332,17 +4331,6 @@ fn push_member(c: *Checker, file: u32, node: u32, type: TypeId, value: u32, name
     nscratch_old := c.nscratch
     c.nscratch += 1
     push(c, c.files[file].nodes.tokens[node], OPERAND_MEMBER, nscratch_old)
-}
-
-fn member_name(c: *Checker, file: u32, node: u32) -> NameId {
-    f := &c.files[file]
-    token := f.nodes.tokens[node]
-    if f.tokens.kinds[token] != .dollar {
-        return NameId(f.tokens.ids[token])
-    }
-    o := pop(c)
-    assert(o.type == OPERAND_HOLE)
-    return NameId(o.ref)
 }
 
 fn member_value(o: Operand) -> u32 {
@@ -11914,7 +11902,7 @@ fn hole_part_end(kinds: [*]NodeKind, begin: u32) -> u32 {
         if kinds[end] == .hole {
             name := hole_name(c, file, token, first)
             c.sp = first
-            push(c, token, OPERAND_HOLE, u32(name))
+            c.files[file].tokens.ids[token] = u32(name)
             return end
         }
         begin = end + 1
@@ -12039,7 +12027,11 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     }
                     .comptime_if, .comptime_switch => {}
                     .enum_literal => {
-                        push(c, token, .enum_literal, ids[token])
+                        if ids[token] == 0 {
+                            push_operand(c, token, poison)
+                        } else {
+                            push(c, token, .enum_literal, ids[token])
+                        }
                     }
                     .error_name => {
                         push_operand(c, token, error_value(c, file, token))
@@ -12054,8 +12046,13 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     }
                     .field => {
                         {
+                            o := pop(c)
+                            if ids[token] == 0 {
+                                push_operand(c, token, poison)
+                                break sw258
+                            }
                             place := takes_place[kinds[i + 1]]
-                            push_operand(c, token, member_access(c, file, token, pop(c), place, kinds[i + 1] == .field))
+                            push_operand(c, token, member_access(c, file, token, o, place, kinds[i + 1] == .field))
                             break sw258
                         }
                     }
@@ -12311,7 +12308,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             if t != .none {
                                 claim_contained(c, t, file, token)
                             }
-                            push_member(c, file, i, t, MEMBER_NONE, member_name(c, file, i))
+                            push_member(c, file, i, t, MEMBER_NONE)
                             break sw258
                         }
                     }
@@ -12323,8 +12320,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             if t != .none and kind == .member_type_init {
                                 claim_contained(c, t, file, token)
                             }
-                            name := member_name(c, file, i)
-                            push_member(c, file, i, t, default_value(c, file, token, v, t), name)
+                            push_member(c, file, i, t, default_value(c, file, token, v, t))
                             break sw258
                         }
                     }
@@ -12332,15 +12328,14 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         {
                             v := pop(c)
                             t := inferred_type(c, file, token, v)
-                            name := member_name(c, file, i)
-                            push_member(c, file, i, t, if t != .none then default_value(c, file, token, v, t) else MEMBER_NONE, name)
+                            push_member(c, file, i, t, if t != .none then default_value(c, file, token, v, t) else MEMBER_NONE)
                             break sw258
                         }
                     }
                     .param_type => {
                         {
                             t := type_operand(c, file, child_token(tokens, begin, i), pop(c))
-                            push_member(c, file, i, t, MEMBER_NONE, node_name(c, file, i))
+                            push_member(c, file, i, t, MEMBER_NONE)
                             if kinds[i - 1] == .rest_type {
                                 push(c, token, OPERAND_REST, 0)
                             }
@@ -12348,7 +12343,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         }
                     }
                     .enum_member, .empty_member => {
-                        push_member(c, file, i, .none, MEMBER_NONE, member_name(c, file, i))
+                        push_member(c, file, i, .none, MEMBER_NONE)
                     }
                     .enum_value => {
                         {
@@ -12357,7 +12352,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                                 report(c, file, token, .not_constant, 0, 0)
                                 v = poison
                             }
-                            push_member(c, file, i, v.type, value_of(v), member_name(c, file, i))
+                            push_member(c, file, i, v.type, value_of(v))
                             break sw258
                         }
                     }

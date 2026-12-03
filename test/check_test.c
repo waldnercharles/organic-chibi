@@ -15963,6 +15963,24 @@ static const Case COMPILE_TIME[] = {
       "a:20:10: a `$for` can copy its body at most 100000 times\n"
       "enum A: u8 { a = 0, b = 1 }\nenum B: u8 {}\nenum C: u8 {}\nenum D: u8 {}\nenum K: u8 { a = 0, b = 1 }\n"
       "union U: K { a: int, c: int }\nenum F: u8 {}\n" },
+    { "enum E { a, b }\n"
+      "struct P { x: int, b2: int }\n"
+      "const X := E.$(\"c\")\n"
+      "const Y := E.$(1.5)\n"
+      "const Z := E.$(\"b\")\n"
+      "fn f(p: P, s: string) -> int {\n"
+      "    return p.$(\"y\") + p.$(s) + p.$(Z, 2)\n"
+      "}\n"
+      "fn g() -> E {\n"
+      "    return .$(\"d\")\n"
+      "}\n",
+      "a:3:14: `E` has no member `c`\n"
+      "a:4:16: a name is made from strings, integers and enum members, not `untyped float`\n"
+      "a:7:14: `P` has no member `y`\n"
+      "a:7:27: a `$` expression runs while compiling, so it can't use the local `s`\n"
+      "a:10:13: `E` has no member `d`\n"
+      "enum E: u8 { a = 0, b = 1 }\nstruct P { x: int, b2: int }\nconst X = ?\nconst Y = ?\nconst Z: E = 1\n"
+      "fn f(p: P, s: string) -> int\nfn g() -> E\n" },
 };
 
 TEST_CASE(compile_time)
