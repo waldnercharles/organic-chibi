@@ -210,6 +210,8 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "comptime_else", .shape = .node, .label = "else" },
     .{ .name = "comptime_case", .shape = .node, .label = "case" },
     .{ .name = "comptime_then", .shape = .node, .label = "then" },
+    .{ .name = "hole", .shape = .list, .start = "hole_start", .label = "$name" },
+    .{ .name = "hole_start", .shape = .node },
     .{ .name = "call_args", .shape = .marker },
     .{ .name = "and_left", .shape = .marker },
     .{ .name = "or_left", .shape = .marker },
@@ -248,4 +250,5 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "destructure_value", .shape = .marker },
     .{ .name = "destructure_values", .shape = .marker },
     .{ .name = "error_set_start", .shape = .marker },
+    .{ .name = "hole_part", .shape = .marker },
 ]

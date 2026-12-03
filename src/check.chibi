@@ -119,12 +119,16 @@ const OPERAND_FIELD := TypeId(0xFFFFFE0D)
 const OPERAND_TARGET := TypeId(0xFFFFFE0E)
 const OPERAND_SLICE_TARGET := TypeId(0xFFFFFE0F)
 const OPERAND_BITS := TypeId(0xFFFFFE10)
+const OPERAND_HOLE := TypeId(0xFFFFFE11)
 const OPERAND_MARKER := 0xFFFFFF00
 const CONST_OWNER := 0xFFFFFFFF
+const LAYOUT_OWNER := 0x80000000
 const NO_BRANCH := 0xFFFFFFFF
 const FAILED_BRANCH := 0xFFFFFFFE
 const SUBJECT_BRANCH := 0xFFFFFFFD
 const FOR_COPIES := 100000
+const HOLE_INVALID := 0xFFFFFFFFFFFFFFFF
+const NO_DATA := 0xFFFFFFFFFFFFFFFF
 
 const DATA_LIMIT := 268435456
 const GLOBALS_LIMIT := 0x80000000
@@ -186,6 +190,7 @@ struct Diagnostic {
     arg2: u32,
     origin_file: u32,
     origin_token: u32,
+    name: NameId,
     kind: DiagnosticKind,
 }
 
@@ -546,6 +551,7 @@ struct Checker {
     local_consts: [*]LocalConst = undefined,
     nlocal_consts: u32,
     local_consts_cap: u32,
+    name_cap: u32,
 }
 
 struct LineStarts {
@@ -635,6 +641,11 @@ export fn check_top_bits_type(c: *Checker, vector: TypeId) -> TypeId {
     d := &c.diags[c.ndiags - 1]
     d.origin_file = origin.file
     d.origin_token = origin.token
+}
+
+@cold fn report_name(c: *Checker, file: u32, token: u32, kind: DiagnosticKind, name: NameId, arg2: u32) {
+    report(c, file, token, kind, 0, arg2)
+    c.diags[c.ndiags - 1].name = name
 }
 
 fn reserve_types(c: *Checker, cap: u32) {
@@ -4306,14 +4317,14 @@ fn is_union_value(c: *Checker, value: TypeId) -> bool {
     return intern_type(c, TYPE_ERROR_UNION, u32(value), u64(set))
 }
 
-fn push_member(c: *Checker, file: u32, node: u32, type: TypeId, value: u32) {
+fn push_member(c: *Checker, file: u32, node: u32, type: TypeId, value: u32, name: NameId) {
     if c.nscratch == c.scratch_cap {
         c.scratch_cap *= 2
         c.scratch = bitcast([*]Member, resize(bitcast(?[*]u8, c.scratch), u64(c.scratch_cap), sizeof(Member)))
     }
 
     c.scratch[c.nscratch] = Member.{
-        .name = node_name(c, file, node),
+        .name = name,
         .type = type,
         .node = node,
         .value = value,
@@ -4321,6 +4332,17 @@ fn push_member(c: *Checker, file: u32, node: u32, type: TypeId, value: u32) {
     nscratch_old := c.nscratch
     c.nscratch += 1
     push(c, c.files[file].nodes.tokens[node], OPERAND_MEMBER, nscratch_old)
+}
+
+fn member_name(c: *Checker, file: u32, node: u32) -> NameId {
+    f := &c.files[file]
+    token := f.nodes.tokens[node]
+    if f.tokens.kinds[token] != .dollar {
+        return NameId(f.tokens.ids[token])
+    }
+    o := pop(c)
+    assert(o.type == OPERAND_HOLE)
+    return NameId(o.ref)
 }
 
 fn member_value(o: Operand) -> u32 {
@@ -4407,11 +4429,14 @@ fn collect_members(c: *Checker, file: u32, from: u32, kind: DiagnosticKind) -> u
         }
 
         m := c.scratch[c.stack[i].ref]
+        if m.name == .none {
+            continue
+        }
         token := c.files[file].nodes.tokens[m.node]
         if kind == .duplicate_param and is_builtin_type_name(m.name) {
             report(c, file, token, .reserved, 0, 0)
         } else if c.bound[m.name] != 0 and (kind != .duplicate_param or m.name != NameId.discard) {
-            report(c, file, token, kind, 0, c.bound[m.name] - 1)
+            report_name(c, file, token, kind, m.name, c.bound[m.name] - 1)
             continue
         }
 
@@ -4680,7 +4705,7 @@ fn match_tag(c: *Checker, decl: u32, file: u32, tag: TypeId) {
     for i in 0..count {
         m := c.members[first + i]
         if c.bound[m.name] == 0 {
-            report(c, file, c.files[file].nodes.tokens[m.node], .tag_mismatch, 0, u32(tag))
+            report_name(c, file, c.files[file].nodes.tokens[m.node], .tag_mismatch, m.name, u32(tag))
         } else {
             c.bound[m.name] = 2
         }
@@ -4994,7 +5019,7 @@ fn set_const(c: *Checker, decl: u32, v: Operand) {
 
 fn const_visible(c: *Checker, k: u32) -> bool {
     owner := c.local_consts[k].owner
-    return owner == c.body.owner or owner == c.body.dollar
+    return owner == c.body.owner or owner == c.body.dollar or owner == LAYOUT_OWNER | c.body.decl
 }
 
 fn shadowed_node(c: *Checker, previous: u64) -> u32 {
@@ -5052,6 +5077,32 @@ fn bind_const(c: *Checker, file: u32, node: u32, v: Operand) {
     }
     k := c.nlocal_consts
     c.local_consts[k] = LocalConst.{ .value = v, .owner = c.body.owner, .node = node }
+    c.nlocal_consts += 1
+    push_binding(c, name, u64(CONST_OWNER) << 32 | u64(k))
+}
+
+fn bind_layout_const(c: *Checker, file: u32, node: u32, v: Operand) {
+    name := node_name(c, file, node)
+    if name == NameId.discard {
+        return
+    }
+
+    token := c.files[file].nodes.tokens[node]
+    if is_builtin_type_name(name) {
+        report(c, file, token, .reserved, 0, 0)
+        return
+    }
+    previous := c.bindings[name]
+    if u32(previous >> 32) == CONST_OWNER and const_visible(c, u32(previous & 0xFFFFFFFF)) {
+        report(c, file, token, .shadow, 0, c.local_consts[u32(previous & 0xFFFFFFFF)].node)
+        return
+    }
+    if c.nlocal_consts == c.local_consts_cap {
+        c.local_consts_cap *= 2
+        c.local_consts = bitcast([*]LocalConst, resize(bitcast(?[*]u8, c.local_consts), u64(c.local_consts_cap), sizeof(LocalConst)))
+    }
+    k := c.nlocal_consts
+    c.local_consts[k] = LocalConst.{ .value = v, .owner = LAYOUT_OWNER | c.body.decl, .node = node }
     c.nlocal_consts += 1
     push_binding(c, name, u64(CONST_OWNER) << 32 | u64(k))
 }
@@ -7586,10 +7637,75 @@ fn struct_field(c: *Checker, file: u32, token: u32, o: Operand, place: bool, cha
     return check_load_at(c, type, at)
 }
 
+fn member_folds(c: *Checker, type: TypeId, name: NameId) -> bool {
+    if is_array(c, type) {
+        return true
+    }
+    member := find_member(c, c.types.arg0[type], name)
+    if member == NO_SLOT {
+        return false
+    }
+    field := c.members[member].type
+    return evaluates_to(c, field) or is_aggregate(c, field)
+}
+
+fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> Operand {
+    if is_aggregate(c, type) {
+        return Operand.{ .type = type, .ref = u32(at) }
+    }
+    if type == .string {
+        from := c.ir.data + at
+        return string_constant(c, file, token, mem.unaligned_load(u64, from), mem.unaligned_load(u64, from + 8))
+    }
+    size := check_type_size(c, type)
+    bits: u64 = 0
+    bitcast([*]u8, &bits)[0:size] = c.ir.data[at:size]
+    if c.types.kinds[type] == TYPE_FLOAT and !eval_finite(bits, c.types.arg0[type]) {
+        report(c, file, token, .eval_float, 0, 0)
+        return poison
+    }
+    if size < 8 and signed_type(c, type) {
+        shift := 64 - 8 * u32(size)
+        bits = bitcast(u64, bitcast(int, bits << shift) >> shift)
+    }
+    return Operand.{ .type = type, .ref = bits_exact(c, type, bits) }
+}
+
+@noinline fn constant_member(c: *Checker, file: u32, token: u32, o: Operand, chained: bool) -> Operand {
+    name := NameId(c.files[file].tokens.ids[token])
+    if is_array(c, o.type) {
+        if name != .len {
+            report(c, file, token, .no_member, u32(name), u32(o.type))
+            return poison
+        }
+        return Operand.{ .type = .i64, .ref = exact_int(&c.exacts, bitcast(int, c.types.arg1[o.type])) }
+    }
+
+    decl := c.types.arg0[o.type]
+    member := find_member(c, decl, name)
+    if member == NO_SLOT {
+        report(c, file, token, .no_member, u32(name), u32(o.type))
+        return poison
+    }
+    field := c.members[member].type
+    if !evaluates_to(c, field) and !is_aggregate(c, field) {
+        report(c, file, token, .unsupported, 0, 0)
+        return poison
+    }
+    v := data_constant(c, file, token, field, u64(o.ref) + check_member_offset(c, decl, member))
+    return if chained then v else constant_place(c, v)
+}
+
 @noinline fn member_access(c: *Checker, file: u32, token: u32, o_in: Operand, place: bool, chained: bool) -> Operand {
     o := o_in
     if o.type == .type and c.types.kinds[o.ref] == TYPE_ENUM {
         return enum_member(c, file, token, TypeId(o.ref), NameId(c.files[file].tokens.ids[token]))
+    }
+    if o.type < OPERAND_MEMBER and is_constant(o) and is_value_type(o.type) and (is_struct(c, o.type) or is_array(c, o.type)) {
+        if !place and (!in_body(c) or member_folds(c, o.type, NameId(c.files[file].tokens.ids[token]))) {
+            return constant_member(c, file, token, o, chained)
+        }
+        o = constant_place(c, o)
     }
     if is_value_type(o.type) and c.types.kinds[o.type] == TYPE_POINTER and (is_compound(c, TypeId(c.types.arg0[o.type])) or is_packed(c, TypeId(c.types.arg0[o.type]))) {
         o = Operand.{ .type = OPERAND_ADDRESS, .ref = o.ref }
@@ -11333,6 +11449,19 @@ fn const_operand(c: *Checker, k: u32) -> Operand {
     return constant_place(c, c.local_consts[k].value)
 }
 
+@noinline fn bound_const(c: *Checker, k: u32, field: bool) -> Operand {
+    return if field then c.local_consts[k].value else const_operand(c, k)
+}
+
+@noinline fn push_layout_const(c: *Checker, token: u32, id: u32) -> bool {
+    binding := c.bindings[id]
+    if u32(binding >> 32) != CONST_OWNER or !const_visible(c, u32(binding & 0xFFFFFFFF)) {
+        return false
+    }
+    push_operand(c, token, c.local_consts[u32(binding & 0xFFFFFFFF)].value)
+    return true
+}
+
 fn add_callback(c: *Checker, decl: u32) -> u32 {
     ir := &c.ir
     if ir.ncallbacks == ir.callbacks_cap {
@@ -11611,6 +11740,187 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
     }
 }
 
+@noinline fn grow_name_tables(c: *Checker) {
+    old := c.name_cap
+    count := c.names.count
+    if count <= old {
+        return
+    }
+    cap := if count > 2 * old then count else 2 * old
+    c.package_names = bitcast([*]u32, resize(bitcast(?[*]u8, c.package_names), u64(cap), sizeof(u32)))
+    c.bound = bitcast([*]u32, resize(bitcast(?[*]u8, c.bound), u64(cap), sizeof(u32)))
+    c.bindings = bitcast([*]u64, resize(bitcast(?[*]u8, c.bindings), u64(cap), sizeof(u64)))
+    c.error_refs = bitcast([*]u32, resize(bitcast(?[*]u8, c.error_refs), u64(cap), sizeof(u32)))
+    c.package_names[old..cap] = 0
+    c.bound[old..cap] = 0
+    c.bindings[old..cap] = 0
+    c.error_refs[old..cap] = 0
+    if c.guarded {
+        guarded := bitcast([*]u32, resize(bitcast(?[*]u8, c.guarded), u64(cap), sizeof(u32)))
+        guarded[old..cap] = 0
+        c.guarded = guarded
+    }
+    c.name_cap = cap
+}
+
+fn enum_member_text(c: *Checker, type: TypeId, value: u32) -> Name {
+    decl := c.types.arg0[type]
+    bits := exact_bits(&c.exacts, value)
+    first := c.decls.members[decl]
+    for i in 0..c.decls.member_counts[decl] {
+        m := c.members[first + i]
+        if m.value < MEMBER_NONE and exact_bits(&c.exacts, m.value) == bits {
+            return names_get(c.names, m.name)
+        }
+    }
+    return Name.{ .text = "", .len = 0 }
+}
+
+fn write_hole_part(c: *Checker, o: Operand, out: ?[*]u8) -> u64 {
+    if o.type == .untyped_string {
+        n := u64(c.string_lengths[o.ref])
+        if out {
+            out!![0:n] = c.ir.data[u64(c.string_offsets[o.ref]):n]
+        }
+        return n
+    }
+    if !is_constant(o) {
+        return HOLE_INVALID
+    }
+    if c.types.kinds[o.type] == TYPE_ENUM {
+        name := enum_member_text(c, o.type, value_of(o))
+        if name.len == 0 {
+            return HOLE_INVALID
+        }
+        if out {
+            out!![0:name.len] = name.text[0:name.len]
+        }
+        return u64(name.len)
+    }
+
+    v := value_of(o)
+    negative := exact_sign(&c.exacts, v) < 0
+    if !is_int(c, o.type) or !exact_is_int(&c.exacts, v) or !exact_fits(&c.exacts, v, 64, negative) {
+        return HOLE_INVALID
+    }
+    left := exact_bits(&c.exacts, v)
+    if negative {
+        left = 0 -% left
+    }
+    digits: [21]u8 = undefined
+    at := 21
+    while true {
+        at -= 1
+        digits[at] = u8('0' + left % 10)
+        left /= 10
+        if left == 0 {
+            break
+        }
+    }
+    if negative {
+        at -= 1
+        digits[at] = '-'
+    }
+    n := 21 - at
+    if out {
+        out!![0:n] = digits[at:n]
+    }
+    return u64(n)
+}
+
+fn is_name_text(text: [*]u8, len: u64) -> bool {
+    if len == 0 {
+        return false
+    }
+    for i in 0..len {
+        b := text[i]
+        letter := b in 'a'..='z' or b in 'A'..='Z' or b == '_'
+        if !letter and (i == 0 or !(b in '0'..='9')) {
+            return false
+        }
+    }
+    return true
+}
+
+@noinline fn hole_name(c: *Checker, file: u32, token: u32, first: u32) -> NameId {
+    len: u64 = 0
+    for i in first..c.sp {
+        o := c.stack[i]
+        if o.type == .none {
+            return .none
+        }
+        n := write_hole_part(c, o, nil)
+        if n == HOLE_INVALID {
+            report(c, file, c.stack_tokens[i], .hole_part, 0, u32(o.type))
+            return .none
+        }
+        len += n
+    }
+
+    arena := c.names.arena
+    mark := arena_mark(arena)
+    text := bitcast([*]u8, arena_alloc(arena, len, 1))
+    at: u64 = 0
+    for i in first..c.sp {
+        at += write_hole_part(c, c.stack[i], text + at)
+    }
+    if !is_name_text(text, len) {
+        bad := names_intern(c.names, text, u32(len))
+        grow_name_tables(c)
+        report(c, file, token, .hole_text, u32(bad), 0)
+        return .none
+    }
+
+    count := c.names.count
+    name := names_intern(c.names, text, u32(len))
+    if c.names.count == count {
+        arena_restore(arena, mark)
+    } else {
+        grow_name_tables(c)
+    }
+    return name
+}
+
+fn hole_part_end(kinds: [*]NodeKind, begin: u32) -> u32 {
+    depth: u32 = 0
+    {
+        i := begin
+        while true {
+            k := kinds[i]
+            if k == .hole_start {
+                depth += 1
+            } else if depth == 0 and k in .{.hole_part, .hole} {
+                return i
+            } else if k == .hole {
+                depth -= 1
+            }
+            i += 1
+        }
+    }
+}
+
+@noinline fn comptime_hole(c: *Checker, decl: u32, node: u32) -> u32 {
+    file := c.decls.files[decl]
+    kinds := c.files[file].nodes.kinds
+    tokens := c.files[file].nodes.tokens
+    token := tokens[node]
+    first := c.sp
+    begin := node + 1
+    while true {
+        end := hole_part_end(kinds, begin)
+        v := comptime_value(c, decl, begin, end, token, false)
+        reserve_stack(c, 1)
+        push_operand(c, tokens[begin], v)
+        if kinds[end] == .hole {
+            name := hole_name(c, file, token, first)
+            c.sp = first
+            push(c, token, OPERAND_HOLE, u32(name))
+            return end
+        }
+        begin = end + 1
+    }
+}
+
 fn child_token(tokens: [*]u32, begin: u32, i: u32) -> u32 {
     return if i > begin then tokens[i - 1] else tokens[i]
 }
@@ -11652,7 +11962,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             break next257
                         }
                         if u32(binding >> 32) == CONST_OWNER and const_visible(c, u32(binding & 0xFFFFFFFF)) {
-                            push_operand(c, token, const_operand(c, u32(binding & 0xFFFFFFFF)))
+                            push_operand(c, token, bound_const(c, u32(binding & 0xFFFFFFFF), kinds[i + 1] == .field))
                             break next257
                         }
                         decl_id := c.package_names[id]
@@ -11664,6 +11974,8 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             push(c, token, OPERAND_FN, decl_id)
                             break next257
                         }
+                    } else if c.nlocal_consts != 0 and push_layout_const(c, token, id) {
+                        break next257
                     }
                     push_operand(c, token, resolve_name(c, file, i))
                     break next257
@@ -11712,6 +12024,9 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         last := closing_node(kinds, i, .comptime_start, .comptime, .comptime)
                         push_operand(c, token, dollar_value(c, decl, i, last, token))
                         i = last
+                    }
+                    .hole_start => {
+                        i = comptime_hole(c, decl, i)
                     }
                     .comptime_if_start, .comptime_switch_start => {
                         i = choose_in_body(c, decl, i)
@@ -11996,7 +12311,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             if t != .none {
                                 claim_contained(c, t, file, token)
                             }
-                            push_member(c, file, i, t, MEMBER_NONE)
+                            push_member(c, file, i, t, MEMBER_NONE, member_name(c, file, i))
                             break sw258
                         }
                     }
@@ -12008,7 +12323,8 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             if t != .none and kind == .member_type_init {
                                 claim_contained(c, t, file, token)
                             }
-                            push_member(c, file, i, t, default_value(c, file, token, v, t))
+                            name := member_name(c, file, i)
+                            push_member(c, file, i, t, default_value(c, file, token, v, t), name)
                             break sw258
                         }
                     }
@@ -12016,14 +12332,15 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         {
                             v := pop(c)
                             t := inferred_type(c, file, token, v)
-                            push_member(c, file, i, t, if t != .none then default_value(c, file, token, v, t) else MEMBER_NONE)
+                            name := member_name(c, file, i)
+                            push_member(c, file, i, t, if t != .none then default_value(c, file, token, v, t) else MEMBER_NONE, name)
                             break sw258
                         }
                     }
                     .param_type => {
                         {
                             t := type_operand(c, file, child_token(tokens, begin, i), pop(c))
-                            push_member(c, file, i, t, MEMBER_NONE)
+                            push_member(c, file, i, t, MEMBER_NONE, node_name(c, file, i))
                             if kinds[i - 1] == .rest_type {
                                 push(c, token, OPERAND_REST, 0)
                             }
@@ -12031,7 +12348,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         }
                     }
                     .enum_member, .empty_member => {
-                        push_member(c, file, i, .none, MEMBER_NONE)
+                        push_member(c, file, i, .none, MEMBER_NONE, member_name(c, file, i))
                     }
                     .enum_value => {
                         {
@@ -12040,7 +12357,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                                 report(c, file, token, .not_constant, 0, 0)
                                 v = poison
                             }
-                            push_member(c, file, i, v.type, value_of(v))
+                            push_member(c, file, i, v.type, value_of(v), member_name(c, file, i))
                             break sw258
                         }
                     }
@@ -12748,6 +13065,17 @@ fn keep_string(c: *Checker, e: *Evaluator, decl: u32, token: u32, p: u64, n: u64
     return add_string(c, at, u32(n))
 }
 
+fn data_offset(c: *Checker, address: u32) -> u64 {
+    code := c.body.code
+    offset: u64 = 0
+    k := c.body.first + address
+    while code.kinds[k] == .field {
+        offset += check_field_offset(c, code.bs[k])
+        k = c.body.first + code.as[k]
+    }
+    return if code.kinds[k] == .data then offset + u64(code.as[k]) else NO_DATA
+}
+
 fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32, effects: bool) -> Operand {
     v := v_in
     file := c.decls.files[decl]
@@ -12759,6 +13087,12 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
 
     type := if place then place_type(c, v) else v.type
     value := is_value_type(type)
+    if v.type == OPERAND_ADDRESS and (is_aggregate(c, type) or evaluates_to(c, type)) {
+        at := data_offset(c, value_of(v))
+        if at != NO_DATA {
+            return data_constant(c, file, token, type, at)
+        }
+    }
     aggregate := value and is_aggregate(c, type)
     size := if aggregate then check_type_size(c, type) else 0
     if c.ndiags == ndiags and !run and !(value and evaluates_to(c, type)) {
@@ -12768,7 +13102,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     } else if place and !aggregate {
         v = check_convert(c, file, token, v, type)
     }
-    if c.ndiags != 0 {
+    if c.ndiags != ndiags or c.ndiags != 0 and c.body.calls != 0 {
         return poison
     }
 
@@ -13058,25 +13392,7 @@ fn for_element(c: *Checker, file: u32, token: u32, items: *ForItems, k: u64) -> 
         return Operand.{ .type = elem, .ref = bits_exact(c, elem, bits) }
     }
 
-    at := items.base + k * items.size
-    if is_aggregate(c, elem) {
-        return Operand.{ .type = elem, .ref = u32(at) }
-    }
-    if elem == .string {
-        from := c.ir.data + at
-        return string_constant(c, file, token, mem.unaligned_load(u64, from), mem.unaligned_load(u64, from + 8))
-    }
-    bits: u64 = 0
-    bitcast([*]u8, &bits)[0:items.size] = c.ir.data[at:items.size]
-    if c.types.kinds[elem] == TYPE_FLOAT and !eval_finite(bits, c.types.arg0[elem]) {
-        report(c, file, token, .eval_float, 0, 0)
-        return poison
-    }
-    if items.size < 8 and signed_type(c, elem) {
-        shift := 64 - 8 * u32(items.size)
-        bits = bitcast(u64, bitcast(int, bits << shift) >> shift)
-    }
-    return Operand.{ .type = elem, .ref = bits_exact(c, elem, bits) }
+    return data_constant(c, file, token, elem, items.base + k * items.size)
 }
 
 fn for_index(c: *Checker, items: *ForItems, k: u64) -> Operand {
@@ -13132,6 +13448,34 @@ fn for_jumps(kinds: [*]NodeKind, begin: u32, end: u32) -> bool {
     return false
 }
 
+@noinline fn comptime_for_members(c: *Checker, decl: u32, node: u32, value: u32, body: u32, end: u32) -> u32 {
+    file := c.decls.files[decl]
+    token := c.files[file].nodes.tokens[node] - 1
+    items := ForItems.{}
+    if !for_items(c, decl, node, value, token, &items) {
+        return end
+    }
+    if items.count > FOR_COPIES {
+        report(c, file, token, .for_count, 0, FOR_COPIES)
+        return end
+    }
+
+    indexed := body > value + 1
+    for k in 0..items.count {
+        mark := c.nscope
+        nconsts := c.nlocal_consts
+        bind_layout_const(c, file, value, for_element(c, file, token, &items, k))
+        if indexed {
+            bind_layout_const(c, file, value + 1, for_index(c, &items, k))
+        }
+        reserve_stack(c, end - body + 1)
+        walk(c, decl, body, end)
+        unbind_to(c, mark)
+        c.nlocal_consts = nconsts
+    }
+    return end
+}
+
 @noinline fn comptime_for(c: *Checker, decl: u32, node: u32) -> u32 {
     file := c.decls.files[decl]
     kinds := c.files[file].nodes.kinds
@@ -13146,6 +13490,9 @@ fn for_jumps(kinds: [*]NodeKind, begin: u32, end: u32) -> bool {
     }
     indexed := kinds[value + 1] == .for_index
     block := value + 1 + u32(indexed)
+    if kinds[block] != .block_start {
+        return comptime_for_members(c, decl, node, value, block, end)
+    }
 
     items := ForItems.{}
     if !for_items(c, decl, node, value, token, &items) {
@@ -13649,7 +13996,7 @@ fn register(c: *Checker, decl: u32, guard: u32) {
     }
 
     if !c.guarded {
-        c.guarded = bitcast(?[*]u32, calloc(u64(c.names.count), sizeof(u32)))
+        c.guarded = bitcast(?[*]u32, calloc(u64(c.name_cap), sizeof(u32)))
     }
     guarded := c.guarded!!
     {
@@ -14256,6 +14603,9 @@ fn compare_diagnostics(a: *u8, b: *u8) -> i32 {
     if x.arg2 != y.arg2 {
         return if x.arg2 < y.arg2 then -1 else 1
     }
+    if x.name != y.name {
+        return if x.name < y.name then -1 else 1
+    }
     if x.origin_file != y.origin_file {
         return if x.origin_file < y.origin_file then -1 else 1
     }
@@ -14278,6 +14628,7 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
     c.bound = bitcast([*]u32, calloc(u64(names.count), sizeof(u32))!!)
     c.bindings = bitcast([*]u64, calloc(u64(names.count), sizeof(u64))!!)
     c.error_refs = bitcast([*]u32, calloc(u64(names.count), sizeof(u32))!!)
+    c.name_cap = names.count
     c.errors_cap = 16
     c.error_names = bitcast([*]NameId, malloc(u64(c.errors_cap) * sizeof(NameId))!!)
 
@@ -14939,7 +15290,11 @@ fn write_diagnostics(out: *Writer, c: *Checker) {
                     p += 1
                     sw336: switch i32(p[0]) {
                         't' => {
-                            check_print_token(out, c, f, d.token)
+                            if d.name != .none {
+                                print_name(out, c, d.name)
+                            } else {
+                                check_print_token(out, c, f, d.token)
+                            }
                         }
                         'n' => {
                             print_name(out, c, NameId(d.arg))

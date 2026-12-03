@@ -534,6 +534,10 @@ static const struct
     { "struct S { a: int, $if b { c: u8 } else { d: u8, union { e: int } }, f: int }",
       "(struct S (: a int) ($if b (then) (: c u8) (else) (: d u8) (union (: e int))) (: f int))" },
     { "enum E { a, $switch k { 1 => b, _ => { c = 3 } } }", "(enum E a ($switch k (then) (case) 1 (then) b (case) _ (then) (= c 3)))" },
+    { "enum E { $for r in R { $(r.name) = 1 } }", "(enum E ($for R r ($name (field r name)) (= $ 1)))" },
+    { "struct S { $f: u8, $(\"a\", 1) := 2, $for x, i in X { $x: [i]u8 } }",
+      "(struct S ($name f) (: $ u8) ($name \"a\" 1) (:= $ 2) ($for X x i ($name x) (: $ (array i u8))))" },
+    { "union U: K { $k: int, $(a)\n$b }", "(union U (: K) ($name k) (: $ int) ($name a) $ ($name b) $)" },
 };
 
 static const struct
@@ -766,6 +770,11 @@ static const struct
     { "$switch a { 1 2 }", "expected `,` or `=>`", 14 },
     { "$for 1 in a {}", "expected a name", 5 },
     { "struct S { $if a { 1 } }", "expected a field name", 19 },
+    { "enum E { $ }", "expected a name or `(` after `$`", 11 },
+    { "enum E { $a.b }", "put an expression that makes a name in parentheses, as in `$(row.name)`", 11 },
+    { "enum E { $(a b) }", "expected `,` or `)`", 13 },
+    { "struct S { $f u8 }", "expected `:` or `:=`", 14 },
+    { "enum E { $for x in a { $x }", "expected `}`", 27 },
 };
 // clang-format on
 
@@ -900,6 +909,8 @@ static const struct
     { "$switch k { 1, 2 => a\n_ => { b } }",
       "COMPTIME_SWITCH_START NAME COMPTIME_THEN COMPTIME_CASE INT INT COMPTIME_THEN NAME EXPR_STMT COMPTIME_CASE NAME COMPTIME_THEN NAME EXPR_STMT COMPTIME_SWITCH" },
     { "$for x, i in a { b }", "COMPTIME_FOR_START NAME FOR_VALUE FOR_INDEX BLOCK_START NAME EXPR_STMT BLOCK COMPTIME_FOR" },
+    { "enum E { $(a, b), $c }", "ENUM_START HOLE_START NAME HOLE_PART NAME HOLE ENUM_MEMBER HOLE_START NAME HOLE ENUM_MEMBER ENUM" },
+    { "enum E { $for x in a { $x } }", "ENUM_START COMPTIME_FOR_START NAME FOR_VALUE HOLE_START NAME HOLE ENUM_MEMBER COMPTIME_FOR ENUM" },
 };
 // clang-format on
 

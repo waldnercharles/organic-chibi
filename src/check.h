@@ -133,6 +133,7 @@ typedef struct
     u32 arg2;
     u32 origin_file;
     u32 origin_token;
+    u32 name;
     u8 kind;
 } Diagnostic;
 
@@ -510,6 +511,7 @@ typedef struct
     LocalConst *local_consts;
     u32 nlocal_consts;
     u32 local_consts_cap;
+    u32 name_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
