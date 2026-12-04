@@ -553,6 +553,14 @@ static const struct
       "(:= x ($code (:= a ($ b)) (fn ($name c) (block))))" },
     { "x := $code($a * b) + $code(1)",
       "(:= x (+ ($code (* ($ a) b)) ($code 1)))" },
+    { "struct S { a: int, $f(1), $g\n$h.i() }",
+      "(struct S (: a int) ($ (call f 1)) ($ g) ($ (call (field h i))))" },
+    { "enum E { a, $f() }\nunion U: K { $g(), $k }\nunion V { $v }",
+      "(enum E a ($ (call f)))\n(union U (: K) ($ (call g)) ($name k))\n(union V ($ v))" },
+    { "x := $code struct { a: int, $(b): f32, $c() }",
+      "(:= x ($code (: a int) (: ($name b) f32) ($ (call c))))" },
+    { "x := $code enum { a, b = 2 }\ny := $code union { c, d: int }",
+      "(:= x ($code a (= b 2)))\n(:= y ($code c (: d int)))" },
 };
 
 static const struct
@@ -797,6 +805,10 @@ static const struct
     { "fn $ () {}", "expected an expression", 6 },
     { "const $a.b := 1", "put an expression that makes a name in parentheses, as in `$(row.name)`", 8 },
     { "struct $(a { }", "expected `,` or `)`", 11 },
+    { "struct S { $a.b: int }", "put an expression that makes a name in parentheses, as in `$(row.name)`", 13 },
+    { "union U: K { $a[0] }", "put an expression that makes a name in parentheses, as in `$(row.name)`", 15 },
+    { "x := $code struct a", "expected `{`", 18 },
+    { "x := $code enum { a b }", "expected `,`, `;` or a new line", 20 },
 };
 // clang-format on
 

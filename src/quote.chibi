@@ -126,7 +126,7 @@ fn quotes_value(c: *Checker, type: TypeId) -> bool {
     walk(c, decl, node + 1, last)
     v_token := c.stack_tokens[c.sp - 1]
     v := pop(c)
-    if v.type == .void and kinds[last + 1] == .expr_stmt {
+    if v.type == .void and kinds[last + 1] in .{.expr_stmt, .member_code} {
         return last
     }
 
@@ -380,10 +380,13 @@ fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u
     kind: CodeKind = .expr
     first: u32 = 0
     n: u32 = 0
-    if kinds[end] == .quote {
+    within := f.tokens.kinds[token + 2]
+    if within == .lbrace {
         kind = .block
         first = f.tokens.ids[token + 1]
         n = f.tokens.ids[tokens[end]]
+    } else if within != .lparen {
+        kind = if within == .struct then CodeKind.struct_members else if within == .enum then CodeKind.enum_members else .union_members
     }
     quote_locals(c, file, node + 1, end)
     open := quote_open(c, file, node + 1, end, first, n, kind)
@@ -457,6 +460,10 @@ fn never_narrow(c: *Checker, slot: u32) {
     }
 }
 
+fn misplaced_members(kind: CodeKind) -> DiagnosticKind {
+    return if kind == .struct_members then DiagnosticKind.code_struct_members else if kind == .enum_members then DiagnosticKind.code_enum_members else DiagnosticKind.code_union_members
+}
+
 @noinline fn place_walk(c: *Checker, decl: u32, handle: u32, token: u32, parent: NodeKind) {
     v := c.codes[handle - 1]
     file := c.body.file
@@ -510,6 +517,10 @@ fn never_narrow(c: *Checker, slot: u32) {
         return Operand.{ .type = .void }
     }
     v := c.codes[handle - 1]
+    if v.kind in .{.struct_members, .enum_members, .union_members} {
+        report(c, file, token, misplaced_members(v.kind), 0, 0)
+        return poison
+    }
     if c.place_depth == PLACE_DEPTH or v.kind != .expr and !statement {
         report(c, file, token, if v.kind != .expr and !statement then DiagnosticKind.code_statements else DiagnosticKind.code_depth, 0, PLACE_DEPTH)
         return poison
@@ -534,8 +545,74 @@ fn never_narrow(c: *Checker, slot: u32) {
     return Operand.{ .type = .void }
 }
 
+fn members_of(c: *Checker, decl: u32) -> CodeKind {
+    k := c.types.kinds[c.decls.types[decl]]
+    return if k == TYPE_ENUM then CodeKind.enum_members else if k == TYPE_UNION then CodeKind.union_members else .struct_members
+}
+
+@noinline fn bare_members_fit(c: *Checker, v: CodeValue) -> bool {
+    m := list_start(c, .union_start)
+    if m + 1 < c.sp and c.stack[m + 1].type == OPERAND_BACKING {
+        return true
+    }
+
+    f := &c.files[v.file]
+    fits := true
+    i := v.begin
+    while i < v.end {
+        k := f.nodes.kinds[i]
+        if k == .quote_start {
+            i = closing_node(f.nodes.kinds, i, .quote_start, .quote, .quote_expr)
+        } else if k == .empty_member {
+            report(c, v.file, f.nodes.tokens[i], .bare_member, 0, 0)
+            fits = false
+        }
+        i += 1
+    }
+    return fits
+}
+
+@noinline fn place_members(c: *Checker, decl: u32, site: u32, token: u32, o: Operand) -> Operand {
+    file := c.body.file
+    if o.type != .code {
+        if o.type != .void and o.type != .none {
+            report(c, file, token, .member_code_value, 0, u32(o.type))
+        }
+        return poison
+    }
+    h := code_handle(c, o)
+    if h == 0 {
+        return poison
+    }
+    v := c.codes[h - 1]
+    want := members_of(c, decl)
+    if v.kind != want {
+        report(c, file, token, if v.kind in .{.struct_members, .enum_members, .union_members} then misplaced_members(v.kind) else DiagnosticKind.code_not_members, 0, 0)
+        return poison
+    }
+    if c.place_depth == PLACE_DEPTH {
+        report(c, file, token, .code_depth, 0, PLACE_DEPTH)
+        return poison
+    }
+    if want == .union_members and !bare_members_fit(c, v) {
+        return poison
+    }
+
+    first := c.nscratch
+    place_walk(c, decl, h, token, .none)
+    if v.file != c.body.home {
+        for k in first..c.nscratch {
+            c.scratch[k].node = site
+        }
+    }
+    return poison
+}
+
 @noinline fn place_operand(c: *Checker, decl: u32, last: u32, token: u32, v: Operand) -> Operand {
     parent := c.files[c.body.file].nodes.kinds[last + 1]
+    if parent == .member_code {
+        return place_members(c, decl, last, token, v)
+    }
     h := code_handle(c, v)
     statement := parent == .expr_stmt and (h == 0 or c.codes[h - 1].kind != .expr)
     return place_code(c, decl, h, token, parent, statement)
@@ -549,7 +626,7 @@ fn never_narrow(c: *Checker, slot: u32) {
         return if f.nodes.kinds[last + 1] == .expr_stmt then Operand.{ .type = .void } else poison
     }
     v := c.code_entries[k].value
-    return if v.type == .code then place_operand(c, decl, last, token, v) else v
+    return if v.type == .code or f.nodes.kinds[last + 1] == .member_code then place_operand(c, decl, last, token, v) else v
 }
 
 @noinline fn place_hole(c: *Checker, node: u32) -> u32 {
@@ -600,6 +677,10 @@ fn never_narrow(c: *Checker, slot: u32) {
     file := d.files[gen]
     token := c.files[file].nodes.tokens[d.firsts[gen]]
     v := c.codes[handle - 1]
+    if v.kind in .{.struct_members, .enum_members, .union_members} {
+        report(c, file, token, misplaced_members(v.kind), 0, 0)
+        return
+    }
     if c.place_depth == PLACE_DEPTH or v.kind == .expr {
         report(c, file, token, if v.kind == .expr then DiagnosticKind.code_top else DiagnosticKind.code_depth, 0, PLACE_DEPTH)
         return

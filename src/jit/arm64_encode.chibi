@@ -419,14 +419,20 @@ struct LoadLiteral: u32 {
     fixed31: bool = false,
 }
 
+fn float_class() -> code {
+    return $code struct {
+        fixed21: bool = true,
+        double: bool,
+        fixed23: u9 = 0b00011110_0,
+    }
+}
+
 struct FloatUnary: u32 {
     rd: u5,
     rn: u5,
     fixed10: u5 = 0b10000,
     op: FloatUnaryOp,
-    fixed21: bool = true,
-    double: bool,
-    fixed23: u9 = 0b00011110_0,
+    $float_class()
 }
 
 struct FloatBinary: u32 {
@@ -435,9 +441,7 @@ struct FloatBinary: u32 {
     fixed10: u2 = 0b10,
     op: FloatBinaryOp,
     rm: u5,
-    fixed21: bool = true,
-    double: bool,
-    fixed23: u9 = 0b00011110_0,
+    $float_class()
 }
 
 struct FloatCompare: u32 {
@@ -447,9 +451,7 @@ struct FloatCompare: u32 {
     rn: u5,
     fixed10: u6 = 0b001000,
     rm: u5,
-    fixed21: bool = true,
-    double: bool,
-    fixed23: u9 = 0b00011110_0,
+    $float_class()
 }
 
 struct FloatSelect: u32 {
@@ -458,18 +460,14 @@ struct FloatSelect: u32 {
     fixed10: u2 = 0b11,
     cond: Cond,
     rm: u5,
-    fixed21: bool = true,
-    double: bool,
-    fixed23: u9 = 0b00011110_0,
+    $float_class()
 }
 
 struct FloatImm: u32 {
     rd: u5,
     fixed5: u8 = 0b100_00000,
     imm8: u8,
-    fixed21: bool = true,
-    double: bool,
-    fixed23: u9 = 0b00011110_0,
+    $float_class()
 }
 
 struct FloatInt: u32 {
@@ -483,18 +481,24 @@ struct FloatInt: u32 {
     sf: bool,
 }
 
+fn vector_class() -> code {
+    return $code struct {
+        fixed21: bool = true,
+        size: u2,
+        fixed24: u5 = 0b01110,
+        u: bool,
+        q: bool,
+        fixed31: bool = false,
+    }
+}
+
 struct VectorBinary: u32 {
     rd: u5,
     rn: u5,
     fixed10: bool = true,
     op: VectorOp,
     rm: u5,
-    fixed21: bool = true,
-    size: u2,
-    fixed24: u5 = 0b01110,
-    u: bool,
-    q: bool,
-    fixed31: bool = false,
+    $vector_class()
 }
 
 struct VectorUnary: u32 {
@@ -504,12 +508,7 @@ struct VectorUnary: u32 {
     op: VectorUnaryOp,
     fixed17: u3 = 0,
     across: bool,
-    fixed21: bool = true,
-    size: u2,
-    fixed24: u5 = 0b01110,
-    u: bool,
-    q: bool,
-    fixed31: bool = false,
+    $vector_class()
 }
 
 struct Copy: u32 {

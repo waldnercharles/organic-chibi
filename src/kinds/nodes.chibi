@@ -295,6 +295,7 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "destructure_values", .shape = .marker },
     .{ .name = "error_set_start", .shape = .marker },
     .{ .name = "hole_part", .shape = .marker },
+    .{ .name = "member_code", .shape = .marker },
 ]
 
 enum NodeKind: u8 {

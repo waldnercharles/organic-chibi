@@ -551,7 +551,7 @@ fn parse_operand(p: *Parser) -> void {
     }
 
     if kind == .dollar {
-        if p.tokens.kinds[at + 1] == .ident and NameId(p.tokens.ids[at + 1]) == .code and p.tokens.kinds[at + 2] in .{.lbrace, .lparen} {
+        if p.tokens.kinds[at + 1] == .ident and NameId(p.tokens.ids[at + 1]) == .code and p.tokens.kinds[at + 2] in .{.lbrace, .lparen, .struct, .enum, .union} {
             parse_quote(p)
             return
         }
@@ -1239,7 +1239,7 @@ fn keep_quote_items(p: *Parser, mark: i32, code_token: i32, end_token: i32) {
     p.tokens.ids[end_token] = bitcast(u32, n)
 }
 
-fn parse_quote(p: *Parser) {
+@noinline fn parse_quote(p: *Parser) {
     if !descend(p) {
         return
     }
@@ -1251,7 +1251,27 @@ fn parse_quote(p: *Parser) {
     in_arm := p.in_arm
     p.in_arm = false
     p.pos += 3
-    if p.tokens.kinds[at + 2] == .lparen {
+    within := p.tokens.kinds[at + 2]
+    if within in .{.struct, .enum, .union} {
+        if p.tokens.kinds[at + 3] != .lbrace {
+            parser_fail(p, "expected `{`")
+            return
+        }
+        p.pos += 1
+        p.brackets = 0
+        parse_members(p, if within == .struct then NodeKind.struct else if within == .enum then NodeKind.enum else NodeKind.union)
+        p.brackets = brackets
+        p.in_arm = in_arm
+        p.depth -= 1
+        if p.tokens.kinds[p.pos] != .rbrace {
+            parser_fail(p, "expected `}`")
+            return
+        }
+        parser_emit(p, .quote, p.pos)
+        p.pos += 1
+        return
+    }
+    if within == .lparen {
         p.brackets += 1
         parse_binary(p, PREC_OR)
         p.brackets = brackets
@@ -1911,6 +1931,35 @@ fn parse_union_member(p: *Parser, tagged: bool) -> bool {
     return true
 }
 
+fn places_members(p: *Parser, within: NodeKind) -> bool {
+    after := p.tokens.kinds[p.pos + 2]
+    if after in .{.lparen, .period, .lbrack} {
+        return true
+    }
+    return within in .{.struct, .packed, .anon_union} and (after in .{.comma, .semi, .rbrace, .eof} or lexer_token_starts_line(p.tokens, p.pos + 2))
+}
+
+@noinline fn parse_member_code(p: *Parser, within: NodeKind) -> bool {
+    if !descend(p) {
+        return false
+    }
+
+    at := p.pos
+    p.tokens.ids[at] = 0
+    p.pos += 1
+    parser_emit(p, .comptime_start, at)
+    parse_operand(p)
+    p.depth -= 1
+    if p.tokens.kinds[p.pos] in .{.colon, .dassign, .eq} or within in .{.enum, .union} and p.out.kinds[p.count - 1] != .call {
+        p.pos = at + 2
+        parser_fail(p, "put an expression that makes a name in parentheses, as in `$(row.name)`")
+        return false
+    }
+    parser_emit(p, .comptime, at)
+    parser_emit(p, .member_code, at + 1)
+    return true
+}
+
 fn parse_member(p: *Parser, within: NodeKind) -> bool {
     if p.tokens.kinds[p.pos] == .dollar {
         next := p.tokens.kinds[p.pos + 1]
@@ -1928,6 +1977,9 @@ fn parse_member(p: *Parser, within: NodeKind) -> bool {
             p.tokens.ids[p.pos] = 0
             parse_comptime_for(p, false, within)
             return true
+        }
+        if next == .ident and places_members(p, within) {
+            return parse_member_code(p, within)
         }
     }
     if within in .{.struct, .packed} {

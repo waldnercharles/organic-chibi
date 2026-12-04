@@ -240,6 +240,9 @@ enum CodeKind: u8 {
     block,
     expr,
     list,
+    struct_members,
+    enum_members,
+    union_members,
 }
 
 struct CodeValue {
@@ -4675,6 +4678,15 @@ fn close_packed(c: *Checker, decl: u32, file: u32) {
     lay_out_packed(c, decl, file, backing)
 }
 
+fn member_after(c: *Checker, i: u32) -> bool {
+    for k in i + 1..c.sp {
+        if c.stack[k].type == OPERAND_MEMBER {
+            return true
+        }
+    }
+    return false
+}
+
 fn close_enum(c: *Checker, decl: u32, file: u32) {
     m := list_start(c, .enum_start)
     backing := if m + 1 < c.sp and c.stack[m + 1].type == OPERAND_BACKING then TypeId(c.stack[m + 1].ref) else .none
@@ -4699,9 +4711,9 @@ fn close_enum(c: *Checker, decl: u32, file: u32) {
                 mem := &c.scratch[c.stack[i].ref]
                 token := c.files[file].nodes.tokens[mem.node]
                 if mem.name == NameId.discard {
-                    if c.files[file].nodes.kinds[mem.node] == .enum_value {
+                    if mem.value != MEMBER_NONE {
                         report(c, file, token, .open_value, 0, 0)
-                    } else if i + 1 != c.sp {
+                    } else if member_after(c, i) {
                         report(c, file, token, .open_last, 0, 0)
                     } else if backing == .none {
                         report(c, file, token, .open_backing, 0, 0)
@@ -4710,7 +4722,7 @@ fn close_enum(c: *Checker, decl: u32, file: u32) {
                     c.stack[i].type = OPERAND_DISCARD
                     break next156
                 }
-                if c.files[file].nodes.kinds[mem.node] == .enum_value {
+                if mem.value != MEMBER_NONE {
                     v := Operand.{ .type = mem.type, .ref = mem.value }
                     if backing != .none {
                         v = check_convert(c, file, token, v, backing)
@@ -13390,7 +13402,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     }
     callee := code_callee(c, first, end)
     v := constant_place(c, if callee != 0 then quoted_call(c, decl, callee, first, end, token) else comptime_value(c, decl, first + 1, end, token, true))
-    return if v.type == .code then place_operand(c, decl, end, token, v) else v
+    return if v.type == .code or c.files[c.body.file].nodes.kinds[end + 1] == .member_code then place_operand(c, decl, end, token, v) else v
 }
 
 @noinline fn choose_if(c: *Checker, decl: u32, node: u32, branch: *u32) -> u32 {
