@@ -41,7 +41,9 @@ struct EvalMaps {
     ends: [*]u32,
     elses: [*]u32,
     offsets: [*]u32,
+    wide: [*]u32,
     frame: u32,
+    nwide: u32,
 }
 
 struct EvalAlloc {
@@ -320,6 +322,13 @@ fn eval_func(c: *Checker, index: u32) -> EvalFunc {
     }
 }
 
+fn eval_is_wide(c: *Checker, kind: IrKind, type: TypeId) -> bool {
+    if c.types.kinds[type] == TYPE_VECTOR {
+        return kind != .top_bits
+    }
+    return check_is_int128(type) and !(kind in .eq..=.mul_overflows)
+}
+
 fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
     code := f.code
     n := f.count + 1
@@ -327,11 +336,18 @@ fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
     elses := bitcast([*]u32, malloc(u64(n) * sizeof(u32))!!)
     opens := bitcast([*]u32, malloc(u64(n) * sizeof(u32))!!)
     last := bitcast([*]u32, malloc(u64(n) * sizeof(u32))!!)
+    wide := bitcast([*]u32, malloc(u64(n) * sizeof(u32))!!)
+    nwide: u32 = 0
     depth: u32 = 0
     for i in 0..f.count {
         ends[i] = EVAL_NONE
         elses[i] = EVAL_NONE
         kind := code.kinds[f.first + i]
+        wide[i] = EVAL_NONE
+        if eval_is_wide(c, kind, code.types[f.first + i]) {
+            wide[i] = nwide * 64
+            nwide += 1
+        }
         if kind in .{.block, .loop, .if, .switch} {
             last[depth] = i
             opens[depth] = i
@@ -364,7 +380,7 @@ fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
         size += (bytes + 7) & ~u64(7)
     }
     m := bitcast(*EvalMaps, malloc(sizeof(EvalMaps))!!)
-    m.* = EvalMaps.{ .ends = ends, .elses = elses, .offsets = offsets, .frame = u32(size) }
+    m.* = EvalMaps.{ .ends = ends, .elses = elses, .offsets = offsets, .wide = wide, .frame = u32(size), .nwide = nwide }
     return m
 }
 
@@ -372,6 +388,7 @@ fn eval_free_maps(m: *EvalMaps) {
     free(bitcast(?[*]u8, m.ends))
     free(bitcast(?[*]u8, m.elses))
     free(bitcast(?[*]u8, m.offsets))
+    free(bitcast(?[*]u8, m.wide))
     free(bitcast(?[*]u8, m))
 }
 
@@ -431,8 +448,11 @@ fn eval_wide_operand(c: *Checker, f: *EvalFunc, x: u32) -> bool {
     return c.types.kinds[type] == TYPE_VECTOR or check_is_int128(type)
 }
 
-fn eval_unsupported(c: *Checker, kind: IrKind, type: TypeId) -> bool {
-    return kind in .{.c_global, .callback, .splat, .lookup, .top_bits} or c.types.kinds[type] == TYPE_VECTOR or check_is_int128(type)
+fn eval_wide_step(c: *Checker, f: *EvalFunc, kind: IrKind, type: TypeId, a: u32, b: u32) -> bool {
+    if c.types.kinds[type] == TYPE_VECTOR or check_is_int128(type) {
+        return !(kind in .{.call, .ret, .if, .drop, .block, .loop, .nop, .repeat})
+    }
+    return kind in .add..=.bitcast and (eval_wide_operand(c, f, a) or kind in .{.shl, .shr} and eval_wide_operand(c, f, b))
 }
 
 fn eval_convert(e: *Evaluator, f: *EvalFunc, kind: IrKind, type: TypeId, s: u64, from: EvalTy, t: EvalTy, b: u32, out: *u64) -> u32 {
@@ -1013,13 +1033,488 @@ fn eval_site_file(c: *Checker) -> u32 {
     return eval_part(e, f, vals, type, x, false)
 }
 
+fn eval_replicate(v: u64, bits_: u32) -> u64 {
+    if bits_ >= 64 {
+        return v
+    }
+    lane := v & (u64(1) << bits_) - 1
+    r: u64 = 0
+    s: u32 = 0
+    while s < 64 {
+        r |= lane << s
+        s += bits_
+    }
+    return r
+}
+
+fn eval_lanes(c: *Checker, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8, x: u32, out: [*]u64) {
+    out[0:8] = 0
+    if x & IR_CONST == 0 {
+        if m.wide[x] == EVAL_NONE {
+            out[0] = vals[x]
+        } else {
+            out[0:8] = bitcast([*]u64, wide + m.wide[x])[0:8]
+        }
+        return
+    }
+
+    k := f.code.consts + f.first_const + (x & ~u32(IR_CONST))
+    if check_is_int128(k[0].type) {
+        out[0] = k[0].bits
+        out[1] = k[1].bits
+    } else if c.types.kinds[k[0].type] == TYPE_VECTOR {
+        r := eval_replicate(k[0].bits, eval_ty(c, TypeId(c.types.arg0[k[0].type])).bits)
+        out[0:8] = r
+    } else {
+        out[0] = k[0].bits
+    }
+}
+
+fn eval_shift_count(f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8, x: u32) -> u64 {
+    if x & IR_CONST != 0 {
+        k := f.code.consts + f.first_const + (x & ~u32(IR_CONST))
+        return if check_is_int128(k[0].type) and k[1].bits != 0 then ~u64(0) else k[0].bits
+    }
+    if m.wide[x] == EVAL_NONE {
+        return vals[x]
+    }
+    w := bitcast([*]u64, wide + m.wide[x])
+    return if check_is_int128(eval_operand_type(f, x)) and w[1] != 0 then ~u64(0) else w[0]
+}
+
+fn eval_set_lanes(m: *EvalMaps, vals: [*]u64, wide: [*]u8, i: u32, w: [*]u64) {
+    if m.wide[i] == EVAL_NONE {
+        vals[i] = w[0]
+        return
+    }
+    bitcast([*]u64, wide + m.wide[i])[0:8] = w[0:8]
+}
+
+fn eval_get_lane(w: [*]u64, k: u32, t: EvalTy) -> u64 {
+    bit := k * t.bits
+    return eval_canon(w[bit / 64] >> (bit % 64), t)
+}
+
+fn eval_put_lane(w: [*]u64, k: u32, bits_: u32, v: u64) {
+    bit := k * bits_
+    mask := if bits_ >= 64 then ~u64(0) else ((u64(1) << bits_) - 1) << (bit % 64)
+    w[bit / 64] = w[bit / 64] & ~mask | v << (bit % 64) & mask
+}
+
+fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, shift: u64, r: [*]u64) -> u32 {
+    t := eval_ty(c, TypeId(c.types.arg0[type]))
+    if kind in .{.shl, .shr} and shift >= u64(t.bits) {
+        return TRAP_SHIFT
+    }
+    for k in u32(0)..u32(c.types.arg1[type]) {
+        p := eval_get_lane(x, k, t)
+        q := eval_get_lane(y, k, t)
+        v: u64 = 0
+        switch kind {
+            .add_wrap => v = p +% q
+            .sub_wrap => v = p -% q
+            .mul_wrap => v = p *% q
+            .and => v = p & q
+            .or => v = p | q
+            .xor => v = p ^ q
+            .shl => v = p << shift
+            .shr => v = if t.signed then bitcast(u64, bitcast(i64, p) >> shift) else p >> shift
+            .neg_wrap => v = 0 -% p
+            .bit_not => v = ~p
+            _ => v = if eval_compare(kind, p, q, t) then ~u64(0) else 0
+        }
+        eval_put_lane(r, k, t.bits, v)
+    }
+    return 0
+}
+
+@noinline fn eval_vector(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, frame: [*]u8, wide: [*]u8, at: *u32) -> u32 {
+    c := e.c
+    code := f.code
+    i := at.*
+    g := f.first + i
+    kind := code.kinds[g]
+    type := code.types[g]
+    a := code.as[g]
+    b := code.bs[g]
+    size := check_type_size(c, type)
+    x: [8]u64 = undefined
+    y: [8]u64 = undefined
+    out: [8]u64 = undefined
+    out[0..8] = 0
+    xs := x[0..].ptr
+    ys := y[0..].ptr
+    outs := out[0..].ptr
+
+    fail: u32 = 0
+    switch kind {
+        .load => {
+            bitcast([*]u8, outs)[0:size] = frame[m.offsets[a]:size]
+        }
+        .store => {
+            eval_lanes(c, f, m, vals, wide, b, xs)
+            frame[m.offsets[a]:size] = bitcast([*]u8, xs)[0:size]
+            at.* = i + 1
+            return 0
+        }
+        .load_at => {
+            p := eval_operand(f, vals, a)
+            if !eval_valid(e, p, size) {
+                return EVAL_ACCESS
+            }
+            bitcast([*]u8, outs)[0:size] = bitcast([*]u8, p)[0:size]
+        }
+        .store_at => {
+            p := eval_operand(f, vals, a)
+            if !eval_writable(e, p, size) {
+                return EVAL_ACCESS
+            }
+            eval_lanes(c, f, m, vals, wide, b, xs)
+            bitcast([*]u8, p)[0:size] = bitcast([*]u8, xs)[0:size]
+            at.* = i + 1
+            return 0
+        }
+        .splat => {
+            out[0..8] = eval_replicate(eval_operand(f, vals, a), eval_ty(c, TypeId(c.types.arg0[type])).bits)
+        }
+        .shl, .shr => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            fail = eval_lanewise(c, kind, type, xs, xs, eval_shift_count(f, m, vals, wide, b), outs)
+        }
+        .neg_wrap, .bit_not => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            fail = eval_lanewise(c, kind, type, xs, xs, 0, outs)
+        }
+        .add_wrap, .sub_wrap, .mul_wrap, .and, .or, .xor, .eq, .ne, .lt, .le, .gt, .ge => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            fail = eval_lanewise(c, kind, type, xs, ys, 0, outs)
+        }
+        .lookup => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            byte := EvalTy.{ .bits = 8 }
+            for k in u32(0)..u32(c.types.arg1[type]) {
+                index := eval_get_lane(ys, k, byte)
+                eval_put_lane(outs, k, 8, if index < 16 then eval_get_lane(xs, u32(index), byte) else 0)
+            }
+        }
+        .bitcast, .end => {
+            eval_lanes(c, f, m, vals, wide, a, outs)
+        }
+        .top_bits => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            lane := eval_ty(c, TypeId(c.types.arg0[type])).bits
+            for k in u32(0)..u32(c.types.arg1[type]) {
+                top := k * lane + lane - 1
+                out[0] |= (x[top / 64] >> (top % 64) & 1) << k
+            }
+        }
+        .else => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            eval_set_lanes(m, vals, wide, m.ends[i], xs)
+            at.* = m.ends[i] + 1
+            return 0
+        }
+        .exit => {
+            eval_lanes(c, f, m, vals, wide, b, xs)
+            eval_set_lanes(m, vals, wide, m.ends[a], xs)
+            at.* = m.ends[a] + 1
+            return 0
+        }
+        _ => {
+            fail = EVAL_UNSUPPORTED
+        }
+    }
+    if fail != 0 {
+        return fail
+    }
+    eval_set_lanes(m, vals, wide, i, outs)
+    at.* = i + 1
+    return 0
+}
+
+fn eval_wide128(w: [*]u64) -> u128 {
+    return u128(w[1]) << 64 | u128(w[0])
+}
+
+fn eval_mul_overflows_128(x: u128, y: u128) -> bool {
+    low_bits := u128(0xFFFFFFFFFFFFFFFF)
+    p00 := (x & low_bits) * (y & low_bits)
+    p01 := (x & low_bits) * (y >> 64)
+    p10 := (x >> 64) * (y & low_bits)
+    p11 := (x >> 64) * (y >> 64)
+    mid := (p00 >> 64) + (p01 & low_bits) + (p10 & low_bits)
+    high := p11 + (p01 >> 64) + (p10 >> 64) + (mid >> 64)
+    if x >> 127 != 0 {
+        high = high -% y
+    }
+    if y >> 127 != 0 {
+        high = high -% x
+    }
+
+    low := mid << 64 | p00 & low_bits
+    return high != (if low >> 127 != 0 then ~u128(0) else 0)
+}
+
+fn eval_overflows_128(kind: IrKind, p: u128, q: u128, signed: bool, r: *u128) -> bool {
+    if kind == .add {
+        r.* = p +% q
+        return if signed then (~(p ^ q) & (p ^ r.*)) >> 127 != 0 else r.* < p
+    }
+    if kind == .sub {
+        r.* = p -% q
+        return if signed then ((p ^ q) & (p ^ r.*)) >> 127 != 0 else q > p
+    }
+    r.* = p *% q
+    if signed {
+        return eval_mul_overflows_128(p, q)
+    }
+    return p != 0 and r.* / p != q
+}
+
+fn eval_compare_128(kind: IrKind, p_in: u128, q_in: u128, signed: bool) -> bool {
+    top := if signed then u128(1) << 127 else 0
+    p := p_in ^ top
+    q := q_in ^ top
+    switch kind {
+        .eq => return p == q
+        .ne => return p != q
+        .lt => return p < q
+        .le => return p <= q
+        .gt => return p > q
+        _ => return p >= q
+    }
+}
+
+fn eval_fits_128(v: u128, from_signed: bool, t: EvalTy) -> bool {
+    if from_signed and v >> 127 != 0 {
+        return t.signed and (t.bits == 128 or bitcast(i128, v) >= -(i128(1) << (t.bits - 1)))
+    }
+    max := if t.bits == 128 then ~u128(0) >> u32(t.signed) else (u128(1) << (t.bits - u32(t.signed))) - 1
+    return v <= max
+}
+
+fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
+    if kind == .count_ones {
+        return u64(bits.count_ones(w[0])) + u64(bits.count_ones(w[1]))
+    }
+    if kind == .trailing_zeros {
+        return if w[0] != 0 then u64(bits.trailing_zeros(w[0])) else if w[1] != 0 then 64 + u64(bits.trailing_zeros(w[1])) else 128
+    }
+    return if w[1] != 0 then u64(bits.leading_zeros(w[1])) else if w[0] != 0 then 64 + u64(bits.leading_zeros(w[0])) else 128
+}
+
+@noinline fn eval_int128(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, frame: [*]u8, wide: [*]u8, at: *u32) -> u32 {
+    c := e.c
+    code := f.code
+    i := at.*
+    g := f.first + i
+    kind := code.kinds[g]
+    type := code.types[g]
+    a := code.as[g]
+    b := code.bs[g]
+    t := eval_ty(c, type)
+    x: [8]u64 = undefined
+    y: [8]u64 = undefined
+    xs := x[0..].ptr
+    ys := y[0..].ptr
+    p: u128 = 0
+    q: u128 = 0
+    if kind in .add..=.mul_overflows {
+        eval_lanes(c, f, m, vals, wide, a, xs)
+        p = eval_wide128(xs)
+        if !(kind in .neg..=.count_ones) and !(kind in .{.shl, .shr}) {
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            q = eval_wide128(ys)
+        }
+    }
+
+    r: u128 = 0
+    switch kind {
+        .load => {
+            r = mem.unaligned_load(u128, frame + m.offsets[a])
+        }
+        .store => {
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            mem.unaligned_store(frame + m.offsets[a], eval_wide128(ys))
+            at.* = i + 1
+            return 0
+        }
+        .load_at => {
+            ptr := eval_operand(f, vals, a)
+            if !eval_valid(e, ptr, 16) {
+                return EVAL_ACCESS
+            }
+            r = mem.unaligned_load(u128, bitcast([*]u8, ptr))
+        }
+        .store_at => {
+            ptr := eval_operand(f, vals, a)
+            if !eval_writable(e, ptr, 16) {
+                return EVAL_ACCESS
+            }
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            mem.unaligned_store(bitcast([*]u8, ptr), eval_wide128(ys))
+            at.* = i + 1
+            return 0
+        }
+        .add, .sub, .mul => {
+            if eval_overflows_128(kind, p, q, t.signed, &r) {
+                return TRAP_OVERFLOW
+            }
+        }
+        .add_wrap => r = p +% q
+        .sub_wrap => r = p -% q
+        .mul_wrap => r = p *% q
+        .div, .rem => {
+            if q == 0 {
+                return TRAP_DIVIDE
+            }
+            if !t.signed {
+                r = if kind == .div then p / q else p % q
+            } else if q == ~u128(0) {
+                if kind == .div and p == u128(1) << 127 {
+                    return TRAP_OVERFLOW
+                }
+                r = if kind == .div then 0 -% p else 0
+            } else {
+                r = bitcast(u128, if kind == .div then bitcast(i128, p) / bitcast(i128, q) else bitcast(i128, p) % bitcast(i128, q))
+            }
+        }
+        .shl, .shr => {
+            count := eval_shift_count(f, m, vals, wide, b)
+            if count >= 128 {
+                return TRAP_SHIFT
+            }
+            n := u32(count)
+            r = if kind == .shl then p << n else if t.signed then bitcast(u128, bitcast(i128, p) >> n) else p >> n
+        }
+        .and => r = p & q
+        .or => r = p | q
+        .xor => r = p ^ q
+        .neg => {
+            if (if t.signed then p == u128(1) << 127 else p != 0) {
+                return TRAP_OVERFLOW
+            }
+            r = 0 -% p
+        }
+        .neg_wrap => r = 0 -% p
+        .bit_not => r = ~p
+        .trailing_zeros, .leading_zeros, .count_ones => r = u128(eval_count_128(kind, xs))
+        .eq, .ne, .lt, .le, .gt, .ge => {
+            vals[i] = u64(eval_compare_128(kind, p, q, t.signed))
+            at.* = i + 1
+            return 0
+        }
+        .add_overflows, .sub_overflows, .mul_overflows => {
+            op := if kind == .add_overflows then IrKind.add else if kind == .sub_overflows then IrKind.sub else IrKind.mul
+            vals[i] = u64(eval_overflows_128(op, p, q, t.signed, &r))
+            at.* = i + 1
+            return 0
+        }
+        .convert, .narrow, .truncate => {
+            from := eval_ty(c, eval_operand_type(f, a))
+            if from.float {
+                d := eval_trunc(eval_double(eval_operand(f, vals, a), from))
+                lo := if t.signed then -ldexp(1.0, 127) else 0.0
+                hi := ldexp(1.0, if t.signed then 127 else 128)
+                if !(d >= lo and d < hi) {
+                    return TRAP_RANGE
+                }
+                r = if t.signed then bitcast(u128, i128(d)) else u128(d)
+            } else {
+                eval_lanes(c, f, m, vals, wide, a, xs)
+                r = if from.bits > 64 then eval_wide128(xs) else if from.signed then bitcast(u128, i128(bitcast(i64, x[0]))) else u128(x[0])
+                if kind == .narrow and !eval_fits_128(r, from.signed, t) {
+                    return if c.types.kinds[type] == TYPE_ENUM then u32(TRAP_RANGE) else b
+                }
+            }
+        }
+        .bitcast, .end => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            r = eval_wide128(xs)
+        }
+        .else => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            eval_set_lanes(m, vals, wide, m.ends[i], xs)
+            at.* = m.ends[i] + 1
+            return 0
+        }
+        .exit => {
+            eval_lanes(c, f, m, vals, wide, b, xs)
+            eval_set_lanes(m, vals, wide, m.ends[a], xs)
+            at.* = m.ends[a] + 1
+            return 0
+        }
+        _ => {
+            return EVAL_UNSUPPORTED
+        }
+    }
+
+    x[0..8] = 0
+    x[0] = u64(r & 0xFFFFFFFFFFFFFFFF)
+    x[1] = u64(r >> 64)
+    eval_set_lanes(m, vals, wide, i, xs)
+    at.* = i + 1
+    return 0
+}
+
+@noinline fn eval_from_wide(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8, i: u32) -> u32 {
+    c := e.c
+    code := f.code
+    g := f.first + i
+    kind := code.kinds[g]
+    type := code.types[g]
+    a := code.as[g]
+    b := code.bs[g]
+    t := eval_ty(c, type)
+    x: [8]u64 = undefined
+    xs := x[0..].ptr
+
+    switch kind {
+        .convert, .narrow, .truncate => {
+            from := eval_ty(c, eval_operand_type(f, a))
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            w := eval_wide128(xs)
+            enum_ := c.types.kinds[type] == TYPE_ENUM
+            if kind == .truncate {
+                vals[i] = eval_canon(x[0], t)
+            } else if t.float and t.bits == 32 {
+                vals[i] = u64(bitcast(u32, if from.signed then f32(bitcast(i128, w)) else f32(w)))
+            } else if t.float {
+                vals[i] = bitcast(u64, if from.signed then f64(bitcast(i128, w)) else f64(w))
+            } else if !eval_fits_128(w, from.signed, t) or kind == .narrow and enum_ and !eval_member(code.extra + f.first_extra + b, t, eval_canon(x[0], t)) {
+                return if enum_ then u32(TRAP_RANGE) else b
+            } else {
+                vals[i] = eval_canon(x[0], t)
+            }
+        }
+        .shl, .shr => {
+            count := eval_shift_count(f, m, vals, wide, b)
+            if count >= u64(t.bits) {
+                return TRAP_SHIFT
+            }
+            s := eval_operand(f, vals, a)
+            vals[i] = if kind == .shl then eval_canon(s << count, t) else if t.signed then bitcast(u64, bitcast(i64, s) >> count) else s >> count
+        }
+        .trailing_zeros, .leading_zeros, .count_ones => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            vals[i] = eval_count_128(kind, xs)
+        }
+        _ => {
+            return EVAL_UNSUPPORTED
+        }
+    }
+    return 0
+}
+
 fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]u64) -> u32 {
     c := e.c
     if e.depth == EVAL_DEPTH {
         return eval_fail(e, f, 0, EVAL_DEPTH_OUT)
     }
     mark := e.top
-    frame_at := eval_alloc(e, u64(m.frame) + 8)
+    frame_at := eval_alloc(e, u64(m.frame) + 8 + u64(m.nwide) * 64)
     vals_at := if frame_at == EVAL_NONE then EVAL_NONE else eval_alloc(e, u64(f.count + 1) * 8)
     if vals_at == EVAL_NONE {
         e.top = mark
@@ -1032,13 +1527,14 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
 
     frames := e.memory + EVAL_DATA
     frame := frames + frame_at
+    wide := frame + m.frame + 8
     vals := bitcast([*]u64, frames + vals_at)
     frame[0:m.frame + 8] = 0
     vals[0:f.count + 1] = 0
     code := f.code
     for p in 0..f.nparams {
         type := code.slots[f.first_slot + p].type
-        if is_aggregate(c, type) {
+        if is_aggregate(c, type) or check_is_int128(type) {
             size := check_type_size(c, type)
             if !eval_valid(e, args[p], size) {
                 return eval_fail(e, f, 0, EVAL_ACCESS)
@@ -1060,8 +1556,25 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
         type := code.types[g]
         a := code.as[g]
         b := code.bs[g]
-        if eval_unsupported(c, kind, type) or kind in .add..=.bitcast and (eval_wide_operand(c, f, a) or kind in .{.shl, .shr} and eval_wide_operand(c, f, b)) {
+        if kind in .{.c_global, .callback} {
             return eval_fail(e, f, i, EVAL_UNSUPPORTED)
+        }
+        if eval_wide_step(c, f, kind, type, a, b) {
+            at := i
+            failed: u32 = 0
+            if c.types.kinds[type] == TYPE_VECTOR {
+                failed = eval_vector(e, f, m, vals, frame, wide, &at)
+            } else if check_is_int128(type) {
+                failed = eval_int128(e, f, m, vals, frame, wide, &at)
+            } else {
+                failed = eval_from_wide(e, f, m, vals, wide, i)
+                at = i + 1
+            }
+            if failed != 0 {
+                return eval_fail(e, f, i, failed)
+            }
+            i = at
+            continue
         }
         t := eval_ty(c, type)
         x: u64 = 0
@@ -1305,8 +1818,18 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 call_args := bitcast([*]u64, frames + args_at)
                 for k in 0..nargs {
                     call_args[k] = eval_operand(f, vals, list[1 + k])
+                    if check_is_int128(callee.code.slots[callee.first_slot + k].type) {
+                        lanes_at := eval_alloc(e, 64)
+                        if lanes_at == EVAL_NONE {
+                            fail = EVAL_MEMORY
+                            break sw
+                        }
+                        eval_lanes(c, f, m, vals, wide, list[1 + k], bitcast([*]u64, frames + lanes_at))
+                        call_args[k] = bitcast(u64, frames + lanes_at)
+                    }
                 }
-                out: [2]u64 = .[0, 0]
+                out: [8]u64 = undefined
+                out[0..8] = 0
                 to: [*]u64 = out[0..].ptr
                 if is_aggregate(c, type) {
                     to = bitcast([*]u64, frame + m.offsets[list[nargs + 1]])
@@ -1316,6 +1839,9 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 c.eval_used = below
                 v = out[0]
                 e.second = out[1]
+                if m.wide[i] != EVAL_NONE {
+                    eval_set_lanes(m, vals, wide, i, out[0..].ptr)
+                }
             }
             .call_c => {
                 fail = eval_call_c(e, f, vals, type, a, b, &v)
@@ -1333,6 +1859,13 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                         break sw
                     }
                     bitcast([*]u8, result)[0:size] = bitcast([*]u8, from)[0:size]
+                    return 0
+                }
+                if check_is_int128(type) {
+                    lanes: [8]u64 = undefined
+                    eval_lanes(c, f, m, vals, wide, a, lanes[0..].ptr)
+                    result[0] = lanes[0]
+                    result[1] = lanes[1]
                     return 0
                 }
                 result[0] = if type == .void then 0 else eval_operand(f, vals, a)

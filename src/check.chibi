@@ -2054,6 +2054,13 @@ fn bits_exact(c: *Checker, type: TypeId, bits: u64) -> u32 {
     return exact_binary(&c.exacts, EXACT_ADD, twice, exact_int(&c.exacts, bitcast(int, bits & 1)), 512, &status)
 }
 
+fn wide_exact(c: *Checker, type: TypeId, low: u64, high: u64) -> u32 {
+    status: u32 = undefined
+    top := if signed_type(c, type) then exact_int(&c.exacts, bitcast(int, high)) else bits_exact(c, .u64, high)
+    shifted := exact_binary(&c.exacts, EXACT_SHL, top, exact_int(&c.exacts, 64), 512, &status)
+    return exact_binary(&c.exacts, EXACT_ADD, shifted, bits_exact(c, .u64, low), 512, &status)
+}
+
 fn value_half(c: *Checker, o: Operand) -> Operand {
     type := TypeId(c.types.arg0[o.type])
     first := pair_of(c, o).first
@@ -13167,7 +13174,7 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
         return has_layout(c, type)
     }
     t := if c.types.kinds[type] == TYPE_ENUM then TypeId(c.types.arg1[type]) else type
-    return type == .string or c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CODE} and !check_is_int128(t)
+    return type == .string or c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CODE}
 }
 
 @cold fn report_eval(c: *Checker, e: *Evaluator, decl: u32, token: u32) {
@@ -13292,6 +13299,8 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
         k = keep_string(c, &e, decl, token, result[0], result[1])
     } else if c.types.kinds[type] == TYPE_FLOAT and !eval_finite(result[0], c.types.arg0[type]) {
         report(c, file, token, .eval_float, 0, 0)
+    } else if check_is_int128(type) {
+        k = Operand.{ .type = type, .ref = wide_exact(c, type, result[0], result[1]) }
     } else {
         k = Operand.{ .type = type, .ref = bits_exact(c, type, result[0]) }
     }
