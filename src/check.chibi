@@ -13175,7 +13175,7 @@ fn keep_aggregate(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeI
 
 fn keep_string(c: *Checker, e: *Evaluator, decl: u32, token: u32, p: u64, n: u64) -> Operand {
     inside := eval_in_data(e, p, n)
-    if (p != 0 or n != 0) and !inside and !(e.nallocs != 0 and eval_in_heap(e, p, n)) {
+    if (p != 0 or n != 0) and !inside and eval_owned(e, p, n) == EVAL_NONE {
         report(c, c.body.file, token, .eval_escape, 0, 0)
         return poison
     }
@@ -15218,6 +15218,15 @@ export fn check_target(c: *Checker, k: u32, text: ?[*]u8, len: u32) -> bool {
     return false
 }
 
+fn shift_zeroed(c: *Checker, code: *IrCode, base: u32) {
+    d := &c.decls
+    for i in u32(0)..code.count {
+        if code.kinds[i] == .global and d.flags[code.bs[i]].zeroed {
+            code.as[i] += base
+        }
+    }
+}
+
 fn place_zeroed(c: *Checker) {
     d := &c.decls
     ir := &c.ir
@@ -15228,6 +15237,8 @@ fn place_zeroed(c: *Checker) {
             d.values[decl] += base
         }
     }
+    shift_zeroed(c, &ir.code, base)
+    shift_zeroed(c, &c.deferred, base)
     ir.globals_size = base + c.zeroed
 }
 
