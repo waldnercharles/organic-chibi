@@ -5503,7 +5503,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
     return if check_is_flag_optional(c, type) then flagged_constant(c, v) else v
 }
 
-@noinline fn call_general(c: *Checker, file: u32, node: u32, token: u32, fn_: TypeId, callee: u32, first_arg: u32, nargs: u32, kind: IrKind) -> Operand {
+@noinline fn call_by_type(c: *Checker, file: u32, node: u32, token: u32, fn_: TypeId, callee: u32, first_arg: u32, nargs: u32, kind: IrKind) -> Operand {
     d := &c.decls
     ret := return_type(c, fn_)
     to_c := c.types.arg1[fn_] & FN_C_CALL != 0
@@ -5624,6 +5624,11 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
     }
 }
 
+@noinline fn call_general(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: u32, nargs: u32) -> Operand {
+    fn_ := c.decls.types[decl]
+    return call_by_type(c, file, node, token, fn_, decl, first_arg, nargs, if c.types.arg1[fn_] & FN_C_CALL != 0 then IrKind.call_c else IrKind.call)
+}
+
 @inline fn call_fn(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: u32, nargs_in: u32) -> Operand {
     nargs := nargs_in
     d := &c.decls
@@ -5674,7 +5679,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
         }
     }
     if d.flags[decl].general_call {
-        return call_general(c, file, node, token, fn_, decl, first_arg, nargs, if to_c then IrKind.call_c else IrKind.call)
+        return call_general(c, file, node, token, decl, first_arg, nargs)
     }
 
     code := c.body.code
@@ -5725,7 +5730,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
     if f.type == .none {
         return poison
     }
-    return call_general(c, file, node, token, fn_, operand_ir(c, f), first_arg, nargs, .call_value)
+    return call_by_type(c, file, node, token, fn_, operand_ir(c, f), first_arg, nargs, .call_value)
 }
 
 fn int_argument(c: *Checker, file: u32, name: NameId, m: u32) -> bool {
@@ -6174,6 +6179,9 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
 @noinline fn call_builtin(c: *Checker, file: u32, node: u32, callee: Operand, first_arg: u32, nargs: u32) -> Operand {
     token := c.stack_tokens[first_arg - 2]
     if callee.type != OPERAND_BUILTIN {
+        if is_place(callee) and is_c_fn(c, place_type(c, callee)) or is_value_type(callee.type) and is_c_fn(c, callee.type) {
+            return call_value(c, file, node, token, callee, first_arg, nargs)
+        }
         report(c, file, token, .not_callable, 0, 0)
         return poison
     }
@@ -6263,8 +6271,6 @@ fn check_call(c: *Checker, file: u32, node: u32) {
         } else {
             report(c, file, callee_token, .arg_count, 1, nargs)
         }
-    } else if is_place(callee) and is_c_fn(c, place_type(c, callee)) or is_value_type(callee.type) and is_c_fn(c, callee.type) {
-        r = call_value(c, file, node, callee_token, callee, m + 1, nargs)
     } else if callee.type != .none {
         r = call_builtin(c, file, node, callee, m + 1, nargs)
     }
