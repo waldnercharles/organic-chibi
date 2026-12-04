@@ -13627,6 +13627,35 @@ fn for_value_node(kinds: [*]NodeKind, node: u32) -> u32 {
     return value
 }
 
+fn open_copies(c: *Checker) {
+    push_loop(c, Loop.{
+        .loop = check_emit(c, .block, .none, 0, 0),
+        .next = NO_SLOT,
+        .slot = NO_SLOT,
+        .marker = NO_SLOT,
+    })
+}
+
+fn open_copy(c: *Checker, loop: u32, reachable: bool) {
+    l := &c.loops[loop]
+    c.body.reachable = reachable or l.continued
+    l.continued = false
+    if c.nfacts != l.facts {
+        undo_facts(c, l.facts)
+    }
+    l.next = check_emit(c, .block, .none, 0, 0)
+}
+
+fn close_copies(c: *Checker, reachable: bool) {
+    emit(c, .end, .none, 0, 0)
+    c.nloops -= 1
+    l := c.loops[c.nloops]
+    if c.nfacts != l.facts {
+        undo_facts(c, l.facts)
+    }
+    c.body.reachable = reachable or l.continued or l.broken
+}
+
 @noinline fn comptime_for(c: *Checker, decl: u32, node: u32) -> u32 {
     if c.placing != 0 and placed(c, node) {
         return place_choice(c, decl, node)
@@ -13656,23 +13685,12 @@ fn for_value_node(kinds: [*]NodeKind, node: u32) -> u32 {
     jumps := for_jumps(kinds, block, end)
     loop := c.nloops
     if jumps {
-        push_loop(c, Loop.{
-            .loop = check_emit(c, .block, .none, 0, 0),
-            .next = NO_SLOT,
-            .slot = NO_SLOT,
-            .marker = NO_SLOT,
-        })
+        open_copies(c)
     }
     reachable := c.body.reachable
     for k in 0..items.count {
         if jumps {
-            l := &c.loops[loop]
-            c.body.reachable = reachable or l.continued
-            l.continued = false
-            if c.nfacts != l.facts {
-                undo_facts(c, l.facts)
-            }
-            l.next = check_emit(c, .block, .none, 0, 0)
+            open_copy(c, loop, reachable)
         }
         mark := c.nscope
         nconsts := c.nlocal_consts
@@ -13690,13 +13708,7 @@ fn for_value_node(kinds: [*]NodeKind, node: u32) -> u32 {
         reachable = c.body.reachable
     }
     if jumps {
-        emit(c, .end, .none, 0, 0)
-        c.nloops -= 1
-        l := c.loops[c.nloops]
-        if c.nfacts != l.facts {
-            undo_facts(c, l.facts)
-        }
-        c.body.reachable = reachable or l.continued or l.broken
+        close_copies(c, reachable)
     }
     push(c, token, OPERAND_STMT, 0)
     return end

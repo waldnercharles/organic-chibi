@@ -224,10 +224,6 @@ fn quotes_value(c: *Checker, type: TypeId) -> bool {
     end := closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for)
     value := for_value_node(kinds, node)
     body := value + 1 + u32(kinds[value + 1] == .for_index)
-    if quote_jumps(kinds, body, end) {
-        report(c, file, token, .quote_jump, 0, 0)
-        return end
-    }
 
     lo := item_after(f.nodes.top_ends, first, first + n, body)
     hi := item_after(f.nodes.top_ends, first, first + n, end)
@@ -286,6 +282,58 @@ fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u
     return end
 }
 
+@noinline fn quote_switch(c: *Checker, decl: u32, file: u32, node: u32, first: u32, n: u32) -> u32 {
+    kinds := c.files[file].nodes.kinds
+    tokens := c.files[file].nodes.tokens
+    token := tokens[node]
+    end := choice_end(kinds, node)
+    header := choice_then(kinds, node)
+    reserve_stack(c, header - node + 1)
+    walk(c, decl, node + 1, header)
+    subject_token := c.stack_tokens[c.sp - 1]
+    v := pop(c)
+    type := subject_type(c, file, subject_token, v)
+    if type == .none {
+        return end
+    }
+    v = check_convert(c, file, subject_token, v, type)
+    if c.nswitches == c.switches_cap {
+        c.switches_cap *= 2
+        c.switches = bitcast([*]Switch, resize(bitcast(?[*]u8, c.switches), u64(c.switches_cap), sizeof(Switch)))
+    }
+    c.switches[c.nswitches] = Switch.{
+        .at = check_emit(c, .switch, type, operand_ir(c, v), 0),
+        .type = type,
+        .token = token,
+        .first_case = c.ncases,
+        .default_arm = NO_SLOT,
+        .loop = NO_SLOT,
+        .facts = c.nfacts,
+        .node = node,
+    }
+    c.nswitches += 1
+    i := next_branch(kinds, node)
+    while kinds[i] == .comptime_case {
+        arm := choice_then(kinds, i)
+        if top_switch(c).arms != 0 {
+            emit(c, .case, .none, 0, 0)
+        }
+        reserve_stack(c, arm - i + 1)
+        push(c, tokens[i], TypeId(OPERAND_MARKER + u32(NodeKind.case_start)), 0)
+        walk(c, decl, i + 1, arm)
+        case_labels(c, file)
+        c.sp -= 1
+        top_switch(c).arms += 1
+        quote_branch(c, decl, file, node, arm + 1, next_branch(kinds, i), first, n)
+        i = next_branch(kinds, i)
+    }
+    emit(c, .end, .none, 0, 0)
+    finish_cases(c, file)
+    c.nswitches -= 1
+    c.ncases = c.switches[c.nswitches].first_case
+    return end
+}
+
 @noinline fn quote_sites(c: *Checker, decl: u32, file: u32, begin: u32, end: u32, first: u32, n: u32) {
     kinds := c.files[file].nodes.kinds
     tokens := c.files[file].nodes.tokens
@@ -305,8 +353,7 @@ fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u
                 i = quote_if(c, decl, file, i, first, n)
             }
             .comptime_switch_start => {
-                report(c, file, tokens[i], .quote_switch, 0, 0)
-                i = choice_end(kinds, i)
+                i = quote_switch(c, decl, file, i, first, n)
             }
             .quote_start => {
                 report(c, file, tokens[i], .quote_nested, 0, 0)
@@ -511,11 +558,29 @@ fn never_narrow(c: *Checker, slot: u32) {
     end := if kinds[node] == .comptime_for_start then closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for) else choice_end(kinds, node)
     k := code_entry(c, c.placing, node)
     h := if k != NO_SLOT then code_handle(c, c.code_entries[k].value) else 0
-    _ = place_code(c, decl, h, token, .none, true)
+    if h != 0 and in_body(c) and kinds[node] == .comptime_for_start and quote_jumps(kinds, c.codes[h - 1].begin, end) {
+        place_copies(c, decl, h, token)
+    } else {
+        _ = place_code(c, decl, h, token, .none, true)
+    }
     if in_body(c) {
         push(c, token, OPERAND_STMT, 0)
     }
     return end
+}
+
+@noinline fn place_copies(c: *Checker, decl: u32, list: u32, token: u32) {
+    loop := c.nloops
+    open_copies(c)
+    reachable := c.body.reachable
+    v := c.codes[list - 1]
+    for k in v.first..v.first + v.count {
+        open_copy(c, loop, reachable)
+        _ = place_code(c, decl, code_handle(c, c.code_entries[k].value), token, .none, true)
+        emit(c, .end, .none, 0, 0)
+        reachable = c.body.reachable
+    }
+    close_copies(c, reachable)
 }
 
 @noinline fn place_top(c: *Checker, gen: u32, handle: u32, parent: u32) -> void {

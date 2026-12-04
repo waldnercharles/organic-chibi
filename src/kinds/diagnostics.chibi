@@ -199,8 +199,6 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "quote_nested", "a `$code` inside another `$code` isn't supported yet" },
     .{ "quote_local", "`%t` is a local of the function building this code; write `$%t` to use its value" },
     .{ "quote_value", "a `$` inside `$code` stands for code, a number, a `bool`, an enum member or a string, not `%U`" },
-    .{ "quote_jump", "a `$for` inside `$code` can't hold `break` or `continue` yet" },
-    .{ "quote_switch", "a `$switch` inside `$code` isn't supported yet" },
     .{ "code_statements", "this code holds statements, so it can't stand where a value goes" },
     .{ "code_empty", "this code is empty, so it can't stand where a value goes" },
     .{ "code_top", "code placed at the top level holds only declarations for now" },

@@ -16107,8 +16107,6 @@ static const Case QUOTES[] = {
       "a:4:14: `field` is a local of the function building this code; write `$field` to use its value\n"
       "a:12:20: a `$code` inside another `$code` isn't supported yet\n"
       "a:17:19: a `$` inside `$code` stands for code, a number, a `bool`, an enum member or a string, not `*int`\n"
-      "a:21:9: a `$for` inside `$code` can't hold `break` or `continue` yet\n"
-      "a:28:9: a `$switch` inside `$code` isn't supported yet\n"
       "a:35:19: a name is made from strings, integers and enum members, not `f64`\n"
       "a:36:19: a name is made from strings, integers and enum members, not `untyped float`\n"
       "fn bad_local(field: string) -> code\n"
