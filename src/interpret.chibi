@@ -1,5 +1,6 @@
 import "std/bits"
 import "std/mem"
+import "std/meta"
 
 const EVAL_NONE := 0xFFFFFFFF
 const EVAL_STEPS := 100000000
@@ -1044,23 +1045,10 @@ $for k in 0..EVAL_CALLBACKS {
     }
 }
 
-fn eval_entry_name(k: int, float: bool) -> code {
-    prefix := if float then "eval_float_entry_" else "eval_entry_"
-    text: [32]u8 = undefined
-    text[0:prefix.len] = prefix[0:prefix.len]
-    n := prefix.len
-    if k >= 10 {
-        text[n] = u8('0' + k / 10)
-        n += 1
-    }
-    text[n] = u8('0' + k % 10)
-    return parse(text[0..n + 1])
-}
-
 fn eval_fill_entries() {
     $for k in 0..EVAL_CALLBACKS {
-        g: extern fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> u64 = $eval_entry_name(k, false)
-        h: extern fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> f64 = $eval_entry_name(k, true)
+        g: extern fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> u64 = $meta.ident("eval_entry_", k)
+        h: extern fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> f64 = $meta.ident("eval_float_entry_", k)
         eval_entries[2 * k] = bitcast(u64, g)
         eval_entries[2 * k + 1] = bitcast(u64, h)
     }

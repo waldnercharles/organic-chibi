@@ -1,6 +1,7 @@
 import "std/bits"
 import "std/mem"
 import "std/simd"
+import "std/meta"
 
 struct DeclFlags: u16 {
     public: bool,
@@ -129,7 +130,7 @@ const IF_ANY := 2
 const IF_ELSE := 4
 const IF_OPENED := 8
 
-const NPACKAGES := 4
+const NPACKAGES := 5
 
 struct ParsedFile {
     path: [*]u8,
@@ -612,6 +613,7 @@ struct Checker {
     slot_points_cap: u32,
     files_cap: u32,
     callbacks: [EVAL_CALLBACKS]u32,
+    meta_types: [2]TypeId,
 }
 
 struct LineStarts {
@@ -653,8 +655,8 @@ const quote_texts: [8][*]u8 = .["open", "const", "value", "part", "part", "name"
 
 const target_names: [3]NameId = .[.linux, .arm64, .bits]
 
-const package_members: [5]NameId = .[
-    .trailing_zeros, .unaligned_load, .lookup, .args, .assert,
+const package_members: [6]NameId = .[
+    .trailing_zeros, .unaligned_load, .lookup, .args, .fields, .assert,
 ]
 
 export fn check_is_int128(type: TypeId) -> bool {
@@ -1192,7 +1194,7 @@ export fn check_int_size(width: u32) -> u64 {
 export fn check_type_size(c: *Checker, type: TypeId) -> u64 {
     t := &c.types
     switch t.kinds[type] {
-        TYPE_BOOL, TYPE_UINTPTR, TYPE_FLOAT, TYPE_ERROR, TYPE_CODE => {
+        TYPE_BOOL, TYPE_UINTPTR, TYPE_FLOAT, TYPE_ERROR, TYPE_TYPE, TYPE_CODE => {
             return u64(t.arg0[type] / 8)
         }
         TYPE_INT => {
@@ -4851,25 +4853,19 @@ fn resize_zeroed(p: [*]u8, old: u32, cap: u32, size: u64) -> [*]u8 {
     return q
 }
 
-@noinline fn reserve_decl(c: *Checker) {
+fn grow_decls(c: *Checker, cap: u32) {
     d := &c.decls
     old := d.cap
-    cap := 2 * old
-    d.names = bitcast([*]NameId, resize_zeroed(bitcast([*]u8, d.names), old, cap, sizeof(NameId)))
-    d.kinds = resize_zeroed(d.kinds, old, cap, sizeof(u8))
-    d.flags = bitcast([*]DeclFlags, resize_zeroed(bitcast([*]u8, d.flags), old, cap, sizeof(DeclFlags)))
-    d.phases = resize_zeroed(d.phases, old, cap, sizeof(u8))
-    d.busy = resize_zeroed(d.busy, old, cap, sizeof(u8))
-    d.files = bitcast([*]u32, resize_zeroed(bitcast([*]u8, d.files), old, cap, sizeof(u32)))
-    d.firsts = bitcast([*]u32, resize_zeroed(bitcast([*]u8, d.firsts), old, cap, sizeof(u32)))
-    d.roots = bitcast([*]u32, resize_zeroed(bitcast([*]u8, d.roots), old, cap, sizeof(u32)))
-    d.types = bitcast([*]TypeId, resize_zeroed(bitcast([*]u8, d.types), old, cap, sizeof(TypeId)))
-    d.values = bitcast([*]u32, resize_zeroed(bitcast([*]u8, d.values), old, cap, sizeof(u32)))
-    d.members = bitcast([*]u32, resize_zeroed(bitcast([*]u8, d.members), old, cap, sizeof(u32)))
-    d.member_counts = bitcast([*]u32, resize_zeroed(bitcast([*]u8, d.member_counts), old, cap, sizeof(u32)))
-    d.bodies = bitcast([*]u32, resize_zeroed(bitcast([*]u8, d.bodies), old, cap, sizeof(u32)))
-    d.funcs = bitcast([*]u32, resize_zeroed(bitcast([*]u8, d.funcs), old, cap, sizeof(u32)))
+    $for f in meta.fields(Decls) {
+        $if meta.kind(f.type) == .many {
+            d.$(f.name) = bitcast($(f.type), resize_zeroed(bitcast([*]u8, d.$(f.name)), old, cap, sizeof($meta.elem(f.type))))
+        }
+    }
     d.cap = cap
+}
+
+@noinline fn reserve_decl(c: *Checker) {
+    grow_decls(c, 2 * c.decls.cap)
 }
 
 fn tuple_key(c: *Checker, first: u32, n: u32) -> u64 {
@@ -6225,6 +6221,9 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
         }
         .parse => {
             return call_parse(c, file, token, first_arg, nargs)
+        }
+        .fields, .kind, .type_name, .elem, .ident => {
+            return call_meta(c, file, token, name, first_arg, nargs)
         }
         _ => {}
     }
@@ -7781,6 +7780,9 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
         from := c.ir.data + at
         return string_constant(c, file, token, mem.unaligned_load(u64, from), mem.unaligned_load(u64, from + 8))
     }
+    if type == .type {
+        return Operand.{ .type = .type, .ref = u32(mem.unaligned_load(u64, c.ir.data + at) & 0xFFFFFFFF) }
+    }
     size := check_type_size(c, type)
     bits: u64 = 0
     bitcast([*]u8, &bits)[0:size] = c.ir.data[at:size]
@@ -7868,6 +7870,8 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
         }
     } else if o.type == OPERAND_PACKAGE and NameId(o.ref) == .args {
         return os_args(c, file, token, place)
+    } else if o.type == OPERAND_PACKAGE and NameId(o.ref) in .{.meta_field, .meta_kind} {
+        return Operand.{ .type = .type, .ref = u32(meta_type(c, u32(NameId(o.ref) == .meta_field))) }
     } else if o.type == OPERAND_PACKAGE {
         return Operand.{ .type = OPERAND_BUILTIN, .ref = o.ref }
     } else if o.type == .type and c.types.kinds[o.ref] == TYPE_ERROR {
@@ -11738,6 +11742,9 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
         }
         return poison
     }
+    if id in .{.meta_field, .meta_kind} {
+        return Operand.{ .type = OPERAND_PACKAGE, .ref = u32(id) }
+    }
     if f.nodes.kinds[node + 2] != .call_args and id != .args {
         report(c, file, token, .fn_value, 0, 0)
         return poison
@@ -13222,7 +13229,7 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
         return has_layout(c, type)
     }
     t := if c.types.kinds[type] == TYPE_ENUM then TypeId(c.types.arg1[type]) else type
-    return type == .string or c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CODE}
+    return type == .string or type == .type or c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CODE}
 }
 
 @cold fn report_eval(c: *Checker, e: *Evaluator, decl: u32, token: u32) {
@@ -14523,43 +14530,7 @@ fn add_entry_gen(c: *Checker, owner: u32, gen: u32, file: u32, first: u32, end: 
     if d.count + n <= d.cap {
         return
     }
-    old := d.cap
-    cap := if d.count + n > 2 * old then d.count + n else 2 * old
-    d.names = bitcast([*]NameId, resize(bitcast(?[*]u8, d.names), u64(cap), sizeof(NameId)))
-    d.kinds = resize(bitcast(?[*]u8, d.kinds), u64(cap), sizeof(u8))
-    d.flags = bitcast([*]DeclFlags, resize(bitcast(?[*]u8, d.flags), u64(cap), sizeof(DeclFlags)))
-    d.phases = resize(bitcast(?[*]u8, d.phases), u64(cap), sizeof(u8))
-    d.busy = resize(bitcast(?[*]u8, d.busy), u64(cap), sizeof(u8))
-    d.files = bitcast([*]u32, resize(bitcast(?[*]u8, d.files), u64(cap), sizeof(u32)))
-    d.firsts = bitcast([*]u32, resize(bitcast(?[*]u8, d.firsts), u64(cap), sizeof(u32)))
-    d.roots = bitcast([*]u32, resize(bitcast(?[*]u8, d.roots), u64(cap), sizeof(u32)))
-    d.types = bitcast([*]TypeId, resize(bitcast(?[*]u8, d.types), u64(cap), sizeof(TypeId)))
-    d.values = bitcast([*]u32, resize(bitcast(?[*]u8, d.values), u64(cap), sizeof(u32)))
-    d.members = bitcast([*]u32, resize(bitcast(?[*]u8, d.members), u64(cap), sizeof(u32)))
-    d.member_counts = bitcast([*]u32, resize(bitcast(?[*]u8, d.member_counts), u64(cap), sizeof(u32)))
-    d.bodies = bitcast([*]u32, resize(bitcast(?[*]u8, d.bodies), u64(cap), sizeof(u32)))
-    d.funcs = bitcast([*]u32, resize(bitcast(?[*]u8, d.funcs), u64(cap), sizeof(u32)))
-    d.guards = bitcast([*]u32, resize(bitcast(?[*]u8, d.guards), u64(cap), sizeof(u32)))
-    d.links = bitcast([*]u32, resize(bitcast(?[*]u8, d.links), u64(cap), sizeof(u32)))
-    d.copies = bitcast([*]u32, resize(bitcast(?[*]u8, d.copies), u64(cap), sizeof(u32)))
-    d.names[old..cap] = .none
-    d.kinds[old..cap] = 0
-    d.flags[old..cap] = DeclFlags.{}
-    d.phases[old..cap] = 0
-    d.busy[old..cap] = 0
-    d.files[old..cap] = 0
-    d.firsts[old..cap] = 0
-    d.roots[old..cap] = 0
-    d.types[old..cap] = .none
-    d.values[old..cap] = 0
-    d.members[old..cap] = 0
-    d.member_counts[old..cap] = 0
-    d.bodies[old..cap] = 0
-    d.funcs[old..cap] = 0
-    d.guards[old..cap] = 0
-    d.links[old..cap] = 0
-    d.copies[old..cap] = 0
-    d.cap = cap
+    grow_decls(c, if d.count + n > 2 * d.cap then d.count + n else 2 * d.cap)
 }
 
 fn closing_for_item(c: *Checker, file: u32, s: u32) -> u32 {
@@ -15301,23 +15272,11 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
     c.errors_cap = 16
     c.error_names = bitcast([*]NameId, malloc(u64(c.errors_cap) * sizeof(NameId))!!)
 
-    c.decls.names = bitcast([*]NameId, calloc(u64(cap), sizeof(NameId))!!)
-    c.decls.kinds = bitcast([*]u8, calloc(u64(cap), sizeof(u8))!!)
-    c.decls.flags = bitcast([*]DeclFlags, calloc(u64(cap), sizeof(DeclFlags))!!)
-    c.decls.phases = bitcast([*]u8, calloc(u64(cap), sizeof(u8))!!)
-    c.decls.busy = bitcast([*]u8, calloc(u64(cap), sizeof(u8))!!)
-    c.decls.files = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    c.decls.firsts = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    c.decls.roots = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    c.decls.types = bitcast([*]TypeId, calloc(u64(cap), sizeof(TypeId))!!)
-    c.decls.values = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    c.decls.members = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    c.decls.member_counts = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    c.decls.bodies = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    c.decls.funcs = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    c.decls.guards = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    c.decls.links = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    c.decls.copies = bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
+    $for f in meta.fields(Decls) {
+        $if meta.kind(f.type) == .many {
+            c.decls.$(f.name) = bitcast($(f.type), calloc(u64(cap), sizeof($meta.elem(f.type)))!!)
+        }
+    }
     c.decls.count = 1
     c.decls.cap = cap
     c.imports = bitcast([*]u32, calloc(u64(nfiles) * NPACKAGES, sizeof(u32))!!)
@@ -16612,23 +16571,11 @@ export fn check_free_lines(l: *LineStarts) {
 
 export fn check_free(c: *Checker) {
     d := &c.decls
-    free(bitcast(?[*]u8, d.names))
-    free(bitcast(?[*]u8, d.kinds))
-    free(bitcast(?[*]u8, d.flags))
-    free(bitcast(?[*]u8, d.phases))
-    free(bitcast(?[*]u8, d.busy))
-    free(bitcast(?[*]u8, d.files))
-    free(bitcast(?[*]u8, d.firsts))
-    free(bitcast(?[*]u8, d.roots))
-    free(bitcast(?[*]u8, d.types))
-    free(bitcast(?[*]u8, d.values))
-    free(bitcast(?[*]u8, d.members))
-    free(bitcast(?[*]u8, d.member_counts))
-    free(bitcast(?[*]u8, d.bodies))
-    free(bitcast(?[*]u8, d.funcs))
-    free(bitcast(?[*]u8, d.guards))
-    free(bitcast(?[*]u8, d.links))
-    free(bitcast(?[*]u8, d.copies))
+    $for f in meta.fields(Decls) {
+        $if meta.kind(f.type) == .many {
+            free(bitcast(?[*]u8, d.$(f.name)))
+        }
+    }
 
     t := &c.types
     free(bitcast(?[*]u8, t.kinds))

@@ -131,7 +131,7 @@ fn quotes_value(c: *Checker, type: TypeId) -> bool {
     }
 
     words: [3]u32 = .[node, 0, 0]
-    if is_value_type(v.type) and is_constant(v) {
+    if is_value_type(v.type) and is_constant(v) or v.type == .type {
         words[1] = v.ref
         words[2] = u32(v.type)
         _ = emit_extra(c, .quote, .none, QUOTE_CONST, words[0..].ptr, 3)

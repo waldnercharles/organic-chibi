@@ -16184,6 +16184,78 @@ static const Case COMPILE_TIME[] = {
       "const dup = 1\n" },
 };
 
+static const Case META[] = {
+    { "import \"std/meta\"\n"
+      "struct Point { x: f32, y: f32, tag: u8 }\n"
+      "union Shape { round: f32, square: [2]f32 }\n"
+      "struct Mirror {\n"
+      "    $for f in meta.fields(Point) {\n"
+      "        $(\"m_\", f.name): $(f.type)\n"
+      "    }\n"
+      "}\n"
+      "$for f in meta.fields(Shape) {\n"
+      "    const $(\"at_\", f.name) := f.offset\n"
+      "}\n"
+      "const N := meta.fields(Point).len\n"
+      "const NAME := meta.type_name([*]Point)\n"
+      "const K := meta.kind(Point)\n"
+      "const F := meta.kind(f32) == .float\n"
+      "const E := sizeof($meta.elem([4]u16))\n"
+      "const KIND: meta.Kind = .slice\n"
+      "fn sum(p: Point) -> f32 {\n"
+      "    total: f32 = 0\n"
+      "    $for f in meta.fields(Point) {\n"
+      "        $if meta.kind(f.type) == .float {\n"
+      "            total += p.$(f.name)\n"
+      "        }\n"
+      "    }\n"
+      "    return total\n"
+      "}\n"
+      "const S := sum(Point.{ .x = 1.5, .y = 2.5, .tag = 9 })\n"
+      "const ELEVEN := 11\n"
+      "const TWICE := $meta.ident(\"ELE\", \"VEN\") * 2\n",
+      "struct Point { x: f32, y: f32, tag: u8 }\n"
+      "union Shape { round: f32, square: [2]f32 }\n"
+      "struct Mirror { m_x: f32, m_y: f32, m_tag: u8 }\n"
+      "const N: int = 3\n"
+      "const NAME = \"[*]Point\"\n"
+      "const K: Kind = 12\n"
+      "const F: bool = true\n"
+      "const E = 2\n"
+      "const KIND: Kind = 10\n"
+      "fn sum(p: Point) -> f32\n"
+      "const S: f32 = 4\n"
+      "const ELEVEN = 11\n"
+      "const TWICE = 22\n"
+      "struct Field { name: string, type: type, offset: int }\n"
+      "const at_round: int = 0\n"
+      "const at_square: int = 0\n"
+      "enum Kind: u8 { void = 0, bool = 1, int = 2, float = 3, uintptr = 4, error = 5, type = 6, pointer = 7, optional = 8, error_union = 9, slice = 10, array = 11, struct = 12, vector = 13, fn = 14, enum = 15, union = 16, many = 17, packed = 18, code = 19 }\n" },
+    { "import \"std/meta\"\n"
+      "enum Color { red }\n"
+      "fn f(s: string) -> code {\n"
+      "    return meta.ident(s)\n"
+      "}\n"
+      "const A := meta.fields(Color)\n"
+      "const B := meta.elem(int)\n"
+      "const C := meta.kind(3)\n"
+      "const D := meta.fields(Color, Color)\n"
+      "const G := fields(Color)\n",
+      "a:4:23: `meta.ident` joins parts known while compiling, and this one isn't\n"
+      "a:6:24: `Color` has no fields; only a struct, a packed struct or a union has them\n"
+      "a:7:22: `int` has no element type\n"
+      "a:8:22: expected a type\n"
+      "a:9:17: wrong number of arguments: expected 1, found 2\n"
+      "a:10:12: `fields` is in the package `meta`; write `meta.fields` after `import \"std/meta\"`\n"
+      "enum Color: u8 { red = 0 }\n"
+      "fn f(s: string) -> code\n"
+      "const A = ?\n"
+      "const B = ?\n"
+      "const C = ?\n"
+      "const D = ?\n"
+      "const G = ?\n" },
+};
+
 static const Case QUOTES[] = {
     { "fn builders(prefix: string) -> code {\n"
       "    return $code {\n"
@@ -16876,6 +16948,9 @@ TEST_CASE(compile_time)
     }
     for (size_t i = 0; i < sizeof QUOTES / sizeof QUOTES[0]; i++) {
         REQUIRE(checks_to(&QUOTES[i].src, 1, 1, QUOTES[i].want));
+    }
+    for (size_t i = 0; i < sizeof META / sizeof META[0]; i++) {
+        REQUIRE(checks_to(&META[i].src, 1, 1, META[i].want));
     }
 
     static const char placed_lib[] = "fn swap(a: code, b: code) -> code {\n"

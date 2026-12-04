@@ -1,0 +1,209 @@
+import "std/mem"
+
+const META_KIND_NAMES := string.["void", "bool", "int", "float", "uintptr", "error", "type", "pointer", "optional", "error_union", "slice", "array", "struct", "vector", "fn", "enum", "union", "many", "packed", "code"]
+const META_KIND_OF := u8.[0xFF, 0, 1, 2, 3, 4, 5, 6, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 0xFF, 18, 19]
+
+fn meta_name(c: *Checker, text: string) -> NameId {
+    count := c.names.count
+    name := names_intern(c.names, text.ptr, u32(text.len))
+    if c.names.count != count {
+        grow_name_tables(c)
+    }
+    return name
+}
+
+fn meta_enum(c: *Checker) -> TypeId {
+    d := &c.decls
+    reserve_decls(c, 1)
+    decl := d.count
+    d.count += 1
+    type := add_type(c, TYPE_ENUM, decl, u64(TypeId.u8))
+    d.names[decl] = .meta_kind
+    d.kinds[decl] = DECL_ENUM
+    d.phases[decl] = PHASE_CHECKED
+    d.types[decl] = type
+
+    first := c.nmembers
+    n := u32(META_KIND_NAMES.len)
+    reserve_members(c, n)
+    for i in 0..n {
+        c.members[first + i] = Member.{ .name = meta_name(c, META_KIND_NAMES[i]), .value = exact_int(&c.exacts, int(i)) }
+    }
+    c.nmembers += n
+    d.members[decl] = first
+    d.member_counts[decl] = n
+    index_members(c, decl, first)
+    enum_runs(c, decl)
+    return type
+}
+
+fn meta_struct(c: *Checker) -> TypeId {
+    d := &c.decls
+    reserve_decls(c, 1)
+    decl := d.count
+    d.count += 1
+    type := add_type(c, TYPE_STRUCT, decl, 0)
+    d.names[decl] = .meta_field
+    d.kinds[decl] = DECL_STRUCT
+    d.types[decl] = type
+
+    first := c.nmembers
+    reserve_members(c, 3)
+    c.members[first] = Member.{ .name = meta_name(c, "name"), .type = .string, .value = MEMBER_NONE }
+    c.members[first + 1] = Member.{ .name = meta_name(c, "type"), .type = .type, .value = MEMBER_NONE }
+    c.members[first + 2] = Member.{ .name = meta_name(c, "offset"), .type = .i64, .value = MEMBER_NONE }
+    c.nmembers += 3
+    d.members[decl] = first
+    d.member_counts[decl] = 3
+    index_members(c, decl, first)
+    lay_out_struct(c, decl)
+    d.flags[decl].stored = true
+    d.phases[decl] = PHASE_CHECKED
+    return type
+}
+
+fn meta_type(c: *Checker, which: u32) -> TypeId {
+    if c.meta_types[which] == .none {
+        c.meta_types[which] = if which == 0 then meta_enum(c) else meta_struct(c)
+    }
+    return c.meta_types[which]
+}
+
+fn text_constant(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> Operand {
+    at := reserve_bytes(c, file, token, n + 1, 1)
+    if at == NO_SLOT {
+        return poison
+    }
+    data := c.ir.data
+    if n != 0 {
+        data[at:n] = text[0:n]
+    }
+    data[u64(at) + n] = 0
+    return add_string(c, at, u32(n))
+}
+
+@noinline fn meta_fields(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
+    k := c.types.kinds[t]
+    if !(k in .{TYPE_STRUCT, TYPE_PACKED, TYPE_UNION}) {
+        report(c, file, token, .meta_no_fields, 0, u32(t))
+        return poison
+    }
+    d := &c.decls
+    decl := c.types.arg0[t]
+    need(c, decl, file, token)
+    if d.phases[decl] < PHASE_RESOLVED {
+        return poison
+    }
+
+    record := meta_type(c, 1)
+    record_decl := c.types.arg0[record]
+    stride := u32(check_type_size(c, record))
+    type_at := u32(check_member_offset(c, record_decl, d.members[record_decl] + 1))
+    offset_at := u32(check_member_offset(c, record_decl, d.members[record_decl] + 2))
+    n := d.member_counts[decl]
+    array := intern_type(c, TYPE_ARRAY, u32(record), u64(n))
+    at := reserve_data(c, file, token, array)
+    if at == NO_SLOT {
+        return poison
+    }
+    for i in 0..n {
+        m := c.members[d.members[decl] + i]
+        name := names_get(c.names, m.name)
+        s := text_constant(c, file, token, name.text, u64(name.len))
+        if s.type == .none {
+            return poison
+        }
+        rec := at + stride * i
+        put_data(c, false, rec, .string, s)
+        to := c.ir.data + rec
+        mem.unaligned_store(to + type_at, u64(if m.type != .none then m.type else TypeId.void))
+        mem.unaligned_store(to + offset_at, if k == TYPE_UNION then u64(0) else check_member_offset(c, decl, d.members[decl] + i))
+    }
+    return Operand.{ .type = array, .ref = at }
+}
+
+fn meta_kind(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
+    k := META_KIND_OF[c.types.kinds[t]]
+    if k == 0xFF {
+        report(c, file, token, .not_type, 0, 0)
+        return poison
+    }
+    return Operand.{ .type = meta_type(c, 0), .ref = exact_int(&c.exacts, int(k)) }
+}
+
+@noinline fn meta_type_name(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
+    text: ?*u8 = nil
+    size: u64 = 0
+    stream := open_memstream(bitcast(?*?*u8, &text), &size)
+    w := Writer.{ .file = stream!! }
+    print_user_type(&w, c, t)
+    flush(&w)
+    _ = fclose(stream)
+    s := text_constant(c, file, token, bitcast([*]u8, text!!), size)
+    free(bitcast(?[*]u8, text))
+    return s
+}
+
+fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
+    if !(c.types.kinds[t] in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL, TYPE_SLICE, TYPE_ARRAY, TYPE_VECTOR}) {
+        report(c, file, token, .meta_no_elem, 0, u32(t))
+        return poison
+    }
+    return Operand.{ .type = .type, .ref = c.types.arg0[t] }
+}
+
+@noinline fn meta_ident(c: *Checker, file: u32, token: u32, first_arg: u32, nargs: u32) -> Operand {
+    if nargs == 0 {
+        report(c, file, token, .arg_count, 1, nargs)
+        return poison
+    }
+    for i in first_arg..first_arg + nargs {
+        o := c.stack[i]
+        if o.type != .none and !(is_value_type(o.type) and is_constant(o)) {
+            report(c, file, c.stack_tokens[i], .meta_ident_part, 0, 0)
+            return poison
+        }
+    }
+
+    name := hole_name(c, file, token, first_arg)
+    if name == .none {
+        return poison
+    }
+    text := names_get(c.names, name)
+    h := parse_text(c, file, token, text.text, u64(text.len))
+    return if h != 0 then Operand.{ .type = .code, .ref = exact_int(&c.exacts, int(h)) } else poison
+}
+
+@noinline fn call_meta(c: *Checker, file: u32, token: u32, name: NameId, first_arg: u32, nargs: u32) -> Operand {
+    if name == .ident {
+        return meta_ident(c, file, token, first_arg, nargs)
+    }
+    if nargs != 1 {
+        report(c, file, token, .arg_count, 1, nargs)
+        return poison
+    }
+    a := c.stack[first_arg]
+    a_token := c.stack_tokens[first_arg]
+    if a.type != .type {
+        if a.type != .none {
+            report(c, file, a_token, .not_type, 0, 0)
+        }
+        return poison
+    }
+
+    t := TypeId(a.ref)
+    switch name {
+        .fields => {
+            return meta_fields(c, file, a_token, t)
+        }
+        .kind => {
+            return meta_kind(c, file, a_token, t)
+        }
+        .type_name => {
+            return meta_type_name(c, file, a_token, t)
+        }
+        _ => {
+            return meta_elem(c, file, a_token, t)
+        }
+    }
+}

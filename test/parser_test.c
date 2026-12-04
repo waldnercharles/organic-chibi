@@ -561,6 +561,8 @@ static const struct
       "(:= x ($code (: a int) (: ($name b) f32) ($ (call c))))" },
     { "x := $code enum { a, b = 2 }\ny := $code union { c, d: int }",
       "(:= x ($code a (= b 2)))\n(:= y ($code c (: d int)))" },
+    { "x: $T = 1\ny: [4]$(f.type)\nz := bitcast($T, w) + sizeof($meta.elem(U))",
+      "(: x ($ T) 1)\n(: y (array 4 ($ (field f type))))\n(:= z (+ (bitcast ($ T) w) (sizeof ($ (call (field meta elem) U)))))" },
 };
 
 static const struct

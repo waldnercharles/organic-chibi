@@ -924,6 +924,19 @@ fn parse_composite_type(p: *Parser) {
         return
     }
 
+    if kind == .dollar {
+        if !descend(p) {
+            return
+        }
+        p.tokens.ids[at] = 0
+        p.pos += 1
+        parser_emit(p, .comptime_start, at)
+        parse_operand(p)
+        parser_emit(p, .comptime, at)
+        p.depth -= 1
+        return
+    }
+
     optional := kind in .{.question, .or_else}
     if !(kind in .{.star, .lbrack, .fn, .extern, .not, .lparen}) and !optional {
         parser_fail(p, "expected a type")

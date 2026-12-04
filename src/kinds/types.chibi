@@ -54,7 +54,7 @@ const TYPE_ROWS := TypeRow.[
     .{ .name = "f64", .kind = TYPE_FLOAT, .arg0 = 64, .text = "f64" },
     .{ .name = "uintptr", .kind = TYPE_UINTPTR, .arg0 = 64, .text = "uintptr" },
     .{ .name = "error", .kind = TYPE_ERROR, .arg0 = 16, .text = "error" },
-    .{ .name = "type", .kind = TYPE_TYPE, .text = "type" },
+    .{ .name = "type", .kind = TYPE_TYPE, .arg0 = 64, .text = "type" },
     .{ .name = "untyped_int", .kind = TYPE_UNTYPED_INT, .text = "untyped integer" },
     .{ .name = "untyped_float", .kind = TYPE_UNTYPED_FLOAT, .text = "untyped float" },
     .{ .name = "untyped_string", .kind = TYPE_UNTYPED_STRING, .text = "untyped string" },
