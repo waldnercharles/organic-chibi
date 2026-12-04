@@ -611,6 +611,7 @@ struct Checker {
     nslot_points: u32,
     slot_points_cap: u32,
     files_cap: u32,
+    callbacks: [EVAL_CALLBACKS]u32,
 }
 
 struct LineStarts {
@@ -13238,7 +13239,7 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
         at = e.fail_at
     }
     kind := if failure < EVAL_ACCESS then u32(DiagnosticKind.eval_overflow) + failure - 1 else u32(DiagnosticKind.eval_access) + failure - EVAL_ACCESS
-    limit: u32 = if failure == EVAL_STEPS_OUT then EVAL_STEPS else EVAL_DEPTH
+    limit: u32 = if failure == EVAL_STEPS_OUT then EVAL_STEPS else if failure == EVAL_C_CALLBACKS then EVAL_CALLBACKS else EVAL_DEPTH
     report_from(c, at_file, at, DiagnosticKind(kind), 0, limit, SetInput.{ .file = file, .token = token })
 }
 

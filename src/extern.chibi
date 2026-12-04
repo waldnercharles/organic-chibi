@@ -33,6 +33,7 @@ extern fn debugger_attached() -> bool
 extern fn cpu_features() -> u32
 extern fn job_start(run: ?extern fn(*u8), arg: ?*u8) -> ?*u8
 extern fn job_wait(job: ?*u8)
+extern fn pthread_self() -> u64
 extern fn mmap(__addr: ?*u8, __len: u64, __prot: i32, __flags: i32, __fd: i32, __offset: int) -> ?*u8
 extern fn munmap(__addr: ?[*]u8, __len: u64) -> i32
 extern fn mprotect(__addr: ?[*]u8, __len: u64, __prot: i32) -> i32

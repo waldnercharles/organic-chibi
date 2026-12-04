@@ -611,6 +611,7 @@ typedef struct
     u32 nslot_points;
     u32 slot_points_cap;
     u32 files_cap;
+    u32 callbacks[16];
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
