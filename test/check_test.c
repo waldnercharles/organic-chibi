@@ -16094,12 +16094,43 @@ static const Case COMPILE_TIME[] = {
       "    return t + x\n"
       "}\n",
       "a:2:11: each copy of this code declares `a`; a hole such as `$(\"a\", i)` gives each copy its own name\n"
-      "a:4:7: a hole names a top-level declaration only directly inside a `$for` for now\n"
-      "a:7:15: a hole names a top-level declaration only directly inside a `$for` for now\n"
+      "a:4:7: a hole names a top-level declaration only inside a `$for` or `$if` for now\n"
       "a:9:8: `1bad` can't be a name: a name starts with a letter or `_` and holds only letters, digits and `_`\n"
       "a:12:12: unknown name `missing`\n"
       "a:21:5: `x` is already a local at 20:5\n"
-      "fn f() -> int\nfn g() -> int\nconst a = 1\nconst a = 1\n" },
+      "fn f() -> int\nfn g() -> int\nconst a = 1\nconst a = 1\nconst c0 = 3\n" },
+    { "struct Row { name: string, wide: bool }\n"
+      "const ROWS := Row.[.{ \"a\", true }, .{ \"\", false }]\n"
+      "$for r in ROWS {\n"
+      "    $if r.name.len != 0 {\n"
+      "        fn $(r.name)() -> int {\n"
+      "            return 1\n"
+      "        }\n"
+      "    } else {\n"
+      "        const $(\"blank\", r.name.len) := 2\n"
+      "    }\n"
+      "}\n"
+      "$if a() == 1 {\n"
+      "    import \"std/bits\"\n"
+      "}\n"
+      "const T := bits.trailing_zeros(u32(8)) + blank0\n",
+      "struct Row { name: string, wide: bool }\n"
+      "const ROWS: [2]Row = .[.{ \"a\", true }, .{ \"\", false }]\n"
+      "const T: int = 5\n"
+      "fn a() -> int\n"
+      "const blank0 = 2\n" },
+    { "$for x in 0..2 {\n"
+      "    $if x == 1 {\n"
+      "        const $(\"bad name\", x) := 0\n"
+      "    } else {\n"
+      "        const $(\"dup\") := 1\n"
+      "    }\n"
+      "}\n"
+      "const dup := 2\n",
+      "a:3:15: `bad name1` can't be a name: a name starts with a letter or `_` and holds only letters, digits and `_`\n"
+      "a:8:7: `dup` is already declared at a:5:15\n"
+      "const dup = 2\n"
+      "const dup = 1\n" },
 };
 
 static const Case QUOTES[] = {

@@ -219,6 +219,12 @@ struct ForCopy {
     code: u32,
 }
 
+struct HeldImport {
+    file: u32,
+    token: u32,
+    guard: u32,
+}
+
 struct EntryItem {
     file: u32,
     begin: u32,
@@ -564,6 +570,9 @@ struct Checker {
     branches: [*]u64 = undefined,
     nbranches: u32,
     branches_cap: u32,
+    held_imports: [*]HeldImport = undefined,
+    nheld_imports: u32,
+    held_imports_cap: u32,
     guarded: ?[*]u32,
     local_consts: [*]LocalConst = undefined,
     nlocal_consts: u32,
@@ -11825,6 +11834,9 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
         if c.guarded and c.guarded!![id] != 0 {
             return resolve_guarded(c, file, node, token, c.guarded!![id])
         }
+        if id in u32(NameId.bits)..u32(NameId.bits) + NPACKAGES and c.imports[file * NPACKAGES + id - u32(NameId.bits)] != 0 {
+            return package_member(c, file, node, id - u32(NameId.bits))
+        }
     }
     local := c.body.dollar != 0 and u32(c.bindings[id] >> 32) == c.body.dollar
     report(c, file, token, if local then DiagnosticKind.eval_local else DiagnosticKind.unknown_name, 0, 0)
@@ -13797,7 +13809,7 @@ fn clashes(c: *Checker, decl: u32) -> u32 {
     d := &c.decls
     for decl in gen + 1..d.bodies[gen] {
         guard := d.guards[decl]
-        if guard == 0 or branch_gen(c, guard) != gen or branch_index(c, guard) != d.values[gen] or d.kinds[decl] >= DECL_CHOICE {
+        if guard == 0 or branch_gen(c, guard) != gen or branch_index(c, guard) != d.values[gen] or d.kinds[decl] >= DECL_CHOICE or d.names[decl] == .none {
             continue
         }
         other := clashes(c, decl)
@@ -13881,6 +13893,60 @@ fn add_copy(c: *Checker, r: ForCopy) -> u32 {
     }
 }
 
+fn report_import_clash(c: *Checker, i: u32) {
+    name := u32(NameId.bits) + i % NPACKAGES
+    decl := c.package_names[name]
+    if decl == 0 and c.guarded {
+        decl = c.guarded!![name]
+    }
+    if c.imports[i] != 0 and decl != 0 {
+        report(c, i / NPACKAGES, c.imports[i], .import_clash, name, decl)
+    }
+}
+
+@noinline fn declare_held(c: *Checker, gen: u32) {
+    d := &c.decls
+    branch := d.values[gen]
+    for decl in gen + 1..d.bodies[gen] {
+        guard := d.guards[decl]
+        if d.names[decl] != .none or d.kinds[decl] >= DECL_CHOICE or guard == 0 or branch_gen(c, guard) != gen or branch_index(c, guard) != branch {
+            continue
+        }
+        file := d.files[decl]
+        f := &c.files[file]
+        root := d.roots[decl]
+        _ = comptime_hole(c, gen, hole_of(f.nodes.kinds, f.nodes.tokens, d.firsts[decl], root))
+        name := node_name(c, file, root)
+        if is_builtin_type_name(name) {
+            report(c, file, f.nodes.tokens[root], .reserved, 0, 0)
+            name = .none
+        }
+        if name == .none {
+            d.kinds[decl] = DECL_NONE
+            d.phases[decl] = PHASE_CHECKED
+            continue
+        }
+        d.names[decl] = name
+        register(c, decl, guard)
+    }
+    for k in 0..c.nheld_imports {
+        h := c.held_imports[k]
+        if branch_gen(c, h.guard) != gen or branch_index(c, h.guard) != branch {
+            continue
+        }
+        declare_import(c, h.file, h.token)
+        for p in u32(0)..NPACKAGES {
+            if c.imports[h.file * NPACKAGES + p] == h.token {
+                report_import_clash(c, h.file * NPACKAGES + p)
+            }
+        }
+        if c.entry != 0 and c.args == 0 and c.imports[h.file * NPACKAGES + u32(NameId.os) - u32(NameId.bits)] != 0 {
+            reserve_decls(c, 1)
+            declare_args(c, d.files[c.entry], d.roots[c.entry])
+        }
+    }
+}
+
 fn live(c: *Checker, decl: u32) -> bool {
     d := &c.decls
     return holds(c, d.guards[decl], d.files[decl], c.files[d.files[decl]].nodes.tokens[d.roots[decl]])
@@ -13923,6 +13989,9 @@ fn live(c: *Checker, decl: u32) -> bool {
         branch: u32 = undefined
         _ = choose_branch(c, gen, d.firsts[gen], &branch)
         d.values[gen] = branch
+        if branch < FAILED_BRANCH {
+            declare_held(c, gen)
+        }
     }
     unbind_to(c, mark)
     c.nlocal_consts = nconsts
@@ -14342,6 +14411,23 @@ fn register(c: *Checker, decl: u32, guard: u32) {
     guarded[name] = decl
 }
 
+fn hold_gen(c: *Checker, gen: u32) {
+    if c.ngens == 0 or c.gens[c.ngens - 1] != gen {
+        add_gen(c, gen)
+    }
+}
+
+fn hold_import(c: *Checker, file: u32, token: u32, guard: u32) {
+    if c.nheld_imports == c.held_imports_cap {
+        old := c.held_imports_cap
+        c.held_imports_cap = if old == 0 then 4 else 2 * old
+        c.held_imports = bitcast([*]HeldImport, resize(if old == 0 then nil else bitcast(?[*]u8, c.held_imports), u64(c.held_imports_cap), sizeof(HeldImport)))
+    }
+    c.held_imports[c.nheld_imports] = HeldImport.{ .file = file, .token = token, .guard = guard }
+    c.nheld_imports += 1
+    hold_gen(c, branch_gen(c, guard))
+}
+
 fn add_entry_item(c: *Checker, owner: u32, item: EntryItem) -> u32 {
     if c.nentry_items == c.entry_items_cap {
         c.entry_items_cap *= 2
@@ -14573,8 +14659,10 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 flags.entry = true
             }
             if kind == DECL_NONE {
-                if kinds[root] == .import_decl and (guard != 0 or copy != 0) {
+                if kinds[root] == .import_decl and copy != 0 {
                     report(c, f, tokens[root], .unsupported, 0, 0)
+                } else if kinds[root] == .import_decl and guard != 0 {
+                    hold_import(c, f, tokens[root], guard)
                 } else if kinds[root] == .import_decl {
                     declare_import(c, f, tokens[root])
                 } else if kinds[root] != .package and entry {
@@ -14585,20 +14673,23 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 break next47
             }
 
+            held := false
             if file.tokens.kinds[tokens[root]] == .dollar {
                 if placed {
                     hole := hole_of(kinds, tokens, first, root)
                     k := code_entry(c, c.copies[copy].code, hole)
                     file.tokens.ids[tokens[hole]] = if k != NO_SLOT then c.code_entries[k].value.ref else 0
-                } else if copy == 0 or guard != 0 {
+                } else if copy == 0 and guard == 0 {
                     report(c, f, tokens[root], .top_hole, 0, 0)
                     break next47
-                } else {
+                } else if guard == 0 {
                     _ = comptime_hole(c, c.copies[copy].gen, hole_of(kinds, tokens, first, root))
+                } else {
+                    held = true
                 }
             }
-            name := node_name(c, f, root)
-            if name == .none {
+            name := if held then NameId.none else node_name(c, f, root)
+            if name == .none and !held {
                 break next47
             }
             if is_builtin_type_name(name) {
@@ -14623,7 +14714,12 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 type_kind: u8 = if kinds[root] == .packed then TYPE_PACKED else if kind == DECL_STRUCT then TYPE_STRUCT else if kind == DECL_ENUM then TYPE_ENUM else TYPE_UNION
                 d.types[id] = add_type(c, type_kind, id, 0)
             }
-            register(c, id, guard)
+            if held {
+                d.guards[id] = guard
+                hold_gen(c, branch_gen(c, guard))
+            } else {
+                register(c, id, guard)
+            }
         }
         first = file.nodes.top_ends[s]
         s += 1
@@ -14640,14 +14736,7 @@ fn declare(c: *Checker) {
     }
 
     for i in 0..c.nfiles * NPACKAGES {
-        name := u32(NameId.bits) + i % NPACKAGES
-        decl := c.package_names[name]
-        if decl == 0 and c.guarded {
-            decl = c.guarded!![name]
-        }
-        if c.imports[i] != 0 and decl != 0 {
-            report(c, i / NPACKAGES, c.imports[i], .import_clash, name, decl)
-        }
+        report_import_clash(c, i)
     }
     if c.nentry_code > 0 {
         declare_entry(c, entry_file)
@@ -16049,7 +16138,7 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
 
 fn write_declarations(out: *Writer, c: *Checker) {
     for decl in 1..c.decls.count {
-        if !c.decls.flags[decl].tuple and c.decls.kinds[decl] < DECL_CHOICE and compiled(c, decl) {
+        if !c.decls.flags[decl].tuple and c.decls.kinds[decl] in DECL_CONST..DECL_CHOICE and compiled(c, decl) {
             print_decl(out, c, decl)
         }
     }
@@ -16518,6 +16607,9 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, c.package_names))
     free(bitcast(?[*]u8, c.imports))
     free(bitcast(?[*]u8, c.entry_items))
+    if c.held_imports_cap != 0 {
+        free(bitcast(?[*]u8, c.held_imports))
+    }
     free(bitcast(?[*]u8, c.branches))
     free(bitcast(?[*]u8, c.guarded))
     free(bitcast(?[*]u8, c.local_consts))

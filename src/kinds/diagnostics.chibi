@@ -192,7 +192,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "choice_cycle", "choosing the branch at %d needs `%t`, which only its branches declare" },
     .{ "for_type", "`$for` goes over a range, an array or a `string`, not `%U`" },
     .{ "for_count", "a `$for` can copy its body at most %C times" },
-    .{ "top_hole", "a hole names a top-level declaration only directly inside a `$for` for now" },
+    .{ "top_hole", "a hole names a top-level declaration only inside a `$for` or `$if` for now" },
     .{ "hole_part", "a name is made from strings, integers and enum members, not `%U`" },
     .{ "hole_text", "`%n` can't be a name: a name starts with a letter or `_` and holds only letters, digits and `_`" },
     .{ "eval_float", "`%t` comes out NaN or infinite, and a computed value must be a finite number" },

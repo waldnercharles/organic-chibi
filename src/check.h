@@ -214,6 +214,13 @@ typedef struct
 typedef struct
 {
     u32 file;
+    u32 token;
+    u32 guard;
+} HeldImport;
+
+typedef struct
+{
+    u32 file;
     u32 begin;
     u32 end;
     u32 copy;
@@ -566,6 +573,9 @@ typedef struct
     u64 *branches;
     u32 nbranches;
     u32 branches_cap;
+    HeldImport *held_imports;
+    u32 nheld_imports;
+    u32 held_imports_cap;
     u32 *guarded;
     LocalConst *local_consts;
     u32 nlocal_consts;
