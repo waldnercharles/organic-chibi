@@ -196,7 +196,6 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "hole_part", "a name is made from strings, integers and enum members, not `%U`" },
     .{ "hole_text", "`%n` can't be a name: a name starts with a letter or `_` and holds only letters, digits and `_`" },
     .{ "eval_float", "`%t` comes out NaN or infinite, and a computed value must be a finite number" },
-    .{ "quote_nested", "a `$code` inside another `$code` isn't supported yet" },
     .{ "quote_local", "`%t` is a local of the function building this code; write `$%t` to use its value" },
     .{ "quote_value", "a `$` inside `$code` stands for code, a number, a `bool`, an enum member or a string, not `%U`" },
     .{ "code_statements", "this code holds statements, so it can't stand where a value goes" },
