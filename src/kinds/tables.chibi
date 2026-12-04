@@ -1,6 +1,4 @@
 const SLOW := 128
-const NAME_WIDTH := 12
-const FIXED_NAME_WIDTH := 16
 
 enum NodeFlag: u8 {
     marker,
@@ -18,7 +16,7 @@ fn token_rows_fit() -> bool {
     keywords := false
     ended := false
     for row in TOKEN_ROWS {
-        if row.shape == .op and (row.text.len == 0 or row.text.len > 3) or row.text.len >= NAME_WIDTH {
+        if row.shape == .op and (row.text.len == 0 or row.text.len > 3) {
             return false
         }
         if row.shape == .keyword and ended {
@@ -33,7 +31,7 @@ fn token_rows_fit() -> bool {
 fn name_rows_fit() -> bool {
     typed := true
     for row in NAME_ROWS {
-        if row.type.len != 0 and !typed or row.text.len >= FIXED_NAME_WIDTH {
+        if row.type.len != 0 and !typed {
             return false
         }
         typed = typed and row.type.len != 0
@@ -52,19 +50,9 @@ fn node_rows_fit() -> bool {
     return true
 }
 
-fn ir_rows_fit() -> bool {
-    for row in IR_ROWS {
-        if row.name.len >= FIXED_NAME_WIDTH {
-            return false
-        }
-    }
-    return true
-}
-
 $assert(token_rows_fit())
 $assert(name_rows_fit())
 $assert(node_rows_fit())
-$assert(ir_rows_fit())
 
 fn token_pairs() -> [2][256][256]u8 {
     pairs: [2][256][256]u8
@@ -123,45 +111,49 @@ fn token_lengths() -> [SLOW]u8 {
     return lengths
 }
 
-fn token_texts() -> [TokenKind][NAME_WIDTH]u8 {
-    texts: [TokenKind][NAME_WIDTH]u8
+fn token_texts() -> [TokenKind][*]u8 {
+    texts: [TokenKind][*]u8 = undefined
     for row, k in TOKEN_ROWS {
-        texts[TokenKind(u8(k))][0:row.text.len] = row.text.ptr[0:row.text.len]
+        texts[TokenKind(u8(k))] = row.text.ptr
     }
     return texts
 }
 
-fn fixed_name_texts() -> [NFIXED_NAMES][FIXED_NAME_WIDTH]u8 {
-    texts: [NFIXED_NAMES][FIXED_NAME_WIDTH]u8
+fn int_name(signed: bool, bits: int) -> string {
+    text := bitcast([*]u8, malloc(3)!!)
+    text[0] = if signed then 'i' else 'u'
+    if bits < 10 {
+        text[1] = u8('0' + bits)
+        return text[0:2]
+    }
+    text[1] = u8('0' + bits / 10)
+    text[2] = u8('0' + bits % 10)
+    return text[0:3]
+}
+
+fn fixed_name_texts() -> [NFIXED_NAMES]string {
+    texts: [NFIXED_NAMES]string = undefined
     n := 0
     for row in TOKEN_ROWS {
         if row.shape == .keyword {
-            texts[n][0:row.text.len] = row.text.ptr[0:row.text.len]
+            texts[n] = row.text
             n += 1
         }
     }
     for i in 0..NBUILTIN_TYPES {
-        text := NAME_ROWS[i].text
-        texts[n][0:text.len] = text.ptr[0:text.len]
+        texts[n] = NAME_ROWS[i].text
         n += 1
     }
     for signed in 0..2 {
         for bits in 1..64 {
             if is_int_width(bits) {
-                texts[n][0] = if signed != 0 then 'i' else 'u'
-                if bits >= 10 {
-                    texts[n][1] = u8('0' + bits / 10)
-                    texts[n][2] = u8('0' + bits % 10)
-                } else {
-                    texts[n][1] = u8('0' + bits)
-                }
+                texts[n] = int_name(signed != 0, bits)
                 n += 1
             }
         }
     }
     for i in NBUILTIN_TYPES..NAME_ROWS.len {
-        text := NAME_ROWS[i].text
-        texts[n][0:text.len] = text.ptr[0:text.len]
+        texts[n] = NAME_ROWS[i].text
         n += 1
     }
     return texts
@@ -381,12 +373,14 @@ fn diagnostic_text_table() -> [DiagnosticKind][*]u8 {
     return texts
 }
 
-fn ir_text_table() -> [IrKind][FIXED_NAME_WIDTH]u8 {
-    texts: [IrKind][FIXED_NAME_WIDTH]u8
+fn ir_text_table() -> [IrKind]string {
+    texts: [IrKind]string = undefined
     for row, i in IR_ROWS {
+        text := bitcast([*]u8, malloc(u64(row.name.len))!!)
         for c, j in row.name {
-            texts[IrKind(u8(i))][j] = if c == '_' then '-' else c
+            text[j] = if c == '_' then '-' else c
         }
+        texts[IrKind(u8(i))] = text[0:row.name.len]
     }
     return texts
 }
@@ -422,8 +416,8 @@ fn symfile_name_table() -> [NFIXED_TYPES][*]u8 {
 
 kind2 := token_pairs()
 const kind_len := token_lengths()
-kind_names := token_texts()
-lexer_fixed_names := fixed_name_texts()
+const kind_names := token_texts()
+const lexer_fixed_names := fixed_name_texts()
 
 const prefix_nodes := prefix_node_table()
 const binary_ops := binary_op_table()
@@ -450,7 +444,7 @@ const lane_vectors := lane_vector_table()
 const builtin_types := builtin_type_table()
 const int_names := int_name_table()
 const diagnostic_texts := diagnostic_text_table()
-ir_texts := ir_text_table()
+const ir_texts := ir_text_table()
 
 const operators := c_operator_table()
 const builtins := c_builtin_table()

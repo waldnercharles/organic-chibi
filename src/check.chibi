@@ -16015,7 +16015,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
             write_u64(out, i)
             write(out, " = ")
         }
-        write_cstring(out, ir_texts[kind][0..].ptr)
+        write(out, ir_texts[kind])
 
         sw342: switch kind {
             .load, .addr => {
