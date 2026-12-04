@@ -747,7 +747,7 @@ fn starts_results(p: *Parser) -> bool {
     return p.tokens.kinds[p.pos] == .lparen and p.tokens.kinds[p.pos + 1] == .ident and p.tokens.kinds[p.pos + 2] == .colon
 }
 
-fn parse_fn_type(p: *Parser) {
+fn parse_fn_type(p: *Parser, variadic: bool) {
     pos_old := p.pos
     p.pos += 1
     parser_emit(p, .fn_start, pos_old)
@@ -760,6 +760,19 @@ fn parse_fn_type(p: *Parser) {
     p.pos += 1
     p.brackets += 1
     while p.tokens.kinds[p.pos] != .rparen {
+        if p.tokens.kinds[p.pos] == .range {
+            if !variadic {
+                parser_fail(p, "only an `extern fn` can end with `..`")
+                return
+            }
+            if p.tokens.kinds[p.pos + 1] != .rparen {
+                parser_fail(p, "`..` must be the last parameter")
+                return
+            }
+            parser_emit(p, .variadic, p.pos)
+            p.pos += 1
+            break
+        }
         name := p.pos
         if p.tokens.kinds[name] == .ident and p.tokens.kinds[name + 1] == .colon {
             p.pos += 2
@@ -926,14 +939,14 @@ fn parse_composite_type(p: *Parser) {
     }
 
     if kind == .fn {
-        parse_fn_type(p)
+        parse_fn_type(p, false)
     } else if kind == .lparen and starts_set_union(p) {
         parse_set_union(p)
     } else if kind == .lparen {
         parse_tuple_type(p)
     } else if kind == .extern {
         p.pos += 1
-        parse_fn_type(p)
+        parse_fn_type(p, true)
         parser_emit(p, .extern, at)
     } else if kind == .star {
         p.pos += 1

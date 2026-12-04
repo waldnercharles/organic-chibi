@@ -4818,6 +4818,8 @@ fn close_fn_type(c: *Checker) -> TypeId {
         ret = TypeId(c.stack[c.sp - 1].ref)
         nparams -= 1
     }
+    variadic := nparams > 0 and c.stack[m + nparams].type == OPERAND_VARIADIC
+    nparams -= u32(variadic)
 
     list := reserve_list(c, nparams)
     for i in 0..nparams {
@@ -4827,7 +4829,7 @@ fn close_fn_type(c: *Checker) -> TypeId {
 
     c.nscratch = c.stack[m].ref
     c.sp = m
-    return fn_type(c, list, u64(ret))
+    return fn_type(c, list, u64(ret) | (if variadic then u64(FN_VARIADIC) else 0))
 }
 
 fn resize_zeroed(p: [*]u8, old: u32, cap: u32, size: u64) -> [*]u8 {

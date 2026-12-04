@@ -12,7 +12,13 @@ const EVAL_STEPS_OUT := 101
 const EVAL_DEPTH_OUT := 102
 const EVAL_UNSUPPORTED := 103
 const EVAL_MEMORY := 104
-const EVAL_REPORTED := 105
+const EVAL_C_TARGET := 105
+const EVAL_C_MISSING := 106
+const EVAL_C_SIGNATURE := 107
+const EVAL_C_VARIADIC := 108
+const EVAL_REPORTED := 109
+const EVAL_C_INTS := 6
+const EVAL_C_FLOATS := 8
 
 const eval_c_functions := string.["malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp", "strlen"]
 const eval_c_arity := u32.[1, 2, 2, 1, 3, 3, 3, 3, 1]
@@ -54,6 +60,11 @@ struct EvalAlloc {
     decl: u32,
 }
 
+struct EvalSymbol {
+    decl: u32,
+    address: u64,
+}
+
 struct Evaluator {
     c: *Checker,
     memory: [*]u8 = undefined,
@@ -78,6 +89,9 @@ struct Evaluator {
     globals: [*]u32 = undefined,
     globals_mask: u32,
     nglobals: u32,
+    symbols: [*]EvalSymbol = undefined,
+    symbols_mask: u32,
+    nsymbols: u32,
     keep_file: u32,
     keep_token: u32,
 }
@@ -293,6 +307,12 @@ fn eval_in_data(e: *Evaluator, p: u64, n: u64) -> bool {
 
 fn eval_valid(e: *Evaluator, p: u64, n: u64) -> bool {
     return eval_in_data(e, p, n) or eval_writable(e, p, n)
+}
+
+fn eval_foreign(e: *Evaluator, p: u64, n: u64) -> bool {
+    base := bitcast(u64, e.memory)
+    end := p +% n
+    return p != 0 and end >= p and (end <= base or p >= base + EVAL_SIZE)
 }
 
 fn eval_alloc(e: *Evaluator, n: u64) -> u64 {
@@ -679,12 +699,135 @@ fn eval_c_name(c: *Checker, decl: u32) -> u32 {
     return EVAL_NONE
 }
 
+fn eval_grow_symbols(e: *Evaluator) {
+    old := if e.symbols_mask != 0 then e.symbols_mask + 1 else 0
+    cap := if old != 0 then 2 * old else 16
+    slots := bitcast([*]EvalSymbol, calloc(u64(cap), sizeof(EvalSymbol))!!)
+    for i in 0..old {
+        k := e.symbols[i]
+        if k.decl != 0 {
+            h := u32(member_hash(u64(k.decl)) & 0xFFFFFFFF) & (cap - 1)
+            while slots[h].decl != 0 {
+                h = (h + 1) & (cap - 1)
+            }
+            slots[h] = k
+        }
+    }
+    if old != 0 {
+        free(bitcast(?[*]u8, e.symbols))
+    }
+    e.symbols = slots
+    e.symbols_mask = cap - 1
+}
+
+@noinline fn eval_symbol(e: *Evaluator, decl: u32) -> u64 {
+    if 2 * (e.nsymbols + 1) > e.symbols_mask + 1 {
+        eval_grow_symbols(e)
+    }
+    h := u32(member_hash(u64(decl)) & 0xFFFFFFFF) & e.symbols_mask
+    while e.symbols[h].decl != 0 {
+        if e.symbols[h].decl == decl {
+            return e.symbols[h].address
+        }
+        h = (h + 1) & e.symbols_mask
+    }
+    address := bitcast(u64, c_symbol(e.c, decl))
+    if address != 0 {
+        e.symbols[h] = EvalSymbol.{ .decl = decl, .address = address }
+        e.nsymbols += 1
+    }
+    return address
+}
+
+fn eval_c_invoke(address: u64, x: [*]u64, d: [*]f64, float: bool, variadic: bool) -> u64 {
+    $if !(target_os == .macos and target_arch == .arm64) {
+        if variadic and float {
+            g := bitcast(extern fn(u64, u64, u64, u64, u64, u64, ..) -> f64, address)
+            return bitcast(u64, g(x[0], x[1], x[2], x[3], x[4], x[5], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]))
+        }
+        if variadic {
+            h := bitcast(extern fn(u64, u64, u64, u64, u64, u64, ..) -> u64, address)
+            return h(x[0], x[1], x[2], x[3], x[4], x[5], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7])
+        }
+    }
+    if float {
+        g := bitcast(extern fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> f64, address)
+        return bitcast(u64, g(x[0], x[1], x[2], x[3], x[4], x[5], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]))
+    }
+    h := bitcast(extern fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> u64, address)
+    return h(x[0], x[1], x[2], x[3], x[4], x[5], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7])
+}
+
+fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
+    return c.types.kinds[type] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_ENUM, TYPE_PACKED, TYPE_POINTER, TYPE_MANY, TYPE_FN} and !check_is_int128(type) or is_nilable(c, type)
+}
+
+@noinline fn eval_call_real(e: *Evaluator, f: *EvalFunc, vals: [*]u64, fn_: TypeId, decl: u32, address_in: u64, list: [*]u32, out: *u64) -> u32 {
+    c := e.c
+    if c.target[0] != TARGET_OS_HOST or c.target[1] != TARGET_ARCH_HOST {
+        return EVAL_C_TARGET
+    }
+    params := c.lists + c.types.arg0[fn_]
+    variadic := c.types.arg1[fn_] & FN_VARIADIC != 0
+    n := list[0]
+    if target_os == .macos and target_arch == .arm64 and n > params[0] {
+        return EVAL_C_VARIADIC
+    }
+    ret := return_type(c, fn_)
+    if ret != .void and !eval_c_scalar(c, ret) {
+        return EVAL_C_SIGNATURE
+    }
+
+    x: [EVAL_C_INTS]u64 = undefined
+    x[0..EVAL_C_INTS] = 0
+    d: [EVAL_C_FLOATS]f64 = undefined
+    d[0..EVAL_C_FLOATS] = 0.0
+    nx: u32 = 0
+    nd: u32 = 0
+    for k in 0..n {
+        at := list[1 + k]
+        type := if k < params[0] then TypeId(params[1 + k]) else eval_operand_type(f, at)
+        if !eval_c_scalar(c, type) {
+            return EVAL_C_SIGNATURE
+        }
+        v := eval_operand(f, vals, at)
+        if eval_ty(c, type).float {
+            if nd == EVAL_C_FLOATS {
+                return EVAL_C_SIGNATURE
+            }
+            d[nd] = bitcast(f64, v)
+            nd += 1
+            continue
+        }
+        if nx == EVAL_C_INTS {
+            return EVAL_C_SIGNATURE
+        }
+        if (is_pointer(c, type) or is_nilable(c, type)) and v != 0 and !eval_foreign(e, v, 0) and !eval_valid(e, v, 0) {
+            return EVAL_ACCESS
+        }
+        x[nx] = v
+        nx += 1
+    }
+
+    address := if address_in != 0 then address_in else eval_symbol(e, decl)
+    if address == 0 {
+        return EVAL_C_MISSING
+    }
+    t := eval_ty(c, ret)
+    r := eval_c_invoke(address, x[0..].ptr, d[0..].ptr, t.float, variadic)
+    out.* = if ret == .void then 0 else if t.float then eval_canon(r, EvalTy.{ .bits = t.bits }) else eval_canon(r, t)
+    return 0
+}
+
 @noinline fn eval_call_c(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, a: u32, b: u32, out: *u64) -> u32 {
     c := e.c
     k := eval_c_name(c, a)
     list := f.code.extra + f.first_extra + b
     n := list[0]
-    if k == EVAL_NONE or n != eval_c_arity[k] {
+    if k == EVAL_NONE {
+        return eval_call_real(e, f, vals, c.decls.types[a], a, 0, list, out)
+    }
+    if n != eval_c_arity[k] {
         return EVAL_UNSUPPORTED
     }
     x: [3]u64 = .[0, 0, 0]
@@ -740,21 +883,21 @@ fn eval_c_name(c: *Checker, decl: u32) -> u32 {
             }
         }
         4, 5 => {
-            if x[2] != 0 and (!eval_writable(e, x[0], x[2]) or !eval_valid(e, x[1], x[2])) {
+            if x[2] != 0 and (!eval_writable(e, x[0], x[2]) and !eval_foreign(e, x[0], x[2]) or !eval_valid(e, x[1], x[2]) and !eval_foreign(e, x[1], x[2])) {
                 return EVAL_ACCESS
             }
             eval_move(x[0], x[1], x[2])
             v = x[0]
         }
         6 => {
-            if x[2] != 0 and !eval_writable(e, x[0], x[2]) {
+            if x[2] != 0 and !eval_writable(e, x[0], x[2]) and !eval_foreign(e, x[0], x[2]) {
                 return EVAL_ACCESS
             }
             bitcast([*]u8, x[0])[0:x[2]] = u8(x[1] & 255)
             v = x[0]
         }
         7 => {
-            if x[2] != 0 and (!eval_valid(e, x[0], x[2]) or !eval_valid(e, x[1], x[2])) {
+            if x[2] != 0 and (!eval_valid(e, x[0], x[2]) and !eval_foreign(e, x[0], x[2]) or !eval_valid(e, x[1], x[2]) and !eval_foreign(e, x[1], x[2])) {
                 return EVAL_ACCESS
             }
             p := bitcast([*]u8, x[0])
@@ -769,22 +912,42 @@ fn eval_c_name(c: *Checker, decl: u32) -> u32 {
             v = eval_canon(bitcast(u64, r), eval_ty(c, type))
         }
         _ => {
-            limit := eval_extent(e, x[0])
-            p := bitcast([*]u8, x[0])
-            v = EVAL_NONE
-            for j in 0..limit {
-                if p[j] == 0 {
-                    v = j
-                    break
+            if eval_foreign(e, x[0], 1) {
+                v = strlen(bitcast(?[*]u8, x[0]))
+            } else {
+                limit := eval_extent(e, x[0])
+                p := bitcast([*]u8, x[0])
+                v = EVAL_NONE
+                for j in 0..limit {
+                    if p[j] == 0 {
+                        v = j
+                        break
+                    }
                 }
-            }
-            if v == EVAL_NONE {
-                return EVAL_ACCESS
+                if v == EVAL_NONE {
+                    return EVAL_ACCESS
+                }
             }
         }
     }
     out.* = v
     return 0
+}
+
+@noinline fn eval_call_value(e: *Evaluator, f: *EvalFunc, vals: [*]u64, a: u32, b: u32, out: *u64) -> u32 {
+    address := eval_operand(f, vals, a)
+    if address == 0 {
+        return TRAP_NIL
+    }
+    return eval_call_real(e, f, vals, eval_operand_type(f, a), 0, address, f.code.extra + f.first_extra + b, out)
+}
+
+@noinline fn eval_callback(e: *Evaluator, decl: u32, out: *u64) -> u32 {
+    if e.c.decls.bodies[decl] != NO_BODY {
+        return EVAL_UNSUPPORTED
+    }
+    out.* = eval_symbol(e, decl)
+    return if out.* != 0 then 0 else EVAL_C_MISSING
 }
 
 fn eval_release(e: *Evaluator) {
@@ -794,6 +957,9 @@ fn eval_release(e: *Evaluator) {
     }
     if e.globals_mask != 0 {
         free(bitcast(?[*]u8, e.globals))
+    }
+    if e.symbols_mask != 0 {
+        free(bitcast(?[*]u8, e.symbols))
     }
 }
 
@@ -1556,7 +1722,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
         type := code.types[g]
         a := code.as[g]
         b := code.bs[g]
-        if kind in .{.c_global, .callback} {
+        if kind == .c_global {
             return eval_fail(e, f, i, EVAL_UNSUPPORTED)
         }
         if eval_wide_step(c, f, kind, type, a, b) {
@@ -1845,6 +2011,12 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             }
             .call_c => {
                 fail = eval_call_c(e, f, vals, type, a, b, &v)
+            }
+            .call_value => {
+                fail = eval_call_value(e, f, vals, a, b, &v)
+            }
+            .callback => {
+                fail = eval_callback(e, b, &v)
             }
             .drop, .prefetch, .block, .loop, .nop => {}
             .ret => {

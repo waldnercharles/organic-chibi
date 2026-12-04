@@ -187,9 +187,9 @@ fn c_source_element_of(c: *Checker, type_in: TypeId) -> TypeId {
 }
 
 export fn c_source_unsupported(c: *Checker) -> ?[*]u8 {
-    for d in u32(1)..c.decls.count {
-        type := c.decls.types[d]
-        if c.decls.kinds[d] == DECL_FN and c.decls.bodies[d] == NO_BODY and c.decls.phases[d] == PHASE_CHECKED and c.types.arg1[type] & FN_VARIADIC and c.lists[c.types.arg0[type]] == 0 {
+    t := &c.types
+    for type in u32(NFIXED_TYPES)..t.count {
+        if t.kinds[type] == TYPE_FN and t.arg1[type] & FN_VARIADIC and c.lists[t.arg0[type]] == 0 {
             return "C11 can't declare an `extern fn` that takes only `..`"
         }
     }

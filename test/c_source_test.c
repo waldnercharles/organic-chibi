@@ -1162,6 +1162,11 @@ static const char INTEROP[] =
     "    return s\n"
     "}\n"
     "\n"
+    "fn value_pairs(x: int) -> f64 {\n"
+    "    f: extern fn(n: int, ..) -> f64 = chibi_cs_va\n"
+    "    return f(5, x, 0.5, K, f32(x), x * 4, 1.25, int(-9), 2.0, x + 6, 0.75)\n"
+    "}\n"
+    "\n"
     "export fn main(argc: i32, argv: [*][*]u8) -> i32 {\n"
     "    n := 0\n"
     "    for i in 0..int(argc) {\n"
@@ -1929,7 +1934,8 @@ formats(const Build *b, int64_t x)
     for (int i = 0; i < 5; i++) {
         s = s * 2.0 + (double)k[i] + d[i];
     }
-    return gives_f64("pairs", x, ((D1 *)symbol(b, "i0_pairs"))(CONTEXT, x), s);
+    return gives_f64("pairs", x, ((D1 *)symbol(b, "i0_pairs"))(CONTEXT, x), s) &&
+           gives_f64("value_pairs", x, ((D1 *)symbol(b, "i0_value_pairs"))(CONTEXT, x), s);
 }
 
 static bool

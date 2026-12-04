@@ -15701,8 +15701,7 @@ static const Case COMPILE_TIME[] = {
       "    return abs(-3)\n"
       "}\n"
       "const A := call_c()\n",
-      "a:3:5: compile-time code doesn't support this yet, needed for `A` at a:5:7\n"
-      "extern fn abs(x: i32) -> i32\nfn call_c() -> i32\nconst A = ?\n" },
+      "extern fn abs(x: i32) -> i32\nfn call_c() -> i32\nconst A: i32 = 3\n" },
     { "counter: int = 3\n"
       "hits: [3]int\n"
       "names: [2]string = .[\"ab\", \"cde\"]\n"
@@ -16421,16 +16420,6 @@ static const Case MEMORY[] = {
       "extern fn free(p: ?[*]u8) -> void\n"
       "fn twice() -> int\n"
       "const T = ?\n" },
-    { "extern fn puts(s: [*]u8) -> i32\n"
-      "fn shout() -> int {\n"
-      "    _ = puts(\"x\")\n"
-      "    return 1\n"
-      "}\n"
-      "const S := shout()\n",
-      "a:3:7: compile-time code doesn't support this yet, needed for `S` at a:6:7\n"
-      "extern fn puts(s: [*]u8) -> i32\n"
-      "fn shout() -> int\n"
-      "const S = ?\n" },
     { "extern fn malloc(n: u64) -> ?[*]u8\n"
       "fn leak() -> [*]u8 {\n"
       "    return malloc(4)!!\n"
@@ -16454,6 +16443,139 @@ static const Case MEMORY[] = {
       "const K: Holder = .{ data+16 }\n"
       "const H = ?\n" },
 };
+
+static const Case C_CALLS[] = {
+    { "extern fn abs(x: i32) -> i32\n"
+      "extern fn sqrt(x: f64) -> f64\n"
+      "extern fn sqrtf(x: f32) -> f32\n"
+      "extern fn ldexp(x: f64, e: i32) -> f64\n"
+      "fn via() -> i32 {\n"
+      "    f: extern fn(i32) -> i32 = abs\n"
+      "    return f(-7)\n"
+      "}\n"
+      "const A := abs(-3)\n"
+      "const V := via()\n"
+      "const R := sqrt(2.25)\n"
+      "const Q := sqrtf(6.25)\n"
+      "const L := ldexp(1.5, 3)\n",
+      "extern fn abs(x: i32) -> i32\n"
+      "extern fn sqrt(x: f64) -> f64\n"
+      "extern fn sqrtf(x: f32) -> f32\n"
+      "extern fn ldexp(x: f64, e: i32) -> f64\n"
+      "fn via() -> i32\n"
+      "const A: i32 = 3\n"
+      "const V: i32 = 7\n"
+      "const R: f64 = 1.5\n"
+      "const Q: f32 = 2.5\n"
+      "const L: f64 = 12\n" },
+    { "extern fn strchr(s: ?[*]u8, c: i32) -> ?[*]u8\n"
+      "extern fn getenv(name: ?[*]u8) -> ?[*]u8\n"
+      "extern fn strlen(s: ?[*]u8) -> u64\n"
+      "extern fn malloc(n: u64) -> ?[*]u8\n"
+      "extern fn memcpy(d: ?[*]u8, s: ?[*]u8, n: u64) -> ?[*]u8\n"
+      "fn found() -> int {\n"
+      "    s: [6]u8 = .['h', 'e', 'l', 'l', 'o', 0]\n"
+      "    p := strchr(s[0..].ptr, 'l')!!\n"
+      "    return int(bitcast(u64, p) - bitcast(u64, s[0..].ptr))\n"
+      "}\n"
+      "fn word() -> string {\n"
+      "    p := getenv(\"CHIBI_TEST_WORD\")\n"
+      "    n := strlen(p)\n"
+      "    q := malloc(n)!!\n"
+      "    _ = memcpy(q, p, n)\n"
+      "    return string(q[0:n])\n"
+      "}\n"
+      "const S := found()\n"
+      "const W := word()\n",
+      "extern fn strchr(s: ?[*]u8, c: i32) -> ?[*]u8\n"
+      "extern fn getenv(name: ?[*]u8) -> ?[*]u8\n"
+      "extern fn strlen(s: ?[*]u8) -> u64\n"
+      "extern fn malloc(n: u64) -> ?[*]u8\n"
+      "extern fn memcpy(d: ?[*]u8, s: ?[*]u8, n: u64) -> ?[*]u8\n"
+      "fn found() -> int\n"
+      "fn word() -> string\n"
+      "const S: int = 2\n"
+      "const W = \"chibi\"\n" },
+    { "extern fn chibi_no_such_function(x: i32) -> i32\n"
+      "struct P { x: i32, y: i32 }\n"
+      "extern fn takes(p: P) -> i32\n"
+      "extern fn many(a: int, b: int, c: int, d: int, e: int, f: int, g: int) -> int\n"
+      "extern fn malloc(n: u64) -> ?[*]u8\n"
+      "extern fn free(p: ?[*]u8)\n"
+      "extern fn strchr(s: ?[*]u8, c: i32) -> ?[*]u8\n"
+      "extern fn qsort(base: ?[*]u8, n: u64, size: u64, compare: ?extern fn(*u8, *u8) -> i32)\n"
+      "fn dead() -> int {\n"
+      "    p := malloc(4)\n"
+      "    free(p)\n"
+      "    _ = strchr(p, 0)\n"
+      "    return 1\n"
+      "}\n"
+      "fn same(a: *u8, b: *u8) -> i32 {\n"
+      "    return 0\n"
+      "}\n"
+      "fn sorts() -> int {\n"
+      "    b: [4]u8 = .[3, 1, 2, 0]\n"
+      "    qsort(b[0..].ptr, 4, 1, same)\n"
+      "    return 1\n"
+      "}\n"
+      "const M := chibi_no_such_function(1)\n"
+      "const T := takes(P.{ .x = 1, .y = 2 })\n"
+      "const N := many(1, 2, 3, 4, 5, 6, 7)\n"
+      "const D := dead()\n"
+      "const Q := sorts()\n",
+      "a:12:7: compile-time code can't read or write this memory, while computing `D` at a:26:7\n"
+      "a:20:5: compile-time code doesn't support this yet, needed for `Q` at a:27:7\n"
+      "a:23:7: compile-time code can't find this C function in the compiler or in libm, needed for `M` at a:23:7\n"
+      "a:24:7: compile-time code passes C at most 6 integers or pointers and 8 floats, and no struct by value, needed for `T` at a:24:7\n"
+      "a:25:7: compile-time code passes C at most 6 integers or pointers and 8 floats, and no struct by value, needed for `N` at a:25:7\n"
+      "extern fn chibi_no_such_function(x: i32) -> i32\n"
+      "struct P { x: i32, y: i32 }\n"
+      "extern fn takes(p: P) -> i32\n"
+      "extern fn many(a: int, b: int, c: int, d: int, e: int, f: int, g: int) -> int\n"
+      "extern fn malloc(n: u64) -> ?[*]u8\n"
+      "extern fn free(p: ?[*]u8) -> void\n"
+      "extern fn strchr(s: ?[*]u8, c: i32) -> ?[*]u8\n"
+      "extern fn qsort(base: ?[*]u8, n: u64, size: u64, compare: ?extern fn(*u8, *u8) -> i32) -> void\n"
+      "fn dead() -> int\n"
+      "fn same(a: *u8, b: *u8) -> i32\n"
+      "fn sorts() -> int\n"
+      "const M = ?\n"
+      "const T = ?\n"
+      "const N = ?\n"
+      "const D = ?\n"
+      "const Q = ?\n" },
+    { "extern fn snprintf(buf: ?[*]u8, n: u64, format: ?[*]u8, ..) -> i32\n"
+      "fn formatted() -> int {\n"
+      "    buf: [32]u8 = undefined\n"
+      "    n := snprintf(buf[0..].ptr, 32, \"%d-%.2f\", 42, 2.5)\n"
+      "    return int(n) * 100 + int(buf[3])\n"
+      "}\n"
+      "fn through() -> i32 {\n"
+      "    f: extern fn(?[*]u8, u64, ?[*]u8, ..) -> i32 = snprintf\n"
+      "    buf: [8]u8 = undefined\n"
+      "    return f(buf[0..].ptr, 8, \"%d\", 12345)\n"
+      "}\n"
+      "const F := formatted()\n"
+      "const G := through()\n",
+#if defined(__APPLE__) && defined(__aarch64__)
+      "a:4:10: compile-time code can't pass C's `..` arguments on macOS arm64 yet, needed for `F` at a:12:7\n"
+      "a:10:12: compile-time code can't pass C's `..` arguments on macOS arm64 yet, needed for `G` at a:13:7\n"
+      "extern fn snprintf(buf: ?[*]u8, n: u64, format: ?[*]u8, ..) -> i32\n"
+      "fn formatted() -> int\n"
+      "fn through() -> i32\n"
+      "const F = ?\n"
+      "const G = ?\n" },
+#else
+      "extern fn snprintf(buf: ?[*]u8, n: u64, format: ?[*]u8, ..) -> i32\n"
+      "fn formatted() -> int\n"
+      "fn through() -> i32\n"
+      "const F: int = 750\n"
+      "const G: i32 = 5\n" },
+#endif
+};
+
+static const char C_CALL_CROSS[] = "extern fn abs(x: i32) -> i32\n"
+                                   "const A := abs(-3)\n";
 
 TEST_CASE(compile_time)
 {
@@ -16521,6 +16643,15 @@ TEST_CASE(compile_time)
     for (size_t i = 0; i < sizeof MEMORY / sizeof MEMORY[0]; i++) {
         REQUIRE(checks_to(&MEMORY[i].src, 1, 1, MEMORY[i].want));
     }
+
+    setenv("CHIBI_TEST_WORD", "chibi", 1);
+    for (size_t i = 0; i < sizeof C_CALLS / sizeof C_CALLS[0]; i++) {
+        REQUIRE(checks_to(&C_CALLS[i].src, 1, 1, C_CALLS[i].want));
+    }
+    REQUIRE(dumps_for_target(C_CALL_CROSS, false, NAME_WINDOWS, TARGET_ARCH_HOST,
+                             "a:2:7: compile-time code calls C only when building for the machine it runs on, needed for `A` at a:2:7\n"
+                             "extern fn abs(x: i32) -> i32\n"
+                             "const A = ?\n"));
 
     static const char entry_for[] = "total := 1\n"
                                     "$for x in 0..2 {\n"

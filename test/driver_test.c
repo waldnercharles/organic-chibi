@@ -213,6 +213,12 @@ static const char RUN_MAIN[] =
     "}\n"
     "return i32(count)\n";
 
+static const char RUN_MATH[] = "extern fn sqrt(x: f64) -> f64\n"
+                               "const ROOT := sqrt(6.25)\n"
+                               "export fn main(argc: i32, argv: [*]cstring) -> i32 {\n"
+                               "    return i32(sqrt(f64(argc) * 16.0)) + i32(ROOT * 10.0)\n"
+                               "}\n";
+
 static const char RUN_TRAP[] =
     "import \"std/os\"\n"
     "extern fn puts(s: cstring) -> i32\n"
@@ -588,11 +594,13 @@ TEST_CASE(runs_programs)
     char dir[] = "/tmp/chibi-d-XXXXXX";
     REQUIRE(mkdtemp(dir));
 
-    char main_path[64], trap[64], library[64], want[192];
+    char main_path[64], trap[64], library[64], math[64], want[192];
     snprintf(main_path, sizeof main_path, "%s/main.chibi", dir);
     snprintf(trap, sizeof trap, "%s/trap.chibi", dir);
     snprintf(library, sizeof library, "%s/library.chibi", dir);
-    bool ok = write_file(dir, "main.chibi", RUN_MAIN) && write_file(dir, "trap.chibi", RUN_TRAP) && write_file(dir, "library.chibi", FIB);
+    snprintf(math, sizeof math, "%s/math.chibi", dir);
+    bool ok = write_file(dir, "main.chibi", RUN_MAIN) && write_file(dir, "trap.chibi", RUN_TRAP) && write_file(dir, "library.chibi", FIB) &&
+              write_file(dir, "math.chibi", RUN_MATH);
 
     ok = ok && finishes_as((char *[]){ "chibi", "run", main_path, NULL }, true, "hi\nhi\n", 1, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", main_path, "a", "b", NULL }, true, "hi\nhi\na\nhi\nb\nhi\n", 3, 0);
@@ -600,8 +608,9 @@ TEST_CASE(runs_programs)
     ok = ok && finishes_as((char *[]){ "chibi", "run", trap, "x", NULL }, true, "before\ntrap: division by zero\n", 0, SIGABRT);
     snprintf(want, sizeof want, "chibi: the program has no code at the top level of %s and no `export fn main`\n", library);
     ok = ok && finishes_as((char *[]){ "chibi", "run", library, NULL }, true, want, 1, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", math, NULL }, true, "", 29, 0);
 
-    static const char *const files[] = { "main.chibi", "trap.chibi", "library.chibi" };
+    static const char *const files[] = { "main.chibi", "trap.chibi", "library.chibi", "math.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;

@@ -119,7 +119,6 @@ struct Emit {
     called: bool,
     context_saved: bool,
     wide_record: bool,
-    process: ?*u8,
     open: [*]Open,
     nopen: u32,
     open_cap: u32,
@@ -979,20 +978,12 @@ fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
 }
 
 @noinline fn bind_c(e: *Emit, n: *Native, decl: u32) -> bool {
-    name := names_get(e.c.names, e.c.decls.names[decl])
     global := e.c.decls.kinds[decl] == DECL_VAR
-    symbol: [256]u8 = undefined
-    if u64(name.len) >= sizeof([256]u8) {
+    if u64(names_get(e.c.names, e.c.decls.names[decl]).len) >= sizeof([256]u8) {
         e.as.error = if global then "the name of an `extern` global is longer than 255 bytes" else "the name of an `extern fn` is longer than 255 bytes"
         return false
     }
-    symbol[0:name.len] = name.text[0:name.len]
-    symbol[name.len] = 0
-
-    if !e.process {
-        e.process = dlopen(nil, 1)
-    }
-    address := dlsym(e.process, symbol[0..].ptr)
+    address := c_symbol(e.c, decl)
     if !address {
         e.as.error = if global then "an `extern` global names a C variable that isn't loaded" else "an `extern fn` names a C function that is not loaded"
         return false
@@ -1819,9 +1810,6 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     free(bitcast(?[*]u8, e.branches))
     free(bitcast(?[*]u8, e.arm_at))
     free(bitcast(?[*]u8, e.ranges))
-    if e.process {
-        _ = dlclose(e.process)
-    }
     n.exports = adapters
     n.nexports = ir.nexports
     n.error = e.as.error

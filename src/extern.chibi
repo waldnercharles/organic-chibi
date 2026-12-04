@@ -43,8 +43,7 @@ extern fn read(__fd: i32, __buf: ?[*]u8, __nbytes: u64) -> int
 extern fn getcwd(__buf: ?[*]u8, __size: u64) -> ?*u8
 extern fn sysconf(__name: i32) -> int
 extern fn getpid() -> i32
-extern fn dlopen(__file: ?*u8, __mode: i32) -> ?*u8
-extern fn dlclose(__handle: ?*u8) -> i32
+extern fn dlopen(__file: ?[*]u8, __mode: i32) -> ?*u8
 extern fn dlsym(__handle: ?*u8, __name: ?[*]u8) -> ?*u8
 extern fn open(__file: ?[*]u8, __oflag: i32, ..) -> i32
 extern fn signal(__sig: i32, __handler: ?extern fn(i32)) -> ?extern fn(i32)
@@ -53,6 +52,31 @@ extern fn fflush(stream: ?*u8) -> i32
 extern fn abort()
 extern fn ldexp(p0: f64, p1: i32) -> f64
 extern fn __clear_cache(begin: ?[*]u8, end: ?[*]u8)
+
+c_process: ?*u8 = nil
+c_math: ?*u8 = nil
+
+fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
+    name := names_get(c.names, c.decls.names[decl])
+    symbol: [256]u8 = undefined
+    if u64(name.len) >= sizeof([256]u8) {
+        return nil
+    }
+    symbol[0:name.len] = name.text[0:name.len]
+    symbol[name.len] = 0
+
+    if !c_process {
+        c_process = dlopen(nil, 1)
+    }
+    address := dlsym(c_process, symbol[0..].ptr)
+    if address or target_os != .linux {
+        return address
+    }
+    if !c_math {
+        c_math = dlopen("libm.so.6", 1)
+    }
+    return if c_math then dlsym(c_math, symbol[0..].ptr) else nil
+}
 
 $if target_os == .macos {
     extern fn pthread_jit_write_protect_np(enabled: i32)

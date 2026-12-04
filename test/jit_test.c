@@ -3850,6 +3850,17 @@ static const char VARIADIC_CALLS[] =
     "\n"
     "fn vnamed(x: int) -> int {\n"
     "    return chibi_c_probe(1, 2, 3, 4, 5, 6, 7, 8, i32(x) - 5, 7, i8(x) - 3, x * 1000)\n"
+    "}\n"
+    "\n"
+    "fn pairs_value(x: int) -> f64 {\n"
+    "    f: extern fn(n: int, ..) -> f64 = chibi_c_va\n"
+    "    return f(10, x, 0.5, x + 1, f32(x), x * 4, 1.25, x - 5, 2.0, x + 6, 0.75, x * 7, f64(x), x + 8, "
+    "3.5, x * 9, 4.5, x - 10, 0.25, x + 11, 8.0)\n"
+    "}\n"
+    "\n"
+    "fn vprobe_value(x: int) -> int {\n"
+    "    f: extern fn(a: int, ..) -> int = chibi_c_vprobe\n"
+    "    return f(x, x + 1, i8(x) - 3, f32(x) + 0.5, 2.5, u16(x) + 60000, 7)\n"
     "}\n";
 
 typedef int32_t TF(void *, char *, const char *, int64_t);
@@ -3899,9 +3910,9 @@ named_then_variadic(Program *p, int64_t x)
 }
 
 static bool
-vprobe_agrees(Program *p, int64_t x, Convention convention)
+vprobe_agrees(Program *p, const char *name, int64_t x, Convention convention)
 {
-    bool ok = ((I1 *)fn(p, "vprobe"))(CONTEXT, x) == x;
+    bool ok = ((I1 *)fn(p, name))(CONTEXT, x) == x;
     if (convention == CONVENTION_APPLE) {
         return ok && (int64_t)chibi_c_words[7] == x + 1 && (int32_t)chibi_c_words[8] == x - 3 &&
                word_double(chibi_c_words[9]) == (double)((float)x + 0.5f) && word_double(chibi_c_words[10]) == 2.5 &&
@@ -3929,8 +3940,10 @@ TEST_CASE(variadic_calls)
             s = s * 2.0 + (double)k[i] + d[i];
         }
         REQUIRE(((DI *)fn(&p, "pairs"))(CONTEXT, x) == s);
+        REQUIRE(((DI *)fn(&p, "pairs_value"))(CONTEXT, x) == s);
 
-        REQUIRE(vprobe_agrees(&p, x, CONVENTION_HOST));
+        REQUIRE(vprobe_agrees(&p, "vprobe", x, CONVENTION_HOST));
+        REQUIRE(vprobe_agrees(&p, "vprobe_value", x, CONVENTION_HOST));
 
         int64_t point = ((3 * x + 2) * 10 + 2 * x) * 10 + x + 5;
         REQUIRE(((I1 *)fn(&p, "vpoint"))(CONTEXT, x) == point * 10 + x - 9);
@@ -3942,7 +3955,8 @@ TEST_CASE(variadic_calls)
     REQUIRE(check_text(&p, VARIADIC_CALLS, false, false));
     REQUIRE(jit_compile(&p.n, &p.c, CONVENTION_APPLE, 0));
     for (int64_t x = 0; x < 20; x++) {
-        REQUIRE(vprobe_agrees(&p, x, CONVENTION_APPLE));
+        REQUIRE(vprobe_agrees(&p, "vprobe", x, CONVENTION_APPLE));
+        REQUIRE(vprobe_agrees(&p, "vprobe_value", x, CONVENTION_APPLE));
         REQUIRE(named_then_variadic(&p, x));
     }
     release_program(&p);
