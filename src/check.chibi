@@ -391,6 +391,7 @@ struct Body {
     stack_args: u32,
     most_words: u32,
     passes_memory: bool,
+    indirect: bool,
     fixed_ops: u32,
     facts: u32,
     tests: u32,
@@ -5502,9 +5503,8 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
     return if check_is_flag_optional(c, type) then flagged_constant(c, v) else v
 }
 
-@noinline fn call_general(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: u32, nargs: u32) -> Operand {
+@noinline fn call_general(c: *Checker, file: u32, node: u32, token: u32, fn_: TypeId, callee: u32, first_arg: u32, nargs: u32, kind: IrKind) -> Operand {
     d := &c.decls
-    fn_ := d.types[decl]
     ret := return_type(c, fn_)
     to_c := c.types.arg1[fn_] & FN_C_CALL != 0
     if !is_passed(c, ret) and c.types.kinds[ret] != TYPE_ERROR_UNION {
@@ -5536,7 +5536,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
             report_unpassed(c, file, token, type)
             return poison
         }
-        v := if i < nargs then check_convert(c, file, c.stack_tokens[first_arg + i], c.stack[first_arg + i], type) else default_arg(c, type, c.members[d.members[decl] + i].value)
+        v := if i < nargs then check_convert(c, file, c.stack_tokens[first_arg + i], c.stack[first_arg + i], type) else default_arg(c, type, c.members[d.members[callee] + i].value)
         ok = v.type != .none and ok
         if !ok {
             continue
@@ -5608,8 +5608,9 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
     if c.nunread != c.unread_done {
         reserve_copies(c, first_arg - 2)
     }
-    i := check_emit(c, if to_c then IrKind.call_c else IrKind.call, ret, decl, relative)
+    i := check_emit(c, kind, ret, callee, relative)
     c.body.calls += 1
+    c.body.indirect = c.body.indirect or kind == .call_value
     drop_unread(c, first_arg - 2)
     if is_pair_type(c, ret) {
         return make_pair(c, ret, i, check_emit(c, .second, second_type(c, ret), 0, 0))
@@ -5673,7 +5674,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
         }
     }
     if d.flags[decl].general_call {
-        return call_general(c, file, node, token, decl, first_arg, nargs)
+        return call_general(c, file, node, token, fn_, decl, first_arg, nargs, if to_c then IrKind.call_c else IrKind.call)
     }
 
     code := c.body.code
@@ -5710,6 +5711,21 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
         .type = ret,
         .ref = REF_VALUE | i,
     }
+}
+
+@noinline fn call_value(c: *Checker, file: u32, node: u32, token: u32, callee: Operand, first_arg: u32, nargs: u32) -> Operand {
+    fn_ := if is_place(callee) then place_type(c, callee) else callee.type
+    n := c.lists[c.types.arg0[fn_]]
+    variadic := c.types.arg1[fn_] & FN_VARIADIC != 0
+    if nargs < n or nargs > n and !variadic {
+        report(c, file, token, if variadic then DiagnosticKind.arg_count_variadic else DiagnosticKind.arg_count, n, nargs)
+        return poison
+    }
+    f := check_convert(c, file, token, callee, fn_)
+    if f.type == .none {
+        return poison
+    }
+    return call_general(c, file, node, token, fn_, operand_ir(c, f), first_arg, nargs, .call_value)
 }
 
 fn int_argument(c: *Checker, file: u32, name: NameId, m: u32) -> bool {
@@ -6247,6 +6263,8 @@ fn check_call(c: *Checker, file: u32, node: u32) {
         } else {
             report(c, file, callee_token, .arg_count, 1, nargs)
         }
+    } else if is_place(callee) and is_c_fn(c, place_type(c, callee)) or is_value_type(callee.type) and is_c_fn(c, callee.type) {
+        r = call_value(c, file, node, callee_token, callee, m + 1, nargs)
     } else if callee.type != .none {
         r = call_builtin(c, file, node, callee, m + 1, nargs)
     }
@@ -9512,9 +9530,12 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
                     a = moved(d, shift, a)
                     b = copy_list(c, d, shift, b, 3, 0, 3)
                 }
-                .call, .call_c => {
+                .call, .call_c, .call_value => {
                     {
                         n := code.extra[c.body.first_extra + b]
+                        if kind == .call_value {
+                            a = moved(d, shift, a)
+                        }
                         b = copy_list(c, d, shift, b, n + 1 + u32(is_aggregate(c, type)), 1, n + 1)
                         break sw229
                     }
@@ -12910,6 +12931,7 @@ fn flush_deferred(c: *Checker) {
         .stack_args = b.stack_args,
         .most_words = b.most_words,
         .passes_memory = b.passes_memory,
+        .indirect = b.indirect,
         .fixed_ops = b.fixed_ops,
     }
 
@@ -16227,7 +16249,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
         assert(u64(depth) < sizeof([1024]u8))
         write_spaces(out, u64(4 * depth))
 
-        value := kind < .call or kind <= .call_c and type != .void and !is_aggregate(c, type) or kind == .end and type != .none or kind == .quote and a in .{QUOTE_CLOSE, QUOTE_PARSE}
+        value := kind < .call or kind <= .call_value and type != .void and !is_aggregate(c, type) or kind == .end and type != .none or kind == .quote and a in .{QUOTE_CLOSE, QUOTE_PARSE}
         if value {
             write(out, "%")
             write_u64(out, i)
@@ -16295,12 +16317,16 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                 write_byte(out, ' ')
                 print_operand(out, c, fn_, a)
             }
-            .call, .call_c => {
+            .call, .call_c, .call_value => {
                 {
                     write_byte(out, ' ')
                     print_type(out, c, type)
                     write_byte(out, ' ')
-                    print_name(out, c, c.decls.names[a])
+                    if kind == .call_value {
+                        print_operand(out, c, fn_, a)
+                    } else {
+                        print_name(out, c, c.decls.names[a])
+                    }
                     args := code.extra + fn_.first_extra + b
                     write_byte(out, '(')
                     {

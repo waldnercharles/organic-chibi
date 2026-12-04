@@ -1372,7 +1372,7 @@ fn consumed_next(e: *Emit, v: u32) -> bool {
         return false
     }
     kind := e.ir.kinds[e.fn.first + v + 1]
-    return kind in .{.store, .ret, .call, .call_c}
+    return kind in .{.store, .ret, .call, .call_c, .call_value}
 }
 
 fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
@@ -2274,8 +2274,7 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
     return at
 }
 
-fn plan_of(e: *Emit, decl: u32) -> [*]u32 {
-    fn_ := e.c.decls.types[decl]
+fn plan_of(e: *Emit, fn_: TypeId) -> [*]u32 {
     at := e.plan_at[fn_]
     if at == NO_VALUE {
         at = build_plan(e, fn_)
@@ -2295,8 +2294,8 @@ fn plan_of(e: *Emit, decl: u32) -> [*]u32 {
     return used[2]
 }
 
-fn stack_args(e: *Emit, decl: u32, args: [*]u32) -> u32 {
-    plan := plan_of(e, decl)
+fn stack_args(e: *Emit, fn_: TypeId, args: [*]u32) -> u32 {
+    plan := plan_of(e, fn_)
     if plan[PLAN_NAMED] >= args[0] {
         return plan[PLAN_STACK]
     }
@@ -2413,18 +2412,20 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
     mov_rr(&e.as, 1, half_result(e, i, 1, second_info(e, type)), RDX)
 }
 
-@inline fn select_call(e: *Emit, i: u32, type: TypeId, decl: u32, b: u32, n: *Native, ints: u32) {
+@inline fn select_call(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32, n: *Native) {
+    ints: u32 = if kind == .call then FIRST_INT_ARG else 0
+    fn_ := callee_type(e, i)
     args := e.ir.extra + e.fn.first_extra + b
-    plan := plan_of(e, decl)
+    plan := plan_of(e, fn_)
     if type != .void and !passable(e, type) {
         refuse(e, select_unsupported(e, type))
         return
     }
-    if ints == 0 and n.entries[decl] == 0 and !bind_c(e, n, decl) {
+    if kind == .call_c and n.entries[a] == 0 and !bind_c(e, n, a) {
         return
     }
     if plan[PLAN_REFUSED] != 0 {
-        refuse(e, select_unsupported(e, TypeId(param_types(e, decl)[plan[PLAN_REFUSED]])))
+        refuse(e, select_unsupported(e, TypeId((e.c.lists + e.c.types.arg0[fn_])[plan[PLAN_REFUSED]])))
         return
     }
 
@@ -2444,11 +2445,16 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
     if hidden != 0 {
         sp_address(&e.as, RDI, e.slot_offsets[args[args[0] + 1]])
     }
-    if ints == 0 and e.c.types.arg1[e.c.decls.types[decl]] & FN_VARIADIC {
+    if ints == 0 and e.c.types.arg1[fn_] & FN_VARIADIC {
         mov_imm(&e.as, RAX, u64(floats), 0)
     }
     e.called = true
-    call_through(&e.as, bitcast(u64, n.entries + decl))
+    if kind == .call_value {
+        call_reg(&e.as, u32(fetch(e, a, SCRATCH)))
+        release(e, a)
+    } else {
+        call_through(&e.as, bitcast(u64, n.entries + a))
+    }
 
     if type == .void {
         return
@@ -2678,10 +2684,10 @@ fn outgoing_bytes(e: *Emit) -> u32 {
     most: u32 = 0
     for i in 0..fn_.count {
         at := fn_.first + i
-        if !(e.ir.kinds[at] in .call..=.call_c) {
+        if !(e.ir.kinds[at] in .call..=.call_value) {
             continue
         }
-        n := stack_args(e, e.ir.as[at], e.ir.extra + fn_.first_extra + e.ir.bs[at])
+        n := stack_args(e, callee_type(e, i), e.ir.extra + fn_.first_extra + e.ir.bs[at])
         if n > most {
             most = n
         }
@@ -3911,12 +3917,12 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
                 break sw459
             }
         }
-        .call, .call_c => {
+        .call, .call_c, .call_value => {
             if !is_wide(t) {
                 refuse(e, NO_VECTORS)
                 return
             }
-            select_call(e, i, type, a, b, n, if kind == .call then FIRST_INT_ARG else 0)
+            select_call(e, i, kind, type, a, b, n)
             return
         }
         .ret => {

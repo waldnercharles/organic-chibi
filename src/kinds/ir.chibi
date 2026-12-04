@@ -64,6 +64,7 @@ const IR_ROWS := IrRow.[
     .{ .name = "callback" },
     .{ .name = "call" },
     .{ .name = "call_c" },
+    .{ .name = "call_value" },
     .{ .name = "store" },
     .{ .name = "store_at" },
     .{ .name = "store_pair" },

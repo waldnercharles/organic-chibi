@@ -1148,7 +1148,7 @@ fn consumed_next(e: *Emit, v: u32) -> bool {
         return false
     }
     kind := e.ir.kinds[e.fn.first + v + 1]
-    return kind in .{.store, .ret, .call, .call_c}
+    return kind in .{.store, .ret, .call, .call_c, .call_value}
 }
 
 fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
@@ -1935,16 +1935,17 @@ fn inside_loop(e: *Emit) -> bool {
     }
 }
 
-@inline fn select_call(e: *Emit, i: u32, type: TypeId, decl: u32, b: u32, n: *Native, ints: u32) {
-    assert((ints == 0) == (e.c.decls.bodies[decl] == NO_BODY))
+@inline fn select_call(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32, n: *Native) {
+    ints: u32 = if kind == .call then FIRST_INT_ARG else 0
+    fn_ := callee_type(e, i)
     t := e.info[type]
     args := e.ir.extra + e.fn.first_extra + b
-    if ints == 0 and n.entries[decl] == 0 and !bind_c(e, n, decl) {
+    if kind == .call_c and n.entries[a] == 0 and !bind_c(e, n, a) {
         return
     }
     named := args[0]
     if e.place != 0 and ints == 0 {
-        named = e.c.lists[e.c.types.arg0[e.c.decls.types[decl]]]
+        named = e.c.lists[e.c.types.arg0[fn_]]
     }
     pass_args(e, args, ints, named)
     save_for_call(e, ~e.free_int & INT_POOL, false)
@@ -1958,10 +1959,15 @@ fn inside_loop(e: *Emit) -> bool {
     }
     e.called = true
 
-    entry := bitcast(u64, n.entries + decl)
-    adrp(&e.as, X16, entry)
-    put_load_store(&e.as, .{ .op = .ldrx, .rt = X16, .rn = X16, .offset = u12((entry & 4095) >> 3) })
-    put_jump(&e.as, .{ .op = .blr, .rn = X16 })
+    if kind == .call_value {
+        put_jump(&e.as, .{ .op = .blr, .rn = fetch(e, a, X16) })
+        release(e, a)
+    } else {
+        entry := bitcast(u64, n.entries + a)
+        adrp(&e.as, X16, entry)
+        put_load_store(&e.as, .{ .op = .ldrx, .rt = X16, .rn = X16, .offset = u12((entry & 4095) >> 3) })
+        put_jump(&e.as, .{ .op = .blr, .rn = X16 })
+    }
 
     if t.memory {
         receive_result(e, type, args)
@@ -3183,7 +3189,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
             move_lanes(e, V29, a)
         }
         .call => {
-            select_call(e, i, type, a, b, n, FIRST_INT_ARG)
+            select_call(e, i, kind, type, a, b, n)
         }
         .ret => {
             move_lanes(e, 0, a)

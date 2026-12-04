@@ -391,6 +391,7 @@ typedef struct
     u32 stack_args;
     u32 most_words;
     bool passes_memory;
+    bool indirect;
     u32 fixed_ops;
     u32 facts;
     u32 tests;

@@ -84,6 +84,7 @@ struct IrFunc {
     most_words: u32,
     passes_memory: bool,
     failed: bool,
+    indirect: bool,
     fixed_ops: u32,
 }
 

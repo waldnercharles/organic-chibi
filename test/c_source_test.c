@@ -1127,6 +1127,41 @@ static const char INTEROP[] =
     "    return cs_step\n"
     "}\n"
     "\n"
+    "struct Hooks { abs: extern fn(x: i64) -> i64, point: extern fn(p: P, k: int) -> P }\n"
+    "\n"
+    "fn through(f: extern fn(x: i64) -> i64, x: int) -> int {\n"
+    "    return f(f(x) - 10)\n"
+    "}\n"
+    "\n"
+    "fn value_eight(x: int) -> int {\n"
+    "    f: extern fn(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int = chibi_cs_eight\n"
+    "    return f(x + 1, x * 2, x - 3, 4, x + 5, 6, x * 7, x + 8)\n"
+    "}\n"
+    "\n"
+    "fn value_mixed(x: int) -> f64 {\n"
+    "    f: extern fn(a: i8, b: f64, c: u16, d: f32, e: i32, f: bool) -> f64 = chibi_cs_mixed\n"
+    "    return f(i8(x) - 5, f64(x) * 0.5, u16(x) + 300, f32(x) + 1.5, i32(x) * -7, x > 3)\n"
+    "}\n"
+    "\n"
+    "fn value_structs(x: int) -> int {\n"
+    "    hooks := Hooks.{ .abs = labs, .point = chibi_cs_point }\n"
+    "    p := hooks.point(P.{ x, x + 1 }, 3)\n"
+    "    w: extern fn(k: int) -> W = chibi_cs_wide\n"
+    "    v := w(x)\n"
+    "    return (p.x * 100 + p.y) * 1000000 + v.a + v.b * 10 + v.c * 100\n"
+    "}\n"
+    "\n"
+    "fn value_loop(n: int) -> int {\n"
+    "    f: extern fn(x: i64) -> i64 = labs\n"
+    "    tick: extern fn() = chibi_cs_tick\n"
+    "    s := 0\n"
+    "    for i in 0..n {\n"
+    "        s += f(i - 5) + through(f, i)\n"
+    "        tick()\n"
+    "    }\n"
+    "    return s\n"
+    "}\n"
+    "\n"
     "export fn main(argc: i32, argv: [*][*]u8) -> i32 {\n"
     "    n := 0\n"
     "    for i in 0..int(argc) {\n"
@@ -1829,6 +1864,16 @@ calls_c(const Build *b, int64_t x)
     ok &= gives("vpoint", x, ((I1 *)symbol(b, "i0_vpoint"))(CONTEXT, x), point * 10 - 7);
     ok &= gives("literal_length", x, ((I1 *)symbol(b, "i0_literal_length"))(CONTEXT, x), 500 + x);
     ok &= gives("c_strings", x, ((I1 *)symbol(b, "i0_c_strings"))(CONTEXT, x), 274096 + x);
+    ok &= gives("value_eight", x, ((I1 *)symbol(b, "i0_value_eight"))(CONTEXT, x), 70 * x + 133);
+    ok &= gives_f64("value_mixed", x, ((D1 *)symbol(b, "i0_value_mixed"))(CONTEXT, x), -26.0 * (double)x + 901 + (x > 3 ? 1000 : 0));
+    ok &= gives("value_structs", x, ((I1 *)symbol(b, "i0_value_structs"))(CONTEXT, x), (103 * x + 303) * 1000000 + 111 * x + 210);
+    int64_t through_sum = 0;
+    for (int64_t i = 0; i < x; i++) {
+        through_sum += llabs(i - 5) + llabs(i - 10);
+    }
+    int64_t ticked = chibi_cs_ticks;
+    ok &= gives("value_loop", x, ((I1 *)symbol(b, "i0_value_loop"))(CONTEXT, x), through_sum);
+    ok &= gives("chibi_cs_ticks", x, chibi_cs_ticks, ticked + x);
 
     int64_t ticks = chibi_cs_ticks;
     ok &= gives("ticks", x, ((I1 *)symbol(b, "i0_ticks"))(CONTEXT, x), x);

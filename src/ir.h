@@ -111,6 +111,7 @@ typedef struct
     u32 most_words;
     bool passes_memory;
     bool failed;
+    bool indirect;
     u32 fixed_ops;
 } IrFunc;
 

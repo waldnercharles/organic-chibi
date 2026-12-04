@@ -2999,6 +2999,42 @@ static const char CALLS_INTO_C
          "        s += int(b)\n"
          "    }\n"
          "    return s\n"
+         "}\n"
+         "\n"
+         "struct Hooks { abs: extern fn(x: i64) -> i64, point: extern fn(p: P, k: int) -> P }\n"
+         "\n"
+         "fn through(f: extern fn(x: i64) -> i64, x: int) -> int {\n"
+         "    return f(f(x) - 10)\n"
+         "}\n"
+         "\n"
+         "fn value_eight(x: int) -> int {\n"
+         "    f: extern fn(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int = chibi_c_eight\n"
+         "    return f(x + 1, x * 2, x - 3, 4, x + 5, 6, x * 7, x + 8)\n"
+         "}\n"
+         "\n"
+         "fn value_mixed(x: int) -> f64 {\n"
+         "    f: extern fn(a: i8, b: f64, c: u16, d: f32, e: i32, f: bool) -> f64 = chibi_c_mixed\n"
+         "    return f(i8(x) - 5, f64(x) * 0.5, u16(x) + 300, f32(x) + 1.5, i32(x) * -7, x > 3)\n"
+         "}\n"
+         "\n"
+         "fn value_structs(x: int) -> int {\n"
+         "    hooks := Hooks.{ .abs = labs, .point = chibi_c_point }\n"
+         "    p := hooks.point(P.{ x, x + 1 }, 3)\n"
+         "    w: extern fn(k: int) -> W = chibi_c_wide\n"
+         "    s: extern fn(w: W) -> int = chibi_c_scribble\n"
+         "    v := w(x)\n"
+         "    return (p.x * 100 + p.y) * 1000000 + (v.a + v.b * 10 + v.c * 100) + s(W.{ x, 2, 3 }) * 0\n"
+         "}\n"
+         "\n"
+         "fn value_loop(n: int) -> int {\n"
+         "    f: extern fn(x: i64) -> i64 = labs\n"
+         "    tick: extern fn() = chibi_c_tick\n"
+         "    s := 0\n"
+         "    for i in 0..n {\n"
+         "        s += f(i - 5) + through(f, i)\n"
+         "        tick()\n"
+         "    }\n"
+         "    return s\n"
          "}\n";
 
 typedef uint64_t R0(void *);
@@ -3251,6 +3287,16 @@ TEST_CASE(calls_into_c)
         REQUIRE(((I1 *)fn(&p, "fill"))(CONTEXT, x) == 8 * x);
         REQUIRE(((I1 *)fn(&p, "literal_length"))(CONTEXT, x) == 500 + x);
         REQUIRE(((I1 *)fn(&p, "c_strings"))(CONTEXT, x) == 274096 + x);
+        REQUIRE(((I1 *)fn(&p, "value_eight"))(CONTEXT, x) == 70 * x + 133);
+        REQUIRE(((DI *)fn(&p, "value_mixed"))(CONTEXT, x) == -26.0 * (double)x + 901 + (x > 3 ? 1000 : 0));
+        REQUIRE(((I1 *)fn(&p, "value_structs"))(CONTEXT, x) == (103 * x + 303) * 1000000 + 111 * x + 210);
+        int64_t through_sum = 0;
+        for (int64_t i = 0; i < x; i++) {
+            through_sum += llabs(i - 5) + llabs(i - 10);
+        }
+        int64_t ticked = chibi_c_ticks;
+        REQUIRE(((I1 *)fn(&p, "value_loop"))(CONTEXT, x) == through_sum);
+        REQUIRE(chibi_c_ticks == ticked + x);
 
         ((V1 *)fn(&p, "registers"))(CONTEXT, x);
         REQUIRE((uint32_t)chibi_c_seen[0] == (uint32_t)(int32_t)(int8_t)(x - 10));

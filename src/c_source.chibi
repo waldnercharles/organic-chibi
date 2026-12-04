@@ -95,7 +95,7 @@ const c_source_runtime_texts: [10]?[*]u8 = .[
 ]
 
 fn write_c_prelude(out: *Writer) {
-    write(out, "#include <stdint.h>\n\n#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#endif\n\n#ifndef CHIBI_FN\n#define CHIBI_FN static\n#endif\n\n#define CHIBI_STRING(x) #x\n#define CHIBI_EXPAND(x) CHIBI_STRING(x)\n#define CHIBI_SYMBOL(name) __asm__(CHIBI_EXPAND(__USER_LABEL_PREFIX__) name)\n\n#if defined(__has_attribute)\n#if __has_attribute(nonstring)\n#define CHIBI_NONSTRING __attribute__((nonstring))\n#endif\n#endif\n#ifndef CHIBI_NONSTRING\n#define CHIBI_NONSTRING\n#endif\n\ntypedef struct\n{\n    uint8_t *ptr;\n    int64_t len;\n} chibi_slice;\n\ntypedef uint8_t chibi_u8x16 __attribute__((vector_size(16)));\ntypedef int8_t chibi_i8x16 __attribute__((vector_size(16)));\ntypedef uint16_t chibi_u16x8 __attribute__((vector_size(16)));\ntypedef int16_t chibi_i16x8 __attribute__((vector_size(16)));\ntypedef uint32_t chibi_u32x4 __attribute__((vector_size(16)));\ntypedef int32_t chibi_i32x4 __attribute__((vector_size(16)));\ntypedef uint64_t chibi_u64x2 __attribute__((vector_size(16)));\ntypedef int64_t chibi_i64x2 __attribute__((vector_size(16)));\ntypedef uint8_t chibi_u8x64 __attribute__((vector_size(64)));\ntypedef int8_t chibi_i8x64 __attribute__((vector_size(64)));\ntypedef uint16_t chibi_u16x32 __attribute__((vector_size(64)));\ntypedef int16_t chibi_i16x32 __attribute__((vector_size(64)));\ntypedef uint32_t chibi_u32x16 __attribute__((vector_size(64)));\ntypedef int32_t chibi_i32x16 __attribute__((vector_size(64)));\ntypedef uint64_t chibi_u64x8 __attribute__((vector_size(64)));\ntypedef int64_t chibi_i64x8 __attribute__((vector_size(64)));\n__extension__ typedef unsigned __int128 chibi_u128;\n__extension__ typedef __int128 chibi_i128;\n\n__attribute__((noreturn, cold)) void chibi_trap(int kind);\nextern void *chibi_context;\n")
+    write(out, "#include <stdint.h>\n\n#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#endif\n\n#ifndef CHIBI_FN\n#define CHIBI_FN static\n#endif\n\n#define CHIBI_STRING(x) #x\n#define CHIBI_EXPAND(x) CHIBI_STRING(x)\n#define CHIBI_SYMBOL(name) __asm__(CHIBI_EXPAND(__USER_LABEL_PREFIX__) name)\n\n#if defined(__has_attribute)\n#if __has_attribute(nonstring)\n#define CHIBI_NONSTRING __attribute__((nonstring))\n#endif\n#endif\n#ifndef CHIBI_NONSTRING\n#define CHIBI_NONSTRING\n#endif\n#ifdef __clang__\n#define CHIBI_INDIRECT __attribute__((no_sanitize(\"function\")))\n#else\n#define CHIBI_INDIRECT\n#endif\n\ntypedef struct\n{\n    uint8_t *ptr;\n    int64_t len;\n} chibi_slice;\n\ntypedef uint8_t chibi_u8x16 __attribute__((vector_size(16)));\ntypedef int8_t chibi_i8x16 __attribute__((vector_size(16)));\ntypedef uint16_t chibi_u16x8 __attribute__((vector_size(16)));\ntypedef int16_t chibi_i16x8 __attribute__((vector_size(16)));\ntypedef uint32_t chibi_u32x4 __attribute__((vector_size(16)));\ntypedef int32_t chibi_i32x4 __attribute__((vector_size(16)));\ntypedef uint64_t chibi_u64x2 __attribute__((vector_size(16)));\ntypedef int64_t chibi_i64x2 __attribute__((vector_size(16)));\ntypedef uint8_t chibi_u8x64 __attribute__((vector_size(64)));\ntypedef int8_t chibi_i8x64 __attribute__((vector_size(64)));\ntypedef uint16_t chibi_u16x32 __attribute__((vector_size(64)));\ntypedef int16_t chibi_i16x32 __attribute__((vector_size(64)));\ntypedef uint32_t chibi_u32x16 __attribute__((vector_size(64)));\ntypedef int32_t chibi_i32x16 __attribute__((vector_size(64)));\ntypedef uint64_t chibi_u64x8 __attribute__((vector_size(64)));\ntypedef int64_t chibi_i64x8 __attribute__((vector_size(64)));\n__extension__ typedef unsigned __int128 chibi_u128;\n__extension__ typedef __int128 chibi_i128;\n\n__attribute__((noreturn, cold)) void chibi_trap(int kind);\nextern void *chibi_context;\n")
 }
 
 export fn c_source_prelude(file: *u8) {
@@ -226,7 +226,7 @@ fn produces(s: *Source, i: u32) -> bool {
     g := s.fn.first + i
     kind := s.code.kinds[g]
     type := s.code.types[g]
-    if kind in .{.call, .call_c} {
+    if kind in .call..=.call_value {
         k := s.c.types.kinds[type]
         return type != .void and k != TYPE_STRUCT and k != TYPE_ARRAY
     }
@@ -800,6 +800,9 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
     c := s.c
     flags := c.decls.flags[fn_.decl]
     write_cstring(s.out, if flags.inline_always then "CHIBI_FN __attribute__((always_inline)) " else if flags.inline_never then "CHIBI_FN __attribute__((noinline)) " else if flags.cold then "CHIBI_FN __attribute__((noinline, cold)) " else "CHIBI_FN ")
+    if fn_.indirect {
+        write(s.out, "CHIBI_INDIRECT ")
+    }
     put_result(s, return_type(c, c.decls.types[fn_.decl]))
     write_byte(s.out, ' ')
     put_name(s, fn_.decl)
@@ -823,15 +826,9 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
     write_byte(s.out, ')')
 }
 
-fn put_c_signature(s: *Source, decl: u32) {
+fn put_c_params(s: *Source, type: TypeId) {
     c := s.c
-    type := c.decls.types[decl]
     params := c.lists + c.types.arg0[type]
-
-    put_result(s, return_type(c, type))
-    write_byte(s.out, ' ')
-    put_c_name(s, decl)
-    write_byte(s.out, '(')
     for p in 0..params[0] {
         write_cstring(s.out, if p != 0 then ", " else "")
         put_declaration(s, TypeId(params[1 + p]), 's', p)
@@ -841,6 +838,16 @@ fn put_c_signature(s: *Source, decl: u32) {
     } else if params[0] == 0 {
         write(s.out, "void")
     }
+}
+
+fn put_c_signature(s: *Source, decl: u32) {
+    c := s.c
+    type := c.decls.types[decl]
+    put_result(s, return_type(c, type))
+    write_byte(s.out, ' ')
+    put_c_name(s, decl)
+    write_byte(s.out, '(')
+    put_c_params(s, type)
     write_byte(s.out, ')')
 }
 
@@ -950,8 +957,11 @@ fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
             n += consume(s, x[1])
             n += consume(s, x[2])
         }
-        .call, .call_c => {
+        .call, .call_c, .call_value => {
             x := extra(s, b)
+            if kind == .call_value {
+                n += consume(s, a)
+            }
             for k in 1..x[0] + 1 {
                 n += consume(s, x[k])
             }
@@ -1031,7 +1041,7 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
             unconsumed -= consume_operands(s, i, depth)
         }
         if unconsumed != 0 {
-            if kind in .{.call, .call_c, .store_at, .store_pair, .copy, .zero, .ret, .block, .loop, .if, .else, .end, .exit, .repeat, .switch, .case} {
+            if kind in .{.call, .call_c, .call_value, .store_at, .store_pair, .copy, .zero, .ret, .block, .loop, .if, .else, .end, .exit, .repeat, .switch, .case} {
                 unconsumed -= invalidate(s, npending, NONE)
             }
         }
@@ -1352,9 +1362,9 @@ fn put_splat(s: *Source, i: u32, type: TypeId, a: u32) {
     end_statement(s)
 }
 
-fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, decl: u32, list: [*]u32) {
+fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [*]u32) {
     c := s.c
-    fn_ := c.decls.types[decl]
+    fn_ := if kind != .call_value then c.decls.types[callee] else if callee & IR_CONST then s.code.consts[s.fn.first_const + (callee & ~u32(IR_CONST))].type else c_source_value_type(s, callee)
     params := c.lists + c.types.arg0[fn_]
     n := list[0]
     result := c.types.kinds[type]
@@ -1404,12 +1414,21 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, decl: u32, list: [*]
         write(s.out, " = ")
     }
     separator: [*]u8 = ", "
-    if kind == .call_c {
-        put_c_name(s, decl)
+    if kind == .call_value {
+        write(s.out, "((")
+        put_result(s, return_type(c, fn_))
+        write(s.out, " (*)(")
+        put_c_params(s, fn_)
+        write(s.out, "))")
+        put_operand(s, callee)
+        write(s.out, ")(")
+        separator = ""
+    } else if kind == .call_c {
+        put_c_name(s, callee)
         write_byte(s.out, '(')
         separator = ""
     } else {
-        put_name(s, decl)
+        put_name(s, callee)
         write(s.out, "(ctx")
     }
     o: u32 = 1
@@ -1687,7 +1706,7 @@ fn put_instruction(s: *Source, i: u32) {
         .callback => {
             put_line(s, "v%u = (uint8_t *)%e;", u64(i), u64(b))
         }
-        .call, .call_c => {
+        .call, .call_c, .call_value => {
             put_call(s, i, kind, type, a, extra(s, b))
         }
         .store => {

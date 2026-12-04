@@ -444,6 +444,15 @@ fn exact_width(c: *Checker, type_in: TypeId) -> u32 {
     return if c.types.kinds[type] == TYPE_INT then c.types.arg0[type] else u32(check_type_size(c, type)) * 8
 }
 
+fn callee_type(e: *Emit, i: u32) -> TypeId {
+    g := e.fn.first + i
+    a := e.ir.as[g]
+    if e.ir.kinds[g] != .call_value {
+        return e.c.decls.types[a]
+    }
+    return if a & IR_CONST then e.ir.consts[e.fn.first_const + (a & ~u32(IR_CONST))].type else e.ir.types[e.fn.first + a]
+}
+
 fn operand_info(e: *Emit, x: u32) -> Info {
     if x & IR_CONST {
         return e.info[e.ir.consts[e.fn.first_const + (x & ~u32(IR_CONST))].type]
@@ -643,7 +652,7 @@ fn result(e: *Emit, v: u32, info: Info) -> u5 {
         } else if ALIAS_ARGUMENTS != 0 and kind == .ret and e.ir.as[at] == v and e.ir.types[at] != .void {
             add_alias(e, v, if jit_is_float(info) then 32 else 0, info)
             return 0
-        } else if ALIAS_ARGUMENTS != 0 and kind in .{.call, .call_c} {
+        } else if ALIAS_ARGUMENTS != 0 and kind in .call..=.call_value {
             args := e.ir.extra + e.fn.first_extra + e.ir.bs[at]
             ints: u32 = if kind == .call then FIRST_INT_ARG else 0
             fl := jit_is_float(info)
@@ -1086,8 +1095,8 @@ fn transfer_home(e: *Emit) -> u32 {
     return e.transfer64
 }
 
-@noinline fn call_c(e: *Emit, i: u32, type: TypeId, decl: u32, b: u32, n: *Native) {
-    select_call(e, i, type, decl, b, n, 0)
+@noinline fn call_c(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32, n: *Native) {
+    select_call(e, i, kind, type, a, b, n)
 }
 
 fn start_arm(e: *Emit, i: u32) {
@@ -1423,10 +1432,10 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     check_nil(e, i, type, a)
                 }
                 .call => {
-                    select_call(e, i, type, a, b, n, FIRST_INT_ARG)
+                    select_call(e, i, .call, type, a, b, n)
                 }
-                .call_c => {
-                    call_c(e, i, type, a, b, n)
+                .call_c, .call_value => {
+                    call_c(e, i, kind, type, a, b, n)
                 }
                 .drop => {
                     release(e, a)
