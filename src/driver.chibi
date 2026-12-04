@@ -58,11 +58,11 @@ fn read_source(err: *Writer, arena: *Arena, path: [*]u8, out_len: *u64) -> ?[*]u
     }
 
     len := bitcast(u64, end)
-    if len > u64(0x7FFFFFFF) - 256 {
+    if len > u64(0x7FFFFFFF) - SOURCE_PADDING {
         return cannot_read(err, fd, path, "too large")
     }
 
-    src := bitcast([*]u8, arena_alloc(arena, len + 256, 16))
+    src := bitcast([*]u8, arena_alloc(arena, len + SOURCE_PADDING, 16))
     {
         got: u64 = 0
         while got < len {
@@ -75,7 +75,7 @@ fn read_source(err: *Writer, arena: *Arena, path: [*]u8, out_len: *u64) -> ?[*]u
     }
     _ = close(fd)
 
-    src[len:256] = 0
+    src[len:SOURCE_PADDING] = 0
     if len >= 2 and src[0] == '#' and src[1] == '!' {
         line := memchr(src, '\n', len)
         src[0:if line then u64(bitcast([*]u8, line!!) - src) else len] = ' '
@@ -247,7 +247,7 @@ fn main_of(err: *Writer, p: *Program) -> u32 {
             return d
         }
 
-        f := &p.files[c.decls.files[d]]
+        f := &c.files[c.decls.files[d]]
         pos := f.tokens.starts[f.nodes.tokens[c.decls.roots[d]]]
         write_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
         return 0

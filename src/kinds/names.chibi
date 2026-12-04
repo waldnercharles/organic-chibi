@@ -67,6 +67,7 @@ const NAME_ROWS := NameRow.[
     .{ "argc", "argc", "" },
     .{ "argv", "argv", "" },
     .{ "code", "code", "" },
+    .{ "parse", "parse", "" },
 ]
 
 fn builtin_type_count() -> int {

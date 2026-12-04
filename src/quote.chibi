@@ -488,6 +488,10 @@ fn never_narrow(c: *Checker, slot: u32) {
 @noinline fn site_value(c: *Checker, decl: u32, node: u32, last: u32) -> Operand {
     f := &c.files[c.body.file]
     token := f.nodes.tokens[node]
+    if c.codes[c.placing - 1].parsed {
+        report(c, c.body.file, token, .parse_dollar, 0, 0)
+        return poison
+    }
     k := code_entry(c, c.placing, node)
     if k == NO_SLOT {
         return if f.nodes.kinds[last + 1] == .expr_stmt then Operand.{ .type = .void } else poison
@@ -499,6 +503,11 @@ fn never_narrow(c: *Checker, slot: u32) {
 @noinline fn place_hole(c: *Checker, node: u32) -> u32 {
     f := &c.files[c.body.file]
     end := closing_node(f.nodes.kinds, node, .hole_start, .hole, .hole)
+    if c.codes[c.placing - 1].parsed {
+        report(c, c.body.file, f.nodes.tokens[node], .parse_dollar, 0, 0)
+        f.tokens.ids[f.nodes.tokens[node]] = 0
+        return end
+    }
     k := code_entry(c, c.placing, node)
     f.tokens.ids[f.nodes.tokens[node]] = if k != NO_SLOT then c.code_entries[k].value.ref else 0
     return end
@@ -509,6 +518,13 @@ fn never_narrow(c: *Checker, slot: u32) {
     kinds := f.nodes.kinds
     token := f.nodes.tokens[node]
     end := if kinds[node] == .comptime_for_start then closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for) else choice_end(kinds, node)
+    if c.codes[c.placing - 1].parsed {
+        report(c, c.body.file, token, .parse_dollar, 0, 0)
+        if in_body(c) {
+            push(c, token, OPERAND_STMT, 0)
+        }
+        return end
+    }
     k := code_entry(c, c.placing, node)
     h := if k != NO_SLOT then code_handle(c, c.code_entries[k].value) else 0
     _ = place_code(c, decl, h, token, .none, true)
@@ -536,6 +552,9 @@ fn never_narrow(c: *Checker, slot: u32) {
         for k in v.first..v.first + v.count {
             place_top(c, gen, code_handle(c, c.code_entries[k].value), parent)
         }
+    } else if v.parsed {
+        reserve_decls(c, v.nitems)
+        declare_items(c, v.file, 0, v.nitems, parent, 0)
     } else {
         copy := add_copy(c, ForCopy.{ .gen = gen, .node = NO_SLOT, .parent = parent, .code = handle })
         reserve_decls(c, v.nitems)
@@ -557,4 +576,213 @@ fn place_entry(c: *Checker, copy: u32, node: u32) {
         file := c.codes[r.code - 1].file
         report(c, file, c.files[file].nodes.tokens[node], .unused, u32(v.type), 0)
     }
+}
+
+fn token_line(f: *ParsedFile, token: u32) -> u32 {
+    line: u32 = 1
+    end := f.tokens.starts[token]
+    for k in 0..end {
+        line += u32(f.src[k] == '\n')
+    }
+    return line
+}
+
+fn parse_path(c: *Checker, file: u32, token: u32) -> [*]u8 {
+    f := &c.files[file]
+    n := int(strlen(f.path))
+    line := token_line(f, token)
+    digits: [10]u8 = undefined
+    at := 10
+    v := line
+    while true {
+        at -= 1
+        digits[at] = u8('0' + v % 10)
+        v /= 10
+        if v == 0 {
+            break
+        }
+    }
+    suffix := "-parse-"
+    end := n + suffix.len + 10 - at
+    path := bitcast([*]u8, arena_alloc(c.names.arena, u64(end) + 1, 1))
+    path[0:n] = f.path[0:n]
+    path[n:suffix.len] = suffix.ptr[0:suffix.len]
+    path[n + suffix.len:10 - at] = digits[at:10 - at]
+    path[end] = 0
+    return path
+}
+
+@noinline fn report_parse(c: *Checker, file: u32, token: u32, src: [*]u8, message: [*]u8, pos: u32) {
+    line: u32 = 1
+    col: u32 = 1
+    for k in 0..pos {
+        line += u32(src[k] == '\n')
+        col = if src[k] == '\n' then 1 else col + 1
+    }
+    name := names_intern(c.names, message, u32(strlen(message)))
+    grow_name_tables(c)
+    report(c, file, token, .parse_text, line, col)
+    c.diags[c.ndiags - 1].name = name
+}
+
+fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
+    if c.nfiles == c.files_cap or c.files_cap == 0 {
+        cap := if c.files_cap == 0 then 2 * c.nfiles + 4 else 2 * c.files_cap
+        files := bitcast([*]ParsedFile, malloc(u64(cap) * sizeof(ParsedFile))!!)
+        files[0:c.nfiles] = c.files[0:c.nfiles]
+        if c.files_cap != 0 {
+            free(bitcast(?[*]u8, c.files))
+        }
+        c.files = files
+        c.files_cap = cap
+        c.imports = bitcast([*]u32, resize(bitcast(?[*]u8, c.imports), u64(cap) * NPACKAGES, sizeof(u32)))
+    }
+    k := c.nfiles
+    c.files[k] = f
+    c.imports[k * NPACKAGES:NPACKAGES] = c.imports[from * NPACKAGES:NPACKAGES]
+    c.nfiles += 1
+    return k
+}
+
+@noinline fn parse_text(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> u32 {
+    arena := c.names.arena
+    src := bitcast([*]u8, arena_alloc(arena, n + SOURCE_PADDING, 16))
+    if n != 0 {
+        src[0:n] = text[0:n]
+    }
+    src[n:SOURCE_PADDING] = 0
+
+    lx := Lexer.{ .names = c.names.* }
+    tokens := lexer_alloc_tokens(arena, n)
+    ntokens := lexer_tokenize(&lx, src, tokens)
+    c.names.* = lx.names
+    grow_name_tables(c)
+    if ntokens == 0 {
+        report_parse(c, file, token, src, lx.error!!, lx.error_pos)
+        return 0
+    }
+    nodes := parser_alloc_nodes(arena, ntokens)
+    p: Parser = undefined
+    count := parser_parse(&p, tokens, ntokens, nodes)
+    if count < 0 {
+        report_parse(c, file, token, src, p.error!!, p.error_pos)
+        return 0
+    }
+
+    k := add_file(c, ParsedFile.{
+        .path = parse_path(c, file, token),
+        .src = src,
+        .tokens = tokens,
+        .nodes = nodes,
+        .count = u32(count),
+        .top_count = u32(p.top_count),
+    }, file)
+    expr := p.top_count == 1 and count > 0 and nodes.kinds[count - 1] == .expr_stmt
+    if c.ncodes == c.codes_cap {
+        c.codes_cap *= 2
+        c.codes = bitcast([*]CodeValue, resize(bitcast(?[*]u8, c.codes), u64(c.codes_cap), sizeof(CodeValue)))
+    }
+    c.codes[c.ncodes] = CodeValue.{
+        .file = k,
+        .end = if expr then u32(count) - 1 else u32(count),
+        .nitems = u32(p.top_count),
+        .first = c.ncode_entries,
+        .kind = if expr then CodeKind.expr else .block,
+        .parsed = true,
+    }
+    c.ncodes += 1
+    return c.ncodes
+}
+
+@noinline fn call_parse(c: *Checker, file: u32, token: u32, first_arg: u32, nargs: u32) -> Operand {
+    if nargs != 1 {
+        report(c, file, token, .arg_count, 1, nargs)
+        return poison
+    }
+    a := check_convert(c, file, c.stack_tokens[first_arg], c.stack[first_arg], .string)
+    if a.type == .none {
+        return poison
+    }
+    p := pair_of(c, a)
+    words: [2]u32 = .[p.first, p.second]
+    c.quotes += 1
+    return Operand.{ .type = .code, .ref = REF_VALUE | emit_extra(c, .quote, .code, QUOTE_PARSE, words[0..].ptr, 2) }
+}
+
+fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
+    f := &c.files[c.body.file]
+    kinds := f.nodes.kinds
+    if kinds[first + 1] != .name or kinds[first + 2] != .call_args or kinds[end - 1] != .call or end == first + 4 {
+        return 0
+    }
+    callee := c.package_names[f.tokens.ids[f.nodes.tokens[first + 1]]]
+    if callee == 0 or c.decls.kinds[callee] != DECL_FN {
+        return 0
+    }
+    need(c, callee, c.body.file, f.nodes.tokens[first + 1])
+    list := c.types.arg0[c.decls.types[callee]]
+    for k in 0..c.lists[list] {
+        if TypeId(c.lists[list + 1 + k]) == .code {
+            return callee
+        }
+    }
+    return 0
+}
+
+fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
+    depth: u32 = 0
+    t := start
+    while true {
+        kind := f.tokens.kinds[t]
+        if kind in .{.lparen, .lbrack, .lbrace} {
+            depth += 1
+        } else if kind in .{.rparen, .rbrack, .rbrace} {
+            if depth == 0 {
+                return t
+            }
+            depth -= 1
+        } else if kind == .comma and depth == 0 {
+            return t
+        }
+        t += 1
+    }
+}
+
+@noinline fn quoted_call(c: *Checker, decl: u32, callee: u32, first: u32, end: u32, token: u32) -> Operand {
+    file := c.body.file
+    f := &c.files[file]
+    kinds := f.nodes.kinds
+    tokens := f.nodes.tokens
+    list := c.types.arg0[c.decls.types[callee]]
+    nparams := c.lists[list]
+    ndiags := c.ndiags
+    reserve_stack(c, end - first + 2)
+    outer := begin_dollar(c, decl)
+    walk(c, decl, first + 1, first + 3)
+
+    start := tokens[first + 2] + 1
+    b := first + 3
+    k: u32 = 0
+    while b < end - 1 {
+        stop := argument_stop(f, start)
+        e := b
+        while e < end - 1 and tokens[e] < stop {
+            e += 1
+        }
+        if k < nparams and TypeId(c.lists[list + 1 + k]) == .code and !(kinds[e - 1] in .{.quote, .quote_expr, .comptime, .named_arg}) {
+            open := quote_open(c, file, b, e, 0, 0, .expr)
+            quote_sites(c, decl, file, b, e, 0, 0)
+            push(c, tokens[b], .code, REF_VALUE | check_emit(c, .quote, .code, QUOTE_CLOSE, open))
+        } else {
+            reserve_stack(c, e - b + 1)
+            walk(c, decl, b, e)
+        }
+        b = e
+        start = stop + 1
+        k += 1
+    }
+    walk(c, decl, end - 1, end)
+    v := evaluate_value(c, decl, token, pop(c), ndiags, true)
+    abandon_body(c, &outer)
+    return v
 }

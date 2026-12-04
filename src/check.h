@@ -221,6 +221,7 @@ typedef struct
     u32 first;
     u32 count;
     u8 kind;
+    bool parsed;
 } CodeValue;
 
 typedef struct
@@ -480,6 +481,7 @@ typedef struct
     u32 eval_copied;
     u32 eval_relocated;
     u64 eval_used;
+    u64 eval_heap;
     u32 nbodies;
     Body body;
     u32 owners;
@@ -583,6 +585,7 @@ typedef struct
     u32 *slot_points;
     u32 nslot_points;
     u32 slot_points_cap;
+    u32 files_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

@@ -15629,14 +15629,14 @@ static const Case COMPILE_TIME[] = {
       "    return View.{ .s = buf[0..] }\n"
       "}\n"
       "const V := view()\n",
-      "a:6:7: `V` points at memory that compile-time code doesn't keep; a computed value can point only at constant data\n"
+      "a:6:7: `V` points at memory that compile-time code doesn't keep; a computed value can point only at constant data or at memory compile-time code allocated\n"
       "struct View { s: []u8 }\nfn view() -> View\nconst V = ?\n" },
     { "fn local() -> string {\n"
       "    buf: [2]u8 = .[104, 105]\n"
       "    return string(buf[0..])\n"
       "}\n"
       "const L := local()\n",
-      "a:5:7: `L` points at memory that compile-time code doesn't keep; a computed value can point only at constant data\n"
+      "a:5:7: `L` points at memory that compile-time code doesn't keep; a computed value can point only at constant data or at memory compile-time code allocated\n"
       "fn local() -> string\nconst L = ?\n" },
     { "fn fib(n: int) -> int {\n"
       "    return if n < 2 then n else fib(n - 1) + fib(n - 2)\n"
@@ -16188,6 +16188,77 @@ static const Case QUOTES[] = {
       "export fn f() -> i32\n" },
 };
 
+static const Case MEMORY[] = {
+    { "fn bad() -> code {\n"
+      "    return parse(\"fn f( {\")\n"
+      "}\n"
+      "$bad()\n",
+      "a:2:5: the text given to `parse` doesn't parse, at 1:7 of it: expected a parameter name\n"
+      "fn bad() -> code\n" },
+    { "fn ok() -> code {\n"
+      "    return parse(\"fn f() -> int {\\n    return missing\\n}\")\n"
+      "}\n"
+      "$ok()\n",
+      "a-parse-2:2:12: unknown name `missing`\n"
+      "fn ok() -> code\n"
+      "fn f() -> int\n" },
+    { "fn f() -> int {\n"
+      "    return 1\n"
+      "}\n"
+      "fn run() -> int {\n"
+      "    return $parse(\"$f()\")\n"
+      "}\n",
+      "a-parse-5:1:1: a `$` in text from `parse` works only at the top level for now\n"
+      "fn f() -> int\n"
+      "fn run() -> int\n" },
+    { "extern fn malloc(n: u64) -> ?[*]u8\n"
+      "extern fn free(p: ?[*]u8)\n"
+      "fn twice() -> int {\n"
+      "    p := malloc(4)\n"
+      "    free(p)\n"
+      "    free(p)\n"
+      "    return 1\n"
+      "}\n"
+      "const T := twice()\n",
+      "a:6:5: compile-time code can't read or write this memory, while computing `T` at a:9:7\n"
+      "extern fn malloc(n: u64) -> ?[*]u8\n"
+      "extern fn free(p: ?[*]u8) -> void\n"
+      "fn twice() -> int\n"
+      "const T = ?\n" },
+    { "extern fn puts(s: [*]u8) -> i32\n"
+      "fn shout() -> int {\n"
+      "    _ = puts(\"x\")\n"
+      "    return 1\n"
+      "}\n"
+      "const S := shout()\n",
+      "a:3:7: compile-time code doesn't support this yet, needed for `S` at a:6:7\n"
+      "extern fn puts(s: [*]u8) -> i32\n"
+      "fn shout() -> int\n"
+      "const S = ?\n" },
+    { "extern fn malloc(n: u64) -> ?[*]u8\n"
+      "fn leak() -> [*]u8 {\n"
+      "    return malloc(4)!!\n"
+      "}\n"
+      "struct Holder { p: [*]u8 }\n"
+      "fn hold() -> Holder {\n"
+      "    b: [4]u8 = .[1, 2, 3, 4]\n"
+      "    return Holder.{ .p = b[0..].ptr }\n"
+      "}\n"
+      "fn kept() -> Holder {\n"
+      "    return Holder.{ .p = leak() }\n"
+      "}\n"
+      "const K := kept()\n"
+      "const H := hold()\n",
+      "a:14:7: `H` points at memory that compile-time code doesn't keep; a computed value can point only at constant data or at memory compile-time code allocated\n"
+      "extern fn malloc(n: u64) -> ?[*]u8\n"
+      "fn leak() -> [*]u8\n"
+      "struct Holder { p: [*]u8 }\n"
+      "fn hold() -> Holder\n"
+      "fn kept() -> Holder\n"
+      "const K: Holder = .{ data+16 }\n"
+      "const H = ?\n" },
+};
+
 TEST_CASE(compile_time)
 {
     for (size_t i = 0; i < sizeof COMPILE_TIME / sizeof COMPILE_TIME[0]; i++) {
@@ -16249,6 +16320,10 @@ TEST_CASE(compile_time)
     for (size_t i = 0; i < sizeof placed_uses / sizeof placed_uses[0]; i++) {
         const char *placed[] = { placed_lib, placed_uses[i] };
         REQUIRE(checks_to(placed, 2, 1, placed_wants[i]));
+    }
+
+    for (size_t i = 0; i < sizeof MEMORY / sizeof MEMORY[0]; i++) {
+        REQUIRE(checks_to(&MEMORY[i].src, 1, 1, MEMORY[i].want));
     }
 
     static const char entry_for[] = "$for x in 0..2 {\n"

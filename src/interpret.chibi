@@ -14,6 +14,9 @@ const EVAL_UNSUPPORTED := 103
 const EVAL_MEMORY := 104
 const EVAL_REPORTED := 105
 
+const eval_c_functions := string.["malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp", "strlen"]
+const eval_c_arity := u32.[1, 2, 2, 1, 3, 3, 3, 3, 1]
+
 struct EvalTy {
     float: bool,
     signed: bool,
@@ -41,6 +44,13 @@ struct EvalMaps {
     frame: u32,
 }
 
+struct EvalAlloc {
+    at: u64,
+    size: u64,
+    kept: u64,
+    live: bool,
+}
+
 struct Evaluator {
     c: *Checker,
     memory: [*]u8 = undefined,
@@ -57,6 +67,12 @@ struct Evaluator {
     opens_base: u32,
     stack_base: u32,
     text_base: u32,
+    heap: u64,
+    allocs: [*]EvalAlloc = undefined,
+    nallocs: u32,
+    allocs_cap: u32,
+    keep_file: u32,
+    keep_token: u32,
 }
 
 eval_memory: ?[*]u8 = nil
@@ -233,9 +249,28 @@ fn eval_sync_data(e: *Evaluator) -> bool {
     return true
 }
 
+fn eval_find(e: *Evaluator, p: u64) -> u32 {
+    lo: u32 = 0
+    hi := e.nallocs
+    while lo < hi {
+        mid := lo + (hi - lo) / 2
+        if e.allocs[mid].at > p {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return if lo < e.nallocs and p - e.allocs[lo].at <= e.allocs[lo].size then lo else EVAL_NONE
+}
+
+@noinline fn eval_in_heap(e: *Evaluator, p: u64, n: u64) -> bool {
+    k := eval_find(e, p)
+    return k != EVAL_NONE and e.allocs[k].live and p - e.allocs[k].at <= e.allocs[k].size and n <= e.allocs[k].size - (p - e.allocs[k].at)
+}
+
 fn eval_writable(e: *Evaluator, p: u64, n: u64) -> bool {
     frames := bitcast(u64, e.memory) + EVAL_DATA
-    return p >= frames and p - frames <= e.top and n <= e.top - (p - frames)
+    return p >= frames and p - frames <= e.top and n <= e.top - (p - frames) or e.nallocs != 0 and eval_in_heap(e, p, n)
 }
 
 fn eval_in_data(e: *Evaluator, p: u64, n: u64) -> bool {
@@ -250,7 +285,7 @@ fn eval_valid(e: *Evaluator, p: u64, n: u64) -> bool {
 
 fn eval_alloc(e: *Evaluator, n: u64) -> u64 {
     at := (e.top + 15) & ~u64(15)
-    if at + n > EVAL_SIZE - EVAL_DATA {
+    if at + n > e.c.eval_heap {
         return EVAL_NONE
     }
     e.top = at + n
@@ -386,7 +421,7 @@ fn eval_wide_operand(c: *Checker, f: *EvalFunc, x: u32) -> bool {
 }
 
 fn eval_unsupported(c: *Checker, kind: IrKind, type: TypeId) -> bool {
-    return kind in .{.global, .c_global, .callback, .call_c, .splat, .lookup, .top_bits} or c.types.kinds[type] == TYPE_VECTOR or check_is_int128(type)
+    return kind in .{.global, .c_global, .callback, .splat, .lookup, .top_bits} or c.types.kinds[type] == TYPE_VECTOR or check_is_int128(type)
 }
 
 fn eval_convert(e: *Evaluator, f: *EvalFunc, kind: IrKind, type: TypeId, s: u64, from: EvalTy, t: EvalTy, b: u32, out: *u64) -> u32 {
@@ -477,6 +512,191 @@ fn eval_arith(kind: IrKind, x: u64, y: u64, t: EvalTy, out: *u64) -> u32 {
     w := if kind == .add then p + q else if kind == .sub then p - q else if kind == .mul then p * q else if kind == .div then p / q else p % q
     out.* = eval_canon(eval_low(w), t)
     return if eval_fits(w, t) then 0 else u32(TRAP_OVERFLOW)
+}
+
+fn eval_malloc(e: *Evaluator, n: u64) -> u64 {
+    c := e.c
+    size := (n + 15) & ~u64(15)
+    if n == 0 {
+        size = 16
+    }
+    if size < n or size > c.eval_heap or c.eval_heap - size < e.top {
+        return 0
+    }
+    if e.nallocs == e.allocs_cap {
+        old := e.allocs_cap
+        e.allocs_cap = if old == 0 then 16 else 2 * old
+        e.allocs = bitcast([*]EvalAlloc, resize(if old == 0 then nil else bitcast(?[*]u8, e.allocs), u64(e.allocs_cap), sizeof(EvalAlloc)))
+    }
+    c.eval_heap -= size
+    p := bitcast(u64, e.memory) + EVAL_DATA + c.eval_heap
+    bitcast([*]u8, p)[0:size] = 0
+    e.allocs[e.nallocs] = EvalAlloc.{ .at = p, .size = n, .live = true }
+    e.nallocs += 1
+    return p
+}
+
+fn eval_block(e: *Evaluator, p: u64) -> u32 {
+    k := eval_find(e, p)
+    return if k != EVAL_NONE and e.allocs[k].at == p and e.allocs[k].live then k else EVAL_NONE
+}
+
+fn eval_extent(e: *Evaluator, p: u64) -> u64 {
+    data := bitcast(u64, e.memory)
+    if p >= data and p - data < u64(e.c.eval_copied) {
+        return u64(e.c.eval_copied) - (p - data)
+    }
+    frames := data + EVAL_DATA
+    if p >= frames and p - frames < e.top {
+        return e.top - (p - frames)
+    }
+    k := eval_find(e, p)
+    if k != EVAL_NONE and e.allocs[k].live and p - e.allocs[k].at < e.allocs[k].size {
+        return e.allocs[k].size - (p - e.allocs[k].at)
+    }
+    return 0
+}
+
+fn eval_move(to: u64, from: u64, n: u64) {
+    d := bitcast([*]u8, to)
+    s := bitcast([*]u8, from)
+    if to <= from {
+        for k in 0..n {
+            d[k] = s[k]
+        }
+    } else {
+        k := n
+        while k > 0 {
+            k -= 1
+            d[k] = s[k]
+        }
+    }
+}
+
+fn eval_c_name(c: *Checker, decl: u32) -> u32 {
+    name := names_get(c.names, c.decls.names[decl])
+    text := name.text[0:name.len]
+    for k in 0..eval_c_functions.len {
+        if text == eval_c_functions[k] {
+            return u32(k)
+        }
+    }
+    return EVAL_NONE
+}
+
+@noinline fn eval_call_c(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, a: u32, b: u32, out: *u64) -> u32 {
+    c := e.c
+    k := eval_c_name(c, a)
+    list := f.code.extra + f.first_extra + b
+    n := list[0]
+    if k == EVAL_NONE or n != eval_c_arity[k] {
+        return EVAL_UNSUPPORTED
+    }
+    x: [3]u64 = .[0, 0, 0]
+    for j in 0..n {
+        x[j] = eval_operand(f, vals, list[1 + j])
+    }
+
+    v: u64 = 0
+    switch k {
+        0 => {
+            v = eval_malloc(e, x[0])
+            if v == 0 {
+                return EVAL_MEMORY
+            }
+        }
+        1 => {
+            size := x[0] *% x[1]
+            if x[0] != 0 and size / x[0] != x[1] {
+                return EVAL_MEMORY
+            }
+            v = eval_malloc(e, size)
+            if v == 0 {
+                return EVAL_MEMORY
+            }
+        }
+        2 => {
+            if x[0] == 0 {
+                v = eval_malloc(e, x[1])
+                if v == 0 {
+                    return EVAL_MEMORY
+                }
+            } else {
+                old := eval_block(e, x[0])
+                if old == EVAL_NONE {
+                    return EVAL_ACCESS
+                }
+                v = eval_malloc(e, x[1])
+                if v == 0 {
+                    return EVAL_MEMORY
+                }
+                size := e.allocs[old].size
+                eval_move(v, x[0], if size < x[1] then size else x[1])
+                e.allocs[old].live = false
+            }
+        }
+        3 => {
+            if x[0] != 0 {
+                old := eval_block(e, x[0])
+                if old == EVAL_NONE {
+                    return EVAL_ACCESS
+                }
+                e.allocs[old].live = false
+            }
+        }
+        4, 5 => {
+            if x[2] != 0 and (!eval_writable(e, x[0], x[2]) or !eval_valid(e, x[1], x[2])) {
+                return EVAL_ACCESS
+            }
+            eval_move(x[0], x[1], x[2])
+            v = x[0]
+        }
+        6 => {
+            if x[2] != 0 and !eval_writable(e, x[0], x[2]) {
+                return EVAL_ACCESS
+            }
+            bitcast([*]u8, x[0])[0:x[2]] = u8(x[1] & 255)
+            v = x[0]
+        }
+        7 => {
+            if x[2] != 0 and (!eval_valid(e, x[0], x[2]) or !eval_valid(e, x[1], x[2])) {
+                return EVAL_ACCESS
+            }
+            p := bitcast([*]u8, x[0])
+            q := bitcast([*]u8, x[1])
+            r: i64 = 0
+            for j in 0..x[2] {
+                if p[j] != q[j] {
+                    r = if p[j] < q[j] then -1 else 1
+                    break
+                }
+            }
+            v = eval_canon(bitcast(u64, r), eval_ty(c, type))
+        }
+        _ => {
+            limit := eval_extent(e, x[0])
+            p := bitcast([*]u8, x[0])
+            v = EVAL_NONE
+            for j in 0..limit {
+                if p[j] == 0 {
+                    v = j
+                    break
+                }
+            }
+            if v == EVAL_NONE {
+                return EVAL_ACCESS
+            }
+        }
+    }
+    out.* = v
+    return 0
+}
+
+fn eval_release(e: *Evaluator) {
+    e.c.eval_heap = e.heap
+    if e.allocs_cap != 0 {
+        free(bitcast(?[*]u8, e.allocs))
+    }
 }
 
 fn eval_push_entry(c: *Checker, node: u32, value: Operand) -> u32 {
@@ -650,6 +870,29 @@ fn eval_site_file(c: *Checker) -> u32 {
     return 0
 }
 
+@noinline fn eval_parse(e: *Evaluator, f: *EvalFunc, vals: [*]u64, i: u32, x: [*]u32, out: *u64) -> u32 {
+    c := e.c
+    p := eval_operand(f, vals, x[0])
+    n := eval_operand(f, vals, x[1])
+    if n > u64(DATA_LIMIT) {
+        return EVAL_MEMORY
+    }
+    if n != 0 and !eval_valid(e, p, n) {
+        return EVAL_ACCESS
+    }
+    file := c.decls.files[f.decl]
+    token := eval_token(f, i)
+    if token == EVAL_NONE {
+        token = c.files[file].nodes.tokens[c.decls.roots[f.decl]]
+    }
+    handle := parse_text(c, file, token, bitcast([*]u8, p), n)
+    if handle == 0 {
+        return EVAL_REPORTED
+    }
+    out.* = u64(handle)
+    return 0
+}
+
 @noinline fn eval_quote(e: *Evaluator, f: *EvalFunc, vals: [*]u64, i: u32, type: TypeId, a: u32, b: u32, out: *u64) -> u32 {
     c := e.c
     if a == QUOTE_CLOSE {
@@ -660,6 +903,9 @@ fn eval_site_file(c: *Checker) -> u32 {
     }
 
     x := f.code.extra + f.first_extra + b
+    if a == QUOTE_PARSE {
+        return eval_parse(e, f, vals, i, x, out)
+    }
     if a == QUOTE_OPEN {
         if c.ncodes >= CODE_LIMIT {
             return EVAL_MEMORY
@@ -987,6 +1233,9 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 v = out[0]
                 e.second = out[1]
             }
+            .call_c => {
+                fail = eval_call_c(e, f, vals, type, a, b, &v)
+            }
             .drop, .prefetch, .block, .loop, .nop => {}
             .ret => {
                 if c.ncode_opens > e.opens_base {
@@ -1099,7 +1348,7 @@ fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
     }
     memory := eval_map_memory()
     if !memory {
-        e.* = Evaluator.{ .c = c, .failure = EVAL_MEMORY, .fail_at = EVAL_NONE }
+        e.* = Evaluator.{ .c = c, .failure = EVAL_MEMORY, .fail_at = EVAL_NONE, .heap = c.eval_heap }
         return EVAL_MEMORY
     }
 
@@ -1111,6 +1360,7 @@ fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
         .opens_base = c.ncode_opens,
         .stack_base = c.ncode_stack,
         .text_base = c.ncode_text,
+        .heap = c.eval_heap,
     }
     m := eval_maps(c, &f)
     none: [1]u64 = .[0]
@@ -1150,17 +1400,47 @@ fn eval_holds_pointer(c: *Checker, type_in: TypeId) -> bool {
     return false
 }
 
-fn eval_keep_word(e: *Evaluator, at: u64, n: u64) -> bool {
+fn eval_keep_block(e: *Evaluator, k: u32, elem: TypeId) -> u64 {
     c := e.c
-    to := c.ir.data + at
-    p := mem.unaligned_load(u64, to)
+    if e.allocs[k].kept != 0 {
+        return e.allocs[k].kept - 1
+    }
+    size := e.allocs[k].size
+    o := reserve_bytes(c, e.keep_file, e.keep_token, size, 16)
+    if o == NO_SLOT {
+        return NO_DATA
+    }
+    e.allocs[k].kept = u64(o) + 1
+    if size != 0 {
+        c.ir.data[o:size] = bitcast([*]u8, e.allocs[k].at)[0:size]
+    }
+    if elem != .none and eval_holds_pointer(c, elem) {
+        step := check_type_size(c, elem)
+        for j in 0..size / step {
+            if !eval_keep(e, elem, u64(o) + j * step) {
+                return NO_DATA
+            }
+        }
+    }
+    return u64(o)
+}
+
+fn eval_keep_word(e: *Evaluator, at: u64, n: u64, elem: TypeId) -> bool {
+    c := e.c
+    p := mem.unaligned_load(u64, c.ir.data + at)
     if p == 0 {
         return true
     }
+    target := p - bitcast(u64, e.memory)
     if !eval_in_data(e, p, n) {
-        return false
+        k := if e.nallocs != 0 and eval_in_heap(e, p, n) then eval_find(e, p) else EVAL_NONE
+        o := if k != EVAL_NONE then eval_keep_block(e, k, elem) else NO_DATA
+        if o == NO_DATA {
+            return false
+        }
+        target = o + (p - e.allocs[k].at)
     }
-    mem.unaligned_store(to, p - bitcast(u64, e.memory))
+    mem.unaligned_store(c.ir.data + at, target)
     add_reloc(&c.ir.data_relocs, u32(at))
     return true
 }
@@ -1194,11 +1474,11 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
     if is_slice(c, type) {
         n := mem.unaligned_load(u64, c.ir.data + at + 8)
         size := check_type_size(c, TypeId(t.arg0[type]))
-        return (size == 0 or n <= EVAL_DATA / size) and eval_keep_word(e, at, n * size)
+        return (size == 0 or n <= EVAL_DATA / size) and eval_keep_word(e, at, n * size, TypeId(t.arg0[type]))
     }
     inner := if is_nilable(c, type) then TypeId(t.arg0[type]) else type
     if is_pointer(c, inner) {
-        return eval_keep_word(e, at, 0)
+        return eval_keep_word(e, at, 0, TypeId(t.arg0[inner]))
     }
     return t.kinds[inner] != TYPE_FN or mem.unaligned_load(u64, c.ir.data + at) == 0
 }

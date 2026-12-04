@@ -20,6 +20,7 @@ const QUOTE_PART_CONST := 3
 const QUOTE_PART := 4
 const QUOTE_NAME := 5
 const QUOTE_CLOSE := 6
+const QUOTE_PARSE := 7
 
 const WEIGHT_ADDRESSED := 0xFFFFFFFF
 

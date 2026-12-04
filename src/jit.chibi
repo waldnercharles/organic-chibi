@@ -793,6 +793,12 @@ fn in_pool(h: u8) -> bool {
 @noinline fn quote_op(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     if a == QUOTE_OPEN {
         jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
+    } else if a == QUOTE_PARSE {
+        x := e.ir.extra + e.fn.first_extra + b
+        release(e, x[0])
+        release(e, x[1])
+        jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
+        load_immediate(&e.as, result(e, i, e.info[type]), 0, e.info[type])
     } else if a in .{QUOTE_VALUE, QUOTE_PART} {
         x := e.ir.extra + e.fn.first_extra + b
         release(e, x[1])

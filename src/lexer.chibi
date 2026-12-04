@@ -17,6 +17,8 @@ const NO_TOKEN := 0
 const ONE_TOKEN := 1
 const STOP := 2
 
+const SOURCE_PADDING := 256
+
 struct Tokens {
     kinds: [*]TokenKind,
     starts: [*]u32,

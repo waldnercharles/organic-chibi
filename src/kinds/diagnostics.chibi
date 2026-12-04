@@ -184,7 +184,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "eval_depth", "calls nest more than %C deep while computing `%O` at %o" },
     .{ "eval_unsupported", "compile-time code doesn't support this yet, needed for `%O` at %o" },
     .{ "eval_memory", "compile-time code ran out of memory while computing `%O` at %o" },
-    .{ "eval_escape", "`%t` points at memory that compile-time code doesn't keep; a computed value can point only at constant data" },
+    .{ "eval_escape", "`%t` points at memory that compile-time code doesn't keep; a computed value can point only at constant data or at memory compile-time code allocated" },
     .{ "eval_result", "compile-time code can compute only an integer, float, `bool`, enum, struct, array or `string` for now, not `%U`" },
     .{ "eval_local", "a `$` expression runs while compiling, so it can't use the local `%t`" },
     .{ "untaken_name", "`%t` is declared only at %d, in a branch that isn't compiled" },
@@ -208,6 +208,8 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "code_narrowed", "placed code changes `%t`, which the code around it narrows; check it again after the `$`" },
     .{ "code_run_time", "code exists only while compiling, but the program can reach this `$code` while it runs" },
     .{ "shadow_placed", "`%t` is already a local, declared in another file" },
+    .{ "parse_text", "the text given to `parse` doesn't parse, at %c:%C of it: %t" },
+    .{ "parse_dollar", "a `$` in text from `parse` works only at the top level for now" },
 ]
 
 enum DiagnosticKind: u8 {

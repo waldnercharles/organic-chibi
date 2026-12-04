@@ -234,6 +234,7 @@ struct CodeValue {
     first: u32,
     count: u32,
     kind: CodeKind,
+    parsed: bool,
 }
 
 struct CodeEntry {
@@ -479,6 +480,7 @@ struct Checker {
     eval_copied: u32,
     eval_relocated: u32,
     eval_used: u64,
+    eval_heap: u64,
     nbodies: u32,
     body: Body,
     owners: u32,
@@ -582,6 +584,7 @@ struct Checker {
     slot_points: [*]u32 = undefined,
     nslot_points: u32,
     slot_points_cap: u32,
+    files_cap: u32,
 }
 
 struct LineStarts {
@@ -619,7 +622,7 @@ const poison := Operand.{}
 
 const call_overflow_ops: [3]u32 = .[EXACT_ADD, EXACT_SUB, EXACT_MUL]
 
-const quote_texts: [7][*]u8 = .["open", "const", "value", "part", "part", "name", "close"]
+const quote_texts: [8][*]u8 = .["open", "const", "value", "part", "part", "name", "close", "parse"]
 
 const target_names: [3]NameId = .[.linux, .arm64, .bits]
 
@@ -6145,6 +6148,9 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
         .assert => {
             return call_assert(c, file, token, first_arg, nargs)
         }
+        .parse => {
+            return call_parse(c, file, token, first_arg, nargs)
+        }
         _ => {}
     }
     if name >= .add_overflow {
@@ -9526,6 +9532,8 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
                         b = copy_list(c, d, shift, b, 3, 0, 0)
                     } else if a == QUOTE_CLOSE {
                         b = moved(d, shift, b)
+                    } else if a == QUOTE_PARSE {
+                        b = copy_list(c, d, shift, b, 2, 0, 2)
                     }
                 }
             }
@@ -11783,6 +11791,13 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
         report(c, file, token, .in_package, u32(NameId.bits) + builtin_package(NameId(id)), 0)
         return poison
     }
+    if NameId(id) in .{.assert, .parse} {
+        if c.files[file].nodes.kinds[node + 1] != .call_args {
+            report(c, file, token, .fn_value, 0, 0)
+            return poison
+        }
+        return Operand.{ .type = OPERAND_BUILTIN, .ref = id }
+    }
     if c.gens_done < c.ngens and run_gens(c) {
         if c.package_names[id] != 0 {
             return resolve_decl(c, file, node, token, c.package_names[id])
@@ -11791,16 +11806,9 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
             return resolve_guarded(c, file, node, token, c.guarded!![id])
         }
     }
-    if NameId(id) != .assert {
-        local := c.body.dollar != 0 and u32(c.bindings[id] >> 32) == c.body.dollar
-        report(c, file, token, if local then DiagnosticKind.eval_local else DiagnosticKind.unknown_name, 0, 0)
-        return poison
-    }
-    if c.files[file].nodes.kinds[node + 1] != .call_args {
-        report(c, file, token, .fn_value, 0, 0)
-        return poison
-    }
-    return Operand.{ .type = OPERAND_BUILTIN, .ref = id }
+    local := c.body.dollar != 0 and u32(c.bindings[id] >> 32) == c.body.dollar
+    report(c, file, token, if local then DiagnosticKind.eval_local else DiagnosticKind.unknown_name, 0, 0)
+    return poison
 }
 
 @inline fn resolve_name(c: *Checker, file: u32, node: u32) -> Operand {
@@ -13153,6 +13161,8 @@ fn keep_aggregate(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeI
     if at == NO_SLOT {
         return poison
     }
+    e.keep_file = c.decls.files[decl]
+    e.keep_token = token
 
     size := check_type_size(c, type)
     c.ir.data[at:size] = result[0:size]
@@ -13164,7 +13174,8 @@ fn keep_aggregate(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeI
 }
 
 fn keep_string(c: *Checker, e: *Evaluator, decl: u32, token: u32, p: u64, n: u64) -> Operand {
-    if (p != 0 or n != 0) and !eval_in_data(e, p, n) {
+    inside := eval_in_data(e, p, n)
+    if (p != 0 or n != 0) and !inside and !(e.nallocs != 0 and eval_in_heap(e, p, n)) {
         report(c, c.decls.files[decl], token, .eval_escape, 0, 0)
         return poison
     }
@@ -13174,8 +13185,10 @@ fn keep_string(c: *Checker, e: *Evaluator, decl: u32, token: u32, p: u64, n: u64
     }
 
     data := c.ir.data
-    if n != 0 {
+    if n != 0 and inside {
         data[at:n] = data[p - bitcast(u64, e.memory):n]
+    } else if n != 0 {
+        data[at:n] = bitcast([*]u8, p)[0:n]
     }
     data[u64(at) + n] = 0
     return add_string(c, at, u32(n))
@@ -13253,6 +13266,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     if aggregate {
         free(bitcast(?[*]u8, result))
     }
+    eval_release(&e)
     return k
 }
 
@@ -13301,7 +13315,8 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     if c.placing != 0 and placed(c, first) {
         return site_value(c, decl, first, end)
     }
-    v := constant_place(c, comptime_value(c, decl, first + 1, end, token, true))
+    callee := code_callee(c, first, end)
+    v := constant_place(c, if callee != 0 then quoted_call(c, decl, callee, first, end, token) else comptime_value(c, decl, first + 1, end, token, true))
     return if v.type == .code then place_operand(c, decl, end, token, v) else v
 }
 
@@ -15028,6 +15043,7 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
         .nfiles = nfiles,
         .target = .[TARGET_OS_HOST, TARGET_ARCH_HOST],
     }
+    c.eval_heap = EVAL_SIZE - EVAL_DATA
     c.package_names = bitcast([*]u32, calloc(u64(names.count), sizeof(u32))!!)
     c.bound = bitcast([*]u32, calloc(u64(names.count), sizeof(u32))!!)
     c.bindings = bitcast([*]u64, calloc(u64(names.count), sizeof(u64))!!)
@@ -15993,7 +16009,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
         assert(u64(depth) < sizeof([1024]u8))
         write_spaces(out, u64(4 * depth))
 
-        value := kind < .call or kind <= .call_c and type != .void and !is_aggregate(c, type) or kind == .end and type != .none or kind == .quote and a == QUOTE_CLOSE
+        value := kind < .call or kind <= .call_c and type != .void and !is_aggregate(c, type) or kind == .end and type != .none or kind == .quote and a in .{QUOTE_CLOSE, QUOTE_PARSE}
         if value {
             write(out, "%")
             write_u64(out, i)
@@ -16197,6 +16213,11 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                             write(out, ", ")
                             print_operand(out, c, fn_, x[2])
                         }
+                    } else if a == QUOTE_PARSE {
+                        write_byte(out, ' ')
+                        print_operand(out, c, fn_, x[0])
+                        write(out, ", ")
+                        print_operand(out, c, fn_, x[1])
                     } else if a in .{QUOTE_CONST, QUOTE_PART_CONST} {
                         write_byte(out, ' ')
                         print_constant(out, c, TypeId(x[2]), x[1])
@@ -16389,6 +16410,9 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, c.code_stack))
     free(c.code_text)
     free(bitcast(?[*]u8, c.slot_points))
+    if c.files_cap != 0 {
+        free(bitcast(?[*]u8, c.files))
+    }
     free(bitcast(?[*]u8, c.bound))
     free(bitcast(?[*]u8, c.bindings))
     free(bitcast(?[*]u8, c.scope))

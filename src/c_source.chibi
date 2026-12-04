@@ -230,7 +230,7 @@ fn produces(s: *Source, i: u32) -> bool {
         k := s.c.types.kinds[type]
         return type != .void and k != TYPE_STRUCT and k != TYPE_ARRAY
     }
-    return kind < .call or kind == .end and type != .none or kind == .quote and s.code.as[g] == QUOTE_CLOSE
+    return kind < .call or kind == .end and type != .none or kind == .quote and s.code.as[g] in .{QUOTE_CLOSE, QUOTE_PARSE}
 }
 
 fn extra(s: *Source, b: u32) -> [*]u32 {
@@ -984,6 +984,10 @@ fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
                 if is_pair_type(s.c, type) {
                     n += consume(s, x[2])
                 }
+            } else if a == QUOTE_PARSE {
+                x := extra(s, b)
+                n += consume(s, x[0])
+                n += consume(s, x[1])
             }
         }
         _ => {
@@ -1796,9 +1800,10 @@ fn put_instruction(s: *Source, i: u32) {
             put_line(s, "if (!%o) __builtin_unreachable();", u64(a))
         }
         .quote => {
-            if a == QUOTE_OPEN {
+            if a in .{QUOTE_OPEN, QUOTE_PARSE} {
                 put_line(s, "%T;", TRAP_UNREACHABLE)
-            } else if a == QUOTE_CLOSE {
+            }
+            if a in .{QUOTE_CLOSE, QUOTE_PARSE} {
                 put_line(s, "v%u = 0;", u64(i))
             }
         }
