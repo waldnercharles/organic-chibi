@@ -603,11 +603,11 @@ fn never_narrow(c: *Checker, slot: u32) {
         }
     } else if v.parsed {
         reserve_decls(c, v.nitems)
-        declare_items(c, v.file, 0, v.nitems, parent, 0)
+        declare_items(c, v.file, 0, v.nitems, parent, 0, gen)
     } else {
         copy := add_copy(c, ForCopy.{ .gen = gen, .node = NO_SLOT, .parent = parent, .code = handle })
         reserve_decls(c, v.nitems)
-        declare_items(c, v.file, v.first_item, v.first_item + v.nitems, copy, v.begin)
+        declare_items(c, v.file, v.first_item, v.first_item + v.nitems, copy, v.begin, gen)
     }
     c.place_depth -= 1
 }

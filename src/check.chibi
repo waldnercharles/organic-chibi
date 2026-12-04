@@ -219,6 +219,17 @@ struct ForCopy {
     code: u32,
 }
 
+struct EntryItem {
+    file: u32,
+    begin: u32,
+    end: u32,
+    copy: u32,
+    guard: u32,
+    site: u32,
+    gen: u32,
+    next: u32,
+}
+
 enum CodeKind: u8 {
     block,
     expr,
@@ -536,7 +547,10 @@ struct Checker {
     set_checks_cap: u32,
     zeroed: u32,
     zeroed_align: u32,
-    entry_code: [*]u32 = undefined,
+    entry_items: [*]EntryItem = undefined,
+    nentry_items: u32,
+    entry_items_cap: u32,
+    entry_tail: u32,
     nentry_code: u32,
     entry: u32,
     args: u32,
@@ -547,7 +561,6 @@ struct Checker {
     bit_places: [*]BitPlace = undefined,
     nbit_places: u32,
     bit_places_cap: u32,
-    entry_guards: [*]u32 = undefined,
     branches: [*]u64 = undefined,
     nbranches: u32,
     branches_cap: u32,
@@ -929,6 +942,13 @@ fn node_name(c: *Checker, file: u32, node: u32) -> NameId {
 fn earlier(c: *Checker, a: u32, b: u32) -> bool {
     d := &c.decls
     return if d.files[a] != d.files[b] then d.files[a] < d.files[b] else d.roots[a] < d.roots[b]
+}
+
+fn report_duplicate(c: *Checker, decl: u32, other: u32) {
+    d := &c.decls
+    file := d.files[decl]
+    copies := d.roots[decl] == d.roots[other] and file == d.files[other]
+    report(c, file, c.files[file].nodes.tokens[d.roots[decl]], if copies then DiagnosticKind.duplicate_copy else DiagnosticKind.duplicate, 0, other)
 }
 
 fn report_cycle(c: *Checker, decl: u32) {
@@ -13750,10 +13770,8 @@ fn compiled(c: *Checker, decl: u32) -> bool {
 }
 
 fn report_clash(c: *Checker, a: u32, b: u32) {
-    d := &c.decls
     later := if earlier(c, a, b) then b else a
-    first := if later == a then b else a
-    report(c, d.files[later], c.files[d.files[later]].nodes.tokens[d.roots[later]], .duplicate, 0, first)
+    report_duplicate(c, later, if later == a then b else a)
 }
 
 fn clashes(c: *Checker, decl: u32) -> u32 {
@@ -13857,7 +13875,7 @@ fn add_copy(c: *Checker, r: ForCopy) -> u32 {
         nconsts := c.nlocal_consts
         bind_copy_constants(c, copy)
         reserve_decls(c, d.member_counts[gen])
-        declare_items(c, file, d.members[gen], d.members[gen] + d.member_counts[gen], copy, c.files[file].nodes.top_ends[d.members[gen] - 1])
+        declare_items(c, file, d.members[gen], d.members[gen] + d.member_counts[gen], copy, c.files[file].nodes.top_ends[d.members[gen] - 1], gen)
         unbind_to(c, mark)
         c.nlocal_consts = nconsts
     }
@@ -14056,6 +14074,45 @@ fn check_body(c: *Checker, decl: u32) {
     check_store_at(c, type, at, make_pair(c, type, ptr, len))
 }
 
+@noinline fn walk_entry_copy(c: *Checker, decl: u32, n: EntryItem) {
+    file := c.body.file
+    code := c.body.code
+    nlines := code.nlines
+    defer_lines := c.defer_code.nlines
+    mark := c.nscope
+    nconsts := c.nlocal_consts
+    placing := c.placing
+    if n.copy != 0 {
+        bind_copy(c, n.copy)
+    }
+    foreign := n.file != file
+    if foreign {
+        mark_slot_file(c, n.file)
+        c.body.file = n.file
+    }
+    if c.placing != 0 {
+        check_placed_writes(c, n.file, n.begin, n.end, .none)
+    }
+
+    reserve_stack(c, n.end - n.begin + 1)
+    walk(c, decl, n.begin, n.end)
+    unbind_to(c, mark)
+    c.nlocal_consts = nconsts
+    c.placing = placing
+    if !foreign {
+        return
+    }
+
+    c.body.file = file
+    mark_slot_file(c, file)
+    for k in nlines..code.nlines {
+        code.lines[k].token = n.site
+    }
+    for k in defer_lines..c.defer_code.nlines {
+        c.defer_code.lines[k].token = n.site
+    }
+}
+
 @noinline fn check_entry(c: *Checker) {
     d := &c.decls
     decl := c.entry
@@ -14075,21 +14132,25 @@ fn check_body(c: *Checker, decl: u32) {
 
     reserve_stack(c, 1)
     push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.block_start)), c.nscope)
-    end: u32 = 0
-    for k in 0..c.nentry_code {
-        s := c.entry_code[k]
-        begin := if s != 0 then f.nodes.top_ends[s - 1] else 0
-        end = f.nodes.top_ends[s]
-        if c.entry_guards[k] != 0 and !holds(c, c.entry_guards[k], file, f.nodes.tokens[begin]) {
+    last := token
+    k := c.entry_items[0].next
+    while k != 0 {
+        n := c.entry_items[k]
+        k = n.next
+        last = if n.file == file then f.nodes.tokens[n.end - 1] else n.site
+        if n.gen != 0 or n.guard != 0 and !holds(c, n.guard, n.file, c.files[n.file].nodes.tokens[n.begin]) {
             continue
         }
-        reserve_stack(c, end - begin + 1)
-        walk(c, decl, begin, end)
+        if n.copy != 0 or n.file != file {
+            walk_entry_copy(c, decl, n)
+        } else {
+            reserve_stack(c, n.end - n.begin + 1)
+            walk(c, decl, n.begin, n.end)
+        }
         c.sp = base + 1
     }
     c.sp = base
 
-    last := f.nodes.tokens[end - 1]
     if c.ndefers != c.body.defers {
         end_defers(c, base, last)
     }
@@ -14147,9 +14208,9 @@ fn check_body(c: *Checker, decl: u32) {
 @noinline fn declare_entry(c: *Checker, file: u32) {
     d := &c.decls
     f := &c.files[file]
-    s := c.entry_code[0]
-    begin := if s != 0 then f.nodes.top_ends[s - 1] else 0
-    root := f.nodes.top_ends[s] - 1
+    n := c.entry_items[c.entry_items[0].next]
+    begin := n.begin
+    root := n.end - 1
     node := if f.nodes.tokens[root] < f.nodes.tokens[begin] then root else begin
 
     argv := intern_type(c, TYPE_MANY, u32(TypeId.cstring), 0)
@@ -14252,12 +14313,11 @@ fn add_branch(c: *Checker, gen: u32, index: u32) -> u32 {
 fn register(c: *Checker, decl: u32, guard: u32) {
     d := &c.decls
     name := d.names[decl]
-    token := c.files[d.files[decl]].nodes.tokens[d.roots[decl]]
     d.guards[decl] = guard
     if guard == 0 {
         prev := c.package_names[name]
         if prev != 0 {
-            report(c, d.files[decl], token, .duplicate, 0, prev)
+            report_duplicate(c, decl, prev)
         } else {
             c.package_names[name] = decl
         }
@@ -14272,7 +14332,7 @@ fn register(c: *Checker, decl: u32, guard: u32) {
         other := guarded[name]
         while other != 0 and d.guards[other] >= guard {
             if d.guards[other] == guard {
-                report(c, d.files[decl], token, .duplicate, 0, other)
+                report_duplicate(c, decl, other)
                 return
             }
             other = d.links[other]
@@ -14282,10 +14342,37 @@ fn register(c: *Checker, decl: u32, guard: u32) {
     guarded[name] = decl
 }
 
-fn add_entry_code(c: *Checker, s: u32, guard: u32) {
-    c.entry_code[c.nentry_code] = s
-    c.entry_guards[c.nentry_code] = guard
-    c.nentry_code += 1
+fn add_entry_item(c: *Checker, owner: u32, item: EntryItem) -> u32 {
+    if c.nentry_items == c.entry_items_cap {
+        c.entry_items_cap *= 2
+        c.entry_items = bitcast([*]EntryItem, resize(bitcast(?[*]u8, c.entry_items), u64(c.entry_items_cap), sizeof(EntryItem)))
+    }
+    at := if owner != 0 then c.decls.values[owner] else c.entry_tail
+    k := c.nentry_items
+    c.nentry_items += 1
+    items := c.entry_items
+    items[k] = item
+    if owner != 0 {
+        items[k].site = items[at].site
+        c.decls.values[owner] = k
+    }
+    items[k].next = items[at].next
+    items[at].next = k
+    if at == c.entry_tail {
+        c.entry_tail = k
+    }
+    c.nentry_code += u32(item.gen == 0)
+    return k
+}
+
+fn add_entry_code(c: *Checker, owner: u32, file: u32, first: u32, end: u32, copy: u32, guard: u32) {
+    site := c.files[file].nodes.tokens[first]
+    _ = add_entry_item(c, owner, EntryItem.{ .file = file, .begin = first, .end = end, .copy = copy, .guard = guard, .site = site })
+}
+
+fn add_entry_gen(c: *Checker, owner: u32, gen: u32, file: u32, first: u32, end: u32) {
+    site := c.files[file].nodes.tokens[first]
+    c.decls.values[gen] = add_entry_item(c, owner, EntryItem.{ .file = file, .begin = first, .end = end, .site = site, .gen = gen })
 }
 
 @noinline fn reserve_decls(c: *Checker, n: u32) {
@@ -14407,12 +14494,13 @@ fn hole_of(kinds: [*]NodeKind, tokens: [*]u32, first: u32, root: u32) -> u32 {
     return i
 }
 
-fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_node: u32) {
+fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_node: u32, owner: u32) {
     d := &c.decls
     file := &c.files[f]
     kinds := file.nodes.kinds
     tokens := file.nodes.tokens
     placed := copy != 0 and c.copies[copy].code != 0
+    entry := if owner != 0 then d.values[owner] != 0 else file.entry
     first := first_node
     guard: u32 = 0
     s := begin
@@ -14426,7 +14514,11 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                     s = closing_for_item(c, f, s)
                     break next47
                 }
+                gen := d.count
                 s = declare_for(c, f, s, first, guard, copy)
+                if entry {
+                    add_entry_gen(c, owner, gen, f, first, item_end)
+                }
                 break next47
             }
             if kinds[root] in .{.comptime_then, .comptime_else, .comptime_if, .comptime_switch} {
@@ -14453,6 +14545,9 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 d.guards[id] = guard
                 d.copies[id] = copy
                 add_gen(c, id)
+                if entry {
+                    add_entry_gen(c, owner, id, f, first, item_end)
+                }
                 break next47
             }
 
@@ -14469,20 +14564,12 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
             }
 
             kind := decl_kinds[kinds[root]]
-            if placed and kind == DECL_NONE and kinds[root] != .package {
-                report(c, f, tokens[first], .code_top, 0, 0)
-                break next47
-            }
-            if (kind == DECL_VAR and !external or kind == DECL_NONE and !(kinds[root] in .{.import_decl, .package})) and file.entry and copy != 0 {
-                report(c, f, tokens[if kind == DECL_VAR then root else first], if placed then DiagnosticKind.code_top else DiagnosticKind.top_for, 0, 0)
-                break next47
-            }
-            if kind == DECL_VAR and file.entry and !external {
+            if kind == DECL_VAR and entry and !external {
                 if bitcast(u16, flags) != 0 {
                     report(c, f, tokens[root], .unsupported, 0, 0)
                     break next47
                 }
-                add_entry_code(c, s, guard)
+                add_entry_code(c, owner, f, first, item_end, copy, guard)
                 flags.entry = true
             }
             if kind == DECL_NONE {
@@ -14490,8 +14577,8 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                     report(c, f, tokens[root], .unsupported, 0, 0)
                 } else if kinds[root] == .import_decl {
                     declare_import(c, f, tokens[root])
-                } else if kinds[root] != .package and file.entry {
-                    add_entry_code(c, s, guard)
+                } else if kinds[root] != .package and entry {
+                    add_entry_code(c, owner, f, first, item_end, copy, guard)
                 } else if kinds[root] != .package {
                     report(c, f, tokens[first], .code_outside_entry, 0, 0)
                 }
@@ -14549,7 +14636,7 @@ fn declare(c: *Checker) {
         if c.files[f].entry {
             entry_file = f
         }
-        declare_items(c, f, 0, c.files[f].top_count, 0, 0)
+        declare_items(c, f, 0, c.files[f].top_count, 0, 0, 0)
     }
 
     for i in 0..c.nfiles * NPACKAGES {
@@ -15088,8 +15175,10 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
     c.decls.count = 1
     c.decls.cap = cap
     c.imports = bitcast([*]u32, calloc(u64(nfiles) * NPACKAGES, sizeof(u32))!!)
-    c.entry_code = bitcast([*]u32, malloc(u64(cap) * sizeof(u32))!!)
-    c.entry_guards = bitcast([*]u32, malloc(u64(cap) * sizeof(u32))!!)
+    c.entry_items_cap = 16
+    c.entry_items = bitcast([*]EntryItem, malloc(u64(c.entry_items_cap) * sizeof(EntryItem))!!)
+    c.entry_items[0] = EntryItem.{}
+    c.nentry_items = 1
     c.branches_cap = 16
     c.branches = bitcast([*]u64, malloc(u64(c.branches_cap) * sizeof(u64))!!)
     c.nbranches = 1
@@ -15264,6 +15353,10 @@ export fn check_package(c: *Checker) {
             }
             decl += 1
         }
+    }
+    if c.entry == 0 and c.nentry_code != 0 {
+        reserve_decls(c, 1)
+        declare_entry(c, c.entry_items[c.entry_items[0].next].file)
     }
     c.ir.globals_size = c.ir.nglobals
     c.ir.nexports = c.ir.ncallbacks
@@ -16424,8 +16517,7 @@ export fn check_free(c: *Checker) {
     exacts_free(&c.exacts)
     free(bitcast(?[*]u8, c.package_names))
     free(bitcast(?[*]u8, c.imports))
-    free(bitcast(?[*]u8, c.entry_code))
-    free(bitcast(?[*]u8, c.entry_guards))
+    free(bitcast(?[*]u8, c.entry_items))
     free(bitcast(?[*]u8, c.branches))
     free(bitcast(?[*]u8, c.guarded))
     free(bitcast(?[*]u8, c.local_consts))

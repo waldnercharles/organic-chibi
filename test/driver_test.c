@@ -148,6 +148,44 @@ static const char TOP_LIBRARY[] =
     "    return i32(strlen(os.args[os.args.len - 1]))\n"
     "}\n";
 
+static const char GENERATED_MAIN[] =
+    "extern fn printf(format: [*]u8, ..) -> i32\n"
+    "\n"
+    "total := 0\n"
+    "$for k in int.[1, 2, 3] {\n"
+    "    total += k\n"
+    "    $(\"seen_\", k) := k * 10\n"
+    "}\n"
+    "\n"
+    "fn seen() -> int {\n"
+    "    return seen_1 + seen_2 + seen_3\n"
+    "}\n"
+    "\n"
+    "_ = printf(\"%d %d\\n\", total, seen())\n"
+    "$greet(100)\n"
+    "_ = printf(\"%d %d\\n\", hello_count, greeted())\n"
+    "$parse(\"late := 9\\n_ = printf(\\\"parsed %d\\\\n\\\", late)\")\n";
+
+static const char GENERATED_LIBRARY[] =
+    "fn greet(base: int) -> code {\n"
+    "    return $code {\n"
+    "        hello_count := $base\n"
+    "        $for i in 0..3 {\n"
+    "            hello_count += $i + 1\n"
+    "        }\n"
+    "        fn greeted() -> int {\n"
+    "            return 7\n"
+    "        }\n"
+    "    }\n"
+    "}\n";
+
+static const char GENERATED_ONLY[] =
+    "extern fn printf(format: [*]u8, ..) -> i32\n"
+    "\n"
+    "$for k in int.[1, 2] {\n"
+    "    _ = printf(\"%d\\n\", $k)\n"
+    "}\n";
+
 static const char RUN_MAIN[] =
     "#!/usr/bin/env -S chibi run\n"
     "import \"std/os\"\n"
@@ -522,6 +560,29 @@ TEST_CASE(builds_top_level_code)
     return true;
 }
 
+TEST_CASE(builds_generated_top_level_code)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char a[64], b[64], only[64], program[64];
+    snprintf(a, sizeof a, "%s/generated.chibi", dir);
+    snprintf(b, sizeof b, "%s/library.chibi", dir);
+    snprintf(only, sizeof only, "%s/only.chibi", dir);
+    snprintf(program, sizeof program, "%s/generated", dir);
+    bool ok = write_file(dir, "generated.chibi", GENERATED_MAIN) && write_file(dir, "library.chibi", GENERATED_LIBRARY) && write_file(dir, "only.chibi", GENERATED_ONLY);
+
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, a, b, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, "6 60\n106 7\nparsed 9\n", 0, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", only, NULL }, true, "1\n2\n", 0, 0);
+
+    static const char *const files[] = { "generated.chibi", "library.chibi", "only.chibi", "generated" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(runs_programs)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -836,6 +897,7 @@ TEST_SUITE(driver_tests)
 #ifdef CHIBI_TEST_CC
     RUN_TEST_CASE(builds_programs);
     RUN_TEST_CASE(builds_top_level_code);
+    RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);
     RUN_TEST_CASE(builds_release_fast);
     RUN_TEST_CASE(names_programs);

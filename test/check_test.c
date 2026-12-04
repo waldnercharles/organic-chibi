@@ -16093,7 +16093,7 @@ static const Case COMPILE_TIME[] = {
       "    $(\"x\") := 2\n"
       "    return t + x\n"
       "}\n",
-      "a:2:11: `a` is already declared at a:2:11\n"
+      "a:2:11: each copy of this code declares `a`; a hole such as `$(\"a\", i)` gives each copy its own name\n"
       "a:4:7: a hole names a top-level declaration only directly inside a `$for` for now\n"
       "a:7:15: a hole names a top-level declaration only directly inside a `$for` for now\n"
       "a:9:8: `1bad` can't be a name: a name starts with a letter or `_` and holds only letters, digits and `_`\n"
@@ -16217,7 +16217,7 @@ static const Case QUOTES[] = {
       "}\n"
       "fn f() {}\n"
       "$statements()\n",
-      "a:3:9: code placed at the top level holds only declarations for now\n"
+      "a:3:9: only the file you run may contain code\n"
       "fn statements() -> code\n"
       "fn f() -> void\n"
       "const K = 1\n" },
@@ -16409,14 +16409,55 @@ TEST_CASE(compile_time)
         REQUIRE(checks_to(&MEMORY[i].src, 1, 1, MEMORY[i].want));
     }
 
-    static const char entry_for[] = "$for x in 0..2 {\n"
-                                    "    y := x\n"
+    static const char entry_for[] = "total := 1\n"
+                                    "$for x in 0..2 {\n"
+                                    "    $(\"y\", x) := x * 10\n"
+                                    "    total += x\n"
                                     "    fn $(\"f\", x)() {}\n"
                                     "}\n";
+    static const char entry_clash[] = "$for x in 0..2 {\n"
+                                      "    y := x\n"
+                                      "}\n";
     const char *entry_fors[] = { entry_for };
     REQUIRE(checks_to(entry_fors, 1, 0,
-                      "a:2:5: a `$for` at the top level holds only declarations for now\n"
-                      "fn f0() -> void\nfn f1() -> void\n"));
+                      "total: int\n"
+                      "export fn main(argc: i32, argv: [*]cstring) -> i32\n"
+                      "y0: int\n"
+                      "fn f0() -> void\n"
+                      "y1: int\n"
+                      "fn f1() -> void\n"));
+    static const char entry_main[] = "$for x in 0..2 {\n"
+                                     "    fn $(\"f\", x)() {}\n"
+                                     "}\n"
+                                     "export fn main(argc: i32, argv: [*]cstring) -> i32 {\n"
+                                     "    return 0\n"
+                                     "}\n";
+    const char *entry_mains[] = { entry_main };
+    REQUIRE(checks_to(entry_mains, 1, 0,
+                      "export fn main(argc: i32, argv: [*]cstring) -> i32\n"
+                      "fn f0() -> void\n"
+                      "fn f1() -> void\n"));
+    static const char entry_site[] = "$wrong()\n"
+                                     "n := count + 1\n";
+    static const char entry_lib[] = "fn wrong() -> code {\n"
+                                    "    return $code {\n"
+                                    "        count := 1\n"
+                                    "        count = \"no\"\n"
+                                    "    }\n"
+                                    "}\n";
+    const char *entry_sites[] = { entry_site, entry_lib };
+    REQUIRE(checks_to(entry_sites, 2, 0,
+                      "b:4:17: `untyped string` and `int` don't mix without a conversion\n"
+                      "n: int\n"
+                      "fn wrong() -> code\n"
+                      "export fn main(argc: i32, argv: [*]cstring) -> i32\n"
+                      "count: int\n"));
+    const char *entry_clashes[] = { entry_clash };
+    REQUIRE(checks_to(entry_clashes, 1, 0,
+                      "a:2:5: each copy of this code declares `y`; a hole such as `$(\"y\", i)` gives each copy its own name\n"
+                      "y: int\n"
+                      "y = ?\n"
+                      "export fn main(argc: i32, argv: [*]cstring) -> i32\n"));
     return true;
 }
 

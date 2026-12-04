@@ -216,6 +216,18 @@ typedef struct
     u32 file;
     u32 begin;
     u32 end;
+    u32 copy;
+    u32 guard;
+    u32 site;
+    u32 gen;
+    u32 next;
+} EntryItem;
+
+typedef struct
+{
+    u32 file;
+    u32 begin;
+    u32 end;
     u32 first_item;
     u32 nitems;
     u32 first;
@@ -537,7 +549,10 @@ typedef struct
     u32 set_checks_cap;
     u32 zeroed;
     u32 zeroed_align;
-    u32 *entry_code;
+    EntryItem *entry_items;
+    u32 nentry_items;
+    u32 entry_items_cap;
+    u32 entry_tail;
     u32 nentry_code;
     u32 entry;
     u32 args;
@@ -548,7 +563,6 @@ typedef struct
     BitPlace *bit_places;
     u32 nbit_places;
     u32 bit_places_cap;
-    u32 *entry_guards;
     u64 *branches;
     u32 nbranches;
     u32 branches_cap;
