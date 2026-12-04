@@ -12002,7 +12002,7 @@ fn hole_part_end(kinds: [*]NodeKind, begin: u32) -> u32 {
     if c.placing != 0 and placed(c, node) {
         return place_hole(c, node)
     }
-    file := c.decls.files[decl]
+    file := c.body.file
     kinds := c.files[file].nodes.kinds
     tokens := c.files[file].nodes.tokens
     token := tokens[node]
@@ -13144,11 +13144,11 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
         return
     }
 
-    file := c.decls.files[decl]
+    file := c.body.file
     at_file := file
     at := token
     if e.fail_at != EVAL_NONE {
-        at_file = c.decls.files[e.fail_decl]
+        at_file = if e.fail_depth <= 1 then file else c.decls.files[e.fail_decl]
         at = e.fail_at
     }
     kind := if failure < EVAL_ACCESS then u32(DiagnosticKind.eval_overflow) + failure - 1 else u32(DiagnosticKind.eval_access) + failure - EVAL_ACCESS
@@ -13157,17 +13157,17 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
 }
 
 fn keep_aggregate(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeId, result: [*]u8) -> Operand {
-    at := reserve_data(c, c.decls.files[decl], token, type)
+    at := reserve_data(c, c.body.file, token, type)
     if at == NO_SLOT {
         return poison
     }
-    e.keep_file = c.decls.files[decl]
+    e.keep_file = c.body.file
     e.keep_token = token
 
     size := check_type_size(c, type)
     c.ir.data[at:size] = result[0:size]
     if !eval_keep(e, type, u64(at)) {
-        report(c, c.decls.files[decl], token, .eval_escape, 0, 0)
+        report(c, c.body.file, token, .eval_escape, 0, 0)
         return poison
     }
     return Operand.{ .type = type, .ref = at }
@@ -13176,10 +13176,10 @@ fn keep_aggregate(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeI
 fn keep_string(c: *Checker, e: *Evaluator, decl: u32, token: u32, p: u64, n: u64) -> Operand {
     inside := eval_in_data(e, p, n)
     if (p != 0 or n != 0) and !inside and !(e.nallocs != 0 and eval_in_heap(e, p, n)) {
-        report(c, c.decls.files[decl], token, .eval_escape, 0, 0)
+        report(c, c.body.file, token, .eval_escape, 0, 0)
         return poison
     }
-    at := reserve_bytes(c, c.decls.files[decl], token, n + 1, 1)
+    at := reserve_bytes(c, c.body.file, token, n + 1, 1)
     if at == NO_SLOT {
         return poison
     }
@@ -13207,7 +13207,7 @@ fn data_offset(c: *Checker, address: u32) -> u64 {
 
 fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32, effects: bool) -> Operand {
     v := v_in
-    file := c.decls.files[decl]
+    file := c.body.file
     place := is_place(v)
     run := effects and v.type == .void
     if v.type == .none or !place and !run and is_constant(v) {
@@ -13231,7 +13231,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     } else if place and !aggregate {
         v = check_convert(c, file, token, v, type)
     }
-    if c.ndiags != ndiags or c.ndiags != 0 and c.body.calls != 0 {
+    if c.ndiags != ndiags {
         return poison
     }
 
@@ -13298,6 +13298,8 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
 @inline fn begin_dollar(c: *Checker, decl: u32) -> Outer {
     outer := begin_body(c, decl, .none)
     c.body.dollar = if outer.body.dollar != 0 then outer.body.dollar else outer.body.owner
+    c.body.file = outer.body.file
+    c.body.home = outer.body.file
     return outer
 }
 
@@ -13321,7 +13323,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
 }
 
 @noinline fn choose_if(c: *Checker, decl: u32, node: u32, branch: *u32) -> u32 {
-    file := c.decls.files[decl]
+    file := c.body.file
     kinds := c.files[file].nodes.kinds
     tokens := c.files[file].nodes.tokens
     token := tokens[node]
@@ -13337,7 +13339,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
             header := choice_then(kinds, i)
             v := comptime_value(c, decl, i + 1, header, token, false)
             if v.type != .none and v.type != .bool {
-                report(c, c.decls.files[decl], tokens[i + 1], .not_bool, u32(v.type), 0)
+                report(c, c.body.file, tokens[i + 1], .not_bool, u32(v.type), 0)
                 v = poison
             }
             if v.type == .none {
@@ -13376,7 +13378,7 @@ fn arm_of(c: *Checker, n: u32, key: u64) -> u32 {
 }
 
 @noinline fn choose_arm(c: *Checker, decl: u32, node: u32, branch: *u32) -> u32 {
-    file := c.decls.files[decl]
+    file := c.body.file
     kinds := c.files[file].nodes.kinds
     tokens := c.files[file].nodes.tokens
     token := tokens[node]
@@ -13440,7 +13442,7 @@ fn arm_of(c: *Checker, n: u32, key: u64) -> u32 {
 }
 
 fn choose_branch(c: *Checker, decl: u32, node: u32, branch: *u32) -> u32 {
-    if c.files[c.decls.files[decl]].nodes.kinds[node] == .comptime_if_start {
+    if c.files[c.body.file].nodes.kinds[node] == .comptime_if_start {
         return choose_if(c, decl, node, branch)
     }
     return choose_arm(c, decl, node, branch)
@@ -13459,7 +13461,7 @@ fn integer_constant(o: Operand) -> bool {
 }
 
 @noinline fn range_items(c: *Checker, decl: u32, begin: u32, node: u32, token: u32, items: *ForItems) -> bool {
-    file := c.decls.files[decl]
+    file := c.body.file
     ndiags := c.ndiags
     reserve_stack(c, node - begin + 1)
     outer := begin_dollar(c, decl)
@@ -13541,7 +13543,7 @@ fn for_index(c: *Checker, items: *ForItems, k: u64) -> Operand {
 }
 
 @noinline fn for_items(c: *Checker, decl: u32, node: u32, value: u32, token: u32, items: *ForItems) -> bool {
-    file := c.decls.files[decl]
+    file := c.body.file
     kinds := c.files[file].nodes.kinds
     tokens := c.files[file].nodes.tokens
     if kinds[value - 1] in .{.range, .range_inclusive} {
@@ -13587,7 +13589,7 @@ fn for_jumps(kinds: [*]NodeKind, begin: u32, end: u32) -> bool {
 }
 
 @noinline fn comptime_for_members(c: *Checker, decl: u32, node: u32, value: u32, body: u32, end: u32) -> u32 {
-    file := c.decls.files[decl]
+    file := c.body.file
     token := c.files[file].nodes.tokens[node] - 1
     items := ForItems.{}
     if !for_items(c, decl, node, value, token, &items) {
@@ -13629,7 +13631,7 @@ fn for_value_node(kinds: [*]NodeKind, node: u32) -> u32 {
     if c.placing != 0 and placed(c, node) {
         return place_choice(c, decl, node)
     }
-    file := c.decls.files[decl]
+    file := c.body.file
     kinds := c.files[file].nodes.kinds
     token := c.files[file].nodes.tokens[node] - 1
     end := closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for)
@@ -13962,6 +13964,7 @@ fn check_body(c: *Checker, decl: u32) {
     end := d.roots[decl]
     fn_ := d.types[decl]
     base := c.sp
+    ndiags := c.ndiags
 
     outer := open_body(c, decl, fn_)
     code := c.body.code
@@ -14029,6 +14032,7 @@ fn check_body(c: *Checker, decl: u32) {
     c.nlocal_consts = nconsts
     c.placing = placing
     close_body(c, decl, &outer, param_slots)
+    c.ir.funcs[d.funcs[decl] - 1].failed = c.ndiags != ndiags
 }
 
 @noinline fn check_store_args(c: *Checker, file: u32, token: u32, argc: u32, argv: u32) {

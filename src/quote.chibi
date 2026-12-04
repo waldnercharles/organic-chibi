@@ -350,7 +350,7 @@ fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u
 
 fn placed(c: *Checker, node: u32) -> bool {
     p := &c.codes[c.placing - 1]
-    return p.file == c.body.file and node >= p.begin and node < p.end
+    return p.file == c.body.file and node >= p.begin and node < p.end and !p.parsed
 }
 
 fn code_entry(c: *Checker, handle: u32, node: u32) -> u32 {
@@ -488,10 +488,6 @@ fn never_narrow(c: *Checker, slot: u32) {
 @noinline fn site_value(c: *Checker, decl: u32, node: u32, last: u32) -> Operand {
     f := &c.files[c.body.file]
     token := f.nodes.tokens[node]
-    if c.codes[c.placing - 1].parsed {
-        report(c, c.body.file, token, .parse_dollar, 0, 0)
-        return poison
-    }
     k := code_entry(c, c.placing, node)
     if k == NO_SLOT {
         return if f.nodes.kinds[last + 1] == .expr_stmt then Operand.{ .type = .void } else poison
@@ -503,11 +499,6 @@ fn never_narrow(c: *Checker, slot: u32) {
 @noinline fn place_hole(c: *Checker, node: u32) -> u32 {
     f := &c.files[c.body.file]
     end := closing_node(f.nodes.kinds, node, .hole_start, .hole, .hole)
-    if c.codes[c.placing - 1].parsed {
-        report(c, c.body.file, f.nodes.tokens[node], .parse_dollar, 0, 0)
-        f.tokens.ids[f.nodes.tokens[node]] = 0
-        return end
-    }
     k := code_entry(c, c.placing, node)
     f.tokens.ids[f.nodes.tokens[node]] = if k != NO_SLOT then c.code_entries[k].value.ref else 0
     return end
@@ -518,13 +509,6 @@ fn never_narrow(c: *Checker, slot: u32) {
     kinds := f.nodes.kinds
     token := f.nodes.tokens[node]
     end := if kinds[node] == .comptime_for_start then closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for) else choice_end(kinds, node)
-    if c.codes[c.placing - 1].parsed {
-        report(c, c.body.file, token, .parse_dollar, 0, 0)
-        if in_body(c) {
-            push(c, token, OPERAND_STMT, 0)
-        }
-        return end
-    }
     k := code_entry(c, c.placing, node)
     h := if k != NO_SLOT then code_handle(c, c.code_entries[k].value) else 0
     _ = place_code(c, decl, h, token, .none, true)

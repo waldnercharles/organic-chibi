@@ -61,6 +61,7 @@ struct Evaluator {
     failure: u32,
     fail_decl: u32,
     fail_at: u32,
+    fail_depth: u32,
     second: u64,
     maps: [*]?*EvalMaps = undefined,
     nmaps: u32,
@@ -398,6 +399,7 @@ fn eval_fail(e: *Evaluator, f: *EvalFunc, i: u32, failure: u32) -> u32 {
         e.failure = failure
         e.fail_decl = f.decl
         e.fail_at = eval_token(f, i)
+        e.fail_depth = e.depth
     }
     return failure
 }
@@ -1202,7 +1204,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 if c.decls.funcs[a] == 0 {
                     need_body(c, a, c.decls.files[a], c.files[c.decls.files[a]].nodes.tokens[c.decls.roots[a]])
                 }
-                if c.decls.funcs[a] == 0 or c.ndiags != 0 {
+                if c.decls.funcs[a] == 0 or c.ir.funcs[c.decls.funcs[a] - 1].failed {
                     fail = EVAL_REPORTED
                     break sw
                 }

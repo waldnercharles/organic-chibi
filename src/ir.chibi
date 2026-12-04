@@ -83,6 +83,7 @@ struct IrFunc {
     stack_args: u32,
     most_words: u32,
     passes_memory: bool,
+    failed: bool,
     fixed_ops: u32,
 }
 

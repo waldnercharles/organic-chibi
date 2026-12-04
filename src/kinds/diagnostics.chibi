@@ -209,7 +209,6 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "code_run_time", "code exists only while compiling, but the program can reach this `$code` while it runs" },
     .{ "shadow_placed", "`%t` is already a local, declared in another file" },
     .{ "parse_text", "the text given to `parse` doesn't parse, at %c:%C of it: %t" },
-    .{ "parse_dollar", "a `$` in text from `parse` works only at the top level for now" },
 ]
 
 enum DiagnosticKind: u8 {
