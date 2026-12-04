@@ -12080,7 +12080,7 @@ fn hole_part_end(kinds: [*]NodeKind, begin: u32) -> u32 {
 
 @noinline fn comptime_hole(c: *Checker, decl: u32, node: u32) -> u32 {
     if c.placing != 0 and placed(c, node) {
-        return place_hole(c, node)
+        return place_hole(c, decl, node)
     }
     file := c.body.file
     kinds := c.files[file].nodes.kinds
@@ -12093,6 +12093,11 @@ fn hole_part_end(kinds: [*]NodeKind, begin: u32) -> u32 {
         v := comptime_value(c, decl, begin, end, token, false)
         reserve_stack(c, 1)
         push_operand(c, tokens[begin], v)
+        if kinds[end] == .hole and c.sp == first + 1 and v.type == .code and kinds[end + 1] in .{.enum_member, .empty_member} {
+            c.sp = first
+            _ = place_members(c, decl, node, token, v)
+            return end + 1
+        }
         if kinds[end] == .hole {
             name := hole_name(c, file, token, first)
             c.sp = first

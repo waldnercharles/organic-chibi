@@ -157,6 +157,18 @@ fn quotes_value(c: *Checker, type: TypeId) -> bool {
     return last
 }
 
+@noinline fn quote_member_code(c: *Checker, file: u32, node: u32, token: u32, v: Operand) {
+    words: [3]u32 = .[node, 0, 0]
+    if is_constant(v) {
+        words[1] = v.ref
+        words[2] = u32(v.type)
+        _ = emit_extra(c, .quote, .none, QUOTE_CONST, words[0..].ptr, 3)
+        return
+    }
+    words[1] = operand_ir(c, check_convert(c, file, token, v, .code))
+    _ = emit_extra(c, .quote, .code, QUOTE_VALUE, words[0..].ptr, 3)
+}
+
 @noinline fn quote_hole(c: *Checker, decl: u32, file: u32, node: u32) -> u32 {
     kinds := c.files[file].nodes.kinds
     base := c.sp
@@ -169,6 +181,10 @@ fn quotes_value(c: *Checker, type: TypeId) -> bool {
         walk(c, decl, begin, end)
         v_token := c.stack_tokens[c.sp - 1]
         v := pop(c)
+        if c.sp == base and kinds[end] == .hole and kinds[end + 1] in .{.enum_member, .empty_member} and (if is_place(v) then place_type(c, v) else v.type) == .code {
+            quote_member_code(c, file, node, v_token, v)
+            return end
+        }
         if is_value_type(v.type) and is_constant(v) {
             if write_hole_part(c, v, nil) == HOLE_INVALID {
                 report(c, file, v_token, .hole_part, 0, u32(v.type))
@@ -629,10 +645,14 @@ fn members_of(c: *Checker, decl: u32) -> CodeKind {
     return if v.type == .code or f.nodes.kinds[last + 1] == .member_code then place_operand(c, decl, last, token, v) else v
 }
 
-@noinline fn place_hole(c: *Checker, node: u32) -> u32 {
+@noinline fn place_hole(c: *Checker, decl: u32, node: u32) -> u32 {
     f := &c.files[c.body.file]
     end := closing_node(f.nodes.kinds, node, .hole_start, .hole, .hole)
     k := code_entry(c, c.placing, node)
+    if k != NO_SLOT and c.code_entries[k].value.type == .code {
+        _ = place_members(c, decl, node, f.nodes.tokens[node], c.code_entries[k].value)
+        return end + 1
+    }
     f.tokens.ids[f.nodes.tokens[node]] = if k != NO_SLOT then c.code_entries[k].value.ref else 0
     return end
 }
