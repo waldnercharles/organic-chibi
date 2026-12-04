@@ -44,6 +44,5 @@ bool debugger_attached(void);
 u32 cpu_features(void);
 void *job_start(void (*run)(u8 *), u8 *arg);
 void job_wait(void *job);
-int call_main(int (*main)(int, char **), int argc, char **argv);
 
 #endif

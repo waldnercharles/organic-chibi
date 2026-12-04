@@ -147,9 +147,3 @@ job_wait(void *arg)
     pthread_join(job->thread, NULL);
     free(job);
 }
-
-int
-call_main(int (*main)(int, char **), int argc, char **argv)
-{
-    return main(argc, argv);
-}
