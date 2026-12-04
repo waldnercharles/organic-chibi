@@ -16558,8 +16558,8 @@ static const Case C_CALLS[] = {
       "const F := formatted()\n"
       "const G := through()\n",
 #if defined(__APPLE__) && defined(__aarch64__)
-      "a:4:10: compile-time code can't pass C's `..` arguments on macOS arm64 yet, needed for `F` at a:12:7\n"
-      "a:10:12: compile-time code can't pass C's `..` arguments on macOS arm64 yet, needed for `G` at a:13:7\n"
+      "a:4:5: compile-time code can't pass C's `..` arguments on macOS arm64 yet, needed for `F` at a:12:7\n"
+      "a:10:5: compile-time code can't pass C's `..` arguments on macOS arm64 yet, needed for `G` at a:13:7\n"
       "extern fn snprintf(buf: ?[*]u8, n: u64, format: ?[*]u8, ..) -> i32\n"
       "fn formatted() -> int\n"
       "fn through() -> i32\n"
