@@ -81,6 +81,7 @@ const TYPE_ROWS := TypeRow.[
     .{ .name = "string", .kind = TYPE_SLICE, .elem = "u8", .arg1 = 1, .text = "string" },
     .{ .name = "cstring", .kind = TYPE_MANY, .elem = "u8", .arg1 = 1, .text = "cstring" },
     .{ .name = "code", .kind = TYPE_CODE, .arg0 = 32, .text = "code" },
+    .{ .name = "type_value", .kind = TYPE_TYPE, .arg0 = 64, .text = "type" },
 ]
 
 enum TypeId: u32 {

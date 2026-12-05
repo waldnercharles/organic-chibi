@@ -50,7 +50,7 @@ fn meta_struct(c: *Checker) -> TypeId {
     first := c.nmembers
     reserve_members(c, 3)
     c.members[first] = Member.{ .name = meta_name(c, "name"), .type = .string, .value = MEMBER_NONE }
-    c.members[first + 1] = Member.{ .name = meta_name(c, "type"), .type = .type, .value = MEMBER_NONE }
+    c.members[first + 1] = Member.{ .name = .type, .type = .type_value, .value = MEMBER_NONE }
     c.members[first + 2] = Member.{ .name = meta_name(c, "offset"), .type = .i64, .value = MEMBER_NONE }
     c.nmembers += 3
     d.members[decl] = first
@@ -96,12 +96,16 @@ fn text_constant(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> Ope
     }
 
     record := meta_type(c, 1)
+    n := d.member_counts[decl]
+    array := intern_type(c, TYPE_ARRAY, u32(record), u64(n))
+    if d.meta_fields[decl] != 0 {
+        return Operand.{ .type = array, .ref = d.meta_fields[decl] - 1 }
+    }
+
     record_decl := c.types.arg0[record]
     stride := u32(check_type_size(c, record))
     type_at := u32(check_member_offset(c, record_decl, d.members[record_decl] + 1))
     offset_at := u32(check_member_offset(c, record_decl, d.members[record_decl] + 2))
-    n := d.member_counts[decl]
-    array := intern_type(c, TYPE_ARRAY, u32(record), u64(n))
     at := reserve_data(c, file, token, array)
     if at == NO_SLOT {
         return poison
@@ -119,6 +123,7 @@ fn text_constant(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> Ope
         mem.unaligned_store(to + type_at, u64(if m.type != .none then m.type else TypeId.void))
         mem.unaligned_store(to + offset_at, if k == TYPE_UNION then u64(0) else check_member_offset(c, decl, d.members[decl] + i))
     }
+    d.meta_fields[decl] = at + 1
     return Operand.{ .type = array, .ref = at }
 }
 
@@ -152,6 +157,21 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     return Operand.{ .type = .type, .ref = c.types.arg0[t] }
 }
 
+@noinline fn meta_ident_run_time(c: *Checker, file: u32, token: u32, first_arg: u32, nargs: u32) -> Operand {
+    for i in first_arg..first_arg + nargs {
+        c.stack[i] = name_part(c, file, c.stack_tokens[i], c.stack[i])
+        if c.stack[i].type == .none {
+            return poison
+        }
+    }
+
+    for i in first_arg..first_arg + nargs {
+        emit_name_part(c, c.stack[i])
+    }
+    c.quotes += 1
+    return Operand.{ .type = .code, .ref = REF_VALUE | check_emit(c, .meta, .code, u32(NameId.ident), token) }
+}
+
 @noinline fn meta_ident(c: *Checker, file: u32, token: u32, first_arg: u32, nargs: u32) -> Operand {
     if nargs == 0 {
         report(c, file, token, .arg_count, 1, nargs)
@@ -159,9 +179,11 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     }
     for i in first_arg..first_arg + nargs {
         o := c.stack[i]
-        if o.type != .none and !(is_value_type(o.type) and is_constant(o)) {
-            report(c, file, c.stack_tokens[i], .meta_ident_part, 0, 0)
+        if o.type == .none {
             return poison
+        }
+        if !(is_value_type(o.type) and is_constant(o)) {
+            return meta_ident_run_time(c, file, token, first_arg, nargs)
         }
     }
 
@@ -174,6 +196,18 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     return if h != 0 then Operand.{ .type = .code, .ref = exact_int(&c.exacts, int(h)) } else poison
 }
 
+@noinline fn meta_run_time(c: *Checker, token: u32, name: NameId, a: Operand) -> Operand {
+    words: [2]u32 = .[operand_ir(c, a), token]
+    c.quotes += 1
+    if name in .{.fields, .type_name} {
+        type := if name == .fields then slice_type(c, meta_type(c, 1)) else TypeId.string
+        at := emit_extra(c, .meta, type, u32(name), words[0..].ptr, 2)
+        return make_pair(c, type, at, check_emit(c, .second, .i64, 0, 0))
+    }
+    type := if name == .kind then meta_type(c, 0) else TypeId.type_value
+    return Operand.{ .type = type, .ref = REF_VALUE | emit_extra(c, .meta, type, u32(name), words[0..].ptr, 2) }
+}
+
 @noinline fn call_meta(c: *Checker, file: u32, token: u32, name: NameId, first_arg: u32, nargs: u32) -> Operand {
     if name == .ident {
         return meta_ident(c, file, token, first_arg, nargs)
@@ -184,14 +218,17 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     }
     a := c.stack[first_arg]
     a_token := c.stack_tokens[first_arg]
-    if a.type != .type {
-        if a.type != .none {
-            report(c, file, a_token, .not_type, 0, 0)
-        }
+    if is_place(a) and place_type(c, a) == .type_value {
+        a = check_convert(c, file, a_token, a, .type_value)
+    }
+    if a.type == .type_value and !is_constant(a) {
+        return meta_run_time(c, a_token, name, a)
+    }
+    t := type_operand(c, file, a_token, a)
+    if t == .none {
         return poison
     }
 
-    t := TypeId(a.ref)
     switch name {
         .fields => {
             return meta_fields(c, file, a_token, t)

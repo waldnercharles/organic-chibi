@@ -429,6 +429,7 @@ typedef struct
     u32 *guards;
     u32 *links;
     u32 *copies;
+    u32 *meta_fields;
     u32 count;
     u32 cap;
 } Decls;

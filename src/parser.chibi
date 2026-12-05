@@ -561,9 +561,20 @@ fn parse_operand(p: *Parser) -> void {
         p.tokens.ids[at] = 0
         p.pos += 1
         parser_emit(p, .comptime_start, at)
-        parse_operand(p)
+        if p.tokens.kinds[p.pos] != .lparen {
+            parse_operand(p)
+            parser_emit(p, .comptime, at)
+            p.depth -= 1
+            return
+        }
+        p.pos += 1
+        p.brackets += 1
+        parse_binary(p, PREC_OR)
+        expect(p, .rparen, "expected `)`")
+        p.brackets -= 1
         parser_emit(p, .comptime, at)
         p.depth -= 1
+        parse_postfix(p)
         return
     }
 

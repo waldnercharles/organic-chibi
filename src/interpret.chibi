@@ -19,7 +19,9 @@ const EVAL_C_SIGNATURE := 107
 const EVAL_C_VARIADIC := 108
 const EVAL_C_GLOBAL := 109
 const EVAL_C_CALLBACKS := 110
-const EVAL_REPORTED := 111
+const EVAL_TYPE := 111
+const EVAL_NO_MEMBER := 112
+const EVAL_REPORTED := 113
 const EVAL_C_INTS := 6
 const EVAL_C_FLOATS := 8
 const EVAL_CALLBACKS := 16
@@ -1138,7 +1140,7 @@ fn eval_push_entry(c: *Checker, node: u32, value: Operand) -> u32 {
     }
     if c.ncode_stack == c.code_stack_cap {
         c.code_stack_cap *= 2
-        c.code_stack = bitcast([*]CodeEntry, resize(bitcast(?[*]u8, c.code_stack), u64(c.code_stack_cap), sizeof(CodeEntry)))
+        $grow(c.code_stack, c.code_stack_cap, CodeEntry)
     }
     c.code_stack[c.ncode_stack] = CodeEntry.{ .node = node, .value = value }
     c.ncode_stack += 1
@@ -1171,6 +1173,9 @@ fn eval_site_file(c: *Checker) -> u32 {
     bits := eval_operand(f, vals, x[1])
     if type == .code {
         return eval_push_entry(c, x[0], Operand.{ .type = .code, .ref = exact_int(&c.exacts, bitcast(int, bits)) })
+    }
+    if type == .type_value {
+        return if holds_type(c, bits) then eval_push_entry(c, x[0], Operand.{ .type = .type, .ref = u32(bits) }) else EVAL_TYPE
     }
     if type == .string {
         n := eval_operand(f, vals, x[2])
@@ -1220,8 +1225,7 @@ fn eval_site_file(c: *Checker) -> u32 {
     }
     n := write_hole_part(c, o, nil)
     if n == HOLE_INVALID {
-        report(c, eval_site_file(c), eval_site_token(c, x[0]), .hole_part, 0, u32(type))
-        return EVAL_REPORTED
+        return EVAL_NO_MEMBER
     }
     if eval_text(c, n) != 0 {
         return EVAL_MEMORY
@@ -1231,7 +1235,7 @@ fn eval_site_file(c: *Checker) -> u32 {
     return 0
 }
 
-@noinline fn eval_name(e: *Evaluator, node: u32) -> u32 {
+fn eval_take_name(e: *Evaluator) -> NameId {
     c := e.c
     text := c.code_text + e.text_base
     len := c.ncode_text - e.text_base
@@ -1249,7 +1253,14 @@ fn eval_site_file(c: *Checker) -> u32 {
     } else {
         grow_name_tables(c)
     }
-    if !is_name_text(kept, u64(len)) {
+    return name
+}
+
+@noinline fn eval_name(e: *Evaluator, node: u32) -> u32 {
+    c := e.c
+    name := eval_take_name(e)
+    text := names_get(c.names, name)
+    if !is_name_text(text.text, u64(text.len)) {
         report(c, eval_site_file(c), eval_site_token(c, node), .hole_text, u32(name), 0)
         return EVAL_REPORTED
     }
@@ -1283,11 +1294,11 @@ fn eval_site_file(c: *Checker) -> u32 {
     n := c.ncode_stack - r.mark
     if c.ncodes == c.codes_cap {
         c.codes_cap *= 2
-        c.codes = bitcast([*]CodeValue, resize(bitcast(?[*]u8, c.codes), u64(c.codes_cap), sizeof(CodeValue)))
+        $grow(c.codes, c.codes_cap, CodeValue)
     }
     if c.ncode_entries + n > c.code_entries_cap {
         c.code_entries_cap = 2 * (c.ncode_entries + n)
-        c.code_entries = bitcast([*]CodeEntry, resize(bitcast(?[*]u8, c.code_entries), u64(c.code_entries_cap), sizeof(CodeEntry)))
+        $grow(c.code_entries, c.code_entries_cap, CodeEntry)
     }
     if n != 0 {
         c.code_entries[c.ncode_entries:n] = c.code_stack[r.mark:n]
@@ -1345,7 +1356,7 @@ fn eval_site_file(c: *Checker) -> u32 {
         }
         if c.ncode_opens == c.code_opens_cap {
             c.code_opens_cap *= 2
-            c.code_opens = bitcast([*]CodeOpen, resize(bitcast(?[*]u8, c.code_opens), u64(c.code_opens_cap), sizeof(CodeOpen)))
+            $grow(c.code_opens, c.code_opens_cap, CodeOpen)
         }
         c.code_opens[c.ncode_opens] = CodeOpen.{
             .open = i,
@@ -1366,6 +1377,58 @@ fn eval_site_file(c: *Checker) -> u32 {
         return eval_part(e, f, vals, TypeId(x[2]), x, true)
     }
     return eval_part(e, f, vals, type, x, false)
+}
+
+@noinline fn eval_ident(e: *Evaluator, f: *EvalFunc, token: u32, out: *u64) -> u32 {
+    c := e.c
+    file := c.decls.files[f.decl]
+    name := eval_take_name(e)
+    text := names_get(c.names, name)
+    if !is_name_text(text.text, u64(text.len)) {
+        report(c, file, token, .hole_text, u32(name), 0)
+        return EVAL_REPORTED
+    }
+    h := parse_text(c, file, token, text.text, u64(text.len))
+    if h == 0 {
+        return EVAL_REPORTED
+    }
+    out.* = u64(h)
+    return 0
+}
+
+@noinline fn eval_meta(e: *Evaluator, f: *EvalFunc, vals: [*]u64, a: u32, b: u32, out: *u64) -> u32 {
+    c := e.c
+    name := NameId(a)
+    if name == .ident {
+        return eval_ident(e, f, b, out)
+    }
+    x := f.code.extra + f.first_extra + b
+    bits := eval_operand(f, vals, x[0])
+    if !holds_type(c, bits) {
+        return EVAL_TYPE
+    }
+
+    t := TypeId(u32(bits))
+    file := c.decls.files[f.decl]
+    if name == .kind {
+        out.* = u64(META_KIND_OF[c.types.kinds[t]])
+        return 0
+    }
+    r := if name == .elem then meta_elem(c, file, x[1], t) else if name == .fields then meta_fields(c, file, x[1], t) else meta_type_name(c, file, x[1], t)
+    if r.type == .none {
+        return EVAL_REPORTED
+    }
+    if name == .elem {
+        out.* = u64(r.ref)
+        return 0
+    }
+    if !eval_sync_data(e) {
+        return EVAL_MEMORY
+    }
+    at := if name == .fields then r.ref else c.string_offsets[r.ref]
+    out.* = bitcast(u64, e.memory) + u64(at)
+    e.second = if name == .fields then c.types.arg1[r.type] else u64(c.string_lengths[r.ref])
+    return 0
 }
 
 fn eval_replicate(v: u64, bits_: u32) -> u64 {
@@ -2282,6 +2345,9 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             }
             .quote => {
                 fail = eval_quote(e, f, vals, i, type, a, b, &v)
+            }
+            .meta => {
+                fail = eval_meta(e, f, vals, a, b, &v)
             }
             _ => {
                 fail = EVAL_UNSUPPORTED

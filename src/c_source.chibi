@@ -230,7 +230,7 @@ fn produces(s: *Source, i: u32) -> bool {
         k := s.c.types.kinds[type]
         return type != .void and k != TYPE_STRUCT and k != TYPE_ARRAY
     }
-    return kind < .call or kind == .end and type != .none or kind == .quote and s.code.as[g] in .{QUOTE_CLOSE, QUOTE_PARSE}
+    return kind < .call or kind == .end and type != .none or kind == .quote and s.code.as[g] in .{QUOTE_CLOSE, QUOTE_PARSE} or kind == .meta
 }
 
 fn extra(s: *Source, b: u32) -> [*]u32 {
@@ -433,7 +433,7 @@ fn put_object_type(s: *Source, type: TypeId) {
 fn add_format_op(s: *Source, op: u32) {
     if s.nformat_ops == s.format_ops_cap {
         s.format_ops_cap *= 2
-        s.format_ops = bitcast([*]u32, resize(bitcast(?[*]u8, s.format_ops), u64(s.format_ops_cap), sizeof(u32)))
+        $grow(s.format_ops, s.format_ops_cap, u32)
     }
     s.format_ops[s.nformat_ops] = op
     s.nformat_ops += 1
@@ -998,6 +998,11 @@ fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
                 x := extra(s, b)
                 n += consume(s, x[0])
                 n += consume(s, x[1])
+            }
+        }
+        .meta => {
+            if NameId(a) != .ident {
+                n += consume(s, extra(s, b)[0])
             }
         }
         _ => {
@@ -1824,6 +1829,13 @@ fn put_instruction(s: *Source, i: u32) {
             }
             if a in .{QUOTE_CLOSE, QUOTE_PARSE} {
                 put_line(s, "v%u = 0;", u64(i))
+            }
+        }
+        .meta => {
+            put_line(s, "%T;", TRAP_UNREACHABLE)
+            put_line(s, "v%u = 0;", u64(i))
+            if is_pair_type(s.c, type) {
+                put_line(s, "v%u = 0;", u64(i + 1))
             }
         }
         .second, .drop, .block, .loop, .nop => {}

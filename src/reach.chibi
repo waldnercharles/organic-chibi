@@ -65,9 +65,9 @@ fn reach_funcs(c: *Checker, r: *Reach) {
     free(bitcast(?[*]u8, todo))
 }
 
-fn quote_at(code: *IrCode, f: *IrFunc) -> u32 {
+fn first_op(code: *IrCode, f: *IrFunc, kind: IrKind) -> u32 {
     for i in 0..f.count {
-        if code.kinds[f.first + i] == .quote {
+        if code.kinds[f.first + i] == kind {
             return i
         }
     }
@@ -91,10 +91,19 @@ fn line_token(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
     }
     reach_funcs(c, &r)
     for f in 0..ir.nfuncs {
+        if !r.funcs[f] {
+            continue
+        }
         fn_ := &ir.funcs[f]
-        at := if r.funcs[f] then quote_at(&ir.code, fn_) else NO_SLOT
+        file := c.decls.files[fn_.decl]
+        at := first_op(&ir.code, fn_, .meta)
         if at != NO_SLOT {
-            report(c, c.decls.files[fn_.decl], line_token(&ir.code, fn_, at), .code_run_time, 0, 0)
+            report(c, file, line_token(&ir.code, fn_, at), .meta_run_time, ir.code.as[fn_.first + at], 0)
+            continue
+        }
+        at = first_op(&ir.code, fn_, .quote)
+        if at != NO_SLOT {
+            report(c, file, line_token(&ir.code, fn_, at), .code_run_time, 0, 0)
         }
     }
     free(bitcast(?[*]u8, r.funcs))

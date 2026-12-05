@@ -432,6 +432,7 @@ struct Decls {
     guards: [*]u32 = undefined,
     links: [*]u32 = undefined,
     copies: [*]u32 = undefined,
+    meta_fields: [*]u32 = undefined,
     count: u32,
     cap: u32,
 }
@@ -685,10 +686,16 @@ export fn check_top_bits_type(c: *Checker, vector: TypeId) -> TypeId {
     return realloc(p, count * size)!!
 }
 
+fn grow(list: code, cap: code, T: type) -> code {
+    return $code {
+        $list = bitcast([*]$T, resize(bitcast(?[*]u8, $list), u64($cap), sizeof($T)))
+    }
+}
+
 @cold fn report(c: *Checker, file: u32, token: u32, kind: DiagnosticKind, arg: u32, arg2: u32) {
     if c.ndiags == c.diags_cap {
         c.diags_cap = if c.diags_cap != 0 then c.diags_cap * 2 else 16
-        c.diags = bitcast([*]Diagnostic, resize(bitcast(?[*]u8, c.diags), u64(c.diags_cap), sizeof(Diagnostic)))
+        $grow(c.diags, c.diags_cap, Diagnostic)
     }
     tokens := &c.files[file].tokens
     c.diags[c.ndiags] = Diagnostic.{
@@ -717,13 +724,13 @@ export fn check_top_bits_type(c: *Checker, vector: TypeId) -> TypeId {
 fn reserve_types(c: *Checker, cap: u32) {
     t := &c.types
     t.cap = cap
-    t.kinds = resize(bitcast(?[*]u8, t.kinds), u64(cap), sizeof(u8))
-    t.arg0 = bitcast([*]u32, resize(bitcast(?[*]u8, t.arg0), u64(cap), sizeof(u32)))
-    t.arg1 = bitcast([*]u64, resize(bitcast(?[*]u8, t.arg1), u64(cap), sizeof(u64)))
-    t.pointers = bitcast([*]TypeId, resize(bitcast(?[*]u8, t.pointers), u64(cap), sizeof(TypeId)))
-    t.optionals = bitcast([*]TypeId, resize(bitcast(?[*]u8, t.optionals), u64(cap), sizeof(TypeId)))
-    t.slices = bitcast([*]TypeId, resize(bitcast(?[*]u8, t.slices), u64(cap), sizeof(TypeId)))
-    t.indexes = bitcast([*]u32, resize(bitcast(?[*]u8, t.indexes), u64(cap), sizeof(u32)))
+    $grow(t.kinds, cap, u8)
+    $grow(t.arg0, cap, u32)
+    $grow(t.arg1, cap, u64)
+    $grow(t.pointers, cap, TypeId)
+    $grow(t.optionals, cap, TypeId)
+    $grow(t.slices, cap, TypeId)
+    $grow(t.indexes, cap, u32)
 }
 
 fn add_type(c: *Checker, kind: u8, arg0: u32, arg1: u64) -> TypeId {
@@ -889,7 +896,7 @@ fn fn_type(c: *Checker, list: u32, ret: u64) -> TypeId {
 fn reserve_list(c: *Checker, n: u32) -> u32 {
     if c.nlists + n + 1 > c.lists_cap {
         c.lists_cap = (c.nlists + n + 1) * 2
-        c.lists = bitcast([*]u32, resize(bitcast(?[*]u8, c.lists), u64(c.lists_cap), sizeof(u32)))
+        $grow(c.lists, c.lists_cap, u32)
     }
 
     list := c.nlists
@@ -905,15 +912,15 @@ fn list_u64(c: *Checker, at: u32) -> u64 {
 fn reserve_members(c: *Checker, n: u32) {
     if c.nmembers + n > c.members_cap {
         c.members_cap = (c.nmembers + n) * 2
-        c.members = bitcast([*]Member, resize(bitcast(?[*]u8, c.members), u64(c.members_cap), sizeof(Member)))
+        $grow(c.members, c.members_cap, Member)
     }
 }
 
 fn reserve_stack(c: *Checker, n: u32) {
     if c.sp + n > c.stack_cap {
         c.stack_cap = (c.sp + n) * 2
-        c.stack = bitcast([*]Operand, resize(bitcast(?[*]u8, c.stack), u64(c.stack_cap), sizeof(Operand)))
-        c.stack_tokens = bitcast([*]u32, resize(bitcast(?[*]u8, c.stack_tokens), u64(c.stack_cap), sizeof(u32)))
+        $grow(c.stack, c.stack_cap, Operand)
+        $grow(c.stack_tokens, c.stack_cap, u32)
     }
 }
 
@@ -1069,7 +1076,7 @@ fn is_nilable(c: *Checker, type: TypeId) -> bool {
         elem = TypeId(c.types.arg1[elem])
     }
     k := c.types.kinds[elem]
-    return k in .{TYPE_BOOL, TYPE_FLOAT, TYPE_UINTPTR, TYPE_CODE} or k == TYPE_INT and c.types.arg0[elem] <= 64
+    return k in .{TYPE_BOOL, TYPE_FLOAT, TYPE_UINTPTR, TYPE_CODE, TYPE_TYPE} or k == TYPE_INT and c.types.arg0[elem] <= 64
 }
 
 fn is_value_optional(c: *Checker, type: TypeId) -> bool {
@@ -1078,7 +1085,7 @@ fn is_value_optional(c: *Checker, type: TypeId) -> bool {
 
 fn is_scalar(c: *Checker, type: TypeId) -> bool {
     k := c.types.kinds[type]
-    return is_number(c, type) or k in .{TYPE_BOOL, TYPE_ENUM, TYPE_POINTER, TYPE_MANY, TYPE_PACKED, TYPE_CODE} or is_nilable(c, type) or is_c_fn(c, type) or k == TYPE_ERROR
+    return is_number(c, type) or k in .{TYPE_BOOL, TYPE_ENUM, TYPE_POINTER, TYPE_MANY, TYPE_PACKED, TYPE_CODE, TYPE_TYPE} or is_nilable(c, type) or is_c_fn(c, type) or k == TYPE_ERROR
 }
 
 fn is_untyped(type: TypeId) -> bool {
@@ -1435,10 +1442,10 @@ fn check_emit(c: *Checker, kind: IrKind, type: TypeId, a: u32, b: u32) -> u32 {
     code := c.body.code
     if code.count == code.cap {
         code.cap *= 2
-        code.kinds = bitcast([*]IrKind, resize(bitcast(?[*]u8, code.kinds), u64(code.cap), sizeof(IrKind)))
-        code.types = bitcast([*]TypeId, resize(bitcast(?[*]u8, code.types), u64(code.cap), sizeof(TypeId)))
-        code.as = bitcast([*]u32, resize(bitcast(?[*]u8, code.as), u64(code.cap), sizeof(u32)))
-        code.bs = bitcast([*]u32, resize(bitcast(?[*]u8, code.bs), u64(code.cap), sizeof(u32)))
+        $grow(code.kinds, code.cap, IrKind)
+        $grow(code.types, code.cap, TypeId)
+        $grow(code.as, code.cap, u32)
+        $grow(code.bs, code.cap, u32)
     }
 
     i := code.count
@@ -1466,7 +1473,7 @@ fn emit_extra(c: *Checker, kind: IrKind, type: TypeId, a: u32, words: [*]u32, n:
     code := c.body.code
     if code.nextra + n > code.extra_cap {
         code.extra_cap = (code.nextra + n) * 2
-        code.extra = bitcast([*]u32, resize(bitcast(?[*]u8, code.extra), u64(code.extra_cap), sizeof(u32)))
+        $grow(code.extra, code.extra_cap, u32)
     }
     extra := code.nextra
     code.extra[extra:n] = words[0:n]
@@ -1484,7 +1491,7 @@ fn mark_line(c: *Checker, token: u32) {
 
     if code.nlines == code.lines_cap {
         code.lines_cap *= 2
-        code.lines = bitcast([*]IrLine, resize(bitcast(?[*]u8, code.lines), u64(code.lines_cap), sizeof(IrLine)))
+        $grow(code.lines, code.lines_cap, IrLine)
     }
     code.lines[code.nlines] = IrLine.{ .end = end, .token = token }
     code.nlines += 1
@@ -1495,7 +1502,7 @@ fn mark_line(c: *Checker, token: u32) {
     code := c.body.code
     if code.nconsts + 2 > code.consts_cap {
         code.consts_cap *= 2
-        code.consts = bitcast([*]IrConst, resize(bitcast(?[*]u8, code.consts), u64(code.consts_cap), sizeof(IrConst)))
+        $grow(code.consts, code.consts_cap, IrConst)
     }
     code.consts[code.nconsts] = IrConst.{ .bits = low, .type = type }
     code.consts[code.nconsts + 1] = IrConst.{ .bits = high, .type = type }
@@ -1508,7 +1515,7 @@ fn ir_const_64(c: *Checker, type: TypeId, bits: u64) -> u32 {
     code := c.body.code
     if code.nconsts == code.consts_cap {
         code.consts_cap *= 2
-        code.consts = bitcast([*]IrConst, resize(bitcast(?[*]u8, code.consts), u64(code.consts_cap), sizeof(IrConst)))
+        $grow(code.consts, code.consts_cap, IrConst)
     }
     code.consts[code.nconsts] = IrConst.{ .bits = bits, .type = type }
     nconsts_old := code.nconsts
@@ -1556,7 +1563,7 @@ fn operand_ir(c: *Checker, o: Operand) -> u32 {
 fn make_pair(c: *Checker, type: TypeId, first: u32, second: u32) -> Operand {
     if c.npairs == c.pairs_cap {
         c.pairs_cap *= 2
-        c.pairs = bitcast([*]Pair, resize(bitcast(?[*]u8, c.pairs), u64(c.pairs_cap), sizeof(Pair)))
+        $grow(c.pairs, c.pairs_cap, Pair)
     }
     c.pairs[c.npairs] = Pair.{ .first = first, .second = second }
     npairs_old := c.npairs
@@ -1572,7 +1579,7 @@ fn add_slot(c: *Checker, name: NameId, type: TypeId, node: u32) -> u32 {
     code := c.body.code
     if code.nslots == code.slots_cap {
         code.slots_cap *= 2
-        code.slots = bitcast([*]IrSlot, resize(bitcast(?[*]u8, code.slots), u64(code.slots_cap), sizeof(IrSlot)))
+        $grow(code.slots, code.slots_cap, IrSlot)
     }
     code.slots[code.nslots] = IrSlot.{ .name = name, .type = type, .node = node, .weight = 0 }
     nslots_old := code.nslots
@@ -1723,7 +1730,7 @@ fn check_load_at(c: *Checker, type: TypeId, address: u32) -> Operand {
     }
     if n == c.unread_cap {
         c.unread_cap *= 2
-        c.unread = bitcast([*]Unread, resize(bitcast(?[*]u8, c.unread), u64(c.unread_cap), sizeof(Unread)))
+        $grow(c.unread, c.unread_cap, Unread)
     }
     c.unread[n] = Unread.{ .at = c.sp, .place = place, .block = NO_SLOT, .writes = 0 }
     c.nunread = n + 1
@@ -1749,7 +1756,7 @@ fn is_narrowed(c: *Checker, slot: u32) -> bool {
         }
         if c.naddressed == c.addressed_cap {
             c.addressed_cap *= 2
-            c.addressed = bitcast([*]NameId, resize(bitcast(?[*]u8, c.addressed), u64(c.addressed_cap), sizeof(NameId)))
+            $grow(c.addressed, c.addressed_cap, NameId)
         }
         c.addressed[c.naddressed] = NameId(f.tokens.ids[f.nodes.tokens[i - 1]])
         c.naddressed += 1
@@ -1792,7 +1799,7 @@ fn claim_narrow(c: *Checker, slot: u32) -> bool {
 fn push_fact(c: *Checker, fact: u32) {
     if c.nfacts == c.facts_cap {
         c.facts_cap *= 2
-        c.facts = bitcast([*]u32, resize(bitcast(?[*]u8, c.facts), u64(c.facts_cap), sizeof(u32)))
+        $grow(c.facts, c.facts_cap, u32)
     }
     c.facts[c.nfacts] = fact
     c.nfacts += 1
@@ -2189,7 +2196,7 @@ fn smallest_backing(c: *Checker, file: u32, lo: u32, lo_token: u32, hi: u32, hi_
     code := c.nerrors
     if code == c.errors_cap {
         c.errors_cap *= 2
-        c.error_names = bitcast([*]NameId, resize(bitcast(?[*]u8, c.error_names), u64(c.errors_cap), sizeof(NameId)))
+        $grow(c.error_names, c.errors_cap, NameId)
     }
     c.error_names[code] = name
     c.error_refs[name] = exact_int(&c.exacts, int(code))
@@ -2319,7 +2326,7 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
 @noinline fn add_set_var(c: *Checker, decl: u32) -> TypeId {
     if c.nset_vars == c.set_vars_cap {
         c.set_vars_cap = if c.set_vars_cap != 0 then c.set_vars_cap * 2 else 16
-        c.set_vars = bitcast([*]SetVar, resize(bitcast(?[*]u8, c.set_vars), u64(c.set_vars_cap), sizeof(SetVar)))
+        $grow(c.set_vars, c.set_vars_cap, SetVar)
     }
 
     type := add_type(c, TYPE_ERROR, c.types.arg0[TypeId.error], SET_VAR | u64(c.nset_vars))
@@ -2331,7 +2338,7 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
 @noinline fn add_input(c: *Checker, file: u32, token: u32, var: TypeId, from: TypeId, code: u32, minus: u32) {
     if c.nset_inputs == c.set_inputs_cap {
         c.set_inputs_cap = if c.set_inputs_cap != 0 then c.set_inputs_cap * 2 else 64
-        c.set_inputs = bitcast([*]SetInput, resize(bitcast(?[*]u8, c.set_inputs), u64(c.set_inputs_cap), sizeof(SetInput)))
+        $grow(c.set_inputs, c.set_inputs_cap, SetInput)
     }
     in_ := SetInput.{
         .var = var_of(c, var),
@@ -2348,7 +2355,7 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
 @noinline fn add_check(c: *Checker, check: SetCheck) {
     if c.nset_checks == c.set_checks_cap {
         c.set_checks_cap = if c.set_checks_cap != 0 then c.set_checks_cap * 2 else 16
-        c.set_checks = bitcast([*]SetCheck, resize(bitcast(?[*]u8, c.set_checks), u64(c.set_checks_cap), sizeof(SetCheck)))
+        $grow(c.set_checks, c.set_checks_cap, SetCheck)
     }
     c.set_checks[c.nset_checks] = check
     c.nset_checks += 1
@@ -2854,6 +2861,9 @@ fn check_convert(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> 
         return slice_of_place(c, file, token, o, to)
     }
     if !is_value_type(o.type) {
+        if o.type == .type and to == .type_value {
+            return Operand.{ .type = .type_value, .ref = exact_int(&c.exacts, int(o.ref)) }
+        }
         if is_place(o) {
             from := place_type(c, o)
             if from == to {
@@ -2988,7 +2998,7 @@ fn wrap_to(c: *Checker, v_in: u32, from: TypeId, to: TypeId, width: u32) -> Oper
     code := c.body.code
     if code.nextra + words > code.extra_cap {
         code.extra_cap = (code.nextra + words) * 2
-        code.extra = bitcast([*]u32, resize(bitcast(?[*]u8, code.extra), u64(code.extra_cap), sizeof(u32)))
+        $grow(code.extra, code.extra_cap, u32)
     }
     code.extra[code.nextra:words] = c.lists[list:words]
     runs := code.nextra - c.body.first_extra
@@ -3895,6 +3905,18 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
     return Operand.{ .type = .type, .ref = u32(union_sets(c, a, b)) }
 }
 
+@noinline fn compare_types(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    if a.type == .type and b.type == .type {
+        return Operand.{ .type = .bool, .ref = if (a.ref == b.ref) == (kind == .eq) then EXACT_ONE else EXACT_ZERO }
+    }
+    x := check_convert(c, file, token, a, .type_value)
+    y := check_convert(c, file, token, b, .type_value)
+    if is_constant(x) and is_constant(y) {
+        return Operand.{ .type = .bool, .ref = if (exact_bits(&c.exacts, value_of(x)) == exact_bits(&c.exacts, value_of(y))) == (kind == .eq) then EXACT_ONE else EXACT_ZERO }
+    }
+    return Operand.{ .type = .bool, .ref = REF_VALUE | REF_RESULT | check_emit(c, binary_irs[kind], .type_value, operand_ir(c, x), operand_ir(c, y)) }
+}
+
 @noinline fn binary_places(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
     ops: [2]Operand = .[
         a,
@@ -3919,6 +3941,9 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
     if !is_value_type(ops[0].type) or !is_value_type(ops[1].type) {
         if kind == .bit_or and ops[0].type == .type and ops[1].type == .type {
             return join_set_types(c, file, token, TypeId(ops[0].ref), TypeId(ops[1].ref))
+        }
+        if kind in .{.eq, .ne} and ops[0].type in .{.type, .type_value} and ops[1].type in .{.type, .type_value} {
+            return compare_types(c, file, token, kind, ops[0], ops[1])
         }
         report(c, file, token, .not_value, 0, 0)
         return poison
@@ -4323,14 +4348,25 @@ fn negated(c: *Checker, file: u32, node: u32, token: u32, o: Operand) -> Operand
     return check_unary(c, file, token, .not, o)
 }
 
+fn is_type_value(c: *Checker, o: Operand) -> bool {
+    return o.type == .type_value or is_place(o) and place_type(c, o) == .type_value
+}
+
+@cold fn not_type_operand(c: *Checker, file: u32, token: u32, o: Operand) -> TypeId {
+    if o.type == .type_value and is_constant(o) {
+        return TypeId(u32(exact_bits(&c.exacts, value_of(o))))
+    }
+    if o.type != .none {
+        report(c, file, token, if is_type_value(c, o) then DiagnosticKind.type_unknown else DiagnosticKind.not_type, 0, 0)
+    }
+    return .none
+}
+
 fn type_operand(c: *Checker, file: u32, token: u32, o: Operand) -> TypeId {
     if o.type == .type {
         return TypeId(o.ref)
     }
-    if o.type != .none {
-        report(c, file, token, .not_type, 0, 0)
-    }
-    return .none
+    return not_type_operand(c, file, token, o)
 }
 
 fn array_length(c: *Checker, file: u32, token: u32, n: Operand, ok: *bool) -> u64 {
@@ -4410,7 +4446,7 @@ fn is_union_value(c: *Checker, value: TypeId) -> bool {
 fn push_member(c: *Checker, file: u32, node: u32, type: TypeId, value: u32) {
     if c.nscratch == c.scratch_cap {
         c.scratch_cap *= 2
-        c.scratch = bitcast([*]Member, resize(bitcast(?[*]u8, c.scratch), u64(c.scratch_cap), sizeof(Member)))
+        $grow(c.scratch, c.scratch_cap, Member)
     }
 
     c.scratch[c.nscratch] = Member.{
@@ -4455,8 +4491,7 @@ fn inferred_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
         return .f32
     }
     if v.type == .type {
-        report(c, file, token, .not_constant, 0, 0)
-        return .none
+        return .type_value
     }
     if v.type == .enum_literal {
         report(c, file, token, .unknown_enum, v.ref, 0)
@@ -4472,13 +4507,20 @@ fn inferred_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
     return v.type
 }
 
+@cold fn non_value_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
+    if v.type == .type {
+        return .type_value
+    }
+    report(c, file, token, .not_value, 0, 0)
+    return .none
+}
+
 @inline fn check_value_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
     if v.type == .none {
         return .none
     }
     if !is_value_type(v.type) {
-        report(c, file, token, .not_value, 0, 0)
-        return .none
+        return non_value_type(c, file, token, v)
     }
     if v.type == .enum_literal {
         report(c, file, token, .unknown_enum, v.ref, 0)
@@ -5094,7 +5136,7 @@ fn set_const(c: *Checker, decl: u32, v: Operand) {
 @inline fn push_binding(c: *Checker, name: NameId, binding: u64) {
     if c.nscope == c.scope_cap {
         c.scope_cap *= 2
-        c.scope = bitcast([*]Binding, resize(bitcast(?[*]u8, c.scope), u64(c.scope_cap), sizeof(Binding)))
+        $grow(c.scope, c.scope_cap, Binding)
     }
     c.scope[c.nscope] = Binding.{ .name = name, .previous = c.bindings[name] }
     c.nscope += 1
@@ -5162,7 +5204,7 @@ fn bind_const(c: *Checker, file: u32, node: u32, v: Operand) {
     }
     if c.nlocal_consts == c.local_consts_cap {
         c.local_consts_cap *= 2
-        c.local_consts = bitcast([*]LocalConst, resize(bitcast(?[*]u8, c.local_consts), u64(c.local_consts_cap), sizeof(LocalConst)))
+        $grow(c.local_consts, c.local_consts_cap, LocalConst)
     }
     k := c.nlocal_consts
     c.local_consts[k] = LocalConst.{ .value = v, .owner = c.body.owner, .node = node }
@@ -5188,7 +5230,7 @@ fn bind_layout_const(c: *Checker, file: u32, node: u32, v: Operand) {
     }
     if c.nlocal_consts == c.local_consts_cap {
         c.local_consts_cap *= 2
-        c.local_consts = bitcast([*]LocalConst, resize(bitcast(?[*]u8, c.local_consts), u64(c.local_consts_cap), sizeof(LocalConst)))
+        $grow(c.local_consts, c.local_consts_cap, LocalConst)
     }
     k := c.nlocal_consts
     c.local_consts[k] = LocalConst.{ .value = v, .owner = LAYOUT_OWNER | c.body.decl, .node = node }
@@ -5320,7 +5362,7 @@ fn push_loop(c: *Checker, loop_in: Loop) {
     loop := loop_in
     if c.nloops == c.loops_cap {
         c.loops_cap *= 2
-        c.loops = bitcast([*]Loop, resize(bitcast(?[*]u8, c.loops), u64(c.loops_cap), sizeof(Loop)))
+        $grow(c.loops, c.loops_cap, Loop)
     }
     loop.before = c.body.reachable
     loop.facts = c.nfacts
@@ -5530,7 +5572,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
     code := c.body.code
     if code.nextra + 2 * total + 2 > code.extra_cap {
         code.extra_cap = (code.nextra + 2 * total + 2) * 2
-        code.extra = bitcast([*]u32, resize(bitcast(?[*]u8, code.extra), u64(code.extra_cap), sizeof(u32)))
+        $grow(code.extra, code.extra_cap, u32)
     }
     extra := code.nextra
     code.nextra += 2 * total + 2
@@ -5696,7 +5738,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
     code := c.body.code
     if code.nextra + n + 1 > code.extra_cap {
         code.extra_cap = (code.nextra + n + 1) * 2
-        code.extra = bitcast([*]u32, resize(bitcast(?[*]u8, code.extra), u64(code.extra_cap), sizeof(u32)))
+        $grow(code.extra, code.extra_cap, u32)
     }
     extra := code.nextra
     code.nextra += n + 1
@@ -5966,7 +6008,7 @@ fn reserve_bytes(c: *Checker, file: u32, token: u32, size: u64, align: u32) -> u
     }
     if ir.nobjects == ir.objects_cap {
         ir.objects_cap *= 2
-        ir.objects = bitcast([*]u32, resize(bitcast(?[*]u8, ir.objects), u64(ir.objects_cap), sizeof(u32)))
+        $grow(ir.objects, ir.objects_cap, u32)
     }
     ir.objects[ir.nobjects] = at
     ir.nobjects += 1
@@ -6193,7 +6235,7 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
         if is_place(callee) and is_c_fn(c, place_type(c, callee)) or is_value_type(callee.type) and is_c_fn(c, callee.type) {
             return call_value(c, file, node, token, callee, first_arg, nargs)
         }
-        report(c, file, token, .not_callable, 0, 0)
+        report(c, file, token, if is_type_value(c, callee) then DiagnosticKind.type_unknown else DiagnosticKind.not_callable, 0, 0)
         return poison
     }
     name := NameId(callee.ref)
@@ -6296,7 +6338,7 @@ fn check_call(c: *Checker, file: u32, node: u32) {
 fn push_test(c: *Checker, word: u32) {
     if c.ntests == c.tests_cap {
         c.tests_cap *= 2
-        c.tests = bitcast([*]u32, resize(bitcast(?[*]u8, c.tests), u64(c.tests_cap), sizeof(u32)))
+        $grow(c.tests, c.tests_cap, u32)
     }
     c.tests[c.ntests] = word
     c.ntests += 1
@@ -7630,7 +7672,7 @@ export fn check_member_offset(c: *Checker, decl: u32, member: u32) -> u64 {
 fn new_bit_place(c: *Checker, container: Operand, packed: TypeId, offset: u32, field: TypeId) -> Operand {
     if c.nbit_places == c.bit_places_cap {
         c.bit_places_cap *= 2
-        c.bit_places = bitcast([*]BitPlace, resize(bitcast(?[*]u8, c.bit_places), u64(c.bit_places_cap), sizeof(BitPlace)))
+        $grow(c.bit_places, c.bit_places_cap, BitPlace)
     }
     c.bit_places[c.nbit_places] = BitPlace.{ .container = container, .packed = packed, .offset = offset, .field = field }
     c.nbit_places += 1
@@ -7772,6 +7814,18 @@ fn member_folds(c: *Checker, type: TypeId, name: NameId) -> bool {
     return evaluates_to(c, field) or is_aggregate(c, field)
 }
 
+fn holds_type(c: *Checker, bits: u64) -> bool {
+    return bits != 0 and bits < u64(c.types.count) and META_KIND_OF[c.types.kinds[bits]] != 0xFF
+}
+
+fn type_constant(c: *Checker, file: u32, token: u32, bits: u64) -> Operand {
+    if !holds_type(c, bits) {
+        report(c, file, token, .no_type, 0, 0)
+        return poison
+    }
+    return Operand.{ .type = .type, .ref = u32(bits) }
+}
+
 fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> Operand {
     if is_aggregate(c, type) {
         return Operand.{ .type = type, .ref = u32(at) }
@@ -7780,8 +7834,8 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
         from := c.ir.data + at
         return string_constant(c, file, token, mem.unaligned_load(u64, from), mem.unaligned_load(u64, from + 8))
     }
-    if type == .type {
-        return Operand.{ .type = .type, .ref = u32(mem.unaligned_load(u64, c.ir.data + at) & 0xFFFFFFFF) }
+    if type == .type_value {
+        return type_constant(c, file, token, mem.unaligned_load(u64, c.ir.data + at))
     }
     size := check_type_size(c, type)
     bits: u64 = 0
@@ -8345,7 +8399,7 @@ fn literal_fields(c: *Checker, file: u32, m: u32, type: TypeId, token: u32, item
 fn add_reloc(r: *IrRelocs, at: u32) {
     if r.count == r.cap {
         r.cap = if r.cap != 0 then r.cap * 2 else 64
-        r.offsets = bitcast([*]u32, resize(bitcast(?[*]u8, r.offsets), u64(r.cap), sizeof(u32)))
+        $grow(r.offsets, r.cap, u32)
     }
 
     k := r.count
@@ -8487,8 +8541,8 @@ fn escape_value(s: [*]u8, value: *u32) -> u32 {
 fn add_string(c: *Checker, at: u32, n: u32) -> Operand {
     if c.nstrings == c.strings_cap {
         c.strings_cap *= 2
-        c.string_offsets = bitcast([*]u32, resize(bitcast(?[*]u8, c.string_offsets), u64(c.strings_cap), sizeof(u32)))
-        c.string_lengths = bitcast([*]u32, resize(bitcast(?[*]u8, c.string_lengths), u64(c.strings_cap), sizeof(u32)))
+        $grow(c.string_offsets, c.strings_cap, u32)
+        $grow(c.string_lengths, c.strings_cap, u32)
     }
     c.string_offsets[c.nstrings] = at
     c.string_lengths[c.nstrings] = n
@@ -9106,7 +9160,7 @@ fn may_widen(c: *Checker, v: Operand) -> bool {
 fn add_peer(c: *Checker, peers: *Peers, b: Break) {
     if c.nbreaks == c.breaks_cap {
         c.breaks_cap *= 2
-        c.breaks = bitcast([*]Break, resize(bitcast(?[*]u8, c.breaks), u64(c.breaks_cap), sizeof(Break)))
+        $grow(c.breaks, c.breaks_cap, Break)
     }
     c.breaks[c.nbreaks] = b
     c.nbreaks += 1
@@ -9331,10 +9385,10 @@ fn check_grow(p_in: [*]u8, cap: *u32, need: u32, size: u64) -> [*]u8 {
 fn reserve_code(code: *IrCode, count: u32, nextra: u32, nslots: u32, nconsts: u32, nlines: u32) {
     if code.count + count > code.cap {
         code.cap = (code.count + count) * 2
-        code.kinds = bitcast([*]IrKind, resize(bitcast(?[*]u8, code.kinds), u64(code.cap), sizeof(IrKind)))
-        code.types = bitcast([*]TypeId, resize(bitcast(?[*]u8, code.types), u64(code.cap), sizeof(TypeId)))
-        code.as = bitcast([*]u32, resize(bitcast(?[*]u8, code.as), u64(code.cap), sizeof(u32)))
-        code.bs = bitcast([*]u32, resize(bitcast(?[*]u8, code.bs), u64(code.cap), sizeof(u32)))
+        $grow(code.kinds, code.cap, IrKind)
+        $grow(code.types, code.cap, TypeId)
+        $grow(code.as, code.cap, u32)
+        $grow(code.bs, code.cap, u32)
     }
     code.extra = bitcast([*]u32, check_grow(bitcast([*]u8, code.extra), &code.extra_cap, code.nextra + nextra, sizeof(u32)))
     code.slots = bitcast([*]IrSlot, check_grow(bitcast([*]u8, code.slots), &code.slots_cap, code.nslots + nslots, sizeof(IrSlot)))
@@ -9520,7 +9574,7 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
     shift := code.count - c.body.first - d.origin
     if d.count > c.openers_cap {
         c.openers_cap = d.count * 2
-        c.openers = bitcast([*]IrKind, resize(bitcast(?[*]u8, c.openers), u64(c.openers_cap), 1))
+        $grow(c.openers, c.openers_cap, IrKind)
     }
     openers := c.openers
     depth: u32 = 0
@@ -9616,6 +9670,11 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
                         b = moved(d, shift, b)
                     } else if a == QUOTE_PARSE {
                         b = copy_list(c, d, shift, b, 2, 0, 2)
+                    }
+                }
+                .meta => {
+                    if NameId(a) != .ident {
+                        b = copy_list(c, d, shift, b, 2, 0, 1)
                     }
                 }
             }
@@ -10059,7 +10118,7 @@ fn top_switch(c: *Checker) -> *Switch {
     }
     if c.nswitches == c.switches_cap {
         c.switches_cap *= 2
-        c.switches = bitcast([*]Switch, resize(bitcast(?[*]u8, c.switches), u64(c.switches_cap), sizeof(Switch)))
+        $grow(c.switches, c.switches_cap, Switch)
     }
     c.switches[c.nswitches] = s
     c.nswitches += 1
@@ -10143,7 +10202,7 @@ fn in_case_labels(c: *Checker) -> bool {
 fn add_case(c: *Checker, lo: u64, hi: u64, token: u32) {
     if c.ncases == c.cases_cap {
         c.cases_cap *= 2
-        c.cases = bitcast([*]CaseRange, resize(bitcast(?[*]u8, c.cases), u64(c.cases_cap), sizeof(CaseRange)))
+        $grow(c.cases, c.cases_cap, CaseRange)
     }
     ncases_old := c.ncases
     c.ncases += 1
@@ -10474,7 +10533,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
     words := 2 + 5 * n
     if code.nextra + words > code.extra_cap {
         code.extra_cap = (code.nextra + words) * 2
-        code.extra = bitcast([*]u32, resize(bitcast(?[*]u8, code.extra), u64(code.extra_cap), sizeof(u32)))
+        $grow(code.extra, code.extra_cap, u32)
     }
     x := code.extra + code.nextra
     code.bs[c.body.first + s.at] = code.nextra - c.body.first_extra
@@ -10922,6 +10981,9 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
         return poison
     }
     if !is_value_type(v.type) {
+        if v.type == .type {
+            return check_convert(c, file, token, v, .type_value)
+        }
         report(c, file, token, .not_value, 0, 0)
         return poison
     }
@@ -11131,7 +11193,7 @@ fn literal_end(kinds: [*]NodeKind, i: u32) -> u32 {
     code := c.body.code
     if c.ndefers == c.defers_cap {
         c.defers_cap *= 2
-        c.defers = bitcast([*]Defer, resize(bitcast(?[*]u8, c.defers), u64(c.defers_cap), sizeof(Defer)))
+        $grow(c.defers, c.defers_cap, Defer)
     }
     c.defers[c.ndefers] = Defer.{
         .at = c.sp,
@@ -11618,7 +11680,7 @@ fn add_callback(c: *Checker, decl: u32) -> u32 {
     ir := &c.ir
     if ir.ncallbacks == ir.callbacks_cap {
         ir.callbacks_cap = if ir.callbacks_cap != 0 then ir.callbacks_cap * 2 else 16
-        ir.callbacks = bitcast([*]u32, resize(bitcast(?[*]u8, ir.callbacks), u64(ir.callbacks_cap), sizeof(u32)))
+        $grow(ir.callbacks, ir.callbacks_cap, u32)
     }
     ir.callbacks[ir.ncallbacks] = decl
     ir.ncallbacks += 1
@@ -11869,6 +11931,9 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
     if NameId(id) == .code {
         return Operand.{ .type = .type, .ref = u32(TypeId.code) }
     }
+    if NameId(id) == .type {
+        return Operand.{ .type = .type, .ref = u32(TypeId.type_value) }
+    }
     if id in u32(NameId.bits)..u32(NameId.bits) + NPACKAGES and c.imports[file * NPACKAGES + id - u32(NameId.bits)] != 0 {
         return package_member(c, file, node, id - u32(NameId.bits))
     }
@@ -11934,10 +11999,10 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
         return
     }
     cap := if count > 2 * old then count else 2 * old
-    c.package_names = bitcast([*]u32, resize(bitcast(?[*]u8, c.package_names), u64(cap), sizeof(u32)))
-    c.bound = bitcast([*]u32, resize(bitcast(?[*]u8, c.bound), u64(cap), sizeof(u32)))
-    c.bindings = bitcast([*]u64, resize(bitcast(?[*]u8, c.bindings), u64(cap), sizeof(u64)))
-    c.error_refs = bitcast([*]u32, resize(bitcast(?[*]u8, c.error_refs), u64(cap), sizeof(u32)))
+    $grow(c.package_names, cap, u32)
+    $grow(c.bound, cap, u32)
+    $grow(c.bindings, cap, u64)
+    $grow(c.error_refs, cap, u32)
     c.package_names[old..cap] = 0
     c.bound[old..cap] = 0
     c.bindings[old..cap] = 0
@@ -13229,7 +13294,7 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
         return has_layout(c, type)
     }
     t := if c.types.kinds[type] == TYPE_ENUM then TypeId(c.types.arg1[type]) else type
-    return type == .string or type == .type or c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CODE}
+    return type == .string or c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CODE, TYPE_TYPE}
 }
 
 @cold fn report_eval(c: *Checker, e: *Evaluator, decl: u32, token: u32) {
@@ -13304,6 +13369,9 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     file := c.body.file
     place := is_place(v)
     run := effects and v.type == .void
+    if v.type == .type_value and is_constant(v) {
+        return type_constant(c, file, token, exact_bits(&c.exacts, value_of(v)))
+    }
     if v.type == .none or !place and !run and is_constant(v) {
         return v
     }
@@ -13356,6 +13424,8 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
         report(c, file, token, .eval_float, 0, 0)
     } else if check_is_int128(type) {
         k = Operand.{ .type = type, .ref = wide_exact(c, type, result[0], result[1]) }
+    } else if type == .type_value {
+        k = type_constant(c, file, token, result[0])
     } else {
         k = Operand.{ .type = type, .ref = bits_exact(c, type, result[0]) }
     }
@@ -13492,7 +13562,7 @@ fn arm_of(c: *Checker, n: u32, key: u64) -> u32 {
     outer := begin_dollar(c, decl)
     if c.nswitches == c.switches_cap {
         c.switches_cap *= 2
-        c.switches = bitcast([*]Switch, resize(bitcast(?[*]u8, c.switches), u64(c.switches_cap), sizeof(Switch)))
+        $grow(c.switches, c.switches_cap, Switch)
     }
     c.switches[c.nswitches] = Switch.{
         .at = 0,
@@ -13915,7 +13985,7 @@ fn restore_hole(c: *Checker, decl: u32) {
 fn add_copy(c: *Checker, r: ForCopy) -> u32 {
     if c.ncopies == c.copies_cap {
         c.copies_cap *= 2
-        c.copies = bitcast([*]ForCopy, resize(bitcast(?[*]u8, c.copies), u64(c.copies_cap), sizeof(ForCopy)))
+        $grow(c.copies, c.copies_cap, ForCopy)
     }
     copy := c.ncopies
     c.ncopies += 1
@@ -14403,7 +14473,7 @@ fn check_body(c: *Checker, decl: u32) {
 fn add_branch(c: *Checker, gen: u32, index: u32) -> u32 {
     if c.nbranches == c.branches_cap {
         c.branches_cap *= 2
-        c.branches = bitcast([*]u64, resize(bitcast(?[*]u8, c.branches), u64(c.branches_cap), sizeof(u64)))
+        $grow(c.branches, c.branches_cap, u64)
     }
     k := c.nbranches
     c.branches[k] = u64(gen) | u64(index) << 32
@@ -14495,7 +14565,7 @@ fn hold_import(c: *Checker, file: u32, token: u32, guard: u32) {
 fn add_entry_item(c: *Checker, owner: u32, item: EntryItem) -> u32 {
     if c.nentry_items == c.entry_items_cap {
         c.entry_items_cap *= 2
-        c.entry_items = bitcast([*]EntryItem, resize(bitcast(?[*]u8, c.entry_items), u64(c.entry_items_cap), sizeof(EntryItem)))
+        $grow(c.entry_items, c.entry_items_cap, EntryItem)
     }
     at := if owner != 0 then c.decls.values[owner] else c.entry_tail
     k := c.nentry_items
@@ -14556,7 +14626,7 @@ fn closing_for_item(c: *Checker, file: u32, s: u32) -> u32 {
 fn add_gen(c: *Checker, gen: u32) {
     if c.ngens == c.gens_cap {
         c.gens_cap *= 2
-        c.gens = bitcast([*]u32, resize(bitcast(?[*]u8, c.gens), u64(c.gens_cap), sizeof(u32)))
+        $grow(c.gens, c.gens_cap, u32)
     }
     c.gens[c.ngens] = gen
     c.ngens += 1
@@ -15913,6 +15983,8 @@ fn print_constant(out: *Writer, c: *Checker, type: TypeId, value: u32) -> void {
         print_bits(out, c, type, exact_bits(&c.exacts, value))
     } else if kind == TYPE_CODE {
         write(out, "$code")
+    } else if type == .type_value {
+        print_type(out, c, TypeId(u32(exact_bits(&c.exacts, value))))
     } else if kind == TYPE_FLOAT {
         status: u32 = undefined
         width := c.types.arg0[type]
@@ -16182,6 +16254,8 @@ fn print_operand(out: *Writer, c: *Checker, fn_: *IrFunc, operand: u32) {
     type := if check_is_vector(c, k.type) then TypeId(c.types.arg0[k.type]) else k.type
     if c.types.kinds[type] == TYPE_FLOAT {
         print_float(out, k.bits, c.types.arg0[type])
+    } else if type == .type_value {
+        print_type(out, c, TypeId(u32(k.bits)))
     } else {
         print_bits(out, c, type, k.bits)
     }
@@ -16234,7 +16308,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
         assert(u64(depth) < sizeof([1024]u8))
         write_spaces(out, u64(4 * depth))
 
-        value := kind < .call or kind <= .call_value and type != .void and !is_aggregate(c, type) or kind == .end and type != .none or kind == .quote and a in .{QUOTE_CLOSE, QUOTE_PARSE}
+        value := kind < .call or kind <= .call_value and type != .void and !is_aggregate(c, type) or kind == .end and type != .none or kind == .quote and a in .{QUOTE_CLOSE, QUOTE_PARSE} or kind == .meta
         if value {
             write(out, "%")
             write_u64(out, i)
@@ -16455,6 +16529,14 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                         write_u64(out, b)
                     }
                     break sw342
+                }
+            }
+            .meta => {
+                write_byte(out, ' ')
+                print_name(out, c, NameId(a))
+                if NameId(a) != .ident {
+                    write_byte(out, ' ')
+                    print_operand(out, c, fn_, (code.extra + fn_.first_extra + b)[0])
                 }
             }
             .switch => {

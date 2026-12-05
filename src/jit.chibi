@@ -419,7 +419,7 @@ fn type_info(c: *Checker, type: TypeId) -> Info {
         return Info.{ .scale = lane.scale, .signed = lane.signed, .small = check_type_size(c, type) == 64, .unsupported = true, .memory = true }
     }
     bits := c.types.arg0[type]
-    integer := kind in .{TYPE_INT, TYPE_ERROR, TYPE_CODE}
+    integer := kind in .{TYPE_INT, TYPE_ERROR, TYPE_CODE, TYPE_TYPE}
     if integer and bits == 128 {
         return Info.{ .scale = 3, .signed = c.types.arg1[type] != 0, .unsupported = true, .memory = true, .pair = true }
     }
@@ -820,6 +820,19 @@ fn in_pool(h: u8) -> bool {
 
 fn jit_is_pair(e: *Emit, type: TypeId) -> bool {
     return e.info[type].pair or check_is_flag_optional(e.c, type) or check_is_error_pair(e.c, type)
+}
+
+@noinline fn meta_op(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
+    if NameId(a) != .ident {
+        release(e, (e.ir.extra + e.fn.first_extra + b)[0])
+    }
+    jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
+    if jit_is_pair(e, type) {
+        load_immediate(&e.as, half_result(e, i, 0, e.info[type]), 0, e.info[type])
+        load_immediate(&e.as, half_result(e, i, 1, e.info[TypeId.i64]), 0, e.info[TypeId.i64])
+    } else {
+        load_immediate(&e.as, result(e, i, e.info[type]), 0, e.info[type])
+    }
 }
 
 fn result_reg(e: *Emit, v: u32, fl: bool) -> u8 {
@@ -1439,6 +1452,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 }
                 .quote => {
                     quote_op(e, i, type, a, b)
+                }
+                .meta => {
+                    meta_op(e, i, type, a, b)
                 }
                 .assume => {
                     release(e, a)
