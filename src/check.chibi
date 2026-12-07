@@ -7648,10 +7648,20 @@ fn slice_ptr(c: *Checker, o: Operand, type: TypeId) -> Operand {
     return Operand.{ .type = .i64, .ref = REF_VALUE | p.second }
 }
 
+fn drop_address(c: *Checker, v: u32) {
+    code := c.body.code
+    last := code.count - 1
+    if last - c.body.first == v and code.kinds[last] == .data {
+        code.count = last
+        return
+    }
+    emit(c, .drop, .none, v, 0)
+}
+
 fn array_field(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
     type := place_type(c, o)
     if o.type == OPERAND_ADDRESS {
-        emit(c, .drop, .none, value_of(o), 0)
+        drop_address(c, value_of(o))
     }
 
     name := NameId(c.files[file].tokens.ids[token])
@@ -13268,14 +13278,14 @@ fn abandon_body(c: *Checker, outer: *Outer) {
     c.nbodies -= 1
 }
 
-fn calls_fn(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
+fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
     f := &c.files[c.decls.files[decl]]
     kinds := f.nodes.kinds
     if kinds[first] == .quote_start {
         return true
     }
     for i in first + 1..root {
-        if kinds[i] == .quote_start {
+        if kinds[i] in .{.quote_start, .index} {
             return true
         }
         if kinds[i] == .call_args and kinds[i - 1] == .name {
@@ -14170,7 +14180,7 @@ fn check_decl(c: *Checker, decl: u32) {
 
     global := d.kinds[decl] == DECL_VAR
     external := d.bodies[decl] == NO_BODY
-    if d.kinds[decl] in .{DECL_CONST, DECL_VAR} and calls_fn(c, decl, first, root) {
+    if d.kinds[decl] in .{DECL_CONST, DECL_VAR} and needs_interpreter(c, decl, first, root) {
         evaluate_initializer(c, decl, first, root)
     } else {
         walk(c, decl, first, root + u32(!(global or external)))

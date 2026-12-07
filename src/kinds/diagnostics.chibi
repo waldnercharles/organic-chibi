@@ -216,7 +216,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "code_not_members", "only code from `$code struct`, `$code enum` or `$code union` can stand among a type's members" },
     .{ "member_code_value", "a `$` among a type's members places code, not `%U`" },
     .{ "bare_member", "a member without a type can stand only in a tagged union" },
-    .{ "meta_no_fields", "`%U` has no fields; only a struct, a packed struct or a union has them" },
+    .{ "meta_no_fields", "`%U` has no fields; only a struct, a packed struct, a union or an enum has them" },
     .{ "meta_no_elem", "`%U` has no element type" },
     .{ "type_unknown", "this type is a value the code computes while it runs, so it can't stand where a type goes; a quote can place it, as `$T`" },
     .{ "no_type", "this `type` value holds no type" },

@@ -1648,7 +1648,6 @@ static const Case ERRORS[] = {
         "}\n",
         "a:2:7: `[2]u8` and `[]u8` don't mix without a conversion\n"
         "a:3:12: constants can't take more than 256 MB in all\n"
-        "a:5:13: the checker doesn't support this yet\n"
         "a:7:16: 300 does not fit in `u8`\n"
         "a:8:25: 1.5 does not fit in `int`\n"
         "a:14:15: the checker doesn't support this yet\n"
@@ -1657,7 +1656,7 @@ static const Case ERRORS[] = {
         "const B = ?\n"
         "const C = ?\n"
         "const D: int = 1\n"
-        "const E = ?\n"
+        "const E: u8 = 2\n"
         "const F: int = 2\n"
         "const G = ?\n"
         "const H = ?\n"
@@ -16211,7 +16210,15 @@ static const Case META[] = {
       "}\n"
       "const S := sum(Point.{ .x = 1.5, .y = 2.5, .tag = 9 })\n"
       "const ELEVEN := 11\n"
-      "const TWICE := $meta.ident(\"ELE\", \"VEN\") * 2\n",
+      "const TWICE := $meta.ident(\"ELE\", \"VEN\") * 2\n"
+      "enum Tone: i8 { low = -1, mid = 4, high }\n"
+      "union Tagged: u8 { round: f32, wide: f64, none }\n"
+      "union Keyed: Tone { high: u8, low: f32, mid }\n"
+      "const HIGH := meta.fields(Tone)[2].value\n"
+      "const WIDE_AT := meta.fields(Tagged)[1].offset\n"
+      "const NONE_TAG := meta.fields(Tagged)[2].value\n"
+      "const LOW_TAG := meta.fields(Keyed)[1].value\n"
+      "const Y_AT := meta.fields(Point)[1].offset\n",
       "struct Point { x: f32, y: f32, tag: u8 }\n"
       "union Shape { round: f32, square: [2]f32 }\n"
       "struct Mirror { m_x: f32, m_y: f32, m_tag: u8 }\n"
@@ -16225,7 +16232,15 @@ static const Case META[] = {
       "const S: f32 = 4\n"
       "const ELEVEN = 11\n"
       "const TWICE = 22\n"
-      "struct Field { name: string, type: type, offset: int }\n"
+      "enum Tone: i8 { low = -1, mid = 4, high = 5 }\n"
+      "union Tagged: u8 { round: f32, wide: f64, none }\n"
+      "union Keyed: Tone { high: u8, low: f32, mid }\n"
+      "const HIGH: int = 5\n"
+      "const WIDE_AT: int = 8\n"
+      "const NONE_TAG: int = 2\n"
+      "const LOW_TAG: int = -1\n"
+      "const Y_AT: int = 4\n"
+      "struct Field { name: string, type: type, offset: int, value: int }\n"
       "const at_round: int = 0\n"
       "const at_square: int = 0\n"
       "enum Kind: u8 { void = 0, bool = 1, int = 2, float = 3, uintptr = 4, error = 5, type = 6, pointer = 7, optional = 8, error_union = 9, slice = 10, array = 11, struct = 12, vector = 13, fn = 14, enum = 15, union = 16, many = 17, packed = 18, code = 19 }\n" },
@@ -16234,13 +16249,13 @@ static const Case META[] = {
       "fn f(t: type) -> code {\n"
       "    return meta.ident(\"x\", t)\n"
       "}\n"
-      "const A := meta.fields(Color)\n"
+      "const A := meta.fields(int)\n"
       "const B := meta.elem(int)\n"
       "const C := meta.kind(3)\n"
       "const D := meta.fields(Color, Color)\n"
       "const G := fields(Color)\n",
       "a:4:28: a name is made from strings, integers and enum members, not `type`\n"
-      "a:6:24: `Color` has no fields; only a struct, a packed struct or a union has them\n"
+      "a:6:24: `int` has no fields; only a struct, a packed struct, a union or an enum has them\n"
       "a:7:22: `int` has no element type\n"
       "a:8:22: expected a type\n"
       "a:9:17: wrong number of arguments: expected 1, found 2\n"
@@ -16324,7 +16339,7 @@ static const Case META[] = {
       "const CALLED: int = 4\n"
       "const V: int = 7\n"
       "enum Kind: u8 { void = 0, bool = 1, int = 2, float = 3, uintptr = 4, error = 5, type = 6, pointer = 7, optional = 8, error_union = 9, slice = 10, array = 11, struct = 12, vector = 13, fn = 14, enum = 15, union = 16, many = 17, packed = 18, code = 19 }\n"
-      "struct Field { name: string, type: type, offset: int }\n"
+      "struct Field { name: string, type: type, offset: int, value: int }\n"
       "fn get(p: Point) -> f32\n" },
     { "import \"std/meta\"\n"
       "enum Open: u8 { a, b, _ }\n"
@@ -16371,7 +16386,7 @@ static const Case META[] = {
       "const G = ?\n"
       "export fn main() -> i32\n"
       "enum Kind: u8 { void = 0, bool = 1, int = 2, float = 3, uintptr = 4, error = 5, type = 6, pointer = 7, optional = 8, error_union = 9, slice = 10, array = 11, struct = 12, vector = 13, fn = 14, enum = 15, union = 16, many = 17, packed = 18, code = 19 }\n"
-      "struct Field { name: string, type: type, offset: int }\n" },
+      "struct Field { name: string, type: type, offset: int, value: int }\n" },
 };
 
 static const Case QUOTES[] = {

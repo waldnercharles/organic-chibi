@@ -48,13 +48,14 @@ fn meta_struct(c: *Checker) -> TypeId {
     d.types[decl] = type
 
     first := c.nmembers
-    reserve_members(c, 3)
+    reserve_members(c, 4)
     c.members[first] = Member.{ .name = meta_name(c, "name"), .type = .string, .value = MEMBER_NONE }
     c.members[first + 1] = Member.{ .name = .type, .type = .type_value, .value = MEMBER_NONE }
     c.members[first + 2] = Member.{ .name = meta_name(c, "offset"), .type = .i64, .value = MEMBER_NONE }
-    c.nmembers += 3
+    c.members[first + 3] = Member.{ .name = meta_name(c, "value"), .type = .i64, .value = MEMBER_NONE }
+    c.nmembers += 4
     d.members[decl] = first
-    d.member_counts[decl] = 3
+    d.member_counts[decl] = 4
     index_members(c, decl, first)
     lay_out_struct(c, decl)
     d.flags[decl].stored = true
@@ -82,9 +83,32 @@ fn text_constant(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> Ope
     return add_string(c, at, u32(n))
 }
 
+fn payload_offset(c: *Checker, file: u32, token: u32, decl: u32, tag: TypeId) -> u64 {
+    first := c.decls.members[decl]
+    align: u64 = 1
+    for i in first..first + c.decls.member_counts[decl] {
+        type := c.members[i].type
+        if type != .none {
+            claim_contained(c, type, file, token)
+            a := u64(check_type_align(c, type))
+            align = if a > align then a else align
+        }
+    }
+    return (check_type_size(c, tag) + align - 1) & ~(align - 1)
+}
+
+fn known_value(c: *Checker, v: u32) -> u64 {
+    return if v < MEMBER_NONE then exact_bits(&c.exacts, v) else 0
+}
+
+fn tag_value(c: *Checker, tag_decl: u32, name: NameId) -> u64 {
+    m := find_member(c, tag_decl, name)
+    return if m != NO_SLOT then known_value(c, c.members[m].value) else 0
+}
+
 @noinline fn meta_fields(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     k := c.types.kinds[t]
-    if !(k in .{TYPE_STRUCT, TYPE_PACKED, TYPE_UNION}) {
+    if !(k in .{TYPE_STRUCT, TYPE_PACKED, TYPE_UNION, TYPE_ENUM}) {
         report(c, file, token, .meta_no_fields, 0, u32(t))
         return poison
     }
@@ -102,10 +126,19 @@ fn text_constant(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> Ope
         return Operand.{ .type = array, .ref = d.meta_fields[decl] - 1 }
     }
 
+    tag := if k == TYPE_UNION then TypeId(c.types.arg1[t]) else .none
+    tag_decl := if c.types.kinds[tag] == TYPE_ENUM then c.types.arg0[tag] else 0
+    if tag_decl != 0 {
+        need(c, tag_decl, file, token)
+    }
+    payload := if tag != .none then payload_offset(c, file, token, decl, tag) else 0
+
     record_decl := c.types.arg0[record]
+    record_first := d.members[record_decl]
     stride := u32(check_type_size(c, record))
-    type_at := u32(check_member_offset(c, record_decl, d.members[record_decl] + 1))
-    offset_at := u32(check_member_offset(c, record_decl, d.members[record_decl] + 2))
+    type_at := u32(check_member_offset(c, record_decl, record_first + 1))
+    offset_at := u32(check_member_offset(c, record_decl, record_first + 2))
+    value_at := u32(check_member_offset(c, record_decl, record_first + 3))
     at := reserve_data(c, file, token, array)
     if at == NO_SLOT {
         return poison
@@ -117,11 +150,15 @@ fn text_constant(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> Ope
         if s.type == .none {
             return poison
         }
+        offset := if k in .{TYPE_STRUCT, TYPE_PACKED} then check_member_offset(c, decl, d.members[decl] + i) else payload
+        value := if k == TYPE_ENUM then known_value(c, m.value) else if tag_decl != 0 then tag_value(c, tag_decl, m.name) else if tag != .none then u64(i) else 0
+
         rec := at + stride * i
         put_data(c, false, rec, .string, s)
         to := c.ir.data + rec
         mem.unaligned_store(to + type_at, u64(if m.type != .none then m.type else TypeId.void))
-        mem.unaligned_store(to + offset_at, if k == TYPE_UNION then u64(0) else check_member_offset(c, decl, d.members[decl] + i))
+        mem.unaligned_store(to + offset_at, offset)
+        mem.unaligned_store(to + value_at, value)
     }
     d.meta_fields[decl] = at + 1
     return Operand.{ .type = array, .ref = at }
@@ -231,7 +268,7 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
 
     switch name {
         .fields => {
-            return meta_fields(c, file, a_token, t)
+            return constant_place(c, meta_fields(c, file, a_token, t))
         }
         .kind => {
             return meta_kind(c, file, a_token, t)
