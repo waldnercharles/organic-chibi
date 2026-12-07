@@ -1,0 +1,219 @@
+#!/usr/bin/env -S chibi run
+import "std/os"
+
+extern fn malloc(n: u64) -> ?[*]u8
+extern fn open(path: cstring, flags: i32, ..) -> i32
+extern fn creat(path: cstring, mode: u32) -> i32
+extern fn read(fd: i32, p: [*]u8, n: u64) -> int
+extern fn write(fd: i32, p: [*]u8, n: u64) -> int
+extern fn lseek(fd: i32, offset: int, whence: i32) -> int
+extern fn close(fd: i32) -> i32
+extern fn fork() -> i32
+extern fn execvp(file: cstring, argv: [*]?cstring) -> i32
+extern fn waitpid(pid: i32, status: *i32, options: i32) -> i32
+extern fn dup2(from: i32, to: i32) -> i32
+extern fn getenv(name: cstring) -> ?cstring
+extern fn realpath(path: cstring, resolved: ?[*]u8) -> ?cstring
+extern fn mkdir(path: cstring, mode: u32) -> i32
+extern fn strlen(s: cstring) -> u64
+extern fn exit(code: i32)
+extern fn _exit(code: i32)
+
+struct Args {
+    items: [*]?cstring,
+    count: int,
+}
+
+const ARGS_CAP := 64
+
+fn cat(parts: ..string) -> string {
+    start := used
+    for p in parts {
+        heap[used:p.len] = p[0..]
+        used += p.len
+    }
+    return heap[start..used]
+}
+
+fn print(fd: i32, text: string) {
+    _ = write(fd, text.ptr, u64(text.len))
+}
+
+fn fail(text: string) {
+    print(2, text)
+    exit(1)
+}
+
+fn text_of(s: cstring) -> string {
+    return bitcast([*]u8, s)[0..int(strlen(s))]
+}
+
+fn c_text(s: string) -> cstring {
+    return bitcast(cstring, cat(s, "\x00").ptr)
+}
+
+fn find_last(text: string, part: string) -> int {
+    k := text.len - part.len
+    while k >= 0 {
+        if text[k:part.len] == part {
+            return k
+        }
+        k -= 1
+    }
+    return -1
+}
+
+fn real(path: string) -> string {
+    resolved := realpath(c_text(path), nil)
+    if !resolved {
+        fail(cat("nightly-speed: can't find ", path, "\n"))
+    }
+    return text_of(resolved!!)
+}
+
+fn parent(path: string) -> string {
+    return path[0..find_last(path, "/")]
+}
+
+fn make_dirs(path: string) {
+    for k in 1..path.len + 1 {
+        if k == path.len or path[k] == '/' {
+            _ = mkdir(c_text(path[0..k]), 0o755)
+        }
+    }
+}
+
+fn read_file(path: string) -> string {
+    fd := open(c_text(path), 0)
+    if fd < 0 {
+        return ""
+    }
+    end := lseek(fd, 0, 2)
+    if end < 0 or lseek(fd, 0, 0) != 0 {
+        fail(cat("nightly-speed: can't read ", path, "\n"))
+    }
+
+    buf := malloc(u64(end) + 1)!!
+    got := 0
+    while got < end {
+        n := read(fd, buf + got, u64(end - got))
+        if n <= 0 {
+            fail(cat("nightly-speed: can't read ", path, "\n"))
+        }
+        got += n
+    }
+    _ = close(fd)
+    return buf[0..end]
+}
+
+fn write_file(path: string, text: string) {
+    fd := creat(c_text(path), 0o644)
+    if fd < 0 or write(fd, text.ptr, u64(text.len)) != text.len or close(fd) != 0 {
+        fail(cat("nightly-speed: can't write ", path, "\n"))
+    }
+}
+
+fn trimmed(text: string) -> string {
+    end := text.len
+    while end > 0 and text[end - 1] == '\n' {
+        end -= 1
+    }
+    return text[0..end]
+}
+
+fn add(list: *Args, s: string) {
+    if list.count + 1 >= ARGS_CAP {
+        fail("nightly-speed: too many arguments\n")
+    }
+    list.items[list.count] = c_text(s)
+    list.count += 1
+}
+
+fn command(words: ..string) -> Args {
+    list := Args.{ .items = bitcast([*]?cstring, malloc(u64(ARGS_CAP) * sizeof(?cstring))!!), .count = 0 }
+    for w in words {
+        add(&list, w)
+    }
+    return list
+}
+
+fn run(argv: *Args, out: i32) {
+    argv.items[argv.count] = nil
+    pid := fork()
+    if pid == 0 {
+        if out >= 0 {
+            _ = dup2(out, 1)
+        }
+        _ = execvp(argv.items[0]!!, argv.items)
+        print(2, cat("nightly-speed: can't run ", text_of(argv.items[0]!!), "\n"))
+        _exit(127)
+    }
+    status: i32 = 0
+    if pid < 0 or waitpid(pid, &status, 0) != pid or status != 0 {
+        fail(cat("nightly-speed: ", text_of(argv.items[0]!!), " failed\n"))
+    }
+}
+
+fn captured(argv: *Args) -> string {
+    path := cat(state, "/output.txt")
+    fd := creat(c_text(path), 0o644)
+    if fd < 0 {
+        fail(cat("nightly-speed: can't write ", path, "\n"))
+    }
+    run(argv, fd)
+    _ = close(fd)
+    return trimmed(read_file(path))
+}
+
+fn unpack(commit: string, to: string) {
+    make_dirs(to)
+    archive := command("sh", "-c", cat("git -C '", root, "' archive ", commit, " | tar -x -C '", to, "'"))
+    run(&archive, -1)
+}
+
+if os.args.len > 3 {
+    fail("usage: nightly-speed.chibi [pairs] [state-directory]\n")
+}
+heap := malloc(1 << 26)!!
+used := 0
+
+root := parent(parent(real(text_of(os.args[0]))))
+pairs := if os.args.len > 1 then text_of(os.args[1]) else "287"
+home := text_of(getenv("HOME") ?? "/tmp")
+state := if os.args.len > 2 then text_of(os.args[2]) else cat(home, "/.local/state/chibi-nightly")
+make_dirs(state)
+devnull := open("/dev/null", 1)
+
+head_command := command("git", "-C", root, "rev-parse", "claude-research")
+head := captured(&head_command)
+last_path := cat(state, "/last")
+last := trimmed(read_file(last_path))
+if last.len == 0 {
+    parent_command := command("git", "-C", root, "rev-parse", cat(head, "^"))
+    last = captured(&parent_command)
+}
+date_command := command("date", "+%Y-%m-%d %H:%M")
+date := captured(&date_command)
+log_path := cat(state, "/log.md")
+log := read_file(log_path)
+if last == head {
+    write_file(log_path, cat(log, "## ", date, ": no commits since ", head[0..7], "\n\n"))
+    exit(0)
+}
+
+before := cat(state, "/before")
+after := cat(state, "/after")
+work := cat(state, "/work")
+clean := command("rm", "-rf", before, after, work)
+run(&clean, -1)
+unpack(last, before)
+unpack(head, after)
+build := command("make", "-s", "-C", after, "build/chibi")
+run(&build, devnull)
+
+commits_command := command("git", "-C", root, "log", "--oneline", cat(last, "..", head))
+commits := captured(&commits_command)
+timing_command := command(cat(after, "/build/chibi"), "run", cat(after, "/scripts/time-trees.chibi"), before, after, work, pairs)
+timing := captured(&timing_command)
+write_file(log_path, cat(log, "## ", date, ": ", last[0..7], " to ", head[0..7], ", ", pairs, " pairs\n\n```\n", commits, "\n\n", timing, "\n```\n\n"))
+write_file(last_path, cat(head, "\n"))
