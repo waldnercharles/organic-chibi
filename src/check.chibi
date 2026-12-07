@@ -14688,6 +14688,14 @@ fn hole_of(kinds: [*]NodeKind, tokens: [*]u32, first: u32, root: u32) -> u32 {
     return i
 }
 
+fn leading_literal(kinds: [*]NodeKind, first: u32, root: u32) -> u32 {
+    if !(kinds[root] in .{.const_init, .var_init}) or kinds[first] != .fn_start {
+        return 0
+    }
+    end := literal_end(kinds, first)
+    return if kinds[end] == .fn_literal then end else 0
+}
+
 fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_node: u32, owner: u32) {
     d := &c.decls
     file := &c.files[f]
@@ -14805,18 +14813,28 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 break next47
             }
 
+            literal := leading_literal(kinds, first, root)
+            function := literal != 0 and literal == root - 1 and kinds[root] == .const_init
+            if function {
+                tokens[literal] = tokens[root]
+            }
+
             id := d.count
             d.count += 1
             d.names[id] = name
-            d.kinds[id] = kind
+            d.kinds[id] = if function then DECL_FN else kind
             d.flags[id] = flags
             d.files[id] = f
             d.firsts[id] = first
-            d.roots[id] = root
+            d.roots[id] = if function then literal else root
             d.phases[id] = PHASE_DECLARED
             d.copies[id] = copy
             if external {
                 d.bodies[id] = NO_BODY
+            }
+            if literal != 0 and !function and !flags.entry {
+                report(c, f, tokens[literal], .unsupported, 0, 0)
+                d.phases[id] = PHASE_CHECKED
             }
             if kind in .{DECL_STRUCT, DECL_ENUM, DECL_UNION} {
                 type_kind: u8 = if kinds[root] == .packed then TYPE_PACKED else if kind == DECL_STRUCT then TYPE_STRUCT else if kind == DECL_ENUM then TYPE_ENUM else TYPE_UNION

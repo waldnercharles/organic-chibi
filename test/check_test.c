@@ -101,6 +101,14 @@ checks_to(const char *const *texts, u32 n, u32 entry, const char *want)
 static const Case DECLARATIONS[] = {
     { "const MAX := 100\nconst LIMIT: u8 = 2 * MAX + 1\n",
       "const MAX = 100\nconst LIMIT: u8 = 201\n" },
+    { "const twice := fn(x: int) -> int => x * 2\n"
+      "const fact := fn(n: int) -> int {\n"
+      "    return if n <= 1 then 1 else n * fact(n - 1)\n"
+      "}\n"
+      "const F := fact(5) + twice(1)\n",
+      "fn twice(x: int) -> int\n"
+      "fn fact(n: int) -> int\n"
+      "const F: int = 122\n" },
     { "const A := B + 1\nconst B := 0x10 - 0b11 * 0o7\n", "const A = -4\nconst B = -5\n" },
     { "const N := -(1 << 126) * 2 + 1 + ~0 + 1_000 % 7 / 2\n",
       "const N = -170141183460469231731687303715884105725\n" },
@@ -667,6 +675,23 @@ static const Case DECLARATIONS[] = {
 };
 
 static const Case ERRORS[] = {
+    {
+        "const X := (fn(x: int) -> int => x + 1)(3)\n"
+        "const Y := X + 1\n"
+        "g := fn(i: int) -> int => i + 1\n"
+        "fn h() -> int {\n"
+        "    return g(1)\n"
+        "}\n"
+        "const h := fn() -> int => 2\n",
+        "a:1:15: the checker doesn't support this yet\n"
+        "a:3:8: the checker doesn't support this yet\n"
+        "a:7:7: `h` is already declared at a:4:4\n"
+        "const X = ?\n"
+        "const Y = ?\n"
+        "g = ?\n"
+        "fn h() -> int\n"
+        "fn h() -> int\n",
+    },
     { "enum Color: u8 { red, green, blue }\n"
       "enum Shape: u8 { circle, square }\n"
       "enum Gappy: u8 { a = 1, b }\n"

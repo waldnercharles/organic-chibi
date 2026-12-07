@@ -7987,6 +7987,18 @@ const char COMPILE_TIME_CALLS[] =
     "    f := meta.fields(CtVec)\n"
     "    tones := meta.fields(CtTone)\n"
     "    return f[a].offset * 1000 + tones[b % 3].value * 10 + CT_HIGH * 100 + CT_Z\n"
+    "}\n"
+    "\n"
+    "const ct_double := fn(x: int) -> int => x * 2\n"
+    "\n"
+    "const ct_fact := fn(n: int) -> int {\n"
+    "    return if n <= 1 then 1 else n * ct_fact(n - 1)\n"
+    "}\n"
+    "\n"
+    "const CT_FACT5 := ct_fact(5)\n"
+    "\n"
+    "fn ct31(a: int, b: int) -> int {\n"
+    "    return ct_double(a) * 1000 + ct_fact(b % 6) + CT_FACT5 * 1000000\n"
     "}\n";
 
 const char WIDE_ERRORS[] =
