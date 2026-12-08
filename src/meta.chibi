@@ -189,11 +189,11 @@ fn meta_kind(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
 }
 
 fn meta_operands(name: NameId) -> u32 {
-    return if name in .{.make_struct, .make_union, .make_enum} then 3 else if name == .array then 2 else u32(name != .ident)
+    return if name in .{.make_struct, .make_union, .make_enum} then 3 else if name == .array then 2 else u32(!(name in .{.ident, .type}))
 }
 
 fn meta_words(name: NameId) -> u32 {
-    return meta_operands(name) + u32(name != .ident) + u32(name in .{.make_struct, .make_union, .make_enum})
+    return meta_operands(name) + u32(name != .ident) + u32(name in .{.make_struct, .make_union, .make_enum, .type})
 }
 
 fn wrapped_type(c: *Checker, name: NameId, t: TypeId) -> TypeId {

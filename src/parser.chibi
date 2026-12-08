@@ -475,6 +475,20 @@ fn parse_postfix(p: *Parser) -> void {
     parse_postfix(p)
 }
 
+fn parse_type_expr(p: *Parser) {
+    at := p.pos
+    kind := p.tokens.kinds[at]
+    parser_emit(p, .type_expr_start, at)
+    if kind == .struct {
+        parse_struct(p, false)
+    } else if kind == .enum {
+        parse_enum(p, false)
+    } else {
+        parse_union(p, false)
+    }
+    parser_emit(p, .type_expr, p.pos - 1)
+}
+
 fn parse_operand(p: *Parser) -> void {
     at := p.pos
     kind := p.tokens.kinds[at]
@@ -609,6 +623,10 @@ fn parse_operand(p: *Parser) -> void {
         }
         if kind == .switch {
             parse_switch(p, true)
+            return
+        }
+        if kind in .{.struct, .enum, .union} {
+            parse_type_expr(p)
             return
         }
 
@@ -2117,7 +2135,18 @@ fn parse_type_params(p: *Parser) {
     p.pos += 1
 }
 
-fn parse_struct(p: *Parser) {
+fn parse_type_name(p: *Parser, named: bool) -> i32 {
+    if !named {
+        return 0
+    }
+    name := parse_decl_name(p)
+    if name >= 0 and p.tokens.kinds[p.pos] == .lparen {
+        parse_type_params(p)
+    }
+    return name
+}
+
+fn parse_struct(p: *Parser, named: bool) {
     if !descend(p) {
         return
     }
@@ -2125,12 +2154,9 @@ fn parse_struct(p: *Parser) {
     pos_old := p.pos
     p.pos += 1
     parser_emit(p, .struct_start, pos_old)
-    name := parse_decl_name(p)
+    name := parse_type_name(p, named)
     if name < 0 {
         return
-    }
-    if p.tokens.kinds[p.pos] == .lparen {
-        parse_type_params(p)
     }
 
     packed := p.tokens.kinds[p.pos] == .colon
@@ -2140,6 +2166,7 @@ fn parse_struct(p: *Parser) {
         parse_type(p)
         parser_emit(p, .struct_backing, colon)
     }
+    name = if named then name else p.pos
     expect(p, .lbrace, "expected `{`")
 
     brackets := p.brackets
@@ -2151,7 +2178,7 @@ fn parse_struct(p: *Parser) {
     p.depth -= 1
 }
 
-fn parse_enum(p: *Parser) {
+fn parse_enum(p: *Parser, named: bool) {
     if !descend(p) {
         return
     }
@@ -2159,12 +2186,9 @@ fn parse_enum(p: *Parser) {
     pos_old := p.pos
     p.pos += 1
     parser_emit(p, .enum_start, pos_old)
-    name := parse_decl_name(p)
+    name := parse_type_name(p, named)
     if name < 0 {
         return
-    }
-    if p.tokens.kinds[p.pos] == .lparen {
-        parse_type_params(p)
     }
 
     if p.tokens.kinds[p.pos] == .colon {
@@ -2173,6 +2197,7 @@ fn parse_enum(p: *Parser) {
         parse_type(p)
         parser_emit(p, .enum_backing, colon)
     }
+    name = if named then name else p.pos
     expect(p, .lbrace, "expected `{`")
 
     brackets := p.brackets
@@ -2184,7 +2209,7 @@ fn parse_enum(p: *Parser) {
     p.depth -= 1
 }
 
-@noinline fn parse_union(p: *Parser) {
+@noinline fn parse_union(p: *Parser, named: bool) {
     if !descend(p) {
         return
     }
@@ -2192,12 +2217,9 @@ fn parse_enum(p: *Parser) {
     pos_old := p.pos
     p.pos += 1
     parser_emit(p, .union_start, pos_old)
-    name := parse_decl_name(p)
+    name := parse_type_name(p, named)
     if name < 0 {
         return
-    }
-    if p.tokens.kinds[p.pos] == .lparen {
-        parse_type_params(p)
     }
 
     tagged := p.tokens.kinds[p.pos] == .colon
@@ -2207,6 +2229,7 @@ fn parse_enum(p: *Parser) {
         parse_type(p)
         parser_emit(p, .union_tag, colon)
     }
+    name = if named then name else p.pos
     expect(p, .lbrace, "expected `{`")
 
     parse_union_members(p, tagged)
@@ -2400,15 +2423,15 @@ fn parse_statement(p: *Parser, top: bool) {
             return
         }
         .struct => {
-            parse_struct(p)
+            parse_struct(p, true)
             return
         }
         .enum => {
-            parse_enum(p)
+            parse_enum(p, true)
             return
         }
         .union => {
-            parse_union(p)
+            parse_union(p, true)
             return
         }
         .package => {

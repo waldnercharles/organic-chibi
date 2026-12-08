@@ -249,6 +249,7 @@ static const struct
     { "fn max(a: $T, b: T) -> T where is_number(T) => a", "(fn max (: a ($ T)) (: b T) (-> T) (where (call is_number T)) (return a))" },
     { "fn make($T: type, n: int) -> int {}", "(fn make (: T type) (: n int) (-> int) (block))" },
     { "struct Ring($T: type, $N: int) { items: [N]T }", "(struct Ring (params (: T type) (: N int)) (: items (array N T)))" },
+    { "x := struct { a: int }\ny := enum: u8 { a, b }", "(:= x (type (struct { (: a int))))\n(:= y (type (enum { (: u8) a b)))" },
     { "x: Ring(f32, 64) = .{}\ny := ?*Node(nil)", "(: x (call Ring f32 64) (literal))\n(:= y (call (optional (ptr Node)) nil))" },
     { "fn f()\n{\n}", "(fn f (block))" },
     { "fn f() { fn g() {} }", "(fn f (block (fn g (block))))" },

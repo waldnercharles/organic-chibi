@@ -192,6 +192,22 @@ struct InstanceSlot {
     token: u32,
 }
 
+struct TypeSite {
+    file: u32,
+    node: u32,
+    end: u32,
+    first: u32,
+    count: u32,
+    naming: u32,
+}
+
+struct Capture {
+    value: Operand,
+    slot: u32,
+    node: u32,
+    type: TypeId,
+}
+
 struct Operand {
     type: TypeId,
     ref: u32,
@@ -660,6 +676,12 @@ struct Checker {
     ninstances: u32,
     instances_mask: u32,
     generic_fn: TypeId,
+    type_sites: ?[*]TypeSite = nil,
+    ntype_sites: u32,
+    type_sites_cap: u32,
+    captures: ?[*]Capture = nil,
+    ncaptures: u32,
+    captures_cap: u32,
 }
 
 struct LineStarts {
@@ -5882,6 +5904,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
 
 const GENERIC_TYPE: u32 = 1
 const GENERIC_INT: u32 = 2
+const GENERIC_CAPTURE: u32 = 3
 
 fn subtree_first(kinds: [*]NodeKind, end: u32) -> u32 {
     i := end
@@ -5954,6 +5977,15 @@ fn signature_end(f: *ParsedFile, first: u32, root: u32) -> u32 {
     return root
 }
 
+fn add_generic_arg(c: *Checker, a: GenericArg) {
+    if c.ngeneric_args == c.generic_args_cap {
+        c.generic_args_cap = if c.generic_args_cap != 0 then 2 * c.generic_args_cap else 16
+        $grow(c.generic_args, c.generic_args_cap, GenericArg)
+    }
+    c.generic_args!![c.ngeneric_args] = a
+    c.ngeneric_args += 1
+}
+
 fn bind_generic(c: *Checker, file: u32, node: u32, kind: u32, value: u64, base: u32) {
     name := node_name(c, file, node)
     for i in base..c.ngeneric_args {
@@ -5962,12 +5994,7 @@ fn bind_generic(c: *Checker, file: u32, node: u32, kind: u32, value: u64, base: 
             return
         }
     }
-    if c.ngeneric_args == c.generic_args_cap {
-        c.generic_args_cap = if c.generic_args_cap != 0 then 2 * c.generic_args_cap else 16
-        $grow(c.generic_args, c.generic_args_cap, GenericArg)
-    }
-    c.generic_args!![c.ngeneric_args] = GenericArg.{ .value = value, .node = node, .kind = kind }
-    c.ngeneric_args += 1
+    add_generic_arg(c, GenericArg.{ .value = value, .node = node, .kind = kind })
 }
 
 fn argument_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
@@ -6242,6 +6269,23 @@ fn add_instance(c: *Checker, slot: InstanceSlot) {
     c.ninstances += 1
 }
 
+fn call_type_fn(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first_arg: u32, nargs: u32) -> Operand {
+    for i in first_arg..first_arg + nargs {
+        v := c.stack[i]
+        if v.type != .type and !is_constant(v) {
+            report(c, file, c.stack_tokens[i], .not_constant, 0, 0)
+            return poison
+        }
+    }
+    need_body(c, inst, file, token)
+    ndiags := c.ndiags
+    outer := begin_dollar(c, c.body.decl)
+    v := call_fn(c, file, node, token, inst, first_arg, nargs)
+    v = evaluate_value(c, c.body.decl, token, v, ndiags, false)
+    abandon_body(c, &outer)
+    return v
+}
+
 @noinline fn call_generic(c: *Checker, file: u32, node: u32, token: u32, gen: u32, first_arg: u32, nargs: u32) -> Operand {
     d := &c.decls
     gfile := d.files[gen]
@@ -6324,6 +6368,13 @@ fn add_instance(c: *Checker, slot: InstanceSlot) {
     }
     if c.ndiags > ndiags {
         report(c, file, token, .instance_errors, u32(d.names[inst]), 0)
+    }
+    if return_type(c, d.types[inst]) == .type_value {
+        return call_type_fn(c, file, node, token, inst, first_arg, kept)
+    }
+    if !in_body(c) {
+        report(c, file, token, .generic_value, 0, 0)
+        return poison
     }
     return call_fn(c, file, node, token, inst, first_arg, kept)
 }
@@ -12652,7 +12703,7 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
     need(c, decl, file, token)
     if c.decls.flags[decl].generic {
         type := is_type_decl_node(c.files[c.decls.files[decl]].nodes.kinds[c.decls.roots[decl]])
-        if type and c.files[file].nodes.kinds[node + 1] == .call_args {
+        if c.files[file].nodes.kinds[node + 1] == .call_args {
             return Operand.{ .type = OPERAND_FN, .ref = decl }
         }
         report(c, file, token, if type then DiagnosticKind.generic_type_value else DiagnosticKind.generic_value, 0, 0)
@@ -13063,6 +13114,60 @@ fn refuse_where(c: *Checker, decl: u32, file: u32, token: u32) {
     return end
 }
 
+fn add_capture(c: *Checker, k: Capture) {
+    if c.ncaptures == c.captures_cap {
+        c.captures_cap = if c.captures_cap != 0 then 2 * c.captures_cap else 16
+        $grow(c.captures, c.captures_cap, Capture)
+    }
+    c.captures!![c.ncaptures] = k
+    c.ncaptures += 1
+}
+
+fn is_captured(c: *Checker, file: u32, first: u32, name: NameId) -> bool {
+    for k in first..c.ncaptures {
+        if node_name(c, file, c.captures!![k].node) == name {
+            return true
+        }
+    }
+    return false
+}
+
+@cold fn type_expr(c: *Checker, node: u32) -> u32 {
+    file := c.body.file
+    kinds := c.files[file].nodes.kinds
+    token := c.files[file].nodes.tokens[node]
+    end := closing_node(kinds, node, .type_expr_start, .type_expr, .type_expr)
+    first := c.ncaptures
+    for i in node + 1..end {
+        if kinds[i] != .name {
+            continue
+        }
+        name := node_name(c, file, i)
+        if is_captured(c, file, first, name) {
+            continue
+        }
+        binding := c.bindings[name]
+        k := u32(binding & 0xFFFFFFFF)
+        if u32(binding >> 32) == c.body.owner {
+            weigh(c, k)
+            add_capture(c, Capture.{ .slot = k, .node = i, .type = slot_at(c, k).type })
+        } else if u32(binding >> 32) == CONST_OWNER and c.local_consts[k].owner in .{c.body.owner, c.body.dollar} {
+            add_capture(c, Capture.{ .value = c.local_consts[k].value, .slot = NO_SLOT, .node = i })
+        }
+    }
+    if c.ntype_sites == c.type_sites_cap {
+        c.type_sites_cap = if c.type_sites_cap != 0 then 2 * c.type_sites_cap else 16
+        $grow(c.type_sites, c.type_sites_cap, TypeSite)
+    }
+    site := c.ntype_sites
+    c.type_sites!![site] = TypeSite.{ .file = file, .node = node, .end = end, .first = first, .count = c.ncaptures - first, .naming = built_naming(c, file, end) }
+    c.ntype_sites += 1
+    words: [2]u32 = .[token, site]
+    c.quotes += 1
+    push_operand(c, token, Operand.{ .type = .type_value, .ref = REF_VALUE | emit_extra(c, .meta, .type_value, u32(NameId.type), words[0..].ptr, 2) })
+    return end
+}
+
 @cold fn type_params_end(kinds: [*]NodeKind, node: u32) -> u32 {
     return closing_node(kinds, node, .type_params_start, .type_params, .type_params)
 }
@@ -13172,6 +13277,9 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     }
                     .type_params_start => {
                         i = type_params_end(kinds, i)
+                    }
+                    .type_expr_start => {
+                        i = type_expr(c, i)
                     }
                     .hole_start => {
                         i = comptime_hole(c, decl, i)
@@ -14177,11 +14285,11 @@ fn abandon_body(c: *Checker, outer: *Outer) {
 fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
     f := &c.files[c.decls.files[decl]]
     kinds := f.nodes.kinds
-    if kinds[first] == .quote_start {
+    if kinds[first] in .{.quote_start, .type_expr_start} {
         return true
     }
     for i in first + 1..root {
-        if kinds[i] in .{.quote_start, .index} {
+        if kinds[i] in .{.quote_start, .index, .type_expr_start} {
             return true
         }
         if kinds[i] == .call_args and kinds[i - 1] == .field and NameId(f.tokens.ids[f.nodes.tokens[i - 1]]) in .{.make_struct, .make_union, .make_enum} {
@@ -14222,6 +14330,36 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
     kind := if failure < EVAL_ACCESS then u32(DiagnosticKind.eval_overflow) + failure - 1 else u32(DiagnosticKind.eval_access) + failure - EVAL_ACCESS
     limit: u32 = if failure == EVAL_STEPS_OUT then EVAL_STEPS else if failure == EVAL_C_CALLBACKS then EVAL_CALLBACKS else EVAL_DEPTH
     report_from(c, at_file, at, DiagnosticKind(kind), 0, limit, SetInput.{ .file = file, .token = token })
+}
+
+fn load_bits(p: [*]u8, size: u64) -> u64 {
+    if size == 1 {
+        return u64(p[0])
+    }
+    if size == 2 {
+        return u64(mem.unaligned_load(u16, p))
+    }
+    if size == 4 {
+        return u64(mem.unaligned_load(u32, p))
+    }
+    return mem.unaligned_load(u64, p)
+}
+
+fn keep_capture(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeId, p: [*]u8) -> Operand {
+    if type == .type_value {
+        return type_constant(c, c.body.file, token, mem.unaligned_load(u64, p))
+    }
+    if type == .string {
+        return keep_string(c, e, decl, token, mem.unaligned_load(u64, p), mem.unaligned_load(u64, p + 8))
+    }
+    if is_slice(c, type) {
+        n := mem.unaligned_load(u64, p + 8)
+        return keep_aggregate(c, e, decl, token, intern_type(c, TYPE_ARRAY, c.types.arg0[type], n), bitcast([*]u8, mem.unaligned_load(u64, p)))
+    }
+    if is_aggregate(c, type) {
+        return keep_aggregate(c, e, decl, token, type, p)
+    }
+    return Operand.{ .type = type, .ref = bits_exact(c, type, load_bits(p, check_type_size(c, type))) }
 }
 
 fn keep_aggregate(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeId, result: [*]u8) -> Operand {
@@ -17669,6 +17807,8 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, c.built))
     free(bitcast(?[*]u8, c.generic_args))
     free(bitcast(?[*]u8, c.instances))
+    free(bitcast(?[*]u8, c.type_sites))
+    free(bitcast(?[*]u8, c.captures))
     free(bitcast(?[*]u8, c.set_map))
     free(bitcast(?[*]u8, c.set_vars))
     free(bitcast(?[*]u8, c.set_inputs))

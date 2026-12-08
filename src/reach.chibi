@@ -98,7 +98,8 @@ fn line_token(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
         file := c.decls.files[fn_.decl]
         at := first_op(&ir.code, fn_, .meta)
         if at != NO_SLOT {
-            report(c, file, line_token(&ir.code, fn_, at), .meta_run_time, ir.code.as[fn_.first + at], 0)
+            name := ir.code.as[fn_.first + at]
+            report(c, file, line_token(&ir.code, fn_, at), if NameId(name) == .type then DiagnosticKind.type_run_time else DiagnosticKind.meta_run_time, name, 0)
             continue
         }
         at = first_op(&ir.code, fn_, .quote)

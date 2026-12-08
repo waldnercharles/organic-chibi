@@ -237,6 +237,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "field_value", "the field `%n` sets `value`, which only an enum's members and a tagged union's fields have" },
     .{ "member_slot", "the member `%n` sets a `type` or an `offset`, which an enum's members don't have" },
     .{ "meta_run_time", "`meta.%n` runs only while compiling, but the program can reach it while it runs" },
+    .{ "type_run_time", "a `struct`, `union` or `enum` expression makes a type while compiling, but the program can reach it while it runs" },
     .{ "code_narrowed", "placed code changes `%t`, which the code around it narrows; check it again after the `$`" },
     .{ "code_run_time", "code exists only while compiling, but the program can reach this `$code` while it runs" },
     .{ "shadow_placed", "`%t` is already a local, declared in another file" },

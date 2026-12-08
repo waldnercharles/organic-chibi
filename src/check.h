@@ -182,9 +182,27 @@ typedef struct
 
 typedef struct
 {
+    u32 file;
+    u32 node;
+    u32 end;
+    u32 first;
+    u32 count;
+    u32 naming;
+} TypeSite;
+
+typedef struct
+{
     u32 type;
     u32 ref;
 } Operand;
+
+typedef struct
+{
+    Operand value;
+    u32 slot;
+    u32 node;
+    u32 type;
+} Capture;
 
 typedef struct
 {
@@ -655,6 +673,12 @@ typedef struct
     u32 ninstances;
     u32 instances_mask;
     u32 generic_fn;
+    TypeSite *type_sites;
+    u32 ntype_sites;
+    u32 type_sites_cap;
+    Capture *captures;
+    u32 ncaptures;
+    u32 captures_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

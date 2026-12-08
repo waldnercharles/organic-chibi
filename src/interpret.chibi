@@ -1383,6 +1383,21 @@ fn eval_take_name(e: *Evaluator) -> NameId {
     return 0
 }
 
+fn print_bindings(w: *Writer, c: *Checker, copy: u32, gen: u32) -> bool {
+    if copy == 0 or c.copies[copy].gen != gen {
+        return false
+    }
+    earlier := print_bindings(w, c, c.copies[copy].parent, gen)
+    write_cstring(w, if earlier then ", " else "")
+    v := c.copies[copy].value
+    if v.type == .type {
+        print_type(w, c, TypeId(v.ref))
+    } else {
+        write_exact(w, &c.exacts, v.ref)
+    }
+    return true
+}
+
 @noinline fn eval_call_name(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8) -> NameId {
     c := e.c
     d := &c.decls
@@ -1390,14 +1405,16 @@ fn eval_take_name(e: *Evaluator) -> NameId {
     size: u64 = 0
     stream := open_memstream(bitcast(?*?*u8, &text), &size)
     w := Writer.{ .file = stream!! }
-    print_name(&w, c, d.names[f.decl])
+    gen := if d.flags[f.decl].instance then c.copies[d.copies[f.decl]].gen else f.decl
+    print_name(&w, c, d.names[gen])
     write_byte(&w, '(')
+    shown := print_bindings(&w, c, d.copies[f.decl], gen)
     slot: u32 = 0
     first := d.members[f.decl]
     for i in 0..d.member_counts[f.decl] {
         type := c.members[first + i].type
         bits := mem.unaligned_load(u64, frame + m.offsets[slot])
-        write_cstring(&w, if i != 0 then ", " else "")
+        write_cstring(&w, if i != 0 or shown then ", " else "")
         if type == .type_value and holds_type(c, bits) {
             print_type(&w, c, TypeId(u32(bits)))
         } else if type == .string {
@@ -1491,6 +1508,123 @@ fn eval_take_name(e: *Evaluator) -> NameId {
     return 0
 }
 
+fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
+    c := e.c
+    k := c.types.kinds[type]
+    if type == .string or is_slice(c, type) {
+        q := mem.unaligned_load(u64, p)
+        n := mem.unaligned_load(u64, p + 8)
+        h := n *% 0x9E3779B97F4A7C15
+        if type == .string {
+            if n != 0 and eval_valid(e, q, n) {
+                for i in u64(0)..n {
+                    h = (h ^ u64(bitcast([*]u8, q)[i])) *% 0xFF51AFD7ED558CCD
+                }
+            }
+            return h
+        }
+        elem := TypeId(c.types.arg0[type])
+        size := check_type_size(c, elem)
+        if n != 0 and eval_valid(e, q, n * size) {
+            for i in u64(0)..n {
+                h = (h ^ content_hash(e, elem, bitcast([*]u8, q) + i * size)) *% 0xFF51AFD7ED558CCD
+            }
+        }
+        return h
+    }
+    if k == TYPE_ARRAY {
+        elem := TypeId(c.types.arg0[type])
+        size := check_type_size(c, elem)
+        h := c.types.arg1[type]
+        for i in u64(0)..c.types.arg1[type] {
+            h = (h ^ content_hash(e, elem, p + i * size)) *% 0xFF51AFD7ED558CCD
+        }
+        return h
+    }
+    if k == TYPE_STRUCT {
+        decl := c.types.arg0[type]
+        h: u64 = 0x9E3779B97F4A7C15
+        first := c.decls.members[decl]
+        for i in first..first + c.decls.member_counts[decl] {
+            h = (h ^ content_hash(e, c.members[i].type, p + check_member_offset(c, decl, i))) *% 0xFF51AFD7ED558CCD
+        }
+        return h
+    }
+    size := check_type_size(c, type)
+    if size <= 8 {
+        return load_bits(p, size)
+    }
+    h: u64 = size
+    for i in u64(0)..size {
+        h = (h ^ u64(p[i])) *% 0xFF51AFD7ED558CCD
+    }
+    return h
+}
+
+fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site: TypeSite, token: u32) -> u32 {
+    c := e.c
+    reserve_decls(c, 1)
+    d := &c.decls
+    inst := d.count
+    d.count += 1
+    root := site.end - 1
+    kind := c.files[site.file].nodes.kinds[root]
+    type_kind: u8 = if kind == .packed then TYPE_PACKED else if kind == .struct then TYPE_STRUCT else if kind == .enum then TYPE_ENUM else TYPE_UNION
+    d.kinds[inst] = decl_kinds[kind]
+    d.flags[inst] = DeclFlags.{ .instance = true }
+    d.files[inst] = site.file
+    d.firsts[inst] = site.node + 1
+    d.roots[inst] = root
+    d.phases[inst] = PHASE_CHECKED
+    d.types[inst] = add_type(c, type_kind, inst, 0)
+    copy := d.copies[f.decl]
+    for k in site.first..site.first + site.count {
+        cap := c.captures!![k]
+        v := if cap.slot == NO_SLOT then cap.value else keep_capture(c, e, f.decl, token, cap.type, frame + m.offsets[cap.slot])
+        if v.type == .none {
+            return 0
+        }
+        copy = add_copy(c, ForCopy.{ .gen = inst, .node = cap.node, .value = v, .parent = copy })
+    }
+    d.copies[inst] = copy
+    d.names[inst] = if site.naming == NAME_BY_CALL then eval_call_name(e, f, m, frame) else if site.naming != 0 then d.names[site.naming] else .none
+    d.phases[inst] = PHASE_DECLARED
+    need(c, inst, site.file, token)
+    if d.names[inst] == .none {
+        d.names[inst] = built_name(c, inst, 0)
+    }
+    return inst
+}
+
+@noinline fn eval_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, x: [*]u32, out: *u64) -> u32 {
+    c := e.c
+    token := x[0]
+    site := c.type_sites!![x[1]]
+    base := c.ngeneric_args
+    add_generic_arg(c, GenericArg.{ .value = u64(f.decl), .kind = GENERIC_CAPTURE })
+    for k in site.first..site.first + site.count {
+        cap := c.captures!![k]
+        value := if cap.slot == NO_SLOT then u64(cap.value.type) << 32 | u64(cap.value.ref) else content_hash(e, cap.type, frame + m.offsets[cap.slot])
+        add_generic_arg(c, GenericArg.{ .value = value, .node = cap.node, .kind = GENERIC_CAPTURE })
+    }
+    n := c.ngeneric_args - base
+    gen := 0x80000000 | x[1]
+    hash := instance_hash(c, gen, base, n)
+    inst := find_instance(c, gen, base, n, hash)
+    if inst == 0 {
+        inst = make_type_expr(e, f, m, frame, site, token)
+        if inst == 0 {
+            c.ngeneric_args = base
+            return EVAL_REPORTED
+        }
+        add_instance(c, InstanceSlot.{ .hash = hash, .decl = inst, .generic = gen, .args = base, .nargs = n, .file = site.file, .token = token })
+    } else {
+        c.ngeneric_args = base
+    }
+    out.* = u64(c.decls.types[inst])
+    return 0
+}
+
 @noinline fn eval_meta(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, vals: [*]u64, a: u32, b: u32, out: *u64) -> u32 {
     c := e.c
     name := NameId(a)
@@ -1500,6 +1634,9 @@ fn eval_take_name(e: *Evaluator) -> NameId {
     x := f.code.extra + f.first_extra + b
     if name in .{.make_struct, .make_union, .make_enum} {
         return eval_make(e, f, m, frame, vals, name, x, out)
+    }
+    if name == .type {
+        return eval_type_expr(e, f, m, frame, x, out)
     }
     bits := eval_operand(f, vals, x[0])
     if !holds_type(c, bits) {
