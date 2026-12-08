@@ -10329,6 +10329,35 @@ fn note_untyped(c: *Checker, at: u32, lo: u32, hi: u32) {
     c.body.untyped_hi = hi
 }
 
+fn untyped_range(c: *Checker, o: Operand, lo: *u32, hi: *u32) -> bool {
+    if o.type == .untyped_int {
+        lo.* = value_of(o)
+        hi.* = value_of(o)
+        return true
+    }
+    if o.type != .i64 or c.body.untyped == 0 or o.ref != REF_VALUE | c.body.untyped {
+        return false
+    }
+    lo.* = c.body.untyped_lo
+    hi.* = c.body.untyped_hi
+    return true
+}
+
+@noinline fn note_untyped_if(c: *Checker, at: u32, a: Operand, b: Operand) {
+    a_lo: u32 = 0
+    a_hi: u32 = 0
+    b_lo: u32 = 0
+    b_hi: u32 = 0
+    if !untyped_range(c, a, &a_lo, &a_hi) or !untyped_range(c, b, &b_lo, &b_hi) {
+        return
+    }
+
+    e := &c.exacts
+    lo := if exact_compare(e, a_lo, b_lo) < 0 then a_lo else b_lo
+    hi := if exact_compare(e, a_hi, b_hi) > 0 then a_hi else b_hi
+    note_untyped(c, at, lo, hi)
+}
+
 @noinline fn note_untyped_peers(c: *Checker, peers: Peers, at: u32) {
     e := &c.exacts
     k := peers.first
@@ -11470,8 +11499,8 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
         return check_end_pair(c, type, v)
     }
     result := emit_value(c, .end, type, operand_ir(c, v), 0)
-    if expected == .none and a.type == .untyped_int and b.type == .untyped_int {
-        note_untyped(c, value_of(result), value_of(a), value_of(b))
+    if expected == .none and (a.type == .untyped_int or b.type == .untyped_int) {
+        note_untyped_if(c, value_of(result), a, b)
     }
     return result
 }

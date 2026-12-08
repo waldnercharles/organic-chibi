@@ -6642,7 +6642,7 @@ TEST_CASE(membership)
     return true;
 }
 
-static const char *const UNTYPED_ARM_FUNCTIONS[] = { "ua0", "ua1", "ua2", "ua3", "ua4" };
+static const char *const UNTYPED_ARM_FUNCTIONS[] = { "ua0", "ua1", "ua2", "ua3", "ua4", "ua5" };
 
 static const CallCase UNTYPED_ARM_CASES[] = {
     { "ua0", 3, 5, 4500, 0 },
@@ -6656,6 +6656,9 @@ static const CallCase UNTYPED_ARM_CASES[] = {
     { "ua3", 9, 2, 3021, 0 },
     { "ua4", 2, 5, 20, 0 },
     { "ua4", 0, 7, 63, 0 },
+    { "ua5", 0, 5, 408, 0 },
+    { "ua5", 10, 3, 312, 0 },
+    { "ua5", 1, -1, 25610, 0 },
 };
 
 TEST_CASE(untyped_arms)

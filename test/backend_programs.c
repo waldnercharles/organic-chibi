@@ -7208,6 +7208,12 @@ const char UNTYPED_ARMS[] =
     "        n += i * (if a > 1 then 2 else 3)\n"
     "    }\n"
     "    return int(n)\n"
+    "}\n"
+    "fn ua5(a: int, b: int) -> int {\n"
+    "    x := i16(b & 0xFF)\n"
+    "    y: i16 = x + (if a == 0 then -1 else if a == 1 then 1 else 0)\n"
+    "    z: u8 = (if a > 5 then (if a > 9 then 9 else 7) else 3) + u8(b & 7)\n"
+    "    return int(y) * 100 + int(z)\n"
     "}\n";
 
 const char ARRAY_DEFAULTS[] =

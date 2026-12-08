@@ -708,10 +708,14 @@ static const Case ERRORS[] = {
         "}\n"
         "fn g(x: u8, k: int) -> u8 {\n"
         "    return x + (if k == 0 then 300 else 1)\n"
+        "}\n"
+        "fn h(x: i32, k: int) -> i32 {\n"
+        "    return x + (if k == 0 then -1 else if k == 1 then 1 else 0)\n"
         "}\n",
         "a:5:14: `int` and `u8` don't mix without a conversion\n"
         "fn f(x: i32, k: int) -> i32\n"
-        "fn g(x: u8, k: int) -> u8\n",
+        "fn g(x: u8, k: int) -> u8\n"
+        "fn h(x: i32, k: int) -> i32\n",
     },
     {
         "const X := (fn(x: int) -> int => x + 1)(3)\n"
