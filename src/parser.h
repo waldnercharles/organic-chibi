@@ -50,6 +50,7 @@ typedef struct
     int quoting;
     const char *error;
     u32 error_pos;
+    int operand_types;
     bool dollar_params;
 } Parser;
 

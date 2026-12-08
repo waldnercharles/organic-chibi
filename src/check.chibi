@@ -5899,10 +5899,8 @@ fn subtree_first(kinds: [*]NodeKind, end: u32) -> u32 {
                     depth += 1
                 }
             }
-            pending -= 1
-        } else {
-            pending = pending + u32(node_arity[kind]) - 1
         }
+        pending = pending + u32(node_arity[kind]) - 1
         if pending == 0 {
             return i
         }
@@ -5914,6 +5912,10 @@ fn is_bare_dollar(c: *Checker, file: u32, end: u32) -> bool {
     f := &c.files[file]
     kinds := f.nodes.kinds
     return kinds[end] == .comptime and kinds[end - 1] == .name and kinds[end - 2] == .comptime_start and f.tokens.kinds[f.nodes.tokens[end - 2] + 1] != .lparen
+}
+
+fn is_type_decl_node(kind: NodeKind) -> bool {
+    return kind in .{.struct, .packed, .enum, .union}
 }
 
 fn is_param_node(kind: NodeKind) -> bool {
@@ -5978,7 +5980,40 @@ fn argument_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
     return check_value_type(c, file, token, v)
 }
 
-fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) {
+fn match_instance(c: *Checker, file: u32, call: u32, type: TypeId, base: u32) -> void {
+    d := &c.decls
+    kinds := c.files[file].nodes.kinds
+    open := subtree_first(kinds, call)
+    while kinds[open] != .call_args {
+        open += 1
+    }
+    if !(c.types.kinds[type] in .{TYPE_STRUCT, TYPE_PACKED, TYPE_ENUM, TYPE_UNION}) or kinds[open - 1] != .name {
+        return
+    }
+    inst := c.types.arg0[type]
+    gen := c.package_names[node_name(c, file, open - 1)]
+    if !d.flags[inst].instance or c.copies[d.copies[inst]].gen != gen {
+        return
+    }
+    copy := d.copies[inst]
+    e := call - 1
+    while e > open and copy != 0 and c.copies[copy].gen == gen {
+        v := c.copies[copy].value
+        if is_bare_dollar(c, file, e) {
+            if v.type == .type {
+                bind_generic(c, file, e - 1, GENERIC_TYPE, u64(v.ref), base)
+            } else {
+                bind_generic(c, file, e - 1, GENERIC_INT, exact_bits(&c.exacts, v.ref), base)
+            }
+        } else if v.type == .type {
+            match_pattern(c, file, e, TypeId(v.ref), base)
+        }
+        e = subtree_first(kinds, e) - 1
+        copy = c.copies[copy].parent
+    }
+}
+
+fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> void {
     kinds := c.files[file].nodes.kinds
     e := end
     t := type
@@ -5988,6 +6023,10 @@ fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) {
             if is_bare_dollar(c, file, e) {
                 bind_generic(c, file, e - 1, GENERIC_TYPE, u64(t), base)
             }
+            return
+        }
+        if k == .call {
+            match_instance(c, file, e, t, base)
             return
         }
         tk := c.types.kinds[t]
@@ -6096,7 +6135,7 @@ fn generic_operand(c: *Checker, a: GenericArg) -> Operand {
     return Operand.{ .type = .untyped_int, .ref = exact_int(&c.exacts, bitcast(int, a.value)) }
 }
 
-fn instance_name(c: *Checker, gen: u32, base: u32, n: u32) -> NameId {
+fn instance_name(c: *Checker, gen: u32, base: u32, n: u32, type: bool) -> NameId {
     file := c.decls.files[gen]
     text: ?*u8 = nil
     size: u64 = 0
@@ -6104,14 +6143,27 @@ fn instance_name(c: *Checker, gen: u32, base: u32, n: u32) -> NameId {
     w := Writer.{ .file = stream!! }
     print_name(&w, c, c.decls.names[gen])
     write(&w, "(")
-    for i in base..base + n {
+    after: u32 = 0
+    for k in 0..n {
+        next: u32 = 0xFFFFFFFF
+        i := base
+        for j in base..base + n {
+            node := c.generic_args!![j].node
+            if node >= after and node < next {
+                next = node
+                i = j
+            }
+        }
+        after = next + 1
         a := c.generic_args!![i]
-        if i != base {
+        if k != 0 {
             write(&w, ", ")
         }
-        write(&w, "$")
-        print_name(&w, c, node_name(c, file, a.node))
-        write(&w, " = ")
+        if !type {
+            write(&w, "$")
+            print_name(&w, c, node_name(c, file, a.node))
+            write(&w, " = ")
+        }
         if a.kind == GENERIC_TYPE {
             print_type(&w, c, TypeId(a.value))
         } else {
@@ -6136,6 +6188,12 @@ fn make_instance(c: *Checker, gen: u32, base: u32, n: u32) -> u32 {
     flags.instance = true
     d.kinds[inst] = DECL_FN
     d.flags[inst] = flags
+    root := c.files[d.files[gen]].nodes.kinds[d.roots[gen]]
+    if is_type_decl_node(root) {
+        d.kinds[inst] = decl_kinds[root]
+        type_kind: u8 = if root == .packed then TYPE_PACKED else if root == .struct then TYPE_STRUCT else if root == .enum then TYPE_ENUM else TYPE_UNION
+        d.types[inst] = add_type(c, type_kind, inst, 0)
+    }
     d.files[inst] = d.files[gen]
     d.firsts[inst] = d.firsts[gen]
     d.roots[inst] = d.roots[gen]
@@ -6147,7 +6205,7 @@ fn make_instance(c: *Checker, gen: u32, base: u32, n: u32) -> u32 {
         copy = add_copy(c, ForCopy.{ .gen = gen, .node = a.node, .value = generic_operand(c, a), .parent = copy })
     }
     d.copies[inst] = copy
-    d.names[inst] = instance_name(c, gen, base, n)
+    d.names[inst] = instance_name(c, gen, base, n, d.kinds[inst] != DECL_FN)
     return inst
 }
 
@@ -6190,6 +6248,10 @@ fn add_instance(c: *Checker, slot: InstanceSlot) {
     kinds := c.files[gfile].nodes.kinds
     first := d.firsts[gen]
     end := signature_end(&c.files[gfile], first, d.roots[gen])
+    if kinds[first + 1] == .type_params_start {
+        first += 1
+        end = type_params_end(kinds, first)
+    }
     base := c.ngeneric_args
 
     ok := true
@@ -6242,6 +6304,15 @@ fn add_instance(c: *Checker, slot: InstanceSlot) {
     }
 
     ndiags := c.ndiags
+    if d.kinds[inst] != DECL_FN {
+        if d.busy[inst] == 0 {
+            need(c, inst, file, token)
+        }
+        if c.ndiags > ndiags {
+            report(c, file, token, .instance_errors, u32(d.names[inst]), 0)
+        }
+        return Operand.{ .type = .type, .ref = u32(d.types[inst]) }
+    }
     need(c, inst, file, token)
     if d.flags[inst].rejected {
         d.phases[inst] = PHASE_CHECKED
@@ -12580,7 +12651,11 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
     }
     need(c, decl, file, token)
     if c.decls.flags[decl].generic {
-        report(c, file, token, .generic_value, 0, 0)
+        type := is_type_decl_node(c.files[c.decls.files[decl]].nodes.kinds[c.decls.roots[decl]])
+        if type and c.files[file].nodes.kinds[node + 1] == .call_args {
+            return Operand.{ .type = OPERAND_FN, .ref = decl }
+        }
+        report(c, file, token, if type then DiagnosticKind.generic_type_value else DiagnosticKind.generic_value, 0, 0)
         return poison
     }
     to := if in_body(c) then expected_at(c, c.sp) else .none
@@ -12988,6 +13063,10 @@ fn refuse_where(c: *Checker, decl: u32, file: u32, token: u32) {
     return end
 }
 
+@cold fn type_params_end(kinds: [*]NodeKind, node: u32) -> u32 {
+    return closing_node(kinds, node, .type_params_start, .type_params, .type_params)
+}
+
 fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
     file := c.body.file
     kinds := c.files[file].nodes.kinds
@@ -13090,6 +13169,9 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     }
                     .where_start => {
                         i = where_clause(c, decl, i)
+                    }
+                    .type_params_start => {
+                        i = type_params_end(kinds, i)
                     }
                     .hole_start => {
                         i = comptime_hole(c, decl, i)
@@ -15687,6 +15769,11 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
             if d.kinds[id] == DECL_FN and !file.plain_signatures and generic_signature(c, id) {
                 mark_generic(c, id)
             }
+            if kind in .{DECL_STRUCT, DECL_ENUM, DECL_UNION} and kinds[first + 1] == .type_params_start {
+                d.kinds[id] = DECL_FN
+                mark_generic(c, id)
+                kind = DECL_FN
+            }
             if literal != 0 and !function and !flags.entry {
                 report(c, f, tokens[literal], .unsupported, 0, 0)
                 d.phases[id] = PHASE_CHECKED
@@ -17050,6 +17137,13 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
     write_cstring(out, if d.flags[decl].public then "pub " else "")
     write_cstring(out, if d.flags[decl].exported then "export " else "")
     type := d.types[decl]
+    if d.flags[decl].generic {
+        root := c.files[d.files[decl]].nodes.kinds[d.roots[decl]]
+        write_cstring(out, if root in .{.struct, .packed} then "struct " else if root == .enum then "enum " else if root == .union then "union " else "fn ")
+        print_name(out, c, d.names[decl])
+        write(out, " is generic\n")
+        return
+    }
     sw338: switch d.kinds[decl] {
         DECL_CONST => {
             write(out, "const ")
@@ -17094,10 +17188,6 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
                 variadic := c.types.arg1[type] & FN_VARIADIC != 0
                 write_cstring(out, if d.bodies[decl] == NO_BODY then "extern fn " else "fn ")
                 print_name(out, c, d.names[decl])
-                if d.flags[decl].generic {
-                    write(out, " is generic")
-                    break sw338
-                }
                 write_cstring(out, if d.member_counts[decl] != 0 then "" else if variadic then "(..)" else "()")
                 print_members(out, c, decl, "(", if variadic then ", ..)" else ")")
                 write(out, " -> ")

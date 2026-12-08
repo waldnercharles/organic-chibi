@@ -243,6 +243,8 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "comptime_start", .shape = .node },
     .{ .name = "fn_where", .shape = .list, .start = "where_start", .label = "where" },
     .{ .name = "where_start", .shape = .node },
+    .{ .name = "type_params", .shape = .list, .start = "type_params_start", .label = "params" },
+    .{ .name = "type_params_start", .shape = .node },
     .{ .name = "comptime_if", .shape = .list, .start = "comptime_if_start", .label = "$if" },
     .{ .name = "comptime_switch", .shape = .list, .start = "comptime_switch_start", .label = "$switch" },
     .{ .name = "comptime_for", .shape = .list, .start = "comptime_for_start", .label = "$for" },

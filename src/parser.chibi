@@ -21,6 +21,7 @@ struct Parser {
     quoting: i32,
     error: ?[*]u8,
     error_pos: u32,
+    operand_types: i32,
     dollar_params: bool,
 }
 
@@ -521,7 +522,9 @@ fn parse_operand(p: *Parser) -> void {
             return
         }
         p.pos += 1
+        p.operand_types += 1
         parse_type(p)
+        p.operand_types -= 1
         next := p.tokens.kinds[p.pos + 1]
         literal := p.tokens.kinds[p.pos] == .period and next in .{.lbrace, .lbrack}
         parser_emit(p, if literal then NodeKind.pointer_type else NodeKind.pointer_operand, at)
@@ -531,7 +534,9 @@ fn parse_operand(p: *Parser) -> void {
     }
 
     if kind == .lbrack {
+        p.operand_types += 1
         parse_composite_type(p)
+        p.operand_types -= 1
         if p.tokens.kinds[p.pos] == .lbrace {
             parser_fail(p, "expected `.{` or `.[` after a type")
             return
@@ -541,7 +546,9 @@ fn parse_operand(p: *Parser) -> void {
     }
 
     if kind == .question {
+        p.operand_types += 1
         parse_composite_type(p)
+        p.operand_types -= 1
         parse_postfix(p)
         return
     }
@@ -744,9 +751,19 @@ fn ends_statement(p: *Parser) -> bool {
     return kind in .{.semi, .rbrace} or starts_line(p) or p.in_arm and kind == .comma
 }
 
+fn type_name_continues_table() -> [TokenKind]bool {
+    continues: [TokenKind]bool
+    continues[.period] = true
+    continues[.not] = true
+    continues[.lparen] = true
+    return continues
+}
+
+const type_name_continues := type_name_continues_table()
+
 fn parse_type(p: *Parser) -> void {
     next := p.tokens.kinds[p.pos + 1]
-    if p.tokens.kinds[p.pos] == .ident and next != .period and next != .not {
+    if p.tokens.kinds[p.pos] == .ident and !type_name_continues[next] {
         pos_old := p.pos
         p.pos += 1
         parser_emit(p, .name, pos_old)
@@ -907,6 +924,26 @@ fn starts_set_union(p: *Parser) -> bool {
     }
 }
 
+fn parse_type_args(p: *Parser) {
+    if !descend(p) {
+        return
+    }
+    open := p.pos
+    p.pos += 1
+    parser_emit(p, .call_args, open)
+    p.brackets += 1
+    parse_items(p, .rparen)
+    p.brackets -= 1
+    p.depth -= 1
+    if p.tokens.kinds[p.pos] != .rparen {
+        parser_fail(p, "expected `,` or `)`")
+        return
+    }
+    close := p.pos
+    p.pos += 1
+    parser_emit(p, .call, close)
+}
+
 fn parse_composite_type(p: *Parser) {
     at := p.pos
     kind := p.tokens.kinds[at]
@@ -920,6 +957,9 @@ fn parse_composite_type(p: *Parser) {
         while p.tokens.kinds[p.pos] == .period and lexer_kind_has_id(p.tokens.kinds[p.pos + 1]) {
             parser_emit(p, .field, p.pos + 1)
             p.pos += 2
+        }
+        if p.tokens.kinds[p.pos] == .lparen and p.operand_types == 0 {
+            parse_type_args(p)
         }
         if p.tokens.kinds[p.pos] == .not {
             if !descend(p) {
@@ -2061,6 +2101,22 @@ fn parse_anon_union(p: *Parser) {
     p.depth -= 1
 }
 
+fn parse_type_params(p: *Parser) {
+    open := p.pos
+    p.pos += 1
+    p.dollar_params = true
+    parser_emit(p, .type_params_start, open)
+    p.brackets += 1
+    parse_params(p, false)
+    p.brackets -= 1
+    if p.tokens.kinds[p.pos] != .rparen {
+        parser_fail(p, "expected `,` or `)`")
+        return
+    }
+    parser_emit(p, .type_params, p.pos)
+    p.pos += 1
+}
+
 fn parse_struct(p: *Parser) {
     if !descend(p) {
         return
@@ -2072,6 +2128,9 @@ fn parse_struct(p: *Parser) {
     name := parse_decl_name(p)
     if name < 0 {
         return
+    }
+    if p.tokens.kinds[p.pos] == .lparen {
+        parse_type_params(p)
     }
 
     packed := p.tokens.kinds[p.pos] == .colon
@@ -2104,6 +2163,9 @@ fn parse_enum(p: *Parser) {
     if name < 0 {
         return
     }
+    if p.tokens.kinds[p.pos] == .lparen {
+        parse_type_params(p)
+    }
 
     if p.tokens.kinds[p.pos] == .colon {
         colon := p.pos
@@ -2133,6 +2195,9 @@ fn parse_enum(p: *Parser) {
     name := parse_decl_name(p)
     if name < 0 {
         return
+    }
+    if p.tokens.kinds[p.pos] == .lparen {
+        parse_type_params(p)
     }
 
     tagged := p.tokens.kinds[p.pos] == .colon

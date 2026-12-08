@@ -22,6 +22,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "packed_address", "a field of a packed struct has no address" },
     .{ "fn_value", "`%t` is a function, so it can't be used here" },
     .{ "generic_value", "`%t` is generic, so it can only be called" },
+    .{ "generic_type_value", "`%t` is a generic type, so it needs arguments, as in `%t(int)`" },
     .{ "generic_export", "a generic function can't be exported, since C calls one copy; export a function that calls it" },
     .{ "generic_twice", "`$%n` is declared twice; write `%n` after the first" },
     .{ "generic_type_arg", "`$%n` takes a type" },
