@@ -5989,16 +5989,19 @@ fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) {
             return
         }
         tk := c.types.kinds[t]
+        next := TypeId(c.types.arg0[t])
         if k == .array_type and tk == TYPE_ARRAY {
             length := subtree_first(kinds, e - 1) - 1
             if is_bare_dollar(c, file, length) {
                 bind_generic(c, file, length - 1, GENERIC_INT, c.types.arg1[t], base)
             }
+        } else if k == .optional_type and is_memory_optional(c, t) {
+            next = optional_elem(c, t)
         } else if !(k == .slice_type and tk == TYPE_SLICE or k == .many_type and tk == TYPE_MANY or k in .{.pointer_type, .pointer_operand} and tk == TYPE_POINTER or k == .optional_type and tk == TYPE_OPTIONAL) {
             return
         }
         e -= 1
-        t = TypeId(c.types.arg0[t])
+        t = next
     }
 }
 
