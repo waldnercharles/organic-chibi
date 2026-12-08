@@ -312,7 +312,7 @@ main(int argc, char **argv)
         if (k == EMIT) {
             printf(", %.1f cycles and %.1f instructions per IR instruction", cy / ir_count, in / ir_count);
         }
-        printf(", IPC %.2f\n", in / cy);
+        printf(", IPC %.2f, %.2f instructions per line\n", in / cy, in / lines);
     }
     return 0;
 }

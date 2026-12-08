@@ -423,7 +423,16 @@ fn load(path: string) -> Report {
         }
         cycles := number_at(line[start..marker])
         p.cycles[p.count] = cycles
-        p.instructions[p.count] = cycles * number_at(line[find_last(line, "IPC") + 3..])
+        exact := find(line, " instructions per line")
+        if exact >= 0 {
+            start = exact
+            while start > 0 and line[start - 1] != ' ' {
+                start -= 1
+            }
+            p.instructions[p.count] = number_at(line[start..exact])
+        } else {
+            p.instructions[p.count] = cycles * number_at(line[find_last(line, "IPC") + 3..])
+        }
         p.count += 1
     }
     return r

@@ -6642,6 +6642,41 @@ TEST_CASE(membership)
     return true;
 }
 
+static const char *const UNTYPED_ARM_FUNCTIONS[] = { "ua0", "ua1", "ua2", "ua3", "ua4" };
+
+static const CallCase UNTYPED_ARM_CASES[] = {
+    { "ua0", 3, 5, 4500, 0 },
+    { "ua0", 0, -2, -800, 0 },
+    { "ua1", 1, 2, -194, 0 },
+    { "ua1", 6, -3, 300, 0 },
+    { "ua2", 1, 0, 20008, 0 },
+    { "ua2", 3, 5, 34996, 0 },
+    { "ua3", 1, 4, 3040, 0 },
+    { "ua3", 7, 4, 3041, 0 },
+    { "ua3", 9, 2, 3021, 0 },
+    { "ua4", 2, 5, 20, 0 },
+    { "ua4", 0, 7, 63, 0 },
+};
+
+TEST_CASE(untyped_arms)
+{
+    Program p;
+    REQUIRE(build(&p, UNTYPED_ARMS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof UNTYPED_ARM_CASES / sizeof UNTYPED_ARM_CASES[0]; i++) {
+        const CallCase t = UNTYPED_ARM_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, UNTYPED_ARM_FUNCTIONS, sizeof UNTYPED_ARM_FUNCTIONS / sizeof UNTYPED_ARM_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const ODD_WIDTH_FUNCTIONS[] = {
     "ow0", "ow1", "ow2", "ow3", "ow4", "ow5", "ow6", "ow7", "ow8", "ow9", "ow10", "ow11", "ow12",
 };
@@ -7691,6 +7726,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(pointer_differences);
     RUN_TEST_CASE(bool_numbers);
     RUN_TEST_CASE(membership);
+    RUN_TEST_CASE(untyped_arms);
     RUN_TEST_CASE(odd_widths);
     RUN_TEST_CASE(packed_structs);
     RUN_TEST_CASE(open_index);

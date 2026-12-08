@@ -417,6 +417,9 @@ typedef struct
     u32 home;
     u32 foreign_from;
     u32 points;
+    u32 untyped;
+    u32 untyped_lo;
+    u32 untyped_hi;
 } Body;
 
 typedef struct

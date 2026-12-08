@@ -7172,6 +7172,44 @@ const char BOOL_NUMBERS[] =
     "    return int(i128(below(a, b)) * 3) + int(u16(a == b))\n"
     "}\n";
 
+const char UNTYPED_ARMS[] =
+    "enum UaKind { a, b, c }\n"
+    "fn ua0(a: int, b: int) -> int {\n"
+    "    x := i32(b)\n"
+    "    y: i32 = x + (if a > 0 then -1 else 1)\n"
+    "    z: i32 = (if a > 2 then 100 else -100) * x\n"
+    "    return int(y) * 1000 + int(z)\n"
+    "}\n"
+    "fn ua1(a: int, b: int) -> int {\n"
+    "    s := f32(b) * (if a > 0 then -1 else 2)\n"
+    "    d := (if a > 5 then 3 else 4) + f64(b)\n"
+    "    return int(s) * 100 + int(d)\n"
+    "}\n"
+    "fn ua2(a: int, b: int) -> int {\n"
+    "    k := UaKind((a & 1) + (b & 1))\n"
+    "    n := u8(b & 15) + switch k { .a => 10, .b => 20, .c => 30 }\n"
+    "    m: i16 = i16(a) - blk: {\n"
+    "        if b > 4 {\n"
+    "            break blk 7\n"
+    "        }\n"
+    "        break blk -7\n"
+    "    }\n"
+    "    return int(n) * 1000 + int(m)\n"
+    "}\n"
+    "fn ua3(a: int, b: int) -> int {\n"
+    "    x := u8(b & 0x7F)\n"
+    "    wide := x + (if a > 0 then 300 else 1)\n"
+    "    same := i16(a) == (if b > 3 then 7 else 9)\n"
+    "    return wide * 10 + int(same)\n"
+    "}\n"
+    "fn ua4(a: int, b: int) -> int {\n"
+    "    n: u16 = 0\n"
+    "    for i in 0..u16(b & 7) {\n"
+    "        n += i * (if a > 1 then 2 else 3)\n"
+    "    }\n"
+    "    return int(n)\n"
+    "}\n";
+
 const char MEMBERSHIP[] =
     "enum MbKind { block, loop, if_, switch_, call, ret, add, sub, mul, div }\n"
     "enum MbSmall: i8 { neg = -3, zero = 0, pos = 4 }\n"
@@ -8195,6 +8233,7 @@ const char *const BACKEND_PROGRAMS[] = {
     POINTER_DIFFERENCES,
     BOOL_NUMBERS,
     MEMBERSHIP,
+    UNTYPED_ARMS,
     ODD_WIDTHS,
     PACKED_STRUCTS,
     OPEN_INDEX,

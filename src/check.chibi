@@ -422,6 +422,9 @@ struct Body {
     home: u32,
     foreign_from: u32,
     points: u32,
+    untyped: u32,
+    untyped_lo: u32,
+    untyped_hi: u32,
 }
 
 struct Decls {
@@ -3186,12 +3189,48 @@ fn peer_type(c: *Checker, a: TypeId, b: TypeId) -> TypeId {
     return from.type
 }
 
+@cold fn settle_untyped(c: *Checker, a: *Operand, b: *Operand) -> bool {
+    at := REF_VALUE | c.body.untyped
+    from := a
+    to := b.type
+    if b.ref == at {
+        from = b
+        to = a.type
+    } else if a.ref != at {
+        return false
+    }
+    if from.type != .i64 {
+        return false
+    }
+
+    e := &c.exacts
+    lo := c.body.untyped_lo
+    hi := c.body.untyped_hi
+    kind := c.types.kinds[to]
+    if kind == TYPE_FLOAT {
+        bits: u32 = if c.types.arg0[to] == 32 then 25 else 54
+        if !exact_fits(e, lo, bits, true) or !exact_fits(e, hi, bits, true) {
+            return false
+        }
+        from.* = emit_value(c, .convert, to, value_of(from.*), 0)
+        return true
+    }
+    if kind != TYPE_INT or is_odd_int(c, to) or widens(c, .i64, to) or !int_fits(c, to, lo) or !int_fits(c, to, hi) {
+        return false
+    }
+    from.* = emit_value(c, .truncate, to, value_of(from.*), 0)
+    return true
+}
+
 fn unify(c: *Checker, file: u32, token: u32, a: *Operand, b: *Operand) -> TypeId {
     if a.type == b.type {
         if a.type == .enum_literal {
             report(c, file, token, .unknown_enum, a.ref, 0)
             return .none
         }
+        return a.type
+    }
+    if c.body.untyped != 0 and settle_untyped(c, a, b) {
         return a.type
     }
 
@@ -10076,7 +10115,32 @@ fn settle_peers(c: *Checker, file: u32, peers: Peers, operands: [*]u32) -> TypeI
     return type
 }
 
+fn note_untyped(c: *Checker, at: u32, lo: u32, hi: u32) {
+    c.body.untyped = at
+    c.body.untyped_lo = lo
+    c.body.untyped_hi = hi
+}
+
+@noinline fn note_untyped_peers(c: *Checker, peers: Peers, at: u32) {
+    e := &c.exacts
+    k := peers.first
+    lo := value_of(c.breaks[k - 1].value)
+    hi := lo
+    while k != 0 {
+        b := c.breaks[k - 1]
+        if b.value.type != .untyped_int {
+            return
+        }
+        v := value_of(b.value)
+        lo = if exact_compare(e, v, lo) < 0 then v else lo
+        hi = if exact_compare(e, v, hi) > 0 then v else hi
+        k = b.next
+    }
+    note_untyped(c, at, lo, hi)
+}
+
 fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
+    untyped := target.peer and target.peers.type == .untyped_int
     if target.peer {
         target.type = settle_peers(c, file, target.peers, c.body.code.bs)
     }
@@ -10085,6 +10149,9 @@ fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
         return poison
     }
     i := check_emit(c, .end, target.type, 0, 0)
+    if untyped {
+        note_untyped_peers(c, target.peers, i)
+    }
     return Operand.{ .type = target.type, .ref = REF_VALUE | target.peers.result | i }
 }
 
@@ -11194,7 +11261,11 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     if check_is_pair(c, v) {
         return check_end_pair(c, type, v)
     }
-    return emit_value(c, .end, type, operand_ir(c, v), 0)
+    result := emit_value(c, .end, type, operand_ir(c, v), 0)
+    if expected == .none and a.type == .untyped_int and b.type == .untyped_int {
+        note_untyped(c, value_of(result), value_of(a), value_of(b))
+    }
+    return result
 }
 
 fn literal_end(kinds: [*]NodeKind, i: u32) -> u32 {
