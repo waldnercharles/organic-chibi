@@ -95,7 +95,7 @@ const c_source_runtime_texts: [10]?[*]u8 = .[
 ]
 
 fn write_c_prelude(out: *Writer) {
-    write(out, "#include <stdint.h>\n\n#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#endif\n\n#ifndef CHIBI_FN\n#define CHIBI_FN static\n#endif\n\n#define CHIBI_STRING(x) #x\n#define CHIBI_EXPAND(x) CHIBI_STRING(x)\n#define CHIBI_SYMBOL(name) __asm__(CHIBI_EXPAND(__USER_LABEL_PREFIX__) name)\n\n#if defined(__has_attribute)\n#if __has_attribute(nonstring)\n#define CHIBI_NONSTRING __attribute__((nonstring))\n#endif\n#endif\n#ifndef CHIBI_NONSTRING\n#define CHIBI_NONSTRING\n#endif\n#ifdef __clang__\n#define CHIBI_INDIRECT __attribute__((no_sanitize(\"function\")))\n#else\n#define CHIBI_INDIRECT\n#endif\n\ntypedef struct\n{\n    uint8_t *ptr;\n    int64_t len;\n} chibi_slice;\n\ntypedef uint8_t chibi_u8x16 __attribute__((vector_size(16)));\ntypedef int8_t chibi_i8x16 __attribute__((vector_size(16)));\ntypedef uint16_t chibi_u16x8 __attribute__((vector_size(16)));\ntypedef int16_t chibi_i16x8 __attribute__((vector_size(16)));\ntypedef uint32_t chibi_u32x4 __attribute__((vector_size(16)));\ntypedef int32_t chibi_i32x4 __attribute__((vector_size(16)));\ntypedef uint64_t chibi_u64x2 __attribute__((vector_size(16)));\ntypedef int64_t chibi_i64x2 __attribute__((vector_size(16)));\ntypedef uint8_t chibi_u8x64 __attribute__((vector_size(64)));\ntypedef int8_t chibi_i8x64 __attribute__((vector_size(64)));\ntypedef uint16_t chibi_u16x32 __attribute__((vector_size(64)));\ntypedef int16_t chibi_i16x32 __attribute__((vector_size(64)));\ntypedef uint32_t chibi_u32x16 __attribute__((vector_size(64)));\ntypedef int32_t chibi_i32x16 __attribute__((vector_size(64)));\ntypedef uint64_t chibi_u64x8 __attribute__((vector_size(64)));\ntypedef int64_t chibi_i64x8 __attribute__((vector_size(64)));\n__extension__ typedef unsigned __int128 chibi_u128;\n__extension__ typedef __int128 chibi_i128;\n\n__attribute__((noreturn, cold)) void chibi_trap(int kind);\nextern void *chibi_context;\n")
+    write(out, "#include <stdint.h>\n\n#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#endif\n\n#ifndef CHIBI_FN\n#define CHIBI_FN static\n#endif\n\n#define CHIBI_STRING(x) #x\n#define CHIBI_EXPAND(x) CHIBI_STRING(x)\n#define CHIBI_SYMBOL(name) __asm__(CHIBI_EXPAND(__USER_LABEL_PREFIX__) name)\n\n#if defined(__has_attribute)\n#if __has_attribute(nonstring)\n#define CHIBI_NONSTRING __attribute__((nonstring))\n#endif\n#endif\n#ifndef CHIBI_NONSTRING\n#define CHIBI_NONSTRING\n#endif\n#ifdef __clang__\n#define CHIBI_INDIRECT __attribute__((no_sanitize(\"function\")))\n#else\n#define CHIBI_INDIRECT\n#endif\n\ntypedef struct\n{\n    uint8_t *ptr;\n    int64_t len;\n} chibi_slice;\n\ntypedef uint8_t chibi_u8x16 __attribute__((vector_size(16)));\ntypedef int8_t chibi_i8x16 __attribute__((vector_size(16)));\ntypedef uint16_t chibi_u16x8 __attribute__((vector_size(16)));\ntypedef int16_t chibi_i16x8 __attribute__((vector_size(16)));\ntypedef uint32_t chibi_u32x4 __attribute__((vector_size(16)));\ntypedef int32_t chibi_i32x4 __attribute__((vector_size(16)));\ntypedef uint64_t chibi_u64x2 __attribute__((vector_size(16)));\ntypedef int64_t chibi_i64x2 __attribute__((vector_size(16)));\ntypedef uint8_t chibi_u8x64 __attribute__((vector_size(64)));\ntypedef int8_t chibi_i8x64 __attribute__((vector_size(64)));\ntypedef uint16_t chibi_u16x32 __attribute__((vector_size(64)));\ntypedef int16_t chibi_i16x32 __attribute__((vector_size(64)));\ntypedef uint32_t chibi_u32x16 __attribute__((vector_size(64)));\ntypedef int32_t chibi_i32x16 __attribute__((vector_size(64)));\ntypedef uint64_t chibi_u64x8 __attribute__((vector_size(64)));\ntypedef int64_t chibi_i64x8 __attribute__((vector_size(64)));\n__extension__ typedef unsigned __int128 chibi_u128;\n__extension__ typedef __int128 chibi_i128;\n\n__attribute__((noreturn, cold)) void chibi_trap(int kind, const char *file, int line);\nextern void *chibi_context;\n")
 }
 
 export fn c_source_prelude(file: *u8) {
@@ -554,7 +554,7 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
             'T' => {
                 write(s.out, "chibi_trap(")
                 write_int(s.out, bitcast(i32, u32(args[ap])))
-                write(s.out, ")")
+                write(s.out, ", __FILE__, __LINE__)")
                 ap += 1
             }
             'L' => {
@@ -2166,7 +2166,7 @@ export fn c_source_package(file: *u8, c: *Checker, prefix: [*]u8, all: bool) -> 
 }
 
 fn write_c_runtime(out: *Writer) {
-    write(out, "\n#include <stdio.h>\n#include <stdlib.h>\n\nvoid *chibi_context;\n\nvoid\nchibi_trap(int kind)\n{\n    static const char *const texts[] = {\n")
+    write(out, "\n#include <stdio.h>\n#include <stdlib.h>\n\nvoid *chibi_context;\n\nvoid\nchibi_trap(int kind, const char *file, int line)\n{\n    static const char *const texts[] = {\n")
     for k in u32(TRAP_OVERFLOW)..NTRAPS {
         write(out, "        [")
         write_u64(out, k)
@@ -2174,7 +2174,7 @@ fn write_c_runtime(out: *Writer) {
         write_cstring(out, c_source_runtime_texts[k]!!)
         write(out, "\",\n")
     }
-    write(out, "    };\n    fflush(NULL);\n    fprintf(stderr, \"trap: %s\\n\", texts[kind]);\n    abort();\n}\n")
+    write(out, "    };\n    fflush(NULL);\n    fprintf(stderr, \"%s:%d: trap: %s\\n\", file, line, texts[kind]);\n    abort();\n}\n")
 }
 
 export fn c_source_runtime(file: *u8) {

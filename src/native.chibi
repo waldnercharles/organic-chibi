@@ -20,6 +20,9 @@ struct Native {
     debugger: ?*JitCodeEntry,
     writer: ?*u8,
     error: ?[*]u8,
+    symbols: ?[*]Symbol,
+    nsymbols: u32,
+    rows: ?[*]SymbolRow,
 }
 
 fn jit_write(enable: bool) {
@@ -145,6 +148,8 @@ export fn native_free(n: *Native) {
         free(bitcast(?[*]u8, n.debugger))
     }
     free(n.symfile)
+    free(bitcast(?[*]u8, n.symbols))
+    free(bitcast(?[*]u8, n.rows))
     if n.memory {
         _ = munmap(n.memory, n.size)
         free(bitcast(?[*]u8, n.exports))

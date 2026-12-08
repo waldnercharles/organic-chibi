@@ -3,6 +3,7 @@
 
 #include "check.h"
 #include "gdb_jit.h"
+#include "symfile.h"
 
 typedef struct
 {
@@ -22,6 +23,9 @@ typedef struct
     JitCodeEntry *debugger;
     void *writer;
     const char *error;
+    Symbol *symbols;
+    u32 nsymbols;
+    SymbolRow *rows;
 } Native;
 
 bool native_begin(Native *n, const Checker *c, size_t code_size, bool executable);

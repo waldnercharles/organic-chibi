@@ -508,16 +508,17 @@ TEST_CASE(builds_programs)
     REQUIRE(mkdtemp(dir));
     setenv("CC", CHIBI_TEST_CC, 1);
 
-    char a[64], b[64], program[64];
+    char a[64], b[64], program[64], overflow[128];
     snprintf(a, sizeof a, "%s/a.chibi", dir);
     snprintf(b, sizeof b, "%s/%s", dir, ODD_NAME);
     snprintf(program, sizeof program, "%s/it's a program", dir);
+    snprintf(overflow, sizeof overflow, "x\n%s:6: trap: integer overflow\n", b);
     bool ok = write_file(dir, "a.chibi", FIB_MAIN) && write_file(dir, ODD_NAME, FIB);
 
     ok = ok && drives_to((char *[]){ "chibi", "build", a, "-o", program, b, NULL }, 0, "", "");
     ok = ok && runs_to((char *[]){ program, "hello", "91", NULL }, "hello\n4660046610375530309\n", 3, 0);
     ok = ok && runs_to((char *[]){ program, "zero", "0", NULL }, "zero\n0\n", 3, 0);
-    ok = ok && runs_to((char *[]){ program, "x", "92", NULL }, "x\ntrap: integer overflow\n", 0, SIGABRT);
+    ok = ok && runs_to((char *[]){ program, "x", "92", NULL }, overflow, 0, SIGABRT);
 
     ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", a, "-o", program, b, NULL }, 0, "", "");
     ok = ok && runs_to((char *[]){ program, "x", "92", NULL }, "x\n7540113804746346429\n", 3, 0);
@@ -594,7 +595,7 @@ TEST_CASE(runs_programs)
     char dir[] = "/tmp/chibi-d-XXXXXX";
     REQUIRE(mkdtemp(dir));
 
-    char main_path[64], trap[64], library[64], math[64], want[192];
+    char main_path[64], trap[64], library[64], math[64], want[192], divided[128];
     snprintf(main_path, sizeof main_path, "%s/main.chibi", dir);
     snprintf(trap, sizeof trap, "%s/trap.chibi", dir);
     snprintf(library, sizeof library, "%s/library.chibi", dir);
@@ -605,7 +606,8 @@ TEST_CASE(runs_programs)
     ok = ok && finishes_as((char *[]){ "chibi", "run", main_path, NULL }, true, "hi\nhi\n", 1, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", main_path, "a", "b", NULL }, true, "hi\nhi\na\nhi\nb\nhi\n", 3, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", trap, NULL }, true, "before\nafter\n", 156, 0);
-    ok = ok && finishes_as((char *[]){ "chibi", "run", trap, "x", NULL }, true, "before\ntrap: division by zero\n", 0, SIGABRT);
+    snprintf(divided, sizeof divided, "before\n%s:5: trap: division by zero\n", trap);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", trap, "x", NULL }, true, divided, 0, SIGABRT);
     snprintf(want, sizeof want, "chibi: the program has no code at the top level of %s and no `export fn main`\n", library);
     ok = ok && finishes_as((char *[]){ "chibi", "run", library, NULL }, true, want, 1, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", math, NULL }, true, "", 29, 0);
@@ -621,16 +623,17 @@ TEST_CASE(builds_release_fast)
     char dir[] = "/tmp/chibi-d-XXXXXX";
     REQUIRE(mkdtemp(dir));
     setenv("CC", CHIBI_TEST_CC, 1);
-    char a[64], b[64], program[64], checked[64];
+    char a[64], b[64], program[64], checked[64], failed[192];
     snprintf(a, sizeof a, "%s/main.chibi", dir);
     snprintf(b, sizeof b, "%s/rf.chibi", dir);
+    snprintf(failed, sizeof failed, "3074457347765742287\n4\n3\n10\n1\n10\n%s:51: trap: assertion failed\n", b);
     snprintf(program, sizeof program, "%s/rf", dir);
     snprintf(checked, sizeof checked, "%s/rd", dir);
     bool ok = write_file(dir, "main.chibi", RELEASE_FAST_MAIN) && write_file(dir, "rf.chibi", RELEASE_FAST_GRID);
     ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", a, b, "-o", program, "--", "-fsanitize=undefined", "-fno-sanitize-recover=all", NULL }, 0, "", "");
     ok = ok && runs_to((char *[]){ program, "-1", "7", NULL }, "15372286730238842187\n33554174\n4294967301\n327958\n0\n2\n6\n18446744073709551523\n", 3, 0);
     ok = ok && drives_to((char *[]){ "chibi", "build", a, b, "-o", checked, "--", "-fsanitize=undefined", "-fno-sanitize-recover=all", NULL }, 0, "", "");
-    ok = ok && runs_to((char *[]){ checked, "1", "1", NULL }, "3074457347765742287\n4\n3\n10\n1\n10\ntrap: assertion failed\n", 0, SIGABRT);
+    ok = ok && runs_to((char *[]){ checked, "1", "1", NULL }, failed, 0, SIGABRT);
     static const char *const files[] = { "main.chibi", "rf.chibi", "rf", "rd" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
@@ -858,7 +861,7 @@ TEST_CASE(writes_c)
               write_file(dir, "pair.chibi", PAIR);
 
     Drive d = drive((char *[]){ "chibi", "c", a, b, NULL });
-    const char *runtime = strstr(d.out, "\nchibi_trap(int kind)\n");
+    const char *runtime = strstr(d.out, "\nchibi_trap(int kind, const char *file, int line)\n");
     const char *lines = strstr(d.out, "\n#line ");
     char adapter[160];
     snprintf(

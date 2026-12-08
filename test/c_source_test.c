@@ -240,7 +240,7 @@ static const char TARGET_TG_ARCH_C[] =
     "\n"
     "\n"
     "\n"
-    "    if (__builtin_sub_overflow(a, b, &v8)) chibi_trap(1); return v8; chibi_trap(5);\n"
+    "    if (__builtin_sub_overflow(a, b, &v8)) chibi_trap(1, __FILE__, __LINE__); return v8; chibi_trap(5, __FILE__, __LINE__);\n"
     "}\n";
 
 static const char TARGET_TG_OS_C[] =
@@ -263,9 +263,9 @@ static const char TARGET_TG_OS_C[] =
     "        {\n"
     "\n"
     "\n"
-    "            if (__builtin_mul_overflow(x, 3, &v25)) chibi_trap(1); if (__builtin_add_overflow(v25, b, &v27)) chibi_trap(1); x = v27;\n"
+    "            if (__builtin_mul_overflow(x, 3, &v25)) chibi_trap(1, __FILE__, __LINE__); if (__builtin_add_overflow(v25, b, &v27)) chibi_trap(1, __FILE__, __LINE__); x = v27;\n"
     "\n"
-    "        } } return x; chibi_trap(5);\n"
+    "        } } return x; chibi_trap(5, __FILE__, __LINE__);\n"
     "}\n";
 
 static char *
@@ -311,7 +311,7 @@ TEST_CASE(writes_assumptions)
     fclose(out);
 
     char trap[32];
-    snprintf(trap, sizeof trap, "chibi_trap(%d)", TRAP_ASSERT);
+    snprintf(trap, sizeof trap, "chibi_trap(%d, ", TRAP_ASSERT);
     ok = ok && count_text(text, ") __builtin_unreachable();\n") == 5 && count_text(text, trap) == 0;
     free(text);
     REQUIRE(ok);
@@ -358,7 +358,7 @@ bounds_checks(const char *source, bool release_fast)
     fclose(out);
 
     char trap[32];
-    snprintf(trap, sizeof trap, "chibi_trap(%d)", TRAP_BOUNDS);
+    snprintf(trap, sizeof trap, "chibi_trap(%d, ", TRAP_BOUNDS);
     u32 n = ok ? count_text(text, trap) : 1000;
     free(text);
     return n;
@@ -380,7 +380,7 @@ traps(const char *source, bool release_fast)
     u32 n = ok ? 0 : 1000;
     for (int kind = TRAP_OVERFLOW; ok && kind < NTRAPS; kind++) {
         char trap[32];
-        snprintf(trap, sizeof trap, "chibi_trap(%d)", kind);
+        snprintf(trap, sizeof trap, "chibi_trap(%d, ", kind);
         n += count_text(text, trap);
     }
     free(text);
@@ -1216,9 +1216,14 @@ struct
     bool present;
 } chibi_cs_maybe = { 9, true };
 
+static const char *volatile trap_file;
+static volatile int trap_line;
+
 NORETURN void
-chibi_trap(int kind)
+chibi_trap(int kind, const char *file, int line)
 {
+    trap_file = file;
+    trap_line = line;
     trap_kind = kind;
     longjmp(trap_jump, 1);
 }
@@ -2433,27 +2438,10 @@ static const LineTrap LINE_TRAPS[] = {
     { "pick", 1, INT64_MAX, 1, 4, TRAP_OVERFLOW },
 };
 
-static const char *volatile trap_file;
-static volatile int trap_line;
-
-NORETURN void
-chibi_lines_trap(int kind, const char *file, int line)
-{
-    trap_file = file;
-    trap_line = line;
-    chibi_trap(kind);
-}
-
 TEST_CASE(maps_lines)
 {
     Build b;
     REQUIRE(open_build(&b, 1));
-    fputs(
-        "__attribute__((noreturn)) void\n"
-        "chibi_lines_trap(int kind, const char *file, int line);\n"
-        "#define chibi_trap(kind) chibi_lines_trap(kind, __FILE__, __LINE__)\n",
-        b.outs[0]
-    );
     Package p;
     bool ok = check_files(&p, LINE_TEXTS, LINE_PATHS, 2, NULL, false) &&
               c_source_package(b.outs[0], &p.c, "l0_", true) == NULL;

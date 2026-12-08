@@ -393,14 +393,64 @@ fn trap_pc(info: [*]u8, context: [*]u8) -> [*]u8 {
     return bitcast(*[*]u8, info + 16).*
 }
 
+trap_program: ?*Program = nil
+trap_native: ?*Native = nil
+
+fn trap_token(n: *Native, offset: u32, decl: *u32) -> u32 {
+    for k in 0..n.nsymbols {
+        sym := n.symbols!![k]
+        if offset >= sym.low and offset < sym.high {
+            decl.* = sym.decl
+            token: u32 = NO_LINE
+            for r in sym.first_row..sym.first_row + sym.nrows {
+                row := n.rows!![r]
+                if row.offset > offset {
+                    break
+                }
+                token = row.token
+            }
+            return token
+        }
+    }
+    return NO_LINE
+}
+
+fn put_trap_line(pc: [*]u8) {
+    p := trap_program
+    n := trap_native
+    if !p or !n {
+        return
+    }
+    at := pc - n!!.code
+    if at < 0 or at >= int(n!!.code_size) {
+        return
+    }
+
+    decl: u32 = 0
+    token := trap_token(n!!, u32(at), &decl)
+    if token == NO_LINE {
+        return
+    }
+
+    c := &p!!.c
+    f := &c.files[c.decls.files[decl]]
+    line: u32 = 1
+    for i in 0..f.tokens.starts[token] {
+        line += u32(f.src[i] == '\n')
+    }
+    _ = fprintf(c_stderr(), "%s:%u: ", f.path, line)
+}
+
 fn on_trap(sig: i32, info: [*]u8, context: [*]u8) {
-    kind := decode_trap(trap_pc(info, context))
+    pc := trap_pc(info, context)
+    kind := decode_trap(pc)
     if !(kind in u32(TRAP_OVERFLOW)..NTRAPS) {
         _ = signal(sig, nil)
         return
     }
 
     _ = fflush(nil)
+    put_trap_line(pc)
     _ = fputs("trap: ", c_stderr())
     _ = fputs(c_source_runtime_texts[kind], c_stderr())
     _ = fputs("\n", c_stderr())
@@ -431,7 +481,7 @@ fn run_program(err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
     }
 
     n := Native.{}
-    if main != 0 and !jit_compile(&n, &p.c, if target_os == .macos and target_arch == .arm64 then CONVENTION_APPLE else 0, 0) {
+    if main != 0 and !jit_compile(&n, &p.c, if target_os == .macos and target_arch == .arm64 then CONVENTION_APPLE else 0, JIT_LINES) {
         write(err, "chibi: ")
         write_cstring(err, n.error!!)
         write(err, "\n")
@@ -441,11 +491,15 @@ fn run_program(err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
     status: i32 = 1
     if main != 0 {
         entry := bitcast(extern fn(i32, [*][*]u8) -> i32, native_export(&n, p.c.decls.values[main] - 1)!!)
+        trap_program = &p
+        trap_native = &n
         catch_traps()
         flush(err)
         status = entry(argc - 2, argv + 2)
     }
 
+    trap_program = nil
+    trap_native = nil
     native_free(&n)
     if p.checked {
         check_free(&p.c)
