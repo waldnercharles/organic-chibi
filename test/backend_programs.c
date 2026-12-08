@@ -7317,6 +7317,16 @@ const char STRUCT_OPTIONALS[] =
     "    }\n"
     "    s := if g != nil then int(g!![0] + g!![1] + g!![2]) else -5\n"
     "    return int(y == nil) * 1000 + s\n"
+    "}\n"
+    "fn so5(a: int, b: int) -> int {\n"
+    "    x := so_load(a & 3)\n"
+    "    x ?\?= .{ .w = 50, .h = i32(b & 7) }\n"
+    "    h := SoHolder.{ .n = 1 }\n"
+    "    if b > 3 {\n"
+    "        h.img = so_load(b & 3)\n"
+    "    }\n"
+    "    h.img ?\?= SoImage.{ .w = 60, .h = 2 }\n"
+    "    return so_area(x) * 1000 + so_area(h.img)\n"
     "}\n";
 
 const char MEMBERSHIP[] =

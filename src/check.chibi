@@ -7435,6 +7435,15 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     assign_to(c, file, node, token, kind, target, target_token, v, v_token)
 }
 
+@noinline fn memory_target(c: *Checker, node: u32, target: Operand) -> u32 {
+    pointer := pointer_type(c, place_type(c, target))
+    slot := add_slot(c, .none, pointer, node)
+    check_store_local(c, slot, Operand.{ .type = pointer, .ref = REF_VALUE | place_address(c, target) })
+    held := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, slot)) }
+    emit(c, .if, .none, check_emit(c, .not, .bool, value_of(optional_present(c, held)), 0), 0)
+    return slot
+}
+
 @noinline fn or_else_target(c: *Checker, file: u32, node: u32, token: u32) -> u32 {
     target := c.stack[c.sp - 1]
     target_token := c.stack_tokens[c.sp - 1]
@@ -7460,6 +7469,9 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
         present := value_of(load_local(c, target.ref + 1))
         emit(c, .if, .none, check_emit(c, .not, .bool, present, 0), 0)
         return SHORT_PASS
+    }
+    if is_memory_optional(c, type) {
+        return memory_target(c, node, target)
     }
     if !is_nilable(c, type) {
         report(c, file, token, .not_optional, u32(type), 0)
@@ -7501,6 +7513,8 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
         if is_nonnil(converted) {
             check_narrow(c, target.ref)
         }
+    } else if converted.type != .none and is_memory_optional(c, type) {
+        copy_place(c, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, mode)) }, converted)
     } else if converted.type != .none {
         check_store_at(c, type, value_of(load_local(c, mode)), converted)
     }
