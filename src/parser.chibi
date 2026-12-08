@@ -21,6 +21,7 @@ struct Parser {
     quoting: i32,
     error: ?[*]u8,
     error_pos: u32,
+    dollar_params: bool,
 }
 
 struct BinaryOp {
@@ -939,6 +940,7 @@ fn parse_composite_type(p: *Parser) {
         if !descend(p) {
             return
         }
+        p.dollar_params = true
         p.tokens.ids[at] = 0
         p.pos += 1
         parser_emit(p, .comptime_start, at)
@@ -1716,8 +1718,12 @@ fn parse_params(p: *Parser, variadic: bool) {
             return
         }
         if p.tokens.kinds[p.pos] != .ident {
-            parser_fail(p, "expected a parameter name")
-            return
+            if p.tokens.kinds[p.pos] != .dollar or p.tokens.kinds[p.pos + 1] != .ident {
+                parser_fail(p, "expected a parameter name")
+                return
+            }
+            p.pos += 1
+            p.dollar_params = true
         }
 
         next := p.tokens.kinds[p.pos + 1]

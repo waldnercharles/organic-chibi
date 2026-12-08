@@ -18,6 +18,7 @@ typedef struct
     u32 count;
     u32 top_count;
     bool entry;
+    bool plain_signatures;
 } ParsedFile;
 
 typedef enum
@@ -160,6 +161,24 @@ typedef struct
     u32 type;
     u32 extra;
 } BuiltSlot;
+
+typedef struct
+{
+    u64 value;
+    u32 node;
+    u32 kind;
+} GenericArg;
+
+typedef struct
+{
+    u64 hash;
+    u32 decl;
+    u32 generic;
+    u32 args;
+    u32 nargs;
+    u32 file;
+    u32 token;
+} InstanceSlot;
 
 typedef struct
 {
@@ -629,6 +648,13 @@ typedef struct
     BuiltSlot *built;
     u32 nbuilt;
     u32 built_mask;
+    GenericArg *generic_args;
+    u32 ngeneric_args;
+    u32 generic_args_cap;
+    InstanceSlot *instances;
+    u32 ninstances;
+    u32 instances_mask;
+    u32 generic_fn;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

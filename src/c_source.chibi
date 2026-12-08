@@ -189,7 +189,7 @@ fn c_source_element_of(c: *Checker, type_in: TypeId) -> TypeId {
 export fn c_source_unsupported(c: *Checker) -> ?[*]u8 {
     t := &c.types
     for type in u32(NFIXED_TYPES)..t.count {
-        if t.kinds[type] == TYPE_FN and t.arg1[type] & FN_VARIADIC and c.lists[t.arg0[type]] == 0 {
+        if t.kinds[type] == TYPE_FN and t.arg1[type] & FN_VARIADIC and c.lists[t.arg0[type]] == 0 and TypeId(type) != c.generic_fn {
             return "C11 can't declare an `extern fn` that takes only `..`"
         }
     }
@@ -371,10 +371,10 @@ fn put_hex_float(out: *Writer, d: f64, suffix: string) {
 
 fn put_name(s: *Source, decl: u32) {
     flags := s.c.decls.flags[decl]
-    if flags.tuple or flags.built or flags.optional {
+    if flags.tuple or flags.built or flags.optional or flags.instance {
         write(s.out, "chibi_")
         write(s.out, s.prefix)
-        write_cstring(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else "type_")
+        write_cstring(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else if flags.instance then "fn_" else "type_")
         write_u64(s.out, decl)
         return
     }

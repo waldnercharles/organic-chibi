@@ -42,7 +42,7 @@ check_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n
         assert(count >= 0);
         files[i] = (ParsedFile){
             i == 0 ? "a" : "b", src,       tokens, nodes, (u32)count,
-            (u32)p.top_count,   i == entry
+            (u32)p.top_count,   i == entry, !p.dollar_params
         };
     }
 
@@ -16663,6 +16663,81 @@ static const Case META[] = {
       "struct Field { name: string, type: type, offset: int, value: int }\n" },
 };
 
+static const Case GENERICS[] = {
+    { "struct Point { x: f32, y: f32 }\n"
+      "fn max(a: $T, b: T) -> T {\n"
+      "    return if a > b then a else b\n"
+      "}\n"
+      "fn first(xs: []$T) -> T {\n"
+      "    return xs[0]\n"
+      "}\n"
+      "fn size($T: type, n: int) -> int {\n"
+      "    return n * sizeof(T)\n"
+      "}\n"
+      "fn count(a: [$N]$T) -> int {\n"
+      "    return N\n"
+      "}\n"
+      "const A := max(3, 9)\n"
+      "const B := max(u8(4), 2)\n"
+      "const C := size(Point, 2)\n"
+      "fn use(p: []Point, k: [3]f32) -> f32 {\n"
+      "    return first(p).x + max(k[0], k[1]) + f32(count(k))\n"
+      "}\n",
+      "struct Point { x: f32, y: f32 }\n"
+      "fn max is generic\n"
+      "fn first is generic\n"
+      "fn size is generic\n"
+      "fn count is generic\n"
+      "const A: int = 9\n"
+      "const B: u8 = 4\n"
+      "const C: int = 16\n"
+      "fn use(p: []Point, k: [3]f32) -> f32\n"
+      "fn max($T = int)(a: int, b: int) -> int\n"
+      "fn max($T = u8)(a: u8, b: u8) -> u8\n"
+      "fn size($T = Point)(n: int) -> int\n"
+      "fn first($T = Point)(xs: []Point) -> Point\n"
+      "fn max($T = f32)(a: f32, b: f32) -> f32\n"
+      "fn count($N = 3, $T = f32)(a: [3]f32) -> int\n" },
+    { "struct Point { x: f32, y: f32 }\n"
+      "fn max(a: $T, b: T) -> T {\n"
+      "    return if a > b then a else b\n"
+      "}\n"
+      "fn make($T: type, n: int) -> int {\n"
+      "    return n\n"
+      "}\n"
+      "fn rows($N: int) -> int {\n"
+      "    return N\n"
+      "}\n"
+      "fn twice(a: $T, b: $T) -> T {\n"
+      "    return a\n"
+      "}\n"
+      "export fn shown(a: $T) -> T {\n"
+      "    return a\n"
+      "}\n"
+      "fn use(p: Point, k: int) -> int {\n"
+      "    q := max(p, p)\n"
+      "    f := max\n"
+      "    return make(3, 4) + make() + rows(k) + twice(1, 2)\n"
+      "}\n",
+      "a:3:17: `Point` doesn't support `>`\n"
+      "a:11:21: `$T` is declared twice; write `T` after the first\n"
+      "a:14:11: a generic function can't be exported, since C calls one copy; export a function that calls it\n"
+      "a:18:10: this call makes `max($T = Point)`, which has errors\n"
+      "a:19:10: `max` is generic, so it can only be called\n"
+      "a:20:17: `$T` takes a type\n"
+      "a:20:25: nothing in this call sets `$T`\n"
+      "a:20:39: `$N` takes a constant integer\n"
+      "struct Point { x: f32, y: f32 }\n"
+      "fn max is generic\n"
+      "fn make is generic\n"
+      "fn rows is generic\n"
+      "fn twice is generic\n"
+      "fn shown is generic\n"
+      "fn use(p: Point, k: int) -> int\n"
+      "fn max($T = Point)(a: Point, b: Point) -> Point\n"
+      "fn twice($T = int)(a: int, b: int) -> int\n" },
+};
+
 static const Case QUOTES[] = {
     { "fn builders(prefix: string) -> code {\n"
       "    return $code {\n"
@@ -17358,6 +17433,9 @@ TEST_CASE(compile_time)
     }
     for (size_t i = 0; i < sizeof META / sizeof META[0]; i++) {
         REQUIRE(checks_to(&META[i].src, 1, 1, META[i].want));
+    }
+    for (size_t i = 0; i < sizeof GENERICS / sizeof GENERICS[0]; i++) {
+        REQUIRE(checks_to(&GENERICS[i].src, 1, 1, GENERICS[i].want));
     }
 
     static const char placed_lib[] = "fn swap(a: code, b: code) -> code {\n"

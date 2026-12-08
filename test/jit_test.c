@@ -56,7 +56,7 @@ check_text(Program *p, const char *text, bool release_fast, bool entry)
 
     p->file = (ParsedFile){ "a",   src,        tokens,
                             nodes, (u32)count, (u32)parser.top_count,
-                            entry };
+                            entry, !parser.dollar_params };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     p->c.release_fast = release_fast;
     check_package(&p->c);
@@ -509,7 +509,7 @@ rejects(const char *text)
     int count = parser_parse(&parser, tokens, ntokens, nodes);
     p.file = (ParsedFile){ "a",   src,        tokens,
                            nodes, (u32)count, (u32)parser.top_count,
-                           true };
+                           true,  !parser.dollar_params };
     check_init(&p.c, &p.lx.names, &p.file, 1);
     check_package(&p.c);
     bool ok = count >= 0 && p.c.ndiags == 0 && !jit_compile(&p.n, &p.c, CONVENTION_HOST, 0) &&
@@ -6888,7 +6888,7 @@ TEST_CASE(string_defaults)
     return true;
 }
 
-static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6", "ct7", "ct8", "ct9", "ct10", "ct11", "ct12", "ct13", "ct14", "ct15", "ct16", "ct17", "ct18", "ct19", "ct20", "ct21", "ct22", "ct23", "ct24", "ct25", "ct26", "ct27", "ct28", "ct29", "ct30", "ct31", "ct32", "ct33" };
+static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6", "ct7", "ct8", "ct9", "ct10", "ct11", "ct12", "ct13", "ct14", "ct15", "ct16", "ct17", "ct18", "ct19", "ct20", "ct21", "ct22", "ct23", "ct24", "ct25", "ct26", "ct27", "ct28", "ct29", "ct30", "ct31", "ct32", "ct33", "ct34" };
 
 static const CallCase COMPILE_TIME_CASES[] = {
     { "ct0", 1, 0, 895, 0 },
@@ -6963,6 +6963,9 @@ static const CallCase COMPILE_TIME_CASES[] = {
     { "ct33", 1, 0, 20504088, 0 },
     { "ct33", 2, 5, 20508599, 0 },
     { "ct33", 3, 9, 20512199, 0 },
+    { "ct34", 1, 0, 1110483116, 0 },
+    { "ct34", 2, 5, 1110483561, 0 },
+    { "ct34", 7, 3, 1110487779, 0 },
 };
 
 TEST_CASE(compile_time_calls)

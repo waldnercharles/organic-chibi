@@ -22,7 +22,9 @@ struct DeclFlags: u32 {
     entry: bool,
     built: bool,
     optional: bool,
-    unused: u14,
+    generic: bool,
+    instance: bool,
+    unused: u12,
 }
 
 const UNDEFINED_SKIP := 64
@@ -144,6 +146,7 @@ struct ParsedFile {
     count: u32,
     top_count: u32,
     entry: bool,
+    plain_signatures: bool,
 }
 
 struct Diagnostic {
@@ -170,6 +173,22 @@ struct BuiltSlot {
     token: u32,
     type: TypeId,
     extra: TypeId,
+}
+
+struct GenericArg {
+    value: u64,
+    node: u32,
+    kind: u32,
+}
+
+struct InstanceSlot {
+    hash: u64,
+    decl: u32,
+    generic: u32,
+    args: u32,
+    nargs: u32,
+    file: u32,
+    token: u32,
 }
 
 struct Operand {
@@ -633,6 +652,13 @@ struct Checker {
     built: ?[*]BuiltSlot = nil,
     nbuilt: u32,
     built_mask: u32,
+    generic_args: ?[*]GenericArg = nil,
+    ngeneric_args: u32,
+    generic_args_cap: u32,
+    instances: ?[*]InstanceSlot = nil,
+    ninstances: u32,
+    instances_mask: u32,
+    generic_fn: TypeId,
 }
 
 struct LineStarts {
@@ -5853,7 +5879,378 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
     }
 }
 
+const GENERIC_TYPE: u32 = 1
+const GENERIC_INT: u32 = 2
+
+fn subtree_first(kinds: [*]NodeKind, end: u32) -> u32 {
+    i := end
+    pending: u32 = 1
+    while true {
+        kind := kinds[i]
+        start := list_starts[kind]
+        if start != .none {
+            depth: u32 = 1
+            while depth != 0 {
+                i -= 1
+                if kinds[i] == start {
+                    depth -= 1
+                } else if list_starts[kinds[i]] == start {
+                    depth += 1
+                }
+            }
+            pending -= 1
+        } else {
+            pending = pending + u32(node_arity[kind]) - 1
+        }
+        if pending == 0 {
+            return i
+        }
+        i -= 1
+    }
+}
+
+fn is_bare_dollar(c: *Checker, file: u32, end: u32) -> bool {
+    f := &c.files[file]
+    kinds := f.nodes.kinds
+    return kinds[end] == .comptime and kinds[end - 1] == .name and kinds[end - 2] == .comptime_start and f.tokens.kinds[f.nodes.tokens[end - 2] + 1] != .lparen
+}
+
+fn is_param_node(kind: NodeKind) -> bool {
+    return kind in .{.param, .param_init, .param_type, .param_type_init}
+}
+
+fn is_dollar_param(c: *Checker, file: u32, node: u32) -> bool {
+    f := &c.files[file]
+    return f.tokens.kinds[f.nodes.tokens[node] - 1] == .dollar
+}
+
+fn param_type_end(kinds: [*]NodeKind, p: u32) -> u32 {
+    if kinds[p] == .param_type {
+        return p - 1
+    }
+    if kinds[p] == .param_type_init {
+        return subtree_first(kinds, p - 1) - 2
+    }
+    return NO_SLOT
+}
+
+fn signature_end(kinds: [*]NodeKind, first: u32, root: u32) -> u32 {
+    depth: u32 = 0
+    for i in first + 1..root {
+        k := kinds[i]
+        if depth == 0 and k in .{.fn_return, .fn_body} {
+            return if k == .fn_return then subtree_first(kinds, i - 1) else i
+        }
+        if k == .fn_start {
+            depth += 1
+        } else if list_starts[k] == .fn_start {
+            depth -= 1
+        }
+    }
+    return root
+}
+
+fn bind_generic(c: *Checker, file: u32, node: u32, kind: u32, value: u64, base: u32) {
+    name := node_name(c, file, node)
+    for i in base..c.ngeneric_args {
+        if node_name(c, file, c.generic_args!![i].node) == name {
+            report(c, file, c.files[file].nodes.tokens[node], .generic_twice, u32(name), 0)
+            return
+        }
+    }
+    if c.ngeneric_args == c.generic_args_cap {
+        c.generic_args_cap = if c.generic_args_cap != 0 then 2 * c.generic_args_cap else 16
+        $grow(c.generic_args, c.generic_args_cap, GenericArg)
+    }
+    c.generic_args!![c.ngeneric_args] = GenericArg.{ .value = value, .node = node, .kind = kind }
+    c.ngeneric_args += 1
+}
+
+fn argument_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
+    if is_place(v) {
+        return place_type(c, v)
+    }
+    if v.type == .type {
+        return .type
+    }
+    return check_value_type(c, file, token, v)
+}
+
+fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) {
+    kinds := c.files[file].nodes.kinds
+    e := end
+    t := type
+    while t != .none {
+        k := kinds[e]
+        if k == .comptime {
+            if is_bare_dollar(c, file, e) {
+                bind_generic(c, file, e - 1, GENERIC_TYPE, u64(t), base)
+            }
+            return
+        }
+        tk := c.types.kinds[t]
+        if k == .array_type and tk == TYPE_ARRAY {
+            length := subtree_first(kinds, e - 1) - 1
+            if is_bare_dollar(c, file, length) {
+                bind_generic(c, file, length - 1, GENERIC_INT, c.types.arg1[t], base)
+            }
+        } else if !(k == .slice_type and tk == TYPE_SLICE or k == .many_type and tk == TYPE_MANY or k in .{.pointer_type, .pointer_operand} and tk == TYPE_POINTER or k == .optional_type and tk == TYPE_OPTIONAL) {
+            return
+        }
+        e -= 1
+        t = TypeId(c.types.arg0[t])
+    }
+}
+
+fn generic_arg(c: *Checker, file: u32, token: u32, gfile: u32, p: u32, v: Operand, base: u32) -> bool {
+    kinds := c.files[gfile].nodes.kinds
+    name := node_name(c, gfile, p)
+    type_end := param_type_end(kinds, p)
+    if type_end != NO_SLOT and kinds[type_end] == .name and node_name(c, gfile, type_end) == .type {
+        if v.type != .type {
+            report(c, file, token, .generic_type_arg, u32(name), 0)
+            return false
+        }
+        bind_generic(c, gfile, p, GENERIC_TYPE, u64(v.ref), base)
+        return true
+    }
+    if !is_constant(v) or !is_int(c, v.type) {
+        report(c, file, token, .generic_constant_arg, u32(name), 0)
+        return false
+    }
+    bind_generic(c, gfile, p, GENERIC_INT, exact_bits(&c.exacts, v.ref), base)
+    return true
+}
+
+fn is_bound(c: *Checker, file: u32, name: NameId, base: u32) -> bool {
+    for i in base..c.ngeneric_args {
+        if node_name(c, file, c.generic_args!![i].node) == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn all_bound(c: *Checker, file: u32, token: u32, gfile: u32, first: u32, end: u32, base: u32) -> bool {
+    kinds := c.files[gfile].nodes.kinds
+    ok := true
+    for i in first + 1..end {
+        name := NameId.none
+        if kinds[i] == .comptime and is_bare_dollar(c, gfile, i) {
+            name = node_name(c, gfile, i - 1)
+        } else if is_param_node(kinds[i]) and is_dollar_param(c, gfile, i) {
+            name = node_name(c, gfile, i)
+        }
+        if name != .none and !is_bound(c, gfile, name, base) {
+            report(c, file, token, .generic_unbound, u32(name), 0)
+            ok = false
+        }
+    }
+    return ok
+}
+
+fn instance_hash(c: *Checker, gen: u32, base: u32, n: u32) -> u64 {
+    h := u64(gen) *% 0x9E3779B97F4A7C15
+    for i in base..base + n {
+        a := c.generic_args!![i]
+        h = (h ^ a.value ^ u64(a.kind) << 60) *% 0xFF51AFD7ED558CCD
+    }
+    return h ^ h >> 32
+}
+
+fn same_args(c: *Checker, a: u32, b: u32, n: u32) -> bool {
+    args := c.generic_args!!
+    for k in 0..n {
+        if args[a + k].value != args[b + k].value or args[a + k].kind != args[b + k].kind {
+            return false
+        }
+    }
+    return true
+}
+
+fn find_instance(c: *Checker, gen: u32, base: u32, n: u32, hash: u64) -> u32 {
+    if c.ninstances == 0 {
+        return 0
+    }
+    slots := c.instances!!
+    i := u32(hash & 0xFFFFFFFF) & c.instances_mask
+    while slots[i].decl != 0 {
+        s := slots[i]
+        if s.hash == hash and s.generic == gen and s.nargs == n and same_args(c, s.args, base, n) {
+            return s.decl
+        }
+        i = (i + 1) & c.instances_mask
+    }
+    return 0
+}
+
+fn generic_operand(c: *Checker, a: GenericArg) -> Operand {
+    if a.kind == GENERIC_TYPE {
+        return Operand.{ .type = .type, .ref = u32(a.value) }
+    }
+    return Operand.{ .type = .untyped_int, .ref = exact_int(&c.exacts, bitcast(int, a.value)) }
+}
+
+fn instance_name(c: *Checker, gen: u32, base: u32, n: u32) -> NameId {
+    file := c.decls.files[gen]
+    text: ?*u8 = nil
+    size: u64 = 0
+    stream := open_memstream(bitcast(?*?*u8, &text), &size)
+    w := Writer.{ .file = stream!! }
+    print_name(&w, c, c.decls.names[gen])
+    write(&w, "(")
+    for i in base..base + n {
+        a := c.generic_args!![i]
+        if i != base {
+            write(&w, ", ")
+        }
+        write(&w, "$")
+        print_name(&w, c, node_name(c, file, a.node))
+        write(&w, " = ")
+        if a.kind == GENERIC_TYPE {
+            print_type(&w, c, TypeId(a.value))
+        } else {
+            print_bits(&w, c, .i64, a.value)
+        }
+    }
+    write(&w, ")")
+    flush(&w)
+    _ = fclose(stream)
+    name := kept_name(c, bitcast([*]u8, text!!), u32(size))
+    free(bitcast(?[*]u8, text))
+    return name
+}
+
+fn make_instance(c: *Checker, gen: u32, base: u32, n: u32) -> u32 {
+    reserve_decls(c, 1)
+    d := &c.decls
+    inst := d.count
+    d.count += 1
+    flags := d.flags[gen]
+    flags.generic = false
+    flags.instance = true
+    d.kinds[inst] = DECL_FN
+    d.flags[inst] = flags
+    d.files[inst] = d.files[gen]
+    d.firsts[inst] = d.firsts[gen]
+    d.roots[inst] = d.roots[gen]
+    d.guards[inst] = d.guards[gen]
+    d.phases[inst] = PHASE_DECLARED
+    copy := d.copies[gen]
+    for i in base..base + n {
+        a := c.generic_args!![i]
+        copy = add_copy(c, ForCopy.{ .gen = gen, .node = a.node, .value = generic_operand(c, a), .parent = copy })
+    }
+    d.copies[inst] = copy
+    d.names[inst] = instance_name(c, gen, base, n)
+    return inst
+}
+
+@noinline fn grow_instances(c: *Checker) {
+    cap := if c.instances then 2 * (c.instances_mask + 1) else 16
+    map := bitcast([*]InstanceSlot, calloc(u64(cap), sizeof(InstanceSlot))!!)
+    if c.instances {
+        old := c.instances!!
+        for k in 0..c.instances_mask + 1 {
+            if old[k].decl != 0 {
+                i := u32(old[k].hash & 0xFFFFFFFF) & (cap - 1)
+                while map[i].decl != 0 {
+                    i = (i + 1) & (cap - 1)
+                }
+                map[i] = old[k]
+            }
+        }
+    }
+    free(bitcast(?[*]u8, c.instances))
+    c.instances = map
+    c.instances_mask = cap - 1
+}
+
+fn add_instance(c: *Checker, slot: InstanceSlot) {
+    if (c.ninstances + 1) * 2 > c.instances_mask + 1 {
+        grow_instances(c)
+    }
+    map := c.instances!!
+    i := u32(slot.hash & 0xFFFFFFFF) & c.instances_mask
+    while map[i].decl != 0 {
+        i = (i + 1) & c.instances_mask
+    }
+    map[i] = slot
+    c.ninstances += 1
+}
+
+@noinline fn call_generic(c: *Checker, file: u32, node: u32, token: u32, gen: u32, first_arg: u32, nargs: u32) -> Operand {
+    d := &c.decls
+    gfile := d.files[gen]
+    kinds := c.files[gfile].nodes.kinds
+    first := d.firsts[gen]
+    end := signature_end(kinds, first, d.roots[gen])
+    base := c.ngeneric_args
+
+    ok := true
+    arg: u32 = 0
+    kept: u32 = 0
+    depth: u32 = 0
+    for i in first + 1..end {
+        k := kinds[i]
+        if k == .fn_start {
+            depth += 1
+        } else if list_starts[k] == .fn_start {
+            depth -= 1
+        }
+        if depth != 0 or !is_param_node(k) or arg == nargs {
+            continue
+        }
+        v := c.stack[first_arg + arg]
+        v_token := c.stack_tokens[first_arg + arg]
+        arg += 1
+        if is_dollar_param(c, gfile, i) {
+            ok = generic_arg(c, file, v_token, gfile, i, v, base) and ok
+            continue
+        }
+        type_end := param_type_end(kinds, i)
+        if type_end != NO_SLOT {
+            match_pattern(c, gfile, type_end, argument_type(c, file, v_token, v), base)
+        }
+        c.stack[first_arg + kept] = v
+        c.stack_tokens[first_arg + kept] = v_token
+        kept += 1
+    }
+    for a in arg..nargs {
+        c.stack[first_arg + kept] = c.stack[first_arg + a]
+        c.stack_tokens[first_arg + kept] = c.stack_tokens[first_arg + a]
+        kept += 1
+    }
+    if !ok or !all_bound(c, file, token, gfile, first, end, base) {
+        c.ngeneric_args = base
+        return poison
+    }
+
+    n := c.ngeneric_args - base
+    hash := instance_hash(c, gen, base, n)
+    inst := find_instance(c, gen, base, n, hash)
+    if inst == 0 {
+        inst = make_instance(c, gen, base, n)
+        add_instance(c, InstanceSlot.{ .hash = hash, .decl = inst, .generic = gen, .args = base, .nargs = n, .file = file, .token = token })
+    } else {
+        c.ngeneric_args = base
+    }
+
+    ndiags := c.ndiags
+    need(c, inst, file, token)
+    if c.types.arg1[d.types[inst]] & 0xFFFFFFFF == u64(TypeId.inferred) {
+        need_body(c, inst, file, token)
+    }
+    if c.ndiags > ndiags {
+        report(c, file, token, .instance_errors, u32(d.names[inst]), 0)
+    }
+    return call_fn(c, file, node, token, inst, first_arg, kept)
+}
+
 @noinline fn call_general(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: u32, nargs: u32) -> Operand {
+    if c.decls.flags[decl].generic {
+        return call_generic(c, file, node, token, decl, first_arg, nargs)
+    }
     fn_ := c.decls.types[decl]
     return call_by_type(c, file, node, token, fn_, decl, first_arg, nargs, if c.types.arg1[fn_] & FN_C_CALL != 0 then IrKind.call_c else IrKind.call)
 }
@@ -12171,6 +12568,11 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
         }
         return Operand.{ .type = OPERAND_FN, .ref = decl }
     }
+    need(c, decl, file, token)
+    if c.decls.flags[decl].generic {
+        report(c, file, token, .generic_value, 0, 0)
+        return poison
+    }
     to := if in_body(c) then expected_at(c, c.sp) else .none
     if is_nilable(c, to) {
         to = TypeId(c.types.arg0[to])
@@ -13222,6 +13624,17 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
     }
 }
 
+fn drop_dollar_params(c: *Checker, file: u32, first: u32) {
+    n := first
+    for i in first..c.nmembers {
+        if !is_dollar_param(c, file, c.members[i].node) {
+            c.members[n] = c.members[i]
+            n += 1
+        }
+    }
+    c.nmembers = n
+}
+
 fn finish_signature(c: *Checker, decl: u32) {
     file := c.decls.files[decl]
     external := c.decls.bodies[decl] == NO_BODY
@@ -13246,6 +13659,9 @@ fn finish_signature(c: *Checker, decl: u32) {
 
     c.sp = end
     first := collect_members(c, file, m + 1, .duplicate_param)
+    if c.decls.flags[decl].instance {
+        drop_dollar_params(c, file, first)
+    }
     count := c.nmembers - first
     list := reserve_list(c, count)
     general := is_called_generally(c, ret) or variadic or count + u32(!external) > 8
@@ -14516,6 +14932,37 @@ fn live(c: *Checker, decl: u32) -> bool {
     }
 }
 
+fn generic_signature(c: *Checker, decl: u32) -> bool {
+    d := &c.decls
+    if d.bodies[decl] == NO_BODY or d.copies[decl] != 0 and c.copies[d.copies[decl]].code != 0 {
+        return false
+    }
+    file := d.files[decl]
+    kinds := c.files[file].nodes.kinds
+    first := d.firsts[decl]
+    for i in first + 1..signature_end(kinds, first, d.roots[decl]) {
+        if kinds[i] == .comptime and is_bare_dollar(c, file, i) or is_param_node(kinds[i]) and is_dollar_param(c, file, i) {
+            return true
+        }
+    }
+    return false
+}
+
+fn mark_generic(c: *Checker, decl: u32) {
+    d := &c.decls
+    if d.flags[decl].exported {
+        report(c, d.files[decl], c.files[d.files[decl]].nodes.tokens[d.roots[decl]], .generic_export, 0, 0)
+        d.flags[decl].exported = false
+    }
+    d.flags[decl].generic = true
+    d.flags[decl].general_call = true
+    if c.generic_fn == .none {
+        c.generic_fn = fn_type(c, reserve_list(c, 0), u64(TypeId.void) | u64(FN_VARIADIC))
+    }
+    d.types[decl] = c.generic_fn
+    d.phases[decl] = PHASE_CHECKED
+}
+
 fn check_decl(c: *Checker, decl: u32) {
     d := &c.decls
     if d.kinds[decl] >= DECL_CHOICE {
@@ -15198,6 +15645,9 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
             d.copies[id] = copy
             if external {
                 d.bodies[id] = NO_BODY
+            }
+            if d.kinds[id] == DECL_FN and !file.plain_signatures and generic_signature(c, id) {
+                mark_generic(c, id)
             }
             if literal != 0 and !function and !flags.entry {
                 report(c, f, tokens[literal], .unsupported, 0, 0)
@@ -15901,6 +16351,17 @@ fn place_zeroed(c: *Checker) {
     ir.globals_size = base + c.zeroed
 }
 
+@cold fn note_failed_instances(c: *Checker) {
+    d := &c.decls
+    slots := c.instances!!
+    for k in 0..c.instances_mask + 1 {
+        decl := slots[k].decl
+        if decl != 0 and d.funcs[decl] != 0 and c.ir.funcs[d.funcs[decl] - 1].failed {
+            report(c, slots[k].file, slots[k].token, .instance_errors, u32(d.names[decl]), 0)
+        }
+    }
+}
+
 export fn check_package(c: *Checker) {
     d := &c.decls
     declare(c)
@@ -15958,6 +16419,9 @@ export fn check_package(c: *Checker) {
     }
     if c.nset_vars != 0 {
         solve_sets(c)
+    }
+    if c.ninstances != 0 {
+        note_failed_instances(c)
     }
 
     if c.ndiags > 1 {
@@ -16592,6 +17056,10 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
                 variadic := c.types.arg1[type] & FN_VARIADIC != 0
                 write_cstring(out, if d.bodies[decl] == NO_BODY then "extern fn " else "fn ")
                 print_name(out, c, d.names[decl])
+                if d.flags[decl].generic {
+                    write(out, " is generic")
+                    break sw338
+                }
                 write_cstring(out, if d.member_counts[decl] != 0 then "" else if variadic then "(..)" else "()")
                 print_members(out, c, decl, "(", if variadic then ", ..)" else ")")
                 write(out, " -> ")
@@ -17071,6 +17539,8 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, t.map))
     free(bitcast(?[*]u8, c.tuple_map))
     free(bitcast(?[*]u8, c.built))
+    free(bitcast(?[*]u8, c.generic_args))
+    free(bitcast(?[*]u8, c.instances))
     free(bitcast(?[*]u8, c.set_map))
     free(bitcast(?[*]u8, c.set_vars))
     free(bitcast(?[*]u8, c.set_inputs))

@@ -59,7 +59,7 @@ check_files(Package *p, const char *const *texts, const char *const *paths, u32 
         }
         p->files[i] = (ParsedFile){ paths[i], src,        tokens,
                                     nodes,    (u32)count, (u32)parser.top_count,
-                                    false };
+                                    false,    !parser.dollar_params };
     }
 
     check_init(&p->c, &p->lx.names, p->files, n);
@@ -693,7 +693,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 615,
+    GRID_FUNCTIONS = 617,
 };
 
 typedef struct
@@ -1639,7 +1639,11 @@ lookup(const Build *b, const Package *p, u32 decl, char tag, u32 k)
 {
     Name n = names_get(&p->lx.names, p->c.decls.names[decl]);
     char name[64];
-    snprintf(name, sizeof name, "%c%u_%.*s", tag, k, (int)n.len, n.text);
+    if (memchr(n.text, '(', n.len)) {
+        snprintf(name, sizeof name, "chibi_%c%u_fn_%u", tag, k, decl);
+    } else {
+        snprintf(name, sizeof name, "%c%u_%.*s", tag, k, (int)n.len, n.text);
+    }
     void *f = dlsym(b->library, name);
     assert(f);
     return f;
