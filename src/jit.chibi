@@ -583,7 +583,7 @@ fn spill_all(e: *Emit) {
 fn alloc(e: *Emit, v: u32, info: Info) -> u5 {
     fl := jit_is_float(info)
     reg := take_reg(e, fl)
-    h := (if fl then u32(32) else 0) + reg
+    h := (if fl then 32 else 0) + reg
     e.holders[h] = v
     e.regs[v] = u8(h & 255)
     e.vinfo[v] = info
@@ -622,7 +622,7 @@ fn aliased(e: *Emit, h: u32) -> bool {
         j: u32 = 1
         while j <= args[0] and same < 8 {
             if args[j] == v {
-                add_alias(e, v, (if fl then u32(32) else 0) + same, info)
+                add_alias(e, v, (if fl then 32 else 0) + same, info)
                 return u5(same)
             }
             t := operand_info(e, args[j])
@@ -662,7 +662,7 @@ fn result(e: *Emit, v: u32, info: Info) -> u5 {
                 j: u32 = 1
                 while j <= args[0] and same < 8 {
                     if args[j] == v {
-                        add_alias(e, v, (if fl then u32(32) else 0) + same, info)
+                        add_alias(e, v, (if fl then 32 else 0) + same, info)
                         return u5(same)
                     }
                     t := operand_info(e, args[j])
@@ -1550,7 +1550,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                             free_mask := if fl then &e.free_float else &e.free_int
                             assert(free_mask.* & 1 << i32(o.result) != 0)
                             free_mask.* &= ~(1 << i32(o.result))
-                            h := bitcast(u32, (if fl then i32(32) else 0) + i32(o.result))
+                            h := bitcast(u32, (if fl then 32 else 0) + i32(o.result))
                             e.holders[h] = i
                             e.regs[i] = u8(h & 255)
                             e.vinfo[i] = e.info[type]

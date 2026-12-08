@@ -2711,7 +2711,7 @@ fn keep_slot(e: *Emit, s: u32, at: u32, fixed: u32, kept: *u32, room: *u32) {
 fn keep_params(e: *Emit) -> u32 {
     fn_ := e.fn
     slots := e.slots
-    fixed := (if fn_.fixed_ops & (FIXED_DIVIDE | FIXED_PRODUCT) then u32(4) else 0) | (if fn_.fixed_ops & FIXED_SHIFT and !(e.features & CPU_BMI2) then u32(2) else 0)
+    fixed := (if fn_.fixed_ops & (FIXED_DIVIDE | FIXED_PRODUCT) then u32(4) else 0) | (if fn_.fixed_ops & FIXED_SHIFT and !(e.features & CPU_BMI2) then 2 else 0)
     kept: u32 = 0
     room: u32 = KEPT_PARAMS
     used: [3]u32 = .[
@@ -3521,7 +3521,7 @@ fn divide_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
         trap_if(e, CC_E, TRAP_DIVIDE)
     }
     rem := kind == .rem
-    mode := (if is_signed(t) then u32(2) else 0) | u32(rem)
+    mode := (if is_signed(t) then 2 else 0) | u32(rem)
     e.spills[i] = call_wide(e, a, hb, &e.divisions, mode)
     e.vinfo[i] = t
     if is_signed(t) and !rem and !e.c.release_fast {
@@ -3993,7 +3993,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
 
 @noinline fn place_literals(as: *Assembler) {
     wide := as.wide_literals
-    pad := -%here(as) & (if wide != 0 then u32(7) else 3)
+    pad := -%here(as) & (if wide != 0 then 7 else 3)
     as.at[0:pad] = OP_INT3
     doubles := here(as) + pad
     singles := doubles + 8 * wide

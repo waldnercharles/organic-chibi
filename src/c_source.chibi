@@ -821,7 +821,7 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
             } else {
                 put_declaration(s, slots[p].type, 'n', p)
             }
-            p += if c.types.kinds[slots[p].type] == TYPE_SLICE then u32(2) else 1
+            p += if c.types.kinds[slots[p].type] == TYPE_SLICE then 2 else 1
         }
     }
     write_byte(s.out, ')')
@@ -1396,7 +1396,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
                 put_line(s, "%O a%u;", u64(t), u64(o))
                 put_line(s, "__builtin_memcpy(&a%u, %o, sizeof a%u);", u64(o), u64(list[o]), u64(o))
             }
-            o += if k == TYPE_SLICE or check_is_flag_optional(c, t) then u32(2) else 1
+            o += if k == TYPE_SLICE or check_is_flag_optional(c, t) then 2 else 1
         }
     }
 

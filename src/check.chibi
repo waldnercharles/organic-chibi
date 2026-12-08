@@ -1474,7 +1474,7 @@ fn widens(c: *Checker, from: TypeId, to: TypeId) -> bool {
         return t.arg0[from] < t.arg0[to]
     }
     if fk in .{TYPE_INT, TYPE_UINTPTR} and tk == TYPE_FLOAT {
-        return u64(t.arg0[from]) - t.arg1[from] <= (if t.arg0[to] == 32 then u64(24) else 53)
+        return u64(t.arg0[from]) - t.arg1[from] <= (if t.arg0[to] == 32 then 24 else 53)
     }
     return int_widens(c, from, to)
 }

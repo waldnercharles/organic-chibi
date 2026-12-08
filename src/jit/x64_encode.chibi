@@ -416,7 +416,7 @@ fn extend_bits(as: *Assembler, bits: u32, s: bool, w: u32, d: u32, n: u32) {
         return
     }
     wide: u32 = if w != 0 or bits > 32 then 1 else 0
-    shift := (if wide != 0 then u32(64) else 32) - bits
+    shift := (if wide != 0 then 64 else 32) - bits
     mov_rr(as, wide, d, n)
     shift_imm(as, SHIFT_SHL, wide, d, shift)
     shift_imm(as, if s then SHIFT_SAR else SHIFT_SHR, wide, d, shift)

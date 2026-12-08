@@ -2243,7 +2243,7 @@ fn pin_locals(e: *Emit) {
             r := used[int(fl)]
             used[int(fl)] += 1
             if r < 8 and slots!![p].weight != 0 {
-                e.slot_regs[p] = u8(((if fl then u32(32) else 0) + r) & 255)
+                e.slot_regs[p] = u8(((if fl then 32 else 0) + r) & 255)
                 cheap[int(fl)] &= ~(1 << r)
             }
         }
@@ -2870,7 +2870,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
         }
         .div, .rem => {
             {
-                mode := (if is_signed(t) then u32(2) else 0) | u32(kind == .rem)
+                mode := (if is_signed(t) then 2 else 0) | u32(kind == .rem)
                 e.spills[i] = call_routine(e, a, b, &e.divisions, mode)
                 e.vinfo[i] = t
                 break sw444
