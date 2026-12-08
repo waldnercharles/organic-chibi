@@ -28,6 +28,8 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "generic_constant_arg", "`$%n` takes a constant integer" },
     .{ "generic_unbound", "nothing in this call sets `$%n`" },
     .{ "instance_errors", "this call makes `%n`, which has errors" },
+    .{ "where_false", "this call makes `%n`, but its `where` clause is false" },
+    .{ "where_false_here", "this `where` clause is false" },
     .{ "package_value", "`%t` is a package, so it can't be used here" },
     .{ "in_package", "`%t` is in the package `%n`; write `%n.%t` after `import \"std/%n\"`" },
     .{ "no_package_member", "the package `%n` has no member `%t`" },

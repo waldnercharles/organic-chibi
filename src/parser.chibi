@@ -1837,8 +1837,20 @@ fn parse_function(p: *Parser, named: bool) {
     body := p.pos
     kind := p.tokens.kinds[body]
     if kind != .lbrace and kind != .fat_arrow {
-        parser_fail(p, "expected `{` or `=>`")
-        return
+        if !named or kind != .ident or NameId(p.tokens.ids[body]) != .where {
+            parser_fail(p, "expected `{` or `=>`")
+            return
+        }
+        p.pos += 1
+        parser_emit(p, .where_start, body)
+        parse_binary(p, PREC_OR)
+        parser_emit(p, .fn_where, body)
+        body = p.pos
+        kind = p.tokens.kinds[body]
+        if kind != .lbrace and kind != .fat_arrow {
+            parser_fail(p, "expected `{` or `=>`")
+            return
+        }
     }
 
     parser_emit(p, .fn_body, body)

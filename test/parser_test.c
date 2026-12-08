@@ -246,6 +246,8 @@ static const struct
     { "fn f(\n  a,\n  b,\n) {}", "(fn f a b (block))" },
     { "fn f(a: int = 1, b := 2) {}", "(fn f (: a int 1) (:= b 2) (block))" },
     { "fn square(x: int) -> int => x * x", "(fn square (: x int) (-> int) (return (* x x)))" },
+    { "fn max(a: $T, b: T) -> T where is_number(T) => a", "(fn max (: a ($ T)) (: b T) (-> T) (where (call is_number T)) (return a))" },
+    { "fn make($T: type, n: int) -> int {}", "(fn make (: T type) (: n int) (-> int) (block))" },
     { "fn f()\n{\n}", "(fn f (block))" },
     { "fn f() { fn g() {} }", "(fn f (block (fn g (block))))" },
     { "f := fn(x) => x * 2", "(:= f (fn-literal x (return (* x 2))))" },
