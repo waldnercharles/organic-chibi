@@ -13,11 +13,13 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
   - D's ImportC parses preprocessed C with its own parser.
   - Swift, Rust's bindgen and D translate only object-like macros whose tokens form a literal or a simple expression. Go's cgo asks the C compiler.
   - Zig turns a declaration it can't translate into a `@compileError`, which is the same idea as chibi's stub.
-- **Recommendations:**
-  - Read clang's preprocessed C with a declarations-only reader in the compiler (R-C). That reader later becomes chibi's own header parser.
-  - Let clang expand every object-like macro, and keep each one whose expansion is a constant (M-B).
-  - Cache misses per user, and write a translation to commit only on request (K-A).
-  - Keep C's names, and map pointers to `?*T`.
+- **Decided 2026-12-08:**
+  - A declarations-only reader in the compiler reads clang's preprocessed C (R-C). That reader later becomes chibi's own header parser.
+  - Misses are cached per user, and a command writes a translation to commit (K-A). The curated libraries ship translations made this way.
+- **Still open, with recommendations:**
+  - Let clang expand every object-like macro, and keep each one whose expansion is a constant (M-B). Function-like macros under M-C would differ from C (section 4).
+  - Pointers become `?*T`, or `*T` where a header says they can't be null.
+  - Names: keep C's or drop a prefix, and what `*void` means.
 
 ## 1. What the headers hold
 
@@ -115,6 +117,8 @@ Two safeguards cover its risk:
 
 R-B is the safer choice if the owner prefers to keep C parsing in clang until chibi's own preprocessor exists.
 
+**Decided 2026-12-08: R-C** (owner: "let's do R-C").
+
 ## 4. Which macros become constants
 
 ```c
@@ -141,6 +145,24 @@ R-B is the safer choice if the owner prefers to keep C parsing in clang until ch
 
 A constant's type follows chibi's own rule for literals. A suffix or a cast gives a type: `0x00000020u` becomes `const SDL_INIT_VIDEO: u32 = 0x20`, `0x0000000000000001UL` a `u64` on 64-bit Linux, and `1.0f` an `f32`. An unsuffixed literal stays untyped, so `SDL_ALPHA_OPAQUE` (255) fits a `u8` field. A string becomes an untyped string constant, which passes as a `cstring`.
 
+**Function-like macros under M-C.** clang's expansion of SDL3's 159 function-like `SDL_` macros, each called with placeholder arguments, gives:
+
+| Expansion | Count | Example |
+|---|---|---|
+| An expression that uses each argument at most once | 79 | `SDL_AUDIO_BITSIZE(x)` is `((x) & (0xFFu))` |
+| Nothing | 28 | `SDL_ACQUIRE(x)`, a thread-safety annotation |
+| An expression that uses an argument more than once | 19 | `SDL_BITSPERPIXEL(format)` reads `format` three times |
+| Strings built from an argument | 14 | `SDL_DLNOTE_JSON_ARRAY1(a)` |
+| An attribute or a static assertion | 12 | `SDL_ALIGNED(x)` is `__attribute__((aligned(x)))` |
+| Statements | 7 | `SDL_assert(x)` and `SDL_INIT_INTERFACE(iface)` |
+
+A generic chibi function differs from such a macro in three ways:
+- **It evaluates each argument once.** C pastes the argument's text at every use, so `SDL_BITSPERPIXEL(next())` calls `next` up to three times in C and once in chibi.
+- **Arithmetic happens in the argument's type.** C converts `u8` operands to `int` and mixes signed and unsigned operands. A `$T` function computes in `T` and refuses mixed types. So `SDL_min(i, 2.5)` compiles in C and is an error in chibi, and `u8` arithmetic that C widens can overflow in chibi: a trap in checked builds, and a wrapped result in release-fast builds.
+- **A call isn't a constant expression.** A macro gives a constant for an array size or a switch arm. A chibi call gives one in a `const`, which runs it while compiling.
+
+M-C limited to the 79 macros that use each argument at most once removes the first difference. The second stays, and the 80 others stay stubs.
+
 ## 5. Where the cache lives
 
 A hit has to be found without running clang. The cache entry keeps a manifest: the header's name, the target, the defines, clang's version, and the 110 files clang read, each with its size, modification time and hash. A build re-checks those files, and hashes one again only when its size or time has changed, as Zig's cache and ccache's direct mode do. A new header placed earlier on the include path goes unnoticed until the next miss, which is the same limit Zig and ccache accept.
@@ -152,18 +174,20 @@ A hit has to be found without running clang. The cache entry keeps a manifest: t
 | Needs clang | on a miss | on a miss | no |
 | Stale when the headers change | never: the manifest catches it | never | until someone re-runs it |
 
+**Decided 2026-12-08: K-A, with the command below** (owner: "I think the cache is still useful for disparate libraries the user may want"). The curated libraries of 2026-11-27 ship translations made with it, as Odin's `vendor:` ships its bindings with the compiler.
+
 **Recommendation: K-A**, plus a command that writes a translation for committing. For example, `chibi c-header SDL3/SDL.h -o src/sdl.chibi` writes the same declarations as an ordinary chibi file, which the source then imports like any other. The roadmap's refactor needs this, because building chibi must not need clang once the compiler's own `extern fn` lists become imports. The committed file is plain chibi, with no special lookup.
 
 ## 6. How C's declarations appear in chibi
 
 | C | chibi | Why, and what else was considered |
 |---|---|---|
-| Names | unchanged: `SDL.SDL_Init`, `SDL.SDL_INIT_VIDEO` | Zig and cgo keep C's names, so C documentation and search still apply. Dropping the `SDL_` prefix, as Odin's generator can, can come later as an option |
+| Names | unchanged: `SDL.SDL_Init`, `SDL.SDL_INIT_VIDEO`; or with a prefix the import names dropped: `sdl.Init`, `sdl.INIT_VIDEO`, `sdl.Window` | Zig and cgo keep C's names, so C documentation and search still apply. Odin's `vendor:sdl3` drops the prefix and binds `Init` to `SDL_Init` with `@(link_prefix="SDL_")` on its foreign blocks. It also turns flags into bit sets (`InitFlags :: distinct bit_set[InitFlag; Uint32]`) and event types into an enum used as `.QUIT`, which is curation by hand, not translation ([sdl3_init.odin](https://raw.githubusercontent.com/odin-lang/Odin/master/vendor/sdl3/sdl3_init.odin), [sdl3_events.odin](https://raw.githubusercontent.com/odin-lang/Odin/master/vendor/sdl3/sdl3_events.odin)). Dropping a prefix needs an `extern fn` whose name differs from its symbol, which glibc's `__asm__` names need anyway. SDL's key codes start with `SDLK_`, so dropping `SDL_` leaves `sdl.SDLK_ESCAPE` |
 | `int`, `long`, `char`, `size_t` and other C integers | the target's sizes: `long` is `i64` on Linux and macOS and `i32` on Windows | The translation differs per target, which the cache key already includes |
-| `T *` | `?*T` | C can pass and return null. `*T` converts to `?*T` without a cast, so callers write `&x`. Results need `!!` or a nil check, which is correct for `SDL_CreateWindow`. Zig made a separate C pointer type, `[*c]T`, nullable and indexable. chibi would need a new pointer kind for that |
+| `T *` | `?*T`, or `*T` where the header says the pointer can't be null | C can pass and return null. `*T` converts to `?*T` without a cast, so a `?*T` parameter costs callers nothing, and `?` matters mostly for results and fields. Results need `!!` or a nil check, which is correct for `SDL_CreateWindow`. Headers say so in three ways, when they say it at all. clang's `_Nonnull` and `_Nullable` are common in Apple's SDKs and absent from SDL3. GCC's `nonnull` attribute appears 170 times in the four glibc headers. SDL3's comments mention NULL in 218 of 1,225 `\returns` lines, and 256 of its functions return a pointer. A notes file beside the header, as clang's API notes give Swift nullability per parameter and result without editing the header, can carry the rest for the curated libraries ([API notes](https://clang.llvm.org/docs/APINotes.html)). [adopt-or-settle.md](adopt-or-settle.md) 2.5 recommended `?[*]T` for pointers to numbers; out-parameters such as `SDL_GetWindowSize(window, &w, &h)` would then need a conversion, since `*i32` doesn't convert to `?[*]i32` (tested). Zig made a separate C pointer type, `[*c]T`, nullable and indexable. chibi would need a new pointer kind for that |
 | `const char *` | `?cstring` | String literals and `cstring` values pass as they are (tested). A `char *` buffer becomes `?[*]u8` |
 | `void *` | `?*void`, once the open question of what `*void` means is settled as Zig's `*anyopaque`: any pointer converts to it, and back only with `bitcast` | SDL3 writes `void *` 261 times. Until `*void` is settled, `?[*]u8`, which is what the hand-written bindings use, and every caller then needs a `bitcast` |
-| A struct with no body, as `SDL_Window` | an opaque type: it can be pointed to, but not declared, copied or sized | SDL3 has 41 such handles. The hand-written bindings use `*u8`, so a window passed where a renderer is expected compiles. This needs a language addition, like Zig's `opaque {}` |
+| A struct with no body, as `SDL_Window` | an empty struct, `struct SDL_Window {}`, as Odin's `Window :: struct {}` | SDL3 has 41 such handles. The hand-written bindings use `*u8`, so a window passed where a renderer is expected compiles. With empty structs it is an error today: "`*SDL_Window` and `?*SDL_Renderer` don't mix without a conversion" (tested). A value `x: SDL_Window` and `sizeof(SDL_Window)` also compile, with size 0. Forbidding them would be Zig's `opaque {}`, a language addition this step doesn't need |
 | A struct or union with a body | a chibi struct or union, which already has C's layout | Bitfields and flexible array members become stubs until a header needs them; SDL3 has neither |
 | `enum` | its C integer type, as `const SDL_EventType := u32`, with each constant an untyped integer constant | `e.type == SDL.SDL_EVENT_QUIT` must compile with `type` a `Uint32` field. `u32 == i32` doesn't (tested), and a chibi enum would need a conversion at every such comparison |
 | A function pointer | an `extern fn` type | chibi already calls through `extern fn` values (2026-12-03) |
@@ -181,4 +205,4 @@ A hit has to be found without running clang. The cache entry keeps a manifest: t
    - cel-shooter's `src/sdl.chibi` and `src/libc.chibi` become imports, and so does the C program that checks their offsets by hand.
    - The compiler's and the scripts' `extern fn` lists become committed translations.
 
-The opaque type and `*void` are language decisions that this step needs first.
+`*void` is the language decision this step needs first. [adopt-or-settle.md](adopt-or-settle.md) 2.5 left it open on 2026-11-11, to be settled when calls into C are built.
