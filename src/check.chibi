@@ -10169,7 +10169,7 @@ fn top_switch(c: *Checker) -> *Switch {
     }
     type := check_value_type(c, file, token, v)
     k := c.types.kinds[type]
-    if type != .none and !(k in .{TYPE_INT, TYPE_UINTPTR, TYPE_ENUM, TYPE_ERROR}) and type != .bool {
+    if type != .none and !(k in .{TYPE_INT, TYPE_UINTPTR, TYPE_ENUM, TYPE_ERROR, TYPE_TYPE}) and type != .bool {
         report(c, file, token, .switch_type, u32(type), 0)
         type = .none
     }
@@ -10449,6 +10449,10 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
     missing := false
     if c.types.kinds[type] == TYPE_ERROR {
         report_missing_error(c, file, s, cases, n)
+        return
+    }
+    if c.types.kinds[type] == TYPE_TYPE {
+        report(c, file, s.token, .open_switch, 0, u32(type))
         return
     }
     if c.types.kinds[type] == TYPE_ENUM {
@@ -13535,7 +13539,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
 fn subject_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
     type := check_value_type(c, file, token, v)
     k := c.types.kinds[type]
-    if type != .none and !(k in .{TYPE_INT, TYPE_UINTPTR, TYPE_ENUM}) and type != .bool or check_is_int128(type) {
+    if type != .none and !(k in .{TYPE_INT, TYPE_UINTPTR, TYPE_ENUM, TYPE_TYPE}) and type != .bool or check_is_int128(type) {
         report(c, file, token, .switch_type, u32(type), 0)
         return .none
     }
@@ -13629,7 +13633,11 @@ fn choose_branch(c: *Checker, decl: u32, node: u32, branch: *u32) -> u32 {
         return place_choice(c, decl, node)
     }
     branch: u32 = undefined
-    return choose_branch(c, decl, node, &branch)
+    end := choose_branch(c, decl, node, &branch)
+    if branch == FAILED_BRANCH {
+        c.body.reachable = false
+    }
+    return end
 }
 
 fn integer_constant(o: Operand) -> bool {
