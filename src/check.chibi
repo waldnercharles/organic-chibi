@@ -48,6 +48,7 @@ const TARGET_ARCH_HOST := if target_arch == .arm64 then NameId.arm64 else NameId
 const MEMBER_NONE := 0xFFFFFFFE
 const MEMBER_UNDEFINED := 0xFFFFFFFF
 const MEMBER_STRING := 0x40000000
+const MEMBER_DATA := 0x80000000
 
 struct Regs: u8 {
     count: u3,
@@ -4516,10 +4517,10 @@ fn member_value(o: Operand) -> u32 {
     return if o.type == .none then MEMBER_NONE else constant_ref(o)
 }
 
-fn member_default(c: *Checker, file: u32, token: u32, o: Operand) -> u32 {
+fn member_default(c: *Checker, o: Operand) -> u32 {
     if o.type != .none and is_aggregate(c, o.type) {
-        report(c, file, token, .unsupported, 0, 0)
-        return MEMBER_NONE
+        assert(is_constant(o) and o.ref <= REF_INDEX)
+        return MEMBER_DATA | o.ref
     }
     return member_value(o)
 }
@@ -4531,7 +4532,7 @@ fn default_value(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
     if v.type == .untyped_string and (points_to_bytes(c, type) or type == .string) {
         return MEMBER_STRING | value_of(v)
     }
-    return member_default(c, file, token, check_convert(c, file, token, v, type))
+    return member_default(c, check_convert(c, file, token, v, type))
 }
 
 fn inferred_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
@@ -4654,7 +4655,7 @@ fn has_defaults(c: *Checker, type_in: TypeId) -> bool {
 }
 
 fn sets_default(c: *Checker, m: Member) -> bool {
-    return if m.value < MEMBER_NONE then m.value & (REF_NONNIL | MEMBER_STRING) != 0 or exact_sign(&c.exacts, m.value) != 0 else m.value == MEMBER_NONE and has_defaults(c, m.type)
+    return if m.value < MEMBER_NONE then m.value & (MEMBER_DATA | REF_NONNIL | MEMBER_STRING) != 0 or exact_sign(&c.exacts, m.value) != 0 else m.value == MEMBER_NONE and has_defaults(c, m.type)
 }
 
 fn keeps_undefined(c: *Checker, type: TypeId) -> bool {
@@ -5601,6 +5602,9 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
 }
 
 @noinline fn default_arg(c: *Checker, type: TypeId, value: u32) -> Operand {
+    if value & MEMBER_DATA {
+        return constant_place(c, Operand.{ .type = type, .ref = value & REF_INDEX })
+    }
     if value & MEMBER_STRING {
         return string_pointer(c, 0, 0, Operand.{ .type = .untyped_string, .ref = value & REF_INDEX }, type)
     }
@@ -8120,7 +8124,9 @@ fn fill_defaults(c: *Checker, node: u32, base: u32, indirect: bool, type: TypeId
             continue
         }
         at := check_emit(c, .field, pointer_type(c, m.type), base_address(c, base, indirect), field_layout(c, decl, k))
-        if m.value < MEMBER_NONE and m.value & MEMBER_STRING != 0 {
+        if m.value < MEMBER_NONE and m.value & MEMBER_DATA != 0 {
+            emit(c, .copy, m.type, at, check_emit(c, .data, pointer_type(c, m.type), m.value & REF_INDEX, 0))
+        } else if m.value < MEMBER_NONE and m.value & MEMBER_STRING != 0 {
             check_store_at(c, m.type, at, default_arg(c, m.type, m.value))
         } else if m.value < MEMBER_NONE and check_is_flag_optional(c, m.type) {
             check_store_at(c, m.type, at, flagged_constant(c, Operand.{
@@ -9084,7 +9090,9 @@ fn put_defaults(c: *Checker, global: bool, at: u64, type: TypeId) -> void {
             continue
         }
         field := at + check_field_offset(c, field_layout(c, decl, k))
-        if m.value < MEMBER_NONE and m.value & MEMBER_STRING != 0 {
+        if m.value < MEMBER_NONE and m.value & MEMBER_DATA != 0 {
+            put_data(c, global, u32(field), m.type, Operand.{ .type = m.type, .ref = m.value & REF_INDEX })
+        } else if m.value < MEMBER_NONE and m.value & MEMBER_STRING != 0 {
             put_data(c, global, u32(field), m.type, Operand.{ .type = .untyped_string, .ref = m.value & REF_INDEX })
         } else if m.value < MEMBER_NONE {
             put_bits(c, (if global then c.ir.globals else c.ir.data) + field, m.type, Operand.{ .type = m.type, .ref = m.value })
@@ -16260,7 +16268,7 @@ fn print_value(out: *Writer, c: *Checker, type: TypeId, value: u32) {
         print_string(out, c, value & REF_INDEX)
     } else if value != MEMBER_NONE {
         write(out, " = ")
-        print_constant(out, c, type, value)
+        print_constant(out, c, type, value & (MEMBER_DATA - 1))
     }
 }
 

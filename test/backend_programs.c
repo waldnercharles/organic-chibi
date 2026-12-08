@@ -7210,6 +7210,39 @@ const char UNTYPED_ARMS[] =
     "    return int(n)\n"
     "}\n";
 
+const char ARRAY_DEFAULTS[] =
+    "struct AdCli { tint: [3]i32 = .[1, 2, 3], n: i32 = 2, names: [2]string = .[\"ab\", \"cde\"] }\n"
+    "struct AdOuter { c: AdCli, grid: [2][2]u8 = .[.[1, 2], .[3, 4]] }\n"
+    "const AD_K := AdCli.{ .n = 5 }\n"
+    "ad_g: AdOuter\n"
+    "fn ad_sum(t: [3]i32 = .[4, 5, 6]) -> i32 {\n"
+    "    return t[0] + t[1] + t[2]\n"
+    "}\n"
+    "fn ad0(a: int, b: int) -> int {\n"
+    "    c := AdCli.{ .n = i32(b) }\n"
+    "    return int(c.tint[a & 1] + c.tint[2]) * 100 + int(c.n) + c.names[a & 1].len * 1000\n"
+    "}\n"
+    "fn ad1(a: int, b: int) -> int {\n"
+    "    o := AdOuter.{}\n"
+    "    o.grid[a & 1][b & 1] += 10\n"
+    "    return int(o.grid[0][0]) + int(o.grid[0][1]) * 10 + int(o.grid[1][0]) * 100 + int(o.grid[1][1]) * 1000 + int(o.c.tint[1])\n"
+    "}\n"
+    "fn ad2(a: int, b: int) -> int {\n"
+    "    return int(AD_K.tint[(a & 1) + 1]) * 10 + int(AD_K.n) + int(AD_K.names[b & 1][0])\n"
+    "}\n"
+    "fn ad3(a: int, b: int) -> int {\n"
+    "    return int(ad_g.grid[a & 1][b & 1]) + ad_g.c.names[1].len * 100 + int(ad_g.c.tint[b & 1]) * 10\n"
+    "}\n"
+    "fn ad4(a: int, b: int) -> int {\n"
+    "    t: [3]i32 = .[i32(a), i32(b), 1]\n"
+    "    return int(ad_sum()) * 100 + int(ad_sum(t))\n"
+    "}\n"
+    "fn ad5(a: int, b: int) -> int {\n"
+    "    z: AdCli\n"
+    "    z.n += i32(b & 7)\n"
+    "    return int(z.tint[0] + z.tint[1] + z.tint[2]) * 100 + int(z.n) + int(z.names[0][1]) + (a & 1)\n"
+    "}\n";
+
 const char MEMBERSHIP[] =
     "enum MbKind { block, loop, if_, switch_, call, ret, add, sub, mul, div }\n"
     "enum MbSmall: i8 { neg = -3, zero = 0, pos = 4 }\n"
@@ -8234,6 +8267,7 @@ const char *const BACKEND_PROGRAMS[] = {
     BOOL_NUMBERS,
     MEMBERSHIP,
     UNTYPED_ARMS,
+    ARRAY_DEFAULTS,
     ODD_WIDTHS,
     PACKED_STRUCTS,
     OPEN_INDEX,

@@ -53,6 +53,7 @@ extern const char POINTER_DIFFERENCES[];
 extern const char BOOL_NUMBERS[];
 extern const char MEMBERSHIP[];
 extern const char UNTYPED_ARMS[];
+extern const char ARRAY_DEFAULTS[];
 extern const char ODD_WIDTHS[];
 extern const char PACKED_STRUCTS[];
 extern const char OPEN_INDEX[];

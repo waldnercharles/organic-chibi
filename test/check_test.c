@@ -326,6 +326,12 @@ static const Case DECLARATIONS[] = {
       "[]Node }\n" },
     { "struct W { a: u8 = 255, b := 7, c: int = undefined }\n",
       "struct W { a: u8 = 255, b: int = 7, c: int = undefined }\n" },
+    { "struct T { tint: [3]f32 = .[1.5, 2.0, 3.0], grid: [2][2]u8 = .[.[1, 2], .[3, 4]] }\n"
+      "fn f(t: [2]u8 = .[5, 6]) -> u8 {\n"
+      "    return t[0]\n"
+      "}\n",
+      "struct T { tint: [3]f32 = .[1.5, 2, 3], grid: [2][2]u8 = .[.[1, 2], .[3, 4]] }\n"
+      "fn f(t: [2]u8 = .[5, 6]) -> u8\n" },
     { "struct A { b: B }\nstruct B { c: [2]C, d: ?C, e: *C }\nstruct C { "
       "x: i64 }\n",
       "struct A { b: B }\nstruct B { c: [2]C, d: ?C, e: *C }\nstruct C { "
@@ -1453,7 +1459,6 @@ static const Case ERRORS[] = {
         "    v.x += 1.5\n"
         "    return 0\n"
         "}\n",
-        "a:7:25: the checker doesn't support this yet\n"
         "a:23:11: the type of this literal isn't known here; write it, as in "
         "`Point.{ 1, 2 }`\n"
         "a:24:10: wrong number of fields: expected 2, found 1\n"
@@ -1485,7 +1490,7 @@ static const Case ERRORS[] = {
         "struct Paint { c: Color, w: f32 }\n"
         "struct Ok { c: Color = 2, n: *Node = undefined }\n"
         "struct Big { s: []u8, n: int }\n"
-        "struct Line { a: Point, b: Point }\n"
+        "struct Line { a: Point, b: Point = .{ 1, 2 } }\n"
         "fn byval(p: Point) -> int\n"
         "fn mk() -> Point\n"
         "fn take(n: int) -> int\n"
@@ -1686,8 +1691,6 @@ static const Case ERRORS[] = {
         "a:3:12: constants can't take more than 256 MB in all\n"
         "a:7:16: 300 does not fit in `u8`\n"
         "a:8:25: 1.5 does not fit in `int`\n"
-        "a:14:15: the checker doesn't support this yet\n"
-        "a:20:6: the checker doesn't support this yet\n"
         "const A: [2]int = .[1, 1]\n"
         "const B = ?\n"
         "const C = ?\n"
@@ -1700,9 +1703,9 @@ static const Case ERRORS[] = {
         "const T: [2]u8 = .[1, 2]\n"
         "struct Big { a: [536870912]u8 }\n"
         "struct Point { x: int, y: int }\n"
-        "struct Line { p: Point }\n"
+        "struct Line { p: Point = .{ 1, 2 } }\n"
         "fn f() -> int\n"
-        "fn g(p: Point) -> int\n",
+        "fn g(p: Point = .{ 1, 2 }) -> int\n",
     },
     {
         "const T := u8.[1, 2, 3]\n"
