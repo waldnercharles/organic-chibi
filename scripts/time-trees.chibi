@@ -150,8 +150,8 @@ fn read_file(path: string) -> string {
     return buf[0..end]
 }
 
-fn write_file(path: string, text: string) {
-    fd := creat(c_text(path), 0o644)
+fn write_file(path: string, text: string, mode: u32 = 0o644) {
+    fd := creat(c_text(path), mode)
     if fd < 0 or write(fd, text.ptr, u64(text.len)) != text.len or close(fd) != 0 {
         fail(cat("time-trees: can't write ", path, "\n"))
     }
@@ -302,6 +302,11 @@ fn build_bench(tree: string, side: string) {
     _ = unlink(c_text(bench_c))
 }
 
+fn fresh_copy(path: string, bytes: string) {
+    _ = unlink(c_text(path))
+    write_file(path, bytes, 0o755)
+}
+
 fn pin(list: *Args) {
     if target_os == .linux {
         add(list, "taskset")
@@ -311,6 +316,9 @@ fn pin(list: *Args) {
 }
 
 fn run_pair(i: int) {
+    fresh_copy(cat(work, "/run-a"), bench_a)
+    fresh_copy(cat(work, "/run-b"), bench_b)
+
     to_a: [2]i32
     to_b: [2]i32
     if pipe(to_a[0..].ptr) != 0 or pipe(to_b[0..].ptr) != 0 {
@@ -321,8 +329,8 @@ fn run_pair(i: int) {
     b_argv := new_args()
     pin(&a_argv)
     pin(&b_argv)
-    add(&a_argv, cat(work, "/bench-a"))
-    add(&b_argv, cat(work, "/bench-b"))
+    add(&a_argv, cat(work, "/run-a"))
+    add(&b_argv, cat(work, "/run-b"))
     for k in 0..corpus.count {
         a_argv.items[a_argv.count + k] = corpus.items[k]
         b_argv.items[b_argv.count + k] = corpus.items[k]
@@ -494,6 +502,8 @@ devnull := open("/dev/null", 1)
 
 build_bench(before, "a")
 build_bench(after, "b")
+bench_a := read_file(cat(work, "/bench-a"))
+bench_b := read_file(cat(work, "/bench-b"))
 
 {
     old := new_args()
