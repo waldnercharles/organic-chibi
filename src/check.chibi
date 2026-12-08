@@ -21,7 +21,8 @@ struct DeclFlags: u32 {
     keeps_undefined: bool,
     entry: bool,
     built: bool,
-    unused: u15,
+    optional: bool,
+    unused: u14,
 }
 
 const UNDEFINED_SKIP := 64
@@ -786,10 +787,25 @@ fn is_never_nil(c: *Checker, type: TypeId) -> bool {
     return k in .{TYPE_POINTER, TYPE_MANY} or is_c_fn(c, type)
 }
 
+@noinline fn memory_optional(c: *Checker, elem: TypeId) -> TypeId {
+    first := c.nmembers
+    reserve_members(c, 2)
+    c.members[first] = Member.{ .type = elem, .value = MEMBER_NONE }
+    c.members[first + 1] = Member.{ .type = .bool, .value = MEMBER_NONE }
+    c.nmembers += 2
+
+    decl := contained_decl(c, elem)
+    file := if decl != 0 then c.decls.files[decl] else 0
+    node := if decl != 0 then c.decls.roots[decl] else 0
+    type := add_tuple(c, file, node, first, 2)
+    c.decls.flags[c.types.arg0[type]] = DeclFlags.{ .optional = true }
+    return type
+}
+
 fn optional_type(c: *Checker, elem: TypeId) -> TypeId {
     id := c.types.optionals[elem]
     if id == .none {
-        id = add_type(c, TYPE_OPTIONAL, u32(elem), u64(is_never_nil(c, elem)))
+        id = if c.types.kinds[elem] in .{TYPE_STRUCT, TYPE_ARRAY} then memory_optional(c, elem) else add_type(c, TYPE_OPTIONAL, u32(elem), u64(is_never_nil(c, elem)))
         c.types.optionals[elem] = id
     }
     return id
@@ -1135,6 +1151,14 @@ fn is_packed(c: *Checker, type: TypeId) -> bool {
 
 fn is_tuple(c: *Checker, type: TypeId) -> bool {
     return is_struct(c, type) and c.decls.flags[c.types.arg0[type]].tuple
+}
+
+fn is_memory_optional(c: *Checker, type: TypeId) -> bool {
+    return is_struct(c, type) and c.decls.flags[c.types.arg0[type]].optional
+}
+
+fn optional_elem(c: *Checker, type: TypeId) -> TypeId {
+    return c.members[c.decls.members[c.types.arg0[type]]].type
 }
 
 fn check_is_vector(c: *Checker, type: TypeId) -> bool {
@@ -1886,10 +1910,20 @@ fn undo_facts(c: *Checker, mark: u32) {
     return Operand.{ .type = type, .ref = REF_VALUE | REF_NONNIL | at }
 }
 
+fn optional_value(c: *Checker, o: Operand) -> Operand {
+    type := place_type(c, o)
+    decl := c.types.arg0[type]
+    at := check_emit(c, .field, pointer_type(c, optional_elem(c, type)), place_address(c, o), field_layout(c, decl, c.decls.members[decl]))
+    return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | at }
+}
+
 @noinline fn read_compound(c: *Checker, slot: u32, token: u32, next: NodeKind) -> Operand {
     o := Operand.{ .type = OPERAND_LOCAL, .ref = slot }
     file := c.body.file
     type := slot_at(c, slot).type
+    if is_narrowed(c, slot) and is_memory_optional(c, type) {
+        return optional_value(c, o)
+    }
     if next == .field or binding_kind(c, slot) != .none {
         return o
     }
@@ -2752,6 +2786,9 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
 @noinline fn convert_optional(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     t := &c.types
     from := o.type
+    if is_memory_optional(c, to) {
+        return wrap_memory(c, file, token, o, to)
+    }
     if t.kinds[from] == TYPE_OPTIONAL and o.ref & REF_NONNIL {
         return check_convert(c, file, token, narrowed_value(c, o), to)
     }
@@ -2828,6 +2865,48 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
     return Operand.{ .type = to, .ref = o.ref }
 }
 
+@noinline fn wrap_memory(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
+    elem := optional_elem(c, to)
+    v := if o.type == .nil then o else check_convert(c, file, token, o, elem)
+    if v.type == .none {
+        return poison
+    }
+    decl := c.types.arg0[to]
+    need(c, decl, file, token)
+    first := c.decls.members[decl]
+    if !in_body(c) {
+        at := reserve_data(c, file, token, to)
+        if at == NO_SLOT {
+            return poison
+        }
+        if v.type != .nil {
+            put_data(c, false, at, elem, v)
+            c.ir.data[u64(at) + check_field_offset(c, field_layout(c, decl, first + 1))] = 1
+        }
+        return Operand.{ .type = to, .ref = at }
+    }
+
+    place := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, to) }
+    if v.type == .nil {
+        emit(c, .zero, to, place_address(c, place), 0)
+        return place
+    }
+    value := check_emit(c, .field, pointer_type(c, elem), place_address(c, place), field_layout(c, decl, first))
+    copy_place(c, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value }, constant_place(c, v))
+    flag := check_emit(c, .field, pointer_type(c, .bool), place_address(c, place), field_layout(c, decl, first + 1))
+    emit(c, .store_at, .bool, flag, ir_const(c, .bool, 1))
+    return place
+}
+
+@cold fn place_mismatch(c: *Checker, file: u32, token: u32, o: Operand, from: TypeId, to: TypeId) -> Operand {
+    if is_memory_optional(c, to) and optional_elem(c, to) == from {
+        return wrap_memory(c, file, token, o, to)
+    }
+    maybe := is_memory_optional(c, from) and optional_elem(c, from) == to
+    report(c, file, token, if maybe then DiagnosticKind.maybe_nil else DiagnosticKind.mismatch, u32(from), u32(to))
+    return poison
+}
+
 @noinline fn reshape(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     t := &c.types
     from := o.type
@@ -2863,6 +2942,9 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
     if vector != .none {
         return check_materialize(c, to, if from == vector then o else splat(c, file, token, o, vector))
     }
+    if is_memory_optional(c, to) {
+        return wrap_memory(c, file, token, o, to)
+    }
     report(c, file, token, .mismatch, u32(from), u32(to))
     return poison
 }
@@ -2889,8 +2971,7 @@ fn check_convert(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> 
             if check_is_vector(c, to) and lane_vector(c, from) == to {
                 return load_lanes(c, NO_SLOT, o, to)
             }
-            report(c, file, token, .mismatch, u32(from), u32(to))
-            return poison
+            return place_mismatch(c, file, token, o, from, to)
         }
         report(c, file, token, .not_value, 0, 0)
         return poison
@@ -3473,6 +3554,17 @@ fn check_element_of(c: *Checker, type_in: TypeId, depth_in: u32) -> TypeId {
     return place_type(c, c.stack[target])
 }
 
+@noinline fn other_expected(c: *Checker, kind: NodeKind, m: u32, top: u32, depth: u32) -> TypeId {
+    if kind == .destructure_values {
+        return check_element_of(c, target_expected(c, m, top), depth)
+    }
+    if kind == .or_else_left and m > 0 and is_place(c.stack[m - 1]) {
+        type := place_type(c, c.stack[m - 1])
+        return if depth != 0 then check_element_of(c, type, depth) else type
+    }
+    return .none
+}
+
 @inline fn expected_at(c: *Checker, top_in: u32) -> TypeId {
     top := top_in
     depth: u32 = 0
@@ -3506,7 +3598,7 @@ fn check_element_of(c: *Checker, type_in: TypeId, depth_in: u32) -> TypeId {
                 return if depth != 0 then check_element_of(c, type, depth) else type
             }
             if m == 0 or kind != .value and kind != .call_args and !literal {
-                return if kind == .destructure_values then check_element_of(c, target_expected(c, m, top), depth) else .none
+                return other_expected(c, kind, m, top, depth)
             }
 
             below := c.stack[m - 1]
@@ -3971,6 +4063,13 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
 }
 
 @noinline fn binary_places(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    if kind in .{.eq, .ne} and (a.type == .nil or b.type == .nil) {
+        p := if a.type == .nil then b else a
+        if is_place(p) and is_memory_optional(c, place_type(c, p)) {
+            present := optional_present(c, p)
+            return if kind == .ne then present else emit_value(c, .not, .bool, value_of(present), 0)
+        }
+    }
     ops: [2]Operand = .[
         a,
         b,
@@ -4297,6 +4396,9 @@ fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operan
 
 @noinline fn unary_place(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand) -> Operand {
     type := place_type(c, a)
+    if kind == .not and is_memory_optional(c, type) {
+        return emit_value(c, .not, .bool, value_of(optional_present(c, a)), 0)
+    }
     vector := lane_vector(c, type)
     if vector == .none {
         report(c, file, token, place_operator_diag(c, kind, type), u32(type), 0)
@@ -4318,7 +4420,18 @@ fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operan
     return check_unary(c, file, token, kind, a)
 }
 
+fn optional_present(c: *Checker, o: Operand) -> Operand {
+    type := place_type(c, o)
+    decl := c.types.arg0[type]
+    c.body.narrows = true
+    flag := check_emit(c, .field, pointer_type(c, .bool), place_address(c, o), field_layout(c, decl, c.decls.members[decl] + 1))
+    return emit_value(c, .load_at, .bool, flag, 0)
+}
+
 @noinline fn as_condition(c: *Checker, file: u32, node: u32, token: u32, o: Operand) -> Operand {
+    if is_place(o) {
+        return if is_memory_optional(c, place_type(c, o)) then optional_present(c, o) else o
+    }
     if c.files[file].nodes.kinds[node - 1] == .bit_and and is_int(c, o.type) {
         return check_binary(c, file, token, .ne, o, Operand.{ .type = .untyped_int, .ref = EXACT_ZERO })
     }
@@ -4329,7 +4442,7 @@ fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operan
 }
 
 fn condition_of(c: *Checker, file: u32, node: u32, token: u32, o: Operand) -> Operand {
-    return if o.type == .bool or !is_value_type(o.type) then o else as_condition(c, file, node, token, o)
+    return if o.type == .bool or !is_value_type(o.type) and !is_place(o) then o else as_condition(c, file, node, token, o)
 }
 
 @inline fn check_unary(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand) -> Operand {
@@ -4479,6 +4592,13 @@ fn claim_contained(c: *Checker, type: TypeId, file: u32, token: u32) {
     decl := contained_decl(c, type)
     if decl != 0 {
         need(c, decl, file, token)
+    }
+}
+
+@noinline fn claim_memory_optional(c: *Checker, type: TypeId, file: u32, token: u32) {
+    inner := contained_decl(c, optional_elem(c, type))
+    if inner == 0 or c.decls.busy[inner] == 0 {
+        need(c, c.types.arg0[type], file, token)
     }
 }
 
@@ -6400,6 +6520,19 @@ fn push_test(c: *Checker, word: u32) {
     c.ntests += 1
 }
 
+@noinline fn memory_test(c: *Checker, flag: u32) -> u32 {
+    code := c.body.code
+    f := c.body.first + flag
+    if flag & IR_CONST or code.kinds[f] != .field or code.as[f] & IR_CONST {
+        return NO_TEST
+    }
+    a := c.body.first + code.as[f]
+    if code.kinds[a] != .addr or !is_memory_optional(c, slot_at(c, code.as[a]).type) {
+        return NO_TEST
+    }
+    return code.as[a] << 1 | 1
+}
+
 fn leaf_test(c: *Checker, at: u32) -> u32 {
     code := c.body.code
     i := c.body.first + at
@@ -6408,6 +6541,9 @@ fn leaf_test(c: *Checker, at: u32) -> u32 {
         slot := code.as[i]
         present := slot > 0 and check_is_flag_optional(c, slot_at(c, slot - 1).type)
         return if present then (slot - 1) << 1 | 1 else NO_TEST
+    }
+    if kind == .load_at and code.types[i] == .bool {
+        return memory_test(c, code.as[i])
     }
     if kind != .eq and kind != .ne or c.types.kinds[code.types[i]] != TYPE_OPTIONAL {
         return NO_TEST
@@ -6691,9 +6827,31 @@ fn in_range(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) -> O
     return value_half(c, o)
 }
 
+@noinline fn unwrap_memory(c: *Checker, o: Operand) -> Operand {
+    p := o
+    slot: u32 = NO_SLOT
+    if o.type == OPERAND_ADDRESS {
+        pointer := pointer_type(c, place_type(c, o))
+        slot = temp_slot(c, pointer)
+        check_store_local(c, slot, Operand.{ .type = pointer, .ref = o.ref })
+        p = Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, slot)) }
+    }
+    emit(c, .drop, .none, check_emit(c, .check_nil, .bool, value_of(optional_present(c, p)), 0), 0)
+    if slot != NO_SLOT {
+        p = Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, slot)) }
+    }
+    return optional_value(c, p)
+}
+
 @noinline fn unwrap(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
     if o.type == .none {
         return poison
+    }
+    if is_place(o) and is_memory_optional(c, place_type(c, o)) {
+        return unwrap_memory(c, o)
+    }
+    if o.type == OPERAND_ADDRESS and memory_test(c, value_of(o)) != NO_TEST {
+        return o
     }
     if o.type == .nil {
         report(c, file, token, .nil_type, 0, 0)
@@ -6739,12 +6897,35 @@ fn in_range(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) -> O
     return SHORT_FOLD
 }
 
+@noinline fn or_else_memory(c: *Checker, node: u32, a: Operand) -> u32 {
+    elem := optional_elem(c, place_type(c, a))
+    p := a
+    slot: u32 = NO_SLOT
+    if a.type == OPERAND_ADDRESS {
+        pointer := pointer_type(c, place_type(c, a))
+        slot = add_slot(c, .none, pointer, node)
+        check_store_local(c, slot, Operand.{ .type = pointer, .ref = a.ref })
+        p = Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, slot)) }
+    }
+    held := Operand.{ .type = OPERAND_LOCAL, .ref = add_slot(c, .none, elem, node) }
+    mode := check_emit(c, .if, .none, value_of(optional_present(c, p)), 0)
+    if slot != NO_SLOT {
+        p = Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, slot)) }
+    }
+    copy_place(c, held, optional_value(c, p))
+    emit(c, .else, .none, 0, 0)
+    c.stack[c.sp - 1] = held
+    return mode
+}
+
 @noinline fn or_else_left(c: *Checker, file: u32, node: u32, token: u32) {
     a := c.stack[c.sp - 1]
     a_token := c.stack_tokens[c.sp - 1]
     mode: u32 = SHORT_SKIP
     if a.type == .nil {
         report(c, file, a_token, .nil_type, 0, 0)
+    } else if is_place(a) and is_memory_optional(c, place_type(c, a)) {
+        mode = or_else_memory(c, node, a)
     } else if a.type != .none and !is_value_type(a.type) {
         report(c, file, a_token, .not_value, 0, 0)
     } else if is_flagged(c, a) {
@@ -6773,6 +6954,14 @@ fn in_range(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) -> O
     a := pop(c)
     if mode == SHORT_SKIP {
         return poison
+    }
+    if is_place(a) {
+        v := check_convert(c, file, b_token, b, place_type(c, a))
+        if v.type != .none {
+            copy_place(c, a, constant_place(c, v))
+        }
+        emit(c, .end, .none, 0, 0)
+        return if v.type == .none then poison else a
     }
 
     known := mode in .{SHORT_PASS, SHORT_FOLD}
@@ -7198,6 +7387,9 @@ fn assign_to(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
             emit(c, .store_at, to, place_address(c, target), operand_ir(c, from))
         } else {
             copy_place(c, target, from)
+        }
+        if target.type == OPERAND_LOCAL {
+            drop_narrow(c, target.ref)
         }
         return
     }
@@ -7826,7 +8018,9 @@ fn struct_field(c: *Checker, file: u32, token: u32, o: Operand, place: bool, cha
         if o.type == OPERAND_ADDRESS {
             emit(c, .drop, .none, value_of(o), 0)
         }
-        if member == NO_SLOT {
+        if member == NO_SLOT and is_memory_optional(c, type) {
+            report(c, file, token, .maybe_nil, u32(type), 0)
+        } else if member == NO_SLOT {
             report(c, file, token, .no_member, u32(name), u32(type))
         } else {
             report(c, file, token, .unsupported, 0, 0)
@@ -8020,6 +8214,9 @@ fn array_literal_type(c: *Checker, file: u32, m: u32, base: u32, typed: bool) ->
     }
 
     type := expected_type(c, c.sp - m)
+    if type != .none and is_memory_optional(c, type) {
+        type = optional_elem(c, type)
+    }
     if type != .none and is_slice(c, type) {
         type = intern_type(c, TYPE_ARRAY, c.types.arg0[type], u64(n))
     }
@@ -8388,6 +8585,9 @@ fn literal_struct(c: *Checker, file: u32, token: u32, m: u32, typed: bool) -> Ty
         type = type_operand(c, file, token, c.stack[m - 1])
     } else {
         type = expected_type(c, c.sp - m)
+        if type != .none and is_memory_optional(c, type) {
+            type = optional_elem(c, type)
+        }
         if type == .none {
             list := c.files[file].tokens.kinds[token] == .comma
             report(c, file, token, if list then DiagnosticKind.unsupported else DiagnosticKind.struct_literal_type, 0, 0)
@@ -12632,7 +12832,11 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     .optional_type => {
                         {
                             t := type_operand(c, file, child_token(tokens, begin, i), pop(c))
-                            check_push_type(c, token, if t != .none then optional_type(c, t) else .none)
+                            o := if t != .none then optional_type(c, t) else TypeId.none
+                            if o != .none and is_memory_optional(c, o) {
+                                claim_memory_optional(c, o, file, token)
+                            }
+                            check_push_type(c, token, o)
                             break sw258
                         }
                     }
@@ -14275,7 +14479,7 @@ fn check_decl(c: *Checker, decl: u32) {
         run_generator(c, decl)
         return
     }
-    if d.flags[decl].tuple {
+    if d.flags[decl].tuple or d.flags[decl].optional {
         finish_tuple(c, decl)
         return
     }
@@ -15837,6 +16041,11 @@ fn print_type(out: *Writer, c: *Checker, type: TypeId) -> void {
         TYPE_STRUCT, TYPE_ENUM, TYPE_UNION, TYPE_PACKED => {
             {
                 decl := t.arg0[type]
+                if c.decls.flags[decl].optional {
+                    write_byte(out, '?')
+                    print_type(out, c, optional_elem(c, type))
+                    return
+                }
                 if !c.decls.flags[decl].tuple {
                     print_name(out, c, c.decls.names[decl])
                     return
@@ -16374,7 +16583,7 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
 
 fn write_declarations(out: *Writer, c: *Checker) {
     for decl in 1..c.decls.count {
-        if !c.decls.flags[decl].tuple and c.decls.kinds[decl] in DECL_CONST..DECL_CHOICE and compiled(c, decl) {
+        if !c.decls.flags[decl].tuple and !c.decls.flags[decl].optional and c.decls.kinds[decl] in DECL_CONST..DECL_CHOICE and compiled(c, decl) {
             print_decl(out, c, decl)
         }
     }
@@ -16580,7 +16789,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                     write_byte(out, ' ')
                     print_operand(out, c, fn_, a)
                     write(out, ", .")
-                    if c.decls.flags[decl].tuple {
+                    if c.decls.flags[decl].tuple or c.decls.flags[decl].optional {
                         write_u64(out, u64(member - c.decls.members[decl]))
                     } else {
                         print_name(out, c, c.members[member].name)

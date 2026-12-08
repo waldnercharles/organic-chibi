@@ -550,7 +550,7 @@ fn member_names(c: *Checker, decl: u32) -> u64 {
 fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
     first := c.decls.members[decl]
     n := c.decls.member_counts[decl]
-    tuple := c.decls.flags[decl].tuple
+    tuple := c.decls.flags[decl].tuple or c.decls.flags[decl].optional
 
     if tuple {
         bytes_u8(b, ABBREV_ANONYMOUS_STRUCT)

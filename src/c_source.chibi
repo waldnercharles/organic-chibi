@@ -371,10 +371,10 @@ fn put_hex_float(out: *Writer, d: f64, suffix: string) {
 
 fn put_name(s: *Source, decl: u32) {
     flags := s.c.decls.flags[decl]
-    if flags.tuple or flags.built {
+    if flags.tuple or flags.built or flags.optional {
         write(s.out, "chibi_")
         write(s.out, s.prefix)
-        write_cstring(s.out, if flags.tuple then "tuple_" else "type_")
+        write_cstring(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else "type_")
         write_u64(s.out, decl)
         return
     }
@@ -2235,7 +2235,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
 
     write(out, "#include <stddef.h>\n")
     for decl in 1..d.count {
-        if reached[decl] == 0 or d.flags[decl].tuple {
+        if reached[decl] == 0 or d.flags[decl].tuple or d.flags[decl].optional {
             continue
         }
         n := names_get(c.names, d.names[decl])

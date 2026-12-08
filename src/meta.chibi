@@ -110,7 +110,7 @@ fn tag_value(c: *Checker, tag_decl: u32, name: NameId) -> u64 {
 
 @noinline fn meta_fields(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     k := c.types.kinds[t]
-    if !(k in .{TYPE_STRUCT, TYPE_PACKED, TYPE_UNION, TYPE_ENUM}) {
+    if !(k in .{TYPE_STRUCT, TYPE_PACKED, TYPE_UNION, TYPE_ENUM}) or is_memory_optional(c, t) {
         report(c, file, token, .meta_no_fields, 0, u32(t))
         return poison
     }
@@ -167,7 +167,7 @@ fn tag_value(c: *Checker, tag_decl: u32, name: NameId) -> u64 {
 }
 
 fn meta_kind(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
-    k := META_KIND_OF[c.types.kinds[t]]
+    k := META_KIND_OF[if is_memory_optional(c, t) then TYPE_OPTIONAL else c.types.kinds[t]]
     if k == 0xFF {
         report(c, file, token, .not_type, 0, 0)
         return poison
@@ -580,6 +580,9 @@ fn add_built(c: *Checker, slot: BuiltSlot) {
 }
 
 fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
+    if is_memory_optional(c, t) {
+        return Operand.{ .type = .type, .ref = u32(optional_elem(c, t)) }
+    }
     if !(c.types.kinds[t] in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL, TYPE_SLICE, TYPE_ARRAY, TYPE_VECTOR}) {
         report(c, file, token, .meta_no_elem, 0, u32(t))
         return poison

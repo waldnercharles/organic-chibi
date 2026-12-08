@@ -682,6 +682,27 @@ static const Case DECLARATIONS[] = {
 
 static const Case ERRORS[] = {
     {
+        "struct Im { w: i32 }\n"
+        "struct Node { next: ?Node }\n"
+        "fn f(x: ?Im) -> i32 {\n"
+        "    y: Im = x\n"
+        "    return x.w\n"
+        "}\n"
+        "fn g(x: ?Im) -> ?Im {\n"
+        "    if x != nil {\n"
+        "        return x!!\n"
+        "    }\n"
+        "    return x ?? .{ .w = 1 }\n"
+        "}\n",
+        "a:2:8: `Node` depends on itself\n"
+        "a:4:13: `?Im` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
+        "a:5:14: `?Im` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
+        "struct Im { w: i32 }\n"
+        "struct Node { next: ?Node }\n"
+        "fn f(x: ?Im) -> i32\n"
+        "fn g(x: ?Im) -> ?Im\n",
+    },
+    {
         "fn f(x: i32, k: int) -> i32 {\n"
         "    return x + (if k == 0 then -1 else 1)\n"
         "}\n"
@@ -2428,7 +2449,6 @@ static const Case ERRORS[] = {
         "a:39:17: `?int` may be nil, so it needs `!!`, `?\?` or a check against `nil` first\n"
         "a:41:12: `?int` may be nil, so it needs `!!`, `?\?` or a check against `nil` first\n"
         "a:44:12: `?bool` may be nil, so it needs `!!`, `?\?` or a check against `nil` first\n"
-        "a:45:8: the checker doesn't support this yet\n"
         "a:46:8: the checker doesn't support this yet\n"
         "a:47:9: the checker doesn't support this yet\n"
         "a:48:12: `?int` may be nil, so it needs `!!`, `?\?` or a check against `nil` first\n"
