@@ -154,6 +154,15 @@ typedef struct
 
 typedef struct
 {
+    u64 hash;
+    u32 file;
+    u32 token;
+    u32 type;
+    u32 extra;
+} BuiltSlot;
+
+typedef struct
+{
     u32 type;
     u32 ref;
 } Operand;
@@ -414,7 +423,7 @@ typedef struct
 {
     u32 *names;
     u8 *kinds;
-    u16 *flags;
+    u32 *flags;
     u8 *phases;
     u8 *busy;
     u32 *files;
@@ -614,6 +623,9 @@ typedef struct
     u32 files_cap;
     u32 callbacks[16];
     u32 meta_types[2];
+    BuiltSlot *built;
+    u32 nbuilt;
+    u32 built_mask;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

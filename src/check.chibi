@@ -3,7 +3,7 @@ import "std/mem"
 import "std/simd"
 import "std/meta"
 
-struct DeclFlags: u16 {
+struct DeclFlags: u32 {
     public: bool,
     exported: bool,
     cycle: bool,
@@ -20,6 +20,8 @@ struct DeclFlags: u16 {
     open: bool,
     keeps_undefined: bool,
     entry: bool,
+    built: bool,
+    unused: u15,
 }
 
 const UNDEFINED_SKIP := 64
@@ -158,6 +160,14 @@ struct Member {
     type: TypeId,
     node: u32,
     value: u32,
+}
+
+struct BuiltSlot {
+    hash: u64,
+    file: u32,
+    token: u32,
+    type: TypeId,
+    extra: TypeId,
 }
 
 struct Operand {
@@ -615,6 +625,9 @@ struct Checker {
     files_cap: u32,
     callbacks: [EVAL_CALLBACKS]u32,
     meta_types: [2]TypeId,
+    built: ?[*]BuiltSlot = nil,
+    nbuilt: u32,
+    built_mask: u32,
 }
 
 struct LineStarts {
@@ -6264,8 +6277,8 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
         .parse => {
             return call_parse(c, file, token, first_arg, nargs)
         }
-        .fields, .kind, .type_name, .elem, .ident => {
-            return call_meta(c, file, token, name, first_arg, nargs)
+        .fields, .kind, .type_name, .elem, .ident, .pointer, .many, .slice, .optional, .array, .make_struct, .make_union, .make_enum => {
+            return call_meta(c, file, node, token, name, first_arg, nargs)
         }
         _ => {}
     }
@@ -9684,7 +9697,7 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
                 }
                 .meta => {
                     if NameId(a) != .ident {
-                        b = copy_list(c, d, shift, b, 2, 0, 1)
+                        b = copy_list(c, d, shift, b, meta_words(NameId(a)), 0, meta_operands(NameId(a)))
                     }
                 }
             }
@@ -12094,6 +12107,23 @@ fn write_hole_part(c: *Checker, o: Operand, out: ?[*]u8) -> u64 {
     return u64(n)
 }
 
+fn kept_name(c: *Checker, text: [*]u8, len: u32) -> NameId {
+    arena := c.names.arena
+    mark := arena_mark(arena)
+    kept := bitcast([*]u8, arena_alloc(arena, u64(len), 1))
+    if len != 0 {
+        kept[0:len] = text[0:len]
+    }
+    count := c.names.count
+    name := names_intern(c.names, kept, len)
+    if c.names.count == count {
+        arena_restore(arena, mark)
+    } else {
+        grow_name_tables(c)
+    }
+    return name
+}
+
 fn is_name_text(text: [*]u8, len: u64) -> bool {
     if len == 0 {
         return false
@@ -13290,6 +13320,9 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
     }
     for i in first + 1..root {
         if kinds[i] in .{.quote_start, .index} {
+            return true
+        }
+        if kinds[i] == .call_args and kinds[i - 1] == .field and NameId(f.tokens.ids[f.nodes.tokens[i - 1]]) in .{.make_struct, .make_union, .make_enum} {
             return true
         }
         if kinds[i] == .call_args and kinds[i - 1] == .name {
@@ -14775,7 +14808,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
 
             kind := decl_kinds[kinds[root]]
             if kind == DECL_VAR and entry and !external {
-                if bitcast(u16, flags) != 0 {
+                if bitcast(u32, flags) != 0 {
                     report(c, f, tokens[root], .unsupported, 0, 0)
                     break next47
                 }
@@ -16570,9 +16603,10 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
             .meta => {
                 write_byte(out, ' ')
                 print_name(out, c, NameId(a))
-                if NameId(a) != .ident {
+                x := code.extra + fn_.first_extra + b
+                for k in 0..meta_operands(NameId(a)) {
                     write_byte(out, ' ')
-                    print_operand(out, c, fn_, (code.extra + fn_.first_extra + b)[0])
+                    print_operand(out, c, fn_, x[k])
                 }
             }
             .switch => {
@@ -16705,6 +16739,7 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, t.indexes))
     free(bitcast(?[*]u8, t.map))
     free(bitcast(?[*]u8, c.tuple_map))
+    free(bitcast(?[*]u8, c.built))
     free(bitcast(?[*]u8, c.set_map))
     free(bitcast(?[*]u8, c.set_vars))
     free(bitcast(?[*]u8, c.set_inputs))

@@ -3,6 +3,8 @@ import "std/mem"
 const META_KIND_NAMES := string.["void", "bool", "int", "float", "uintptr", "error", "type", "pointer", "optional", "error_union", "slice", "array", "struct", "vector", "fn", "enum", "union", "many", "packed", "code"]
 const META_KIND_OF := u8.[0xFF, 0, 1, 2, 3, 4, 5, 6, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 0xFF, 18, 19]
 
+const NAME_BY_CALL := 0xFFFFFFFF
+
 fn meta_name(c: *Checker, text: string) -> NameId {
     count := c.names.count
     name := names_intern(c.names, text.ptr, u32(text.len))
@@ -186,6 +188,397 @@ fn meta_kind(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     return s
 }
 
+fn meta_operands(name: NameId) -> u32 {
+    return if name in .{.make_struct, .make_union, .make_enum} then 3 else if name == .array then 2 else u32(name != .ident)
+}
+
+fn meta_words(name: NameId) -> u32 {
+    return meta_operands(name) + u32(name != .ident) + u32(name in .{.make_struct, .make_union, .make_enum})
+}
+
+fn wrapped_type(c: *Checker, name: NameId, t: TypeId) -> TypeId {
+    if name == .pointer {
+        return pointer_type(c, t)
+    }
+    if name == .many {
+        return intern_type(c, TYPE_MANY, u32(t), 0)
+    }
+    return if name == .slice then slice_type(c, t) else optional_type(c, t)
+}
+
+@noinline fn meta_array(c: *Checker, file: u32, token: u32, first_arg: u32, nargs: u32) -> Operand {
+    if nargs != 2 {
+        report(c, file, token, .arg_count, 2, nargs)
+        return poison
+    }
+    a := c.stack[first_arg]
+    a_token := c.stack_tokens[first_arg]
+    n := c.stack[first_arg + 1]
+    n_token := c.stack_tokens[first_arg + 1]
+    if a.type == .none or n.type == .none {
+        return poison
+    }
+
+    if is_type_value(c, a) and !is_constant(a) or !is_constant(n) {
+        x := check_convert(c, file, a_token, a, .type_value)
+        k := check_convert(c, file, n_token, n, .i64)
+        if x.type == .none or k.type == .none {
+            return poison
+        }
+        words: [3]u32 = .[operand_ir(c, x), operand_ir(c, k), token]
+        c.quotes += 1
+        return Operand.{ .type = .type_value, .ref = REF_VALUE | emit_extra(c, .meta, .type_value, u32(NameId.array), words[0..].ptr, 3) }
+    }
+
+    t := type_operand(c, file, a_token, a)
+    ok: bool = undefined
+    len := array_length(c, file, n_token, n, &ok)
+    return if t != .none and ok then Operand.{ .type = .type, .ref = u32(intern_type(c, TYPE_ARRAY, u32(t), len)) } else poison
+}
+
+fn built_naming(c: *Checker, file: u32, node: u32) -> u32 {
+    d := &c.decls
+    decl := c.body.decl
+    if d.kinds[decl] == DECL_CONST and d.roots[decl] == node + 1 and d.files[decl] == file {
+        return decl
+    }
+    return if d.kinds[decl] == DECL_FN and c.files[file].nodes.kinds[node + 1] == .return_value then NAME_BY_CALL else 0
+}
+
+@noinline fn meta_make(c: *Checker, file: u32, node: u32, token: u32, name: NameId, first_arg: u32, nargs: u32) -> Operand {
+    if nargs == 0 or nargs > 2 {
+        report(c, file, token, .arg_count, 1, nargs)
+        return poison
+    }
+    o := c.stack[first_arg]
+    from := if is_place(o) then place_type(c, o) else TypeId.none
+    record := meta_type(c, 1)
+    list := slice_type(c, record)
+    fields := if is_array(c, from) and TypeId(c.types.arg0[from]) == record then make_pair(c, list, place_address(c, o), ir_const(c, .i64, c.types.arg1[from])) else check_convert(c, file, c.stack_tokens[first_arg], o, list)
+    if fields.type == .none {
+        return poison
+    }
+
+    words: [5]u32 = .[0, 0, NO_SLOT, token, built_naming(c, file, node)]
+    if nargs == 2 {
+        extra := check_convert(c, file, c.stack_tokens[first_arg + 1], c.stack[first_arg + 1], .type_value)
+        if extra.type == .none {
+            return poison
+        }
+        words[2] = operand_ir(c, extra)
+    }
+    p := pair_of(c, fields)
+    words[0] = p.first
+    words[1] = p.second
+    c.quotes += 1
+    return Operand.{ .type = .type_value, .ref = REF_VALUE | emit_extra(c, .meta, .type_value, u32(name), words[0..].ptr, 5) }
+}
+
+fn built_extra(c: *Checker, file: u32, token: u32, kind: NameId, extra: TypeId) -> bool {
+    k := c.types.kinds[extra]
+    if k != TYPE_INT and !(kind == .make_union and k == TYPE_ENUM) {
+        report(c, file, token, .not_integer, 0, 0)
+        return false
+    }
+    if kind == .make_struct and c.types.arg1[extra] != 0 {
+        report(c, file, token, .packed_backing, 0, u32(extra))
+        return false
+    }
+    if check_is_int128(extra) {
+        report(c, file, token, .unsupported, 0, 0)
+        return false
+    }
+    if k == TYPE_ENUM {
+        need(c, c.types.arg0[extra], file, token)
+    }
+    return true
+}
+
+fn add_field(c: *Checker, file: u32, token: u32, kind: NameId, extra: TypeId, name: NameId, type_bits: u64, offset: u64, value: u64) -> bool {
+    text := names_get(c.names, name)
+    if !is_name_text(text.text, u64(text.len)) {
+        report(c, file, token, .hole_text, u32(name), 0)
+        return false
+    }
+    if u32(name) <= NAME_LAST_KEYWORD {
+        report(c, file, token, .field_name, u32(name), 0)
+        return false
+    }
+    if name == .discard and kind != .make_struct {
+        report(c, file, token, .discard_member, 0, 0)
+        return false
+    }
+    if type_bits != 0 and !holds_type(c, type_bits) {
+        report(c, file, token, .no_type, 0, 0)
+        return false
+    }
+
+    type := TypeId(u32(type_bits))
+    m := Member.{ .name = name, .type = type, .value = MEMBER_NONE }
+    if kind == .make_enum {
+        if !(type in .{.none, .void}) or offset != 0 {
+            report(c, file, token, .member_slot, u32(name), 0)
+            return false
+        }
+        wide := extra != .none and !signed_type(c, extra) and c.types.arg0[extra] == 64
+        m.type = .none
+        m.value = if wide then bits_exact(c, extra, value) else exact_int(&c.exacts, bitcast(int, value))
+    } else if value != 0 and !(kind == .make_union and extra != .none) {
+        report(c, file, token, .field_value, u32(name), 0)
+        return false
+    } else if type == .none and kind == .make_struct {
+        report(c, file, token, .field_type, u32(name), 0)
+        return false
+    } else if type == .void and kind == .make_union {
+        m.type = .none
+    }
+    c.scratch[c.nscratch] = m
+    c.nscratch += 1
+    return true
+}
+
+fn built_key(c: *Checker, file: u32, token: u32, kind: NameId, extra: TypeId, base: u32, n: u32) -> u64 {
+    h := (u64(file) << 32 | u64(token)) *% 0x9E3779B97F4A7C15
+    h = (h ^ (u64(kind) << 32 | u64(extra))) *% 0xFF51AFD7ED558CCD
+    for i in base..base + n {
+        m := c.scratch[i]
+        h = (h ^ (u64(m.name) << 32 | u64(m.type))) *% 0xFF51AFD7ED558CCD
+        if m.value < MEMBER_NONE {
+            h = (h ^ exact_bits(&c.exacts, m.value)) *% 0xFF51AFD7ED558CCD
+        }
+    }
+    return h ^ h >> 32
+}
+
+fn same_value(c: *Checker, a: u32, b: u32) -> bool {
+    return a == b or a < MEMBER_NONE and b < MEMBER_NONE and exact_bits(&c.exacts, a) == exact_bits(&c.exacts, b)
+}
+
+fn same_built(c: *Checker, s: BuiltSlot, file: u32, token: u32, kind: NameId, extra: TypeId, base: u32, n: u32) -> bool {
+    d := &c.decls
+    decl := c.types.arg0[s.type]
+    want: u8 = if kind == .make_enum then DECL_ENUM else if kind == .make_union then DECL_UNION else DECL_STRUCT
+    if s.file != file or s.token != token or s.extra != extra or d.kinds[decl] != want or d.member_counts[decl] != n {
+        return false
+    }
+
+    m := c.members + d.members[decl]
+    for i in 0..n {
+        b := c.scratch[base + i]
+        if m[i].name != b.name or m[i].type != b.type or !same_value(c, m[i].value, b.value) {
+            return false
+        }
+    }
+    return true
+}
+
+fn find_built(c: *Checker, hash: u64, file: u32, token: u32, kind: NameId, extra: TypeId, base: u32, n: u32) -> TypeId {
+    if c.nbuilt == 0 {
+        return .none
+    }
+    map := c.built!!
+    mask := c.built_mask
+    i := u32(hash & 0xFFFFFFFF) & mask
+    while map[i].type != .none {
+        if map[i].hash == hash and same_built(c, map[i], file, token, kind, extra, base, n) {
+            return map[i].type
+        }
+        i = (i + 1) & mask
+    }
+    return .none
+}
+
+fn twice_named(c: *Checker, base: u32, n: u32) -> NameId {
+    twice := NameId.none
+    for i in base..base + n {
+        name := c.scratch[i].name
+        twice = if c.bound[name] != 0 and twice == .none then name else twice
+        c.bound[name] = 1
+    }
+    for i in base..base + n {
+        c.bound[c.scratch[i].name] = 0
+    }
+    return twice
+}
+
+fn packed_fits(c: *Checker, file: u32, token: u32, extra: TypeId, base: u32, n: u32) -> bool {
+    total: u64 = 0
+    for i in base..base + n {
+        t := c.scratch[i].type
+        width := packed_width(c, t)
+        if width == 0 {
+            report(c, file, token, .packed_field, 0, u32(t))
+            return false
+        }
+        total += u64(width)
+    }
+    if total != u64(c.types.arg0[extra]) {
+        report(c, file, token, .packed_width, u32(if total < 0xFFFFFFFF then total else 0xFFFFFFFF), c.types.arg0[extra])
+        return false
+    }
+    return true
+}
+
+fn tag_fits(c: *Checker, file: u32, token: u32, tag: TypeId, base: u32, n: u32) -> bool {
+    d := &c.decls
+    tag_decl := c.types.arg0[tag]
+    for i in base..base + n {
+        name := c.scratch[i].name
+        if find_member(c, tag_decl, name) == NO_SLOT {
+            report_name(c, file, token, .tag_mismatch, name, u32(tag))
+            return false
+        }
+    }
+    if n == d.member_counts[tag_decl] {
+        return true
+    }
+
+    for i in base..base + n {
+        c.bound[c.scratch[i].name] = 1
+    }
+    missing := NameId.none
+    first := d.members[tag_decl]
+    for k in first..first + d.member_counts[tag_decl] {
+        name := c.members[k].name
+        missing = if c.bound[name] == 0 and missing == .none then name else missing
+    }
+    for i in base..base + n {
+        c.bound[c.scratch[i].name] = 0
+    }
+    report(c, file, token, .tag_missing, u32(missing), u32(tag))
+    return false
+}
+
+fn enum_backing(c: *Checker, file: u32, token: u32, extra: TypeId, base: u32, n: u32) -> TypeId {
+    if extra != .none {
+        for i in base..base + n {
+            v := c.scratch[i].value
+            if !int_fits(c, extra, v) {
+                report(c, file, token, .does_not_fit, v, u32(extra))
+                return .none
+            }
+        }
+        return extra
+    }
+    if n == 0 {
+        return .u8
+    }
+
+    lo := c.scratch[base].value
+    hi := lo
+    for i in base + 1..base + n {
+        v := c.scratch[i].value
+        lo = if exact_compare(&c.exacts, v, lo) < 0 then v else lo
+        hi = if exact_compare(&c.exacts, v, hi) > 0 then v else hi
+    }
+    return smallest_backing(c, file, lo, token, hi, token)
+}
+
+@noinline fn grow_built(c: *Checker) {
+    cap := if c.built then 2 * (c.built_mask + 1) else 16
+    map := bitcast([*]BuiltSlot, calloc(u64(cap), sizeof(BuiltSlot))!!)
+    if c.built {
+        old := c.built!!
+        for k in 0..c.built_mask + 1 {
+            if old[k].type != .none {
+                i := u32(old[k].hash & 0xFFFFFFFF) & (cap - 1)
+                while map[i].type != .none {
+                    i = (i + 1) & (cap - 1)
+                }
+                map[i] = old[k]
+            }
+        }
+    }
+    free(bitcast(?[*]u8, c.built))
+    c.built = map
+    c.built_mask = cap - 1
+}
+
+fn add_built(c: *Checker, slot: BuiltSlot) {
+    if (c.nbuilt + 1) * 2 > c.built_mask + 1 {
+        grow_built(c)
+    }
+    map := c.built!!
+    i := u32(slot.hash & 0xFFFFFFFF) & c.built_mask
+    while map[i].type != .none {
+        i = (i + 1) & c.built_mask
+    }
+    map[i] = slot
+    c.nbuilt += 1
+}
+
+@noinline fn make_built(c: *Checker, file: u32, token: u32, kind: NameId, extra: TypeId, base: u32, n: u32, hash: u64) -> TypeId {
+    twice := twice_named(c, base, n)
+    if twice != .none {
+        report(c, file, token, .field_name_twice, u32(twice), 0)
+        return .none
+    }
+    for i in base..base + n {
+        claim_contained(c, c.scratch[i].type, file, token)
+    }
+    packed := kind == .make_struct and extra != .none
+    if packed and !packed_fits(c, file, token, extra, base, n) or kind == .make_union and c.types.kinds[extra] == TYPE_ENUM and !tag_fits(c, file, token, extra, base, n) {
+        return .none
+    }
+    arg1 := if kind == .make_enum then enum_backing(c, file, token, extra, base, n) else extra
+    if kind == .make_enum and arg1 == .none {
+        return .none
+    }
+
+    d := &c.decls
+    reserve_decls(c, 1)
+    decl := d.count
+    d.count += 1
+    first := c.nmembers
+    reserve_members(c, n)
+    c.members[first:n] = c.scratch[base:n]
+    c.nmembers += n
+
+    type_kind: u8 = if kind == .make_enum then TYPE_ENUM else if kind == .make_union then TYPE_UNION else if packed then TYPE_PACKED else TYPE_STRUCT
+    type := add_type(c, type_kind, decl, u64(arg1))
+    d.kinds[decl] = if kind == .make_enum then DECL_ENUM else if kind == .make_union then DECL_UNION else DECL_STRUCT
+    d.flags[decl] = DeclFlags.{ .built = true }
+    d.files[decl] = file
+    d.types[decl] = type
+    d.members[decl] = first
+    d.member_counts[decl] = n
+    index_members(c, decl, first)
+    if type_kind == TYPE_STRUCT {
+        lay_out_struct(c, decl)
+    } else if packed {
+        lay_out_packed(c, decl, file, extra)
+    } else if type_kind == TYPE_ENUM {
+        enum_runs(c, decl)
+    }
+    d.phases[decl] = PHASE_CHECKED
+    add_built(c, BuiltSlot.{ .hash = hash, .file = file, .token = token, .type = type, .extra = extra })
+    return type
+}
+
+@noinline fn built_name(c: *Checker, decl: u32, naming: u32) -> NameId {
+    if naming != 0 {
+        return c.decls.names[naming]
+    }
+    d := &c.decls
+    type := d.types[decl]
+    text: ?*u8 = nil
+    size: u64 = 0
+    stream := open_memstream(bitcast(?*?*u8, &text), &size)
+    w := Writer.{ .file = stream!! }
+    write_cstring(&w, if d.kinds[decl] == DECL_ENUM then "enum" else if d.kinds[decl] == DECL_UNION then "union" else "struct")
+    if c.types.kinds[type] != TYPE_STRUCT and c.types.arg1[type] != 0 {
+        write(&w, ": ")
+        print_type(&w, c, TypeId(c.types.arg1[type]))
+    }
+    write_cstring(&w, if d.member_counts[decl] != 0 then "" else " {}")
+    print_members(&w, c, decl, " { ", " }")
+    flush(&w)
+    _ = fclose(stream)
+    name := kept_name(c, bitcast([*]u8, text!!), u32(size))
+    free(bitcast(?[*]u8, text))
+    return name
+}
+
 fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     if !(c.types.kinds[t] in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL, TYPE_SLICE, TYPE_ARRAY, TYPE_VECTOR}) {
         report(c, file, token, .meta_no_elem, 0, u32(t))
@@ -245,9 +638,15 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     return Operand.{ .type = type, .ref = REF_VALUE | emit_extra(c, .meta, type, u32(name), words[0..].ptr, 2) }
 }
 
-@noinline fn call_meta(c: *Checker, file: u32, token: u32, name: NameId, first_arg: u32, nargs: u32) -> Operand {
+@noinline fn call_meta(c: *Checker, file: u32, node: u32, token: u32, name: NameId, first_arg: u32, nargs: u32) -> Operand {
     if name == .ident {
         return meta_ident(c, file, token, first_arg, nargs)
+    }
+    if name in .{.make_struct, .make_union, .make_enum} {
+        return meta_make(c, file, node, token, name, first_arg, nargs)
+    }
+    if name == .array {
+        return meta_array(c, file, token, first_arg, nargs)
     }
     if nargs != 1 {
         report(c, file, token, .arg_count, 1, nargs)
@@ -276,8 +675,11 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
         .type_name => {
             return meta_type_name(c, file, a_token, t)
         }
-        _ => {
+        .elem => {
             return meta_elem(c, file, a_token, t)
+        }
+        _ => {
+            return Operand.{ .type = .type, .ref = u32(wrapped_type(c, name, t)) }
         }
     }
 }

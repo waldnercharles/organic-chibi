@@ -1240,20 +1240,7 @@ fn eval_take_name(e: *Evaluator) -> NameId {
     text := c.code_text + e.text_base
     len := c.ncode_text - e.text_base
     c.ncode_text = e.text_base
-    arena := c.names.arena
-    mark := arena_mark(arena)
-    kept := bitcast([*]u8, arena_alloc(arena, u64(len), 1))
-    if len != 0 {
-        kept[0:len] = text[0:len]
-    }
-    count := c.names.count
-    name := names_intern(c.names, kept, len)
-    if c.names.count == count {
-        arena_restore(arena, mark)
-    } else {
-        grow_name_tables(c)
-    }
-    return name
+    return kept_name(c, text, len)
 }
 
 @noinline fn eval_name(e: *Evaluator, node: u32) -> u32 {
@@ -1396,13 +1383,124 @@ fn eval_take_name(e: *Evaluator) -> NameId {
     return 0
 }
 
-@noinline fn eval_meta(e: *Evaluator, f: *EvalFunc, vals: [*]u64, a: u32, b: u32, out: *u64) -> u32 {
+@noinline fn eval_call_name(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8) -> NameId {
+    c := e.c
+    d := &c.decls
+    text: ?*u8 = nil
+    size: u64 = 0
+    stream := open_memstream(bitcast(?*?*u8, &text), &size)
+    w := Writer.{ .file = stream!! }
+    print_name(&w, c, d.names[f.decl])
+    write_byte(&w, '(')
+    slot: u32 = 0
+    first := d.members[f.decl]
+    for i in 0..d.member_counts[f.decl] {
+        type := c.members[first + i].type
+        bits := mem.unaligned_load(u64, frame + m.offsets[slot])
+        write_cstring(&w, if i != 0 then ", " else "")
+        if type == .type_value and holds_type(c, bits) {
+            print_type(&w, c, TypeId(u32(bits)))
+        } else if type == .string {
+            n := mem.unaligned_load(u64, frame + m.offsets[slot + 1])
+            if n == 0 or eval_valid(e, bits, n) {
+                print_bytes(&w, bitcast([*]u8, bits), n)
+            } else {
+                write(&w, "…")
+            }
+        } else if c.types.kinds[type] == TYPE_FLOAT {
+            print_float(&w, bits, c.types.arg0[type])
+        } else if c.types.kinds[type] in .{TYPE_INT, TYPE_BOOL, TYPE_ENUM, TYPE_UINTPTR} and !check_is_int128(type) {
+            print_bits(&w, c, type, eval_canon(bits, eval_ty(c, type)))
+        } else {
+            write(&w, "…")
+        }
+        slot += u32(is_pair_type(c, type)) + 1
+    }
+    write_byte(&w, ')')
+    flush(&w)
+    _ = fclose(stream)
+    name := kept_name(c, bitcast([*]u8, text!!), u32(size))
+    free(bitcast(?[*]u8, text))
+    return name
+}
+
+@noinline fn eval_make(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, vals: [*]u64, name: NameId, x: [*]u32, out: *u64) -> u32 {
+    c := e.c
+    file := c.decls.files[f.decl]
+    token := x[3]
+    extra: TypeId = .none
+    if x[2] != NO_SLOT {
+        bits := eval_operand(f, vals, x[2])
+        if !holds_type(c, bits) {
+            return EVAL_TYPE
+        }
+        extra = TypeId(u32(bits))
+        if !built_extra(c, file, token, name, extra) {
+            return EVAL_REPORTED
+        }
+    }
+
+    record := meta_type(c, 1)
+    record_decl := c.types.arg0[record]
+    record_first := c.decls.members[record_decl]
+    stride := check_type_size(c, record)
+    type_at := check_member_offset(c, record_decl, record_first + 1)
+    offset_at := check_member_offset(c, record_decl, record_first + 2)
+    value_at := check_member_offset(c, record_decl, record_first + 3)
+    p := eval_operand(f, vals, x[0])
+    n := eval_operand(f, vals, x[1])
+    if n > EVAL_SIZE / stride or n != 0 and !eval_valid(e, p, n * stride) {
+        return EVAL_ACCESS
+    }
+
+    base := c.nscratch
+    count := u32(n)
+    if base + count > c.scratch_cap {
+        c.scratch_cap = (base + count) * 2
+        $grow(c.scratch, c.scratch_cap, Member)
+    }
+    for i in 0..n {
+        rec := bitcast([*]u8, p) + i * stride
+        text := mem.unaligned_load(u64, rec)
+        len := mem.unaligned_load(u64, rec + 8)
+        if len > 0xFFFFFFFF or len != 0 and !eval_valid(e, text, len) {
+            c.nscratch = base
+            return EVAL_ACCESS
+        }
+        field := kept_name(c, bitcast([*]u8, text), u32(len))
+        if !add_field(c, file, token, name, extra, field, mem.unaligned_load(u64, rec + type_at), mem.unaligned_load(u64, rec + offset_at), mem.unaligned_load(u64, rec + value_at)) {
+            c.nscratch = base
+            return EVAL_REPORTED
+        }
+    }
+
+    hash := built_key(c, file, token, name, extra, base, count)
+    type := find_built(c, hash, file, token, name, extra, base, count)
+    if type == .none {
+        type = make_built(c, file, token, name, extra, base, count, hash)
+        if type != .none {
+            decl := c.types.arg0[type]
+            c.decls.names[decl] = if x[4] == NAME_BY_CALL then eval_call_name(e, f, m, frame) else built_name(c, decl, x[4])
+        }
+    }
+    c.nscratch = base
+    if type == .none {
+        return EVAL_REPORTED
+    }
+    out.* = u64(type)
+    return 0
+}
+
+@noinline fn eval_meta(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, vals: [*]u64, a: u32, b: u32, out: *u64) -> u32 {
     c := e.c
     name := NameId(a)
     if name == .ident {
         return eval_ident(e, f, b, out)
     }
     x := f.code.extra + f.first_extra + b
+    if name in .{.make_struct, .make_union, .make_enum} {
+        return eval_make(e, f, m, frame, vals, name, x, out)
+    }
     bits := eval_operand(f, vals, x[0])
     if !holds_type(c, bits) {
         return EVAL_TYPE
@@ -1412,6 +1510,19 @@ fn eval_take_name(e: *Evaluator) -> NameId {
     file := c.decls.files[f.decl]
     if name == .kind {
         out.* = u64(META_KIND_OF[c.types.kinds[t]])
+        return 0
+    }
+    if name == .array {
+        n := eval_operand(f, vals, x[1])
+        if bitcast(int, n) < 0 {
+            report(c, file, x[2], .negative_length, 0, 0)
+            return EVAL_REPORTED
+        }
+        out.* = u64(intern_type(c, TYPE_ARRAY, u32(t), n))
+        return 0
+    }
+    if name in .{.pointer, .many, .slice, .optional} {
+        out.* = u64(wrapped_type(c, name, t))
         return 0
     }
     r := if name == .elem then meta_elem(c, file, x[1], t) else if name == .fields then meta_fields(c, file, x[1], t) else meta_type_name(c, file, x[1], t)
@@ -2347,7 +2458,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 fail = eval_quote(e, f, vals, i, type, a, b, &v)
             }
             .meta => {
-                fail = eval_meta(e, f, vals, a, b, &v)
+                fail = eval_meta(e, f, m, frame, vals, a, b, &v)
             }
             _ => {
                 fail = EVAL_UNSUPPORTED
