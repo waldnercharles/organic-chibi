@@ -49,7 +49,7 @@ main(int argc, char **argv)
         fprintf(stderr, "debugger-host: %s does not parse\n", argv[1]);
         return 1;
     }
-    ParsedFile file = { argv[1], src, tokens, nodes, (u32)count, (u32)parser.top_count, false };
+    ParsedFile file = { argv[1], src, tokens, nodes, (u32)count, (u32)parser.top_count, false, !parser.dollar_params };
     Checker c;
     check_init(&c, &lx.names, &file, 1);
     check_package(&c);
