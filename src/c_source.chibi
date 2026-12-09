@@ -371,10 +371,10 @@ fn put_hex_float(out: *Writer, d: f64, suffix: string) {
 
 fn put_name(s: *Source, decl: u32) {
     flags := s.c.decls.flags[decl]
-    if flags.tuple or flags.optional or flags.instance {
+    if flags.tuple or flags.optional or flags.instance or flags.member {
         write(s.out, "chibi_")
         write(s.out, s.prefix)
-        write_cstring(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else if flags.instance and s.c.decls.kinds[decl] == DECL_FN then "fn_" else "type_")
+        write_cstring(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else if (flags.instance or flags.member) and s.c.decls.kinds[decl] == DECL_FN then "fn_" else "type_")
         write_u64(s.out, decl)
         return
     }

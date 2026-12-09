@@ -197,6 +197,13 @@ typedef struct
 
 typedef struct
 {
+    Operand value;
+    u32 token;
+    u32 name;
+} Receiver;
+
+typedef struct
+{
     u32 name;
     u64 previous;
 } Binding;
@@ -470,6 +477,7 @@ typedef struct
     u32 *links;
     u32 *copies;
     u32 *meta_fields;
+    u32 *next;
     u32 count;
     u32 cap;
 } Decls;
@@ -667,6 +675,9 @@ typedef struct
     Capture *captures;
     u32 ncaptures;
     u32 captures_cap;
+    Receiver *receivers;
+    u32 nreceivers;
+    u32 receivers_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
