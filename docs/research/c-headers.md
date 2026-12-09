@@ -280,7 +280,7 @@ Each change touches one declaration, so a conflict needs SDL to change a declara
 
 Measured 2026-12-08 on SDL 3.4.0's headers and source. A script read each function's `\param` and `\returns` comments and found its definition in `src/` for 1,256 of the 1,271 documented functions. It sorted each comment by its wording ("may be NULL", "NULL to …", "if non-NULL", "may not be NULL"), and each definition by how it treats the pointer. SDL rejects NULL with `CHECK_PARAM(invalid)` (567 uses), which asserts in debug configurations and returns an error otherwise, and with `CHECK_WINDOW_MAGIC` and its kin (about 340 uses); a test such as `if (w)` accepts it. Both sorts are heuristic, so the counts are approximate.
 
-Corrected the same day: the first count read "Must not be NULL" and "NULL is not permitted!" as allowing NULL, which moved 64 parameters, mostly SDL's string and memory functions, and it missed checks joined with `||`, as in `if (!queue || !outcome)`. The table below is the corrected one.
+Corrected the same day: the first count read "Must not be NULL" and "NULL is not permitted!" as allowing NULL, which put 82 parameters in the wrong row, mostly those of SDL's string and memory functions, and it missed checks joined with `||`, as in `if (!queue || !outcome)`. The table below is the corrected one.
 
 | Docs say | Pointer parameters | Source accepts NULL | Source rejects NULL | Both | Source doesn't check | No body found |
 |---|---|---|---|---|---|---|
