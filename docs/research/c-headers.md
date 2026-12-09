@@ -18,11 +18,12 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
   - Misses are cached per user, and a command writes a translation to commit (K-A). The curated libraries ship translations made this way.
   - A written `*void` is C's untyped pointer. Any pointer converts to it implicitly, and back only through `bitcast`. `*T` with `T = void` in generic code is a different type with no spelling.
   - The import drops a prefix it names, as Odin's `link_prefix` does: `sdl.Init`, `sdl.Window`.
-  - The curated libraries read as if written in chibi, as Odin's `vendor:` bindings read as Odin. `?` is the exception: a pointer is `*T` unless NULL means something to the library.
+  - The curated libraries read as if written in chibi, as Odin's `vendor:` bindings read as Odin. `?` is the exception: a pointer is `*T` unless NULL means something to the library. The owner wants that judged as correctly as the evidence allows, because the same method will serve Box2D and Box3D.
 - **Odin writes its SDL3 bindings by hand, and keeping them right has a cost.** About 21 of the 117 commits to `vendor/sdl3` fixed wrong declarations, 7 of them about which pointers may be nil (section 7).
-- **SDL3's docs and source together settle most pointers.** Of 1,494 pointer parameters, the docs say 314 accept NULL, and the source rejects NULL for 596 of the 1,168 the docs don't mention. Of 264 pointer results, 161 are NULL on failure and 55 are NULL to mean "none" (section 8).
+- **SDL3's docs and source together settle most pointers.** Of 1,494 pointer parameters, the docs say 230 accept NULL and 94 don't. The source rejects NULL for 605 of the 1,170 the docs don't mention, and reading what a function does with the pointer, one call deep, settles 148 more. Of 264 pointer results, 161 are NULL on failure and 55 are NULL to mean "none" (section 8, corrected the same day).
+- **SDL's API changes little between releases.** From 3.4.0 to 3.4.22, eleven monthly releases, no function was added or removed. From 3.2.0 to 3.4.0, 38 functions were added and none removed (section 7).
 - **Still open, with recommendations:**
-  - How the curated bindings are made: by hand, starting from the import's draft, with a check against the headers in the tests (B-B, section 7).
+  - How the curated bindings are made: generated from the headers and the evidence, with people's edits merged into each regeneration one declaration at a time (B-D, section 7).
   - What a raw import assumes about NULL: parameters `*T`, and results and fields `?*T`, unless the header says otherwise (section 8).
   - Whether failures become chibi errors: errors for the 161 pointer results that are NULL on failure, and C's `bool` elsewhere (E-B, section 8).
   - Macros in raw imports: clang expands every object-like macro, and the import keeps each one whose expansion is a constant (M-B). The curated libraries write function-like macros as typed chibi functions (section 4).
@@ -243,32 +244,61 @@ The chibi line binds `SDL_SetWindowMouseRect` through a prefix the file names on
 | Odin's `window: Window` | found by a crash | the check fails: C takes a pointer there | can't happen |
 | Odin's `SetWindowMouseRect` | found by a user | the check reports that SDL's docs and source accept NULL | the notes decide, warned by the same evidence |
 
-**Recommendation: B-B.** The binding stays ordinary chibi that people shape freely, as Odin's does, and tools take over the two costs Odin pays by hand: typing the first version, and noticing when it's wrong. The check runs in the test suite and whenever a library is updated:
+The first recommendation was B-B. The check it described runs in the test suite and whenever a library is updated:
 - It fails when an `extern fn` names no C function, or passes its arguments or result differently from C, and when a struct's size, alignment or field offsets differ from clang's, which the layout test of section 3 already compiles.
 - It lists each pointer whose `*T` or `?*T` contradicts the evidence of section 8, for a person to confirm.
 - It lists the declarations the header has and the binding lacks, each with a draft.
 
-B-C keeps people's edits smaller, a notes file instead of a whole binding, but a binding then uses only what the notes format can say, and its helpers live in a second file. Vulkan is the one curated library worth generating outright: its registry, `vk.xml`, already records which pointers are optional and which parameter holds an array's length.
+**The owner on B-C (2026-12-08):** "I like that B-C is deterministic and can be re-run as often as SDL changes. Especially as SDL3 is in active development. It would be nice if there was a way to do B-C, but, patch the notes or something to fit chibi better, and then fix our patch whenever there's conflicts."
+
+**B-D: generated, with people's edits merged into each regeneration.** The generator writes the whole binding from the headers and the evidence of section 8: prefixes dropped, enums, flags, nullability, and the wrappers that failures need. People edit that binding directly, in plain chibi, as in B-A and B-B. Beside it the repository keeps the generator's last output, so the difference between the two files is the patch. When SDL changes, the generator runs again, and a three-way merge carries the patch over one declaration at a time:
+- A declaration nobody edited takes the new output.
+- A declaration SDL didn't change keeps its edit.
+- A declaration both changed is a conflict. A person settles it with the old output, the edit and the new output side by side.
+- An edit that the new output also makes leaves the patch.
+
+Copier, which generates projects from templates, updates them the same way: it regenerates from the newer template, keeps the owner's changes, and marks conflicts as `git merge` does ([docs](https://copier.readthedocs.io/en/stable/updating/)). The merge here goes by declaration rather than by line. With `git merge-file` (git 2.56.1), an edit conflicted with a declaration added on the very next line. A blank line between declarations avoided that, but an edit that the new output also made still conflicted when a declaration was added beside it. The generator knows each declaration's C name, so it can pair them instead.
+
+**How much SDL changes.** SDL releases about once a month: 3.4.0 on 2026-01-01, then eleven patch releases up to 3.4.22 on 2026-12-01. Compared with the script of section 8:
+- From 3.4.0 to 3.4.22, no function was added or removed. Two declarations gained a `const`, which chibi doesn't spell, so their translation stays the same. `SDL_CreateAudioStream`'s `src_spec` and `dst_spec` gained "May be NULL." The pen events gained two fields, two enums gained a value each, ten hints and properties were added, and a few macros changed, among them `SDL_AUDIO_FRAMESIZE`, which now multiplies as `unsigned int`.
+- From 3.2.0 to 3.4.0, a year apart, 38 functions were added and none removed. Seven changed an `int` to a named type, as `SDL_HapticEffectID`.
+
+Each change touches one declaration, so a conflict needs SDL to change a declaration that a person also edited. A binding that writes `SDL_AUDIO_FRAMESIZE` as a typed function, as Odin's does, would get a conflict there, which is where a person needs to look.
+
+| | B-B: by hand, checked against the headers | B-C: generated from notes | B-D: generated, edits merged in |
+|---|---|---|---|
+| What people edit | the binding, starting from the import's draft | a notes file, and a file of helpers | the binding |
+| What a binding can use | any chibi feature | what the notes format can say | any chibi feature |
+| A new SDL release | the check lists new and changed declarations, and a person adds each | regenerate | regenerate: new declarations arrive, and a person settles a conflict wherever SDL changed an edited declaration |
+| Runs again on every release | no | yes | yes |
+| When the generator improves | nothing changes | every binding gains | every binding gains, and edits it now makes leave the patch |
+| Odin's two bugs | the check reports both | can't happen; the notes decide nil | the generator gets both from the evidence, and the check lists an edit that contradicts it |
+
+**Recommendation: B-D.** It keeps what the owner likes in B-C, a deterministic generator that runs on every release, without B-C's limit: an edit can use any chibi feature, and no notes format has to grow to express it. B-B's check stays, run on the merged binding in the tests. Vulkan's generator reads its registry, `vk.xml`, which already records which pointers are optional and which parameter holds an array's length.
 
 ## 8. Which pointers may be NULL
 
 Measured 2026-12-08 on SDL 3.4.0's headers and source. A script read each function's `\param` and `\returns` comments and found its definition in `src/` for 1,256 of the 1,271 documented functions. It sorted each comment by its wording ("may be NULL", "NULL to …", "if non-NULL", "may not be NULL"), and each definition by how it treats the pointer. SDL rejects NULL with `CHECK_PARAM(invalid)` (567 uses), which asserts in debug configurations and returns an error otherwise, and with `CHECK_WINDOW_MAGIC` and its kin (about 340 uses); a test such as `if (w)` accepts it. Both sorts are heuristic, so the counts are approximate.
 
+Corrected the same day: the first count read "Must not be NULL" and "NULL is not permitted!" as allowing NULL, which moved 64 parameters, mostly SDL's string and memory functions, and it missed checks joined with `||`, as in `if (!queue || !outcome)`. The table below is the corrected one.
+
 | Docs say | Pointer parameters | Source accepts NULL | Source rejects NULL | Both | Source doesn't check | No body found |
 |---|---|---|---|---|---|---|
-| NULL is allowed | 314 | 162 | 5 | 3 | 142 | 2 |
-| nothing | 1,168 | 119 | 596 | 20 | 398 | 35 |
-| NULL isn't allowed | 12 | 0 | 3 | 0 | 9 | 0 |
+| NULL is allowed | 230 | 159 | 5 | 2 | 62 | 2 |
+| nothing | 1,170 | 137 | 605 | 21 | 372 | 35 |
+| NULL isn't allowed | 94 | 6 | 6 | 0 | 82 | 0 |
 
-- **Where both speak, they agree.** Of the 314 parameters documented as accepting NULL, the source rejects 5, and those comments describe what the pointer receives: `SDL_CreateWindowAndRenderer`'s `window` is "a pointer filled with the window, or NULL on error".
-- **The source settles most of what the docs leave out.** It rejects NULL for 596 of the 1,168 undocumented parameters, which become `*T`. It accepts NULL for 119, mostly functions such as `SDL_DestroyAsyncIOQueue` that ignore NULL, as `free` does; a person decides whether those take `?*T`.
-- **About 400 parameters need one more step.** The function passes the pointer on, or dereferences it without a check. Following the call one level settles many, and a person settles the rest.
-- **About 113 of the 314 are outputs,** as `SDL_GetWindowSize`'s `w` and `h` ("a pointer filled in with the width of the window, may be NULL"). A binding that returns outputs as results has no `?` there.
+- **Where both speak, they mostly agree.** Of the 230 parameters documented as accepting NULL, the source rejects 5. Two of those comments describe what the pointer receives: `SDL_CreateWindowAndRenderer`'s `window` is "a pointer filled with the window, or NULL on error". The other three allow NULL only in some cases, as `SDL_MapRGB`'s `palette`, which an indexed format needs. Of the 94 documented as not accepting NULL, the source handles NULL in 6, such as `SDL_vsnprintf`'s `text`; there the docs are the narrower promise.
+- **The source settles most of what the docs leave out.** It rejects NULL for 605 of the 1,170 undocumented parameters, which become `*T`. It accepts NULL for 137: 71 are outputs written only when present (`if (value) { *value = data; }` in `SDL_ReadU8`), 16 are destroy and release functions that ignore NULL, as `free` does, 10 are strings read as empty (`SDL_GetStringProperty`'s `name`), and 40 are other cases.
+- **Reading what the function does with the pointer, one call deep, settles 148 of the 372 it doesn't check.** 25 are dereferenced on every path and 101 are passed to a function that rejects or dereferences them, so all 126 are `*T`: a dereference on every path means NULL crashes. 22 are passed to a function that accepts NULL. `SDL_CreateAudioStream` hands `src_spec` and `dst_spec` to `SDL_SetAudioStreamFormat`, documented as "if NULL, it is not changed", and SDL 3.4.22's docs added "May be NULL." to both.
+- **The other 224 need a person, or deeper reading.** About 54 are dereferenced only on some paths, which says nothing about the others; the script's reading is roughest here, since platform `#ifdef`s and loops look like branches to it. 25 go through a backend's function pointer, so every backend counts. 78 are passed somewhere the script didn't follow, and 67 are stored or unused, as `userdata` mostly is.
+- **A pointer that may be NULL only when its length is 0 becomes a slice.** `SDL_ReadStorageFile` rejects a NULL `destination` only when `length > 0` (`CHECK_PARAM(length > 0 && !destination)`). As a chibi slice, `destination: []u8`, an empty buffer needs no pointer, and `?` doesn't come up.
+- **104 of the 230 are outputs,** as `SDL_GetWindowSize`'s `w` and `h` ("a pointer filled in with the width of the window, may be NULL"). With the 71 undocumented ones, 175 outputs could become results and leave the question.
 
 Of 264 functions that return a pointer, 161 return NULL on failure, 55 return NULL to mean "none" (`SDL_GetCurrentAudioDriver` returns "NULL if no driver has been initialized"), and 48 never return NULL. In all, 615 functions report failure through `SDL_GetError()`, 365 of them with a `bool`.
 
 **Other bindings as evidence.**
-- Odin's `vendor:sdl3` writes `Maybe(^T)` 49 times.
+- Odin's `vendor:sdl3` writes `Maybe(^T)` on 48 of the 126 inputs SDL documents as accepting NULL, mostly rectangles and textures, and on none of the 104 outputs. It leaves 35 such inputs as plain `^T`, among them `OpenAudioDevice`'s `spec` ("Can be NULL to use reasonable defaults"). It writes `Maybe` on 4 parameters SDL documents as "may not be NULL": the rectangles of `BlitSurfaceUnchecked` and `BlitSurfaceUncheckedScaled`, which go straight to the blitter. In Odin a `^T` can be nil, so neither spelling binds a caller; in chibi a `*T` refuses `nil`, and copying Odin would refuse `GetWindowSize(window, nil, &h)`, which C and Odin accept.
 - SDL3-CS records outputs, references and arrays, not nullability. C#'s `ref` and `out` can't be null, so it marks `SDL_GetWindowSize`'s `w` and `h` as `Out` although SDL accepts NULL there.
 - Zig's `std.c` declares libc by hand: `fopen` returns `?*FILE` and `getenv` `?[*:0]u8`, and 25 of its 324 functions return an optional pointer.
 - For glibc, the headers' `nonnull` attributes are the main evidence, with 170 uses in four headers.
@@ -276,24 +306,109 @@ Of 264 functions that return a pointer, 161 return NULL on failure, 55 return NU
 Reading another binding as evidence is fine. Copying its data into chibi's repository would be vendoring, which needs the owner's notice first.
 
 **Defaults.**
-- **The curated libraries:** `*T`, unless the docs or the source give NULL a meaning. A person decides each case the evidence flags.
+- **The curated libraries:** `*T`, unless NULL means something to the library. The owner wants that judged as correctly as the evidence allows: "I think I'd rather be as correct as possible; as I want to use this method for future libraries as well, like Box2D and Box3D" (2026-12-08). Recommended, in this order:
+  1. The docs. A documented meaning for NULL gives `?*T`. "Must not be NULL" gives `*T`, even where the source happens to cope.
+  2. The source, where the docs say nothing. A rejection, or a dereference on every path, gives `*T`. A pointer handed to a function that documents NULL gets what that function documents.
+  3. A person, for the rest. NULL that is only tolerated, as a no-op or an empty string, is no documented promise, so it stays `*T` unless the person decides otherwise.
+
+  Outputs that become results, and pointers with a length that become slices, leave no pointer to mark. Box2D's and Box3D's headers rarely mention NULL, so there the source carries the evidence: they check their arguments with `B2_ASSERT` (759 uses in `src/`) and `B3_ASSERT` (1,050).
 - **A raw import (open):** parameters `*T` unless the header says NULL is allowed, results and fields `?*T` unless the header says they're never NULL, and `void *` parameters `?*void`, because libraries pass them on. A header says so through `_Nullable` and `_Nonnull`, GCC's `nonnull` and `returns_nonnull`, and, if the reader keeps comments (`clang -E -C`), comments such as SDL's. Each default fails safe. A parameter wrongly marked `*T` costs a compile error where a caller needs `nil`, and the fix is to commit the translation and edit it. A result wrongly marked `*T` would let a NULL through unchecked.
 
-**Failures (open).** C reports failure through a result: SDL3's 161 pointer results are NULL on failure, and its 365 `bool` results are `false`. chibi has errors (`-> !T`, `try`, `catch`), so a curated binding can return one instead, `error.sdl`, with the message from `sdl.GetError()` as in C:
+**Failures (open).** C reports failure through a result: SDL3's 161 pointer results are NULL on failure, and its 365 `bool` results are `false`. chibi has errors (`-> !T`, `try`, `catch`), so a curated binding can return one instead, `error.sdl`, with the message from `sdl.GetError()` as in C. Here is the same start and frame under each option.
+
+E-A returns C's results, so each create needs a check:
 
 ```chibi
-window := try sdl.CreateWindow("cel-shooter", 1280, 720, .{ .resizable = true })
-sdl.RenderClear(renderer)
+fn run() -> i32 {
+    if !sdl.Init(.{ .video = true }) {
+        log(sdl.GetError())
+        return 1
+    }
+    window := sdl.CreateWindow("cel-shooter", 1280, 720, .{ .resizable = true })
+    if !window {
+        log(sdl.GetError())
+        return 1
+    }
+    renderer := sdl.CreateRenderer(window, nil)
+    if !renderer {
+        log(sdl.GetError())
+        return 1
+    }
+    while running {
+        sdl.RenderClear(renderer)
+        sdl.RenderFillRect(renderer, &player)
+        sdl.RenderPresent(renderer)
+    }
+    return 0
+}
 ```
 
-| | E-A: C's results, as Odin | E-B: errors where a pointer result fails | E-C: errors for every failure |
+chibi still refuses to pass an unchecked window on, because `CreateRenderer` takes `*Window` and a `?*Window` doesn't convert to it. In chibi, E-A is long but not unsafe.
+
+E-B makes each create one line, while `Init` and the draw calls still return `bool`:
+
+```chibi
+fn run() -> !void {
+    if !sdl.Init(.{ .video = true }) {
+        return error.sdl
+    }
+    window := try sdl.CreateWindow("cel-shooter", 1280, 720, .{ .resizable = true })
+    renderer := try sdl.CreateRenderer(window, nil)
+    while running {
+        sdl.RenderClear(renderer)
+        sdl.RenderFillRect(renderer, &player)
+        sdl.RenderPresent(renderer)
+    }
+}
+```
+
+The caller handles the error once:
+
+```chibi
+run() catch {
+    log(sdl.GetError())
+    return 1
+}
+```
+
+E-C puts `try` on every call that can fail, since chibi won't drop an error:
+
+```chibi
+fn run() -> !void {
+    try sdl.Init(.{ .video = true })
+    window := try sdl.CreateWindow("cel-shooter", 1280, 720, .{ .resizable = true })
+    renderer := try sdl.CreateRenderer(window, nil)
+    while running {
+        try sdl.RenderClear(renderer)
+        try sdl.RenderFillRect(renderer, &player)
+        try sdl.RenderPresent(renderer)
+    }
+}
+```
+
+A frame that ignores draw failures writes `sdl.RenderClear(renderer) catch {}`. zig-gamedev's `zsdl` binds SDL3 this way: `pub fn renderClear(r: *Renderer) !void`. Under E-B and E-C, the binding wraps each failing function, and B-D generates the wrappers:
+
+```chibi
+extern fn SDL_CreateRenderer(window: *Window, name: ?cstring) -> ?*Renderer
+
+pub fn CreateRenderer(window: *Window, name: ?cstring) -> !*Renderer {
+    renderer := SDL_CreateRenderer(window, name)
+    if !renderer {
+        return error.sdl
+    }
+    return renderer
+}
+```
+
+| | E-A: C's results, as Odin | E-B: errors where a pointer result fails | E-C: errors for every failure, as zsdl |
 |---|---|---|---|
 | `CreateWindow` returns | `?*Window` | `!*Window` | `!*Window` |
-| `RenderClear` returns | `bool` | `bool` | `!void`, so every call needs `try` or `catch` |
+| `Init` and `RenderClear` return | `bool` | `bool` | `!void`, so every call needs `try` or `catch` |
 | Pointer results with `?` | 216 | 55, where NULL means "none" | 55 |
-| Wrappers in the binding | none | 161 | 615 |
+| Wrappers, which B-D generates | none | 161 | 615 |
+| Outputs, as `GetWindowSize`'s | pointers | pointers | could become results: `w, h := try sdl.GetWindowSize(window)`; about 100 functions that fail with `false` have outputs |
 
-**Recommendation: E-B.** `?` then means "none" and an error means "failed", and a render loop doesn't need `try` on every line. Each wrapper is a short chibi function that the C backend inlines.
+**Recommendation: E-B.** `?` then means "none" and an error means "failed", and a render loop doesn't need `try` on every line. Each wrapper is a short chibi function that the C backend inlines. E-C is the choice if no failure may pass unnoticed, and it gives outputs a natural place.
 
 ## 9. What gets built first
 
