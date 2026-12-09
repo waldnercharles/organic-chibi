@@ -24,8 +24,9 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **SDL's API changes little between releases.** From 3.4.0 to 3.4.22, eleven monthly releases, no function was added or removed. From 3.2.0 to 3.4.0, 38 functions were added and none removed (section 7).
 - **Still open, with recommendations:**
   - How the curated bindings are made: generated from the headers and the evidence, with people's edits merged into each regeneration one declaration at a time (B-D, section 7).
+  - How the curated libraries judge NULL: the docs first, then the source, then a person, with NULL that is only tolerated staying `*T` (section 8).
   - What a raw import assumes about NULL: parameters `*T`, and results and fields `?*T`, unless the header says otherwise (section 8).
-  - Whether failures become chibi errors: errors for the 161 pointer results that are NULL on failure, and C's `bool` elsewhere (E-B, section 8).
+  - Whether failures become chibi errors: errors wherever a failure leaves nothing to return, so pointers, ids and outputs, and C's `bool` for the 265 calls that only act (E-D, section 8).
   - Macros in raw imports: clang expands every object-like macro, and the import keeps each one whose expansion is a constant (M-B). The curated libraries write function-like macros as typed chibi functions (section 4).
 
 ## 1. What the headers hold
@@ -386,7 +387,21 @@ fn run() -> !void {
 }
 ```
 
-A frame that ignores draw failures writes `sdl.RenderClear(renderer) catch {}`. zig-gamedev's `zsdl` binds SDL3 this way: `pub fn renderClear(r: *Renderer) !void`. Under E-B and E-C, the binding wraps each failing function, and B-D generates the wrappers:
+A frame that ignores draw failures writes `sdl.RenderClear(renderer) catch {}`. zig-gamedev's `zsdl` binds SDL3 this way: `pub fn renderClear(r: *Renderer) !void`.
+
+Outputs separate the options too. Under E-A and E-B, `GetWindowSize` keeps C's shape, because its result already holds the `bool`. Its declaration takes `w: ?*i32, h: ?*i32`, since SDL accepts NULL there:
+
+```chibi
+w: i32 = 0
+h: i32 = 0
+sdl.GetWindowSize(window, &w, &h)
+```
+
+Under E-C the outputs become the result, as `w, h := try sdl.GetWindowSize(window)`, and no pointer is left to mark. Of the 175 optional outputs in section 8, 89 sit in the 51 functions that report failure with `false`, so under E-B they stay `?*T` parameters.
+
+**E-D: errors wherever a failure leaves nothing to return.** This is E-B's own reason applied to every result: a call that gives something back, whether a pointer, an id, a count or outputs, returns an error when it fails, and a call that only acts keeps `bool`. Of the 615 functions that report failure through `SDL_GetError()`, 152 return a pointer, 98 an id, a count or a number, and 100 a `bool` with outputs; those 350 return errors. The other 265 return a `bool` and have no outputs, as `RenderClear` and `SetWindowTitle`, and keep it. The program is E-B's with one line changed: `w, h := try sdl.GetWindowSize(window)`.
+
+Under E-B, E-C and E-D, the binding wraps each failing function, and B-D generates the wrappers:
 
 ```chibi
 extern fn SDL_CreateRenderer(window: *Window, name: ?cstring) -> ?*Renderer
@@ -400,15 +415,16 @@ pub fn CreateRenderer(window: *Window, name: ?cstring) -> !*Renderer {
 }
 ```
 
-| | E-A: C's results, as Odin | E-B: errors where a pointer result fails | E-C: errors for every failure, as zsdl |
-|---|---|---|---|
-| `CreateWindow` returns | `?*Window` | `!*Window` | `!*Window` |
-| `Init` and `RenderClear` return | `bool` | `bool` | `!void`, so every call needs `try` or `catch` |
-| Pointer results with `?` | 216 | 55, where NULL means "none" | 55 |
-| Wrappers, which B-D generates | none | 161 | 615 |
-| Outputs, as `GetWindowSize`'s | pointers | pointers | could become results: `w, h := try sdl.GetWindowSize(window)`; about 100 functions that fail with `false` have outputs |
+| | E-A: C's results, as Odin | E-B: errors where a pointer result fails | E-C: errors for every failure, as zsdl | E-D: errors where nothing is left to return |
+|---|---|---|---|---|
+| `CreateWindow` returns | `?*Window` | `!*Window` | `!*Window` | `!*Window` |
+| `GetWindowSize` returns | `bool`, with `?*i32` outputs | `bool`, with `?*i32` outputs | `!(i32, i32)` | `!(i32, i32)` |
+| `Init` and `RenderClear` return | `bool` | `bool` | `!void`, so every call needs `try` or `catch` | `bool` |
+| Pointer results with `?` | 216 | 55, where NULL means "none" | 55 | 55 |
+| Optional outputs left as `?*T` parameters | 175 | 89 | none | none |
+| Functions that B-D wraps | none | 161 | 615 | about 350 |
 
-**Recommendation: E-B.** `?` then means "none" and an error means "failed", and a render loop doesn't need `try` on every line. Each wrapper is a short chibi function that the C backend inlines. E-C is the choice if no failure may pass unnoticed, and it gives outputs a natural place.
+**Recommendation: E-D.** `?` then means "none" and an error means "failed", outputs read as results, and a render loop doesn't need `try` on every line. The rule is short to state: a call that gives something back can fail with an error, and a call that only acts returns `bool`. Each wrapper is a short chibi function that the C backend inlines. E-C is the choice if no failure may pass unnoticed. This replaces the first recommendation, E-B, which left `?` on the outputs of 51 functions such as `GetWindowSize`.
 
 ## 9. What gets built first
 
