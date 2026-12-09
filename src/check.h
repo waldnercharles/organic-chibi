@@ -155,15 +155,6 @@ typedef struct
 
 typedef struct
 {
-    u64 hash;
-    u32 file;
-    u32 token;
-    u32 type;
-    u32 extra;
-} BuiltSlot;
-
-typedef struct
-{
     u64 value;
     u32 node;
     u32 kind;
@@ -663,9 +654,6 @@ typedef struct
     u32 files_cap;
     u32 callbacks[16];
     u32 meta_types[2];
-    BuiltSlot *built;
-    u32 nbuilt;
-    u32 built_mask;
     GenericArg *generic_args;
     u32 ngeneric_args;
     u32 generic_args_cap;

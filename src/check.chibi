@@ -20,12 +20,11 @@ struct DeclFlags: u32 {
     open: bool,
     keeps_undefined: bool,
     entry: bool,
-    built: bool,
     optional: bool,
     generic: bool,
     instance: bool,
     rejected: bool,
-    unused: u11,
+    unused: u12,
 }
 
 const UNDEFINED_SKIP := 64
@@ -166,14 +165,6 @@ struct Member {
     type: TypeId,
     node: u32,
     value: u32,
-}
-
-struct BuiltSlot {
-    hash: u64,
-    file: u32,
-    token: u32,
-    type: TypeId,
-    extra: TypeId,
 }
 
 struct GenericArg {
@@ -666,9 +657,6 @@ struct Checker {
     files_cap: u32,
     callbacks: [EVAL_CALLBACKS]u32,
     meta_types: [2]TypeId,
-    built: ?[*]BuiltSlot = nil,
-    nbuilt: u32,
-    built_mask: u32,
     generic_args: ?[*]GenericArg = nil,
     ngeneric_args: u32,
     generic_args_cap: u32,
@@ -6969,7 +6957,7 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
         .parse => {
             return call_parse(c, file, token, first_arg, nargs)
         }
-        .fields, .kind, .type_name, .elem, .ident, .pointer, .many, .slice, .optional, .array, .make_struct, .make_union, .make_enum => {
+        .fields, .kind, .type_name, .elem, .ident => {
             return call_meta(c, file, node, token, name, first_arg, nargs)
         }
         _ => {}
@@ -13160,7 +13148,7 @@ fn is_captured(c: *Checker, file: u32, first: u32, name: NameId) -> bool {
         $grow(c.type_sites, c.type_sites_cap, TypeSite)
     }
     site := c.ntype_sites
-    c.type_sites!![site] = TypeSite.{ .file = file, .node = node, .end = end, .first = first, .count = c.ncaptures - first, .naming = built_naming(c, file, end) }
+    c.type_sites!![site] = TypeSite.{ .file = file, .node = node, .end = end, .first = first, .count = c.ncaptures - first, .naming = type_naming(c, file, end) }
     c.ntype_sites += 1
     words: [2]u32 = .[token, site]
     c.quotes += 1
@@ -14290,9 +14278,6 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
     }
     for i in first + 1..root {
         if kinds[i] in .{.quote_start, .index, .type_expr_start} {
-            return true
-        }
-        if kinds[i] == .call_args and kinds[i - 1] == .field and NameId(f.tokens.ids[f.nodes.tokens[i - 1]]) in .{.make_struct, .make_union, .make_enum} {
             return true
         }
         if kinds[i] == .call_args and kinds[i - 1] == .name {
@@ -17804,7 +17789,6 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, t.indexes))
     free(bitcast(?[*]u8, t.map))
     free(bitcast(?[*]u8, c.tuple_map))
-    free(bitcast(?[*]u8, c.built))
     free(bitcast(?[*]u8, c.generic_args))
     free(bitcast(?[*]u8, c.instances))
     free(bitcast(?[*]u8, c.type_sites))
