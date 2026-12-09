@@ -693,7 +693,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 622,
+    GRID_FUNCTIONS = 623,
 };
 
 typedef struct
@@ -802,12 +802,14 @@ static const char INTEROP[] =
     "struct Mw { a: ?i32, b: ?u8, c: ?f32 }\n"
     "struct Mf { a: ?f32 }\n"
     "struct Md { a: ?f64 }\n"
+    "struct Sz { a: int, b: int }\n"
     "\n"
     "const table := W.{ 7, 8, 9 }\n"
     "const K: int = -7\n"
     "\n"
     "extern fn labs(x: i64) -> i64\n"
     "extern fn memset(p: *[8]u8, c: i32, n: u64) -> *[8]u8\n"
+    "extern fn bzero(p: *Sz, n: u64)\n"
     "extern fn strlen(s: [*]u8) -> u64\n"
     "extern fn atoi(s: cstring) -> i32\n"
     "extern fn snprintf(buf: [*]u8, n: u64, fmt: [*]u8, ..) -> i32\n"
@@ -897,6 +899,16 @@ static const char INTEROP[] =
     "        chibi_cs_tick()\n"
     "    }\n"
     "    return n\n"
+    "}\n"
+    "\n"
+    "fn soa_zero(x: int) -> int {\n"
+    "    rows: @soa [3]Sz\n"
+    "    for i in 0..3 {\n"
+    "        rows[i].a = x + i\n"
+    "        rows[i].b = 2 * x\n"
+    "    }\n"
+    "    bzero(&rows[1], sizeof(Sz))\n"
+    "    return rows[0].a * 10000 + rows[1].a * 100 + rows[1].b + rows[2].b\n"
     "}\n"
     "\n"
     "fn fill(x: int) -> int {\n"
@@ -1875,6 +1887,7 @@ calls_c(const Build *b, int64_t x)
     ok &= gives("from_table", x, ((I1 *)symbol(b, "i0_from_table"))(CONTEXT, x), 9870987 + x);
     ok &= gives("wide", x, ((I1 *)symbol(b, "i0_wide"))(CONTEXT, x), 111 * x + 210);
     ok &= gives("fill", x, ((I1 *)symbol(b, "i0_fill"))(CONTEXT, x), 8 * x);
+    ok &= gives("soa_zero", x, ((I1 *)symbol(b, "i0_soa_zero"))(CONTEXT, x), 10002 * x);
     ok &= gives("vpoint", x, ((I1 *)symbol(b, "i0_vpoint"))(CONTEXT, x), point * 10 - 7);
     ok &= gives("literal_length", x, ((I1 *)symbol(b, "i0_literal_length"))(CONTEXT, x), 500 + x);
     ok &= gives("c_strings", x, ((I1 *)symbol(b, "i0_c_strings"))(CONTEXT, x), 274096 + x);

@@ -6888,7 +6888,7 @@ TEST_CASE(string_defaults)
     return true;
 }
 
-static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6", "ct7", "ct8", "ct9", "ct10", "ct11", "ct12", "ct13", "ct14", "ct15", "ct16", "ct17", "ct18", "ct19", "ct20", "ct21", "ct22", "ct23", "ct24", "ct25", "ct26", "ct27", "ct28", "ct29", "ct30", "ct31", "ct32", "ct33", "ct34", "ct35", "ct36", "ct37", "ct38", "ct39" };
+static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6", "ct7", "ct8", "ct9", "ct10", "ct11", "ct12", "ct13", "ct14", "ct15", "ct16", "ct17", "ct18", "ct19", "ct20", "ct21", "ct22", "ct23", "ct24", "ct25", "ct26", "ct27", "ct28", "ct29", "ct30", "ct31", "ct32", "ct33", "ct34", "ct35", "ct36", "ct37", "ct38", "ct39", "ct40" };
 
 static const CallCase COMPILE_TIME_CASES[] = {
     { "ct0", 1, 0, 895, 0 },
@@ -6981,6 +6981,9 @@ static const CallCase COMPILE_TIME_CASES[] = {
     { "ct39", 1, 0, 16102801, 0 },
     { "ct39", 2, 5, 16108851, 0 },
     { "ct39", 3, 9, 16113891, 0 },
+    { "ct40", 1, 0, 604099, 0 },
+    { "ct40", 2, 5, 816179, 0 },
+    { "ct40", 3, 9, 1026249, 0 },
 };
 
 TEST_CASE(compile_time_calls)

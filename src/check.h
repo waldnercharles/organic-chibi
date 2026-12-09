@@ -695,6 +695,8 @@ typedef struct
     u32 *soa_pending;
     u32 nsoa_pending;
     u32 soa_pending_cap;
+    u32 nsoa_rows;
+    u64 layout_mask;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

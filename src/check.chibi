@@ -28,7 +28,9 @@ struct DeclFlags: u32 {
     candidate: bool,
     member: bool,
     soa: bool,
-    unused: u8,
+    layout: bool,
+    soa_row: bool,
+    unused: u6,
 }
 
 const UNDEFINED_SKIP := 64
@@ -702,6 +704,8 @@ struct Checker {
     soa_pending: ?[*]TypeId = nil,
     nsoa_pending: u32,
     soa_pending_cap: u32,
+    nsoa_rows: u32,
+    layout_mask: u64,
 }
 
 struct LineStarts {
@@ -5655,6 +5659,27 @@ fn fill_soa(c: *Checker, type: TypeId) {
     f.defaults = form == TYPE_ARRAY and c.decls.flags[row].defaults
 }
 
+fn takes_soa_row(c: *Checker, list: u32) -> bool {
+    for i in 0..c.lists[list] {
+        t := TypeId(c.lists[list + 1 + i])
+        if c.types.kinds[t] in .{TYPE_POINTER, TYPE_MANY} and is_struct(c, TypeId(c.types.arg0[t])) and c.decls.flags[c.types.arg0[c.types.arg0[t]]].soa_row {
+            return true
+        }
+    }
+    return false
+}
+
+@cold fn mark_soa_row(c: *Checker, row: u32) {
+    d := &c.decls
+    d.flags[row].soa_row = true
+    c.nsoa_rows += 1
+    for k in 1..d.count {
+        if d.kinds[k] == DECL_FN and d.phases[k] >= PHASE_RESOLVED and !d.flags[k].general_call and !d.flags[k].generic and !d.flags[k].overloaded and takes_soa_row(c, c.types.arg0[d.types[k]]) {
+            d.flags[k].general_call = true
+        }
+    }
+}
+
 @cold fn soa_type(c: *Checker, file: u32, token: u32, plain: TypeId) -> TypeId {
     t := &c.types
     form := t.kinds[plain]
@@ -5681,6 +5706,9 @@ fn fill_soa(c: *Checker, type: TypeId) {
         }
     }
 
+    if !c.decls.flags[decl].soa_row {
+        mark_soa_row(c, decl)
+    }
     type := add_tuple(c, c.decls.files[decl], c.decls.roots[decl], c.nmembers, 0)
     c.decls.flags[t.arg0[type]] = DeclFlags.{ .soa = true }
     c.decls.phases[t.arg0[type]] = PHASE_RESOLVED
@@ -6244,6 +6272,9 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
     list := c.types.arg0[fn_]
     n := c.lists[list]
     total := if nargs > n then nargs else n
+    if c.nsoa_rows != 0 and kind != .call_value and layout_mask(c, list, first_arg, nargs) != 0 {
+        return call_layout(c, file, node, token, callee, first_arg, nargs)
+    }
 
     code := c.body.code
     if code.nextra + 2 * total + 2 > code.extra_cap {
@@ -6356,6 +6387,7 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
 const GENERIC_TYPE: u32 = 1
 const GENERIC_INT: u32 = 2
 const GENERIC_CAPTURE: u32 = 3
+const GENERIC_LAYOUT: u32 = 4
 
 fn subtree_first(kinds: [*]NodeKind, end: u32) -> u32 {
     i := end
@@ -7058,6 +7090,120 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: u32, narg
     return call_fn(c, file, node, token, chosen, first_arg, nargs)
 }
 
+fn layout_copy(c: *Checker, gen: u32, mask: u64, file: u32, token: u32) -> u32 {
+    base := c.ngeneric_args
+    add_generic_arg(c, GenericArg.{ .value = mask, .node = 0, .kind = GENERIC_LAYOUT })
+    hash := instance_hash(c, gen, base, 1)
+    found := find_instance(c, gen, base, 1, hash)
+    if found != 0 {
+        c.ngeneric_args = base
+        return found
+    }
+
+    reserve_decls(c, 1)
+    d := &c.decls
+    copy := d.count
+    d.count += 1
+    flags := d.flags[gen]
+    flags.layout = true
+    flags.general_call = false
+    flags.defaults = false
+    flags.exported = false
+    d.kinds[copy] = DECL_FN
+    d.flags[copy] = flags
+    d.names[copy] = d.names[gen]
+    d.files[copy] = d.files[gen]
+    d.firsts[copy] = d.firsts[gen]
+    d.roots[copy] = d.roots[gen]
+    d.guards[copy] = d.guards[gen]
+    d.copies[copy] = d.copies[gen]
+    d.phases[copy] = PHASE_DECLARED
+    add_instance(c, InstanceSlot.{ .hash = hash, .decl = copy, .generic = gen, .args = base, .nargs = 1, .file = file, .token = token })
+    return copy
+}
+
+fn layout_mask(c: *Checker, list: u32, first_arg: u32, nargs: u32) -> u64 {
+    n := c.lists[list]
+    mask: u64 = 0
+    for i in 0..(if nargs < n then nargs else n) {
+        o := c.stack[first_arg + i]
+        type := TypeId(c.lists[list + 1 + i])
+        if i < 64 and is_place(o) and is_soa(c, place_type(c, o)) and c.types.soas[place_type(c, o)] == type {
+            mask |= u64(1) << u64(i)
+        }
+    }
+    return mask
+}
+
+fn refuse_layouts(c: *Checker, file: u32, list: u32, first_arg: u32, mask: u64) {
+    for i in u32(0)..64 {
+        if mask >> u64(i) & 1 != 0 {
+            report(c, file, c.stack_tokens[first_arg + i], .mismatch, u32(place_type(c, c.stack[first_arg + i])), c.lists[list + 1 + i])
+        }
+    }
+}
+
+@cold fn call_c_layout(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: u32, nargs: u32, mask: u64) -> Operand {
+    rows: [64]SoaElem = undefined
+    temps: [64]u32 = undefined
+    for i in u32(0)..64 {
+        if mask >> u64(i) & 1 != 0 {
+            o := c.stack[first_arg + i]
+            type := place_type(c, o)
+            rows[i] = SoaElem.{ .base = o, .pointer = NO_SLOT, .index = ir_const(c, .i64, 0), .held = NO_SLOT, .index_type = .i64, .type = type }
+            keep_soa_base(c, &rows[i])
+            temps[i] = temp_slot(c, soa_row(c, type))
+            gather_soa(c, &rows[i], temps[i])
+            c.stack[first_arg + i] = address_of(c, file, c.stack_tokens[first_arg + i], Operand.{ .type = OPERAND_LOCAL, .ref = temps[i] })
+        }
+    }
+    r := call_fn(c, file, node, token, decl, first_arg, nargs)
+    for i in u32(0)..64 {
+        if mask >> u64(i) & 1 != 0 {
+            scatter_soa(c, &rows[i], Operand.{ .type = OPERAND_LOCAL, .ref = temps[i] })
+        }
+    }
+    return r
+}
+
+@cold fn call_layout(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: u32, nargs: u32) -> Operand {
+    d := &c.decls
+    fn_ := d.types[decl]
+    list := c.types.arg0[fn_]
+    mask := layout_mask(c, list, first_arg, nargs)
+    to_c := c.types.arg1[fn_] & FN_C_CALL != 0
+    f := d.flags[decl]
+    plain := mask != 0 and !(f.generic or f.instance or f.overloaded or f.member or f.entry) and c.types.arg1[fn_] & (FN_REST | FN_VARIADIC) == 0
+    pointers := true
+    for i in u32(0)..64 {
+        if mask >> u64(i) & 1 != 0 and c.types.kinds[c.lists[list + 1 + i]] != TYPE_POINTER {
+            pointers = false
+        }
+    }
+    if !plain or to_c and !pointers {
+        refuse_layouts(c, file, list, first_arg, mask)
+        return poison
+    }
+    if to_c {
+        return call_c_layout(c, file, node, token, decl, first_arg, nargs, mask)
+    }
+
+    copy := layout_copy(c, decl, mask, file, token)
+    saved := c.layout_mask
+    c.layout_mask = mask
+    ndiags := c.ndiags
+    need(c, copy, file, token)
+    c.layout_mask = saved
+    if c.types.arg1[d.types[copy]] & 0xFFFFFFFF == u64(TypeId.inferred) {
+        need_body(c, copy, file, token)
+    }
+    if c.ndiags > ndiags {
+        report(c, file, token, .instance_errors, u32(d.names[copy]), 0)
+        return poison
+    }
+    return call_fn(c, file, node, token, copy, first_arg, nargs)
+}
+
 @noinline fn call_general(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: u32, nargs: u32) -> Operand {
     if c.decls.flags[decl].generic {
         return call_generic(c, file, node, token, decl, first_arg, nargs, false)
@@ -7625,6 +7771,8 @@ fn adjust_receiver(c: *Checker, file: u32, first_arg: u32, fn_: TypeId) {
     p := TypeId(c.lists[list + 1])
     if c.types.kinds[p] == TYPE_POINTER and TypeId(c.types.arg0[p]) == place_type(c, r) {
         c.stack[first_arg] = address_of(c, file, c.stack_tokens[first_arg], r)
+    } else if is_soa(c, place_type(c, r)) and c.types.kinds[c.types.soas[place_type(c, r)]] == TYPE_POINTER and p == soa_row(c, place_type(c, r)) {
+        c.stack[first_arg] = soa_deref(c, file, c.stack_tokens[first_arg], r, false)
     }
 }
 
@@ -9475,7 +9623,7 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member: u32, pl
     member := find_member(c, c.types.arg0[row], name)
     if member == NO_SLOT {
         if dot_call_follows(c, file, token) {
-            return dot_call(c, file, token, gathered(c, o.ref))
+            return dot_call(c, file, token, soa_address(c, file, token, o.ref))
         }
         drop_soa_elem(c, x)
         report(c, file, token, .no_member, u32(name), u32(row))
@@ -14925,6 +15073,27 @@ fn drop_dollar_params(c: *Checker, file: u32, first: u32) {
     c.nmembers = n
 }
 
+@cold fn soa_signature(c: *Checker, decl: u32) {
+    d := &c.decls
+    if d.flags[decl].layout {
+        file := d.files[decl]
+        first := d.members[decl]
+        count := d.member_counts[decl]
+        list := reserve_list(c, count)
+        for i in 0..count {
+            p := &c.members[first + i]
+            if i < 64 and c.layout_mask >> u64(i) & 1 != 0 {
+                p.type = soa_type(c, file, c.files[file].nodes.tokens[p.node], p.type)
+            }
+            c.lists[list + 1 + i] = u32(p.type)
+        }
+        d.types[decl] = fn_type(c, list, c.types.arg1[d.types[decl]])
+        d.flags[decl].general_call = true
+    } else if takes_soa_row(c, c.types.arg0[d.types[decl]]) {
+        d.flags[decl].general_call = true
+    }
+}
+
 fn finish_signature(c: *Checker, decl: u32) {
     file := c.decls.files[decl]
     external := c.decls.bodies[decl] == NO_BODY
@@ -16322,6 +16491,9 @@ fn check_decl(c: *Checker, decl: u32) {
     }
     if d.kinds[decl] == DECL_FN {
         finish_signature(c, decl)
+        if c.nsoa_rows != 0 {
+            soa_signature(c, decl)
+        }
     } else if global {
         set_global(c, decl, root)
     }

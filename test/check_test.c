@@ -16934,6 +16934,46 @@ static const Case SOA_POINTERS[] = {
       "fn f(p: @soa *P) -> void\n" },
 };
 
+static const Case SOA_LAYOUTS[] = {
+    { "struct P { x: f32 }\n"
+      "fn bump(p: *P) {\n"
+      "    p.x += 1.0\n"
+      "}\n"
+      "fn sum(ps: []P) -> f32 {\n"
+      "    t: f32 = 0.0\n"
+      "    for p in ps {\n"
+      "        t += p.x\n"
+      "    }\n"
+      "    return t\n"
+      "}\n"
+      "fn use(v: @soa []P) -> f32 {\n"
+      "    bump(&v[0])\n"
+      "    v[1].bump()\n"
+      "    return sum(v)\n"
+      "}\n",
+      "struct P { x: f32 }\n"
+      "fn bump(p: *P) -> void\n"
+      "fn sum(ps: []P) -> f32\n"
+      "fn use(v: @soa []P) -> f32\n"
+      "fn bump(p: @soa *P) -> void\n"
+      "fn sum(ps: @soa []P) -> f32\n" },
+    { "struct P { x: f32 }\n"
+      "extern fn takes(p: [*]P, n: i32)\n"
+      "fn total(ps: []$T) -> i64 {\n"
+      "    return ps.len\n"
+      "}\n"
+      "fn use(v: @soa []P) -> i64 {\n"
+      "    takes(v.ptr, 1)\n"
+      "    return total(v)\n"
+      "}\n",
+      "a:7:13: `@soa [*]P` and `[*]P` don't mix without a conversion\n"
+      "a:8:12: nothing in this call sets `$T`\n"
+      "struct P { x: f32 }\n"
+      "extern fn takes(p: [*]P, n: i32) -> void\n"
+      "fn total is generic\n"
+      "fn use(v: @soa []P) -> int\n" },
+};
+
 static const Case QUOTES[] = {
     { "fn builders(prefix: string) -> code {\n"
       "    return $code {\n"
@@ -17638,6 +17678,9 @@ TEST_CASE(compile_time)
     }
     for (size_t i = 0; i < sizeof SOA_POINTERS / sizeof SOA_POINTERS[0]; i++) {
         REQUIRE(checks_to(&SOA_POINTERS[i].src, 1, 1, SOA_POINTERS[i].want));
+    }
+    for (size_t i = 0; i < sizeof SOA_LAYOUTS / sizeof SOA_LAYOUTS[0]; i++) {
+        REQUIRE(checks_to(&SOA_LAYOUTS[i].src, 1, 1, SOA_LAYOUTS[i].want));
     }
 
     static const char placed_lib[] = "fn swap(a: code, b: code) -> code {\n"
