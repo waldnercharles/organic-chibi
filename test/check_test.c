@@ -16884,8 +16884,8 @@ static const Case SOA[] = {
       "    a.len = 3\n"
       "    b2: [4]P\n"
       "    s: @soa []P = b2\n"
-      "}\n",
-      "a:2:8: `Node` depends on itself\n"
+      "}\n"
+      "struct Box { inner: @soa [2]Box }\n",
       "a:4:10: `a` is a parameter, so it can't be assigned\n"
       "a:8:8: `@soa` stores a struct's fields apart, so it takes `[N]T`, `[]T` or `[*]T` of a struct `T`, not `[]int`\n"
       "a:9:11: an element of `@soa [4]P` has no address of its own, since `@soa` stores each field apart; `&v[i].x` takes a field's address\n"
@@ -16894,10 +16894,12 @@ static const Case SOA[] = {
       "a:12:12: `@soa [4]P` has no member `nope`\n"
       "a:13:7: only a variable, a field, an element or `p.*` can be assigned to\n"
       "a:15:19: `[4]P` and `@soa []P` don't mix without a conversion\n"
+      "a:17:8: `Box` depends on itself\n"
       "struct P { x: f32, life: i32 }\n"
-      "struct Node { kids: ? }\n"
+      "struct Node { kids: @soa []Node }\n"
       "fn f(a: @soa [4]P) -> void\n"
-      "fn use() -> void\n" },
+      "fn use() -> void\n"
+      "struct Box { inner: ? }\n" },
 };
 
 static const Case QUOTES[] = {

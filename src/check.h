@@ -692,6 +692,9 @@ typedef struct
     SoaElem *soa_elems;
     u32 nsoa_elems;
     u32 soa_elems_cap;
+    u32 *soa_pending;
+    u32 nsoa_pending;
+    u32 soa_pending_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

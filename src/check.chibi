@@ -699,6 +699,9 @@ struct Checker {
     soa_elems: ?[*]SoaElem = nil,
     nsoa_elems: u32,
     soa_elems_cap: u32,
+    soa_pending: ?[*]TypeId = nil,
+    nsoa_pending: u32,
+    soa_pending_cap: u32,
 }
 
 struct LineStarts {
@@ -5163,7 +5166,10 @@ fn has_layout(c: *Checker, type_in: TypeId) -> bool {
     return is_slice(c, type) or is_storable(c, type)
 }
 
-fn lay_out_struct(c: *Checker, decl: u32) {
+fn lay_out_struct(c: *Checker, decl: u32) -> void {
+    if c.nsoa_pending != 0 {
+        fill_pending_soas(c, decl)
+    }
     first := c.decls.members[decl]
     end := first + c.decls.member_counts[decl]
     layout := reserve_list(c, 1 + 2 * (end - first))
@@ -5610,31 +5616,13 @@ fn tuple_type(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> TypeId {
     d.phases[decl] = PHASE_RESOLVED
 }
 
-@cold fn soa_type(c: *Checker, file: u32, token: u32, plain: TypeId) -> TypeId {
+fn fill_soa(c: *Checker, type: TypeId) {
     t := &c.types
+    plain := t.soas[type]
     form := t.kinds[plain]
-    row := TypeId(t.arg0[plain])
-    ok := form in .{TYPE_ARRAY, TYPE_SLICE, TYPE_MANY} and !(plain in .{.string, .cstring}) and t.indexes[plain] == 0
-    if !ok or !is_struct(c, row) or is_tuple(c, row) or is_memory_optional(c, row) or is_soa(c, row) {
-        report(c, file, token, .soa_elem, u32(plain), 0)
-        return .none
-    }
-    if t.soas[plain] != .none {
-        return t.soas[plain]
-    }
-
-    decl := t.arg0[row]
-    need(c, decl, file, token)
-    if c.decls.phases[decl] < PHASE_RESOLVED {
-        return .none
-    }
-    n := c.decls.member_counts[decl]
-    if n == 0 {
-        report(c, file, token, .unsupported, 0, 0)
-        return .none
-    }
-
-    first := c.decls.members[decl]
+    row := t.arg0[t.arg0[plain]]
+    first := c.decls.members[row]
+    n := c.decls.member_counts[row]
     slice := form == TYPE_SLICE
     at := c.nmembers
     reserve_members(c, n + u32(slice))
@@ -5650,18 +5638,76 @@ fn tuple_type(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> TypeId {
         c.nmembers += 1
     }
 
-    type := add_tuple(c, c.decls.files[decl], c.decls.roots[decl], at, n + u32(slice))
     soa := t.arg0[type]
-    c.decls.flags[soa] = DeclFlags.{ .soa = true }
+    c.decls.members[soa] = at
+    c.decls.member_counts[soa] = n + u32(slice)
     index_members(c, soa, at)
     lay_out_struct(c, soa)
     f := &c.decls.flags[soa]
-    f.no_zero = form == TYPE_MANY or form == TYPE_ARRAY and c.decls.flags[decl].no_zero
-    f.defaults = form == TYPE_ARRAY and c.decls.flags[decl].defaults
-    c.decls.phases[soa] = PHASE_RESOLVED
+    f.no_zero = form == TYPE_MANY or form == TYPE_ARRAY and c.decls.flags[row].no_zero
+    f.defaults = form == TYPE_ARRAY and c.decls.flags[row].defaults
+}
+
+@cold fn soa_type(c: *Checker, file: u32, token: u32, plain: TypeId) -> TypeId {
+    t := &c.types
+    form := t.kinds[plain]
+    row := TypeId(t.arg0[plain])
+    ok := form in .{TYPE_ARRAY, TYPE_SLICE, TYPE_MANY} and !(plain in .{.string, .cstring}) and t.indexes[plain] == 0
+    if !ok or !is_struct(c, row) or is_tuple(c, row) or is_memory_optional(c, row) or is_soa(c, row) {
+        report(c, file, token, .soa_elem, u32(plain), 0)
+        return .none
+    }
+    if t.soas[plain] != .none {
+        return t.soas[plain]
+    }
+
+    decl := t.arg0[row]
+    pending := form != TYPE_ARRAY and c.decls.busy[decl] != 0 and c.claims[c.nclaims - 1] == decl
+    if !pending {
+        need(c, decl, file, token)
+        if c.decls.phases[decl] < PHASE_RESOLVED {
+            return .none
+        }
+        if c.decls.member_counts[decl] == 0 {
+            report(c, file, token, .unsupported, 0, 0)
+            return .none
+        }
+    }
+
+    type := add_tuple(c, c.decls.files[decl], c.decls.roots[decl], c.nmembers, 0)
+    c.decls.flags[t.arg0[type]] = DeclFlags.{ .soa = true }
+    c.decls.phases[t.arg0[type]] = PHASE_RESOLVED
     t.soas[plain] = type
     t.soas[type] = plain
+    if !pending {
+        fill_soa(c, type)
+        return type
+    }
+    if c.nsoa_pending == c.soa_pending_cap {
+        c.soa_pending_cap = if c.soa_pending_cap != 0 then 2 * c.soa_pending_cap else 4
+        $grow(c.soa_pending, c.soa_pending_cap, TypeId)
+    }
+    c.soa_pending!![c.nsoa_pending] = type
+    c.nsoa_pending += 1
     return type
+}
+
+@cold fn fill_pending_soas(c: *Checker, decl: u32) {
+    k: u32 = 0
+    while k < c.nsoa_pending {
+        type := c.soa_pending!![k]
+        if c.types.arg0[c.types.arg0[c.types.soas[type]]] != decl {
+            k += 1
+            continue
+        }
+        c.nsoa_pending -= 1
+        c.soa_pending!![k] = c.soa_pending!![c.nsoa_pending]
+        if c.decls.member_counts[decl] == 0 {
+            report(c, c.decls.files[decl], c.files[c.decls.files[decl]].nodes.tokens[c.decls.roots[decl]], .unsupported, 0, 0)
+        } else {
+            fill_soa(c, type)
+        }
+    }
 }
 
 fn holds_128_bit(c: *Checker, type_in: TypeId, ints: bool) -> bool {
@@ -18795,6 +18841,7 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, c.captures))
     free(bitcast(?[*]u8, c.receivers))
     free(bitcast(?[*]u8, c.soa_elems))
+    free(bitcast(?[*]u8, c.soa_pending))
     free(bitcast(?[*]u8, c.set_map))
     free(bitcast(?[*]u8, c.set_vars))
     free(bitcast(?[*]u8, c.set_inputs))
