@@ -204,6 +204,16 @@ typedef struct
 
 typedef struct
 {
+    Operand base;
+    u32 pointer;
+    u32 index;
+    u32 held;
+    u32 index_type;
+    u32 type;
+} SoaElem;
+
+typedef struct
+{
     u32 name;
     u64 previous;
 } Binding;
@@ -491,6 +501,7 @@ typedef struct
     u32 *optionals;
     u32 *slices;
     u32 *indexes;
+    u32 *soas;
     u32 count;
     u32 cap;
     u32 *map;
@@ -678,6 +689,9 @@ typedef struct
     Receiver *receivers;
     u32 nreceivers;
     u32 receivers_cap;
+    SoaElem *soa_elems;
+    u32 nsoa_elems;
+    u32 soa_elems_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

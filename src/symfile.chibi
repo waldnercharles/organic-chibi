@@ -552,7 +552,7 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
     n := c.decls.member_counts[decl]
     tuple := c.decls.flags[decl].tuple or c.decls.flags[decl].optional
 
-    if tuple {
+    if tuple or c.decls.flags[decl].soa {
         bytes_u8(b, ABBREV_ANONYMOUS_STRUCT)
     } else {
         name := names_get(c.names, c.decls.names[decl])
@@ -564,7 +564,7 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
         m := &c.members[first + i]
         digits: [12]u8 = undefined
         field := names_get(c.names, m.name)
-        if tuple {
+        if tuple or m.name == .none {
             field = Name.{
                 .text = digits[0..].ptr,
                 .len = bitcast(u32, snprintf(digits[0..].ptr, sizeof([12]u8), "%u", i)),

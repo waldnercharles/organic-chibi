@@ -78,6 +78,7 @@ const NAME_ROWS := NameRow.[
     .{ "parse", "parse", "" },
     .{ "type", "type", "" },
     .{ "where", "where", "" },
+    .{ "soa", "soa", "" },
 ]
 
 fn builtin_type_count() -> int {

@@ -629,6 +629,13 @@ fn parse_operand(p: *Parser) -> void {
             parse_type_expr(p)
             return
         }
+        if kind == .at {
+            p.operand_types += 1
+            parse_composite_type(p)
+            p.operand_types -= 1
+            parse_postfix(p)
+            return
+        }
 
         msg: [*]u8 = if kind == .undefined then "use `undefined` only as `name: Type = undefined`" else if kind == .unwrap then "use `!!` only after a value on the same line" else if kind == .if then "put parentheses around an `if` expression inside another expression" else "expected an expression"
         parser_fail(p, msg)
@@ -962,7 +969,24 @@ fn parse_type_args(p: *Parser) {
     parser_emit(p, .call, close)
 }
 
-fn parse_composite_type(p: *Parser) {
+@noinline fn parse_soa_type(p: *Parser) -> void {
+    at := p.pos
+    if p.tokens.kinds[at + 1] != .ident or NameId(p.tokens.ids[at + 1]) != .soa {
+        p.pos += 1
+        parser_fail(p, "expected `soa` after `@` in a type")
+        return
+    }
+    if p.tokens.kinds[at + 2] != .lbrack {
+        p.pos += 2
+        parser_fail(p, "expected `[N]T`, `[]T` or `[*]T` after `@soa`")
+        return
+    }
+    p.pos += 2
+    parse_composite_type(p)
+    parser_emit(p, .soa_type, at)
+}
+
+fn parse_composite_type(p: *Parser) -> void {
     at := p.pos
     kind := p.tokens.kinds[at]
     if kind == .ident {
@@ -1009,7 +1033,7 @@ fn parse_composite_type(p: *Parser) {
     }
 
     optional := kind in .{.question, .or_else}
-    if !(kind in .{.star, .lbrack, .fn, .extern, .not, .lparen}) and !optional {
+    if !(kind in .{.star, .lbrack, .fn, .extern, .not, .lparen, .at}) and !optional {
         parser_fail(p, "expected a type")
         return
     }
@@ -1036,6 +1060,8 @@ fn parse_composite_type(p: *Parser) {
         p.pos += 1
         parse_type(p)
         parser_emit(p, .pointer_type, at)
+    } else if kind == .at {
+        parse_soa_type(p)
     } else if kind == .not {
         p.pos += 1
         if expect_value_type(p, at) {

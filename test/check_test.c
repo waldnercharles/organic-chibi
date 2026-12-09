@@ -16852,6 +16852,54 @@ static const Case GENERICS[] = {
       "fn twice($T = int)(a: int, b: int) -> int\n" },
 };
 
+static const Case SOA[] = {
+    { "struct P { x: f32, life: i32 = 3 }\n"
+      "fn f(a: @soa [4]P, s: @soa []P, m: @soa [*]P) -> i64 {\n"
+      "    return a.len + s.len + i64(a[0].life) + i64(s[1].life) + i64(m[2].life)\n"
+      "}\n"
+      "fn first(s: @soa []$T) -> T {\n"
+      "    return s[0]\n"
+      "}\n"
+      "fn use(a: @soa [4]P) -> P {\n"
+      "    b := a\n"
+      "    return first(b[1..3])\n"
+      "}\n",
+      "struct P { x: f32, life: i32 = 3 }\n"
+      "fn f(a: @soa [4]P, s: @soa []P, m: @soa [*]P) -> int\n"
+      "fn first is generic\n"
+      "fn use(a: @soa [4]P) -> P\n"
+      "fn first($T = P)(s: @soa []P) -> P\n" },
+    { "struct P { x: f32, life: i32 }\n"
+      "struct Node { kids: @soa []Node }\n"
+      "fn f(a: @soa [4]P) {\n"
+      "    a[0].x = 1.0\n"
+      "}\n"
+      "fn use() {\n"
+      "    a: @soa [4]P\n"
+      "    b: @soa []int\n"
+      "    p := &a[1]\n"
+      "    a[4].x = 1.0\n"
+      "    a[1].nope = 2\n"
+      "    q := a.nope\n"
+      "    a.len = 3\n"
+      "    b2: [4]P\n"
+      "    s: @soa []P = b2\n"
+      "}\n",
+      "a:2:8: `Node` depends on itself\n"
+      "a:4:10: `a` is a parameter, so it can't be assigned\n"
+      "a:8:8: `@soa` stores a struct's fields apart, so it takes `[N]T`, `[]T` or `[*]T` of a struct `T`, not `[]int`\n"
+      "a:9:11: an element of `@soa [4]P` has no address of its own, since `@soa` stores each field apart; `&v[i].x` takes a field's address\n"
+      "a:10:7: index 4 is out of range for `@soa [4]P`\n"
+      "a:11:10: `P` has no member `nope`\n"
+      "a:12:12: `@soa [4]P` has no member `nope`\n"
+      "a:13:7: only a variable, a field, an element or `p.*` can be assigned to\n"
+      "a:15:19: `[4]P` and `@soa []P` don't mix without a conversion\n"
+      "struct P { x: f32, life: i32 }\n"
+      "struct Node { kids: ? }\n"
+      "fn f(a: @soa [4]P) -> void\n"
+      "fn use() -> void\n" },
+};
+
 static const Case QUOTES[] = {
     { "fn builders(prefix: string) -> code {\n"
       "    return $code {\n"
@@ -17550,6 +17598,9 @@ TEST_CASE(compile_time)
     }
     for (size_t i = 0; i < sizeof GENERICS / sizeof GENERICS[0]; i++) {
         REQUIRE(checks_to(&GENERICS[i].src, 1, 1, GENERICS[i].want));
+    }
+    for (size_t i = 0; i < sizeof SOA / sizeof SOA[0]; i++) {
+        REQUIRE(checks_to(&SOA[i].src, 1, 1, SOA[i].want));
     }
 
     static const char placed_lib[] = "fn swap(a: code, b: code) -> code {\n"

@@ -85,6 +85,8 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "assign_constant", "`%n` is a constant, so it can't be assigned" },
     .{ "assign_result", "a call's result can't be assigned; copy it to a local to change it" },
     .{ "not_addressable", "only a variable, a field, an element or `p.*` has an address" },
+    .{ "soa_address", "an element of `%T` has no address of its own, since `@soa` stores each field apart; `&v[i].x` takes a field's address" },
+    .{ "soa_elem", "`@soa` stores a struct's fields apart, so it takes `[N]T`, `[]T` or `[*]T` of a struct `T`, not `%T`" },
     .{ "address_param", "`%n` is a parameter, so `&` can't take its address" },
     .{ "address_loop_variable", "`%n` is a loop variable, so `&` can't take its address" },
     .{ "address_constant", "`%n` is a constant, so `&` can't take its address; use its value, or copy it to a global variable" },
