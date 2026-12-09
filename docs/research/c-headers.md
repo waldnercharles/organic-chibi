@@ -16,10 +16,16 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **Decided 2026-12-08:**
   - A declarations-only reader in the compiler reads clang's preprocessed C (R-C). That reader later becomes chibi's own header parser.
   - Misses are cached per user, and a command writes a translation to commit (K-A). The curated libraries ship translations made this way.
+  - A written `*void` is C's untyped pointer. Any pointer converts to it implicitly, and back only through `bitcast`. `*T` with `T = void` in generic code is a different type with no spelling.
+  - The import drops a prefix it names, as Odin's `link_prefix` does: `sdl.Init`, `sdl.Window`.
+  - The curated libraries read as if written in chibi, as Odin's `vendor:` bindings read as Odin. `?` is the exception: a pointer is `*T` unless NULL means something to the library.
+- **Odin writes its SDL3 bindings by hand, and keeping them right has a cost.** About 21 of the 117 commits to `vendor/sdl3` fixed wrong declarations, 7 of them about which pointers may be nil (section 7).
+- **SDL3's docs and source together settle most pointers.** Of 1,494 pointer parameters, the docs say 314 accept NULL, and the source rejects NULL for 596 of the 1,168 the docs don't mention. Of 264 pointer results, 161 are NULL on failure and 55 are NULL to mean "none" (section 8).
 - **Still open, with recommendations:**
-  - Let clang expand every object-like macro, and keep each one whose expansion is a constant (M-B). Function-like macros under M-C would differ from C (section 4).
-  - Pointers become `?*T`, or `*T` where a header says they can't be null.
-  - Names: keep C's or drop a prefix, and what `*void` means.
+  - How the curated bindings are made: by hand, starting from the import's draft, with a check against the headers in the tests (B-B, section 7).
+  - What a raw import assumes about NULL: parameters `*T`, and results and fields `?*T`, unless the header says otherwise (section 8).
+  - Whether failures become chibi errors: errors for the 161 pointer results that are NULL on failure, and C's `bool` elsewhere (E-B, section 8).
+  - Macros in raw imports: clang expands every object-like macro, and the import keeps each one whose expansion is a constant (M-B). The curated libraries write function-like macros as typed chibi functions (section 4).
 
 ## 1. What the headers hold
 
@@ -81,7 +87,8 @@ The `__asm__` names matter for linking: glibc's `fscanf` is bound to the symbol 
 - **Swift.** ClangImporter imports object-like macros "that use literals for string, floating-point, or integer values, or use operators like +, -, >, and == between literals or previously defined macros" ([Apple](https://developer.apple.com/documentation/swift/using-imported-c-macros-in-swift)). `(unsigned char)78` didn't import ([forum](https://forums.swift.org/t/bug-limitation-in-clang-importer-with-typecast-defines/39421)).
 - **Rust's bindgen.** It turns simple object-like macros into constants through its `cexpr` evaluator. It doesn't expand function-like macros, an issue open since 2017 ([#753](https://github.com/rust-lang/rust-bindgen/issues/753)), because it "doesn't include a reimplementation of the C preprocessor" ([LWN](https://lwn.net/Articles/992693/)).
 - **Go's cgo.** It asks gcc for the `#define`s in use and takes simple ones directly. It classifies other names by compiling probe code and reading the errors and the DWARF debug info ([gcc.go](https://go.googlesource.com/go/+/HEAD/src/cmd/cgo/gcc.go)). The DWARF route has broken on how gcc and clang encode unsigned constants ([#39136](https://golang.org/issue/39136)).
-- **Odin and Jai** (unverified): neither imports headers. Generators built on libclang write bindings ahead of time, and projects commit them.
+- **Odin** doesn't import headers. Its `vendor:` bindings are written by hand and ship with the compiler; section 7 has what `vendor:sdl3` uses and what keeping it right has cost. **Jai** (unverified) doesn't import headers either: generators built on libclang write bindings ahead of time, and projects commit them.
+- **SDL3-CS** generates C# from clang's output and records the intent of 565 pointer parameters by hand. **Rust's `libc` crate** is written by hand, and its `ctest` tests check it against the real headers (section 7).
 
 ## 3. Where the translation runs
 
@@ -163,6 +170,8 @@ A generic chibi function differs from such a macro in three ways:
 
 M-C limited to the 79 macros that use each argument at most once removes the first difference. The second stays, and the 80 others stay stubs.
 
+**In the curated libraries, people write the macros (2026-12-08).** A person writes each macro worth keeping as a typed chibi function, as Odin's `vendor:sdl3` has 98 procedures with bodies, such as `AUDIO_BITSIZE :: proc "c" (x: AudioFormat) -> Uint16`. The person picks the parameter and result types, so no call is refused for mixing types and nothing overflows where C would have widened; the person checks that no caller relied on a second evaluation; and a `const` runs the call while compiling. None of the three differences remains, and the 61 empty, attribute, string and statement macros need no binding. The import's first draft (section 7) can still translate the 79 single-use macros for that person to type and check. M-B against M-C then matters only for raw imports, where nobody reviews the translation, and M-B stays the recommendation there.
+
 ## 5. Where the cache lives
 
 A hit has to be found without running clang. The cache entry keeps a manifest: the header's name, the target, the defines, clang's version, and the 110 files clang read, each with its size, modification time and hash. A build re-checks those files, and hashes one again only when its size or time has changed, as Zig's cache and ccache's direct mode do. A new header placed earlier on the include path goes unnoticed until the next miss, which is the same limit Zig and ccache accept.
@@ -182,27 +191,116 @@ A hit has to be found without running clang. The cache entry keeps a manifest: t
 
 | C | chibi | Why, and what else was considered |
 |---|---|---|
-| Names | unchanged: `SDL.SDL_Init`, `SDL.SDL_INIT_VIDEO`; or with a prefix the import names dropped: `sdl.Init`, `sdl.INIT_VIDEO`, `sdl.Window` | Zig and cgo keep C's names, so C documentation and search still apply. Odin's `vendor:sdl3` drops the prefix and binds `Init` to `SDL_Init` with `@(link_prefix="SDL_")` on its foreign blocks. It also turns flags into bit sets (`InitFlags :: distinct bit_set[InitFlag; Uint32]`) and event types into an enum used as `.QUIT`, which is curation by hand, not translation ([sdl3_init.odin](https://raw.githubusercontent.com/odin-lang/Odin/master/vendor/sdl3/sdl3_init.odin), [sdl3_events.odin](https://raw.githubusercontent.com/odin-lang/Odin/master/vendor/sdl3/sdl3_events.odin)). Dropping a prefix needs an `extern fn` whose name differs from its symbol, which glibc's `__asm__` names need anyway. SDL's key codes start with `SDLK_`, so dropping `SDL_` leaves `sdl.SDLK_ESCAPE` |
+| Names | the import drops a prefix it names (decided 2026-12-08): `sdl.Init`, `sdl.INIT_VIDEO`, `sdl.Window` | The owner chose Odin's example. Odin's `vendor:sdl3` binds `Init` to `SDL_Init` with `@(link_prefix="SDL_")` on its foreign blocks. It also turns flags into bit sets (`InitFlags :: distinct bit_set[InitFlag; Uint32]`) and event types into an enum used as `.QUIT`, which is curation by hand, not translation ([sdl3_init.odin](https://raw.githubusercontent.com/odin-lang/Odin/master/vendor/sdl3/sdl3_init.odin), [sdl3_events.odin](https://raw.githubusercontent.com/odin-lang/Odin/master/vendor/sdl3/sdl3_events.odin)). Zig and cgo keep C's names, so C documentation and search still apply. Dropping a prefix needs an `extern fn` whose name differs from its symbol, which glibc's `__asm__` names need anyway. SDL's key codes start with `SDLK_`, so dropping `SDL_` leaves `sdl.SDLK_ESCAPE` unless the curated binding renames them |
 | `int`, `long`, `char`, `size_t` and other C integers | the target's sizes: `long` is `i64` on Linux and macOS and `i32` on Windows | The translation differs per target, which the cache key already includes |
-| `T *` | `?*T`, or `*T` where the header says the pointer can't be null | C can pass and return null. `*T` converts to `?*T` without a cast, so a `?*T` parameter costs callers nothing, and `?` matters mostly for results and fields. Results need `!!` or a nil check, which is correct for `SDL_CreateWindow`. Headers say so in three ways, when they say it at all. clang's `_Nonnull` and `_Nullable` are common in Apple's SDKs and absent from SDL3. GCC's `nonnull` attribute appears 170 times in the four glibc headers. SDL3's comments mention NULL in 218 of 1,225 `\returns` lines, and 256 of its functions return a pointer. A notes file beside the header, as clang's API notes give Swift nullability per parameter and result without editing the header, can carry the rest for the curated libraries ([API notes](https://clang.llvm.org/docs/APINotes.html)). [adopt-or-settle.md](adopt-or-settle.md) 2.5 recommended `?[*]T` for pointers to numbers; out-parameters such as `SDL_GetWindowSize(window, &w, &h)` would then need a conversion, since `*i32` doesn't convert to `?[*]i32` (tested). Zig made a separate C pointer type, `[*c]T`, nullable and indexable. chibi would need a new pointer kind for that |
+| `T *` | in the curated libraries, `*T` unless NULL means something to the library (decided 2026-12-08); in a raw import, parameters `*T`, and results and fields `?*T`, unless the header says otherwise (open) | Section 8 has the evidence and the defaults. `*T` converts to `?*T` without a cast. Headers state nullability with clang's `_Nonnull` and `_Nullable`, common in Apple's SDKs and absent from SDL3, and with GCC's `nonnull` attribute, which appears 170 times in the four glibc headers. Clang's API notes give Swift nullability per parameter and result in a file beside the header ([API notes](https://clang.llvm.org/docs/APINotes.html)). [adopt-or-settle.md](adopt-or-settle.md) 2.5 recommended `?[*]T` for pointers to numbers; out-parameters such as `SDL_GetWindowSize(window, &w, &h)` would then need a conversion, since `*i32` doesn't convert to `?[*]i32` (tested). Zig made a separate C pointer type, `[*c]T`, nullable and indexable, and Swift and Kotlin have their own third kinds; deciding each pointer's kind avoids one |
 | `const char *` | `?cstring` | String literals and `cstring` values pass as they are (tested). A `char *` buffer becomes `?[*]u8` |
-| `void *` | `?*void`, once the open question of what `*void` means is settled as Zig's `*anyopaque`: any pointer converts to it, and back only with `bitcast` | SDL3 writes `void *` 261 times. Until `*void` is settled, `?[*]u8`, which is what the hand-written bindings use, and every caller then needs a `bitcast` |
+| `void *` | `*void` (decided 2026-12-08), or `?*void` by the rules above; a raw import's `void *` parameters are `?*void` | A written `*void` is C's untyped pointer: no dereference, no indexing, and no deducing a generic's `T` from it. Any pointer converts to it implicitly, and back only with `bitcast`, which checks alignment. SDL3 writes `void *` 261 times. 39 of its 70 `void *` parameters are `userdata`, which SDL passes on and never dereferences. The hand-written bindings use `?[*]u8`, so every caller needs a `bitcast` |
 | A struct with no body, as `SDL_Window` | an empty struct, `struct SDL_Window {}`, as Odin's `Window :: struct {}` | SDL3 has 41 such handles. The hand-written bindings use `*u8`, so a window passed where a renderer is expected compiles. With empty structs it is an error today: "`*SDL_Window` and `?*SDL_Renderer` don't mix without a conversion" (tested). A value `x: SDL_Window` and `sizeof(SDL_Window)` also compile, with size 0. Forbidding them would be Zig's `opaque {}`, a language addition this step doesn't need |
 | A struct or union with a body | a chibi struct or union, which already has C's layout | Bitfields and flexible array members become stubs until a header needs them; SDL3 has neither |
-| `enum` | its C integer type, as `const SDL_EventType := u32`, with each constant an untyped integer constant | `e.type == SDL.SDL_EVENT_QUIT` must compile with `type` a `Uint32` field. `u32 == i32` doesn't (tested), and a chibi enum would need a conversion at every such comparison |
+| `enum` | in a raw import, its C integer type, as `const SDL_EventType := u32`, with each constant an untyped integer constant; in the curated libraries, an open enum, as `enum EventType: u32 { quit = 0x100, …, _ }` | In a raw import, `e.type == SDL.SDL_EVENT_QUIT` must compile with `type` a `Uint32` field. `u32 == i32` doesn't (tested), and a chibi enum would need a conversion at every such comparison. The curated binding declares the fields that hold one as that enum, so `e.type == .quit` compiles, as Odin's `.QUIT` does, and the `_` admits values a later SDL adds |
+| Flags, as `SDL_INIT_VIDEO` | in a raw import, constants; in the curated libraries, a packed struct, as `struct InitFlags: u32 { timer: bool, unused: u3, audio: bool, video: bool, … }`, so `sdl.Init(.{ .video = true })` | Odin's `vendor:sdl3` uses `bit_set` 20 times. A packed struct's literal folds to one constant, and `flags.video` reads one bit |
 | A function pointer | an `extern fn` type | chibi already calls through `extern fn` values (2026-12-03) |
 | `...` | chibi's `..` | It is already built for C calls |
 | `static inline` functions | stubs, for now | They have no symbol to bind to. Translating their bodies needs `translate/`'s statement code; SDL3 has 15 |
 | `__asm__("__isoc99_fscanf")` | the `extern fn` binds to that symbol | chibi needs a way to give an `extern fn` a symbol other than its name |
 | `_Static_assert` | checked against chibi's layout while importing | This checks the translation for free |
 
-## 7. What gets built first
+## 7. How the curated bindings are made
 
-1. The reader and the declarations it needs for glibc and SDL3 on x86-64 and arm64 Linux, and the layout test against clang.
+The owner decided on 2026-12-08 that the curated libraries read as if written in chibi: names without the library's prefix, chibi's types and features wherever they fit, and `?` only where NULL means something. The owner then asked whether writing them by hand, as Odin does, is worth its cost, and whether its benefits can be had without that cost.
+
+**What Odin's hand-written bindings give.** On 2026-12-08, `vendor/sdl3` on Odin's master had 57 files and 7,096 lines declaring 1,273 foreign procedures. It drops `SDL_` with `link_prefix` in 80 foreign blocks and uses Odin's types throughout: 116 enums, 20 bit sets, 53 distinct types, 209 multi-pointers `[^]T` for arrays, 43 `#by_ptr` parameters, `Maybe(^T)` 49 times where SDL allows nil, and 98 procedures with bodies in place of SDL's macros.
+
+**What they cost.** `vendor/sdl3` has 117 commits from 2025-01-22 to 2026-12-01 ([history](https://github.com/odin-lang/Odin/commits/master/vendor/sdl3)). About 21 fixed declarations that were wrong, 7 of them about which pointers may be nil. Each was found by someone whose program misbehaved:
+- Until 2025-02-12, seven window functions took `window: Window`, a value of the empty struct, instead of `^Window` ([9bf0b38](https://github.com/odin-lang/Odin/commit/9bf0b38)).
+- Until 2025-04-15, `SetWindowMouseRect` took `#by_ptr rect: Rect`, which can't be nil, though SDL destroys the barrier when `rect` is NULL ([990cc56](https://github.com/odin-lang/Odin/commit/990cc56)).
+- On 2026-06-23, 17 months in, a commit titled "Correct numerous issues with SDL3 and add missing procedures" ([8f83598](https://github.com/odin-lang/Odin/commit/8f83598)).
+
+**How others avoid writing everything.** SDL3-CS, the C# binding, generates its code from clang's output, through c2ffi's JSON. In `UserProvidedData.cs` it records by hand the intent of 565 pointer parameters, among them 211 outputs, 84 references, 45 arrays and 55 still unknown, changed in 38 commits from 2024-09 to 2026-01 ([file](https://github.com/flibitijibibo/SDL3-CS/blob/main/GenerateBindings/UserProvidedData.cs)). Clang's API notes set names and nullability for Swift in a file beside the headers. Rust's `libc` crate is written by hand, and its `ctest` tests compile the real headers and compare sizes, alignments, field offsets, constants and function signatures ([ctest](https://crates.io/crates/ctest)).
+
+```c
+/**
+ * \param window the window that will be associated with the barrier.
+ * \param rect a rectangle area in window-relative coordinates. If NULL the
+ *             barrier for the specified window will be destroyed.
+ */
+extern SDL_DECLSPEC bool SDLCALL SDL_SetWindowMouseRect(SDL_Window *window, const SDL_Rect *rect);
+```
+
+```chibi
+extern fn SetWindowMouseRect(window: *Window, rect: ?*Rect) -> bool
+```
+
+The chibi line binds `SDL_SetWindowMouseRect` through a prefix the file names once; how it names it comes with the step.
+
+| | B-A: by hand, as Odin | B-B: by hand, checked against the headers | B-C: generated from notes, as SDL3-CS |
+|---|---|---|---|
+| What people edit | the binding | the binding, starting from the import's draft | a notes file, and a second file for helpers the notes can't express |
+| What a binding can use | any chibi feature | any chibi feature | what the notes format can say |
+| SDL3's first version | 1,271 functions typed by hand | the import's draft: prefixes dropped, enums, flags, and nullability from section 8's evidence | the generator's output |
+| A new SDL release | someone reads the changelog | the check lists new and changed declarations, each with a draft | regenerate, then add the notes the generator asks for |
+| Odin's `window: Window` | found by a crash | the check fails: C takes a pointer there | can't happen |
+| Odin's `SetWindowMouseRect` | found by a user | the check reports that SDL's docs and source accept NULL | the notes decide, warned by the same evidence |
+
+**Recommendation: B-B.** The binding stays ordinary chibi that people shape freely, as Odin's does, and tools take over the two costs Odin pays by hand: typing the first version, and noticing when it's wrong. The check runs in the test suite and whenever a library is updated:
+- It fails when an `extern fn` names no C function, or passes its arguments or result differently from C, and when a struct's size, alignment or field offsets differ from clang's, which the layout test of section 3 already compiles.
+- It lists each pointer whose `*T` or `?*T` contradicts the evidence of section 8, for a person to confirm.
+- It lists the declarations the header has and the binding lacks, each with a draft.
+
+B-C keeps people's edits smaller, a notes file instead of a whole binding, but a binding then uses only what the notes format can say, and its helpers live in a second file. Vulkan is the one curated library worth generating outright: its registry, `vk.xml`, already records which pointers are optional and which parameter holds an array's length.
+
+## 8. Which pointers may be NULL
+
+Measured 2026-12-08 on SDL 3.4.0's headers and source. A script read each function's `\param` and `\returns` comments and found its definition in `src/` for 1,256 of the 1,271 documented functions. It sorted each comment by its wording ("may be NULL", "NULL to …", "if non-NULL", "may not be NULL"), and each definition by how it treats the pointer. SDL rejects NULL with `CHECK_PARAM(invalid)` (567 uses), which asserts in debug configurations and returns an error otherwise, and with `CHECK_WINDOW_MAGIC` and its kin (about 340 uses); a test such as `if (w)` accepts it. Both sorts are heuristic, so the counts are approximate.
+
+| Docs say | Pointer parameters | Source accepts NULL | Source rejects NULL | Both | Source doesn't check | No body found |
+|---|---|---|---|---|---|---|
+| NULL is allowed | 314 | 162 | 5 | 3 | 142 | 2 |
+| nothing | 1,168 | 119 | 596 | 20 | 398 | 35 |
+| NULL isn't allowed | 12 | 0 | 3 | 0 | 9 | 0 |
+
+- **Where both speak, they agree.** Of the 314 parameters documented as accepting NULL, the source rejects 5, and those comments describe what the pointer receives: `SDL_CreateWindowAndRenderer`'s `window` is "a pointer filled with the window, or NULL on error".
+- **The source settles most of what the docs leave out.** It rejects NULL for 596 of the 1,168 undocumented parameters, which become `*T`. It accepts NULL for 119, mostly functions such as `SDL_DestroyAsyncIOQueue` that ignore NULL, as `free` does; a person decides whether those take `?*T`.
+- **About 400 parameters need one more step.** The function passes the pointer on, or dereferences it without a check. Following the call one level settles many, and a person settles the rest.
+- **About 113 of the 314 are outputs,** as `SDL_GetWindowSize`'s `w` and `h` ("a pointer filled in with the width of the window, may be NULL"). A binding that returns outputs as results has no `?` there.
+
+Of 264 functions that return a pointer, 161 return NULL on failure, 55 return NULL to mean "none" (`SDL_GetCurrentAudioDriver` returns "NULL if no driver has been initialized"), and 48 never return NULL. In all, 615 functions report failure through `SDL_GetError()`, 365 of them with a `bool`.
+
+**Other bindings as evidence.**
+- Odin's `vendor:sdl3` writes `Maybe(^T)` 49 times.
+- SDL3-CS records outputs, references and arrays, not nullability. C#'s `ref` and `out` can't be null, so it marks `SDL_GetWindowSize`'s `w` and `h` as `Out` although SDL accepts NULL there.
+- Zig's `std.c` declares libc by hand: `fopen` returns `?*FILE` and `getenv` `?[*:0]u8`, and 25 of its 324 functions return an optional pointer.
+- For glibc, the headers' `nonnull` attributes are the main evidence, with 170 uses in four headers.
+
+Reading another binding as evidence is fine. Copying its data into chibi's repository would be vendoring, which needs the owner's notice first.
+
+**Defaults.**
+- **The curated libraries:** `*T`, unless the docs or the source give NULL a meaning. A person decides each case the evidence flags.
+- **A raw import (open):** parameters `*T` unless the header says NULL is allowed, results and fields `?*T` unless the header says they're never NULL, and `void *` parameters `?*void`, because libraries pass them on. A header says so through `_Nullable` and `_Nonnull`, GCC's `nonnull` and `returns_nonnull`, and, if the reader keeps comments (`clang -E -C`), comments such as SDL's. Each default fails safe. A parameter wrongly marked `*T` costs a compile error where a caller needs `nil`, and the fix is to commit the translation and edit it. A result wrongly marked `*T` would let a NULL through unchecked.
+
+**Failures (open).** C reports failure through a result: SDL3's 161 pointer results are NULL on failure, and its 365 `bool` results are `false`. chibi has errors (`-> !T`, `try`, `catch`), so a curated binding can return one instead, `error.sdl`, with the message from `sdl.GetError()` as in C:
+
+```chibi
+window := try sdl.CreateWindow("cel-shooter", 1280, 720, .{ .resizable = true })
+sdl.RenderClear(renderer)
+```
+
+| | E-A: C's results, as Odin | E-B: errors where a pointer result fails | E-C: errors for every failure |
+|---|---|---|---|
+| `CreateWindow` returns | `?*Window` | `!*Window` | `!*Window` |
+| `RenderClear` returns | `bool` | `bool` | `!void`, so every call needs `try` or `catch` |
+| Pointer results with `?` | 216 | 55, where NULL means "none" | 55 |
+| Wrappers in the binding | none | 161 | 615 |
+
+**Recommendation: E-B.** `?` then means "none" and an error means "failed", and a render loop doesn't need `try` on every line. Each wrapper is a short chibi function that the C backend inlines.
+
+## 9. What gets built first
+
+1. `*void`, the reader and the declarations it needs for glibc and SDL3 on x86-64 and arm64 Linux, and the layout test against clang.
 2. Macros (M-B).
 3. The cache (K-A) and the command that writes a translation.
-4. The refactor.
-   - cel-shooter's `src/sdl.chibi` and `src/libc.chibi` become imports, and so does the C program that checks their offsets by hand.
+4. The curated SDL3 binding, made the way the owner chooses in section 7, with the evidence of section 8.
+5. The refactor.
+   - cel-shooter's `src/sdl.chibi` gives way to the curated binding, `src/libc.chibi` becomes an import, and the C program that checks their offsets by hand goes.
    - The compiler's and the scripts' `extern fn` lists become committed translations.
-
-`*void` is the language decision this step needs first. [adopt-or-settle.md](adopt-or-settle.md) 2.5 left it open on 2026-11-11, to be settled when calls into C are built.
