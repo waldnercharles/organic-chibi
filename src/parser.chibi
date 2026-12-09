@@ -976,9 +976,9 @@ fn parse_type_args(p: *Parser) {
         parser_fail(p, "expected `soa` after `@` in a type")
         return
     }
-    if p.tokens.kinds[at + 2] != .lbrack {
+    if !(p.tokens.kinds[at + 2] in .{.lbrack, .star}) {
         p.pos += 2
-        parser_fail(p, "expected `[N]T`, `[]T` or `[*]T` after `@soa`")
+        parser_fail(p, "expected `[N]T`, `[]T`, `[*]T` or `*T` after `@soa`")
         return
     }
     p.pos += 2

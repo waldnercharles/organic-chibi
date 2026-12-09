@@ -16887,8 +16887,7 @@ static const Case SOA[] = {
       "}\n"
       "struct Box { inner: @soa [2]Box }\n",
       "a:4:10: `a` is a parameter, so it can't be assigned\n"
-      "a:8:8: `@soa` stores a struct's fields apart, so it takes `[N]T`, `[]T` or `[*]T` of a struct `T`, not `[]int`\n"
-      "a:9:11: an element of `@soa [4]P` has no address of its own, since `@soa` stores each field apart; `&v[i].x` takes a field's address\n"
+      "a:8:8: `@soa` stores a struct's fields apart, so it takes `[N]T`, `[]T`, `[*]T` or `*T` of a struct `T`, not `[]int`\n"
       "a:10:7: index 4 is out of range for `@soa [4]P`\n"
       "a:11:10: `P` has no member `nope`\n"
       "a:12:12: `@soa [4]P` has no member `nope`\n"
@@ -16900,6 +16899,39 @@ static const Case SOA[] = {
       "fn f(a: @soa [4]P) -> void\n"
       "fn use() -> void\n"
       "struct Box { inner: ? }\n" },
+};
+
+static const Case SOA_POINTERS[] = {
+    { "struct P { x: f32, life: i32 = 3 }\n"
+      "fn bump(p: @soa *P) {\n"
+      "    p.life += 1\n"
+      "}\n"
+      "fn top(s: @soa []P) -> @soa *P {\n"
+      "    return &s[0]\n"
+      "}\n"
+      "fn use(s: @soa []P) -> P {\n"
+      "    bump(&s[1])\n"
+      "    q := top(s)\n"
+      "    q.x = 2.0\n"
+      "    return q.*\n"
+      "}\n",
+      "struct P { x: f32, life: i32 = 3 }\n"
+      "fn bump(p: @soa *P) -> void\n"
+      "fn top(s: @soa []P) -> @soa *P\n"
+      "fn use(s: @soa []P) -> P\n" },
+    { "struct P { x: f32 }\n"
+      "fn f(p: @soa *P) {\n"
+      "    _ = p[0]\n"
+      "    _ = p[0..1]\n"
+      "    _ = p.nope\n"
+      "    q: *P = p\n"
+      "}\n",
+      "a:3:9: `@soa *P` can't be indexed\n"
+      "a:4:9: `@soa *P` can't be indexed\n"
+      "a:5:11: `P` has no member `nope`\n"
+      "a:6:13: `@soa *P` and `*P` don't mix without a conversion\n"
+      "struct P { x: f32 }\n"
+      "fn f(p: @soa *P) -> void\n" },
 };
 
 static const Case QUOTES[] = {
@@ -17603,6 +17635,9 @@ TEST_CASE(compile_time)
     }
     for (size_t i = 0; i < sizeof SOA / sizeof SOA[0]; i++) {
         REQUIRE(checks_to(&SOA[i].src, 1, 1, SOA[i].want));
+    }
+    for (size_t i = 0; i < sizeof SOA_POINTERS / sizeof SOA_POINTERS[0]; i++) {
+        REQUIRE(checks_to(&SOA_POINTERS[i].src, 1, 1, SOA_POINTERS[i].want));
     }
 
     static const char placed_lib[] = "fn swap(a: code, b: code) -> code {\n"

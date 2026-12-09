@@ -3051,6 +3051,9 @@ fn soa_column(c: *Checker, x: *SoaElem, k: u32) -> u32 {
         return check_emit(c, .index, pointer, cell, soa_at(c, x))
     }
     first := check_emit(c, .load_at, column, cell, 0)
+    if form == TYPE_POINTER {
+        return first
+    }
     if form == TYPE_MANY {
         return check_emit(c, .index, pointer, first, soa_at(c, x))
     }
@@ -3128,6 +3131,10 @@ fn store_column(c: *Checker, slot: u32, k: u32, v: u32) {
     base := constant_place(c, base_in)
     plain := c.types.soas[type]
     form := c.types.kinds[plain]
+    if form == TYPE_POINTER {
+        report(c, file, token, .not_indexable, u32(type), 0)
+        return poison
+    }
     if !is_place(base) {
         report(c, file, token, .unsupported, 0, 0)
         return poison
@@ -5204,7 +5211,7 @@ fn lay_out_struct(c: *Checker, decl: u32) -> void {
     f := &c.decls.flags[decl]
     f.stored = f.stored or stored
     f.defaults = f.defaults or defaults
-    f.no_zero = f.no_zero or no_zero
+    f.no_zero = f.no_zero or no_zero and !f.optional
     f.keeps_undefined = f.keeps_undefined or undefined_
 }
 
@@ -5628,8 +5635,8 @@ fn fill_soa(c: *Checker, type: TypeId) {
     reserve_members(c, n + u32(slice))
     for i in 0..n {
         m := c.members[first + i]
-        column := if form == TYPE_ARRAY then intern_type(c, TYPE_ARRAY, u32(m.type), t.arg1[plain]) else intern_type(c, TYPE_MANY, u32(m.type), 0)
-        name := if m.name in .{.len, .ptr} then NameId.none else m.name
+        column := if form == TYPE_ARRAY then intern_type(c, TYPE_ARRAY, u32(m.type), t.arg1[plain]) else if form == TYPE_POINTER then pointer_type(c, m.type) else intern_type(c, TYPE_MANY, u32(m.type), 0)
+        name := if form == TYPE_POINTER or m.name in .{.len, .ptr} then NameId.none else m.name
         c.members[c.nmembers] = Member.{ .name = name, .type = column, .node = m.node, .value = MEMBER_NONE }
         c.nmembers += 1
     }
@@ -5644,7 +5651,7 @@ fn fill_soa(c: *Checker, type: TypeId) {
     index_members(c, soa, at)
     lay_out_struct(c, soa)
     f := &c.decls.flags[soa]
-    f.no_zero = form == TYPE_MANY or form == TYPE_ARRAY and c.decls.flags[row].no_zero
+    f.no_zero = form in .{TYPE_MANY, TYPE_POINTER} or form == TYPE_ARRAY and c.decls.flags[row].no_zero
     f.defaults = form == TYPE_ARRAY and c.decls.flags[row].defaults
 }
 
@@ -5652,7 +5659,7 @@ fn fill_soa(c: *Checker, type: TypeId) {
     t := &c.types
     form := t.kinds[plain]
     row := TypeId(t.arg0[plain])
-    ok := form in .{TYPE_ARRAY, TYPE_SLICE, TYPE_MANY} and !(plain in .{.string, .cstring}) and t.indexes[plain] == 0
+    ok := form in .{TYPE_ARRAY, TYPE_SLICE, TYPE_MANY, TYPE_POINTER} and !(plain in .{.string, .cstring}) and t.indexes[plain] == 0
     if !ok or !is_struct(c, row) or is_tuple(c, row) or is_memory_optional(c, row) or is_soa(c, row) {
         report(c, file, token, .soa_elem, u32(plain), 0)
         return .none
@@ -5689,7 +5696,29 @@ fn fill_soa(c: *Checker, type: TypeId) {
     }
     c.soa_pending!![c.nsoa_pending] = type
     c.nsoa_pending += 1
+    c.decls.busy[t.arg0[type]] = 1
     return type
+}
+
+fn holds_member(c: *Checker, decl: u32, type: TypeId) -> bool {
+    first := c.decls.members[decl]
+    for k in first..first + c.decls.member_counts[decl] {
+        if c.members[k].type == type {
+            return true
+        }
+    }
+    return false
+}
+
+fn relay_soa_holders(c: *Checker, decl: u32, type: TypeId) {
+    first := c.decls.members[decl]
+    for k in first..first + c.decls.member_counts[decl] {
+        holder := contained_decl(c, c.members[k].type)
+        f := c.decls.flags[holder]
+        if holder != 0 and (f.tuple or f.optional) and c.decls.phases[holder] >= PHASE_RESOLVED and holds_member(c, holder, type) {
+            lay_out_struct(c, holder)
+        }
+    }
 }
 
 @cold fn fill_pending_soas(c: *Checker, decl: u32) {
@@ -5702,10 +5731,12 @@ fn fill_soa(c: *Checker, type: TypeId) {
         }
         c.nsoa_pending -= 1
         c.soa_pending!![k] = c.soa_pending!![c.nsoa_pending]
+        c.decls.busy[c.types.arg0[type]] = 0
         if c.decls.member_counts[decl] == 0 {
             report(c, c.decls.files[decl], c.files[c.decls.files[decl]].nodes.tokens[c.decls.roots[decl]], .unsupported, 0, 0)
         } else {
             fill_soa(c, type)
+            relay_soa_holders(c, decl, type)
         }
     }
 }
@@ -8775,6 +8806,27 @@ fn expression_statement(c: *Checker, file: u32, token: u32) {
     }
 }
 
+@cold fn soa_address(c: *Checker, file: u32, token: u32, e: u32) -> Operand {
+    x := &c.soa_elems!![e]
+    if is_array(c, c.types.soas[x.type]) {
+        binding := expose(c, file, x.base)
+        if binding != .none {
+            drop_soa_elem(c, x)
+            refuse_root(c, file, token, x.base, binding, .address_param)
+            return poison
+        }
+    }
+    row := soa_row(c, x.type)
+    pointer := soa_type(c, file, token, pointer_type(c, row))
+    keep_soa_base(c, x)
+    keep_soa_index(c, x)
+    slot := temp_slot(c, pointer)
+    for k in 0..c.decls.member_counts[c.types.arg0[row]] {
+        store_column(c, slot, k, soa_column(c, x, k))
+    }
+    return Operand.{ .type = OPERAND_LOCAL, .ref = slot }
+}
+
 fn address_of(c: *Checker, file: u32, token: u32, target: Operand) -> Operand {
     if target.type == .none {
         return poison
@@ -8785,9 +8837,7 @@ fn address_of(c: *Checker, file: u32, token: u32, target: Operand) -> Operand {
     }
     if !is_place(target) {
         if target.type == OPERAND_SOA {
-            drop_soa_elem(c, &c.soa_elems!![target.ref])
-            report(c, file, token, .soa_address, u32(c.soa_elems!![target.ref].type), 0)
-            return poison
+            return soa_address(c, file, token, target.ref)
         }
         report(c, file, token, .not_addressable, 0, 0)
         return poison
@@ -8817,12 +8867,30 @@ fn address_of(c: *Checker, file: u32, token: u32, target: Operand) -> Operand {
     return emit_value(c, .addr, pointer_type(c, type), slot, 0)
 }
 
+@cold fn soa_deref(c: *Checker, file: u32, token: u32, p: Operand, place: bool) -> Operand {
+    x := add_soa_elem(c, SoaElem.{
+        .base = p,
+        .pointer = NO_SLOT,
+        .index = ir_const(c, .i64, 0),
+        .held = NO_SLOT,
+        .index_type = .i64,
+        .type = place_type(c, p),
+    })
+    if place or c.files[file].tokens.kinds[token + 1] == .period {
+        return x
+    }
+    return gathered(c, x.ref)
+}
+
 fn deref(c: *Checker, file: u32, token: u32, p_in: Operand, place: bool) -> Operand {
     p := p_in
     if p.type == .none {
         return poison
     }
     if is_place(p) {
+        if is_soa(c, place_type(c, p)) and c.types.kinds[c.types.soas[place_type(c, p)]] == TYPE_POINTER {
+            return soa_deref(c, file, token, p, place)
+        }
         report(c, file, token, .not_pointer, u32(place_type(c, p)), 0)
         return poison
     }
@@ -8907,6 +8975,10 @@ fn is_open_enum(c: *Checker, type: TypeId) -> bool {
     }
 
     plain := c.types.soas[type]
+    if c.types.kinds[plain] == TYPE_POINTER {
+        refuse_index(c, file, token, type)
+        return poison
+    }
     at := value_of(index)
     if is_constant(index) {
         array := is_array(c, plain)
@@ -9344,46 +9416,8 @@ fn field_mask(width: u32) -> u64 {
     return extract_field(c, at.packed, x, offset, field)
 }
 
-@cold fn soa_member(c: *Checker, file: u32, token: u32, o: Operand, place: bool) -> Operand {
-    type := place_type(c, o)
-    plain := c.types.soas[type]
-    name := NameId(c.files[file].tokens.ids[token])
-    if name == .len and is_array(c, plain) {
-        if o.type == OPERAND_ADDRESS {
-            drop_address(c, value_of(o))
-        }
-        return Operand.{ .type = .i64, .ref = exact_int(&c.exacts, bitcast(int, c.types.arg1[plain])) }
-    }
-    if name == .len and is_slice(c, plain) {
-        x := SoaElem.{ .base = o, .pointer = NO_SLOT, .index = 0, .held = NO_SLOT, .index_type = .i64, .type = type }
-        return Operand.{ .type = .i64, .ref = REF_VALUE | soa_len(c, &x) }
-    }
-    if name == .ptr and is_slice(c, plain) and !place {
-        many := soa_type(c, file, token, intern_type(c, TYPE_MANY, c.types.arg0[plain], 0))
-        return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | check_emit(c, .bitcast, pointer_type(c, many), place_address(c, o), 0) }
-    }
-    if o.type == OPERAND_ADDRESS {
-        emit(c, .drop, .none, value_of(o), 0)
-    }
-    report(c, file, token, if place then DiagnosticKind.not_assignable else DiagnosticKind.no_member, u32(name), u32(type))
-    return poison
-}
-
-@cold fn soa_field(c: *Checker, file: u32, token: u32, o: Operand, place: bool, chained: bool) -> Operand {
-    x := &c.soa_elems!![o.ref]
-    row := soa_row(c, x.type)
-    decl := c.types.arg0[row]
-    name := NameId(c.files[file].tokens.ids[token])
-    member := find_member(c, decl, name)
-    if member == NO_SLOT {
-        if dot_call_follows(c, file, token) {
-            return dot_call(c, file, token, gathered(c, o.ref))
-        }
-        drop_soa_elem(c, x)
-        report(c, file, token, .no_member, u32(name), u32(row))
-        return poison
-    }
-
+fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member: u32, place: bool, chained: bool) -> Operand {
+    decl := c.types.arg0[soa_row(c, x.type)]
     field := c.members[member].type
     address := soa_column(c, x, member - c.decls.members[decl])
     r := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }
@@ -9400,6 +9434,56 @@ fn field_mask(width: u32) -> u64 {
     return r
 }
 
+@cold fn soa_member(c: *Checker, file: u32, token: u32, o: Operand, place: bool, chained: bool) -> Operand {
+    type := place_type(c, o)
+    plain := c.types.soas[type]
+    form := c.types.kinds[plain]
+    name := NameId(c.files[file].tokens.ids[token])
+    member := if form == TYPE_POINTER then find_member(c, c.types.arg0[c.types.arg0[plain]], name) else NO_SLOT
+    if member != NO_SLOT {
+        x := SoaElem.{ .base = o, .pointer = NO_SLOT, .index = ir_const(c, .i64, 0), .held = NO_SLOT, .index_type = .i64, .type = type }
+        return soa_field_at(c, file, token, &x, member, place, chained)
+    }
+    if name == .len and form == TYPE_ARRAY {
+        if o.type == OPERAND_ADDRESS {
+            drop_address(c, value_of(o))
+        }
+        return Operand.{ .type = .i64, .ref = exact_int(&c.exacts, bitcast(int, c.types.arg1[plain])) }
+    }
+    if name == .len and form == TYPE_SLICE {
+        x := SoaElem.{ .base = o, .pointer = NO_SLOT, .index = 0, .held = NO_SLOT, .index_type = .i64, .type = type }
+        return Operand.{ .type = .i64, .ref = REF_VALUE | soa_len(c, &x) }
+    }
+    if name == .ptr and form == TYPE_SLICE and !place {
+        many := soa_type(c, file, token, intern_type(c, TYPE_MANY, c.types.arg0[plain], 0))
+        return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | check_emit(c, .bitcast, pointer_type(c, many), place_address(c, o), 0) }
+    }
+    if !place and dot_call_follows(c, file, token) {
+        return dot_call(c, file, token, o)
+    }
+    if o.type == OPERAND_ADDRESS {
+        emit(c, .drop, .none, value_of(o), 0)
+    }
+    report(c, file, token, if place and name in .{.len, .ptr} then DiagnosticKind.not_assignable else DiagnosticKind.no_member, u32(name), u32(if form == TYPE_POINTER then TypeId(c.types.arg0[plain]) else type))
+    return poison
+}
+
+@cold fn soa_field(c: *Checker, file: u32, token: u32, o: Operand, place: bool, chained: bool) -> Operand {
+    x := &c.soa_elems!![o.ref]
+    row := soa_row(c, x.type)
+    name := NameId(c.files[file].tokens.ids[token])
+    member := find_member(c, c.types.arg0[row], name)
+    if member == NO_SLOT {
+        if dot_call_follows(c, file, token) {
+            return dot_call(c, file, token, gathered(c, o.ref))
+        }
+        drop_soa_elem(c, x)
+        report(c, file, token, .no_member, u32(name), u32(row))
+        return poison
+    }
+    return soa_field_at(c, file, token, x, member, place, chained)
+}
+
 fn struct_field(c: *Checker, file: u32, token: u32, o: Operand, place: bool, chained: bool) -> Operand {
     type := place_type(c, o)
     name := NameId(c.files[file].tokens.ids[token])
@@ -9407,8 +9491,8 @@ fn struct_field(c: *Checker, file: u32, token: u32, o: Operand, place: bool, cha
     member := find_member(c, decl, name)
     field := if member != NO_SLOT then c.members[member].type else .none
     if member == NO_SLOT or !is_storable(c, field) {
-        if member == NO_SLOT and name in .{.len, .ptr} and c.decls.flags[decl].soa {
-            return soa_member(c, file, token, o, place)
+        if member == NO_SLOT and c.decls.flags[decl].soa {
+            return soa_member(c, file, token, o, place, chained)
         }
         if member == NO_SLOT and dot_call_follows(c, file, token) {
             return dot_call(c, file, token, o)
@@ -12670,7 +12754,7 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
 }
 
 @cold fn open_other_for(c: *Checker, file: u32, node: u32, label: u32, range: Operand, indexed: bool) -> bool {
-    if range.type != OPERAND_RANGE and is_place(range) and is_soa(c, place_type(c, range)) and !(c.types.kinds[c.types.soas[place_type(c, range)]] == TYPE_MANY) {
+    if range.type != OPERAND_RANGE and is_place(range) and is_soa(c, place_type(c, range)) and c.types.kinds[c.types.soas[place_type(c, range)]] in .{TYPE_ARRAY, TYPE_SLICE} {
         for_soa(c, file, node, label, range, indexed)
         return true
     }
