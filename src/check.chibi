@@ -15820,8 +15820,11 @@ fn keep_aggregate(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeI
 
     size := check_type_size(c, type)
     c.ir.data[at:size] = result[0:size]
+    ndiags := c.ndiags
     if !eval_keep(e, type, u64(at)) {
-        report(c, c.body.file, token, .eval_escape, 0, 0)
+        if c.ndiags == ndiags {
+            report(c, c.body.file, token, .eval_escape, 0, 0)
+        }
         return poison
     }
     return Operand.{ .type = type, .ref = at }

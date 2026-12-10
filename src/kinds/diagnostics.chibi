@@ -212,6 +212,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "eval_no_member", "an enum value that names no member can't be part of a name, needed for `%O` at %o" },
     .{ "eval_escape", "`%t` points at memory that compile-time code doesn't keep; a computed value can point only at constant data or at memory compile-time code allocated" },
     .{ "eval_result", "compile-time code can compute only an integer, float, `bool`, enum, struct, array, `string`, `type` or code for now, not `%U`" },
+    .{ "eval_growable", "a `%U` that compile-time code filled can't reach run time, which couldn't grow or free its memory; build the value at run time" },
     .{ "eval_local", "a `$` expression runs while compiling, so it can't use the local `%t`" },
     .{ "untaken_name", "`%t` is declared only at %d, in a branch that isn't compiled" },
     .{ "choice_cycle", "choosing the branch at %d needs `%t`, which only its branches declare" },
