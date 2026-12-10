@@ -10979,7 +10979,7 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: TypeId) -> bool {
     return true
 }
 
-@noinline fn fill_from_data(c: *Checker, file: u32, token: u32, first: u32, n: u32, slot: u32, type: TypeId) -> bool {
+fn constant_data(c: *Checker, file: u32, token: u32, first: u32, n: u32, type: TypeId) -> u32 {
     elem := TypeId(c.types.arg0[type])
     ok := true
     for k in first..first + n {
@@ -10988,35 +10988,125 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: TypeId) -> bool {
     }
     at := if ok then reserve_data(c, file, token, type) else NO_SLOT
     if at == NO_SLOT {
-        return false
+        return NO_SLOT
     }
 
     size := check_type_size(c, elem)
     for k in 0..n {
         put_bits(c, c.ir.data + at + u64(k) * size, elem, c.stack[first + k])
     }
+    return at
+}
+
+@noinline fn fill_from_data(c: *Checker, file: u32, token: u32, first: u32, n: u32, slot: u32, type: TypeId) -> bool {
+    at := constant_data(c, file, token, first, n, type)
+    if at == NO_SLOT {
+        return false
+    }
+
     data := check_emit(c, .data, pointer_type(c, type), at, 0)
     emit(c, .copy, type, place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot }), data)
     return true
 }
 
-@cold fn growable_literal(c: *Checker, file: u32, node: u32, token: u32, base: u32, array: Operand, target: TypeId) -> Operand {
-    if c.types.arg1[place_type(c, array)] == 0 {
-        slot := add_slot(c, .none, target, node)
-        zero_local(c, node, slot, target)
-        return Operand.{ .type = OPERAND_LOCAL, .ref = slot }
+@noinline fn settle_values(c: *Checker, node: u32, first: u32, snapshot: bool) {
+    for k in first..c.sp {
+        v := c.stack[k]
+        if !is_place(v) {
+            continue
+        }
+        block := if c.nunread != 0 then early_block(c, k, v) else NO_SLOT
+        if block == NO_SLOT and !(snapshot and k > first and may_change(c, v)) {
+            continue
+        }
+
+        type := place_type(c, v)
+        copy := Operand.{ .type = OPERAND_LOCAL, .ref = add_slot(c, .none, type, node) }
+        if block != NO_SLOT {
+            fill_block(c, block, copy.ref, .nop, 0, type, v)
+        } else {
+            copy_place(c, copy, v)
+        }
+        c.stack[k] = copy
+    }
+}
+
+fn fill_columns(c: *Checker, file: u32, first: u32, n: u32, xs: Operand, row: TypeId) -> bool {
+    ok := true
+    view := c.types.soas[intern_type(c, TYPE_MANY, u32(row), 0)]
+    for k in 0..n {
+        x := check_convert(c, file, c.stack_tokens[first + k], c.stack[first + k], row)
+        if x.type == .none {
+            ok = false
+            continue
+        }
+
+        e := SoaElem.{ .base = xs, .pointer = NO_SLOT, .index = ir_const(c, .i64, u64(k)), .held = NO_SLOT, .index_type = .i64, .type = view }
+        scatter_soa(c, &e, constant_place(c, x))
+    }
+    return ok
+}
+
+fn fill_items(c: *Checker, file: u32, first: u32, n: u32, xs: Operand, elem: TypeId) -> bool {
+    ok := true
+    many := intern_type(c, TYPE_MANY, u32(elem), 0)
+    vector := lane_vector(c, elem)
+    for k in 0..n {
+        item := c.stack[first + k]
+        to := if vector != .none and !is_place(item) then vector else elem
+        x := check_convert(c, file, c.stack_tokens[first + k], item, to)
+        if x.type == .none {
+            ok = false
+            continue
+        }
+
+        items := value_of(growable_items(c, xs, many))
+        address := check_emit(c, .index, pointer_type(c, elem), items, ir_const(c, .i64, u64(k)))
+        check_store_at(c, to, address, x)
+    }
+    return ok
+}
+
+@cold fn growable_literal(c: *Checker, file: u32, node: u32, token: u32, first: u32, n: u32, base: u32, type: TypeId, target: TypeId) -> Operand {
+    xs := Operand.{ .type = OPERAND_LOCAL, .ref = result_slot(c, file, node, base, target) }
+    if n == 0 {
+        zero_local(c, node, xs.ref, target)
+        return xs
     }
 
-    items := check_convert(c, file, token, array, slice_type(c, growable_row(c, target)))
-    reserve_stack(c, 3)
+    elem := TypeId(c.types.arg0[type])
+    soa := is_soa(c, target)
+    data: u32 = NO_SLOT
+    if !soa and constant_items(c, first, n, elem) {
+        data = constant_data(c, file, token, first, n, type)
+        if data == NO_SLOT {
+            return poison
+        }
+    } else {
+        settle_values(c, node, first, false)
+    }
+
+    done := c.unread_done
+    c.unread_done = c.nunread
+    at := c.sp
+    reserve_stack(c, 4)
     push_operand(c, token, poison)
     push_operand(c, token, poison)
-    push_operand(c, token, items)
-    decl := c.package_names[c.array_literals[u32(is_soa(c, target))]]
+    push_operand(c, token, Operand.{ .type = pointer_type(c, target), .ref = REF_VALUE | place_address(c, xs) })
+    push_operand(c, token, Operand.{ .type = .i64, .ref = exact_int(&c.exacts, int(n)) })
+    decl := c.package_names[c.array_literals[u32(soa)]]
     need(c, decl, file, token)
-    r := call_generic(c, file, node, token, decl, base + 2, 1, false)
-    c.sp = base
-    return r
+    _ = call_generic(c, file, node, token, decl, at + 2, 2, false)
+    c.sp = at
+    c.unread_done = if done < c.nunread then done else c.nunread
+
+    if data != NO_SLOT {
+        items := value_of(growable_items(c, xs, intern_type(c, TYPE_MANY, u32(elem), 0)))
+        emit(c, .copy, type, items, check_emit(c, .data, pointer_type(c, type), data, 0))
+        return xs
+    }
+    ok := if soa then fill_columns(c, file, first, n, xs, elem) else fill_items(c, file, first, n, xs, elem)
+    return if ok then xs else poison
 }
 
 @noinline fn array_literal(c: *Checker, file: u32, node: u32, kind: NodeKind) {
@@ -11029,6 +11119,13 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: TypeId) -> bool {
     type := array_literal_type(c, file, m, base, typed, &target)
 
     ok := type != .none
+    if ok and target != .none {
+        array := growable_literal(c, file, node, token, m + 1, n, base, type, target)
+        c.sp = base
+        drop_unread(c, base)
+        push_operand(c, token, array)
+        return
+    }
     array := Operand.{
         .type = OPERAND_LOCAL,
         .ref = if ok then result_slot(c, file, node, base, type) else 0,
@@ -11042,9 +11139,6 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: TypeId) -> bool {
 
     c.sp = base
     drop_unread(c, base)
-    if ok and target != .none {
-        array = growable_literal(c, file, node, token, base, array, target)
-    }
     push_operand(c, token, if ok then array else poison)
 }
 
@@ -11245,28 +11339,6 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: TypeId) -> bool {
         }
     }
     return first
-}
-
-@noinline fn settle_values(c: *Checker, node: u32, first: u32, snapshot: bool) {
-    for k in first..c.sp {
-        v := c.stack[k]
-        if !is_place(v) {
-            continue
-        }
-        block := if c.nunread != 0 then early_block(c, k, v) else NO_SLOT
-        if block == NO_SLOT and !(snapshot and k > first and may_change(c, v)) {
-            continue
-        }
-
-        type := place_type(c, v)
-        copy := Operand.{ .type = OPERAND_LOCAL, .ref = add_slot(c, .none, type, node) }
-        if block != NO_SLOT {
-            fill_block(c, block, copy.ref, .nop, 0, type, v)
-        } else {
-            copy_place(c, copy, v)
-        }
-        c.stack[k] = copy
-    }
 }
 
 @noinline fn destructure(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
