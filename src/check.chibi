@@ -1261,6 +1261,10 @@ fn is_growable(c: *Checker, type: TypeId) -> bool {
     return is_struct(c, type) and c.decls.flags[c.types.arg0[type]].growable
 }
 
+fn is_untagged_union(c: *Checker, type: TypeId) -> bool {
+    return is_struct(c, type) and c.decls.kinds[c.types.arg0[type]] == DECL_UNION
+}
+
 fn growable_elem(c: *Checker, type: TypeId) -> TypeId {
     return TypeId(c.types.arg0[c.members[c.decls.members[c.types.arg0[type]]].type])
 }
@@ -5789,10 +5793,46 @@ fn match_tag(c: *Checker, decl: u32, file: u32, tag: TypeId) {
     }
 }
 
+fn lay_out_union(c: *Checker, decl: u32, file: u32) {
+    first := c.decls.members[decl]
+    end := first + c.decls.member_counts[decl]
+    layout := reserve_list(c, 1 + 2 * (end - first))
+    size: u64 = 0
+    align: u32 = 1
+    stored := true
+    no_zero := false
+    for i in first..end {
+        m := c.members[i]
+        if holds_growable(c, m.type) {
+            report(c, file, c.files[file].nodes.tokens[m.node], .unsupported, 0, 0)
+        }
+        stored = stored and has_layout(c, m.type)
+        no_zero = no_zero or !has_zero(c, m.type)
+
+        a := check_type_align(c, m.type)
+        align = if a > align then a else align
+        n := check_type_size(c, m.type)
+        size = if n > size then n else size
+        c.lists[layout + 2 + 2 * (i - first)] = 0
+        c.lists[layout + 3 + 2 * (i - first)] = 0
+    }
+
+    size = if size > 0xFFFFFFFFFFFFFFFF - u64(align) then 0xFFFFFFFFFFFFFFFF else (size + u64(align) - 1) & ~u64(align - 1)
+    c.types.arg1[c.decls.types[decl]] = size
+    c.lists[layout + 1] = align
+    c.decls.values[decl] = layout
+    f := &c.decls.flags[decl]
+    f.stored = f.stored or stored
+    f.no_zero = f.no_zero or no_zero
+}
+
 fn close_union(c: *Checker, decl: u32, file: u32) {
     m := list_start(c, .union_start)
     tag := if m + 1 < c.sp and c.stack[m + 1].type == OPERAND_BACKING then TypeId(c.stack[m + 1].ref) else .none
-    c.types.arg1[c.decls.types[decl]] = u64(tag)
+    untagged := is_struct(c, c.decls.types[decl])
+    if !untagged {
+        c.types.arg1[c.decls.types[decl]] = u64(tag)
+    }
 
     first := collect_members(c, file, m + 1, .duplicate_member)
     c.decls.members[decl] = first
@@ -5802,6 +5842,10 @@ fn close_union(c: *Checker, decl: u32, file: u32) {
 
     if tag != .none and c.types.kinds[tag] == TYPE_ENUM {
         match_tag(c, decl, file, tag)
+    }
+    if untagged {
+        index_members(c, decl, first)
+        lay_out_union(c, decl, file)
     }
 }
 
@@ -6066,7 +6110,7 @@ fn takes_soa_row(c: *Checker, list: u32) -> bool {
     growable := is_growable(c, plain) and !is_soa(c, plain)
     row := if growable then growable_elem(c, plain) else TypeId(t.arg0[plain])
     ok := growable or form in .{TYPE_ARRAY, TYPE_SLICE, TYPE_MANY, TYPE_POINTER} and !(plain in .{.string, .cstring}) and t.indexes[plain] == 0
-    if !ok or !is_struct(c, row) or is_tuple(c, row) or is_memory_optional(c, row) or is_soa(c, row) {
+    if !ok or !is_struct(c, row) or is_tuple(c, row) or is_memory_optional(c, row) or is_soa(c, row) or is_untagged_union(c, row) {
         report(c, file, token, .soa_elem, u32(plain), 0)
         return .none
     }
@@ -6873,6 +6917,30 @@ fn is_type_decl_node(kind: NodeKind) -> bool {
     return kind in .{.struct, .packed, .enum, .union}
 }
 
+fn has_union_tag(kinds: [*]NodeKind, first: u32, root: u32) -> bool {
+    depth: u32 = 0
+    for i in first + 1..root {
+        k := kinds[i]
+        if k == .union_tag and depth == 0 {
+            return true
+        }
+        depth += u32(k == .union_start)
+        depth -= u32(k in .{.union, .anon_union})
+    }
+    return false
+}
+
+fn decl_type_kind(kinds: [*]NodeKind, first: u32, root: u32) -> u8 {
+    k := kinds[root]
+    if k == .packed {
+        return TYPE_PACKED
+    }
+    if k == .enum {
+        return TYPE_ENUM
+    }
+    return if k == .union and has_union_tag(kinds, first, root) then TYPE_UNION else TYPE_STRUCT
+}
+
 fn is_param_node(kind: NodeKind) -> bool {
     return kind in .{.param, .param_init, .param_type, .param_type_init}
 }
@@ -7156,11 +7224,11 @@ fn make_instance(c: *Checker, gen: u32, base: u32, n: u32) -> u32 {
     flags.instance = true
     d.kinds[inst] = DECL_FN
     d.flags[inst] = flags
-    root := c.files[d.files[gen]].nodes.kinds[d.roots[gen]]
+    kinds := c.files[d.files[gen]].nodes.kinds
+    root := kinds[d.roots[gen]]
     if is_type_decl_node(root) {
         d.kinds[inst] = decl_kinds[root]
-        type_kind: u8 = if root == .packed then TYPE_PACKED else if root == .struct then TYPE_STRUCT else if root == .enum then TYPE_ENUM else TYPE_UNION
-        d.types[inst] = add_type(c, type_kind, inst, 0)
+        d.types[inst] = add_type(c, decl_type_kind(kinds, d.firsts[gen], d.roots[gen]), inst, 0)
     }
     d.files[inst] = d.files[gen]
     d.firsts[inst] = d.firsts[gen]
@@ -11103,6 +11171,13 @@ fn literal_fields(c: *Checker, file: u32, m: u32, type: TypeId, token: u32, item
     if ok and named != 0 and named != given {
         report(c, file, token, .mixed_fields, 0, 0)
         return false
+    }
+    if ok and given != 0 and is_untagged_union(c, type) {
+        if given > 1 or named == 0 and count > 1 {
+            report(c, file, token, .union_literal, u32(type), 0)
+            return false
+        }
+        return true
     }
     if ok and named == 0 and given != 0 and given != count {
         list := c.files[file].tokens.kinds[token] == .comma
@@ -18183,8 +18258,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 d.phases[id] = PHASE_CHECKED
             }
             if kind in .{DECL_STRUCT, DECL_ENUM, DECL_UNION} {
-                type_kind: u8 = if kinds[root] == .packed then TYPE_PACKED else if kind == DECL_STRUCT then TYPE_STRUCT else if kind == DECL_ENUM then TYPE_ENUM else TYPE_UNION
-                d.types[id] = add_type(c, type_kind, id, 0)
+                d.types[id] = add_type(c, decl_type_kind(kinds, first, root), id, 0)
             }
             if held {
                 d.guards[id] = guard
@@ -19604,7 +19678,7 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
         DECL_ENUM, DECL_UNION => {
             write_cstring(out, if d.kinds[decl] == DECL_ENUM then "enum " else "union ")
             print_name(out, c, d.names[decl])
-            if c.types.arg1[type] != 0 {
+            if !is_struct(c, type) and c.types.arg1[type] != 0 {
                 write(out, ": ")
                 print_type(out, c, TypeId(c.types.arg1[type]))
             }

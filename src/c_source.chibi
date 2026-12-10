@@ -646,13 +646,20 @@ fn put_struct(s: *Source, decl: u32, done: [*]u8) -> void {
     }
 
     type := c.decls.types[decl]
+    overlaid := c.decls.kinds[decl] == DECL_UNION
     s.depth = 0
     put_line(s, "\nstruct %n", u64(decl))
     put_line(s, "{")
+    if overlaid {
+        put_line(s, "    union\n    {")
+    }
     for i in first..end {
-        write(s.out, "    ")
+        write(s.out, if overlaid then "        " else "    ")
         put_declaration(s, c.members[i].type, 'f', i - first)
         write(s.out, ";\n")
+    }
+    if overlaid {
+        put_line(s, "    } u;")
     }
     put_line(s, "};")
     put_line(s, "_Static_assert(sizeof(struct %n) == %U && _Alignof(struct %n) == %u, \"\");", u64(decl), check_type_size(c, type), u64(decl), u64(check_type_align(c, type)))
@@ -2083,7 +2090,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         put_failable_type(&s, TypeId(t))
     }
     for d in 1..c.decls.count {
-        if c.decls.kinds[d] == DECL_STRUCT and c.decls.flags[d].stored and done[d] == 0 {
+        if c.decls.kinds[d] in .{DECL_STRUCT, DECL_UNION} and c.decls.flags[d].stored and done[d] == 0 {
             put_struct(&s, d, done)
         }
     }

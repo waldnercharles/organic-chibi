@@ -1501,8 +1501,9 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     inst := d.count
     d.count += 1
     root := site.end - 1
-    kind := c.files[site.file].nodes.kinds[root]
-    type_kind: u8 = if kind == .packed then TYPE_PACKED else if kind == .struct then TYPE_STRUCT else if kind == .enum then TYPE_ENUM else TYPE_UNION
+    kinds := c.files[site.file].nodes.kinds
+    kind := kinds[root]
+    type_kind := decl_type_kind(kinds, site.node + 1, root)
     d.kinds[inst] = decl_kinds[kind]
     d.flags[inst] = DeclFlags.{ .instance = true }
     d.files[inst] = site.file
@@ -1576,7 +1577,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     t := TypeId(u32(bits))
     file := c.decls.files[f.decl]
     if name == .kind {
-        out.* = u64(META_KIND_OF[c.types.kinds[t]])
+        out.* = u64(meta_kind_of(c, t))
         return 0
     }
     r := if name == .elem then meta_elem(c, file, x[1], t) else if name == .fields then meta_fields(c, file, x[1], t) else meta_type_name(c, file, x[1], t)
@@ -2713,6 +2714,9 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
         decl := t.arg0[type]
         if c.decls.flags[decl].growable {
             return eval_keep_growable(e, decl, at)
+        }
+        if c.decls.kinds[decl] == DECL_UNION {
+            return !eval_holds_pointer(c, type)
         }
         first := c.decls.members[decl]
         for k in first..first + c.decls.member_counts[decl] {

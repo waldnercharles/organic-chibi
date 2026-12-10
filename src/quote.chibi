@@ -569,8 +569,8 @@ fn misplaced_members(kind: CodeKind) -> DiagnosticKind {
 }
 
 fn members_of(c: *Checker, decl: u32) -> CodeKind {
-    k := c.types.kinds[c.decls.types[decl]]
-    return if k == TYPE_ENUM then CodeKind.enum_members else if k == TYPE_UNION then CodeKind.union_members else .struct_members
+    k := c.decls.kinds[decl]
+    return if k == DECL_ENUM then CodeKind.enum_members else if k == DECL_UNION then CodeKind.union_members else .struct_members
 }
 
 @noinline fn bare_members_fit(c: *Checker, v: CodeValue) -> bool {

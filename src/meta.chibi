@@ -167,8 +167,12 @@ fn tag_value(c: *Checker, tag_decl: u32, name: NameId) -> u64 {
     return Operand.{ .type = array, .ref = at }
 }
 
+fn meta_kind_of(c: *Checker, t: TypeId) -> u8 {
+    return META_KIND_OF[if is_memory_optional(c, t) then TYPE_OPTIONAL else if is_untagged_union(c, t) then TYPE_UNION else c.types.kinds[t]]
+}
+
 fn meta_kind(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
-    k := META_KIND_OF[if is_memory_optional(c, t) then TYPE_OPTIONAL else c.types.kinds[t]]
+    k := meta_kind_of(c, t)
     if k == 0xFF {
         report(c, file, token, .not_type, 0, 0)
         return poison

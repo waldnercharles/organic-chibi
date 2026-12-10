@@ -667,6 +667,8 @@ TEST_CASE(structs)
     REQUIRE(call_i2((I2 *)fn(&p, "poke"), 2, -7, &r) == 0 && r == -7);
     REQUIRE(call_i2((I2 *)fn(&p, "poke"), 1, 5, &r) == 0 && r == 0);
     REQUIRE(call_i2((I2 *)fn(&p, "poke"), 3, 5, &r) == TRAP_BOUNDS);
+    REQUIRE(((I2 *)fn(&p, "unions"))(CONTEXT, 256, 5) == 260037);
+    REQUIRE(((I2 *)fn(&p, "unions"))(CONTEXT, -2, 3) == -253963);
     release_program(&p);
     return true;
 }
@@ -1008,6 +1010,30 @@ typedef struct
     double x, y;
 } CD2;
 
+typedef union
+{
+    float f;
+    int32_t i;
+} CUFI;
+
+typedef union
+{
+    float a;
+    float b[3];
+} CUFF;
+
+typedef union
+{
+    float v[3];
+    uint32_t u;
+} CUMX;
+
+typedef union
+{
+    double d;
+    float f[2];
+} CUDD;
+
 typedef struct
 {
     uint8_t a[3];
@@ -1049,6 +1075,13 @@ c_eV3(void *context, float k, CV3 s)
     return (CV3){ s.x + k, s.y + k, s.z + k };
 }
 
+static CUMX
+c_eUMX(void *context, CUMX s, float k)
+{
+    see_context(context);
+    return (CUMX){ .v = { s.v[0] + k, s.v[1] + k, s.v[2] + k } };
+}
+
 static CB15
 c_eB15(void *context, CB15 s, CB7 t)
 {
@@ -1083,6 +1116,7 @@ passes_to_c(Program *p)
     native_replace(&p->n, decl_named(p, "eB15"), (void *)c_eB15);
     native_replace(&p->n, decl_named(p, "eD4"), (void *)c_eD4);
     native_replace(&p->n, decl_named(p, "eS"), (void *)c_eS);
+    native_replace(&p->n, decl_named(p, "eUMX"), (void *)c_eUMX);
     for (int64_t a = 0; a < 40; a += 7) {
         for (int64_t b = 0; b < 40; b += 5) {
             int64_t t = ((a + 3) & 0xFF) + ((b + 3) & 0xFF) * 256 + 10 * 65536;
@@ -1100,7 +1134,8 @@ passes_to_c(Program *p)
                 ((I2 *)fn(p, "callV3"))(CONTEXT, a, b) != vx * 10000 + vy * 100 + 7 ||
                 ((I2 *)fn(p, "callB15"))(CONTEXT, a, b) != sum ||
                 ((I2 *)fn(p, "callD4"))(CONTEXT, a, b) != d ||
-                ((I2 *)fn(p, "callS"))(CONTEXT, a, b) != (6 - off) * 100 + 1 + off) {
+                ((I2 *)fn(p, "callS"))(CONTEXT, a, b) != (6 - off) * 100 + 1 + off ||
+                ((I2 *)fn(p, "callUMX"))(CONTEXT, a, b) != ((a & 15) + 1) * 10000 + ((b & 15) + 1) * 100 + 3) {
                 fprintf(
                     stderr,
                     "jit test: a call to C with structs at (%lld, %lld)\n",
@@ -1175,6 +1210,13 @@ TEST_CASE(passed_structs)
     CN3 n3 = ((CN3(*)(void *, CN3))fn(&p, "tN3"))(CONTEXT, (CN3){ { 1, 2 }, 3 });
     REQUIRE(n3.a.x == 3 && n3.a.y == 1 && n3.z == 2);
     REQUIRE(((CD1(*)(void *, CD1))fn(&p, "tD1"))(CONTEXT, (CD1){ 2.5 }).x == -2.5);
+    REQUIRE(((CUFI(*)(void *, CUFI))fn(&p, "tUFI"))(CONTEXT, (CUFI){ .i = 41 }).i == 42);
+    CUFF uff = ((CUFF(*)(void *, CUFF))fn(&p, "tUFF"))(CONTEXT, (CUFF){ .b = { 1, 2, 3 } });
+    REQUIRE(uff.b[0] == 3 && uff.b[1] == 2 && uff.b[2] == 2);
+    CUMX one = { .v = { 1.5f } };
+    CUMX umx = ((CUMX(*)(void *, CUMX))fn(&p, "tUMX"))(CONTEXT, (CUMX){ .v = { 1.5f, 2.5f, 4 } });
+    REQUIRE(umx.u == one.u + 1 && umx.v[1] == 2.5f && umx.v[2] == 8);
+    REQUIRE(((CUDD(*)(void *, CUDD))fn(&p, "tUDD"))(CONTEXT, (CUDD){ .d = 1.25 }).d == 1.75);
     double m = ((MIX *)fn(&p, "mix"))(
         CONTEXT,
         1,

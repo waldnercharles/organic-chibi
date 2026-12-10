@@ -286,6 +286,8 @@ static const struct
       "(: c (extern (fn-type (: a (ptr u8)) (: b (extern (fn-type))) (-> i32))))" },
     { "v: extern fn(fmt: [*]u8, ..) -> i32", "(: v (extern (fn-type (: fmt (many u8)) .. (-> i32))))" },
     { "w: ?extern fn(..)", "(: w (optional (extern (fn-type ..))))" },
+    { "const Hook := extern fn(?*void, i32) -> void",
+      "(const Hook (extern (fn-type (optional (ptr void)) i32 (-> void))))" },
     { "fn f(p: *Node) -> []int {}", "(fn f (: p (ptr Node)) (-> (slice int)) (block))" },
     { "fn f(n: int, xs: ..[]u8) {}", "(fn f (: n int) (: xs (.. (slice u8))) (block))" },
     { "m[i, j] = 1.0", "(= (index m i j) 1.0)" },

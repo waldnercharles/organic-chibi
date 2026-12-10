@@ -142,6 +142,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "mixed_fields", "name every field of this literal, or none" },
     .{ "field_twice", "`%n` is already set at %l" },
     .{ "missing_field", "`%n` has no zero value, so this literal needs a value for it" },
+    .{ "union_literal", "`%T` is a union, so its literal names one member, as in `.{ .name = value }`" },
     .{ "no_zero_field", "`%U` has no zero value because of its field `%n`, so this needs a value" },
     .{ "no_zero_element", "`%U` has no zero value because of its `%T`, so this needs a value" },
     .{ "no_zero", "`%U` has no zero value, so this needs a value" },

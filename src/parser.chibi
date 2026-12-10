@@ -630,7 +630,7 @@ fn parse_operand(p: *Parser) -> void {
             parse_type_expr(p)
             return
         }
-        if kind == .at {
+        if kind == .at or kind == .extern and p.tokens.kinds[at + 1] == .fn {
             p.operand_types += 1
             parse_composite_type(p)
             p.operand_types -= 1
