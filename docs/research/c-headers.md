@@ -201,7 +201,7 @@ M-C limited to the 79 macros that use each argument at most once removes the fir
 | | M-B: stubs | M-C: generic functions with chibi's arithmetic | M-D: functions with C's arithmetic | M-E: C's expression at each call |
 |---|---|---|---|---|
 | Prior art | Swift, bindgen, cgo | Zig, whose helpers redo part of C's rules | D since 2024, whose arithmetic is C's | Nim's c2nim, with Nim's rules |
-| SDL 3.4.0's function-like macros it makes usable | none | 81 | 80; `SDL_clamp` stays a stub | all 88, `SDL_zero` among them |
+| SDL 3.4.0's function-like macros it makes usable | none | 81 | 80; `SDL_clamp` stays a stub | 85, `SDL_zero` among them; the three that call a `static inline` function wait for those |
 | Calls C accepts that chibi refuses | none to make | the position tests with an `int`, `SDL_AUDIO_FRAMESIZE` in 3.4.0, and `min`, `max` and `clamp` on mixed types | none | none |
 | Results that differ from C | none | arguments read once; `clamp`'s last argument read always; `u8` arithmetic that C does in `int` can wrap, though no SDL macro does it | arguments read once, in 18 macros | none |
 | In a `switch` arm or an array size | not usable | through a `const` | through a `const` | directly |
