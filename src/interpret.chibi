@@ -2641,6 +2641,58 @@ fn eval_keep_word(e: *Evaluator, at: u64, n: u64, elem: TypeId) -> bool {
     return true
 }
 
+fn eval_keep_column(e: *Evaluator, at: u64, n: u64, elem: TypeId) -> bool {
+    c := e.c
+    size := check_type_size(c, elem)
+    p := mem.unaligned_load(u64, c.ir.data + at)
+    if n == 0 or size == 0 {
+        mem.unaligned_store(c.ir.data + at, u64(0))
+        return true
+    }
+    if n > EVAL_DATA / size {
+        return false
+    }
+
+    bytes := n * size
+    o := p - bitcast(u64, e.memory)
+    if !eval_in_data(e, p, bytes) {
+        if eval_owned(e, p, bytes) == EVAL_NONE {
+            return false
+        }
+        r := reserve_bytes(c, e.keep_file, e.keep_token, bytes, 16)
+        if r == NO_SLOT {
+            return false
+        }
+        o = u64(r)
+        c.ir.data[o:bytes] = bitcast([*]u8, p)[0:bytes]
+        if eval_holds_pointer(c, elem) {
+            for j in 0..n {
+                if !eval_keep(e, elem, o + j * size) {
+                    return false
+                }
+            }
+        }
+    }
+    mem.unaligned_store(c.ir.data + at, o)
+    add_reloc(&c.ir.data_relocs, u32(at))
+    c.kept_growables = true
+    return true
+}
+
+fn eval_keep_growable(e: *Evaluator, decl: u32, at: u64) -> bool {
+    c := e.c
+    first := c.decls.members[decl]
+    columns := first + c.decls.member_counts[decl] - 2
+    n := mem.unaligned_load(u64, c.ir.data + at + check_field_offset(c, field_layout(c, decl, columns)))
+    for k in first..columns {
+        if !eval_keep_column(e, at + check_field_offset(c, field_layout(c, decl, k)), n, TypeId(c.types.arg0[c.members[k].type])) {
+            return false
+        }
+    }
+    mem.unaligned_store(c.ir.data + at + check_field_offset(c, field_layout(c, decl, columns + 1)), n)
+    return true
+}
+
 fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
     c := e.c
     t := &c.types
@@ -2659,9 +2711,8 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
     }
     if is_struct(c, type) {
         decl := t.arg0[type]
-        if c.decls.flags[decl].growable and mem.unaligned_load(u64, c.ir.data + at) != 0 {
-            report(c, e.keep_file, e.keep_token, .eval_growable, 0, u32(type))
-            return false
+        if c.decls.flags[decl].growable {
+            return eval_keep_growable(e, decl, at)
         }
         first := c.decls.members[decl]
         for k in first..first + c.decls.member_counts[decl] {

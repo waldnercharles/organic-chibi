@@ -228,6 +228,7 @@ struct SoaElem {
     held: u32,
     index_type: TypeId,
     type: TypeId,
+    offset: u32,
 }
 
 struct Operand {
@@ -720,6 +721,8 @@ struct Checker {
     growables_mask: u32,
     ngrowables: u32,
     array_literals: [2]u32,
+    array_clones: [2]u32,
+    kept_growables: bool,
 }
 
 struct LineStarts {
@@ -1262,6 +1265,27 @@ fn growable_elem(c: *Checker, type: TypeId) -> TypeId {
     return TypeId(c.types.arg0[c.members[c.decls.members[c.types.arg0[type]]].type])
 }
 
+fn holds_growable(c: *Checker, type_in: TypeId) -> bool {
+    type := type_in
+    while is_array(c, type) {
+        type = TypeId(c.types.arg0[type])
+    }
+    if !is_struct(c, type) {
+        return false
+    }
+    decl := c.types.arg0[type]
+    if c.decls.flags[decl].growable {
+        return true
+    }
+    first := c.decls.members[decl]
+    for k in first..first + c.decls.member_counts[decl] {
+        if holds_growable(c, c.members[k].type) {
+            return true
+        }
+    }
+    return false
+}
+
 fn soa_row(c: *Checker, type: TypeId) -> TypeId {
     plain := c.types.soas[type]
     if c.types.kinds[plain] == TYPE_STRUCT {
@@ -1785,13 +1809,22 @@ fn binding_kind(c: *Checker, slot: u32) -> NodeKind {
     }
 }
 
+@cold fn loaded_root(c: *Checker, v_in: u32) -> u32 {
+    code := c.body.code
+    v := v_in
+    while code.kinds[v] in .{.index, .field, .index_len, .load_at, .bitcast} {
+        v = c.body.first + code.as[v]
+    }
+    return if code.kinds[v] == .data then v else v_in
+}
+
 fn root_value(c: *Checker, o: Operand) -> u32 {
     code := c.body.code
     v := c.body.first + value_of(o)
     while code.kinds[v] in .{.index, .field} {
         v = c.body.first + code.as[v]
     }
-    return v
+    return if code.kinds[v] in .{.load_at, .index_len, .bitcast} then loaded_root(c, v) else v
 }
 
 fn place_root(c: *Checker, o: Operand) -> u32 {
@@ -1821,11 +1854,31 @@ fn place_binding(c: *Checker, file: u32, o: Operand) -> NodeKind {
     return binding
 }
 
+fn constant_name(c: *Checker, o: Operand) -> NameId {
+    return c.decls.names[c.body.code.bs[root_value(c, o)]]
+}
+
 @noinline fn refuse_root(c: *Checker, file: u32, token: u32, o: Operand, binding: NodeKind, diag: DiagnosticKind) {
     slot := place_root(c, o)
-    name := if slot != DATA_ROOT then slot_at(c, slot).name else c.decls.names[c.body.code.bs[root_value(c, o)]]
+    name := if slot != DATA_ROOT then slot_at(c, slot).name else constant_name(c, o)
     offset: u8 = if binding == .param then 0 else if binding == .for_value then 1 else 2
     report(c, file, token, DiagnosticKind(u8(diag) + offset), u32(name), 0)
+}
+
+@cold fn refuses_constant(c: *Checker, file: u32, token: u32, o: Operand, diag: DiagnosticKind) -> bool {
+    if !is_place(o) or place_root(c, o) != DATA_ROOT {
+        return false
+    }
+    refuse_root(c, file, token, o, .const_init, diag)
+    return true
+}
+
+@cold fn refuses_view(c: *Checker, file: u32, token: u32, o: Operand) -> bool {
+    if o.type != OPERAND_ADDRESS or place_root(c, o) != DATA_ROOT {
+        return false
+    }
+    report(c, file, token, .view_constant, u32(constant_name(c, o)), 0)
+    return true
 }
 
 fn weigh(c: *Checker, slot: u32) {
@@ -2721,6 +2774,9 @@ fn growable_items(c: *Checker, o: Operand, to: TypeId) -> Operand {
 
 @cold fn unsliced(c: *Checker, file: u32, token: u32, o: Operand, from: TypeId, to: TypeId) -> Operand {
     if is_growable(c, from) and !is_soa(c, from) and u32(growable_elem(c, from)) == c.types.arg0[to] {
+        if c.kept_growables and refuses_view(c, file, token, o) {
+            return poison
+        }
         return growable_items(c, o, to)
     }
     report(c, file, token, if from == .string then DiagnosticKind.string_read_only else DiagnosticKind.mismatch, u32(from), u32(to))
@@ -3051,8 +3107,43 @@ fn add_soa_elem(c: *Checker, e: SoaElem) -> Operand {
     return Operand.{ .type = OPERAND_SOA, .ref = k }
 }
 
+fn constant_chain(c: *Checker, v_in: u32) -> bool {
+    code := c.body.code
+    v := v_in
+    while code.kinds[v] in .{.field, .bitcast, .load_at} or code.kinds[v] == .index and code.bs[v] & IR_CONST != 0 {
+        v = c.body.first + code.as[v]
+    }
+    return code.kinds[v] == .data
+}
+
+fn reemit(c: *Checker, v: u32) -> u32 {
+    code := c.body.code
+    if code.kinds[v] == .data {
+        return check_emit(c, .data, code.types[v], code.as[v], code.bs[v])
+    }
+    return check_emit(c, code.kinds[v], code.types[v], reemit(c, c.body.first + code.as[v]), code.bs[v])
+}
+
+@cold fn keep_constant_base(c: *Checker, x: *SoaElem) {
+    x.pointer = DATA_ROOT
+    x.offset = NO_SLOT
+    if constant_chain(c, c.body.first + value_of(x.base)) {
+        emit(c, .drop, .none, value_of(x.base), 0)
+        return
+    }
+
+    at := check_emit(c, .bitcast, .i64, value_of(x.base), 0)
+    start := check_emit(c, .bitcast, .i64, reemit(c, root_value(c, x.base)), 0)
+    x.offset = temp_slot(c, .i64)
+    check_store_local(c, x.offset, Operand.{ .type = .i64, .ref = REF_VALUE | check_emit(c, .sub_wrap, .i64, at, start) })
+}
+
 fn keep_soa_base(c: *Checker, x: *SoaElem) {
     if x.base.type == OPERAND_ADDRESS and x.pointer == NO_SLOT {
+        if c.kept_growables and place_root(c, x.base) == DATA_ROOT {
+            keep_constant_base(c, x)
+            return
+        }
         pointer := pointer_type(c, x.type)
         x.pointer = temp_slot(c, pointer)
         check_store_local(c, x.pointer, Operand.{ .type = pointer, .ref = x.base.ref })
@@ -3075,7 +3166,20 @@ fn drop_soa_elem(c: *Checker, x: *SoaElem) {
     }
 }
 
+@cold fn constant_base(c: *Checker, x: *SoaElem) -> u32 {
+    if x.offset == NO_SLOT {
+        return reemit(c, c.body.first + value_of(x.base))
+    }
+
+    bytes := check_emit(c, .bitcast, intern_type(c, TYPE_MANY, u32(TypeId.u8), 0), reemit(c, root_value(c, x.base)), 0)
+    at := check_emit(c, .index, pointer_type(c, .u8), bytes, value_of(load_local(c, x.offset)))
+    return check_emit(c, .bitcast, pointer_type(c, x.type), at, 0)
+}
+
 fn soa_base(c: *Checker, x: *SoaElem) -> u32 {
+    if x.pointer == DATA_ROOT {
+        return constant_base(c, x)
+    }
     if x.pointer != NO_SLOT {
         return value_of(load_local(c, x.pointer))
     }
@@ -3202,6 +3306,9 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     plain := c.types.soas[type]
     form := c.types.kinds[plain]
     if form == TYPE_STRUCT and is_place(base) {
+        if c.kept_growables and refuses_view(c, file, token, base) {
+            return poison
+        }
         v := soa_view(c, base, TYPE_SLICE, type)
         return soa_slice(c, file, token, v, place_type(c, v), lo, lo_token, hi, hi_token, has_hi, inclusive)
     }
@@ -3348,10 +3455,10 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
 
 @cold fn place_mismatch(c: *Checker, file: u32, token: u32, o: Operand, from: TypeId, to: TypeId) -> Operand {
     if is_memory_optional(c, to) and optional_elem(c, to) == from {
-        return wrap_memory(c, file, token, o, to)
+        return wrap_memory(c, file, token, if c.kept_growables then constant_copy(c, file, token, o, from) else o, to)
     }
     if is_soa(c, to) and (is_array(c, from) or is_soa(c, from)) {
-        return soa_from(c, file, token, o, from, to)
+        return soa_from(c, file, token, if c.kept_growables then constant_copy(c, file, token, o, from) else o, from, to)
     }
     maybe := is_memory_optional(c, from) and optional_elem(c, from) == to
     report(c, file, token, if maybe then DiagnosticKind.maybe_nil else DiagnosticKind.mismatch, u32(from), u32(to))
@@ -3407,6 +3514,103 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     return poison
 }
 
+fn hold_pointer(c: *Checker, type: TypeId, address: u32) -> u32 {
+    pointer := pointer_type(c, type)
+    slot := temp_slot(c, pointer)
+    check_store_local(c, slot, Operand.{ .type = pointer, .ref = REF_VALUE | address })
+    return slot
+}
+
+fn clone_call(c: *Checker, file: u32, token: u32, address: u32, type: TypeId) {
+    done := c.unread_done
+    c.unread_done = c.nunread
+    at := c.sp
+    reserve_stack(c, 3)
+    push_operand(c, token, poison)
+    push_operand(c, token, poison)
+    push_operand(c, token, Operand.{ .type = pointer_type(c, type), .ref = REF_VALUE | address })
+    decl := c.package_names[c.array_clones[u32(is_soa(c, type))]]
+    need(c, decl, file, token)
+    _ = call_generic(c, file, c.decls.roots[c.body.decl], token, decl, at + 2, 1, false)
+    c.sp = at
+    c.unread_done = if done < c.nunread then done else c.nunread
+}
+
+fn clone_items(c: *Checker, file: u32, token: u32, items: u32, count: u32, elem: TypeId) -> void {
+    index := temp_slot(c, .i64)
+    check_store_local(c, index, Operand.{ .type = .i64, .ref = EXACT_ZERO })
+
+    loop := check_emit(c, .loop, .none, 0, 0)
+    c.body.depth += 1
+    i := value_of(load_local(c, index))
+    emit(c, .if, .none, check_emit(c, .lt, .i64, i, value_of(load_local(c, count))), 0)
+    at := check_emit(c, .index, pointer_type(c, elem), value_of(load_local(c, items)), value_of(load_local(c, index)))
+    clone_growables(c, file, token, hold_pointer(c, elem, at), elem)
+
+    i = value_of(load_local(c, index))
+    next := check_emit(c, .add_wrap, .i64, i, ir_const(c, .i64, 1))
+    weigh(c, index)
+    emit(c, .store, .i64, index, next)
+    emit(c, .repeat, .none, loop, 0)
+    emit(c, .end, .none, 0, 0)
+    emit(c, .end, .none, 0, 0)
+    c.body.depth -= 1
+}
+
+fn clone_columns(c: *Checker, file: u32, token: u32, at: u32, type: TypeId) -> void {
+    decl := c.types.arg0[type]
+    first := c.decls.members[decl]
+    columns := first + c.decls.member_counts[decl] - 2
+    for k in first..columns {
+        column := c.members[k].type
+        elem := TypeId(c.types.arg0[column])
+        if !holds_growable(c, elem) {
+            continue
+        }
+        word := check_emit(c, .field, pointer_type(c, column), value_of(load_local(c, at)), field_layout(c, decl, k))
+        items := temp_slot(c, column)
+        check_store_local(c, items, check_load_at(c, column, word))
+        len := check_emit(c, .field, pointer_type(c, .i64), value_of(load_local(c, at)), field_layout(c, decl, columns))
+        count := temp_slot(c, .i64)
+        check_store_local(c, count, check_load_at(c, .i64, len))
+        clone_items(c, file, token, items, count, elem)
+    }
+}
+
+fn clone_growables(c: *Checker, file: u32, token: u32, at: u32, type: TypeId) -> void {
+    if is_array(c, type) {
+        count := temp_slot(c, .i64)
+        check_store_local(c, count, Operand.{ .type = .i64, .ref = exact_int(&c.exacts, int(c.types.arg1[type])) })
+        clone_items(c, file, token, at, count, TypeId(c.types.arg0[type]))
+        return
+    }
+
+    decl := c.types.arg0[type]
+    if c.decls.flags[decl].growable {
+        clone_call(c, file, token, value_of(load_local(c, at)), type)
+        clone_columns(c, file, token, at, type)
+        return
+    }
+    first := c.decls.members[decl]
+    for k in first..first + c.decls.member_counts[decl] {
+        m := c.members[k]
+        if holds_growable(c, m.type) {
+            field := check_emit(c, .field, pointer_type(c, m.type), value_of(load_local(c, at)), field_layout(c, decl, k))
+            clone_growables(c, file, token, hold_pointer(c, m.type, field), m.type)
+        }
+    }
+}
+
+@cold fn constant_copy(c: *Checker, file: u32, token: u32, o: Operand, type: TypeId) -> Operand {
+    if o.type != OPERAND_ADDRESS or place_root(c, o) != DATA_ROOT or !holds_growable(c, type) {
+        return o
+    }
+    copy := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, type) }
+    copy_place(c, copy, o)
+    clone_growables(c, file, token, hold_pointer(c, type, place_address(c, copy)), type)
+    return copy
+}
+
 fn check_convert(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     if o.type == .none or to == .none {
         return poison
@@ -3424,7 +3628,7 @@ fn check_convert(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> 
         if is_place(o) {
             from := place_type(c, o)
             if from == to {
-                return o
+                return if !c.kept_growables then o else constant_copy(c, file, token, o, from)
             }
             if check_is_vector(c, to) and lane_vector(c, from) == to {
                 return load_lanes(c, NO_SLOT, o, to)
@@ -5141,6 +5345,66 @@ fn member_default(c: *Checker, o: Operand) -> u32 {
         return MEMBER_DATA | o.ref
     }
     return member_value(o)
+}
+
+fn filled_growable(c: *Checker, at: u64, type: TypeId) -> TypeId {
+    if is_array(c, type) {
+        elem := TypeId(c.types.arg0[type])
+        if !holds_growable(c, elem) {
+            return .none
+        }
+        size := check_type_size(c, elem)
+        for k in 0..c.types.arg1[type] {
+            found := filled_growable(c, at + k * size, elem)
+            if found != .none {
+                return found
+            }
+        }
+        return .none
+    }
+    if !is_struct(c, type) {
+        return .none
+    }
+
+    decl := c.types.arg0[type]
+    first := c.decls.members[decl]
+    count := c.decls.member_counts[decl]
+    if c.decls.flags[decl].growable {
+        n := mem.unaligned_load(u64, c.ir.data + at + check_field_offset(c, field_layout(c, decl, first + count - 2)))
+        return if n != 0 then type else .none
+    }
+    for k in first..first + count {
+        found := filled_growable(c, at + check_field_offset(c, field_layout(c, decl, k)), c.members[k].type)
+        if found != .none {
+            return found
+        }
+    }
+    return .none
+}
+
+@cold fn refuses_filled(c: *Checker, file: u32, token: u32, x: Operand, diag: DiagnosticKind) -> bool {
+    filled := filled_growable(c, u64(x.ref), x.type)
+    if filled == .none {
+        return false
+    }
+    report(c, file, token, diag, 0, u32(filled))
+    return true
+}
+
+@cold fn refuse_filled_defaults(c: *Checker) {
+    d := &c.decls
+    for decl in u32(1)..d.count {
+        if d.kinds[decl] in .{DECL_STRUCT, DECL_FN} {
+            file := d.files[decl]
+            first := d.members[decl]
+            for k in first..first + d.member_counts[decl] {
+                m := c.members[k]
+                if m.value < MEMBER_NONE and m.value & MEMBER_DATA != 0 {
+                    _ = refuses_filled(c, file, c.files[file].nodes.tokens[m.node], Operand.{ .type = m.type, .ref = m.value & REF_INDEX }, .default_growable)
+                }
+            }
+        }
+    }
 }
 
 fn default_value(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -> u32 {
@@ -9061,7 +9325,8 @@ fn bits_container(c: *Checker, container: Operand, slot: u32) -> Operand {
         report(c, file, token, .unsupported, 0, 0)
         return
     }
-    if is_array(c, c.types.soas[x.type]) and refuses_target(c, file, target_token, x.base) {
+    array := is_array(c, c.types.soas[x.type])
+    if array and refuses_target(c, file, target_token, x.base) or !array and c.kept_growables and refuses_constant(c, file, target_token, x.base, .assign_param) {
         drop_soa_elem(c, x)
         return
     }
@@ -9275,6 +9540,9 @@ fn expression_statement(c: *Checker, file: u32, token: u32) {
             refuse_root(c, file, token, x.base, binding, .address_param)
             return poison
         }
+    } else if c.kept_growables and refuses_constant(c, file, token, x.base, .address_param) {
+        drop_soa_elem(c, x)
+        return poison
     }
     row := soa_row(c, x.type)
     pointer := soa_type(c, file, token, pointer_type(c, row))
@@ -9463,7 +9731,12 @@ fn is_open_enum(c: *Checker, type: TypeId) -> bool {
     if next == .field or takes_place[next] {
         return x
     }
-    return gathered(c, x.ref)
+    g := gathered(c, x.ref)
+    row := soa_row(c, type)
+    if c.kept_growables and holds_growable(c, row) and place_root(c, base) == DATA_ROOT {
+        clone_growables(c, file, token, hold_pointer(c, row, place_address(c, g)), row)
+    }
+    return g
 }
 
 @cold fn growable_index(c: *Checker, file: u32, token: u32, base: Operand, type: TypeId, index: Operand, index_token: u32, next: NodeKind) -> Operand {
@@ -9624,6 +9897,9 @@ fn inclusive_end(c: *Checker, hi: Operand) -> u32 {
         if !is_growable(c, type) or !is_place(base) {
             diag: DiagnosticKind = if check_is_vector(c, type) then DiagnosticKind.unsupported else if is_optional_pointer(c, type) then DiagnosticKind.maybe_nil else DiagnosticKind.not_indexable
             report(c, file, token, diag, u32(type), 0)
+            return poison
+        }
+        if c.kept_growables and refuses_view(c, file, token, base) {
             return poison
         }
         base = growable_view(c, base, type)
@@ -9991,6 +10267,9 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member: u32, pl
             emit(c, .drop, .none, value_of(o), 0)
         }
         report(c, file, token, .growable_field, u32(name), u32(type))
+        return poison
+    }
+    if c.kept_growables and (name == .ptr or member < first + count - 2) and refuses_view(c, file, token, o) {
         return poison
     }
     if name == .ptr and soa {
@@ -11518,15 +11797,60 @@ fn constant_item(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
     return x
 }
 
-@cold fn constant_growable(c: *Checker, file: u32, token: u32, base: u32, n: u32, target: TypeId) {
-    c.sp = base
-    if n != 0 {
-        report(c, file, token, .constant_growable, 0, u32(target))
-        push_operand(c, token, poison)
-        return
+@cold fn constant_columns(c: *Checker, file: u32, token: u32, items: u32, n: u32, row: TypeId) -> bool {
+    decl := c.types.arg0[row]
+    step := u64(check_type_size(c, row))
+    first := c.decls.members[decl]
+    for k in first..first + c.decls.member_counts[decl] {
+        offset := check_field_offset(c, field_layout(c, decl, k))
+        size := check_type_size(c, c.members[k].type)
+        column := reserve_bytes(c, file, token, u64(n) * size, 16)
+        if column == NO_SLOT {
+            return false
+        }
+        relocs := &c.ir.data_relocs
+        for i in 0..n {
+            from := u64(items) + u64(i) * step + offset
+            to := u64(column) + u64(i) * size
+            c.ir.data[to:size] = c.ir.data[from:size]
+            end := first_reloc(relocs, from + size)
+            for r in first_reloc(relocs, from)..end {
+                add_reloc(relocs, u32(to + (u64(relocs.offsets[r]) - from)))
+            }
+        }
+    }
+    return true
+}
+
+@cold fn constant_growable(c: *Checker, file: u32, token: u32, items: u32, n: u32, type: TypeId, target: TypeId) -> Operand {
+    if n != 0 and items == NO_SLOT {
+        return poison
+    }
+    soa := is_soa(c, target)
+    objects := c.ir.nobjects
+    if n != 0 and soa and !constant_columns(c, file, token, items, n, TypeId(c.types.arg0[type])) {
+        return poison
     }
     at := reserve_data(c, file, token, target)
-    push_operand(c, token, if at != NO_SLOT then Operand.{ .type = target, .ref = at } else poison)
+    if at == NO_SLOT {
+        return poison
+    }
+    if n == 0 {
+        return Operand.{ .type = target, .ref = at }
+    }
+
+    decl := c.types.arg0[target]
+    first := c.decls.members[decl]
+    columns := first + c.decls.member_counts[decl] - 2
+    for k in first..columns {
+        word := at + u32(check_field_offset(c, field_layout(c, decl, k)))
+        mem.unaligned_store(c.ir.data + word, u64(if soa then c.ir.objects[objects + (k - first)] else items))
+        add_reloc(&c.ir.data_relocs, word)
+    }
+    mem.unaligned_store(c.ir.data + at + check_field_offset(c, field_layout(c, decl, columns)), u64(n))
+    mem.unaligned_store(c.ir.data + at + check_field_offset(c, field_layout(c, decl, columns + 1)), u64(n))
+    c.kept_growables = true
+    return Operand.{ .type = target, .ref = at }
 }
 
 @noinline fn constant_array(c: *Checker, file: u32, kind: NodeKind) {
@@ -11537,8 +11861,9 @@ fn constant_item(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
     token := c.stack_tokens[base]
     target: TypeId = .none
     type := array_literal_type(c, file, m, base, typed, &target)
-    if target != .none {
-        constant_growable(c, file, token, base, n, target)
+    if target != .none and n == 0 {
+        c.sp = base
+        push_operand(c, token, constant_growable(c, file, token, NO_SLOT, 0, type, target))
         return
     }
 
@@ -11578,6 +11903,10 @@ fn constant_item(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
     }
 
     c.sp = base
+    if target != .none {
+        push_operand(c, token, constant_growable(c, file, token, at, n, type, target))
+        return
+    }
     push_operand(c, token, if at != NO_SLOT then Operand.{ .type = type, .ref = at } else poison)
 }
 
@@ -13294,11 +13623,20 @@ fn take_element(c: *Checker, value: u32, elem: TypeId, at: u32) {
     }
 }
 
+@cold fn refuse_kept_for(c: *Checker, file: u32, node: u32, range: Operand, elem: TypeId) {
+    if range.type == OPERAND_ADDRESS and holds_growable(c, elem) and place_root(c, range) == DATA_ROOT {
+        report(c, file, c.files[file].nodes.tokens[node - 1], .for_constant, u32(constant_name(c, range)), 0)
+    }
+}
+
 fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, indexed: bool) {
     type := place_type(c, array)
     elem := TypeId(c.types.arg0[type])
     base: u32 = NO_SLOT
     if array.type == OPERAND_ADDRESS {
+        if c.kept_growables {
+            refuse_kept_for(c, file, node, array, elem)
+        }
         pointer := pointer_type(c, type)
         base = add_slot(c, .none, pointer, node)
         check_store_local(c, base, Operand.{ .type = pointer, .ref = array.ref })
@@ -13350,6 +13688,9 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
 @noinline fn for_slice(c: *Checker, file: u32, node: u32, label: u32, range: Operand, indexed: bool) {
     type := if is_place(range) then place_type(c, range) else range.type
     elem := TypeId(c.types.arg0[type])
+    if c.kept_growables {
+        refuse_kept_for(c, file, node, range, elem)
+    }
     base: u32 = undefined
     if range.type == OPERAND_LOCAL and place_binding(c, file, range) != .none {
         base = range.ref
@@ -13425,6 +13766,10 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
 
 @cold fn open_other_for(c: *Checker, file: u32, node: u32, label: u32, range_in: Operand, indexed: bool) -> bool {
     range := range_in
+    if c.kept_growables and range.type != OPERAND_RANGE and is_place(range) and is_growable(c, place_type(c, range)) {
+        type := place_type(c, range)
+        refuse_kept_for(c, file, node, range, if is_soa(c, type) then soa_row(c, type) else growable_elem(c, type))
+    }
     if range.type != OPERAND_RANGE and is_place(range) and is_soa(c, place_type(c, range)) and is_growable(c, place_type(c, range)) {
         range = soa_view(c, range, TYPE_SLICE, place_type(c, range))
     }
@@ -15739,7 +16084,7 @@ fn finish_signature(c: *Checker, decl: u32) {
         return
     }
     x := if given then constant_item(c, file, v_token, v, t) else v
-    if x.type == .none {
+    if x.type == .none or given and c.kept_growables and is_aggregate(c, t) and refuses_filled(c, file, v_token, x, .global_growable) {
         return
     }
 
@@ -18499,6 +18844,9 @@ export fn check_package(c: *Checker) {
     }
     if c.ninstances != 0 {
         note_failed_instances(c)
+    }
+    if c.kept_growables {
+        refuse_filled_defaults(c)
     }
 
     if c.ndiags > 1 {

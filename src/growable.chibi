@@ -4,6 +4,8 @@ const SOA_PREFIX := "[..].soa_"
 const C_PREFIX := "c_"
 const GROWABLE_LITERAL := "[..].literal"
 const SOA_LITERAL := "[..].soa_literal"
+const GROWABLE_CLONE := "[..].clone"
+const SOA_CLONE := "[..].soa_clone"
 const NGROWABLE_METHODS: u32 = 13
 
 const GROWABLE_SOURCE := string.[
@@ -135,6 +137,16 @@ const GROWABLE_SOURCE := string.[
     "    a.ptr = reallocate(nil, u64(n) * u64(sizeof(T)))",
     "    a.len = n",
     "    a.cap = n",
+    "}",
+    "",
+    "fn clone(xs: *[..]$T) {",
+    "    n := xs.len",
+    "    if n != 0 {",
+    "        old := xs.ptr",
+    "        a := bitcast(*Raw, xs)",
+    "        a.ptr = reallocate(nil, u64(n) * u64(sizeof(T)))",
+    "        xs.ptr[0..n] = old[0..n]",
+    "    }",
     "}",
     "",
     "fn free(xs: *[..]$T) {",
@@ -272,6 +284,19 @@ const GROWABLE_SOURCE := string.[
     "    xs.cap = n",
     "}",
     "",
+    "fn soa_clone(xs: *@soa [..]$T) {",
+    "    n := xs.len",
+    "    if n != 0 {",
+    "        columns := bitcast([*][*]u8, xs)",
+    "        $for f, k in meta.fields(T) {",
+    "            old := bitcast([*]$(f.type), columns[$(k)])",
+    "            columns[$(k)] = reallocate(nil, u64(n) * u64(sizeof($(f.type))))!!",
+    "            column := bitcast([*]$(f.type), columns[$(k)])",
+    "            column[0..n] = old[0..n]",
+    "        }",
+    "    }",
+    "}",
+    "",
     "fn soa_free(xs: *@soa [..]$T) {",
     "    columns := bitcast([*]?[*]u8, xs)",
     "    $for k in 0..meta.fields(T).len {",
@@ -361,6 +386,9 @@ fn link_runtime(c: *Checker, file: u32) {
     }
     for text, k in string.[GROWABLE_LITERAL, SOA_LITERAL] {
         c.array_literals[k] = u32(names_intern(c.names, text.ptr, u32(text.len)))
+    }
+    for text, k in string.[GROWABLE_CLONE, SOA_CLONE] {
+        c.array_clones[k] = u32(names_intern(c.names, text.ptr, u32(text.len)))
     }
     grow_name_tables(c)
 }

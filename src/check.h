@@ -217,6 +217,7 @@ typedef struct
     u32 held;
     u32 index_type;
     u32 type;
+    u32 offset;
 } SoaElem;
 
 typedef struct
@@ -710,6 +711,8 @@ typedef struct
     u32 growables_mask;
     u32 ngrowables;
     u32 array_literals[2];
+    u32 array_clones[2];
+    bool kept_growables;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
