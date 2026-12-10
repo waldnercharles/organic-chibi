@@ -11,7 +11,7 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **Prior art.**
   - Zig moved translate-c onto Aro, its own C front end, and out of the language into a build-system package.
   - D's ImportC parses preprocessed C with its own parser.
-  - Swift, Rust's bindgen and D translate only object-like macros whose tokens form a literal or a simple expression. Go's cgo asks the C compiler.
+  - Swift and Rust's bindgen translate only object-like macros whose tokens form a literal or a simple expression, and Go's cgo asks the C compiler. D has translated function-like macros into function templates since 2024, and Zig translates them into functions, with helpers that redo C's arithmetic.
   - Zig turns a declaration it can't translate into a `@compileError`, which is the same idea as chibi's stub.
 - **Decided 2026-12-08:**
   - A declarations-only reader in the compiler reads clang's preprocessed C (R-C). That reader later becomes chibi's own header parser.
@@ -19,15 +19,16 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
   - A written `*void` is C's untyped pointer. Any pointer converts to it implicitly, and back only through `bitcast`. `*T` with `T = void` in generic code is a different type with no spelling.
   - The import drops a prefix it names, as Odin's `link_prefix` does: `sdl.Init`, `sdl.Window`.
   - The curated libraries read as if written in chibi, as Odin's `vendor:` bindings read as Odin. `?` is the exception: a pointer is `*T` unless NULL means something to the library. The owner wants that judged as correctly as the evidence allows, because the same method will serve Box2D and Box3D.
+- **Decided 2026-12-10:**
+  - The curated bindings are generated from the headers and the evidence, and people's edits are merged into each regeneration one declaration at a time (B-D, section 7).
+  - The curated libraries judge NULL from the source first, then the docs, then a person (section 8).
+  - A raw import's pointer parameters are `*T`, its results and fields `?*T`, and its `void *` parameters `?*void`, unless the header says otherwise (section 8).
+  - A failed call returns a chibi error wherever it leaves nothing to return, and a call that only acts keeps C's `bool` (E-D, section 8).
 - **Odin writes its SDL3 bindings by hand, and keeping them right has a cost.** About 21 of the 117 commits to `vendor/sdl3` fixed wrong declarations, 7 of them about which pointers may be nil (section 7).
 - **SDL3's docs and source together settle most pointers.** Of 1,494 pointer parameters, the docs say 230 accept NULL and 94 don't. The source rejects NULL for 605 of the 1,170 the docs don't mention, and reading what a function does with the pointer, one call deep, settles 148 more. Of 264 pointer results, 161 are NULL on failure and 55 are NULL to mean "none" (section 8, corrected the same day).
 - **SDL's API changes little between releases.** From 3.4.0 to 3.4.22, eleven monthly releases, no function was added or removed. From 3.2.0 to 3.4.0, 38 functions were added and none removed (section 7).
-- **Still open, with recommendations:**
-  - How the curated bindings are made: generated from the headers and the evidence, with people's edits merged into each regeneration one declaration at a time (B-D, section 7).
-  - How the curated libraries judge NULL: the docs first, then the source, then a person, with NULL that is only tolerated staying `*T` (section 8).
-  - What a raw import assumes about NULL: parameters `*T`, and results and fields `?*T`, unless the header says otherwise (section 8).
-  - Whether failures become chibi errors: errors wherever a failure leaves nothing to return, so pointers, ids and outputs, and C's `bool` for the 265 calls that only act (E-D, section 8).
-  - Macros in raw imports: clang expands every object-like macro, and the import keeps each one whose expansion is a constant (M-B). The curated libraries write function-like macros as typed chibi functions (section 4).
+- **Where the source shows that NULL fails, it outranks the docs.** `SDL_SetWindowShape`'s docs have said since 3.2.0 that NULL removes the shape, but a NULL failed in 3.2.0 and crashed in 3.4.0, and it works in 3.4.22 (section 8).
+- **Still open:** what a raw import makes of a function-like macro. Recommended: a function that computes what C computes, with C's conversions written out (M-D, section 4). Under every option, constants come from clang's expansion of each object-like macro (M-B).
 
 ## 1. What the headers hold
 
@@ -82,14 +83,16 @@ The `__asm__` names matter for linking: glibc's `fscanf` is bound to the symbol 
 - **Zig.** translate-c used to link libclang into the compiler. In Zig 0.16 it is based on Aro, a C front end written in Zig, according to Zig's forum and a 0.16 guide. `@cImport` is deprecated in favour of the build system's translate-c step, which is becoming a separate official package ([ziggit](https://ziggit.dev/t/is-translatec-going-to-be-removed/15042), [guide](https://www.luisllamas.es/en/zig-translate-c-tool/), [Aro](https://github.com/Vexu/arocc)).
   - A macro or declaration it can't translate becomes `@compileError("unable to translate macro: …")`, an error only where code uses it ([ziggit](https://ziggit.dev/t/stm32-hal-import/10139)).
   - Its cache manifest lists every input file with its file status and hash. A hit re-checks each listed file ([Build/Cache.zig](https://zstd-live.pages.dev/0.14.1/Build/Cache.zig.html)).
+  - Translated macros lean on helpers in Zig's standard library that redo C's rules: `ArithmeticConversion(A, B)` gives C's usual arithmetic conversions, and `cast`, `div`, `rem` and `promoteIntLiteral` convert, divide and type literals as C does ([helpers.zig](https://zstd-live.pages.dev/0.15.0-master/zig/c_translation/helpers.zig.html)).
 - **D.** ImportC "is designed to compile C files after they have been first run through the C preprocessor", with D's own C parser ([spec](https://dlang.org/spec/importc)).
   - A `#define` of a literal becomes `enum COLOR = 0x123456;` ([spec change](https://github.com/dlang/dlang.org/pull/3771/files)).
   - A constant defined as an expression failed to import ([bug 23513](https://issues.dlang.org/bugs/23513/)).
-  - For function-like macros, Walter Bright would rather fail than translate wrongly ([forum](https://forum.dlang.org/post/ktpksrciioczzrmigbhs@forum.dlang.org)).
+  - Since 2.108 (2024), a function-like macro becomes a function template: `#define ADD(a, b) a + b` becomes `auto ADD(T1, T2)(T1 a, T2 b) { return a + b; }` ([announcement](https://lists.puremagic.com/pipermail/digitalmars-d/2024-February/339549.html), [PR 16199](https://github.com/dlang/dmd/pull/16199)). The spec shows what differs from C: `ADD(1, 2) * 4` is 9 in C and 12 in D, and with `DOUBLE(x)` written `((x) + (x))`, `DOUBLE(i++)` leaves `i` at 1 in D and 2 in C ([spec](https://dlang.org/spec/importc)). D's integer arithmetic promotes and converts as C's does, so the templates compute what the macros compute. In 2023 Walter Bright had said he would rather fail than translate wrongly ([forum](https://forum.dlang.org/post/ktpksrciioczzrmigbhs@forum.dlang.org)).
 - **Swift.** ClangImporter imports object-like macros "that use literals for string, floating-point, or integer values, or use operators like +, -, >, and == between literals or previously defined macros" ([Apple](https://developer.apple.com/documentation/swift/using-imported-c-macros-in-swift)). `(unsigned char)78` didn't import ([forum](https://forums.swift.org/t/bug-limitation-in-clang-importer-with-typecast-defines/39421)).
 - **Rust's bindgen.** It turns simple object-like macros into constants through its `cexpr` evaluator. It doesn't expand function-like macros, an issue open since 2017 ([#753](https://github.com/rust-lang/rust-bindgen/issues/753)), because it "doesn't include a reimplementation of the C preprocessor" ([LWN](https://lwn.net/Articles/992693/)).
 - **Go's cgo.** It asks gcc for the `#define`s in use and takes simple ones directly. It classifies other names by compiling probe code and reading the errors and the DWARF debug info ([gcc.go](https://go.googlesource.com/go/+/HEAD/src/cmd/cgo/gcc.go)). The DWARF route has broken on how gcc and clang encode unsigned constants ([#39136](https://golang.org/issue/39136)).
 - **Odin** doesn't import headers. Its `vendor:` bindings are written by hand and ship with the compiler; section 7 has what `vendor:sdl3` uses and what keeping it right has cost. **Jai** (unverified) doesn't import headers either: generators built on libclang write bindings ahead of time, and projects commit them.
+- **Nim's c2nim** turns function-like macros into templates, which expand at each call under Nim's rules. Only a subset converts, and its output is meant to be edited by hand ([gist](https://gist.github.com/Varriount/42643edc4e817f767251bd4c75d58c22), [c2nim](https://github.com/nim-lang/c2nim)).
 - **SDL3-CS** generates C# from clang's output and records the intent of 565 pointer parameters by hand. **Rust's `libc` crate** is written by hand, and its `ctest` tests check it against the real headers (section 7).
 
 ## 3. Where the translation runs
@@ -147,12 +150,13 @@ R-B is the safer choice if the owner prefers to keep C parsing in clang until ch
 | `SDL_BUTTON_MASK(X)` | stub | stub | `fn SDL_BUTTON_MASK(X: $T)`, which evaluates its argument once where C evaluates it on every use |
 | SDL3 constants it finds | fewer than M-B; I didn't count them | 233 numbers, 564 strings and 6 casts | the same, plus some of the 159 function-like macros |
 
-**Recommendation: M-B.**
-- A function-like macro becomes a stub whose error says to write it in chibi.
+**Recommendation for constants: M-B.** M-C and the two options added on 2026-12-10 build on it, and differ only in what a function-like macro becomes.
 - An SDL2 name such as `SDL_APP_LOWMEMORY` becomes a stub whose error names its `…_renamed_…` expansion.
 - Empty macros and attributes are skipped.
 
 A constant's type follows chibi's own rule for literals. A suffix or a cast gives a type: `0x00000020u` becomes `const SDL_INIT_VIDEO: u32 = 0x20`, `0x0000000000000001UL` a `u64` on 64-bit Linux, and `1.0f` an `f32`. An unsuffixed literal stays untyped, so `SDL_ALPHA_OPAQUE` (255) fits a `u8` field. A string becomes an untyped string constant, which passes as a `cstring`.
+
+The suffix rule has a cost. `SDL_WINDOWPOS_CENTERED` expands to `(0x2FFF0000u|(0))`, so it becomes a `u32`, and `SDL_SetWindowPosition` takes `int` positions. chibi refuses a `u32` for an `i32` parameter, so a raw import writes `i32(sdl.WINDOWPOS_CENTERED)`, which compiles because the value fits (tested). Leaving suffixed constants untyped would trade this for another refusal: `flags := sdl.WINDOW_RESIZABLE` would make `flags` an `int`, which a `u64` parameter refuses (tested). The curated binding declares the position constants `i32`.
 
 **Function-like macros under M-C.** clang's expansion of SDL3's 159 function-like `SDL_` macros, each called with placeholder arguments, gives:
 
@@ -172,7 +176,44 @@ A generic chibi function differs from such a macro in three ways:
 
 M-C limited to the 79 macros that use each argument at most once removes the first difference. The second stays, and the 80 others stay stubs.
 
-**In the curated libraries, people write the macros (2026-12-08).** A person writes each macro worth keeping as a typed chibi function, as Odin's `vendor:sdl3` has 98 procedures with bodies, such as `AUDIO_BITSIZE :: proc "c" (x: AudioFormat) -> Uint16`. The person picks the parameter and result types, so no call is refused for mixing types and nothing overflows where C would have widened; the person checks that no caller relied on a second evaluation; and a `const` runs the call while compiling. None of the three differences remains, and the 61 empty, attribute, string and statement macros need no binding. The import's first draft (section 7) can still translate the 79 single-use macros for that person to type and check. M-B against M-C then matters only for raw imports, where nobody reviews the translation, and M-B stays the recommendation there.
+**In the curated libraries, people write the macros (2026-12-08).** A person writes each macro worth keeping as a typed chibi function, as Odin's `vendor:sdl3` has 98 procedures with bodies, such as `AUDIO_BITSIZE :: proc "c" (x: AudioFormat) -> Uint16`. The person picks the parameter and result types, so no call is refused for mixing types and nothing overflows where C would have widened; the person checks that no caller relied on a second evaluation; and a `const` runs the call while compiling. None of the three differences remains, and the 61 empty, attribute, string and statement macros need no binding. B-D's generator (section 7) writes the first draft of each, for that person to type and check. What the import itself makes of a function-like macro matters most in raw imports, where nobody reviews the translation.
+
+**The owner on M-C (2026-12-10):** "I think my preference was originally M-C, but, can we discuss this further? What are the options and pros and cons of each?"
+
+**Two more options.**
+- **M-D: functions that compute what C computes.** The import writes out each conversion that C makes silently, through a few compile-time functions for C's rules: the integer promotions, the usual arithmetic conversions, casts that keep the bits as C's do, and wrapping arithmetic on unsigned types. A parameter whose type the body fixes, through a cast, a call to a C function or a comparison with an enum constant, takes that type; the others are generic. chibi has what this needs: a result type computed from the arguments (`-> $(…)`), functions that return types, `meta.kind`, `bitcast` and the wrapping operators. Zig's helpers are the same idea.
+- **M-E: C's expression, expanded at each call.** The import keeps each function-like macro as C. A call substitutes its arguments and checks the result with C's rules, as a C compiler would. Nim's c2nim does this with templates, under Nim's rules.
+
+**Measured on SDL 3.4.0 (2026-12-10).** A probe called each of the 159 function-like `SDL_` macros with the types its `\param` comments name, `int` where they name none, and by hand the pointers and arrays that 13 of them need. Clang compiled 88 of the calls as expressions; the earlier count's other expressions take a type or paste tokens, as `SDL_static_cast` and `SDL_UINT64_C` do. Seven of the 88 need what a function can't take: the variable itself (`SDL_zero`, `SDL_zeroa` and `SDL_arraysize`), the argument's text (`SDL_STRINGIFY_ARG`), or a `static inline` function, which has no symbol to bind (`SDL_SwapFloatBE` and the two `size_t` overflow checks). That leaves 81 macros that compute a value. Clang's syntax tree of each call shows every conversion C makes inside it:
+- 18 read an argument more than once, among them `SDL_min`, `SDL_max`, the seven `SDL_ISPIXELFORMAT_` tests and `SDL_BITSPERPIXEL`. SDL's comment on `SDL_min` says it "double-evaluates both its parameters, so do not use expressions with side-effects here".
+- One reads an argument only on some paths: `SDL_clamp(x, a, b)` reads `b` only when `x` isn't below `a`.
+- Three convert between signed and unsigned with the types a program passes. `SDL_AUDIO_FRAMESIZE` multiplies the unsigned size of the format by the `int` channel count, which 3.4.22 fixed with casts. `SDL_WINDOWPOS_ISCENTERED` and `SDL_WINDOWPOS_ISUNDEFINED` mask an `int` position with `0xFFFF0000`, which doesn't fit an `int`, so C makes the position unsigned. SDL's own `SDL_video.c` passes them `int` positions.
+- `SDL_min`, `SDL_max` and `SDL_clamp` mix types whenever their arguments do, as `SDL_min(n, 2.5)` with an `int` `n`.
+
+**One macro, four ways.** `SDL_WINDOWPOS_ISCENTERED(X)` is `(((X)&0xFFFF0000) == 0x2FFF0000u)`, and a program asks it about `x: i32`. A window on a monitor to the left of the primary one has a negative `x`.
+- M-B: a stub, whose error says to write the macro in chibi.
+- M-C: `X & 0xFFFF0000 == 0x2FFF0000` with `X: i32` is refused: "4294901760 does not fit in `i32`" (tested). The conversion that makes it compile, `sdl.WINDOWPOS_ISCENTERED(u32(x))`, traps on a negative `x` with "value out of range" (tested), where C keeps the bits. The right conversion is `bitcast(u32, x)`.
+- M-D: the function converts `X` as C does, with `bitcast`, so `x = -100` gives `false`, as in C.
+- M-E: the expansion is checked as C, with the same result.
+
+`SDL_min(n, 2.5)` with an `int` `n` compares and returns a `double` in C. M-C refuses it with "2.5 does not fit in `i32`" (tested), and M-D and M-E return what C returns. `SDL_min(next(), limit)` calls `next` twice in C when it returns the smaller value; M-C and M-D call it once, and M-E twice. `SDL_zero(rect)` zeroes `rect` under M-E and is a stub under the other three.
+
+| | M-B: stubs | M-C: generic functions with chibi's arithmetic | M-D: functions with C's arithmetic | M-E: C's expression at each call |
+|---|---|---|---|---|
+| Prior art | Swift, bindgen, cgo | Zig, whose helpers redo part of C's rules | D since 2024, whose arithmetic is C's | Nim's c2nim, with Nim's rules |
+| SDL 3.4.0's function-like macros it makes usable | none | 81 | 80; `SDL_clamp` stays a stub | all 88, `SDL_zero` among them |
+| Calls C accepts that chibi refuses | none to make | the position tests with an `int`, `SDL_AUDIO_FRAMESIZE` in 3.4.0, and `min`, `max` and `clamp` on mixed types | none | none |
+| Results that differ from C | none | arguments read once; `clamp`'s last argument read always; `u8` arithmetic that C does in `int` can wrap, though no SDL macro does it | arguments read once, in 18 macros | none |
+| In a `switch` arm or an array size | not usable | through a `const` | through a `const` | directly |
+| What the compiler needs | nothing more | C expressions translated into chibi, with result types computed from the arguments | the same, plus the compile-time functions for C's rules | a checker for C's expressions inside chibi's checker |
+
+**Recommendation: M-D.**
+- It keeps what M-C offers: a raw import's macros work without anyone writing them by hand.
+- It removes the difference the owner asked about on 2026-12-08. For number arguments without side effects, each function accepts what C accepts and returns what the macro computes. Reading each argument once is the difference left, and SDL's comments already tell callers not to pass arguments with side effects.
+- M-C's refusals send people to the conversion that compiles, and for the position tests that conversion traps where C keeps the bits. The import knows C's rules, so its users don't need to.
+- M-E matches C exactly, but it adds C's rules to chibi's checker, and a call that looks like a function call could read an argument twice or not at all.
+- Under M-D a function-like macro stays a stub when it needs the variable itself, the argument's text or a type, when its body is statements, when C may skip one of its arguments, or when it calls a `static inline` function.
+- In the curated libraries, B-D's generator types each draft from the `\param` comments, so `SDL_AUDIO_FRAMESIZE` arrives as `fn AUDIO_FRAMESIZE(x: AudioSpec) -> u32`, and a person edits less.
 
 ## 5. Where the cache lives
 
@@ -195,7 +236,7 @@ A hit has to be found without running clang. The cache entry keeps a manifest: t
 |---|---|---|
 | Names | the import drops a prefix it names (decided 2026-12-08): `sdl.Init`, `sdl.INIT_VIDEO`, `sdl.Window` | The owner chose Odin's example. Odin's `vendor:sdl3` binds `Init` to `SDL_Init` with `@(link_prefix="SDL_")` on its foreign blocks. It also turns flags into bit sets (`InitFlags :: distinct bit_set[InitFlag; Uint32]`) and event types into an enum used as `.QUIT`, which is curation by hand, not translation ([sdl3_init.odin](https://raw.githubusercontent.com/odin-lang/Odin/master/vendor/sdl3/sdl3_init.odin), [sdl3_events.odin](https://raw.githubusercontent.com/odin-lang/Odin/master/vendor/sdl3/sdl3_events.odin)). Zig and cgo keep C's names, so C documentation and search still apply. Dropping a prefix needs an `extern fn` whose name differs from its symbol, which glibc's `__asm__` names need anyway. SDL's key codes start with `SDLK_`, so dropping `SDL_` leaves `sdl.SDLK_ESCAPE` unless the curated binding renames them |
 | `int`, `long`, `char`, `size_t` and other C integers | the target's sizes: `long` is `i64` on Linux and macOS and `i32` on Windows | The translation differs per target, which the cache key already includes |
-| `T *` | in the curated libraries, `*T` unless NULL means something to the library (decided 2026-12-08); in a raw import, parameters `*T`, and results and fields `?*T`, unless the header says otherwise (open) | Section 8 has the evidence and the defaults. `*T` converts to `?*T` without a cast. Headers state nullability with clang's `_Nonnull` and `_Nullable`, common in Apple's SDKs and absent from SDL3, and with GCC's `nonnull` attribute, which appears 170 times in the four glibc headers. Clang's API notes give Swift nullability per parameter and result in a file beside the header ([API notes](https://clang.llvm.org/docs/APINotes.html)). [adopt-or-settle.md](adopt-or-settle.md) 2.5 recommended `?[*]T` for pointers to numbers; out-parameters such as `SDL_GetWindowSize(window, &w, &h)` would then need a conversion, since `*i32` doesn't convert to `?[*]i32` (tested). Zig made a separate C pointer type, `[*c]T`, nullable and indexable, and Swift and Kotlin have their own third kinds; deciding each pointer's kind avoids one |
+| `T *` | in the curated libraries, `*T` unless NULL means something to the library (decided 2026-12-08); in a raw import, parameters `*T`, and results and fields `?*T`, unless the header says otherwise (decided 2026-12-10) | Section 8 has the evidence and the defaults. `*T` converts to `?*T` without a cast. Headers state nullability with clang's `_Nonnull` and `_Nullable`, common in Apple's SDKs and absent from SDL3, and with GCC's `nonnull` attribute, which appears 170 times in the four glibc headers. Clang's API notes give Swift nullability per parameter and result in a file beside the header ([API notes](https://clang.llvm.org/docs/APINotes.html)). [adopt-or-settle.md](adopt-or-settle.md) 2.5 recommended `?[*]T` for pointers to numbers; out-parameters such as `SDL_GetWindowSize(window, &w, &h)` would then need a conversion, since `*i32` doesn't convert to `?[*]i32` (tested). Zig made a separate C pointer type, `[*c]T`, nullable and indexable, and Swift and Kotlin have their own third kinds; deciding each pointer's kind avoids one |
 | `const char *` | `?cstring` | String literals and `cstring` values pass as they are (tested). A `char *` buffer becomes `?[*]u8` |
 | `void *` | `*void` (decided 2026-12-08), or `?*void` by the rules above; a raw import's `void *` parameters are `?*void` | A written `*void` is C's untyped pointer: no dereference, no indexing, and no deducing a generic's `T` from it. Any pointer converts to it implicitly, and back only with `bitcast`, which checks alignment. SDL3 writes `void *` 261 times. 39 of its 70 `void *` parameters are `userdata`, which SDL passes on and never dereferences. The hand-written bindings use `?[*]u8`, so every caller needs a `bitcast` |
 | A struct with no body, as `SDL_Window` | an empty struct, `struct SDL_Window {}`, as Odin's `Window :: struct {}` | SDL3 has 41 such handles. The hand-written bindings use `*u8`, so a window passed where a renderer is expected compiles. With empty structs it is an error today: "`*SDL_Window` and `?*SDL_Renderer` don't mix without a conversion" (tested). A value `x: SDL_Window` and `sizeof(SDL_Window)` also compile, with size 0. Forbidding them would be Zig's `opaque {}`, a language addition this step doesn't need |
@@ -277,6 +318,8 @@ Each change touches one declaration, so a conflict needs SDL to change a declara
 
 **Recommendation: B-D.** It keeps what the owner likes in B-C, a deterministic generator that runs on every release, without B-C's limit: an edit can use any chibi feature, and no notes format has to grow to express it. B-B's check stays, run on the merged binding in the tests. Vulkan's generator reads its registry, `vk.xml`, which already records which pointers are optional and which parameter holds an array's length.
 
+**Decided 2026-12-10: B-D** (owner: "Agreed.").
+
 ## 8. Which pointers may be NULL
 
 Measured 2026-12-08 on SDL 3.4.0's headers and source. A script read each function's `\param` and `\returns` comments and found its definition in `src/` for 1,256 of the 1,271 documented functions. It sorted each comment by its wording ("may be NULL", "NULL to …", "if non-NULL", "may not be NULL"), and each definition by how it treats the pointer. SDL rejects NULL with `CHECK_PARAM(invalid)` (567 uses), which asserts in debug configurations and returns an error otherwise, and with `CHECK_WINDOW_MAGIC` and its kin (about 340 uses); a test such as `if (w)` accepts it. Both sorts are heuristic, so the counts are approximate.
@@ -307,15 +350,21 @@ Of 264 functions that return a pointer, 161 return NULL on failure, 55 return NU
 Reading another binding as evidence is fine. Copying its data into chibi's repository would be vendoring, which needs the owner's notice first.
 
 **Defaults.**
-- **The curated libraries:** `*T`, unless NULL means something to the library. The owner wants that judged as correctly as the evidence allows: "I think I'd rather be as correct as possible; as I want to use this method for future libraries as well, like Box2D and Box3D" (2026-12-08). Recommended, in this order:
-  1. The docs. A documented meaning for NULL gives `?*T`. "Must not be NULL" gives `*T`, even where the source happens to cope.
-  2. The source, where the docs say nothing. A rejection, or a dereference on every path, gives `*T`. A pointer handed to a function that documents NULL gets what that function documents.
-  3. A person, for the rest. NULL that is only tolerated, as a no-op or an empty string, is no documented promise, so it stays `*T` unless the person decides otherwise.
+- **The curated libraries:** `*T`, unless NULL means something to the library. The owner wants that judged as correctly as the evidence allows: "I think I'd rather be as correct as possible; as I want to use this method for future libraries as well, like Box2D and Box3D" (2026-12-08). The recommendation put the docs first, and the owner put the source first (2026-12-10): "I would argue that the source should be ranked higher than docs." Decided, in this order:
+  1. The source. A pointer that the function rejects or dereferences whenever it gets that far gives `*T`, whatever the docs say. A rejection that depends on another argument, as `SDL_MapRGB`'s `palette`, which only indexed formats need, leaves the question to the docs.
+  2. The docs, where the source shows NULL is safe or says nothing. A documented meaning for NULL gives `?*T`. NULL that the source only tolerates, as a no-op or an empty string, stays `*T`, and so does "must not be NULL". A pointer handed to a function that documents NULL gets what that function documents.
+  3. A person, for the rest, and for every pointer whose source and docs disagree, which the generator lists.
 
-  Outputs that become results, and pointers with a length that become slices, leave no pointer to mark. Box2D's and Box3D's headers rarely mention NULL, so there the source carries the evidence: they check their arguments with `B2_ASSERT` (759 uses in `src/`) and `B3_ASSERT` (1,050).
-- **A raw import (open):** parameters `*T` unless the header says NULL is allowed, results and fields `?*T` unless the header says they're never NULL, and `void *` parameters `?*void`, because libraries pass them on. A header says so through `_Nullable` and `_Nonnull`, GCC's `nonnull` and `returns_nonnull`, and, if the reader keeps comments (`clang -E -C`), comments such as SDL's. Each default fails safe. A parameter wrongly marked `*T` costs a compile error where a caller needs `nil`, and the fix is to commit the translation and edit it. A result wrongly marked `*T` would let a NULL through unchecked.
+  SDL shows why the source goes first. `SDL_SetWindowShape`'s docs have said since 3.2.0 that a NULL `shape` removes the window's shape. In 3.2.0 the function passed `shape` to `SDL_ConvertSurface`, which rejected NULL, so the call failed. In 3.4.0 `SDL_ConvertSurface` passes `surface->props` on before anything checks `surface`, so the call crashes. 3.4.22 tests `shape` first and does what the docs say. Read from the source, the binding is `*Surface` for 3.4.0 and `?*Surface` for 3.4.22, and B-D's regeneration picks the change up.
 
-**Failures (open).** C reports failure through a result: SDL3's 161 pointer results are NULL on failure, and its 365 `bool` results are `false`. chibi has errors (`-> !T`, `try`, `catch`), so a curated binding can return one instead, `error.sdl`, with the message from `sdl.GetError()` as in C. Here is the same start and frame under each option.
+  The source can mislead too, which is why it decides only where NULL fails. In SDL 3.4.0, the source and the docs disagree on 17 parameters:
+  - 7 where the docs allow NULL and the source rejects it. `SDL_SetWindowShape` is the one real case. Two of `SDL_CreateWindowAndRenderer`'s comments describe what the pointer receives. The other four reject NULL only in some cases: `SDL_MapRGB`'s and `SDL_MapRGBA`'s `palette`, and the `data` of `SDL_SaveFile` and `SDL_SaveFile_IO` when the size isn't 0, which a slice settles.
+  - 10 where the docs forbid NULL and the source copes. With a NULL `text`, `SDL_snprintf`, `SDL_vsnprintf` and their two wide kin return the length the output needs, as C's `snprintf` does; as slices they need no pointer. `SDL_vsnprintf`, `SDL_vswprintf` and `SDL_vasprintf` print an empty string for a NULL format, and SDL's own iconv reads a NULL encoding as the locale's, as it reads "", while the build that uses the system's `iconv_open` passes the NULL on. Those five are tolerated, so they stay `*T`. `SDL_CreatePopupWindow` stores its `parent` in a property, which accepts NULL, and `SDL_CreateWindowWithProperties` rejects it a call later, deeper than the script read.
+
+  Under these rules, each of the 17 gets the type that matches what SDL does in that version. Outputs that become results, and pointers with a length that become slices, leave no pointer to mark. Box2D's and Box3D's headers rarely mention NULL, so there the source carries the evidence: they check their arguments with `B2_ASSERT` (759 uses in `src/`) and `B3_ASSERT` (1,050).
+- **A raw import (decided 2026-12-10; owner: "Confirmed."):** parameters `*T` unless the header says NULL is allowed, results and fields `?*T` unless the header says they're never NULL, and `void *` parameters `?*void`, because libraries pass them on. A header says so through `_Nullable` and `_Nonnull`, GCC's `nonnull` and `returns_nonnull`, and, if the reader keeps comments (`clang -E -C`), comments such as SDL's. Each default fails safe. A parameter wrongly marked `*T` costs a compile error where a caller needs `nil`, and the fix is to commit the translation and edit it. A result wrongly marked `*T` would let a NULL through unchecked.
+
+**Failures.** C reports failure through a result: SDL3's 161 pointer results are NULL on failure, and its 365 `bool` results are `false`. chibi has errors (`-> !T`, `try`, `catch`), so a curated binding can return one instead, `error.sdl`, with the message from `sdl.GetError()` as in C. Here is the same start and frame under each option.
 
 E-A returns C's results, so each create needs a check:
 
@@ -426,12 +475,14 @@ pub fn CreateRenderer(window: *Window, name: ?cstring) -> !*Renderer {
 
 **Recommendation: E-D.** `?` then means "none" and an error means "failed", outputs read as results, and a render loop doesn't need `try` on every line. The rule is short to state: a call that gives something back can fail with an error, and a call that only acts returns `bool`. Each wrapper is a short chibi function that the C backend inlines. E-C is the choice if no failure may pass unnoticed. This replaces the first recommendation, E-B, which left `?` on the outputs of 51 functions such as `GetWindowSize`.
 
+**Decided 2026-12-10: E-D** (owner: "Agreed.").
+
 ## 9. What gets built first
 
 1. `*void`, the reader and the declarations it needs for glibc and SDL3 on x86-64 and arm64 Linux, and the layout test against clang.
-2. Macros (M-B).
+2. Macros: constants (M-B), then function-like macros as the owner decides (M-D recommended).
 3. The cache (K-A) and the command that writes a translation.
-4. The curated SDL3 binding, made the way the owner chooses in section 7, with the evidence of section 8.
+4. The curated SDL3 binding, generated with people's edits merged in (B-D), from the evidence of section 8, with E-D's errors.
 5. The refactor.
    - cel-shooter's `src/sdl.chibi` gives way to the curated binding, `src/libc.chibi` becomes an import, and the C program that checks their offsets by hand goes.
    - The compiler's and the scripts' `extern fn` lists become committed translations.

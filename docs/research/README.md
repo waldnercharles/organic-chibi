@@ -24,7 +24,7 @@ Written 2026-11-09 from primary sources: official docs, the projects' own code a
 | [simd-and-builtins.md](simd-and-builtins.md) | What self-hosting needs for SIMD and overflow: the compiler's own uses, a vector type, lane masks and table lookups, and how other languages return an overflow check's two results (2026-11-21) |
 | [translator.md](translator.md) | The C-to-chibi translator: how it reads clang's AST, the rules it follows, and what it doesn't translate yet |
 | [generated-names.md](generated-names.md) | How a lookup that misses waits for compile-time code that could declare the name: where waits happen, what rustc, Swift, D, Zig and Jai do, the options, and a design that runs generators on demand, for the owner's review |
-| [c-headers.md](c-headers.md) | Importing C headers: what SDL3's and glibc's headers hold, how Zig, D, Swift, bindgen and cgo import them, the options for where the translation runs, which macros become constants, where the cache lives and how C's declarations appear in chibi, how the curated bindings are made, and which pointers may be NULL, measured on SDL3's docs and source |
+| [c-headers.md](c-headers.md) | Importing C headers: what SDL3's and glibc's headers hold, how Zig, D, Swift, bindgen, cgo and c2nim import them, the options for where the translation runs, which macros become constants and what a function-like macro becomes, where the cache lives and how C's declarations appear in chibi, how the curated bindings are made, and which pointers may be NULL, measured on SDL3's docs and source |
 
 ## The shape the four notes agree on
 
