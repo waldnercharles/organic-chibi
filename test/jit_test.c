@@ -561,6 +561,8 @@ TEST_CASE(pointers)
     REQUIRE(((I2 *)fn(&p, "same"))(CONTEXT, 4, 4) == 11);
     REQUIRE(((I2 *)fn(&p, "accumulate"))(CONTEXT, 10, 0) == 45);
     REQUIRE(((I2 *)fn(&p, "accumulate"))(CONTEXT, 0, 7) == 7);
+    REQUIRE(((I2 *)fn(&p, "erase"))(CONTEXT, 3, 4) == 171);
+    REQUIRE(((I2 *)fn(&p, "erase"))(CONTEXT, -2, 1) == 91);
     release_program(&p);
 
     char *text = malloc(64 * 1024);

@@ -325,6 +325,19 @@ const char POINTERS[] =
     "        p.* += i\n"
     "    }\n"
     "    return total\n"
+    "}\n"
+    "fn untyped(v: *void, o: ?*void) -> ?*void {\n"
+    "    return if v == o then nil else v\n"
+    "}\n"
+    "fn erase(a: int, b: int) -> int {\n"
+    "    n := a\n"
+    "    xs := int.[b, b]\n"
+    "    v: *void = &n\n"
+    "    p := bitcast(*int, untyped(v, &xs)!!)\n"
+    "    p.* += b\n"
+    "    q: ?*void = &xs[1]\n"
+    "    w := untyped(bitcast(*void, q), q)\n"
+    "    return n * 10 + int(v == &n) + int(w == nil) * 100\n"
     "}\n";
 
 const char ARRAYS[] =

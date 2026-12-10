@@ -1184,6 +1184,10 @@ fn is_pointer(c: *Checker, type: TypeId) -> bool {
     return k in .{TYPE_POINTER, TYPE_MANY}
 }
 
+fn is_void_pointer(c: *Checker, type: TypeId) -> bool {
+    return c.types.kinds[type] == TYPE_POINTER and TypeId(c.types.arg0[type]) == .void
+}
+
 fn is_optional_pointer(c: *Checker, type: TypeId) -> bool {
     return c.types.kinds[type] == TYPE_OPTIONAL and is_pointer(c, TypeId(c.types.arg0[type]))
 }
@@ -2860,7 +2864,7 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
 }
 
 @noinline fn string_pointer(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
-    if !points_to_bytes(c, to) and to != .string {
+    if !points_to_bytes(c, to) and to != .string and !is_void_pointer(c, if c.types.kinds[to] == TYPE_OPTIONAL then TypeId(c.types.arg0[to]) else to) {
         report(c, file, token, .mismatch, u32(o.type), u32(to))
         return poison
     }
@@ -2942,6 +2946,16 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
     if t.kinds[inner] == TYPE_MANY and inner != .cstring and t.kinds[from] == TYPE_POINTER and is_array(c, TypeId(t.arg0[from])) and t.arg0[t.arg0[from]] == t.arg0[inner] {
         at := check_emit(c, .index, inner, value_of(o), ir_const(c, .i64, 0))
         return Operand.{ .type = to, .ref = REF_VALUE | REF_NONNIL | at }
+    }
+    if is_void_pointer(c, inner) and is_pointer(c, from) {
+        return Operand.{ .type = to, .ref = if is_constant(o) then o.ref else o.ref | REF_NONNIL }
+    }
+    if is_void_pointer(c, inner) and is_optional_pointer(c, from) {
+        return Operand.{ .type = to, .ref = o.ref }
+    }
+    if is_void_pointer(c, if is_optional_pointer(c, from) then TypeId(t.arg0[from]) else from) and is_pointer(c, inner) {
+        report(c, file, token, .void_pointer, u32(from), u32(to))
+        return poison
     }
     report(c, file, token, .mismatch, u32(from), u32(to))
     return poison
@@ -3372,6 +3386,13 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     if from == .cstring and to == intern_type(c, TYPE_MANY, u32(TypeId.u8), 0) {
         return Operand.{ .type = to, .ref = o.ref }
     }
+    if is_void_pointer(c, to) and is_pointer(c, from) {
+        return Operand.{ .type = to, .ref = o.ref }
+    }
+    if is_void_pointer(c, from) and is_pointer(c, to) {
+        report(c, file, token, .void_pointer, u32(from), u32(to))
+        return poison
+    }
     if t.kinds[to] == TYPE_VECTOR {
         return splat(c, file, token, o, to)
     }
@@ -3685,6 +3706,11 @@ fn peer_type(c: *Checker, a: TypeId, b: TypeId) -> TypeId {
     if vector == check_is_vector(c, b.type) {
         if c.types.kinds[a.type] == TYPE_ERROR and c.types.kinds[b.type] == TYPE_ERROR {
             return unify_sets(c, file, token, a, b)
+        }
+        if is_void_pointer(c, a.type) and is_pointer(c, b.type) or is_void_pointer(c, b.type) and is_pointer(c, a.type) {
+            from := if is_void_pointer(c, a.type) then b else a
+            from.* = check_convert(c, file, token, from.*, if is_void_pointer(c, a.type) then a.type else b.type)
+            return from.type
         }
         if can_fail(c, a.*) or can_fail(c, b.*) {
             report(c, file, token, .can_fail, if can_fail(c, a.*) then u32(a.type) else u32(b.type), 0)
@@ -6649,7 +6675,7 @@ fn argument_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
     return check_value_type(c, file, token, v)
 }
 
-fn match_instance(c: *Checker, file: u32, call: u32, type: TypeId, base: u32) -> void {
+fn match_instance(c: *Checker, file: u32, call: u32, type: TypeId, base: u32) -> bool {
     d := &c.decls
     kinds := c.files[file].nodes.kinds
     open := subtree_first(kinds, call)
@@ -6657,15 +6683,16 @@ fn match_instance(c: *Checker, file: u32, call: u32, type: TypeId, base: u32) ->
         open += 1
     }
     if !(c.types.kinds[type] in .{TYPE_STRUCT, TYPE_PACKED, TYPE_ENUM, TYPE_UNION}) or kinds[open - 1] != .name {
-        return
+        return true
     }
     inst := c.types.arg0[type]
     gen := c.package_names[node_name(c, file, open - 1)]
     if !d.flags[inst].instance or c.copies[d.copies[inst]].gen != gen {
-        return
+        return true
     }
     copy := d.copies[inst]
     e := call - 1
+    ok := true
     while e > open and copy != 0 and c.copies[copy].gen == gen {
         v := c.copies[copy].value
         if is_bare_dollar(c, file, e) {
@@ -6675,14 +6702,15 @@ fn match_instance(c: *Checker, file: u32, call: u32, type: TypeId, base: u32) ->
                 bind_generic(c, file, e - 1, GENERIC_INT, exact_bits(&c.exacts, v.ref), base)
             }
         } else if v.type == .type {
-            match_pattern(c, file, e, TypeId(v.ref), base)
+            ok = match_pattern(c, file, e, TypeId(v.ref), base) and ok
         }
         e = subtree_first(kinds, e) - 1
         copy = c.copies[copy].parent
     }
+    return ok
 }
 
-fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> void {
+fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> bool {
     kinds := c.files[file].nodes.kinds
     e := end
     t := type
@@ -6692,14 +6720,16 @@ fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> v
             if is_bare_dollar(c, file, e) {
                 bind_generic(c, file, e - 1, GENERIC_TYPE, u64(t), base)
             }
-            return
+            return true
         }
         if k == .call {
-            match_instance(c, file, e, t, base)
-            return
+            return match_instance(c, file, e, t, base)
         }
         tk := c.types.kinds[t]
         next := TypeId(c.types.arg0[t])
+        if k in .{.pointer_type, .pointer_operand} and tk == TYPE_POINTER and next == .void and (kinds[e - 1] == .call or kinds[e - 1] == .comptime and is_bare_dollar(c, file, e - 1)) {
+            return false
+        }
         if k == .array_type and tk == TYPE_ARRAY {
             length := subtree_first(kinds, e - 1) - 1
             if is_bare_dollar(c, file, length) {
@@ -6712,11 +6742,12 @@ fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> v
         } else if k == .growable_type and is_growable(c, t) and !is_soa(c, t) {
             next = growable_elem(c, t)
         } else if !(k == .slice_type and tk == TYPE_SLICE or k == .many_type and tk == TYPE_MANY or k in .{.pointer_type, .pointer_operand} and tk == TYPE_POINTER or k == .optional_type and tk == TYPE_OPTIONAL) {
-            return
+            return true
         }
         e -= 1
         t = next
     }
+    return true
 }
 
 fn generic_arg(c: *Checker, file: u32, token: u32, gfile: u32, p: u32, v: Operand, base: u32) -> bool {
@@ -6973,7 +7004,10 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: u32, nargs: u
             if receiver and arg == 1 and is_place(v) and kinds[type_end] in .{.pointer_type, .pointer_operand} and c.types.kinds[type] != TYPE_POINTER {
                 type = pointer_type(c, type)
             }
-            match_pattern(c, gfile, type_end, type, base)
+            if !match_pattern(c, gfile, type_end, type, base) {
+                report(c, file, v_token, .void_generic, u32(type), 0)
+                ok = false
+            }
         }
     }
     return ok and all_bound(c, file, token, gfile, first, end, base)
@@ -9339,7 +9373,7 @@ fn deref(c: *Checker, file: u32, token: u32, p_in: Operand, place: bool) -> Oper
 
     type := TypeId(c.types.arg0[p.type])
     if (if is_compound(c, type) then !is_storable(c, type) else !is_scalar(c, type) and !is_value_optional(c, type)) {
-        report(c, file, token, .unsupported, 0, 0)
+        report(c, file, token, if type == .void then DiagnosticKind.void_deref else DiagnosticKind.unsupported, u32(p.type), 0)
         return poison
     }
     r := Operand.{ .type = OPERAND_ADDRESS, .ref = p.ref }
