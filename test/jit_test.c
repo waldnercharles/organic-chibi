@@ -6888,7 +6888,7 @@ TEST_CASE(string_defaults)
     return true;
 }
 
-static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6", "ct7", "ct8", "ct9", "ct10", "ct11", "ct12", "ct13", "ct14", "ct15", "ct16", "ct17", "ct18", "ct19", "ct20", "ct21", "ct22", "ct23", "ct24", "ct25", "ct26", "ct27", "ct28", "ct29", "ct30", "ct31", "ct32", "ct33", "ct34", "ct35", "ct36", "ct37", "ct38", "ct39", "ct40", "ct41", "ct42", "ct43" };
+static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6", "ct7", "ct8", "ct9", "ct10", "ct11", "ct12", "ct13", "ct14", "ct15", "ct16", "ct17", "ct18", "ct19", "ct20", "ct21", "ct22", "ct23", "ct24", "ct25", "ct26", "ct27", "ct28", "ct29", "ct30", "ct31", "ct32", "ct33", "ct34", "ct35", "ct36", "ct37", "ct38", "ct39", "ct40", "ct41", "ct42", "ct43", "ct44", "ct45" };
 
 static const CallCase COMPILE_TIME_CASES[] = {
     { "ct0", 1, 0, 895, 0 },
@@ -6996,6 +6996,31 @@ static const CallCase COMPILE_TIME_CASES[] = {
     { "ct43", 1, 0, 70205714, 0 },
     { "ct43", 2, 5, 80206671, 0 },
     { "ct43", 3, 9, 90207669, 0 },
+    { "ct44", 1, 2, 15243, 0 },
+    { "ct44", 5, -3, 13151, 0 },
+    { "ct45", 1, 0, 202, 0 },
+    { "ct45", 3, 0, 0, TRAP_BOUNDS },
+    { "ct45", -1, 0, 0, TRAP_BOUNDS },
+    { "ct45", 2, 1, 302, 0 },
+    { "ct45", 3, 1, 0, TRAP_BOUNDS },
+    { "ct45", 3, 2, 4, 0 },
+    { "ct45", 4, 2, 0, TRAP_BOUNDS },
+    { "ct45", -1, 2, 0, TRAP_BOUNDS },
+    { "ct45", 0, 3, 1, 0 },
+    { "ct45", 3, 3, 0, TRAP_BOUNDS },
+    { "ct45", 4, 4, 0, TRAP_BOUNDS },
+    { "ct45", 0, 5, 0, TRAP_BOUNDS },
+    { "ct45", 1, 5, 805, 0 },
+    { "ct45", 13, 5, 1705, 0 },
+    { "ct45", 0, 12, 0, 0 },
+    { "ct45", -1, 6, 0, TRAP_RANGE },
+    { "ct45", 5, 6, 5, 0 },
+    { "ct45", -1, 7, 0, TRAP_RANGE },
+    { "ct45", 2, 7, 205, 0 },
+    { "ct45", 0, 8, 103, 0 },
+    { "ct45", 1, 8, 0, TRAP_BOUNDS },
+    { "ct45", 3, 9, 0, 0 },
+    { "ct45", 4, 9, 0, TRAP_BOUNDS },
 };
 
 TEST_CASE(compile_time_calls)

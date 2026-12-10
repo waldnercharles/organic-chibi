@@ -719,6 +719,7 @@ struct Checker {
     growables: ?[*]GrowableLink = nil,
     growables_mask: u32,
     ngrowables: u32,
+    array_literals: [2]u32,
 }
 
 struct LineStarts {
@@ -1263,6 +1264,10 @@ fn soa_row(c: *Checker, type: TypeId) -> TypeId {
         return growable_elem(c, plain)
     }
     return TypeId(c.types.arg0[plain])
+}
+
+fn growable_row(c: *Checker, type: TypeId) -> TypeId {
+    return if is_soa(c, type) then soa_row(c, type) else growable_elem(c, type)
 }
 
 fn optional_elem(c: *Checker, type: TypeId) -> TypeId {
@@ -3963,6 +3968,11 @@ fn check_element_of(c: *Checker, type_in: TypeId, depth_in: u32) -> TypeId {
     depth := depth_in
     while depth > 0 {
         if c.types.kinds[type] != TYPE_ARRAY and c.types.kinds[type] != TYPE_SLICE {
+            if is_growable(c, type) {
+                type = growable_row(c, type)
+                depth -= 1
+                continue
+            }
             if !is_soa(c, type) {
                 return .none
             }
@@ -3998,6 +4008,29 @@ fn check_element_of(c: *Checker, type_in: TypeId, depth_in: u32) -> TypeId {
         return if depth != 0 then check_element_of(c, type, depth) else type
     }
     return .none
+}
+
+fn growable_method(c: *Checker, name: NameId) -> NameId {
+    for m in 0..2 * NGROWABLE_METHODS {
+        if c.array_methods[m] == u32(name) {
+            return NameId(u32(NameId.push) + m % NGROWABLE_METHODS)
+        }
+    }
+    return .none
+}
+
+@cold fn method_expected(c: *Checker, k: u32, index: u32) -> TypeId {
+    r := c.receivers!![k]
+    if !is_place(r.value) or !is_growable(c, place_type(c, r.value)) {
+        return .none
+    }
+
+    method := growable_method(c, r.name)
+    row := growable_row(c, place_type(c, r.value))
+    if method in .{.push, .push_reserved} and index == 0 or method == .insert and index == 1 {
+        return row
+    }
+    return if method == .push_all and index == 0 then slice_type(c, row) else .none
 }
 
 @inline fn expected_at(c: *Checker, top_in: u32) -> TypeId {
@@ -4057,6 +4090,8 @@ fn check_element_of(c: *Checker, type_in: TypeId, depth_in: u32) -> TypeId {
                 }
             } else if kind == .value and below.type == OPERAND_SOA {
                 type = soa_row(c, c.soa_elems!![below.ref].type)
+            } else if kind == .call_args and below.type == OPERAND_METHOD {
+                type = method_expected(c, below.ref, top - m - 1)
             }
             return if depth != 0 then check_element_of(c, type, depth) else type
         }
@@ -7902,6 +7937,120 @@ fn adjust_receiver(c: *Checker, file: u32, first_arg: u32, fn_: TypeId) {
     }
 }
 
+fn hold_count(c: *Checker, file: u32, node: u32, k: u32, type: TypeId, count: bool) -> bool {
+    v := check_convert(c, file, c.stack_tokens[k], c.stack[k], .i64)
+    if v.type == OPERAND_ADDRESS {
+        v = check_load_at(c, .i64, value_of(v))
+    }
+    if v.type == .i64 and is_constant(v) and !exact_fits(&c.exacts, value_of(v), 63, false) {
+        report(c, file, c.stack_tokens[k], if count then DiagnosticKind.negative_count else DiagnosticKind.index_range, value_of(v), u32(type))
+        v = poison
+    }
+    if v.type == .i64 and !is_constant(v) {
+        v = hold(c, node, v)
+    }
+    c.stack[k] = v
+    return v.type != .none
+}
+
+fn count_value(c: *Checker, k: u32) -> u32 {
+    o := c.stack[k]
+    return if o.type == OPERAND_LOCAL then value_of(load_local(c, o.ref)) else operand_ir(c, o)
+}
+
+fn reload_count(c: *Checker, k: u32) {
+    o := c.stack[k]
+    if o.type == OPERAND_LOCAL {
+        c.stack[k] = load_local(c, o.ref)
+    }
+}
+
+fn receiver_address(c: *Checker, r: Operand, slot: u32) -> u32 {
+    return if slot != NO_SLOT then value_of(load_local(c, slot)) else place_address(c, r)
+}
+
+fn growable_count(c: *Checker, address: u32, type: TypeId, which: u32) -> u32 {
+    decl := c.types.arg0[type]
+    member := c.decls.members[decl] + c.decls.member_counts[decl] - 2 + which
+    at := check_emit(c, .field, pointer_type(c, .i64), address, field_layout(c, decl, member))
+    return value_of(check_load_at(c, .i64, at))
+}
+
+fn growable_len(c: *Checker, r: Operand, slot: u32, type: TypeId) -> u32 {
+    return check_emit(c, .bitcast, .u64, growable_count(c, receiver_address(c, r, slot), type, 0), 0)
+}
+
+fn count_word(c: *Checker, k: u32) -> u32 {
+    o := c.stack[k]
+    if o.type != OPERAND_LOCAL {
+        return ir_const(c, .u64, check_constant_bits(c, o))
+    }
+    return check_emit(c, .bitcast, .u64, value_of(load_local(c, o.ref)), 0)
+}
+
+@cold fn check_growable_call(c: *Checker, file: u32, node: u32, name: NameId, first_arg: u32, nargs: u32) {
+    method := growable_method(c, name)
+    want: u32 = if method == .pop then 1 else if method in .{.insert, .remove_range} then 3 else 2
+    if !(method in .{.pop, .insert, .remove, .swap_remove, .remove_range, .resize, .reserve, .push_reserved, .extend}) or nargs != want {
+        return
+    }
+
+    r := c.stack[first_arg]
+    type := place_type(c, r)
+    counted := !(method in .{.pop, .push_reserved})
+    count := method in .{.resize, .reserve, .extend}
+    if counted and !hold_count(c, file, node, first_arg + 1, type, count) or method == .remove_range and !hold_count(c, file, node, first_arg + 2, type, false) {
+        return
+    }
+    lo := if counted then c.stack[first_arg + 1] else poison
+    hi := if method == .remove_range then c.stack[first_arg + 2] else poison
+    if count {
+        if lo.type == OPERAND_LOCAL {
+            emit(c, .assert, .none, check_emit(c, .ge, .i64, count_value(c, first_arg + 1), ir_const(c, .i64, 0)), TRAP_RANGE)
+        }
+        reload_count(c, first_arg + 1)
+        return
+    }
+    ordered := method == .remove_range and lo.type != OPERAND_LOCAL and hi.type != OPERAND_LOCAL
+    if ordered and exact_bits(&c.exacts, value_of(lo)) > exact_bits(&c.exacts, value_of(hi)) {
+        report(c, file, c.stack_tokens[first_arg + 1], .slice_order, value_of(lo), 0)
+        c.stack[first_arg + 1] = poison
+        return
+    }
+
+    slot: u32 = NO_SLOT
+    if r.type == OPERAND_ADDRESS {
+        slot = hold_address(c, node, type, value_of(r))
+    }
+    if method == .push_reserved {
+        len := growable_count(c, receiver_address(c, r, slot), type, 0)
+        cap := growable_count(c, receiver_address(c, r, slot), type, 1)
+        emit(c, .assert, .none, check_emit(c, .lt, .i64, len, cap), TRAP_BOUNDS)
+    } else if method == .pop {
+        emit(c, .assert, .none, check_emit(c, .ne, .u64, growable_len(c, r, slot, type), ir_const(c, .u64, 0)), TRAP_BOUNDS)
+    } else if method == .remove_range {
+        emit(c, .assert, .none, check_emit(c, .le, .u64, count_word(c, first_arg + 2), growable_len(c, r, slot, type)), TRAP_BOUNDS)
+        if !ordered {
+            emit(c, .assert, .none, check_emit(c, .le, .u64, count_word(c, first_arg + 1), count_word(c, first_arg + 2)), TRAP_BOUNDS)
+        }
+    } else if method == .insert {
+        if lo.type == OPERAND_LOCAL or exact_bits(&c.exacts, value_of(lo)) != 0 {
+            emit(c, .assert, .none, check_emit(c, .le, .u64, count_word(c, first_arg + 1), growable_len(c, r, slot, type)), TRAP_BOUNDS)
+        }
+    } else {
+        emit(c, .assert, .none, check_emit(c, .lt, .u64, count_word(c, first_arg + 1), growable_len(c, r, slot, type)), TRAP_BOUNDS)
+    }
+    if slot != NO_SLOT {
+        c.stack[first_arg] = Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | receiver_address(c, r, slot) }
+    }
+    if counted {
+        reload_count(c, first_arg + 1)
+    }
+    if method == .remove_range {
+        reload_count(c, first_arg + 2)
+    }
+}
+
 @noinline fn call_method(c: *Checker, file: u32, node: u32, token: u32, callee: Operand, first_arg: u32, nargs: u32) -> Operand {
     r := c.receivers!![callee.ref]
     reserve_stack(c, 1)
@@ -7917,6 +8066,9 @@ fn adjust_receiver(c: *Checker, file: u32, first_arg: u32, fn_: TypeId) {
     d := &c.decls
     decl := c.package_names[r.name]
     need(c, decl, file, r.token)
+    if d.flags[decl].runtime and !c.release_fast {
+        check_growable_call(c, file, node, r.name, first_arg, nargs + 1)
+    }
     if d.flags[decl].overloaded {
         return call_overloaded(c, file, node, r.token, decl, first_arg, nargs + 1, true)
     }
@@ -10046,12 +10198,24 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
     return poison
 }
 
-fn array_literal_type(c: *Checker, file: u32, m: u32, base: u32, typed: bool) -> TypeId {
+fn literal_target(c: *Checker, m: u32) -> TypeId {
+    type := expected_type(c, c.sp - m)
+    if type != .none and is_memory_optional(c, type) {
+        type = optional_elem(c, type)
+    }
+    return type
+}
+
+fn array_literal_type(c: *Checker, file: u32, m: u32, base: u32, typed: bool, growable: *TypeId) -> TypeId {
     n := c.sp - m - 1
     token := c.stack_tokens[base]
     if typed {
         elem := type_operand(c, file, token, c.stack[base])
         if elem != .none and is_storable(c, elem) {
+            target := literal_target(c, m)
+            if target != .none and is_growable(c, target) and growable_row(c, target) == elem {
+                growable.* = target
+            }
             return intern_type(c, TYPE_ARRAY, u32(elem), u64(n))
         }
         if elem != .none {
@@ -10060,9 +10224,10 @@ fn array_literal_type(c: *Checker, file: u32, m: u32, base: u32, typed: bool) ->
         return .none
     }
 
-    type := expected_type(c, c.sp - m)
-    if type != .none and is_memory_optional(c, type) {
-        type = optional_elem(c, type)
+    type := literal_target(c, m)
+    if type != .none and is_growable(c, type) {
+        growable.* = type
+        type = intern_type(c, TYPE_ARRAY, u32(growable_row(c, type)), u64(n))
     }
     if type != .none and is_soa(c, type) {
         type = c.types.soas[type]
@@ -10835,13 +11000,33 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: TypeId) -> bool {
     return true
 }
 
+@cold fn growable_literal(c: *Checker, file: u32, node: u32, token: u32, base: u32, array: Operand, target: TypeId) -> Operand {
+    if c.types.arg1[place_type(c, array)] == 0 {
+        slot := add_slot(c, .none, target, node)
+        zero_local(c, node, slot, target)
+        return Operand.{ .type = OPERAND_LOCAL, .ref = slot }
+    }
+
+    items := check_convert(c, file, token, array, slice_type(c, growable_row(c, target)))
+    reserve_stack(c, 3)
+    push_operand(c, token, poison)
+    push_operand(c, token, poison)
+    push_operand(c, token, items)
+    decl := c.package_names[c.array_literals[u32(is_soa(c, target))]]
+    need(c, decl, file, token)
+    r := call_generic(c, file, node, token, decl, base + 2, 1, false)
+    c.sp = base
+    return r
+}
+
 @noinline fn array_literal(c: *Checker, file: u32, node: u32, kind: NodeKind) {
     typed := kind == .array_literal
     m := list_start(c, if typed then NodeKind.literal_start else NodeKind.anon_literal_start)
     n := c.sp - m - 1
     base := if typed then m - 1 else m
     token := c.stack_tokens[base]
-    type := array_literal_type(c, file, m, base, typed)
+    target: TypeId = .none
+    type := array_literal_type(c, file, m, base, typed, &target)
 
     ok := type != .none
     array := Operand.{
@@ -10857,6 +11042,9 @@ fn constant_items(c: *Checker, first: u32, n: u32, elem: TypeId) -> bool {
 
     c.sp = base
     drop_unread(c, base)
+    if ok and target != .none {
+        array = growable_literal(c, file, node, token, base, array, target)
+    }
     push_operand(c, token, if ok then array else poison)
 }
 
@@ -11224,13 +11412,29 @@ fn constant_item(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
     return x
 }
 
+@cold fn constant_growable(c: *Checker, file: u32, token: u32, base: u32, n: u32, target: TypeId) {
+    c.sp = base
+    if n != 0 {
+        report(c, file, token, .constant_growable, 0, u32(target))
+        push_operand(c, token, poison)
+        return
+    }
+    at := reserve_data(c, file, token, target)
+    push_operand(c, token, if at != NO_SLOT then Operand.{ .type = target, .ref = at } else poison)
+}
+
 @noinline fn constant_array(c: *Checker, file: u32, kind: NodeKind) {
     typed := kind == .array_literal
     m := list_start(c, if typed then NodeKind.literal_start else NodeKind.anon_literal_start)
     n := c.sp - m - 1
     base := if typed then m - 1 else m
     token := c.stack_tokens[base]
-    type := array_literal_type(c, file, m, base, typed)
+    target: TypeId = .none
+    type := array_literal_type(c, file, m, base, typed, &target)
+    if target != .none {
+        constant_growable(c, file, token, base, n, target)
+        return
+    }
 
     elem := TypeId(c.types.arg0[type])
     ok := type != .none
@@ -16949,6 +17153,7 @@ fn check_body(c: *Checker, decl: u32) {
 }
 
 @noinline fn declare_entry(c: *Checker, file: u32) {
+    reserve_decls(c, 2)
     d := &c.decls
     f := &c.files[file]
     n := c.entry_items[c.entry_items[0].next]

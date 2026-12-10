@@ -228,6 +228,20 @@ static const char RUN_TRAP[] =
     "_ = puts(\"after\")\n"
     "return i32(n)\n";
 
+static const char RUN_GROWABLE[] =
+    "import \"std/os\"\n"
+    "\n"
+    "fn last(xs: *[..]int) -> int {\n"
+    "    return xs.pop()\n"
+    "}\n"
+    "\n"
+    "xs: [..]int = .[1, 2]\n"
+    "n := last(&xs) + last(&xs)\n"
+    "if os.args.len > 1 {\n"
+    "    n += last(&xs)\n"
+    "}\n"
+    "return i32(n)\n";
+
 static const char ODD_NAME[] = "b \"q\\?\?=.chibi";
 
 static const char FIB[] =
@@ -618,6 +632,30 @@ TEST_CASE(runs_programs)
     return true;
 }
 
+TEST_CASE(traps_on_caller_lines)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], program[64], want[128];
+    snprintf(source, sizeof source, "%s/grow.chibi", dir);
+    snprintf(program, sizeof program, "%s/grow", dir);
+    snprintf(want, sizeof want, "%s:4: trap: index out of bounds\n", source);
+    bool ok = write_file(dir, "grow.chibi", RUN_GROWABLE);
+
+    ok = ok && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, "", 3, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", source, "x", NULL }, true, want, 0, SIGABRT);
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", program, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, "", 3, 0);
+    ok = ok && runs_to((char *[]){ program, "x", NULL }, want, 0, SIGABRT);
+
+    static const char *const files[] = { "grow.chibi", "grow" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(builds_release_fast)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -911,6 +949,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(builds_top_level_code);
     RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);
+    RUN_TEST_CASE(traps_on_caller_lines);
     RUN_TEST_CASE(builds_release_fast);
     RUN_TEST_CASE(names_programs);
     RUN_TEST_CASE(builds_for_target);

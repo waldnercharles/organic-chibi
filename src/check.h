@@ -709,6 +709,7 @@ typedef struct
     GrowableLink *growables;
     u32 growables_mask;
     u32 ngrowables;
+    u32 array_literals[2];
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

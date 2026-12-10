@@ -87,6 +87,8 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "not_addressable", "only a variable, a field, an element or `p.*` has an address" },
     .{ "soa_elem", "`@soa` stores a struct's fields apart, so it takes `[N]T`, `[]T`, `[*]T`, `[..]T` or `*T` of a struct `T`, not `%T`" },
     .{ "growable_field", "`%n` of `%U` is read-only; operations such as `resize` and `clear` change it" },
+    .{ "negative_count", "`resize`, `reserve` and `extend` take a count of zero or more, not %v" },
+    .{ "constant_growable", "a constant can hold only an empty `%U`, since the program couldn't grow or free a filled one's memory; build it at run time" },
     .{ "address_param", "`%n` is a parameter, so `&` can't take its address" },
     .{ "address_loop_variable", "`%n` is a loop variable, so `&` can't take its address" },
     .{ "address_constant", "`%n` is a constant, so `&` can't take its address; use its value, or copy it to a global variable" },
