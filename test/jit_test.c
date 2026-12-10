@@ -56,7 +56,7 @@ check_text(Program *p, const char *text, bool release_fast, bool entry)
 
     p->file = (ParsedFile){ "a",   src,        tokens,
                             nodes, (u32)count, (u32)parser.top_count,
-                            entry, !parser.dollar_params };
+                            entry, !parser.dollar_params, parser.growable };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     p->c.release_fast = release_fast;
     check_package(&p->c);
@@ -509,7 +509,7 @@ rejects(const char *text)
     int count = parser_parse(&parser, tokens, ntokens, nodes);
     p.file = (ParsedFile){ "a",   src,        tokens,
                            nodes, (u32)count, (u32)parser.top_count,
-                           true,  !parser.dollar_params };
+                           true,  !parser.dollar_params, parser.growable };
     check_init(&p.c, &p.lx.names, &p.file, 1);
     check_package(&p.c);
     bool ok = count >= 0 && p.c.ndiags == 0 && !jit_compile(&p.n, &p.c, CONVENTION_HOST, 0) &&
@@ -6888,7 +6888,7 @@ TEST_CASE(string_defaults)
     return true;
 }
 
-static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6", "ct7", "ct8", "ct9", "ct10", "ct11", "ct12", "ct13", "ct14", "ct15", "ct16", "ct17", "ct18", "ct19", "ct20", "ct21", "ct22", "ct23", "ct24", "ct25", "ct26", "ct27", "ct28", "ct29", "ct30", "ct31", "ct32", "ct33", "ct34", "ct35", "ct36", "ct37", "ct38", "ct39", "ct40" };
+static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6", "ct7", "ct8", "ct9", "ct10", "ct11", "ct12", "ct13", "ct14", "ct15", "ct16", "ct17", "ct18", "ct19", "ct20", "ct21", "ct22", "ct23", "ct24", "ct25", "ct26", "ct27", "ct28", "ct29", "ct30", "ct31", "ct32", "ct33", "ct34", "ct35", "ct36", "ct37", "ct38", "ct39", "ct40", "ct41", "ct42", "ct43" };
 
 static const CallCase COMPILE_TIME_CASES[] = {
     { "ct0", 1, 0, 895, 0 },
@@ -6984,6 +6984,18 @@ static const CallCase COMPILE_TIME_CASES[] = {
     { "ct40", 1, 0, 604099, 0 },
     { "ct40", 2, 5, 816179, 0 },
     { "ct40", 3, 9, 1026249, 0 },
+    { "ct41", 1, 0, 406269, 0 },
+    { "ct41", 2, 5, 574894, 0 },
+    { "ct41", 3, 9, 780418, 0 },
+    { "ct42", 1, 0, 1229, 0 },
+    { "ct42", -2, 3, 1329, 0 },
+    { "ct42", 7, 8, 1429, 0 },
+    { "ct42", 7, -1, 0, TRAP_BOUNDS },
+    { "ct42", 7, 9, 0, TRAP_BOUNDS },
+    { "ct42", 7, 10, 0, TRAP_BOUNDS },
+    { "ct43", 1, 0, 70205714, 0 },
+    { "ct43", 2, 5, 80206671, 0 },
+    { "ct43", 3, 9, 90207669, 0 },
 };
 
 TEST_CASE(compile_time_calls)

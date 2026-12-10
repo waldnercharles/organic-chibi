@@ -61,6 +61,7 @@ fn meta_struct(c: *Checker) -> TypeId {
     index_members(c, decl, first)
     lay_out_struct(c, decl)
     d.flags[decl].stored = true
+    d.flags[decl].runtime = c.runtime_file != 0 and in_body(c) and c.body.file == c.runtime_file
     d.phases[decl] = PHASE_CHECKED
     return type
 }

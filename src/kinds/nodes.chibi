@@ -263,6 +263,7 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "quote_expr", .shape = .list, .start = "quote_start", .label = "$code" },
     .{ .name = "quote_start", .shape = .node },
     .{ .name = "soa_type", .shape = .node, .arity = 1, .label = "@soa" },
+    .{ .name = "growable_type", .shape = .node, .arity = 1, .label = "growable" },
     .{ .name = "call_args", .shape = .marker },
     .{ .name = "and_left", .shape = .marker },
     .{ .name = "or_left", .shape = .marker },

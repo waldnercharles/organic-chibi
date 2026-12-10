@@ -220,6 +220,7 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
             .top_count = bitcast(u32, parser.top_count),
             .entry = i == 0,
             .plain_signatures = !parser.dollar_params,
+            .growable = parser.growable,
         }
     }
 

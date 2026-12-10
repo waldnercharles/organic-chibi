@@ -42,7 +42,7 @@ check_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n
         assert(count >= 0);
         files[i] = (ParsedFile){
             i == 0 ? "a" : "b", src,       tokens, nodes, (u32)count,
-            (u32)p.top_count,   i == entry, !p.dollar_params
+            (u32)p.top_count,   i == entry, !p.dollar_params, p.growable
         };
     }
 
@@ -16887,7 +16887,7 @@ static const Case SOA[] = {
       "}\n"
       "struct Box { inner: @soa [2]Box }\n",
       "a:4:10: `a` is a parameter, so it can't be assigned\n"
-      "a:8:8: `@soa` stores a struct's fields apart, so it takes `[N]T`, `[]T`, `[*]T` or `*T` of a struct `T`, not `[]int`\n"
+      "a:8:8: `@soa` stores a struct's fields apart, so it takes `[N]T`, `[]T`, `[*]T`, `[..]T` or `*T` of a struct `T`, not `[]int`\n"
       "a:10:7: index 4 is out of range for `@soa [4]P`\n"
       "a:11:10: `P` has no member `nope`\n"
       "a:12:12: `@soa [4]P` has no member `nope`\n"
@@ -16972,6 +16972,99 @@ static const Case SOA_LAYOUTS[] = {
       "extern fn takes(p: [*]P, n: i32) -> void\n"
       "fn total is generic\n"
       "fn use(v: @soa []P) -> int\n" },
+};
+
+static const Case GROWABLE[] = {
+    { "struct P { x: f32, y: f32 = 2.0 }\n"
+      "fn sum(ps: []P) -> f32 {\n"
+      "    t: f32 = 0.0\n"
+      "    for p in ps {\n"
+      "        t += p.x + p.y\n"
+      "    }\n"
+      "    return t\n"
+      "}\n"
+      "fn first(ps: [..]$T) -> T {\n"
+      "    return ps[0]\n"
+      "}\n"
+      "fn view(ps: [..]P) -> []P {\n"
+      "    return ps\n"
+      "}\n"
+      "fn use(n: i64) -> f32 {\n"
+      "    ps: [..]P\n"
+      "    defer ps.free()\n"
+      "    for i in 0..n {\n"
+      "        ps.push(P.{ .x = f32(i) })\n"
+      "    }\n"
+      "    ps[0].x = 1.0\n"
+      "    s := ps[1..ps.len]\n"
+      "    return sum(ps) + sum(s) + first(ps).x + f32(ps.len + ps.cap) + view(ps)[0].y\n"
+      "}\n",
+      "struct P { x: f32, y: f32 = 2 }\n"
+      "fn sum(ps: []P) -> f32\n"
+      "fn first is generic\n"
+      "fn view(ps: [..]P) -> []P\n"
+      "fn use(n: int) -> f32\n"
+      "fn first($T = P)(ps: [..]P) -> P\n" },
+    { "struct Node {\n"
+      "    value: i64,\n"
+      "    kids: [..]Node,\n"
+      "}\n"
+      "fn count(n: *Node) -> i64 {\n"
+      "    t: i64 = 1\n"
+      "    for i in 0..n.kids.len {\n"
+      "        t += count(&n.kids[i])\n"
+      "    }\n"
+      "    return t\n"
+      "}\n",
+      "struct Node { value: int, kids: [..]Node }\n"
+      "fn count(n: *Node) -> int\n" },
+    { "fn f() {\n"
+      "    xs: [..]u8\n"
+      "    xs.len = 3\n"
+      "    p := &xs.cap\n"
+      "    xs.nope()\n"
+      "    xs.push(300)\n"
+      "    q := xs.ptr\n"
+      "    v: [..]u8 = .[1, 2]\n"
+      "}\n",
+      "a:3:8: `len` of `[..]u8` is read-only; operations such as `resize` and `clear` change it\n"
+      "a:4:14: `cap` of `[..]u8` is read-only; operations such as `resize` and `clear` change it\n"
+      "a:5:8: `[..]u8` has no member `nope`\n"
+      "a:6:13: 300 does not fit in `u8`\n"
+      "a:8:18: `[..]u8` is not an array, so an array literal can't build it\n"
+      "fn f() -> void\n" },
+    { "struct P { x: f32, len: i32 }\n"
+      "fn sum(ps: []P) -> f32 {\n"
+      "    t: f32 = 0.0\n"
+      "    for p in ps {\n"
+      "        t += p.x\n"
+      "    }\n"
+      "    return t\n"
+      "}\n"
+      "fn use(v: *@soa [..]P) -> f32 {\n"
+      "    v.push(P.{ .x = 1.0, .len = 2 })\n"
+      "    xs := v.x\n"
+      "    v.*[0].len = 3\n"
+      "    return sum(v.*) + xs[0] + f32(v.len + v.*[0].len)\n"
+      "}\n"
+      "fn bad(v: *@soa [..]P) {\n"
+      "    v.len = 1\n"
+      "    v.x = v.ptr.x\n"
+      "}\n",
+      "a:16:7: `len` of `@soa [..]P` is read-only; operations such as `resize` and `clear` change it\n"
+      "a:17:7: `x` of `@soa [..]P` is read-only; operations such as `resize` and `clear` change it\n"
+      "struct P { x: f32, len: i32 }\n"
+      "fn sum(ps: []P) -> f32\n"
+      "fn use(v: *@soa [..]P) -> f32\n"
+      "fn bad(v: *@soa [..]P) -> void\n"
+      "fn sum(ps: @soa []P) -> f32\n" },
+    { "struct Q { p: *u8 }\n"
+      "fn f(qs: *[..]Q) {\n"
+      "    qs.resize(2)\n"
+      "}\n",
+      "a:3:8: `Q` has no zero value because of its field `p`, so this needs a value\n"
+      "struct Q { p: *u8 }\n"
+      "fn f(qs: *[..]Q) -> void\n" },
 };
 
 static const Case QUOTES[] = {
@@ -17681,6 +17774,9 @@ TEST_CASE(compile_time)
     }
     for (size_t i = 0; i < sizeof SOA_LAYOUTS / sizeof SOA_LAYOUTS[0]; i++) {
         REQUIRE(checks_to(&SOA_LAYOUTS[i].src, 1, 1, SOA_LAYOUTS[i].want));
+    }
+    for (size_t i = 0; i < sizeof GROWABLE / sizeof GROWABLE[0]; i++) {
+        REQUIRE(checks_to(&GROWABLE[i].src, 1, 1, GROWABLE[i].want));
     }
 
     static const char placed_lib[] = "fn swap(a: code, b: code) -> code {\n"

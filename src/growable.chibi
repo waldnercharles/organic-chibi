@@ -1,0 +1,395 @@
+const GROWABLE_PATH := "<[..]T>"
+const GROWABLE_PREFIX := "[..]."
+const SOA_PREFIX := "[..].soa_"
+const C_PREFIX := "c_"
+const NGROWABLE_METHODS: u32 = 13
+
+const GROWABLE_SOURCE := string.[
+    "import \"std/meta\"",
+    "",
+    "extern fn c_realloc(p: ?[*]u8, n: u64) -> ?[*]u8",
+    "extern fn c_free(p: ?[*]u8)",
+    "",
+    "fn reallocate(p: ?[*]u8, bytes: u64) -> ?[*]u8 {",
+    "    return c_realloc(p, if bytes != 0 then bytes else 1)!!",
+    "}",
+    "",
+    "struct Raw {",
+    "    ptr: ?[*]u8,",
+    "    len: i64,",
+    "    cap: i64,",
+    "}",
+    "",
+    "@cold fn grow(a: *Raw, need: i64, size: i64) {",
+    "    cap := 2 * a.cap",
+    "    if cap < need {",
+    "        cap = need",
+    "    }",
+    "    least: i64 = if size == 1 then 8 else if size <= 1024 then 4 else 1",
+    "    if cap < least {",
+    "        cap = least",
+    "    }",
+    "    a.ptr = reallocate(a.ptr, u64(cap) * u64(size))",
+    "    a.cap = cap",
+    "}",
+    "",
+    "@inline fn push(xs: *[..]$T, v: T) {",
+    "    if xs.len == xs.cap {",
+    "        grow(bitcast(*Raw, xs), xs.len + 1, sizeof(T))",
+    "    }",
+    "    xs.ptr[xs.len] = v",
+    "    xs.len += 1",
+    "}",
+    "",
+    "fn push_all(xs: *[..]$T, items: []T) {",
+    "    from := items",
+    "    n := items.len",
+    "    if xs.cap - xs.len < n {",
+    "        at := bitcast(u64, items.ptr) -% bitcast(u64, xs.ptr)",
+    "        inside := at < u64(xs.cap) * u64(sizeof(T))",
+    "        grow(bitcast(*Raw, xs), xs.len + n, sizeof(T))",
+    "        if inside {",
+    "            from = bitcast([*]T, bitcast(u64, xs.ptr) + at)[0..n]",
+    "        }",
+    "    }",
+    "    xs.ptr[xs.len..xs.len + n] = from[0..n]",
+    "    xs.len += n",
+    "}",
+    "",
+    "@inline fn pop(xs: *[..]$T) -> T {",
+    "    v := xs.ptr[0..xs.len][xs.len - 1]",
+    "    xs.len -= 1",
+    "    return v",
+    "}",
+    "",
+    "fn insert(xs: *[..]$T, i: i64, v: T) {",
+    "    _ = xs.ptr[0..xs.len][i..]",
+    "    if xs.len == xs.cap {",
+    "        grow(bitcast(*Raw, xs), xs.len + 1, sizeof(T))",
+    "    }",
+    "    p := xs.ptr",
+    "    p[i + 1..xs.len + 1] = p[i..xs.len]",
+    "    p[i] = v",
+    "    xs.len += 1",
+    "}",
+    "",
+    "fn remove(xs: *[..]$T, i: i64) -> T {",
+    "    p := xs.ptr",
+    "    v := p[0..xs.len][i]",
+    "    p[i..xs.len - 1] = p[i + 1..xs.len]",
+    "    xs.len -= 1",
+    "    return v",
+    "}",
+    "",
+    "@inline fn swap_remove(xs: *[..]$T, i: i64) -> T {",
+    "    p := xs.ptr",
+    "    v := p[0..xs.len][i]",
+    "    xs.len -= 1",
+    "    p[i] = p[xs.len]",
+    "    return v",
+    "}",
+    "",
+    "fn remove_range(xs: *[..]$T, lo: i64, hi: i64) {",
+    "    p := xs.ptr",
+    "    _ = p[0..xs.len][lo..hi]",
+    "    p[lo..lo + xs.len - hi] = p[hi..xs.len]",
+    "    xs.len -= hi - lo",
+    "}",
+    "",
+    "@inline fn clear(xs: *[..]$T) {",
+    "    xs.len = 0",
+    "}",
+    "",
+    "fn resize(xs: *[..]$T, n: i64) {",
+    "    assert(n >= 0)",
+    "    if n > xs.cap {",
+    "        grow(bitcast(*Raw, xs), n, sizeof(T))",
+    "    }",
+    "    fill: T",
+    "    for i in xs.len..n {",
+    "        xs.ptr[i] = fill",
+    "    }",
+    "    xs.len = n",
+    "}",
+    "",
+    "fn reserve(xs: *[..]$T, n: i64) {",
+    "    assert(n >= 0)",
+    "    if xs.cap - xs.len < n {",
+    "        grow(bitcast(*Raw, xs), xs.len + n, sizeof(T))",
+    "    }",
+    "}",
+    "",
+    "@inline fn push_reserved(xs: *[..]$T, v: T) {",
+    "    xs.ptr[0..xs.cap][xs.len] = v",
+    "    xs.len += 1",
+    "}",
+    "",
+    "fn extend(xs: *[..]$T, n: i64) -> []T {",
+    "    assert(n >= 0)",
+    "    if xs.cap - xs.len < n {",
+    "        grow(bitcast(*Raw, xs), xs.len + n, sizeof(T))",
+    "    }",
+    "    at := xs.len",
+    "    xs.len += n",
+    "    return xs.ptr[at..xs.len]",
+    "}",
+    "",
+    "fn free(xs: *[..]$T) {",
+    "    a := bitcast(*Raw, xs)",
+    "    c_free(a.ptr)",
+    "    a.ptr = nil",
+    "    a.len = 0",
+    "    a.cap = 0",
+    "}",
+    "",
+    "@cold fn soa_grow(xs: *@soa [..]$T, need: i64) {",
+    "    cap := 2 * xs.cap",
+    "    if cap < need {",
+    "        cap = need",
+    "    }",
+    "    if cap < 4 {",
+    "        cap = 4",
+    "    }",
+    "    columns := bitcast([*]?[*]u8, xs)",
+    "    $for f, k in meta.fields(T) {",
+    "        columns[$(k)] = reallocate(columns[$(k)], u64(cap) * u64(sizeof($(f.type))))",
+    "    }",
+    "    xs.cap = cap",
+    "}",
+    "",
+    "fn soa_push(xs: *@soa [..]$T, v: T) {",
+    "    if xs.len == xs.cap {",
+    "        soa_grow(xs, xs.len + 1)",
+    "    }",
+    "    xs.ptr[xs.len] = v",
+    "    xs.len += 1",
+    "}",
+    "",
+    "fn soa_push_all(xs: *@soa [..]$T, items: []T) {",
+    "    n := items.len",
+    "    if xs.cap - xs.len < n {",
+    "        soa_grow(xs, xs.len + n)",
+    "    }",
+    "    for v, i in items {",
+    "        xs.ptr[xs.len + i] = v",
+    "    }",
+    "    xs.len += n",
+    "}",
+    "",
+    "fn soa_pop(xs: *@soa [..]$T) -> T {",
+    "    v := xs.ptr[0..xs.len][xs.len - 1]",
+    "    xs.len -= 1",
+    "    return v",
+    "}",
+    "",
+    "fn soa_insert(xs: *@soa [..]$T, i: i64, v: T) {",
+    "    _ = xs.ptr[0..xs.len][i..]",
+    "    if xs.len == xs.cap {",
+    "        soa_grow(xs, xs.len + 1)",
+    "    }",
+    "    columns := bitcast([*][*]u8, xs)",
+    "    $for f, k in meta.fields(T) {",
+    "        column := bitcast([*]$(f.type), columns[$(k)])",
+    "        column[i + 1..xs.len + 1] = column[i..xs.len]",
+    "    }",
+    "    xs.ptr[i] = v",
+    "    xs.len += 1",
+    "}",
+    "",
+    "fn soa_remove(xs: *@soa [..]$T, i: i64) -> T {",
+    "    v := xs.ptr[0..xs.len][i]",
+    "    columns := bitcast([*][*]u8, xs)",
+    "    $for f, k in meta.fields(T) {",
+    "        column := bitcast([*]$(f.type), columns[$(k)])",
+    "        column[i..xs.len - 1] = column[i + 1..xs.len]",
+    "    }",
+    "    xs.len -= 1",
+    "    return v",
+    "}",
+    "",
+    "fn soa_swap_remove(xs: *@soa [..]$T, i: i64) -> T {",
+    "    v := xs.ptr[0..xs.len][i]",
+    "    xs.len -= 1",
+    "    xs.ptr[i] = xs.ptr[xs.len]",
+    "    return v",
+    "}",
+    "",
+    "fn soa_remove_range(xs: *@soa [..]$T, lo: i64, hi: i64) {",
+    "    _ = xs.ptr[0..xs.len][lo..hi]",
+    "    columns := bitcast([*][*]u8, xs)",
+    "    $for f, k in meta.fields(T) {",
+    "        column := bitcast([*]$(f.type), columns[$(k)])",
+    "        column[lo..lo + xs.len - hi] = column[hi..xs.len]",
+    "    }",
+    "    xs.len -= hi - lo",
+    "}",
+    "",
+    "fn soa_clear(xs: *@soa [..]$T) {",
+    "    xs.len = 0",
+    "}",
+    "",
+    "fn soa_resize(xs: *@soa [..]$T, n: i64) {",
+    "    assert(n >= 0)",
+    "    if n > xs.cap {",
+    "        soa_grow(xs, n)",
+    "    }",
+    "    fill: T",
+    "    for i in xs.len..n {",
+    "        xs.ptr[i] = fill",
+    "    }",
+    "    xs.len = n",
+    "}",
+    "",
+    "fn soa_reserve(xs: *@soa [..]$T, n: i64) {",
+    "    assert(n >= 0)",
+    "    if xs.cap - xs.len < n {",
+    "        soa_grow(xs, xs.len + n)",
+    "    }",
+    "}",
+    "",
+    "fn soa_push_reserved(xs: *@soa [..]$T, v: T) {",
+    "    xs.ptr[0..xs.cap][xs.len] = v",
+    "    xs.len += 1",
+    "}",
+    "",
+    "fn soa_extend(xs: *@soa [..]$T, n: i64) -> @soa []T {",
+    "    assert(n >= 0)",
+    "    if xs.cap - xs.len < n {",
+    "        soa_grow(xs, xs.len + n)",
+    "    }",
+    "    at := xs.len",
+    "    xs.len += n",
+    "    return xs.ptr[at..xs.len]",
+    "}",
+    "",
+    "fn soa_free(xs: *@soa [..]$T) {",
+    "    columns := bitcast([*]?[*]u8, xs)",
+    "    $for k in 0..meta.fields(T).len {",
+    "        c_free(columns[$(k)])",
+    "        columns[$(k)] = nil",
+    "    }",
+    "    xs.len = 0",
+    "    xs.cap = 0",
+    "}",
+]
+
+fn needs_runtime(c: *Checker) -> bool {
+    for f in 0..c.nfiles {
+        if c.files[f].growable {
+            return true
+        }
+    }
+    return false
+}
+
+fn prefixed_name(c: *Checker, prefix: string, name: NameId) -> NameId {
+    n := names_get(c.names, name)
+    len := u32(prefix.len) + n.len
+    text := bitcast([*]u8, arena_alloc(c.names.arena, u64(len), 1))
+    text[0:prefix.len] = prefix.ptr[0:prefix.len]
+    text[prefix.len:n.len] = n.text[0:n.len]
+    return names_intern(c.names, text, len)
+}
+
+fn top_name(c: *Checker, file: u32, s: u32) -> NameId {
+    f := &c.files[file]
+    root := f.nodes.top_ends[s] - 1
+    while f.nodes.kinds[root] in .{.extern, .inline, .noinline, .cold} {
+        root -= 1
+    }
+    if decl_kinds[f.nodes.kinds[root]] == DECL_NONE {
+        return .none
+    }
+    return node_name(c, file, root)
+}
+
+fn hide_runtime_names(c: *Checker, file: u32, ntokens: u32) {
+    tops: [64]NameId = undefined
+    n: u32 = 0
+    for s in 0..c.files[file].top_count {
+        name := top_name(c, file, s)
+        if name != .none {
+            tops[n] = name
+            n += 1
+        }
+    }
+    hidden: [64]NameId = undefined
+    for s in 0..n {
+        hidden[s] = prefixed_name(c, GROWABLE_PREFIX, tops[s])
+    }
+    tokens := c.files[file].tokens
+    for k in 0..ntokens {
+        if tokens.kinds[k] != .ident {
+            continue
+        }
+        for s in 0..n {
+            if NameId(tokens.ids[k]) == tops[s] {
+                tokens.ids[k] = u32(hidden[s])
+                break
+            }
+        }
+    }
+}
+
+fn link_runtime(c: *Checker, file: u32) {
+    d := &c.decls
+    for decl in 1..d.count {
+        if d.files[decl] != file {
+            continue
+        }
+        d.flags[decl].runtime = true
+        if d.kinds[decl] == DECL_FN and d.bodies[decl] == NO_BODY {
+            n := names_get(c.names, d.names[decl])
+            skip := u32(GROWABLE_PREFIX.len + C_PREFIX.len)
+            d.names[decl] = names_intern(c.names, n.text + skip, n.len - skip)
+        }
+    }
+    for m in 0..NGROWABLE_METHODS {
+        name := NameId(u32(NameId.push) + m)
+        c.array_methods[m] = u32(prefixed_name(c, GROWABLE_PREFIX, name))
+        c.array_methods[NGROWABLE_METHODS + m] = u32(prefixed_name(c, SOA_PREFIX, name))
+    }
+    grow_name_tables(c)
+}
+
+@cold fn add_runtime(c: *Checker) {
+    n: u64 = 0
+    for line in GROWABLE_SOURCE {
+        n += u64(line.len) + 1
+    }
+    arena := c.names.arena
+    src := bitcast([*]u8, arena_alloc(arena, n + SOURCE_PADDING, 16))
+    at: u64 = 0
+    for line in GROWABLE_SOURCE {
+        src[at:u64(line.len)] = line.ptr[0:line.len]
+        src[at + u64(line.len)] = '\n'
+        at += u64(line.len) + 1
+    }
+    src[n:SOURCE_PADDING] = 0
+
+    lx := Lexer.{ .names = c.names.* }
+    tokens := lexer_alloc_tokens(arena, n)
+    ntokens := lexer_tokenize(&lx, src, tokens)
+    c.names.* = lx.names
+    assert(ntokens != 0)
+    nodes := parser_alloc_nodes(arena, ntokens)
+    p: Parser = undefined
+    count := parser_parse(&p, tokens, ntokens, nodes)
+    assert(count >= 0)
+
+    file := add_file(c, ParsedFile.{
+        .path = GROWABLE_PATH,
+        .src = src,
+        .tokens = tokens,
+        .nodes = nodes,
+        .count = u32(count),
+        .top_count = u32(p.top_count),
+    }, 0)
+    c.imports[file * NPACKAGES:NPACKAGES] = 0
+    c.runtime_file = file
+    hide_runtime_names(c, file, u32(ntokens))
+    grow_name_tables(c)
+    reserve_decls(c, u32(p.top_count))
+    declare_items(c, file, 0, u32(p.top_count), 0, 0, 0)
+    link_runtime(c, file)
+}

@@ -842,7 +842,11 @@ fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
         .nodes = nodes,
         .count = u32(count),
         .top_count = u32(p.top_count),
+        .growable = p.growable,
     }, file)
+    if p.growable and c.runtime_file == 0 {
+        add_runtime(c)
+    }
     expr := p.top_count == 1 and count > 0 and nodes.kinds[count - 1] == .expr_stmt
     if c.ncodes == c.codes_cap {
         c.codes_cap *= 2

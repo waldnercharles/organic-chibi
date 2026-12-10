@@ -1066,6 +1066,20 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 free(call_args);
                 break;
             }
+            case IR_CALL_C: {
+                const u32 *list = ir->extra + fn->first_extra + b;
+                Name name = names_get(c->names, c->decls.names[a]);
+                void *p = (void *)(uintptr_t)OPERAND(list[1]);
+                if (name.len == 7 && memcmp(name.text, "realloc", 7) == 0) {
+                    v = (u64)(uintptr_t)realloc(p, (size_t)OPERAND(list[2]));
+                } else if (name.len == 4 && memcmp(name.text, "free", 4) == 0) {
+                    free(p);
+                    v = 0;
+                } else {
+                    assert(false && "unknown C function");
+                }
+                break;
+            }
             case IR_DROP:
             case IR_PREFETCH: break;
             case IR_RET:

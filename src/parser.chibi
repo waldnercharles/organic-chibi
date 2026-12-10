@@ -23,6 +23,7 @@ struct Parser {
     error_pos: u32,
     operand_types: i32,
     dollar_params: bool,
+    growable: bool,
 }
 
 struct BinaryOp {
@@ -978,7 +979,7 @@ fn parse_type_args(p: *Parser) {
     }
     if !(p.tokens.kinds[at + 2] in .{.lbrack, .star}) {
         p.pos += 2
-        parser_fail(p, "expected `[N]T`, `[]T`, `[*]T` or `*T` after `@soa`")
+        parser_fail(p, "expected `[N]T`, `[]T`, `[*]T`, `[..]T` or `*T` after `@soa`")
         return
     }
     p.pos += 2
@@ -1083,6 +1084,11 @@ fn parse_composite_type(p: *Parser) -> void {
         p.pos += 3
         parse_type(p)
         parser_emit(p, .many_type, at)
+    } else if p.tokens.kinds[at + 1] == .range and p.tokens.kinds[at + 2] == .rbrack {
+        p.pos += 3
+        p.growable = true
+        parse_type(p)
+        parser_emit(p, .growable_type, at)
     } else {
         p.pos += 1
         p.brackets += 1

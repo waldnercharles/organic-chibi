@@ -19,6 +19,7 @@ typedef struct
     u32 top_count;
     bool entry;
     bool plain_signatures;
+    bool growable;
 } ParsedFile;
 
 typedef enum
@@ -201,6 +202,12 @@ typedef struct
     u32 token;
     u32 name;
 } Receiver;
+
+typedef struct
+{
+    u32 elem;
+    u32 type;
+} GrowableLink;
 
 typedef struct
 {
@@ -697,6 +704,11 @@ typedef struct
     u32 soa_pending_cap;
     u32 nsoa_rows;
     u64 layout_mask;
+    u32 runtime_file;
+    u32 array_methods[26];
+    GrowableLink *growables;
+    u32 growables_mask;
+    u32 ngrowables;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

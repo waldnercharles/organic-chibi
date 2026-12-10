@@ -69,7 +69,7 @@ compile(Program *p, const char *text, u32 flags)
     }
 
     p->file = (ParsedFile){ "described.chibi", src, tokens, nodes, (u32)count, (u32)parser.top_count,
-                            false, !parser.dollar_params };
+                            false, !parser.dollar_params, parser.growable };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     check_package(&p->c);
     if (p->c.ndiags != 0 || !jit_compile(&p->n, &p->c, CONVENTION_HOST, flags)) {

@@ -52,6 +52,7 @@ typedef struct
     u32 error_pos;
     int operand_types;
     bool dollar_params;
+    bool growable;
 } Parser;
 
 int parser_parse(Parser *p, Tokens tokens, int ntokens, Nodes out);

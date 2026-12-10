@@ -79,6 +79,20 @@ const NAME_ROWS := NameRow.[
     .{ "type", "type", "" },
     .{ "where", "where", "" },
     .{ "soa", "soa", "" },
+    .{ "cap", "cap", "" },
+    .{ "push", "push", "" },
+    .{ "push_all", "push_all", "" },
+    .{ "pop", "pop", "" },
+    .{ "insert", "insert", "" },
+    .{ "remove", "remove", "" },
+    .{ "swap_remove", "swap_remove", "" },
+    .{ "remove_range", "remove_range", "" },
+    .{ "clear", "clear", "" },
+    .{ "resize", "resize", "" },
+    .{ "reserve", "reserve", "" },
+    .{ "push_reserved", "push_reserved", "" },
+    .{ "extend", "extend", "" },
+    .{ "free", "free", "" },
 ]
 
 fn builtin_type_count() -> int {
