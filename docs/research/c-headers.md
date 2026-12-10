@@ -28,7 +28,7 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **SDL3's docs and source together settle most pointers.** Of 1,494 pointer parameters, the docs say 230 accept NULL and 94 don't. The source rejects NULL for 605 of the 1,170 the docs don't mention, and reading what a function does with the pointer, one call deep, settles 148 more. Of 264 pointer results, 161 are NULL on failure and 55 are NULL to mean "none" (section 8, corrected the same day).
 - **SDL's API changes little between releases.** From 3.4.0 to 3.4.22, eleven monthly releases, no function was added or removed. From 3.2.0 to 3.4.0, 38 functions were added and none removed (section 7).
 - **Where the source shows that NULL fails, it outranks the docs.** `SDL_SetWindowShape`'s docs have said since 3.2.0 that NULL removes the shape, but a NULL failed in 3.2.0 and crashed in 3.4.0, and it works in 3.4.22 (section 8).
-- **Still open:** what a raw import makes of a function-like macro. Recommended: a function that computes what C computes, with C's conversions written out (M-D, section 4). Under every option, constants come from clang's expansion of each object-like macro (M-B).
+- **Decided 2026-12-10: a raw import turns a function-like macro into a function that computes what C computes,** with C's conversions written out (M-D, section 4). Constants come from clang's expansion of each object-like macro (M-B).
 
 ## 1. What the headers hold
 
@@ -214,6 +214,8 @@ M-C limited to the 79 macros that use each argument at most once removes the fir
 - M-E matches C exactly, but it adds C's rules to chibi's checker, and a call that looks like a function call could read an argument twice or not at all.
 - Under M-D a function-like macro stays a stub when it needs the variable itself, the argument's text or a type, when its body is statements, when C may skip one of its arguments, or when it calls a `static inline` function.
 - In the curated libraries, B-D's generator types each draft from the `\param` comments, so `SDL_AUDIO_FRAMESIZE` arrives as `fn AUDIO_FRAMESIZE(x: AudioSpec) -> u32`, and a person edits less.
+
+**Decided 2026-12-10: M-D** (owner: "Agreed.").
 
 ## 5. Where the cache lives
 
@@ -480,7 +482,7 @@ pub fn CreateRenderer(window: *Window, name: ?cstring) -> !*Renderer {
 ## 9. What gets built first
 
 1. `*void`, the reader and the declarations it needs for glibc and SDL3 on x86-64 and arm64 Linux, and the layout test against clang.
-2. Macros: constants (M-B), then function-like macros as the owner decides (M-D recommended).
+2. Macros: constants (M-B), then function-like macros (M-D).
 3. The cache (K-A) and the command that writes a translation.
 4. The curated SDL3 binding, generated with people's edits merged in (B-D), from the evidence of section 8, with E-D's errors.
 5. The refactor.
