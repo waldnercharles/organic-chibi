@@ -211,6 +211,17 @@ typedef struct
 
 typedef struct
 {
+    u32 file;
+    u32 token;
+    u32 path;
+    u32 prefix;
+    u32 name;
+    u32 source;
+    u32 key;
+} CImport;
+
+typedef struct
+{
     Operand base;
     u32 pointer;
     u32 index;
@@ -713,6 +724,11 @@ typedef struct
     u32 array_literals[2];
     u32 array_clones[2];
     bool kept_growables;
+    CImport *c_imports;
+    u32 nc_imports;
+    u32 c_imports_cap;
+    Operand c_member;
+    bool check_imports;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

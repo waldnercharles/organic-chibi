@@ -293,6 +293,139 @@ static const char RELEASE_FAST_MAIN[] =
     "    return argc\n"
     "}\n";
 
+static const char SHAPES_H[] =
+    "#include <stdio.h>\n"
+    "#include <stdlib.h>\n"
+    "#include <unistd.h>\n"
+    "\n"
+    "typedef struct sh_point { int x, y; } sh_point;\n"
+    "typedef struct { float w, h; } sh_size;\n"
+    "struct sh_rect { sh_point origin; sh_size size; };\n"
+    "typedef union { int i; float f; unsigned char bytes[4]; } sh_bits;\n"
+    "typedef enum { SH_RED, SH_GREEN = 5, SH_BLUE } sh_color;\n"
+    "enum sh_flags { SH_A = 1 << 0, SH_B = 1 << 3, SH_ALL = SH_A | SH_B, SH_BIG = 0x80000000u };\n"
+    "enum { SH_NEG = -2, SH_POS = sizeof(struct sh_rect) };\n"
+    "struct sh_node { struct sh_node *next; int in; struct { short a; char tag[3]; } inner; sh_color color; };\n"
+    "typedef struct sh_opaque sh_opaque;\n"
+    "typedef int sh_2d;\n";
+
+static const char SHAPES[] =
+    "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
+    "\n"
+    "fn compare(a: ?*void, b: ?*void) -> i32 {\n"
+    "    x := bitcast(*i32, a!!).*\n"
+    "    y := bitcast(*i32, b!!).*\n"
+    "    return if x < y then -1 else if x > y then 1 else 0\n"
+    "}\n"
+    "\n"
+    "fn none(o: ?*sh.opaque) -> bool {\n"
+    "    return o == nil\n"
+    "}\n"
+    "\n"
+    "p := sh.point.{ .x = 3, .y = 4 }\n"
+    "r := sh.struct_sh_rect.{ .origin = p, .size = .{ .w = 1.5, .h = 2.5 } }\n"
+    "b := sh.bits.{ .i = 0x01020304 }\n"
+    "n := sh.struct_sh_node.{ .in_ = 7, .inner = .{ .a = 9 }, .color = sh.SH_GREEN }\n"
+    "d: sh.sh_2d = 2\n"
+    "_ = sh.printf(\"%d %d %d %d\\n\", r.origin.x, r.origin.y, i32(sizeof(sh.struct_sh_rect)), i32(sizeof(sh.struct_sh_node)))\n"
+    "_ = sh.printf(\"%d %d %d %d %u %d\\n\", i32(sh.SH_BLUE), i32(sh.SH_ALL), i32(sh.SH_NEG), i32(sh.SH_POS), u32(sh.SH_BIG), i32(b.bytes[0]))\n"
+    "_ = sh.printf(\"%d %d %d %d %d\\n\", n.in_, i32(n.inner.a), i32(n.color), i32(none(nil)), sh.optind + d)\n"
+    "xs := i32.[5, 3, 9, 1, 7]\n"
+    "sh.qsort(&xs, 5, 4, compare)\n"
+    "_ = sh.printf(\"%d %d %d %d %d\\n\", xs[0], xs[1], xs[2], xs[3], xs[4])\n";
+
+static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n";
+
+static const char AREA[] =
+    "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
+    "\n"
+    "fn area(r: sh.struct_sh_rect) -> f32 {\n"
+    "    return r.size.w * r.size.h\n"
+    "}\n";
+
+static const char AREA_MAIN[] =
+    "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
+    "\n"
+    "r := sh.struct_sh_rect.{ .size = .{ .w = 2.0, .h = 3.5 } }\n"
+    "_ = sh.printf(\"%d\\n\", i32(area(r)))\n";
+
+static const char NO_IMPORT[] = "p := sh.point.{ .x = 1 }\n";
+
+static const char SYSTEM_H[] =
+    "#include <ctype.h>\n"
+    "#include <dirent.h>\n"
+    "#include <dlfcn.h>\n"
+    "#include <errno.h>\n"
+    "#include <fcntl.h>\n"
+    "#include <inttypes.h>\n"
+    "#include <locale.h>\n"
+    "#include <math.h>\n"
+    "#include <poll.h>\n"
+    "#include <pthread.h>\n"
+    "#include <sched.h>\n"
+    "#include <setjmp.h>\n"
+    "#include <signal.h>\n"
+    "#include <stdatomic.h>\n"
+    "#include <stdio.h>\n"
+    "#include <stdlib.h>\n"
+    "#include <string.h>\n"
+    "#include <sys/mman.h>\n"
+    "#include <sys/resource.h>\n"
+    "#include <sys/socket.h>\n"
+    "#include <sys/stat.h>\n"
+    "#include <sys/time.h>\n"
+    "#include <sys/wait.h>\n"
+    "#include <termios.h>\n"
+    "#include <time.h>\n"
+    "#include <unistd.h>\n"
+    "#include <wchar.h>\n"
+    "#ifdef __linux__\n"
+    "#include <sys/epoll.h>\n"
+    "#include <threads.h>\n"
+    "#endif\n";
+
+static const char SYSTEM[] =
+    "const c := import \"system.h\"\n"
+    "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n";
+
+#if defined(__APPLE__) && defined(__aarch64__)
+#define IMPORT_TARGET " -arch arm64"
+#elif defined(__APPLE__)
+#define IMPORT_TARGET " -arch x86_64"
+#elif defined(__aarch64__)
+#define IMPORT_TARGET " --target=aarch64-linux-gnu"
+#else
+#define IMPORT_TARGET " --target=x86_64-linux-gnu"
+#endif
+
+typedef struct
+{
+    const char *name;
+    const char *text;
+    const char *error;
+} BadImport;
+
+static const BadImport BAD_IMPORTS[] = {
+    { "missing.chibi",
+      "const c := import \"chibi_missing.h\"\n_ = c.puts(\"x\")\n",
+      "%1$s/missing.chibi:1:19: can't import \"chibi_missing.h\": 'chibi_missing.h' file not found\n" },
+    { "broken.chibi", "const c := import \"broken.h\"\n", "%1$s/broken.chibi:1:19: can't import \"broken.h\": %1$s/broken.h:1:2: error: broken on purpose\n" },
+    { "members.chibi",
+      "const c := import \"stdio.h\"\n_ = c.vprintf(\"%d\", nil)\n_ = c.no_such_thing\nx := c\n",
+      "%1$s/members.chibi:2:7: `vprintf` can't be imported from C yet: it uses `va_list`\n"
+      "%1$s/members.chibi:3:7: the package `c` has no member `no_such_thing`\n"
+      "%1$s/members.chibi:4:6: `c` is a package, so it can't be used here\n" },
+    { "clash.chibi", "const c := import \"stdio.h\"\nfn c() {}\n", "%1$s/clash.chibi:1:7: `c` is already declared at %1$s/clash.chibi:2:4\n" },
+    { "twice.chibi",
+      "const c := import \"stdio.h\"\nconst c := import \"string.h\"\n",
+      "%1$s/twice.chibi:2:7: `c` already names an import at %1$s/twice.chibi:1:7\n" },
+    { "options.chibi",
+      "const c := import(\"stdio.h\", .other = \"x\")\npub const d := import \"stdio.h\"\nconst u8 := import \"stdio.h\"\n",
+      "%1$s/options.chibi:1:31: the checker doesn't support this yet\n"
+      "%1$s/options.chibi:2:11: the checker doesn't support this yet\n"
+      "%1$s/options.chibi:3:7: `u8` is a builtin type name\n" },
+};
+
 typedef struct
 {
     const char *name;
@@ -940,6 +1073,58 @@ TEST_CASE(writes_c)
     return true;
 }
 
+TEST_CASE(imports_c_headers)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char shapes[64], program[64], area[64], area_main[64], no_import[64], want[256], system_path[64], layouts[64], command[256];
+    snprintf(shapes, sizeof shapes, "%s/shapes.chibi", dir);
+    snprintf(program, sizeof program, "%s/shapes", dir);
+    snprintf(area, sizeof area, "%s/area.chibi", dir);
+    snprintf(area_main, sizeof area_main, "%s/area_main.chibi", dir);
+    snprintf(no_import, sizeof no_import, "%s/no_import.chibi", dir);
+    snprintf(want, sizeof want, "%s:1:6: unknown name `sh`\n", no_import);
+    snprintf(system_path, sizeof system_path, "%s/system.chibi", dir);
+    snprintf(layouts, sizeof layouts, "%s/layouts.c", dir);
+    snprintf(command, sizeof command, CHIBI_TEST_CC IMPORT_TARGET " -std=gnu11 -fsyntax-only -ferror-limit=0 '%s'", layouts);
+    bool ok = write_file(dir, "shapes.h", SHAPES_H) && write_file(dir, "shapes.chibi", SHAPES) && write_file(dir, "area.chibi", AREA) &&
+              write_file(dir, "area_main.chibi", AREA_MAIN) && write_file(dir, "no_import.chibi", NO_IMPORT) && write_file(dir, "system.h", SYSTEM_H) &&
+              write_file(dir, "system.chibi", SYSTEM) && write_file(dir, "broken.h", "#error broken on purpose\n");
+
+    ok = ok && finishes_as((char *[]){ "chibi", "run", shapes, NULL }, true, SHAPES_OUT, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, shapes, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, SHAPES_OUT, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, area_main, area, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, "7\n", 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "c", "-o", "/dev/null", no_import, area, NULL }, 1, "", want);
+    ok = ok && drives_to((char *[]){ "chibi", "c", "--layouts", "-o", layouts, system_path, NULL }, 0, "", "");
+    ok = ok && system(command) == 0;
+
+    const char *names[sizeof BAD_IMPORTS / sizeof BAD_IMPORTS[0]];
+    for (u32 k = 0; k < sizeof BAD_IMPORTS / sizeof BAD_IMPORTS[0]; k++) {
+        const BadImport *f = &BAD_IMPORTS[k];
+        names[k] = f->name;
+        ok = ok && write_file(dir, f->name, f->text);
+
+        char path[96], want[512];
+        snprintf(path, sizeof path, "%s/%s", dir, f->name);
+        snprintf(want, sizeof want, f->error, dir);
+        ok = ok && drives_to((char *[]){ "chibi", "c", path, NULL }, 1, "", want);
+    }
+
+    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h" };
+    for (u32 k = 0; k < sizeof files / sizeof files[0]; k++) {
+        char path[96];
+        snprintf(path, sizeof path, "%s/%s", dir, files[k]);
+        remove(path);
+    }
+    remove_files(dir, names, sizeof names / sizeof names[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 #endif
 
 TEST_SUITE(driver_tests)
@@ -958,5 +1143,6 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(reports_compiler_failure);
     RUN_TEST_CASE(reports_errors);
     RUN_TEST_CASE(writes_c);
+    RUN_TEST_CASE(imports_c_headers);
 #endif
 }

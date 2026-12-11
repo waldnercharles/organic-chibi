@@ -252,6 +252,9 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "code_run_time", "code exists only while compiling, but the program can reach this `$code` while it runs" },
     .{ "shadow_placed", "`%t` is already a local, declared in another file" },
     .{ "parse_text", "the text given to `parse` doesn't parse, at %c:%C of it: %t" },
+    .{ "c_import", "can't import %t: %n" },
+    .{ "c_import_twice", "`%t` already names an import at %o" },
+    .{ "c_stub", "`%t` can't be imported from C yet: %n" },
 ]
 
 enum DiagnosticKind: u8 {

@@ -371,7 +371,7 @@ fn put_hex_float(out: *Writer, d: f64, suffix: string) {
 
 fn put_name(s: *Source, decl: u32) {
     flags := s.c.decls.flags[decl]
-    if flags.tuple or flags.optional or flags.soa or flags.instance or flags.member or flags.layout or flags.growable or flags.runtime {
+    if flags.tuple or flags.optional or flags.soa or flags.instance or flags.member or flags.layout or flags.growable or flags.runtime or flags.imported {
         write(s.out, "chibi_")
         write(s.out, s.prefix)
         write_cstring(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else if (flags.instance or flags.member or flags.layout or flags.runtime) and s.c.decls.kinds[decl] == DECL_FN then "fn_" else "type_")
@@ -389,7 +389,7 @@ fn put_c_name(s: *Source, decl: u32) {
     write(s.out, "chibi_")
     write(s.out, s.prefix)
     write_cstring(s.out, role)
-    if s.c.decls.flags[decl].runtime {
+    if s.c.decls.flags[decl].runtime or s.c.decls.flags[decl].imported {
         write_u64(s.out, decl)
         return
     }
@@ -2203,6 +2203,14 @@ fn c_source_push_type(stack: [*]u32, depth: u32, seen: [*]u8, type: TypeId) -> u
     return depth + 1
 }
 
+fn c_field_length(c: *Checker, f: Name) -> u32 {
+    if f.len < 2 or f.text[f.len - 1] != '_' {
+        return f.len
+    }
+    base := names_intern(c.names, f.text, f.len - 1)
+    return if u32(base) <= NAME_LAST_KEYWORD or is_builtin_type_name(base) or base == NameId.discard then f.len - 1 else f.len
+}
+
 fn write_c_layouts(out: *Writer, c: *Checker) {
     d := &c.decls
     t := &c.types
@@ -2245,11 +2253,25 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
     }
 
     write(out, "#include <stddef.h>\n")
+    for k in 0..c.nc_imports {
+        imp := c.c_imports!![k]
+        if c.check_imports and imp.source != 0 {
+            f := &c.files[imp.file]
+            start := f.tokens.starts[imp.path]
+            write(out, "#include ")
+            write_bytes(out, f.src + start, u64(lexer_token_length(f.src, .string, start)))
+            write_byte(out, '\n')
+        }
+    }
     for decl in 1..d.count {
-        if reached[decl] == 0 or d.flags[decl].tuple or d.flags[decl].optional or d.flags[decl].soa or d.flags[decl].growable or d.flags[decl].runtime {
+        flags := d.flags[decl]
+        n := names_get(c.names, d.names[decl])
+        if flags.imported and !(c.check_imports and d.kinds[decl] in .{DECL_STRUCT, DECL_UNION} and flags.stored and d.member_counts[decl] != 0 and !(n.len > 2 and n.text[0:2] == C_HIDDEN)) {
             continue
         }
-        n := names_get(c.names, d.names[decl])
+        if !flags.imported and (reached[decl] == 0 or flags.tuple or flags.optional or flags.soa or flags.growable or flags.runtime) {
+            continue
+        }
         len := bitcast(i32, n.len)
         write(out, "\n_Static_assert(sizeof(")
         write_bytes(out, n.text, u64(len))
@@ -2266,6 +2288,12 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
         end := d.members[decl] + d.member_counts[decl]
         for i in d.members[decl]..end {
             f := names_get(c.names, c.members[i].name)
+            if flags.imported {
+                f.len = c_field_length(c, f)
+                write(out, "#undef ")
+                write_bytes(out, f.text, u64(f.len))
+                write_byte(out, '\n')
+            }
             write(out, "_Static_assert(offsetof(")
             write_bytes(out, n.text, u64(len))
             write(out, ", ")

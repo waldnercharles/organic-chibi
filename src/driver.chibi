@@ -18,6 +18,7 @@ struct Program {
     target: ?[*]u8,
     checked: bool,
     release_fast: bool,
+    layouts: bool,
 }
 
 struct LinuxSigaction {
@@ -226,6 +227,7 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
 
     check_init(&p.c, &p.lx.names, p.files, n)
     p.c.release_fast = p.release_fast
+    p.c.check_imports = p.layouts
     p.checked = true
     if p.target and !set_target(err, &p.c, p.target) {
         return false
@@ -266,16 +268,14 @@ fn put_program(out: *Writer, c: *Checker) -> void {
     _ = write_c_package(out, c, "p_", false)
 }
 
-fn put_quoted(out: *Writer, s_in: ?[*]u8) {
-    s := s_in
+fn put_quoted(out: *Writer, s: [*]u8, n: u64) {
     write(out, " '")
-    while s!![0] != 0 {
-        if s!![0] == '\'' {
+    for i in 0..n {
+        if s[i] == '\'' {
             write(out, "'\\''")
         } else {
-            write_byte(out, s!![0])
+            write_byte(out, s[i])
         }
-        s = s!! + 1
     }
     write_byte(out, '\'')
 }
@@ -288,10 +288,10 @@ fn build_program(err: *Writer, c: *Checker, o: *Options) -> bool {
     cc := getenv("CC")
     write_cstring(&m, if cc and cc!!.* != 0 then bitcast(?[*]u8, cc)!! else "cc")
     write(&m, " -std=c11 -O2 -w -o")
-    put_quoted(&m, o.output)
+    put_quoted(&m, o.output!!, strlen(o.output))
     write(&m, " -x c - -x none")
     for i in 0..o.ncc_args {
-        put_quoted(&m, o.cc_args!![i])
+        put_quoted(&m, o.cc_args!![i], strlen(o.cc_args!![i]))
     }
     flush(&m)
     _ = fclose(stream)
@@ -359,6 +359,7 @@ fn compile_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, execut
     ok := parse_options(err, &o, argc, argv, executable)
     p.target = o.target
     p.release_fast = o.release_fast
+    p.layouts = o.layouts
     ok = ok and check_program(err, &p, o.files, o.nfiles)
 
     unsupported: ?[*]u8 = if ok then c_source_unsupported(&p.c) else nil
@@ -477,6 +478,7 @@ fn run_program(err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
     p.checked = false
     p.target = nil
     p.release_fast = false
+    p.layouts = false
     main: u32 = 0
     if check_program(err, &p, argv + 2, 1) {
         main = main_of(err, &p)

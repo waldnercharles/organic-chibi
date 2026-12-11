@@ -602,13 +602,30 @@ fn parse_operand(p: *Parser) -> void {
     }
 
     if kind == .import {
-        if p.tokens.kinds[at + 1] != .string {
-            p.pos += 1
+        kinds := p.tokens.kinds
+        called := kinds[at + 1] == .lparen
+        path := if called then at + 2 else at + 1
+        if kinds[path] != .string {
+            p.pos = path
             parser_fail(p, "expected a path in quotes")
             return
         }
-        p.pos += 2
-        parser_emit(p, .import, at + 1)
+        end := path + 1
+        if called and kinds[end] == .comma {
+            if !(kinds[end + 1] == .period and lexer_kind_has_id(kinds[end + 2]) and kinds[end + 3] == .eq and kinds[end + 4] == .string) {
+                p.pos = end + 1
+                parser_fail(p, "expected an option such as `.prefix = \"SDL_\"`")
+                return
+            }
+            end += 5
+        }
+        if called and kinds[end] != .rparen {
+            p.pos = end
+            parser_fail(p, "expected `)`")
+            return
+        }
+        p.pos = if called then end + 1 else end
+        parser_emit(p, .import, path)
         parse_postfix(p)
         return
     }
