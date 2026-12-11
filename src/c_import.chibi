@@ -3016,12 +3016,34 @@ fn c_read_all(pipe: *u8, size: *u64) -> [*]u8 {
     return text
 }
 
+fn c_temp_file(path: [*]u8) -> ?*u8 {
+    dir := getenv("TMPDIR")
+    base: cstring = if dir then bitcast(cstring, dir!!) else "/tmp"
+    pid := getpid()
+    for attempt in u32(0)..100 {
+        _ = snprintf(path, 4096, "%s/chibi-c-%d-%u.h", base, pid, attempt)
+        f := fopen(path, "wx")
+        if f {
+            return f
+        }
+    }
+    return nil
+}
+
 fn c_run_clang(c: *Checker, k: u32, size: *u64) -> ?[*]u8 {
     imp := c.c_imports!![k]
     f := &c.files[imp.file]
     start := f.tokens.starts[imp.path]
     path_len := u64(lexer_token_length(f.src, .string, start) - 2)
     dir_len := c_dir_len(f.path)
+
+    errors: [4096]u8 = undefined
+    file := c_temp_file(errors[0..].ptr)
+    if !file {
+        c_report(c, k, "can't write a file for clang's errors", 37)
+        return nil
+    }
+    _ = fclose(file)
 
     command: ?*u8 = nil
     command_size: u64 = 0
@@ -3036,42 +3058,37 @@ fn c_run_clang(c: *Checker, k: u32, size: *u64) -> ?[*]u8 {
     }
     write(&m, " -include")
     put_quoted(&m, f.src + start + 1, path_len)
-    write(&m, " /dev/null 2>&1")
+    write(&m, " /dev/null 2>")
+    put_quoted(&m, errors[0..].ptr, strlen(errors[0..].ptr))
     flush(&m)
     _ = fclose(stream)
 
     pipe := popen(command, "r")
     free(bitcast(?[*]u8, command))
     if !pipe {
+        _ = remove(errors[0..].ptr)
         c_report(c, k, "can't run clang", 15)
         return nil
     }
     text := c_read_all(pipe!!, size)
     if pclose(pipe) != 0 {
-        c_report_failure(c, k, text, size.*)
         free(bitcast(?[*]u8, text))
+        report := fopen(errors[0..].ptr, "r")!!
+        n: u64 = 0
+        message := c_read_all(report, &n)
+        _ = fclose(report)
+        _ = remove(errors[0..].ptr)
+        c_report_failure(c, k, message, n)
+        free(bitcast(?[*]u8, message))
         return nil
     }
+    _ = remove(errors[0..].ptr)
     return text
-}
-
-fn c_probe_file(path: [*]u8) -> ?*u8 {
-    dir := getenv("TMPDIR")
-    base: cstring = if dir then bitcast(cstring, dir!!) else "/tmp"
-    pid := getpid()
-    for attempt in u32(0)..100 {
-        _ = snprintf(path, 4096, "%s/chibi-c-%d-%u.h", base, pid, attempt)
-        f := fopen(path, "wx")
-        if f {
-            return f
-        }
-    }
-    return nil
 }
 
 fn c_import_macros(c: *Checker, r: *CReader, k: u32) {
     path: [4096]u8 = undefined
-    f := c_probe_file(path[0..].ptr)
+    f := c_temp_file(path[0..].ptr)
     if !f {
         c_report(c, k, "can't write the file of macros for clang", 40)
         return
