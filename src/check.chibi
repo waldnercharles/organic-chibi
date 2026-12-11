@@ -7312,12 +7312,49 @@ fn params_end(c: *Checker, gen: u32, first: u32) -> u32 {
     return if kinds[first] == .type_params_start then type_params_end(kinds, first) else signature_end(&c.files[c.decls.files[gen]], first, c.decls.roots[gen])
 }
 
+@cold fn refuses_generic_count(c: *Checker, file: u32, token: u32, gen: u32, nargs: u32, ndiags: u32) -> bool {
+    kinds := c.files[c.decls.files[gen]].nodes.kinds
+    first := params_first(c, gen)
+    total: u32 = 0
+    required: u32 = 0
+    open := false
+    depth: u32 = 0
+    for i in first + 1..params_end(c, gen, first) {
+        k := kinds[i]
+        if k == .fn_start {
+            depth += 1
+        } else if list_starts[k] == .fn_start {
+            depth -= 1
+        }
+        if depth != 0 or !is_param_node(k) {
+            open = open or depth == 0 and k == .variadic
+            continue
+        }
+        type_end := param_type_end(kinds, i)
+        if type_end != NO_SLOT and kinds[type_end] == .rest_type {
+            open = true
+        } else {
+            total += 1
+            required += u32(k in .{.param, .param_type})
+        }
+    }
+    if nargs >= required and (open or nargs <= total) {
+        return false
+    }
+
+    c.ndiags = ndiags
+    report(c, file, token, if open then DiagnosticKind.arg_count_variadic else DiagnosticKind.arg_count, if open then required else total, nargs)
+    return true
+}
+
 fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: u32, nargs: u32, base: u32, receiver: bool) -> bool {
     gfile := c.decls.files[gen]
     kinds := c.files[gfile].nodes.kinds
     first := params_first(c, gen)
     end := params_end(c, gen, first)
+    ndiags := c.ndiags
     ok := true
+    short := false
     arg: u32 = 0
     depth: u32 = 0
     for i in first + 1..end {
@@ -7327,7 +7364,11 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: u32, nargs: u
         } else if list_starts[k] == .fn_start {
             depth -= 1
         }
-        if depth != 0 or !is_param_node(k) or arg == nargs {
+        if depth != 0 or !is_param_node(k) {
+            continue
+        }
+        if arg == nargs {
+            short = short or k in .{.param, .param_type}
             continue
         }
         v := c.stack[first_arg + arg]
@@ -7351,6 +7392,9 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: u32, nargs: u
                 ok = false
             }
         }
+    }
+    if (short or arg < nargs) and refuses_generic_count(c, file, token, gen, nargs, ndiags) {
+        return false
     }
     return ok and all_bound(c, file, token, gfile, first, end, base)
 }
