@@ -424,7 +424,17 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/options.chibi:1:31: the checker doesn't support this yet\n"
       "%1$s/options.chibi:2:11: the checker doesn't support this yet\n"
       "%1$s/options.chibi:3:7: `u8` is a builtin type name\n" },
+    { "vectors.chibi",
+      "const v := import \"vectors.h\"\n_ = v.scale\n_ = v.sv_f32\n_ = v.vector_call\n",
+      "%1$s/vectors.chibi:2:7: `scale` can't be imported from C yet: it uses a scalable vector type\n"
+      "%1$s/vectors.chibi:3:7: `sv_f32` can't be imported from C yet: it uses a scalable vector type\n"
+      "%1$s/vectors.chibi:4:7: `vector_call` can't be imported from C yet: it uses a calling convention chibi lacks\n" },
 };
+
+static const char VECTORS_H[] =
+    "typedef __SVFloat32_t sv_f32;\n"
+    "sv_f32 scale(sv_f32 x, __SVBool_t mask);\n"
+    "__attribute__((__aarch64_vector_pcs__)) double vector_call(double x);\n";
 
 typedef struct
 {
@@ -1091,7 +1101,7 @@ TEST_CASE(imports_c_headers)
     snprintf(command, sizeof command, CHIBI_TEST_CC IMPORT_TARGET " -std=gnu11 -fsyntax-only -ferror-limit=0 '%s'", layouts);
     bool ok = write_file(dir, "shapes.h", SHAPES_H) && write_file(dir, "shapes.chibi", SHAPES) && write_file(dir, "area.chibi", AREA) &&
               write_file(dir, "area_main.chibi", AREA_MAIN) && write_file(dir, "no_import.chibi", NO_IMPORT) && write_file(dir, "system.h", SYSTEM_H) &&
-              write_file(dir, "system.chibi", SYSTEM) && write_file(dir, "broken.h", "#error broken on purpose\n");
+              write_file(dir, "system.chibi", SYSTEM) && write_file(dir, "broken.h", "#error broken on purpose\n") && write_file(dir, "vectors.h", VECTORS_H);
 
     ok = ok && finishes_as((char *[]){ "chibi", "run", shapes, NULL }, true, SHAPES_OUT, 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, shapes, NULL }, 0, "", "");
@@ -1114,7 +1124,7 @@ TEST_CASE(imports_c_headers)
         ok = ok && drives_to((char *[]){ "chibi", "c", path, NULL }, 1, "", want);
     }
 
-    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h" };
+    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h", "vectors.h" };
     for (u32 k = 0; k < sizeof files / sizeof files[0]; k++) {
         char path[96];
         snprintf(path, sizeof path, "%s/%s", dir, files[k]);
