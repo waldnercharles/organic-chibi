@@ -19,6 +19,12 @@ These are not vendored. The user installs them.
 | A C compiler, `$CC` or `cc` | Compiling the C backend's output. |
 | git | Fetching a `b.git` dependency that isn't cached (the dependencies row of 2026-11-26). Windows doesn't include git, so a build with a git dependency needs Git for Windows. |
 
+## Fetched by the tests
+
+| Library | Version | How | Used for |
+|---|---|---|---|
+| SDL3's headers | 3.4.22 | CI downloads the release archive and checks its SHA-256 | `make sdl-layouts`, which checks chibi's layout of each SDL3 record against clang's |
+
 ## Shipped with chibi: decided, not vendored yet
 
 The curated set row of 2026-11-27. Windows gets prebuilt libraries; other systems link the system's library. Versions and code lines come from [vendor-libraries.md](research/vendor-libraries.md) section 6.1.

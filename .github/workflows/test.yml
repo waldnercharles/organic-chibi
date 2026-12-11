@@ -45,6 +45,15 @@ jobs:
       - name: make test
         run: make test
 
+      - name: SDL3 layouts
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p build
+          curl -fsSL -o build/SDL3-3.4.22.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+          echo "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427  build/SDL3-3.4.22.tar.gz" | shasum -a 256 -c -
+          tar -xzf build/SDL3-3.4.22.tar.gz -C build SDL3-3.4.22/include
+          make sdl-layouts SDL3_INCLUDE=$PWD/build/SDL3-3.4.22/include
+
       - name: make bootstrap
         if: ${{ !cancelled() }}
         run: make bootstrap

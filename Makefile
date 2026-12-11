@@ -108,6 +108,19 @@ ifneq ($(QEMU),)
 	@echo "bootstrap: passed (arm64-linux)"
 endif
 
+sdl-layouts: build/chibi
+	@CPATH=$(SDL3_INCLUDE) build/chibi c --layouts -o build/sdl-layouts.c test/sdl.chibi
+	@$(CC) $(HOST) -std=gnu11 -fsyntax-only -I$(SDL3_INCLUDE) build/sdl-layouts.c
+ifeq ($(OS) $(ARCH),Darwin arm64)
+	@CPATH=$(SDL3_INCLUDE) build/chibi c --target x86_64-macos --layouts -o build/sdl-layouts-x86_64.c test/sdl.chibi
+	@$(CC) $(ROSETTA) -std=gnu11 -fsyntax-only -I$(SDL3_INCLUDE) build/sdl-layouts-x86_64.c
+endif
+ifneq ($(QEMU),)
+	@CPATH=$(SDL3_INCLUDE) build/chibi c --target arm64-linux --layouts -o build/sdl-layouts-arm64.c test/sdl.chibi
+	@$(CC) --target=aarch64-linux-gnu -std=gnu11 -fsyntax-only -I$(SDL3_INCLUDE) build/sdl-layouts-arm64.c
+endif
+	@echo "sdl-layouts: passed"
+
 seeds: build/chibi
 	@build/chibi c --target x86_64-linux -o bootstrap/x86_64-linux.c $(CHIBI) $(x64)
 	@build/chibi c --target arm64-linux -o bootstrap/arm64-linux.c $(CHIBI) $(arm64)
