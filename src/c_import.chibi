@@ -218,7 +218,9 @@ const STUB_THREAD: u8 = 15
 const STUB_ATOMIC: u8 = 16
 const STUB_SCALABLE: u8 = 17
 const STUB_CALL: u8 = 18
-const NSTUBS: u32 = 19
+const STUB_MACRO: u8 = 19
+const STUB_FUNCTION_MACRO: u8 = 20
+const NSTUBS: u32 = 21
 
 const STUB_TEXTS := string.[
     "",
@@ -240,6 +242,8 @@ const STUB_TEXTS := string.[
     "it uses `_Atomic`",
     "it uses a scalable vector type",
     "it uses a calling convention chibi lacks",
+    "it is a macro the reader can't translate",
+    "it is a function-like macro",
 ]
 
 const TY_VOID: u8 = 1
@@ -288,6 +292,20 @@ const CI_INT: u8 = 0
 const CI_UINT: u8 = 1
 const CI_LONG: u8 = 2
 const CI_ULONG: u8 = 3
+const CF_FLOAT: u8 = 4
+const CF_DOUBLE: u8 = 5
+const CS_STRING: u8 = 6
+const CA_ALIAS: u8 = 7
+
+const KIND_F32: u8 = 11
+const KIND_F64: u8 = 12
+
+const C_KIND_NAMES := string.["", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "i128", "u128", "f32", "f64"]
+
+const MACRO_OBJECT: u8 = 0
+const MACRO_FUNCTION: u8 = 1
+const MACRO_VARIADIC: u8 = 2
+const MACRO_UNDEF: u8 = 3
 
 const E_RECORD: u32 = 0x10000000
 const E_ENUM: u32 = 0x20000000
@@ -360,6 +378,7 @@ struct CObject {
     text: NameId,
     symbol: NameId,
     type: u32,
+    item: u32,
     stub: u8,
     is_fn: bool,
     returns_nonnull: bool,
@@ -368,14 +387,25 @@ struct CObject {
 struct CConst {
     name: NameId,
     text: NameId,
+    reason: NameId,
     value: u64,
+    item: u32,
     ctype: u8,
+    kind: u8,
     stub: u8,
 }
 
 struct CValue {
     bits: u64,
     ctype: u8,
+    kind: u8,
+}
+
+struct CDirective {
+    name: NameId,
+    start: u32,
+    end: u32,
+    shape: u8,
 }
 
 struct CSpecs {
@@ -397,9 +427,12 @@ struct CItem {
     text: NameId,
     spelling: NameId,
     visible: NameId,
+    reason: NameId,
     decl: u32,
+    alias: u32,
     stub: u8,
     prefixed: bool,
+    macro: bool,
 }
 
 struct CReader {
@@ -424,6 +457,7 @@ struct CReader {
 
     ordinary: [*]u32,
     tags: [*]u32,
+    nnames: u32,
 
     tkinds: [*]u8,
     tflags: [*]u8,
@@ -458,7 +492,14 @@ struct CReader {
     items: [*]CItem,
     nitems: u32,
     items_cap: u32,
+    directives: [*]CDirective,
+    ndirectives: u32,
+    directives_cap: u32,
+    probes: [*]u32,
+    nprobes: u32,
+    first_macro: u32,
 
+    skip_defines: bool,
     packing: bool,
     depth: u32,
     failures: u32,
@@ -497,9 +538,59 @@ fn c_skip_spaces(src: [*]u8, at: u64) -> u64 {
     return j
 }
 
+fn c_add_directive(r: *CReader, at: u64, j: u64) {
+    src := r.src
+    undef := src[j] == 'u'
+    i := c_skip_spaces(src, j + (if undef then 5 else 6))
+    e := i
+    while C_CLASSES[src[e]] & CC_IDENT != 0 {
+        e += 1
+    }
+    end := e
+    while src[end] != '\n' and src[end] != 0 {
+        end += 1
+    }
+    if e == i {
+        return
+    }
+    shape := if undef then MACRO_UNDEF else MACRO_OBJECT
+    if !undef and src[e] == '(' {
+        shape = MACRO_FUNCTION
+        k := e + 1
+        while k < end and src[k] != ')' {
+            shape = if src[k] == '.' then MACRO_VARIADIC else shape
+            k += 1
+        }
+    }
+    if r.ndirectives == r.directives_cap {
+        r.directives_cap *= 2
+        $grow(r.directives, r.directives_cap, CDirective)
+    }
+    r.directives[r.ndirectives] = CDirective.{
+        .name = names_intern(r.names, src + i, u32(e - i)),
+        .start = u32(at),
+        .end = u32(end),
+        .shape = shape,
+    }
+    r.ndirectives += 1
+}
+
 fn c_directive(r: *CReader, at: u64, k: u32) -> u32 {
     src := r.src
     j := c_skip_spaces(src, at + 1)
+    if C_CLASSES[src[j]] & CC_DIGIT != 0 {
+        while src[j] != '"' and src[j] != '\n' and src[j] != 0 {
+            j += 1
+        }
+        r.skip_defines = src[j] == '"' and src[j + 1] == '<'
+        return k
+    }
+    if src[j:7] == "define " or src[j:6] == "undef " {
+        if !r.skip_defines {
+            c_add_directive(r, at, j)
+        }
+        return k
+    }
     if src[j:6] != "pragma" {
         return k
     }
@@ -692,7 +783,7 @@ fn c_add_const(r: *CReader, name: NameId, v: CValue, stub: u8) {
     }
     i := r.nconsts
     r.nconsts += 1
-    r.consts[i] = CConst.{ .name = name, .value = v.bits, .ctype = v.ctype, .stub = stub }
+    r.consts[i] = CConst.{ .name = name, .value = v.bits, .ctype = v.ctype, .stub = stub, .item = NO_COUNT }
     r.ordinary[name] = E_CONST | i
     c_add_order(r, E_CONST | i)
 }
@@ -757,7 +848,45 @@ fn c_value(bits: u64, ctype: u8) -> CValue {
     return CValue.{ .bits = v, .ctype = ctype }
 }
 
+fn c_kind(ctype: u8) -> u8 {
+    return if ctype == CF_FLOAT then KIND_F32 else if ctype == CF_DOUBLE then KIND_F64 else u8(1 + I32) + ctype
+}
+
+fn c_truth(v: CValue) -> bool {
+    return if v.ctype >= CF_FLOAT then bitcast(f64, v.bits) != 0.0 else v.bits != 0
+}
+
+fn c_float(v: CValue) -> f64 {
+    if v.ctype >= CF_FLOAT {
+        return bitcast(f64, v.bits)
+    }
+    return if v.ctype & 1 == 0 then f64(bitcast(int, v.bits)) else f64(v.bits)
+}
+
+fn c_float_value(d: f64, ctype: u8, out: *CValue) -> bool {
+    if !(d - d == 0.0) or ctype == CF_FLOAT and (d > 3.4028234663852886e38 or d < -3.4028234663852886e38) {
+        return false
+    }
+    rounded := if ctype == CF_FLOAT then f64(f32(d)) else d
+    out.* = CValue.{ .bits = bitcast(u64, rounded), .ctype = ctype }
+    return true
+}
+
+fn c_convert(v: CValue, t: u8, out: *CValue) -> bool {
+    if t >= CF_FLOAT {
+        return c_float_value(c_float(v), t, out)
+    }
+    out.* = c_value(v.bits, t)
+    return true
+}
+
 fn c_common(a: u8, b: u8) -> u8 {
+    if a == CF_DOUBLE or b == CF_DOUBLE {
+        return CF_DOUBLE
+    }
+    if a == CF_FLOAT or b == CF_FLOAT {
+        return CF_FLOAT
+    }
     if a == CI_ULONG or b == CI_ULONG {
         return CI_ULONG
     }
@@ -804,11 +933,51 @@ fn c_prec(k: u8) -> u32 {
     return 0
 }
 
-fn c_apply(op: u8, a: CValue, b: CValue, out: *CValue) -> bool {
-    if op == CT_ANDAND or op == CT_OROR {
-        truth := if op == CT_ANDAND then a.bits != 0 and b.bits != 0 else a.bits != 0 or b.bits != 0
+fn c_compare(op: u8) -> bool {
+    return op == '<' or op == '>' or op == CT_LE or op == CT_GE or op == CT_EQ or op == CT_NE
+}
+
+fn c_apply_float(op: u8, a: CValue, b: CValue, out: *CValue) -> bool {
+    t := c_common(a.ctype, b.ctype)
+    x: CValue = undefined
+    y: CValue = undefined
+    if !c_convert(a, t, &x) or !c_convert(b, t, &y) {
+        return false
+    }
+    f := bitcast(f64, x.bits)
+    g := bitcast(f64, y.bits)
+    if c_compare(op) {
+        truth := if op == '<' then f < g else if op == '>' then f > g else if op == CT_LE then f <= g else if op == CT_GE then f >= g else if op == CT_EQ then f == g else f != g
         out.* = CValue.{ .bits = u64(truth), .ctype = CI_INT }
         return true
+    }
+    d: f64 = 0.0
+    if op == '+' {
+        d = f + g
+    } else if op == '-' {
+        d = f - g
+    } else if op == '*' {
+        d = f * g
+    } else if op == '/' and g != 0.0 {
+        d = f / g
+    } else {
+        return false
+    }
+    if !c_float_value(d, t, out) {
+        return false
+    }
+    out.kind = if a.kind != 0 or b.kind != 0 then c_kind(t) else 0
+    return true
+}
+
+fn c_apply(op: u8, a: CValue, b: CValue, out: *CValue) -> bool {
+    if op == CT_ANDAND or op == CT_OROR {
+        truth := if op == CT_ANDAND then c_truth(a) and c_truth(b) else c_truth(a) or c_truth(b)
+        out.* = CValue.{ .bits = u64(truth), .ctype = CI_INT }
+        return true
+    }
+    if a.ctype >= CF_FLOAT or b.ctype >= CF_FLOAT {
+        return c_apply_float(op, a, b, out)
     }
     if op == CT_SHL or op == CT_SHR {
         width: u64 = if a.ctype & 2 != 0 then 64 else 32
@@ -817,6 +986,7 @@ fn c_apply(op: u8, a: CValue, b: CValue, out: *CValue) -> bool {
         }
         shifted := if op == CT_SHL then a.bits << b.bits else if a.ctype & 1 == 0 then bitcast(u64, bitcast(int, a.bits) >> b.bits) else a.bits >> b.bits
         out.* = c_value(shifted, a.ctype)
+        out.kind = if a.kind != 0 then c_kind(a.ctype) else 0
         return true
     }
 
@@ -824,7 +994,7 @@ fn c_apply(op: u8, a: CValue, b: CValue, out: *CValue) -> bool {
     x := c_value(a.bits, t).bits
     y := c_value(b.bits, t).bits
     signed := t & 1 == 0
-    if op == '<' or op == '>' or op == CT_LE or op == CT_GE or op == CT_EQ or op == CT_NE {
+    if c_compare(op) {
         less := if signed then bitcast(int, x) < bitcast(int, y) else x < y
         greater := if signed then bitcast(int, x) > bitcast(int, y) else x > y
         truth := if op == '<' then less else if op == '>' then greater else if op == CT_LE then !greater else if op == CT_GE then !less else if op == CT_EQ then x == y else x != y
@@ -857,11 +1027,54 @@ fn c_apply(op: u8, a: CValue, b: CValue, out: *CValue) -> bool {
         return false
     }
     out.* = c_value(bits, t)
+    out.kind = if a.kind != 0 or b.kind != 0 then c_kind(t) else 0
+    return true
+}
+
+fn c_float_number(r: *CReader, p: [*]u8, len: u32, out: *CValue) -> bool {
+    n := len
+    last := p[n - 1] | 32
+    ctype := CF_DOUBLE
+    typed := false
+    if last == 'f' {
+        ctype = CF_FLOAT
+        typed = true
+        n -= 1
+    } else if last == 'l' {
+        if !r.long_double64 {
+            return false
+        }
+        typed = true
+        n -= 1
+    }
+    if n >= 64 {
+        return false
+    }
+    buf: [64]u8 = undefined
+    buf[0:n] = p[0:n]
+    buf[n] = 0
+    end: ?*u8 = nil
+    d := if ctype == CF_FLOAT then f64(strtof(buf[0..].ptr, &end)) else strtod(buf[0..].ptr, &end)
+    if bitcast(u64, end) != bitcast(u64, buf[0..].ptr) + u64(n) or !c_float_value(d, ctype, out) {
+        return false
+    }
+    out.kind = if typed then c_kind(ctype) else 0
     return true
 }
 
 fn c_number(r: *CReader, token: u32, out: *CValue) -> bool {
     p := r.src + r.starts[token]
+    hex := p[0] == '0' and p[1] | 32 == 'x'
+    len: u32 = 0
+    real := false
+    while C_CLASSES[p[len]] & CC_IDENT != 0 or p[len] == '.' or (p[len] == '+' or p[len] == '-') and (p[len - 1] | 32 == 'e' or p[len - 1] | 32 == 'p') {
+        real = real or p[len] == '.' or p[len] | 32 == (if hex then 'p' else 'e')
+        len += 1
+    }
+    if real {
+        return c_float_number(r, p, len, out)
+    }
+
     i: u32 = 0
     base: u64 = 10
     if p[0] == '0' and p[1] | 32 == 'x' {
@@ -911,17 +1124,17 @@ fn c_number(r: *CReader, token: u32, out: *CValue) -> bool {
     }
 
     decimal := base == 10
+    small := longs == 0 or longs == 1 and r.long32
     t := CI_ULONG
-    if !unsigned and longs == 0 and v <= 0x7FFFFFFF {
+    if !unsigned and small and v <= 0x7FFFFFFF {
         t = CI_INT
-    } else if !unsigned and longs == 0 and !decimal and v <= 0xFFFFFFFF {
-        t = CI_UINT
-    } else if unsigned and longs == 0 and v <= 0xFFFFFFFF {
+    } else if small and (unsigned or !decimal) and v <= 0xFFFFFFFF {
         t = CI_UINT
     } else if !unsigned and v <= 0x7FFFFFFFFFFFFFFF {
         t = CI_LONG
     }
     out.* = c_value(v, t)
+    out.kind = if unsigned or longs != 0 then c_kind(t) else 0
     return true
 }
 
@@ -1041,7 +1254,15 @@ fn c_cast(r: *CReader, type: u32, v: CValue, out: *CValue) -> bool {
     t := c_resolve(r, type)
     kind := r.tkinds[t]
     if kind == TY_BOOL {
-        out.* = CValue.{ .bits = u64(v.bits != 0), .ctype = CI_INT }
+        out.* = CValue.{ .bits = u64(c_truth(v)), .ctype = CI_INT }
+        return true
+    }
+    if kind == TY_F32 or kind == TY_F64 {
+        ctype := if kind == TY_F32 then CF_FLOAT else CF_DOUBLE
+        if !c_float_value(c_float(v), ctype, out) {
+            return false
+        }
+        out.kind = c_kind(ctype)
         return true
     }
     k := U64
@@ -1058,6 +1279,16 @@ fn c_cast(r: *CReader, type: u32, v: CValue, out: *CValue) -> bool {
         return false
     }
     bits := v.bits
+    if v.ctype >= CF_FLOAT {
+        d := bitcast(f64, v.bits)
+        if d > -9223372036854775808.0 and d < 9223372036854775808.0 {
+            bits = bitcast(u64, int(d))
+        } else if k & 1 != 0 and d >= 0.0 and d < 18446744073709551616.0 {
+            bits = u64(d)
+        } else {
+            return false
+        }
+    }
     if k <= U16 {
         width := c_int_size(k) * 8
         mask := (u64(1) << width) - 1
@@ -1066,9 +1297,10 @@ fn c_cast(r: *CReader, type: u32, v: CValue, out: *CValue) -> bool {
             bits |= ~mask
         }
         out.* = c_value(bits, CI_INT)
-        return true
+    } else {
+        out.* = c_value(bits, if k == I32 then CI_INT else if k == U32 then CI_UINT else if k == I64 then CI_LONG else CI_ULONG)
     }
-    out.* = c_value(bits, if k == I32 then CI_INT else if k == U32 then CI_UINT else if k == I64 then CI_LONG else CI_ULONG)
+    out.kind = u8(1 + k)
     return true
 }
 
@@ -1081,6 +1313,9 @@ fn c_starts_type(r: *CReader, i: u32) -> bool {
 }
 
 fn c_eval_unary(r: *CReader, out: *CValue) -> bool {
+    while r.kinds[r.pos] == K_EXTENSION {
+        r.pos += 1
+    }
     k := r.kinds[r.pos]
     if k == '-' or k == '+' or k == '~' or k == '!' {
         r.pos += 1
@@ -1088,13 +1323,16 @@ fn c_eval_unary(r: *CReader, out: *CValue) -> bool {
             return false
         }
         v := out.*
-        if k == '-' {
-            out.* = c_value(0 -% v.bits, v.ctype)
-        } else if k == '~' {
-            out.* = c_value(~v.bits, v.ctype)
-        } else if k == '!' {
-            out.* = CValue.{ .bits = u64(v.bits == 0), .ctype = CI_INT }
+        if k == '!' {
+            out.* = CValue.{ .bits = u64(!c_truth(v)), .ctype = CI_INT }
+            return true
         }
+        if v.ctype >= CF_FLOAT {
+            out.bits = if k == '-' then v.bits ^ (u64(1) << 63) else v.bits
+            return k != '~'
+        }
+        out.* = c_value(if k == '-' then 0 -% v.bits else if k == '~' then ~v.bits else v.bits, v.ctype)
+        out.kind = if v.kind != 0 then c_kind(v.ctype) else 0
         return true
     }
     if k == K_SIZEOF or k == K_ALIGNOF {
@@ -1113,7 +1351,7 @@ fn c_eval_unary(r: *CReader, out: *CValue) -> bool {
         if !c_layout(r, t, &size, &align) {
             return false
         }
-        out.* = CValue.{ .bits = if k == K_SIZEOF then size else align, .ctype = CI_ULONG }
+        out.* = CValue.{ .bits = if k == K_SIZEOF then size else align, .ctype = CI_ULONG, .kind = c_kind(CI_ULONG) }
         return true
     }
     if k == '(' and c_starts_type(r, r.pos + 1) {
@@ -1142,7 +1380,7 @@ fn c_eval_unary(r: *CReader, out: *CValue) -> bool {
         return false
     }
     e := r.ordinary[r.ids[r.pos]]
-    if e & E_KIND != E_CONST or r.consts[e & E_INDEX].stub != 0 {
+    if e & E_KIND != E_CONST or r.consts[e & E_INDEX].stub != 0 or r.consts[e & E_INDEX].ctype > CF_DOUBLE {
         return false
     }
     out.* = CValue.{ .bits = r.consts[e & E_INDEX].value, .ctype = r.consts[e & E_INDEX].ctype }
@@ -1190,7 +1428,10 @@ fn c_eval(r: *CReader, out: *CValue) -> bool {
         return false
     }
     t := c_common(a.ctype, b.ctype)
-    out.* = c_value(if out.bits != 0 then a.bits else b.bits, t)
+    if !c_convert(if c_truth(out.*) then a else b, t, out) {
+        return false
+    }
+    out.kind = if a.kind != 0 or b.kind != 0 then c_kind(t) else 0
     return true
 }
 
@@ -1396,7 +1637,7 @@ fn c_suffixes(r: *CReader, type: *u32) -> bool {
         count := NO_COUNT
         if r.kinds[r.pos] != ']' {
             v: CValue = undefined
-            ok := c_eval(r, &v) and r.kinds[r.pos] == ']'
+            ok := c_eval(r, &v) and r.kinds[r.pos] == ']' and v.ctype < CF_FLOAT
             count = if ok and (v.ctype & 1 != 0 or bitcast(int, v.bits) >= 0) and v.bits < u64(C_NO_VALUE) then u32(v.bits) else C_NO_VALUE
             r.pos = open
             if !c_skip_group(r) {
@@ -1753,7 +1994,7 @@ fn c_enum(r: *CReader) -> u32 {
         if r.kinds[r.pos] == '=' {
             r.pos += 1
             start := r.pos
-            known = c_eval(r, &v) and (r.kinds[r.pos] == ',' or r.kinds[r.pos] == '}')
+            known = c_eval(r, &v) and (r.kinds[r.pos] == ',' or r.kinds[r.pos] == '}') and v.ctype < CF_FLOAT
             if !known {
                 r.pos = start
                 c_skip_expr(r)
@@ -1940,6 +2181,292 @@ fn c_parse(r: *CReader) {
                 c_recover(r, start)
             }
         }
+    }
+}
+
+fn c_add_macro(r: *CReader, name: NameId, k: CConst) {
+    if r.nconsts == r.consts_cap {
+        r.consts_cap *= 2
+        $grow(r.consts, r.consts_cap, CConst)
+    }
+    i := r.nconsts
+    r.nconsts += 1
+    r.consts[i] = k
+    r.consts[i].name = name
+    r.consts[i].item = NO_COUNT
+    r.ordinary[name] = E_CONST | i
+    c_add_order(r, E_CONST | i)
+}
+
+fn c_macro_reason(r: *CReader, start: u32, end: u32) -> NameId {
+    src := r.src
+    from := r.starts[start]
+    to := r.starts[end]
+    while to > from and (C_CLASSES[src[to - 1]] & CC_SPACE != 0 or src[to - 1] == '\n') {
+        to -= 1
+    }
+    single := end == start + 1 and r.kinds[start] == CT_IDENT
+    head := if single then "it expands to `" else "it is a macro whose expansion `"
+    tail := if single then "`, which isn't declared" else "` isn't a constant"
+    n := to - from
+    shown := if n > 60 then u32(57) else n
+    dots: u32 = if n > 60 then 3 else 0
+    len := u32(head.len) + shown + dots + u32(tail.len)
+    text := bitcast([*]u8, arena_alloc(r.names.arena, u64(len), 1))
+    text[0:u32(head.len)] = head.ptr[0:u32(head.len)]
+    at := u32(head.len)
+    for i in 0..shown {
+        text[at + i] = if src[from + i] < ' ' then ' ' else src[from + i]
+    }
+    at += shown
+    for i in 0..dots {
+        text[at + i] = '.'
+    }
+    at += dots
+    text[at:u32(tail.len)] = tail.ptr[0:u32(tail.len)]
+    return names_intern(r.names, text, len)
+}
+
+fn c_hex_digit(ch: u8) -> u32 {
+    c := ch | 32
+    return if ch >= '0' and ch <= '9' then u32(ch - '0') else if c >= 'a' and c <= 'f' then u32(c - 'a') + 10 else 16
+}
+
+fn c_escape(p: [*]u8, i: *u32) -> u32 {
+    e := p[i.*]
+    i.* += 1
+    if e >= '0' and e <= '7' {
+        b := u32(e - '0')
+        more: u32 = 0
+        while more < 2 and p[i.*] >= '0' and p[i.*] <= '7' {
+            b = b * 8 + u32(p[i.*] - '0')
+            i.* += 1
+            more += 1
+        }
+        return b
+    }
+    if e == 'x' {
+        b: u32 = 0
+        while c_hex_digit(p[i.*]) < 16 {
+            b = ((b << 4) | c_hex_digit(p[i.*])) & 0xFFFF
+            i.* += 1
+        }
+        return b
+    }
+    return if e == 'n' then 10 else if e == 't' then 9 else if e == 'r' then 13 else if e == 'a' then 7 else if e == 'b' then 8 else if e == 'f' then 12 else if e == 'v' then 11 else if e == 'e' then 27 else u32(e)
+}
+
+fn c_string_byte(text: [*]u8, n: u32, b: u32) -> u32 {
+    hex := "0123456789abcdef"
+    if b >= ' ' and b < 127 and b != '"' and b != '\\' {
+        text[n] = u8(b)
+        return n + 1
+    }
+    if b == '"' or b == '\\' {
+        text[n] = '\\'
+        text[n + 1] = u8(b)
+        return n + 2
+    }
+    text[n] = '\\'
+    text[n + 1] = 'x'
+    text[n + 2] = hex.ptr[b >> 4]
+    text[n + 3] = hex.ptr[b & 15]
+    return n + 4
+}
+
+fn c_string_code(text: [*]u8, n: u32, code: u32) -> u32 {
+    if code < 0x80 {
+        return c_string_byte(text, n, code)
+    }
+    count: u32 = if code < 0x800 then 2 else if code < 0x10000 then 3 else 4
+    lead: u32 = if count == 2 then 0xC0 else if count == 3 then 0xE0 else 0xF0
+    at := c_string_byte(text, n, lead | (code >> (6 * (count - 1))))
+    for k in 1..count {
+        at = c_string_byte(text, at, 0x80 | ((code >> (6 * (count - 1 - k))) & 0x3F))
+    }
+    return at
+}
+
+fn c_string_const(r: *CReader, start: u32, end: u32) -> NameId {
+    src := r.src
+    cap := 4 * (r.starts[end] - r.starts[start]) + 2
+    text := bitcast([*]u8, arena_alloc(r.names.arena, u64(cap), 1))
+    n: u32 = 1
+    text[0] = '"'
+    for t in start..end {
+        p := src + r.starts[t] + 1
+        i: u32 = 0
+        while p[i] != '"' {
+            b := u32(p[i])
+            i += 1
+            if b == '\\' and (p[i] == 'u' or p[i] == 'U') {
+                digits: u32 = if p[i] == 'u' then 4 else 8
+                i += 1
+                code: u32 = 0
+                for _ in 0..digits {
+                    code = (code << 4) | (c_hex_digit(p[i]) & 15)
+                    i += 1
+                }
+                n = c_string_code(text, n, code)
+                continue
+            }
+            if b == '\\' {
+                b = c_escape(p, &i) & 0xFF
+            }
+            n = c_string_byte(text, n, b)
+        }
+    }
+    text[n] = '"'
+    return names_intern(r.names, text, n + 1)
+}
+
+fn c_macro(r: *CReader, name: NameId, start: u32, end: u32) {
+    if start == end {
+        return
+    }
+    k := r.kinds[start]
+    if k == K_ATTRIBUTE or k == K_DECLSPEC or k == K_ASM or k == K_TYPEDEF or k == K_EXTERN or k == K_STATIC or k == K_STORAGE or k == K_THREAD or k == K_INLINE or k == K_STATIC_ASSERT or k == K_ALIGNAS {
+        return
+    }
+    braces := false
+    for t in start..end {
+        braces = braces or r.kinds[t] == '{'
+    }
+    r.pos = start
+    if c_starts_type(r, start) and !braces {
+        t := c_type_name(r)
+        if t != 0 and r.pos == end {
+            s := CSpecs.{ .type = t }
+            d := CDeclarator.{ .name = name, .type = t }
+            c_add_typedef(r, &s, &d)
+            return
+        }
+        r.nstack = 0
+        r.depth = 0
+        if k == K_CONST or k == K_QUALIFIER or k == K_ATOMIC or k == K_NULLABLE or k == K_NONNULL or k == K_EXTENSION {
+            return
+        }
+    }
+    if end == start + 1 and k == CT_IDENT {
+        id := NameId(r.ids[start])
+        e := r.ordinary[id]
+        if id == name {
+            return
+        }
+        if e & E_KIND == E_OBJECT or e & E_KIND == E_CONST {
+            c_add_macro(r, name, CConst.{ .ctype = CA_ALIAS, .value = u64(e) })
+            return
+        }
+    }
+    strings := true
+    for t in start..end {
+        strings = strings and r.kinds[t] == CT_STRING
+    }
+    if strings {
+        c_add_macro(r, name, CConst.{ .ctype = CS_STRING, .value = u64(c_string_const(r, start, end)) })
+        return
+    }
+    r.pos = start
+    v: CValue = undefined
+    if c_eval(r, &v) and r.pos == end {
+        c_add_macro(r, name, CConst.{ .value = v.bits, .ctype = v.ctype, .kind = v.kind })
+        return
+    }
+    c_add_macro(r, name, CConst.{ .stub = STUB_MACRO, .reason = c_macro_reason(r, start, end) })
+}
+
+fn c_last_directives(r: *CReader) -> [*]u32 {
+    last := bitcast([*]u32, calloc(u64(r.names.count), sizeof(u32))!!)
+    for d in 0..r.ndirectives {
+        last[r.directives[d].name] = d + 1
+    }
+    return last
+}
+
+fn c_write_probe(r: *CReader, w: *Writer) {
+    r.first_macro = r.nconsts
+    for d in 0..r.ndirectives {
+        at := r.directives[d].start
+        write_bytes(w, r.src + at, u64(r.directives[d].end - at))
+        write_byte(w, '\n')
+    }
+    write(w, "#undef __FILE__\n#undef __LINE__\n#undef __COUNTER__\n#undef __DATE__\n#undef __TIME__\n#undef __TIMESTAMP__\n#undef __FILE_NAME__\n#undef __BASE_FILE__\n#undef __INCLUDE_LEVEL__\n")
+    last := c_last_directives(r)
+    free(bitcast(?[*]u8, r.probes))
+    r.probes = bitcast([*]u32, malloc(u64(r.ndirectives) * sizeof(u32) + sizeof(u32))!!)
+    r.nprobes = 0
+    for d in 0..r.ndirectives {
+        m := r.directives[d]
+        if last[m.name] != d + 1 or m.shape == MACRO_UNDEF or r.ordinary[m.name] != 0 {
+            continue
+        }
+        if m.shape != MACRO_OBJECT {
+            c_add_macro(r, m.name, CConst.{ .stub = STUB_FUNCTION_MACRO })
+            continue
+        }
+        write(w, "__chibi_m ")
+        write_u64(w, u64(r.nprobes))
+        write_byte(w, ' ')
+        c_write_name(w, r.names, m.name)
+        write_byte(w, '\n')
+        r.probes[r.nprobes] = d
+        r.nprobes += 1
+    }
+    free(bitcast(?[*]u8, last))
+}
+
+fn c_macros(r: *CReader, text: [*]u8, n: u64) {
+    r.src = text
+    r.skip_defines = true
+    free(bitcast(?[*]u8, r.kinds))
+    free(bitcast(?[*]u8, r.starts))
+    free(bitcast(?[*]u8, r.ids))
+    r.kinds = bitcast([*]u8, malloc(n + 2)!!)
+    r.starts = bitcast([*]u32, malloc((n + 2) * sizeof(u32))!!)
+    r.ids = bitcast([*]u32, malloc((n + 2) * sizeof(u32))!!)
+    old := u64(r.nnames)
+    c_lex(r, n)
+    count := u64(r.names.count)
+    r.ordinary = bitcast([*]u32, realloc(bitcast(?[*]u8, r.ordinary), count * sizeof(u32))!!)
+    r.tags = bitcast([*]u32, realloc(bitcast(?[*]u8, r.tags), count * sizeof(u32))!!)
+    for id in old..count {
+        r.ordinary[id] = 0
+        r.tags[id] = 0
+    }
+    r.nnames = u32(count)
+
+    m := u64(r.ntokens)
+    r.types_cap = r.ntypes + u32(2 * m) + 16
+    r.tkinds = realloc(bitcast(?[*]u8, r.tkinds), u64(r.types_cap))!!
+    r.tflags = realloc(bitcast(?[*]u8, r.tflags), u64(r.types_cap))!!
+    r.targ0 = bitcast([*]u32, realloc(bitcast(?[*]u8, r.targ0), u64(r.types_cap) * sizeof(u32))!!)
+    r.targ1 = bitcast([*]u32, realloc(bitcast(?[*]u8, r.targ1), u64(r.types_cap) * sizeof(u32))!!)
+    r.lists = bitcast([*]u32, realloc(bitcast(?[*]u8, r.lists), (u64(r.nlists) + 2 * m + 16) * sizeof(u32))!!)
+    r.stack = bitcast([*]u32, realloc(bitcast(?[*]u8, r.stack), (u64(r.nstack) + 2 * m + 16) * sizeof(u32))!!)
+
+    marker := names_intern(r.names, "__chibi_m", 9)
+    for t in 0..r.ntokens {
+        if r.kinds[t] == CT_IDENT and NameId(r.ids[t]) == marker {
+            r.kinds[t] = CT_END
+        }
+    }
+    t: u32 = 0
+    while t < r.ntokens {
+        if r.kinds[t] != CT_END or r.kinds[t + 1] != CT_NUMBER {
+            t += 1
+            continue
+        }
+        v: CValue = undefined
+        known := c_number(r, t + 1, &v) and v.bits < u64(r.nprobes)
+        start := t + 2
+        end := start
+        while r.kinds[end] != CT_END {
+            end += 1
+        }
+        if known {
+            c_macro(r, r.directives[r.probes[v.bits]].name, start, end)
+        }
+        t = end
     }
 }
 
@@ -2305,6 +2832,7 @@ fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
     }
     item := CItem.{ .spelling = if o.symbol != .none then o.symbol else o.name, .stub = stub }
     c_visible(r, o.name, &item)
+    r.objects[i].item = r.nitems
     if stub == 0 and o.is_fn {
         item.text = o.text
         write(w, "extern fn ")
@@ -2325,16 +2853,57 @@ fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
     c_add_item(r, item)
 }
 
+fn c_write_float(w: *Writer, bits: u64, single: bool) {
+    buf: [40]u8 = undefined
+    d := bitcast(f64, bits)
+    n: i32 = 0
+    for digits in i32(1)..=17 {
+        n = snprintf(buf[0..].ptr, sizeof([40]u8), "%.*g", digits, d)
+        back := strtod(buf[0..].ptr, nil)
+        if back == d or single and f32(back) == f32(d) {
+            break
+        }
+    }
+    plain := true
+    for k in 0..u32(n) {
+        plain = plain and buf[k] != '.' and buf[k] != 'e'
+    }
+    write_bytes(w, buf[0..].ptr, u64(n))
+    if plain {
+        write(w, ".0")
+    }
+}
+
+fn c_entity_item(r: *CReader, e: u32) -> u32 {
+    return if e & E_KIND == E_OBJECT then r.objects[e & E_INDEX].item else r.consts[e & E_INDEX].item
+}
+
 fn c_emit_const(r: *CReader, w: *Writer, i: u32) {
     k := r.consts[i]
-    item := CItem.{ .spelling = k.name, .stub = k.stub }
+    item := CItem.{ .spelling = k.name, .stub = k.stub, .reason = k.reason, .macro = i >= r.first_macro }
     c_visible(r, k.name, &item)
-    if k.stub == 0 {
+    r.consts[i].item = r.nitems
+    if k.ctype == CA_ALIAS {
+        target := c_entity_item(r, u32(k.value))
+        item.alias = target + 1
+        item.stub = r.items[target].stub
+        item.reason = r.items[target].reason
+    } else if k.stub == 0 {
         item.text = k.text
         write(w, "const ")
         c_write_name(w, r.names, k.text)
-        write(w, " := ")
-        if k.ctype & 1 == 0 {
+        if k.kind != 0 {
+            write(w, ": ")
+            write(w, C_KIND_NAMES[k.kind])
+            write(w, " = ")
+        } else {
+            write(w, " := ")
+        }
+        if k.ctype == CS_STRING {
+            c_write_name(w, r.names, NameId(u32(k.value)))
+        } else if k.ctype >= CF_FLOAT {
+            c_write_float(w, k.value, k.ctype == CF_FLOAT)
+        } else if k.ctype & 1 == 0 {
             write_int(w, bitcast(int, k.value))
         } else {
             write_u64(w, k.value)
@@ -2418,6 +2987,35 @@ fn c_dir_len(path: [*]u8) -> u64 {
     return if last == 0 and path[0] == '/' then 1 else last
 }
 
+fn c_clang_command(c: *Checker, m: *Writer) {
+    write(m, "clang -E -x c -std=gnu11 -w")
+    if c.target[TARGET_OS] == .macos and TARGET_OS_HOST == .macos {
+        write(m, if c.target[TARGET_ARCH] == .arm64 then " -arch arm64" else " -arch x86_64")
+    } else {
+        write(m, " --target=")
+        write(m, c_target_triple(c))
+    }
+}
+
+fn c_read_all(pipe: *u8, size: *u64) -> [*]u8 {
+    cap: u64 = 1 << 16
+    text := bitcast([*]u8, malloc(cap)!!)
+    n: u64 = 0
+    while true {
+        if n == cap {
+            cap *= 2
+            text = realloc(bitcast(?[*]u8, text), cap)!!
+        }
+        got := fread(text + n, 1, cap - n, pipe)
+        if got == 0 {
+            break
+        }
+        n += got
+    }
+    size.* = n
+    return text
+}
+
 fn c_run_clang(c: *Checker, k: u32, size: *u64) -> ?[*]u8 {
     imp := c.c_imports!![k]
     f := &c.files[imp.file]
@@ -2429,14 +3027,8 @@ fn c_run_clang(c: *Checker, k: u32, size: *u64) -> ?[*]u8 {
     command_size: u64 = 0
     stream := open_memstream(bitcast(?*?*u8, &command), &command_size)
     m := Writer.{ .file = stream!! }
-    write(&m, "clang -E -x c -std=gnu11 -w")
-    if c.target[TARGET_OS] == .macos and TARGET_OS_HOST == .macos {
-        write(&m, if c.target[TARGET_ARCH] == .arm64 then " -arch arm64" else " -arch x86_64")
-    } else {
-        write(&m, " --target=")
-        write(&m, c_target_triple(c))
-    }
-    write(&m, " -iquote")
+    c_clang_command(c, &m)
+    write(&m, " -dD -iquote")
     if dir_len == 0 {
         put_quoted(&m, ".", 1)
     } else {
@@ -2454,27 +3046,76 @@ fn c_run_clang(c: *Checker, k: u32, size: *u64) -> ?[*]u8 {
         c_report(c, k, "can't run clang", 15)
         return nil
     }
-    cap: u64 = 1 << 16
-    text := bitcast([*]u8, malloc(cap)!!)
-    n: u64 = 0
-    while true {
-        if n == cap {
-            cap *= 2
-            text = realloc(bitcast(?[*]u8, text), cap)!!
-        }
-        got := fread(text + n, 1, cap - n, pipe)
-        if got == 0 {
-            break
-        }
-        n += got
-    }
+    text := c_read_all(pipe!!, size)
     if pclose(pipe) != 0 {
-        c_report_failure(c, k, text, n)
+        c_report_failure(c, k, text, size.*)
         free(bitcast(?[*]u8, text))
         return nil
     }
-    size.* = n
     return text
+}
+
+fn c_probe_file(path: [*]u8) -> ?*u8 {
+    dir := getenv("TMPDIR")
+    base: cstring = if dir then bitcast(cstring, dir!!) else "/tmp"
+    pid := getpid()
+    for attempt in u32(0)..100 {
+        _ = snprintf(path, 4096, "%s/chibi-c-%d-%u.h", base, pid, attempt)
+        f := fopen(path, "wx")
+        if f {
+            return f
+        }
+    }
+    return nil
+}
+
+fn c_import_macros(c: *Checker, r: *CReader, k: u32) {
+    path: [4096]u8 = undefined
+    f := c_probe_file(path[0..].ptr)
+    if !f {
+        c_report(c, k, "can't write the file of macros for clang", 40)
+        return
+    }
+    w := Writer.{ .file = f!! }
+    c_write_probe(r, &w)
+    flush(&w)
+    _ = fclose(f)
+    if r.nprobes == 0 {
+        _ = remove(path[0..].ptr)
+        return
+    }
+
+    command: ?*u8 = nil
+    command_size: u64 = 0
+    stream := open_memstream(bitcast(?*?*u8, &command), &command_size)
+    m := Writer.{ .file = stream!! }
+    c_clang_command(c, &m)
+    write(&m, " -P")
+    put_quoted(&m, path[0..].ptr, strlen(path[0..].ptr))
+    write(&m, " 2>/dev/null")
+    flush(&m)
+    _ = fclose(stream)
+
+    pipe := popen(command, "r")
+    free(bitcast(?[*]u8, command))
+    size: u64 = 0
+    text: ?[*]u8 = nil
+    if pipe {
+        text = c_read_all(pipe!!, &size)
+        _ = pclose(pipe)
+    }
+    _ = remove(path[0..].ptr)
+    if !text {
+        c_report(c, k, "can't run clang", 15)
+        return
+    }
+    src := bitcast([*]u8, arena_alloc(c.names.arena, size + SOURCE_PADDING, 16))
+    if size != 0 {
+        src[0:size] = text!![0:size]
+    }
+    src[size:SOURCE_PADDING] = 0
+    free(text)
+    c_macros(r, src, size)
 }
 
 fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
@@ -2501,12 +3142,17 @@ fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
     r.starts = bitcast([*]u32, malloc((n + 2) * sizeof(u32))!!)
     r.ids = bitcast([*]u32, malloc((n + 2) * sizeof(u32))!!)
     r.pos = 0
+    r.directives_cap = 64
+    r.directives = bitcast([*]CDirective, malloc(64 * sizeof(CDirective))!!)
+    r.ndirectives = 0
+    r.skip_defines = false
     c_words_init(r)
     c_lex(r, n)
 
     count := u64(c.names.count)
     r.ordinary = bitcast([*]u32, calloc(count, sizeof(u32))!!)
     r.tags = bitcast([*]u32, calloc(count, sizeof(u32))!!)
+    r.nnames = u32(count)
 
     m := u64(r.ntokens)
     r.types_cap = u32(2 * m) + NFIXED_C_TYPES + 16
@@ -2541,6 +3187,9 @@ fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
     r.items_cap = 64
     r.items = bitcast([*]CItem, malloc(64 * sizeof(CItem))!!)
     r.nitems = 0
+    r.probes = bitcast([*]u32, malloc(sizeof(u32))!!)
+    r.nprobes = 0
+    r.first_macro = NO_COUNT
 
     r.packing = false
     r.depth = 0
@@ -2568,6 +3217,8 @@ fn c_reader_free(r: *CReader) {
     free(bitcast(?[*]u8, r.consts))
     free(bitcast(?[*]u8, r.order))
     free(bitcast(?[*]u8, r.items))
+    free(bitcast(?[*]u8, r.directives))
+    free(bitcast(?[*]u8, r.probes))
 }
 
 fn c_source_path(c: *Checker, k: u32) -> [*]u8 {
@@ -2584,19 +3235,25 @@ fn c_source_path(c: *Checker, k: u32) -> [*]u8 {
 }
 
 fn c_hide_names(c: *Checker, r: *CReader, tokens: Tokens, ntokens: u32) {
+    buf: [16]u8 = undefined
+    buf[0] = 'c'
+    n := c_digits(buf[1..].ptr, r.index) + 1
+    buf[n] = ':'
+    own: string = buf[0:n + 1]
+
     hidden := bitcast([*]u32, calloc(u64(c.names.count), sizeof(u32))!!)
     for i in 0..r.nitems {
         text := r.items[i].text
         if text != .none {
             if hidden[text] == 0 {
-                hidden[text] = u32(prefixed_name(c, C_HIDDEN, text))
+                hidden[text] = u32(prefixed_name(c, if r.items[i].macro then own else C_HIDDEN, text))
             }
             r.items[i].text = NameId(hidden[text])
         }
     }
     for t in 1..ntokens {
         id := tokens.ids[t]
-        if tokens.kinds[t] == .ident and hidden[id] != 0 and !(tokens.kinds[t + 1] == .colon and tokens.kinds[t - 1] != .extern) {
+        if tokens.kinds[t] == .ident and hidden[id] != 0 and !(tokens.kinds[t + 1] == .colon and tokens.kinds[t - 1] != .extern and tokens.kinds[t - 1] != .const) {
             tokens.ids[t] = hidden[id]
         }
     }
@@ -2650,6 +3307,10 @@ fn c_declare(c: *Checker, r: *CReader, file: u32) {
     s: u32 = 0
     for i in 0..r.nitems {
         item := &r.items[i]
+        if item.alias != 0 {
+            item.decl = r.items[item.alias - 1].decl
+            continue
+        }
         if item.text == .none {
             continue
         }
@@ -2683,7 +3344,7 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
             c.members[c.nmembers] = Member.{
                 .name = item.visible,
                 .type = .none,
-                .node = if item.stub != 0 then u32(item.stub) else u32(STUB_UNREAD),
+                .node = if item.reason != .none then NSTUBS + u32(item.reason) else if item.stub != 0 then u32(item.stub) else u32(STUB_UNREAD),
                 .value = if usable then item.decl else 0,
             }
             c.nmembers += 1
@@ -2707,6 +3368,9 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
     r: CReader = undefined
     c_reader_init(c, &r, k, src, size)
     c_parse(&r)
+    if r.ndirectives != 0 {
+        c_import_macros(c, &r, k)
+    }
     c_name_entities(&r)
 
     out: ?*u8 = nil
@@ -2844,8 +3508,8 @@ fn c_import_named(c: *Checker, file: u32, id: u32) -> u32 {
     }
     m := c.members[slot]
     if m.value == 0 {
-        reason := STUB_TEXTS[m.node]
-        id := names_intern(c.names, reason.ptr, u32(reason.len))
+        reason := STUB_TEXTS[if m.node < NSTUBS then m.node else 0]
+        id := if m.node >= NSTUBS then NameId(m.node - NSTUBS) else names_intern(c.names, reason.ptr, u32(reason.len))
         grow_name_tables(c)
         report(c, file, token, .c_stub, u32(id), 0)
         return poison

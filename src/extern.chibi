@@ -8,6 +8,7 @@ extern fn putc(__c: i32, __stream: ?*u8) -> i32
 extern fn fputs(__s: ?[*]u8, __stream: ?*u8) -> i32
 extern fn fwrite(p0: ?[*]u8, p1: u64, p2: u64, p3: ?*u8) -> u64
 extern fn fread(p0: ?[*]u8, p1: u64, p2: u64, p3: ?*u8) -> u64
+extern fn remove(__filename: ?[*]u8) -> i32
 extern fn strtod(p0: ?[*]u8, p1: ?*?*u8) -> f64
 extern fn strtof(p0: ?[*]u8, p1: ?*?*u8) -> f32
 extern fn malloc(p0: u64) -> ?*u8
