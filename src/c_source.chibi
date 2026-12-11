@@ -32,6 +32,7 @@ struct Source {
     last: [*]u32,
     arms: [*]u32,
     labels: [*]u8,
+    written: [*]u8,
     line_starts: [*]LineStarts,
     slot_names: [*]u32,
     name_marks: [*]u32,
@@ -421,6 +422,7 @@ fn end_statement(s: *Source) {
 fn put_object_type(s: *Source, type: TypeId) {
     kind := s.c.types.kinds[type]
     if kind == TYPE_STRUCT {
+        assert(s.written[s.c.types.arg0[type]] != 0)
         write(s.out, "struct ")
         put_name(s, s.c.types.arg0[type])
     } else if kind == TYPE_ARRAY {
@@ -2026,6 +2028,42 @@ fn put_target_guards(out: *Writer, c: *Checker) {
     }
 }
 
+fn mark_struct(c: *Checker, needed: [*]u8, type: TypeId) {
+    t := c_source_element_of(c, type)
+    if c.types.kinds[t] == TYPE_STRUCT {
+        needed[c.types.arg0[t]] = 1
+    }
+}
+
+fn mark_reached_structs(s: *Source, needed: [*]u8) {
+    c := s.c
+    t := &c.types
+    for type in u32(NFIXED_TYPES)..t.count {
+        if t.kinds[type] == TYPE_FN {
+            params := c.lists + t.arg0[type]
+            for p in 0..params[0] {
+                mark_struct(c, needed, TypeId(params[1 + p]))
+            }
+            mark_struct(c, needed, return_type(c, TypeId(type)))
+        }
+    }
+
+    ir := &c.ir
+    for f in 0..ir.nfuncs {
+        if s.reach.funcs[f] {
+            slots := ir.code.slots + ir.funcs[f].first_slot
+            for k in 0..ir.funcs[f].nslots {
+                mark_struct(c, needed, slots[k].type)
+            }
+        }
+    }
+    for d in 1..c.decls.count {
+        if c.decls.phases[d] == PHASE_CHECKED and c.decls.kinds[d] == DECL_VAR and c.decls.bodies[d] == NO_BODY and c.decls.types[d] != .none {
+            mark_struct(c, needed, c.decls.types[d])
+        }
+    }
+}
+
 fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u8 {
     assert(strncmp(prefix, "chibi_", if strlen(prefix) < 6 then strlen(prefix) else 6) != 0)
     error_ := c_source_unsupported(c)
@@ -2068,6 +2106,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         .last = words + 4 * cap,
         .arms = words + 5 * cap,
         .labels = labels,
+        .written = done,
         .line_starts = line_starts,
         .slot_names = slot_names,
         .name_marks = name_marks,
@@ -2089,11 +2128,16 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         put_flagged_type(&s, TypeId(t), seen)
         put_failable_type(&s, TypeId(t))
     }
+    needed := bitcast([*]u8, calloc(u64(c.decls.count), 1)!!)
+    if c.nc_imports != 0 {
+        mark_reached_structs(&s, needed)
+    }
     for d in 1..c.decls.count {
-        if c.decls.kinds[d] in .{DECL_STRUCT, DECL_UNION} and c.decls.flags[d].stored and done[d] == 0 {
+        if c.decls.kinds[d] in .{DECL_STRUCT, DECL_UNION} and c.decls.flags[d].stored and done[d] == 0 and (needed[d] != 0 or !c.decls.flags[d].imported) {
             put_struct(&s, d, done)
         }
     }
+    free(bitcast(?[*]u8, needed))
     for f in 0..ir.nfuncs {
         if !reach.funcs[f] {
             continue
