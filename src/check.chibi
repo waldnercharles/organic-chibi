@@ -7340,6 +7340,9 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: u32, nargs: u
         type_end := param_type_end(kinds, i)
         if type_end != NO_SLOT {
             type := argument_type(c, file, v_token, v)
+            if c.decls.flags[gen].imported and v.type in .{.untyped_int, .untyped_float, .untyped_string} and is_constant(v) {
+                type = c_literal_type(c, v)
+            }
             if receiver and arg == 1 and is_place(v) and kinds[type_end] in .{.pointer_type, .pointer_operand} and c.types.kinds[type] != TYPE_POINTER {
                 type = pointer_type(c, type)
             }

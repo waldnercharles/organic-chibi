@@ -309,6 +309,7 @@ static const char SHAPES_H[] =
     "typedef struct sh_opaque sh_opaque;\n"
     "typedef int sh_2d;\n"
     "int sh_next(void);\n"
+    "int sh_count(const sh_point *p);\n"
     "#define SH_COUNT 42\n"
     "#define SH_MASK 0x80u\n"
     "#define SH_WIDE (1ULL << 40)\n"
@@ -323,7 +324,21 @@ static const char SHAPES_H[] =
     "#define SH_GONE SH_GONE_renamed\n"
     "#define SH_CALL sh_next()\n"
     "#define SH_TEMP 1\n"
-    "#undef SH_TEMP\n";
+    "#undef SH_TEMP\n"
+    "#define SH_RGB(r, g, b) (((r) << 16) | ((g) << 8) | (b))\n"
+    "#define SH_MAX(a, b) ((a) > (b) ? (a) : (b))\n"
+    "#define SH_IS_SET(f, b) (((f) & (b)) != 0)\n"
+    "#define SH_PUT(s) puts(s)\n"
+    "#define SH_SHOW(s) printf(\"<%s>\\n\", (s))\n"
+    "#define SH_CLAMP(x, lo, hi) ((x) < (lo) ? (lo) : (x) > (hi) ? (hi) : (x))\n"
+    "#define SH_STR(x) #x\n"
+    "#define SH_LOG(...) printf(__VA_ARGS__)\n"
+    "#define SH_SWAP(a, b) do { int t = a; a = b; b = t; } while (0)\n"
+    "#define SH_BUMP(x) ((x)++)\n"
+    "#define SH_AS(t, x) ((t)(x))\n"
+    "#define SH_LEN(a) (sizeof(a) / sizeof((a)[0]))\n"
+    "#define SH_PAIRS(a, b) a, b\n"
+    "#define SH_NONE() sh_count(NULL)\n";
 
 static const char SHAPES[] =
     "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
@@ -352,10 +367,13 @@ static const char SHAPES[] =
     "w: u8 = sh.SH_COUNT\n"
     "o: sh.SH_PAIR = .{ .x = 5, .y = 6 }\n"
     "_ = sh.printf(\"%d %u %llu %.3f %.3f %d %d %d\\n\", i32(w), sh.SH_MASK, sh.SH_WIDE, f64(sh.SH_HALF), sh.SH_SCALE, i32(sh.SH_BYTE), i32(sh.version), o.y)\n"
+    "_ = sh.printf(\"%d %.1f %u %d %d\\n\", sh.SH_RGB(1, 2, 3), sh.SH_MAX(3, 2.5), sh.SH_MAX(-1, u32(1)), sh.SH_MAX(u8(200), -1), i32(sh.SH_IS_SET(5, 4)))\n"
     "_ = sh.SH_SAY(sh.SH_NAME)\n"
+    "_ = sh.SH_PUT(\"put\")\n"
+    "_ = sh.SH_SHOW(\"shown\")\n"
     "_ = sh.fputs(\"out\\n\", sh.stdout!!)\n";
 
-static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\nshapes!\nout\n";
+static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\n66051 3.0 4294967295 200 1\nshapes!\nput\n<shown>\nout\n";
 
 static const char AREA[] =
     "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
@@ -456,11 +474,21 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/vectors.chibi:3:7: `sv_f32` can't be imported from C yet: it uses a scalable vector type\n"
       "%1$s/vectors.chibi:4:7: `vector_call` can't be imported from C yet: it uses a calling convention chibi lacks\n" },
     { "macros.chibi",
-      "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_AREA\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n",
-      "%1$s/macros.chibi:2:8: `SH_AREA` can't be imported from C yet: it is a function-like macro\n"
+      "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_AREA\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_CLAMP\n"
+      "_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LEN\n_ = sh.SH_PAIRS\n_ = sh.SH_NONE\n",
+      "%1$s/macros.chibi:2:8: `SH_AREA` can't be imported from C yet: it is a macro whose result has the type of a field, which the import can't name\n"
       "%1$s/macros.chibi:3:8: `SH_GONE` can't be imported from C yet: it expands to `SH_GONE_renamed`, which isn't declared\n"
       "%1$s/macros.chibi:4:8: `SH_CALL` can't be imported from C yet: it is a macro whose expansion `sh_next()` isn't a constant\n"
-      "%1$s/macros.chibi:5:8: the package `sh` has no member `SH_TEMP`\n" },
+      "%1$s/macros.chibi:5:8: the package `sh` has no member `SH_TEMP`\n"
+      "%1$s/macros.chibi:6:8: `SH_CLAMP` can't be imported from C yet: it is a macro that may not evaluate its argument `hi`\n"
+      "%1$s/macros.chibi:7:8: `SH_STR` can't be imported from C yet: it is a macro that uses the text of its argument\n"
+      "%1$s/macros.chibi:8:8: `SH_LOG` can't be imported from C yet: it is a macro that takes a variable number of arguments\n"
+      "%1$s/macros.chibi:9:8: `SH_SWAP` can't be imported from C yet: it is a macro whose body is statements\n"
+      "%1$s/macros.chibi:10:8: `SH_BUMP` can't be imported from C yet: it is a macro that changes its argument or takes its address\n"
+      "%1$s/macros.chibi:11:8: `SH_AS` can't be imported from C yet: it is a macro that takes a type\n"
+      "%1$s/macros.chibi:12:8: `SH_LEN` can't be imported from C yet: it is a macro that uses the type of its argument\n"
+      "%1$s/macros.chibi:13:8: `SH_PAIRS` can't be imported from C yet: it is a macro whose expansion `a, b` the import can't translate\n"
+      "%1$s/macros.chibi:14:8: `SH_NONE` can't be imported from C yet: it passes NULL where `sh_count` takes a pointer that can't be null\n" },
 };
 
 static const char VECTORS_H[] =
@@ -1153,7 +1181,7 @@ TEST_CASE(imports_c_headers)
         names[k] = f->name;
         ok = ok && write_file(dir, f->name, f->text);
 
-        char path[96], want[1024];
+        char path[96], want[4096];
         snprintf(path, sizeof path, "%s/%s", dir, f->name);
         snprintf(want, sizeof want, f->error, dir);
         ok = ok && drives_to((char *[]){ "chibi", "c", path, NULL }, 1, "", want);
