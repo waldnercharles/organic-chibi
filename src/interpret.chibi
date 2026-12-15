@@ -21,7 +21,8 @@ const EVAL_C_GLOBAL := 109
 const EVAL_C_CALLBACKS := 110
 const EVAL_TYPE := 111
 const EVAL_NO_MEMBER := 112
-const EVAL_REPORTED := 113
+const EVAL_CONSTANT := 113
+const EVAL_REPORTED := 114
 const EVAL_C_INTS := 6
 const EVAL_C_FLOATS := 8
 const EVAL_CALLBACKS := 16
@@ -334,6 +335,10 @@ fn eval_in_data(e: *Evaluator, p: u64, n: u64) -> bool {
 
 fn eval_valid(e: *Evaluator, p: u64, n: u64) -> bool {
     return eval_in_data(e, p, n) or eval_writable(e, p, n)
+}
+
+@cold fn eval_unwritable(e: *Evaluator, p: u64, n: u64) -> u32 {
+    return if eval_in_data(e, p, n) then EVAL_CONSTANT else EVAL_ACCESS
 }
 
 fn eval_foreign(e: *Evaluator, p: u64, n: u64) -> bool {
@@ -943,14 +948,14 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
         }
         4, 5 => {
             if x[2] != 0 and (!eval_writable(e, x[0], x[2]) and !eval_foreign(e, x[0], x[2]) or !eval_valid(e, x[1], x[2]) and !eval_foreign(e, x[1], x[2])) {
-                return EVAL_ACCESS
+                return eval_unwritable(e, x[0], x[2])
             }
             eval_move(x[0], x[1], x[2])
             v = x[0]
         }
         6 => {
             if x[2] != 0 and !eval_writable(e, x[0], x[2]) and !eval_foreign(e, x[0], x[2]) {
-                return EVAL_ACCESS
+                return eval_unwritable(e, x[0], x[2])
             }
             bitcast([*]u8, x[0])[0:x[2]] = u8(x[1] & 255)
             v = x[0]
@@ -1731,7 +1736,7 @@ fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, 
         .store_at => {
             p := eval_operand(f, vals, a)
             if !eval_writable(e, p, size) {
-                return EVAL_ACCESS
+                return eval_unwritable(e, p, size)
             }
             eval_lanes(c, f, m, vals, wide, b, xs)
             bitcast([*]u8, p)[0:size] = bitcast([*]u8, xs)[0:size]
@@ -1915,7 +1920,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
         .store_at => {
             ptr := eval_operand(f, vals, a)
             if !eval_writable(e, ptr, 16) {
-                return EVAL_ACCESS
+                return eval_unwritable(e, ptr, 16)
             }
             eval_lanes(c, f, m, vals, wide, b, ys)
             mem.unaligned_store(bitcast([*]u8, ptr), eval_wide128(ys))
@@ -2224,7 +2229,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 size := check_type_size(c, type)
                 from := if kind == .copy then eval_operand(f, vals, b) else 0
                 if !eval_writable(e, to, size) or kind == .copy and !eval_valid(e, from, size) {
-                    fail = EVAL_ACCESS
+                    fail = eval_unwritable(e, to, size)
                     break sw
                 }
                 if kind == .copy {
@@ -2258,7 +2263,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 p := eval_operand(f, vals, a)
                 n := eval_bytes(t)
                 if !eval_writable(e, p, u64(n)) {
-                    fail = EVAL_ACCESS
+                    fail = eval_unwritable(e, p, u64(n))
                     break sw
                 }
                 eval_store(p, n, eval_operand(f, vals, b))
@@ -2271,7 +2276,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 if check_is_flag_optional(c, type) {
                     n := eval_bytes(t)
                     if !eval_writable(e, p, u64(n) + 1) {
-                        fail = EVAL_ACCESS
+                        fail = eval_unwritable(e, p, u64(n) + 1)
                         break sw
                     }
                     eval_store(p, n, first)
@@ -2279,7 +2284,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                     break sw
                 }
                 if !eval_writable(e, p, 16) {
-                    fail = EVAL_ACCESS
+                    fail = eval_unwritable(e, p, 16)
                     break sw
                 }
                 eval_store(p, 8, first)

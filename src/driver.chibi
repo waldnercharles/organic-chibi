@@ -36,6 +36,8 @@ struct MacSigaction {
 
 const SIGILL := 4
 const SIGTRAP := 5
+const SIGBUS := if target_os == .macos then 10 else 7
+const SIGSEGV := 11
 
 const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n       chibi run file.chibi [arguments...]\n       chibi tokens file.chibi\n"
 
@@ -460,15 +462,42 @@ fn on_trap(sig: i32, info: [*]u8, context: [*]u8) {
     abort()
 }
 
+fn fault_pc(info: [*]u8, context: [*]u8) -> [*]u8 {
+    if target_os == .macos {
+        return trap_pc(info, context)
+    }
+    return bitcast(*[*]u8, context + (if target_arch == .arm64 then 440 else 168)).*
+}
+
+fn on_fault(sig: i32, info: [*]u8, context: [*]u8) {
+    n := trap_native
+    at := bitcast(*u64, info + (if target_os == .macos then 24 else 16)).*
+    if !n or at < bitcast(u64, n!!.data) or at >= bitcast(u64, n!!.code) {
+        _ = signal(sig, nil)
+        return
+    }
+
+    _ = fflush(nil)
+    put_trap_line(fault_pc(info, context))
+    _ = fputs("trap: a write to constant data, which is read-only\n", c_stderr())
+    abort()
+}
+
 fn catch_traps() {
     if target_os == .macos {
         sa := MacSigaction.{ .action = on_trap, .flags = 0x40 }
         _ = sigaction(SIGILL, bitcast(*u8, &sa), nil)
         _ = sigaction(SIGTRAP, bitcast(*u8, &sa), nil)
+        fault := MacSigaction.{ .action = on_fault, .flags = 0x40 }
+        _ = sigaction(SIGSEGV, bitcast(*u8, &fault), nil)
+        _ = sigaction(SIGBUS, bitcast(*u8, &fault), nil)
     } else {
         sa := LinuxSigaction.{ .action = on_trap, .flags = 4 }
         _ = sigaction(SIGILL, bitcast(*u8, &sa), nil)
         _ = sigaction(SIGTRAP, bitcast(*u8, &sa), nil)
+        fault := LinuxSigaction.{ .action = on_fault, .flags = 4 }
+        _ = sigaction(SIGSEGV, bitcast(*u8, &fault), nil)
+        _ = sigaction(SIGBUS, bitcast(*u8, &fault), nil)
     }
 }
 

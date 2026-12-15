@@ -1276,25 +1276,30 @@ fn growable_elem(c: *Checker, type: TypeId) -> TypeId {
     return TypeId(c.types.arg0[c.members[c.decls.members[c.types.arg0[type]]].type])
 }
 
-fn holds_growable(c: *Checker, type_in: TypeId) -> bool {
+fn growable_in(c: *Checker, type_in: TypeId) -> TypeId {
     type := type_in
     while is_array(c, type) {
         type = TypeId(c.types.arg0[type])
     }
     if !is_struct(c, type) {
-        return false
+        return .none
     }
     decl := c.types.arg0[type]
     if c.decls.flags[decl].growable {
-        return true
+        return type
     }
     first := c.decls.members[decl]
     for k in first..first + c.decls.member_counts[decl] {
-        if holds_growable(c, c.members[k].type) {
-            return true
+        found := growable_in(c, c.members[k].type)
+        if found != .none {
+            return found
         }
     }
-    return false
+    return .none
+}
+
+fn holds_growable(c: *Checker, type: TypeId) -> bool {
+    return growable_in(c, type) != .none
 }
 
 fn soa_row(c: *Checker, type: TypeId) -> TypeId {
@@ -1884,11 +1889,24 @@ fn constant_name(c: *Checker, o: Operand) -> NameId {
     return true
 }
 
-@cold fn refuses_view(c: *Checker, file: u32, token: u32, o: Operand) -> bool {
-    if o.type != OPERAND_ADDRESS or place_root(c, o) != DATA_ROOT {
+@cold fn refuses_held(c: *Checker, file: u32, token: u32, o: Operand, type: TypeId, diag: DiagnosticKind) -> bool {
+    held := growable_in(c, type)
+    if held == .none {
         return false
     }
-    report(c, file, token, .view_constant, u32(constant_name(c, o)), 0)
+    report(c, file, token, diag, u32(constant_name(c, o)), u32(held))
+    return true
+}
+
+@cold fn refuses_view(c: *Checker, file: u32, token: u32, o: Operand, elem: TypeId, diag: DiagnosticKind) -> bool {
+    return o.type == OPERAND_ADDRESS and place_root(c, o) == DATA_ROOT and refuses_held(c, file, token, o, elem, diag)
+}
+
+@noinline fn refuses_binding(c: *Checker, file: u32, token: u32, o: Operand, binding: NodeKind, diag: DiagnosticKind, type: TypeId) -> bool {
+    if binding == .const_init {
+        return refuses_held(c, file, token, o, type, DiagnosticKind(u8(diag) + 2))
+    }
+    refuse_root(c, file, token, o, binding, diag)
     return true
 }
 
@@ -2785,7 +2803,7 @@ fn growable_items(c: *Checker, o: Operand, to: TypeId) -> Operand {
 
 @cold fn unsliced(c: *Checker, file: u32, token: u32, o: Operand, from: TypeId, to: TypeId) -> Operand {
     if is_growable(c, from) and !is_soa(c, from) and u32(growable_elem(c, from)) == c.types.arg0[to] {
-        if c.kept_growables and refuses_view(c, file, token, o) {
+        if c.kept_growables and refuses_view(c, file, token, o, growable_elem(c, from), .view_constant) {
             return poison
         }
         return growable_items(c, o, to)
@@ -2806,8 +2824,7 @@ fn growable_items(c: *Checker, o: Operand, to: TypeId) -> Operand {
         return unsliced(c, file, token, o, from, to)
     }
     binding := expose(c, file, o)
-    if binding != .none {
-        refuse_root(c, file, token, o, binding, .slice_param)
+    if binding != .none and refuses_binding(c, file, token, o, binding, .slice_param, TypeId(c.types.arg0[from])) {
         return poison
     }
 
@@ -3317,7 +3334,7 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     plain := c.types.soas[type]
     form := c.types.kinds[plain]
     if form == TYPE_STRUCT and is_place(base) {
-        if c.kept_growables and refuses_view(c, file, token, base) {
+        if c.kept_growables and refuses_view(c, file, token, base, soa_row(c, type), .view_constant) {
             return poison
         }
         v := soa_view(c, base, TYPE_SLICE, type)
@@ -3339,8 +3356,7 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
         return poison
     }
     binding := if form == TYPE_ARRAY then expose(c, file, base) else NodeKind.none
-    if binding != .none {
-        refuse_root(c, file, token, base, binding, .slice_param)
+    if binding != .none and refuses_binding(c, file, token, base, binding, .slice_param, soa_row(c, type)) {
         return poison
     }
 
@@ -9688,12 +9704,11 @@ fn expression_statement(c: *Checker, file: u32, token: u32) {
     x := &c.soa_elems!![e]
     if is_array(c, c.types.soas[x.type]) {
         binding := expose(c, file, x.base)
-        if binding != .none {
+        if binding != .none and refuses_binding(c, file, token, x.base, binding, .address_param, soa_row(c, x.type)) {
             drop_soa_elem(c, x)
-            refuse_root(c, file, token, x.base, binding, .address_param)
             return poison
         }
-    } else if c.kept_growables and refuses_constant(c, file, token, x.base, .address_param) {
+    } else if c.kept_growables and refuses_view(c, file, token, x.base, soa_row(c, x.type), .address_constant) {
         drop_soa_elem(c, x)
         return poison
     }
@@ -9725,8 +9740,7 @@ fn address_of(c: *Checker, file: u32, token: u32, target: Operand) -> Operand {
     }
 
     binding := expose(c, file, target)
-    if binding != .none {
-        refuse_root(c, file, token, target, binding, .address_param)
+    if binding != .none and refuses_binding(c, file, token, target, binding, .address_param, place_type(c, target)) {
         return poison
     }
     if target.type == OPERAND_ADDRESS {
@@ -10096,7 +10110,7 @@ fn inclusive_end(c: *Checker, hi: Operand) -> u32 {
             report(c, file, token, diag, u32(type), 0)
             return poison
         }
-        if c.kept_growables and refuses_view(c, file, token, base) {
+        if c.kept_growables and refuses_view(c, file, token, base, growable_elem(c, type), .view_constant) {
             return poison
         }
         base = growable_view(c, base, type)
@@ -10111,8 +10125,7 @@ fn inclusive_end(c: *Checker, hi: Operand) -> u32 {
     }
     array := is_array(c, type)
     binding := if array then expose(c, file, base) else NodeKind.none
-    if binding != .none {
-        refuse_root(c, file, token, base, binding, .slice_param)
+    if binding != .none and refuses_binding(c, file, token, base, binding, .slice_param, TypeId(c.types.arg0[type])) {
         return poison
     }
 
@@ -10518,7 +10531,7 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member: u32, pl
         report(c, file, token, .growable_field, u32(name), u32(type))
         return poison
     }
-    if c.kept_growables and (name == .ptr or member < first + count - 2) and refuses_view(c, file, token, o) {
+    if c.kept_growables and (name == .ptr or member < first + count - 2) and refuses_view(c, file, token, o, if name == .ptr and soa then soa_row(c, type) else TypeId(c.types.arg0[c.members[member].type]), .view_constant) {
         return poison
     }
     if name == .ptr and soa {

@@ -242,6 +242,19 @@ static const char RUN_GROWABLE[] =
     "}\n"
     "return i32(n)\n";
 
+static const char RUN_CONSTANT_WRITE[] =
+    "extern fn puts(s: cstring) -> i32\n"
+    "\n"
+    "const A: [3]int = .[1, 2, 3]\n"
+    "\n"
+    "fn poke(s: []int) {\n"
+    "    s[0] = 9\n"
+    "}\n"
+    "\n"
+    "_ = puts(\"before\")\n"
+    "poke(A)\n"
+    "return i32(A[0])\n";
+
 static const char ODD_NAME[] = "b \"q\\?\?=.chibi";
 
 static const char FIB[] =
@@ -875,6 +888,24 @@ TEST_CASE(traps_on_caller_lines)
     return true;
 }
 
+TEST_CASE(traps_on_constant_writes)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+
+    char source[64], want[160];
+    snprintf(source, sizeof source, "%s/poke.chibi", dir);
+    snprintf(want, sizeof want, "before\n%s:6: trap: a write to constant data, which is read-only\n", source);
+    bool ok = write_file(dir, "poke.chibi", RUN_CONSTANT_WRITE);
+
+    ok = ok && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, want, 0, SIGABRT);
+
+    static const char *const files[] = { "poke.chibi" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(builds_release_fast)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -1227,6 +1258,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);
     RUN_TEST_CASE(traps_on_caller_lines);
+    RUN_TEST_CASE(traps_on_constant_writes);
     RUN_TEST_CASE(builds_release_fast);
     RUN_TEST_CASE(names_programs);
     RUN_TEST_CASE(builds_for_target);

@@ -95,6 +95,11 @@ export fn native_end(n: *Native, code_size: u64) {
     assert(bitcast(u64, n.code + code_size) <= bitcast(u64, n.memory!! + n.size))
     n.code_size = code_size
     jit_write(false)
+    $if !(target_os == .macos and target_arch == .arm64) {
+        if n.code != n.data {
+            _ = mprotect(n.data, bitcast(u64, n.code) - bitcast(u64, n.data), 1)
+        }
+    }
 
     $if target_os == .macos and target_arch == .arm64 {
         sys_icache_invalidate(n.code, code_size)
