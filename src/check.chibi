@@ -7312,6 +7312,40 @@ fn params_end(c: *Checker, gen: u32, first: u32) -> u32 {
     return if kinds[first] == .type_params_start then type_params_end(kinds, first) else signature_end(&c.files[c.decls.files[gen]], first, c.decls.roots[gen])
 }
 
+fn binds_generic(c: *Checker, file: u32, end: u32) -> bool {
+    kinds := c.files[file].nodes.kinds
+    for i in subtree_first(kinds, end)..end + 1 {
+        if kinds[i] == .comptime and is_bare_dollar(c, file, i) {
+            return true
+        }
+    }
+    return false
+}
+
+fn rest_arg_type(c: *Checker, imported: bool, v: Operand) -> TypeId {
+    if is_place(v) {
+        return place_type(c, v)
+    }
+    return if imported and v.type in .{.untyped_int, .untyped_float, .untyped_string} and is_constant(v) then c_literal_type(c, v) else v.type
+}
+
+fn rest_pick(c: *Checker, gen: u32, a: u32, end: u32) -> u32 {
+    imported := c.decls.flags[gen].imported
+    pick := a
+    type := TypeId.none
+    for i in a..end {
+        t := rest_arg_type(c, imported, c.stack[i])
+        if !is_value_type(t) {
+            return i
+        }
+        if type == .none or peer_type(c, type, t) != type {
+            pick = i
+            type = t
+        }
+    }
+    return pick
+}
+
 @cold fn refuses_generic_count(c: *Checker, file: u32, token: u32, gen: u32, nargs: u32, ndiags: u32) -> bool {
     kinds := c.files[c.decls.files[gen]].nodes.kinds
     first := params_first(c, gen)
@@ -7371,32 +7405,40 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: u32, nargs: u
             short = short or k in .{.param, .param_type}
             continue
         }
-        v := c.stack[first_arg + arg]
-        v_token := c.stack_tokens[first_arg + arg]
+        a := first_arg + arg
         arg += 1
         if is_dollar_param(c, gfile, i) {
-            ok = generic_arg(c, file, v_token, gfile, i, v, base) and ok
+            ok = generic_arg(c, file, c.stack_tokens[a], gfile, i, c.stack[a], base) and ok
             continue
         }
-        type_end := param_type_end(kinds, i)
-        if type_end != NO_SLOT {
-            type := argument_type(c, file, v_token, v)
-            if c.decls.flags[gen].imported and v.type in .{.untyped_int, .untyped_float, .untyped_string} and is_constant(v) {
-                type = c_literal_type(c, v)
-            }
-            if receiver and arg == 1 and is_place(v) and kinds[type_end] in .{.pointer_type, .pointer_operand} and c.types.kinds[type] != TYPE_POINTER {
-                type = pointer_type(c, type)
-            }
-            if !match_pattern(c, gfile, type_end, type, base) {
-                report(c, file, v_token, .void_generic, u32(type), 0)
-                ok = false
-            }
+        pattern := param_type_end(kinds, i)
+        if pattern == NO_SLOT or !binds_generic(c, gfile, pattern) {
+            continue
+        }
+        if kinds[pattern] == .rest_type {
+            a = rest_pick(c, gen, a, first_arg + nargs)
+            arg = nargs
+            pattern -= 1
+        }
+
+        v := c.stack[a]
+        v_token := c.stack_tokens[a]
+        type := argument_type(c, file, v_token, v)
+        if c.decls.flags[gen].imported and v.type in .{.untyped_int, .untyped_float, .untyped_string} and is_constant(v) {
+            type = c_literal_type(c, v)
+        }
+        if receiver and a == first_arg and is_place(v) and kinds[pattern] in .{.pointer_type, .pointer_operand} and c.types.kinds[type] != TYPE_POINTER {
+            type = pointer_type(c, type)
+        }
+        if !match_pattern(c, gfile, pattern, type, base) {
+            report(c, file, v_token, .void_generic, u32(type), 0)
+            ok = false
         }
     }
     if (short or arg < nargs) and refuses_generic_count(c, file, token, gen, nargs, ndiags) {
         return false
     }
-    return ok and all_bound(c, file, token, gfile, first, end, base)
+    return ok and c.ndiags == ndiags and all_bound(c, file, token, gfile, first, end, base)
 }
 
 fn compact_args(c: *Checker, gen: u32, first_arg: u32, nargs: u32) -> u32 {
