@@ -234,6 +234,12 @@ typedef struct
 
 typedef struct
 {
+    SoaElem range;
+    u32 elem;
+} LoopAlias;
+
+typedef struct
+{
     u32 name;
     u64 previous;
 } Binding;
@@ -730,6 +736,9 @@ typedef struct
     u32 c_imports_cap;
     Operand c_member;
     bool check_imports;
+    LoopAlias *loop_aliases;
+    u32 nloop_aliases;
+    u32 loop_aliases_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

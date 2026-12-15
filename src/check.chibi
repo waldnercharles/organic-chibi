@@ -100,6 +100,7 @@ const OPERAND_BITS := TypeId(0xFFFFFE10)
 const OPERAND_METHOD := TypeId(0xFFFFFE11)
 const OPERAND_SOA := TypeId(0xFFFFFE12)
 const OPERAND_C_MEMBER := TypeId(0xFFFFFE13)
+const OPERAND_ALIAS := TypeId(0xFFFFFE14)
 const OPERAND_MARKER := 0xFFFFFF00
 const CONST_OWNER := 0xFFFFFFFF
 const LAYOUT_OWNER := 0x80000000
@@ -231,6 +232,11 @@ struct SoaElem {
     index_type: TypeId,
     type: TypeId,
     offset: u32,
+}
+
+struct LoopAlias {
+    range: SoaElem,
+    elem: TypeId,
 }
 
 struct Operand {
@@ -730,6 +736,9 @@ struct Checker {
     c_imports_cap: u32,
     c_member: Operand,
     check_imports: bool,
+    loop_aliases: ?[*]LoopAlias = nil,
+    nloop_aliases: u32,
+    loop_aliases_cap: u32,
 }
 
 struct LineStarts {
@@ -13927,20 +13936,67 @@ fn take_element(c: *Checker, value: u32, elem: TypeId, at: u32) {
     }
 }
 
-@cold fn refuse_kept_for(c: *Checker, file: u32, node: u32, range: Operand, elem: TypeId) {
-    if range.type == OPERAND_ADDRESS and holds_growable(c, elem) and place_root(c, range) == DATA_ROOT {
-        report(c, file, c.files[file].nodes.tokens[node - 1], .for_constant, u32(constant_name(c, range)), 0)
+@cold fn bind_alias(c: *Checker, file: u32, node: u32, x: SoaElem, elem: TypeId) {
+    if c.nloop_aliases == c.loop_aliases_cap {
+        c.loop_aliases_cap = if c.loop_aliases_cap != 0 then 2 * c.loop_aliases_cap else 16
+        $grow(c.loop_aliases, c.loop_aliases_cap, LoopAlias)
+    }
+    k := c.nloop_aliases
+    c.loop_aliases!![k] = LoopAlias.{ .range = x, .elem = elem }
+    c.nloop_aliases += 1
+    bind_const(c, file, node, Operand.{ .type = OPERAND_ALIAS, .ref = k })
+}
+
+fn alias_len(c: *Checker, x: *SoaElem) -> u32 {
+    words := check_emit(c, .bitcast, intern_type(c, TYPE_MANY, u32(TypeId.i64), 0), constant_base(c, x), 0)
+    return check_emit(c, .load_at, .i64, check_emit(c, .index, pointer_type(c, .i64), words, ir_const(c, .i64, 1)), 0)
+}
+
+@cold fn for_alias(c: *Checker, file: u32, node: u32, label: u32, range: Operand, type: TypeId, elem: TypeId, indexed: bool) {
+    x := SoaElem.{ .base = range, .pointer = NO_SLOT, .index = 0, .held = NO_SLOT, .index_type = .i64, .type = type }
+    keep_constant_base(c, &x)
+
+    index := add_slot(c, .none, .i64, node)
+    check_store_local(c, index, Operand.{ .type = .i64, .ref = EXACT_ZERO })
+    x.held = index
+    bind_alias(c, file, node, x, elem)
+    array := is_array(c, type)
+    index_enum := if array then TypeId(c.types.indexes[type]) else TypeId.none
+    typed: u32 = NO_SLOT
+    if indexed and index_enum != .none {
+        typed = add_local(c, node_name(c, file, node + 1), index_enum, node + 1)
+        bind_loop_variable(c, file, node + 1, typed)
+    } else if indexed {
+        slot_at(c, index).name = node_name(c, file, node + 1)
+        slot_at(c, index).node = node + 1
+        bind_loop_variable(c, file, node + 1, index)
+    }
+
+    loop := check_emit(c, .loop, .none, 0, 0)
+    c.body.depth += 1
+    i := value_of(load_local(c, index))
+    n := if array then ir_const(c, .i64, c.types.arg1[type]) else alias_len(c, &x)
+    emit(c, .if, .none, check_emit(c, .lt, .i64, i, n), 0)
+    push_loop(c, Loop.{
+        .loop = loop,
+        .next = check_emit(c, .block, .none, 0, 0),
+        .slot = index,
+        .label = label,
+    })
+    if typed != NO_SLOT {
+        check_store_local(c, typed, wrap_to(c, value_of(load_local(c, index)), .i64, index_enum, c.types.arg0[scalar_type(c, index_enum)]))
     }
 }
 
 fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, indexed: bool) {
     type := place_type(c, array)
     elem := TypeId(c.types.arg0[type])
+    if array.type == OPERAND_ADDRESS and c.kept_growables and holds_growable(c, elem) and place_root(c, array) == DATA_ROOT {
+        for_alias(c, file, node, label, array, type, elem, indexed)
+        return
+    }
     base: u32 = NO_SLOT
     if array.type == OPERAND_ADDRESS {
-        if c.kept_growables {
-            refuse_kept_for(c, file, node, array, elem)
-        }
         pointer := pointer_type(c, type)
         base = add_slot(c, .none, pointer, node)
         check_store_local(c, base, Operand.{ .type = pointer, .ref = array.ref })
@@ -13989,11 +14045,40 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
     take_element(c, value, elem, at)
 }
 
+@cold fn slice_in_data(c: *Checker, range: Operand) -> Operand {
+    if range.type == OPERAND_ADDRESS {
+        return if place_root(c, range) == DATA_ROOT then range else poison
+    }
+    if !check_is_pair(c, range) {
+        return poison
+    }
+
+    p := pair_of(c, range)
+    if p.first & IR_CONST != 0 or p.second & IR_CONST != 0 {
+        return poison
+    }
+    code := c.body.code
+    load := c.body.first + p.first
+    if code.kinds[load] != .load_at or code.types[load] != range.type or code.kinds[c.body.first + p.second] != .second or code.kinds[loaded_root(c, load)] != .data {
+        return poison
+    }
+
+    code.kinds[load] = .bitcast
+    code.types[load] = pointer_type(c, range.type)
+    code.kinds[c.body.first + p.second] = .nop
+    code.types[c.body.first + p.second] = .none
+    return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | p.first }
+}
+
 @noinline fn for_slice(c: *Checker, file: u32, node: u32, label: u32, range: Operand, indexed: bool) {
     type := if is_place(range) then place_type(c, range) else range.type
     elem := TypeId(c.types.arg0[type])
-    if c.kept_growables {
-        refuse_kept_for(c, file, node, range, elem)
+    if c.kept_growables and holds_growable(c, elem) {
+        header := slice_in_data(c, range)
+        if header.type != .none {
+            for_alias(c, file, node, label, header, type, elem, indexed)
+            return
+        }
     }
     base: u32 = undefined
     if range.type == OPERAND_LOCAL and place_binding(c, file, range) != .none {
@@ -14045,8 +14130,14 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
     check_store_local(c, index, Operand.{ .type = .i64, .ref = EXACT_ZERO })
     x.held = index
     name := node_name(c, file, node)
-    value := add_local(c, name, row, node)
-    bind_loop_variable(c, file, node, value)
+    alias := x.pointer == DATA_ROOT and holds_growable(c, row)
+    value: u32 = NO_SLOT
+    if alias {
+        bind_alias(c, file, node, x, row)
+    } else {
+        value = add_local(c, name, row, node)
+        bind_loop_variable(c, file, node, value)
+    }
     if indexed {
         slot_at(c, index).name = node_name(c, file, node + 1)
         slot_at(c, index).node = node + 1
@@ -14063,7 +14154,7 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
         .slot = index,
         .label = label,
     })
-    if name != NameId.discard {
+    if name != NameId.discard and !alias {
         gather_soa(c, &x, value)
     }
 }
@@ -14085,9 +14176,13 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
             }
         }
     }
-    if c.kept_growables and range.type != OPERAND_RANGE and is_place(range) and is_growable(c, place_type(c, range)) {
+    if c.kept_growables and range.type == OPERAND_ADDRESS and is_growable(c, place_type(c, range)) and !is_soa(c, place_type(c, range)) {
         type := place_type(c, range)
-        refuse_kept_for(c, file, node, range, if is_soa(c, type) then soa_row(c, type) else growable_elem(c, type))
+        elem := growable_elem(c, type)
+        if holds_growable(c, elem) and place_root(c, range) == DATA_ROOT {
+            for_alias(c, file, node, label, range, type, elem, indexed)
+            return true
+        }
     }
     if range.type != OPERAND_RANGE and is_place(range) and is_soa(c, place_type(c, range)) and is_growable(c, place_type(c, range)) {
         range = soa_view(c, range, TYPE_SLICE, place_type(c, range))
@@ -14934,8 +15029,41 @@ fn const_operand(c: *Checker, k: u32) -> Operand {
     return constant_place(c, c.local_consts[k].value)
 }
 
-@noinline fn bound_const(c: *Checker, k: u32, field: bool) -> Operand {
-    return if field then c.local_consts[k].value else const_operand(c, k)
+fn alias_base(c: *Checker, x: *SoaElem, elem: TypeId) -> u32 {
+    base := constant_base(c, x)
+    if is_array(c, x.type) {
+        return base
+    }
+    many := intern_type(c, TYPE_MANY, u32(elem), 0)
+    return check_emit(c, .load_at, many, check_emit(c, .bitcast, pointer_type(c, many), base, 0), 0)
+}
+
+@cold fn alias_place(c: *Checker, k: u32, next: NodeKind, token: u32) -> Operand {
+    file := c.body.file
+    if c.local_consts[k].owner != c.body.owner {
+        report(c, file, token, .eval_local, 0, 0)
+        return poison
+    }
+
+    a := c.loop_aliases!![c.local_consts[k].value.ref]
+    if is_soa(c, a.range.type) {
+        x := add_soa_elem(c, a.range)
+        if next == .field or takes_place[next] {
+            return x
+        }
+        g := gathered(c, x.ref)
+        clone_growables(c, file, token, hold_pointer(c, a.elem, place_address(c, g)), a.elem)
+        return g
+    }
+    at := check_emit(c, .index, pointer_type(c, a.elem), alias_base(c, &a.range, a.elem), value_of(load_local(c, a.range.held)))
+    return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | at }
+}
+
+@noinline fn bound_const(c: *Checker, k: u32, next: NodeKind, token: u32) -> Operand {
+    if c.local_consts[k].value.type == OPERAND_ALIAS {
+        return alias_place(c, k, next, token)
+    }
+    return if next == .field then c.local_consts[k].value else const_operand(c, k)
 }
 
 @noinline fn push_layout_const(c: *Checker, token: u32, id: u32) -> bool {
@@ -15612,7 +15740,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             break next257
                         }
                         if u32(binding >> 32) == CONST_OWNER and const_visible(c, u32(binding & 0xFFFFFFFF)) {
-                            push_operand(c, token, bound_const(c, u32(binding & 0xFFFFFFFF), kinds[i + 1] == .field))
+                            push_operand(c, token, bound_const(c, u32(binding & 0xFFFFFFFF), kinds[i + 1], token))
                             break next257
                         }
                         decl_id := c.package_names[id]
@@ -20320,6 +20448,7 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, c.captures))
     free(bitcast(?[*]u8, c.receivers))
     free(bitcast(?[*]u8, c.soa_elems))
+    free(bitcast(?[*]u8, c.loop_aliases))
     free(bitcast(?[*]u8, c.soa_pending))
     free(bitcast(?[*]u8, c.growables))
     free(bitcast(?[*]u8, c.c_imports))

@@ -128,7 +128,6 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "slice_loop_variable", "`%n` is a loop variable, so a slice can't point into it" },
     .{ "slice_constant", "`%n` is a constant holding a `%U`, so a slice can't point into it, since `push` or `free` through the slice would `realloc` or `free` read-only memory; copy it to a variable first" },
     .{ "view_constant", "`%n` is a constant holding a `%U`, so a slice or a pointer can't point into its elements, since `push` or `free` through one would `realloc` or `free` read-only memory; copy it to a variable first" },
-    .{ "for_constant", "`for` can't copy the elements of the constant `%n`, since they hold `[..]` arrays; loop over its indexes, or copy it to a variable first" },
     .{ "literal_type", "the type of this literal isn't known here; write it, as in `u8.[1, 2]`" },
     .{ "literal_count", "expected the length of `%U`, found %c elements" },
     .{ "not_array", "`%U` is not an array, so an array literal can't build it" },
