@@ -215,6 +215,7 @@ typedef struct
     u32 token;
     u32 path;
     u32 prefix;
+    u32 nprefixes;
     u32 name;
     u32 source;
     u32 key;

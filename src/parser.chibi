@@ -612,12 +612,31 @@ fn parse_operand(p: *Parser) -> void {
         }
         end := path + 1
         if called and kinds[end] == .comma {
-            if !(kinds[end + 1] == .period and lexer_kind_has_id(kinds[end + 2]) and kinds[end + 3] == .eq and kinds[end + 4] == .string) {
+            list := kinds[end + 4] == .period and kinds[end + 5] == .lbrack and kinds[end + 6] == .string
+            if !(kinds[end + 1] == .period and lexer_kind_has_id(kinds[end + 2]) and kinds[end + 3] == .eq and (kinds[end + 4] == .string or list)) {
                 p.pos = end + 1
                 parser_fail(p, "expected an option such as `.prefix = \"SDL_\"`")
                 return
             }
             end += 5
+            if list {
+                end += 2
+                while kinds[end] == .comma and kinds[end + 1] == .string {
+                    end += 2
+                }
+                if kinds[end] == .comma and kinds[end + 1] != .rbrack {
+                    p.pos = end + 1
+                    parser_fail(p, "expected a prefix in quotes")
+                    return
+                }
+                end += i32(kinds[end] == .comma)
+                if kinds[end] != .rbrack {
+                    p.pos = end
+                    parser_fail(p, "expected `,` or `]`")
+                    return
+                }
+                end += 1
+            }
         }
         if called and kinds[end] != .rparen {
             p.pos = end
