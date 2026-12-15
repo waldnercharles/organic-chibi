@@ -5358,7 +5358,7 @@ fn member_default(c: *Checker, o: Operand) -> u32 {
     return member_value(o)
 }
 
-fn filled_growable(c: *Checker, at: u64, type: TypeId) -> TypeId {
+fn filled_growable(c: *Checker, memory: [*]u8, at: u64, type: TypeId) -> TypeId {
     if is_array(c, type) {
         elem := TypeId(c.types.arg0[type])
         if !holds_growable(c, elem) {
@@ -5366,7 +5366,7 @@ fn filled_growable(c: *Checker, at: u64, type: TypeId) -> TypeId {
         }
         size := check_type_size(c, elem)
         for k in 0..c.types.arg1[type] {
-            found := filled_growable(c, at + k * size, elem)
+            found := filled_growable(c, memory, at + k * size, elem)
             if found != .none {
                 return found
             }
@@ -5381,11 +5381,11 @@ fn filled_growable(c: *Checker, at: u64, type: TypeId) -> TypeId {
     first := c.decls.members[decl]
     count := c.decls.member_counts[decl]
     if c.decls.flags[decl].growable {
-        n := mem.unaligned_load(u64, c.ir.data + at + check_field_offset(c, field_layout(c, decl, first + count - 2)))
+        n := mem.unaligned_load(u64, memory + at + check_field_offset(c, field_layout(c, decl, first + count - 2)))
         return if n != 0 then type else .none
     }
     for k in first..first + count {
-        found := filled_growable(c, at + check_field_offset(c, field_layout(c, decl, k)), c.members[k].type)
+        found := filled_growable(c, memory, at + check_field_offset(c, field_layout(c, decl, k)), c.members[k].type)
         if found != .none {
             return found
         }
@@ -5393,29 +5393,17 @@ fn filled_growable(c: *Checker, at: u64, type: TypeId) -> TypeId {
     return .none
 }
 
-@cold fn refuses_filled(c: *Checker, file: u32, token: u32, x: Operand, diag: DiagnosticKind) -> bool {
-    filled := filled_growable(c, u64(x.ref), x.type)
+@cold fn refuses_filled(c: *Checker, file: u32, token: u32, memory: [*]u8, x: Operand) -> bool {
+    filled := filled_growable(c, memory, u64(x.ref), x.type)
     if filled == .none {
         return false
     }
-    report(c, file, token, diag, 0, u32(filled))
+    report(c, file, token, .global_growable, 0, u32(filled))
     return true
 }
 
-@cold fn refuse_filled_defaults(c: *Checker) {
-    d := &c.decls
-    for decl in u32(1)..d.count {
-        if d.kinds[decl] in .{DECL_STRUCT, DECL_FN} {
-            file := d.files[decl]
-            first := d.members[decl]
-            for k in first..first + d.member_counts[decl] {
-                m := c.members[k]
-                if m.value < MEMBER_NONE and m.value & MEMBER_DATA != 0 {
-                    _ = refuses_filled(c, file, c.files[file].nodes.tokens[m.node], Operand.{ .type = m.type, .ref = m.value & REF_INDEX }, .default_growable)
-                }
-            }
-        }
-    }
+fn fills_growable(c: *Checker, type: TypeId, value: u32) -> bool {
+    return holds_growable(c, type) and filled_growable(c, c.ir.data, u64(value & REF_INDEX), type) != .none
 }
 
 fn default_value(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -> u32 {
@@ -6751,7 +6739,8 @@ fn fill_array(c: *Checker, file: u32, first: u32, n: u32, slot: u32, elem: TypeI
 
 @noinline fn default_arg(c: *Checker, type: TypeId, value: u32) -> Operand {
     if value & MEMBER_DATA {
-        return constant_place(c, Operand.{ .type = type, .ref = value & REF_INDEX })
+        o := constant_place(c, Operand.{ .type = type, .ref = value & REF_INDEX })
+        return if fills_growable(c, type, value) then constant_copy(c, c.body.file, 0, o, type) else o
     }
     if value & MEMBER_STRING {
         return string_pointer(c, 0, 0, Operand.{ .type = .untyped_string, .ref = value & REF_INDEX }, type)
@@ -10879,8 +10868,17 @@ fn hold_address(c: *Checker, node: u32, type: TypeId, address: u32) -> u32 {
     return slot
 }
 
+@cold fn fill_cloned(c: *Checker, node: u32, m: Member, at: u32) {
+    held := hold_pointer(c, m.type, at)
+    emit(c, .copy, m.type, value_of(load_local(c, held)), check_emit(c, .data, pointer_type(c, m.type), m.value & REF_INDEX, 0))
+    file := c.body.file
+    clone_growables(c, file, c.files[file].nodes.tokens[node], held, m.type)
+}
+
 @inline fn fill_member(c: *Checker, node: u32, m: Member, at: u32) {
-    if m.value < MEMBER_NONE and m.value & MEMBER_DATA != 0 {
+    if m.value < MEMBER_NONE and m.value & MEMBER_DATA != 0 and fills_growable(c, m.type, m.value) {
+        fill_cloned(c, node, m, at)
+    } else if m.value < MEMBER_NONE and m.value & MEMBER_DATA != 0 {
         emit(c, .copy, m.type, at, check_emit(c, .data, pointer_type(c, m.type), m.value & REF_INDEX, 0))
     } else if m.value < MEMBER_NONE and m.value & MEMBER_STRING != 0 {
         check_store_at(c, m.type, at, default_arg(c, m.type, m.value))
@@ -11780,6 +11778,17 @@ fn fill_items(c: *Checker, file: u32, first: u32, n: u32, xs: Operand, elem: Typ
     return Operand.{ .type = type, .ref = REF_VALUE | value }
 }
 
+fn fill_omitted(c: *Checker, node: u32, slot: u32, type: TypeId) {
+    decl := c.types.arg0[type]
+    first := c.decls.members[decl]
+    for k in first..first + c.decls.member_counts[decl] {
+        m := c.members[k]
+        if c.bound[m.name] == 0 and sets_default(c, m) {
+            fill_member(c, node, m, check_emit(c, .field, pointer_type(c, m.type), base_address(c, slot, false), field_layout(c, decl, k)))
+        }
+    }
+}
+
 @noinline fn struct_literal(c: *Checker, file: u32, node: u32, kind: NodeKind) {
     typed := kind == .literal
     m := list_start(c, if typed then NodeKind.literal_start else NodeKind.anon_literal_start)
@@ -11803,7 +11812,7 @@ fn fill_items(c: *Checker, file: u32, first: u32, n: u32, xs: Operand, elem: Typ
     if ok and items < count {
         zero_local(c, node, slot, type)
         if c.decls.flags[decl].defaults {
-            fill_defaults(c, node, slot, false, type)
+            fill_omitted(c, node, slot, type)
         }
         zeroed = true
     }
@@ -12181,6 +12190,17 @@ fn constant_item(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
     push_operand(c, token, if at != NO_SLOT then Operand.{ .type = type, .ref = at } else poison)
 }
 
+fn put_omitted(c: *Checker, at: u64, type: TypeId) {
+    decl := c.types.arg0[type]
+    first := c.decls.members[decl]
+    for k in first..first + c.decls.member_counts[decl] {
+        m := c.members[k]
+        if c.bound[m.name] == 0 and sets_default(c, m) {
+            put_member(c, false, at + check_field_offset(c, field_layout(c, decl, k)), m)
+        }
+    }
+}
+
 @noinline fn constant_struct(c: *Checker, file: u32, kind: NodeKind) {
     typed := kind == .literal
     m := list_start(c, if typed then NodeKind.literal_start else NodeKind.anon_literal_start)
@@ -12196,12 +12216,12 @@ fn constant_item(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
         return
     }
 
+    decl := c.types.arg0[type]
     at := if ok then reserve_data(c, file, token, type) else NO_SLOT
-    if at != NO_SLOT {
-        put_defaults(c, false, u64(at), type)
+    if at != NO_SLOT and items < c.decls.member_counts[decl] {
+        put_omitted(c, u64(at), type)
     }
 
-    decl := c.types.arg0[type]
     next := c.decls.members[decl]
     {
         k := m + 1
@@ -16376,7 +16396,7 @@ fn finish_signature(c: *Checker, decl: u32) {
         return
     }
     x := if given then constant_item(c, file, v_token, v, t) else v
-    if x.type == .none or given and c.kept_growables and is_aggregate(c, t) and refuses_filled(c, file, v_token, x, .global_growable) {
+    if x.type == .none or given and c.kept_growables and is_aggregate(c, t) and refuses_filled(c, file, v_token, c.ir.data, x) {
         return
     }
 
@@ -16387,6 +16407,9 @@ fn finish_signature(c: *Checker, decl: u32) {
             put_data(c, true, at, t, x)
         } else if at != NO_SLOT {
             put_defaults(c, true, u64(at), t)
+            if c.kept_growables and refuses_filled(c, file, token, c.ir.globals, Operand.{ .type = t, .ref = at }) {
+                return
+            }
         }
     } else {
         at = reserve_zeroed(c, file, token, t)
@@ -19141,9 +19164,6 @@ export fn check_package(c: *Checker) {
     }
     if c.ninstances != 0 {
         note_failed_instances(c)
-    }
-    if c.kept_growables {
-        refuse_filled_defaults(c)
     }
 
     if c.ndiags > 1 {
