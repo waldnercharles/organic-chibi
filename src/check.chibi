@@ -7092,9 +7092,9 @@ fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> b
             next = optional_elem(c, t)
         } else if k == .soa_type and is_soa(c, t) {
             next = c.types.soas[t]
-        } else if k == .growable_type and is_growable(c, t) and !is_soa(c, t) {
+        } else if k in .{.growable_type, .slice_type} and is_growable(c, t) and !is_soa(c, t) {
             next = growable_elem(c, t)
-        } else if !(k == .slice_type and tk == TYPE_SLICE or k == .many_type and tk == TYPE_MANY or k in .{.pointer_type, .pointer_operand} and tk == TYPE_POINTER or k == .optional_type and tk == TYPE_OPTIONAL) {
+        } else if !(k == .slice_type and tk in .{TYPE_SLICE, TYPE_ARRAY} or k == .many_type and tk == TYPE_MANY or k in .{.pointer_type, .pointer_operand} and tk == TYPE_POINTER or k == .optional_type and tk == TYPE_OPTIONAL) {
             return true
         }
         e -= 1
@@ -19245,6 +19245,67 @@ fn place_zeroed(c: *Checker) {
     }
 }
 
+fn written_growable(c: *Checker, file: u32, node: u32) -> bool {
+    tokens := &c.files[file].tokens
+    t := c.files[file].nodes.tokens[node] + 2
+    if tokens.kinds[t] == .at {
+        t += 2
+    }
+    return tokens.kinds[t] == .lbrack and tokens.kinds[t + 1] == .range
+}
+
+fn param_slot(code: *IrCode, fn_: *IrFunc, node: u32) -> u32 {
+    for s in 0..fn_.nparams {
+        if code.slots[fn_.first_slot + s].node == node {
+            return s
+        }
+    }
+    return NO_SLOT
+}
+
+fn keeps_slot(code: *IrCode, fn_: *IrFunc, slot: u32, type: TypeId) -> bool {
+    for v in fn_.first..fn_.first + fn_.count {
+        k := code.kinds[v]
+        a := IR_CONST
+        if k == .copy {
+            a = code.bs[v]
+        } else if k == .ret and code.types[v] != .void or k == .load_at and code.types[v] == type {
+            a = code.as[v]
+        }
+        if a & IR_CONST == 0 and code.kinds[fn_.first + a] == .addr and code.as[fn_.first + a] == slot {
+            return true
+        }
+    }
+    return false
+}
+
+@cold fn refuse_read_growables(c: *Checker) {
+    ir := &c.ir
+    d := &c.decls
+    for f in 0..ir.nfuncs {
+        fn_ := &ir.funcs[f]
+        decl := fn_.decl
+        if fn_.failed or d.kinds[decl] != DECL_FN or !d.flags[decl].general_call or return_type(c, d.types[decl]) == .none {
+            continue
+        }
+
+        file := d.files[decl]
+        tokens := c.files[file].nodes.tokens
+        first := d.members[decl]
+        generic := d.flags[decl].instance
+        for i in 0..d.member_counts[decl] {
+            m := c.members[first + i]
+            if !is_growable(c, m.type) or generic and !written_growable(c, file, m.node) {
+                continue
+            }
+            slot := param_slot(&ir.code, fn_, m.node)
+            if slot != NO_SLOT and !keeps_slot(&ir.code, fn_, slot, m.type) {
+                report(c, file, tokens[m.node], .growable_read, 0, 0)
+            }
+        }
+    }
+}
+
 export fn check_package(c: *Checker) {
     d := &c.decls
     declare(c)
@@ -19305,6 +19366,9 @@ export fn check_package(c: *Checker) {
     }
     if c.ninstances != 0 {
         note_failed_instances(c)
+    }
+    if c.ngrowables != 0 {
+        refuse_read_growables(c)
     }
 
     if c.ndiags > 1 {
