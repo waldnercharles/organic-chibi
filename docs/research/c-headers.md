@@ -29,6 +29,7 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **SDL's API changes little between releases.** From 3.4.0 to 3.4.22, eleven monthly releases, no function was added or removed. From 3.2.0 to 3.4.0, 38 functions were added and none removed (section 7).
 - **Where the source shows that NULL fails, it outranks the docs.** `SDL_SetWindowShape`'s docs have said since 3.2.0 that NULL removes the shape, but a NULL failed in 3.2.0 and crashed in 3.4.0, and it works in 3.4.22 (section 8).
 - **Decided 2026-12-10: a raw import turns a function-like macro into a function that computes what C computes,** with C's conversions written out (M-D, section 4). Constants come from clang's expansion of each object-like macro (M-B).
+- **Decided 2026-12-15: a raw import's names follow option C.** `.prefix` takes a list and the longest prefix a name starts with comes off, a struct, union or enum tag takes its bare name unless an ordinary name has it, and two C names that the prefixes would give one name keep their C names. The owner wants D, a function that names each C name, as well; section 10 proposes it. Section 11 counts the macros that M-D leaves as stubs and sets out what other bindings do with them.
 
 ## 1. What the headers hold
 
@@ -488,3 +489,78 @@ pub fn CreateRenderer(window: *Window, name: ?cstring) -> !*Renderer {
 5. The refactor.
    - cel-shooter's `src/sdl.chibi` gives way to the curated binding, `src/libc.chibi` becomes an import, and the C program that checks their offsets by hand goes.
    - The compiler's and the scripts' `extern fn` lists become committed translations.
+
+## 10. Names a function gives
+
+On 2026-12-15 the owner chose option C of the four sent on 2026-12-11 and asked for D as well: "In theory, C could just be an implementation of D." C is built, and the roadmap row has its rules. Under D, the import calls a function the program names, once for each C name, while compiling:
+
+```chibi
+import "std/c"
+
+fn lua_name(name: string, kind: c.Kind) -> string {
+    if name == "luaL_newstate" {
+        return "open"
+    }
+    if kind == .function and name.len > 5 and name[0:5] == "luaL_" {
+        return name
+    }
+    return c.strip(name, "lua_", "luaL_", "LUA_", "LUAL_")
+}
+
+const lua := import("lauxlib.h", .name = lua_name)
+```
+
+`lua.open()` calls `luaL_newstate`, `lua.newstate` is `lua_newstate`, `lua.checkstack` is `lua_checkstack` beside `lua.luaL_checkstack`, and `lua.Reg` and `lua.MULTRET` are `luaL_Reg` and `LUA_MULTRET`. Under C's `.prefix = .["lua_", "luaL_", "LUA_", "LUAL_"]`, 8 names such as `newstate` could mean two functions, and each says so where it is used. Under this function, none does.
+
+- **rust-bindgen** calls `ParseCallbacks::item_name` with the name and a kind (module, type, function or var), and `None` keeps the name ([callbacks.rs](https://github.com/rust-lang/rust-bindgen/blob/main/bindgen/callbacks.rs)).
+- **odin-c-bindgen** has no function. It strips prefixes per kind, with `remove_type_prefix`, `remove_macro_prefix` and `remove_function_prefix`, and has `remove_type_suffix`, `force_ada_case_types` and a `rename` map ([README](https://github.com/karl-zylinski/odin-c-bindgen)).
+- **c2nim** has `#prefix`, `#suffix` and `#mangle`, which renames by a PEG pattern ([c2nim.rst](https://github.com/nim-lang/c2nim/blob/master/doc/c2nim.rst)).
+
+| Question | Proposal | Why |
+|---|---|---|
+| What the function gets | the C name and its kind: `.type`, `.function`, `.variable` or `.constant` | Rules per kind, as bindgen's kind and Odin's prefixes per kind give. A tag comes as its bare tag name with `.type`, a function-like macro with `.function`, and enum and macro constants with `.constant`. |
+| What it returns | the chibi name, or `""` to hide the name | `""` can't be a name, so it costs nothing as a sentinel. A curated binding can hide the libc names that SDL3's headers bring in, such as `sdl.size_t`. |
+| How C is an implementation of D | `.prefix = P` gives the names that `c.strip(name, P)` gives, from the compiler's own copy of the rule | `.prefix` costs no more than today. A driver test checks that the two agree. |
+| `.prefix` and `.name` together | an error | The function can call `c.strip` with the same list. |
+| Clashes | the import's rules apply to what the function returns: a changed name beats an unchanged one, two changed names that meet are ambiguous, and a tag yields to an ordinary name and keeps `struct_` | One set of rules for both, so C stays an implementation of D. |
+| When it runs | at each build, once for each C name, after step 3's cache | The cache key then holds no chibi code. |
+
+**Cost.** In today's interpreter, a function that strips two prefixes adds about 5 ms to each build for SDL3's 5,312 names: 4.8 to 5.4 ms in three sets of 30 to 40 runs on one pinned core, or 0.9 to 1.0 µs a name. The whole uncached SDL3 import takes 24.8 ms. The calls cost little: an identity function adds 0.1 ms for all 5,312. Most of the rest is the slice `==`: a body that tests one 4-byte prefix with it takes 0.36 µs, and the same body comparing the 4 bytes one at a time takes 0.13 µs. The loop over the constant list of prefixes takes about 0.1 µs a prefix. Once step 3's cache exists, it can keep the names a function gave under a key that also covers the text of the file that declares the function and of the files that file imports. A function in a file of its own then runs only when that text changes. That holds only while the names depend on nothing but source text, so a naming function must not read the environment or files. The command that writes a binding runs the function once.
+
+D doesn't cascade: only the import line names the function.
+
+## 11. Macros the import can't translate
+
+On 2026-12-15 the owner asked about the three kinds of function-like macro that M-D leaves as stubs, a result with a field's type, a parameter cast to a pointer, and `(void)x`: "is there anything we can do to support these? Do we need to? What do other bindings do?"
+
+Counted on each library's main header, for the library's own macros:
+
+| Library | Macros that became functions | Macros left as stubs | Stubs of the three kinds |
+|---|---|---|---|
+| SDL3 3.4.22 | 77 | 40 | `SDL_stack_free`, `SDL_iconv_wchar_utf8` |
+| Lua 5.4, `lauxlib.h` with `lua.h` | 31 | 31 | `luaL_buffaddr`, `luaL_bufflen`, `lua_getextraspace`, `lua_pushglobaltable`, `lua_assert`, and 4 that mix `(void)` with other operators |
+| ENet | 8 | 11 | `enet_list_begin`, `enet_list_next`, `enet_list_previous`, `enet_list_front`, `enet_list_back` |
+| Box2D | 4 | 10 | none |
+| Vulkan | 10 | 3 | none |
+| GLFW, cgltf, stb_image, stb_truetype, kb_text_shape, miniaudio | 2 in all | 5 in all | none |
+
+The other stubs fall outside the question: a body of statements, a type as an argument, the text of an argument, or an argument that may not be evaluated. Lua's larger causes lie elsewhere. 8 of its macros pass NULL where the C function's parameter has no annotation, as `lua_tostring(L, i)` expands to `lua_tolstring(L, (i), NULL)`, and 5 use the comma operator: `lua_register`, `lua_remove`, `lua_replace`, `lua_writeline` and `lua_writestringerror`.
+
+| Approach | Who | Cost |
+|---|---|---|
+| No function-like macros: people wrap them by hand | Swift's ClangImporter reports `macro_not_imported_function_like` ([ImportMacro.cpp](https://github.com/swiftlang/swift/blob/main/lib/ClangImporter/ImportMacro.cpp)), Kotlin/Native says to "expose them manually by wrapping them" ([docs](https://kotlinlang.org/docs/native-c-interop.html)), rust-bindgen has had them open since 2017 ([#753](https://github.com/rust-lang/rust-bindgen/issues/753)) | a wrapper for each macro, in C or in the binding |
+| The program declares the macro's signature, and a C compiler compiles the call | cffi in API mode: "you can directly declare them in the `cdef()` as if they were functions" ([overview](https://cffi.readthedocs.io/en/latest/overview.html)) | a C compiler at each build |
+| Generic functions that accept results unlike C's | Zig gives a field result the type `@TypeOf(...)`, casts through a `cast` helper and turns a comma into a block ([tests](https://github.com/ziglang/zig/blob/0.14.0/test/translate_c.zig), [helpers.zig](https://zstd-live.pages.dev/0.15.0-master/zig/c_translation/helpers.zig.html)); D makes templates and lists where they differ from C ([spec](https://dlang.org/spec/importc.html)); c2nim makes templates, "the best one can do, but it is of course not accurate" ([c2nim.rst](https://github.com/nim-lang/c2nim/blob/master/doc/c2nim.rst)) | results that differ from C's |
+| Functions only where C's meaning is kept, and a stub with its reason elsewhere | chibi (M-D) | the stubs above |
+
+Each has a translation that keeps C's meaning with features chibi has, and the first four run in scratch code:
+
+- **Field result.** `#define luaL_bufflen(bf) ((bf)->n)` becomes `fn bufflen(bf: $B) -> $(c.field(B, "n"))`, where `c.field` finds the field's type through `meta.fields`, as Zig's `@TypeOf` does.
+- **Pointer cast.** A `c.cast(T, x)` helper bitcasts a pointer and converts an integer through `u64`, as Zig's `cast` does.
+- **`(void)x`** becomes `_ = x`.
+- **Comma.** `(a, b)` becomes `_ = a`, then `return b`, as Zig's block does.
+- **NULL.** A parameter that a macro of the same header passes NULL imports as `?*T`, since the header itself says that NULL is allowed there. No binding found does this. It only widens what calls accept.
+
+Together they come to about 150 lines of `c_import.chibi`, by estimate. Also found: `VK_NULL_HANDLE` and SDL3's `SDL_BeginThreadFunction` expand to `((void*)0)` and become stubs. They can become `nil`, since `const X := nil` converts to any `?*T`.
+
+**Recommendation: wait.** No library the game needs uses the three kinds. `SDL_stack_free` only frees what `SDL_stack_alloc` gives, and `SDL_stack_alloc` takes a type, so it can't be a function. `SDL_iconv_wchar_utf8` wraps `SDL_iconv_string`, which imports. When Lua is wanted, the NULL rule and the comma come first, for 13 of its stubs, then the three kinds. ENet needs only the three kinds.
