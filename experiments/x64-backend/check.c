@@ -627,7 +627,7 @@ check_text(Program *p, const char *text)
                             false, !parser.dollar_params, parser.growable };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     check_package(&p->c);
-    return p->c.ndiags == 0;
+    return p->c.diags.len == 0;
 }
 
 static void

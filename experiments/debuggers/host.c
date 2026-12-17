@@ -53,7 +53,7 @@ main(int argc, char **argv)
     Checker c;
     check_init(&c, &lx.names, &file, 1);
     check_package(&c);
-    if (c.ndiags) {
+    if (c.diags.len) {
         check_print_diagnostics(stderr, &c);
         return 1;
     }
