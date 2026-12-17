@@ -13372,7 +13372,7 @@ TEST_CASE(variadic_promotions)
     const u32 *args = code->extra + f->first_extra + code->bs[call];
 
     u32 want[] = { TYPE_ID_I32, TYPE_ID_I32, TYPE_ID_I64, TYPE_ID_U64, TYPE_ID_F64, TYPE_ID_F64 };
-    bool ok = c.ndiags == 0 && c.ir.nfuncs == 1 && args[0] == 7;
+    bool ok = c.diags.len == 0 && c.ir.nfuncs == 1 && args[0] == 7;
     for (u32 i = 0; ok && i < 6; i++) {
         u32 x = args[2 + i];
         u32 type = x & IR_CONST ? code->consts[f->first_const + (x & ~IR_CONST)].type
@@ -13411,7 +13411,7 @@ TEST_CASE(callback_list)
             got[n++] = code->as[i];
         }
     }
-    bool ok = c.ndiags == 0 && c.ir.nfuncs == 2 && c.ir.ncallbacks == 2 && n == 4 &&
+    bool ok = c.diags.len == 0 && c.ir.nfuncs == 2 && c.ir.ncallbacks == 2 && n == 4 &&
               c.ir.callbacks[0] == 3 && c.ir.callbacks[1] == 2 && got[0] == 0 &&
               got[1] == 1 && got[2] == 0 && got[3] == 1;
 
@@ -13451,7 +13451,7 @@ TEST_CASE(export_list)
             got[n++] = code->as[i];
         }
     }
-    bool ok = c.ndiags == 0 && c.ir.nfuncs == 4 && c.ir.ncallbacks == 3 && c.ir.nexports == 2 &&
+    bool ok = c.diags.len == 0 && c.ir.nfuncs == 4 && c.ir.ncallbacks == 3 && c.ir.nexports == 2 &&
               c.ir.callbacks[0] == 2 && c.ir.callbacks[1] == 4 && c.ir.callbacks[2] == 3 &&
               n == 3 && got[0] == 2 && got[1] == 0 && got[2] == 1;
 
@@ -14332,7 +14332,7 @@ load_program(Program *p, const char *text, bool release_fast)
     *p = (Program){ 0 };
     p->files = check_texts(&p->c, &p->arena, &p->lx, &text, 1, 1, release_fast, NULL);
     check_print_diagnostics(stderr, &p->c);
-    if (p->c.ndiags) {
+    if (p->c.diags.len) {
         return false;
     }
     ir_reference_init(&p->ref, &p->c);
@@ -15543,7 +15543,7 @@ TEST_CASE(positions)
     Checker c;
     const char *texts[] = { text };
     ParsedFile *files = check_texts(&c, &arena, &lx, texts, 1, 1, false, NULL);
-    bool ok = c.ndiags == 0 && c.ir.nfuncs == 5;
+    bool ok = c.diags.len == 0 && c.ir.nfuncs == 5;
     u32 total = 0;
     for (u32 f = 0; ok && f < c.ir.nfuncs; f++) {
         ok = has_positions(&c, files, &c.ir.funcs[f], STEPS);
@@ -15588,7 +15588,7 @@ TEST_CASE(statement_positions)
     Checker c;
     const char *texts[] = { text };
     ParsedFile *files = check_texts(&c, &arena, &lx, texts, 1, 1, false, NULL);
-    bool ok = c.ndiags == 0 && c.ir.nfuncs == 1;
+    bool ok = c.diags.len == 0 && c.ir.nfuncs == 1;
     u32 got[20];
     u32 n = 0;
     for (u32 k = 0; ok && k < c.ir.funcs[0].nlines && n < 20; k++) {

@@ -4034,7 +4034,7 @@ fn c_target_triple(c: *Checker) -> string {
 }
 
 fn c_report(c: *Checker, k: u32, text: [*]u8, n: u64) {
-    imp := c.c_imports!![k]
+    imp := c.c_imports[k]
     copy := bitcast([*]u8, arena_alloc(c.names.arena, n, 1))
     copy[0:n] = text[0:n]
     message := names_intern(c.names, copy, u32(n))
@@ -4121,7 +4121,7 @@ fn c_temp_file(path: [*]u8) -> ?*u8 {
 }
 
 fn c_run_clang(c: *Checker, k: u32, size: *u64) -> ?[*]u8 {
-    imp := c.c_imports!![k]
+    imp := c.c_imports[k]
     f := &c.files[imp.file]
     start := f.tokens.starts[imp.path]
     path_len := u64(lexer_token_length(f.src, .string, start) - 2)
@@ -4226,7 +4226,7 @@ fn c_import_macros(c: *Checker, r: *CReader, k: u32) {
 }
 
 fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
-    imp := c.c_imports!![k]
+    imp := c.c_imports[k]
     f := &c.files[imp.file]
     r.names = c.names
     r.src = src
@@ -4345,7 +4345,7 @@ fn c_reader_free(r: *CReader) {
 }
 
 fn c_source_path(c: *Checker, k: u32) -> [*]u8 {
-    imp := c.c_imports!![k]
+    imp := c.c_imports[k]
     f := &c.files[imp.file]
     start := f.tokens.starts[imp.path]
     n := u64(lexer_token_length(f.src, .string, start) - 2)
@@ -4385,7 +4385,7 @@ fn c_hide_names(c: *Checker, r: *CReader, tokens: Tokens, ntokens: u32) {
 }
 
 fn c_add_source(c: *Checker, r: *CReader, k: u32, text: [*]u8, n: u64) -> u32 {
-    imp := c.c_imports!![k]
+    imp := c.c_imports[k]
     arena := c.names.arena
     src := bitcast([*]u8, arena_alloc(arena, n + SOURCE_PADDING, 16))
     if n != 0 {
@@ -4474,8 +4474,8 @@ fn c_claims_reason(r: *CReader, claims: [*]u32, n: u32) -> NameId {
 }
 
 fn c_add_members(c: *Checker, r: *CReader, k: u32) {
-    first := c.nmembers
-    reserve_members(c, r.nitems + r.nitems / 2 + 1)
+    first := u32(c.members.len)
+    c.members.reserve(int(r.nitems + r.nitems / 2 + 1))
     count := c.names.count
     seen := bitcast([*]u8, calloc(u64(count), 1)!!)
     heads := bitcast([*]u32, calloc(u64(count), sizeof(u32))!!)
@@ -4510,13 +4510,12 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
             }
             seen[name] = 1
             usable := item.stub == 0 and item.decl != 0
-            c.members[c.nmembers] = Member.{
+            c.members.push_reserved(Member.{
                 .name = name,
                 .type = .none,
                 .node = if item.reason != .none then NSTUBS + u32(item.reason) else if item.stub != 0 then u32(item.stub) else u32(STUB_UNREAD),
                 .value = if usable then item.decl else 0,
-            }
-            c.nmembers += 1
+            })
         }
 
         if prefixed {
@@ -4534,13 +4533,12 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
                     j = links[j - 1]
                 }
                 seen[v] = 1
-                c.members[c.nmembers] = Member.{
+                c.members.push_reserved(Member.{
                     .name = v,
                     .type = .none,
                     .node = C_AMBIGUOUS | u32(c_claims_reason(r, claims + (r.nitems - n), n)),
                     .value = 0,
-                }
-                c.nmembers += 1
+                })
             }
         }
     }
@@ -4586,7 +4584,7 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
     if file != 0 {
         c_declare(c, &r, file)
         c_add_members(c, &r, k)
-        c.c_imports!![k].source = file
+        c.c_imports[k].source = file
     }
     c_reader_free(&r)
 }
@@ -4627,8 +4625,8 @@ fn c_same_header(c: *Checker, a: CImport, b: CImport) -> bool {
 }
 
 @cold fn import_c_headers(c: *Checker) {
-    imports := c.c_imports!!
-    for k in 0..c.nc_imports {
+    imports := c.c_imports.ptr
+    for k in 0..u32(c.c_imports.len) {
         imp := imports[k]
         other := c.package_names[imp.name]
         if other != 0 {
@@ -4689,18 +4687,13 @@ fn c_same_header(c: *Checker, a: CImport, b: CImport) -> bool {
         report(c, file, tokens[root], .reserved, 0, 0)
         return true
     }
-    if c.nc_imports == c.c_imports_cap {
-        c.c_imports_cap = if c.c_imports_cap == 0 then 4 else 2 * c.c_imports_cap
-        $grow(c.c_imports, c.c_imports_cap, CImport)
-    }
-    c.c_imports!![c.nc_imports] = CImport.{ .file = file, .token = tokens[root], .path = path, .prefix = prefix, .nprefixes = nprefixes, .name = name }
-    c.nc_imports += 1
+    c.c_imports.push(CImport.{ .file = file, .token = tokens[root], .path = path, .prefix = prefix, .nprefixes = nprefixes, .name = name })
     return true
 }
 
 fn c_import_named(c: *Checker, file: u32, id: u32) -> u32 {
-    for k in 0..c.nc_imports {
-        imp := c.c_imports!![k]
+    for k in 0..u32(c.c_imports.len) {
+        imp := c.c_imports[k]
         if imp.file == file and u32(imp.name) == id {
             return k
         }
@@ -4714,7 +4707,7 @@ fn c_import_named(c: *Checker, file: u32, id: u32) -> u32 {
         report(c, file, f.nodes.tokens[node], .package_value, 0, 0)
         return poison
     }
-    imp := c.c_imports!![k]
+    imp := c.c_imports[k]
     if imp.source == 0 {
         return poison
     }

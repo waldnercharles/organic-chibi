@@ -221,7 +221,7 @@ main(int argc, char **argv)
         double t2 = now();
         u64 c2 = cpu_cycles(&i2);
         u64 a2 = all_cycles();
-        diags = c.ndiags;
+        diags = c.diags.len;
         if (diags) {
             check_print_diagnostics(stderr, &c);
             return 1;

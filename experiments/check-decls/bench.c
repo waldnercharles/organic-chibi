@@ -103,7 +103,7 @@ main(int argc, char **argv)
         check_package(&c);
         decls = c.decls.count - 1;
         types = c.types.count;
-        diags = c.ndiags;
+        diags = c.diags.len;
         check_free(&c);
         cpu_counters(&i1, &c1);
         clock_gettime(CLOCK_MONOTONIC, &t1);

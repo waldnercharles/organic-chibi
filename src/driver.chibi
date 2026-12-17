@@ -235,7 +235,7 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
         return false
     }
     check_package(&p.c)
-    if p.c.ndiags != 0 {
+    if p.c.diags.len != 0 {
         write_diagnostics(err, &p.c)
         return false
     }

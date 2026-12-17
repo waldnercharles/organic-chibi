@@ -27,7 +27,7 @@ main(int argc, char **argv)
     Checker ch;
     check_init(&ch, &lx.names, &f, 1);
     check_package(&ch);
-    if (ch.ndiags) {
+    if (ch.diags.len) {
         check_print_diagnostics(stderr, &ch);
         return 1;
     }

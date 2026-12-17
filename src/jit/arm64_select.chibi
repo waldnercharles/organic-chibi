@@ -3752,7 +3752,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: TypeId, regs: *Regs) -> u32 {
 }
 
 @noinline fn emit_adapter(e: *Emit, decl: u32, n: *Native) {
-    params := e.c.lists + e.c.types.arg0[e.c.decls.types[decl]]
+    params := e.c.lists.ptr + e.c.types.arg0[e.c.decls.types[decl]]
     in_ := ArgCursor.{}
     out := ArgCursor.{ .ints = FIRST_INT_ARG, .floats = 0, .stack = 0 }
     {

@@ -68,7 +68,7 @@ check_files(Package *p, const char *const *texts, const char *const *paths, u32 
         memcpy(p->c.target, target, sizeof p->c.target);
     }
     check_package(&p->c);
-    if (p->c.ndiags) {
+    if (p->c.diags.len) {
         check_print_diagnostics(stderr, &p->c);
         return false;
     }

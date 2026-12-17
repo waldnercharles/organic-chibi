@@ -72,7 +72,7 @@ compile(Program *p, const char *text, u32 flags)
                             false, !parser.dollar_params, parser.growable };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     check_package(&p->c);
-    if (p->c.ndiags != 0 || !jit_compile(&p->n, &p->c, CONVENTION_HOST, flags)) {
+    if (p->c.diags.len != 0 || !jit_compile(&p->n, &p->c, CONVENTION_HOST, flags)) {
         return false;
     }
     native_wait(&p->n);

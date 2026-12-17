@@ -820,7 +820,7 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
     if c.target[0] != TARGET_OS_HOST or c.target[1] != TARGET_ARCH_HOST {
         return EVAL_C_TARGET
     }
-    params := c.lists + c.types.arg0[fn_]
+    params := c.lists.ptr + c.types.arg0[fn_]
     variadic := c.types.arg1[fn_] & FN_VARIADIC != 0
     n := list[0]
     if target_os == .macos and target_arch == .arm64 and n > params[0] {
@@ -1062,7 +1062,7 @@ fn eval_fill_entries() {
 }
 
 fn eval_c_callable(c: *Checker, fn_: TypeId) -> bool {
-    params := c.lists + c.types.arg0[fn_]
+    params := c.lists.ptr + c.types.arg0[fn_]
     ret := return_type(c, fn_)
     if c.types.arg1[fn_] & FN_REST or ret != .void and !eval_c_scalar(c, ret) {
         return false
@@ -1140,37 +1140,28 @@ fn eval_release(e: *Evaluator) {
 }
 
 fn eval_push_entry(c: *Checker, node: u32, value: Operand) -> u32 {
-    if c.ncode_entries + c.ncode_stack >= CODE_LIMIT {
+    if c.code_entries.len + c.code_stack.len >= CODE_LIMIT {
         return EVAL_MEMORY
     }
-    if c.ncode_stack == c.code_stack_cap {
-        c.code_stack_cap *= 2
-        $grow(c.code_stack, c.code_stack_cap, CodeEntry)
-    }
-    c.code_stack[c.ncode_stack] = CodeEntry.{ .node = node, .value = value }
-    c.ncode_stack += 1
+    c.code_stack.push(CodeEntry.{ .node = node, .value = value })
     return 0
 }
 
 fn eval_text(c: *Checker, n: u64) -> u32 {
-    if u64(c.ncode_text) + n > u64(DATA_LIMIT) {
+    if u64(c.code_text.len) + n > u64(DATA_LIMIT) {
         return EVAL_MEMORY
     }
-    need := c.ncode_text + u32(n)
-    if need > c.code_text_cap {
-        c.code_text_cap = 2 * need
-        c.code_text = resize(c.code_text, u64(c.code_text_cap), 1)
-    }
+    c.code_text.reserve(int(n))
     return 0
 }
 
 fn eval_site_token(c: *Checker, node: u32) -> u32 {
-    file := c.code_opens[c.ncode_opens - 1].value.file
+    file := c.code_opens[c.code_opens.len - 1].value.file
     return c.files[file].nodes.tokens[node]
 }
 
 fn eval_site_file(c: *Checker) -> u32 {
-    return c.code_opens[c.ncode_opens - 1].value.file
+    return c.code_opens[c.code_opens.len - 1].value.file
 }
 
 @noinline fn eval_site_value(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, x: [*]u32) -> u32 {
@@ -1218,9 +1209,8 @@ fn eval_site_file(c: *Checker) -> u32 {
             return EVAL_MEMORY
         }
         if n != 0 {
-            c.code_text[c.ncode_text:n] = bitcast([*]u8, p)[0:n]
+            c.code_text.push_all(bitcast([*]u8, p)[0:n])
         }
-        c.ncode_text += u32(n)
         return 0
     }
 
@@ -1235,16 +1225,15 @@ fn eval_site_file(c: *Checker) -> u32 {
     if eval_text(c, n) != 0 {
         return EVAL_MEMORY
     }
-    _ = write_hole_part(c, o, c.code_text + c.ncode_text)
-    c.ncode_text += u32(n)
+    _ = write_hole_part(c, o, c.code_text.extend(int(n)).ptr)
     return 0
 }
 
 fn eval_take_name(e: *Evaluator) -> NameId {
     c := e.c
-    text := c.code_text + e.text_base
-    len := c.ncode_text - e.text_base
-    c.ncode_text = e.text_base
+    text := c.code_text.ptr + e.text_base
+    len := u32(c.code_text.len) - e.text_base
+    c.code_text.resize(e.text_base)
     return kept_name(c, text, len)
 }
 
@@ -1261,48 +1250,34 @@ fn eval_take_name(e: *Evaluator) -> NameId {
 
 @noinline fn eval_drop_opens(e: *Evaluator) {
     c := e.c
-    while c.ncode_opens > e.opens_base and c.code_opens[c.ncode_opens - 1].depth >= e.depth {
-        c.ncode_stack = c.code_opens[c.ncode_opens - 1].mark
-        c.ncode_opens -= 1
+    while c.code_opens.len > e.opens_base and c.code_opens[c.code_opens.len - 1].depth >= e.depth {
+        c.code_stack.resize(c.code_opens.pop().mark)
     }
 }
 
 @noinline fn eval_close(e: *Evaluator, open: u32, out: *u64) -> u32 {
     c := e.c
-    while c.ncode_opens > e.opens_base {
-        top := &c.code_opens[c.ncode_opens - 1]
+    while c.code_opens.len > e.opens_base {
+        top := &c.code_opens[c.code_opens.len - 1]
         if top.depth == e.depth and top.open == open {
             break
         }
-        c.ncode_stack = top.mark
-        c.ncode_opens -= 1
+        c.code_stack.resize(top.mark)
+        _ = c.code_opens.pop()
     }
-    if c.ncode_opens == e.opens_base {
+    if c.code_opens.len == e.opens_base {
         return EVAL_UNSUPPORTED
     }
 
-    c.ncode_opens -= 1
-    r := c.code_opens[c.ncode_opens]
-    n := c.ncode_stack - r.mark
-    if c.ncodes == c.codes_cap {
-        c.codes_cap *= 2
-        $grow(c.codes, c.codes_cap, CodeValue)
-    }
-    if c.ncode_entries + n > c.code_entries_cap {
-        c.code_entries_cap = 2 * (c.ncode_entries + n)
-        $grow(c.code_entries, c.code_entries_cap, CodeEntry)
-    }
-    if n != 0 {
-        c.code_entries[c.ncode_entries:n] = c.code_stack[r.mark:n]
-    }
+    r := c.code_opens.pop()
+    n := u32(c.code_stack.len) - r.mark
     v := r.value
-    v.first = c.ncode_entries
+    v.first = u32(c.code_entries.len)
     v.count = n
-    c.ncode_entries += n
-    c.codes[c.ncodes] = v
-    c.ncodes += 1
-    c.ncode_stack = r.mark
-    out.* = u64(c.ncodes)
+    c.code_entries.push_all(c.code_stack[r.mark:n])
+    c.codes.push(v)
+    c.code_stack.resize(r.mark)
+    out.* = u64(c.codes.len)
     return 0
 }
 
@@ -1343,20 +1318,15 @@ fn eval_take_name(e: *Evaluator) -> NameId {
         return eval_parse(e, f, vals, i, x, out)
     }
     if a == QUOTE_OPEN {
-        if c.ncodes >= CODE_LIMIT {
+        if c.codes.len >= CODE_LIMIT {
             return EVAL_MEMORY
         }
-        if c.ncode_opens == c.code_opens_cap {
-            c.code_opens_cap *= 2
-            $grow(c.code_opens, c.code_opens_cap, CodeOpen)
-        }
-        c.code_opens[c.ncode_opens] = CodeOpen.{
+        c.code_opens.push(CodeOpen.{
             .open = i,
             .depth = e.depth,
-            .mark = c.ncode_stack,
+            .mark = u32(c.code_stack.len),
             .value = CodeValue.{ .file = x[0], .begin = x[1], .end = x[2], .first_item = x[3], .nitems = x[4], .kind = CodeKind(u8(x[5])) },
-        }
-        c.ncode_opens += 1
+        })
         return 0
     }
     if a == QUOTE_CONST {
@@ -1518,7 +1488,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     d.types[inst] = add_type(c, type_kind, inst, 0)
     copy := d.copies[f.decl]
     for k in site.first..site.first + site.count {
-        cap := c.captures!![k]
+        cap := c.captures[k]
         v := if cap.slot == NO_SLOT then cap.value else keep_capture(c, e, f.decl, token, cap.type, frame + m.offsets[cap.slot])
         if v.type == .none {
             return 0
@@ -1538,27 +1508,27 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
 @noinline fn eval_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, x: [*]u32, out: *u64) -> u32 {
     c := e.c
     token := x[0]
-    site := c.type_sites!![x[1]]
-    base := c.ngeneric_args
+    site := c.type_sites[x[1]]
+    base := u32(c.generic_args.len)
     add_generic_arg(c, GenericArg.{ .value = u64(f.decl), .kind = GENERIC_CAPTURE })
     for k in site.first..site.first + site.count {
-        cap := c.captures!![k]
+        cap := c.captures[k]
         value := if cap.slot == NO_SLOT then u64(cap.value.type) << 32 | u64(cap.value.ref) else content_hash(e, cap.type, frame + m.offsets[cap.slot])
         add_generic_arg(c, GenericArg.{ .value = value, .node = cap.node, .kind = GENERIC_CAPTURE })
     }
-    n := c.ngeneric_args - base
+    n := u32(c.generic_args.len) - base
     gen := 0x80000000 | x[1]
     hash := instance_hash(c, gen, base, n)
     inst := find_instance(c, gen, base, n, hash)
     if inst == 0 {
         inst = make_type_expr(e, f, m, frame, site, token)
         if inst == 0 {
-            c.ngeneric_args = base
+            c.generic_args.resize(base)
             return EVAL_REPORTED
         }
         add_instance(c, InstanceSlot.{ .hash = hash, .decl = inst, .generic = gen, .args = base, .nargs = n, .file = site.file, .token = token })
     } else {
-        c.ngeneric_args = base
+        c.generic_args.resize(base)
     }
     out.* = u64(c.decls.types[inst])
     return 0
@@ -2430,7 +2400,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             }
             .drop, .prefetch, .block, .loop, .nop => {}
             .ret => {
-                if c.ncode_opens > e.opens_base {
+                if c.code_opens.len > e.opens_base {
                     eval_drop_opens(e)
                 }
                 if is_aggregate(c, type) {
@@ -2559,17 +2529,17 @@ fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
         .memory = memory!!,
         .base = c.eval_used,
         .top = c.eval_used,
-        .opens_base = c.ncode_opens,
-        .stack_base = c.ncode_stack,
-        .text_base = c.ncode_text,
+        .opens_base = u32(c.code_opens.len),
+        .stack_base = u32(c.code_stack.len),
+        .text_base = u32(c.code_text.len),
         .heap = c.eval_heap,
     }
     m := eval_maps(c, &f)
     none: [1]u64 = .[0]
     failure := eval_run(e, &f, m, none[0..].ptr, result)
-    c.ncode_opens = e.opens_base
-    c.ncode_stack = e.stack_base
-    c.ncode_text = e.text_base
+    c.code_opens.resize(e.opens_base)
+    c.code_stack.resize(e.stack_base)
+    c.code_text.resize(e.text_base)
     eval_free_maps(m)
     for k in 0..e.nmaps {
         if e.maps[k] {

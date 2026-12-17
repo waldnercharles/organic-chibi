@@ -60,7 +60,7 @@ check_text(Program *p, const char *text, bool release_fast, bool entry)
     check_init(&p->c, &p->lx.names, &p->file, 1);
     p->c.release_fast = release_fast;
     check_package(&p->c);
-    if (p->c.ndiags) {
+    if (p->c.diags.len) {
         check_print_diagnostics(stderr, &p->c);
         return false;
     }
@@ -512,7 +512,7 @@ rejects(const char *text)
                            true,  !parser.dollar_params, parser.growable };
     check_init(&p.c, &p.lx.names, &p.file, 1);
     check_package(&p.c);
-    bool ok = count >= 0 && p.c.ndiags == 0 && !jit_compile(&p.n, &p.c, CONVENTION_HOST, 0) &&
+    bool ok = count >= 0 && p.c.diags.len == 0 && !jit_compile(&p.n, &p.c, CONVENTION_HOST, 0) &&
               p.n.error && strstr(p.n.error, "supports only") != NULL;
     if (!ok) {
         fprintf(stderr, "jit test: expected the backend to reject\n%s", text);

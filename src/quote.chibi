@@ -1,15 +1,10 @@
 fn mark_slot_file(c: *Checker, file: u32) {
-    if c.nslot_points + 2 > c.slot_points_cap {
-        c.slot_points_cap = 2 * c.slot_points_cap + 2
-        $grow(c.slot_points, c.slot_points_cap, u32)
-    }
     at := c.body.code.nslots - c.body.first_slot
     if c.body.foreign_from == NO_SLOT {
         c.body.foreign_from = at
     }
-    c.slot_points[c.nslot_points] = at
-    c.slot_points[c.nslot_points + 1] = file
-    c.nslot_points += 2
+    c.slot_points.push(at)
+    c.slot_points.push(file)
 }
 
 @noinline fn foreign_temp(c: *Checker, type: TypeId) -> u32 {
@@ -22,7 +17,7 @@ fn mark_slot_file(c: *Checker, file: u32) {
 @noinline fn foreign_file(c: *Checker, slot: u32) -> u32 {
     file := c.body.home
     k := c.body.points
-    while k < c.nslot_points and c.slot_points[k] <= slot {
+    while k < c.slot_points.len and c.slot_points[k] <= slot {
         file = c.slot_points[k + 1]
         k += 2
     }
@@ -252,9 +247,9 @@ fn emit_name_part(c: *Checker, o: Operand) {
     hi := item_after(f.nodes.top_ends, first, first + n, end)
     list := quote_open(c, file, body, end, lo, hi - lo, .list)
     reserve_stack(c, value - node + 2)
-    push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.for_start)), c.nscope)
+    push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.for_start)), u32(c.scope.len))
     walk(c, decl, node + 1, value)
-    if c.nfacts != c.body.facts {
+    if c.facts.len != c.body.facts {
         drop_between(c, file, value, end)
     }
     open_for(c, file, value, tokens[value], kinds[value - 1] == .range_inclusive)
@@ -320,21 +315,16 @@ fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u
         return end
     }
     v = check_convert(c, file, subject_token, v, type)
-    if c.nswitches == c.switches_cap {
-        c.switches_cap *= 2
-        $grow(c.switches, c.switches_cap, Switch)
-    }
-    c.switches[c.nswitches] = Switch.{
+    c.switches.push(Switch.{
         .at = check_emit(c, .switch, type, operand_ir(c, v), 0),
         .type = type,
         .token = token,
-        .first_case = c.ncases,
+        .first_case = u32(c.cases.len),
         .default_arm = NO_SLOT,
         .loop = NO_SLOT,
-        .facts = c.nfacts,
+        .facts = u32(c.facts.len),
         .node = node,
-    }
-    c.nswitches += 1
+    })
     i := next_branch(kinds, node)
     while kinds[i] == .comptime_case {
         arm := choice_then(kinds, i)
@@ -352,8 +342,7 @@ fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u
     }
     emit(c, .end, .none, 0, 0)
     finish_cases(c, file)
-    c.nswitches -= 1
-    c.ncases = c.switches[c.nswitches].first_case
+    c.cases.resize(c.switches.pop().first_case)
     return end
 }
 
@@ -457,7 +446,7 @@ fn never_narrow(c: *Checker, slot: u32) {
 @noinline fn check_placed_writes(c: *Checker, file: u32, begin: u32, end: u32, parent: NodeKind) {
     f := &c.files[file]
     kinds := f.nodes.kinds
-    held := c.nloops > c.body.loops or c.nswitches != 0
+    held := c.loops.len > c.body.loops or c.switches.len != 0
     i := begin
     while i < end {
         next := if i + 1 == end then parent else kinds[i + 1]
@@ -621,10 +610,10 @@ fn members_of(c: *Checker, decl: u32) -> CodeKind {
         return poison
     }
 
-    first := c.nscratch
+    first := u32(c.scratch.len)
     place_walk(c, decl, h, token, .none)
     if v.file != c.body.home {
-        for k in first..c.nscratch {
+        for k in first..c.scratch.len {
             c.scratch[k].node = site
         }
     }
@@ -683,7 +672,7 @@ fn members_of(c: *Checker, decl: u32) -> CodeKind {
 }
 
 @noinline fn place_copies(c: *Checker, decl: u32, list: u32, token: u32) {
-    loop := c.nloops
+    loop := u32(c.loops.len)
     open_copies(c)
     reachable := c.body.reachable
     v := c.codes[list - 1]
@@ -788,7 +777,7 @@ fn parse_path(c: *Checker, file: u32, token: u32) -> [*]u8 {
     name := names_intern(c.names, message, u32(strlen(message)))
     grow_name_tables(c)
     report(c, file, token, .parse_text, line, col)
-    c.diags[c.ndiags - 1].name = name
+    c.diags[c.diags.len - 1].name = name
 }
 
 fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
@@ -848,20 +837,15 @@ fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
         add_runtime(c)
     }
     expr := p.top_count == 1 and count > 0 and nodes.kinds[count - 1] == .expr_stmt
-    if c.ncodes == c.codes_cap {
-        c.codes_cap *= 2
-        $grow(c.codes, c.codes_cap, CodeValue)
-    }
-    c.codes[c.ncodes] = CodeValue.{
+    c.codes.push(CodeValue.{
         .file = k,
         .end = if expr then u32(count) - 1 else u32(count),
         .nitems = u32(p.top_count),
-        .first = c.ncode_entries,
+        .first = u32(c.code_entries.len),
         .kind = if expr then CodeKind.expr else .block,
         .parsed = true,
-    }
-    c.ncodes += 1
-    return c.ncodes
+    })
+    return u32(c.codes.len)
 }
 
 @noinline fn call_parse(c: *Checker, file: u32, token: u32, first_arg: u32, nargs: u32) -> Operand {
@@ -925,7 +909,7 @@ fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
     tokens := f.nodes.tokens
     list := c.types.arg0[c.decls.types[callee]]
     nparams := c.lists[list]
-    ndiags := c.ndiags
+    ndiags := u32(c.diags.len)
     reserve_stack(c, end - first + 2)
     outer := begin_dollar(c, decl)
     walk(c, decl, first + 1, first + 3)

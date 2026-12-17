@@ -842,7 +842,7 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
 
 fn put_c_params(s: *Source, type: TypeId) {
     c := s.c
-    params := c.lists + c.types.arg0[type]
+    params := c.lists.ptr + c.types.arg0[type]
     for p in 0..params[0] {
         write_cstring(s.out, if p != 0 then ", " else "")
         put_declaration(s, TypeId(params[1 + p]), 's', p)
@@ -1385,7 +1385,7 @@ fn put_splat(s: *Source, i: u32, type: TypeId, a: u32) {
 fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [*]u32) {
     c := s.c
     fn_ := if kind != .call_value then c.decls.types[callee] else if callee & IR_CONST then s.code.consts[s.fn.first_const + (callee & ~u32(IR_CONST))].type else c_source_value_type(s, callee)
-    params := c.lists + c.types.arg0[fn_]
+    params := c.lists.ptr + c.types.arg0[fn_]
     n := list[0]
     result := c.types.kinds[type]
     flagged := check_is_flag_optional(c, type)
@@ -2040,7 +2040,7 @@ fn mark_reached_structs(s: *Source, needed: [*]u8) {
     t := &c.types
     for type in u32(NFIXED_TYPES)..t.count {
         if t.kinds[type] == TYPE_FN {
-            params := c.lists + t.arg0[type]
+            params := c.lists.ptr + t.arg0[type]
             for p in 0..params[0] {
                 mark_struct(c, needed, TypeId(params[1 + p]))
             }
@@ -2129,7 +2129,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         put_failable_type(&s, TypeId(t))
     }
     needed := bitcast([*]u8, calloc(u64(c.decls.count), 1)!!)
-    if c.nc_imports != 0 {
+    if c.c_imports.len != 0 {
         mark_reached_structs(&s, needed)
     }
     for d in 1..c.decls.count {
@@ -2281,7 +2281,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
         if kind in .{TYPE_POINTER, TYPE_OPTIONAL, TYPE_MANY, TYPE_SLICE, TYPE_ARRAY} {
             depth = c_source_push_type(stack, depth, seen, TypeId(t.arg0[type]))
         } else if kind == TYPE_FN {
-            params := c.lists + t.arg0[type]
+            params := c.lists.ptr + t.arg0[type]
             for p in 0..params[0] {
                 depth = c_source_push_type(stack, depth, seen, TypeId(params[1 + p]))
             }
@@ -2297,8 +2297,8 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
     }
 
     write(out, "#include <stddef.h>\n")
-    for k in 0..c.nc_imports {
-        imp := c.c_imports!![k]
+    for k in 0..c.c_imports.len {
+        imp := c.c_imports[k]
         if c.check_imports and imp.source != 0 {
             f := &c.files[imp.file]
             start := f.tokens.starts[imp.path]

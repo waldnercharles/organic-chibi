@@ -2137,7 +2137,7 @@ fn select_unsupported(e: *Emit, type: TypeId) -> [*]u8 {
 }
 
 fn param_types(e: *Emit, decl: u32) -> [*]u32 {
-    return e.c.lists + e.c.types.arg0[e.c.decls.types[decl]]
+    return e.c.lists.ptr + e.c.types.arg0[e.c.decls.types[decl]]
 }
 
 fn first_class(e: *Emit, type: TypeId) -> u32 {
@@ -2229,7 +2229,7 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
 }
 
 @noinline fn build_plan(e: *Emit, fn_: TypeId) -> u32 {
-    list := e.c.lists + e.c.types.arg0[fn_]
+    list := e.c.lists.ptr + e.c.types.arg0[fn_]
     params := list + 1
     at := e.nplans
     e.plans = bitcast([*]u32, jit_grow(bitcast(?[*]u8, e.plans), &e.plans_cap, at + PLAN_HEAD + 2 * list[0], sizeof(u32))!!)
@@ -2425,7 +2425,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
         return
     }
     if plan[PLAN_REFUSED] != 0 {
-        refuse(e, select_unsupported(e, TypeId((e.c.lists + e.c.types.arg0[fn_])[plan[PLAN_REFUSED]])))
+        refuse(e, select_unsupported(e, TypeId((e.c.lists.ptr + e.c.types.arg0[fn_])[plan[PLAN_REFUSED]])))
         return
     }
 

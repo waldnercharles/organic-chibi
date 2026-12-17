@@ -25,13 +25,11 @@ fn meta_enum(c: *Checker) -> TypeId {
     d.phases[decl] = PHASE_CHECKED
     d.types[decl] = type
 
-    first := c.nmembers
+    first := u32(c.members.len)
     n := u32(META_KIND_NAMES.len)
-    reserve_members(c, n)
     for i in 0..n {
-        c.members[first + i] = Member.{ .name = meta_name(c, META_KIND_NAMES[i]), .value = exact_int(&c.exacts, int(i)) }
+        c.members.push(Member.{ .name = meta_name(c, META_KIND_NAMES[i]), .value = exact_int(&c.exacts, int(i)) })
     }
-    c.nmembers += n
     d.members[decl] = first
     d.member_counts[decl] = n
     index_members(c, decl, first)
@@ -49,13 +47,11 @@ fn meta_struct(c: *Checker) -> TypeId {
     d.kinds[decl] = DECL_STRUCT
     d.types[decl] = type
 
-    first := c.nmembers
-    reserve_members(c, 4)
-    c.members[first] = Member.{ .name = meta_name(c, "name"), .type = .string, .value = MEMBER_NONE }
-    c.members[first + 1] = Member.{ .name = .type, .type = .type_value, .value = MEMBER_NONE }
-    c.members[first + 2] = Member.{ .name = meta_name(c, "offset"), .type = .i64, .value = MEMBER_NONE }
-    c.members[first + 3] = Member.{ .name = meta_name(c, "value"), .type = .i64, .value = MEMBER_NONE }
-    c.nmembers += 4
+    first := u32(c.members.len)
+    c.members.push(Member.{ .name = meta_name(c, "name"), .type = .string, .value = MEMBER_NONE })
+    c.members.push(Member.{ .name = .type, .type = .type_value, .value = MEMBER_NONE })
+    c.members.push(Member.{ .name = meta_name(c, "offset"), .type = .i64, .value = MEMBER_NONE })
+    c.members.push(Member.{ .name = meta_name(c, "value"), .type = .i64, .value = MEMBER_NONE })
     d.members[decl] = first
     d.member_counts[decl] = 4
     index_members(c, decl, first)

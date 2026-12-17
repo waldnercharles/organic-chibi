@@ -79,7 +79,7 @@ run_files(const char *label, u32 index, char **texts, u32 n, bool release_fast, 
     check_init(&u.c, &u.lx.names, u.files, n);
     u.c.release_fast = release_fast;
     check_package(&u.c);
-    if (u.c.ndiags) {
+    if (u.c.diags.len) {
         skipped++;
     } else {
         emit_hash(label, index, &u.c);

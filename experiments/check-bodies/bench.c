@@ -104,7 +104,7 @@ main(int argc, char **argv)
         check_package(&c);
         decls = c.decls.count - 1;
         types = c.types.count;
-        diags = c.ndiags;
+        diags = c.diags.len;
         if (r == 0 && diags) {
             check_print_diagnostics(stderr, &c);
         }
