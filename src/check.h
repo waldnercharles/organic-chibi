@@ -229,14 +229,7 @@ typedef struct
     u32 held;
     u32 index_type;
     u32 type;
-    u32 offset;
 } SoaElem;
-
-typedef struct
-{
-    SoaElem range;
-    u32 elem;
-} LoopAlias;
 
 typedef struct
 {
@@ -729,16 +722,11 @@ typedef struct
     u32 growables_mask;
     u32 ngrowables;
     u32 array_literals[2];
-    u32 array_clones[2];
-    bool kept_growables;
     CImport *c_imports;
     u32 nc_imports;
     u32 c_imports_cap;
     Operand c_member;
     bool check_imports;
-    LoopAlias *loop_aliases;
-    u32 nloop_aliases;
-    u32 loop_aliases_cap;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
