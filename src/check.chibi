@@ -14725,6 +14725,9 @@ fn target_type(c: *Checker, k: u32) -> TypeId {
     }
 
     d := &c.decls
+    if d.count == d.cap {
+        reserve_decl(c)
+    }
     decl := d.count
     d.count += 1
     type := add_type(c, TYPE_ENUM, decl, u64(TypeId.u8))
@@ -17609,7 +17612,9 @@ fn check_body(c: *Checker, decl: u32) {
 @noinline fn declare_args(c: *Checker, file: u32, node: u32) {
     d := &c.decls
     type := slice_type(c, .cstring)
-    assert(d.count < d.cap)
+    if d.count == d.cap {
+        reserve_decl(c)
+    }
     decl := d.count
     d.count += 1
     d.names[decl] = NameId.args

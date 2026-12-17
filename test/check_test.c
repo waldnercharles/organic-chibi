@@ -15368,6 +15368,27 @@ static const char TARGET_DECLS[] =
     "enum TargetOs: u8 { linux = 0, macos = 1, windows = 2 }\n"
     "enum TargetArch: u8 { arm64 = 0, x86_64 = 1 }\n";
 
+static const char TARGET_AFTER_TUPLES[] =
+    "fn a() -> (int, int) {\n"
+    "    return .{ 1, 2 }\n"
+    "}\n"
+    "\n"
+    "fn b() -> (int, u8) {\n"
+    "    return .{ 1, 2 }\n"
+    "}\n"
+    "\n"
+    "fn pick() -> int {\n"
+    "    x, y := a()\n"
+    "    p, q := b()\n"
+    "    return if target_os == .linux then x + y + p + int(q) else 0\n"
+    "}\n";
+
+static const char TARGET_AFTER_TUPLES_DECLS[] =
+    "fn a() -> (int, int)\n"
+    "fn b() -> (int, u8)\n"
+    "fn pick() -> int\n"
+    "enum TargetOs: u8 { linux = 0, macos = 1, windows = 2 }\n";
+
 static const char TARGET_ERRORS[] =
     "fn f(x: int) -> int {\n"
     "    if target_os == .armm64 {\n"
@@ -15456,6 +15477,7 @@ TEST_CASE(targets)
     REQUIRE(dumps_for_target(TARGET_PROGRAM, false, NAME_LINUX, NAME_X86_64, TARGET_DECLS));
     REQUIRE(dumps_for_target(TARGET_ERRORS, true, NAME_LINUX, NAME_X86_64, TARGET_ERRORS_IR));
     REQUIRE(dumps_for_target(TARGET_SHADOWED, true, NAME_MACOS, NAME_ARM64, TARGET_SHADOWED_IR));
+    REQUIRE(dumps_for_target(TARGET_AFTER_TUPLES, false, NAME_LINUX, NAME_X86_64, TARGET_AFTER_TUPLES_DECLS));
     return true;
 }
 
