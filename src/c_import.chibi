@@ -256,7 +256,7 @@ const STUB_TEXTS := string.[
     "it is a macro that takes a type",
     "it is a macro that uses the type of its argument",
     "it is a macro that changes its argument or takes its address",
-    "it is a macro whose result has the type of a field, which the import can't name",
+    "it is a macro whose result depends on a field's type, which the import can't know",
 ]
 
 const TY_VOID: u8 = 1
@@ -310,6 +310,7 @@ const CF_DOUBLE: u8 = 5
 const CS_STRING: u8 = 6
 const CA_ALIAS: u8 = 7
 const CM_FUNCTION: u8 = 8
+const CP_NIL: u8 = 9
 
 const KIND_I8: u8 = 1
 const KIND_U8: u8 = 2
@@ -347,26 +348,61 @@ const N_VALUE: u8 = 1
 const N_PARAM: u8 = 2
 const N_STRING: u8 = 3
 const N_NULL: u8 = 4
-const N_UNARY: u8 = 5
-const N_BINARY: u8 = 6
-const N_LOGIC: u8 = 7
-const N_COND: u8 = 8
-const N_CAST: u8 = 9
-const N_BITCAST: u8 = 10
-const N_CALL: u8 = 11
-const N_SWAP: u8 = 12
-const N_FIELD: u8 = 13
-const N_VAR: u8 = 14
+const N_VAR: u8 = 5
+const N_HELD: u8 = 6
+const N_LAST_LEAF: u8 = N_HELD
+const N_UNARY: u8 = 7
+const N_LOGIC: u8 = 8
+const N_COND: u8 = 9
+const N_CAST: u8 = 10
+const N_BITCAST: u8 = 11
+const N_CALL: u8 = 12
+const N_INVOKE: u8 = 13
+const N_SWAP: u8 = 14
+const N_FIELD: u8 = 15
+const N_EXACT: u8 = 16
+const N_VOID: u8 = 17
+const N_ADDRESS: u8 = 18
+const N_DECAY: u8 = 19
+const N_SIGN: u8 = 20
+const N_BINARY: u8 = 21
+const N_FIRST_PAIR: u8 = N_BINARY
+const N_COMMA: u8 = 22
+const N_OFFSET: u8 = 23
+const N_INDEX: u8 = 24
+const N_STORE: u8 = 25
 
-const H_TO: u32 = 8
-const H_ADD: u32 = 9
-const H_NEG: u32 = 25
-const H_NOT: u32 = 26
-const H_PLUS: u32 = 27
-const H_SWAP16: u32 = 28
-const H_SWAP32: u32 = 29
-const H_SWAP64: u32 = 30
-const H_BASE: u32 = 0x1FF
+const POS_PARAM: u8 = 0
+const POS_OTHER: u8 = 1
+const POS_NONNULL: u8 = 2
+
+const STORE_PLAIN: u8 = 0
+const STORE_OLD: u8 = 1
+const STORE_NEW: u8 = 2
+
+const MACRO_MAX_DEPTH: u32 = 80
+
+const SHAPE_VALUE: u8 = 1
+const SHAPE_POINTER: u8 = 2
+const SHAPE_ARRAY: u8 = 4
+const SHAPE_BITS: u8 = 3
+const SHAPE_ALL: u8 = 7
+
+const H_TO: u32 = 9
+const H_ADD: u32 = 10
+const H_NEG: u32 = 26
+const H_NOT: u32 = 27
+const H_PLUS: u32 = 28
+const H_SWAP16: u32 = 29
+const H_SWAP32: u32 = 30
+const H_SWAP64: u32 = 31
+const H_POINTER: u32 = 32
+const H_SOME: u32 = 33
+const H_EXACT: u32 = 34
+const H_SET: u32 = 35
+const H_PASS: u32 = 36
+const H_NULL: u32 = 37
+const H_BASE: u32 = 0x3FF
 
 struct CHelper {
     name: string,
@@ -379,8 +415,9 @@ const C_HELPERS := CHelper.[
     .{ "__chibi_float", "(__chibi_T: type) -> bool { return __chibi_T == f32 or __chibi_T == f64 }" },
     .{ "__chibi_promote", "(__chibi_T: type) -> type { if __chibi_T == bool or __chibi_T == i8 or __chibi_T == u8 or __chibi_T == i16 or __chibi_T == u16 { return i32 }; return if __chibi_T == uintptr then u64 else __chibi_T }" },
     .{ "__chibi_arith", "(__chibi_A: type, __chibi_B: type) -> type { __chibi_a := __chibi_promote(__chibi_A); __chibi_b := __chibi_promote(__chibi_B); if __chibi_a == f64 or __chibi_b == f64 { return f64 }; if __chibi_a == f32 or __chibi_b == f32 { return f32 }; if __chibi_a == u64 or __chibi_b == u64 { return u64 }; if __chibi_a == i64 or __chibi_b == i64 { return i64 }; return if __chibi_a == u32 or __chibi_b == u32 then u32 else i32 }" },
-    .{ "__chibi_truth", "(__chibi_x: $__chibi_A) -> bool { $if __chibi_A == bool { return __chibi_x } else if __chibi_float(__chibi_A) { return __chibi_x != 0.0 } else { return __chibi_x != 0 } }" },
-    .{ "__chibi_bits", "(__chibi_x: $__chibi_A) -> u64 { $if __chibi_signed(__chibi_A) { return bitcast(u64, i64(__chibi_x)) } else { return u64(__chibi_x) } }" },
+    .{ "__chibi_common", "(__chibi_A: type, __chibi_B: type) -> type { return if __chibi_number(__chibi_A) and __chibi_number(__chibi_B) then __chibi_arith(__chibi_A, __chibi_B) else u64 }" },
+    .{ "__chibi_truth", "(__chibi_x: $__chibi_A) -> bool { $if __chibi_A == bool { return __chibi_x } else if __chibi_float(__chibi_A) { return __chibi_x != 0.0 } else if __chibi_number(__chibi_A) { return __chibi_x != 0 } else { return bitcast(u64, __chibi_x) != 0 } }" },
+    .{ "__chibi_bits", "(__chibi_x: $__chibi_A) -> u64 { $if __chibi_signed(__chibi_A) { return bitcast(u64, i64(__chibi_x)) } else if __chibi_number(__chibi_A) { return u64(__chibi_x) } else { return bitcast(u64, __chibi_x) } }" },
     .{ "__chibi_narrow", "($__chibi_R: type, __chibi_w: u64) -> __chibi_R { $if sizeof(__chibi_R) == 8 { return bitcast(__chibi_R, __chibi_w) } else if sizeof(__chibi_R) == 4 { return bitcast(__chibi_R, u32(__chibi_w & 0xFFFFFFFF)) } else if sizeof(__chibi_R) == 2 { return bitcast(__chibi_R, u16(__chibi_w & 0xFFFF)) } else { return bitcast(__chibi_R, u8(__chibi_w & 0xFF)) } }" },
     .{ "__chibi_to", "($__chibi_R: type, __chibi_x: $__chibi_A) -> __chibi_R { $if __chibi_R == __chibi_A { return __chibi_x } else if __chibi_R == bool { return __chibi_truth(__chibi_x) } else if __chibi_A == bool { return __chibi_to(__chibi_R, i32(__chibi_x)) } else if __chibi_float(__chibi_R) or __chibi_float(__chibi_A) { return __chibi_R(__chibi_x) } else { return __chibi_narrow(__chibi_R, __chibi_bits(__chibi_x)) } }" },
     .{ "__chibi_add", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> $(__chibi_arith(__chibi_A, __chibi_B)) { $if __chibi_signed(__chibi_arith(__chibi_A, __chibi_B)) or __chibi_float(__chibi_arith(__chibi_A, __chibi_B)) { return __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_a) + __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_b) } else { return __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_a) +% __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_b) } }" },
@@ -393,18 +430,24 @@ const C_HELPERS := CHelper.[
     .{ "__chibi_xor", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> $(__chibi_arith(__chibi_A, __chibi_B)) { return __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_a) ^ __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_b) }" },
     .{ "__chibi_shl", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> $(__chibi_promote(__chibi_A)) { return __chibi_narrow($(__chibi_promote(__chibi_A)), __chibi_bits(__chibi_to($(__chibi_promote(__chibi_A)), __chibi_a)) << __chibi_bits(__chibi_b)) }" },
     .{ "__chibi_shr", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> $(__chibi_promote(__chibi_A)) { return __chibi_to($(__chibi_promote(__chibi_A)), __chibi_a) >> __chibi_to($(__chibi_promote(__chibi_A)), __chibi_b) }" },
-    .{ "__chibi_lt", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_a) < __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_b) }" },
-    .{ "__chibi_gt", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_a) > __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_b) }" },
-    .{ "__chibi_le", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_a) <= __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_b) }" },
-    .{ "__chibi_ge", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_a) >= __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_b) }" },
-    .{ "__chibi_eq", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_a) == __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_b) }" },
-    .{ "__chibi_ne", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_a) != __chibi_to($(__chibi_arith(__chibi_A, __chibi_B)), __chibi_b) }" },
+    .{ "__chibi_lt", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_a) < __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_b) }" },
+    .{ "__chibi_gt", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_a) > __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_b) }" },
+    .{ "__chibi_le", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_a) <= __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_b) }" },
+    .{ "__chibi_ge", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_a) >= __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_b) }" },
+    .{ "__chibi_eq", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_a) == __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_b) }" },
+    .{ "__chibi_ne", "(__chibi_a: $__chibi_A, __chibi_b: $__chibi_B) -> bool { return __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_a) != __chibi_to($(__chibi_common(__chibi_A, __chibi_B)), __chibi_b) }" },
     .{ "__chibi_neg", "(__chibi_a: $__chibi_A) -> $(__chibi_promote(__chibi_A)) { $if __chibi_signed(__chibi_promote(__chibi_A)) or __chibi_float(__chibi_promote(__chibi_A)) { return -__chibi_to($(__chibi_promote(__chibi_A)), __chibi_a) } else { return 0 -% __chibi_to($(__chibi_promote(__chibi_A)), __chibi_a) } }" },
     .{ "__chibi_not", "(__chibi_a: $__chibi_A) -> $(__chibi_promote(__chibi_A)) { return ~__chibi_to($(__chibi_promote(__chibi_A)), __chibi_a) }" },
     .{ "__chibi_plus", "(__chibi_a: $__chibi_A) -> $(__chibi_promote(__chibi_A)) { return __chibi_to($(__chibi_promote(__chibi_A)), __chibi_a) }" },
     .{ "__chibi_bswap16", "(__chibi_x: $__chibi_A) -> u16 { __chibi_v := __chibi_to(u16, __chibi_x); return (__chibi_v << 8) | (__chibi_v >> 8) }" },
     .{ "__chibi_bswap32", "(__chibi_x: $__chibi_A) -> u32 { __chibi_v := __chibi_to(u32, __chibi_x); return (__chibi_v << 24) | ((__chibi_v << 8) & 0xFF0000) | ((__chibi_v >> 8) & 0xFF00) | (__chibi_v >> 24) }" },
     .{ "__chibi_bswap64", "(__chibi_x: $__chibi_A) -> u64 { __chibi_v := __chibi_to(u64, __chibi_x); return (u64(__chibi_bswap32(__chibi_v & 0xFFFFFFFF)) << 32) | u64(__chibi_bswap32(__chibi_v >> 32)) }" },
+    .{ "__chibi_pointer", "($__chibi_R: type, __chibi_x: $__chibi_A) -> __chibi_R { $if __chibi_number(__chibi_A) { return bitcast(__chibi_R, __chibi_bits(__chibi_x)) } else { return bitcast(__chibi_R, __chibi_x) } }" },
+    .{ "__chibi_some", "(__chibi_p: ?*$__chibi_T) -> *__chibi_T { return __chibi_p!! }" },
+    .{ "__chibi_exact", "($__chibi_R: type, __chibi_x: __chibi_R) -> __chibi_R { return __chibi_x }" },
+    .{ "__chibi_set", "(__chibi_p: *$__chibi_R, __chibi_x: $__chibi_A) { $if __chibi_number(__chibi_R) and __chibi_number(__chibi_A) { __chibi_p.* = __chibi_to(__chibi_R, __chibi_x) } else { __chibi_p.* = __chibi_x } }" },
+    .{ "__chibi_pass", "($__chibi_R: type, __chibi_x: $__chibi_A) -> __chibi_R { __chibi_v := __chibi_pointer(?*void, __chibi_x); return bitcast(*__chibi_R, &__chibi_v).* }" },
+    .{ "__chibi_null", "($__chibi_R: type) -> __chibi_R { return __chibi_pass(__chibi_R, u64(0)) }" },
 ]
 
 const C_HELPER_OPS := u8.['+', '-', '*', '/', '%', '&', '|', '^', CT_SHL, CT_SHR, '<', '>', CT_LE, CT_GE, CT_EQ, CT_NE]
@@ -473,6 +516,7 @@ struct CObject {
     symbol: NameId,
     type: u32,
     item: u32,
+    at: u32,
     stub: u8,
     is_fn: bool,
     returns_nonnull: bool,
@@ -511,6 +555,7 @@ struct CNode {
     kind: u8,
     op: u8,
     tk: u8,
+    depth: u8,
 }
 
 struct CSpecs {
@@ -519,6 +564,7 @@ struct CSpecs {
     storage: u8,
     stub: u8,
     inline_: bool,
+    constant: bool,
 }
 
 struct CDeclarator {
@@ -606,6 +652,7 @@ struct CReader {
     nprobes: u32,
     first_macro: u32,
     header: [*]u8,
+    line_marks: [..]u32,
     nodes: [*]CNode,
     nnodes: u32,
     nodes_cap: u32,
@@ -613,7 +660,10 @@ struct CReader {
     macro_directive: u32,
     helpers: u64,
     fixed: [64]u32,
-    mx_names: u32,
+    shapes: [*]u8,
+    field_types: [*]u32,
+    mx_list: u32,
+    mx_indexed: u64,
     mx_reason: NameId,
     mx_stub: u8,
 
@@ -708,6 +758,7 @@ fn c_directive(r: *CReader, at: u64, k: u32) -> u32 {
             j += 1
         }
         r.skip_defines = src[j] == '"' and src[j + 1] == '<'
+        r.line_marks.push(u32(j))
         return k
     }
     if src[j:7] == "define " or src[j:6] == "undef " {
@@ -898,17 +949,16 @@ fn c_add_enum(r: *CReader, tag: NameId) -> u32 {
     return i
 }
 
-fn c_add_const(r: *CReader, name: NameId, v: CValue, stub: u8) {
-    if r.ordinary[name] != 0 {
-        return
-    }
+fn c_add_const(r: *CReader, name: NameId, k: CConst) {
     if r.nconsts == r.consts_cap {
         r.consts_cap *= 2
         $grow(r.consts, r.consts_cap, CConst)
     }
     i := r.nconsts
     r.nconsts += 1
-    r.consts[i] = CConst.{ .name = name, .value = v.bits, .ctype = v.ctype, .stub = stub, .item = NO_COUNT }
+    r.consts[i] = k
+    r.consts[i].name = name
+    r.consts[i].item = NO_COUNT
     r.ordinary[name] = E_CONST | i
     c_add_order(r, E_CONST | i)
 }
@@ -1699,6 +1749,7 @@ fn c_specifiers(r: *CReader, s: *CSpecs) -> bool {
         return false
     }
     s.type = if atomic then T_STUBS + STUB_ATOMIC else if named != 0 then named else c_base_type(r, mask, longs, constant)
+    s.constant = constant
     return true
 }
 
@@ -2015,7 +2066,8 @@ fn c_record(r: *CReader, is_union: bool) -> u32 {
         if tag == .none or e != 0 and e & E_KIND != E_RECORD {
             return 0
         }
-        return r.records[if e != 0 then e & E_INDEX else c_add_record(r, tag, is_union)].type
+        i := if e != 0 then e & E_INDEX else c_add_record(r, tag, is_union)
+        return r.records[i].type
     }
 
     rec := if e & E_KIND == E_RECORD and !r.records[e & E_INDEX].complete then e & E_INDEX else c_add_record(r, tag, is_union)
@@ -2126,7 +2178,9 @@ fn c_enum(r: *CReader) -> u32 {
                 c_skip_expr(r)
             }
         }
-        c_add_const(r, name, v, if known then 0 else STUB_VALUE)
+        if r.ordinary[name] == 0 {
+            c_add_const(r, name, CConst.{ .value = v.bits, .ctype = v.ctype, .stub = if known then 0 else STUB_VALUE })
+        }
         if known and v.ctype & 1 == 0 and bitcast(int, v.bits) < 0 {
             negative = true
             low = if bitcast(int, v.bits) < low then bitcast(int, v.bits) else low
@@ -2201,12 +2255,33 @@ fn c_add_object(r: *CReader, s: *CSpecs, d: *CDeclarator, body: bool) {
         .name = name,
         .symbol = d.symbol,
         .type = if is_fn then fn_type else d.type,
+        .at = r.starts[r.pos],
         .stub = stub,
         .is_fn = is_fn,
         .returns_nonnull = (s.attrs | d.attrs) & A_RETURNS_NONNULL != 0,
     }
     r.ordinary[name] = E_OBJECT | i
     c_add_order(r, E_OBJECT | i)
+}
+
+fn c_static_value(r: *CReader, type: u32, out: *CConst) -> bool {
+    start := r.pos
+    v: CValue = undefined
+    known := c_eval(r, &v) and (r.kinds[r.pos] == ',' or r.kinds[r.pos] == ';') and c_cast(r, type, v, &v)
+    r.pos = start
+    r.nstack = 0
+    r.depth = 0
+    if !known {
+        return false
+    }
+
+    kind := r.tkinds[c_resolve(r, type)]
+    out.* = CConst.{ .value = v.bits, .ctype = v.ctype, .kind = if kind == TY_BOOL then KIND_BOOL else v.kind }
+    if kind == TY_CHAR {
+        out.value &= 0xFF
+        out.kind = KIND_U8
+    }
+    return true
 }
 
 fn c_declaration(r: *CReader) -> bool {
@@ -2230,12 +2305,17 @@ fn c_declaration(r: *CReader) -> bool {
             c_add_object(r, &s, &d, true)
             return true
         }
+        k: CConst = undefined
+        known := false
         if r.kinds[r.pos] == '=' {
             r.pos += 1
+            known = s.constant and s.storage == S_STATIC and c_static_value(r, d.type, &k)
             c_skip_expr(r)
         }
         if s.storage == S_TYPEDEF {
             c_add_typedef(r, &s, &d)
+        } else if known and r.ordinary[d.name] == 0 {
+            c_add_const(r, d.name, k)
         } else {
             c_add_object(r, &s, &d, false)
         }
@@ -2308,20 +2388,6 @@ fn c_parse(r: *CReader) {
             }
         }
     }
-}
-
-fn c_add_macro(r: *CReader, name: NameId, k: CConst) {
-    if r.nconsts == r.consts_cap {
-        r.consts_cap *= 2
-        $grow(r.consts, r.consts_cap, CConst)
-    }
-    i := r.nconsts
-    r.nconsts += 1
-    r.consts[i] = k
-    r.consts[i].name = name
-    r.consts[i].item = NO_COUNT
-    r.ordinary[name] = E_CONST | i
-    c_add_order(r, E_CONST | i)
 }
 
 fn c_param_text(r: *CReader, d: u32, index: u32, len: *u32) -> [*]u8 {
@@ -2542,7 +2608,7 @@ fn c_macro(r: *CReader, name: NameId, start: u32, end: u32) {
             return
         }
         if e & E_KIND == E_OBJECT or e & E_KIND == E_CONST {
-            c_add_macro(r, name, CConst.{ .ctype = CA_ALIAS, .value = u64(e) })
+            c_add_const(r, name, CConst.{ .ctype = CA_ALIAS, .value = u64(e) })
             return
         }
     }
@@ -2551,16 +2617,26 @@ fn c_macro(r: *CReader, name: NameId, start: u32, end: u32) {
         strings = strings and r.kinds[t] == CT_STRING
     }
     if strings {
-        c_add_macro(r, name, CConst.{ .ctype = CS_STRING, .value = u64(c_string_const(r, start, end)) })
+        c_add_const(r, name, CConst.{ .ctype = CS_STRING, .value = u64(c_string_const(r, start, end)) })
         return
     }
     r.pos = start
     v: CValue = undefined
     if c_eval(r, &v) and r.pos == end {
-        c_add_macro(r, name, CConst.{ .value = v.bits, .ctype = v.ctype, .kind = v.kind })
+        c_add_const(r, name, CConst.{ .value = v.bits, .ctype = v.ctype, .kind = v.kind })
         return
     }
-    c_add_macro(r, name, CConst.{ .stub = STUB_MACRO, .reason = c_macro_reason(r, start, end) })
+    if k == '(' {
+        r.pos = start
+        n := c_mx_unary(r)
+        r.nstack = 0
+        r.depth = 0
+        if n != 0 and r.pos == end and r.nodes[n].kind == N_NULL {
+            c_add_const(r, name, CConst.{ .ctype = CP_NIL, .value = u64(r.nodes[n].type) })
+            return
+        }
+    }
+    c_add_const(r, name, CConst.{ .stub = STUB_MACRO, .reason = c_macro_reason(r, start, end) })
 }
 
 fn c_has_placeholder(r: *CReader, t: u32) -> bool {
@@ -2581,12 +2657,39 @@ fn c_mx_fail(r: *CReader, stub: u8, reason: NameId) -> u32 {
     return 0
 }
 
+fn c_mx_child(r: *CReader, x: CNode, i: u32) -> u32 {
+    if x.kind <= N_LAST_LEAF {
+        return 0
+    }
+    if x.kind == N_CALL or x.kind == N_INVOKE {
+        return if i < x.c then r.lists[x.b + i] else if i == x.c and x.kind == N_INVOKE then x.a else 0
+    }
+    if i == 0 {
+        return x.a
+    }
+    if i == 1 {
+        return if x.kind == N_LOGIC or x.kind == N_COND or x.kind >= N_FIRST_PAIR then x.b else 0
+    }
+    return if i == 2 and x.kind == N_COND then x.c else 0
+}
+
 fn c_mx_node(r: *CReader, n: CNode) -> u32 {
     assert(r.nnodes < r.nodes_cap)
-    i := r.nnodes
-    r.nodes[i] = n
+    depth: u32 = 0
+    i: u32 = 0
+    child := c_mx_child(r, n, 0)
+    while child != 0 {
+        below := u32(r.nodes[child].depth) + 1
+        depth = if below > depth then below else depth
+        i += 1
+        child = c_mx_child(r, n, i)
+    }
+
+    k := r.nnodes
+    r.nodes[k] = n
+    r.nodes[k].depth = u8(if depth > MACRO_MAX_DEPTH then MACRO_MAX_DEPTH + 1 else depth)
     r.nnodes += 1
-    return i
+    return k
 }
 
 fn c_mx_value(r: *CReader, v: CValue) -> u32 {
@@ -2655,6 +2758,61 @@ fn c_mx_kind_of(r: *CReader, type: u32, cast: bool) -> u8 {
     return if k < I128 then u8(1 + k) else KIND_OTHER
 }
 
+fn c_mx_pointer(r: *CReader, n: u32) -> u32 {
+    x := r.nodes[n]
+    t := if x.tk == KIND_OTHER then c_resolve(r, x.type) else 0
+    return if r.tkinds[t] == TY_PTR then t else 0
+}
+
+fn c_mx_scalar(r: *CReader, n: u32) -> bool {
+    return c_mx_number(r.nodes[n].tk) or c_mx_pointer(r, n) != 0
+}
+
+fn c_mx_type(r: *CReader, x: CNode) -> u32 {
+    return c_resolve(r, if x.kind == N_PARAM then r.fixed[x.a] else if x.tk == KIND_OTHER then x.type else 0)
+}
+
+fn c_mx_null(r: *CReader, type: u32, pos: u8) -> u32 {
+    return c_mx_node(r, CNode.{ .kind = N_NULL, .op = pos, .type = type, .tk = KIND_NULL })
+}
+
+fn c_mx_shape(r: *CReader, x: CNode) -> u8 {
+    if x.kind != N_FIELD and x.kind != N_HELD or x.tk != 0 {
+        return 0
+    }
+    shapes := r.shapes[x.b]
+    return if shapes & SHAPE_ALL != 0 then shapes & SHAPE_ALL else shapes >> SHAPE_BITS
+}
+
+fn c_mx_counts(r: *CReader, n: u32) -> bool {
+    x := r.nodes[n]
+    if c_mx_shape(r, x) & SHAPE_POINTER != 0 {
+        return false
+    }
+    return c_mx_number(x.tk) and !(x.tk == 0 and (x.kind == N_ADDRESS or x.kind == N_DECAY))
+}
+
+fn c_mx_nil(x: CNode) -> bool {
+    return x.tk == KIND_NULL or x.kind == N_VALUE and x.op < CF_FLOAT and x.a == 0 and x.b == 0
+}
+
+fn c_mx_convert(r: *CReader, type: u32, a: u32, cast: bool) -> u32 {
+    x := r.nodes[a]
+    tk := c_mx_kind_of(r, type, true)
+    if x.kind == N_VALUE and tk != KIND_BOOL {
+        v: CValue = undefined
+        if !c_cast(r, type, c_mx_cvalue(x), &v) {
+            return c_mx_fail(r, 0, .none)
+        }
+        return c_mx_value(r, v)
+    }
+    pointers := tk == KIND_BOOL or cast and !c_mx_float(tk)
+    if !c_mx_counts(r, a) and !(pointers and c_mx_scalar(r, a)) {
+        return c_mx_fail(r, 0, .none)
+    }
+    return c_mx_node(r, CNode.{ .kind = N_CAST, .op = u8(cast), .a = a, .type = type, .tk = tk })
+}
+
 fn c_mx_unary_op(r: *CReader, k: u8, a: u32) -> u32 {
     x := r.nodes[a]
     if x.kind == N_VALUE {
@@ -2664,13 +2822,49 @@ fn c_mx_unary_op(r: *CReader, k: u8, a: u32) -> u32 {
         }
         return c_mx_value(r, v)
     }
-    if !c_mx_number(x.tk) or k == '~' and c_mx_float(x.tk) {
+    if !(if k == '!' then c_mx_scalar(r, a) else c_mx_counts(r, a)) or k == '~' and c_mx_float(x.tk) {
         return c_mx_fail(r, 0, .none)
     }
     return c_mx_node(r, CNode.{ .kind = N_UNARY, .op = k, .a = a, .tk = if k == '!' then KIND_BOOL else c_mx_promote(x.tk) })
 }
 
-fn c_mx_binary_op(r: *CReader, k: u8, a: u32, b: u32) -> u32 {
+fn c_mx_exact(r: *CReader, n: u32) -> u32 {
+    x := r.nodes[n]
+    type := if (x.kind == N_FIELD or x.kind == N_HELD) and x.tk == 0 then r.field_types[x.b] else 0
+    kind := r.tkinds[c_resolve(r, type)]
+    if type == 0 or kind == TY_ARRAY or c_type_stub(r, type) != 0 {
+        return n
+    }
+    e := c_mx_node(r, CNode.{ .kind = N_EXACT, .a = n, .type = type, .tk = c_mx_kind_of(r, type, false) })
+    return if kind == TY_CHAR and r.char_signed then c_mx_node(r, CNode.{ .kind = N_SIGN, .a = e, .type = type, .tk = KIND_I8 }) else e
+}
+
+fn c_mx_offset(r: *CReader, k: u8, a: u32, b: u32) -> u32 {
+    elem := r.targ0[c_mx_pointer(r, a)]
+    if r.tkinds[c_resolve(r, elem)] == TY_FN or c_type_stub(r, elem) != 0 or c_mx_float(r.nodes[b].tk) {
+        return c_mx_fail(r, 0, .none)
+    }
+    n := c_mx_convert(r, T_INTS + I64, b, false)
+    return if n == 0 then 0 else c_mx_node(r, CNode.{ .kind = N_OFFSET, .op = k, .a = a, .b = n, .type = r.nodes[a].type, .tk = KIND_OTHER })
+}
+
+fn c_mx_binary_op(r: *CReader, k: u8, left: u32, right: u32) -> u32 {
+    a := left
+    b := right
+    if k == '+' or k == '-' {
+        a = if c_mx_shape(r, r.nodes[a]) & SHAPE_POINTER != 0 then c_mx_exact(r, a) else a
+        b = if c_mx_shape(r, r.nodes[b]) & SHAPE_POINTER != 0 then c_mx_exact(r, b) else b
+        if c_mx_pointer(r, a) != 0 {
+            return c_mx_offset(r, k, a, b)
+        }
+        if k == '+' and c_mx_pointer(r, b) != 0 {
+            return c_mx_offset(r, k, b, a)
+        }
+    }
+    if k == CT_EQ or k == CT_NE {
+        a = if r.nodes[a].tk == KIND_NULL then c_mx_value(r, CValue.{ .ctype = CI_ULONG }) else a
+        b = if r.nodes[b].tk == KIND_NULL then c_mx_value(r, CValue.{ .ctype = CI_ULONG }) else b
+    }
     x := r.nodes[a]
     y := r.nodes[b]
     if x.kind == N_VALUE and y.kind == N_VALUE {
@@ -2680,22 +2874,81 @@ fn c_mx_binary_op(r: *CReader, k: u8, a: u32, b: u32) -> u32 {
         }
         return c_mx_value(r, v)
     }
-    bitwise := k == '%' or k == '&' or k == '|' or k == '^' or k == CT_SHL or k == CT_SHR
-    if !c_mx_number(x.tk) or !c_mx_number(y.tk) or bitwise and (c_mx_float(x.tk) or c_mx_float(y.tk)) {
+    if k == CT_ANDAND or k == CT_OROR or c_compare(k) {
+        if !c_mx_scalar(r, a) or !c_mx_scalar(r, b) {
+            return c_mx_fail(r, 0, .none)
+        }
+        return c_mx_node(r, CNode.{ .kind = if c_compare(k) then N_BINARY else N_LOGIC, .op = k, .a = a, .b = b, .tk = KIND_BOOL })
+    }
+    shift := k == CT_SHL or k == CT_SHR
+    bitwise := shift or k == '%' or k == '&' or k == '|' or k == '^'
+    if !c_mx_counts(r, a) or !c_mx_counts(r, b) or bitwise and (c_mx_float(x.tk) or c_mx_float(y.tk)) {
         return c_mx_fail(r, 0, .none)
     }
-    if k == CT_ANDAND or k == CT_OROR {
-        return c_mx_node(r, CNode.{ .kind = N_LOGIC, .op = k, .a = a, .b = b, .tk = KIND_BOOL })
-    }
-    tk := if c_compare(k) then KIND_BOOL else if k == CT_SHL or k == CT_SHR then c_mx_promote(x.tk) else c_mx_arith(x.tk, y.tk)
-    return c_mx_node(r, CNode.{ .kind = N_BINARY, .op = k, .a = a, .b = b, .tk = tk })
+    return c_mx_node(r, CNode.{ .kind = N_BINARY, .op = k, .a = a, .b = b, .tk = if shift then c_mx_promote(x.tk) else c_mx_arith(x.tk, y.tk) })
 }
 
-fn c_mx_cond(r: *CReader, c: u32, a: u32, b: u32) -> u32 {
+fn c_mx_known(r: *CReader, n: u32) -> u32 {
+    x := r.nodes[n]
+    if x.tk != 0 {
+        return n
+    }
+    if x.kind == N_UNARY {
+        a := c_mx_known(r, x.a)
+        return if r.nodes[a].tk == 0 then n else c_mx_unary_op(r, x.op, a)
+    }
+    if x.kind == N_BINARY {
+        a := c_mx_known(r, x.a)
+        b := c_mx_known(r, x.b)
+        return if r.nodes[a].tk == 0 or r.nodes[b].tk == 0 then n else c_mx_binary_op(r, x.op, a, b)
+    }
+    return c_mx_exact(r, n)
+}
+
+fn c_mx_points(r: *CReader, n: u32) -> bool {
+    x := r.nodes[n]
+    return c_mx_pointer(r, n) != 0 or c_mx_nil(x) or x.kind == N_PARAM or x.tk == 0 or x.tk == KIND_STRING or x.kind == N_COMMA and c_mx_points(r, x.b)
+}
+
+fn c_mx_arm(r: *CReader, a: u32, other: u32) -> u32 {
+    x := r.nodes[a]
+    if c_mx_shape(r, r.nodes[other]) == SHAPE_POINTER and c_mx_nil(x) {
+        return c_mx_null(r, 0, POS_OTHER)
+    }
+    return if x.tk == 0 or x.tk == KIND_NULL or x.kind == N_VALUE and x.op == CI_INT then a else 0
+}
+
+fn c_mx_cond(r: *CReader, c: u32, left: u32, right: u32) -> u32 {
+    a := c_mx_known(r, left)
+    b := c_mx_known(r, right)
+    if a == 0 or b == 0 {
+        return 0
+    }
     x := r.nodes[c]
     y := r.nodes[a]
     z := r.nodes[b]
-    if !c_mx_number(x.tk) or !c_mx_number(y.tk) or !c_mx_number(z.tk) {
+    if !c_mx_scalar(r, c) {
+        return c_mx_fail(r, 0, .none)
+    }
+    p := c_mx_pointer(r, a)
+    q := c_mx_pointer(r, b)
+    if p != 0 or q != 0 {
+        if !c_mx_points(r, a) or !c_mx_points(r, b) {
+            return c_mx_fail(r, 0, .none)
+        }
+        t := if q == 0 or p != 0 and r.tkinds[c_resolve(r, r.targ0[q])] != TY_VOID then p else q
+        type := c_type(r, TY_PTR, r.targ0[t], 0, r.tflags[t] & TF_MANY)
+        return c_mx_node(r, CNode.{ .kind = N_COND, .a = c, .b = a, .c = b, .type = type, .tk = KIND_OTHER })
+    }
+    if y.tk == z.tk and (y.tk == KIND_VOID or y.tk == KIND_STRING) {
+        return c_mx_node(r, CNode.{ .kind = N_COND, .a = c, .b = a, .c = b, .tk = y.tk })
+    }
+    if y.tk == 0 or z.tk == 0 {
+        a = c_mx_arm(r, left, right)
+        b = c_mx_arm(r, right, left)
+        return if a == 0 or b == 0 then c_mx_fail(r, STUB_FIELD_RESULT, .none) else c_mx_node(r, CNode.{ .kind = N_COND, .a = c, .b = a, .c = b })
+    }
+    if !c_mx_number(y.tk) or !c_mx_number(z.tk) {
         return c_mx_fail(r, 0, .none)
     }
     if x.kind == N_VALUE and y.kind == N_VALUE and z.kind == N_VALUE {
@@ -2708,102 +2961,221 @@ fn c_mx_cond(r: *CReader, c: u32, a: u32, b: u32) -> u32 {
         return c_mx_value(r, v)
     }
     tk := if y.tk == KIND_BOOL and z.tk == KIND_BOOL then KIND_BOOL else c_mx_arith(y.tk, z.tk)
-    if tk == 0 {
-        return c_mx_fail(r, STUB_FIELD_RESULT, .none)
-    }
     return c_mx_node(r, CNode.{ .kind = N_COND, .a = c, .b = a, .c = b, .tk = tk })
 }
 
 fn c_mx_cast(r: *CReader, type: u32, a: u32) -> u32 {
     x := r.nodes[a]
     tk := c_mx_kind_of(r, type, true)
-    if tk == KIND_OTHER and r.tkinds[c_resolve(r, type)] == TY_PTR {
-        if x.tk == KIND_NULL or x.kind == N_VALUE and x.op < CF_FLOAT and x.a == 0 and x.b == 0 {
-            return c_mx_node(r, CNode.{ .kind = N_NULL, .type = type, .tk = KIND_NULL })
-        }
-        if x.tk == KIND_OTHER and r.tkinds[c_resolve(r, x.type)] == TY_PTR {
-            return c_mx_node(r, CNode.{ .kind = N_BITCAST, .a = a, .type = type, .tk = KIND_OTHER })
-        }
+    if tk == KIND_VOID {
+        return c_mx_node(r, CNode.{ .kind = N_VOID, .a = a, .tk = KIND_VOID })
+    }
+    if tk < KIND_PARAMS {
+        return c_mx_convert(r, type, a, true)
+    }
+    if r.tkinds[c_resolve(r, type)] != TY_PTR or c_type_stub(r, type) != 0 {
         return c_mx_fail(r, 0, .none)
     }
-    if tk >= KIND_PARAMS or !c_mx_number(x.tk) {
+    if c_mx_nil(x) {
+        return c_mx_null(r, type, POS_OTHER)
+    }
+    if c_mx_float(x.tk) or !c_mx_scalar(r, a) and x.tk != KIND_STRING {
         return c_mx_fail(r, 0, .none)
     }
-    if x.kind == N_VALUE and tk != KIND_BOOL {
-        v: CValue = undefined
-        if !c_cast(r, type, c_mx_cvalue(x), &v) {
-            return c_mx_fail(r, 0, .none)
-        }
-        return c_mx_value(r, v)
-    }
-    return c_mx_node(r, CNode.{ .kind = N_CAST, .a = a, .type = type, .tk = tk })
+    return c_mx_node(r, CNode.{ .kind = N_BITCAST, .op = POS_OTHER, .a = if x.kind == N_BITCAST then x.a else a, .type = type, .tk = KIND_OTHER })
 }
 
-fn c_accepts_nil(r: *CReader, type: u32) -> bool {
-    t := type
-    param := true
-    while r.tkinds[t] == TY_TYPEDEF {
-        t = r.typedefs[r.targ0[t]].type
-        param = false
-    }
-    flags := r.tflags[t]
-    return r.tkinds[t] == TY_PTR and flags & TF_NONNULL == 0 and (!param or flags & TF_NULLABLE != 0 or r.tkinds[c_resolve(r, r.targ0[t])] == TY_VOID)
-}
-
-fn c_mx_argument(r: *CReader, callee: NameId, type: u32, a: u32) -> u32 {
+fn c_mx_assigned(r: *CReader, type: u32, a: u32, pos: u8) -> u32 {
     tk := c_mx_kind_of(r, type, false)
     if tk < KIND_PARAMS {
-        return c_mx_cast(r, if tk == KIND_U8 then T_INTS + U8 else type, a)
+        return c_mx_convert(r, if tk == KIND_U8 then T_INTS + U8 else type, a, false)
     }
-    n := a
-    if r.nodes[a].tk != 0 and r.nodes[a].tk < KIND_PARAMS {
-        n = c_mx_cast(r, type, a)
-        if n == 0 {
-            return 0
-        }
-    }
-    x := r.nodes[n]
-    if x.tk == KIND_NULL and !c_accepts_nil(r, type) {
-        return c_mx_fail(r, 0, c_name_reason(r, "it passes NULL where `", callee, "` takes a pointer that can't be null"))
-    }
+    x := r.nodes[a]
     if tk == KIND_VOID or x.tk == KIND_VOID {
         return c_mx_fail(r, 0, .none)
     }
-    if x.kind == N_PARAM and r.fixed[x.a] == 0 {
+    t := c_resolve(r, type)
+    if r.tkinds[t] != TY_PTR {
+        return if x.tk == KIND_OTHER or x.tk == 0 or x.kind == N_PARAM then a else c_mx_fail(r, 0, .none)
+    }
+    if c_mx_nil(x) {
+        return c_mx_null(r, type, pos)
+    }
+    if !c_mx_points(r, a) {
+        return c_mx_fail(r, 0, .none)
+    }
+    if x.tk == KIND_STRING and r.targ0[t] == T_CONST_CHAR {
+        return a
+    }
+    return c_mx_node(r, CNode.{ .kind = N_BITCAST, .op = pos, .a = if x.kind == N_BITCAST then x.a else a, .type = type, .tk = KIND_OTHER })
+}
+
+fn c_line_mark(r: *CReader, at: u32) -> [*]u8 {
+    low: int = 0
+    high := r.line_marks.len
+    while low < high {
+        mid := (low + high) / 2
+        if r.line_marks[mid] <= at {
+            low = mid + 1
+        } else {
+            high = mid
+        }
+    }
+    return r.header + (if low == 0 then 0 else r.line_marks[low - 1])
+}
+
+fn c_same_file(r: *CReader, a: u32, b: u32) -> bool {
+    p := c_line_mark(r, a)
+    q := c_line_mark(r, b)
+    i: u32 = 1
+    while p[i] == q[i] and p[i] != '"' and p[i] != '\n' {
+        i += 1
+    }
+    return p == q or p[i] == q[i]
+}
+
+fn c_mx_argument(r: *CReader, callee: NameId, at: u32, type: u32, a: u32) -> u32 {
+    x := r.nodes[a]
+    t := c_resolve(r, type)
+    if x.kind == N_PARAM and r.fixed[x.a] == 0 and c_mx_kind_of(r, type, false) == KIND_OTHER {
         r.fixed[x.a] = type
+        return a
     }
-    return n
+    if r.tkinds[t] == TY_PTR and c_mx_nil(x) {
+        if r.tflags[t] & TF_NONNULL != 0 {
+            return c_mx_fail(r, 0, c_name_reason(r, "it passes NULL where `", callee, "` takes a pointer that can't be null"))
+        }
+        if at != NO_COUNT and c_same_file(r, at, r.directives[r.macro_directive].start) {
+            r.tflags[t] |= TF_NULLABLE
+        }
+    }
+    return c_mx_assigned(r, type, a, POS_PARAM)
 }
 
-fn c_mx_postfix(r: *CReader, a: u32) -> u32 {
-    n := a
-    while true {
-        k := r.kinds[r.pos]
-        at := r.starts[r.pos]
-        arrow := k == CT_OP and r.src[at] == '-' and r.src[at + 1] == '>'
-        if (k == '.' or arrow) and r.kinds[r.pos + 1] == CT_IDENT {
-            tk := r.nodes[n].tk
-            if tk != 0 and tk != KIND_PARAMS and tk != KIND_OTHER {
-                return c_mx_fail(r, 0, .none)
-            }
-            n = c_mx_node(r, CNode.{ .kind = N_FIELD, .a = n, .b = r.ids[r.pos + 1] })
-            r.pos += 2
-            continue
-        }
-        if k == CT_OP and (r.src[at] == '+' or r.src[at] == '-') and r.src[at + 1] == r.src[at] {
-            return c_mx_fail(r, STUB_ARGUMENT_PLACE, .none)
-        }
-        break
+fn c_mx_outside(r: *CReader, n: u32) -> bool {
+    x := r.nodes[n]
+    if x.kind == N_FIELD and x.op == 0 {
+        return c_mx_outside(r, x.a)
     }
-    return n
+    if x.kind == N_INDEX {
+        base := r.nodes[x.a]
+        pointer := c_mx_pointer(r, x.a) != 0 or base.kind == N_PARAM
+        return pointer or c_mx_outside(r, x.a)
+    }
+    return x.kind == N_VAR or x.kind == N_FIELD
 }
 
-fn c_mx_call(r: *CReader, o: u32) -> u32 {
-    obj := r.objects[o]
-    fn_type := obj.type
-    if obj.stub != 0 or c_fn_stub(r, fn_type) != 0 {
-        return c_mx_fail(r, 0, c_name_reason(r, "it calls `", obj.name, "`, which can't be imported"))
+fn c_mx_load(r: *CReader, n: u32) -> u32 {
+    x := r.nodes[n]
+    t := c_resolve(r, x.type)
+    if x.tk == KIND_U8 and r.tkinds[t] == TY_CHAR and r.char_signed {
+        return c_mx_node(r, CNode.{ .kind = N_SIGN, .a = n, .type = x.type, .tk = KIND_I8 })
     }
+    known := x.tk == KIND_OTHER and r.tkinds[t] == TY_ARRAY
+    shape := if known then SHAPE_ARRAY else c_mx_shape(r, x)
+    if shape & SHAPE_ARRAY == 0 {
+        return n
+    }
+    if shape != SHAPE_ARRAY {
+        return c_mx_fail(r, STUB_FIELD_RESULT, .none)
+    }
+    if !c_mx_outside(r, n) {
+        return c_mx_fail(r, STUB_ARGUMENT_PLACE, .none)
+    }
+    type := if known then c_type(r, TY_PTR, r.targ0[t], 0, TF_MANY | TF_NONNULL) else 0
+    return c_mx_node(r, CNode.{ .kind = N_DECAY, .a = n, .type = type, .tk = if known then KIND_OTHER else 0 })
+}
+
+fn c_mx_field(r: *CReader, a: u32, name: u32, arrow: bool) -> u32 {
+    x := r.nodes[a]
+    t := c_mx_type(r, x)
+    if t == 0 and (x.tk == 0 or x.tk == KIND_PARAMS) {
+        if x.kind == N_DECAY {
+            return c_mx_fail(r, 0, .none)
+        }
+        return c_mx_node(r, CNode.{ .kind = N_FIELD, .op = u8(arrow), .a = a, .b = name })
+    }
+    if arrow and r.tkinds[t] == TY_PTR {
+        t = c_resolve(r, r.targ0[t])
+    }
+    if r.tkinds[t] != TY_RECORD or c_type_stub(r, t) != 0 {
+        return c_mx_fail(r, 0, .none)
+    }
+    rec := r.records[r.targ0[t]]
+    f: u32 = 0
+    while f < rec.count and r.lists[rec.first + 2 * f] != name {
+        f += 1
+    }
+    if f == rec.count {
+        return c_mx_fail(r, 0, .none)
+    }
+    type := r.lists[rec.first + 2 * f + 1]
+    return c_mx_node(r, CNode.{ .kind = N_FIELD, .op = u8(arrow), .a = a, .b = name, .type = type, .tk = c_mx_kind_of(r, type, false) })
+}
+
+fn c_mx_index(r: *CReader, a: u32, index: u32) -> u32 {
+    base := if r.nodes[a].kind == N_DECAY then r.nodes[a].a else a
+    shape := c_mx_shape(r, r.nodes[base])
+    if shape & SHAPE_POINTER != 0 {
+        base = c_mx_exact(r, base)
+    }
+    x := r.nodes[base]
+    t := c_mx_type(r, x)
+    if t == 0 and (x.kind == N_PARAM or shape == SHAPE_ARRAY) {
+        return c_mx_node(r, CNode.{ .kind = N_INDEX, .a = base, .b = index })
+    }
+    elem := r.targ0[t]
+    tk := c_mx_kind_of(r, elem, false)
+    if r.tkinds[t] == TY_PTR and r.tkinds[c_resolve(r, elem)] == TY_FN and index == 0 {
+        return base
+    }
+    if r.tkinds[t] != TY_PTR and r.tkinds[t] != TY_ARRAY or tk == KIND_VOID or r.tkinds[c_resolve(r, elem)] == TY_FN or c_type_stub(r, elem) != 0 {
+        return c_mx_fail(r, 0, .none)
+    }
+    return c_mx_node(r, CNode.{ .kind = N_INDEX, .a = base, .b = index, .type = elem, .tk = tk })
+}
+
+fn c_mx_store(r: *CReader, op: u8, a: u32, b: u32, result: u8) -> u32 {
+    place := if r.nodes[a].kind == N_SIGN then r.nodes[a].a else a
+    if !c_mx_outside(r, place) {
+        return c_mx_fail(r, STUB_ARGUMENT_PLACE, .none)
+    }
+    x := r.nodes[place]
+    held: u32 = 0
+    value := b
+    if op != 0 {
+        held = c_mx_node(r, CNode.{ .kind = N_HELD, .b = if x.kind == N_FIELD then x.b else 0, .type = x.type, .tk = x.tk })
+        value = c_mx_binary_op(r, op, c_mx_load(r, held), b)
+    }
+    y := r.nodes[value]
+    if value == 0 or y.tk == KIND_VOID {
+        return c_mx_fail(r, 0, .none)
+    }
+    t := c_resolve(r, x.type)
+    pointer := r.tkinds[t] == TY_PTR
+    if x.tk == KIND_OTHER and y.kind == N_PARAM and r.fixed[y.a] == 0 {
+        r.fixed[y.a] = if pointer then c_type(r, TY_PTR, r.targ0[t], 0, r.tflags[t] | TF_NULLABLE) else x.type
+    } else if x.tk != 0 {
+        value = c_mx_assigned(r, x.type, value, POS_OTHER)
+    } else if c_mx_shape(r, x) == SHAPE_POINTER and c_mx_nil(y) {
+        value = c_mx_null(r, 0, POS_OTHER)
+    }
+    if value == 0 {
+        return 0
+    }
+    store := c_mx_node(r, CNode.{ .kind = N_STORE, .op = result, .a = place, .b = value, .type = x.type, .tk = x.tk })
+    if held != 0 {
+        r.nodes[held].a = store
+    }
+    return c_mx_load(r, store)
+}
+
+fn c_mx_step(r: *CReader, a: u32, k: u8, result: u8) -> u32 {
+    one := c_mx_value(r, CValue.{ .bits = 1, .ctype = CI_INT })
+    return c_mx_store(r, k, a, one, result)
+}
+
+fn c_mx_arguments(r: *CReader, fn_type: u32, callee: NameId, at: u32) -> u32 {
     list := r.targ1[fn_type]
     fixed := r.lists[list]
     variadic := r.lists[list + 1] != 0
@@ -2812,9 +3184,9 @@ fn c_mx_call(r: *CReader, o: u32) -> u32 {
     base := r.nstack
     if r.kinds[r.pos] != ')' {
         while true {
-            arg := c_mx_expr(r)
+            arg := c_mx_assign(r)
             if arg == 0 {
-                return 0
+                return NO_COUNT
             }
             r.stack[r.nstack] = arg
             r.nstack += 1
@@ -2826,7 +3198,8 @@ fn c_mx_call(r: *CReader, o: u32) -> u32 {
     }
     count := r.nstack - base
     if r.kinds[r.pos] != ')' or count < fixed or count > fixed and !variadic {
-        return c_mx_fail(r, 0, .none)
+        _ = c_mx_fail(r, 0, .none)
+        return NO_COUNT
     }
     r.pos += 1
 
@@ -2834,21 +3207,92 @@ fn c_mx_call(r: *CReader, o: u32) -> u32 {
         arg := r.stack[base + p]
         tk := r.nodes[arg].tk
         if p < fixed {
-            arg = c_mx_argument(r, obj.name, r.lists[list + 3 + 2 * p], arg)
+            arg = c_mx_argument(r, callee, at, r.lists[list + 3 + 2 * p], arg)
         } else if tk == KIND_NULL or tk == KIND_VOID {
             arg = c_mx_fail(r, 0, .none)
         }
         if arg == 0 {
-            return 0
+            return NO_COUNT
         }
         r.stack[base + p] = arg
     }
-    first := r.nlists
-    r.lists[first:count] = r.stack[base:count]
+    r.lists[r.nlists:count] = r.stack[base:count]
     r.nlists += count
     r.nstack = base
+    return count
+}
+
+fn c_mx_invoke(r: *CReader, a: u32) -> u32 {
+    callee := c_mx_exact(r, a)
+    t := c_mx_pointer(r, callee)
+    fn_type := c_resolve(r, r.targ0[t])
+    if r.tkinds[fn_type] != TY_FN or c_fn_stub(r, fn_type) != 0 {
+        return c_mx_fail(r, 0, .none)
+    }
+    x := r.nodes[a]
+    count := c_mx_arguments(r, fn_type, if x.kind == N_FIELD then NameId(x.b) else .none, NO_COUNT)
+    if count == NO_COUNT {
+        return 0
+    }
     result := r.targ0[fn_type]
-    return c_mx_node(r, CNode.{ .kind = N_CALL, .a = o, .b = first, .c = count, .type = result, .tk = c_mx_kind_of(r, result, false) })
+    return c_mx_node(r, CNode.{ .kind = N_INVOKE, .a = callee, .b = r.nlists - count, .c = count, .type = result, .tk = c_mx_kind_of(r, result, false) })
+}
+
+fn c_step(r: *CReader) -> bool {
+    p := r.src + r.starts[r.pos]
+    return r.kinds[r.pos] == CT_OP and (p[0] == '+' or p[0] == '-') and p[1] == p[0]
+}
+
+fn c_mx_postfix(r: *CReader, a: u32) -> u32 {
+    n := a
+    while n != 0 {
+        k := r.kinds[r.pos]
+        at := r.starts[r.pos]
+        arrow := k == CT_OP and r.src[at] == '-' and r.src[at + 1] == '>'
+        if (k == '.' or arrow) and r.kinds[r.pos + 1] == CT_IDENT {
+            n = c_mx_field(r, n, r.ids[r.pos + 1], arrow)
+            r.pos += 2
+            continue
+        }
+        if k == '[' {
+            r.pos += 1
+            i := c_mx_comma(r)
+            if i == 0 {
+                return 0
+            }
+            if r.kinds[r.pos] != ']' or c_mx_float(r.nodes[i].tk) {
+                return c_mx_fail(r, 0, .none)
+            }
+            r.pos += 1
+            i = c_mx_convert(r, T_INTS + I64, i, false)
+            n = if i == 0 then 0 else c_mx_index(r, n, i)
+            continue
+        }
+        if k == '(' {
+            n = c_mx_invoke(r, n)
+            continue
+        }
+        n = c_mx_load(r, n)
+        if n == 0 or !c_step(r) {
+            return n
+        }
+        r.pos += 1
+        return c_mx_step(r, n, r.src[at], STORE_OLD)
+    }
+    return 0
+}
+
+fn c_mx_call(r: *CReader, o: u32) -> u32 {
+    obj := r.objects[o]
+    if obj.stub != 0 or c_fn_stub(r, obj.type) != 0 {
+        return c_mx_fail(r, 0, c_name_reason(r, "it calls `", obj.name, "`, which can't be imported"))
+    }
+    count := c_mx_arguments(r, obj.type, obj.name, obj.at)
+    if count == NO_COUNT {
+        return 0
+    }
+    result := r.targ0[obj.type]
+    return c_mx_node(r, CNode.{ .kind = N_CALL, .a = o, .b = r.nlists - count, .c = count, .type = result, .tk = c_mx_kind_of(r, result, false) })
 }
 
 fn c_mx_builtin(r: *CReader, id: NameId) -> u32 {
@@ -2873,12 +3317,12 @@ fn c_mx_builtin(r: *CReader, id: NameId) -> u32 {
     } else if expect {
         return c_mx_fail(r, 0, .none)
     }
-    if r.kinds[r.pos] != ')' or !c_mx_number(r.nodes[a].tk) {
+    if r.kinds[r.pos] != ')' or !c_mx_counts(r, a) {
         return c_mx_fail(r, 0, .none)
     }
     r.pos += 1
     if expect {
-        return c_mx_cast(r, T_INTS + I64, a)
+        return c_mx_convert(r, T_INTS + I64, a, false)
     }
     tk := if swap == 1 then KIND_U16 else if swap == 2 then KIND_U32 else KIND_U64
     return c_mx_node(r, CNode.{ .kind = N_SWAP, .op = swap - 1, .a = a, .tk = tk })
@@ -2886,6 +3330,19 @@ fn c_mx_builtin(r: *CReader, id: NameId) -> u32 {
 
 fn c_mx_operand_start(k: u8) -> bool {
     return k == '(' or k == CT_IDENT or k == CT_NUMBER or k == CT_CHAR or k == CT_STRING
+}
+
+fn c_mx_address(r: *CReader, a: u32) -> u32 {
+    x := r.nodes[a]
+    place := if x.kind == N_DECAY or x.kind == N_SIGN then x.a else a
+    if !c_mx_outside(r, place) {
+        return c_mx_fail(r, STUB_ARGUMENT_PLACE, .none)
+    }
+    type := r.nodes[place].type
+    if type == 0 {
+        return c_mx_node(r, CNode.{ .kind = N_ADDRESS, .a = place })
+    }
+    return c_mx_node(r, CNode.{ .kind = N_ADDRESS, .a = place, .type = c_type(r, TY_PTR, type, 0, TF_NONNULL), .tk = KIND_OTHER })
 }
 
 fn c_mx_unary(r: *CReader) -> u32 {
@@ -2899,8 +3356,25 @@ fn c_mx_unary(r: *CReader) -> u32 {
         a := c_mx_unary(r)
         return if a == 0 then 0 else c_mx_unary_op(r, k, a)
     }
-    if k == '&' or k == CT_OP and (r.src[at] == '+' or r.src[at] == '-') and r.src[at + 1] == r.src[at] {
-        return c_mx_fail(r, STUB_ARGUMENT_PLACE, .none)
+    if k == '*' or k == '&' {
+        r.pos += 1
+        a := c_mx_unary(r)
+        if a == 0 {
+            return 0
+        }
+        if k == '&' {
+            return c_mx_address(r, a)
+        }
+        x := r.nodes[a]
+        offset := x.kind == N_BINARY and x.op == '+' and r.nodes[x.a].kind == N_PARAM
+        index := if offset then c_mx_convert(r, T_INTS + I64, x.b, false) else 0
+        n := if offset and index == 0 then 0 else c_mx_index(r, if offset then x.a else a, index)
+        return if n == 0 then 0 else c_mx_load(r, n)
+    }
+    if c_step(r) {
+        r.pos += 1
+        a := c_mx_unary(r)
+        return if a == 0 then 0 else c_mx_step(r, a, r.src[at], STORE_NEW)
     }
     if k == K_SIZEOF or k == K_ALIGNOF {
         r.pos += 1
@@ -2932,7 +3406,7 @@ fn c_mx_unary(r: *CReader) -> u32 {
             return c_mx_fail(r, STUB_TAKES_TYPE, .none)
         }
         r.pos += 1
-        a := c_mx_expr(r)
+        a := c_mx_comma(r)
         if a == 0 {
             return 0
         }
@@ -2979,13 +3453,13 @@ fn c_mx_unary(r: *CReader) -> u32 {
     }
     if e & E_KIND == E_CONST {
         c := r.consts[e & E_INDEX]
-        if c.stub != 0 or c.ctype == CM_FUNCTION {
+        if c.stub != 0 or c.ctype > CS_STRING {
             return c_mx_fail(r, 0, c_name_reason(r, "it uses `", id, "`, which can't be imported"))
         }
         if c.ctype == CS_STRING {
             return c_mx_node(r, CNode.{ .kind = N_STRING, .a = u32(c.value), .tk = KIND_STRING })
         }
-        return c_mx_value(r, CValue.{ .bits = c.value, .ctype = c.ctype, .kind = c.kind })
+        return c_mx_value(r, CValue.{ .bits = c.value, .ctype = c.ctype, .kind = if c.kind == KIND_BOOL then 0 else c.kind })
     }
     if e & E_KIND == E_OBJECT {
         o := r.objects[e & E_INDEX]
@@ -3042,25 +3516,66 @@ fn c_assignment(r: *CReader, t: u32) -> bool {
     return r.kinds[t] == '=' or r.kinds[t] == CT_OP and (r.src[at + 1] == '=' or r.src[at + 2] == '=')
 }
 
+fn c_mx_assign(r: *CReader) -> u32 {
+    a := c_mx_expr(r)
+    if a == 0 or !c_assignment(r, r.pos) {
+        return a
+    }
+    first := r.src[r.starts[r.pos]]
+    op := if r.kinds[r.pos] == '=' then 0 else if first == '<' then CT_SHL else if first == '>' then CT_SHR else first
+    r.pos += 1
+    b := c_mx_assign(r)
+    return if b == 0 then 0 else c_mx_store(r, op, a, b, STORE_PLAIN)
+}
+
+fn c_mx_comma(r: *CReader) -> u32 {
+    a := c_mx_assign(r)
+    while a != 0 and r.kinds[r.pos] == ',' {
+        r.pos += 1
+        b := c_mx_assign(r)
+        y := r.nodes[b]
+        a = if b == 0 then 0 else c_mx_node(r, CNode.{ .kind = N_COMMA, .a = a, .b = b, .type = y.type, .tk = y.tk })
+    }
+    return a
+}
+
+fn c_mx_root(r: *CReader, n: u32) -> u32 {
+    x := r.nodes[n]
+    if x.kind == N_SIGN {
+        return c_mx_root(r, x.a)
+    }
+    if x.kind == N_STORE and x.op == STORE_PLAIN {
+        return c_mx_node(r, CNode.{ .kind = N_VOID, .a = n, .tk = KIND_VOID })
+    }
+    if x.kind == N_COMMA {
+        b := c_mx_root(r, x.b)
+        r.nodes[n].b = b
+        r.nodes[n].type = r.nodes[b].type
+        r.nodes[n].tk = r.nodes[b].tk
+    }
+    return n
+}
+
+fn c_mx_param_bit(r: *CReader, n: u32) -> u64 {
+    x := r.nodes[n]
+    return if x.kind == N_PARAM then u64(1) << u64(x.a) else 0
+}
+
 fn c_mx_always(r: *CReader, n: u32) -> u64 {
     x := r.nodes[n]
-    if x.kind == N_PARAM {
-        return u64(1) << u64(x.a)
-    }
-    if x.kind == N_UNARY or x.kind == N_CAST or x.kind == N_BITCAST or x.kind == N_SWAP or x.kind == N_FIELD or x.kind == N_LOGIC {
+    if x.kind == N_LOGIC {
         return c_mx_always(r, x.a)
-    }
-    if x.kind == N_BINARY {
-        return c_mx_always(r, x.a) | c_mx_always(r, x.b)
     }
     if x.kind == N_COND {
         return c_mx_always(r, x.a) | c_mx_always(r, x.b) & c_mx_always(r, x.c)
     }
-    bits: u64 = 0
-    if x.kind == N_CALL {
-        for p in 0..x.c {
-            bits |= c_mx_always(r, r.lists[x.b + p])
-        }
+    bits := c_mx_param_bit(r, n)
+    i: u32 = 0
+    child := c_mx_child(r, x, 0)
+    while child != 0 {
+        bits |= c_mx_always(r, child)
+        i += 1
+        child = c_mx_child(r, x, i)
     }
     return bits
 }
@@ -3071,33 +3586,34 @@ fn c_skip_reason(r: *CReader, d: u32, index: u32) -> NameId {
     return c_name_reason(r, "it is a macro that may not evaluate its argument `", names_intern(r.names, text, len), "`")
 }
 
-fn c_mx_param_bit(r: *CReader, n: u32) -> u64 {
-    x := r.nodes[n]
-    return if x.kind == N_PARAM then u64(1) << u64(x.a) else 0
-}
-
 fn c_mx_numbers(r: *CReader, n: u32) -> u64 {
     x := r.nodes[n]
     kind := x.kind
+    wide := x.tk == KIND_BOOL or x.op != 0 and (x.tk == KIND_I64 or x.tk == KIND_U64)
+    arith := kind == N_BINARY and !c_compare(x.op)
+    arms := kind == N_COND and x.tk < KIND_OTHER
+    first := arith or kind == N_SWAP or kind == N_UNARY and x.op != '!' or kind == N_CAST and !wide
     bits: u64 = 0
-    if kind == N_CALL {
-        for p in 0..x.c {
-            bits |= c_mx_numbers(r, r.lists[x.b + p])
-        }
-        return bits
+    i: u32 = 0
+    child := c_mx_child(r, x, 0)
+    while child != 0 {
+        bits |= c_mx_numbers(r, child)
+        bits |= if (if i == 0 then first else arith or arms) then c_mx_param_bit(r, child) else 0
+        i += 1
+        child = c_mx_child(r, x, i)
     }
-    if kind == N_PARAM or kind == N_VALUE or kind == N_STRING or kind == N_NULL or kind == N_VAR {
-        return 0
-    }
-    bits = c_mx_numbers(r, x.a)
-    if kind != N_FIELD and kind != N_BITCAST {
-        bits |= c_mx_param_bit(r, x.a)
-    }
-    if kind == N_BINARY or kind == N_LOGIC or kind == N_COND {
-        bits |= c_mx_param_bit(r, x.b) | c_mx_numbers(r, x.b)
-    }
-    if kind == N_COND {
-        bits |= c_mx_param_bit(r, x.c) | c_mx_numbers(r, x.c)
+    return bits
+}
+
+fn c_mx_indexed(r: *CReader, n: u32) -> u64 {
+    x := r.nodes[n]
+    bits := if x.kind == N_INDEX and x.b != 0 then c_mx_param_bit(r, x.a) else 0
+    i: u32 = 0
+    child := c_mx_child(r, x, 0)
+    while child != 0 {
+        bits |= c_mx_indexed(r, child)
+        i += 1
+        child = c_mx_child(r, x, i)
     }
     return bits
 }
@@ -3134,7 +3650,7 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
         text = text or spelled and c_has_placeholder(r, t)
     }
     if statements or text {
-        c_add_macro(r, m.name, CConst.{ .stub = if statements then STUB_STATEMENTS else STUB_ARGUMENT_TEXT })
+        c_add_const(r, m.name, CConst.{ .stub = if statements then STUB_STATEMENTS else STUB_ARGUMENT_TEXT })
         return
     }
 
@@ -3145,12 +3661,10 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
         r.fixed[p] = 0
     }
     r.pos = start
-    root := c_mx_expr(r)
+    root := c_mx_assign(r)
     r.nstack = 0
     r.depth = 0
-    if root != 0 and r.pos != end {
-        root = c_mx_fail(r, if c_assignment(r, r.pos) then STUB_ARGUMENT_PLACE else 0, .none)
-    }
+    root = if r.pos != end or u32(r.nodes[root].depth) > MACRO_MAX_DEPTH then c_mx_fail(r, 0, .none) else c_mx_root(r, root)
     fixed: u64 = 0
     for p in 0..m.nparams {
         fixed |= u64(r.fixed[p] != 0) << u64(p)
@@ -3158,14 +3672,12 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
     if root != 0 {
         all := if m.nparams == 64 then ~u64(0) else (u64(1) << u64(m.nparams)) - 1
         always := c_mx_always(r, root)
-        missing: u32 = 0
-        while always >> u64(missing) & 1 != 0 {
-            missing += 1
-        }
         if always != all {
+            missing: u32 = 0
+            while always >> u64(missing) & 1 != 0 {
+                missing += 1
+            }
             root = c_mx_fail(r, 0, c_skip_reason(r, d, missing))
-        } else if r.nodes[root].tk == 0 {
-            root = c_mx_fail(r, STUB_FIELD_RESULT, .none)
         } else if c_mx_numbers(r, root) & fixed != 0 {
             root = c_mx_fail(r, 0, .none)
         }
@@ -3175,7 +3687,7 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
         if r.mx_stub == 0 and reason == .none {
             reason = c_quote(r, "it is a macro whose expansion `", start, end, "` the import can't translate")
         }
-        c_add_macro(r, m.name, CConst.{ .stub = if r.mx_stub != 0 then r.mx_stub else STUB_MACRO, .reason = reason })
+        c_add_const(r, m.name, CConst.{ .stub = if r.mx_stub != 0 then r.mx_stub else STUB_MACRO, .reason = reason })
         return
     }
     list := r.nlists
@@ -3185,7 +3697,7 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
         r.lists[list + 1 + m.nparams + p] = u32(c_type_param(r, d, p))
     }
     r.nlists += 2 * m.nparams + 1
-    c_add_macro(r, m.name, CConst.{ .ctype = CM_FUNCTION, .value = u64(root) | u64(list) << 32 })
+    c_add_const(r, m.name, CConst.{ .ctype = CM_FUNCTION, .value = u64(root) | u64(list) << 32 })
 }
 
 fn c_digits(out: [*]u8, value: u32) -> u32 {
@@ -3235,7 +3747,7 @@ fn c_write_probe(r: *CReader, w: *Writer) {
             continue
         }
         if m.shape == MACRO_VARIADIC or m.nparams > 64 {
-            c_add_macro(r, m.name, CConst.{ .stub = if m.shape == MACRO_VARIADIC then STUB_VARIADIC_MACRO else STUB_MACRO })
+            c_add_const(r, m.name, CConst.{ .stub = if m.shape == MACRO_VARIADIC then STUB_VARIADIC_MACRO else STUB_MACRO })
             continue
         }
         write(w, "__chibi_m ")
@@ -3261,6 +3773,41 @@ fn c_write_probe(r: *CReader, w: *Writer) {
     }
 }
 
+fn c_same_type(r: *CReader, a: u32, b: u32) -> bool {
+    x := c_resolve(r, a)
+    y := c_resolve(r, b)
+    kind := r.tkinds[x]
+    if x == y {
+        return true
+    }
+    if kind != r.tkinds[y] or r.targ1[x] != r.targ1[y] or (r.tflags[x] ^ r.tflags[y]) & (TF_NONNULL | TF_MANY) != 0 {
+        return false
+    }
+    return if kind == TY_PTR or kind == TY_ARRAY then c_same_type(r, r.targ0[x], r.targ0[y]) else r.targ0[x] == r.targ0[y]
+}
+
+fn c_field_types(r: *CReader, nested: bool) {
+    for i in 0..r.nrecords {
+        rec := r.records[i]
+        if (rec.parent != 0) != nested {
+            continue
+        }
+        for f in 0..rec.count {
+            name := r.lists[rec.first + 2 * f]
+            type := r.lists[rec.first + 2 * f + 1]
+            t := c_resolve(r, type)
+            kind := r.tkinds[t]
+            pointer := kind == TY_PTR and r.tflags[t] & TF_NONNULL == 0
+            shape := if kind == TY_ARRAY then SHAPE_ARRAY else if pointer then SHAPE_POINTER else SHAPE_VALUE
+            seen := r.shapes[name]
+            if !nested or seen & SHAPE_ALL == 0 {
+                r.field_types[name] = if seen == 0 or r.field_types[name] != 0 and c_same_type(r, type, r.field_types[name]) then type else 0
+            }
+            r.shapes[name] |= if nested then shape << SHAPE_BITS else shape
+        }
+    }
+}
+
 fn c_macros(r: *CReader, text: [*]u8, n: u64) {
     r.header = r.src
     r.src = text
@@ -3283,7 +3830,7 @@ fn c_macros(r: *CReader, text: [*]u8, n: u64) {
     r.nnames = u32(count)
 
     m := u64(r.ntokens)
-    r.types_cap = r.ntypes + u32(2 * m) + 16
+    r.types_cap = r.ntypes + u32(3 * m) + 16
     r.tkinds = realloc(bitcast(?[*]u8, r.tkinds), u64(r.types_cap))!!
     r.tflags = realloc(bitcast(?[*]u8, r.tflags), u64(r.types_cap))!!
     r.targ0 = bitcast([*]u32, realloc(bitcast(?[*]u8, r.targ0), u64(r.types_cap) * sizeof(u32))!!)
@@ -3291,9 +3838,16 @@ fn c_macros(r: *CReader, text: [*]u8, n: u64) {
     r.lists = bitcast([*]u32, realloc(bitcast(?[*]u8, r.lists), (u64(r.nlists) + 3 * m + 16) * sizeof(u32))!!)
     r.stack = bitcast([*]u32, realloc(bitcast(?[*]u8, r.stack), (u64(r.nstack) + 2 * m + 16) * sizeof(u32))!!)
     free(bitcast(?[*]u8, r.nodes))
-    r.nodes_cap = u32(2 * m) + 16
+    r.nodes_cap = u32(6 * m) + 16
     r.nodes = bitcast([*]CNode, malloc(u64(r.nodes_cap) * sizeof(CNode))!!)
+    r.nodes[0] = CNode.{}
     r.nnodes = 1
+    free(bitcast(?[*]u8, r.shapes))
+    free(bitcast(?[*]u8, r.field_types))
+    r.shapes = bitcast([*]u8, calloc(count, 1)!!)
+    r.field_types = bitcast([*]u32, calloc(count, sizeof(u32))!!)
+    c_field_types(r, false)
+    c_field_types(r, true)
     for p in 0..r.max_params {
         r.ordinary[c_param_name(r, p)] = E_PARAM | p
     }
@@ -3326,10 +3880,6 @@ fn c_macros(r: *CReader, text: [*]u8, n: u64) {
         t = end
     }
 }
-
-const POS_PARAM: u8 = 0
-const POS_OTHER: u8 = 1
-const POS_NONNULL: u8 = 2
 
 fn c_join(r: *CReader, a: [*]u8, alen: u32, b: [*]u8, blen: u32) -> NameId {
     text := bitcast([*]u8, arena_alloc(r.names.arena, u64(alen + blen), 1))
@@ -3385,15 +3935,20 @@ fn c_visible(r: *CReader, name: NameId, item: *CItem) {
     item.fallback = if item.prefixed then c_name_text(r, name) else .none
 }
 
+fn c_hidden_text(r: *CReader, name: NameId) -> NameId {
+    n := names_get(r.names, name)
+    return if name == .where or name == .type then c_join(r, n.text, n.len, "_", 1) else c_name_text(r, name)
+}
+
 fn c_name_entities(r: *CReader) {
     for i in 0..r.ntypedefs {
-        r.typedefs[i].text = c_name_text(r, r.typedefs[i].name)
+        r.typedefs[i].text = c_hidden_text(r, r.typedefs[i].name)
     }
     for i in 0..r.nobjects {
-        r.objects[i].text = c_name_text(r, r.objects[i].name)
+        r.objects[i].text = c_hidden_text(r, r.objects[i].name)
     }
     for i in 0..r.nconsts {
-        r.consts[i].text = c_name_text(r, r.consts[i].name)
+        r.consts[i].text = c_hidden_text(r, r.consts[i].name)
     }
 
     for i in 0..r.nrecords {
@@ -3549,20 +4104,23 @@ fn c_write_fn(r: *CReader, w: *Writer, t: u32) -> void {
     c_write_result(r, w, r.targ0[t], false)
 }
 
+fn c_optional(r: *CReader, t: u32, pos: u8) -> bool {
+    flags := r.tflags[t]
+    return pos != POS_NONNULL and flags & TF_NONNULL == 0 and (flags & TF_NULLABLE != 0 or pos == POS_OTHER or c_resolve(r, r.targ0[t]) == T_VOID)
+}
+
 fn c_write_pointer(r: *CReader, w: *Writer, t: u32, pos: u8) -> void {
     elem := r.targ0[t]
     flags := r.tflags[t]
     target := c_resolve(r, elem)
-    void_ := r.tkinds[target] == TY_VOID
-    optional := pos != POS_NONNULL and flags & TF_NONNULL == 0 and (flags & TF_NULLABLE != 0 or pos == POS_OTHER or void_)
-    if optional {
+    if c_optional(r, t, pos) {
         write_byte(w, '?')
     }
     if r.tkinds[elem] == TY_FN {
         c_write_fn(r, w, elem)
     } else if r.tkinds[target] == TY_FN {
         c_write_name(w, r.names, r.typedefs[r.targ0[elem]].text)
-    } else if void_ {
+    } else if target == T_VOID {
         write(w, "*void")
     } else if elem == T_CONST_CHAR {
         write(w, "cstring")
@@ -3737,7 +4295,7 @@ fn c_entity_item(r: *CReader, e: u32) -> u32 {
 }
 
 fn c_mx_write_tparam(r: *CReader, w: *Writer, p: u32) {
-    name := NameId(r.lists[r.mx_names + p])
+    name := NameId(r.lists[r.mx_list + 1 + r.lists[r.mx_list] + p])
     if name != .none {
         c_write_name(w, r.names, name)
     } else {
@@ -3756,6 +4314,8 @@ fn c_mx_write_type(r: *CReader, w: *Writer, n: u32) -> void {
         write(w, C_KIND_NAMES[x.tk])
     } else if x.kind == N_PARAM {
         c_mx_write_tparam(r, w, x.a)
+    } else if x.kind == N_COMMA {
+        c_mx_write_type(r, w, x.b)
     } else if x.kind == N_COND or x.kind == N_BINARY and x.op != CT_SHL and x.op != CT_SHR {
         write(w, "__chibi_arith(")
         c_mx_write_type(r, w, if x.kind == N_COND then x.b else x.a)
@@ -3799,7 +4359,19 @@ fn c_mx_write_truth(r: *CReader, w: *Writer, n: u32) -> void {
 
 fn c_mx_write_to(r: *CReader, w: *Writer, cond: u32, n: u32) -> void {
     want := r.nodes[cond].tk
-    if want == KIND_BOOL or want == r.nodes[n].tk and want != KIND_PARAMS {
+    if want == 0 and r.nodes[n].kind == N_VALUE {
+        write_int(w, bitcast(int, c_mx_cvalue(r.nodes[n]).bits))
+        return
+    }
+    if want == KIND_OTHER {
+        if c_mx_nil(r.nodes[n]) {
+            write(w, "nil")
+        } else {
+            c_mx_write_pointer(r, w, r.nodes[cond].type, n)
+        }
+        return
+    }
+    if want == 0 or want == KIND_BOOL or want == r.nodes[n].tk and want != KIND_PARAMS {
         c_mx_write(r, w, n)
         return
     }
@@ -3814,6 +4386,148 @@ fn c_mx_write_to(r: *CReader, w: *Writer, cond: u32, n: u32) -> void {
     }
     write(w, ", ")
     c_mx_write(r, w, n)
+    write_byte(w, ')')
+}
+
+fn c_mx_write_local(w: *Writer, prefix: string, n: u32) {
+    write(w, prefix)
+    write_u64(w, u64(n))
+}
+
+fn c_mx_write_store(r: *CReader, w: *Writer, n: u32, old: bool) -> void {
+    x := r.nodes[n]
+    c_mx_write_local(w, "__chibi_a", n)
+    write(w, " := &")
+    c_mx_write(r, w, x.a)
+    write(w, "; ")
+    if old {
+        c_mx_write_local(w, "__chibi_v", n)
+        c_mx_write_local(w, " := __chibi_a", n)
+        write(w, ".*; ")
+    }
+
+    exact := x.tk != 0 or r.nodes[x.b].kind == N_NULL
+    r.helpers |= if exact then 0 else u64(H_BASE) | u64(1) << u64(H_SET)
+    c_mx_write_local(w, if exact then "__chibi_a" else "__chibi_set(__chibi_a", n)
+    write(w, if exact then ".* = " else ", ")
+    c_mx_write(r, w, x.b)
+    write(w, if exact then "; " else "); ")
+}
+
+fn c_mx_write_statement(r: *CReader, w: *Writer, n: u32) -> void {
+    x := r.nodes[n]
+    if x.kind == N_STORE {
+        c_mx_write_store(r, w, n, false)
+    } else if x.kind == N_SIGN {
+        c_mx_write_statement(r, w, x.a)
+    } else if x.kind == N_VOID {
+        c_mx_write_statement(r, w, x.a)
+    } else if x.kind == N_COMMA {
+        c_mx_write_statement(r, w, x.a)
+        c_mx_write_statement(r, w, x.b)
+    } else if x.kind == N_COND and x.tk == KIND_VOID {
+        write(w, "if ")
+        c_mx_write_truth(r, w, x.a)
+        write(w, " { ")
+        c_mx_write_statement(r, w, x.b)
+        write(w, "} else { ")
+        c_mx_write_statement(r, w, x.c)
+        write(w, "}; ")
+    } else if x.kind == N_PARAM or x.kind > N_LAST_LEAF {
+        write(w, if x.tk == KIND_VOID then "" else "_ = ")
+        c_mx_write(r, w, n)
+        write(w, "; ")
+    }
+}
+
+fn c_mx_written_pointer(r: *CReader, n: u32) -> u32 {
+    x := r.nodes[n]
+    if x.kind != N_PARAM {
+        return c_mx_pointer(r, n)
+    }
+    t := c_resolve(r, r.lists[r.mx_list + 1 + x.a])
+    return if r.tkinds[t] == TY_PTR then t else 0
+}
+
+fn c_mx_write_pointer(r: *CReader, w: *Writer, type: u32, n: u32, sigil: string = "") -> void {
+    a := if r.nodes[n].kind == N_BITCAST then r.nodes[n].a else n
+    known := c_mx_written_pointer(r, a) != 0
+    r.helpers |= if known then 0 else u64(H_BASE) | u64(1) << u64(H_POINTER)
+    write(w, if known then "bitcast(" else "__chibi_pointer(")
+    write(w, sigil)
+    c_write_type(r, w, if sigil.len != 0 and c_resolve(r, type) == T_VOID then T_INTS + U8 else type, POS_OTHER)
+    write(w, ", ")
+    c_mx_write(r, w, a)
+    write_byte(w, ')')
+}
+
+fn c_mx_write_passed(r: *CReader, w: *Writer, type: u32, n: u32) -> void {
+    x := r.nodes[n]
+    pos := if r.tkinds[type] == TY_TYPEDEF then POS_OTHER else POS_PARAM
+    if c_optional(r, c_resolve(r, type), pos) {
+        if x.kind == N_NULL {
+            write(w, "nil")
+        } else {
+            c_mx_write_pointer(r, w, type, n)
+        }
+        return
+    }
+    held := x.kind == N_ADDRESS or x.kind == N_DECAY or x.kind == N_PARAM and c_mx_written_pointer(r, n) != 0
+    r.helpers |= if held then 0 else u64(H_BASE) | u64(1) << u64(H_POINTER) | u64(1) << u64(H_PASS) | u64(1) << u64(H_NULL)
+    write(w, if held then "bitcast(" else if x.kind == N_NULL then "__chibi_null(" else "__chibi_pass(")
+    c_write_type(r, w, type, pos)
+    if x.kind != N_NULL {
+        write(w, ", ")
+        c_mx_write(r, w, n)
+    }
+    write_byte(w, ')')
+}
+
+fn c_mx_write_place(r: *CReader, w: *Writer, n: u32) -> void {
+    x := r.nodes[n]
+    t := c_mx_written_pointer(r, x.a)
+    if x.kind == N_FIELD {
+        if x.op != 0 and t != 0 {
+            c_mx_write_pointer(r, w, r.targ0[t], x.a, "*")
+        } else if x.op != 0 and r.nodes[x.a].kind != N_PARAM and r.nodes[x.a].kind != N_ADDRESS {
+            r.helpers |= u64(1) << u64(H_SOME)
+            write(w, "__chibi_some(")
+            c_mx_write(r, w, x.a)
+            write_byte(w, ')')
+        } else {
+            c_mx_write(r, w, x.a)
+        }
+        write_byte(w, '.')
+        c_write_name(w, r.names, c_name_text(r, NameId(x.b)))
+        return
+    }
+    if t != 0 {
+        c_mx_write_pointer(r, w, r.targ0[t], x.a, if x.b == 0 then "*" else "[*]")
+    } else {
+        c_mx_write(r, w, x.a)
+    }
+    many := c_mx_param_bit(r, x.a) & r.mx_indexed != 0
+    if x.b == 0 and (t != 0 or r.nodes[x.a].kind == N_PARAM and !many) {
+        write(w, ".*")
+        return
+    }
+    write_byte(w, '[')
+    if x.b == 0 {
+        write_byte(w, '0')
+    } else {
+        c_mx_write(r, w, x.b)
+    }
+    write_byte(w, ']')
+}
+
+fn c_mx_write_arguments(r: *CReader, w: *Writer, x: CNode) -> void {
+    write_byte(w, '(')
+    for p in 0..x.c {
+        if p != 0 {
+            write(w, ", ")
+        }
+        c_mx_write(r, w, r.lists[x.b + p])
+    }
     write_byte(w, ')')
 }
 
@@ -3837,23 +4551,70 @@ fn c_mx_write(r: *CReader, w: *Writer, n: u32) -> void {
         write_u64(w, u64(x.a))
     } else if kind == N_STRING {
         c_write_name(w, r.names, NameId(x.a))
-    } else if kind == N_NULL {
+    } else if kind == N_NULL and x.op == POS_OTHER {
         write(w, "nil")
+    } else if kind == N_NULL {
+        c_mx_write_passed(r, w, x.type, n)
     } else if kind == N_VAR {
         c_write_name(w, r.names, r.objects[x.a].text)
-    } else if kind == N_FIELD {
+    } else if kind == N_HELD {
+        c_mx_write_local(w, "__chibi_a", x.a)
+        write(w, ".*")
+    } else if kind == N_FIELD or kind == N_INDEX {
+        c_mx_write_place(r, w, n)
+    } else if kind == N_ADDRESS {
+        write_byte(w, '&')
         c_mx_write(r, w, x.a)
-        write_byte(w, '.')
-        c_write_name(w, r.names, c_name_text(r, NameId(x.b)))
+    } else if kind == N_DECAY and x.type != 0 {
+        write(w, "bitcast(")
+        c_write_type(r, w, x.type, POS_OTHER)
+        write(w, ", &")
+        c_mx_write(r, w, x.a)
+        write_byte(w, ')')
+    } else if kind == N_DECAY {
+        c_mx_write(r, w, x.a)
+        write(w, "[0..].ptr")
+    } else if kind == N_SIGN {
+        write(w, "bitcast(i8, ")
+        c_mx_write(r, w, x.a)
+        write_byte(w, ')')
+    } else if kind == N_OFFSET {
+        write(w, "bitcast(")
+        c_write_type(r, w, x.type, POS_OTHER)
+        write(w, ", ")
+        c_mx_write_pointer(r, w, r.targ0[c_mx_pointer(r, x.a)], x.a, "[*]")
+        write(w, if x.op == '+' then " + " else " - ")
+        c_mx_write(r, w, x.b)
+        write_byte(w, ')')
+    } else if kind == N_COMMA {
+        c_mx_write_local(w, "(__chibi_c", n)
+        write(w, ": { ")
+        c_mx_write_statement(r, w, x.a)
+        c_mx_write_local(w, "break __chibi_c", n)
+        write_byte(w, ' ')
+        c_mx_write(r, w, x.b)
+        write(w, " })")
+    } else if kind == N_STORE {
+        c_mx_write_local(w, "(__chibi_c", n)
+        write(w, ": { ")
+        old := x.op == STORE_OLD
+        c_mx_write_store(r, w, n, old)
+        c_mx_write_local(w, "break __chibi_c", n)
+        c_mx_write_local(w, if old then " __chibi_v" else " __chibi_a", n)
+        write(w, if old then " })" else ".* })")
     } else if kind == N_CALL {
         c_write_name(w, r.names, r.objects[x.a].text)
-        write_byte(w, '(')
-        for p in 0..x.c {
-            if p != 0 {
-                write(w, ", ")
-            }
-            c_mx_write(r, w, r.lists[x.b + p])
-        }
+        c_mx_write_arguments(r, w, x)
+    } else if kind == N_INVOKE {
+        c_mx_write(r, w, x.a)
+        write(w, if r.tflags[c_mx_pointer(r, x.a)] & TF_NONNULL != 0 then "" else "!!")
+        c_mx_write_arguments(r, w, x)
+    } else if kind == N_EXACT {
+        r.helpers |= u64(1) << u64(H_EXACT)
+        write(w, "__chibi_exact(")
+        c_write_type(r, w, x.type, POS_OTHER)
+        write(w, ", ")
+        c_mx_write(r, w, x.a)
         write_byte(w, ')')
     } else if kind == N_LOGIC {
         write_byte(w, '(')
@@ -3870,14 +4631,15 @@ fn c_mx_write(r: *CReader, w: *Writer, n: u32) -> void {
         c_mx_write_to(r, w, n, x.c)
         write_byte(w, ')')
     } else if kind == N_UNARY and x.op == '!' {
-        write_byte(w, '!')
+        write(w, "!(")
         c_mx_write_truth(r, w, x.a)
-    } else if kind == N_BITCAST {
-        write(w, "bitcast(")
-        c_write_type(r, w, x.type, POS_OTHER)
-        write(w, ", ")
-        c_mx_write(r, w, x.a)
         write_byte(w, ')')
+    } else if kind == N_BITCAST {
+        if x.op == POS_PARAM {
+            c_mx_write_passed(r, w, x.type, x.a)
+        } else {
+            c_mx_write_pointer(r, w, x.type, x.a)
+        }
     } else {
         h := c_mx_helper(x)
         r.helpers |= u64(H_BASE) | u64(1) << u64(h)
@@ -3901,7 +4663,8 @@ fn c_mx_write_fn(r: *CReader, w: *Writer, k: CConst) {
     list := u32(k.value >> 32)
     nparams := r.lists[list]
     tk := r.nodes[root].tk
-    r.mx_names = list + 1 + nparams
+    r.mx_list = list
+    r.mx_indexed = c_mx_indexed(r, root)
     write(w, "fn ")
     c_write_name(w, r.names, k.text)
     write_byte(w, '(')
@@ -3918,12 +4681,9 @@ fn c_mx_write_fn(r: *CReader, w: *Writer, k: CConst) {
         }
     }
     write_byte(w, ')')
-    if tk != KIND_VOID {
-        write(w, if tk == KIND_PARAMS then " -> $(" else " -> ")
+    if tk != 0 and tk != KIND_PARAMS and tk != KIND_VOID {
+        write(w, " -> ")
         c_mx_write_type(r, w, root)
-        if tk == KIND_PARAMS {
-            write_byte(w, ')')
-        }
     }
     numbers := c_mx_numbers(r, root)
     separator := " where "
@@ -3936,12 +4696,23 @@ fn c_mx_write_fn(r: *CReader, w: *Writer, k: CConst) {
             separator = " and "
         }
     }
-    if numbers != 0 or tk == KIND_PARAMS {
+    if numbers != 0 {
         r.helpers |= u64(H_BASE)
     }
-    write(w, if tk == KIND_VOID then " { " else " { return ")
-    c_mx_write(r, w, root)
-    write(w, " }\n")
+    write(w, " { ")
+    n := root
+    while r.nodes[n].kind == N_COMMA {
+        c_mx_write_statement(r, w, r.nodes[n].a)
+        n = r.nodes[n].b
+    }
+    if tk == KIND_VOID {
+        c_mx_write_statement(r, w, n)
+    } else {
+        write(w, "return ")
+        c_mx_write(r, w, n)
+        write_byte(w, ' ')
+    }
+    write(w, "}\n")
 }
 
 fn c_emit_const(r: *CReader, w: *Writer, i: u32) {
@@ -3965,10 +4736,18 @@ fn c_emit_const(r: *CReader, w: *Writer, i: u32) {
             write(w, ": ")
             write(w, C_KIND_NAMES[k.kind])
             write(w, " = ")
+        } else if k.ctype == CP_NIL and c_resolve(r, r.targ0[c_resolve(r, u32(k.value))]) != T_VOID {
+            write(w, ": ")
+            c_write_type(r, w, u32(k.value), POS_OTHER)
+            write(w, " = ")
         } else {
             write(w, " := ")
         }
-        if k.ctype == CS_STRING {
+        if k.ctype == CP_NIL {
+            write(w, "nil")
+        } else if k.kind == KIND_BOOL {
+            write(w, if k.value != 0 then "true" else "false")
+        } else if k.ctype == CS_STRING {
             c_write_name(w, r.names, NameId(u32(k.value)))
         } else if k.ctype >= CF_FLOAT {
             c_write_float(w, k.value, k.ctype == CF_FLOAT)
@@ -4258,6 +5037,7 @@ fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
     r.directives = bitcast([*]CDirective, malloc(64 * sizeof(CDirective))!!)
     r.ndirectives = 0
     r.skip_defines = false
+    r.line_marks = .[]
     c_words_init(r)
     c_lex(r, n)
 
@@ -4309,7 +5089,10 @@ fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
     r.max_params = 0
     r.macro_directive = 0
     r.helpers = 0
-    r.mx_names = 0
+    r.shapes = bitcast([*]u8, malloc(1)!!)
+    r.field_types = bitcast([*]u32, malloc(sizeof(u32))!!)
+    r.mx_list = 0
+    r.mx_indexed = 0
     r.mx_reason = .none
     r.mx_stub = 0
 
@@ -4342,6 +5125,9 @@ fn c_reader_free(r: *CReader) {
     free(bitcast(?[*]u8, r.directives))
     free(bitcast(?[*]u8, r.probes))
     free(bitcast(?[*]u8, r.nodes))
+    free(bitcast(?[*]u8, r.shapes))
+    free(bitcast(?[*]u8, r.field_types))
+    r.line_marks.free()
 }
 
 fn c_source_path(c: *Checker, k: u32) -> [*]u8 {

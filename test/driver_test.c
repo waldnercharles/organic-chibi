@@ -324,7 +324,20 @@ static const char SHAPES_H[] =
     "struct sh_stat { int n; };\n"
     "int sh_stat(struct sh_stat *s);\n"
     "int sh_next(void);\n"
-    "int sh_count(const sh_point *p);\n"
+    "int sh_must(const sh_point *_Nonnull p);\n"
+    "typedef struct { const char *word; int (*say)(const char *); } sh_table;\n"
+    "typedef struct { int mark[2]; } sh_marks;\n"
+    "typedef struct { int *mark; } sh_mark;\n"
+    "enum { where = 7 };\n"
+    "typedef int type;\n"
+    "static const unsigned long long SH_LIMIT = 1ULL << 33;\n"
+    "static const int SH_LOW = -3, SH_STEP = 1 << 4;\n"
+    "static const float SH_QUARTER = 0.25f;\n"
+    "static int sh_counter = 1;\n"
+    "#define SH_HANDLE(n) typedef struct sh_handle_##n *sh_handle_##n;\n"
+    "#define SH_FIVE(n) SH_HANDLE(n##0) SH_HANDLE(n##1) SH_HANDLE(n##2) SH_HANDLE(n##3) SH_HANDLE(n##4)\n"
+    "SH_FIVE(1) SH_FIVE(2) SH_FIVE(3) SH_FIVE(4) SH_FIVE(5) SH_FIVE(6) SH_FIVE(7) SH_FIVE(8) SH_FIVE(9)\n"
+    "SH_FIVE(11) SH_FIVE(12) SH_FIVE(13) SH_FIVE(14) SH_FIVE(15) SH_FIVE(16) SH_FIVE(17) SH_FIVE(18) SH_FIVE(19)\n"
     "#define SH_COUNT 42\n"
     "#define SH_next 9\n"
     "#define SH_MASK 0x80u\n"
@@ -354,7 +367,30 @@ static const char SHAPES_H[] =
     "#define SH_AS(t, x) ((t)(x))\n"
     "#define SH_LEN(a) (sizeof(a) / sizeof((a)[0]))\n"
     "#define SH_PAIRS(a, b) a, b\n"
-    "#define SH_NONE() sh_count(NULL)\n";
+    "#define SH_MARK(m) ((m)->mark)\n"
+    "#define SH_MUST() sh_must(NULL)\n"
+    "#define SH_NIL ((void *)0)\n"
+    "#define SH_NO_NODE ((struct sh_node *)0)\n"
+    "#define SH_FLUSH() fflush(NULL)\n"
+    "#define SH_NEXT_IN(n) ((n)->next->in)\n"
+    "#define SH_TAG(n, i) ((n)->inner.tag[i])\n"
+    "#define SH_BYTES(p) ((const unsigned char *)(p))\n"
+    "#define SH_WORD(p) (*(int *)(p))\n"
+    "#define SH_READ16(b) ((*(b) << 8) | *((b) + 1))\n"
+    "#define SH_SET(x) (!!(x))\n"
+    "#define SH_UNUSED(x) ((void)(x))\n"
+    "#define SH_BOTH(s, t) (puts(s), puts(t))\n"
+    "#define SH_IN_OR(n) ((n)->in ? (n)->in : 5)\n"
+    "#define SH_LINK(n, m) ((n)->next = (m))\n"
+    "#define SH_CUT(n) ((n)->next = NULL)\n"
+    "#define SH_MOVE(p, d) ((p)->x += (d), (p)->y -= (d))\n"
+    "#define SH_TAKE(p) ((p)->x++)\n"
+    "#define SH_TELL(t) ((t)->say((t)->word))\n"
+    "#define SH_SUM_64(a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7, c0, c1, c2, c3, c4, c5, c6, c7, d0, d1, d2, d3, d4, d5, d6, d7, e0, e1, e2, e3, e4, e5, e6, e7, f0, f1, f2, f3, f4, f5, f6, f7, g0, g1, g2, g3, g4, g5, g6, g7, h0, h1, h2, h3, h4, h5, h6, h7) \\\n"
+    "    (a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + b0 + b1 + b2 + b3 + b4 + b5 + b6 + b7 + c0 + c1 + c2 + c3 + c4 + c5 + c6 + c7 + d0 + d1 + d2 + d3 + d4 + d5 + d6 + d7 + e0 + e1 + e2 + e3 + e4 + e5 + e6 + e7 + f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7 + g0 + g1 + g2 + g3 + g4 + g5 + g6 + g7 + h0 + h1 + h2 + h3 + h4 + h5 + h6 + h7)\n"
+    "#define SH_DEEP_8(x) -(-(-(-(-(-(-(-(x))))))))\n"
+    "#define SH_DEEP_32(x) SH_DEEP_8(SH_DEEP_8(SH_DEEP_8(SH_DEEP_8(x))))\n"
+    "#define SH_DEEP_96(x) SH_DEEP_32(SH_DEEP_32(SH_DEEP_32(x)))\n";
 
 static const char SHAPES[] =
     "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
@@ -363,6 +399,10 @@ static const char SHAPES[] =
     "    x := bitcast(*i32, a!!).*\n"
     "    y := bitcast(*i32, b!!).*\n"
     "    return if x < y then -1 else if x > y then 1 else 0\n"
+    "}\n"
+    "\n"
+    "fn say(s: ?cstring) -> i32 {\n"
+    "    return sh.puts(s!!)\n"
     "}\n"
     "\n"
     "fn none(o: ?*sh.opaque) -> bool {\n"
@@ -387,9 +427,28 @@ static const char SHAPES[] =
     "_ = sh.SH_SAY(sh.SH_NAME)\n"
     "_ = sh.SH_PUT(\"put\")\n"
     "_ = sh.SH_SHOW(\"shown\")\n"
-    "_ = sh.fputs(\"out\\n\", sh.stdout!!)\n";
+    "_ = sh.fputs(\"out\\n\", sh.stdout!!)\n"
+    "\n"
+    "m := sh.node.{ .in_ = 8, .next = &n }\n"
+    "n.inner.tag[1] = 200\n"
+    "sh.SH_LINK(&n, &m)\n"
+    "bytes := u8.[1, 2]\n"
+    "_ = sh.printf(\"%d %d %d %d %d %d\\n\", i32(sh.SH_AREA(r.size)), sh.SH_NEXT_IN(&n), i32(sh.SH_TAG(&n, 1)), i32(sh.SH_BYTES(&m.in_)!!.*), sh.SH_WORD(&n.in_), sh.SH_READ16(bytes[0..].ptr))\n"
+    "sh.SH_CUT(&n)\n"
+    "sh.SH_MOVE(&p, 2)\n"
+    "took := sh.SH_TAKE(&p)\n"
+    "_ = sh.printf(\"%d %d %d %d %d\\n\", took, p.x, p.y, i32(n.next == sh.SH_NO_NODE), sh.SH_IN_OR(&n))\n"
+    "table := sh.table.{ .word = \"told\", .say = say }\n"
+    "_ = sh.SH_TELL(&table)\n"
+    "_ = sh.SH_BOTH(\"one\", \"two\")\n"
+    "sh.SH_UNUSED(table)\n"
+    "_ = sh.SH_FLUSH()\n"
+    "handle: sh.handle_184 = sh.SH_NIL\n"
+    "k: sh.type = sh.where\n"
+    "_ = sh.printf(\"%d %d %d %llu %d %d %.2f\\n\", i32(handle == nil), i32(sh.SH_SET(5)), k, sh.SH_LIMIT, sh.SH_LOW, sh.SH_STEP, f64(sh.SH_QUARTER))\n"
+    "_ = sh.printf(\"%d %d\\n\", sh.SH_DEEP_32(5), sh.SH_SUM_64(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))\n";
 
-static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\n66051 3.0 4294967295 200 1\nshapes!\nput\n<shown>\nout\n";
+static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\n66051 3.0 4294967295 200 1\nshapes!\nput\n<shown>\nout\n3 8 200 8 7 258\n5 6 2 1 7\ntold\none\ntwo\n1 1 7 8589934592 -3 16 0.25\n5 64\n";
 
 static const char AREA[] =
     "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
@@ -503,21 +562,23 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/vectors.chibi:3:7: `sv_f32` can't be imported from C yet: it uses a scalable vector type\n"
       "%1$s/vectors.chibi:4:7: `vector_call` can't be imported from C yet: it uses a calling convention chibi lacks\n" },
     { "macros.chibi",
-      "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_AREA\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_CLAMP\n"
-      "_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LEN\n_ = sh.SH_PAIRS\n_ = sh.SH_NONE\n",
-      "%1$s/macros.chibi:2:8: `SH_AREA` can't be imported from C yet: it is a macro whose result has the type of a field, which the import can't name\n"
-      "%1$s/macros.chibi:3:8: `SH_GONE` can't be imported from C yet: it expands to `SH_GONE_renamed`, which isn't declared\n"
-      "%1$s/macros.chibi:4:8: `SH_CALL` can't be imported from C yet: it is a macro whose expansion `sh_next()` isn't a constant\n"
-      "%1$s/macros.chibi:5:8: the package `sh` has no member `SH_TEMP`\n"
-      "%1$s/macros.chibi:6:8: `SH_CLAMP` can't be imported from C yet: it is a macro that may not evaluate its argument `hi`\n"
-      "%1$s/macros.chibi:7:8: `SH_STR` can't be imported from C yet: it is a macro that uses the text of its argument\n"
-      "%1$s/macros.chibi:8:8: `SH_LOG` can't be imported from C yet: it is a macro that takes a variable number of arguments\n"
-      "%1$s/macros.chibi:9:8: `SH_SWAP` can't be imported from C yet: it is a macro whose body is statements\n"
-      "%1$s/macros.chibi:10:8: `SH_BUMP` can't be imported from C yet: it is a macro that changes its argument or takes its address\n"
-      "%1$s/macros.chibi:11:8: `SH_AS` can't be imported from C yet: it is a macro that takes a type\n"
-      "%1$s/macros.chibi:12:8: `SH_LEN` can't be imported from C yet: it is a macro that uses the type of its argument\n"
-      "%1$s/macros.chibi:13:8: `SH_PAIRS` can't be imported from C yet: it is a macro whose expansion `a, b` the import can't translate\n"
-      "%1$s/macros.chibi:14:8: `SH_NONE` can't be imported from C yet: it passes NULL where `sh_count` takes a pointer that can't be null\n" },
+      "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_CLAMP\n_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n"
+      "_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LEN\n_ = sh.SH_PAIRS\n_ = sh.SH_MARK\n_ = sh.SH_MUST\n_ = sh.counter\n_ = sh.SH_DEEP_96\n",
+      "%1$s/macros.chibi:2:8: `SH_GONE` can't be imported from C yet: it expands to `SH_GONE_renamed`, which isn't declared\n"
+      "%1$s/macros.chibi:3:8: `SH_CALL` can't be imported from C yet: it is a macro whose expansion `sh_next()` isn't a constant\n"
+      "%1$s/macros.chibi:4:8: the package `sh` has no member `SH_TEMP`\n"
+      "%1$s/macros.chibi:5:8: `SH_CLAMP` can't be imported from C yet: it is a macro that may not evaluate its argument `hi`\n"
+      "%1$s/macros.chibi:6:8: `SH_STR` can't be imported from C yet: it is a macro that uses the text of its argument\n"
+      "%1$s/macros.chibi:7:8: `SH_LOG` can't be imported from C yet: it is a macro that takes a variable number of arguments\n"
+      "%1$s/macros.chibi:8:8: `SH_SWAP` can't be imported from C yet: it is a macro whose body is statements\n"
+      "%1$s/macros.chibi:9:8: `SH_BUMP` can't be imported from C yet: it is a macro that changes its argument or takes its address\n"
+      "%1$s/macros.chibi:10:8: `SH_AS` can't be imported from C yet: it is a macro that takes a type\n"
+      "%1$s/macros.chibi:11:8: `SH_LEN` can't be imported from C yet: it is a macro that uses the type of its argument\n"
+      "%1$s/macros.chibi:12:8: `SH_PAIRS` can't be imported from C yet: it is a macro whose expansion `a, b` the import can't translate\n"
+      "%1$s/macros.chibi:13:8: `SH_MARK` can't be imported from C yet: it is a macro whose result depends on a field's type, which the import can't know\n"
+      "%1$s/macros.chibi:14:8: `SH_MUST` can't be imported from C yet: it passes NULL where `sh_must` takes a pointer that can't be null\n"
+      "%1$s/macros.chibi:15:8: `counter` can't be imported from C yet: it is `static` or `inline`, so the library has no symbol for it\n"
+      "%1$s/macros.chibi:16:8: `SH_DEEP_96` can't be imported from C yet: it is a macro whose expansion `-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-...` the import can't translate\n" },
 };
 
 static const char VECTORS_H[] =
@@ -1207,7 +1268,7 @@ TEST_CASE(imports_c_headers)
     snprintf(want, sizeof want, "%s:1:6: unknown name `sh`\n", no_import);
     snprintf(system_path, sizeof system_path, "%s/system.chibi", dir);
     snprintf(layouts, sizeof layouts, "%s/layouts.c", dir);
-    snprintf(command, sizeof command, CHIBI_TEST_CC IMPORT_TARGET " -std=gnu11 -fsyntax-only -ferror-limit=0 '%s'", layouts);
+    snprintf(command, sizeof command, CHIBI_TEST_CC IMPORT_TARGET " -std=gnu11 -w -fsyntax-only -ferror-limit=0 '%s'", layouts);
     bool ok = write_file(dir, "shapes.h", SHAPES_H) && write_file(dir, "shapes.chibi", SHAPES) && write_file(dir, "area.chibi", AREA) &&
               write_file(dir, "area_main.chibi", AREA_MAIN) && write_file(dir, "no_import.chibi", NO_IMPORT) && write_file(dir, "system.h", SYSTEM_H) &&
               write_file(dir, "system.chibi", SYSTEM) && write_file(dir, "broken.h", "#error broken on purpose\n") && write_file(dir, "vectors.h", VECTORS_H) &&

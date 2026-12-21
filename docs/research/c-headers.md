@@ -29,7 +29,8 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **SDL's API changes little between releases.** From 3.4.0 to 3.4.22, eleven monthly releases, no function was added or removed. From 3.2.0 to 3.4.0, 38 functions were added and none removed (section 7).
 - **Where the source shows that NULL fails, it outranks the docs.** `SDL_SetWindowShape`'s docs have said since 3.2.0 that NULL removes the shape, but a NULL failed in 3.2.0 and crashed in 3.4.0, and it works in 3.4.22 (section 8).
 - **Decided 2026-12-10: a raw import turns a function-like macro into a function that computes what C computes,** with C's conversions written out (M-D, section 4). Constants come from clang's expansion of each object-like macro (M-B).
-- **Decided 2026-12-15: a raw import's names follow option C.** `.prefix` takes a list and the longest prefix a name starts with comes off, a struct, union or enum tag takes its bare name unless an ordinary name has it, and two C names that the prefixes would give one name keep their C names. The owner wants D, a function that names each C name, as well; section 10 proposes it. Section 11 counts the macros that M-D leaves as stubs and sets out what other bindings do with them.
+- **Decided 2026-12-15: a raw import's names follow option C.** `.prefix` takes a list and the longest prefix a name starts with comes off, a struct, union or enum tag takes its bare name unless an ordinary name has it, and two C names that the prefixes would give one name keep their C names. The owner wants D, a function that names each C name, as well; section 10 proposes it.
+- **Built 2026-12-21: more macros.** Field results, pointer casts, `(void)x`, the comma, NULL arguments, assignments through a pointer and calls through function pointers. Section 11 has the rules and what stays unsupported: `static inline` functions are the largest gap left.
 
 ## 1. What the headers hold
 
@@ -529,38 +530,83 @@ const lua := import("lauxlib.h", .name = lua_name)
 
 D doesn't cascade: only the import line names the function.
 
-## 11. Macros the import can't translate
+## 11. Macros beyond arithmetic
 
-On 2026-12-15 the owner asked about the three kinds of function-like macro that M-D leaves as stubs, a result with a field's type, a parameter cast to a pointer, and `(void)x`: "is there anything we can do to support these? Do we need to? What do other bindings do?"
-
-Counted on each library's main header, for the library's own macros:
-
-| Library | Macros that became functions | Macros left as stubs | Stubs of the three kinds |
-|---|---|---|---|
-| SDL3 3.4.22 | 77 | 40 | `SDL_stack_free`, `SDL_iconv_wchar_utf8` |
-| Lua 5.4, `lauxlib.h` with `lua.h` | 31 | 31 | `luaL_buffaddr`, `luaL_bufflen`, `lua_getextraspace`, `lua_pushglobaltable`, `lua_assert`, and 4 that mix `(void)` with other operators |
-| ENet | 8 | 11 | `enet_list_begin`, `enet_list_next`, `enet_list_previous`, `enet_list_front`, `enet_list_back` |
-| Box2D | 4 | 10 | none |
-| Vulkan | 10 | 3 | none |
-| GLFW, cgltf, stb_image, stb_truetype, kb_text_shape, miniaudio | 2 in all | 5 in all | none |
-
-The other stubs fall outside the question: a body of statements, a type as an argument, the text of an argument, or an argument that may not be evaluated. Lua's larger causes lie elsewhere. 8 of its macros pass NULL where the C function's parameter has no annotation, as `lua_tostring(L, i)` expands to `lua_tolstring(L, (i), NULL)`, and 5 use the comma operator: `lua_register`, `lua_remove`, `lua_replace`, `lua_writeline` and `lua_writestringerror`.
+On 2026-12-15 the owner asked about the three kinds of function-like macro that M-D left as stubs, a result with a field's type, a parameter cast to a pointer, and `(void)x`: "is there anything we can do to support these? Do we need to? What do other bindings do?" The answer recommended waiting until a library needed them. On 2026-12-21 the owner chose to build them then, with the comma, the NULL rule and `((void *)0)`: "I would prefer to do this now."
 
 | Approach | Who | Cost |
 |---|---|---|
 | No function-like macros: people wrap them by hand | Swift's ClangImporter reports `macro_not_imported_function_like` ([ImportMacro.cpp](https://github.com/swiftlang/swift/blob/main/lib/ClangImporter/ImportMacro.cpp)), Kotlin/Native says to "expose them manually by wrapping them" ([docs](https://kotlinlang.org/docs/native-c-interop.html)), rust-bindgen has had them open since 2017 ([#753](https://github.com/rust-lang/rust-bindgen/issues/753)) | a wrapper for each macro, in C or in the binding |
 | The program declares the macro's signature, and a C compiler compiles the call | cffi in API mode: "you can directly declare them in the `cdef()` as if they were functions" ([overview](https://cffi.readthedocs.io/en/latest/overview.html)) | a C compiler at each build |
 | Generic functions that accept results unlike C's | Zig gives a field result the type `@TypeOf(...)`, casts through a `cast` helper and turns a comma into a block ([tests](https://github.com/ziglang/zig/blob/0.14.0/test/translate_c.zig), [helpers.zig](https://zstd-live.pages.dev/0.15.0-master/zig/c_translation/helpers.zig.html)); D makes templates and lists where they differ from C ([spec](https://dlang.org/spec/importc.html)); c2nim makes templates, "the best one can do, but it is of course not accurate" ([c2nim.rst](https://github.com/nim-lang/c2nim/blob/master/doc/c2nim.rst)) | results that differ from C's |
-| Functions only where C's meaning is kept, and a stub with its reason elsewhere | chibi (M-D) | the stubs above |
+| Functions only where C's meaning is kept, and a stub with its reason elsewhere | chibi (M-D) | the stubs below |
 
-Each has a translation that keeps C's meaning with features chibi has, and the first four run in scratch code:
+**Built 2026-12-21:**
 
-- **Field result.** `#define luaL_bufflen(bf) ((bf)->n)` becomes `fn bufflen(bf: $B) -> $(c.field(B, "n"))`, where `c.field` finds the field's type through `meta.fields`, as Zig's `@TypeOf` does.
-- **Pointer cast.** A `c.cast(T, x)` helper bitcasts a pointer and converts an integer through `u64`, as Zig's `cast` does.
-- **`(void)x`** becomes `_ = x`.
-- **Comma.** `(a, b)` becomes `_ = a`, then `return b`, as Zig's block does.
-- **NULL.** A parameter that a macro of the same header passes NULL imports as `?*T`, since the header itself says that NULL is allowed there. No binding found does this. It only widens what calls accept.
+| C | In chibi | Rule |
+|---|---|---|
+| `((bf)->n)` | `lua.bufflen(&b)` | The result has the field's type, which chibi infers. |
+| `((T *)(p))`, `*(int *)(p)`, `*((p) + 1)`, `&(p)->x` | `sh.WORD(&n)` | A cast to a pointer takes a pointer or an integer, as C's does. |
+| `((void)(x))` | `sh.UNUSED(x)` | The argument is evaluated and dropped. |
+| `(puts(s), puts(t))` | `sh.BOTH("one", "two")` | Each part runs in order, and the last one is the result. |
+| `lua_tolstring(L, (i), NULL)` | `lua.tostring(l, 1)` | A macro passes NULL as C does. A parameter that a macro of the same file passes NULL takes `?*T` in every call; no other binding does this, and it only widens what calls accept. NULL for a `_Nonnull` parameter stays a stub. |
+| `#define VK_NULL_HANDLE ((void *)0)` | `vk.NULL_HANDLE` | It becomes `nil`, and `((struct node *)0)` a `nil` of its type. |
+| `((n)->next = (m))`, `+=`, `++` | `sh.LINK(&n, &m)` | C evaluates the place once, and so does chibi. A macro that ends in an assignment returns nothing; `x++` returns a value. |
+| `(ecs_os_api.now_())` | `ecs.os_now()` | A macro may call through a function pointer in a variable or a field. |
+| `static const uint64_t VK_ACCESS_2_NONE = 0ULL;` | `vk.ACCESS_2_NONE` | A `static const` number or `bool` becomes a constant of its type. |
 
-Together they come to about 150 lines of `c_import.chibi`, by estimate. Also found: `VK_NULL_HANDLE` and SDL3's `SDL_BeginThreadFunction` expand to `((void*)0)` and become stubs. They can become `nil`, since `const X := nil` converts to any `?*T`.
+**When C's rules need a field's type,** as in `(n)->in ? (n)->in : 5` or `(*(img)->f.destroy_image)(img)`, the import uses the type that every struct in the header gives a field of that name, and the function checks it: a struct whose field has another type is a compile error, never misread. If the header's structs disagree, the macro stays a stub that says its result "depends on a field's type".
 
-**Recommendation: wait.** No library the game needs uses the three kinds. `SDL_stack_free` only frees what `SDL_stack_alloc` gives, and `SDL_stack_alloc` takes a type, so it can't be a function. `SDL_iconv_wchar_utf8` wraps `SDL_iconv_string`, which imports. When Lua is wanted, the NULL rule and the comma come first, for 13 of its stubs, then the three kinds. ENet needs only the three kinds.
+**Counted** in 46 headers, for each library's own function-like macros:
+
+| Header | Function-like macros | Functions before | Functions now |
+|---|---|---|---|
+| SDL 3.4.22 | 159 | 77 | 79 |
+| Lua 5.4, `lauxlib.h` with `lua.h` | 69 | 33 | 54 |
+| ENet | 19 | 8 | 15 |
+| Box2D | 7 | 4 | 4 |
+| Vulkan | 12 | 10 | 10 |
+| flecs 4 | 454 | 65 | 130 |
+| libpng | 51 | 25 | 36 |
+| nuklear | 43 | 10 | 15 |
+| stb_ds | 67 | 0 | 11 |
+| X11, `Xutil.h` with `Xlib.h` | 70 | none: the import failed | 65 |
+| ALSA | 118 | 16 | 48 |
+| OpenSSL, `ssl.h` | 1,560 | 354 | 463 |
+| all 46 | | 754 | 1,152 |
+
+A test calls 87 macros 189 times in C and in chibi, in debug and in release-fast builds, and compares every result and all the memory they change; all match. Small programs that use Lua's, ALSA's, libpng's and X11's macros print what the same programs print in C.
+
+### What stays unsupported
+
+Counted in 29 headers of libraries that a game might use: SDL3, Box2D, ENet, GLFW, cgltf, Lua, stb, miniaudio, kb_text_shape, Vulkan, raylib, sokol, nuklear, flecs, PhysicsFS, OpenAL, cimgui, libpng, zlib, LZ4 and Zstandard.
+
+| Cause | Count | Where | What could support it |
+|---|---|---|---|
+| A name the header doesn't declare | 690 | SDL3 605 | Nothing should. The 605 are SDL2's names, which SDL3 maps to `SDL_…_renamed_…` so that old code fails to compile. |
+| A `static inline` function, which has no symbol in the library | 255 | raylib's `raymath.h` 146, Box2D 91, SDL3 15, miniaudio 3 | Translating C's statements into chibi, or compiling a C file of wrappers. |
+| Text or tokens built from an argument (`#x`, `##`) | 116 | flecs 88, SDL3 13 | Nothing in the import: a function sees the value, not the text. |
+| `...` | 99 | flecs 94 | A `..` parameter, for the few that only pass the arguments on. |
+| `sizeof` of an argument | 93 | flecs 45, stb_ds 42 | `sizeof` of the argument's type. |
+| Statements | 72 | flecs 31, stb_ds 11, SDL3 10 | Little: `SDL_assert` reads the caller's file and line, and others declare variables in the caller. |
+| A macro without parameters that isn't a constant | 53 | raylib's 26 colors, Box2D 8, flecs 6 | Constant structs for the colors, and a function without parameters for a value read at run time, as `B2_HUGE` or libc's `errno`. |
+| A cast to a type passed as an argument | 44 | flecs 34, as `ecs_field(it, T, i)` | A `type` parameter: `ecs.field(it, Position, 1)`. |
+| `va_list` | 36 | cimgui 18, SDL3 7, flecs 6 | Nothing yet. |
+| An argument that is changed, or whose address is taken | 19 | flecs 13, ENet 3 | A pointer parameter: `enet.SOCKETSET_ADD(&set, s)`. |
+| An argument that C may not evaluate | 16 | nuklear 5, Lua 4, SDL3 2 | Accepting an argument without side effects, as in `SDL_clamp(x, 0, 10)`. |
+| A `static const` struct | 13 | Box2D, as `b2Rot_identity` | Constant structs, as for the colors. |
+| The rest: a macro that uses a stub or takes a type, and own packing | 20 | flecs 9 | |
+
+The other 17 headers, X11, OpenSSL, ALSA, ncurses and the like, add OpenSSL's 1,377 `OBJ_…` lists of numbers, 733 `static inline` functions and the macros that call them.
+
+Zig 0.17.1's `translate-c`, run on 2026-12-21, translates a `static inline` function's body, makes a constant of a `static const` struct or a compound literal such as raylib's colors, and turns a macro that reads a variable into a function: "macro 'HUGE_' contains a runtime value, translated to function". It evaluates every argument of a clamp macro, unlike C, and writes a cast to a type argument as `[*c]T ++ get(it, …)`, which isn't a cast. rust-bindgen writes a C file of wrappers for `static inline` functions, which the build compiles ([FAQ](https://rust-lang.github.io/rust-bindgen/faq.html)).
+
+### Holes
+
+- A chibi function evaluates its arguments before its body runs, so a macro such as `(a, b)` whose argument reads what an earlier part changes sees the old value. C's macro reads the new one.
+- A macro that tests its pointer argument for NULL and also reads through it takes a `*T`, not a `?*T`.
+- A `char` result is `u8`, though C's `char` is signed on x86-64; arithmetic on it follows C.
+- ALSA's event struct is packed, so it stays a stub, and the macros that take one can't be called.
+- An error inside a macro's body points at the import's generated text, not the header.
+
+**Bugs that the wider sweep found in the first version of the import**, fixed on 2026-12-21: the compiler crashed on cimgui's header, because a struct first mentioned when the table of structs was full was read after the table moved; X11's headers failed to import at all, because `!!` in a macro was written as chibi's `!!`; a macro with exactly 64 parameters never finished importing; and a C name `where` or `type` broke the import of any header with a number macro.
