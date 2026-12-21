@@ -1332,12 +1332,13 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
         return
     }
     if from.fl and !to.fl {
-        lo := if to.sign then -ldexp(f64(1), bitcast(i32, to.bits) - 1) else f64(0)
-        hi := ldexp(f64(1), bitcast(i32, if to.sign then to.bits - 1 else to.bits))
+        bits := bitcast(i32, to.bits)
+        below := if to.sign then -ldexp(f64(1), bits - 1) - ldexp(f64(1), if bits > 53 then bits - 53 else 0) else f64(-1)
+        above := ldexp(f64(1), if to.sign then bits - 1 else bits)
         put_line(s, "{")
         s.depth += 1
-        put_line(s, "double d_ = __builtin_trunc(%o);", u64(a))
-        put_line(s, "if (!(d_ >= %F && d_ < %F)) %T;", bitcast(u64, lo), bitcast(u64, hi), TRAP_RANGE)
+        put_line(s, "double d_ = %o;", u64(a))
+        put_line(s, "if (!(d_ > %F && d_ < %F)) %T;", bitcast(u64, below), bitcast(u64, above), TRAP_RANGE)
         put_line(s, "v%u = (%t)d_;", u64(i), u64(type))
         s.depth -= 1
         put_line(s, "}")
