@@ -6759,7 +6759,7 @@ TEST_CASE(array_defaults)
     return true;
 }
 
-static const char *const STRUCT_OPTIONAL_FUNCTIONS[] = { "so0", "so1", "so2", "so3", "so4", "so5" };
+static const char *const STRUCT_OPTIONAL_FUNCTIONS[] = { "so0", "so1", "so2", "so3", "so4", "so5", "so6", "so7" };
 
 static const CallCase STRUCT_OPTIONAL_CASES[] = {
     { "so0", 0, 0, -1001, 0 },
@@ -6776,6 +6776,11 @@ static const CallCase STRUCT_OPTIONAL_CASES[] = {
     { "so5", 0, 0, 120, 0 },
     { "so5", 2, 5, 8002, 0 },
     { "so5", 1, 4, 2120, 0 },
+    { "so6", 0, 0, 14200, 0 },
+    { "so6", 2, 3, 3214232, 0 },
+    { "so6", 5, 6, 1564221, 0 },
+    { "so7", 0, 0, 3504200, 0 },
+    { "so7", 5, 6, 53564412, 0 },
 };
 
 TEST_CASE(struct_optionals)

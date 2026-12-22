@@ -81,6 +81,7 @@ const REF_VALUE := 0x80000000
 const REF_RESULT := 1073741824
 const REF_NONNIL := 536870912
 const REF_INDEX := 0x1FFFFFFF
+const PEER_FAILED := REF_VALUE
 
 const OPERAND_MEMBER := TypeId(0xFFFFFE00)
 const OPERAND_RETURN := TypeId(0xFFFFFE01)
@@ -3893,6 +3894,10 @@ fn check_element_of(c: *Checker, type_in: TypeId, depth_in: u32) -> TypeId {
                 depth -= 1
                 continue
             }
+            if is_memory_optional(c, type) {
+                type = optional_elem(c, type)
+                continue
+            }
             if !is_soa(c, type) {
                 return .none
             }
@@ -4051,6 +4056,14 @@ fn range_elem(c: *Checker, slot: u32) -> TypeId {
     return .none
 }
 
+fn item_member(c: *Checker, type: TypeId, name: NameId, index: int) -> u32 {
+    decl := c.types[type].arg0
+    if name != .none {
+        return find_member(c, decl, name)
+    }
+    return if index >= 0 and index < c.decls[decl].member_count then c.decls[decl].members + u32(index) else NO_SLOT
+}
+
 @noinline fn field_expected(c: *Checker, m_in: int, top: int) -> TypeId {
     m := m_in
     name: NameId = .none
@@ -4070,13 +4083,15 @@ fn range_elem(c: *Checker, slot: u32) -> TypeId {
         type = if c.stack[m - 1].operand.type == .type then TypeId(c.stack[m - 1].operand.ref) else .none
     } else if c.stack[m].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.anon_literal_start)) {
         type = expected_at(c, m)
+        if is_memory_optional(c, type) {
+            type = optional_elem(c, type)
+        }
     }
     if !(is_struct(c, type) or is_packed(c, type)) or array_marker(c, m) {
         return .none
     }
 
-    decl := c.types[type].arg0
-    member := if name != .none then find_member(c, decl, name) else if top > m and top - m - 1 < c.decls[decl].member_count then c.decls[decl].members + top - m - 1 else NO_SLOT
+    member := item_member(c, type, name, top - m - 1)
     return if member != NO_SLOT then c.members[member].type else .none
 }
 
@@ -9328,7 +9343,9 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
         return memory_target(c, node, target)
     }
     if !is_nilable(c, type) {
-        report(c, file, token, .not_optional, u32(type), 0)
+        if type != .none {
+            report(c, file, token, .not_optional, u32(type), 0)
+        }
         return SHORT_SKIP
     }
 
@@ -10473,6 +10490,102 @@ fn literal_target(c: *Checker, m: int) -> TypeId {
     return type
 }
 
+@cold fn item_failed(c: *Checker, m: int, type: TypeId, name: NameId, index: int) -> bool {
+    if type == .none {
+        return true
+    }
+    if array_marker(c, m) or !(is_struct(c, type) or is_packed(c, type)) {
+        return false
+    }
+    member := item_member(c, type, name, index)
+    return if member != NO_SLOT then c.members[member].type == .none else name != .none
+}
+
+@cold fn value_block(c: *Checker, m: int) -> ?*Loop {
+    if c.stack[m].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.break_start)) {
+        return labeled_loop(c, c.stack[m].operand.ref)
+    }
+    for k in c.body.loops..u32(c.loops.len) {
+        if c.loops[k].marker == u32(m - 1) {
+            return &c.loops[k]
+        }
+    }
+    return nil
+}
+
+@cold fn target_failed(c: *Checker, top_in: int) -> bool {
+    top := top_in
+    m := top
+    name: NameId = .none
+    while m > 0 {
+        m -= 1
+        marker := u32(c.stack[m].operand.type)
+        if marker < OPERAND_MARKER {
+            continue
+        }
+
+        switch NodeKind(marker - OPERAND_MARKER) {
+            .value_if_then => {
+                m -= 4
+                top = m
+            }
+            .value_if_else => {
+                if c.stack[m - 1].operand.type == .none {
+                    return true
+                }
+                m -= 6
+                top = m
+            }
+            .case_body, .break_start => {
+                block := value_block(c, m)
+                if !block or !block!!.value {
+                    return false
+                }
+                if block!!.peers.result & PEER_FAILED != 0 {
+                    return true
+                }
+                m = int(block!!.marker) - 1
+                top = m
+            }
+            .value_label_start => {
+                top = m
+            }
+            .value => {
+                target := c.stack[m - 1].operand
+                if target.type != OPERAND_FIELD {
+                    return target.type == .none or is_place(target) and place_type(c, target) == .none
+                }
+                name = NameId(target.ref)
+            }
+            .literal_start => {
+                target := c.stack[m - 1].operand
+                return item_failed(c, m, if target.type == .type then TypeId(target.ref) else .none, name, top - m - 1)
+            }
+            .anon_literal_start => {
+                return item_failed(c, m, literal_target(c, m), name, top - m - 1)
+            }
+            .call_args => {
+                callee := c.stack[m - 1].operand
+                if callee.type != OPERAND_FN {
+                    return callee.type == .none
+                }
+                params := c.lists.ptr + c.types[c.decls[callee.ref].type].arg0
+                return top - m - 1 < params[0] and params[top - m] == u32(TypeId.none)
+            }
+            .or_else_left => {
+                return c.stack[m - 1].operand.type == .none
+            }
+            .return_start => {
+                return c.body.ret == .none
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+    return false
+}
+
 fn array_literal_type(c: *Checker, file: u32, m: int, base: int, typed: bool, growable: *TypeId) -> TypeId {
     n := c.stack.len - m - 1
     token := c.stack[base].token
@@ -10506,7 +10619,9 @@ fn array_literal_type(c: *Checker, file: u32, m: int, base: int, typed: bool, gr
         type = lane_array(c, type)
     }
     if type == .none {
-        report(c, file, token, .literal_type, 0, 0)
+        if !target_failed(c, m) {
+            report(c, file, token, .literal_type, 0, 0)
+        }
     } else if !is_array(c, type) {
         report(c, file, token, .not_array, 0, u32(type))
         type = .none
@@ -10909,7 +11024,7 @@ fn literal_struct(c: *Checker, file: u32, token: u32, m: int, typed: bool) -> Ty
         if type != .none and is_memory_optional(c, type) {
             type = optional_elem(c, type)
         }
-        if type == .none {
+        if type == .none and !target_failed(c, m) {
             list := c.files[file].tokens.kinds[token] == .comma
             report(c, file, token, if list then DiagnosticKind.unsupported else DiagnosticKind.struct_literal_type, 0, 0)
         }
@@ -11946,6 +12061,7 @@ fn exit_to_peers(c: *Checker, file: u32, token: u32, peers: *Peers, kind: IrKind
         v = load_lanes(c, NO_SLOT, v, vector)
     }
     if v.type == .none {
+        peers.result |= PEER_FAILED
         return
     }
     if !is_value_type(v.type) {
@@ -12749,7 +12865,10 @@ fn settle_peers(c: *Checker, file: u32, peers: Peers) -> TypeId {
     }
     if type == .enum_literal {
         b := c.breaks[peers.first - 1]
-        report(c, file, b.token, .unknown_enum, b.value.ref, 0)
+        returned := peers.first == c.body.returns.first
+        if peers.result & PEER_FAILED == 0 and (returned or !target_failed(c, c.stack.len)) {
+            report(c, file, b.token, .unknown_enum, b.value.ref, 0)
+        }
         return .none
     }
     type = if type == .untyped_int then .i64 else if type == .untyped_float then .f32 else type
@@ -12934,7 +13053,7 @@ fn top_switch(c: *Checker) -> *Switch {
             .value = true,
             .peer = expected == .none,
             .type = expected,
-            .marker = NO_SLOT,
+            .marker = u32(c.stack.len) + 1,
         })
     }
     c.switches.push(s)
@@ -16268,7 +16387,9 @@ fn code_init(code: *IrCode) {
     value = if value == .none then .void else if value == .untyped_int then .i64 else if value == .untyped_float then .f32 else value
     if value == .enum_literal {
         b := c.breaks[first - 1]
-        report(c, file, b.token, .unknown_enum, b.value.ref, 0)
+        if peers.result & PEER_FAILED == 0 {
+            report(c, file, b.token, .unknown_enum, b.value.ref, 0)
+        }
         c.body.ret = .none
         return
     }
