@@ -30,9 +30,10 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **Where the source shows that NULL fails, it outranks the docs.** `SDL_SetWindowShape`'s docs have said since 3.2.0 that NULL removes the shape, but a NULL failed in 3.2.0 and crashed in 3.4.0, and it works in 3.4.22 (section 8).
 - **Decided 2026-12-10: a raw import turns a function-like macro into a function that computes what C computes,** with C's conversions written out (M-D, section 4). Constants come from clang's expansion of each object-like macro (M-B).
 - **Decided 2026-12-15: a raw import's names follow option C.** `.prefix` takes a list and the longest prefix a name starts with comes off, a struct, union or enum tag takes its bare name unless an ordinary name has it, and two C names that the prefixes would give one name keep their C names. D, a function that names each C name, came on 2026-12-21; section 10 has its rules.
-- **Built 2026-12-21: more macros.** Field results, pointer casts, `(void)x`, the comma, NULL arguments, assignments through a pointer and calls through function pointers. Section 11 has the rules and what stays unsupported: `static inline` functions are the largest gap left.
+- **Built 2026-12-21: more macros.** Field results, pointer casts, `(void)x`, the comma, NULL arguments, assignments through a pointer and calls through function pointers. Section 11 has the rules and what stays unsupported.
 - **Built 2026-12-21: C's struct layouts.** Packing, alignment, bitfields, unnamed members and flexible arrays keep C's size and offsets. Before, 217 structs in 46 headers came through empty, with size 0 and no message. Section 12 has the rules.
 - **Built 2026-12-22: bitfields and unnamed members under C's names,** as `pair.val_i` and `inst.mask`, where the first version made up `pair.anon_0.val_i` and `inst.bits_0.mask`. chibi's own structs may hold unnamed members too.
+- **Built 2026-12-22: what a header defines.** The bodies of `static` and `inline` functions, struct and array constants such as raylib's `RED`, and macros whose value is known only at run time, as `b2.B2_HUGE()`. Section 13 has the rules and the holes.
 
 ## 1. What the headers hold
 
@@ -216,7 +217,7 @@ M-C limited to the 79 macros that use each argument at most once removes the fir
 - It removes the difference the owner asked about on 2026-12-08. For number arguments without side effects, each function accepts what C accepts and returns what the macro computes. Reading each argument once is the difference left, and SDL's comments already tell callers not to pass arguments with side effects.
 - M-C's refusals send people to the conversion that compiles, and for the position tests that conversion traps where C keeps the bits. The import knows C's rules, so its users don't need to.
 - M-E matches C exactly, but it adds C's rules to chibi's checker, and a call that looks like a function call could read an argument twice or not at all.
-- Under M-D a function-like macro stays a stub when it needs the variable itself, the argument's text or a type, when its body is statements, when C may skip one of its arguments (until 2026-12-22, section 11), or when it calls a `static inline` function.
+- Under M-D a function-like macro stays a stub when it needs the variable itself, the argument's text or a type, when its body is statements, when C may skip one of its arguments (until 2026-12-22, section 11), or when it calls a `static inline` function (until 2026-12-22, section 13).
 - In the curated libraries, B-D's generator types each draft from the `\param` comments, so `SDL_AUDIO_FRAMESIZE` arrives as `fn AUDIO_FRAMESIZE(x: AudioSpec) -> u32`, and a person edits less.
 
 **Decided 2026-12-10: M-D** (owner: "Agreed.").
@@ -251,8 +252,8 @@ A hit has to be found without running clang. The cache entry keeps a manifest: t
 | Flags, as `SDL_INIT_VIDEO` | in a raw import, constants; in the curated libraries, a packed struct, as `struct InitFlags: u32 { timer: bool, unused: u3, audio: bool, video: bool, … }`, so `sdl.Init(.{ .video = true })` | Odin's `vendor:sdl3` uses `bit_set` 20 times. A packed struct's literal folds to one constant, and `flags.video` reads one bit |
 | A function pointer | an `extern fn` type | chibi already calls through `extern fn` values (2026-12-03) |
 | `...` | chibi's `..` | It is already built for C calls |
-| `static inline` functions | stubs, for now | They have no symbol to bind to. Translating their bodies needs `translate/`'s statement code; SDL3 has 15 |
-| Any other function with a body, `inline` or not | an `extern fn`, as if it had none | C requires an external definition of a plain `inline` function somewhere, and raylib's `rcore.c` has one for each of raymath's 146. Where a library has none, the link fails, as it does in C. Until 2026-12-21 these were stubs, with a message that called them `static` |
+| `static` and `inline` functions with a body | a chibi function with the same body (2026-12-22, section 13); a stub until then | A `static` function has no symbol to bind to; SDL3 has 15. A plain `inline` function whose body can't be translated is an `extern fn` instead, because C requires an external definition of it somewhere, and raylib's `rcore.c` has one for each of raymath's 146 |
+| Any other function with a body | an `extern fn`, as if it had none | The file that includes the header as its implementation holds the symbol |
 | `__asm__("__isoc99_fscanf")` | the `extern fn` binds to that symbol | chibi needs a way to give an `extern fn` a symbol other than its name |
 | `_Static_assert` | checked against chibi's layout while importing | This checks the translation for free |
 
@@ -378,7 +379,7 @@ Reading another binding as evidence is fine. Copying its data into chibi's repos
   - 10 where the docs forbid NULL and the source copes. With a NULL `text`, `SDL_snprintf`, `SDL_vsnprintf` and their two wide kin return the length the output needs, as C's `snprintf` does; as slices they need no pointer. `SDL_vsnprintf`, `SDL_vswprintf` and `SDL_vasprintf` print an empty string for a NULL format, and SDL's own iconv reads a NULL encoding as the locale's, as it reads "", while the build that uses the system's `iconv_open` passes the NULL on. Those five are tolerated, so they stay `*T`. `SDL_CreatePopupWindow` stores its `parent` in a property, which accepts NULL, and `SDL_CreateWindowWithProperties` rejects it a call later, deeper than the script read.
 
   Under these rules, each of the 17 gets the type that matches what SDL does in that version. Outputs that become results, and pointers with a length that become slices, leave no pointer to mark. Box2D's and Box3D's headers rarely mention NULL, so there the source carries the evidence: they check their arguments with `B2_ASSERT` (759 uses in `src/`) and `B3_ASSERT` (1,050).
-- **A raw import (decided 2026-12-10; owner: "Confirmed."):** parameters `*T` unless the header says NULL is allowed, results and fields `?*T` unless the header says they're never NULL, and `void *` parameters `?*void`, because libraries pass them on. A header says so through `_Nullable` and `_Nonnull`, GCC's `nonnull` and `returns_nonnull`, and, if the reader keeps comments (`clang -E -C`), comments such as SDL's. Each default fails safe. A parameter wrongly marked `*T` costs a compile error where a caller needs `nil`, and the fix is to commit the translation and edit it. A result wrongly marked `*T` would let a NULL through unchecked.
+- **A raw import (decided 2026-12-10; owner: "Confirmed."):** parameters `*T` unless the header says NULL is allowed, results and fields `?*T` unless the header says they're never NULL, and `void *` parameters `?*void`, because libraries pass them on. A header says so through `_Nullable` and `_Nonnull`, GCC's `nonnull` and `returns_nonnull`, and, if the reader keeps comments (`clang -E -C`), comments such as SDL's. Each default fails safe. A parameter wrongly marked `*T` costs a compile error where a caller needs `nil`, and the fix is to commit the translation and edit it. A result wrongly marked `*T` would let a NULL through unchecked. A function whose body the import translates needs no guess: its parameter is `?*T` when the body tests it for NULL (section 13).
 
 **Failures.** C reports failure through a result: SDL3's 161 pointer results are NULL on failure, and its 365 `bool` results are `false`. chibi has errors (`-> !T`, `try`, `catch`), so a curated binding can return one instead, `error.sdl`, with the message from `sdl.GetError()` as in C. Here is the same start and frame under each option.
 
@@ -544,7 +545,7 @@ const lua := import("lauxlib.h", .name = lua_name)
 - The function gets every name the import has, stubs included. A macro that is another name for a declaration has that declaration's kind.
 - A result that is a chibi keyword gets a `_` after it, as with `.prefix`. Any other result that isn't a name is an error, "`SH_COUNT` can't be named `a count`: a name starts with a letter or `_` and holds only letters, digits and `_`".
 - The function runs even if the program uses no member, so its errors don't depend on what the program uses. It stops at the first error, which names the C name it was given: "`traps` was naming `SH_COUNT`". Each call has the interpreter's limit of 100 million steps.
-- Two files that import one header with the same function share one translation and its types.
+- Two files of one folder that import one header with the same function share one translation. Any other pair of imports shares each declaration that is the same in both (section 13).
 - A C name that got another one says so where it is used, under `.prefix` as well: "`glfwInit` is called `Init` in this import", and "`f` hides `stdout` from this import".
 
 **Cost.** The compiler's own process, importing SDL3 with its 5,280 names, on one pinned core (least of 15 runs, 2026-12-21):
@@ -620,39 +621,34 @@ A test calls 87 macros 189 times in C and in chibi, in debug and in release-fast
 
 ### What stays unsupported
 
-Counted in 29 headers of libraries that a game might use: SDL3, Box2D, ENet, GLFW, cgltf, Lua, stb, miniaudio, kb_text_shape, Vulkan, raylib, sokol, nuklear, flecs, PhysicsFS, OpenAL, cimgui, libpng, zlib, LZ4 and Zstandard.
+Counted on 2026-12-22 in 29 headers of libraries that a game might use: SDL3, Box2D, ENet, GLFW, cgltf, Lua, stb, miniaudio, kb_text_shape, Vulkan, raylib, sokol, nuklear, flecs, PhysicsFS, OpenAL, cimgui, libpng, zlib, LZ4 and Zstandard.
 
 | Cause | Count | Where | What could support it |
 |---|---|---|---|
-| A name the header doesn't declare | 690 | SDL3 605 | Nothing should. The 605 are SDL2's names, which SDL3 maps to `SDL_…_renamed_…` so that old code fails to compile. |
-| A `static inline` function, which has no symbol in the library | 109 | Box2D 91, SDL3 15, miniaudio 3 | Translating C's statements into chibi, or compiling a C file of wrappers. |
+| A name the header doesn't declare | 620 | SDL3 600 | Nothing should. 594 are SDL2's names, which SDL3 maps to `SDL_…_renamed_…` or `…_deprecated_use_…` so that old code fails to compile. A few need a header that theirs doesn't include, as raylib's `RL_MALLOC` needs `stdlib.h`; a header of the program's own can include both. |
+| `sizeof` of an argument | 127 | stb_ds 76, flecs 45 | `sizeof` of the argument's type. |
 | Text or tokens built from an argument (`#x`, `##`), or a question about its name | 117 | flecs 88, SDL3 14 | Nothing in the import: a function sees the value, not the text. |
 | `...` | 99 | flecs 94 | A `..` parameter, for the few that only pass the arguments on. |
-| `sizeof` of an argument | 93 | flecs 45, stb_ds 42 | `sizeof` of the argument's type. |
-| Statements | 72 | flecs 31, stb_ds 11, SDL3 10 | Little: `SDL_assert` reads the caller's file and line, and others declare variables in the caller. |
-| A macro without parameters that isn't a constant | 53 | raylib's 26 colors, Box2D 8, flecs 6 | Constant structs for the colors, and a function without parameters for a value read at run time, as `B2_HUGE` or libc's `errno`. |
-| A cast to a type passed as an argument | 44 | flecs 34, as `ecs_field(it, T, i)` | A `type` parameter: `ecs.field(it, Position, 1)`. |
+| Statements | 85 | flecs 34, stb_ds 21, SDL3 10 | Little: `SDL_assert` reads the caller's file and line, and others declare variables in the caller. |
+| A cast to a type passed as an argument, and other syntax a function can't take | 62 | flecs 38, as `ecs_field(it, T, i)` | A `type` parameter: `ecs.field(it, Position, 1)`. |
 | `va_list` | 36 | cimgui 18, SDL3 7, flecs 6 | Nothing yet. |
-| An argument that is changed, or whose address is taken | 21 | flecs 13, ENet 3 | A pointer parameter: `enet.SOCKETSET_ADD(&set, s)`. |
-| A `static const` struct | 13 | Box2D, as `b2Rot_identity` | Constant structs, as for the colors. |
-| The rest: a macro that uses a stub, takes a type or reads a field the import holds in another form | 17 | flecs 10 | |
+| An argument that is changed, or whose address is taken | 22 | flecs 13, ENet 3 | A pointer parameter: `enet.SOCKETSET_ADD(&set, s)`. |
+| `__FILE__`, atomic fences and other names that only the compiler knows | 16 | nuklear 8, SDL3 5 | A few by hand, as they come up. |
+| The rest | 8 | flecs 6 | |
 
-The 673 names that a header does declare, sorted by what a program needs (835 until raymath's 146 plain `inline` functions came the same day):
+The 572 names that a header does declare, sorted by what a program needs:
 
 | Group | Names | Way around today |
 |---|---|---|
-| `static inline` functions | 109 | write the function in chibi |
-| Struct constants: raylib's 26 colors, 13 of Box2D's, 4 of flecs' | 43 | `const RED := rl.Color.{ 230, 41, 55, 255 }` |
-| Macros without parameters that compute something at run time, as `B2_HUGE` and `zlib_version` | 7 | write the expression, as `100000.0 * b2.b2_lengthUnitsPerMeter` |
-| The rest of flecs' and stb_ds' macros | 379 | flecs' 798 functions import, and a generic function of three lines over `ecs_field_w_size` does what `ecs_field(it, T, i)` does; `[..]T` has what stb_ds' arrays do, and chibi has no hash map yet |
+| flecs' and stb_ds' macros | 422 | flecs' 798 functions import, and a generic function of three lines over `ecs_field_w_size` does what `ecs_field(it, T, i)` does; `[..]T` has what stb_ds' arrays do, and chibi has no hash map yet |
 | Functions that take a `va_list` | 30 | the version with `...`, as `igText` for `igTextV`; all import, and only raylib's log callback has none |
-| Macros that paste names, declare things or cast to a type, as `VK_DEFINE_HANDLE` | 105 | rarely needed |
+| Macros that paste names, declare things, cast to a type or read the caller's file, as `VK_DEFINE_HANDLE` and `SDL_assert` | 120 | rarely needed |
 
-The first three groups are what a game misses. Until 2026-12-22 there was a fourth, 16 macros that may skip an argument, as `SDL_clamp`.
+Until 2026-12-22 the list had 175 more, which a game does miss: 109 `static inline` functions, 43 struct constants, 7 macros computed at run time, all built since (section 13), and 16 macros that may skip an argument, as `SDL_clamp`.
 
-The other 17 headers, X11, OpenSSL, ALSA, ncurses and the like, add OpenSSL's 1,377 `OBJ_…` lists of numbers, 733 `static inline` functions and the macros that call them.
+The other 17 headers, X11, OpenSSL, ALSA, ncurses and the like, add OpenSSL's 1,377 `OBJ_…` lists of numbers.
 
-Zig 0.17.1's `translate-c`, run on 2026-12-21, translates a `static inline` function's body, makes a constant of a `static const` struct or a compound literal such as raylib's colors, and turns a macro that reads a variable into a function: "macro 'HUGE_' contains a runtime value, translated to function". It evaluates every argument of a clamp macro, unlike C, and writes a cast to a type argument as `[*c]T ++ get(it, …)`, which isn't a cast. rust-bindgen writes a C file of wrappers for `static inline` functions, which the build compiles ([FAQ](https://rust-lang.github.io/rust-bindgen/faq.html)).
+Zig 0.17.1's `translate-c`, run on 2026-12-21, evaluates every argument of a clamp macro, unlike C, and writes a cast to a type argument as `[*c]T ++ get(it, …)`, which isn't a cast.
 
 ### Holes
 
@@ -700,3 +696,101 @@ The numbers start past any that the C struct uses, so a C field `pad_0` keeps it
 - A macro that reads a name which is a plain field in one struct and a bitfield in another works on the plain one only.
 - A `packed` struct whose fields all lie at their own alignment has that alignment in chibi and 1 in C, so a pointer that C returns to one may be less aligned than chibi's code assumes.
 - Windows needs MSVC's rules for bitfields and `__declspec(align)`, which the reader skips.
+
+## 13. Function bodies, constants and run-time macros
+
+On 2026-12-22 the owner agreed to build the three groups that a game still missed in section 11's list: C functions whose body is in the header, struct constants such as raylib's `RED`, and macros that have a value only at run time, such as `B2_HUGE`. In the 29 headers that was 159 names, 91 of them Box2D's math functions.
+
+| C | The import writes | Use |
+|---|---|---|
+| a `static` or `inline` function with a body | `fn b2Normalize(a: b2Vec2) -> b2Vec2 { … }` | `b2.b2Normalize(v)` |
+| `#define RED CLITERAL(Color){ 230, 41, 55, 255 }` | `const RED: Color = .{ .r = 230, .g = 41, .b = 55, .a = 255 }` | `rl.RED` |
+| `static const b2Rot b2Rot_identity = { 1.0f, 0.0f };`, and arrays | `const b2Rot_identity: b2Rot = .{ .c = 1.0, .s = 0.0 }` | `b2.b2Rot_identity` |
+| `#define B2_HUGE ((100.0f * 1000.0f) * b2_lengthUnitsPerMeter)` | `fn B2_HUGE() -> f32 { return 100000.0 * b2_lengthUnitsPerMeter }` | `b2.B2_HUGE()` |
+| `static float units = 1.5f;` | `units: f32 = 1.5` | `h.units += 0.5` |
+
+```c
+B2_FORCE_INLINE b2Vec2 b2Normalize( b2Vec2 a )
+{
+	float lengthSquared = a.x * a.x + a.y * a.y;
+	if ( lengthSquared > 1000.0f * FLT_MIN )
+	{
+		float s = 1.0f / sqrtf( lengthSquared );
+		b2Vec2 u = { s * a.x, s * a.y };
+		return u;
+	}
+	return B2_LITERAL( b2Vec2 ){ 0.0f, 0.0f };
+}
+```
+
+```chibi
+fn b2Normalize(a: b2Vec2) -> b2Vec2 {
+    lengthSquared := a.x * a.x + a.y * a.y
+    if lengthSquared > 1.17549435e-35 {
+        s := 1.0 / sqrtf(lengthSquared)
+        u := b2Vec2.{ .x = s * a.x, .y = s * a.y }
+        return u
+    }
+    return .{ .x = 0.0, .y = 0.0 }
+}
+```
+
+**Prior art.** rust-bindgen writes a C file of wrappers for `static inline` functions, which the build compiles ([FAQ](https://rust-lang.github.io/rust-bindgen/faq.html)). Zig 0.17.1's `translate-c` (run on 2026-12-21) translates a body, makes a constant of a `static const` struct or a compound literal, and turns a macro that reads a variable into a function: "macro 'HUGE_' contains a runtime value, translated to function". The import takes Zig's way. A wrapper would need a C compiler at each build, even for a binding that ships with the compiler, and `chibi run` couldn't call it.
+
+**Rules:**
+
+- **Which functions.** Every `static` function, and every `inline` one that has a body. An unused one is neither checked nor compiled. One that can't be translated is a stub that says why, except that a plain `inline` one becomes an `extern fn`, as before.
+- **Results are C's.** The text spells out a conversion only where chibi's own would give another result. Unsigned arithmetic wraps. Signed overflow, which C leaves undefined, traps in debug and release builds as chibi's own does. Nothing else traps where C code works in practice: a misaligned pointer, NULL plus an offset, or the address one past an array's end. Where clang and GCC differ, clang's result counts, because the import runs clang.
+- **Pointer parameters.** `*T`; `?*T` when the body tests it for NULL or the header allows NULL; `[*]T` when the body indexes, moves or compares it. When a body hands a NULL on to a `*T` parameter, it arrives as NULL, as in C.
+- **Macros without parameters.** A number, a string, a struct or an array is a constant. Anything that needs run time is a function, so a program calls it. Without the parentheses, the error says "`B2_HUGE` is a function; call it with `B2_HUGE()`". libc's `INFINITY` is one too, `c.INFINITY()`, because chibi has no constant for infinity.
+- **`static` variables** belong to the import, as they belong to the C file that includes a header. One declared inside a function keeps its value between calls, and a program can't name it.
+- **Names.** A local with the name of something at the top level, or of a chibi keyword, gets a `_` or a number after it.
+- **Two headers in one program.** Each import has its own names. A declaration that is the same in both is shared, so a `point` from one import passes where the other's is expected, and a struct with a body in only one header has that body in both. Different declarations stay apart: raylib's `Font` is a struct and X11's is a number, and one chibi program can import both headers, which no C file can include together.
+- **What clang is told.** `-D_FORTIFY_SOURCE=0`, because Apple's headers otherwise turn `memcpy` and its kin into compiler builtins. `__builtin_constant_p(x)` is 1 for a constant and 0 for anything else.
+
+**Counted.** In the 46 headers, 961 functions with a body translate, and three don't: OpenSSL's, which take a `va_list`. To find what other headers would meet, a development build also read the `.c` files of Lua, LZ4, microui, nanovg, ENet, raylib, stb, nuklear and cgltf as headers. There 8,069 functions translate and 1,922 don't:
+
+| Cause | Functions |
+|---|---|
+| It calls or uses something that isn't translated | 833 |
+| Vector types, as `__m128` | 589 |
+| Atomic builtins, as `__atomic_load_n` | 103 |
+| Assembly | 87 |
+| `goto` | 85 |
+| `volatile` | 59 |
+| `...` and `va_list` | 48 |
+| A `case` that runs into the next | 44 |
+| Syntax the reader doesn't know, as `{ [1].x = 1 }` | 25 |
+| A type declared in the body | 19 |
+| A `static` variable whose first value isn't a constant | 11 |
+| The rest | 19 |
+
+**Checked.** Everything here ran in debug and in release-fast builds:
+
+- With random arguments, the functions of Box2D (90), raymath (146) and SDL3 (15) return what C returns.
+- 4,159 translated functions run inside zlib, LZ4, five stb libraries, cmark, cgltf, Box2D, microui and nuklear in place of the C ones, and test programs print the same output. With its interpreter translated, Lua 5.4 passes its own test suite.
+- A generator wrote 1,000 random headers of 30 functions each, and each function ran 60 times beside the C one. No result differs. Earlier runs met a bug in clang 22.1.8: at `-O1` and up, plain C's `(float)(uint8_t)(1u << (a & 15)) * 2.5f` gives 81920 for `a = 15`, where 0 is right.
+- 100 header sets, Apple's own among them (Zig's archive has a copy), import for arm64 macOS, and clang accepts the output.
+
+**Cost.** The compiler's own process, on one pinned core (least of 9 runs), before and after:
+
+| Header | Instructions | Cycles |
+|---|---|---|
+| `stdio.h` | 3.3 to 3.5 million | 2.6 to 2.9 million |
+| `SDL3/SDL.h` | 36.0 to 39.5 million | 16.9 to 17.2 million |
+| `box2d/box2d.h` | 13.7 to 17.2 million | 6.9 to 9.4 million |
+| `raymath.h`, 146 bodies | 8.7 to 19.7 million | 4.3 to 8.9 million |
+| `openssl/ssl.h`, 510 bodies | 119.1 to 149.1 million | 54.7 to 66.9 million |
+
+raymath's 146 bodies cost 0.9 ms at 5.4 GHz. Step 3's cache removes it from every build but the first.
+
+### Holes
+
+- A plain `char` above 127 is wrong at the border with C: the import gives C's signed `char` as `u8`, and a C function that takes or returns one reads or gives another number. In the 46 headers that is 35 functions.
+- A `static` variable or table that starts with an address, a function, infinity or `-0.0` is a stub, because a chibi constant can't hold one. As a macro, infinity or `-0.0` is a function.
+- An `extern` array without a length, as ncurses' `acs_map`, is a stub. A program can declare it with its length: `extern acs_map: [128]u32`.
+- `__FILE__` in a translated body, as in an `assert`, is the header's full path on the machine that ran the import. That matters once step 3 writes bindings to commit.
+- Two imports share a declaration only with the first import that has its name. With three, the second and third may keep separate ones; a header of the program's own that includes both joins them.
+- An error between two different types of one C name prints that name twice.
+- A macro with the name of a function is ignored, and the function is used.
+- Seven of clang's own header functions, as `_mm_getcsr`, are builtins with a declaration, so a call to one fails when linking.

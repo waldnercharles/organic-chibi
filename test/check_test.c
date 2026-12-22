@@ -5223,6 +5223,28 @@ static const Case ERRORS[] = {
       "fn pick($T = type)(a: type, b: type) -> type\n"
       "fn sized($T = type)(a: type) -> int\n"
       "fn Pair($T = int)(name: string) -> type\n" },
+    { "extern fn clock() -> int\n"
+      "fn now() -> int => 3\n"
+      "fn plus(x: int) -> int => x + 1\n"
+      "fn stop() -> void {}\n"
+      "fn f() -> int {\n"
+      "    a := now + 1\n"
+      "    b := clock\n"
+      "    c := plus\n"
+      "    d := stop\n"
+      "    e: fn() -> int = now\n"
+      "    return a\n"
+      "}\n",
+      "a:6:10: `now` is a function; call it with `now()`\n"
+      "a:7:10: `clock` is a function; call it with `clock()`\n"
+      "a:8:10: `plus` is a function, so it can't be used here\n"
+      "a:9:10: `stop` is a function, so it can't be used here\n"
+      "a:10:22: `now` is a function, so it can't be used here\n"
+      "extern fn clock() -> int\n"
+      "fn now() -> int\n"
+      "fn plus(x: int) -> int\n"
+      "fn stop() -> void\n"
+      "fn f() -> int\n" },
     { "enum Mode: u2 { off, on }\n"
       "enum Big { a }\n"
       "struct Short: u8 { a: u3, b: u4 }\n"
@@ -18046,9 +18068,42 @@ static const char PACKED_IR[] =
     "    %47 = add int %42, %46\n"
     "    ret int %47\n";
 
+static const char PACKED_POINTER_PROGRAM[] =
+    "struct Flags: u8 { wide: bool, count: u7 }\n"
+    "fn set(p: *Flags, q: *Flags) {\n"
+    "    p.*.count = q.*.count\n"
+    "    p.*.wide = true\n"
+    "}\n";
+
+static const char PACKED_POINTER_IR[] =
+    "fn set(p: *Flags, q: *Flags) -> void\n"
+    "    slots: p: *Flags, q: *Flags, $2: *Flags, $3: *Flags\n"
+    "    %0 = load *Flags p\n"
+    "    %1 = load *Flags q\n"
+    "    %2 = load-at Flags %1\n"
+    "    %3 = shr u32 %2, 1\n"
+    "    store *Flags $2, %0\n"
+    "    %5 = load *Flags $2\n"
+    "    %6 = load-at Flags %5\n"
+    "    %7 = and u32 %6, 4294967041\n"
+    "    %8 = convert u32 %3\n"
+    "    %9 = shl u32 %8, 1\n"
+    "    %10 = or u32 %7, %9\n"
+    "    %11 = load *Flags $2\n"
+    "    store-at Flags %11, %10\n"
+    "    %13 = load *Flags p\n"
+    "    store *Flags $3, %13\n"
+    "    %15 = load *Flags $3\n"
+    "    %16 = load-at Flags %15\n"
+    "    %17 = or u32 %16, 1\n"
+    "    %18 = load *Flags $3\n"
+    "    store-at Flags %18, %17\n"
+    "    ret void\n";
+
 TEST_CASE(packed_ir)
 {
     REQUIRE(dumps_ir(PACKED_PROGRAM, false, PACKED_IR));
+    REQUIRE(dumps_ir(PACKED_POINTER_PROGRAM, false, PACKED_POINTER_IR));
     return true;
 }
 

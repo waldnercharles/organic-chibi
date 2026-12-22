@@ -24,6 +24,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "packed_address", "a field of a packed struct has no address" },
     .{ "unnamed_member", "an unnamed `struct` or `union` can stand only in a plain struct or an untagged union; give this one a name" },
     .{ "fn_value", "`%t` is a function, so it can't be used here" },
+    .{ "fn_uncalled", "`%t` is a function; call it with `%t()`" },
     .{ "generic_value", "`%t` is generic, so it can only be called" },
     .{ "overloaded_value", "`%t` has overloads, so it can only be called" },
     .{ "no_overload", "no `%n` takes these arguments" },

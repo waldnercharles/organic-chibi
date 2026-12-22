@@ -10305,7 +10305,7 @@ fn deref(c: *Checker, file: u32, token: u32, p_in: Operand, place: bool) -> Oper
         return poison
     }
     r := Operand.{ .type = OPERAND_ADDRESS, .ref = p.ref }
-    if place {
+    if place or is_packed(c, type) and c.files[file].tokens.kinds[token + 1] == .period {
         return r
     }
     if !is_aggregate(c, type) {
@@ -16111,7 +16111,9 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
     if is_c_fn(c, to) {
         return callback(c, file, token, decl, to)
     }
-    return refuse_fn_value(c, file, token, .fn_value)
+    returns := !(return_type(c, c.decls[decl].type) in .{.void, .inferred})
+    uncalled := returns and c.decls[decl].member_count == 0 and c.types[to].kind != TYPE_FN
+    return refuse_fn_value(c, file, token, if uncalled then DiagnosticKind.fn_uncalled else DiagnosticKind.fn_value)
 }
 
 @inline fn resolve_decl(c: *Checker, file: u32, node: u32, token: u32, decl: u32) -> Operand {
@@ -19359,6 +19361,9 @@ fn check_decl(c: *Checker, decl: u32) {
     c.nclaims -= 1
     d[decl].busy = 0
     d[decl].phase = if external then PHASE_CHECKED else PHASE_RESOLVED
+    if d[decl].flags.imported and d[decl].kind == DECL_FN and !external {
+        c.unchecked.push(decl)
+    }
     if c.nclaims != 0 {
         c.body = outer
     } else if unsettled {
@@ -20938,7 +20943,7 @@ export fn check_package(c: *Checker) {
     {
         decl: u32 = 1
         while decl < u32(d.len) {
-            if d[decl].phase < PHASE_RESOLVED and !d[decl].flags.entry and (d[decl].guard == 0 or d[decl].kind >= DECL_CHOICE or live(c, decl)) and (!d[decl].flags.imported or c.check_imports or d[decl].kind in .{DECL_STRUCT, DECL_UNION}) {
+            if d[decl].phase < PHASE_RESOLVED and !d[decl].flags.entry and (d[decl].guard == 0 or d[decl].kind >= DECL_CHOICE or live(c, decl)) and (!d[decl].flags.imported or c.check_imports or d[decl].kind in .{DECL_STRUCT, DECL_UNION} or d[decl].kind == DECL_VAR and d[decl].body != NO_BODY) {
                 check_decl(c, decl)
             }
             decl += 1
