@@ -111,6 +111,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "void_generic", "`%T` gives a generic parameter no type; `bitcast` it to a typed pointer first" },
     .{ "never_nil", "`%U` is never nil, so this needs a value" },
     .{ "nil_mismatch", "`%U` is never nil" },
+    .{ "nil_copy", "`%O` is never nil, because the value it got at %l was already checked; declare it there as `%O: ?%T` to let it be nil" },
     .{ "nil_type", "`nil` needs a type here, as in `p: ?*T = nil`" },
     .{ "maybe_nil", "`%T` may be nil, so it needs `!!`, `??` or a check against `nil` first" },
     .{ "not_optional", "`%T` is never nil, so `%t` does nothing" },

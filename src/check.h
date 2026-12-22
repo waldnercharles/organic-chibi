@@ -382,6 +382,7 @@ typedef struct
     u32 facts;
     u32 defers;
     Peers peers;
+    u32 paths;
 } Loop;
 
 typedef struct
@@ -395,7 +396,6 @@ typedef struct
 typedef struct
 {
     u32 at;
-    u32 node;
     u32 origin;
     u32 first;
     u32 count;
@@ -406,9 +406,9 @@ typedef struct
     u32 scope;
     u32 lines;
     u32 marked;
-    u32 last;
+    u32 drops;
+    u32 ndrops;
     u32 name;
-    u32 file;
     bool open;
     bool reachable;
     bool ends;
@@ -471,7 +471,14 @@ typedef struct
     bool before;
     bool reaches;
     bool skipped;
+    u32 paths;
 } Switch;
+
+typedef struct
+{
+    u32 fact;
+    u32 join;
+} PathFact;
 
 typedef struct
 {
@@ -519,6 +526,7 @@ typedef struct
     u32 untyped_lo;
     u32 untyped_hi;
     u32 round;
+    u32 paths;
 } Body;
 
 typedef struct
@@ -747,6 +755,8 @@ typedef struct
     u32 rounds;
     FinishedItems finished[4];
     u32 nunnamed;
+    GROWABLE(PathFact) paths;
+    GROWABLE(u32) defer_drops;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

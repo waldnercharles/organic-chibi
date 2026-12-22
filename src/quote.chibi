@@ -447,10 +447,24 @@ fn never_narrow(c: *Checker, slot: u32) {
     b.narrowed!![slot] = NARROW_NEVER
 }
 
+fn is_hidden(c: *Checker, slot: u32) -> bool {
+    for k in c.body.defers..c.defers.len {
+        if !c.defers[k].open {
+            continue
+        }
+        for i in c.defers[k].facts..c.facts.len {
+            if c.facts[i] == slot | FACT_DROPPED {
+                return true
+            }
+        }
+        return false
+    }
+    return false
+}
+
 @noinline fn check_placed_writes(c: *Checker, file: u32, begin: u32, end: u32, parent: NodeKind) {
     f := &c.files[file]
     kinds := f.nodes.kinds
-    held := c.loops.len > c.body.loops or c.switches.len != 0
     i := begin
     while i < end {
         next := if i + 1 == end then parent else kinds[i + 1]
@@ -458,7 +472,7 @@ fn never_narrow(c: *Checker, slot: u32) {
             i = closing_node(kinds, i, .quote_start, .quote, .quote_expr) + 1
             continue
         }
-        if kinds[i] != .name or !takes_place[next] {
+        if kinds[i] != .name or !takes_place[next] or next == .or_else_target {
             i += 1
             continue
         }
@@ -468,7 +482,8 @@ fn never_narrow(c: *Checker, slot: u32) {
             continue
         }
         slot := u32(binding & 0xFFFFFFFF)
-        if is_narrowed(c, slot) and (next == .addr or held) {
+        known := is_narrowed(c, slot)
+        if next == .addr and known or c.body.depth != 0 and (known or is_hidden(c, slot)) {
             report(c, file, f.nodes.tokens[i - 1], .code_narrowed, 0, 0)
         } else if next == .addr {
             never_narrow(c, slot)

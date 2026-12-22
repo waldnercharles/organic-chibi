@@ -127,11 +127,11 @@ export fn arena_reset(a: *Arena) {
 
     older := a.cur!!.next
     if older {
-        tail := older
-        while tail!!.next {
-            tail = tail!!.next
+        tail: *ArenaChunk = older
+        while tail.next {
+            tail = tail.next!!
         }
-        tail!!.next = a.free_list
+        tail.next = a.free_list
         a.free_list = older
     }
 

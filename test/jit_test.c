@@ -7221,6 +7221,61 @@ TEST_CASE(unnamed_members)
     return true;
 }
 
+static const char *const CHECKED_FUNCTIONS[] = { "ck_overloads", "ck_joins", "ck_forms", "ck_lanes", "ck_proven", "ck_defers", "ck_in", "ck_wrapped" };
+
+static const CallCase CHECKED_CASES[] = {
+    { "ck_overloads", 7, 5, 2461350015014928, 0 },
+    { "ck_overloads", 1, 16, 246028, 0 },
+    { "ck_overloads", -1, 3, 246028, 0 },
+    { "ck_joins", 4, 6, 485100207, 0 },
+    { "ck_joins", 1, 2, 5, 0 },
+    { "ck_joins", 101, 9, 12221990110, 0 },
+    { "ck_joins", 6, 65537, 726770205, 0 },
+    { "ck_forms", 8, 3, 1008313, 0 },
+    { "ck_forms", 1, 5, 54000205, 0 },
+    { "ck_forms", 1, 16, 1000210, 0 },
+    { "ck_forms", 2, 2, 24002312, 0 },
+    { "ck_forms", 3, 1, 89003311, 0 },
+    { "ck_forms", 4, -1, 1004305, 0 },
+    { "ck_forms", 5, 9, 34005311, 0 },
+    { "ck_lanes", 9, 4, 1, 0 },
+    { "ck_lanes", 9, 1, 90009, 0 },
+    { "ck_lanes", 1023, 2, 20462046, 0 },
+    { "ck_proven", 5, 3, 10, 0 },
+    { "ck_proven", 7, 16, 32782, 0 },
+    { "ck_proven", -1, 5, 0, TRAP_NIL },
+    { "ck_proven", 5, 8, 0, TRAP_ASSERT },
+    { "ck_defers", 0, 1, -1, 0 },
+    { "ck_defers", 5, 1, 51259, 0 },
+    { "ck_defers", 5, 2, 51253, 0 },
+    { "ck_in", 1, 1, 5, 0 },
+    { "ck_in", 4, 3, 6, 0 },
+    { "ck_in", 4, 4, 11, 0 },
+    { "ck_in", 7, 5, 8, 0 },
+    { "ck_wrapped", 5, 3, 500300453, 0 },
+    { "ck_wrapped", 3, 5, 300500699, 0 },
+    { "ck_wrapped", 255, 16, 25501601770, 0 },
+};
+
+TEST_CASE(checked_optionals)
+{
+    Program p;
+    REQUIRE(build(&p, CHECKED_OPTIONALS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof CHECKED_CASES / sizeof CHECKED_CASES[0]; i++) {
+        const CallCase t = CHECKED_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, CHECKED_FUNCTIONS, sizeof CHECKED_FUNCTIONS / sizeof CHECKED_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const EXIT_FUNCTIONS[] = { "ee0", "ee1", "ee2", "ee3", "ee4", "ee5", "ee6", "ee7", "ee8", "ee9", "ee10", "ee11" };
 
 static const CallCase EXIT_CASES[] = {
@@ -8156,6 +8211,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(compile_time_calls);
     RUN_TEST_CASE(method_calls);
     RUN_TEST_CASE(unnamed_members);
+    RUN_TEST_CASE(checked_optionals);
     RUN_TEST_CASE(early_exits);
 }
 
