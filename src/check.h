@@ -601,6 +601,14 @@ typedef struct
 
 typedef struct
 {
+    u32 file;
+    u32 marker;
+    u32 last;
+    u32 last_token;
+} FinishedItems;
+
+typedef struct
+{
     const Names *names;
     const ParsedFile *files;
     u32 nfiles;
@@ -737,6 +745,7 @@ typedef struct
     GROWABLE(u32) unchecked;
     bool endless;
     u32 rounds;
+    FinishedItems finished[4];
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

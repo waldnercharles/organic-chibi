@@ -124,6 +124,8 @@ const GLOBALS_LIMIT := 0x80000000
 const COPIES_LIMIT := 0x80000000
 
 const LINE_BLOCK_BYTES := 64
+const FINISHED_LEVELS := 4
+const MIN_FINISHED := 64
 const LINE_BLOCKS_AHEAD := 4
 
 const SHORT_TESTED := 0xFFFFFFFB
@@ -572,6 +574,13 @@ struct StringSpan {
     length: u32,
 }
 
+struct FinishedItems {
+    file: u32,
+    marker: u32,
+    last: u32 = 0xFFFFFFFF,
+    last_token: u32,
+}
+
 struct Checker {
     names: *Names,
     files: [*]ParsedFile,
@@ -694,6 +703,7 @@ struct Checker {
     unchecked: [..]u32,
     endless: bool,
     rounds: u32,
+    finished: [FINISHED_LEVELS]FinishedItems,
 }
 
 struct LineStarts {
@@ -4191,11 +4201,42 @@ fn range_elem(c: *Checker, slot: u32) -> TypeId {
     return if is_soa(c, type) then soa_row(c, type) else TypeId(c.types[type].arg0)
 }
 
+@noinline fn note_finished(c: *Checker, m: int, top: int, level: u32) {
+    if level < FINISHED_LEVELS {
+        c.finished[level] = FinishedItems.{
+            .file = c.body.file,
+            .marker = u32(m),
+            .last = u32(top - 1),
+            .last_token = c.stack[top - 1].token,
+        }
+    }
+}
+
+@noinline fn skip_finished(c: *Checker, top: int, level: u32) -> int {
+    if level >= FINISHED_LEVELS or top <= c.finished[level].last {
+        return top
+    }
+    x := &c.finished[level]
+    if x.file != c.body.file or c.stack[x.last].token != x.last_token {
+        return top
+    }
+    assert(u32(c.stack[x.marker].operand.type) >= OPERAND_MARKER)
+
+    m := top
+    while m > x.last {
+        m -= 1
+        if u32(c.stack[m].operand.type) >= OPERAND_MARKER {
+            return m + 1
+        }
+    }
+    return int(x.marker) + 1
+}
+
 @inline fn expected_at(c: *Checker, top_in: int) -> TypeId {
     top := top_in
     depth: u32 = 0
     {
-        m := top
+        m := if top > c.finished[0].last then skip_finished(c, top, 0) else top
         while m > 0 {
             m -= 1
             o := c.stack[m].operand
@@ -4206,9 +4247,13 @@ fn range_elem(c: *Checker, slot: u32) -> TypeId {
             kind := NodeKind(u32(o.type) - OPERAND_MARKER)
             literal := kind in .{.literal_start, .anon_literal_start}
             array := literal and array_marker(c, m)
+            if array and top - m > MIN_FINISHED {
+                note_finished(c, m, top, depth)
+            }
             if kind == .anon_literal_start and array {
                 depth += 1
                 top = m
+                m = skip_finished(c, top, depth)
                 continue
             }
             if kind == .return_start {
@@ -7583,6 +7628,7 @@ fn same_params(c: *Checker, a: TypeId, b: TypeId) -> bool {
             while other != m {
                 if !d[other].flags.generic and d[m].type != .none and d[other].type != .none and same_params(c, d[m].type, d[other].type) {
                     report(c, d[m].file, c.files[d[m].file].nodes.tokens[d[m].root], .duplicate_overload, 0, other)
+                    break
                 }
                 other = d[other].next
             }
@@ -19134,11 +19180,9 @@ fn add_overload(c: *Checker, decl: u32, prev: u32) {
     d := &c.decls
     d[decl].flags.member = true
     if d[prev].flags.overloaded {
-        last := d[prev].value
-        while d[last].next != 0 {
-            last = d[last].next
-        }
+        last := d[prev].next
         d[last].next = decl
+        d[prev].next = decl
         return
     }
     if c.generic_fn == .none {
@@ -19155,6 +19199,7 @@ fn add_overload(c: *Checker, decl: u32, prev: u32) {
         .root = d[prev].root,
         .type = c.generic_fn,
         .value = prev,
+        .next = decl,
     })
     d[prev].flags.member = true
     d[prev].next = decl
@@ -20870,26 +20915,63 @@ fn print_constant(out: *Writer, c: *Checker, type: TypeId, value: u32) -> void {
     }
 }
 
-fn print_location(out: *Writer, f: *ParsedFile, token: u32) {
-    pos := f.tokens.starts[token]
-    line: u32 = 1
-    col: u32 = 1
-    for i in 0..pos {
-        line += u32(f.src[i] == '\n')
-        col = if f.src[i] == '\n' then 1 else col + 1
+fn count_lines(l: *LineStarts, src: [*]u8, to: u32) {
+    if to > l.cap {
+        l.cap = to * 2
+        l.newlines = bitcast(?[*]u64, realloc(bitcast(?[*]u8, l.newlines), u64(l.cap) * sizeof(u64)))
+        l.before = bitcast(?[*]u32, realloc(bitcast(?[*]u8, l.before), u64(l.cap) * sizeof(u32)))
     }
-    write_u64(out, line)
+    total := l.total
+    for k in l.count..to {
+        newlines := u64(simd.top_bits(simd.eq(simd_load64(src + u64(k) * LINE_BLOCK_BYTES), '\n')))
+        l.newlines!![k] = newlines
+        l.before!![k] = total
+        total += u32(bits.count_ones(newlines))
+    }
+    l.total = total
+    l.count = to
+}
+
+export fn check_line(c: *Checker, l: *LineStarts, file: u32, token: u32) -> u32 {
+    pos := c.files[file].tokens.starts[token]
+    block := pos / LINE_BLOCK_BYTES
+    if block >= l.count {
+        count_lines(l, c.files[file].src, block + LINE_BLOCKS_AHEAD)
+    }
+
+    earlier := l.newlines!![block] & ((u64(1) << pos % LINE_BLOCK_BYTES) - 1)
+    return l.before!![block] + u32(bits.count_ones(earlier)) + 1
+}
+
+export fn check_free_lines(l: *LineStarts) {
+    free(bitcast(?[*]u8, l.newlines))
+    free(bitcast(?[*]u8, l.before))
+}
+
+fn print_location(out: *Writer, c: *Checker, lines: [*]LineStarts, file: u32, token: u32) {
+    l := &lines[file]
+    write_u64(out, check_line(c, l, file, token))
     write(out, ":")
-    write_u64(out, col)
+
+    pos := c.files[file].tokens.starts[token]
+    block := pos / LINE_BLOCK_BYTES
+    earlier := l.newlines!![block] & ((u64(1) << pos % LINE_BLOCK_BYTES) - 1)
+    while earlier == 0 and block != 0 {
+        block -= 1
+        earlier = l.newlines!![block]
+    }
+    start := if earlier == 0 then 0 else (block + 1) * LINE_BLOCK_BYTES - u32(bits.leading_zeros(earlier))
+    write_u64(out, u64(pos - start + 1))
 }
 
 fn write_diagnostics(out: *Writer, c: *Checker) {
+    lines := bitcast([*]LineStarts, calloc(u64(c.nfiles), sizeof(LineStarts))!!)
     for i in 0..c.diags.len {
         d := c.diags[i]
         f := &c.files[d.file]
         write_cstring(out, f.path)
         write(out, ":")
-        print_location(out, f, d.token)
+        print_location(out, c, lines, d.file, d.token)
         write(out, ": ")
 
         {
@@ -20920,25 +21002,24 @@ fn write_diagnostics(out: *Writer, c: *Checker) {
                         }
                         'd' => {
                             {
-                                g := &c.files[c.decls[d.arg2].file]
-                                write_cstring(out, g.path)
+                                g := c.decls[d.arg2].file
+                                write_cstring(out, c.files[g].path)
                                 write(out, ":")
-                                print_location(out, g, g.nodes.tokens[c.decls[d.arg2].root])
+                                print_location(out, c, lines, g, c.files[g].nodes.tokens[c.decls[d.arg2].root])
                                 break sw336
                             }
                         }
                         'm' => {
-                            print_location(out, f, f.nodes.tokens[d.arg2])
+                            print_location(out, c, lines, d.file, f.nodes.tokens[d.arg2])
                         }
                         'l' => {
-                            print_location(out, f, d.arg2)
+                            print_location(out, c, lines, d.file, d.arg2)
                         }
                         'o' => {
                             {
-                                g := &c.files[d.origin_file]
-                                write_cstring(out, g.path)
+                                write_cstring(out, c.files[d.origin_file].path)
                                 write(out, ":")
-                                print_location(out, g, d.origin_token)
+                                print_location(out, c, lines, d.origin_file, d.origin_token)
                                 break sw336
                             }
                         }
@@ -20976,6 +21057,11 @@ fn write_diagnostics(out: *Writer, c: *Checker) {
         }
         write_byte(out, '\n')
     }
+
+    for f in 0..c.nfiles {
+        check_free_lines(&lines[f])
+    }
+    free(bitcast(?[*]u8, lines))
 }
 
 export fn check_print_diagnostics(file: *u8, c: *Checker) {
@@ -21508,39 +21594,6 @@ fn code_free(code: *IrCode) {
     code.slots.free()
     code.consts.free()
     code.lines.free()
-}
-
-fn count_lines(l: *LineStarts, src: [*]u8, to: u32) {
-    if to > l.cap {
-        l.cap = to * 2
-        l.newlines = bitcast(?[*]u64, realloc(bitcast(?[*]u8, l.newlines), u64(l.cap) * sizeof(u64)))
-        l.before = bitcast(?[*]u32, realloc(bitcast(?[*]u8, l.before), u64(l.cap) * sizeof(u32)))
-    }
-    total := l.total
-    for k in l.count..to {
-        newlines := u64(simd.top_bits(simd.eq(simd_load64(src + u64(k) * LINE_BLOCK_BYTES), '\n')))
-        l.newlines!![k] = newlines
-        l.before!![k] = total
-        total += u32(bits.count_ones(newlines))
-    }
-    l.total = total
-    l.count = to
-}
-
-export fn check_line(c: *Checker, l: *LineStarts, file: u32, token: u32) -> u32 {
-    pos := c.files[file].tokens.starts[token]
-    block := pos / LINE_BLOCK_BYTES
-    if block >= l.count {
-        count_lines(l, c.files[file].src, block + LINE_BLOCKS_AHEAD)
-    }
-
-    earlier := l.newlines!![block] & ((u64(1) << pos % LINE_BLOCK_BYTES) - 1)
-    return l.before!![block] + u32(bits.count_ones(earlier)) + 1
-}
-
-export fn check_free_lines(l: *LineStarts) {
-    free(bitcast(?[*]u8, l.newlines))
-    free(bitcast(?[*]u8, l.before))
 }
 
 export fn check_free(c: *Checker) {
