@@ -5386,6 +5386,10 @@ fn default_value(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
     if v.type == .undefined or in_body(c) {
         return MEMBER_UNDEFINED
     }
+    if !has_layout(c, type) {
+        refuse_type(c, file, token, type)
+        return MEMBER_UNDEFINED
+    }
     if v.type == .untyped_string and (points_to_bytes(c, type) or type == .string) {
         return MEMBER_STRING | value_of(v)
     }
@@ -5564,13 +5568,12 @@ fn lay_out_struct(c: *Checker, decl: u32) -> void {
     f.keeps_undefined = f.keeps_undefined or undefined_
 }
 
-@cold fn refuse_opaque_fields(c: *Checker, decl: u32, file: u32) {
+@cold fn refuse_fields(c: *Checker, decl: u32, file: u32) {
     first := c.decls[decl].members
     for i in first..first + c.decls[decl].member_count {
         m := c.members[i]
-        part := part_without_layout(c, m.type)
-        if part != .none and is_opaque(c, part) {
-            refuse_type(c, file, c.files[file].nodes.tokens[m.node], part)
+        if !has_layout(c, m.type) and part_without_layout(c, m.type) != .none {
+            refuse_type(c, file, c.files[file].nodes.tokens[m.node], m.type)
             c.members[i].type = .none
         }
     }
@@ -5586,7 +5589,7 @@ fn lay_out_struct(c: *Checker, decl: u32) -> void {
     index_members(c, decl, first)
     lay_out_struct(c, decl)
     if !c.decls[decl].flags.stored {
-        refuse_opaque_fields(c, decl, file)
+        refuse_fields(c, decl, file)
     }
 }
 
@@ -5877,7 +5880,7 @@ fn lay_out_union(c: *Checker, decl: u32, file: u32) {
         index_members(c, decl, first)
         lay_out_union(c, decl, file)
         if !c.decls[decl].flags.stored {
-            refuse_opaque_fields(c, decl, file)
+            refuse_fields(c, decl, file)
         }
     }
 }

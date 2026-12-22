@@ -371,8 +371,8 @@ static const Case DECLARATIONS[] = {
       "fn f(a: i32, xs: ..u64) -> int\nfn g(xs: ..[2]u8) -> void\nfn h(xs: ..i32) -> int\n" },
     { "fn g(cb: fn(int, x: f32) -> u8, h: fn(), k: u8 = 9) => 0\n",
       "fn g(cb: fn(int, f32) -> u8, h: fn() -> void, k: u8 = 9) -> int\n" },
-    { "struct S { f: fn(*int, []u8) -> ?int, g: fn(*int, []u8) -> ?int }\n",
-      "struct S { f: fn(*int, []u8) -> ?int, g: fn(*int, []u8) -> ?int }\n" },
+    { "struct S { f: *fn(*int, []u8) -> ?int, g: *fn(*int, []u8) -> ?int }\n",
+      "struct S { f: *fn(*int, []u8) -> ?int, g: *fn(*int, []u8) -> ?int }\n" },
     { "extern fn qsort(base: *int, n: u64, size: u64, cmp: extern fn(a: *int, b: *int) -> i32)\n"
       "struct Hook { f: extern fn(x: int) -> int, n: int }\n",
       "extern fn qsort(base: *int, n: u64, size: u64, cmp: extern fn(*int, *int) -> i32) -> void\n"
@@ -6128,10 +6128,9 @@ static const Case ERRORS[] = {
       "extern fn a(x: void)\n"
       "extern fn b(x: V) -> V\n"
       "extern fn c(x: *void) -> void\n",
+      "a:1:12: the checker doesn't support this yet\n"
       "a:2:13: the checker doesn't support this yet\n"
-      "a:3:11: the checker doesn't support this yet\n"
-      "a:3:13: the checker doesn't support this yet\n"
-      "struct V { v: void }\n"
+      "struct V { v: ? }\n"
       "extern fn a(x: void) -> void\n"
       "extern fn b(x: V) -> V\n"
       "extern fn c(x: *void) -> void\n" },
@@ -6212,16 +6211,13 @@ static const Case ERRORS[] = {
       "    }\n"
       "    return n\n"
       "}\n",
+      "a:1:12: the checker doesn't support this yet\n"
+      "a:2:15: the checker doesn't support this yet\n"
       "a:4:15: the checker doesn't support this yet\n"
-      "a:7:15: the checker doesn't support this yet\n"
       "a:10:14: the checker doesn't support this yet\n"
-      "a:13:12: the checker doesn't support this yet\n"
-      "a:16:15: the checker doesn't support this yet\n"
-      "a:17:11: the checker doesn't support this yet\n"
-      "a:20:12: the checker doesn't support this yet\n"
       "a:23:11: the checker doesn't support this yet\n"
-      "struct V { v: void }\n"
-      "struct Tree { v: void, rest: @soa []Tree }\n"
+      "struct V { v: ? }\n"
+      "struct Tree { v: ?, rest: @soa []Tree }\n"
       "fn a(p: *[..]?string) -> void\n"
       "fn b(p: **[]V) -> void\n"
       "fn c(p: *[2]void) -> void\n"
@@ -6529,6 +6525,69 @@ static const Case ERRORS[] = {
       "fn f is overloaded\n"
       "fn f(x: int) -> void\n"
       "fn f(x: int) -> void\n" },
+    { "fn g(cb: fn(int) -> u8 = 9) => 0\n"
+      "fn k(cb: ?string = 9) {}\n"
+      "struct X { cb: fn(int) -> u8 = nil }\n",
+      "a:1:6: the checker doesn't support this yet\n"
+      "a:2:6: the checker doesn't support this yet\n"
+      "a:3:12: the checker doesn't support this yet\n"
+      "fn g(cb: fn(int) -> u8 = undefined) -> ?\n"
+      "fn k(cb: ?string = undefined) -> ?\n"
+      "struct X { cb: ? = undefined }\n" },
+    { "struct S { x: f32, name: ?string = nil, run: fn(int) -> int, bad: !int }\n"
+      "struct Outer { s: S, ss: [2]S, n: int }\n"
+      "struct Box($T: type) { v: T }\n"
+      "union U { a: int, b: ?u128 }\n"
+      "fn a(p: @soa *S) -> S { return p.* }\n"
+      "fn b(s: @soa []S, i: int) -> f32 { return s[i].x }\n"
+      "fn c(o: Outer) -> int { return o.n }\n"
+      "fn d(b: Box(void)) {}\n"
+      "fn e(u: U) -> int { return u.a }\n"
+      "fn f() {\n"
+      "    s := S.{ .x = 1 }\n"
+      "    s.name = \"s\"\n"
+      "    o: Outer = undefined\n"
+      "    o.ss[1].x = 2\n"
+      "    _ = o\n"
+      "}\n",
+      "a:1:20: the checker doesn't support this yet\n"
+      "a:1:41: the checker doesn't support this yet\n"
+      "a:1:62: the checker doesn't support this yet\n"
+      "a:3:24: the checker doesn't support this yet\n"
+      "a:4:19: the checker doesn't support this yet\n"
+      "a:8:9: this call makes `Box(void)`, which has errors\n"
+      "struct S { x: f32, name: ? = undefined, run: ?, bad: ? }\n"
+      "struct Outer { s: S, ss: [2]S, n: int }\n"
+      "struct Box is generic\n"
+      "union U { a: int, b }\n"
+      "fn a(p: @soa *S) -> S\n"
+      "fn b(s: @soa []S, i: int) -> f32\n"
+      "fn c(o: Outer) -> int\n"
+      "fn d(b: Box(void)) -> void\n"
+      "fn e(u: U) -> int\n"
+      "fn f() -> void\n"
+      "struct Box(void) { v: ? }\n" },
+    { "struct A { a: int, s: ?string = \"abc\" }\n"
+      "struct B { a: int, s: ?string = nil }\n"
+      "struct C { a: int, v: void = 3 }\n"
+      "struct D { a: int, e: !int = 3 }\n"
+      "fn a(s: ?string = \"abc\", n: int) {}\n"
+      "fn b(s: ?string = nil) {}\n"
+      "fn c(v: void = 3) {}\n",
+      "a:1:20: the checker doesn't support this yet\n"
+      "a:2:20: the checker doesn't support this yet\n"
+      "a:3:20: the checker doesn't support this yet\n"
+      "a:4:20: the checker doesn't support this yet\n"
+      "a:5:6: the checker doesn't support this yet\n"
+      "a:6:6: the checker doesn't support this yet\n"
+      "a:7:6: the checker doesn't support this yet\n"
+      "struct A { a: int, s: ? = undefined }\n"
+      "struct B { a: int, s: ? = undefined }\n"
+      "struct C { a: int, v: ? = undefined }\n"
+      "struct D { a: int, e: ? = undefined }\n"
+      "fn a(s: ?string = undefined, n: int) -> ?\n"
+      "fn b(s: ?string = undefined) -> ?\n"
+      "fn c(v: void = undefined) -> ?\n" },
 };
 
 static const Case BODIES[] = {
