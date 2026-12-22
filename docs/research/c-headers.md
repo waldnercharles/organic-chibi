@@ -32,6 +32,7 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **Decided 2026-12-15: a raw import's names follow option C.** `.prefix` takes a list and the longest prefix a name starts with comes off, a struct, union or enum tag takes its bare name unless an ordinary name has it, and two C names that the prefixes would give one name keep their C names. D, a function that names each C name, came on 2026-12-21; section 10 has its rules.
 - **Built 2026-12-21: more macros.** Field results, pointer casts, `(void)x`, the comma, NULL arguments, assignments through a pointer and calls through function pointers. Section 11 has the rules and what stays unsupported: `static inline` functions are the largest gap left.
 - **Built 2026-12-21: C's struct layouts.** Packing, alignment, bitfields, unnamed members and flexible arrays keep C's size and offsets. Before, 217 structs in 46 headers came through empty, with size 0 and no message. Section 12 has the rules.
+- **Built 2026-12-22: bitfields and unnamed members under C's names,** as `pair.val_i` and `inst.mask`, where the first version made up `pair.anon_0.val_i` and `inst.bits_0.mask`. chibi's own structs may hold unnamed members too.
 
 ## 1. What the headers hold
 
@@ -609,7 +610,7 @@ On 2026-12-15 the owner asked about the three kinds of function-like macro that 
 | OpenSSL, `ssl.h` | 1,560 | 354 | 463 |
 | all 46 | | 754 | 1,148 |
 
-Four macros counted here before are stubs since structs got C's layout (section 12): `ecs_map_is_init` reads a bitfield, and three of ALSA's write a field of a packed struct. They had become functions that failed when called.
+Three of ALSA's macros counted here before are stubs since structs got C's layout (section 12), because they write a field of a packed struct. They had become functions that failed when called. flecs' `ecs_map_is_init`, which reads a bitfield, was a stub with them until 2026-12-22.
 
 A test calls 87 macros 189 times in C and in chibi, in debug and in release-fast builds, and compares every result and all the memory they change; all match. Small programs that use Lua's, ALSA's, libpng's and X11's macros print what the same programs print in C.
 
@@ -664,20 +665,22 @@ Zig 0.17.1's `translate-c`, run on 2026-12-21, translates a `static inline` func
 
 Until 2026-12-21 a struct with bitfields, packing, an alignment of its own, an unnamed member or a flexible array came through with no fields and size 0, and nothing said so. There were 217 in 46 headers: Vulkan 67, miniaudio 57, ALSA 43, cimgui 19, ENet 18, flecs 9 and four others. C's `ma_engine` has 1,360 bytes and chibi's had none, so `ma.engine_init(nil, &engine)` wrote over whatever came after the variable.
 
-**Built 2026-12-21.** The import computes the layout clang gives each struct for the target, from `packed`, `aligned`, `_Alignas`, `#pragma pack` with its stack and labels, bitfields and unnamed members, and writes a chibi struct with the same size and offsets. A field keeps its type wherever chibi can place it at C's offset. Where it can't, or where C has no name for a member, the import adds one:
+**Built 2026-12-21.** The import computes the layout clang gives each struct for the target, from `packed`, `aligned`, `_Alignas`, `#pragma pack` with its stack and labels, bitfields and unnamed members, and writes a chibi struct with the same size and offsets. A field keeps its type wherever chibi can place it at C's offset. Bitfields sit in packed structs, and since 2026-12-22 those and C's unnamed members have no name, so a program writes what C writes. Before, the import made up `anon_0` and `bits_0` for them.
 
 | C | chibi | Use |
 |---|---|---|
-| `union { int i; float f; };` in a struct, with no name | `anon_0`, a union | `a.anon_0.i` |
-| `_Bool f : 1;` between other fields | `bits_1`, a packed struct | `m.bits_1.f` |
+| `union { int i; float f; };` in a struct, with no name | the same: `union { i: i32, f: f32 }` | `a.i` |
+| `_Bool f : 1;` between other fields | an unnamed packed struct, `struct: u8 { f: bool, unused_0: u7 }` | `m.f` |
 | `struct bits { unsigned a : 3; int b : 5; unsigned c : 24; };`, with bitfields and nothing else | a packed struct, `struct struct_bits: u32 { a: u3, b: i5, c: u24 }` | `b.a` |
-| `char x; unsigned a : 3, b : 9;`, whose bits share no aligned integer of their own | `bits_0: [2]u8` | shifts and masks |
+| `char x; unsigned a : 3, b : 9;`, whose bits share no aligned integer of their own | `pad_0: [2]u8` | shifts and masks |
 | `int b;` at an offset that isn't a multiple of 4 | `b: [4]u8` | `mem.unaligned_load(i32, t.b[0..].ptr)` |
 | padding or alignment beyond what chibi's fields give | `pad_0: [n]u8` and `align_0: [0]u64` | none |
 | `double data[];` | `data: [0]f64` | `s.data[0..].ptr[i]` |
 | a pointer to a function type chibi can't write, as one that takes a `va_list` | `?*void` | `bitcast` |
 
-The numbers start past any that the C struct uses, so a C field `pad_0` keeps its name. In messages a type is `struct any.anon_0`.
+The numbers start past any that the C struct uses, so a C field `pad_0` keeps its name.
+
+**Literals** name the fields as C's do: `any.{ .tag = 1, .i = 42 }` sets the union's `i`. Naming both `.i` and `.f` is an error, because they share memory; in C the second overwrites the first. A bitfield is an integer of its own width, so `b.a = 9` is an error for `a : 3`, and a value of another type needs a conversion, as `b.a = u3(v & 7)`. A macro that reads a bitfield gives it C's promoted type, usually `i32`.
 
 **By value.** A function that takes or returns a struct by value is a stub when C's rules for passing it could differ from those for the struct chibi writes: a struct with packing, padding between bitfields, a raised alignment, a field of size 0 or an alignment of 16. Its message is "it passes by value a struct whose layout chibi can't pass to C", and a pointer to such a struct works. No function in the 46 headers is a stub for this reason. Structs with plain bitfields or unnamed members pass by value.
 
@@ -685,11 +688,13 @@ The numbers start past any that the C struct uses, so a C field `pad_0` keeps it
 
 **A type without a layout works only through a pointer.** That holds for these structs and for a struct the header never defines, as `SDL_Window`. A variable, a field, an element, a parameter or a result of such a type is an error, and so are `sizeof`, `p.*`, `[*]T`, `[..]T` and a literal: "`SDL_Window` works only through a pointer: the header declares it without a body", or "`struct over` works only through a pointer: it needs an alignment chibi can't give it". Before, chibi took its size to be 0. Its text is `struct SDL_Window`, a struct without a body, which any chibi code may write too since 2026-12-22 (owner: "Agreed."). Reading a field says "the members of `struct over` aren't known here: it needs an alignment chibi can't give it". C, C++, [D](https://dlang.org/spec/struct.html#opaque_struct_unions) and Zig (0.17.1, tested) refuse the same uses. The error doesn't spread: code that holds a pointer and passes it on compiles as before.
 
-**Checked.** `chibi c --layouts` writes an assertion for each struct's size and each field's offset, and clang accepts all 26,215 for the 46 headers, and 2,320 (x86-64) and 2,311 (arm64) for 54 glibc headers. Random structs with every kind of member, 220 runs of 60, have clang's layout on x86-64 Linux, arm64 Linux and arm64 macOS; on x86-64 their 36,870 fields read the bits C writes, and 5,683 structs pass by value to C and back. A driver test repeats each kind on CI's machines.
+**Checked.** `chibi c --layouts` writes an assertion for each struct's size and each field's offset, and clang accepts all 26,442 for the 46 headers, those of fields inside unnamed members included, and 2,320 (x86-64) and 2,311 (arm64) for 54 glibc headers. Random structs with every kind of member, 220 runs of 60, have clang's layout on x86-64 Linux, arm64 Linux and arm64 macOS; on x86-64 their 36,870 fields read the bits C writes, and 5,683 structs pass by value to C and back. A driver test repeats each kind on CI's machines. For C's names, 6,000 random headers with 36,000 types nest unnamed structs, unions, bitfields, arrays and named records up to four deep, and one function in C and one in chibi fill, sum and pass each type; all agree, in debug builds and in `chibi run`.
 
 ### Holes
 
-- A field kept as bytes needs `mem.unaligned_load`, and bits kept as bytes need shifts, because chibi can't give a field an alignment below its type's. In the 46 headers that is three fields, one of them ENet's `commands`, and two runs of bitfields. In glibc's it is `epoll_event.data` on x86-64, where the kernel packs the struct.
-- `bits_0` and `anon_0` are names C code never writes, so ported code changes from `x.i` to `x.anon_0.i`.
+- A field kept as bytes needs `mem.unaligned_load`, because chibi can't give a field an alignment below its type's. In the 46 headers that is three fields, one of them ENet's `commands`. In glibc's it is `epoll_event.data` on x86-64, where the kernel packs the struct.
+- A bitfield that shares its aligned integer with a plain field has no name, only bytes and shifts. In the 46 headers that is two, both internal: glibc's `_IO_FILE._flags2` and Dear ImGui's `ImGuiBoxSelectState.KeyMods`. An unnamed union of the plain fields and a packed struct would give them their names, but then a literal couldn't set both.
+- A macro that sets a bitfield is a stub. None of the 46 headers has one.
+- A macro that reads a name which is a plain field in one struct and a bitfield in another works on the plain one only.
 - A `packed` struct whose fields all lie at their own alignment has that alignment in chibi and 1 in C, so a pointer that C returns to one may be less aligned than chibi's code assumes.
 - Windows needs MSVC's rules for bitfields and `__declspec(align)`, which the reader skips.

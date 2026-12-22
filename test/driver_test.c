@@ -547,7 +547,7 @@ static const char RECORDS_H[] =
     "struct bits { unsigned a : 3; int b : 5; unsigned c : 24; };\n"
     "struct small { signed char x; unsigned char lone : 5, two : 2; short y; };\n"
     "struct any { int kind; union { int i; float f; struct { short lo, hi; }; }; struct { int q; } named[2]; };\n"
-    "struct mixed { char x; unsigned a : 3, b : 9; short y; _Bool f : 1; long long z : 40; double d; };\n"
+    "struct mixed { char x; unsigned a : 3, b : 9; short y; _Bool on : 1; long long far : 40; double d; };\n"
     "struct gap { unsigned a : 3; unsigned : 5; unsigned c : 4; };\n"
     "struct __attribute__((packed)) tight { char a; int b; short c; };\n"
     "struct lined { _Alignas(16) float v[4]; int n; };\n"
@@ -562,7 +562,8 @@ static const char RECORDS_H[] =
     "#pragma pack(pop)\n"
     "union both { char c[5]; int i; double d; unsigned a : 3; };\n"
     "typedef struct { float x, y, z, w; } wide __attribute__((aligned(16)));\n"
-    "struct taken { int pad_0; char a; _Alignas(8) char b; struct { int x; }; char anon_1; short y : 9; };\n"
+    "struct taken { int pad_0; char a; _Alignas(8) char b; struct { int x, pad_1; }; char unused_2; short y : 9; };\n"
+    "typedef union { struct { float x, y, z, w; }; struct { float r, g, b, a; }; float v[4]; } vec4;\n"
     "typedef struct { float x, y; } uneven __attribute__((aligned(16)));\n"
     "struct over { _Alignas(64) int x; };\n"
     "typedef struct shut shut;\n"
@@ -582,7 +583,12 @@ static const char RECORDS_H[] =
     "__int128 take_long(__int128 n);\n"
     "shut *next_shut(shut *s);\n"
     "int count_over(struct over list[4]);\n"
+    "vec4 twice(vec4 v);\n"
     "#define LONE(s) ((s)->lone)\n"
+    "#define SET_LONE(s, v) ((s)->lone = (v))\n"
+    "#define ANY_SUM(a) ((a).lo - (a).hi * 2 + (a).named[1].q)\n"
+    "#define FAR_ON(m) ((m)->far > 0 ? (m)->on : !(m)->on)\n"
+    "#define HELD_AP(h) ((h)->ap)\n"
     "inline int half_of(int x) { return x / 2; }\n"
     "int third_of(int x) { return x / 3; }\n";
 
@@ -596,8 +602,9 @@ static const char RECORDS_C[] =
     "int sum_small(struct small s) { return s.x + s.lone + s.two + s.y; }\n"
     "struct any make_any(int lo, int hi) { return (struct any){ .kind = 1, .lo = lo, .hi = hi, .named = { { 30 }, { 40 } } }; }\n"
     "int sum_any(struct any s) { return s.kind + s.lo + s.hi + s.named[0].q + s.named[1].q; }\n"
-    "int sum_mixed(struct mixed s) { return s.x + s.a + s.b + s.y + s.f + (int)s.z + (int)s.d; }\n"
-    "void show_mixed(const struct mixed *s) { printf(\"%d %d %d %d %d %lld %.1f\\n\", s->x, s->a, s->b, s->y, s->f, (long long)s->z, s->d); }\n"
+    "int sum_mixed(struct mixed s) { return s.x + s.a + s.b + s.y + s.on + (int)s.far + (int)s.d; }\n"
+    "vec4 twice(vec4 v) { for (int i = 0; i < 4; i++) v.v[i] *= 2; return v; }\n"
+    "void show_mixed(const struct mixed *s) { printf(\"%d %d %d %d %d %lld %.1f\\n\", s->x, s->a, s->b, s->y, s->on, (long long)s->far, s->d); }\n"
     "void show_tight(const struct tight *t, const struct middle *m, const struct lined *l, const struct gap *g) { printf(\"%d %d %d %d %d %d %.1f %d %d %d\\n\", t->a, t->b, t->c, m->a, m->b, m->c, l->v[3], l->n, g->a, g->c); }\n"
     "void show_packed(const struct one *o, const struct two *t, const struct last *n) { printf(\"%d %d %d %d %d %d %d\\n\", o->a, o->b, o->c.b, t->a, t->b, n->b, n->list[0]); }\n";
 
@@ -608,15 +615,15 @@ static const char RECORDS[] =
     "b := r.make_bits(5, -3, 70000)\n"
     "b.a += 2\n"
     "s := r.make_small(-7, 30, 900)\n"
-    "s.bits_0.lone -= 1\n"
+    "s.lone -= 1\n"
     "a := r.make_any(3, 4)\n"
-    "a.anon_0.anon_0.hi = 5\n"
+    "a.hi = 5\n"
     "a.named[1].q += 1\n"
     "_ = r.printf(\"%d %d %d %d %d %d\\n\", i32(b.a), i32(b.b), i32(b.c), r.sum_bits(b), r.sum_small(s), r.sum_any(a))\n"
     "\n"
-    "m := r.mixed.{ .x = 1, .y = -2, .bits_0 = .[0xFF, 0xF], .d = 4.5 }\n"
-    "m.bits_1.f = true\n"
-    "m.bits_2.z = -5\n"
+    "m := r.mixed.{ .x = 1, .y = -2, .pad_0 = .[0xFF, 0xF], .d = 4.5, .far = 6 }\n"
+    "m.on = true\n"
+    "m.far -= 11\n"
     "r.show_mixed(&m)\n"
     "_ = r.printf(\"%d\\n\", r.sum_mixed(m))\n"
     "\n"
@@ -636,9 +643,12 @@ static const char RECORDS[] =
     "xs: [2]i32 = .[0x0F000500, 0x10]\n"
     "r.show_packed(&o, &w, bitcast(*r.last, &xs))\n"
     "_ = r.printf(\"%d %d %d\\n\", i32(sizeof(r.last)), i32(sizeof(r.taken)), i32(mem.unaligned_load(i32, t.b[0..].ptr)))\n"
-    "_ = r.printf(\"%d %d\\n\", r.half_of(84), r.third_of(126))\n";
+    "_ = r.printf(\"%d %d\\n\", r.half_of(84), r.third_of(126))\n"
+    "_ = r.printf(\"%d %d %d\\n\", r.LONE(&s), r.ANY_SUM(a), i32(r.FAR_ON(&m)))\n"
+    "v := r.twice(.{ .x = 1.5, .y = 2, .w = -4 })\n"
+    "_ = r.printf(\"%.1f %.1f %.1f %.1f\\n\", f64(v.r), f64(v.v[1]), f64(v.z), f64(v.a))\n";
 
-static const char RECORDS_OUT[] = "7 -3 70000 70004 923 80\n1 7 511 -2 1 -5 4.5\n517\n1 -70000 -3 4 5 6 4.5 9 7 15\n10 11 -12 13 14 5 4111\n3 24 -70000\n42 42\n";
+static const char RECORDS_OUT[] = "7 -3 70000 70004 923 80\n1 7 511 -2 1 -5 4.5\n517\n1 -70000 -3 4 5 6 4.5 9 7 15\n10 11 -12 13 14 5 4111\n3 24 -70000\n42 42\n29 34 0\n3.0 4.0 0.0 -8.0\n";
 
 static const char SYSTEM_H[] =
     "#include <ctype.h>\n"
@@ -781,15 +791,18 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/vectors.chibi:3:7: `sv_f32` can't be imported from C yet: it uses a scalable vector type\n"
       "%1$s/vectors.chibi:4:7: `vector_call` can't be imported from C yet: it uses a calling convention chibi lacks\n" },
     { "by_value.chibi",
-      "const r := import \"records.h\"\n_ = r.take_tight\n_ = r.take_wide\n_ = r.take_long\n_ = r.LONE\n"
-      "a: r.any = .{}\na.anon_0.anon_0 = 5\nm: r.mixed = .{}\nm.bits_1 = 5\nm.a = 3\n",
+      "const r := import \"records.h\"\n_ = r.take_tight\n_ = r.take_wide\n_ = r.take_long\n_ = r.SET_LONE\n_ = r.HELD_AP\n"
+      "a: r.any = .{}\na.lo = 70000\na.named = 5\nm: r.mixed = .{}\nm.far = 1 << 40\nm.a = 3\np := &m.far\n",
       "%1$s/by_value.chibi:2:7: `take_tight` can't be imported from C yet: it passes by value a struct whose layout chibi can't pass to C\n"
       "%1$s/by_value.chibi:3:7: `take_wide` can't be imported from C yet: it passes by value a struct whose layout chibi can't pass to C\n"
       "%1$s/by_value.chibi:4:7: `take_long` can't be imported from C yet: it passes a 128-bit integer, which chibi can't pass to C\n"
-      "%1$s/by_value.chibi:5:7: `LONE` can't be imported from C yet: it reads `lone`, which this import holds in another form\n"
-      "%1$s/by_value.chibi:7:19: `untyped integer` and `struct any.anon_0.anon_0` don't mix without a conversion\n"
-      "%1$s/by_value.chibi:9:12: `untyped integer` and `struct mixed.bits_1` don't mix without a conversion\n"
-      "%1$s/by_value.chibi:10:3: `struct mixed` has no member `a`\n" },
+      "%1$s/by_value.chibi:5:7: `SET_LONE` can't be imported from C yet: it is a macro that sets a bit field\n"
+      "%1$s/by_value.chibi:6:7: `HELD_AP` can't be imported from C yet: it reads `ap`, which this import holds in another form\n"
+      "%1$s/by_value.chibi:8:8: 70000 does not fit in `i16`\n"
+      "%1$s/by_value.chibi:9:11: `untyped integer` and `[2]__typeof__(((struct any*)0)->named[0])` don't mix without a conversion\n"
+      "%1$s/by_value.chibi:11:11: 1099511627776 does not fit in `i40`\n"
+      "%1$s/by_value.chibi:12:3: `struct mixed` has no member `a`\n"
+      "%1$s/by_value.chibi:13:9: a field of a packed struct has no address\n" },
     { "no_layout.chibi",
       "const r := import \"records.h\"\n"
       "struct Holder { n: int, w: r.shut, list: [2]r.over, next: ?*r.shut }\n"

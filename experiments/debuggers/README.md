@@ -11,7 +11,7 @@
 - a trap stops at the line of the check that failed, `cube`'s first line, with a backtrace through `boom` to `main`.
 - stopped in `locals`, the parameters and locals show their values, with chibi's type names, and the backtrace shows the arguments.
 
-A third run stops in `types.chibi`'s `shapes` and prints a struct parameter, a float, a struct changed through a pointer, an array, a string, a slice and an enum. Since step 3x.5.3 it runs on x86-64 hosts too: gdb passes 16 of 16 checks and lldb 14 of 14 there, as on arm64.
+A third run stops in `types.chibi`'s `shapes` and prints a struct parameter, a float, a struct changed through a pointer, an array, a string, a slice and an enum. Since step 3x.5.3 it runs on x86-64 hosts too. A fourth, for gdb only, stops in `overlap` and prints a struct with unnamed members and a packed struct. gdb passes 18 of 18 checks and lldb 14 of 14, on x86-64 and arm64.
 
 lldb loads JIT code through gdb's interface only when `plugin.jit-loader.gdb.enable` is on, which is the default on Linux and not on macOS, so the check turns it on. `make lldb LLDB=lldb-18` picks another lldb, as on Ubuntu.
 

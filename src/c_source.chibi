@@ -2252,11 +2252,6 @@ fn c_field_length(c: *Checker, f: Name) -> u32 {
 }
 
 fn c_spells_type(n: Name) -> bool {
-    for k in 0..n.len {
-        if n.text[k] == '.' {
-            return false
-        }
-    }
     return n.len < 2 or n.text[0:2] != C_HIDDEN
 }
 
@@ -2322,6 +2317,9 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
         }
     }
     for decl in 1..u32(d.len) {
+        if d[decl].name == .none {
+            continue
+        }
         flags := d[decl].flags
         n := names_get(c.names, d[decl].name)
         packed := t[d[decl].type].kind == TYPE_PACKED
@@ -2344,10 +2342,9 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
         write_bytes(out, n.text, u64(len))
         write(out, "\");\n")
 
-        end := d[decl].members + d[decl].member_count
-        for i in d[decl].members..end {
+        for i in d[decl].members..d[decl].members + entry_count(c, decl) {
             f := names_get(c.names, c.members[i].name)
-            if flags.imported and (packed or c_names_no_member(f)) {
+            if f.len == 0 or is_promoted_bits(c, decl, i) or flags.imported and (packed or c_names_no_member(f)) {
                 continue
             }
             if flags.imported {
