@@ -561,9 +561,21 @@ fn misplaced_members(kind: CodeKind) -> DiagnosticKind {
     return Operand.{ .type = .void }
 }
 
-fn members_of(c: *Checker, decl: u32) -> CodeKind {
-    k := c.decls[decl].kind
-    return if k == DECL_ENUM then CodeKind.enum_members else if k == DECL_UNION then CodeKind.union_members else .struct_members
+fn open_members(c: *Checker) -> CodeKind {
+    k := c.stack.len
+    while true {
+        k -= 1
+        marker := u32(c.stack[k].operand.type)
+        if marker < OPERAND_MARKER {
+            continue
+        }
+        switch NodeKind(marker - OPERAND_MARKER) {
+            .struct_start => return .struct_members
+            .enum_start => return .enum_members
+            .union_start => return .union_members
+            _ => {}
+        }
+    }
 }
 
 @noinline fn bare_members_fit(c: *Checker, v: CodeValue) -> bool {
@@ -602,7 +614,7 @@ fn members_of(c: *Checker, decl: u32) -> CodeKind {
         return poison
     }
     v := c.codes[h - 1]
-    want := members_of(c, decl)
+    want := open_members(c)
     if v.kind != want {
         report(c, file, token, if v.kind in .{.struct_members, .enum_members, .union_members} then misplaced_members(v.kind) else DiagnosticKind.code_not_members, 0, 0)
         note_failed_part(c, decl)

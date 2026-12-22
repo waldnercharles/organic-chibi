@@ -2074,17 +2074,23 @@ fn parse_member_name(p: *Parser, msg: [*]u8) -> i32 {
     return name
 }
 
-fn parse_struct_member(p: *Parser, packed: bool) -> bool {
-    kind := p.tokens.kinds[p.pos]
-    next := p.tokens.kinds[p.pos + 1]
-    if kind == .union and next == .lbrace and packed {
-        parser_fail(p, "a packed struct can't hold a union")
-        return false
+fn unnamed_kind(p: *Parser) -> NodeKind {
+    kinds := p.tokens.kinds + p.pos
+    if kinds[1] == .lbrace {
+        return if kinds[0] == .union then .anon_union else .anon_struct
     }
-    if kind == .union and next == .lbrace {
-        parse_anon_union(p)
-        return true
+    if kinds[0] == .union or kinds[1] != .colon or kinds[2] != .ident {
+        return .none
     }
+
+    after := kinds + 3
+    while after[0] == .period and after[1] == .ident {
+        after += 2
+    }
+    return if after[0] == .lbrace then .anon_packed else .none
+}
+
+fn parse_struct_member(p: *Parser) -> bool {
     name := parse_member_name(p, "expected a field name")
     if name < 0 {
         return false
@@ -2161,8 +2167,39 @@ fn places_members(p: *Parser, within: NodeKind) -> bool {
     return true
 }
 
+@cold fn parse_unnamed_member(p: *Parser, within: NodeKind, kind: NodeKind) -> bool {
+    if within == .packed {
+        parser_fail(p, if kind == .anon_union then "a packed struct can't hold a union" else "a packed struct takes these fields directly, without `struct`")
+        return false
+    }
+    if !descend(p) {
+        return false
+    }
+
+    at := p.pos
+    p.pos += 1
+    parser_emit(p, if kind == .anon_union then NodeKind.union_start else NodeKind.struct_start, at)
+    if kind == .anon_packed {
+        colon := p.pos
+        p.pos += 1
+        parse_type(p)
+        parser_emit(p, .struct_backing, colon)
+    }
+
+    p.pos += 1
+    brackets := p.brackets
+    p.brackets = 0
+    parse_members(p, if kind == .anon_union then NodeKind.anon_union else if kind == .anon_packed then NodeKind.packed else .struct)
+    p.brackets = brackets
+
+    close_members(p, kind, at)
+    p.depth -= 1
+    return true
+}
+
 fn parse_member(p: *Parser, within: NodeKind) -> bool {
-    if p.tokens.kinds[p.pos] == .dollar {
+    kind := p.tokens.kinds[p.pos]
+    if kind == .dollar {
         next := p.tokens.kinds[p.pos + 1]
         if next == .if {
             p.tokens.ids[p.pos] = 0
@@ -2183,11 +2220,15 @@ fn parse_member(p: *Parser, within: NodeKind) -> bool {
             return parse_member_code(p, within)
         }
     }
-    if within in .{.struct, .packed} {
-        return parse_struct_member(p, within == .packed)
-    }
     if within == .enum {
         return parse_enum_member(p)
+    }
+    unnamed := if kind in .{.struct, .union} then unnamed_kind(p) else .none
+    if unnamed != .none {
+        return parse_unnamed_member(p, within, unnamed)
+    }
+    if within in .{.struct, .packed} {
+        return parse_struct_member(p)
     }
     return parse_union_member(p, within == .union)
 }
@@ -2205,19 +2246,6 @@ fn parse_union_members(p: *Parser, tagged: bool) {
     p.brackets = 0
     parse_members(p, if tagged then NodeKind.union else NodeKind.anon_union)
     p.brackets = brackets
-}
-
-fn parse_anon_union(p: *Parser) {
-    if !descend(p) {
-        return
-    }
-
-    at := p.pos
-    parser_emit(p, .union_start, at)
-    p.pos += 2
-    parse_union_members(p, false)
-    close_members(p, .anon_union, at)
-    p.depth -= 1
 }
 
 fn parse_type_params(p: *Parser) {

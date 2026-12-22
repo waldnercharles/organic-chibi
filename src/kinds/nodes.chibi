@@ -225,6 +225,8 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "enum", .shape = .list, .start = "enum_start", .label = "enum", .shows_name = true, .decl = DECL_ENUM },
     .{ .name = "union", .shape = .list, .start = "union_start", .label = "union", .shows_name = true, .decl = DECL_UNION },
     .{ .name = "anon_union", .shape = .list, .start = "union_start", .label = "union" },
+    .{ .name = "anon_struct", .shape = .list, .start = "struct_start", .label = "struct" },
+    .{ .name = "anon_packed", .shape = .list, .start = "struct_start", .label = "struct" },
     .{ .name = "packed", .shape = .list, .start = "struct_start", .label = "struct", .shows_name = true, .decl = DECL_STRUCT },
     .{ .name = "opaque", .shape = .list, .start = "struct_start", .label = "opaque", .shows_name = true, .decl = DECL_STRUCT },
     .{ .name = "labeled", .shape = .list, .start = "label_start", .label = "label", .shows_name = true },

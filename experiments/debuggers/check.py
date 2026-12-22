@@ -69,6 +69,11 @@ if debugger == "gdb":
         ("a string and a slice show their values", rf"\$6 = \{{ptr = {ADDR} \"chibi.*, len = 5\}}\n\$7 = 2\n", out),
         ("a pointer, an enum and an int show their values", r"\$8 = \{x = 5, y = -4\}\n\$9 = busy\n\$10 = 38\n", out),
     ]
+    out = gdb("values", ["break types.chibi:36", "run", "print seen", "print v->i", "print seen.flags", "print flags"], "types.chibi")
+    checks += [
+        ("unnamed members show their fields", r"\$1 = \{kind = 3 '\\003', \{i = 42, f = [^}]*\}, \{low = 5, flags = -2\}\}\n\$2 = 41\n\$3 = -2\n", out),
+        ("a packed struct shows its fields", r"\$4 = \{wide = true, mode = busy, scale = 9 [^}]*\}\n", out),
+    ]
 else:
     out = lldb("run", ["breakpoint set --file debug.chibi --line 5", "run", "bt", "next", "next", "finish", "breakpoint delete -f", "continue"], [])
     checks += [

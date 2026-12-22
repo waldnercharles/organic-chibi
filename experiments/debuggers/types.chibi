@@ -20,3 +20,23 @@ fn shapes(k: int, at: Point, scale: f64) -> int {
 fn run() -> int {
     return shapes(10, Point.{ 7, 8 }, 1.5)
 }
+
+struct Flags: u16 { wide: bool, mode: Mode, scale: u7 }
+
+struct Value {
+    kind: u8
+    union { i: int, f: f64 }
+    struct: u32 { low: u12, flags: i20 }
+}
+
+fn overlap(v: *Value, flags: Flags) -> int {
+    seen := v.*
+    seen.i += 1
+    total := seen.i + int(flags.scale)
+    return total
+}
+
+fn values() -> int {
+    v := Value.{ .kind = 3, .i = 41, .low = 5, .flags = -2 }
+    return overlap(&v, Flags.{ .wide = true, .mode = .busy, .scale = 9 })
+}

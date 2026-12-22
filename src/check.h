@@ -746,6 +746,7 @@ typedef struct
     bool endless;
     u32 rounds;
     FinishedItems finished[4];
+    u32 nunnamed;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

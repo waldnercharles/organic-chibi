@@ -88,6 +88,8 @@ const ABBREV_ENUM := 16
 const ABBREV_ENUMERATOR := 17
 const ABBREV_UNSIGNED_ENUMERATOR := 18
 const ABBREV_TYPEDEF := 19
+const ABBREV_UNNAMED_MEMBER := 20
+const ABBREV_BITS_MEMBER := 21
 const VAR_PARAM := 1
 const VAR_PAIR := 2
 const POINTER_KEY := 0x80000000
@@ -165,7 +167,7 @@ const section_names: [10][*]u8 = .[
     ".symtab", ".strtab", ".shstrtab",
 ]
 
-abbrevs: [195]u8 = .[
+abbrevs := u8.[
     ABBREV_UNIT, 17, 1, 37, 8, 19, 5, 3, 8, 27, 8, 17, 1, 18, 7, 16, 23, 0, 0, ABBREV_FUNCTION, 46,
     1, 3, 8, 58, 15, 59, 15, 17, 1, 18, 6, 64, 24, 63, 25, 0, 0, ABBREV_PARAM, 5, 0, 3, 14, 73, 19,
     2, 24, 0, 0, ABBREV_VARIABLE, 52, 0, 3, 14, 73, 19, 2, 24, 0, 0, ABBREV_PARAM_UNPLACED, 5, 0, 3,
@@ -176,7 +178,8 @@ abbrevs: [195]u8 = .[
     ABBREV_VECTOR, 1, 1, 73, 19, 135, 66, 25, 0, 0, ABBREV_SUBRANGE, 33, 0, 55, 15, 0, 0,
     ABBREV_ENUM, 4, 1, 3, 8, 73, 19, 11, 11, 0, 0, ABBREV_ENUMERATOR, 40, 0, 3, 8, 28, 13, 0, 0,
     ABBREV_UNSIGNED_ENUMERATOR, 40, 0, 3, 8, 28, 15, 0, 0, ABBREV_TYPEDEF, 22, 0, 3, 8, 73, 19, 0, 0,
-    0,
+    ABBREV_UNNAMED_MEMBER, 13, 0, 73, 19, 56, 15, 0, 0, ABBREV_BITS_MEMBER, 13, 0, 3, 8, 73, 19, 13, 11,
+    107, 15, 0, 0, 0,
 ]
 
 opcode_lengths: [12]u8 = .[0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
@@ -550,9 +553,10 @@ fn member_names(c: *Checker, decl: u32) -> u64 {
 fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
     first := c.decls[decl].members
     n := c.decls[decl].member_count
-    tuple := c.decls[decl].flags.tuple or c.decls[decl].flags.optional
+    flags := c.decls[decl].flags
+    tuple := flags.tuple or flags.optional
 
-    if tuple or c.decls[decl].flags.soa or c.decls[decl].flags.growable {
+    if tuple or flags.soa or flags.growable or c.decls[decl].name == .none {
         bytes_u8(b, ABBREV_ANONYMOUS_STRUCT)
     } else {
         name := names_get(c.names, c.decls[decl].name)
@@ -562,6 +566,12 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
     bytes_uleb(b, size)
     for i in 0..n {
         m := &c.members[first + i]
+        if !tuple and is_unnamed(c, m.*) {
+            bytes_u8(b, ABBREV_UNNAMED_MEMBER)
+            put_type_ref(b, d, u32(m.type))
+            bytes_uleb(b, check_member_offset(c, decl, first + i))
+            continue
+        }
         digits: [12]u8 = undefined
         field := names_get(c.names, m.name)
         if tuple or m.name == .none {
@@ -572,6 +582,26 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
             }
         }
         write_member(b, d, field, u32(m.type), check_member_offset(c, decl, first + i))
+    }
+    bytes_u8(b, 0)
+}
+
+fn write_packed(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
+    name := names_get(c.names, c.decls[decl].name)
+    bytes_u8(b, if c.decls[decl].name != .none then ABBREV_STRUCT else ABBREV_ANONYMOUS_STRUCT)
+    if c.decls[decl].name != .none {
+        bytes_text(b, name.text, u64(name.len))
+    }
+    bytes_uleb(b, size)
+    first := c.decls[decl].members
+    for i in first..first + c.decls[decl].member_count {
+        m := &c.members[i]
+        field := names_get(c.names, m.name)
+        bytes_u8(b, ABBREV_BITS_MEMBER)
+        bytes_text(b, field.text, u64(field.len))
+        put_type_ref(b, d, if is_packed(c, m.type) then u32(c.types[m.type].arg1) else u32(m.type))
+        bytes_u8(b, packed_width(c, m.type))
+        bytes_uleb(b, check_member_offset(c, decl, i))
     }
     bytes_u8(b, 0)
 }
@@ -612,7 +642,7 @@ fn type_bytes(c: *Checker) -> u64 {
     for type in 0..t.len {
         kind := t[type].kind
         bytes += 3 * BYTES_PER_TYPE
-        if kind in .{TYPE_STRUCT, TYPE_ENUM} {
+        if kind in .{TYPE_STRUCT, TYPE_ENUM, TYPE_PACKED} {
             bytes += member_names(c, t[type].arg0)
         } else if kind == TYPE_SLICE {
             bytes += 2 * BYTES_PER_MEMBER
@@ -704,12 +734,7 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
             return
         }
         TYPE_PACKED => {
-            backing := TypeId(t[type].arg1)
-            if u32(backing) >= NFIXED_TYPES {
-                write_odd_base(b, c, backing)
-            } else {
-                write_typedef(b, c, d, backing)
-            }
+            write_packed(b, c, d, arg0, check_type_size(c, type))
             return
         }
         _ => {}
@@ -862,8 +887,8 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     sizes: [10]u64
 
     offsets[SECTION_ABBREV] = b.count
-    b.at[b.count:sizeof([195]u8)] = abbrevs[0..]
-    b.count += sizeof([195]u8)
+    b.at[b.count:u64(abbrevs.len)] = abbrevs[0..]
+    b.count += u64(abbrevs.len)
     sizes[SECTION_ABBREV] = b.count - offsets[SECTION_ABBREV]
 
     offsets[SECTION_LINE] = b.count

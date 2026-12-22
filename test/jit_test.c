@@ -7173,6 +7173,54 @@ TEST_CASE(method_calls)
     return true;
 }
 
+static const char *const UNNAMED_FUNCTIONS[] = { "um0", "um1", "um2", "um3", "um4", "um5", "um6", "um7" };
+
+static const CallCase UNNAMED_CASES[] = {
+    { "um0", 5, 7, 5399, 0 },
+    { "um0", -3, 300, -161801, 0 },
+    { "um0", 70001, 2, 198599, 0 },
+    { "um1", 5, 7, 242, 0 },
+    { "um1", -3, 300, 202218, 0 },
+    { "um1", 70001, 2, 14910, 0 },
+    { "um2", 5, 7, 936906, 0 },
+    { "um2", -3, 300, 714877, 0 },
+    { "um2", 70001, 2, 921551, 0 },
+    { "um3", 5, 7, 24, 0 },
+    { "um3", -3, 300, 1503359, 0 },
+    { "um3", 70001, 2, 102669, 0 },
+    { "um4", 5, 7, 9283, 0 },
+    { "um4", -3, 300, 15297, 0 },
+    { "um4", 70001, 2, 9589, 0 },
+    { "um5", 5, 7, 228, 0 },
+    { "um5", -3, 300, 22811, 0 },
+    { "um5", 70001, 2, 10041, 0 },
+    { "um6", 5, 7, -4625196817004101570, 0 },
+    { "um6", -3, 300, 4625196817614897483, 0 },
+    { "um6", 70001, 2, -4625196817003891587, 0 },
+    { "um7", 5, 7, 1501, 0 },
+    { "um7", -3, 300, 2360795, 0 },
+    { "um7", 70001, 2, 55043, 0 },
+};
+
+TEST_CASE(unnamed_members)
+{
+    Program p;
+    REQUIRE(build(&p, UNNAMED_MEMBERS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof UNNAMED_CASES / sizeof UNNAMED_CASES[0]; i++) {
+        const CallCase t = UNNAMED_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, UNNAMED_FUNCTIONS, sizeof UNNAMED_FUNCTIONS / sizeof UNNAMED_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const EXIT_FUNCTIONS[] = { "ee0", "ee1", "ee2", "ee3", "ee4", "ee5", "ee6", "ee7", "ee8", "ee9", "ee10", "ee11" };
 
 static const CallCase EXIT_CASES[] = {
@@ -8107,6 +8155,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(string_defaults);
     RUN_TEST_CASE(compile_time_calls);
     RUN_TEST_CASE(method_calls);
+    RUN_TEST_CASE(unnamed_members);
     RUN_TEST_CASE(early_exits);
 }
 

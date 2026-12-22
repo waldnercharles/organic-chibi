@@ -1278,7 +1278,7 @@ fn eval_take_name(e: *Evaluator) -> NameId {
     name := eval_take_name(e)
     text := names_get(c.names, name)
     if !is_name_text(text.text, u64(text.len)) {
-        report(c, eval_site_file(c), eval_site_token(c, node), .hole_text, u32(name), 0)
+        refuse_name(c, eval_site_file(c), eval_site_token(c, node), name)
         return EVAL_REPORTED
     }
     return eval_push_entry(c, node, Operand.{ .ref = u32(name) })
@@ -1383,7 +1383,7 @@ fn eval_take_name(e: *Evaluator) -> NameId {
     name := eval_take_name(e)
     text := names_get(c.names, name)
     if !is_name_text(text.text, u64(text.len)) {
-        report(c, file, token, .hole_text, u32(name), 0)
+        refuse_name(c, file, token, name)
         return EVAL_REPORTED
     }
     h := parse_text(c, file, token, text.text, u64(text.len))
