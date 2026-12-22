@@ -6034,21 +6034,21 @@ fn c_package_lines() -> [C_KINDS.len + C_STRIP_LINES.len + 2]string {
 
 const C_PACKAGE_LINES := c_package_lines()
 
-@cold fn add_c_package(c: *Checker) {
-    file := add_own_file(c, C_PACKAGE_PATH, C_PACKAGE_PREFIX, C_PACKAGE_LINES[0..])
+@cold fn add_c_package(c: *Checker, file: u32, token: u32) {
+    own := add_own_file(c, C_PACKAGE_PATH, C_PACKAGE_PREFIX, C_PACKAGE_LINES[0..])
     d := &c.decls
     first := u32(d.len)
-    declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
+    declare_items(c, own, 0, c.files[own].top_count, 0, 0, 0)
     for decl in first..u32(d.len) {
         d[decl].flags.imported = true
     }
-    check_decl(c, first)
+    need(c, first, file, token)
     c.c_kind = d[first].type
 }
 
 @noinline fn c_package_member(c: *Checker, file: u32, node: u32, token: u32, id: NameId) -> Operand {
     if c.c_kind == .none {
-        add_c_package(c)
+        add_c_package(c, file, token)
     }
     name := prefixed_name(c, C_PACKAGE_PREFIX, id)
     grow_named(c)
@@ -6063,8 +6063,8 @@ const C_PACKAGE_LINES := c_package_lines()
 
 @cold fn c_naming_decl(c: *Checker, file: u32, token: u32) -> u32 {
     id := c.files[file].tokens.ids[token]
-    if c.named[id].decl == 0 and c.named[id].guarded == 0 and c.gens_done < c.gens.len {
-        _ = run_gens(c)
+    if !is_named(c, file, id) {
+        search_gens(c, file, token, id)
     }
     if c.named[id].decl != 0 {
         return c.named[id].decl
@@ -6072,7 +6072,7 @@ const C_PACKAGE_LINES := c_package_lines()
     if c.named[id].guarded != 0 {
         return guarded_decl(c, file, token, c.named[id].guarded)
     }
-    report(c, file, token, .unknown_name, 0, 0)
+    report_unknown(c, file, token, .unknown_name, id, 0, 0)
     return 0
 }
 

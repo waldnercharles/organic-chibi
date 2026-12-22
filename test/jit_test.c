@@ -6939,7 +6939,7 @@ TEST_CASE(string_defaults)
     return true;
 }
 
-static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6", "ct7", "ct8", "ct9", "ct10", "ct11", "ct12", "ct13", "ct14", "ct15", "ct16", "ct17", "ct18", "ct19", "ct20", "ct21", "ct22", "ct23", "ct24", "ct25", "ct26", "ct27", "ct28", "ct29", "ct30", "ct31", "ct32", "ct33", "ct34", "ct35", "ct36", "ct37", "ct38", "ct39", "ct40", "ct41", "ct42", "ct43", "ct44", "ct45", "ct46", "ct47", "ct48", "ct49", "ct50", "ct51", "ct52", "ct53", "ct54", "co0", "co1", "co2" };
+static const char *const COMPILE_TIME_FUNCTIONS[] = { "ct0", "ct1", "ct2", "ct3", "ct4", "ct5", "ct6", "ct7", "ct8", "ct9", "ct10", "ct11", "ct12", "ct13", "ct14", "ct15", "ct16", "ct17", "ct18", "ct19", "ct20", "ct21", "ct22", "ct23", "ct24", "ct25", "ct26", "ct27", "ct28", "ct29", "ct30", "ct31", "ct32", "ct33", "ct34", "ct35", "ct36", "ct37", "ct38", "ct39", "ct40", "ct41", "ct42", "ct43", "ct44", "ct45", "ct46", "ct47", "ct48", "ct49", "ct50", "ct51", "ct52", "ct53", "ct54", "ct55", "co0", "co1", "co2" };
 
 static const CallCase COMPILE_TIME_CASES[] = {
     { "ct0", 1, 0, 895, 0 },
@@ -7097,6 +7097,8 @@ static const CallCase COMPILE_TIME_CASES[] = {
     { "ct54", 3, 0, 0, 0 },
     { "ct54", 5, 1, 0, 0 },
     { "ct54", 48, 2, 0, 0 },
+    { "ct55", 1, 0, 228228230, 0 },
+    { "ct55", 2, 5, 235217230, 0 },
     { "co0", 0, 0, 4420, 0 },
     { "co0", 1, 5, 3425, 0 },
     { "co1", 0, 0, -200009990, 0 },
@@ -7124,7 +7126,7 @@ TEST_CASE(compile_time_calls)
     return true;
 }
 
-static const char *const METHOD_FUNCTIONS[] = { "mc0", "mc1", "mc2", "mc3" };
+static const char *const METHOD_FUNCTIONS[] = { "mc0", "mc1", "mc2", "mc3", "mc4", "mc5" };
 
 static const CallCase METHOD_CASES[] = {
     { "mc0", 4, 9, 32, 0 },
@@ -7133,6 +7135,10 @@ static const CallCase METHOD_CASES[] = {
     { "mc2", 20, 33, 329, 0 },
     { "mc2", 33, 20, 342, 0 },
     { "mc3", 11, 100, 522, 0 },
+    { "mc4", 5, 6, 30902, 0 },
+    { "mc4", 2, 13, 16048, 0 },
+    { "mc5", 3, 2, 13832, 0 },
+    { "mc5", -2, 7, 10742, 0 },
 };
 
 TEST_CASE(method_calls)
@@ -7154,7 +7160,7 @@ TEST_CASE(method_calls)
     return true;
 }
 
-static const char *const EXIT_FUNCTIONS[] = { "ee0", "ee1", "ee2", "ee3", "ee4", "ee5", "ee6", "ee7", "ee8" };
+static const char *const EXIT_FUNCTIONS[] = { "ee0", "ee1", "ee2", "ee3", "ee4", "ee5", "ee6", "ee7", "ee8", "ee9", "ee10", "ee11" };
 
 static const CallCase EXIT_CASES[] = {
     { "ee0", 5, 8, 31, 0 },
@@ -7207,6 +7213,25 @@ static const CallCase EXIT_CASES[] = {
     { "ee8", 4, 3, 2, 0 },
     { "ee8", 5, 2, 5, 0 },
     { "ee8", 5, 3, 3, 0 },
+    { "ee9", 9, 4, 5, 0 },
+    { "ee9", 6, 4, 6, 0 },
+    { "ee9", 12, 4, 7, 0 },
+    { "ee9", 8, 4, 8, 0 },
+    { "ee9", 0, 5, 10, 0 },
+    { "ee9", 0, 6, 12, 0 },
+    { "ee9", 0, 4, 11, 0 },
+    { "ee10", 5, 5, 11, 0 },
+    { "ee10", 6, 6, 11, 0 },
+    { "ee10", 4, 2, 0, 0 },
+    { "ee10", 3, 8, 1, 0 },
+    { "ee10", 7, 7, 10, 0 },
+    { "ee10", -1, 225, 100, 0 },
+    { "ee10", 8, 98, 0, 0 },
+    { "ee10", 9, 9, 10, 0 },
+    { "ee11", 1, 1, 7, 0 },
+    { "ee11", 1, 2, 5, 0 },
+    { "ee11", 2, 1, 0, 0 },
+    { "ee11", 2, 2, 2, 0 },
 };
 
 TEST_CASE(early_exits)
@@ -7668,7 +7693,7 @@ TEST_CASE(stored_optionals)
 
 static const char *const OPTIONAL_BRANCH_FUNCTIONS[] = {
     "ob_or", "ob_if", "ob_floats", "ob_slices", "ob_strings", "ob_small", "ob_equal",
-    "ob_defer", "ob_store", "ob_constant", "ob_nested", "ob_loop", "ob_spill",
+    "ob_defer", "ob_store", "ob_constant", "ob_nested", "ob_loop", "ob_spill", "ob_items",
 };
 
 static const CallCase OPTIONAL_BRANCH_CASES[] = {
@@ -7714,6 +7739,8 @@ static const CallCase OPTIONAL_BRANCH_CASES[] = {
     { "ob_spill", 1, -1, 3427, 0 },
     { "ob_spill", -1, 7, 2327, 0 },
     { "ob_spill", 7, 7, 317, 0 },
+    { "ob_items", 5, 2, 36346, 0 },
+    { "ob_items", -1, 7, 36467, 0 },
     { "ob_equal", INT64_MAX, INT64_MAX, 9370, 0 },
     { "ob_or", INT64_MAX, 0, 0, TRAP_OVERFLOW },
     { "ob_if", INT64_MAX, INT64_MAX, 0, TRAP_OVERFLOW },

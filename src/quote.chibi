@@ -590,6 +590,7 @@ fn members_of(c: *Checker, decl: u32) -> CodeKind {
         if o.type != .void and o.type != .none {
             report(c, file, token, .member_code_value, 0, u32(o.type))
         }
+        note_failed_part(c, decl)
         return poison
     }
     h := code_handle(c, o)
@@ -600,13 +601,16 @@ fn members_of(c: *Checker, decl: u32) -> CodeKind {
     want := members_of(c, decl)
     if v.kind != want {
         report(c, file, token, if v.kind in .{.struct_members, .enum_members, .union_members} then misplaced_members(v.kind) else DiagnosticKind.code_not_members, 0, 0)
+        note_failed_part(c, decl)
         return poison
     }
     if c.place_depth == PLACE_DEPTH {
         report(c, file, token, .code_depth, 0, PLACE_DEPTH)
+        note_failed_part(c, decl)
         return poison
     }
     if want == .union_members and !bare_members_fit(c, v) {
+        note_failed_part(c, decl)
         return poison
     }
 
@@ -869,11 +873,16 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
     if kinds[first + 1] != .name or kinds[first + 2] != .call_args or kinds[end - 1] != .call or end == first + 4 {
         return 0
     }
-    callee := c.named[f.tokens.ids[f.nodes.tokens[first + 1]]].decl
+    token := f.nodes.tokens[first + 1]
+    id := f.tokens.ids[token]
+    callee := c.named[id].decl
+    if callee == 0 and c.named[id].binding == 0 {
+        callee = find_called(c, c.body.file, token)
+    }
     if callee == 0 or c.decls[callee].kind != DECL_FN {
         return 0
     }
-    need(c, callee, c.body.file, f.nodes.tokens[first + 1])
+    need(c, callee, c.body.file, token)
     list := c.types[c.decls[callee].type].arg0
     for k in 0..c.lists[list] {
         if TypeId(c.lists[list + 1 + k]) == .code {
@@ -910,8 +919,8 @@ fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
     list := c.types[c.decls[callee].type].arg0
     nparams := c.lists[list]
     ndiags := u32(c.diags.len)
-    c.stack.reserve(int(end - first + 2))
     outer := begin_dollar(c, decl)
+    fence_stack(c, end - first, 0)
     walk(c, decl, first + 1, first + 3)
 
     start := tokens[first + 2] + 1
@@ -937,6 +946,7 @@ fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
     }
     walk(c, decl, end - 1, end)
     v := evaluate_value(c, decl, token, pop(c), ndiags, true)
+    unfence_stack(c)
     abandon_body(c, &outer)
     return v
 }

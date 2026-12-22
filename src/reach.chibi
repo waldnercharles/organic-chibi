@@ -91,10 +91,10 @@ fn line_token(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
     }
     reach_funcs(c, &r)
     for f in 0..ir.nfuncs {
-        if !r.funcs[f] {
+        fn_ := &ir.funcs[f]
+        if !r.funcs[f] or fn_.failed {
             continue
         }
-        fn_ := &ir.funcs[f]
         file := c.decls[fn_.decl].file
         at := first_op(&ir.code, fn_, .meta)
         if at != NO_SLOT {

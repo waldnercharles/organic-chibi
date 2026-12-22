@@ -139,6 +139,7 @@ typedef struct
     u32 name;
     u16 kind;
     u16 depth;
+    u32 cause;
 } Diagnostic;
 
 enum
@@ -494,6 +495,8 @@ typedef struct
     u32 most_words;
     bool passes_memory;
     bool indirect;
+    bool names_lost;
+    bool narrowing_lost;
     u32 fixed_ops;
     u32 facts;
     u32 tests;
@@ -543,6 +546,8 @@ typedef struct
 typedef struct
 {
     u8 *kind;
+    bool *plain;
+    bool *held;
     u32 *arg0;
     u64 *arg1;
     u32 *pointer;
@@ -553,6 +558,43 @@ typedef struct
     int64_t len;
     int64_t cap;
 } Types;
+
+typedef struct
+{
+    u32 file;
+    u32 part;
+} NameHole;
+
+typedef struct
+{
+    GROWABLE(u8) marks;
+    GROWABLE(NameHole) holes;
+} GeneratedNames;
+
+typedef struct
+{
+    u32 gen;
+    u32 next;
+} Wait;
+
+typedef struct
+{
+    GROWABLE(u32) queue;
+    GROWABLE(u32) seen;
+    GROWABLE(u32) locals;
+    GROWABLE(u32) levels;
+    GROWABLE(u32) pending;
+    GROWABLE(u32) stalled;
+    GROWABLE(u32) waits;
+    GROWABLE(Wait) waiting;
+    GROWABLE(u32) last_waiting;
+    u32 first_new;
+    u32 first_unknown;
+    u32 search;
+    u32 searches;
+    u32 missing;
+    bool placed;
+} Uses;
 
 typedef struct
 {
@@ -683,6 +725,12 @@ typedef struct
     bool check_imports;
     u32 c_kind;
     u32 quiet_depth;
+    u32 searching;
+    u32 lost_to;
+    bool blocked;
+    GeneratedNames *generated;
+    Uses uses;
+    u64 unexplained;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

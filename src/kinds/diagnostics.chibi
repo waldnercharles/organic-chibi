@@ -31,6 +31,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "generic_export", "a generic function can't be exported, since C calls one copy; export a function that calls it" },
     .{ "generic_twice", "`$%n` is declared twice; write `%n` after the first" },
     .{ "generic_type_arg", "`$%n` takes a type" },
+    .{ "generic_type_known", "`$%n` takes a type known before this code runs; an unnamed type needs a name first, as in `const Row := struct { x: int }`" },
     .{ "generic_constant_arg", "`$%n` takes a constant integer" },
     .{ "generic_param_type", "`$%n` must be a `type` or an integer, not `%U`" },
     .{ "generic_unbound", "nothing in this call sets `$%n`" },
@@ -120,6 +121,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "not_in_set_from", "`%U` can't hold `error.%n`, which comes from %o" },
     .{ "any_error_from", "`%U` can't hold any error, which comes from %o" },
     .{ "not_indexable", "`%T` can't be indexed" },
+    .{ "not_iterable", "`%T` can't be looped over; a `for` goes over a range such as `0..n`, an array, a slice, a list or a string" },
     .{ "string_read_only", "a `string` is read-only, so its bytes can't be assigned or pointed to" },
     .{ "not_index", "an index must be an integer, found `%T`" },
     .{ "index_range", "index %v is out of range for `%U`" },
@@ -231,6 +233,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "for_count", "a `$for` can copy its body at most %C times" },
     .{ "top_hole", "a hole names a top-level declaration only inside a `$for` or `$if` for now" },
     .{ "hole_part", "a name is made from strings, integers and enum members, not `%U`" },
+    .{ "hole_type", "a name can't be made from a type; use the type's name, as in `meta.type_name(T)`" },
     .{ "hole_text", "`%n` can't be a name: a name starts with a letter or `_` and holds only letters, digits and `_`" },
     .{ "eval_float", "`%t` comes out NaN or infinite, and a computed value must be a finite number" },
     .{ "quote_local", "`%t` is a local of the function building this code; write `$%t` to use its value" },
@@ -266,6 +269,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "c_naming", "`%n` was naming `%t`" },
     .{ "c_renamed", "`%t` is called `%n` in this import" },
     .{ "c_hidden", "`%n` hides `%t` from this import" },
+    .{ "lost_error", "the compiler found an error here but failed to report it, which is a bug in the compiler" },
 ]
 
 enum DiagnosticKind: u16 {

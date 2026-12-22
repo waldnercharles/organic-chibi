@@ -1833,6 +1833,27 @@ fn parse_defer(p: *Parser) -> void {
     p.depth -= 1
 }
 
+@noinline fn parse_dollar_param(p: *Parser) -> bool {
+    name := p.pos + 1
+    if p.tokens.kinds[p.pos] != .dollar or p.tokens.kinds[name] != .ident {
+        parser_fail(p, "expected a parameter name")
+        return false
+    }
+    p.dollar_params = true
+    p.pos = name + 1
+    if p.tokens.kinds[p.pos] == .colon {
+        p.pos += 1
+        parse_type(p)
+        parser_emit(p, .param_type, name)
+    } else {
+        parser_emit(p, .param, name)
+    }
+    if p.tokens.kinds[p.pos] in .{.eq, .dassign} {
+        parser_fail(p, "a `$` parameter can't have a default value yet")
+    }
+    return !p.error
+}
+
 fn parse_params(p: *Parser, variadic: bool) {
     while p.tokens.kinds[p.pos] != .rparen {
         if p.tokens.kinds[p.pos] == .range {
@@ -1850,12 +1871,11 @@ fn parse_params(p: *Parser, variadic: bool) {
             return
         }
         if p.tokens.kinds[p.pos] != .ident {
-            if p.tokens.kinds[p.pos] != .dollar or p.tokens.kinds[p.pos + 1] != .ident {
-                parser_fail(p, "expected a parameter name")
+            if !parse_dollar_param(p) or p.tokens.kinds[p.pos] != .comma {
                 return
             }
             p.pos += 1
-            p.dollar_params = true
+            continue
         }
 
         next := p.tokens.kinds[p.pos + 1]
@@ -2199,7 +2219,15 @@ fn parse_type_params(p: *Parser) {
     p.dollar_params = true
     parser_emit(p, .type_params_start, open)
     p.brackets += 1
-    parse_params(p, false)
+    while p.tokens.kinds[p.pos] != .rparen {
+        if p.tokens.kinds[p.pos] == .ident {
+            parser_fail(p, "a type's parameter starts with `$`, as `$T: type`")
+        }
+        if !parse_dollar_param(p) or p.tokens.kinds[p.pos] != .comma {
+            break
+        }
+        p.pos += 1
+    }
     p.brackets -= 1
     if p.tokens.kinds[p.pos] != .rparen {
         parser_fail(p, "expected `,` or `)`")

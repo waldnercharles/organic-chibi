@@ -96,6 +96,21 @@ fn tag_value(c: *Checker, tag_decl: u32, name: NameId) -> u64 {
     return if m != NO_SLOT then known_value(c, c.members[m].value) else 0
 }
 
+fn lacks_field(c: *Checker, t: TypeId) -> bool {
+    if has_failed_part(c, t) {
+        return true
+    }
+    if c.types[t].kind in .{TYPE_STRUCT, TYPE_PACKED} {
+        d := c.decls[c.types[t].arg0]
+        for m in c.members[d.members..d.members + d.member_count] {
+            if m.type == .none {
+                return true
+            }
+        }
+    }
+    return false
+}
+
 @noinline fn meta_fields(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     k := c.types[t].kind
     if !(k in .{TYPE_STRUCT, TYPE_PACKED, TYPE_UNION, TYPE_ENUM}) or is_memory_optional(c, t) {
@@ -105,7 +120,7 @@ fn tag_value(c: *Checker, tag_decl: u32, name: NameId) -> u64 {
     d := &c.decls
     decl := c.types[t].arg0
     need(c, decl, file, token)
-    if d[decl].phase < PHASE_RESOLVED {
+    if d[decl].phase < PHASE_RESOLVED or lacks_field(c, t) {
         return poison
     }
 

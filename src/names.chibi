@@ -79,6 +79,24 @@ export fn names_intern(t: *Names, s: [*]u8, len: u32) -> NameId {
     return names_intern_hashed(t, s, len, k0, k1, names_hash(s, len, k0, k1))
 }
 
+export fn names_find(t: *Names, s: [*]u8, len: u32) -> NameId {
+    buf: [16]u8 = .[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    head := if len < 16 then len else 16
+    buf[0:head] = s[0:head]
+    k0 := mem.unaligned_load(u64, buf[0..].ptr)
+    k1 := mem.unaligned_load(u64, buf[0..].ptr + 8)
+
+    i := u32(names_hash(s, len, k0, k1) & 0xFFFFFFFF) & t.mask
+    while t.slots[i].id != .none {
+        slot := t.slots[i]
+        if slot.k0 == k0 and slot.k1 == k1 and slot.len == len and t.names[slot.id].text[0:len] == s[0:len] {
+            return slot.id
+        }
+        i = (i + 1) & t.mask
+    }
+    return .none
+}
+
 fn next_pow2(x: u64) -> u32 {
     p: u64 = 1
     while p < x {
