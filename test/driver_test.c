@@ -7,6 +7,7 @@
 #include "backend_programs.h"
 
 #include <fcntl.h>
+#include <glob.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -14,6 +15,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -350,6 +352,7 @@ static const char SHAPES_H[] =
     "#define SH_FIVE(n) SH_HANDLE(n##0) SH_HANDLE(n##1) SH_HANDLE(n##2) SH_HANDLE(n##3) SH_HANDLE(n##4)\n"
     "SH_FIVE(1) SH_FIVE(2) SH_FIVE(3) SH_FIVE(4) SH_FIVE(5) SH_FIVE(6) SH_FIVE(7) SH_FIVE(8) SH_FIVE(9)\n"
     "SH_FIVE(11) SH_FIVE(12) SH_FIVE(13) SH_FIVE(14) SH_FIVE(15) SH_FIVE(16) SH_FIVE(17) SH_FIVE(18) SH_FIVE(19)\n"
+    "#define SH_OPEN if (SH_MAX(\n"
     "#define SH_COUNT 42\n"
     "#define SH_next 9\n"
     "#define SH_MASK 0x80u\n"
@@ -1042,6 +1045,29 @@ static const char CHARS[] =
     "swapped := h.swap(&hooks, 226)\n"
     "_ = printf(\"%d %d %d\\n\", called, swapped, h.call(&hooks, 226))\n";
 
+static const char CACHED_H[] =
+    "#include \"depth.h\"\n"
+    "static inline int cached_next(int x) { return x + 1; }\n";
+
+static const char CACHED[] =
+    "const c := import \"cached.h\"\n"
+    "extern fn printf(format: [*]u8, ..) -> i32\n"
+    "\n"
+    "_ = printf(\"%d\\n\", i32(c.CACHED_DEPTH) + c.cached_next(1))\n";
+
+static const char CACHED_TWICE[] =
+    "const c := import \"cached.h\"\n"
+    "extern fn printf(format: [*]u8, ..) -> i32\n"
+    "\n"
+    "_ = printf(\"%d %d\\n\", c.cached_next(c.CACHED_DEPTH), first_depth())\n";
+
+static const char CACHED_FIRST[] =
+    "const c := import \"cached.h\"\n"
+    "\n"
+    "fn first_depth() -> i32 {\n"
+    "    return c.cached_next(c.CACHED_DEPTH)\n"
+    "}\n";
+
 static const char BAD_BODIES[] =
     "const c := import(\"bodies.h\", .prefix = \"bd_\")\n"
     "_ = c.jumps(1)\n"
@@ -1134,6 +1160,15 @@ static const char CLASHING[] =
     "h := a.held.{ .b = &w, .f = &one }\n"
     "k := b.held.{ .b = &w, .f = &two }\n"
     "_ = printf(\"%d %.1f\\n\", h.f!!.size, f64(k.f!!.h))\n";
+
+static const char HANDLES[] =
+    "const a := import \"first.h\"\n"
+    "const b := import \"second.h\"\n"
+    "\n"
+    "export fn main() -> i32 {\n"
+    "    h := a.held.{}\n"
+    "    return if h.b then h.b!!.mass else b.next_of(41)\n"
+    "}\n";
 
 static const char CLASHING_OUT[] = "3 0.5 1 101\n1 102 7 3.0\n12 9 1 1 5\n10 20 2 3\n7 2.0\n";
 
@@ -1324,7 +1359,7 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/no_layout.chibi:17:51: the members of `struct over` aren't known here: it needs an alignment chibi can't give it\n" },
     { "macros.chibi",
       "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_HAS_BOTH\n_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n"
-      "_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LENGTH\n_ = sh.SH_PAIRS\n_ = sh.SH_MARK\n_ = sh.SH_MUST\n_ = sh.SH_DEEP_96\n",
+      "_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LENGTH\n_ = sh.SH_PAIRS\n_ = sh.SH_MARK\n_ = sh.SH_MUST\n_ = sh.SH_DEEP_96\n_ = sh.SH_OPEN\n",
       "%1$s/macros.chibi:2:8: `SH_GONE` can't be imported from C yet: it expands to `SH_GONE_renamed`, which isn't declared\n"
       "%1$s/macros.chibi:3:8: `SH_CALL` is a function; call it with `SH_CALL()`\n"
       "%1$s/macros.chibi:4:8: the package `sh` has no member `SH_TEMP`\n"
@@ -1338,8 +1373,17 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/macros.chibi:12:8: `SH_PAIRS` can't be imported from C yet: it is a macro whose expansion `a, b` the import can't translate\n"
       "%1$s/macros.chibi:13:8: `SH_MARK` can't be imported from C yet: it is a macro whose result depends on a field's type, which the import can't know\n"
       "%1$s/macros.chibi:14:8: `SH_MUST` can't be imported from C yet: it passes NULL where `sh_must` takes a pointer that can't be null\n"
-      "%1$s/macros.chibi:15:8: `SH_DEEP_96` can't be imported from C yet: it is a macro whose expansion `-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-...` the import can't translate\n" },
+      "%1$s/macros.chibi:15:8: `SH_DEEP_96` can't be imported from C yet: it is a macro whose expansion `-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-...` the import can't translate\n"
+      "%1$s/macros.chibi:16:8: `SH_OPEN` can't be imported from C yet: it is a macro that leaves a parenthesis open\n" },
+    { "open.chibi", "const o := import \"open.h\"\n",
+      "%1$s/open.chibi:1:19: can't import \"open.h\": clang stopped expanding the header's macros at `OPEN_NESTED`\n" },
 };
+
+static const char OPEN_H[] =
+    "#define OPEN_RUN(x) run(x)\n"
+    "#define OPEN_CALL(x) (void)OPEN_RUN(x\n"
+    "#define OPEN_NESTED OPEN_CALL(1)\n"
+    "#define OPEN_AFTER 1\n";
 
 static const char VECTORS_H[] =
     "typedef __SVFloat32_t sv_f32;\n"
@@ -2055,7 +2099,7 @@ TEST_CASE(imports_c_headers)
     snprintf(command, sizeof command, CHIBI_TEST_CC IMPORT_TARGET " -std=gnu11 -w -fsyntax-only -ferror-limit=0 '%s'", layouts);
     bool ok = write_file(dir, "shapes.h", SHAPES_H) && write_file(dir, "shapes.chibi", SHAPES) && write_file(dir, "area.chibi", AREA) &&
               write_file(dir, "area_main.chibi", AREA_MAIN) && write_file(dir, "no_import.chibi", NO_IMPORT) && write_file(dir, "system.h", SYSTEM_H) &&
-              write_file(dir, "system.chibi", SYSTEM) && write_file(dir, "broken.h", "#error broken on purpose\n") && write_file(dir, "vectors.h", VECTORS_H) &&
+              write_file(dir, "system.chibi", SYSTEM) && write_file(dir, "broken.h", "#error broken on purpose\n") && write_file(dir, "vectors.h", VECTORS_H) && write_file(dir, "open.h", OPEN_H) &&
               write_file(dir, "count.h", "#include <stdio.h>\n#define SH_COUNT 7\n") && write_file(dir, "two_imports.chibi", TWO_IMPORTS) &&
               write_file(dir, "names.chibi", NAMES) && write_file(dir, "renamed.chibi", RENAMED) && write_file(dir, "one.h", "int one(void);\n") &&
               write_file(dir, "records.h", RECORDS_H) && write_file(dir, "records.c", RECORDS_C) && write_file(dir, "records.chibi", RECORDS);
@@ -2094,7 +2138,7 @@ TEST_CASE(imports_c_headers)
         ok = ok && drives_to((char *[]){ "chibi", "c", path, NULL }, 1, "", want);
     }
 
-    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h", "vectors.h", "count.h", "two_imports.chibi", "names.chibi", "shapes_named.chibi", "renamed.chibi", "one.h", "records.h", "records.c", "records.chibi" };
+    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h", "vectors.h", "open.h", "count.h", "two_imports.chibi", "names.chibi", "shapes_named.chibi", "renamed.chibi", "one.h", "records.h", "records.c", "records.chibi" };
     for (u32 k = 0; k < sizeof files / sizeof files[0]; k++) {
         char path[96];
         snprintf(path, sizeof path, "%s/%s", dir, files[k]);
@@ -2111,22 +2155,25 @@ TEST_CASE(imports_c_bodies)
     REQUIRE(mkdtemp(dir));
     setenv("CC", CHIBI_TEST_CC, 1);
 
-    char bodies[64], bad_bodies[64], clashing[64], program[64], want[4096];
+    char bodies[64], bad_bodies[64], clashing[64], handles[64], program[64], want[4096];
     snprintf(bodies, sizeof bodies, "%s/bodies.chibi", dir);
     snprintf(bad_bodies, sizeof bad_bodies, "%s/bad_bodies.chibi", dir);
     snprintf(clashing, sizeof clashing, "%s/clashing.chibi", dir);
+    snprintf(handles, sizeof handles, "%s/handles.chibi", dir);
     snprintf(program, sizeof program, "%s/bodies", dir);
     snprintf(want, sizeof want, BAD_BODIES_ERRORS, dir);
     bool ok = write_file(dir, "bodies.h", BODIES_H) && write_file(dir, "bodies.chibi", BODIES) && write_file(dir, "bad_bodies.chibi", BAD_BODIES) &&
-              write_file(dir, "first.h", FIRST_H) && write_file(dir, "second.h", SECOND_H) && write_file(dir, "clashing.chibi", CLASHING);
+              write_file(dir, "first.h", FIRST_H) && write_file(dir, "second.h", SECOND_H) && write_file(dir, "clashing.chibi", CLASHING) &&
+              write_file(dir, "handles.chibi", HANDLES);
 
     ok = ok && finishes_as((char *[]){ "chibi", "run", bodies, NULL }, true, BODIES_OUT, 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", "-o", program, bodies, NULL }, 0, "", "");
     ok = ok && runs_to((char *[]){ program, NULL }, BODIES_OUT, 0, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", clashing, NULL }, true, CLASHING_OUT, 0, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", handles, NULL }, true, "", 42, 0);
     ok = ok && drives_to((char *[]){ "chibi", "c", bad_bodies, NULL }, 1, "", want);
 
-    static const char *const files[] = { "bodies.h", "bodies.chibi", "bodies", "bad_bodies.chibi", "first.h", "second.h", "clashing.chibi" };
+    static const char *const files[] = { "bodies.h", "bodies.chibi", "bodies", "bad_bodies.chibi", "first.h", "second.h", "clashing.chibi", "handles.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;
@@ -2175,11 +2222,139 @@ TEST_CASE(passes_c_chars)
     return true;
 }
 
+static bool
+damage_entries(const char *entries, off_t size)
+{
+    glob_t found;
+    if (glob(entries, 0, NULL, &found) != 0) {
+        return false;
+    }
+
+    bool ok = found.gl_pathc != 0;
+    for (size_t k = 0; ok && k < found.gl_pathc; k++) {
+        int fd = open(found.gl_pathv[k], O_RDWR);
+        off_t at = lseek(fd, -2, SEEK_END);
+        char byte;
+        ok = size ? ftruncate(fd, size) == 0 : pread(fd, &byte, 1, at) == 1 && pwrite(fd, &(char){ (char)(byte ^ 1) }, 1, at) == 1;
+        close(fd);
+    }
+    globfree(&found);
+    return ok;
+}
+
+static bool
+caches_to(const char *dir, const char *want, int clang_runs)
+{
+    char program[96], log[96];
+    snprintf(program, sizeof program, "%s/cached.chibi", dir);
+    snprintf(log, sizeof log, "%s/log", dir);
+    remove(log);
+    bool ok = finishes_as((char *[]){ "chibi", "run", program, NULL }, true, want, 0, 0);
+
+    struct stat s;
+    int runs = stat(log, &s) == 0 ? (int)s.st_size / 4 : 0;
+    if (runs != clang_runs) {
+        fprintf(stderr, "driver test: clang ran %d times, want %d\n", runs, clang_runs);
+        ok = false;
+    }
+    return ok;
+}
+
+TEST_CASE(caches_c_imports)
+{
+    enum { CLOCK_TICK = 20000 };
+
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+    static const char *const folders[] = { "cache/chibi/c", "cache/chibi", "cache", "bin", "inc", "first" };
+    char inside[6][64], entries[96], clang[96], depth[96], paths[160], twice[96], first[96], program[96];
+    for (u32 k = 0; k < 6; k++) {
+        snprintf(inside[k], sizeof inside[k], "%s/%s", dir, folders[k]);
+    }
+    snprintf(entries, sizeof entries, "%s/[0-9a-f]*", inside[0]);
+    snprintf(clang, sizeof clang, "%s/clang", inside[3]);
+    snprintf(depth, sizeof depth, "%s/depth.h", inside[4]);
+    snprintf(paths, sizeof paths, "%s:%s", inside[5], inside[4]);
+    snprintf(twice, sizeof twice, "%s/twice.chibi", dir);
+    snprintf(first, sizeof first, "%s/first.chibi", inside[5]);
+    snprintf(program, sizeof program, "%s/twice", dir);
+    bool ok = mkdir(inside[3], 0700) == 0 && mkdir(inside[4], 0700) == 0 && mkdir(inside[5], 0700) == 0;
+
+    char *old_path = strdup(getenv("PATH"));
+    char *old_cpath = getenv("CPATH") ? strdup(getenv("CPATH")) : NULL;
+    size_t cap = 2 * strlen(old_path) + 256;
+    char *text = malloc(cap);
+    snprintf(text, cap, "#!/bin/sh\necho run >> '%s/log'\nPATH='%s'\nexec clang \"$@\"\n", dir, old_path);
+    ok = ok && write_file(inside[3], "clang", text) && chmod(clang, 0700) == 0;
+    snprintf(text, cap, "%s:%s", inside[3], old_path);
+    setenv("PATH", text, 1);
+    setenv("CPATH", paths, 1);
+    setenv("XDG_CACHE_HOME", inside[2], 1);
+    free(text);
+
+    ok = ok && write_file(dir, "cached.chibi", CACHED) && write_file(inside[4], "cached.h", CACHED_H) && write_file(inside[4], "depth.h", "#define CACHED_DEPTH 10\n");
+    usleep(CLOCK_TICK);
+    ok = ok && caches_to(dir, "12\n", 2) && caches_to(dir, "12\n", 0);
+
+    ok = ok && write_file(inside[4], "depth.h", "#define CACHED_DEPTH 20\n");
+    usleep(CLOCK_TICK);
+    ok = ok && caches_to(dir, "22\n", 2) && caches_to(dir, "22\n", 0);
+
+    ok = ok && damage_entries(entries, 0) && caches_to(dir, "22\n", 2) && caches_to(dir, "22\n", 0);
+    ok = ok && damage_entries(entries, 10) && caches_to(dir, "22\n", 2) && caches_to(dir, "22\n", 0);
+
+    struct timeval now;
+    gettimeofday(&now, NULL);
+    now.tv_sec += 3600;
+    ok = ok && utimes(depth, (struct timeval[]){ now, now }) == 0 && caches_to(dir, "22\n", 2) && caches_to(dir, "22\n", 2);
+    ok = ok && utimes(depth, NULL) == 0;
+    usleep(CLOCK_TICK);
+    ok = ok && caches_to(dir, "22\n", 2) && caches_to(dir, "22\n", 0);
+
+    ok = ok && write_file(inside[5], "cached.h", CACHED_H) && write_file(inside[5], "depth.h", "#define CACHED_DEPTH 30\n");
+    usleep(CLOCK_TICK);
+    ok = ok && caches_to(dir, "32\n", 2) && caches_to(dir, "32\n", 0);
+
+    int here = open(".", O_RDONLY);
+    ok = ok && chdir(inside[5]) == 0 && write_file(dir, "cached.h", CACHED_H) && write_file(dir, "depth.h", "#define CACHED_DEPTH 40\n");
+    usleep(CLOCK_TICK);
+    ok = ok && caches_to(dir, "42\n", 2) && caches_to(dir, "42\n", 0);
+    ok = ok && write_file(dir, "twice.chibi", CACHED_TWICE) && write_file(inside[5], "first.chibi", CACHED_FIRST);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, twice, first, NULL }, 0, "", "") && runs_to((char *[]){ program, NULL }, "41 31\n", 0, 0);
+    ok = fchdir(here) == 0 && ok;
+    close(here);
+
+    setenv("PATH", old_path, 1);
+    setenv("XDG_CACHE_HOME", "/dev/null", 1);
+    if (old_cpath) {
+        setenv("CPATH", old_cpath, 1);
+    } else {
+        unsetenv("CPATH");
+    }
+    free(old_path);
+    free(old_cpath);
+
+    glob_t left;
+    snprintf(entries, sizeof entries, "%s/*", inside[0]);
+    if (glob(entries, 0, NULL, &left) == 0) {
+        for (size_t k = 0; k < left.gl_pathc; k++) {
+            remove(left.gl_pathv[k]);
+        }
+        globfree(&left);
+    }
+    static const char *const files[] = { "bin/clang", "inc/cached.h", "inc/depth.h", "first/cached.h", "first/depth.h", "first/first.chibi", "cached.h", "depth.h", "cached.chibi", "twice.chibi", "twice", "log", "cache/chibi/c", "cache/chibi", "cache", "bin", "inc", "first" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 #endif
 
 TEST_SUITE(driver_tests)
 {
 #ifdef CHIBI_TEST_CC
+    setenv("XDG_CACHE_HOME", "/dev/null", 1);
     RUN_TEST_CASE(builds_programs);
     RUN_TEST_CASE(builds_top_level_code);
     RUN_TEST_CASE(builds_generated_top_level_code);
@@ -2197,5 +2372,6 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(imports_c_headers);
     RUN_TEST_CASE(imports_c_bodies);
     RUN_TEST_CASE(passes_c_chars);
+    RUN_TEST_CASE(caches_c_imports);
 #endif
 }

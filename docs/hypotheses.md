@@ -233,13 +233,13 @@ H7, H8, H9, H11 and H12 don't depend on the parser, so they can be tested while 
 
 ## C interop
 
-chibi and C call each other in both directions ([decisions.md](decisions.md)). These hypotheses are new and untested. Their thresholds are proposals.
+chibi and C call each other in both directions ([decisions.md](decisions.md)). Their thresholds are proposals.
 
 | ID | Claim | Needs | Status |
 |---|---|---|---|
 | I1 | The development backend follows the C calling convention in both directions, for every case in a generated test suite | a backend | untested |
 | I2 | A call between chibi and C costs no more than a C-to-C call through a function pointer | a backend | untested |
-| I3 | A cached import of SDL3's headers costs at most 1 ms per build, and is redone exactly when a header changes | the bindings generator | untested |
+| I3 | A cached import of SDL3's headers costs at most 1 ms per build, and is redone exactly when a header changes | the bindings generator | holds: 0.10 ms |
 | I4 | A C library that holds a chibi callback calls the newest code after a hot reload, without registering it again | H8 | untested |
 | I5 | Generated C headers check every exported type's size and field offsets at C compile time | header generation | untested |
 
@@ -268,7 +268,7 @@ chibi and C call each other in both directions ([decisions.md](decisions.md)). T
 - **Test:** time a build that imports SDL3 three ways: cold, cached, and after touching one header.
 - **Passes if:** the cached import costs at most 1 ms, and the touched header causes exactly one regeneration.
 - **If it fails:** profile the cache lookup, then check whether the recorded header list is complete.
-- **Status:** untested. It needs the bindings generator, which can be the corpus translator ([c-corpus.md](research/c-corpus.md)) running in declarations-only mode.
+- **Status:** holds (2026-12-22, SDL 3.4.22 on the Ryzen 9 9900X). A build with the cold import takes 26 ms more than one without it, and a cached import 0.10 ms. A small program that uses 18 of SDL's names takes 0.23 ms more than an empty one. Touching `SDL_rect.h` caused one regeneration, which runs clang twice, and touching a header that `SDL.h` doesn't include caused none. The built cache compares sizes, inodes and times rather than content hashes, so a touch without a change counts as a change ([c-headers.md](research/c-headers.md) section 5).
 
 ### I4. C libraries keep working across a hot reload
 

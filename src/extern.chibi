@@ -46,6 +46,11 @@ extern fn read(__fd: i32, __buf: ?[*]u8, __nbytes: u64) -> int
 extern fn getcwd(__buf: ?[*]u8, __size: u64) -> ?*u8
 extern fn sysconf(__name: i32) -> int
 extern fn getpid() -> i32
+extern fn access(path: ?[*]u8, mode: i32) -> i32
+extern fn mkdir(path: ?[*]u8, mode: u32) -> i32
+extern fn rename(from: ?[*]u8, to: ?[*]u8) -> i32
+extern fn utimes(path: ?[*]u8, times: ?*u8) -> i32
+extern fn time(out: ?*i64) -> i64
 extern fn dlopen(__file: ?[*]u8, __mode: i32) -> ?*u8
 extern fn dlsym(__handle: ?*u8, __name: ?[*]u8) -> ?*u8
 extern fn open(__file: ?[*]u8, __oflag: i32, ..) -> i32
@@ -81,11 +86,69 @@ fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
     return if c_math then dlsym(c_math, symbol[0..].ptr) else nil
 }
 
+fn nanoseconds(t: FileTime) -> u64 {
+    return bitcast(u64, t.tv_sec) *% 1000000000 +% u64(t.tv_nsec)
+}
+
 $if target_os == .macos {
+    struct FileTime {
+        tv_sec: i64,
+        tv_nsec: i64,
+    }
+
+    struct FileStatus {
+        st_dev: i32,
+        st_mode: u16,
+        st_nlink: u16,
+        st_ino: u64,
+        st_uid: u32,
+        st_gid: u32,
+        st_rdev: i32,
+        st_atimespec: FileTime,
+        st_mtimespec: FileTime,
+        st_ctimespec: FileTime,
+        st_birthtimespec: FileTime,
+        st_size: i64,
+        st_blocks: i64,
+        st_blksize: i32,
+        st_flags: u32,
+        st_gen: u32,
+        st_lspare: i32,
+        st_qspare: [2]i64,
+    }
+
     extern fn pthread_jit_write_protect_np(enabled: i32)
     extern fn sys_icache_invalidate(start: ?[*]u8, len: u64)
+    extern fn _NSGetExecutablePath(path: [*]u8, size: *u32) -> i32
     extern __stdoutp: *u8
     extern __stderrp: *u8
+
+    $if target_arch == .x86_64 {
+        extern fn stat64(path: [*]u8, out: *FileStatus) -> i32
+
+        fn read_status(path: [*]u8, out: *FileStatus) -> bool {
+            return stat64(path, out) == 0
+        }
+    } else {
+        extern fn stat(path: [*]u8, out: *FileStatus) -> i32
+
+        fn read_status(path: [*]u8, out: *FileStatus) -> bool {
+            return stat(path, out) == 0
+        }
+    }
+
+    fn file_stamp(path: [*]u8) -> FileStamp {
+        s: FileStatus = undefined
+        if !read_status(path, &s) {
+            return FileStamp.{}
+        }
+        return FileStamp.{ .size = u64(s.st_size), .inode = s.st_ino, .modified = nanoseconds(s.st_mtimespec), .changed = nanoseconds(s.st_ctimespec) }
+    }
+
+    fn own_stamp(path: [*]u8) -> FileStamp {
+        size: u32 = C_PATH_BYTES
+        return if _NSGetExecutablePath(path, &size) == 0 then file_stamp(path) else FileStamp.{}
+    }
 
     fn c_stdout() -> *u8 {
         return __stdoutp
@@ -95,8 +158,53 @@ $if target_os == .macos {
         return __stderrp
     }
 } else {
+    struct FileTime {
+        tv_sec: i64,
+        tv_nsec: u32,
+        __reserved: i32,
+    }
+
+    struct FileStatus {
+        stx_mask: u32,
+        stx_blksize: u32,
+        stx_attributes: u64,
+        stx_nlink: u32,
+        stx_uid: u32,
+        stx_gid: u32,
+        stx_mode: u16,
+        stx_ino: u64,
+        stx_size: u64,
+        stx_blocks: u64,
+        stx_attributes_mask: u64,
+        stx_atime: FileTime,
+        stx_btime: FileTime,
+        stx_ctime: FileTime,
+        stx_mtime: FileTime,
+        stx_rdev_major: u32,
+        stx_rdev_minor: u32,
+        stx_dev_major: u32,
+        stx_dev_minor: u32,
+        stx_mnt_id: [14]u64,
+    }
+
+    extern fn statx(dir: i32, path: [*]u8, flags: i32, mask: u32, out: *FileStatus) -> i32
+    extern fn readlink(path: ?[*]u8, to: [*]u8, size: u64) -> int
     extern stdout: *u8
     extern stderr: *u8
+
+    fn file_stamp(path: [*]u8) -> FileStamp {
+        s: FileStatus = undefined
+        if statx(-100, path, 0, 0x7FF, &s) != 0 {
+            return FileStamp.{}
+        }
+        return FileStamp.{ .size = s.stx_size, .inode = s.stx_ino, .modified = nanoseconds(s.stx_mtime), .changed = nanoseconds(s.stx_ctime) }
+    }
+
+    fn own_stamp(path: [*]u8) -> FileStamp {
+        n := readlink("/proc/self/exe", path, C_PATH_BYTES - 1)
+        path[if n > 0 then n else 0] = 0
+        return file_stamp("/proc/self/exe")
+    }
 
     fn c_stdout() -> *u8 {
         return stdout

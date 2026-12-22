@@ -34,6 +34,7 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **Built 2026-12-21: C's struct layouts.** Packing, alignment, bitfields, unnamed members and flexible arrays keep C's size and offsets. Before, 217 structs in 46 headers came through empty, with size 0 and no message. Section 12 has the rules.
 - **Built 2026-12-22: bitfields and unnamed members under C's names,** as `pair.val_i` and `inst.mask`, where the first version made up `pair.anon_0.val_i` and `inst.bits_0.mask`. chibi's own structs may hold unnamed members too.
 - **Built 2026-12-22: what a header defines.** The bodies of `static` and `inline` functions, struct and array constants such as raylib's `RED`, and macros whose value is known only at run time, as `b2.B2_HUGE()`. Section 13 has the rules and the holes.
+- **Built 2026-12-22: the cache.** A cached import of SDL3 adds 0.10 ms to a build, against 26 ms without the cache, and a build declares only the names the program uses. Section 5 has the rules and what goes unnoticed.
 
 ## 1. What the headers hold
 
@@ -236,6 +237,53 @@ A hit has to be found without running clang. The cache entry keeps a manifest: t
 **Decided 2026-12-08: K-A, with the command below** (owner: "I think the cache is still useful for disparate libraries the user may want"). The curated libraries of 2026-11-27 ship translations made with it, as Odin's `vendor:` ships its bindings with the compiler.
 
 **Recommendation: K-A**, plus a command that writes a translation for committing. For example, `chibi c-header SDL3/SDL.h -o src/sdl.chibi` writes the same declarations as an ordinary chibi file, which the source then imports like any other. The roadmap's refactor needs this, because building chibi must not need clang once the compiler's own `extern fn` lists become imports. The committed file is plain chibi, with no special lookup.
+
+### How the cache works
+
+Built 2026-12-22. An entry is one file. It holds the import's declarations as chibi text, a table that finds one by its name, what each declaration uses, and the size, inode, modification time and change time of every file clang read. A build maps the entry, checks its XXH3 checksum, asks the system for those files again (112 for SDL3, in 43 µs) and copies out the declarations it needs.
+
+**A build declares only what the program uses.** It looks for `name.member` in the files that hold the import, and takes those declarations and everything they use, also from the program's other imports. The first version declared the whole header, and a cached SDL3 cost 1.76 ms. `chibi c --layouts` and an import with a naming function (section 10) still declare everything.
+
+What an import adds to an empty program on one pinned core (medians of 200 runs, 20 without the cache):
+
+| Header | Cached | Without the cache |
+|---|---|---|
+| `stdio.h` | 0.05 ms | 18 ms |
+| `raylib.h` | 0.04 ms | 15 ms |
+| `box2d/box2d.h` | 0.06 ms | 20 ms |
+| `flecs.h` | 0.08 ms | 23 ms |
+| `SDL3/SDL.h` | 0.10 ms | 26 ms |
+| `vulkan/vulkan_core.h` | 0.11 ms | 25 ms |
+| `openssl/ssl.h` | 0.19 ms | 50 ms |
+
+A 24-line SDL3 program that uses 18 of its names takes 0.23 ms more than an empty one. The first import of a header costs 5% to 15% fewer instructions than before the cache, because a program declares less.
+
+**What a build notices:**
+
+| Change | How |
+|---|---|
+| A header that clang read, clang itself, or the compiler | its size, inode, modification time or change time differs |
+| A header that now comes earlier on the include path | the paths clang would try first are in the entry as missing files |
+| Another target, prefix list, `CPATH` or `C_INCLUDE_PATH`; on macOS another SDK | they are part of the entry's key |
+| A damaged or half-written entry | the checksum; an entry is written to a file of its own and renamed |
+| A header changed while clang ran | a file as new as the run keeps the result out of the cache, by the file system's own clock |
+
+**Rules settled while building it:**
+
+- **Times, not contents.** The plan was to hash a file whose time changed. A header touched without a change now costs one run of clang, about 25 ms, instead. Size and modification time alone wouldn't be enough: Fedora's headers carry their package's build date.
+- **Where a header is found.** `import "x.h"` looks beside the importing file, then on clang's include path. The folder `chibi` runs in plays no part. Until then, a header in that folder won. A header from the include path has one entry, which every project of the user shares.
+- **An unusable cache folder is no error.** The import then runs clang on every build, so `XDG_CACHE_HOME=/dev/null` turns the cache off.
+- **Size.** An entry takes 62 KB for `stdio.h` and 923 KB for SDL3. Once a day a build deletes the entries unused for 30 days, with `find`.
+- **A header that fails** is reported at its first import, and clang doesn't run again for the others.
+
+**Taken from others.** Zig's cache compares size, inode and modification time, uses the file system's clock to distrust files that are too new, and keeps `XDG_CACHE_HOME` on macOS too (`Build/Cache.zig` of 0.17.1). ccache's direct mode also stores the include files so that a hit runs no preprocessor, protects entries with an XXH3 checksum, and doesn't notice a header that comes to exist earlier on the include path ([manual](https://ccache.dev/manual/latest.html)). Go refreshes an entry's time at most once an hour and deletes entries unused for five days ([cache.go](https://raw.githubusercontent.com/golang/go/master/src/cmd/go/internal/cache/cache.go)). Left out: Zig's and ccache's hash of a file whose times differ, and ccache's size limit.
+
+**Holes:**
+
+- A header that comes to exist earlier on the include path is noticed only for the header the import names, not for one that it includes.
+- `__has_include` of a file that appears later, clang's configuration files, and `__DATE__` aren't noticed.
+- A computed name can't reach an import today. If one ever can, the search for `name.member` has to learn about it.
+- With three imports that hold two versions of a type, a new use can change which two share it (section 13), because an import shares only with the parts of the others that the program uses.
 
 ## 6. How C's declarations appear in chibi
 
@@ -557,13 +605,14 @@ const lua := import("lauxlib.h", .name = lua_name)
 | a function that returns the name it gets | 50.7 million | 19.8 million |
 | `c.strip` with two prefixes | 223.5 million | 48.5 million |
 
-So `c.strip` adds 29.5 million cycles, about 5.4 ms a build at 5.4 GHz, and a call that does nothing adds 0.15 ms for all the names. `c.strip` takes 275 interpreter steps a name, most of them in slice `==`, which compares one byte a step. Once step 3's cache exists, it can keep the names a function gave under a key that also covers the text of the file that declares the function and of the files that file imports. A function in a file of its own then runs only when that text changes. The command that writes a binding runs the function once.
+So `c.strip` adds 29.5 million cycles, about 5.4 ms a build at 5.4 GHz, and a call that does nothing adds 0.15 ms for all the names. `c.strip` takes 275 interpreter steps a name, most of them in slice `==`, which compares one byte a step.
+
+The cache keeps the header's declarations but not the names. The compiler learns which declarations a program uses only once the function has run, so an import with a function declares the whole header and names it at each build. A cached SDL3 costs 2.3 ms with a function that returns the name it gets and 5.7 ms with `c.strip`, against 0.1 ms with `.prefix`. For a header of that size, the command that writes a binding is the way around: it runs the function once.
 
 **Holes:**
 
 - A naming function in the file you run can't read that file's variables, as no function that runs while compiling can.
 - `import "std/c"` and `const c := import "stdio.h"` in one file clash, because both add the name `c`; the import needs another name there.
-- Once the cache keeps the names, a function that reads the environment or a file through an `extern fn` could give stale ones. Nothing refuses such a function.
 
 D doesn't cascade: only the import line names the function.
 
@@ -658,6 +707,7 @@ Zig 0.17.1's `translate-c`, run on 2026-12-21, evaluates every argument of a cla
 - A `char` result is `u8`, or `i8` when the macro calls through a function pointer; arithmetic on it follows C.
 - chibi's `u8` is both C's `char` and its `unsigned char`, so a macro that reads a `char` through its parameter takes it as unsigned: `#define NEXT(p) ((p)->c + 1)` gives 227 for a field that holds 226, where C gives -29. No macro in the 46 headers of section 13 does this.
 - An error inside a macro's body points at the import's generated text, not the header.
+- A macro that leaves a parenthesis open, as `stbvox_vertex_encode` in stb_voxel_render.h does, is a stub. One that opens it only through another macro fails the import, because clang then reads the rest of the macros as that one's arguments. The error names the macro; a header of the program's own can include the header and `#undef` it. Until 2026-12-22 every macro after such a one was missing without a word. Two of 281,119 macros in the system's headers and the libraries' leave one open.
 
 **Bugs that the wider sweep found in the first version of the import**, fixed on 2026-12-21: the compiler crashed on cimgui's header, because a struct first mentioned when the table of structs was full was read after the table moved; X11's headers failed to import at all, because `!!` in a macro was written as chibi's `!!`; a macro with exactly 64 parameters never finished importing; and a C name `where` or `type` broke the import of any header with a number macro.
 
@@ -785,7 +835,7 @@ fn b2Normalize(a: b2Vec2) -> b2Vec2 {
 | `raymath.h`, 146 bodies | 8.7 to 19.7 million | 4.3 to 8.9 million |
 | `openssl/ssl.h`, 510 bodies | 119.1 to 149.1 million | 54.7 to 66.9 million |
 
-raymath's 146 bodies cost 0.9 ms at 5.4 GHz. Step 3's cache removes it from every build but the first.
+raymath's 146 bodies cost 0.9 ms at 5.4 GHz. The cache (section 5) removes that from every build but the first.
 
 ### Holes
 

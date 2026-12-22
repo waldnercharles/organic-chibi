@@ -22988,6 +22988,9 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, c.growables))
     for k in 0..c.c_imports.len {
         c.c_imports[k].items.free()
+        if c.c_imports[k].mapped != 0 {
+            _ = munmap(c.c_imports[k].packed, c.c_imports[k].mapped)
+        }
     }
     c.c_imports.free()
     free(bitcast(?[*]u8, c.set_map))

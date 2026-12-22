@@ -240,10 +240,13 @@ typedef struct
     u32 nprefixes;
     u32 rename;
     u32 name;
+    u32 dir;
     u32 source;
     u32 key;
     u8 naming;
     GROWABLE(CItem) items;
+    u8 *packed;
+    u64 mapped;
 } CImport;
 
 typedef struct

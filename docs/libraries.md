@@ -6,7 +6,7 @@ This file lists the third-party code in chibi: what the compiler vendors, which 
 
 | Library | Version | License | Size | Used for |
 |---|---|---|---|---|
-| [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | BSD-2-Clause | 7,280 lines | `XXH3_64bits` in the name table (`src/names.h`), `XXH64` in `str_hash` (`src/str.c`) |
+| [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | BSD-2-Clause | 7,280 lines | `XXH3_64bits` in the name table (`src/names.chibi`) and for the keys and checksums of the C import cache (`src/c_cache.chibi`), `XXH64` in `src/str.chibi` |
 | pico_unit, from [pico_headers](https://github.com/empyreanx/pico_headers) | not stated in the file | zlib or public domain | 509 lines | the C tests in `test/` |
 
 ## Programs the compiler runs
@@ -17,6 +17,7 @@ These are not vendored. The user installs them.
 |---|---|
 | clang | Importing a C header on a cache miss (the C headers row of 2026-11-09). `translate/` reads its JSON AST. |
 | A C compiler, `$CC` or `cc` | Compiling the C backend's output. |
+| `find` and `rm` | Deleting C import cache entries unused for 30 days, at most once a day, after a header is translated. |
 | git | Fetching a `b.git` dependency that isn't cached (the dependencies row of 2026-11-26). Windows doesn't include git, so a build with a git dependency needs Git for Windows. |
 
 ## Fetched by the tests

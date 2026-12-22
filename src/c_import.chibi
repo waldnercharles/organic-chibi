@@ -3,6 +3,7 @@ import "std/meta"
 
 const C_HIDDEN := "c:"
 const C_IMPORT_KEY: u32 = 0x80000000
+const C_FILE_KEY: u32 = 0xC0000000
 const C_AMBIGUOUS: u32 = 0x80000000
 const NO_COUNT: u32 = 0xFFFFFFFF
 
@@ -267,7 +268,8 @@ const STUB_ARGUMENT_PLACE: u8 = 24
 const STUB_FIELD_RESULT: u8 = 25
 const STUB_SETS_BITS: u8 = 26
 const STUB_LENGTH: u8 = 27
-const NSTUBS: u32 = 28
+const STUB_OPEN_MACRO: u8 = 28
+const NSTUBS: u32 = 29
 
 const STUB_TEXTS := string.[
     "",
@@ -298,6 +300,7 @@ const STUB_TEXTS := string.[
     "it is a macro whose result depends on a field's type, which the import can't know",
     "it is a macro that sets a bit field",
     "the header doesn't give its array's length",
+    "it is a macro that leaves a parenthesis open",
 ]
 
 const TY_VOID: u8 = 1
@@ -749,7 +752,6 @@ struct CPack {
 struct CReader {
     names: *Names,
     src: [*]u8,
-    index: u32,
     macos: bool,
     char_signed: bool,
     long32: bool,
@@ -821,6 +823,13 @@ enum CNaming: u8 {
     failed
 }
 
+struct COutput {
+    text: [*]u8 = undefined,
+    size: u64,
+    log: [*]u8 = undefined,
+    log_size: u64,
+}
+
 struct CImport {
     file: u32,
     token: u32,
@@ -829,10 +838,30 @@ struct CImport {
     nprefixes: u32,
     rename: u32,
     name: NameId,
+    dir: NameId,
     source: u32,
     key: u32,
     naming: CNaming,
     items: [..]CItem,
+    packed: ?[*]u8,
+    mapped: u64,
+}
+
+struct CNameUse {
+    name: NameId,
+    next: u32,
+}
+
+struct CPick {
+    part: u32,
+    item: u32,
+}
+
+struct CPart {
+    packed: CPacked = undefined,
+    found: bool,
+    chosen: [*]u32 = undefined,
+    bound: [..]CBound,
 }
 
 fn c_words_init(r: *CReader) {
@@ -895,7 +924,7 @@ fn c_add_directive(r: *CReader, at: u64, j: u64) {
     })
 }
 
-fn c_pack(r: *CReader, from: u64, k: u32) {
+fn c_pragma_pack(r: *CReader, from: u64, k: u32) {
     src := r.src
     j := c_skip_spaces(src, from)
     if src[j] != '(' {
@@ -966,7 +995,7 @@ fn c_directive(r: *CReader, at: u64, k: u32) {
     }
     j = c_skip_spaces(src, j + 6)
     if src[j:4] == "pack" {
-        c_pack(r, j + 4, k)
+        c_pragma_pack(r, j + 4, k)
     }
 }
 
@@ -4478,6 +4507,28 @@ fn c_write_name(w: *Writer, names: *Names, name: NameId) {
     write_bytes(w, n.text, u64(n.len))
 }
 
+fn c_leaves_open(text: [*]u8, n: u32) -> bool {
+    open: u32 = 0
+    quote: u8 = 0
+    i: u32 = 0
+    while i < n {
+        b := text[i]
+        if b == '\\' {
+            i += 1
+        } else if quote != 0 {
+            quote = if b == quote then 0 else quote
+        } else if b == '"' or b == '\'' {
+            quote = b
+        } else if b == '(' {
+            open += 1
+        } else if b == ')' and open != 0 {
+            open -= 1
+        }
+        i += 1
+    }
+    return open != 0
+}
+
 fn c_write_probe(r: *CReader, w: *Writer) {
     r.first_macro = u32(r.consts.len)
     for m in r.directives {
@@ -4498,6 +4549,10 @@ fn c_write_probe(r: *CReader, w: *Writer) {
             c_add_const(r, m.name, CConst.{ .stub = if m.shape == MACRO_VARIADIC then STUB_VARIADIC_MACRO else STUB_MACRO, .called = true })
             continue
         }
+        if c_leaves_open(r.src + m.start, m.end - m.start) {
+            c_add_const(r, m.name, CConst.{ .stub = STUB_OPEN_MACRO, .called = m.shape == MACRO_FUNCTION })
+            continue
+        }
         write(w, "__chibi_m ")
         write_u64(w, u64(r.probes.len))
         write_byte(w, ' ')
@@ -4514,6 +4569,9 @@ fn c_write_probe(r: *CReader, w: *Writer) {
         write_byte(w, '\n')
         r.probes.push(d)
     }
+    write(w, "__chibi_m ")
+    write_u64(w, u64(r.probes.len))
+    write_byte(w, '\n')
     for p in 0..r.max_params {
         _ = c_param_name(r, p)
     }
@@ -4665,7 +4723,7 @@ fn c_names_unread_macro(r: *CReader, start: u32, end: u32) -> bool {
     return r.directives[r.last[id] - 1].shape == MACRO_FUNCTION
 }
 
-fn c_macros(r: *CReader, text: [*]u8, n: u64) {
+fn c_macros(r: *CReader, text: [*]u8, n: u64) -> u64 {
     r.header = r.src
     r.src = text
     r.skip_defines = true
@@ -4696,14 +4754,16 @@ fn c_macros(r: *CReader, text: [*]u8, n: u64) {
         }
     }
     aliases: [..]u32 = .[]
+    last: u64 = 0
     t: u32 = 0
     while t < r.ntokens {
-        if r.kinds[t] != CT_END or r.kinds[t + 1] != CT_NUMBER {
+        v: CValue = undefined
+        if r.kinds[t] != CT_END or r.kinds[t + 1] != CT_NUMBER or !c_number(r, t + 1, &v) {
             t += 1
             continue
         }
-        v: CValue = undefined
-        known := c_number(r, t + 1, &v) and v.bits < u64(r.probes.len)
+        last = v.bits
+        known := v.bits < u64(r.probes.len)
         start := t + 2
         end := start
         while r.kinds[end] != CT_END {
@@ -4725,6 +4785,7 @@ fn c_macros(r: *CReader, text: [*]u8, n: u64) {
         c_macro(r, r.directives[aliases[2 * i]].name, start, start + 1)
     }
     aliases.free()
+    return last
 }
 
 fn c_spell_member(r: *CReader, parent: NameId, field: NameId, dims: u32) -> NameId {
@@ -5763,8 +5824,32 @@ fn c_dir_len(path: [*]u8) -> u64 {
     return if last == 0 and path[0] == '/' then 1 else last
 }
 
-fn c_clang_command(c: *Checker, m: *Writer) {
-    write(m, "clang -E -x c -std=gnu11 -w -D_FORTIFY_SOURCE=0")
+fn c_header_dir(c: *Checker, k: u32, here: []u8) -> NameId {
+    imp := c.c_imports[k]
+    f := &c.files[imp.file]
+    start := f.tokens.starts[imp.path]
+    header := f.src + start + 1
+    header_len := lexer_token_length(f.src, .string, start) - 2
+
+    path: [C_PATH_BYTES]u8 = undefined
+    dir_len := c_dir_len(f.path)
+    from := if f.path[0] == '/' then 0 else u64(here.len)
+    sep := u64(from != 0 and dir_len != 0)
+    dir_end := from + sep + dir_len
+    n := snprintf(path[0..].ptr, C_PATH_BYTES, "%.*s%.*s%.*s/%.*s", i32(from), here.ptr, i32(sep), "/", i32(dir_len), f.path, i32(header_len), header)
+    if n >= C_PATH_BYTES or file_stamp(path[0..].ptr).changed == 0 {
+        return .none
+    }
+    dir := bitcast([*]u8, arena_alloc(c.names.arena, dir_end, 1))
+    dir[0:dir_end] = path[0:dir_end]
+    id := names_intern(c.names, dir, u32(dir_end))
+    grow_named(c)
+    return id
+}
+
+fn c_clang_command(c: *Checker, m: *Writer, clang: [*]u8) {
+    put_quoted(m, clang, strlen(clang))
+    write(m, " -E -x c -std=gnu11 -w -D_FORTIFY_SOURCE=0")
     if c.target[TARGET_OS] == .macos and TARGET_OS_HOST == .macos {
         write(m, if c.target[TARGET_ARCH] == .arm64 then " -arch arm64" else " -arch x86_64")
     } else {
@@ -5806,18 +5891,18 @@ fn c_temp_file(path: [*]u8) -> ?*u8 {
     return nil
 }
 
-fn c_run_clang(c: *Checker, k: u32, size: *u64) -> ?[*]u8 {
+fn c_run_clang(c: *Checker, k: u32, clang: [*]u8, out: *COutput) -> bool {
     imp := c.c_imports[k]
     f := &c.files[imp.file]
     start := f.tokens.starts[imp.path]
-    path_len := u64(lexer_token_length(f.src, .string, start) - 2)
-    dir_len := c_dir_len(f.path)
+    header := f.src + start + 1
+    header_len := u64(lexer_token_length(f.src, .string, start) - 2)
 
-    errors: [4096]u8 = undefined
-    file := c_temp_file(errors[0..].ptr)
+    log: [C_PATH_BYTES]u8 = undefined
+    file := c_temp_file(log[0..].ptr)
     if !file {
         c_report(c, k, "can't write a file for clang's errors", 37)
-        return nil
+        return false
     }
     _ = fclose(file)
 
@@ -5825,49 +5910,62 @@ fn c_run_clang(c: *Checker, k: u32, size: *u64) -> ?[*]u8 {
     command_size: u64 = 0
     stream := open_memstream(bitcast(?*?*u8, &command), &command_size)
     m := Writer.{ .file = stream!! }
-    c_clang_command(c, &m)
-    write(&m, " -dD -iquote")
-    if dir_len == 0 {
-        put_quoted(&m, ".", 1)
+    if imp.dir == .none {
+        write(&m, "printf '#include <%s>\\n'")
+        put_quoted(&m, header, header_len)
+        write(&m, " |")
+        c_clang_command(c, &m, clang)
+        write(&m, " -dD -v -")
     } else {
-        put_quoted(&m, f.path, dir_len)
+        dir := names_get(c.names, imp.dir)
+        path: [C_PATH_BYTES]u8 = undefined
+        _ = snprintf(path[0..].ptr, C_PATH_BYTES, "%.*s/%.*s", i32(dir.len), dir.text, i32(header_len), header)
+        c_clang_command(c, &m, clang)
+        write(&m, " -dD -iquote")
+        put_quoted(&m, dir.text, u64(dir.len))
+        write(&m, " -include")
+        put_quoted(&m, path[0..].ptr, strlen(path[0..].ptr))
+        write(&m, " /dev/null")
     }
-    write(&m, " -include")
-    put_quoted(&m, f.src + start + 1, path_len)
-    write(&m, " /dev/null 2>")
-    put_quoted(&m, errors[0..].ptr, strlen(errors[0..].ptr))
+    write(&m, " 2>")
+    put_quoted(&m, log[0..].ptr, strlen(log[0..].ptr))
     flush(&m)
     _ = fclose(stream)
 
     pipe := popen(command, "r")
     free(bitcast(?[*]u8, command))
     if !pipe {
-        _ = remove(errors[0..].ptr)
+        _ = remove(log[0..].ptr)
         c_report(c, k, "can't run clang", 15)
-        return nil
+        return false
     }
-    text := c_read_all(pipe!!, size)
-    if pclose(pipe) != 0 {
-        free(bitcast(?[*]u8, text))
-        report := fopen(errors[0..].ptr, "r")!!
-        n: u64 = 0
-        message := c_read_all(report, &n)
-        _ = fclose(report)
-        _ = remove(errors[0..].ptr)
-        c_report_failure(c, k, message, n)
-        free(bitcast(?[*]u8, message))
-        return nil
+    out.text = c_read_all(pipe!!, &out.size)
+    failed := pclose(pipe) != 0
+    written := fopen(log[0..].ptr, "r")!!
+    out.log = c_read_all(written, &out.log_size)
+    _ = fclose(written)
+    _ = remove(log[0..].ptr)
+    if failed {
+        c_report_failure(c, k, out.log, out.log_size)
+        free(bitcast(?[*]u8, out.text))
+        free(bitcast(?[*]u8, out.log))
     }
-    _ = remove(errors[0..].ptr)
-    return text
+    return !failed
 }
 
-fn c_import_macros(c: *Checker, r: *CReader, k: u32) {
+fn c_padded(c: *Checker, text: [*]u8, n: u64) -> [*]u8 {
+    src := bitcast([*]u8, arena_alloc(c.names.arena, n + SOURCE_PADDING, 16))
+    src[0:n] = text[0:n]
+    src[n:SOURCE_PADDING] = 0
+    return src
+}
+
+fn c_import_macros(c: *Checker, r: *CReader, k: u32, clang: [*]u8) -> bool {
     path: [4096]u8 = undefined
     f := c_temp_file(path[0..].ptr)
     if !f {
         c_report(c, k, "can't write the file of macros for clang", 40)
-        return
+        return false
     }
     w := Writer.{ .file = f!! }
     c_write_probe(r, &w)
@@ -5875,14 +5973,14 @@ fn c_import_macros(c: *Checker, r: *CReader, k: u32) {
     _ = fclose(f)
     if r.probes.len == 0 {
         _ = remove(path[0..].ptr)
-        return
+        return true
     }
 
     command: ?*u8 = nil
     command_size: u64 = 0
     stream := open_memstream(bitcast(?*?*u8, &command), &command_size)
     m := Writer.{ .file = stream!! }
-    c_clang_command(c, &m)
+    c_clang_command(c, &m, clang)
     write(&m, " -P")
     put_quoted(&m, path[0..].ptr, strlen(path[0..].ptr))
     write(&m, " 2>/dev/null")
@@ -5900,21 +5998,25 @@ fn c_import_macros(c: *Checker, r: *CReader, k: u32) {
     _ = remove(path[0..].ptr)
     if !text {
         c_report(c, k, "can't run clang", 15)
-        return
+        return false
     }
-    src := bitcast([*]u8, arena_alloc(c.names.arena, size + SOURCE_PADDING, 16))
-    if size != 0 {
-        src[0:size] = text!![0:size]
-    }
-    src[size:SOURCE_PADDING] = 0
+    src := c_padded(c, text!!, size)
     free(text)
-    c_macros(r, src, size)
+
+    last := c_macros(r, src, size)
+    if last < u64(r.probes.len) {
+        name := names_get(c.names, r.directives[r.probes[last]].name)
+        message: [300]u8 = undefined
+        n := snprintf(message[0..].ptr, 300, "clang stopped expanding the header's macros at `%.*s`", i32(name.len), name.text)
+        c_report(c, k, message[0..].ptr, if n < 300 then u64(n) else 299)
+        return false
+    }
+    return true
 }
 
-fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
+fn c_reader_init(c: *Checker, r: *CReader, src: [*]u8, n: u64) {
     r.names = c.names
     r.src = src
-    r.index = k
     os := c.target[TARGET_OS]
     arm := c.target[TARGET_ARCH] == .arm64
     r.macos = os == .macos
@@ -6038,11 +6140,14 @@ fn c_same_item(a: [*]u8, b: [*]u8) -> bool {
 }
 
 fn c_lacks_body(item: [*]u8) -> bool {
-    n: u32 = 0
+    if item[0:7] != "struct " {
+        return false
+    }
+    n: u32 = 7
     while item[n] != '\n' and item[n] != '{' {
         n += 1
     }
-    return item[n] == '\n' and item[0:7] == "struct "
+    return item[n] == '\n'
 }
 
 fn c_shares_item(c: *Checker, decl: u32, item: [*]u8) -> CSharing {
@@ -6088,7 +6193,7 @@ fn c_item_alias_end(src: [*]u8, tokens: Tokens, places: [*]u32, name: u32) -> u3
     return end
 }
 
-fn c_share_names(c: *Checker, r: *CReader, src: [*]u8, tokens: Tokens, hidden: [*]u32, starts: []u32, mentions: []CMention) {
+fn c_share_names(c: *Checker, index: u32, items: []CItem, src: [*]u8, tokens: Tokens, hidden: [*]u32, starts: []u32, mentions: []CMention) {
     count := u64(c.names.count)
     sharing := bitcast([*]CSharing, calloc(count, sizeof(CSharing))!!)
     heads := bitcast([*]u32, calloc(count, sizeof(u32))!!)
@@ -6098,7 +6203,7 @@ fn c_share_names(c: *Checker, r: *CReader, src: [*]u8, tokens: Tokens, hidden: [
 
     nitems: u32 = 0
     nsplit: u32 = 0
-    for item in r.items {
+    for item in items {
         if item.text == .none or item.alias != 0 {
             continue
         }
@@ -6149,7 +6254,7 @@ fn c_share_names(c: *Checker, r: *CReader, src: [*]u8, tokens: Tokens, hidden: [
 
     buf: [16]u8 = undefined
     buf[0:2] = C_HIDDEN[0..]
-    n := c_digits(buf[2..].ptr, r.index) + 2
+    n := c_digits(buf[2..].ptr, index) + 2
     buf[n] = ':'
     own: string = buf[0:n + 1]
     for s in 0..nitems {
@@ -6167,9 +6272,9 @@ fn c_share_names(c: *Checker, r: *CReader, src: [*]u8, tokens: Tokens, hidden: [
     free(bitcast(?[*]u8, sharing))
 }
 
-fn c_hide_names(c: *Checker, r: *CReader, src: [*]u8, tokens: Tokens, ntokens: u32) {
+fn c_hide_names(c: *Checker, index: u32, items: []CItem, src: [*]u8, tokens: Tokens, ntokens: u32) {
     hidden := bitcast([*]u32, calloc(u64(c.names.count), sizeof(u32))!!)
-    for item in r.items {
+    for item in items {
         if item.text != .none and hidden[item.text] == 0 {
             hidden[item.text] = u32(prefixed_name(c, C_HIDDEN, item.text))
         }
@@ -6178,29 +6283,15 @@ fn c_hide_names(c: *Checker, r: *CReader, src: [*]u8, tokens: Tokens, ntokens: u
 
     starts: [..]u32 = .[]
     mentions: [..]CMention = .[]
-    depth: i32 = 0
-    before := TokenKind.semi
-    for t in 0..ntokens {
-        id := tokens.ids[t]
-        kind := tokens.kinds[t]
-        if c_starts_item(src, tokens.starts[t]) and kind != .eof {
-            starts.push(t)
-        }
-        depth += i32(kind == .lbrace or kind == .lparen) - i32(kind == .rbrace or kind == .rparen)
-        member := before == .period
-        before = kind
-        if kind == .ident and hidden[id] != 0 and !member and (depth == 0 or tokens.kinds[t + 1] != .colon) {
-            mentions.push(CMention.{ .token = t, .item = u32(starts.len) - 1 })
-        }
-    }
-    c_share_names(c, r, src, tokens, hidden, starts[0..], mentions[0..])
+    c_find_mentions(src, tokens, ntokens, hidden, &starts, &mentions)
+    c_share_names(c, index, items, src, tokens, hidden, starts[0..], mentions[0..])
 
     for m in mentions {
         tokens.ids[m.token] = hidden[tokens.ids[m.token]]
     }
-    for i in 0..u32(r.items.len) {
-        text := r.items[i].text
-        r.items[i].text = if text != .none then NameId(hidden[text]) else .none
+    for i in 0..items.len {
+        text := items[i].text
+        items[i].text = if text != .none then NameId(hidden[text]) else .none
     }
     mentions.free()
     starts.free()
@@ -6208,26 +6299,29 @@ fn c_hide_names(c: *Checker, r: *CReader, src: [*]u8, tokens: Tokens, ntokens: u
     grow_named(c)
 }
 
-fn c_add_source(c: *Checker, r: *CReader, k: u32, text: [*]u8, n: u64) -> u32 {
-    imp := c.c_imports[k]
-    arena := c.names.arena
-    src := bitcast([*]u8, arena_alloc(arena, n + SOURCE_PADDING, 16))
-    if n != 0 {
-        src[0:n] = text[0:n]
-    }
-    src[n:SOURCE_PADDING] = 0
-
+fn c_lex_text(c: *Checker, k: u32, t: *CTranslation, tokens: *Tokens) -> i32 {
     lx := Lexer.{ .names = c.names.* }
-    tokens := lexer_alloc_tokens(arena, n)
-    ntokens := lexer_tokenize(&lx, src, tokens)
+    tokens.* = lexer_alloc_tokens(c.names.arena, t.size)
+    ntokens := lexer_tokenize(&lx, t.text, tokens.*)
     c.names.* = lx.names
     grow_named(c)
     if ntokens == 0 {
-        report_parse(c, imp.file, imp.path, src, lx.error!!, lx.error_pos)
+        imp := c.c_imports[k]
+        report_parse(c, imp.file, imp.path, t.text, lx.error!!, lx.error_pos)
+    }
+    return ntokens
+}
+
+fn c_add_source(c: *Checker, k: u32, t: *CTranslation) -> u32 {
+    tokens: Tokens = undefined
+    ntokens := c_lex_text(c, k, t, &tokens)
+    if ntokens == 0 {
         return 0
     }
-    c_hide_names(c, r, src, tokens, u32(ntokens))
-    nodes := parser_alloc_nodes(arena, ntokens)
+    imp := c.c_imports[k]
+    src := t.text
+    c_hide_names(c, k, t.items[0..], src, tokens, u32(ntokens))
+    nodes := parser_alloc_nodes(c.names.arena, ntokens)
     p: Parser = undefined
     count := parser_parse(&p, tokens, ntokens, nodes)
     if count < 0 {
@@ -6245,17 +6339,17 @@ fn c_add_source(c: *Checker, r: *CReader, k: u32, text: [*]u8, n: u64) -> u32 {
         .plain_signatures = !p.dollar_params,
     }, 0)
     c.imports[file * NPACKAGES:NPACKAGES] = 0
-    if r.code.bits {
+    if t.bits {
         c.imports[file * NPACKAGES] = 1
     }
     return file
 }
 
-fn c_declare(c: *Checker, r: *CReader, file: u32) {
+fn c_declare(c: *Checker, items: []CItem, file: u32) {
     d := &c.decls
     d.reserve(c.files[file].top_count)
     s: u32 = 0
-    for item in r.items {
+    for item in items {
         if item.alias != 0 or item.text == .none {
             continue
         }
@@ -6302,8 +6396,8 @@ fn c_name_item(names: *Names, item: *CItem, name: NameId) {
     }
 }
 
-fn c_strip_prefixes(c: *Checker, k: u32) {
-    imp := &c.c_imports[k]
+fn c_strip_prefixes(c: *Checker, k: u32, items: []CItem) {
+    imp := c.c_imports[k]
     f := &c.files[imp.file]
     prefixes := bitcast([*]string, arena_alloc(c.names.arena, u64(imp.nprefixes) * sizeof(string), 8))
     n: u32 = 0
@@ -6316,8 +6410,8 @@ fn c_strip_prefixes(c: *Checker, k: u32) {
         }
     }
 
-    for i in 0..imp.items.len {
-        item := &imp.items[i]
+    for i in 0..items.len {
+        item := &items[i]
         if item.name != .none {
             c_name_item(c.names, item, c_strip(c.names, prefixes[0..n], item.name))
         }
@@ -6345,20 +6439,10 @@ fn c_claims_reason(names: *Names, items: []CItem, claims: [*]u32, n: u32) -> Nam
     return names_intern(names, text, len)
 }
 
-fn c_bind_items(c: *Checker, k: u32) {
-    items := &c.c_imports[k].items
-    for i in 0..u32(items.len) {
-        item := &items.ptr[i]
-        item.decl = if item.alias != 0 then items.ptr[item.alias - 1].decl else if item.text != .none then c.named[item.text].decl else 0
-    }
-}
-
-fn c_add_members(c: *Checker, k: u32) {
-    items := c.c_imports[k].items[0..]
-    first := u32(c.members.len)
+fn c_bind_names(names: *Names, items: []CItem) -> [..]CBound {
+    bound: [..]CBound = .[]
     nitems := u32(items.len)
-    c.members.reserve(int(nitems + nitems / 2 + 1))
-    count := c.names.count
+    count := names.count
     seen := bitcast([*]u8, calloc(u64(count), 1)!!)
     heads := bitcast([*]u32, calloc(u64(count), sizeof(u32))!!)
     links := bitcast([*]u32, malloc(u64(nitems + 1) * sizeof(u32))!!)
@@ -6392,13 +6476,7 @@ fn c_add_members(c: *Checker, k: u32) {
             }
             seen[name] = 1
             items[i].member = name
-            usable := item.stub == 0 and item.decl != 0
-            c.members.push_reserved(Member.{
-                .name = name,
-                .type = .none,
-                .node = if item.reason != .none then NSTUBS + u32(item.reason) else if item.stub != 0 then u32(item.stub) else u32(STUB_UNREAD),
-                .value = if usable then item.decl else 0,
-            })
+            bound.push(CBound.{ .name = name, .item = i + 1 })
         }
 
         if changed {
@@ -6416,12 +6494,7 @@ fn c_add_members(c: *Checker, k: u32) {
                     j = links[j - 1]
                 }
                 seen[v] = 1
-                c.members.push_reserved(Member.{
-                    .name = v,
-                    .type = .none,
-                    .node = C_AMBIGUOUS | u32(c_claims_reason(c.names, items, claims + (nitems - n), n)),
-                    .value = 0,
-                })
+                bound.push(CBound.{ .name = v, .claims = c_claims_reason(names, items, claims + (nitems - n), n) })
             }
         }
     }
@@ -6429,50 +6502,86 @@ fn c_add_members(c: *Checker, k: u32) {
     free(bitcast(?[*]u8, links))
     free(bitcast(?[*]u8, heads))
     free(bitcast(?[*]u8, seen))
-    grow_named(c)
-    index_members(c, C_IMPORT_KEY | k, first)
+    return bound
 }
 
-@cold fn import_c_header(c: *Checker, k: u32) {
-    size: u64 = 0
-    text := c_run_clang(c, k, &size)
-    if !text {
-        return
+fn c_read_header(c: *Checker, k: u32, cache: *CCache, e: *CEntry, t: *CTranslation) -> bool {
+    c_begin_entry(e)
+    expanded := COutput.{}
+    if !c_run_clang(c, k, cache.clang[0..].ptr, &expanded) {
+        c_drop_entry(e)
+        return false
     }
-    src := bitcast([*]u8, arena_alloc(c.names.arena, size + SOURCE_PADDING, 16))
-    src[0:size] = text!![0:size]
-    src[size:SOURCE_PADDING] = 0
-    free(text)
+    src := c_padded(c, expanded.text, expanded.size)
+    free(bitcast(?[*]u8, expanded.text))
 
     r: CReader = undefined
-    c_reader_init(c, &r, k, src, size)
+    c_reader_init(c, &r, src, expanded.size)
+    if e.file[0] != 0 {
+        c_check_import(c, k, cache, e, &r, expanded.log[0..expanded.log_size])
+    }
+    free(bitcast(?[*]u8, expanded.log))
     c_parse(&r)
     c_plan_records(&r)
     c_read_bodies(&r)
     if r.directives.len != 0 {
-        c_import_macros(c, &r, k)
+        if !c_import_macros(c, &r, k, cache.clang[0..].ptr) {
+            c_reader_free(&r)
+            c_drop_entry(e)
+            return false
+        }
         c_plan_records(&r)
     }
     c_name_entities(&r)
 
     out: ?*u8 = nil
-    out_size: u64 = 0
-    stream := open_memstream(bitcast(?*?*u8, &out), &out_size)
+    stream := open_memstream(bitcast(?*?*u8, &out), &t.size)
     w := Writer.{ .file = stream!! }
     c_emit(&r, &w)
     flush(&w)
     _ = fclose(stream)
-
-    file := c_add_source(c, &r, k, bitcast([*]u8, out!!), out_size)
+    t.text = c_padded(c, bitcast([*]u8, out!!), t.size)
     free(bitcast(?[*]u8, out))
-    if file != 0 {
-        c_declare(c, &r, file)
-        imp := &c.c_imports[k]
-        imp.source = file
-        imp.items = r.items
-        r.items = .[]
-    }
+    t.items = r.items
+    t.bits = r.code.bits
+    r.items = .[]
     c_reader_free(&r)
+    return true
+}
+
+fn c_translate(c: *Checker, k: u32, cache: *CCache, e: *CEntry) -> ?[*]u8 {
+    t := CTranslation.{}
+    if !c_read_header(c, k, cache, e, &t) {
+        return nil
+    }
+    tokens: Tokens = undefined
+    ntokens := c_lex_text(c, k, &t, &tokens)
+    if ntokens == 0 {
+        c_drop_entry(e)
+        return nil
+    }
+    bound: [..]CBound = .[]
+    if c.c_imports[k].rename == 0 {
+        c_strip_prefixes(c, k, t.items[0..])
+        bound = c_bind_names(c.names, t.items[0..])
+        grow_named(c)
+    }
+    p := c_pack(c, cache, e, &t, tokens, u32(ntokens), bound[0..])
+    c_save(cache, e, &p)
+    bound.free()
+    t.items.free()
+    return bitcast([*]u8, p.head)
+}
+
+fn c_open_import(c: *Checker, k: u32, cache: *CCache) -> ?[*]u8 {
+    e := CEntry.{}
+    c_open_entry(c, k, cache, &e)
+    size: u64 = 0
+    loaded := c_load(cache, &e, &size)
+    c.c_imports[k].mapped = if loaded then size else 0
+    bytes := if loaded then loaded else c_translate(c, k, cache, &e)
+    c_close_entry(&e)
+    return bytes
 }
 
 fn c_literal_type(c: *Checker, v: Operand) -> TypeId {
@@ -6496,7 +6605,7 @@ fn c_same_text(c: *Checker, a: u32, a_token: u32, b: u32, b_token: u32) -> bool 
 }
 
 fn c_same_header(c: *Checker, a: *CImport, b: *CImport) -> bool {
-    if a.nprefixes != b.nprefixes or (a.rename != 0) != (b.rename != 0) or !c_same_text(c, a.file, a.path, b.file, b.path) {
+    if a.dir != b.dir or a.nprefixes != b.nprefixes or (a.rename != 0) != (b.rename != 0) or !c_same_text(c, a.file, a.path, b.file, b.path) {
         return false
     }
     if a.rename != 0 and c.files[a.file].tokens.ids[a.rename] != c.files[b.file].tokens.ids[b.rename] {
@@ -6507,54 +6616,272 @@ fn c_same_header(c: *Checker, a: *CImport, b: *CImport) -> bool {
             return false
         }
     }
-    pa := c.files[a.file].path
-    pb := c.files[b.file].path
-    n := c_dir_len(pa)
-    return n == c_dir_len(pb) and pa[0:n] == pb[0:n]
+    return true
 }
 
-@cold fn import_c_headers(c: *Checker) {
+fn c_import_named(c: *Checker, file: u32, id: u32) -> u32 {
+    slot := find_member(c, C_FILE_KEY | file, NameId(id))
+    return if slot != NO_SLOT then c.members[slot].value else NO_COUNT
+}
+
+fn c_import_hash(c: *Checker, imp: *CImport) -> u64 {
+    f := &c.files[imp.file]
+    h := u64(imp.dir) << 32 | u64(if imp.rename != 0 then f.tokens.ids[imp.rename] else 0)
+    for p in 0..imp.nprefixes + 1 {
+        start := f.tokens.starts[if p == 0 then imp.path else imp.prefix + 2 * (p - 1)]
+        h = (h ^ XXH3_64bits(f.src + start, u64(lexer_token_length(f.src, .string, start)))) *% 0x9E3779B97F4A7C15
+    }
+    return h >> 32
+}
+
+fn c_key_imports(c: *Checker) {
     imports := c.c_imports.ptr
-    for k in 0..u32(c.c_imports.len) {
+    n := u32(c.c_imports.len)
+    here: [C_PATH_BYTES]u8 = undefined
+    here[0] = 0
+    _ = getcwd(here[0..].ptr, C_PATH_BYTES)
+    mask := u64(next_pow2(2 * u64(n)) - 1)
+    owners := bitcast([*]u32, calloc(mask + 1, sizeof(u32))!!)
+    for k in 0..n {
         imp := &imports[k]
+        imp.key = NO_COUNT
         other := c.named[imp.name].decl
         if other != 0 {
             report(c, imp.file, imp.token, .duplicate, 0, other)
             continue
         }
-        j: u32 = 0
-        while j < k and !(imports[j].file == imp.file and imports[j].name == imp.name) {
-            j += 1
-        }
-        if j < k {
-            report_from(c, imp.file, imp.token, .c_import_twice, 0, 0, SetInput.{ .file = imports[j].file, .token = imports[j].token })
+        twin := c_import_named(c, imp.file, u32(imp.name))
+        if twin != NO_COUNT {
+            report_from(c, imp.file, imp.token, .c_import_twice, 0, 0, SetInput.{ .file = imp.file, .token = imports[twin].token })
             continue
         }
-        j = 0
-        while j < k and !(imports[j].source != 0 and c_same_header(c, &imports[j], imp)) {
-            j += 1
-        }
-        if j < k {
-            imp.source = imports[j].source
-            imp.key = imports[j].key
-            continue
-        }
-        imp.key = k
-        import_c_header(c, k)
-    }
+        c.members.push(Member.{ .name = imp.name, .value = k })
+        index_members(c, C_FILE_KEY | imp.file, u32(c.members.len) - 1)
 
-    for k in 0..u32(c.c_imports.len) {
-        if imports[k].source == 0 or imports[k].key != k {
+        imp.dir = c_header_dir(c, k, here[0..strlen(here[0..].ptr)])
+        h := c_import_hash(c, imp) & mask
+        while owners[h] != 0 and !c_same_header(c, &imports[owners[h] - 1], imp) {
+            h = (h + 1) & mask
+        }
+        owners[h] = if owners[h] != 0 then owners[h] else k + 1
+        imp.key = owners[h] - 1
+    }
+    free(bitcast(?[*]u8, owners))
+}
+
+fn c_find_uses(c: *Checker, heads: [*]u32) -> [..]CNameUse {
+    uses: [..]CNameUse = .[]
+    imports := c.c_imports[0..]
+    keys := bitcast([*]u32, calloc(u64(c.names.count), sizeof(u32))!!)
+    first: int = 0
+    while first < imports.len {
+        file := imports[first].file
+        end := first
+        while end < imports.len and imports[end].file == file {
+            if imports[end].key != NO_COUNT {
+                keys[imports[end].name] = imports[end].key + 1
+            }
+            end += 1
+        }
+
+        tokens := c.files[file].tokens
+        t: u32 = 0
+        while tokens.kinds[t] != .eof {
+            if tokens.kinds[t + 1] == .period and tokens.kinds[t] == .ident and lexer_kind_has_id(tokens.kinds[t + 2]) {
+                key := keys[tokens.ids[t]]
+                if key != 0 {
+                    uses.push(CNameUse.{ .name = NameId(tokens.ids[t + 2]), .next = heads[key - 1] })
+                    heads[key - 1] = u32(uses.len)
+                }
+            }
+            t += 1
+        }
+
+        for imp in imports[first..end] {
+            keys[imp.name] = 0
+        }
+        first = end
+    }
+    free(bitcast(?[*]u8, keys))
+    return uses
+}
+
+fn c_pick(parts: []CPart, picks: *[..]CPick, part: u32, item: u32) {
+    if parts[part].chosen[item] == 0 {
+        parts[part].chosen[item] = 1
+        picks.push(CPick.{ .part = part, .item = item })
+    }
+}
+
+fn c_pick_used(c: *Checker, parts: []CPart, picks: *[..]CPick) {
+    heads := bitcast([*]u32, calloc(u64(parts.len), sizeof(u32))!!)
+    uses := c_find_uses(c, heads)
+    seen := bitcast([*]u32, calloc(u64(c.names.count), sizeof(u32))!!)
+    for k in 0..u32(parts.len) {
+        part := &parts[k]
+        if !part.found {
             continue
         }
-        c_bind_items(c, k)
-        if imports[k].rename != 0 {
-            imports[k].naming = .waiting
-        } else {
-            c_strip_prefixes(c, k)
-            c_add_members(c, k)
+        if c.check_imports or c.c_imports[k].rename != 0 {
+            for i in 0..part.packed.head.items {
+                c_pick(parts, picks, k, i)
+            }
+        }
+        u := heads[k]
+        while u != 0 {
+            name := uses[u - 1].name
+            u = uses[u - 1].next
+            if seen[name] == k + 1 {
+                continue
+            }
+            seen[name] = k + 1
+            m := part.packed.meanings[c_find_text(&part.packed, names_get(c.names, name))]
+            if m.item != 0 {
+                c_pick(parts, picks, k, m.item - 1)
+            }
+            if m.item != 0 or m.claims != .none {
+                part.bound.push(CBound.{ .name = name, .item = m.item, .claims = m.claims })
+            }
         }
     }
+    free(bitcast(?[*]u8, seen))
+    uses.free()
+    free(bitcast(?[*]u8, heads))
+}
+
+fn c_pick_body(parts: []CPart, picks: *[..]CPick, part: u32, text: NameId) {
+    p := &parts[part].packed
+    start := p.ends[u32(text) - 1]
+    name := Name.{ .text = p.bytes + start, .len = p.ends[text] - start }
+    for k in 0..u32(parts.len) {
+        if k == part or !parts[k].found {
+            continue
+        }
+        other := &parts[k].packed
+        found := other.records[c_find_text(other, name)]
+        if found != 0 {
+            c_pick(parts, picks, k, found - 1)
+        }
+    }
+}
+
+fn c_pick_items(c: *Checker, parts: []CPart) {
+    picks: [..]CPick = .[]
+    c_pick_used(c, parts, &picks)
+    while picks.len != 0 {
+        pick := picks.pop()
+        p := &parts[pick.part].packed
+        item := p.items[pick.item]
+        if item.alias != 0 {
+            c_pick(parts, &picks, pick.part, item.alias - 1)
+            continue
+        }
+        from := if pick.item == 0 then 0 else p.use_ends[pick.item - 1]
+        for u in p.uses[from..p.use_ends[pick.item]] {
+            c_pick(parts, &picks, pick.part, u)
+        }
+        if item.text != .none and parts.len > 1 and c_lacks_body(p.text + p.starts[pick.item]) {
+            c_pick_body(parts, &picks, pick.part, item.text)
+        }
+    }
+    picks.free()
+}
+
+fn c_declare_import(c: *Checker, k: u32, part: *CPart) {
+    t := CTranslation.{}
+    c_unpack(c, &part.packed, part.chosen, &t)
+    file := c_add_source(c, k, &t)
+    if file != 0 {
+        c_declare(c, t.items[0..], file)
+    }
+    imp := &c.c_imports[k]
+    imp.source = file
+    imp.items = t.items
+    for i in 0..part.bound.len {
+        b := &part.bound[i]
+        b.item = if b.item != 0 then part.chosen[b.item - 1] else 0
+        b.claims = c_kept_name(c, &part.packed, b.claims)
+    }
+}
+
+fn c_bind_items(c: *Checker, k: u32) {
+    items := &c.c_imports[k].items
+    for i in 0..u32(items.len) {
+        item := &items.ptr[i]
+        item.decl = if item.alias != 0 then items.ptr[item.alias - 1].decl else if item.text != .none then c.named[item.text].decl else 0
+    }
+}
+
+fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
+    items := c.c_imports[k].items[0..]
+    first := u32(c.members.len)
+    c.members.reserve(bound.len)
+    for b in bound {
+        if b.item == 0 {
+            c.members.push_reserved(Member.{ .name = b.name, .node = C_AMBIGUOUS | u32(b.claims) })
+            continue
+        }
+        item := items[b.item - 1]
+        c.members.push_reserved(Member.{
+            .name = b.name,
+            .node = if item.reason != .none then NSTUBS + u32(item.reason) else if item.stub != 0 then u32(item.stub) else u32(STUB_UNREAD),
+            .value = if item.stub == 0 then item.decl else 0,
+        })
+    }
+    index_members(c, C_IMPORT_KEY | k, first)
+}
+
+@cold fn import_c_headers(c: *Checker) {
+    c_key_imports(c)
+    imports := c.c_imports.ptr
+    n := u32(c.c_imports.len)
+    parts: [..]CPart = .[]
+    parts.resize(n)
+    cache := CCache.{}
+    ready := c_open_cache(c, &cache)
+    for k in 0..n {
+        if imports[k].key != k {
+            continue
+        }
+        if !ready {
+            c_report(c, k, "can't find clang, which reads the header", 40)
+            continue
+        }
+        bytes := c_open_import(c, k, &cache)
+        imports[k].packed = bytes
+        if bytes {
+            part := &parts[k]
+            part.found = true
+            part.packed = c_packed_at(bytes)
+            part.chosen = bitcast([*]u32, calloc(u64(part.packed.head.items + 1), sizeof(u32))!!)
+        }
+    }
+    cache.key.free()
+
+    c_pick_items(c, parts[0..])
+    for k in 0..n {
+        if parts[k].found {
+            c_declare_import(c, k, &parts[k])
+            free(bitcast(?[*]u8, parts[k].chosen))
+        }
+    }
+    grow_named(c)
+    for k in 0..n {
+        key := imports[k].key
+        if key != NO_COUNT {
+            imports[k].source = imports[key].source
+        }
+        if imports[k].source != 0 and key == k {
+            c_bind_items(c, k)
+            if imports[k].rename != 0 {
+                imports[k].naming = .waiting
+            } else {
+                c_add_members(c, k, parts[k].bound[0..])
+            }
+        }
+        parts[k].bound.free()
+    }
+    parts.free()
 }
 
 @cold fn add_c_import(c: *Checker, file: u32, root: u32, refused: bool) -> bool {
@@ -6608,16 +6935,6 @@ fn c_same_header(c: *Checker, a: *CImport, b: *CImport) -> bool {
     }
     c.c_imports.push(CImport.{ .file = file, .token = tokens[root], .path = path, .prefix = prefix, .nprefixes = nprefixes, .rename = rename, .name = name })
     return true
-}
-
-fn c_import_named(c: *Checker, file: u32, id: u32) -> u32 {
-    for k in 0..u32(c.c_imports.len) {
-        imp := c.c_imports[k]
-        if imp.file == file and u32(imp.name) == id {
-            return k
-        }
-    }
-    return NO_COUNT
 }
 
 fn names_c(c: *Checker, file: u32, id: u32) -> bool {
@@ -6794,7 +7111,10 @@ const C_PACKAGE_LINES := c_package_lines()
         abandon_body(c, &outer)
     }
     if named {
-        c_add_members(c, k)
+        bound := c_bind_names(c.names, imp.items[0..])
+        grow_named(c)
+        c_add_members(c, k, bound[0..])
+        bound.free()
     }
     imp.naming = if named then .done else .failed
 }
@@ -6810,14 +7130,28 @@ const C_PACKAGE_LINES := c_package_lines()
 @cold fn c_report_absent(c: *Checker, file: u32, token: u32, imp: *CImport) {
     owner := &c.c_imports[imp.key]
     id := NameId(c.files[file].tokens.ids[token])
-    for item in owner.items {
-        if item.name == id and item.member != .none {
-            report(c, file, token, .c_renamed, u32(item.member), 0)
-            return
+    if owner.rename != 0 {
+        for item in owner.items {
+            if item.name == id and item.member != .none {
+                report(c, file, token, .c_renamed, u32(item.member), 0)
+                return
+            }
+            if item.name == id and item.visible == .none {
+                report(c, file, token, .c_hidden, c.files[owner.file].tokens.ids[owner.rename], 0)
+                return
+            }
         }
-        if item.name == id and item.visible == .none {
-            report(c, file, token, .c_hidden, c.files[owner.file].tokens.ids[owner.rename], 0)
-            return
+    } else {
+        p := c_packed_at(owner.packed!!)
+        text := c_find_text(&p, names_get(c.names, id))
+        assert(p.meanings[text].item == 0 and p.meanings[text].claims == .none)
+        for item in p.items[0..p.head.items] {
+            if text != 0 and u32(item.name) == text and item.member != .none {
+                name := c_kept_name(c, &p, item.member)
+                grow_named(c)
+                report(c, file, token, .c_renamed, u32(name), 0)
+                return
+            }
         }
     }
     report(c, file, token, .no_package_member, u32(imp.name), 0)

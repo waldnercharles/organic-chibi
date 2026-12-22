@@ -1,0 +1,652 @@
+import "std/meta"
+
+const C_PATH_BYTES := 4096
+const C_DAY: u64 = 86400
+const C_MISSING_FOLDER := "ignoring nonexistent directory \""
+
+struct FileStamp {
+    size: u64,
+    inode: u64,
+    modified: u64,
+    changed: u64,
+}
+
+struct CheckedFile {
+    stamp: FileStamp,
+    path: u64,
+}
+
+struct CTranslation {
+    items: [..]CItem,
+    text: [*]u8 = undefined,
+    size: u64,
+    bits: bool,
+}
+
+struct CBound {
+    name: NameId,
+    item: u32,
+    claims: NameId,
+}
+
+struct CMeaning {
+    item: u32,
+    claims: NameId,
+}
+
+struct CPackedHead {
+    checksum: u64,
+    compiler: FileStamp,
+    key: u32,
+    checked: u32,
+    paths: u32,
+    names: u32,
+    slots: u32,
+    bytes: u32,
+    items: u32,
+    uses: u32,
+    text: u32,
+    bits: bool,
+}
+
+struct CPacked {
+    head: *CPackedHead,
+    key: [*]u8,
+    checked: [*]CheckedFile,
+    paths: [*]u8,
+    ends: [*]u32,
+    slots: [*]u32,
+    meanings: [*]CMeaning,
+    records: [*]u32,
+    items: [*]CItem,
+    starts: [*]u32,
+    use_ends: [*]u32,
+    uses: [*]u32,
+    bytes: [*]u8,
+    text: [*]u8,
+    size: u64,
+}
+
+struct CKept {
+    places: [*]u32 = undefined,
+    ends: [..]u32,
+    bytes: [..]u8,
+}
+
+struct CCache {
+    dir: [C_PATH_BYTES]u8 = undefined,
+    clang: [C_PATH_BYTES]u8 = undefined,
+    compiler: FileStamp,
+    key: [..]u8,
+}
+
+struct CEntry {
+    file: [C_PATH_BYTES]u8 = undefined,
+    key: [..]u8,
+    checked: [..]CheckedFile,
+    paths: [..]u8,
+    began: u64,
+}
+
+fn same_stamp(a: FileStamp, b: FileStamp) -> bool {
+    return a.size == b.size and a.inode == b.inode and a.modified == b.modified and a.changed == b.changed
+}
+
+fn seconds_since(stamp: FileStamp) -> u64 {
+    return u64(time(nil)) -% stamp.modified / 1000000000
+}
+
+fn find_program(path: [*]u8, name: cstring) -> bool {
+    dirs := getenv("PATH")
+    if !dirs {
+        return false
+    }
+    dir := bitcast([*]u8, dirs!!)
+    while true {
+        n: u32 = 0
+        while dir[n] != 0 and dir[n] != ':' {
+            n += 1
+        }
+        if n != 0 and snprintf(path, C_PATH_BYTES, "%.*s/%s", i32(n), dir, name) < C_PATH_BYTES and access(path, 1) == 0 {
+            return true
+        }
+        if dir[n] == 0 {
+            return false
+        }
+        dir += n + 1
+    }
+}
+
+fn c_put_key(key: *[..]u8, text: ?*u8) {
+    if text {
+        p := bitcast([*]u8, text!!)
+        key.push_all(p[0..strlen(p)])
+    }
+    key.push('\n')
+}
+
+fn c_open_cache(c: *Checker, cache: *CCache) -> bool {
+    cache.dir[0] = 0
+    if !find_program(cache.clang[0..].ptr, "clang") {
+        return false
+    }
+    root := getenv("XDG_CACHE_HOME")
+    inside: cstring = "chibi/c"
+    if !root or root!!.* != '/' {
+        root = getenv("HOME")
+        inside = ".cache/chibi/c"
+    }
+    compiler: [C_PATH_BYTES]u8 = undefined
+    cache.compiler = own_stamp(compiler[0..].ptr)
+    if !root or cache.compiler.changed == 0 {
+        return true
+    }
+    if snprintf(cache.dir[0..].ptr, C_PATH_BYTES, "%s/%s", root, inside) >= C_PATH_BYTES {
+        cache.dir[0] = 0
+        return true
+    }
+
+    c_put_key(&cache.key, &compiler[0])
+    c_put_key(&cache.key, &cache.clang[0])
+    c_put_key(&cache.key, bitcast(*u8, c_target_triple(c).ptr))
+    c_put_key(&cache.key, getenv("CPATH"))
+    c_put_key(&cache.key, getenv("C_INCLUDE_PATH"))
+    if getenv("CPATH") or getenv("C_INCLUDE_PATH") {
+        here: [C_PATH_BYTES]u8 = undefined
+        c_put_key(&cache.key, getcwd(here[0..].ptr, C_PATH_BYTES))
+    }
+    if TARGET_OS_HOST == .macos {
+        c_put_key(&cache.key, getenv("SDKROOT"))
+        c_put_key(&cache.key, getenv("DEVELOPER_DIR"))
+        c_put_key(&cache.key, getenv("MACOSX_DEPLOYMENT_TARGET"))
+    }
+    return true
+}
+
+fn c_put_key_literal(key: *[..]u8, f: *ParsedFile, token: u32) {
+    start := f.tokens.starts[token]
+    key.push_all((f.src + start)[0..lexer_token_length(f.src, .string, start)])
+    key.push('\n')
+}
+
+fn c_open_entry(c: *Checker, k: u32, cache: *CCache, e: *CEntry) {
+    e.file[0] = 0
+    if cache.dir[0] == 0 {
+        return
+    }
+    imp := c.c_imports[k]
+    f := &c.files[imp.file]
+    dir := names_get(c.names, imp.dir)
+    e.key.push_all(cache.key[0..])
+    e.key.push_all(dir.text[0..dir.len])
+    c_put_key_literal(&e.key, f, imp.path)
+    if imp.rename != 0 {
+        e.key.push('f')
+    }
+    for p in 0..imp.nprefixes {
+        c_put_key_literal(&e.key, f, imp.prefix + 2 * p)
+    }
+
+    n := snprintf(e.file[0..].ptr, C_PATH_BYTES, "%s/%016lx", &cache.dir[0], XXH3_64bits(e.key.ptr, u64(e.key.len)))
+    if n >= C_PATH_BYTES - 16 {
+        e.file[0] = 0
+    }
+}
+
+fn c_close_entry(e: *CEntry) {
+    e.key.free()
+    e.checked.free()
+    e.paths.free()
+}
+
+fn c_section(at: *u64, n: u64) -> u64 {
+    start := (at.* + 15) & ~u64(15)
+    at.* = start + n
+    return start
+}
+
+fn c_packed_at(bytes: [*]u8) -> CPacked {
+    head := bitcast(*CPackedHead, bytes)
+    names := u64(head.names)
+    items := u64(head.items)
+    at: u64 = sizeof(CPackedHead)
+    p := CPacked.{
+        .head = head,
+        .key = bytes + c_section(&at, u64(head.key)),
+        .checked = bitcast([*]CheckedFile, bytes + c_section(&at, u64(head.checked) * sizeof(CheckedFile))),
+        .paths = bytes + c_section(&at, u64(head.paths)),
+        .ends = bitcast([*]u32, bytes + c_section(&at, names * sizeof(u32))),
+        .slots = bitcast([*]u32, bytes + c_section(&at, u64(head.slots) * sizeof(u32))),
+        .meanings = bitcast([*]CMeaning, bytes + c_section(&at, names * sizeof(CMeaning))),
+        .records = bitcast([*]u32, bytes + c_section(&at, names * sizeof(u32))),
+        .items = bitcast([*]CItem, bytes + c_section(&at, items * sizeof(CItem))),
+        .starts = bitcast([*]u32, bytes + c_section(&at, (items + 1) * sizeof(u32))),
+        .use_ends = bitcast([*]u32, bytes + c_section(&at, items * sizeof(u32))),
+        .uses = bitcast([*]u32, bytes + c_section(&at, u64(head.uses) * sizeof(u32))),
+        .bytes = bytes + c_section(&at, u64(head.bytes)),
+        .text = bytes + c_section(&at, u64(head.text)),
+    }
+    p.size = at
+    return p
+}
+
+fn c_map_entry(e: *CEntry, size: *u64) -> ?[*]u8 {
+    fd := open(e.file[0..].ptr, 0)
+    if fd < 0 {
+        return nil
+    }
+    n := lseek(fd, 0, 2)
+    bytes: ?[*]u8 = nil
+    if n >= sizeof(CPackedHead) {
+        bytes = bitcast(?[*]u8, mmap(nil, u64(n), 1, 2, fd, 0))
+    }
+    _ = close(fd)
+    size.* = bitcast(u64, n)
+    return if bitcast(int, bytes) == -1 then nil else bytes
+}
+
+fn c_is_current(bytes: [*]u8, size: u64, cache: *CCache, e: *CEntry) -> bool {
+    head := bitcast(*CPackedHead, bytes)
+    if !same_stamp(head.compiler, cache.compiler) or head.checksum != XXH3_64bits(bytes + 8, size - 8) {
+        return false
+    }
+    p := c_packed_at(bytes)
+    if p.key[0..head.key] != e.key[0..] {
+        return false
+    }
+    for file in p.checked[0..head.checked] {
+        if !same_stamp(file_stamp(p.paths + file.path), file.stamp) {
+            return false
+        }
+    }
+    return true
+}
+
+fn c_load(cache: *CCache, e: *CEntry, size: *u64) -> ?[*]u8 {
+    bytes := c_map_entry(e, size)
+    if bytes and !c_is_current(bytes, size.*, cache, e) {
+        _ = munmap(bytes, size.*)
+        return nil
+    }
+    if bytes and seconds_since(file_stamp(e.file[0..].ptr)) > C_DAY {
+        _ = utimes(e.file[0..].ptr, nil)
+    }
+    return bytes
+}
+
+fn make_folders(path: [*]u8) {
+    i: u32 = 1
+    while path[i] != 0 {
+        if path[i] == '/' {
+            path[i] = 0
+            _ = mkdir(path, 0o700)
+            path[i] = '/'
+        }
+        i += 1
+    }
+}
+
+fn c_new_path(e: *CEntry, path: [*]u8) {
+    _ = snprintf(path, C_PATH_BYTES, "%s.%d", &e.file[0], getpid())
+}
+
+fn c_begin_entry(e: *CEntry) {
+    if e.file[0] == 0 {
+        return
+    }
+    path: [C_PATH_BYTES]u8 = undefined
+    c_new_path(e, path[0..].ptr)
+    f := fopen(path[0..].ptr, "w")
+    if !f {
+        make_folders(path[0..].ptr)
+        f = fopen(path[0..].ptr, "w")
+    }
+    if !f {
+        e.file[0] = 0
+        return
+    }
+    _ = fclose(f)
+    e.began = file_stamp(path[0..].ptr).modified
+}
+
+fn c_drop_entry(e: *CEntry) {
+    if e.file[0] != 0 {
+        path: [C_PATH_BYTES]u8 = undefined
+        c_new_path(e, path[0..].ptr)
+        _ = remove(path[0..].ptr)
+        e.file[0] = 0
+    }
+}
+
+fn c_check_file(e: *CEntry, path: []u8) {
+    at := u64(e.paths.len)
+    e.paths.push_all(path)
+    e.paths.push(0)
+    stamp := file_stamp(e.paths.ptr + at)
+    if stamp.modified >= e.began or stamp.changed >= e.began {
+        c_drop_entry(e)
+    }
+    e.checked.push(CheckedFile.{ .stamp = stamp, .path = at })
+}
+
+fn c_check_read(e: *CEntry, r: *CReader) -> []u8 {
+    header: []u8 = .[]
+    seen: [..]bool = .[]
+    for mark in r.line_marks {
+        path := r.src + mark + 1
+        n: u32 = 0
+        while path[n] != '"' and path[n] != '\\' and path[n] != '\n' {
+            n += 1
+        }
+        if path[n] == '\\' {
+            c_drop_entry(e)
+        }
+        if path[0] == '<' or path[n:3] != "\" 1" {
+            continue
+        }
+        id := int(names_intern(r.names, path, n))
+        if id >= seen.len {
+            seen.resize(id + 1)
+        }
+        if !seen[id] {
+            seen[id] = true
+            c_check_file(e, path[0..n])
+            header = if header.len == 0 then path[0..n] else header
+        }
+    }
+    seen.free()
+    return header
+}
+
+fn c_check_searched(e: *CEntry, log: []u8, name: []u8, header: []u8) {
+    path: [..]u8 = .[]
+    listed := false
+    at := 0
+    while at < log.len {
+        line := log[at..]
+        n := 0
+        while n < line.len and line[n] != '\n' {
+            n += 1
+        }
+        line = line[0..n]
+        at += n + 1
+
+        dir: []u8 = .[]
+        if n > C_MISSING_FOLDER.len and line[0..C_MISSING_FOLDER.len] == C_MISSING_FOLDER[0..] {
+            dir = line[C_MISSING_FOLDER.len..n - 1]
+        } else if listed and line[0] == ' ' {
+            dir = line[1..]
+        } else if listed {
+            break
+        } else {
+            listed = n > 10 and line[0..10] == "#include <"
+        }
+        if dir.len == 0 {
+            continue
+        }
+        path.clear()
+        path.push_all(dir)
+        path.push('/')
+        path.push_all(name)
+        if path[0..] == header {
+            break
+        }
+        c_check_file(e, path[0..])
+    }
+    path.free()
+}
+
+fn c_check_import(c: *Checker, k: u32, cache: *CCache, e: *CEntry, r: *CReader, log: []u8) {
+    c_check_file(e, cache.clang[0..strlen(cache.clang[0..].ptr)])
+    if TARGET_OS_HOST == .macos {
+        xcode := "/var/db/xcode_select_link"
+        c_check_file(e, xcode.ptr[0..xcode.len])
+    }
+    header := c_check_read(e, r)
+    imp := c.c_imports[k]
+    if imp.dir == .none {
+        f := &c.files[imp.file]
+        start := f.tokens.starts[imp.path]
+        c_check_searched(e, log, (f.src + start + 1)[0..lexer_token_length(f.src, .string, start) - 2], header)
+    }
+}
+
+fn c_find_mentions(src: [*]u8, tokens: Tokens, ntokens: u32, places: [*]u32, starts: *[..]u32, mentions: *[..]CMention) {
+    depth: i32 = 0
+    before := TokenKind.semi
+    for t in 0..ntokens {
+        kind := tokens.kinds[t]
+        if c_starts_item(src, tokens.starts[t]) and kind != .eof {
+            starts.push(t)
+        }
+        depth += i32(kind == .lbrace or kind == .lparen) - i32(kind == .rbrace or kind == .rparen)
+        member := before == .period
+        before = kind
+        if kind == .ident and places[tokens.ids[t]] != 0 and !member and (depth == 0 or tokens.kinds[t + 1] != .colon) {
+            mentions.push(CMention.{ .token = t, .item = u32(starts.len) - 1 })
+        }
+    }
+}
+
+fn c_keep_name(names: *Names, kept: *CKept, id: NameId) -> NameId {
+    if id != .none and kept.places[id] == 0 {
+        n := names_get(names, id)
+        kept.places[id] = u32(kept.ends.len)
+        kept.bytes.push_all(n.text[0..n.len])
+        kept.ends.push(u32(kept.bytes.len))
+    }
+    return NameId(kept.places[id])
+}
+
+fn c_text_slot(p: *CPacked, text: [*]u8, n: u32) -> u32 {
+    mask := p.head.slots - 1
+    h := u32(XXH3_64bits(text, u64(n)) & u64(mask))
+    while p.slots[h] != 0 {
+        s := p.slots[h]
+        start := p.ends[s - 1]
+        if p.ends[s] - start == n and p.bytes[start:n] == text[0:n] {
+            break
+        }
+        h = (h + 1) & mask
+    }
+    return h
+}
+
+fn c_find_text(p: *CPacked, name: Name) -> u32 {
+    return p.slots[c_text_slot(p, name.text, name.len)]
+}
+
+fn c_pack(c: *Checker, cache: *CCache, e: *CEntry, t: *CTranslation, tokens: Tokens, ntokens: u32, bound: []CBound) -> CPacked {
+    count := u64(c.names.count)
+    nitems := u32(t.items.len)
+    places := bitcast([*]u32, calloc(count, sizeof(u32))!!)
+    for i in 0..nitems {
+        item := t.items[i]
+        if item.text != .none and item.alias == 0 {
+            places[item.text] = i + 1
+        }
+    }
+    begins: [..]u32 = .[]
+    mentions: [..]CMention = .[]
+    c_find_mentions(t.text, tokens, ntokens, places, &begins, &mentions)
+
+    starts: [..]u32 = .[]
+    use_ends: [..]u32 = .[]
+    uses: [..]u32 = .[]
+    last := bitcast([*]u32, calloc(u64(nitems + 1), sizeof(u32))!!)
+    s: u32 = 0
+    m: u32 = 0
+    for i in 0..nitems {
+        starts.push(if s < begins.len then tokens.starts[begins[s]] else u32(t.size))
+        if t.items[i].text != .none and t.items[i].alias == 0 {
+            while m < mentions.len and mentions[m].item == s {
+                used := places[tokens.ids[mentions[m].token]]
+                if used != i + 1 and last[used] != i + 1 {
+                    last[used] = i + 1
+                    uses.push(used - 1)
+                }
+                m += 1
+            }
+            s += 1
+        }
+        use_ends.push(u32(uses.len))
+    }
+    starts.push(u32(t.size))
+    assert(s == begins.len)
+
+    kept := CKept.{ .places = bitcast([*]u32, calloc(count, sizeof(u32))!!) }
+    kept.ends.push(0)
+    for i in 0..nitems {
+        item := &t.items[i]
+        $for f in meta.fields(CItem) {
+            $if f.type == NameId {
+                item.$(f.name) = c_keep_name(c.names, &kept, item.$(f.name))
+            }
+        }
+    }
+    for b in bound {
+        _ = c_keep_name(c.names, &kept, b.name)
+        _ = c_keep_name(c.names, &kept, b.claims)
+    }
+
+    head := CPackedHead.{
+        .compiler = cache.compiler,
+        .key = u32(e.key.len),
+        .checked = u32(e.checked.len),
+        .paths = u32(e.paths.len),
+        .names = u32(kept.ends.len),
+        .slots = next_pow2(2 * u64(kept.ends.len)),
+        .bytes = u32(kept.bytes.len),
+        .items = nitems,
+        .uses = u32(uses.len),
+        .text = u32(t.size),
+        .bits = t.bits,
+    }
+    size := c_packed_at(bitcast([*]u8, &head)).size
+    bytes := bitcast([*]u8, arena_alloc(c.names.arena, size, 16))
+    bytes[0:size] = 0
+    bitcast(*CPackedHead, bytes).* = head
+    p := c_packed_at(bytes)
+    p.key[0..head.key] = e.key[0..]
+    p.checked[0..head.checked] = e.checked[0..]
+    p.paths[0..head.paths] = e.paths[0..]
+    p.ends[0..head.names] = kept.ends[0..]
+    p.bytes[0..head.bytes] = kept.bytes[0..]
+    p.items[0..nitems] = t.items[0..]
+    p.starts[0..nitems + 1] = starts[0..]
+    p.use_ends[0..nitems] = use_ends[0..]
+    p.uses[0..head.uses] = uses[0..]
+    p.text[0:t.size] = t.text[0:t.size]
+    for name in 1..head.names {
+        p.slots[c_text_slot(&p, p.bytes + p.ends[name - 1], p.ends[name] - p.ends[name - 1])] = name
+    }
+    for b in bound {
+        p.meanings[kept.places[b.name]] = CMeaning.{ .item = b.item, .claims = NameId(kept.places[b.claims]) }
+    }
+    for i in 0..nitems {
+        text := p.text + p.starts[i]
+        if p.starts[i] != p.starts[i + 1] and (text[0:7] == "struct " or text[0:6] == "union ") and !c_lacks_body(text) {
+            p.records[p.items[i].text] = i + 1
+        }
+    }
+
+    free(bitcast(?[*]u8, kept.places))
+    kept.ends.free()
+    kept.bytes.free()
+    free(bitcast(?[*]u8, last))
+    uses.free()
+    use_ends.free()
+    starts.free()
+    mentions.free()
+    begins.free()
+    free(bitcast(?[*]u8, places))
+    return p
+}
+
+fn c_trim_cache(cache: *CCache) {
+    path: [C_PATH_BYTES]u8 = undefined
+    if snprintf(path[0..].ptr, C_PATH_BYTES, "%s/trimmed", &cache.dir[0]) >= C_PATH_BYTES or seconds_since(file_stamp(path[0..].ptr)) <= C_DAY {
+        return
+    }
+    f := fopen(path[0..].ptr, "w")
+    if !f {
+        return
+    }
+    _ = fclose(f)
+
+    command: ?*u8 = nil
+    size: u64 = 0
+    stream := open_memstream(bitcast(?*?*u8, &command), &size)
+    m := Writer.{ .file = stream!! }
+    write(&m, "find")
+    put_quoted(&m, cache.dir[0..].ptr, strlen(cache.dir[0..].ptr))
+    write(&m, " -maxdepth 1 -type f -name '????????????????*' -mtime +30 -exec rm -f {} + 2>/dev/null")
+    flush(&m)
+    _ = fclose(stream)
+    pipe := popen(command, "r")
+    if pipe {
+        _ = pclose(pipe)
+    }
+    free(bitcast(?[*]u8, command))
+}
+
+fn c_save(cache: *CCache, e: *CEntry, p: *CPacked) {
+    if e.file[0] == 0 {
+        return
+    }
+    bytes := bitcast([*]u8, p.head)
+    p.head.checksum = XXH3_64bits(bytes + 8, p.size - 8)
+    path: [C_PATH_BYTES]u8 = undefined
+    c_new_path(e, path[0..].ptr)
+    f := fopen(path[0..].ptr, "w")
+    if !f {
+        return
+    }
+    written := fwrite(bytes, 1, p.size, f)
+    if fclose(f) == 0 and written == p.size and rename(path[0..].ptr, e.file[0..].ptr) == 0 {
+        c_trim_cache(cache)
+    } else {
+        _ = remove(path[0..].ptr)
+    }
+}
+
+fn c_kept_name(c: *Checker, p: *CPacked, name: NameId) -> NameId {
+    if name == .none {
+        return .none
+    }
+    start := p.ends[u32(name) - 1]
+    return names_intern(c.names, p.bytes + start, p.ends[name] - start)
+}
+
+fn c_unpack(c: *Checker, p: *CPacked, chosen: [*]u32, t: *CTranslation) {
+    count: u32 = 0
+    for i in 0..p.head.items {
+        if chosen[i] != 0 {
+            count += 1
+            chosen[i] = count
+            t.size += u64(p.starts[i + 1] - p.starts[i])
+        }
+    }
+    t.bits = p.head.bits
+    t.text = bitcast([*]u8, arena_alloc(c.names.arena, t.size + SOURCE_PADDING, 16))
+    t.items.reserve(count)
+    at: u32 = 0
+    for i in 0..p.head.items {
+        if chosen[i] == 0 {
+            continue
+        }
+        item := p.items[i]
+        $for f in meta.fields(CItem) {
+            $if f.type == NameId {
+                item.$(f.name) = c_kept_name(c, p, item.$(f.name))
+            }
+        }
+        item.alias = if item.alias != 0 then chosen[item.alias - 1] else 0
+        t.items.push_reserved(item)
+
+        n := p.starts[i + 1] - p.starts[i]
+        t.text[at:n] = p.text[p.starts[i]:n]
+        at += n
+    }
+    t.text[at:SOURCE_PADDING] = 0
+}
