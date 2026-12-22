@@ -3115,6 +3115,21 @@ fn c_put_typed(r: *CReader, w: *Writer, n: u32, tk: u8, prec: i32) -> void {
     write_byte(w, ')')
 }
 
+fn c_beyond_default(r: *CReader, n: u32, tk: u8) -> bool {
+    if r.nodes[n].kind != N_VALUE or !c_untyped(r, n) {
+        return false
+    }
+    if tk != KIND_F64 {
+        return tk == KIND_U64 and c_known_bits(r, n) > 63
+    }
+    v: CValue = undefined
+    if !c_cast(r, T_F64, c_mx_cvalue(r.nodes[n]), &v) or !c_literal_holds(v) {
+        return false
+    }
+    d := bitcast(f64, v.bits)
+    return d > 3.4028234663852886e38 or d < -3.4028234663852886e38
+}
+
 fn c_put_cond(r: *CReader, w: *Writer, n: u32, prec: i32, tk: u8, type: u32, exact: bool = false) -> void {
     x := r.nodes[n]
     if prec > PREC_NONE {
@@ -3123,10 +3138,7 @@ fn c_put_cond(r: *CReader, w: *Writer, n: u32, prec: i32, tk: u8, type: u32, exa
     write(w, "if ")
     c_put_truth(r, w, x.a, PREC_NONE, false)
     write(w, " then ")
-    wide := tk == KIND_F64 or tk == KIND_U64 and c_known_bits(r, n) > 63
-    loose := tk != 0 and c_untyped(r, x.b)
-    lead := tk != 0 and exact or loose and (wide and c_untyped(r, x.c) or r.nodes[x.b].kind == N_COND and !c_untyped(r, x.c))
-    if lead {
+    if tk != 0 and (exact or c_beyond_default(r, x.b, tk)) {
         c_put_typed(r, w, x.b, tk, PREC_OR)
     } else if tk != 0 {
         c_put_number(r, w, x.b, tk, PREC_OR)
@@ -3136,7 +3148,7 @@ fn c_put_cond(r: *CReader, w: *Writer, n: u32, prec: i32, tk: u8, type: u32, exa
         c_put_as(r, w, x.b, type, PREC_OR)
     }
     write(w, " else ")
-    if tk != 0 and r.nodes[x.c].kind == N_COND and c_untyped(r, x.c) and (lead or !loose) {
+    if tk != 0 and c_beyond_default(r, x.c, tk) {
         c_put_typed(r, w, x.c, tk, PREC_NONE)
     } else if tk != 0 {
         c_put_number(r, w, x.c, tk, PREC_NONE)
@@ -3420,7 +3432,7 @@ fn c_put_compared(r: *CReader, w: *Writer, x: CNode, op: u8) -> void {
         return
     }
     tk := c_compare_kind(r, x)
-    if r.nodes[x.a].kind == N_COND {
+    if tk in .{KIND_U64, KIND_F64} and c_untyped(r, x.a) and c_untyped(r, x.b) {
         c_put_typed(r, w, x.a, tk, PREC_COMPARE + 1)
     } else {
         c_put_number(r, w, x.a, tk, PREC_COMPARE + 1)
@@ -4283,7 +4295,7 @@ fn c_put_binary(r: *CReader, w: *Writer, x: CNode, prec: i32) -> void {
     loose := own < PREC_ADD
     a := r.nodes[x.a]
     chain := a.kind == N_BINARY and a.op == x.op and !shift
-    if c_untyped(r, x.a) and (shift or a.kind == N_COND or c_untyped(r, x.b)) {
+    if c_untyped(r, x.a) and (shift or c_untyped(r, x.b)) {
         c_put_typed(r, w, x.a, x.tk, if loose and !chain then PREC_PREFIX else own)
     } else {
         c_put_number(r, w, x.a, x.tk, if loose and !chain then PREC_PREFIX else own)
