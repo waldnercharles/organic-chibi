@@ -742,6 +742,7 @@ fn b2Normalize(a: b2Vec2) -> b2Vec2 {
 - **Which functions.** Every `static` function, and every `inline` one that has a body. An unused one is neither checked nor compiled. One that can't be translated is a stub that says why, except that a plain `inline` one becomes an `extern fn`, as before.
 - **Results are C's.** The text spells out a conversion only where chibi's own would give another result. Unsigned arithmetic wraps. Signed overflow, which C leaves undefined, traps in debug and release builds as chibi's own does. Nothing else traps where C code works in practice: a misaligned pointer, NULL plus an offset, or the address one past an array's end. Where clang and GCC differ, clang's result counts, because the import runs clang.
 - **Pointer parameters.** `*T`; `?*T` when the body tests it for NULL or the header allows NULL; `[*]T` when the body indexes, moves or compares it. When a body hands a NULL on to a `*T` parameter, it arrives as NULL, as in C.
+- **Code C never reaches.** When a condition has a known value, one arm of a `?:`, the right side of an `&&` or `||`, or one branch of an `if` never runs. The import reads that code only for its type, so it may hold what the import can't translate: on an Intel Mac, Apple's `isnan(x)` has an arm that takes a `long double`.
 - **Macros without parameters.** A number, a string, a struct or an array is a constant. Anything that needs run time is a function, so a program calls it. Without the parentheses, the error says "`B2_HUGE` is a function; call it with `B2_HUGE()`". libc's `INFINITY` is one too, `c.INFINITY()`, because chibi has no constant for infinity.
 - **`static` variables** belong to the import, as they belong to the C file that includes a header. One declared inside a function keeps its value between calls, and a program can't name it.
 - **Names.** A local with the name of something at the top level, or of a chibi keyword, gets a `_` or a number after it.
@@ -770,7 +771,7 @@ fn b2Normalize(a: b2Vec2) -> b2Vec2 {
 - With random arguments, the functions of Box2D (90), raymath (146) and SDL3 (15) return what C returns.
 - 4,159 translated functions run inside zlib, LZ4, five stb libraries, cmark, cgltf, Box2D, microui and nuklear in place of the C ones, and test programs print the same output. With its interpreter translated, Lua 5.4 passes its own test suite.
 - A generator wrote 1,000 random headers of 30 functions each, and each function ran 60 times beside the C one. No result differs. Earlier runs met a bug in clang 22.1.8: at `-O1` and up, plain C's `(float)(uint8_t)(1u << (a & 15)) * 2.5f` gives 81920 for `a = 15`, where 0 is right.
-- 100 header sets, Apple's own among them (Zig's archive has a copy), import for arm64 macOS, and clang accepts the output.
+- 104 header sets, Apple's own among them (Zig's archive has a copy), import for arm64 and x86-64 macOS, and clang accepts the output.
 
 **Cost.** The compiler's own process, on one pinned core (least of 9 runs), before and after:
 

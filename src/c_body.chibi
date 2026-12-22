@@ -254,6 +254,10 @@ fn c_ex_condition(r: *CReader, n: u32) -> bool {
     return c_ex_number(r, n)
 }
 
+fn c_ex_settled(r: *CReader, n: u32, truth: bool) -> bool {
+    return r.nodes[n].kind == N_VALUE and c_truth(c_mx_cvalue(r.nodes[n])) == truth
+}
+
 fn c_ex_place(r: *CReader, n: u32) -> bool {
     return c_ex_base(r, n).kind in .{N_LOCAL, N_VAR, N_TABLE, N_LITERAL, N_FIELD, N_INDEX}
 }
@@ -517,7 +521,7 @@ fn c_ex_binary_op(r: *CReader, k: u8, a: u32, b: u32) -> u32 {
         if !c_ex_condition(r, a) or !c_ex_condition(r, b) {
             return c_ex_fail(r)
         }
-        if x.kind == N_VALUE and (y.kind == N_VALUE or c_truth(c_mx_cvalue(x)) == (k == CT_OROR)) {
+        if x.kind == N_VALUE and (y.kind == N_VALUE or c_ex_settled(r, a, k == CT_OROR)) {
             return c_ex_int(r, u32(if k == CT_OROR then c_truth(c_mx_cvalue(x)) or c_truth(c_mx_cvalue(y)) else c_truth(c_mx_cvalue(x)) and c_truth(c_mx_cvalue(y))))
         }
         return c_ex_typed(r, N_LOGIC, k, a, b, 0, T_INTS + I32)
@@ -717,10 +721,13 @@ fn c_ex_arguments(r: *CReader, fn_type: u32, callee: u32) -> u32 {
 
 fn c_ex_call(r: *CReader, o: u32) -> u32 {
     obj := r.objects[o]
+    if r.code.unevaluated != 0 {
+        return if c_skip_group(r) then c_ex_typed(r, N_CALL, 0, o, 0, 0, r.types[obj.type].arg0) else c_ex_fail(r)
+    }
     if obj.body == 0 and (obj.stub != 0 or c_fn_stub(r, obj.type) != 0) {
         return c_mx_fail(r, 0, c_name_reason(r, "it calls `", obj.name, "`, which can't be imported"))
     }
-    if obj.body != 0 and r.code.object != NO_COUNT and r.code.unevaluated == 0 {
+    if obj.body != 0 and r.code.object != NO_COUNT {
         r.code.uses.push(CUse.{ .callee = o, .caller = r.code.object })
     }
     count := c_ex_arguments(r, obj.type, o)
@@ -1530,8 +1537,11 @@ fn c_ex_binary(r: *CReader, min: u32) -> u32 {
         }
         r.pos += 1
         logic := u32(k == CT_ANDAND or k == CT_OROR)
+        skipped := u32(logic != 0 and c_ex_settled(r, a, k == CT_OROR))
         r.code.guarded += logic
+        r.code.unevaluated += skipped
         b := c_ex_binary(r, prec + 1)
+        r.code.unevaluated -= skipped
         r.code.guarded -= logic
         a = if b == 0 then 0 else c_ex_binary_op(r, k, a, b)
     }
@@ -1543,10 +1553,14 @@ fn c_ex_expr(r: *CReader) -> u32 {
     if c == 0 or r.kinds[r.pos] != '?' {
         return c
     }
+    holds := u32(c_ex_settled(r, c, true))
+    fails := u32(c_ex_settled(r, c, false))
     r.pos += 1
     r.depth += 1
     r.code.guarded += 1
+    r.code.unevaluated += fails
     a := if r.depth > C_NEST_MAX then c_ex_fail(r) else c_ex_comma(r)
+    r.code.unevaluated -= fails
     if a == 0 {
         return 0
     }
@@ -1554,7 +1568,9 @@ fn c_ex_expr(r: *CReader) -> u32 {
         return c_ex_fail(r)
     }
     r.pos += 1
+    r.code.unevaluated += holds
     b := c_ex_expr(r)
+    r.code.unevaluated -= holds
     r.depth -= 1
     r.code.guarded -= 1
     return if b == 0 then 0 else c_ex_cond(r, c, a, b)
@@ -1919,21 +1935,26 @@ fn c_st_if(r: *CReader) -> bool {
     if cond == 0 or !c_ex_condition(r, cond) {
         return c_st_fail(r)
     }
+    holds := c_ex_settled(r, cond, true)
+    fails := c_ex_settled(r, cond, false)
+    r.code.unevaluated += u32(fails)
     then_ := c_st_nested(r)
+    r.code.unevaluated -= u32(fails)
     if then_ == 0 {
         return false
     }
     else_: u32 = 0
     if r.kinds[r.pos] == K_ELSE {
         r.pos += 1
+        r.code.unevaluated += u32(holds)
         else_ = c_st_nested(r)
+        r.code.unevaluated -= u32(holds)
         if else_ == 0 {
             return false
         }
     }
-    x := r.nodes[cond]
-    if x.kind == N_VALUE {
-        live := if c_truth(c_mx_cvalue(x)) then then_ else else_
+    if holds or fails {
+        live := if holds then then_ else else_
         if live != 0 {
             r.stack.push(live)
         }

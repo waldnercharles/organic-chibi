@@ -872,6 +872,13 @@ static const char BODIES_H[] =
     "static inline int bd_falls(int n) { switch (n) { case 0: n++; case 1: n++; } return n; }\n"
     "static inline int bd_watches(volatile int *p) { return *p; }\n"
     "static inline int bd_calls_jumps(int n) { return bd_jumps(n) + 1; }\n"
+    "static inline int bd_wide(long double x) { return x < 0; }\n"
+    "static inline int bd_never(double x, int n)\n"
+    "{\n"
+    "    if (sizeof(x) == 4)\n"
+    "        return bd_wide(x) + bd_jumps(n);\n"
+    "    return sizeof(x) == sizeof(double) ? n + (1 || bd_jumps(n)) : bd_wide((long double)x);\n"
+    "}\n"
     "static inline int bd_log(const char *format, ...) { return format[0]; }\n"
     "static int *bd_where = &bd_count;\n"
     "static inline int bd_reads_where(void) { return *bd_where; }\n"
@@ -958,7 +965,7 @@ static const char BODIES[] =
     "st := i32.[0, 0, 2, 0]\n"
     "s0 := c.store(&st, 2)\n"
     "_ = c.printf(\"%d %d %d %d %d\\n\", s0, st[0], st[1], st[2], st[3])\n"
-    "_ = c.printf(\"%d %d %d\\n\", c.pick(true, 5), c.pick(false, 5), c.apply(c.square, 9))\n"
+    "_ = c.printf(\"%d %d %d %d\\n\", c.pick(true, 5), c.pick(false, 5), c.apply(c.square, 9), c.never(1, 4))\n"
     "f := c.flags.{ .kind = 7, .level = 12, .size = 99 }\n"
     "k0 := c.pack(&f, 41)\n"
     "_ = c.printf(\"%u %d %d %u\\n\", k0, i32(f.kind), i32(f.level), u32(f.size))\n"
@@ -978,7 +985,7 @@ static const char BODIES[] =
     "c.totals.misses = 10\n"
     "_ = c.printf(\"%d %d %d %d %.1f\\n\", c.scores(), c.totals.hits, i32(c.BD_SWAP(80)), c.known(), f64(c.BD_CORNER_X(1)))\n";
 
-static const char BODIES_OUT[] = "49 25 -1 8\n-0.75 1.50 3.00\n230 255 0.0 11 text 3.00\n4.00 4.00 2.00\n12 14 2\n4 3701183748 0\n1 2 0 3 5\n1 2 -1 3 1 2\n4 walk\n5 1 5 9\n903 7 7 3 2\n24 9 81\n4294967280 0 -17 1048675\n285 15921\n6.750 0.875 -1.0 1.0 -3.5\n63 5040302 5168\n9 7 58 3\n6 -90210\n21 131 64 14\n8623 265 12 9206\n15 4 20480 523 -1.0\n";
+static const char BODIES_OUT[] = "49 25 -1 8\n-0.75 1.50 3.00\n230 255 0.0 11 text 3.00\n4.00 4.00 2.00\n12 14 2\n4 3701183748 0\n1 2 0 3 5\n1 2 -1 3 1 2\n4 walk\n5 1 5 9\n903 7 7 3 2\n24 9 81 5\n4294967280 0 -17 1048675\n285 15921\n6.750 0.875 -1.0 1.0 -3.5\n63 5040302 5168\n9 7 58 3\n6 -90210\n21 131 64 14\n8623 265 12 9206\n15 4 20480 523 -1.0\n";
 
 static const char BAD_BODIES[] =
     "const c := import(\"bodies.h\", .prefix = \"bd_\")\n"
