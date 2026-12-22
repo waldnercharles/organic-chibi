@@ -211,14 +211,35 @@ typedef struct
 
 typedef struct
 {
+    u32 name;
+    u32 text;
+    u32 spelling;
+    u32 visible;
+    u32 fallback;
+    u32 member;
+    u32 reason;
+    u32 decl;
+    u32 alias;
+    u8 stub;
+    u8 kind;
+    bool changed;
+    bool tag;
+    bool macro;
+} CItem;
+
+typedef struct
+{
     u32 file;
     u32 token;
     u32 path;
     u32 prefix;
     u32 nprefixes;
+    u32 rename;
     u32 name;
     u32 source;
     u32 key;
+    u8 naming;
+    GROWABLE(CItem) items;
 } CImport;
 
 typedef struct
@@ -648,6 +669,7 @@ typedef struct
     GROWABLE(CImport) c_imports;
     Operand c_member;
     bool check_imports;
+    u32 c_kind;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

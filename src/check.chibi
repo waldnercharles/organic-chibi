@@ -148,7 +148,7 @@ const IF_ANY := 2
 const IF_ELSE := 4
 const IF_OPENED := 8
 
-const NPACKAGES := 5
+const NPACKAGES := 6
 
 struct ParsedFile {
     path: [*]u8,
@@ -648,6 +648,7 @@ struct Checker {
     c_imports: [..]CImport,
     c_member: Operand,
     check_imports: bool,
+    c_kind: TypeId,
 }
 
 struct LineStarts {
@@ -689,8 +690,8 @@ const quote_texts: [8][*]u8 = .["open", "const", "value", "part", "part", "name"
 
 const target_names: [3]NameId = .[.linux, .arm64, .bits]
 
-const package_members: [6]NameId = .[
-    .trailing_zeros, .unaligned_load, .lookup, .args, .fields, .assert,
+const package_members: [7]NameId = .[
+    .trailing_zeros, .unaligned_load, .lookup, .args, .fields, .assert, .assert,
 ]
 
 export fn check_is_int128(type: TypeId) -> bool {
@@ -14529,6 +14530,9 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
 
     token := f.nodes.tokens[node + 1]
     id := NameId(f.tokens.ids[token])
+    if package_ == C_PACKAGE {
+        return c_package_member(c, file, node, token, id)
+    }
     first := package_members[package_]
     if id < first or id >= package_members[package_ + 1] {
         if id in NameId.trailing_zeros..NameId.assert {
@@ -14609,35 +14613,37 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
     }
 }
 
-@noinline fn resolve_guarded(c: *Checker, file: u32, node: u32, token: u32, head: u32) -> Operand {
+fn guarded_decl(c: *Checker, file: u32, token: u32, head: u32) -> u32 {
     d := &c.decls
     found: u32 = 0
     first := head
     failed := false
-    {
-        decl := head
-        while decl != 0 {
-            busy := busy_gen(c, d.guards[decl])
-            if busy != 0 {
-                report(c, file, token, .choice_cycle, 0, busy)
-                return poison
-            }
-            if holds(c, d.guards[decl], file, token) and (found == 0 or earlier(c, decl, found)) {
-                found = decl
-            }
-            failed = failed or guard_failed(c, d.guards[decl])
-            first = if earlier(c, decl, first) then decl else first
-            decl = d.links[decl]
+    decl := head
+    while decl != 0 {
+        busy := busy_gen(c, d.guards[decl])
+        if busy != 0 {
+            report(c, file, token, .choice_cycle, 0, busy)
+            return 0
         }
+        if holds(c, d.guards[decl], file, token) and (found == 0 or earlier(c, decl, found)) {
+            found = decl
+        }
+        failed = failed or guard_failed(c, d.guards[decl])
+        first = if earlier(c, decl, first) then decl else first
+        decl = d.links[decl]
     }
+
     if found != 0 {
         c.package_names[d.names[found]] = found
-        return resolve_decl(c, file, node, token, found)
-    }
-    if !failed {
+    } else if !failed {
         report(c, file, token, .untaken_name, 0, first)
     }
-    return poison
+    return found
+}
+
+@noinline fn resolve_guarded(c: *Checker, file: u32, node: u32, token: u32, head: u32) -> Operand {
+    decl := guarded_decl(c, file, token, head)
+    return if decl != 0 then resolve_decl(c, file, node, token, decl) else poison
 }
 
 @noinline fn run_gens(c: *Checker) -> bool {
@@ -16186,7 +16192,7 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
             return true
         }
         if kinds[i - 1] == .field {
-            if kinds[i - 2] == .name and c.c_imports.len != 0 and c_import_named(c, file, f.tokens.ids[f.nodes.tokens[i - 2]]) != NO_COUNT {
+            if kinds[i - 2] == .name and names_c(c, file, f.tokens.ids[f.nodes.tokens[i - 2]]) {
                 return true
             }
         } else if callee == 0 and (c.guarded and c.guarded!![id] != 0 or c.gens_done < c.gens.len) {
@@ -16204,7 +16210,7 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
     return type == .string or c.types.kinds[t] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CODE, TYPE_TYPE}
 }
 
-@cold fn report_eval(c: *Checker, e: *Evaluator, decl: u32, token: u32) {
+@cold fn report_eval(c: *Checker, e: *Evaluator, token: u32) {
     failure := e.failure
     if failure == EVAL_REPORTED {
         return
@@ -16353,7 +16359,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
 
     k := poison
     if failure != 0 {
-        report_eval(c, &e, decl, token)
+        report_eval(c, &e, token)
     } else if run {
         k = v
     } else if aggregate {
@@ -16965,8 +16971,17 @@ fn report_import_clash(c: *Checker, i: u32) {
     if decl == 0 and c.guarded {
         decl = c.guarded!![name]
     }
-    if c.imports[i] != 0 and decl != 0 {
-        report(c, i / NPACKAGES, c.imports[i], .import_clash, name, decl)
+    if c.imports[i] == 0 {
+        return
+    }
+    file := i / NPACKAGES
+    if decl != 0 {
+        report(c, file, c.imports[i], .import_clash, name, decl)
+    }
+    k := c_import_named(c, file, name)
+    if k != NO_COUNT {
+        report_from(c, file, c.imports[i], .c_import_twice, 0, 0, SetInput.{ .file = file, .token = c.c_imports[k].token })
+        c.diags[c.diags.len - 1].name = NameId(name)
     }
 }
 
@@ -18593,6 +18608,9 @@ export fn check_package(c: *Checker) {
             decl += 1
         }
     }
+    if c.c_imports.len != 0 {
+        name_c_imports(c)
+    }
     if c.entry == 0 and c.nentry_code != 0 {
         reserve_decls(c, 1)
         declare_entry(c, c.entry_items[c.entry_items[0].next].file)
@@ -19778,6 +19796,9 @@ export fn check_free(c: *Checker) {
     c.soa_elems.free()
     c.soa_pending.free()
     free(bitcast(?[*]u8, c.growables))
+    for k in 0..c.c_imports.len {
+        c.c_imports[k].items.free()
+    }
     c.c_imports.free()
     free(bitcast(?[*]u8, c.set_map))
     c.set_vars.free()

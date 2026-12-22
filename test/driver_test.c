@@ -392,8 +392,15 @@ static const char SHAPES_H[] =
     "#define SH_DEEP_32(x) SH_DEEP_8(SH_DEEP_8(SH_DEEP_8(SH_DEEP_8(x))))\n"
     "#define SH_DEEP_96(x) SH_DEEP_32(SH_DEEP_32(SH_DEEP_32(x)))\n";
 
+#define SHAPES_IMPORT "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
+
+static const char SHAPES_NAMED[] =
+    "import \"std/c\"\n"
+    "fn strip(name: string, kind: c.Kind) -> string => c.strip(name, \"sh_\")\n"
+    "const sh := import(\"shapes.h\", .name = strip)\n";
+
 static const char SHAPES[] =
-    "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
+    SHAPES_IMPORT
     "\n"
     "const RED := sh.SH_RGB(255, 0, 0)\n"
     "fn compare(a: ?*void, b: ?*void) -> i32 {\n"
@@ -472,6 +479,48 @@ static const char NAMES[] =
     "f: sh.flags = sh.ALL\n"
     "_ = sh.printf(\"%d %d %d %d %d %d\\n\", s.n, i32(f), sh.RGB(1, 2, 3), i32(sizeof(sh.rect)), i32(old.SH_COUNT), i32(sh.SH_next))\n";
 
+static const char RENAMED[] =
+    "import \"std/c\"\n"
+    "\n"
+    "struct Row { from: string, to: string }\n"
+    "const ROWS := Row.[.{ \"puts\", \"print\" }, .{ \"SH_COUNT\", \"fn\" }, .{ \"FILE\", \"\" }]\n"
+    "\n"
+    "fn lower(b: u8) -> u8 => if b in 'A'..='Z' then b + 32 else b\n"
+    "\n"
+    "fn rename(name: string, kind: c.Kind) -> string {\n"
+    "    for r in ROWS {\n"
+    "        if name == r.from {\n"
+    "            return r.to\n"
+    "        }\n"
+    "    }\n"
+    "    s := c.strip(name, \"sh_\", \"SH_\")\n"
+    "    if s.len == name.len or !(kind in .{.function, .variable}) {\n"
+    "        return s\n"
+    "    }\n"
+    "    out := c_malloc(u64(s.len))!!\n"
+    "    for b, i in s {\n"
+    "        out[i] = lower(b)\n"
+    "    }\n"
+    "    return out[0..s.len]\n"
+    "}\n"
+    "\n"
+    "extern fn malloc(n: u64) -> ?[*]u8\n"
+    "fn c_malloc(n: u64) -> ?[*]u8 => malloc(n)\n"
+    "\n"
+    "$if true {\n"
+    "    fn bare(name: string, kind: c.Kind) => if kind == .constant then name else \"\"\n"
+    "}\n"
+    "\n"
+    "const sh := import(\"shapes.h\", .name = rename)\n"
+    "const all := import(\"shapes.h\", .name = bare)\n"
+    "\n"
+    "s := sh.struct_sh_stat.{ .n = sh.fn_ }\n"
+    "p := sh.point.{ .x = 3, .y = 4 }\n"
+    "_ = sh.print(\"renamed\")\n"
+    "t := c.strip(\"SDL_Init\", \"SDL_\", \"S\")\n"
+    "k: c.Kind = .variable\n"
+    "_ = sh.printf(\"%.*s %d %d %d %d %d %d\\n\", i32(t.len), t.ptr, s.n, p.y, sh.rgb(0, 1, 2), i32(sh.GREEN), i32(all.SH_BLUE), i32(k))\n";
+
 static const char NO_IMPORT[] = "p := sh.point.{ .x = 1 }\n";
 
 static const char TWO_IMPORTS[] =
@@ -548,10 +597,64 @@ static const BadImport BAD_IMPORTS[] = {
       "const c := import \"stdio.h\"\nconst c := import \"string.h\"\n",
       "%1$s/twice.chibi:2:7: `c` already names an import at %1$s/twice.chibi:1:7\n" },
     { "options.chibi",
-      "const c := import(\"stdio.h\", .other = \"x\")\npub const d := import \"stdio.h\"\nconst u8 := import \"stdio.h\"\n",
-      "%1$s/options.chibi:1:31: the checker doesn't support this yet\n"
+      "const c := import(\"stdio.h\", .other = \"x\")\npub const d := import \"stdio.h\"\nconst u8 := import \"stdio.h\"\nconst e := import(\"stdio.h\", .prefix = d)\n",
+      "%1$s/options.chibi:1:31: a C header's import takes `.prefix`, with a string or a list of strings, or `.name`, with a function\n"
       "%1$s/options.chibi:2:11: the checker doesn't support this yet\n"
-      "%1$s/options.chibi:3:7: `u8` is a builtin type name\n" },
+      "%1$s/options.chibi:3:7: `u8` is a builtin type name\n"
+      "%1$s/options.chibi:4:31: a C header's import takes `.prefix`, with a string or a list of strings, or `.name`, with a function\n" },
+    { "absent.chibi",
+      "import \"std/c\"\n"
+      "fn f(name: string, kind: c.Kind) -> string => if kind == .variable then \"\" else c.strip(name, \"sh_\")\n"
+      "const a := import(\"shapes.h\", .prefix = \"sh_\")\n"
+      "const b := import(\"shapes.h\", .name = f)\n"
+      "_ = a.sh_next\n_ = b.sh_next\n_ = b.stdout\n_ = b.no_such_thing\n_ = c.no_such_thing\n",
+      "%1$s/absent.chibi:5:7: `sh_next` is called `next` in this import\n"
+      "%1$s/absent.chibi:6:7: `sh_next` is called `next` in this import\n"
+      "%1$s/absent.chibi:7:7: `f` hides `stdout` from this import\n"
+      "%1$s/absent.chibi:8:7: the package `b` has no member `no_such_thing`\n"
+      "%1$s/absent.chibi:9:7: the package `c` has no member `no_such_thing`\n" },
+    { "naming.chibi",
+      "import \"std/c\"\n"
+      "fn one(name: string) -> string => name\n"
+      "fn any(name: string, kind: $T) -> string => name\n"
+      "fn count(name: string, kind: c.Kind) -> int => name.len\n"
+      "const TEXT := \"x\"\n"
+      "const a := import(\"count.h\", .name = one)\n"
+      "const b := import(\"count.h\", .name = any)\n"
+      "const d := import(\"count.h\", .name = count)\n"
+      "const e := import(\"count.h\", .name = TEXT)\n"
+      "const f := import(\"count.h\", .name = nothing)\n",
+      "%1$s/naming.chibi:6:38: `.name` needs a function that takes a `string` and a `c.Kind` from `std/c` and returns a `string`, and `one` isn't one\n"
+      "%1$s/naming.chibi:7:38: `.name` needs a function that takes a `string` and a `c.Kind` from `std/c` and returns a `string`, and `any` isn't one\n"
+      "%1$s/naming.chibi:8:38: `.name` needs a function that takes a `string` and a `c.Kind` from `std/c` and returns a `string`, and `count` isn't one\n"
+      "%1$s/naming.chibi:9:38: `.name` needs a function that takes a `string` and a `c.Kind` from `std/c` and returns a `string`, and `TEXT` isn't one\n"
+      "%1$s/naming.chibi:10:38: unknown name `nothing`\n" },
+    { "renames.chibi",
+      "import \"std/c\"\n"
+      "fn spaced(name: string, kind: c.Kind) -> string => if name == \"SH_COUNT\" then \"a count\" else name\n"
+      "fn traps(name: string, kind: c.Kind) -> string => if name == \"SH_COUNT\" then name[9..] else name\n"
+      "fn local(name: string, kind: c.Kind) -> string {\n"
+      "    text: [4]u8\n"
+      "    text[0] = 'x'\n"
+      "    return text[0..1]\n"
+      "}\n"
+      "fn own(name: string, kind: c.Kind) -> string {\n"
+      "    _ = g.SH_COUNT\n"
+      "    return name\n"
+      "}\n"
+      "const a := import(\"count.h\", .name = spaced)\n"
+      "const b := import(\"count.h\", .name = traps)\n"
+      "const d := import(\"one.h\", .name = local)\n"
+      "const g := import(\"count.h\", .name = own)\n",
+      "%1$s/renames.chibi:3:48: index out of bounds while computing `traps` at %1$s/renames.chibi:14:38\n"
+      "%1$s/renames.chibi:10:9: `g` depends on itself through `own`\n"
+      "%1$s/renames.chibi:13:38: `SH_COUNT` can't be named `a count`: a name starts with a letter or `_` and holds only letters, digits and `_`\n"
+      "%1$s/renames.chibi:14:38: `traps` was naming `SH_COUNT`\n"
+      "%1$s/renames.chibi:15:36: `local` points at memory that compile-time code doesn't keep; a computed value can point only at constant data or at memory compile-time code allocated\n"
+      "%1$s/renames.chibi:15:36: `local` was naming `one`\n" },
+    { "both.chibi",
+      "const c := import \"count.h\"\nimport \"std/c\"\n",
+      "%1$s/both.chibi:2:8: `c` already names an import at %1$s/both.chibi:1:7\n" },
     { "ambiguous.chibi",
       "const sh := import(\"shapes.h\", .prefix = .[\"sh_\", \"SH_\"])\n_ = sh.next\n",
       "%1$s/ambiguous.chibi:2:8: `next` could mean `sh_next` or `SH_next`; use one of those names\n" },
@@ -1258,9 +1361,11 @@ TEST_CASE(imports_c_headers)
     REQUIRE(mkdtemp(dir));
     setenv("CC", CHIBI_TEST_CC, 1);
 
-    char shapes[64], names_path[64], program[64], area[64], area_main[64], no_import[64], two_imports[64], want[256], system_path[64], layouts[64], command[256];
+    char shapes[64], names_path[64], shapes_named[64], renamed[64], program[64], area[64], area_main[64], no_import[64], two_imports[64], want[256], system_path[64], layouts[64], command[256];
     snprintf(shapes, sizeof shapes, "%s/shapes.chibi", dir);
     snprintf(names_path, sizeof names_path, "%s/names.chibi", dir);
+    snprintf(shapes_named, sizeof shapes_named, "%s/shapes_named.chibi", dir);
+    snprintf(renamed, sizeof renamed, "%s/renamed.chibi", dir);
     snprintf(program, sizeof program, "%s/shapes", dir);
     snprintf(area, sizeof area, "%s/area.chibi", dir);
     snprintf(area_main, sizeof area_main, "%s/area_main.chibi", dir);
@@ -1274,12 +1379,21 @@ TEST_CASE(imports_c_headers)
               write_file(dir, "area_main.chibi", AREA_MAIN) && write_file(dir, "no_import.chibi", NO_IMPORT) && write_file(dir, "system.h", SYSTEM_H) &&
               write_file(dir, "system.chibi", SYSTEM) && write_file(dir, "broken.h", "#error broken on purpose\n") && write_file(dir, "vectors.h", VECTORS_H) &&
               write_file(dir, "count.h", "#include <stdio.h>\n#define SH_COUNT 7\n") && write_file(dir, "two_imports.chibi", TWO_IMPORTS) &&
-              write_file(dir, "names.chibi", NAMES);
+              write_file(dir, "names.chibi", NAMES) && write_file(dir, "renamed.chibi", RENAMED) && write_file(dir, "one.h", "int one(void);\n");
+
+    size_t line = strlen(SHAPES_IMPORT);
+    char *text = malloc(sizeof SHAPES_NAMED + sizeof SHAPES);
+    memcpy(text, SHAPES_NAMED, sizeof SHAPES_NAMED);
+    strcat(text, SHAPES + line);
+    ok = ok && write_file(dir, "shapes_named.chibi", text);
+    free(text);
 
     ok = ok && finishes_as((char *[]){ "chibi", "run", shapes, NULL }, true, SHAPES_OUT, 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, shapes, NULL }, 0, "", "");
     ok = ok && runs_to((char *[]){ program, NULL }, SHAPES_OUT, 0, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", names_path, NULL }, true, "42 9 66051 16 42 9\n", 0, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", shapes_named, NULL }, true, SHAPES_OUT, 0, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", renamed, NULL }, true, "renamed\nInit 42 4 258 5 6 2\n", 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, area_main, area, NULL }, 0, "", "");
     ok = ok && runs_to((char *[]){ program, NULL }, "7\n", 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "c", "-o", "/dev/null", no_import, area, NULL }, 1, "", want);
@@ -1299,7 +1413,7 @@ TEST_CASE(imports_c_headers)
         ok = ok && drives_to((char *[]){ "chibi", "c", path, NULL }, 1, "", want);
     }
 
-    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h", "vectors.h", "count.h", "two_imports.chibi", "names.chibi" };
+    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h", "vectors.h", "count.h", "two_imports.chibi", "names.chibi", "shapes_named.chibi", "renamed.chibi", "one.h" };
     for (u32 k = 0; k < sizeof files / sizeof files[0]; k++) {
         char path[96];
         snprintf(path, sizeof path, "%s/%s", dir, files[k]);

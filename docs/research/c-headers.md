@@ -29,7 +29,7 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **SDL's API changes little between releases.** From 3.4.0 to 3.4.22, eleven monthly releases, no function was added or removed. From 3.2.0 to 3.4.0, 38 functions were added and none removed (section 7).
 - **Where the source shows that NULL fails, it outranks the docs.** `SDL_SetWindowShape`'s docs have said since 3.2.0 that NULL removes the shape, but a NULL failed in 3.2.0 and crashed in 3.4.0, and it works in 3.4.22 (section 8).
 - **Decided 2026-12-10: a raw import turns a function-like macro into a function that computes what C computes,** with C's conversions written out (M-D, section 4). Constants come from clang's expansion of each object-like macro (M-B).
-- **Decided 2026-12-15: a raw import's names follow option C.** `.prefix` takes a list and the longest prefix a name starts with comes off, a struct, union or enum tag takes its bare name unless an ordinary name has it, and two C names that the prefixes would give one name keep their C names. The owner wants D, a function that names each C name, as well; section 10 proposes it.
+- **Decided 2026-12-15: a raw import's names follow option C.** `.prefix` takes a list and the longest prefix a name starts with comes off, a struct, union or enum tag takes its bare name unless an ordinary name has it, and two C names that the prefixes would give one name keep their C names. D, a function that names each C name, came on 2026-12-21; section 10 has its rules.
 - **Built 2026-12-21: more macros.** Field results, pointer casts, `(void)x`, the comma, NULL arguments, assignments through a pointer and calls through function pointers. Section 11 has the rules and what stays unsupported: `static inline` functions are the largest gap left.
 
 ## 1. What the headers hold
@@ -493,7 +493,7 @@ pub fn CreateRenderer(window: *Window, name: ?cstring) -> !*Renderer {
 
 ## 10. Names a function gives
 
-On 2026-12-15 the owner chose option C of the four sent on 2026-12-11 and asked for D as well: "In theory, C could just be an implementation of D." C is built, and the roadmap row has its rules. Under D, the import calls a function the program names, once for each C name, while compiling:
+On 2026-12-15 the owner chose option C of the four sent on 2026-12-11 and asked for D as well: "In theory, C could just be an implementation of D." C is built, and the roadmap row has its rules. D was built on 2026-12-21, after the owner agreed to the design below. Under D, the import calls a function the program names, once for each C name, while compiling:
 
 ```chibi
 import "std/c"
@@ -517,7 +517,7 @@ const lua := import("lauxlib.h", .name = lua_name)
 - **odin-c-bindgen** has no function. It strips prefixes per kind, with `remove_type_prefix`, `remove_macro_prefix` and `remove_function_prefix`, and has `remove_type_suffix`, `force_ada_case_types` and a `rename` map ([README](https://github.com/karl-zylinski/odin-c-bindgen)).
 - **c2nim** has `#prefix`, `#suffix` and `#mangle`, which renames by a PEG pattern ([c2nim.rst](https://github.com/nim-lang/c2nim/blob/master/doc/c2nim.rst)).
 
-| Question | Proposal | Why |
+| Question | Answer | Why |
 |---|---|---|
 | What the function gets | the C name and its kind: `.type`, `.function`, `.variable` or `.constant` | Rules per kind, as bindgen's kind and Odin's prefixes per kind give. A tag comes as its bare tag name with `.type`, a function-like macro with `.function`, and enum and macro constants with `.constant`. |
 | What it returns | the chibi name, or `""` to hide the name | `""` can't be a name, so it costs nothing as a sentinel. A curated binding can hide the libc names that SDL3's headers bring in, such as `sdl.size_t`. |
@@ -526,7 +526,30 @@ const lua := import("lauxlib.h", .name = lua_name)
 | Clashes | the import's rules apply to what the function returns: a changed name beats an unchanged one, two changed names that meet are ambiguous, and a tag yields to an ordinary name and keeps `struct_` | One set of rules for both, so C stays an implementation of D. |
 | When it runs | at each build, once for each C name, after step 3's cache | The cache key then holds no chibi code. |
 
-**Cost.** In today's interpreter, a function that strips two prefixes adds about 5 ms to each build for SDL3's 5,312 names: 4.8 to 5.4 ms in three sets of 30 to 40 runs on one pinned core, or 0.9 to 1.0 µs a name. The whole uncached SDL3 import takes 24.8 ms. The calls cost little: an identity function adds 0.1 ms for all 5,312. Most of the rest is the slice `==`: a body that tests one 4-byte prefix with it takes 0.36 µs, and the same body comparing the 4 bytes one at a time takes 0.13 µs. The loop over the constant list of prefixes takes about 0.1 µs a prefix. Once step 3's cache exists, it can keep the names a function gave under a key that also covers the text of the file that declares the function and of the files that file imports. A function in a file of its own then runs only when that text changes. That holds only while the names depend on nothing but source text, so a naming function must not read the environment or files. The command that writes a binding runs the function once.
+**Rules settled while building it:**
+
+- `.name` takes the name of a function declared in the program: `fn(string, c.Kind) -> string`, exactly. An inline function isn't accepted, and an import takes one option.
+- The function gets every name the import has, stubs included. A macro that is another name for a declaration has that declaration's kind.
+- A result that is a chibi keyword gets a `_` after it, as with `.prefix`. Any other result that isn't a name is an error, "`SH_COUNT` can't be named `a count`: a name starts with a letter or `_` and holds only letters, digits and `_`".
+- The function runs even if the program uses no member, so its errors don't depend on what the program uses. It stops at the first error, which names the C name it was given: "`traps` was naming `SH_COUNT`". Each call has the interpreter's limit of 100 million steps.
+- Two files that import one header with the same function share one translation and its types.
+- A C name that got another one says so where it is used, under `.prefix` as well: "`glfwInit` is called `Init` in this import", and "`f` hides `stdout` from this import".
+
+**Cost.** The compiler's own process, importing SDL3 with its 5,280 names, on one pinned core (least of 15 runs, 2026-12-21):
+
+| Import | Instructions | Cycles |
+|---|---|---|
+| `.prefix = "SDL_"` | 45.5 million | 19.0 million |
+| a function that returns the name it gets | 50.7 million | 19.8 million |
+| `c.strip` with two prefixes | 223.5 million | 48.5 million |
+
+So `c.strip` adds 29.5 million cycles, about 5.4 ms a build at 5.4 GHz, and a call that does nothing adds 0.15 ms for all the names. `c.strip` takes 275 interpreter steps a name, most of them in slice `==`, which compares one byte a step. Once step 3's cache exists, it can keep the names a function gave under a key that also covers the text of the file that declares the function and of the files that file imports. A function in a file of its own then runs only when that text changes. The command that writes a binding runs the function once.
+
+**Holes:**
+
+- A naming function in the file you run can't read that file's variables, as no function that runs while compiling can.
+- `import "std/c"` and `const c := import "stdio.h"` in one file clash, because both add the name `c`; the import needs another name there.
+- Once the cache keeps the names, a function that reads the environment or a file through an `extern fn` could give stale ones. Nothing refuses such a function.
 
 D doesn't cascade: only the import line names the function.
 

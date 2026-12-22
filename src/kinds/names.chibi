@@ -71,6 +71,7 @@ const NAME_ROWS := NameRow.[
     .{ "simd", "simd", "" },
     .{ "os", "os", "" },
     .{ "meta", "meta", "" },
+    .{ "c", "c", "" },
     .{ "main", "main", "" },
     .{ "argc", "argc", "" },
     .{ "argv", "argv", "" },

@@ -257,6 +257,12 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "c_import_twice", "`%t` already names an import at %o" },
     .{ "c_stub", "`%t` can't be imported from C yet: %n" },
     .{ "c_ambiguous", "`%t` could mean %n; use one of those names" },
+    .{ "c_option", "a C header's import takes `.prefix`, with a string or a list of strings, or `.name`, with a function" },
+    .{ "c_name_fn", "`.name` needs a function that takes a `string` and a `c.Kind` from `std/c` and returns a `string`, and `%t` isn't one" },
+    .{ "c_name_text", "`%t` can't be named `%n`: a name starts with a letter or `_` and holds only letters, digits and `_`" },
+    .{ "c_naming", "`%n` was naming `%t`" },
+    .{ "c_renamed", "`%t` is called `%n` in this import" },
+    .{ "c_hidden", "`%n` hides `%t` from this import" },
 ]
 
 enum DiagnosticKind: u16 {

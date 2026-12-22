@@ -612,8 +612,9 @@ fn parse_operand(p: *Parser) -> void {
         }
         end := path + 1
         if called and kinds[end] == .comma {
-            list := kinds[end + 4] == .period and kinds[end + 5] == .lbrack and kinds[end + 6] == .string
-            if !(kinds[end + 1] == .period and lexer_kind_has_id(kinds[end + 2]) and kinds[end + 3] == .eq and (kinds[end + 4] == .string or list)) {
+            value := kinds[end + 4]
+            list := value == .period and kinds[end + 5] == .lbrack and kinds[end + 6] == .string
+            if !(kinds[end + 1] == .period and lexer_kind_has_id(kinds[end + 2]) and kinds[end + 3] == .eq and (value in .{.string, .ident} or list)) {
                 p.pos = end + 1
                 parser_fail(p, "expected an option such as `.prefix = \"SDL_\"`")
                 return
@@ -636,6 +637,11 @@ fn parse_operand(p: *Parser) -> void {
                     return
                 }
                 end += 1
+            }
+            if kinds[end] == .comma and kinds[end + 1] == .period {
+                p.pos = end
+                parser_fail(p, "an import takes one option, `.prefix` or `.name`")
+                return
             }
         }
         if called and kinds[end] != .rparen {

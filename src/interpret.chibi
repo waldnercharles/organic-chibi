@@ -2503,6 +2503,42 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
     return eval_fail(e, f, if f.count != 0 then f.count - 1 else 0, TRAP_UNREACHABLE)
 }
 
+fn eval_start(e: *Evaluator, c: *Checker) -> bool {
+    memory := eval_map_memory()
+    if !memory {
+        e.* = Evaluator.{ .c = c, .failure = EVAL_MEMORY, .fail_at = EVAL_NONE, .heap = c.eval_heap }
+        return false
+    }
+
+    e.* = Evaluator.{
+        .c = c,
+        .memory = memory!!,
+        .base = c.eval_used,
+        .top = c.eval_used,
+        .opens_base = u32(c.code_opens.len),
+        .stack_base = u32(c.code_stack.len),
+        .text_base = u32(c.code_text.len),
+        .heap = c.eval_heap,
+    }
+    return true
+}
+
+fn eval_stop(e: *Evaluator) {
+    c := e.c
+    c.code_opens.resize(e.opens_base)
+    c.code_stack.resize(e.stack_base)
+    c.code_text.resize(e.text_base)
+    for k in 0..e.nmaps {
+        if e.maps[k] {
+            eval_free_maps(e.maps[k]!!)
+        }
+    }
+    if e.nmaps != 0 {
+        free(bitcast(?[*]u8, e.maps))
+    }
+    c.eval_used = e.base
+}
+
 fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
     b := &c.body
     code := b.code
@@ -2518,38 +2554,14 @@ fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
         .first_line = b.first_line,
         .nlines = code.nlines - b.first_line,
     }
-    memory := eval_map_memory()
-    if !memory {
-        e.* = Evaluator.{ .c = c, .failure = EVAL_MEMORY, .fail_at = EVAL_NONE, .heap = c.eval_heap }
+    if !eval_start(e, c) {
         return EVAL_MEMORY
-    }
-
-    e.* = Evaluator.{
-        .c = c,
-        .memory = memory!!,
-        .base = c.eval_used,
-        .top = c.eval_used,
-        .opens_base = u32(c.code_opens.len),
-        .stack_base = u32(c.code_stack.len),
-        .text_base = u32(c.code_text.len),
-        .heap = c.eval_heap,
     }
     m := eval_maps(c, &f)
     none: [1]u64 = .[0]
     failure := eval_run(e, &f, m, none[0..].ptr, result)
-    c.code_opens.resize(e.opens_base)
-    c.code_stack.resize(e.stack_base)
-    c.code_text.resize(e.text_base)
     eval_free_maps(m)
-    for k in 0..e.nmaps {
-        if e.maps[k] {
-            eval_free_maps(e.maps[k]!!)
-        }
-    }
-    if e.nmaps != 0 {
-        free(bitcast(?[*]u8, e.maps))
-    }
-    c.eval_used = e.base
+    eval_stop(e)
     return failure
 }
 

@@ -1,7 +1,13 @@
+import "std/meta"
+
 const C_HIDDEN := "c:"
 const C_IMPORT_KEY: u32 = 0x80000000
 const C_AMBIGUOUS: u32 = 0x80000000
 const NO_COUNT: u32 = 0xFFFFFFFF
+
+const C_PACKAGE := u32(NameId.c) - u32(NameId.bits)
+const C_PACKAGE_PATH := "std/c"
+const C_PACKAGE_PREFIX := "c."
 
 const CT_END: u8 = 0
 const CT_IDENT: u8 = 1
@@ -531,6 +537,7 @@ struct CConst {
     ctype: u8,
     kind: u8,
     stub: u8,
+    called: bool,
 }
 
 struct CValue {
@@ -574,16 +581,26 @@ struct CDeclarator {
     attrs: u32,
 }
 
+enum CNameKind: u8 {
+    type
+    function
+    variable
+    constant
+}
+
 struct CItem {
+    name: NameId,
     text: NameId,
     spelling: NameId,
     visible: NameId,
     fallback: NameId,
+    member: NameId,
     reason: NameId,
     decl: u32,
     alias: u32,
     stub: u8,
-    prefixed: bool,
+    kind: CNameKind,
+    changed: bool,
     tag: bool,
     macro: bool,
 }
@@ -591,8 +608,6 @@ struct CItem {
 struct CReader {
     names: *Names,
     src: [*]u8,
-    prefixes: [*]string,
-    nprefixes: u32,
     index: u32,
     macos: bool,
     char_signed: bool,
@@ -657,15 +672,25 @@ struct CReader {
     last_name: NameId,
 }
 
+enum CNaming: u8 {
+    done
+    waiting
+    running
+    failed
+}
+
 struct CImport {
     file: u32,
     token: u32,
     path: u32,
     prefix: u32,
     nprefixes: u32,
+    rename: u32,
     name: NameId,
     source: u32,
     key: u32,
+    naming: CNaming,
+    items: [..]CItem,
 }
 
 fn c_words_init(r: *CReader) {
@@ -3585,7 +3610,7 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
         text = text or spelled and c_has_placeholder(r, t)
     }
     if statements or text {
-        c_add_const(r, m.name, CConst.{ .stub = if statements then STUB_STATEMENTS else STUB_ARGUMENT_TEXT })
+        c_add_const(r, m.name, CConst.{ .stub = if statements then STUB_STATEMENTS else STUB_ARGUMENT_TEXT, .called = true })
         return
     }
 
@@ -3622,7 +3647,7 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
         if r.mx_stub == 0 and reason == .none {
             reason = c_quote(r, "it is a macro whose expansion `", start, end, "` the import can't translate")
         }
-        c_add_const(r, m.name, CConst.{ .stub = if r.mx_stub != 0 then r.mx_stub else STUB_MACRO, .reason = reason })
+        c_add_const(r, m.name, CConst.{ .stub = if r.mx_stub != 0 then r.mx_stub else STUB_MACRO, .reason = reason, .called = true })
         return
     }
     list := r.nlists
@@ -3632,7 +3657,7 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
         r.lists[list + 1 + m.nparams + p] = u32(c_type_param(r, d, p))
     }
     r.nlists += 2 * m.nparams + 1
-    c_add_const(r, m.name, CConst.{ .ctype = CM_FUNCTION, .value = u64(root) | u64(list) << 32 })
+    c_add_const(r, m.name, CConst.{ .ctype = CM_FUNCTION, .value = u64(root) | u64(list) << 32, .called = true })
 }
 
 fn c_digits(out: [*]u8, value: u32) -> u32 {
@@ -3678,7 +3703,7 @@ fn c_write_probe(r: *CReader, w: *Writer) {
             continue
         }
         if m.shape == MACRO_VARIADIC or m.nparams > 64 {
-            c_add_const(r, m.name, CConst.{ .stub = if m.shape == MACRO_VARIADIC then STUB_VARIADIC_MACRO else STUB_MACRO })
+            c_add_const(r, m.name, CConst.{ .stub = if m.shape == MACRO_VARIADIC then STUB_VARIADIC_MACRO else STUB_MACRO, .called = true })
             continue
         }
         write(w, "__chibi_m ")
@@ -3810,16 +3835,16 @@ fn c_macros(r: *CReader, text: [*]u8, n: u64) {
     }
 }
 
-fn c_join(r: *CReader, a: [*]u8, alen: u32, b: [*]u8, blen: u32) -> NameId {
-    text := bitcast([*]u8, arena_alloc(r.names.arena, u64(alen + blen), 1))
+fn c_join(names: *Names, a: [*]u8, alen: u32, b: [*]u8, blen: u32) -> NameId {
+    text := bitcast([*]u8, arena_alloc(names.arena, u64(alen + blen), 1))
     text[0:alen] = a[0:alen]
     text[alen:blen] = b[0:blen]
-    return names_intern(r.names, text, alen + blen)
+    return names_intern(names, text, alen + blen)
 }
 
 fn c_join_names(r: *CReader, a: [*]u8, alen: u32, name: NameId) -> NameId {
     n := names_get(r.names, name)
-    return c_join(r, a, alen, n.text, n.len)
+    return c_join(r.names, a, alen, n.text, n.len)
 }
 
 fn c_spell_member(r: *CReader, parent: NameId, field: NameId) -> NameId {
@@ -3841,32 +3866,17 @@ fn c_spell_member(r: *CReader, parent: NameId, field: NameId) -> NameId {
     return names_intern(r.names, text, len)
 }
 
-fn c_name_text(r: *CReader, name: NameId) -> NameId {
+fn c_name_text(names: *Names, name: NameId) -> NameId {
     if c_name_fits(name) {
         return name
     }
-    n := names_get(r.names, name)
-    return c_join(r, n.text, n.len, "_", 1)
-}
-
-fn c_visible(r: *CReader, name: NameId, item: *CItem) {
-    n := names_get(r.names, name)
-    p: u32 = 0
-    for k in 0..r.nprefixes {
-        q := r.prefixes[k]
-        m := u32(q.len)
-        if m > p and n.len > m and n.text[0:m] == q.ptr[0:m] {
-            p = m
-        }
-    }
-    item.prefixed = p != 0 and C_CLASSES[n.text[p]] & CC_DIGIT == 0
-    item.visible = c_name_text(r, if item.prefixed then names_intern(r.names, n.text + p, n.len - p) else name)
-    item.fallback = if item.prefixed then c_name_text(r, name) else .none
+    n := names_get(names, name)
+    return c_join(names, n.text, n.len, "_", 1)
 }
 
 fn c_hidden_text(r: *CReader, name: NameId) -> NameId {
     n := names_get(r.names, name)
-    return if name == .where or name == .type then c_join(r, n.text, n.len, "_", 1) else c_name_text(r, name)
+    return if name == .where or name == .type then c_join(r.names, n.text, n.len, "_", 1) else c_name_text(r.names, name)
 }
 
 fn c_name_entities(r: *CReader) {
@@ -3909,7 +3919,7 @@ fn c_name_entities(r: *CReader) {
             buf[n] = '_'
             n += 1
             n += c_digits(buf[n..].ptr, i)
-            rec.name = c_join(r, "record_", 7, buf[0..].ptr, n)
+            rec.name = c_join(r.names, "record_", 7, buf[0..].ptr, n)
             rec.spelling = .none
         }
     }
@@ -4005,7 +4015,7 @@ fn c_write_params(r: *CReader, w: *Writer, list: u32, named: bool) -> void {
         }
         name := NameId(r.lists[list + 2 + 2 * p])
         if named and name != .none {
-            c_write_name(w, r.names, c_name_text(r, name))
+            c_write_name(w, r.names, c_name_text(r.names, name))
             write(w, ": ")
         } else if named {
             write_byte(w, 'p')
@@ -4107,7 +4117,7 @@ fn c_emit_record(r: *CReader, w: *Writer, i: u32) {
         write(w, " {")
         for f in 0..rec.count {
             write(w, "\n    ")
-            c_write_name(w, r.names, c_name_text(r, NameId(r.lists[rec.first + 2 * f])))
+            c_write_name(w, r.names, c_name_text(r.names, NameId(r.lists[rec.first + 2 * f])))
             write(w, ": ")
             c_write_type(r, w, r.lists[rec.first + 2 * f + 1], POS_OTHER)
             write_byte(w, ',')
@@ -4116,15 +4126,14 @@ fn c_emit_record(r: *CReader, w: *Writer, i: u32) {
     } else {
         write(w, " {}\n")
     }
-    item := CItem.{ .text = rec.name, .spelling = rec.spelling }
-    if rec.typedef_name != .none {
-        c_visible(r, rec.typedef_name, &item)
-    } else if rec.tag != .none {
-        c_visible(r, rec.tag, &item)
-        item.fallback = rec.name
-        item.tag = true
-    }
-    r.items.push(item)
+    tag := rec.typedef_name == .none and rec.tag != .none
+    r.items.push(CItem.{
+        .name = if tag then rec.tag else rec.typedef_name,
+        .text = rec.name,
+        .spelling = rec.spelling,
+        .fallback = if tag then rec.name else .none,
+        .tag = tag,
+    })
 }
 
 fn c_emit_enum(r: *CReader, w: *Writer, i: u32) {
@@ -4137,15 +4146,14 @@ fn c_emit_enum(r: *CReader, w: *Writer, i: u32) {
     write(w, " := ")
     write(w, C_INT_NAMES[en.int_type])
     write_byte(w, '\n')
-    item := CItem.{ .text = en.name, .spelling = if en.typedef_name != .none then en.typedef_name else en.name, .visible = en.name }
-    if en.typedef_name != .none {
-        c_visible(r, en.typedef_name, &item)
-    } else if en.tag != .none {
-        c_visible(r, en.tag, &item)
-        item.fallback = en.name
-        item.tag = true
-    }
-    r.items.push(item)
+    tag := en.typedef_name == .none
+    r.items.push(CItem.{
+        .name = if tag then en.tag else en.typedef_name,
+        .text = en.name,
+        .spelling = if tag then en.name else en.typedef_name,
+        .fallback = if tag then en.name else .none,
+        .tag = tag,
+    })
 }
 
 fn c_emit_typedef(r: *CReader, w: *Writer, i: u32) {
@@ -4156,8 +4164,7 @@ fn c_emit_typedef(r: *CReader, w: *Writer, i: u32) {
     target := c_resolve(r, td.type)
     record := r.tkinds[target] == TY_RECORD
     stub := if record then td.stub else c_typedef_stub(r, i)
-    item := CItem.{ .spelling = td.name, .stub = stub }
-    c_visible(r, td.name, &item)
+    item := CItem.{ .name = td.name, .spelling = td.name, .stub = stub }
     if record or stub == 0 {
         item.text = td.text
         write(w, "const ")
@@ -4175,8 +4182,12 @@ fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
     if stub == 0 {
         stub = if o.is_fn then c_fn_stub(r, o.type) else c_type_stub(r, o.type)
     }
-    item := CItem.{ .spelling = if o.symbol != .none then o.symbol else o.name, .stub = stub }
-    c_visible(r, o.name, &item)
+    item := CItem.{
+        .name = o.name,
+        .spelling = if o.symbol != .none then o.symbol else o.name,
+        .stub = stub,
+        .kind = if o.is_fn then .function else .variable,
+    }
     r.objects[i].item = u32(r.items.len)
     if stub == 0 and o.is_fn {
         item.text = o.text
@@ -4427,7 +4438,7 @@ fn c_mx_write_place(r: *CReader, w: *Writer, n: u32) -> void {
             c_mx_write(r, w, x.a)
         }
         write_byte(w, '.')
-        c_write_name(w, r.names, c_name_text(r, NameId(x.b)))
+        c_write_name(w, r.names, c_name_text(r.names, NameId(x.b)))
         return
     }
     if t != 0 {
@@ -4646,13 +4657,20 @@ fn c_mx_write_fn(r: *CReader, w: *Writer, k: CConst) {
 
 fn c_emit_const(r: *CReader, w: *Writer, i: u32) {
     k := r.consts[i]
-    item := CItem.{ .spelling = k.name, .stub = k.stub, .reason = k.reason, .macro = i >= r.first_macro }
-    c_visible(r, k.name, &item)
+    item := CItem.{
+        .name = k.name,
+        .spelling = k.name,
+        .reason = k.reason,
+        .stub = k.stub,
+        .kind = if k.called then .function else .constant,
+        .macro = i >= r.first_macro,
+    }
     r.consts[i].item = u32(r.items.len)
     if k.ctype == CA_ALIAS {
         target := c_entity_item(r, u32(k.value))
         item.alias = target + 1
         item.stub = r.items[target].stub
+        item.kind = r.items[target].kind
         item.reason = r.items[target].reason
     } else if k.ctype == CM_FUNCTION {
         item.text = k.text
@@ -4933,22 +4951,8 @@ fn c_import_macros(c: *Checker, r: *CReader, k: u32) {
 }
 
 fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
-    imp := c.c_imports[k]
-    f := &c.files[imp.file]
     r.names = c.names
     r.src = src
-    r.nprefixes = 0
-    if imp.nprefixes != 0 {
-        r.prefixes = bitcast([*]string, arena_alloc(c.names.arena, u64(imp.nprefixes) * sizeof(string), 8))
-    }
-    for p in 0..imp.nprefixes {
-        at := f.tokens.starts[imp.prefix + 2 * p]
-        len := lexer_token_length(f.src, .string, at) - 2
-        if len != 0 {
-            r.prefixes[r.nprefixes] = (f.src + at + 1)[0:len]
-            r.nprefixes += 1
-        }
-    }
     r.index = k
     os := c.target[TARGET_OS]
     arm := c.target[TARGET_ARCH] == .arm64
@@ -5149,30 +5153,73 @@ fn c_declare(c: *Checker, r: *CReader, file: u32) {
     }
 }
 
-fn c_claims_reason(r: *CReader, claims: [*]u32, n: u32) -> NameId {
+fn c_strip(names: *Names, prefixes: []string, name: NameId) -> NameId {
+    n := names_get(names, name)
+    p: u32 = 0
+    for q in prefixes {
+        m := u32(q.len)
+        if m > p and n.len > m and n.text[0:m] == q.ptr[0:m] {
+            p = m
+        }
+    }
+    return if p != 0 and C_CLASSES[n.text[p]] & CC_DIGIT == 0 then names_intern(names, n.text + p, n.len - p) else name
+}
+
+fn c_name_item(names: *Names, item: *CItem, name: NameId) {
+    item.changed = name != item.name
+    item.visible = c_name_text(names, name)
+    if item.changed and !item.tag {
+        item.fallback = c_name_text(names, item.name)
+    }
+}
+
+fn c_strip_prefixes(c: *Checker, k: u32) {
+    imp := &c.c_imports[k]
+    f := &c.files[imp.file]
+    prefixes := bitcast([*]string, arena_alloc(c.names.arena, u64(imp.nprefixes) * sizeof(string), 8))
+    n: u32 = 0
+    for p in 0..imp.nprefixes {
+        at := f.tokens.starts[imp.prefix + 2 * p]
+        len := lexer_token_length(f.src, .string, at) - 2
+        if len != 0 {
+            prefixes[n] = (f.src + at + 1)[0:len]
+            n += 1
+        }
+    }
+
+    for i in 0..imp.items.len {
+        item := &imp.items[i]
+        if item.name != .none {
+            c_name_item(c.names, item, c_strip(c.names, prefixes[0..n], item.name))
+        }
+    }
+}
+
+fn c_claims_reason(names: *Names, items: []CItem, claims: [*]u32, n: u32) -> NameId {
     len: u32 = 0
     for j in 0..n {
-        len += names_get(r.names, r.items[claims[j]].fallback).len + 2
+        len += names_get(names, items[claims[j]].fallback).len + 2
         len += if j == 0 then u32(0) else if j + 1 == n then u32(4) else u32(2)
     }
-    text := bitcast([*]u8, arena_alloc(r.names.arena, u64(len), 1))
+    text := bitcast([*]u8, arena_alloc(names.arena, u64(len), 1))
     at: u32 = 0
     for j in 0..n {
         sep := if j == 0 then "" else if j + 1 == n then " or " else ", "
         text[at:u32(sep.len)] = sep.ptr[0:u32(sep.len)]
         at += u32(sep.len)
-        name := names_get(r.names, r.items[claims[j]].fallback)
+        name := names_get(names, items[claims[j]].fallback)
         text[at] = '`'
         text[at + 1:name.len] = name.text[0:name.len]
         text[at + 1 + name.len] = '`'
         at += name.len + 2
     }
-    return names_intern(r.names, text, len)
+    return names_intern(names, text, len)
 }
 
-fn c_add_members(c: *Checker, r: *CReader, k: u32) {
+fn c_add_members(c: *Checker, k: u32) {
+    items := c.c_imports[k].items[0..]
     first := u32(c.members.len)
-    nitems := u32(r.items.len)
+    nitems := u32(items.len)
     c.members.reserve(int(nitems + nitems / 2 + 1))
     count := c.names.count
     seen := bitcast([*]u8, calloc(u64(count), 1)!!)
@@ -5180,12 +5227,12 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
     links := bitcast([*]u32, malloc(u64(nitems + 1) * sizeof(u32))!!)
     claims := bitcast([*]u32, malloc(u64(nitems + 1) * sizeof(u32))!!)
     for pass in 0..4 {
-        prefixed := pass & 1 == 0
+        changed := pass & 1 == 0
         tag := pass >= 2
-        if prefixed {
+        if changed {
             for i in 0..nitems {
-                item := r.items[i]
-                if item.visible != .none and item.prefixed and item.tag == tag and seen[item.visible] == 0 {
+                item := items[i]
+                if item.visible != .none and item.changed and item.tag == tag and seen[item.visible] == 0 {
                     links[i] = heads[item.visible]
                     heads[item.visible] = i + 1
                 }
@@ -5193,20 +5240,21 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
         }
 
         for i in 0..nitems {
-            item := r.items[i]
-            if item.visible == .none or item.prefixed != prefixed or item.tag != tag {
+            item := items[i]
+            if item.visible == .none or item.changed != changed or item.tag != tag {
                 continue
             }
             name := item.visible
             if seen[name] != 0 {
                 name = if tag then item.fallback else .none
-            } else if prefixed and links[heads[name] - 1] != 0 {
+            } else if changed and links[heads[name] - 1] != 0 {
                 name = item.fallback
             }
             if name == .none or seen[name] != 0 {
                 continue
             }
             seen[name] = 1
+            items[i].member = name
             usable := item.stub == 0 and item.decl != 0
             c.members.push_reserved(Member.{
                 .name = name,
@@ -5216,11 +5264,11 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
             })
         }
 
-        if prefixed {
+        if changed {
             for i in 0..nitems {
-                item := r.items[i]
+                item := items[i]
                 v := item.visible
-                if v == .none or !item.prefixed or item.tag != tag or seen[v] != 0 or links[heads[v] - 1] == 0 {
+                if v == .none or !item.changed or item.tag != tag or seen[v] != 0 or links[heads[v] - 1] == 0 {
                     continue
                 }
                 n: u32 = 0
@@ -5234,7 +5282,7 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
                 c.members.push_reserved(Member.{
                     .name = v,
                     .type = .none,
-                    .node = C_AMBIGUOUS | u32(c_claims_reason(r, claims + (nitems - n), n)),
+                    .node = C_AMBIGUOUS | u32(c_claims_reason(c.names, items, claims + (nitems - n), n)),
                     .value = 0,
                 })
             }
@@ -5244,9 +5292,7 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
     free(bitcast(?[*]u8, links))
     free(bitcast(?[*]u8, heads))
     free(bitcast(?[*]u8, seen))
-    if c.names.count != count {
-        grow_name_tables(c)
-    }
+    grow_name_tables(c)
     index_members(c, C_IMPORT_KEY | k, first)
 }
 
@@ -5281,8 +5327,16 @@ fn c_add_members(c: *Checker, r: *CReader, k: u32) {
     free(bitcast(?[*]u8, out))
     if file != 0 {
         c_declare(c, &r, file)
-        c_add_members(c, &r, k)
-        c.c_imports[k].source = file
+        imp := &c.c_imports[k]
+        imp.source = file
+        imp.items = r.items
+        r.items = .[]
+        if imp.rename != 0 {
+            imp.naming = .waiting
+        } else {
+            c_strip_prefixes(c, k)
+            c_add_members(c, k)
+        }
     }
     c_reader_free(&r)
 }
@@ -5307,8 +5361,11 @@ fn c_same_text(c: *Checker, a: u32, a_token: u32, b: u32, b_token: u32) -> bool 
     return n == lexer_token_length(fb.src, .string, bt) and fa.src[at:n] == fb.src[bt:n]
 }
 
-fn c_same_header(c: *Checker, a: CImport, b: CImport) -> bool {
-    if a.nprefixes != b.nprefixes or !c_same_text(c, a.file, a.path, b.file, b.path) {
+fn c_same_header(c: *Checker, a: *CImport, b: *CImport) -> bool {
+    if a.nprefixes != b.nprefixes or (a.rename != 0) != (b.rename != 0) or !c_same_text(c, a.file, a.path, b.file, b.path) {
+        return false
+    }
+    if a.rename != 0 and c.files[a.file].tokens.ids[a.rename] != c.files[b.file].tokens.ids[b.rename] {
         return false
     }
     for p in 0..a.nprefixes {
@@ -5325,7 +5382,7 @@ fn c_same_header(c: *Checker, a: CImport, b: CImport) -> bool {
 @cold fn import_c_headers(c: *Checker) {
     imports := c.c_imports.ptr
     for k in 0..u32(c.c_imports.len) {
-        imp := imports[k]
+        imp := &imports[k]
         other := c.package_names[imp.name]
         if other != 0 {
             report(c, imp.file, imp.token, .duplicate, 0, other)
@@ -5340,15 +5397,15 @@ fn c_same_header(c: *Checker, a: CImport, b: CImport) -> bool {
             continue
         }
         j = 0
-        while j < k and !(imports[j].source != 0 and c_same_header(c, imports[j], imp)) {
+        while j < k and !(imports[j].source != 0 and c_same_header(c, &imports[j], imp)) {
             j += 1
         }
         if j < k {
-            imports[k].source = imports[j].source
-            imports[k].key = imports[j].key
+            imp.source = imports[j].source
+            imp.key = imports[j].key
             continue
         }
-        imports[k].key = k
+        imp.key = k
         import_c_header(c, k)
     }
 }
@@ -5368,16 +5425,22 @@ fn c_same_header(c: *Checker, a: CImport, b: CImport) -> bool {
     }
     prefix: u32 = 0
     nprefixes: u32 = 0
+    rename: u32 = 0
     if f.tokens.kinds[path - 1] == .lparen and f.tokens.kinds[path + 1] == .comma {
         option := names_get(c.names, NameId(f.tokens.ids[path + 3]))
-        if option.text[0:option.len] != "prefix" {
-            report(c, file, path + 3, .unsupported, 0, 0)
+        named := f.tokens.kinds[path + 5] == .ident
+        if option.text[0:option.len] != (if named then "name" else "prefix") {
+            report(c, file, path + 3, .c_option, 0, 0)
             return true
         }
-        prefix = if f.tokens.kinds[path + 5] == .string then path + 5 else path + 7
-        nprefixes = 1
-        while f.tokens.kinds[prefix + 2 * nprefixes - 1] == .comma and f.tokens.kinds[prefix + 2 * nprefixes] == .string {
-            nprefixes += 1
+        if named {
+            rename = path + 5
+        } else {
+            prefix = if f.tokens.kinds[path + 5] == .string then path + 5 else path + 7
+            nprefixes = 1
+            while f.tokens.kinds[prefix + 2 * nprefixes - 1] == .comma and f.tokens.kinds[prefix + 2 * nprefixes] == .string {
+                nprefixes += 1
+            }
         }
     }
     name := node_name(c, file, root)
@@ -5385,7 +5448,7 @@ fn c_same_header(c: *Checker, a: CImport, b: CImport) -> bool {
         report(c, file, tokens[root], .reserved, 0, 0)
         return true
     }
-    c.c_imports.push(CImport.{ .file = file, .token = tokens[root], .path = path, .prefix = prefix, .nprefixes = nprefixes, .name = name })
+    c.c_imports.push(CImport.{ .file = file, .token = tokens[root], .path = path, .prefix = prefix, .nprefixes = nprefixes, .rename = rename, .name = name })
     return true
 }
 
@@ -5399,20 +5462,235 @@ fn c_import_named(c: *Checker, file: u32, id: u32) -> u32 {
     return NO_COUNT
 }
 
+fn names_c(c: *Checker, file: u32, id: u32) -> bool {
+    return NameId(id) == .c and c.imports[file * NPACKAGES + C_PACKAGE] != 0 or c_import_named(c, file, id) != NO_COUNT
+}
+
+const C_KINDS := meta.fields(CNameKind)
+
+const C_STRIP_LINES := string.[
+    "fn strip(name: string, prefixes: ..string) -> string {",
+    "    n := 0",
+    "    for p in prefixes {",
+    "        if p.len > n and p.len < name.len and name[0:p.len] == p {",
+    "            n = p.len",
+    "        }",
+    "    }",
+    "    return if n != 0 and name[n] in '0'..='9' then name else name[n..]",
+    "}",
+]
+
+fn c_package_lines() -> [C_KINDS.len + C_STRIP_LINES.len + 2]string {
+    lines: [C_KINDS.len + C_STRIP_LINES.len + 2]string = undefined
+    lines[0] = "enum Kind: u8 {"
+    for f, k in C_KINDS {
+        lines[1 + k] = f.name
+    }
+    lines[1 + C_KINDS.len] = "}"
+    for line, k in C_STRIP_LINES {
+        lines[2 + C_KINDS.len + k] = line
+    }
+    return lines
+}
+
+const C_PACKAGE_LINES := c_package_lines()
+
+@cold fn add_c_package(c: *Checker) {
+    file := add_own_file(c, C_PACKAGE_PATH, C_PACKAGE_PREFIX, C_PACKAGE_LINES[0..])
+    d := &c.decls
+    first := d.count
+    declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
+    for decl in first..d.count {
+        d.flags[decl].imported = true
+    }
+    check_decl(c, first)
+    c.c_kind = d.types[first]
+}
+
+@noinline fn c_package_member(c: *Checker, file: u32, node: u32, token: u32, id: NameId) -> Operand {
+    if c.c_kind == .none {
+        add_c_package(c)
+    }
+    name := prefixed_name(c, C_PACKAGE_PREFIX, id)
+    grow_name_tables(c)
+    decl := c.package_names[name]
+    if decl == 0 {
+        report(c, file, token, .no_package_member, u32(NameId.c), 0)
+        return poison
+    }
+    c.c_member = resolve_decl(c, file, node + 1, token, decl)
+    return Operand.{ .type = OPERAND_C_MEMBER }
+}
+
+@cold fn c_naming_decl(c: *Checker, file: u32, token: u32) -> u32 {
+    id := c.files[file].tokens.ids[token]
+    if c.package_names[id] == 0 and (!c.guarded or c.guarded!![id] == 0) and c.gens_done < c.gens.len {
+        _ = run_gens(c)
+    }
+    if c.package_names[id] != 0 {
+        return c.package_names[id]
+    }
+    if c.guarded and c.guarded!![id] != 0 {
+        return guarded_decl(c, file, token, c.guarded!![id])
+    }
+    report(c, file, token, .unknown_name, 0, 0)
+    return 0
+}
+
+@cold fn c_checks_naming(c: *Checker, file: u32, token: u32, decl: u32) -> bool {
+    d := &c.decls
+    fits := d.kinds[decl] == DECL_FN and d.bodies[decl] != NO_BODY and !d.flags[decl].generic and !d.flags[decl].overloaded
+    if fits {
+        need_body(c, decl, file, token)
+        if d.funcs[decl] == 0 or c.ir.funcs[d.funcs[decl] - 1].failed {
+            return false
+        }
+        params := c.lists.ptr + c.types.arg0[d.types[decl]]
+        fits = params[0] == 2 and TypeId(params[1]) == .string and TypeId(params[2]) == c.c_kind and c.types.arg1[d.types[decl]] == u64(TypeId.string)
+    }
+    if !fits {
+        report(c, file, token, .c_name_fn, 0, 0)
+    }
+    return fits
+}
+
+@cold fn c_call_naming(c: *Checker, e: *Evaluator, f: *EvalFunc, maps: *EvalMaps, imp: *CImport, item: *CItem) -> bool {
+    n := names_get(c.names, item.name)
+    function := c.files[imp.file].tokens.ids[imp.rename]
+    mark := e.top
+    at := eval_alloc(e, u64(n.len))
+    failure := EVAL_MEMORY
+    result: [2]u64 = .[0, 0]
+    if at != EVAL_NONE {
+        text := e.memory + (EVAL_DATA + at)
+        text[0:n.len] = n.text[0:n.len]
+        args: [3]u64 = .[bitcast(u64, text), u64(n.len), u64(u8(item.kind))]
+        e.steps = 0
+        failure = eval_run(e, f, maps, args[0..].ptr, result[0..].ptr)
+    }
+
+    kind: DiagnosticKind = .c_naming
+    name: NameId = .none
+    if failure != 0 {
+        report_eval(c, e, imp.rename)
+    } else if result[1] == 0 {
+        item.visible = .none
+    } else if !eval_valid(e, result[0], result[1]) {
+        failure = EVAL_ACCESS
+        report(c, imp.file, imp.rename, .eval_escape, 0, 0)
+    } else {
+        text := bitcast([*]u8, result[0])
+        name = kept_name(c, text, u32(result[1]))
+        if is_name_text(text, result[1]) {
+            c_name_item(c.names, item, name)
+        } else {
+            failure = EVAL_ACCESS
+            kind = .c_name_text
+        }
+    }
+    e.top = mark
+    c.eval_used = mark
+
+    if failure != 0 and failure != EVAL_REPORTED {
+        report(c, imp.file, imp.rename, kind, if kind == .c_naming then function else u32(name), 0)
+        c.diags[c.diags.len - 1].name = item.name
+    }
+    return failure == 0
+}
+
+@cold fn c_run_naming(c: *Checker, imp: *CImport, decl: u32) -> bool {
+    if !c_checks_naming(c, imp.file, imp.rename, decl) {
+        return false
+    }
+    e: Evaluator = undefined
+    if !eval_start(&e, c) {
+        report_eval(c, &e, imp.rename)
+        return false
+    }
+    e.depth = 1
+
+    index := c.decls.funcs[decl] - 1
+    f := eval_func(c, index)
+    maps := eval_maps_of(&e, index, &f)
+    named := true
+    for i in 0..imp.items.len {
+        if named and imp.items[i].name != .none {
+            named = c_call_naming(c, &e, &f, maps, imp, &imp.items[i])
+        }
+    }
+    eval_stop(&e)
+    eval_release(&e)
+    return named
+}
+
+@cold fn c_name_members(c: *Checker, k: u32) {
+    imp := &c.c_imports[k]
+    imp.naming = .running
+    decl := c_naming_decl(c, imp.file, imp.rename)
+    named := false
+    if decl != 0 {
+        outer := begin_body(c, decl, .none)
+        c.body.file = imp.file
+        c.body.home = imp.file
+        named = c_run_naming(c, imp, decl)
+        abandon_body(c, &outer)
+    }
+    if named {
+        c_add_members(c, k)
+    }
+    imp.naming = if named then .done else .failed
+}
+
+@cold fn name_c_imports(c: *Checker) {
+    for k in 0..u32(c.c_imports.len) {
+        if c.c_imports[k].naming == .waiting {
+            c_name_members(c, k)
+        }
+    }
+}
+
+@cold fn c_report_absent(c: *Checker, file: u32, token: u32, imp: *CImport) {
+    owner := &c.c_imports[imp.key]
+    id := NameId(c.files[file].tokens.ids[token])
+    for item in owner.items {
+        if item.name == id and item.member != .none {
+            report(c, file, token, .c_renamed, u32(item.member), 0)
+            return
+        }
+        if item.name == id and item.visible == .none {
+            report(c, file, token, .c_hidden, c.files[owner.file].tokens.ids[owner.rename], 0)
+            return
+        }
+    }
+    report(c, file, token, .no_package_member, u32(imp.name), 0)
+}
+
 @noinline fn c_import_member(c: *Checker, file: u32, node: u32, k: u32) -> Operand {
     f := &c.files[file]
     if f.nodes.kinds[node + 1] != .field {
         report(c, file, f.nodes.tokens[node], .package_value, 0, 0)
         return poison
     }
-    imp := c.c_imports[k]
+    imp := &c.c_imports[k]
     if imp.source == 0 {
         return poison
+    }
+    owner := &c.c_imports[imp.key]
+    if owner.naming != .done {
+        if owner.naming == .waiting {
+            c_name_members(c, imp.key)
+        } else if owner.naming == .running {
+            report(c, file, f.nodes.tokens[node], .cycle_through, c.files[owner.file].tokens.ids[owner.rename], 0)
+        }
+        if owner.naming != .done {
+            return poison
+        }
+        f = &c.files[file]
     }
     token := f.nodes.tokens[node + 1]
     slot := find_member(c, C_IMPORT_KEY | imp.key, NameId(f.tokens.ids[token]))
     if slot == NO_SLOT {
-        report(c, file, token, .no_package_member, u32(imp.name), 0)
+        c_report_absent(c, file, token, imp)
         return poison
     }
     m := c.members[slot]
