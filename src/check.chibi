@@ -6492,6 +6492,7 @@ const GENERIC_TYPE: u32 = 1
 const GENERIC_INT: u32 = 2
 const GENERIC_CAPTURE: u32 = 3
 const GENERIC_LAYOUT: u32 = 4
+const GENERIC_UNSIGNED: u32 = 5
 
 fn subtree_first(kinds: [*]NodeKind, end: u32) -> u32 {
     i := end
@@ -6603,6 +6604,11 @@ fn bind_generic(c: *Checker, file: u32, node: u32, kind: u32, value: u64, base: 
     add_generic_arg(c, GenericArg.{ .value = value, .node = node, .kind = kind })
 }
 
+fn bind_integer(c: *Checker, file: u32, node: u32, value: u32, base: u32) {
+    kind := if int_fits(c, .i64, value) then GENERIC_INT else GENERIC_UNSIGNED
+    bind_generic(c, file, node, kind, exact_bits(&c.exacts, value), base)
+}
+
 fn argument_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
     if is_place(v) {
         return place_type(c, v)
@@ -6637,7 +6643,7 @@ fn match_instance(c: *Checker, file: u32, call: u32, type: TypeId, base: u32) ->
             if v.type == .type {
                 bind_generic(c, file, e - 1, GENERIC_TYPE, u64(v.ref), base)
             } else {
-                bind_generic(c, file, e - 1, GENERIC_INT, exact_bits(&c.exacts, v.ref), base)
+                bind_integer(c, file, e - 1, v.ref, base)
             }
         } else if v.type == .type {
             ok = match_pattern(c, file, e, TypeId(v.ref), base) and ok
@@ -6704,7 +6710,12 @@ fn generic_arg(c: *Checker, file: u32, token: u32, gfile: u32, p: u32, v: Operan
         report(c, file, token, .generic_constant_arg, u32(name), 0)
         return false
     }
-    bind_generic(c, gfile, p, GENERIC_INT, exact_bits(&c.exacts, v.ref), base)
+    value := value_of(v)
+    if !int_fits(c, .i64, value) and !int_fits(c, .u64, value) {
+        report(c, file, token, .does_not_fit, value, u32(TypeId.u64))
+        return false
+    }
+    bind_integer(c, gfile, p, value, base)
     return true
 }
 
@@ -6774,7 +6785,7 @@ fn generic_operand(c: *Checker, a: GenericArg) -> Operand {
     if a.kind == GENERIC_TYPE {
         return Operand.{ .type = .type, .ref = u32(a.value) }
     }
-    return Operand.{ .type = .untyped_int, .ref = exact_int(&c.exacts, bitcast(int, a.value)) }
+    return Operand.{ .type = .untyped_int, .ref = bits_exact(c, if a.kind == GENERIC_UNSIGNED then .u64 else .i64, a.value) }
 }
 
 fn instance_name(c: *Checker, gen: u32, base: u32, n: u32, type: bool) -> NameId {
@@ -6809,7 +6820,7 @@ fn instance_name(c: *Checker, gen: u32, base: u32, n: u32, type: bool) -> NameId
         if a.kind == GENERIC_TYPE {
             print_type(&w, c, TypeId(a.value))
         } else {
-            print_bits(&w, c, .i64, a.value)
+            print_bits(&w, c, if a.kind == GENERIC_UNSIGNED then .u64 else .i64, a.value)
         }
     }
     write(&w, ")")
@@ -15141,6 +15152,41 @@ fn is_captured(c: *Checker, file: u32, first: u32, name: NameId) -> bool {
     return closing_node(kinds, node, .type_params_start, .type_params, .type_params)
 }
 
+@cold fn check_dollar_param(c: *Checker, decl: u32, file: u32, p: u32, type: TypeId) {
+    if type in .{.none, .type_value} {
+        return
+    }
+    token := c.files[file].nodes.tokens[p]
+    if !is_int(c, type) {
+        report(c, file, token, .generic_param_type, u32(node_name(c, file, p)), u32(type))
+        return
+    }
+
+    copy := c.decls[decl].copy
+    while c.copies[copy].node != p {
+        copy = c.copies[copy].parent
+    }
+    value := value_of(c.copies[copy].value)
+    if !int_fits(c, type, value) {
+        report(c, file, token, .does_not_fit, value, u32(type))
+    }
+}
+
+@cold fn type_params(c: *Checker, decl: u32, node: u32) -> u32 {
+    file := c.body.file
+    kinds := c.files[file].nodes.kinds
+    end := type_params_end(kinds, node)
+    for p in node + 1..end {
+        type_end := param_type_end(kinds, p)
+        if type_end != NO_SLOT {
+            walk(c, decl, subtree_first(kinds, type_end), type_end + 1)
+            v := pop(c)
+            check_dollar_param(c, decl, file, p, type_operand(c, file, c.files[file].nodes.tokens[type_end], v))
+        }
+    }
+    return end
+}
+
 fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
     file := c.body.file
     kinds := c.files[file].nodes.kinds
@@ -15245,7 +15291,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         i = where_clause(c, decl, i)
                     }
                     .type_params_start => {
-                        i = type_params_end(kinds, i)
+                        i = type_params(c, decl, i)
                     }
                     .type_expr_start => {
                         i = type_expr(c, i)
@@ -15828,11 +15874,14 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
     }
 }
 
-fn drop_dollar_params(c: *Checker, file: u32, first: u32) {
+fn drop_dollar_params(c: *Checker, decl: u32, file: u32, first: u32) {
     n := first
     for i in first..c.members.len {
-        if !is_dollar_param(c, file, c.members[i].node) {
-            c.members[n] = c.members[i]
+        m := c.members[i]
+        if is_dollar_param(c, file, m.node) {
+            check_dollar_param(c, decl, file, m.node, m.type)
+        } else {
+            c.members[n] = m
             n += 1
         }
     }
@@ -15885,7 +15934,7 @@ fn finish_signature(c: *Checker, decl: u32) {
     pop_to(c, end)
     first := collect_members(c, file, m + 1, .duplicate_param)
     if c.decls[decl].flags.instance {
-        drop_dollar_params(c, file, first)
+        drop_dollar_params(c, decl, file, first)
     }
     count := u32(c.members.len) - first
     list := reserve_list(c, count)

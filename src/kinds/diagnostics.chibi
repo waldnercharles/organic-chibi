@@ -32,6 +32,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "generic_twice", "`$%n` is declared twice; write `%n` after the first" },
     .{ "generic_type_arg", "`$%n` takes a type" },
     .{ "generic_constant_arg", "`$%n` takes a constant integer" },
+    .{ "generic_param_type", "`$%n` must be a `type` or an integer, not `%U`" },
     .{ "generic_unbound", "nothing in this call sets `$%n`" },
     .{ "instance_errors", "this call makes `%n`, which has errors" },
     .{ "where_false", "this call makes `%n`, but its `where` clause is false" },
