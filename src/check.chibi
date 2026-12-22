@@ -3598,6 +3598,96 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     return poison
 }
 
+fn find_untyped(c: *Checker, o: Operand) -> u32 {
+    if !(o.type in .{.i64, .f32}) or is_constant(o) {
+        return 0
+    }
+    lo := c.body.untyped
+    hi := u32(c.untyped.len)
+    while lo < hi {
+        mid := (lo + hi) / 2
+        if c.untyped[mid].value < value_of(o) {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo == c.untyped.len {
+        return 0
+    }
+
+    u := c.untyped[lo]
+    return if u.first != 0 and o.ref == REF_VALUE | u.value then lo + 1 else 0
+}
+
+fn constant_fits(c: *Checker, o: Operand, to: TypeId) -> bool {
+    if c.types[to].kind != TYPE_FLOAT {
+        return int_fits(c, to, value_of(o))
+    }
+    e := &c.exacts
+    status: u32 = undefined
+    width := c.types[to].arg0
+    bits := exact_float(e, value_of(o), width, &status)
+    if status != EXACT_OK {
+        return false
+    }
+    return o.type == .untyped_float or exact_compare(e, exact_from_float(e, bits, width), value_of(o)) == 0
+}
+
+fn untyped_fits(c: *Checker, n: u32, from: TypeId, to: TypeId) -> bool {
+    kind := c.types[to].kind
+    if kind != TYPE_FLOAT and (from == .f32 or !(kind in .{TYPE_INT, TYPE_UINTPTR})) {
+        return false
+    }
+
+    k := c.untyped[n - 1].first
+    while k != 0 {
+        b := c.breaks[k - 1]
+        if is_untyped(b.value.type) and !constant_fits(c, b.value, to) {
+            return false
+        }
+        k = b.next
+    }
+    return true
+}
+
+fn settle_untyped(c: *Checker, n: u32, o: *Operand, to: TypeId) {
+    if o.type == to or !untyped_fits(c, n, o.type, to) {
+        return
+    }
+
+    u := c.untyped[n - 1]
+    ops := c.body.code.ops[c.body.first..]
+    k := u.first
+    while k != 0 {
+        b := c.breaks[k - 1]
+        op := &ops[b.exit]
+        op.type = to
+        if is_untyped(b.value.type) {
+            v := operand_ir(c, Operand.{ .type = to, .ref = value_of(b.value) })
+            if op.kind == .exit {
+                op.b = v
+            } else {
+                op.a = v
+            }
+        }
+        k = b.next
+    }
+    ops[u.value].type = to
+    o.type = to
+}
+
+@cold fn cast_untyped(c: *Checker, o: Operand, to: TypeId) -> Operand {
+    n := find_untyped(c, o)
+    if n == 0 {
+        return o
+    }
+    r := o
+    settle_untyped(c, n, &r, to)
+    c.untyped[n - 1].first = 0
+    return r
+}
+
 @noinline fn reshape(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     t := &c.types
     from := o.type
@@ -3642,6 +3732,12 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     }
     if is_memory_optional(c, to) {
         return wrap_memory(c, file, token, o, to)
+    }
+    if c.untyped.len != c.body.untyped {
+        r := cast_untyped(c, o, to)
+        if r.type == to {
+            return r
+        }
     }
     report(c, file, token, if is_soa(c, to) and is_aggregate(c, from) then DiagnosticKind.unsupported else DiagnosticKind.mismatch, u32(from), u32(to))
     return poison
@@ -3731,6 +3827,12 @@ fn check_convert(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> 
     } else if !(o.ref & REF_RESULT) and widens(c, o.type, to) {
         if is_constant(o) {
             return Operand.{ .type = to, .ref = value_of(o) }
+        }
+        if o.type == .f32 and c.untyped.len != c.body.untyped {
+            r := cast_untyped(c, o, to)
+            if r.type == to {
+                return r
+            }
         }
         return emit_value(c, .convert, to, value_of(o), 0)
     }
@@ -3874,89 +3976,6 @@ fn wrap_to(c: *Checker, v_in: u32, from: TypeId, to: TypeId, width: u32) -> Oper
         return poison
     }
     return cast(c, file, token, o, to)
-}
-
-fn find_untyped(c: *Checker, o: Operand) -> u32 {
-    if !(o.type in .{.i64, .f32}) or is_constant(o) {
-        return 0
-    }
-    lo := c.body.untyped
-    hi := u32(c.untyped.len)
-    while lo < hi {
-        mid := (lo + hi) / 2
-        if c.untyped[mid].value < value_of(o) {
-            lo = mid + 1
-        } else {
-            hi = mid
-        }
-    }
-    if lo == c.untyped.len {
-        return 0
-    }
-
-    u := c.untyped[lo]
-    return if u.first != 0 and o.ref == REF_VALUE | u.value then lo + 1 else 0
-}
-
-fn constant_fits(c: *Checker, o: Operand, to: TypeId) -> bool {
-    if c.types[to].kind != TYPE_FLOAT {
-        return int_fits(c, to, value_of(o))
-    }
-    e := &c.exacts
-    status: u32 = undefined
-    width := c.types[to].arg0
-    bits := exact_float(e, value_of(o), width, &status)
-    if status != EXACT_OK {
-        return false
-    }
-    return o.type == .untyped_float or exact_compare(e, exact_from_float(e, bits, width), value_of(o)) == 0
-}
-
-fn settle_untyped(c: *Checker, n: u32, o: *Operand, to: TypeId) {
-    kind := c.types[to].kind
-    if o.type == to or kind != TYPE_FLOAT and (o.type == .f32 or !(kind in .{TYPE_INT, TYPE_UINTPTR})) {
-        return
-    }
-
-    u := c.untyped[n - 1]
-    k := u.first
-    while k != 0 {
-        b := c.breaks[k - 1]
-        if is_untyped(b.value.type) and !constant_fits(c, b.value, to) {
-            return
-        }
-        k = b.next
-    }
-
-    ops := c.body.code.ops[c.body.first..]
-    k = u.first
-    while k != 0 {
-        b := c.breaks[k - 1]
-        op := &ops[b.exit]
-        op.type = to
-        if is_untyped(b.value.type) {
-            v := operand_ir(c, Operand.{ .type = to, .ref = value_of(b.value) })
-            if op.kind == .exit {
-                op.b = v
-            } else {
-                op.a = v
-            }
-        }
-        k = b.next
-    }
-    ops[u.value].type = to
-    o.type = to
-}
-
-@cold fn cast_untyped(c: *Checker, o: Operand, to: TypeId) -> Operand {
-    n := find_untyped(c, o)
-    if n == 0 {
-        return o
-    }
-    r := o
-    settle_untyped(c, n, &r, to)
-    c.untyped[n - 1].first = 0
-    return r
 }
 
 @inline fn cast(c: *Checker, file: u32, token: u32, o_in: Operand, to: TypeId) -> Operand {
@@ -7890,6 +7909,9 @@ fn rest_arg_type(c: *Checker, imported: bool, v: Operand) -> TypeId {
     if is_place(v) {
         return place_type(c, v)
     }
+    if c.untyped.len != c.body.untyped and find_untyped(c, v) != 0 {
+        return if v.type == .f32 then TypeId.untyped_float else .untyped_int
+    }
     return if imported and v.type in .{.untyped_int, .untyped_float, .untyped_string} and is_constant(v) then c_literal_type(c, v) else v.type
 }
 
@@ -8197,11 +8219,18 @@ fn value_rank(c: *Checker, v: Operand, t: TypeId, receiver: bool) -> u32 {
     if own == t or receiver and is_place(v) and c.types[t].kind == TYPE_POINTER and TypeId(c.types[t].arg0) == own {
         return RANK_EXACT
     }
-    if v.type == .untyped_int and is_int(c, t) and c.types[t].kind != TYPE_UNTYPED_INT {
-        return if !int_fits(c, t, value_of(v)) then RANK_NONE else if t == .i64 then RANK_EXACT else RANK_LITERAL
+    if c.untyped.len != c.body.untyped {
+        n := find_untyped(c, v)
+        if n != 0 {
+            return if untyped_fits(c, n, v.type, t) then RANK_LITERAL else RANK_NONE
+        }
     }
     if v.type in .{.untyped_int, .untyped_float} {
-        return if !check_is_float(c, t) then RANK_NONE else if v.type == .untyped_float and t == .f32 then RANK_EXACT else RANK_LITERAL
+        whole := v.type == .untyped_int
+        if !(check_is_float(c, t) or whole and is_int(c, t) and !is_untyped(t)) or !constant_fits(c, v, t) {
+            return RANK_NONE
+        }
+        return if t == (if whole then TypeId.i64 else .f32) then RANK_EXACT else RANK_LITERAL
     }
     if v.type == .untyped_string {
         return if t == .string then RANK_EXACT else if is_pointer(c, t) and points_to_bytes(c, t) then RANK_LITERAL else RANK_NONE

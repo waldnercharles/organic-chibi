@@ -7145,7 +7145,7 @@ TEST_CASE(compile_time_calls)
     return true;
 }
 
-static const char *const METHOD_FUNCTIONS[] = { "mc0", "mc1", "mc2", "mc3", "mc4", "mc5", "mc6", "mc7", "mc8" };
+static const char *const METHOD_FUNCTIONS[] = { "mc0", "mc1", "mc2", "mc3", "mc4", "mc5", "mc6", "mc7", "mc8", "mc9" };
 
 static const CallCase METHOD_CASES[] = {
     { "mc0", 4, 9, 32, 0 },
@@ -7166,6 +7166,12 @@ static const CallCase METHOD_CASES[] = {
     { "mc8", 4, 5, 52046, 0 },
     { "mc8", -7, 3, -4491, 0 },
     { "mc8", 100, -2, 528775, 0 },
+    { "mc9", 5, 3, 100000001000003135, 0 },
+    { "mc9", 3, 5, 200000007000003123, 0 },
+    { "mc9", 100, 8, 100000001000004091, 0 },
+    { "mc9", 0, 2, 200000000000000102, 0 },
+    { "mc9", 256, 1, 100000000000000080, 0 },
+    { "mc9", -1, 7, 200000007000092895, 0 },
 };
 
 TEST_CASE(method_calls)
