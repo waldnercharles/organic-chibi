@@ -623,6 +623,20 @@ Counted in 29 headers of libraries that a game might use: SDL3, Box2D, ENet, GLF
 | A `static const` struct | 13 | Box2D, as `b2Rot_identity` | Constant structs, as for the colors. |
 | The rest: a macro that uses a stub, takes a type or reads a field the import holds in another form | 19 | flecs 10 | |
 
+The 835 names that a header does declare, sorted by what a program needs:
+
+| Group | Names | Way around today |
+|---|---|---|
+| Functions whose body is in the header, `static inline` or `inline` | 255 | write the function in chibi |
+| Struct constants: raylib's 26 colors, 13 of Box2D's, 4 of flecs' | 43 | `const RED := rl.Color.{ 230, 41, 55, 255 }` |
+| Macros without parameters that compute something at run time, as `B2_HUGE` and `zlib_version` | 7 | write the expression, as `100000.0 * b2.b2_lengthUnitsPerMeter` |
+| Macros that may skip an argument, as `SDL_clamp` | 16 | write the expression |
+| The rest of flecs' and stb_ds' macros | 379 | flecs' 798 functions import, and a generic function of three lines over `ecs_field_w_size` does what `ecs_field(it, T, i)` does; `[..]T` has what stb_ds' arrays do, and chibi has no hash map yet |
+| Functions that take a `va_list` | 30 | the version with `...`, as `igText` for `igTextV`; all import, and only raylib's log callback has none |
+| Macros that paste names, declare things or cast to a type, as `VK_DEFINE_HANDLE` | 105 | rarely needed |
+
+The first four groups are what a game misses.
+
 The other 17 headers, X11, OpenSSL, ALSA, ncurses and the like, add OpenSSL's 1,377 `OBJ_…` lists of numbers, 733 `static inline` functions and the macros that call them.
 
 Zig 0.17.1's `translate-c`, run on 2026-12-21, translates a `static inline` function's body, makes a constant of a `static const` struct or a compound literal such as raylib's colors, and turns a macro that reads a variable into a function: "macro 'HUGE_' contains a runtime value, translated to function". It evaluates every argument of a clamp macro, unlike C, and writes a cast to a type argument as `[*c]T ++ get(it, …)`, which isn't a cast. rust-bindgen writes a C file of wrappers for `static inline` functions, which the build compiles ([FAQ](https://rust-lang.github.io/rust-bindgen/faq.html)).
