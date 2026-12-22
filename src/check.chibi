@@ -9599,6 +9599,12 @@ fn inclusive_end(c: *Checker, hi: Operand) -> u32 {
     if base.type == .none or lo.type == .none or hi.type == .none {
         return poison
     }
+    if base.type == .untyped_string {
+        base = check_convert(c, file, token, base, .string)
+        if base.type == .none {
+            return poison
+        }
+    }
     if kind == .slice_count {
         kept := hold(c, node, lo)
         lo = held(c, kept)
@@ -10212,6 +10218,19 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
     return if chained then v else constant_place(c, v)
 }
 
+@cold fn string_member(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
+    name := NameId(c.files[file].tokens.ids[token])
+    if name == .len {
+        return Operand.{ .type = .i64, .ref = exact_int(&c.exacts, int(c.strings[o.ref].length)) }
+    }
+    if name != .ptr and !dot_call_follows(c, file, token) {
+        report(c, file, token, .no_member, u32(name), u32(TypeId.string))
+        return poison
+    }
+    s := check_convert(c, file, token, o, .string)
+    return if s.type != .none then slice_field(c, file, token, s) else poison
+}
+
 @noinline fn member_access(c: *Checker, file: u32, token: u32, o_in: Operand, place: bool, chained: bool) -> Operand {
     o := o_in
     if o.type == .type and c.types[o.ref].kind == TYPE_ENUM {
@@ -10272,12 +10291,16 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
     } else if o.type == .type and c.types[o.ref].kind == TYPE_ERROR {
         v := error_value(c, file, token)
         return if TypeId(o.ref) == .error or v.type == .none then v else convert_set(c, file, token, v, TypeId(o.ref))
-    } else if o.type == .untyped_string and NameId(c.files[file].tokens.ids[token]) == .len {
-        return Operand.{ .type = .i64, .ref = exact_int(&c.exacts, int(c.strings[o.ref].length)) }
+    } else if o.type == .untyped_string {
+        return string_member(c, file, token, o)
     } else if o.type == OPERAND_C_MEMBER {
         return c.c_member
     } else if o.type == OPERAND_SOA {
         return soa_field(c, file, token, o, place, chained)
+    } else if o.type == .type {
+        report(c, file, token, .no_member, c.files[file].tokens.ids[token], o.ref)
+    } else if o.type in .{.nil, .enum_literal} {
+        _ = check_value_type(c, file, token - 2, o)
     } else if o.type != .none {
         report(c, file, token, .unsupported, 0, 0)
     }
@@ -13442,6 +13465,10 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
         for_slice(c, file, node, label, growable_view(c, range, place_type(c, range)), indexed)
         return true
     }
+    if range.type == .untyped_string {
+        for_slice(c, file, node, label, string_pointer(c, file, 0, range, .string), indexed)
+        return true
+    }
     if indexed {
         report(c, file, c.files[file].nodes.tokens[node + 1], .unsupported, 0, 0)
     }
@@ -16024,8 +16051,11 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
     if kinds[first] in .{.quote_start, .type_expr_start} {
         return true
     }
+    if kinds[root] == .const_type_init and kinds[first] == .name and NameId(f.tokens.ids[f.nodes.tokens[first]]) == .string {
+        return true
+    }
     for i in first + 1..root {
-        if kinds[i] in .{.quote_start, .index, .type_expr_start} {
+        if kinds[i] in .{.quote_start, .index, .type_expr_start, .eq, .ne} or kinds[i] in NodeKind.slice..=NodeKind.slice_count {
             return true
         }
         if kinds[i] != .call_args or !(kinds[i - 1] in .{.name, .field}) {
@@ -16240,7 +16270,9 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     if nodes.kinds[root] == .const_type_init {
         _ = pop(c)
         t := type_operand(c, file, token, pop(c))
-        v = if t != .none then check_convert(c, file, token, v, t) else poison
+        if v.type != .untyped_string or t != .string {
+            v = check_convert(c, file, token, v, t)
+        }
     }
     v = evaluate_value(c, decl, token, v, ndiags, false)
     abandon_body(c, &outer)
