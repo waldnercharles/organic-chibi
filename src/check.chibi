@@ -9599,6 +9599,27 @@ fn range_len(c: *Checker, slot: u32) -> u32 {
     c.body.most_words = if c.body.most_words < 3 then 3 else c.body.most_words
 }
 
+fn item_type(c: *Checker, type: TypeId) -> TypeId {
+    plain := if is_soa(c, type) then c.types[type].soa else type
+    if is_growable(c, plain) {
+        return growable_elem(c, plain)
+    }
+    return if c.types[plain].kind in .{TYPE_SLICE, TYPE_ARRAY} then TypeId(c.types[plain].arg0) else .none
+}
+
+@noinline fn fills_with_items(c: *Checker, file: u32, token: u32, to: TypeId, v: Operand) -> bool {
+    from: TypeId = if v.type == .untyped_string then .string else if is_place(v) then place_type(c, v) else v.type
+    elem := item_type(c, to)
+    if !is_value_type(from) or from == .none or item_type(c, from) != elem {
+        return false
+    }
+    if v.type == from and is_slice(c, from) {
+        drop_pair(c, v)
+    }
+    report(c, file, token, .fill_with_items, u32(from), u32(elem))
+    return true
+}
+
 @noinline fn assign_slice(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, to: u32, v: Operand, v_token: u32) {
     type := slot_at(c, to).type
     if kind != .assign {
@@ -9609,12 +9630,16 @@ fn range_len(c: *Checker, slot: u32) -> u32 {
         report(c, file, token, .string_read_only, 0, 0)
         return
     }
-    if is_soa(c, type) or is_place(v) and is_soa(c, place_type(c, v)) and is_slice_node(c.files[file].nodes.kinds[node - 1]) {
+    copies := is_slice_node(c.files[file].nodes.kinds[node - 1])
+    if !copies and fills_with_items(c, file, v_token, type, v) {
+        return
+    }
+    if is_soa(c, type) or copies and is_place(v) and is_soa(c, place_type(c, v)) {
         assign_rows(c, file, node, to, v, v_token)
         return
     }
     elem := TypeId(c.types[type].arg0)
-    if !is_slice_node(c.files[file].nodes.kinds[node - 1]) {
+    if !copies {
         fill_slice(c, file, node, to, elem, v, v_token)
         return
     }
@@ -16450,7 +16475,7 @@ fn kept_text(c: *Checker, text: [*]u8, size: u64) -> NameId {
         while text[len] in 0x80..=0xBF {
             len -= 1
         }
-        text[len:dots.len] = dots.ptr[0:dots.len]
+        text[len:dots.len] = dots[0..]
         len += dots.len
     }
     return kept_name(c, text, u32(len))

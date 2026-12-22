@@ -128,6 +128,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "not_indexable", "`%T` can't be indexed" },
     .{ "not_iterable", "`%T` can't be looped over; a `for` goes over a range such as `0..n`, an array, a slice, a list or a string" },
     .{ "string_read_only", "a `string` is read-only, so its bytes can't be assigned or pointed to" },
+    .{ "fill_with_items", "this fills the slice with one `%U`; to copy the items of a `%T`, take a slice of it, as in `x[0..]`" },
     .{ "not_index", "an index must be an integer, found `%T`" },
     .{ "index_range", "index %v is out of range for `%U`" },
     .{ "slice_order", "this slice starts at %v, after its end" },

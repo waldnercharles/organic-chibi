@@ -765,7 +765,7 @@ fn parse_path(c: *Checker, file: u32, token: u32) -> [*]u8 {
     end := n + suffix.len + 10 - at
     path := bitcast([*]u8, arena_alloc(c.names.arena, u64(end) + 1, 1))
     path[0:n] = f.path[0:n]
-    path[n:suffix.len] = suffix.ptr[0:suffix.len]
+    path[n:suffix.len] = suffix[0..]
     path[n + suffix.len:10 - at] = digits[at:10 - at]
     path[end] = 0
     return path

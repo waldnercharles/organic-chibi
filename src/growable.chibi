@@ -411,7 +411,7 @@ fn prefixed_name(c: *Checker, prefix: string, name: NameId) -> NameId {
     n := names_get(c.names, name)
     len := u32(prefix.len) + n.len
     text := bitcast([*]u8, arena_alloc(c.names.arena, u64(len), 1))
-    text[0:prefix.len] = prefix.ptr[0:prefix.len]
+    text[0:prefix.len] = prefix[0..]
     text[prefix.len:n.len] = n.text[0:n.len]
     return names_intern(c.names, text, len)
 }
@@ -465,7 +465,7 @@ fn hide_own_names(c: *Checker, file: u32, ntokens: u32, prefix: string) {
     src := bitcast([*]u8, arena_alloc(arena, n + SOURCE_PADDING, 16))
     at: u64 = 0
     for line in lines {
-        src[at:u64(line.len)] = line.ptr[0:line.len]
+        src[at:u64(line.len)] = line[0..]
         src[at + u64(line.len)] = '\n'
         at += u64(line.len) + 1
     }
