@@ -144,6 +144,7 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "import", .shape = .node, .label = "import", .shows_name = true },
     .{ .name = "pointer_type", .shape = .node, .arity = 1, .label = "ptr" },
     .{ .name = "pointer_operand", .shape = .node, .arity = 1, .label = "ptr" },
+    .{ .name = "called_type", .shape = .node, .arity = 1, .label = "called" },
     .{ .name = "optional_type", .shape = .node, .arity = 1, .label = "optional" },
     .{ .name = "error_union", .shape = .node, .arity = 2, .label = "!" },
     .{ .name = "error_union_inferred", .shape = .node, .arity = 1, .label = "!" },

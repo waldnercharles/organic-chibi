@@ -6878,22 +6878,45 @@ const GENERIC_CAPTURE: u32 = 3
 const GENERIC_LAYOUT: u32 = 4
 const GENERIC_UNSIGNED: u32 = 5
 
+fn closing_node(kinds: [*]NodeKind, node: u32, start: NodeKind, end: NodeKind, item: NodeKind) -> u32 {
+    depth: u32 = 0
+    {
+        i := node + 1
+        while true {
+            depth += u32(kinds[i] == start)
+            if kinds[i] == end or kinds[i] == item {
+                if depth == 0 {
+                    return i
+                }
+                depth -= 1
+            }
+            i += 1
+        }
+    }
+}
+
+fn opening_node(kinds: [*]NodeKind, node: u32) -> u32 {
+    start := list_starts[kinds[node]]
+    i := node
+    depth: u32 = 1
+    while depth != 0 {
+        i -= 1
+        if kinds[i] == start {
+            depth -= 1
+        } else if list_starts[kinds[i]] == start {
+            depth += 1
+        }
+    }
+    return i
+}
+
 fn subtree_first(kinds: [*]NodeKind, end: u32) -> u32 {
     i := end
     pending: u32 = 1
     while true {
         kind := kinds[i]
-        start := list_starts[kind]
-        if start != .none {
-            depth: u32 = 1
-            while depth != 0 {
-                i -= 1
-                if kinds[i] == start {
-                    depth -= 1
-                } else if list_starts[kinds[i]] == start {
-                    depth += 1
-                }
-            }
+        if list_starts[kind] != .none {
+            i = opening_node(kinds, i)
         }
         pending = pending + u32(node_arity[kind]) - 1
         if pending == 0 {
@@ -7014,22 +7037,19 @@ fn pattern_decl(c: *Checker, file: u32, node: u32) -> u32 {
     return if o.type == OPERAND_FN then o.ref else 0
 }
 
-fn match_instance(c: *Checker, file: u32, call: u32, type: TypeId, base: u32) -> bool {
+fn match_instance(c: *Checker, file: u32, name: u32, call: u32, type: TypeId, base: u32) -> bool {
     d := &c.decls
     kinds := c.files[file].nodes.kinds
-    open := subtree_first(kinds, call)
-    while kinds[open] != .call_args {
-        open += 1
-    }
-    if !(c.types[type].kind in .{TYPE_STRUCT, TYPE_PACKED, TYPE_ENUM, TYPE_UNION}) or kinds[open - 1] != .name {
+    if !(c.types[type].kind in .{TYPE_STRUCT, TYPE_PACKED, TYPE_ENUM, TYPE_UNION}) or kinds[name] != .name {
         return true
     }
     inst := c.types[type].arg0
-    gen := pattern_decl(c, file, open - 1)
+    gen := pattern_decl(c, file, name)
     if gen == 0 or !d[inst].flags.instance or c.copies[d[inst].copy].gen != gen {
         return true
     }
     copy := d[inst].copy
+    open := opening_node(kinds, call)
     e := call - 1
     ok := true
     while e > open and copy != 0 and c.copies[copy].gen == gen {
@@ -7053,6 +7073,7 @@ fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> b
     kinds := c.files[file].nodes.kinds
     e := end
     t := type
+    call := end
     while t != .none {
         k := kinds[e]
         if k == .comptime {
@@ -7062,7 +7083,15 @@ fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> b
             return true
         }
         if k == .call {
-            return match_instance(c, file, e, t, base)
+            call = e
+            e = opening_node(kinds, e) - 1
+            if kinds[e] in .{.pointer_type, .pointer_operand, .optional_type, .slice_type, .many_type, .growable_type, .soa_type, .array_type} {
+                continue
+            }
+            return match_instance(c, file, e, call, t, base)
+        }
+        if k == .called_type {
+            return match_instance(c, file, e - 1, call, t, base)
         }
         tk := c.types[t].kind
         next := TypeId(c.types[t].arg0)
@@ -12881,23 +12910,6 @@ fn append_code(to: *IrCode, from: *IrCode, first: u32, first_extra: u32, first_s
     to.lines.push_all(from.lines[first_line..])
 }
 
-fn closing_node(kinds: [*]NodeKind, node: u32, start: NodeKind, end: NodeKind, item: NodeKind) -> u32 {
-    depth: u32 = 0
-    {
-        i := node + 1
-        while true {
-            depth += u32(kinds[i] == start)
-            if kinds[i] == end or kinds[i] == item {
-                if depth == 0 {
-                    return i
-                }
-                depth -= 1
-            }
-            i += 1
-        }
-    }
-}
-
 fn opens_choice(kind: NodeKind) -> bool {
     return kind in .{.comptime_if_start, .comptime_switch_start, .comptime_for_start}
 }
@@ -15645,7 +15657,8 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
     }
     if c.decls[decl].flags.generic {
         type := is_type_decl_node(c.files[c.decls[decl].file].nodes.kinds[c.decls[decl].root])
-        if c.files[file].nodes.kinds[node + 1] == .call_args {
+        next := c.files[file].nodes.kinds[node + 1]
+        if next == .call_args or type and next == .called_type {
             return Operand.{ .type = OPERAND_FN, .ref = decl }
         }
         return refuse_fn_value(c, file, token, if type then DiagnosticKind.generic_type_value else DiagnosticKind.generic_value)
@@ -16537,6 +16550,22 @@ fn is_name_text(text: [*]u8, len: u64) -> bool {
     }
 }
 
+@cold fn called_type(c: *Checker, decl: u32, node: u32) -> u32 {
+    if c.stack[c.stack.len - 1].operand.type != OPERAND_FN {
+        return node
+    }
+    kinds := c.files[c.body.file].nodes.kinds
+    open := node + 1
+    while kinds[open] != .call_args {
+        open += 1
+    }
+
+    end := closing_node(kinds, open, .call_args, .call, .call)
+    walk(c, decl, open, end + 1)
+    walk(c, decl, node + 1, open)
+    return end
+}
+
 fn child_token(tokens: [*]u32, begin: u32, i: u32) -> u32 {
     return if i > begin then tokens[i - 1] else tokens[i]
 }
@@ -16965,6 +16994,9 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                             push_operand(c, token, bitcast_(c, file, token, type_token, t, value_token, v))
                             break sw258
                         }
+                    }
+                    .called_type => {
+                        i = called_type(c, decl, i)
                     }
                     .pointer_type, .pointer_operand => {
                         {

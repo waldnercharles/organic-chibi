@@ -490,6 +490,13 @@ fn parse_type_expr(p: *Parser) {
     parser_emit(p, .type_expr, p.pos - 1)
 }
 
+@noinline fn parse_operand_type(p: *Parser) -> void {
+    outer := p.operand_types
+    p.operand_types = p.brackets + 1
+    parse_composite_type(p)
+    p.operand_types = outer
+}
+
 fn parse_operand(p: *Parser) -> void {
     at := p.pos
     kind := p.tokens.kinds[at]
@@ -537,9 +544,7 @@ fn parse_operand(p: *Parser) -> void {
             return
         }
         p.pos += 1
-        p.operand_types += 1
-        parse_type(p)
-        p.operand_types -= 1
+        parse_operand_type(p)
         next := p.tokens.kinds[p.pos + 1]
         literal := p.tokens.kinds[p.pos] == .period and next in .{.lbrace, .lbrack}
         parser_emit(p, if literal then NodeKind.pointer_type else NodeKind.pointer_operand, at)
@@ -549,9 +554,7 @@ fn parse_operand(p: *Parser) -> void {
     }
 
     if kind == .lbrack {
-        p.operand_types += 1
-        parse_composite_type(p)
-        p.operand_types -= 1
+        parse_operand_type(p)
         if p.tokens.kinds[p.pos] == .lbrace {
             parser_fail(p, "expected `.{` or `.[` after a type")
             return
@@ -561,9 +564,7 @@ fn parse_operand(p: *Parser) -> void {
     }
 
     if kind == .question {
-        p.operand_types += 1
-        parse_composite_type(p)
-        p.operand_types -= 1
+        parse_operand_type(p)
         parse_postfix(p)
         return
     }
@@ -673,9 +674,7 @@ fn parse_operand(p: *Parser) -> void {
             return
         }
         if kind == .at or kind == .extern and p.tokens.kinds[at + 1] == .fn {
-            p.operand_types += 1
-            parse_composite_type(p)
-            p.operand_types -= 1
+            parse_operand_type(p)
             parse_postfix(p)
             return
         }
@@ -1043,8 +1042,12 @@ fn parse_composite_type(p: *Parser) -> void {
             parser_emit(p, .field, p.pos + 1)
             p.pos += 2
         }
-        if p.tokens.kinds[p.pos] == .lparen and p.operand_types == 0 {
-            parse_type_args(p)
+        if p.tokens.kinds[p.pos] == .lparen {
+            if p.operand_types != p.brackets + 1 {
+                parse_type_args(p)
+            } else if p.brackets != 0 or !starts_line(p) {
+                parser_emit(p, .called_type, p.pos - 1)
+            }
         }
         if p.tokens.kinds[p.pos] == .not {
             if !descend(p) {

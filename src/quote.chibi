@@ -73,7 +73,7 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
     for i in begin..end {
-        if kinds[i] != .name and f.tokens.kinds[tokens[i]] == .ident {
+        if !(kinds[i] in .{.name, .called_type}) and f.tokens.kinds[tokens[i]] == .ident {
             c.named[f.tokens.ids[tokens[i]]].bound = 1
         }
     }
@@ -103,7 +103,7 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
     }
 
     for i in begin..end {
-        if kinds[i] != .name and f.tokens.kinds[tokens[i]] == .ident {
+        if !(kinds[i] in .{.name, .called_type}) and f.tokens.kinds[tokens[i]] == .ident {
             c.named[f.tokens.ids[tokens[i]]].bound = 0
         }
     }
