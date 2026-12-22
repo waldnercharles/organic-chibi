@@ -34,7 +34,8 @@ struct DeclFlags: u32 {
     runtime: bool,
     imported: bool,
     opaque: bool,
-    unused: u2,
+    broken: bool,
+    unused: u1,
 }
 
 const UNDEFINED_SKIP := 64
@@ -172,6 +173,7 @@ struct Diagnostic {
     origin_token: u32,
     name: NameId,
     kind: DiagnosticKind,
+    depth: u16,
 }
 
 struct Member {
@@ -653,6 +655,7 @@ struct Checker {
     c_member: Operand,
     check_imports: bool,
     c_kind: TypeId,
+    quiet_depth: u32,
 }
 
 struct LineStarts {
@@ -730,6 +733,18 @@ fn grow(list: code, cap: code, T: type) -> code {
     }
 }
 
+@cold fn fixed_depth(c: *Checker) -> u32 {
+    n := c.nclaims
+    while n != 0 {
+        d := &c.decls[c.claims[n - 1]]
+        if !d.flags.instance or d.phase >= PHASE_RESOLVED {
+            break
+        }
+        n -= 1
+    }
+    return n
+}
+
 @cold fn report(c: *Checker, file: u32, token: u32, kind: DiagnosticKind, arg: u32, arg2: u32) {
     tokens := &c.files[file].tokens
     c.diags.push(Diagnostic.{
@@ -739,6 +754,7 @@ fn grow(list: code, cap: code, T: type) -> code {
         .arg2 = arg2,
         .name = if tokens.kinds[token] == .dollar then NameId(tokens.ids[token]) else .none,
         .kind = kind,
+        .depth = u16(fixed_depth(c)),
     })
 }
 
@@ -6934,6 +6950,17 @@ fn rest_pick(c: *Checker, gen: u32, a: int, end: int) -> int {
     return pick
 }
 
+@cold fn drop_errors(c: *Checker, first: u32) {
+    n := first
+    for k in first..u32(c.diags.len) {
+        if c.diags[k].depth > c.nclaims {
+            c.diags[n] = c.diags[k]
+            n += 1
+        }
+    }
+    c.diags.resize(n)
+}
+
 @cold fn refuses_generic_count(c: *Checker, file: u32, token: u32, gen: u32, nargs: int, ndiags: u32) -> bool {
     kinds := c.files[c.decls[gen].file].nodes.kinds
     first := params_first(c, gen)
@@ -6964,7 +6991,7 @@ fn rest_pick(c: *Checker, gen: u32, a: int, end: int) -> int {
         return false
     }
 
-    c.diags.resize(ndiags)
+    drop_errors(c, ndiags)
     report(c, file, token, if open then DiagnosticKind.arg_count_variadic else DiagnosticKind.arg_count, if open then required else total, u32(nargs))
     return true
 }
@@ -7073,19 +7100,44 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, candidat
     return inst
 }
 
+@noinline fn settle_instance(c: *Checker, file: u32, token: u32, inst: u32) -> bool {
+    d := &c.decls
+    quiet := fixed_depth(c) < c.quiet_depth
+    if d[inst].flags.broken and quiet {
+        report(c, file, token, .instance_errors, u32(d[inst].name), 0)
+        return false
+    }
+    if d[inst].flags.broken {
+        d[inst].flags.broken = false
+        d[inst].phase = PHASE_DECLARED
+    }
+
+    ndiags := c.diags.len
+    need(c, inst, file, token)
+    if !quiet or c.diags.len == ndiags {
+        return true
+    }
+    d[inst].flags.broken = true
+    d[inst].flags.candidate = true
+    return false
+}
+
 fn call_instance(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first_arg: int, kept: int, receiver: bool) -> Operand {
     d := &c.decls
     ndiags := u32(c.diags.len)
+    open := d[inst].phase < PHASE_RESOLVED or d[inst].flags.broken
     if d[inst].kind != DECL_FN {
-        if d[inst].busy == 0 {
-            need(c, inst, file, token)
+        if open and d[inst].busy == 0 {
+            _ = settle_instance(c, file, token, inst)
         }
         if c.diags.len > ndiags {
             report(c, file, token, .instance_errors, u32(d[inst].name), 0)
         }
         return Operand.{ .type = .type, .ref = u32(d[inst].type) }
     }
-    need(c, inst, file, token)
+    if open and !settle_instance(c, file, token, inst) {
+        return poison
+    }
     if d[inst].flags.rejected {
         d[inst].phase = PHASE_CHECKED
         report(c, file, token, .where_false, u32(d[inst].name), 0)
@@ -7237,6 +7289,8 @@ fn generic_score(c: *Checker, gen: u32, inst: u32, first_arg: int, nargs: int, r
     return if arg == nargs then score else 0
 }
 
+const KEY_BROKEN: u32 = 1
+
 fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, nargs: int, inst: *u32, receiver: bool) -> u32 {
     d := &c.decls
     inst.* = 0
@@ -7247,17 +7301,21 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
     }
     base := u32(c.generic_args.len)
     ndiags := u32(c.diags.len)
+    quiet_depth := c.quiet_depth
+    c.quiet_depth = c.nclaims + 1
     key: u32 = 0
     if deduce(c, file, token, m, first_arg, nargs, base, receiver) {
         inst.* = instance_of(c, m, base, file, token, true)
-        need(c, inst.*, file, token)
-        if !d[inst.*].flags.rejected {
-            key = 2 * generic_score(c, m, inst.*, first_arg, nargs, receiver)
-        }
+        _ = settle_instance(c, file, token, inst.*)
+        f := d[inst.*].flags
+        key = if f.rejected then 0 else if f.broken then KEY_BROKEN else 2 * generic_score(c, m, inst.*, first_arg, nargs, receiver)
     } else {
         c.generic_args.resize(base)
     }
-    c.diags.resize(ndiags)
+    c.quiet_depth = quiet_depth
+    if c.diags.len != ndiags {
+        drop_errors(c, ndiags)
+    }
     return key
 }
 
@@ -7282,10 +7340,14 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
         m = d[m].next
     }
     if best == 0 or ties > 1 {
-        report(c, file, token, if best == 0 then DiagnosticKind.no_overload else DiagnosticKind.ambiguous_overload, u32(d[set].name), 0)
+        report(c, file, token, if best <= KEY_BROKEN then DiagnosticKind.no_overload else DiagnosticKind.ambiguous_overload, u32(d[set].name), 0)
         m = d[set].value
         while m != 0 {
             report(c, file, token, .overload_candidate, u32(d[set].name), m)
+            inst: u32 = 0
+            if best == KEY_BROKEN and overload_key(c, file, token, m, first_arg, nargs, &inst, receiver) == best {
+                _ = settle_instance(c, file, token, inst)
+            }
             m = d[m].next
         }
         return poison

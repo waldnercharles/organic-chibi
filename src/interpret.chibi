@@ -981,6 +981,9 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
                 v = strlen(bitcast(?[*]u8, x[0]))
             } else {
                 limit := eval_extent(e, x[0])
+                if limit == 0 {
+                    return EVAL_ACCESS
+                }
                 p := bitcast([*]u8, x[0])
                 v = EVAL_NONE
                 for j in 0..limit {
@@ -2504,7 +2507,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
         vals[i] = v
         i += 1
     }
-    return eval_fail(e, f, if f.count != 0 then f.count - 1 else 0, TRAP_UNREACHABLE)
+    return eval_fail(e, f, if f.count != 0 then f.count - 1 else 0, if e.c.diags.len != 0 then EVAL_REPORTED else TRAP_UNREACHABLE)
 }
 
 fn eval_start(e: *Evaluator, c: *Checker) -> bool {

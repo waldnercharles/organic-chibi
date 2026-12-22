@@ -138,6 +138,7 @@ typedef struct
     u32 origin_token;
     u32 name;
     u16 kind;
+    u16 depth;
 } Diagnostic;
 
 enum
@@ -681,6 +682,7 @@ typedef struct
     Operand c_member;
     bool check_imports;
     u32 c_kind;
+    u32 quiet_depth;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
