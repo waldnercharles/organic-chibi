@@ -109,8 +109,8 @@ main(int argc, char **argv)
             check_print_diagnostics(stderr, &c);
         }
         const IrCode *code = &c.ir.code;
-        ir_count = code->count;
-        ir_bytes = 13ull * code->count + 4ull * code->nextra + sizeof(IrSlot) * code->nslots + sizeof(IrConst) * code->nconsts;
+        ir_count = code->ops.len;
+        ir_bytes = 13ull * code->ops.len + 4ull * code->extra.len + sizeof(IrSlot) * code->slots.len + sizeof(IrConst) * code->consts.len;
         check_free(&c);
         cpu_counters(&i1, &c1);
         clock_gettime(CLOCK_MONOTONIC, &t1);

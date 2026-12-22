@@ -1557,7 +1557,7 @@ put_wrappers(FILE *out, const Package *p, const char *prefix)
     const Checker *c = &p->c;
     for (u32 f = 0; f < c->ir.nfuncs; f++) {
         const IrFunc *fn = &c->ir.funcs[f];
-        const IrSlot *slots = c->ir.code.slots + fn->first_slot;
+        const IrSlot *slots = c->ir.code.slots.ptr + fn->first_slot;
         bool plain = fn->nparams <= 4 && integer_name((u32)c->types.arg1[c->decls.type[fn->decl]]);
         for (u32 s = 0; s < fn->nparams; s++) {
             plain &= integer_name(slots[s].type) != NULL;
@@ -1686,7 +1686,7 @@ call_e4(E4 *f, const int64_t *args, double d, int64_t *result)
 static bool
 takes_two_ints(const Checker *c, const IrFunc *fn)
 {
-    const IrSlot *slots = c->ir.code.slots + fn->first_slot;
+    const IrSlot *slots = c->ir.code.slots.ptr + fn->first_slot;
     u32 ret = (u32)c->types.arg1[c->decls.type[fn->decl]];
     return fn->nparams == 2 && slots[0].type == TYPE_ID_I64 && slots[1].type == TYPE_ID_I64 &&
            ret == TYPE_ID_I64;

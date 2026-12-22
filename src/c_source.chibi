@@ -198,8 +198,8 @@ export fn c_source_unsupported(c: *Checker) -> ?[*]u8 {
 }
 
 fn needs_vector_helpers(code: *IrCode) -> bool {
-    for g in u32(0)..code.count {
-        if code.kinds[g] in .{.lookup, .top_bits} {
+    for g in 0..code.ops.len {
+        if code.ops[g].kind in .{.lookup, .top_bits} {
             return true
         }
     }
@@ -212,8 +212,8 @@ fn put_vector_helpers(out: *Writer) {
 
 fn c_source_value_type(s: *Source, i: u32) -> TypeId {
     g := s.fn.first + i
-    kind := s.code.kinds[g]
-    type := s.code.types[g]
+    kind := s.code.ops[g].kind
+    type := s.code.ops[g].type
     if kind in .eq..=.mul_overflows {
         return if s.c.types[type].kind == TYPE_VECTOR then type else .bool
     }
@@ -225,17 +225,17 @@ fn c_source_value_type(s: *Source, i: u32) -> TypeId {
 
 fn produces(s: *Source, i: u32) -> bool {
     g := s.fn.first + i
-    kind := s.code.kinds[g]
-    type := s.code.types[g]
+    kind := s.code.ops[g].kind
+    type := s.code.ops[g].type
     if kind in .call..=.call_value {
         k := s.c.types[type].kind
         return type != .void and k != TYPE_STRUCT and k != TYPE_ARRAY
     }
-    return kind < .call or kind == .end and type != .none or kind == .quote and s.code.as[g] in .{QUOTE_CLOSE, QUOTE_PARSE} or kind == .meta
+    return kind < .call or kind == .end and type != .none or kind == .quote and s.code.ops[g].a in .{QUOTE_CLOSE, QUOTE_PARSE} or kind == .meta
 }
 
 fn extra(s: *Source, b: u32) -> [*]u32 {
-    return s.code.extra + s.fn.first_extra + b
+    return s.code.extra.ptr + s.fn.first_extra + b
 }
 
 fn put_constant(s: *Source, bits_in: u64, type: TypeId) -> void {
@@ -312,7 +312,7 @@ fn put_operand(s: *Source, x: u32) {
 }
 
 fn is_length(s: *Source, slot: u32) -> bool {
-    slots := s.code.slots + s.fn.first_slot
+    slots := s.code.slots.ptr + s.fn.first_slot
     return slot > 0 and s.c.types[slots[slot - 1].type].kind == TYPE_SLICE
 }
 
@@ -336,7 +336,7 @@ fn put_slot_name(s: *Source, slot: u32) {
 }
 
 fn put_slot(s: *Source, slot: u32, object: bool) {
-    slots := s.code.slots + s.fn.first_slot
+    slots := s.code.slots.ptr + s.fn.first_slot
     if is_length(s, slot) {
         put_slot_name(s, slot - 1)
         write(s.out, ".len")
@@ -822,7 +822,7 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
     put_name(s, fn_.decl)
     write(s.out, "(void *ctx")
 
-    slots := s.code.slots + fn_.first_slot
+    slots := s.code.slots.ptr + fn_.first_slot
     {
         p: u32 = 0
         while p < fn_.nparams {
@@ -945,10 +945,10 @@ fn consume(s: *Source, x: u32) -> u32 {
 
 fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
     g := s.fn.first + i
-    kind := s.code.kinds[g]
-    type := s.code.types[g]
-    a := s.code.as[g]
-    b := s.code.bs[g]
+    kind := s.code.ops[g].kind
+    type := s.code.ops[g].type
+    a := s.code.ops[g].a
+    b := s.code.ops[g].b
     n: u32 = 0
     switch kind {
         .load, .addr, .data, .second, .global, .c_global, .callback, .block, .loop, .repeat, .nop, .case => {}
@@ -981,7 +981,7 @@ fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
             }
         }
         .else, .end => {
-            if type != .none and s.code.kinds[s.fn.first + s.stack[depth - 1]] == .if {
+            if type != .none and s.code.ops[s.fn.first + s.stack[depth - 1]].kind == .if {
                 n += consume(s, a)
                 if is_pair_type(s.c, type) {
                     n += consume(s, b)
@@ -1043,8 +1043,8 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
 
 @noinline fn find_ends(s: *Source) {
     fn_ := s.fn
-    kinds := s.code.kinds + fn_.first
-    slots := s.code.slots + fn_.first_slot
+    ops := s.code.ops[fn_.first..]
+    slots := s.code.slots.ptr + fn_.first_slot
     depth: u32 = 0
     npending: u32 = 0
     unconsumed: u32 = 0
@@ -1053,9 +1053,9 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
         s.links[i] = NONE
         s.labels[i] = 0
         s.folded[i] = 0
-        kind := kinds[i]
+        kind := ops[i].kind
         if unconsumed != 0 and kind == .store {
-            unconsumed -= invalidate(s, npending, s.code.as[fn_.first + i])
+            unconsumed -= invalidate(s, npending, ops[i].a)
         }
         if unconsumed != 0 {
             unconsumed -= consume_operands(s, i, depth)
@@ -1066,7 +1066,7 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
             }
         }
         if kind == .load {
-            a := s.code.as[fn_.first + i]
+            a := ops[i].a
             if is_length(s, a) or folds(s.c, slots[a].type) {
                 if unconsumed == 0 {
                     npending = 0
@@ -1589,10 +1589,10 @@ fn c_source_is_pair(c: *Checker, type: TypeId) -> bool {
 fn put_instruction(s: *Source, i: u32) {
     c := s.c
     g := s.fn.first + i
-    kind := s.code.kinds[g]
-    type := s.code.types[g]
-    a := s.code.as[g]
-    b := s.code.bs[g]
+    kind := s.code.ops[g].kind
+    type := s.code.ops[g].type
+    a := s.code.ops[g].a
+    b := s.code.ops[g].b
     sw529: switch kind {
         .load => {
             if s.folded[i] == 0 {
@@ -1787,7 +1787,7 @@ fn put_instruction(s: *Source, i: u32) {
         }
         .else => {
             {
-                cond := s.code.as[s.fn.first + s.opens[i]]
+                cond := s.code.ops[s.fn.first + s.opens[i]].a
                 if cond & IR_CONST {
                     if is_true(s, cond) {
                         s.skip = s.ends[i]
@@ -1807,7 +1807,7 @@ fn put_instruction(s: *Source, i: u32) {
             }
         }
         .end => {
-            if s.code.kinds[s.fn.first + s.opens[i]] == .if {
+            if s.code.ops[s.fn.first + s.opens[i]].kind == .if {
                 if type != .none {
                     put_line(s, "v%u = %o;", u64(i), u64(a))
                     if c_source_is_pair(s.c, type) {
@@ -1926,7 +1926,7 @@ fn slot_name_kind(s: *Source, id: NameId) -> u8 {
 
 fn name_slots(s: *Source) {
     fn_ := s.fn
-    slots := s.code.slots + fn_.first_slot
+    slots := s.code.slots.ptr + fn_.first_slot
     s.mark += 1
     for k in 0..fn_.nslots {
         name := slots[k].name
@@ -1965,7 +1965,7 @@ fn put_function(s: *Source, fn_: *IrFunc) {
     write(s.out, "\n{\n")
     s.depth = 1
 
-    slots := s.code.slots + fn_.first_slot
+    slots := s.code.slots.ptr + fn_.first_slot
     for k in fn_.nparams..fn_.nslots {
         if !is_length(s, k) {
             indent(s)
@@ -1980,7 +1980,7 @@ fn put_function(s: *Source, fn_: *IrFunc) {
     }
 
     file := s.c.decls[fn_.decl].file
-    lines := s.code.lines + fn_.first_line
+    lines := s.code.lines.ptr + fn_.first_line
     i: u32 = 0
     for k in 0..fn_.nlines {
         if lines[k].end <= s.skip {
@@ -1994,7 +1994,7 @@ fn put_function(s: *Source, fn_: *IrFunc) {
                     break next537
                 }
                 put_instruction(s, i)
-                if s.labels[i] != 0 or s.code.kinds[fn_.first + i] == .loop {
+                if s.labels[i] != 0 or s.code.ops[fn_.first + i].kind == .loop {
                     put_line(s, "L%u:;", u64(i))
                 }
             }
@@ -2053,7 +2053,7 @@ fn mark_reached_structs(s: *Source, needed: [*]u8) {
     ir := &c.ir
     for f in 0..ir.nfuncs {
         if s.reach.funcs[f] {
-            slots := ir.code.slots + ir.funcs[f].first_slot
+            slots := ir.code.slots.ptr + ir.funcs[f].first_slot
             for k in 0..ir.funcs[f].nslots {
                 mark_struct(c, needed, slots[k].type)
             }
@@ -2145,7 +2145,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
             continue
         }
         fn_ := &ir.funcs[f]
-        slots := ir.code.slots + fn_.first_slot
+        slots := ir.code.slots.ptr + fn_.first_slot
         put_array_type(&s, return_type(c, c.decls[fn_.decl].type), seen)
         for p in 0..fn_.nparams {
             put_array_type(&s, slots[p].type, seen)

@@ -239,7 +239,7 @@ main(int argc, char **argv)
         u64 i4;
         u64 c4 = cpu_cycles(&i4);
         u64 a4 = all_cycles();
-        ir_count = c.ir.code.count;
+        ir_count = c.ir.code.ops.len;
         words = native.code_size / sizeof(u32);
 
         native_free(&native);

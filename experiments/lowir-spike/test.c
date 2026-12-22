@@ -69,7 +69,7 @@ put_prototypes(FILE *out, const Package *p, const char *prefix)
     const Checker *c = &p->c;
     for (u32 f = 0; f < c->ir.nfuncs; f++) {
         const IrFunc *fn = &c->ir.funcs[f];
-        const IrSlot *slots = c->ir.code.slots + fn->first_slot;
+        const IrSlot *slots = c->ir.code.slots.ptr + fn->first_slot;
         const char *result = integer_name((u32)c->types.arg1[c->decls.type[fn->decl]]);
         bool plain = fn->nparams <= 4 && result;
         for (u32 s = 0; s < fn->nparams; s++) {

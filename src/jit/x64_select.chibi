@@ -345,9 +345,9 @@ fn tests_zero(e: *Emit, i: u32) -> bool {
         return false
     }
     at := e.fn.first + i + 1
-    kind := e.ir.kinds[at]
-    b := e.ir.bs[at]
-    return kind in .{.eq, .ne} and e.ir.as[at] == i and b & IR_CONST and jit_constant_bits(e, b) == 0
+    kind := e.ir.ops[at].kind
+    b := e.ir.ops[at].b
+    return kind in .{.eq, .ne} and e.ir.ops[at].a == i and b & IR_CONST and jit_constant_bits(e, b) == 0
 }
 
 fn test_mask(e: *Emit, w: u32, r: u32, mask: u64, tmp: u32) {
@@ -707,7 +707,7 @@ fn compare_cond(e: *Emit, kind: IrKind, type: TypeId) -> u8 {
 
 fn flag_result(e: *Emit, i: u32, cond: u8) {
     next := e.fn.first + i + 1
-    if i + 1 < e.fn.count and e.ir.kinds[next] == .if and e.ir.as[next] == i {
+    if i + 1 < e.fn.count and e.ir.ops[next].kind == .if and e.ir.ops[next].a == i {
         e.fused = i
         e.fused_cond = cond
         return
@@ -1303,7 +1303,7 @@ fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
     to_bits := exact_width(e.c, to)
     to_signed := is_signed(tt)
     members := e.c.types[to].kind == TYPE_ENUM
-    trap := if members then u8(TRAP_RANGE) else u8(e.ir.bs[e.fn.first + i])
+    trap := if members then u8(TRAP_RANGE) else u8(e.ir.ops[e.fn.first + i].b)
     ra: u32 = SCRATCH
     if is_wide(from) {
         from = narrow_wide(e, a, from, to_signed)
@@ -1339,7 +1339,7 @@ fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
         move_narrower(e, tt, from, d, ra)
     }
     if members {
-        check_member(e, d, tt, e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first + i])
+        check_member(e, d, tt, e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[e.fn.first + i].b)
     }
 }
 
@@ -1371,7 +1371,7 @@ fn consumed_next(e: *Emit, v: u32) -> bool {
     if v + 1 >= e.fn.count {
         return false
     }
-    kind := e.ir.kinds[e.fn.first + v + 1]
+    kind := e.ir.ops[e.fn.first + v + 1].kind
     return kind in .{.store, .ret, .call, .call_c, .call_value}
 }
 
@@ -1386,10 +1386,10 @@ fn half_target(e: *Emit, i: u32, half: u32) -> u8 {
     }
     g := e.fn.first + at
     s := g + half
-    if e.ir.kinds[g] != .store or e.ir.kinds[s] != .store or e.ir.bs[s] != i + half {
+    if e.ir.ops[g].kind != .store or e.ir.ops[s].kind != .store or e.ir.ops[s].b != i + half {
         return NO_REG
     }
-    h := e.slot_regs[e.ir.as[s]]
+    h := e.slot_regs[e.ir.ops[s].a]
     return u8((if h != NO_REG and !aliased(e, u32(h)) then u32(h) else NO_REG) & 255)
 }
 
@@ -1547,7 +1547,7 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
         return
     }
 
-    base := e.ir.types[e.fn.first + a]
+    base := e.ir.ops[e.fn.first + a].type
     r := fetch_index(e, b, SCRATCH2)
     if check_index_checked(e.c, base) {
         check_bound(e, r, t[t[base].arg0].arg1, CC_AE)
@@ -1561,7 +1561,7 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
 }
 
 @noinline fn index_len(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
-    x := e.ir.extra + e.fn.first_extra + b
+    x := e.ir.extra.ptr + e.fn.first_extra + b
     len := x[0]
     at := x[1]
     size := check_type_size(e.c, TypeId(e.c.types[type].arg0))
@@ -1635,7 +1635,7 @@ fn subtract_from(e: *Emit, d: u32, r: u32, k: u64) {
 }
 
 @noinline fn slice(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
-    x := e.ir.extra + e.fn.first_extra + b
+    x := e.ir.extra.ptr + e.fn.first_extra + b
     len := x[0]
     lo := x[1]
     hi := if kind == .slice then x[2] else len
@@ -1898,7 +1898,7 @@ fn store_value(e: *Emit, t: Info, r: u32, p: u32, offset: i32) {
 }
 
 @noinline fn store_flagged(e: *Emit, type: TypeId, a: u32, b: u32) {
-    x := e.ir.extra + e.fn.first_extra + b
+    x := e.ir.extra.ptr + e.fn.first_extra + b
     t := e.info[type]
     size := i32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
     p := fetch(e, a, SCRATCH)
@@ -1923,7 +1923,7 @@ fn store_word(e: *Emit, p: u32, offset: i32, x: u32) {
 }
 
 @noinline fn select_store_pair(e: *Emit, a: u32, b: u32) {
-    x := e.ir.extra + e.fn.first_extra + b
+    x := e.ir.extra.ptr + e.fn.first_extra + b
     p := fetch(e, a, SCRATCH)
     store_word(e, p, 0, x[0])
     store_word(e, p, 8, x[1])
@@ -2221,7 +2221,7 @@ fn argument_info(e: *Emit, x: u32) -> Info {
     if x & IR_CONST {
         return operand_info(e, x)
     }
-    return e.info[e.ir.types[e.fn.first + x]]
+    return e.info[e.ir.ops[e.fn.first + x].type]
 }
 
 fn variadic_class(e: *Emit, x: u32) -> u32 {
@@ -2351,7 +2351,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
                 cls := p >> PLAN_CLASS & 7
                 word := p & PLAN_AT
                 if cls == ARG_STRUCT {
-                    push_struct(e, word, args[j], e.ir.types[e.fn.first + args[j]])
+                    push_struct(e, word, args[j], e.ir.ops[e.fn.first + args[j]].type)
                 } else if cls == ARG_WIDE {
                     fetch_wide(e, args[j], SCRATCH, SCRATCH2)
                     rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, 8 * word), false)
@@ -2386,7 +2386,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
                 } else if cls == ARG_FLOAT {
                     move_into(e, at, args[j], true)
                 } else if cls == ARG_STRUCT {
-                    pass_struct(e, at, args[j], e.ir.types[e.fn.first + args[j]])
+                    pass_struct(e, at, args[j], e.ir.ops[e.fn.first + args[j]].type)
                 } else if cls == ARG_WIDE {
                     fetch_wide(e, args[j], u32(INT_ARG_REGS[at]), u32(INT_ARG_REGS[at + 1]))
                 }
@@ -2415,7 +2415,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
 @inline fn select_call(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32, n: *Native) {
     ints: u32 = if kind == .call then FIRST_INT_ARG else 0
     fn_ := callee_type(e, i)
-    args := e.ir.extra + e.fn.first_extra + b
+    args := e.ir.extra.ptr + e.fn.first_extra + b
     plan := plan_of(e, fn_)
     if type != .void and !passable(e, type) {
         refuse(e, select_unsupported(e, type))
@@ -2583,7 +2583,7 @@ fn prefetch_at(e: *Emit, a: u32) {
     t := e.info[type]
     w := width(t)
     mask: u64 = if w != 0 then 0xFFFFFFFFFFFFFFFF else 0xFFFFFFFF
-    x := e.ir.extra + e.fn.first_extra + b
+    x := e.ir.extra.ptr + e.fn.first_extra + b
     n := x[0]
     fallback := x[1]
     r := fetch(e, a, SCRATCH)
@@ -2656,7 +2656,7 @@ fn prefetch_at(e: *Emit, a: u32) {
         patch_one(&e.as, e.branches[k].at, arms[e.branches[k].target])
     }
     if o.table != NO_VALUE {
-        x := e.ir.extra + e.fn.first_extra + e.ir.bs[e.fn.first + o.target]
+        x := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[e.fn.first + o.target].b
         fallback := if x[1] == NO_VALUE then o.stub else arms[x[1]]
         entry := fallback -% o.table
         for k in 0..o.span {
@@ -2684,10 +2684,10 @@ fn outgoing_bytes(e: *Emit) -> u32 {
     most: u32 = 0
     for i in 0..fn_.count {
         at := fn_.first + i
-        if !(e.ir.kinds[at] in .call..=.call_value) {
+        if !(e.ir.ops[at].kind in .call..=.call_value) {
             continue
         }
-        n := stack_args(e, callee_type(e, i), e.ir.extra + fn_.first_extra + e.ir.bs[at])
+        n := stack_args(e, callee_type(e, i), e.ir.extra.ptr + fn_.first_extra + e.ir.ops[at].b)
         if n > most {
             most = n
         }
@@ -2754,7 +2754,7 @@ fn keep_params(e: *Emit) -> u32 {
 
 fn pin_locals(e: *Emit) {
     fn_ := e.fn
-    slots := e.ir.slots + fn_.first_slot
+    slots := e.ir.slots.ptr + fn_.first_slot
     e.slot_regs = jit_grow(e.slot_regs, &e.slot_regs_cap, fn_.nslots + 1, sizeof(u8))!!
     e.slot_regs[0:fn_.nslots] = NO_REG
     e.saved_int = 0
@@ -3685,7 +3685,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
             {
                 o := find_open(e, a)
                 copy_quarters(e, transfer_home(e), b)
-                falls := i + 1 < e.fn.count and e.ir.kinds[e.fn.first + i + 1] == .end and o == &e.open[e.nopen - 1]
+                falls := i + 1 < e.fn.count and e.ir.ops[e.fn.first + i + 1].kind == .end and o == &e.open[e.nopen - 1]
                 if !falls {
                     jump_later(&e.as, &o!!.ends)
                 }
@@ -3898,7 +3898,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
             {
                 o := find_open(e, a)
                 move_lanes(e, LANES, b)
-                falls := i + 1 < e.fn.count and e.ir.kinds[e.fn.first + i + 1] == .end and o == &e.open[e.nopen - 1]
+                falls := i + 1 < e.fn.count and e.ir.ops[e.fn.first + i + 1].kind == .end and o == &e.open[e.nopen - 1]
                 if !falls {
                     jump_later(&e.as, &o!!.ends)
                 }

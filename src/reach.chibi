@@ -54,11 +54,11 @@ fn reach_funcs(c: *Checker, r: *Reach) {
         n -= 1
         fn_ := &ir.funcs[todo[n]]
         for i in fn_.first..fn_.first + fn_.count {
-            kind := code.kinds[i]
+            kind := code.ops[i].kind
             if kind == .call {
-                mark_func(c, r, todo, &n, code.as[i])
+                mark_func(c, r, todo, &n, code.ops[i].a)
             } else if kind == .callback {
-                mark_func(c, r, todo, &n, code.bs[i])
+                mark_func(c, r, todo, &n, code.ops[i].b)
             }
         }
     }
@@ -67,7 +67,7 @@ fn reach_funcs(c: *Checker, r: *Reach) {
 
 fn first_op(code: *IrCode, f: *IrFunc, kind: IrKind) -> u32 {
     for i in 0..f.count {
-        if code.kinds[f.first + i] == kind {
+        if code.ops[f.first + i].kind == kind {
             return i
         }
     }
@@ -98,7 +98,7 @@ fn line_token(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
         file := c.decls[fn_.decl].file
         at := first_op(&ir.code, fn_, .meta)
         if at != NO_SLOT {
-            name := ir.code.as[fn_.first + at]
+            name := ir.code.ops[fn_.first + at].a
             report(c, file, line_token(&ir.code, fn_, at), if NameId(name) == .type then DiagnosticKind.type_run_time else DiagnosticKind.meta_run_time, name, 0)
             continue
         }
@@ -127,8 +127,8 @@ fn reach_objects(c: *Checker, r: *Reach, live: [*]bool) {
         if r.funcs[f] {
             fn_ := &ir.funcs[f]
             for i in fn_.first..fn_.first + fn_.count {
-                if code.kinds[i] == .data {
-                    mark_object(live, todo, &n, object_of(ir, code.as[i]))
+                if code.ops[i].kind == .data {
+                    mark_object(live, todo, &n, object_of(ir, code.ops[i].a))
                 }
             }
         }

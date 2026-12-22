@@ -129,17 +129,28 @@ const VEX_F2 := 3
 const MAP_0F := 1
 const MAP_0F38 := 2
 
-align_loop_nops: [9][9]u8 = .[
-    .[0, 0, 0, 0, 0, 0, 0, 0, 0],
-    .[144, 0, 0, 0, 0, 0, 0, 0, 0],
-    .[102, 144, 0, 0, 0, 0, 0, 0, 0],
-    .[15, 31, 0, 0, 0, 0, 0, 0, 0],
-    .[15, 31, 64, 0, 0, 0, 0, 0, 0],
-    .[15, 31, 68, 0, 0, 0, 0, 0, 0],
-    .[102, 15, 31, 68, 0, 0, 0, 0, 0],
-    .[15, 31, 128, 0, 0, 0, 0, 0, 0],
-    .[15, 31, 132, 0, 0, 0, 0, 0, 0],
-]
+fn loop_padding() -> [16][16]u8 {
+    nops: [9][8]u8 = .[
+        .[0, 0, 0, 0, 0, 0, 0, 0],
+        .[144, 0, 0, 0, 0, 0, 0, 0],
+        .[102, 144, 0, 0, 0, 0, 0, 0],
+        .[15, 31, 0, 0, 0, 0, 0, 0],
+        .[15, 31, 64, 0, 0, 0, 0, 0],
+        .[15, 31, 68, 0, 0, 0, 0, 0],
+        .[102, 15, 31, 68, 0, 0, 0, 0],
+        .[15, 31, 128, 0, 0, 0, 0, 0],
+        .[15, 31, 132, 0, 0, 0, 0, 0],
+    ]
+    rows: [16][16]u8
+    for pad in 0..16 {
+        head := if pad > 8 then 8 else pad
+        rows[pad][0:head] = nops[head][0:head]
+        rows[pad][head:pad - head] = nops[pad - head][0:pad - head]
+    }
+    return rows
+}
+
+align_loop_nops: [16][16]u8 = loop_padding()
 
 fn put(as: *Assembler, byte: u8) {
     as.at[0] = byte
@@ -745,12 +756,8 @@ fn skip_unless_flags(as: *Assembler, list: *u32, cond: u8) {
 
 fn align_loop(as: *Assembler) {
     pad := u32(-%bitcast(u64, as.at) & 15)
-    while pad != 0 {
-        n := if pad > 8 then 8 else pad
-        as.at[0:n] = align_loop_nops[n][0:n]
-        as.at = as.at + n
-        pad -= n
-    }
+    as.at[0:16] = align_loop_nops[pad][0:16]
+    as.at = as.at + pad
 }
 
 fn sp_address(as: *Assembler, d: u32, offset: u32) {

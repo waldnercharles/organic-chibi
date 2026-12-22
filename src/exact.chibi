@@ -18,12 +18,8 @@ struct Exact {
 }
 
 struct Exacts {
-    values: [*]Exact = undefined,
-    count: u32,
-    cap: u32,
-    limbs: [*]u64 = undefined,
-    nlimbs: u32,
-    limbs_cap: u32,
+    values: [..]Exact,
+    limbs: [..]u64,
 }
 
 struct Mag {
@@ -425,29 +421,17 @@ fn mag_pow10(m: *Mag, k_in: u32) {
     }
 }
 
-fn add_value(e: *Exacts) -> *Exact {
-    if e.count == e.cap {
-        e.cap *= 2
-        e.values = bitcast([*]Exact, realloc(bitcast(?[*]u8, e.values), u64(e.cap) * sizeof(Exact))!!)
-    }
-    count_old := e.count
-    e.count += 1
-    return &e.values[count_old]
+fn add_value(e: *Exacts, x: Exact) -> u32 {
+    e.values.push(x)
+    return u32(e.values.len) - 1
 }
 
 export fn exact_int(e: *Exacts, v: int) -> u32 {
-    x := add_value(e)
-    x.* = Exact.{ .small = v }
-    return e.count - 1
+    return add_value(e, Exact.{ .small = v })
 }
 
 export fn exacts_init(e: *Exacts) {
     e.* = Exacts.{}
-    e.cap = 64
-    e.values = bitcast([*]Exact, malloc(u64(e.cap) * sizeof(Exact))!!)
-    e.limbs_cap = 64
-    e.limbs = bitcast([*]u64, malloc(u64(e.limbs_cap) * sizeof(u64))!!)
-
     zero := exact_int(e, 0)
     one := exact_int(e, 1)
     minus_one := exact_int(e, -1)
@@ -457,8 +441,8 @@ export fn exacts_init(e: *Exacts) {
 }
 
 export fn exacts_free(e: *Exacts) {
-    free(bitcast(?[*]u8, e.values))
-    free(bitcast(?[*]u8, e.limbs))
+    e.values.free()
+    e.limbs.free()
 }
 
 fn load(e: *Exacts, a: u32, num: *Mag, den: *Mag, negative: *bool) {
@@ -491,26 +475,20 @@ fn store(e: *Exacts, num: *Mag, den: *Mag, negative: bool) -> u32 {
     }
 
     dn := if integer then 0 else den.n
-    need := num.n + dn
-    if e.nlimbs + need > e.limbs_cap {
-        e.limbs_cap = (e.nlimbs + need) * 2
-        e.limbs = bitcast([*]u64, realloc(bitcast(?[*]u8, e.limbs), u64(e.limbs_cap) * sizeof(u64))!!)
+    first := e.limbs.len
+    for w in num.w[0:num.n] {
+        e.limbs.push(w)
     }
-
-    first := e.nlimbs
-    e.limbs[first:num.n] = num.w[0:num.n]
-    e.limbs[first + num.n:dn] = den.w[0:dn]
-    e.nlimbs += need
-
-    x := add_value(e)
-    x.* = Exact.{
-        .small = int(first),
+    for w in den.w[0:dn] {
+        e.limbs.push(w)
+    }
+    return add_value(e, Exact.{
+        .small = first,
         .num = u16(num.n & 65535),
         .den = u16(dn & 65535),
         .big = true,
         .negative = negative and num.n != 0,
-    }
-    return e.count - 1
+    })
 }
 
 fn finish(e: *Exacts, num: *Mag, den: *Mag, negative: bool, limit: u32, status: *u32) -> u32 {

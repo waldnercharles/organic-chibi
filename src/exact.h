@@ -50,12 +50,8 @@ enum
 
 typedef struct
 {
-    Exact *values;
-    u32 count;
-    u32 cap;
-    u64 *limbs;
-    u32 nlimbs;
-    u32 limbs_cap;
+    GROWABLE(Exact) values;
+    GROWABLE(u64) limbs;
 } Exacts;
 
 void exacts_init(Exacts *e);

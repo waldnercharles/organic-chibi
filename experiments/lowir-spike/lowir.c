@@ -333,7 +333,7 @@ static u32
 chibi_signature(Lower *l, const IrFunc *fn)
 {
     const Checker *c = l->c;
-    const IrSlot *slots = l->code->slots + fn->first_slot;
+    const IrSlot *slots = l->code->slots.ptr + fn->first_slot;
     u32 n = 0;
     l->params[n++] = CPPGM_TYPE_PTR;
     for (u32 p = 0; p < fn->nparams; p++) {
@@ -725,7 +725,7 @@ commit(Lower *l)
 static IrConst
 constant_at(const Lower *l, u32 x)
 {
-    return l->code->consts[l->fn->first_const + (x & ~IR_CONST)];
+    return l->code->consts.ptr[l->fn->first_const + (x & ~IR_CONST)];
 }
 
 static u64
@@ -859,8 +859,8 @@ static u32
 value_type(const Lower *l, u32 i)
 {
     u32 g = l->fn->first + i;
-    u8 kind = l->code->kinds[g];
-    u32 type = l->code->types[g];
+    u8 kind = l->code->ops.kind[g];
+    u32 type = l->code->ops.type[g];
     if (kind >= IR_EQ && kind <= IR_MUL_OVERFLOWS) {
         return l->c->types.kind[type] == TYPE_VECTOR ? type : TYPE_ID_BOOL;
     }
@@ -879,7 +879,7 @@ operand_type(const Lower *l, u32 x)
 static const u32 *
 extra(const Lower *l, u32 b)
 {
-    return l->code->extra + l->fn->first_extra + b;
+    return l->code->extra.ptr + l->fn->first_extra + b;
 }
 
 static int64_t
@@ -926,7 +926,7 @@ change_int(Lower *l, LowirValue v, CppgmType from, Scalar fs, CppgmType to, Scal
 static bool
 is_length(const Lower *l, u32 k)
 {
-    const IrSlot *slots = l->code->slots + l->fn->first_slot;
+    const IrSlot *slots = l->code->slots.ptr + l->fn->first_slot;
     return k > 0 && l->c->types.kind[slots[k - 1].type] == TYPE_SLICE;
 }
 
@@ -941,7 +941,7 @@ static LowirValue
 load_slot(Lower *l, u32 k)
 {
     const Checker *c = l->c;
-    const IrSlot *slots = l->code->slots + l->fn->first_slot;
+    const IrSlot *slots = l->code->slots.ptr + l->fn->first_slot;
     if (k < l->fn->nparams && l->slots[k] == NONE) {
         return temp(1 + k);
     }
@@ -964,7 +964,7 @@ static void
 store_slot(Lower *l, u32 k, LowirValue v)
 {
     const Checker *c = l->c;
-    const IrSlot *slots = l->code->slots + l->fn->first_slot;
+    const IrSlot *slots = l->code->slots.ptr + l->fn->first_slot;
     if (is_length(l, k) && l->addressed[k - 1]) {
         store(l, CPPGM_TYPE_I64, v, offset(l, slot_address(l, k - 1), 8));
     } else if (is_length(l, k)) {
@@ -1625,7 +1625,7 @@ float_to_int(Lower *l, LowirValue x, CppgmType from_type, CppgmType to_type, Sca
 static bool
 holds_count(const Lower *l, u32 a, Scalar to)
 {
-    u8 k = l->code->kinds[l->fn->first + a];
+    u8 k = l->code->ops.kind[l->fn->first + a];
     bool count = k == IR_TRAILING_ZEROS || k == IR_LEADING_ZEROS || k == IR_COUNT_ONES;
     return count && to.bits - to.sign >= 8;
 }
@@ -1777,7 +1777,7 @@ static void
 store_end(Lower *l, u32 e, u32 x, u32 y)
 {
     const Checker *c = l->c;
-    u32 type = l->code->types[l->fn->first + e];
+    u32 type = l->code->ops.type[l->fn->first + e];
 
     if (is_pair(c, type)) {
         assert(y != NONE);
@@ -2184,10 +2184,10 @@ lower_instruction(Lower *l, u32 i)
 {
     const Checker *c = l->c;
     u32 g = l->fn->first + i;
-    u8 kind = l->code->kinds[g];
-    u32 type = l->code->types[g];
-    u32 a = l->code->as[g];
-    u32 b = l->code->bs[g];
+    u8 kind = l->code->ops.kind[g];
+    u32 type = l->code->ops.type[g];
+    u32 a = l->code->ops.a[g];
+    u32 b = l->code->ops.b[g];
     switch (kind) {
         case IR_LOAD: l->values[i] = load_slot(l, a); break;
         case IR_LOAD_AT: load_at(l, i, type, a); break;
@@ -2369,7 +2369,7 @@ lower_instruction(Lower *l, u32 i)
             start(l, l->blocks[i]);
             break;
         case IR_END:
-            if (l->code->kinds[l->fn->first + l->opens[i]] == IR_IF &&
+            if (l->code->ops.kind[l->fn->first + l->opens[i]] == IR_IF &&
                 type != TYPE_ID_NONE) {
                 store_end(l, i, a, b);
             }
@@ -2413,7 +2413,7 @@ lower_instruction(Lower *l, u32 i)
 static void
 find_ends(Lower *l)
 {
-    const u8 *kinds = l->code->kinds + l->fn->first;
+    const u8 *kinds = l->code->ops.kind + l->fn->first;
     u32 depth = 0;
     for (u32 i = 0; i < l->fn->count; i++) {
         l->ends[i] = NONE;
@@ -2460,13 +2460,13 @@ place_slots(Lower *l)
 {
     const Checker *c = l->c;
     const IrFunc *fn = l->fn;
-    const IrSlot *slots = l->code->slots + fn->first_slot;
+    const IrSlot *slots = l->code->slots.ptr + fn->first_slot;
     for (u32 k = 0; k < fn->nslots; k++) {
         l->addressed[k] = 0;
     }
     for (u32 i = 0; i < fn->count; i++) {
-        if (l->code->kinds[fn->first + i] == IR_ADDR) {
-            l->addressed[l->code->as[fn->first + i]] = 1;
+        if (l->code->ops.kind[fn->first + i] == IR_ADDR) {
+            l->addressed[l->code->ops.a[fn->first + i]] = 1;
         }
     }
 
@@ -2679,13 +2679,13 @@ lowir_package(CppgmLowir *m, const Checker *c, const char *prefix, u32 flags, co
         nargs = max_u32(nargs, fn->nparams + 2);
         for (u32 i = 0; i < fn->count; i++) {
             u32 g = fn->first + i;
-            const u32 *x = code->extra + fn->first_extra + code->bs[g];
-            u8 kind = code->kinds[g];
+            const u32 *x = code->extra.ptr + fn->first_extra + code->ops.b[g];
+            u8 kind = code->ops.kind[g];
             if (kind == IR_CALL || kind == IR_CALL_C) {
                 nargs = max_u32(nargs, x[0] + 2);
             } else if (kind == IR_SWITCH) {
                 nranges = max_u32(nranges, x[0] + 1);
-            } else if (kind == IR_NARROW && c->types.kind[code->types[g]] == TYPE_ENUM) {
+            } else if (kind == IR_NARROW && c->types.kind[code->ops.type[g]] == TYPE_ENUM) {
                 nranges = max_u32(nranges, x[0] / 4 + 1);
             }
         }

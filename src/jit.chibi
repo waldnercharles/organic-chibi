@@ -260,7 +260,7 @@ fn mark_row(e: *Emit, token: u32) {
 
 @noinline fn next_line(e: *Emit, i: u32) -> u32 {
     fn_ := e.fn
-    lines := e.ir.lines + fn_.first_line
+    lines := e.ir.lines.ptr + fn_.first_line
     j := e.line
     while j < fn_.nlines and lines[j].end <= i {
         j += 1
@@ -447,11 +447,11 @@ fn exact_width(c: *Checker, type_in: TypeId) -> u32 {
 
 fn callee_type(e: *Emit, i: u32) -> TypeId {
     g := e.fn.first + i
-    a := e.ir.as[g]
-    if e.ir.kinds[g] != .call_value {
+    a := e.ir.ops[g].a
+    if e.ir.ops[g].kind != .call_value {
         return e.c.decls[a].type
     }
-    return if a & IR_CONST then e.ir.consts[e.fn.first_const + (a & ~u32(IR_CONST))].type else e.ir.types[e.fn.first + a]
+    return if a & IR_CONST then e.ir.consts[e.fn.first_const + (a & ~u32(IR_CONST))].type else e.ir.ops[e.fn.first + a].type
 }
 
 fn operand_info(e: *Emit, x: u32) -> Info {
@@ -629,7 +629,7 @@ fn aliased(e: *Emit, h: u32) -> bool {
             if jit_is_vector(t) {
                 same += u32(fl)
             } else if t.memory {
-                regs := check_struct_regs(e.c, e.ir.types[e.fn.first + args[j]])
+                regs := check_struct_regs(e.c, e.ir.ops[e.fn.first + args[j]].type)
                 same += if regs.float == fl then u32(regs.count) else 0
             } else {
                 same += u32(jit_is_float(t) == fl)
@@ -643,18 +643,18 @@ fn aliased(e: *Emit, h: u32) -> bool {
 fn result(e: *Emit, v: u32, info: Info) -> u5 {
     if v + 1 < e.fn.count {
         at := e.fn.first + v + 1
-        kind := e.ir.kinds[at]
-        if kind == .store and e.ir.bs[at] == v {
-            h := e.slot_regs[e.ir.as[at]]
+        kind := e.ir.ops[at].kind
+        if kind == .store and e.ir.ops[at].b == v {
+            h := e.slot_regs[e.ir.ops[at].a]
             if h != NO_REG and !aliased(e, u32(h)) {
                 add_alias(e, v, u32(h), info)
                 return u5(h & 31)
             }
-        } else if ALIAS_ARGUMENTS != 0 and kind == .ret and e.ir.as[at] == v and e.ir.types[at] != .void {
+        } else if ALIAS_ARGUMENTS != 0 and kind == .ret and e.ir.ops[at].a == v and e.ir.ops[at].type != .void {
             add_alias(e, v, if jit_is_float(info) then 32 else 0, info)
             return 0
         } else if ALIAS_ARGUMENTS != 0 and kind in .call..=.call_value {
-            args := e.ir.extra + e.fn.first_extra + e.ir.bs[at]
+            args := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[at].b
             ints: u32 = if kind == .call then FIRST_INT_ARG else 0
             fl := jit_is_float(info)
             same := if fl then 0 else ints
@@ -775,12 +775,12 @@ fn find_open(e: *Emit, target: u32) -> ?*Open {
 }
 
 fn arm_end(e: *Emit, i: u32) -> u32 {
-    kinds := e.ir.kinds + e.fn.first
+    ops := e.ir.ops[e.fn.first..]
     depth: u32 = 0
     {
         k := i + 1
         while true {
-            kind := kinds[k]
+            kind := ops[k].kind
             if kind in .{.block, .loop, .if, .switch} {
                 depth += 1
             } else if kind == .end {
@@ -804,13 +804,13 @@ fn in_pool(h: u8) -> bool {
     if a == QUOTE_OPEN {
         jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
     } else if a == QUOTE_PARSE {
-        x := e.ir.extra + e.fn.first_extra + b
+        x := e.ir.extra.ptr + e.fn.first_extra + b
         release(e, x[0])
         release(e, x[1])
         jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
         load_immediate(&e.as, result(e, i, e.info[type]), 0, e.info[type])
     } else if a in .{QUOTE_VALUE, QUOTE_PART} {
-        x := e.ir.extra + e.fn.first_extra + b
+        x := e.ir.extra.ptr + e.fn.first_extra + b
         release(e, x[1])
         if jit_is_pair(e, type) {
             release(e, x[2])
@@ -826,7 +826,7 @@ fn jit_is_pair(e: *Emit, type: TypeId) -> bool {
 
 @noinline fn meta_op(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     if meta_operands(NameId(a)) != 0 {
-        release(e, (e.ir.extra + e.fn.first_extra + b)[0])
+        release(e, (e.ir.extra.ptr + e.fn.first_extra + b)[0])
     }
     jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
     if jit_is_pair(e, type) {
@@ -1018,21 +1018,21 @@ fn frames_lanes(e: *Emit, v: u32) -> bool {
         return false
     }
     at := e.fn.first + v + 1
-    kind := e.ir.kinds[at]
-    return kind in .{.load_at, .store_at} and e.ir.as[at] == v and jit_is_vector(e.info[e.ir.types[at]])
+    kind := e.ir.ops[at].kind
+    return kind in .{.load_at, .store_at} and e.ir.ops[at].a == v and jit_is_vector(e.info[e.ir.ops[at].type])
 }
 
 fn reads_lanes_next(e: *Emit, v: u32) -> bool {
     at := e.fn.first + v + 1
     end := e.fn.first + e.fn.count
-    while at < end and e.ir.kinds[at] in .{.addr, .field, .index} {
+    while at < end and e.ir.ops[at].kind in .{.addr, .field, .index} {
         at += 1
     }
     if at >= end {
         return false
     }
-    if e.ir.kinds[at] == .call {
-        args := e.ir.extra + e.fn.first_extra + e.ir.bs[at]
+    if e.ir.ops[at].kind == .call {
+        args := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[at].b
         {
             k: u32 = 1
             while k <= args[0] {
@@ -1044,18 +1044,18 @@ fn reads_lanes_next(e: *Emit, v: u32) -> bool {
         }
         return false
     }
-    if !jit_is_vector(e.info[e.ir.types[at]]) {
+    if !jit_is_vector(e.info[e.ir.ops[at].type]) {
         return false
     }
-    switch e.ir.kinds[at] {
+    switch e.ir.ops[at].kind {
         .store, .exit => {
-            return e.ir.bs[at] == v
+            return e.ir.ops[at].b == v
         }
         .load, .load_at, .splat, .end => {
             return false
         }
         _ => {
-            return e.ir.as[at] == v or e.ir.bs[at] == v
+            return e.ir.ops[at].a == v or e.ir.ops[at].b == v
         }
     }
 }
@@ -1107,7 +1107,7 @@ fn transfer_home(e: *Emit) -> u32 {
 
 fn start_arm(e: *Emit, i: u32) {
     o := &e.open[e.nopen - 1]
-    before := e.ir.kinds[e.fn.first + i - 1]
+    before := e.ir.ops[e.fn.first + i - 1].kind
     if !(before in .{.ret, .exit, .repeat}) {
         jump_later(&e.as, &o.ends)
     }
@@ -1148,7 +1148,7 @@ fn hand_over(e: *Emit, o: *Open, type: TypeId, v: u32) {
     e.free_int &= ~(1 << r)
     e.holders[r] = i + 1
     e.regs[i + 1] = u8(r & 255)
-    e.vinfo[i + 1] = e.info[e.ir.types[e.fn.first + i + 1]]
+    e.vinfo[i + 1] = e.info[e.ir.ops[e.fn.first + i + 1].type]
 }
 
 fn store_pinned(e: *Emit, h: u8, type: TypeId, b: u32) {
@@ -1305,10 +1305,10 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
     while i < fn_.count and !e.as.error {
         while i < stop and !e.as.error {
             at := first + i
-            kind := ir.kinds[at]
-            type := ir.types[at]
-            a := ir.as[at]
-            b := ir.bs[at]
+            kind := ir.ops[at].kind
+            type := ir.ops[at].type
+            a := ir.ops[at].a
+            b := ir.ops[at].b
             if e.info[type].unsupported {
                 break
             }
@@ -1482,7 +1482,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                                 break sw486
                             }
                             i = arm_end(e, i)
-                            if ir.kinds[first + i] == .else {
+                            if ir.ops[first + i].kind == .else {
                                 e.open[e.nopen] = Open.{ .target = i, .kind = .block }
                                 e.nopen += 1
                             }
@@ -1569,7 +1569,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         if type != .none {
                             hand_over(e, o!!, type, b)
                         }
-                        falls := i + 1 < fn_.count and ir.kinds[first + i + 1] == .end and o == &e.open[e.nopen - 1]
+                        falls := i + 1 < fn_.count and ir.ops[first + i + 1].kind == .end and o == &e.open[e.nopen - 1]
                         if !falls {
                             jump_later(&e.as, &o!!.ends)
                         }
@@ -1603,15 +1603,15 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
             continue
         }
         at := first + i
-        if !jit_is_vector(e.info[ir.types[at]]) {
+        if !jit_is_vector(e.info[ir.ops[at].type]) {
             e.as.error = UNSUPPORTED_TYPE
             break
         }
-        lanes(e, i, ir.kinds[at], ir.types[at], ir.as[at], ir.bs[at], n)
+        lanes(e, i, ir.ops[at].kind, ir.ops[at].type, ir.ops[at].a, ir.ops[at].b, n)
         i += 1
     }
 
-    if !e.c.release_fast and (fn_.count == 0 or ir.kinds[fn_.first + fn_.count - 1] != .ret) {
+    if !e.c.release_fast and (fn_.count == 0 or ir.ops[fn_.first + fn_.count - 1].kind != .ret) {
         jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
     }
     return finish_function(e, code)
@@ -1694,7 +1694,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         .slot_offsets_cap = 16,
         .pins = bitcast([*]u32, malloc(16 * sizeof(u32))!!),
         .pins_cap = 16,
-        .slots = ir.code.slots,
+        .slots = ir.code.slots.ptr,
         .retyped = bitcast([*]IrSlot, malloc(16 * sizeof(IrSlot))!!),
         .retyped_cap = 16,
         .place = if convention == CONVENTION_APPLE then PLACE_APPLE else 0,
@@ -1722,7 +1722,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     e.debugger = flags & JIT_DEBUGGER != 0
     e.lines = flags & (JIT_DEBUGGER | JIT_LINES) != 0
     if e.debugger {
-        symfile.homes = bitcast(?[*]u32, malloc(u64(ir.code.nslots) * sizeof(u32) + 1))
+        symfile.homes = bitcast(?[*]u32, malloc(u64(ir.code.slots.len) * sizeof(u32) + 1))
     }
     adapters := bitcast([*]u64, malloc(u64(ir.ncallbacks) * sizeof(u64))!!)
     {

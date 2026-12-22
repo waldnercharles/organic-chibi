@@ -443,7 +443,7 @@ fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slot: *IrSlot, 
 
 fn write_vars(b: *Bytes, s: *Symfile, c: *Checker, d: *TypeDies, st: *Strings, decl: u32, sp: u32) {
     fn_ := &c.ir.funcs[c.decls[decl].func - 1]
-    slots := c.ir.code.slots + fn_.first_slot
+    slots := c.ir.code.slots.ptr + fn_.first_slot
     homes := s.homes!! + fn_.first_slot
     for k in 0..fn_.nslots {
         name := slots[k].name
@@ -854,7 +854,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     for f in 0..c.nfiles {
         paths += strlen(c.files[f].path) + 4
     }
-    cap := 1024 + 2 * names + 2 * paths + u64(s.nsymbols) * BYTES_PER_SYMBOL + u64(s.nrows) * BYTES_PER_ROW + u64(s.nframes) + u64(NSECTIONS) * SECTION_HEADER_BYTES + u64(c.ir.code.nslots) * BYTES_PER_VAR + type_bytes(c) + names_bytes(c.names)
+    cap := 1024 + 2 * names + 2 * paths + u64(s.nsymbols) * BYTES_PER_SYMBOL + u64(s.nrows) * BYTES_PER_ROW + u64(s.nframes) + u64(NSECTIONS) * SECTION_HEADER_BYTES + u64(c.ir.code.slots.len) * BYTES_PER_VAR + type_bytes(c) + names_bytes(c.names)
     out := bitcast([*]u8, malloc(cap)!!)
     decl_lines := bitcast([*]u32, malloc(u64(s.nsymbols) * sizeof(u32) + 1)!!)
     b := Bytes.{ .at = out, .count = ELF_HEADER_BYTES }

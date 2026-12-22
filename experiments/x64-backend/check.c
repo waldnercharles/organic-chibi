@@ -641,7 +641,7 @@ release_program(Program *p)
 static bool
 takes_two_ints(const Checker *c, const IrFunc *fn)
 {
-    const IrSlot *slots = c->ir.code.slots + fn->first_slot;
+    const IrSlot *slots = c->ir.code.slots.ptr + fn->first_slot;
     u32 ret = (u32)c->types.arg1[c->decls.type[fn->decl]];
     return fn->nparams == 2 && slots[0].type == TYPE_ID_I64 &&
            slots[1].type == TYPE_ID_I64 && ret == TYPE_ID_I64;

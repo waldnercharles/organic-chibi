@@ -2301,16 +2301,16 @@ TEST_CASE(store_while_loaded)
     IrCode *code = &p.c.ir.code;
     const IrFunc *f = &p.c.ir.funcs[0];
     u32 first = f->first;
-    while (code->kinds[first] != IR_STORE || code->bs[first] & IR_CONST ||
-           code->kinds[first + 1] != IR_STORE || !(code->bs[first + 1] & IR_CONST)) {
+    while (code->ops.kind[first] != IR_STORE || code->ops.b[first] & IR_CONST ||
+           code->ops.kind[first + 1] != IR_STORE || !(code->ops.b[first + 1] & IR_CONST)) {
         first++;
         REQUIRE(first + 1 < f->first + f->count);
     }
-    u32 slot = code->as[first], value = code->bs[first];
-    code->as[first] = code->as[first + 1];
-    code->bs[first] = code->bs[first + 1];
-    code->as[first + 1] = slot;
-    code->bs[first + 1] = value;
+    u32 slot = code->ops.a[first], value = code->ops.b[first];
+    code->ops.a[first] = code->ops.a[first + 1];
+    code->ops.b[first] = code->ops.b[first + 1];
+    code->ops.a[first + 1] = slot;
+    code->ops.b[first + 1] = value;
     REQUIRE(jit_compile(&p.n, &p.c, CONVENTION_HOST, 0));
     REQUIRE(((I1 *)fn(&p, "f"))(CONTEXT, 7) == 75);
     release_program(&p);

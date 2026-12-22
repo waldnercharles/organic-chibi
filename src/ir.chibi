@@ -44,25 +44,19 @@ struct IrLine {
     token: u32,
 }
 
+struct IrOp {
+    kind: IrKind,
+    type: TypeId,
+    a: u32,
+    b: u32,
+}
+
 struct IrCode {
-    kinds: [*]IrKind = undefined,
-    types: [*]TypeId = undefined,
-    as: [*]u32 = undefined,
-    bs: [*]u32 = undefined,
-    count: u32,
-    cap: u32,
-    extra: [*]u32 = undefined,
-    nextra: u32,
-    extra_cap: u32,
-    slots: [*]IrSlot = undefined,
-    nslots: u32,
-    slots_cap: u32,
-    consts: [*]IrConst = undefined,
-    nconsts: u32,
-    consts_cap: u32,
-    lines: [*]IrLine = undefined,
-    nlines: u32,
-    lines_cap: u32,
+    ops: @soa [..]IrOp,
+    extra: [..]u32,
+    slots: [..]IrSlot,
+    consts: [..]IrConst,
+    lines: [..]IrLine,
 }
 
 struct IrFunc {

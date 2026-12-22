@@ -1,5 +1,5 @@
 fn mark_slot_file(c: *Checker, file: u32) {
-    at := c.body.code.nslots - c.body.first_slot
+    at := u32(c.body.code.slots.len) - c.body.first_slot
     if c.body.foreign_from == NO_SLOT {
         c.body.foreign_from = at
     }
@@ -480,8 +480,8 @@ fn misplaced_members(kind: CodeKind) -> DiagnosticKind {
     v := c.codes[handle - 1]
     file := c.body.file
     code := c.body.code
-    nlines := code.nlines
-    defer_lines := c.defer_code.nlines
+    nlines := code.lines.len
+    defer_lines := c.defer_code.lines.len
     kinds := c.files[v.file].nodes.kinds
     saved := kinds[v.end]
     placing := c.placing
@@ -510,10 +510,10 @@ fn misplaced_members(kind: CodeKind) -> DiagnosticKind {
     }
 
     if v.file != file {
-        for k in nlines..code.nlines {
+        for k in nlines..code.lines.len {
             code.lines[k].token = token
         }
-        for k in defer_lines..c.defer_code.nlines {
+        for k in defer_lines..c.defer_code.lines.len {
             c.defer_code.lines[k].token = token
         }
     }

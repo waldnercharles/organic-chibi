@@ -13366,17 +13366,17 @@ TEST_CASE(variadic_promotions)
     const IrCode *code = &c.ir.code;
     const IrFunc *f = &c.ir.funcs[0];
     u32 call = f->first;
-    while (code->kinds[call] != IR_CALL_C) {
+    while (code->ops.kind[call] != IR_CALL_C) {
         call++;
     }
-    const u32 *args = code->extra + f->first_extra + code->bs[call];
+    const u32 *args = code->extra.ptr + f->first_extra + code->ops.b[call];
 
     u32 want[] = { TYPE_ID_I32, TYPE_ID_I32, TYPE_ID_I64, TYPE_ID_U64, TYPE_ID_F64, TYPE_ID_F64 };
     bool ok = c.diags.len == 0 && c.ir.nfuncs == 1 && args[0] == 7;
     for (u32 i = 0; ok && i < 6; i++) {
         u32 x = args[2 + i];
-        u32 type = x & IR_CONST ? code->consts[f->first_const + (x & ~IR_CONST)].type
-                                : code->types[f->first + x];
+        u32 type = x & IR_CONST ? code->consts.ptr[f->first_const + (x & ~IR_CONST)].type
+                                : code->ops.type[f->first + x];
         ok = type == want[i];
     }
 
@@ -13407,8 +13407,8 @@ TEST_CASE(callback_list)
     u32 got[4];
     u32 n = 0;
     for (u32 i = f->first; i < f->first + f->count; i++) {
-        if (code->kinds[i] == IR_CALLBACK && n < 4) {
-            got[n++] = code->as[i];
+        if (code->ops.kind[i] == IR_CALLBACK && n < 4) {
+            got[n++] = code->ops.a[i];
         }
     }
     bool ok = c.diags.len == 0 && c.ir.nfuncs == 2 && c.ir.ncallbacks == 2 && n == 4 &&
@@ -13447,8 +13447,8 @@ TEST_CASE(export_list)
     u32 got[3];
     u32 n = 0;
     for (u32 i = f->first; i < f->first + f->count; i++) {
-        if (code->kinds[i] == IR_CALLBACK && n < 3) {
-            got[n++] = code->as[i];
+        if (code->ops.kind[i] == IR_CALLBACK && n < 3) {
+            got[n++] = code->ops.a[i];
         }
     }
     bool ok = c.diags.len == 0 && c.ir.nfuncs == 4 && c.ir.ncallbacks == 3 && c.ir.nexports == 2 &&
@@ -15494,7 +15494,7 @@ token_line(const ParsedFile *f, u32 token)
 static bool
 has_positions(const Checker *c, const ParsedFile *f, const IrFunc *fn, u32 steps)
 {
-    const IrLine *lines = c->ir.code.lines + fn->first_line;
+    const IrLine *lines = c->ir.code.lines.ptr + fn->first_line;
     u32 head = token_line(f, f->nodes.tokens[c->decls.root[fn->decl]]);
     u32 body = f->nodes.tokens[c->decls.body[fn->decl]];
     bool arrow = f->tokens.kinds[body] == TK_FAT_ARROW;
@@ -15549,7 +15549,7 @@ TEST_CASE(positions)
         ok = has_positions(&c, files, &c.ir.funcs[f], STEPS);
         total += c.ir.funcs[f].nlines;
     }
-    ok = ok && total == c.ir.code.nlines;
+    ok = ok && total == c.ir.code.lines.len;
 
     check_free(&c);
     free(files);
@@ -15592,7 +15592,7 @@ TEST_CASE(statement_positions)
     u32 got[20];
     u32 n = 0;
     for (u32 k = 0; ok && k < c.ir.funcs[0].nlines && n < 20; k++) {
-        u32 token = c.ir.code.lines[c.ir.funcs[0].first_line + k].token;
+        u32 token = c.ir.code.lines.ptr[c.ir.funcs[0].first_line + k].token;
         got[n++] = token_line(files, token);
     }
     ok = ok && n == sizeof want / sizeof want[0] &&

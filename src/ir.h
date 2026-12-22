@@ -71,24 +71,19 @@ typedef struct
 
 typedef struct
 {
-    u8 *kinds;
-    u32 *types;
-    u32 *as;
-    u32 *bs;
-    u32 count;
-    u32 cap;
-    u32 *extra;
-    u32 nextra;
-    u32 extra_cap;
-    IrSlot *slots;
-    u32 nslots;
-    u32 slots_cap;
-    IrConst *consts;
-    u32 nconsts;
-    u32 consts_cap;
-    IrLine *lines;
-    u32 nlines;
-    u32 lines_cap;
+    struct
+    {
+        u8 *kind;
+        u32 *type;
+        u32 *a;
+        u32 *b;
+        int64_t len;
+        int64_t cap;
+    } ops;
+    GROWABLE(u32) extra;
+    GROWABLE(IrSlot) slots;
+    GROWABLE(IrConst) consts;
+    GROWABLE(IrLine) lines;
 } IrCode;
 
 typedef struct
