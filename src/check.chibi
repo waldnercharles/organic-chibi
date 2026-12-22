@@ -4182,13 +4182,21 @@ fn growable_method(c: *Checker, name: NameId) -> NameId {
     return .none
 }
 
+@inline fn param_type(c: *Checker, fn_: TypeId, index: int) -> TypeId {
+    params := c.lists.ptr + c.types[fn_].arg0
+    if c.types[fn_].arg1 & FN_REST and index + 1 >= params[0] {
+        return TypeId(c.types[params[params[0]]].arg0)
+    }
+    return if index < params[0] then TypeId(params[1 + index]) else .none
+}
+
 @cold fn method_expected(c: *Checker, k: u32, index: int) -> TypeId {
     r := c.receivers[k]
-    if !is_place(r.value) or !is_growable(c, place_type(c, r.value)) {
-        return .none
+    method := growable_method(c, r.name)
+    if method == .none {
+        return param_type(c, c.decls[c.named[r.name].decl].type, index + 1)
     }
 
-    method := growable_method(c, r.name)
     row := growable_row(c, place_type(c, r.value))
     if method in .{.push, .push_reserved} and index == 0 or method == .insert and index == 1 {
         return row
@@ -4283,14 +4291,7 @@ fn range_elem(c: *Checker, slot: u32) -> TypeId {
             } else if kind == .value and is_place(below) {
                 type = place_type(c, below)
             } else if kind == .call_args and below.type == OPERAND_FN {
-                fn_ := c.decls[below.ref].type
-                params := c.lists.ptr + c.types[fn_].arg0
-                index := top - m - 1
-                if c.types[fn_].arg1 & FN_REST and index + 1 >= params[0] {
-                    type = TypeId(c.types[params[params[0]]].arg0)
-                } else {
-                    type = if index < params[0] then TypeId(params[1 + index]) else .none
-                }
+                type = param_type(c, c.decls[below.ref].type, top - m - 1)
             } else if kind == .value and below.type == OPERAND_SOA {
                 type = soa_row(c, c.soa_elems[below.ref].type)
             } else if kind == .call_args and below.type == OPERAND_METHOD {
@@ -9220,6 +9221,41 @@ fn in_range(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) -> O
     push_branch(c, .or_else_left, mode)
 }
 
+@noinline fn or_else_optional(c: *Checker, type: TypeId, value: Operand, b_in: Operand, mode: u32) -> Operand {
+    b := b_in
+    present := ir_const(c, .bool, 0)
+    if b.type != .nil {
+        slot: u32 = NO_SLOT
+        if b.type == OPERAND_ADDRESS {
+            slot = temp_slot(c, pointer_type(c, type))
+            check_store_local(c, slot, Operand.{ .type = pointer_type(c, type), .ref = b.ref })
+            b = Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, slot)) }
+        }
+        copy_place(c, value, optional_value(c, b))
+        if slot != NO_SLOT {
+            b = Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, slot)) }
+        }
+        present = value_of(optional_present(c, b))
+    }
+
+    code := c.body.code
+    at := c.body.first + mode
+    code.ops[at].type = .bool
+    while code.ops[at].kind != .else {
+        at += 1
+    }
+    code.ops[at].type = .bool
+    code.ops[at].a = ir_const(c, .bool, 1)
+    present = check_emit(c, .end, .bool, present, 0)
+
+    r := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, type) }
+    decl := c.types[type].arg0
+    flag := check_emit(c, .field, pointer_type(c, .bool), place_address(c, r), field_layout(c, decl, c.decls[decl].members + 1))
+    emit(c, .store_at, .bool, flag, present)
+    copy_place(c, optional_value(c, r), value)
+    return r
+}
+
 @noinline fn or_else(c: *Checker, file: u32) -> Operand {
     b_token := c.stack[c.stack.len - 1].token
     b := pop(c)
@@ -9229,6 +9265,10 @@ fn in_range(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) -> O
         return poison
     }
     if is_place(a) {
+        optional := optional_type(c, place_type(c, a))
+        if b.type in .{TypeId.nil, optional} or is_place(b) and place_type(c, b) == optional {
+            return or_else_optional(c, optional, a, constant_place(c, b), mode)
+        }
         v := check_convert(c, file, b_token, b, place_type(c, a))
         if v.type != .none {
             copy_place(c, a, constant_place(c, v))
@@ -10498,10 +10538,15 @@ fn receiver_depth(c: *Checker, file: u32, token: u32) -> u32 {
     return if pointer_levels(c, o.type) <= depth then o else through_pointers(c, o, depth)
 }
 
+fn add_receiver(c: *Checker, o: Operand, token: u32, name: NameId) -> Operand {
+    c.receivers.push(Receiver.{ .value = o, .token = token, .name = name })
+    return Operand.{ .type = OPERAND_METHOD, .ref = u32(c.receivers.len - 1) }
+}
+
 @cold fn dot_call(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
-    k := u32(c.receivers.len)
-    c.receivers.push(Receiver.{ .value = o, .token = token, .name = NameId(c.files[file].tokens.ids[token]) })
-    return Operand.{ .type = OPERAND_METHOD, .ref = k }
+    name := NameId(c.files[file].tokens.ids[token])
+    need(c, c.named[name].decl, file, token)
+    return add_receiver(c, o, token, name)
 }
 
 @noinline fn slice_field(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
@@ -10745,10 +10790,8 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member: u32, pl
             }
             return poison
         }
-        r := dot_call(c, file, token, o)
         layout := if soa then NGROWABLE_METHODS else 0
-        c.receivers[r.ref].name = NameId(c.array_methods[layout + u32(name) - u32(NameId.push)])
-        return r
+        return add_receiver(c, o, token, NameId(c.array_methods[layout + u32(name) - u32(NameId.push)]))
     }
     member: u32 = NO_SLOT
     if name in .{.len, .cap} or name == .ptr and !soa {
@@ -11137,12 +11180,14 @@ fn literal_target(c: *Checker, m: int) -> TypeId {
             }
             .call_args => {
                 callee := c.stack[m - 1].operand
-                if callee.type != OPERAND_FN {
+                method := callee.type == OPERAND_METHOD
+                if callee.type != OPERAND_FN and !method {
                     return callee.type == .none
                 }
-                fn_ := c.decls[callee.ref].type
+                fn_ := c.decls[if method then c.named[c.receivers[callee.ref].name].decl else callee.ref].type
                 params := c.lists.ptr + c.types[fn_].arg0
-                return fn_ == .none or top - m - 1 < params[0] and params[top - m] == u32(TypeId.none)
+                index := top - m - 1 + int(method)
+                return fn_ == .none or index < params[0] and params[1 + index] == u32(TypeId.none)
             }
             .or_else_left => {
                 return c.stack[m - 1].operand.type == .none
@@ -13358,7 +13403,7 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int, item: NodeKind) -> Ty
             }
         }
         marker := NodeKind(u32(c.stack[m].operand.type) - OPERAND_MARKER)
-        call := marker == .call_args and c.stack[m - 1].operand.type == OPERAND_FN
+        call := marker == .call_args and c.stack[m - 1].operand.type in .{OPERAND_FN, OPERAND_METHOD}
         literal := marker in .{.literal_start, .anon_literal_start}
         return if call or literal then expected_type(c, own) else .none
     }

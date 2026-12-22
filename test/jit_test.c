@@ -6759,7 +6759,7 @@ TEST_CASE(array_defaults)
     return true;
 }
 
-static const char *const STRUCT_OPTIONAL_FUNCTIONS[] = { "so0", "so1", "so2", "so3", "so4", "so5", "so6", "so7" };
+static const char *const STRUCT_OPTIONAL_FUNCTIONS[] = { "so0", "so1", "so2", "so3", "so4", "so5", "so6", "so7", "so8", "so9" };
 
 static const CallCase STRUCT_OPTIONAL_CASES[] = {
     { "so0", 0, 0, -1001, 0 },
@@ -6781,6 +6781,14 @@ static const CallCase STRUCT_OPTIONAL_CASES[] = {
     { "so6", 5, 6, 1564221, 0 },
     { "so7", 0, 0, 3504200, 0 },
     { "so7", 5, 6, 53564412, 0 },
+    { "so8", 0, 0, -69999877, 0 },
+    { "so8", 1, 3, 707210013, 0 },
+    { "so8", 2, 5, 1414200123, 0 },
+    { "so8", 3, 1, -97959877, 0 },
+    { "so9", 1, 2, 190202, 0 },
+    { "so9", 2, 0, 570808, 0 },
+    { "so9", 3, 2, 191818, 0 },
+    { "so9", 7, 1, 189902, 0 },
 };
 
 TEST_CASE(struct_optionals)
@@ -7126,7 +7134,7 @@ TEST_CASE(compile_time_calls)
     return true;
 }
 
-static const char *const METHOD_FUNCTIONS[] = { "mc0", "mc1", "mc2", "mc3", "mc4", "mc5" };
+static const char *const METHOD_FUNCTIONS[] = { "mc0", "mc1", "mc2", "mc3", "mc4", "mc5", "mc6" };
 
 static const CallCase METHOD_CASES[] = {
     { "mc0", 4, 9, 32, 0 },
@@ -7139,6 +7147,9 @@ static const CallCase METHOD_CASES[] = {
     { "mc4", 2, 13, 16048, 0 },
     { "mc5", 3, 2, 13832, 0 },
     { "mc5", -2, 7, 10742, 0 },
+    { "mc6", 5, 3, 17778, 0 },
+    { "mc6", 3, 5, 14461, 0 },
+    { "mc6", -7, 40, 2991, 0 },
 };
 
 TEST_CASE(method_calls)
