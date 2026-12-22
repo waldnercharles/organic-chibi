@@ -5197,7 +5197,7 @@ fn has_zero(c: *Checker, type_in: TypeId) -> bool {
         TYPE_ENUM => {
             return c.decls[c.types[type].arg0].flags.open or enum_has(c, type, order_key(c, type, 0))
         }
-        TYPE_STRUCT => {
+        TYPE_STRUCT, TYPE_PACKED => {
             return !c.decls[c.types[type].arg0].flags.no_zero
         }
         _ => {
@@ -5211,7 +5211,7 @@ fn has_defaults(c: *Checker, type_in: TypeId) -> bool {
     while is_array(c, type) {
         type = TypeId(c.types[type].arg0)
     }
-    return is_struct(c, type) and c.decls[c.types[type].arg0].flags.defaults
+    return c.types[type].kind in .{TYPE_STRUCT, TYPE_PACKED} and c.decls[c.types[type].arg0].flags.defaults
 }
 
 fn sets_default(c: *Checker, m: Member) -> bool {
@@ -5315,6 +5315,7 @@ fn lay_out_packed(c: *Checker, decl: u32, file: u32, backing: TypeId) {
     offset: u32 = 0
     ok := backing != .none
     bits := if ok then c.types[backing].arg0 else 64
+    f := &c.decls[decl].flags
     for i in first..end {
         m := &c.members[i]
         width := packed_width(c, m.type)
@@ -5330,6 +5331,8 @@ fn lay_out_packed(c: *Checker, decl: u32, file: u32, backing: TypeId) {
         if !fits {
             m.type = .none
         }
+        f.defaults = f.defaults or sets_default(c, m.*)
+        f.no_zero = f.no_zero or m.value == MEMBER_NONE and !has_zero(c, m.type)
     }
     c.lists[layout + 1] = if backing != .none then u32(check_type_size(c, backing)) else 1
     c.decls[decl].value = layout
@@ -10694,6 +10697,31 @@ fn hold_address(c: *Checker, node: u32, type: TypeId, address: u32) -> u32 {
     return slot
 }
 
+fn packed_default(c: *Checker, type: TypeId, given: u64) -> u64 {
+    decl := c.types[type].arg0
+    first := c.decls[decl].members
+    bits: u64 = 0
+    for i in 0..c.decls[decl].member_count {
+        m := c.members[first + i]
+        if given >> (i & 63) & 1 != 0 or !sets_default(c, m) {
+            continue
+        }
+        value := if m.value < MEMBER_NONE then exact_bits(&c.exacts, m.value) else packed_default(c, m.type, 0)
+        bits |= (value & field_mask(packed_width(c, m.type))) << c.lists[field_layout(c, decl, first + i)]
+    }
+    return bits
+}
+
+fn zero_value(c: *Checker, type: TypeId) -> Operand {
+    if is_pair_type(c, type) {
+        return make_pair(c, type, ir_const(c, type, 0), ir_const(c, second_type(c, type), 0))
+    }
+    if !is_packed(c, type) or !has_defaults(c, type) {
+        return Operand.{ .type = type, .ref = EXACT_ZERO }
+    }
+    return Operand.{ .type = type, .ref = exact_int(&c.exacts, bitcast(int, packed_default(c, type, 0))) }
+}
+
 @inline fn fill_member(c: *Checker, node: u32, m: Member, at: u32) {
     if m.value < MEMBER_NONE and m.value & MEMBER_DATA != 0 {
         emit(c, .copy, m.type, at, check_emit(c, .data, pointer_type(c, m.type), m.value & REF_INDEX, 0))
@@ -10746,6 +10774,10 @@ fn hold_address(c: *Checker, node: u32, type: TypeId, address: u32) -> u32 {
 }
 
 fn fill_defaults(c: *Checker, node: u32, base: u32, indirect: bool, type: TypeId) -> void {
+    if is_packed(c, type) {
+        emit(c, .store_at, type, base_address(c, base, indirect), operand_ir(c, zero_value(c, type)))
+        return
+    }
     if is_array(c, type) {
         elem := TypeId(c.types[type].arg0)
         index := add_slot(c, .none, .i64, node)
@@ -10818,7 +10850,7 @@ fn can_zero(c: *Checker, file: u32, token: u32, type: TypeId) -> bool {
             report(c, file, token, .no_zero, 0, u32(type))
             return false
         }
-        TYPE_STRUCT => {
+        TYPE_STRUCT, TYPE_PACKED => {
             if !has_zero(c, type) {
                 m := c.members[zeroless_member(c, type)]
                 if is_tuple(c, type) {
@@ -10906,8 +10938,7 @@ fn entry_address(c: *Checker, decl: u32) -> u32 {
         return
     }
     if !is_aggregate(c, t) {
-        v := if is_pair_type(c, t) then make_pair(c, t, ir_const(c, t, 0), ir_const(c, second_type(c, t), 0)) else Operand.{ .type = t, .ref = EXACT_ZERO }
-        assign_to(c, file, node, token, .assign, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | entry_address(c, decl) }, token, v, token)
+        assign_to(c, file, node, token, .assign, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | entry_address(c, decl) }, token, zero_value(c, t), token)
         return
     }
 
@@ -10930,10 +10961,7 @@ fn entry_address(c: *Checker, decl: u32) -> u32 {
     zero := can_zero(c, file, token, elem)
 
     aggregate := is_aggregate(c, t)
-    v := if !zero then poison else if aggregate then Operand.{ .type = .undefined, .ref = 0 } else if is_pair_type(c, t) then make_pair(c, t, ir_const(c, t, 0), ir_const(c, second_type(c, t), 0)) else Operand.{
-        .type = t,
-        .ref = EXACT_ZERO,
-    }
+    v := if !zero then poison else if aggregate then Operand.{ .type = .undefined, .ref = 0 } else zero_value(c, t)
     slot := declare_local(c, file, node, t, v)
     if !zero or !aggregate {
         return
@@ -11558,15 +11586,10 @@ fn fill_items(c: *Checker, file: u32, first: int, n: int, xs: Operand, elem: Typ
         }
         k += 1
     }
-    for i in 0..count {
-        mem := c.members[first + i]
-        if !(given >> (i & 63) & 1) and mem.value < MEMBER_NONE {
-            constant |= (exact_bits(&c.exacts, mem.value) & field_mask(packed_width(c, mem.type))) << c.lists[field_layout(c, decl, first + i)]
-        }
-    }
     if !ok {
         return poison
     }
+    constant |= packed_default(c, type, given)
     if value == NO_SLOT {
         return Operand.{ .type = type, .ref = exact_int(&c.exacts, bitcast(int, constant)) }
     }
@@ -11839,6 +11862,10 @@ fn reserve_zeroed(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
 }
 
 fn put_defaults(c: *Checker, global: bool, at: u64, type: TypeId) -> void {
+    if is_packed(c, type) {
+        put_bits(c, (if global then c.ir.globals else c.ir.data) + at, type, zero_value(c, type))
+        return
+    }
     if is_array(c, type) {
         elem := TypeId(c.types[type].arg0)
         size := check_type_size(c, elem)
