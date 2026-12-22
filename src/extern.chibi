@@ -60,7 +60,7 @@ c_process: ?*u8 = nil
 c_math: ?*u8 = nil
 
 fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
-    name := names_get(c.names, c.decls.names[decl])
+    name := names_get(c.names, c.decls[decl].name)
     symbol: [256]u8 = undefined
     if u64(name.len) >= sizeof([256]u8) {
         return nil

@@ -35,7 +35,7 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
     n.* = Native.{}
     ir := &c.ir
     page := bitcast(u64, sysconf(_SC_PAGESIZE))
-    slots := u64(c.decls.count) + 1
+    slots := u64(c.decls.len) + 1
     table := (slots * sizeof(u64) + page - 1) & ~(page - 1)
     code := table + ((u64(ir.ndata) + page - 1) & ~(page - 1))
     size := code + ((code_size + page - 1) & ~(page - 1))
@@ -60,7 +60,7 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
     n.memory = memory
     n.size = size
     n.entries = bitcast([*]u64, memory!!)
-    n.nentries = c.decls.count
+    n.nentries = u32(c.decls.len)
     n.data = n.memory!! + table
     n.code = n.memory!! + code
 

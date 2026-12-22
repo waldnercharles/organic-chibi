@@ -102,8 +102,8 @@ main(int argc, char **argv)
         Checker c;
         check_init(&c, &lx.names, files, (u32)n);
         check_package(&c);
-        decls = c.decls.count - 1;
-        types = c.types.count;
+        decls = c.decls.len - 1;
+        types = c.types.len;
         diags = c.diags.len;
         if (r == 0 && diags) {
             check_print_diagnostics(stderr, &c);

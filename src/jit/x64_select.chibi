@@ -1302,7 +1302,7 @@ fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
     }
     to_bits := exact_width(e.c, to)
     to_signed := is_signed(tt)
-    members := e.c.types.kinds[to] == TYPE_ENUM
+    members := e.c.types[to].kind == TYPE_ENUM
     trap := if members then u8(TRAP_RANGE) else u8(e.ir.bs[e.fn.first + i])
     ra: u32 = SCRATCH
     if is_wide(from) {
@@ -1541,7 +1541,7 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
 
 @noinline fn index_address(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     t := &e.c.types
-    size := check_type_size(e.c, TypeId(t.arg0[type]))
+    size := check_type_size(e.c, TypeId(t[type].arg0))
     if b & IR_CONST {
         offset_address(e, i, e.info[type], a, jit_constant_bits(e, b) *% size)
         return
@@ -1550,7 +1550,7 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
     base := e.ir.types[e.fn.first + a]
     r := fetch_index(e, b, SCRATCH2)
     if check_index_checked(e.c, base) {
-        check_bound(e, r, t.arg1[t.arg0[base]], CC_AE)
+        check_bound(e, r, t[t[base].arg0].arg1, CC_AE)
     }
     r = scale_index(e, r, size)
     p := fetch(e, a, SCRATCH)
@@ -1564,7 +1564,7 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
     x := e.ir.extra + e.fn.first_extra + b
     len := x[0]
     at := x[1]
-    size := check_type_size(e.c, TypeId(e.c.types.arg0[type]))
+    size := check_type_size(e.c, TypeId(e.c.types[type].arg0))
     if at & IR_CONST {
         k := jit_constant_bits(e, at)
         if !e.c.release_fast {
@@ -1639,7 +1639,7 @@ fn subtract_from(e: *Emit, d: u32, r: u32, k: u64) {
     len := x[0]
     lo := x[1]
     hi := if kind == .slice then x[2] else len
-    size := check_type_size(e.c, TypeId(e.c.types.arg0[type]))
+    size := check_type_size(e.c, TypeId(e.c.types[type].arg0))
     t := e.info[type]
     n := e.info[TypeId.i64]
     if kind == .slice {
@@ -1900,7 +1900,7 @@ fn store_value(e: *Emit, t: Info, r: u32, p: u32, offset: i32) {
 @noinline fn store_flagged(e: *Emit, type: TypeId, a: u32, b: u32) {
     x := e.ir.extra + e.fn.first_extra + b
     t := e.info[type]
-    size := i32(check_type_size(e.c, TypeId(e.c.types.arg0[type])))
+    size := i32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
     p := fetch(e, a, SCRATCH)
     r := fetch(e, x[0], if jit_is_float(t) then XMM15 else SCRATCH2)
     store_value(e, t, r, p, 0)
@@ -1932,13 +1932,13 @@ fn store_word(e: *Emit, p: u32, offset: i32, x: u32) {
 
 fn mark_words(e: *Emit, type: TypeId, offset: u64, ints: *u32) -> void {
     t := &e.c.types
-    kind := t.kinds[type]
+    kind := t[type].kind
     size := check_type_size(e.c, type)
     if size == 0 or kind == TYPE_FLOAT {
         return
     }
     if kind == TYPE_ARRAY {
-        elem := TypeId(t.arg0[type])
+        elem := TypeId(t[type].arg0)
         step := check_type_size(e.c, elem)
         for k in 0..size / step {
             mark_words(e, elem, offset + k * step, ints)
@@ -1946,15 +1946,15 @@ fn mark_words(e: *Emit, type: TypeId, offset: u64, ints: *u32) -> void {
         return
     }
     if kind == TYPE_STRUCT {
-        decl := t.arg0[type]
-        first := e.c.decls.members[decl]
-        for m in first..first + e.c.decls.member_counts[decl] {
+        decl := t[type].arg0
+        first := e.c.decls[decl].members
+        for m in first..first + e.c.decls[decl].member_count {
             mark_words(e, e.c.members[m].type, offset + check_member_offset(e.c, decl, m), ints)
         }
         return
     }
     if check_is_flag_optional(e.c, type) {
-        payload := TypeId(t.arg0[type])
+        payload := TypeId(t[type].arg0)
         mark_words(e, payload, offset, ints)
         ints.* |= 1 << (offset + check_type_size(e.c, payload)) / 8
         return
@@ -1979,7 +1979,7 @@ fn words_class(e: *Emit, type: TypeId) -> u32 {
 }
 
 fn plain_slice(e: *Emit, type: TypeId) -> bool {
-    return e.c.types.kinds[type] == TYPE_SLICE
+    return e.c.types[type].kind == TYPE_SLICE
 }
 
 fn kind_class(e: *Emit, type: TypeId) -> u32 {
@@ -2100,7 +2100,7 @@ fn inside_loop(e: *Emit) -> bool {
 }
 
 @noinline fn callback_address(e: *Emit, i: u32, type: TypeId, k: u32, decl: u32, n: *Native) {
-    if e.c.decls.bodies[decl] != NO_BODY {
+    if e.c.decls[decl].body != NO_BODY {
         d := result(e, i, e.info[type])
         lea_absolute(&e.as, d, e.adapters!![k])
         return
@@ -2137,7 +2137,7 @@ fn select_unsupported(e: *Emit, type: TypeId) -> [*]u8 {
 }
 
 fn param_types(e: *Emit, decl: u32) -> [*]u32 {
-    return e.c.lists.ptr + e.c.types.arg0[e.c.decls.types[decl]]
+    return e.c.lists.ptr + e.c.types[e.c.decls[decl].type].arg0
 }
 
 fn first_class(e: *Emit, type: TypeId) -> u32 {
@@ -2229,13 +2229,13 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
 }
 
 @noinline fn build_plan(e: *Emit, fn_: TypeId) -> u32 {
-    list := e.c.lists.ptr + e.c.types.arg0[fn_]
+    list := e.c.lists.ptr + e.c.types[fn_].arg0
     params := list + 1
     at := e.nplans
     e.plans = bitcast([*]u32, jit_grow(bitcast(?[*]u8, e.plans), &e.plans_cap, at + PLAN_HEAD + 2 * list[0], sizeof(u32))!!)
     plan := e.plans + at
 
-    first := (if e.c.types.arg1[fn_] & FN_C_CALL then u32(0) else FIRST_INT_ARG) + u32(hidden_result(e, fn_))
+    first := (if e.c.types[fn_].arg1 & FN_C_CALL then u32(0) else FIRST_INT_ARG) + u32(hidden_result(e, fn_))
     used: [3]u32 = .[first, 0, 0]
     refused: u32 = 0
     j: u32 = PLAN_HEAD
@@ -2425,7 +2425,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
         return
     }
     if plan[PLAN_REFUSED] != 0 {
-        refuse(e, select_unsupported(e, TypeId((e.c.lists.ptr + e.c.types.arg0[fn_])[plan[PLAN_REFUSED]])))
+        refuse(e, select_unsupported(e, TypeId((e.c.lists.ptr + e.c.types[fn_].arg0)[plan[PLAN_REFUSED]])))
         return
     }
 
@@ -2445,7 +2445,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
     if hidden != 0 {
         sp_address(&e.as, RDI, e.slot_offsets[args[args[0] + 1]])
     }
-    if ints == 0 and e.c.types.arg1[fn_] & FN_VARIADIC {
+    if ints == 0 and e.c.types[fn_].arg1 & FN_VARIADIC {
         mov_imm(&e.as, RAX, u64(floats), 0)
     }
     e.called = true
@@ -2511,7 +2511,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
 
 @noinline fn load_flagged(e: *Emit, i: u32, p: u32, type: TypeId) {
     t := e.info[type]
-    size := i32(check_type_size(e.c, TypeId(e.c.types.arg0[type])))
+    size := i32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
     d0 := half_result(e, i, 0, t)
     d1 := half_result(e, i, 1, e.info[TypeId.bool])
     if !jit_is_float(t) and d0 == p {
@@ -2715,7 +2715,7 @@ fn keep_params(e: *Emit) -> u32 {
     kept: u32 = 0
     room: u32 = KEPT_PARAMS
     used: [3]u32 = .[
-        FIRST_INT_ARG + u32(hidden_result(e, e.c.decls.types[fn_.decl])), 0,
+        FIRST_INT_ARG + u32(hidden_result(e, e.c.decls[fn_.decl].type)), 0,
         0,
     ]
     {
@@ -4356,7 +4356,7 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
 @noinline fn emit_adapter(e: *Emit, decl: u32, n: *Native) {
     list := param_types(e, decl)
     params := list + 1
-    hidden := u32(hidden_result(e, e.c.decls.types[decl]))
+    hidden := u32(hidden_result(e, e.c.decls[decl].type))
     in_: [3]u32 = .[hidden, 0, 0]
     out: [3]u32 = .[FIRST_INT_ARG + hidden, 0, 0]
     for k in 0..list[0] {
@@ -4435,7 +4435,7 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
             rm(&e.as, precision(true), OP_MOVSD_LOAD, 0, x, RBP, bitcast(i32, 8 + 8 * float_loads[x]), false)
         }
     }
-    load_absolute(&e.as, u32(INT_ARG_REGS[hidden]), bitcast(u64, n.entries + e.c.decls.count))
+    load_absolute(&e.as, u32(INT_ARG_REGS[hidden]), bitcast(u64, n.entries + e.c.decls.len))
     if frame == 0 {
         jump_through(&e.as, bitcast(u64, n.entries + decl))
         return

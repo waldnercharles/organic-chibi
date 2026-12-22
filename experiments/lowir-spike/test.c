@@ -70,7 +70,7 @@ put_prototypes(FILE *out, const Package *p, const char *prefix)
     for (u32 f = 0; f < c->ir.nfuncs; f++) {
         const IrFunc *fn = &c->ir.funcs[f];
         const IrSlot *slots = c->ir.code.slots + fn->first_slot;
-        const char *result = integer_name((u32)c->types.arg1[c->decls.types[fn->decl]]);
+        const char *result = integer_name((u32)c->types.arg1[c->decls.type[fn->decl]]);
         bool plain = fn->nparams <= 4 && result;
         for (u32 s = 0; s < fn->nparams; s++) {
             plain &= integer_name(slots[s].type) != NULL;
@@ -79,7 +79,7 @@ put_prototypes(FILE *out, const Package *p, const char *prefix)
             continue;
         }
 
-        Name n = names_get(&p->lx.names, c->decls.names[fn->decl]);
+        Name n = names_get(&p->lx.names, c->decls.name[fn->decl]);
         fprintf(out, "%s %s%.*s(void *ctx", result, prefix, (int)n.len, n.text);
         for (u32 s = 0; s < fn->nparams; s++) {
             fprintf(out, ", %s", integer_name(slots[s].type));

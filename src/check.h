@@ -266,6 +266,12 @@ typedef struct
 
 typedef struct
 {
+    u32 offset;
+    u32 length;
+} StringSpan;
+
+typedef struct
+{
     Operand container;
     u32 packed;
     u32 offset;
@@ -509,44 +515,41 @@ typedef struct
 
 typedef struct
 {
-    u32 *names;
-    u8 *kinds;
+    u32 *name;
+    u8 *kind;
     u32 *flags;
-    u8 *phases;
+    u8 *phase;
     u8 *busy;
-    u32 *files;
-    u32 *firsts;
-    u32 *roots;
-    u32 *types;
-    u32 *values;
+    u32 *file;
+    u32 *first;
+    u32 *root;
+    u32 *type;
+    u32 *value;
     u32 *members;
-    u32 *member_counts;
-    u32 *bodies;
-    u32 *funcs;
-    u32 *guards;
-    u32 *links;
-    u32 *copies;
+    u32 *member_count;
+    u32 *body;
+    u32 *func;
+    u32 *guard;
+    u32 *link;
+    u32 *copy;
     u32 *meta_fields;
     u32 *next;
-    u32 count;
-    u32 cap;
+    int64_t len;
+    int64_t cap;
 } Decls;
 
 typedef struct
 {
-    u8 *kinds;
+    u8 *kind;
     u32 *arg0;
     u64 *arg1;
-    u32 *pointers;
-    u32 *optionals;
-    u32 *slices;
-    u32 *indexes;
-    u32 *soas;
-    u32 count;
-    u32 cap;
-    u32 *map;
-    u32 map_mask;
-    u32 map_count;
+    u32 *pointer;
+    u32 *optional;
+    u32 *slice;
+    u32 *index;
+    u32 *soa;
+    int64_t len;
+    int64_t cap;
 } Types;
 
 typedef struct
@@ -560,25 +563,36 @@ typedef struct
     u32 target_types[NTARGETS];
     Decls decls;
     Types types;
-    u32 *package_names;
+    u32 *type_map;
+    u32 type_map_mask;
+    u32 type_map_count;
+    struct
+    {
+        u64 *binding;
+        u32 *decl;
+        u32 *guarded;
+        u32 *bound;
+        u32 *error;
+        int64_t len;
+        int64_t cap;
+    } named;
     u32 *imports;
-    u32 *bound;
     GROWABLE(Member) members;
     GROWABLE(Member) scratch;
     GROWABLE(u32) lists;
     Exacts exacts;
     GROWABLE(Diagnostic) diags;
-    Operand *stack;
-    u32 *stack_tokens;
-    u32 sp;
-    u32 stack_cap;
+    struct
+    {
+        Operand *operand;
+        u32 *token;
+        int64_t len;
+        int64_t cap;
+    } stack;
     GROWABLE(Unread) unread;
     u32 unread_done;
     GROWABLE(Pair) pairs;
-    u32 *string_offsets;
-    u32 *string_lengths;
-    u32 nstrings;
-    u32 strings_cap;
+    GROWABLE(StringSpan) strings;
     u32 *claims;
     u32 nclaims;
     Ir ir;
@@ -593,7 +607,6 @@ typedef struct
     u32 nbodies;
     Body body;
     u32 owners;
-    u64 *bindings;
     GROWABLE(Binding) scope;
     GROWABLE(Loop) loops;
     GROWABLE(Break) breaks;
@@ -625,14 +638,11 @@ typedef struct
     u32 nentry_code;
     u32 entry;
     u32 args;
-    u32 *error_refs;
     GROWABLE(u32) error_names;
     GROWABLE(BitPlace) bit_places;
     GROWABLE(u64) branches;
     GROWABLE(HeldImport) held_imports;
-    u32 *guarded;
     GROWABLE(LocalConst) local_consts;
-    u32 name_cap;
     GROWABLE(ForCopy) copies;
     GROWABLE(u32) gens;
     u32 gens_done;

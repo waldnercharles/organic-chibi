@@ -1558,7 +1558,7 @@ put_wrappers(FILE *out, const Package *p, const char *prefix)
     for (u32 f = 0; f < c->ir.nfuncs; f++) {
         const IrFunc *fn = &c->ir.funcs[f];
         const IrSlot *slots = c->ir.code.slots + fn->first_slot;
-        bool plain = fn->nparams <= 4 && integer_name((u32)c->types.arg1[c->decls.types[fn->decl]]);
+        bool plain = fn->nparams <= 4 && integer_name((u32)c->types.arg1[c->decls.type[fn->decl]]);
         for (u32 s = 0; s < fn->nparams; s++) {
             plain &= integer_name(slots[s].type) != NULL;
         }
@@ -1566,7 +1566,7 @@ put_wrappers(FILE *out, const Package *p, const char *prefix)
             continue;
         }
 
-        Name n = names_get(&p->lx.names, c->decls.names[fn->decl]);
+        Name n = names_get(&p->lx.names, c->decls.name[fn->decl]);
         fprintf(out, "\nint64_t w%s%.*s(void *ctx, int64_t a0, int64_t a1, int64_t a2, int64_t a3)\n", prefix, (int)n.len, n.text);
         fprintf(out, "{\n    return (int64_t)%s%.*s(ctx", prefix, (int)n.len, n.text);
         for (u32 s = 0; s < fn->nparams; s++) {
@@ -1649,7 +1649,7 @@ close_build(Build *b, bool ok)
 static void *
 lookup(const Build *b, const Package *p, u32 decl, char tag, u32 k)
 {
-    Name n = names_get(&p->lx.names, p->c.decls.names[decl]);
+    Name n = names_get(&p->lx.names, p->c.decls.name[decl]);
     char name[64];
     if (memchr(n.text, '(', n.len)) {
         snprintf(name, sizeof name, "chibi_%c%u_fn_%u", tag, k, decl);
@@ -1687,7 +1687,7 @@ static bool
 takes_two_ints(const Checker *c, const IrFunc *fn)
 {
     const IrSlot *slots = c->ir.code.slots + fn->first_slot;
-    u32 ret = (u32)c->types.arg1[c->decls.types[fn->decl]];
+    u32 ret = (u32)c->types.arg1[c->decls.type[fn->decl]];
     return fn->nparams == 2 && slots[0].type == TYPE_ID_I64 && slots[1].type == TYPE_ID_I64 &&
            ret == TYPE_ID_I64;
 }
@@ -1715,7 +1715,7 @@ agree_on_grid(const Build *b, Package *p, u32 k, u32 *tested)
                 int got_trap = call_i2(compiled, y, x, &got);
                 ok = want_trap == got_trap && (want_trap || (int64_t)want == got);
                 if (!ok) {
-                    Name n = names_get(&p->lx.names, p->c.decls.names[fn->decl]);
+                    Name n = names_get(&p->lx.names, p->c.decls.name[fn->decl]);
                     fprintf(
                         stderr,
                         "c_source test: program %u, %.*s(%lld, %lld): reference %lld (trap %d), C %lld (trap %d)\n",
@@ -1742,7 +1742,7 @@ decl_named(Package *p, const char *name)
 {
     u32 before = p->lx.names.count;
     u32 id = names_intern(&p->lx.names, name, (u32)strlen(name));
-    u32 decl = id <= before ? p->c.package_names[id] : 0;
+    u32 decl = id <= before ? p->c.named.decl[id] : 0;
     assert(decl);
     return decl;
 }

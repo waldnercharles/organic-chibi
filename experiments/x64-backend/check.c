@@ -642,7 +642,7 @@ static bool
 takes_two_ints(const Checker *c, const IrFunc *fn)
 {
     const IrSlot *slots = c->ir.code.slots + fn->first_slot;
-    u32 ret = (u32)c->types.arg1[c->decls.types[fn->decl]];
+    u32 ret = (u32)c->types.arg1[c->decls.type[fn->decl]];
     return fn->nparams == 2 && slots[0].type == TYPE_ID_I64 &&
            slots[1].type == TYPE_ID_I64 && ret == TYPE_ID_I64;
 }
@@ -671,7 +671,7 @@ agree_on_grid(Program *p, const char *label, bool verbose)
                 int got_trap = call_i2(native, y, x, &got);
                 ok = want_trap == got_trap && (want_trap || (int64_t)want == got);
                 if (!ok) {
-                    Name n = names_get(&p->lx.names, p->c.decls.names[fn->decl]);
+                    Name n = names_get(&p->lx.names, p->c.decls.name[fn->decl]);
                     printf(
                         "FAIL %s: %.*s(%lld, %lld): reference %lld (trap %d), "
                         "x86-64 %lld (trap %d)\n",

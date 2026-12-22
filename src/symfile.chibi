@@ -298,8 +298,8 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
     for k in 0..s.nsymbols {
         sym := &s.symbols!![k]
         decl := sym.decl
-        file := c.decls.files[decl]
-        token := c.files[file].nodes.tokens[c.decls.roots[decl]]
+        file := c.decls[decl].file
+        token := c.files[file].nodes.tokens[c.decls[decl].root]
         decl_line := check_line(c, &starts[file], file, token)
         decl_lines[k] = decl_line
 
@@ -399,7 +399,7 @@ fn var_placed(c: *Checker, type: TypeId, homes: [*]u32, pair: bool) -> bool {
     if !pair {
         return homes[0] & HOME_KIND != 0
     }
-    return c.types.kinds[type] == TYPE_SLICE and (homes[0] | homes[1]) & HOME_KIND
+    return c.types[type].kind == TYPE_SLICE and (homes[0] | homes[1]) & HOME_KIND
 }
 
 fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
@@ -442,7 +442,7 @@ fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slot: *IrSlot, 
 }
 
 fn write_vars(b: *Bytes, s: *Symfile, c: *Checker, d: *TypeDies, st: *Strings, decl: u32, sp: u32) {
-    fn_ := &c.ir.funcs[c.decls.funcs[decl] - 1]
+    fn_ := &c.ir.funcs[c.decls[decl].func - 1]
     slots := c.ir.code.slots + fn_.first_slot
     homes := s.homes!! + fn_.first_slot
     for k in 0..fn_.nslots {
@@ -467,7 +467,7 @@ fn write_base(b: *Bytes, name: [*]u8, encoding: u32, size: u32) {
 }
 
 fn base_name(c: *Checker, type: TypeId) -> [*]u8 {
-    return if c.types.kinds[type] == TYPE_ERROR then "error" else symfile_fixed_names[u32(type)]
+    return if c.types[type].kind == TYPE_ERROR then "error" else symfile_fixed_names[u32(type)]
 }
 
 fn write_typedef(b: *Bytes, c: *Checker, d: *TypeDies, type: TypeId) {
@@ -479,14 +479,14 @@ fn write_typedef(b: *Bytes, c: *Checker, d: *TypeDies, type: TypeId) {
 
 fn write_named_base(b: *Bytes, c: *Checker, type: TypeId) {
     t := &c.types
-    kind := t.kinds[type]
-    encoding: u32 = if kind == TYPE_FLOAT then DW_ATE_float else if kind == TYPE_INT and t.arg1[type] != 0 then DW_ATE_signed else DW_ATE_unsigned
+    kind := t[type].kind
+    encoding: u32 = if kind == TYPE_FLOAT then DW_ATE_float else if kind == TYPE_INT and t[type].arg1 != 0 then DW_ATE_signed else DW_ATE_unsigned
     write_base(b, base_name(c, type), encoding, u32(check_type_size(c, type)))
 }
 
 fn write_odd_base(b: *Bytes, c: *Checker, type: TypeId) {
-    width := c.types.arg0[type]
-    signed := c.types.arg1[type] != 0
+    width := c.types[type].arg0
+    signed := c.types[type].arg1 != 0
     name: [4]u8 = .[if signed then 'i' else 'u', 0, 0, 0]
     if width >= 10 {
         name[1] = u8('0' + width / 10)
@@ -538,9 +538,9 @@ fn write_array(b: *Bytes, d: *TypeDies, abbrev: u32, elem: u32, count: u64) {
 }
 
 fn member_names(c: *Checker, decl: u32) -> u64 {
-    first := c.decls.members[decl]
-    n := c.decls.member_counts[decl]
-    bytes := u64(names_get(c.names, c.decls.names[decl]).len + BYTES_PER_TYPE)
+    first := c.decls[decl].members
+    n := c.decls[decl].member_count
+    bytes := u64(names_get(c.names, c.decls[decl].name).len + BYTES_PER_TYPE)
     for i in 0..n {
         bytes += u64(names_get(c.names, c.members[first + i].name).len + BYTES_PER_MEMBER)
     }
@@ -548,14 +548,14 @@ fn member_names(c: *Checker, decl: u32) -> u64 {
 }
 
 fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
-    first := c.decls.members[decl]
-    n := c.decls.member_counts[decl]
-    tuple := c.decls.flags[decl].tuple or c.decls.flags[decl].optional
+    first := c.decls[decl].members
+    n := c.decls[decl].member_count
+    tuple := c.decls[decl].flags.tuple or c.decls[decl].flags.optional
 
-    if tuple or c.decls.flags[decl].soa or c.decls.flags[decl].growable {
+    if tuple or c.decls[decl].flags.soa or c.decls[decl].flags.growable {
         bytes_u8(b, ABBREV_ANONYMOUS_STRUCT)
     } else {
-        name := names_get(c.names, c.decls.names[decl])
+        name := names_get(c.names, c.decls[decl].name)
         bytes_u8(b, ABBREV_STRUCT)
         bytes_text(b, name.text, u64(name.len))
     }
@@ -578,11 +578,11 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
 
 fn write_enum(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, type: TypeId) {
     t := &c.types
-    under := u32(t.arg1[type])
-    sign := t.kinds[under] == TYPE_INT and t.arg1[under] != 0
-    first := c.decls.members[decl]
-    n := c.decls.member_counts[decl]
-    name := names_get(c.names, c.decls.names[decl])
+    under := u32(t[type].arg1)
+    sign := t[under].kind == TYPE_INT and t[under].arg1 != 0
+    first := c.decls[decl].members
+    n := c.decls[decl].member_count
+    name := names_get(c.names, c.decls[decl].name)
 
     bytes_u8(b, ABBREV_ENUM)
     bytes_text(b, name.text, u64(name.len))
@@ -609,11 +609,11 @@ fn write_enum(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, type: TypeId) {
 fn type_bytes(c: *Checker) -> u64 {
     t := &c.types
     bytes: u64 = 0
-    for type in 0..t.count {
-        kind := t.kinds[type]
+    for type in 0..t.len {
+        kind := t[type].kind
         bytes += 3 * BYTES_PER_TYPE
         if kind in .{TYPE_STRUCT, TYPE_ENUM} {
-            bytes += member_names(c, t.arg0[type])
+            bytes += member_names(c, t[type].arg0)
         } else if kind == TYPE_SLICE {
             bytes += 2 * BYTES_PER_MEMBER
         }
@@ -642,7 +642,7 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
         return
     }
 
-    arg0 := t.arg0[type]
+    arg0 := t[type].arg0
     if u32(type) == TEXT_BYTE {
         write_base(b, "char", DW_ATE_unsigned_char, 1)
         return
@@ -651,17 +651,17 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
         write_pointer(b, d, TEXT_BYTE)
         return
     }
-    sw363: switch t.kinds[type] {
+    sw363: switch t[type].kind {
         TYPE_BOOL => {
             write_base(b, "bool", DW_ATE_boolean, 1)
             return
         }
         TYPE_INT, TYPE_FLOAT, TYPE_UINTPTR, TYPE_ERROR, TYPE_CODE => {
-            if u32(type) >= NFIXED_TYPES and t.kinds[type] == TYPE_INT {
+            if u32(type) >= NFIXED_TYPES and t[type].kind == TYPE_INT {
                 write_odd_base(b, c, type)
                 return
             }
-            assert(u32(type) < NFIXED_TYPES or t.kinds[type] == TYPE_ERROR)
+            assert(u32(type) < NFIXED_TYPES or t[type].kind == TYPE_ERROR)
             write_typedef(b, c, d, type)
             return
         }
@@ -675,9 +675,9 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
         }
         TYPE_OPTIONAL => {
             {
-                inner := t.kinds[arg0]
+                inner := t[arg0].kind
                 if inner in .{TYPE_POINTER, TYPE_MANY, TYPE_FN} {
-                    write_pointer(b, d, if inner == TYPE_FN then u32(TypeId.void) else t.arg0[arg0])
+                    write_pointer(b, d, if inner == TYPE_FN then u32(TypeId.void) else t[arg0].arg0)
                     return
                 }
                 break sw363
@@ -688,15 +688,15 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
             return
         }
         TYPE_ARRAY => {
-            write_array(b, d, ABBREV_ARRAY, arg0, t.arg1[type])
+            write_array(b, d, ABBREV_ARRAY, arg0, t[type].arg1)
             return
         }
         TYPE_VECTOR => {
-            write_array(b, d, ABBREV_VECTOR, arg0, t.arg1[type])
+            write_array(b, d, ABBREV_VECTOR, arg0, t[type].arg1)
             return
         }
         TYPE_STRUCT => {
-            write_struct(b, c, d, arg0, t.arg1[type])
+            write_struct(b, c, d, arg0, t[type].arg1)
             return
         }
         TYPE_ENUM => {
@@ -704,7 +704,7 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
             return
         }
         TYPE_PACKED => {
-            backing := TypeId(t.arg1[type])
+            backing := TypeId(t[type].arg1)
             if u32(backing) >= NFIXED_TYPES {
                 write_odd_base(b, c, backing)
             } else {
@@ -729,7 +729,7 @@ fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strin
         }
     }
 
-    ntypes := c.types.count
+    ntypes := u32(c.types.len)
     d := TypeDies.{
         .dies = bitcast([*]u32, calloc(u64(ntypes), sizeof(u32))!!),
         .pointer_dies = bitcast([*]u32, calloc(u64(ntypes), sizeof(u32))!!),
@@ -756,10 +756,10 @@ fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strin
     bytes_u32(b, 0)
     for k in 0..s.nsymbols {
         sym := &s.symbols!![k]
-        name := names_get(c.names, c.decls.names[sym.decl])
+        name := names_get(c.names, c.decls[sym.decl].name)
         bytes_u8(b, ABBREV_FUNCTION)
         bytes_name(b, name, sym.flags)
-        bytes_uleb(b, u64(c.decls.files[sym.decl] + 1))
+        bytes_uleb(b, u64(c.decls[sym.decl].file + 1))
         bytes_uleb(b, u64(decl_lines[k]))
         bytes_u64(b, bitcast(u64, code!! + sym.low))
         bytes_u32(b, sym.high - sym.low)
@@ -848,7 +848,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
 
     names: u64 = 0
     for k in 0..s.nsymbols {
-        names += u64(names_get(c.names, c.decls.names[s.symbols!![k].decl]).len + ADAPTER_SUFFIX_BYTES + 1)
+        names += u64(names_get(c.names, c.decls[s.symbols!![k].decl].name).len + ADAPTER_SUFFIX_BYTES + 1)
     }
     paths := strlen(cwd[0..].ptr) + 1
     for f in 0..c.nfiles {
@@ -903,7 +903,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
         bytes_u16(&b, SECTION_TEXT)
         bytes_u64(&b, u64(sym.low))
         bytes_u64(&b, u64(sym.high - sym.low))
-        name_at += names_get(c.names, c.decls.names[sym.decl]).len + 1
+        name_at += names_get(c.names, c.decls[sym.decl].name).len + 1
         if sym.flags & SYMBOL_ADAPTER {
             name_at += ADAPTER_SUFFIX_BYTES
         }
@@ -914,7 +914,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     bytes_u8(&b, 0)
     for k in 0..s.nsymbols {
         sym := &s.symbols!![k]
-        bytes_name(&b, names_get(c.names, c.decls.names[sym.decl]), sym.flags)
+        bytes_name(&b, names_get(c.names, c.decls[sym.decl].name), sym.flags)
     }
     sizes[SECTION_STRTAB] = b.count - offsets[SECTION_STRTAB]
 
@@ -975,7 +975,7 @@ export fn symfile_write_perf_map(s: *Symfile, c: *Checker, code: ?[*]u8) -> bool
     w := Writer.{ .file = f!! }
     for k in 0..s.nsymbols {
         sym := &s.symbols!![k]
-        n := names_get(c.names, c.decls.names[sym.decl])
+        n := names_get(c.names, c.decls[sym.decl].name)
         write_hex(&w, u64(bitcast(u64, code!! + sym.low)))
         write(&w, " ")
         write_hex(&w, u64(sym.high - sym.low))

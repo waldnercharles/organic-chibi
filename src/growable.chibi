@@ -258,8 +258,10 @@ const GROWABLE_SOURCE := string.[
     "        soa_grow(xs, n)",
     "    }",
     "    fill: T",
-    "    for i in xs.len..n {",
-    "        xs.ptr[i] = fill",
+    "    columns := bitcast([*][*]u8, xs)",
+    "    $for f, k in meta.fields(T) {",
+    "        column := bitcast([*]$(f.type), columns[$(k)])",
+    "        column[xs.len..n] = fill.$(f.name)",
     "    }",
     "}",
     "",
@@ -405,22 +407,22 @@ fn hide_own_names(c: *Checker, file: u32, ntokens: u32, prefix: string) {
     }, 0)
     c.imports[file * NPACKAGES:NPACKAGES] = 0
     hide_own_names(c, file, u32(ntokens), prefix)
-    grow_name_tables(c)
-    reserve_decls(c, u32(p.top_count))
+    grow_named(c)
+    c.decls.reserve(p.top_count)
     return file
 }
 
 fn link_runtime(c: *Checker, file: u32) {
     d := &c.decls
-    for decl in 1..d.count {
-        if d.files[decl] != file {
+    for decl in 1..u32(d.len) {
+        if d[decl].file != file {
             continue
         }
-        d.flags[decl].runtime = true
-        if d.kinds[decl] == DECL_FN and d.bodies[decl] == NO_BODY {
-            n := names_get(c.names, d.names[decl])
+        d[decl].flags.runtime = true
+        if d[decl].kind == DECL_FN and d[decl].body == NO_BODY {
+            n := names_get(c.names, d[decl].name)
             skip := u32(GROWABLE_PREFIX.len + C_PREFIX.len)
-            d.names[decl] = names_intern(c.names, n.text + skip, n.len - skip)
+            d[decl].name = names_intern(c.names, n.text + skip, n.len - skip)
         }
     }
     for m in 0..NGROWABLE_METHODS {
@@ -431,7 +433,7 @@ fn link_runtime(c: *Checker, file: u32) {
     for text, k in string.[GROWABLE_LITERAL, SOA_LITERAL] {
         c.array_literals[k] = u32(names_intern(c.names, text.ptr, u32(text.len)))
     }
-    grow_name_tables(c)
+    grow_named(c)
 }
 
 @cold fn add_runtime(c: *Checker) {

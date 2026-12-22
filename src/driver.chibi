@@ -244,17 +244,17 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
 
 fn main_of(err: *Writer, p: *Program) -> u32 {
     c := &p.c
-    for d in 1..c.decls.count {
-        n := names_get(c.names, c.decls.names[d])
-        if c.decls.kinds[d] != DECL_FN or !c.decls.flags[d].exported or c.decls.phases[d] != PHASE_CHECKED or n.text[0:n.len] != "main" {
+    for d in 1..u32(c.decls.len) {
+        n := names_get(c.names, c.decls[d].name)
+        if c.decls[d].kind != DECL_FN or !c.decls[d].flags.exported or c.decls[d].phase != PHASE_CHECKED or n.text[0:n.len] != "main" {
             continue
         }
-        if c.types.arg1[c.decls.types[d]] & 0xFFFFFFFF == u64(TypeId.i32) {
+        if c.types[c.decls[d].type].arg1 & 0xFFFFFFFF == u64(TypeId.i32) {
             return d
         }
 
-        f := &c.files[c.decls.files[d]]
-        pos := f.tokens.starts[f.nodes.tokens[c.decls.roots[d]]]
+        f := &c.files[c.decls[d].file]
+        pos := f.tokens.starts[f.nodes.tokens[c.decls[d].root]]
         write_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
         return 0
     }
@@ -438,7 +438,7 @@ fn put_trap_line(pc: [*]u8) {
     }
 
     c := &p!!.c
-    f := &c.files[c.decls.files[decl]]
+    f := &c.files[c.decls[decl].file]
     line: u32 = 1
     for i in 0..f.tokens.starts[token] {
         line += u32(f.src[i] == '\n')
@@ -523,7 +523,7 @@ fn run_program(err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
 
     status: i32 = 1
     if main != 0 {
-        entry := bitcast(extern fn(i32, [*][*]u8) -> i32, native_export(&n, p.c.decls.values[main] - 1)!!)
+        entry := bitcast(extern fn(i32, [*][*]u8) -> i32, native_export(&n, p.c.decls[main].value - 1)!!)
         trap_program = &p
         trap_native = &n
         catch_traps()

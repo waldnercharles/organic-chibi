@@ -202,7 +202,7 @@ decl_named(Program *p, const char *name)
 {
     u32 before = p->lx.names.count;
     u32 id = names_intern(&p->lx.names, name, (u32)strlen(name));
-    return id <= before ? p->c.package_names[id] : 0;
+    return id <= before ? p->c.named.decl[id] : 0;
 }
 
 static bool

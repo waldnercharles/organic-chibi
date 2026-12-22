@@ -101,8 +101,8 @@ main(int argc, char **argv)
         Checker c;
         check_init(&c, &lx.names, files, (u32)n);
         check_package(&c);
-        decls = c.decls.count - 1;
-        types = c.types.count;
+        decls = c.decls.len - 1;
+        types = c.types.len;
         diags = c.diags.len;
         check_free(&c);
         cpu_counters(&i1, &c1);

@@ -94,7 +94,7 @@ intern(Lower *l, int len)
 static Name
 decl_name(const Lower *l, u32 decl)
 {
-    return names_get(l->c->names, l->c->decls.names[decl]);
+    return names_get(l->c->names, l->c->decls.name[decl]);
 }
 
 static Scalar
@@ -103,13 +103,13 @@ scalar_of(const Checker *c, u32 type)
     if (check_is_flag_optional(c, type)) {
         type = c->types.arg0[type];
     }
-    if (c->types.kinds[type] == TYPE_ERROR_UNION) {
+    if (c->types.kind[type] == TYPE_ERROR_UNION) {
         type = check_error_union_first(c, type);
     }
-    if (c->types.kinds[type] == TYPE_ENUM) {
+    if (c->types.kind[type] == TYPE_ENUM) {
         type = (u32)c->types.arg1[type];
     }
-    switch (c->types.kinds[type]) {
+    switch (c->types.kind[type]) {
         case TYPE_INT:
             return (Scalar){ false, c->types.arg1[type] != 0, c->types.arg0[type] };
         case TYPE_ERROR: return (Scalar){ false, false, c->types.arg0[type] };
@@ -122,7 +122,7 @@ scalar_of(const Checker *c, u32 type)
 static bool
 is_address(const Checker *c, u32 type)
 {
-    u8 kind = c->types.kinds[type];
+    u8 kind = c->types.kind[type];
     return kind == TYPE_POINTER || kind == TYPE_MANY || kind == TYPE_SLICE ||
            kind == TYPE_STRUCT || kind == TYPE_FN || kind == TYPE_ARRAY ||
            (kind == TYPE_OPTIONAL && c->types.arg1[type]);
@@ -138,10 +138,10 @@ scalar_type(const Checker *c, u32 type)
     if (check_is_flag_optional(c, type)) {
         type = c->types.arg0[type];
     }
-    if (c->types.kinds[type] == TYPE_ERROR_UNION) {
+    if (c->types.kind[type] == TYPE_ERROR_UNION) {
         type = check_error_union_first(c, type);
     }
-    u8 kind = c->types.kinds[type];
+    u8 kind = c->types.kind[type];
     if (is_address(c, type)) {
         return CPPGM_TYPE_PTR;
     }
@@ -161,7 +161,7 @@ scalar_type(const Checker *c, u32 type)
 static u32
 flatten(const Checker *c, u32 type, u64 *count)
 {
-    while (c->types.kinds[type] == TYPE_ARRAY) {
+    while (c->types.kind[type] == TYPE_ARRAY) {
         *count *= c->types.arg1[type];
         type = c->types.arg0[type];
     }
@@ -171,7 +171,7 @@ flatten(const Checker *c, u32 type, u64 *count)
 static bool
 is_wide(const Checker *c, u32 type)
 {
-    return c->types.kinds[type] == TYPE_VECTOR && check_type_size(c, type) == 64;
+    return c->types.kind[type] == TYPE_VECTOR && check_type_size(c, type) == 64;
 }
 
 static u32
@@ -183,13 +183,13 @@ quarters_of(const Checker *c, u32 type)
 static bool
 is_pair(const Checker *c, u32 type)
 {
-    return c->types.kinds[type] == TYPE_SLICE || check_is_flag_optional(c, type) || check_is_error_pair(c, type);
+    return c->types.kind[type] == TYPE_SLICE || check_is_flag_optional(c, type) || check_is_error_pair(c, type);
 }
 
 static CppgmType
 second_type(const Checker *c, u32 type)
 {
-    if (c->types.kinds[type] == TYPE_SLICE) {
+    if (c->types.kind[type] == TYPE_SLICE) {
         return CPPGM_TYPE_I64;
     }
     return check_is_error_pair(c, type) ? CPPGM_TYPE_U16 : CPPGM_TYPE_I1;
@@ -198,7 +198,7 @@ second_type(const Checker *c, u32 type)
 static u64
 second_offset(const Checker *c, u32 type)
 {
-    if (c->types.kinds[type] == TYPE_SLICE) {
+    if (c->types.kind[type] == TYPE_SLICE) {
         return 8;
     }
     u64 size = check_type_size(c, c->types.arg0[type]);
@@ -229,7 +229,7 @@ static CppgmType
 pair_record(Lower *l, u32 type)
 {
     const Checker *c = l->c;
-    if (c->types.kinds[type] == TYPE_SLICE) {
+    if (c->types.kind[type] == TYPE_SLICE) {
         return l->slice_record;
     }
     if (l->records[type]) {
@@ -238,7 +238,7 @@ pair_record(Lower *l, u32 type)
 
     u32 v = c->types.arg0[type];
     CppgmField fields[2] = {
-        { 0, c->types.kinds[v] == TYPE_BOOL ? CPPGM_TYPE_U8 : scalar_type(c, v), 1 },
+        { 0, c->types.kind[v] == TYPE_BOOL ? CPPGM_TYPE_U8 : scalar_type(c, v), 1 },
         { second_offset(c, type), check_is_error_pair(c, type) ? CPPGM_TYPE_U16 : CPPGM_TYPE_U8, 1 },
     };
 
@@ -252,7 +252,7 @@ static CppgmType record_of(Lower *l, u32 type);
 static CppgmType
 field_type(Lower *l, u32 type)
 {
-    u8 kind = l->c->types.kinds[type];
+    u8 kind = l->c->types.kind[type];
     if (kind == TYPE_STRUCT) {
         return record_of(l, type);
     }
@@ -279,17 +279,17 @@ record_of(Lower *l, u32 type)
     u32 first = 0;
     u32 end = 1;
     u32 layout = 0;
-    bool fields = c->types.kinds[type] == TYPE_STRUCT;
+    bool fields = c->types.kind[type] == TYPE_STRUCT;
     if (fields) {
         u32 decl = c->types.arg0[type];
         first = c->decls.members[decl];
-        end = first + c->decls.member_counts[decl];
-        layout = c->decls.values[decl] + 2 - 2 * first;
+        end = first + c->decls.member_count[decl];
+        layout = c->decls.value[decl] + 2 - 2 * first;
     }
     for (u32 i = first; i < end; i++) {
         u64 count = 1;
         u32 t = flatten(c, fields ? c->members[i].type : type, &count);
-        if (c->types.kinds[t] == TYPE_STRUCT) {
+        if (c->types.kind[t] == TYPE_STRUCT) {
             record_of(l, t);
         }
     }
@@ -313,7 +313,7 @@ record_of(Lower *l, u32 type)
 static CppgmType
 boundary_type(Lower *l, u32 type)
 {
-    u8 kind = l->c->types.kinds[type];
+    u8 kind = l->c->types.kind[type];
     if (type == TYPE_ID_VOID) {
         return CPPGM_TYPE_VOID;
     }
@@ -338,7 +338,7 @@ chibi_signature(Lower *l, const IrFunc *fn)
     l->params[n++] = CPPGM_TYPE_PTR;
     for (u32 p = 0; p < fn->nparams; p++) {
         u32 t = slots[p].type;
-        if (c->types.kinds[t] == TYPE_SLICE) {
+        if (c->types.kind[t] == TYPE_SLICE) {
             l->params[n++] = CPPGM_TYPE_PTR;
             l->params[n++] = CPPGM_TYPE_I64;
             p++;
@@ -351,7 +351,7 @@ chibi_signature(Lower *l, const IrFunc *fn)
         }
     }
 
-    CppgmType result = boundary_type(l, (u32)c->types.arg1[c->decls.types[fn->decl]]);
+    CppgmType result = boundary_type(l, (u32)c->types.arg1[c->decls.type[fn->decl]]);
     u32 id = cppgm_lowir_signature(l->m, result, l->params, n, CPPGM_ARITY_FIXED);
     must(l, id != CPPGM_NO_ID);
     return id;
@@ -361,7 +361,7 @@ static u32
 c_signature(Lower *l, u32 decl)
 {
     const Checker *c = l->c;
-    u32 type = c->decls.types[decl];
+    u32 type = c->decls.type[decl];
     const u32 *params = c->lists + c->types.arg0[type];
     for (u32 p = 0; p < params[0]; p++) {
         l->params[p] = boundary_type(l, params[1 + p]);
@@ -796,7 +796,7 @@ static LowirValue
 constant(Lower *l, IrConst k)
 {
     const Checker *c = l->c;
-    if (c->types.kinds[k.type] == TYPE_VECTOR) {
+    if (c->types.kind[k.type] == TYPE_VECTOR) {
         return splat_constant(l, k.bits, lane_bits(c, k.type));
     }
     if (!is_address(c, k.type)) {
@@ -862,7 +862,7 @@ value_type(const Lower *l, u32 i)
     u8 kind = l->code->kinds[g];
     u32 type = l->code->types[g];
     if (kind >= IR_EQ && kind <= IR_MUL_OVERFLOWS) {
-        return l->c->types.kinds[type] == TYPE_VECTOR ? type : TYPE_ID_BOOL;
+        return l->c->types.kind[type] == TYPE_VECTOR ? type : TYPE_ID_BOOL;
     }
     if (kind == IR_TOP_BITS) {
         return check_top_bits_type(l->c, type);
@@ -927,7 +927,7 @@ static bool
 is_length(const Lower *l, u32 k)
 {
     const IrSlot *slots = l->code->slots + l->fn->first_slot;
-    return k > 0 && l->c->types.kinds[slots[k - 1].type] == TYPE_SLICE;
+    return k > 0 && l->c->types.kind[slots[k - 1].type] == TYPE_SLICE;
 }
 
 static LowirValue
@@ -951,10 +951,10 @@ load_slot(Lower *l, u32 k)
     if (is_length(l, k)) {
         return load(l, CPPGM_TYPE_I64, slot(l->slots[k]));
     }
-    if (c->types.kinds[slots[k].type] == TYPE_SLICE && l->addressed[k]) {
+    if (c->types.kind[slots[k].type] == TYPE_SLICE && l->addressed[k]) {
         return load(l, CPPGM_TYPE_PTR, slot_address(l, k));
     }
-    if (c->types.kinds[slots[k].type] == TYPE_SLICE) {
+    if (c->types.kind[slots[k].type] == TYPE_SLICE) {
         return load(l, CPPGM_TYPE_PTR, slot(l->slots[k]));
     }
     return load(l, scalar_type(c, slots[k].type), slot(l->slots[k]));
@@ -969,9 +969,9 @@ store_slot(Lower *l, u32 k, LowirValue v)
         store(l, CPPGM_TYPE_I64, v, offset(l, slot_address(l, k - 1), 8));
     } else if (is_length(l, k)) {
         store(l, CPPGM_TYPE_I64, v, slot(l->slots[k]));
-    } else if (c->types.kinds[slots[k].type] == TYPE_SLICE && l->addressed[k]) {
+    } else if (c->types.kind[slots[k].type] == TYPE_SLICE && l->addressed[k]) {
         store(l, CPPGM_TYPE_PTR, v, slot_address(l, k));
-    } else if (c->types.kinds[slots[k].type] == TYPE_SLICE) {
+    } else if (c->types.kind[slots[k].type] == TYPE_SLICE) {
         store(l, CPPGM_TYPE_PTR, v, slot(l->slots[k]));
     } else {
         store(l, scalar_type(c, slots[k].type), v, slot(l->slots[k]));
@@ -1022,7 +1022,7 @@ store_wide(Lower *l, u32 x, LowirValue p)
 static void
 load_at(Lower *l, u32 i, u32 type, u32 a)
 {
-    u8 kind = l->c->types.kinds[type];
+    u8 kind = l->c->types.kind[type];
     LowirValue p = operand(l, a);
     if (kind == TYPE_STRUCT || kind == TYPE_ARRAY) {
         l->values[i] = p;
@@ -1048,7 +1048,7 @@ index_op(Lower *l, u32 i, u32 type, u32 a, u32 b)
 
     u32 base_type = value_type(l, a);
     LowirValue k = widen(l, b);
-    if (c->types.kinds[base_type] == TYPE_POINTER) {
+    if (c->types.kind[base_type] == TYPE_POINTER) {
         u64 n = c->types.arg1[c->types.arg0[base_type]];
         check(l, compare(l, CPPGM_CMP_UGE, CPPGM_TYPE_I64, k, integer(l, n)), TRAP_BOUNDS);
     }
@@ -1640,7 +1640,7 @@ convert_op(Lower *l, u32 i, u8 kind, u32 type, u32 a, u32 b)
     Scalar to = scalar_of(c, type);
     CppgmType ft = scalar_type(c, from_type);
     CppgmType tt = scalar_type(c, type);
-    bool from_bool = c->types.kinds[from_type] == TYPE_BOOL;
+    bool from_bool = c->types.kind[from_type] == TYPE_BOOL;
     LowirValue x = from_bool ? condition(l, a) : operand(l, a);
 
     if (from.fl && !to.fl) {
@@ -1666,13 +1666,13 @@ convert_op(Lower *l, u32 i, u8 kind, u32 type, u32 a, u32 b)
     if (kind == IR_NARROW && !holds_count(l, a, to)) {
         range_check(l, x, ft, from, to);
     }
-    if (c->types.kinds[type] == TYPE_BOOL) {
+    if (c->types.kind[type] == TYPE_BOOL) {
         l->values[i] = compare(l, CPPGM_CMP_NE, ft, x, integer(l, 0));
         l->truth[i] = 1;
     } else {
         l->values[i] = change_int(l, x, ft, from, tt, to);
     }
-    if (kind == IR_NARROW && c->types.kinds[type] == TYPE_ENUM) {
+    if (kind == IR_NARROW && c->types.kind[type] == TYPE_ENUM) {
         members_check(l, l->values[i], tt, extra(l, b), from, to);
     }
 }
@@ -1694,7 +1694,7 @@ static void
 call_op(Lower *l, u32 i, u8 kind, u32 type, u32 decl, const u32 *list)
 {
     const Checker *c = l->c;
-    u32 fn = c->decls.types[decl];
+    u32 fn = c->decls.type[decl];
     const u32 *params = c->lists + c->types.arg0[fn];
     u32 n = list[0];
     u32 nargs = 0;
@@ -1705,7 +1705,7 @@ call_op(Lower *l, u32 i, u8 kind, u32 type, u32 decl, const u32 *list)
     u32 o = 1;
     for (u32 p = 0; p < params[0]; p++, o++) {
         u32 t = params[1 + p];
-        u8 k = c->types.kinds[t];
+        u8 k = c->types.kind[t];
         if (k == TYPE_STRUCT || k == TYPE_ARRAY) {
             LowirValue address = operand(l, list[o]);
             l->args[nargs++] = load(l, record_of(l, t), address);
@@ -1725,7 +1725,7 @@ call_op(Lower *l, u32 i, u8 kind, u32 type, u32 decl, const u32 *list)
     u32 callee = kind == IR_CALL ? l->symbols[decl] : l->c_symbols[decl];
     LowirValue r = call(l, symbol(callee), result, first, nargs);
 
-    u8 rk = c->types.kinds[type];
+    u8 rk = c->types.kind[type];
     if (rk == TYPE_STRUCT || rk == TYPE_ARRAY) {
         LowirValue to = slot_address(l, list[n + 1]);
         copy_object(l, r, to, check_type_size(c, type), check_type_align(c, type));
@@ -1742,7 +1742,7 @@ static void
 return_op(Lower *l, u32 type, u32 a, u32 b)
 {
     const Checker *c = l->c;
-    u8 kind = c->types.kinds[type];
+    u8 kind = c->types.kind[type];
     if (type == TYPE_ID_VOID) {
         effect(l, CPPGM_OP_RETURN, 0, CPPGM_TYPE_VOID, nothing(), nothing(), nothing());
     } else if (kind == TYPE_STRUCT || kind == TYPE_ARRAY) {
@@ -2219,7 +2219,7 @@ lower_instruction(Lower *l, u32 i)
         case IR_AND:
         case IR_OR:
         case IR_XOR:
-            if (c->types.kinds[type] == TYPE_VECTOR) {
+            if (c->types.kind[type] == TYPE_VECTOR) {
                 for (u32 q = 0; q < quarters_of(c, type); q++) {
                     LowirValue x = quarter(l, a, q);
                     LowirValue y = quarter(l, b, q);
@@ -2233,7 +2233,7 @@ lower_instruction(Lower *l, u32 i)
             break;
         case IR_SHL:
         case IR_SHR:
-            if (c->types.kinds[type] == TYPE_VECTOR) {
+            if (c->types.kind[type] == TYPE_VECTOR) {
                 Count n = shift_count(l, type, b);
                 for (u32 q = 0; q < quarters_of(c, type); q++) {
                     set_quarter(l, i, q, vector_shift(l, kind, type, quarter(l, a, q), n));
@@ -2243,7 +2243,7 @@ lower_instruction(Lower *l, u32 i)
             }
             break;
         case IR_NEG_WRAP:
-            if (c->types.kinds[type] == TYPE_VECTOR) {
+            if (c->types.kind[type] == TYPE_VECTOR) {
                 u32 w = (u32)__builtin_ctz(lane_bits(c, type)) - 3;
                 LowirValue zero = vector_unary(l, CPPGM_VECTOR_PZERO, CPPGM_TYPE_V128, nothing());
                 for (u32 q = 0; q < quarters_of(c, type); q++) {
@@ -2261,7 +2261,7 @@ lower_instruction(Lower *l, u32 i)
             break;
         }
         case IR_BIT_NOT:
-            if (c->types.kinds[type] == TYPE_VECTOR) {
+            if (c->types.kind[type] == TYPE_VECTOR) {
                 for (u32 q = 0; q < quarters_of(c, type); q++) {
                     set_quarter(l, i, q, vector_not(l, quarter(l, a, q)));
                 }
@@ -2278,7 +2278,7 @@ lower_instruction(Lower *l, u32 i)
         case IR_LE:
         case IR_GT:
         case IR_GE:
-            if (c->types.kinds[type] == TYPE_VECTOR) {
+            if (c->types.kind[type] == TYPE_VECTOR) {
                 for (u32 q = 0; q < quarters_of(c, type); q++) {
                     LowirValue x = quarter(l, a, q);
                     LowirValue y = quarter(l, b, q);
@@ -2472,7 +2472,7 @@ place_slots(Lower *l)
 
     for (u32 k = 0; k < fn->nslots; k++) {
         u32 t = slots[k].type;
-        u8 kind = c->types.kinds[t];
+        u8 kind = c->types.kind[t];
         l->slots[k] = NONE;
         if (k < fn->nparams && (kind == TYPE_STRUCT || kind == TYPE_ARRAY)) {
             l->slots[k] = new_slot(l, record_of(l, t));
@@ -2522,7 +2522,7 @@ static void
 lower_adapter(Lower *l, u32 decl)
 {
     const Checker *c = l->c;
-    u32 type = c->decls.types[decl];
+    u32 type = c->decls.type[decl];
     const u32 *params = c->lists + c->types.arg0[type];
     LowirBodyCounts min = { 8, params[0] + 8, 8, 8, 8 };
     begin_body(l, l->c_symbols[decl], min, params[0]);
@@ -2599,18 +2599,18 @@ declare_functions(Lower *l)
 {
     const Checker *c = l->c;
     const Ir *ir = &c->ir;
-    for (u32 d = 1; d < c->decls.count; d++) {
-        u32 t = c->decls.types[d];
-        if (c->decls.kinds[d] == DECL_FN && c->decls.bodies[d] == NO_BODY) {
+    for (u32 d = 1; d < c->decls.len; d++) {
+        u32 t = c->decls.type[d];
+        if (c->decls.kind[d] == DECL_FN && c->decls.body[d] == NO_BODY) {
             Name n = decl_name(l, d);
             l->c_symbols[d] = intern(l, sprintf(l->name, "%.*s", (int)n.len, n.text));
             u32 signature = c_signature(l, d);
             must(l, cppgm_lowir_function(l->m, l->c_symbols[d], signature, CPPGM_BINDING_STRONG, CPPGM_FUNCTION_DECLARATION));
-        } else if (c->decls.kinds[d] == DECL_VAR &&
-                   c->decls.bodies[d] == NO_BODY && t != TYPE_ID_NONE) {
+        } else if (c->decls.kind[d] == DECL_VAR &&
+                   c->decls.body[d] == NO_BODY && t != TYPE_ID_NONE) {
             Name n = decl_name(l, d);
             l->c_symbols[d] = intern(l, sprintf(l->name, "%.*s", (int)n.len, n.text));
-            CppgmType type = c->types.kinds[t] == TYPE_ARRAY ? record_of(l, t)
+            CppgmType type = c->types.kind[t] == TYPE_ARRAY ? record_of(l, t)
                                                              : field_type(l, t);
             must(
                 l,
@@ -2642,7 +2642,7 @@ declare_functions(Lower *l)
 
     for (u32 k = 0; k < ir->ncallbacks; k++) {
         u32 d = ir->callbacks[k];
-        if (c->decls.bodies[d] == NO_BODY) {
+        if (c->decls.body[d] == NO_BODY) {
             continue;
         }
         Name n = decl_name(l, d);
@@ -2685,29 +2685,29 @@ lowir_package(CppgmLowir *m, const Checker *c, const char *prefix, u32 flags, co
                 nargs = max_u32(nargs, x[0] + 2);
             } else if (kind == IR_SWITCH) {
                 nranges = max_u32(nranges, x[0] + 1);
-            } else if (kind == IR_NARROW && c->types.kinds[code->types[g]] == TYPE_ENUM) {
+            } else if (kind == IR_NARROW && c->types.kind[code->types[g]] == TYPE_ENUM) {
                 nranges = max_u32(nranges, x[0] / 4 + 1);
             }
         }
     }
     u32 nfields = 1;
     u32 name_len = 32;
-    for (u32 d = 1; d < c->decls.count; d++) {
-        name_len = max_u32(name_len, names_get(c->names, c->decls.names[d]).len + 32);
-        if (c->decls.kinds[d] == DECL_STRUCT) {
-            nfields = max_u32(nfields, c->decls.member_counts[d] + 1);
+    for (u32 d = 1; d < c->decls.len; d++) {
+        name_len = max_u32(name_len, names_get(c->names, c->decls.name[d]).len + 32);
+        if (c->decls.kind[d] == DECL_STRUCT) {
+            nfields = max_u32(nfields, c->decls.member_count[d] + 1);
         }
-        if (c->decls.kinds[d] == DECL_FN) {
-            nargs = max_u32(nargs, c->lists[c->types.arg0[c->decls.types[d]]] + 2);
+        if (c->decls.kind[d] == DECL_FN) {
+            nargs = max_u32(nargs, c->lists[c->types.arg0[c->decls.type[d]]] + 2);
         }
     }
 
     Lower l = { .m = m, .c = c, .code = code, .prefix = prefix, .suffix = suffix, .flags = flags };
-    l.symbols = malloc(c->decls.count * sizeof *l.symbols);
-    l.c_symbols = malloc(c->decls.count * sizeof *l.c_symbols);
-    memset(l.symbols, 0xFF, c->decls.count * sizeof *l.symbols);
-    memset(l.c_symbols, 0xFF, c->decls.count * sizeof *l.c_symbols);
-    l.records = calloc(c->types.count, sizeof *l.records);
+    l.symbols = malloc(c->decls.len * sizeof *l.symbols);
+    l.c_symbols = malloc(c->decls.len * sizeof *l.c_symbols);
+    memset(l.symbols, 0xFF, c->decls.len * sizeof *l.symbols);
+    memset(l.c_symbols, 0xFF, c->decls.len * sizeof *l.c_symbols);
+    l.records = calloc(c->types.len, sizeof *l.records);
     l.params = malloc(nargs * sizeof *l.params);
     l.args = malloc(nargs * sizeof *l.args);
     l.fields = malloc(nfields * sizeof *l.fields);
@@ -2747,7 +2747,7 @@ lowir_package(CppgmLowir *m, const Checker *c, const char *prefix, u32 flags, co
         lower_function(&l, &ir->funcs[f]);
     }
     for (u32 k = 0; k < ir->ncallbacks; k++) {
-        if (c->decls.bodies[ir->callbacks[k]] != NO_BODY) {
+        if (c->decls.body[ir->callbacks[k]] != NO_BODY) {
             lower_adapter(&l, ir->callbacks[k]);
         }
     }

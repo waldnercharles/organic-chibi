@@ -34,7 +34,7 @@ fn object_align(start: u32) -> u32 {
 }
 
 fn mark_func(c: *Checker, r: *Reach, todo: [*]u32, n: *u32, decl: u32) {
-    f := c.decls.funcs[decl]
+    f := c.decls[decl].func
     if f != 0 and !r.funcs[f - 1] {
         r.funcs[f - 1] = true
         todo[n.*] = f - 1
@@ -95,7 +95,7 @@ fn line_token(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
             continue
         }
         fn_ := &ir.funcs[f]
-        file := c.decls.files[fn_.decl]
+        file := c.decls[fn_.decl].file
         at := first_op(&ir.code, fn_, .meta)
         if at != NO_SLOT {
             name := ir.code.as[fn_.first + at]

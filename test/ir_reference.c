@@ -22,7 +22,7 @@ typedef struct
 static Ty
 ty(const Checker *c, u32 type)
 {
-    u8 kind = c->types.kinds[type];
+    u8 kind = c->types.kind[type];
     if (kind == TYPE_ENUM || kind == TYPE_PACKED) {
         return ty(c, (u32)c->types.arg1[type]);
     }
@@ -250,19 +250,19 @@ is_member(const u32 *runs, Ty t, u64 x)
 static bool
 is_vector(const Checker *c, u32 type)
 {
-    return c->types.kinds[type] == TYPE_VECTOR;
+    return c->types.kind[type] == TYPE_VECTOR;
 }
 
 static bool
 is_aggregate(const Checker *c, u32 type)
 {
-    return c->types.kinds[type] == TYPE_STRUCT || c->types.kinds[type] == TYPE_ARRAY;
+    return c->types.kind[type] == TYPE_STRUCT || c->types.kind[type] == TYPE_ARRAY;
 }
 
 static bool
 is_pair(const Checker *c, u32 type)
 {
-    return c->types.kinds[type] == TYPE_SLICE || check_is_flag_optional(c, type) ||
+    return c->types.kind[type] == TYPE_SLICE || check_is_flag_optional(c, type) ||
            check_is_error_pair(c, type);
 }
 
@@ -385,7 +385,7 @@ ir_reference_init(IrReference *r, const Checker *c)
         u64 size = 0;
         for (u32 s = 0; s < fn->nslots; s++) {
             u32 type = ir->code.slots[fn->first_slot + s].type;
-            u8 kind = c->types.kinds[type];
+            u8 kind = c->types.kind[type];
             u64 bytes = kind == TYPE_ARRAY || kind == TYPE_STRUCT || kind == TYPE_VECTOR ||
                               check_is_int128(type)
                           ? check_type_size(c, type)
@@ -708,7 +708,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                     }
                     out = from.bits > 64 ? WIDE128(a) : extend(OPERAND(a), from);
                     if (kind == IR_NARROW && !fits_128(out, from.sign, t)) {
-                        fail = c->types.kinds[type] == TYPE_ENUM ? TRAP_RANGE : (int)b;
+                        fail = c->types.kind[type] == TYPE_ENUM ? TRAP_RANGE : (int)b;
                     }
                     break;
                 }
@@ -760,7 +760,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             case IR_INDEX: {
                 u32 base = OPERAND_TYPE(a);
                 __int128 k = wide(OPERAND(b), ty(c, OPERAND_TYPE(b)));
-                bool checked = !(b & IR_CONST) && c->types.kinds[base] == TYPE_POINTER;
+                bool checked = !(b & IR_CONST) && c->types.kind[base] == TYPE_POINTER;
                 if (checked &&
                     (k < 0 || k >= (__int128)c->types.arg1[c->types.arg0[base]])) {
                     fail = TRAP_BOUNDS;
@@ -817,7 +817,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 const u8 *p = (const u8 *)(uintptr_t)OPERAND(a);
                 memcpy(&raw, p, bytes_of(t));
                 v = canon(raw, t);
-                if (c->types.kinds[type] == TYPE_SLICE) {
+                if (c->types.kind[type] == TYPE_SLICE) {
                     memcpy(&second, p + 8, sizeof second);
                 } else if (check_is_flag_optional(c, type)) {
                     second = p[bytes_of(t)];
@@ -976,11 +976,11 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                         v = from_double(d, t);
                     } else if (
                         !fits_128(w, from.sign, t) ||
-                        (kind == IR_NARROW && c->types.kinds[type] == TYPE_ENUM &&
+                        (kind == IR_NARROW && c->types.kind[type] == TYPE_ENUM &&
                          !is_member(ir->extra + fn->first_extra + b, t, canon((u64)w, t)))
                     ) {
                         assert(kind == IR_NARROW);
-                        fail = c->types.kinds[type] == TYPE_ENUM ? TRAP_RANGE : (int)b;
+                        fail = c->types.kind[type] == TYPE_ENUM ? TRAP_RANGE : (int)b;
                     } else {
                         v = canon((u64)w, t);
                     }
@@ -1008,11 +1008,11 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                     }
                 } else if (
                     !fits(wide(s, from), t) ||
-                    (kind == IR_NARROW && c->types.kinds[type] == TYPE_ENUM &&
+                    (kind == IR_NARROW && c->types.kind[type] == TYPE_ENUM &&
                      !is_member(ir->extra + fn->first_extra + b, t, canon(s, t)))
                 ) {
                     assert(kind == IR_NARROW);
-                    fail = c->types.kinds[type] == TYPE_ENUM ? TRAP_RANGE : (int)b;
+                    fail = c->types.kind[type] == TYPE_ENUM ? TRAP_RANGE : (int)b;
                 } else {
                     v = canon(s, t);
                 }
@@ -1043,7 +1043,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 break;
             case IR_CALL: {
                 const u32 *list = ir->extra + fn->first_extra + b;
-                const IrFunc *callee = &c->ir.funcs[c->decls.funcs[a] - 1];
+                const IrFunc *callee = &c->ir.funcs[c->decls.func[a] - 1];
                 u64 *call_args = calloc(list[0] + 1, sizeof *call_args);
                 u64(*lanes)[2] = calloc(list[0] + 1, sizeof *lanes);
                 for (u32 k = 0; k < list[0]; k++) {
@@ -1058,7 +1058,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 u64 out[2] = { 0, 0 };
                 bool record = is_aggregate(c, type);
                 u64 *to = record ? (u64 *)(frame + offsets[list[list[0] + 1]]) : out;
-                fail = run(r, c->decls.funcs[a] - 1, call_args, to);
+                fail = run(r, c->decls.func[a] - 1, call_args, to);
                 v = out[0];
                 second = out[1];
                 highs[i] = out[1];
@@ -1068,7 +1068,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             }
             case IR_CALL_C: {
                 const u32 *list = ir->extra + fn->first_extra + b;
-                Name name = names_get(c->names, c->decls.names[a]);
+                Name name = names_get(c->names, c->decls.name[a]);
                 void *p = (void *)(uintptr_t)OPERAND(list[1]);
                 if (name.len == 7 && memcmp(name.text, "realloc", 7) == 0) {
                     v = (u64)(uintptr_t)realloc(p, (size_t)OPERAND(list[2]));
@@ -1181,10 +1181,10 @@ int
 ir_reference_run(IrReference *r, u32 decl, const u64 *args, u64 *result)
 {
     const Checker *c = r->c;
-    assert(!is_aggregate(c, c->types.arg1[c->decls.types[decl]]));
+    assert(!is_aggregate(c, c->types.arg1[c->decls.type[decl]]));
     r->steps = 0;
     u64 out[2] = { 0, 0 };
-    int trap = run(r, r->c->decls.funcs[decl] - 1, args, out);
+    int trap = run(r, r->c->decls.func[decl] - 1, args, out);
     *result = out[0];
     return trap;
 }

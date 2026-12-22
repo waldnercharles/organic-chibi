@@ -73,7 +73,7 @@ main(int argc, char **argv)
 
     u32 before = lx.names.count;
     u32 id = names_intern(&lx.names, argv[2], (u32)strlen(argv[2]));
-    u32 decl = id <= before ? c.package_names[id] : 0;
+    u32 decl = id <= before ? c.named.decl[id] : 0;
     if (!decl) {
         fprintf(stderr, "debugger-host: no function `%s`\n", argv[2]);
         return 1;

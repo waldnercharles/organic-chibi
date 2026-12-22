@@ -14344,7 +14344,7 @@ decl_named(Program *p, const char *name)
 {
     u32 before = p->lx.names.count;
     u32 id = names_intern(&p->lx.names, name, (u32)strlen(name));
-    u32 decl = id <= before ? p->c.package_names[id] : 0;
+    u32 decl = id <= before ? p->c.named.decl[id] : 0;
     assert(decl);
     return decl;
 }
@@ -15495,8 +15495,8 @@ static bool
 has_positions(const Checker *c, const ParsedFile *f, const IrFunc *fn, u32 steps)
 {
     const IrLine *lines = c->ir.code.lines + fn->first_line;
-    u32 head = token_line(f, f->nodes.tokens[c->decls.roots[fn->decl]]);
-    u32 body = f->nodes.tokens[c->decls.bodies[fn->decl]];
+    u32 head = token_line(f, f->nodes.tokens[c->decls.root[fn->decl]]);
+    u32 body = f->nodes.tokens[c->decls.body[fn->decl]];
     bool arrow = f->tokens.kinds[body] == TK_FAT_ARROW;
     u32 want = arrow ? steps + 3 : 1;
     bool ok = fn->nlines == want && lines[want - 1].end == fn->count;

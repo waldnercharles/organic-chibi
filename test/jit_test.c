@@ -85,7 +85,7 @@ decl_named(Program *p, const char *name)
 {
     u32 before = p->lx.names.count;
     u32 id = names_intern(&p->lx.names, name, (u32)strlen(name));
-    u32 decl = id <= before ? p->c.package_names[id] : 0;
+    u32 decl = id <= before ? p->c.named.decl[id] : 0;
     if (!decl) {
         fprintf(stderr, "jit test: no function `%s`\n", name);
         abort();
@@ -1915,7 +1915,7 @@ TEST_CASE(constant_tables)
 
     for (size_t k = 0; k < sizeof ALIGNED_CONSTANTS / sizeof ALIGNED_CONSTANTS[0]; k++) {
         u32 decl = decl_named(&p, ALIGNED_CONSTANTS[k]);
-        REQUIRE(p.c.decls.values[decl] % check_type_align(&p.c, p.c.decls.types[decl]) == 0);
+        REQUIRE(p.c.decls.value[decl] % check_type_align(&p.c, p.c.decls.type[decl]) == 0);
     }
 
     size_t count = sizeof CONSTANT_TABLE_FUNCTIONS /
@@ -2668,18 +2668,18 @@ TEST_CASE(globals)
     const Ir *ir = &p.c.ir;
     for (size_t k = 0; k < sizeof ALIGNED_GLOBALS / sizeof ALIGNED_GLOBALS[0]; k++) {
         u32 decl = decl_named(&p, ALIGNED_GLOBALS[k]);
-        u32 type = p.c.decls.types[decl];
-        u32 at = p.c.decls.values[decl];
+        u32 type = p.c.decls.type[decl];
+        u32 at = p.c.decls.value[decl];
         REQUIRE(at % check_type_align(&p.c, type) == 0);
         REQUIRE(at + check_type_size(&p.c, type) <= ir->globals_size);
     }
-    REQUIRE(p.c.decls.values[decl_named(&p, "after")] < ir->nglobals);
-    REQUIRE(p.c.decls.values[decl_named(&p, "pad")] >= ir->nglobals);
-    REQUIRE(p.c.decls.values[decl_named(&p, "zeros")] >= ir->nglobals);
-    REQUIRE(p.c.decls.values[decl_named(&p, "grid")] < ir->nglobals);
+    REQUIRE(p.c.decls.value[decl_named(&p, "after")] < ir->nglobals);
+    REQUIRE(p.c.decls.value[decl_named(&p, "pad")] >= ir->nglobals);
+    REQUIRE(p.c.decls.value[decl_named(&p, "zeros")] >= ir->nglobals);
+    REQUIRE(p.c.decls.value[decl_named(&p, "grid")] < ir->nglobals);
 
     int64_t after = 0;
-    memcpy(&after, p.n.globals + p.c.decls.values[decl_named(&p, "after")], sizeof after);
+    memcpy(&after, p.n.globals + p.c.decls.value[decl_named(&p, "after")], sizeof after);
     REQUIRE(after == 77);
 
     I2 *get = (I2 *)fn(&p, "getCounter");
@@ -2691,7 +2691,7 @@ TEST_CASE(globals)
     REQUIRE(get(CONTEXT, 0, 1) == 9);
 
     int64_t *counter = ((int64_t * (*)(void *)) fn(&p, "counterAt"))(CONTEXT);
-    REQUIRE((u8 *)counter == p.n.globals + p.c.decls.values[decl_named(&p, "counter")]);
+    REQUIRE((u8 *)counter == p.n.globals + p.c.decls.value[decl_named(&p, "counter")]);
     *counter = 42;
     REQUIRE(get(CONTEXT, 0, 0) == 42);
 
@@ -5479,7 +5479,7 @@ static const char *
 global_string(Program *p, const char *name, u32 offset)
 {
     const char *s;
-    memcpy(&s, p->n.globals + p->c.decls.values[decl_named(p, name)] + offset, sizeof s);
+    memcpy(&s, p->n.globals + p->c.decls.value[decl_named(p, name)] + offset, sizeof s);
     return s;
 }
 
@@ -7164,7 +7164,7 @@ TEST_CASE(string_views)
     REQUIRE(strcmp(global_string(&p, "sv_words", 24), "yz") == 0);
 
     int64_t n = 0;
-    memcpy(&n, p.n.globals + p.c.decls.values[decl_named(&p, "sv_table")] + 40, sizeof n);
+    memcpy(&n, p.n.globals + p.c.decls.value[decl_named(&p, "sv_table")] + 40, sizeof n);
     REQUIRE(n == 12);
 
     for (size_t k = 0; k < sizeof STRING_VIEW_CASES / sizeof STRING_VIEW_CASES[0]; k++) {

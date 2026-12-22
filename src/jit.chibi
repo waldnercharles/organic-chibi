@@ -396,13 +396,13 @@ fn jit_is_vector64(info: Info) -> bool {
 }
 
 fn type_info(c: *Checker, type: TypeId) -> Info {
-    kind := c.types.kinds[type]
+    kind := c.types[type].kind
     if kind in .{TYPE_ENUM, TYPE_PACKED} {
-        backing := TypeId(c.types.arg1[type])
+        backing := TypeId(c.types[type].arg1)
         return if backing != .none then type_info(c, backing) else Info.{ .unsupported = true }
     }
     if check_is_flag_optional(c, type) {
-        return type_info(c, TypeId(c.types.arg0[type]))
+        return type_info(c, TypeId(c.types[type].arg0))
     }
     if kind == TYPE_ERROR_UNION {
         return type_info(c, check_error_union_first(c, type))
@@ -417,13 +417,13 @@ fn type_info(c: *Checker, type: TypeId) -> Info {
         return Info.{ .memory = true }
     }
     if kind == TYPE_VECTOR {
-        lane := type_info(c, TypeId(c.types.arg0[type]))
+        lane := type_info(c, TypeId(c.types[type].arg0))
         return Info.{ .scale = lane.scale, .signed = lane.signed, .small = check_type_size(c, type) == 64, .unsupported = true, .memory = true }
     }
-    bits := c.types.arg0[type]
+    bits := c.types[type].arg0
     integer := kind in .{TYPE_INT, TYPE_ERROR, TYPE_CODE, TYPE_TYPE}
     if integer and bits == 128 {
-        return Info.{ .scale = 3, .signed = c.types.arg1[type] != 0, .unsupported = true, .memory = true, .pair = true }
+        return Info.{ .scale = 3, .signed = c.types[type].arg1 != 0, .unsupported = true, .memory = true, .pair = true }
     }
     width := if integer then u32(check_int_size(bits)) * 8 else bits
     scale: u2 = if width == 64 then 3 else if width == 32 then 2 else if width == 16 then 1 else 0
@@ -431,7 +431,7 @@ fn type_info(c: *Checker, type: TypeId) -> Info {
     return Info.{
         .scale = scale,
         .float = kind == TYPE_FLOAT,
-        .signed = kind == TYPE_INT and c.types.arg1[type] != 0,
+        .signed = kind == TYPE_INT and c.types[type].arg1 != 0,
         .small = integer and width < 32,
         .unsupported = !supported,
     }
@@ -439,17 +439,17 @@ fn type_info(c: *Checker, type: TypeId) -> Info {
 
 fn exact_width(c: *Checker, type_in: TypeId) -> u32 {
     type := type_in
-    if c.types.kinds[type] in .{TYPE_ENUM, TYPE_PACKED} and c.types.arg1[type] != 0 {
-        type = TypeId(c.types.arg1[type])
+    if c.types[type].kind in .{TYPE_ENUM, TYPE_PACKED} and c.types[type].arg1 != 0 {
+        type = TypeId(c.types[type].arg1)
     }
-    return if c.types.kinds[type] == TYPE_INT then c.types.arg0[type] else u32(check_type_size(c, type)) * 8
+    return if c.types[type].kind == TYPE_INT then c.types[type].arg0 else u32(check_type_size(c, type)) * 8
 }
 
 fn callee_type(e: *Emit, i: u32) -> TypeId {
     g := e.fn.first + i
     a := e.ir.as[g]
     if e.ir.kinds[g] != .call_value {
-        return e.c.decls.types[a]
+        return e.c.decls[a].type
     }
     return if a & IR_CONST then e.ir.consts[e.fn.first_const + (a & ~u32(IR_CONST))].type else e.ir.types[e.fn.first + a]
 }
@@ -910,7 +910,7 @@ fn pin_by_weight(e: *Emit, fl: bool, list: ?[*]u32, n: u32, cheap: u32, callee: 
 }
 
 fn frame_align(c: *Checker, type: TypeId) -> u32 {
-    lanes := c.types.kinds[type] == TYPE_ARRAY and c.types.kinds[c.types.arg0[type]] == TYPE_INT and (check_type_size(c, type) == 16 or check_type_size(c, type) == 64)
+    lanes := c.types[type].kind == TYPE_ARRAY and c.types[c.types[type].arg0].kind == TYPE_INT and (check_type_size(c, type) == 16 or check_type_size(c, type) == 64)
     return if lanes then 16 else check_type_align(c, type)
 }
 
@@ -993,8 +993,8 @@ fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
 }
 
 @noinline fn bind_c(e: *Emit, n: *Native, decl: u32) -> bool {
-    global := e.c.decls.kinds[decl] == DECL_VAR
-    if u64(names_get(e.c.names, e.c.decls.names[decl]).len) >= sizeof([256]u8) {
+    global := e.c.decls[decl].kind == DECL_VAR
+    if u64(names_get(e.c.names, e.c.decls[decl].name).len) >= sizeof([256]u8) {
         e.as.error = if global then "the name of an `extern` global is longer than 255 bytes" else "the name of an `extern fn` is longer than 255 bytes"
         return false
     }
@@ -1242,7 +1242,7 @@ fn lay_out_frame(e: *Emit) {
     e.copies_at = offset
     offset += fn_.copies
 
-    ret := return_type(e.c, e.c.decls.types[fn_.decl])
+    ret := return_type(e.c, e.c.decls[fn_.decl].type)
     e.result_at = NO_VALUE
     if e.info[ret].memory and by_pointer(e, ret) != 0 {
         e.result_at = offset
@@ -1646,8 +1646,8 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         units += CODE_PER_FUNCTION + u64(CODE_PER_INSTRUCTION) * u64(fn_.count) + u64(CODE_PER_ARGUMENT) * u64(fn_.nextra)
     }
     for k in u32(0)..ir.ncallbacks {
-        type := c.decls.types[ir.callbacks[k]]
-        nparams := c.lists[c.types.arg0[type]]
+        type := c.decls[ir.callbacks[k]].type
+        nparams := c.lists[c.types[type].arg0]
         units += CODE_PER_ADAPTER + u64(CODE_PER_ADAPTER_PARAM) * u64(nparams)
     }
     if !native_begin(n, c, units * CODE_BYTES, HOST_RUNS_CODE) {
@@ -1656,12 +1656,12 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     start := code_start(n)
     used: u64 = 0
 
-    info := bitcast([*]Info, malloc(2 * u64(c.types.count))!!)
-    for t in 0..c.types.count {
+    info := bitcast([*]Info, malloc(2 * u64(c.types.len))!!)
+    for t in 0..c.types.len {
         info[t] = type_info(c, TypeId(t))
     }
-    classes := bitcast([*]u8, info + c.types.count)
-    classes[0:c.types.count] = NO_CLASS
+    classes := bitcast([*]u8, info + c.types.len)
+    classes[0:c.types.len] = NO_CLASS
 
     e := Emit.{
         .as = Assembler.{
@@ -1677,7 +1677,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         .fn = &ir.funcs[0],
         .info = info,
         .classes = classes,
-        .plan_at = bitcast([*]u32, malloc(u64(c.types.count) * sizeof(u32))!!),
+        .plan_at = bitcast([*]u32, malloc(u64(c.types.len) * sizeof(u32))!!),
         .data = n.data,
         .globals = n.globals,
         .regs = bitcast([*]u8, malloc(16 * sizeof(u8))!!),
@@ -1716,7 +1716,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         .sites_cap = 16,
         .features = if flags & JIT_BASELINE then 0 else cpu_features(),
     }
-    e.plan_at[0:c.types.count] = 0xFFFFFFFF
+    e.plan_at[0:c.types.len] = 0xFFFFFFFF
     symfile := Symfile.{}
     e.symfile = if flags & (JIT_DEBUGGER | JIT_PERF_MAP | JIT_LINES) then &symfile else nil
     e.debugger = flags & JIT_DEBUGGER != 0
@@ -1730,7 +1730,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         while k < ir.ncallbacks and !e.as.error {
             next491: {
                 decl := ir.callbacks[k]
-                if c.decls.bodies[decl] == NO_BODY {
+                if c.decls[decl].body == NO_BODY {
                     break next491
                 }
                 aligned := (used + FUNCTION_ALIGN - 1) & ~u64(FUNCTION_ALIGN - 1)

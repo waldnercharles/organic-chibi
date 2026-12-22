@@ -9,7 +9,7 @@ fn mark_slot_file(c: *Checker, file: u32) {
 
 @noinline fn foreign_temp(c: *Checker, type: TypeId) -> u32 {
     mark_slot_file(c, c.body.home)
-    slot := add_slot(c, .none, type, c.decls.roots[c.body.decl])
+    slot := add_slot(c, .none, type, c.decls[c.body.decl].root)
     mark_slot_file(c, c.body.file)
     return slot
 }
@@ -74,7 +74,7 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
     tokens := f.nodes.tokens
     for i in begin..end {
         if kinds[i] != .name and f.tokens.kinds[tokens[i]] == .ident {
-            c.bound[f.tokens.ids[tokens[i]]] = 1
+            c.named[f.tokens.ids[tokens[i]]].bound = 1
         }
     }
 
@@ -94,7 +94,7 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
                 i = choice_then(kinds, i)
             } else if k == .name {
                 id := f.tokens.ids[tokens[i]]
-                if u32(c.bindings[id] >> 32) == c.body.owner and c.bound[id] == 0 {
+                if u32(c.named[id].binding >> 32) == c.body.owner and c.named[id].bound == 0 {
                     report(c, file, tokens[i], .quote_local, 0, 0)
                 }
             }
@@ -104,22 +104,22 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
 
     for i in begin..end {
         if kinds[i] != .name and f.tokens.kinds[tokens[i]] == .ident {
-            c.bound[f.tokens.ids[tokens[i]]] = 0
+            c.named[f.tokens.ids[tokens[i]]].bound = 0
         }
     }
 }
 
 fn quotes_value(c: *Checker, type: TypeId) -> bool {
-    k := c.types.kinds[type]
+    k := c.types[type].kind
     return type == .string or k in .{TYPE_CODE, TYPE_TYPE, TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_ENUM} and !check_is_int128(type)
 }
 
 @noinline fn quote_value(c: *Checker, decl: u32, file: u32, node: u32) -> u32 {
     kinds := c.files[file].nodes.kinds
     last := closing_node(kinds, node, .comptime_start, .comptime, .comptime)
-    reserve_stack(c, last - node + 1)
+    c.stack.reserve(int(last - node + 1))
     walk(c, decl, node + 1, last)
-    v_token := c.stack_tokens[c.sp - 1]
+    v_token := c.stack[c.stack.len - 1].token
     v := pop(c)
     if v.type == .void and kinds[last + 1] in .{.expr_stmt, .member_code} {
         return last
@@ -173,7 +173,7 @@ fn name_part(c: *Checker, file: u32, token: u32, v: Operand) -> Operand {
         return v
     }
     type := if is_place(v) then place_type(c, v) else check_value_type(c, file, token, v)
-    if type != .none and (type != .string and !(c.types.kinds[type] in .{TYPE_INT, TYPE_ENUM}) or check_is_int128(type)) {
+    if type != .none and (type != .string and !(c.types[type].kind in .{TYPE_INT, TYPE_ENUM}) or check_is_int128(type)) {
         report(c, file, token, .hole_part, 0, u32(type))
         return poison
     }
@@ -199,17 +199,17 @@ fn emit_name_part(c: *Checker, o: Operand) {
 
 @noinline fn quote_hole(c: *Checker, decl: u32, file: u32, node: u32) -> u32 {
     kinds := c.files[file].nodes.kinds
-    base := c.sp
+    base := c.stack.len
     failed := false
     begin := node + 1
     end: u32 = 0
     while true {
         end = hole_part_end(kinds, begin)
-        reserve_stack(c, end - begin + 2)
+        c.stack.reserve(int(end - begin + 2))
         walk(c, decl, begin, end)
-        v_token := c.stack_tokens[c.sp - 1]
+        v_token := c.stack[c.stack.len - 1].token
         v := pop(c)
-        if c.sp == base and kinds[end] == .hole and kinds[end + 1] in .{.enum_member, .empty_member} and (if is_place(v) then place_type(c, v) else v.type) == .code {
+        if c.stack.len == base and kinds[end] == .hole and kinds[end + 1] in .{.enum_member, .empty_member} and (if is_place(v) then place_type(c, v) else v.type) == .code {
             quote_member_code(c, file, node, v_token, v)
             return end
         }
@@ -222,15 +222,15 @@ fn emit_name_part(c: *Checker, o: Operand) {
         begin = end + 1
     }
     if failed {
-        c.sp = base
+        pop_to(c, base)
         return end
     }
 
-    for k in base..c.sp {
-        emit_name_part(c, c.stack[k])
+    for k in base..c.stack.len {
+        emit_name_part(c, c.stack[k].operand)
     }
     _ = check_emit(c, .quote, .none, QUOTE_NAME, node)
-    c.sp = base
+    pop_to(c, base)
     return end
 }
 
@@ -246,7 +246,7 @@ fn emit_name_part(c: *Checker, o: Operand) {
     lo := item_after(f.nodes.top_ends, first, first + n, body)
     hi := item_after(f.nodes.top_ends, first, first + n, end)
     list := quote_open(c, file, body, end, lo, hi - lo, .list)
-    reserve_stack(c, value - node + 2)
+    c.stack.reserve(int(value - node + 2))
     push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.for_start)), u32(c.scope.len))
     walk(c, decl, node + 1, value)
     if c.facts.len != c.body.facts {
@@ -259,7 +259,7 @@ fn emit_name_part(c: *Checker, o: Operand) {
     quote_add(c, node, check_emit(c, .quote, .code, QUOTE_CLOSE, open))
     close_for(c, token)
     mark_line(c, token)
-    c.sp -= 1
+    _ = c.stack.pop()
     quote_add(c, node, check_emit(c, .quote, .code, QUOTE_CLOSE, list))
     return end
 }
@@ -284,9 +284,9 @@ fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u
             break
         }
         header := choice_then(kinds, i)
-        reserve_stack(c, header - i + 1)
+        c.stack.reserve(int(header - i + 1))
         walk(c, decl, i + 1, header)
-        cond_token := c.stack_tokens[c.sp - 1]
+        cond_token := c.stack[c.stack.len - 1].token
         cond := condition_of(c, file, header, cond_token, pop(c))
         emit(c, .if, .none, condition(c, file, cond_token, cond), 0)
         quote_branch(c, decl, file, node, header + 1, next_branch(kinds, i), first, n)
@@ -306,9 +306,9 @@ fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u
     token := tokens[node]
     end := choice_end(kinds, node)
     header := choice_then(kinds, node)
-    reserve_stack(c, header - node + 1)
+    c.stack.reserve(int(header - node + 1))
     walk(c, decl, node + 1, header)
-    subject_token := c.stack_tokens[c.sp - 1]
+    subject_token := c.stack[c.stack.len - 1].token
     v := pop(c)
     type := subject_type(c, file, subject_token, v)
     if type == .none {
@@ -331,11 +331,11 @@ fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u
         if top_switch(c).arms != 0 {
             emit(c, .case, .none, 0, 0)
         }
-        reserve_stack(c, arm - i + 1)
+        c.stack.reserve(int(arm - i + 1))
         push(c, tokens[i], TypeId(OPERAND_MARKER + u32(NodeKind.case_start)), 0)
         walk(c, decl, i + 1, arm)
         case_labels(c, file)
-        c.sp -= 1
+        _ = c.stack.pop()
         top_switch(c).arms += 1
         quote_branch(c, decl, file, node, arm + 1, next_branch(kinds, i), first, n)
         i = next_branch(kinds, i)
@@ -458,7 +458,7 @@ fn never_narrow(c: *Checker, slot: u32) {
             i += 1
             continue
         }
-        binding := c.bindings[f.tokens.ids[f.nodes.tokens[i]]]
+        binding := c.named[f.tokens.ids[f.nodes.tokens[i]]].binding
         i += 1
         if u32(binding >> 32) != c.body.owner {
             continue
@@ -499,7 +499,7 @@ fn misplaced_members(kind: CodeKind) -> DiagnosticKind {
     if v.kind == .expr {
         kinds[v.end] = parent
     }
-    reserve_stack(c, v.end - v.begin + 1)
+    c.stack.reserve(int(v.end - v.begin + 1))
     walk(c, decl, v.begin, v.end)
     kinds[v.end] = saved
     c.body.file = file
@@ -538,7 +538,7 @@ fn misplaced_members(kind: CodeKind) -> DiagnosticKind {
         return poison
     }
 
-    base := c.sp
+    base := c.stack.len
     if v.kind == .list {
         c.place_depth += 1
         for k in v.first..v.first + v.count {
@@ -552,19 +552,19 @@ fn misplaced_members(kind: CodeKind) -> DiagnosticKind {
         return pop(c)
     }
     if in_body(c) {
-        c.sp = base
+        pop_to(c, base)
     }
     return Operand.{ .type = .void }
 }
 
 fn members_of(c: *Checker, decl: u32) -> CodeKind {
-    k := c.decls.kinds[decl]
+    k := c.decls[decl].kind
     return if k == DECL_ENUM then CodeKind.enum_members else if k == DECL_UNION then CodeKind.union_members else .struct_members
 }
 
 @noinline fn bare_members_fit(c: *Checker, v: CodeValue) -> bool {
     m := list_start(c, .union_start)
-    if m + 1 < c.sp and c.stack[m + 1].type == OPERAND_BACKING {
+    if m + 1 < c.stack.len and c.stack[m + 1].operand.type == OPERAND_BACKING {
         return true
     }
 
@@ -690,8 +690,8 @@ fn members_of(c: *Checker, decl: u32) -> CodeKind {
         return
     }
     d := &c.decls
-    file := d.files[gen]
-    token := c.files[file].nodes.tokens[d.firsts[gen]]
+    file := d[gen].file
+    token := c.files[file].nodes.tokens[d[gen].first]
     v := c.codes[handle - 1]
     if v.kind in .{.struct_members, .enum_members, .union_members} {
         report(c, file, token, misplaced_members(v.kind), 0, 0)
@@ -708,11 +708,11 @@ fn members_of(c: *Checker, decl: u32) -> CodeKind {
             place_top(c, gen, code_handle(c, c.code_entries[k].value), parent)
         }
     } else if v.parsed {
-        reserve_decls(c, v.nitems)
+        c.decls.reserve(v.nitems)
         declare_items(c, v.file, 0, v.nitems, parent, 0, gen)
     } else {
         copy := add_copy(c, ForCopy.{ .gen = gen, .node = NO_SLOT, .parent = parent, .code = handle })
-        reserve_decls(c, v.nitems)
+        c.decls.reserve(v.nitems)
         declare_items(c, v.file, v.first_item, v.first_item + v.nitems, copy, v.begin, gen)
     }
     c.place_depth -= 1
@@ -775,7 +775,7 @@ fn parse_path(c: *Checker, file: u32, token: u32) -> [*]u8 {
         col = if src[k] == '\n' then 1 else col + 1
     }
     name := names_intern(c.names, message, u32(strlen(message)))
-    grow_name_tables(c)
+    grow_named(c)
     report(c, file, token, .parse_text, line, col)
     c.diags[c.diags.len - 1].name = name
 }
@@ -811,7 +811,7 @@ fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
     tokens := lexer_alloc_tokens(arena, n)
     ntokens := lexer_tokenize(&lx, src, tokens)
     c.names.* = lx.names
-    grow_name_tables(c)
+    grow_named(c)
     if ntokens == 0 {
         report_parse(c, file, token, src, lx.error!!, lx.error_pos)
         return 0
@@ -848,12 +848,12 @@ fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
     return u32(c.codes.len)
 }
 
-@noinline fn call_parse(c: *Checker, file: u32, token: u32, first_arg: u32, nargs: u32) -> Operand {
+@noinline fn call_parse(c: *Checker, file: u32, token: u32, first_arg: int, nargs: int) -> Operand {
     if nargs != 1 {
-        report(c, file, token, .arg_count, 1, nargs)
+        report(c, file, token, .arg_count, 1, u32(nargs))
         return poison
     }
-    a := check_convert(c, file, c.stack_tokens[first_arg], c.stack[first_arg], .string)
+    a := check_convert(c, file, c.stack[first_arg].token, c.stack[first_arg].operand, .string)
     if a.type == .none {
         return poison
     }
@@ -869,12 +869,12 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
     if kinds[first + 1] != .name or kinds[first + 2] != .call_args or kinds[end - 1] != .call or end == first + 4 {
         return 0
     }
-    callee := c.package_names[f.tokens.ids[f.nodes.tokens[first + 1]]]
-    if callee == 0 or c.decls.kinds[callee] != DECL_FN {
+    callee := c.named[f.tokens.ids[f.nodes.tokens[first + 1]]].decl
+    if callee == 0 or c.decls[callee].kind != DECL_FN {
         return 0
     }
     need(c, callee, c.body.file, f.nodes.tokens[first + 1])
-    list := c.types.arg0[c.decls.types[callee]]
+    list := c.types[c.decls[callee].type].arg0
     for k in 0..c.lists[list] {
         if TypeId(c.lists[list + 1 + k]) == .code {
             return callee
@@ -907,10 +907,10 @@ fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
     f := &c.files[file]
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
-    list := c.types.arg0[c.decls.types[callee]]
+    list := c.types[c.decls[callee].type].arg0
     nparams := c.lists[list]
     ndiags := u32(c.diags.len)
-    reserve_stack(c, end - first + 2)
+    c.stack.reserve(int(end - first + 2))
     outer := begin_dollar(c, decl)
     walk(c, decl, first + 1, first + 3)
 
@@ -928,7 +928,7 @@ fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
             quote_sites(c, decl, file, b, e, 0, 0)
             push(c, tokens[b], .code, REF_VALUE | check_emit(c, .quote, .code, QUOTE_CLOSE, open))
         } else {
-            reserve_stack(c, e - b + 1)
+            c.stack.reserve(int(e - b + 1))
             walk(c, decl, b, e)
         }
         b = e

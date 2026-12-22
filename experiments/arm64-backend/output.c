@@ -66,7 +66,7 @@ main(void)
     printf("%-8s %10s %10s %10s   chibi/O0  chibi/O2\n", "", "chibi ms", "O0 ms", "O2 ms");
     for (int k = 0; k < 4; k++) {
         u32 id = names_intern(&lx.names, names[k], strlen(names[k]));
-        J1 *jit = (J1 *)native_entry(&n, ch.package_names[id]);
+        J1 *jit = (J1 *)native_entry(&n, ch.named.decl[id]);
         double best[3] = { 1e9, 1e9, 1e9 };
         int64_t r[3];
         I1 *fs[3] = { 0, o0[k], o2[k] };

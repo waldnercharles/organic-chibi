@@ -4763,7 +4763,7 @@ fn c_report(c: *Checker, k: u32, text: [*]u8, n: u64) {
     copy := bitcast([*]u8, arena_alloc(c.names.arena, n, 1))
     copy[0:n] = text[0:n]
     message := names_intern(c.names, copy, u32(n))
-    grow_name_tables(c)
+    grow_named(c)
     report(c, imp.file, imp.path, .c_import, u32(message), 0)
 }
 
@@ -5082,7 +5082,7 @@ fn c_hide_names(c: *Checker, r: *CReader, tokens: Tokens, ntokens: u32) {
         }
     }
     free(bitcast(?[*]u8, hidden))
-    grow_name_tables(c)
+    grow_named(c)
 }
 
 fn c_add_source(c: *Checker, r: *CReader, k: u32, text: [*]u8, n: u64) -> u32 {
@@ -5098,7 +5098,7 @@ fn c_add_source(c: *Checker, r: *CReader, k: u32, text: [*]u8, n: u64) -> u32 {
     tokens := lexer_alloc_tokens(arena, n)
     ntokens := lexer_tokenize(&lx, src, tokens)
     c.names.* = lx.names
-    grow_name_tables(c)
+    grow_named(c)
     if ntokens == 0 {
         report_parse(c, imp.file, imp.path, src, lx.error!!, lx.error_pos)
         return 0
@@ -5127,7 +5127,7 @@ fn c_add_source(c: *Checker, r: *CReader, k: u32, text: [*]u8, n: u64) -> u32 {
 
 fn c_declare(c: *Checker, r: *CReader, file: u32) {
     d := &c.decls
-    reserve_decls(c, c.files[file].top_count)
+    d.reserve(c.files[file].top_count)
     s: u32 = 0
     for i in 0..u32(r.items.len) {
         item := &r.items[i]
@@ -5138,14 +5138,14 @@ fn c_declare(c: *Checker, r: *CReader, file: u32) {
         if item.text == .none {
             continue
         }
-        decl := c.package_names[item.text]
+        decl := c.named[item.text].decl
         if decl == 0 {
-            before := d.count
+            before := u32(d.len)
             declare_items(c, file, s, s + 1, 0, if s == 0 then 0 else c.files[file].nodes.top_ends[s - 1], 0)
-            if d.count == before + 1 {
+            if u32(d.len) == before + 1 {
                 decl = before
-                d.flags[decl].imported = true
-                d.names[decl] = if item.spelling != .none then item.spelling else item.text
+                d[decl].flags.imported = true
+                d[decl].name = if item.spelling != .none then item.spelling else item.text
             }
         }
         item.decl = decl
@@ -5292,7 +5292,7 @@ fn c_add_members(c: *Checker, k: u32) {
     free(bitcast(?[*]u8, links))
     free(bitcast(?[*]u8, heads))
     free(bitcast(?[*]u8, seen))
-    grow_name_tables(c)
+    grow_named(c)
     index_members(c, C_IMPORT_KEY | k, first)
 }
 
@@ -5383,7 +5383,7 @@ fn c_same_header(c: *Checker, a: *CImport, b: *CImport) -> bool {
     imports := c.c_imports.ptr
     for k in 0..u32(c.c_imports.len) {
         imp := &imports[k]
-        other := c.package_names[imp.name]
+        other := c.named[imp.name].decl
         if other != 0 {
             report(c, imp.file, imp.token, .duplicate, 0, other)
             continue
@@ -5498,13 +5498,13 @@ const C_PACKAGE_LINES := c_package_lines()
 @cold fn add_c_package(c: *Checker) {
     file := add_own_file(c, C_PACKAGE_PATH, C_PACKAGE_PREFIX, C_PACKAGE_LINES[0..])
     d := &c.decls
-    first := d.count
+    first := u32(d.len)
     declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
-    for decl in first..d.count {
-        d.flags[decl].imported = true
+    for decl in first..u32(d.len) {
+        d[decl].flags.imported = true
     }
     check_decl(c, first)
-    c.c_kind = d.types[first]
+    c.c_kind = d[first].type
 }
 
 @noinline fn c_package_member(c: *Checker, file: u32, node: u32, token: u32, id: NameId) -> Operand {
@@ -5512,8 +5512,8 @@ const C_PACKAGE_LINES := c_package_lines()
         add_c_package(c)
     }
     name := prefixed_name(c, C_PACKAGE_PREFIX, id)
-    grow_name_tables(c)
-    decl := c.package_names[name]
+    grow_named(c)
+    decl := c.named[name].decl
     if decl == 0 {
         report(c, file, token, .no_package_member, u32(NameId.c), 0)
         return poison
@@ -5524,14 +5524,14 @@ const C_PACKAGE_LINES := c_package_lines()
 
 @cold fn c_naming_decl(c: *Checker, file: u32, token: u32) -> u32 {
     id := c.files[file].tokens.ids[token]
-    if c.package_names[id] == 0 and (!c.guarded or c.guarded!![id] == 0) and c.gens_done < c.gens.len {
+    if c.named[id].decl == 0 and c.named[id].guarded == 0 and c.gens_done < c.gens.len {
         _ = run_gens(c)
     }
-    if c.package_names[id] != 0 {
-        return c.package_names[id]
+    if c.named[id].decl != 0 {
+        return c.named[id].decl
     }
-    if c.guarded and c.guarded!![id] != 0 {
-        return guarded_decl(c, file, token, c.guarded!![id])
+    if c.named[id].guarded != 0 {
+        return guarded_decl(c, file, token, c.named[id].guarded)
     }
     report(c, file, token, .unknown_name, 0, 0)
     return 0
@@ -5539,14 +5539,14 @@ const C_PACKAGE_LINES := c_package_lines()
 
 @cold fn c_checks_naming(c: *Checker, file: u32, token: u32, decl: u32) -> bool {
     d := &c.decls
-    fits := d.kinds[decl] == DECL_FN and d.bodies[decl] != NO_BODY and !d.flags[decl].generic and !d.flags[decl].overloaded
+    fits := d[decl].kind == DECL_FN and d[decl].body != NO_BODY and !d[decl].flags.generic and !d[decl].flags.overloaded
     if fits {
         need_body(c, decl, file, token)
-        if d.funcs[decl] == 0 or c.ir.funcs[d.funcs[decl] - 1].failed {
+        if d[decl].func == 0 or c.ir.funcs[d[decl].func - 1].failed {
             return false
         }
-        params := c.lists.ptr + c.types.arg0[d.types[decl]]
-        fits = params[0] == 2 and TypeId(params[1]) == .string and TypeId(params[2]) == c.c_kind and c.types.arg1[d.types[decl]] == u64(TypeId.string)
+        params := c.lists.ptr + c.types[d[decl].type].arg0
+        fits = params[0] == 2 and TypeId(params[1]) == .string and TypeId(params[2]) == c.c_kind and c.types[d[decl].type].arg1 == u64(TypeId.string)
     }
     if !fits {
         report(c, file, token, .c_name_fn, 0, 0)
@@ -5609,7 +5609,7 @@ const C_PACKAGE_LINES := c_package_lines()
     }
     e.depth = 1
 
-    index := c.decls.funcs[decl] - 1
+    index := c.decls[decl].func - 1
     f := eval_func(c, index)
     maps := eval_maps_of(&e, index, &f)
     named := true
@@ -5701,7 +5701,7 @@ const C_PACKAGE_LINES := c_package_lines()
     if m.value == 0 {
         reason := STUB_TEXTS[if m.node < NSTUBS then m.node else 0]
         id := if m.node >= NSTUBS then NameId(m.node - NSTUBS) else names_intern(c.names, reason.ptr, u32(reason.len))
-        grow_name_tables(c)
+        grow_named(c)
         report(c, file, token, .c_stub, u32(id), 0)
         return poison
     }

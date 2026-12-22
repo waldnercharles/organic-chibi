@@ -117,12 +117,12 @@ eval_thread: u64 = 0
 eval_entries: [2 * EVAL_CALLBACKS]u64
 
 fn eval_ty(c: *Checker, type: TypeId) -> EvalTy {
-    kind := c.types.kinds[type]
+    kind := c.types[type].kind
     if kind in .{TYPE_ENUM, TYPE_PACKED} {
-        return eval_ty(c, TypeId(c.types.arg1[type]))
+        return eval_ty(c, TypeId(c.types[type].arg1))
     }
     if check_is_flag_optional(c, type) {
-        return eval_ty(c, TypeId(c.types.arg0[type]))
+        return eval_ty(c, TypeId(c.types[type].arg0))
     }
     if kind == TYPE_ERROR_UNION {
         return eval_ty(c, check_error_union_first(c, type))
@@ -133,7 +133,7 @@ fn eval_ty(c: *Checker, type: TypeId) -> EvalTy {
     if kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_OPTIONAL, TYPE_FN} {
         return EvalTy.{ .bits = 64 }
     }
-    return EvalTy.{ .float = kind == TYPE_FLOAT, .signed = kind == TYPE_INT and c.types.arg1[type] != 0, .bits = c.types.arg0[type] }
+    return EvalTy.{ .float = kind == TYPE_FLOAT, .signed = kind == TYPE_INT and c.types[type].arg1 != 0, .bits = c.types[type].arg0 }
 }
 
 fn eval_bytes(t: EvalTy) -> u32 {
@@ -375,7 +375,7 @@ fn eval_func(c: *Checker, index: u32) -> EvalFunc {
 }
 
 fn eval_is_wide(c: *Checker, kind: IrKind, type: TypeId) -> bool {
-    if c.types.kinds[type] == TYPE_VECTOR {
+    if c.types[type].kind == TYPE_VECTOR {
         return kind != .top_bits
     }
     return check_is_int128(type) and !(kind in .eq..=.mul_overflows)
@@ -426,7 +426,7 @@ fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
     size: u64 = 0
     for s in 0..f.nslots {
         type := code.slots[f.first_slot + s].type
-        kind := c.types.kinds[type]
+        kind := c.types[type].kind
         bytes := if kind in .{TYPE_ARRAY, TYPE_STRUCT, TYPE_VECTOR} or check_is_int128(type) then check_type_size(c, type) else 8
         offsets[s] = u32(size)
         size += (bytes + 7) & ~u64(7)
@@ -497,11 +497,11 @@ fn eval_operand_type(f: *EvalFunc, x: u32) -> TypeId {
 
 fn eval_wide_operand(c: *Checker, f: *EvalFunc, x: u32) -> bool {
     type := eval_operand_type(f, x)
-    return c.types.kinds[type] == TYPE_VECTOR or check_is_int128(type)
+    return c.types[type].kind == TYPE_VECTOR or check_is_int128(type)
 }
 
 fn eval_wide_step(c: *Checker, f: *EvalFunc, kind: IrKind, type: TypeId, a: u32, b: u32) -> bool {
-    if c.types.kinds[type] == TYPE_VECTOR or check_is_int128(type) {
+    if c.types[type].kind == TYPE_VECTOR or check_is_int128(type) {
         return !(kind in .{.call, .ret, .if, .drop, .block, .loop, .nop, .repeat})
     }
     return kind in .add..=.bitcast and (eval_wide_operand(c, f, a) or kind in .{.shl, .shr} and eval_wide_operand(c, f, b))
@@ -542,7 +542,7 @@ fn eval_convert(e: *Evaluator, f: *EvalFunc, kind: IrKind, type: TypeId, s: u64,
         return 0
     }
     w := eval_canon(s, t)
-    enum_ := c.types.kinds[type] == TYPE_ENUM
+    enum_ := c.types[type].kind == TYPE_ENUM
     if !eval_fits(eval_wide(s, from), t) or kind == .narrow and enum_ and !eval_member(f.code.extra + f.first_extra + b, t, w) {
         return if enum_ then u32(TRAP_RANGE) else b
     }
@@ -655,8 +655,8 @@ fn eval_grow_globals(e: *Evaluator) {
         h = (h + 1) & e.globals_mask
     }
 
-    size := check_type_size(c, d.types[decl])
-    zeroed := d.flags[decl].zeroed
+    size := check_type_size(c, d[decl].type)
+    zeroed := d[decl].flags.zeroed
     if !zeroed and !eval_sync_data(e) {
         return 0
     }
@@ -671,7 +671,7 @@ fn eval_grow_globals(e: *Evaluator) {
         return p
     }
 
-    at := d.values[decl]
+    at := d[decl].value
     to := bitcast([*]u8, p)
     to[0:size] = c.ir.globals[at:size]
     relocs := &c.ir.global_relocs
@@ -721,7 +721,7 @@ fn eval_move(to: u64, from: u64, n: u64) {
 }
 
 fn eval_c_name(c: *Checker, decl: u32) -> u32 {
-    name := names_get(c.names, c.decls.names[decl])
+    name := names_get(c.names, c.decls[decl].name)
     text := name.text[0:name.len]
     for k in 0..eval_c_functions.len {
         if text == eval_c_functions[k] {
@@ -787,7 +787,7 @@ fn eval_grow_symbols(e: *Evaluator) {
         e.c_globals_cap = if old == 0 then 4 else 2 * old
         e.c_globals = bitcast([*]EvalRange, resize(if old == 0 then nil else bitcast(?[*]u8, e.c_globals), u64(e.c_globals_cap), sizeof(EvalRange)))
     }
-    e.c_globals[e.nc_globals] = EvalRange.{ .at = address, .size = check_type_size(e.c, e.c.decls.types[decl]) }
+    e.c_globals[e.nc_globals] = EvalRange.{ .at = address, .size = check_type_size(e.c, e.c.decls[decl].type) }
     e.nc_globals += 1
     return address
 }
@@ -812,7 +812,7 @@ fn eval_c_invoke(address: u64, x: [*]u64, d: [*]f64, float: bool, variadic: bool
 }
 
 fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
-    return c.types.kinds[type] in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_ENUM, TYPE_PACKED, TYPE_POINTER, TYPE_MANY, TYPE_FN} and !check_is_int128(type) or is_nilable(c, type)
+    return c.types[type].kind in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_ENUM, TYPE_PACKED, TYPE_POINTER, TYPE_MANY, TYPE_FN} and !check_is_int128(type) or is_nilable(c, type)
 }
 
 @noinline fn eval_call_real(e: *Evaluator, f: *EvalFunc, vals: [*]u64, fn_: TypeId, decl: u32, address_in: u64, list: [*]u32, out: *u64) -> u32 {
@@ -820,8 +820,8 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
     if c.target[0] != TARGET_OS_HOST or c.target[1] != TARGET_ARCH_HOST {
         return EVAL_C_TARGET
     }
-    params := c.lists.ptr + c.types.arg0[fn_]
-    variadic := c.types.arg1[fn_] & FN_VARIADIC != 0
+    params := c.lists.ptr + c.types[fn_].arg0
+    variadic := c.types[fn_].arg1 & FN_VARIADIC != 0
     n := list[0]
     if target_os == .macos and target_arch == .arm64 and n > params[0] {
         return EVAL_C_VARIADIC
@@ -885,7 +885,7 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
     list := f.code.extra + f.first_extra + b
     n := list[0]
     if k == EVAL_NONE {
-        return eval_call_real(e, f, vals, c.decls.types[a], a, 0, list, out)
+        return eval_call_real(e, f, vals, c.decls[a].type, a, 0, list, out)
     }
     if n != eval_c_arity[k] {
         return EVAL_UNSUPPORTED
@@ -1012,7 +1012,7 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
     }
     e := eval_current!!
     c := e.c
-    index := c.decls.funcs[c.callbacks[k]] - 1
+    index := c.decls[c.callbacks[k]].func - 1
     f := eval_func(c, index)
     maps := eval_maps_of(e, index, &f)
 
@@ -1062,9 +1062,9 @@ fn eval_fill_entries() {
 }
 
 fn eval_c_callable(c: *Checker, fn_: TypeId) -> bool {
-    params := c.lists.ptr + c.types.arg0[fn_]
+    params := c.lists.ptr + c.types[fn_].arg0
     ret := return_type(c, fn_)
-    if c.types.arg1[fn_] & FN_REST or ret != .void and !eval_c_scalar(c, ret) {
+    if c.types[fn_].arg1 & FN_REST or ret != .void and !eval_c_scalar(c, ret) {
         return false
     }
     nx: u32 = 0
@@ -1086,19 +1086,19 @@ fn eval_c_callable(c: *Checker, fn_: TypeId) -> bool {
 @noinline fn eval_callback(e: *Evaluator, decl: u32, out: *u64) -> u32 {
     c := e.c
     d := &c.decls
-    if d.bodies[decl] == NO_BODY {
+    if d[decl].body == NO_BODY {
         out.* = eval_symbol(e, decl)
         return if out.* != 0 then 0 else EVAL_C_MISSING
     }
-    fn_ := d.types[decl]
+    fn_ := d[decl].type
     ret := return_type(c, fn_)
     if !eval_c_callable(c, fn_) {
         return EVAL_C_SIGNATURE
     }
-    if d.funcs[decl] == 0 {
-        need_body(c, decl, d.files[decl], c.files[d.files[decl]].nodes.tokens[d.roots[decl]])
+    if d[decl].func == 0 {
+        need_body(c, decl, d[decl].file, c.files[d[decl].file].nodes.tokens[d[decl].root])
     }
-    if d.funcs[decl] == 0 or c.ir.funcs[d.funcs[decl] - 1].failed {
+    if d[decl].func == 0 or c.ir.funcs[d[decl].func - 1].failed {
         return EVAL_REPORTED
     }
 
@@ -1291,10 +1291,10 @@ fn eval_take_name(e: *Evaluator) -> NameId {
     if n != 0 and !eval_valid(e, p, n) {
         return EVAL_ACCESS
     }
-    file := c.decls.files[f.decl]
+    file := c.decls[f.decl].file
     token := eval_token(f, i)
     if token == EVAL_NONE {
-        token = c.files[file].nodes.tokens[c.decls.roots[f.decl]]
+        token = c.files[file].nodes.tokens[c.decls[f.decl].root]
     }
     handle := parse_text(c, file, token, bitcast([*]u8, p), n)
     if handle == 0 {
@@ -1343,7 +1343,7 @@ fn eval_take_name(e: *Evaluator) -> NameId {
 
 @noinline fn eval_ident(e: *Evaluator, f: *EvalFunc, token: u32, out: *u64) -> u32 {
     c := e.c
-    file := c.decls.files[f.decl]
+    file := c.decls[f.decl].file
     name := eval_take_name(e)
     text := names_get(c.names, name)
     if !is_name_text(text.text, u64(text.len)) {
@@ -1380,13 +1380,13 @@ fn print_bindings(w: *Writer, c: *Checker, copy: u32, gen: u32) -> bool {
     size: u64 = 0
     stream := open_memstream(bitcast(?*?*u8, &text), &size)
     w := Writer.{ .file = stream!! }
-    gen := if d.flags[f.decl].instance then c.copies[d.copies[f.decl]].gen else f.decl
-    print_name(&w, c, d.names[gen])
+    gen := if d[f.decl].flags.instance then c.copies[d[f.decl].copy].gen else f.decl
+    print_name(&w, c, d[gen].name)
     write_byte(&w, '(')
-    shown := print_bindings(&w, c, d.copies[f.decl], gen)
+    shown := print_bindings(&w, c, d[f.decl].copy, gen)
     slot: u32 = 0
-    first := d.members[f.decl]
-    for i in 0..d.member_counts[f.decl] {
+    first := d[f.decl].members
+    for i in 0..d[f.decl].member_count {
         type := c.members[first + i].type
         bits := mem.unaligned_load(u64, frame + m.offsets[slot])
         write_cstring(&w, if i != 0 or shown then ", " else "")
@@ -1399,9 +1399,9 @@ fn print_bindings(w: *Writer, c: *Checker, copy: u32, gen: u32) -> bool {
             } else {
                 write(&w, "…")
             }
-        } else if c.types.kinds[type] == TYPE_FLOAT {
-            print_float(&w, bits, c.types.arg0[type])
-        } else if c.types.kinds[type] in .{TYPE_INT, TYPE_BOOL, TYPE_ENUM, TYPE_UINTPTR} and !check_is_int128(type) {
+        } else if c.types[type].kind == TYPE_FLOAT {
+            print_float(&w, bits, c.types[type].arg0)
+        } else if c.types[type].kind in .{TYPE_INT, TYPE_BOOL, TYPE_ENUM, TYPE_UINTPTR} and !check_is_int128(type) {
             print_bits(&w, c, type, eval_canon(bits, eval_ty(c, type)))
         } else {
             write(&w, "…")
@@ -1418,7 +1418,7 @@ fn print_bindings(w: *Writer, c: *Checker, copy: u32, gen: u32) -> bool {
 
 fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
     c := e.c
-    k := c.types.kinds[type]
+    k := c.types[type].kind
     if type == .string or is_slice(c, type) {
         q := mem.unaligned_load(u64, p)
         n := mem.unaligned_load(u64, p + 8)
@@ -1431,7 +1431,7 @@ fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
             }
             return h
         }
-        elem := TypeId(c.types.arg0[type])
+        elem := TypeId(c.types[type].arg0)
         size := check_type_size(c, elem)
         if n != 0 and eval_valid(e, q, n * size) {
             for i in u64(0)..n {
@@ -1441,19 +1441,19 @@ fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
         return h
     }
     if k == TYPE_ARRAY {
-        elem := TypeId(c.types.arg0[type])
+        elem := TypeId(c.types[type].arg0)
         size := check_type_size(c, elem)
-        h := c.types.arg1[type]
-        for i in u64(0)..c.types.arg1[type] {
+        h := c.types[type].arg1
+        for i in u64(0)..c.types[type].arg1 {
             h = (h ^ content_hash(e, elem, p + i * size)) *% 0xFF51AFD7ED558CCD
         }
         return h
     }
     if k == TYPE_STRUCT {
-        decl := c.types.arg0[type]
+        decl := c.types[type].arg0
         h: u64 = 0x9E3779B97F4A7C15
-        first := c.decls.members[decl]
-        for i in first..first + c.decls.member_counts[decl] {
+        first := c.decls[decl].members
+        for i in first..first + c.decls[decl].member_count {
             h = (h ^ content_hash(e, c.members[i].type, p + check_member_offset(c, decl, i))) *% 0xFF51AFD7ED558CCD
         }
         return h
@@ -1471,22 +1471,21 @@ fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
 
 fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site: TypeSite, token: u32) -> u32 {
     c := e.c
-    reserve_decls(c, 1)
     d := &c.decls
-    inst := d.count
-    d.count += 1
+    inst := u32(d.len)
     root := site.end - 1
     kinds := c.files[site.file].nodes.kinds
-    kind := kinds[root]
-    type_kind := decl_type_kind(kinds, site.node + 1, root)
-    d.kinds[inst] = decl_kinds[kind]
-    d.flags[inst] = DeclFlags.{ .instance = true }
-    d.files[inst] = site.file
-    d.firsts[inst] = site.node + 1
-    d.roots[inst] = root
-    d.phases[inst] = PHASE_CHECKED
-    d.types[inst] = add_type(c, type_kind, inst, 0)
-    copy := d.copies[f.decl]
+    type := add_type(c, decl_type_kind(kinds, site.node + 1, root), inst, 0)
+    d.push(Decl.{
+        .kind = decl_kinds[kinds[root]],
+        .flags = DeclFlags.{ .instance = true },
+        .phase = PHASE_CHECKED,
+        .file = site.file,
+        .first = site.node + 1,
+        .root = root,
+        .type = type,
+    })
+    copy := d[f.decl].copy
     for k in site.first..site.first + site.count {
         cap := c.captures[k]
         v := if cap.slot == NO_SLOT then cap.value else keep_capture(c, e, f.decl, token, cap.type, frame + m.offsets[cap.slot])
@@ -1495,12 +1494,12 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
         }
         copy = add_copy(c, ForCopy.{ .gen = inst, .node = cap.node, .value = v, .parent = copy })
     }
-    d.copies[inst] = copy
-    d.names[inst] = if site.naming == NAME_BY_CALL then eval_call_name(e, f, m, frame) else if site.naming != 0 then d.names[site.naming] else .none
-    d.phases[inst] = PHASE_DECLARED
+    d[inst].copy = copy
+    d[inst].name = if site.naming == NAME_BY_CALL then eval_call_name(e, f, m, frame) else if site.naming != 0 then d[site.naming].name else .none
+    d[inst].phase = PHASE_DECLARED
     need(c, inst, site.file, token)
-    if d.names[inst] == .none {
-        d.names[inst] = shape_name(c, inst)
+    if d[inst].name == .none {
+        d[inst].name = shape_name(c, inst)
     }
     return inst
 }
@@ -1530,7 +1529,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     } else {
         c.generic_args.resize(base)
     }
-    out.* = u64(c.decls.types[inst])
+    out.* = u64(c.decls[inst].type)
     return 0
 }
 
@@ -1550,7 +1549,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     }
 
     t := TypeId(u32(bits))
-    file := c.decls.files[f.decl]
+    file := c.decls[f.decl].file
     if name == .kind {
         out.* = u64(meta_kind_of(c, t))
         return 0
@@ -1566,9 +1565,9 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     if !eval_sync_data(e) {
         return EVAL_MEMORY
     }
-    at := if name == .fields then r.ref else c.string_offsets[r.ref]
+    at := if name == .fields then r.ref else c.strings[r.ref].offset
     out.* = bitcast(u64, e.memory) + u64(at)
-    e.second = if name == .fields then c.types.arg1[r.type] else u64(c.string_lengths[r.ref])
+    e.second = if name == .fields then c.types[r.type].arg1 else u64(c.strings[r.ref].length)
     return 0
 }
 
@@ -1601,8 +1600,8 @@ fn eval_lanes(c: *Checker, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8
     if check_is_int128(k[0].type) {
         out[0] = k[0].bits
         out[1] = k[1].bits
-    } else if c.types.kinds[k[0].type] == TYPE_VECTOR {
-        r := eval_replicate(k[0].bits, eval_ty(c, TypeId(c.types.arg0[k[0].type])).bits)
+    } else if c.types[k[0].type].kind == TYPE_VECTOR {
+        r := eval_replicate(k[0].bits, eval_ty(c, TypeId(c.types[k[0].type].arg0)).bits)
         out[0:8] = r
     } else {
         out[0] = k[0].bits
@@ -1641,11 +1640,11 @@ fn eval_put_lane(w: [*]u64, k: u32, bits_: u32, v: u64) {
 }
 
 fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, shift: u64, r: [*]u64) -> u32 {
-    t := eval_ty(c, TypeId(c.types.arg0[type]))
+    t := eval_ty(c, TypeId(c.types[type].arg0))
     if kind in .{.shl, .shr} and shift >= u64(t.bits) {
         return TRAP_SHIFT
     }
-    for k in u32(0)..u32(c.types.arg1[type]) {
+    for k in u32(0)..u32(c.types[type].arg1) {
         p := eval_get_lane(x, k, t)
         q := eval_get_lane(y, k, t)
         v: u64 = 0
@@ -1714,7 +1713,7 @@ fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, 
             return 0
         }
         .splat => {
-            out[0..8] = eval_replicate(eval_operand(f, vals, a), eval_ty(c, TypeId(c.types.arg0[type])).bits)
+            out[0..8] = eval_replicate(eval_operand(f, vals, a), eval_ty(c, TypeId(c.types[type].arg0)).bits)
         }
         .shl, .shr => {
             eval_lanes(c, f, m, vals, wide, a, xs)
@@ -1733,7 +1732,7 @@ fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, 
             eval_lanes(c, f, m, vals, wide, a, xs)
             eval_lanes(c, f, m, vals, wide, b, ys)
             byte := EvalTy.{ .bits = 8 }
-            for k in u32(0)..u32(c.types.arg1[type]) {
+            for k in u32(0)..u32(c.types[type].arg1) {
                 index := eval_get_lane(ys, k, byte)
                 eval_put_lane(outs, k, 8, if index < 16 then eval_get_lane(xs, u32(index), byte) else 0)
             }
@@ -1743,8 +1742,8 @@ fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, 
         }
         .top_bits => {
             eval_lanes(c, f, m, vals, wide, a, xs)
-            lane := eval_ty(c, TypeId(c.types.arg0[type])).bits
-            for k in u32(0)..u32(c.types.arg1[type]) {
+            lane := eval_ty(c, TypeId(c.types[type].arg0)).bits
+            for k in u32(0)..u32(c.types[type].arg1) {
                 top := k * lane + lane - 1
                 out[0] |= (x[top / 64] >> (top % 64) & 1) << k
             }
@@ -1965,7 +1964,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
                 eval_lanes(c, f, m, vals, wide, a, xs)
                 r = if from.bits > 64 then eval_wide128(xs) else if from.signed then bitcast(u128, i128(bitcast(i64, x[0]))) else u128(x[0])
                 if kind == .narrow and !eval_fits_128(r, from.signed, t) {
-                    return if c.types.kinds[type] == TYPE_ENUM then u32(TRAP_RANGE) else b
+                    return if c.types[type].kind == TYPE_ENUM then u32(TRAP_RANGE) else b
                 }
             }
         }
@@ -2015,7 +2014,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
             from := eval_ty(c, eval_operand_type(f, a))
             eval_lanes(c, f, m, vals, wide, a, xs)
             w := eval_wide128(xs)
-            enum_ := c.types.kinds[type] == TYPE_ENUM
+            enum_ := c.types[type].kind == TYPE_ENUM
             if kind == .truncate {
                 vals[i] = eval_canon(x[0], t)
             } else if t.float and t.bits == 32 {
@@ -2098,7 +2097,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
         if eval_wide_step(c, f, kind, type, a, b) {
             at := i
             failed: u32 = 0
-            if c.types.kinds[type] == TYPE_VECTOR {
+            if c.types[type].kind == TYPE_VECTOR {
                 failed = eval_vector(e, f, m, vals, frame, wide, &at)
             } else if check_is_int128(type) {
                 failed = eval_int128(e, f, m, vals, frame, wide, &at)
@@ -2159,12 +2158,12 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             .index => {
                 pointer := eval_operand_type(f, a)
                 k := eval_wide(eval_operand(f, vals, b), eval_ty(c, eval_operand_type(f, b)))
-                checked := b & IR_CONST == 0 and c.types.kinds[pointer] == TYPE_POINTER
-                if checked and (k < 0 or k >= i128(c.types.arg1[c.types.arg0[pointer]])) {
+                checked := b & IR_CONST == 0 and c.types[pointer].kind == TYPE_POINTER
+                if checked and (k < 0 or k >= i128(c.types[c.types[pointer].arg0].arg1)) {
                     fail = TRAP_BOUNDS
                     break sw
                 }
-                v = eval_operand(f, vals, a) +% eval_low(k) *% check_type_size(c, TypeId(c.types.arg0[type]))
+                v = eval_operand(f, vals, a) +% eval_low(k) *% check_type_size(c, TypeId(c.types[type].arg0))
             }
             .index_len => {
                 list := code.extra + f.first_extra + b
@@ -2174,7 +2173,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                     fail = TRAP_BOUNDS
                     break sw
                 }
-                v = eval_operand(f, vals, a) +% eval_low(k) *% check_type_size(c, TypeId(c.types.arg0[type]))
+                v = eval_operand(f, vals, a) +% eval_low(k) *% check_type_size(c, TypeId(c.types[type].arg0))
             }
             .slice, .slice_from => {
                 list := code.extra + f.first_extra + b
@@ -2185,7 +2184,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                     fail = TRAP_BOUNDS
                     break sw
                 }
-                v = eval_operand(f, vals, a) +% eval_low(lo) *% check_type_size(c, TypeId(c.types.arg0[type]))
+                v = eval_operand(f, vals, a) +% eval_low(lo) *% check_type_size(c, TypeId(c.types[type].arg0))
                 e.second = eval_low(hi - lo)
             }
             .field => {
@@ -2215,7 +2214,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                     break sw
                 }
                 n := eval_bytes(t)
-                pair := c.types.kinds[type] == TYPE_SLICE
+                pair := c.types[type].kind == TYPE_SLICE
                 flagged := check_is_flag_optional(c, type)
                 size := u64(n) + (if pair then u64(8) else if flagged then u64(1) else 0)
                 if !eval_valid(e, p, if pair then 16 else size) {
@@ -2342,15 +2341,15 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 }
             }
             .call => {
-                if c.decls.funcs[a] == 0 {
-                    need_body(c, a, c.decls.files[a], c.files[c.decls.files[a]].nodes.tokens[c.decls.roots[a]])
+                if c.decls[a].func == 0 {
+                    need_body(c, a, c.decls[a].file, c.files[c.decls[a].file].nodes.tokens[c.decls[a].root])
                 }
-                if c.decls.funcs[a] == 0 or c.ir.funcs[c.decls.funcs[a] - 1].failed {
+                if c.decls[a].func == 0 or c.ir.funcs[c.decls[a].func - 1].failed {
                     fail = EVAL_REPORTED
                     break sw
                 }
                 list := code.extra + f.first_extra + b
-                index := c.decls.funcs[a] - 1
+                index := c.decls[a].func - 1
                 callee := eval_func(c, index)
                 callee_maps := eval_maps_of(e, index, &callee)
                 nargs := list[0]
@@ -2568,15 +2567,15 @@ fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
 fn eval_holds_pointer(c: *Checker, type_in: TypeId) -> bool {
     type := type_in
     while is_array(c, type) {
-        type = TypeId(c.types.arg0[type])
+        type = TypeId(c.types[type].arg0)
     }
     if !is_struct(c, type) {
-        return c.types.kinds[type] in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_FN} or is_nilable(c, type)
+        return c.types[type].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_FN} or is_nilable(c, type)
     }
 
-    decl := c.types.arg0[type]
-    first := c.decls.members[decl]
-    for k in first..first + c.decls.member_counts[decl] {
+    decl := c.types[type].arg0
+    first := c.decls[decl].members
+    for k in first..first + c.decls[decl].member_count {
         if eval_holds_pointer(c, c.members[k].type) {
             return true
         }
@@ -2631,9 +2630,9 @@ fn eval_keep_word(e: *Evaluator, at: u64, n: u64, elem: TypeId) -> bool {
 
 @cold fn eval_keep_growable(e: *Evaluator, type: TypeId, at: u64) -> bool {
     c := e.c
-    decl := c.types.arg0[type]
-    first := c.decls.members[decl]
-    end := first + c.decls.member_counts[decl]
+    decl := c.types[type].arg0
+    first := c.decls[decl].members
+    end := first + c.decls[decl].member_count
     if mem.unaligned_load(u64, c.ir.data + at + check_field_offset(c, field_layout(c, decl, end - 2))) != 0 {
         report(c, e.keep_file, e.keep_token, .eval_growable, 0, u32(type))
         return false
@@ -2648,12 +2647,12 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
     c := e.c
     t := &c.types
     if is_array(c, type) {
-        elem := TypeId(t.arg0[type])
+        elem := TypeId(t[type].arg0)
         if !eval_holds_pointer(c, elem) {
             return true
         }
         size := check_type_size(c, elem)
-        for k in 0..t.arg1[type] {
+        for k in 0..t[type].arg1 {
             if !eval_keep(e, elem, at + k * size) {
                 return false
             }
@@ -2661,15 +2660,15 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
         return true
     }
     if is_struct(c, type) {
-        decl := t.arg0[type]
-        if c.decls.flags[decl].growable {
+        decl := t[type].arg0
+        if c.decls[decl].flags.growable {
             return eval_keep_growable(e, type, at)
         }
-        if c.decls.kinds[decl] == DECL_UNION {
+        if c.decls[decl].kind == DECL_UNION {
             return !eval_holds_pointer(c, type)
         }
-        first := c.decls.members[decl]
-        for k in first..first + c.decls.member_counts[decl] {
+        first := c.decls[decl].members
+        for k in first..first + c.decls[decl].member_count {
             if !eval_keep(e, c.members[k].type, at + check_field_offset(c, field_layout(c, decl, k))) {
                 return false
             }
@@ -2678,12 +2677,12 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
     }
     if is_slice(c, type) {
         n := mem.unaligned_load(u64, c.ir.data + at + 8)
-        size := check_type_size(c, TypeId(t.arg0[type]))
-        return (size == 0 or n <= EVAL_DATA / size) and eval_keep_word(e, at, n * size, TypeId(t.arg0[type]))
+        size := check_type_size(c, TypeId(t[type].arg0))
+        return (size == 0 or n <= EVAL_DATA / size) and eval_keep_word(e, at, n * size, TypeId(t[type].arg0))
     }
-    inner := if is_nilable(c, type) then TypeId(t.arg0[type]) else type
+    inner := if is_nilable(c, type) then TypeId(t[type].arg0) else type
     if is_pointer(c, inner) {
-        return eval_keep_word(e, at, 0, TypeId(t.arg0[inner]))
+        return eval_keep_word(e, at, 0, TypeId(t[inner].arg0))
     }
-    return t.kinds[inner] != TYPE_FN or mem.unaligned_load(u64, c.ir.data + at) == 0
+    return t[inner].kind != TYPE_FN or mem.unaligned_load(u64, c.ir.data + at) == 0
 }

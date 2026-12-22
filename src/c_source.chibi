@@ -108,27 +108,27 @@ export fn c_source_prelude(file: *u8) {
 fn scalar_of(c: *Checker, type_in: TypeId) -> Scalar {
     type := type_in
     if check_is_flag_optional(c, type) {
-        type = TypeId(c.types.arg0[type])
+        type = TypeId(c.types[type].arg0)
     }
-    if c.types.kinds[type] == TYPE_ERROR_UNION {
+    if c.types[type].kind == TYPE_ERROR_UNION {
         type = check_error_union_first(c, type)
     }
-    if c.types.kinds[type] in .{TYPE_ENUM, TYPE_PACKED} {
-        type = TypeId(c.types.arg1[type])
+    if c.types[type].kind in .{TYPE_ENUM, TYPE_PACKED} {
+        type = TypeId(c.types[type].arg1)
     }
-    switch c.types.kinds[type] {
+    switch c.types[type].kind {
         TYPE_INT => {
             return Scalar.{
                 .fl = false,
-                .sign = c.types.arg1[type] != 0,
-                .bits = c.types.arg0[type],
+                .sign = c.types[type].arg1 != 0,
+                .bits = c.types[type].arg0,
             }
         }
         TYPE_ERROR, TYPE_CODE => {
-            return Scalar.{ .fl = false, .sign = false, .bits = c.types.arg0[type] }
+            return Scalar.{ .fl = false, .sign = false, .bits = c.types[type].arg0 }
         }
         TYPE_FLOAT => {
-            return Scalar.{ .fl = true, .sign = true, .bits = c.types.arg0[type] }
+            return Scalar.{ .fl = true, .sign = true, .bits = c.types[type].arg0 }
         }
         TYPE_BOOL => {
             return Scalar.{ .fl = false, .sign = false, .bits = 8 }
@@ -147,16 +147,16 @@ fn scalar_name(t: Scalar) -> string {
 }
 
 fn c_source_is_vector64(c: *Checker, type: TypeId) -> bool {
-    return c.types.kinds[type] == TYPE_VECTOR and check_type_size(c, type) == 64
+    return c.types[type].kind == TYPE_VECTOR and check_type_size(c, type) == 64
 }
 
 @noinline fn vector_name(c: *Checker, type: TypeId, wide: bool) -> string {
-    lane := scalar_of(c, TypeId(c.types.arg0[type]))
+    lane := scalar_of(c, TypeId(c.types[type].arg0))
     return vector_name_vectors[int(c_source_is_vector64(c, type))][int(lane.sign and !wide)][i32(bits.trailing_zeros(lane.bits)) - 3]
 }
 
 fn wide_name(c: *Checker, type: TypeId) -> string {
-    if c.types.kinds[type] == TYPE_VECTOR {
+    if c.types[type].kind == TYPE_VECTOR {
         return vector_name(c, type, true)
     }
     bits := scalar_of(c, type).bits
@@ -164,16 +164,16 @@ fn wide_name(c: *Checker, type: TypeId) -> string {
 }
 
 fn is_address(c: *Checker, type: TypeId) -> bool {
-    kind := c.types.kinds[type]
-    return kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_STRUCT, TYPE_ARRAY, TYPE_FN} or kind == TYPE_OPTIONAL and c.types.arg1[type] != 0
+    kind := c.types[type].kind
+    return kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_STRUCT, TYPE_ARRAY, TYPE_FN} or kind == TYPE_OPTIONAL and c.types[type].arg1 != 0
 }
 
 fn value_name(c: *Checker, type_in: TypeId) -> string {
     type := type_in
-    if c.types.kinds[type] == TYPE_VECTOR {
+    if c.types[type].kind == TYPE_VECTOR {
         return vector_name(c, type, false)
     }
-    if c.types.kinds[type] == TYPE_ERROR_UNION {
+    if c.types[type].kind == TYPE_ERROR_UNION {
         type = check_error_union_first(c, type)
     }
     return if is_address(c, type) then "uint8_t *" else scalar_name(scalar_of(c, type))
@@ -181,16 +181,16 @@ fn value_name(c: *Checker, type_in: TypeId) -> string {
 
 fn c_source_element_of(c: *Checker, type_in: TypeId) -> TypeId {
     type := type_in
-    while c.types.kinds[type] == TYPE_ARRAY {
-        type = TypeId(c.types.arg0[type])
+    while c.types[type].kind == TYPE_ARRAY {
+        type = TypeId(c.types[type].arg0)
     }
     return type
 }
 
 export fn c_source_unsupported(c: *Checker) -> ?[*]u8 {
     t := &c.types
-    for type in u32(NFIXED_TYPES)..t.count {
-        if t.kinds[type] == TYPE_FN and t.arg1[type] & FN_VARIADIC and c.lists[t.arg0[type]] == 0 and TypeId(type) != c.generic_fn {
+    for type in u32(NFIXED_TYPES)..u32(t.len) {
+        if t[type].kind == TYPE_FN and t[type].arg1 & FN_VARIADIC and c.lists[t[type].arg0] == 0 and TypeId(type) != c.generic_fn {
             return "C11 can't declare an `extern fn` that takes only `..`"
         }
     }
@@ -215,7 +215,7 @@ fn c_source_value_type(s: *Source, i: u32) -> TypeId {
     kind := s.code.kinds[g]
     type := s.code.types[g]
     if kind in .eq..=.mul_overflows {
-        return if s.c.types.kinds[type] == TYPE_VECTOR then type else .bool
+        return if s.c.types[type].kind == TYPE_VECTOR then type else .bool
     }
     if kind == .top_bits {
         return check_top_bits_type(s.c, type)
@@ -228,7 +228,7 @@ fn produces(s: *Source, i: u32) -> bool {
     kind := s.code.kinds[g]
     type := s.code.types[g]
     if kind in .call..=.call_value {
-        k := s.c.types.kinds[type]
+        k := s.c.types[type].kind
         return type != .void and k != TYPE_STRUCT and k != TYPE_ARRAY
     }
     return kind < .call or kind == .end and type != .none or kind == .quote and s.code.as[g] in .{QUOTE_CLOSE, QUOTE_PARSE} or kind == .meta
@@ -248,13 +248,13 @@ fn put_constant(s: *Source, bits_in: u64, type: TypeId) -> void {
         write(out, "u")
         return
     }
-    if c.types.kinds[type] == TYPE_VECTOR {
+    if c.types[type].kind == TYPE_VECTOR {
         write(out, "(")
         write(out, value_name(c, type))
         write(out, "){ ")
-        for k in 0..c.types.arg1[type] {
+        for k in 0..c.types[type].arg1 {
             write_cstring(out, if k != 0 then ", " else "")
-            put_constant(s, bits, TypeId(c.types.arg0[type]))
+            put_constant(s, bits, TypeId(c.types[type].arg0))
         }
         write(out, " }")
         return
@@ -313,7 +313,7 @@ fn put_operand(s: *Source, x: u32) {
 
 fn is_length(s: *Source, slot: u32) -> bool {
     slots := s.code.slots + s.fn.first_slot
-    return slot > 0 and s.c.types.kinds[slots[slot - 1].type] == TYPE_SLICE
+    return slot > 0 and s.c.types[slots[slot - 1].type].kind == TYPE_SLICE
 }
 
 fn put_slot_name(s: *Source, slot: u32) {
@@ -340,7 +340,7 @@ fn put_slot(s: *Source, slot: u32, object: bool) {
     if is_length(s, slot) {
         put_slot_name(s, slot - 1)
         write(s.out, ".len")
-    } else if !object and s.c.types.kinds[slots[slot].type] == TYPE_SLICE {
+    } else if !object and s.c.types[slots[slot].type].kind == TYPE_SLICE {
         put_slot_name(s, slot)
         write(s.out, ".ptr")
     } else {
@@ -371,26 +371,26 @@ fn put_hex_float(out: *Writer, d: f64, suffix: string) {
 }
 
 fn put_name(s: *Source, decl: u32) {
-    flags := s.c.decls.flags[decl]
+    flags := s.c.decls[decl].flags
     if flags.tuple or flags.optional or flags.soa or flags.instance or flags.member or flags.layout or flags.growable or flags.runtime or flags.imported {
         write(s.out, "chibi_")
         write(s.out, s.prefix)
-        write_cstring(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else if (flags.instance or flags.member or flags.layout or flags.runtime) and s.c.decls.kinds[decl] == DECL_FN then "fn_" else "type_")
+        write_cstring(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else if (flags.instance or flags.member or flags.layout or flags.runtime) and s.c.decls[decl].kind == DECL_FN then "fn_" else "type_")
         write_u64(s.out, decl)
         return
     }
-    n := names_get(s.c.names, s.c.decls.names[decl])
+    n := names_get(s.c.names, s.c.decls[decl].name)
     write(s.out, s.prefix)
     write_bytes(s.out, n.text, u64(n.len))
 }
 
 fn put_c_name(s: *Source, decl: u32) {
-    n := names_get(s.c.names, s.c.decls.names[decl])
-    role: [*]u8 = if s.c.decls.bodies[decl] == NO_BODY then "c_" else "adapter_"
+    n := names_get(s.c.names, s.c.decls[decl].name)
+    role: [*]u8 = if s.c.decls[decl].body == NO_BODY then "c_" else "adapter_"
     write(s.out, "chibi_")
     write(s.out, s.prefix)
     write_cstring(s.out, role)
-    if s.c.decls.flags[decl].runtime or s.c.decls.flags[decl].imported {
+    if s.c.decls[decl].flags.runtime or s.c.decls[decl].flags.imported {
         write_u64(s.out, decl)
         return
     }
@@ -420,11 +420,11 @@ fn end_statement(s: *Source) {
 }
 
 fn put_object_type(s: *Source, type: TypeId) {
-    kind := s.c.types.kinds[type]
+    kind := s.c.types[type].kind
     if kind == TYPE_STRUCT {
-        assert(s.written[s.c.types.arg0[type]] != 0)
+        assert(s.written[s.c.types[type].arg0] != 0)
         write(s.out, "struct ")
-        put_name(s, s.c.types.arg0[type])
+        put_name(s, s.c.types[type].arg0)
     } else if kind == TYPE_ARRAY {
         write(s.out, "struct chibi_")
         write(s.out, s.prefix)
@@ -626,11 +626,11 @@ fn put_declaration(s: *Source, type: TypeId, tag: u8, id: u32) {
     }
     {
         t := type
-        while c.types.kinds[t] == TYPE_ARRAY {
+        while c.types[t].kind == TYPE_ARRAY {
             write(s.out, "[")
-            write_u64(s.out, c.types.arg1[t])
+            write_u64(s.out, c.types[t].arg1)
             write(s.out, "]")
-            t = TypeId(c.types.arg0[t])
+            t = TypeId(c.types[t].arg0)
         }
     }
 }
@@ -638,17 +638,17 @@ fn put_declaration(s: *Source, type: TypeId, tag: u8, id: u32) {
 fn put_struct(s: *Source, decl: u32, done: [*]u8) -> void {
     c := s.c
     done[decl] = 1
-    first := c.decls.members[decl]
-    end := first + c.decls.member_counts[decl]
+    first := c.decls[decl].members
+    end := first + c.decls[decl].member_count
     for i in first..end {
         t := c_source_element_of(c, c.members[i].type)
-        if c.types.kinds[t] == TYPE_STRUCT and done[c.types.arg0[t]] == 0 {
-            put_struct(s, c.types.arg0[t], done)
+        if c.types[t].kind == TYPE_STRUCT and done[c.types[t].arg0] == 0 {
+            put_struct(s, c.types[t].arg0, done)
         }
     }
 
-    type := c.decls.types[decl]
-    overlaid := c.decls.kinds[decl] == DECL_UNION
+    type := c.decls[decl].type
+    overlaid := c.decls[decl].kind == DECL_UNION
     s.depth = 0
     put_line(s, "\nstruct %n", u64(decl))
     put_line(s, "{")
@@ -691,7 +691,7 @@ fn put_failable_type(s: *Source, type: TypeId) {
 }
 
 fn put_array_type(s: *Source, type: TypeId, seen: [*]u8) {
-    if s.c.types.kinds[type] != TYPE_ARRAY or seen[type] != 0 {
+    if s.c.types[type].kind != TYPE_ARRAY or seen[type] != 0 {
         return
     }
     seen[type] = 1
@@ -812,12 +812,12 @@ fn put_result(s: *Source, type: TypeId) {
 
 fn put_signature(s: *Source, fn_: *IrFunc) {
     c := s.c
-    flags := c.decls.flags[fn_.decl]
+    flags := c.decls[fn_.decl].flags
     write_cstring(s.out, if flags.inline_always then "CHIBI_FN __attribute__((always_inline)) " else if flags.inline_never then "CHIBI_FN __attribute__((noinline)) " else if flags.cold then "CHIBI_FN __attribute__((noinline, cold)) " else "CHIBI_FN ")
     if fn_.indirect {
         write(s.out, "CHIBI_INDIRECT ")
     }
-    put_result(s, return_type(c, c.decls.types[fn_.decl]))
+    put_result(s, return_type(c, c.decls[fn_.decl].type))
     write_byte(s.out, ' ')
     put_name(s, fn_.decl)
     write(s.out, "(void *ctx")
@@ -827,14 +827,14 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
         p: u32 = 0
         while p < fn_.nparams {
             write(s.out, ", ")
-            if c.types.kinds[slots[p].type] == TYPE_ARRAY {
+            if c.types[slots[p].type].kind == TYPE_ARRAY {
                 put_object_type(s, slots[p].type)
                 write_byte(s.out, ' ')
                 put_slot_name(s, p)
             } else {
                 put_declaration(s, slots[p].type, 'n', p)
             }
-            p += if c.types.kinds[slots[p].type] == TYPE_SLICE then 2 else 1
+            p += if c.types[slots[p].type].kind == TYPE_SLICE then 2 else 1
         }
     }
     write_byte(s.out, ')')
@@ -842,12 +842,12 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
 
 fn put_c_params(s: *Source, type: TypeId) {
     c := s.c
-    params := c.lists.ptr + c.types.arg0[type]
+    params := c.lists.ptr + c.types[type].arg0
     for p in 0..params[0] {
         write_cstring(s.out, if p != 0 then ", " else "")
         put_declaration(s, TypeId(params[1 + p]), 's', p)
     }
-    if c.types.arg1[type] & FN_VARIADIC {
+    if c.types[type].arg1 & FN_VARIADIC {
         write(s.out, ", ...")
     } else if params[0] == 0 {
         write(s.out, "void")
@@ -856,7 +856,7 @@ fn put_c_params(s: *Source, type: TypeId) {
 
 fn put_c_signature(s: *Source, decl: u32) {
     c := s.c
-    type := c.decls.types[decl]
+    type := c.decls[decl].type
     put_result(s, return_type(c, type))
     write_byte(s.out, ' ')
     put_c_name(s, decl)
@@ -866,7 +866,7 @@ fn put_c_signature(s: *Source, decl: u32) {
 }
 
 fn put_symbol(s: *Source, decl: u32) {
-    n := names_get(s.c.names, s.c.decls.names[decl])
+    n := names_get(s.c.names, s.c.decls[decl].name)
     write(s.out, " CHIBI_SYMBOL(\"")
     write_bytes(s.out, n.text, u64(n.len))
     write(s.out, "\");\n")
@@ -874,18 +874,18 @@ fn put_symbol(s: *Source, decl: u32) {
 
 fn put_c_global(s: *Source, decl: u32) {
     c := s.c
-    type := c.decls.types[decl]
+    type := c.decls[decl].type
     write(s.out, "extern ")
     put_stored_type(s, c_source_element_of(c, type))
     write_byte(s.out, ' ')
     put_c_name(s, decl)
     {
         t := type
-        while c.types.kinds[t] == TYPE_ARRAY {
+        while c.types[t].kind == TYPE_ARRAY {
             write(s.out, "[")
-            write_u64(s.out, c.types.arg1[t])
+            write_u64(s.out, c.types[t].arg1)
             write(s.out, "]")
-            t = TypeId(c.types.arg0[t])
+            t = TypeId(c.types[t].arg0)
         }
     }
     put_symbol(s, decl)
@@ -897,8 +897,8 @@ fn line_at(s: *Source, file: u32, token: u32) -> u32 {
 
 fn put_position(s: *Source, decl: u32) {
     c := s.c
-    file := c.decls.files[decl]
-    token := c.files[file].nodes.tokens[c.decls.roots[decl]]
+    file := c.decls[decl].file
+    token := c.files[file].nodes.tokens[c.decls[decl].root]
     write(s.out, "#line ")
     write_u64(s.out, line_at(s, file, token))
     write(s.out, " \"")
@@ -914,16 +914,16 @@ fn put_position(s: *Source, decl: u32) {
 
 fn put_adapter(s: *Source, decl: u32, exported: bool) {
     c := s.c
-    type := c.decls.types[decl]
+    type := c.decls[decl].type
 
     write(s.out, "\n")
     put_position(s, decl)
     write_cstring(s.out, if exported then "" else "static ")
     put_c_signature(s, decl)
-    write_cstring(s.out, if c.types.arg1[type] & 0xFFFFFFFF == u64(TypeId.void) then " { " else " { return ")
+    write_cstring(s.out, if c.types[type].arg1 & 0xFFFFFFFF == u64(TypeId.void) then " { " else " { return ")
     put_name(s, decl)
     write(s.out, "(chibi_context")
-    for p in 0..c.lists[c.types.arg0[type]] {
+    for p in 0..c.lists[c.types[type].arg0] {
         write(s.out, ", s")
         write_u64(s.out, p)
     }
@@ -931,7 +931,7 @@ fn put_adapter(s: *Source, decl: u32, exported: bool) {
 }
 
 fn folds(c: *Checker, type: TypeId) -> bool {
-    kind := c.types.kinds[type]
+    kind := c.types[type].kind
     return !(kind in .{TYPE_STRUCT, TYPE_ARRAY, TYPE_VECTOR}) and !check_is_flag_optional(c, type) and !check_is_error_pair(c, type)
 }
 
@@ -1105,7 +1105,7 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
 }
 
 fn put_load(s: *Source, i: u32, type: TypeId, a: u32) {
-    kind := s.c.types.kinds[type]
+    kind := s.c.types[type].kind
     if kind in .{TYPE_STRUCT, TYPE_ARRAY} {
         put_line(s, "v%u = %o;", u64(i), u64(a))
     } else if kind == TYPE_SLICE {
@@ -1115,13 +1115,13 @@ fn put_load(s: *Source, i: u32, type: TypeId, a: u32) {
         put_line(s, "__builtin_memcpy(&v%u, %o, sizeof v%u);", u64(i), u64(a), u64(i))
     }
     if check_is_flag_optional(s.c, type) {
-        put_line(s, "v%u = %o[%U];", u64(i + 1), u64(a), check_type_size(s.c, TypeId(s.c.types.arg0[type])))
+        put_line(s, "v%u = %o[%U];", u64(i + 1), u64(a), check_type_size(s.c, TypeId(s.c.types[type].arg0)))
     }
 }
 
 fn put_index(s: *Source, i: u32, type: TypeId, a: u32, b: u32) {
     c := s.c
-    size := check_type_size(c, TypeId(c.types.arg0[type]))
+    size := check_type_size(c, TypeId(c.types[type].arg0))
     if b & IR_CONST {
         offset := s.code.consts[s.fn.first_const + (b & ~u32(IR_CONST))].bits *% size
         if offset != 0 {
@@ -1134,14 +1134,14 @@ fn put_index(s: *Source, i: u32, type: TypeId, a: u32, b: u32) {
     assert(a & IR_CONST == 0)
     base := c_source_value_type(s, a)
     if check_index_checked(c, base) {
-        n := c.types.arg1[c.types.arg0[base]]
+        n := c.types[c.types[base].arg0].arg1
         put_line(s, "if ((uint64_t)%o >= %U) %T;", u64(b), n, TRAP_BOUNDS)
     }
     put_line(s, "v%u = %o + (int64_t)((uint64_t)%o * %U);", u64(i), u64(a), u64(b), size)
 }
 
 fn put_slice(s: *Source, i: u32, kind: IrKind, type: TypeId, a: u32, x: [*]u32) {
-    size := check_type_size(s.c, TypeId(s.c.types.arg0[type]))
+    size := check_type_size(s.c, TypeId(s.c.types[type].arg0))
     put_line(s, "{")
     s.depth += 1
     put_line(s, "int64_t lo_ = %o, hi_ = %o;", u64(x[1]), u64(if kind == .slice then x[2] else x[0]))
@@ -1200,7 +1200,7 @@ fn put_divide(s: *Source, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
 
 fn put_shift(s: *Source, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     c := s.c
-    lane := if c.types.kinds[type] == TYPE_VECTOR then TypeId(c.types.arg0[type]) else type
+    lane := if c.types[type].kind == TYPE_VECTOR then TypeId(c.types[type].arg0) else type
     if !(b & IR_CONST) and !c.release_fast {
         count: [*]u8 = if check_is_int128(c_source_value_type(s, b)) then "chibi_u128" else "uint64_t"
         put_line(s, "if ((%c)%o >= %u) %T;", bitcast(u64, count), u64(b), u64(scalar_of(c, lane).bits), TRAP_SHIFT)
@@ -1345,7 +1345,7 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
         return
     }
 
-    members := c.types.kinds[type] == TYPE_ENUM
+    members := c.types[type].kind == TYPE_ENUM
     if kind == .narrow and !to.fl {
         put_range(s, a, from_type, from, to, if members then TRAP_RANGE else u64(b))
     }
@@ -1361,7 +1361,8 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
 
 fn put_bitcast(s: *Source, i: u32, type: TypeId, a: u32) {
     from := if a & IR_CONST then s.code.consts[s.fn.first_const + (a & ~u32(IR_CONST))].type else c_source_value_type(s, a)
-    if s.c.types.kinds[type] == TYPE_VECTOR or s.c.types.kinds[from] == TYPE_VECTOR {
+    same := is_address(s.c, from) == is_address(s.c, type) and scalar_of(s.c, from).fl == scalar_of(s.c, type).fl
+    if same or s.c.types[type].kind == TYPE_VECTOR or s.c.types[from].kind == TYPE_VECTOR {
         put_line(s, "v%u = (%t)%o;", u64(i), u64(type), u64(a))
         return
     }
@@ -1375,7 +1376,7 @@ fn put_splat(s: *Source, i: u32, type: TypeId, a: u32) {
     write(s.out, " = (")
     write(s.out, value_name(s.c, type))
     write(s.out, "){ ")
-    for k in 0..s.c.types.arg1[type] {
+    for k in 0..s.c.types[type].arg1 {
         write_cstring(s.out, if k != 0 then ", " else "")
         put_operand(s, a)
     }
@@ -1385,16 +1386,16 @@ fn put_splat(s: *Source, i: u32, type: TypeId, a: u32) {
 
 fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [*]u32) {
     c := s.c
-    fn_ := if kind != .call_value then c.decls.types[callee] else if callee & IR_CONST then s.code.consts[s.fn.first_const + (callee & ~u32(IR_CONST))].type else c_source_value_type(s, callee)
-    params := c.lists.ptr + c.types.arg0[fn_]
+    fn_ := if kind != .call_value then c.decls[callee].type else if callee & IR_CONST then s.code.consts[s.fn.first_const + (callee & ~u32(IR_CONST))].type else c_source_value_type(s, callee)
+    params := c.lists.ptr + c.types[fn_].arg0
     n := list[0]
-    result := c.types.kinds[type]
+    result := c.types[type].kind
     flagged := check_is_flag_optional(c, type)
     failable := check_is_error_pair(c, type)
 
     block := result in .{TYPE_SLICE, TYPE_ARRAY} or flagged or failable
     for p in 0..params[0] {
-        k := c.types.kinds[params[1 + p]]
+        k := c.types[params[1 + p]].kind
         block = k in .{TYPE_STRUCT, TYPE_ARRAY} or block
     }
     if block {
@@ -1405,7 +1406,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
         o: u32 = 1
         for p in 0..params[0] {
             t := TypeId(params[1 + p])
-            k := c.types.kinds[t]
+            k := c.types[t].kind
             if k in .{TYPE_STRUCT, TYPE_ARRAY} {
                 put_line(s, "%O a%u;", u64(t), u64(o))
                 put_line(s, "__builtin_memcpy(&a%u, %o, sizeof a%u);", u64(o), u64(list[o]), u64(o))
@@ -1456,7 +1457,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
     {
         p: u32 = 0
         while p < params[0] {
-            k := c.types.kinds[params[1 + p]]
+            k := c.types[params[1 + p]].kind
             write_cstring(s.out, separator)
             separator = ", "
             if k in .{TYPE_STRUCT, TYPE_ARRAY} {
@@ -1481,7 +1482,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
             o += 1
         }
     }
-    assert(o == n + 1 or c.types.arg1[fn_] & FN_VARIADIC != 0)
+    assert(o == n + 1 or c.types[fn_].arg1 & FN_VARIADIC != 0)
     while o <= n {
         write_cstring(s.out, separator)
         separator = ", "
@@ -1516,7 +1517,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
 }
 
 fn put_return(s: *Source, type: TypeId, a: u32, b: u32) {
-    kind := s.c.types.kinds[type]
+    kind := s.c.types[type].kind
     if type == .void {
         put_line(s, "return;")
     } else if kind in .{TYPE_STRUCT, TYPE_ARRAY} {
@@ -1582,7 +1583,7 @@ fn is_true(s: *Source, x: u32) -> bool {
 }
 
 fn c_source_is_pair(c: *Checker, type: TypeId) -> bool {
-    return c.types.kinds[type] == TYPE_SLICE or check_is_flag_optional(c, type) or check_is_error_pair(c, type)
+    return c.types[type].kind == TYPE_SLICE or check_is_flag_optional(c, type) or check_is_error_pair(c, type)
 }
 
 fn put_instruction(s: *Source, i: u32) {
@@ -1619,7 +1620,7 @@ fn put_instruction(s: *Source, i: u32) {
         .index_len => {
             {
                 x := extra(s, b)
-                size := check_type_size(c, TypeId(c.types.arg0[type]))
+                size := check_type_size(c, TypeId(c.types[type].arg0))
                 if !c.release_fast {
                     put_line(s, "if ((uint64_t)%o >= (uint64_t)%o) %T;", u64(x[1]), u64(x[0]), TRAP_BOUNDS)
                 }
@@ -1678,7 +1679,7 @@ fn put_instruction(s: *Source, i: u32) {
             put_count(s, i, kind, type, a)
         }
         .eq, .ne, .lt, .le, .gt, .ge => {
-            if c.types.kinds[type] == TYPE_VECTOR {
+            if c.types[type].kind == TYPE_VECTOR {
                 put_line(s, "v%u = (%t)(%o %c %o);", u64(i), u64(type), u64(a), bitcast(u64, operators[kind]), u64(b))
             } else {
                 put_line(s, "v%u = %o %c %o;", u64(i), u64(a), bitcast(u64, operators[kind]), u64(b))
@@ -1734,7 +1735,7 @@ fn put_instruction(s: *Source, i: u32) {
             put_line(s, "%s = %o;", u64(a), u64(b))
         }
         .store_at => {
-            if c.types.kinds[type] == TYPE_VECTOR {
+            if c.types[type].kind == TYPE_VECTOR {
                 put_line(s, "__builtin_memcpy(%o, &%o, sizeof(%t));", u64(a), u64(b), u64(type))
             } else {
                 put_line(s, "__builtin_memcpy(%o, &(%t){ %o }, sizeof(%t));", u64(a), u64(type), u64(b), u64(type))
@@ -1744,7 +1745,7 @@ fn put_instruction(s: *Source, i: u32) {
             {
                 x := extra(s, b)
                 if check_is_flag_optional(c, type) {
-                    size := check_type_size(c, TypeId(c.types.arg0[type]))
+                    size := check_type_size(c, TypeId(c.types[type].arg0))
                     put_line(s, "__builtin_memcpy(%o, &(%t){ %o }, %U);", u64(a), u64(type), u64(x[0]), size)
                     put_line(s, "%o[%U] = %o;", u64(a), size, u64(x[1]))
                     break sw529
@@ -1978,7 +1979,7 @@ fn put_function(s: *Source, fn_: *IrFunc) {
         }
     }
 
-    file := s.c.decls.files[fn_.decl]
+    file := s.c.decls[fn_.decl].file
     lines := s.code.lines + fn_.first_line
     i: u32 = 0
     for k in 0..fn_.nlines {
@@ -2031,17 +2032,17 @@ fn put_target_guards(out: *Writer, c: *Checker) {
 
 fn mark_struct(c: *Checker, needed: [*]u8, type: TypeId) {
     t := c_source_element_of(c, type)
-    if c.types.kinds[t] == TYPE_STRUCT {
-        needed[c.types.arg0[t]] = 1
+    if c.types[t].kind == TYPE_STRUCT {
+        needed[c.types[t].arg0] = 1
     }
 }
 
 fn mark_reached_structs(s: *Source, needed: [*]u8) {
     c := s.c
     t := &c.types
-    for type in u32(NFIXED_TYPES)..t.count {
-        if t.kinds[type] == TYPE_FN {
-            params := c.lists.ptr + t.arg0[type]
+    for type in u32(NFIXED_TYPES)..u32(t.len) {
+        if t[type].kind == TYPE_FN {
+            params := c.lists.ptr + t[type].arg0
             for p in 0..params[0] {
                 mark_struct(c, needed, TypeId(params[1 + p]))
             }
@@ -2058,9 +2059,9 @@ fn mark_reached_structs(s: *Source, needed: [*]u8) {
             }
         }
     }
-    for d in 1..c.decls.count {
-        if c.decls.phases[d] == PHASE_CHECKED and c.decls.kinds[d] == DECL_VAR and c.decls.bodies[d] == NO_BODY and c.decls.types[d] != .none {
-            mark_struct(c, needed, c.decls.types[d])
+    for d in 1..u32(c.decls.len) {
+        if c.decls[d].phase == PHASE_CHECKED and c.decls[d].kind == DECL_VAR and c.decls[d].body == NO_BODY and c.decls[d].type != .none {
+            mark_struct(c, needed, c.decls[d].type)
         }
     }
 }
@@ -2090,7 +2091,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     labels := bitcast([*]u8, malloc(u64(cap))!!)
     folded := bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
     pending := bitcast([*]u32, malloc(u64(cap) * sizeof(u32))!!)
-    done := bitcast([*]u8, calloc(u64(c.decls.count), 1)!!)
+    done := bitcast([*]u8, calloc(u64(c.decls.len), 1)!!)
     line_starts := bitcast([*]LineStarts, calloc(u64(c.nfiles), sizeof(LineStarts))!!)
     reach := Reach.{}
     reach_init(&reach, c, all)
@@ -2124,17 +2125,17 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     if needs_vector_helpers(&ir.code) {
         put_vector_helpers(out)
     }
-    seen := bitcast([*]u8, calloc(u64(c.types.count), 1)!!)
-    for t in NFIXED_TYPES..c.types.count {
+    seen := bitcast([*]u8, calloc(u64(c.types.len), 1)!!)
+    for t in NFIXED_TYPES..c.types.len {
         put_flagged_type(&s, TypeId(t), seen)
         put_failable_type(&s, TypeId(t))
     }
-    needed := bitcast([*]u8, calloc(u64(c.decls.count), 1)!!)
+    needed := bitcast([*]u8, calloc(u64(c.decls.len), 1)!!)
     if c.c_imports.len != 0 {
         mark_reached_structs(&s, needed)
     }
-    for d in 1..c.decls.count {
-        if c.decls.kinds[d] in .{DECL_STRUCT, DECL_UNION} and c.decls.flags[d].stored and done[d] == 0 and (needed[d] != 0 or !c.decls.flags[d].imported) {
+    for d in 1..u32(c.decls.len) {
+        if c.decls[d].kind in .{DECL_STRUCT, DECL_UNION} and c.decls[d].flags.stored and done[d] == 0 and (needed[d] != 0 or !c.decls[d].flags.imported) {
             put_struct(&s, d, done)
         }
     }
@@ -2145,7 +2146,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         }
         fn_ := &ir.funcs[f]
         slots := ir.code.slots + fn_.first_slot
-        put_array_type(&s, return_type(c, c.decls.types[fn_.decl]), seen)
+        put_array_type(&s, return_type(c, c.decls[fn_.decl].type), seen)
         for p in 0..fn_.nparams {
             put_array_type(&s, slots[p].type, seen)
         }
@@ -2168,14 +2169,14 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         put_signature(&s, &ir.funcs[f])
         write(out, ";\n")
     }
-    for d in 1..c.decls.count {
-        if c.decls.phases[d] != PHASE_CHECKED {
+    for d in 1..u32(c.decls.len) {
+        if c.decls[d].phase != PHASE_CHECKED {
             continue
         }
-        if c.decls.kinds[d] == DECL_FN and c.decls.bodies[d] == NO_BODY {
+        if c.decls[d].kind == DECL_FN and c.decls[d].body == NO_BODY {
             put_c_signature(&s, d)
             put_symbol(&s, d)
-        } else if c.decls.kinds[d] == DECL_VAR and c.decls.bodies[d] == NO_BODY and c.decls.types[d] != .none {
+        } else if c.decls[d].kind == DECL_VAR and c.decls[d].body == NO_BODY and c.decls[d].type != .none {
             put_c_global(&s, d)
         }
     }
@@ -2185,7 +2186,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     }
     for k in 0..ir.ncallbacks {
         decl := ir.callbacks[k]
-        if c.decls.bodies[decl] != NO_BODY and reach.funcs[c.decls.funcs[decl] - 1] {
+        if c.decls[decl].body != NO_BODY and reach.funcs[c.decls[decl].func - 1] {
             put_adapter(&s, decl, k < ir.nexports)
         }
     }
@@ -2261,37 +2262,37 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
     t := &c.types
     ir := &c.ir
 
-    seen := bitcast([*]u8, calloc(u64(t.count), 1)!!)
-    reached := bitcast([*]u8, calloc(u64(d.count), 1)!!)
-    stack := bitcast([*]u32, malloc(u64(t.count) * sizeof(u32))!!)
+    seen := bitcast([*]u8, calloc(u64(t.len), 1)!!)
+    reached := bitcast([*]u8, calloc(u64(d.len), 1)!!)
+    stack := bitcast([*]u32, malloc(u64(t.len) * sizeof(u32))!!)
 
     depth: u32 = 0
-    for decl in 1..d.count {
-        external := d.bodies[decl] == NO_BODY and d.kinds[decl] in .{DECL_FN, DECL_VAR} and d.phases[decl] == PHASE_CHECKED
+    for decl in 1..u32(d.len) {
+        external := d[decl].body == NO_BODY and d[decl].kind in .{DECL_FN, DECL_VAR} and d[decl].phase == PHASE_CHECKED
         if external {
-            depth = c_source_push_type(stack, depth, seen, d.types[decl])
+            depth = c_source_push_type(stack, depth, seen, d[decl].type)
         }
     }
     for k in 0..ir.ncallbacks {
-        depth = c_source_push_type(stack, depth, seen, d.types[ir.callbacks[k]])
+        depth = c_source_push_type(stack, depth, seen, d[ir.callbacks[k]].type)
     }
     while depth != 0 {
         depth -= 1
         type := TypeId(stack[depth])
-        kind := t.kinds[type]
+        kind := t[type].kind
         if kind in .{TYPE_POINTER, TYPE_OPTIONAL, TYPE_MANY, TYPE_SLICE, TYPE_ARRAY} {
-            depth = c_source_push_type(stack, depth, seen, TypeId(t.arg0[type]))
+            depth = c_source_push_type(stack, depth, seen, TypeId(t[type].arg0))
         } else if kind == TYPE_FN {
-            params := c.lists.ptr + t.arg0[type]
+            params := c.lists.ptr + t[type].arg0
             for p in 0..params[0] {
                 depth = c_source_push_type(stack, depth, seen, TypeId(params[1 + p]))
             }
             depth = c_source_push_type(stack, depth, seen, return_type(c, type))
         } else if kind == TYPE_STRUCT {
-            decl := t.arg0[type]
+            decl := t[type].arg0
             reached[decl] = 1
-            end := d.members[decl] + d.member_counts[decl]
-            for i in d.members[decl]..end {
+            end := d[decl].members + d[decl].member_count
+            for i in d[decl].members..end {
                 depth = c_source_push_type(stack, depth, seen, c.members[i].type)
             }
         }
@@ -2308,10 +2309,10 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
             write_byte(out, '\n')
         }
     }
-    for decl in 1..d.count {
-        flags := d.flags[decl]
-        n := names_get(c.names, d.names[decl])
-        if flags.imported and !(c.check_imports and d.kinds[decl] in .{DECL_STRUCT, DECL_UNION} and flags.stored and d.member_counts[decl] != 0 and !(n.len > 2 and n.text[0:2] == C_HIDDEN)) {
+    for decl in 1..u32(d.len) {
+        flags := d[decl].flags
+        n := names_get(c.names, d[decl].name)
+        if flags.imported and !(c.check_imports and d[decl].kind in .{DECL_STRUCT, DECL_UNION} and flags.stored and d[decl].member_count != 0 and !(n.len > 2 and n.text[0:2] == C_HIDDEN)) {
             continue
         }
         if !flags.imported and (reached[decl] == 0 or flags.tuple or flags.optional or flags.soa or flags.growable or flags.runtime) {
@@ -2321,17 +2322,17 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
         write(out, "\n_Static_assert(sizeof(")
         write_bytes(out, n.text, u64(len))
         write(out, ") == ")
-        write_u64(out, check_type_size(c, d.types[decl]))
+        write_u64(out, check_type_size(c, d[decl].type))
         write(out, " && _Alignof(")
         write_bytes(out, n.text, u64(len))
         write(out, ") == ")
-        write_u64(out, check_type_align(c, d.types[decl]))
+        write_u64(out, check_type_align(c, d[decl].type))
         write(out, ", \"")
         write_bytes(out, n.text, u64(len))
         write(out, "\");\n")
 
-        end := d.members[decl] + d.member_counts[decl]
-        for i in d.members[decl]..end {
+        end := d[decl].members + d[decl].member_count
+        for i in d[decl].members..end {
             f := names_get(c.names, c.members[i].name)
             if flags.imported {
                 f.len = c_field_length(c, f)
