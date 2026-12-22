@@ -1126,7 +1126,11 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 }
                 break;
             case IR_EXIT:
-                if (type != TYPE_ID_NONE) {
+                if (type != TYPE_ID_NONE && is_pair(c, type)) {
+                    const u32 *x = ir->extra.ptr + fn->first_extra + b;
+                    vals[r->ends[fn->first + a] - fn->first] = OPERAND(x[0]);
+                    second = OPERAND(x[1]);
+                } else if (type != TYPE_ID_NONE) {
                     vals[r->ends[fn->first + a] - fn->first] = OPERAND(b);
                     highs[r->ends[fn->first + a] - fn->first] = check_is_int128(type) ? HIGH(b) : 0;
                 }

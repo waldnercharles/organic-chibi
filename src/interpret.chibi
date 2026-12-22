@@ -2449,7 +2449,11 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 }
             }
             .exit => {
-                if type != .none {
+                if type != .none and is_pair_type(c, type) {
+                    pair := code.extra.ptr + f.first_extra + b
+                    vals[m.ends[a]] = eval_operand(f, vals, pair[0])
+                    e.second = eval_operand(f, vals, pair[1])
+                } else if type != .none {
                     vals[m.ends[a]] = eval_operand(f, vals, b)
                 }
                 i = m.ends[a] + 1

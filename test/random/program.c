@@ -80,6 +80,13 @@ typedef struct
 
 typedef struct
 {
+    u32 name;
+    int arms;
+    bool block;
+} Choice;
+
+typedef struct
+{
     char name[NAME_LEN];
     u8 type;
     bool assignable;
@@ -1009,6 +1016,8 @@ literal_items(Gen *g, u8 t, u16 length, u16 inner)
 }
 
 static bool slice_value(Gen *g, u32 limit, bool escaping, u8 t, u16 inner, u16 length, bool convert);
+static void named_record(Gen *g, u32 limit, u8 r, bool typed);
+static void record_choice(Gen *g, u32 limit, u8 r, bool typed);
 static void record_value(Gen *g, u32 limit, u8 r);
 static void record_literal(Gen *g, u32 limit, u8 r);
 static int pick_record_call(Gen *g, u8 r, u8 t);
@@ -1237,9 +1246,70 @@ call_leaf(Gen *g, u8 t)
     return true;
 }
 
+static Choice
+open_choice(Gen *g)
+{
+    Choice c = { .arms = 2 + random_below(g->rng, 2), .block = chance(g, 50) };
+    g->nesting++;
+    if (c.block) {
+        c.name = g->names++;
+        emit(g, "(b%u: { ", c.name);
+    } else {
+        emit(g, "(switch ");
+        nonliteral(g, T_U8, 0);
+        emit(g, " & 3 { ");
+    }
+    return c;
+}
+
+static void
+open_arm(Gen *g, const Choice *c, int arm)
+{
+    bool last = arm + 1 == c->arms;
+    if (c->block && !last) {
+        emit(g, "if ");
+        expr(g, T_BOOL, 1);
+    }
+    if (c->block) {
+        emit(g, last ? "break b%u " : " { break b%u ", c->name);
+    } else if (last) {
+        emit(g, "_ => ");
+    } else {
+        emit(g, "%d => ", arm);
+    }
+}
+
+static void
+close_arm(Gen *g, const Choice *c, int arm)
+{
+    if (arm + 1 == c->arms) {
+        emit(g, " })");
+        g->nesting--;
+    } else {
+        emit(g, c->block ? " }; " : ", ");
+    }
+}
+
+static bool
+slice_choice(Gen *g, u32 limit, bool escaping, u8 t, u16 inner, u16 length, bool convert)
+{
+    bool escapes = true;
+    Choice c = open_choice(g);
+    for (int k = 0; k < c.arms; k++) {
+        open_arm(g, &c, k);
+        escapes &= slice_value(g, limit, escaping, t, inner, length, convert);
+        close_arm(g, &c, k);
+    }
+    return escapes;
+}
+
 static bool
 slice_value(Gen *g, u32 limit, bool escaping, u8 t, u16 inner, u16 length, bool convert)
 {
+    if (g->nesting < 2 && chance(g, 12)) {
+        return slice_choice(g, limit, escaping, t, inner, length, convert);
+    }
+
     u32 sources = count_sources(g, limit, escaping, t, inner, length);
     int k = limit == g->nvars && !escaping && !inner && g->nesting < 2 &&
                     (!sources || chance(g, 15))
@@ -1793,15 +1863,11 @@ record_result(Gen *g)
         record_value(g, g->nvars, r);
         return;
     }
-    int k = chance(g, 20) ? pick_record_call(g, r, NTYPES) : -1;
-    if (k >= 0) {
-        record_call(g, (u32)k);
-    } else if (count_record_places(g, r, false, g->nvars) && chance(g, 30)) {
-        record_place(g, r, false, g->nvars);
-    } else {
-        emit(g, "R%u.", r);
-        record_literal(g, g->nvars, r);
+    if (chance(g, 15)) {
+        record_choice(g, g->nvars, r, false);
+        return;
     }
+    named_record(g, g->nvars, r, false);
 }
 
 static void
@@ -2753,7 +2819,7 @@ slice_statement(Gen *g, int depth)
 }
 
 static void
-record_value(Gen *g, u32 limit, u8 r)
+named_record(Gen *g, u32 limit, u8 r, bool typed)
 {
     int k = chance(g, 20) ? pick_record_call(g, r, NTYPES) : -1;
     if (k >= 0) {
@@ -2764,11 +2830,36 @@ record_value(Gen *g, u32 limit, u8 r)
         record_place(g, r, false, limit);
         return;
     }
-    if (chance(g, 30)) {
+    if (!typed || chance(g, 30)) {
         emit(g, "R%u", r);
     }
     emit(g, ".");
     record_literal(g, limit, r);
+}
+
+static void
+record_choice(Gen *g, u32 limit, u8 r, bool typed)
+{
+    Choice c = open_choice(g);
+    for (int k = 0; k < c.arms; k++) {
+        open_arm(g, &c, k);
+        if (g->nesting < 2 && chance(g, 20)) {
+            record_choice(g, limit, r, typed || k > 0);
+        } else {
+            named_record(g, limit, r, typed || k > 0);
+        }
+        close_arm(g, &c, k);
+    }
+}
+
+static void
+record_value(Gen *g, u32 limit, u8 r)
+{
+    if (g->nesting < 2 && chance(g, 12)) {
+        record_choice(g, limit, r, true);
+        return;
+    }
+    named_record(g, limit, r, true);
 }
 
 static void
@@ -2937,6 +3028,9 @@ declare_record(Gen *g)
     } else if (k >= 0) {
         emit(g, "o%u := ", n);
         record_call(g, (u32)k);
+    } else if (form == 8) {
+        emit(g, "o%u := ", n);
+        record_choice(g, limit, r, false);
     } else {
         emit(g, "o%u := R%u.", n, r);
         record_literal(g, limit, r);

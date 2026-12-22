@@ -3903,15 +3903,40 @@ fn check_element_of(c: *Checker, type_in: TypeId, depth_in: u32) -> TypeId {
     return place_type(c, c.stack[target].operand)
 }
 
+fn labeled_loop(c: *Checker, label: u32) -> ?*Loop {
+    k := u32(c.loops.len)
+    while k > c.body.loops {
+        k -= 1
+        if c.loops[k].label == label {
+            return &c.loops[k]
+        }
+    }
+    return nil
+}
+
+fn given_type(c: *Checker, target: ?*Loop) -> TypeId {
+    if !target or !target!!.value {
+        return .none
+    }
+    if target!!.slot != NO_SLOT {
+        return slot_at(c, target!!.slot).type
+    }
+    return if target!!.peer then .none else target!!.type
+}
+
 @noinline fn other_expected(c: *Checker, kind: NodeKind, m: int, top: int, depth: u32) -> TypeId {
     if kind == .destructure_values {
         return check_element_of(c, target_expected(c, m, top), depth)
     }
+    type: TypeId = .none
     if kind == .or_else_left and m > 0 and is_place(c.stack[m - 1].operand) {
-        type := place_type(c, c.stack[m - 1].operand)
-        return if depth != 0 then check_element_of(c, type, depth) else type
+        type = place_type(c, c.stack[m - 1].operand)
+    } else if kind == .case_body and c.switches[c.switches.len - 1].value {
+        type = given_type(c, &c.loops[c.switches[c.switches.len - 1].loop])
+    } else if kind == .break_start {
+        type = given_type(c, labeled_loop(c, c.stack[m].operand.ref))
     }
-    return .none
+    return if depth != 0 then check_element_of(c, type, depth) else type
 }
 
 fn growable_method(c: *Checker, name: NameId) -> NameId {
@@ -6105,22 +6130,8 @@ fn innermost_loop(c: *Checker) -> ?*Loop {
     return nil
 }
 
-fn lookup_label(c: *Checker, file: u32, token: u32) -> ?*Loop {
-    id := c.files[file].tokens.ids[token]
-    {
-        k := u32(c.loops.len)
-        while k > c.body.loops {
-            k -= 1
-            if c.loops[k].label == id {
-                return &c.loops[k]
-            }
-        }
-    }
-    return nil
-}
-
 fn find_label(c: *Checker, file: u32, token: u32) -> ?*Loop {
-    target := lookup_label(c, file, token)
+    target := labeled_loop(c, c.files[file].tokens.ids[token])
     if !target {
         report(c, file, token, .unknown_label, 0, 0)
     }
@@ -6288,6 +6299,14 @@ fn enclosing_slot(c: *Checker, file: u32, end: u32, base: int) -> u32 {
         assert(c.stack[base - 1].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.value_if_else)))
         held := c.stack[base - 1].operand.ref != 0 and c.stack[base - 2].operand.type == OPERAND_LOCAL
         return if held then c.stack[base - 2].operand.ref else NO_SLOT
+    }
+    if next == .case {
+        s := &c.switches[c.switches.len - 1]
+        return if s.value then c.loops[s.loop].slot else NO_SLOT
+    }
+    if next == .break_value {
+        to := labeled_loop(c, c.files[file].tokens.ids[c.files[file].nodes.tokens[end + 1]])
+        return if to and to!!.value then to!!.slot else NO_SLOT
     }
     return NO_SLOT
 }
@@ -10410,6 +10429,9 @@ fn array_literal_type(c: *Checker, file: u32, m: int, base: int, typed: bool, gr
     if type != .none and is_slice(c, type) {
         type = intern_type(c, TYPE_ARRAY, c.types[type].arg0, u64(n))
     }
+    if type != .none and check_is_vector(c, type) {
+        type = lane_array(c, type)
+    }
     if type == .none {
         report(c, file, token, .literal_type, 0, 0)
     } else if !is_array(c, type) {
@@ -11813,12 +11835,8 @@ fn add_peer(c: *Checker, peers: *Peers, b: Break) {
     peers.last = u32(c.breaks.len)
 }
 
-@noinline fn return_aggregate_peer(c: *Checker, file: u32, token: u32, peers: *Peers, kind: IrKind, v: Operand) {
+@noinline fn return_aggregate_peer(c: *Checker, file: u32, token: u32, peers: *Peers, v: Operand) {
     type := place_type(c, v)
-    if kind != .ret {
-        report(c, file, token, .unsupported, 0, 0)
-        return
-    }
     if !is_passed(c, type) {
         refuse_type(c, file, token, type)
         return
@@ -11833,6 +11851,11 @@ fn add_peer(c: *Checker, peers: *Peers, b: Break) {
     })
 }
 
+fn exit_pair(c: *Checker, type: TypeId, loop: u32, p: Pair) -> u32 {
+    words: [2]u32 = .[p.first, p.second]
+    return emit_extra(c, .exit, type, loop, words[0..].ptr, 2)
+}
+
 fn exit_to_peers(c: *Checker, file: u32, token: u32, peers: *Peers, kind: IrKind, loop: u32, v_in: Operand) {
     v := v_in
     if is_place(v) and is_slice(c, place_type(c, v)) {
@@ -11844,7 +11867,7 @@ fn exit_to_peers(c: *Checker, file: u32, token: u32, peers: *Peers, kind: IrKind
     if is_place(v) and is_aggregate(c, place_type(c, v)) {
         vector := if kind != .ret then lane_vector(c, place_type(c, v)) else .none
         if vector == .none {
-            return_aggregate_peer(c, file, token, peers, kind, v)
+            return_aggregate_peer(c, file, token, peers, v)
             return
         }
         v = load_lanes(c, NO_SLOT, v, vector)
@@ -11857,16 +11880,12 @@ fn exit_to_peers(c: *Checker, file: u32, token: u32, peers: *Peers, kind: IrKind
         return
     }
     if kind == .ret and check_is_vector(c, v.type) {
-        return_aggregate_peer(c, file, token, peers, kind, check_materialize(c, lane_array(c, v.type), v))
+        return_aggregate_peer(c, file, token, peers, check_materialize(c, lane_array(c, v.type), v))
         return
     }
     if check_is_pair(c, v) {
-        if kind != .ret {
-            report(c, file, token, .unsupported, 0, 0)
-            return
-        }
         p := pair_of(c, v)
-        at := check_emit(c, .ret, .none, p.first, p.second)
+        at := if kind == .ret then check_emit(c, .ret, .none, p.first, p.second) else exit_pair(c, .none, loop, p)
         add_peer(c, peers, Break.{ .value = v, .token = token, .exit = at, .next = 0 })
         return
     }
@@ -12245,7 +12264,7 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
                 .exit => {
                     a = moved(d, shift, a)
                     if type != .none {
-                        b = moved(d, shift, b)
+                        b = if is_pair_type(c, type) then copy_list(c, d, shift, b, 2, 0, 2) else moved(d, shift, b)
                     }
                 }
                 .repeat => {
@@ -12429,19 +12448,45 @@ fn check_return_value(c: *Checker, file: u32, token: u32, has_value: bool) {
     finish_return(c, file, token, v_token, v, has_value)
 }
 
+@noinline fn give_place(c: *Checker, file: u32, token: u32, target: *Loop, v: Operand) {
+    if target.slot == NO_SLOT {
+        type := place_type(c, v)
+        if target.peers.last != 0 {
+            report(c, file, token, .mismatch, u32(type), u32(target.peers.type))
+            target.refused = true
+            return
+        }
+        hidden := v.type == OPERAND_LOCAL and slot_at(c, v.ref).name == .none
+        target.slot = if hidden then v.ref else temp_slot(c, type)
+    }
+
+    held := Operand.{ .type = OPERAND_LOCAL, .ref = target.slot }
+    to := stored_type(c, slot_at(c, target.slot).type, v)
+    x := check_convert(c, file, token, v, to)
+    if x.type == .none {
+        target.refused = true
+        return
+    }
+    if x.type != OPERAND_LOCAL or x.ref != target.slot {
+        check_store_at(c, to, place_address(c, held), x)
+    }
+    emit(c, .exit, .none, target.loop, 0)
+}
+
 fn give(c: *Checker, file: u32, token: u32, target: *Loop, v: Operand) {
     target.broken = true
+    if target.slot != NO_SLOT or target.peer and is_place(v) and is_aggregate(c, place_type(c, v)) and lane_vector(c, place_type(c, v)) == .none {
+        give_place(c, file, token, target, v)
+        return
+    }
     if target.peer {
         exit_to_peers(c, file, token, &target.peers, .exit, target.loop, v)
         return
     }
     x := check_convert(c, file, token, v, target.type)
-    if is_place(x) or check_is_pair(c, x) {
-        report(c, file, token, .unsupported, 0, 0)
-        target.refused = true
-        return
-    }
-    if x.type != .none {
+    if check_is_pair(c, x) {
+        _ = exit_pair(c, x.type, target.loop, pair_of(c, x))
+    } else if x.type != .none {
         emit(c, .exit, x.type, target.loop, operand_ir(c, x))
     }
 }
@@ -12461,6 +12506,9 @@ fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
     form := u32(kind) - u32(if is_break then NodeKind.break else NodeKind.continue)
     v_token := if form == 2 then c.stack[c.stack.len - 1].token else token
     v := if form == 2 then pop(c) else poison
+    if kind == .break_value {
+        _ = pop(c)
+    }
     push(c, token, OPERAND_STMT, 0)
     target := if form != 0 then find_label(c, file, token) else innermost_loop(c)
     c.body.reachable = false
@@ -12529,13 +12577,11 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int, item: NodeKind) -> Ty
         return if c.body.ret == .inferred then .none else c.body.ret
     }
     if next == .break_value {
-        to := lookup_label(c, file, c.files[file].nodes.tokens[end + 1])
-        return if to and to!!.value and !to!!.peer then to!!.type else .none
+        return given_type(c, labeled_loop(c, c.files[file].tokens.ids[c.files[file].nodes.tokens[end + 1]]))
     }
     if next == .case {
         s := &c.switches[c.switches.len - 1]
-        to: ?*Loop = if s.value then &c.loops[s.loop] else nil
-        return if to and !to!!.peer then to!!.type else .none
+        return if s.value then given_type(c, &c.loops[s.loop]) else .none
     }
     if direct and next in .{.var_type_init, .assign, .named_arg} {
         return expected_type(c, own)
@@ -12559,18 +12605,24 @@ fn carried_type(c: *Checker, file: u32, end: u32, own: int, item: NodeKind) -> T
     return if vector != .none then vector else type
 }
 
+fn value_slot(c: *Checker, file: u32, end: u32, base: int, type: TypeId) -> u32 {
+    return if type != .none and is_aggregate(c, type) and is_storable(c, type) then result_slot(c, file, end, base, type) else NO_SLOT
+}
+
 fn open_labeled_block(c: *Checker, file: u32, node: u32) {
     label := c.stack[c.stack.len - 1].operand
     value := label.type == TypeId(OPERAND_MARKER + u32(NodeKind.value_label_start))
     expected: TypeId = .none
+    slot: u32 = NO_SLOT
     if value {
         end := closing_node(c.files[file].nodes.kinds, node, .value_label_start, .labeled_value, .labeled_item)
         expected = carried_type(c, file, end, 1, .labeled_item)
+        slot = value_slot(c, file, end, c.stack.len - 1, expected)
     }
     target := Loop.{
         .loop = check_emit(c, .block, .none, 0, 0),
         .next = NO_SLOT,
-        .slot = NO_SLOT,
+        .slot = slot,
         .block = true,
         .value = value,
         .peer = value and expected == .none,
@@ -12589,6 +12641,34 @@ fn set_result(code: *IrCode, at: u32, v: u32) {
     }
 }
 
+fn set_pair(c: *Checker, at: u32, p: Pair) {
+    code := c.body.code
+    if code.ops[at].kind == .ret {
+        code.ops[at].a = p.first
+        code.ops[at].b = p.second
+        return
+    }
+    words: [2]u32 = .[p.first, p.second]
+    code.ops[at].b = u32(code.extra.len) - c.body.first_extra
+    code.extra.push_all(words[0..])
+}
+
+@noinline fn peer_union(c: *Checker, peers: Peers) -> TypeId {
+    type := peers.type
+    differs := false
+    inferred := is_inferred_union(c, type)
+    k := peers.first
+    while k != 0 {
+        b := c.breaks[k - 1]
+        if b.value.type != type and c.types[b.value.type].kind in .{TYPE_ERROR, TYPE_ERROR_UNION} {
+            differs = true
+            inferred = inferred or is_inferred_union(c, b.value.type)
+        }
+        k = b.next
+    }
+    return if differs and inferred then intern_type(c, TYPE_ERROR_UNION, c.types[type].arg0, u64(add_set_var(c, 0))) else type
+}
+
 fn settle_peers(c: *Checker, file: u32, peers: Peers) -> TypeId {
     type := peers.type
     if type == .none {
@@ -12600,7 +12680,12 @@ fn settle_peers(c: *Checker, file: u32, peers: Peers) -> TypeId {
         return .none
     }
     type = if type == .untyped_int then .i64 else if type == .untyped_float then .f32 else type
-    assert(c.types[type].kind != TYPE_ERROR_UNION)
+    fails := c.types[type].kind == TYPE_ERROR_UNION
+    if fails {
+        type = peer_union(c, peers)
+    }
+    wraps := fails or is_value_optional(c, type)
+    value := if wraps then TypeId(c.types[type].arg0) else type
     code := c.body.code
     {
         k := peers.first
@@ -12612,32 +12697,37 @@ fn settle_peers(c: *Checker, file: u32, peers: Peers) -> TypeId {
                     report(c, file, b.token, .return_empty, 0, u32(type))
                     break next233
                 }
-                if is_constant(b.value) {
+                if is_constant(b.value) or b.value.type != type and (check_is_pair(c, b.value) or fails and c.types[b.value.type].kind in .{TYPE_ERROR, TYPE_ERROR_UNION}) {
                     lanes := lane_vector(c, type) != .none
                     x := if lanes then poison else check_convert(c, file, b.token, b.value, type)
-                    if lanes or check_is_pair(c, x) and code.ops[at].kind != .ret {
+                    if lanes {
                         report(c, file, b.token, .unsupported, 0, 0)
-                        x = poison
                     }
                     if x.type == .none {
                         code.ops[at].kind = .nop
                         break next233
                     }
                     if check_is_pair(c, x) {
-                        p := pair_of(c, x)
-                        code.ops[at].a = p.first
-                        code.ops[at].b = p.second
+                        set_pair(c, at, pair_of(c, x))
                     } else {
                         set_result(code, at, operand_ir(c, x))
                     }
                 } else if b.value.type != type {
-                    if !may_widen(c, b.value) or !widens(c, b.value.type, type) {
-                        report(c, file, b.token, .mismatch, u32(b.value.type), u32(type))
-                        code.ops[at].kind = .nop
-                        break next233
+                    v := value_of(b.value)
+                    if b.value.type != value {
+                        if !may_widen(c, b.value) or !widens(c, b.value.type, value) {
+                            report(c, file, b.token, .mismatch, u32(b.value.type), u32(type))
+                            code.ops[at].kind = .nop
+                            break next233
+                        }
+                        code.ops[at - 1] = IrOp.{ .kind = .convert, .type = value, .a = v }
+                        v = b.exit - 1
                     }
-                    code.ops[at - 1] = IrOp.{ .kind = .convert, .type = type, .a = value_of(b.value) }
-                    set_result(code, at, b.exit - 1)
+                    if wraps {
+                        set_pair(c, at, Pair.{ .first = v, .second = if fails then ir_const(c, .error, 0) else ir_const(c, .bool, 1) })
+                    } else {
+                        set_result(code, at, v)
+                    }
                 }
                 code.ops[at].type = type
             }
@@ -12701,6 +12791,10 @@ fn untyped_range(c: *Checker, o: Operand, lo: *u32, hi: *u32) -> bool {
 }
 
 fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
+    if target.slot != NO_SLOT {
+        emit(c, .end, .none, 0, 0)
+        return if target.refused then poison else Operand.{ .type = OPERAND_LOCAL, .ref = target.slot }
+    }
     untyped := target.peer and target.peers.type == .untyped_int
     if target.peer {
         target.type = settle_peers(c, file, target.peers)
@@ -12710,6 +12804,9 @@ fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
         return poison
     }
     i := check_emit(c, .end, target.type, 0, 0)
+    if is_pair_type(c, target.type) {
+        return make_pair(c, target.type, i, check_emit(c, .second, second_type(c, target.type), 0, 0))
+    }
     if untyped {
         note_untyped_peers(c, target.peers, i)
     }
@@ -12754,11 +12851,12 @@ fn top_switch(c: *Checker) -> *Switch {
     if value {
         end := closing_node(c.files[file].nodes.kinds, node, .value_switch_start, .value_switch, .switch_item)
         expected := carried_type(c, file, end, 0, .switch_item)
+        slot := value_slot(c, file, end, c.stack.len, expected)
         s.loop = u32(c.loops.len)
         push_loop(c, Loop.{
             .loop = check_emit(c, .block, .none, 0, 0),
             .next = NO_SLOT,
-            .slot = NO_SLOT,
+            .slot = slot,
             .block = true,
             .value = true,
             .peer = expected == .none,
@@ -14258,7 +14356,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) {
             push(c, token, TypeId(OPERAND_MARKER + u32(kind)), c.files[file].tokens.ids[token])
             return
         }
-        .label_start => {
+        .label_start, .break_start => {
             push(c, token, TypeId(OPERAND_MARKER + u32(kind)), c.files[file].tokens.ids[token])
             return
         }
@@ -19513,7 +19611,15 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
             .exit => {
                 write(out, " @")
                 write_u64(out, a)
-                if type != .none {
+                if type != .none and is_pair_type(c, type) {
+                    x := code.extra.ptr + fn_.first_extra + b
+                    write_byte(out, ' ')
+                    print_type(out, c, type)
+                    write_byte(out, ' ')
+                    print_operand(out, c, fn_, x[0])
+                    write(out, ", ")
+                    print_operand(out, c, fn_, x[1])
+                } else if type != .none {
                     write_byte(out, ' ')
                     print_type(out, c, type)
                     write_byte(out, ' ')

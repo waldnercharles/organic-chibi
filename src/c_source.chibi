@@ -989,7 +989,11 @@ fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
             }
         }
         .exit => {
-            if type != .none {
+            if type != .none and is_pair_type(s.c, type) {
+                x := extra(s, b)
+                n += consume(s, x[0])
+                n += consume(s, x[1])
+            } else if type != .none {
                 n += consume(s, b)
             }
         }
@@ -1820,7 +1824,11 @@ fn put_instruction(s: *Source, i: u32) {
             }
         }
         .exit => {
-            if type != .none {
+            if type != .none and c_source_is_pair(s.c, type) {
+                x := extra(s, b)
+                put_line(s, "v%u = %o;", u64(s.ends[a]), u64(x[0]))
+                put_line(s, "v%u = %o;", u64(s.ends[a] + 1), u64(x[1]))
+            } else if type != .none {
                 put_line(s, "v%u = %o;", u64(s.ends[a]), u64(b))
             }
             put_line(s, "goto %L;", u64(s.ends[a]))
