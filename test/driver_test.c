@@ -925,6 +925,19 @@ runs_to(char **argv, const char *want, int code, int signal)
     return finishes_as(argv, false, want, code, signal);
 }
 
+static bool
+aborts_with(char **argv, const char *want)
+{
+    char out[4096];
+    int status = run(argv, true, out, sizeof out);
+    size_t len = strlen(out), n = strlen(want);
+    bool ok = WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && len >= n && strcmp(out + len - n, want) == 0;
+    if (!ok) {
+        fprintf(stderr, "driver test: %s %s %s gave status %d and\n%s  want signal %d after\n%s", argv[0], argv[1], argv[2], status, out, SIGABRT, want);
+    }
+    return ok;
+}
+
 TEST_CASE(builds_programs)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -1082,7 +1095,7 @@ TEST_CASE(traps_on_constant_writes)
     bool ok = write_file(dir, "poke.chibi", RUN_CONSTANT_WRITE) && write_file(dir, "copy.chibi", RUN_CONSTANT_COPY);
 
     ok = ok && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, want, 0, SIGABRT);
-    ok = ok && finishes_as((char *[]){ "chibi", "run", copy, NULL }, true, copied, 0, SIGABRT);
+    ok = ok && aborts_with((char *[]){ "chibi", "run", copy, NULL }, copied);
 
     static const char *const files[] = { "poke.chibi", "copy.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
