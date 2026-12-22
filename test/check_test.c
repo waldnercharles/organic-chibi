@@ -1367,8 +1367,9 @@ static const Case ERRORS[] = {
       "a:3:14: `a` is already a parameter at 3:6\n"
       "a:3:21: `int` is a builtin type name\n"
       "a:4:7: `int` is a builtin type name\n"
-      "struct Dup { x: int }\nstruct Dup { y: int }\nfn f(a: int, int: u8) -> "
-      "int\n" },
+      "struct Dup { x: int }\n"
+      "struct Dup { y: int }\n"
+      "fn f(a: int, _: u8, int: u8) -> int\n" },
     { "enum H { a = Missing, b }\n",
       "a:1:14: unknown name `Missing`\n"
       "enum H: u8 { a, b }\n" },
@@ -6967,6 +6968,21 @@ static const Case ERRORS[] = {
       "struct P { id: u8, union { i: int, f: f64 }, struct: u32 { lo: u16, hi: u16 }, struct { x: f32, y: f32 } }\n"
       "const K: P = .{ 0, .{ 3, 1.5e-323 }, 0, .{ 0, 0 } }\n"
       "fn f(p: *P, xs: @soa []P) -> int\n" },
+    { "fn f(a: int, a: ..int) -> int { return a + 1 }\n"
+      "fn g(a: int, b: int, a: int) -> int { return b }\n"
+      "fn h(a: $T, a: ..int) -> int { return 1 }\n"
+      "fn use() -> int {\n"
+      "    return f(1) + f(1, 2, 3) + g(1, 2, 3) + h(1) + h(1, 2, 3) + 4.f(5, 6)\n"
+      "}\n",
+      "a:1:14: `a` is already a parameter at 1:6\n"
+      "a:2:22: `a` is already a parameter at 2:6\n"
+      "a:3:13: `a` is already a parameter at 3:6\n"
+      "a:5:45: this call makes `h($T = int)`, which has errors\n"
+      "fn f(a: int, _: ..int) -> int\n"
+      "fn g(a: int, b: int, _: int) -> int\n"
+      "fn h is generic\n"
+      "fn use() -> int\n"
+      "fn h($T = int)(a: int, _: ..int) -> int\n" },
 };
 
 static const Case BODIES[] = {

@@ -5518,6 +5518,11 @@ fn collect_members(c: *Checker, file: u32, from: int, kind: DiagnosticKind) -> u
             report(c, file, token, .reserved, 0, 0)
         } else if c.named[m.name].bound != 0 and (kind != .duplicate_param or m.name != NameId.discard) {
             report_name(c, file, token, kind, m.name, c.named[m.name].bound - 1)
+            if kind != .duplicate_param {
+                continue
+            }
+            c.members.push(m)
+            c.members[c.members.len - 1].name = .discard
             continue
         }
 
