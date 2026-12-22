@@ -2257,6 +2257,24 @@ fn c_field_length(c: *Checker, f: Name) -> u32 {
     return if u32(base) <= NAME_LAST_KEYWORD or is_builtin_type_name(base) or base == NameId.discard then f.len - 1 else f.len
 }
 
+fn c_spells_type(n: Name) -> bool {
+    for k in 0..n.len {
+        if n.text[k] == '.' {
+            return false
+        }
+    }
+    return n.len < 2 or n.text[0:2] != C_HIDDEN
+}
+
+fn c_names_no_member(f: Name) -> bool {
+    for stem in C_HELPER_STEMS {
+        if c_helper_number(f, stem) != NO_COUNT {
+            return true
+        }
+    }
+    return false
+}
+
 fn write_c_layouts(out: *Writer, c: *Checker) {
     d := &c.decls
     t := &c.types
@@ -2312,7 +2330,8 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
     for decl in 1..u32(d.len) {
         flags := d[decl].flags
         n := names_get(c.names, d[decl].name)
-        if flags.imported and !(c.check_imports and d[decl].kind in .{DECL_STRUCT, DECL_UNION} and flags.stored and d[decl].member_count != 0 and !(n.len > 2 and n.text[0:2] == C_HIDDEN)) {
+        packed := t[d[decl].type].kind == TYPE_PACKED
+        if flags.imported and !(c.check_imports and d[decl].kind in .{DECL_STRUCT, DECL_UNION} and (flags.stored or packed) and d[decl].member_count != 0 and c_spells_type(n)) {
             continue
         }
         if !flags.imported and (reached[decl] == 0 or flags.tuple or flags.optional or flags.soa or flags.growable or flags.runtime) {
@@ -2325,7 +2344,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
         write_u64(out, check_type_size(c, d[decl].type))
         write(out, " && _Alignof(")
         write_bytes(out, n.text, u64(len))
-        write(out, ") == ")
+        write(out, if flags.imported then ") <= " else ") == ")
         write_u64(out, check_type_align(c, d[decl].type))
         write(out, ", \"")
         write_bytes(out, n.text, u64(len))
@@ -2334,6 +2353,9 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
         end := d[decl].members + d[decl].member_count
         for i in d[decl].members..end {
             f := names_get(c.names, c.members[i].name)
+            if flags.imported and (packed or c_names_no_member(f)) {
+                continue
+            }
             if flags.imported {
                 f.len = c_field_length(c, f)
                 write(out, "#undef ")

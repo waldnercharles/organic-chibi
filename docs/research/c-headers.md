@@ -31,6 +31,7 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **Decided 2026-12-10: a raw import turns a function-like macro into a function that computes what C computes,** with C's conversions written out (M-D, section 4). Constants come from clang's expansion of each object-like macro (M-B).
 - **Decided 2026-12-15: a raw import's names follow option C.** `.prefix` takes a list and the longest prefix a name starts with comes off, a struct, union or enum tag takes its bare name unless an ordinary name has it, and two C names that the prefixes would give one name keep their C names. D, a function that names each C name, came on 2026-12-21; section 10 has its rules.
 - **Built 2026-12-21: more macros.** Field results, pointer casts, `(void)x`, the comma, NULL arguments, assignments through a pointer and calls through function pointers. Section 11 has the rules and what stays unsupported: `static inline` functions are the largest gap left.
+- **Built 2026-12-21: C's struct layouts.** Packing, alignment, bitfields, unnamed members and flexible arrays keep C's size and offsets. Before, 217 structs in 46 headers came through empty, with size 0 and no message. Section 12 has the rules.
 
 ## 1. What the headers hold
 
@@ -244,7 +245,7 @@ A hit has to be found without running clang. The cache entry keeps a manifest: t
 | `const char *` | `?cstring` | String literals and `cstring` values pass as they are (tested). A `char *` buffer becomes `?[*]u8` |
 | `void *` | `*void` (decided 2026-12-08), or `?*void` by the rules above; a raw import's `void *` parameters are `?*void` | A written `*void` is C's untyped pointer: no dereference, no indexing, and no deducing a generic's `T` from it. Any pointer converts to it implicitly, and back only with `bitcast`, which checks alignment. SDL3 writes `void *` 261 times. 39 of its 70 `void *` parameters are `userdata`, which SDL passes on and never dereferences. The hand-written bindings use `?[*]u8`, so every caller needs a `bitcast` |
 | A struct with no body, as `SDL_Window` | an empty struct, `struct SDL_Window {}`, as Odin's `Window :: struct {}` | SDL3 has 41 such handles. The hand-written bindings use `*u8`, so a window passed where a renderer is expected compiles. With empty structs it is an error today: "`*SDL_Window` and `?*SDL_Renderer` don't mix without a conversion" (tested). A value `x: SDL_Window` and `sizeof(SDL_Window)` also compile, with size 0. Forbidding them would be Zig's `opaque {}`, a language addition this step doesn't need |
-| A struct or union with a body | a chibi struct or union, which already has C's layout | Bitfields and flexible array members become stubs until a header needs them; SDL3 has neither |
+| A struct or union with a body | a chibi struct or union, which already has C's layout | Section 12 has the rules for packing, alignment, bitfields, unnamed members and flexible arrays |
 | `enum` | in a raw import, its C integer type, as `const SDL_EventType := u32`, with each constant an untyped integer constant; in the curated libraries, an open enum, as `enum EventType: u32 { quit = 0x100, …, _ }` | In a raw import, `e.type == SDL.SDL_EVENT_QUIT` must compile with `type` a `Uint32` field. `u32 == i32` doesn't (tested), and a chibi enum would need a conversion at every such comparison. The curated binding declares the fields that hold one as that enum, so `e.type == .quit` compiles, as Odin's `.QUIT` does, and the `_` admits values a later SDL adds |
 | Flags, as `SDL_INIT_VIDEO` | in a raw import, constants; in the curated libraries, a packed struct, as `struct InitFlags: u32 { timer: bool, unused: u3, audio: bool, video: bool, … }`, so `sdl.Init(.{ .video = true })` | Odin's `vendor:sdl3` uses `bit_set` 20 times. A packed struct's literal folds to one constant, and `flags.video` reads one bit |
 | A function pointer | an `extern fn` type | chibi already calls through `extern fn` values (2026-12-03) |
@@ -589,14 +590,16 @@ On 2026-12-15 the owner asked about the three kinds of function-like macro that 
 | ENet | 19 | 8 | 15 |
 | Box2D | 7 | 4 | 4 |
 | Vulkan | 12 | 10 | 10 |
-| flecs 4 | 454 | 65 | 130 |
+| flecs 4 | 454 | 65 | 129 |
 | libpng | 51 | 25 | 36 |
 | nuklear | 43 | 10 | 15 |
 | stb_ds | 67 | 0 | 11 |
 | X11, `Xutil.h` with `Xlib.h` | 70 | none: the import failed | 65 |
-| ALSA | 118 | 16 | 48 |
+| ALSA | 118 | 16 | 45 |
 | OpenSSL, `ssl.h` | 1,560 | 354 | 463 |
-| all 46 | | 754 | 1,152 |
+| all 46 | | 754 | 1,148 |
+
+Four macros counted here before are stubs since structs got C's layout (section 12): `ecs_map_is_init` reads a bitfield, and three of ALSA's write a field of a packed struct. They had become functions that failed when called.
 
 A test calls 87 macros 189 times in C and in chibi, in debug and in release-fast builds, and compares every result and all the memory they change; all match. Small programs that use Lua's, ALSA's, libpng's and X11's macros print what the same programs print in C.
 
@@ -618,7 +621,7 @@ Counted in 29 headers of libraries that a game might use: SDL3, Box2D, ENet, GLF
 | An argument that is changed, or whose address is taken | 19 | flecs 13, ENet 3 | A pointer parameter: `enet.SOCKETSET_ADD(&set, s)`. |
 | An argument that C may not evaluate | 16 | nuklear 5, Lua 4, SDL3 2 | Accepting an argument without side effects, as in `SDL_clamp(x, 0, 10)`. |
 | A `static const` struct | 13 | Box2D, as `b2Rot_identity` | Constant structs, as for the colors. |
-| The rest: a macro that uses a stub or takes a type, and own packing | 20 | flecs 9 | |
+| The rest: a macro that uses a stub, takes a type or reads a field the import holds in another form | 19 | flecs 10 | |
 
 The other 17 headers, X11, OpenSSL, ALSA, ncurses and the like, add OpenSSL's 1,377 `OBJ_…` lists of numbers, 733 `static inline` functions and the macros that call them.
 
@@ -629,7 +632,38 @@ Zig 0.17.1's `translate-c`, run on 2026-12-21, translates a `static inline` func
 - A chibi function evaluates its arguments before its body runs, so a macro such as `(a, b)` whose argument reads what an earlier part changes sees the old value. C's macro reads the new one.
 - A macro that tests its pointer argument for NULL and also reads through it takes a `*T`, not a `?*T`.
 - A `char` result is `u8`, though C's `char` is signed on x86-64; arithmetic on it follows C.
-- ALSA's event struct is packed, so it stays a stub, and the macros that take one can't be called.
 - An error inside a macro's body points at the import's generated text, not the header.
 
 **Bugs that the wider sweep found in the first version of the import**, fixed on 2026-12-21: the compiler crashed on cimgui's header, because a struct first mentioned when the table of structs was full was read after the table moved; X11's headers failed to import at all, because `!!` in a macro was written as chibi's `!!`; a macro with exactly 64 parameters never finished importing; and a C name `where` or `type` broke the import of any header with a number macro.
+
+## 12. Struct layouts
+
+Until 2026-12-21 a struct with bitfields, packing, an alignment of its own, an unnamed member or a flexible array came through with no fields and size 0, and nothing said so. There were 217 in 46 headers: Vulkan 67, miniaudio 57, ALSA 43, cimgui 19, ENet 18, flecs 9 and four others. C's `ma_engine` has 1,360 bytes and chibi's had none, so `ma.engine_init(nil, &engine)` wrote over whatever came after the variable.
+
+**Built 2026-12-21.** The import computes the layout clang gives each struct for the target, from `packed`, `aligned`, `_Alignas`, `#pragma pack` with its stack and labels, bitfields and unnamed members, and writes a chibi struct with the same size and offsets. A field keeps its type wherever chibi can place it at C's offset. Where it can't, or where C has no name for a member, the import adds one:
+
+| C | chibi | Use |
+|---|---|---|
+| `union { int i; float f; };` in a struct, with no name | `anon_0`, a union | `a.anon_0.i` |
+| `_Bool f : 1;` between other fields | `bits_1`, a packed struct | `m.bits_1.f` |
+| `struct bits { unsigned a : 3; int b : 5; unsigned c : 24; };`, with bitfields and nothing else | a packed struct, `struct struct_bits: u32 { a: u3, b: i5, c: u24 }` | `b.a` |
+| `char x; unsigned a : 3, b : 9;`, whose bits share no aligned integer of their own | `bits_0: [2]u8` | shifts and masks |
+| `int b;` at an offset that isn't a multiple of 4 | `b: [4]u8` | `mem.unaligned_load(i32, t.b[0..].ptr)` |
+| padding or alignment beyond what chibi's fields give | `pad_0: [n]u8` and `align_0: [0]u64` | none |
+| `double data[];` | `data: [0]f64` | `s.data[0..].ptr[i]` |
+| a pointer to a function type chibi can't write, as one that takes a `va_list` | `?*void` | `bitcast` |
+
+The numbers start past any that the C struct uses, so a C field `pad_0` keeps its name. In messages a type is `struct any.anon_0`.
+
+**By value.** A function that takes or returns a struct by value is a stub when C's rules for passing it could differ from those for the struct chibi writes: a struct with packing, padding between bitfields, a raised alignment, a field of size 0 or an alignment of 16. Its message is "it passes by value a struct whose layout chibi can't pass to C", and a pointer to such a struct works. No function in the 46 headers is a stub for this reason. Structs with plain bitfields or unnamed members pass by value.
+
+**What stays without a layout:** a struct with an alignment above 16, a vector type, an `_Atomic` or complex field or `typeof`, one whose typedef gives it an alignment its size isn't a multiple of, as `typedef struct { float x, y; } v2 __attribute__((aligned(16)));`, and one under a `#pragma pack` that names a macro. In the 46 headers that is one struct: libc's `__pthread_unwind_buf_t`, 104 bytes with an alignment of 16.
+
+**Checked.** `chibi c --layouts` writes an assertion for each struct's size and each field's offset, and clang accepts all 26,215 for the 46 headers, and 2,320 (x86-64) and 2,311 (arm64) for 54 glibc headers. Random structs with every kind of member, 220 runs of 60, have clang's layout on x86-64 Linux, arm64 Linux and arm64 macOS; on x86-64 their 36,870 fields read the bits C writes, and 5,683 structs pass by value to C and back. A driver test repeats each kind on CI's machines.
+
+### Holes
+
+- A field kept as bytes needs `mem.unaligned_load`, and bits kept as bytes need shifts, because chibi can't give a field an alignment below its type's. In the 46 headers that is three fields, one of them ENet's `commands`, and two runs of bitfields. In glibc's it is `epoll_event.data` on x86-64, where the kernel packs the struct.
+- `bits_0` and `anon_0` are names C code never writes, so ported code changes from `x.i` to `x.anon_0.i`.
+- A `packed` struct whose fields all lie at their own alignment has that alignment in chibi and 1 in C, so a pointer that C returns to one may be less aligned than chibi's code assumes.
+- Windows needs MSVC's rules for bitfields and `__declspec(align)`, which the reader skips.

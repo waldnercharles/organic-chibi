@@ -1,3 +1,4 @@
+import "std/bits"
 import "std/meta"
 
 const C_HIDDEN := "c:"
@@ -24,7 +25,6 @@ const CT_NE: u8 = 11
 const CT_ANDAND: u8 = 12
 const CT_OROR: u8 = 13
 const CT_OP: u8 = 14
-const CT_PACK: u8 = 15
 
 const K_TYPEDEF: u8 = 128
 const K_EXTERN: u8 = 129
@@ -75,7 +75,16 @@ const A_MODE := 4
 const A_VECTOR := 8
 const A_RETURNS_NONNULL := 16
 const A_CALL := 32
-const A_LAYOUT := 15
+const A_UNKNOWN := 64
+const A_SHIFT: u32 = 8
+const C_MAX_ALIGN: u64 = 16
+
+const C_ANON := "anon_"
+const C_BITS := "bits_"
+const C_PAD := "pad_"
+const C_ALIGN := "align_"
+const C_UNUSED := "unused_"
+const C_HELPER_STEMS := string.[C_ANON, C_BITS, C_PAD, C_ALIGN, C_UNUSED]
 
 struct CWord {
     text: string,
@@ -211,29 +220,28 @@ const STUB_VA_LIST: u8 = 1
 const STUB_LONG_DOUBLE: u8 = 2
 const STUB_COMPLEX: u8 = 3
 const STUB_FLOAT: u8 = 4
-const STUB_BITFIELD: u8 = 5
-const STUB_FLEXIBLE: u8 = 6
-const STUB_LAYOUT: u8 = 7
-const STUB_ANONYMOUS: u8 = 8
-const STUB_NO_SYMBOL: u8 = 9
-const STUB_INCOMPLETE: u8 = 10
-const STUB_UNREAD: u8 = 11
-const STUB_VALUE: u8 = 12
-const STUB_BLOCK: u8 = 13
-const STUB_VECTOR: u8 = 14
-const STUB_THREAD: u8 = 15
-const STUB_ATOMIC: u8 = 16
-const STUB_SCALABLE: u8 = 17
-const STUB_CALL: u8 = 18
-const STUB_MACRO: u8 = 19
-const STUB_VARIADIC_MACRO: u8 = 20
-const STUB_STATEMENTS: u8 = 21
-const STUB_ARGUMENT_TEXT: u8 = 22
-const STUB_TAKES_TYPE: u8 = 23
-const STUB_ARGUMENT_TYPE: u8 = 24
-const STUB_ARGUMENT_PLACE: u8 = 25
-const STUB_FIELD_RESULT: u8 = 26
-const NSTUBS: u32 = 27
+const STUB_ALIGN: u8 = 5
+const STUB_BY_VALUE: u8 = 6
+const STUB_INT128: u8 = 7
+const STUB_NO_SYMBOL: u8 = 8
+const STUB_INCOMPLETE: u8 = 9
+const STUB_UNREAD: u8 = 10
+const STUB_VALUE: u8 = 11
+const STUB_BLOCK: u8 = 12
+const STUB_VECTOR: u8 = 13
+const STUB_THREAD: u8 = 14
+const STUB_ATOMIC: u8 = 15
+const STUB_SCALABLE: u8 = 16
+const STUB_CALL: u8 = 17
+const STUB_MACRO: u8 = 18
+const STUB_VARIADIC_MACRO: u8 = 19
+const STUB_STATEMENTS: u8 = 20
+const STUB_ARGUMENT_TEXT: u8 = 21
+const STUB_TAKES_TYPE: u8 = 22
+const STUB_ARGUMENT_TYPE: u8 = 23
+const STUB_ARGUMENT_PLACE: u8 = 24
+const STUB_FIELD_RESULT: u8 = 25
+const NSTUBS: u32 = 26
 
 const STUB_TEXTS := string.[
     "",
@@ -241,10 +249,9 @@ const STUB_TEXTS := string.[
     "it uses `long double`",
     "it uses a complex number",
     "it uses a float type chibi lacks",
-    "it has bitfields",
-    "it ends in a flexible array member",
-    "it sets its own packing or alignment",
-    "it has an anonymous struct or union member",
+    "it needs an alignment chibi can't give it",
+    "it passes by value a struct whose layout chibi can't pass to C",
+    "it passes a 128-bit integer, which chibi can't pass to C",
     "it is `static` or `inline`, so the library has no symbol for it",
     "it passes a value whose type has no body",
     "the reader can't read its declaration",
@@ -278,6 +285,7 @@ const TY_FN: u8 = 10
 const TY_RECORD: u8 = 11
 const TY_ENUM: u8 = 12
 const TY_TYPEDEF: u8 = 13
+const TY_BITS: u8 = 14
 
 const TF_NULLABLE: u8 = 1
 const TF_NONNULL: u8 = 2
@@ -393,6 +401,7 @@ const SHAPE_POINTER: u8 = 2
 const SHAPE_ARRAY: u8 = 4
 const SHAPE_BITS: u8 = 3
 const SHAPE_ALL: u8 = 7
+const SHAPE_MOVED: u8 = 64
 
 const H_TO: u32 = 9
 const H_ADD: u32 = 10
@@ -488,13 +497,34 @@ struct CRecord {
     typedef_name: NameId,
     field_name: NameId,
     parent: u32,
+    dims: u32,
     first: u32,
     count: u32,
+    free_number: u32,
+    written: u32,
+    nwritten: u32,
     type: u32,
+    size: u32,
+    align: u32,
+    raised: u32,
+    written_align: u32,
+    backing: u32,
     stub: u8,
     is_union: bool,
     complete: bool,
+    laid_out: bool,
     settled: bool,
+    odd: bool,
+    unnamed: bool,
+}
+
+struct CField {
+    name: NameId,
+    type: u32,
+    attrs: u32,
+    width: u32,
+    offset: u64,
+    direct: bool,
 }
 
 struct CEnum {
@@ -510,6 +540,7 @@ struct CTypedef {
     text: NameId,
     type: u32,
     ref: u32,
+    align: u32,
     stub: u8,
     value_stub: u8,
     settled: bool,
@@ -612,6 +643,12 @@ struct CItem {
     macro: bool,
 }
 
+struct CPack {
+    at: u32,
+    value: u32,
+    label: NameId,
+}
+
 struct CReader {
     names: *Names,
     src: [*]u8,
@@ -620,6 +657,8 @@ struct CReader {
     char_signed: bool,
     long32: bool,
     long_double64: bool,
+    unnamed_aligns: bool,
+    va_list_size: u32,
 
     kinds: [*]u8,
     starts: [*]u32,
@@ -636,6 +675,12 @@ struct CReader {
     types: [..]CType,
     lists: [..]u32,
     stack: [..]u32,
+
+    fields: [..]CField,
+    open: [..]CField,
+    packs: [..]CPack,
+    pushed: [..]CPack,
+    pack: u32,
 
     records: [..]CRecord,
     enums: [..]CEnum,
@@ -662,7 +707,6 @@ struct CReader {
     mx_stub: u8,
 
     skip_defines: bool,
-    packing: bool,
     depth: u32,
     failures: u32,
     last_name: NameId,
@@ -749,7 +793,56 @@ fn c_add_directive(r: *CReader, at: u64, j: u64) {
     })
 }
 
-fn c_directive(r: *CReader, at: u64, k: u32) -> u32 {
+fn c_pack(r: *CReader, from: u64, k: u32) {
+    src := r.src
+    j := c_skip_spaces(src, from)
+    if src[j] != '(' {
+        return
+    }
+    now := if r.packs.len != 0 then r.packs[r.packs.len - 1].value else 0
+    value := NO_COUNT
+    label := NameId.none
+    pushes := false
+    pops := false
+    words: u32 = 0
+    while src[j] != ')' and src[j] != '\n' and src[j] != 0 {
+        j = c_skip_spaces(src, j + 1)
+        start := j
+        while C_CLASSES[src[j]] & CC_IDENT != 0 {
+            j += 1
+        }
+        word := (src + start)[0..j - start]
+        if word == "push" {
+            pushes = true
+        } else if word == "pop" {
+            pops = true
+        } else if word == "16" or word.len == 1 and (word[0] in .{'0', '1', '2', '4', '8'}) {
+            value = if word.len == 2 then 16 else u32(word[0] - '0')
+        } else if word.len != 0 and word != "show" and C_CLASSES[word[0]] & CC_DIGIT == 0 {
+            label = names_intern(r.names, word.ptr, u32(word.len))
+        }
+        words += u32(word.len != 0)
+        j = c_skip_spaces(src, j)
+    }
+    value = if value == NO_COUNT and label != .none and !pops then C_NO_VALUE else value
+
+    if pushes {
+        r.pushed.push(CPack.{ .value = now, .label = label })
+    } else if pops {
+        i := r.pushed.len
+        while i > 0 and label != .none and r.pushed[i - 1].label != label {
+            i -= 1
+        }
+        if i > 0 {
+            now = r.pushed[i - 1].value
+            r.pushed.resize(i - 1)
+        }
+    }
+    now = if value != NO_COUNT then value else if words == 0 then 0 else now
+    r.packs.push(CPack.{ .at = k, .value = now })
+}
+
+fn c_directive(r: *CReader, at: u64, k: u32) {
     src := r.src
     j := c_skip_spaces(src, at + 1)
     if C_CLASSES[src[j]] & CC_DIGIT != 0 {
@@ -758,39 +851,21 @@ fn c_directive(r: *CReader, at: u64, k: u32) -> u32 {
         }
         r.skip_defines = src[j] == '"' and src[j + 1] == '<'
         r.line_marks.push(u32(j))
-        return k
+        return
     }
     if src[j:7] == "define " or src[j:6] == "undef " {
         if !r.skip_defines {
             c_add_directive(r, at, j)
         }
-        return k
+        return
     }
     if src[j:6] != "pragma" {
-        return k
+        return
     }
     j = c_skip_spaces(src, j + 6)
-    if src[j:4] != "pack" {
-        return k
+    if src[j:4] == "pack" {
+        c_pack(r, j + 4, k)
     }
-    j = c_skip_spaces(src, j + 4)
-    if src[j] != '(' {
-        return k
-    }
-    j = c_skip_spaces(src, j + 1)
-    on := true
-    if src[j] == ')' or src[j:3] == "pop" {
-        on = false
-    } else if src[j:4] == "push" {
-        j = c_skip_spaces(src, j + 4)
-        if src[j] != ',' {
-            return k
-        }
-    }
-    r.kinds[k] = CT_PACK
-    r.starts[k] = u32(at)
-    r.ids[k] = u32(on)
-    return k + 1
 }
 
 fn c_punctuator(r: *CReader, i: u64, k: u32) -> u64 {
@@ -838,7 +913,7 @@ fn c_lex(r: *CReader, n: u64) {
             continue
         }
         if ch == '#' and line_start {
-            k = c_directive(r, i, k)
+            c_directive(r, i, k)
             while i < n and src[i] != '\n' {
                 i += 1
             }
@@ -1343,11 +1418,15 @@ fn c_int_size(k: u32) -> u64 {
     return u64(1) << u64(k / 2)
 }
 
-fn c_layout(r: *CReader, type: u32, size: *u64, align: *u64) -> bool {
-    t := type
+fn c_layout(r: *CReader, t: u32, size: *u64, align: *u64) -> bool {
     kind := r.types[t].kind
     if kind == TY_TYPEDEF {
-        return r.typedefs[r.types[t].arg0].stub == 0 and c_layout(r, r.typedefs[r.types[t].arg0].type, size, align)
+        td := r.typedefs[r.types[t].arg0]
+        if td.stub != 0 and td.align == 0 or !c_layout(r, td.type, size, align) {
+            return false
+        }
+        align.* = if td.align != 0 then u64(td.align) else align.*
+        return true
     }
     if kind == TY_VOID or kind == TY_BOOL or kind == TY_CHAR {
         size.* = 1
@@ -1370,33 +1449,21 @@ fn c_layout(r: *CReader, type: u32, size: *u64, align: *u64) -> bool {
             return false
         }
         size.* *= u64(r.types[t].arg1)
-        return true
+        return size.* < u64(C_NO_VALUE)
+    }
+    if kind == TY_STUB {
+        code := r.types[t].arg0
+        size.* = if code == u32(STUB_LONG_DOUBLE) then 16 else if code == u32(STUB_VA_LIST) then u64(r.va_list_size) else 8
+        align.* = if code == u32(STUB_LONG_DOUBLE) then 16 else 8
+        return code == u32(STUB_LONG_DOUBLE) or code == u32(STUB_VA_LIST) or code == u32(STUB_BLOCK)
     }
     if kind != TY_RECORD {
         return false
     }
-    rec := r.records[r.types[t].arg0]
-    if !rec.complete or rec.stub != 0 {
-        return false
-    }
-    total: u64 = 0
-    most: u64 = 1
-    for f in 0..rec.count {
-        fsize: u64 = 0
-        falign: u64 = 0
-        if !c_layout(r, r.lists[rec.first + 2 * f + 1], &fsize, &falign) {
-            return false
-        }
-        most = if falign > most then falign else most
-        if rec.is_union {
-            total = if fsize > total then fsize else total
-        } else {
-            total = (total + falign - 1) / falign * falign + fsize
-        }
-    }
-    size.* = (total + most - 1) / most * most
-    align.* = most
-    return true
+    rec := &r.records[r.types[t].arg0]
+    size.* = u64(rec.size)
+    align.* = u64(rec.align)
+    return rec.laid_out
 }
 
 fn c_cast(r: *CReader, type: u32, v: CValue, out: *CValue) -> bool {
@@ -1570,6 +1637,41 @@ fn c_eval(r: *CReader, out: *CValue) -> bool {
     return true
 }
 
+fn c_constant(r: *CReader, out: *CValue) -> bool {
+    start := r.pos
+    depth := r.depth
+    stack := r.stack.len
+    open := r.open.len
+    if c_eval(r, out) {
+        return true
+    }
+    r.pos = start
+    r.depth = depth
+    r.stack.resize(stack)
+    r.open.resize(open)
+    return false
+}
+
+fn c_alignment(r: *CReader) -> u32 {
+    open := r.pos
+    r.pos += 1
+    value: u64 = 0
+    known := false
+    if c_starts_type(r, r.pos) {
+        size: u64 = 0
+        t := c_type_name(r)
+        known = t != 0 and c_layout(r, t, &size, &value)
+    } else {
+        v: CValue = undefined
+        known = c_constant(r, &v) and v.ctype < CF_FLOAT
+        value = v.bits
+    }
+    known = known and r.kinds[r.pos] == ')' and value & (value -% 1) == 0 and value >> 24 == 0
+    r.pos = open
+    _ = c_skip_group(r)
+    return if known then u32(value) << A_SHIFT else A_UNKNOWN
+}
+
 fn c_attribute(r: *CReader) -> u32 {
     r.pos += 1
     flags: u32 = 0
@@ -1589,7 +1691,14 @@ fn c_attribute(r: *CReader) -> u32 {
             }
         } else if depth == 2 and (k == CT_IDENT or k >= 128) {
             id := r.ids[r.pos - 1]
-            flags |= if id < r.nwords then u32(r.words[id] >> 8) else 0
+            flag := if id < r.nwords then u32(r.words[id] >> 8) else 0
+            if flag != A_ALIGNED {
+                flags |= flag
+            } else if r.kinds[r.pos] == '(' {
+                flags |= c_alignment(r)
+            } else {
+                flags |= u32(C_MAX_ALIGN) << A_SHIFT
+            }
         }
     }
     return flags
@@ -1669,10 +1778,14 @@ fn c_specifiers(r: *CReader, s: *CSpecs) -> bool {
             }
         } else if k == K_ATTRIBUTE {
             s.attrs |= c_attribute(r)
-        } else if k == K_DECLSPEC or k == K_ALIGNAS or k == K_TYPEOF or k == K_ATOMIC and r.kinds[r.pos + 1] == '(' {
-            if k == K_ALIGNAS {
-                s.stub = STUB_LAYOUT
-            } else if k != K_DECLSPEC {
+        } else if k == K_ALIGNAS {
+            r.pos += 1
+            if r.kinds[r.pos] != '(' {
+                return false
+            }
+            s.attrs |= c_alignment(r)
+        } else if k == K_DECLSPEC or k == K_TYPEOF or k == K_ATOMIC and r.kinds[r.pos + 1] == '(' {
+            if k != K_DECLSPEC {
                 named = T_STUBS + (if k == K_ATOMIC then STUB_ATOMIC else STUB_UNREAD)
             }
             r.pos += 1
@@ -1772,7 +1885,7 @@ fn c_suffixes(r: *CReader, type: *u32) -> bool {
         count := NO_COUNT
         if r.kinds[r.pos] != ']' {
             v: CValue = undefined
-            ok := c_eval(r, &v) and r.kinds[r.pos] == ']' and v.ctype < CF_FLOAT
+            ok := c_constant(r, &v) and r.kinds[r.pos] == ']' and v.ctype < CF_FLOAT
             count = if ok and (v.ctype & 1 != 0 or bitcast(int, v.bits) >= 0) and v.bits < u64(C_NO_VALUE) then u32(v.bits) else C_NO_VALUE
             r.pos = open
             if !c_skip_group(r) {
@@ -1797,6 +1910,7 @@ fn c_suffixes(r: *CReader, type: *u32) -> bool {
 
 fn c_declarator(r: *CReader, base: u32, d: *CDeclarator) -> bool {
     t := base
+    attrs: u32 = 0
     while r.kinds[r.pos] == '*' or r.kinds[r.pos] == '^' {
         t = if r.kinds[r.pos] == '*' then c_type(r, TY_PTR, t, 0, 0) else T_STUBS + STUB_BLOCK
         r.pos += 1
@@ -1810,7 +1924,7 @@ fn c_declarator(r: *CReader, base: u32, d: *CDeclarator) -> bool {
             } else if k == K_CONST or k == K_QUALIFIER or k == K_ATOMIC or k == K_EXTENSION {
                 r.pos += 1
             } else if k == K_ATTRIBUTE {
-                _ = c_attribute(r)
+                attrs |= c_attribute(r)
             } else {
                 break
             }
@@ -1825,7 +1939,7 @@ fn c_declarator(r: *CReader, base: u32, d: *CDeclarator) -> bool {
         after := r.pos
         r.pos = open + 1
         while r.kinds[r.pos] == K_ATTRIBUTE {
-            _ = c_attribute(r)
+            attrs |= c_attribute(r)
         }
         if !c_declarator(r, t, d) or r.kinds[r.pos] != ')' {
             return false
@@ -1847,6 +1961,7 @@ fn c_declarator(r: *CReader, base: u32, d: *CDeclarator) -> bool {
         }
         d.type = t
     }
+    d.attrs |= attrs
 
     while true {
         k := r.kinds[r.pos]
@@ -1922,8 +2037,10 @@ fn c_params(r: *CReader) -> u32 {
 
 fn c_name_nested(r: *CReader, type: u32, parent: u32, field: NameId) {
     t := type
+    dims: u32 = 0
     while r.types[t].kind == TY_ARRAY {
         t = r.types[t].arg0
+        dims += 1
     }
     if r.types[t].kind != TY_RECORD or field == .none {
         return
@@ -1932,15 +2049,15 @@ fn c_name_nested(r: *CReader, type: u32, parent: u32, field: NameId) {
     if rec.tag == .none and rec.typedef_name == .none and rec.parent == 0 {
         rec.parent = parent + 1
         rec.field_name = field
+        rec.dims = dims
     }
 }
 
-fn c_fields(r: *CReader, rec: u32) -> u8 {
-    stub: u8 = 0
+fn c_fields(r: *CReader, rec: u32) -> bool {
     while r.kinds[r.pos] != '}' {
         k := r.kinds[r.pos]
         if k == CT_END {
-            return 255
+            return false
         }
         if k == ';' {
             r.pos += 1
@@ -1949,51 +2066,206 @@ fn c_fields(r: *CReader, rec: u32) -> u8 {
         if k == K_STATIC_ASSERT {
             r.pos += 1
             if !c_skip_group(r) {
-                return 255
+                return false
             }
             continue
         }
         s: CSpecs = undefined
         if !c_specifiers(r, &s) {
-            return 255
+            return false
         }
-        stub = if s.stub != 0 then s.stub else if s.attrs & A_LAYOUT != 0 then STUB_LAYOUT else stub
         if r.kinds[r.pos] == ';' {
-            stub = STUB_ANONYMOUS
+            t := r.types[s.type]
+            if t.kind == TY_RECORD and r.records[t.arg0].tag == .none {
+                r.open.push(CField.{ .type = s.type, .attrs = s.attrs, .width = NO_COUNT })
+            }
             r.pos += 1
             continue
         }
         while true {
             d := CDeclarator.{ .type = s.type }
             if r.kinds[r.pos] != ':' and !c_declarator(r, s.type, &d) {
-                return 255
+                return false
             }
+            width := NO_COUNT
             if r.kinds[r.pos] == ':' {
-                stub = STUB_BITFIELD
                 r.pos += 1
                 v: CValue = undefined
-                if !c_eval(r, &v) {
-                    return 255
+                if !c_constant(r, &v) or v.bits > 128 {
+                    return false
                 }
+                width = u32(v.bits)
                 while r.kinds[r.pos] == K_ATTRIBUTE {
                     d.attrs |= c_attribute(r)
                 }
             }
-            stub = if d.attrs & A_LAYOUT != 0 then STUB_LAYOUT else stub
+            attrs := s.attrs | d.attrs
+            type := if attrs & (A_MODE | A_VECTOR) != 0 then T_STUBS + STUB_VECTOR else d.type
             c_name_nested(r, d.type, rec, d.name)
-            r.stack.push(u32(d.name))
-            r.stack.push(d.type)
+            r.open.push(CField.{ .name = d.name, .type = type, .attrs = attrs, .width = width })
             if r.kinds[r.pos] != ',' {
                 break
             }
             r.pos += 1
         }
         if r.kinds[r.pos] != ';' {
-            return 255
+            return false
         }
         r.pos += 1
     }
-    return stub
+    return true
+}
+
+fn c_packing(r: *CReader, token: u32) -> u32 {
+    k := r.pack
+    while int(k) < r.packs.len and r.packs[k].at <= token {
+        k += 1
+    }
+    while k > 0 and r.packs[k - 1].at > token {
+        k -= 1
+    }
+    r.pack = k
+    return if k != 0 then r.packs[k - 1].value else 0
+}
+
+fn c_helper_number(name: Name, stem: string) -> u32 {
+    n := u32(stem.len)
+    if name.len <= n or name.len > n + 9 or name.text[0:n] != stem.ptr[0:n] {
+        return NO_COUNT
+    }
+    value: u32 = 0
+    for k in n..name.len {
+        if C_CLASSES[name.text[k]] & CC_DIGIT == 0 {
+            return NO_COUNT
+        }
+        value = 10 * value + u32(name.text[k] - '0')
+    }
+    return value
+}
+
+fn c_free_number(r: *CReader, first: u32) -> u32 {
+    free: u32 = 0
+    for f in first..u32(r.fields.len) {
+        name := names_get(r.names, r.fields[f].name)
+        if name.len == 0 or C_CLASSES[name.text[name.len - 1]] & CC_DIGIT == 0 {
+            continue
+        }
+        for stem in C_HELPER_STEMS {
+            number := c_helper_number(name, stem)
+            free = if number != NO_COUNT and number >= free then number + 1 else free
+        }
+    }
+    return free
+}
+
+fn c_helper_name(r: *CReader, stem: string, n: *u32) -> NameId {
+    buf: [16]u8 = undefined
+    len := c_digits(buf[0..].ptr, n.*)
+    n.* += 1
+    return c_join(r.names, stem.ptr, u32(stem.len), buf[0..].ptr, len)
+}
+
+fn c_name_unnamed(r: *CReader, rec: u32) {
+    first := r.records[rec].first
+    end := first + r.records[rec].count
+    n := r.records[rec].free_number
+    for f in first..end {
+        if r.fields[f].name != .none or r.fields[f].width != NO_COUNT {
+            continue
+        }
+        name := c_helper_name(r, C_ANON, &n)
+        r.fields[f].name = name
+        member := &r.records[r.types[r.fields[f].type].arg0]
+        member.parent = rec + 1
+        member.field_name = name
+        member.unnamed = true
+    }
+}
+
+fn c_own_align(attrs: u32) -> u64 {
+    a := u64(attrs >> A_SHIFT)
+    return if a != 0 then u64(1) << (63 - u64(bits.leading_zeros(a))) else 0
+}
+
+fn c_element(r: *CReader, type: u32) -> u32 {
+    t := c_resolve(r, type)
+    while r.types[t].kind == TY_ARRAY {
+        t = c_resolve(r, r.types[t].arg0)
+    }
+    return t
+}
+
+fn c_round_up(n: u64, align: u64) -> u64 {
+    return (n + align - 1) & ~(align - 1)
+}
+
+fn c_lay_out(r: *CReader, rec: u32, attrs: u32, pack: u32) {
+    out := r.records[rec]
+    known := attrs & A_UNKNOWN == 0 and pack != C_NO_VALUE
+    odd := false
+    most: u64 = 1
+    total: u64 = 0
+    for f in out.first..out.first + out.count {
+        x := &r.fields[f]
+        t := r.types[c_resolve(r, x.type)]
+        if t.kind == TY_ARRAY and t.arg1 == NO_COUNT {
+            x.type = c_type(r, TY_ARRAY, t.arg0, 0, 0)
+        }
+        size: u64 = 0
+        natural: u64 = 0
+        if x.attrs & A_UNKNOWN != 0 or !c_layout(r, x.type, &size, &natural) {
+            known = false
+            break
+        }
+        elem := c_element(r, x.type)
+        elem_size: u64 = 0
+        plain: u64 = 0
+        _ = c_layout(r, elem, &elem_size, &plain)
+        own := c_own_align(x.attrs)
+        packed := (attrs | x.attrs) & A_PACKED != 0
+        at := if out.is_union then 0 else total
+        if x.width == NO_COUNT {
+            align := if packed then 1 else natural
+            align = if own > align then own else align
+            align = if pack != 0 and u64(pack) < align then u64(pack) else align
+            x.offset = c_round_up(at, 8 * align)
+            at = x.offset + 8 * size
+            odd = odd or align != plain
+            most = if align > most then align else most
+        } else {
+            align := if packed and x.width != 0 then 1 else 8 * natural
+            align = if 8 * own > align then 8 * own else align
+            if pack != 0 and x.width != 0 {
+                align = if packed then 8 * (if own > natural then own else natural) else align
+                align = if 8 * u64(pack) < align then 8 * u64(pack) else align
+            }
+            if x.width == 0 or pack == 0 and (at & (align - 1)) + u64(x.width) > 8 * size {
+                at = c_round_up(at, align)
+            } else if own != 0 and (pack == 0 or own <= u64(pack)) {
+                at = c_round_up(at, 8 * own)
+            }
+            x.offset = at
+            at += u64(x.width)
+            odd = odd or x.name == .none or align != 8 * plain
+            if x.name != .none or r.unnamed_aligns {
+                most = if align / 8 > most then align / 8 else most
+            }
+        }
+        t = r.types[elem]
+        odd = odd or size == 0 or t.kind == TY_STUB or t.kind == TY_RECORD and r.records[t.arg0].odd
+        total = if out.is_union and total > at then total else at
+    }
+
+    own := c_own_align(attrs)
+    odd = odd or own > most or most > 8
+    most = if own > most then own else most
+    size := c_round_up((total + 7) / 8, most)
+    known = known and size < u64(C_NO_VALUE)
+    end := &r.records[rec]
+    end.size = if known then u32(size) else 0
+    end.align = u32(most)
+    end.odd = odd
+    end.laid_out = known
 }
 
 fn c_record(r: *CReader, is_union: bool) -> u32 {
@@ -2024,11 +2296,11 @@ fn c_record(r: *CReader, is_union: bool) -> u32 {
     }
 
     rec := if e & E_KIND == E_RECORD and !r.records[e & E_INDEX].complete then e & E_INDEX else c_add_record(r, tag, is_union)
+    pack := c_packing(r, r.pos)
     r.pos += 1
     r.depth += 1
-    base := r.stack.len
-    stub := c_fields(r, rec)
-    if stub == 255 {
+    base := r.open.len
+    if !c_fields(r, rec) {
         return 0
     }
     r.pos += 1
@@ -2037,22 +2309,19 @@ fn c_record(r: *CReader, is_union: bool) -> u32 {
         attrs |= c_attribute(r)
     }
 
-    n := u32(r.stack.len - base)
-    last := if n != 0 then r.stack[r.stack.len - 1] else 0
-    if attrs & A_LAYOUT != 0 or r.packing {
-        stub = STUB_LAYOUT
-    } else if n != 0 and r.types[last].kind == TY_ARRAY and r.types[last].arg1 == NO_COUNT {
-        stub = STUB_FLEXIBLE
-    }
     out := &r.records[rec]
-    out.first = u32(r.lists.len)
-    out.count = n / 2
-    out.stub = stub
+    out.first = u32(r.fields.len)
+    out.count = u32(r.open.len - base)
     out.is_union = is_union
     out.complete = true
-    r.lists.push_all(r.stack[base..])
-    r.stack.resize(base)
-    return out.type
+    type := out.type
+    first := out.first
+    r.fields.push_all(r.open[base..])
+    r.open.resize(base)
+    r.records[rec].free_number = c_free_number(r, first)
+    c_name_unnamed(r, rec)
+    c_lay_out(r, rec, attrs, pack)
+    return type
 }
 
 fn c_enum_int(negative: bool, low: int, high: u64, packed: bool) -> u32 {
@@ -2070,8 +2339,9 @@ fn c_enum_int(negative: bool, low: int, high: u64, packed: bool) -> u32 {
 
 fn c_enum(r: *CReader) -> u32 {
     r.pos += 1
+    attrs: u32 = 0
     while r.kinds[r.pos] == K_ATTRIBUTE {
-        _ = c_attribute(r)
+        attrs |= c_attribute(r)
     }
     tag := NameId.none
     if r.kinds[r.pos] == CT_IDENT {
@@ -2079,7 +2349,7 @@ fn c_enum(r: *CReader) -> u32 {
         r.pos += 1
     }
     fixed := NO_COUNT
-    if r.kinds[r.pos] == ':' {
+    if r.kinds[r.pos] == ':' and c_starts_type(r, r.pos + 1) {
         r.pos += 1
         s: CSpecs = undefined
         if !c_specifiers(r, &s) {
@@ -2124,7 +2394,7 @@ fn c_enum(r: *CReader) -> u32 {
         if r.kinds[r.pos] == '=' {
             r.pos += 1
             start := r.pos
-            known = c_eval(r, &v) and (r.kinds[r.pos] == ',' or r.kinds[r.pos] == '}') and v.ctype < CF_FLOAT
+            known = c_constant(r, &v) and (r.kinds[r.pos] == ',' or r.kinds[r.pos] == '}') and v.ctype < CF_FLOAT
             if !known {
                 r.pos = start
                 c_skip_expr(r)
@@ -2147,7 +2417,6 @@ fn c_enum(r: *CReader) -> u32 {
         }
     }
     r.pos += 1
-    attrs: u32 = 0
     while r.kinds[r.pos] == K_ATTRIBUTE {
         attrs |= c_attribute(r)
     }
@@ -2162,16 +2431,19 @@ fn c_add_typedef(r: *CReader, s: *CSpecs, d: *CDeclarator) {
     }
     i := u32(r.typedefs.len)
     attrs := s.attrs | d.attrs
-    stub := if attrs & (A_MODE | A_VECTOR) != 0 then STUB_VECTOR else if attrs & A_LAYOUT != 0 then STUB_LAYOUT else s.stub
-    r.typedefs.push(CTypedef.{ .name = name, .type = d.type, .stub = stub, .ref = c_type(r, TY_TYPEDEF, i, 0, 0) })
-    r.ordinary[name] = E_TYPEDEF | i
-    r.order.push(E_TYPEDEF | i)
+    align := u32(c_own_align(attrs))
+    stub := if attrs & (A_MODE | A_VECTOR) != 0 then STUB_VECTOR else if attrs & A_UNKNOWN != 0 then STUB_ALIGN else s.stub
+    align = if stub != 0 then 0 else align
+    named := false
 
     t := d.type
     if r.types[t].kind == TY_RECORD {
         rec := &r.records[r.types[t].arg0]
-        if rec.tag == .none and rec.typedef_name == .none and rec.parent == 0 {
+        named = if rec.tag != .none then rec.tag == name else rec.typedef_name == .none and rec.parent == 0
+        if named {
             rec.typedef_name = name
+            rec.stub = if rec.stub != 0 then rec.stub else stub
+            rec.raised = align
         }
     } else if r.types[t].kind == TY_ENUM {
         en := &r.enums[r.types[t].arg0]
@@ -2179,6 +2451,14 @@ fn c_add_typedef(r: *CReader, s: *CSpecs, d: *CDeclarator) {
             en.typedef_name = name
         }
     }
+    if align != 0 and !named {
+        size: u64 = 0
+        natural: u64 = 0
+        stub = if c_layout(r, t, &size, &natural) and natural == u64(align) then 0 else STUB_ALIGN
+    }
+    r.typedefs.push(CTypedef.{ .name = name, .type = t, .align = align, .stub = stub, .absorbed = named, .ref = c_type(r, TY_TYPEDEF, i, 0, 0) })
+    r.ordinary[name] = E_TYPEDEF | i
+    r.order.push(E_TYPEDEF | i)
 }
 
 fn c_add_object(r: *CReader, s: *CSpecs, d: *CDeclarator, body: bool) {
@@ -2209,10 +2489,8 @@ fn c_add_object(r: *CReader, s: *CSpecs, d: *CDeclarator, body: bool) {
 fn c_static_value(r: *CReader, type: u32, out: *CConst) -> bool {
     start := r.pos
     v: CValue = undefined
-    known := c_eval(r, &v) and (r.kinds[r.pos] == ',' or r.kinds[r.pos] == ';') and c_cast(r, type, v, &v)
+    known := c_constant(r, &v) and (r.kinds[r.pos] == ',' or r.kinds[r.pos] == ';') and c_cast(r, type, v, &v)
     r.pos = start
-    r.stack.clear()
-    r.depth = 0
     if !known {
         return false
     }
@@ -2273,10 +2551,15 @@ fn c_declaration(r: *CReader) -> bool {
     return true
 }
 
+fn c_reset(r: *CReader) {
+    r.stack.clear()
+    r.open.clear()
+    r.depth = 0
+}
+
 fn c_recover(r: *CReader, start: u32) {
     r.failures += 1
-    r.stack.clear()
-    r.depth = 0
+    c_reset(r)
     name := r.last_name
     if name != .none and r.ordinary[name] == 0 {
         s := CSpecs.{ .type = T_VOID, .stub = STUB_UNREAD }
@@ -2310,9 +2593,6 @@ fn c_parse(r: *CReader) {
         k := r.kinds[r.pos]
         start := r.pos
         if k == ';' or k == K_EXTENSION {
-            r.pos += 1
-        } else if k == CT_PACK {
-            r.packing = r.ids[r.pos] != 0
             r.pos += 1
         } else if k == K_STATIC_ASSERT or k == K_ASM {
             r.pos += 1
@@ -2537,8 +2817,7 @@ fn c_macro(r: *CReader, name: NameId, start: u32, end: u32) {
             c_add_typedef(r, &s, &d)
             return
         }
-        r.stack.clear()
-        r.depth = 0
+        c_reset(r)
         if k == K_CONST or k == K_QUALIFIER or k == K_ATOMIC or k == K_NULLABLE or k == K_NONNULL or k == K_EXTENSION {
             return
         }
@@ -2571,8 +2850,7 @@ fn c_macro(r: *CReader, name: NameId, start: u32, end: u32) {
     if k == '(' {
         r.pos = start
         n := c_mx_unary(r)
-        r.stack.clear()
-        r.depth = 0
+        c_reset(r)
         if n != 0 and r.pos == end and r.nodes[n].kind == N_NULL {
             c_add_const(r, name, CConst.{ .ctype = CP_NIL, .value = u64(r.nodes[n].type) })
             return
@@ -2720,7 +2998,7 @@ fn c_mx_shape(r: *CReader, x: CNode) -> u8 {
     if x.kind != N_FIELD and x.kind != N_HELD or x.tk != 0 {
         return 0
     }
-    shapes := r.shapes[x.b]
+    shapes := r.shapes[x.b] & ~SHAPE_MOVED
     return if shapes & SHAPE_ALL != 0 then shapes & SHAPE_ALL else shapes >> SHAPE_BITS
 }
 
@@ -3029,6 +3307,9 @@ fn c_mx_load(r: *CReader, n: u32) -> u32 {
 fn c_mx_field(r: *CReader, a: u32, name: u32, arrow: bool) -> u32 {
     x := r.nodes[a]
     t := c_mx_type(r, x)
+    if r.shapes[name] == SHAPE_MOVED {
+        return c_mx_fail(r, 0, c_name_reason(r, "it reads `", NameId(name), "`, which this import holds in another form"))
+    }
     if t == 0 and (x.tk == 0 or x.tk == KIND_PARAMS) {
         if x.kind == N_DECAY {
             return c_mx_fail(r, 0, .none)
@@ -3042,14 +3323,14 @@ fn c_mx_field(r: *CReader, a: u32, name: u32, arrow: bool) -> u32 {
         return c_mx_fail(r, 0, .none)
     }
     rec := r.records[r.types[t].arg0]
-    f: u32 = 0
-    while f < rec.count and r.lists[rec.first + 2 * f] != name {
+    f := rec.first
+    while f < rec.first + rec.count and r.fields[f].name != NameId(name) {
         f += 1
     }
-    if f == rec.count {
+    if f == rec.first + rec.count or !r.fields[f].direct {
         return c_mx_fail(r, 0, .none)
     }
-    type := r.lists[rec.first + 2 * f + 1]
+    type := r.fields[f].type
     return c_mx_node(r, CNode.{ .kind = N_FIELD, .op = u8(arrow), .a = a, .b = name, .type = type, .tk = c_mx_kind_of(r, type, false) })
 }
 
@@ -3600,8 +3881,7 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
     }
     r.pos = start
     root := c_mx_assign(r)
-    r.stack.clear()
-    r.depth = 0
+    c_reset(r)
     root = if r.pos != end or u32(r.nodes[root].depth) > MACRO_MAX_DEPTH then c_mx_fail(r, 0, .none) else c_mx_root(r, root)
     fixed: u64 = 0
     for p in 0..m.nparams {
@@ -3723,14 +4003,18 @@ fn c_field_types(r: *CReader, nested: bool) {
         if (rec.parent != 0) != nested {
             continue
         }
-        for f in 0..rec.count {
-            name := r.lists[rec.first + 2 * f]
-            type := r.lists[rec.first + 2 * f + 1]
+        for f in rec.first..rec.first + rec.count {
+            name := r.fields[f].name
+            type := r.fields[f].type
+            if rec.unnamed or !r.fields[f].direct {
+                r.shapes[name] |= SHAPE_MOVED
+                continue
+            }
             t := c_resolve(r, type)
             kind := r.types[t].kind
             pointer := kind == TY_PTR and r.types[t].flags & TF_NONNULL == 0
             shape := if kind == TY_ARRAY then SHAPE_ARRAY else if pointer then SHAPE_POINTER else SHAPE_VALUE
-            seen := r.shapes[name]
+            seen := r.shapes[name] & ~SHAPE_MOVED
             if !nested or seen & SHAPE_ALL == 0 {
                 r.field_types[name] = if seen == 0 or r.field_types[name] != 0 and c_same_type(r, type, r.field_types[name]) then type else 0
             }
@@ -3743,6 +4027,7 @@ fn c_macros(r: *CReader, text: [*]u8, n: u64) {
     r.header = r.src
     r.src = text
     r.skip_defines = true
+    r.packs.clear()
     free(bitcast(?[*]u8, r.kinds))
     free(bitcast(?[*]u8, r.starts))
     free(bitcast(?[*]u8, r.ids))
@@ -3802,12 +4087,12 @@ fn c_join_names(r: *CReader, a: [*]u8, alen: u32, name: NameId) -> NameId {
     return c_join(r.names, a, alen, n.text, n.len)
 }
 
-fn c_spell_member(r: *CReader, parent: NameId, field: NameId) -> NameId {
+fn c_spell_member(r: *CReader, parent: NameId, field: NameId, dims: u32) -> NameId {
     open := "__typeof__((("
     arrow := "*)0)->"
     p := names_get(r.names, parent)
     f := names_get(r.names, field)
-    len := u32(open.len) + p.len + u32(arrow.len) + f.len + 1
+    len := u32(open.len) + p.len + u32(arrow.len) + f.len + 3 * dims + 1
     text := bitcast([*]u8, arena_alloc(r.names.arena, u64(len), 1))
     at: u32 = 0
     text[at:u32(open.len)] = open.ptr[0:u32(open.len)]
@@ -3817,7 +4102,14 @@ fn c_spell_member(r: *CReader, parent: NameId, field: NameId) -> NameId {
     text[at:u32(arrow.len)] = arrow.ptr[0:u32(arrow.len)]
     at += u32(arrow.len)
     text[at:f.len] = f.text[0:f.len]
-    text[len - 1] = ')'
+    at += f.len
+    for _ in 0..dims {
+        text[at] = '['
+        text[at + 1] = '0'
+        text[at + 2] = ']'
+        at += 3
+    }
+    text[at] = ')'
     return names_intern(r.names, text, len)
 }
 
@@ -3847,16 +4139,10 @@ fn c_name_entities(r: *CReader) {
 
     for i in 0..u32(r.records.len) {
         rec := &r.records[i]
-        e := if rec.tag != .none then r.ordinary[rec.tag] else 0
-        if e & E_KIND == E_TYPEDEF and r.typedefs[e & E_INDEX].type == rec.type {
-            rec.typedef_name = rec.tag
-        }
         if rec.typedef_name != .none {
             td := &r.typedefs[r.ordinary[rec.typedef_name] & E_INDEX]
-            td.absorbed = true
             rec.name = td.text
             rec.spelling = rec.typedef_name
-            rec.stub = if rec.stub != 0 then rec.stub else td.stub
         } else if rec.tag != .none {
             rec.name = c_join_names(r, if rec.is_union then "union_" else "struct_", if rec.is_union then 6 else 7, rec.tag)
             rec.spelling = c_join_names(r, if rec.is_union then "union " else "struct ", if rec.is_union then 6 else 7, rec.tag)
@@ -3865,8 +4151,12 @@ fn c_name_entities(r: *CReader) {
             n := names_get(r.names, parent.name)
             rec.name = c_join_names(r, n.text, n.len, c_join_names(r, "_", 1, rec.field_name))
             rec.spelling = .none
-            if parent.spelling != .none {
-                rec.spelling = c_spell_member(r, parent.spelling, rec.field_name)
+            rec.unnamed = rec.unnamed or parent.unnamed
+            if parent.spelling != .none and rec.unnamed {
+                p := names_get(r.names, parent.spelling)
+                rec.spelling = c_join_names(r, p.text, p.len, c_join_names(r, ".", 1, rec.field_name))
+            } else if parent.spelling != .none {
+                rec.spelling = c_spell_member(r, parent.spelling, rec.field_name, rec.dims)
             }
         } else {
             buf: [24]u8 = undefined
@@ -3895,23 +4185,272 @@ fn c_name_entities(r: *CReader) {
     }
 }
 
-fn c_record_stub(r: *CReader, i: u32) -> u8 {
-    if !r.records[i].complete {
-        return STUB_INCOMPLETE
+struct CPlan {
+    rec: u32,
+    end: u32,
+    run: u32,
+    base: int,
+    at: u64,
+    used: u64,
+    size: u64,
+    stride: u64,
+    align: u64,
+    most: u64,
+    npads: u32,
+    nbits: u32,
+    is_union: bool,
+    same: bool,
+}
+
+fn c_held_type(r: *CReader, type: u32) -> u32 {
+    if c_type_stub(r, type) == 0 {
+        return type
     }
-    if r.records[i].settled {
-        return r.records[i].stub
+    t := r.types[type]
+    if t.kind == TY_TYPEDEF {
+        return c_held_type(r, r.typedefs[t.arg0].type)
     }
-    r.records[i].settled = true
+    if t.kind == TY_PTR or t.kind == TY_STUB and t.arg0 == u32(STUB_BLOCK) {
+        return c_type(r, TY_PTR, T_VOID, 0, t.flags)
+    }
+    elem := if t.kind == TY_ARRAY then c_held_type(r, t.arg0) else 0
+    return if elem != 0 then c_type(r, TY_ARRAY, elem, t.arg1, 0) else 0
+}
+
+fn c_held_align(r: *CReader, type: u32) -> u64 {
+    t := c_element(r, type)
+    if r.types[t].kind == TY_RECORD {
+        return u64(r.records[r.types[t].arg0].written_align)
+    }
+    size: u64 = 0
+    align: u64 = 0
+    _ = c_layout(r, t, &size, &align)
+    return align
+}
+
+fn c_place(r: *CReader, p: *CPlan, name: NameId, type: u32, offset: u64, size: u64, align: u64) {
+    if c_round_up(p.at, align) != offset {
+        pad := c_type(r, TY_ARRAY, T_INTS + U8, u32(offset - p.at), 0)
+        r.open.push(CField.{ .name = c_helper_name(r, C_PAD, &p.npads), .type = pad })
+        p.same = false
+    }
+    r.open.push(CField.{ .name = name, .type = type })
+    p.at = if p.is_union then 0 else offset + size
+    p.used = if offset + size > p.used then offset + size else p.used
+    p.most = if align > p.most then align else p.most
+}
+
+fn c_bits_type(r: *CReader, type: u32, width: u32) -> u32 {
+    t := r.types[c_resolve(r, type)]
+    if t.kind == TY_BOOL {
+        return T_BOOL
+    }
+    k := if t.kind == TY_ENUM then r.enums[t.arg0].int_type else t.arg0
+    signed := if t.kind == TY_CHAR then r.char_signed else k & 1 == 0
+    return c_type(r, TY_BITS, width, u32(signed), 0)
+}
+
+fn c_bits_fit(r: *CReader, p: *CPlan, f: u32, stop: u64) -> bool {
+    for k in f..p.run {
+        x := r.fields[k]
+        if x.offset >= stop {
+            return true
+        }
+        if x.name != .none and x.offset + u64(x.width) > stop {
+            return false
+        }
+    }
+    return true
+}
+
+fn c_bits_unit(r: *CReader, p: *CPlan, f: u32, limit: u64) -> u64 {
+    byte := r.fields[f].offset / 8
+    best: u64 = 0
+    unit: u64 = 1
+    while unit <= 8 and p.stride % unit == 0 {
+        start := byte & ~(unit - 1)
+        if start >= p.at and start + unit <= limit and (best == 0 or unit <= p.align) and c_bits_fit(r, p, f, 8 * (start + unit)) {
+            best = unit
+        }
+        unit *= 2
+    }
+    return best
+}
+
+fn c_plan_bits(r: *CReader, p: *CPlan, f: u32) -> u32 {
+    x := r.fields[f]
+    p.same = false
+    if x.name == .none {
+        return f + 1
+    }
+    if f >= p.run {
+        p.run = f + 1
+        while !p.is_union and p.run < p.end and r.fields[p.run].width != NO_COUNT {
+            p.run += 1
+        }
+    }
+    limit := if !p.is_union and p.run < p.end then r.fields[p.run].offset / 8 else p.size
+    unit := c_bits_unit(r, p, f, limit)
+    start := x.offset / 8
+    stop := (x.offset + u64(x.width) + 7) / 8
+    if unit != 0 {
+        start &= ~(unit - 1)
+        stop = start + unit
+    }
+    last := f + 1
+    while last < p.run and (r.fields[last].name == .none or r.fields[last].offset < 8 * stop) {
+        y := r.fields[last]
+        ends := (y.offset + u64(y.width) + 7) / 8
+        stop = if y.name != .none and ends > stop then ends else stop
+        last += 1
+    }
+
+    name := c_helper_name(r, C_BITS, &p.nbits)
+    if unit == 0 {
+        c_place(r, p, name, c_type(r, TY_ARRAY, T_INTS + U8, u32(stop - start), 0), start, stop - start, 1)
+        return last
+    }
+
+    first := u32(r.fields.len)
+    at := 8 * start
+    unused := r.records[p.rec].free_number
+    for k in f..last {
+        y := r.fields[k]
+        if y.name == .none {
+            continue
+        }
+        if y.offset != at {
+            gap := c_type(r, TY_BITS, u32(y.offset - at), 0, 0)
+            r.fields.push(CField.{ .name = c_helper_name(r, C_UNUSED, &unused), .type = gap })
+        }
+        r.fields.push(CField.{ .name = y.name, .type = c_bits_type(r, y.type, y.width) })
+        at = y.offset + u64(y.width)
+    }
+    if at != 8 * stop {
+        gap := c_type(r, TY_BITS, u32(8 * stop - at), 0, 0)
+        r.fields.push(CField.{ .name = c_helper_name(r, C_UNUSED, &unused), .type = gap })
+    }
+
+    whole := !p.is_union and r.open.len == p.base and unit == p.size and last == p.end
+    i := if whole then p.rec else c_add_record(r, .none, false)
+    rec := &r.records[i]
+    rec.written = first
+    rec.nwritten = u32(r.fields.len) - first
+    rec.written_align = u32(unit)
+    rec.backing = u32(unit)
+    if !whole {
+        rec.parent = p.rec + 1
+        rec.field_name = name
+        rec.unnamed = true
+        rec.complete = true
+        rec.settled = true
+        c_place(r, p, name, rec.type, start, unit, unit)
+    }
+    return last
+}
+
+fn c_plan_record(r: *CReader, i: u32) {
     rec := r.records[i]
-    stub := rec.stub
-    f: u32 = 0
-    while stub == 0 and f < rec.count {
-        stub = c_type_stub(r, r.lists[rec.first + 2 * f + 1])
+    p := CPlan.{
+        .rec = i,
+        .end = rec.first + rec.count,
+        .run = rec.first,
+        .base = r.open.len,
+        .size = u64(rec.size),
+        .stride = if rec.size != 0 then u64(rec.size) else C_MAX_ALIGN,
+        .align = u64(if rec.raised > rec.align then rec.raised else rec.align),
+        .most = 1,
+        .npads = rec.free_number,
+        .nbits = rec.free_number,
+        .is_union = rec.is_union,
+        .same = true,
+    }
+    f := rec.first
+    while f < p.end {
+        x := r.fields[f]
+        if x.width != NO_COUNT {
+            f = c_plan_bits(r, &p, f)
+            continue
+        }
+        size: u64 = 0
+        align: u64 = 0
+        _ = c_layout(r, x.type, &size, &align)
+        type := c_held_type(r, x.type)
+        align = if type != 0 then c_held_align(r, type) else 1
+        if type == 0 or x.offset / 8 % align != 0 or p.stride % align != 0 {
+            type = c_type(r, TY_ARRAY, T_INTS + U8, u32(size), 0)
+            align = 1
+        }
+        c_place(r, &p, x.name, type, x.offset / 8, size, align)
+        r.fields[f].direct = type == x.type
+        p.same = p.same and type == x.type
         f += 1
     }
+    if r.records[i].backing != 0 {
+        return
+    }
+
+    raise := p.most < p.align
+    p.most = if raise then p.align else p.most
+    if c_round_up(p.used, p.most) != p.size {
+        pad := c_type(r, TY_ARRAY, T_INTS + U8, u32(p.size - p.at), 0)
+        r.open.push(CField.{ .name = c_helper_name(r, C_PAD, &p.npads), .type = pad })
+        p.same = false
+    }
+    if raise {
+        n := rec.free_number
+        k := if p.align == 16 then U128 else if p.align == 8 then U64 else if p.align == 4 then U32 else U16
+        r.open.push(CField.{ .name = c_helper_name(r, C_ALIGN, &n), .type = c_type(r, TY_ARRAY, T_INTS + k, 0, 0) })
+        p.same = false
+    }
+
+    out := &r.records[i]
+    out.written_align = u32(p.most)
+    out.written = if p.same then rec.first else u32(r.fields.len)
+    out.nwritten = if p.same then rec.count else u32(r.open.len - p.base)
+    if !p.same {
+        r.fields.push_all(r.open[p.base..])
+    }
+    r.open.resize(p.base)
+}
+
+fn c_layout_stub(r: *CReader, i: u32) -> u8 {
+    rec := r.records[i]
+    for f in rec.first..rec.first + rec.count {
+        size: u64 = 0
+        align: u64 = 0
+        stub := if c_layout(r, r.fields[f].type, &size, &align) then 0 else c_type_stub(r, r.fields[f].type)
+        if stub != 0 {
+            return stub
+        }
+    }
+    return STUB_ALIGN
+}
+
+fn c_record_stub(r: *CReader, i: u32) -> u8 {
+    rec := &r.records[i]
+    if !rec.complete {
+        return STUB_INCOMPLETE
+    }
+    if rec.settled or rec.stub != 0 {
+        return rec.stub
+    }
+    rec.settled = true
+    align := if rec.raised > rec.align then rec.raised else rec.align
+    if rec.laid_out and u64(align) <= C_MAX_ALIGN and rec.size & (align - 1) == 0 {
+        c_plan_record(r, i)
+        return 0
+    }
+    rec.stub = STUB_ALIGN
+    stub := if rec.laid_out then STUB_ALIGN else c_layout_stub(r, i)
     r.records[i].stub = stub
     return stub
+}
+
+fn c_plan_records(r: *CReader) {
+    for i in 0..u32(r.records.len) {
+        _ = c_record_stub(r, i)
+    }
 }
 
 fn c_typedef_stub(r: *CReader, i: u32) -> u8 {
@@ -3923,12 +4462,28 @@ fn c_typedef_stub(r: *CReader, i: u32) -> u8 {
     return r.typedefs[i].value_stub
 }
 
+fn c_passed_stub(r: *CReader, type: u32) -> u8 {
+    stub := c_type_stub(r, type)
+    if stub != 0 {
+        return stub
+    }
+    t := r.types[c_resolve(r, type)]
+    if t.kind == TY_INT and t.arg0 >= I128 {
+        return STUB_INT128
+    }
+    if t.kind != TY_RECORD {
+        return 0
+    }
+    rec := &r.records[t.arg0]
+    return if rec.odd or rec.raised != 0 and rec.raised != rec.align then STUB_BY_VALUE else 0
+}
+
 fn c_fn_stub(r: *CReader, t: u32) -> u8 {
-    stub := c_type_stub(r, r.types[t].arg0)
+    stub := c_passed_stub(r, r.types[t].arg0)
     list := r.types[t].arg1
     p: u32 = 0
     while stub == 0 and p < r.lists[list] {
-        stub = c_type_stub(r, r.lists[list + 3 + 2 * p])
+        stub = c_passed_stub(r, r.lists[list + 3 + 2 * p])
         p += 1
     }
     return stub
@@ -4056,6 +4611,9 @@ fn c_write_type(r: *CReader, w: *Writer, t: u32, pos: u8) -> void {
         c_write_name(w, r.names, r.enums[r.types[t].arg0].name)
     } else if kind == TY_ENUM {
         write(w, C_INT_NAMES[r.enums[r.types[t].arg0].int_type])
+    } else if kind == TY_BITS {
+        write_byte(w, if r.types[t].arg1 != 0 then 'i' else 'u')
+        write_u64(w, u64(r.types[t].arg0))
     } else {
         assert(kind == TY_TYPEDEF)
         c_write_name(w, r.names, r.typedefs[r.types[t].arg0].text)
@@ -4064,17 +4622,20 @@ fn c_write_type(r: *CReader, w: *Writer, t: u32, pos: u8) -> void {
 
 fn c_emit_record(r: *CReader, w: *Writer, i: u32) {
     rec := r.records[i]
-    stub := if rec.complete then c_record_stub(r, i) else 0
-    full := rec.complete and stub == 0
+    full := rec.complete and rec.stub == 0
     write(w, if full and rec.is_union then "union " else "struct ")
     c_write_name(w, r.names, rec.name)
-    if full and rec.count != 0 {
+    if full and rec.backing != 0 {
+        write(w, ": u")
+        write_u64(w, u64(8 * rec.backing))
+    }
+    if full and rec.nwritten != 0 {
         write(w, " {")
-        for f in 0..rec.count {
+        for f in rec.written..rec.written + rec.nwritten {
             write(w, "\n    ")
-            c_write_name(w, r.names, c_name_text(r.names, NameId(r.lists[rec.first + 2 * f])))
+            c_write_name(w, r.names, c_name_text(r.names, r.fields[f].name))
             write(w, ": ")
-            c_write_type(r, w, r.lists[rec.first + 2 * f + 1], POS_OTHER)
+            c_write_type(r, w, r.fields[f].type, POS_OTHER)
             write_byte(w, ',')
         }
         write(w, "\n}\n")
@@ -4915,12 +5476,17 @@ fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
     r.char_signed = !(arm and os == .linux)
     r.long32 = os == .windows
     r.long_double64 = os == .windows or arm and os == .macos
+    r.unnamed_aligns = arm and os == .linux
+    r.va_list_size = if os == .windows or arm and os == .macos then 8 else if arm then 32 else 24
 
     r.kinds = bitcast([*]u8, malloc(n + 2)!!)
     r.starts = bitcast([*]u32, malloc((n + 2) * sizeof(u32))!!)
     r.ids = bitcast([*]u32, malloc((n + 2) * sizeof(u32))!!)
     r.pos = 0
     r.directives = .[]
+    r.packs = .[]
+    r.pushed = .[]
+    r.pack = 0
     r.skip_defines = false
     r.line_marks = .[]
     c_words_init(r)
@@ -4935,6 +5501,8 @@ fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
     c_types_init(r)
     r.lists = .[]
     r.stack = .[]
+    r.fields = .[]
+    r.open = .[]
     r.records = .[]
     r.enums = .[]
     r.typedefs = .[]
@@ -4957,7 +5525,6 @@ fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
     r.mx_reason = .none
     r.mx_stub = 0
 
-    r.packing = false
     r.depth = 0
     r.failures = 0
     r.last_name = .none
@@ -4973,6 +5540,10 @@ fn c_reader_free(r: *CReader) {
     r.types.free()
     r.lists.free()
     r.stack.free()
+    r.fields.free()
+    r.open.free()
+    r.packs.free()
+    r.pushed.free()
     r.nodes.free()
     r.shapes.free()
     r.field_types.free()
@@ -5020,7 +5591,7 @@ fn c_hide_names(c: *Checker, r: *CReader, tokens: Tokens, ntokens: u32) {
     }
     for t in 1..ntokens {
         id := tokens.ids[t]
-        if tokens.kinds[t] == .ident and hidden[id] != 0 and tokens.kinds[t - 1] != .period and !(tokens.kinds[t + 1] == .colon and tokens.kinds[t - 1] != .extern and tokens.kinds[t - 1] != .const) {
+        if tokens.kinds[t] == .ident and hidden[id] != 0 and tokens.kinds[t - 1] != .period and !(tokens.kinds[t + 1] == .colon and !(tokens.kinds[t - 1] in .{.extern, .const, .struct})) {
             tokens.ids[t] = hidden[id]
         }
     }
@@ -5253,8 +5824,10 @@ fn c_add_members(c: *Checker, k: u32) {
     r: CReader = undefined
     c_reader_init(c, &r, k, src, size)
     c_parse(&r)
+    c_plan_records(&r)
     if r.directives.len != 0 {
         c_import_macros(c, &r, k)
+        c_plan_records(&r)
     }
     c_name_entities(&r)
 

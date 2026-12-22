@@ -540,6 +540,99 @@ static const char TWO_IMPORTS[] =
     "const ct := import \"count.h\"\n"
     "_ = sh.printf(\"%d %d\\n\", i32(sh.SH_COUNT), i32(ct.SH_COUNT))\n";
 
+static const char RECORDS_H[] =
+    "#include <stdarg.h>\n"
+    "#include <stdio.h>\n"
+    "\n"
+    "struct bits { unsigned a : 3; int b : 5; unsigned c : 24; };\n"
+    "struct small { signed char x; unsigned char lone : 5, two : 2; short y; };\n"
+    "struct any { int kind; union { int i; float f; struct { short lo, hi; }; }; struct { int q; } named[2]; };\n"
+    "struct mixed { char x; unsigned a : 3, b : 9; short y; _Bool f : 1; long long z : 40; double d; };\n"
+    "struct gap { unsigned a : 3; unsigned : 5; unsigned c : 4; };\n"
+    "struct __attribute__((packed)) tight { char a; int b; short c; };\n"
+    "struct lined { _Alignas(16) float v[4]; int n; };\n"
+    "struct middle { char a; int b __attribute__((aligned(8))); char c; };\n"
+    "struct held { int n; long double d; va_list ap; void (*log)(const char *, va_list); };\n"
+    "#pragma pack(push, 1)\n"
+    "struct one { char a; int b; struct bits c; };\n"
+    "#pragma pack(push, 2)\n"
+    "struct two { char a; int b; };\n"
+    "#pragma pack(pop)\n"
+    "struct last { char a; short b; int list[]; };\n"
+    "#pragma pack(pop)\n"
+    "union both { char c[5]; int i; double d; unsigned a : 3; };\n"
+    "typedef struct { float x, y, z, w; } wide __attribute__((aligned(16)));\n"
+    "struct taken { int pad_0; char a; _Alignas(8) char b; struct { int x; }; char anon_1; short y : 9; };\n"
+    "typedef struct { float x, y; } uneven __attribute__((aligned(16)));\n"
+    "struct over { _Alignas(64) int x; };\n"
+    "\n"
+    "struct bits make_bits(int a, int b, int c);\n"
+    "int sum_bits(struct bits s);\n"
+    "struct small make_small(int x, int lone, int y);\n"
+    "int sum_small(struct small s);\n"
+    "struct any make_any(int lo, int hi);\n"
+    "int sum_any(struct any s);\n"
+    "int sum_mixed(struct mixed s);\n"
+    "void show_mixed(const struct mixed *s);\n"
+    "void show_tight(const struct tight *t, const struct middle *m, const struct lined *l, const struct gap *g);\n"
+    "void show_packed(const struct one *o, const struct two *t, const struct last *n);\n"
+    "int take_tight(struct tight t);\n"
+    "int take_wide(wide w);\n"
+    "__int128 take_long(__int128 n);\n"
+    "#define LONE(s) ((s)->lone)\n";
+
+static const char RECORDS_C[] =
+    "#include \"records.h\"\n"
+    "\n"
+    "struct bits make_bits(int a, int b, int c) { return (struct bits){ a, b, c }; }\n"
+    "int sum_bits(struct bits s) { return s.a + s.b + s.c; }\n"
+    "struct small make_small(int x, int lone, int y) { return (struct small){ x, lone, 1, y }; }\n"
+    "int sum_small(struct small s) { return s.x + s.lone + s.two + s.y; }\n"
+    "struct any make_any(int lo, int hi) { return (struct any){ .kind = 1, .lo = lo, .hi = hi, .named = { { 30 }, { 40 } } }; }\n"
+    "int sum_any(struct any s) { return s.kind + s.lo + s.hi + s.named[0].q + s.named[1].q; }\n"
+    "int sum_mixed(struct mixed s) { return s.x + s.a + s.b + s.y + s.f + (int)s.z + (int)s.d; }\n"
+    "void show_mixed(const struct mixed *s) { printf(\"%d %d %d %d %d %lld %.1f\\n\", s->x, s->a, s->b, s->y, s->f, (long long)s->z, s->d); }\n"
+    "void show_tight(const struct tight *t, const struct middle *m, const struct lined *l, const struct gap *g) { printf(\"%d %d %d %d %d %d %.1f %d %d %d\\n\", t->a, t->b, t->c, m->a, m->b, m->c, l->v[3], l->n, g->a, g->c); }\n"
+    "void show_packed(const struct one *o, const struct two *t, const struct last *n) { printf(\"%d %d %d %d %d %d %d\\n\", o->a, o->b, o->c.b, t->a, t->b, n->b, n->list[0]); }\n";
+
+static const char RECORDS[] =
+    "import \"std/mem\"\n"
+    "const r := import \"records.h\"\n"
+    "\n"
+    "b := r.make_bits(5, -3, 70000)\n"
+    "b.a += 2\n"
+    "s := r.make_small(-7, 30, 900)\n"
+    "s.bits_0.lone -= 1\n"
+    "a := r.make_any(3, 4)\n"
+    "a.anon_0.anon_0.hi = 5\n"
+    "a.named[1].q += 1\n"
+    "_ = r.printf(\"%d %d %d %d %d %d\\n\", i32(b.a), i32(b.b), i32(b.c), r.sum_bits(b), r.sum_small(s), r.sum_any(a))\n"
+    "\n"
+    "m := r.mixed.{ .x = 1, .y = -2, .bits_0 = .[0xFF, 0xF], .d = 4.5 }\n"
+    "m.bits_1.f = true\n"
+    "m.bits_2.z = -5\n"
+    "r.show_mixed(&m)\n"
+    "_ = r.printf(\"%d\\n\", r.sum_mixed(m))\n"
+    "\n"
+    "t := r.tight.{ .a = 1 }\n"
+    "mem.unaligned_store(t.b[0..].ptr, i32(-70000))\n"
+    "mem.unaligned_store(t.c[0..].ptr, i16(-3))\n"
+    "d := r.middle.{ .a = 4, .b = 5, .c = 6 }\n"
+    "l := r.lined.{ .v = .[1, 2, 3, 4.5], .n = 9 }\n"
+    "g := r.gap.{ .a = 7, .c = 15 }\n"
+    "r.show_tight(&t, &d, &l, &g)\n"
+    "\n"
+    "o := r.one.{ .a = 10 }\n"
+    "mem.unaligned_store(o.b[0..].ptr, i32(11))\n"
+    "mem.unaligned_store(o.c[0..].ptr, bitcast(u32, r.bits.{ .a = 1, .b = -12 }))\n"
+    "w := r.two.{ .a = 13 }\n"
+    "mem.unaligned_store(w.b[0..].ptr, i32(14))\n"
+    "xs: [2]i32 = .[0x0F000500, 0x10]\n"
+    "r.show_packed(&o, &w, bitcast(*r.last, &xs))\n"
+    "_ = r.printf(\"%d %d %d\\n\", i32(sizeof(r.last)), i32(sizeof(r.taken)), i32(mem.unaligned_load(i32, t.b[0..].ptr)))\n";
+
+static const char RECORDS_OUT[] = "7 -3 70000 70004 923 80\n1 7 511 -2 1 -5 4.5\n517\n1 -70000 -3 4 5 6 4.5 9 7 15\n10 11 -12 13 14 5 4111\n3 24 -70000\n";
+
 static const char SYSTEM_H[] =
     "#include <ctype.h>\n"
     "#include <dirent.h>\n"
@@ -575,6 +668,7 @@ static const char SYSTEM_H[] =
 
 static const char SYSTEM[] =
     "const c := import \"system.h\"\n"
+    "const r := import \"records.h\"\n"
     "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n";
 
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -677,6 +771,16 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/vectors.chibi:2:7: `scale` can't be imported from C yet: it uses a scalable vector type\n"
       "%1$s/vectors.chibi:3:7: `sv_f32` can't be imported from C yet: it uses a scalable vector type\n"
       "%1$s/vectors.chibi:4:7: `vector_call` can't be imported from C yet: it uses a calling convention chibi lacks\n" },
+    { "by_value.chibi",
+      "const r := import \"records.h\"\n_ = r.take_tight\n_ = r.take_wide\n_ = r.take_long\n_ = r.LONE\n"
+      "a: r.any = .{}\na.anon_0.anon_0 = 5\nm: r.mixed = .{}\nm.bits_1 = 5\nm.a = 3\n",
+      "%1$s/by_value.chibi:2:7: `take_tight` can't be imported from C yet: it passes by value a struct whose layout chibi can't pass to C\n"
+      "%1$s/by_value.chibi:3:7: `take_wide` can't be imported from C yet: it passes by value a struct whose layout chibi can't pass to C\n"
+      "%1$s/by_value.chibi:4:7: `take_long` can't be imported from C yet: it passes a 128-bit integer, which chibi can't pass to C\n"
+      "%1$s/by_value.chibi:5:7: `LONE` can't be imported from C yet: it reads `lone`, which this import holds in another form\n"
+      "%1$s/by_value.chibi:7:19: `untyped integer` and `struct any.anon_0.anon_0` don't mix without a conversion\n"
+      "%1$s/by_value.chibi:9:12: `untyped integer` and `struct mixed.bits_1` don't mix without a conversion\n"
+      "%1$s/by_value.chibi:10:3: `struct mixed` has no member `a`\n" },
     { "macros.chibi",
       "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_CLAMP\n_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n"
       "_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LEN\n_ = sh.SH_PAIRS\n_ = sh.SH_MARK\n_ = sh.SH_MUST\n_ = sh.counter\n_ = sh.SH_DEEP_96\n",
@@ -1393,7 +1497,7 @@ TEST_CASE(imports_c_headers)
     REQUIRE(mkdtemp(dir));
     setenv("CC", CHIBI_TEST_CC, 1);
 
-    char shapes[64], names_path[64], shapes_named[64], renamed[64], program[64], area[64], area_main[64], no_import[64], two_imports[64], want[256], system_path[64], layouts[64], command[256];
+    char shapes[64], names_path[64], shapes_named[64], renamed[64], program[64], area[64], area_main[64], no_import[64], two_imports[64], want[256], system_path[64], layouts[64], records[64], records_c[64], command[256];
     snprintf(shapes, sizeof shapes, "%s/shapes.chibi", dir);
     snprintf(names_path, sizeof names_path, "%s/names.chibi", dir);
     snprintf(shapes_named, sizeof shapes_named, "%s/shapes_named.chibi", dir);
@@ -1406,12 +1510,15 @@ TEST_CASE(imports_c_headers)
     snprintf(want, sizeof want, "%s:1:6: unknown name `sh`\n", no_import);
     snprintf(system_path, sizeof system_path, "%s/system.chibi", dir);
     snprintf(layouts, sizeof layouts, "%s/layouts.c", dir);
+    snprintf(records, sizeof records, "%s/records.chibi", dir);
+    snprintf(records_c, sizeof records_c, "%s/records.c", dir);
     snprintf(command, sizeof command, CHIBI_TEST_CC IMPORT_TARGET " -std=gnu11 -w -fsyntax-only -ferror-limit=0 '%s'", layouts);
     bool ok = write_file(dir, "shapes.h", SHAPES_H) && write_file(dir, "shapes.chibi", SHAPES) && write_file(dir, "area.chibi", AREA) &&
               write_file(dir, "area_main.chibi", AREA_MAIN) && write_file(dir, "no_import.chibi", NO_IMPORT) && write_file(dir, "system.h", SYSTEM_H) &&
               write_file(dir, "system.chibi", SYSTEM) && write_file(dir, "broken.h", "#error broken on purpose\n") && write_file(dir, "vectors.h", VECTORS_H) &&
               write_file(dir, "count.h", "#include <stdio.h>\n#define SH_COUNT 7\n") && write_file(dir, "two_imports.chibi", TWO_IMPORTS) &&
-              write_file(dir, "names.chibi", NAMES) && write_file(dir, "renamed.chibi", RENAMED) && write_file(dir, "one.h", "int one(void);\n");
+              write_file(dir, "names.chibi", NAMES) && write_file(dir, "renamed.chibi", RENAMED) && write_file(dir, "one.h", "int one(void);\n") &&
+              write_file(dir, "records.h", RECORDS_H) && write_file(dir, "records.c", RECORDS_C) && write_file(dir, "records.chibi", RECORDS);
 
     size_t line = strlen(SHAPES_IMPORT);
     char *text = malloc(sizeof SHAPES_NAMED + sizeof SHAPES);
@@ -1430,6 +1537,8 @@ TEST_CASE(imports_c_headers)
     ok = ok && runs_to((char *[]){ program, NULL }, "7\n", 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "c", "-o", "/dev/null", no_import, area, NULL }, 1, "", want);
     ok = ok && finishes_as((char *[]){ "chibi", "run", two_imports, NULL }, true, "42 7\n", 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, records, "--", records_c, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, RECORDS_OUT, 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "c", "--layouts", "-o", layouts, system_path, NULL }, 0, "", "");
     ok = ok && system(command) == 0;
 
@@ -1445,7 +1554,7 @@ TEST_CASE(imports_c_headers)
         ok = ok && drives_to((char *[]){ "chibi", "c", path, NULL }, 1, "", want);
     }
 
-    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h", "vectors.h", "count.h", "two_imports.chibi", "names.chibi", "shapes_named.chibi", "renamed.chibi", "one.h" };
+    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h", "vectors.h", "count.h", "two_imports.chibi", "names.chibi", "shapes_named.chibi", "renamed.chibi", "one.h", "records.h", "records.c", "records.chibi" };
     for (u32 k = 0; k < sizeof files / sizeof files[0]; k++) {
         char path[96];
         snprintf(path, sizeof path, "%s/%s", dir, files[k]);
