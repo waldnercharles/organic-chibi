@@ -7145,7 +7145,7 @@ TEST_CASE(compile_time_calls)
     return true;
 }
 
-static const char *const METHOD_FUNCTIONS[] = { "mc0", "mc1", "mc2", "mc3", "mc4", "mc5", "mc6", "mc7" };
+static const char *const METHOD_FUNCTIONS[] = { "mc0", "mc1", "mc2", "mc3", "mc4", "mc5", "mc6", "mc7", "mc8" };
 
 static const CallCase METHOD_CASES[] = {
     { "mc0", 4, 9, 32, 0 },
@@ -7163,6 +7163,9 @@ static const CallCase METHOD_CASES[] = {
     { "mc6", -7, 40, 2991, 0 },
     { "mc7", 4, 5, 84, 0 },
     { "mc7", -7, 3, -82, 0 },
+    { "mc8", 4, 5, 52046, 0 },
+    { "mc8", -7, 3, -4491, 0 },
+    { "mc8", 100, -2, 528775, 0 },
 };
 
 TEST_CASE(method_calls)
@@ -7287,7 +7290,7 @@ TEST_CASE(checked_optionals)
     return true;
 }
 
-static const char *const EXIT_FUNCTIONS[] = { "ee0", "ee1", "ee2", "ee3", "ee4", "ee5", "ee6", "ee7", "ee8", "ee9", "ee10", "ee11" };
+static const char *const EXIT_FUNCTIONS[] = { "ee0", "ee1", "ee2", "ee3", "ee4", "ee5", "ee6", "ee7", "ee8", "ee9", "ee10", "ee11", "ee12" };
 
 static const CallCase EXIT_CASES[] = {
     { "ee0", 5, 8, 31, 0 },
@@ -7359,6 +7362,13 @@ static const CallCase EXIT_CASES[] = {
     { "ee11", 1, 2, 5, 0 },
     { "ee11", 2, 1, 0, 0 },
     { "ee11", 2, 2, 2, 0 },
+    { "ee12", 7, 1, 8, 0 },
+    { "ee12", 7, 2, 9, 0 },
+    { "ee12", 7, 3, 10, 0 },
+    { "ee12", 7, 4, 11, 0 },
+    { "ee12", 7, 0, 12, 0 },
+    { "ee12", 7, 9, 7, 0 },
+    { "ee12", 8, 9, 3, 0 },
 };
 
 TEST_CASE(early_exits)

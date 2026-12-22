@@ -3661,6 +3661,10 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     return zero_value(c, to)
 }
 
+@cold fn never_bool(c: *Checker) -> Operand {
+    return Operand.{ .type = .bool, .ref = REF_VALUE | check_emit(c, .eq, .bool, ir_const(c, .bool, 1), ir_const(c, .bool, 0)) }
+}
+
 fn check_convert(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     if o.type == .none or to == .none {
         note_poison(c, file, token)
@@ -5050,7 +5054,8 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
     if (a.type == OPERAND_NEVER) != (b.type == OPERAND_NEVER) {
         never := a.type == OPERAND_NEVER
         other := never_beside(c, if never then b else a)
-        return check_binary(c, file, token, kind, if never then other else a, if never then b else other)
+        r := check_binary(c, file, token, kind, if never then other else a, if never then b else other)
+        return if r.type == .bool and is_constant(r) then never_bool(c) else r
     }
     if kind in .{.eq, .ne} and (a.type == .nil or b.type == .nil) {
         p := if a.type == .nil then b else a
@@ -5456,7 +5461,7 @@ fn condition_of(c: *Checker, file: u32, node: u32, token: u32, o: Operand) -> Op
 
 @cold fn unary_non_value(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand) -> Operand {
     if a.type == OPERAND_NEVER and kind == .not {
-        return never_value(c, .bool)
+        return never_bool(c)
     }
     refuse_non_value(c, file, token, a)
     return poison
@@ -7057,7 +7062,7 @@ fn push_loop(c: *Checker, loop_in: Loop) {
 @noinline fn not_bool(c: *Checker, file: u32, token: u32, o_in: Operand) -> Operand {
     o := o_in
     if o.type == OPERAND_NEVER {
-        return never_value(c, .bool)
+        return never_bool(c)
     }
     if is_flagged(c, o) {
         o = unflag(c, file, token, o)
@@ -7866,6 +7871,21 @@ fn binds_generic(c: *Checker, file: u32, end: u32) -> bool {
     return false
 }
 
+fn next_param(kinds: [*]NodeKind, from: u32, end: u32) -> u32 {
+    depth: u32 = 0
+    for i in from..end {
+        k := kinds[i]
+        if k == .fn_start {
+            depth += 1
+        } else if list_starts[k] == .fn_start {
+            depth -= 1
+        } else if depth == 0 and is_param_node(k) {
+            return i
+        }
+    }
+    return end
+}
+
 fn rest_arg_type(c: *Checker, imported: bool, v: Operand) -> TypeId {
     if is_place(v) {
         return place_type(c, v)
@@ -7914,28 +7934,20 @@ fn has_reported(c: *Checker, kind: DiagnosticKind) -> bool {
 @cold fn refuses_generic_count(c: *Checker, file: u32, token: u32, gen: u32, nargs: int, ndiags: u32) -> bool {
     kinds := c.files[c.decls[gen].file].nodes.kinds
     first := params_first(c, gen)
+    end := params_end(c, gen, first)
     total: u32 = 0
     required: u32 = 0
-    open := false
-    depth: u32 = 0
-    for i in first + 1..params_end(c, gen, first) {
-        k := kinds[i]
-        if k == .fn_start {
-            depth += 1
-        } else if list_starts[k] == .fn_start {
-            depth -= 1
-        }
-        if depth != 0 or !is_param_node(k) {
-            open = open or depth == 0 and k == .variadic
-            continue
-        }
+    open := kinds[end - 1] == .variadic
+    i := next_param(kinds, first + 1, end)
+    while i != end {
         type_end := param_type_end(kinds, i)
         if type_end != NO_SLOT and kinds[type_end] == .rest_type {
             open = true
         } else {
             total += 1
-            required += u32(k in .{.param, .param_type})
+            required += u32(kinds[i] in .{.param, .param_type})
         }
+        i = next_param(kinds, i + 1, end)
     }
     if nargs >= required and (open or nargs <= total) {
         return false
@@ -7959,19 +7971,12 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nargs: i
     ok := true
     short := false
     arg: int = 0
-    depth: u32 = 0
-    for i in first + 1..end {
-        k := kinds[i]
-        if k == .fn_start {
-            depth += 1
-        } else if list_starts[k] == .fn_start {
-            depth -= 1
-        }
-        if depth != 0 or !is_param_node(k) {
-            continue
-        }
+    next := next_param(kinds, first + 1, end)
+    while next != end {
+        i := next
+        next = next_param(kinds, i + 1, end)
         if arg == nargs {
-            short = short or k in .{.param, .param_type}
+            short = short or kinds[i] in .{.param, .param_type}
             continue
         }
         a := first_arg + arg
@@ -8013,29 +8018,17 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nargs: i
 fn compact_args(c: *Checker, gen: u32, first_arg: int, nargs: int) -> int {
     gfile := c.decls[gen].file
     kinds := c.files[gfile].nodes.kinds
-    first := params_first(c, gen)
-    arg: u32 = 0
+    node := params_first(c, gen)
+    end := params_end(c, gen, node)
     kept: u32 = 0
-    depth: u32 = 0
-    for i in first + 1..params_end(c, gen, first) {
-        k := kinds[i]
-        if k == .fn_start {
-            depth += 1
-        } else if list_starts[k] == .fn_start {
-            depth -= 1
+    for i in 0..nargs {
+        if node != end {
+            node = next_param(kinds, node + 1, end)
         }
-        if depth != 0 or !is_param_node(k) or arg == nargs {
-            continue
-        }
-        if !is_dollar_param(c, gfile, i) {
-            c.stack[first_arg + kept] = c.stack[first_arg + arg]
+        if node == end or !is_dollar_param(c, gfile, node) {
+            c.stack[first_arg + kept] = c.stack[first_arg + i]
             kept += 1
         }
-        arg += 1
-    }
-    for a in arg..nargs {
-        c.stack[first_arg + kept] = c.stack[first_arg + a]
-        kept += 1
     }
     return kept
 }
@@ -8145,7 +8138,7 @@ fn same_params(c: *Checker, a: TypeId, b: TypeId) -> bool {
     la := c.types[a].arg0
     lb := c.types[b].arg0
     n := c.lists[la]
-    if c.lists[lb] != n {
+    if c.lists[lb] != n or (c.types[a].arg1 ^ c.types[b].arg1) & FN_REST != 0 {
         return false
     }
     for i in 1..n + 1 {
@@ -8182,6 +8175,14 @@ const RANK_OPTIONAL: u32 = 1
 const RANK_LITERAL: u32 = 2
 const RANK_EXACT: u32 = 3
 
+fn trailing_defaults(c: *Checker, decl: u32, params: u32) -> u32 {
+    n: u32 = 0
+    while n < params and c.members[c.decls[decl].members + params - 1 - n].value < MEMBER_NONE {
+        n += 1
+    }
+    return n
+}
+
 fn has_member(c: *Checker, type: TypeId, name: NameId) -> bool {
     if c.types[type].kind != TYPE_ENUM {
         return false
@@ -8203,7 +8204,7 @@ fn value_rank(c: *Checker, v: Operand, t: TypeId, receiver: bool) -> u32 {
         return if !check_is_float(c, t) then RANK_NONE else if v.type == .untyped_float and t == .f32 then RANK_EXACT else RANK_LITERAL
     }
     if v.type == .untyped_string {
-        return if t == .string then RANK_EXACT else if t == .cstring then RANK_LITERAL else RANK_NONE
+        return if t == .string then RANK_EXACT else if is_pointer(c, t) and points_to_bytes(c, t) then RANK_LITERAL else RANK_NONE
     }
     return if v.type == .enum_literal and has_member(c, t, NameId(v.ref)) then RANK_LITERAL else RANK_NONE
 }
@@ -8223,68 +8224,57 @@ fn match_rank(c: *Checker, v: Operand, t: TypeId, receiver: bool) -> u32 {
     return if value_rank(c, v, elem, receiver) != RANK_NONE then RANK_OPTIONAL else RANK_NONE
 }
 
-fn plain_score(c: *Checker, decl: u32, first_arg: int, nargs: int, receiver: bool) -> u32 {
+const KEY_BROKEN: u32 = 1
+const KEY_NO_DEFAULTS: u32 = 1
+const KEY_NO_REST: u32 = 2
+const KEY_PLAIN: u32 = 4
+const KEY_RANK: u32 = 8
+
+fn match_key(c: *Checker, decl: u32, gen: u32, first_arg: int, nargs: int, receiver: bool) -> u32 {
     fn_ := c.decls[decl].type
     if fn_ == .none or c.types[fn_].kind != TYPE_FN {
-        return RANK_NONE
+        return 0
     }
     list := c.types[fn_].arg0
-    if c.lists[list] != nargs or c.types[fn_].arg1 & (FN_VARIADIC | FN_REST) != 0 {
-        return RANK_NONE
-    }
-    score := RANK_EXACT
-    for i in 0..c.lists[list] {
-        r := match_rank(c, c.stack[first_arg + i].operand, TypeId(c.lists[list + 1 + i]), receiver and i == 0)
-        score = if r < score then r else score
-    }
-    return score
-}
+    n := c.lists[list]
+    rest := if c.types[fn_].arg1 & FN_REST then TypeId(c.types[c.lists[list + n]].arg0) else .none
+    open := rest != .none or c.types[fn_].arg1 & FN_VARIADIC != 0
+    named := n - u32(rest != .none)
 
-fn generic_score(c: *Checker, gen: u32, inst: u32, first_arg: int, nargs: int, receiver: bool) -> u32 {
-    gfile := c.decls[gen].file
-    kinds := c.files[gfile].nodes.kinds
-    fn_ := c.decls[inst].type
-    if fn_ == .none or c.types[fn_].kind != TYPE_FN {
-        return RANK_NONE
-    }
-    list := c.types[fn_].arg0
-    first := params_first(c, gen)
-    arg: u32 = 0
-    k: u32 = 0
-    score := RANK_EXACT
-    depth: u32 = 0
-    for i in first + 1..params_end(c, gen, first) {
-        kind := kinds[i]
-        if kind == .fn_start {
-            depth += 1
-        } else if list_starts[kind] == .fn_start {
-            depth -= 1
+    kinds := c.files[c.decls[decl].file].nodes.kinds
+    first := params_first(c, decl)
+    end := if gen != 0 then params_end(c, decl, first) else first
+    node := first
+    given: u32 = 0
+    rank := RANK_EXACT
+    for i in 0..nargs {
+        if node != end {
+            node = next_param(kinds, node + 1, end)
         }
-        if depth != 0 or !is_param_node(kind) {
+        if node != end and is_dollar_param(c, c.decls[decl].file, node) {
             continue
         }
-        if arg == nargs {
-            return RANK_NONE
+        if given == named and !open {
+            return 0
         }
-        if !is_dollar_param(c, gfile, i) {
-            r := match_rank(c, c.stack[first_arg + arg].operand, TypeId(c.lists[list + 1 + k]), receiver and arg == 0)
-            score = if r < score then r else score
-            k += 1
+        if given < named or rest != .none {
+            r := match_rank(c, c.stack[first_arg + i].operand, if given < named then TypeId(c.lists[list + 1 + given]) else rest, receiver and i == 0)
+            rank = if r < rank then r else rank
         }
-        arg += 1
+        given += u32(given < named)
     }
-    return if arg == nargs then score else RANK_NONE
+    if rank == RANK_NONE or given + trailing_defaults(c, decl, n) < named {
+        return 0
+    }
+    return rank * KEY_RANK + (if gen == 0 then KEY_PLAIN else 0) + (if open then 0 else KEY_NO_REST) + (if given == named then KEY_NO_DEFAULTS else 0)
 }
-
-const KEY_BROKEN: u32 = 1
 
 fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, nargs: int, inst: *u32, receiver: bool) -> u32 {
     d := &c.decls
     inst.* = 0
     if !d[m].flags.generic {
         need(c, m, file, token)
-        s := plain_score(c, m, first_arg, nargs, receiver)
-        return if s == RANK_NONE then 0 else 2 * s + 1
+        return match_key(c, m, 0, first_arg, nargs, receiver)
     }
     base := u32(c.generic_args.len)
     ndiags := u32(c.diags.len)
@@ -8295,7 +8285,7 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
         inst.* = instance_of(c, m, base, file, token, true)
         _ = settle_instance(c, file, token, inst.*)
         f := d[inst.*].flags
-        key = if f.rejected then 0 else if f.broken then KEY_BROKEN else 2 * generic_score(c, m, inst.*, first_arg, nargs, receiver)
+        key = if f.rejected then 0 else if f.broken then KEY_BROKEN else match_key(c, inst.*, m, first_arg, nargs, receiver)
     } else {
         c.generic_args.resize(base)
     }
@@ -8522,15 +8512,10 @@ fn refuse_layouts(c: *Checker, file: u32, list: u32, first_arg: int, mask: u64) 
         }
         nargs = n
     }
-    defaults: u32 = 0
-    if d[decl].flags.defaults {
-        while defaults < n and c.members[d[decl].members + n - 1 - defaults].value < MEMBER_NONE {
-            defaults += 1
-        }
-    }
-    if nargs > n or nargs + defaults < n {
+    if nargs != n {
         variadic := c.types[fn_].arg1 & FN_VARIADIC != 0
-        if !variadic or nargs + defaults < n {
+        defaults := if d[decl].flags.defaults then trailing_defaults(c, decl, n) else 0
+        if nargs + defaults < n or nargs > n and !variadic {
             kind: DiagnosticKind = if variadic then DiagnosticKind.arg_count_variadic else DiagnosticKind.arg_count
             report(c, file, token, kind, if variadic then n - defaults else n, u32(nargs))
             return poison
@@ -9620,7 +9605,8 @@ fn in_range(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) -> O
     if x.type == .none or lo.type == .none or hi.type == .none {
         return poison
     }
-    if x.type == OPERAND_NEVER {
+    never := x.type == OPERAND_NEVER
+    if never {
         x = never_beside(c, lo)
     }
     if !is_place(x) and !is_value_type(x.type) {
@@ -9641,7 +9627,8 @@ fn in_range(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) -> O
         return poison
     }
     high := check_binary(c, file, hi_token, if inclusive then NodeKind.le else NodeKind.lt, held(c, kept), hi)
-    return join_bools(c, .and, low, high)
+    both := join_bools(c, .and, low, high)
+    return if never and both.type == .bool and is_constant(both) then never_bool(c) else both
 }
 
 @noinline fn unwrap_flagged(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
@@ -11162,19 +11149,9 @@ fn dot_call_follows(c: *Checker, file: u32, token: u32) -> bool {
 fn first_param_type(c: *Checker, gen: u32) -> u32 {
     kinds := c.files[c.decls[gen].file].nodes.kinds
     first := params_first(c, gen)
-    nest: u32 = 0
-    for i in first + 1..params_end(c, gen, first) {
-        k := kinds[i]
-        if k == .fn_start {
-            nest += 1
-        } else if list_starts[k] == .fn_start {
-            nest -= 1
-        }
-        if nest == 0 and is_param_node(k) {
-            return param_type_end(kinds, i)
-        }
-    }
-    return NO_SLOT
+    end := params_end(c, gen, first)
+    i := next_param(kinds, first + 1, end)
+    return if i != end then param_type_end(kinds, i) else NO_SLOT
 }
 
 fn receiver_depth(c: *Checker, file: u32, token: u32) -> u32 {
