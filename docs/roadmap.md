@@ -112,7 +112,7 @@ Each feature is followed by a refactor that uses it to its fullest extent in the
   - Overloads: a call to an overloaded function can't leave out a default argument or use a rest parameter.
   - Compile time: a default, an enum value or an array length can't call a function (name the result with a `const` first). `const K: [2]int = 3` is refused, though a local `[2]int` may be filled with one value. A constant can't be an optional that a call computes. A struct or an array constant can't be an argument of a function that returns a type. `$` parameters take types and integers only, and have no defaults. `sizeof(TYPES[0])` is a syntax error (`const T := TYPES[0]`).
   - Others: `for x, i in 5..8`; `switch` on a `string` (`if` and `else if` with `==`); a function without a result whose body is `=> switch …` (braces).
-  - Decided in November and in no step yet: tagged unions, matrices, `continue` to another arm of a `switch`, `==` on whole arrays, anonymous unions, and declarations inside a function.
+  - Decided in November and in no step yet: tagged unions, matrices, `continue` to another arm of a `switch`, `==` on whole arrays, and declarations inside a function.
 - **Questions these left for the owner** (asked 2026-12-22).
   - What a checked optional counts as for overloads and `$T`. After `if r == nil { return }`, a struct's `?P` counts as `P`, but `?int`, `?bool`, `?*T` and an optional enum still count as optional, so `show(r)` fails with two `show` functions and works with one. Proposed: the value first, then the optional, as in Kotlin.
   - How a call to an overloaded function ranks a function that needs a default argument or a rest parameter against one that doesn't.
