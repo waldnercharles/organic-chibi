@@ -6915,7 +6915,7 @@ fn is_bare_dollar(c: *Checker, file: u32, end: u32) -> bool {
 }
 
 fn is_type_decl_node(kind: NodeKind) -> bool {
-    return kind in .{.struct, .packed, .enum, .union}
+    return kind in .{.struct, .opaque, .packed, .enum, .union}
 }
 
 fn has_union_tag(kinds: [*]NodeKind, first: u32, root: u32) -> bool {
@@ -10514,7 +10514,9 @@ fn dot_call_follows(c: *Checker, file: u32, token: u32) -> bool {
 @cold fn refuse_member(c: *Checker, file: u32, token: u32, type: u32) -> Operand {
     f := &c.files[file]
     id := f.tokens.ids[token]
-    if f.tokens.kinds[token + 1] != .lparen or !in_body(c) or c.named[id].decl != 0 {
+    if f.tokens.kinds[token + 1] != .lparen and is_opaque(c, TypeId(type)) {
+        report(c, file, token, .no_members, u32(c_opaque_reason(c, c.types[type].arg0)), type)
+    } else if f.tokens.kinds[token + 1] != .lparen or !in_body(c) or c.named[id].decl != 0 {
         report(c, file, token, .no_member, id, type)
     } else if c.named[id].guarded == 0 {
         report_unknown(c, file, token, .no_member, id, id, type)
@@ -17171,10 +17173,10 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     .variadic => {
                         push(c, token, OPERAND_VARIADIC, 0)
                     }
-                    .struct, .packed, .enum, .union, .const_init, .const_type_init => {
+                    .struct, .opaque, .packed, .enum, .union, .const_init, .const_type_init => {
                         if inside {
                             check_unsupported(c, file, i)
-                        } else if kind == .struct {
+                        } else if kind in .{.struct, .opaque} {
                             close_struct(c, decl, file)
                         } else if kind == .packed {
                             close_packed(c, decl, file)
@@ -19584,6 +19586,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
             }
             if kind in .{DECL_STRUCT, DECL_ENUM, DECL_UNION} {
                 d[id].type = add_type(c, decl_type_kind(kinds, first, root), id, 0)
+                d[id].flags.opaque = kinds[root] == .opaque
             }
             if held {
                 d[id].guard = guard
@@ -21226,7 +21229,7 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
                 write(out, ": ")
                 print_type(out, c, TypeId(c.types[type].arg1))
             }
-            write_cstring(out, if d[decl].member_count != 0 then "" else " {}")
+            write_cstring(out, if d[decl].member_count != 0 or d[decl].flags.opaque then "" else " {}")
             print_members(out, c, decl, " { ", " }")
         }
         DECL_ENUM, DECL_UNION => {

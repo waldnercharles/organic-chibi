@@ -2268,7 +2268,14 @@ fn parse_struct(p: *Parser, named: bool) {
         return
     }
 
-    packed := p.tokens.kinds[p.pos] == .colon
+    next := p.tokens.kinds[p.pos]
+    if named and !(next in .{.lbrace, .colon}) and ends_statement(p) and p.out.kinds[p.count - 1] != .type_params {
+        parser_emit(p, .opaque, name)
+        p.depth -= 1
+        return
+    }
+
+    packed := next == .colon
     if packed {
         colon := p.pos
         p.pos += 1

@@ -4618,7 +4618,7 @@ fn c_emit_record(r: *CReader, w: *Writer, i: u32) {
         }
         write(w, "\n}\n")
     } else {
-        write(w, " {}\n")
+        write(w, if full then " {}\n" else "\n")
     }
     tag := rec.typedef_name == .none and rec.tag != .none
     r.items.push(CItem.{
@@ -5636,7 +5636,6 @@ fn c_declare(c: *Checker, r: *CReader, file: u32) {
             if u32(d.len) == before + 1 {
                 decl = before
                 d[decl].flags.imported = true
-                d[decl].flags.opaque = item.opaque != 0
                 d[decl].name = if item.spelling != .none then item.spelling else item.text
             }
         }
@@ -5654,7 +5653,8 @@ fn c_declare(c: *Checker, r: *CReader, file: u32) {
             }
         }
     }
-    return .none
+    reason := "it is declared without a body"
+    return names_intern(c.names, reason.ptr, u32(reason.len))
 }
 
 fn c_strip(names: *Names, prefixes: []string, name: NameId) -> NameId {

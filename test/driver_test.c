@@ -806,7 +806,8 @@ static const BadImport BAD_IMPORTS[] = {
       "    w.* = r.next_shut(w)!!.*\n"
       "    return r.count_over(o)\n"
       "}\n"
-      "_ = sizeof(r.shut)\n",
+      "_ = sizeof(r.shut)\n"
+      "fn k(w: *r.shut, o: *r.over) -> i32 => w.size + o.size\n",
       "%1$s/no_layout.chibi:2:25: `shut` works only through a pointer: the header declares it without a body\n"
       "%1$s/no_layout.chibi:2:36: `struct over` works only through a pointer: it needs an alignment chibi can't give it\n"
       "%1$s/no_layout.chibi:3:24: `uneven` works only through a pointer: it needs an alignment chibi can't give it\n"
@@ -818,7 +819,9 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/no_layout.chibi:11:6: `shut` works only through a pointer: the header declares it without a body\n"
       "%1$s/no_layout.chibi:13:6: `shut` works only through a pointer: the header declares it without a body\n"
       "%1$s/no_layout.chibi:13:27: `shut` works only through a pointer: the header declares it without a body\n"
-      "%1$s/no_layout.chibi:16:14: `shut` works only through a pointer: the header declares it without a body\n" },
+      "%1$s/no_layout.chibi:16:14: `shut` works only through a pointer: the header declares it without a body\n"
+      "%1$s/no_layout.chibi:17:42: the members of `shut` aren't known here: the header declares it without a body\n"
+      "%1$s/no_layout.chibi:17:51: the members of `struct over` aren't known here: it needs an alignment chibi can't give it\n" },
     { "macros.chibi",
       "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_CLAMP\n_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n"
       "_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LEN\n_ = sh.SH_PAIRS\n_ = sh.SH_MARK\n_ = sh.SH_MUST\n_ = sh.counter\n_ = sh.SH_DEEP_96\n",

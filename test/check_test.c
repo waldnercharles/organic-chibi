@@ -679,6 +679,21 @@ static const Case DECLARATIONS[] = {
         "const U: ?int = 3\n"
         "const S = \"yes\"\n",
     },
+    { "struct Window\n"
+      "struct Sprite;\n"
+      "struct Brace\n"
+      "{\n"
+      "    next: ?*Window\n"
+      "}\n"
+      "struct Empty {}\n"
+      "$if true { struct Hidden }\n"
+      "fn show(w: *Window, s: ?*Sprite, h: *Hidden) {}\n",
+      "struct Window\n"
+      "struct Sprite\n"
+      "struct Brace { next: ?*Window }\n"
+      "struct Empty {}\n"
+      "struct Hidden\n"
+      "fn show(w: *Window, s: ?*Sprite, h: *Hidden) -> void\n" },
 };
 
 static const Case ERRORS[] = {
@@ -6687,6 +6702,60 @@ static const Case ERRORS[] = {
       "fn bytes(n: int) -> [3]u8\n"
       "fn fill(d: []u8, s: string, a: [3]u8, g: *[..]u8, z: cstring) -> void\n"
       "fn rows(a: @soa []P, b: @soa []P, c: []P, w: [][3]u8, s: [3]u8) -> void\n" },
+    { "struct Window\n"
+      "struct Sprite;\n"
+      "struct Empty {}\n"
+      "pub struct Shown\n"
+      "struct Holder { n: int, w: Window, list: [2]Window, next: ?*Window }\n"
+      "union Either { n: int, w: Window }\n"
+      "struct Pair($T: type) { first: ?*T, second: T }\n"
+      "$if true { struct Hidden }\n"
+      "w: Window\n"
+      "p: [*]Window = undefined\n"
+      "fn f(w: Window) {}\n"
+      "fn g(w: *Window, s: ?*Sprite) -> ?*Window {\n"
+      "    x := w.*\n"
+      "    w.* = w.*\n"
+      "    w.size = 3\n"
+      "    y := w.size\n"
+      "    z := Window.{}\n"
+      "    n := sizeof(Window) + sizeof(Empty)\n"
+      "    m := sizeof(*Window)\n"
+      "    return if s == nil then w else w.next()\n"
+      "}\n"
+      "fn pair(p: Pair(Window)) {}\n"
+      "fn hidden(h: *Hidden, s: *Shown) {}\n",
+      "a:5:25: `Window` works only through a pointer: it is declared without a body\n"
+      "a:5:36: `Window` works only through a pointer: it is declared without a body\n"
+      "a:6:24: `Window` works only through a pointer: it is declared without a body\n"
+      "a:7:37: `Window` works only through a pointer: it is declared without a body\n"
+      "a:9:4: `Window` works only through a pointer: it is declared without a body\n"
+      "a:10:4: `Window` works only through a pointer: it is declared without a body\n"
+      "a:11:6: `Window` works only through a pointer: it is declared without a body\n"
+      "a:13:11: `Window` works only through a pointer: it is declared without a body\n"
+      "a:14:6: `Window` works only through a pointer: it is declared without a body\n"
+      "a:14:12: `Window` works only through a pointer: it is declared without a body\n"
+      "a:15:7: the members of `Window` aren't known here: it is declared without a body\n"
+      "a:16:12: the members of `Window` aren't known here: it is declared without a body\n"
+      "a:17:10: `Window` works only through a pointer: it is declared without a body\n"
+      "a:18:17: `Window` works only through a pointer: it is declared without a body\n"
+      "a:20:38: `Window` has no member `next`\n"
+      "a:22:12: this call makes `Pair(Window)`, which has errors\n"
+      "struct Window\n"
+      "struct Sprite\n"
+      "struct Empty {}\n"
+      "pub struct Shown\n"
+      "struct Holder { n: int, w: ?, list: ?, next: ?*Window }\n"
+      "union Either { n: int, w }\n"
+      "struct Pair is generic\n"
+      "struct Hidden\n"
+      "w = ?\n"
+      "p = ?\n"
+      "fn f(w: Window) -> void\n"
+      "fn g(w: *Window, s: ?*Sprite) -> ?*Window\n"
+      "fn pair(p: Pair(Window)) -> void\n"
+      "fn hidden(h: *Hidden, s: *Shown) -> void\n"
+      "struct Pair(Window) { first: ?*Window, second: ? }\n" },
 };
 
 static const Case BODIES[] = {
@@ -21589,6 +21658,16 @@ static const Case QUOTES[] = {
       "fn make is generic\n"
       "fn quoted() -> int\n"
       "fn make($T = u16)(x: int) -> code\n" },
+    { "fn handles(name: string) -> code => $code {\n"
+      "    struct $name\n"
+      "    struct $(name, \"_ref\")\n"
+      "}\n"
+      "$handles(\"Tex\")\n"
+      "fn f(r: *Tex_ref, t: *Tex) -> *Tex => t\n",
+      "fn handles(name: string) -> code\n"
+      "fn f(r: *Tex_ref, t: *Tex) -> *Tex\n"
+      "struct Tex\n"
+      "struct Tex_ref\n" },
 };
 
 static const Case MEMORY[] = {

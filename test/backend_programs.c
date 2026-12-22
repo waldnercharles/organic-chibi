@@ -9639,6 +9639,19 @@ const char METHOD_CALLS[] =
     "    r = r +% box.mc_paint(if a & 1 == 0 then .low else .top) +% box.mc_all(.{ 1, .[1, 2, 3] }, .{ 2, .[b, b, b] }) *% 5\n"
     "    r = r *% 7 +% p.mc_rows(.[.{ 1, .[1, 2, 3] }, .{ b, .[1, 2, 3] }]) +% box.mc_bits(.{ .low = 5, .inner = .{ 1, 2 } })\n"
     "    return r *% 3 +% box.mc_maybe(.{ 4, .[1, 2, 3] }) +% box.mc_maybe(nil) *% 11\n"
+    "}\n"
+    "\n"
+    "struct McHandle\n"
+    "\n"
+    "fn mc_open(p: *McBox) -> *McHandle => bitcast(*McHandle, p)\n"
+    "fn mc_read(h: *McHandle) -> int => bitcast(*McBox, h).n\n"
+    "fn mc_shift(h: ?*McHandle, by: int) -> int => if h != nil then h.mc_read() +% by else -1\n"
+    "\n"
+    "fn mc7(a: int, b: int) -> int {\n"
+    "    box := McBox.{ a, .[1, 2, 3] }\n"
+    "    h := mc_open(&box)\n"
+    "    box.n = box.n *% b\n"
+    "    return h.mc_read() *% 3 +% mc_shift(h, b) +% mc_shift(nil, b)\n"
     "}\n";
 
 const char EARLY_EXITS[] =
