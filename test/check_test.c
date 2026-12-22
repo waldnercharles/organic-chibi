@@ -15632,6 +15632,22 @@ static const Case COMPILE_TIME[] = {
       "const N: int = 4\n"
       "g: [4]u8\n" },
     { "struct Pair { a: int, b: int }\n"
+      "fn sum(p: Pair) -> int => p.a + p.b\n"
+      "fn twice(n: int) -> int => n * 2\n"
+      "const N := 21\n"
+      "const P := Pair.{ .a = 3, .b = 4 }\n"
+      "const A := N.twice()\n"
+      "const B: u8 = u8(P.sum())\n"
+      "g: [B]u8\n",
+      "struct Pair { a: int, b: int }\n"
+      "fn sum(p: Pair) -> int\n"
+      "fn twice(n: int) -> int\n"
+      "const N = 21\n"
+      "const P: Pair = .{ 3, 4 }\n"
+      "const A: int = 42\n"
+      "const B: u8 = 7\n"
+      "g: [7]u8\n" },
+    { "struct Pair { a: int, b: int }\n"
       "enum Color: u8 { red, green, blue }\n"
       "fn sum_to(n: int) -> int {\n"
       "    total := 0\n"

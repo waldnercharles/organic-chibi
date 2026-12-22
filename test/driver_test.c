@@ -395,6 +395,7 @@ static const char SHAPES_H[] =
 static const char SHAPES[] =
     "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
     "\n"
+    "const RED := sh.SH_RGB(255, 0, 0)\n"
     "fn compare(a: ?*void, b: ?*void) -> i32 {\n"
     "    x := bitcast(*i32, a!!).*\n"
     "    y := bitcast(*i32, b!!).*\n"
@@ -423,7 +424,7 @@ static const char SHAPES[] =
     "w: u8 = sh.SH_COUNT\n"
     "o: sh.SH_PAIR = .{ .x = 5, .y = 6 }\n"
     "_ = sh.printf(\"%d %u %llu %.3f %.3f %d %d %d\\n\", i32(w), sh.SH_MASK, sh.SH_WIDE, f64(sh.SH_HALF), sh.SH_SCALE, i32(sh.SH_BYTE), i32(sh.version), o.y)\n"
-    "_ = sh.printf(\"%d %.1f %u %d %d\\n\", sh.SH_RGB(1, 2, 3), sh.SH_MAX(3, 2.5), sh.SH_MAX(-1, u32(1)), sh.SH_MAX(u8(200), -1), i32(sh.SH_IS_SET(5, 4)))\n"
+    "_ = sh.printf(\"%d %d %.1f %u %d %d\\n\", RED, sh.SH_RGB(1, 2, 3), sh.SH_MAX(3, 2.5), sh.SH_MAX(-1, u32(1)), sh.SH_MAX(u8(200), -1), i32(sh.SH_IS_SET(5, 4)))\n"
     "_ = sh.SH_SAY(sh.SH_NAME)\n"
     "_ = sh.SH_PUT(\"put\")\n"
     "_ = sh.SH_SHOW(\"shown\")\n"
@@ -448,7 +449,7 @@ static const char SHAPES[] =
     "_ = sh.printf(\"%d %d %d %llu %d %d %.2f\\n\", i32(handle == nil), i32(sh.SH_SET(5)), k, sh.SH_LIMIT, sh.SH_LOW, sh.SH_STEP, f64(sh.SH_QUARTER))\n"
     "_ = sh.printf(\"%d %d\\n\", sh.SH_DEEP_32(5), sh.SH_SUM_64(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))\n";
 
-static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\n66051 3.0 4294967295 200 1\nshapes!\nput\n<shown>\nout\n3 8 200 8 7 258\n5 6 2 1 7\ntold\none\ntwo\n1 1 7 8589934592 -3 16 0.25\n5 64\n";
+static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\n16711680 66051 3.0 4294967295 200 1\nshapes!\nput\n<shown>\nout\n3 8 200 8 7 258\n5 6 2 1 7\ntold\none\ntwo\n1 1 7 8589934592 -3 16 0.25\n5 64\n";
 
 static const char AREA[] =
     "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"

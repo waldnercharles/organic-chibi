@@ -16167,7 +16167,8 @@ fn abandon_body(c: *Checker, outer: *Outer) {
 }
 
 fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
-    f := &c.files[c.decls.files[decl]]
+    file := c.decls.files[decl]
+    f := &c.files[file]
     kinds := f.nodes.kinds
     if kinds[first] in .{.quote_start, .type_expr_start} {
         return true
@@ -16176,12 +16177,20 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
         if kinds[i] in .{.quote_start, .index, .type_expr_start} {
             return true
         }
-        if kinds[i] == .call_args and kinds[i - 1] == .name {
-            id := f.tokens.ids[f.nodes.tokens[i - 1]]
-            callee := c.package_names[id]
-            if callee != 0 and c.decls.kinds[callee] == DECL_FN or callee == 0 and (c.guarded and c.guarded!![id] != 0 or c.gens_done < c.gens.len) {
+        if kinds[i] != .call_args or !(kinds[i - 1] in .{.name, .field}) {
+            continue
+        }
+        id := f.tokens.ids[f.nodes.tokens[i - 1]]
+        callee := c.package_names[id]
+        if callee != 0 and c.decls.kinds[callee] == DECL_FN {
+            return true
+        }
+        if kinds[i - 1] == .field {
+            if kinds[i - 2] == .name and c.c_imports.len != 0 and c_import_named(c, file, f.tokens.ids[f.nodes.tokens[i - 2]]) != NO_COUNT {
                 return true
             }
+        } else if callee == 0 and (c.guarded and c.guarded!![id] != 0 or c.gens_done < c.gens.len) {
+            return true
         }
     }
     return false
