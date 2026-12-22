@@ -855,7 +855,7 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
         if nx == EVAL_C_INTS {
             return EVAL_C_SIGNATURE
         }
-        if (is_pointer(c, type) or is_nilable(c, type)) and v != 0 and !eval_foreign(e, v, 0) and !eval_valid(e, v, 0) {
+        if v == 0 and is_pointer(c, type) or v != 0 and (is_pointer(c, type) or is_nilable(c, type)) and !eval_foreign(e, v, 0) and !eval_valid(e, v, 0) {
             return EVAL_ACCESS
         }
         x[nx] = v

@@ -3027,7 +3027,7 @@ fn soa_column(c: *Checker, x: *SoaElem, k: u32) -> u32 {
 fn move_field(c: *Checker, field: TypeId, to: u32, from: u32) {
     if is_aggregate(c, field) {
         emit(c, .copy, field, to, from)
-    } else {
+    } else if field != .none {
         check_store_at(c, field, to, check_load_at(c, field, from))
     }
 }
@@ -3676,6 +3676,11 @@ fn unify(c: *Checker, file: u32, token: u32, a: *Operand, b: *Operand) -> TypeId
 
     type := peer_type(c, a.type, b.type)
     if is_untyped(type) {
+        if is_context_literal(a.type) or is_context_literal(b.type) {
+            literal := if is_context_literal(a.type) then a.* else b.*
+            _ = check_convert(c, file, token, literal, if type == .untyped_int then .i64 else .f32)
+            return .none
+        }
         a.type = type
         b.type = type
         return type
@@ -5309,17 +5314,22 @@ fn lay_out_packed(c: *Checker, decl: u32, file: u32, backing: TypeId) {
     layout := reserve_list(c, 1 + 2 * (end - first))
     offset: u32 = 0
     ok := backing != .none
+    bits := if ok then c.types[backing].arg0 else 64
     for i in first..end {
-        m := c.members[i]
+        m := &c.members[i]
         width := packed_width(c, m.type)
         if width == 0 and m.type != .none {
             report(c, file, c.files[file].nodes.tokens[m.node], .packed_field, 0, u32(m.type))
         }
         ok = ok and width != 0
+        fits := width != 0 and offset + width <= bits
         at := layout + 2 + 2 * (i - first)
-        c.lists[at] = offset
+        c.lists[at] = if fits then offset else 0
         c.lists[at + 1] = 0
         offset += width
+        if !fits {
+            m.type = .none
+        }
     }
     c.lists[layout + 1] = if backing != .none then u32(check_type_size(c, backing)) else 1
     c.decls[decl].value = layout
@@ -5328,7 +5338,7 @@ fn lay_out_packed(c: *Checker, decl: u32, file: u32, backing: TypeId) {
     }
 }
 
-fn close_packed(c: *Checker, decl: u32, file: u32) {
+@noinline fn close_packed(c: *Checker, decl: u32, file: u32) {
     m := list_start(c, .struct_start)
     backing := if m + 1 < c.stack.len and c.stack[m + 1].operand.type == OPERAND_BACKING then TypeId(c.stack[m + 1].operand.ref) else .none
     first := collect_members(c, file, m + 1, .duplicate_member)
@@ -5337,7 +5347,7 @@ fn close_packed(c: *Checker, decl: u32, file: u32) {
     c.scratch.resize(c.stack[m].operand.ref)
     pop_to(c, m)
     index_members(c, decl, first)
-    c.types[c.decls[decl].type].arg1 = u64(backing)
+    c.types[c.decls[decl].type].arg1 = u64(if backing != .none then backing else .u64)
     lay_out_packed(c, decl, file, backing)
 }
 
@@ -5350,7 +5360,7 @@ fn member_after(c: *Checker, i: int) -> bool {
     return false
 }
 
-fn close_enum(c: *Checker, decl: u32, file: u32) {
+@noinline fn close_enum(c: *Checker, decl: u32, file: u32) {
     m := list_start(c, .enum_start)
     backing := if m + 1 < c.stack.len and c.stack[m + 1].operand.type == OPERAND_BACKING then TypeId(c.stack[m + 1].operand.ref) else .none
     c.types[c.decls[decl].type].arg1 = u64(backing)
@@ -5502,7 +5512,7 @@ fn lay_out_union(c: *Checker, decl: u32, file: u32) {
     f.no_zero = f.no_zero or no_zero
 }
 
-fn close_union(c: *Checker, decl: u32, file: u32) {
+@noinline fn close_union(c: *Checker, decl: u32, file: u32) {
     m := list_start(c, .union_start)
     tag := if m + 1 < c.stack.len and c.stack[m + 1].operand.type == OPERAND_BACKING then TypeId(c.stack[m + 1].operand.ref) else .none
     untagged := is_struct(c, c.decls[decl].type)
@@ -6628,9 +6638,6 @@ fn argument_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
     if is_place(v) {
         return place_type(c, v)
     }
-    if v.type == .type {
-        return .type
-    }
     return check_value_type(c, file, token, v)
 }
 
@@ -6918,7 +6925,7 @@ fn add_instance(c: *Checker, slot: InstanceSlot) {
 fn call_type_fn(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first_arg: int, nargs: int) -> Operand {
     for i in first_arg..first_arg + nargs {
         v := c.stack[i].operand
-        if v.type != .type and !is_constant(v) {
+        if v.type != .type and (is_place(v) or !is_constant(v)) {
             report(c, file, c.stack[i].token, .not_constant, 0, 0)
             return poison
         }
@@ -10054,7 +10061,7 @@ fn load_place(c: *Checker, o: Operand) -> Operand {
 }
 
 fn field_mask(width: u32) -> u64 {
-    return ~u64(0) >> (64 - width)
+    return ~u64(0) >> (64 - width & 63)
 }
 
 @noinline fn extract_field(c: *Checker, packed: TypeId, x: Operand, offset: u32, field: TypeId) -> Operand {
@@ -10114,7 +10121,7 @@ fn field_mask(width: u32) -> u64 {
     field := c.members[member].type
     offset := at.offset + c.lists[field_layout(c, decl, member)]
     if (place or chained) and is_place(at.container) {
-        return new_bit_place(c, at.container, at.packed, offset, field)
+        return if field != .none then new_bit_place(c, at.container, at.packed, offset, field) else poison
     }
     x := if is_place(at.container) then load_place(c, at.container) else at.container
     return extract_field(c, at.packed, x, offset, field)
@@ -11538,7 +11545,7 @@ fn fill_items(c: *Checker, file: u32, first: int, n: int, xs: Operand, elem: Typ
         }
         if ok and member != NO_SLOT {
             field := c.members[member].type
-            given |= 1 << (member - first)
+            given |= 1 << (member - first & 63)
             v := if packed_width(c, field) == 0 then poison else check_convert(c, file, c.stack[k].token, c.stack[k].operand, field)
             ok = v.type != .none
             offset := c.lists[field_layout(c, decl, member)]
@@ -11553,7 +11560,7 @@ fn fill_items(c: *Checker, file: u32, first: int, n: int, xs: Operand, elem: Typ
     }
     for i in 0..count {
         mem := c.members[first + i]
-        if !(given >> i & 1) and mem.value < MEMBER_NONE {
+        if !(given >> (i & 63) & 1) and mem.value < MEMBER_NONE {
             constant |= (exact_bits(&c.exacts, mem.value) & field_mask(packed_width(c, mem.type))) << c.lists[field_layout(c, decl, first + i)]
         }
     }
@@ -15047,8 +15054,11 @@ fn write_hole_part(c: *Checker, o: Operand, out: ?[*]u8) -> u64 {
     }
 
     v := value_of(o)
+    if !is_int(c, o.type) or !exact_is_int(&c.exacts, v) {
+        return HOLE_INVALID
+    }
     negative := exact_sign(&c.exacts, v) < 0
-    if !is_int(c, o.type) or !exact_is_int(&c.exacts, v) or !exact_fits(&c.exacts, v, 64, negative) {
+    if !exact_fits(&c.exacts, v, 64, negative) {
         return HOLE_INVALID
     }
     left := exact_bits(&c.exacts, v)
