@@ -637,6 +637,7 @@ struct CItem {
     decl: u32,
     alias: u32,
     stub: u8,
+    opaque: u8,
     kind: CNameKind,
     changed: bool,
     tag: bool,
@@ -4562,6 +4563,7 @@ fn c_write_pointer(r: *CReader, w: *Writer, t: u32, pos: u8) -> void {
     elem := r.types[t].arg0
     flags := r.types[t].flags
     target := c_resolve(r, elem)
+    many := flags & TF_MANY != 0 and !(r.types[target].kind == TY_RECORD and c_record_stub(r, r.types[target].arg0) != 0)
     if c_optional(r, t, pos) {
         write_byte(w, '?')
     }
@@ -4573,7 +4575,7 @@ fn c_write_pointer(r: *CReader, w: *Writer, t: u32, pos: u8) -> void {
         write(w, "*void")
     } else if elem == T_CONST_CHAR {
         write(w, "cstring")
-    } else if elem == T_CHAR or flags & TF_MANY != 0 {
+    } else if elem == T_CHAR or many {
         write(w, "[*]")
         c_write_type(r, w, if elem == T_CHAR then T_INTS + U8 else elem, POS_OTHER)
     } else {
@@ -4648,6 +4650,7 @@ fn c_emit_record(r: *CReader, w: *Writer, i: u32) {
         .text = rec.name,
         .spelling = rec.spelling,
         .fallback = if tag then rec.name else .none,
+        .opaque = if full then 0 else if rec.complete then rec.stub else STUB_INCOMPLETE,
         .tag = tag,
     })
 }
@@ -5659,12 +5662,25 @@ fn c_declare(c: *Checker, r: *CReader, file: u32) {
             if u32(d.len) == before + 1 {
                 decl = before
                 d[decl].flags.imported = true
+                d[decl].flags.opaque = item.opaque != 0
                 d[decl].name = if item.spelling != .none then item.spelling else item.text
             }
         }
         item.decl = decl
         s += 1
     }
+}
+
+@cold fn c_opaque_reason(c: *Checker, decl: u32) -> NameId {
+    for imp in c.c_imports {
+        for item in imp.items {
+            if item.decl == decl and item.opaque != 0 {
+                reason := if item.opaque == STUB_INCOMPLETE then "the header declares it without a body" else STUB_TEXTS[item.opaque]
+                return names_intern(c.names, reason.ptr, u32(reason.len))
+            }
+        }
+    }
+    return .none
 }
 
 fn c_strip(names: *Names, prefixes: []string, name: NameId) -> NameId {

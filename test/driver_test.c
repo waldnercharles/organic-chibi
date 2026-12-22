@@ -565,6 +565,7 @@ static const char RECORDS_H[] =
     "struct taken { int pad_0; char a; _Alignas(8) char b; struct { int x; }; char anon_1; short y : 9; };\n"
     "typedef struct { float x, y; } uneven __attribute__((aligned(16)));\n"
     "struct over { _Alignas(64) int x; };\n"
+    "typedef struct shut shut;\n"
     "\n"
     "struct bits make_bits(int a, int b, int c);\n"
     "int sum_bits(struct bits s);\n"
@@ -579,6 +580,8 @@ static const char RECORDS_H[] =
     "int take_tight(struct tight t);\n"
     "int take_wide(wide w);\n"
     "__int128 take_long(__int128 n);\n"
+    "shut *next_shut(shut *s);\n"
+    "int count_over(struct over list[4]);\n"
     "#define LONE(s) ((s)->lone)\n";
 
 static const char RECORDS_C[] =
@@ -781,6 +784,35 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/by_value.chibi:7:19: `untyped integer` and `struct any.anon_0.anon_0` don't mix without a conversion\n"
       "%1$s/by_value.chibi:9:12: `untyped integer` and `struct mixed.bits_1` don't mix without a conversion\n"
       "%1$s/by_value.chibi:10:3: `struct mixed` has no member `a`\n" },
+    { "no_layout.chibi",
+      "const r := import \"records.h\"\n"
+      "struct Holder { n: int, w: r.shut, list: [2]r.over, next: ?*r.shut }\n"
+      "union Either { n: int, u: r.uneven }\n"
+      "h: Holder\n"
+      "h.next = r.next_shut(h.next!!)\n"
+      "a: r.over\n"
+      "b := r.uneven.{}\n"
+      "p: [*]r.shut = undefined\n"
+      "xs: [..]r.shut\n"
+      "o: ?r.over = nil\n"
+      "fn f(w: r.shut) {}\n"
+      "fn g(w: *r.shut, o: *r.over) -> i32 {\n"
+      "    w.* = r.next_shut(w)!!.*\n"
+      "    return r.count_over(o)\n"
+      "}\n"
+      "_ = sizeof(r.shut)\n",
+      "%1$s/no_layout.chibi:2:25: `shut` works only through a pointer: the header declares it without a body\n"
+      "%1$s/no_layout.chibi:2:36: `struct over` works only through a pointer: it needs an alignment chibi can't give it\n"
+      "%1$s/no_layout.chibi:3:24: `uneven` works only through a pointer: it needs an alignment chibi can't give it\n"
+      "%1$s/no_layout.chibi:6:6: `struct over` works only through a pointer: it needs an alignment chibi can't give it\n"
+      "%1$s/no_layout.chibi:7:8: `uneven` works only through a pointer: it needs an alignment chibi can't give it\n"
+      "%1$s/no_layout.chibi:8:4: `shut` works only through a pointer: the header declares it without a body\n"
+      "%1$s/no_layout.chibi:9:5: `shut` works only through a pointer: the header declares it without a body\n"
+      "%1$s/no_layout.chibi:10:4: `struct over` works only through a pointer: it needs an alignment chibi can't give it\n"
+      "%1$s/no_layout.chibi:11:6: `shut` works only through a pointer: the header declares it without a body\n"
+      "%1$s/no_layout.chibi:13:6: `shut` works only through a pointer: the header declares it without a body\n"
+      "%1$s/no_layout.chibi:13:27: `shut` works only through a pointer: the header declares it without a body\n"
+      "%1$s/no_layout.chibi:16:14: `shut` works only through a pointer: the header declares it without a body\n" },
     { "macros.chibi",
       "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_CLAMP\n_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n"
       "_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LEN\n_ = sh.SH_PAIRS\n_ = sh.SH_MARK\n_ = sh.SH_MUST\n_ = sh.counter\n_ = sh.SH_DEEP_96\n",

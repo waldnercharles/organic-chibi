@@ -33,7 +33,8 @@ struct DeclFlags: u32 {
     growable: bool,
     runtime: bool,
     imported: bool,
-    unused: u3,
+    opaque: bool,
+    unused: u2,
 }
 
 const UNDEFINED_SKIP := 64
@@ -1411,8 +1412,53 @@ export fn check_place_arg(at: *ArgCursor, regs: Regs, size: u32, align: u32, how
     return !(k in TYPE_OPTIONAL..=TYPE_STRUCT) or is_passed_compound(c, type)
 }
 
-@noinline fn report_unpassed(c: *Checker, file: u32, token: u32, type: TypeId) {
-    report(c, file, token, .unsupported, u32(type), 0)
+fn has_layout(c: *Checker, type_in: TypeId) -> bool {
+    type := type_in
+    while is_array(c, type) {
+        type = TypeId(c.types[type].arg0)
+    }
+    return is_slice(c, type) or is_storable(c, type)
+}
+
+fn is_opaque(c: *Checker, type: TypeId) -> bool {
+    return is_struct(c, type) and c.decls[c.types[type].arg0].flags.opaque
+}
+
+@cold fn part_without_layout(c: *Checker, type_in: TypeId) -> TypeId {
+    d := &c.decls
+    type := type_in
+    while type != .none {
+        if is_array(c, type) or is_slice(c, type) {
+            type = TypeId(c.types[type].arg0)
+            continue
+        }
+        if !is_struct(c, type) or is_opaque(c, type) {
+            return type
+        }
+        decl := c.types[type].arg0
+        if d[decl].flags.cycle {
+            return .none
+        }
+        i := d[decl].members
+        end := i + d[decl].member_count
+        while i < end and has_layout(c, c.members[i].type) {
+            i += 1
+        }
+        if i == end {
+            return type
+        }
+        type = c.members[i].type
+    }
+    return type
+}
+
+@cold fn refuse_type(c: *Checker, file: u32, token: u32, type: TypeId) {
+    part := part_without_layout(c, type)
+    if part != .none and is_opaque(c, part) {
+        report(c, file, token, .no_layout, u32(c_opaque_reason(c, c.types[part].arg0)), u32(part))
+    } else if part != .none {
+        report(c, file, token, .unsupported, 0, 0)
+    }
 }
 
 fn is_value_type(type: TypeId) -> bool {
@@ -4950,7 +4996,7 @@ fn is_union_value(c: *Checker, value: TypeId) -> bool {
 @noinline fn error_union_type(c: *Checker, file: u32, token: u32, value: TypeId, set: TypeId) -> TypeId {
     claim_contained(c, value, file, token)
     if !is_union_value(c, value) {
-        report(c, file, token, .unsupported, 0, 0)
+        refuse_type(c, file, token, value)
         return .none
     }
     return intern_type(c, TYPE_ERROR_UNION, u32(value), u64(set))
@@ -5119,14 +5165,6 @@ fn skips_zero(c: *Checker, m: Member) -> bool {
     return m.value == MEMBER_UNDEFINED and check_type_size(c, m.type) >= UNDEFINED_SKIP or keeps_undefined(c, m.type)
 }
 
-fn has_layout(c: *Checker, type_in: TypeId) -> bool {
-    type := type_in
-    while is_array(c, type) {
-        type = TypeId(c.types[type].arg0)
-    }
-    return is_slice(c, type) or is_storable(c, type)
-}
-
 fn lay_out_struct(c: *Checker, decl: u32) -> void {
     if c.soa_pending.len != 0 {
         fill_pending_soas(c, decl)
@@ -5136,7 +5174,7 @@ fn lay_out_struct(c: *Checker, decl: u32) -> void {
     layout := reserve_list(c, 1 + 2 * (end - first))
     size: u64 = 0
     align: u32 = 1
-    stored := true
+    stored := !c.decls[decl].flags.opaque
     defaults := false
     no_zero := false
     undefined_ := false
@@ -5169,7 +5207,19 @@ fn lay_out_struct(c: *Checker, decl: u32) -> void {
     f.keeps_undefined = f.keeps_undefined or undefined_
 }
 
-fn close_struct(c: *Checker, decl: u32, file: u32) {
+@cold fn refuse_opaque_fields(c: *Checker, decl: u32, file: u32) {
+    first := c.decls[decl].members
+    for i in first..first + c.decls[decl].member_count {
+        m := c.members[i]
+        part := part_without_layout(c, m.type)
+        if part != .none and is_opaque(c, part) {
+            refuse_type(c, file, c.files[file].nodes.tokens[m.node], part)
+            c.members[i].type = .none
+        }
+    }
+}
+
+@noinline fn close_struct(c: *Checker, decl: u32, file: u32) {
     m := list_start(c, .struct_start)
     first := collect_members(c, file, m + 1, .duplicate_member)
     c.decls[decl].members = first
@@ -5178,6 +5228,9 @@ fn close_struct(c: *Checker, decl: u32, file: u32) {
     pop_to(c, m)
     index_members(c, decl, first)
     lay_out_struct(c, decl)
+    if !c.decls[decl].flags.stored {
+        refuse_opaque_fields(c, decl, file)
+    }
 }
 
 fn packed_width(c: *Checker, type: TypeId) -> u32 {
@@ -5413,6 +5466,9 @@ fn close_union(c: *Checker, decl: u32, file: u32) {
     if untagged {
         index_members(c, decl, first)
         lay_out_union(c, decl, file)
+        if !c.decls[decl].flags.stored {
+            refuse_opaque_fields(c, decl, file)
+        }
     }
 }
 
@@ -5787,11 +5843,23 @@ fn link_growable(c: *Checker, elem: TypeId, type: TypeId) {
     return type
 }
 
-@cold fn container_type(c: *Checker, file: u32, token: u32, kind: NodeKind, t: TypeId) -> TypeId {
-    if kind == .growable_type {
-        return growable_type(c, t)
+@noinline fn many_type(c: *Checker, file: u32, token: u32, elem: TypeId) -> TypeId {
+    if is_opaque(c, elem) {
+        refuse_type(c, file, token, elem)
+        return .none
     }
-    return soa_type(c, file, token, t)
+    return intern_type(c, TYPE_MANY, u32(elem), 0)
+}
+
+@cold fn container_type(c: *Checker, file: u32, token: u32, kind: NodeKind, elem: TypeId) -> TypeId {
+    if is_opaque(c, elem) {
+        refuse_type(c, file, token, elem)
+        return .none
+    }
+    if kind == .growable_type {
+        return growable_type(c, elem)
+    }
+    return soa_type(c, file, token, elem)
 }
 
 fn holds_128_bit(c: *Checker, type_in: TypeId, ints: bool) -> bool {
@@ -5958,7 +6026,7 @@ fn unbind_to(c: *Checker, n: u32) {
 
 @inline fn local_type(c: *Checker, file: u32, token: u32, type: TypeId) -> TypeId {
     if !is_held(c, type) {
-        report(c, file, token, .unsupported, 0, 0)
+        refuse_type(c, file, token, type)
         return .none
     }
     return type
@@ -6270,7 +6338,7 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
     ret := return_type(c, fn_)
     to_c := c.types[fn_].arg1 & FN_C_CALL != 0
     if !is_passed(c, ret) and c.types[ret].kind != TYPE_ERROR_UNION {
-        report_unpassed(c, file, token, ret)
+        refuse_type(c, file, token, ret)
         return poison
     }
 
@@ -6294,7 +6362,7 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
     for i in 0..n {
         type := TypeId(c.lists[list + 1 + i])
         if !is_passed(c, type) {
-            report_unpassed(c, file, token, type)
+            refuse_type(c, file, token, type)
             return poison
         }
         v := if i < nargs then check_convert(c, file, c.stack[first_arg + i].token, c.stack[first_arg + i].operand, type) else default_arg(c, type, c.members[d[callee].members + i].value)
@@ -7356,7 +7424,7 @@ fn refuse_layouts(c: *Checker, file: u32, list: u32, first_arg: int, mask: u64) 
             return poison
         }
         if !is_passed(c, type) {
-            report_unpassed(c, file, token, type)
+            refuse_type(c, file, token, type)
             return poison
         }
 
@@ -7818,13 +7886,7 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: TypeId) -> TypeId {
     }
     claim_contained(c, type, file, token)
     if !has_layout(c, type) {
-        base := type
-        while is_array(c, base) {
-            base = TypeId(c.types[base].arg0)
-        }
-        if !is_struct(c, base) or !c.decls[c.types[base].arg0].flags.cycle {
-            report(c, file, token, .unsupported, 0, 0)
-        }
+        refuse_type(c, file, token, type)
         return poison
     }
 
@@ -9336,7 +9398,11 @@ fn deref(c: *Checker, file: u32, token: u32, p_in: Operand, place: bool) -> Oper
 
     type := TypeId(c.types[p.type].arg0)
     if (if is_compound(c, type) then !is_storable(c, type) else !is_scalar(c, type) and !is_value_optional(c, type)) {
-        report(c, file, token, if type == .void then DiagnosticKind.void_deref else DiagnosticKind.unsupported, u32(p.type), 0)
+        if type == .void {
+            report(c, file, token, .void_deref, u32(p.type), 0)
+        } else {
+            refuse_type(c, file, token, type)
+        }
         return poison
     }
     r := Operand.{ .type = OPERAND_ADDRESS, .ref = p.ref }
@@ -10095,7 +10161,7 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member: u32, pl
     } else if member == NO_SLOT {
         report(c, file, token, .no_member, u32(name), u32(type))
     } else {
-        report(c, file, token, .unsupported, 0, 0)
+        refuse_type(c, file, token, c.members[member].type)
     }
     return poison
 }
@@ -10328,7 +10394,7 @@ fn array_literal_type(c: *Checker, file: u32, m: int, base: int, typed: bool, gr
             return intern_type(c, TYPE_ARRAY, u32(elem), u64(n))
         }
         if elem != .none {
-            report(c, file, token, .unsupported, 0, 0)
+            refuse_type(c, file, token, elem)
         }
         return .none
     }
@@ -10584,7 +10650,7 @@ fn entry_address(c: *Checker, decl: u32) -> u32 {
     }
     claim_contained(c, t, file, token)
     if !has_layout(c, t) or holds_128_bit(c, t, false) {
-        report(c, file, token, .unsupported, 0, 0)
+        refuse_type(c, file, token, t)
         return false
     }
 
@@ -10758,7 +10824,9 @@ fn literal_struct(c: *Checker, file: u32, token: u32, m: int, typed: bool) -> Ty
         return .none
     }
     if type != .none and !is_storable(c, type) {
-        report(c, file, token, .unsupported, 0, 0)
+        if typed {
+            refuse_type(c, file, token, type)
+        }
         return .none
     }
     return type
@@ -11752,7 +11820,7 @@ fn add_peer(c: *Checker, peers: *Peers, b: Break) {
         return
     }
     if !is_passed(c, type) {
-        report_unpassed(c, file, token, type)
+        refuse_type(c, file, token, type)
         return
     }
     address := place_address(c, v)
@@ -15264,7 +15332,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     .many_type => {
                         {
                             t := type_operand(c, file, child_token(tokens, begin, i), pop(c))
-                            check_push_type(c, token, if t != .none then intern_type(c, TYPE_MANY, u32(t), 0) else .none)
+                            check_push_type(c, token, if t != .none then many_type(c, file, token, t) else .none)
                             break sw258
                         }
                     }
@@ -15720,7 +15788,7 @@ fn finish_signature(c: *Checker, decl: u32) {
     }
     claim_contained(c, t, file, t_token)
     if !has_layout(c, t) or holds_128_bit(c, t, d[decl].body == NO_BODY) {
-        report(c, file, t_token, .unsupported, 0, 0)
+        refuse_type(c, file, t_token, t)
         return
     }
     if d[decl].body == NO_BODY {
@@ -17073,7 +17141,7 @@ fn check_body(c: *Checker, decl: u32) {
 
     tokens := c.files[file].nodes.tokens
     if !is_passed(c, c.body.ret) and c.types[c.body.ret].kind != TYPE_ERROR_UNION {
-        report_unpassed(c, file, tokens[d[decl].root], c.body.ret)
+        refuse_type(c, file, tokens[d[decl].root], c.body.ret)
         c.body.ret = .none
     }
 
@@ -17082,7 +17150,7 @@ fn check_body(c: *Checker, decl: u32) {
     for i in 0..nparams {
         m := c.members[first + i]
         if !is_passed(c, m.type) {
-            report_unpassed(c, file, tokens[m.node], m.type)
+            refuse_type(c, file, tokens[m.node], m.type)
             m.type = .none
         }
         slot := add_slot(c, m.name, m.type, m.node)

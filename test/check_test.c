@@ -2241,12 +2241,32 @@ static const Case ERRORS[] = {
         "gb: B\n",
         "a:1:8: `A` depends on itself\n"
         "a:2:8: `B` depends on itself\n"
-        "a:5:5: the checker doesn't support this yet\n"
         "struct A { a: A }\n"
         "struct B { b: B, v: [16]u8 }\n"
         "extern fn f(x: A) -> int\n"
         "extern fn g(x: B) -> int\n"
         "gb = ?\n",
+    },
+    {
+        "struct S { a: int, b: Missing, c: [2]Missing }\n"
+        "struct T { s: [2]S }\n"
+        "const N := sizeof(S)\n"
+        "g: T\n"
+        "fn f(s: S, t: T) -> int => s.a\n"
+        "fn h(p: *S, q: *T) -> int {\n"
+        "    x := p.*\n"
+        "    p.* = q.s[1]\n"
+        "    p.b = 1\n"
+        "    return x.a\n"
+        "}\n",
+        "a:1:23: unknown name `Missing`\n"
+        "a:1:38: unknown name `Missing`\n"
+        "struct S { a: int, b: ?, c: ? }\n"
+        "struct T { s: [2]S }\n"
+        "const N = ?\n"
+        "g = ?\n"
+        "fn f(s: S, t: T) -> int\n"
+        "fn h(p: *S, q: *T) -> int\n",
     },
     {
         "enum Color: u8 { red, green }\n"
@@ -16930,7 +16950,6 @@ static const Case GENERICS[] = {
       "a:5:8: `Bad` depends on itself\n"
       "a:8:11: `List` is a generic type, so it needs arguments, as in `List(int)`\n"
       "a:8:25: `$T` takes a type\n"
-      "a:8:29: the checker doesn't support this yet\n"
       "a:8:32: this call makes `Bad(int)`, which has errors\n"
       "struct List is generic\n"
       "struct Bad is generic\n"
