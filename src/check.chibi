@@ -7980,6 +7980,30 @@ fn has_reported(c: *Checker, kind: DiagnosticKind) -> bool {
     return true
 }
 
+fn is_read(c: *Checker, v: Operand) -> bool {
+    if !is_value_type(v.type) or is_constant(v) {
+        return false
+    }
+    ops := c.body.code.ops[c.body.first..]
+    if check_is_pair(c, v) {
+        p := pair_of(c, v)
+        return !(p.first & IR_CONST) and ops[p.first].kind == .load_at and ops[p.first].type == v.type
+    }
+    op := ops[value_of(v)]
+    return op.kind == .load_at and op.type == v.type or op.kind == .load and slot_at(c, op.a).type == v.type and slot_at(c, op.a).name != .none
+}
+@cold fn copy_value(c: *Checker, v: Operand) -> Operand {
+    if check_is_pair(c, v) {
+        p := pair_of(c, v)
+        return make_pair(c, v.type, check_emit(c, .bitcast, v.type, p.first, 0), p.second)
+    }
+    return emit_value(c, .bitcast, v.type, value_of(v), 0)
+}
+
+fn has_address(c: *Checker, v: Operand) -> bool {
+    return is_place(v) or is_read(c, v)
+}
+
 fn is_pointer_node(kinds: [*]NodeKind, node: u32) -> bool {
     return kinds[if kinds[node] == .optional_type then node - 1 else node] in .{.pointer_type, .pointer_operand}
 }
@@ -8023,7 +8047,7 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nargs: i
         if c.decls[gen].flags.imported and v.type in .{.untyped_int, .untyped_float, .untyped_string} and is_constant(v) {
             type = c_literal_type(c, v)
         }
-        if receiver and a == first_arg and is_place(v) and is_pointer_node(kinds, pattern) and c.types[type].kind != TYPE_POINTER and !is_optional_pointer(c, type) {
+        if receiver and a == first_arg and is_pointer_node(kinds, pattern) and is_value_type(type) and c.types[type].kind != TYPE_POINTER and !is_optional_pointer(c, type) {
             type = pointer_type(c, type)
         }
         if !match_pattern(c, gfile, pattern, type, base) {
@@ -8216,7 +8240,7 @@ fn has_member(c: *Checker, type: TypeId, name: NameId) -> bool {
 
 fn value_rank(c: *Checker, v: Operand, t: TypeId, receiver: bool) -> u32 {
     own := if is_place(v) then place_type(c, v) else v.type
-    if own == t or receiver and is_place(v) and c.types[t].kind == TYPE_POINTER and TypeId(c.types[t].arg0) == own {
+    if own == t or receiver and c.types[t].kind == TYPE_POINTER and TypeId(c.types[t].arg0) == own and has_address(c, v) {
         return RANK_EXACT
     }
     if c.untyped.len != c.body.untyped {
@@ -9046,14 +9070,61 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
     return if high != 0 then u32(bits.leading_zeros(high)) else 64 + u32(bits.leading_zeros(low))
 }
 
+@cold fn names_place(c: *Checker, file: u32, root: u32, placing: u32, local: bool) -> bool {
+    kinds := c.files[file].nodes.kinds
+    if kinds[root] != .comptime {
+        return kinds[root] == .name or !local and kinds[root] in .{.field, .index, .deref}
+    }
+    k := if placing != 0 then code_entry(c, placing, opening_node(kinds, root)) else NO_SLOT
+    if k == NO_SLOT or c.code_entries[k].value.type != .code {
+        return false
+    }
+    h := code_handle(c, c.code_entries[k].value)
+    return h != 0 and c.codes[h - 1].kind == .expr and names_place(c, c.codes[h - 1].file, c.codes[h - 1].end - 1, h, local)
+}
+
+
+@cold fn read_address(c: *Checker, file: u32, token: u32, v: Operand) -> Operand {
+    ops := c.body.code.ops[c.body.first..]
+    pair := !is_constant(v) and check_is_pair(c, v)
+    if !is_read(c, v) {
+        held := !is_constant(v) and !pair and ops[value_of(v)].kind == .load and slot_at(c, ops[value_of(v)].a).name != .none
+        report(c, file, token, if held then DiagnosticKind.unsupported else .not_addressable, 0, 0)
+        return poison
+    }
+
+    first := if pair then pair_of(c, v).first else value_of(v)
+    local := ops[first].kind == .load
+    from := ops[first].a
+    place := Operand.{ .type = if local then OPERAND_LOCAL else OPERAND_ADDRESS, .ref = if local then from else REF_VALUE | from }
+    binding := expose(c, file, place)
+    if binding != .none and refuses_binding(c, file, token, place, binding, .address_param, v.type) {
+        return poison
+    }
+
+    type := pointer_type(c, v.type)
+    ops[first] = IrOp.{ .kind = if local then IrKind.addr else IrKind.bitcast, .type = type, .a = from }
+    if pair {
+        ops[first + 1] = IrOp.{ .kind = .nop }
+    }
+    return Operand.{ .type = type, .ref = REF_VALUE | first }
+}
+
 fn adjust_receiver(c: *Checker, file: u32, first_arg: int, fn_: TypeId) {
     list := c.types[fn_].arg0
-    r := c.stack[first_arg].operand
-    if c.lists[list] == 0 or !is_place(r) {
+    if c.lists[list] == 0 {
         return
     }
+
+    r := c.stack[first_arg].operand
     p := TypeId(c.lists[list + 1])
     pointer := if is_optional_pointer(c, p) then TypeId(c.types[p].arg0) else p
+    if !is_place(r) {
+        if c.types[pointer].kind == TYPE_POINTER and (TypeId(c.types[pointer].arg0) == r.type or r.type in .{.untyped_int, .untyped_float}) {
+            c.stack[first_arg].operand = read_address(c, file, c.stack[first_arg].token, r)
+        }
+        return
+    }
     if c.types[pointer].kind == TYPE_POINTER and TypeId(c.types[pointer].arg0) == place_type(c, r) {
         c.stack[first_arg].operand = address_of(c, file, c.stack[first_arg].token, r)
     } else if is_soa(c, place_type(c, r)) and c.types[c.types[place_type(c, r)].soa].kind == TYPE_POINTER and p == soa_row(c, place_type(c, r)) {
@@ -9187,6 +9258,13 @@ fn method_for(c: *Checker, name: NameId, o: Operand) -> NameId {
 
 @noinline fn call_method(c: *Checker, file: u32, node: u32, token: u32, callee: Operand, first_arg: int, nargs: int) -> Operand {
     r := c.receivers[callee.ref]
+    if is_read(c, r.value) {
+        root := opening_node(c.files[file].nodes.kinds, node) - 2
+        local := !check_is_pair(c, r.value) and c.body.code.ops[c.body.first + value_of(r.value)].kind == .load
+        if !names_place(c, file, root, c.placing, local) {
+            r.value = copy_value(c, r.value)
+        }
+    }
     c.stack.insert(first_arg, StackItem.{ .operand = r.value, .token = r.token })
     d := &c.decls
     decl := c.named[if nargs == 1 then method_for(c, r.name, c.stack[first_arg + 1].operand) else r.name].decl
@@ -10899,9 +10977,13 @@ fn is_open_enum(c: *Checker, type: TypeId) -> bool {
         refuse_index(c, file, token, type)
         return poison
     }
-    if type == .string and takes_place[next] {
-        report(c, file, token, .string_read_only, 0, 0)
-        return poison
+    if type == .string and (takes_place[next] or next == .field) {
+        if next != .field {
+            report(c, file, token, .string_read_only, 0, 0)
+            return poison
+        }
+        v := index_place(c, file, token, base, index, index_token, .add)
+        return if is_read(c, v) then copy_value(c, v) else v
     }
     index_enum := TypeId(c.types[type].index)
     if index_enum != .none {
@@ -11223,7 +11305,8 @@ fn receiver_depth(c: *Checker, file: u32, token: u32) -> u32 {
         } else {
             need(c, m, file, token)
             list := if d[m].type != .none and c.types[d[m].type].kind == TYPE_FN then c.types[d[m].type].arg0 else 0
-            if c.lists[list] != 0 and c.types[c.lists[list + 1]].kind == TYPE_OPTIONAL {
+            type := if c.lists[list] != 0 then TypeId(c.lists[list + 1]) else .none
+            if c.types[type].kind == TYPE_OPTIONAL or c.types[type].kind == TYPE_POINTER and c.types[c.types[type].arg0].kind == TYPE_OPTIONAL {
                 return true
             }
         }
@@ -11454,7 +11537,8 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
     }
     if name == .len and form == TYPE_SLICE {
         x := SoaElem.{ .base = o, .pointer = NO_SLOT, .index = 0, .held = NO_SLOT, .index_type = .i64, .type = type }
-        return Operand.{ .type = .i64, .ref = REF_VALUE | soa_len(c, &x) }
+        len := Operand.{ .type = .i64, .ref = REF_VALUE | soa_len(c, &x) }
+        return if chained then copy_value(c, len) else len
     }
     if name == .ptr and form == TYPE_SLICE and !place {
         many := soa_type(c, file, token, intern_type(c, TYPE_MANY, c.types[plain].arg0, 0))
@@ -11489,7 +11573,7 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
     return soa_field_at(c, file, token, x, member, place, chained)
 }
 
-@cold fn growable_member(c: *Checker, file: u32, token: u32, o: Operand, place: bool) -> Operand {
+@cold fn growable_member(c: *Checker, file: u32, token: u32, o: Operand, place: bool, chained: bool) -> Operand {
     type := place_type(c, o)
     decl := c.types[type].arg0
     name := NameId(c.files[file].tokens.ids[token])
@@ -11532,7 +11616,8 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
         if place {
             return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }
         }
-        return check_load_at(c, field, address)
+        v := check_load_at(c, field, address)
+        return if chained then copy_value(c, v) else v
     }
     if member == NO_SLOT and dot_call_follows(c, file, token) {
         return dot_call(c, file, token, o)
@@ -11554,7 +11639,7 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
         }
     }
     if member == NO_SLOT and c.decls[decl].flags.growable {
-        return growable_member(c, file, token, o, place)
+        return growable_member(c, file, token, o, place, chained)
     }
     if member == NO_SLOT and c.decls[decl].flags.soa {
         return soa_member(c, file, token, o, place, chained)
