@@ -947,7 +947,8 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
             }
         }
         4, 5 => {
-            if x[2] != 0 and (!eval_writable(e, x[0], x[2]) and !eval_foreign(e, x[0], x[2]) or !eval_valid(e, x[1], x[2]) and !eval_foreign(e, x[1], x[2])) {
+            checked := c.decls[a].flags.runtime
+            if x[2] != 0 and (!eval_writable(e, x[0], x[2]) and (checked or !eval_foreign(e, x[0], x[2])) or !eval_valid(e, x[1], x[2]) and (checked or !eval_foreign(e, x[1], x[2]))) {
                 return eval_unwritable(e, x[0], x[2])
             }
             eval_move(x[0], x[1], x[2])

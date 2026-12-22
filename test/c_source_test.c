@@ -148,8 +148,8 @@ TEST_CASE(writes_inline_marks)
         "\nCHIBI_FN __attribute__((noinline)) int64_t m_inl_step(void *ctx, int64_t a, int64_t b);\n",
         "\nCHIBI_FN __attribute__((always_inline)) int64_t m_inl_mix(void *ctx, int64_t a, int64_t b)\n{",
         "\nCHIBI_FN __attribute__((noinline)) int64_t m_inl_calls(void *ctx, int64_t a, int64_t b)\n{",
-        "\nCHIBI_FN __attribute__((noinline, cold)) int64_t m_inl_rare(void *ctx, int64_t a, int64_t b);\n",
-        "\nCHIBI_FN __attribute__((noinline, cold)) int64_t m_inl_rare(void *ctx, int64_t a, int64_t b)\n{",
+        "\nCHIBI_FN CHIBI_COLD int64_t m_inl_rare(void *ctx, int64_t a, int64_t b);\n",
+        "\nCHIBI_FN CHIBI_COLD int64_t m_inl_rare(void *ctx, int64_t a, int64_t b)\n{",
         "\nCHIBI_FN int64_t m_inl_guard(void *ctx, int64_t a, int64_t b)\n{",
     };
     for (size_t k = 0; ok && k < sizeof want / sizeof want[0]; k++) {
@@ -693,7 +693,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 636,
+    GRID_FUNCTIONS = 640,
 };
 
 typedef struct

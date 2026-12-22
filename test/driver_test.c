@@ -255,6 +255,18 @@ static const char RUN_CONSTANT_WRITE[] =
     "poke(A)\n"
     "return i32(A[0])\n";
 
+static const char RUN_CONSTANT_COPY[] =
+    "const A: [4]int = .[1, 2, 3, 4]\n"
+    "\n"
+    "fn shift(s: []int) {\n"
+    "    n := s.len\n"
+    "    s[0..n - 1] = s[1..]\n"
+    "    s[n - 1] = 0\n"
+    "}\n"
+    "\n"
+    "shift(A)\n"
+    "return i32(A[0])\n";
+
 static const char ODD_NAME[] = "b \"q\\?\?=.chibi";
 
 static const char FIB[] =
@@ -1058,14 +1070,21 @@ TEST_CASE(traps_on_constant_writes)
     char dir[] = "/tmp/chibi-d-XXXXXX";
     REQUIRE(mkdtemp(dir));
 
-    char source[64], want[160];
+    char source[64], copy[64], want[160], copied[160];
     snprintf(source, sizeof source, "%s/poke.chibi", dir);
+    snprintf(copy, sizeof copy, "%s/copy.chibi", dir);
     snprintf(want, sizeof want, "before\n%s:6: trap: a write to constant data, which is read-only\n", source);
-    bool ok = write_file(dir, "poke.chibi", RUN_CONSTANT_WRITE);
+#if __has_feature(address_sanitizer)
+    snprintf(copied, sizeof copied, "trap: a write to constant data, which is read-only\n");
+#else
+    snprintf(copied, sizeof copied, "%s:5: trap: a write to constant data, which is read-only\n", copy);
+#endif
+    bool ok = write_file(dir, "poke.chibi", RUN_CONSTANT_WRITE) && write_file(dir, "copy.chibi", RUN_CONSTANT_COPY);
 
     ok = ok && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, want, 0, SIGABRT);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", copy, NULL }, true, copied, 0, SIGABRT);
 
-    static const char *const files[] = { "poke.chibi" };
+    static const char *const files[] = { "poke.chibi", "copy.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;

@@ -675,7 +675,7 @@ typedef struct
     GrowableLink *growables;
     u32 growables_mask;
     u32 ngrowables;
-    u32 array_literals[2];
+    u32 array_helpers[9];
     GROWABLE(CImport) c_imports;
     Operand c_member;
     bool check_imports;

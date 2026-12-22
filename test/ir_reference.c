@@ -1075,6 +1075,10 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 } else if (name.len == 4 && memcmp(name.text, "free", 4) == 0) {
                     free(p);
                     v = 0;
+                } else if (name.len == 7 && memcmp(name.text, "memmove", 7) == 0) {
+                    const void *from = (const void *)(uintptr_t)OPERAND(list[2]);
+                    size_t bytes = (size_t)OPERAND(list[3]);
+                    v = (u64)(uintptr_t)(bytes ? memmove(p, from, bytes) : p);
                 } else {
                     assert(false && "unknown C function");
                 }

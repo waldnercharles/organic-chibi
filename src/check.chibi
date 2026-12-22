@@ -647,7 +647,7 @@ struct Checker {
     growables: ?[*]GrowableLink = nil,
     growables_mask: u32,
     ngrowables: u32,
-    array_literals: [2]u32,
+    array_helpers: [ArrayHelper]NameId,
     c_imports: [..]CImport,
     c_member: Operand,
     check_imports: bool,
@@ -3222,10 +3222,11 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     if from == to {
         return o
     }
-    if is_soa(c, from) and is_growable(c, from) and plain == slice_type(c, row) and is_place(o) {
+    views := is_soa(c, from) and soa_row(c, from) == row and is_slice(c, plain)
+    if views and is_growable(c, from) and is_place(o) {
         return soa_view(c, o, TYPE_SLICE, from)
     }
-    if is_soa(c, from) and is_array(c, c.types[from].soa) and plain == slice_type(c, row) {
+    if views and is_array(c, c.types[from].soa) {
         zero := Operand.{ .type = .i64, .ref = EXACT_ZERO }
         return soa_slice(c, file, token, o, from, zero, token, zero, token, false, false)
     }
@@ -3949,6 +3950,11 @@ fn growable_method(c: *Checker, name: NameId) -> NameId {
     return if method == .push_all and index == 0 then slice_type(c, row) else .none
 }
 
+fn range_elem(c: *Checker, slot: u32) -> TypeId {
+    type := slot_at(c, slot).type
+    return if is_soa(c, type) then soa_row(c, type) else TypeId(c.types[type].arg0)
+}
+
 @inline fn expected_at(c: *Checker, top_in: int) -> TypeId {
     top := top_in
     depth: u32 = 0
@@ -4008,6 +4014,8 @@ fn growable_method(c: *Checker, name: NameId) -> NameId {
                 type = soa_row(c, c.soa_elems[below.ref].type)
             } else if kind == .call_args and below.type == OPERAND_METHOD {
                 type = method_expected(c, below.ref, top - m - 1)
+            } else if kind == .value and below.type == OPERAND_SLICE_TARGET {
+                type = range_elem(c, below.ref)
             }
             return if depth != 0 then check_element_of(c, type, depth) else type
         }
@@ -4627,6 +4635,9 @@ fn slice_value(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
 }
 
 fn slice_slot(c: *Checker, node: u32, v: Operand) -> u32 {
+    if v.type == OPERAND_LOCAL {
+        return v.ref
+    }
     slot := add_local(c, .none, v.type, node)
     check_store_pair(c, slot, v)
     return slot
@@ -8066,11 +8077,19 @@ fn count_word(c: *Checker, k: int) -> u32 {
     }
 }
 
+fn method_for(c: *Checker, name: NameId, o: Operand) -> NameId {
+    if !is_place(o) or !is_soa(c, place_type(c, o)) or growable_method(c, name) != .push_all {
+        return name
+    }
+    plain := u32(name) == c.array_methods[u32(NameId.push_all) - u32(NameId.push)]
+    return c.array_helpers[if plain then ArrayHelper.push_columns else ArrayHelper.soa_push_columns]
+}
+
 @noinline fn call_method(c: *Checker, file: u32, node: u32, token: u32, callee: Operand, first_arg: int, nargs: int) -> Operand {
     r := c.receivers[callee.ref]
     c.stack.insert(first_arg, StackItem.{ .operand = r.value, .token = r.token })
     d := &c.decls
-    decl := c.named[r.name].decl
+    decl := c.named[if nargs == 1 then method_for(c, r.name, c.stack[first_arg + 1].operand) else r.name].decl
     need(c, decl, file, r.token)
     if d[decl].flags.runtime and !c.release_fast {
         check_growable_call(c, file, node, r.name, first_arg, nargs + 1)
@@ -8819,23 +8838,25 @@ fn stored_type(c: *Checker, type: TypeId, v: Operand) -> TypeId {
 }
 
 @noinline fn fill_slice(c: *Checker, file: u32, node: u32, to: u32, elem: TypeId, v_in: Operand, v_token: u32) {
-    v := check_convert(c, file, v_token, v_in, elem)
+    type := stored_type(c, elem, v_in)
+    v := check_convert(c, file, v_token, v_in, type)
     if v.type == .none {
         return
     }
-    if is_pair_type(c, elem) or is_aggregate(c, elem) and !is_place(v) {
-        report(c, file, v_token, .unsupported, 0, 0)
-        return
+    place := is_place(v)
+    pair := !place and is_pair_type(c, type)
+    kept := if !place and !pair then hold(c, node, v) else Operand.{
+        .type = OPERAND_LOCAL,
+        .ref = if place then hold_address(c, node, elem, place_address(c, v)) else slice_slot(c, node, v),
     }
-    kept := if is_aggregate(c, elem) then Operand.{ .type = OPERAND_LOCAL, .ref = hold_address(c, node, elem, place_address(c, v)) } else hold(c, node, v)
 
     index := count_from(c, node, Operand.{ .type = .i64, .ref = EXACT_ZERO })
     loop := check_emit(c, .loop, .none, 0, 0)
     c.body.depth += 1
     emit(c, .if, .none, check_emit(c, .lt, .i64, value_of(load_local(c, index)), value_of(load_local(c, to + 1))), 0)
     at := element_at(c, to, elem, index)
-    value := if is_aggregate(c, elem) then Operand.{ .type = OPERAND_ADDRESS, .ref = load_local(c, kept.ref).ref } else held(c, kept)
-    check_store_at(c, elem, at, value)
+    value := if place then Operand.{ .type = OPERAND_ADDRESS, .ref = load_local(c, kept.ref).ref } else if pair then read_slice(c, kept) else held(c, kept)
+    check_store_at(c, type, at, value)
     step_index(c, index, .add_wrap)
     emit(c, .repeat, .none, loop, 0)
     emit(c, .end, .none, 0, 0)
@@ -8843,56 +8864,96 @@ fn stored_type(c: *Checker, type: TypeId, v: Operand) -> TypeId {
     c.body.depth -= 1
 }
 
-fn bound_by(c: *Checker, slice: u32, elem: TypeId, len: u32) {
-    words: [3]u32 = .[value_of(load_local(c, slice + 1)), ir_const(c, .i64, 0), value_of(load_local(c, len))]
-    ptr := emit_extra(c, .slice, slice_type(c, elem), value_of(load_local(c, slice)), words[0..].ptr, 3)
-    second := check_emit(c, .second, .i64, 0, 0)
-    emit(c, .drop, .none, ptr, 0)
-    emit(c, .drop, .none, second, 0)
+fn is_slice_node(kind: NodeKind) -> bool {
+    return kind in .{.slice, .slice_inclusive, .slice_from, .slice_to, .slice_to_inclusive, .slice_count}
 }
 
-fn move_element(c: *Checker, to: u32, from: u32, elem: TypeId, index: u32) {
-    at := element_at(c, to, elem, index)
-    source := element_at(c, from, elem, index)
-    if is_aggregate(c, elem) {
-        emit(c, .copy, elem, at, source)
-    } else {
-        check_store_at(c, elem, at, check_load_at(c, elem, source))
+fn array_helper(c: *Checker, file: u32, token: u32, helper: ArrayHelper) -> u32 {
+    if c.runtime_file == 0 {
+        add_runtime(c)
+    }
+    decl := c.named[c.array_helpers[helper]].decl
+    need(c, decl, file, token)
+    return decl
+}
+
+fn call_array_helper(c: *Checker, file: u32, node: u32, token: u32, helper: ArrayHelper, a: Operand, b: Operand) {
+    decl := array_helper(c, file, token, helper)
+    done := c.unread_done
+    c.unread_done = u32(c.unread.len)
+    at := c.stack.len
+    c.stack.reserve(4)
+    push_operand(c, token, poison)
+    push_operand(c, token, poison)
+    push_operand(c, token, a)
+    push_operand(c, token, b)
+    _ = call_generic(c, file, node, token, decl, at + 2, 2, false)
+    pop_to(c, at)
+    left := u32(c.unread.len)
+    c.unread_done = if done < left then done else left
+}
+
+fn match_lengths(c: *Checker, to: u32, from: u32) {
+    if !c.release_fast {
+        emit(c, .assert, .none, check_emit(c, .eq, .i64, to, from), TRAP_BOUNDS)
     }
 }
 
-@noinline fn copy_slice(c: *Checker, node: u32, to: u32, from: u32, elem: TypeId) {
-    bound_by(c, to, elem, from + 1)
-    bound_by(c, from, elem, to + 1)
-
-    later := check_emit(c, .gt, .u64, check_emit(c, .bitcast, .u64, value_of(load_local(c, to)), 0), check_emit(c, .bitcast, .u64, value_of(load_local(c, from)), 0))
-    emit(c, .if, .none, later, 0)
-    down := count_from(c, node, load_local(c, to + 1))
-    loop := check_emit(c, .loop, .none, 0, 0)
-    c.body.depth += 1
-    emit(c, .if, .none, check_emit(c, .gt, .i64, value_of(load_local(c, down)), ir_const(c, .i64, 0)), 0)
-    step_index(c, down, .sub_wrap)
-    move_element(c, to, from, elem, down)
-    emit(c, .repeat, .none, loop, 0)
-    emit(c, .end, .none, 0, 0)
-    emit(c, .end, .none, 0, 0)
-    c.body.depth -= 1
-    emit(c, .else, .none, 0, 0)
-    up := count_from(c, node, Operand.{ .type = .i64, .ref = EXACT_ZERO })
-    forward := check_emit(c, .loop, .none, 0, 0)
-    c.body.depth += 1
-    emit(c, .if, .none, check_emit(c, .lt, .i64, value_of(load_local(c, up)), value_of(load_local(c, to + 1))), 0)
-    move_element(c, to, from, elem, up)
-    step_index(c, up, .add_wrap)
-    emit(c, .repeat, .none, forward, 0)
-    emit(c, .end, .none, 0, 0)
-    emit(c, .end, .none, 0, 0)
-    c.body.depth -= 1
-    emit(c, .end, .none, 0, 0)
+fn range_operand(c: *Checker, slot: u32) -> Operand {
+    o := Operand.{ .type = OPERAND_LOCAL, .ref = slot }
+    return if is_soa(c, slot_at(c, slot).type) then o else read_slice(c, o)
 }
 
-fn is_slice_node(kind: NodeKind) -> bool {
-    return kind in .{.slice, .slice_inclusive, .slice_from, .slice_to, .slice_to_inclusive, .slice_count}
+fn range_len(c: *Checker, slot: u32) -> u32 {
+    type := slot_at(c, slot).type
+    if !is_soa(c, type) {
+        return value_of(load_local(c, slot + 1))
+    }
+    x := SoaElem.{ .base = Operand.{ .type = OPERAND_LOCAL, .ref = slot }, .pointer = NO_SLOT, .index = 0, .held = NO_SLOT, .index_type = .i64, .type = type }
+    return soa_len(c, &x)
+}
+
+@cold fn assign_rows(c: *Checker, file: u32, node: u32, to: u32, v: Operand, v_token: u32) {
+    type := slot_at(c, to).type
+    columns := is_soa(c, type)
+    if !is_slice_node(c.files[file].nodes.kinds[node - 1]) {
+        call_array_helper(c, file, node, v_token, .soa_fill, range_operand(c, to), v)
+        return
+    }
+
+    from := if is_place(v) then place_type(c, v) else v.type
+    if from == .none {
+        return
+    }
+    wide := is_soa(c, from)
+    if (if wide then c.types[from].soa else from) != (if columns then c.types[type].soa else type) {
+        if !wide {
+            drop_pair(c, v)
+        }
+        report(c, file, v_token, .mismatch, u32(from), u32(type))
+        return
+    }
+
+    source := slice_slot(c, node, v)
+    match_lengths(c, range_len(c, to), range_len(c, source))
+    helper := if !columns then ArrayHelper.soa_gather else if wide then ArrayHelper.soa_copy else ArrayHelper.soa_scatter
+    call_array_helper(c, file, node, v_token, helper, range_operand(c, to), range_operand(c, source))
+}
+
+@noinline fn copy_slice(c: *Checker, file: u32, token: u32, to: u32, from: u32, elem: TypeId) {
+    decl := array_helper(c, file, token, .c_memmove)
+    pointer := return_type(c, c.decls[decl].type)
+
+    match_lengths(c, value_of(load_local(c, to + 1)), value_of(load_local(c, from + 1)))
+    bytes := check_emit(c, .bitcast, .u64, value_of(load_local(c, to + 1)), 0)
+    size := check_type_size(c, elem)
+    if size != 1 {
+        bytes = check_emit(c, .mul_wrap, .u64, bytes, ir_const(c, .u64, size))
+    }
+    words: [4]u32 = .[3, check_emit(c, .bitcast, pointer, value_of(load_local(c, to)), 0), check_emit(c, .bitcast, pointer, value_of(load_local(c, from)), 0), bytes]
+    emit(c, .drop, .none, emit_extra(c, .call_c, pointer, decl, words[0..].ptr, 4), 0)
+    c.body.calls += 1
+    c.body.most_words = if c.body.most_words < 3 then 3 else c.body.most_words
 }
 
 @noinline fn assign_slice(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, to: u32, v: Operand, v_token: u32) {
@@ -8903,6 +8964,10 @@ fn is_slice_node(kind: NodeKind) -> bool {
     }
     if type == .string {
         report(c, file, token, .string_read_only, 0, 0)
+        return
+    }
+    if is_soa(c, type) or is_place(v) and is_soa(c, place_type(c, v)) and is_slice_node(c.files[file].nodes.kinds[node - 1]) {
+        assign_rows(c, file, node, to, v, v_token)
         return
     }
     elem := TypeId(c.types[type].arg0)
@@ -8920,7 +8985,7 @@ fn is_slice_node(kind: NodeKind) -> bool {
         report(c, file, v_token, .mismatch, u32(from.type), u32(type))
         return
     }
-    copy_slice(c, node, to, slice_slot(c, node, from), elem)
+    copy_slice(c, file, v_token, to, slice_slot(c, node, from), elem)
 }
 
 fn refuses_target(c: *Checker, file: u32, target_token: u32, target: Operand) -> bool {
@@ -11172,21 +11237,8 @@ fn fill_items(c: *Checker, file: u32, first: int, n: int, xs: Operand, elem: Typ
         settle_values(c, node, first, false)
     }
 
-    done := c.unread_done
-    c.unread_done = u32(c.unread.len)
-    at := c.stack.len
-    c.stack.reserve(4)
-    push_operand(c, token, poison)
-    push_operand(c, token, poison)
-    push_operand(c, token, Operand.{ .type = pointer_type(c, target), .ref = REF_VALUE | place_address(c, xs) })
-    push_operand(c, token, Operand.{ .type = .i64, .ref = exact_int(&c.exacts, int(n)) })
-    decl := c.named[c.array_literals[u32(soa)]].decl
-    need(c, decl, file, token)
-    _ = call_generic(c, file, node, token, decl, at + 2, 2, false)
-    pop_to(c, at)
-    left := u32(c.unread.len)
-    c.unread_done = if done < left then done else left
-
+    address := Operand.{ .type = pointer_type(c, target), .ref = REF_VALUE | place_address(c, xs) }
+    call_array_helper(c, file, node, token, if soa then ArrayHelper.soa_literal else ArrayHelper.literal, address, Operand.{ .type = .i64, .ref = exact_int(&c.exacts, int(n)) })
     if data != NO_SLOT {
         items := value_of(growable_items(c, xs, intern_type(c, TYPE_MANY, u32(elem), 0)))
         emit(c, .copy, type, items, check_emit(c, .data, pointer_type(c, type), data, 0))

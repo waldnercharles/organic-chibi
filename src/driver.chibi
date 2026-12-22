@@ -469,6 +469,15 @@ fn fault_pc(info: [*]u8, context: [*]u8) -> [*]u8 {
     return bitcast(*[*]u8, context + (if target_arch == .arm64 then 440 else 168)).*
 }
 
+fn return_address(context: [*]u8) -> [*]u8 {
+    registers := if target_os == .macos then bitcast(*[*]u8, context + 48).* else context
+    if target_arch == .arm64 {
+        return bitcast(*[*]u8, registers + (if target_os == .macos then 256 else 424)).*
+    }
+    stack := bitcast(*[*][*]u8, registers + (if target_os == .macos then 72 else 160)).*
+    return stack[0]
+}
+
 fn on_fault(sig: i32, info: [*]u8, context: [*]u8) {
     n := trap_native
     at := bitcast(*u64, info + (if target_os == .macos then 24 else 16)).*
@@ -477,8 +486,12 @@ fn on_fault(sig: i32, info: [*]u8, context: [*]u8) {
         return
     }
 
+    pc := fault_pc(info, context)
+    if pc - n!!.code < 0 or pc - n!!.code >= int(n!!.code_size) {
+        pc = return_address(context) - 1
+    }
     _ = fflush(nil)
-    put_trap_line(fault_pc(info, context))
+    put_trap_line(pc)
     _ = fputs("trap: a write to constant data, which is read-only\n", c_stderr())
     abort()
 }
