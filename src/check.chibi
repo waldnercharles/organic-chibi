@@ -196,6 +196,7 @@ struct Diagnostic {
     kind: DiagnosticKind,
     depth: u16,
     cause: Cause,
+    copy: u32,
 }
 
 struct Member {
@@ -315,6 +316,7 @@ struct ForCopy {
     index: Operand,
     parent: u32,
     code: u32,
+    depth: u32,
 }
 
 struct HeldImport {
@@ -514,6 +516,7 @@ struct Body {
     untyped: u32,
     untyped_lo: u32,
     untyped_hi: u32,
+    round: u32,
 }
 
 struct Decl {
@@ -688,6 +691,9 @@ struct Checker {
     generated: ?*GeneratedNames,
     uses: Uses,
     unexplained: u64,
+    unchecked: [..]u32,
+    endless: bool,
+    rounds: u32,
 }
 
 struct LineStarts {
@@ -729,6 +735,10 @@ const GEN_WAITS := 2
 const WAITS_FOR_DECL := u32(1) << 31
 
 const MAX_CLAIMS := 1000
+const MAX_COPY_DEPTH: u32 = 10000
+const MAX_SHOWN_COPIES := 3
+const IN_ROUND := u32(1) << 31
+const MAX_TYPE_TEXT := 1000
 const LOST := 0xFFFFFFFF
 const MAKES_NAME: u8 = 1
 const MAKES_PART: u8 = 2
@@ -811,6 +821,7 @@ fn shows_wide_type(c: *Checker, kind: DiagnosticKind, arg: u32, arg2: u32) -> bo
         .name = if tokens.kinds[token] == .dollar then NameId(tokens.ids[token]) else .none,
         .kind = kind,
         .depth = u16(fixed_depth(c)),
+        .copy = if c.body.round != 0 then IN_ROUND | c.body.round else if c.nclaims != 0 then c.decls[c.claims[c.nclaims - 1]].copy else 0,
         .cause = if c.body.narrowing_lost and shows_wide_type(c, kind, arg, arg2) then Cause.other else Cause.own,
     })
 }
@@ -1129,15 +1140,22 @@ fn report_cycle(c: *Checker, decl: u32) {
     }
 }
 
-@cold fn report_too_deep(c: *Checker, file: u32, token: u32) {
-    again := false
-    for d in c.diags {
-        if d.kind == .too_deep {
-            again = true
-            break
-        }
+fn maker_copy(c: *Checker) -> u32 {
+    copy := c.decls[c.claims[c.nclaims - 1]].copy
+    while copy != 0 and c.copies[copy].depth == 0 {
+        copy = c.copies[copy].parent
     }
-    report_follow_up(c, file, token, .too_deep, 0, 0, again)
+    return copy
+}
+
+@cold fn report_too_deep(c: *Checker, file: u32, token: u32) {
+    maker := c.copies[maker_copy(c)]
+    if maker.depth < MAX_CLAIMS / 2 {
+        report_follow_up(c, file, token, .too_deep, 0, 0, c.endless)
+    } else {
+        report_follow_up(c, file, token, .copy_depth, u32(c.decls[maker.gen].name), maker.depth, c.endless)
+    }
+    c.endless = true
 }
 
 fn claimable(c: *Checker, decl: u32, file: u32, token: u32) -> bool {
@@ -6018,7 +6036,7 @@ fn fill_soa(c: *Checker, type: TypeId) {
     c.members.reserve(int(n + extra))
     for i in 0..n {
         m := c.members[first + i]
-        column := if form == TYPE_ARRAY then intern_type(c, TYPE_ARRAY, u32(m.type), t[plain].arg1) else if form == TYPE_POINTER then pointer_type(c, m.type) else intern_type(c, TYPE_MANY, u32(m.type), 0)
+        column := if m.type == .none then TypeId.none else if form == TYPE_ARRAY then intern_type(c, TYPE_ARRAY, u32(m.type), t[plain].arg1) else if form == TYPE_POINTER then pointer_type(c, m.type) else intern_type(c, TYPE_MANY, u32(m.type), 0)
         name := if form == TYPE_POINTER or growable or m.name in .{.len, .ptr} then NameId.none else m.name
         c.members.push_reserved(Member.{ .name = name, .type = column, .node = m.node, .value = MEMBER_NONE })
     }
@@ -7154,7 +7172,7 @@ fn instance_name(c: *Checker, gen: u32, base: u32, n: u32, type: bool) -> NameId
     write(&w, ")")
     flush(&w)
     _ = fclose(stream)
-    name := kept_name(c, bitcast([*]u8, text!!), u32(size))
+    name := kept_text(c, bitcast([*]u8, text!!), size)
     free(bitcast(?[*]u8, text))
     return name
 }
@@ -7186,12 +7204,14 @@ fn make_instance(c: *Checker, gen: u32, base: u32, n: u32) -> u32 {
     })
 
     copy := d[gen].copy
+    depth := c.copies[maker_copy(c)].depth + 1
     for i in base..base + n {
         a := c.generic_args[i]
-        copy = add_copy(c, ForCopy.{ .gen = gen, .node = a.node, .value = generic_operand(c, a), .parent = copy })
+        copy = add_copy(c, ForCopy.{ .gen = gen, .node = a.node, .value = generic_operand(c, a), .parent = copy, .depth = depth })
     }
     d[inst].copy = copy
     d[inst].name = instance_name(c, gen, base, n, kind != DECL_FN)
+    c.unchecked.push(inst)
     return inst
 }
 
@@ -7289,6 +7309,15 @@ fn rest_pick(c: *Checker, gen: u32, a: int, end: int) -> int {
     return pick
 }
 
+fn has_reported(c: *Checker, kind: DiagnosticKind) -> bool {
+    for d in c.diags {
+        if d.kind == kind {
+            return true
+        }
+    }
+    return false
+}
+
 @cold fn drop_errors(c: *Checker, first: u32) {
     n := first
     for k in first..u32(c.diags.len) {
@@ -7298,6 +7327,7 @@ fn rest_pick(c: *Checker, gen: u32, a: int, end: int) -> int {
         }
     }
     c.diags.resize(n)
+    c.endless = c.endless and (has_reported(c, .too_deep) or has_reported(c, .copy_depth))
 }
 
 @cold fn refuses_generic_count(c: *Checker, file: u32, token: u32, gen: u32, nargs: int, ndiags: u32) -> bool {
@@ -7469,12 +7499,12 @@ fn call_instance(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first
         if open and d[inst].busy == 0 {
             _ = settle_instance(c, file, token, inst)
         }
-        if c.diags.len > ndiags {
+        if c.diags.len > ndiags and d[inst].phase >= PHASE_RESOLVED {
             report(c, file, token, .instance_errors, u32(d[inst].name), 0)
         }
         return Operand.{ .type = .type, .ref = u32(d[inst].type) }
     }
-    if open and !settle_instance(c, file, token, inst) {
+    if open and (!settle_instance(c, file, token, inst) or d[inst].phase < PHASE_RESOLVED) {
         return poison
     }
     if d[inst].flags.rejected {
@@ -7505,7 +7535,18 @@ fn call_instance(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first
     return call_fn(c, file, node, token, inst, first_arg, kept)
 }
 
+fn copies_end(c: *Checker, file: u32, token: u32) -> bool {
+    depth := c.copies[maker_copy(c)].depth
+    if depth == MAX_COPY_DEPTH and !c.endless {
+        report_too_deep(c, file, token)
+    }
+    return depth != 0 and c.endless
+}
+
 @noinline fn call_generic(c: *Checker, file: u32, node: u32, token: u32, gen: u32, first_arg: int, nargs: int, receiver: bool) -> Operand {
+    if copies_end(c, file, token) {
+        return poison
+    }
     base := u32(c.generic_args.len)
     if !deduce(c, file, token, gen, first_arg, nargs, base, receiver) {
         c.generic_args.resize(base)
@@ -7661,7 +7702,7 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
 
 @noinline fn call_overloaded(c: *Checker, file: u32, node: u32, token: u32, set: u32, first_arg: int, nargs: int, receiver: bool) -> Operand {
     d := &c.decls
-    if d[set].flags.incomplete {
+    if d[set].flags.incomplete or copies_end(c, file, token) {
         return poison
     }
     ndiags := c.diags.len
@@ -7738,6 +7779,7 @@ fn layout_copy(c: *Checker, gen: u32, mask: u64, file: u32, token: u32) -> u32 {
         .copy = d[gen].copy,
     })
     add_instance(c, InstanceSlot.{ .hash = hash, .decl = copy, .generic = gen, .args = base, .nargs = 1, .file = file, .token = token })
+    c.unchecked.push(copy)
     return copy
 }
 
@@ -10677,7 +10719,7 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member: u32, pl
     if name == .ptr and soa {
         return soa_view(c, o, TYPE_MANY, type)
     }
-    if member != NO_SLOT {
+    if member != NO_SLOT and c.members[member].type != .none {
         field := c.members[member].type
         address := check_emit(c, .field, pointer_type(c, field), place_address(c, o), field_layout(c, decl, member))
         if place {
@@ -10685,13 +10727,13 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member: u32, pl
         }
         return check_load_at(c, field, address)
     }
-    if dot_call_follows(c, file, token) {
+    if member == NO_SLOT and dot_call_follows(c, file, token) {
         return dot_call(c, file, token, o)
     }
     if o.type == OPERAND_ADDRESS {
         emit(c, .drop, .none, value_of(o), 0)
     }
-    return refuse_member(c, file, token, u32(type))
+    return if member == NO_SLOT then refuse_member(c, file, token, u32(type)) else poison
 }
 
 @cold fn missing_member(c: *Checker, file: u32, token: u32, o: Operand, place: bool, chained: bool, member: u32) -> Operand {
@@ -16292,6 +16334,20 @@ fn kept_name(c: *Checker, text: [*]u8, len: u32) -> NameId {
     return name
 }
 
+fn kept_text(c: *Checker, text: [*]u8, size: u64) -> NameId {
+    len := int(size)
+    if len > MAX_TYPE_TEXT {
+        dots: string = "…"
+        len = MAX_TYPE_TEXT - dots.len
+        while text[len] in 0x80..=0xBF {
+            len -= 1
+        }
+        text[len:dots.len] = dots.ptr[0:dots.len]
+        len += dots.len
+    }
+    return kept_name(c, text, u32(len))
+}
+
 fn is_name_text(text: [*]u8, len: u64) -> bool {
     if len == 0 {
         return false
@@ -16464,18 +16520,18 @@ fn is_captured(c: *Checker, file: u32, first: u32, name: NameId) -> bool {
 }
 
 @cold fn check_dollar_param(c: *Checker, decl: u32, file: u32, p: u32, type: TypeId) {
-    if type in .{.none, .type_value} {
+    copy := c.decls[decl].copy
+    while c.copies[copy].node != p {
+        copy = c.copies[copy].parent
+    }
+    if type == .none or c.copies[copy].value.type == .type {
         return
     }
+
     token := c.files[file].nodes.tokens[p]
     if !is_int(c, type) {
         report(c, file, token, .generic_param_type, u32(node_name(c, file, p)), u32(type))
         return
-    }
-
-    copy := c.decls[decl].copy
-    while c.copies[copy].node != p {
-        copy = c.copies[copy].parent
     }
     value := value_of(c.copies[copy].value)
     if !int_fits(c, type, value) {
@@ -18231,7 +18287,10 @@ fn for_jumps(kinds: [*]NodeKind, begin: u32, end: u32) -> bool {
     }
 
     indexed := body > value + 1
+    outer := c.body.round
     for k in 0..items.count {
+        c.rounds += 1
+        c.body.round = c.rounds
         mark := u32(c.scope.len)
         nconsts := u32(c.local_consts.len)
         bind_layout_const(c, file, value, for_element(c, file, token, &items, k))
@@ -18243,6 +18302,7 @@ fn for_jumps(kinds: [*]NodeKind, begin: u32, end: u32) -> bool {
         unbind_to(c, mark)
         c.local_consts.resize(nconsts)
     }
+    c.body.round = outer
     return end
 }
 
@@ -18317,7 +18377,10 @@ fn close_copies(c: *Checker, reachable: bool) {
         open_copies(c)
     }
     reachable := c.body.reachable
+    outer := c.body.round
     for k in 0..items.count {
+        c.rounds += 1
+        c.body.round = c.rounds
         if jumps {
             open_copy(c, loop, reachable)
         }
@@ -18336,6 +18399,7 @@ fn close_copies(c: *Checker, reachable: bool) {
         }
         reachable = c.body.reachable
     }
+    c.body.round = outer
     if jumps {
         close_copies(c, reachable)
     }
@@ -19964,7 +20028,7 @@ fn lost_parts(c: *Checker) -> bool {
     lost := lost_parts(c)
     for k in 0..c.diags.len {
         d := c.diags[k]
-        if is_follow_up(c, d) {
+        if is_follow_up(c, d) or c.endless and d.kind == .unsupported {
             c.diags[k].cause = .other
         } else if d.cause == .computed and !lost {
             c.diags[k].cause = .own
@@ -19995,6 +20059,56 @@ fn lost_parts(c: *Checker) -> bool {
             c.diags[kept] = c.diags[k]
             kept += 1
         }
+    }
+    c.diags.resize(kept)
+}
+
+fn repeat_of(c: *Checker, k: int) -> u32 {
+    return if c.diags[k].kind == .instance_errors then u32(k + 1) else c.diags[k].copy
+}
+
+fn is_among(copies: []u32, copy: u32) -> bool {
+    for x in copies {
+        if x == copy {
+            return true
+        }
+    }
+    return false
+}
+
+@cold fn shorten_repeats(c: *Checker) {
+    kept := 0
+    k := 0
+    while k < c.diags.len {
+        first := c.diags[k]
+        copies: [MAX_SHOWN_COPIES + 2]u32
+        ncopies := 0
+        end := k
+        while end < c.diags.len and c.diags[end].kind == first.kind and c.diags[end].file == first.file and c.diags[end].token == first.token {
+            if ncopies < copies.len and !is_among(copies[0..ncopies], repeat_of(c, end)) {
+                copies[ncopies] = repeat_of(c, end)
+                ncopies += 1
+            }
+            end += 1
+        }
+
+        shown := if ncopies == copies.len then MAX_SHOWN_COPIES else ncopies
+        hidden: u32 = 0
+        for i in k..end {
+            if is_among(copies[0..shown], repeat_of(c, i)) {
+                c.diags[kept] = c.diags[i]
+                kept += 1
+            } else {
+                hidden += 1
+            }
+        }
+        if hidden != 0 {
+            first.kind = if first.kind == .instance_errors then DiagnosticKind.more_instances else DiagnosticKind.more_copies
+            first.arg = hidden
+            c.diags[kept] = first
+            kept += 1
+        }
+        k = end
     }
     c.diags.resize(kept)
 }
@@ -20216,6 +20330,16 @@ fn run_gens(c: *Checker) {
     skip_gens(c)
 }
 
+fn check_copies(c: *Checker) {
+    d := &c.decls
+    while c.unchecked.len != 0 {
+        copy := c.unchecked.pop()
+        if d[copy].kind == DECL_FN and d[copy].phase == PHASE_RESOLVED and !d[copy].flags.candidate {
+            check_body(c, copy)
+        }
+    }
+}
+
 export fn check_package(c: *Checker) {
     d := &c.decls
     declare(c)
@@ -20267,6 +20391,7 @@ export fn check_package(c: *Checker) {
         while decl < u32(d.len) {
             if d[decl].kind == DECL_FN and d[decl].phase == PHASE_RESOLVED and !d[decl].flags.candidate {
                 check_body(c, decl)
+                check_copies(c)
             } else if d[decl].kind == DECL_FN and d[decl].body == NO_BODY and d[decl].phase == PHASE_CHECKED and !d[decl].flags.imported {
                 check_extern(c, decl)
             }
@@ -20293,6 +20418,7 @@ export fn check_package(c: *Checker) {
     if c.diags.len > 1 {
         settle_causes(c)
         sort_diagnostics(c)
+        shorten_repeats(c)
     } else if c.diags.len == 0 and c.unexplained != 0 {
         report(c, u32(c.unexplained >> 32), u32(c.unexplained & 0xFFFFFFFF) - 1, .lost_error, 0, 0)
     }
@@ -20312,7 +20438,12 @@ fn check_print_token(out: *Writer, c: *Checker, f: *ParsedFile, token: u32) {
     write_bytes(out, f.src + start, u64(lexer_token_length(f.src, f.tokens.kinds[token], start)))
 }
 
-fn print_type(out: *Writer, c: *Checker, type: TypeId) -> void {
+fn write_type(out: *Writer, c: *Checker, type: TypeId, room: *int) -> void {
+    if room.* <= 0 {
+        write(out, "…")
+        return
+    }
+    room.* -= 1
     if u32(type) < NFIXED_TYPES {
         write_cstring(out, fixed_texts[u32(type)])
         return
@@ -20327,41 +20458,41 @@ fn print_type(out: *Writer, c: *Checker, type: TypeId) -> void {
         }
         TYPE_POINTER => {
             write_byte(out, '*')
-            print_type(out, c, TypeId(t[type].arg0))
+            write_type(out, c, TypeId(t[type].arg0), room)
             return
         }
         TYPE_OPTIONAL => {
             write_byte(out, '?')
-            print_type(out, c, TypeId(t[type].arg0))
+            write_type(out, c, TypeId(t[type].arg0), room)
             return
         }
         TYPE_SLICE => {
             write(out, "[]")
-            print_type(out, c, TypeId(t[type].arg0))
+            write_type(out, c, TypeId(t[type].arg0), room)
             return
         }
         TYPE_MANY => {
             write(out, "[*]")
-            print_type(out, c, TypeId(t[type].arg0))
+            write_type(out, c, TypeId(t[type].arg0), room)
             return
         }
         TYPE_ARRAY => {
             if t[type].index != 0 {
                 write(out, "[")
-                print_type(out, c, TypeId(t[type].index))
+                write_type(out, c, TypeId(t[type].index), room)
                 write(out, "]")
             } else {
                 write(out, "[")
                 write_u64(out, t[type].arg1)
                 write(out, "]")
             }
-            print_type(out, c, TypeId(t[type].arg0))
+            write_type(out, c, TypeId(t[type].arg0), room)
             return
         }
         TYPE_ERROR => {
             {
                 if is_var(c, type) {
-                    print_type(out, c, c.set_vars[var_of(c, type)].resolved)
+                    write_type(out, c, c.set_vars[var_of(c, type)].resolved, room)
                     return
                 }
                 codes := c.lists.ptr + t[type].arg1
@@ -20380,10 +20511,10 @@ fn print_type(out: *Writer, c: *Checker, type: TypeId) -> void {
         }
         TYPE_ERROR_UNION => {
             if t[type].arg1 != 0 and !is_var(c, TypeId(t[type].arg1)) {
-                print_type(out, c, TypeId(t[type].arg1))
+                write_type(out, c, TypeId(t[type].arg1), room)
             }
             write_byte(out, '!')
-            print_type(out, c, TypeId(t[type].arg0))
+            write_type(out, c, TypeId(t[type].arg0), room)
             return
         }
         TYPE_FN => {
@@ -20396,13 +20527,13 @@ fn print_type(out: *Writer, c: *Checker, type: TypeId) -> void {
                         rest := i == list[0] and t[type].arg1 & FN_REST
                         write_cstring(out, if i > 1 then ", " else "")
                         write_cstring(out, if rest then ".." else "")
-                        print_type(out, c, if rest then TypeId(t[list[i]].arg0) else TypeId(list[i]))
+                        write_type(out, c, if rest then TypeId(t[list[i]].arg0) else TypeId(list[i]), room)
                         i += 1
                     }
                 }
                 variadic := t[type].arg1 & FN_VARIADIC != 0
                 write_cstring(out, if variadic then if list[0] != 0 then ", ..) -> " else "..) -> " else ") -> ")
-                print_type(out, c, return_type(c, type))
+                write_type(out, c, return_type(c, type), room)
                 return
             }
         }
@@ -20411,20 +20542,21 @@ fn print_type(out: *Writer, c: *Checker, type: TypeId) -> void {
                 decl := t[type].arg0
                 if c.decls[decl].flags.optional {
                     write_byte(out, '?')
-                    print_type(out, c, optional_elem(c, type))
+                    write_type(out, c, optional_elem(c, type), room)
                     return
                 }
                 if c.decls[decl].flags.soa {
                     write(out, "@soa ")
-                    print_type(out, c, c.types[type].soa)
+                    write_type(out, c, c.types[type].soa, room)
                     return
                 }
                 if c.decls[decl].flags.growable {
                     write(out, "[..]")
-                    print_type(out, c, growable_elem(c, type))
+                    write_type(out, c, growable_elem(c, type), room)
                     return
                 }
                 if !c.decls[decl].flags.tuple {
+                    room.* -= int(names_get(c.names, c.decls[decl].name).len)
                     print_name(out, c, c.decls[decl].name)
                     return
                 }
@@ -20432,7 +20564,7 @@ fn print_type(out: *Writer, c: *Checker, type: TypeId) -> void {
                 write_byte(out, '(')
                 for i in 0..c.decls[decl].member_count {
                     write_cstring(out, if i != 0 then ", " else "")
-                    print_type(out, c, m[i].type)
+                    write_type(out, c, m[i].type, room)
                 }
                 write_byte(out, ')')
                 return
@@ -20442,6 +20574,11 @@ fn print_type(out: *Writer, c: *Checker, type: TypeId) -> void {
             assert(false)
         }
     }
+}
+
+fn print_type(out: *Writer, c: *Checker, type: TypeId) {
+    room := MAX_TYPE_TEXT
+    write_type(out, c, type, &room)
 }
 
 fn print_user_type(out: *Writer, c: *Checker, type_in: TypeId) {
@@ -21461,6 +21598,7 @@ export fn check_free(c: *Checker) {
     c.branches.free()
     c.local_consts.free()
     c.copies.free()
+    c.unchecked.free()
     c.gens.free()
     c.uses.queue.free()
     c.uses.seen.free()

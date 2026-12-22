@@ -140,6 +140,7 @@ typedef struct
     u16 kind;
     u16 depth;
     u32 cause;
+    u32 copy;
 } Diagnostic;
 
 enum
@@ -312,6 +313,7 @@ typedef struct
     Operand index;
     u32 parent;
     u32 code;
+    u32 depth;
 } ForCopy;
 
 typedef struct
@@ -516,6 +518,7 @@ typedef struct
     u32 untyped;
     u32 untyped_lo;
     u32 untyped_hi;
+    u32 round;
 } Body;
 
 typedef struct
@@ -731,6 +734,9 @@ typedef struct
     GeneratedNames *generated;
     Uses uses;
     u64 unexplained;
+    GROWABLE(u32) unchecked;
+    bool endless;
+    u32 rounds;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

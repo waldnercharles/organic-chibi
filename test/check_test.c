@@ -6,6 +6,7 @@
 #include "vectors.h"
 
 #include <assert.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6401,6 +6402,121 @@ static const Case ERRORS[] = {
       "a:4:21: unknown name `nopf`\n"
       "extern fn abs(x: i32) -> i32\n"
       "fn via() -> i32\n" },
+    { "fn size(x: $T) -> int { return nope(x) }\n"
+      "fn g() -> int {\n"
+      "    s := 0\n"
+      "    $for T in type.[i8, u8, i16, u16, i32] { s += size(T(1)) }\n"
+      "    $for T in type.[bool, f32, f64, string] { s += size(T.{}) }\n"
+      "    return s\n"
+      "}\n",
+      "a:1:32: unknown name `nope`\n"
+      "a:4:51: this call makes `size($T = i8)`, which has errors\n"
+      "a:4:51: this call makes `size($T = u8)`, which has errors\n"
+      "a:4:51: this call makes `size($T = i16)`, which has errors\n"
+      "a:4:51: other copies that this call makes have errors too: 2\n"
+      "a:5:57: `bool` is not a struct, so a struct literal can't build it\n"
+      "a:5:57: `f32` is not a struct, so a struct literal can't build it\n"
+      "a:5:57: `f64` is not a struct, so a struct literal can't build it\n"
+      "a:5:57: `string` is not a struct, so a struct literal can't build it\n"
+      "fn size is generic\n"
+      "fn g() -> int\n"
+      "fn size($T = i8)(x: i8) -> int\n"
+      "fn size($T = u8)(x: u8) -> int\n"
+      "fn size($T = i16)(x: i16) -> int\n"
+      "fn size($T = u16)(x: u16) -> int\n"
+      "fn size($T = i32)(x: i32) -> int\n" },
+    { "fn first(x: $T) -> int { return x }\n"
+      "fn g() {\n"
+      "    _ = first(true) + first(1.5) + first(\"a\") + first(u8(1)) + first(u16(1)) + first(Color.red)\n"
+      "}\n"
+      "enum Color { red }\n",
+      "a:1:33: `bool` and `int` don't mix without a conversion\n"
+      "a:1:33: `f32` and `int` don't mix without a conversion\n"
+      "a:1:33: `string` and `int` don't mix without a conversion\n"
+      "a:1:33: `Color` and `int` don't mix without a conversion\n"
+      "a:3:9: this call makes `first($T = bool)`, which has errors\n"
+      "a:3:23: this call makes `first($T = f32)`, which has errors\n"
+      "a:3:36: this call makes `first($T = string)`, which has errors\n"
+      "a:3:80: this call makes `first($T = Color)`, which has errors\n"
+      "fn first is generic\n"
+      "fn g() -> void\n"
+      "enum Color: u8 { red = 0 }\n"
+      "fn first($T = bool)(x: bool) -> int\n"
+      "fn first($T = f32)(x: f32) -> int\n"
+      "fn first($T = string)(x: string) -> int\n"
+      "fn first($T = u8)(x: u8) -> int\n"
+      "fn first($T = u16)(x: u16) -> int\n"
+      "fn first($T = Color)(x: Color) -> int\n" },
+    { "struct P($T: type) { x: T, y: T }\n"
+      "fn make(x: $T) -> P(T) { return .{ x, x, x, .z = x, .w = 1 } }\n"
+      "fn g() {\n"
+      "    _ = make(true)\n"
+      "    _ = make(1.5)\n"
+      "    _ = make(\"a\")\n"
+      "    _ = make(u8(1))\n"
+      "    _ = make(i16(1))\n"
+      "}\n",
+      "a:2:46: `P(bool)` has no member `z`\n"
+      "a:2:46: `P(f32)` has no member `z`\n"
+      "a:2:46: `P(string)` has no member `z`\n"
+      "a:2:46: other copies of this code have more errors like this: 2\n"
+      "a:4:9: this call makes `make($T = bool)`, which has errors\n"
+      "a:5:9: this call makes `make($T = f32)`, which has errors\n"
+      "a:6:9: this call makes `make($T = string)`, which has errors\n"
+      "a:7:9: this call makes `make($T = u8)`, which has errors\n"
+      "a:8:9: this call makes `make($T = i16)`, which has errors\n"
+      "struct P is generic\n"
+      "fn make is generic\n"
+      "fn g() -> void\n"
+      "fn make($T = bool)(x: bool) -> P(bool)\n"
+      "struct P(bool) { x: bool, y: bool }\n"
+      "fn make($T = f32)(x: f32) -> P(f32)\n"
+      "struct P(f32) { x: f32, y: f32 }\n"
+      "fn make($T = string)(x: string) -> P(string)\n"
+      "struct P(string) { x: string, y: string }\n"
+      "fn make($T = u8)(x: u8) -> P(u8)\n"
+      "struct P(u8) { x: u8, y: u8 }\n"
+      "fn make($T = i16)(x: i16) -> P(i16)\n"
+      "struct P(i16) { x: i16, y: i16 }\n" },
+    { "fn g() {\n"
+      "    $for T in type.[bool, f32, f64, string, cstring] {\n"
+      "        x: T = .{ 1, 2 }\n"
+      "        y: int = T(nil)\n"
+      "    }\n"
+      "}\n"
+      "struct S {\n"
+      "    $for T, i in type.[bool, f32, f64, string, cstring] { $(\"x\", i): T = 'a' }\n"
+      "}\n",
+      "a:3:17: `bool` is not a struct, so a struct literal can't build it\n"
+      "a:3:17: `f32` is not a struct, so a struct literal can't build it\n"
+      "a:3:17: `f64` is not a struct, so a struct literal can't build it\n"
+      "a:3:17: other copies of this code have more errors like this: 2\n"
+      "a:4:20: `bool` is never nil\n"
+      "a:4:20: `f32` is never nil\n"
+      "a:4:20: `f64` is never nil\n"
+      "a:4:20: other copies of this code have more errors like this: 2\n"
+      "a:8:59: `untyped integer` and `bool` don't mix without a conversion\n"
+      "a:8:59: `untyped integer` and `string` don't mix without a conversion\n"
+      "a:8:59: `untyped integer` and `cstring` don't mix without a conversion\n"
+      "fn g() -> void\n"
+      "struct S { x0: bool = undefined, x1: f32 = 97, x2: f64 = 97, x3: string = undefined, x4: cstring = undefined }\n" },
+    { "struct P { x: nope, len: i32 }\n"
+      "fn a(v: *@soa [..]P) -> int {\n"
+      "    xs := v.x\n"
+      "    v.x[0] = 3\n"
+      "    return xs[0] + v.x.len\n"
+      "}\n"
+      "fn b(v: @soa []P) -> int {\n"
+      "    xs := v.x\n"
+      "    v.x[0] = 3\n"
+      "    return xs[0] + v.x[1]\n"
+      "}\n"
+      "fn c(v: *@soa [4]P) -> int { return v.x[0] + v[1].x }\n",
+      "a:1:15: unknown name `nope`\n"
+      "struct P { x: ?, len: i32 }\n"
+      "fn a(v: *@soa [..]P) -> int\n"
+      "fn b(v: @soa []P) -> int\n"
+      "fn c(v: *@soa [4]P) -> int\n" },
 };
 
 static const Case BODIES[] = {
@@ -16271,6 +16387,90 @@ TEST_CASE(depth_limit)
     return true;
 }
 
+static const Case ENDLESS[] = {
+    { "fn fib($n: int) -> int { return if n < 2 then n else fib(n - 1) + fib(n - 2) }\n"
+      "const F := fib(10)\n",
+      "a:1:54: copies of `fib` make one another at least 10000 deep; a `$if` can end them, an `if` can't\n"
+      "a:1:67: this call makes `fib($n = -19987)`, which has errors\n"
+      "fn fib is generic\n" },
+    { "fn a($n: int) -> int { return b(n + 1) }\n"
+      "fn b($n: int) -> int { return a(n + 1) }\n"
+      "fn g() -> int { return a(0) }\n",
+      "a:1:31: this call makes `b($n = 9999)`, which has errors\n"
+      "a:2:31: copies of `b` make one another at least 10000 deep; a `$if` can end them, an `if` can't\n"
+      "fn a is generic\n" },
+    { "fn f($n: int, $m: int) -> int { return if n > 5 then 1 else f(n + 1, m) + f(n, m + 1) }\n"
+      "fn g() -> int { return f(0, 0) }\n",
+      "a:1:61: copies of `f` make one another at least 10000 deep; a `$if` can end them, an `if` can't\n"
+      "a:1:75: this call makes `f($n = 0, $m = 9999)`, which has errors\n"
+      "fn f is generic\n" },
+    { "struct Link($N: int) { next: ?*Link(N + 1), v: int }\n"
+      "fn g(x: *Link(0)) -> int { return x.v }\n",
+      "a:1:32: copies of `Link` make one another at least 999 deep; a `$if` can end them, an `if` can't\n"
+      "a:1:32: this call makes `Link(1)`, which has errors\n"
+      "a:1:32: this call makes `Link(2)`, which has errors\n"
+      "a:1:32: this call makes `Link(3)`, which has errors\n"
+      "a:1:32: other copies that this call makes have errors too: 995\n"
+      "a:2:10: this call makes `Link(0)`, which has errors\n"
+      "struct Link is generic\n" },
+    { "struct Pair($A: type, $B: type) { a: ?*A, b: ?*B }\n"
+      "struct Tree($A: type, $B: type) { a: ?*Tree(B, *A), b: ?*Tree(Pair(A, B), A) }\n"
+      "fn g(x: *Tree(int, u8)) {}\n",
+      "a:2:40: copies of `Tree` make one another at least 999 deep; a `$if` can end them, an `if` can't\n"
+      "a:2:40: this call makes `Tree(u8, *int)`, which has errors\n"
+      "a:2:40: this call makes `Tree(*int, *u8)`, which has errors\n"
+      "a:2:40: this call makes `Tree(*u8, **int)`, which has errors\n"
+      "a:2:40: other copies that this call makes have errors too: 995\n"
+      "a:3:10: this call makes `Tree(int, u8)`, which has errors\n"
+      "struct Pair is generic\n" },
+    { "fn f($T: type) -> type { return struct { x: T, y: ?*f(*T) } }\n"
+      "const S := sizeof(f(int))\n",
+      "a:1:53: copies of `f` make one another at least 999 deep; a `$if` can end them, an `if` can't\n"
+      "fn f is generic\n" },
+    { "fn put(x: int) -> int { return x }\n"
+      "fn put(x: $T) -> int { return put(Box(T).{ x }) }\n"
+      "struct Box($T: type) { x: T }\n"
+      "fn g() -> int { return put(true) }\n",
+      "a:2:31: this call makes `put($T = Box(bool))`, which has errors\n"
+      "a:2:31: this call makes `put($T = Box(Box(bool)))`, which has errors\n"
+      "a:2:31: this call makes `put($T = Box(Box(Box(bool))))`, which has errors\n"
+      "a:2:31: other copies that this call makes have errors too: 244\n"
+      "a:2:35: copies of `put` make one another at least 999 deep; a `$if` can end them, an `if` can't\n"
+      "a:4:24: this call makes `put($T = bool)`, which has errors\n" },
+    { "fn down($n: int) -> int { $if n > 0 { return down(n - 1) + 1 } else { return 0 } }\n"
+      "fn g() -> int { return down(9999) }\n",
+      "fn down is generic\n" },
+};
+
+static void *
+check_endless(void *ok)
+{
+    for (size_t i = 0; i < sizeof ENDLESS / sizeof ENDLESS[0]; i++) {
+        const char *texts[] = { ENDLESS[i].src };
+        char *got = check_files(texts, 1, 1, false, false, NULL);
+        if (strncmp(got, ENDLESS[i].want, strlen(ENDLESS[i].want)) != 0) {
+            fprintf(stderr, "endless copies\n%s  got: %.900s\n", texts[0], got);
+            *(bool *)ok = false;
+        }
+        free(got);
+    }
+    return NULL;
+}
+
+TEST_CASE(endless_copies)
+{
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, (size_t)512 << 20);
+
+    bool ok = true;
+    pthread_t thread;
+    REQUIRE(pthread_create(&thread, &attr, check_endless, &ok) == 0);
+    pthread_join(thread, NULL);
+    pthread_attr_destroy(&attr);
+    return ok;
+}
+
 static bool
 checks_doubling_structs(const char *leaf, const char *want)
 {
@@ -19738,6 +19938,26 @@ static const Case GENERICS[] = {
       "fn total($T = u8)(xs: ..u8) -> int\n"
       "fn count($T = int)(xs: ..[]int) -> int\n"
       "fn total($T = i8)(xs: ..i8) -> int\n" },
+    { "fn f($type: type, $B: type) -> int { return sizeof(B) }\n"
+      "const S := f(u8, [3]u16)\n",
+      "fn f is generic\n"
+      "const S: int = 6\n"
+      "fn f($type = u8, $B = [3]u16)() -> int\n" },
+    { "struct P($type: type, $B: type) { a: type, b: B }\n"
+      "x: P(u8, u16)\n"
+      "const N := sizeof(P(u8, [3]u16))\n"
+      "fn f($type: type, x: type) -> int { return int(x) }\n"
+      "y := f(u8, 200)\n"
+      "fn g($N: f32, $M: string) -> int { return 3 }\n",
+      "struct P is generic\n"
+      "x: P(u8, u16)\n"
+      "const N = 8\n"
+      "fn f is generic\n"
+      "y: int = 200\n"
+      "fn g is generic\n"
+      "struct P(u8, u16) { a: u8, b: u16 }\n"
+      "struct P(u8, [3]u16) { a: u8, b: [3]u16 }\n"
+      "fn f($type = u8)(x: u8) -> int\n" },
 };
 
 static const Case SOA[] = {
@@ -21409,6 +21629,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(imports_per_file);
     RUN_TEST_CASE(declaration_order);
     RUN_TEST_CASE(depth_limit);
+    RUN_TEST_CASE(endless_copies);
     RUN_TEST_CASE(doubling_structs);
     RUN_TEST_CASE(many_named_results);
     RUN_TEST_CASE(vectors);

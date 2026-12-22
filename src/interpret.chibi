@@ -1415,7 +1415,7 @@ fn print_bindings(w: *Writer, c: *Checker, copy: u32, gen: u32) -> bool {
     write_byte(&w, ')')
     flush(&w)
     _ = fclose(stream)
-    name := kept_name(c, bitcast([*]u8, text!!), u32(size))
+    name := kept_text(c, bitcast([*]u8, text!!), size)
     free(bitcast(?[*]u8, text))
     return name
 }

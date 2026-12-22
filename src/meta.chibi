@@ -228,7 +228,7 @@ fn type_naming(c: *Checker, file: u32, node: u32) -> u32 {
     print_members(&w, c, decl, " { ", " }")
     flush(&w)
     _ = fclose(stream)
-    name := kept_name(c, bitcast([*]u8, text!!), u32(size))
+    name := kept_text(c, bitcast([*]u8, text!!), size)
     free(bitcast(?[*]u8, text))
     return name
 }
