@@ -216,7 +216,7 @@ M-C limited to the 79 macros that use each argument at most once removes the fir
 - It removes the difference the owner asked about on 2026-12-08. For number arguments without side effects, each function accepts what C accepts and returns what the macro computes. Reading each argument once is the difference left, and SDL's comments already tell callers not to pass arguments with side effects.
 - M-C's refusals send people to the conversion that compiles, and for the position tests that conversion traps where C keeps the bits. The import knows C's rules, so its users don't need to.
 - M-E matches C exactly, but it adds C's rules to chibi's checker, and a call that looks like a function call could read an argument twice or not at all.
-- Under M-D a function-like macro stays a stub when it needs the variable itself, the argument's text or a type, when its body is statements, when C may skip one of its arguments, or when it calls a `static inline` function.
+- Under M-D a function-like macro stays a stub when it needs the variable itself, the argument's text or a type, when its body is statements, when C may skip one of its arguments (until 2026-12-22, section 11), or when it calls a `static inline` function.
 - In the curated libraries, B-D's generator types each draft from the `\param` comments, so `SDL_AUDIO_FRAMESIZE` arrives as `fn AUDIO_FRAMESIZE(x: AudioSpec) -> u32`, and a person edits less.
 
 **Decided 2026-12-10: M-D** (owner: "Agreed.").
@@ -589,8 +589,12 @@ On 2026-12-15 the owner asked about the three kinds of function-like macro that 
 | `((n)->next = (m))`, `+=`, `++` | `sh.LINK(&n, &m)` | C evaluates the place once, and so does chibi. A macro that ends in an assignment returns nothing; `x++` returns a value. |
 | `(ecs_os_api.now_())` | `ecs.os_now()` | A macro may call through a function pointer in a variable or a field. |
 | `static const uint64_t VK_ACCESS_2_NONE = 0ULL;` | `vk.ACCESS_2_NONE` | A `static const` number or `bool` becomes a constant of its type. |
+| `(((x) < (a)) ? (a) : (((x) > (b)) ? (b) : (x)))` | `sdl.clamp(x, 0, 10)` | Since 2026-12-22 a function also takes an argument that C may skip, and evaluates it. |
+| `#define lua_assert(c) ((void)0)` | `lua.assert(n == 1)` | An argument the macro never uses is evaluated and dropped. |
 
 **When C's rules need a field's type,** as in `(n)->in ? (n)->in : 5` or `(*(img)->f.destroy_image)(img)`, the import uses the type that every struct in the header gives a field of that name, and the function checks it: a struct whose field has another type is a compile error, never misread. If the header's structs disagree, the macro stays a stub that says its result "depends on a field's type".
+
+**A macro that asks clang about its argument's name stays a stub,** as `SDL_HAS_BUILTIN(x)`, defined as `__has_builtin(x)`. Its expansion is 0 or 1 and has lost the argument, so a function would give one answer to every call. Where an expansion lacks an argument, the import looks for `__has_…` and `__is_…` in the macro's definition and in those of the macros it names.
 
 **Counted** in 46 headers, for each library's own function-like macros:
 
@@ -622,7 +626,7 @@ Counted in 29 headers of libraries that a game might use: SDL3, Box2D, ENet, GLF
 |---|---|---|---|
 | A name the header doesn't declare | 690 | SDL3 605 | Nothing should. The 605 are SDL2's names, which SDL3 maps to `SDL_…_renamed_…` so that old code fails to compile. |
 | A `static inline` function, which has no symbol in the library | 109 | Box2D 91, SDL3 15, miniaudio 3 | Translating C's statements into chibi, or compiling a C file of wrappers. |
-| Text or tokens built from an argument (`#x`, `##`) | 116 | flecs 88, SDL3 13 | Nothing in the import: a function sees the value, not the text. |
+| Text or tokens built from an argument (`#x`, `##`), or a question about its name | 117 | flecs 88, SDL3 14 | Nothing in the import: a function sees the value, not the text. |
 | `...` | 99 | flecs 94 | A `..` parameter, for the few that only pass the arguments on. |
 | `sizeof` of an argument | 93 | flecs 45, stb_ds 42 | `sizeof` of the argument's type. |
 | Statements | 72 | flecs 31, stb_ds 11, SDL3 10 | Little: `SDL_assert` reads the caller's file and line, and others declare variables in the caller. |
@@ -630,23 +634,21 @@ Counted in 29 headers of libraries that a game might use: SDL3, Box2D, ENet, GLF
 | A cast to a type passed as an argument | 44 | flecs 34, as `ecs_field(it, T, i)` | A `type` parameter: `ecs.field(it, Position, 1)`. |
 | `va_list` | 36 | cimgui 18, SDL3 7, flecs 6 | Nothing yet. |
 | An argument that is changed, or whose address is taken | 21 | flecs 13, ENet 3 | A pointer parameter: `enet.SOCKETSET_ADD(&set, s)`. |
-| An argument that C may not evaluate | 16 | nuklear 5, Lua 4, SDL3 2 | Accepting an argument without side effects, as in `SDL_clamp(x, 0, 10)`. |
 | A `static const` struct | 13 | Box2D, as `b2Rot_identity` | Constant structs, as for the colors. |
 | The rest: a macro that uses a stub, takes a type or reads a field the import holds in another form | 17 | flecs 10 | |
 
-The 689 names that a header does declare, sorted by what a program needs (835 until raymath's 146 plain `inline` functions came the same day):
+The 673 names that a header does declare, sorted by what a program needs (835 until raymath's 146 plain `inline` functions came the same day):
 
 | Group | Names | Way around today |
 |---|---|---|
 | `static inline` functions | 109 | write the function in chibi |
 | Struct constants: raylib's 26 colors, 13 of Box2D's, 4 of flecs' | 43 | `const RED := rl.Color.{ 230, 41, 55, 255 }` |
 | Macros without parameters that compute something at run time, as `B2_HUGE` and `zlib_version` | 7 | write the expression, as `100000.0 * b2.b2_lengthUnitsPerMeter` |
-| Macros that may skip an argument, as `SDL_clamp` | 16 | write the expression |
 | The rest of flecs' and stb_ds' macros | 379 | flecs' 798 functions import, and a generic function of three lines over `ecs_field_w_size` does what `ecs_field(it, T, i)` does; `[..]T` has what stb_ds' arrays do, and chibi has no hash map yet |
 | Functions that take a `va_list` | 30 | the version with `...`, as `igText` for `igTextV`; all import, and only raylib's log callback has none |
 | Macros that paste names, declare things or cast to a type, as `VK_DEFINE_HANDLE` | 105 | rarely needed |
 
-The first four groups are what a game misses.
+The first three groups are what a game misses. Until 2026-12-22 there was a fourth, 16 macros that may skip an argument, as `SDL_clamp`.
 
 The other 17 headers, X11, OpenSSL, ALSA, ncurses and the like, add OpenSSL's 1,377 `OBJ_…` lists of numbers, 733 `static inline` functions and the macros that call them.
 

@@ -372,6 +372,9 @@ static const char SHAPES_H[] =
     "#define SH_PUT(s) puts(s)\n"
     "#define SH_SHOW(s) printf(\"<%s>\\n\", (s))\n"
     "#define SH_CLAMP(x, lo, hi) ((x) < (lo) ? (lo) : (x) > (hi) ? (hi) : (x))\n"
+    "#define SH_DROP(x) ((void)0)\n"
+    "#define SH_HAS(x) __has_builtin(x)\n"
+    "#define SH_HAS_BOTH(x, y) (SH_HAS(x) && SH_HAS(y))\n"
     "#define SH_STR(x) #x\n"
     "#define SH_LOG(...) printf(__VA_ARGS__)\n"
     "#define SH_SWAP(a, b) do { int t = a; a = b; b = t; } while (0)\n"
@@ -462,13 +465,15 @@ static const char SHAPES[] =
     "_ = sh.SH_TELL(&table)\n"
     "_ = sh.SH_BOTH(\"one\", \"two\")\n"
     "sh.SH_UNUSED(table)\n"
+    "sh.SH_DROP(p.x == 5)\n"
     "_ = sh.SH_FLUSH()\n"
+    "_ = sh.printf(\"%d %.1f\\n\", sh.SH_CLAMP(9, 0, 5), sh.SH_CLAMP(0.5, 1, 3))\n"
     "handle: sh.handle_184 = sh.SH_NIL\n"
     "k: sh.type = sh.where\n"
     "_ = sh.printf(\"%d %d %d %llu %d %d %.2f\\n\", i32(handle == nil), i32(sh.SH_SET(5)), k, sh.SH_LIMIT, sh.SH_LOW, sh.SH_STEP, f64(sh.SH_QUARTER))\n"
     "_ = sh.printf(\"%d %d\\n\", sh.SH_DEEP_32(5), sh.SH_SUM_64(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))\n";
 
-static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\n16711680 66051 3.0 4294967295 200 1\nshapes!\nput\n<shown>\nout\n3 8 200 8 7 258\n5 6 2 1 7\ntold\none\ntwo\n1 1 7 8589934592 -3 16 0.25\n5 64\n";
+static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\n16711680 66051 3.0 4294967295 200 1\nshapes!\nput\n<shown>\nout\n3 8 200 8 7 258\n5 6 2 1 7\ntold\none\ntwo\n5 1.0\n1 1 7 8589934592 -3 16 0.25\n5 64\n";
 
 static const char AREA[] =
     "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
@@ -836,12 +841,12 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/no_layout.chibi:17:42: the members of `shut` aren't known here: the header declares it without a body\n"
       "%1$s/no_layout.chibi:17:51: the members of `struct over` aren't known here: it needs an alignment chibi can't give it\n" },
     { "macros.chibi",
-      "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_CLAMP\n_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n"
+      "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_HAS_BOTH\n_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n"
       "_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LEN\n_ = sh.SH_PAIRS\n_ = sh.SH_MARK\n_ = sh.SH_MUST\n_ = sh.counter\n_ = sh.SH_DEEP_96\n",
       "%1$s/macros.chibi:2:8: `SH_GONE` can't be imported from C yet: it expands to `SH_GONE_renamed`, which isn't declared\n"
       "%1$s/macros.chibi:3:8: `SH_CALL` can't be imported from C yet: it is a macro whose expansion `sh_next()` isn't a constant\n"
       "%1$s/macros.chibi:4:8: the package `sh` has no member `SH_TEMP`\n"
-      "%1$s/macros.chibi:5:8: `SH_CLAMP` can't be imported from C yet: it is a macro that may not evaluate its argument `hi`\n"
+      "%1$s/macros.chibi:5:8: `SH_HAS_BOTH` can't be imported from C yet: it is a macro that uses the text of its argument\n"
       "%1$s/macros.chibi:6:8: `SH_STR` can't be imported from C yet: it is a macro that uses the text of its argument\n"
       "%1$s/macros.chibi:7:8: `SH_LOG` can't be imported from C yet: it is a macro that takes a variable number of arguments\n"
       "%1$s/macros.chibi:8:8: `SH_SWAP` can't be imported from C yet: it is a macro whose body is statements\n"

@@ -694,6 +694,9 @@ struct CReader {
     items: [..]CItem,
     directives: [..]CDirective,
     probes: [..]u32,
+    last: [..]u32,
+    searched: [..]u32,
+    searches: u32,
     first_macro: u32,
     header: [*]u8,
     line_marks: [..]u32,
@@ -3801,31 +3804,6 @@ fn c_mx_param_bit(r: *CReader, n: u32) -> u64 {
     return if x.kind == N_PARAM then u64(1) << u64(x.a) else 0
 }
 
-fn c_mx_always(r: *CReader, n: u32) -> u64 {
-    x := r.nodes[n]
-    if x.kind == N_LOGIC {
-        return c_mx_always(r, x.a)
-    }
-    if x.kind == N_COND {
-        return c_mx_always(r, x.a) | c_mx_always(r, x.b) & c_mx_always(r, x.c)
-    }
-    bits := c_mx_param_bit(r, n)
-    i: u32 = 0
-    child := c_mx_child(r, x, 0)
-    while child != 0 {
-        bits |= c_mx_always(r, child)
-        i += 1
-        child = c_mx_child(r, x, i)
-    }
-    return bits
-}
-
-fn c_skip_reason(r: *CReader, d: u32, index: u32) -> NameId {
-    len: u32 = 0
-    text := c_param_text(r, d, index, &len)
-    return c_name_reason(r, "it is a macro that may not evaluate its argument `", names_intern(r.names, text, len), "`")
-}
-
 fn c_mx_numbers(r: *CReader, n: u32) -> u64 {
     x := r.nodes[n]
     kind := x.kind
@@ -3858,6 +3836,45 @@ fn c_mx_indexed(r: *CReader, n: u32) -> u64 {
     return bits
 }
 
+fn c_tests_spelling(r: *CReader, d: u32) -> bool {
+    src := r.header
+    base := r.lists.len
+    r.searches += 1
+    r.searched.resize(r.directives.len)
+    r.searched[d] = r.searches
+    r.lists.push(d)
+    while r.lists.len > base {
+        m := r.directives[r.lists[r.lists.len - 1]]
+        r.lists.resize(r.lists.len - 1)
+        i := u64(m.start)
+        while m.shape != MACRO_OBJECT and src[i] != ')' {
+            i += 1
+        }
+        while i < u64(m.end) {
+            n: u32 = 0
+            while C_CLASSES[src[i + u64(n)]] & CC_IDENT != 0 {
+                n += 1
+            }
+            if n == 0 {
+                i += 1
+                continue
+            }
+            if src[i:6] == "__has_" or src[i:5] == "__is_" {
+                r.lists.resize(base)
+                return true
+            }
+            id := u32(names_intern(r.names, src + i, n))
+            next := if int(id) < r.last.len then r.last[id] else 0
+            if next != 0 and r.directives[next - 1].shape != MACRO_UNDEF and r.searched[next - 1] != r.searches {
+                r.searched[next - 1] = r.searches
+                r.lists.push(next - 1)
+            }
+            i += u64(n)
+        }
+    }
+    return false
+}
+
 fn c_name_fits(name: NameId) -> bool {
     return u32(name) > NAME_LAST_KEYWORD and !is_builtin_type_name(name) and name != NameId.discard
 }
@@ -3883,12 +3900,20 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
     }
     statements := k == K_ASM or k == K_TYPEDEF or k == K_EXTERN or k == K_STATIC or k == K_STORAGE or k == K_THREAD or k == K_INLINE or k == K_STATIC_ASSERT
     text := false
+    used: u64 = 0
     for t in start..end {
         kind := r.kinds[t]
         statements = statements or kind == ';' or kind == '{'
-        spelled := kind == CT_STRING or kind == CT_CHAR or kind == CT_NUMBER or kind == CT_IDENT and r.ordinary[r.ids[t]] & E_KIND != E_PARAM
+        e := if kind == CT_IDENT then r.ordinary[r.ids[t]] else 0
+        if e & E_KIND == E_PARAM {
+            used |= u64(1) << u64(e & E_INDEX)
+            continue
+        }
+        spelled := kind == CT_STRING or kind == CT_CHAR or kind == CT_NUMBER or kind == CT_IDENT
         text = text or spelled and c_has_placeholder(r, t)
     }
+    all := if m.nparams == 64 then ~u64(0) else (u64(1) << u64(m.nparams)) - 1
+    text = text or used != all and c_tests_spelling(r, d)
     if statements or text {
         c_add_const(r, m.name, CConst.{ .stub = if statements then STUB_STATEMENTS else STUB_ARGUMENT_TEXT, .called = true })
         return
@@ -3908,18 +3933,8 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
     for p in 0..m.nparams {
         fixed |= u64(r.fixed[p] != 0) << u64(p)
     }
-    if root != 0 {
-        all := if m.nparams == 64 then ~u64(0) else (u64(1) << u64(m.nparams)) - 1
-        always := c_mx_always(r, root)
-        if always != all {
-            missing: u32 = 0
-            while always >> u64(missing) & 1 != 0 {
-                missing += 1
-            }
-            root = c_mx_fail(r, 0, c_skip_reason(r, d, missing))
-        } else if c_mx_numbers(r, root) & fixed != 0 {
-            root = c_mx_fail(r, 0, .none)
-        }
+    if root != 0 and c_mx_numbers(r, root) & fixed != 0 {
+        root = c_mx_fail(r, 0, .none)
     }
     if root == 0 {
         reason := r.mx_reason
@@ -3959,14 +3974,6 @@ fn c_param_name(r: *CReader, index: u32) -> NameId {
     return names_intern(r.names, text, 9 + n)
 }
 
-fn c_last_directives(r: *CReader) -> [*]u32 {
-    last := bitcast([*]u32, calloc(u64(r.names.count), sizeof(u32))!!)
-    for d in 0..u32(r.directives.len) {
-        last[r.directives[d].name] = d + 1
-    }
-    return last
-}
-
 fn c_write_probe(r: *CReader, w: *Writer) {
     r.first_macro = u32(r.consts.len)
     for m in r.directives {
@@ -3974,10 +3981,13 @@ fn c_write_probe(r: *CReader, w: *Writer) {
         write_byte(w, '\n')
     }
     write(w, "#undef __FILE__\n#undef __LINE__\n#undef __COUNTER__\n#undef __DATE__\n#undef __TIME__\n#undef __TIMESTAMP__\n#undef __FILE_NAME__\n#undef __BASE_FILE__\n#undef __INCLUDE_LEVEL__\n")
-    last := c_last_directives(r)
+    r.last.resize(int(r.names.count))
+    for d in 0..u32(r.directives.len) {
+        r.last[r.directives[d].name] = d + 1
+    }
     for d in 0..u32(r.directives.len) {
         m := r.directives[d]
-        if last[m.name] != d + 1 or m.shape == MACRO_UNDEF or r.ordinary[m.name] != 0 {
+        if r.last[m.name] != d + 1 or m.shape == MACRO_UNDEF or r.ordinary[m.name] != 0 {
             continue
         }
         if m.shape == MACRO_VARIADIC or m.nparams > 64 {
@@ -4000,7 +4010,6 @@ fn c_write_probe(r: *CReader, w: *Writer) {
         write_byte(w, '\n')
         r.probes.push(d)
     }
-    free(bitcast(?[*]u8, last))
     for p in 0..r.max_params {
         _ = c_param_name(r, p)
     }
@@ -5576,6 +5585,9 @@ fn c_reader_init(c: *Checker, r: *CReader, k: u32, src: [*]u8, n: u64) {
     r.order = .[]
     r.items = .[]
     r.probes = .[]
+    r.last = .[]
+    r.searched = .[]
+    r.searches = 0
     r.first_macro = NO_COUNT
     r.header = src
     r.nodes = .[]
@@ -5621,6 +5633,8 @@ fn c_reader_free(r: *CReader) {
     r.items.free()
     r.directives.free()
     r.probes.free()
+    r.last.free()
+    r.searched.free()
     r.line_marks.free()
 }
 
