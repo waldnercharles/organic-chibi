@@ -987,6 +987,55 @@ static const char BODIES[] =
 
 static const char BODIES_OUT[] = "49 25 -1 8\n-0.75 1.50 3.00\n230 255 0.0 11 text 3.00\n4.00 4.00 2.00\n12 14 2\n4 3701183748 0\n1 2 0 3 5\n1 2 -1 3 1 2\n4 walk\n5 1 5 9\n903 7 7 3 2\n24 9 81 5\n4294967280 0 -17 1048675\n285 15921\n6.750 0.875 -1.0 1.0 -3.5\n63 5040302 5168\n9 7 58 3\n6 -90210\n21 131 64 14\n8623 265 12 9206\n15 4 20480 523 -1.0\n";
 
+#define WITH_TEXT(name, ...) \
+    __VA_ARGS__              \
+    static const char name[] = #__VA_ARGS__;
+
+#ifdef __CHAR_UNSIGNED__
+#define PASSED_CHAR "u8"
+#else
+#define PASSED_CHAR "i8"
+#endif
+
+WITH_TEXT(CHARS_H,
+    typedef char (*ch_turn)(char c);
+    struct ch_hooks { ch_turn turn; int (*count)(char c, int n); };
+    int ch_value(char c);
+    char ch_make(int n);
+    int ch_total(char first, int n, ...);
+    int ch_call(const struct ch_hooks *h, int n);
+    int ch_apart(int p1, int p2, char);
+    static inline char ch_flip(char ch_flip) { return (char)(ch_flip ^ 1); }
+    static inline int ch_swap(struct ch_hooks *h, char c) { int before = h->turn(c); h->turn = ch_flip; return before * 1000 + h->turn(c) + ch_value(c); }
+)
+
+WITH_TEXT(CHARS_C,
+    int ch_value(char c) { return c; }
+    char ch_make(int n) { return (char)n; }
+    int ch_total(char first, int n, ...) { __builtin_va_list rest; __builtin_va_start(rest, n); int sum = first; while (--n > 0) sum += __builtin_va_arg(rest, int); __builtin_va_end(rest); return sum; }
+    int ch_call(const struct ch_hooks *h, int n) { return h->turn((char)n) * 1000 + h->count((char)n, 7); }
+    int ch_apart(int p1, int p2, char c) { return p1 * p2 + c; }
+)
+
+static const char CHARS[] =
+    "const h := import(\"chars.h\", .prefix = \"ch_\")\n"
+    "const char := " PASSED_CHAR "\n"
+    "extern fn printf(format: cstring, ..) -> i32\n"
+    "\n"
+    "fn next(c: char) -> char {\n"
+    "    return c +% 1\n"
+    "}\n"
+    "\n"
+    "fn times(c: char, n: i32) -> i32 {\n"
+    "    return i32(c) * n\n"
+    "}\n"
+    "\n"
+    "_ = printf(\"%d %d %d %d\\n\", h.value(226), i32(h.make(226)), h.total(bitcast(char, u8(226)), 3, i32(5), i32(6)), h.apart(3, 4, 200))\n"
+    "hooks := h.hooks.{ .turn = next, .count = times }\n"
+    "called := h.call(&hooks, 226)\n"
+    "swapped := h.swap(&hooks, 226)\n"
+    "_ = printf(\"%d %d %d\\n\", called, swapped, h.call(&hooks, 226))\n";
+
 static const char BAD_BODIES[] =
     "const c := import(\"bodies.h\", .prefix = \"bd_\")\n"
     "_ = c.jumps(1)\n"
@@ -2077,6 +2126,49 @@ TEST_CASE(imports_c_bodies)
     return true;
 }
 
+static char
+next_char(char c)
+{
+    return (char)(c + 1);
+}
+
+static int
+times_char(char c, int n)
+{
+    return c * n;
+}
+
+TEST_CASE(passes_c_chars)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char chars[64], chars_c[64], program[64], want[256];
+    snprintf(chars, sizeof chars, "%s/chars.chibi", dir);
+    snprintf(chars_c, sizeof chars_c, "%s/chars.c", dir);
+    snprintf(program, sizeof program, "%s/chars", dir);
+    bool ok = write_file(dir, "chars.h", CHARS_H) && write_file(dir, "lib.h", CHARS_C) && write_file(dir, "chars.chibi", CHARS) &&
+              write_file(dir, "chars.c", "#include \"chars.h\"\n#include \"lib.h\"\n");
+
+    char c = (char)226;
+    struct ch_hooks hooks = { next_char, times_char };
+    int called = ch_call(&hooks, 226);
+    int swapped = ch_swap(&hooks, c);
+    snprintf(want, sizeof want, "%d %d %d %d\n%d %d %d\n", ch_value(c), (u8)ch_make(226), ch_total(c, 3, 5, 6), ch_apart(3, 4, (char)200), called, swapped, ch_call(&hooks, 226));
+
+    ok = ok && finishes_as((char *[]){ "chibi", "run", chars, NULL }, true, want, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, chars, "--", chars_c, "-O2", NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, want, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", "-o", program, chars, "--", chars_c, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, want, 0, 0);
+
+    static const char *const files[] = { "chars.h", "lib.h", "chars.c", "chars.chibi", "chars" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 #endif
 
 TEST_SUITE(driver_tests)
@@ -2098,5 +2190,6 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(writes_c);
     RUN_TEST_CASE(imports_c_headers);
     RUN_TEST_CASE(imports_c_bodies);
+    RUN_TEST_CASE(passes_c_chars);
 #endif
 }

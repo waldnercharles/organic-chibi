@@ -637,6 +637,7 @@ struct CObject {
     fixed: bool,
     owner: u32,
     form: u32,
+    twin: NameId,
 }
 
 struct CConst {
@@ -2484,7 +2485,7 @@ fn c_enum(r: *CReader) -> u32 {
         if r.types[t].kind != TY_INT and r.types[t].kind != TY_CHAR {
             return 0
         }
-        fixed = if r.types[t].kind == TY_INT then r.types[t].arg0 else U8
+        fixed = if r.types[t].kind == TY_INT then r.types[t].arg0 else if r.char_signed then I8 else U8
     }
     e := if tag != .none then r.tags[tag] else 0
     if e != 0 and e & E_KIND != E_ENUM {
@@ -3867,6 +3868,19 @@ fn c_mx_step(r: *CReader, a: u32, k: u8, result: u8) -> u32 {
     return c_mx_store(r, k, a, one, result)
 }
 
+fn c_signed_char_type(r: *CReader, t: u32) -> bool {
+    return r.char_signed and r.types[c_resolve(r, t)].kind == TY_CHAR
+}
+
+fn c_passed_type(r: *CReader, t: u32) -> u32 {
+    return if c_signed_char_type(r, t) then T_INTS + I8 else t
+}
+
+fn c_call_type(r: *CReader, fn_type: u32) -> u32 {
+    type := r.types[fn_type]
+    return if r.lists[type.arg1 + 1] != 0 then c_passed_type(r, type.arg0) else type.arg0
+}
+
 fn c_mx_arguments(r: *CReader, fn_type: u32, callee: NameId, at: u32) -> u32 {
     list := r.types[fn_type].arg1
     fixed := r.lists[list]
@@ -3898,7 +3912,8 @@ fn c_mx_arguments(r: *CReader, fn_type: u32, callee: NameId, at: u32) -> u32 {
         arg := r.stack[base + int(p)]
         tk := r.nodes[arg].tk
         if p < fixed {
-            arg = c_mx_argument(r, callee, at, r.lists[list + 3 + 2 * p], arg)
+            type := r.lists[list + 3 + 2 * p]
+            arg = c_mx_argument(r, callee, at, if at == NO_COUNT or variadic then c_passed_type(r, type) else type, arg)
         } else if tk == KIND_NULL or tk == KIND_VOID {
             arg = c_mx_fail(r, 0, .none)
         }
@@ -3924,7 +3939,7 @@ fn c_mx_invoke(r: *CReader, a: u32) -> u32 {
     if count == NO_COUNT {
         return 0
     }
-    result := r.types[fn_type].arg0
+    result := c_passed_type(r, r.types[fn_type].arg0)
     return c_mx_node(r, CNode.{ .kind = N_INVOKE, .a = callee, .b = u32(r.lists.len) - count, .c = count, .type = result, .tk = c_mx_kind_of(r, result, false) })
 }
 
@@ -3981,7 +3996,7 @@ fn c_mx_call(r: *CReader, o: u32) -> u32 {
     if count == NO_COUNT {
         return 0
     }
-    result := r.types[obj.type].arg0
+    result := c_call_type(r, obj.type)
     return c_mx_node(r, CNode.{ .kind = N_CALL, .a = o, .b = u32(r.lists.len) - count, .c = count, .type = result, .tk = c_mx_kind_of(r, result, false) })
 }
 
@@ -4448,12 +4463,14 @@ fn c_digits(out: [*]u8, value: u32) -> u32 {
     return n
 }
 
+fn c_numbered(r: *CReader, base: string, number: u32) -> NameId {
+    digits: [10]u8 = undefined
+    len := c_digits(digits[0..].ptr, number)
+    return c_join(r.names, base.ptr, u32(base.len), digits[0..].ptr, len)
+}
+
 fn c_param_name(r: *CReader, index: u32) -> NameId {
-    prefix := "__chibi_p"
-    text := bitcast([*]u8, arena_alloc(r.names.arena, 20, 1))
-    text[0:9] = prefix.ptr[0:9]
-    n := c_digits(text + 9, index)
-    return names_intern(r.names, text, 9 + n)
+    return c_numbered(r, "__chibi_p", index)
 }
 
 fn c_write_name(w: *Writer, names: *Names, name: NameId) {
@@ -4749,6 +4766,29 @@ fn c_hidden_text(r: *CReader, name: NameId) -> NameId {
     return if name == .where or name == .type or name == .bits then c_join(r.names, n.text, n.len, "_", 1) else c_name_text(r.names, name)
 }
 
+fn c_passes_char(r: *CReader, fn_type: u32) -> bool {
+    list := r.types[fn_type].arg1
+    found := c_signed_char_type(r, r.types[fn_type].arg0)
+    for p in 0..r.lists[list] {
+        found = found or c_signed_char_type(r, r.lists[list + 3 + 2 * p])
+    }
+    return found
+}
+
+fn c_name_twins(r: *CReader) {
+    for i in 0..u32(r.objects.len) {
+        o := r.objects[i]
+        crosses := if o.translated then o.held else o.stub == 0
+        if !o.is_fn or !crosses or r.lists[r.types[o.type].arg1 + 1] != 0 or !c_passes_char(r, o.type) {
+            continue
+        }
+        n := names_get(r.names, o.text)
+        name := c_fresh(r, c_join(r.names, n.text, n.len, "_c", 2), 1, false)
+        r.objects[i].twin = name
+        c_mark_text(r, name)
+    }
+}
+
 fn c_name_entities(r: *CReader) {
     for i in 0..u32(r.typedefs.len) {
         r.typedefs[i].text = c_hidden_text(r, r.typedefs[i].name)
@@ -4802,24 +4842,33 @@ fn c_name_entities(r: *CReader) {
         }
         c_mark_text(r, en.name)
     }
+    c_name_twins(r)
 }
 
-fn c_write_params(r: *CReader, w: *Writer, list: u32, named: bool) -> void {
+fn c_fn_param_name(r: *CReader, list: u32, p: u32, forwards: bool) -> NameId {
+    name := NameId(r.lists[list + 2 + 2 * p])
+    text := if name != .none then c_name_text(r.names, name) else c_numbered(r, "p", p)
+    clash := forwards and int(text) < r.code.texts.len and r.code.texts[text] != 0
+    if text != name {
+        for q in 0..r.lists[list] {
+            clash = clash or r.lists[list + 2 + 2 * q] == u32(text)
+        }
+    }
+    return if clash then c_param_name(r, p) else text
+}
+
+fn c_write_params(r: *CReader, w: *Writer, list: u32, named: bool, passed: bool, forwards: bool = false) -> void {
     count := r.lists[list]
     for p in 0..count {
         if p != 0 {
             write(w, ", ")
         }
-        name := NameId(r.lists[list + 2 + 2 * p])
-        if named and name != .none {
-            c_write_name(w, r.names, c_name_text(r.names, name))
-            write(w, ": ")
-        } else if named {
-            write_byte(w, 'p')
-            write_u64(w, u64(p))
+        if named {
+            c_write_name(w, r.names, c_fn_param_name(r, list, p, forwards))
             write(w, ": ")
         }
-        c_write_type(r, w, r.lists[list + 3 + 2 * p], if named then POS_PARAM else POS_OTHER)
+        type := r.lists[list + 3 + 2 * p]
+        c_write_type(r, w, if passed then c_passed_type(r, type) else type, if named then POS_PARAM else POS_OTHER)
     }
     if r.lists[list + 1] != 0 {
         write(w, if count != 0 then ", .." else "..")
@@ -4835,9 +4884,9 @@ fn c_write_result(r: *CReader, w: *Writer, t: u32, nonnull: bool) -> void {
 
 fn c_write_fn(r: *CReader, w: *Writer, t: u32) -> void {
     write(w, "extern fn(")
-    c_write_params(r, w, r.types[t].arg1, false)
+    c_write_params(r, w, r.types[t].arg1, false, true)
     write_byte(w, ')')
-    c_write_result(r, w, r.types[t].arg0, false)
+    c_write_result(r, w, c_passed_type(r, r.types[t].arg0), false)
 }
 
 fn c_optional(r: *CReader, t: u32, pos: u8) -> bool {
@@ -5537,6 +5586,33 @@ fn c_emit_const(r: *CReader, w: *Writer, i: u32) {
     r.items.push(item)
 }
 
+fn c_emit_forward(r: *CReader, w: *Writer, o: CObject) {
+    list := r.types[o.type].arg1
+    result := r.types[o.type].arg0
+    turned := c_signed_char_type(r, result)
+    into := if o.translated then "bitcast(u8, " else "bitcast(i8, "
+    back := if o.translated then "bitcast(i8, " else "bitcast(u8, "
+
+    write(w, "fn ")
+    c_write_name(w, r.names, if o.translated then o.twin else o.text)
+    write_byte(w, '(')
+    c_write_params(r, w, list, true, o.translated, true)
+    write_byte(w, ')')
+    c_write_result(r, w, if o.translated then c_passed_type(r, result) else result, o.returns_nonnull)
+    write(w, if c_resolve(r, result) != T_VOID then " { return " else " { ")
+    write(w, if turned then back else "")
+    c_write_name(w, r.names, if o.translated then o.text else o.twin)
+    write_byte(w, '(')
+    for p in 0..r.lists[list] {
+        passed := c_signed_char_type(r, r.lists[list + 3 + 2 * p])
+        write(w, if p != 0 then ", " else "")
+        write(w, if passed then into else "")
+        c_write_name(w, r.names, c_fn_param_name(r, list, p, true))
+        write(w, if passed then ")" else "")
+    }
+    write(w, if turned then ")) }\n" else ") }\n")
+}
+
 fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
     o := r.objects[i]
     if o.owner != 0 and !r.objects[o.owner - 1].translated {
@@ -5558,9 +5634,15 @@ fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
         .kind = if o.is_fn then .function else .variable,
         .own = o.translated and !o.is_fn,
     }
+    if stub == 0 and o.twin != .none {
+        r.items.push(CItem.{ .text = o.twin, .spelling = item.spelling })
+    }
     r.objects[i].item = u32(r.items.len)
     if o.translated {
         item.text = o.text
+        if o.twin != .none {
+            c_emit_forward(r, w, o)
+        }
         if o.is_fn {
             c_put_function(r, w, i)
         } else {
@@ -5569,12 +5651,15 @@ fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
     } else if stub == 0 and o.is_fn {
         item.text = o.text
         write(w, "extern fn ")
-        c_write_name(w, r.names, o.text)
+        c_write_name(w, r.names, if o.twin != .none then o.twin else o.text)
         write_byte(w, '(')
-        c_write_params(r, w, r.types[o.type].arg1, true)
+        c_write_params(r, w, r.types[o.type].arg1, true, true)
         write_byte(w, ')')
-        c_write_result(r, w, r.types[o.type].arg0, o.returns_nonnull)
+        c_write_result(r, w, c_passed_type(r, r.types[o.type].arg0), o.returns_nonnull)
         write_byte(w, '\n')
+        if o.twin != .none {
+            c_emit_forward(r, w, o)
+        }
     } else if stub == 0 {
         item.text = o.text
         write(w, "extern ")

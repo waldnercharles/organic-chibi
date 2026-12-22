@@ -334,10 +334,10 @@ fn c_same_spelling(r: *CReader, a: u32, b: u32) -> bool {
     if s.kind != TY_FN or r.lists[s.arg1] != r.lists[t.arg1] or r.lists[s.arg1 + 1] != r.lists[t.arg1 + 1] {
         return false
     }
-    same := c_same_spelling(r, s.arg0, t.arg0)
+    same := c_same_spelling(r, c_passed_type(r, s.arg0), c_passed_type(r, t.arg0))
     p: u32 = 0
     while same and p < r.lists[s.arg1] {
-        same = c_same_spelling(r, r.lists[s.arg1 + 3 + 2 * p], r.lists[t.arg1 + 3 + 2 * p])
+        same = c_same_spelling(r, c_passed_type(r, r.lists[s.arg1 + 3 + 2 * p]), c_passed_type(r, r.lists[t.arg1 + 3 + 2 * p]))
         p += 1
     }
     return same
@@ -731,7 +731,7 @@ fn c_ex_call(r: *CReader, o: u32) -> u32 {
         r.code.uses.push(CUse.{ .callee = o, .caller = r.code.object })
     }
     count := c_ex_arguments(r, obj.type, o)
-    return if count == NO_COUNT then 0 else c_ex_typed(r, N_CALL, 0, o, u32(r.lists.len) - count, count, r.types[obj.type].arg0)
+    return if count == NO_COUNT then 0 else c_ex_typed(r, N_CALL, 0, o, u32(r.lists.len) - count, count, c_call_type(r, obj.type))
 }
 
 fn c_ex_invoke(r: *CReader, a: u32) -> u32 {
@@ -745,7 +745,7 @@ fn c_ex_invoke(r: *CReader, a: u32) -> u32 {
         return c_ex_fail(r)
     }
     count := c_ex_arguments(r, fn_type, NO_COUNT)
-    return if count == NO_COUNT then 0 else c_ex_typed(r, N_INVOKE, 0, a, u32(r.lists.len) - count, count, r.types[fn_type].arg0)
+    return if count == NO_COUNT then 0 else c_ex_typed(r, N_INVOKE, 0, a, u32(r.lists.len) - count, count, c_passed_type(r, r.types[fn_type].arg0))
 }
 
 struct CBuiltin {
@@ -3947,6 +3947,7 @@ fn c_put_bits(r: *CReader, w: *Writer, n: u32, f: u32) -> void {
 
 fn c_put_arguments(r: *CReader, w: *Writer, x: CNode, fn_type: u32, pos: u8) -> void {
     list := r.types[fn_type].arg1
+    passed := pos == POS_OTHER or r.lists[list + 1] != 0
     write_byte(w, '(')
     for p in 0..x.c {
         arg := r.lists[x.b + p]
@@ -3955,7 +3956,8 @@ fn c_put_arguments(r: *CReader, w: *Writer, x: CNode, fn_type: u32, pos: u8) -> 
             c_put_extra(r, w, arg)
             continue
         }
-        type := r.lists[list + 3 + 2 * p]
+        declared := r.lists[list + 3 + 2 * p]
+        type := if passed then c_passed_type(r, declared) else declared
         given := if r.types[type].kind == TY_PTR then c_explicit(r, type, pos) else type
         kind := r.nodes[c_through_casts(r, arg)].kind
         pointer := r.types[c_resolve(r, type)].kind == TY_PTR
@@ -4316,6 +4318,8 @@ fn c_put(r: *CReader, w: *Writer, n: u32, prec: i32) -> void {
         c_write_name(w, r.names, NameId(x.a))
     } else if kind == N_NULL {
         c_put_pointer(r, w, n, x.type, prec)
+    } else if kind == N_FN and r.objects[x.a].twin != .none {
+        c_write_name(w, r.names, r.objects[x.a].twin)
     } else if kind == N_VAR or kind == N_FN {
         c_write_name(w, r.names, r.objects[x.a].text)
     } else if kind == N_TABLE {
