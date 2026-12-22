@@ -582,11 +582,14 @@ static const char RECORDS_H[] =
     "__int128 take_long(__int128 n);\n"
     "shut *next_shut(shut *s);\n"
     "int count_over(struct over list[4]);\n"
-    "#define LONE(s) ((s)->lone)\n";
+    "#define LONE(s) ((s)->lone)\n"
+    "inline int half_of(int x) { return x / 2; }\n"
+    "int third_of(int x) { return x / 3; }\n";
 
 static const char RECORDS_C[] =
     "#include \"records.h\"\n"
     "\n"
+    "extern int half_of(int x);\n"
     "struct bits make_bits(int a, int b, int c) { return (struct bits){ a, b, c }; }\n"
     "int sum_bits(struct bits s) { return s.a + s.b + s.c; }\n"
     "struct small make_small(int x, int lone, int y) { return (struct small){ x, lone, 1, y }; }\n"
@@ -632,9 +635,10 @@ static const char RECORDS[] =
     "mem.unaligned_store(w.b[0..].ptr, i32(14))\n"
     "xs: [2]i32 = .[0x0F000500, 0x10]\n"
     "r.show_packed(&o, &w, bitcast(*r.last, &xs))\n"
-    "_ = r.printf(\"%d %d %d\\n\", i32(sizeof(r.last)), i32(sizeof(r.taken)), i32(mem.unaligned_load(i32, t.b[0..].ptr)))\n";
+    "_ = r.printf(\"%d %d %d\\n\", i32(sizeof(r.last)), i32(sizeof(r.taken)), i32(mem.unaligned_load(i32, t.b[0..].ptr)))\n"
+    "_ = r.printf(\"%d %d\\n\", r.half_of(84), r.third_of(126))\n";
 
-static const char RECORDS_OUT[] = "7 -3 70000 70004 923 80\n1 7 511 -2 1 -5 4.5\n517\n1 -70000 -3 4 5 6 4.5 9 7 15\n10 11 -12 13 14 5 4111\n3 24 -70000\n";
+static const char RECORDS_OUT[] = "7 -3 70000 70004 923 80\n1 7 511 -2 1 -5 4.5\n517\n1 -70000 -3 4 5 6 4.5 9 7 15\n10 11 -12 13 14 5 4111\n3 24 -70000\n42 42\n";
 
 static const char SYSTEM_H[] =
     "#include <ctype.h>\n"
@@ -695,6 +699,8 @@ static const BadImport BAD_IMPORTS[] = {
     { "missing.chibi",
       "const c := import \"chibi_missing.h\"\n_ = c.puts(\"x\")\n",
       "%1$s/missing.chibi:1:19: can't import \"chibi_missing.h\": 'chibi_missing.h' file not found\n" },
+    { "source.chibi", "const v := import \"stb_vorbis.c\"\n",
+      "%1$s/source.chibi:1:19: can't import \"stb_vorbis.c\": an import takes a C header, whose name ends in `.h`; write one that includes this file\n" },
     { "broken.chibi", "const c := import \"broken.h\"\n", "%1$s/broken.chibi:1:19: can't import \"broken.h\": %1$s/broken.h:1:2: error: broken on purpose\n" },
     { "members.chibi",
       "const c := import \"stdio.h\"\n_ = c.vprintf(\"%d\", nil)\n_ = c.no_such_thing\nx := c\n",
@@ -829,7 +835,7 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/macros.chibi:12:8: `SH_PAIRS` can't be imported from C yet: it is a macro whose expansion `a, b` the import can't translate\n"
       "%1$s/macros.chibi:13:8: `SH_MARK` can't be imported from C yet: it is a macro whose result depends on a field's type, which the import can't know\n"
       "%1$s/macros.chibi:14:8: `SH_MUST` can't be imported from C yet: it passes NULL where `sh_must` takes a pointer that can't be null\n"
-      "%1$s/macros.chibi:15:8: `counter` can't be imported from C yet: it is `static` or `inline`, so the library has no symbol for it\n"
+      "%1$s/macros.chibi:15:8: `counter` can't be imported from C yet: it is `static`, so the library has no symbol for it\n"
       "%1$s/macros.chibi:16:8: `SH_DEEP_96` can't be imported from C yet: it is a macro whose expansion `-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-...` the import can't translate\n" },
 };
 

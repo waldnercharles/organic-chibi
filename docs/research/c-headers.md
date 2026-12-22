@@ -251,8 +251,18 @@ A hit has to be found without running clang. The cache entry keeps a manifest: t
 | A function pointer | an `extern fn` type | chibi already calls through `extern fn` values (2026-12-03) |
 | `...` | chibi's `..` | It is already built for C calls |
 | `static inline` functions | stubs, for now | They have no symbol to bind to. Translating their bodies needs `translate/`'s statement code; SDL3 has 15 |
+| Any other function with a body, `inline` or not | an `extern fn`, as if it had none | C requires an external definition of a plain `inline` function somewhere, and raylib's `rcore.c` has one for each of raymath's 146. Where a library has none, the link fails, as it does in C. Until 2026-12-21 these were stubs, with a message that called them `static` |
 | `__asm__("__isoc99_fscanf")` | the `extern fn` binds to that symbol | chibi needs a way to give an `extern fn` a symbol other than its name |
 | `_Static_assert` | checked against chibi's layout while importing | This checks the translation for free |
+
+**Files that aren't headers, and defines.** A path that ends in `.h` is a C header. A library that is one `.c` file, as `stb_vorbis.c`, and a header that needs a `#define` before it, as cimgui's `CIMGUI_DEFINE_ENUMS_AND_STRUCTS`, need a small header of the program's own:
+
+```c
+#define STB_VORBIS_HEADER_ONLY
+#include "stb_vorbis.c"
+```
+
+With that as `vorbis.h`, `import("vorbis.h", .prefix = "stb_vorbis_")` works (tested). An import of a `.c` path says to do this since 2026-12-21. The import has no option for a define yet.
 
 ## 7. How the curated bindings are made
 
@@ -610,7 +620,7 @@ Counted in 29 headers of libraries that a game might use: SDL3, Box2D, ENet, GLF
 | Cause | Count | Where | What could support it |
 |---|---|---|---|
 | A name the header doesn't declare | 690 | SDL3 605 | Nothing should. The 605 are SDL2's names, which SDL3 maps to `SDL_…_renamed_…` so that old code fails to compile. |
-| A `static inline` function, which has no symbol in the library | 255 | raylib's `raymath.h` 146, Box2D 91, SDL3 15, miniaudio 3 | Translating C's statements into chibi, or compiling a C file of wrappers. |
+| A `static inline` function, which has no symbol in the library | 109 | Box2D 91, SDL3 15, miniaudio 3 | Translating C's statements into chibi, or compiling a C file of wrappers. |
 | Text or tokens built from an argument (`#x`, `##`) | 116 | flecs 88, SDL3 13 | Nothing in the import: a function sees the value, not the text. |
 | `...` | 99 | flecs 94 | A `..` parameter, for the few that only pass the arguments on. |
 | `sizeof` of an argument | 93 | flecs 45, stb_ds 42 | `sizeof` of the argument's type. |
@@ -618,16 +628,16 @@ Counted in 29 headers of libraries that a game might use: SDL3, Box2D, ENet, GLF
 | A macro without parameters that isn't a constant | 53 | raylib's 26 colors, Box2D 8, flecs 6 | Constant structs for the colors, and a function without parameters for a value read at run time, as `B2_HUGE` or libc's `errno`. |
 | A cast to a type passed as an argument | 44 | flecs 34, as `ecs_field(it, T, i)` | A `type` parameter: `ecs.field(it, Position, 1)`. |
 | `va_list` | 36 | cimgui 18, SDL3 7, flecs 6 | Nothing yet. |
-| An argument that is changed, or whose address is taken | 19 | flecs 13, ENet 3 | A pointer parameter: `enet.SOCKETSET_ADD(&set, s)`. |
+| An argument that is changed, or whose address is taken | 21 | flecs 13, ENet 3 | A pointer parameter: `enet.SOCKETSET_ADD(&set, s)`. |
 | An argument that C may not evaluate | 16 | nuklear 5, Lua 4, SDL3 2 | Accepting an argument without side effects, as in `SDL_clamp(x, 0, 10)`. |
 | A `static const` struct | 13 | Box2D, as `b2Rot_identity` | Constant structs, as for the colors. |
-| The rest: a macro that uses a stub, takes a type or reads a field the import holds in another form | 19 | flecs 10 | |
+| The rest: a macro that uses a stub, takes a type or reads a field the import holds in another form | 17 | flecs 10 | |
 
-The 835 names that a header does declare, sorted by what a program needs:
+The 689 names that a header does declare, sorted by what a program needs (835 until raymath's 146 plain `inline` functions came the same day):
 
 | Group | Names | Way around today |
 |---|---|---|
-| Functions whose body is in the header, `static inline` or `inline` | 255 | write the function in chibi |
+| `static inline` functions | 109 | write the function in chibi |
 | Struct constants: raylib's 26 colors, 13 of Box2D's, 4 of flecs' | 43 | `const RED := rl.Color.{ 230, 41, 55, 255 }` |
 | Macros without parameters that compute something at run time, as `B2_HUGE` and `zlib_version` | 7 | write the expression, as `100000.0 * b2.b2_lengthUnitsPerMeter` |
 | Macros that may skip an argument, as `SDL_clamp` | 16 | write the expression |
