@@ -788,11 +788,26 @@ static const Case ERRORS[] = {
         "}\n"
         "fn h(x: i32, k: int) -> i32 {\n"
         "    return x + (if k == 0 then -1 else if k == 1 then 1 else 0)\n"
+        "}\n"
+        "fn wide(x: u8, k: int) -> u8 {\n"
+        "    return x + (if k == 0 then (if k == 1 then 300 else 1) else (if k == 2 then 1 else 0))\n"
+        "}\n"
+        "fn whole(x: i32, k: int) -> i32 {\n"
+        "    return x * (if k == 0 then 0.5 else 2)\n"
+        "}\n"
+        "fn cast(x: u8, k: int) -> u8 {\n"
+        "    return x + int(if k == 0 then 1 else 2)\n"
         "}\n",
         "a:5:14: `int` and `u8` don't mix without a conversion\n"
+        "a:11:14: `int` and `u8` don't mix without a conversion\n"
+        "a:14:14: `i32` and `f32` don't mix without a conversion\n"
+        "a:17:14: `int` and `u8` don't mix without a conversion\n"
         "fn f(x: i32, k: int) -> i32\n"
         "fn g(x: u8, k: int) -> u8\n"
-        "fn h(x: i32, k: int) -> i32\n",
+        "fn h(x: i32, k: int) -> i32\n"
+        "fn wide(x: u8, k: int) -> u8\n"
+        "fn whole(x: i32, k: int) -> i32\n"
+        "fn cast(x: u8, k: int) -> u8\n",
     },
     {
         "const X := (fn(x: int) -> int => x + 1)(3)\n"

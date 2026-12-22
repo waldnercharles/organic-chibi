@@ -302,6 +302,12 @@ struct Unread {
     writes: u32,
 }
 
+struct Untyped {
+    value: u32,
+    first: u32,
+    last: u32,
+}
+
 struct ForItems {
     elem: TypeId,
     index: TypeId,
@@ -528,8 +534,6 @@ struct Body {
     foreign_from: u32,
     points: u32,
     untyped: u32,
-    untyped_lo: u32,
-    untyped_hi: u32,
     round: u32,
     paths: u32,
 }
@@ -720,6 +724,7 @@ struct Checker {
     nunnamed: u32,
     paths: [..]PathFact,
     defer_drops: [..]u32,
+    untyped: [..]Untyped,
 }
 
 struct LineStarts {
@@ -3867,12 +3872,99 @@ fn wrap_to(c: *Checker, v_in: u32, from: TypeId, to: TypeId, width: u32) -> Oper
     return cast(c, file, token, o, to)
 }
 
-@inline fn cast(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
+fn find_untyped(c: *Checker, o: Operand) -> u32 {
+    if !(o.type in .{.i64, .f32}) or is_constant(o) {
+        return 0
+    }
+    lo := c.body.untyped
+    hi := u32(c.untyped.len)
+    while lo < hi {
+        mid := (lo + hi) / 2
+        if c.untyped[mid].value < value_of(o) {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo == c.untyped.len {
+        return 0
+    }
+
+    u := c.untyped[lo]
+    return if u.first != 0 and o.ref == REF_VALUE | u.value then lo + 1 else 0
+}
+
+fn constant_fits(c: *Checker, o: Operand, to: TypeId) -> bool {
+    if c.types[to].kind != TYPE_FLOAT {
+        return int_fits(c, to, value_of(o))
+    }
+    e := &c.exacts
+    status: u32 = undefined
+    width := c.types[to].arg0
+    bits := exact_float(e, value_of(o), width, &status)
+    if status != EXACT_OK {
+        return false
+    }
+    return o.type == .untyped_float or exact_compare(e, exact_from_float(e, bits, width), value_of(o)) == 0
+}
+
+fn settle_untyped(c: *Checker, n: u32, o: *Operand, to: TypeId) {
+    kind := c.types[to].kind
+    if o.type == to or kind != TYPE_FLOAT and (o.type == .f32 or !(kind in .{TYPE_INT, TYPE_UINTPTR})) {
+        return
+    }
+
+    u := c.untyped[n - 1]
+    k := u.first
+    while k != 0 {
+        b := c.breaks[k - 1]
+        if is_untyped(b.value.type) and !constant_fits(c, b.value, to) {
+            return
+        }
+        k = b.next
+    }
+
+    ops := c.body.code.ops[c.body.first..]
+    k = u.first
+    while k != 0 {
+        b := c.breaks[k - 1]
+        op := &ops[b.exit]
+        op.type = to
+        if is_untyped(b.value.type) {
+            v := operand_ir(c, Operand.{ .type = to, .ref = value_of(b.value) })
+            if op.kind == .exit {
+                op.b = v
+            } else {
+                op.a = v
+            }
+        }
+        k = b.next
+    }
+    ops[u.value].type = to
+    o.type = to
+}
+
+@cold fn cast_untyped(c: *Checker, o: Operand, to: TypeId) -> Operand {
+    n := find_untyped(c, o)
+    if n == 0 {
+        return o
+    }
+    r := o
+    settle_untyped(c, n, &r, to)
+    c.untyped[n - 1].first = 0
+    return r
+}
+
+@inline fn cast(c: *Checker, file: u32, token: u32, o_in: Operand, to: TypeId) -> Operand {
+    o := o_in
     if o.type == .none or to == .none {
         return poison
     }
     if is_slice(c, to) {
         return check_convert(c, file, token, o, to)
+    }
+    if c.untyped.len != c.body.untyped {
+        o = cast_untyped(c, o, to)
     }
     if o.type == to {
         return Operand.{ .type = to, .ref = o.ref & ~u32(REF_RESULT) }
@@ -3991,37 +4083,20 @@ fn peer_type(c: *Checker, a: TypeId, b: TypeId) -> TypeId {
     return from.type
 }
 
-@cold fn settle_untyped(c: *Checker, a: *Operand, b: *Operand) -> bool {
-    at := REF_VALUE | c.body.untyped
-    from := a
-    to := b.type
-    if b.ref == at {
-        from = b
-        to = a.type
-    } else if a.ref != at {
-        return false
+@cold fn settle_beside(c: *Checker, a: *Operand, b: *Operand) {
+    first := find_untyped(c, a.*)
+    second := find_untyped(c, b.*)
+    if first == 0 and second == 0 {
+        return
     }
-    if from.type != .i64 {
-        return false
+    left := first != 0 and (second == 0 or b.type == .f32)
+    to := if left then b.type else a.type
+    if to == .untyped_float {
+        to = .f32
+    } else if check_is_vector(c, to) {
+        to = TypeId(c.types[to].arg0)
     }
-
-    e := &c.exacts
-    lo := c.body.untyped_lo
-    hi := c.body.untyped_hi
-    kind := c.types[to].kind
-    if kind == TYPE_FLOAT {
-        bits: u32 = if c.types[to].arg0 == 32 then 25 else 54
-        if !exact_fits(e, lo, bits, true) or !exact_fits(e, hi, bits, true) {
-            return false
-        }
-        from.* = emit_value(c, .convert, to, value_of(from.*), 0)
-        return true
-    }
-    if kind != TYPE_INT or is_odd_int(c, to) or widens(c, .i64, to) or !int_fits(c, to, lo) or !int_fits(c, to, hi) {
-        return false
-    }
-    from.* = emit_value(c, .truncate, to, value_of(from.*), 0)
-    return true
+    settle_untyped(c, if left then first else second, if left then a else b, to)
 }
 
 fn unify(c: *Checker, file: u32, token: u32, a: *Operand, b: *Operand) -> TypeId {
@@ -4032,8 +4107,11 @@ fn unify(c: *Checker, file: u32, token: u32, a: *Operand, b: *Operand) -> TypeId
         }
         return a.type
     }
-    if c.body.untyped != 0 and settle_untyped(c, a, b) {
-        return a.type
+    if c.untyped.len != c.body.untyped {
+        settle_beside(c, a, b)
+        if a.type == b.type {
+            return a.type
+        }
     }
 
     type := peer_type(c, a.type, b.type)
@@ -4219,6 +4297,9 @@ fn bit_width(c: *Checker, type: TypeId) -> u64 {
         return poison
     }
     if from == to {
+        if c.untyped.len != c.body.untyped {
+            o = cast_untyped(c, o, to)
+        }
         return Operand.{ .type = to, .ref = o.ref & ~u32(REF_RESULT) }
     }
 
@@ -4958,6 +5039,9 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
     }
     if o.type == .untyped_string {
         return zero_value(c, .string)
+    }
+    if c.untyped.len != c.body.untyped and find_untyped(c, o) != 0 {
+        return Operand.{ .type = .untyped_int, .ref = EXACT_ZERO }
     }
     return if !is_value_type(o.type) or is_constant(o) then o else zero_value(c, o.type)
 }
@@ -14555,57 +14639,36 @@ fn settle_peers(c: *Checker, file: u32, peers: Peers) -> TypeId {
     return if failed then .none else type
 }
 
-fn note_untyped(c: *Checker, at: u32, lo: u32, hi: u32) {
-    c.body.untyped = at
-    c.body.untyped_lo = lo
-    c.body.untyped_hi = hi
-}
-
-fn untyped_range(c: *Checker, o: Operand, lo: *u32, hi: *u32) -> bool {
-    if o.type == .untyped_int {
-        lo.* = value_of(o)
-        hi.* = value_of(o)
-        return true
-    }
-    if o.type != .i64 or c.body.untyped == 0 or o.ref != REF_VALUE | c.body.untyped {
-        return false
-    }
-    lo.* = c.body.untyped_lo
-    hi.* = c.body.untyped_hi
-    return true
-}
-
-@noinline fn note_untyped_if(c: *Checker, at: u32, a: Operand, b: Operand) {
-    a_lo: u32 = 0
-    a_hi: u32 = 0
-    b_lo: u32 = 0
-    b_hi: u32 = 0
-    if !untyped_range(c, a, &a_lo, &a_hi) or !untyped_range(c, b, &b_lo, &b_hi) {
+@noinline fn note_untyped_if(c: *Checker, mode: u32, at: u32, value: u32, a: Operand, b: Operand) {
+    first := find_untyped(c, a)
+    second := find_untyped(c, b)
+    if first == 0 and !is_untyped(a.type) or second == 0 and !is_untyped(b.type) {
         return
     }
 
-    e := &c.exacts
-    lo := if exact_compare(e, a_lo, b_lo) < 0 then a_lo else b_lo
-    hi := if exact_compare(e, a_hi, b_hi) > 0 then a_hi else b_hi
-    note_untyped(c, at, lo, hi)
+    peers := Peers.{}
+    add_peer(c, &peers, Break.{ .exit = mode })
+    add_peer(c, &peers, Break.{ .value = a, .exit = at })
+    add_peer(c, &peers, Break.{ .value = b, .exit = value })
+    for n in u32.[first, second] {
+        if n != 0 {
+            c.breaks[peers.last - 1].next = c.untyped[n - 1].first
+            peers.last = c.untyped[n - 1].last
+        }
+    }
+    c.untyped.push(Untyped.{ .value = value, .first = peers.first, .last = peers.last })
 }
 
-@noinline fn note_untyped_peers(c: *Checker, peers: Peers, at: u32) {
-    e := &c.exacts
+@noinline fn note_untyped_peers(c: *Checker, peers: Peers, value: u32) {
     k := peers.first
-    lo := value_of(c.breaks[k - 1].value)
-    hi := lo
     while k != 0 {
         b := c.breaks[k - 1]
-        if b.value.type != .untyped_int {
+        if !is_untyped(b.value.type) {
             return
         }
-        v := value_of(b.value)
-        lo = if exact_compare(e, v, lo) < 0 then v else lo
-        hi = if exact_compare(e, v, hi) > 0 then v else hi
         k = b.next
     }
-    note_untyped(c, at, lo, hi)
+    c.untyped.push(Untyped.{ .value = value, .first = peers.first, .last = peers.last })
 }
 
 @noinline fn join_given(c: *Checker, target: *Loop) -> Operand {
@@ -14631,7 +14694,7 @@ fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
         emit(c, .end, .none, 0, 0)
         return if target.refused then poison else Operand.{ .type = OPERAND_LOCAL, .ref = target.slot }
     }
-    untyped := target.peer and target.peers.type == .untyped_int
+    untyped := target.peer and is_untyped(target.peers.type)
     if target.peer {
         target.type = settle_peers(c, file, target.peers)
     }
@@ -15978,6 +16041,9 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
 
     type := expected
     if a.type != .none and b.type != .none and type == .none {
+        if a.type != b.type and c.untyped.len != c.body.untyped {
+            settle_beside(c, &a, &b)
+        }
         type = settle_value_if(c, file, mode, at, a, a_token, b, b_token)
     }
     v := if type == .none or a.type == .none then poison else check_convert(c, file, b_token, b, type)
@@ -15989,8 +16055,8 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
         return check_end_pair(c, type, v)
     }
     result := emit_value(c, .end, type, operand_ir(c, v), 0)
-    if expected == .none and (a.type == .untyped_int or b.type == .untyped_int) {
-        note_untyped_if(c, value_of(result), a, b)
+    if expected == .none and (is_untyped(a.type) or is_untyped(b.type) or c.untyped.len != c.body.untyped) {
+        note_untyped_if(c, mode, at, value_of(result), a, b)
     }
     return result
 }
@@ -16092,6 +16158,9 @@ fn catch_runs(c: *Checker, file: u32, token: u32) -> bool {
     unbind_to(c, d.scope)
     if c.unread.len > 0 {
         drop_unread(c, m)
+    }
+    while c.untyped.len > c.body.untyped and c.untyped[c.untyped.len - 1].value >= d.origin {
+        _ = c.untyped.pop()
     }
     c.tests.resize(d.tests)
     d.ndrops = u32(c.defer_drops.len) - d.drops
@@ -18771,6 +18840,7 @@ fn code_init(code: *IrCode) {
         .home = c.decls[decl].file,
         .foreign_from = NO_SLOT,
         .points = u32(c.slot_points.len),
+        .untyped = u32(c.untyped.len),
         .loops = u32(c.loops.len),
         .breaks = u32(c.breaks.len),
         .defers = u32(c.defers.len),
@@ -18919,6 +18989,7 @@ fn code_init(code: *IrCode) {
     assert(c.paths.len == c.body.paths)
     c.tests.resize(c.body.tests)
     c.addressed.resize(c.body.addressed)
+    c.untyped.resize(c.body.untyped)
     free(c.body.narrowed)
     c.pairs.resize(outer.pairs)
     c.bit_places.resize(outer.bit_places)
@@ -22898,6 +22969,7 @@ export fn check_free(c: *Checker) {
     c.defer_drops.free()
     c.tests.free()
     c.addressed.free()
+    c.untyped.free()
     free(bitcast(?[*]u8, c.member_keys))
     free(bitcast(?[*]u8, c.member_slots))
     c.members.free()

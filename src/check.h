@@ -300,6 +300,13 @@ typedef struct
 
 typedef struct
 {
+    u32 value;
+    u32 first;
+    u32 last;
+} Untyped;
+
+typedef struct
+{
     Operand value;
     u32 owner;
     u32 node;
@@ -523,8 +530,6 @@ typedef struct
     u32 foreign_from;
     u32 points;
     u32 untyped;
-    u32 untyped_lo;
-    u32 untyped_hi;
     u32 round;
     u32 paths;
 } Body;
@@ -757,6 +762,7 @@ typedef struct
     u32 nunnamed;
     GROWABLE(PathFact) paths;
     GROWABLE(u32) defer_drops;
+    GROWABLE(Untyped) untyped;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
