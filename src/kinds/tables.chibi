@@ -368,7 +368,7 @@ fn int_name_table() -> [NINT_NAMES]u8 {
 fn diagnostic_text_table() -> [DiagnosticKind][*]u8 {
     texts: [DiagnosticKind][*]u8 = undefined
     for row, i in DIAGNOSTIC_ROWS {
-        texts[DiagnosticKind(u8(i))] = row.text.ptr
+        texts[DiagnosticKind(u16(i))] = row.text.ptr
     }
     return texts
 }

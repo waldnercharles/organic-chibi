@@ -259,7 +259,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "c_ambiguous", "`%t` could mean %n; use one of those names" },
 ]
 
-enum DiagnosticKind: u8 {
+enum DiagnosticKind: u16 {
     $for row in DIAGNOSTIC_ROWS {
         $(row.name)
     }

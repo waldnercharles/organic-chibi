@@ -137,7 +137,7 @@ typedef struct
     u32 origin_file;
     u32 origin_token;
     u32 name;
-    u8 kind;
+    u16 kind;
 } Diagnostic;
 
 enum

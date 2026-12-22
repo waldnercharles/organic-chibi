@@ -1772,7 +1772,7 @@ fn constant_name(c: *Checker, o: Operand) -> NameId {
     slot := place_root(c, o)
     name := if slot != DATA_ROOT then slot_at(c, slot).name else constant_name(c, o)
     offset: u8 = if binding == .param then 0 else if binding == .for_value then 1 else 2
-    report(c, file, token, DiagnosticKind(u8(diag) + offset), u32(name), 0)
+    report(c, file, token, DiagnosticKind(u16(diag) + offset), u32(name), 0)
 }
 
 @cold fn refuses_held(c: *Checker, file: u32, token: u32, o: Operand, type: TypeId, diag: DiagnosticKind) -> bool {
@@ -1786,7 +1786,7 @@ fn constant_name(c: *Checker, o: Operand) -> NameId {
 
 @noinline fn refuses_binding(c: *Checker, file: u32, token: u32, o: Operand, binding: NodeKind, diag: DiagnosticKind, type: TypeId) -> bool {
     if binding == .const_init {
-        return refuses_held(c, file, token, o, type, DiagnosticKind(u8(diag) + 2))
+        return refuses_held(c, file, token, o, type, DiagnosticKind(u16(diag) + 2))
     }
     refuse_root(c, file, token, o, binding, diag)
     return true
