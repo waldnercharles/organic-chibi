@@ -837,12 +837,12 @@ static const Case ERRORS[] = {
       "a:1:11: C has no `[]u8`, so an `extern` global can't hold it\n"
       "a:2:11: the checker doesn't support this yet\n"
       "a:4:11: C has no `[]int`, so an `extern` global can't hold it\n"
-      "a:5:12: expected a constant\n"
-      "a:7:10: expected a constant\n"
+      "a:5:12: expected a constant, but `count` is a variable\n"
+      "a:7:10: expected a constant, but `count` is a variable\n"
       "a:10:5: the checker doesn't support this yet\n"
       "a:13:8: `count` is already declared at a:6:8\n"
       "a:14:12: unknown name `Missing`\n"
-      "a:15:12: expected a constant\n"
+      "a:15:12: expected a constant, but `count` is a variable\n"
       "extern s = ?\n"
       "extern f = ?\n"
       "extern v: [16]u8\n"
@@ -1862,9 +1862,9 @@ static const Case ERRORS[] = {
         "a2: [1 << 27]int\n"
         "enum Mode: u8 { red = 1 }\n"
         "struct Node { next: *Node }\n",
-        "a:2:12: expected a constant\n"
-        "a:3:9: expected a constant\n"
-        "a:4:5: expected a constant\n"
+        "a:2:12: expected a constant, but `counter` is a variable\n"
+        "a:3:9: expected a constant, but `counter` is a variable\n"
+        "a:4:5: expected a constant, but `counter` is a variable\n"
         "a:5:1: `*int` is never nil, so this needs a value\n"
         "a:6:12: `[2]u8` and `[]u8` don't mix without a conversion\n"
         "a:7:1: `Mode` has no member with the value 0, so this needs a value\n"
@@ -6272,8 +6272,8 @@ static const Case ERRORS[] = {
       "const L := -&n\n",
       "a:2:21: `fails` is a function, so it can't be used here\n"
       "a:3:23: the checker doesn't support this yet\n"
-      "a:5:13: expected a constant\n"
-      "a:6:14: expected a constant\n"
+      "a:5:13: expected a constant, but `n` is a variable\n"
+      "a:6:14: expected a constant, but `n` is a variable\n"
       "fn fails(n: int) -> error.{}!int\n"
       "struct S { x: int = undefined }\n"
       "fn f(x: int = undefined) -> ?\n"
@@ -15621,7 +15621,7 @@ TEST_CASE(top_level_errors)
         texts,
         2,
         0,
-        "a:2:15: expected a constant\n"
+        "a:2:15: `args` gets its value when the program runs, so compile-time code can't use it\n"
         "a:3:5: the checker doesn't support this yet\n"
         "a:6:5: `os` is a package, so it can't be used here\n"
         "a:7:8: the package `os` has no member `nope`\n"
@@ -15648,6 +15648,81 @@ TEST_CASE(top_level_errors)
         "b:2:25: `os.args` is set only when the program starts at the code in the file you run\n"
         "fn f() -> void\n"
         "fn count() -> int\n"
+    ));
+    return true;
+}
+
+TEST_CASE(compile_time_uses_of_top_level_variables)
+{
+    const char *texts[] = {
+        "import \"std/os\"\n"
+        "start := 3\n"
+        "fn read() -> int => start\n"
+        "fn write() -> int {\n"
+        "    start += other\n"
+        "    return start\n"
+        "}\n"
+        "fn deref(p: *int) -> int => p.*\n"
+        "fn count() -> int => os.args.len\n"
+        "fn uses(n: int) -> int {\n"
+        "    $if start == 3 {\n"
+        "        return 1\n"
+        "    }\n"
+        "    return switch n {\n"
+        "        0 => $(start)\n"
+        "        1 => $(read())\n"
+        "        2 => $(write())\n"
+        "        3 => $(deref(&start))\n"
+        "        4 => $(count())\n"
+        "        5 => $(os.args.len)\n"
+        "        _ => $(bump())\n"
+        "    }\n"
+        "}\n"
+        "const EARLY := later()\n"
+        "fn later() -> int => last\n"
+        "$if last == 1 {\n"
+        "    fn chosen() -> int => 1\n"
+        "}\n"
+        "first := $(below())\n"
+        "fn below() -> int => last * 2\n"
+        "last := 1\n"
+        "const TWICE := bump() * 10 + bump()\n",
+        "other := 4\n"
+        "fn bump() -> int {\n"
+        "    other += 1\n"
+        "    return other\n"
+        "}\n",
+    };
+    REQUIRE(checks_to(
+        texts,
+        2,
+        0,
+        "a:3:18: `start` gets its value when the program runs, so compile-time code can't use it, needed for `$` at a:16:14\n"
+        "a:5:11: `start` gets its value when the program runs, so compile-time code can't use it, needed for `$` at a:17:14\n"
+        "a:9:19: `args` gets its value when the program runs, so compile-time code can't use it, needed for `$` at a:19:14\n"
+        "a:11:9: `start` gets its value when the program runs, so compile-time code can't use it\n"
+        "a:15:16: `start` gets its value when the program runs, so compile-time code can't use it\n"
+        "a:18:23: `start` gets its value when the program runs, so compile-time code can't use it\n"
+        "a:20:19: `args` gets its value when the program runs, so compile-time code can't use it\n"
+        "a:25:22: `last` gets its value when the program runs, so compile-time code can't use it\n"
+        "a:26:5: `last` gets its value when the program runs, so compile-time code can't use it\n"
+        "a:30:22: `last` is used before its declaration at a:31:1\n"
+        "start: int\n"
+        "fn read() -> int\n"
+        "fn write() -> int\n"
+        "fn deref(p: *int) -> int\n"
+        "fn count() -> int\n"
+        "fn uses(n: int) -> int\n"
+        "const EARLY = ?\n"
+        "fn later() -> int\n"
+        "first = ?\n"
+        "fn below() -> int\n"
+        "last: int\n"
+        "const TWICE: int = 56\n"
+        "other: int = 4\n"
+        "fn bump() -> int\n"
+        "export fn main(argc: i32, argv: [*]cstring) -> i32\n"
+        "args: []cstring\n"
     ));
     return true;
 }
@@ -22032,6 +22107,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(entry_file);
     RUN_TEST_CASE(top_level_code);
     RUN_TEST_CASE(top_level_errors);
+    RUN_TEST_CASE(compile_time_uses_of_top_level_variables);
     RUN_TEST_CASE(top_level_defers);
     RUN_TEST_CASE(defer_copies);
     RUN_TEST_CASE(deep_defer);

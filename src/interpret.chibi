@@ -22,7 +22,8 @@ const EVAL_C_CALLBACKS := 110
 const EVAL_TYPE := 111
 const EVAL_NO_MEMBER := 112
 const EVAL_CONSTANT := 113
-const EVAL_REPORTED := 114
+const EVAL_RUN_TIME := 114
+const EVAL_REPORTED := 115
 const EVAL_C_INTS := 6
 const EVAL_C_FLOATS := 8
 const EVAL_CALLBACKS := 16
@@ -88,6 +89,7 @@ struct Evaluator {
     fail_decl: u32,
     fail_at: u32,
     fail_depth: u32,
+    fail_global: u32,
     second: u64,
     maps: [*]?*EvalMaps = undefined,
     nmaps: u32,
@@ -653,6 +655,10 @@ fn eval_grow_globals(e: *Evaluator) {
             return e.allocs[k].at
         }
         h = (h + 1) & e.globals_mask
+    }
+    if d[decl].flags.entry or decl == c.args {
+        e.fail_global = decl
+        return 0
     }
 
     size := check_type_size(c, d[decl].type)
@@ -2146,7 +2152,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             .global => {
                 v = eval_global(e, b)
                 if v == 0 {
-                    fail = EVAL_MEMORY
+                    fail = if e.fail_global != 0 then EVAL_RUN_TIME else EVAL_MEMORY
                 }
             }
             .c_global => {

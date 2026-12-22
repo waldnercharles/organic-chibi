@@ -10894,8 +10894,8 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member: u32, pl
         report(c, file, token, .args_need_code, 0, 0)
         return poison
     }
-    if !in_body(c) {
-        report(c, file, token, .not_constant, 0, 0)
+    if !in_body(c) or c.body.dollar != 0 {
+        report(c, file, token, .run_time_value, 0, 0)
         return poison
     }
 
@@ -15524,11 +15524,12 @@ fn add_callback(c: *Checker, decl: u32) -> u32 {
     f := &c.files[file]
     token := f.nodes.tokens[node]
     if !in_body(c) {
-        report(c, file, token, .not_constant, 0, 0)
+        report(c, file, token, .variable, 0, 0)
         return poison
     }
-    if c.decls[decl].flags.entry and c.decls[decl].phase < PHASE_CHECKED {
-        report(c, file, token, .before_declaration, 0, decl)
+    if c.decls[decl].flags.entry and (c.body.dollar != 0 or c.decls[decl].phase < PHASE_CHECKED) {
+        early := c.body.dollar == 0 and c.decls[c.entry].busy != 0
+        report(c, file, token, if early then DiagnosticKind.before_declaration else DiagnosticKind.run_time_value, 0, decl)
         return poison
     }
     need(c, decl, file, token)
@@ -17881,6 +17882,9 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
     limit: u32 = if failure == EVAL_STEPS_OUT then EVAL_STEPS else if failure == EVAL_C_CALLBACKS then EVAL_CALLBACKS else EVAL_DEPTH
     report_from(c, at_file, at, DiagnosticKind(kind), 0, limit, SetInput.{ .file = file, .token = token })
     c.diags[c.diags.len - 1].cause = .computed
+    if failure == EVAL_RUN_TIME {
+        c.diags[c.diags.len - 1].name = c.decls[e.fail_global].name
+    }
 }
 
 fn load_bits(p: [*]u8, size: u64) -> u64 {
