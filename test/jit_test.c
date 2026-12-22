@@ -7154,6 +7154,80 @@ TEST_CASE(method_calls)
     return true;
 }
 
+static const char *const EXIT_FUNCTIONS[] = { "ee0", "ee1", "ee2", "ee3", "ee4", "ee5", "ee6", "ee7", "ee8" };
+
+static const CallCase EXIT_CASES[] = {
+    { "ee0", 5, 8, 31, 0 },
+    { "ee0", 5, 7, 32, 0 },
+    { "ee0", 5, 4, 31, 0 },
+    { "ee0", 8, 5, 15, 0 },
+    { "ee0", 6, 12, 37, 0 },
+    { "ee1", 4, 8, 20, 0 },
+    { "ee1", 4, 5, 16, 0 },
+    { "ee1", 4, 6, 7, 0 },
+    { "ee1", 3, 9, 10, 0 },
+    { "ee1", 2, 9, 11, 0 },
+    { "ee2", 4, 0, 140, 0 },
+    { "ee2", 4, 2, 3, 0 },
+    { "ee2", 4, 4, 4, 0 },
+    { "ee2", 4, 6, 633, 0 },
+    { "ee2", 4, 7, 4, 0 },
+    { "ee2", 3, 8, 8, 0 },
+    { "ee3", 1, 2, 3455, 0 },
+    { "ee3", 5, 0, 24, 0 },
+    { "ee3", 3, 4, 10, 0 },
+    { "ee3", 1, 5, 3, 0 },
+    { "ee3", 4, 6, 4, 0 },
+    { "ee4", 2, 5, 36, 0 },
+    { "ee4", 4, 3, 7, 0 },
+    { "ee4", 6, 1, 7, 0 },
+    { "ee4", 8, 6, -1, 0 },
+    { "ee4", 3, 7, 7, 0 },
+    { "ee4", 0, 3, 47, 0 },
+    { "ee5", 0, 3, 8, 0 },
+    { "ee5", 0, 7, 14, 0 },
+    { "ee5", 0, -1, 3, 0 },
+    { "ee5", 1, 3, 1, 0 },
+    { "ee5", 0, 4, 11, 0 },
+    { "ee5", 2, 3, 25, 0 },
+    { "ee5", 8, 5, 33, 0 },
+    { "ee5", 4, 3, 44, 0 },
+    { "ee6", 3, 5, 34, 0 },
+    { "ee6", 7, 1, 25, 0 },
+    { "ee6", 12, 5, 34, 0 },
+    { "ee6", 5, 8, 52, 0 },
+    { "ee6", 6, -3, 8, 0 },
+    { "ee7", 6, 4, 708, 0 },
+    { "ee7", 6, 3, 322, 0 },
+    { "ee7", 4, 5, 56, 0 },
+    { "ee7", 5, 6, 617, 0 },
+    { "ee7", 8, 2, 92, 0 },
+    { "ee7", 2, 7, 318, 0 },
+    { "ee8", 4, 2, 1, 0 },
+    { "ee8", 4, 3, 2, 0 },
+    { "ee8", 5, 2, 5, 0 },
+    { "ee8", 5, 3, 3, 0 },
+};
+
+TEST_CASE(early_exits)
+{
+    Program p;
+    REQUIRE(build(&p, EARLY_EXITS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof EXIT_CASES / sizeof EXIT_CASES[0]; i++) {
+        const CallCase t = EXIT_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, EXIT_FUNCTIONS, sizeof EXIT_FUNCTIONS / sizeof EXIT_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -7993,6 +8067,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(string_defaults);
     RUN_TEST_CASE(compile_time_calls);
     RUN_TEST_CASE(method_calls);
+    RUN_TEST_CASE(early_exits);
 }
 
 #else

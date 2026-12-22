@@ -189,6 +189,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "missing_error_from", "the switch doesn't handle `error.%n`, which comes from %o; add an arm for it or a `_` arm" },
     .{ "switch_any_from", "the switch can get any error, which comes from %o, so it needs a `_` arm" },
     .{ "arm_end", "this arm can reach its end without a value" },
+    .{ "never_value", "every path through this leaves before it gives a value" },
     .{ "unsupported", "the checker doesn't support this yet" },
     .{ "index_enum", "an index here must be a `%U`, found `%T`" },
     .{ "index_gaps", "an array indexed by `%U` needs its members' values to run from 0 without gaps" },

@@ -62,6 +62,7 @@ extern const char STRING_DEFAULTS[];
 extern const char COMPILE_TIME_CALLS[];
 extern const char BLOCK_VALUES[];
 extern const char METHOD_CALLS[];
+extern const char EARLY_EXITS[];
 extern const char WIDE_ERRORS[];
 
 enum
