@@ -9463,6 +9463,39 @@ const char BLOCK_VALUES[] =
     "    return c *% bv_take(a & b, switch d & 1 { 0 => \"zero\", _ => \"o\" }, switch a & 1 { 0 => nil, _ => c }, switch b & 3 { 0 => .{ c, d }, _ => .{ .x = d } }, switch c & 1 { 0 => xs[0..], _ => xs[2..] }) +% d *% (switch d & 3 { 0 => bv_text(.one), 1 => \"11\", _ => \"\" }).len\n"
     "}\n";
 
+const char METHOD_CALLS[] =
+    "struct McBox { n: int, xs: [3]int }\n"
+    "\n"
+    "const MC_PRIMES := int.[2, 3, 5]\n"
+    "\n"
+    "fn mc0(a: int, b: int) -> int => mc_double(a) +% mc_double(\"abc\") +% b.mc_double()\n"
+    "\n"
+    "fn mc_double(n: int) => n *% 2\n"
+    "fn mc_double(s: string) => s.len * 2\n"
+    "\n"
+    "fn mc_first(xs: [3]int) => xs[0]\n"
+    "fn mc_last(xs: []int) => xs[xs.len - 1]\n"
+    "fn mc_put(xs: *[3]int, v: int) {\n"
+    "    xs.*[1] = v\n"
+    "}\n"
+    "fn mc_ends(p: *McBox) => p.xs.mc_first() -% p.xs.mc_last()\n"
+    "\n"
+    "fn mc1(a: int, b: int) -> int {\n"
+    "    box := McBox.{ 1, int.[a, b, a ^ b] }\n"
+    "    p := &box\n"
+    "    p.xs.mc_put(p.mc_ends())\n"
+    "    return box.xs[1] *% 3 +% box.xs.mc_first() +% p.xs.mc_last()\n"
+    "}\n"
+    "\n"
+    "fn mc2(a: int, b: int) -> int {\n"
+    "    rows: [2][3]int = .[int.[a, 1, 2], int.[3, b, 4]]\n"
+    "    rows[b & 1].mc_put(a)\n"
+    "    rows[a & 1].mc_put(b)\n"
+    "    return rows[0].mc_first() +% rows[1].mc_last() +% rows[0][1] *% 5 +% rows[1][1] *% 7\n"
+    "}\n"
+    "\n"
+    "fn mc3(a: int, b: int) -> int => MC_PRIMES.mc_first() *% a +% MC_PRIMES.mc_last() *% b\n";
+
 const char WIDE_ERRORS[] =
     "struct EwBox { e: ErWide, n: int }\n"
     "\n"
@@ -9592,6 +9625,7 @@ const char *const BACKEND_PROGRAMS[] = {
     STRING_DEFAULTS,
     COMPILE_TIME_CALLS,
     BLOCK_VALUES,
+    METHOD_CALLS,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];

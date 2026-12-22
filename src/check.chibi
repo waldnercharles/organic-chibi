@@ -7391,6 +7391,9 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
     if chosen_inst != 0 {
         return call_instance(c, file, node, token, chosen_inst, first_arg, compact_args(c, chosen, first_arg, nargs), receiver)
     }
+    if return_type(c, d[chosen].type) == .inferred {
+        need_body(c, chosen, file, token)
+    }
     if receiver {
         adjust_receiver(c, file, first_arg, d[chosen].type)
     }
@@ -7528,6 +7531,7 @@ fn refuse_layouts(c: *Checker, file: u32, list: u32, first_arg: int, mask: u64) 
     fn_ := d[decl].type
     ret := return_type(c, fn_)
     if ret in .{.inferred, .none} {
+        assert(c.diags.len != 0)
         return poison
     }
     to_c := c.types[fn_].arg1 & FN_C_CALL != 0
@@ -10029,15 +10033,14 @@ fn drop_address(c: *Checker, v: u32) {
 
 fn array_field(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
     type := place_type(c, o)
+    name := NameId(c.files[file].tokens.ids[token])
+    if name != .len and dot_call_follows(c, file, token) {
+        return dot_call(c, file, token, o)
+    }
     if o.type == OPERAND_ADDRESS {
         drop_address(c, value_of(o))
     }
-
-    name := NameId(c.files[file].tokens.ids[token])
     if name != .len {
-        if dot_call_follows(c, file, token) {
-            return dot_call(c, file, token, o)
-        }
         report(c, file, token, .no_member, u32(name), u32(type))
         return poison
     }
@@ -10331,7 +10334,7 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member: u32, pl
 
 fn member_folds(c: *Checker, type: TypeId, name: NameId) -> bool {
     if is_array(c, type) {
-        return true
+        return name == .len
     }
     member := find_member(c, c.types[type].arg0, name)
     if member == NO_SLOT {

@@ -7124,6 +7124,36 @@ TEST_CASE(compile_time_calls)
     return true;
 }
 
+static const char *const METHOD_FUNCTIONS[] = { "mc0", "mc1", "mc2", "mc3" };
+
+static const CallCase METHOD_CASES[] = {
+    { "mc0", 4, 9, 32, 0 },
+    { "mc1", 12, 5, 30, 0 },
+    { "mc1", -7, 40, 66, 0 },
+    { "mc2", 20, 33, 329, 0 },
+    { "mc2", 33, 20, 342, 0 },
+    { "mc3", 11, 100, 522, 0 },
+};
+
+TEST_CASE(method_calls)
+{
+    Program p;
+    REQUIRE(build(&p, METHOD_CALLS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof METHOD_CASES / sizeof METHOD_CASES[0]; i++) {
+        const CallCase t = METHOD_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, METHOD_FUNCTIONS, sizeof METHOD_FUNCTIONS / sizeof METHOD_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -7962,6 +7992,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(open_index);
     RUN_TEST_CASE(string_defaults);
     RUN_TEST_CASE(compile_time_calls);
+    RUN_TEST_CASE(method_calls);
 }
 
 #else
