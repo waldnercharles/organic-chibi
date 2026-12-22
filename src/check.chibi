@@ -1432,41 +1432,21 @@ export fn check_int_size(width: u32) -> u64 {
 
 export fn check_type_size(c: *Checker, type: TypeId) -> u64 {
     t := &c.types
-    switch t[type].kind {
-        TYPE_BOOL, TYPE_UINTPTR, TYPE_FLOAT, TYPE_ERROR, TYPE_TYPE, TYPE_CODE => {
-            return u64(t[type].arg0 / 8)
+    return switch t[type].kind {
+        TYPE_BOOL, TYPE_UINTPTR, TYPE_FLOAT, TYPE_ERROR, TYPE_TYPE, TYPE_CODE => u64(t[type].arg0 / 8)
+        TYPE_INT => if u32(type) < NFIXED_TYPES then u64(t[type].arg0 / 8) else check_int_size(t[type].arg0)
+        TYPE_POINTER, TYPE_MANY, TYPE_FN => 8
+        TYPE_OPTIONAL => if is_nilable(c, type) then 8 else flagged_size(c, type)
+        TYPE_SLICE => 16
+        TYPE_VECTOR => t[type].arg1 * check_type_size(c, TypeId(t[type].arg0))
+        TYPE_ENUM, TYPE_PACKED => check_type_size(c, TypeId(t[type].arg1))
+        TYPE_ARRAY => total: {
+            n := t[type].arg1
+            size := check_type_size(c, TypeId(t[type].arg0))
+            break total if size != 0 and n > 0xFFFFFFFFFFFFFFFF / size then 0xFFFFFFFFFFFFFFFF else n * size
         }
-        TYPE_INT => {
-            return if u32(type) < NFIXED_TYPES then u64(t[type].arg0 / 8) else check_int_size(t[type].arg0)
-        }
-        TYPE_POINTER, TYPE_MANY, TYPE_FN => {
-            return 8
-        }
-        TYPE_OPTIONAL => {
-            return if is_nilable(c, type) then 8 else flagged_size(c, type)
-        }
-        TYPE_SLICE => {
-            return 16
-        }
-        TYPE_VECTOR => {
-            return t[type].arg1 * check_type_size(c, TypeId(t[type].arg0))
-        }
-        TYPE_ENUM, TYPE_PACKED => {
-            return check_type_size(c, TypeId(t[type].arg1))
-        }
-        TYPE_ARRAY => {
-            {
-                n := t[type].arg1
-                size := check_type_size(c, TypeId(t[type].arg0))
-                return if size != 0 and n > 0xFFFFFFFFFFFFFFFF / size then 0xFFFFFFFFFFFFFFFF else n * size
-            }
-        }
-        TYPE_STRUCT => {
-            return t[type].arg1
-        }
-        _ => {
-            return 0
-        }
+        TYPE_STRUCT => t[type].arg1
+        _ => 0
     }
 }
 
@@ -1869,16 +1849,10 @@ fn place_type(c: *Checker, o: Operand) -> TypeId {
 }
 
 fn binding_kind(c: *Checker, slot: u32) -> NodeKind {
-    switch c.files[slot_file(c, slot)].nodes.kinds[slot_at(c, slot).node] {
-        .param, .param_init, .param_type, .param_type_init => {
-            return .param
-        }
-        .for_value, .for_index => {
-            return .for_value
-        }
-        _ => {
-            return .none
-        }
+    return switch c.files[slot_file(c, slot)].nodes.kinds[slot_at(c, slot).node] {
+        .param, .param_init, .param_type, .param_type_init => .param
+        .for_value, .for_index => .for_value
+        _ => .none
     }
 }
 
@@ -3945,7 +3919,14 @@ fn fold(c: *Checker, file: u32, token: u32, kind: NodeKind, type: TypeId, a: Ope
     cls := operator_classes[kind]
     if cls in .{OP_COMPARE, OP_EQUALITY} {
         cmp := exact_compare(e, value_of(a), value_of(b))
-        r := if kind == .eq then cmp == 0 else if kind == .ne then cmp != 0 else if kind == .lt then cmp < 0 else if kind == .le then cmp <= 0 else if kind == .gt then cmp > 0 else cmp >= 0
+        r := switch kind {
+            .eq => cmp == 0
+            .ne => cmp != 0
+            .lt => cmp < 0
+            .le => cmp <= 0
+            .gt => cmp > 0
+            _ => cmp >= 0
+        }
         return Operand.{ .type = .bool, .ref = if r then EXACT_ONE else EXACT_ZERO }
     }
 
@@ -4446,8 +4427,12 @@ fn held(c: *Checker, v: Operand) -> Operand {
 }
 
 fn unsigned_sized(c: *Checker, type: TypeId) -> TypeId {
-    size := check_type_size(c, type)
-    return if size == 1 then .u8 else if size == 2 then .u16 else if size == 4 then .u32 else .u64
+    return switch check_type_size(c, type) {
+        1 => .u8
+        2 => .u16
+        4 => .u32
+        _ => .u64
+    }
 }
 
 @noinline fn odd_shift(c: *Checker, kind: NodeKind, a: Operand, b_in: Operand) -> u32 {
@@ -5445,7 +5430,12 @@ fn inferred_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
         report(c, file, token, .nil_type, 0, 0)
         return .none
     }
-    return if v.type == .untyped_int then .i64 else if v.type == .untyped_float then .f32 else if v.type == .untyped_string then .string else if check_is_vector(c, v.type) then lane_array(c, v.type) else v.type
+    return switch v.type {
+        .untyped_int => .i64
+        .untyped_float => .f32
+        .untyped_string => .string
+        _ => if check_is_vector(c, v.type) then lane_array(c, v.type) else v.type
+    }
 }
 
 fn is_fixed_type_name(name: NameId) -> bool {
@@ -5491,19 +5481,11 @@ fn has_zero(c: *Checker, type_in: TypeId) -> bool {
     while is_array(c, type) {
         type = TypeId(c.types[type].arg0)
     }
-    switch c.types[type].kind {
-        TYPE_POINTER, TYPE_MANY, TYPE_FN, TYPE_ERROR => {
-            return false
-        }
-        TYPE_ENUM => {
-            return c.decls[c.types[type].arg0].flags.open or enum_has(c, type, order_key(c, type, 0))
-        }
-        TYPE_STRUCT, TYPE_PACKED => {
-            return !c.decls[c.types[type].arg0].flags.no_zero
-        }
-        _ => {
-            return true
-        }
+    return switch c.types[type].kind {
+        TYPE_POINTER, TYPE_MANY, TYPE_FN, TYPE_ERROR => false
+        TYPE_ENUM => c.decls[c.types[type].arg0].flags.open or enum_has(c, type, order_key(c, type, 0))
+        TYPE_STRUCT, TYPE_PACKED => !c.decls[c.types[type].arg0].flags.no_zero
+        _ => true
     }
 }
 
@@ -11899,28 +11881,14 @@ fn put_utf8(to: [*]u8, cp: u32) -> u32 {
 }
 
 fn escaped_byte(e: u8) -> u8 {
-    switch i32(e) {
-        '0' => {
-            return 0
-        }
-        'b' => {
-            return '\b'
-        }
-        'f' => {
-            return '\f'
-        }
-        'n' => {
-            return '\n'
-        }
-        'r' => {
-            return '\r'
-        }
-        't' => {
-            return '\t'
-        }
-        _ => {
-            return e
-        }
+    return switch e {
+        '0' => 0
+        'b' => '\b'
+        'f' => '\f'
+        'n' => '\n'
+        'r' => '\r'
+        't' => '\t'
+        _ => e
     }
 }
 
@@ -17819,7 +17787,12 @@ fn code_init(code: *IrCode) {
         return
     }
 
-    value = if value == .none then .void else if value == .untyped_int then .i64 else if value == .untyped_float then .f32 else value
+    value = switch value {
+        .none => .void
+        .untyped_int => .i64
+        .untyped_float => .f32
+        _ => value
+    }
     if value == .enum_literal {
         b := c.breaks[first - 1]
         if peers.result & PEER_FAILED == 0 {
@@ -17945,16 +17918,12 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
 }
 
 fn load_bits(p: [*]u8, size: u64) -> u64 {
-    if size == 1 {
-        return u64(p[0])
+    return switch size {
+        1 => u64(p[0])
+        2 => u64(mem.unaligned_load(u16, p))
+        4 => u64(mem.unaligned_load(u32, p))
+        _ => mem.unaligned_load(u64, p)
     }
-    if size == 2 {
-        return u64(mem.unaligned_load(u16, p))
-    }
-    if size == 4 {
-        return u64(mem.unaligned_load(u32, p))
-    }
-    return mem.unaligned_load(u64, p)
 }
 
 fn keep_capture(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeId, p: [*]u8) -> Operand {
@@ -21222,8 +21191,12 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
         return
     }
     if d[decl].flags.generic {
-        root := c.files[d[decl].file].nodes.kinds[d[decl].root]
-        write_cstring(out, if root in .{.struct, .packed} then "struct " else if root == .enum then "enum " else if root == .union then "union " else "fn ")
+        write(out, switch c.files[d[decl].file].nodes.kinds[d[decl].root] {
+            .struct, .packed => "struct "
+            .enum => "enum "
+            .union => "union "
+            _ => "fn "
+        })
         print_name(out, c, d[decl].name)
         write(out, " is generic\n")
         return

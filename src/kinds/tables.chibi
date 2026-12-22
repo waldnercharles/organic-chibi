@@ -193,12 +193,12 @@ fn assign_node_table() -> [TokenKind]NodeKind {
 }
 
 fn node_arity_of(row: NodeRow) -> u8 {
-    switch row.shape {
-        .leaf, .marker => return 0
-        .unary => return 1
-        .binary => return if row.marker.len != 0 then 3 else 2
-        .assign => return 3
-        .node, .list => return row.arity
+    return switch row.shape {
+        .leaf, .marker => 0
+        .unary => 1
+        .binary => if row.marker.len != 0 then 3 else 2
+        .assign => 3
+        .node, .list => row.arity
     }
 }
 

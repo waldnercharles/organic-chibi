@@ -130,7 +130,7 @@ fn line(text: string) {
 }
 
 fn name_of(i: int) -> string {
-    return cat(if kinds[i] == STRUCT then "S" else if kinds[i] == ENUM then "E" else if kinds[i] == CONST then "C" else "f", number(i))
+    return cat(switch kinds[i] { STRUCT => "S", ENUM => "E", CONST => "C", _ => "f" }, number(i))
 }
 
 fn pick(first: int, n: int) -> string {

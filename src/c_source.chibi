@@ -116,26 +116,12 @@ fn scalar_of(c: *Checker, type_in: TypeId) -> Scalar {
     if c.types[type].kind in .{TYPE_ENUM, TYPE_PACKED} {
         type = TypeId(c.types[type].arg1)
     }
-    switch c.types[type].kind {
-        TYPE_INT => {
-            return Scalar.{
-                .fl = false,
-                .sign = c.types[type].arg1 != 0,
-                .bits = c.types[type].arg0,
-            }
-        }
-        TYPE_ERROR, TYPE_CODE => {
-            return Scalar.{ .fl = false, .sign = false, .bits = c.types[type].arg0 }
-        }
-        TYPE_FLOAT => {
-            return Scalar.{ .fl = true, .sign = true, .bits = c.types[type].arg0 }
-        }
-        TYPE_BOOL => {
-            return Scalar.{ .fl = false, .sign = false, .bits = 8 }
-        }
-        _ => {
-            return Scalar.{ .fl = false, .sign = false, .bits = 64 }
-        }
+    return switch c.types[type].kind {
+        TYPE_INT => Scalar.{ .sign = c.types[type].arg1 != 0, .bits = c.types[type].arg0 }
+        TYPE_FLOAT => Scalar.{ .fl = true, .sign = true, .bits = c.types[type].arg0 }
+        TYPE_ERROR, TYPE_CODE => Scalar.{ .bits = c.types[type].arg0 }
+        TYPE_BOOL => Scalar.{ .bits = 8 }
+        _ => Scalar.{ .bits = 64 }
     }
 }
 

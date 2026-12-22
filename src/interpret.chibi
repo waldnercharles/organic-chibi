@@ -179,12 +179,22 @@ fn eval_float_op(kind: IrKind, a: u64, b: u64, t: EvalTy) -> u64 {
     if t.bits == 32 {
         x := bitcast(f32, u32(a & 0xFFFFFFFF))
         y := bitcast(f32, u32(b & 0xFFFFFFFF))
-        r := if kind == .add then x + y else if kind == .sub then x - y else if kind == .mul then x * y else x / y
+        r := switch kind {
+            .add => x + y
+            .sub => x - y
+            .mul => x * y
+            _ => x / y
+        }
         return u64(bitcast(u32, r))
     }
     x := bitcast(f64, a)
     y := bitcast(f64, b)
-    r := if kind == .add then x + y else if kind == .sub then x - y else if kind == .mul then x * y else x / y
+    r := switch kind {
+        .add => x + y
+        .sub => x - y
+        .mul => x * y
+        _ => x / y
+    }
     return bitcast(u64, r)
 }
 
@@ -192,11 +202,25 @@ fn eval_compare(kind: IrKind, a: u64, b: u64, t: EvalTy) -> bool {
     if t.float {
         x := eval_double(a, t)
         y := eval_double(b, t)
-        return if kind == .eq then x == y else if kind == .ne then x != y else if kind == .lt then x < y else if kind == .le then x <= y else if kind == .gt then x > y else x >= y
+        return switch kind {
+            .eq => x == y
+            .ne => x != y
+            .lt => x < y
+            .le => x <= y
+            .gt => x > y
+            _ => x >= y
+        }
     }
     x := eval_wide(a, t)
     y := eval_wide(b, t)
-    return if kind == .eq then x == y else if kind == .ne then x != y else if kind == .lt then x < y else if kind == .le then x <= y else if kind == .gt then x > y else x >= y
+    return switch kind {
+        .eq => x == y
+        .ne => x != y
+        .lt => x < y
+        .le => x <= y
+        .gt => x > y
+        _ => x >= y
+    }
 }
 
 fn eval_within(x: u64, range: [*]u32, t: EvalTy) -> bool {
@@ -231,16 +255,12 @@ fn eval_trunc(d: f64) -> f64 {
 
 fn eval_load(p: u64, n: u32) -> u64 {
     q := bitcast([*]u8, p)
-    if n == 1 {
-        return u64(q[0])
+    return switch n {
+        1 => u64(q[0])
+        2 => u64(mem.unaligned_load(u16, q))
+        4 => u64(mem.unaligned_load(u32, q))
+        _ => mem.unaligned_load(u64, q)
     }
-    if n == 2 {
-        return u64(mem.unaligned_load(u16, q))
-    }
-    if n == 4 {
-        return u64(mem.unaligned_load(u32, q))
-    }
-    return mem.unaligned_load(u64, q)
 }
 
 fn eval_store(p: u64, n: u32, v: u64) {
@@ -594,7 +614,13 @@ fn eval_arith(kind: IrKind, x: u64, y: u64, t: EvalTy, out: *u64) -> u32 {
     }
     p := eval_wide(x, t)
     q := eval_wide(y, t)
-    w := if kind == .add then p + q else if kind == .sub then p - q else if kind == .mul then p * q else if kind == .div then p / q else p % q
+    w := switch kind {
+        .add => p + q
+        .sub => p - q
+        .mul => p * q
+        .div => p / q
+        _ => p % q
+    }
     out.* = eval_canon(eval_low(w), t)
     return if eval_fits(w, t) then 0 else u32(TRAP_OVERFLOW)
 }
@@ -1825,13 +1851,13 @@ fn eval_compare_128(kind: IrKind, p_in: u128, q_in: u128, signed: bool) -> bool 
     top := if signed then u128(1) << 127 else 0
     p := p_in ^ top
     q := q_in ^ top
-    switch kind {
-        .eq => return p == q
-        .ne => return p != q
-        .lt => return p < q
-        .le => return p <= q
-        .gt => return p > q
-        _ => return p >= q
+    return switch kind {
+        .eq => p == q
+        .ne => p != q
+        .lt => p < q
+        .le => p <= q
+        .gt => p > q
+        _ => p >= q
     }
 }
 

@@ -882,7 +882,7 @@ fn c_punctuator(r: *CReader, i: u64, k: u32) -> u64 {
         kind = if c2 == '=' then CT_OP else if ch == '<' then CT_SHL else CT_SHR
         len = if c2 == '=' then 3 else 2
     } else if c1 == '=' and (ch == '<' or ch == '>' or ch == '=' or ch == '!') {
-        kind = if ch == '<' then CT_LE else if ch == '>' then CT_GE else if ch == '=' then CT_EQ else CT_NE
+        kind = switch ch { '<' => CT_LE, '>' => CT_GE, '=' => CT_EQ, _ => CT_NE }
         len = 2
     } else if (ch == '&' or ch == '|') and c1 == ch {
         kind = if ch == '&' then CT_ANDAND else CT_OROR
@@ -1109,37 +1109,19 @@ fn c_common(a: u8, b: u8) -> u8 {
 }
 
 fn c_prec(k: u8) -> u32 {
-    if k == CT_OROR {
-        return 1
+    return switch k {
+        CT_OROR => 1
+        CT_ANDAND => 2
+        '|' => 3
+        '^' => 4
+        '&' => 5
+        CT_EQ, CT_NE => 6
+        '<', '>', CT_LE, CT_GE => 7
+        CT_SHL, CT_SHR => 8
+        '+', '-' => 9
+        '*', '/', '%' => 10
+        _ => 0
     }
-    if k == CT_ANDAND {
-        return 2
-    }
-    if k == '|' {
-        return 3
-    }
-    if k == '^' {
-        return 4
-    }
-    if k == '&' {
-        return 5
-    }
-    if k == CT_EQ or k == CT_NE {
-        return 6
-    }
-    if k == '<' or k == '>' or k == CT_LE or k == CT_GE {
-        return 7
-    }
-    if k == CT_SHL or k == CT_SHR {
-        return 8
-    }
-    if k == '+' or k == '-' {
-        return 9
-    }
-    if k == '*' or k == '/' or k == '%' {
-        return 10
-    }
-    return 0
 }
 
 fn c_compare(op: u8) -> bool {
@@ -1156,21 +1138,26 @@ fn c_apply_float(op: u8, a: CValue, b: CValue, out: *CValue) -> bool {
     f := bitcast(f64, x.bits)
     g := bitcast(f64, y.bits)
     if c_compare(op) {
-        truth := if op == '<' then f < g else if op == '>' then f > g else if op == CT_LE then f <= g else if op == CT_GE then f >= g else if op == CT_EQ then f == g else f != g
+        truth := switch op {
+            '<' => f < g
+            '>' => f > g
+            CT_LE => f <= g
+            CT_GE => f >= g
+            CT_EQ => f == g
+            _ => f != g
+        }
         out.* = CValue.{ .bits = u64(truth), .ctype = CI_INT }
         return true
     }
-    d: f64 = 0.0
-    if op == '+' {
-        d = f + g
-    } else if op == '-' {
-        d = f - g
-    } else if op == '*' {
-        d = f * g
-    } else if op == '/' and g != 0.0 {
-        d = f / g
-    } else {
+    if op == '/' and g == 0.0 {
         return false
+    }
+    d := switch op {
+        '+' => f + g
+        '-' => f - g
+        '*' => f * g
+        '/' => f / g
+        _ => return false
     }
     if !c_float_value(d, t, out) {
         return false
@@ -1206,34 +1193,31 @@ fn c_apply(op: u8, a: CValue, b: CValue, out: *CValue) -> bool {
     if c_compare(op) {
         less := if signed then bitcast(int, x) < bitcast(int, y) else x < y
         greater := if signed then bitcast(int, x) > bitcast(int, y) else x > y
-        truth := if op == '<' then less else if op == '>' then greater else if op == CT_LE then !greater else if op == CT_GE then !less else if op == CT_EQ then x == y else x != y
+        truth := switch op {
+            '<' => less
+            '>' => greater
+            CT_LE => !greater
+            CT_GE => !less
+            CT_EQ => x == y
+            _ => x != y
+        }
         out.* = CValue.{ .bits = u64(truth), .ctype = CI_INT }
         return true
     }
     if (op == '/' or op == '%') and y == 0 {
         return false
     }
-    bits: u64 = 0
-    if op == '*' {
-        bits = x *% y
-    } else if (op == '/' or op == '%') and signed and y == 0xFFFFFFFFFFFFFFFF {
-        bits = if op == '/' then 0 -% x else 0
-    } else if op == '/' {
-        bits = if signed then bitcast(u64, bitcast(int, x) / bitcast(int, y)) else x / y
-    } else if op == '%' {
-        bits = if signed then bitcast(u64, bitcast(int, x) % bitcast(int, y)) else x % y
-    } else if op == '+' {
-        bits = x +% y
-    } else if op == '-' {
-        bits = x -% y
-    } else if op == '&' {
-        bits = x & y
-    } else if op == '|' {
-        bits = x | y
-    } else if op == '^' {
-        bits = x ^ y
-    } else {
-        return false
+    negates := signed and y == 0xFFFFFFFFFFFFFFFF
+    bits := switch op {
+        '*' => x *% y
+        '/' => if negates then 0 -% x else if signed then bitcast(u64, bitcast(int, x) / bitcast(int, y)) else x / y
+        '%' => if negates then 0 else if signed then bitcast(u64, bitcast(int, x) % bitcast(int, y)) else x % y
+        '+' => x +% y
+        '-' => x -% y
+        '&' => x & y
+        '|' => x | y
+        '^' => x ^ y
+        _ => return false
     }
     out.* = c_value(bits, t)
     out.kind = if a.kind != 0 or b.kind != 0 then c_kind(t) else 0
@@ -1514,7 +1498,7 @@ fn c_cast(r: *CReader, type: u32, v: CValue, out: *CValue) -> bool {
         }
         out.* = c_value(bits, CI_INT)
     } else {
-        out.* = c_value(bits, if k == I32 then CI_INT else if k == U32 then CI_UINT else if k == I64 then CI_LONG else CI_ULONG)
+        out.* = c_value(bits, switch k { I32 => CI_INT, U32 => CI_UINT, I64 => CI_LONG, _ => CI_ULONG })
     }
     out.kind = u8(1 + k)
     return true
@@ -2726,7 +2710,17 @@ fn c_escape(p: [*]u8, i: *u32) -> u32 {
         }
         return b
     }
-    return if e == 'n' then 10 else if e == 't' then 9 else if e == 'r' then 13 else if e == 'a' then 7 else if e == 'b' then 8 else if e == 'f' then 12 else if e == 'v' then 11 else if e == 'e' then 27 else u32(e)
+    return switch e {
+        'a' => 7
+        'b' => 8
+        't' => 9
+        'n' => 10
+        'v' => 11
+        'f' => 12
+        'r' => 13
+        'e' => 27
+        _ => u32(e)
+    }
 }
 
 fn c_string_byte(text: [*]u8, n: u32, b: u32) -> u32 {
@@ -2956,20 +2950,16 @@ fn c_mx_arith(a: u8, b: u8) -> u8 {
 
 fn c_mx_kind_of(r: *CReader, type: u32, cast: bool) -> u8 {
     t := c_resolve(r, type)
-    kind := r.types[t].kind
-    if kind == TY_BOOL {
-        return KIND_BOOL
+    k := switch r.types[t].kind {
+        TY_BOOL => return KIND_BOOL
+        TY_CHAR => return if cast and r.char_signed then KIND_I8 else KIND_U8
+        TY_F32 => return KIND_F32
+        TY_F64 => return KIND_F64
+        TY_VOID => return KIND_VOID
+        TY_INT => r.types[t].arg0
+        TY_ENUM => r.enums[r.types[t].arg0].int_type
+        _ => return KIND_OTHER
     }
-    if kind == TY_CHAR {
-        return if cast and r.char_signed then KIND_I8 else KIND_U8
-    }
-    if kind == TY_F32 or kind == TY_F64 {
-        return if kind == TY_F32 then KIND_F32 else KIND_F64
-    }
-    if kind == TY_VOID {
-        return KIND_VOID
-    }
-    k := if kind == TY_INT then r.types[t].arg0 else if kind == TY_ENUM then r.enums[r.types[t].arg0].int_type else NO_COUNT
     return if k < I128 then u8(1 + k) else KIND_OTHER
 }
 
@@ -4396,7 +4386,7 @@ fn c_plan_record(r: *CReader, i: u32) {
     }
     if raise {
         n := rec.free_number
-        k := if p.align == 16 then U128 else if p.align == 8 then U64 else if p.align == 4 then U32 else U16
+        k := switch p.align { 16 => U128, 8 => U64, 4 => U32, _ => U16 }
         r.open.push(CField.{ .name = c_helper_name(r, C_ALIGN, &n), .type = c_type(r, TY_ARRAY, T_INTS + k, 0, 0) })
         p.same = false
     }
@@ -4487,26 +4477,16 @@ fn c_fn_stub(r: *CReader, t: u32) -> u8 {
 }
 
 fn c_type_stub(r: *CReader, t: u32) -> u8 {
-    kind := r.types[t].kind
-    if kind == TY_STUB {
-        return u8(r.types[t].arg0)
+    arg0 := r.types[t].arg0
+    return switch r.types[t].kind {
+        TY_STUB => u8(arg0)
+        TY_PTR => if r.types[c_resolve(r, arg0)].kind == TY_RECORD then 0 else c_type_stub(r, arg0)
+        TY_ARRAY => if r.types[t].arg1 == NO_COUNT then STUB_INCOMPLETE else if r.types[t].arg1 == C_NO_VALUE then STUB_VALUE else c_type_stub(r, arg0)
+        TY_FN => c_fn_stub(r, t)
+        TY_RECORD => c_record_stub(r, arg0)
+        TY_TYPEDEF => c_typedef_stub(r, arg0)
+        _ => 0
     }
-    if kind == TY_PTR {
-        return if r.types[c_resolve(r, r.types[t].arg0)].kind == TY_RECORD then 0 else c_type_stub(r, r.types[t].arg0)
-    }
-    if kind == TY_ARRAY {
-        return if r.types[t].arg1 == NO_COUNT then STUB_INCOMPLETE else if r.types[t].arg1 == C_NO_VALUE then STUB_VALUE else c_type_stub(r, r.types[t].arg0)
-    }
-    if kind == TY_FN {
-        return c_fn_stub(r, t)
-    }
-    if kind == TY_RECORD {
-        return c_record_stub(r, r.types[t].arg0)
-    }
-    if kind == TY_TYPEDEF {
-        return c_typedef_stub(r, r.types[t].arg0)
-    }
-    return 0
 }
 
 fn c_write_name(w: *Writer, names: *Names, name: NameId) {
@@ -5264,13 +5244,11 @@ fn c_emit(r: *CReader, w: *Writer) {
 
 fn c_target_triple(c: *Checker) -> string {
     arm := c.target[TARGET_ARCH] == .arm64
-    if c.target[TARGET_OS] == .macos {
-        return if arm then "arm64-apple-macos11" else "x86_64-apple-macos11"
+    return switch c.target[TARGET_OS] {
+        .macos => if arm then "arm64-apple-macos11" else "x86_64-apple-macos11"
+        .windows => if arm then "aarch64-pc-windows-msvc" else "x86_64-pc-windows-msvc"
+        _ => if arm then "aarch64-linux-gnu" else "x86_64-linux-gnu"
     }
-    if c.target[TARGET_OS] == .windows {
-        return if arm then "aarch64-pc-windows-msvc" else "x86_64-pc-windows-msvc"
-    }
-    return if arm then "aarch64-linux-gnu" else "x86_64-linux-gnu"
 }
 
 fn c_report(c: *Checker, k: u32, text: [*]u8, n: u64) {

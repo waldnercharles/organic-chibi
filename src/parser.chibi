@@ -679,8 +679,12 @@ fn parse_operand(p: *Parser) -> void {
             return
         }
 
-        msg: [*]u8 = if kind == .undefined then "use `undefined` only as `name: Type = undefined`" else if kind == .unwrap then "use `!!` only after a value on the same line" else if kind == .if then "put parentheses around an `if` expression inside another expression" else "expected an expression"
-        parser_fail(p, msg)
+        parser_fail(p, switch kind {
+            .undefined => "use `undefined` only as `name: Type = undefined`"
+            .unwrap => "use `!!` only after a value on the same line"
+            .if => "put parentheses around an `if` expression inside another expression"
+            _ => "expected an expression"
+        })
         return
     }
 

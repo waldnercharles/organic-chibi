@@ -938,19 +938,11 @@ fn load_op(t: Info) -> LoadStoreOp {
         return if bits_of(t) == 64 then .ldrd else .ldrs
     }
     s := is_signed(t)
-    switch bits_of(t) {
-        8 => {
-            return if s then .ldrsb else .ldrb
-        }
-        16 => {
-            return if s then .ldrsh else .ldrh
-        }
-        32 => {
-            return .ldrw
-        }
-        _ => {
-            return .ldrx
-        }
+    return switch bits_of(t) {
+        8 => if s then .ldrsb else .ldrb
+        16 => if s then .ldrsh else .ldrh
+        32 => .ldrw
+        _ => .ldrx
     }
 }
 
@@ -958,19 +950,11 @@ fn store_op(t: Info, rt: u5) -> LoadStoreOp {
     if jit_is_float(t) and rt != ZR {
         return if bits_of(t) == 64 then .strd else .strs
     }
-    switch bits_of(t) {
-        8 => {
-            return .strb
-        }
-        16 => {
-            return .strh
-        }
-        32 => {
-            return .strw
-        }
-        _ => {
-            return .strx
-        }
+    return switch bits_of(t) {
+        8 => .strb
+        16 => .strh
+        32 => .strw
+        _ => .strx
     }
 }
 

@@ -316,18 +316,10 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
         return poison
     }
 
-    switch name {
-        .fields => {
-            return constant_place(c, meta_fields(c, file, a_token, t))
-        }
-        .kind => {
-            return meta_kind(c, file, a_token, t)
-        }
-        .type_name => {
-            return meta_type_name(c, file, a_token, t)
-        }
-        _ => {
-            return meta_elem(c, file, a_token, t)
-        }
+    return switch name {
+        .fields => constant_place(c, meta_fields(c, file, a_token, t))
+        .kind => meta_kind(c, file, a_token, t)
+        .type_name => meta_type_name(c, file, a_token, t)
+        _ => meta_elem(c, file, a_token, t)
     }
 }

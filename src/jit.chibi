@@ -426,7 +426,7 @@ fn type_info(c: *Checker, type: TypeId) -> Info {
         return Info.{ .scale = 3, .signed = c.types[type].arg1 != 0, .unsupported = true, .memory = true, .pair = true }
     }
     width := if integer then u32(check_int_size(bits)) * 8 else bits
-    scale: u2 = if width == 64 then 3 else if width == 32 then 2 else if width == 16 then 1 else 0
+    scale: u2 = switch width { 64 => 3, 32 => 2, 16 => 1, _ => 0 }
     supported := kind in .{TYPE_NONE, TYPE_VOID, TYPE_BOOL} or integer and bits <= 64 or kind in .{TYPE_UINTPTR, TYPE_FLOAT}
     return Info.{
         .scale = scale,
