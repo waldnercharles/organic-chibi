@@ -344,6 +344,34 @@ TEST_CASE(writes_enum_constants)
     return true;
 }
 
+TEST_CASE(writes_zero_padding)
+{
+    char *text = NULL;
+    size_t len = 0;
+    FILE *out = open_memstream(&text, &len);
+    assert(out);
+    Package p;
+    bool ok = check_source(&p, "struct Squares { items: []int }\n"
+                               "fn squares(n: int) -> Squares {\n"
+                               "    all: [..]int = .[]\n"
+                               "    for i in 0..n { all.push(i * i) }\n"
+                               "    return Squares.{ .items = all[0..n] }\n"
+                               "}\n"
+                               "const NAME := \"abc\"\n"
+                               "const TABLE := squares(4)\n"
+                               "fn f(i: int) -> int { return TABLE.items[i] + NAME.len }\n") &&
+              c_source_package(out, &p.c, "z_", true) == NULL;
+    release(&p);
+    fclose(out);
+
+    ok = ok && count_text(text, "\"\\004\\000\\000\\000\\000\\000\\000\\000"
+                                "\\000\\000\\000\\000\\000\\000\\000\\000"
+                                "\\000\\000\\000\\000\\000\\000\\000\\000\\001") == 1;
+    free(text);
+    REQUIRE(ok);
+    return true;
+}
+
 static u32
 bounds_checks(const char *source, bool release_fast)
 {
@@ -2613,6 +2641,7 @@ TEST_SUITE(c_source_tests)
     RUN_TEST_CASE(writes_only_reached);
     RUN_TEST_CASE(writes_assumptions);
     RUN_TEST_CASE(writes_enum_constants);
+    RUN_TEST_CASE(writes_zero_padding);
     RUN_TEST_CASE(drops_bounds_in_release_fast);
     RUN_TEST_CASE(drops_checks_in_release_fast);
     RUN_TEST_CASE(writes_128_bit_forms);

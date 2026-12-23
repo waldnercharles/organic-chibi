@@ -2630,10 +2630,12 @@ fn eval_keep_block(e: *Evaluator, k: u32, elem: TypeId) -> u64 {
         return e.allocs[k].kept - 1
     }
     size := e.allocs[k].size
+    from := c.ir.data.len
     o := reserve_bytes(c, e.keep_file, e.keep_token, size, 16)
     if o == NO_SLOT {
         return NO_DATA
     }
+    c.ir.data[from..o] = 0
     e.allocs[k].kept = u64(o) + 1
     if size != 0 {
         c.ir.data[o:size] = bitcast([*]u8, e.allocs[k].at)[0:size]
