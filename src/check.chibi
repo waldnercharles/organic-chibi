@@ -959,8 +959,8 @@ fn type_key(c: *Checker, kind: u8, arg0: u32, arg1: u64, index: u32) -> u64 {
     h := u64(kind) << 56 ^ arg1 *% 0x9E3779B97F4A7C15
     if kind == TYPE_FN {
         list := c.lists.ptr + arg0
-        for word in list[0:list[0] + 1] {
-            h = (h ^ u64(word)) *% 0xFF51AFD7ED558CCD
+        for i in 0..=list[0] {
+            h = (h ^ u64(list[i])) *% 0xFF51AFD7ED558CCD
         }
     } else {
         h = (h ^ u64(arg0)) *% 0xFF51AFD7ED558CCD
@@ -15925,6 +15925,12 @@ fn for_array(c: *Checker, file: u32, node: u32, label: u32, array: Operand, inde
     }
 }
 
+@inline fn if_range(c: *Checker, slot: u32, type: TypeId, test: IrKind) {
+    i := value_of(load_local(c, slot))
+    n := value_of(load_local(c, slot + 1))
+    emit(c, .if, .none, check_emit(c, test, type, i, n))
+}
+
 fn open_for(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     m := list_start(c, .for_start)
     label := pending_label(c, m)
@@ -15941,12 +15947,14 @@ fn open_for(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     type := slot_at(c, slot).type
     name_loop_variable(c, file, node, slot)
 
+    if inclusive {
+        if_range(c, slot, type, .le)
+    }
     loop := check_emit(c, .loop)
     c.body.depth += 1
-    i := value_of(load_local(c, slot))
-    n := value_of(load_local(c, slot + 1))
-    test := check_emit(c, if inclusive then IrKind.le else IrKind.lt, type, i, n)
-    emit(c, .if, .none, test)
+    if !inclusive {
+        if_range(c, slot, type, .lt)
+    }
     push_loop(c, Loop.{
         .loop = loop,
         .next = check_emit(c, .block),
@@ -15973,9 +15981,7 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     if loop.slot != NO_SLOT {
         type := slot_at(c, loop.slot).type
         if loop.inclusive {
-            i := value_of(load_local(c, loop.slot))
-            n := value_of(load_local(c, loop.slot + 1))
-            emit(c, .if, .none, check_emit(c, .eq, type, i, n))
+            if_range(c, loop.slot, type, .eq)
             emit(c, .exit, .none, loop.loop)
             emit(c, .end)
         }
