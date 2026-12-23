@@ -2378,11 +2378,6 @@ fn path_key(p: PathFact) -> u32 {
     return p.fact & ~u32(PATH_ENDED | FACT_DROPPED)
 }
 
-fn ended_since(c: *Checker, key: u32, mark: u32) -> bool {
-    at := c.cells[key_cell(c, key)].ended_at
-    return at >= mark and at < u32(c.facts.len) and c.facts[at] == key | FACT_DROPPED
-}
-
 fn ended_path(c: *Checker, key: u32) -> *u32 {
     return &c.cells[key_cell(c, key)].ended_paths[u32(key & FACT_SURE != 0)]
 }
@@ -2396,6 +2391,11 @@ fn ended_path(c: *Checker, key: u32) -> *u32 {
     ended_path(c, key).* = u32(c.paths.len)
     ends := !again and key & FACT_SURE == 0
     c.paths.push(PathFact.{ .fact = key | FACT_DROPPED | (if ends then PATH_ENDED else 0), .join = join })
+}
+
+fn ended_since(c: *Checker, key: u32, mark: u32) -> bool {
+    at := c.cells[key_cell(c, key)].ended_at
+    return at >= mark and at < u32(c.facts.len) and c.facts[at] == key | FACT_DROPPED
 }
 
 @noinline fn reach_join(c: *Checker, join: u32, mark: u32, first: u32, again: bool) {
