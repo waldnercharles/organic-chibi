@@ -331,25 +331,22 @@ fn c_check_read(e: *CEntry, r: *CReader) -> []u8 {
     header: []u8 = .[]
     seen: [..]bool = .[]
     for mark in r.line_marks {
-        path := r.src + mark + 1
-        n: u32 = 0
-        while path[n] != '"' and path[n] != '\\' and path[n] != '\n' {
-            n += 1
-        }
-        if path[n] == '\\' {
+        path := c_mark_path(r, mark)
+        after := path.ptr + path.len
+        if after[0] == '\\' {
             c_drop_entry(e)
         }
-        if path[0] == '<' or path[n:3] != "\" 1" {
+        if path.ptr[0] == '<' or after[0:3] != "\" 1" {
             continue
         }
-        id := int(names_intern(r.names, path, n))
+        id := int(names_intern(r.names, path.ptr, u32(path.len)))
         if id >= seen.len {
             seen.resize(id + 1)
         }
         if !seen[id] {
             seen[id] = true
-            c_check_file(e, path[0..n])
-            header = if header.len == 0 then path[0..n] else header
+            c_check_file(e, path)
+            header = if header.len == 0 then path else header
         }
     }
     seen.free()
@@ -401,11 +398,8 @@ fn c_check_import(c: *Checker, k: u32, cache: *CCache, e: *CEntry, r: *CReader, 
         c_check_file(e, xcode.ptr[0..xcode.len])
     }
     header := c_check_read(e, r)
-    imp := c.c_imports[k]
-    if imp.dir == .none {
-        f := c.files[imp.file]
-        start := f.tokens.starts[imp.path]
-        c_check_searched(e, log, (f.src + start + 1)[0..lexer_token_length(f.src, .string, start) - 2], header)
+    if c.c_imports[k].dir == .none {
+        c_check_searched(e, log, c_import_path(c, k), header)
     }
 }
 

@@ -228,7 +228,7 @@ typedef struct
     u8 kind;
     bool changed;
     bool tag;
-    bool own;
+    bool unshared;
 } CItem;
 
 typedef struct

@@ -236,7 +236,7 @@ A hit has to be found without running clang. The cache entry keeps a manifest: t
 
 **Decided 2026-12-08: K-A, with the command below** (owner: "I think the cache is still useful for disparate libraries the user may want"). The curated libraries of 2026-11-27 ship translations made with it, as Odin's `vendor:` ships its bindings with the compiler.
 
-**Recommendation: K-A**, plus a command that writes a translation for committing. For example, `chibi c-header SDL3/SDL.h -o src/sdl.chibi` writes the same declarations as an ordinary chibi file, which the source then imports like any other. The roadmap's refactor needs this, because building chibi must not need clang once the compiler's own `extern fn` lists become imports. The committed file is plain chibi, with no special lookup.
+**Recommendation: K-A**, plus a command that writes a translation for committing. For example, `chibi c-header SDL3/SDL.h -o src/sdl.chibi` writes the same declarations as an ordinary chibi file, which the source then imports like any other. The roadmap's refactor needs this, because building chibi must not need clang once the compiler's own `extern fn` lists become imports. The committed file is plain chibi, with no special lookup. Built 2026-12-22 (section 14).
 
 ### How the cache works
 
@@ -854,8 +854,62 @@ raymath's 146 bodies cost 0.9 ms at 5.4 GHz. The cache (section 5) removes that 
 - A callback with a plain `char` is `fn(c: i8)` on every target but arm64 Linux, where it is `fn(c: u8)`, and chibi has no name for C's `char` that fits both. In the 46 headers 12 function-pointer types have one, nine of them OpenAL's, beside 30 functions, which take and give `u8` everywhere.
 - A `static` variable or table that starts with an address, a function, infinity or `-0.0` is a stub, because a chibi constant can't hold one. As a macro, infinity or `-0.0` is a function.
 - An `extern` array without a length, as ncurses' `acs_map`, is a stub. A program can declare it with its length: `extern acs_map: [128]u32`.
-- `__FILE__` in a translated body, as in an `assert`, is the header's full path on the machine that ran the import. That matters once step 3 writes bindings to commit.
+- `__FILE__` in a translated body, as in an `assert`, is the header's full path on the machine that ran the import. In a file that `chibi c-header` writes, it is the path C code writes, as `box2d/math_functions.h`.
 - Two imports share a declaration only with the first import that has its name. With three, the second and third may keep separate ones; a header of the program's own that includes both joins them.
 - An error between two different types of one C name prints that name twice.
 - A macro with the name of a function is ignored, and the function is used.
 - Seven of clang's own header functions, as `_mm_getcsr`, are builtins with a declaration, so a call to one fails when linking.
+
+## 14. The command that writes a translation
+
+Built 2026-12-22, as decided on 2026-12-08 (section 5). `chibi c-header` writes a header's declarations as an ordinary chibi file. A project commits it and then builds without clang and without the header, and a curated binding (section 7) starts from one.
+
+```sh
+chibi c-header -o src/box2d.chibi box2d/box2d.h
+chibi c-header -o src/libc.chibi stdio.h string.h printf FILE fopen strlen
+chibi build src/main.chibi src/box2d.chibi src/libc.chibi
+```
+
+An argument that ends in `.h` is a header, one that ends in `/` is a folder, and any other is a C name. `--target arm64-macos` writes the file for another platform. Without `-o` the file goes to the terminal. Part of raylib's:
+
+```chibi
+// chibi c-header --target x86_64-linux raylib.h
+
+const RAYLIB_VERSION := "6.5-dev"
+const RED: Color = .{ .r = 230, .g = 41, .b = 55, .a = 255 }
+
+struct Vector2 {
+    x: f32,
+    y: f32,
+}
+
+extern fn InitWindow(width: i32, height: i32, title: cstring)
+```
+
+**Prior art.** rust-bindgen writes everything a header brings in, unless an allowlist names items, which then bring what they use, or files ([allowlisting](https://rust-lang.github.io/rust-bindgen/allowlisting.html)). SWIG ignores each `#include` unless told to follow it ([preprocessor](https://www.swig.org/Doc4.2/Preprocessor.html)). Go's `x/sys/unix` keeps its generated types in one file per system and processor, as `ztypes_linux_amd64.go` ([README](https://raw.githubusercontent.com/golang/sys/master/unix/README.md)). The command takes SWIG's default, with bindgen's rule that a chosen declaration brings what it uses. Everything would be 1,954 declarations for ENet, whose own headers have 281.
+
+**Rules:**
+
+- **Which declarations.** With C names, those and what they use. Without, every declaration of the named headers and what those use from others, as Box2D's use `sqrtf`.
+- **Which files a header stands for.** `raylib.h` stands for itself. `SDL3/SDL.h` stands for the whole folder `SDL3/`, because such a header often only includes the others. A path counts from its `include/`, so `/usr/include/png.h` is `png.h`. A folder, as `vk_video/`, adds every header below it that the others include.
+- **Names.** An enum's name brings its constants and a struct's its fields. A name that isn't declared or can't be written is an error, and then the command writes nothing.
+- **Types of other headers.** A number type or an enum from a header that isn't named becomes its number type: `uint32_t` is `u32`. Structs and function types come along under their names. `FILE` comes without its fields, unless a written function reads one.
+- **C's names stay.** A tag drops its `struct_`, unless C has something else of that name. A struct without a name gets its parent's and the field's, as `Foo_bar`, with a number if C has a `Foo_bar`.
+- **Plain `char`** in a function is C's own type, `i8`, or `u8` on arm64 Linux. An import hides the conversion in a second function (section 6), which a file would show for each.
+- **Text.** Declarations keep the header's order, and hexadecimal constants stay hexadecimal. The first line holds the command, so that it can run again.
+- **What the command reports.** If something is left out, it says how many declarations it wrote, one line for each reason, and which headers beside the named ones it read. There is no cache, so each run reads the headers as they are.
+
+**Counted.** In 28 libraries the command writes 28,422 of 29,623 declarations. SDL3 misses 647, 600 of them SDL2's names, which SDL3 blocks on purpose. raylib misses 6 of 1,041, Box2D 5 of 934 and Lua 7 of 315.
+
+**Checked.** For four targets, x86-64 and arm64 Linux and macOS, the command wrote 341 files from the libraries' headers, glibc's and Apple's, chibi compiled each, and clang accepts the C. On x86-64 Linux 14,609 assertions about sizes, offsets and alignments hold. The translated functions of Box2D (90), raymath (146), SDL3 (15) and 360 random headers return what C returns, in debug and release-fast builds. A Lua program and one that uses ALSA, X11 and libpng print what they print over an import.
+
+**Targets.** 13 of the 28 files are the same on all four targets, Vulkan's 17,197 lines among them. The others differ where C does: plain `char` on arm64 Linux, `stdout`, which is `__stdoutp` on macOS, and headers that ask for the platform, as SDL3's 5,700 lines do in 10 to 22. A project that ships on several platforms keeps one file for each where they differ, as Go does, and builds with the right one. A file for libc itself differs in almost every line.
+
+### Holes
+
+- An `extern fn` can't name its symbol. So a function whose name chibi uses, as `in`, is left out, and so is glibc's `strerror_r`, whose header gives it the symbol `__xpg_strerror_r`. The report says so.
+- Another name for a function, as nuklear's `#define NK_STRTOD nk_strtod`, is left out, because a constant can't hold a function yet. A program writes the function's own name. The 28 libraries have 18.
+- Two files of one program that both bring `sqrtf` or `FILE` clash, because a program's files share their names. One command that names all the headers writes it once.
+- A literal argument of a macro has chibi's type, not C's as in an import: `SDL_max(1, 2)` is an `int` in place of an `i32`. An `i32(1)` gives C's.
+- A plain name from the system's include path, as `png.h`, doesn't report the other headers of its library, as `pngconf.h`, because nothing tells them from libc's. Given as `/usr/include/png.h`, it does.
+- The header's comments aren't copied.

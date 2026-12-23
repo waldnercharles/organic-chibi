@@ -1,0 +1,586 @@
+struct COther {
+    name: string,
+    system: bool,
+}
+
+struct CFileItem {
+    asked: bool,
+    joined: bool,
+    reads: bool,
+}
+
+struct CFile {
+    headers: []string,
+    names: []string,
+    others: [..]COther,
+    items: [..]CFileItem,
+    part: CPart,
+    bits: bool,
+    c: bool,
+}
+
+struct CEntity {
+    name: NameId,
+    tag: NameId,
+    at: u32,
+    own: bool,
+    reads: bool,
+}
+
+struct CLeftOut {
+    hash: u64,
+    item: u32,
+    count: u32,
+    fields: bool,
+}
+
+enum CShape: u8 {
+    none
+    constant
+    record
+    function
+    variable
+    tall
+}
+
+const SHOWN_OTHERS := 8
+
+fn c_folder_len(path: string) -> int {
+    n := path.len
+    while n != 0 and path[n - 1] != '/' {
+        n -= 1
+    }
+    return n
+}
+
+fn c_include_name(header: string) -> string {
+    start := c_folder_len(header)
+    while start != 0 {
+        before := c_folder_len(header[0..start - 1])
+        if header[before..start] == "include/" {
+            return header[start..]
+        }
+        start = before
+    }
+    return header
+}
+
+fn c_stands_for(name: string, path: []u8) -> bool {
+    folder := c_folder_len(name)
+    part := name[0..if folder != 0 then folder else name.len]
+    at := if folder != 0 then 0 else path.len - part.len
+    while at >= 0 and at + part.len <= path.len {
+        if (at == 0 or path[at - 1] == '/') and path[at..at + part.len] == part {
+            return true
+        }
+        at += 1
+    }
+    return false
+}
+
+fn c_add_root(roots: *[..]string, name: string, path: []u8) {
+    start := path.len - name.len
+    if start < 0 or path[start..] != name or start != 0 and path[start - 1] != '/' {
+        return
+    }
+    roots.push(path[0..if start != 0 then start else c_folder_len(path)])
+}
+
+fn c_below(roots: []string, path: []u8) -> []u8 {
+    for root in roots {
+        if root.len <= path.len and path[0..root.len] == root {
+            return path[root.len..]
+        }
+    }
+    return .[]
+}
+
+fn c_is_system(after: [*]u8) -> bool {
+    n := 0
+    while after[n] != '\n' and after[n] != '3' {
+        n += 1
+    }
+    return after[n] == '3'
+}
+
+fn c_own_files(r: *CReader, file: *CFile) {
+    names: [..]string = .[]
+    for header in file.headers {
+        names.push(if header[header.len - 1] == '/' then header else c_include_name(header))
+    }
+    seen: [..]bool = .[]
+    own: [..]bool = .[]
+    r.owned.push(false)
+    for mark in r.line_marks {
+        path := c_mark_path(r, mark)
+        id := int(names_intern(r.names, path.ptr, u32(path.len)))
+        if id >= seen.len {
+            seen.resize(id + 1)
+            own.resize(id + 1)
+        }
+        if !seen[id] {
+            seen[id] = true
+            for name in names {
+                own[id] = own[id] or c_stands_for(name, path)
+                c_add_root(&r.roots, name, path)
+            }
+            below := c_below(r.roots[0..], path)
+            if !own[id] and below.len != 0 {
+                file.others.push(COther.{ .name = below, .system = c_is_system(path.ptr + path.len) })
+            }
+        }
+        r.owned.push(own[id])
+    }
+    own.free()
+    seen.free()
+    names.free()
+}
+
+fn c_root_len(r: *CReader, text: [*]u8, at: u32) -> u32 {
+    index := c_mark_index(r, at)
+    if index == 0 {
+        return 0
+    }
+    path := c_mark_path(r, r.line_marks[index - 1])
+    below := c_below(r.roots[0..], path)
+    return if below.len != 0 and text[0:path.len] == path and text[path.len] == '"' then u32(path.len - below.len) else 0
+}
+
+fn c_file_struct(r: *CReader) -> u32 {
+    text := "FILE"
+    id := names_intern(r.names, text.ptr, u32(text.len))
+    e := if int(id) < r.ordinary.len then r.ordinary[id] else 0
+    if e & E_KIND != E_TYPEDEF {
+        return NO_COUNT
+    }
+    t := r.types[c_resolve(r, r.typedefs[e & E_INDEX].type)]
+    return if t.kind == TY_RECORD then t.arg0 else NO_COUNT
+}
+
+fn c_ask_names(c: *Checker, k: u32, r: *CReader, names: []string) -> bool {
+    if names.len == 0 {
+        return true
+    }
+    ids: [..]NameId = .[]
+    for name in names {
+        ids.push(names_intern(r.names, name.ptr, u32(name.len)))
+    }
+    r.asked.resize(int(r.names.count))
+    found := true
+    for id in ids {
+        r.asked[id] = true
+        if int(id) < r.ordinary.len and r.ordinary[id] != 0 or int(id) < r.tags.len and r.tags[id] != 0 {
+            continue
+        }
+        found = false
+        macro := int(id) < r.last.len and r.last[id] != 0
+        reason := c_name_reason(r, "`", id, if macro then "` is a macro that doesn't stand for a value" else "` isn't declared")
+        text := names_get(r.names, reason)
+        c_report(c, k, text.text, u64(text.len))
+    }
+    ids.free()
+    return found
+}
+
+fn c_settle_alias(r: *CReader, i: u32) {
+    k := &r.consts[i]
+    e := u32(k.value)
+    while e & E_KIND == E_CONST and r.consts[e & E_INDEX].ctype == CA_ALIAS {
+        e = u32(r.consts[e & E_INDEX].value)
+    }
+    if e & E_KIND == E_OBJECT {
+        o := r.objects[e & E_INDEX]
+        if o.is_fn or !o.translated or !o.fixed {
+            stub := c_object_stub(r, o)
+            k.ctype = CI_INT
+            k.called = o.is_fn
+            k.stub = if stub != 0 then stub else STUB_UNREAD
+            k.reason = if stub != 0 then o.reason else c_name_reason(r, "it is another name for `", o.name, "`")
+            return
+        }
+        e = E_CONST | (o.body - 1)
+    }
+
+    target := r.consts[e & E_INDEX]
+    if target.stub == 0 and !target.called {
+        k.value = u64(e)
+        return
+    }
+    k.value = target.value
+    k.ctype = target.ctype
+    k.called = target.called
+    k.stub = target.stub
+    k.reason = target.reason
+}
+
+fn c_settle_aliases(r: *CReader) {
+    for i in 0..u32(r.consts.len) {
+        if r.consts[i].ctype == CA_ALIAS {
+            c_settle_alias(r, i)
+        }
+    }
+}
+
+fn c_entity(r: *CReader, e: u32) -> CEntity {
+    i := e & E_INDEX
+    kind := e & E_KIND
+    if kind == E_RECORD or kind == E_ENUM {
+        x := if kind == E_RECORD then CEntity.{
+            .name = r.records[i].typedef_name,
+            .tag = r.records[i].tag,
+            .at = r.records[i].at,
+            .own = r.records[i].own,
+        } else CEntity.{
+            .name = r.enums[i].typedef_name,
+            .tag = r.enums[i].tag,
+            .at = r.enums[i].at,
+            .own = r.enums[i].own,
+        }
+        x.own = x.own or x.name != .none and r.typedefs[r.ordinary[x.name] & E_INDEX].own
+        return x
+    }
+    if kind == E_TYPEDEF {
+        return CEntity.{ .name = r.typedefs[i].name, .at = r.typedefs[i].at, .own = r.typedefs[i].own }
+    }
+    if kind == E_OBJECT {
+        return CEntity.{ .name = r.objects[i].name, .at = r.objects[i].at, .own = r.objects[i].own, .reads = r.objects[i].reads }
+    }
+    return CEntity.{ .name = r.consts[i].name, .at = r.consts[i].at, .own = r.consts[i].own, .reads = r.consts[i].reads }
+}
+
+fn c_emit_file(r: *CReader, w: *Writer, file: *CFile) {
+    keys: [..]u64 = .[]
+    keys.reserve(r.order.len)
+    for k in 0..r.order.len {
+        keys.push_reserved(u64(c_entity(r, r.order[k]).at) << 32 | u64(k))
+    }
+    qsort(bitcast(?[*]u8, keys.ptr), u64(keys.len), sizeof(u64), compare_keys)
+
+    at := ~u64(0)
+    listed := false
+    for key in keys {
+        e := r.order[key & 0xFFFFFFFF]
+        kind := e & E_KIND
+        x := c_entity(r, e)
+        listed = listed and key >> 32 == at
+        at = key >> 32
+
+        first := r.items.len
+        c_emit_entity(r, w, e)
+        for i in first..r.items.len {
+            asked := r.items[i].name != .none and (if r.asked.len == 0 then x.own else c_asks(r, x.name) or c_asks(r, x.tag))
+            file.items.push(CFileItem.{ .asked = asked, .joined = listed and kind == E_CONST, .reads = x.reads })
+            if !asked and kind == E_RECORD and e & E_INDEX == r.stream {
+                r.items[i].opaque = STUB_INCOMPLETE
+            }
+        }
+        listed = listed or (kind == E_ENUM or kind == E_CONST) and r.items.len != first
+    }
+    keys.free()
+}
+
+fn c_kept_text(p: *CPacked, name: NameId) -> string {
+    start := p.ends[u32(name) - 1]
+    return (p.bytes + start)[0..p.ends[name] - start]
+}
+
+fn c_item_reason(p: *CPacked, item: *CItem) -> string {
+    if item.stub == 0 or item.reason == .none {
+        return STUB_TEXTS[if item.stub != 0 then item.stub else item.opaque]
+    }
+    return c_kept_text(p, item.reason)
+}
+
+fn c_put_kept(w: *Writer, p: *CPacked, name: NameId) {
+    write_byte(w, '`')
+    write(w, c_kept_text(p, name))
+    write_byte(w, '`')
+}
+
+fn c_refuse_asked(err: *Writer, file: *CFile) -> bool {
+    p := &file.part.packed
+    refused := false
+    for i in 0..p.head.items {
+        item := &p.items[i]
+        if file.items[i].asked and item.stub != 0 {
+            write(err, "chibi: can't write ")
+            c_put_kept(err, p, item.name)
+            write(err, ": ")
+            write(err, c_item_reason(p, item))
+            write(err, "\n")
+            refused = true
+        }
+    }
+    return refused
+}
+
+fn c_reason_hash(reason: string) -> u64 {
+    h: u64 = 0xCBF29CE484222325
+    quoted := false
+    for b in reason {
+        quoted = quoted != (b == '`')
+        h = if quoted then h else (h ^ u64(b)) *% 0x100000001B3
+    }
+    return h
+}
+
+fn c_put_left_out(err: *Writer, file: *CFile) -> bool {
+    p := &file.part.packed
+    left: [..]CLeftOut = .[]
+    asked: u32 = 0
+    written: u32 = 0
+    for i in 0..p.head.items {
+        item := &p.items[i]
+        wanted := file.items[i].asked
+        asked += u32(wanted)
+        written += u32(wanted and item.stub == 0)
+        fields := item.stub == 0 and item.opaque != 0 and item.opaque != STUB_INCOMPLETE
+        if !wanted or item.stub == 0 and !fields {
+            continue
+        }
+        hash := c_reason_hash(c_item_reason(p, item))
+        g := 0
+        while g < left.len and (left[g].hash != hash or left[g].fields != fields) {
+            g += 1
+        }
+        if g == left.len {
+            left.push(CLeftOut.{ .hash = hash, .item = i, .fields = fields })
+        }
+        left[g].count += 1
+    }
+
+    if left.len != 0 and written != 0 {
+        write(err, "chibi: wrote ")
+        write_u64(err, u64(written))
+        write(err, " of ")
+        write_u64(err, u64(asked))
+        write(err, " declarations\n")
+    }
+    for g in left {
+        item := &p.items[g.item]
+        write(err, if g.fields then "chibi: left out the fields of " else "chibi: left out ")
+        c_put_kept(err, p, item.name)
+        if g.count > 1 {
+            write(err, " and ")
+            write_u64(err, u64(g.count - 1))
+            write(err, " more")
+        }
+        write(err, ": ")
+        write(err, c_item_reason(p, item))
+        write(err, "\n")
+    }
+    left.free()
+    return written != 0
+}
+
+fn c_put_others(err: *Writer, others: []COther, all: bool) {
+    count := 0
+    for other in others {
+        if other.system and !all {
+            continue
+        }
+        count += 1
+        if count <= SHOWN_OTHERS {
+            write(err, if count == 1 then "chibi: included, but not named: " else ", ")
+            write(err, other.name)
+        }
+    }
+    if count > SHOWN_OTHERS {
+        write(err, " and ")
+        write_int(err, count - SHOWN_OTHERS)
+        write(err, " more")
+    }
+    write(err, if count != 0 then "\n" else "")
+}
+
+fn c_hides_fields(p: *CPacked, i: u32) -> bool {
+    return p.items[i].opaque == STUB_INCOMPLETE and !c_lacks_body(p.text + p.starts[i])
+}
+
+fn c_item_uses(p: *CPacked, i: u32) -> []u32 {
+    from := if i == 0 then 0 else p.use_ends[i - 1]
+    return p.uses[from..p.use_ends[i]]
+}
+
+fn c_choose_needed(part: *CPart, picks: *[..]u32) {
+    p := &part.packed
+    while picks.len != 0 {
+        i := picks.pop()
+        if c_hides_fields(p, i) {
+            continue
+        }
+        for u in c_item_uses(p, i) {
+            if part.chosen[u] == 0 {
+                part.chosen[u] = 1
+                picks.push(u)
+            }
+        }
+    }
+}
+
+fn c_choose_fields(file: *CFile, picks: *[..]u32) {
+    p := &file.part.packed
+    read := false
+    for i in 0..p.head.items {
+        read = read or file.part.chosen[i] != 0 and file.items[i].reads
+    }
+    for i in 0..p.head.items {
+        if read and c_hides_fields(p, i) {
+            p.items[i].opaque = 0
+            picks.push(i)
+        }
+    }
+}
+
+fn c_choose_constants(file: *CFile) {
+    p := &file.part.packed
+    whole := false
+    for i in 0..p.head.items {
+        joined := file.items[i].joined
+        whole = if joined then whole else p.items[i].kind == .type and file.part.chosen[i] != 0
+        if joined and whole {
+            file.part.chosen[i] = 1
+        }
+    }
+}
+
+fn c_choose(file: *CFile) {
+    p := &file.part.packed
+    picks: [..]u32 = .[]
+    for i in 0..p.head.items {
+        if file.items[i].asked and p.items[i].stub == 0 {
+            file.part.chosen[i] = 1
+            picks.push(i)
+        }
+    }
+    c_choose_needed(&file.part, &picks)
+    c_choose_fields(file, &picks)
+    c_choose_needed(&file.part, &picks)
+    picks.free()
+    c_choose_constants(file)
+}
+
+fn c_file_uses(part: *CPart, tokens: Tokens, ntokens: u32, name: NameId) -> bool {
+    p := &part.packed
+    i: u32 = 0
+    for t in 1..ntokens - 1 {
+        while tokens.starts[t] >= p.starts[i + 1] {
+            i += 1
+        }
+        if part.chosen[i] != 0 and names_package(tokens, t, name) {
+            return true
+        }
+    }
+    return false
+}
+
+@cold fn read_c_headers(err: *Writer, c: *Checker, file: *CFile) -> bool {
+    c.c_imports.push(CImport.{})
+    cache := CCache.{}
+    found := c_open_cache(c, &cache)
+    cache.key.free()
+    cache.dir[0] = 0
+    e := CEntry.{}
+    c_open_entry(c, 0, &cache, &e)
+
+    t := CTranslation.{}
+    defer t.items.free()
+    tokens: Tokens = undefined
+    ntokens: u32 = 0
+    if !found {
+        c_report(c, 0, "can't find clang, which reads the header", 40)
+    } else if c_read_header(c, 0, &cache, &e, &t, file) {
+        ntokens = u32(c_lex_text(c, 0, &t, &tokens))
+    }
+    if ntokens == 0 {
+        for d in c.diags {
+            write(err, "chibi: ")
+            print_name(err, c, if d.kind == .c_import then NameId(d.arg) else d.name)
+            write(err, "\n")
+        }
+        return false
+    }
+
+    file.part.packed = c_pack(c, &cache, &e, &t, tokens, ntokens, .[])
+    if file.names.len != 0 and c_refuse_asked(err, file) {
+        return false
+    }
+    some := c_put_left_out(err, file)
+    if !some {
+        write(err, "chibi: found nothing to write\n")
+    }
+    if file.names.len == 0 {
+        c_put_others(err, file.others[0..], !some)
+    }
+    if !some {
+        return false
+    }
+
+    n := file.items.len
+    file.part.chosen = bitcast([*]u32, arena_alloc(c.names.arena, u64(n) * sizeof(u32), alignof(u32)))
+    file.part.chosen[0:n] = 0
+    c_choose(file)
+    file.bits = c_file_uses(&file.part, tokens, ntokens, .bits)
+    file.c = c_file_uses(&file.part, tokens, ntokens, .c)
+    return true
+}
+
+fn c_shape(text: [*]u8, n: u32) -> CShape {
+    if memchr(text, '\n', u64(n - 1)) {
+        return .tall
+    }
+    return switch text[0] {
+        'c' => .constant
+        's' => .record
+        'e' => if text[7:3] == "fn " then .function else .variable
+        _ => .function
+    }
+}
+
+@cold fn write_c_headers(w: *Writer, c: *Checker, file: *CFile) {
+    write(w, "// chibi c-header --target ")
+    write(w, if c.target[TARGET_ARCH] == .arm64 then "arm64" else "x86_64")
+    write(w, if c.target[TARGET_OS] == .macos then "-macos" else if c.target[TARGET_OS] == .windows then "-windows" else "-linux")
+    for words in []string.[file.headers, file.names] {
+        for word in words {
+            write_byte(w, ' ')
+            write(w, word)
+        }
+    }
+    write_byte(w, '\n')
+    if file.bits or file.c {
+        write(w, if file.bits then "\nimport \"std/bits\"\n" else "\n")
+        write(w, if file.c then "import \"std/c\"\n" else "")
+    }
+
+    p := &file.part.packed
+    before := CShape.none
+    listed := false
+    for i in 0..p.head.items {
+        n := p.starts[i + 1] - p.starts[i]
+        if file.part.chosen[i] == 0 or n == 0 {
+            continue
+        }
+        joined := file.items[i].joined
+        opens := !joined and i + 1 < p.head.items and file.items[i + 1].joined
+        bare := c_hides_fields(p, i)
+        shape := if bare then .record else c_shape(p.text + p.starts[i], n)
+        if shape != before or shape == .tall or !joined and (opens or listed) {
+            write_byte(w, '\n')
+        }
+        if bare {
+            write(w, "struct ")
+            write(w, c_kept_text(p, p.items[i].text))
+            write(w, "\n")
+        } else {
+            write_bytes(w, p.text + p.starts[i], u64(n))
+        }
+        before = shape
+        listed = opens or joined
+    }
+}
+
+@cold fn free_c_headers(file: *CFile) {
+    file.items.free()
+    file.others.free()
+}

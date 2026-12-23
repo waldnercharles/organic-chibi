@@ -730,7 +730,7 @@ fn c_ex_call(r: *CReader, o: u32) -> u32 {
         r.code.uses.push(CUse.{ .callee = o, .caller = r.code.object })
     }
     count := c_ex_arguments(r, obj.type, o)
-    return if count == NO_COUNT then 0 else c_ex_typed(r, N_CALL, 0, o, u32(r.lists.len) - count, count, c_call_type(r, obj.type))
+    return if count == NO_COUNT then 0 else c_ex_typed(r, N_CALL, 0, o, u32(r.lists.len) - count, count, c_call_type(r, obj))
 }
 
 fn c_ex_invoke(r: *CReader, a: u32) -> u32 {
@@ -1794,6 +1794,7 @@ fn c_st_static(r: *CReader, s: *CSpecs) -> bool {
             .volatile = (s.attrs | d.attrs) & A_VOLATILE != 0,
             .fixed = if d.pointer then d.fixed else s.constant,
             .owner = r.code.object + 1,
+            .at = r.objects[r.code.object].at,
         })
         r.ordinary[name] = E_OBJECT | o
         r.order.push(E_OBJECT | o)
@@ -2483,6 +2484,9 @@ fn c_read_body(r: *CReader, o: u32) {
     r.volatile = obj.volatile
     r.mx_stub = 0
     r.mx_reason = .none
+    r.own = false
+    r.reads = false
+    r.place = obj.at
     r.depth = 1
 
     root: u32 = 0
@@ -2520,6 +2524,7 @@ fn c_read_body(r: *CReader, o: u32) {
     r.code.bodies.push(CBody.{ .object = o, .root = root, .first = first, .nlocals = u32(r.code.locals.len) - first })
     c_body_words(r, body, obj.body, end)
     r.objects[o].translated = true
+    r.objects[o].reads = r.reads
     r.objects[o].body = body + 1
 }
 
@@ -2704,6 +2709,9 @@ fn c_read_bodies(r: *CReader) {
     }
     if !some {
         return
+    }
+    if r.written {
+        c_refuse_externs(r, true)
     }
     c_fail_callers(r)
     for b in 0..u32(r.code.bodies.len) {
@@ -3968,9 +3976,8 @@ fn c_put_bits(r: *CReader, w: *Writer, n: u32, f: u32) -> void {
     write(w, if signed then "))" else ")")
 }
 
-fn c_put_arguments(r: *CReader, w: *Writer, x: CNode, fn_type: u32, pos: u8) -> void {
+fn c_put_arguments(r: *CReader, w: *Writer, x: CNode, fn_type: u32, pos: u8, passed: bool) -> void {
     list := r.types[fn_type].arg1
-    passed := pos == POS_OTHER or r.lists[list + 1] != 0
     write_byte(w, '(')
     for p in 0..x.c {
         arg := r.lists[x.b + p]
@@ -4401,12 +4408,12 @@ fn c_put(r: *CReader, w: *Writer, n: u32, prec: i32) -> void {
         c_put_address_bits(r, w, x.a)
     } else if kind == N_CALL {
         c_write_name(w, r.names, r.objects[x.a].text)
-        c_put_arguments(r, w, x, r.objects[x.a].type, POS_PARAM)
+        c_put_arguments(r, w, x, r.objects[x.a].type, POS_PARAM, c_takes_passed(r, r.objects[x.a]))
     } else if kind == N_INVOKE {
         form := c_resolve(r, c_form(r, x.a))
         c_put(r, w, x.a, PREC_POSTFIX)
         write(w, if c_optional(r, form, POS_OTHER) then "!!" else "")
-        c_put_arguments(r, w, x, c_resolve(r, r.types[form].arg0), POS_OTHER)
+        c_put_arguments(r, w, x, c_resolve(r, r.types[form].arg0), POS_OTHER, true)
     } else if kind == N_HELPED {
         write_helper(w, CHelper(x.op))
         c_put_typed(r, w, x.a, if x.op <= u8(CHelper.bswap64) then x.tk else r.nodes[x.a].tk, PREC_NONE)

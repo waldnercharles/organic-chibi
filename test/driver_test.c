@@ -24,6 +24,7 @@
 static const char USAGE[] =
     "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n"
     "       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n"
+    "       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n"
     "       chibi run file.chibi [arguments...]\n"
     "       chibi tokens file.chibi\n";
 
@@ -580,6 +581,7 @@ static const char RECORDS_H[] =
     "typedef struct { float x, y; } uneven __attribute__((aligned(16)));\n"
     "struct over { _Alignas(64) int x; };\n"
     "typedef struct shut shut;\n"
+    "typedef struct { struct { int q; } at; } nest;\n"
     "\n"
     "struct bits make_bits(int a, int b, int c);\n"
     "int sum_bits(struct bits s);\n"
@@ -596,6 +598,7 @@ static const char RECORDS_H[] =
     "__int128 take_long(__int128 n);\n"
     "shut *next_shut(shut *s);\n"
     "int count_over(struct over list[4]);\n"
+    "int nest_at(const nest *n);\n"
     "vec4 twice(vec4 v);\n"
     "#define LONE(s) ((s)->lone)\n"
     "#define SET_LONE(s, v) ((s)->lone = (v))\n"
@@ -615,6 +618,7 @@ static const char RECORDS_C[] =
     "int sum_small(struct small s) { return s.x + s.lone + s.two + s.y; }\n"
     "struct any make_any(int lo, int hi) { return (struct any){ .kind = 1, .lo = lo, .hi = hi, .named = { { 30 }, { 40 } } }; }\n"
     "int sum_any(struct any s) { return s.kind + s.lo + s.hi + s.named[0].q + s.named[1].q; }\n"
+    "int nest_at(const nest *n) { return n->at.q * 2; }\n"
     "int sum_mixed(struct mixed s) { return s.x + s.a + s.b + s.y + s.on + (int)s.far + (int)s.d; }\n"
     "vec4 twice(vec4 v) { for (int i = 0; i < 4; i++) v.v[i] *= 2; return v; }\n"
     "void show_mixed(const struct mixed *s) { printf(\"%d %d %d %d %d %lld %.1f\\n\", s->x, s->a, s->b, s->y, s->on, (long long)s->far, s->d); }\n"
@@ -656,12 +660,13 @@ static const char RECORDS[] =
     "xs: [2]i32 = .[0x0F000500, 0x10]\n"
     "r.show_packed(&o, &w, bitcast(*r.last, &xs))\n"
     "_ = r.printf(\"%d %d %d\\n\", i32(sizeof(r.last)), i32(sizeof(r.taken)), i32(mem.unaligned_load(i32, t.b[0..].ptr)))\n"
-    "_ = r.printf(\"%d %d\\n\", r.half_of(84), r.third_of(126))\n"
+    "n := r.nest.{ .at = .{ .q = 21 } }\n"
+    "_ = r.printf(\"%d %d %d\\n\", r.half_of(84), r.third_of(126), r.nest_at(&n))\n"
     "_ = r.printf(\"%d %d %d\\n\", r.LONE(&s), r.ANY_SUM(a), i32(r.FAR_ON(&m)))\n"
     "v := r.twice(.{ .x = 1.5, .y = 2, .w = -4 })\n"
     "_ = r.printf(\"%.1f %.1f %.1f %.1f\\n\", f64(v.r), f64(v.v[1]), f64(v.z), f64(v.a))\n";
 
-static const char RECORDS_OUT[] = "7 -3 70000 70004 923 80\n1 7 511 -2 1 -5 4.5\n517\n1 -70000 -3 4 5 6 4.5 9 7 15\n10 11 -12 13 14 5 4111\n3 24 -70000\n42 42\n29 34 0\n3.0 4.0 0.0 -8.0\n";
+static const char RECORDS_OUT[] = "7 -3 70000 70004 923 80\n1 7 511 -2 1 -5 4.5\n517\n1 -70000 -3 4 5 6 4.5 9 7 15\n10 11 -12 13 14 5 4111\n3 24 -70000\n42 42 42\n29 34 0\n3.0 4.0 0.0 -8.0\n";
 
 static const char BODIES_H[] =
     "#include <math.h>\n"
@@ -1210,6 +1215,144 @@ static const char PACKAGES[] =
     "    return pk.PK_SUM(&a, &b) + pk.pk_ones(&a, b) + rows[0].y\n"
     "}\n";
 
+static const char WRITTEN_UNIT_H[] =
+    "#pragma once\n"
+    "typedef unsigned short wh_unit;\n"
+    "typedef enum { WH_LEFT, WH_RIGHT } wh_side;\n"
+    "struct wh_point { float x, y; };\n"
+    "int wh_unused(void);\n";
+
+static const char WRITTEN_SHAPE_H[] =
+    "#ifndef WH_SHAPE_H\n"
+    "#define WH_SHAPE_H\n"
+    "#include \"unit.h\"\n"
+    "#define WH_MASK 0xF0u\n"
+    "#define WH_LIMIT WH_FLAT\n"
+    "typedef struct wh_shape {\n"
+    "    struct { int x; } at;\n"
+    "    struct wh_point from;\n"
+    "    wh_unit size;\n"
+    "    struct wh_shape *next;\n"
+    "} wh_shape;\n"
+    "struct wh_store;\n"
+    "enum wh_kind { WH_ROUND = 1, WH_FLAT = 0x10 };\n"
+    "extern int wh_count;\n"
+    "int wh_shape_at(const wh_shape *shape);\n"
+    "int wh_area(const wh_shape *shape, enum wh_kind kind, wh_side side);\n"
+    "char wh_letter(char letter);\n"
+    "int wh_old(int x) __asm__(\"wh_new\");\n"
+    "void wh_log(const char *format, __builtin_va_list list);\n"
+    "static inline int wh_twice(int x) { return 2 * x; }\n"
+    "#define wh_double wh_twice\n"
+    "#define wh_space wh_area\n"
+    "#define WH_SQUARE(x) ((x) * (x))\n"
+    "#define WH_NAME(x) #x\n"
+    "#endif\n";
+
+static const char WRITTEN_STREAM_H[] =
+    "#include <stdio.h>\n"
+    "#include \"unit.h\"\n"
+    "#define WH_OUT() stdout\n"
+    "int wh_print(FILE *out, wh_unit n);\n";
+
+static const char WRITTEN_C[] =
+    "#include \"include/shape.h\"\n"
+    "#include \"include/stream.h\"\n"
+    "int wh_count = 40;\n"
+    "int wh_shape_at(const wh_shape *shape) { return shape->at.x; }\n"
+    "int wh_area(const wh_shape *shape, enum wh_kind kind, wh_side side) { return shape->size * (int)kind + side; }\n"
+    "char wh_letter(char letter) { return (char)(letter + 1); }\n"
+    "int wh_print(FILE *out, wh_unit n) { return fprintf(out, \"%d\\n\", n); }\n";
+
+static const char WRITTEN_SHAPE[] =
+    "// chibi c-header --target x86_64-linux %1$s/include/shape.h\n"
+    "\n"
+    "import \"std/c\"\n"
+    "\n"
+    "struct wh_point {\n"
+    "    x: f32,\n"
+    "    y: f32,\n"
+    "}\n"
+    "\n"
+    "const WH_MASK: u32 = 0xF0\n"
+    "const WH_LIMIT := WH_FLAT\n"
+    "\n"
+    "struct wh_shape {\n"
+    "    at: wh_shape_at2,\n"
+    "    from: wh_point,\n"
+    "    size: u16,\n"
+    "    next: ?*wh_shape,\n"
+    "}\n"
+    "\n"
+    "struct wh_shape_at2 {\n"
+    "    x: i32,\n"
+    "}\n"
+    "\n"
+    "struct wh_store\n"
+    "\n"
+    "const wh_kind := u32\n"
+    "const WH_ROUND := 1\n"
+    "const WH_FLAT := 0x10\n"
+    "\n"
+    "extern wh_count: i32\n"
+    "\n"
+    "extern fn wh_shape_at(shape: *wh_shape) -> i32\n"
+    "extern fn wh_area(shape: *wh_shape, kind: wh_kind, side: u32) -> i32\n"
+    "extern fn wh_letter(letter: i8) -> i8\n"
+    "\n"
+    "fn wh_twice(x: i32) -> i32 {\n"
+    "    return 2 * x\n"
+    "}\n"
+    "\n"
+    "fn WH_SQUARE(x: $X) where c.is_number(X) {\n"
+    "    return c.mul(x, x)\n"
+    "}\n";
+
+static const char WRITTEN_SHAPE_ERR[] =
+    "chibi: wrote 13 of 18 declarations\n"
+    "chibi: left out `wh_old`: its symbol is `wh_new`, and chibi can't declare it under another name\n"
+    "chibi: left out `wh_log`: it uses `va_list`\n"
+    "chibi: left out `wh_double` and 1 more: it is another name for `wh_twice`\n"
+    "chibi: left out `WH_NAME`: it is a macro that uses the text of its argument\n"
+    "chibi: included, but not named: unit.h\n";
+
+static const char WRITTEN_NAMES[] =
+    "// chibi c-header --target x86_64-linux %1$s/include/shape.h WH_ROUND wh_point wh_side WH_LIMIT\n"
+    "\n"
+    "const wh_side := u32\n"
+    "const WH_LEFT := 0\n"
+    "const WH_RIGHT := 1\n"
+    "\n"
+    "struct wh_point {\n"
+    "    x: f32,\n"
+    "    y: f32,\n"
+    "}\n"
+    "\n"
+    "const WH_LIMIT := WH_FLAT\n"
+    "const WH_ROUND := 1\n"
+    "const WH_FLAT := 0x10\n";
+
+static const char WRITTEN_REFUSED[] =
+    "chibi: can't write `wh_old`: its symbol is `wh_new`, and chibi can't declare it under another name\n"
+    "chibi: can't write `WH_NAME`: it is a macro that uses the text of its argument\n";
+
+static const char WRITTEN_MAIN[] =
+    "fn show(value: i32) {\n"
+    "    _ = wh_print(WH_OUT()!!, u16(value))\n"
+    "}\n"
+    "\n"
+    "export fn main() -> i32 {\n"
+    "    shape := wh_shape.{ .at = .{ .x = 7 }, .from = .{ .x = 0.5 }, .size = 3 }\n"
+    "    shape.next = &shape\n"
+    "    wh_count += WH_LIMIT\n"
+    "    show(wh_shape_at(&shape))\n"
+    "    show(wh_area(&shape, WH_FLAT, 1))\n"
+    "    show(i32(wh_letter(65)))\n"
+    "    show(wh_count)\n"
+    "    show(WH_SQUARE(wh_twice(9)))\n"
+    "    return 0\n"
+    "}\n";
+
 static const char C_ARITHMETIC[] =
     "import \"std/c\"\n"
     "\n"
@@ -1504,6 +1647,9 @@ static const BadArgs BAD_ARGS[] = {
     { { "chibi", "build", "-x", "a.chibi" }, "chibi: unknown option -x\n", true },
     { { "chibi", "c", "--", "a.chibi" }, "chibi: unknown option --\n", true },
     { { "chibi", "build", "--layouts", "a.chibi" }, "chibi: unknown option --layouts\n", true },
+    { { "chibi", "c-header" }, "", true },
+    { { "chibi", "c-header", "SDL_Init" }, "", true },
+    { { "chibi", "c-header", "--release-fast", "a.h" }, "chibi: unknown option --release-fast\n", true },
     { { "chibi", "build", "a.chibi", "-o" }, "chibi: -o needs a file name\n", false },
     { { "chibi", "c", "a.chibi", "--target" }, "chibi: --target needs a target, such as arm64-linux\n", false },
     { { "chibi", "build", "program" }, "chibi: name the program with -o\n", false },
@@ -2295,6 +2441,44 @@ TEST_CASE(passes_c_chars)
     return true;
 }
 
+TEST_CASE(writes_c_headers)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char include[64], shape_h[64], unit_h[64], stream_h[64], shape[64], main_path[64], written_c[64], program[64], want[4096];
+    snprintf(include, sizeof include, "%s/include", dir);
+    snprintf(shape_h, sizeof shape_h, "%s/shape.h", include);
+    snprintf(unit_h, sizeof unit_h, "%s/unit.h", include);
+    snprintf(stream_h, sizeof stream_h, "%s/stream.h", include);
+    snprintf(shape, sizeof shape, "%s/shape.chibi", dir);
+    snprintf(main_path, sizeof main_path, "%s/main.chibi", dir);
+    snprintf(written_c, sizeof written_c, "%s/written.c", dir);
+    snprintf(program, sizeof program, "%s/written", dir);
+    bool ok = mkdir(include, 0700) == 0 && write_file(include, "unit.h", WRITTEN_UNIT_H) && write_file(include, "shape.h", WRITTEN_SHAPE_H) &&
+              write_file(include, "stream.h", WRITTEN_STREAM_H) && write_file(dir, "written.c", WRITTEN_C) && write_file(dir, "main.chibi", WRITTEN_MAIN);
+
+    snprintf(want, sizeof want, WRITTEN_SHAPE, dir);
+    ok = ok && drives_to((char *[]){ "chibi", "c-header", "--target", "x86_64-linux", shape_h, NULL }, 0, want, WRITTEN_SHAPE_ERR);
+    snprintf(want, sizeof want, WRITTEN_NAMES, dir);
+    ok = ok && drives_to((char *[]){ "chibi", "c-header", "WH_ROUND", "wh_point", "--target", "x86_64-linux", shape_h, "wh_side", "WH_LIMIT", NULL }, 0, want, "");
+    ok = ok && drives_to((char *[]){ "chibi", "c-header", "--target", "x86_64-linux", shape_h, "wh_old", "wh_area", "WH_NAME", NULL }, 1, "", WRITTEN_REFUSED);
+    ok = ok && drives_to((char *[]){ "chibi", "c-header", shape_h, "wh_none", "WH_SHAPE_H", NULL }, 1, "", "chibi: `wh_none` isn't declared\nchibi: `WH_SHAPE_H` is a macro that doesn't stand for a value\n");
+    ok = ok && drives_to((char *[]){ "chibi", "c-header", "chibi_missing.h", NULL }, 1, "", "chibi: 'chibi_missing.h' file not found\n");
+
+    Drive d = drive((char *[]){ "chibi", "c-header", "-o", shape, shape_h, stream_h, unit_h, NULL });
+    ok = ok && d.status == 0 && d.out_len == 0;
+    release(&d);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, main_path, shape, "--", written_c, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, "7\n49\n66\n56\n324\n", 0, 0);
+
+    static const char *const files[] = { "include/unit.h", "include/shape.h", "include/stream.h", "include", "written.c", "main.chibi", "shape.chibi", "written" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 static bool
 damage_entries(const char *entries, off_t size)
 {
@@ -2445,6 +2629,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(imports_c_headers);
     RUN_TEST_CASE(imports_c_bodies);
     RUN_TEST_CASE(passes_c_chars);
+    RUN_TEST_CASE(writes_c_headers);
     RUN_TEST_CASE(caches_c_imports);
 #endif
 }

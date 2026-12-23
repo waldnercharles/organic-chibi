@@ -515,6 +515,8 @@ struct CRecord {
     settled: bool,
     odd: bool,
     unnamed: bool,
+    own: bool,
+    at: u32,
 }
 
 struct CField {
@@ -532,6 +534,8 @@ struct CEnum {
     typedef_name: NameId,
     type: u32,
     int_type: u32,
+    at: u32,
+    own: bool,
 }
 
 struct CTypedef {
@@ -544,6 +548,8 @@ struct CTypedef {
     value_stub: u8,
     settled: bool,
     absorbed: bool,
+    own: bool,
+    at: u32,
 }
 
 struct CObject {
@@ -562,6 +568,8 @@ struct CObject {
     held: bool,
     translated: bool,
     fixed: bool,
+    own: bool,
+    reads: bool,
     owner: u32,
     form: u32,
     twin: NameId,
@@ -577,7 +585,11 @@ struct CConst {
     kind: u8,
     stub: u8,
     called: bool,
+    hex: bool,
+    own: bool,
+    reads: bool,
     owner: u32,
+    at: u32,
 }
 
 struct CValue {
@@ -645,7 +657,7 @@ struct CItem {
     kind: CNameKind,
     changed: bool,
     tag: bool,
-    own: bool,
+    unshared: bool,
 }
 
 enum CSharing: u8 {
@@ -723,6 +735,15 @@ struct CReader {
     mx_indexed: u64,
     mx_reason: NameId,
     mx_stub: u8,
+
+    written: bool,
+    own: bool,
+    reads: bool,
+    place: u32,
+    stream: u32,
+    owned: [..]bool,
+    roots: [..]string,
+    asked: [..]bool,
 
     skip_defines: bool,
     depth: u32,
@@ -1026,7 +1047,7 @@ fn c_types_init(r: *CReader) {
 
 fn c_add_record(r: *CReader, tag: NameId, is_union: bool) -> u32 {
     i := u32(r.records.len)
-    r.records.push(CRecord.{ .tag = tag, .is_union = is_union, .type = c_type(r, TY_RECORD, i, 0, 0) })
+    r.records.push(CRecord.{ .tag = tag, .is_union = is_union, .type = c_type(r, TY_RECORD, i, 0, 0), .own = r.own, .at = r.place })
     if tag != .none {
         r.tags[tag] = E_RECORD | i
     }
@@ -1036,7 +1057,7 @@ fn c_add_record(r: *CReader, tag: NameId, is_union: bool) -> u32 {
 
 fn c_add_enum(r: *CReader, tag: NameId) -> u32 {
     i := u32(r.enums.len)
-    r.enums.push(CEnum.{ .tag = tag, .type = c_type(r, TY_ENUM, i, 0, 0), .int_type = U32 })
+    r.enums.push(CEnum.{ .tag = tag, .type = c_type(r, TY_ENUM, i, 0, 0), .int_type = U32, .own = r.own, .at = r.place })
     if tag != .none {
         r.tags[tag] = E_ENUM | i
     }
@@ -1049,6 +1070,9 @@ fn c_add_const(r: *CReader, name: NameId, k: CConst) {
     r.consts.push(k)
     r.consts[i].name = name
     r.consts[i].item = NO_COUNT
+    r.consts[i].own = r.own
+    r.consts[i].reads = r.reads
+    r.consts[i].at = r.place
     r.ordinary[name] = E_CONST | i
     r.order.push(E_CONST | i)
 }
@@ -2385,6 +2409,8 @@ fn c_record(r: *CReader, is_union: bool) -> u32 {
     out.count = u32(r.open.len - base)
     out.is_union = is_union
     out.complete = true
+    out.own = r.own
+    out.at = r.place
     type := out.type
     first := out.first
     r.fields.push_all(r.open[base..])
@@ -2406,6 +2432,11 @@ fn c_enum_int(negative: bool, low: int, high: u64, packed: bool) -> u32 {
         return I16
     }
     return if low >= -2147483648 and high <= 2147483647 then I32 else I64
+}
+
+fn c_spells_hex(r: *CReader, t: u32) -> bool {
+    text := r.src + r.starts[t]
+    return r.kinds[t] == CT_NUMBER and text[0] == '0' and text[1] | 32 == 'x'
 }
 
 fn c_enum(r: *CReader) -> u32 {
@@ -2446,6 +2477,8 @@ fn c_enum(r: *CReader) -> u32 {
     }
 
     i := if e != 0 then e & E_INDEX else c_add_enum(r, tag)
+    r.enums[i].own = r.own
+    r.enums[i].at = r.place
     r.pos += 1
     next := CValue.{ .bits = 0, .ctype = CI_INT }
     known := true
@@ -2462,9 +2495,11 @@ fn c_enum(r: *CReader) -> u32 {
             _ = c_attribute(r)
         }
         v := next
+        hex := false
         if r.kinds[r.pos] == '=' {
             r.pos += 1
             start := r.pos
+            hex = c_spells_hex(r, start)
             known = c_constant(r, &v) and (r.kinds[r.pos] == ',' or r.kinds[r.pos] == '}') and v.ctype < CF_FLOAT
             if !known {
                 r.pos = start
@@ -2472,7 +2507,7 @@ fn c_enum(r: *CReader) -> u32 {
             }
         }
         if r.ordinary[name] == 0 {
-            c_add_const(r, name, CConst.{ .value = v.bits, .ctype = v.ctype, .stub = if known then 0 else STUB_VALUE })
+            c_add_const(r, name, CConst.{ .value = v.bits, .ctype = v.ctype, .stub = if known then 0 else STUB_VALUE, .hex = hex })
         }
         if known and v.ctype & 1 == 0 and bitcast(int, v.bits) < 0 {
             negative = true
@@ -2495,9 +2530,18 @@ fn c_enum(r: *CReader) -> u32 {
     return r.enums[i].type
 }
 
+fn c_declare_again(r: *CReader, e: u32) {
+    if e & E_KIND == E_TYPEDEF {
+        r.typedefs[e & E_INDEX].own = r.typedefs[e & E_INDEX].own or r.own
+    } else if e & E_KIND == E_OBJECT {
+        r.objects[e & E_INDEX].own = r.objects[e & E_INDEX].own or r.own
+    }
+}
+
 fn c_add_typedef(r: *CReader, s: *CSpecs, d: *CDeclarator) {
     name := d.name
     if r.ordinary[name] != 0 {
+        c_declare_again(r, r.ordinary[name])
         return
     }
     i := u32(r.typedefs.len)
@@ -2527,7 +2571,7 @@ fn c_add_typedef(r: *CReader, s: *CSpecs, d: *CDeclarator) {
         natural: u64 = 0
         stub = if c_layout(r, t, &size, &natural) and natural == u64(align) then 0 else STUB_ALIGN
     }
-    r.typedefs.push(CTypedef.{ .name = name, .type = t, .align = align, .stub = stub, .absorbed = named, .ref = c_type(r, TY_TYPEDEF, i, 0, 0) })
+    r.typedefs.push(CTypedef.{ .name = name, .type = t, .align = align, .stub = stub, .absorbed = named, .ref = c_type(r, TY_TYPEDEF, i, 0, 0), .own = r.own, .at = r.place })
     r.ordinary[name] = E_TYPEDEF | i
     r.order.push(E_TYPEDEF | i)
 }
@@ -2535,6 +2579,7 @@ fn c_add_typedef(r: *CReader, s: *CSpecs, d: *CDeclarator) {
 fn c_add_object(r: *CReader, s: *CSpecs, d: *CDeclarator) {
     name := d.name
     if r.ordinary[name] != 0 {
+        c_declare_again(r, r.ordinary[name])
         return
     }
     i := u32(r.objects.len)
@@ -2548,12 +2593,13 @@ fn c_add_object(r: *CReader, s: *CSpecs, d: *CDeclarator) {
         .name = name,
         .symbol = d.symbol,
         .type = if is_fn then fn_type else d.type,
-        .at = r.starts[r.pos],
+        .at = r.place,
         .stub = stub,
         .is_fn = is_fn,
         .returns_nonnull = (s.attrs | d.attrs) & A_RETURNS_NONNULL != 0,
         .volatile = (s.attrs | d.attrs) & A_VOLATILE != 0,
         .fixed = if d.pointer then d.fixed else s.constant,
+        .own = r.own,
     })
     r.ordinary[name] = E_OBJECT | i
     r.order.push(E_OBJECT | i)
@@ -2707,6 +2753,7 @@ fn c_parse(r: *CReader) {
     while r.kinds[r.pos] != CT_END {
         k := r.kinds[r.pos]
         start := r.pos
+        c_enter(r, r.starts[start])
         if k == ';' or k == K_EXTENSION {
             r.pos += 1
         } else if k == K_STATIC_ASSERT or k == K_ASM {
@@ -3202,7 +3249,7 @@ fn c_string_const(r: *CReader, start: u32, end: u32) -> NameId {
     text[0] = '"'
     for t in start..end {
         p := src + r.starts[t] + 1
-        i: u32 = 0
+        i: u32 = if r.written then c_root_len(r, p, r.starts[t]) else 0
         while p[i] != '"' {
             b := u32(p[i])
             i += 1
@@ -3395,7 +3442,9 @@ fn c_mx_convert(r: *CReader, type: u32, a: u32, cast: bool) -> u32 {
         if !c_cast(r, type, c_mx_cvalue(x), &v) {
             return c_mx_fail(r, 0, .none)
         }
-        return c_mx_value(r, v)
+        n := c_mx_value(r, v)
+        r.nodes[n].c = x.c
+        return n
     }
     pointers := tk == KIND_BOOL or cast and !c_mx_float(tk)
     if !c_mx_counts(r, a) and !(pointers and c_mx_scalar(r, a)) {
@@ -3601,7 +3650,16 @@ fn c_mx_assigned(r: *CReader, type: u32, a: u32, pos: u8) -> u32 {
     return c_mx_node(r, CNode.{ .kind = N_BITCAST, .op = pos, .a = if x.kind == N_BITCAST then x.a else a, .type = type, .tk = KIND_OTHER })
 }
 
-fn c_line_mark(r: *CReader, at: u32) -> [*]u8 {
+fn c_mark_path(r: *CReader, mark: u32) -> []u8 {
+    path := r.src + mark + 1
+    n := 0
+    while path[n] != '"' and path[n] != '\\' and path[n] != '\n' {
+        n += 1
+    }
+    return path[0..n]
+}
+
+fn c_mark_index(r: *CReader, at: u32) -> int {
     low: int = 0
     high := r.line_marks.len
     while low < high {
@@ -3612,7 +3670,18 @@ fn c_line_mark(r: *CReader, at: u32) -> [*]u8 {
             high = mid
         }
     }
-    return r.header + (if low == 0 then 0 else r.line_marks[low - 1])
+    return low
+}
+
+fn c_line_mark(r: *CReader, at: u32) -> [*]u8 {
+    index := c_mark_index(r, at)
+    return r.header + (if index == 0 then 0 else r.line_marks[index - 1])
+}
+
+fn c_enter(r: *CReader, at: u32) {
+    r.place = at
+    r.reads = false
+    r.own = r.written and r.owned[c_mark_index(r, at)]
 }
 
 fn c_same_file(r: *CReader, a: u32, b: u32) -> bool {
@@ -3687,6 +3756,7 @@ fn c_bits_read_type(r: *CReader, x: CField) -> u32 {
 }
 
 fn c_find_field(r: *CReader, rec: u32, name: NameId) -> u32 {
+    r.reads = r.reads or rec == r.stream
     first := r.records[rec].first
     for f in first..first + r.records[rec].count {
         x := r.fields[f]
@@ -3824,12 +3894,16 @@ fn c_passed_type(r: *CReader, t: u32) -> u32 {
     return if c_signed_char_type(r, t) then T_INTS + I8 else t
 }
 
-fn c_call_type(r: *CReader, fn_type: u32) -> u32 {
-    type := r.types[fn_type]
-    return if r.lists[type.arg1 + 1] != 0 then c_passed_type(r, type.arg0) else type.arg0
+fn c_takes_passed(r: *CReader, o: CObject) -> bool {
+    return r.lists[r.types[o.type].arg1 + 1] != 0 or r.written and o.body == 0
 }
 
-fn c_mx_arguments(r: *CReader, fn_type: u32, callee: NameId, at: u32) -> u32 {
+fn c_call_type(r: *CReader, o: CObject) -> u32 {
+    result := r.types[o.type].arg0
+    return if c_takes_passed(r, o) then c_passed_type(r, result) else result
+}
+
+fn c_mx_arguments(r: *CReader, fn_type: u32, callee: NameId, at: u32, passed: bool) -> u32 {
     list := r.types[fn_type].arg1
     fixed := r.lists[list]
     variadic := r.lists[list + 1] != 0
@@ -3861,7 +3935,7 @@ fn c_mx_arguments(r: *CReader, fn_type: u32, callee: NameId, at: u32) -> u32 {
         tk := r.nodes[arg].tk
         if p < fixed {
             type := r.lists[list + 3 + 2 * p]
-            arg = c_mx_argument(r, callee, at, if at == NO_COUNT or variadic then c_passed_type(r, type) else type, arg)
+            arg = c_mx_argument(r, callee, at, if passed then c_passed_type(r, type) else type, arg)
         } else if tk == KIND_NULL or tk == KIND_VOID {
             arg = c_mx_fail(r, 0, .none)
         }
@@ -3883,7 +3957,7 @@ fn c_mx_invoke(r: *CReader, a: u32) -> u32 {
         return c_mx_fail(r, 0, .none)
     }
     x := r.nodes[a]
-    count := c_mx_arguments(r, fn_type, if x.kind == N_FIELD then NameId(x.b) else .none, NO_COUNT)
+    count := c_mx_arguments(r, fn_type, if x.kind == N_FIELD then NameId(x.b) else .none, NO_COUNT, true)
     if count == NO_COUNT {
         return 0
     }
@@ -3940,11 +4014,11 @@ fn c_mx_call(r: *CReader, o: u32) -> u32 {
     if obj.stub != 0 or !obj.translated and c_fn_stub(r, obj.type) != 0 {
         return c_mx_fail(r, 0, c_name_reason(r, "it calls `", obj.name, "`, which can't be imported"))
     }
-    count := c_mx_arguments(r, obj.type, obj.name, obj.at)
+    count := c_mx_arguments(r, obj.type, obj.name, obj.at, c_takes_passed(r, obj))
     if count == NO_COUNT {
         return 0
     }
-    result := c_call_type(r, obj.type)
+    result := c_call_type(r, obj)
     return c_mx_node(r, CNode.{ .kind = N_CALL, .a = o, .b = u32(r.lists.len) - count, .c = count, .type = result, .tk = c_mx_kind_of(r, result, false) })
 }
 
@@ -4103,8 +4177,10 @@ fn c_mx_unary(r: *CReader) -> u32 {
         if !ok {
             return c_mx_fail(r, 0, .none)
         }
+        n := c_mx_value(r, v)
+        r.nodes[n].c = if c_spells_hex(r, r.pos) then SPELL_HEX else SPELL_DECIMAL
         r.pos += 1
-        return c_mx_value(r, v)
+        return n
     }
     if k == CT_STRING {
         start := r.pos
@@ -4459,6 +4535,7 @@ fn c_write_probe(r: *CReader, w: *Writer) {
         if r.last[m.name] != d + 1 or m.shape == MACRO_UNDEF or r.ordinary[m.name] != 0 {
             continue
         }
+        c_enter(r, m.start)
         if m.shape == MACRO_VARIADIC or m.nparams > 64 {
             c_add_const(r, m.name, CConst.{ .stub = if m.shape == MACRO_VARIADIC then STUB_VARIADIC_MACRO else STUB_MACRO, .called = true })
             continue
@@ -4607,7 +4684,11 @@ fn c_macro(r: *CReader, name: NameId, start: u32, end: u32) {
     r.pos = start
     v: CValue = undefined
     if c_eval(r, &v) and r.pos == end and c_literal_holds(v) {
-        c_add_const(r, name, CConst.{ .value = v.bits, .ctype = v.ctype, .kind = v.kind })
+        hex := false
+        for t in start..end {
+            hex = hex or c_spells_hex(r, t)
+        }
+        c_add_const(r, name, CConst.{ .value = v.bits, .ctype = v.ctype, .kind = v.kind, .hex = hex })
         return
     }
     if k == '(' {
@@ -4684,6 +4765,7 @@ fn c_macros(r: *CReader, text: [*]u8, n: u64) -> u64 {
             end += 1
         }
         d := if known then r.probes[v.bits] else 0
+        c_enter(r, r.directives[d].start)
         if known and r.directives[d].shape == MACRO_FUNCTION {
             c_fn_macro(r, d, start, end)
         } else if known and c_names_unread_macro(r, start, end) {
@@ -4696,6 +4778,7 @@ fn c_macros(r: *CReader, text: [*]u8, n: u64) -> u64 {
     }
     for i in 0..aliases.len / 2 {
         start := aliases[2 * i + 1]
+        c_enter(r, r.directives[aliases[2 * i]].start)
         c_macro(r, r.directives[aliases[2 * i]].name, start, start + 1)
     }
     aliases.free()
@@ -4738,7 +4821,8 @@ fn c_name_text(names: *Names, name: NameId) -> NameId {
 
 fn c_hidden_text(r: *CReader, name: NameId) -> NameId {
     n := names_get(r.names, name)
-    return if name in .{.where, .type, .bits, .c} then c_join(r.names, n.text, n.len, "_", 1) else c_name_text(r.names, name)
+    hides := name in .{.bits, .c} or !r.written and name in .{.where, .type}
+    return if hides then c_join(r.names, n.text, n.len, "_", 1) else c_name_text(r.names, name)
 }
 
 fn c_passes_char(r: *CReader, fn_type: u32) -> bool {
@@ -4750,10 +4834,29 @@ fn c_passes_char(r: *CReader, fn_type: u32) -> bool {
     return found
 }
 
+fn c_refuse_externs(r: *CReader, read: bool) {
+    for i in 0..u32(r.objects.len) {
+        o := &r.objects[i]
+        if o.stub != 0 or o.translated or (o.body != 0) != read {
+            continue
+        }
+        if o.symbol != .none and o.symbol != o.name {
+            o.reason = c_name_reason(r, "its symbol is `", o.symbol, "`, and chibi can't declare it under another name")
+        } else if c_hidden_text(r, o.name) != o.name {
+            o.reason = c_name_reason(r, "chibi already uses the name `", o.name, "`, and a declaration can't rename a symbol")
+        } else if read and c_passes_char(r, o.type) {
+            o.reason = c_name_reason(r, "the body of `", o.name, "` has something the import can't translate")
+        } else {
+            continue
+        }
+        o.stub = STUB_UNREAD
+    }
+}
+
 fn c_name_twins(r: *CReader) {
     for i in 0..u32(r.objects.len) {
         o := r.objects[i]
-        crosses := if o.translated then o.held else o.stub == 0
+        crosses := if o.translated then o.held else o.stub == 0 and !r.written
         if !o.is_fn or !crosses or r.lists[r.types[o.type].arg1 + 1] != 0 or !c_passes_char(r, o.type) {
             continue
         }
@@ -4762,6 +4865,35 @@ fn c_name_twins(r: *CReader) {
         r.objects[i].twin = name
         c_mark_text(r, name)
     }
+}
+
+fn c_tag_name(r: *CReader, tag: NameId, prefix: string) -> NameId {
+    plain := r.written and r.ordinary[tag] == 0 and c_name_fits(tag) and !(tag in .{.bits, .c})
+    return c_fresh(r, if plain then tag else c_join_names(r, prefix.ptr, u32(prefix.len), tag), 1, false)
+}
+
+fn c_name_nested(r: *CReader, rec: *CRecord) {
+    unnamed := "record"
+    base := NameId.none
+    rec.spelling = .none
+    if rec.unnamed {
+        rec.name = r.records[rec.parent - 1].name
+        rec.spelling = r.records[rec.parent - 1].spelling
+        return
+    }
+    if rec.parent != 0 {
+        parent := r.records[rec.parent - 1]
+        n := names_get(r.names, parent.name)
+        base = c_join_names(r, n.text, n.len, c_join_names(r, "_", 1, rec.field_name))
+        rec.spelling = if parent.spelling != .none then c_spell_member(r, parent.spelling, rec.field_name, rec.dims) else .none
+    } else if rec.field_name != .none {
+        n := names_get(r.names, rec.field_name)
+        base = c_join(r.names, n.text, n.len, "_type", 5)
+    } else {
+        base = names_intern(r.names, unnamed.ptr, u32(unnamed.len))
+    }
+    rec.name = c_fresh(r, base, 1, false)
+    c_mark_text(r, rec.name)
 }
 
 fn c_name_entities(r: *CReader) {
@@ -4776,7 +4908,6 @@ fn c_name_entities(r: *CReader) {
     }
     c_mark_texts(r)
 
-    unnamed := "record"
     for i in 0..u32(r.records.len) {
         rec := &r.records[i]
         if rec.typedef_name != .none {
@@ -4784,22 +4915,10 @@ fn c_name_entities(r: *CReader) {
             rec.name = td.text
             rec.spelling = rec.typedef_name
         } else if rec.tag != .none {
-            rec.name = c_join_names(r, if rec.is_union then "union_" else "struct_", if rec.is_union then 6 else 7, rec.tag)
+            rec.name = c_tag_name(r, rec.tag, if rec.is_union then "union_" else "struct_")
             rec.spelling = c_join_names(r, if rec.is_union then "union " else "struct ", if rec.is_union then 6 else 7, rec.tag)
-        } else if rec.unnamed {
-            rec.name = r.records[rec.parent - 1].name
-            rec.spelling = r.records[rec.parent - 1].spelling
-        } else if rec.parent != 0 {
-            parent := r.records[rec.parent - 1]
-            n := names_get(r.names, parent.name)
-            rec.name = c_join_names(r, n.text, n.len, c_join_names(r, "_", 1, rec.field_name))
-            rec.spelling = if parent.spelling != .none then c_spell_member(r, parent.spelling, rec.field_name, rec.dims) else .none
-        } else {
-            n := names_get(r.names, rec.field_name)
-            rec.name = c_fresh(r, if rec.field_name == .none then names_intern(r.names, unnamed.ptr, u32(unnamed.len)) else c_join(r.names, n.text, n.len, "_type", 5), 1, false)
-            rec.spelling = .none
+            c_mark_text(r, rec.name)
         }
-        c_mark_text(r, rec.name)
     }
 
     for i in 0..u32(r.enums.len) {
@@ -4813,11 +4932,38 @@ fn c_name_entities(r: *CReader) {
             td.absorbed = true
             en.name = td.text
         } else if en.tag != .none {
-            en.name = c_join_names(r, "enum_", 5, en.tag)
+            en.name = c_tag_name(r, en.tag, "enum_")
         }
         c_mark_text(r, en.name)
     }
+
+    for i in 0..u32(r.records.len) {
+        if r.records[i].typedef_name == .none and r.records[i].tag == .none {
+            c_name_nested(r, &r.records[i])
+        }
+    }
     c_name_twins(r)
+}
+
+fn c_asks(r: *CReader, name: NameId) -> bool {
+    return name != .none and int(name) < r.asked.len and r.asked[name]
+}
+
+fn c_file_type(r: *CReader, type: u32) -> u32 {
+    t := type
+    while r.types[t].kind == TY_TYPEDEF {
+        td := r.typedefs[r.types[t].arg0]
+        kind := r.types[c_resolve(r, t)].kind
+        if td.own or c_asks(r, td.name) or kind != TY_ENUM and !(kind in TY_BOOL..=TY_F64) {
+            return t
+        }
+        t = td.type
+    }
+    if r.types[t].kind != TY_ENUM {
+        return t
+    }
+    en := r.enums[r.types[t].arg0]
+    return if en.own or c_asks(r, en.tag) or c_asks(r, en.typedef_name) then t else T_INTS + en.int_type
 }
 
 fn c_fn_param_name(r: *CReader, list: u32, p: u32, forwards: bool) -> NameId {
@@ -4894,7 +5040,8 @@ fn c_write_pointer(r: *CReader, w: *Writer, t: u32, pos: u8) -> void {
     }
 }
 
-fn c_write_type(r: *CReader, w: *Writer, t: u32, pos: u8) -> void {
+fn c_write_type(r: *CReader, w: *Writer, type: u32, pos: u8) -> void {
+    t := if r.written then c_file_type(r, type) else type
     kind := r.types[t].kind
     if kind == TY_PTR {
         c_write_pointer(r, w, t, pos)
@@ -5293,10 +5440,20 @@ fn c_mx_write_pointer(r: *CReader, w: *Writer, type: u32, n: u32, sigil: string 
     write_byte(w, ')')
 }
 
+fn c_passed_optional(r: *CReader, type: u32) -> bool {
+    return c_optional(r, c_resolve(r, type), if r.types[type].kind == TY_TYPEDEF then POS_OTHER else POS_PARAM)
+}
+
 fn c_mx_write_passed(r: *CReader, w: *Writer, type: u32, n: u32) -> void {
     x := r.nodes[n]
-    pos := if r.types[type].kind == TY_TYPEDEF then POS_OTHER else POS_PARAM
-    if c_optional(r, c_resolve(r, type), pos) {
+    if x.kind == N_PARAM and c_mx_written_pointer(r, n) != 0 {
+        given := r.lists[r.mx_list + 1 + x.a]
+        if c_same_pointer(r, given, type) and c_passed_optional(r, given) == c_passed_optional(r, type) {
+            c_mx_write(r, w, n)
+            return
+        }
+    }
+    if c_passed_optional(r, type) {
         if x.kind == N_NULL {
             write(w, "nil")
         } else {
@@ -5306,7 +5463,7 @@ fn c_mx_write_passed(r: *CReader, w: *Writer, type: u32, n: u32) -> void {
     }
     held := x.kind == N_ADDRESS or x.kind == N_DECAY or x.kind == N_PARAM and c_mx_written_pointer(r, n) != 0
     write(w, if held then "bitcast(" else if x.kind == N_NULL then "c.null(" else "c.pass(")
-    c_write_type(r, w, type, pos)
+    c_write_type(r, w, type, if r.types[type].kind == TY_TYPEDEF then POS_OTHER else POS_PARAM)
     if x.kind != N_NULL {
         write(w, ", ")
         c_mx_write(r, w, n)
@@ -5388,6 +5545,8 @@ fn c_mx_write(r: *CReader, w: *Writer, n: u32) -> void {
         write_byte(w, '(')
         if c_mx_float(x.tk) {
             c_write_float(w, bits, x.tk == KIND_F32)
+        } else if x.c == SPELL_HEX and (x.tk & 1 == 0 or bitcast(int, bits) >= 0) {
+            c_put_hex(w, bits)
         } else if x.tk & 1 != 0 {
             write_int(w, bitcast(int, bits))
         } else {
@@ -5561,6 +5720,13 @@ fn c_mx_write_fn(r: *CReader, w: *Writer, i: u32) {
     write(w, "\n}\n")
 }
 
+fn c_object_stub(r: *CReader, o: CObject) -> u8 {
+    if o.stub != 0 or o.translated {
+        return o.stub
+    }
+    return if o.is_fn then c_fn_stub(r, o.type) else c_type_stub(r, o.type)
+}
+
 fn c_emit_const(r: *CReader, w: *Writer, i: u32) {
     k := r.consts[i]
     item := CItem.{
@@ -5569,10 +5735,17 @@ fn c_emit_const(r: *CReader, w: *Writer, i: u32) {
         .reason = k.reason,
         .stub = k.stub,
         .kind = if k.called then .function else .constant,
-        .own = i >= r.first_macro,
+        .unshared = i >= r.first_macro,
     }
     r.consts[i].item = u32(r.items.len)
-    if k.ctype == CA_ALIAS {
+    if k.ctype == CA_ALIAS and r.written {
+        item.text = k.text
+        write(w, "const ")
+        c_write_name(w, r.names, k.text)
+        write(w, " := ")
+        c_write_name(w, r.names, r.consts[u32(k.value) & E_INDEX].text)
+        write_byte(w, '\n')
+    } else if k.ctype == CA_ALIAS {
         target := c_entity_item(r, u32(k.value))
         item.alias = target + 1
         item.stub = r.items[target].stub
@@ -5610,6 +5783,8 @@ fn c_emit_const(r: *CReader, w: *Writer, i: u32) {
             c_write_name(w, r.names, NameId(u32(k.value)))
         } else if k.ctype >= CF_FLOAT {
             c_write_float(w, k.value, k.ctype == CF_FLOAT)
+        } else if k.hex and (k.ctype & 1 != 0 or bitcast(int, k.value) >= 0) {
+            c_put_hex(w, k.value)
         } else if k.ctype & 1 == 0 {
             write_int(w, bitcast(int, k.value))
         } else {
@@ -5656,17 +5831,14 @@ fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
         c_emit_const(r, w, o.body - 1)
         return
     }
-    stub := o.stub
-    if stub == 0 and !o.translated {
-        stub = if o.is_fn then c_fn_stub(r, o.type) else c_type_stub(r, o.type)
-    }
+    stub := c_object_stub(r, o)
     item := CItem.{
         .name = if o.owner != 0 then .none else o.name,
         .spelling = if o.symbol != .none then o.symbol else o.name,
         .reason = o.reason,
         .stub = stub,
         .kind = if o.is_fn then .function else .variable,
-        .own = o.translated and !o.is_fn,
+        .unshared = o.translated and !o.is_fn,
     }
     if stub == 0 and o.twin != .none {
         r.items.push(CItem.{ .text = o.twin, .spelling = item.spelling })
@@ -5705,21 +5877,25 @@ fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
     r.items.push(item)
 }
 
+fn c_emit_entity(r: *CReader, w: *Writer, e: u32) {
+    i := e & E_INDEX
+    kind := e & E_KIND
+    if kind == E_RECORD {
+        c_emit_record(r, w, i)
+    } else if kind == E_ENUM {
+        c_emit_enum(r, w, i)
+    } else if kind == E_TYPEDEF {
+        c_emit_typedef(r, w, i)
+    } else if kind == E_OBJECT {
+        c_emit_object(r, w, i)
+    } else {
+        c_emit_const(r, w, i)
+    }
+}
+
 fn c_emit(r: *CReader, w: *Writer) {
     for e in r.order {
-        i := e & E_INDEX
-        kind := e & E_KIND
-        if kind == E_RECORD {
-            c_emit_record(r, w, i)
-        } else if kind == E_ENUM {
-            c_emit_enum(r, w, i)
-        } else if kind == E_TYPEDEF {
-            c_emit_typedef(r, w, i)
-        } else if kind == E_OBJECT {
-            c_emit_object(r, w, i)
-        } else {
-            c_emit_const(r, w, i)
-        }
+        c_emit_entity(r, w, e)
     }
 }
 
@@ -5776,19 +5952,23 @@ fn c_dir_len(path: [*]u8) -> u64 {
     return if last == 0 and path[0] == '/' then 1 else last
 }
 
-fn c_header_dir(c: *Checker, k: u32, here: []u8) -> NameId {
+fn c_import_path(c: *Checker, k: u32) -> []u8 {
     imp := c.c_imports[k]
     f := c.files[imp.file]
     start := f.tokens.starts[imp.path]
-    header := f.src + start + 1
-    header_len := lexer_token_length(f.src, .string, start) - 2
+    return (f.src + start + 1)[0..lexer_token_length(f.src, .string, start) - 2]
+}
+
+fn c_header_dir(c: *Checker, k: u32, here: []u8) -> NameId {
+    f := c.files[c.c_imports[k].file]
+    header := c_import_path(c, k)
 
     path: [C_PATH_BYTES]u8 = undefined
     dir_len := c_dir_len(f.path)
     from := if f.path[0] == '/' then 0 else u64(here.len)
     sep := u64(from != 0 and dir_len != 0)
     dir_end := from + sep + dir_len
-    n := snprintf(path[0..].ptr, C_PATH_BYTES, "%.*s%.*s%.*s/%.*s", i32(from), here.ptr, i32(sep), "/", i32(dir_len), f.path, i32(header_len), header)
+    n := snprintf(path[0..].ptr, C_PATH_BYTES, "%.*s%.*s%.*s/%.*s", i32(from), here.ptr, i32(sep), "/", i32(dir_len), f.path, i32(header.len), header.ptr)
     if n >= C_PATH_BYTES or file_stamp(path[0..].ptr).changed == 0 {
         return .none
     }
@@ -5843,13 +6023,7 @@ fn c_temp_file(path: [*]u8) -> ?*u8 {
     return nil
 }
 
-fn c_run_clang(c: *Checker, k: u32, clang: [*]u8, out: *COutput) -> bool {
-    imp := c.c_imports[k]
-    f := c.files[imp.file]
-    start := f.tokens.starts[imp.path]
-    header := f.src + start + 1
-    header_len := u64(lexer_token_length(f.src, .string, start) - 2)
-
+fn c_run_clang(c: *Checker, k: u32, clang: [*]u8, headers: []string, out: *COutput) -> bool {
     log: [C_PATH_BYTES]u8 = undefined
     file := c_temp_file(log[0..].ptr)
     if !file {
@@ -5862,16 +6036,28 @@ fn c_run_clang(c: *Checker, k: u32, clang: [*]u8, out: *COutput) -> bool {
     command_size: u64 = 0
     stream := open_memstream(bitcast(?*?*u8, &command), &command_size)
     m := Writer.{ .file = stream!! }
-    if imp.dir == .none {
+    if headers.len != 0 {
+        c_clang_command(c, &m, clang)
+        write(&m, " -dD -iquote .")
+        for header in headers {
+            if header[header.len - 1] != '/' {
+                write(&m, " -include")
+                put_quoted(&m, header.ptr, u64(header.len))
+            }
+        }
+        write(&m, " /dev/null")
+    } else if c.c_imports[k].dir == .none {
+        header := c_import_path(c, k)
         write(&m, "printf '#include <%s>\\n'")
-        put_quoted(&m, header, header_len)
+        put_quoted(&m, header.ptr, u64(header.len))
         write(&m, " |")
         c_clang_command(c, &m, clang)
         write(&m, " -dD -v -")
     } else {
-        dir := names_get(c.names, imp.dir)
+        header := c_import_path(c, k)
+        dir := names_get(c.names, c.c_imports[k].dir)
         path: [C_PATH_BYTES]u8 = undefined
-        _ = snprintf(path[0..].ptr, C_PATH_BYTES, "%.*s/%.*s", i32(dir.len), dir.text, i32(header_len), header)
+        _ = snprintf(path[0..].ptr, C_PATH_BYTES, "%.*s/%.*s", i32(dir.len), dir.text, i32(header.len), header.ptr)
         c_clang_command(c, &m, clang)
         write(&m, " -dD -iquote")
         put_quoted(&m, dir.text, u64(dir.len))
@@ -6026,6 +6212,15 @@ fn c_reader_init(c: *Checker, r: *CReader, src: [*]u8, n: u64) {
     r.mx_reason = .none
     r.mx_stub = 0
 
+    r.written = false
+    r.own = false
+    r.reads = false
+    r.place = 0
+    r.stream = NO_COUNT
+    r.owned = .[]
+    r.roots = .[]
+    r.asked = .[]
+
     r.depth = 0
     r.failures = 0
     r.last_name = .none
@@ -6062,17 +6257,18 @@ fn c_reader_free(r: *CReader) {
     r.last.free()
     r.searched.free()
     r.line_marks.free()
+    r.owned.free()
+    r.roots.free()
+    r.asked.free()
     c_code_free(r)
 }
 
 fn c_source_path(c: *Checker, k: u32) -> [*]u8 {
-    imp := c.c_imports[k]
-    f := c.files[imp.file]
-    start := f.tokens.starts[imp.path]
-    n := u64(lexer_token_length(f.src, .string, start) - 2)
+    header := c_import_path(c, k)
+    n := u64(header.len)
     path := bitcast([*]u8, arena_alloc(c.names.arena, n + 3, 1))
     path[0] = '<'
-    path[1:n] = f.src[start + 1:n]
+    path[1:n] = header.ptr[0:n]
     path[n + 1] = '>'
     path[n + 2] = 0
     return path
@@ -6161,7 +6357,7 @@ fn c_share_names(c: *Checker, index: u32, items: []CItem, src: [*]u8, tokens: To
         texts[nitems] = u32(item.text)
         places[item.text] = starts[nitems] + 1
         nitems += 1
-        if item.own {
+        if item.unshared {
             split[nsplit] = u32(item.text)
             nsplit += 1
         }
@@ -6455,10 +6651,14 @@ fn c_bind_names(names: *Names, items: []CItem) -> [..]CBound {
     return bound
 }
 
-fn c_read_header(c: *Checker, k: u32, cache: *CCache, e: *CEntry, t: *CTranslation) -> bool {
+fn c_read_header(c: *Checker, k: u32, cache: *CCache, e: *CEntry, t: *CTranslation, file: ?*CFile) -> bool {
     c_begin_entry(e)
+    headers: []string = .[]
+    if file {
+        headers = file.headers
+    }
     expanded := COutput.{}
-    if !c_run_clang(c, k, cache.clang[0..].ptr, &expanded) {
+    if !c_run_clang(c, k, cache.clang[0..].ptr, headers, &expanded) {
         c_drop_entry(e)
         return false
     }
@@ -6471,23 +6671,37 @@ fn c_read_header(c: *Checker, k: u32, cache: *CCache, e: *CEntry, t: *CTranslati
         c_check_import(c, k, cache, e, &r, expanded.log[0..expanded.log_size])
     }
     free(bitcast(?[*]u8, expanded.log))
+    if file {
+        r.written = true
+        c_own_files(&r, file)
+    }
     c_parse(&r)
+    if file {
+        r.stream = c_file_struct(&r)
+        c_refuse_externs(&r, false)
+    }
     c_plan_records(&r)
     c_read_bodies(&r)
-    if r.directives.len != 0 {
-        if !c_import_macros(c, &r, k, cache.clang[0..].ptr) {
-            c_reader_free(&r)
-            c_drop_entry(e)
-            return false
-        }
-        c_plan_records(&r)
+    read := r.directives.len == 0 or c_import_macros(c, &r, k, cache.clang[0..].ptr)
+    if !read or file and !c_ask_names(c, k, &r, file.names) {
+        c_reader_free(&r)
+        c_drop_entry(e)
+        return false
     }
+    c_plan_records(&r)
     c_name_entities(&r)
+    if file {
+        c_settle_aliases(&r)
+    }
 
     out: ?*u8 = nil
     stream := open_memstream(bitcast(?*?*u8, &out), &t.size)
     w := Writer.{ .file = stream!! }
-    c_emit(&r, &w)
+    if file {
+        c_emit_file(&r, &w, file)
+    } else {
+        c_emit(&r, &w)
+    }
     flush(&w)
     _ = fclose(stream)
     t.text = c_padded(c, bitcast([*]u8, out!!), t.size)
@@ -6500,7 +6714,7 @@ fn c_read_header(c: *Checker, k: u32, cache: *CCache, e: *CEntry, t: *CTranslati
 
 fn c_translate(c: *Checker, k: u32, cache: *CCache, e: *CEntry) -> ?[*]u8 {
     t := CTranslation.{}
-    if !c_read_header(c, k, cache, e, &t) {
+    if !c_read_header(c, k, cache, e, &t, nil) {
         return nil
     }
     tokens: Tokens = undefined

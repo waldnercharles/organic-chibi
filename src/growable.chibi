@@ -443,9 +443,13 @@ fn hide_own_names(c: *Checker, file: u32, ntokens: u32, prefix: string) {
     free(bitcast(?[*]u8, hidden))
 }
 
+fn names_package(tokens: Tokens, k: u32, name: NameId) -> bool {
+    return tokens.kinds[k] == .ident and NameId(tokens.ids[k]) == name and tokens.kinds[k - 1] != .period and tokens.kinds[k + 1] == .period
+}
+
 fn hide_package(tokens: Tokens, ntokens: u32, name: NameId) {
     for k in 1..ntokens {
-        if tokens.kinds[k] == .ident and NameId(tokens.ids[k]) == name and tokens.kinds[k - 1] != .period and tokens.kinds[k + 1] == .period {
+        if names_package(tokens, k, name) {
             tokens.ids[k] += NPACKAGES
         }
     }
