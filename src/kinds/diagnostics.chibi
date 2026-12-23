@@ -122,6 +122,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "nil_assign_loop", "`%T` may be nil here, because the assignment at %l in the loop may change it; check it inside the loop, or copy the value to a local before the loop" },
     .{ "nil_defer_loop", "`%T` may be nil here, because the deferred statement at %l in the loop may change it; check it inside the loop, or copy the value to a local before the loop" },
     .{ "nil_address_loop", "`%T` may be nil here, because the address taken at %l in the loop lets its calls and assignments change it; check it again here, or copy the value to a local before the loop" },
+    .{ "nil_moved", "`%T` may be nil here, because the assignment at %l read the pointers to it before it computed the value, which may have changed them; put the value in a local first, then assign that" },
     .{ "nil_limit", "`%T` may be nil here, because the checker keeps at most 4096 checks at a time and dropped the one on it; check it again here, or copy the value to a local after the check" },
     .{ "not_optional", "`%T` is never nil, so `%t` does nothing" },
     .{ "always_nil", "this is always `nil`, so `!!` always traps" },

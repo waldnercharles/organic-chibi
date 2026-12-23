@@ -30,6 +30,7 @@ enum EndedBy: u8 {
     deferred,
     address,
     limit,
+    moved,
 }
 
 struct CellRead {
@@ -65,6 +66,7 @@ struct Cell {
     exposed: CellRead,
     trusts: u32,
     lost: u32,
+    ended_at: u32,
 }
 
 struct Trust {
@@ -161,6 +163,10 @@ fn slot_cell(c: *Checker, slot: u32) -> u32 {
     return add_cell(c, .slot, pointer_type(c, slot_at(c, slot).type), slot)
 }
 
+fn key_cell(c: *Checker, key: u32) -> u32 {
+    return if key < FACT_CELL then slot_cell(c, key) else key & (FACT_SURE - 1)
+}
+
 fn precedes_loop(c: *Checker, slot: u32) -> bool {
     return c.body.loop != 0 and slot < c.loops[c.body.loop - 1].slots
 }
@@ -197,6 +203,9 @@ fn writes_temporary(c: *Checker, address: u32) -> bool {
 }
 
 fn stays(c: *Checker, v: u32, slot: u32, shared: bool) -> bool {
+    if c.body.passes {
+        return true
+    }
     ops := c.body.code.ops[c.body.first..]
     end := u32(ops.len)
     if end - v > CELL_WINDOW {
@@ -939,6 +948,24 @@ fn relies_on(c: *Checker, v: u32) -> bool {
     return c.unsure.read.cell != NO_CELL and c.unsure.owner == c.body.owner and c.unsure.op == v
 }
 
+@cold fn miss_place(c: *Checker, address: u32) {
+    c.body.passes = true
+    key := cell_key(c, address)
+    c.body.passes = false
+    if key != NO_SLOT and !is_narrowed(c, key) {
+        check_narrow(c, key)
+        end_cell(c, key & (FACT_SURE - 1), c.writing, .moved)
+    }
+}
+
+fn filled_key(c: *Checker, target: Operand) -> u32 {
+    key := read_from(c, target)
+    if key == NO_SLOT {
+        miss_place(c, value_of(target))
+    }
+    return key
+}
+
 fn learn_written(c: *Checker, key: u32) {
     if key == NO_SLOT {
         return
@@ -985,7 +1012,11 @@ fn blame(c: *Checker, x: u32, call: DiagnosticKind) {
     if cell.ended_token == 0 or cell.ended_file != d.file {
         return
     }
-    d.kind = if cell.ended_by == .address then DiagnosticKind.nil_address_loop else DiagnosticKind(u16(call) + u16(cell.ended_by))
+    d.kind = switch cell.ended_by {
+        .address => DiagnosticKind.nil_address_loop
+        .moved => DiagnosticKind.nil_moved
+        _ => DiagnosticKind(u16(call) + u16(cell.ended_by))
+    }
     d.arg2 = cell.ended_token
     d.origin_file = cell.ended_file
     d.origin_token = cell.ended_token
@@ -1123,7 +1154,7 @@ fn origin_key(c: *Checker, o: Operand) -> u32 {
         return
     }
 
-    x := if key < FACT_CELL then slot_cell(c, key) else key & (FACT_SURE - 1)
+    x := key_cell(c, key)
     ahead := false
     for i in c.body.loops..u32(c.loops.len) {
         ahead = ahead or c.loops[i].start == c.cells[x].ended

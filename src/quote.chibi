@@ -442,8 +442,8 @@ fn is_hidden(c: *Checker, slot: u32) -> bool {
             continue
         }
         for i in c.defers[k].facts..c.facts.len {
-            if c.facts[i] == slot | FACT_DROPPED {
-                return true
+            if c.facts[i] & ~u32(FACT_DROPPED) == slot {
+                return c.facts[i] != slot
             }
         }
         return false

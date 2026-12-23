@@ -575,6 +575,7 @@ typedef struct
     u32 loop;
     bool exposes;
     bool filling;
+    bool passes;
 } Body;
 
 #define CELL_HEADS 1024
@@ -614,6 +615,7 @@ typedef struct
     CellRead exposed;
     u32 trusts;
     u32 lost;
+    u32 ended_at;
 } Cell;
 
 typedef struct
