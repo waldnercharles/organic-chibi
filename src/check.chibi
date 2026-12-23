@@ -2370,6 +2370,10 @@ fn lose_value(c: *Checker, slot: u32, by: EndedBy = .assign) {
     note_paths(c)
 }
 
+fn is_lost(key: u32) -> bool {
+    return key & FACT_DROPPED != 0
+}
+
 fn path_key(p: PathFact) -> u32 {
     return p.fact & ~u32(PATH_ENDED | FACT_DROPPED)
 }
@@ -2377,6 +2381,21 @@ fn path_key(p: PathFact) -> u32 {
 fn ended_since(c: *Checker, key: u32, mark: u32) -> bool {
     at := c.cells[key_cell(c, key)].ended_at
     return at >= mark and at < u32(c.facts.len) and c.facts[at] == key | FACT_DROPPED
+}
+
+fn ended_path(c: *Checker, key: u32) -> *u32 {
+    return &c.cells[key_cell(c, key)].ended_paths[u32(key & FACT_SURE != 0)]
+}
+
+@cold fn end_path(c: *Checker, join: u32, first: u32, key: u32, at: u32, again: bool) {
+    c.cells[key_cell(c, key)].ended_at = at
+    k := ended_path(c, key).*
+    if k >= first and k < u32(c.paths.len) and c.paths[k].join == join and is_lost(c.paths[k].fact) and path_key(c.paths[k]) == key {
+        return
+    }
+    ended_path(c, key).* = u32(c.paths.len)
+    ends := !again and key & FACT_SURE == 0
+    c.paths.push(PathFact.{ .fact = key | FACT_DROPPED | (if ends then PATH_ENDED else 0), .join = join })
 }
 
 @noinline fn reach_join(c: *Checker, join: u32, mark: u32, first: u32, again: bool) {
@@ -2388,16 +2407,22 @@ fn ended_since(c: *Checker, key: u32, mark: u32) -> bool {
             continue
         }
         if fact != key {
-            c.cells[key_cell(c, key)].ended_at = k
+            end_path(c, join, first, key, k, again)
+        } else {
+            c.paths.push(PathFact.{ .fact = fact, .join = join })
         }
-        ends := !again and fact != key and key & FACT_SURE == 0
-        c.paths.push(PathFact.{ .fact = if ends then fact | PATH_ENDED else fact, .join = join })
     }
 
     for k in first..if again then before else first {
         p := &c.paths[k]
-        if p.join == join and p.fact & (PATH_ENDED | FACT_DROPPED) != FACT_DROPPED and !is_narrowed(c, path_key(p.*)) {
-            p.fact = path_key(p.*) | FACT_DROPPED | (if ended_since(c, path_key(p.*), mark) then PATH_ENDED else 0)
+        if p.fact in FACT_DROPPED..PATH_ENDED or p.join != join {
+            continue
+        }
+
+        key := path_key(p.*)
+        if !is_narrowed(c, key) {
+            p.fact = key | FACT_DROPPED | (if ended_since(c, key, mark) then PATH_ENDED else 0)
+            ended_path(c, key).* = k
         }
     }
 }
@@ -10132,10 +10157,6 @@ fn cond_tests(c: *Checker, cond: Operand) -> u32 {
     return count
 }
 
-fn is_lost(key: u32) -> bool {
-    return key & FACT_DROPPED != 0
-}
-
 fn pend_tests(c: *Checker, count: u32, when: u32) -> u32 {
     first := u32(c.tests.len) - 2 - count
     before := c.facts.len
@@ -17321,6 +17342,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) ->
             start.ref |= if c.body.reachable then u32(IF_ANY) else 0
             start.ref |= if kind == .else then u32(IF_ELSE) else 0
             c.body.reachable = start.ref & IF_BEFORE != 0
+            pop_to(c, m + 2)
             emit(c, .else)
         }
         .while_start => {

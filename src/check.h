@@ -616,6 +616,7 @@ typedef struct
     u32 trusts;
     u32 lost;
     u32 ended_at;
+    u32 ended_paths[2];
 } Cell;
 
 typedef struct
