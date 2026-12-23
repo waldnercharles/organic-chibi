@@ -930,7 +930,7 @@ Counted with libclang over the libraries' own programs, one argument at a time, 
 | raylib's examples | 227 | 32 | 49 | 8 | 21 |
 | Box2D's tests and benchmarks | 26 | 6 | 14 | 10 | 35 |
 
-GLFW's is `glfwCreateWindow(640, 480, "title", NULL, NULL)`, the call that opens a window. miniaudio's are `ma_engine_init(NULL, &engine)` and `ma_device_init(NULL, &config, &device)`, raylib's is `LoadShader(NULL, "glow.fs")`, and SDL's is mostly `SDL_RenderTexture(renderer, texture, NULL, NULL)`. Some of miniaudio's and Box2D's programs include headers that weren't there, so their counts are a floor.
+GLFW's is `glfwCreateWindow(640, 480, "title", NULL, NULL)`, the call that opens a window. miniaudio's are `ma_engine_init(NULL, &engine)` and `ma_device_init(NULL, &config, &device)`, raylib's is `LoadShader(NULL, "glow.fs")`, and SDL's is mostly `SDL_RenderTexture(renderer, texture, NULL, NULL)`. Some of miniaudio's and Box2D's programs include headers that weren't there, so their counts are a floor. cel-shooter passes five NULLs in four SDL calls, `SDL_CreateRenderer(window, nil)` first, so it can't import SDL3 in place of its hand-written `sdl.chibi` yet.
 
 **A program can't work around the NULL.** `nil` is "never nil" there, a pointer that may be nil needs a check first, and `bitcast` traps on nil. What's left is `chibi c-header`, a `?` on each such parameter in the file it writes, and the same edits after each new version. An array has a way around, `&points[0]`.
 

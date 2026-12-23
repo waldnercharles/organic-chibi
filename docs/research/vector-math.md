@@ -39,6 +39,8 @@ cel-shooter's film pass softens, grades and grains a 960×720 frame. Millisecond
 | plus the instructions of x86-64-v2 | **4.6** | **3.9** |
 | x86-64-v3 (AVX2) in place of v2 | 3.5 | 2.7 |
 
+With GCC 13.3 in an Ubuntu 24.04 container the first row is 14.4 and the bold one 5.0.
+
 GCC vectorizes at `-O2` only where it needs no check at run time ("very-cheap" in [its options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)). When a loop reads one array and writes another, GCC has to test first that the two don't overlap, so it left those loops alone. `-O3` allows the test and gives the same 6.0 ms, but takes 26% longer on the compiler's own C, where the one setting takes 0.1% longer.
 
 Built 2026-12-22, with the bold row as the result:
@@ -178,6 +180,6 @@ What B takes: Odin's rule for arrays, WGSL's names and its rule against mixing `
 ## 8. Not verified
 
 - How often Zig's own library uses `noalias`: the copy at hand holds only part of it.
-- GCC's manual advises against its `optimize` attribute outside debugging, and the pragma works by the same mechanism. Checked instead: GCC 16.2.1 gives the same 1,328,434 bytes for the compiler's own C with the pragma as with the flags, and GCC 13.3 passes the test suite with it.
+- GCC's manual advises against its `optimize` attribute outside debugging, and the pragma works by the same mechanism. Checked instead: GCC 16.2.1 gives the same 1,328,434 bytes of code for the compiler's own C with the pragma as with the flags, and with it as the programs' compiler the test suite passes, apart from one test whose own C headers only clang reads. GCC 13.3, Ubuntu 24.04's, was tried on the film pass and two small programs.
 - MSVC, which chibi doesn't target yet, has neither the pragma nor `-march`.
 - Everything here ran on one CPU. arm64 has no overlap-check difference to measure with clang, and GCC on arm64 wasn't timed.
