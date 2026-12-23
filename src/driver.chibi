@@ -402,13 +402,11 @@ trap_program: ?*Program = nil
 trap_native: ?*Native = nil
 
 fn trap_token(n: *Native, offset: u32, decl: *u32) -> u32 {
-    for k in 0..n.nsymbols {
-        sym := n.symbols!![k]
+    for sym in n.symbols {
         if offset >= sym.low and offset < sym.high {
             decl.* = sym.decl
             token: u32 = NO_LINE
-            for r in sym.first_row..sym.first_row + sym.nrows {
-                row := n.rows!![r]
+            for row in n.rows[sym.first_row:sym.nrows] {
                 if row.offset > offset {
                     break
                 }

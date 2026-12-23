@@ -15,7 +15,6 @@ const DW_CFA_offset := 128
 const DW_CFA_restore := 192
 
 const SYMBOL_ADAPTER := 1
-const FRAME_BYTES_PER_SYMBOL := 128
 const NO_LINE := 0xFFFFFFFF
 
 const HOME_NONE := 0
@@ -129,16 +128,10 @@ struct SymfileTarget {
 }
 
 struct Symfile {
-    symbols: ?[*]Symbol,
-    nsymbols: u32,
-    symbols_cap: u32,
-    rows: ?[*]SymbolRow,
-    nrows: u32,
-    rows_cap: u32,
-    frames: ?[*]u8,
-    nframes: u32,
-    frames_cap: u32,
-    homes: ?[*]u32,
+    symbols: [..]Symbol,
+    rows: [..]SymbolRow,
+    frames: [..]u8,
+    homes: [..]u32,
 }
 
 struct Bytes {
@@ -151,15 +144,17 @@ struct Strings {
     text: Bytes,
 }
 
+struct TypeRef {
+    at: u32,
+    key: u32,
+}
+
 struct TypeDies {
     dies: [*]u32,
     pointer_dies: [*]u32,
     base_dies: [*]u32,
-    queue: [*]u32,
-    nqueue: u32,
-    refs: ?[*]u32,
-    nrefs: u32,
-    refs_cap: u32,
+    queue: [..]u32,
+    refs: [..]TypeRef,
 }
 
 const section_names: [10][*]u8 = .[
@@ -298,8 +293,7 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
 
     starts := bitcast([*]LineStarts, calloc(u64(c.nfiles), sizeof(LineStarts))!!)
     align := u32(t.code_align)
-    for k in 0..s.nsymbols {
-        sym := &s.symbols!![k]
+    for sym, k in s.symbols {
         decl := sym.decl
         file := c.decls[decl].file
         token := c.files[file].nodes.tokens[c.decls[decl].root]
@@ -318,18 +312,17 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
         at: u32 = 0
         line: u32 = 1
         any := false
-        rows := s.rows!! + sym.first_row
-        if sym.nrows == 0 or rows[0].offset > sym.low {
+        rows := s.rows[sym.first_row:sym.nrows]
+        if rows.len == 0 or rows[0].offset > sym.low {
             line_row(b, &at, &line, 0, decl_line)
             any = true
         }
-        for r in 0..sym.nrows {
-            row_token := rows[r].token
-            l := if row_token == NO_LINE then 0 else check_line(c, &starts[file], file, row_token)
+        for row in rows {
+            l := if row.token == NO_LINE then 0 else check_line(c, &starts[file], file, row.token)
             if any and l == line {
                 continue
             }
-            line_row(b, &at, &line, (rows[r].offset - sym.low) / align, l)
+            line_row(b, &at, &line, (row.offset - sym.low) / align, l)
             any = true
         }
         end := (sym.high - sym.low) / align
@@ -357,16 +350,9 @@ fn put_type_ref(b: *Bytes, d: *TypeDies, key: u32) {
     die := die_of(d, key)
     if die.* == 0 {
         die.* = DIE_QUEUED
-        d.queue[d.nqueue] = key
-        d.nqueue += 1
+        d.queue.push(key)
     }
-    if d.nrefs + 2 > d.refs_cap {
-        d.refs_cap = (d.nrefs + 2) * 2
-        d.refs = bitcast(?[*]u32, realloc(bitcast(?[*]u8, d.refs), u64(d.refs_cap) * sizeof(u32)))
-    }
-    d.refs!![d.nrefs] = u32(b.count)
-    d.refs!![d.nrefs + 1] = key
-    d.nrefs += 2
+    d.refs.push(.{ .at = u32(b.count), .key = key })
     bytes_u32(b, 0)
 }
 
@@ -447,7 +433,7 @@ fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slot: *IrSlot, 
 fn write_vars(b: *Bytes, s: *Symfile, c: *Checker, d: *TypeDies, st: *Strings, decl: u32, sp: u32) {
     fn_ := &c.ir.funcs[c.decls[decl].func - 1]
     slots := c.ir.code.slots.ptr + fn_.first_slot
-    homes := s.homes!! + fn_.first_slot
+    homes := s.homes.ptr + fn_.first_slot
     for k in 0..fn_.nslots {
         name := slots[k].name
         node := slots[k].node
@@ -759,11 +745,6 @@ fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strin
         .dies = bitcast([*]u32, calloc(u64(ntypes), sizeof(u32))!!),
         .pointer_dies = bitcast([*]u32, calloc(u64(ntypes), sizeof(u32))!!),
         .base_dies = bitcast([*]u32, calloc(u64(ntypes), sizeof(u32))!!),
-        .queue = bitcast([*]u32, malloc(3 * u64(ntypes) * sizeof(u32))!!),
-        .nqueue = 0,
-        .refs = nil,
-        .nrefs = 0,
-        .refs_cap = 0,
     }
 
     start := b.count
@@ -779,8 +760,7 @@ fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strin
     bytes_u64(b, bitcast(u64, code))
     bytes_u64(b, code_size)
     bytes_u32(b, 0)
-    for k in 0..s.nsymbols {
-        sym := &s.symbols!![k]
+    for sym, k in s.symbols {
         name := names_get(c.names, c.decls[sym.decl].name)
         bytes_u8(b, ABBREV_FUNCTION)
         bytes_name(b, name, sym.flags)
@@ -795,27 +775,21 @@ fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strin
         }
         bytes_u8(b, 0)
     }
-    {
-        q: u32 = 0
-        while q < d.nqueue {
-            write_type(b, c, &d, d.queue[q], start)
-            q += 1
-        }
+    q := 0
+    while q < d.queue.len {
+        write_type(b, c, &d, d.queue[q], start)
+        q += 1
     }
     bytes_u8(b, 0)
 
-    {
-        r: u32 = 0
-        while r < d.nrefs {
-            bytes_patch32(b, u64(d.refs!![r]), u64(die_of(&d, d.refs!![r + 1]).*))
-            r += 2
-        }
+    for ref in d.refs {
+        bytes_patch32(b, u64(ref.at), u64(die_of(&d, ref.key).*))
     }
     free(bitcast(?[*]u8, d.dies))
     free(bitcast(?[*]u8, d.pointer_dies))
     free(bitcast(?[*]u8, d.base_dies))
-    free(bitcast(?[*]u8, d.queue))
-    free(bitcast(?[*]u8, d.refs))
+    d.queue.free()
+    d.refs.free()
     bytes_patch32(b, start, b.count - start - 4)
 }
 
@@ -838,14 +812,13 @@ fn write_frames(b: *Bytes, s: *Symfile, t: *SymfileTarget, code: ?[*]u8) {
     bytes_align(b, 8)
     bytes_patch32(b, cie, b.count - cie - 4)
 
-    for k in 0..s.nsymbols {
-        sym := &s.symbols!![k]
+    for sym in s.symbols {
         fde := b.count
         bytes_u32(b, 0)
         bytes_u32(b, 0)
         bytes_u64(b, bitcast(u64, code!! + sym.low))
         bytes_u64(b, u64(sym.high - sym.low))
-        b.at[b.count:sym.nframe] = s.frames!![sym.first_frame:sym.nframe]
+        b.at[b.count:sym.nframe] = s.frames[sym.first_frame:sym.nframe]
         b.count += u64(sym.nframe)
         bytes_align(b, 8)
         bytes_patch32(b, fde, b.count - fde - 4)
@@ -872,16 +845,16 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     }
 
     names: u64 = 0
-    for k in 0..s.nsymbols {
-        names += u64(names_get(c.names, c.decls[s.symbols!![k].decl].name).len + ADAPTER_SUFFIX_BYTES + 1)
+    for sym in s.symbols {
+        names += u64(names_get(c.names, c.decls[sym.decl].name).len + ADAPTER_SUFFIX_BYTES + 1)
     }
     paths := strlen(cwd[0..].ptr) + 1
     for f in 0..c.nfiles {
         paths += strlen(c.files[f].path) + 4
     }
-    cap := 1024 + 2 * names + 2 * paths + u64(s.nsymbols) * BYTES_PER_SYMBOL + u64(s.nrows) * BYTES_PER_ROW + u64(s.nframes) + u64(NSECTIONS) * SECTION_HEADER_BYTES + u64(c.ir.code.slots.len) * BYTES_PER_VAR + type_bytes(c) + names_bytes(c.names)
+    cap := 1024 + 2 * names + 2 * paths + u64(s.symbols.len) * BYTES_PER_SYMBOL + u64(s.rows.len) * BYTES_PER_ROW + u64(s.frames.len) + u64(NSECTIONS) * SECTION_HEADER_BYTES + u64(c.ir.code.slots.len) * BYTES_PER_VAR + type_bytes(c) + names_bytes(c.names)
     out := bitcast([*]u8, malloc(cap)!!)
-    decl_lines := bitcast([*]u32, malloc(u64(s.nsymbols) * sizeof(u32) + 1)!!)
+    decl_lines := bitcast([*]u32, malloc(u64(s.symbols.len) * sizeof(u32) + 1)!!)
     b := Bytes.{ .at = out, .count = ELF_HEADER_BYTES }
     offsets: [10]u64
     sizes: [10]u64
@@ -920,8 +893,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     b.at[b.count:SYMBOL_BYTES] = 0
     b.count += SYMBOL_BYTES
     name_at: u32 = 1
-    for k in 0..s.nsymbols {
-        sym := &s.symbols!![k]
+    for sym in s.symbols {
         bytes_u32(&b, name_at)
         bytes_u8(&b, STB_GLOBAL << 4 | STT_FUNC)
         bytes_u8(&b, 0)
@@ -937,8 +909,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
 
     offsets[SECTION_STRTAB] = b.count
     bytes_u8(&b, 0)
-    for k in 0..s.nsymbols {
-        sym := &s.symbols!![k]
+    for sym in s.symbols {
         bytes_name(&b, names_get(c.names, c.decls[sym.decl].name), sym.flags)
     }
     sizes[SECTION_STRTAB] = b.count - offsets[SECTION_STRTAB]
@@ -998,8 +969,7 @@ export fn symfile_write_perf_map(s: *Symfile, c: *Checker, code: ?[*]u8) -> bool
         return false
     }
     w := Writer.{ .file = f!! }
-    for k in 0..s.nsymbols {
-        sym := &s.symbols!![k]
+    for sym in s.symbols {
         n := names_get(c.names, c.decls[sym.decl].name)
         write_hex(&w, u64(bitcast(u64, code!! + sym.low)))
         write(&w, " ")
@@ -1014,9 +984,8 @@ export fn symfile_write_perf_map(s: *Symfile, c: *Checker, code: ?[*]u8) -> bool
 }
 
 export fn symfile_free(s: *Symfile) {
-    free(bitcast(?[*]u8, s.symbols))
-    free(bitcast(?[*]u8, s.rows))
-    free(s.frames)
-    free(bitcast(?[*]u8, s.homes))
-    s.* = Symfile.{}
+    s.symbols.free()
+    s.rows.free()
+    s.frames.free()
+    s.homes.free()
 }

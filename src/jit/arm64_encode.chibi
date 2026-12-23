@@ -824,25 +824,7 @@ fn fmov(as: *Assembler, d: u5, n: u5) {
 }
 
 @noinline fn load_literal(as: *Assembler, reg: u5, bits: u64, dbl: bool) {
-    slot: u32 = if dbl then WIDE_LITERAL else 0
-    n := if as.nliterals < LITERAL_SEARCH then as.nliterals else LITERAL_SEARCH
-    k: u32 = 0
-    while k < n and (as.literals[k].bits != bits or as.literals[k].slot & WIDE_LITERAL != slot) {
-        k += 1
-    }
-    if k == n {
-        k = as.nliterals
-        as.literals = bitcast([*]Literal, jit_grow(bitcast(?[*]u8, as.literals), &as.literals_cap, k + 1, sizeof(Literal))!!)
-        wide := as.wide_literals
-        as.literals[k] = Literal.{
-            .bits = bits,
-            .fixups = 0,
-            .slot = if dbl then WIDE_LITERAL | wide else k - wide,
-        }
-        as.wide_literals = wide + u32(dbl)
-        as.nliterals = k + 1
-    }
-    add_fixup(as, &as.literals[k].fixups)
+    add_fixup(as, &share_literal(as, bits, dbl).fixups)
     put_load_literal(as, .{ .double = dbl, .rt = reg })
 }
 

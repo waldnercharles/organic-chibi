@@ -72,12 +72,8 @@ const HOST_RUNS_CODE := target_arch == .x86_64
 struct Assembler {
     code: [*]u8,
     at: [*]u8,
-    fixups: [*]Fixup = undefined,
-    nfixups: u32,
-    fixups_cap: u32,
-    literals: [*]Literal = undefined,
-    nliterals: u32,
-    literals_cap: u32,
+    fixups: [..]Fixup,
+    literals: [..]Literal,
     wide_literals: u32,
     error: ?[*]u8,
 }

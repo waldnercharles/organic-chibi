@@ -23,7 +23,6 @@ enum
 enum
 {
     SYMBOL_ADAPTER = 1,
-    FRAME_BYTES_PER_SYMBOL = 128,
     NO_LINE = 0xFFFFFFFFu,
 };
 
@@ -66,16 +65,10 @@ typedef struct
 
 typedef struct
 {
-    Symbol *symbols;
-    u32 nsymbols;
-    u32 symbols_cap;
-    SymbolRow *rows;
-    u32 nrows;
-    u32 rows_cap;
-    u8 *frames;
-    u32 nframes;
-    u32 frames_cap;
-    u32 *homes;
+    GROWABLE(Symbol) symbols;
+    GROWABLE(SymbolRow) rows;
+    GROWABLE(u8) frames;
+    GROWABLE(u32) homes;
 } Symfile;
 
 u8 *symfile_write(const Symfile *s, const Checker *c, const SymfileTarget *t, const u8 *code,
