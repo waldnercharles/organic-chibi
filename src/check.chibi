@@ -756,11 +756,15 @@ struct ParamCount {
     open: bool,
 }
 
-struct Frame {
-    body: Body,
-    scope: u32,
+struct ScopeMark {
+    bindings: u32,
     consts: u32,
     placing: u32,
+}
+
+struct Frame {
+    body: Body,
+    scope: ScopeMark,
 }
 
 struct SetGraph {
@@ -6896,6 +6900,16 @@ fn unbind_to(c: *Checker, n: u32) {
     }
 }
 
+@inline fn mark_scope(c: *Checker) -> ScopeMark {
+    return ScopeMark.{ .bindings = u32(c.scope.len), .consts = u32(c.local_consts.len), .placing = c.placing }
+}
+
+@inline fn leave_scope(c: *Checker, mark: ScopeMark) {
+    unbind_to(c, mark.bindings)
+    c.local_consts.resize(mark.consts)
+    c.placing = mark.placing
+}
+
 @inline fn local_type(c: *Checker, file: u32, token: u32, type: TypeId) -> TypeId {
     if !is_held(c, type) and !lays_out(c, file, token, type) {
         return .none
@@ -7937,9 +7951,7 @@ fn needs_settling(c: *Checker, gen: u32, nargs: int) -> bool {
     if c.nclaims != 0 {
         frame.body = c.body
     }
-    frame.scope = u32(c.scope.len)
-    frame.consts = u32(c.local_consts.len)
-    frame.placing = c.placing
+    frame.scope = mark_scope(c)
 
     c.body = Body.{ .code = &c.ir.code, .decl = decl, .code_slot = NO_SLOT, .file = d[decl].file, .home = d[decl].file, .foreign_from = NO_SLOT, .points = u32(c.slot_points.len) }
     c.placing = 0
@@ -7950,9 +7962,7 @@ fn needs_settling(c: *Checker, gen: u32, nargs: int) -> bool {
 }
 
 @inline fn close_frame(c: *Checker, decl: u32, frame: *Frame) {
-    unbind_to(c, frame.scope)
-    c.local_consts.resize(frame.consts)
-    c.placing = frame.placing
+    leave_scope(c, frame.scope)
     c.nclaims -= 1
     c.decls[decl].busy = 0
     if c.nclaims != 0 {
@@ -19710,16 +19720,14 @@ fn for_jumps(kinds: [*]NodeKind, begin: u32, end: u32) -> bool {
     for k in 0..items.count {
         c.rounds += 1
         c.body.round = c.rounds
-        mark := u32(c.scope.len)
-        nconsts := u32(c.local_consts.len)
+        mark := mark_scope(c)
         bind_layout_const(c, file, value, for_element(c, file, token, &items, k))
         if indexed {
             bind_layout_const(c, file, value + 1, for_index(c, &items, k))
         }
         c.stack.reserve(int(end - body + 1))
         walk(c, decl, body, end)
-        unbind_to(c, mark)
-        c.local_consts.resize(nconsts)
+        leave_scope(c, mark)
     }
     c.body.round = outer
     return end
@@ -19814,16 +19822,14 @@ fn close_copies(c: *Checker, reachable: bool) {
         if jumps {
             open_copy(c, loop, reachable)
         }
-        mark := u32(c.scope.len)
-        nconsts := u32(c.local_consts.len)
+        mark := mark_scope(c)
         bind_const(c, file, value, for_element(c, file, token, &items, k))
         if indexed {
             bind_const(c, file, value + 1, for_index(c, &items, k))
         }
         walk(c, decl, block, end)
         _ = c.stack.pop()
-        unbind_to(c, mark)
-        c.local_consts.resize(nconsts)
+        leave_scope(c, mark)
         if jumps {
             emit(c, .end)
         }
@@ -19967,13 +19973,11 @@ fn add_copy(c: *Checker, r: ForCopy) -> u32 {
             .index = for_index(c, &items, k),
             .parent = d[gen].copy,
         })
-        mark := u32(c.scope.len)
-        nconsts := u32(c.local_consts.len)
+        mark := mark_scope(c)
         bind_copy_constants(c, copy)
         d.reserve(d[gen].member_count)
         declare_items(c, file, d[gen].members, d[gen].members + d[gen].member_count, copy, c.files[file].nodes.top_ends[d[gen].members - 1], gen)
-        unbind_to(c, mark)
-        c.local_consts.resize(nconsts)
+        leave_scope(c, mark)
     }
     return true
 }
@@ -20068,15 +20072,7 @@ fn live(c: *Checker, decl: u32) -> bool {
         return
     }
 
-    outer := c.body
-    c.body = Body.{ .code = &c.ir.code, .decl = gen, .code_slot = NO_SLOT, .file = file, .home = file, .foreign_from = NO_SLOT, .points = u32(c.slot_points.len) }
-    d[gen].busy = 1
-    c.claims[c.nclaims] = gen
-    c.nclaims += 1
-    mark := u32(c.scope.len)
-    nconsts := u32(c.local_consts.len)
-    placing := c.placing
-    c.placing = 0
+    frame := open_frame(c, gen)
     if d[gen].copy != 0 {
         bind_copy(c, d[gen].copy)
     }
@@ -20107,13 +20103,8 @@ fn live(c: *Checker, decl: u32) -> bool {
         lose_names(c, gen)
     }
     c.blocked = blocked
-    unbind_to(c, mark)
-    c.local_consts.resize(nconsts)
-    c.placing = placing
-    c.nclaims -= 1
-    d[gen].busy = 0
+    close_frame(c, gen, &frame)
     d[gen].phase = PHASE_CHECKED
-    c.body = outer
     if d[gen].kind == DECL_CHOICE and d[gen].value < FAILED_BRANCH {
         activate(c, gen)
     }
@@ -20248,9 +20239,7 @@ fn check_body(c: *Checker, decl: u32) {
 
     outer := open_body(c, decl, fn_)
     code := c.body.code
-    mark := u32(c.scope.len)
-    nconsts := u32(c.local_consts.len)
-    placing := c.placing
+    mark := mark_scope(c)
     c.placing = 0
     if d[decl].copy != 0 {
         restore_hole(c, decl)
@@ -20306,9 +20295,7 @@ fn check_body(c: *Checker, decl: u32) {
         d[decl].flags.general_call = d[decl].flags.general_call or !c.types[c.body.ret].plain and is_called_generally(c, c.body.ret)
     }
 
-    unbind_to(c, mark)
-    c.local_consts.resize(nconsts)
-    c.placing = placing
+    leave_scope(c, mark)
     close_body(c, decl, &outer, param_slots)
     c.ir.funcs[d[decl].func - 1].failed = c.diags.len != 0 and body_failed(c, file, begin, end, ndiags)
 }
@@ -20327,9 +20314,7 @@ fn check_body(c: *Checker, decl: u32) {
     code := c.body.code
     nlines := code.lines.len
     defer_lines := c.defer_code.lines.len
-    mark := u32(c.scope.len)
-    nconsts := u32(c.local_consts.len)
-    placing := c.placing
+    mark := mark_scope(c)
     if n.copy != 0 {
         bind_copy(c, n.copy)
     }
@@ -20344,9 +20329,7 @@ fn check_body(c: *Checker, decl: u32) {
 
     c.stack.reserve(int(n.end - n.begin + 1))
     walk(c, decl, n.begin, n.end)
-    unbind_to(c, mark)
-    c.local_consts.resize(nconsts)
-    c.placing = placing
+    leave_scope(c, mark)
     if !foreign {
         return
     }
