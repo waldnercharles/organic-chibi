@@ -898,29 +898,51 @@ fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
     return Operand.{ .type = .code, .ref = REF_VALUE | emit_extra(c, .quote, .code, QUOTE_PARSE, words[0..].ptr, 2) }
 }
 
-fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
-    f := &c.files[c.body.file]
-    kinds := f.nodes.kinds
-    if kinds[first + 1] != .name or kinds[first + 2] != .call_args or kinds[end - 1] != .call or end == first + 4 {
-        return 0
-    }
-    token := f.nodes.tokens[first + 1]
-    id := f.tokens.ids[token]
-    callee := c.named[id].decl
-    if callee == 0 and c.named[id].binding == 0 {
-        callee = find_called(c, c.body.file, token)
-    }
-    if callee == 0 or c.decls[callee].kind != DECL_FN {
-        return 0
-    }
-    need(c, callee, c.body.file, token)
-    list := c.types[c.decls[callee].type].arg0
-    for k in 0..c.lists[list] {
-        if TypeId(c.lists[list + 1 + k]) == .code {
-            return callee
+fn takes_code(c: *Checker, decl: u32, index: u32) -> bool {
+    file := c.decls[decl].file
+    if !c.decls[decl].flags.generic {
+        t := c.types[c.decls[decl].type]
+        n := c.lists[t.arg0]
+        if t.arg1 & FN_REST != 0 and index + 1 >= n {
+            return TypeId(c.types[c.lists[t.arg0 + n]].arg0) == .code
         }
+        return index < n and TypeId(c.lists[t.arg0 + 1 + index]) == .code
     }
-    return 0
+
+    kinds := c.files[file].nodes.kinds
+    first := params_first(c, decl)
+    end := params_end(c, decl, first)
+    left := index
+    p := next_param(kinds, first + 1, end)
+    while p != end {
+        type := param_type_end(kinds, p)
+        rest := type != NO_SLOT and kinds[type] == .rest_type
+        if left == 0 or rest {
+            type -= u32(rest)
+            return type != NO_SLOT and kinds[type] == .name and node_name(c, file, type) == .code
+        }
+        left -= 1
+        p = next_param(kinds, p + 1, end)
+    }
+    return false
+}
+
+fn quotes_argument(c: *Checker, callee: u32, index: u32, nargs: u32) -> bool {
+    if !c.decls[callee].flags.overloaded {
+        return takes_code(c, callee, index)
+    }
+    quotes := false
+    m := c.decls[callee].value
+    while m != 0 {
+        if takes_count(c, m, nargs) {
+            if !takes_code(c, m, index) {
+                return false
+            }
+            quotes = true
+        }
+        m = c.decls[m].next
+    }
+    return quotes
 }
 
 fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
@@ -942,6 +964,49 @@ fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
     }
 }
 
+fn count_arguments(f: *ParsedFile, start: u32) -> u32 {
+    n: u32 = 0
+    t := start
+    while f.tokens.kinds[t] != .rparen {
+        t = argument_stop(f, t)
+        t += u32(f.tokens.kinds[t] == .comma)
+        n += 1
+    }
+    return n
+}
+
+fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
+    f := &c.files[c.body.file]
+    kinds := f.nodes.kinds
+    if kinds[first + 1] != .name or kinds[first + 2] != .call_args or kinds[end - 1] != .call or end == first + 4 {
+        return 0
+    }
+    token := f.nodes.tokens[first + 1]
+    id := f.tokens.ids[token]
+    callee := c.named[id].decl
+    if callee == 0 and c.named[id].binding == 0 {
+        callee = find_called(c, c.body.file, token)
+    }
+    if callee == 0 or c.decls[callee].kind != DECL_FN {
+        return 0
+    }
+
+    set := c.decls[callee].flags.overloaded
+    m := if set then c.decls[callee].value else callee
+    while m != 0 {
+        need(c, m, c.body.file, token)
+        m = if set then c.decls[m].next else 0
+    }
+
+    nargs := count_arguments(&c.files[c.body.file], token + 2)
+    for k in 0..nargs {
+        if quotes_argument(c, callee, k, nargs) {
+            return callee
+        }
+    }
+    return 0
+}
+
 @noinline fn quoted_call(c: *Checker, decl: u32, callee: u32, first: u32, end: u32, token: u32) -> Operand {
     file := c.body.file
     if nests_too_deep(c, file, token) {
@@ -950,8 +1015,7 @@ fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
     f := &c.files[file]
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
-    list := c.types[c.decls[callee].type].arg0
-    nparams := c.lists[list]
+    nargs := count_arguments(f, tokens[first + 2] + 1)
     ndiags := u32(c.diags.len)
     outer := begin_dollar(c, decl)
     fence_stack(c, end - first, 0)
@@ -966,7 +1030,7 @@ fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
         while e < end - 1 and tokens[e] < stop {
             e += 1
         }
-        if k < nparams and TypeId(c.lists[list + 1 + k]) == .code and !(kinds[e - 1] in .{.quote, .quote_expr, .comptime, .named_arg}) {
+        if quotes_argument(c, callee, k, nargs) and !(kinds[e - 1] in .{.quote, .quote_expr, .comptime, .named_arg}) {
             open := quote_open(c, file, b, e, 0, 0, .expr)
             quote_sites(c, decl, file, b, e, 0, 0)
             push(c, tokens[b], .code, REF_VALUE | check_emit(c, .quote, .code, QUOTE_CLOSE, open))

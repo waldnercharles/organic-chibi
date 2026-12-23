@@ -750,6 +750,12 @@ struct Outer {
     unread_done: u32,
 }
 
+struct ParamCount {
+    required: u32,
+    total: u32,
+    open: bool,
+}
+
 struct Frame {
     body: Body,
     scope: u32,
@@ -8251,30 +8257,37 @@ fn has_reported(c: *Checker, kind: DiagnosticKind) -> bool {
     c.endless = c.endless and (has_reported(c, .too_deep) or has_reported(c, .copy_depth))
 }
 
-@cold fn refuses_generic_count(c: *Checker, file: u32, token: u32, gen: u32, nargs: int, ndiags: u32) -> bool {
-    kinds := c.files[c.decls[gen].file].nodes.kinds
-    first := params_first(c, gen)
-    end := params_end(c, gen, first)
-    total: u32 = 0
-    required: u32 = 0
-    open := kinds[end - 1] == .variadic
+fn count_params(c: *Checker, decl: u32) -> ParamCount {
+    kinds := c.files[c.decls[decl].file].nodes.kinds
+    first := params_first(c, decl)
+    end := params_end(c, decl, first)
+    n := ParamCount.{ .open = kinds[end - 1] == .variadic }
     i := next_param(kinds, first + 1, end)
     while i != end {
         type_end := param_type_end(kinds, i)
         if type_end != NO_SLOT and kinds[type_end] == .rest_type {
-            open = true
+            n.open = true
         } else {
-            total += 1
-            required += u32(kinds[i] in .{.param, .param_type})
+            n.total += 1
+            n.required += u32(kinds[i] in .{.param, .param_type})
         }
         i = next_param(kinds, i + 1, end)
     }
-    if nargs >= required and (open or nargs <= total) {
+    return n
+}
+
+fn takes_count(c: *Checker, decl: u32, nargs: u32) -> bool {
+    n := count_params(c, decl)
+    return nargs >= n.required and (n.open or nargs <= n.total)
+}
+
+@cold fn refuses_generic_count(c: *Checker, file: u32, token: u32, gen: u32, nargs: int, ndiags: u32) -> bool {
+    if takes_count(c, gen, u32(nargs)) {
         return false
     }
-
+    n := count_params(c, gen)
     drop_errors(c, ndiags)
-    report(c, file, token, if open then DiagnosticKind.arg_count_variadic else DiagnosticKind.arg_count, if open then required else total, u32(nargs))
+    report(c, file, token, if n.open then DiagnosticKind.arg_count_variadic else DiagnosticKind.arg_count, if n.open then n.required else n.total, u32(nargs))
     return true
 }
 
