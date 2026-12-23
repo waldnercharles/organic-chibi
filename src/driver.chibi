@@ -253,7 +253,7 @@ fn main_of(err: *Writer, p: *Program) -> u32 {
             return d
         }
 
-        f := &c.files[c.decls[d].file]
+        f := c.files[c.decls[d].file]
         pos := f.tokens.starts[f.nodes.tokens[c.decls[d].root]]
         write_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
         return 0
@@ -436,7 +436,7 @@ fn put_trap_line(pc: [*]u8) {
     }
 
     c := &p!!.c
-    f := &c.files[c.decls[decl].file]
+    f := c.files[c.decls[decl].file]
     line: u32 = 1
     for i in 0..f.tokens.starts[token] {
         line += u32(f.src[i] == '\n')

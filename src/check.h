@@ -625,8 +625,7 @@ typedef struct
 typedef struct
 {
     const Names *names;
-    const ParsedFile *files;
-    u32 nfiles;
+    GROWABLE(const ParsedFile *) files;
     bool release_fast;
     bool target_read[NTARGETS];
     u32 target[NTARGETS];
@@ -646,7 +645,7 @@ typedef struct
         int64_t len;
         int64_t cap;
     } named;
-    u32 *imports;
+    GROWABLE(u32) imports;
     GROWABLE(Member) members;
     GROWABLE(Member) scratch;
     GROWABLE(u32) lists;
@@ -725,7 +724,6 @@ typedef struct
     u32 place_depth;
     u32 quotes;
     GROWABLE(u32) slot_points;
-    u32 files_cap;
     u32 callbacks[16];
     u32 meta_types[2];
     GROWABLE(GenericArg) generic_args;

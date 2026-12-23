@@ -23378,6 +23378,17 @@ static const Case MEMORY[] = {
       "fn kept() -> Holder\n"
       "const K: Holder = .{ data+16 }\n"
       "const H = ?\n" },
+    { "fn count(n: int) -> int {\n"
+      "    for i in 0..n {\n"
+      "        _ = parse(\"1 + 2\")\n"
+      "    }\n"
+      "    return n\n"
+      "}\n"
+      "const FEW: int = $count(3) + 1\n"
+      "const MANY: int = $count(50) + 1\n",
+      "fn count(n: int) -> int\n"
+      "const FEW: int = 4\n"
+      "const MANY: int = 51\n" },
 };
 
 static const Case C_CALLS[] = {

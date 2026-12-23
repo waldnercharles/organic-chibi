@@ -397,7 +397,7 @@ const GROWABLE_SOURCE := string.[
 ]
 
 fn needs_runtime(c: *Checker) -> bool {
-    for f in 0..c.nfiles {
+    for f in 0..c.files.len {
         if c.files[f].growable {
             return true
         }
@@ -415,7 +415,7 @@ fn prefixed_name(c: *Checker, prefix: string, name: NameId) -> NameId {
 }
 
 fn top_name(c: *Checker, file: u32, s: u32) -> NameId {
-    f := &c.files[file]
+    f := c.files[file]
     root := f.nodes.top_ends[s] - 1
     while f.nodes.kinds[root] in .{.extern, .inline, .noinline, .cold} {
         root -= 1

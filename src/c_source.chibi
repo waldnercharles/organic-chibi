@@ -2095,7 +2095,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         .folded = folded,
         .pending = pending,
     }
-    s.line_starts.resize(c.nfiles)
+    s.line_starts.resize(c.files.len)
 
     put_target_guards(out, c)
     if needs_vector_helpers(&ir.code) {
@@ -2287,7 +2287,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
     for k in 0..c.c_imports.len {
         imp := c.c_imports[k]
         if c.check_imports and imp.source != 0 {
-            f := &c.files[imp.file]
+            f := c.files[imp.file]
             start := f.tokens.starts[imp.path]
             write(out, "#include ")
             write_bytes(out, f.src + start, u64(lexer_token_length(f.src, .string, start)))

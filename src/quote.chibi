@@ -69,7 +69,7 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
 }
 
 @noinline fn quote_locals(c: *Checker, file: u32, begin: u32, end: u32) {
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
     for i in begin..end {
@@ -235,7 +235,7 @@ fn emit_name_part(c: *Checker, o: Operand) {
 }
 
 @noinline fn quote_for(c: *Checker, decl: u32, file: u32, node: u32, first: u32, n: u32) -> u32 {
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
     token := tokens[node] - 1
@@ -378,7 +378,7 @@ fn quote_branch(c: *Checker, decl: u32, file: u32, node: u32, begin: u32, end: u
 
 @noinline fn build_quote(c: *Checker, decl: u32, node: u32) -> u32 {
     file := c.body.file
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
     token := tokens[node]
@@ -452,7 +452,7 @@ fn is_hidden(c: *Checker, slot: u32) -> bool {
 }
 
 @noinline fn check_placed_writes(c: *Checker, file: u32, begin: u32, end: u32, parent: NodeKind) {
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     i := begin
     while i < end {
@@ -588,7 +588,7 @@ fn open_members(c: *Checker) -> CodeKind {
         return true
     }
 
-    f := &c.files[v.file]
+    f := c.files[v.file]
     fits := true
     i := v.begin
     while i < v.end {
@@ -655,7 +655,7 @@ fn open_members(c: *Checker) -> CodeKind {
 }
 
 @noinline fn site_value(c: *Checker, decl: u32, node: u32, last: u32) -> Operand {
-    f := &c.files[c.body.file]
+    f := c.files[c.body.file]
     token := f.nodes.tokens[node]
     k := code_entry(c, c.placing, node)
     if k == NO_SLOT {
@@ -666,7 +666,7 @@ fn open_members(c: *Checker) -> CodeKind {
 }
 
 @noinline fn place_hole(c: *Checker, decl: u32, node: u32) -> u32 {
-    f := &c.files[c.body.file]
+    f := c.files[c.body.file]
     end := closing_node(f.nodes.kinds, node, .hole_start, .hole, .hole)
     k := code_entry(c, c.placing, node)
     if k != NO_SLOT and c.code_entries[k].value.type == .code {
@@ -678,7 +678,7 @@ fn open_members(c: *Checker) -> CodeKind {
 }
 
 @noinline fn place_choice(c: *Checker, decl: u32, node: u32) -> u32 {
-    f := &c.files[c.body.file]
+    f := c.files[c.body.file]
     kinds := f.nodes.kinds
     token := f.nodes.tokens[node]
     end := if kinds[node] == .comptime_for_start then closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for) else choice_end(kinds, node)
@@ -767,7 +767,7 @@ fn token_line(f: *ParsedFile, token: u32) -> u32 {
 }
 
 fn parse_path(c: *Checker, file: u32, token: u32) -> [*]u8 {
-    f := &c.files[file]
+    f := c.files[file]
     n := int(strlen(f.path))
     line := token_line(f, token)
     digits: [10]u8 = undefined
@@ -805,22 +805,11 @@ fn parse_path(c: *Checker, file: u32, token: u32) -> [*]u8 {
 }
 
 fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
-    if c.nfiles == c.files_cap or c.files_cap == 0 {
-        cap := if c.files_cap == 0 then 2 * c.nfiles + 4 else 2 * c.files_cap
-        files := bitcast([*]ParsedFile, malloc(u64(cap) * sizeof(ParsedFile))!!)
-        files[0:c.nfiles] = c.files[0:c.nfiles]
-        if c.files_cap != 0 {
-            free(bitcast(?[*]u8, c.files))
-        }
-        c.files = files
-        c.files_cap = cap
-        $grow(c.imports, u64(cap) * NPACKAGES, u32)
-    }
-    k := c.nfiles
-    c.files[k] = f
-    c.imports[k * NPACKAGES:NPACKAGES] = c.imports[from * NPACKAGES:NPACKAGES]
-    c.nfiles += 1
-    return k
+    kept := bitcast(*ParsedFile, arena_alloc(c.names.arena, sizeof(ParsedFile), alignof(ParsedFile)))
+    kept.* = f
+    c.files.push(kept)
+    c.imports.push_all(c.imports[from * NPACKAGES:NPACKAGES])
+    return u32(c.files.len) - 1
 }
 
 @noinline fn parse_text(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> u32 {
@@ -965,7 +954,7 @@ fn count_arguments(f: *ParsedFile, start: u32) -> u32 {
 }
 
 fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
-    f := &c.files[c.body.file]
+    f := c.files[c.body.file]
     kinds := f.nodes.kinds
     if kinds[first + 1] != .name or kinds[first + 2] != .call_args or kinds[end - 1] != .call or end == first + 4 {
         return 0
@@ -987,7 +976,7 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
         m = if set then c.decls[m].next else 0
     }
 
-    nargs := count_arguments(&c.files[c.body.file], token + 2)
+    nargs := count_arguments(c.files[c.body.file], token + 2)
     for k in 0..nargs {
         if quotes_argument(c, callee, k, nargs) {
             return callee
@@ -1001,7 +990,7 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
     if nests_too_deep(c, file, token) {
         return poison
     }
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
     nargs := count_arguments(f, tokens[first + 2] + 1)

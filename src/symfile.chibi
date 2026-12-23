@@ -282,7 +282,7 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
     b.at[b.count:sizeof([12]u8)] = opcode_lengths[0..]
     b.count += sizeof([12]u8)
     bytes_u8(b, 0)
-    for f in 0..c.nfiles {
+    for f in 0..c.files.len {
         bytes_text(b, c.files[f].path, strlen(c.files[f].path))
         bytes_u8(b, 0)
         bytes_u8(b, 0)
@@ -292,7 +292,7 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
     bytes_patch32(b, header, b.count - header - 4)
 
     starts: [..]LineStarts = .[]
-    starts.resize(c.nfiles)
+    starts.resize(c.files.len)
     align := u32(t.code_align)
     for sym, k in s.symbols {
         decl := sym.decl
@@ -729,7 +729,7 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
 fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strings, code: ?[*]u8, code_size: u64, decl_lines: [*]u32, cwd: [*]u8) {
     unit_file: u32 = 0
     {
-        f := c.nfiles
+        f := u32(c.files.len)
         while f > 0 {
             f -= 1
             if c.files[f].entry {
@@ -847,7 +847,7 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
         names += u64(names_get(c.names, c.decls[sym.decl].name).len + ADAPTER_SUFFIX_BYTES + 1)
     }
     paths := strlen(cwd[0..].ptr) + 1
-    for f in 0..c.nfiles {
+    for f in 0..c.files.len {
         paths += strlen(c.files[f].path) + 4
     }
     cap := 1024 + 2 * names + 2 * paths + u64(s.symbols.len) * BYTES_PER_SYMBOL + u64(s.rows.len) * BYTES_PER_ROW + u64(s.frames.len) + u64(NSECTIONS) * SECTION_HEADER_BYTES + u64(c.ir.code.slots.len) * BYTES_PER_VAR + type_bytes(c) + names_bytes(c.names)

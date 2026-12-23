@@ -173,7 +173,7 @@ fn c_open_entry(c: *Checker, k: u32, cache: *CCache, e: *CEntry) {
         return
     }
     imp := c.c_imports[k]
-    f := &c.files[imp.file]
+    f := c.files[imp.file]
     dir := names_get(c.names, imp.dir)
     e.key.push_all(cache.key[0..])
     e.key.push_all(dir.text[0..dir.len])
@@ -403,7 +403,7 @@ fn c_check_import(c: *Checker, k: u32, cache: *CCache, e: *CEntry, r: *CReader, 
     header := c_check_read(e, r)
     imp := c.c_imports[k]
     if imp.dir == .none {
-        f := &c.files[imp.file]
+        f := c.files[imp.file]
         start := f.tokens.starts[imp.path]
         c_check_searched(e, log, (f.src + start + 1)[0..lexer_token_length(f.src, .string, start) - 2], header)
     }

@@ -599,8 +599,7 @@ struct FinishedItems {
 
 struct Checker {
     names: *Names,
-    files: [*]ParsedFile,
-    nfiles: u32,
+    files: [..]*ParsedFile,
     release_fast: bool,
     target_read: [2]bool,
     target: [2]NameId,
@@ -611,7 +610,7 @@ struct Checker {
     type_map_mask: u32,
     type_map_count: u32,
     named: @soa [..]Named,
-    imports: [*]u32 = undefined,
+    imports: [..]u32,
     members: [..]Member,
     scratch: [..]Member,
     lists: [..]u32,
@@ -684,7 +683,6 @@ struct Checker {
     place_depth: u32,
     quotes: u32,
     slot_points: [..]u32,
-    files_cap: u32,
     callbacks: [EVAL_CALLBACKS]u32,
     meta_types: [2]TypeId,
     generic_args: [..]GenericArg,
@@ -819,16 +817,6 @@ export fn check_error_union_first(c: *Checker, type: TypeId) -> TypeId {
 export fn check_top_bits_type(c: *Checker, vector: TypeId) -> TypeId {
     lanes := c.types[vector].arg1
     return if lanes <= 8 then .u8 else if lanes == 16 then .u16 else if lanes == 32 then .u32 else .u64
-}
-
-@noinline fn resize(p: ?[*]u8, count: u64, size: u64) -> [*]u8 {
-    return realloc(p, count * size)!!
-}
-
-fn grow(list: code, cap: code, T: type) -> code {
-    return $code {
-        $list = bitcast([*]$T, resize(bitcast(?[*]u8, $list), u64($cap), sizeof($T)))
-    }
 }
 
 @cold fn fixed_depth(c: *Checker) -> u32 {
@@ -1128,7 +1116,7 @@ fn list_start(c: *Checker, start: NodeKind) -> int {
 }
 
 fn node_name(c: *Checker, file: u32, node: u32) -> NameId {
-    f := &c.files[file]
+    f := c.files[file]
     return NameId(f.tokens.ids[f.nodes.tokens[node]])
 }
 
@@ -1725,7 +1713,7 @@ fn int_fits(c: *Checker, type: TypeId, value: u32) -> bool {
 }
 
 fn number_literal(c: *Checker, file: u32, token: u32, type: TypeId) -> Operand {
-    f := &c.files[file]
+    f := c.files[file]
     is_float_literal := type == .untyped_float
 
     status: u32 = undefined
@@ -2118,7 +2106,7 @@ fn local_named(c: *Checker, name: u32) -> u32 {
 
 @noinline fn scan_addressed(c: *Checker) {
     decl := c.body.decl
-    f := &c.files[c.decls[decl].file]
+    f := c.files[c.decls[decl].file]
     kinds := f.nodes.kinds
     end := c.decls[decl].root
     for i in c.decls[decl].body + 2..end {
@@ -7471,7 +7459,7 @@ fn subtree_first(kinds: [*]NodeKind, end: u32) -> u32 {
 }
 
 fn is_bare_dollar(c: *Checker, file: u32, end: u32) -> bool {
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     return kinds[end] == .comptime and kinds[end - 1] == .name and kinds[end - 2] == .comptime_start and f.tokens.kinds[f.nodes.tokens[end - 2] + 1] != .lparen
 }
@@ -7964,7 +7952,7 @@ fn params_first(c: *Checker, gen: u32) -> u32 {
 
 fn params_end(c: *Checker, gen: u32, first: u32) -> u32 {
     kinds := c.files[c.decls[gen].file].nodes.kinds
-    return if kinds[first] == .type_params_start then dollar_params_end(kinds, first) else signature_end(&c.files[c.decls[gen].file], first, c.decls[gen].root)
+    return if kinds[first] == .type_params_start then dollar_params_end(kinds, first) else signature_end(c.files[c.decls[gen].file], first, c.decls[gen].root)
 }
 
 fn next_param(kinds: [*]NodeKind, from: u32, end: u32) -> u32 {
@@ -11590,7 +11578,7 @@ fn slice_ptr(c: *Checker, o: Operand, type: TypeId) -> Operand {
 }
 
 fn dot_call_follows(c: *Checker, file: u32, token: u32) -> bool {
-    f := &c.files[file]
+    f := c.files[file]
     if f.tokens.kinds[token + 1] != .lparen or !in_body(c) {
         return false
     }
@@ -11602,7 +11590,7 @@ fn dot_call_follows(c: *Checker, file: u32, token: u32) -> bool {
 }
 
 @cold fn refuse_member(c: *Checker, file: u32, token: u32, type: u32) -> Operand {
-    f := &c.files[file]
+    f := c.files[file]
     id := f.tokens.ids[token]
     if is_soa(c, TypeId(type)) and find_member(c, c.types[soa_row(c, TypeId(type))].arg0, NameId(id)) != NO_SLOT {
         report(c, file, token, .no_column, id, u32(soa_row(c, TypeId(type))))
@@ -12770,7 +12758,7 @@ fn first_result(kinds: [*]NodeKind, list: u32) -> u32 {
 }
 
 @noinline fn declare_results(c: *Checker, file: u32, list: u32) {
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
 
@@ -13112,7 +13100,7 @@ fn add_string(c: *Checker, at: u32, n: u32) -> Operand {
 }
 
 @noinline fn string_literal(c: *Checker, file: u32, token: u32) -> Operand {
-    f := &c.files[file]
+    f := c.files[file]
     start := f.tokens.starts[token]
     s := f.src + start + 1
     raw := lexer_token_length(f.src, .string, start) - 2
@@ -13179,7 +13167,7 @@ fn utf8_value(s: [*]u8, cp: *u32) -> u32 {
 }
 
 @noinline fn char_literal(c: *Checker, file: u32, token: u32) -> Operand {
-    f := &c.files[file]
+    f := c.files[file]
     start := f.tokens.starts[token]
     s := f.src + start + 1
     raw := lexer_token_length(f.src, .char, start) - 2
@@ -14294,7 +14282,7 @@ fn choice_end(kinds: [*]NodeKind, node: u32) -> u32 {
 }
 
 fn drop_between(c: *Checker, file: u32, node: u32, last: u32) {
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     for i in node + 1..last {
         if kinds[i] != .name or !takes_place[kinds[i + 1]] or kinds[i + 1] == .or_else_target {
@@ -15203,7 +15191,7 @@ fn top_switch(c: *Checker) -> *Switch {
 }
 
 @noinline fn find_subject(c: *Checker, file: u32, s: *Switch) {
-    f := &c.files[file]
+    f := c.files[file]
     if f.tokens.kinds[s.token + 1] != .ident or f.tokens.kinds[s.token + 2] != .lbrace {
         return
     }
@@ -16077,7 +16065,7 @@ fn open_for(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     label := pending_label(c, m)
     range := pop(c)
     push(c, token, OPERAND_STMT, 0)
-    f := &c.files[file]
+    f := c.files[file]
     indexed := f.nodes.kinds[node + 1] == .for_index
     if indexed or range.type != OPERAND_RANGE {
         open_items(c, file, node, label, range, indexed)
@@ -16762,7 +16750,7 @@ fn follows_poison(c: *Checker, first: int) -> bool {
 }
 
 @cold fn check_unsupported(c: *Checker, file: u32, node: u32) {
-    f := &c.files[file]
+    f := c.files[file]
     kind := f.nodes.kinds[node]
     list := list_starts[kind] != .none
     m := if list then list_start(c, list_starts[kind]) else c.stack.len - int(node_arity[kind])
@@ -17027,7 +17015,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) ->
 }
 
 fn reads_constant(c: *Checker, file: u32, node: u32, type_in: TypeId) -> bool {
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     type := type_in
     i := node + 1
@@ -17105,7 +17093,7 @@ fn add_callback(c: *Checker, decl: u32) -> u32 {
 }
 
 @noinline fn global_place(c: *Checker, file: u32, node: u32, decl: u32) -> Operand {
-    f := &c.files[file]
+    f := c.files[file]
     token := f.nodes.tokens[node]
     if !in_body(c) {
         report(c, file, token, .variable, 0, 0)
@@ -17178,7 +17166,7 @@ fn target_type(c: *Checker, k: u32) -> TypeId {
 }
 
 fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
-    f := &c.files[file]
+    f := c.files[file]
     if f.nodes.kinds[node + 1] != .field {
         report(c, file, f.nodes.tokens[node], .package_value, 0, 0)
         return poison
@@ -17310,7 +17298,7 @@ fn guarded_decl(c: *Checker, file: u32, token: u32, head: u32) -> u32 {
 }
 
 fn std_package(c: *Checker, file: u32, token: u32) -> u32 {
-    f := &c.files[file]
+    f := c.files[file]
     start := f.tokens.starts[token]
     len := lexer_token_length(f.src, .string, start)
     path := f.src + start
@@ -17333,7 +17321,7 @@ fn is_named(c: *Checker, file: u32, id: u32) -> bool {
 fn makes_names(c: *Checker, gen: u32) -> bool {
     d := &c.decls
     if d[gen].kind == DECL_RUN {
-        f := &c.files[d[gen].file]
+        f := c.files[d[gen].file]
         token := f.nodes.tokens[d[gen].first + 1]
         return !lexer_kind_has_id(f.tokens.kinds[token]) or NameId(f.tokens.ids[token]) != .assert or c.named[u32(NameId.assert)].decl != 0
     }
@@ -17375,8 +17363,8 @@ fn hole_part_end(kinds: [*]NodeKind, begin: u32) -> u32 {
     g.* = GeneratedNames.{}
     open: [..]u32
     depths: [..]u32
-    for f in 0..c.nfiles {
-        file := &c.files[f]
+    for f in 0..u32(c.files.len) {
+        file := c.files[f]
         fns: u32 = 0
         for node in 0..file.count {
             kind := file.nodes.kinds[node]
@@ -17441,7 +17429,7 @@ fn makes_part(c: *Checker, g: *GeneratedNames, text: [*]u8, len: u32) -> bool {
 }
 
 fn makes_text(c: *Checker, g: *GeneratedNames, file: u32, part: u32, text: [*]u8, len: u32) -> bool {
-    f := &c.files[file]
+    f := c.files[file]
     end := hole_part_end(f.nodes.kinds, part)
     last := f.nodes.kinds[end] == .hole
     if end == part + 1 and f.nodes.kinds[part] == .string {
@@ -17502,7 +17490,7 @@ struct Uses {
 }
 
 fn mark_local(c: *Checker, decl: u32, file: u32, node: u32) {
-    f := &c.files[file]
+    f := c.files[file]
     token := f.nodes.tokens[node]
     if lexer_kind_has_id(f.tokens.kinds[token]) {
         c.uses.locals[f.tokens.ids[token]] = decl
@@ -17513,7 +17501,7 @@ fn mark_locals(c: *Checker, decl: u32, begin: u32, end: u32) {
     d := &c.decls
     file := d[decl].file
     kinds := c.files[file].nodes.kinds
-    body := if d[decl].kind == DECL_FN then signature_end(&c.files[file], begin, d[decl].root) else 0
+    body := if d[decl].kind == DECL_FN then signature_end(c.files[file], begin, d[decl].root) else 0
     for node in begin..end {
         kind := kinds[node]
         type_param := node > begin and node < body and kind == .name and kinds[node - 1] == .comptime_start and kinds[node + 1] == .comptime
@@ -17564,7 +17552,7 @@ fn add_uses(c: *Checker, decl: u32, begin: u32, end: u32, level_in: u32) {
     d := &c.decls
     uses := &c.uses
     file := d[decl].file
-    f := &c.files[file]
+    f := c.files[file]
     level := level_in
     for node in begin..end {
         kind := f.nodes.kinds[node]
@@ -19015,7 +19003,7 @@ fn finish_signature(c: *Checker, decl: u32) -> bool {
 @noinline fn set_global(c: *Checker, decl: u32, node: u32) {
     d := &c.decls
     file := d[decl].file
-    f := &c.files[file]
+    f := c.files[file]
     token := f.nodes.tokens[node]
     kind := f.nodes.kinds[node]
 
@@ -19394,7 +19382,7 @@ fn abandon_body(c: *Checker, outer: *Outer) {
 
 fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
     file := c.decls[decl].file
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     if kinds[first] in .{.quote_start, .type_expr_start} {
         return true
@@ -20175,7 +20163,7 @@ fn bind_copy(c: *Checker, copy: u32) -> void {
 
 fn restore_hole(c: *Checker, decl: u32) {
     d := &c.decls
-    f := &c.files[d[decl].file]
+    f := c.files[d[decl].file]
     token := f.nodes.tokens[d[decl].root]
     if f.tokens.kinds[token] == .dollar {
         f.tokens.ids[token] = u32(d[decl].name)
@@ -20252,7 +20240,7 @@ fn report_import_clash(c: *Checker, i: u32) {
             continue
         }
         file := d[decl].file
-        f := &c.files[file]
+        f := c.files[file]
         root := d[decl].root
         _ = comptime_hole(c, gen, hole_of(f.nodes.kinds, f.nodes.tokens, d[decl].first, root))
         name := node_name(c, file, root)
@@ -20372,7 +20360,7 @@ fn generic_signature(c: *Checker, decl: u32) -> bool {
     file := d[decl].file
     kinds := c.files[file].nodes.kinds
     first := d[decl].first
-    for i in first + 1..signature_end(&c.files[file], first, d[decl].root) {
+    for i in first + 1..signature_end(c.files[file], first, d[decl].root) {
         if kinds[i] == .comptime_param or kinds[i] == .comptime and is_bare_dollar(c, file, i) {
             return true
         }
@@ -20453,7 +20441,7 @@ fn check_decl(c: *Checker, decl: u32) {
     if c.diags.len != ndiags {
         return true
     }
-    f := &c.files[file]
+    f := c.files[file]
     for node in begin..end {
         token := f.nodes.tokens[node]
         if f.nodes.kinds[node] == .name and lexer_kind_has_id(f.tokens.kinds[token]) {
@@ -20610,7 +20598,7 @@ fn check_body(c: *Checker, decl: u32) {
     d := &c.decls
     decl := c.entry
     file := d[decl].file
-    f := &c.files[file]
+    f := c.files[file]
     node := d[decl].root
     token := f.nodes.tokens[node]
     base := c.stack.len
@@ -20690,7 +20678,7 @@ fn check_body(c: *Checker, decl: u32) {
 
 @noinline fn declare_entry(c: *Checker, file: u32) {
     d := &c.decls
-    f := &c.files[file]
+    f := c.files[file]
     n := c.entry_items[c.entry_items[0].next]
     begin := n.begin
     root := n.end - 1
@@ -20739,7 +20727,7 @@ fn check_body(c: *Checker, decl: u32) {
         at := d[declared].file
         report(c, at, c.files[at].nodes.tokens[d[declared].root], .main_beside_code, 0, 0)
     }
-    for k in 0..c.nfiles {
+    for k in 0..u32(c.files.len) {
         if c.imports[k * NPACKAGES + u32(NameId.os) - u32(NameId.bits)] != 0 {
             declare_args(c, file, node)
             return
@@ -20891,7 +20879,7 @@ fn add_entry_gen(c: *Checker, owner: u32, gen: u32, file: u32, first: u32, end: 
 }
 
 fn closing_for_item(c: *Checker, file: u32, s: u32) -> u32 {
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     depth: u32 = 0
     k := s + 1
@@ -20915,7 +20903,7 @@ fn add_gen(c: *Checker, gen: u32) {
 }
 
 fn closing_choice_item(c: *Checker, file: u32, s: u32) -> u32 {
-    f := &c.files[file]
+    f := c.files[file]
     kinds := f.nodes.kinds
     depth: u32 = 0
     k := s + 1
@@ -20970,7 +20958,7 @@ fn leading_literal(kinds: [*]NodeKind, first: u32, root: u32) -> u32 {
 
 fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_node: u32, owner: u32) {
     d := &c.decls
-    file := &c.files[f]
+    file := c.files[f]
     kinds := file.nodes.kinds
     tokens := file.nodes.tokens
     placed := copy != 0 and c.copies[copy].code != 0
@@ -21140,7 +21128,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
 
 fn declare(c: *Checker) {
     entry_file: u32 = 0
-    for f in 0..c.nfiles {
+    for f in 0..u32(c.files.len) {
         if c.files[f].entry {
             entry_file = f
         }
@@ -21153,7 +21141,7 @@ fn declare(c: *Checker) {
         add_runtime(c)
     }
 
-    for i in 0..c.nfiles * NPACKAGES {
+    for i in 0..u32(c.imports.len) {
         if c.runtime_file == 0 or i / NPACKAGES != c.runtime_file {
             report_import_clash(c, i)
         }
@@ -21782,9 +21770,11 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
 
     c.* = Checker.{
         .names = names,
-        .files = files,
-        .nfiles = nfiles,
         .target = .[TARGET_OS_HOST, TARGET_ARCH_HOST],
+    }
+    c.files.reserve(nfiles)
+    for f in 0..nfiles {
+        c.files.push_reserved(&files[f])
     }
     c.eval_heap = EVAL_SIZE - EVAL_DATA
     c.named.resize(names.count)
@@ -21793,7 +21783,7 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
 
     c.decls.reserve(cap)
     c.decls.push(Decl.{})
-    c.imports = bitcast([*]u32, calloc(u64(nfiles) * NPACKAGES, sizeof(u32))!!)
+    c.imports.resize(int(nfiles) * NPACKAGES)
     c.entry_items.reserve(16)
     c.entry_items.push(EntryItem.{})
     c.branches.reserve(16)
@@ -22034,7 +22024,7 @@ export fn check_package(c: *Checker) {
         place_zeroed(c)
     }
     nodes: int = 0
-    for f in u32(0)..c.nfiles {
+    for f in 0..c.files.len {
         nodes += c.files[f].count
     }
     reserve_code(&c.ir.code, 2 * nodes)
@@ -22573,10 +22563,10 @@ fn print_location(out: *Writer, c: *Checker, lines: []LineStarts, file: u32, tok
 
 fn write_diagnostics(out: *Writer, c: *Checker) {
     lines: [..]LineStarts = .[]
-    lines.resize(c.nfiles)
+    lines.resize(c.files.len)
     for i in 0..c.diags.len {
         d := c.diags[i]
-        f := &c.files[d.file]
+        f := c.files[d.file]
         write_cstring(out, f.path)
         write(out, ":")
         print_location(out, c, lines, d.file, d.token)
@@ -22632,7 +22622,7 @@ fn write_diagnostics(out: *Writer, c: *Checker) {
                             }
                         }
                         'O' => {
-                            check_print_token(out, c, &c.files[d.origin_file], d.origin_token)
+                            check_print_token(out, c, c.files[d.origin_file], d.origin_token)
                         }
                         'w' => {
                             print_constant(out, c, TypeId(d.arg2), d.arg)
@@ -23268,7 +23258,7 @@ export fn check_free(c: *Checker) {
 
     exacts_free(&c.exacts)
     c.named.free()
-    free(bitcast(?[*]u8, c.imports))
+    c.imports.free()
     c.entry_items.free()
     c.held_imports.free()
     c.branches.free()
@@ -23291,9 +23281,7 @@ export fn check_free(c: *Checker) {
     c.code_stack.free()
     c.code_text.free()
     c.slot_points.free()
-    if c.files_cap != 0 {
-        free(bitcast(?[*]u8, c.files))
-    }
+    c.files.free()
     c.scope.free()
     c.loops.free()
     c.breaks.free()
