@@ -2152,6 +2152,12 @@ TEST_CASE(links_c)
     return true;
 }
 
+#ifdef __x86_64__
+#define BASELINE " -march=x86-64-v2"
+#else
+#define BASELINE ""
+#endif
+
 TEST_CASE(reports_compiler_failure)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -2169,7 +2175,7 @@ TEST_CASE(reports_compiler_failure)
     char big[64], program[64], want[512];
     snprintf(big, sizeof big, "%s/big.chibi", dir);
     snprintf(program, sizeof program, "%s/big", dir);
-    snprintf(want, sizeof want, "chibi: the C compiler failed: " CHIBI_TEST_CC " -std=c11 -O2 -w -o '%s' -x c - -x none '-fno-such-flag' 'it'\\''s'\n", program);
+    snprintf(want, sizeof want, "chibi: the C compiler failed: " CHIBI_TEST_CC " -std=c11 -O2 -w" BASELINE " -o '%s' -x c - -x none '-fno-such-flag' 'it'\\''s'\n", program);
 
     int saved = dup(2);
     int null = open("/dev/null", O_WRONLY);

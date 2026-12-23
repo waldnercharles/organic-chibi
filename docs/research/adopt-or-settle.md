@@ -755,7 +755,7 @@ For old Chibi, the owner agreed to "Odin-style array programming and swizzles, p
 - **A SIMD vector type, separate from arrays,** gives guaranteed registers, lane masks and the intrinsics the lexer needs.
 - **Operator overloading can wait** until the methods sheet. If it comes, Carbon's model, where an operator rewrites to a method call, fits chibi best. Adding it later is additive.
 
-**Own sheet?** Yes. A "vector math and SIMD" sheet should also cover the SIMD intrinsics that self-hosting needs.
+**Own sheet?** Yes. A "vector math and SIMD" sheet should also cover the SIMD intrinsics that self-hosting needs. The intrinsics came first, in [simd-and-builtins.md](simd-and-builtins.md), after which the owner chose arrays as vectors (2026-11-23). The rest is in [vector-math.md](vector-math.md) (2026-12-22).
 
 ### 2.15 Exhaustive switch and open enums (rank 15)
 

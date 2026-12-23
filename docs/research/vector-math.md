@@ -1,0 +1,183 @@
+# Vector math for games, and loops without overlap checks
+
+Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Three questions are open: which arrays take the arithmetic operators (section 3), where the math functions live (section 4), and whether chibi gets `noalias` (section 5). Section 2 holds the measurements, which changed what this step should be.
+
+## 1. What is decided, and what works today
+
+Decided, from [../decisions.md](../decisions.md):
+- Vectors are arrays, and operators work lane by lane on arrays of numbers (2026-11-23). A number beside an array stands for every lane.
+- `==` and `!=` on two arrays give one `bool`, and a matrix `[C, R]f32` is column-major (2026-11-10).
+- `T(x)` converts between a struct and an array whose fields match in order, as in `b2Vec2(v)` and `[2]f32(p)` (2026-11-10).
+
+[adopt-or-settle.md](adopt-or-settle.md) 2.14 recommended element-wise `+`, `-`, `*` and `/` on every fixed array of numbers, and the swizzles `.xyzw` and `.rgba` on arrays of up to four. The owner agreed to "Odin-style array programming and swizzles" for old Chibi (2026-10-20), and hasn't been asked about them for the current language.
+
+Probed at cd3779f, on `x` of the named type:
+
+| Code | Today |
+|---|---|
+| `x *% 3`, `x & 7`, `x >> 1` on `[4]i32`, `[16]u8` and the other 16-byte and 64-byte arrays of integers | works, lane by lane |
+| `x + 1` on `[4]i32` | "supports only the wrapping `+%`, `-%` and `*%` so far" |
+| `x / 2` on `[4]i32` | "`[4]i32` doesn't support `/`" |
+| `x +% 1` on `[3]u32` | "the checker doesn't support this yet" |
+| `x * 2.0`, `-x`, `x == x` on `[4]f32` or `[2]f32` | "the checker doesn't support this yet" |
+| `[4]f32(x)` of a `[4]i32` | "the checker doesn't support this yet" |
+| `[2]f32(w)` and `W(v)` with `struct W { x: f32, y: f32 }` | "expected a value" |
+| `x.x` on `[2]f32` | "`[2]f32` has no member `x`" |
+
+## 2. What the game's loops need
+
+The roadmap gave this step two reasons: the game's film pass, whose loops GCC didn't vectorize without a compiler flag, and math code. The measurements say that the first was a setting of the C compiler, and that float vectors are worth building for the second. All on a Ryzen 9 9900X, one core, release-fast.
+
+### 2.1 The film pass
+
+cel-shooter's film pass softens, grades and grains a 960×720 frame. Milliseconds per frame, same picture in every row:
+
+| C compiler's settings | GCC 16 | clang 22 |
+|---|---|---|
+| `-O2`, as `chibi build` ran it until today | 14.2 | 5.8 |
+| plus overlap checks before a loop | 6.1 | 5.8 |
+| plus the instructions of x86-64-v2 | **4.6** | **3.9** |
+| x86-64-v3 (AVX2) in place of v2 | 3.5 | 2.7 |
+
+GCC vectorizes at `-O2` only where it needs no check at run time ("very-cheap" in [its options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)). When a loop reads one array and writes another, GCC has to test first that the two don't overlap, so it left those loops alone. `-O3` allows the test and gives the same 6.0 ms, but takes 26% longer on the compiler's own C, where the one setting takes 0.1% longer.
+
+Built 2026-12-22, with the bold row as the result:
+- The C that chibi writes asks GCC for `vect-cost-model=dynamic`, `no-trapping-math` and `fp-contract=off`, in a pragma, so C from `chibi c` gets them too. The first allows the overlap test. The second lets GCC compute both sides of a choice between floats, without which `if v < 0.0 then 0.0 else …` keeps a loop scalar: a loop that clamps 2,880 floats went from 0.34 to 0.07 ns per element. The third keeps `a * b + c` two operations on every CPU. Clang does the first two at `-O2`, and C's own pragma already gave it the third.
+- `chibi build` passes `-march=x86-64-v2` on x86-64. `chibi run` and the compiler itself already need it. [Steam's survey](https://store.steampowered.com/hwsurvey/) of November 2026 finds SSE4.2 on 97.84% of its machines and SSE2 on 97.96%, so about one x86-64 machine in 800 lacks it, and AVX2, which v3 needs, on 95.32%. A flag after `--` overrides it: `chibi build game.chibi -- -march=x86-64-v3`.
+
+### 2.2 What a no-overlap promise adds
+
+With the checks allowed, a promise saves only the check. The film pass with a promise on each of its 20 inner loops, in ms per frame: GCC 5.99 to 5.98, clang 5.80 to 5.40. Four small loops, by the length of a row:
+
+| Row length | GCC | clang |
+|---|---|---|
+| 8 to 24 elements | 1.2 to 1.4 times as fast | up to 3 times |
+| 100 and more | 0 to 20% faster | 0 to 20% faster |
+
+Before today's setting a promise made GCC's loops 2 to 3.7 times as fast, which is what cel-shooter's gap 14 saw.
+
+A `noalias` on parameters, as the roadmap planned it, wouldn't reach the film pass anyway: its row pointers are locals, loaded from fields.
+
+### 2.3 Hand-written lanes against a plain loop
+
+The antialiased edge of a disc takes a square root, a clamp and a blend per pixel. Nanoseconds per pixel:
+
+| | GCC, v2 | GCC, v3 | clang, v2 | clang, v3 |
+|---|---|---|---|---|
+| as cel-shooter writes it, with C's `sqrtf` and an `if` around the blend | 3.1 | 3.1 | 1.36 | 0.58 |
+| the same with a square root that GCC recognizes | 2.9 | 0.58 | 1.36 | 0.58 |
+| and without the `if` | 1.47 | 0.73 | 1.12 | 0.56 |
+| four lanes written by hand, in C's vector types | 1.34 | 1.32 | 1.10 | 1.08 |
+
+Lanes written by hand gain 2% to 9% over the best plain loop at v2, and take about twice as long as it at v3, where the C compiler runs eight lanes and the hand-written code still four. What the game's loop lacks is a square root that GCC recognizes: chibi calls C's `sqrtf` through a symbol name, which clang looks through and GCC doesn't.
+
+So float vectors won't make the film pass faster. They make the rest of the game shorter.
+
+## 3. Question 1: which arrays take the operators
+
+cel-shooter's `game.chibi` keeps every position as two numbers. 15 of its 35 functions take an `x` and a `y`. The one that draws a segment of a digit starts like this:
+
+```
+fn fill_segment(dst: *Image, ax: f32, ay: f32, bx: f32, by: f32, half: f32, inset: f32, …) {
+    dx := bx - ax
+    dy := by - ay
+    len := sqrtf(dx * dx + dy * dy)
+    ux := dx / len
+    uy := dy / len
+    nx := -uy * half
+    ny := ux * half
+    near := inset + half
+    far := len - inset - half
+    pts: [12]f32 = .[ax + ux * inset, ay + uy * inset, ax + ux * near + nx, ay + uy * near + ny,
+        ax + ux * far + nx, ay + uy * far + ny, ax + ux * (len - inset), ay + uy * (len - inset),
+        ax + ux * far - nx, ay + uy * far - ny, ax + ux * near - nx, ay + uy * near - ny]
+```
+
+With operators and components on `[2]f32` it becomes:
+
+```
+fn fill_segment(dst: *Image, a: [2]f32, b: [2]f32, half: f32, inset: f32, …) {
+    along := math.normalize(b - a)
+    side := f32.[-along.y, along.x] * half
+    tip := along * inset
+    near := along * (inset + half)
+    pts: [6][2]f32 = .[a + tip, a + near + side, b - near + side, b - tip, b - near - side, a + near - side]
+```
+
+| Option | Arrays | `fill_segment` above | Cost |
+|---|---|---|---|
+| A | `[4]f32`, `[2]f64`, `[16]f32` and `[8]f64`, which fill a register, as the roadmap words it | stays as it is, or carries two unused lanes per point | the smallest change; `[2]f32` and `[3]f32` stay refused |
+| **B** | every one-dimensional array of numbers, of any length | as rewritten | short arrays need padding rules in each backend, long ones a loop |
+| C | B, and structs whose fields are all one number type, such as `b2Vec2` or `SDL_FPoint` | as rewritten, also for C libraries' own types | `struct Money { cents: int }` would multiply by itself without an error |
+
+**I recommend B.** Positions and velocities are two or three numbers in every game, and Odin and WGSL cover exactly these sizes. C can follow later without changing a program. Until then `[2]f32(p)` and `b2Vec2(v)`, decided on 2026-11-10, convert at the calls into a C library.
+
+B brings components with it, as 2.14 recommended:
+- `.x`, `.y`, `.z`, `.w` name the first four elements of an array of up to four numbers, and `.r`, `.g`, `.b`, `.a` name the same four. `v.x` is `v[0]`: it can be assigned and its address can be taken.
+- Several letters of one set give an array: `v.xy`, `c.bgr`, `v.xxxx`. A set of different letters can be assigned: `v.xy = p` and `v.xy += d`. `v.xx = p` is an error, because it writes one element twice.
+
+A two-dimensional `[4, 4]f32` stays outside this step. Its operators wait for the matrix questions on the roadmap's list of decided but unbuilt features.
+
+## 4. Question 2: the math functions
+
+A program calls C's `sqrtf` today, through an `extern fn` or `import "math.h"`. That works for one number, costs a call where the CPU has an instruction, and doesn't take an array.
+
+| Option | How it reads | For | Against |
+|---|---|---|---|
+| A. Lane functions in `std/simd`, C's `math.h` for numbers | `simd.sqrt(v)`, `c.sqrtf(x)` | smallest | two names for one operation; `simd.min(a.x, b.x)` for a plain number reads oddly |
+| **B. A package `std/math`** whose functions take a number or an array of them | `math.sqrt(x)`, `math.sqrt(v)`, `math.clamp(v, 0.0, 1.0)` | one name for each operation, as in WGSL and Odin's `core:math/linalg` | a new package to name and keep |
+| C. Names without an import | `sqrt(x)`, `min(a, b)` | shortest | `min`, `max`, `dot`, `step` and `mix` are names that programs use for their own things, and the builtins moved into packages for that reason on 2026-11-23 |
+
+**I recommend B**, with [WGSL's names](https://www.w3.org/TR/WGSL/) in chibi's spelling, because chibi will write shaders one day and one set of names then works in both:
+
+- per lane: `abs`, `sign`, `min`, `max`, `clamp`, `saturate`, `floor`, `ceil`, `round`, `trunc`, `fract`, `mix`, `step`, `smoothstep`, `sqrt`, `inverse_sqrt`, `pow`, `exp`, `exp2`, `log`, `log2`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`;
+- on a whole vector: `dot`, `cross`, `length`, `distance`, `normalize`;
+- constants: `PI` and `TAU`.
+
+`sqrt`, `abs`, `min`, `max`, `floor`, `ceil` and `trunc` become one to three instructions in every backend. Most of the others are one line of chibi each, such as `mix`: `a + (b - a) * t`. `sin`, `cos`, `exp`, `log`, `pow` and their kin call the C library, one lane at a time, so their last digits can differ between Linux and macOS. A game that replays inputs on another system needs its own versions, and they can take these names' place later.
+
+## 5. Question 3: `noalias`
+
+`noalias` tells the C compiler that two pointers never reach the same memory, so it can vectorize without a check. The word was planned for the film pass, which no longer needs it (section 2).
+
+| Option | How it reads | For | Against |
+|---|---|---|---|
+| A. On pointer parameters, as the roadmap says | `fn soften(noalias dst: [*]u8, src: [*]u8, n: int)` | C's `restrict` and Zig's `noalias`, known to C programmers | doesn't reach pointers loaded from fields; a wrong promise is undefined behavior, and nothing can check it for a `[*]T`, which has no length |
+| **B. Leave it out** until a measured loop needs it | | no way to write a wrong promise; the check costs little on long rows | rows under about 30 elements keep their check: up to 3 times slower with clang |
+| C. On a loop | `@noalias for x in 0..n { … }` | reaches every pointer in the loop, as GCC's `#pragma GCC ivdep` does | the same undefined behavior |
+
+**I recommend B.** Slices could later get a promise that checked builds verify, since a slice knows its length: two slice parameters that overlap would trap. That is the form I would propose if a loop needs one.
+
+Odin has `#no_alias` for parameters. GitHub's search finds it in four files of its library: three in the runtime, on the header of a map or a dynamic array ([core_builtin.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/core_builtin.odin), [core_builtin_soa.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/core_builtin_soa.odin), [dynamic_map_internal.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/dynamic_map_internal.odin)), and one Linux call. Its math and image packages do without.
+
+## 6. What I would build without asking
+
+Each is an ordinary choice for you to change:
+- `+`, `-`, `*`, `/` and unary `-` lane by lane, with `+=` and its kin. On integers they check each lane as they check a number, so an overflow or a division by zero in any lane traps in checked builds. `%` works on integers only. Integer division runs one lane at a time, because neither SSE nor NEON has the instruction.
+- Both sides have the same type, or one is a number that converts to the lanes' type: `v * 2.0`, `2.0 * v`.
+- `==` and `!=` give one `bool`, as decided. `<` on arrays is an error that names `simd.lt`.
+- `simd.lt(a, b)` and its siblings on `[4]f32` give a `[4]u32` whose lanes are all ones or all zeros, as they do for integers, and `simd.select(mask, a, b)` takes `a`'s lane where the mask is set.
+- `[4]f32(v)` converts each lane, with the checks that `f32(x)` has.
+- Each function means what WGSL's function of that name means. `min(a, b)` is `if b < a then b else a`, one instruction on x86-64, so it gives `a` when either is a NaN. `round` takes halves to the even number, as WGSL, C# and [Unity](https://docs.unity3d.com/ScriptReference/Mathf.Round.html) do, also in one instruction, while C's `roundf` takes them away from zero: `math.round(2.5)` is 2, and `math.floor(x + 0.5)` always rounds up.
+- No fused multiply-add. x86-64-v2 has no instruction for it, and C's `fmaf` then computes it in software, many times slower than `a * b + c`.
+- Layout doesn't change: `[3]f32` stays 12 bytes with 4-byte alignment. In registers it takes four lanes, and the unused one never traps.
+
+The refactor that follows each feature finds little here, because the compiler has almost no float code. cel-shooter's gaps 2 and 14 can close after this step.
+
+## 7. Prior art
+
+| | Operators on | Components | Comparison gives | Math on vectors |
+|---|---|---|---|---|
+| [Odin](https://odin-lang.org/docs/overview/#array-programming) | any fixed array of numbers, and a scalar beside one | `xyzw`, `rgba` on arrays of up to 4 ([swizzles](https://odin-lang.org/docs/overview/#swizzle-operations)) | one `bool` for `==` | `linalg.min`, `clamp`, `sqrt`, `floor` and `lerp` take a number or an array ([extended.odin](https://github.com/odin-lang/Odin/blob/master/core/math/linalg/extended.odin)) |
+| [Zig](https://ziglang.org/documentation/master/#Vectors) | `@Vector(n, T)`, a type apart from arrays; no scalar beside a vector | none | a vector of `bool` | `@min`, `@sqrt` and the other builtins take either |
+| [C3](https://c3-lang.org/language-common/vectors/) | vector types `float[<4>]`; a scalar widens | `xyzw`, `rgba`, and `b.xy = b.zw` | methods such as `.comp_lt(other)` | methods such as `.dot(other)`, `.length()` and `.lerp(other, t)` |
+| [WGSL](https://www.w3.org/TR/WGSL/) | `vec2` to `vec4` and matrices | `xyzw`, `rgba`, never mixed; assigning several needs an extension | a vector of `bool` | each per-lane function takes a scalar or a vector |
+
+What B takes: Odin's rule for arrays, WGSL's names and its rule against mixing `xy` with `rg`, C3's assignment to several components. What it leaves out: Zig's separate vector type, which the 2026-11-23 decision already ruled out, and Odin's matrix type.
+
+## 8. Not verified
+
+- How often Zig's own library uses `noalias`: the copy at hand holds only part of it.
+- GCC's manual advises against its `optimize` attribute outside debugging, and the pragma works by the same mechanism. Checked instead: GCC 16.2.1 gives the same 1,328,434 bytes for the compiler's own C with the pragma as with the flags, and GCC 13.3 passes the test suite with it.
+- MSVC, which chibi doesn't target yet, has neither the pragma nor `-march`.
+- Everything here ran on one CPU. arm64 has no overlap-check difference to measure with clang, and GCC on arm64 wasn't timed.

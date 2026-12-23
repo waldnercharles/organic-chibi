@@ -300,7 +300,11 @@ fn build_program(err: *Writer, c: *Checker, o: *Options) -> bool {
     m := Writer.{ .file = stream!! }
     cc := getenv("CC")
     write_cstring(&m, if cc and cc.* != 0 then bitcast([*]u8, cc) else "cc")
-    write(&m, " -std=c11 -O2 -w -o")
+    write(&m, " -std=c11 -O2 -w")
+    if c.target[TARGET_ARCH] == .x86_64 {
+        write(&m, " -march=x86-64-v2")
+    }
+    write(&m, " -o")
     put_quoted(&m, o.output!!, strlen(o.output))
     write(&m, " -x c - -x none")
     for i in 0..o.ncc_args {
