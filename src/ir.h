@@ -112,35 +112,18 @@ typedef struct
 
 typedef struct
 {
-    u32 *offsets;
-    u32 count;
-    u32 cap;
-} IrRelocs;
-
-typedef struct
-{
     IrCode code;
-    IrFunc *funcs;
-    u32 nfuncs;
-    u32 funcs_cap;
-    u8 *data;
-    u32 ndata;
-    u32 data_cap;
-    IrRelocs data_relocs;
-    u8 *globals;
-    u32 nglobals;
-    u32 globals_cap;
+    GROWABLE(IrFunc) funcs;
+    GROWABLE(u8) data;
+    GROWABLE(u32) data_relocs;
+    GROWABLE(u8) globals;
     u32 globals_size;
-    IrRelocs global_relocs;
-    u32 *callbacks;
-    u32 ncallbacks;
-    u32 callbacks_cap;
+    GROWABLE(u32) global_relocs;
+    GROWABLE(u32) callbacks;
     u32 nexports;
-    u32 *objects;
-    u32 nobjects;
-    u32 objects_cap;
+    GROWABLE(u32) objects;
 } Ir;
 
-void ir_relocate(u8 *image, IrRelocs relocs, const u8 *data);
+void ir_relocate(u8 *image, const u32 *relocs, u32 count, const u8 *data);
 
 #endif

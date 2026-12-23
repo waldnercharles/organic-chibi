@@ -44,11 +44,9 @@ struct Source {
     skip: u32,
     open: bool,
     formats: [*]FormatSlot,
-    format_ops: [*]u32,
+    format_ops: [..]u32,
     folded: [*]u32,
     pending: [*]u32,
-    nformat_ops: u32,
-    format_ops_cap: u32,
     nformats: u32,
 }
 
@@ -423,21 +421,12 @@ fn put_object_type(s: *Source, type: TypeId) {
     }
 }
 
-fn add_format_op(s: *Source, op: u32) {
-    if s.nformat_ops == s.format_ops_cap {
-        s.format_ops_cap *= 2
-        $grow(s.format_ops, s.format_ops_cap, u32)
-    }
-    s.format_ops[s.nformat_ops] = op
-    s.nformat_ops += 1
-}
-
 @noinline fn parse_format(s: *Source, format: [*]u8) -> FormatSlot {
-    first := s.nformat_ops
+    first := u32(s.format_ops.len)
     k: u32 = 0
     while format[k] != 0 {
         if format[k] == '%' {
-            add_format_op(s, u32(format[k + 1]))
+            s.format_ops.push(u32(format[k + 1]))
             k += 2
             continue
         }
@@ -446,11 +435,11 @@ fn add_format_op(s: *Source, op: u32) {
             k += 1
         }
         assert(k < 4096)
-        add_format_op(s, start << 8 | (k - start) << 20)
+        s.format_ops.push(start << 8 | (k - start) << 20)
     }
     s.nformats += 1
     assert(s.nformats < FORMAT_SLOTS / 2)
-    return FormatSlot.{ .key = bitcast(u64, format), .first = first, .count = s.nformat_ops - first }
+    return FormatSlot.{ .key = bitcast(u64, format), .first = first, .count = u32(s.format_ops.len) - first }
 }
 
 fn format_of(s: *Source, format: [*]u8) -> FormatSlot {
@@ -703,20 +692,20 @@ fn put_string_byte(out: *Writer, b: u8) {
     out.len += 4
 }
 
-fn put_bytes(out: *Writer, bytes: ?[*]u8, n: u32) {
+fn put_bytes(out: *Writer, bytes: []u8) {
     write(out, "\n    \"")
-    for i in 0..n {
+    for byte, i in bytes {
         if i != 0 and i % BYTES_PER_LINE == 0 {
             write(out, "\"\n    \"")
         }
-        put_string_byte(out, bytes!![i])
+        put_string_byte(out, byte)
     }
     write_byte(out, '"')
 }
 
-fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, size: u32, relocs: IrRelocs) {
+fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: []u8, size: u32, relocs: []u32) {
     out := s.out
-    if relocs.count == 0 {
+    if relocs.len == 0 {
         write(out, "\nstatic ")
         write_cstring(out, qualifier)
         write(out, "uint8_t chibi_")
@@ -725,9 +714,9 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
         write(out, "[")
         write_u64(out, size)
         write(out, "] CHIBI_NONSTRING __attribute__((aligned(16)))")
-        if n != 0 {
+        if bytes.len != 0 {
             write(out, " =")
-            put_bytes(out, bytes, n)
+            put_bytes(out, bytes)
         }
         write(out, ";\n")
         return
@@ -737,8 +726,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
     write_cstring(out, qualifier)
     write(out, "struct {\n")
     at: u32 = 0
-    for k in 0..relocs.count {
-        slot := relocs.offsets[k]
+    for slot in relocs {
         assert(slot % 8 == 0)
         assert(slot >= at)
         if slot > at {
@@ -766,15 +754,13 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
     write_cstring(out, what)
     write(out, " __attribute__((aligned(16))) = {")
     at = 0
-    for k in 0..relocs.count {
-        slot := relocs.offsets[k]
+    for slot in relocs {
         if slot > at {
-            put_bytes(out, bytes!! + at, slot - at)
+            put_bytes(out, bytes[at..slot])
             write_byte(out, ',')
         }
 
-        offset: u64 = undefined
-        offset = mem.unaligned_load(u64, bytes!! + slot)
+        offset := mem.unaligned_load(u64, bytes.ptr + slot)
         write(out, "\n    (const uint8_t *)&chibi_")
         write(out, s.prefix)
         write(out, "data + ")
@@ -783,7 +769,8 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: ?[*]u8, n: u32, 
         at = slot + 8
     }
     if size > at {
-        put_bytes(out, bytes!! + at, if n > at then n - at else 0)
+        tail := if at < bytes.len then int(at) else bytes.len
+        put_bytes(out, bytes[tail..])
     }
     write(out, "\n};\n")
 }
@@ -2045,7 +2032,7 @@ fn mark_reached_structs(s: *Source, needed: [*]u8) {
     }
 
     ir := &c.ir
-    for f in 0..ir.nfuncs {
+    for f in 0..ir.funcs.len {
         if s.reach.funcs[f] {
             slots := ir.code.slots.ptr + ir.funcs[f].first_slot
             for k in 0..ir.funcs[f].nslots {
@@ -2069,11 +2056,9 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
 
     ir := &c.ir
     cap: u32 = 1
-    for f in u32(0)..ir.nfuncs {
-        cap = if ir.funcs[f].count + 1 > cap then ir.funcs[f].count + 1 else cap
-    }
     nslots: u32 = 1
-    for f in u32(0)..ir.nfuncs {
+    for f in 0..ir.funcs.len {
+        cap = if ir.funcs[f].count + 1 > cap then ir.funcs[f].count + 1 else cap
         nslots = if ir.funcs[f].nslots > nslots then ir.funcs[f].nslots else nslots
     }
     nnames := c.names.count
@@ -2109,8 +2094,6 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         .name_counts = name_counts,
         .name_kinds = name_kinds,
         .formats = bitcast([*]FormatSlot, calloc(FORMAT_SLOTS, sizeof(FormatSlot))!!),
-        .format_ops = bitcast([*]u32, malloc(1024 * sizeof(u32))!!),
-        .format_ops_cap = 1024,
         .folded = folded,
         .pending = pending,
     }
@@ -2134,7 +2117,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         }
     }
     free(bitcast(?[*]u8, needed))
-    for f in 0..ir.nfuncs {
+    for f in 0..ir.funcs.len {
         if !reach.funcs[f] {
             continue
         }
@@ -2146,15 +2129,15 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         }
     }
     free(bitcast(?[*]u8, seen))
-    if reach.ndata != 0 {
-        put_memory(&s, "const ", "data", reach.data, reach.ndata, reach.ndata, reach.relocs)
+    if reach.data.len != 0 {
+        put_memory(&s, "const ", "data", reach.data, u32(reach.data.len), reach.relocs)
     }
     if ir.globals_size != 0 {
-        put_memory(&s, "", "globals", reach.globals, ir.nglobals, ir.globals_size, ir.global_relocs)
+        put_memory(&s, "", "globals", reach.globals, ir.globals_size, ir.global_relocs)
     }
 
     write(out, "\n")
-    for f in 0..ir.nfuncs {
+    for f in 0..ir.funcs.len {
         if !reach.funcs[f] {
             continue
         }
@@ -2178,13 +2161,12 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         put_c_signature(&s, ir.callbacks[k])
         put_symbol(&s, ir.callbacks[k])
     }
-    for k in 0..ir.ncallbacks {
-        decl := ir.callbacks[k]
+    for decl, k in ir.callbacks {
         if c.decls[decl].body != NO_BODY and reach.funcs[c.decls[decl].func - 1] {
             put_adapter(&s, decl, k < ir.nexports)
         }
     }
-    for f in 0..ir.nfuncs {
+    for f in 0..ir.funcs.len {
         if reach.funcs[f] {
             put_function(&s, &ir.funcs[f])
         }
@@ -2201,7 +2183,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     free(bitcast(?[*]u8, s.formats))
     free(bitcast(?[*]u8, folded))
     free(bitcast(?[*]u8, pending))
-    free(bitcast(?[*]u8, s.format_ops))
+    s.format_ops.free()
     free(bitcast(?[*]u8, name_counts))
     free(bitcast(?[*]u8, name_marks))
     free(bitcast(?[*]u8, slot_names))
@@ -2280,8 +2262,8 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
             depth = c_source_push_type(stack, depth, seen, d[decl].type)
         }
     }
-    for k in 0..ir.ncallbacks {
-        depth = c_source_push_type(stack, depth, seen, d[ir.callbacks[k]].type)
+    for decl in ir.callbacks {
+        depth = c_source_push_type(stack, depth, seen, d[decl].type)
     }
     while depth != 0 {
         depth -= 1

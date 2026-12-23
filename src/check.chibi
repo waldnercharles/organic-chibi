@@ -9195,34 +9195,32 @@ fn many_argument(c: *Checker, file: u32, name: NameId, m: int) -> bool {
 
 fn reserve_bytes(c: *Checker, file: u32, token: u32, size: u64, align: u32) -> u32 {
     ir := &c.ir
-    at := (ir.ndata + align - 1) & ~(align - 1)
+    at := (u32(ir.data.len) + align - 1) & ~(align - 1)
     if size > u64(DATA_LIMIT - at) {
         report(c, file, token, .data_too_large, 0, 0)
         return NO_SLOT
     }
 
-    end := at + u32(size)
-    if end >= ir.data_cap {
-        ir.data_cap = 2 * end + 64
-        ir.data = bitcast([*]u8, resize(ir.data, u64(ir.data_cap), 1))
-    }
-    if ir.nobjects == ir.objects_cap {
-        ir.objects_cap *= 2
-        $grow(ir.objects, ir.objects_cap, u32)
-    }
-    ir.objects[ir.nobjects] = at
-    ir.nobjects += 1
-    ir.ndata = end
+    _ = ir.data.extend(int(u64(at) + size) - ir.data.len)
+    ir.objects.push(at)
     return at
 }
 
 fn reserve_data(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
-    from := c.ir.ndata
+    from := c.ir.data.len
     at := reserve_bytes(c, file, token, check_type_size(c, type), check_type_align(c, type))
     if at != NO_SLOT {
-        c.ir.data[from:c.ir.ndata - from] = 0
+        c.ir.data[from..] = 0
     }
     return at
+}
+
+fn image_bytes(c: *Checker, global: bool) -> [*]u8 {
+    return if global then c.ir.globals.ptr else c.ir.data.ptr
+}
+
+fn image_relocs(c: *Checker, global: bool) -> *[..]u32 {
+    return if global then &c.ir.global_relocs else &c.ir.data_relocs
 }
 
 @noinline fn put_flagged(c: *Checker, to: [*]u8, type: TypeId, v: Operand) {
@@ -9340,7 +9338,7 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: TypeId) -> TypeId {
         if at == NO_SLOT {
             return poison
         }
-        to := c.ir.data + at
+        to := c.ir.data.ptr + at
         put_bits(c, to, type, value)
         put_bits(c, to + check_field_offset(c, field_layout(c, decl, first + 1)), .bool, overflowed)
         return Operand.{ .type = tuple, .ref = at }
@@ -12106,11 +12104,11 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
         return Operand.{ .type = type, .ref = u32(at) }
     }
     if type == .string {
-        from := c.ir.data + at
+        from := c.ir.data.ptr + at
         return string_constant(c, file, token, mem.unaligned_load(u64, from), mem.unaligned_load(u64, from + 8))
     }
     if type == .type_value {
-        return type_constant(c, file, token, mem.unaligned_load(u64, c.ir.data + at))
+        return type_constant(c, file, token, mem.unaligned_load(u64, c.ir.data.ptr + at))
     }
     size := check_type_size(c, type)
     bits: u64 = 0
@@ -12983,27 +12981,20 @@ fn literal_fields(c: *Checker, file: u32, m: int, type: TypeId, token: u32, item
     return true
 }
 
-fn add_reloc(r: *IrRelocs, at: u32) {
-    if r.count == r.cap {
-        r.cap = if r.cap != 0 then r.cap * 2 else 64
-        $grow(r.offsets, r.cap, u32)
-    }
-
-    k := r.count
-    r.count += 1
-    while k != 0 and r.offsets[k - 1] > at {
-        r.offsets[k] = r.offsets[k - 1]
+fn add_reloc(relocs: *[..]u32, at: u32) {
+    k := relocs.len
+    while k != 0 and relocs[k - 1] > at {
         k -= 1
     }
-    r.offsets[k] = at
+    relocs.insert(k, at)
 }
 
-fn first_reloc(r: *IrRelocs, at: u64) -> u32 {
-    lo: u32 = 0
-    hi := r.count
+fn first_reloc(relocs: []u32, at: u64) -> int {
+    lo := 0
+    hi := relocs.len
     while lo < hi {
         mid := lo + (hi - lo) / 2
-        if u64(r.offsets[mid]) < at {
+        if u64(relocs[mid]) < at {
             lo = mid + 1
         } else {
             hi = mid
@@ -13013,8 +13004,8 @@ fn first_reloc(r: *IrRelocs, at: u64) -> u32 {
 }
 
 fn put_data(c: *Checker, global: bool, at: u32, type: TypeId, v: Operand) {
-    to := (if global then c.ir.globals else c.ir.data) + at
-    relocs := if global then &c.ir.global_relocs else &c.ir.data_relocs
+    to := image_bytes(c, global) + at
+    relocs := image_relocs(c, global)
     if v.type == .untyped_string {
         offset := u64(c.strings[value_of(v)].offset)
         mem.unaligned_store(to, offset)
@@ -13036,9 +13027,9 @@ fn put_data(c: *Checker, global: bool, at: u32, type: TypeId, v: Operand) {
     to[0:size] = c.ir.data[from:size]
 
     own := &c.ir.data_relocs
-    end := first_reloc(own, u64(from) + size)
-    for k in first_reloc(own, u64(from))..end {
-        add_reloc(relocs, at + (own.offsets[k] - from))
+    end := first_reloc(own.*, u64(from) + size)
+    for k in first_reloc(own.*, u64(from))..end {
+        add_reloc(relocs, at + (own[k] - from))
     }
 }
 
@@ -13126,7 +13117,7 @@ fn add_string(c: *Checker, at: u32, n: u32) -> Operand {
         return poison
     }
 
-    to := c.ir.data + at
+    to := c.ir.data.ptr + at
     n: u32 = 0
     k: u32 = 0
     while true {
@@ -13143,8 +13134,8 @@ fn add_string(c: *Checker, at: u32, n: u32) -> Operand {
         len := escape_value(s + k, &cp)
         if len == 0 {
             report(c, file, token, .surrogate, 0, 0)
-            c.ir.ndata = at
-            c.ir.nobjects -= 1
+            c.ir.data.resize(at)
+            _ = c.ir.objects.pop()
             return poison
         }
         if s[k + 1] == 'u' {
@@ -13156,7 +13147,7 @@ fn add_string(c: *Checker, at: u32, n: u32) -> Operand {
         k += len
     }
     to[n] = 0
-    c.ir.ndata = at + n + 1
+    c.ir.data.resize(int(at + n + 1))
     return add_string(c, at, n)
 }
 
@@ -13238,7 +13229,7 @@ fn constant_data(c: *Checker, file: u32, token: u32, first: int, n: int, type: T
 
     size := check_type_size(c, elem)
     for k in 0..n {
-        put_bits(c, c.ir.data + at + u64(k) * size, elem, c.stack[first + k].operand)
+        put_bits(c, c.ir.data.ptr + at + u64(k) * size, elem, c.stack[first + k].operand)
     }
     return at
 }
@@ -13737,20 +13728,14 @@ fn reserve_global(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
     ir := &c.ir
     size := global_size(c, type)
     align := check_type_align(c, type)
-    at := (ir.nglobals + align - 1) & ~(align - 1)
+    at := (u32(ir.globals.len) + align - 1) & ~(align - 1)
     used := u64(at) + u64(c.zeroed) + 16
     if used > GLOBALS_LIMIT or size > GLOBALS_LIMIT - used {
         report(c, file, token, .globals_too_large, 0, 0)
         return NO_SLOT
     }
 
-    end := at + u32(size)
-    if end >= ir.globals_cap {
-        ir.globals_cap = if end < GLOBALS_LIMIT / 2 then 2 * end + 64 else GLOBALS_LIMIT
-        ir.globals = bitcast([*]u8, resize(ir.globals, u64(ir.globals_cap), 1))
-    }
-    ir.globals[ir.nglobals:end - ir.nglobals] = 0
-    ir.nglobals = end
+    ir.globals.resize(int(u64(at) + size))
     return at
 }
 
@@ -13758,7 +13743,7 @@ fn reserve_zeroed(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
     size := global_size(c, type)
     align := check_type_align(c, type)
     at := (c.zeroed + align - 1) & ~(align - 1)
-    used := u64(at) + u64(c.ir.nglobals) + 16
+    used := u64(at) + u64(c.ir.globals.len) + 16
     if used > GLOBALS_LIMIT or size > GLOBALS_LIMIT - used {
         report(c, file, token, .globals_too_large, 0, 0)
         return NO_SLOT
@@ -13775,7 +13760,7 @@ fn reserve_zeroed(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
     } else if m.value < MEMBER_NONE and m.value & MEMBER_STRING != 0 {
         put_data(c, global, u32(field), m.type, Operand.{ .type = .untyped_string, .ref = m.value & REF_INDEX })
     } else if m.value < MEMBER_NONE {
-        put_bits(c, (if global then c.ir.globals else c.ir.data) + field, m.type, Operand.{ .type = m.type, .ref = m.value })
+        put_bits(c, image_bytes(c, global) + field, m.type, Operand.{ .type = m.type, .ref = m.value })
     } else {
         put_defaults(c, global, field, m.type)
     }
@@ -13800,7 +13785,7 @@ fn reserve_zeroed(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
 
 fn put_defaults(c: *Checker, global: bool, at: u64, type: TypeId) -> void {
     if is_packed(c, type) {
-        put_bits(c, (if global then c.ir.globals else c.ir.data) + at, type, zero_value(c, type))
+        put_bits(c, image_bytes(c, global) + at, type, zero_value(c, type))
         return
     }
     if is_array(c, type) {
@@ -13887,8 +13872,8 @@ fn constant_item(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -
         }
     }
 
-    while adopt and c.ir.objects[c.ir.nobjects - 1] > first {
-        c.ir.nobjects -= 1
+    while adopt and c.ir.objects[c.ir.objects.len - 1] > first {
+        _ = c.ir.objects.pop()
     }
     at := if !ok then NO_SLOT else if adopt then first else reserve_data(c, file, token, type)
     {
@@ -14235,15 +14220,6 @@ fn result_value(c: *Checker, file: u32, node: u32) -> Operand {
     }
 
     emit_return(c, file, v_token, v, ret)
-}
-
-fn check_grow(p_in: [*]u8, cap: *u32, need: u32, size: u64) -> [*]u8 {
-    p := p_in
-    if need > cap.* {
-        cap.* = need * 2
-        p = realloc(p, u64(cap.*) * size)!!
-    }
-    return p
 }
 
 fn append_code(to: *IrCode, from: *IrCode, first: u32, first_extra: u32, first_slot: u32, first_const: u32, first_line: u32) {
@@ -17097,15 +17073,10 @@ fn const_operand(c: *Checker, k: u32) -> Operand {
 }
 
 fn add_callback(c: *Checker, decl: u32) -> u32 {
-    ir := &c.ir
-    if ir.ncallbacks == ir.callbacks_cap {
-        ir.callbacks_cap = if ir.callbacks_cap != 0 then ir.callbacks_cap * 2 else 16
-        $grow(ir.callbacks, ir.callbacks_cap, u32)
-    }
-    ir.callbacks[ir.ncallbacks] = decl
-    ir.ncallbacks += 1
-    c.decls[decl].value = ir.ncallbacks
-    return ir.ncallbacks
+    c.ir.callbacks.push(decl)
+    k := u32(c.ir.callbacks.len)
+    c.decls[decl].value = k
+    return k
 }
 
 @noinline fn callback(c: *Checker, file: u32, token: u32, decl: u32, to: TypeId) -> Operand {
@@ -19135,7 +19106,7 @@ fn flush_deferred(c: *Checker) {
     ir := &c.ir
     code := &ir.code
     deferred := &c.deferred
-    for i in c.flushed..ir.nfuncs {
+    for i in c.flushed..ir.funcs.len {
         ir.funcs[i].first += u32(code.ops.len)
         ir.funcs[i].first_extra += u32(code.extra.len)
         ir.funcs[i].first_slot += u32(code.slots.len)
@@ -19144,7 +19115,7 @@ fn flush_deferred(c: *Checker) {
     }
     append_code(code, deferred, 0, 0, 0, 0, 0)
     clear_code(deferred)
-    c.flushed = ir.nfuncs
+    c.flushed = u32(ir.funcs.len)
 }
 
 @inline fn finish_ir(c: *Checker, decl: u32, nparams: u32) -> u32 {
@@ -19181,17 +19152,16 @@ fn flush_deferred(c: *Checker) {
         fn_.first_const = u32(deferred.consts.len)
         fn_.first_line = u32(deferred.lines.len)
         append_code(deferred, code, b.first, b.first_extra, b.first_slot, b.first_const, b.first_line)
-    } else if ir.nfuncs > c.flushed {
+    } else if ir.funcs.len > c.flushed {
         flush_deferred(c)
     }
 
-    ir.funcs = bitcast([*]IrFunc, check_grow(bitcast([*]u8, ir.funcs), &ir.funcs_cap, ir.nfuncs + 1, sizeof(IrFunc)))
-    ir.funcs[ir.nfuncs] = fn_
-    ir.nfuncs += 1
+    ir.funcs.push(fn_)
+    nfuncs := u32(ir.funcs.len)
     if code == &ir.code {
-        c.flushed = ir.nfuncs
+        c.flushed = nfuncs
     }
-    return ir.nfuncs
+    return nfuncs
 }
 
 fn reserve_code(code: *IrCode, n: int) {
@@ -19541,7 +19511,7 @@ fn keep_string(c: *Checker, e: *Evaluator, decl: u32, token: u32, p: u64, n: u64
         return poison
     }
 
-    data := c.ir.data
+    data := c.ir.data.ptr
     if n != 0 and inside {
         data[at:n] = data[p - bitcast(u64, e.memory):n]
     } else if n != 0 {
@@ -19586,7 +19556,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     size := if aggregate then check_type_size(c, type) else 0
     if c.diags.len == ndiags and !run and !(value and evaluates_to(c, type)) {
         report(c, file, token, if value then DiagnosticKind.eval_result else DiagnosticKind.not_value, 0, u32(type))
-    } else if size > u64(DATA_LIMIT - c.ir.ndata) {
+    } else if size > u64(DATA_LIMIT - c.ir.data.len) {
         report(c, file, token, .data_too_large, 0, 0)
     } else if place and !aggregate {
         v = check_convert(c, file, token, v, type)
@@ -19893,7 +19863,7 @@ fn string_constant(c: *Checker, file: u32, token: u32, p: u64, n: u64) -> Operan
     if at == NO_SLOT {
         return poison
     }
-    data := c.ir.data
+    data := c.ir.data.ptr
     if n != 0 {
         data[at:n] = data[p:n]
     }
@@ -21872,20 +21842,13 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
     c.paths.reserve(64)
     c.tests.reserve(64)
     c.addressed.reserve(16)
-    c.ir.funcs_cap = 64
-    c.ir.funcs = bitcast([*]IrFunc, malloc(u64(c.ir.funcs_cap) * sizeof(IrFunc))!!)
-    c.ir.data_cap = 64
-    c.ir.data = bitcast([*]u8, malloc(u64(c.ir.data_cap))!!)
-    c.ir.globals_cap = 64
-    c.ir.globals = bitcast([*]u8, malloc(u64(c.ir.globals_cap))!!)
-    c.ir.callbacks_cap = 16
-    c.ir.callbacks = bitcast([*]u32, malloc(u64(c.ir.callbacks_cap) * sizeof(u32))!!)
-    c.ir.data_relocs.cap = 64
-    c.ir.data_relocs.offsets = bitcast([*]u32, malloc(u64(c.ir.data_relocs.cap) * sizeof(u32))!!)
-    c.ir.objects_cap = 64
-    c.ir.objects = bitcast([*]u32, malloc(u64(c.ir.objects_cap) * sizeof(u32))!!)
-    c.ir.global_relocs.cap = 64
-    c.ir.global_relocs.offsets = bitcast([*]u32, malloc(u64(c.ir.global_relocs.cap) * sizeof(u32))!!)
+    c.ir.funcs.reserve(64)
+    c.ir.data.reserve(64)
+    c.ir.globals.reserve(64)
+    c.ir.callbacks.reserve(16)
+    c.ir.data_relocs.reserve(64)
+    c.ir.objects.reserve(64)
+    c.ir.global_relocs.reserve(64)
     c.diags.reserve(16)
     c.set_vars.reserve(16)
     c.set_inputs.reserve(64)
@@ -21925,7 +21888,7 @@ fn shift_zeroed(c: *Checker, code: *IrCode, base: u32) {
 fn place_zeroed(c: *Checker) {
     d := &c.decls
     ir := &c.ir
-    base := (ir.nglobals + c.zeroed_align - 1) & ~(c.zeroed_align - 1)
+    base := (u32(ir.globals.len) + c.zeroed_align - 1) & ~(c.zeroed_align - 1)
     assert(u64(base) + u64(c.zeroed) <= GLOBALS_LIMIT)
     for decl in 1..u32(d.len) {
         if d[decl].kind == DECL_VAR and d[decl].flags.zeroed {
@@ -21985,7 +21948,7 @@ fn keeps_slot(code: *IrCode, fn_: *IrFunc, slot: u32, type: TypeId) -> bool {
 @cold fn refuse_read_growables(c: *Checker) {
     ir := &c.ir
     d := &c.decls
-    for f in 0..ir.nfuncs {
+    for f in 0..ir.funcs.len {
         fn_ := &ir.funcs[f]
         decl := fn_.decl
         if fn_.failed or d[decl].kind != DECL_FN or !d[decl].flags.general_call or return_type(c, d[decl].type) == .none {
@@ -22065,8 +22028,8 @@ export fn check_package(c: *Checker) {
     if c.entry == 0 and c.nentry_code != 0 {
         declare_entry(c, c.entry_items[c.entry_items[0].next].file)
     }
-    c.ir.globals_size = c.ir.nglobals
-    c.ir.nexports = c.ir.ncallbacks
+    c.ir.globals_size = u32(c.ir.globals.len)
+    c.ir.nexports = u32(c.ir.callbacks.len)
     if c.zeroed_align != 0 {
         place_zeroed(c)
     }
@@ -22091,7 +22054,7 @@ export fn check_package(c: *Checker) {
         }
     }
     c.body = Body.{}
-    if c.ir.nfuncs > c.flushed {
+    if c.ir.funcs.len > c.flushed {
         flush_deferred(c)
     }
     if c.quotes != 0 {
@@ -22378,7 +22341,7 @@ fn print_bytes(out: *Writer, s: [*]u8, n: u64) {
 }
 
 fn print_string(out: *Writer, c: *Checker, string_: u32) {
-    print_bytes(out, c.ir.data + c.strings[string_].offset, u64(c.strings[string_].length))
+    print_bytes(out, c.ir.data.ptr + c.strings[string_].offset, u64(c.strings[string_].length))
 }
 
 fn find_string(c: *Checker, offset: u32) -> u32 {
@@ -22472,26 +22435,26 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: TypeId) ->
     }
     if check_is_flag_optional(c, type) {
         inner := TypeId(c.types[type].arg0)
-        if (if global then c.ir.globals else c.ir.data)[at + check_type_size(c, inner)] != 0 {
+        if image_bytes(c, global)[at + check_type_size(c, inner)] != 0 {
             print_data(out, c, global, at, inner)
         } else {
             write(out, "nil")
         }
         return
     }
-    relocs := if global then &c.ir.global_relocs else &c.ir.data_relocs
+    relocs := image_relocs(c, global)
     if is_slice(c, type) {
-        k := first_reloc(relocs, at)
-        if k == relocs.count or u64(relocs.offsets[k]) != at {
+        k := first_reloc(relocs.*, at)
+        if k == relocs.len or u64(relocs[k]) != at {
             write(out, ".[]")
             return
         }
-        from := (if global then c.ir.globals else c.ir.data) + at
+        from := image_bytes(c, global) + at
         offset := mem.unaligned_load(u64, from)
         n := mem.unaligned_load(u64, from + 8)
         elem := TypeId(c.types[type].arg0)
         if elem == .u8 {
-            print_bytes(out, c.ir.data + offset, n)
+            print_bytes(out, c.ir.data.ptr + offset, n)
             return
         }
         size := check_type_size(c, elem)
@@ -22507,13 +22470,13 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: TypeId) ->
     size := check_type_size(c, type)
     bits: u64 = 0
     if check_is_int128(type) {
-        p := (if global then c.ir.globals else c.ir.data) + at
+        p := image_bytes(c, global) + at
         print_128(out, mem.unaligned_load(u64, p), mem.unaligned_load(u64, p + 8), type == .i128)
         return
     }
-    bitcast([*]u8, &bits)[0:size] = (if global then c.ir.globals else c.ir.data)[at:size]
-    k := first_reloc(relocs, at)
-    if k < relocs.count and u64(relocs.offsets[k]) == at {
+    bitcast([*]u8, &bits)[0:size] = image_bytes(c, global)[at:size]
+    k := first_reloc(relocs.*, at)
+    if k < relocs.len and u64(relocs[k]) == at {
         string_ := find_string(c, u32(bits))
         if string_ < c.strings.len and u64(c.strings[string_].offset) == bits {
             print_string(out, c, string_)
@@ -23299,13 +23262,13 @@ export fn check_free(c: *Checker) {
     code_free(&c.ir.code)
     code_free(&c.deferred)
     code_free(&c.defer_code)
-    free(bitcast(?[*]u8, c.ir.funcs))
-    free(c.ir.data)
-    free(bitcast(?[*]u8, c.ir.data_relocs.offsets))
-    free(bitcast(?[*]u8, c.ir.objects))
-    free(c.ir.globals)
-    free(bitcast(?[*]u8, c.ir.global_relocs.offsets))
-    free(bitcast(?[*]u8, c.ir.callbacks))
+    c.ir.funcs.free()
+    c.ir.data.free()
+    c.ir.data_relocs.free()
+    c.ir.objects.free()
+    c.ir.globals.free()
+    c.ir.global_relocs.free()
+    c.ir.callbacks.free()
 
     exacts_free(&c.exacts)
     c.named.free()

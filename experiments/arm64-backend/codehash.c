@@ -34,7 +34,7 @@ emit_hash(const char *label, u32 index, const Checker *c)
             continue;
         }
         u64 h = XXH3_64bits(n.code, n.code_size);
-        u64 d = XXH3_64bits(n.data, c->ir.ndata);
+        u64 d = XXH3_64bits(n.data, c->ir.data.len);
         fprintf(out, "%s %u %d %zu %016llx %016llx\n", label, index, convention, n.code_size,
                 (unsigned long long)h, (unsigned long long)d);
         native_free(&n);

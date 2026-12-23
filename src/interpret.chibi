@@ -294,19 +294,20 @@ fn eval_map_memory() -> ?[*]u8 {
 fn eval_sync_data(e: *Evaluator) -> bool {
     c := e.c
     ir := &c.ir
-    if u64(ir.ndata) > EVAL_DATA {
+    size := u32(ir.data.len)
+    if size > EVAL_DATA {
         return false
     }
-    if ir.ndata > c.eval_copied {
-        e.memory[c.eval_copied:ir.ndata - c.eval_copied] = ir.data[c.eval_copied:ir.ndata - c.eval_copied]
-        c.eval_copied = ir.ndata
+    if size > c.eval_copied {
+        e.memory[c.eval_copied..size] = ir.data[c.eval_copied..]
+        c.eval_copied = size
     }
     base := bitcast(u64, e.memory)
-    for k in c.eval_relocated..ir.data_relocs.count {
-        at := e.memory + ir.data_relocs.offsets[k]
+    for slot in ir.data_relocs[c.eval_relocated..] {
+        at := e.memory + slot
         mem.unaligned_store(at, mem.unaligned_load(u64, at) +% base)
     }
-    c.eval_relocated = ir.data_relocs.count
+    c.eval_relocated = u32(ir.data_relocs.len)
     return true
 }
 
@@ -706,10 +707,10 @@ fn eval_grow_globals(e: *Evaluator) {
     at := d[decl].value
     to := bitcast([*]u8, p)
     to[0:size] = c.ir.globals[at:size]
-    relocs := &c.ir.global_relocs
+    relocs := c.ir.global_relocs
     data := bitcast(u64, e.memory)
-    for k in first_reloc(relocs, u64(at))..first_reloc(relocs, u64(at) + size) {
-        q := to + (relocs.offsets[k] - at)
+    for slot in relocs[first_reloc(relocs, u64(at))..first_reloc(relocs, u64(at) + size)] {
+        q := to + (slot - at)
         mem.unaligned_store(q, mem.unaligned_load(u64, q) +% data)
     }
     return p
@@ -1218,7 +1219,7 @@ fn eval_site_file(c: *Checker) -> u32 {
         if at == NO_SLOT {
             return EVAL_REPORTED
         }
-        data := c.ir.data
+        data := c.ir.data.ptr
         if n != 0 {
             data[at:n] = bitcast([*]u8, bits)[0:n]
         }
@@ -2650,7 +2651,7 @@ fn eval_keep_block(e: *Evaluator, k: u32, elem: TypeId) -> u64 {
 
 fn eval_keep_word(e: *Evaluator, at: u64, n: u64, elem: TypeId) -> bool {
     c := e.c
-    p := mem.unaligned_load(u64, c.ir.data + at)
+    p := mem.unaligned_load(u64, c.ir.data.ptr + at)
     if p == 0 {
         return true
     }
@@ -2663,7 +2664,7 @@ fn eval_keep_word(e: *Evaluator, at: u64, n: u64, elem: TypeId) -> bool {
         }
         target = o + (p - e.allocs[k].at)
     }
-    mem.unaligned_store(c.ir.data + at, target)
+    mem.unaligned_store(c.ir.data.ptr + at, target)
     add_reloc(&c.ir.data_relocs, u32(at))
     return true
 }
@@ -2673,12 +2674,12 @@ fn eval_keep_word(e: *Evaluator, at: u64, n: u64, elem: TypeId) -> bool {
     decl := c.types[type].arg0
     first := c.decls[decl].members
     end := first + c.decls[decl].member_count
-    if mem.unaligned_load(u64, c.ir.data + at + check_field_offset(c, field_layout(c, decl, end - 2))) != 0 {
+    if mem.unaligned_load(u64, c.ir.data.ptr + at + check_field_offset(c, field_layout(c, decl, end - 2))) != 0 {
         report(c, e.keep_file, e.keep_token, .eval_growable, 0, u32(type))
         return false
     }
     for k in first..end {
-        mem.unaligned_store(c.ir.data + at + check_field_offset(c, field_layout(c, decl, k)), u64(0))
+        mem.unaligned_store(c.ir.data.ptr + at + check_field_offset(c, field_layout(c, decl, k)), u64(0))
     }
     return true
 }
@@ -2716,7 +2717,7 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
         return true
     }
     if is_slice(c, type) {
-        n := mem.unaligned_load(u64, c.ir.data + at + 8)
+        n := mem.unaligned_load(u64, c.ir.data.ptr + at + 8)
         size := check_type_size(c, TypeId(t[type].arg0))
         return (size == 0 or n <= EVAL_DATA / size) and eval_keep_word(e, at, n * size, TypeId(t[type].arg0))
     }
@@ -2724,5 +2725,5 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
     if is_pointer(c, inner) {
         return eval_keep_word(e, at, 0, TypeId(t[inner].arg0))
     }
-    return t[inner].kind != TYPE_FN or mem.unaligned_load(u64, c.ir.data + at) == 0
+    return t[inner].kind != TYPE_FN or mem.unaligned_load(u64, c.ir.data.ptr + at) == 0
 }

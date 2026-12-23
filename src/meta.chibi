@@ -65,7 +65,7 @@ fn text_constant(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> Ope
     if at == NO_SLOT {
         return poison
     }
-    data := c.ir.data
+    data := c.ir.data.ptr
     if n != 0 {
         data[at:n] = text[0:n]
     }
@@ -160,7 +160,7 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
 
         rec := at + stride * i
         put_data(c, false, rec, .string, s)
-        to := c.ir.data + rec
+        to := c.ir.data.ptr + rec
         mem.unaligned_store(to + type_at, u64(if m.type != .none then m.type else TypeId.void))
         mem.unaligned_store(to + offset_at, offset)
         mem.unaligned_store(to + value_at, value)

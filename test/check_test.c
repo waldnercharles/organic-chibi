@@ -16408,7 +16408,7 @@ TEST_CASE(variadic_promotions)
     ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL);
 
     const IrCode *code = &c.ir.code;
-    const IrFunc *f = &c.ir.funcs[0];
+    const IrFunc *f = &c.ir.funcs.ptr[0];
     u32 call = f->first;
     while (code->ops.kind[call] != IR_CALL_C) {
         call++;
@@ -16416,7 +16416,7 @@ TEST_CASE(variadic_promotions)
     const u32 *args = code->extra.ptr + f->first_extra + code->ops.b[call];
 
     u32 want[] = { TYPE_ID_I32, TYPE_ID_I32, TYPE_ID_I64, TYPE_ID_U64, TYPE_ID_F64, TYPE_ID_F64 };
-    bool ok = c.diags.len == 0 && c.ir.nfuncs == 1 && args[0] == 7;
+    bool ok = c.diags.len == 0 && c.ir.funcs.len == 1 && args[0] == 7;
     for (u32 i = 0; ok && i < 6; i++) {
         u32 x = args[2 + i];
         u32 type = x & IR_CONST ? code->consts.ptr[f->first_const + (x & ~IR_CONST)].type
@@ -16447,7 +16447,7 @@ TEST_CASE(callback_list)
     ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL);
 
     const IrCode *code = &c.ir.code;
-    const IrFunc *f = &c.ir.funcs[1];
+    const IrFunc *f = &c.ir.funcs.ptr[1];
     u32 got[4];
     u32 n = 0;
     for (u32 i = f->first; i < f->first + f->count; i++) {
@@ -16455,8 +16455,8 @@ TEST_CASE(callback_list)
             got[n++] = code->ops.a[i];
         }
     }
-    bool ok = c.diags.len == 0 && c.ir.nfuncs == 2 && c.ir.ncallbacks == 2 && n == 4 &&
-              c.ir.callbacks[0] == 3 && c.ir.callbacks[1] == 2 && got[0] == 0 &&
+    bool ok = c.diags.len == 0 && c.ir.funcs.len == 2 && c.ir.callbacks.len == 2 && n == 4 &&
+              c.ir.callbacks.ptr[0] == 3 && c.ir.callbacks.ptr[1] == 2 && got[0] == 0 &&
               got[1] == 1 && got[2] == 0 && got[3] == 1;
 
     check_free(&c);
@@ -16487,7 +16487,7 @@ TEST_CASE(export_list)
     ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL);
 
     const IrCode *code = &c.ir.code;
-    const IrFunc *f = &c.ir.funcs[3];
+    const IrFunc *f = &c.ir.funcs.ptr[3];
     u32 got[3];
     u32 n = 0;
     for (u32 i = f->first; i < f->first + f->count; i++) {
@@ -16495,8 +16495,8 @@ TEST_CASE(export_list)
             got[n++] = code->ops.a[i];
         }
     }
-    bool ok = c.diags.len == 0 && c.ir.nfuncs == 4 && c.ir.ncallbacks == 3 && c.ir.nexports == 2 &&
-              c.ir.callbacks[0] == 2 && c.ir.callbacks[1] == 4 && c.ir.callbacks[2] == 3 &&
+    bool ok = c.diags.len == 0 && c.ir.funcs.len == 4 && c.ir.callbacks.len == 3 && c.ir.nexports == 2 &&
+              c.ir.callbacks.ptr[0] == 2 && c.ir.callbacks.ptr[1] == 4 && c.ir.callbacks.ptr[2] == 3 &&
               n == 3 && got[0] == 2 && got[1] == 0 && got[2] == 1;
 
     check_free(&c);
@@ -19297,11 +19297,11 @@ TEST_CASE(positions)
     Checker c;
     const char *texts[] = { text };
     ParsedFile *files = check_texts(&c, &arena, &lx, texts, 1, 1, false, NULL);
-    bool ok = c.diags.len == 0 && c.ir.nfuncs == 5;
+    bool ok = c.diags.len == 0 && c.ir.funcs.len == 5;
     u32 total = 0;
-    for (u32 f = 0; ok && f < c.ir.nfuncs; f++) {
-        ok = has_positions(&c, files, &c.ir.funcs[f], STEPS);
-        total += c.ir.funcs[f].nlines;
+    for (u32 f = 0; ok && f < c.ir.funcs.len; f++) {
+        ok = has_positions(&c, files, &c.ir.funcs.ptr[f], STEPS);
+        total += c.ir.funcs.ptr[f].nlines;
     }
     ok = ok && total == c.ir.code.lines.len;
 
@@ -19342,11 +19342,11 @@ TEST_CASE(statement_positions)
     Checker c;
     const char *texts[] = { text };
     ParsedFile *files = check_texts(&c, &arena, &lx, texts, 1, 1, false, NULL);
-    bool ok = c.diags.len == 0 && c.ir.nfuncs == 1;
+    bool ok = c.diags.len == 0 && c.ir.funcs.len == 1;
     u32 got[20];
     u32 n = 0;
-    for (u32 k = 0; ok && k < c.ir.funcs[0].nlines && n < 20; k++) {
-        u32 token = c.ir.code.lines.ptr[c.ir.funcs[0].first_line + k].token;
+    for (u32 k = 0; ok && k < c.ir.funcs.ptr[0].nlines && n < 20; k++) {
+        u32 token = c.ir.code.lines.ptr[c.ir.funcs.ptr[0].first_line + k].token;
         got[n++] = token_line(files, token);
     }
     ok = ok && n == sizeof want / sizeof want[0] &&

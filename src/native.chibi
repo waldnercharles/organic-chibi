@@ -36,7 +36,7 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
     page := bitcast(u64, sysconf(_SC_PAGESIZE))
     slots := u64(c.decls.len) + 1
     table := (slots * sizeof(u64) + page - 1) & ~(page - 1)
-    code := table + ((u64(ir.ndata) + page - 1) & ~(page - 1))
+    code := table + ((u64(ir.data.len) + page - 1) & ~(page - 1))
     size := code + ((code_size + page - 1) & ~(page - 1))
     if size == code {
         size += page
@@ -76,16 +76,16 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
         }
         n.globals = globals
         n.globals_size = globals_size
-        if ir.nglobals != 0 {
-            n.globals!![0:ir.nglobals] = ir.globals[0:ir.nglobals]
-            ir_relocate(n.globals, ir.global_relocs, n.data)
+        if ir.globals.len != 0 {
+            n.globals!![0:ir.globals.len] = ir.globals[0..]
+            ir_relocate(n.globals!!, ir.global_relocs.ptr, u32(ir.global_relocs.len), n.data)
         }
     }
 
     jit_write(true)
-    if ir.ndata != 0 {
-        n.data[0:ir.ndata] = ir.data[0:ir.ndata]
-        ir_relocate(n.data, ir.data_relocs, n.data)
+    if ir.data.len != 0 {
+        n.data[0:ir.data.len] = ir.data[0..]
+        ir_relocate(n.data, ir.data_relocs.ptr, u32(ir.data_relocs.len), n.data)
     }
     return true
 }

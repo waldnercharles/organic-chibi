@@ -350,8 +350,8 @@ ir_reference_init(IrReference *r, const Checker *c)
     r->opens = malloc((ir->code.ops.len + 1) * sizeof *r->opens);
     u32 *stack = malloc((ir->code.ops.len + 1) * sizeof *stack);
     u32 *last = malloc((ir->code.ops.len + 1) * sizeof *last);
-    for (u32 f = 0; f < ir->nfuncs; f++) {
-        const IrFunc *fn = &ir->funcs[f];
+    for (u32 f = 0; f < ir->funcs.len; f++) {
+        const IrFunc *fn = &ir->funcs.ptr[f];
         u32 depth = 0;
         for (u32 g = fn->first; g < fn->first + fn->count; g++) {
             r->ends[g] = NONE;
@@ -379,9 +379,9 @@ ir_reference_init(IrReference *r, const Checker *c)
     free(last);
 
     r->offsets = malloc((ir->code.slots.len + 1) * sizeof *r->offsets);
-    r->frames = malloc((ir->nfuncs + 1) * sizeof *r->frames);
-    for (u32 f = 0; f < ir->nfuncs; f++) {
-        const IrFunc *fn = &ir->funcs[f];
+    r->frames = malloc((ir->funcs.len + 1) * sizeof *r->frames);
+    for (u32 f = 0; f < ir->funcs.len; f++) {
+        const IrFunc *fn = &ir->funcs.ptr[f];
         u64 size = 0;
         for (u32 s = 0; s < fn->nslots; s++) {
             u32 type = ir->code.slots.ptr[fn->first_slot + s].type;
@@ -397,16 +397,16 @@ ir_reference_init(IrReference *r, const Checker *c)
         r->frames[f] = (u32)size;
     }
 
-    r->data = malloc(ir->ndata + 1);
-    if (ir->ndata) {
-        memcpy(r->data, ir->data, ir->ndata);
-        ir_relocate(r->data, ir->data_relocs, r->data);
+    r->data = malloc(ir->data.len + 1);
+    if (ir->data.len) {
+        memcpy(r->data, ir->data.ptr, ir->data.len);
+        ir_relocate(r->data, ir->data_relocs.ptr, (u32)ir->data_relocs.len, r->data);
     }
 
     r->globals = calloc(ir->globals_size + 1, 1);
-    if (ir->nglobals) {
-        memcpy(r->globals, ir->globals, ir->nglobals);
-        ir_relocate(r->globals, ir->global_relocs, r->data);
+    if (ir->globals.len) {
+        memcpy(r->globals, ir->globals.ptr, ir->globals.len);
+        ir_relocate(r->globals, ir->global_relocs.ptr, (u32)ir->global_relocs.len, r->data);
     }
 }
 
@@ -427,7 +427,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
 {
     const Checker *c = r->c;
     const IrCode *ir = &c->ir.code;
-    const IrFunc *fn = &c->ir.funcs[f];
+    const IrFunc *fn = &c->ir.funcs.ptr[f];
     u64 *vals = calloc(fn->count + 1, sizeof *vals);
     u64 *highs = calloc(fn->count + 1, sizeof *highs);
     u64(*rest)[6] = calloc(fn->count + 1, sizeof *rest);
@@ -1043,7 +1043,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 break;
             case IR_CALL: {
                 const u32 *list = ir->extra.ptr + fn->first_extra + b;
-                const IrFunc *callee = &c->ir.funcs[c->decls.func[a] - 1];
+                const IrFunc *callee = &c->ir.funcs.ptr[c->decls.func[a] - 1];
                 u64 *call_args = calloc(list[0] + 1, sizeof *call_args);
                 u64(*lanes)[2] = calloc(list[0] + 1, sizeof *lanes);
                 for (u32 k = 0; k < list[0]; k++) {

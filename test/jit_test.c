@@ -2299,7 +2299,7 @@ TEST_CASE(store_while_loaded)
         false
     ));
     IrCode *code = &p.c.ir.code;
-    const IrFunc *f = &p.c.ir.funcs[0];
+    const IrFunc *f = &p.c.ir.funcs.ptr[0];
     u32 first = f->first;
     while (code->ops.kind[first] != IR_STORE || code->ops.b[first] & IR_CONST ||
            code->ops.kind[first + 1] != IR_STORE || !(code->ops.b[first + 1] & IR_CONST)) {
@@ -2673,10 +2673,10 @@ TEST_CASE(globals)
         REQUIRE(at % check_type_align(&p.c, type) == 0);
         REQUIRE(at + check_type_size(&p.c, type) <= ir->globals_size);
     }
-    REQUIRE(p.c.decls.value[decl_named(&p, "after")] < ir->nglobals);
-    REQUIRE(p.c.decls.value[decl_named(&p, "pad")] >= ir->nglobals);
-    REQUIRE(p.c.decls.value[decl_named(&p, "zeros")] >= ir->nglobals);
-    REQUIRE(p.c.decls.value[decl_named(&p, "grid")] < ir->nglobals);
+    REQUIRE(p.c.decls.value[decl_named(&p, "after")] < ir->globals.len);
+    REQUIRE(p.c.decls.value[decl_named(&p, "pad")] >= ir->globals.len);
+    REQUIRE(p.c.decls.value[decl_named(&p, "zeros")] >= ir->globals.len);
+    REQUIRE(p.c.decls.value[decl_named(&p, "grid")] < ir->globals.len);
 
     int64_t after = 0;
     memcpy(&after, p.n.globals + p.c.decls.value[decl_named(&p, "after")], sizeof after);
@@ -4563,7 +4563,7 @@ export_named(Program *p, const char *name)
 {
     u32 decl = decl_named(p, name);
     for (u32 i = 0; i < p->c.ir.nexports; i++) {
-        if (p->c.ir.callbacks[i] == decl) {
+        if (p->c.ir.callbacks.ptr[i] == decl) {
             return native_export(&p->n, i);
         }
     }
@@ -8159,7 +8159,7 @@ TEST_CASE(top_level_code)
     REQUIRE(check_text(&p, TOP_LEVEL, false, true));
     REQUIRE(jit_compile(&p.n, &p.c, CONVENTION_HOST, 0));
     native_set_context(&p.n, DEFAULT_CONTEXT);
-    REQUIRE(p.c.ir.nexports == 1 && p.c.ir.callbacks[0] == p.c.entry);
+    REQUIRE(p.c.ir.nexports == 1 && p.c.ir.callbacks.ptr[0] == p.c.entry);
     MAIN *entry = (MAIN *)native_export(&p.n, 0);
     I0 *count = (I0 *)fn(&p, "count");
 

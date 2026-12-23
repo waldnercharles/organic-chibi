@@ -2540,7 +2540,7 @@ lower_adapter(Lower *l, u32 decl)
 }
 
 static u32
-define_memory(Lower *l, const char *what, const u8 *bytes, u32 n, u32 size, u32 storage, IrRelocs relocs, u32 target)
+define_memory(Lower *l, const char *what, const u8 *bytes, u32 n, u32 size, u32 storage, const u32 *relocs, u32 nrelocs, u32 target)
 {
     u32 id = intern(l, sprintf(l->name, "chibi_%s%s", l->prefix, what));
     target = target == NONE ? id : target;
@@ -2550,7 +2550,7 @@ define_memory(Lower *l, const char *what, const u8 *bytes, u32 n, u32 size, u32 
     for (u32 o = 0; o + 8 <= n; o += 8) {
         u64 w;
         memcpy(&w, bytes + o, 8);
-        if (r < relocs.count && relocs.offsets[r] == o) {
+        if (r < nrelocs && relocs[r] == o) {
             items[k++] = (CppgmDataItem){ .type = CPPGM_TYPE_PTR,
                                           .amount = (int64_t)w,
                                           .symbol = target,
@@ -2560,7 +2560,7 @@ define_memory(Lower *l, const char *what, const u8 *bytes, u32 n, u32 size, u32 
             items[k++] = (CppgmDataItem){ .type = CPPGM_TYPE_I64, .bits = { w, 0 } };
         }
     }
-    assert(r == relocs.count);
+    assert(r == nrelocs);
     for (u32 o = n & ~7u; o < n; o++) {
         items[k++] = (CppgmDataItem){ .type = CPPGM_TYPE_I8, .bits = { bytes[o], 0 } };
     }
@@ -2620,8 +2620,8 @@ declare_functions(Lower *l)
     }
 
     u32 binding = l->flags & LOWIR_SHARED ? CPPGM_BINDING_STRONG : CPPGM_BINDING_INTERNAL;
-    for (u32 f = 0; f < ir->nfuncs; f++) {
-        const IrFunc *fn = &ir->funcs[f];
+    for (u32 f = 0; f < ir->funcs.len; f++) {
+        const IrFunc *fn = &ir->funcs.ptr[f];
         Name n = decl_name(l, fn->decl);
         l->symbols[fn->decl] = intern(
             l,
@@ -2640,8 +2640,8 @@ declare_functions(Lower *l)
         }
     }
 
-    for (u32 k = 0; k < ir->ncallbacks; k++) {
-        u32 d = ir->callbacks[k];
+    for (u32 k = 0; k < ir->callbacks.len; k++) {
+        u32 d = ir->callbacks.ptr[k];
         if (c->decls.body[d] == NO_BODY) {
             continue;
         }
@@ -2672,8 +2672,8 @@ lowir_package(CppgmLowir *m, const Checker *c, const char *prefix, u32 flags, co
     u32 nslots = 1;
     u32 nargs = 8;
     u32 nranges = 1;
-    for (u32 f = 0; f < ir->nfuncs; f++) {
-        const IrFunc *fn = &ir->funcs[f];
+    for (u32 f = 0; f < ir->funcs.len; f++) {
+        const IrFunc *fn = &ir->funcs.ptr[f];
         count = max_u32(count, fn->count + 1);
         nslots = max_u32(nslots, fn->nslots + 1);
         nargs = max_u32(nargs, fn->nparams + 2);
@@ -2735,20 +2735,20 @@ lowir_package(CppgmLowir *m, const Checker *c, const char *prefix, u32 flags, co
     l.wide_record = cppgm_lowir_record(m, 64, 16, &quarters, 1);
     must(&l, l.wide_record != 0);
     declare_runtime(&l);
-    l.data = ir->ndata
-               ? define_memory(&l, "data", ir->data, ir->ndata, ir->ndata, CPPGM_STORAGE_READONLY, ir->data_relocs, NONE)
+    l.data = ir->data.len
+               ? define_memory(&l, "data", ir->data.ptr, (u32)ir->data.len, (u32)ir->data.len, CPPGM_STORAGE_READONLY, ir->data_relocs.ptr, (u32)ir->data_relocs.len, NONE)
                : NONE;
     l.globals = ir->globals_size
-                  ? define_memory(&l, "globals", ir->globals, ir->nglobals, ir->globals_size, CPPGM_STORAGE_DEFAULT, ir->global_relocs, l.data)
+                  ? define_memory(&l, "globals", ir->globals.ptr, (u32)ir->globals.len, ir->globals_size, CPPGM_STORAGE_DEFAULT, ir->global_relocs.ptr, (u32)ir->global_relocs.len, l.data)
                   : NONE;
     declare_functions(&l);
 
-    for (u32 f = 0; f < ir->nfuncs; f++) {
-        lower_function(&l, &ir->funcs[f]);
+    for (u32 f = 0; f < ir->funcs.len; f++) {
+        lower_function(&l, &ir->funcs.ptr[f]);
     }
-    for (u32 k = 0; k < ir->ncallbacks; k++) {
-        if (c->decls.body[ir->callbacks[k]] != NO_BODY) {
-            lower_adapter(&l, ir->callbacks[k]);
+    for (u32 k = 0; k < ir->callbacks.len; k++) {
+        if (c->decls.body[ir->callbacks.ptr[k]] != NO_BODY) {
+            lower_adapter(&l, ir->callbacks.ptr[k]);
         }
     }
 

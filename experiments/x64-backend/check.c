@@ -654,8 +654,8 @@ agree_on_grid(Program *p, const char *label, bool verbose)
     ir_reference_init(&ref, &p->c);
     bool ok = true;
     u32 tested = 0;
-    for (u32 f = 0; ok && f < p->c.ir.nfuncs; f++) {
-        const IrFunc *fn = &p->c.ir.funcs[f];
+    for (u32 f = 0; ok && f < p->c.ir.funcs.len; f++) {
+        const IrFunc *fn = &p->c.ir.funcs.ptr[f];
         if (!takes_two_ints(&p->c, fn)) {
             continue;
         }

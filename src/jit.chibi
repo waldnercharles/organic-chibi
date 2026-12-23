@@ -1589,12 +1589,12 @@ fn write_symfile(arg: *u8) {
 export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
     ir := &c.ir
     units: u64 = 0
-    for f in u32(0)..ir.nfuncs {
+    for f in 0..ir.funcs.len {
         fn_ := &ir.funcs[f]
         units += CODE_PER_FUNCTION + u64(CODE_PER_INSTRUCTION) * u64(fn_.count) + u64(CODE_PER_ARGUMENT) * u64(fn_.nextra)
     }
-    for k in u32(0)..ir.ncallbacks {
-        type := c.decls[ir.callbacks[k]].type
+    for decl in ir.callbacks {
+        type := c.decls[decl].type
         nparams := c.lists[c.types[type].arg0]
         units += CODE_PER_ADAPTER + u64(CODE_PER_ADAPTER_PARAM) * u64(nparams)
     }
@@ -1618,7 +1618,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         },
         .c = c,
         .ir = &ir.code,
-        .fn = &ir.funcs[0],
+        .fn = &ir.funcs.ptr[0],
         .info = info,
         .classes = classes,
         .plan_at = bitcast([*]u32, malloc(u64(c.types.len) * sizeof(u32))!!),
@@ -1636,10 +1636,10 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     if e.debugger {
         _ = symfile.homes.extend(ir.code.slots.len)
     }
-    adapters := bitcast([*]u64, malloc(u64(ir.ncallbacks) * sizeof(u64))!!)
+    adapters := bitcast([*]u64, malloc(u64(ir.callbacks.len) * sizeof(u64))!!)
     {
         k: u32 = 0
-        while k < ir.ncallbacks and !e.as.error {
+        while k < ir.callbacks.len and !e.as.error {
             next491: {
                 decl := ir.callbacks[k]
                 if c.decls[decl].body == NO_BODY {
@@ -1668,7 +1668,7 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     e.adapters = adapters
     {
         f: u32 = 0
-        while f < ir.nfuncs and !e.as.error {
+        while f < ir.funcs.len and !e.as.error {
             fn_ := &ir.funcs[f]
             aligned := (used + FUNCTION_ALIGN - 1) & ~u64(FUNCTION_ALIGN - 1)
             start[used:aligned - used] = CODE_PAD

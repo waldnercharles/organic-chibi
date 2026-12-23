@@ -1555,8 +1555,8 @@ static void
 put_wrappers(FILE *out, const Package *p, const char *prefix)
 {
     const Checker *c = &p->c;
-    for (u32 f = 0; f < c->ir.nfuncs; f++) {
-        const IrFunc *fn = &c->ir.funcs[f];
+    for (u32 f = 0; f < c->ir.funcs.len; f++) {
+        const IrFunc *fn = &c->ir.funcs.ptr[f];
         const IrSlot *slots = c->ir.code.slots.ptr + fn->first_slot;
         bool plain = fn->nparams <= 4 && integer_name((u32)c->types.arg1[c->decls.type[fn->decl]]);
         for (u32 s = 0; s < fn->nparams; s++) {
@@ -1698,8 +1698,8 @@ agree_on_grid(const Build *b, Package *p, u32 k, u32 *tested)
     IrReference ref;
     ir_reference_init(&ref, &p->c);
     bool ok = true;
-    for (u32 f = 0; ok && f < p->c.ir.nfuncs; f++) {
-        const IrFunc *fn = &p->c.ir.funcs[f];
+    for (u32 f = 0; ok && f < p->c.ir.funcs.len; f++) {
+        const IrFunc *fn = &p->c.ir.funcs.ptr[f];
         if (!takes_two_ints(&p->c, fn)) {
             continue;
         }
