@@ -2,14 +2,7 @@
 import "std/bits"
 import "std/os"
 
-extern fn atoi(s: cstring) -> i32
-extern fn malloc(n: u64) -> ?[*]u8
-extern fn fopen(path: cstring, mode: cstring) -> ?*u8
-extern fn fwrite(p: [*]u8, size: u64, n: u64, f: *u8) -> u64
-extern fn fclose(f: *u8) -> i32
-extern fn write(fd: i32, p: [*]u8, n: u64) -> int
-extern fn strlen(s: cstring) -> u64
-extern fn exit(code: i32)
+const c := import "posix.h"
 
 struct Var {
     name: string,
@@ -29,11 +22,10 @@ const COMPARES := string.["<", "<=", ">", ">=", "==", "!="]
 const OPS := string.["+", "-", "*", "&", "|", "^", "%"]
 const FLOAT_OPS := string.["+", "-", "*", "/"]
 const ASSIGNS := string.["=", "+=", "-=", "*=", "|=", "^="]
-const VARS_CAP := 1 << 16
 
 fn fail(text: string) {
-    _ = write(2, text.ptr, u64(text.len))
-    exit(1)
+    _ = c.write(2, text.ptr, u64(text.len))
+    c.exit(1)
 }
 
 fn seed(key: u32) {
@@ -66,9 +58,9 @@ fn seed(key: u32) {
     mti = N
 }
 
-fn twist(a: u32, b: u32, c: u32) -> u32 {
-    y := a & 0x80000000 | b & 0x7FFFFFFF
-    return c ^ y >> 1 ^ (if y & 1 != 0 then u32(0x9908B0DF) else 0)
+fn twist(high: u32, low: u32, far: u32) -> u32 {
+    y := high & 0x80000000 | low & 0x7FFFFFFF
+    return far ^ y >> 1 ^ (if y & 1 != 0 then u32(0x9908B0DF) else 0)
 }
 
 fn next_word() -> u32 {
@@ -135,15 +127,9 @@ fn number(n: int) -> string {
 }
 
 fn emit(indent: int, text: string) {
-    four: string = "    "
-    for i in 0..indent {
-        out[nout:4] = four[0..]
-        nout += 4
-    }
-    out[nout:text.len] = text[0..]
-    nout += text.len
-    out[nout] = '\n'
-    nout += 1
+    out.extend(4 * indent)[0..] = ' '
+    out.extend(text.len)[0..] = text[0..]
+    out.push('\n')
 }
 
 fn new_name(prefix: string) -> string {
@@ -151,17 +137,9 @@ fn new_name(prefix: string) -> string {
     return cat(prefix, number(counter))
 }
 
-fn push_var(name: string, type: int, fixed: bool) {
-    if nvars == VARS_CAP {
-        fail("generate-bodies: too many variables\n")
-    }
-    vars[nvars] = Var.{ .name = name, .type = type, .fixed = fixed }
-    nvars += 1
-}
-
 fn pick_var(type: int) -> string {
     n := 0
-    for v in vars[0..nvars] {
+    for v in vars {
         n += int(v.type == type)
     }
     if n == 0 {
@@ -169,7 +147,7 @@ fn pick_var(type: int) -> string {
     }
 
     k := below(n)
-    for v in vars[0..nvars] {
+    for v in vars {
         if v.type == type and k == 0 {
             return v.name
         }
@@ -198,7 +176,7 @@ fn call(type: int, depth: int) -> string {
     f := by_return[returns[type] + below(n)]
     args := ""
     for k in fn_first[f]..fn_first[f + 1] {
-        e := expr(int(params[k]), depth + 1)
+        e := expr(params[k], depth + 1)
         args = if k == fn_first[f] then e else cat(args, ", ", e)
     }
     return cat(fn_names[f], "(", args, ")")
@@ -211,9 +189,9 @@ fn atom(type: int, depth: int) -> string {
         return v
     }
     if r < 0.7 and depth < 2 {
-        c := call(type, depth)
-        if c.len != 0 {
-            return c
+        called := call(type, depth)
+        if called.len != 0 {
+            return called
         }
     }
     if r < 0.8 and type != BOOL {
@@ -302,7 +280,7 @@ fn spelled_typed(type: int, e: string) -> bool {
 
 fn statement(indent: int, loop_depth: int) -> void {
     r := random()
-    if r < 0.35 or nvars == 0 {
+    if r < 0.35 or vars.len == 0 {
         type := below(8)
         name := new_name("v")
         if random() < 0.5 {
@@ -311,9 +289,9 @@ fn statement(indent: int, loop_depth: int) -> void {
             e := expr(type, 0)
             emit(indent, if spelled_typed(type, e) then cat(name, ": ", TYPES[type], " = ", e) else cat(name, " := ", e))
         }
-        push_var(name, type, false)
+        vars.push(.{ .name = name, .type = type, .fixed = false })
     } else if r < 0.6 {
-        v := vars[below(nvars)]
+        v := vars[below(vars.len)]
         if v.type == BOOL {
             e := expr(BOOL, 0)
             emit(indent, if v.fixed then cat("_ = ", e) else cat(v.name, " = ", e))
@@ -343,16 +321,16 @@ fn statement(indent: int, loop_depth: int) -> void {
             bound = number(range(2, 20))
         }
         emit(indent, cat("for ", i, " in 0..", bound, " {"))
-        push_var(i, INT, true)
+        vars.push(.{ .name = i, .type = INT, .fixed = true })
         block(indent + 1, range(1, 4), loop_depth + 1)
-        nvars -= 1
+        _ = vars.pop()
         emit(indent, "}")
     } else if r < 0.88 and indent < 4 {
         k := new_name("k")
         emit(indent, cat(k, ": i32 = 0"))
         emit(indent, cat("while ", k, " < ", number(range(2, 50)), " {"))
         emit(indent + 1, cat(k, " += 1"))
-        push_var(k, I32, false)
+        vars.push(.{ .name = k, .type = I32, .fixed = false })
         block(indent + 1, range(1, 3), loop_depth + 1)
         emit(indent, "}")
     } else if r < 0.92 and loop_depth != 0 {
@@ -360,70 +338,65 @@ fn statement(indent: int, loop_depth: int) -> void {
         emit(indent + 1, if below(2) == 0 then "break" else "continue")
         emit(indent, "}")
     } else {
-        c := call(below(8), 0)
-        if c.len != 0 {
-            emit(indent, cat("_ = ", c))
+        called := call(below(8), 0)
+        if called.len != 0 {
+            emit(indent, cat("_ = ", called))
         }
     }
 }
 
 fn block(indent: int, n: int, loop_depth: int) -> void {
-    saved := nvars
+    saved := vars.len
     for k in 0..n {
         statement(indent, loop_depth)
     }
-    nvars = saved
+    vars.resize(saved)
 }
 
 if os.args.len != 4 {
     fail("usage: generate-bodies.chibi files functions-per-file directory\n")
 }
-files := int(atoi(os.args[1]))
-per_file := int(atoi(os.args[2]))
-dir := bitcast([*]u8, os.args[3])[0..int(strlen(os.args[3]))]
+files := int(c.atoi(os.args[1]))
+per_file := int(c.atoi(os.args[2]))
+dir := bitcast([*]u8, os.args[3])[0..int(c.strlen(os.args[3]))]
 
 mt: [624]u32
 mti := 0
-heap := malloc(1 << 30)!!
+heap := bitcast([*]u8, c.malloc(1 << 30)!!)
 used := 0
-out := malloc(1 << 26)!!
-nout := 0
-vars := bitcast([*]Var, malloc(u64(VARS_CAP) * sizeof(Var))!!)
-nvars := 0
+out: [..]u8
+vars: [..]Var
 counter := 0
 
-total := files * per_file
-fn_names := bitcast([*]string, malloc(u64(total) * sizeof(string))!!)
-fn_returns := malloc(u64(total))!!
-fn_first := bitcast([*]int, malloc(u64(total + 1) * sizeof(int))!!)
-params := malloc(u64(total) * 3)!!
-by_return := bitcast([*]int, malloc(u64(total) * sizeof(int))!!)
+fn_names: [..]string
+fn_returns: [..]int
+fn_first: [..]int
+params: [..]int
+by_return: [..]int
 returns: [9]int
 
 seed(7)
-fn_first[0] = 0
+fn_first.push(0)
 for f in 0..files {
     for i in 0..per_file {
-        k := f * per_file + i
-        n := range(0, 4)
-        for p in 0..n {
-            params[fn_first[k] + p] = u8(below(8))
+        for p in 0..range(0, 4) {
+            params.push(below(8))
         }
-        fn_first[k + 1] = fn_first[k] + n
-        fn_returns[k] = u8(below(8))
-        fn_names[k] = cat("f", number(f), "_", number(i))
+        fn_first.push(params.len)
+        fn_returns.push(below(8))
+        fn_names.push(cat("f", number(f), "_", number(i)))
     }
 }
-for k in 0..total {
-    returns[int(fn_returns[k]) + 1] += 1
+for t in fn_returns {
+    returns[t + 1] += 1
 }
 for t in 0..8 {
     returns[t + 1] += returns[t]
 }
 {
     next := returns
-    for k in 0..total {
-        t := int(fn_returns[k])
+    by_return.resize(fn_returns.len)
+    for t, k in fn_returns {
         by_return[next[t]] = k
         next[t] += 1
     }
@@ -432,23 +405,21 @@ for t in 0..8 {
 kept := used
 for f in 0..files {
     used = kept
-    nout = 0
-    header := cat("package bench", number(f), "\n\n")
-    out[0:header.len] = header[0..]
-    nout = header.len
+    out.clear()
+    emit(0, cat("package bench", number(f), "\n"))
     for i in 0..per_file {
         k := f * per_file + i
         counter = 0
-        nvars = 0
+        vars.clear()
         list := ""
         for p in fn_first[k]..fn_first[k + 1] {
             name := cat("p", number(p - fn_first[k]))
-            list = if p == fn_first[k] then cat(name, ": ", TYPES[int(params[p])]) else cat(list, ", ", name, ": ", TYPES[int(params[p])])
-            push_var(name, int(params[p]), true)
+            list = if p == fn_first[k] then cat(name, ": ", TYPES[params[p]]) else cat(list, ", ", name, ": ", TYPES[params[p]])
+            vars.push(.{ .name = name, .type = params[p], .fixed = true })
         }
-        emit(0, cat("fn ", fn_names[k], "(", list, ") -> ", TYPES[int(fn_returns[k])], " {"))
+        emit(0, cat("fn ", fn_names[k], "(", list, ") -> ", TYPES[fn_returns[k]], " {"))
         block(1, range(4, 16), 0)
-        emit(1, cat("return ", expr(int(fn_returns[k]), 0)))
+        emit(1, cat("return ", expr(fn_returns[k], 0)))
         emit(0, "}")
         if i + 1 < per_file {
             emit(0, "")
@@ -456,10 +427,10 @@ for f in 0..files {
     }
 
     path := cat(dir, "/bench", number(f), ".chibi\x00")
-    file := fopen(bitcast(cstring, path.ptr), "w")
+    file := c.fopen(cstring(path.ptr), "w")
     if !file {
         fail(cat("generate-bodies: can't write ", path[0..path.len - 1], "\n"))
     }
-    _ = fwrite(out, 1, u64(nout), file!!)
-    _ = fclose(file!!)
+    _ = c.fwrite(out.ptr, 1, u64(out.len), file!!)
+    _ = c.fclose(file!!)
 }

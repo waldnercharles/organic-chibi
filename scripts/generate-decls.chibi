@@ -2,14 +2,7 @@
 import "std/bits"
 import "std/os"
 
-extern fn atoi(s: cstring) -> i32
-extern fn malloc(n: u64) -> ?[*]u8
-extern fn fopen(path: cstring, mode: cstring) -> ?*u8
-extern fn fwrite(p: [*]u8, size: u64, n: u64, f: *u8) -> u64
-extern fn fclose(f: *u8) -> i32
-extern fn write(fd: i32, p: [*]u8, n: u64) -> int
-extern fn strlen(s: cstring) -> u64
-extern fn exit(code: i32)
+const c := import "posix.h"
 
 const N := 624
 const M := 397
@@ -20,8 +13,8 @@ const FN := 3
 const SCALARS := string.["int", "u8", "u16", "u32", "i32", "f32", "f64", "bool", "uintptr"]
 
 fn fail(text: string) {
-    _ = write(2, text.ptr, u64(text.len))
-    exit(1)
+    _ = c.write(2, text.ptr, u64(text.len))
+    c.exit(1)
 }
 
 fn seed(key: u32) {
@@ -54,9 +47,9 @@ fn seed(key: u32) {
     mti = N
 }
 
-fn twist(a: u32, b: u32, c: u32) -> u32 {
-    y := a & 0x80000000 | b & 0x7FFFFFFF
-    return c ^ y >> 1 ^ (if y & 1 != 0 then u32(0x9908B0DF) else 0)
+fn twist(high: u32, low: u32, far: u32) -> u32 {
+    y := high & 0x80000000 | low & 0x7FFFFFFF
+    return far ^ y >> 1 ^ (if y & 1 != 0 then u32(0x9908B0DF) else 0)
 }
 
 fn next_word() -> u32 {
@@ -123,10 +116,8 @@ fn number(n: int) -> string {
 }
 
 fn line(text: string) {
-    out[nout:text.len] = text[0..]
-    nout += text.len
-    out[nout] = '\n'
-    nout += 1
+    out.extend(text.len)[0..] = text[0..]
+    out.push('\n')
 }
 
 fn name_of(i: int) -> string {
@@ -161,38 +152,38 @@ fn type_expr() -> string {
 if os.args.len != 4 {
     fail("usage: generate-decls.chibi files declarations-per-file directory\n")
 }
-files := int(atoi(os.args[1]))
-per_file := int(atoi(os.args[2]))
-dir := bitcast([*]u8, os.args[3])[0..int(strlen(os.args[3]))]
+files := int(c.atoi(os.args[1]))
+per_file := int(c.atoi(os.args[2]))
+dir := bitcast([*]u8, os.args[3])[0..int(c.strlen(os.args[3]))]
 
 mt: [624]u32
 mti := 0
-heap := malloc(1 << 30)!!
+heap := bitcast([*]u8, c.malloc(1 << 30)!!)
 used := 0
-out := malloc(1 << 26)!!
-nout := 0
+out: [..]u8
 
-total := files * per_file
-kinds := malloc(u64(total))!!
-pools := bitcast([*]int, malloc(u64(total) * sizeof(int))!!)
+kinds: [..]int
+pools: [..]int
 nstructs := 0
 nenums := 0
 nconsts := 0
 
 seed(1)
-for i in 0..total {
+for i in 0..files * per_file {
     r := random()
-    kinds[i] = if r < 0.25 then STRUCT else if r < 0.35 then ENUM else if r < 0.55 then CONST else FN
-    nstructs += int(kinds[i] == STRUCT)
-    nenums += int(kinds[i] == ENUM)
-    nconsts += int(kinds[i] == CONST)
+    kind := if r < 0.25 then STRUCT else if r < 0.35 then ENUM else if r < 0.55 then CONST else FN
+    nstructs += int(kind == STRUCT)
+    nenums += int(kind == ENUM)
+    nconsts += int(kind == CONST)
+    kinds.push(kind)
 }
 {
     next: [3]int = .[0, nstructs, nstructs + nenums]
-    for i in 0..total {
-        if kinds[i] != FN {
-            pools[next[kinds[i]]] = i
-            next[kinds[i]] += 1
+    pools.resize(nstructs + nenums + nconsts)
+    for kind, i in kinds {
+        if kind != FN {
+            pools[next[kind]] = i
+            next[kind] += 1
         }
     }
 }
@@ -200,7 +191,7 @@ for i in 0..total {
 consts_before := 0
 for f in 0..files {
     used = 0
-    nout = 0
+    out.clear()
     line(cat("package bench", number(f)))
     line("")
     for i in f * per_file..(f + 1) * per_file {
@@ -256,10 +247,10 @@ for f in 0..files {
     }
 
     path := cat(dir, "/bench", number(f), ".chibi\x00")
-    file := fopen(bitcast(cstring, path.ptr), "w")
+    file := c.fopen(cstring(path.ptr), "w")
     if !file {
         fail(cat("generate-decls: can't write ", path[0..path.len - 1], "\n"))
     }
-    _ = fwrite(out, 1, u64(nout), file!!)
-    _ = fclose(file!!)
+    _ = c.fwrite(out.ptr, 1, u64(out.len), file!!)
+    _ = c.fclose(file!!)
 }

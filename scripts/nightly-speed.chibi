@@ -1,30 +1,11 @@
 #!/usr/bin/env -S chibi run
 import "std/os"
 
-extern fn malloc(n: u64) -> ?[*]u8
-extern fn open(path: cstring, flags: i32, ..) -> i32
-extern fn creat(path: cstring, mode: u32) -> i32
-extern fn read(fd: i32, p: [*]u8, n: u64) -> int
-extern fn write(fd: i32, p: [*]u8, n: u64) -> int
-extern fn lseek(fd: i32, offset: int, whence: i32) -> int
-extern fn close(fd: i32) -> i32
-extern fn fork() -> i32
-extern fn execvp(file: cstring, argv: [*]?cstring) -> i32
-extern fn waitpid(pid: i32, status: *i32, options: i32) -> i32
-extern fn dup2(from: i32, to: i32) -> i32
-extern fn getenv(name: cstring) -> ?cstring
-extern fn realpath(path: cstring, resolved: ?[*]u8) -> ?cstring
-extern fn mkdir(path: cstring, mode: u32) -> i32
-extern fn strlen(s: cstring) -> u64
-extern fn exit(code: i32)
-extern fn _exit(code: i32)
+const c := import "posix.h"
 
-struct Args {
-    items: [*]?cstring,
-    count: int,
-}
+extern fn execvp(file: cstring, argv: [*]?[*]u8) -> i32
 
-const ARGS_CAP := 64
+const Args := [..]?[*]u8
 
 fn cat(parts: ..string) -> string {
     start := used
@@ -36,20 +17,20 @@ fn cat(parts: ..string) -> string {
 }
 
 fn print(fd: i32, text: string) {
-    _ = write(fd, text.ptr, u64(text.len))
+    _ = c.write(fd, text.ptr, u64(text.len))
 }
 
 fn fail(text: string) {
     print(2, text)
-    exit(1)
+    c.exit(1)
 }
 
-fn text_of(s: cstring) -> string {
-    return bitcast([*]u8, s)[0..int(strlen(s))]
+fn text_of(s: [*]u8) -> string {
+    return s[0..int(c.strlen(cstring(s)))]
 }
 
 fn c_text(s: string) -> cstring {
-    return bitcast(cstring, cat(s, "\x00").ptr)
+    return cstring(cat(s, "\x00").ptr)
 }
 
 fn find_last(text: string, part: string) -> int {
@@ -64,11 +45,11 @@ fn find_last(text: string, part: string) -> int {
 }
 
 fn real(path: string) -> string {
-    resolved := realpath(c_text(path), nil)
-    if !resolved {
+    resolved := bitcast([*]u8, c.malloc(c.PATH_MAX)!!)
+    if !c.realpath(c_text(path), resolved) {
         fail(cat("nightly-speed: can't find ", path, "\n"))
     }
-    return text_of(resolved!!)
+    return text_of(resolved)
 }
 
 fn parent(path: string) -> string {
@@ -78,37 +59,37 @@ fn parent(path: string) -> string {
 fn make_dirs(path: string) {
     for k in 1..path.len + 1 {
         if k == path.len or path[k] == '/' {
-            _ = mkdir(c_text(path[0..k]), 0o755)
+            _ = c.mkdir(c_text(path[0..k]), 0o755)
         }
     }
 }
 
 fn read_file(path: string) -> string {
-    fd := open(c_text(path), 0)
+    fd := c.open(c_text(path), c.O_RDONLY)
     if fd < 0 {
         return ""
     }
-    end := lseek(fd, 0, 2)
-    if end < 0 or lseek(fd, 0, 0) != 0 {
+    end := c.lseek(fd, 0, c.SEEK_END)
+    if end < 0 or c.lseek(fd, 0, c.SEEK_SET) != 0 {
         fail(cat("nightly-speed: can't read ", path, "\n"))
     }
 
-    buf := malloc(u64(end) + 1)!!
+    buf := bitcast([*]u8, c.malloc(u64(end) + 1)!!)
     got := 0
     while got < end {
-        n := read(fd, buf + got, u64(end - got))
+        n := c.read(fd, buf + got, u64(end - got))
         if n <= 0 {
             fail(cat("nightly-speed: can't read ", path, "\n"))
         }
         got += n
     }
-    _ = close(fd)
+    _ = c.close(fd)
     return buf[0..end]
 }
 
 fn write_file(path: string, text: string) {
-    fd := creat(c_text(path), 0o644)
-    if fd < 0 or write(fd, text.ptr, u64(text.len)) != text.len or close(fd) != 0 {
+    fd := c.creat(c_text(path), 0o644)
+    if fd < 0 or c.write(fd, text.ptr, u64(text.len)) != text.len or c.close(fd) != 0 {
         fail(cat("nightly-speed: can't write ", path, "\n"))
     }
 }
@@ -122,15 +103,11 @@ fn trimmed(text: string) -> string {
 }
 
 fn add(list: *Args, s: string) {
-    if list.count + 1 >= ARGS_CAP {
-        fail("nightly-speed: too many arguments\n")
-    }
-    list.items[list.count] = c_text(s)
-    list.count += 1
+    list.push(cat(s, "\x00").ptr)
 }
 
 fn command(words: ..string) -> Args {
-    list := Args.{ .items = bitcast([*]?cstring, malloc(u64(ARGS_CAP) * sizeof(?cstring))!!), .count = 0 }
+    list: Args
     for w in words {
         add(&list, w)
     }
@@ -138,30 +115,31 @@ fn command(words: ..string) -> Args {
 }
 
 fn run(argv: *Args, out: i32) {
-    argv.items[argv.count] = nil
-    pid := fork()
+    argv.push(nil)
+    program := argv[0]!!
+    pid := c.fork()
     if pid == 0 {
         if out >= 0 {
-            _ = dup2(out, 1)
+            _ = c.dup2(out, 1)
         }
-        _ = execvp(argv.items[0]!!, argv.items)
-        print(2, cat("nightly-speed: can't run ", text_of(argv.items[0]!!), "\n"))
-        _exit(127)
+        _ = execvp(cstring(program), argv.ptr)
+        print(2, cat("nightly-speed: can't run ", text_of(program), "\n"))
+        c._exit(127)
     }
     status: i32 = 0
-    if pid < 0 or waitpid(pid, &status, 0) != pid or status != 0 {
-        fail(cat("nightly-speed: ", text_of(argv.items[0]!!), " failed\n"))
+    if pid < 0 or c.waitpid(pid, &status, 0) != pid or status != 0 {
+        fail(cat("nightly-speed: ", text_of(program), " failed\n"))
     }
 }
 
 fn captured(argv: *Args) -> string {
     path := cat(state, "/output.txt")
-    fd := creat(c_text(path), 0o644)
+    fd := c.creat(c_text(path), 0o644)
     if fd < 0 {
         fail(cat("nightly-speed: can't write ", path, "\n"))
     }
     run(argv, fd)
-    _ = close(fd)
+    _ = c.close(fd)
     return trimmed(read_file(path))
 }
 
@@ -174,15 +152,15 @@ fn unpack(commit: string, to: string) {
 if os.args.len > 3 {
     fail("usage: nightly-speed.chibi [pairs] [state-directory]\n")
 }
-heap := malloc(1 << 26)!!
+heap := bitcast([*]u8, c.malloc(1 << 26)!!)
 used := 0
 
 root := parent(parent(real(text_of(os.args[0]))))
 pairs := if os.args.len > 1 then text_of(os.args[1]) else "287"
-home := text_of(getenv("HOME") ?? "/tmp")
+home := text_of(c.getenv("HOME") ?? "/tmp")
 state := if os.args.len > 2 then text_of(os.args[2]) else cat(home, "/.local/state/chibi-nightly")
 make_dirs(state)
-devnull := open("/dev/null", 1)
+devnull := c.open("/dev/null", c.O_WRONLY)
 
 head_command := command("git", "-C", root, "rev-parse", "claude-research")
 head := captured(&head_command)
@@ -198,7 +176,7 @@ log_path := cat(state, "/log.md")
 log := read_file(log_path)
 if last == head {
     write_file(log_path, cat(log, "## ", date, ": no commits since ", head[0..7], "\n\n"))
-    exit(0)
+    c.exit(0)
 }
 
 before := cat(state, "/before")
