@@ -5392,7 +5392,7 @@ TEST_CASE(strings)
 static const char *const VALUE_IF_FUNCTIONS[] = {
     "vif_pick",  "vif_small", "vif_side",  "vif_nested", "vif_float", "vif_f32",
     "vif_narrow", "vif_loop", "vif_arg",   "vif_const",  "vif_bool",  "vif_widen",
-    "vif_spill", "vif_mixed", "vif_while", "vif_ptr",
+    "vif_spill", "vif_mixed", "vif_while", "vif_ptr",    "vif_slices", "vif_lists",
 };
 
 static const CallCase VALUE_IF_CASES[] = {
@@ -5432,6 +5432,11 @@ static const CallCase VALUE_IF_CASES[] = {
     { "vif_while", 0, -2, 0, 0 },
     { "vif_ptr", 5, 1, 105001, 0 },
     { "vif_ptr", 1, 5, 1105, 0 },
+    { "vif_slices", 5, 1, 2730673, 0 },
+    { "vif_slices", 1, 5, 2304362, 0 },
+    { "vif_slices", 2, 2, 2298684, 0 },
+    { "vif_lists", 5, 1, 61181, 0 },
+    { "vif_lists", 1, 5, 23075, 0 },
 };
 
 TEST_CASE(value_ifs)

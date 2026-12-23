@@ -16244,7 +16244,7 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
         drop_branch(c, a)
         emit(c, .end, .none, 0, 0)
     } else if mode < SHORT_TESTED {
-        if (is_place(a) or a.type != .none and is_aggregate(c, expected)) and !check_is_vector(c, expected) {
+        if if expected == .none then is_place(a) else a.type != .none and is_aggregate(c, expected) {
             a = hold_value_if(c, file, node, a_token, a, expected, mode, shared)
             at = check_emit(c, .else, .none, 0, 0)
         } else if expected != .none {
@@ -16453,14 +16453,13 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
         emit(c, .end, .none, 0, 0)
         return if x.type == .none then poison else a
     }
-    if is_place(b) and a.type != .none {
-        want := if expected != .none then expected else a.type
-        if !check_is_vector(c, want) or lane_vector(c, place_type(c, b)) != want {
-            report(c, file, b_token, .mismatch, u32(place_type(c, b)), u32(want))
+    if is_place(b) and a.type != .none and expected == .none {
+        if !check_is_vector(c, a.type) or lane_vector(c, place_type(c, b)) != a.type {
+            report(c, file, b_token, .mismatch, u32(place_type(c, b)), u32(a.type))
             emit(c, .end, .none, 0, 0)
             return poison
         }
-        b = load_lanes(c, NO_SLOT, b, want)
+        b = load_lanes(c, NO_SLOT, b, a.type)
     }
 
     type := expected
