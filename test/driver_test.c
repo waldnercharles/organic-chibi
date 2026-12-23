@@ -245,6 +245,32 @@ static const char RUN_GROWABLE[] =
     "}\n"
     "return i32(n)\n";
 
+static const char BUILD_COLD[] =
+    "import \"std/os\"\n"
+    "\n"
+    "const Nest := struct { depth: int, limit: int }\n"
+    "\n"
+    "@cold fn depth(nest: *Nest) -> int {\n"
+    "    n := nest.depth\n"
+    "    while n > 7 {\n"
+    "        n >>= 1\n"
+    "    }\n"
+    "    return n\n"
+    "}\n"
+    "\n"
+    "@cold fn deep(nest: *Nest) -> bool {\n"
+    "    return depth(nest) > nest.limit\n"
+    "}\n"
+    "\n"
+    "@noinline fn weigh(nest: *Nest, a: int, b: int, c: int, d: int) -> int {\n"
+    "    found := deep(nest)\n"
+    "    return a + b * 2 + c * 3 + d * 4 + int(found)\n"
+    "}\n"
+    "\n"
+    "nest := Nest.{ .depth = 300, .limit = 1 }\n"
+    "n := int(os.args.len)\n"
+    "return i32(weigh(&nest, n, n + 1, n + 2, n + 3))\n";
+
 static const char RUN_CONSTANT_WRITE[] =
     "extern fn puts(s: cstring) -> i32\n"
     "\n"
@@ -1980,6 +2006,26 @@ TEST_CASE(traps_on_caller_lines)
     return true;
 }
 
+TEST_CASE(keeps_values_over_cold_calls)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], program[64];
+    snprintf(source, sizeof source, "%s/cold.chibi", dir);
+    snprintf(program, sizeof program, "%s/cold", dir);
+    bool ok = write_file(dir, "cold.chibi", BUILD_COLD);
+
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", program, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, "", 31, 0);
+
+    static const char *const files[] = { "cold.chibi", "cold" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(traps_on_constant_writes)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -2623,6 +2669,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);
     RUN_TEST_CASE(traps_on_caller_lines);
+    RUN_TEST_CASE(keeps_values_over_cold_calls);
     RUN_TEST_CASE(traps_on_constant_writes);
     RUN_TEST_CASE(builds_release_fast);
     RUN_TEST_CASE(names_programs);
