@@ -20,7 +20,6 @@ struct CTranslation {
     items: [..]CItem,
     text: [*]u8 = undefined,
     size: u64,
-    bits: bool,
 }
 
 struct CBound {
@@ -46,7 +45,6 @@ struct CPackedHead {
     items: u32,
     uses: u32,
     text: u32,
-    bits: bool,
 }
 
 struct CPacked {
@@ -520,7 +518,6 @@ fn c_pack(c: *Checker, cache: *CCache, e: *CEntry, t: *CTranslation, tokens: Tok
         .items = nitems,
         .uses = u32(uses.len),
         .text = u32(t.size),
-        .bits = t.bits,
     }
     size := c_packed_at(bitcast([*]u8, &head)).size
     bytes := bitcast([*]u8, arena_alloc(c.names.arena, size, 16))
@@ -627,7 +624,6 @@ fn c_unpack(c: *Checker, p: *CPacked, chosen: [*]u32, t: *CTranslation) {
             t.size += u64(p.starts[i + 1] - p.starts[i])
         }
     }
-    t.bits = p.head.bits
     t.text = bitcast([*]u8, arena_alloc(c.names.arena, t.size + SOURCE_PADDING, 16))
     t.items.reserve(count)
     at: u32 = 0

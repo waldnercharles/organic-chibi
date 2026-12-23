@@ -19,8 +19,6 @@ enum ArrayHelper: u8 {
 }
 
 const GROWABLE_SOURCE := string.[
-    "import \"std/meta\"",
-    "",
     "extern fn c_realloc(p: ?[*]u8, n: u64) -> ?[*]u8",
     "extern fn c_free(p: ?[*]u8)",
     "extern fn c_memmove(to: ?[*]u8, from: ?[*]u8, n: u64) -> ?[*]u8",
@@ -429,29 +427,26 @@ fn top_name(c: *Checker, file: u32, s: u32) -> NameId {
 }
 
 fn hide_own_names(c: *Checker, file: u32, ntokens: u32, prefix: string) {
-    tops: [64]NameId = undefined
-    n: u32 = 0
+    hidden := bitcast([*]u32, calloc(u64(c.names.count), sizeof(u32))!!)
     for s in 0..c.files[file].top_count {
         name := top_name(c, file, s)
         if name != .none {
-            tops[n] = name
-            n += 1
+            hidden[name] = u32(prefixed_name(c, prefix, name))
         }
-    }
-    hidden: [64]NameId = undefined
-    for s in 0..n {
-        hidden[s] = prefixed_name(c, prefix, tops[s])
     }
     tokens := c.files[file].tokens
     for k in 0..ntokens {
-        if tokens.kinds[k] != .ident {
-            continue
+        if tokens.kinds[k] == .ident and hidden[tokens.ids[k]] != 0 {
+            tokens.ids[k] = hidden[tokens.ids[k]]
         }
-        for s in 0..n {
-            if NameId(tokens.ids[k]) == tops[s] {
-                tokens.ids[k] = u32(hidden[s])
-                break
-            }
+    }
+    free(bitcast(?[*]u8, hidden))
+}
+
+fn hide_package(tokens: Tokens, ntokens: u32, name: NameId) {
+    for k in 1..ntokens {
+        if tokens.kinds[k] == .ident and NameId(tokens.ids[k]) == name and tokens.kinds[k - 1] != .period and tokens.kinds[k + 1] == .period {
+            tokens.ids[k] += NPACKAGES
         }
     }
 }
@@ -491,6 +486,7 @@ fn hide_own_names(c: *Checker, file: u32, ntokens: u32, prefix: string) {
     }, 0)
     c.imports[file * NPACKAGES:NPACKAGES] = 0
     hide_own_names(c, file, u32(ntokens), prefix)
+    hide_package(tokens, u32(ntokens), .meta)
     grow_named(c)
     c.decls.reserve(p.top_count)
     return file

@@ -122,7 +122,6 @@ struct CCode {
     indent: u32,
     inline_: bool,
     opened: bool,
-    bits: bool,
 }
 
 fn c_kind_type(tk: u8) -> u32 {
@@ -779,7 +778,6 @@ fn c_ex_overflow(r: *CReader, op: u8, a: u32, b: u32, out: u32) -> u32 {
     if !typed or r.types[c_resolve(r, r.types[p].arg0)].kind == TY_CHAR {
         return c_ex_fail(r)
     }
-    r.code.bits = true
     return c_mx_node(r, CNode.{ .kind = N_OVERFLOW, .op = op, .a = a, .b = b, .c = out, .type = T_BOOL, .tk = KIND_BOOL })
 }
 
@@ -930,7 +928,6 @@ fn c_ex_builtin(r: *CReader, id: NameId) -> u32 {
     if !c_ex_number(r, args[0]) or x.kind == N_CAST and r.nodes[args[1]].depth & NODE_EFFECTS != 0 {
         return c_ex_fail(r)
     }
-    r.code.bits = r.code.bits or x.kind == N_COUNT
     if x.kind == N_COUNT {
         return c_mx_node(r, CNode.{ .kind = N_COUNT, .op = x.op, .a = args[0], .b = u32(x.tk), .type = T_INTS + I32, .tk = KIND_I32 })
     }
@@ -2795,12 +2792,17 @@ fn c_label(r: *CReader, base: string) -> NameId {
     return c_fresh(r, names_intern(r.names, base.ptr, u32(base.len)), 1, false)
 }
 
-fn c_temporary(r: *CReader, base: string) -> NameId {
-    name := c_fresh(r, names_intern(r.names, base.ptr, u32(base.len)), 1, true)
+fn c_take_name(r: *CReader, base: NameId) -> NameId {
+    name := c_fresh(r, base, 1, true)
     if int(name) >= r.code.marks.len {
         r.code.marks.resize(int(r.names.count))
     }
     r.code.marks[name] = r.code.body
+    return name
+}
+
+fn c_temporary(r: *CReader, base: string) -> NameId {
+    name := c_take_name(r, names_intern(r.names, base.ptr, u32(base.len)))
     r.code.held.push(u32(name))
     return name
 }
@@ -3565,8 +3567,7 @@ fn c_put_recast(r: *CReader, w: *Writer, from: u32, to: u32, keeps_nil: bool) ->
         c_put_cast_type(r, w, to)
         return
     }
-    r.helpers |= u64(H_BASE) | u64(1) << u64(H_POINTER) | u64(1) << u64(H_PASS)
-    write(w, "__chibi_pass(")
+    write(w, "c.pass(")
     c_write_type(r, w, to, POS_OTHER)
     write(w, ", ")
 }
@@ -3639,8 +3640,7 @@ fn c_put_pointer(r: *CReader, w: *Writer, n: u32, want: u32, prec: i32) -> void 
             write(w, "nil")
             return
         }
-        r.helpers |= u64(H_BASE) | u64(1) << u64(H_POINTER) | u64(1) << u64(H_PASS) | u64(1) << u64(H_NULL)
-        write(w, "__chibi_null(")
+        write(w, "c.null(")
         c_write_type(r, w, want, POS_OTHER)
         write_byte(w, ')')
         return
@@ -4408,10 +4408,8 @@ fn c_put(r: *CReader, w: *Writer, n: u32, prec: i32) -> void {
         write(w, if c_optional(r, form, POS_OTHER) then "!!" else "")
         c_put_arguments(r, w, x, c_resolve(r, r.types[form].arg0), POS_OTHER)
     } else if kind == N_HELPED {
-        r.helpers |= u64(H_BASE) | u64(1) << u64(x.op)
-        write(w, C_HELPERS[x.op].name)
-        write_byte(w, '(')
-        c_put_typed(r, w, x.a, if u32(x.op) <= H_SWAP64 then x.tk else r.nodes[x.a].tk, PREC_NONE)
+        write_helper(w, CHelper(x.op))
+        c_put_typed(r, w, x.a, if x.op <= u8(CHelper.bswap64) then x.tk else r.nodes[x.a].tk, PREC_NONE)
         write_byte(w, ')')
     } else if kind == N_COUNT {
         write(w, if x.op == COUNT_LEADING then "i32(bits.leading_zeros(" else if x.op == COUNT_TRAILING then "i32(bits.trailing_zeros(" else "i32(bits.count_ones(")
@@ -4431,8 +4429,7 @@ fn c_put(r: *CReader, w: *Writer, n: u32, prec: i32) -> void {
         c_put(r, w, x.a, PREC_NONE)
         write_byte(w, ')')
     } else if kind == N_ADDRESS and c_reaches_end(r, r.nodes[x.a]) {
-        r.helpers |= u64(H_BASE) | u64(1) << u64(H_POINTER) | u64(1) << u64(H_PASS) | u64(1) << u64(H_AT)
-        write(w, "__chibi_at(")
+        write(w, "c.at(")
         c_write_type(r, w, r.types[c_mx_pointer(r, n)].arg0, POS_OTHER)
         write(w, ", ")
         c_put(r, w, c_decayed(r, r.nodes[x.a].a), PREC_NONE)
@@ -4781,7 +4778,7 @@ fn c_name_locals(r: *CReader, b: u32) {
     for l in body.first..body.first + body.nlocals {
         x := &r.code.locals[l]
         base := if x.name != .none then c_name_text(r.names, x.name) else names_intern(r.names, unnamed.ptr, 1)
-        base = if base == .bits then c_join_names(r, unnamed.ptr, 0, c_fresh(r, base, 2, true)) else base
+        base = if base == .bits or base == .c then c_join_names(r, unnamed.ptr, 0, c_fresh(r, base, 2, true)) else base
         own := base == x.name and x.flags & L_SHADOWS == 0 and !(int(base) < r.code.texts.len and r.code.texts[base] != 0)
         name := if own then base else c_fresh(r, base, if base == x.name then 2 else 1, true)
         r.code.locals[l].text = name
@@ -4800,7 +4797,6 @@ fn c_put_function(r: *CReader, w: *Writer, o: u32) {
     list := type.arg1
     c_name_locals(r, b)
     r.code.indent = 1
-    r.code.inline_ = false
 
     write(w, "fn ")
     c_write_name(w, r.names, obj.text)
@@ -4884,22 +4880,22 @@ fn c_put_run(r: *CReader, w: *Writer, n: u32, name: NameId) {
     x := r.nodes[n]
     type := if c_mx_pointer(r, n) != 0 then c_form(r, n) else x.type
     r.code.body = u32(r.code.bodies.len) + 1
-    r.code.inline_ = true
-    r.code.opened = true
+    r.code.indent = 1
     write(w, "fn ")
     c_write_name(w, r.names, name)
     write(w, "()")
     if x.tk == KIND_VOID {
-        write(w, " { ")
+        write(w, " {")
         c_put_effect(r, w, n)
     } else {
         write(w, " -> ")
         c_write_type(r, w, type, POS_OTHER)
-        write(w, " { return ")
+        write(w, " {")
+        c_put_line(r, w)
+        write(w, "return ")
         c_put_as(r, w, n, type, PREC_NONE)
     }
-    write(w, " }\n")
-    r.code.inline_ = false
+    write(w, "\n}\n")
 }
 
 fn c_mark_text(r: *CReader, name: NameId) {

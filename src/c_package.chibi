@@ -1,0 +1,376 @@
+import "std/meta"
+
+const C_PACKAGE := u32(NameId.c) - u32(NameId.bits)
+const C_PACKAGE_PATH := "std/c"
+const C_PACKAGE_PREFIX := "c."
+
+enum CNameKind: u8 {
+    type
+    function
+    variable
+    constant
+}
+
+enum CHelper: u8 {
+    add,
+    sub,
+    mul,
+    div,
+    rem,
+    bit_and,
+    bit_or,
+    bit_xor,
+    shl,
+    shr,
+    lt,
+    gt,
+    le,
+    ge,
+    eq,
+    ne,
+    cast,
+    neg,
+    bit_not,
+    plus,
+    bswap16,
+    bswap32,
+    bswap64,
+    isnan,
+    isinf,
+    isinf_sign,
+    isfinite,
+    signbit,
+}
+
+const C_KINDS := meta.fields(CNameKind)
+const C_HELPERS := meta.fields(CHelper)
+
+const C_PACKAGE_FUNCTIONS := string.[
+    "fn strip(name: string, prefixes: ..string) -> string {",
+    "    n := 0",
+    "    for p in prefixes {",
+    "        if p.len > n and p.len < name.len and name[0:p.len] == p {",
+    "            n = p.len",
+    "        }",
+    "    }",
+    "    return if n != 0 and name[n] in '0'..='9' then name else name[n..]",
+    "}",
+    "",
+    "fn is_number(T: type) -> bool {",
+    "    return T in .{bool, i8, u8, i16, u16, i32, u32, i64, u64, uintptr, f32, f64}",
+    "}",
+    "",
+    "fn is_signed(T: type) -> bool {",
+    "    return T in .{i8, i16, i32, i64, f32, f64}",
+    "}",
+    "",
+    "fn is_float(T: type) -> bool {",
+    "    return T in .{f32, f64}",
+    "}",
+    "",
+    "fn promote(T: type) -> type {",
+    "    return if T in .{bool, i8, u8, i16, u16} then i32 else if T == uintptr then u64 else T",
+    "}",
+    "",
+    "fn arith(A: type, B: type) -> type {",
+    "    a := promote(A)",
+    "    b := promote(B)",
+    "    if a == f64 or b == f64 {",
+    "        return f64",
+    "    }",
+    "    if a == f32 or b == f32 {",
+    "        return f32",
+    "    }",
+    "    if a == u64 or b == u64 {",
+    "        return u64",
+    "    }",
+    "    if a == i64 or b == i64 {",
+    "        return i64",
+    "    }",
+    "    return if a == u32 or b == u32 then u32 else i32",
+    "}",
+    "",
+    "fn compared(A: type, B: type) -> type {",
+    "    return if is_number(A) and is_number(B) then arith(A, B) else u64",
+    "}",
+    "",
+    "fn truth(x: $A) -> bool {",
+    "    $if A == bool {",
+    "        return x",
+    "    } else if is_float(A) {",
+    "        return x != 0.0",
+    "    } else if is_number(A) {",
+    "        return x != 0",
+    "    } else {",
+    "        return bitcast(u64, x) != 0",
+    "    }",
+    "}",
+    "",
+    "fn widen(x: $A) -> u64 {",
+    "    $if is_signed(A) {",
+    "        return bitcast(u64, i64(x))",
+    "    } else if is_number(A) {",
+    "        return u64(x)",
+    "    } else {",
+    "        return bitcast(u64, x)",
+    "    }",
+    "}",
+    "",
+    "fn narrow($R: type, x: u64) -> R {",
+    "    $if sizeof(R) == 8 {",
+    "        return bitcast(R, x)",
+    "    } else if sizeof(R) == 4 {",
+    "        return bitcast(R, u32(x & 0xFFFFFFFF))",
+    "    } else if sizeof(R) == 2 {",
+    "        return bitcast(R, u16(x & 0xFFFF))",
+    "    } else {",
+    "        return bitcast(R, u8(x & 0xFF))",
+    "    }",
+    "}",
+    "",
+    "fn cast($R: type, x: $A) -> R {",
+    "    $if R == A {",
+    "        return x",
+    "    } else if R == bool {",
+    "        return truth(x)",
+    "    } else if A == bool {",
+    "        return cast(R, i32(x))",
+    "    } else if is_float(R) or is_float(A) {",
+    "        return R(x)",
+    "    } else if is_number(R) or is_number(A) {",
+    "        return narrow(R, widen(x))",
+    "    } else {",
+    "        return bitcast(R, x)",
+    "    }",
+    "}",
+    "",
+    "fn sum(a: $T, b: T) -> T {",
+    "    $if is_signed(T) {",
+    "        return a + b",
+    "    } else {",
+    "        return a +% b",
+    "    }",
+    "}",
+    "",
+    "fn difference(a: $T, b: T) -> T {",
+    "    $if is_signed(T) {",
+    "        return a - b",
+    "    } else {",
+    "        return a -% b",
+    "    }",
+    "}",
+    "",
+    "fn product(a: $T, b: T) -> T {",
+    "    $if is_signed(T) {",
+    "        return a * b",
+    "    } else {",
+    "        return a *% b",
+    "    }",
+    "}",
+    "",
+    "fn add(a: $A, b: $B) -> $(arith(A, B)) {",
+    "    return sum(cast($(arith(A, B)), a), cast($(arith(A, B)), b))",
+    "}",
+    "",
+    "fn sub(a: $A, b: $B) -> $(arith(A, B)) {",
+    "    return difference(cast($(arith(A, B)), a), cast($(arith(A, B)), b))",
+    "}",
+    "",
+    "fn mul(a: $A, b: $B) -> $(arith(A, B)) {",
+    "    return product(cast($(arith(A, B)), a), cast($(arith(A, B)), b))",
+    "}",
+    "",
+    "fn div(a: $A, b: $B) -> $(arith(A, B)) {",
+    "    return cast($(arith(A, B)), a) / cast($(arith(A, B)), b)",
+    "}",
+    "",
+    "fn rem(a: $A, b: $B) -> $(arith(A, B)) {",
+    "    return cast($(arith(A, B)), a) % cast($(arith(A, B)), b)",
+    "}",
+    "",
+    "fn bit_and(a: $A, b: $B) -> $(arith(A, B)) {",
+    "    return cast($(arith(A, B)), a) & cast($(arith(A, B)), b)",
+    "}",
+    "",
+    "fn bit_or(a: $A, b: $B) -> $(arith(A, B)) {",
+    "    return cast($(arith(A, B)), a) | cast($(arith(A, B)), b)",
+    "}",
+    "",
+    "fn bit_xor(a: $A, b: $B) -> $(arith(A, B)) {",
+    "    return cast($(arith(A, B)), a) ^ cast($(arith(A, B)), b)",
+    "}",
+    "",
+    "fn shl(a: $A, b: $B) -> $(promote(A)) {",
+    "    return narrow($(promote(A)), widen(cast($(promote(A)), a)) << widen(b))",
+    "}",
+    "",
+    "fn shr(a: $A, b: $B) -> $(promote(A)) {",
+    "    return cast($(promote(A)), a) >> cast($(promote(A)), b)",
+    "}",
+    "",
+    "fn lt(a: $A, b: $B) -> bool {",
+    "    return cast($(compared(A, B)), a) < cast($(compared(A, B)), b)",
+    "}",
+    "",
+    "fn gt(a: $A, b: $B) -> bool {",
+    "    return cast($(compared(A, B)), a) > cast($(compared(A, B)), b)",
+    "}",
+    "",
+    "fn le(a: $A, b: $B) -> bool {",
+    "    return cast($(compared(A, B)), a) <= cast($(compared(A, B)), b)",
+    "}",
+    "",
+    "fn ge(a: $A, b: $B) -> bool {",
+    "    return cast($(compared(A, B)), a) >= cast($(compared(A, B)), b)",
+    "}",
+    "",
+    "fn eq(a: $A, b: $B) -> bool {",
+    "    return cast($(compared(A, B)), a) == cast($(compared(A, B)), b)",
+    "}",
+    "",
+    "fn ne(a: $A, b: $B) -> bool {",
+    "    return cast($(compared(A, B)), a) != cast($(compared(A, B)), b)",
+    "}",
+    "",
+    "fn plus(a: $A) -> $(promote(A)) {",
+    "    return cast($(promote(A)), a)",
+    "}",
+    "",
+    "fn neg(a: $A) -> $(promote(A)) {",
+    "    $if is_signed(promote(A)) {",
+    "        return -plus(a)",
+    "    } else {",
+    "        return 0 -% plus(a)",
+    "    }",
+    "}",
+    "",
+    "fn bit_not(a: $A) -> $(promote(A)) {",
+    "    return ~plus(a)",
+    "}",
+    "",
+    "fn bswap16(x: $A) -> u16 {",
+    "    v := cast(u16, x)",
+    "    return v << 8 | v >> 8",
+    "}",
+    "",
+    "fn bswap32(x: $A) -> u32 {",
+    "    v := cast(u32, x)",
+    "    return v << 24 | v << 8 & 0xFF0000 | v >> 8 & 0xFF00 | v >> 24",
+    "}",
+    "",
+    "fn bswap64(x: $A) -> u64 {",
+    "    v := cast(u64, x)",
+    "    return u64(bswap32(v & 0xFFFFFFFF)) << 32 | u64(bswap32(v >> 32))",
+    "}",
+    "",
+    "fn isnan(x: $A) -> bool {",
+    "    return x != x",
+    "}",
+    "",
+    "fn isinf(x: $A) -> bool {",
+    "    return x == x and x - x != x - x",
+    "}",
+    "",
+    "fn isinf_sign(x: $A) -> i32 {",
+    "    return if !isinf(x) then 0 else if x > 0 then 1 else -1",
+    "}",
+    "",
+    "fn isfinite(x: $A) -> bool {",
+    "    return x - x == x - x",
+    "}",
+    "",
+    "fn signbit(x: $A) -> bool {",
+    "    return bitcast(u64, f64(x)) >> 63 != 0",
+    "}",
+    "",
+    "fn exact($R: type, x: R) -> R {",
+    "    return x",
+    "}",
+    "",
+    "fn some(p: ?*$T) -> *T {",
+    "    return p!!",
+    "}",
+    "",
+    "fn pass($R: type, x: $A) -> R {",
+    "    p := cast(?*void, x)",
+    "    return bitcast(*R, &p).*",
+    "}",
+    "",
+    "fn null($R: type) -> R {",
+    "    return pass(R, u64(0))",
+    "}",
+    "",
+    "fn at($R: type, p: $P, i: $I) -> *R {",
+    "    return pass(*R, pass([*]R, p) + i)",
+    "}",
+    "",
+    "fn set(p: *$R, x: $A) {",
+    "    $if is_number(R) and is_number(A) {",
+    "        p.* = cast(R, x)",
+    "    } else {",
+    "        p.* = x",
+    "    }",
+    "}",
+]
+
+fn c_package_lines() -> [C_KINDS.len + C_PACKAGE_FUNCTIONS.len + 2]string {
+    lines: [C_KINDS.len + C_PACKAGE_FUNCTIONS.len + 2]string = undefined
+    lines[0] = "enum Kind: u8 {"
+    for f, k in C_KINDS {
+        lines[1 + k] = f.name
+    }
+    lines[1 + C_KINDS.len] = "}"
+    for line, k in C_PACKAGE_FUNCTIONS {
+        lines[2 + C_KINDS.len + k] = line
+    }
+    return lines
+}
+
+const C_PACKAGE_LINES := c_package_lines()
+
+fn c_helper_names() -> [C_HELPERS.len]string {
+    names: [C_HELPERS.len]string = undefined
+    for f, k in C_HELPERS {
+        names[k] = f.name
+    }
+    return names
+}
+
+const C_HELPER_NAMES := c_helper_names()
+
+fn write_helper(w: *Writer, h: CHelper) {
+    write(w, "c.")
+    write(w, C_HELPER_NAMES[u8(h)])
+    write_byte(w, '(')
+}
+
+fn names_c(c: *Checker, file: u32, id: u32) -> bool {
+    return NameId(id) == .own_c or NameId(id) == .c and c.imports[file * NPACKAGES + C_PACKAGE] != 0 or c_import_named(c, file, id) != NO_COUNT
+}
+
+@cold fn add_c_package(c: *Checker, file: u32, token: u32) {
+    own := add_own_file(c, C_PACKAGE_PATH, C_PACKAGE_PREFIX, C_PACKAGE_LINES[0..])
+    d := &c.decls
+    first := u32(d.len)
+    declare_items(c, own, 0, c.files[own].top_count, 0, 0, 0)
+    for decl in first..u32(d.len) {
+        d[decl].flags.imported = true
+    }
+    need(c, first, file, token)
+    c.c_kind = d[first].type
+}
+
+@noinline fn c_package_member(c: *Checker, file: u32, node: u32, token: u32, id: NameId) -> Operand {
+    if c.c_kind == .none {
+        add_c_package(c, file, token)
+    }
+    name := prefixed_name(c, C_PACKAGE_PREFIX, id)
+    grow_named(c)
+    decl := c.named[name].decl
+    if decl == 0 {
+        report(c, file, token, .no_package_member, u32(NameId.c), 0)
+        return poison
+    }
+    c.c_member = resolve_decl(c, file, node + 1, token, decl)
+    return Operand.{ .type = OPERAND_C_MEMBER }
+}

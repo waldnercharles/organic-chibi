@@ -17897,6 +17897,9 @@ fn unknown_cause(c: *Checker, file: u32, id: u32) -> Cause {
     if id in u32(NameId.bits)..u32(NameId.bits) + NPACKAGES and c.imports[file * NPACKAGES + id - u32(NameId.bits)] != 0 {
         return package_member(c, file, node, id - u32(NameId.bits))
     }
+    if id in u32(NameId.own_bits)..u32(NameId.own_bits) + NPACKAGES {
+        return package_member(c, file, node, id - u32(NameId.own_bits))
+    }
     if NameId(id) in NameId.trailing_zeros..NameId.assert {
         report(c, file, token, .in_package, u32(NameId.bits) + builtin_package(NameId(id)), 0)
         return poison

@@ -643,9 +643,21 @@ On 2026-12-15 the owner asked about the three kinds of function-like macro that 
 | `(((x) < (a)) ? (a) : (((x) > (b)) ? (b) : (x)))` | `sdl.clamp(x, 0, 10)` | Since 2026-12-22 a function also takes an argument that C may skip, and evaluates it. |
 | `#define lua_assert(c) ((void)0)` | `lua.assert(n == 1)` | An argument the macro never uses is evaluated and dropped. |
 
+**A translated macro reads as chibi.** `SDL_max` becomes
+
+```chibi
+fn SDL_max(x: $X, y: $Y) where c.is_number(X) and c.is_number(Y) {
+    return if c.gt(x, y) then c.cast($(c.arith(X, Y)), x) else c.cast($(c.arith(X, Y)), y)
+}
+```
+
+C's rules for numbers are functions of `std/c`: `c.add(a, b)` and the other operators promote and convert as C does, `c.cast(T, x)` converts as a C cast does, and `c.arith(A, B)` is the type that C computes in. A program can call them too, where it wants C's result. Until 2026-12-22 each import wrote its own copies under names no program could use. Zig's translated files call [functions of its standard library](https://zstd-live.pages.dev/0.15.0-master/zig/c_translation/helpers.zig.html) in the same way. A program that uses such a macro compiles about 0.01 ms slower than with the copies, because the compiler reads all of `std/c` for it.
+
 **When C's rules need a field's type,** as in `(n)->in ? (n)->in : 5` or `(*(img)->f.destroy_image)(img)`, the import uses the type that every struct in the header gives a field of that name, and the function checks it: a struct whose field has another type is a compile error, never misread. If the header's structs disagree, the macro stays a stub that says its result "depends on a field's type".
 
 **A macro that asks clang about its argument's name stays a stub,** as `SDL_HAS_BUILTIN(x)`, defined as `__has_builtin(x)`. Its expansion is 0 or 1 and has lost the argument, so a function would give one answer to every call. Where an expansion lacks an argument, the import looks for `__has_…` and `__is_…` in the macro's definition and in those of the macros it names.
+
+**A macro that takes a name stays a stub** as well: a field's, as `LIST_NEXT(elm, field)` of `sys/queue.h`, or a struct's tag, as `TAILQ_LAST(head, headname)`. A `$field: string` parameter could carry a field's name to `elm.$(field)`, once chibi takes strings there.
 
 **Counted** in 46 headers, for each library's own function-like macros:
 

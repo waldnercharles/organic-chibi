@@ -388,6 +388,8 @@ static const char SHAPES_H[] =
     "#define SH_LEN(a) (sizeof(a) / sizeof((a)[0]))\n"
     "#define SH_PAIRS(a, b) a, b\n"
     "#define SH_MARK(m) ((m)->mark)\n"
+    "#define SH_FIELD(p, field) ((p)->field.next)\n"
+    "#define SH_KIND_OF(p, tag) (((struct tag *)(p))->kind)\n"
     "#define SH_MUST(n) (sh_must(NULL) + (n))\n"
     "#define SH_NIL ((void *)0)\n"
     "#define SH_NO_NODE ((struct sh_node *)0)\n"
@@ -1187,6 +1189,53 @@ static const char HANDLES[] =
     "    return if h.b then h.b!!.mass else b.next_of(41)\n"
     "}\n";
 
+static const char PACKAGES_H[] =
+    "typedef struct c { int n; } c;\n"
+    "typedef struct bits { int n; } bits;\n"
+    "#define PK_SUM(c, bits) ((c)->n * 2 + (bits)->n)\n"
+    "static inline int pk_ones(const c *c, bits bits) { return __builtin_popcount(c->n) + bits.n; }\n";
+
+static const char PACKAGES[] =
+    "const pk := import \"packages.h\"\n"
+    "\n"
+    "struct meta { x: i32, y: i32 }\n"
+    "const bits := 5\n"
+    "const c := 7\n"
+    "\n"
+    "export fn main() -> i32 {\n"
+    "    rows: @soa [..]meta\n"
+    "    rows.push(.{ .x = 3, .y = 4 })\n"
+    "    a := pk.c.{ .n = c }\n"
+    "    b := pk.bits.{ .n = bits }\n"
+    "    return pk.PK_SUM(&a, &b) + pk.pk_ones(&a, b) + rows[0].y\n"
+    "}\n";
+
+static const char C_ARITHMETIC[] =
+    "import \"std/c\"\n"
+    "\n"
+    "extern fn printf(format: cstring, ..) -> i32\n"
+    "\n"
+    "struct Link { value: i32, next: ?*Link }\n"
+    "\n"
+    "const FOLDED := c.shl(u8(1), c.sub(5, i8(1)))\n"
+    "\n"
+    "fn either(a: $A, b: $B) -> $(c.arith(A, B)) {\n"
+    "    return if c.truth(a) then c.cast($(c.arith(A, B)), a) else c.cast($(c.arith(A, B)), b)\n"
+    "}\n"
+    "\n"
+    "one: u32 = 1\n"
+    "big: u8 = 200\n"
+    "low: i16 = -3\n"
+    "link := Link.{ 5, nil }\n"
+    "_ = printf(\"%u %d %d %u %d\\n\", c.add(i32(-1), one), c.add(big, big), c.mul(low, big), c.div(low, one), FOLDED)\n"
+    "_ = printf(\"%d %d %d %d\\n\", i32(c.lt(low, big)), i32(c.lt(low, one)), i32(c.truth(&link)), i32(c.eq(&link, 0)))\n"
+    "_ = printf(\"%x %x %llx %x %u\\n\", c.bswap32(0x01020304), u32(c.bswap16(0x0102)), c.bswap64(0x0102030405060708), c.bit_not(big), c.neg(one))\n"
+    "_ = printf(\"%.2f %d %u\\n\", either(0.0, big) + 0.25, either(low, big), either(0, one))\n"
+    "c.set(&big, 300)\n"
+    "_ = printf(\"%d %d %d\\n\", i32(big), c.some(c.cast(?*Link, c.cast(u64, &link))).value, c.at(Link, &link, 0).value)\n";
+
+static const char C_ARITHMETIC_OUT[] = "0 400 -600 4294967293 16\n1 0 1 0\n4030201 201 807060504030201 ffffff37 4294967295\n200.25 -3 1\n44 5 5\n";
+
 static const char CLASHING_OUT[] = "3 0.5 1 101\n1 102 7 3.0\n12 9 1 1 5\n10 20 2 3\n7 2.0\n";
 
 static const char SYSTEM_H[] =
@@ -1376,7 +1425,7 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/no_layout.chibi:17:51: the members of `struct over` aren't known here: it needs an alignment chibi can't give it\n" },
     { "macros.chibi",
       "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_HAS_BOTH\n_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n"
-      "_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LENGTH\n_ = sh.SH_PAIRS\n_ = sh.SH_MARK\n_ = sh.SH_MUST\n_ = sh.SH_DEEP_96\n_ = sh.SH_OPEN\n",
+      "_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LENGTH\n_ = sh.SH_PAIRS\n_ = sh.SH_MARK\n_ = sh.SH_MUST\n_ = sh.SH_DEEP_96\n_ = sh.SH_OPEN\n_ = sh.SH_FIELD\n_ = sh.SH_KIND_OF\n",
       "%1$s/macros.chibi:2:8: `SH_GONE` can't be imported from C yet: it expands to `SH_GONE_renamed`, which isn't declared\n"
       "%1$s/macros.chibi:3:8: `SH_CALL` is a function; call it with `SH_CALL()`\n"
       "%1$s/macros.chibi:4:8: the package `sh` has no member `SH_TEMP`\n"
@@ -1391,7 +1440,9 @@ static const BadImport BAD_IMPORTS[] = {
       "%1$s/macros.chibi:13:8: `SH_MARK` can't be imported from C yet: it is a macro whose result depends on a field's type, which the import can't know\n"
       "%1$s/macros.chibi:14:8: `SH_MUST` can't be imported from C yet: it passes NULL where `sh_must` takes a pointer that can't be null\n"
       "%1$s/macros.chibi:15:8: `SH_DEEP_96` can't be imported from C yet: it is a macro whose expansion `-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-...` the import can't translate\n"
-      "%1$s/macros.chibi:16:8: `SH_OPEN` can't be imported from C yet: it is a macro that leaves a parenthesis open\n" },
+      "%1$s/macros.chibi:16:8: `SH_OPEN` can't be imported from C yet: it is a macro that leaves a parenthesis open\n"
+      "%1$s/macros.chibi:17:8: `SH_FIELD` can't be imported from C yet: it is a macro that takes a field's name\n"
+      "%1$s/macros.chibi:18:8: `SH_KIND_OF` can't be imported from C yet: it is a macro that takes a type\n" },
     { "open.chibi", "const o := import \"open.h\"\n",
       "%1$s/open.chibi:1:19: can't import \"open.h\": clang stopped expanding the header's macros at `OPEN_NESTED`\n" },
 };
@@ -2172,25 +2223,30 @@ TEST_CASE(imports_c_bodies)
     REQUIRE(mkdtemp(dir));
     setenv("CC", CHIBI_TEST_CC, 1);
 
-    char bodies[64], bad_bodies[64], clashing[64], handles[64], program[64], want[4096];
+    char bodies[64], bad_bodies[64], clashing[64], handles[64], packages[64], arithmetic[64], program[64], want[4096];
     snprintf(bodies, sizeof bodies, "%s/bodies.chibi", dir);
     snprintf(bad_bodies, sizeof bad_bodies, "%s/bad_bodies.chibi", dir);
     snprintf(clashing, sizeof clashing, "%s/clashing.chibi", dir);
     snprintf(handles, sizeof handles, "%s/handles.chibi", dir);
+    snprintf(packages, sizeof packages, "%s/packages.chibi", dir);
+    snprintf(arithmetic, sizeof arithmetic, "%s/arithmetic.chibi", dir);
     snprintf(program, sizeof program, "%s/bodies", dir);
     snprintf(want, sizeof want, BAD_BODIES_ERRORS, dir);
     bool ok = write_file(dir, "bodies.h", BODIES_H) && write_file(dir, "bodies.chibi", BODIES) && write_file(dir, "bad_bodies.chibi", BAD_BODIES) &&
               write_file(dir, "first.h", FIRST_H) && write_file(dir, "second.h", SECOND_H) && write_file(dir, "clashing.chibi", CLASHING) &&
-              write_file(dir, "handles.chibi", HANDLES);
+              write_file(dir, "handles.chibi", HANDLES) && write_file(dir, "packages.h", PACKAGES_H) && write_file(dir, "packages.chibi", PACKAGES) &&
+              write_file(dir, "arithmetic.chibi", C_ARITHMETIC);
 
     ok = ok && finishes_as((char *[]){ "chibi", "run", bodies, NULL }, true, BODIES_OUT, 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", "-o", program, bodies, NULL }, 0, "", "");
     ok = ok && runs_to((char *[]){ program, NULL }, BODIES_OUT, 0, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", clashing, NULL }, true, CLASHING_OUT, 0, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", handles, NULL }, true, "", 42, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", packages, NULL }, true, "", 31, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", arithmetic, NULL }, true, C_ARITHMETIC_OUT, 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "c", bad_bodies, NULL }, 1, "", want);
 
-    static const char *const files[] = { "bodies.h", "bodies.chibi", "bodies", "bad_bodies.chibi", "first.h", "second.h", "clashing.chibi", "handles.chibi" };
+    static const char *const files[] = { "bodies.h", "bodies.chibi", "bodies", "bad_bodies.chibi", "first.h", "second.h", "clashing.chibi", "handles.chibi", "packages.h", "packages.chibi", "arithmetic.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;
