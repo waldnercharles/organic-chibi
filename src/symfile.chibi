@@ -291,13 +291,14 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
     bytes_u8(b, 0)
     bytes_patch32(b, header, b.count - header - 4)
 
-    starts := bitcast([*]LineStarts, calloc(u64(c.nfiles), sizeof(LineStarts))!!)
+    starts: [..]LineStarts = .[]
+    starts.resize(c.nfiles)
     align := u32(t.code_align)
     for sym, k in s.symbols {
         decl := sym.decl
         file := c.decls[decl].file
         token := c.files[file].nodes.tokens[c.decls[decl].root]
-        decl_line := check_line(c, &starts[file], file, token)
+        decl_line := check_line(c, starts, file, token)
         decl_lines[k] = decl_line
 
         bytes_u8(b, 0)
@@ -318,7 +319,7 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
             any = true
         }
         for row in rows {
-            l := if row.token == NO_LINE then 0 else check_line(c, &starts[file], file, row.token)
+            l := if row.token == NO_LINE then 0 else check_line(c, starts, file, row.token)
             if any and l == line {
                 continue
             }
@@ -334,10 +335,7 @@ fn write_lines(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*
         bytes_u8(b, 1)
         bytes_u8(b, DW_LNE_end_sequence)
     }
-    for f in 0..c.nfiles {
-        check_free_lines(&starts[f])
-    }
-    free(bitcast(?[*]u8, starts))
+    free_lines(&starts)
     bytes_patch32(b, start, b.count - start - 4)
 }
 

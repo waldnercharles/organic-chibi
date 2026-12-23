@@ -436,17 +436,6 @@ fn code_entry(c: *Checker, handle: u32, node: u32) -> u32 {
     return if lo < v.first + v.count and c.code_entries[lo].node == node then lo else NO_SLOT
 }
 
-fn never_narrow(c: *Checker, slot: u32) {
-    b := &c.body
-    if slot >= b.narrowed_cap {
-        cap := b.narrowed_cap
-        b.narrowed_cap = if slot < 32 then 64 else slot * 2
-        b.narrowed = bitcast(?[*]u8, resize(b.narrowed, u64(b.narrowed_cap), 1))
-        b.narrowed!![cap:b.narrowed_cap - cap] = NARROW_OFF
-    }
-    b.narrowed!![slot] = NARROW_NEVER
-}
-
 fn is_hidden(c: *Checker, slot: u32) -> bool {
     for k in c.body.defers..c.defers.len {
         if !c.defers[k].open {
@@ -486,7 +475,7 @@ fn is_hidden(c: *Checker, slot: u32) -> bool {
         if next == .addr and known or c.body.depth != 0 and (known or is_hidden(c, slot)) {
             report(c, file, f.nodes.tokens[i - 1], .code_narrowed, 0, 0)
         } else if next == .addr {
-            never_narrow(c, slot)
+            narrow_state(c, slot).* = NARROW_NEVER
         }
     }
 }

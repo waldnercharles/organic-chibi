@@ -522,8 +522,7 @@ struct Body {
     tests: u32,
     addressed: u32,
     code_slot: u32,
-    narrowed: ?[*]u8,
-    narrowed_cap: u32,
+    narrowed: u32,
     reachable: bool,
     returns_value: bool,
     narrows: bool,
@@ -725,13 +724,16 @@ struct Checker {
     paths: [..]PathFact,
     defer_drops: [..]u32,
     untyped: [..]Untyped,
+    narrowed: [..]u8,
+}
+
+struct LineBlock {
+    newlines: u64,
+    before: u32,
 }
 
 struct LineStarts {
-    newlines: ?[*]u64,
-    before: ?[*]u32,
-    count: u32,
-    cap: u32,
+    blocks: [..]LineBlock,
     total: u32,
 }
 
@@ -1722,9 +1724,8 @@ fn int_fits(c: *Checker, type: TypeId, value: u32) -> bool {
     return exact_is_int(&c.exacts, value) and exact_fits(&c.exacts, value, c.types[type].arg0, c.types[type].arg1 != 0)
 }
 
-fn number_literal(c: *Checker, file: u32, node: u32, type: TypeId) -> Operand {
+fn number_literal(c: *Checker, file: u32, token: u32, type: TypeId) -> Operand {
     f := &c.files[file]
-    token := f.nodes.tokens[node]
     is_float_literal := type == .untyped_float
 
     status: u32 = undefined
@@ -2078,7 +2079,8 @@ fn is_checked(c: *Checker, o: Operand) -> bool {
 }
 
 fn is_narrowed(c: *Checker, slot: u32) -> bool {
-    return slot < c.body.narrowed_cap and c.body.narrowed!![slot] == NARROW_ON
+    at := c.body.narrowed + slot
+    return at < c.narrowed.len and c.narrowed[at] == NARROW_ON
 }
 
 fn local_named(c: *Checker, name: u32) -> u32 {
@@ -2145,19 +2147,21 @@ fn narrowable(c: *Checker, slot: u32) -> bool {
     return true
 }
 
-fn claim_narrow(c: *Checker, slot: u32) -> bool {
-    b := &c.body
-    if slot >= b.narrowed_cap {
-        cap := b.narrowed_cap
-        b.narrowed_cap = if slot < 32 then 64 else slot * 2
-        b.narrowed = bitcast(?[*]u8, resize(b.narrowed, u64(b.narrowed_cap), 1))
-        b.narrowed!![cap:b.narrowed_cap - cap] = NARROW_OFF
+fn narrow_state(c: *Checker, slot: u32) -> *u8 {
+    at := int(c.body.narrowed + slot)
+    if at >= c.narrowed.len {
+        c.narrowed.resize(at + 1)
     }
-    if b.narrowed!![slot] != NARROW_OFF {
+    return &c.narrowed[at]
+}
+
+fn claim_narrow(c: *Checker, slot: u32) -> bool {
+    state := narrow_state(c, slot)
+    if state.* != NARROW_OFF {
         return false
     }
-    b.narrowed!![slot] = if narrowable(c, slot) then NARROW_ON else NARROW_NEVER
-    return b.narrowed!![slot] == NARROW_ON
+    state.* = if narrowable(c, slot) then NARROW_ON else NARROW_NEVER
+    return state.* == NARROW_ON
 }
 
 fn push_fact(c: *Checker, fact: u32) {
@@ -2172,7 +2176,7 @@ fn check_narrow(c: *Checker, slot: u32) {
 
 fn drop_narrow(c: *Checker, slot: u32) {
     if is_narrowed(c, slot) {
-        c.body.narrowed!![slot] = NARROW_OFF
+        narrow_state(c, slot).* = NARROW_OFF
         push_fact(c, slot | FACT_DROPPED)
     }
 }
@@ -2183,7 +2187,7 @@ fn pop_facts(c: *Checker, mark: u32) {
         if fact >= FACT_PENDING {
             continue
         }
-        state := &c.body.narrowed!![fact & ~u32(FACT_DROPPED)]
+        state := narrow_state(c, fact & ~u32(FACT_DROPPED))
         if state.* != NARROW_NEVER {
             state.* = if fact & FACT_DROPPED != 0 then NARROW_ON else NARROW_OFF
         }
@@ -17896,11 +17900,7 @@ fn unknown_cause(c: *Checker, file: u32, id: u32) -> Cause {
     return poison
 }
 
-@inline fn resolve_name(c: *Checker, file: u32, node: u32) -> Operand {
-    f := &c.files[file]
-    token := f.nodes.tokens[node]
-    id := f.tokens.ids[token]
-
+@inline fn resolve_name(c: *Checker, file: u32, node: u32, token: u32, id: u32) -> Operand {
     if is_fixed_type_name(NameId(id)) {
         return Operand.{ .type = .type, .ref = u32(builtin_types[id - (NAME_LAST_KEYWORD + 1)]) }
     }
@@ -18268,7 +18268,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     } else if c.local_consts.len != 0 and push_layout_const(c, token, id) {
                         break next257
                     }
-                    push_operand(c, token, resolve_name(c, file, i))
+                    push_operand(c, token, resolve_name(c, file, i, token, id))
                     break next257
                 }
                 if is_marker[kind] {
@@ -18309,7 +18309,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
 
                 sw258: switch kind {
                     .int => {
-                        push_operand(c, token, number_literal(c, file, i, .untyped_int))
+                        push_operand(c, token, number_literal(c, file, token, .untyped_int))
                     }
                     .comptime_start => {
                         last := closing_node(kinds, i, .comptime_start, .comptime, .comptime)
@@ -18424,7 +18424,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         named_item(c, file)
                     }
                     .float => {
-                        push_operand(c, token, number_literal(c, file, i, .untyped_float))
+                        push_operand(c, token, number_literal(c, file, token, .untyped_float))
                     }
                     .string => {
                         push_operand(c, token, string_literal(c, file, token))
@@ -19212,6 +19212,7 @@ fn code_init(code: *IrCode) {
         .tests = u32(c.tests.len),
         .addressed = u32(c.addressed.len),
         .code_slot = NO_SLOT,
+        .narrowed = u32(c.narrowed.len),
         .reachable = true,
         .paths = u32(c.paths.len),
     }
@@ -19354,7 +19355,7 @@ fn code_init(code: *IrCode) {
     c.tests.resize(c.body.tests)
     c.addressed.resize(c.body.addressed)
     c.untyped.resize(c.body.untyped)
-    free(c.body.narrowed)
+    c.narrowed.resize(c.body.narrowed)
     c.pairs.resize(outer.pairs)
     c.bit_places.resize(outer.bit_places)
     c.unread.resize(outer.unread)
@@ -22523,57 +22524,56 @@ fn print_constant(out: *Writer, c: *Checker, type: TypeId, value: u32) -> void {
     }
 }
 
-fn count_lines(l: *LineStarts, src: [*]u8, to: u32) {
-    if to > l.cap {
-        l.cap = to * 2
-        l.newlines = bitcast(?[*]u64, realloc(bitcast(?[*]u8, l.newlines), u64(l.cap) * sizeof(u64)))
-        l.before = bitcast(?[*]u32, realloc(bitcast(?[*]u8, l.before), u64(l.cap) * sizeof(u32)))
-    }
+fn count_lines(l: *LineStarts, src: [*]u8, to: int) {
     total := l.total
-    for k in l.count..to {
-        newlines := u64(simd.top_bits(simd.eq(simd_load64(src + u64(k) * LINE_BLOCK_BYTES), '\n')))
-        l.newlines!![k] = newlines
-        l.before!![k] = total
+    l.blocks.reserve(to - l.blocks.len)
+    for k in l.blocks.len..to {
+        newlines := u64(simd.top_bits(simd.eq(simd_load64(src + k * LINE_BLOCK_BYTES), '\n')))
+        l.blocks.push_reserved(LineBlock.{ .newlines = newlines, .before = total })
         total += u32(bits.count_ones(newlines))
     }
     l.total = total
-    l.count = to
 }
 
-export fn check_line(c: *Checker, l: *LineStarts, file: u32, token: u32) -> u32 {
+fn check_line(c: *Checker, lines: []LineStarts, file: u32, token: u32) -> u32 {
+    l := &lines[file]
     pos := c.files[file].tokens.starts[token]
     block := pos / LINE_BLOCK_BYTES
-    if block >= l.count {
-        count_lines(l, c.files[file].src, block + LINE_BLOCKS_AHEAD)
+    if block >= l.blocks.len {
+        count_lines(l, c.files[file].src, int(block) + LINE_BLOCKS_AHEAD)
     }
 
-    earlier := l.newlines!![block] & ((u64(1) << pos % LINE_BLOCK_BYTES) - 1)
-    return l.before!![block] + u32(bits.count_ones(earlier)) + 1
+    b := l.blocks[block]
+    earlier := b.newlines & ((u64(1) << pos % LINE_BLOCK_BYTES) - 1)
+    return b.before + u32(bits.count_ones(earlier)) + 1
 }
 
-export fn check_free_lines(l: *LineStarts) {
-    free(bitcast(?[*]u8, l.newlines))
-    free(bitcast(?[*]u8, l.before))
+fn free_lines(lines: *[..]LineStarts) {
+    for f in 0..lines.len {
+        lines[f].blocks.free()
+    }
+    lines.free()
 }
 
-fn print_location(out: *Writer, c: *Checker, lines: [*]LineStarts, file: u32, token: u32) {
-    l := &lines[file]
-    write_u64(out, check_line(c, l, file, token))
+fn print_location(out: *Writer, c: *Checker, lines: []LineStarts, file: u32, token: u32) {
+    write_u64(out, check_line(c, lines, file, token))
     write(out, ":")
 
+    blocks := lines[file].blocks
     pos := c.files[file].tokens.starts[token]
     block := pos / LINE_BLOCK_BYTES
-    earlier := l.newlines!![block] & ((u64(1) << pos % LINE_BLOCK_BYTES) - 1)
+    earlier := blocks[block].newlines & ((u64(1) << pos % LINE_BLOCK_BYTES) - 1)
     while earlier == 0 and block != 0 {
         block -= 1
-        earlier = l.newlines!![block]
+        earlier = blocks[block].newlines
     }
     start := if earlier == 0 then 0 else (block + 1) * LINE_BLOCK_BYTES - u32(bits.leading_zeros(earlier))
     write_u64(out, u64(pos - start + 1))
 }
 
 fn write_diagnostics(out: *Writer, c: *Checker) {
-    lines := bitcast([*]LineStarts, calloc(u64(c.nfiles), sizeof(LineStarts))!!)
+    lines: [..]LineStarts = .[]
+    lines.resize(c.nfiles)
     for i in 0..c.diags.len {
         d := c.diags[i]
         f := &c.files[d.file]
@@ -22666,10 +22666,7 @@ fn write_diagnostics(out: *Writer, c: *Checker) {
         write_byte(out, '\n')
     }
 
-    for f in 0..c.nfiles {
-        check_free_lines(&lines[f])
-    }
-    free(bitcast(?[*]u8, lines))
+    free_lines(&lines)
 }
 
 export fn check_print_diagnostics(file: *u8, c: *Checker) {
@@ -23307,6 +23304,7 @@ export fn check_free(c: *Checker) {
     c.facts.free()
     c.paths.free()
     c.defer_drops.free()
+    c.narrowed.free()
     c.tests.free()
     c.addressed.free()
     c.untyped.free()

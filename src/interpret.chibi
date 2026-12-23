@@ -97,18 +97,14 @@ struct Evaluator {
     stack_base: u32,
     text_base: u32,
     heap: u64,
-    allocs: [*]EvalAlloc = undefined,
-    nallocs: u32,
-    allocs_cap: u32,
+    allocs: [..]EvalAlloc,
     globals: [*]u32 = undefined,
     globals_mask: u32,
     nglobals: u32,
     symbols: [*]EvalSymbol = undefined,
     symbols_mask: u32,
     nsymbols: u32,
-    c_globals: [*]EvalRange = undefined,
-    nc_globals: u32,
-    c_globals_cap: u32,
+    c_globals: [..]EvalRange,
     keep_file: u32,
     keep_token: u32,
 }
@@ -313,7 +309,7 @@ fn eval_sync_data(e: *Evaluator) -> bool {
 
 fn eval_find(e: *Evaluator, p: u64) -> u32 {
     lo: u32 = 0
-    hi := e.nallocs
+    hi := u32(e.allocs.len)
     while lo < hi {
         mid := lo + (hi - lo) / 2
         if e.allocs[mid].at > p {
@@ -322,7 +318,7 @@ fn eval_find(e: *Evaluator, p: u64) -> u32 {
             hi = mid
         }
     }
-    return if lo < e.nallocs and p - e.allocs[lo].at <= e.allocs[lo].size then lo else EVAL_NONE
+    return if lo < e.allocs.len and p - e.allocs[lo].at <= e.allocs[lo].size then lo else EVAL_NONE
 }
 
 @noinline fn eval_heap_block(e: *Evaluator, p: u64, n: u64) -> u32 {
@@ -331,8 +327,7 @@ fn eval_find(e: *Evaluator, p: u64) -> u32 {
 }
 
 @noinline fn eval_in_c_global(e: *Evaluator, p: u64, n: u64) -> bool {
-    for k in 0..e.nc_globals {
-        r := e.c_globals[k]
+    for r in e.c_globals {
         if p >= r.at and p - r.at <= r.size and n <= r.size - (p - r.at) {
             return true
         }
@@ -342,11 +337,11 @@ fn eval_find(e: *Evaluator, p: u64) -> u32 {
 
 fn eval_writable(e: *Evaluator, p: u64, n: u64) -> bool {
     frames := bitcast(u64, e.memory) + EVAL_DATA
-    return p >= frames and p - frames <= e.top and n <= e.top - (p - frames) or e.nallocs != 0 and eval_heap_block(e, p, n) != EVAL_NONE or e.nc_globals != 0 and eval_in_c_global(e, p, n)
+    return p >= frames and p - frames <= e.top and n <= e.top - (p - frames) or e.allocs.len != 0 and eval_heap_block(e, p, n) != EVAL_NONE or e.c_globals.len != 0 and eval_in_c_global(e, p, n)
 }
 
 fn eval_owned(e: *Evaluator, p: u64, n: u64) -> u32 {
-    k := if e.nallocs != 0 then eval_heap_block(e, p, n) else EVAL_NONE
+    k := if e.allocs.len != 0 then eval_heap_block(e, p, n) else EVAL_NONE
     return if k != EVAL_NONE and e.allocs[k].decl == 0 then k else EVAL_NONE
 }
 
@@ -635,16 +630,10 @@ fn eval_malloc(e: *Evaluator, n: u64) -> u64 {
     if size < n or size > c.eval_heap or c.eval_heap - size < e.top {
         return 0
     }
-    if e.nallocs == e.allocs_cap {
-        old := e.allocs_cap
-        e.allocs_cap = if old == 0 then 16 else 2 * old
-        e.allocs = bitcast([*]EvalAlloc, resize(if old == 0 then nil else bitcast(?[*]u8, e.allocs), u64(e.allocs_cap), sizeof(EvalAlloc)))
-    }
     c.eval_heap -= size
     p := bitcast(u64, e.memory) + EVAL_DATA + c.eval_heap
     bitcast([*]u8, p)[0:size] = 0
-    e.allocs[e.nallocs] = EvalAlloc.{ .at = p, .size = n, .live = true }
-    e.nallocs += 1
+    e.allocs.push(EvalAlloc.{ .at = p, .size = n, .live = true })
     return p
 }
 
@@ -697,8 +686,8 @@ fn eval_grow_globals(e: *Evaluator) {
     if p == 0 {
         return 0
     }
-    e.allocs[e.nallocs - 1].decl = decl
-    e.globals[h] = e.nallocs
+    e.allocs[e.allocs.len - 1].decl = decl
+    e.globals[h] = u32(e.allocs.len)
     e.nglobals += 1
     if zeroed {
         return p
@@ -809,19 +798,12 @@ fn eval_grow_symbols(e: *Evaluator) {
     if address == 0 {
         return 0
     }
-    for k in 0..e.nc_globals {
-        if e.c_globals[k].at == address {
+    for r in e.c_globals {
+        if r.at == address {
             return address
         }
     }
-
-    if e.nc_globals == e.c_globals_cap {
-        old := e.c_globals_cap
-        e.c_globals_cap = if old == 0 then 4 else 2 * old
-        e.c_globals = bitcast([*]EvalRange, resize(if old == 0 then nil else bitcast(?[*]u8, e.c_globals), u64(e.c_globals_cap), sizeof(EvalRange)))
-    }
-    e.c_globals[e.nc_globals] = EvalRange.{ .at = address, .size = check_type_size(e.c, e.c.decls[decl].type) }
-    e.nc_globals += 1
+    e.c_globals.push(EvalRange.{ .at = address, .size = check_type_size(e.c, e.c.decls[decl].type) })
     return address
 }
 
@@ -1162,17 +1144,13 @@ fn eval_c_callable(c: *Checker, fn_: TypeId) -> bool {
 
 fn eval_release(e: *Evaluator) {
     e.c.eval_heap = e.heap
-    if e.allocs_cap != 0 {
-        free(bitcast(?[*]u8, e.allocs))
-    }
+    e.allocs.free()
+    e.c_globals.free()
     if e.globals_mask != 0 {
         free(bitcast(?[*]u8, e.globals))
     }
     if e.symbols_mask != 0 {
         free(bitcast(?[*]u8, e.symbols))
-    }
-    if e.c_globals_cap != 0 {
-        free(bitcast(?[*]u8, e.c_globals))
     }
 }
 

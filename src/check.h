@@ -521,8 +521,7 @@ typedef struct
     u32 tests;
     u32 addressed;
     u32 code_slot;
-    u8 *narrowed;
-    u32 narrowed_cap;
+    u32 narrowed;
     bool reachable;
     bool returns_value;
     bool narrows;
@@ -766,6 +765,7 @@ typedef struct
     GROWABLE(PathFact) paths;
     GROWABLE(u32) defer_drops;
     GROWABLE(Untyped) untyped;
+    GROWABLE(u8) narrowed;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
@@ -795,20 +795,6 @@ u32 check_type_align(const Checker *c, u32 type);
 u64 check_field_offset(const Checker *c, u32 field);
 
 u64 check_member_offset(const Checker *c, u32 decl, u32 member);
-
-typedef struct
-{
-    u64 *newlines;
-    u32 *before;
-    u32 count;
-    u32 cap;
-    u32 total;
-} LineStarts;
-
-u32 check_line(const Checker *c, LineStarts *l, u32 file, u32 token);
-
-void check_free_lines(LineStarts *l);
-
 
 u8 check_struct_regs(const Checker *c, u32 type);
 
