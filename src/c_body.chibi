@@ -3585,22 +3585,33 @@ fn c_plain_pointer(r: *CReader, n: u32, want: u32) -> bool {
     return shape == P_VOID or same and (from == shape or x.kind == N_DECAY and shape == P_MANY) or from == P_CSTRING and c_byte_shape(r, t, shape) and !c_optional(r, have, POS_OTHER) and !c_optional(r, t, POS_OTHER)
 }
 
+fn c_narrows(r: *CReader, n: u32) -> bool {
+    x := r.nodes[c_through_casts(r, n)]
+    if x.kind == N_STORE and c_moved(r, x) {
+        x = r.nodes[x.a]
+    }
+    return x.kind == N_LOCAL and c_optional(r, c_resolve(r, r.code.locals[x.a].type), POS_OTHER)
+}
+
 fn c_exactly(r: *CReader, n: u32, want: u32) -> bool {
     source := c_through_casts(r, n)
     x := r.nodes[source]
     if c_ex_nil(x) or x.kind in .{N_STRING, N_DECAY, N_COND, N_FN} {
         return false
     }
-    return x.kind == N_CAST or c_same_spelling(r, c_form(r, source), want) or x.kind != N_ADDRESS and !c_plain_pointer(r, source, want)
+    same := c_same_spelling(r, c_form(r, source), want)
+    return x.kind == N_CAST or same and !c_narrows(r, source) or x.kind != N_ADDRESS and !c_plain_pointer(r, source, want)
 }
 
 fn c_put_exact(r: *CReader, w: *Writer, n: u32, type: u32, prec: i32) -> void {
     x := r.nodes[n]
-    if x.kind == N_COND {
-        c_put_cond(r, w, n, prec, 0, type, true)
+    pointer := r.types[c_resolve(r, type)].kind == TY_PTR
+    source := if pointer then c_through_casts(r, n) else n
+    if r.nodes[source].kind == N_COND {
+        c_put_cond(r, w, source, prec, 0, type, true)
         return
     }
-    if r.types[c_resolve(r, type)].kind != TY_PTR {
+    if !pointer {
         c_put(r, w, n, prec)
         return
     }
@@ -4157,6 +4168,15 @@ fn c_put_store(r: *CReader, w: *Writer, n: u32, again: bool) -> u32 {
     return place
 }
 
+fn c_put_given(r: *CReader, w: *Writer, label: NameId, n: u32, whole: u32) -> void {
+    c_put_give(r, w, label)
+    if c_mx_pointer(r, n) != 0 {
+        c_put_exact(r, w, n, c_form(r, whole), PREC_NONE)
+    } else {
+        c_put(r, w, n, PREC_NONE)
+    }
+}
+
 fn c_put_store_value(r: *CReader, w: *Writer, n: u32) -> void {
     x := r.nodes[n]
     inline_ := r.code.inline_
@@ -4173,11 +4193,21 @@ fn c_put_store_value(r: *CReader, w: *Writer, n: u32) -> void {
         c_put_line(r, w)
         c_put_assignment(r, w, x, place)
         c_put_give(r, w, label)
+        narrows := c_mx_pointer(r, place) != 0 and c_narrows(r, place)
+        if narrows {
+            c_put_cast_type(r, w, c_form(r, place))
+        }
         c_write_name(w, r.names, name)
+        write(w, if narrows then ")" else "")
     } else {
         place := c_put_store(r, w, n, true)
-        c_put_give(r, w, label)
-        c_put(r, w, place, PREC_NONE)
+        plain := x.c == 0 and c_mx_pointer(r, n) != 0 and r.nodes[c_through_casts(r, x.b)].kind != N_STORE
+        if plain and c_exactly(r, x.b, c_form(r, n)) {
+            c_put_give(r, w, label)
+            c_put(r, w, place, PREC_NONE)
+        } else {
+            c_put_given(r, w, label, place, n)
+        }
     }
     c_put_close(r, w)
     r.code.inline_ = inline_
@@ -4244,8 +4274,7 @@ fn c_put_block_value(r: *CReader, w: *Writer, n: u32) -> void {
         c_put_statement(r, w, r.lists[s.b + k])
     }
     last := r.nodes[r.lists[s.b + s.c - 1]]
-    c_put_give(r, w, label)
-    c_put(r, w, last.a, PREC_NONE)
+    c_put_given(r, w, label, last.a, n)
     c_put_close(r, w)
     r.code.inline_ = inline_
 }
@@ -4364,6 +4393,8 @@ fn c_put(r: *CReader, w: *Writer, n: u32, prec: i32) -> void {
         } else {
             c_put_number(r, w, from, tk, prec)
         }
+    } else if kind == N_CAST and r.nodes[c_through_casts(r, n)].kind == N_COND {
+        c_put_exact(r, w, n, c_form(r, n), prec)
     } else if kind == N_CAST {
         c_put_pointer(r, w, n, c_form(r, n), prec)
     } else if kind == N_BITCAST {
@@ -4432,8 +4463,7 @@ fn c_put(r: *CReader, w: *Writer, n: u32, prec: i32) -> void {
         r.code.inline_ = true
         label := c_put_open(r, w, "set")
         c_put_effect(r, w, x.a)
-        c_put_give(r, w, label)
-        c_put(r, w, x.b, PREC_NONE)
+        c_put_given(r, w, label, x.b, n)
         c_put_close(r, w)
         r.code.inline_ = inline_
     } else if kind == N_STORE and c_moved(r, x) {
