@@ -7445,6 +7445,45 @@ static const Case ERRORS[] = {
       "fn uses(t: []int) -> int\n"
       "fn six($T = int)(a: int, xs: ..int) -> int\n"
       "fn six($T = int)(a: int, b: string = \"\") -> int\n" },
+    { "const size := pick(int)\n"
+      "fn pick($T: type) -> size { return 3 }\n"
+      "fn pick($T: type) -> size { return 4 }\n",
+      "a:1:7: `size` depends on itself through `pick($T = int)`\n"
+      "a:1:15: no `pick` takes these arguments\n"
+      "a:1:15: a candidate: the `pick` at a:2:4\n"
+      "a:1:15: a candidate: the `pick` at a:3:4\n"
+      "const size = ?\n"
+      "fn pick is generic\n"
+      "fn pick is generic\n"
+      "fn pick is overloaded\n"
+      "fn pick($T = int)() -> ?\n"
+      "fn pick($T = int)() -> ?\n" },
+    { "fn box($T: type) -> type { return struct { x: [size]u8 } }\n"
+      "fn box($T: type) -> size { return 3 }\n"
+      "const size := sizeof(box(int))\n",
+      "a:3:7: `size` depends on itself through `box(int)`\n"
+      "fn box is generic\n"
+      "fn box is generic\n"
+      "fn box is overloaded\n"
+      "const size = ?\n"
+      "fn box($T = int)() -> type\n"
+      "fn box($T = int)() -> ?\n"
+      "struct box(int) { x: ? }\n" },
+    { "const size := sizeof(box(int))\n"
+      "fn box($T: type) -> type { return struct { x: [size]u8 } }\n"
+      "fn box($T: type, $N: int = box(T)) -> type { return [N]T }\n",
+      "a:1:7: `size` depends on itself through `box(int)`\n"
+      "const size = ?\n"
+      "fn box is generic\n"
+      "fn box is generic\n"
+      "fn box is overloaded\n"
+      "fn box($T = int)() -> type\n"
+      "struct box(int) { x: ? }\n"
+      "struct box(int) { x: ? }\n" },
+    { "const Row := struct { y: [sizeof(Row)]u8 }\n",
+      "a:1:7: `Row` depends on itself\n"
+      "const Row = Row\n"
+      "struct Row { y: ? }\n" },
     { "struct Bits: u8 { low: u3, high: u5 }\n"
       "const LIMIT := 5\n"
       "fn add(p: *int, k: int) { p.* += k }\n"

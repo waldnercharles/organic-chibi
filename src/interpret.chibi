@@ -1534,15 +1534,19 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     gen := 0x80000000 | x[1]
     hash := instance_hash(c, gen, base, n)
     inst := find_instance(c, gen, base, n, hash)
-    if inst == 0 {
+    if inst != 0 {
+        c.generic_args.resize(base)
+    } else {
+        ndiags := c.diags.len
         inst = make_type_expr(e, f, m, frame, site, token)
-        if inst == 0 {
+        if inst != 0 and (c.diags.len == ndiags or !drops_errors(c)) {
+            add_instance(c, InstanceSlot.{ .hash = hash, .decl = inst, .generic = gen, .args = base, .nargs = n, .file = site.file, .token = token })
+        } else {
             c.generic_args.resize(base)
+        }
+        if inst == 0 {
             return EVAL_REPORTED
         }
-        add_instance(c, InstanceSlot.{ .hash = hash, .decl = inst, .generic = gen, .args = base, .nargs = n, .file = site.file, .token = token })
-    } else {
-        c.generic_args.resize(base)
     }
     out.* = u64(c.decls[inst].type)
     return 0

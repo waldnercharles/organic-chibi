@@ -846,6 +846,10 @@ export fn check_top_bits_type(c: *Checker, vector: TypeId) -> TypeId {
     return n
 }
 
+@cold fn drops_errors(c: *Checker) -> bool {
+    return fixed_depth(c) < c.quiet_depth
+}
+
 fn shows_wide_type(c: *Checker, kind: DiagnosticKind, arg: u32, arg2: u32) -> bool {
     p := diagnostic_texts[kind]
     while p[0] != 0 {
@@ -876,7 +880,7 @@ fn shows_wide_type(c: *Checker, kind: DiagnosticKind, arg: u32, arg2: u32) -> bo
 }
 
 @cold fn note_poison(c: *Checker, file: u32, token: u32) {
-    if c.diags.len == 0 and c.unexplained == 0 and fixed_depth(c) >= c.quiet_depth {
+    if c.diags.len == 0 and c.unexplained == 0 and !drops_errors(c) {
         c.unexplained = u64(file) << 32 | u64(token + 1)
     }
 }
@@ -1145,6 +1149,12 @@ fn claim_index(c: *Checker, decl: u32) -> u32 {
     return k
 }
 
+fn starts_with_name(c: *Checker, decl: u32) -> bool {
+    d := c.decls[decl]
+    f := c.files[d.file]
+    return d.kind < DECL_CHOICE and f.tokens.kinds[f.nodes.tokens[d.root]] == .ident
+}
+
 fn report_cycle(c: *Checker, decl: u32) {
     d := &c.decls
     k := claim_index(c, decl)
@@ -1156,8 +1166,7 @@ fn report_cycle(c: *Checker, decl: u32) {
 
     first := k
     for i in k + 1..c.nclaims {
-        named := d[c.claims[i]].kind < DECL_CHOICE
-        if named and (d[c.claims[first]].kind >= DECL_CHOICE or earlier(c, c.claims[i], c.claims[first])) {
+        if starts_with_name(c, c.claims[i]) and (!starts_with_name(c, c.claims[first]) or earlier(c, c.claims[i], c.claims[first])) {
             first = i
         }
     }
@@ -1171,11 +1180,14 @@ fn report_cycle(c: *Checker, decl: u32) {
 
     at := c.claims[first]
     next := c.claims[after]
+    direct := d[next].name == d[at].name
     token := c.files[d[at].file].nodes.tokens[d[at].root]
-    report_blocked(c, d[at].file, token, if next == at then DiagnosticKind.cycle else DiagnosticKind.cycle_through, if next == at then 0 else u32(d[next].name), 0, k)
+    report_blocked(c, d[at].file, token, if direct then DiagnosticKind.cycle else DiagnosticKind.cycle_through, if direct then 0 else u32(d[next].name), 0, k)
 
-    for i in k..c.nclaims {
-        d[c.claims[i]].flags.cycle = true
+    if !drops_errors(c) {
+        for i in k..c.nclaims {
+            d[c.claims[i]].flags.cycle = true
+        }
     }
 }
 
@@ -8427,7 +8439,7 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_ar
 
 @noinline fn settle_instance(c: *Checker, file: u32, token: u32, inst: u32) -> bool {
     d := &c.decls
-    quiet := fixed_depth(c) < c.quiet_depth
+    quiet := drops_errors(c)
     if d[inst].flags.broken and quiet {
         report(c, file, token, .instance_errors, u32(d[inst].name))
         return false
