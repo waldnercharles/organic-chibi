@@ -237,7 +237,7 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
         if !src {
             return false
         }
-        srcs[i] = src!!
+        srcs[i] = src
     }
 
     if !parse_program(err, p, paths, srcs, lens, n) {
