@@ -7536,9 +7536,9 @@ static const CallCase STRING_VIEW_CASES[] = {
     { "sv_pass", 5, 1, 3104, 0 },
     { "sv_pass", 2, 0, 1097, 0 },
     { "sv_pass", 3, 7, 2105, 0 },
-    { "sv_cstring", 1, 0, 120110, 0 },
-    { "sv_cstring", 6, 9, 116102, 0 },
-    { "sv_cstring", 3, -1, 110, 0 },
+    { "sv_cstring", 1, 0, 120110227, 0 },
+    { "sv_cstring", 6, 9, 116102116, 0 },
+    { "sv_cstring", 3, -1, 110227, 0 },
 };
 
 TEST_CASE(string_views)

@@ -5029,7 +5029,10 @@ const char STRING_VIEWS[] =
     "        o = \"on\"\n"
     "    }\n"
     "    r: [*]u8 = o ?\? \"off\"\n"
-    "    return int(q[a & 3]) * 1000 + int(p[4]) + int(r[1])\n"
+    "    s: ?[*]u8 = o\n"
+    "    t: ?[*]u8 = k\n"
+    "    n := if s then int(s[0]) else 0\n"
+    "    return (int(q[a & 3]) * 1000 + int(p[4]) + int(r[1])) * 1000 + n + int(t!![0])\n"
     "}\n";
 
 const char TUPLES[] =

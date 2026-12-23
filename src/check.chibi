@@ -1293,6 +1293,10 @@ fn is_byte_slice(c: *Checker, type: TypeId) -> bool {
     return type == c.types[TypeId.u8].slice
 }
 
+fn is_byte_many(c: *Checker, type: TypeId) -> bool {
+    return type == intern_type(c, TYPE_MANY, u32(TypeId.u8), 0)
+}
+
 fn is_struct(c: *Checker, type: TypeId) -> bool {
     return c.types[type].kind == TYPE_STRUCT
 }
@@ -3157,7 +3161,7 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
     }
 
     inner := TypeId(t[to].arg0)
-    if from == inner {
+    if from == inner or from == .cstring and is_byte_many(c, inner) {
         return Operand.{ .type = to, .ref = if is_constant(o) then o.ref else o.ref | REF_NONNIL }
     }
     if t[inner].kind == TYPE_MANY and inner != .cstring and t[from].kind == TYPE_POINTER and is_array(c, TypeId(t[from].arg0)) and t[t[from].arg0].arg0 == t[inner].arg0 {
@@ -3167,7 +3171,7 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
     if is_void_pointer(c, inner) and is_pointer(c, from) {
         return Operand.{ .type = to, .ref = if is_constant(o) then o.ref else o.ref | REF_NONNIL }
     }
-    if is_void_pointer(c, inner) and is_optional_pointer(c, from) {
+    if is_optional_pointer(c, from) and (is_void_pointer(c, inner) or TypeId(t[from].arg0) == .cstring and is_byte_many(c, inner)) {
         return Operand.{ .type = to, .ref = o.ref }
     }
     if is_void_pointer(c, if is_optional_pointer(c, from) then TypeId(t[from].arg0) else from) and is_pointer(c, inner) {
@@ -3688,7 +3692,7 @@ fn settle_untyped(c: *Checker, n: u32, o: *Operand, to: TypeId) {
         report(c, file, token, .string_read_only, u32(from), u32(to))
         return poison
     }
-    if from == .cstring and to == intern_type(c, TYPE_MANY, u32(TypeId.u8), 0) {
+    if from == .cstring and is_byte_many(c, to) {
         return Operand.{ .type = to, .ref = o.ref }
     }
     if is_void_pointer(c, to) and is_pointer(c, from) {
@@ -3990,7 +3994,7 @@ fn wrap_to(c: *Checker, v_in: u32, from: TypeId, to: TypeId, width: u32) -> Oper
         if o.type in .{.nil, .untyped_string, .cstring} or to_kind == TYPE_OPTIONAL or is_memory_optional(c, to) or is_value_type(o.type) and t[o.type].kind == TYPE_OPTIONAL {
             return check_convert(c, file, token, o, to)
         }
-        if to == .cstring and o.type == intern_type(c, TYPE_MANY, u32(TypeId.u8), 0) {
+        if to == .cstring and is_byte_many(c, o.type) {
             return Operand.{ .type = to, .ref = o.ref }
         }
         if o.type == OPERAND_NEVER {
