@@ -171,9 +171,9 @@ fn parse_options(err: *Writer, o: *Options, argc: i32, argv: [*][*]u8, command: 
         write(err, "chibi: name the program with -o\n")
         return false
     }
-    o.named = bitcast(?[*]u8, malloc(n - 5))
-    o.named!![0:n - 6] = base[0:n - 6]
-    o.named!![n - 6] = '\0'
+    o.named = bitcast([*]u8, malloc(n - 5)!!)
+    o.named[0:n - 6] = base[0:n - 6]
+    o.named[n - 6] = '\0'
     o.output = o.named
     return true
 }
@@ -308,7 +308,7 @@ fn build_program(err: *Writer, c: *Checker, o: *Options) -> bool {
     put_quoted(&m, o.output!!, strlen(o.output))
     write(&m, " -x c - -x none")
     for i in 0..o.ncc_args {
-        put_quoted(&m, o.cc_args!![i], strlen(o.cc_args!![i]))
+        put_quoted(&m, o.cc_args!![i], strlen(o.cc_args[i]))
     }
     flush(&m)
     _ = fclose(stream)

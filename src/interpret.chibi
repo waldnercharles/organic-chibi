@@ -1026,7 +1026,7 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
 }
 
 @noinline fn eval_enter(k: u32, x: [*]u64, d: [*]f64) -> u64 {
-    if !eval_current or eval_current!!.failure != 0 or pthread_self() != eval_thread {
+    if !eval_current or eval_current.failure != 0 or pthread_self() != eval_thread {
         return 0
     }
     e := eval_current!!
@@ -2552,7 +2552,7 @@ fn eval_stop(e: *Evaluator) {
     c.code_text.resize(e.text_base)
     for k in 0..e.nmaps {
         if e.maps[k] {
-            eval_free_maps(e.maps[k]!!)
+            eval_free_maps(e.maps[k])
         }
     }
     if e.nmaps != 0 {

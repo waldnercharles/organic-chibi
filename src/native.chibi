@@ -74,11 +74,11 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
             n.error = "can't map memory for globals"
             return false
         }
-        n.globals = globals
+        n.globals = globals!!
         n.globals_size = globals_size
         if ir.globals.len != 0 {
-            n.globals!![0:ir.globals.len] = ir.globals[0..]
-            ir_relocate(n.globals!!, ir.global_relocs.ptr, u32(ir.global_relocs.len), n.data)
+            n.globals[0:ir.globals.len] = ir.globals[0..]
+            ir_relocate(n.globals, ir.global_relocs.ptr, u32(ir.global_relocs.len), n.data)
         }
     }
 

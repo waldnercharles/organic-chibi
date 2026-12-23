@@ -8199,7 +8199,7 @@ fn finish_instance(c: *Checker, inst: u32, gen: u32, base: u32, n: u32) {
     cap := if c.instances then 2 * (c.instances_mask + 1) else 16
     map := bitcast([*]InstanceSlot, calloc(u64(cap), sizeof(InstanceSlot))!!)
     if c.instances {
-        old := c.instances!!
+        old := c.instances
         for k in 0..c.instances_mask + 1 {
             if old[k].decl != 0 {
                 i := u32(old[k].hash & 0xFFFFFFFF) & (cap - 1)
