@@ -8868,25 +8868,48 @@ fn same_params(c: *Checker, a: TypeId, b: TypeId) -> bool {
     return true
 }
 
+fn report_same_params(c: *Checker, set: u32, count: u32) {
+    d := &c.decls
+    cap: u32 = 16
+    while cap < count * 2 {
+        cap *= 2
+    }
+    firsts: [..]u32
+    firsts.resize(int(cap))
+
+    m := d[set].value
+    while m != 0 {
+        if !d[m].flags.generic and d[m].type != .none {
+            t := c.types[d[m].type]
+            k := u32(type_key(c, TYPE_FN, t.arg0, t.arg1 & FN_REST, 0) & 0xFFFFFFFF) & (cap - 1)
+            while firsts[k] != 0 and !same_params(c, d[m].type, d[firsts[k]].type) {
+                k = (k + 1) & (cap - 1)
+            }
+            if firsts[k] != 0 {
+                report(c, d[m].file, c.files[d[m].file].nodes.tokens[d[m].root], .duplicate_overload, 0, firsts[k])
+            } else {
+                firsts[k] = m
+            }
+        }
+        m = d[m].next
+    }
+    firsts.free()
+}
+
 @cold fn check_overloads(c: *Checker, set: u32) {
     d := &c.decls
     d[set].phase = PHASE_CHECKED
+    count: u32 = 0
     m := d[set].value
     while m != 0 {
         if !d[m].flags.generic {
             need(c, m, d[m].file, c.files[d[m].file].nodes.tokens[d[m].root])
             d[set].flags.incomplete = d[set].flags.incomplete or has_failed_part(c, d[m].type)
-            other := d[set].value
-            while other != m {
-                if !d[other].flags.generic and d[m].type != .none and d[other].type != .none and same_params(c, d[m].type, d[other].type) {
-                    report(c, d[m].file, c.files[d[m].file].nodes.tokens[d[m].root], .duplicate_overload, 0, other)
-                    break
-                }
-                other = d[other].next
-            }
+            count += 1
         }
         m = d[m].next
     }
+    report_same_params(c, set, count)
 }
 
 const RANK_NONE: u32 = 0
@@ -21644,30 +21667,45 @@ fn is_inside(c: *Checker, in_: SetInput, components: [*]u32, component: u32) -> 
     free(bitcast(?[*]u8, bits_))
 }
 
+fn holds_inputs(c: *Checker, g: *SetGraph, members: [*]u32, n: u32, components: [*]u32, set: TypeId) -> bool {
+    component := components[members[0]]
+    for k in 0..n {
+        for e in g.first[members[k]]..g.first[members[k] + 1] {
+            in_ := c.set_inputs[g.order[e]]
+            if is_inside(c, in_, components, component) {
+                continue
+            }
+            from := resolved_type(c, in_.from)
+            if !(if in_.code != 0 then set_has(c, set, in_.code) else from == set or first_outside(c, from, set) == 0) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
 @noinline fn resolve_component(c: *Checker, g: *SetGraph, members: [*]u32, n: u32, components: [*]u32) {
     component := components[members[0]]
     any := false
     cycle := false
     count: u32 = 0
+    largest: TypeId = .none
     for k in 0..n {
         v := members[k]
         for e in g.first[v]..g.first[v + 1] {
             in_ := c.set_inputs[g.order[e]]
             if in_.code != 0 {
                 count += 1
-            } else if is_set(c, in_.from) {
-                count += set_size(c, in_.from)
-            } else if !is_var(c, in_.from) {
-                any = true
-            } else if components[var_of(c, in_.from)] != component {
-                r := c.set_vars[var_of(c, in_.from)].resolved
-                if is_set(c, r) {
-                    count += set_size(c, r)
-                } else {
-                    any = true
-                }
-            } else {
+            } else if is_inside(c, in_, components, component) {
                 cycle = in_.minus != 0 or cycle
+            } else if !is_set(c, resolved_type(c, in_.from)) {
+                any = true
+            } else {
+                from := resolved_type(c, in_.from)
+                count += set_size(c, from)
+                if in_.minus == 0 and (largest == .none or set_size(c, from) > set_size(c, largest)) {
+                    largest = from
+                }
             }
         }
     }
@@ -21677,7 +21715,9 @@ fn is_inside(c: *Checker, in_: SetInput, components: [*]u32, component: u32) -> 
     }
 
     resolved: TypeId = .error
-    if !any {
+    if !any and largest != .none and holds_inputs(c, g, members, n, components, largest) {
+        resolved = largest
+    } else if !any {
         list := reserve_list(c, count)
         codes := c.lists.ptr + list
         filled: u32 = 0

@@ -736,14 +736,17 @@ fn holds_places(c: *Checker, type: TypeId) -> bool {
 
 @noinline fn end_written(c: *Checker, written: u32, keeps: bool, by: EndedBy = .assign) {
     type := pointee(c, written)
-    loads := if holds_places(c, type) then 0xFFFFFFFF else type_bit(type)
+    loads := type_bit(type)
+    holds := holds_places(c, type)
+    field := if c.cells[written].kind == .field and !is_aggregate(c, type) then c.cells[written].b else NO_CELL
     slot := if root_reach(c, written) == IF_EXPOSED then root_slot(c, written) else NO_SLOT
     first := first_known(c)
     k := u32(c.live.len)
     while k > first {
         k -= 1
         x := c.live[k]
-        if loads != 0xFFFFFFFF and c.cells[x].loads & loads == 0 {
+        apart := !holds or field != NO_CELL and c.cells[x].kind == .field and c.cells[x].b != field
+        if apart and c.cells[x].loads & loads == 0 {
             continue
         }
         reach := path_touch(c, written, x)

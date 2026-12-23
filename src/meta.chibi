@@ -120,7 +120,7 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
     d := &c.decls
     decl := c.types[t].arg0
     need(c, decl, file, token)
-    if d[decl].phase < PHASE_RESOLVED or lacks_field(c, t) {
+    if d[decl].phase < PHASE_RESOLVED or d[decl].meta_fields == 0 and lacks_field(c, t) {
         return poison
     }
 
