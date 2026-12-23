@@ -63,7 +63,7 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
     for i in begin..end {
-        if !(kinds[i] in .{.name, .called_type}) and f.tokens.kinds[tokens[i]] == .ident {
+        if !(kinds[i] in .{.name, .called_type, .item}) and f.tokens.kinds[tokens[i]] == .ident {
             c.named[f.tokens.ids[tokens[i]]].bound = 1
         }
     }
@@ -72,9 +72,9 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
     while at < end {
         k := kinds[at]
         if k == .comptime_start {
-            at = closing_node(kinds, at, .comptime_start, .comptime, .comptime)
+            at = closing_node(kinds, at, .comptime_start, .comptime)
         } else if k == .hole_start {
-            at = closing_node(kinds, at, .hole_start, .hole, .hole)
+            at = closing_node(kinds, at, .hole_start, .hole)
         } else if k == .quote_start {
             at = closing_node(kinds, at, .quote_start, .quote, .quote_expr)
         } else if k == .comptime_for_start {
@@ -142,7 +142,7 @@ fn walk_dollar(c: *Checker, decl: u32, node: u32, last: u32) -> void {
 
 @noinline fn quote_value(c: *Checker, decl: u32, file: u32, node: u32) -> u32 {
     kinds := c.files[file].nodes.kinds
-    last := closing_node(kinds, node, .comptime_start, .comptime, .comptime)
+    last := closing_node(kinds, node, .comptime_start, .comptime)
     walk_dollar(c, decl, node, last)
     v_token := c.stack[c.stack.len - 1].token
     v := pop(c)
@@ -239,7 +239,7 @@ fn emit_name_part(c: *Checker, o: Operand) {
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
     token := tokens[node] - 1
-    end := closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for)
+    end := closing_node(kinds, node, .comptime_for_start, .comptime_for)
     value := for_value_node(kinds, node)
     body := value + 1 + u32(kinds[value + 1] == .for_index)
 
@@ -685,7 +685,7 @@ fn open_members(c: *Checker) -> CodeKind {
 
 @noinline fn place_hole(c: *Checker, decl: u32, node: u32) -> u32 {
     f := c.files[c.body.file]
-    end := closing_node(f.nodes.kinds, node, .hole_start, .hole, .hole)
+    end := closing_node(f.nodes.kinds, node, .hole_start, .hole)
     k := code_entry(c, c.placing, node)
     if k != NO_SLOT and c.code_entries[k].value.type == .code {
         _ = place_members(c, decl, node, f.nodes.tokens[node], c.code_entries[k].value)
@@ -699,7 +699,7 @@ fn open_members(c: *Checker) -> CodeKind {
     f := c.files[c.body.file]
     kinds := f.nodes.kinds
     token := f.nodes.tokens[node]
-    end := if kinds[node] == .comptime_for_start then closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for) else choice_end(kinds, node)
+    end := if kinds[node] == .comptime_for_start then closing_node(kinds, node, .comptime_for_start, .comptime_for) else choice_end(kinds, node)
     k := code_entry(c, c.placing, node)
     h := if k != NO_SLOT then code_handle(c, c.code_entries[k].value) else 0
     if h != 0 and in_body(c) and kinds[node] == .comptime_for_start and quote_jumps(kinds, c.codes[h - 1].begin, end) {
@@ -1006,7 +1006,7 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
 @noinline fn quote_argument(c: *Checker, decl: u32, file: u32, begin: u32, end: u32) {
     kinds := c.files[file].nodes.kinds
     token := c.files[file].nodes.tokens[begin]
-    if kinds[begin] == .comptime_start and closing_node(kinds, begin, .comptime_start, .comptime, .comptime) == end - 1 {
+    if kinds[begin] == .comptime_start and closing_node(kinds, begin, .comptime_start, .comptime) == end - 1 {
         walk_dollar(c, decl, begin, end - 1)
         v := c.stack[c.stack.len - 1].operand
         if (if is_place(v) then place_type(c, v) else v.type) == .code {
@@ -1042,7 +1042,7 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
             e += 1
         }
         if quotes_argument(c, callee, k, nargs) and !(kinds[e - 1] in .{.quote, .quote_expr, .named_arg}) {
-            quote_argument(c, decl, file, b, e)
+            quote_argument(c, decl, file, b, e - u32(kinds[e - 1] == .item))
         } else {
             c.stack.reserve(int(e - b + 1))
             walk(c, decl, b, e)

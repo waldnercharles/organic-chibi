@@ -22997,6 +22997,13 @@ static const Case QUOTES[] = {
       "fn num_plus(v: code, k: int) -> code\n"
       "fn num_getter(field: string) -> code\n"
       "fn get_x(p: Point) -> int\n" },
+    { "fn f(n: int) -> int => n\n"
+      "fn add(x: code) -> code => $code(f($x) + x)\n"
+      "fn use(a: int) -> int => $add(a)\n",
+      "a:2:42: `x` is a local of the function building this code; write `$x` to use its value\n"
+      "fn f(n: int) -> int\n"
+      "fn add(x: code) -> code\n"
+      "fn use(a: int) -> int\n" },
     { "const TWICE := $code(x * 2)\n"
       "$getter(\"both\", k + $count(later, 1))\n"
       "\n"

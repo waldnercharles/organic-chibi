@@ -115,13 +115,8 @@ fn starts_line(p: *Parser) -> bool {
 }
 
 @inline fn mark_item(p: *Parser) {
-    last := &p.out.kinds[p.count - 1]
-    if last.* == .labeled_value {
-        last.* = .labeled_item
-    } else if last.* == .value_switch {
-        last.* = .switch_item
-    } else if last.* == .value_if {
-        last.* = .value_if_item
+    if marked_item[p.out.kinds[p.count - 1]] {
+        parser_emit(p, .item, p.pos - 1)
     }
 }
 
@@ -2699,7 +2694,7 @@ fn write_nodes(out: *Writer, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes:
 
             i := item
             kind := nodes.kinds[i]
-            if kind in .{.expr_stmt, .assign_target} {
+            if kind in .{.expr_stmt, .assign_target, .item} {
                 todo[ntodo] = i - 1
                 ntodo += 1
                 continue

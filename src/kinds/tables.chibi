@@ -4,6 +4,7 @@ enum NodeFlag: u8 {
     marker,
     shows_name,
     takes_place,
+    marked_item,
 }
 
 enum NodeColumn: u8 {
@@ -228,6 +229,7 @@ fn node_flag_table(flag: NodeFlag) -> [NodeKind]bool {
             .marker => flags[k] = row.shape == .marker
             .shows_name => flags[k] = row.shows_name
             .takes_place => flags[k] = row.takes_place
+            .marked_item => flags[k] = row.marked_item
         }
     }
     return flags
@@ -427,6 +429,7 @@ const shows_name := node_flag_table(.shows_name)
 const node_labels := node_label_table()
 
 const takes_place := node_flag_table(.takes_place)
+const marked_item := node_flag_table(.marked_item)
 const decl_kinds := node_column_table(.decl)
 const operator_classes := node_column_table(.op_class)
 const binary_irs := binary_ir_table()

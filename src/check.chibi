@@ -7227,7 +7227,7 @@ fn enclosing_slot(c: *Checker, file: u32, end: u32, base: int) -> u32 {
         assert(c.stack[base - 1].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.value_if_then)))
         return c.stack[base - 5].operand.ref
     }
-    if next in .{.value_if, .value_if_item} {
+    if next == .value_if {
         assert(c.stack[base - 1].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.value_if_else)))
         held := c.stack[base - 1].operand.ref != 0 and c.stack[base - 2].operand.type == OPERAND_LOCAL
         return if held then c.stack[base - 2].operand.ref else NO_SLOT
@@ -7410,12 +7410,12 @@ const GENERIC_UNSIGNED: u32 = 5
 const GENERIC_NAME: u32 = 6
 const GENERIC_VALUE: u32 = 7
 
-fn closing_node(kinds: [*]NodeKind, node: u32, start: NodeKind, end: NodeKind, item: NodeKind) -> u32 {
+fn closing_node(kinds: [*]NodeKind, node: u32, start: NodeKind, end: NodeKind, other: NodeKind = .none) -> u32 {
     depth: u32 = 0
     i := node + 1
     while true {
         depth += u32(kinds[i] == start)
-        if kinds[i] == end or kinds[i] == item {
+        if kinds[i] == end or kinds[i] == other {
             if depth == 0 {
                 return i
             }
@@ -7614,10 +7614,11 @@ fn match_instance(c: *Checker, file: u32, name: u32, call: u32, type: TypeId, ba
     ok := true
     while e > open and copy != 0 and c.copies[copy].gen == gen {
         v := c.copies[copy].value
-        if is_bare_dollar(c, file, e) {
-            bind_generic(c, file, e - 1, v, base)
+        arg := e - u32(kinds[e] == .item)
+        if is_bare_dollar(c, file, arg) {
+            bind_generic(c, file, arg - 1, v, base)
         } else if v.type == .type {
-            ok = match_pattern(c, file, e, TypeId(v.ref), base) and ok
+            ok = match_pattern(c, file, arg, TypeId(v.ref), base) and ok
         }
         e = subtree_first(kinds, e) - 1
         copy = c.copies[copy].parent
@@ -7940,7 +7941,7 @@ fn add_instance(c: *Checker, slot: InstanceSlot) {
 
 @cold fn dollar_params_end(kinds: [*]NodeKind, node: u32) -> u32 {
     end: NodeKind = if kinds[node] == .type_params_start then .type_params else .comptime_param
-    return closing_node(kinds, node, kinds[node], end, end)
+    return closing_node(kinds, node, kinds[node], end)
 }
 
 fn params_first(c: *Checker, gen: u32) -> u32 {
@@ -14240,7 +14241,7 @@ fn drop_between(c: *Checker, file: u32, node: u32, last: u32) {
 }
 
 @noinline fn drop_assigned(c: *Checker, file: u32, node: u32, start: NodeKind, end: NodeKind) {
-    drop_between(c, file, node, closing_node(c.files[file].nodes.kinds, node, start, end, end))
+    drop_between(c, file, node, closing_node(c.files[file].nodes.kinds, node, start, end))
 }
 
 fn in_defer(c: *Checker, from: u32) -> bool {
@@ -14733,9 +14734,9 @@ fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
     }
 }
 
-fn result_type(c: *Checker, file: u32, end: u32, own: int, item: NodeKind) -> TypeId {
-    kinds := c.body.kinds
-    if kinds[end] == item {
+fn result_type(c: *Checker, file: u32, end: u32, own: int) -> TypeId {
+    next := c.body.kinds[end + 1]
+    if next == .item {
         m := c.stack.len - own
         while true {
             m -= 1
@@ -14749,7 +14750,6 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int, item: NodeKind) -> Ty
         return if call or literal then expected_type(c, own) else .none
     }
 
-    next := kinds[end + 1]
     direct := c.stack.len > own and c.stack[c.stack.len - own - 1].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.value))
     if next == .return_value {
         return if c.body.ret == .inferred then .none else c.body.ret
@@ -14764,7 +14764,7 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int, item: NodeKind) -> Ty
     if direct and next in .{.var_type_init, .assign, .named_arg} {
         return expected_type(c, own)
     }
-    if next in .{.value_if_else, .value_if, .value_if_item} {
+    if next in .{.value_if_else, .value_if} {
         m := c.stack.len - own
         while true {
             m -= 1
@@ -14777,8 +14777,8 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int, item: NodeKind) -> Ty
     return .none
 }
 
-fn carried_type(c: *Checker, file: u32, end: u32, own: int, item: NodeKind) -> TypeId {
-    type := result_type(c, file, end, own, item)
+fn carried_type(c: *Checker, file: u32, end: u32, own: int) -> TypeId {
+    type := result_type(c, file, end, own)
     if type == .void {
         return .none
     }
@@ -14799,7 +14799,7 @@ fn is_hint(c: *Checker, file: u32, end: u32, base: int) -> bool {
     if next == .value_if_else {
         return c.stack[base - 2].token != 0
     }
-    return next in .{.value_if, .value_if_item} and c.stack[base - 4].token != 0
+    return next == .value_if and c.stack[base - 4].token != 0
 }
 
 fn value_slot(c: *Checker, file: u32, end: u32, base: int, type: TypeId) -> u32 {
@@ -14817,8 +14817,8 @@ fn open_labeled_block(c: *Checker, file: u32, node: u32) {
     slot: u32 = NO_SLOT
     peer := false
     if value {
-        end := closing_node(c.files[file].nodes.kinds, node, .value_label_start, .labeled_value, .labeled_item)
-        expected = carried_type(c, file, end, 1, .labeled_item)
+        end := closing_node(c.files[file].nodes.kinds, node, .value_label_start, .labeled_value)
+        expected = carried_type(c, file, end, 1)
         slot = value_slot(c, file, end, c.stack.len - 1, expected)
         peer = expected == .none or is_hint(c, file, end, c.stack.len - 1)
     }
@@ -15102,8 +15102,8 @@ fn top_switch(c: *Checker) -> *Switch {
         .value = value,
     }
     if value {
-        end := closing_node(c.files[file].nodes.kinds, node, .value_switch_start, .value_switch, .switch_item)
-        expected := carried_type(c, file, end, 0, .switch_item)
+        end := closing_node(c.files[file].nodes.kinds, node, .value_switch_start, .value_switch)
+        expected := carried_type(c, file, end, 0)
         slot := value_slot(c, file, end, c.stack.len, expected)
         s.loop = u32(c.loops.len)
         push_loop(c, Loop.{
@@ -15136,7 +15136,7 @@ fn top_switch(c: *Checker) -> *Switch {
     kinds := f.nodes.kinds
     start := kinds[s.node]
     end: NodeKind = if start == .switch_start then NodeKind.switch else NodeKind.value_switch
-    last := closing_node(kinds, s.node, start, end, end)
+    last := closing_node(kinds, s.node, start, end)
     for i in s.node + 1..last {
         if kinds[i] == .name and takes_place[kinds[i + 1]] and f.tokens.ids[f.nodes.tokens[i]] == name {
             return
@@ -16060,8 +16060,8 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     cond_token := c.stack[c.stack.len - 1].token
     cond := condition_of(c, file, node, cond_token, c.stack[c.stack.len - 1].operand)
     c.stack[c.stack.len - 1].operand = cond
-    end := closing_node(c.files[file].nodes.kinds, node, .value_if_then, .value_if, .value_if_item)
-    expected := carried_type(c, file, end, 1, .value_if_item)
+    end := closing_node(c.files[file].nodes.kinds, node, .value_if_then, .value_if)
+    expected := carried_type(c, file, end, 1)
     mark := u32(c.facts.len)
     pending: u32 = 0
     mode: u32 = SHORT_FOLD
@@ -18033,7 +18033,7 @@ fn is_name_text(text: [*]u8, len: u64) -> bool {
         open += 1
     }
 
-    end := closing_node(kinds, open, .call_args, .call, .call)
+    end := closing_node(kinds, open, .call_args, .call)
     walk(c, decl, open, end + 1)
     walk(c, decl, node + 1, open)
     return end
@@ -18055,7 +18055,7 @@ fn refuse_where(c: *Checker, decl: u32, file: u32, token: u32) {
     file := c.body.file
     kinds := c.files[file].nodes.kinds
     token := c.files[file].nodes.tokens[node]
-    end := closing_node(kinds, node, .where_start, .fn_where, .fn_where)
+    end := closing_node(kinds, node, .where_start, .fn_where)
     v := comptime_value(c, decl, node + 1, end, token, false, 0)
     holds := v.type == .none
     if !holds and v.type != .bool {
@@ -18085,7 +18085,7 @@ fn is_captured(c: *Checker, file: u32, first: u32, name: NameId) -> bool {
     file := c.body.file
     kinds := c.files[file].nodes.kinds
     token := c.files[file].nodes.tokens[node]
-    end := closing_node(kinds, node, .type_expr_start, .type_expr, .type_expr)
+    end := closing_node(kinds, node, .type_expr_start, .type_expr)
     first := u32(c.captures.len)
     for i in node + 1..end {
         if kinds[i] != .name {
@@ -18187,11 +18187,11 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     value_if_else(c, file, i, token)
                 } else if kind == .value_label_start {
                     report(c, file, token, .unsupported)
-                    i = closing_node(kinds, i, kind, .labeled_value, .labeled_item)
+                    i = closing_node(kinds, i, kind, .labeled_value)
                     push(c, token, .none, 0)
                 } else if kind == .value_switch_start {
                     report(c, file, token, .unsupported)
-                    i = closing_node(kinds, i, kind, .value_switch, .switch_item)
+                    i = closing_node(kinds, i, kind, .value_switch)
                     push(c, token, .none, 0)
                 } else {
                     if kind in .{.literal_start, .anon_literal_start} {
@@ -18207,7 +18207,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     push_operand(c, token, number_literal(c, file, token, .untyped_int))
                 }
                 .comptime_start => {
-                    last := closing_node(kinds, i, .comptime_start, .comptime, .comptime)
+                    last := closing_node(kinds, i, .comptime_start, .comptime)
                     push_operand(c, token, dollar_value(c, decl, i, last, token))
                     i = last
                 }
@@ -18355,7 +18355,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         check_unsupported(c, file, i)
                     }
                 }
-                .value_if, .value_if_item => {
+                .value_if => {
                     push_operand(c, token, value_if(c, file))
                 }
                 .undefined => {
@@ -18584,7 +18584,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                 .target => {
                     push(c, token, if NameId(ids[token]) == .discard then OPERAND_DISCARD else OPERAND_TARGET, i)
                 }
-                .assign_target, .result => {}
+                .assign_target, .item, .result => {}
                 .destructure_init, .destructure_assign => {
                     destructure(c, file, i, token, kind)
                     mark_line(c, token)
@@ -18659,7 +18659,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     pop_to(c, list_start(c, .label_start))
                     push(c, token, OPERAND_STMT, 0)
                 }
-                .labeled_value, .labeled_item => {
+                .labeled_value => {
                     v := pop(c)
                     pop_to(c, list_start(c, .value_label_start))
                     push_operand(c, token, v)
@@ -18702,7 +18702,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         pop_to(c, list_start(c, .case_start))
                     }
                 }
-                .switch, .value_switch, .switch_item => {
+                .switch, .value_switch => {
                     if inside {
                         push_operand(c, token, close_switch(c, file, kind))
                     } else {
@@ -19834,7 +19834,7 @@ fn close_copies(c: *Checker, reachable: bool) {
     file := c.body.file
     kinds := c.files[file].nodes.kinds
     token := c.files[file].nodes.tokens[node] - 1
-    end := closing_node(kinds, node, .comptime_for_start, .comptime_for, .comptime_for)
+    end := closing_node(kinds, node, .comptime_for_start, .comptime_for)
     value := for_value_node(kinds, node)
     indexed := kinds[value + 1] == .for_index
     block := value + 1 + u32(indexed)
