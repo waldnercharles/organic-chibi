@@ -7853,7 +7853,18 @@ fn add_instance(c: *Checker, slot: InstanceSlot) {
     c.ninstances += 1
 }
 
+fn nests_too_deep(c: *Checker, file: u32, token: u32) -> bool {
+    if c.nbodies < MAX_CLAIMS {
+        return false
+    }
+    report_too_deep(c, file, token)
+    return true
+}
+
 fn call_type_fn(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first_arg: int, nargs: int) -> Operand {
+    if nests_too_deep(c, file, token) {
+        return poison
+    }
     for i in first_arg..first_arg + nargs {
         v := c.stack[i].operand
         if v.type != .type and (is_place(v) or !is_constant(v)) {
@@ -19366,6 +19377,9 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
 }
 
 @noinline fn comptime_value(c: *Checker, decl: u32, begin: u32, end: u32, token: u32, effects: bool, expected: u32) -> Operand {
+    if nests_too_deep(c, c.body.file, token) {
+        return poison
+    }
     ndiags := u32(c.diags.len)
     outer := begin_dollar(c, decl)
     fence_stack(c, end - begin, expected)
@@ -19532,6 +19546,9 @@ fn integer_constant(o: Operand) -> bool {
 
 @noinline fn range_items(c: *Checker, decl: u32, begin: u32, node: u32, token: u32, items: *ForItems) -> bool {
     file := c.body.file
+    if nests_too_deep(c, file, token) {
+        return false
+    }
     ndiags := u32(c.diags.len)
     outer := begin_dollar(c, decl)
     fence_stack(c, node - begin, 0)
@@ -21566,7 +21583,7 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
     c.stack.reserve(256)
     c.claims = bitcast([*]u32, malloc(MAX_CLAIMS * sizeof(u32))!!)
     c.cases.reserve(64)
-    c.builders = bitcast([*]IrCode, malloc(1000 * sizeof(IrCode))!!)
+    c.builders = bitcast([*]IrCode, malloc(2 * MAX_CLAIMS * sizeof(IrCode))!!)
 
     c.unread.reserve(16)
     c.pairs.reserve(64)

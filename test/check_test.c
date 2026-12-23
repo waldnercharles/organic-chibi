@@ -17924,6 +17924,27 @@ static const Case ENDLESS[] = {
       "a:2:31: other copies that this call makes have errors too: 244\n"
       "a:2:35: copies of `put` make one another at least 999 deep; a `$if` can end them, an `if` can't\n"
       "a:4:24: this call makes `put($T = bool)`, which has errors\n" },
+    { "fn f($T: type) -> int { return $(1 + $(2 + $(f($(*T))))) }\n"
+      "fn g() -> int { return f(int) }\n",
+      "a:1:46: this call makes `f($T = *int)`, which has errors\n"
+      "a:1:46: this call makes `f($T = **int)`, which has errors\n"
+      "a:1:46: this call makes `f($T = ***int)`, which has errors\n"
+      "a:1:46: other copies that this call makes have errors too: 246\n"
+      "a:1:48: this needs more than 1000 nested declarations\n"
+      "a:2:24: this call makes `f($T = int)`, which has errors\n"
+      "fn f is generic\n" },
+    { "fn f($n: int) -> int { s := 0; $for x in 0..$(1 + $(f(n + 1))) { s += x }; return s }\n"
+      "fn g() -> int { return f(0) }\n",
+      "a:1:32: this needs more than 1000 nested declarations\n"
+      "a:1:53: this call makes `f($n = 1)`, which has errors\n"
+      "a:1:53: this call makes `f($n = 2)`, which has errors\n"
+      "a:1:53: this call makes `f($n = 3)`, which has errors\n"
+      "a:1:53: other copies that this call makes have errors too: 247\n"
+      "a:2:24: this call makes `f($n = 0)`, which has errors\n"
+      "fn f is generic\n" },
+    { "fn f($n: int) -> int { $if n == 0 { return 0 } else { return $(1 + $(2 + $(f(n - 1)))) } }\n"
+      "fn g() -> int { return f(240) }\n",
+      "fn f is generic\n" },
     { "fn down($n: int) -> int { $if n > 0 { return down(n - 1) + 1 } else { return 0 } }\n"
       "fn g() -> int { return down(9999) }\n",
       "fn down is generic\n" },

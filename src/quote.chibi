@@ -944,6 +944,9 @@ fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
 
 @noinline fn quoted_call(c: *Checker, decl: u32, callee: u32, first: u32, end: u32, token: u32) -> Operand {
     file := c.body.file
+    if nests_too_deep(c, file, token) {
+        return poison
+    }
     f := &c.files[file]
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
