@@ -35,7 +35,7 @@ export fn arena_mark(a: *Arena) -> ArenaMark {
 fn new_chunk(cap: u64) -> ?*ArenaChunk {
     c := bitcast(?*ArenaChunk, malloc(sizeof(ArenaChunk) + cap))
     if c {
-        c!!.cap = cap
+        c.cap = cap
     }
 
     return c
@@ -53,7 +53,7 @@ fn push_chunk(a: *Arena, need: u64) -> bool {
     while a.free_list {
         f := a.free_list
         a.free_list = f!!.next
-        if f!!.cap >= need {
+        if f.cap >= need {
             c = f
             break
         }
@@ -77,7 +77,7 @@ fn push_chunk(a: *Arena, need: u64) -> bool {
             return false
         }
     }
-    use_chunk(a, c!!)
+    use_chunk(a, c)
 
     return true
 }
@@ -109,14 +109,14 @@ export fn arena_restore(a: *Arena, m: ArenaMark) {
     c := a.cur
     while c != m.cur {
         assert(c != nil)
-        older := c!!.next
-        c!!.next = a.free_list
+        older := c.next
+        c.next = a.free_list
         a.free_list = c
         c = older
     }
 
     a.cur = m.cur
-    a.bottom = if m.cur then bitcast(?[*]u8, bitcast([*]ArenaChunk, m.cur!!) + 1) else nil
+    a.bottom = if m.cur then bitcast(?[*]u8, bitcast([*]ArenaChunk, m.cur) + 1) else nil
     a.top = m.top
 }
 
@@ -143,7 +143,7 @@ export fn arena_reset(a: *Arena) {
 fn free_chunks(c_in: ?*ArenaChunk) {
     c := c_in
     while c {
-        next := c!!.next
+        next := c.next
         free(bitcast(?[*]u8, c))
         c = next
     }

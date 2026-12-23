@@ -626,7 +626,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         out.kinds[ntok] = if c == '"' then TokenKind.string else TokenKind.char
         out.starts[ntok] = at
         emitted.* = ONE_TOKEN
-        return u32(close!! + 1 - src)
+        return u32(close + 1 - src)
     }
 
     if c in .{'<', '>'} {
@@ -686,7 +686,7 @@ fn line_end(p_in: [*]u8) -> [*]u8 {
         return 0xFFFFFFFF
     }
 
-    return u32(close!! + 1 - src)
+    return u32(close + 1 - src)
 }
 
 @noinline fn intern_cold(names: *Names, s: [*]u8, len: u32, k0: u64, k1: u64) -> NameId {

@@ -60,11 +60,11 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
     n.size = size
     n.entries = bitcast([*]u64, memory!!)
     n.nentries = u32(c.decls.len)
-    n.data = n.memory!! + table
-    n.code = n.memory!! + code
+    n.data = memory + table
+    n.code = memory + code
 
     if globals_size != 0 {
-        globals: ?[*]u8 = memory!! + size
+        globals: ?[*]u8 = memory + size
         if joined == 0 {
             globals = bitcast(?[*]u8, mmap(nil, globals_size, 1 | 2, 2 | MAP_ANON, -1, 0))
         } else if executable {

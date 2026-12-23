@@ -533,7 +533,7 @@ fn spill_all(e: *Emit) {
     spill_reg(e, at)
 }
 
-@inline fn take_reg(e: *Emit, fl: bool) -> u32 {
+@inline fn take_reg(e: *Emit, fl: bool = false) -> u32 {
     free_mask := if fl then &e.free_float else &e.free_int
     if free_mask.* == 0 {
         spill_oldest(e, fl)
@@ -1133,7 +1133,7 @@ fn hand_over(e: *Emit, o: *Open, type: TypeId, v: u32) {
     } else if o.result == NO_REG {
         fl := jit_is_float(e.info[type])
         o.result = u8(take_reg(e, fl) & 255)
-        o.result2 = u8(take_reg(e, false) & 255)
+        o.result2 = u8(take_reg(e) & 255)
         (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
         e.free_int |= 1 << i32(o.result2)
     }

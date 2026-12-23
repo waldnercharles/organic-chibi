@@ -59,6 +59,8 @@ const OP_MOV_RM_IMM8 := 198
 const OP_MOV_RM_IMM := 199
 const OP_UNARY := 247
 const OP_GROUP5 := 255
+const GROUP5_CALL := 2
+const GROUP5_JUMP := 4
 const OP_PUSH := 80
 const OP_POP := 88
 const OP_MOV_IMM := 184
@@ -169,12 +171,12 @@ fn fits32(v: int) -> bool {
     return v in -0x7FFFFFFF - 1..=0x7FFFFFFF
 }
 
-fn rex(w: u32, reg: u32, base: u32, force: bool) -> u32 {
+fn rex(w: u32, reg: u32, base: u32, force: bool = false) -> u32 {
     bits := w << 3 | reg >> 3 << 2 | base >> 3
     return if bits != 0 or force then 64 | bits else 0
 }
 
-fn put_head(at: [*]u8, prefix: u32, rx: u32, op: u32, modrm: u32, modrm_bytes: u32) -> [*]u8 {
+fn put_head(at: [*]u8, prefix: u32, rx: u32, op: u32, modrm: u32, modrm_bytes: u32 = 1) -> [*]u8 {
     two := u32(op > 255)
     bits := u64(prefix)
     n := u32(prefix != 0)
@@ -195,7 +197,7 @@ fn put_short(at: [*]u8, rx: u32, op: u32) -> [*]u8 {
     return at + n + 1
 }
 
-fn put_imm(at: [*]u8, imm_in: u32, bytes: u32) -> [*]u8 {
+fn put_imm(at: [*]u8, imm_in: u32, bytes: u32 = 4) -> [*]u8 {
     imm := imm_in
     mem.unaligned_store(at, imm)
     return at + bytes
@@ -206,14 +208,14 @@ fn byte_reg(reg: u32) -> bool {
 }
 
 fn put_rr(at: [*]u8, prefix: u32, op: u32, w: u32, reg: u32, rm: u32, force: bool) -> [*]u8 {
-    return put_head(at, prefix, rex(w, reg, rm, force), op, 192 | (reg & 7) << 3 | rm & 7, 1)
+    return put_head(at, prefix, rex(w, reg, rm, force), op, 192 | (reg & 7) << 3 | rm & 7)
 }
 
-fn rr(as: *Assembler, prefix: u32, op: u32, w: u32, reg: u32, rm: u32, force: bool) {
+fn rr(as: *Assembler, prefix: u32, op: u32, w: u32, reg: u32, rm: u32, force: bool = false) {
     as.at = put_rr(as.at, prefix, op, w, reg, rm, force)
 }
 
-fn rr_imm(as: *Assembler, op: u32, w: u32, reg: u32, rm: u32, imm: u32, bytes: u32) {
+fn rr_imm(as: *Assembler, op: u32, w: u32, reg: u32, rm: u32, imm: u32, bytes: u32 = 1) {
     as.at = put_imm(put_rr(as.at, 0, op, w, reg, rm, false), imm, bytes)
 }
 
@@ -227,7 +229,7 @@ fn put_rm(at_in: [*]u8, prefix: u32, op: u32, w: u32, reg: u32, base: u32, disp:
     return put_imm(at, bitcast(u32, disp), mod * mod)
 }
 
-fn rm(as: *Assembler, prefix: u32, op: u32, w: u32, reg: u32, base: u32, disp: i32, force: bool) {
+fn rm(as: *Assembler, prefix: u32, op: u32, w: u32, reg: u32, base: u32, disp: i32, force: bool = false) {
     as.at = put_rm(as.at, prefix, op, w, reg, base, disp, force)
 }
 
@@ -252,83 +254,83 @@ fn rm_imm(as: *Assembler, prefix: u32, op: u32, w: u32, reg: u32, base: u32, dis
 
 fn mov_rr(as: *Assembler, w: u32, d: u32, s: u32) {
     if d != s {
-        rr(as, 0, OP_MOV_RM_R, w, s, d, false)
+        rr(as, 0, OP_MOV_RM_R, w, s, d)
     }
 }
 
 fn mov_imm(as: *Assembler, reg: u32, value_in: u64, w: u32) {
     value := value_in
     if w == 0 or value <= 0xFFFFFFFF {
-        as.at = put_imm(put_short(as.at, rex(0, 0, reg, false), OP_MOV_IMM + (reg & 7)), u32(value & 0xFFFFFFFF), 4)
+        as.at = put_imm(put_short(as.at, rex(0, 0, reg), OP_MOV_IMM + (reg & 7)), u32(value & 0xFFFFFFFF))
     } else if fits32(bitcast(int, value)) {
         rr_imm(as, OP_MOV_RM_IMM, 1, 0, reg, u32(value & 0xFFFFFFFF), 4)
     } else {
-        at := put_short(as.at, rex(1, 0, reg, false), OP_MOV_IMM + (reg & 7))
+        at := put_short(as.at, rex(1, 0, reg), OP_MOV_IMM + (reg & 7))
         mem.unaligned_store(at, value)
         as.at = at + 8
     }
 }
 
 fn alu_rr(as: *Assembler, alu: u32, w: u32, d: u32, s: u32) {
-    rr(as, 0, OP_ADD_RM_R | alu << 3, w, s, d, false)
+    rr(as, 0, OP_ADD_RM_R | alu << 3, w, s, d)
 }
 
 fn alu_imm(as: *Assembler, alu: u32, w: u32, d: u32, imm: i32) {
     if fits8(int(imm)) {
-        rr_imm(as, OP_ALU_IMM8, w, alu, d, bitcast(u32, imm), 1)
+        rr_imm(as, OP_ALU_IMM8, w, alu, d, bitcast(u32, imm))
     } else if d == RAX {
-        as.at = put_imm(put_short(as.at, rex(w, 0, 0, false), alu << 3 | 5), bitcast(u32, imm), 4)
+        as.at = put_imm(put_short(as.at, rex(w, 0, 0), alu << 3 | 5), bitcast(u32, imm))
     } else {
         rr_imm(as, OP_ALU_IMM32, w, alu, d, bitcast(u32, imm), 4)
     }
 }
 
 fn test_rr(as: *Assembler, w: u32, a: u32, b: u32) {
-    rr(as, 0, OP_TEST_RM_R, w, b, a, false)
+    rr(as, 0, OP_TEST_RM_R, w, b, a)
 }
 
 fn test_imm(as: *Assembler, w: u32, a: u32, imm: i32) {
     if a == RAX {
-        as.at = put_imm(put_short(as.at, rex(w, 0, 0, false), 169), bitcast(u32, imm), 4)
+        as.at = put_imm(put_short(as.at, rex(w, 0, 0), 169), bitcast(u32, imm))
     } else {
         rr_imm(as, OP_UNARY, w, 0, a, bitcast(u32, imm), 4)
     }
 }
 
 fn imul_rr(as: *Assembler, w: u32, d: u32, s: u32) {
-    rr(as, 0, OP_IMUL, w, d, s, false)
+    rr(as, 0, OP_IMUL, w, d, s)
 }
 
 fn imul_imm(as: *Assembler, w: u32, d: u32, s: u32, imm: i32) {
     if fits8(int(imm)) {
-        rr_imm(as, OP_IMUL_IMM8, w, d, s, bitcast(u32, imm), 1)
+        rr_imm(as, OP_IMUL_IMM8, w, d, s, bitcast(u32, imm))
     } else {
         rr_imm(as, OP_IMUL_IMM32, w, d, s, bitcast(u32, imm), 4)
     }
 }
 
 fn unary_r(as: *Assembler, op: u32, w: u32, d: u32) {
-    rr(as, 0, OP_UNARY, w, op, d, false)
+    rr(as, 0, OP_UNARY, w, op, d)
 }
 
 fn shift_imm(as: *Assembler, op: u32, w: u32, d: u32, count: u32) {
     if count == 1 {
-        rr(as, 0, OP_SHIFT_ONE, w, op, d, false)
+        rr(as, 0, OP_SHIFT_ONE, w, op, d)
         return
     }
-    rr_imm(as, OP_SHIFT_IMM, w, op, d, count, 1)
+    rr_imm(as, OP_SHIFT_IMM, w, op, d, count)
 }
 
 fn shift_cl(as: *Assembler, op: u32, w: u32, d: u32) {
-    rr(as, 0, OP_SHIFT_CL, w, op, d, false)
+    rr(as, 0, OP_SHIFT_CL, w, op, d)
 }
 
 fn sign_extend_rax(as: *Assembler, w: u32) {
-    as.at = put_short(as.at, rex(w, 0, 0, false), OP_CQO)
+    as.at = put_short(as.at, rex(w, 0, 0), OP_CQO)
 }
 
 fn bit_scan(as: *Assembler, op: u32, w: u32, d: u32, s: u32) {
-    rr(as, op >> 16, op & 65535, w, d, s, false)
+    rr(as, op >> 16, op & 65535, w, d, s)
 }
 
 fn shift3(as: *Assembler, op: u32, w: u32, d: u32, s: u32, count: u32) {
@@ -337,7 +339,7 @@ fn shift3(as: *Assembler, op: u32, w: u32, d: u32, s: u32, count: u32) {
 }
 
 fn set_bit(as: *Assembler, d: u32, bit: u32) {
-    rr_imm(as, OP_BT_IMM, 1, 5, d, bit, 1)
+    rr_imm(as, OP_BT_IMM, 1, 5, d, bit)
 }
 
 fn precision(dbl: bool) -> u32 {
@@ -345,7 +347,7 @@ fn precision(dbl: bool) -> u32 {
 }
 
 fn float_op(as: *Assembler, op: u32, dbl: bool, d: u32, s: u32) {
-    rr(as, precision(dbl), op, 0, d, s, false)
+    rr(as, precision(dbl), op, 0, d, s)
 }
 
 fn float_op3(as: *Assembler, op: u32, dbl: bool, d: u32, a: u32, b: u32) {
@@ -361,19 +363,19 @@ fn xorps3(as: *Assembler, d: u32, a: u32, b: u32) {
 }
 
 fn float_compare(as: *Assembler, dbl: bool, a: u32, b: u32) {
-    rr(as, if dbl then PREFIX_16 else 0, OP_UCOMIS, 0, a, b, false)
+    rr(as, if dbl then PREFIX_16 else 0, OP_UCOMIS, 0, a, b)
 }
 
 fn int_to_float(as: *Assembler, dbl: bool, w: u32, d: u32, s: u32) {
-    rr(as, precision(dbl), OP_CVTSI2S, w, d, s, false)
+    rr(as, precision(dbl), OP_CVTSI2S, w, d, s)
 }
 
 fn float_to_int(as: *Assembler, dbl: bool, w: u32, d: u32, s: u32) {
-    rr(as, precision(dbl), OP_CVTTS2SI, w, d, s, false)
+    rr(as, precision(dbl), OP_CVTTS2SI, w, d, s)
 }
 
 fn change_precision(as: *Assembler, to_double: bool, d: u32, s: u32) {
-    rr(as, precision(!to_double), OP_CVTS2S, 0, d, s, false)
+    rr(as, precision(!to_double), OP_CVTS2S, 0, d, s)
 }
 
 fn change_precision3(as: *Assembler, to_double: bool, d: u32, s: u32) {
@@ -381,35 +383,35 @@ fn change_precision3(as: *Assembler, to_double: bool, d: u32, s: u32) {
 }
 
 fn move_to_xmm(as: *Assembler, w: u32, d: u32, s: u32) {
-    rr(as, PREFIX_16, OP_MOVQ_TO_XMM, w, d, s, false)
+    rr(as, PREFIX_16, OP_MOVQ_TO_XMM, w, d, s)
 }
 
 fn move_from_xmm(as: *Assembler, w: u32, d: u32, s: u32) {
-    rr(as, PREFIX_16, OP_MOVQ_FROM_XMM, w, s, d, false)
+    rr(as, PREFIX_16, OP_MOVQ_FROM_XMM, w, s, d)
 }
 
 fn cmov(as: *Assembler, cond: u8, w: u32, d: u32, s: u32) {
-    rr(as, 0, bitcast(u32, OP_CMOVCC | i32(cond)), w, d, s, false)
+    rr(as, 0, bitcast(u32, OP_CMOVCC | i32(cond)), w, d, s)
 }
 
 fn extend(as: *Assembler, bits: u32, s: bool, d: u32, n: u32) {
     if bits == 8 {
         rr(as, 0, if s then OP_MOVSX8 else OP_MOVZX8, 0, d, n, byte_reg(n))
     } else if bits == 16 {
-        rr(as, 0, if s then OP_MOVSX16 else OP_MOVZX16, 0, d, n, false)
+        rr(as, 0, if s then OP_MOVSX16 else OP_MOVZX16, 0, d, n)
     } else if s {
-        rr(as, 0, OP_MOVSXD, 1, d, n, false)
+        rr(as, 0, OP_MOVSXD, 1, d, n)
     } else {
         mov_rr(as, 0, d, n)
         if d == n {
-            rr(as, 0, OP_MOV_RM_R, 0, n, d, false)
+            rr(as, 0, OP_MOV_RM_R, 0, n, d)
         }
     }
 }
 
 fn sign_extend_wide(as: *Assembler, bits: u32, d: u32, n: u32) {
     op: u32 = if bits == 8 then OP_MOVSX8 else if bits == 16 then OP_MOVSX16 else OP_MOVSXD
-    rr(as, 0, op, 1, d, n, false)
+    rr(as, 0, op, 1, d, n)
 }
 
 fn extend_bits(as: *Assembler, bits: u32, s: bool, w: u32, d: u32, n: u32) {
@@ -439,15 +441,15 @@ fn setcc(as: *Assembler, cond: u8, d: u32) {
 }
 
 fn push_reg(as: *Assembler, reg: u32) {
-    as.at = put_short(as.at, rex(0, 0, reg, false), OP_PUSH + (reg & 7))
+    as.at = put_short(as.at, rex(0, 0, reg), OP_PUSH + (reg & 7))
 }
 
 fn pop_reg(as: *Assembler, reg: u32) {
-    as.at = put_short(as.at, rex(0, 0, reg, false), OP_POP + (reg & 7))
+    as.at = put_short(as.at, rex(0, 0, reg), OP_POP + (reg & 7))
 }
 
 fn lea(as: *Assembler, d: u32, base: u32, disp: i32) {
-    rm(as, 0, OP_LEA, 1, d, base, disp, false)
+    rm(as, 0, OP_LEA, 1, d, base, disp)
 }
 
 fn lea_index(as: *Assembler, w: u32, d: u32, base_in: u32, index_in: u32, scale: u32) {
@@ -472,33 +474,33 @@ fn lea_absolute(as: *Assembler, d: u32, to: u64) {
         mov_imm(as, d, to, 1)
         return
     }
-    as.at = put_imm(put_head(as.at, 0, rex(1, d, 0, false), OP_LEA, 5 | (d & 7) << 3, 1), u32(bitcast(u64, disp) & 0xFFFFFFFF), 4)
+    as.at = put_imm(put_head(as.at, 0, rex(1, d, 0), OP_LEA, 5 | (d & 7) << 3), u32(bitcast(u64, disp) & 0xFFFFFFFF))
 }
 
 fn load_absolute(as: *Assembler, d: u32, from: u64) {
     disp := bitcast(int, from) - bitcast(int, bitcast(u64, as.at + 7))
     if !fits32(disp) {
         mov_imm(as, d, from, 1)
-        rm(as, 0, OP_MOV_R_RM, 1, d, d, 0, false)
+        rm(as, 0, OP_MOV_R_RM, 1, d, d, 0)
         return
     }
-    as.at = put_imm(put_head(as.at, 0, rex(1, d, 0, false), OP_MOV_R_RM, 5 | (d & 7) << 3, 1), u32(bitcast(u64, disp) & 0xFFFFFFFF), 4)
+    as.at = put_imm(put_head(as.at, 0, rex(1, d, 0), OP_MOV_R_RM, 5 | (d & 7) << 3), u32(bitcast(u64, disp) & 0xFFFFFFFF))
 }
 
 fn load_vector(as: *Assembler, x: u32, base: u32, disp: i32) {
-    rm(as, 0, OP_MOVSD_LOAD, 0, x, base, disp, false)
+    rm(as, 0, OP_MOVSD_LOAD, 0, x, base, disp)
 }
 
 fn store_vector(as: *Assembler, x: u32, base: u32, disp: i32) {
-    rm(as, 0, OP_MOVSD_STORE, 0, x, base, disp, false)
+    rm(as, 0, OP_MOVSD_STORE, 0, x, base, disp)
 }
 
 fn sse(as: *Assembler, op: u32, d: u32, s: u32) {
     if op > 65535 {
-        as.at = put_head(as.at, PREFIX_16, rex(0, d, s, false), op >> 8, op & 255 | (192 | (d & 7) << 3 | s & 7) << 8, 2)
+        as.at = put_head(as.at, PREFIX_16, rex(0, d, s), op >> 8, op & 255 | (192 | (d & 7) << 3 | s & 7) << 8, 2)
         return
     }
-    rr(as, PREFIX_16, op, 0, d, s, false)
+    rr(as, PREFIX_16, op, 0, d, s)
 }
 
 fn sse_imm(as: *Assembler, prefix: u32, op: u32, reg: u32, rm: u32, imm: u32) {
@@ -507,7 +509,7 @@ fn sse_imm(as: *Assembler, prefix: u32, op: u32, reg: u32, rm: u32, imm: u32) {
 
 fn sub_rsp(as: *Assembler, bytes: u32) {
     if fits8(int(bitcast(i32, bytes))) {
-        rr_imm(as, OP_ALU_IMM8, 1, ALU_SUB, RSP, bytes, 1)
+        rr_imm(as, OP_ALU_IMM8, 1, ALU_SUB, RSP, bytes)
     } else {
         rr_imm(as, OP_ALU_IMM32, 1, ALU_SUB, RSP, bytes, 4)
     }
@@ -518,9 +520,9 @@ fn touch_stack(as: *Assembler) {
 }
 
 fn lea_rip(as: *Assembler, d: u32) -> u32 {
-    as.at = put_head(as.at, 0, rex(1, d, 0, false), OP_LEA, 5 | (d & 7) << 3, 1)
+    as.at = put_head(as.at, 0, rex(1, d, 0), OP_LEA, 5 | (d & 7) << 3)
     at := here(as)
-    as.at = put_imm(as.at, 0, 4)
+    as.at = put_imm(as.at, 0)
     return at
 }
 
@@ -533,31 +535,21 @@ fn load_entry(as: *Assembler, d: u32, base: u32, index: u32) {
 }
 
 fn jump_reg(as: *Assembler, r: u32) {
-    rr(as, 0, OP_GROUP5, 0, 4, r, false)
+    rr(as, 0, OP_GROUP5, 0, GROUP5_JUMP, r)
 }
 
 fn call_reg(as: *Assembler, r: u32) {
-    rr(as, 0, OP_GROUP5, 0, 2, r, false)
+    rr(as, 0, OP_GROUP5, 0, GROUP5_CALL, r)
 }
 
-fn call_through(as: *Assembler, slot: u64) {
+fn branch_through(as: *Assembler, op: u32, slot: u64) {
     disp := bitcast(int, slot) - bitcast(int, bitcast(u64, as.at + 6))
     if fits32(disp) {
-        as.at = put_imm(put_head(as.at, 0, 0, OP_GROUP5, 21, 1), u32(bitcast(u64, disp) & 0xFFFFFFFF), 4)
+        as.at = put_imm(put_head(as.at, 0, 0, OP_GROUP5, op << 3 | 5), u32(bitcast(u64, disp) & 0xFFFFFFFF))
         return
     }
     mov_imm(as, SCRATCH, slot, 1)
-    rm(as, 0, OP_GROUP5, 0, 2, SCRATCH, 0, false)
-}
-
-fn jump_through(as: *Assembler, slot: u64) {
-    disp := bitcast(int, slot) - bitcast(int, bitcast(u64, as.at + 6))
-    if fits32(disp) {
-        as.at = put_imm(put_head(as.at, 0, 0, OP_GROUP5, 37, 1), u32(bitcast(u64, disp) & 0xFFFFFFFF), 4)
-        return
-    }
-    mov_imm(as, SCRATCH, slot, 1)
-    rm(as, 0, OP_GROUP5, 0, 4, SCRATCH, 0, false)
+    rm(as, 0, OP_GROUP5, 0, op, SCRATCH, 0)
 }
 
 fn trap_kind(as: *Assembler, kind: u32) {
@@ -567,22 +559,22 @@ fn trap_kind(as: *Assembler, kind: u32) {
 fn load_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
     if jit_is_float(t) {
         prefix: u32 = if bits_of(t) == 64 then PREFIX_DOUBLE else PREFIX_SINGLE
-        rm(as, prefix, OP_MOVSD_LOAD, 0, rt, RSP, bitcast(i32, offset), false)
+        rm(as, prefix, OP_MOVSD_LOAD, 0, rt, RSP, bitcast(i32, offset))
         return
     }
     s := is_signed(t)
     switch bits_of(t) {
         8 => {
-            rm(as, 0, if s then OP_MOVSX8 else OP_MOVZX8, 0, rt, RSP, bitcast(i32, offset), false)
+            rm(as, 0, if s then OP_MOVSX8 else OP_MOVZX8, 0, rt, RSP, bitcast(i32, offset))
         }
         16 => {
-            rm(as, 0, if s then OP_MOVSX16 else OP_MOVZX16, 0, rt, RSP, bitcast(i32, offset), false)
+            rm(as, 0, if s then OP_MOVSX16 else OP_MOVZX16, 0, rt, RSP, bitcast(i32, offset))
         }
         32 => {
-            rm(as, 0, OP_MOV_R_RM, 0, rt, RSP, bitcast(i32, offset), false)
+            rm(as, 0, OP_MOV_R_RM, 0, rt, RSP, bitcast(i32, offset))
         }
         _ => {
-            rm(as, 0, OP_MOV_R_RM, 1, rt, RSP, bitcast(i32, offset), false)
+            rm(as, 0, OP_MOV_R_RM, 1, rt, RSP, bitcast(i32, offset))
         }
     }
 }
@@ -590,7 +582,7 @@ fn load_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
 fn store_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
     if jit_is_float(t) {
         prefix: u32 = if bits_of(t) == 64 then PREFIX_DOUBLE else PREFIX_SINGLE
-        rm(as, prefix, OP_MOVSD_STORE, 0, rt, RSP, bitcast(i32, offset), false)
+        rm(as, prefix, OP_MOVSD_STORE, 0, rt, RSP, bitcast(i32, offset))
         return
     }
     switch bits_of(t) {
@@ -598,13 +590,13 @@ fn store_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
             rm(as, 0, OP_MOV_RM_R8, 0, rt, RSP, bitcast(i32, offset), byte_reg(rt))
         }
         16 => {
-            rm(as, PREFIX_16, OP_MOV_RM_R, 0, rt, RSP, bitcast(i32, offset), false)
+            rm(as, PREFIX_16, OP_MOV_RM_R, 0, rt, RSP, bitcast(i32, offset))
         }
         32 => {
-            rm(as, 0, OP_MOV_RM_R, 0, rt, RSP, bitcast(i32, offset), false)
+            rm(as, 0, OP_MOV_RM_R, 0, rt, RSP, bitcast(i32, offset))
         }
         _ => {
-            rm(as, 0, OP_MOV_RM_R, 1, rt, RSP, bitcast(i32, offset), false)
+            rm(as, 0, OP_MOV_RM_R, 1, rt, RSP, bitcast(i32, offset))
         }
     }
 }
@@ -630,24 +622,24 @@ fn patch_one(as: *Assembler, at: u32, target: u32) {
 
 fn store_spill(as: *Assembler, h: u32, offset: u32) {
     if h >= 32 {
-        rm(as, PREFIX_DOUBLE, OP_MOVSD_STORE, 0, h & 31, RSP, bitcast(i32, offset), false)
+        rm(as, PREFIX_DOUBLE, OP_MOVSD_STORE, 0, h & 31, RSP, bitcast(i32, offset))
     } else {
-        rm(as, 0, OP_MOV_RM_R, 1, h, RSP, bitcast(i32, offset), false)
+        rm(as, 0, OP_MOV_RM_R, 1, h, RSP, bitcast(i32, offset))
     }
 }
 
 fn load_spill(as: *Assembler, reg: u32, offset: u32, fl: bool) {
     if fl {
-        rm(as, PREFIX_DOUBLE, OP_MOVSD_LOAD, 0, reg, RSP, bitcast(i32, offset), false)
+        rm(as, PREFIX_DOUBLE, OP_MOVSD_LOAD, 0, reg, RSP, bitcast(i32, offset))
     } else {
-        rm(as, 0, OP_MOV_R_RM, 1, reg, RSP, bitcast(i32, offset), false)
+        rm(as, 0, OP_MOV_R_RM, 1, reg, RSP, bitcast(i32, offset))
     }
 }
 
 @noinline fn load_literal(as: *Assembler, reg: u32, bits: u64, dbl: bool) {
-    as.at = put_head(as.at, precision(dbl), rex(0, reg, 0, false), OP_MOVSD_LOAD, 5 | (reg & 7) << 3, 1)
+    as.at = put_head(as.at, precision(dbl), rex(0, reg, 0), OP_MOVSD_LOAD, 5 | (reg & 7) << 3)
     add_fixup(as, &share_literal(as, bits, dbl).fixups)
-    as.at = put_imm(as.at, 0, 4)
+    as.at = put_imm(as.at, 0)
 }
 
 fn load_immediate(as: *Assembler, reg: u32, bits: u64, info: Info) {
@@ -656,7 +648,7 @@ fn load_immediate(as: *Assembler, reg: u32, bits: u64, info: Info) {
         return
     }
     if bits == 0 {
-        rr(as, 0, OP_XORPS, 0, reg, reg, false)
+        rr(as, 0, OP_XORPS, 0, reg, reg)
         return
     }
     load_literal(as, reg, bits, bits_of(info) == 64)
@@ -667,7 +659,7 @@ fn move_reg(as: *Assembler, d: u32, m: u32, fl: bool) {
         return
     }
     if fl {
-        rr(as, 0, OP_MOVAPS, 0, d, m, false)
+        rr(as, 0, OP_MOVAPS, 0, d, m)
     } else {
         mov_rr(as, 1, d, m)
     }
@@ -688,7 +680,7 @@ fn jump_to_list(as: *Assembler, list: *u32, cond: u8) {
 fn call_later(as: *Assembler, list: *u32) {
     put(as, OP_CALL32)
     add_fixup(as, list)
-    as.at = put_imm(as.at, 0, 4)
+    as.at = put_imm(as.at, 0)
 }
 
 fn jump_later(as: *Assembler, list: *u32) {
@@ -702,19 +694,19 @@ fn jump_if(as: *Assembler, list: *u32, cond: u8) {
 fn jump_back(as: *Assembler, start: u32) {
     rel := bitcast(i32, start) - bitcast(i32, here(as) + 2)
     if fits8(int(rel)) {
-        as.at = put_head(as.at, 0, 0, OP_JMP8, u32(u8(bitcast(u32, rel) & 255)), 1)
+        as.at = put_head(as.at, 0, 0, OP_JMP8, u32(u8(bitcast(u32, rel) & 255)))
         return
     }
-    as.at = put_imm(put_jump(as.at, JUMP), bitcast(u32, rel - 3), 4)
+    as.at = put_imm(put_jump(as.at, JUMP), bitcast(u32, rel - 3))
 }
 
 fn jump_back_if(as: *Assembler, start: u32, cond: u8) {
     rel := bitcast(i32, start) - bitcast(i32, here(as) + 2)
     if fits8(int(rel)) {
-        as.at = put_head(as.at, 0, 0, bitcast(u32, OP_JCC8 | i32(cond)), u32(u8(bitcast(u32, rel) & 255)), 1)
+        as.at = put_head(as.at, 0, 0, bitcast(u32, OP_JCC8 | i32(cond)), u32(u8(bitcast(u32, rel) & 255)))
         return
     }
-    as.at = put_imm(put_jump(as.at, cond), bitcast(u32, rel - 4), 4)
+    as.at = put_imm(put_jump(as.at, cond), bitcast(u32, rel - 4))
 }
 
 fn skip_if_zero(as: *Assembler, list: *u32, reg: u32) {
@@ -729,7 +721,7 @@ fn skip_unless_flags(as: *Assembler, list: *u32, cond: u8) {
         return
     }
     if cond == CC_FNE {
-        as.at = put_head(as.at, 0, 0, OP_JCC8 | CC_P, 6, 1)
+        as.at = put_head(as.at, 0, 0, OP_JCC8 | CC_P, 6)
         jump_if(as, list, CC_E)
         return
     }

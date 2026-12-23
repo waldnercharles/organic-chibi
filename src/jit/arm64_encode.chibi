@@ -557,7 +557,7 @@ struct Table: u32 {
     fixed31: bool = false,
 }
 
-const NOP := 0xD503201F
+const NOP: u32 = 0xD503201F
 
 const BITMASK_ONE := Bitmask.{}
 
@@ -587,164 +587,16 @@ struct RdRn: u32 {
     rest: u22,
 }
 
-fn put(as: *Assembler, word: u32) {
-    as.at[0] = word
+fn put(as: *Assembler, word: $T) {
+    as.at[0] = bitcast(u32, word)
     as.at = as.at + 1
-}
-
-fn put_add_reg(as: *Assembler, w: AddReg) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_add_ext(as: *Assembler, w: AddExt) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_add_imm(as: *Assembler, w: AddImm) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_add_carry(as: *Assembler, w: AddCarry) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_logic_reg(as: *Assembler, w: LogicReg) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_logic_imm(as: *Assembler, w: LogicImm) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_bitfield(as: *Assembler, w: Bitfield) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_extract(as: *Assembler, w: Extract) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_move_wide(as: *Assembler, w: MoveWide) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_pc_rel(as: *Assembler, w: PcRel) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_source1(as: *Assembler, w: Source1) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_source2(as: *Assembler, w: Source2) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_multiply(as: *Assembler, w: Multiply) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_select(as: *Assembler, w: Select) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_compare_if(as: *Assembler, w: CompareIf) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_branch_always(as: *Assembler, w: BranchAlways) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_branch_if(as: *Assembler, w: BranchIf) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_branch_zero(as: *Assembler, w: BranchZero) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_branch_bit(as: *Assembler, w: BranchBit) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_jump(as: *Assembler, w: Jump) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_breakpoint(as: *Assembler, w: Breakpoint) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_load_store(as: *Assembler, w: LoadStore) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_load_indexed(as: *Assembler, w: LoadIndexed) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_load_store_pair(as: *Assembler, w: LoadStorePair) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_load_literal(as: *Assembler, w: LoadLiteral) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_float_unary(as: *Assembler, w: FloatUnary) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_float_binary(as: *Assembler, w: FloatBinary) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_float_compare(as: *Assembler, w: FloatCompare) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_float_select(as: *Assembler, w: FloatSelect) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_float_imm(as: *Assembler, w: FloatImm) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_float_int(as: *Assembler, w: FloatInt) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_vector_binary(as: *Assembler, w: VectorBinary) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_vector_unary(as: *Assembler, w: VectorUnary) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_copy(as: *Assembler, w: Copy) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_vector_shift(as: *Assembler, w: VectorShift) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_vector_imm(as: *Assembler, w: VectorImm) {
-    put(as, bitcast(u32, w))
-}
-
-fn put_table(as: *Assembler, w: Table) {
-    put(as, bitcast(u32, w))
 }
 
 fn put_rd_rn(as: *Assembler, word: u32, d: u5, n: u5) {
     w := bitcast(RdRn, word)
     w.rd = d
     w.rn = n
-    put(as, bitcast(u32, w))
+    put(as, w)
 }
 
 fn wide(info: Info) -> bool {
@@ -756,7 +608,7 @@ fn invert(cond: Cond) -> Cond {
 }
 
 fn cset(as: *Assembler, d: u5, cond: Cond) {
-    put_select(as, .{ .increment = true, .rd = d, .rn = ZR, .rm = ZR, .cond = invert(cond) })
+    put(as, Select.{ .increment = true, .rd = d, .rn = ZR, .rm = ZR, .cond = invert(cond) })
 }
 
 fn patch_one(as: *Assembler, at: u32, target: u32) {
@@ -800,37 +652,37 @@ fn mov_imm(as: *Assembler, reg: u5, value_in: u64, sf: bool) {
             continue
         }
         if first {
-            put_move_wide(as, .{ .op = if inverted then .movn else .movz, .sf = sf, .rd = reg, .imm16 = if inverted then ~h else h, .hw = u2(i) })
+            put(as, MoveWide.{ .op = if inverted then .movn else .movz, .sf = sf, .rd = reg, .imm16 = if inverted then ~h else h, .hw = u2(i) })
             first = false
         } else {
-            put_move_wide(as, .{ .op = .movk, .sf = sf, .rd = reg, .imm16 = h, .hw = u2(i) })
+            put(as, MoveWide.{ .op = .movk, .sf = sf, .rd = reg, .imm16 = h, .hw = u2(i) })
         }
     }
     if first {
-        put_move_wide(as, .{ .op = if inverted then .movn else .movz, .sf = sf, .rd = reg })
+        put(as, MoveWide.{ .op = if inverted then .movn else .movz, .sf = sf, .rd = reg })
     }
 }
 
 fn mov(as: *Assembler, sf: bool, d: u5, m: u5) {
     if d != m {
-        put_logic_reg(as, .{ .op = .orr, .sf = sf, .rd = d, .rn = ZR, .rm = m })
+        put(as, LogicReg.{ .op = .orr, .sf = sf, .rd = d, .rn = ZR, .rm = m })
     }
 }
 
 fn fmov(as: *Assembler, d: u5, n: u5) {
     if d != n {
-        put_float_unary(as, .{ .op = .fmov, .double = true, .rd = d, .rn = n })
+        put(as, FloatUnary.{ .op = .fmov, .double = true, .rd = d, .rn = n })
     }
 }
 
 @noinline fn load_literal(as: *Assembler, reg: u5, bits: u64, dbl: bool) {
     add_fixup(as, &share_literal(as, bits, dbl).fixups)
-    put_load_literal(as, .{ .double = dbl, .rt = reg })
+    put(as, LoadLiteral.{ .double = dbl, .rt = reg })
 }
 
 fn float_imm(as: *Assembler, reg: u5, bits: u64, is_double: bool) {
     if bits == 0 {
-        put_float_int(as, .{ .op = .from_int, .sf = is_double, .double = is_double, .rd = reg, .rn = ZR })
+        put(as, FloatInt.{ .op = .from_int, .sf = is_double, .double = is_double, .rd = reg, .rn = ZR })
         return
     }
     low := if is_double then bits & 0xFFFFFFFFFFFF != 0 else bits & 0x7FFFF != 0
@@ -838,7 +690,7 @@ fn float_imm(as: *Assembler, reg: u5, bits: u64, is_double: bool) {
     ones: u32 = if is_double then 255 else 31
     if !low and (high == ones or high == ones + 1) {
         imm8 := u8(if is_double then bits >> 56 & 128 | bits >> 48 & 127 else bits >> 24 & 128 | bits >> 19 & 127)
-        put_float_imm(as, .{ .double = is_double, .rd = reg, .imm8 = imm8 })
+        put(as, FloatImm.{ .double = is_double, .rd = reg, .imm8 = imm8 })
         return
     }
     load_literal(as, reg, bits, is_double)
@@ -847,7 +699,7 @@ fn float_imm(as: *Assembler, reg: u5, bits: u64, is_double: bool) {
 fn adrp(as: *Assembler, d: u5, to: u64) {
     pc := bitcast(u64, as.code + here(as))
     pages := bitcast(int, (to & ~u64(4095)) -% (pc & ~u64(4095))) >> 12
-    put_pc_rel(as, .{ .page = true, .rd = d, .low = u2(pages & 3), .high = i19(pages >> 2) })
+    put(as, PcRel.{ .page = true, .rd = d, .low = u2(pages & 3), .high = i19(pages >> 2) })
 }
 
 fn sp_address(as: *Assembler, d: u5, offset: u32) {
@@ -855,19 +707,19 @@ fn sp_address(as: *Assembler, d: u5, offset: u32) {
         as.error = "a function's frame is larger than 16 MB"
         return
     }
-    put_add_imm(as, .{ .op = .add, .sf = true, .rd = d, .rn = SP, .imm = Imm12.{ .value = u12(offset & 4095) } })
+    put(as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = SP, .imm = Imm12.{ .value = u12(offset & 4095) } })
     if offset >> 12 != 0 {
-        put_add_imm(as, .{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = Imm12.{ .value = u12(offset >> 12), .lsl12 = true } })
+        put(as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = Imm12.{ .value = u12(offset >> 12), .lsl12 = true } })
     }
 }
 
 fn memory(as: *Assembler, op: LoadStoreOp, scale: u32, rt: u5, offset: u32, address: u5) {
     if !(offset & ((1 << scale) - 1)) and offset >> scale < 4096 {
-        put_load_store(as, .{ .op = op, .rt = rt, .rn = SP, .offset = u12(offset >> scale) })
+        put(as, LoadStore.{ .op = op, .rt = rt, .rn = SP, .offset = u12(offset >> scale) })
         return
     }
     sp_address(as, address, offset)
-    put_load_store(as, .{ .op = op, .rt = rt, .rn = address })
+    put(as, LoadStore.{ .op = op, .rt = rt, .rn = address })
 }
 
 fn load_typed(as: *Assembler, t: Info, rt: u5, offset: u32) {
@@ -966,21 +818,21 @@ fn move_reg(as: *Assembler, d: u5, m: u5, fl: bool) {
 
 fn jump_later(as: *Assembler, list: *u32) {
     add_fixup(as, list)
-    put_branch_always(as, .{})
+    put(as, BranchAlways.{})
 }
 
 fn jump_back(as: *Assembler, start: u32) {
-    put_branch_always(as, .{ .offset = i26(bitcast(i32, start -% here(as))) })
+    put(as, BranchAlways.{ .offset = i26(bitcast(i32, start -% here(as))) })
 }
 
 fn skip_if_zero(as: *Assembler, list: *u32, reg: u5) {
     add_fixup(as, list)
-    put_branch_zero(as, .{ .rt = reg })
+    put(as, BranchZero.{ .rt = reg })
 }
 
 fn skip_unless_flags(as: *Assembler, list: *u32, cond: u8) {
     add_fixup(as, list)
-    put_branch_if(as, .{ .cond = invert(Cond(cond)) })
+    put(as, BranchIf.{ .cond = invert(Cond(cond)) })
 }
 
 fn align_loop(as: *Assembler) {

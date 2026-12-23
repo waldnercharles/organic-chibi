@@ -233,12 +233,10 @@ fn node_flag_table(flag: NodeFlag) -> [NodeKind]bool {
     return flags
 }
 
-fn node_label_table() -> [NodeKind]?[*]u8 {
-    labels: [NodeKind]?[*]u8
+fn node_label_table() -> [NodeKind]string {
+    labels: [NodeKind]string
     for row, i in NODE_ROWS {
-        if row.label.len != 0 {
-            labels[NodeKind(u8(i + 1))] = row.label.ptr
-        }
+        labels[NodeKind(u8(i + 1))] = row.label
     }
     return labels
 }
@@ -322,11 +320,11 @@ fn fixed_arg1_table() -> [NFIXED_TYPES]u8 {
     return args
 }
 
-fn fixed_text_table() -> [NFIXED_TYPES][*]u8 {
-    texts: [NFIXED_TYPES][*]u8 = undefined
+fn fixed_text_table() -> [NFIXED_TYPES]string {
+    texts: [NFIXED_TYPES]string = undefined
     texts[0] = "?"
     for row, i in TYPE_ROWS {
-        texts[i + 1] = row.text.ptr
+        texts[i + 1] = row.text
     }
     return texts
 }

@@ -30,11 +30,11 @@ export fn str_concat(a: *Arena, x: String, y: String) -> String {
         return String.{ .len = 0, .p = "" }
     }
 
-    s!![0:x.len] = x.p[0:x.len]
-    s!![x.len:y.len] = y.p[0:y.len]
-    s!![len] = '\0'
+    s[0:x.len] = x.p[0:x.len]
+    s[x.len:y.len] = y.p[0:y.len]
+    s[len] = '\0'
 
-    return String.{ .hash = XXH64(s, len, 0), .len = len, .p = s!! }
+    return String.{ .hash = XXH64(s, len, 0), .len = len, .p = s }
 }
 
 export fn str_eq(a: String, b: String) -> bool {

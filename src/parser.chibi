@@ -430,30 +430,6 @@ fn parse_postfix(p: *Parser) -> void {
     }
 }
 
-@noinline fn parse_bitcast(p: *Parser) -> void {
-    at := p.pos
-    p.pos += 1
-    if p.tokens.kinds[p.pos] != .lparen {
-        parser_fail(p, "expected `(`")
-        return
-    }
-    if !descend(p) {
-        return
-    }
-
-    p.pos += 1
-    p.brackets += 1
-    parse_type(p)
-    expect(p, .comma, "expected `,`")
-    parse_binary(p, PREC_OR)
-    expect(p, .rparen, "expected `)`")
-    p.brackets -= 1
-    p.depth -= 1
-
-    parser_emit(p, .bitcast, at)
-    parse_postfix(p)
-}
-
 @noinline fn parse_layout(p: *Parser, node: NodeKind) -> void {
     at := p.pos
     p.pos += 1
@@ -468,6 +444,10 @@ fn parse_postfix(p: *Parser) -> void {
     p.pos += 1
     p.brackets += 1
     parse_type(p)
+    if node == .bitcast {
+        expect(p, .comma, "expected `,`")
+        parse_binary(p, PREC_OR)
+    }
     expect(p, .rparen, "expected `)`")
     p.brackets -= 1
     p.depth -= 1
@@ -657,12 +637,8 @@ fn parse_operand(p: *Parser) -> void {
     }
 
     if node == .none and kind != .lparen {
-        if kind == .bitcast {
-            parse_bitcast(p)
-            return
-        }
-        if kind in .{.sizeof, .alignof} {
-            parse_layout(p, if kind == .sizeof then .sizeof else .alignof)
+        if kind in .{.bitcast, .sizeof, .alignof} {
+            parse_layout(p, if kind == .bitcast then .bitcast else if kind == .sizeof then .sizeof else .alignof)
             return
         }
         if kind == .switch {
@@ -1356,7 +1332,7 @@ fn end_item(p: *Parser, top: bool) {
     }
 }
 
-fn parse_statements(p: *Parser) -> void {
+fn parse_statements(p: *Parser, $TOP: bool = false) -> void {
     while true {
         kind := p.tokens.kinds[p.pos]
         if kind == .semi {
@@ -1367,29 +1343,13 @@ fn parse_statements(p: *Parser) -> void {
             return
         }
 
-        parse_statement(p, false)
+        parse_statement(p, TOP)
         if !ends_statement(p) {
             fail_statement_end(p)
         }
-    }
-}
-
-fn parse_top_statements(p: *Parser) -> void {
-    while true {
-        kind := p.tokens.kinds[p.pos]
-        if kind == .semi {
-            p.pos += 1
-            continue
+        $if TOP {
+            end_item(p, true)
         }
-        if kind in .{.rbrace, .eof} {
-            return
-        }
-
-        parse_statement(p, true)
-        if !ends_statement(p) {
-            fail_statement_end(p)
-        }
-        end_item(p, true)
     }
 }
 
@@ -1454,7 +1414,7 @@ fn keep_quote_items(p: *Parser, mark: i32, code_token: i32, end_token: i32) {
     p.brackets = 0
     mark := p.pending
     p.quoting += 1
-    parse_top_statements(p)
+    parse_statements(p, true)
     p.quoting -= 1
     p.brackets = brackets
     p.in_arm = in_arm
@@ -1659,7 +1619,7 @@ fn parse_switch(p: *Parser, value: bool) -> void {
         if value and !leaves_arm(p.tokens.kinds[p.pos]) {
             parse_binary(p, PREC_OR)
         } else {
-            parse_statement(p, false)
+            parse_statement(p)
         }
         p.in_arm = in_arm
         parser_emit(p, .case, arrow)
@@ -1696,7 +1656,7 @@ fn parse_branch(p: *Parser, top: bool, within: NodeKind) -> void {
     if within != .none {
         parse_members(p, within)
     } else if top {
-        parse_top_statements(p)
+        parse_statements(p, true)
     } else {
         parse_statements(p)
     }
@@ -1835,7 +1795,7 @@ fn parse_defer(p: *Parser) -> void {
             node = .defer_catch_named
         }
     }
-    parse_statement(p, false)
+    parse_statement(p)
     parser_emit(p, node, at)
     p.depth -= 1
 }
@@ -2489,7 +2449,7 @@ fn parse_enum(p: *Parser, named: bool) {
     }
 
     p.pos += 1
-    parse_statement(p, false)
+    parse_statement(p)
     parser_emit(p, .pub, at)
 }
 
@@ -2511,7 +2471,7 @@ fn parse_enum(p: *Parser, named: bool) {
     }
 
     p.pos += 2
-    parse_statement(p, false)
+    parse_statement(p)
     mark: NodeKind = if name == .inline then NodeKind.inline else if name == .noinline then NodeKind.noinline else NodeKind.cold
     parser_emit(p, mark, at)
 }
@@ -2524,11 +2484,11 @@ fn starts_labeled(kind: TokenKind) -> bool {
     name := p.pos
     parser_emit(p, .label_start, name)
     p.pos += 2
-    parse_statement(p, false)
+    parse_statement(p)
     parser_emit(p, .labeled, name)
 }
 
-fn parse_statement(p: *Parser, top: bool) {
+fn parse_statement(p: *Parser, top: bool = false) {
     sw72: switch p.tokens.kinds[p.pos] {
         .lbrace => {
             parse_block(p)
@@ -2660,7 +2620,7 @@ export fn parser_parse(p: *Parser, tokens: Tokens, ntokens: i32, out: Nodes) -> 
     assert(tokens.kinds[ntokens - 1] == .eof)
     p.* = Parser.{ .tokens = tokens, .end = ntokens - 1, .out = out }
 
-    parse_top_statements(p)
+    parse_statements(p, true)
 
     if p.tokens.kinds[p.pos] == .rbrace {
         parser_fail(p, "unmatched `}`")
@@ -2761,7 +2721,7 @@ fn write_nodes(out: *Writer, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes:
 
             arity := i32(node_arity[kind])
             start := list_starts[kind]
-            if arity == 0 and start == .none and !node_labels[kind] and holes[i] >= 0 {
+            if arity == 0 and start == .none and node_labels[kind].len == 0 and holes[i] >= 0 {
                 i = holes[i]
                 kind = nodes.kinds[i]
                 arity = 0
@@ -2773,14 +2733,14 @@ fn write_nodes(out: *Writer, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes:
             }
             root = false
 
-            if arity == 0 and start == .none and !node_labels[kind] {
+            if arity == 0 and start == .none and node_labels[kind].len == 0 {
                 parser_print_token(out, src, tokens, nodes.tokens[i])
                 continue
             }
 
             write_byte(out, '(')
-            if node_labels[kind] {
-                write_cstring(out, node_labels[kind]!!)
+            if node_labels[kind].len != 0 {
+                write(out, node_labels[kind])
             } else {
                 parser_print_token(out, src, tokens, nodes.tokens[i])
             }

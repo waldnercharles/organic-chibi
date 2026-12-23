@@ -698,7 +698,7 @@ fn eval_grow_globals(e: *Evaluator) {
     to[0:size] = c.ir.globals[at:size]
     relocs := c.ir.global_relocs
     data := bitcast(u64, e.memory)
-    for slot in relocs[first_reloc(relocs, u64(at))..first_reloc(relocs, u64(at) + size)] {
+    for slot in relocs[lower_bound(relocs, u64(at))..lower_bound(relocs, u64(at) + size)] {
         q := to + (slot - at)
         mem.unaligned_store(q, mem.unaligned_load(u64, q) +% data)
     }
@@ -1206,7 +1206,7 @@ fn eval_site_file(c: *Checker) -> u32 {
     }
     t := eval_ty(c, type)
     if t.float and !eval_finite(bits, t.bits) {
-        report(c, eval_site_file(c), eval_site_token(c, x[0]), .eval_float, 0, 0)
+        report(c, eval_site_file(c), eval_site_token(c, x[0]), .eval_float)
         return EVAL_REPORTED
     }
     return eval_push_entry(c, x[0], Operand.{ .type = type, .ref = bits_exact(c, type, eval_canon(bits, t)) })
@@ -1378,7 +1378,7 @@ fn print_bindings(w: *Writer, c: *Checker, copy: u32, gen: u32) -> bool {
         return false
     }
     earlier := print_bindings(w, c, c.copies[copy].parent, gen)
-    write_cstring(w, if earlier then ", " else "")
+    write(w, if earlier then ", " else "")
     v := c.copies[copy].value
     if v.type == .type {
         print_type(w, c, TypeId(v.ref))
@@ -1404,7 +1404,7 @@ fn print_bindings(w: *Writer, c: *Checker, copy: u32, gen: u32) -> bool {
     for i in 0..d[f.decl].member_count {
         type := c.members[first + i].type
         bits := mem.unaligned_load(u64, frame + m.offsets[slot])
-        write_cstring(&w, if i != 0 or shown then ", " else "")
+        write(&w, if i != 0 or shown then ", " else "")
         if type == .type_value and holds_type(c, bits) {
             print_type(&w, c, TypeId(u32(bits)))
         } else if type == .string {
@@ -2530,7 +2530,7 @@ fn eval_start(e: *Evaluator, c: *Checker) -> bool {
 
     e.* = Evaluator.{
         .c = c,
-        .memory = memory!!,
+        .memory = memory,
         .base = c.eval_used,
         .top = c.eval_used,
         .opens_base = u32(c.code_opens.len),

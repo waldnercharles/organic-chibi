@@ -49,11 +49,11 @@ const SIGSEGV := 11
 
 const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n       chibi run file.chibi [arguments...]\n       chibi tokens file.chibi\n"
 
-fn cannot_read(err: *Writer, fd: i32, path: [*]u8, msg: [*]u8) -> ?[*]u8 {
+fn cannot_read(err: *Writer, fd: i32, path: [*]u8, msg: string) -> ?[*]u8 {
     write(err, "chibi: ")
     write_cstring(err, path)
     write(err, ": ")
-    write_cstring(err, msg)
+    write(err, msg)
     write(err, "\n")
     if fd >= 0 {
         _ = close(fd)
@@ -89,7 +89,7 @@ fn read_source(err: *Writer, arena: *Arena, path: [*]u8, out_len: *u64) -> ?[*]u
     src[len:SOURCE_PADDING] = 0
     if len >= 2 and src[0] == '#' and src[1] == '!' {
         line := memchr(src, '\n', len)
-        src[0:if line then u64(bitcast([*]u8, line!!) - src) else len] = ' '
+        src[0:if line then u64(bitcast([*]u8, line) - src) else len] = ' '
     }
     out_len.* = len
     return src
@@ -107,11 +107,11 @@ fn dump_tokens(out: *Writer, err: *Writer, path: [*]u8) -> i32 {
     tokens := lexer_alloc_tokens(&arena, len)
     lx: Lexer = undefined
     lexer_init(&lx, &arena, len)
-    ntok := lexer_tokenize(&lx, src!!, tokens)
+    ntok := lexer_tokenize(&lx, src, tokens)
     if ntok == 0 {
-        write_lexer_error(err, &lx, path, src!!)
+        write_lexer_error(err, &lx, path, src)
     } else {
-        write_tokens(out, src!!, tokens, ntok - 1)
+        write_tokens(out, src, tokens, ntok - 1)
     }
     arena_free(&arena)
     return i32(ntok == 0)
@@ -151,7 +151,7 @@ fn parse_options(err: *Writer, o: *Options, argc: i32, argv: [*][*]u8, command: 
                 write(err, "chibi: unknown option ")
                 write_cstring(err, argv[i])
                 write(err, "\n")
-                write_cstring(err, USAGE)
+                write(err, USAGE)
                 return false
             } else {
                 o.files[o.nfiles] = argv[i]
@@ -161,7 +161,7 @@ fn parse_options(err: *Writer, o: *Options, argc: i32, argv: [*][*]u8, command: 
         }
     }
     if o.nfiles == 0 {
-        write_cstring(err, USAGE)
+        write(err, USAGE)
         return false
     }
     if command != .build or o.output {
@@ -169,7 +169,7 @@ fn parse_options(err: *Writer, o: *Options, argc: i32, argv: [*][*]u8, command: 
     }
 
     slash := strrchr(o.files[0], '/')
-    base := if slash then slash!! + 1 else o.files[0]
+    base := if slash then slash + 1 else o.files[0]
     n := strlen(base)
     if n <= 6 or strcmp(base + (n - 6), ".chibi") != 0 {
         write(err, "chibi: name the program with -o\n")
@@ -184,7 +184,7 @@ fn parse_options(err: *Writer, o: *Options, argc: i32, argv: [*][*]u8, command: 
 
 fn set_target(err: *Writer, c: *Checker, text: ?[*]u8) -> bool {
     dash := strchr(text, '-')
-    if dash and check_target(c, TARGET_ARCH, text, u32(dash - text!!)) and check_target(c, TARGET_OS, dash!! + 1, u32(strlen(dash!! + 1))) {
+    if dash and check_target(c, TARGET_ARCH, text, u32(dash - text!!)) and check_target(c, TARGET_OS, dash + 1, u32(strlen(dash + 1))) {
         return true
     }
     write(err, "chibi: unknown target ")
@@ -303,7 +303,7 @@ fn build_program(err: *Writer, c: *Checker, o: *Options) -> bool {
     stream := open_memstream(bitcast(?*?*u8, &command), &size)
     m := Writer.{ .file = stream!! }
     cc := getenv("CC")
-    write_cstring(&m, if cc and cc!!.* != 0 then bitcast(?[*]u8, cc)!! else "cc")
+    write_cstring(&m, if cc and cc.* != 0 then bitcast([*]u8, cc) else "cc")
     write(&m, " -std=c11 -O2 -w -o")
     put_quoted(&m, o.output!!, strlen(o.output))
     write(&m, " -x c - -x none")
@@ -318,7 +318,7 @@ fn build_program(err: *Writer, c: *Checker, o: *Options) -> bool {
     pipe := popen(command, "w")
     status: i32 = -1
     if pipe {
-        p := Writer.{ .file = pipe!! }
+        p := Writer.{ .file = pipe }
         put_program(&p, c)
         flush(&p)
         status = pclose(pipe)
@@ -358,7 +358,7 @@ fn write_output(out: *Writer, err: *Writer, p: *Program, o: *Options) -> bool {
         return false
     }
 
-    file := Writer.{ .file = f!! }
+    file := Writer.{ .file = f }
     put_output(&file, p, o)
     flush(&file)
     if fclose(f) != 0 {
@@ -486,18 +486,18 @@ fn put_trap_line(pc: [*]u8) {
     if !p or !n {
         return
     }
-    at := pc - n!!.code
-    if at < 0 or at >= int(n!!.code_size) {
+    at := pc - n.code
+    if at < 0 or at >= int(n.code_size) {
         return
     }
 
     decl: u32 = 0
-    token := trap_token(n!!, u32(at), &decl)
+    token := trap_token(n, u32(at), &decl)
     if token == NO_LINE {
         return
     }
 
-    c := &p!!.c
+    c := &p.c
     f := c.files[c.decls[decl].file]
     line: u32 = 1
     for i in 0..f.tokens.starts[token] {
@@ -541,13 +541,13 @@ fn return_address(context: [*]u8) -> [*]u8 {
 fn on_fault(sig: i32, info: [*]u8, context: [*]u8) {
     n := trap_native
     at := bitcast(*u64, info + (if target_os == .macos then 24 else 16)).*
-    if !n or at < bitcast(u64, n!!.data) or at >= bitcast(u64, n!!.code) {
+    if !n or at < bitcast(u64, n.data) or at >= bitcast(u64, n.code) {
         _ = signal(sig, nil)
         return
     }
 
     pc := fault_pc(info, context)
-    if pc - n!!.code < 0 or pc - n!!.code >= int(n!!.code_size) {
+    if pc - n.code < 0 or pc - n.code >= int(n.code_size) {
         pc = return_address(context) - 1
     }
     _ = fflush(nil)
@@ -640,6 +640,6 @@ fn run(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
     if argc >= 3 and strcmp(command, "run") == 0 {
         return run_program(err, argc, argv)
     }
-    write_cstring(err, USAGE)
+    write(err, USAGE)
     return 1
 }

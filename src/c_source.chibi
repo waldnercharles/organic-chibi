@@ -83,7 +83,7 @@ const is_c_reserved_words: [50]string = .[
     "void", "volatile", "while",
 ]
 
-const put_target_guards_macros: [5][*]u8 = .[
+const put_target_guards_macros: [5]string = .[
     "__linux__", "__APPLE__", "_WIN32", "__aarch64__", "__x86_64__",
 ]
 
@@ -237,7 +237,7 @@ fn put_constant(s: *Source, bits_in: u64, type: TypeId) -> void {
         write(out, value_name(c, type))
         write(out, "){ ")
         for k in 0..c.types[type].arg1 {
-            write_cstring(out, if k != 0 then ", " else "")
+            write(out, if k != 0 then ", " else "")
             put_constant(s, bits, TypeId(c.types[type].arg0))
         }
         write(out, " }")
@@ -308,14 +308,11 @@ fn put_slot_name(s: *Source, slot: u32) {
         return
     }
 
-    n := names_get(s.c.names, s.code.slots[s.fn.first_slot + slot].name)
+    print_name(s.out, s.c, s.code.slots[s.fn.first_slot + slot].name)
     if tag & 1 {
-        write_bytes(s.out, n.text, u64(n.len))
         write(s.out, "_")
         write_u64(s.out, u64(tag >> 1))
         write(s.out, "_")
-    } else {
-        write_bytes(s.out, n.text, u64(n.len))
     }
 }
 
@@ -359,26 +356,23 @@ fn put_name(s: *Source, decl: u32) {
     if flags.tuple or flags.optional or flags.soa or flags.instance or flags.member or flags.layout or flags.growable or flags.runtime or flags.imported or s.c.decls[decl].name == .none {
         write(s.out, "chibi_")
         write(s.out, s.prefix)
-        write_cstring(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else if (flags.instance or flags.member or flags.layout or flags.runtime) and s.c.decls[decl].kind == DECL_FN then "fn_" else "type_")
+        write(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else if (flags.instance or flags.member or flags.layout or flags.runtime) and s.c.decls[decl].kind == DECL_FN then "fn_" else "type_")
         write_u64(s.out, decl)
         return
     }
-    n := names_get(s.c.names, s.c.decls[decl].name)
     write(s.out, s.prefix)
-    write_bytes(s.out, n.text, u64(n.len))
+    print_name(s.out, s.c, s.c.decls[decl].name)
 }
 
 fn put_c_name(s: *Source, decl: u32) {
-    n := names_get(s.c.names, s.c.decls[decl].name)
-    role: [*]u8 = if s.c.decls[decl].body == NO_BODY then "c_" else "adapter_"
     write(s.out, "chibi_")
     write(s.out, s.prefix)
-    write_cstring(s.out, role)
+    write(s.out, if s.c.decls[decl].body == NO_BODY then "c_" else "adapter_")
     if s.c.decls[decl].flags.runtime or s.c.decls[decl].flags.imported {
         write_u64(s.out, decl)
         return
     }
-    write_bytes(s.out, n.text, u64(n.len))
+    print_name(s.out, s.c, s.c.decls[decl].name)
 }
 
 fn indent(s: *Source) {
@@ -703,14 +697,14 @@ fn put_bytes(out: *Writer, bytes: []u8) {
     write_byte(out, '"')
 }
 
-fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: []u8, size: u32, relocs: []u32) {
+fn put_memory(s: *Source, qualifier: string, what: string, bytes: []u8, size: u32, relocs: []u32) {
     out := s.out
     if relocs.len == 0 {
         write(out, "\nstatic ")
-        write_cstring(out, qualifier)
+        write(out, qualifier)
         write(out, "uint8_t chibi_")
         write(out, s.prefix)
-        write_cstring(out, what)
+        write(out, what)
         write(out, "[")
         write_u64(out, size)
         write(out, "] CHIBI_NONSTRING __attribute__((aligned(16)))")
@@ -723,7 +717,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: []u8, size: u32,
     }
 
     write(out, "\nstatic ")
-    write_cstring(out, qualifier)
+    write(out, qualifier)
     write(out, "struct {\n")
     at: u32 = 0
     for slot in relocs {
@@ -751,7 +745,7 @@ fn put_memory(s: *Source, qualifier: [*]u8, what: [*]u8, bytes: []u8, size: u32,
 
     write(out, "} chibi_")
     write(out, s.prefix)
-    write_cstring(out, what)
+    write(out, what)
     write(out, " __attribute__((aligned(16))) = {")
     at = 0
     for slot in relocs {
@@ -786,7 +780,7 @@ fn put_result(s: *Source, type: TypeId) {
 fn put_signature(s: *Source, fn_: *IrFunc) {
     c := s.c
     flags := c.decls[fn_.decl].flags
-    write_cstring(s.out, if flags.inline_always then "CHIBI_FN __attribute__((always_inline)) " else if flags.inline_never then "CHIBI_FN __attribute__((noinline)) " else if flags.cold then "CHIBI_FN CHIBI_COLD " else "CHIBI_FN ")
+    write(s.out, if flags.inline_always then "CHIBI_FN __attribute__((always_inline)) " else if flags.inline_never then "CHIBI_FN __attribute__((noinline)) " else if flags.cold then "CHIBI_FN CHIBI_COLD " else "CHIBI_FN ")
     if fn_.indirect {
         write(s.out, "CHIBI_INDIRECT ")
     }
@@ -817,7 +811,7 @@ fn put_c_params(s: *Source, type: TypeId) {
     c := s.c
     params := c.lists.ptr + c.types[type].arg0
     for p in 0..params[0] {
-        write_cstring(s.out, if p != 0 then ", " else "")
+        write(s.out, if p != 0 then ", " else "")
         put_declaration(s, TypeId(params[1 + p]), 's', p)
     }
     if c.types[type].arg1 & FN_VARIADIC {
@@ -839,9 +833,8 @@ fn put_c_signature(s: *Source, decl: u32) {
 }
 
 fn put_symbol(s: *Source, decl: u32) {
-    n := names_get(s.c.names, s.c.decls[decl].name)
     write(s.out, " CHIBI_SYMBOL(\"")
-    write_bytes(s.out, n.text, u64(n.len))
+    print_name(s.out, s.c, s.c.decls[decl].name)
     write(s.out, "\");\n")
 }
 
@@ -891,9 +884,9 @@ fn put_adapter(s: *Source, decl: u32, exported: bool) {
 
     write(s.out, "\n")
     put_position(s, decl)
-    write_cstring(s.out, if exported then "" else "static ")
+    write(s.out, if exported then "" else "static ")
     put_c_signature(s, decl)
-    write_cstring(s.out, if c.types[type].arg1 & 0xFFFFFFFF == u64(TypeId.void) then " { " else " { return ")
+    write(s.out, if c.types[type].arg1 & 0xFFFFFFFF == u64(TypeId.void) then " { " else " { return ")
     put_name(s, decl)
     write(s.out, "(chibi_context")
     for p in 0..c.lists[c.types[type].arg0] {
@@ -1354,7 +1347,7 @@ fn put_splat(s: *Source, i: u32, type: TypeId, a: u32) {
     write(s.out, value_name(s.c, type))
     write(s.out, "){ ")
     for k in 0..s.c.types[type].arg1 {
-        write_cstring(s.out, if k != 0 then ", " else "")
+        write(s.out, if k != 0 then ", " else "")
         put_operand(s, a)
     }
     write(s.out, " };")
@@ -1412,7 +1405,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
         write_u64(s.out, i)
         write(s.out, " = ")
     }
-    separator: [*]u8 = ", "
+    separator: string = ", "
     if kind == .call_value {
         write(s.out, "((")
         put_result(s, return_type(c, fn_))
@@ -1435,7 +1428,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
         p: u32 = 0
         while p < params[0] {
             k := c.types[params[1 + p]].kind
-            write_cstring(s.out, separator)
+            write(s.out, separator)
             separator = ", "
             if k in .{TYPE_STRUCT, TYPE_ARRAY} {
                 write(s.out, "a")
@@ -1461,7 +1454,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
     }
     assert(o == n + 1 or c.types[fn_].arg1 & FN_VARIADIC != 0)
     while o <= n {
-        write_cstring(s.out, separator)
+        write(s.out, separator)
         separator = ", "
         if list[o] & IR_CONST {
             t := s.code.consts[s.fn.first_const + (list[o] & ~u32(IR_CONST))].type
@@ -1988,7 +1981,7 @@ fn put_function(s: *Source, fn_: *IrFunc) {
     } else {
         put_line(s, "%T;", TRAP_UNREACHABLE)
     }
-    write_cstring(s.out, if s.open then "\n}\n" else "}\n")
+    write(s.out, if s.open then "\n}\n" else "}\n")
     s.line = 0
     s.open = false
 }
@@ -1996,15 +1989,13 @@ fn put_function(s: *Source, fn_: *IrFunc) {
 fn put_target_guards(out: *Writer, c: *Checker) {
     for k in u32(0)..NTARGETS {
         if c.target_read[k] {
-            name := names_get(c.names, NameId(u32(NameId.target_os) + k))
-            value := names_get(c.names, c.target[k])
             write(out, "\n#ifndef ")
-            write_cstring(out, put_target_guards_macros[u32(c.target[k]) - u32(NameId.linux)])
+            write(out, put_target_guards_macros[u32(c.target[k]) - u32(NameId.linux)])
             write(out, "\n")
             write(out, "#error \"chibi wrote this C for ")
-            write_bytes(out, name.text, u64(name.len))
+            print_name(out, c, NameId(u32(NameId.target_os) + k))
             write(out, " ")
-            write_bytes(out, value.text, u64(value.len))
+            print_name(out, c, c.target[k])
             write(out, "\"\n")
             write(out, "#endif\n")
         }

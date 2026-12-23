@@ -1116,11 +1116,8 @@ export fn exact_from_float(e: *Exacts, bits_: u64, width: u32) -> u32 {
     return store(e, &num, &den, negative)
 }
 
-fn mag_decimal(m: *Mag, end: [*]u8) -> [*]u8 {
+fn mag_decimal(m: *Mag, end: [*]u8) -> []u8 {
     p := end
-    p -= 1
-    p[0] = 0
-
     x: Mag = undefined
     q: Mag = undefined
     r: Mag = undefined
@@ -1147,7 +1144,7 @@ fn mag_decimal(m: *Mag, end: [*]u8) -> [*]u8 {
             break
         }
     }
-    return p
+    return p[0:end - p]
 }
 
 fn write_exact(out: *Writer, e: *Exacts, a: u32) {
@@ -1163,9 +1160,9 @@ fn write_exact(out: *Writer, e: *Exacts, a: u32) {
     den: Mag = undefined
     negative: bool = undefined
     load(e, a, &num, &den, &negative)
-    write_cstring(out, if negative then "-" else "")
+    write(out, if negative then "-" else "")
     if x.den == 0 {
-        write_cstring(out, mag_decimal(&num, end))
+        write(out, mag_decimal(&num, end))
         return
     }
 
@@ -1188,9 +1185,9 @@ fn write_exact(out: *Writer, e: *Exacts, a: u32) {
 
     k := if twos > fives then twos else fives
     if !mag_is_one(&odd) or k > 60 {
-        write_cstring(out, mag_decimal(&num, end))
+        write(out, mag_decimal(&num, end))
         write_byte(out, '/')
-        write_cstring(out, mag_decimal(&den, end))
+        write(out, mag_decimal(&den, end))
         return
     }
 
@@ -1201,18 +1198,17 @@ fn write_exact(out: *Writer, e: *Exacts, a: u32) {
     mag_divmod(&q, &r, &scaled, &den)
 
     digits := mag_decimal(&q, end)
-    len := strlen(digits)
-    if len <= u64(k) {
+    if digits.len <= int(k) {
         write(out, "0.")
-        for i in len..u64(k) {
+        for i in digits.len..int(k) {
             write_byte(out, '0')
         }
-        write_cstring(out, digits)
+        write(out, digits)
         return
     }
-    write_bytes(out, bitcast([*]u8, digits), len - u64(k))
+    write(out, digits[..digits.len - k])
     write_byte(out, '.')
-    write_cstring(out, digits + len - k)
+    write(out, digits[digits.len - k..])
 }
 
 export fn exact_print(file: *u8, e: *Exacts, a: u32) {

@@ -23,17 +23,17 @@ const unit_stores: [4]LoadStoreOp = .[.strb, .strh, .strw, .strx]
 
 fn trap_if(e: *Emit, cond: Cond, kind: u8) {
     add_fixup(&e.as, &e.traps[kind])
-    put_branch_if(&e.as, .{ .cond = cond })
+    put(&e.as, BranchIf.{ .cond = cond })
 }
 
 fn trap_unless_zero(e: *Emit, reg: u5, sf: bool, kind: u8) {
     add_fixup(&e.as, &e.traps[kind])
-    put_branch_zero(&e.as, .{ .nonzero = true, .sf = sf, .rt = reg })
+    put(&e.as, BranchZero.{ .nonzero = true, .sf = sf, .rt = reg })
 }
 
 fn trap_if_zero(e: *Emit, reg: u5, sf: bool, kind: u8) {
     add_fixup(&e.as, &e.traps[kind])
-    put_branch_zero(&e.as, .{ .sf = sf, .rt = reg })
+    put(&e.as, BranchZero.{ .sf = sf, .rt = reg })
 }
 
 @noinline fn data_address(e: *Emit, i: u32, type: TypeId, offset: u32) {
@@ -42,7 +42,7 @@ fn trap_if_zero(e: *Emit, reg: u5, sf: bool, kind: u8) {
 
     adrp(&e.as, d, to)
     if to & 4095 {
-        put_add_imm(&e.as, .{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = .{ .value = u12(to & 4095) } })
+        put(&e.as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = .{ .value = u12(to & 4095) } })
     }
 }
 
@@ -88,7 +88,7 @@ fn swap(a: *u32, b: *u32) {
 }
 
 fn extend_small(e: *Emit, t: Info, d: u5, n: u5) {
-    put_bitfield(&e.as, .{ .op = if is_signed(t) then .sbfm else .ubfm, .rd = d, .rn = n, .imms = u6(bits_of(t) - 1) })
+    put(&e.as, Bitfield.{ .op = if is_signed(t) then .sbfm else .ubfm, .rd = d, .rn = n, .imms = u6(bits_of(t) - 1) })
 }
 
 fn normalize(e: *Emit, t: Info, d: u5, n: u5) {
@@ -100,7 +100,7 @@ fn normalize(e: *Emit, t: Info, d: u5, n: u5) {
 }
 
 fn extract(e: *Emit, s: bool, sf: bool, d: u5, n: u5, lsb: u32, bits: u32) {
-    put_bitfield(&e.as, .{ .op = if s then .sbfm else .ubfm, .sf = sf, .n = sf, .rd = d, .rn = n, .immr = u6(lsb), .imms = u6(lsb + bits - 1) })
+    put(&e.as, Bitfield.{ .op = if s then .sbfm else .ubfm, .sf = sf, .n = sf, .rd = d, .rn = n, .immr = u6(lsb), .imms = u6(lsb + bits - 1) })
 }
 
 fn extension(bits: u32, s: bool) -> Extend {
@@ -115,9 +115,9 @@ fn extension(bits: u32, s: bool) -> Extend {
 
 fn extend_word(e: *Emit, s: bool, d: u5, n: u5) {
     if s {
-        put_bitfield(&e.as, .{ .op = .sbfm, .sf = true, .n = true, .rd = d, .rn = n, .imms = 31 })
+        put(&e.as, Bitfield.{ .op = .sbfm, .sf = true, .n = true, .rd = d, .rn = n, .imms = 31 })
     } else {
-        put_logic_reg(&e.as, .{ .op = .orr, .rd = d, .rn = ZR, .rm = n })
+        put(&e.as, LogicReg.{ .op = .orr, .rd = d, .rn = ZR, .rm = n })
     }
 }
 
@@ -125,14 +125,14 @@ fn take_from_c(e: *Emit, info: Info, d: u5, r: u5) {
     if bits_of(info) < 32 {
         extend_small(e, info, d, r)
     } else if bits_of(info) == 32 {
-        put_logic_reg(&e.as, .{ .op = .orr, .rd = d, .rn = ZR, .rm = r })
+        put(&e.as, LogicReg.{ .op = .orr, .rd = d, .rn = ZR, .rm = r })
     } else {
         mov(&e.as, true, d, r)
     }
 }
 
 fn check_small(e: *Emit, t: Info, d: u5) {
-    put_add_ext(&e.as, .{ .op = .subs, .rd = ZR, .rn = d, .rm = d, .extend = extension(bits_of(t), is_signed(t)) })
+    put(&e.as, AddExt.{ .op = .subs, .rd = ZR, .rn = d, .rm = d, .extend = extension(bits_of(t), is_signed(t)) })
     trap_if(e, .ne, TRAP_OVERFLOW)
 }
 
@@ -147,7 +147,7 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: u32) {
         release(e, a)
         release(e, b)
         d := result(e, i, t)
-        put_float_binary(&e.as, .{ .op = if sub then .fsub else .fadd, .double = wide(t), .rd = d, .rn = ra, .rm = rb })
+        put(&e.as, FloatBinary.{ .op = if sub then .fsub else .fadd, .double = wide(t), .rd = d, .rn = ra, .rm = rb })
         return
     }
 
@@ -169,9 +169,9 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: u32) {
     negative := sub != flip
     op: AddOp = if negative then if flags then .subs else .sub else if flags then .adds else .add
     if imm {
-        put_add_imm(&e.as, .{ .op = op, .sf = sf, .rd = d, .rn = ra, .imm = field })
+        put(&e.as, AddImm.{ .op = op, .sf = sf, .rd = d, .rn = ra, .imm = field })
     } else {
-        put_add_reg(&e.as, .{ .op = op, .sf = sf, .rd = d, .rn = ra, .rm = rb })
+        put(&e.as, AddReg.{ .op = op, .sf = sf, .rd = d, .rn = ra, .rm = rb })
     }
     if flags {
         trap_if(e, if is_signed(t) then .vs else if sub then .lo else .hs, TRAP_OVERFLOW)
@@ -192,7 +192,7 @@ fn multiply(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
         release(e, a)
         release(e, b)
         d := result(e, i, t)
-        put_float_binary(&e.as, .{ .op = .fmul, .double = wide(t), .rd = d, .rn = ra, .rm = rb })
+        put(&e.as, FloatBinary.{ .op = .fmul, .double = wide(t), .rd = d, .rn = ra, .rm = rb })
         return
     }
 
@@ -204,22 +204,22 @@ fn multiply(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     sf := wide(t)
     s := is_signed(t)
     if kind == .mul_wrap or is_small(t) {
-        put_multiply(&e.as, .{ .op = .madd, .sf = sf, .rd = d, .rn = ra, .rm = rb, .ra = ZR })
+        put(&e.as, Multiply.{ .op = .madd, .sf = sf, .rd = d, .rn = ra, .rm = rb, .ra = ZR })
         if kind == .mul_wrap {
             normalize(e, t, d, d)
         } else {
             check_small(e, t, d)
         }
     } else if !sf {
-        put_multiply(&e.as, .{ .op = if s then .smaddl else .umaddl, .sf = true, .rd = X8, .rn = ra, .rm = rb, .ra = ZR })
-        put_add_ext(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X8, .rm = X8, .extend = if s then .sxtw else .uxtw })
+        put(&e.as, Multiply.{ .op = if s then .smaddl else .umaddl, .sf = true, .rd = X8, .rn = ra, .rm = rb, .ra = ZR })
+        put(&e.as, AddExt.{ .op = .subs, .sf = true, .rd = ZR, .rn = X8, .rm = X8, .extend = if s then .sxtw else .uxtw })
         trap_if(e, .ne, TRAP_OVERFLOW)
         mov(&e.as, false, d, X8)
     } else {
-        put_multiply(&e.as, .{ .op = if s then .smulh else .umulh, .sf = true, .rd = X8, .rn = ra, .rm = rb, .ra = ZR })
-        put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = d, .rn = ra, .rm = rb, .ra = ZR })
+        put(&e.as, Multiply.{ .op = if s then .smulh else .umulh, .sf = true, .rd = X8, .rn = ra, .rm = rb, .ra = ZR })
+        put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = d, .rn = ra, .rm = rb, .ra = ZR })
         if s {
-            put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X8, .rm = d, .shift = .asr, .amount = 63 })
+            put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = X8, .rm = d, .shift = .asr, .amount = 63 })
             trap_if(e, .ne, TRAP_OVERFLOW)
         } else {
             trap_unless_zero(e, X8, true, TRAP_OVERFLOW)
@@ -276,11 +276,11 @@ fn logical_imm(value_in: u64, sf: bool, field: *Bitmask) -> bool {
 }
 
 fn shift_imm(e: *Emit, op: BitfieldOp, sf: bool, d: u5, n: u5, count: u32) {
-    put_bitfield(&e.as, .{ .op = op, .sf = sf, .n = sf, .rd = d, .rn = n, .immr = u6(count), .imms = if sf then 63 else 31 })
+    put(&e.as, Bitfield.{ .op = op, .sf = sf, .n = sf, .rd = d, .rn = n, .immr = u6(count), .imms = if sf then 63 else 31 })
 }
 
 fn lsl_imm(e: *Emit, d: u5, n: u5, count: u32) {
-    put_bitfield(&e.as, .{ .op = .ubfm, .sf = true, .n = true, .rd = d, .rn = n, .immr = u6((64 - count) & 63), .imms = u6(63 - count) })
+    put(&e.as, Bitfield.{ .op = .ubfm, .sf = true, .n = true, .rd = d, .rn = n, .immr = u6((64 - count) & 63), .imms = u6(63 - count) })
 }
 
 fn tests_zero(e: *Emit, i: u32) -> bool {
@@ -306,7 +306,7 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, divisor: u64
         release(e, a)
         mask := logical_imm(divisor - 1, sf, &field)
         assert(mask)
-        put_logic_imm(&e.as, .{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = field })
+        put(&e.as, LogicImm.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = field })
         e.tested = i + 1
         return
     }
@@ -322,7 +322,7 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, divisor: u64
         if rem {
             mask := logical_imm(divisor - 1, sf, &field)
             assert(mask)
-            put_logic_imm(&e.as, .{ .op = .and, .sf = sf, .rd = d, .rn = ra, .mask = field })
+            put(&e.as, LogicImm.{ .op = .and, .sf = sf, .rd = d, .rn = ra, .mask = field })
         } else {
             shift_imm(e, .ubfm, sf, d, ra, k)
         }
@@ -332,17 +332,17 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, divisor: u64
         mask := logical_imm(divisor - 1, sf, &field)
         assert(mask)
         if rem {
-            put_add_reg(&e.as, .{ .op = .subs, .sf = sf, .rd = X8, .rn = ZR, .rm = ra })
-            put_logic_imm(&e.as, .{ .op = .and, .sf = sf, .rd = X17, .rn = ra, .mask = field })
-            put_logic_imm(&e.as, .{ .op = .and, .sf = sf, .rd = X8, .rn = X8, .mask = field })
-            put_select(&e.as, .{ .sf = sf, .invert = true, .increment = true, .rd = d, .rn = X17, .rm = X8, .cond = .mi })
+            put(&e.as, AddReg.{ .op = .subs, .sf = sf, .rd = X8, .rn = ZR, .rm = ra })
+            put(&e.as, LogicImm.{ .op = .and, .sf = sf, .rd = X17, .rn = ra, .mask = field })
+            put(&e.as, LogicImm.{ .op = .and, .sf = sf, .rd = X8, .rn = X8, .mask = field })
+            put(&e.as, Select.{ .sf = sf, .invert = true, .increment = true, .rd = d, .rn = X17, .rm = X8, .cond = .mi })
             return
         }
         if k == 1 {
-            put_add_reg(&e.as, .{ .op = .add, .sf = sf, .rd = X8, .rn = ra, .rm = ra, .shift = .lsr, .amount = u6(w - 1) })
+            put(&e.as, AddReg.{ .op = .add, .sf = sf, .rd = X8, .rn = ra, .rm = ra, .shift = .lsr, .amount = u6(w - 1) })
         } else {
             shift_imm(e, .sbfm, sf, X8, ra, w - 1)
-            put_add_reg(&e.as, .{ .op = .add, .sf = sf, .rd = X8, .rn = ra, .rm = X8, .shift = .lsr, .amount = u6(w - k) })
+            put(&e.as, AddReg.{ .op = .add, .sf = sf, .rd = X8, .rn = ra, .rm = X8, .shift = .lsr, .amount = u6(w - k) })
         }
         shift_imm(e, .sbfm, sf, d, X8, k)
         return
@@ -354,32 +354,32 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, divisor: u64
         signed_magic(bitcast(int, divisor), w, &magic, &shift)
         mov_imm(&e.as, X17, bitcast(u64, magic), sf)
         if sf {
-            put_multiply(&e.as, .{ .op = .smulh, .sf = true, .rd = X8, .rn = ra, .rm = X17, .ra = ZR })
+            put(&e.as, Multiply.{ .op = .smulh, .sf = true, .rd = X8, .rn = ra, .rm = X17, .ra = ZR })
         } else {
-            put_multiply(&e.as, .{ .op = .smaddl, .sf = true, .rd = X8, .rn = ra, .rm = X17, .ra = ZR })
+            put(&e.as, Multiply.{ .op = .smaddl, .sf = true, .rd = X8, .rn = ra, .rm = X17, .ra = ZR })
             shift_imm(e, .sbfm, true, X8, X8, 32)
         }
         if bitcast(int, divisor) > 0 and magic < 0 {
-            put_add_reg(&e.as, .{ .op = .add, .sf = sf, .rd = X8, .rn = X8, .rm = ra })
+            put(&e.as, AddReg.{ .op = .add, .sf = sf, .rd = X8, .rn = X8, .rm = ra })
         } else if bitcast(int, divisor) < 0 and magic > 0 {
-            put_add_reg(&e.as, .{ .op = .sub, .sf = sf, .rd = X8, .rn = X8, .rm = ra })
+            put(&e.as, AddReg.{ .op = .sub, .sf = sf, .rd = X8, .rn = X8, .rm = ra })
         }
         if shift != 0 {
             shift_imm(e, .sbfm, sf, X8, X8, shift)
         }
         q := if rem then X8 else d
-        put_add_reg(&e.as, .{ .op = .add, .sf = sf, .rd = q, .rn = X8, .rm = X8, .shift = .lsr, .amount = u6(w - 1) })
+        put(&e.as, AddReg.{ .op = .add, .sf = sf, .rd = q, .rn = X8, .rm = X8, .shift = .lsr, .amount = u6(w - 1) })
     } else {
         magic: u64 = undefined
         add: bool = undefined
         shift: u32 = undefined
         unsigned_magic(divisor, &magic, &add, &shift)
         mov_imm(&e.as, X17, magic, true)
-        put_multiply(&e.as, .{ .op = .umulh, .sf = true, .rd = X8, .rn = ra, .rm = X17, .ra = ZR })
+        put(&e.as, Multiply.{ .op = .umulh, .sf = true, .rd = X8, .rn = ra, .rm = X17, .ra = ZR })
         q := if rem then X8 else d
         if add {
-            put_add_reg(&e.as, .{ .op = .sub, .sf = true, .rd = X17, .rn = ra, .rm = X8 })
-            put_add_reg(&e.as, .{ .op = .add, .sf = true, .rd = X8, .rn = X8, .rm = X17, .shift = .lsr, .amount = 1 })
+            put(&e.as, AddReg.{ .op = .sub, .sf = true, .rd = X17, .rn = ra, .rm = X8 })
+            put(&e.as, AddReg.{ .op = .add, .sf = true, .rd = X8, .rn = X8, .rm = X17, .shift = .lsr, .amount = 1 })
             shift_imm(e, .ubfm, true, q, X8, shift - 1)
         } else if shift != 0 {
             shift_imm(e, .ubfm, true, q, X8, shift)
@@ -389,7 +389,7 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, divisor: u64
     }
     if rem {
         mov_imm(&e.as, X17, divisor, sf)
-        put_multiply(&e.as, .{ .op = .madd, .sub = true, .sf = sf, .rd = d, .rn = X8, .rm = X17, .ra = ra })
+        put(&e.as, Multiply.{ .op = .madd, .sub = true, .sf = sf, .rd = d, .rn = X8, .rm = X17, .ra = ra })
     }
 }
 
@@ -401,7 +401,7 @@ fn divide(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
         release(e, a)
         release(e, b)
         d := result(e, i, t)
-        put_float_binary(&e.as, .{ .op = .fdiv, .double = wide(t), .rd = d, .rn = ra, .rm = rb })
+        put(&e.as, FloatBinary.{ .op = .fdiv, .double = wide(t), .rd = d, .rn = ra, .rm = rb })
         return
     }
     if b & IR_CONST {
@@ -434,26 +434,26 @@ fn divide(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     }
     full := bits_of(t) >= 32
     if s and kind == .div and full and (!known or divisor == minus_one) and !e.c.release_fast {
-        put_add_imm(&e.as, .{ .op = .adds, .sf = sf, .rd = ZR, .rn = rb, .imm = .{ .value = 1 } })
+        put(&e.as, AddImm.{ .op = .adds, .sf = sf, .rd = ZR, .rn = rb, .imm = .{ .value = 1 } })
         skip := here(&e.as)
-        put_branch_if(&e.as, .{ .cond = .ne })
+        put(&e.as, BranchIf.{ .cond = .ne })
         mov_imm(&e.as, X8, if sf then 0x8000000000000000 else 0x80000000, sf)
-        put_add_reg(&e.as, .{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra, .rm = X8 })
+        put(&e.as, AddReg.{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra, .rm = X8 })
         trap_if(e, .eq, TRAP_OVERFLOW)
         patch_one(&e.as, skip, here(&e.as))
     }
 
     op: Source2Op = if s then .sdiv else .udiv
     if kind == .div {
-        put_source2(&e.as, .{ .op = op, .sf = sf, .rd = d, .rn = ra, .rm = rb })
+        put(&e.as, Source2.{ .op = op, .sf = sf, .rd = d, .rn = ra, .rm = rb })
         if s and !full and e.c.release_fast {
             normalize(e, t, d, d)
         } else if s and !full {
             check_small(e, t, d)
         }
     } else {
-        put_source2(&e.as, .{ .op = op, .sf = sf, .rd = X8, .rn = ra, .rm = rb })
-        put_multiply(&e.as, .{ .op = .madd, .sub = true, .sf = sf, .rd = d, .rn = X8, .rm = rb, .ra = ra })
+        put(&e.as, Source2.{ .op = op, .sf = sf, .rd = X8, .rn = ra, .rm = rb })
+        put(&e.as, Multiply.{ .op = .madd, .sub = true, .sf = sf, .rd = d, .rn = X8, .rm = rb, .ra = ra })
     }
 }
 
@@ -473,9 +473,9 @@ fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in:
     release(e, b)
     if kind == .and and tests_zero(e, i) {
         if imm {
-            put_logic_imm(&e.as, .{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = field })
+            put(&e.as, LogicImm.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = field })
         } else {
-            put_logic_reg(&e.as, .{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .rm = rb })
+            put(&e.as, LogicReg.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .rm = rb })
         }
         e.tested = i + 1
         return
@@ -483,19 +483,19 @@ fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in:
     d := result(e, i, t)
     op: LogicOp = if kind == .and then .and else if kind == .or then .orr else .eor
     if imm {
-        put_logic_imm(&e.as, .{ .op = op, .sf = sf, .rd = d, .rn = ra, .mask = field })
+        put(&e.as, LogicImm.{ .op = op, .sf = sf, .rd = d, .rn = ra, .mask = field })
     } else {
-        put_logic_reg(&e.as, .{ .op = op, .sf = sf, .rd = d, .rn = ra, .rm = rb })
+        put(&e.as, LogicReg.{ .op = op, .sf = sf, .rd = d, .rn = ra, .rm = rb })
     }
 }
 
 fn pair_at(e: *Emit, op: PairOp, lo: u5, hi: u5, home: u32) {
     if home < 512 {
-        put_load_store_pair(&e.as, .{ .op = op, .rt = lo, .rt2 = hi, .rn = SP, .offset = i7(home >> 3) })
+        put(&e.as, LoadStorePair.{ .op = op, .rt = lo, .rt2 = hi, .rn = SP, .offset = i7(home >> 3) })
         return
     }
     sp_address(&e.as, X8, home)
-    put_load_store_pair(&e.as, .{ .op = op, .rt = lo, .rt2 = hi, .rn = X8 })
+    put(&e.as, LoadStorePair.{ .op = op, .rt = lo, .rt2 = hi, .rn = X8 })
 }
 
 fn fetch_wide(e: *Emit, x: u32, lo: u5, hi: u5) {
@@ -506,8 +506,8 @@ fn fetch_wide(e: *Emit, x: u32, lo: u5, hi: u5) {
     }
     home := e.values[x].spill
     if home == NO_VALUE {
-        put_float_int(&e.as, .{ .op = .to_int, .sf = true, .double = true, .rd = lo, .rn = V29 })
-        put_copy(&e.as, .{ .op = .umov, .q = true, .rd = hi, .rn = V29, .lane = 0b11000 })
+        put(&e.as, FloatInt.{ .op = .to_int, .sf = true, .double = true, .rd = lo, .rn = V29 })
+        put(&e.as, Copy.{ .op = .umov, .q = true, .rd = hi, .rn = V29, .lane = 0b11000 })
         return
     }
     pair_at(e, .ldp_x, lo, hi, home)
@@ -518,14 +518,14 @@ fn fetch_wide(e: *Emit, x: u32, lo: u5, hi: u5) {
     fetch_wide(e, b, d, X8)
     if !e.c.release_fast {
         trap_unless_zero(e, X8, true, TRAP_SHIFT)
-        put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = d, .imm = .{ .value = u12(bits) } })
+        put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = ZR, .rn = d, .imm = .{ .value = u12(bits) } })
         trap_if(e, .hs, TRAP_SHIFT)
     }
 }
 
 fn shift_by(e: *Emit, kind: IrKind, t: Info, d: u5, n: u5, count: u5) {
     op: Source2Op = if kind == .shl then .lslv else if is_signed(t) then .asrv else .lsrv
-    put_source2(&e.as, .{ .op = op, .sf = wide(t), .rd = d, .rn = n, .rm = count })
+    put(&e.as, Source2.{ .op = op, .sf = wide(t), .rd = d, .rn = n, .rm = count })
     if kind == .shl and is_small(t) {
         normalize(e, t, d, d)
     }
@@ -542,9 +542,9 @@ fn select_shift(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
         release(e, a)
         d := result(e, i, t)
         if kind == .shl {
-            put_bitfield(&e.as, .{ .op = .ubfm, .sf = sf, .n = sf, .rd = d, .rn = ra, .immr = u6((bits - count) & (bits - 1)), .imms = u6(bits - 1 - count) })
+            put(&e.as, Bitfield.{ .op = .ubfm, .sf = sf, .n = sf, .rd = d, .rn = ra, .immr = u6((bits - count) & (bits - 1)), .imms = u6(bits - 1 - count) })
         } else {
-            put_bitfield(&e.as, .{ .op = if s then .sbfm else .ubfm, .sf = sf, .n = sf, .rd = d, .rn = ra, .immr = u6(count), .imms = u6(bits - 1) })
+            put(&e.as, Bitfield.{ .op = if s then .sbfm else .ubfm, .sf = sf, .n = sf, .rd = d, .rn = ra, .immr = u6(count), .imms = u6(bits - 1) })
         }
 
         if kind == .shl and is_small(t) {
@@ -565,7 +565,7 @@ fn select_shift(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     release(e, b)
     d := result(e, i, t)
     if !e.c.release_fast {
-        put_add_imm(&e.as, .{ .op = .subs, .sf = wide(count_info), .rd = ZR, .rn = rb, .imm = .{ .value = u12(bits_of(t)) } })
+        put(&e.as, AddImm.{ .op = .subs, .sf = wide(count_info), .rd = ZR, .rn = rb, .imm = .{ .value = u12(bits_of(t)) } })
         trap_if(e, .hs, TRAP_SHIFT)
     }
     shift_by(e, kind, t, d, ra, rb)
@@ -612,7 +612,7 @@ fn compare(e: *Emit, i: u32, kind_in: IrKind, type: TypeId, a_in: u32, b_in: u32
         rb := fetch(e, b, V31)
         release(e, a)
         release(e, b)
-        put_float_compare(&e.as, .{ .double = wide(t), .rn = ra, .rm = rb })
+        put(&e.as, FloatCompare.{ .double = wide(t), .rn = ra, .rm = rb })
     } else {
         if a & IR_CONST and !(b & IR_CONST) {
             swap(&a, &b)
@@ -628,9 +628,9 @@ fn compare(e: *Emit, i: u32, kind_in: IrKind, type: TypeId, a_in: u32, b_in: u32
         release(e, b)
         sf := wide(t)
         if imm {
-            put_add_imm(&e.as, .{ .op = if flip then .adds else .subs, .sf = sf, .rd = ZR, .rn = ra, .imm = field })
+            put(&e.as, AddImm.{ .op = if flip then .adds else .subs, .sf = sf, .rd = ZR, .rn = ra, .imm = field })
         } else {
-            put_add_reg(&e.as, .{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra, .rm = rb })
+            put(&e.as, AddReg.{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra, .rm = rb })
         }
     }
 
@@ -643,7 +643,7 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
         ra := fetch(e, a, V30)
         release(e, a)
         d := result(e, i, t)
-        put_float_unary(&e.as, .{ .op = .fneg, .double = wide(t), .rd = d, .rn = ra })
+        put(&e.as, FloatUnary.{ .op = .fneg, .double = wide(t), .rd = d, .rn = ra })
         return
     }
 
@@ -654,16 +654,16 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
     small := is_small(t)
     switch kind {
         .not => {
-            put_logic_imm(&e.as, .{ .op = .eor, .rd = d, .rn = ra, .mask = BITMASK_ONE })
+            put(&e.as, LogicImm.{ .op = .eor, .rd = d, .rn = ra, .mask = BITMASK_ONE })
         }
         .bit_not => {
-            put_logic_reg(&e.as, .{ .op = .orr, .sf = sf, .invert = true, .rd = d, .rn = ZR, .rm = ra })
+            put(&e.as, LogicReg.{ .op = .orr, .sf = sf, .invert = true, .rd = d, .rn = ZR, .rm = ra })
             if small and !is_signed(t) {
                 normalize(e, t, d, d)
             }
         }
         .neg_wrap => {
-            put_add_reg(&e.as, .{ .op = .sub, .sf = sf, .rd = d, .rn = ZR, .rm = ra })
+            put(&e.as, AddReg.{ .op = .sub, .sf = sf, .rd = d, .rn = ZR, .rm = ra })
             if small {
                 normalize(e, t, d, d)
             }
@@ -673,10 +673,10 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
                 trap_unless_zero(e, ra, sf, TRAP_OVERFLOW)
                 mov(&e.as, sf, d, ZR)
             } else if small {
-                put_add_reg(&e.as, .{ .op = .sub, .rd = d, .rn = ZR, .rm = ra })
+                put(&e.as, AddReg.{ .op = .sub, .rd = d, .rn = ZR, .rm = ra })
                 check_small(e, t, d)
             } else {
-                put_add_reg(&e.as, .{ .op = .subs, .sf = sf, .rd = d, .rn = ZR, .rm = ra })
+                put(&e.as, AddReg.{ .op = .subs, .sf = sf, .rd = d, .rn = ZR, .rm = ra })
                 trap_if(e, .vs, TRAP_OVERFLOW)
             }
         }
@@ -692,27 +692,27 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
 
     switch kind {
         .trailing_zeros => {
-            put_source1(&e.as, .{ .op = .rbit, .sf = true, .rd = X8, .rn = X16 })
-            put_source1(&e.as, .{ .op = .clz, .sf = true, .rd = X8, .rn = X8 })
-            put_source1(&e.as, .{ .op = .rbit, .sf = true, .rd = d, .rn = X17 })
-            put_source1(&e.as, .{ .op = .clz, .sf = true, .rd = d, .rn = d })
-            put_add_imm(&e.as, .{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = .{ .value = 64 } })
-            put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X16 })
-            put_select(&e.as, .{ .sf = true, .rd = d, .rn = X8, .rm = d, .cond = .ne })
+            put(&e.as, Source1.{ .op = .rbit, .sf = true, .rd = X8, .rn = X16 })
+            put(&e.as, Source1.{ .op = .clz, .sf = true, .rd = X8, .rn = X8 })
+            put(&e.as, Source1.{ .op = .rbit, .sf = true, .rd = d, .rn = X17 })
+            put(&e.as, Source1.{ .op = .clz, .sf = true, .rd = d, .rn = d })
+            put(&e.as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = .{ .value = 64 } })
+            put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = ZR, .rn = X16 })
+            put(&e.as, Select.{ .sf = true, .rd = d, .rn = X8, .rm = d, .cond = .ne })
         }
         .leading_zeros => {
-            put_source1(&e.as, .{ .op = .clz, .sf = true, .rd = X8, .rn = X17 })
-            put_source1(&e.as, .{ .op = .clz, .sf = true, .rd = d, .rn = X16 })
-            put_add_imm(&e.as, .{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = .{ .value = 64 } })
-            put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X17 })
-            put_select(&e.as, .{ .sf = true, .rd = d, .rn = X8, .rm = d, .cond = .ne })
+            put(&e.as, Source1.{ .op = .clz, .sf = true, .rd = X8, .rn = X17 })
+            put(&e.as, Source1.{ .op = .clz, .sf = true, .rd = d, .rn = X16 })
+            put(&e.as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = .{ .value = 64 } })
+            put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = ZR, .rn = X17 })
+            put(&e.as, Select.{ .sf = true, .rd = d, .rn = X8, .rm = d, .cond = .ne })
         }
         .count_ones => {
-            put_float_int(&e.as, .{ .op = .from_int, .sf = true, .double = true, .rd = V31, .rn = X16 })
-            put_copy(&e.as, .{ .op = .ins, .q = true, .rd = V31, .rn = X17, .lane = 0b11000 })
-            put_vector_unary(&e.as, .{ .op = .cnt, .q = true, .rd = V31, .rn = V31 })
-            put_vector_unary(&e.as, .{ .op = .addv, .across = true, .q = true, .rd = V31, .rn = V31 })
-            put_float_int(&e.as, .{ .op = .to_int, .rd = d, .rn = V31 })
+            put(&e.as, FloatInt.{ .op = .from_int, .sf = true, .double = true, .rd = V31, .rn = X16 })
+            put(&e.as, Copy.{ .op = .ins, .q = true, .rd = V31, .rn = X17, .lane = 0b11000 })
+            put(&e.as, VectorUnary.{ .op = .cnt, .q = true, .rd = V31, .rn = V31 })
+            put(&e.as, VectorUnary.{ .op = .addv, .across = true, .q = true, .rd = V31, .rn = V31 })
+            put(&e.as, FloatInt.{ .op = .to_int, .rd = d, .rn = V31 })
         }
         _ => {
             assert(false)
@@ -733,29 +733,29 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
     d := result(e, i, e.info[type])
 
     if kind != .trailing_zeros and is_small(from) and is_signed(from) {
-        put_bitfield(&e.as, .{ .op = .ubfm, .rd = d, .rn = ra, .imms = u6(bits - 1) })
+        put(&e.as, Bitfield.{ .op = .ubfm, .rd = d, .rn = ra, .imms = u6(bits - 1) })
         ra = d
     }
     switch kind {
         .trailing_zeros => {
             if bits < 32 {
-                put_logic_imm(&e.as, .{ .op = .orr, .rd = d, .rn = ra, .mask = Bitmask.{ .immr = u6(32 - bits) } })
+                put(&e.as, LogicImm.{ .op = .orr, .rd = d, .rn = ra, .mask = Bitmask.{ .immr = u6(32 - bits) } })
                 ra = d
             }
-            put_source1(&e.as, .{ .op = .rbit, .sf = sf, .rd = d, .rn = ra })
-            put_source1(&e.as, .{ .op = .clz, .sf = sf, .rd = d, .rn = d })
+            put(&e.as, Source1.{ .op = .rbit, .sf = sf, .rd = d, .rn = ra })
+            put(&e.as, Source1.{ .op = .clz, .sf = sf, .rd = d, .rn = d })
         }
         .leading_zeros => {
-            put_source1(&e.as, .{ .op = .clz, .sf = sf, .rd = d, .rn = ra })
+            put(&e.as, Source1.{ .op = .clz, .sf = sf, .rd = d, .rn = ra })
             if bits < 32 {
-                put_add_imm(&e.as, .{ .op = .sub, .rd = d, .rn = d, .imm = .{ .value = u12(32 - bits) } })
+                put(&e.as, AddImm.{ .op = .sub, .rd = d, .rn = d, .imm = .{ .value = u12(32 - bits) } })
             }
         }
         .count_ones => {
-            put_float_int(&e.as, .{ .op = .from_int, .sf = sf, .double = sf, .rd = V31, .rn = ra })
-            put_vector_unary(&e.as, .{ .op = .cnt, .rd = V31, .rn = V31 })
-            put_vector_unary(&e.as, .{ .op = .addv, .across = true, .rd = V31, .rn = V31 })
-            put_float_int(&e.as, .{ .op = .to_int, .rd = d, .rn = V31 })
+            put(&e.as, FloatInt.{ .op = .from_int, .sf = sf, .double = sf, .rd = V31, .rn = ra })
+            put(&e.as, VectorUnary.{ .op = .cnt, .rd = V31, .rn = V31 })
+            put(&e.as, VectorUnary.{ .op = .addv, .across = true, .rd = V31, .rn = V31 })
+            put(&e.as, FloatInt.{ .op = .to_int, .rd = d, .rn = V31 })
         }
         _ => {
             assert(false)
@@ -785,29 +785,29 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
     extend := extension(bits_of(t), s)
     cond: Cond = .ne
     if kind == .mul_overflows and !sf {
-        put_multiply(&e.as, .{ .op = if s then .smaddl else .umaddl, .sf = true, .rd = X16, .rn = ra, .rm = rb, .ra = ZR })
-        put_add_ext(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X16, .rm = X16, .extend = extend })
+        put(&e.as, Multiply.{ .op = if s then .smaddl else .umaddl, .sf = true, .rd = X16, .rn = ra, .rm = rb, .ra = ZR })
+        put(&e.as, AddExt.{ .op = .subs, .sf = true, .rd = ZR, .rn = X16, .rm = X16, .extend = extend })
     } else if kind == .mul_overflows and s {
-        put_multiply(&e.as, .{ .op = .smulh, .sf = true, .rd = X8, .rn = ra, .rm = rb, .ra = ZR })
-        put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = X16, .rn = ra, .rm = rb, .ra = ZR })
-        put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X8, .rm = X16, .shift = .asr, .amount = 63 })
+        put(&e.as, Multiply.{ .op = .smulh, .sf = true, .rd = X8, .rn = ra, .rm = rb, .ra = ZR })
+        put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = X16, .rn = ra, .rm = rb, .ra = ZR })
+        put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = X8, .rm = X16, .shift = .asr, .amount = 63 })
     } else if kind == .mul_overflows {
-        put_multiply(&e.as, .{ .op = .umulh, .sf = true, .rd = X16, .rn = ra, .rm = rb, .ra = ZR })
-        put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X16 })
+        put(&e.as, Multiply.{ .op = .umulh, .sf = true, .rd = X16, .rn = ra, .rm = rb, .ra = ZR })
+        put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = ZR, .rn = X16 })
     } else if is_small(t) {
         op: AddOp = if negative then .sub else .add
         if imm {
-            put_add_imm(&e.as, .{ .op = op, .rd = X16, .rn = ra, .imm = field })
+            put(&e.as, AddImm.{ .op = op, .rd = X16, .rn = ra, .imm = field })
         } else {
-            put_add_reg(&e.as, .{ .op = op, .rd = X16, .rn = ra, .rm = rb })
+            put(&e.as, AddReg.{ .op = op, .rd = X16, .rn = ra, .rm = rb })
         }
-        put_add_ext(&e.as, .{ .op = .subs, .rd = ZR, .rn = X16, .rm = X16, .extend = extend })
+        put(&e.as, AddExt.{ .op = .subs, .rd = ZR, .rn = X16, .rm = X16, .extend = extend })
     } else {
         op: AddOp = if negative then .subs else .adds
         if imm {
-            put_add_imm(&e.as, .{ .op = op, .sf = sf, .rd = ZR, .rn = ra, .imm = field })
+            put(&e.as, AddImm.{ .op = op, .sf = sf, .rd = ZR, .rn = ra, .imm = field })
         } else {
-            put_add_reg(&e.as, .{ .op = op, .sf = sf, .rd = ZR, .rn = ra, .rm = rb })
+            put(&e.as, AddReg.{ .op = op, .sf = sf, .rd = ZR, .rn = ra, .rm = rb })
         }
         cond = if s then .vs else if sub then .lo else .hs
     }
@@ -815,18 +815,18 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
 }
 
 fn negate_if(e: *Emit, lo: u5, hi: u5, mask: u5) {
-    put_logic_reg(&e.as, .{ .op = .eor, .sf = true, .rd = lo, .rn = lo, .rm = mask })
-    put_logic_reg(&e.as, .{ .op = .eor, .sf = true, .rd = hi, .rn = hi, .rm = mask })
-    put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = lo, .rn = lo, .rm = mask })
-    put_add_carry(&e.as, .{ .op = .sub, .sf = true, .rd = hi, .rn = hi, .rm = mask })
+    put(&e.as, LogicReg.{ .op = .eor, .sf = true, .rd = lo, .rn = lo, .rm = mask })
+    put(&e.as, LogicReg.{ .op = .eor, .sf = true, .rd = hi, .rn = hi, .rm = mask })
+    put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = lo, .rn = lo, .rm = mask })
+    put(&e.as, AddCarry.{ .op = .sub, .sf = true, .rd = hi, .rn = hi, .rm = mask })
 }
 
 @noinline fn float_from_wide(e: *Emit, i: u32, tt: Info, from: Info, a: u32) {
     s := is_signed(from)
     dbl := bits_of(tt) == 64
-    t0 := u5(take_reg(e, false))
-    t1 := u5(take_reg(e, false))
-    sign: u5 = if s then u5(take_reg(e, false)) else ZR
+    t0 := u5(take_reg(e))
+    t1 := u5(take_reg(e))
+    sign: u5 = if s then u5(take_reg(e)) else ZR
     fetch_wide(e, a, X16, X17)
     d := result(e, i, tt)
 
@@ -835,35 +835,35 @@ fn negate_if(e: *Emit, lo: u5, hi: u5, mask: u5) {
         negate_if(e, X16, X17, sign)
     }
     big := here(&e.as)
-    put_branch_zero(&e.as, .{ .nonzero = true, .sf = true, .rt = X17 })
-    put_float_int(&e.as, .{ .op = .ucvtf, .sf = true, .double = wide(tt), .rd = d, .rn = X16 })
+    put(&e.as, BranchZero.{ .nonzero = true, .sf = true, .rt = X17 })
+    put(&e.as, FloatInt.{ .op = .ucvtf, .sf = true, .double = wide(tt), .rd = d, .rn = X16 })
     done := here(&e.as)
-    put_branch_always(&e.as, .{})
+    put(&e.as, BranchAlways.{})
     patch_one(&e.as, big, here(&e.as))
 
-    put_source1(&e.as, .{ .op = .clz, .sf = true, .rd = X8, .rn = X17 })
-    put_source2(&e.as, .{ .op = .lslv, .sf = true, .rd = X17, .rn = X17, .rm = X8 })
-    put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .invert = true, .rd = t0, .rn = ZR, .rm = X8 })
+    put(&e.as, Source1.{ .op = .clz, .sf = true, .rd = X8, .rn = X17 })
+    put(&e.as, Source2.{ .op = .lslv, .sf = true, .rd = X17, .rn = X17, .rm = X8 })
+    put(&e.as, LogicReg.{ .op = .orr, .sf = true, .invert = true, .rd = t0, .rn = ZR, .rm = X8 })
     shift_imm(e, .ubfm, true, t1, X16, 1)
-    put_source2(&e.as, .{ .op = .lsrv, .sf = true, .rd = t1, .rn = t1, .rm = t0 })
-    put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .rd = X17, .rn = X17, .rm = t1 })
-    put_source2(&e.as, .{ .op = .lslv, .sf = true, .rd = X16, .rn = X16, .rm = X8 })
-    put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X16 })
+    put(&e.as, Source2.{ .op = .lsrv, .sf = true, .rd = t1, .rn = t1, .rm = t0 })
+    put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = X17, .rn = X17, .rm = t1 })
+    put(&e.as, Source2.{ .op = .lslv, .sf = true, .rd = X16, .rn = X16, .rm = X8 })
+    put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = ZR, .rn = X16 })
     cset(&e.as, t1, .ne)
-    put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .rd = X17, .rn = X17, .rm = t1 })
-    put_float_int(&e.as, .{ .op = .ucvtf, .sf = true, .double = wide(tt), .rd = d, .rn = X17 })
+    put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = X17, .rn = X17, .rm = t1 })
+    put(&e.as, FloatInt.{ .op = .ucvtf, .sf = true, .double = wide(tt), .rd = d, .rn = X17 })
 
     mov_imm(&e.as, t0, if dbl then 1087 else 191, false)
-    put_add_reg(&e.as, .{ .op = .sub, .rd = t0, .rn = t0, .rm = X8 })
+    put(&e.as, AddReg.{ .op = .sub, .rd = t0, .rn = t0, .rm = X8 })
     lsl_imm(e, t0, t0, if dbl then 52 else 23)
-    put_float_int(&e.as, .{ .op = .from_int, .sf = dbl, .double = dbl, .rd = V31, .rn = t0 })
-    put_float_binary(&e.as, .{ .op = .fmul, .double = wide(tt), .rd = d, .rn = d, .rm = V31 })
+    put(&e.as, FloatInt.{ .op = .from_int, .sf = dbl, .double = dbl, .rd = V31, .rn = t0 })
+    put(&e.as, FloatBinary.{ .op = .fmul, .double = wide(tt), .rd = d, .rn = d, .rm = V31 })
     patch_one(&e.as, done, here(&e.as))
 
     if s {
-        put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = sign })
-        put_float_unary(&e.as, .{ .op = .fneg, .double = wide(tt), .rd = V31, .rn = d })
-        put_float_select(&e.as, .{ .double = wide(tt), .rd = d, .rn = V31, .rm = d, .cond = .ne })
+        put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = ZR, .rn = sign })
+        put(&e.as, FloatUnary.{ .op = .fneg, .double = wide(tt), .rd = V31, .rn = d })
+        put(&e.as, FloatSelect.{ .double = wide(tt), .rd = d, .rn = V31, .rm = d, .cond = .ne })
         e.free_int |= 1 << sign
     }
     e.free_int |= 1 << t0 | 1 << t1
@@ -891,7 +891,7 @@ fn select_convert(e: *Emit, i: u32, to: TypeId, a: u32) {
         ra := fetch(e, a, X16)
         release(e, a)
         d := result(e, i, tt)
-        put_float_int(&e.as, .{ .op = if is_signed(from) then .scvtf else .ucvtf, .sf = wide(from), .double = wide(tt), .rd = d, .rn = ra })
+        put(&e.as, FloatInt.{ .op = if is_signed(from) then .scvtf else .ucvtf, .sf = wide(from), .double = wide(tt), .rd = d, .rn = ra })
     } else {
         assert(float_to)
         ra := fetch(e, a, V30)
@@ -901,7 +901,7 @@ fn select_convert(e: *Emit, i: u32, to: TypeId, a: u32) {
             fmov(&e.as, d, ra)
         } else {
             dbl := bits_of(tt) == 64
-            put_float_unary(&e.as, .{ .op = if dbl then .to_double else .to_single, .double = !dbl, .rd = d, .rn = ra })
+            put(&e.as, FloatUnary.{ .op = if dbl then .to_double else .to_single, .double = !dbl, .rd = d, .rn = ra })
         }
     }
 }
@@ -928,42 +928,42 @@ fn float_bound(e: *Emit, reg: u5, t: Info, value_in: f64) {
     dbl := bits_of(from) == 64
     mantissa: u32 = if dbl then 53 else 24
     float_imm(&e.as, V29, power_bits(from, bitcast(i32, if to_signed then to_bits - 1 else to_bits)), dbl)
-    put_float_compare(&e.as, .{ .double = dbl, .rn = ra, .rm = V29 })
+    put(&e.as, FloatCompare.{ .double = dbl, .rn = ra, .rm = V29 })
     trap_if(e, .pl, TRAP_RANGE)
     if !to_signed {
         float_bound(e, V29, from, -1.0)
-        put_float_compare(&e.as, .{ .double = dbl, .rn = ra, .rm = V29 })
+        put(&e.as, FloatCompare.{ .double = dbl, .rn = ra, .rm = V29 })
         trap_if(e, .le, TRAP_RANGE)
     } else if to_bits - 1 < mantissa {
         float_bound(e, V29, from, -f64(u64(1) << (to_bits - 1)) - 1.0)
-        put_float_compare(&e.as, .{ .double = dbl, .rn = ra, .rm = V29 })
+        put(&e.as, FloatCompare.{ .double = dbl, .rn = ra, .rm = V29 })
         trap_if(e, .le, TRAP_RANGE)
     } else {
         sign: u64 = if dbl then 0x8000000000000000 else 0x80000000
         float_imm(&e.as, V29, sign | power_bits(from, bitcast(i32, to_bits) - 1), dbl)
-        put_float_compare(&e.as, .{ .double = dbl, .rn = ra, .rm = V29 })
+        put(&e.as, FloatCompare.{ .double = dbl, .rn = ra, .rm = V29 })
         trap_if(e, .lt, TRAP_RANGE)
     }
 }
 
-fn compare_imm(e: *Emit, reg: u5, v_in: u64, sf: bool, may_negate: bool) {
+fn compare_imm(e: *Emit, reg: u5, v_in: u64, sf: bool, may_negate: bool = false) {
     v := v_in
     if !sf {
         v &= 0xFFFFFFFF
     }
     field: Imm12 = undefined
     if imm12(v, &field) {
-        put_add_imm(&e.as, .{ .op = .subs, .sf = sf, .rd = ZR, .rn = reg, .imm = field })
+        put(&e.as, AddImm.{ .op = .subs, .sf = sf, .rd = ZR, .rn = reg, .imm = field })
         return
     }
     negated := if sf then 0 -% v else (0 -% v) & 0xFFFFFFFF
     if may_negate and imm12(negated, &field) {
-        put_add_imm(&e.as, .{ .op = .adds, .sf = sf, .rd = ZR, .rn = reg, .imm = field })
+        put(&e.as, AddImm.{ .op = .adds, .sf = sf, .rd = ZR, .rn = reg, .imm = field })
         return
     }
     temp: u5 = if reg == X17 then X8 else X17
     mov_imm(&e.as, temp, v, sf)
-    put_add_reg(&e.as, .{ .op = .subs, .sf = sf, .rd = ZR, .rn = reg, .rm = temp })
+    put(&e.as, AddReg.{ .op = .subs, .sf = sf, .rd = ZR, .rn = reg, .rm = temp })
 }
 
 fn subtract_imm(e: *Emit, d: u5, n: u5, v_in: u64, sf: bool) {
@@ -973,14 +973,14 @@ fn subtract_imm(e: *Emit, d: u5, n: u5, v_in: u64, sf: bool) {
     }
     field: Imm12 = undefined
     if v == 0 {
-        put_logic_reg(&e.as, .{ .op = .orr, .sf = sf, .rd = d, .rn = ZR, .rm = n })
+        put(&e.as, LogicReg.{ .op = .orr, .sf = sf, .rd = d, .rn = ZR, .rm = n })
     } else if imm12(v, &field) {
-        put_add_imm(&e.as, .{ .op = .sub, .sf = sf, .rd = d, .rn = n, .imm = field })
+        put(&e.as, AddImm.{ .op = .sub, .sf = sf, .rd = d, .rn = n, .imm = field })
     } else if imm12(if sf then 0 -% v else (0 -% v) & 0xFFFFFFFF, &field) {
-        put_add_imm(&e.as, .{ .op = .add, .sf = sf, .rd = d, .rn = n, .imm = field })
+        put(&e.as, AddImm.{ .op = .add, .sf = sf, .rd = d, .rn = n, .imm = field })
     } else {
         mov_imm(&e.as, X8, v, sf)
-        put_add_reg(&e.as, .{ .op = .sub, .sf = sf, .rd = d, .rn = n, .rm = X8 })
+        put(&e.as, AddReg.{ .op = .sub, .sf = sf, .rd = d, .rn = n, .rm = X8 })
     }
 }
 
@@ -997,13 +997,13 @@ fn test_range(e: *Emit, r: u5, t: Info, range: Range, trap: u8) {
     if range.lo == range.hi {
         compare_imm(e, r, range.lo, sf, true)
         mark_branch(e, range.target, trap)
-        put_branch_if(&e.as, .{ .cond = .eq })
+        put(&e.as, BranchIf.{ .cond = .eq })
         return
     }
     subtract_imm(e, X17, r, range.lo, sf)
-    compare_imm(e, X17, range.hi -% range.lo, sf, false)
+    compare_imm(e, X17, range.hi -% range.lo, sf)
     mark_branch(e, range.target, trap)
-    put_branch_if(&e.as, .{ .cond = .ls })
+    put(&e.as, BranchIf.{ .cond = .ls })
 }
 
 fn search(e: *Emit, r: u5, t: Info, ranges: []Range, fallback: u32, trap: u8) -> void {
@@ -1013,7 +1013,7 @@ fn search(e: *Emit, r: u5, t: Info, ranges: []Range, fallback: u32, trap: u8) ->
         }
         if fallback != NO_VALUE or !e.c.release_fast {
             mark_branch(e, fallback, trap)
-            put_branch_always(&e.as, .{})
+            put(&e.as, BranchAlways.{})
         }
         return
     }
@@ -1021,7 +1021,7 @@ fn search(e: *Emit, r: u5, t: Info, ranges: []Range, fallback: u32, trap: u8) ->
     compare_imm(e, r, ranges[mid].lo, wide(t), is_signed(t))
     left: u32 = 0
     add_fixup(&e.as, &left)
-    put_branch_if(&e.as, .{ .cond = if is_signed(t) then .lt else .lo })
+    put(&e.as, BranchIf.{ .cond = if is_signed(t) then .lt else .lo })
     search(e, r, t, ranges[mid..], fallback, trap)
     patch(&e.as, left, here(&e.as))
     search(e, r, t, ranges[..mid], fallback, trap)
@@ -1050,7 +1050,7 @@ fn check_member(e: *Emit, d: u5, t: Info, runs: [*]u32) {
 @noinline fn narrow_wide(e: *Emit, a: u32, from: Info, to_signed: bool) -> Info {
     fetch_wide(e, a, X16, X17)
     if is_signed(from) and to_signed {
-        put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X17, .rm = X16, .shift = .asr, .amount = 63 })
+        put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = X17, .rm = X16, .shift = .asr, .amount = 63 })
         trap_if(e, .ne, TRAP_RANGE)
         return e.info[TypeId.i64]
     }
@@ -1072,7 +1072,7 @@ fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
             check_float_range(e, ra, from, to_bits, to_signed)
         }
         d := result(e, i, tt)
-        put_float_int(&e.as, .{ .op = if to_signed then .fcvtzs else .fcvtzu, .sf = wide(tt), .double = wide(from), .rd = d, .rn = ra })
+        put(&e.as, FloatInt.{ .op = if to_signed then .fcvtzs else .fcvtzu, .sf = wide(tt), .double = wide(from), .rd = d, .rn = ra })
         return
     }
 
@@ -1088,14 +1088,14 @@ fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
     if is_signed(from) {
         if to_signed and to_bits >= from_bits {
         } else if to_bits >= from_bits {
-            put_add_imm(&e.as, .{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra })
+            put(&e.as, AddImm.{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra })
             trap_if(e, .lt, trap)
         } else if to_bits in .{8, 16, 32} {
-            put_add_ext(&e.as, .{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra, .rm = ra, .extend = extension(to_bits, to_signed) })
+            put(&e.as, AddExt.{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra, .rm = ra, .extend = extension(to_bits, to_signed) })
             trap_if(e, .ne, trap)
         } else {
             extract(e, to_signed, sf, X17, ra, 0, to_bits)
-            put_add_reg(&e.as, .{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra, .rm = X17 })
+            put(&e.as, AddReg.{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra, .rm = X17 })
             trap_if(e, .ne, trap)
         }
     } else if to_bits - u32(to_signed) == 0 {
@@ -1104,14 +1104,14 @@ fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
         field: Bitmask = undefined
         mask := logical_imm(~((1 << (to_bits - u32(to_signed))) - 1), sf, &field)
         assert(mask)
-        put_logic_imm(&e.as, .{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = field })
+        put(&e.as, LogicImm.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = field })
         trap_if(e, .ne, trap)
     }
     d := result(e, i, tt)
     if wide(tt) and !sf and is_signed(from) and to_signed {
         extend_word(e, true, d, ra)
     } else if wide(tt) and !sf {
-        put_logic_reg(&e.as, .{ .op = .orr, .rd = d, .rn = ZR, .rm = ra })
+        put(&e.as, LogicReg.{ .op = .orr, .rd = d, .rn = ZR, .rm = ra })
     } else {
         mov(&e.as, wide(tt), d, ra)
     }
@@ -1136,7 +1136,7 @@ fn truncate_to(e: *Emit, i: u32, to: TypeId, a: u32) {
     } else if is_small(tt) {
         extend_small(e, tt, d, ra)
     } else {
-        put_logic_reg(&e.as, .{ .op = .orr, .sf = wide(tt), .rd = d, .rn = ZR, .rm = ra })
+        put(&e.as, LogicReg.{ .op = .orr, .sf = wide(tt), .rd = d, .rn = ZR, .rm = ra })
     }
 }
 
@@ -1168,7 +1168,7 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
     ra := fetch(e, a, if jit_is_float(from) then V30 else X16)
     release(e, a)
     d := result(e, i, tt)
-    put_float_int(&e.as, .{ .op = if jit_is_float(tt) then .from_int else .to_int, .sf = dbl, .double = dbl, .rd = d, .rn = ra })
+    put(&e.as, FloatInt.{ .op = if jit_is_float(tt) then .from_int else .to_int, .sf = dbl, .double = dbl, .rd = d, .rn = ra })
 }
 
 @noinline fn check_align(e: *Emit, i: u32, type: TypeId, a: u32, align: u32) {
@@ -1176,7 +1176,7 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
     mask := logical_imm(u64(align - 1), true, &field)
     assert(mask)
     ra := fetch(e, a, X16)
-    put_logic_imm(&e.as, .{ .op = .ands, .sf = true, .rd = ZR, .rn = ra, .mask = field })
+    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = ra, .mask = field })
     trap_if(e, .ne, TRAP_ALIGN)
     if can_take_over(e, i, a) {
         _ = take_over(e, a, i, e.info[type])
@@ -1210,10 +1210,10 @@ fn add_offset(e: *Emit, d: u5, n: u5, offset: u64) {
     if offset == 0 {
         mov(&e.as, true, d, n)
     } else if imm12(offset, &field) {
-        put_add_imm(&e.as, .{ .op = .add, .sf = true, .rd = d, .rn = n, .imm = field })
+        put(&e.as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = n, .imm = field })
     } else {
         mov_imm(&e.as, X17, offset, true)
-        put_add_reg(&e.as, .{ .op = .add, .sf = true, .rd = d, .rn = n, .rm = X17 })
+        put(&e.as, AddReg.{ .op = .add, .sf = true, .rd = d, .rn = n, .rm = X17 })
     }
 }
 
@@ -1243,10 +1243,10 @@ fn scaled_address(e: *Emit, d: u5, p: u5, r: u5, size: u64) {
         mov(&e.as, true, d, p)
     } else if !(size & (size - 1)) {
         shift := u32(bits.trailing_zeros(size))
-        put_add_reg(&e.as, .{ .op = .add, .sf = true, .rd = d, .rn = p, .rm = r, .amount = u6(shift) })
+        put(&e.as, AddReg.{ .op = .add, .sf = true, .rd = d, .rn = p, .rm = r, .amount = u6(shift) })
     } else {
         mov_imm(&e.as, X8, size, true)
-        put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = d, .rn = r, .rm = X8, .ra = p })
+        put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = d, .rn = r, .rm = X8, .ra = p })
     }
 }
 
@@ -1262,7 +1262,7 @@ fn index_address(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     p := fetch(e, a, X16)
     r := fetch_index(e, b, X17)
     if check_index_checked(e.c, base) {
-        compare_imm(e, r, t[t[base].arg0].arg1, true, false)
+        compare_imm(e, r, t[t[base].arg0].arg1, true)
         trap_if(e, .hs, TRAP_BOUNDS)
     }
     release(e, a)
@@ -1280,7 +1280,7 @@ fn index_len(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     if at & IR_CONST {
         k := jit_constant_bits(e, at)
         if !e.c.release_fast {
-            compare_imm(e, fetch(e, len, X17), k, true, false)
+            compare_imm(e, fetch(e, len, X17), k, true)
             trap_if(e, .ls, TRAP_BOUNDS)
         }
         release(e, len)
@@ -1294,11 +1294,11 @@ fn index_len(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
             release(e, len)
         }
     } else if len & IR_CONST {
-        compare_imm(e, r, jit_constant_bits(e, len), true, false)
+        compare_imm(e, r, jit_constant_bits(e, len), true)
         trap_if(e, .hs, TRAP_BOUNDS)
     } else {
         n := fetch(e, len, X16)
-        put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = r, .rm = n })
+        put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = r, .rm = n })
         release(e, len)
         trap_if(e, .hs, TRAP_BOUNDS)
     }
@@ -1383,16 +1383,16 @@ fn check_order(e: *Emit, x: u32, y: u32) {
     }
     if x & IR_CONST {
         r := fetch_index(e, y, X16)
-        compare_imm(e, r, jit_constant_bits(e, x), true, false)
+        compare_imm(e, r, jit_constant_bits(e, x), true)
         trap_if(e, .lo, TRAP_BOUNDS)
         return
     }
     r := fetch_index(e, x, X16)
     if y & IR_CONST {
-        compare_imm(e, r, jit_constant_bits(e, y), true, false)
+        compare_imm(e, r, jit_constant_bits(e, y), true)
     } else {
         q := fetch_index(e, y, X17)
-        put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = r, .rm = q })
+        put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = r, .rm = q })
     }
     trap_if(e, .hi, TRAP_BOUNDS)
 }
@@ -1442,7 +1442,7 @@ fn slice(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     if hi & IR_CONST {
         mov_imm(&e.as, X16, jit_constant_bits(e, hi), true)
     }
-    put_add_reg(&e.as, .{ .op = .sub, .sf = true, .rd = d1, .rn = q, .rm = r })
+    put(&e.as, AddReg.{ .op = .sub, .sf = true, .rd = d1, .rn = q, .rm = r })
     p := fetch(e, a, X16)
     scaled_address(e, d0, p, r, size)
     release(e, a)
@@ -1454,24 +1454,24 @@ fn store_zeros(e: *Emit, p: u5, size_in: u64) {
     size := size_in
     k: u32 = 0
     while size >= 16 {
-        put_load_store_pair(&e.as, .{ .op = .stp_x, .rt = ZR, .rn = p, .rt2 = ZR, .offset = i7(k / 8) })
+        put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = ZR, .rn = p, .rt2 = ZR, .offset = i7(k / 8) })
         size -= 16
         k += 16
     }
     if size & 8 {
-        put_load_store(&e.as, .{ .op = .strx, .rt = ZR, .rn = p, .offset = u12(k / 8) })
+        put(&e.as, LoadStore.{ .op = .strx, .rt = ZR, .rn = p, .offset = u12(k / 8) })
         k += 8
     }
     if size & 4 {
-        put_load_store(&e.as, .{ .op = .strw, .rt = ZR, .rn = p, .offset = u12(k / 4) })
+        put(&e.as, LoadStore.{ .op = .strw, .rt = ZR, .rn = p, .offset = u12(k / 4) })
         k += 4
     }
     if size & 2 {
-        put_load_store(&e.as, .{ .op = .strh, .rt = ZR, .rn = p, .offset = u12(k / 2) })
+        put(&e.as, LoadStore.{ .op = .strh, .rt = ZR, .rn = p, .offset = u12(k / 2) })
         k += 2
     }
     if size & 1 {
-        put_load_store(&e.as, .{ .op = .strb, .rt = ZR, .rn = p, .offset = u12(k) })
+        put(&e.as, LoadStore.{ .op = .strb, .rt = ZR, .rn = p, .offset = u12(k) })
     }
 }
 
@@ -1483,10 +1483,10 @@ fn zero_memory(e: *Emit, type: TypeId, a: u32) {
         mov(&e.as, true, X16, p)
         p = X16
         mov_imm(&e.as, X17, size / 32, true)
-        put_load_store_pair(&e.as, .{ .op = .stp_x, .rt = ZR, .rn = X16, .rt2 = ZR, .offset = 2 })
-        put_load_store_pair(&e.as, .{ .op = .stp_x_post, .rt = ZR, .rn = X16, .rt2 = ZR, .offset = 4 })
-        put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = X17, .rn = X17, .imm = .{ .value = 1 } })
-        put_branch_if(&e.as, .{ .cond = .ne, .offset = -3 })
+        put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = ZR, .rn = X16, .rt2 = ZR, .offset = 2 })
+        put(&e.as, LoadStorePair.{ .op = .stp_x_post, .rt = ZR, .rn = X16, .rt2 = ZR, .offset = 4 })
+        put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = X17, .rn = X17, .imm = .{ .value = 1 } })
+        put(&e.as, BranchIf.{ .cond = .ne, .offset = -3 })
         size %= 32
     }
     store_zeros(e, p, size)
@@ -1496,34 +1496,34 @@ fn copy_bytes(e: *Emit, d: u5, s: u5, size_in: u64) {
     size := size_in
     k: u32 = 0
     while size >= 32 {
-        put_load_store_pair(&e.as, .{ .op = .ldp_q, .rt = V30, .rn = s, .rt2 = V31, .offset = i7(k / 16) })
-        put_load_store_pair(&e.as, .{ .op = .stp_q, .rt = V30, .rn = d, .rt2 = V31, .offset = i7(k / 16) })
+        put(&e.as, LoadStorePair.{ .op = .ldp_q, .rt = V30, .rn = s, .rt2 = V31, .offset = i7(k / 16) })
+        put(&e.as, LoadStorePair.{ .op = .stp_q, .rt = V30, .rn = d, .rt2 = V31, .offset = i7(k / 16) })
         size -= 32
         k += 32
     }
     if size & 16 {
-        put_load_store(&e.as, .{ .op = .ldrq, .rt = V30, .rn = s, .offset = u12(k / 16) })
-        put_load_store(&e.as, .{ .op = .strq, .rt = V30, .rn = d, .offset = u12(k / 16) })
+        put(&e.as, LoadStore.{ .op = .ldrq, .rt = V30, .rn = s, .offset = u12(k / 16) })
+        put(&e.as, LoadStore.{ .op = .strq, .rt = V30, .rn = d, .offset = u12(k / 16) })
         k += 16
     }
     if size & 8 {
-        put_load_store(&e.as, .{ .op = .ldrx, .rt = X8, .rn = s, .offset = u12(k / 8) })
-        put_load_store(&e.as, .{ .op = .strx, .rt = X8, .rn = d, .offset = u12(k / 8) })
+        put(&e.as, LoadStore.{ .op = .ldrx, .rt = X8, .rn = s, .offset = u12(k / 8) })
+        put(&e.as, LoadStore.{ .op = .strx, .rt = X8, .rn = d, .offset = u12(k / 8) })
         k += 8
     }
     if size & 4 {
-        put_load_store(&e.as, .{ .op = .ldrw, .rt = X8, .rn = s, .offset = u12(k / 4) })
-        put_load_store(&e.as, .{ .op = .strw, .rt = X8, .rn = d, .offset = u12(k / 4) })
+        put(&e.as, LoadStore.{ .op = .ldrw, .rt = X8, .rn = s, .offset = u12(k / 4) })
+        put(&e.as, LoadStore.{ .op = .strw, .rt = X8, .rn = d, .offset = u12(k / 4) })
         k += 4
     }
     if size & 2 {
-        put_load_store(&e.as, .{ .op = .ldrh, .rt = X8, .rn = s, .offset = u12(k / 2) })
-        put_load_store(&e.as, .{ .op = .strh, .rt = X8, .rn = d, .offset = u12(k / 2) })
+        put(&e.as, LoadStore.{ .op = .ldrh, .rt = X8, .rn = s, .offset = u12(k / 2) })
+        put(&e.as, LoadStore.{ .op = .strh, .rt = X8, .rn = d, .offset = u12(k / 2) })
         k += 2
     }
     if size & 1 {
-        put_load_store(&e.as, .{ .op = .ldrb, .rt = X8, .rn = s, .offset = u12(k) })
-        put_load_store(&e.as, .{ .op = .strb, .rt = X8, .rn = d, .offset = u12(k) })
+        put(&e.as, LoadStore.{ .op = .ldrb, .rt = X8, .rn = s, .offset = u12(k) })
+        put(&e.as, LoadStore.{ .op = .strb, .rt = X8, .rn = d, .offset = u12(k) })
     }
 }
 
@@ -1538,10 +1538,10 @@ fn copy_between(e: *Emit, d_in: u5, s_in: u5, size_in: u64) {
         d = X16
         s = X17
         mov_imm(&e.as, X8, size / 32, true)
-        put_load_store_pair(&e.as, .{ .op = .ldp_q_post, .rt = V30, .rn = X17, .rt2 = V31, .offset = 2 })
-        put_load_store_pair(&e.as, .{ .op = .stp_q_post, .rt = V30, .rn = X16, .rt2 = V31, .offset = 2 })
-        put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = X8, .rn = X8, .imm = .{ .value = 1 } })
-        put_branch_if(&e.as, .{ .cond = .ne, .offset = -3 })
+        put(&e.as, LoadStorePair.{ .op = .ldp_q_post, .rt = V30, .rn = X17, .rt2 = V31, .offset = 2 })
+        put(&e.as, LoadStorePair.{ .op = .stp_q_post, .rt = V30, .rn = X16, .rt2 = V31, .offset = 2 })
+        put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = X8, .rn = X8, .imm = .{ .value = 1 } })
+        put(&e.as, BranchIf.{ .cond = .ne, .offset = -3 })
         size %= 32
     }
     copy_bytes(e, d, s, size)
@@ -1583,7 +1583,7 @@ fn piece(e: *Emit, op: LoadStoreOp, scale: u32, rt: u5, base: u5, offset: u32) {
         memory(&e.as, op, scale, rt, offset, X16)
         return
     }
-    put_load_store(&e.as, .{ .op = op, .rt = rt, .rn = base, .offset = u12(offset >> scale) })
+    put(&e.as, LoadStore.{ .op = op, .rt = rt, .rn = base, .offset = u12(offset >> scale) })
 }
 
 fn pairs_at(offset: u32, scale: u32) -> bool {
@@ -1597,7 +1597,7 @@ fn load_chunk(e: *Emit, d: u5, base: u5, offset: u32, n: u32) {
     while done < n {
         s = if n - done >= 2 then 1 else 0
         piece(e, load_chunk_ops[s], s, X17, base, offset + done)
-        put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .rd = d, .rn = d, .rm = X17, .amount = u6(done * 8) })
+        put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = d, .rn = d, .rm = X17, .amount = u6(done * 8) })
         done += 1 << s
     }
 }
@@ -1627,7 +1627,7 @@ fn move_struct(e: *Emit, load: bool, type: TypeId, first: u32, base: u5, offset:
             while k < n {
                 at := offset + (k << scale)
                 if k + 1 < n and pairs_at(at, scale) {
-                    put_load_store_pair(&e.as, .{ .op = two, .rt = u5(first + k), .rn = base, .rt2 = u5(first + k + 1), .offset = i7(at >> scale) })
+                    put(&e.as, LoadStorePair.{ .op = two, .rt = u5(first + k), .rn = base, .rt2 = u5(first + k + 1), .offset = i7(at >> scale) })
                 } else {
                     piece(e, one, scale, u5(first + k), base, at)
                     if k + 1 < n {
@@ -1642,7 +1642,7 @@ fn move_struct(e: *Emit, load: bool, type: TypeId, first: u32, base: u5, offset:
 
     size := u32(check_type_size(e.c, type))
     if size == 16 and pairs_at(offset, 3) {
-        put_load_store_pair(&e.as, .{ .op = if load then .ldp_x else .stp_x, .rt = u5(first), .rn = base, .rt2 = u5(first + 1), .offset = i7(offset >> 3) })
+        put(&e.as, LoadStorePair.{ .op = if load then .ldp_x else .stp_x, .rt = u5(first), .rn = base, .rt2 = u5(first + 1), .offset = i7(offset >> 3) })
         return
     }
     for k in 0..n {
@@ -1707,11 +1707,11 @@ fn place_struct(e: *Emit, at: *ArgCursor, regs: Regs) -> u32 {
 }
 
 fn fill_lanes(e: *Emit, d: u5, ones: bool) {
-    put_vector_imm(&e.as, .{ .op = true, .q = true, .mode = 0b1110, .rd = d, .high = if ones then 7 else 0, .low = if ones then 31 else 0 })
+    put(&e.as, VectorImm.{ .op = true, .q = true, .mode = 0b1110, .rd = d, .high = if ones then 7 else 0, .low = if ones then 31 else 0 })
 }
 
 fn dup_lanes(e: *Emit, d: u5, n: u5, scale: u32) {
-    put_copy(&e.as, .{ .op = .dup, .q = true, .rd = d, .rn = n, .lane = u5(1 << scale) })
+    put(&e.as, Copy.{ .op = .dup, .q = true, .rd = d, .rn = n, .lane = u5(1 << scale) })
 }
 
 fn lane_constant(e: *Emit, d: u5, t: Info, bits: u64) {
@@ -1723,7 +1723,7 @@ fn lane_constant(e: *Emit, d: u5, t: Info, bits: u64) {
         return
     }
     if lane < 256 and scale < 3 {
-        put_vector_imm(&e.as, .{ .q = true, .mode = lane_constant_modes[scale], .rd = d, .high = u3(lane >> 5), .low = u5(lane & 31) })
+        put(&e.as, VectorImm.{ .q = true, .mode = lane_constant_modes[scale], .rd = d, .high = u3(lane >> 5), .low = u5(lane & 31) })
         return
     }
     mov_imm(&e.as, X16, lane, scale == 3)
@@ -1736,10 +1736,10 @@ fn wide_constant(e: *Emit, d: u5, lo: u64, hi: u64) {
         return
     }
     mov_imm(&e.as, X16, lo, true)
-    put_float_int(&e.as, .{ .op = .from_int, .sf = true, .double = true, .rd = d, .rn = X16 })
+    put(&e.as, FloatInt.{ .op = .from_int, .sf = true, .double = true, .rd = d, .rn = X16 })
     if hi != 0 {
         mov_imm(&e.as, X16, hi, true)
-        put_copy(&e.as, .{ .op = .ins, .q = true, .rd = d, .rn = X16, .lane = 0b11000 })
+        put(&e.as, Copy.{ .op = .ins, .q = true, .rd = d, .rn = X16, .lane = 0b11000 })
     }
 }
 
@@ -1765,7 +1765,7 @@ fn fetch_lanes(e: *Emit, x: u32, scratch: u5) -> u5 {
 fn move_lanes(e: *Emit, d: u5, x: u32) {
     r := fetch_lanes(e, x, d)
     if r != d {
-        put_vector_binary(&e.as, .{ .op = .and, .q = true, .size = 2, .rd = d, .rn = r, .rm = r })
+        put(&e.as, VectorBinary.{ .op = .and, .q = true, .size = 2, .rd = d, .rn = r, .rm = r })
     }
 }
 
@@ -1866,7 +1866,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
 
 @noinline fn receive_result(e: *Emit, type: TypeId, args: [*]u32) {
     if jit_is_vector(e.info[type]) {
-        put_vector_binary(&e.as, .{ .op = .and, .q = true, .size = 2, .rd = V29, .rn = 0, .rm = 0 })
+        put(&e.as, VectorBinary.{ .op = .and, .q = true, .size = 2, .rd = V29, .rn = 0, .rm = 0 })
         return
     }
     if by_pointer(e, type) == 0 {
@@ -1882,7 +1882,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
         to := e.adapters!![k]
         adrp(&e.as, d, to)
         if to & 4095 {
-            put_add_imm(&e.as, .{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = .{ .value = u12(to & 4095) } })
+            put(&e.as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = .{ .value = u12(to & 4095) } })
         }
         return
     }
@@ -1893,7 +1893,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
     d := result(e, i, e.info[type])
     slot := bitcast(u64, n.entries + decl)
     adrp(&e.as, d, slot)
-    put_load_store(&e.as, .{ .op = .ldrx, .rt = d, .rn = d, .offset = u12((slot & 4095) >> 3) })
+    put(&e.as, LoadStore.{ .op = .ldrx, .rt = d, .rn = d, .offset = u12((slot & 4095) >> 3) })
 }
 
 @noinline fn c_global_address(e: *Emit, i: u32, type: TypeId, decl: u32, n: *Native) {
@@ -1904,7 +1904,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
     d := result(e, i, e.info[type])
     slot := bitcast(u64, n.entries + decl)
     adrp(&e.as, d, slot)
-    put_load_store(&e.as, .{ .op = .ldrx, .rt = d, .rn = d, .offset = u12((slot & 4095) >> 3) })
+    put(&e.as, LoadStore.{ .op = .ldrx, .rt = d, .rn = d, .offset = u12((slot & 4095) >> 3) })
 }
 
 @noinline fn pair_result(e: *Emit, i: u32, t: Info, second: Info) {
@@ -1944,19 +1944,19 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
         point_result(e, type, args)
     }
     if ints != 0 and (e.called or inside_loop(e)) {
-        put_load_store(&e.as, .{ .op = .ldrx, .rt = 0, .rn = X29, .offset = 2 })
+        put(&e.as, LoadStore.{ .op = .ldrx, .rt = 0, .rn = X29, .offset = 2 })
         e.context_saved = true
     }
     e.called = true
 
     if kind == .call_value {
-        put_jump(&e.as, .{ .op = .blr, .rn = fetch(e, a, X16) })
+        put(&e.as, Jump.{ .op = .blr, .rn = fetch(e, a, X16) })
         release(e, a)
     } else {
         entry := bitcast(u64, n.entries + a)
         adrp(&e.as, X16, entry)
-        put_load_store(&e.as, .{ .op = .ldrx, .rt = X16, .rn = X16, .offset = u12((entry & 4095) >> 3) })
-        put_jump(&e.as, .{ .op = .blr, .rn = X16 })
+        put(&e.as, LoadStore.{ .op = .ldrx, .rt = X16, .rn = X16, .offset = u12((entry & 4095) >> 3) })
+        put(&e.as, Jump.{ .op = .blr, .rn = X16 })
     }
 
     if t.memory {
@@ -1991,7 +1991,7 @@ fn in_register(e: *Emit, x: u32, r: u5) -> bool {
 @noinline fn load_pair(e: *Emit, i: u32, p: u5, t: Info) {
     d0 := half_result(e, i, 0, t)
     d1 := half_result(e, i, 1, e.info[TypeId.i64])
-    put_load_store_pair(&e.as, .{ .op = .ldp_x, .rt = d0, .rn = p, .rt2 = d1 })
+    put(&e.as, LoadStorePair.{ .op = .ldp_x, .rt = d0, .rn = p, .rt2 = d1 })
 }
 
 @noinline fn load_flagged(e: *Emit, i: u32, p: u5, type: TypeId) {
@@ -2001,12 +2001,12 @@ fn in_register(e: *Emit, x: u32, r: u5) -> bool {
     size := u32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
     flag := LoadStore.{ .op = .ldrb, .rt = d1, .rn = p, .offset = u12(size) }
     if d1 == p {
-        put_load_store(&e.as, .{ .op = load_op(t), .rt = d0, .rn = p })
-        put_load_store(&e.as, flag)
+        put(&e.as, LoadStore.{ .op = load_op(t), .rt = d0, .rn = p })
+        put(&e.as, flag)
         return
     }
-    put_load_store(&e.as, flag)
-    put_load_store(&e.as, .{ .op = load_op(t), .rt = d0, .rn = p })
+    put(&e.as, flag)
+    put(&e.as, LoadStore.{ .op = load_op(t), .rt = d0, .rn = p })
 }
 
 @noinline fn store_flagged(e: *Emit, type: TypeId, a: u32, b: u32) {
@@ -2016,8 +2016,8 @@ fn in_register(e: *Emit, x: u32, r: u5) -> bool {
     r0 := if x[0] & IR_CONST and jit_constant_bits(e, x[0]) == 0 then ZR else fetch(e, x[0], if jit_is_float(t) then V30 else X17)
     r1 := if x[1] & IR_CONST and jit_constant_bits(e, x[1]) == 0 then ZR else fetch(e, x[1], X8)
     size := u32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
-    put_load_store(&e.as, .{ .op = store_op(t, r0), .rt = r0, .rn = p })
-    put_load_store(&e.as, .{ .op = .strb, .rt = r1, .rn = p, .offset = u12(size) })
+    put(&e.as, LoadStore.{ .op = store_op(t, r0), .rt = r0, .rn = p })
+    put(&e.as, LoadStore.{ .op = .strb, .rt = r1, .rn = p, .offset = u12(size) })
     release(e, a)
     release(e, x[0])
     release(e, x[1])
@@ -2028,7 +2028,7 @@ fn in_register(e: *Emit, x: u32, r: u5) -> bool {
     p := fetch(e, a, X16)
     r0 := if x[0] & IR_CONST and jit_constant_bits(e, x[0]) == 0 then ZR else fetch(e, x[0], X17)
     r1 := if x[1] & IR_CONST and jit_constant_bits(e, x[1]) == 0 then ZR else fetch(e, x[1], X8)
-    put_load_store_pair(&e.as, .{ .op = .stp_x, .rt = r0, .rn = p, .rt2 = r1 })
+    put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = r0, .rn = p, .rt2 = r1 })
     release(e, a)
     release(e, x[0])
     release(e, x[1])
@@ -2098,23 +2098,23 @@ fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
         o.span = u32(span)
         subtract_imm(e, X17, r, o.min, sf)
         if fallback != NO_VALUE or !e.c.release_fast {
-            compare_imm(e, X17, span - 1, sf, false)
+            compare_imm(e, X17, span - 1, sf)
             mark_branch(e, fallback, TRAP_UNREACHABLE)
-            put_branch_if(&e.as, .{ .cond = .hi })
+            put(&e.as, BranchIf.{ .cond = .hi })
         }
-        put_pc_rel(&e.as, .{ .rd = X16, .high = 4 })
-        put_load_indexed(&e.as, .{ .scaled = true, .extend = .uxtx, .rt = X17, .rn = X16, .rm = X17 })
-        put_add_reg(&e.as, .{ .op = .add, .sf = true, .rd = X16, .rn = X16, .rm = X17 })
-        put_jump(&e.as, .{ .op = .br, .rn = X16 })
+        put(&e.as, PcRel.{ .rd = X16, .high = 4 })
+        put(&e.as, LoadIndexed.{ .scaled = true, .extend = .uxtx, .rt = X17, .rn = X16, .rm = X17 })
+        put(&e.as, AddReg.{ .op = .add, .sf = true, .rd = X16, .rn = X16, .rm = X17 })
+        put(&e.as, Jump.{ .op = .br, .rn = X16 })
         o.table = here(&e.as)
         for k in 0..span {
-            put(&e.as, 0)
+            put(&e.as, u32(0))
         }
         if count < span and fallback == NO_VALUE {
             o.stub = here(&e.as)
             if !e.c.release_fast {
                 mark_branch(e, NO_VALUE, TRAP_UNREACHABLE)
-                put_branch_always(&e.as, .{})
+                put(&e.as, BranchAlways.{})
             }
         }
     } else {
@@ -2276,11 +2276,11 @@ fn incoming_address(e: *Emit, d: u5, offset_in: u32) {
     offset := offset_in
     offset += 32
     if offset < 4096 {
-        put_add_imm(&e.as, .{ .op = .add, .sf = true, .rd = d, .rn = X29, .imm = .{ .value = u12(offset) } })
+        put(&e.as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = X29, .imm = .{ .value = u12(offset) } })
         return
     }
     mov_imm(&e.as, d, u64(offset), true)
-    put_add_reg(&e.as, .{ .op = .add, .sf = true, .rd = d, .rn = X29, .rm = d })
+    put(&e.as, AddReg.{ .op = .add, .sf = true, .rd = d, .rn = X29, .rm = d })
 }
 
 @noinline fn receive_vector(e: *Emit, p: u32, at: *ArgCursor) {
@@ -2298,7 +2298,7 @@ fn incoming_address(e: *Emit, d: u5, offset_in: u32) {
     e.wide_record = true
     if used {
         incoming_address(e, X16, place & ~u32(PLACE_STACK))
-        put_load_store(&e.as, .{ .op = .ldrq, .rt = V30, .rn = X16 })
+        put(&e.as, LoadStore.{ .op = .ldrq, .rt = V30, .rn = X16 })
         memory(&e.as, .strq, 4, V30, e.slot_offsets[p], X16)
     }
 }
@@ -2345,10 +2345,10 @@ fn incoming_address(e: *Emit, d: u5, offset_in: u32) {
     offset := (place & ~u32(PLACE_STACK)) + 32
     assert(offset & ((u32(1) << scale) - 1) == 0)
     if offset >> scale < 4096 {
-        put_load_store(&e.as, .{ .op = load_op(info), .rt = r, .rn = X29, .offset = u12(offset >> scale) })
+        put(&e.as, LoadStore.{ .op = load_op(info), .rt = r, .rn = X29, .offset = u12(offset >> scale) })
     } else {
         incoming_address(e, X16, offset - 32)
-        put_load_store(&e.as, .{ .op = load_op(info), .rt = r, .rn = X16 })
+        put(&e.as, LoadStore.{ .op = load_op(info), .rt = r, .rn = X16 })
     }
     if h == NO_REG {
         store_typed(&e.as, e.info[e.slots[p].type], r, e.slot_offsets[p])
@@ -2418,12 +2418,12 @@ fn lane_shift(e: *Emit, kind: IrKind, t: Info, b: u32) -> u32 {
         check_wide_count(e, b, bits, X17)
     } else {
         rb = fetch(e, b, X17)
-        put_add_imm(&e.as, .{ .op = .subs, .sf = wide(count_info), .rd = ZR, .rn = rb, .imm = .{ .value = u12(bits) } })
+        put(&e.as, AddImm.{ .op = .subs, .sf = wide(count_info), .rd = ZR, .rn = rb, .imm = .{ .value = u12(bits) } })
         trap_if(e, .hs, TRAP_SHIFT)
         release(e, b)
     }
     if kind == .shr {
-        put_add_reg(&e.as, .{ .op = .sub, .rd = X16, .rn = ZR, .rm = rb })
+        put(&e.as, AddReg.{ .op = .sub, .rd = X16, .rn = ZR, .rm = rb })
         rb = X16
     }
     dup_lanes(e, V31, rb, scale)
@@ -2438,19 +2438,19 @@ fn select_shift_lanes(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32) {
 
 fn gather_bits(e: *Emit, scale: u32, r: u5, d: u5) {
     bits := u32(8) << scale
-    put_vector_shift(&e.as, .{ .op = .shr, .u = true, .q = true, .rd = V29, .rn = r, .shift = u7(bits + 1) })
+    put(&e.as, VectorShift.{ .op = .shr, .u = true, .q = true, .rd = V29, .rn = r, .shift = u7(bits + 1) })
     {
         n: u32 = 1
         w := bits
         while w < 64 {
-            put_vector_shift(&e.as, .{ .op = .sra, .u = true, .q = true, .rd = V29, .rn = V29, .shift = u7(3 * w + n) })
+            put(&e.as, VectorShift.{ .op = .sra, .u = true, .q = true, .rd = V29, .rn = V29, .shift = u7(3 * w + n) })
             n *= 2
             w *= 2
         }
     }
-    put_copy(&e.as, .{ .op = .umov, .rd = X16, .rn = V29, .lane = 0b00001 })
-    put_copy(&e.as, .{ .op = .umov, .rd = X17, .rn = V29, .lane = 0b10001 })
-    put_logic_reg(&e.as, .{ .op = .orr, .rd = d, .rn = X16, .rm = X17, .amount = u6(u32(8) >> scale) })
+    put(&e.as, Copy.{ .op = .umov, .rd = X16, .rn = V29, .lane = 0b00001 })
+    put(&e.as, Copy.{ .op = .umov, .rd = X17, .rn = V29, .lane = 0b10001 })
+    put(&e.as, LogicReg.{ .op = .orr, .rd = d, .rn = X16, .rm = X17, .amount = u6(u32(8) >> scale) })
 }
 
 fn gather_top_bits(e: *Emit, i: u32, t: Info, a: u32) {
@@ -2464,34 +2464,34 @@ fn lane_binary(e: *Emit, kind: IrKind, t: Info, d: u5, n: u5, m: u5) {
     s := is_signed(t)
     switch kind {
         .add_wrap => {
-            put_vector_binary(&e.as, .{ .op = .add, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
+            put(&e.as, VectorBinary.{ .op = .add, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
         }
         .sub_wrap => {
-            put_vector_binary(&e.as, .{ .op = .add, .u = true, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
+            put(&e.as, VectorBinary.{ .op = .add, .u = true, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
         }
         .mul_wrap => {
-            put_vector_binary(&e.as, .{ .op = .mul, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
+            put(&e.as, VectorBinary.{ .op = .mul, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
         }
         .and => {
-            put_vector_binary(&e.as, .{ .op = .and, .q = true, .rd = d, .rn = n, .rm = m })
+            put(&e.as, VectorBinary.{ .op = .and, .q = true, .rd = d, .rn = n, .rm = m })
         }
         .or => {
-            put_vector_binary(&e.as, .{ .op = .and, .q = true, .size = 2, .rd = d, .rn = n, .rm = m })
+            put(&e.as, VectorBinary.{ .op = .and, .q = true, .size = 2, .rd = d, .rn = n, .rm = m })
         }
         .xor => {
-            put_vector_binary(&e.as, .{ .op = .and, .u = true, .q = true, .rd = d, .rn = n, .rm = m })
+            put(&e.as, VectorBinary.{ .op = .and, .u = true, .q = true, .rd = d, .rn = n, .rm = m })
         }
         .eq, .ne => {
-            put_vector_binary(&e.as, .{ .op = .cmtst, .u = true, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
+            put(&e.as, VectorBinary.{ .op = .cmtst, .u = true, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
         }
         .lt, .gt => {
-            put_vector_binary(&e.as, .{ .op = .cmgt, .u = !s, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
+            put(&e.as, VectorBinary.{ .op = .cmgt, .u = !s, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
         }
         .le, .ge => {
-            put_vector_binary(&e.as, .{ .op = .cmge, .u = !s, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
+            put(&e.as, VectorBinary.{ .op = .cmge, .u = !s, .q = true, .size = size, .rd = d, .rn = n, .rm = m })
         }
         .lookup => {
-            put_table(&e.as, .{ .q = true, .rd = d, .rn = n, .rm = m })
+            put(&e.as, Table.{ .q = true, .rd = d, .rn = n, .rm = m })
         }
         _ => {
             assert(false)
@@ -2500,14 +2500,14 @@ fn lane_binary(e: *Emit, kind: IrKind, t: Info, d: u5, n: u5, m: u5) {
 }
 
 fn multiply_wide_lanes(e: *Emit, ra: u5, rb: u5) {
-    put_copy(&e.as, .{ .op = .umov, .q = true, .rd = X16, .rn = ra, .lane = 0b01000 })
-    put_copy(&e.as, .{ .op = .umov, .q = true, .rd = X17, .rn = rb, .lane = 0b01000 })
-    put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = X16, .rn = X16, .rm = X17, .ra = ZR })
-    put_copy(&e.as, .{ .op = .umov, .q = true, .rd = X17, .rn = ra, .lane = 0b11000 })
-    put_copy(&e.as, .{ .op = .umov, .q = true, .rd = X8, .rn = rb, .lane = 0b11000 })
-    put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = X17, .rn = X17, .rm = X8, .ra = ZR })
-    put_float_int(&e.as, .{ .op = .from_int, .sf = true, .double = true, .rd = V29, .rn = X16 })
-    put_copy(&e.as, .{ .op = .ins, .q = true, .rd = V29, .rn = X17, .lane = 0b11000 })
+    put(&e.as, Copy.{ .op = .umov, .q = true, .rd = X16, .rn = ra, .lane = 0b01000 })
+    put(&e.as, Copy.{ .op = .umov, .q = true, .rd = X17, .rn = rb, .lane = 0b01000 })
+    put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = X16, .rn = X16, .rm = X17, .ra = ZR })
+    put(&e.as, Copy.{ .op = .umov, .q = true, .rd = X17, .rn = ra, .lane = 0b11000 })
+    put(&e.as, Copy.{ .op = .umov, .q = true, .rd = X8, .rn = rb, .lane = 0b11000 })
+    put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = X17, .rn = X17, .rm = X8, .ra = ZR })
+    put(&e.as, FloatInt.{ .op = .from_int, .sf = true, .double = true, .rd = V29, .rn = X16 })
+    put(&e.as, Copy.{ .op = .ins, .q = true, .rd = V29, .rn = X17, .lane = 0b11000 })
 }
 
 fn logical_field(value: u64, sf: bool) -> Bitmask {
@@ -2548,10 +2548,10 @@ fn call_routine(e: *Emit, a: u32, b: u32, calls: *u32, mode: u32) -> u32 {
     sp_address(&e.as, X17, hb)
     sp_address(&e.as, X8, hr)
     if mode != 0 {
-        put_add_imm(&e.as, .{ .op = .add, .sf = true, .rd = X8, .rn = X8, .imm = .{ .value = u12(mode) } })
+        put(&e.as, AddImm.{ .op = .add, .sf = true, .rd = X8, .rn = X8, .imm = .{ .value = u12(mode) } })
     }
     add_fixup(&e.as, calls)
-    put_branch_always(&e.as, .{ .link = true })
+    put(&e.as, BranchAlways.{ .link = true })
 
     e.homes.push(ha)
     e.homes.push(hb)
@@ -2561,13 +2561,13 @@ fn call_routine(e: *Emit, a: u32, b: u32, calls: *u32, mode: u32) -> u32 {
 fn add_sub_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
     sub := kind in .{.sub, .sub_wrap}
     checked := kind in .{.add, .sub}
-    b1 := u5(take_reg(e, false))
+    b1 := u5(take_reg(e))
     fetch_wide(e, a, X16, X17)
     fetch_wide(e, b, X8, b1)
 
     carry: AddOp = if sub then if checked then .subs else .sub else if checked then .adds else .add
-    put_add_reg(&e.as, .{ .op = if sub then .subs else .adds, .sf = true, .rd = X16, .rn = X16, .rm = X8 })
-    put_add_carry(&e.as, .{ .op = carry, .sf = true, .rd = X17, .rn = X17, .rm = b1 })
+    put(&e.as, AddReg.{ .op = if sub then .subs else .adds, .sf = true, .rd = X16, .rn = X16, .rm = X8 })
+    put(&e.as, AddCarry.{ .op = carry, .sf = true, .rd = X17, .rn = X17, .rm = b1 })
     if checked {
         trap_if(e, if is_signed(t) then .vs else if sub then .lo else .hs, TRAP_OVERFLOW)
     }
@@ -2576,23 +2576,23 @@ fn add_sub_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
 }
 
 fn unsigned_product(e: *Emit, b0: u5, b1: u5, overflow: *u32) {
-    put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X17 })
-    put_compare_if(&e.as, .{ .immediate = true, .sf = true, .rn = b1, .rm = 0, .nzcv = 4, .cond = .ne })
+    put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = ZR, .rn = X17 })
+    put(&e.as, CompareIf.{ .immediate = true, .sf = true, .rn = b1, .rm = 0, .nzcv = 4, .cond = .ne })
     add_fixup(&e.as, overflow)
-    put_branch_if(&e.as, .{ .cond = .ne })
-    put_multiply(&e.as, .{ .op = .umulh, .sf = true, .rd = X8, .rn = X17, .rm = b0, .ra = ZR })
+    put(&e.as, BranchIf.{ .cond = .ne })
+    put(&e.as, Multiply.{ .op = .umulh, .sf = true, .rd = X8, .rn = X17, .rm = b0, .ra = ZR })
     add_fixup(&e.as, overflow)
-    put_branch_zero(&e.as, .{ .nonzero = true, .sf = true, .rt = X8 })
-    put_multiply(&e.as, .{ .op = .umulh, .sf = true, .rd = X8, .rn = X16, .rm = b1, .ra = ZR })
+    put(&e.as, BranchZero.{ .nonzero = true, .sf = true, .rt = X8 })
+    put(&e.as, Multiply.{ .op = .umulh, .sf = true, .rd = X8, .rn = X16, .rm = b1, .ra = ZR })
     add_fixup(&e.as, overflow)
-    put_branch_zero(&e.as, .{ .nonzero = true, .sf = true, .rt = X8 })
-    put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = X8, .rn = X17, .rm = b0, .ra = ZR })
-    put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = X8, .rn = X16, .rm = b1, .ra = X8 })
-    put_multiply(&e.as, .{ .op = .umulh, .sf = true, .rd = X17, .rn = X16, .rm = b0, .ra = ZR })
-    put_add_reg(&e.as, .{ .op = .adds, .sf = true, .rd = X17, .rn = X17, .rm = X8 })
+    put(&e.as, BranchZero.{ .nonzero = true, .sf = true, .rt = X8 })
+    put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = X8, .rn = X17, .rm = b0, .ra = ZR })
+    put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = X8, .rn = X16, .rm = b1, .ra = X8 })
+    put(&e.as, Multiply.{ .op = .umulh, .sf = true, .rd = X17, .rn = X16, .rm = b0, .ra = ZR })
+    put(&e.as, AddReg.{ .op = .adds, .sf = true, .rd = X17, .rn = X17, .rm = X8 })
     add_fixup(&e.as, overflow)
-    put_branch_if(&e.as, .{ .cond = .hs })
-    put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = X16, .rn = X16, .rm = b0, .ra = ZR })
+    put(&e.as, BranchIf.{ .cond = .hs })
+    put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = X16, .rn = X16, .rm = b0, .ra = ZR })
 }
 
 fn multiply_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
@@ -2603,19 +2603,19 @@ fn multiply_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
         return
     }
 
-    b0 := u5(take_reg(e, false))
-    b1 := u5(take_reg(e, false))
+    b0 := u5(take_reg(e))
+    b1 := u5(take_reg(e))
     fetch_wide(e, a, X16, X17)
     fetch_wide(e, b, b0, b1)
 
     if kind == .mul {
         unsigned_product(e, b0, b1, &e.traps[TRAP_OVERFLOW])
     } else {
-        put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = b1, .rn = X16, .rm = b1, .ra = ZR })
-        put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = X17, .rn = X17, .rm = b0, .ra = b1 })
-        put_multiply(&e.as, .{ .op = .umulh, .sf = true, .rd = b1, .rn = X16, .rm = b0, .ra = ZR })
-        put_add_reg(&e.as, .{ .op = .add, .sf = true, .rd = X17, .rn = X17, .rm = b1 })
-        put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = X16, .rn = X16, .rm = b0, .ra = ZR })
+        put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = b1, .rn = X16, .rm = b1, .ra = ZR })
+        put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = X17, .rn = X17, .rm = b0, .ra = b1 })
+        put(&e.as, Multiply.{ .op = .umulh, .sf = true, .rd = b1, .rn = X16, .rm = b0, .ra = ZR })
+        put(&e.as, AddReg.{ .op = .add, .sf = true, .rd = X17, .rn = X17, .rm = b1 })
+        put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = X16, .rn = X16, .rm = b0, .ra = ZR })
     }
     e.free_int |= 1 << b0 | 1 << b1
     keep_wide(e, i, t, X16, X17)
@@ -2633,7 +2633,7 @@ fn shift_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
             lsl_imm(e, X17, X16, n - 64)
             lo = ZR
         } else if kind == .shl and n > 0 {
-            put_extract(&e.as, .{ .n = true, .sf = true, .rd = X17, .rn = X17, .rm = X16, .lsb = u6(64 - n) })
+            put(&e.as, Extract.{ .n = true, .sf = true, .rd = X17, .rn = X17, .rm = X16, .lsb = u6(64 - n) })
             lsl_imm(e, X16, X16, n)
         } else if n >= 64 {
             shift_imm(e, shr, true, X16, X17, n - 64)
@@ -2643,7 +2643,7 @@ fn shift_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
                 hi = ZR
             }
         } else if n > 0 {
-            put_extract(&e.as, .{ .n = true, .sf = true, .rd = X16, .rn = X17, .rm = X16, .lsb = u6(n) })
+            put(&e.as, Extract.{ .n = true, .sf = true, .rd = X16, .rn = X17, .rm = X16, .lsb = u6(n) })
             shift_imm(e, shr, true, X17, X17, n)
         }
         keep_wide(e, i, t, lo, hi)
@@ -2651,44 +2651,44 @@ fn shift_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
     }
 
     count_info := operand_info(e, b)
-    c := u5(take_reg(e, false))
-    t1 := u5(take_reg(e, false))
+    c := u5(take_reg(e))
+    t1 := u5(take_reg(e))
     n := c
     if count_info.unsupported {
         check_wide_count(e, b, 128, c)
     } else {
         n = fetch(e, b, c)
-        put_add_imm(&e.as, .{ .op = .subs, .sf = wide(count_info), .rd = ZR, .rn = n, .imm = .{ .value = 128 } })
+        put(&e.as, AddImm.{ .op = .subs, .sf = wide(count_info), .rd = ZR, .rn = n, .imm = .{ .value = 128 } })
         trap_if(e, .hs, TRAP_SHIFT)
         release(e, b)
     }
     fetch_wide(e, a, X16, X17)
 
     field := logical_field(64, false)
-    put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .invert = true, .rd = X8, .rn = ZR, .rm = n })
+    put(&e.as, LogicReg.{ .op = .orr, .sf = true, .invert = true, .rd = X8, .rn = ZR, .rm = n })
     if kind == .shl {
         shift_imm(e, .ubfm, true, t1, X16, 1)
-        put_source2(&e.as, .{ .op = .lsrv, .sf = true, .rd = t1, .rn = t1, .rm = X8 })
-        put_source2(&e.as, .{ .op = .lslv, .sf = true, .rd = X8, .rn = X17, .rm = n })
-        put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .rd = t1, .rn = t1, .rm = X8 })
-        put_source2(&e.as, .{ .op = .lslv, .sf = true, .rd = X8, .rn = X16, .rm = n })
-        put_logic_imm(&e.as, .{ .op = .ands, .rd = ZR, .rn = n, .mask = field })
-        put_select(&e.as, .{ .sf = true, .rd = X17, .rn = X8, .rm = t1, .cond = .ne })
-        put_select(&e.as, .{ .sf = true, .rd = X16, .rn = ZR, .rm = X8, .cond = .ne })
+        put(&e.as, Source2.{ .op = .lsrv, .sf = true, .rd = t1, .rn = t1, .rm = X8 })
+        put(&e.as, Source2.{ .op = .lslv, .sf = true, .rd = X8, .rn = X17, .rm = n })
+        put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = t1, .rn = t1, .rm = X8 })
+        put(&e.as, Source2.{ .op = .lslv, .sf = true, .rd = X8, .rn = X16, .rm = n })
+        put(&e.as, LogicImm.{ .op = .ands, .rd = ZR, .rn = n, .mask = field })
+        put(&e.as, Select.{ .sf = true, .rd = X17, .rn = X8, .rm = t1, .cond = .ne })
+        put(&e.as, Select.{ .sf = true, .rd = X16, .rn = ZR, .rm = X8, .cond = .ne })
     } else {
         lsl_imm(e, t1, X17, 1)
-        put_source2(&e.as, .{ .op = .lslv, .sf = true, .rd = t1, .rn = t1, .rm = X8 })
-        put_source2(&e.as, .{ .op = .lsrv, .sf = true, .rd = X8, .rn = X16, .rm = n })
-        put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .rd = t1, .rn = t1, .rm = X8 })
-        put_source2(&e.as, .{ .op = if s then .asrv else .lsrv, .sf = true, .rd = X8, .rn = X17, .rm = n })
-        put_logic_imm(&e.as, .{ .op = .ands, .rd = ZR, .rn = n, .mask = field })
-        put_select(&e.as, .{ .sf = true, .rd = X16, .rn = X8, .rm = t1, .cond = .ne })
+        put(&e.as, Source2.{ .op = .lslv, .sf = true, .rd = t1, .rn = t1, .rm = X8 })
+        put(&e.as, Source2.{ .op = .lsrv, .sf = true, .rd = X8, .rn = X16, .rm = n })
+        put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = t1, .rn = t1, .rm = X8 })
+        put(&e.as, Source2.{ .op = if s then .asrv else .lsrv, .sf = true, .rd = X8, .rn = X17, .rm = n })
+        put(&e.as, LogicImm.{ .op = .ands, .rd = ZR, .rn = n, .mask = field })
+        put(&e.as, Select.{ .sf = true, .rd = X16, .rn = X8, .rm = t1, .cond = .ne })
         fill: u5 = ZR
         if s {
             shift_imm(e, .sbfm, true, t1, X17, 63)
             fill = t1
         }
-        put_select(&e.as, .{ .sf = true, .rd = X17, .rn = fill, .rm = X8, .cond = .ne })
+        put(&e.as, Select.{ .sf = true, .rd = X17, .rn = fill, .rm = X8, .cond = .ne })
     }
     e.free_int |= 1 << c | 1 << t1
     keep_wide(e, i, t, X16, X17)
@@ -2697,13 +2697,13 @@ fn shift_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
 fn negate_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
     fetch_wide(e, a, X16, X17)
     if kind == .neg and !is_signed(t) {
-        put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .rd = X8, .rn = X16, .rm = X17 })
+        put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = X8, .rn = X16, .rm = X17 })
         trap_unless_zero(e, X8, true, TRAP_OVERFLOW)
         keep_wide(e, i, t, ZR, ZR)
         return
     }
-    put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = X16, .rn = ZR, .rm = X16 })
-    put_add_carry(&e.as, .{ .op = if kind == .neg then .subs else .sub, .sf = true, .rd = X17, .rn = ZR, .rm = X17 })
+    put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = X16, .rn = ZR, .rm = X16 })
+    put(&e.as, AddCarry.{ .op = if kind == .neg then .subs else .sub, .sf = true, .rd = X17, .rn = ZR, .rm = X17 })
     if kind == .neg {
         trap_if(e, .vs, TRAP_OVERFLOW)
     }
@@ -2711,14 +2711,14 @@ fn negate_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
 }
 
 fn compare_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
-    b1 := u5(take_reg(e, false))
+    b1 := u5(take_reg(e))
     fetch_wide(e, a, X16, X17)
     fetch_wide(e, b, X8, b1)
 
     cond: Cond = undefined
     if kind in .{.eq, .ne} {
-        put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X16, .rm = X8 })
-        put_compare_if(&e.as, .{ .sf = true, .rn = X17, .rm = b1, .cond = .eq })
+        put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = X16, .rm = X8 })
+        put(&e.as, CompareIf.{ .sf = true, .rn = X17, .rm = b1, .cond = .eq })
         cond = if kind == .eq then .eq else .ne
     } else {
         swapped := kind in .{.gt, .le}
@@ -2726,8 +2726,8 @@ fn compare_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
         l1 := if swapped then b1 else X17
         r0: u5 = if swapped then X16 else X8
         r1 := if swapped then X17 else b1
-        put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = l0, .rm = r0 })
-        put_add_carry(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = l1, .rm = r1 })
+        put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = l0, .rm = r0 })
+        put(&e.as, AddCarry.{ .op = .subs, .sf = true, .rd = ZR, .rn = l1, .rm = r1 })
         less := kind in .{.lt, .gt}
         cond = if is_signed(t) then if less then .lt else .ge else if less then .lo else .hs
     }
@@ -2743,27 +2743,27 @@ fn overflows_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
         return
     }
     if kind == .mul_overflows {
-        b0 := u5(take_reg(e, false))
-        b1 := u5(take_reg(e, false))
+        b0 := u5(take_reg(e))
+        b1 := u5(take_reg(e))
         fetch_wide(e, a, X16, X17)
         fetch_wide(e, b, b0, b1)
         d := result(e, i, e.info[TypeId.bool])
 
         done: u32 = 0
-        put_move_wide(&e.as, .{ .op = .movz, .rd = d, .imm16 = 1 })
+        put(&e.as, MoveWide.{ .op = .movz, .rd = d, .imm16 = 1 })
         unsigned_product(e, b0, b1, &done)
-        put_move_wide(&e.as, .{ .op = .movz, .rd = d })
+        put(&e.as, MoveWide.{ .op = .movz, .rd = d })
         patch(&e.as, done, here(&e.as))
         e.free_int |= 1 << b0 | 1 << b1
         return
     }
 
     sub := kind == .sub_overflows
-    b1 := u5(take_reg(e, false))
+    b1 := u5(take_reg(e))
     fetch_wide(e, a, X16, X17)
     fetch_wide(e, b, X8, b1)
-    put_add_reg(&e.as, .{ .op = if sub then .subs else .adds, .sf = true, .rd = ZR, .rn = X16, .rm = X8 })
-    put_add_carry(&e.as, .{ .op = if sub then .subs else .adds, .sf = true, .rd = ZR, .rn = X17, .rm = b1 })
+    put(&e.as, AddReg.{ .op = if sub then .subs else .adds, .sf = true, .rd = ZR, .rn = X16, .rm = X8 })
+    put(&e.as, AddCarry.{ .op = if sub then .subs else .adds, .sf = true, .rd = ZR, .rn = X17, .rm = b1 })
     e.free_int |= 1 << b1
     flag_result(e, i, if s then .vs else if sub then .lo else .hs)
 }
@@ -2779,20 +2779,20 @@ fn overflows_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
 
     src := ra
     if s {
-        put_float_compare(&e.as, .{ .zero = true, .double = dbl, .rn = ra })
-        put_float_unary(&e.as, .{ .op = .fabs, .double = dbl, .rd = V30, .rn = ra })
+        put(&e.as, FloatCompare.{ .zero = true, .double = dbl, .rn = ra })
+        put(&e.as, FloatUnary.{ .op = .fabs, .double = dbl, .rd = V30, .rn = ra })
         src = V30
     }
     float_imm(&e.as, V29, power_bits(from, -64), dbl)
-    put_float_binary(&e.as, .{ .op = .fmul, .double = dbl, .rd = V31, .rn = src, .rm = V29 })
-    put_float_int(&e.as, .{ .op = .fcvtzu, .sf = true, .double = dbl, .rd = X17, .rn = V31 })
-    put_float_int(&e.as, .{ .op = .ucvtf, .sf = true, .double = dbl, .rd = V31, .rn = X17 })
+    put(&e.as, FloatBinary.{ .op = .fmul, .double = dbl, .rd = V31, .rn = src, .rm = V29 })
+    put(&e.as, FloatInt.{ .op = .fcvtzu, .sf = true, .double = dbl, .rd = X17, .rn = V31 })
+    put(&e.as, FloatInt.{ .op = .ucvtf, .sf = true, .double = dbl, .rd = V31, .rn = X17 })
     float_imm(&e.as, V29, power_bits(from, 64), dbl)
-    put_float_binary(&e.as, .{ .op = .fmul, .double = dbl, .rd = V31, .rn = V31, .rm = V29 })
-    put_float_binary(&e.as, .{ .op = .fsub, .double = dbl, .rd = V31, .rn = src, .rm = V31 })
-    put_float_int(&e.as, .{ .op = .fcvtzu, .sf = true, .double = dbl, .rd = X16, .rn = V31 })
+    put(&e.as, FloatBinary.{ .op = .fmul, .double = dbl, .rd = V31, .rn = V31, .rm = V29 })
+    put(&e.as, FloatBinary.{ .op = .fsub, .double = dbl, .rd = V31, .rn = src, .rm = V31 })
+    put(&e.as, FloatInt.{ .op = .fcvtzu, .sf = true, .double = dbl, .rd = X16, .rn = V31 })
     if s {
-        put_select(&e.as, .{ .invert = true, .sf = true, .rd = X8, .rn = ZR, .rm = ZR, .cond = .pl })
+        put(&e.as, Select.{ .invert = true, .sf = true, .rd = X8, .rn = ZR, .rm = ZR, .cond = .pl })
         negate_if(e, X16, X17, X8)
     }
     keep_wide(e, i, t, X16, X17)
@@ -2812,7 +2812,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
     }
     if is_wide(from) {
         fetch_wide(e, a, X16, X17)
-        put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = X17 })
+        put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = ZR, .rn = X17 })
         trap_if(e, .lt, TRAP_RANGE)
         keep_wide(e, i, t, X16, X17)
         return
@@ -2821,7 +2821,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
     ra := fetch(e, a, X16)
     release(e, a)
     if kind == .narrow {
-        put_add_imm(&e.as, .{ .op = .subs, .sf = wide(from), .rd = ZR, .rn = ra })
+        put(&e.as, AddImm.{ .op = .subs, .sf = wide(from), .rd = ZR, .rn = ra })
         trap_if(e, .lt, TRAP_RANGE)
     }
     if wide(from) {
@@ -2907,7 +2907,7 @@ fn top_bits64(e: *Emit, i: u32, t: Info, type: TypeId, a: u32) {
     for q in u32(0)..4 {
         gather_bits(e, scale, quarter(e, a, q, V30), if q != 0 then X16 else d)
         if q != 0 {
-            put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .rd = d, .rn = d, .rm = X16, .amount = u6(q * (u32(16) >> scale)) })
+            put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = d, .rn = d, .rm = X16, .amount = u6(q * (u32(16) >> scale)) })
         }
     }
     release_quarters(e, a)
@@ -2923,7 +2923,7 @@ fn store_at64(e: *Emit, a: u32, b: u32) {
     } else {
         p := fetch(e, a, X16)
         for q in u32(0)..4 {
-            put_load_store(&e.as, .{ .op = .strq, .rt = quarter(e, b, q, V30), .rn = p, .offset = u12(q) })
+            put(&e.as, LoadStore.{ .op = .strq, .rt = quarter(e, b, q, V30), .rn = p, .offset = u12(q) })
         }
         release(e, a)
     }
@@ -2942,7 +2942,7 @@ fn load_at64(e: *Emit, a: u32, home: u32) {
     p := fetch(e, a, X16)
     release(e, a)
     for q in u32(0)..4 {
-        put_load_store(&e.as, .{ .op = .ldrq, .rt = V29, .rn = p, .offset = u12(q) })
+        put(&e.as, LoadStore.{ .op = .ldrq, .rt = V29, .rn = p, .offset = u12(q) })
         put_quarter(e, V29, home, q)
     }
 }
@@ -2959,11 +2959,11 @@ fn unary_quarters(e: *Emit, op: u32, a: u32, home: u32) {
 fn lookup64(e: *Emit, a: u32, b: u32, home: u32) {
     r := fetch_lanes(e, a, V31)
     if r != V31 {
-        put_vector_binary(&e.as, .{ .op = .and, .q = true, .size = 2, .rd = V31, .rn = r, .rm = r })
+        put(&e.as, VectorBinary.{ .op = .and, .q = true, .size = 2, .rd = V31, .rn = r, .rm = r })
     }
     constant_quarter(e, b, V30)
     for q in u32(0)..4 {
-        put_table(&e.as, .{ .q = true, .rd = V29, .rn = V31, .rm = quarter(e, b, q, V30) })
+        put(&e.as, Table.{ .q = true, .rd = V29, .rn = V31, .rm = quarter(e, b, q, V30) })
         put_quarter(e, V29, home, q)
     }
     release_quarters(e, b)
@@ -2982,7 +2982,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
             mirror := kind in .{.lt, .le}
             lane_binary(e, kind, t, V29, if mirror then rb else ra, if mirror then ra else rb)
             if kind == .ne {
-                put_vector_unary(&e.as, .{ .op = .cnt, .u = true, .q = true, .rd = V29, .rn = V29 })
+                put(&e.as, VectorUnary.{ .op = .cnt, .u = true, .q = true, .rd = V29, .rn = V29 })
             }
         }
         put_quarter(e, V29, home, q)
@@ -3092,7 +3092,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
                 }
                 p := fetch(e, a, X16)
                 release(e, a)
-                put_load_store(&e.as, .{ .op = .ldrq, .rt = V29, .rn = p })
+                put(&e.as, LoadStore.{ .op = .ldrq, .rt = V29, .rn = p })
                 break sw458
             }
         }
@@ -3110,14 +3110,14 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
         .neg_wrap => {
             {
                 r := fetch_lanes(e, a, V30)
-                put_vector_unary(&e.as, .{ .op = .neg, .u = true, .q = true, .size = u2(t.scale), .rd = V29, .rn = r })
+                put(&e.as, VectorUnary.{ .op = .neg, .u = true, .q = true, .size = u2(t.scale), .rd = V29, .rn = r })
                 break sw458
             }
         }
         .bit_not => {
             {
                 r := fetch_lanes(e, a, V30)
-                put_vector_unary(&e.as, .{ .op = .cnt, .u = true, .q = true, .rd = V29, .rn = r })
+                put(&e.as, VectorUnary.{ .op = .cnt, .u = true, .q = true, .rd = V29, .rn = r })
                 break sw458
             }
         }
@@ -3137,7 +3137,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
                     return
                 }
                 p := fetch(e, a, X16)
-                put_load_store(&e.as, .{ .op = .strq, .rt = r, .rn = p })
+                put(&e.as, LoadStore.{ .op = .strq, .rt = r, .rn = p })
                 release(e, a)
                 return
             }
@@ -3156,7 +3156,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
             move_lanes(e, 0, a)
             if i + 1 < e.fn.count {
                 add_fixup(&e.as, &e.epilogue)
-                put_branch_always(&e.as, .{})
+                put(&e.as, BranchAlways.{})
             }
             return
         }
@@ -3194,7 +3194,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
                 lane_binary(e, kind, t, V29, if mirror then rb else ra, if mirror then ra else rb)
                 if kind == .ne {
 
-                    put_vector_unary(&e.as, .{ .op = .cnt, .u = true, .q = true, .rd = V29, .rn = V29 })
+                    put(&e.as, VectorUnary.{ .op = .cnt, .u = true, .q = true, .rd = V29, .rn = V29 })
                 }
                 break sw458
             }
@@ -3209,7 +3209,7 @@ fn save_routine_regs(e: *Emit) {
         k: u32 = 0
         while u64(k) < sizeof([5]u8) {
             r := u32(routine_saves[k])
-            put_load_store_pair(&e.as, .{ .op = .stp_x_pre, .rt = u5(r), .rn = SP, .rt2 = u5(r + 1), .offset = -2 })
+            put(&e.as, LoadStorePair.{ .op = .stp_x_pre, .rt = u5(r), .rn = SP, .rt2 = u5(r + 1), .offset = -2 })
             k += 1
         }
     }
@@ -3221,7 +3221,7 @@ fn restore_routine_regs(e: *Emit) {
         while k > 0 {
             k -= 1
             r := u32(routine_saves[k])
-            put_load_store_pair(&e.as, .{ .op = .ldp_x_post, .rt = u5(r), .rn = SP, .rt2 = u5(r + 1), .offset = 2 })
+            put(&e.as, LoadStorePair.{ .op = .ldp_x_post, .rt = u5(r), .rn = SP, .rt2 = u5(r + 1), .offset = 2 })
         }
     }
 }
@@ -3234,111 +3234,111 @@ fn patch_test(e: *Emit, at: u32) {
 
 @noinline fn emit_divmod(e: *Emit) {
     save_routine_regs(e)
-    put_load_store_pair(&e.as, .{ .op = .ldp_x, .rt = 0, .rn = X16, .rt2 = 1 })
-    put_load_store_pair(&e.as, .{ .op = .ldp_x, .rt = 2, .rn = X17, .rt2 = 3 })
+    put(&e.as, LoadStorePair.{ .op = .ldp_x, .rt = 0, .rn = X16, .rt2 = 1 })
+    put(&e.as, LoadStorePair.{ .op = .ldp_x, .rt = 2, .rn = X17, .rt2 = 3 })
     if !e.c.release_fast {
-        put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .rd = 9, .rn = 2, .rm = 3 })
+        put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = 9, .rn = 2, .rm = 3 })
         trap_if_zero(e, 9, true, TRAP_DIVIDE)
     }
 
     to_unsigned := here(&e.as)
-    put_branch_bit(&e.as, .{ .rt = X8, .bit = 1 })
-    put_logic_reg(&e.as, .{ .op = .eor, .sf = true, .rd = 10, .rn = 1, .rm = 3 })
-    put_logic_imm(&e.as, .{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_field(1, true) })
-    put_select(&e.as, .{ .sf = true, .rd = 10, .rn = 1, .rm = 10, .cond = .ne })
+    put(&e.as, BranchBit.{ .rt = X8, .bit = 1 })
+    put(&e.as, LogicReg.{ .op = .eor, .sf = true, .rd = 10, .rn = 1, .rm = 3 })
+    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_field(1, true) })
+    put(&e.as, Select.{ .sf = true, .rd = 10, .rn = 1, .rm = 10, .cond = .ne })
     shift_imm(e, .sbfm, true, 9, 1, 63)
     negate_if(e, 0, 1, 9)
     shift_imm(e, .sbfm, true, 9, 3, 63)
     negate_if(e, 2, 3, 9)
     patch_test(e, to_unsigned)
 
-    put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .rd = 9, .rn = 1, .rm = 3 })
+    put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = 9, .rn = 1, .rm = 3 })
     to_slow := here(&e.as)
-    put_branch_zero(&e.as, .{ .nonzero = true, .sf = true, .rt = 9 })
-    put_source2(&e.as, .{ .op = .udiv, .sf = true, .rd = 9, .rn = 0, .rm = 2 })
-    put_multiply(&e.as, .{ .op = .madd, .sub = true, .sf = true, .rd = 4, .rn = 9, .rm = 2, .ra = 0 })
+    put(&e.as, BranchZero.{ .nonzero = true, .sf = true, .rt = 9 })
+    put(&e.as, Source2.{ .op = .udiv, .sf = true, .rd = 9, .rn = 0, .rm = 2 })
+    put(&e.as, Multiply.{ .op = .madd, .sub = true, .sf = true, .rd = 4, .rn = 9, .rm = 2, .ra = 0 })
     mov(&e.as, true, 0, 9)
     mov(&e.as, true, 5, ZR)
     to_select := here(&e.as)
-    put_branch_always(&e.as, .{})
+    put(&e.as, BranchAlways.{})
     patch_one(&e.as, to_slow, here(&e.as))
 
     mov(&e.as, true, 4, ZR)
     mov(&e.as, true, 5, ZR)
-    put_move_wide(&e.as, .{ .op = .movz, .rd = 9, .imm16 = 128 })
+    put(&e.as, MoveWide.{ .op = .movz, .rd = 9, .imm16 = 128 })
     loop := here(&e.as)
-    put_extract(&e.as, .{ .n = true, .sf = true, .rd = 5, .rn = 5, .rm = 4, .lsb = 63 })
-    put_extract(&e.as, .{ .n = true, .sf = true, .rd = 4, .rn = 4, .rm = 1, .lsb = 63 })
-    put_extract(&e.as, .{ .n = true, .sf = true, .rd = 1, .rn = 1, .rm = 0, .lsb = 63 })
+    put(&e.as, Extract.{ .n = true, .sf = true, .rd = 5, .rn = 5, .rm = 4, .lsb = 63 })
+    put(&e.as, Extract.{ .n = true, .sf = true, .rd = 4, .rn = 4, .rm = 1, .lsb = 63 })
+    put(&e.as, Extract.{ .n = true, .sf = true, .rd = 1, .rn = 1, .rm = 0, .lsb = 63 })
     lsl_imm(e, 0, 0, 1)
-    put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = 6, .rn = 4, .rm = 2 })
-    put_add_carry(&e.as, .{ .op = .subs, .sf = true, .rd = 7, .rn = 5, .rm = 3 })
-    put_select(&e.as, .{ .sf = true, .rd = 4, .rn = 6, .rm = 4, .cond = .hs })
-    put_select(&e.as, .{ .sf = true, .rd = 5, .rn = 7, .rm = 5, .cond = .hs })
-    put_select(&e.as, .{ .sf = true, .increment = true, .rd = 0, .rn = 0, .rm = 0, .cond = .lo })
-    put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = 9, .rn = 9, .imm = .{ .value = 1 } })
-    put_branch_if(&e.as, .{ .cond = .ne, .offset = i19(bitcast(i32, loop -% here(&e.as))) })
+    put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = 6, .rn = 4, .rm = 2 })
+    put(&e.as, AddCarry.{ .op = .subs, .sf = true, .rd = 7, .rn = 5, .rm = 3 })
+    put(&e.as, Select.{ .sf = true, .rd = 4, .rn = 6, .rm = 4, .cond = .hs })
+    put(&e.as, Select.{ .sf = true, .rd = 5, .rn = 7, .rm = 5, .cond = .hs })
+    put(&e.as, Select.{ .sf = true, .increment = true, .rd = 0, .rn = 0, .rm = 0, .cond = .lo })
+    put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = 9, .rn = 9, .imm = .{ .value = 1 } })
+    put(&e.as, BranchIf.{ .cond = .ne, .offset = i19(bitcast(i32, loop -% here(&e.as))) })
     patch_one(&e.as, to_select, here(&e.as))
 
-    put_logic_imm(&e.as, .{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_field(1, true) })
-    put_select(&e.as, .{ .sf = true, .rd = 0, .rn = 4, .rm = 0, .cond = .ne })
-    put_select(&e.as, .{ .sf = true, .rd = 1, .rn = 5, .rm = 1, .cond = .ne })
+    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_field(1, true) })
+    put(&e.as, Select.{ .sf = true, .rd = 0, .rn = 4, .rm = 0, .cond = .ne })
+    put(&e.as, Select.{ .sf = true, .rd = 1, .rn = 5, .rm = 1, .cond = .ne })
     to_store := here(&e.as)
-    put_branch_bit(&e.as, .{ .rt = X8, .bit = 1 })
+    put(&e.as, BranchBit.{ .rt = X8, .bit = 1 })
     shift_imm(e, .sbfm, true, 10, 10, 63)
     to_negate := here(&e.as)
-    put_branch_bit(&e.as, .{ .nonzero = true, .rt = X8 })
+    put(&e.as, BranchBit.{ .nonzero = true, .rt = X8 })
     if !e.c.release_fast {
-        put_logic_reg(&e.as, .{ .op = .ands, .sf = true, .invert = true, .rd = ZR, .rn = 1, .rm = 10 })
+        put(&e.as, LogicReg.{ .op = .ands, .sf = true, .invert = true, .rd = ZR, .rn = 1, .rm = 10 })
         trap_if(e, .mi, TRAP_OVERFLOW)
     }
     patch_test(e, to_negate)
     negate_if(e, 0, 1, 10)
     patch_test(e, to_store)
 
-    put_logic_imm(&e.as, .{ .op = .and, .sf = true, .rd = X8, .rn = X8, .mask = logical_field(~u64(3), true) })
-    put_load_store_pair(&e.as, .{ .op = .stp_x, .rt = 0, .rn = X8, .rt2 = 1 })
+    put(&e.as, LogicImm.{ .op = .and, .sf = true, .rd = X8, .rn = X8, .mask = logical_field(~u64(3), true) })
+    put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = 0, .rn = X8, .rt2 = 1 })
     restore_routine_regs(e)
-    put_jump(&e.as, RET)
+    put(&e.as, RET)
 }
 
 @noinline fn emit_signed_multiply(e: *Emit) {
     save_routine_regs(e)
-    put_load_store_pair(&e.as, .{ .op = .ldp_x, .rt = 0, .rn = X16, .rt2 = 1 })
-    put_load_store_pair(&e.as, .{ .op = .ldp_x, .rt = 2, .rn = X17, .rt2 = 3 })
-    put_logic_reg(&e.as, .{ .op = .eor, .sf = true, .rd = 10, .rn = 1, .rm = 3 })
+    put(&e.as, LoadStorePair.{ .op = .ldp_x, .rt = 0, .rn = X16, .rt2 = 1 })
+    put(&e.as, LoadStorePair.{ .op = .ldp_x, .rt = 2, .rn = X17, .rt2 = 3 })
+    put(&e.as, LogicReg.{ .op = .eor, .sf = true, .rd = 10, .rn = 1, .rm = 3 })
     shift_imm(e, .sbfm, true, 10, 10, 63)
     shift_imm(e, .sbfm, true, 9, 1, 63)
     negate_if(e, 0, 1, 9)
     shift_imm(e, .sbfm, true, 9, 3, 63)
     negate_if(e, 2, 3, 9)
 
-    put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = 1 })
-    put_compare_if(&e.as, .{ .immediate = true, .sf = true, .rn = 3, .rm = 0, .nzcv = 4, .cond = .ne })
+    put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = ZR, .rn = 1 })
+    put(&e.as, CompareIf.{ .immediate = true, .sf = true, .rn = 3, .rm = 0, .nzcv = 4, .cond = .ne })
     cset(&e.as, 6, .ne)
-    put_multiply(&e.as, .{ .op = .umulh, .sf = true, .rd = 4, .rn = 1, .rm = 2, .ra = ZR })
-    put_multiply(&e.as, .{ .op = .umulh, .sf = true, .rd = 5, .rn = 0, .rm = 3, .ra = ZR })
-    put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .rd = 4, .rn = 4, .rm = 5 })
-    put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = 4 })
-    put_select(&e.as, .{ .increment = true, .rd = 6, .rn = 6, .rm = 6, .cond = .eq })
-    put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = 4, .rn = 1, .rm = 2, .ra = ZR })
-    put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = 4, .rn = 0, .rm = 3, .ra = 4 })
-    put_multiply(&e.as, .{ .op = .umulh, .sf = true, .rd = 5, .rn = 0, .rm = 2, .ra = ZR })
-    put_add_reg(&e.as, .{ .op = .adds, .sf = true, .rd = 5, .rn = 5, .rm = 4 })
-    put_select(&e.as, .{ .increment = true, .rd = 6, .rn = 6, .rm = 6, .cond = .lo })
-    put_multiply(&e.as, .{ .op = .madd, .sf = true, .rd = 4, .rn = 0, .rm = 2, .ra = ZR })
+    put(&e.as, Multiply.{ .op = .umulh, .sf = true, .rd = 4, .rn = 1, .rm = 2, .ra = ZR })
+    put(&e.as, Multiply.{ .op = .umulh, .sf = true, .rd = 5, .rn = 0, .rm = 3, .ra = ZR })
+    put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = 4, .rn = 4, .rm = 5 })
+    put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = ZR, .rn = 4 })
+    put(&e.as, Select.{ .increment = true, .rd = 6, .rn = 6, .rm = 6, .cond = .eq })
+    put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = 4, .rn = 1, .rm = 2, .ra = ZR })
+    put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = 4, .rn = 0, .rm = 3, .ra = 4 })
+    put(&e.as, Multiply.{ .op = .umulh, .sf = true, .rd = 5, .rn = 0, .rm = 2, .ra = ZR })
+    put(&e.as, AddReg.{ .op = .adds, .sf = true, .rd = 5, .rn = 5, .rm = 4 })
+    put(&e.as, Select.{ .increment = true, .rd = 6, .rn = 6, .rm = 6, .cond = .lo })
+    put(&e.as, Multiply.{ .op = .madd, .sf = true, .rd = 4, .rn = 0, .rm = 2, .ra = ZR })
 
     mov_imm(&e.as, 9, 0x7FFFFFFFFFFFFFFF, true)
-    put_add_reg(&e.as, .{ .op = .sub, .sf = true, .rd = 9, .rn = 9, .rm = 10 })
-    put_logic_reg(&e.as, .{ .op = .orr, .sf = true, .invert = true, .rd = 7, .rn = ZR, .rm = 10 })
-    put_add_reg(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = 7, .rm = 4 })
-    put_add_carry(&e.as, .{ .op = .subs, .sf = true, .rd = ZR, .rn = 9, .rm = 5 })
-    put_select(&e.as, .{ .increment = true, .rd = 6, .rn = 6, .rm = 6, .cond = .hs })
+    put(&e.as, AddReg.{ .op = .sub, .sf = true, .rd = 9, .rn = 9, .rm = 10 })
+    put(&e.as, LogicReg.{ .op = .orr, .sf = true, .invert = true, .rd = 7, .rn = ZR, .rm = 10 })
+    put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = 7, .rm = 4 })
+    put(&e.as, AddCarry.{ .op = .subs, .sf = true, .rd = ZR, .rn = 9, .rm = 5 })
+    put(&e.as, Select.{ .increment = true, .rd = 6, .rn = 6, .rm = 6, .cond = .hs })
     negate_if(e, 4, 5, 10)
-    put_load_store_pair(&e.as, .{ .op = .stp_x, .rt = 4, .rn = X8, .rt2 = 5 })
-    put_add_imm(&e.as, .{ .op = .subs, .rd = ZR, .rn = 6 })
+    put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = 4, .rn = X8, .rt2 = 5 })
+    put(&e.as, AddImm.{ .op = .subs, .rd = ZR, .rn = 6 })
     restore_routine_regs(e)
-    put_jump(&e.as, RET)
+    put(&e.as, RET)
 }
 
 fn begin_function(e: *Emit, code: [*]u32) {
@@ -3407,21 +3407,21 @@ fn select_load_at(e: *Emit, i: u32, type: TypeId, a: u32) {
         return
     }
     d := result(e, i, t)
-    put_load_store(&e.as, .{ .op = load_op(t), .rt = d, .rn = p })
+    put(&e.as, LoadStore.{ .op = load_op(t), .rt = d, .rn = p })
 }
 
 fn select_store_at(e: *Emit, type: TypeId, a: u32, b: u32) {
     t := e.info[type]
     p := fetch(e, a, X16)
     r := if b & IR_CONST and jit_constant_bits(e, b) == 0 then ZR else fetch(e, b, if jit_is_float(t) then V30 else X17)
-    put_load_store(&e.as, .{ .op = store_op(t, r), .rt = r, .rn = p })
+    put(&e.as, LoadStore.{ .op = store_op(t, r), .rt = r, .rn = p })
     release(e, a)
     release(e, b)
 }
 
 fn prefetch_at(e: *Emit, a: u32) {
     p := fetch(e, a, X16)
-    put_load_store(&e.as, .{ .op = .prfm, .rn = p })
+    put(&e.as, LoadStore.{ .op = .prfm, .rn = p })
     release(e, a)
 }
 
@@ -3496,7 +3496,7 @@ fn select_return_value(e: *Emit, type: TypeId, a: u32, b: u32) {
     for site in e.sites {
         patch(&e.as, site.fixups, here(&e.as))
         mark_row(e, site.token)
-        put_breakpoint(&e.as, .{ .imm16 = site.kind })
+        put(&e.as, Breakpoint.{ .imm16 = site.kind })
     }
 }
 
@@ -3532,12 +3532,12 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
     e.as.at = e.as.at + callee_words(e.as.at, true, e.saved_int, e.saved_float)
     if record {
         if frame != 0 {
-            put_add_imm(&e.as, RESET_SP)
+            put(&e.as, RESET_SP)
         }
-        put_load_store_pair(&e.as, if wide then POP_CONTEXT_FRAME else POP_FRAME)
+        put(&e.as, if wide then POP_CONTEXT_FRAME else POP_FRAME)
     }
     e.popped = here(&e.as)
-    put_jump(&e.as, RET)
+    put(&e.as, RET)
     e.stubs = here(&e.as)
     if e.symfile {
         open_stubs(e)
@@ -3557,7 +3557,7 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
     while kinds != 0 {
         k := u32(bits.trailing_zeros(kinds))
         patch(&e.as, e.traps[k], here(&e.as))
-        put_breakpoint(&e.as, .{ .imm16 = u16(k) })
+        put(&e.as, Breakpoint.{ .imm16 = u16(k) })
         kinds &= kinds - 1
     }
     if e.symfile {
@@ -3575,15 +3575,15 @@ fn finish_function(e: *Emit, code: [*]u32) -> u32 {
     if frame >= PROBE_INTERVAL {
         probe = here(&e.as)
         mov_imm(&e.as, X16, u64(frame / PROBE_INTERVAL), true)
-        put_add_imm(&e.as, .{ .op = .sub, .sf = true, .rd = SP, .rn = SP, .imm = .{ .value = 1, .lsl12 = true } })
-        put_load_store(&e.as, .{ .op = .strx, .rt = ZR, .rn = SP })
-        put_add_imm(&e.as, .{ .op = .subs, .sf = true, .rd = X16, .rn = X16, .imm = .{ .value = 1 } })
-        put_branch_if(&e.as, .{ .cond = .ne, .offset = -3 })
+        put(&e.as, AddImm.{ .op = .sub, .sf = true, .rd = SP, .rn = SP, .imm = .{ .value = 1, .lsl12 = true } })
+        put(&e.as, LoadStore.{ .op = .strx, .rt = ZR, .rn = SP })
+        put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = X16, .rn = X16, .imm = .{ .value = 1 } })
+        put(&e.as, BranchIf.{ .cond = .ne, .offset = -3 })
         if frame % PROBE_INTERVAL != 0 {
-            put_add_imm(&e.as, .{ .op = .sub, .sf = true, .rd = SP, .rn = SP, .imm = .{ .value = u12(frame % PROBE_INTERVAL) } })
-            put_load_store(&e.as, .{ .op = .strx, .rt = ZR, .rn = SP })
+            put(&e.as, AddImm.{ .op = .sub, .sf = true, .rd = SP, .rn = SP, .imm = .{ .value = u12(frame % PROBE_INTERVAL) } })
+            put(&e.as, LoadStore.{ .op = .strx, .rt = ZR, .rn = SP })
         }
-        put_branch_always(&e.as, .{})
+        put(&e.as, BranchAlways.{})
     }
 
     prologue: [13]u32 = undefined
@@ -3663,12 +3663,12 @@ fn place_param(e: *Emit, at: *ArgCursor, type: TypeId, regs: *Regs) -> u32 {
                     r: u5 = X16
                     if from & PLACE_STACK {
                         offset := 16 + (from & ~u32(PLACE_STACK)) + step
-                        put_load_store(&e.as, .{ .op = unit_loads[scale], .rt = X16, .rn = X29, .offset = u12(offset >> scale) })
+                        put(&e.as, LoadStore.{ .op = unit_loads[scale], .rt = X16, .rn = X29, .offset = u12(offset >> scale) })
                     } else {
                         assert(!regs.float)
                         r = u5(from + u)
                     }
-                    put_load_store(&e.as, .{ .op = unit_stores[scale], .rt = r, .rn = SP, .offset = u12((to + step) >> scale) })
+                    put(&e.as, LoadStore.{ .op = unit_stores[scale], .rt = r, .rn = SP, .offset = u12((to + step) >> scale) })
                 }
             }
             j += 1
@@ -3696,9 +3696,9 @@ fn place_param(e: *Emit, at: *ArgCursor, type: TypeId, regs: *Regs) -> u32 {
 
     frame := (out.stack + 15) & ~u32(15)
     if frame != 0 {
-        put_load_store_pair(&e.as, PUSH_FRAME)
-        put_add_imm(&e.as, SET_FRAME)
-        put_add_imm(&e.as, .{ .op = .sub, .sf = true, .rd = SP, .rn = SP, .imm = .{ .value = u12(frame) } })
+        put(&e.as, PUSH_FRAME)
+        put(&e.as, SET_FRAME)
+        put(&e.as, AddImm.{ .op = .sub, .sf = true, .rd = SP, .rn = SP, .imm = .{ .value = u12(frame) } })
         from := ArgCursor.{}
         to := ArgCursor.{ .ints = FIRST_INT_ARG, .floats = 0, .stack = 0 }
         store_stack_args(e, params, &from, &to)
@@ -3713,19 +3713,19 @@ fn place_param(e: *Emit, at: *ArgCursor, type: TypeId, regs: *Regs) -> u32 {
 
     context := bitcast(u64, n.entries + e.c.decls.len)
     adrp(&e.as, 0, context)
-    put_load_store(&e.as, .{ .op = .ldrx, .offset = u12((context & 4095) >> 3) })
+    put(&e.as, LoadStore.{ .op = .ldrx, .offset = u12((context & 4095) >> 3) })
     entry := bitcast(u64, n.entries + decl)
     adrp(&e.as, X16, entry)
-    put_load_store(&e.as, .{ .op = .ldrx, .rt = X16, .rn = X16, .offset = u12((entry & 4095) >> 3) })
+    put(&e.as, LoadStore.{ .op = .ldrx, .rt = X16, .rn = X16, .offset = u12((entry & 4095) >> 3) })
     if frame == 0 {
-        put_jump(&e.as, .{ .op = .br, .rn = X16 })
+        put(&e.as, Jump.{ .op = .br, .rn = X16 })
         return
     }
-    put_jump(&e.as, .{ .op = .blr, .rn = X16 })
-    put_add_imm(&e.as, RESET_SP)
-    put_load_store_pair(&e.as, POP_FRAME)
+    put(&e.as, Jump.{ .op = .blr, .rn = X16 })
+    put(&e.as, RESET_SP)
+    put(&e.as, POP_FRAME)
     popped := here(&e.as)
-    put_jump(&e.as, RET)
+    put(&e.as, RET)
     if e.symfile {
         f := start_frame(e, 0)
         frame_advance(&f, 1)

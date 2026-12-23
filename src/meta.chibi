@@ -176,7 +176,7 @@ fn meta_kind_of(c: *Checker, t: TypeId) -> u8 {
 fn meta_kind(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     k := meta_kind_of(c, t)
     if k == 0xFF {
-        report(c, file, token, .not_type, 0, 0)
+        report(c, file, token, .not_type)
         return poison
     }
     return Operand.{ .type = meta_type(c, 0), .ref = exact_int(&c.exacts, int(k)) }
@@ -219,12 +219,12 @@ fn type_naming(c: *Checker, file: u32, node: u32) -> u32 {
     size: u64 = 0
     stream := open_memstream(bitcast(?*?*u8, &text), &size)
     w := Writer.{ .file = stream!! }
-    write_cstring(&w, if d[decl].kind == DECL_ENUM then "enum" else if d[decl].kind == DECL_UNION then "union" else "struct")
+    write(&w, if d[decl].kind == DECL_ENUM then "enum" else if d[decl].kind == DECL_UNION then "union" else "struct")
     if c.types[type].kind != TYPE_STRUCT and c.types[type].arg1 != 0 {
         write(&w, ": ")
         print_type(&w, c, TypeId(c.types[type].arg1))
     }
-    write_cstring(&w, if d[decl].member_count != 0 then "" else " {}")
+    write(&w, if d[decl].member_count != 0 then "" else " {}")
     print_members(&w, c, decl, " { ", " }")
     flush(&w)
     _ = fclose(stream)
@@ -289,7 +289,7 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     if name in .{.fields, .type_name} {
         type := if name == .fields then slice_type(c, meta_type(c, 1)) else TypeId.string
         at := emit_extra(c, .meta, type, u32(name), words[0..].ptr, 2)
-        return make_pair(c, type, at, check_emit(c, .second, .i64, 0, 0))
+        return make_pair(c, type, at, check_emit(c, .second, .i64))
     }
     type := if name == .kind then meta_type(c, 0) else TypeId.type_value
     return Operand.{ .type = type, .ref = REF_VALUE | emit_extra(c, .meta, type, u32(name), words[0..].ptr, 2) }
