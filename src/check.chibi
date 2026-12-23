@@ -110,6 +110,7 @@ const OPERAND_FENCE := TypeId(OPERAND_MARKER)
 const TARGET_FAILED := 0xFFFFFFFF
 const CONST_OWNER := 0xFFFFFFFF
 const LAYOUT_OWNER := 0x80000000
+const NO_OWNER := 0x7FFFFFFF
 const NO_BRANCH := 0xFFFFFFFF
 const FAILED_BRANCH := 0xFFFFFFFE
 const SUBJECT_BRANCH := 0xFFFFFFFD
@@ -19438,7 +19439,8 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
 @inline fn begin_dollar(c: *Checker, decl: u32) -> Outer {
     assert(c.nclaims != 0)
     outer := begin_body(c, decl, .none, c.body.kinds)
-    c.body.dollar = if outer.body.dollar != 0 then outer.body.dollar else outer.body.owner
+    around := if outer.body.dollar != 0 then outer.body.dollar else outer.body.owner
+    c.body.dollar = if around != 0 then around else NO_OWNER
     c.body.file = outer.body.file
     c.body.home = outer.body.file
     return outer
@@ -20123,8 +20125,10 @@ fn live(c: *Checker, decl: u32) -> bool {
     c.blocked = false
     failed := false
     if d[gen].kind == DECL_RUN {
-        root := d[gen].root
-        v := comptime_value(c, gen, d[gen].first + 1, root - 1, token, true, 0)
+        first := d[gen].first
+        last := d[gen].root - 1
+        callee := code_callee(c, first, last)
+        v := if callee != 0 then quoted_call(c, gen, callee, first, last, token) else comptime_value(c, gen, first + 1, last, token, true, 0)
         failed = v.type == .none
         if v.type == .code {
             place_top(c, gen, code_handle(c, v), d[gen].copy)

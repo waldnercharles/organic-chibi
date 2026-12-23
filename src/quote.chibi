@@ -102,23 +102,14 @@ fn quotes_value(c: *Checker, type: TypeId) -> bool {
     return type == .string or k in .{TYPE_CODE, TYPE_TYPE, TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_ENUM} and !check_is_int128(type)
 }
 
-@noinline fn quote_value(c: *Checker, decl: u32, file: u32, node: u32) -> u32 {
-    kinds := c.files[file].nodes.kinds
-    last := closing_node(kinds, node, .comptime_start, .comptime, .comptime)
-    c.stack.reserve(int(last - node + 1))
-    walk(c, decl, node + 1, last)
-    v_token := c.stack[c.stack.len - 1].token
-    v := pop(c)
-    if v.type == .void and kinds[last + 1] in .{.expr_stmt, .member_code} {
-        return last
-    }
-
+@noinline fn quote_operand(c: *Checker, file: u32, node: u32, v_token: u32, v_in: Operand) {
+    v := v_in
     words: [3]u32 = .[node, 0, 0]
     if is_value_type(v.type) and is_constant(v) or v.type == .type {
         words[1] = v.ref
         words[2] = u32(v.type)
         _ = emit_extra(c, .quote, .none, QUOTE_CONST, words[0..].ptr, 3)
-        return last
+        return
     }
     type := if is_place(v) then place_type(c, v) else check_value_type(c, file, v_token, v)
     if type != .none and !quotes_value(c, type) {
@@ -127,7 +118,7 @@ fn quotes_value(c: *Checker, type: TypeId) -> bool {
     }
     v = check_convert(c, file, v_token, v, type)
     if v.type == .none {
-        return last
+        return
     }
     if type == .string {
         p := pair_of(c, v)
@@ -137,6 +128,27 @@ fn quotes_value(c: *Checker, type: TypeId) -> bool {
         words[1] = operand_ir(c, v)
     }
     _ = emit_extra(c, .quote, type, QUOTE_VALUE, words[0..].ptr, 3)
+}
+
+fn walk_dollar(c: *Checker, decl: u32, node: u32, last: u32) -> void {
+    callee := if c.body.dollar != 0 then code_callee(c, node, last) else 0
+    c.stack.reserve(int(last - node + 1))
+    if callee != 0 {
+        quote_call(c, decl, callee, node, last)
+    } else {
+        walk(c, decl, node + 1, last)
+    }
+}
+
+@noinline fn quote_value(c: *Checker, decl: u32, file: u32, node: u32) -> u32 {
+    kinds := c.files[file].nodes.kinds
+    last := closing_node(kinds, node, .comptime_start, .comptime, .comptime)
+    walk_dollar(c, decl, node, last)
+    v_token := c.stack[c.stack.len - 1].token
+    v := pop(c)
+    if v.type != .void or !(kinds[last + 1] in .{.expr_stmt, .member_code}) {
+        quote_operand(c, file, node, v_token, v)
+    }
     return last
 }
 
@@ -991,18 +1003,33 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
     return 0
 }
 
-@noinline fn quoted_call(c: *Checker, decl: u32, callee: u32, first: u32, end: u32, token: u32) -> Operand {
-    file := c.body.file
-    if nests_too_deep(c, file, token) {
-        return poison
+@noinline fn quote_argument(c: *Checker, decl: u32, file: u32, begin: u32, end: u32) {
+    kinds := c.files[file].nodes.kinds
+    token := c.files[file].nodes.tokens[begin]
+    if kinds[begin] == .comptime_start and closing_node(kinds, begin, .comptime_start, .comptime, .comptime) == end - 1 {
+        walk_dollar(c, decl, begin, end - 1)
+        v := c.stack[c.stack.len - 1].operand
+        if (if is_place(v) then place_type(c, v) else v.type) == .code {
+            return
+        }
+        v_token := c.stack[c.stack.len - 1].token
+        _ = pop(c)
+        open := quote_open(c, file, begin, end, 0, 0, .expr)
+        quote_operand(c, file, begin, v_token, v)
+        push(c, token, .code, REF_VALUE | check_emit(c, .quote, .code, QUOTE_CLOSE, open))
+        return
     }
+    open := quote_open(c, file, begin, end, 0, 0, .expr)
+    quote_sites(c, decl, file, begin, end, 0, 0)
+    push(c, token, .code, REF_VALUE | check_emit(c, .quote, .code, QUOTE_CLOSE, open))
+}
+
+@noinline fn quote_call(c: *Checker, decl: u32, callee: u32, first: u32, end: u32) {
+    file := c.body.file
     f := c.files[file]
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
     nargs := count_arguments(f, tokens[first + 2] + 1)
-    ndiags := u32(c.diags.len)
-    outer := begin_dollar(c, decl)
-    fence_stack(c, end - first, 0)
     walk(c, decl, first + 1, first + 3)
 
     start := tokens[first + 2] + 1
@@ -1014,10 +1041,8 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
         while e < end - 1 and tokens[e] < stop {
             e += 1
         }
-        if quotes_argument(c, callee, k, nargs) and !(kinds[e - 1] in .{.quote, .quote_expr, .comptime, .named_arg}) {
-            open := quote_open(c, file, b, e, 0, 0, .expr)
-            quote_sites(c, decl, file, b, e, 0, 0)
-            push(c, tokens[b], .code, REF_VALUE | check_emit(c, .quote, .code, QUOTE_CLOSE, open))
+        if quotes_argument(c, callee, k, nargs) and !(kinds[e - 1] in .{.quote, .quote_expr, .named_arg}) {
+            quote_argument(c, decl, file, b, e)
         } else {
             c.stack.reserve(int(e - b + 1))
             walk(c, decl, b, e)
@@ -1027,6 +1052,16 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
         k += 1
     }
     walk(c, decl, end - 1, end)
+}
+
+@noinline fn quoted_call(c: *Checker, decl: u32, callee: u32, first: u32, end: u32, token: u32) -> Operand {
+    if nests_too_deep(c, c.body.file, token) {
+        return poison
+    }
+    ndiags := u32(c.diags.len)
+    outer := begin_dollar(c, decl)
+    fence_stack(c, end - first, 0)
+    quote_call(c, decl, callee, first, end)
     v := evaluate_value(c, decl, token, pop(c), ndiags, true)
     unfence_stack(c)
     abandon_body(c, &outer)
