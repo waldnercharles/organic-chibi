@@ -7,6 +7,10 @@ const FORMAT_SLOTS := 1024
 const FOLD_PENDING := 0x80000000
 const BLANK_LINES := 8
 
+const CALLS_UNREAD := 0
+const CALLS_OPEN := 1
+const CALLS_READ := 2
+
 const SLOT_NAME_UNKNOWN := 0
 const SLOT_NAME_PLAIN := 1
 const SLOT_NAME_DECORATED := 2
@@ -48,6 +52,12 @@ struct Source {
     folded: [*]u32,
     pending: [*]u32,
     nformats: u32,
+    inline_loops: [..]bool,
+}
+
+struct InlineVisit {
+    func: u32,
+    next: u32,
 }
 
 struct FormatSlot {
@@ -766,7 +776,7 @@ fn put_result(s: *Source, type: TypeId) {
 fn put_signature(s: *Source, fn_: *IrFunc) {
     c := s.c
     flags := c.decls[fn_.decl].flags
-    write(s.out, if flags.inline_always then "CHIBI_FN __attribute__((always_inline)) " else if flags.inline_never then "CHIBI_FN __attribute__((noinline)) " else if flags.cold then "CHIBI_FN CHIBI_COLD " else "CHIBI_FN ")
+    write(s.out, if flags.inline_always and !s.inline_loops[c.decls[fn_.decl].func - 1] then "CHIBI_FN __attribute__((always_inline)) " else if flags.inline_never then "CHIBI_FN __attribute__((noinline)) " else if flags.cold then "CHIBI_FN CHIBI_COLD " else "CHIBI_FN ")
     if fn_.indirect {
         write(s.out, "CHIBI_INDIRECT ")
     }
@@ -1994,6 +2004,47 @@ fn mark_reached_structs(s: *Source, needed: [*]u8) {
     }
 }
 
+fn find_inline_loops(s: *Source) {
+    d := &s.c.decls
+    ops := &s.code.ops
+    funcs := s.c.ir.funcs[0..]
+    s.inline_loops.resize(funcs.len)
+
+    states: [..]u8 = .[]
+    path: [..]InlineVisit = .[]
+    states.resize(funcs.len)
+    for root in 0..u32(funcs.len) {
+        if states[root] != CALLS_UNREAD or !s.reach.funcs[root] or !d[funcs[root].decl].flags.inline_always {
+            continue
+        }
+        states[root] = CALLS_OPEN
+        path.push(.{ .func = root, .next = funcs[root].first })
+        while path.len != 0 {
+            visit := &path[path.len - 1]
+            i := visit.next
+            if i == funcs[visit.func].first + funcs[visit.func].count {
+                states[visit.func] = CALLS_READ
+                _ = path.pop()
+                continue
+            }
+            visit.next = i + 1
+            if ops[i].kind != .call or !d[ops[i].a].flags.inline_always or d[ops[i].a].func == 0 {
+                continue
+            }
+
+            to := d[ops[i].a].func - 1
+            if states[to] == CALLS_OPEN {
+                s.inline_loops[to] = true
+            } else if states[to] == CALLS_UNREAD {
+                states[to] = CALLS_OPEN
+                path.push(.{ .func = to, .next = funcs[to].first })
+            }
+        }
+    }
+    states.free()
+    path.free()
+}
+
 fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u8 {
     assert(strncmp(prefix, "chibi_", if strlen(prefix) < 6 then strlen(prefix) else 6) != 0)
     error_ := c_source_unsupported(c)
@@ -2043,6 +2094,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         .pending = pending,
     }
     s.line_starts.resize(c.files.len)
+    find_inline_loops(&s)
 
     put_target_guards(out, c)
     if needs_vector_helpers(&ir.code) {
@@ -2119,6 +2171,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     }
 
     free_lines(&s.line_starts)
+    s.inline_loops.free()
     reach_free(&reach)
     free(bitcast(?[*]u8, done))
     free(bitcast(?[*]u8, labels))

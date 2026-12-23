@@ -151,6 +151,9 @@ TEST_CASE(writes_inline_marks)
         "\nCHIBI_FN CHIBI_COLD int64_t m_inl_rare(void *ctx, int64_t a, int64_t b);\n",
         "\nCHIBI_FN CHIBI_COLD int64_t m_inl_rare(void *ctx, int64_t a, int64_t b)\n{",
         "\nCHIBI_FN int64_t m_inl_guard(void *ctx, int64_t a, int64_t b)\n{",
+        "\nCHIBI_FN int64_t m_inl_fact(void *ctx, int64_t n);\n",
+        "\nCHIBI_FN uint8_t m_inl_even(void *ctx, int64_t n);\n",
+        "\nCHIBI_FN __attribute__((always_inline)) uint8_t m_inl_odd(void *ctx, int64_t n);\n",
     };
     for (size_t k = 0; ok && k < sizeof want / sizeof want[0]; k++) {
         if (!strstr(text, want[k])) {
@@ -721,7 +724,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 717,
+    GRID_FUNCTIONS = 718,
 };
 
 typedef struct

@@ -5726,6 +5726,7 @@ static const char *const INLINE_MARK_FUNCTIONS[] = {
     "inl_step",
     "inl_mix",
     "inl_calls",
+    "inl_parity",
     "inl_rare",
     "inl_guard",
 };
@@ -5743,6 +5744,8 @@ static const CallCase INLINE_MARK_CASES[] = {
     { "inl_calls", 1, 300, 6611, 0 },
     { "inl_calls", 7, 1, 5132, 0 },
     { "inl_calls", -1, 0, 5030, 0 },
+    { "inl_parity", 4, 6, 10, 0 },
+    { "inl_parity", 3, 9, 1, 0 },
     { "inl_rare", 2, 5, 1995, 0 },
     { "inl_rare", -3, 7, -3007, 0 },
     { "inl_rare", 9223372036854776, 0, 0, TRAP_OVERFLOW },
