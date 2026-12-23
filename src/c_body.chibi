@@ -3595,11 +3595,11 @@ fn c_plain_pointer(r: *CReader, n: u32, want: u32) -> bool {
 }
 
 fn c_narrows(r: *CReader, n: u32) -> bool {
-    x := r.nodes[c_through_casts(r, n)]
-    if x.kind == N_STORE and c_moved(r, x) {
-        x = r.nodes[x.a]
+    place := c_through_casts(r, n)
+    if r.nodes[place].kind == N_STORE {
+        place = r.nodes[place].a
     }
-    return x.kind == N_LOCAL and c_optional(r, c_resolve(r, r.code.locals[x.a].type), POS_OTHER)
+    return r.nodes[place].kind in .{N_LOCAL, N_VAR, N_HELD, N_FIELD, N_INDEX} and c_optional(r, c_resolve(r, c_form(r, place)), POS_OTHER)
 }
 
 fn c_exactly(r: *CReader, n: u32, want: u32) -> bool {

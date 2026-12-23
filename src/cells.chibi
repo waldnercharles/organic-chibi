@@ -1,0 +1,1132 @@
+const CELL_OPS := 64
+const CELL_WINDOW := 4096
+const CELL_HEADS := 1024
+const MOST_KNOWN := 4096
+const MOST_MEMBERS := 4096
+const MOST_TRUSTS := 64
+const NO_CELL := 0xFFFFFFFF
+
+const APART := 0
+const IF_EXPOSED := 1
+const SHARED := 2
+const ANYWHERE := 3
+
+enum CellKind: u8 {
+    untraced,
+    unknown,
+    constant,
+    slot,
+    global,
+    data,
+    field,
+    element,
+    load,
+    value,
+}
+
+enum EndedBy: u8 {
+    call,
+    assign,
+    deferred,
+    address,
+    limit,
+}
+
+struct CellRead {
+    cell: u32,
+    moment: u32,
+    file: u32,
+    token: u32,
+}
+
+struct Cell {
+    kind: CellKind,
+    op: IrKind,
+    ended_by: EndedBy,
+    loose: bool,
+    outside: bool,
+    reads_outside: bool,
+    known: bool,
+    sure: bool,
+    loads: u32,
+    type: TypeId,
+    a: u32,
+    b: u32,
+    head: u32,
+    before: u32,
+    live: u32,
+    kept: u32,
+    kept_below: u32,
+    read: CellRead,
+    read_below: CellRead,
+    ended: u32,
+    ended_file: u32,
+    ended_token: u32,
+    exposed: CellRead,
+    trusts: u32,
+    lost: u32,
+}
+
+struct Trust {
+    part: u32,
+    next: u32,
+}
+
+struct Entered {
+    cell: u32,
+    read: CellRead,
+    sure: bool,
+    lost: bool,
+}
+
+struct Unsure {
+    op: u32,
+    owner: u32,
+    tested: bool,
+    read: CellRead,
+}
+
+fn any_known(c: *Checker) -> bool {
+    return c.body.known != 0
+}
+
+fn first_known(c: *Checker) -> u32 {
+    return u32(c.live.len) - c.body.known
+}
+
+fn type_bit(type: TypeId) -> u32 {
+    return 1 << (u32(type) & 31)
+}
+
+fn add_cell(c: *Checker, kind: CellKind, type: TypeId, a: u32, b: u32 = NO_CELL, op: IrKind = .nop) -> u32 {
+    key := (u64(a) << 32 | u64(b)) +% u64(type) *% 0x9E3779B97F4A7C15 +% u64(kind)
+    head := u32(key *% 0xBF58476D1CE4E5B9 >> 54)
+    k := c.cell_heads[head]
+    while k > u32(c.cells.len) - c.body.ncells {
+        x := &c.cells[k - 1]
+        if x.a == a and x.b == b and x.type == type and x.kind == kind and x.op == op {
+            return k - 1
+        }
+        k = x.before
+    }
+
+    cell := Cell.{ .kind = kind, .op = op, .type = type, .a = a, .b = b, .head = head, .before = c.cell_heads[head] }
+    cell.loose = kind <= .unknown
+    cell.outside = kind in .{.untraced, .unknown, .constant, .global, .load, .value}
+    cell.reads_outside = kind <= .unknown
+    if kind >= .field {
+        base := &c.cells[a]
+        cell.loose = base.loose
+        cell.outside = cell.outside or base.outside
+        cell.reads_outside = base.reads_outside or kind == .load and base.outside
+        cell.loads = base.loads | (if kind == .load then type_bit(TypeId(c.types[base.type].arg0)) else 0)
+    }
+    if kind in .{.element, .value} and b != NO_CELL {
+        other := &c.cells[b]
+        cell.loose = cell.loose or other.loose
+        cell.reads_outside = cell.reads_outside or other.reads_outside
+        cell.loads |= other.loads
+    }
+
+    if c.body.ncells == 0 {
+        c.body.entered = u32(c.entered.len)
+        c.body.trusts = u32(c.trusts.len)
+    }
+    c.body.ncells += 1
+    c.cells.push(cell)
+    c.cell_heads[head] = u32(c.cells.len)
+    return u32(c.cells.len) - 1
+}
+
+@noinline fn close_cells(c: *Checker) {
+    if c.unsure.owner == c.body.owner {
+        c.unsure.read.cell = NO_CELL
+    }
+    c.live.resize(first_known(c))
+    c.entered.resize(c.body.entered)
+    c.trusts.resize(c.body.trusts)
+    for _ in 0..c.body.ncells {
+        cell := c.cells.pop()
+        c.cell_heads[cell.head] = cell.before
+    }
+    c.body.known = 0
+    c.body.ncells = 0
+}
+
+fn pointee(c: *Checker, x: u32) -> TypeId {
+    return TypeId(c.types[c.cells[x].type].arg0)
+}
+
+fn slot_cell(c: *Checker, slot: u32) -> u32 {
+    return add_cell(c, .slot, pointer_type(c, slot_at(c, slot).type), slot)
+}
+
+fn precedes_loop(c: *Checker, slot: u32) -> bool {
+    return c.body.loop != 0 and slot < c.loops[c.body.loop - 1].slots
+}
+
+fn slot_reach(c: *Checker, slot: u32, whole: bool) -> u8 {
+    part := whole and is_memory_optional(c, slot_at(c, slot).type) and narrow_state(c, slot).* != NARROW_SHARED
+    if slot_at(c, slot).weight == WEIGHT_ADDRESSED and !part {
+        return SHARED
+    }
+    if binding_kind(c, slot) != .none {
+        return APART
+    }
+    return if slot < c.body.outer_slots then SHARED else if precedes_loop(c, slot) then IF_EXPOSED else APART
+}
+
+fn root_reach(c: *Checker, x_in: u32) -> u8 {
+    x := x_in
+    while c.cells[x].kind in .{.field, .element} {
+        x = c.cells[x].a
+    }
+    if c.cells[x].outside {
+        return if c.cells[x].kind == .untraced then ANYWHERE else SHARED
+    }
+    return if c.cells[x].kind == .slot then slot_reach(c, c.cells[x].a, x == x_in) else APART
+}
+
+fn writes_temporary(c: *Checker, address: u32) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    v := address
+    while v & IR_CONST == 0 and ops[v].kind in .{.index, .field} {
+        v = ops[v].a
+    }
+    return v & IR_CONST == 0 and ops[v].kind == .addr and slot_at(c, ops[v].a).name == .none
+}
+
+fn stays(c: *Checker, v: u32, slot: u32, shared: bool) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    end := u32(ops.len)
+    if end - v > CELL_WINDOW {
+        return false
+    }
+    for i in v + 1..end {
+        kind := ops[i].kind
+        if kind == .store and ops[i].a == slot or shared and kind in .{.call, .call_c, .call_value} {
+            return false
+        }
+        if (shared or slot == NO_SLOT) and kind in .{.store_at, .store_pair, .copy, .zero} and !writes_temporary(c, ops[i].a) {
+            return false
+        }
+    }
+    return true
+}
+
+fn stored_in(c: *Checker, v: u32, slot: u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    depth := 0
+    i := v
+    while i > 0 and v - i < CELL_WINDOW {
+        i -= 1
+        kind := ops[i].kind
+        if kind == .store and ops[i].a == slot {
+            return if depth == 0 then ops[i].b else NO_SLOT
+        }
+        if kind == .end or kind in .{.else, .case} and depth == 0 {
+            depth += 1
+        } else if kind in .{.block, .loop, .if, .switch} and depth > 0 {
+            depth -= 1
+        } else if kind == .loop {
+            return NO_SLOT
+        }
+    }
+    return NO_SLOT
+}
+
+fn held_type(c: *Checker, type: TypeId) -> TypeId {
+    return if c.types[type].kind == TYPE_OPTIONAL then TypeId(c.types[type].arg0) else type
+}
+
+fn loaded_local(c: *Checker, v: u32, left: *u32) -> u32 {
+    op := c.body.code.ops[c.body.first + v]
+    slot := op.a
+    if slot_at(c, slot).name == .none {
+        from := stored_in(c, v, slot)
+        return if from == NO_SLOT then add_cell(c, .untraced, op.type, v) else cell_of(c, from, left)
+    }
+    if !stays(c, v, slot, slot_at(c, slot).weight == WEIGHT_ADDRESSED) {
+        return add_cell(c, .unknown, op.type, v)
+    }
+    if slot > 0 and is_pair_type(c, slot_at(c, slot - 1).type) {
+        whole := add_cell(c, .load, held_type(c, slot_at(c, slot - 1).type), slot_cell(c, slot - 1))
+        return add_cell(c, .value, op.type, whole, NO_CELL, .second)
+    }
+    return add_cell(c, .load, held_type(c, op.type), slot_cell(c, slot))
+}
+
+fn overlays(c: *Checker, decl_in: u32, member_in: u32) -> bool {
+    decl := decl_in
+    member := member_in
+    while c.decls[decl].kind != DECL_UNION {
+        if !is_promoted(c, decl, member) {
+            return false
+        }
+        name := c.members[member].name
+        decl = c.types[c.members[unnamed_holder(c, decl, member)].type].arg0
+        member = find_member(c, decl, name)
+    }
+    return true
+}
+
+fn field_member(c: *Checker, decl: u32, layout: u32) -> u32 {
+    return c.decls[decl].members + (layout - c.decls[decl].value - 2) / 2
+}
+
+fn field_cell(c: *Checker, type: TypeId, base: u32, decl: u32, member: u32) -> u32 {
+    x := add_cell(c, .field, type, base, field_layout(c, decl, member))
+    c.cells[x].loose = c.cells[x].loose or overlays(c, decl, member)
+    return x
+}
+
+fn column_view(c: *Checker, field: u32) -> TypeId {
+    ops := c.body.code.ops[c.body.first..]
+    if field & IR_CONST != 0 or ops[field].kind != .field or ops[field].a & IR_CONST != 0 {
+        return .none
+    }
+    view := TypeId(c.types[ops[ops[field].a].type].arg0)
+    if !is_soa(c, view) {
+        return .none
+    }
+    return if is_growable(c, c.types[view].soa) then c.types[intern_type(c, TYPE_MANY, u32(soa_row(c, view)), 0)].soa else view
+}
+
+fn column_cell(c: *Checker, field: u32, view: TypeId, load: u32, index: u32, left: *u32) -> u32 {
+    op := c.body.code.ops[c.body.first + field]
+    row := soa_row(c, view)
+    form := c.types[c.types[view].soa].kind
+    column := field_member(c, c.types[view].arg0, op.b) - c.decls[c.types[view].arg0].members
+    decl := c.types[row].arg0
+    member := c.decls[decl].members + column
+    type := pointer_type(c, c.members[member].type)
+
+    at := cell_of(c, op.a, left)
+    if load != NO_CELL {
+        if !stays(c, load, NO_SLOT, root_reach(c, at) >= SHARED) {
+            return add_cell(c, .unknown, type, load)
+        }
+        at = add_cell(c, .load, if form == TYPE_POINTER then pointer_type(c, row) else slice_type(c, row), at)
+    }
+    if index != NO_CELL {
+        at = add_cell(c, .element, pointer_type(c, row), at, index)
+    }
+    return field_cell(c, type, at, decl, member)
+}
+
+fn loaded_cell(c: *Checker, v: u32, left: *u32) -> u32 {
+    op := c.body.code.ops[c.body.first + v]
+    view := column_view(c, op.a)
+    if view != .none and c.types[c.types[view].soa].kind == TYPE_POINTER {
+        return column_cell(c, op.a, view, v, NO_CELL, left)
+    }
+    at := cell_of(c, op.a, left)
+    if !stays(c, v, NO_SLOT, root_reach(c, at) >= SHARED) {
+        return add_cell(c, .unknown, op.type, v)
+    }
+    return add_cell(c, .load, held_type(c, op.type), at)
+}
+
+fn element_cell(c: *Checker, v: u32, left: *u32) -> u32 {
+    code := c.body.code
+    op := code.ops[c.body.first + v]
+    index := cell_of(c, if op.kind == .index then op.b else code.extra[c.body.first_extra + op.b + 1], left)
+    if op.a & IR_CONST == 0 {
+        base := code.ops[c.body.first + op.a]
+        view := column_view(c, if base.kind == .load_at then base.a else op.a)
+        if view != .none {
+            return if base.kind == .load_at then column_cell(c, base.a, view, op.a, index, left) else column_cell(c, op.a, view, NO_CELL, index, left)
+        }
+    }
+
+    from := cell_of(c, op.a, left)
+    first := c.cells[index].kind == .constant and c.cells[index].a == 0 and c.cells[index].b == 0
+    if first and c.types[op.type].kind != TYPE_POINTER {
+        return from
+    }
+    return add_cell(c, .element, op.type, from, index)
+}
+
+fn viewed_cell(c: *Checker, v: u32, left: *u32) -> u32 {
+    op := c.body.code.ops[c.body.first + v]
+    from := cell_of(c, op.a, left)
+    if op.a & IR_CONST == 0 {
+        was := c.body.code.ops[c.body.first + op.a].type
+        if was == op.type {
+            return from
+        }
+        a := TypeId(c.types[was].arg0)
+        b := TypeId(c.types[op.type].arg0)
+        views := c.types[was].kind == TYPE_POINTER and c.types[op.type].kind == TYPE_POINTER
+        if views and is_soa(c, a) and is_soa(c, b) and soa_row(c, a) == soa_row(c, b) {
+            return from
+        }
+    }
+    return add_cell(c, .value, op.type, from, NO_CELL, .bitcast)
+}
+
+fn cell_of(c: *Checker, v: u32, left: *u32) -> u32 {
+    code := c.body.code
+    if v & IR_CONST != 0 {
+        k := code.consts[c.body.first_const + (v & ~u32(IR_CONST))]
+        if check_is_int128(k.type) {
+            return add_cell(c, .unknown, k.type, v)
+        }
+        return add_cell(c, .constant, .none, u32(k.bits & 0xFFFFFFFF), u32(k.bits >> 32))
+    }
+
+    op := code.ops[c.body.first + v]
+    if left.* == 0 {
+        return add_cell(c, .untraced, op.type, v)
+    }
+    left.* -= 1
+    switch op.kind {
+        .addr => {
+            return slot_cell(c, op.a)
+        }
+        .global, .c_global => {
+            return add_cell(c, .global, op.type, op.b)
+        }
+        .data => {
+            return add_cell(c, .data, op.type, op.a)
+        }
+        .field => {
+            base := cell_of(c, op.a, left)
+            holder := pointee(c, base)
+            if is_struct(c, holder) {
+                decl := c.types[holder].arg0
+                member := field_member(c, decl, op.b)
+                assert(c.members[member].type == TypeId(c.types[op.type].arg0) or is_promoted_bits(c, decl, member))
+                return field_cell(c, op.type, base, decl, member)
+            }
+        }
+        .index, .index_len => {
+            return element_cell(c, v, left)
+        }
+        .load => {
+            return loaded_local(c, v, left)
+        }
+        .load_at => {
+            return loaded_cell(c, v, left)
+        }
+        .second => {
+            if v > 0 and code.ops[c.body.first + v - 1].kind == .load_at {
+                return add_cell(c, .value, op.type, loaded_cell(c, v - 1, left), NO_CELL, .second)
+            }
+        }
+        .slice, .slice_from => {
+            return add_cell(c, .untraced, op.type, v)
+        }
+        .check_nil => {
+            return cell_of(c, op.a, left)
+        }
+        .bitcast => {
+            return viewed_cell(c, v, left)
+        }
+        .neg, .neg_wrap, .bit_not, .convert, .narrow, .truncate, .check_align => {
+            return add_cell(c, .value, op.type, cell_of(c, op.a, left), NO_CELL, op.kind)
+        }
+        .add, .sub, .mul, .div, .rem, .add_wrap, .sub_wrap, .mul_wrap, .shl, .shr, .and, .or, .xor => {
+            a := cell_of(c, op.a, left)
+            return add_cell(c, .value, op.type, a, cell_of(c, op.b, left), op.kind)
+        }
+        _ => {}
+    }
+    return add_cell(c, .unknown, op.type, v)
+}
+
+fn address_cell(c: *Checker, address: u32) -> u32 {
+    left: u32 = CELL_OPS
+    return cell_of(c, address, &left)
+}
+
+@noinline fn cell_key(c: *Checker, address: u32) -> u32 {
+    x := address_cell(c, address)
+    if c.cells[x].kind == .slot {
+        return local_key(c, c.cells[x].a)
+    }
+    return if c.cells[x].loose then NO_SLOT else FACT_CELL | x
+}
+
+fn is_sequence(c: *Checker, x: u32) -> bool {
+    return c.types[c.cells[x].type].kind != TYPE_POINTER
+}
+
+fn either_reach(c: *Checker, x: u32, y: u32) -> u8 {
+    a := root_reach(c, x)
+    b := root_reach(c, y)
+    if a == ANYWHERE or b == ANYWHERE {
+        return SHARED
+    }
+    return if a < b then a else b
+}
+
+fn same_memory(c: *Checker, x_in: u32, y_in: u32) -> u8 {
+    x := x_in
+    y := y_in
+    while x != y {
+        p := &c.cells[x]
+        q := &c.cells[y]
+        if !(p.kind in CellKind.slot..=CellKind.element) or !(q.kind in CellKind.slot..=CellKind.element) {
+            return either_reach(c, x, y)
+        }
+        if p.kind != q.kind or p.kind < .field or p.kind == .field and p.b != q.b {
+            return APART
+        }
+        if p.kind == .element and p.b != q.b and c.cells[p.b].kind == .constant and c.cells[q.b].kind == .constant and (p.a == q.a or !is_sequence(c, p.a) and !is_sequence(c, q.a)) {
+            return APART
+        }
+        if p.kind == .element and p.a != q.a and (is_sequence(c, p.a) or is_sequence(c, q.a)) {
+            return either_reach(c, x, y)
+        }
+        x = p.a
+        y = q.a
+    }
+    return SHARED
+}
+
+fn contains(c: *Checker, outer: TypeId, inner: TypeId, left: *u32) -> bool {
+    type := outer
+    while is_array(c, type) {
+        type = TypeId(c.types[type].arg0)
+        if type == inner {
+            return true
+        }
+    }
+    if !is_struct(c, type) {
+        return false
+    }
+    decl := c.types[type].arg0
+    first := c.decls[decl].members
+    for k in first..first + c.decls[decl].member_count {
+        if left.* == 0 or c.members[k].type == inner {
+            return true
+        }
+        left.* -= 1
+        if contains(c, c.members[k].type, inner, left) {
+            return true
+        }
+    }
+    return false
+}
+
+fn object_touch(c: *Checker, written: u32, x_in: u32, keeps: bool = false) -> u8 {
+    x := x_in
+    type := pointee(c, written)
+    reach: u8 = APART
+    while true {
+        if pointee(c, x) == type and !(keeps and x == x_in) {
+            same := same_memory(c, x, written)
+            reach = if same > reach then same else reach
+        }
+        cell := &c.cells[x]
+        if reach == SHARED or cell.kind != .field and (cell.kind != .element or is_sequence(c, cell.a)) {
+            break
+        }
+        x = cell.a
+    }
+    if reach == SHARED or c.cells[x].kind in CellKind.slot..=CellKind.data {
+        return reach
+    }
+
+    left: u32 = MOST_MEMBERS
+    if !contains(c, type, pointee(c, x), &left) {
+        return reach
+    }
+    inside := either_reach(c, x, written)
+    return if inside > reach then inside else reach
+}
+
+fn has_index(cell: *Cell) -> bool {
+    return cell.kind in .{.element, .value} and cell.b != NO_CELL
+}
+
+fn path_touch(c: *Checker, written: u32, x: u32) -> u8 {
+    cell := &c.cells[x]
+    if cell.kind < .field {
+        return APART
+    }
+    reach := if cell.kind == .load then object_touch(c, written, cell.a) else APART
+    if reach < SHARED {
+        a := path_touch(c, written, cell.a)
+        reach = if a > reach then a else reach
+    }
+    if reach < SHARED and has_index(cell) {
+        b := path_touch(c, written, cell.b)
+        reach = if b > reach then b else reach
+    }
+    return reach
+}
+
+fn path_reach(c: *Checker, x: u32, whole: bool) -> u8 {
+    cell := &c.cells[x]
+    if cell.kind == .slot {
+        return slot_reach(c, cell.a, whole)
+    }
+    if cell.kind < .field {
+        return APART
+    }
+    a := path_reach(c, cell.a, false)
+    b := if has_index(cell) then path_reach(c, cell.b, false) else APART
+    return if a > b then a else b
+}
+
+fn set_cell(c: *Checker, key: u32, on: bool) {
+    id := key & (FACT_SURE - 1)
+    x := &c.cells[id]
+    if key & FACT_SURE != 0 {
+        x.sure = on
+        return
+    }
+
+    x.known = on
+    if on {
+        c.body.loads = x.loads | (if c.body.known != 0 then c.body.loads else 0)
+        x.live = u32(c.live.len)
+        c.live.push(id)
+        c.body.known += 1
+        return
+    }
+    c.body.known -= 1
+    last := c.live.pop()
+    if last != id {
+        c.live[x.live] = last
+        c.cells[last].live = x.live
+    }
+}
+
+fn mark_below(c: *Checker, x: u32) -> void {
+    cell := &c.cells[x]
+    cell.kept_below = c.moment
+    if cell.kind >= .field {
+        mark_below(c, cell.a)
+    }
+    if has_index(cell) {
+        mark_below(c, cell.b)
+    }
+}
+
+fn keep_cell(c: *Checker, x: u32) {
+    mark_below(c, x)
+    c.cells[x].kept = c.moment
+    drop_narrow(c, FACT_CELL | FACT_SURE | x)
+}
+
+fn end_cell(c: *Checker, x: u32, token: u32, by: EndedBy) {
+    drop_narrow(c, FACT_CELL | x)
+    cell := &c.cells[x]
+    cell.ended_by = by
+    cell.ended = NO_CELL
+    cell.ended_file = c.body.file
+    cell.ended_token = token
+}
+
+fn is_exposed(c: *Checker, x: u32) -> bool {
+    return c.cells[x].exposed.moment > (if c.body.loop != 0 then c.loops[c.body.loop - 1].start else 0)
+}
+
+fn exposed_below(c: *Checker, x: u32) -> u32 {
+    cell := &c.cells[x]
+    if is_exposed(c, x) {
+        return x
+    }
+    part := if cell.kind >= .field then exposed_below(c, cell.a) else NO_CELL
+    return if part == NO_CELL and has_index(cell) then exposed_below(c, cell.b) else part
+}
+
+@cold fn end_exposed(c: *Checker, x: u32) {
+    part := exposed_below(c, x)
+    k := c.cells[x].trusts
+    while part == NO_CELL and k != 0 {
+        t := c.trusts[k - 1]
+        part = if is_exposed(c, t.part) then t.part else NO_CELL
+        k = t.next
+    }
+    if part != NO_CELL {
+        end_cell(c, x, c.cells[part].exposed.token, .address)
+        c.cells[x].ended_file = c.cells[part].exposed.file
+    }
+}
+
+fn holds(c: *Checker, key: u32) -> bool {
+    if c.body.exposes and key >= FACT_CELL and is_narrowed(c, key) and !is_narrowed(c, key | FACT_SURE) {
+        end_exposed(c, key & (FACT_SURE - 1))
+    }
+    return is_narrowed(c, key)
+}
+
+fn call_reach(c: *Checker, x: u32) -> u8 {
+    return if c.cells[x].outside or c.cells[x].reads_outside then SHARED else path_reach(c, x, true)
+}
+
+@cold fn end_called(c: *Checker, token: u32, by: EndedBy) {
+    first := first_known(c)
+    k := u32(c.live.len)
+    while k > first {
+        k -= 1
+        x := c.live[k]
+        reach := call_reach(c, x)
+        if reach == SHARED {
+            end_cell(c, x, token, by)
+        } else if reach == IF_EXPOSED {
+            keep_cell(c, x)
+        }
+    }
+}
+
+fn note_call(c: *Checker, token: u32, by: EndedBy = .call) {
+    if any_known(c) and !c.body.filling {
+        end_called(c, token, by)
+    }
+}
+
+fn value_part(c: *Checker, slot: u32) -> u32 {
+    decl := c.types[slot_at(c, slot).type].arg0
+    member := c.decls[decl].members
+    return field_cell(c, pointer_type(c, c.members[member].type), slot_cell(c, slot), decl, member)
+}
+
+fn trust_part(c: *Checker, x: u32, part: u32) -> bool {
+    cell := &c.cells[x]
+    p := &c.cells[part]
+    p.kept_below = c.moment
+    if cell.read.moment > p.read_below.moment {
+        p.read_below = cell.read
+    }
+
+    n := 0
+    k := cell.trusts
+    while k != 0 and c.trusts[k - 1].part != part {
+        k = c.trusts[k - 1].next
+        n += 1
+    }
+    if k == 0 and n < MOST_TRUSTS {
+        c.trusts.push(Trust.{ .part = part, .next = cell.trusts })
+        cell.trusts = u32(c.trusts.len)
+    }
+    return k != 0 or n < MOST_TRUSTS
+}
+
+fn trust_slot(c: *Checker, x: u32, slot: u32) -> bool {
+    inside := is_memory_optional(c, slot_at(c, slot).type)
+    return trust_part(c, x, slot_cell(c, slot)) and (!inside or trust_part(c, x, value_part(c, slot)))
+}
+
+fn root_slot(c: *Checker, x_in: u32) -> u32 {
+    x := x_in
+    while c.cells[x].kind in .{.field, .element} {
+        x = c.cells[x].a
+    }
+    return if c.cells[x].kind == .slot then c.cells[x].a else NO_SLOT
+}
+
+fn holds_places(c: *Checker, type: TypeId) -> bool {
+    return is_aggregate(c, type) or c.types[type].kind == TYPE_OPTIONAL
+}
+
+@noinline fn end_written(c: *Checker, written: u32, keeps: bool, by: EndedBy = .assign) {
+    type := pointee(c, written)
+    loads := if holds_places(c, type) then 0xFFFFFFFF else type_bit(type)
+    slot := if root_reach(c, written) == IF_EXPOSED then root_slot(c, written) else NO_SLOT
+    first := first_known(c)
+    k := u32(c.live.len)
+    while k > first {
+        k -= 1
+        x := c.live[k]
+        if loads != 0xFFFFFFFF and c.cells[x].loads & loads == 0 {
+            continue
+        }
+        reach := path_touch(c, written, x)
+        if reach < SHARED {
+            last := object_touch(c, written, x, keeps)
+            reach = if last > reach then last else reach
+        }
+        if reach == SHARED or reach == IF_EXPOSED and slot != NO_SLOT and !trust_slot(c, x, slot) {
+            end_cell(c, x, c.writing, by)
+        } else if reach == IF_EXPOSED {
+            keep_cell(c, x)
+        }
+    }
+}
+
+fn may_end(c: *Checker, type: TypeId) -> bool {
+    return any_known(c) and !c.body.filling and (c.body.loads & type_bit(type) != 0 or holds_places(c, type))
+}
+
+fn note_write(c: *Checker, address: u32, type: TypeId, keeps: bool) {
+    if may_end(c, type) {
+        end_written(c, address_cell(c, address), keeps)
+    }
+}
+
+fn note_local(c: *Checker, slot: u32) {
+    if may_end(c, slot_at(c, slot).type) {
+        end_written(c, slot_cell(c, slot), false)
+    }
+}
+
+@noinline fn note_deferred(c: *Checker, first: u32, first_line: int) {
+    ops := c.body.code.ops[c.body.first..]
+    lines := c.body.code.lines[first_line..]
+    line := 0
+    for i in first..u32(ops.len) {
+        while line + 1 < lines.len and lines[line].end <= i {
+            line += 1
+        }
+        c.writing = if lines.len != 0 then lines[line].token else 0
+        op := ops[i]
+        if op.kind in .{.call, .call_c, .call_value} {
+            end_called(c, c.writing, .deferred)
+        } else if op.kind in .{.store_at, .store_pair, .copy, .zero} {
+            end_written(c, address_cell(c, op.a), false, .deferred)
+        } else if op.kind == .store {
+            end_written(c, slot_cell(c, op.a), false, .deferred)
+        }
+    }
+}
+
+fn makes_call(c: *Checker, file: u32, callee: u32) -> bool {
+    kinds := c.files[file].nodes.kinds
+    if kinds[callee] == .name {
+        name := node_name(c, file, callee)
+        d := &c.decls[c.named[name].decl]
+        return !is_builtin_type_name(name) and !(name in .{.assert, .parse}) and !(d.kind in .{DECL_STRUCT, DECL_ENUM, DECL_UNION}) and d.type != .type
+    }
+    if kinds[callee] == .field and kinds[callee - 1] == .name {
+        holder := u32(node_name(c, file, callee - 1))
+        builtin := holder in u32(NameId.bits)..u32(NameId.bits) + NPACKAGES or holder in u32(NameId.own_bits)..u32(NameId.own_bits) + NPACKAGES
+        return !builtin or node_name(c, file, callee) == .unaligned_store
+    }
+    return kinds[callee] != .called_type
+}
+
+fn end_early(c: *Checker, x: u32, file: u32, node: u32, by: EndedBy) {
+    end_cell(c, x, c.files[file].nodes.tokens[node], by)
+    c.cells[x].ended_file = file
+    c.cells[x].ended = c.moment
+}
+
+fn end_before_call(c: *Checker, file: u32, callee: u32) {
+    first := first_known(c)
+    k := u32(c.live.len)
+    while k > first {
+        k -= 1
+        x := c.live[k]
+        if call_reach(c, x) == SHARED {
+            end_early(c, x, file, callee, .call)
+        }
+    }
+}
+
+fn assigned_name(kinds: [*]NodeKind, place: u32) -> u32 {
+    i := place
+    while kinds[i] in NodeKind.index..=NodeKind.unwrap {
+        at := i - 1
+        for _ in 1..u32(node_arity[kinds[i]]) {
+            at = subtree_first(kinds, at) - 1
+        }
+        i = at
+    }
+    return i
+}
+
+fn has_field(c: *Checker, x: u32, name: NameId) -> bool {
+    cell := &c.cells[x]
+    if cell.kind < .field {
+        return false
+    }
+    if cell.kind == .field and c.members[field_member(c, c.types[pointee(c, cell.a)].arg0, cell.b)].name == name {
+        return true
+    }
+    return has_field(c, cell.a, name) or has_index(cell) and has_field(c, cell.b, name)
+}
+
+fn has_root(c: *Checker, x: u32, kind: CellKind, a: u32) -> bool {
+    cell := &c.cells[x]
+    if cell.kind < .field {
+        return cell.kind == kind and cell.a == a
+    }
+    return has_root(c, cell.a, kind, a) or has_index(cell) and has_root(c, cell.b, kind, a)
+}
+
+fn end_before_write(c: *Checker, file: u32, node: u32, whole: bool) {
+    field := c.files[file].nodes.kinds[node] == .field
+    name := node_name(c, file, node)
+    named := &c.named[name]
+    local := u32(named.binding >> 32) == c.body.owner
+    root := if local then u32(named.binding & 0xFFFFFFFF) else named.decl
+    first := first_known(c)
+    k := u32(c.live.len)
+    while k > first {
+        k -= 1
+        x := c.live[k]
+        cell := &c.cells[x]
+        if !whole and cell.kind < .field {
+            continue
+        }
+        kind := if local then CellKind.slot else CellKind.global
+        from := if whole then x else cell.a
+        found := if field then has_field(c, from, name) else has_root(c, from, kind, root)
+        if !found and !whole and has_index(cell) {
+            found = if field then has_field(c, cell.b, name) else has_root(c, cell.b, kind, root)
+        }
+        if found {
+            end_early(c, x, file, node, .assign)
+        }
+    }
+}
+
+@noinline fn end_ahead(c: *Checker, file: u32, node: u32, last: u32) {
+    f := c.files[file]
+    kinds := f.nodes.kinds
+    loops: u32 = 0
+    i := last
+    while i > node + 1 and any_known(c) {
+        i -= 1
+        kind := kinds[i]
+        next := kinds[i + 1]
+        loops += u32(kind in .{.while, .for})
+        loops -= u32(kind in .{.while_start, .for_start})
+        leaves := kind == .block and (kinds[i - 1] in .{.return, .return_value} or kinds[i - 1] == .break and loops == 0)
+        if leaves or kind == .fn_literal {
+            i = opening_node(kinds, i)
+        } else if kind == .call_args and makes_call(c, file, i - 1) {
+            end_before_call(c, file, i - 1)
+        } else if takes_place[next] and next != .addr {
+            at := assigned_name(kinds, i)
+            if kinds[at] in .{.name, .field} {
+                end_before_write(c, file, at, !never_stores_nil(f, i + 1))
+            }
+        }
+    }
+}
+
+fn read_below(c: *Checker, x: u32, read: CellRead) -> void {
+    cell := &c.cells[x]
+    cell.read_below = read
+    if cell.kind >= .field {
+        read_below(c, cell.a, read)
+    }
+    if has_index(cell) {
+        read_below(c, cell.b, read)
+    }
+}
+
+fn commit_read(c: *Checker) {
+    read := c.unsure.read
+    c.unsure.read.cell = NO_CELL
+    if read.cell == NO_CELL or c.unsure.tested {
+        return
+    }
+    read_below(c, read.cell, read)
+    c.cells[read.cell].read = read
+    k := c.cells[read.cell].trusts
+    while k != 0 {
+        c.cells[c.trusts[k - 1].part].read_below = read
+        k = c.trusts[k - 1].next
+    }
+}
+
+fn rely(c: *Checker, key: u32, op: u32, token: u32) {
+    if key < FACT_CELL or c.body.depth == 0 or is_narrowed(c, key | FACT_SURE) {
+        return
+    }
+    commit_read(c)
+    c.unsure = Unsure.{ .op = op, .owner = c.body.owner, .read = .{ .cell = key & (FACT_SURE - 1), .moment = c.moment, .file = c.body.file, .token = token } }
+}
+
+fn relies_on(c: *Checker, v: u32) -> bool {
+    return c.unsure.read.cell != NO_CELL and c.unsure.owner == c.body.owner and c.unsure.op == v
+}
+
+fn learn_written(c: *Checker, key: u32) {
+    if key == NO_SLOT {
+        return
+    }
+    x := key & (FACT_SURE - 1)
+    if key < FACT_CELL or path_touch(c, x, x) == APART {
+        learn_known(c, key)
+    }
+}
+
+@noinline fn enter_loop(c: *Checker) {
+    commit_read(c)
+    first := first_known(c)
+    n := if c.body.exposes then u32(c.live.len) else first
+    while n > first {
+        n -= 1
+        _ = holds(c, FACT_CELL | c.live[n])
+    }
+
+    loop := &c.loops[c.loops.len - 1]
+    loop.entered = u32(c.entered.len)
+    loop.nentered = c.body.known
+    for k in first..u32(c.live.len) {
+        x := c.live[k]
+        c.entered.push(Entered.{ .cell = x, .read = c.cells[x].read, .sure = c.cells[x].sure })
+        drop_narrow(c, FACT_CELL | FACT_SURE | x)
+    }
+}
+
+@noinline fn note_repeat(c: *Checker, first: u32, n: u32) {
+    for k in first..first + n {
+        e := &c.entered[k]
+        e.lost = e.lost or !c.cells[e.cell].known
+    }
+}
+
+fn blame(c: *Checker, x: u32, call: DiagnosticKind) {
+    cell := &c.cells[x]
+    d := &c.diags[c.diags.len - 1]
+    if cell.ended_by == .limit {
+        d.kind = .nil_limit
+        return
+    }
+    if cell.ended_token == 0 or cell.ended_file != d.file {
+        return
+    }
+    d.kind = if cell.ended_by == .address then DiagnosticKind.nil_address_loop else DiagnosticKind(u16(call) + u16(cell.ended_by))
+    d.arg2 = cell.ended_token
+    d.origin_file = cell.ended_file
+    d.origin_token = cell.ended_token
+}
+
+@cold fn report_lost(c: *Checker, x: u32) {
+    cell := &c.cells[x]
+    report(c, cell.read.file, cell.read.token, .maybe_nil, u32(pointee(c, x)))
+    blame(c, x, .nil_call_loop)
+}
+
+fn lose_outside(c: *Checker, start: u32, first: u32, n: u32) {
+    for t in c.body.loops..u32(c.loops.len) {
+        target := &c.loops[t]
+        copies := target.block or target.marker == NO_SLOT
+        continued := target.continued_at > start
+        if continued and !copies {
+            for k in target.entered..target.entered + target.nentered {
+                c.entered[k].lost = c.entered[k].lost or c.cells[c.entered[k].cell].lost == start
+            }
+        }
+        for k in first..first + n {
+            fact := FACT_CELL | FACT_DROPPED | c.entered[k].cell
+            if c.entered[k].lost and target.broken_at > start {
+                c.paths.push(PathFact.{ .fact = fact, .join = target.loop })
+            }
+            if c.entered[k].lost and continued and copies {
+                c.paths.push(PathFact.{ .fact = fact, .join = target.next })
+            }
+        }
+    }
+    note_paths(c)
+}
+
+@noinline fn leave_entered(c: *Checker, start: u32, first: u32, n: u32, exact: bool) {
+    commit_read(c)
+    lost := false
+    for k in first..first + n {
+        e := c.entered[k]
+        key := FACT_CELL | e.cell
+        if e.lost and c.cells[e.cell].read.moment > start {
+            report_lost(c, e.cell)
+        }
+        if e.lost {
+            c.cells[e.cell].lost = start
+            lost = true
+        } else if e.sure {
+            c.cells[e.cell].read = e.read
+        }
+        if exact and is_narrowed(c, key | FACT_SURE) {
+            continue
+        }
+
+        if e.lost {
+            drop_narrow(c, key)
+        } else if e.sure and is_narrowed(c, key) and c.cells[e.cell].kept <= start {
+            check_narrow(c, key | FACT_SURE)
+        } else {
+            drop_narrow(c, key | FACT_SURE)
+        }
+    }
+    if lost {
+        lose_outside(c, start, first, n)
+    }
+    c.entered.resize(first)
+}
+
+@noinline fn check_exposed(c: *Checker, slot: u32, part: u32, token: u32) {
+    commit_read(c)
+    k := c.body.loops
+    while c.loops[k].block or c.loops[k].marker == NO_SLOT or slot >= c.loops[k].slots {
+        k += 1
+        if k == u32(c.loops.len) {
+            return
+        }
+    }
+
+    p := &c.cells[part]
+    if p.kept_below <= c.loops[k].start {
+        return
+    }
+    if p.read_below.moment > c.loops[k].start {
+        report(c, p.read_below.file, p.read_below.token, .nil_address_loop, u32(pointee(c, p.read_below.cell)), token)
+        c.cells[p.read_below.cell].read.moment = 0
+    }
+    p.exposed = CellRead.{ .cell = part, .moment = c.moment, .file = c.body.file, .token = token }
+    c.body.exposes = true
+}
+
+fn expose_slot(c: *Checker, slot: u32, whole: bool, token: u32) {
+    type := slot_at(c, slot).type
+    inside := is_memory_optional(c, type)
+    first := slot_at(c, slot).weight != WEIGHT_ADDRESSED
+    slot_at(c, slot).weight = WEIGHT_ADDRESSED
+    if whole and (inside or c.types[type].kind == TYPE_OPTIONAL) {
+        state := narrow_state(c, slot)
+        if state.* == NARROW_ON or state.* == NARROW_OFF and c.body.depth != 0 and is_hidden(c, slot) {
+            report_name(c, c.body.file, token, .code_narrowed, slot_at(c, slot).name, 0)
+        }
+        first = state.* != NARROW_SHARED
+        state.* = NARROW_SHARED
+    }
+    if !first or c.body.depth == 0 or c.body.ncells == 0 {
+        return
+    }
+
+    check_exposed(c, slot, if inside and !whole then value_part(c, slot) else slot_cell(c, slot), token)
+}
+
+fn origin_key(c: *Checker, o: Operand) -> u32 {
+    if is_place(o) {
+        return read_from(c, o)
+    }
+    v := if !is_value_type(o.type) or is_constant(o) then u32(IR_CONST) else if is_flagged(c, o) then pair_of(c, o).first else value_of(o)
+    if v & IR_CONST != 0 {
+        return NO_SLOT
+    }
+    op := c.body.code.ops[c.body.first + v]
+    if op.kind == .load {
+        return local_key(c, op.a)
+    }
+    return if op.kind == .load_at then cell_key(c, op.a) else NO_SLOT
+}
+
+@cold fn explain_nil(c: *Checker, file: u32, o: Operand) {
+    key := origin_key(c, o)
+    if key == NO_SLOT or c.diags[c.diags.len - 1].kind != .maybe_nil {
+        return
+    }
+    k := u32(c.facts.len)
+    while k > c.body.facts and c.facts[k - 1] & ~u32(FACT_PENDING) != key | FACT_DROPPED {
+        k -= 1
+    }
+    if k == c.body.facts {
+        return
+    }
+
+    x := if key < FACT_CELL then slot_cell(c, key) else key & (FACT_SURE - 1)
+    ahead := false
+    for i in c.body.loops..u32(c.loops.len) {
+        ahead = ahead or c.loops[i].start == c.cells[x].ended
+    }
+    blame(c, x, if ahead then DiagnosticKind.nil_call_loop else DiagnosticKind.nil_call)
+}

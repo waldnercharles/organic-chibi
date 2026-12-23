@@ -399,6 +399,13 @@ typedef struct
     u32 defers;
     Peers peers;
     u32 paths;
+    u32 start;
+    u32 slots;
+    u32 outer;
+    u32 entered;
+    u32 nentered;
+    u32 broken_at;
+    u32 continued_at;
 } Loop;
 
 typedef struct
@@ -408,6 +415,12 @@ typedef struct
     u32 exit;
     u32 next;
 } Break;
+
+typedef struct
+{
+    u32 slot;
+    u32 token;
+} DeferDrop;
 
 typedef struct
 {
@@ -425,6 +438,7 @@ typedef struct
     u32 drops;
     u32 ndrops;
     u32 name;
+    u32 outer_slots;
     bool open;
     bool reachable;
     bool ends;
@@ -551,7 +565,78 @@ typedef struct
     u32 paths;
     u8 *kinds;
     u32 placed_label;
+    u32 ncells;
+    u32 known;
+    u32 loads;
+    u32 dropped;
+    u32 entered;
+    u32 trusts;
+    u32 outer_slots;
+    u32 loop;
+    bool exposes;
+    bool filling;
 } Body;
+
+#define CELL_HEADS 1024
+
+typedef struct
+{
+    u32 cell;
+    u32 moment;
+    u32 file;
+    u32 token;
+} CellRead;
+
+typedef struct
+{
+    u8 kind;
+    u8 op;
+    u8 ended_by;
+    bool loose;
+    bool outside;
+    bool reads_outside;
+    bool known;
+    bool sure;
+    u32 loads;
+    u32 type;
+    u32 a;
+    u32 b;
+    u32 head;
+    u32 before;
+    u32 live;
+    u32 kept;
+    u32 kept_below;
+    CellRead read;
+    CellRead read_below;
+    u32 ended;
+    u32 ended_file;
+    u32 ended_token;
+    CellRead exposed;
+    u32 trusts;
+    u32 lost;
+} Cell;
+
+typedef struct
+{
+    u32 part;
+    u32 next;
+} Trust;
+
+typedef struct
+{
+    u32 cell;
+    CellRead read;
+    bool sure;
+    bool lost;
+} Entered;
+
+typedef struct
+{
+    u32 op;
+    u32 owner;
+    bool tested;
+    CellRead read;
+} Unsure;
 
 typedef struct
 {
@@ -779,11 +864,19 @@ typedef struct
     FinishedItems finished[4];
     u32 nunnamed;
     GROWABLE(PathFact) paths;
-    GROWABLE(u32) defer_drops;
+    GROWABLE(DeferDrop) defer_drops;
     GROWABLE(Untyped) untyped;
     GROWABLE(u8) narrowed;
     GROWABLE(PlacedKinds) placed_kinds;
     GROWABLE(HoleName) hole_names;
+    GROWABLE(Cell) cells;
+    u32 cell_heads[CELL_HEADS];
+    GROWABLE(u32) live;
+    GROWABLE(Trust) trusts;
+    GROWABLE(Entered) entered;
+    Unsure unsure;
+    u32 moment;
+    u32 writing;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

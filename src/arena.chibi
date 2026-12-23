@@ -51,7 +51,7 @@ fn use_chunk(a: *Arena, c: *ArenaChunk) {
 fn push_chunk(a: *Arena, need: u64) -> bool {
     c: ?*ArenaChunk = nil
     while a.free_list {
-        f := a.free_list
+        f: ?*ArenaChunk = a.free_list
         a.free_list = f!!.next
         if f.cap >= need {
             c = f

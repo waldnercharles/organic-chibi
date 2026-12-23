@@ -7515,6 +7515,130 @@ TEST_CASE(early_exits)
     return true;
 }
 
+static const char *const PLACE_FUNCTIONS[] = {
+    "cp_fields", "cp_small", "cp_globals", "cp_elements", "cp_walk", "cp_loops", "cp_held", "cp_filled", "cp_arguments", "cp_receivers", "cp_pointers", "cp_chains", "cp_values", "cp_copies",
+};
+
+static const CallCase PLACE_CASES[] = {
+    { "cp_fields", 0, 0, -1, 0 },
+    { "cp_fields", -1, -1, 318607575, 0 },
+    { "cp_fields", -1, -2, 317607574, 0 },
+    { "cp_fields", 1, 4, 3970501, 0 },
+    { "cp_fields", 1, 5, 4970502, 0 },
+    { "cp_fields", 1, 6, 5970503, 0 },
+    { "cp_fields", 3, 4, 4981502, 0 },
+    { "cp_small", 0, 0, 30, 0 },
+    { "cp_small", -1, 0, 11, 0 },
+    { "cp_small", 0, -1, 21, 0 },
+    { "cp_small", 0, 1, 20, 0 },
+    { "cp_small", -1, -1, 3, 0 },
+    { "cp_small", 2, -1, 1, 0 },
+    { "cp_small", 255, 1, 2, 0 },
+    { "cp_globals", 0, 0, -1, 0 },
+    { "cp_globals", -1, -1, 3192740, 0 },
+    { "cp_globals", -1, 3, 2580616, 0 },
+    { "cp_globals", 3, -1, 672736, 0 },
+    { "cp_globals", 3, 3, 60612, 0 },
+    { "cp_globals", 5, -1, 692738, 0 },
+    { "cp_globals", 5, 3, 80614, 0 },
+    { "cp_elements", 0, 0, 0, 0 },
+    { "cp_elements", 0, -1, 48113054, 0 },
+    { "cp_elements", 0, 1, 4, 0 },
+    { "cp_elements", 1, 0, 2, 0 },
+    { "cp_elements", -1, 1, 2033256, 0 },
+    { "cp_elements", 0, 2, 153, 0 },
+    { "cp_elements", 1, -1, 1775716241, 0 },
+    { "cp_walk", 0, 0, 0, 0 },
+    { "cp_walk", 0, -1, 255, 0 },
+    { "cp_walk", 0, 1, 16, 0 },
+    { "cp_walk", 0, -2, 239, 0 },
+    { "cp_walk", 0, 2, 32, 0 },
+    { "cp_walk", -1, 2, 135168, 0 },
+    { "cp_walk", 0, 3, 48, 0 },
+    { "cp_loops", 0, 0, -1, 0 },
+    { "cp_loops", -1, -1, 108661, 0 },
+    { "cp_loops", -1, -2, 108261, 0 },
+    { "cp_loops", 3, -1, 102399, 0 },
+    { "cp_loops", -1, 4, 41259, 0 },
+    { "cp_loops", 3, -2, 101999, 0 },
+    { "cp_loops", -1, 6, 42859, 0 },
+    { "cp_held", 0, 0, -1, 0 },
+    { "cp_held", -1, -1, 296076, 0 },
+    { "cp_held", -1, 1, 48014, 0 },
+    { "cp_held", 1, -1, 218070, 0 },
+    { "cp_held", 1, 1, 34008, 0 },
+    { "cp_held", 1, 3, 42010, 0 },
+    { "cp_held", 3, -1, 268072, 0 },
+    { "cp_filled", 0, 0, 51200, 0 },
+    { "cp_filled", -1, 0, 16153855, 0 },
+    { "cp_filled", 0, -1, 1846015, 0 },
+    { "cp_filled", 0, 1, 307200, 0 },
+    { "cp_filled", 0, -2, 1587454, 0 },
+    { "cp_filled", -2, 1, 281854, 0 },
+    { "cp_filled", -2, -2, 1561854, 0 },
+    { "cp_arguments", 0, 0, 102, 0 },
+    { "cp_arguments", -1, 0, 255102, 0 },
+    { "cp_arguments", 0, -1, -1, 0 },
+    { "cp_arguments", 0, 1, 103, 0 },
+    { "cp_arguments", 1, 0, 1102, 0 },
+    { "cp_arguments", -2, 0, 254102, 0 },
+    { "cp_arguments", 0, -2, 356, 0 },
+    { "cp_receivers", 0, 0, 215, 0 },
+    { "cp_receivers", -1, 0, 39, 0 },
+    { "cp_receivers", 0, -1, 32655, 0 },
+    { "cp_receivers", 0, 1, 279, 0 },
+    { "cp_receivers", 1, 0, 19447, 0 },
+    { "cp_receivers", 1, -1, 32623, 0 },
+    { "cp_receivers", 1, 1, 19511, 0 },
+    { "cp_pointers", 0, 0, -1, 0 },
+    { "cp_pointers", -1, -1, 3186464, 0 },
+    { "cp_pointers", -1, -2, 3176465, 0 },
+    { "cp_pointers", 1, 4, 40098, 0 },
+    { "cp_pointers", 3, 4, 50201, 0 },
+    { "cp_pointers", 3, 5, 60200, 0 },
+    { "cp_pointers", 3, 6, 70199, 0 },
+    { "cp_chains", 0, 0, -1, 0 },
+    { "cp_chains", 0, -1, 16383, 0 },
+    { "cp_chains", -1, -1, 130815, 0 },
+    { "cp_chains", -2, -1, 130303, 0 },
+    { "cp_chains", -2, -2, 130302, 0 },
+    { "cp_chains", -1, 4, 130564, 0 },
+    { "cp_chains", -1, 5, 130565, 0 },
+    { "cp_values", 0, 0, -506500, 0 },
+    { "cp_values", -1, 0, 6393772, 0 },
+    { "cp_values", 0, -1, -506728, 0 },
+    { "cp_values", 1, 0, 93502, 0 },
+    { "cp_values", -2, 0, -506229, 0 },
+    { "cp_values", 0, 2, -506498, 0 },
+    { "cp_values", 1, 2, 93504, 0 },
+    { "cp_copies", 0, 0, -1, 0 },
+    { "cp_copies", -1, -1, 1563263, 0 },
+    { "cp_copies", -1, -2, 1563262, 0 },
+    { "cp_copies", 1, 4, 100005, 0 },
+    { "cp_copies", 1, 5, 100006, 0 },
+    { "cp_copies", 1, 6, 100007, 0 },
+    { "cp_copies", 3, 4, 301006, 0 },
+};
+
+TEST_CASE(checked_places)
+{
+    Program p;
+    REQUIRE(build(&p, CHECKED_PLACES));
+    catch_traps();
+    for (size_t i = 0; i < sizeof PLACE_CASES / sizeof PLACE_CASES[0]; i++) {
+        const CallCase t = PLACE_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, PLACE_FUNCTIONS, sizeof PLACE_FUNCTIONS / sizeof PLACE_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -8359,6 +8483,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(unnamed_members);
     RUN_TEST_CASE(checked_optionals);
     RUN_TEST_CASE(early_exits);
+    RUN_TEST_CASE(checked_places);
 }
 
 #else

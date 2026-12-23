@@ -473,7 +473,7 @@ fn is_hidden(c: *Checker, slot: u32) -> bool {
         slot := u32(binding & 0xFFFFFFFF)
         known := is_narrowed(c, slot)
         if next == .addr and known or c.body.depth != 0 and (known or is_hidden(c, slot)) {
-            report(c, file, f.nodes.tokens[i - 1], .code_narrowed)
+            report_name(c, file, f.nodes.tokens[i - 1], .code_narrowed, slot_at(c, slot).name, 0)
         } else if next == .addr {
             narrow_state(c, slot).* = NARROW_NEVER
         }
