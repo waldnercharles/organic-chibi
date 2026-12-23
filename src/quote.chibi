@@ -472,33 +472,51 @@ fn misplaced_members(kind: CodeKind) -> DiagnosticKind {
     return if kind == .struct_members then DiagnosticKind.code_struct_members else if kind == .enum_members then DiagnosticKind.code_enum_members else DiagnosticKind.code_union_members
 }
 
-@noinline fn place_walk(c: *Checker, decl: u32, handle: u32, token: u32, parent: NodeKind) {
+fn placed_kinds(c: *Checker, v: CodeValue, parent: NodeKind) -> [*]NodeKind {
+    if c.placed_kinds.len < int(c.place_depth) {
+        c.placed_kinds.resize(int(c.place_depth))
+    }
+    kinds := &c.placed_kinds[c.place_depth - 1]
+    kinds.clear()
+    kinds.push_all(c.files[v.file].nodes.kinds[v.begin..v.end])
+    kinds.push(parent)
+    return kinds.ptr - int(v.begin)
+}
+
+@noinline fn place_walk(c: *Checker, decl: u32, handle: u32, token: u32, parent: u32) {
     v := c.codes[handle - 1]
     file := c.body.file
     code := c.body.code
     nlines := code.lines.len
     defer_lines := c.defer_code.lines.len
-    kinds := c.files[v.file].nodes.kinds
-    saved := kinds[v.end]
+    holes := c.hole_names.len
+    kinds := c.body.kinds
+    label := c.body.placed_label
     placing := c.placing
+    after := if v.kind == .expr and parent != 0 then kinds[parent] else NodeKind.none
     if in_body(c) {
-        check_placed_writes(c, v.file, v.begin, v.end, if v.kind == .expr then parent else NodeKind.none)
+        check_placed_writes(c, v.file, v.begin, v.end, after)
     }
 
     foreign := v.file != file and in_body(c)
     if foreign {
         mark_slot_file(c, v.file)
     }
+    if after == .break_value {
+        c.body.placed_label = break_label(c, file, parent)
+    }
     c.placing = handle
     c.place_depth += 1
-    c.body.file = v.file
+    enter_file(c, v.file)
     if v.kind == .expr {
-        kinds[v.end] = parent
+        c.body.kinds = placed_kinds(c, v, after)
     }
     c.stack.reserve(int(v.end - v.begin + 1))
     walk(c, decl, v.begin, v.end)
-    kinds[v.end] = saved
+    restore_holes(c, holes)
     c.body.file = file
+    c.body.kinds = kinds
+    c.body.placed_label = label
     c.place_depth -= 1
     c.placing = placing
     if foreign {
@@ -515,7 +533,7 @@ fn misplaced_members(kind: CodeKind) -> DiagnosticKind {
     }
 }
 
-@noinline fn place_code(c: *Checker, decl: u32, handle: u32, token: u32, parent: NodeKind, statement: bool) -> Operand {
+@noinline fn place_code(c: *Checker, decl: u32, handle: u32, token: u32, parent: u32, statement: bool) -> Operand {
     file := c.body.file
     if handle == 0 {
         if !statement {
@@ -623,7 +641,7 @@ fn open_members(c: *Checker) -> CodeKind {
     }
 
     first := u32(c.scratch.len)
-    place_walk(c, decl, h, token, .none)
+    place_walk(c, decl, h, token, 0)
     if v.file != c.body.home {
         for k in first..c.scratch.len {
             c.scratch[k].node = site
@@ -633,24 +651,24 @@ fn open_members(c: *Checker) -> CodeKind {
 }
 
 @noinline fn place_operand(c: *Checker, decl: u32, last: u32, token: u32, v: Operand) -> Operand {
-    parent := c.files[c.body.file].nodes.kinds[last + 1]
+    parent := c.body.kinds[last + 1]
     if parent == .member_code {
         return place_members(c, decl, last, token, v)
     }
     h := code_handle(c, v)
     statement := parent == .expr_stmt and (h == 0 or c.codes[h - 1].kind != .expr)
-    return place_code(c, decl, h, token, parent, statement)
+    return place_code(c, decl, h, token, last + 1, statement)
 }
 
 @noinline fn site_value(c: *Checker, decl: u32, node: u32, last: u32) -> Operand {
-    f := c.files[c.body.file]
-    token := f.nodes.tokens[node]
+    token := c.files[c.body.file].nodes.tokens[node]
+    parent := c.body.kinds[last + 1]
     k := code_entry(c, c.placing, node)
     if k == NO_SLOT {
-        return if f.nodes.kinds[last + 1] == .expr_stmt then Operand.{ .type = .void } else poison
+        return if parent == .expr_stmt then Operand.{ .type = .void } else poison
     }
     v := c.code_entries[k].value
-    return if v.type == .code or f.nodes.kinds[last + 1] == .member_code then place_operand(c, decl, last, token, v) else v
+    return if v.type == .code or parent == .member_code then place_operand(c, decl, last, token, v) else v
 }
 
 @noinline fn place_hole(c: *Checker, decl: u32, node: u32) -> u32 {
@@ -661,7 +679,7 @@ fn open_members(c: *Checker) -> CodeKind {
         _ = place_members(c, decl, node, f.nodes.tokens[node], c.code_entries[k].value)
         return end + 1
     }
-    f.tokens.ids[f.nodes.tokens[node]] = if k != NO_SLOT then c.code_entries[k].value.ref else 0
+    name_hole(c, c.body.file, f.nodes.tokens[node], if k != NO_SLOT then c.code_entries[k].value.ref else 0)
     return end
 }
 
@@ -675,7 +693,7 @@ fn open_members(c: *Checker) -> CodeKind {
     if h != 0 and in_body(c) and kinds[node] == .comptime_for_start and quote_jumps(kinds, c.codes[h - 1].begin, end) {
         place_copies(c, decl, h, token)
     } else {
-        _ = place_code(c, decl, h, token, .none, true)
+        _ = place_code(c, decl, h, token, 0, true)
     }
     if in_body(c) {
         push(c, token, OPERAND_STMT, 0)
@@ -690,7 +708,7 @@ fn open_members(c: *Checker) -> CodeKind {
     v := c.codes[list - 1]
     for k in v.first..v.first + v.count {
         open_copy(c, loop, reachable)
-        _ = place_code(c, decl, code_handle(c, c.code_entries[k].value), token, .none, true)
+        _ = place_code(c, decl, code_handle(c, c.code_entries[k].value), token, 0, true)
         emit(c, .end)
         reachable = c.body.reachable
     }

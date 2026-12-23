@@ -21014,6 +21014,33 @@ static const Case COMPILE_TIME[] = {
       "fn pick is overloaded\n"
       "fn use(a: int, b: int) -> int\n"
       "fn scaled($N = 2)(x: code) -> code\n" },
+    { "fn builders(prefix: string) -> code {\n"
+      "    return $code {\n"
+      "        fn $(prefix, \"_plus\")(v: code, k: int) -> code {\n"
+      "            return $code($v + $k + PREFIX_LEN)\n"
+      "        }\n"
+      "        fn $(prefix, \"_getter\")(field: string) -> code {\n"
+      "            return $code {\n"
+      "                fn $(\"get_\", field)(p: Point) -> int {\n"
+      "                    return p.$nope\n"
+      "                }\n"
+      "            }\n"
+      "        }\n"
+      "    }\n"
+      "}\n"
+      "$builders(\"num\")\n"
+      "$num_getter(\"x\")\n"
+      "fn use(nope: int) -> int {\n"
+      "    return $num_plus(a, 10) * 1000 + get_x(p)\n"
+      "}\n",
+      "a:4:36: unknown name `PREFIX_LEN`\n"
+      "a:9:31: unknown name `nope`\n"
+      "a:18:22: unknown name `a`\n"
+      "a:18:44: unknown name `p`\n"
+      "fn builders(prefix: string) -> code\n"
+      "fn use(nope: int) -> int\n"
+      "fn num_plus(v: code, k: int) -> code\n"
+      "fn num_getter(field: string) -> code\n" },
 };
 
 static const Case META[] = {

@@ -492,6 +492,15 @@ typedef struct
 
 typedef struct
 {
+    u32 file;
+    u32 token;
+    u32 name;
+} HoleName;
+
+typedef GROWABLE(u8) PlacedKinds;
+
+typedef struct
+{
     IrCode *code;
     u32 first;
     u32 first_extra;
@@ -534,6 +543,8 @@ typedef struct
     u32 untyped;
     u32 round;
     u32 paths;
+    u8 *kinds;
+    u32 placed_label;
 } Body;
 
 typedef struct
@@ -764,6 +775,8 @@ typedef struct
     GROWABLE(u32) defer_drops;
     GROWABLE(Untyped) untyped;
     GROWABLE(u8) narrowed;
+    GROWABLE(PlacedKinds) placed_kinds;
+    GROWABLE(HoleName) hole_names;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

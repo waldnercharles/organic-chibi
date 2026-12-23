@@ -7207,7 +7207,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     decl := c_naming_decl(c, imp.file, imp.rename)
     named := false
     if decl != 0 {
-        outer := begin_body(c, decl, .none)
+        outer := begin_body(c, decl, .none, c.files[imp.file].nodes.kinds)
         c.body.file = imp.file
         c.body.home = imp.file
         named = c_run_naming(c, imp, decl)

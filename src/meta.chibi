@@ -209,7 +209,7 @@ fn type_naming(c: *Checker, file: u32, node: u32) -> u32 {
     if d[decl].kind == DECL_CONST and d[decl].root == node + 1 and d[decl].file == file {
         return decl
     }
-    return if d[decl].kind == DECL_FN and c.files[file].nodes.kinds[node + 1] == .return_value then NAME_BY_CALL else 0
+    return if d[decl].kind == DECL_FN and c.body.kinds[node + 1] == .return_value then NAME_BY_CALL else 0
 }
 
 @noinline fn shape_name(c: *Checker, decl: u32) -> NameId {
