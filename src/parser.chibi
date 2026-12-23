@@ -1841,23 +1841,21 @@ fn parse_defer(p: *Parser) -> void {
 }
 
 @noinline fn parse_dollar_param(p: *Parser) -> bool {
-    name := p.pos + 1
-    if p.tokens.kinds[p.pos] != .dollar or p.tokens.kinds[name] != .ident {
+    dollar := p.pos
+    name := dollar + 1
+    if p.tokens.kinds[dollar] != .dollar or p.tokens.kinds[name] != .ident {
         parser_fail(p, "expected a parameter name")
         return false
     }
     p.dollar_params = true
     p.pos = name + 1
-    if p.tokens.kinds[p.pos] == .colon {
-        p.pos += 1
-        parse_type(p)
-        parser_emit(p, .param_type, name)
+    parser_emit(p, .comptime_param_start, dollar)
+    if p.tokens.kinds[p.pos] in .{.colon, .dassign} {
+        parse_binding_after(p, param_nodes, name)
     } else {
         parser_emit(p, .param, name)
     }
-    if p.tokens.kinds[p.pos] in .{.eq, .dassign} {
-        parser_fail(p, "a `$` parameter can't have a default value yet")
-    }
+    parser_emit(p, .comptime_param, dollar)
     return !p.error
 }
 
@@ -1878,6 +1876,9 @@ fn parse_params(p: *Parser, variadic: bool) {
             return
         }
         if p.tokens.kinds[p.pos] != .ident {
+            if variadic and p.tokens.kinds[p.pos] == .dollar {
+                parser_fail(p, "an `extern fn` can't have a `$` parameter, since C compiled one copy of it")
+            }
             if !parse_dollar_param(p) or p.tokens.kinds[p.pos] != .comma {
                 return
             }

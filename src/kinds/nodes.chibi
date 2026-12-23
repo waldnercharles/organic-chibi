@@ -249,6 +249,8 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "where_start", .shape = .node },
     .{ .name = "type_params", .shape = .list, .start = "type_params_start", .label = "params" },
     .{ .name = "type_params_start", .shape = .node },
+    .{ .name = "comptime_param", .shape = .list, .start = "comptime_param_start", .label = "$" },
+    .{ .name = "comptime_param_start", .shape = .node },
     .{ .name = "type_expr", .shape = .list, .start = "type_expr_start", .label = "type" },
     .{ .name = "type_expr_start", .shape = .node },
     .{ .name = "comptime_if", .shape = .list, .start = "comptime_if_start", .label = "$if" },
