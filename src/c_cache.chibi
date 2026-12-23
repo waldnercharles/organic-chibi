@@ -130,7 +130,7 @@ fn c_open_cache(c: *Checker, cache: *CCache) -> bool {
     }
     root := getenv("XDG_CACHE_HOME")
     inside: cstring = "chibi/c"
-    if !root or root!!.* != '/' {
+    if !root or root.* != '/' {
         root = getenv("HOME")
         inside = ".cache/chibi/c"
     }

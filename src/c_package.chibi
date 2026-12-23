@@ -368,7 +368,7 @@ fn names_c(c: *Checker, file: u32, id: u32) -> bool {
     grow_named(c)
     decl := c.named[name].decl
     if decl == 0 {
-        report(c, file, token, .no_package_member, u32(NameId.c), 0)
+        report(c, file, token, .no_package_member, u32(NameId.c))
         return poison
     }
     c.c_member = resolve_decl(c, file, node + 1, token, decl)

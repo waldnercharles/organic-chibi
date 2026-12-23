@@ -5914,7 +5914,7 @@ fn c_report(c: *Checker, k: u32, text: [*]u8, n: u64) {
     copy[0:n] = text[0:n]
     message := names_intern(c.names, copy, u32(n))
     grow_named(c)
-    report(c, imp.file, imp.path, .c_import, u32(message), 0)
+    report(c, imp.file, imp.path, .c_import, u32(message))
 }
 
 fn c_report_failure(c: *Checker, k: u32, text: [*]u8, n: u64) {
@@ -6077,7 +6077,7 @@ fn c_run_clang(c: *Checker, k: u32, clang: [*]u8, headers: []string, out: *COutp
         c_report(c, k, "can't run clang", 15)
         return false
     }
-    out.text = c_read_all(pipe!!, &out.size)
+    out.text = c_read_all(pipe, &out.size)
     failed := pclose(pipe) != 0
     written := fopen(log[0..].ptr, "r")!!
     out.log = c_read_all(written, &out.log_size)
@@ -6105,7 +6105,7 @@ fn c_import_macros(c: *Checker, r: *CReader, k: u32, clang: [*]u8) -> bool {
         c_report(c, k, "can't write the file of macros for clang", 40)
         return false
     }
-    w := Writer.{ .file = f!! }
+    w := Writer.{ .file = f }
     c_write_probe(r, &w)
     flush(&w)
     _ = fclose(f)
@@ -6130,7 +6130,7 @@ fn c_import_macros(c: *Checker, r: *CReader, k: u32, clang: [*]u8) -> bool {
     size: u64 = 0
     text: ?[*]u8 = nil
     if pipe {
-        text = c_read_all(pipe!!, &size)
+        text = c_read_all(pipe, &size)
         _ = pclose(pipe)
     }
     _ = remove(path[0..].ptr)
@@ -6138,7 +6138,7 @@ fn c_import_macros(c: *Checker, r: *CReader, k: u32, clang: [*]u8) -> bool {
         c_report(c, k, "can't run clang", 15)
         return false
     }
-    src := c_padded(c, text!!, size)
+    src := c_padded(c, text, size)
     free(text)
 
     last := c_macros(r, src, size)
@@ -7061,14 +7061,14 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         reason := "an import takes a C header, whose name ends in `.h`; write one that includes this file"
         message := names_intern(c.names, reason.ptr, u32(reason.len))
         grow_named(c)
-        report(c, file, path, .c_import, u32(message), 0)
+        report(c, file, path, .c_import, u32(message))
         return true
     }
     if ending != ".h" {
         return false
     }
     if refused {
-        report(c, file, tokens[root], .unsupported, 0, 0)
+        report(c, file, tokens[root], .unsupported)
         return true
     }
     prefix: u32 = 0
@@ -7078,7 +7078,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         option := names_get(c.names, NameId(f.tokens.ids[path + 3]))
         named := f.tokens.kinds[path + 5] == .ident
         if option.text[0:option.len] != (if named then "name" else "prefix") {
-            report(c, file, path + 3, .c_option, 0, 0)
+            report(c, file, path + 3, .c_option)
             return true
         }
         if named {
@@ -7093,7 +7093,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     }
     name := node_name(c, file, root)
     if is_builtin_type_name(name) {
-        report(c, file, tokens[root], .reserved, 0, 0)
+        report(c, file, tokens[root], .reserved)
         return true
     }
     c.c_imports.push(CImport.{ .file = file, .token = tokens[root], .path = path, .prefix = prefix, .nprefixes = nprefixes, .rename = rename, .name = name })
@@ -7127,7 +7127,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         fits = params[0] == 2 and TypeId(params[1]) == .string and TypeId(params[2]) == c.c_kind and c.types[d[decl].type].arg1 == u64(TypeId.string)
     }
     if !fits {
-        report(c, file, token, .c_name_fn, 0, 0)
+        report(c, file, token, .c_name_fn)
     }
     return fits
 }
@@ -7155,7 +7155,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         item.visible = .none
     } else if !eval_valid(e, result[0], result[1]) {
         failure = EVAL_ACCESS
-        report(c, imp.file, imp.rename, .eval_escape, 0, 0)
+        report(c, imp.file, imp.rename, .eval_escape)
     } else {
         text := bitcast([*]u8, result[0])
         name = kept_name(c, text, u32(result[1]))
@@ -7170,7 +7170,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     c.eval_used = mark
 
     if failure != 0 and failure != EVAL_REPORTED {
-        report(c, imp.file, imp.rename, kind, if kind == .c_naming then function else u32(name), 0)
+        report(c, imp.file, imp.rename, kind, if kind == .c_naming then function else u32(name))
         c.diags[c.diags.len - 1].name = item.name
     }
     return failure == 0
@@ -7236,11 +7236,11 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     if owner.rename != 0 {
         for item in owner.items {
             if item.name == id and item.member != .none {
-                report(c, file, token, .c_renamed, u32(item.member), 0)
+                report(c, file, token, .c_renamed, u32(item.member))
                 return
             }
             if item.name == id and item.visible == .none {
-                report(c, file, token, .c_hidden, c.files[owner.file].tokens.ids[owner.rename], 0)
+                report(c, file, token, .c_hidden, c.files[owner.file].tokens.ids[owner.rename])
                 return
             }
         }
@@ -7252,18 +7252,18 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
             if text != 0 and u32(item.name) == text and item.member != .none {
                 name := c_kept_name(c, &p, item.member)
                 grow_named(c)
-                report(c, file, token, .c_renamed, u32(name), 0)
+                report(c, file, token, .c_renamed, u32(name))
                 return
             }
         }
     }
-    report(c, file, token, .no_package_member, u32(imp.name), 0)
+    report(c, file, token, .no_package_member, u32(imp.name))
 }
 
 @noinline fn c_import_member(c: *Checker, file: u32, node: u32, k: u32) -> Operand {
     f := c.files[file]
     if f.nodes.kinds[node + 1] != .field {
-        report(c, file, f.nodes.tokens[node], .package_value, 0, 0)
+        report(c, file, f.nodes.tokens[node], .package_value)
         return poison
     }
     imp := &c.c_imports[k]
@@ -7275,7 +7275,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         if owner.naming == .waiting {
             c_name_members(c, imp.key)
         } else if owner.naming == .running {
-            report(c, file, f.nodes.tokens[node], .cycle_through, c.files[owner.file].tokens.ids[owner.rename], 0)
+            report(c, file, f.nodes.tokens[node], .cycle_through, c.files[owner.file].tokens.ids[owner.rename])
         }
         if owner.naming != .done {
             return poison
@@ -7290,14 +7290,14 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     }
     m := c.members[slot]
     if m.value == 0 and m.node & C_AMBIGUOUS != 0 {
-        report(c, file, token, .c_ambiguous, m.node & ~C_AMBIGUOUS, 0)
+        report(c, file, token, .c_ambiguous, m.node & ~C_AMBIGUOUS)
         return poison
     }
     if m.value == 0 {
         reason := STUB_TEXTS[if m.node < NSTUBS then m.node else 0]
         id := if m.node >= NSTUBS then NameId(m.node - NSTUBS) else names_intern(c.names, reason.ptr, u32(reason.len))
         grow_named(c)
-        report(c, file, token, .c_stub, u32(id), 0)
+        report(c, file, token, .c_stub, u32(id))
         return poison
     }
     c.c_member = resolve_decl(c, file, node + 1, token, m.value)
