@@ -930,9 +930,19 @@ Counted with libclang over the libraries' own programs, one argument at a time, 
 | raylib's examples | 227 | 32 | 49 | 8 | 21 |
 | Box2D's tests and benchmarks | 26 | 6 | 14 | 10 | 35 |
 
-GLFW's is `glfwCreateWindow(640, 480, "title", NULL, NULL)`, the call that opens a window. miniaudio's are `ma_engine_init(NULL, &engine)` and `ma_device_init(NULL, &config, &device)`, raylib's is `LoadShader(NULL, "glow.fs")`, and SDL's is mostly `SDL_RenderTexture(renderer, texture, NULL, NULL)`. Some of miniaudio's and Box2D's programs include headers that weren't there, so their counts are a floor. cel-shooter passes five NULLs in four SDL calls, `SDL_CreateRenderer(window, nil)` first, so it can't import SDL3 in place of its hand-written `sdl.chibi` yet.
+GLFW's is `glfwCreateWindow(640, 480, "title", NULL, NULL)`, the call that opens a window. miniaudio's are `ma_engine_init(NULL, &engine)` and `ma_device_init(NULL, &config, &device)`, raylib's is `LoadShader(NULL, "glow.fs")`, and SDL's is mostly `SDL_RenderTexture(renderer, texture, NULL, NULL)`. Some of miniaudio's and Box2D's programs include headers that weren't there, so their counts are a floor. cel-shooter passes five NULLs in four SDL calls, as in `SDL_CreateRenderer(window, nil)`.
 
-**A program can't work around the NULL.** `nil` is "never nil" there, a pointer that may be nil needs a check first, and `bitcast` traps on nil. What's left is `chibi c-header`, a `?` on each such parameter in the file it writes, and the same edits after each new version. An array has a way around, `&points[0]`.
+**The way around a NULL is to declare the function again.** `nil` is "never nil" there, a pointer that may be nil needs a check first, and `bitcast` traps on nil. But a program may declare the function itself beside the import, with `?` where it passes NULL:
+
+```chibi
+const sdl := import "SDL3/SDL.h"
+
+extern fn SDL_CreateRenderer(window: *sdl.SDL_Window, name: ?cstring) -> ?*sdl.SDL_Renderer
+```
+
+That's one such line for each function, copied from the header by hand, and nothing compares it with the header again. (Until 2026-12-22 this section said that no way around exists.) An array has a cheaper one, `&points[0]`.
+
+**Tried on a copy of cel-shooter, 2026-12-22.** The import takes the place of all 125 lines of `sdl.chibi`, with four such lines for the five NULLs. 87 lines of the game changed, most of them for C's own names and types, such as `sdl.SDL_SCANCODE_UP` for `.up` and `*sdl.SDL_Renderer` for `*u8`. The game draws the same picture, and its window loop runs on SDL's dummy display. An array that C returns is `?*bool`, so `SDL_GetKeyboardState`'s is indexed through `bitcast([*]bool, keys!!)`.
 
 ### NULL
 
@@ -949,7 +959,7 @@ fn open(fullscreen: bool) -> *glfw.GLFWwindow {
 
 The fifth line means its two NULLs. The sixth is a mistake: `window` is NULL when GLFW couldn't open one.
 
-- **N-A. As now.** Both lines are errors, and the fifth has no way around in the program.
+- **N-A. As now.** Both lines are errors, and the fifth needs a declaration of the program's own.
 - **N-B. A NULL that the call writes.** Where the header says nothing, the parameter takes `nil`, an `if` with a `nil` arm, and `monitor ?? nil`, which reads "the monitor, or else nil". A pointer that may be nil and doesn't say so stays an error, so the sixth line is caught.
 - **N-C. Any pointer.** Where the header says nothing, the parameter is `?*T`. Both lines compile, and the mistake shows when the program runs.
 

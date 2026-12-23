@@ -39,7 +39,7 @@ cel-shooter's film pass softens, grades and grains a 960×720 frame. Millisecond
 | plus the instructions of x86-64-v2 | **4.6** | **3.9** |
 | x86-64-v3 (AVX2) in place of v2 | 3.5 | 2.7 |
 
-With GCC 13.3 in an Ubuntu 24.04 container the first row is 14.4 and the bold one 5.0.
+With GCC 13.3 in an Ubuntu 24.04 container the first row is 14.4 and the bold one 5.0. The whole game, 20 simulated seconds without a window, takes 5.0 s in place of 7.1 s with the flag its Makefile already passes, and 18.2 s without it.
 
 GCC vectorizes at `-O2` only where it needs no check at run time ("very-cheap" in [its options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)). When a loop reads one array and writes another, GCC has to test first that the two don't overlap, so it left those loops alone. `-O3` allows the test and gives the same 6.0 ms, but takes 26% longer on the compiler's own C, where the one setting takes 0.1% longer.
 
