@@ -68,28 +68,26 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
         }
     }
 
-    {
-        i := begin
-        while i < end {
-            k := kinds[i]
-            if k == .comptime_start {
-                i = closing_node(kinds, i, .comptime_start, .comptime, .comptime)
-            } else if k == .hole_start {
-                i = closing_node(kinds, i, .hole_start, .hole, .hole)
-            } else if k == .quote_start {
-                i = closing_node(kinds, i, .quote_start, .quote, .quote_expr)
-            } else if k == .comptime_for_start {
-                i = for_value_node(kinds, i)
-            } else if k in .{.comptime_if_start, .comptime_else_if, .comptime_switch_start, .comptime_case} {
-                i = choice_then(kinds, i)
-            } else if k == .name {
-                id := f.tokens.ids[tokens[i]]
-                if u32(c.named[id].binding >> 32) == c.body.owner and c.named[id].bound == 0 {
-                    report(c, file, tokens[i], .quote_local)
-                }
+    at := begin
+    while at < end {
+        k := kinds[at]
+        if k == .comptime_start {
+            at = closing_node(kinds, at, .comptime_start, .comptime, .comptime)
+        } else if k == .hole_start {
+            at = closing_node(kinds, at, .hole_start, .hole, .hole)
+        } else if k == .quote_start {
+            at = closing_node(kinds, at, .quote_start, .quote, .quote_expr)
+        } else if k == .comptime_for_start {
+            at = for_value_node(kinds, at)
+        } else if k in .{.comptime_if_start, .comptime_else_if, .comptime_switch_start, .comptime_case} {
+            at = choice_then(kinds, at)
+        } else if k == .name {
+            id := f.tokens.ids[tokens[at]]
+            if u32(c.named[id].binding >> 32) == c.body.owner and c.named[id].bound == 0 {
+                report(c, file, tokens[at], .quote_local)
             }
-            i += 1
         }
+        at += 1
     }
 
     for i in begin..end {

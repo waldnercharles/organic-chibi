@@ -459,7 +459,7 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
             write_bytes(s.out, format + (op >> 8 & 4095), u64(op >> 20))
             continue
         }
-        sw507: switch i32(op & 255) {
+        switch i32(op & 255) {
             'o' => {
                 put_operand(s, u32(args[ap]))
                 ap += 1
@@ -486,29 +486,20 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                 ap += 1
             }
             'D' => {
-                {
-                    v := bitcast(int, args[ap])
-                    ap += 1
-                    put_signed(s.out, v)
-                    break sw507
-                }
+                v := bitcast(int, args[ap])
+                ap += 1
+                put_signed(s.out, v)
             }
             'F' => {
-                {
-                    v := bitcast(f64, args[ap])
-                    ap += 1
-                    put_hex_float(s.out, v, "")
-                    break sw507
-                }
+                v := bitcast(f64, args[ap])
+                ap += 1
+                put_hex_float(s.out, v, "")
             }
             'k' => {
-                {
-                    bits := args[ap]
-                    ap += 1
-                    put_constant(s, bits, TypeId(args[ap]))
-                    ap += 1
-                    break sw507
-                }
+                bits := args[ap]
+                ap += 1
+                put_constant(s, bits, TypeId(args[ap]))
+                ap += 1
             }
             'c' => {
                 write_cstring(s.out, bitcast([*]u8, args[ap]))
@@ -533,14 +524,11 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                 ap += 1
             }
             'L' => {
-                {
-                    at := u32(args[ap])
-                    ap += 1
-                    s.labels[at] = 1
-                    write(s.out, "L")
-                    write_u64(s.out, at)
-                    break sw507
-                }
+                at := u32(args[ap])
+                ap += 1
+                s.labels[at] = 1
+                write(s.out, "L")
+                write_u64(s.out, at)
             }
             '%' => {
                 write_byte(s.out, '%')
@@ -593,14 +581,12 @@ fn put_declaration(s: *Source, type: TypeId, tag: u8, id: u32) {
         write_byte(s.out, tag)
         write_u64(s.out, id)
     }
-    {
-        t := type
-        while c.types[t].kind == TYPE_ARRAY {
-            write(s.out, "[")
-            write_u64(s.out, c.types[t].arg1)
-            write(s.out, "]")
-            t = TypeId(c.types[t].arg0)
-        }
+    t := type
+    while c.types[t].kind == TYPE_ARRAY {
+        write(s.out, "[")
+        write_u64(s.out, c.types[t].arg1)
+        write(s.out, "]")
+        t = TypeId(c.types[t].arg0)
     }
 }
 
@@ -790,19 +776,17 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
     write(s.out, "(void *ctx")
 
     slots := s.code.slots.ptr + fn_.first_slot
-    {
-        p: u32 = 0
-        while p < fn_.nparams {
-            write(s.out, ", ")
-            if c.types[slots[p].type].kind == TYPE_ARRAY {
-                put_object_type(s, slots[p].type)
-                write_byte(s.out, ' ')
-                put_slot_name(s, p)
-            } else {
-                put_declaration(s, slots[p].type, 'n', p)
-            }
-            p += if c.types[slots[p].type].kind == TYPE_SLICE then 2 else 1
+    p: u32 = 0
+    while p < fn_.nparams {
+        write(s.out, ", ")
+        if c.types[slots[p].type].kind == TYPE_ARRAY {
+            put_object_type(s, slots[p].type)
+            write_byte(s.out, ' ')
+            put_slot_name(s, p)
+        } else {
+            put_declaration(s, slots[p].type, 'n', p)
         }
+        p += if c.types[slots[p].type].kind == TYPE_SLICE then 2 else 1
     }
     write_byte(s.out, ')')
 }
@@ -845,14 +829,12 @@ fn put_c_global(s: *Source, decl: u32) {
     put_stored_type(s, c_source_element_of(c, type))
     write_byte(s.out, ' ')
     put_c_name(s, decl)
-    {
-        t := type
-        while c.types[t].kind == TYPE_ARRAY {
-            write(s.out, "[")
-            write_u64(s.out, c.types[t].arg1)
-            write(s.out, "]")
-            t = TypeId(c.types[t].arg0)
-        }
+    t := type
+    while c.types[t].kind == TYPE_ARRAY {
+        write(s.out, "[")
+        write_u64(s.out, c.types[t].arg1)
+        write(s.out, "]")
+        t = TypeId(c.types[t].arg0)
     }
     put_symbol(s, decl)
 }
@@ -868,12 +850,10 @@ fn put_position(s: *Source, decl: u32) {
     write(s.out, "#line ")
     write_u64(s.out, line_at(s, file, token))
     write(s.out, " \"")
-    {
-        p := c.files[file].path
-        while p[0] != 0 {
-            put_string_byte(s.out, p[0])
-            p += 1
-        }
+    p := c.files[file].path
+    while p[0] != 0 {
+        put_string_byte(s.out, p[0])
+        p += 1
     }
     write(s.out, "\"\n")
 }
@@ -1059,12 +1039,10 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
             depth -= 1
             open := s.stack[depth]
             s.opens[i] = open
-            {
-                m := open
-                while m != NONE {
-                    s.ends[m] = i
-                    m = s.links[m]
-                }
+            m := open
+            while m != NONE {
+                s.ends[m] = i
+                m = s.links[m]
             }
         }
     }
@@ -1261,19 +1239,17 @@ fn put_range(s: *Source, a: u32, from_type: TypeId, from: Scalar, to: Scalar, tr
 
 fn put_members(s: *Source, i: u32, type: TypeId, runs: [*]u32) {
     put_line(s, "switch (v%u) {", u64(i))
-    {
-        k: u32 = 0
-        while k < runs[0] {
-            w := runs + 1 + k
-            lo := u64(w[0]) | u64(w[1]) << 32
-            hi := u64(w[2]) | u64(w[3]) << 32
-            if lo == hi {
-                put_line(s, "case %k:", lo, u64(type))
-            } else {
-                put_line(s, "case %k ... %k:", lo, u64(type), hi, u64(type))
-            }
-            k += 4
+    k: u32 = 0
+    while k < runs[0] {
+        w := runs + 1 + k
+        lo := u64(w[0]) | u64(w[1]) << 32
+        hi := u64(w[2]) | u64(w[3]) << 32
+        if lo == hi {
+            put_line(s, "case %k:", lo, u64(type))
+        } else {
+            put_line(s, "case %k ... %k:", lo, u64(type), hi, u64(type))
         }
+        k += 4
     }
     put_line(s, "    break;")
     put_line(s, "default:")
@@ -1372,17 +1348,15 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
         put_line(s, "{")
         s.depth += 1
     }
-    {
-        o: u32 = 1
-        for p in 0..params[0] {
-            t := TypeId(params[1 + p])
-            k := c.types[t].kind
-            if k in .{TYPE_STRUCT, TYPE_ARRAY} {
-                put_line(s, "%O a%u;", u64(t), u64(o))
-                put_line(s, "__builtin_memcpy(&a%u, %o, sizeof a%u);", u64(o), u64(list[o]), u64(o))
-            }
-            o += if k == TYPE_SLICE or check_is_flag_optional(c, t) then 2 else 1
+    o: u32 = 1
+    for p in 0..params[0] {
+        t := TypeId(params[1 + p])
+        k := c.types[t].kind
+        if k in .{TYPE_STRUCT, TYPE_ARRAY} {
+            put_line(s, "%O a%u;", u64(t), u64(o))
+            put_line(s, "__builtin_memcpy(&a%u, %o, sizeof a%u);", u64(o), u64(list[o]), u64(o))
         }
+        o += if k == TYPE_SLICE or check_is_flag_optional(c, t) then 2 else 1
     }
 
     start_statement(s)
@@ -1423,34 +1397,32 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
         put_name(s, callee)
         write(s.out, "(ctx")
     }
-    o: u32 = 1
-    {
-        p: u32 = 0
-        while p < params[0] {
-            k := c.types[params[1 + p]].kind
-            write(s.out, separator)
-            separator = ", "
-            if k in .{TYPE_STRUCT, TYPE_ARRAY} {
-                write(s.out, "a")
-                write_u64(s.out, o)
-            } else if k == TYPE_SLICE {
-                write(s.out, "(chibi_slice){ ")
-                put_operand(s, list[o])
-                write(s.out, ", ")
-                o += 1
-                put_operand(s, list[o])
-                write(s.out, " }")
-            } else if check_is_flag_optional(c, TypeId(params[1 + p])) {
-                put_operand(s, list[o])
-                write(s.out, ", ")
-                o += 1
-                put_operand(s, list[o])
-            } else {
-                put_operand(s, list[o])
-            }
-            p += 1
+    o = 1
+    p: u32 = 0
+    while p < params[0] {
+        k := c.types[params[1 + p]].kind
+        write(s.out, separator)
+        separator = ", "
+        if k in .{TYPE_STRUCT, TYPE_ARRAY} {
+            write(s.out, "a")
+            write_u64(s.out, o)
+        } else if k == TYPE_SLICE {
+            write(s.out, "(chibi_slice){ ")
+            put_operand(s, list[o])
+            write(s.out, ", ")
             o += 1
+            put_operand(s, list[o])
+            write(s.out, " }")
+        } else if check_is_flag_optional(c, TypeId(params[1 + p])) {
+            put_operand(s, list[o])
+            write(s.out, ", ")
+            o += 1
+            put_operand(s, list[o])
+        } else {
+            put_operand(s, list[o])
         }
+        p += 1
+        o += 1
     }
     assert(o == n + 1 or c.types[fn_].arg1 & FN_VARIADIC != 0)
     while o <= n {
@@ -1517,13 +1489,11 @@ fn put_return(s: *Source, type: TypeId, a: u32, b: u32) {
 
 fn put_switch(s: *Source, i: u32, type: TypeId, a: u32, x: [*]u32) {
     narms: u32 = 0
-    {
-        m := i
-        while m != NONE {
-            s.arms[narms] = m
-            narms += 1
-            m = s.links[m]
-        }
+    m := i
+    while m != NONE {
+        s.arms[narms] = m
+        narms += 1
+        m = s.links[m]
     }
 
     put_line(s, "switch (%o) {", u64(a))
@@ -1563,7 +1533,7 @@ fn put_instruction(s: *Source, i: u32) {
     type := s.code.ops[g].type
     a := s.code.ops[g].a
     b := s.code.ops[g].b
-    sw529: switch kind {
+    switch kind {
         .load => {
             if s.folded[i] == 0 {
                 put_line(s, "v%u = %s;", u64(i), u64(a))
@@ -1588,15 +1558,12 @@ fn put_instruction(s: *Source, i: u32) {
             put_index(s, i, type, a, b)
         }
         .index_len => {
-            {
-                x := extra(s, b)
-                size := check_type_size(c, TypeId(c.types[type].arg0))
-                if !c.release_fast {
-                    put_line(s, "if ((uint64_t)%o >= (uint64_t)%o) %T;", u64(x[1]), u64(x[0]), TRAP_BOUNDS)
-                }
-                put_line(s, "v%u = %o + (int64_t)((uint64_t)%o * %U);", u64(i), u64(a), u64(x[1]), size)
-                break sw529
+            x := extra(s, b)
+            size := check_type_size(c, TypeId(c.types[type].arg0))
+            if !c.release_fast {
+                put_line(s, "if ((uint64_t)%o >= (uint64_t)%o) %T;", u64(x[1]), u64(x[0]), TRAP_BOUNDS)
             }
+            put_line(s, "v%u = %o + (int64_t)((uint64_t)%o * %U);", u64(i), u64(a), u64(x[1]), size)
         }
         .field => {
             put_line(s, "v%u = %o + %U;", u64(i), u64(a), check_field_offset(c, b))
@@ -1617,11 +1584,8 @@ fn put_instruction(s: *Source, i: u32) {
             put_divide(s, i, kind, type, a, b)
         }
         .add_wrap, .sub_wrap, .mul_wrap => {
-            {
-                w := wide_name(c, type)
-                put_line(s, "v%u = (%t)((%c)%o %c (%c)%o);", u64(i), u64(type), bitcast(u64, w.ptr), u64(a), bitcast(u64, operators[kind]), bitcast(u64, w.ptr), u64(b))
-                break sw529
-            }
+            w := wide_name(c, type)
+            put_line(s, "v%u = (%t)((%c)%o %c (%c)%o);", u64(i), u64(type), bitcast(u64, w.ptr), u64(a), bitcast(u64, operators[kind]), bitcast(u64, w.ptr), u64(b))
         }
         .shl, .shr => {
             put_shift(s, i, kind, type, a, b)
@@ -1712,18 +1676,15 @@ fn put_instruction(s: *Source, i: u32) {
             }
         }
         .store_pair => {
-            {
-                x := extra(s, b)
-                if check_is_flag_optional(c, type) {
-                    size := check_type_size(c, TypeId(c.types[type].arg0))
-                    put_line(s, "__builtin_memcpy(%o, &(%t){ %o }, %U);", u64(a), u64(type), u64(x[0]), size)
-                    put_line(s, "%o[%U] = %o;", u64(a), size, u64(x[1]))
-                    break sw529
-                }
-                put_line(s, "__builtin_memcpy(%o, &(uint8_t *){ %o }, 8);", u64(a), u64(x[0]))
-                put_line(s, "__builtin_memcpy(%o + 8, &(int64_t){ %o }, 8);", u64(a), u64(x[1]))
-                break sw529
+            x := extra(s, b)
+            if check_is_flag_optional(c, type) {
+                size := check_type_size(c, TypeId(c.types[type].arg0))
+                put_line(s, "__builtin_memcpy(%o, &(%t){ %o }, %U);", u64(a), u64(type), u64(x[0]), size)
+                put_line(s, "%o[%U] = %o;", u64(a), size, u64(x[1]))
+                return
             }
+            put_line(s, "__builtin_memcpy(%o, &(uint8_t *){ %o }, 8);", u64(a), u64(x[0]))
+            put_line(s, "__builtin_memcpy(%o + 8, &(int64_t){ %o }, 8);", u64(a), u64(x[1]))
         }
         .copy => {
             put_line(s, "__builtin_memmove(%o, %o, %U);", u64(a), u64(b), check_type_size(c, type))
@@ -1743,38 +1704,35 @@ fn put_instruction(s: *Source, i: u32) {
                 taken := is_true(s, a)
                 if !taken and s.links[i] == NONE {
                     s.skip = s.ends[i] + 1
-                    break sw529
+                    return
                 }
                 if !taken {
                     s.skip = s.links[i]
                 }
                 put_line(s, "{")
                 s.depth += 1
-                break sw529
+                return
             }
             put_line(s, "if (%o) {", u64(a))
             s.depth += 1
         }
         .else => {
-            {
-                cond := s.code.ops[s.fn.first + s.opens[i]].a
-                if cond & IR_CONST {
-                    if is_true(s, cond) {
-                        s.skip = s.ends[i]
-                    }
-                    break sw529
+            cond := s.code.ops[s.fn.first + s.opens[i]].a
+            if cond & IR_CONST {
+                if is_true(s, cond) {
+                    s.skip = s.ends[i]
                 }
-                if type != .none {
-                    put_line(s, "v%u = %o;", u64(s.ends[i]), u64(a))
-                    if c_source_is_pair(s.c, type) {
-                        put_line(s, "v%u = %o;", u64(s.ends[i] + 1), u64(b))
-                    }
-                }
-                s.depth -= 1
-                put_line(s, "} else {")
-                s.depth += 1
-                break sw529
+                return
             }
+            if type != .none {
+                put_line(s, "v%u = %o;", u64(s.ends[i]), u64(a))
+                if c_source_is_pair(s.c, type) {
+                    put_line(s, "v%u = %o;", u64(s.ends[i] + 1), u64(b))
+                }
+            }
+            s.depth -= 1
+            put_line(s, "} else {")
+            s.depth += 1
         }
         .end => {
             if s.code.ops[s.fn.first + s.opens[i]].kind == .if {
@@ -1955,27 +1913,25 @@ fn put_function(s: *Source, fn_: *IrFunc) {
 
     file := s.c.decls[fn_.decl].file
     lines := s.code.lines.ptr + fn_.first_line
-    i: u32 = 0
+    done: u32 = 0
     for k in 0..fn_.nlines {
-        if lines[k].end <= s.skip {
-            i = lines[k].end
+        from := done
+        done = lines[k].end
+        if done <= s.skip {
             continue
         }
         go_to_line(s, line_at(s, file, lines[k].token))
-        while i < lines[k].end {
-            next537: {
-                if i < s.skip {
-                    break next537
-                }
-                put_instruction(s, i)
-                if s.labels[i] != 0 or s.code.ops[fn_.first + i].kind == .loop {
-                    put_line(s, "L%u:;", u64(i))
-                }
+        for i in from..done {
+            if i < s.skip {
+                continue
             }
-            i += 1
+            put_instruction(s, i)
+            if s.labels[i] != 0 or s.code.ops[fn_.first + i].kind == .loop {
+                put_line(s, "L%u:;", u64(i))
+            }
         }
     }
-    assert(i == fn_.count)
+    assert(done == fn_.count)
     if s.c.release_fast {
         put_line(s, "__builtin_unreachable();")
     } else {

@@ -775,82 +775,80 @@ export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
 
     cur := block_masks(src)
     lit := resolve_literals(cur, LiteralState.{}, src, 0)
-    {
-        base: u64 = 0
-        while true {
-            if u64(resume) >= base {
-                lit = literals_after(cur, src + base, u64(resume) - base)
-            } else if lit.fallback and lit.in.in_string | lit.in.in_comment != 0 {
-                resume = finish_literal(lx, src, base, lit.in)
-                if resume == 0xFFFFFFFF {
-                    return 0
-                }
-                lit = literals_after(cur, src + base, u64(resume) - base)
+    base: u64 = 0
+    while true {
+        if u64(resume) >= base {
+            lit = literals_after(cur, src + base, u64(resume) - base)
+        } else if lit.fallback and lit.in.in_string | lit.in.in_comment != 0 {
+            resume = finish_literal(lx, src, base, lit.in)
+            if resume == 0xFFFFFFFF {
+                return 0
             }
-
-            triples: u64 = undefined
-            starts := token_starts(&carry, cur, lit.quiet, src + base, &triples)
-            if u64(resume) >= base {
-                starts = starts_from(src, starts, base, resume) & ~lit.quiet
-            }
-
-            next := block_masks(src + base + 64)
-            next_lit := resolve_literals(next, lit.out, src + base + 64, 0)
-            slow := u8(lit.fallback) | u8(has_unusual_number(cur, starts)) | u8(triples != 0) != 0
-            kinds := bitcast([*]u8, kind2[int(slow)][0..].ptr)
-
-            name_last := past_runs(cur.ident, starts) >> 1 | 1 << 63
-            t.line_starts[base / 64] = first_on_line(&carry, cur.line_end, starts)
-
-            while starts != 0 {
-                pos := u32(bits.trailing_zeros(starts))
-                starts &= starts - 1
-                at := u32((base + u64(pos)) & 0xFFFFFFFF)
-
-                kind := kinds[kind2_index(src + at)]
-                if kind & 128 {
-                    emitted: i32 = undefined
-                    after := slow_token(lx, src, at, t, ntok, &emitted)
-                    if emitted == STOP {
-                        if lx.error {
-                            return 0
-                        }
-
-                        intern_names(&lx.names, src, t, name_tokens, nnames)
-
-                        t.kinds[ntok] = .eof
-                        t.starts[ntok] = at
-                        t.ids[ntok] = 0
-                        t.line_starts[at / 64] |= 1 << at % 64
-                        return ntok + 1
-                    }
-                    ntok += emitted
-                    resume = after
-                    starts = starts_from(src, starts, base, resume)
-                    continue
-                }
-
-                name_tokens[nnames] = bitcast(u32, ntok)
-                nnames += i32(kind == u8(TokenKind.ident))
-                t.kinds[ntok] = TokenKind(kind)
-                t.starts[ntok] = at
-                t.ids[ntok] = u32(bits.trailing_zeros(name_last >> pos)) + 1
-                ntok += 1
-            }
-
-            if ntok > 0 {
-                extend_last_name(src, t, ntok - 1, next.ident, base + 64)
-            }
-
-            if base / 64 % 64 == 64 - 1 {
-                intern_names(&lx.names, src, t, name_tokens, nnames)
-                nnames = 0
-            }
-
-            cur = next
-            lit = next_lit
-            base += 64
+            lit = literals_after(cur, src + base, u64(resume) - base)
         }
+
+        triples: u64 = undefined
+        starts := token_starts(&carry, cur, lit.quiet, src + base, &triples)
+        if u64(resume) >= base {
+            starts = starts_from(src, starts, base, resume) & ~lit.quiet
+        }
+
+        next := block_masks(src + base + 64)
+        next_lit := resolve_literals(next, lit.out, src + base + 64, 0)
+        slow := u8(lit.fallback) | u8(has_unusual_number(cur, starts)) | u8(triples != 0) != 0
+        kinds := bitcast([*]u8, kind2[int(slow)][0..].ptr)
+
+        name_last := past_runs(cur.ident, starts) >> 1 | 1 << 63
+        t.line_starts[base / 64] = first_on_line(&carry, cur.line_end, starts)
+
+        while starts != 0 {
+            pos := u32(bits.trailing_zeros(starts))
+            starts &= starts - 1
+            at := u32((base + u64(pos)) & 0xFFFFFFFF)
+
+            kind := kinds[kind2_index(src + at)]
+            if kind & 128 {
+                emitted: i32 = undefined
+                after := slow_token(lx, src, at, t, ntok, &emitted)
+                if emitted == STOP {
+                    if lx.error {
+                        return 0
+                    }
+
+                    intern_names(&lx.names, src, t, name_tokens, nnames)
+
+                    t.kinds[ntok] = .eof
+                    t.starts[ntok] = at
+                    t.ids[ntok] = 0
+                    t.line_starts[at / 64] |= 1 << at % 64
+                    return ntok + 1
+                }
+                ntok += emitted
+                resume = after
+                starts = starts_from(src, starts, base, resume)
+                continue
+            }
+
+            name_tokens[nnames] = bitcast(u32, ntok)
+            nnames += i32(kind == u8(TokenKind.ident))
+            t.kinds[ntok] = TokenKind(kind)
+            t.starts[ntok] = at
+            t.ids[ntok] = u32(bits.trailing_zeros(name_last >> pos)) + 1
+            ntok += 1
+        }
+
+        if ntok > 0 {
+            extend_last_name(src, t, ntok - 1, next.ident, base + 64)
+        }
+
+        if base / 64 % 64 == 64 - 1 {
+            intern_names(&lx.names, src, t, name_tokens, nnames)
+            nnames = 0
+        }
+
+        cur = next
+        lit = next_lit
+        base += 64
     }
 }
 

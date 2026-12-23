@@ -55,13 +55,11 @@ fn mag_cmp(a: *Mag, b: *Mag) -> i32 {
     if a.n != b.n {
         return if a.n < b.n then -1 else 1
     }
-    {
-        i := a.n
-        while i > 0 {
-            i -= 1
-            if a.w[i] != b.w[i] {
-                return if a.w[i] < b.w[i] then -1 else 1
-            }
+    i := a.n
+    while i > 0 {
+        i -= 1
+        if a.w[i] != b.w[i] {
+            return if a.w[i] < b.w[i] then -1 else 1
         }
     }
     return 0
@@ -180,12 +178,10 @@ fn mag_shl(r: *Mag, a: *Mag, shift: u32) {
     n := a.n + words + 1
     assert(n <= 2 * ((4095 + 64) / 64) + 24)
     r.w[n - 1] = if bits != 0 then a.w[a.n - 1] >> (64 - bits) else 0
-    {
-        i := a.n
-        while i > 1 {
-            i -= 1
-            r.w[i + words] = a.w[i] << bits | (if bits != 0 then a.w[i - 1] >> (64 - bits) else 0)
-        }
+    i := a.n
+    while i > 1 {
+        i -= 1
+        r.w[i + words] = a.w[i] << bits | (if bits != 0 then a.w[i - 1] >> (64 - bits) else 0)
     }
     r.w[words] = a.w[0] << bits
     r.w[0:words] = 0
@@ -279,12 +275,10 @@ fn mag_divmod(q: *Mag, r: *Mag, a: *Mag, b: *Mag) {
     if n == 1 {
         d := b.w[0]
         rem: u64 = 0
-        {
-            i := a.n
-            while i > 0 {
-                i -= 1
-                q.w[i] = div_wide(rem, a.w[i], d, &rem)
-            }
+        i := a.n
+        while i > 0 {
+            i -= 1
+            q.w[i] = div_wide(rem, a.w[i], d, &rem)
         }
         q.n = a.n
         mag_trim(q)
@@ -295,74 +289,64 @@ fn mag_divmod(q: *Mag, r: *Mag, a: *Mag, b: *Mag) {
     s := u32(bits.leading_zeros(b.w[n - 1]))
     vn: [152]u64 = undefined
     un: [153]u64 = undefined
-    {
-        i := n - 1
-        while i > 0 {
-            vn[i] = b.w[i] << s | (if s != 0 then b.w[i - 1] >> (64 - s) else 0)
-            i -= 1
-        }
+    for i in 1..n {
+        vn[i] = b.w[i] << s | (if s != 0 then b.w[i - 1] >> (64 - s) else 0)
     }
     vn[0] = b.w[0] << s
     un[a.n] = if s != 0 then a.w[a.n - 1] >> (64 - s) else 0
-    {
-        i := a.n - 1
-        while i > 0 {
-            un[i] = a.w[i] << s | (if s != 0 then a.w[i - 1] >> (64 - s) else 0)
-            i -= 1
-        }
+    for i in 1..a.n {
+        un[i] = a.w[i] << s | (if s != 0 then a.w[i - 1] >> (64 - s) else 0)
     }
     un[0] = a.w[0] << s
 
-    {
-        j := m + 1
-        while j > 0 {
-            j -= 1
-            qhat: u64 = 0xFFFFFFFFFFFFFFFF
-            rhat := un[j + n - 1] +% vn[n - 1]
-            fits := rhat >= vn[n - 1]
-            if un[j + n] < vn[n - 1] {
-                qhat = div_wide(un[j + n], un[j + n - 1], vn[n - 1], &rhat)
-                fits = true
+    j := m + 1
+    while j > 0 {
+        j -= 1
+        qhat: u64 = 0xFFFFFFFFFFFFFFFF
+        rhat := un[j + n - 1] +% vn[n - 1]
+        fits := rhat >= vn[n - 1]
+        if un[j + n] < vn[n - 1] {
+            qhat = div_wide(un[j + n], un[j + n - 1], vn[n - 1], &rhat)
+            fits = true
+        }
+        while fits {
+            p := mul_add(qhat, vn[n - 2], 0, 0)
+            if p.hi < rhat or p.hi == rhat and p.lo <= un[j + n - 2] {
+                break
             }
-            while fits {
-                p := mul_add(qhat, vn[n - 2], 0, 0)
-                if p.hi < rhat or p.hi == rhat and p.lo <= un[j + n - 2] {
-                    break
-                }
-                qhat -= 1
-                rhat +%= vn[n - 1]
-                fits = rhat >= vn[n - 1]
-            }
+            qhat -= 1
+            rhat +%= vn[n - 1]
+            fits = rhat >= vn[n - 1]
+        }
 
-            carry: u64 = 0
-            borrow: u64 = 0
+        carry: u64 = 0
+        borrow: u64 = 0
+        for i in 0..n {
+            p := mul_add(qhat, vn[i], carry, 0)
+            carry = p.hi
+            lo := p.lo
+            x := un[i + j]
+            d := x -% lo
+            next := u64(x < lo or d < borrow)
+            un[i + j] = d -% borrow
+            borrow = next
+        }
+        x := un[j + n]
+        d := x -% carry
+        negative := x < carry or d < borrow
+        un[j + n] = d -% borrow
+
+        q.w[j] = qhat
+        if negative {
+            q.w[j] -= 1
+            c: u64 = 0
             for i in 0..n {
-                p := mul_add(qhat, vn[i], carry, 0)
-                carry = p.hi
-                lo := p.lo
-                x := un[i + j]
-                d := x -% lo
-                next := u64(x < lo or d < borrow)
-                un[i + j] = d -% borrow
-                borrow = next
+                s2 := un[i + j] +% vn[i]
+                t := s2 +% c
+                c = u64(s2 < vn[i] or t < s2)
+                un[i + j] = t
             }
-            x := un[j + n]
-            d := x -% carry
-            negative := x < carry or d < borrow
-            un[j + n] = d -% borrow
-
-            q.w[j] = qhat
-            if negative {
-                q.w[j] -= 1
-                c: u64 = 0
-                for i in 0..n {
-                    s2 := un[i + j] +% vn[i]
-                    t := s2 +% c
-                    c = u64(s2 < vn[i] or t < s2)
-                    un[i + j] = t
-                }
-                un[j + n] +%= c
-            }
+            un[j + n] +%= c
         }
     }
 
@@ -524,31 +508,30 @@ fn add_digits(m: *Mag, p: [*]u8, base: u32, ndigits: *u32) -> u32 {
     n: u32 = 0
     q := p
     while true {
-        next32: {
-            d: u32 = undefined
-            ch := q[0]
-            if ch in '0'..='9' {
-                d = bitcast(u32, i32(ch) - '0')
-            } else if base == 16 and i32(ch) | 32 >= 'a' and i32(ch) | 32 <= 'f' {
-                d = bitcast(u32, (i32(ch) | 32) - 'a' + 10)
-            } else if ch == '_' {
-                break next32
-            } else {
-                break
-            }
-            assert(d < base)
-            if scale > 0xFFFFFFFFFFFFFFFF / u64(base) {
-                mag_mul_add(m, scale, chunk)
-                if m.n > (4095 + 64) / 64 + 1 {
-                    return 0
-                }
-                chunk = 0
-                scale = 1
-            }
-            chunk = chunk * u64(base) + u64(d)
-            scale *= u64(base)
-            n += 1
+        d: u32 = undefined
+        ch := q[0]
+        if ch in '0'..='9' {
+            d = bitcast(u32, i32(ch) - '0')
+        } else if base == 16 and i32(ch) | 32 >= 'a' and i32(ch) | 32 <= 'f' {
+            d = bitcast(u32, (i32(ch) | 32) - 'a' + 10)
+        } else if ch == '_' {
+            q += 1
+            continue
+        } else {
+            break
         }
+        assert(d < base)
+        if scale > 0xFFFFFFFFFFFFFFFF / u64(base) {
+            mag_mul_add(m, scale, chunk)
+            if m.n > (4095 + 64) / 64 + 1 {
+                return 0
+            }
+            chunk = 0
+            scale = 1
+        }
+        chunk = chunk * u64(base) + u64(d)
+        scale *= u64(base)
+        n += 1
         q += 1
     }
     mag_mul_add(m, scale, chunk)
@@ -728,7 +711,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
     load(e, b, &bn, &bd, &bs)
     mag_set(&rd, 1)
 
-    sw39: switch op {
+    switch op {
         EXACT_ADD, EXACT_SUB => {
             if op == EXACT_SUB {
                 bs = !bs and bn.n != 0
@@ -778,28 +761,25 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
             rs = exact_bitwise(&rn, op, &an, as, &bn, bs)
         }
         EXACT_SHL, EXACT_SHR => {
-            {
-                assert(mag_is_one(&ad))
-                assert(mag_is_one(&bd))
-                assert(!bs)
-                count := if bn.n == 0 then 0 else if bn.n == 1 then bn.w[0] else 0xFFFFFFFFFFFFFFFF
-                rs = as
-                if op == EXACT_SHL {
-                    if an.n != 0 and (count > u64(limit) or u64(mag_bits(&an)) + count > u64(limit)) {
-                        status.* = EXACT_TOO_LARGE
-                        return EXACT_ZERO
-                    }
-                    mag_shl(&rn, &an, u32(count))
-                } else if !as {
-                    mag_shr(&rn, &an, if count > 64 * (2 * ((4095 + 64) / 64) + 24) then 64 * (2 * ((4095 + 64) / 64) + 24) else u32(count))
-                } else {
-                    one: Mag = undefined
-                    mag_set(&one, 1)
-                    mag_sub(&x, &an, &one)
-                    mag_shr(&y, &x, if count > 64 * (2 * ((4095 + 64) / 64) + 24) then 64 * (2 * ((4095 + 64) / 64) + 24) else u32(count))
-                    mag_add(&rn, &y, &one)
+            assert(mag_is_one(&ad))
+            assert(mag_is_one(&bd))
+            assert(!bs)
+            count := if bn.n == 0 then 0 else if bn.n == 1 then bn.w[0] else 0xFFFFFFFFFFFFFFFF
+            rs = as
+            if op == EXACT_SHL {
+                if an.n != 0 and (count > u64(limit) or u64(mag_bits(&an)) + count > u64(limit)) {
+                    status.* = EXACT_TOO_LARGE
+                    return EXACT_ZERO
                 }
-                break sw39
+                mag_shl(&rn, &an, u32(count))
+            } else if !as {
+                mag_shr(&rn, &an, if count > 64 * (2 * ((4095 + 64) / 64) + 24) then 64 * (2 * ((4095 + 64) / 64) + 24) else u32(count))
+            } else {
+                one: Mag = undefined
+                mag_set(&one, 1)
+                mag_sub(&x, &an, &one)
+                mag_shr(&y, &x, if count > 64 * (2 * ((4095 + 64) / 64) + 24) then 64 * (2 * ((4095 + 64) / 64) + 24) else u32(count))
+                mag_add(&rn, &y, &one)
             }
         }
         _ => {
@@ -822,7 +802,7 @@ export fn exact_binary(e: *Exacts, op: u32, a: u32, b: u32, limit: u32, status: 
     u := x.small
     v := y.small
     r: int = undefined
-    sw40: switch op {
+    small: switch op {
         EXACT_ADD => {
             overflowed: bool = undefined
             r, overflowed = bits.add_overflow(u, v)
@@ -850,7 +830,7 @@ export fn exact_binary(e: *Exacts, op: u32, a: u32, b: u32, limit: u32, status: 
                 return EXACT_ZERO
             }
             if u == -0x7FFFFFFFFFFFFFFF - 1 and v == -1 {
-                break sw40
+                break small
             }
             if op == EXACT_REM {
                 return exact_int(e, u % v)

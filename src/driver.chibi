@@ -74,15 +74,13 @@ fn read_source(err: *Writer, arena: *Arena, path: [*]u8, out_len: *u64) -> ?[*]u
     }
 
     src := bitcast([*]u8, arena_alloc(arena, len + SOURCE_PADDING, 16))
-    {
-        got: u64 = 0
-        while got < len {
-            n := read(fd, bitcast(?[*]u8, src + got), len - got)
-            if n <= 0 {
-                return cannot_read(err, fd, path, "cannot read")
-            }
-            got += bitcast(u64, n)
+    got: u64 = 0
+    while got < len {
+        n := read(fd, bitcast(?[*]u8, src + got), len - got)
+        if n <= 0 {
+            return cannot_read(err, fd, path, "cannot read")
         }
+        got += bitcast(u64, n)
     }
     _ = close(fd)
 
@@ -122,43 +120,41 @@ fn parse_options(err: *Writer, o: *Options, argc: i32, argv: [*][*]u8, command: 
         .command = command,
         .files = bitcast([*][*]u8, malloc(bitcast(u64, int(argc)) * sizeof(*u8))!!),
     }
-    {
-        i: i32 = 2
-        while i < argc {
-            if strcmp(argv[i], "-o") == 0 {
-                if i + 1 == argc {
-                    write(err, "chibi: -o needs a file name\n")
-                    return false
-                }
-                i += 1
-                o.output = argv[i]
-            } else if command != .header and strcmp(argv[i], "--release-fast") == 0 {
-                o.release_fast = true
-            } else if command == .source and strcmp(argv[i], "--layouts") == 0 {
-                o.layouts = true
-            } else if strcmp(argv[i], "--target") == 0 {
-                if i + 1 == argc {
-                    write(err, "chibi: --target needs a target, such as arm64-linux\n")
-                    return false
-                }
-                i += 1
-                o.target = argv[i]
-            } else if command == .build and strcmp(argv[i], "--") == 0 {
-                o.cc_args = bitcast(?[*][*]u8, argv + i + 1)
-                o.ncc_args = bitcast(u32, argc - i - 1)
-                break
-            } else if argv[i][0] == '-' {
-                write(err, "chibi: unknown option ")
-                write_cstring(err, argv[i])
-                write(err, "\n")
-                write(err, USAGE)
+    i: i32 = 2
+    while i < argc {
+        if strcmp(argv[i], "-o") == 0 {
+            if i + 1 == argc {
+                write(err, "chibi: -o needs a file name\n")
                 return false
-            } else {
-                o.files[o.nfiles] = argv[i]
-                o.nfiles += 1
             }
             i += 1
+            o.output = argv[i]
+        } else if command != .header and strcmp(argv[i], "--release-fast") == 0 {
+            o.release_fast = true
+        } else if command == .source and strcmp(argv[i], "--layouts") == 0 {
+            o.layouts = true
+        } else if strcmp(argv[i], "--target") == 0 {
+            if i + 1 == argc {
+                write(err, "chibi: --target needs a target, such as arm64-linux\n")
+                return false
+            }
+            i += 1
+            o.target = argv[i]
+        } else if command == .build and strcmp(argv[i], "--") == 0 {
+            o.cc_args = bitcast(?[*][*]u8, argv + i + 1)
+            o.ncc_args = bitcast(u32, argc - i - 1)
+            break
+        } else if argv[i][0] == '-' {
+            write(err, "chibi: unknown option ")
+            write_cstring(err, argv[i])
+            write(err, "\n")
+            write(err, USAGE)
+            return false
+        } else {
+            o.files[o.nfiles] = argv[i]
+            o.nfiles += 1
         }
+        i += 1
     }
     if o.nfiles == 0 {
         write(err, USAGE)

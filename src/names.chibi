@@ -47,22 +47,20 @@ export fn names_hash(s: [*]u8, len: u32, k0: u64, k1: u64) -> u64 {
 
 fn names_intern_hashed(t: *Names, s: [*]u8, len: u32, k0: u64, k1: u64, h: u64) -> NameId {
     home := u32(h & 0xFFFFFFFF) & t.mask
-    {
-        i := home
-        while true {
-            slot := &t.slots[i]
-            if slot.id == .none {
-                return names_insert(t, i, s, len, k0, k1, h)
-            }
-            if slot.k0 == k0 and slot.k1 == k1 and slot.len == len and (len <= 16 or t.names[slot.id].text[16:len - 16] == s[16:len - 16]) {
-                id := slot.id
-                if i != home and len <= 16 {
-                    names_move_home(t, i, home)
-                }
-                return id
-            }
-            i = (i + 1) & t.mask
+    i := home
+    while true {
+        slot := &t.slots[i]
+        if slot.id == .none {
+            return names_insert(t, i, s, len, k0, k1, h)
         }
+        if slot.k0 == k0 and slot.k1 == k1 and slot.len == len and (len <= 16 or t.names[slot.id].text[16:len - 16] == s[16:len - 16]) {
+            id := slot.id
+            if i != home and len <= 16 {
+                names_move_home(t, i, home)
+            }
+            return id
+        }
+        i = (i + 1) & t.mask
     }
 }
 

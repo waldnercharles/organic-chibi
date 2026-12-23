@@ -1956,12 +1956,8 @@ fn mark_words(e: *Emit, type: TypeId, offset: u64, ints: *u32) -> void {
         ints.* |= 1 << (offset + check_type_size(e.c, payload)) / 8
         return
     }
-    {
-        w := offset / 8
-        while w <= (offset + size - 1) / 8 {
-            ints.* |= 1 << w
-            w += 1
-        }
+    for w in offset / 8..=(offset + size - 1) / 8 {
+        ints.* |= 1 << w
     }
 }
 
@@ -2046,22 +2042,20 @@ fn store_bytes(e: *Emit, r: u32, base: u32, offset: i32, n: u32) {
         return
     }
     mov_rr(&e.as, 1, SCRATCH2, r)
-    {
-        done: u32 = 0
-        while done < n {
-            piece: u32 = if n - done >= 4 then 4 else if n - done >= 2 then 2 else 1
-            at := offset + bitcast(i32, done)
-            if piece == 4 {
-                rm(&e.as, 0, OP_MOV_RM_R, 0, SCRATCH2, base, at)
-            } else if piece == 2 {
-                rm(&e.as, PREFIX_16, OP_MOV_RM_R, 0, SCRATCH2, base, at)
-            } else {
-                rm(&e.as, 0, OP_MOV_RM_R8, 0, SCRATCH2, base, at)
-            }
-            done += piece
-            if done < n {
-                shift_imm(&e.as, SHIFT_SHR, 1, SCRATCH2, 8 * piece)
-            }
+    done: u32 = 0
+    while done < n {
+        piece: u32 = if n - done >= 4 then 4 else if n - done >= 2 then 2 else 1
+        at := offset + bitcast(i32, done)
+        if piece == 4 {
+            rm(&e.as, 0, OP_MOV_RM_R, 0, SCRATCH2, base, at)
+        } else if piece == 2 {
+            rm(&e.as, PREFIX_16, OP_MOV_RM_R, 0, SCRATCH2, base, at)
+        } else {
+            rm(&e.as, 0, OP_MOV_RM_R8, 0, SCRATCH2, base, at)
+        }
+        done += piece
+        if done < n {
+            shift_imm(&e.as, SHIFT_SHR, 1, SCRATCH2, 8 * piece)
         }
     }
 }
@@ -2273,12 +2267,8 @@ fn plan_of(e: *Emit, fn_: TypeId) -> [*]u32 {
 
 @noinline fn variadic_stack(e: *Emit, plan: [*]u32, args: [*]u32) -> u32 {
     used: [3]u32 = .[plan[PLAN_INTS], plan[PLAN_FLOATS], plan[PLAN_STACK]]
-    {
-        j := plan[PLAN_NAMED] + 1
-        while j <= args[0] {
-            _ = place_arg(used[0..].ptr, variadic_class(e, args[j]))
-            j += 1
-        }
+    for j in plan[PLAN_NAMED] + 1..=args[0] {
+        _ = place_arg(used[0..].ptr, variadic_class(e, args[j]))
     }
     return used[2]
 }
@@ -2329,27 +2319,23 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
 
 @noinline fn select_store_args(e: *Emit, plan: [*]u32, args: [*]u32) {
     entries := plan + PLAN_HEAD
-    {
-        j: u32 = 1
-        while j <= plan[PLAN_NAMED] {
-            next428: {
-                p := entries[j - 1]
-                if !(p & STACK_ARG) {
-                    break next428
-                }
-                cls := p >> PLAN_CLASS & 7
-                word := p & PLAN_AT
-                if cls == ARG_STRUCT {
-                    push_struct(e, word, args[j], e.ir.ops[e.fn.first + args[j]].type)
-                } else if cls == ARG_WIDE {
-                    fetch_wide(e, args[j], SCRATCH, SCRATCH2)
-                    rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, 8 * word))
-                    rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH2, RSP, bitcast(i32, 8 * word + 8))
-                } else {
-                    store_arg(e, word, args[j], operand_info(e, args[j]), 0)
-                }
-            }
-            j += 1
+    j: u32 = 0
+    while j < plan[PLAN_NAMED] {
+        p := entries[j]
+        j += 1
+        if !(p & STACK_ARG) {
+            continue
+        }
+        cls := p >> PLAN_CLASS & 7
+        word := p & PLAN_AT
+        if cls == ARG_STRUCT {
+            push_struct(e, word, args[j], e.ir.ops[e.fn.first + args[j]].type)
+        } else if cls == ARG_WIDE {
+            fetch_wide(e, args[j], SCRATCH, SCRATCH2)
+            rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, 8 * word))
+            rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH2, RSP, bitcast(i32, 8 * word + 8))
+        } else {
+            store_arg(e, word, args[j], operand_info(e, args[j]), 0)
         }
     }
     if plan[PLAN_NAMED] < args[0] {
@@ -2360,28 +2346,21 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
 
 @inline fn pass_args(e: *Emit, plan: [*]u32, args: [*]u32) -> u32 {
     entries := plan + PLAN_HEAD
-    {
-        j: u32 = 1
-        while j <= plan[PLAN_NAMED] {
-            next429: {
-                p := entries[j - 1]
-                if p & STACK_ARG {
-                    break next429
-                }
-                cls := p >> PLAN_CLASS
-                at := p & PLAN_AT
-                if cls == ARG_INT {
-                    move_into(e, u32(INT_ARG_REGS[at]), args[j], false)
-                } else if cls == ARG_FLOAT {
-                    move_into(e, at, args[j], true)
-                } else if cls == ARG_STRUCT {
-                    pass_struct(e, at, args[j], e.ir.ops[e.fn.first + args[j]].type)
-                } else if cls == ARG_WIDE {
-                    fetch_wide(e, args[j], u32(INT_ARG_REGS[at]), u32(INT_ARG_REGS[at + 1]))
-                }
-            }
-            j += 1
+    j: u32 = 1
+    while j <= plan[PLAN_NAMED] {
+        p := entries[j - 1]
+        cls := p >> PLAN_CLASS
+        at := p & PLAN_AT
+        if cls == ARG_INT {
+            move_into(e, u32(INT_ARG_REGS[at]), args[j], false)
+        } else if cls == ARG_FLOAT {
+            move_into(e, at, args[j], true)
+        } else if cls == ARG_STRUCT {
+            pass_struct(e, at, args[j], e.ir.ops[e.fn.first + args[j]].type)
+        } else if cls == ARG_WIDE {
+            fetch_wide(e, args[j], u32(INT_ARG_REGS[at]), u32(INT_ARG_REGS[at + 1]))
         }
+        j += 1
     }
     if plan[PLAN_NAMED] >= args[0] {
         return plan[PLAN_FLOATS]
@@ -2702,36 +2681,32 @@ fn keep_params(e: *Emit) -> u32 {
         FIRST_INT_ARG + u32(hidden_result(e, e.c.decls[fn_.decl].type)), 0,
         0,
     ]
-    {
-        p: u32 = 0
-        while p < fn_.nparams and room != 0 {
-            next436: {
-                type := slots[p].type
-                cls := arg_class(e, type)
-                if cls == ARG_REFUSED {
-                    break
-                }
-                if cls == ARG_HALVES {
-                    first := first_class(e, type)
-                    at := place_arg(used[0..].ptr, first)
-                    if first == ARG_INT {
-                        keep_slot(e, p, at, fixed, &kept, &room)
-                    }
-                    p += 1
-                    keep_slot(e, p, place_arg(used[0..].ptr, ARG_INT), fixed, &kept, &room)
-                    break next436
-                }
-                at := place_param(e, used[0..].ptr, type, cls)
-                if cls in .{ARG_INT, ARG_PAIR} {
-                    keep_slot(e, p, at, fixed, &kept, &room)
-                }
-                if cls == ARG_PAIR {
-                    p += 1
-                    keep_slot(e, p, at + 1, fixed, &kept, &room)
-                }
-            }
-            p += 1
+    p: u32 = 0
+    while p < fn_.nparams and room != 0 {
+        type := slots[p].type
+        cls := arg_class(e, type)
+        if cls == ARG_REFUSED {
+            break
         }
+        if cls == ARG_HALVES {
+            first := first_class(e, type)
+            at := place_arg(used[0..].ptr, first)
+            if first == ARG_INT {
+                keep_slot(e, p, at, fixed, &kept, &room)
+            }
+            keep_slot(e, p + 1, place_arg(used[0..].ptr, ARG_INT), fixed, &kept, &room)
+            p += 2
+            continue
+        }
+        at := place_param(e, used[0..].ptr, type, cls)
+        if cls in .{ARG_INT, ARG_PAIR} {
+            keep_slot(e, p, at, fixed, &kept, &room)
+        }
+        if cls == ARG_PAIR {
+            p += 1
+            keep_slot(e, p, at + 1, fixed, &kept, &room)
+        }
+        p += 1
     }
     return kept
 }
@@ -2872,40 +2847,34 @@ fn begin_function(e: *Emit, code: [*]u8) {
 
     slots := e.slots
     used: [3]u32 = .[FIRST_INT_ARG + hidden, 0, 0]
-    {
-        p: u32 = 0
-        while p < fn_.nparams {
-            next439: {
-                type := slots[p].type
-                cls := arg_class(e, type)
-                if cls == ARG_REFUSED {
-                    refuse(e, select_unsupported(e, type))
-                    return
-                }
-                if cls == ARG_HALVES {
-                    first := first_class(e, type)
-                    receive_param(e, p, place_arg(used[0..].ptr, first), first == ARG_FLOAT)
-                    p += 1
-                    receive_param(e, p, place_arg(used[0..].ptr, ARG_INT), false)
-                    break next439
-                }
-                at := place_param(e, used[0..].ptr, type, cls)
-                if cls == ARG_STRUCT {
-                    receive_struct(e, p, at)
-                    break next439
-                }
-                if cls == ARG_WIDE {
-                    receive_wide(e, p, at)
-                    break next439
-                }
-                receive_param(e, p, at, cls == ARG_FLOAT)
-                if cls == ARG_PAIR {
-                    p += 1
-                    receive_param(e, p, at + 1, false)
-                }
-            }
-            p += 1
+    p: u32 = 0
+    while p < fn_.nparams {
+        type := slots[p].type
+        cls := arg_class(e, type)
+        if cls == ARG_REFUSED {
+            refuse(e, select_unsupported(e, type))
+            return
         }
+        if cls == ARG_HALVES {
+            first := first_class(e, type)
+            receive_param(e, p, place_arg(used[0..].ptr, first), first == ARG_FLOAT)
+            receive_param(e, p + 1, place_arg(used[0..].ptr, ARG_INT), false)
+            p += 2
+            continue
+        }
+        at := place_param(e, used[0..].ptr, type, cls)
+        if cls == ARG_STRUCT {
+            receive_struct(e, p, at)
+        } else if cls == ARG_WIDE {
+            receive_wide(e, p, at)
+        } else {
+            receive_param(e, p, at, cls == ARG_FLOAT)
+        }
+        if cls == ARG_PAIR {
+            p += 1
+            receive_param(e, p, at + 1, false)
+        }
+        p += 1
     }
 }
 
@@ -2975,12 +2944,10 @@ fn give_xmm(e: *Emit, r: u32) {
 
 fn spread_lane(lane_in: u64, scale: u32) -> u64 {
     lane := lane_in
-    {
-        bits := u32(8) << scale
-        while bits < 64 {
-            lane |= lane << bits
-            bits *= 2
-        }
+    bits := u32(8) << scale
+    while bits < 64 {
+        lane |= lane << bits
+        bits *= 2
     }
     return lane
 }
@@ -3089,14 +3056,12 @@ fn multiply_quads(e: *Emit) {
     hb := new_home(e)
     store_vector(&e.as, LANES, RSP, bitcast(i32, ha))
     store_vector(&e.as, XMM15, RSP, bitcast(i32, hb))
-    {
-        k: i32 = 0
-        while k < 16 {
-            rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, ha) + k)
-            rm(&e.as, 0, OP_IMUL, 1, SCRATCH, RSP, bitcast(i32, hb) + k)
-            rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, ha) + k)
-            k += 8
-        }
+    k: i32 = 0
+    while k < 16 {
+        rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, ha) + k)
+        rm(&e.as, 0, OP_IMUL, 1, SCRATCH, RSP, bitcast(i32, hb) + k)
+        rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, ha) + k)
+        k += 8
     }
     load_vector(&e.as, LANES, RSP, bitcast(i32, ha))
     e.homes.push(ha)
@@ -3129,7 +3094,7 @@ fn compare_kernel(e: *Emit, kind: IrKind, t: Info) {
 
 fn lane_kernel(e: *Emit, kind: IrKind, t: Info) {
     scale := u32(t.scale)
-    sw442: switch kind {
+    switch kind {
         .add_wrap => {
             sse(&e.as, LANE_ADD[scale], LANES, XMM15)
         }
@@ -3155,14 +3120,11 @@ fn lane_kernel(e: *Emit, kind: IrKind, t: Info) {
             }
         }
         .lookup => {
-            {
-                r := take_xmm(e)
-                lane_constant(e, r, e.info[TypeId.u8], 112)
-                sse(&e.as, OP_PADDUSB, r, XMM15)
-                sse(&e.as, OP_PSHUFB, LANES, r)
-                give_xmm(e, r)
-                break sw442
-            }
+            r := take_xmm(e)
+            lane_constant(e, r, e.info[TypeId.u8], 112)
+            sse(&e.as, OP_PADDUSB, r, XMM15)
+            sse(&e.as, OP_PSHUFB, LANES, r)
+            give_xmm(e, r)
         }
         _ => {
             compare_kernel(e, kind, t)
@@ -3674,7 +3636,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
     }
 
     home := new_home64(e)
-    sw452: switch kind {
+    switch kind {
         .load_at => {
             load_at64(e, a, home)
         }
@@ -3685,17 +3647,14 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
             }
         }
         .shl, .shr => {
-            {
-                count: u32 = 0
-                constant := count_lanes(e, b, 8 << scale, &count)
-                for q in u32(0)..4 {
-                    quarter_into(e, a, q, LANES)
-                    shift_kernel(e, kind, t, constant, count)
-                    put_quarter(e, LANES, home, q)
-                }
-                release_quarters(e, a)
-                break sw452
+            count: u32 = 0
+            constant := count_lanes(e, b, 8 << scale, &count)
+            for q in u32(0)..4 {
+                quarter_into(e, a, q, LANES)
+                shift_kernel(e, kind, t, constant, count)
+                put_quarter(e, LANES, home, q)
             }
+            release_quarters(e, a)
         }
         .neg_wrap, .bit_not => {
             for q in u32(0)..4 {
@@ -3712,19 +3671,16 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
             release_quarters(e, a)
         }
         .lookup => {
-            {
-                table := take_xmm(e)
-                move_lanes(e, table, a)
-                for q in u32(0)..4 {
-                    quarter_into(e, b, q, XMM15)
-                    move_reg(&e.as, LANES, table, true)
-                    lane_kernel(e, kind, t)
-                    put_quarter(e, LANES, home, q)
-                }
-                give_xmm(e, table)
-                release_quarters(e, b)
-                break sw452
+            table := take_xmm(e)
+            move_lanes(e, table, a)
+            for q in u32(0)..4 {
+                quarter_into(e, b, q, XMM15)
+                move_reg(&e.as, LANES, table, true)
+                lane_kernel(e, kind, t)
+                put_quarter(e, LANES, home, q)
             }
+            give_xmm(e, table)
+            release_quarters(e, b)
         }
         .end => {
             o := e.open.pop()
@@ -3765,7 +3721,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
         lanes64(e, i, kind, type, a, b)
         return
     }
-    sw459: switch kind {
+    switch kind {
         .load => {
             load_vector(&e.as, LANES, RSP, bitcast(i32, e.slot_offsets[a]))
         }
@@ -3773,9 +3729,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
             if a == e.framed {
                 load_vector(&e.as, LANES, RSP, bitcast(i32, e.framed_offset))
                 e.framed = NO_VALUE
-                break sw459
-            }
-            {
+            } else {
                 p := fetch(e, a, SCRATCH)
                 release(e, a)
                 load_vector(&e.as, LANES, p, 0)
@@ -3785,13 +3739,10 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
             splat_lanes(e, scale, a)
         }
         .shl, .shr => {
-            {
-                count: u32 = 0
-                constant := count_lanes(e, b, 8 << scale, &count)
-                move_lanes(e, LANES, a)
-                shift_kernel(e, kind, t, constant, count)
-                break sw459
-            }
+            count: u32 = 0
+            constant := count_lanes(e, b, 8 << scale, &count)
+            move_lanes(e, LANES, a)
+            shift_kernel(e, kind, t, constant, count)
         }
         .neg_wrap => {
             move_lanes(e, XMM15, a)
@@ -3803,32 +3754,26 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
             not_lanes(e)
         }
         .store => {
-            {
-                r := fetch_lanes(e, b, XMM15)
-                store_vector(&e.as, r, RSP, bitcast(i32, e.slot_offsets[a]))
-                return
-            }
+            r := fetch_lanes(e, b, XMM15)
+            store_vector(&e.as, r, RSP, bitcast(i32, e.slot_offsets[a]))
+            return
         }
         .store_at => {
-            {
-                r := fetch_lanes(e, b, XMM15)
-                if a == e.framed {
-                    store_vector(&e.as, r, RSP, bitcast(i32, e.framed_offset))
-                    e.framed = NO_VALUE
-                    return
-                }
-                p := fetch(e, a, SCRATCH)
-                store_vector(&e.as, r, p, 0)
-                release(e, a)
+            r := fetch_lanes(e, b, XMM15)
+            if a == e.framed {
+                store_vector(&e.as, r, RSP, bitcast(i32, e.framed_offset))
+                e.framed = NO_VALUE
                 return
             }
+            p := fetch(e, a, SCRATCH)
+            store_vector(&e.as, r, p, 0)
+            release(e, a)
+            return
         }
         .top_bits => {
-            {
-                r := fetch_lanes(e, a, XMM15)
-                top_bits_kernel(e, scale, r, result(e, i, e.info[check_top_bits_type(e.c, type)]))
-                return
-            }
+            r := fetch_lanes(e, a, XMM15)
+            top_bits_kernel(e, scale, r, result(e, i, e.info[check_top_bits_type(e.c, type)]))
+            return
         }
         .bitcast => {
             move_lanes(e, LANES, a)
@@ -3944,12 +3889,10 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
 }
 
 fn enter_routine(as: *Assembler) {
-    {
-        k: u32 = 0
-        while u64(k) < sizeof([8]u8) {
-            push_reg(as, u32(ROUTINE_SAVES[k]))
-            k += 1
-        }
+    k: u32 = 0
+    while u64(k) < sizeof([8]u8) {
+        push_reg(as, u32(ROUTINE_SAVES[k]))
+        k += 1
     }
     mov_rr(as, 1, RBX, SCRATCH2)
     alu_imm(as, ALU_AND, 0, RBX, 3)
@@ -3964,12 +3907,10 @@ fn leave_routine(as: *Assembler, lo: u32, hi: u32, flag: u32) {
     rm(as, 0, OP_MOV_RM_R, 1, lo, SCRATCH, 0)
     rm(as, 0, OP_MOV_RM_R, 1, hi, SCRATCH, 8)
     test_rr(as, 1, flag, flag)
-    {
-        k: u32 = sizeof([8]u8)
-        while k > 0 {
-            k -= 1
-            pop_reg(as, u32(ROUTINE_SAVES[k]))
-        }
+    k: u32 = sizeof([8]u8)
+    while k > 0 {
+        k -= 1
+        pop_reg(as, u32(ROUTINE_SAVES[k]))
     }
     put(as, OP_RET)
 }
@@ -4152,13 +4093,10 @@ fn finish_function(e: *Emit, code: [*]u8) -> u32 {
     if nsaves != 0 and frame != 0 {
         lea(&e.as, RSP, RBP, -bitcast(i32, 8 * pushes))
     }
-    {
-        r: u32 = 16
-        while r > 0 {
-            r -= 1
-            if e.saved_int >> r & 1 {
-                pop_reg(&e.as, r)
-            }
+    for k in u32(0)..16 {
+        r := 15 - k
+        if e.saved_int >> r & 1 {
+            pop_reg(&e.as, r)
         }
     }
     if record {
@@ -4347,13 +4285,10 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
             }
         }
     }
-    {
-        r: u32 = INT_ARGS
-        while r > 0 {
-            r -= 1
-            if shifted >> r & 1 {
-                mov_rr(&e.as, 1, u32(INT_ARG_REGS[r + 1]), u32(INT_ARG_REGS[r]))
-            }
+    for k in u32(0)..INT_ARGS {
+        r := INT_ARGS - 1 - k
+        if shifted >> r & 1 {
+            mov_rr(&e.as, 1, u32(INT_ARG_REGS[r + 1]), u32(INT_ARG_REGS[r]))
         }
     }
     for x in u32(0)..FLOAT_ARGS {

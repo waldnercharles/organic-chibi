@@ -665,7 +665,7 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
         write_pointer(b, d, TEXT_BYTE)
         return
     }
-    sw363: switch t[type].kind {
+    switch t[type].kind {
         TYPE_BOOL => {
             write_base(b, "bool", DW_ATE_boolean, 1)
             return
@@ -688,13 +688,10 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
             return
         }
         TYPE_OPTIONAL => {
-            {
-                inner := t[arg0].kind
-                if inner in .{TYPE_POINTER, TYPE_MANY, TYPE_FN} {
-                    write_pointer(b, d, if inner == TYPE_FN then u32(TypeId.void) else t[arg0].arg0)
-                    return
-                }
-                break sw363
+            inner := t[arg0].kind
+            if inner in .{TYPE_POINTER, TYPE_MANY, TYPE_FN} {
+                write_pointer(b, d, if inner == TYPE_FN then u32(TypeId.void) else t[arg0].arg0)
+                return
             }
         }
         TYPE_SLICE => {
@@ -728,13 +725,11 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
 
 fn write_info(b: *Bytes, s: *Symfile, c: *Checker, t: *SymfileTarget, st: *Strings, code: ?[*]u8, code_size: u64, decl_lines: [*]u32, cwd: [*]u8) {
     unit_file: u32 = 0
-    {
-        f := u32(c.files.len)
-        while f > 0 {
-            f -= 1
-            if c.files[f].entry {
-                unit_file = f
-            }
+    f := u32(c.files.len)
+    while f > 0 {
+        f -= 1
+        if c.files[f].entry {
+            unit_file = f
         }
     }
 
