@@ -3306,7 +3306,7 @@ fn growable_items(c: *Checker, o: Operand, to: TypeId) -> Operand {
     if is_growable(c, from) and !is_soa(c, from) and u32(growable_elem(c, from)) == c.types[to].arg0 {
         return growable_items(c, o, to)
     }
-    report(c, file, token, if from == .string then DiagnosticKind.string_read_only else DiagnosticKind.mismatch, u32(from), u32(to))
+    report(c, file, token, if from == .string and is_byte_slice(c, to) then DiagnosticKind.string_read_only else DiagnosticKind.mismatch, u32(from), u32(to))
     return poison
 }
 
@@ -3433,7 +3433,7 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
 
 @noinline fn string_pointer(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     if !points_to_bytes(c, to) and to != .string and !is_void_pointer(c, if c.types[to].kind == TYPE_OPTIONAL then TypeId(c.types[to].arg0) else to) {
-        report(c, file, token, .mismatch, u32(o.type), u32(to))
+        report(c, file, token, if is_byte_slice(c, to) then DiagnosticKind.string_read_only else DiagnosticKind.mismatch, u32(o.type), u32(to))
         return poison
     }
     if !in_body(c) {
@@ -4037,7 +4037,7 @@ fn settle_untyped(c: *Checker, n: u32, o: *Operand, to: TypeId) {
     if to == .string and is_byte_slice(c, from) {
         return Operand.{ .type = to, .ref = o.ref }
     }
-    if from == .string and is_slice(c, to) {
+    if from == .string and is_byte_slice(c, to) {
         report(c, file, token, .string_read_only, u32(from), u32(to))
         return poison
     }
@@ -4807,7 +4807,10 @@ fn growable_method(c: *Checker, name: NameId) -> NameId {
     if method in .{.push, .push_reserved} and index == 0 or method == .insert and index == 1 {
         return row
     }
-    return if method == .push_all and index == 0 then slice_type(c, row) else .none
+    if method != .push_all or index != 0 {
+        return .none
+    }
+    return if row == .u8 then .string else slice_type(c, row)
 }
 
 fn range_elem(c: *Checker, slot: u32) -> TypeId {
@@ -9962,6 +9965,19 @@ fn method_for(c: *Checker, name: NameId, o: Operand) -> NameId {
     return c.array_helpers[if plain then ArrayHelper.push_columns else ArrayHelper.soa_push_columns]
 }
 
+fn is_string(c: *Checker, o: Operand) -> bool {
+    return o.type == .untyped_string or (if is_place(o) then place_type(c, o) else o.type) == .string
+}
+
+@cold fn read_string(c: *Checker, file: u32, name: NameId, k: int) {
+    list := place_type(c, c.stack[k - 1].operand)
+    if growable_method(c, name) != .push_all or growable_row(c, list) != .u8 {
+        return
+    }
+    text := check_convert(c, file, c.stack[k].token, c.stack[k].operand, .string)
+    c.stack[k].operand = Operand.{ .type = slice_type(c, .u8), .ref = text.ref }
+}
+
 @noinline fn call_method(c: *Checker, file: u32, node: u32, token: u32, callee: Operand, first_arg: int, nargs: int) -> Operand {
     r := c.receivers[callee.ref]
     if is_read(c, r.value) {
@@ -9972,6 +9988,10 @@ fn method_for(c: *Checker, name: NameId, o: Operand) -> NameId {
         }
     }
     c.stack.insert(first_arg, StackItem.{ .operand = r.value, .token = r.token })
+    if nargs == 1 and is_string(c, c.stack[first_arg + 1].operand) {
+        read_string(c, file, r.name, first_arg + 1)
+    }
+
     d := &c.decls
     decl := c.named[if nargs == 1 then method_for(c, r.name, c.stack[first_arg + 1].operand) else r.name].decl
     need(c, decl, file, r.token)

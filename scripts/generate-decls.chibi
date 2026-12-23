@@ -116,7 +116,7 @@ fn number(n: int) -> string {
 }
 
 fn line(text: string) {
-    out.extend(text.len)[0..] = text[0..]
+    out.push_all(text)
     out.push('\n')
 }
 

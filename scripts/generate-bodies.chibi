@@ -128,7 +128,7 @@ fn number(n: int) -> string {
 
 fn emit(indent: int, text: string) {
     out.extend(4 * indent)[0..] = ' '
-    out.extend(text.len)[0..] = text[0..]
+    out.push_all(text)
     out.push('\n')
 }
 
