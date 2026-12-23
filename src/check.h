@@ -267,6 +267,12 @@ typedef struct
 
 typedef struct
 {
+    u32 name;
+    u32 previous;
+} Addressed;
+
+typedef struct
+{
     u32 first;
     u32 second;
 } Pair;
@@ -653,6 +659,7 @@ typedef struct
         u32 *guarded;
         u32 *bound;
         u32 *error;
+        u32 *addressed;
         int64_t len;
         int64_t cap;
     } named;
@@ -697,7 +704,7 @@ typedef struct
     GROWABLE(Switch) switches;
     GROWABLE(u32) facts;
     GROWABLE(u32) tests;
-    GROWABLE(u32) addressed;
+    GROWABLE(Addressed) addressed;
     u64 *member_keys;
     u32 *member_slots;
     u32 member_mask;

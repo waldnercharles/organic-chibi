@@ -7287,7 +7287,7 @@ TEST_CASE(unnamed_members)
     return true;
 }
 
-static const char *const CHECKED_FUNCTIONS[] = { "ck_overloads", "ck_joins", "ck_forms", "ck_lanes", "ck_proven", "ck_defers", "ck_in", "ck_wrapped" };
+static const char *const CHECKED_FUNCTIONS[] = { "ck_overloads", "ck_joins", "ck_forms", "ck_lanes", "ck_proven", "ck_defers", "ck_in", "ck_wrapped", "ck_values", "ck_sides" };
 
 static const CallCase CHECKED_CASES[] = {
     { "ck_overloads", 7, 5, 2461350015014928, 0 },
@@ -7321,6 +7321,22 @@ static const CallCase CHECKED_CASES[] = {
     { "ck_wrapped", 5, 3, 500300453, 0 },
     { "ck_wrapped", 3, 5, 300500699, 0 },
     { "ck_wrapped", 255, 16, 25501601770, 0 },
+    { "ck_values", 8, 12, 40126000410, 0 },
+    { "ck_values", 9, 14, 0, TRAP_NIL },
+    { "ck_values", 31, 14, 40313103113, 0 },
+    { "ck_values", 2, 7, -1, 0 },
+    { "ck_values", 8, 7, 8070800621, 0 },
+    { "ck_values", 4, 7, 4076100521, 0 },
+    { "ck_values", 4, 9, -2, 0 },
+    { "ck_values", 10, 9, 10091001021, 0 },
+    { "ck_values", 10, 3, 0, TRAP_NIL },
+    { "ck_values", 5, 103, -3, 0 },
+    { "ck_sides", 2, 2, 20, 0 },
+    { "ck_sides", 5, 4, 5000514, 0 },
+    { "ck_sides", 2, 14, 14140616, 0 },
+    { "ck_sides", 2, 7, 707, 0 },
+    { "ck_sides", 3, 5, 505, 0 },
+    { "ck_sides", 11, 5, 5116, 0 },
 };
 
 TEST_CASE(checked_optionals)

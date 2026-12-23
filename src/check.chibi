@@ -130,11 +130,12 @@ const FINISHED_LEVELS := 4
 const MIN_FINISHED := 64
 const LINE_BLOCKS_AHEAD := 4
 
-const SHORT_TESTED := 0xFFFFFFFB
-const SHORT_VALUE := 0xFFFFFFFC
-const SHORT_FOLD := 0xFFFFFFFD
-const SHORT_PASS := 0xFFFFFFFE
-const SHORT_SKIP := 0xFFFFFFFF
+const SHORT_TESTED := 0xFFFFFFFA
+const SHORT_VALUE := 0xFFFFFFFB
+const SHORT_FOLD := 0xFFFFFFFC
+const SHORT_PASS := 0xFFFFFFFD
+const SHORT_SKIP := 0xFFFFFFFE
+const SHORT_SKIP_TESTED := 0xFFFFFFFF
 
 const FACT_PENDING := 0x80000000
 const FACT_DROPPED := 1073741824
@@ -145,6 +146,9 @@ const NO_TEST := 0xFFFFFFFF
 const NARROW_OFF := 0
 const NARROW_ON := 1
 const NARROW_NEVER := 2
+
+const BRANCH_REACHED := 1
+const BRANCH_OPENED := 2
 
 const JOIN_IF := 0x80000000
 const JOIN_HERE := 0xFFFFFFFF
@@ -587,6 +591,12 @@ struct Named {
     guarded: u32,
     bound: u32,
     error: u32,
+    addressed: u32,
+}
+
+struct Addressed {
+    name: NameId,
+    previous: u32,
 }
 
 struct StackItem {
@@ -654,7 +664,7 @@ struct Checker {
     switches: [..]Switch,
     facts: [..]u32,
     tests: [..]u32,
-    addressed: [..]NameId,
+    addressed: [..]Addressed,
     member_keys: [*]u64 = undefined,
     member_slots: [*]u32 = undefined,
     member_mask: u32,
@@ -2151,7 +2161,11 @@ fn local_named(c: *Checker, name: u32) -> u32 {
         if kinds[i] != .addr or kinds[i - 1] != .name {
             continue
         }
-        c.addressed.push(NameId(f.tokens.ids[f.nodes.tokens[i - 1]]))
+        name := NameId(f.tokens.ids[f.nodes.tokens[i - 1]])
+        if c.named[name].addressed != c.body.owner {
+            c.addressed.push(Addressed.{ .name = name, .previous = c.named[name].addressed })
+            c.named[name].addressed = c.body.owner
+        }
     }
     c.body.scanned = true
 }
@@ -2163,14 +2177,7 @@ fn narrowable(c: *Checker, slot: u32) -> bool {
     if !c.body.scanned {
         scan_addressed(c)
     }
-
-    name := slot_at(c, slot).name
-    for k in c.body.addressed..c.addressed.len {
-        if c.addressed[k] == name {
-            return false
-        }
-    }
-    return true
+    return c.named[slot_at(c, slot).name].addressed != c.body.owner
 }
 
 fn narrow_state(c: *Checker, slot: u32) -> *u8 {
@@ -2282,6 +2289,75 @@ fn lose_value(c: *Checker, slot: u32) {
     first := u32(c.paths.len)
     reach_join(c, JOIN_HERE, mark, first, true)
     settle_join(c, JOIN_HERE, mark, first)
+}
+
+fn open_region(c: *Checker, top: int) -> bool {
+    m := top
+    while m > 0 {
+        m -= 1
+        item := &c.stack[m]
+        if item.operand.type in .{OPERAND_STMT, OPERAND_FENCE} {
+            return true
+        }
+        if u32(item.operand.type) < OPERAND_MARKER {
+            continue
+        }
+
+        kind := NodeKind(u32(item.operand.type) - OPERAND_MARKER)
+        if kind in .{.value_label_start, .case_body, .value_if_then, .value_if_else} {
+            return true
+        }
+        if !(kind in .{.and_left, .or_left, .or_else_left}) or item.operand.ref == SHORT_PASS {
+            continue
+        }
+
+        if kind == .or_else_left and item.token == BRANCH_REACHED {
+            item.token = BRANCH_OPENED
+            push_fact(c, FACT_REGION)
+        } else if kind != .or_else_left and item.operand.ref in .{SHORT_VALUE, SHORT_SKIP} {
+            item.operand.ref = if item.operand.ref == SHORT_VALUE then SHORT_TESTED else SHORT_SKIP_TESTED
+            push_fact(c, FACT_REGION)
+        }
+        c.body.narrows = true
+        return if kind == .or_else_left then item.token != 0 else item.operand.ref != SHORT_FOLD
+    }
+    return true
+}
+
+@noinline fn settle_value(c: *Checker, join: u32, mark: u32, first: u32, top: int) {
+    pop_facts(c, mark)
+    changes := false
+    for k in first..c.paths.len {
+        p := &c.paths[k]
+        changes = changes or p.join == join and (p.fact < FACT_DROPPED) != is_narrowed(c, p.fact & ~u32(FACT_DROPPED))
+    }
+
+    keeps := !changes or open_region(c, top)
+    settle_join(c, join, u32(c.facts.len), first)
+    if !keeps {
+        undo_facts(c, mark)
+    }
+}
+
+fn last_region(c: *Checker) -> u32 {
+    k := u32(c.facts.len) - 1
+    while c.facts[k] != FACT_REGION {
+        k -= 1
+    }
+    return k
+}
+
+fn join_right(c: *Checker, mark: u32, first: u32, reaches: bool) {
+    if reaches {
+        reach_join(c, JOIN_HERE, mark, first, true)
+    }
+    settle_value(c, JOIN_HERE, mark, first, c.stack.len)
+}
+
+fn learn_value(c: *Checker, slot: u32) {
+    if slot != NO_SLOT and slot_at(c, slot).name != .none and !is_narrowed(c, slot) and open_region(c, c.stack.len) {
+        check_narrow(c, slot)
+    }
 }
 
 @noinline fn hide_facts(c: *Checker) {
@@ -9809,6 +9885,18 @@ fn cond_tests(c: *Checker, cond: Operand) -> u32 {
     return 1
 }
 
+fn pend_tests(c: *Checker, count: u32, when: u32) -> u32 {
+    first := u32(c.tests.len) - 2 - count
+    pending: u32 = 0
+    for k in first..first + count {
+        if c.tests[k] & 1 == when {
+            push_fact(c, FACT_PENDING | c.tests[k] >> 1)
+            pending += 1
+        }
+    }
+    return pending
+}
+
 fn narrow_tests(c: *Checker, count: u32, when: u32) {
     first := u32(c.tests.len) - 2 - count
     for k in first..first + count {
@@ -9825,17 +9913,43 @@ fn narrow_tests(c: *Checker, count: u32, when: u32) {
         return SHORT_VALUE
     }
     push_fact(c, FACT_REGION)
+    _ = pend_tests(c, count, u32(kind == .or_left))
     narrow_tests(c, count, u32(kind == .and_left))
     return SHORT_TESTED
 }
 
-@noinline fn narrow_logical(c: *Checker, kind: NodeKind, b: Operand, r: Operand, tested: bool) {
+fn known_left(c: *Checker, mark: u32, slot: u32) -> bool {
+    for k in mark..c.facts.len {
+        if c.facts[k] in .{FACT_PENDING | slot, FACT_DROPPED | slot} {
+            return true
+        }
+    }
+    return false
+}
+
+@noinline fn join_logical(c: *Checker, mark: u32, reaches: bool) {
+    first := u32(c.paths.len)
+    for k in int(mark) + 1..c.facts.len {
+        fact := c.facts[k]
+        if fact < FACT_PENDING or fact >= FACT_PATHS {
+            break
+        }
+        slot := fact & ~u32(FACT_PENDING)
+        if narrowable(c, slot) {
+            c.paths.push(PathFact.{ .fact = slot, .join = JOIN_HERE })
+        }
+    }
+    join_right(c, mark, first, reaches)
+}
+
+@noinline fn narrow_logical(c: *Checker, kind: NodeKind, b: Operand, r: Operand, tested: bool, reaches: bool) {
     when := u32(kind == .and)
     count := cond_tests(c, b)
     first := if count != 0 then u32(c.tests.len) - 2 - count else u32(c.tests.len)
+    mark := if tested then last_region(c) else u32(c.facts.len)
     n := first
     for k in first..first + count {
-        if c.tests[k] & 1 == when {
+        if c.tests[k] & 1 == when or known_left(c, mark, c.tests[k] >> 1) {
             c.tests[n] = c.tests[k]
             n += 1
         }
@@ -9843,18 +9957,13 @@ fn narrow_tests(c: *Checker, count: u32, when: u32) {
     c.tests.resize(n)
 
     if tested {
-        k := u32(c.facts.len)
-        while true {
-            k -= 1
-            if c.facts[k] == FACT_REGION {
-                break
-            }
+        for k in mark..c.facts.len {
             slot := c.facts[k]
             if slot < FACT_DROPPED and is_narrowed(c, slot) {
                 push_test(c, slot << 1 | when)
             }
         }
-        undo_facts(c, k)
+        join_logical(c, mark, reaches)
     }
     if c.tests.len == first {
         return
@@ -9903,9 +10012,36 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     push_branch(c, kind, mode)
 }
 
+@noinline fn decided_logical(c: *Checker, kind: NodeKind, mode: u32, a: Operand, b: Operand, reaches: bool) -> Operand {
+    if mode == SHORT_PASS {
+        return b
+    }
+    if mode >= SHORT_SKIP {
+        if b.type != .none and !is_constant(b) {
+            emit(c, .drop, .none, value_of(b))
+        }
+        emit(c, .end)
+        if mode == SHORT_SKIP_TESTED {
+            join_right(c, last_region(c), u32(c.paths.len), reaches)
+        }
+        return a
+    }
+
+    if a.type == .none or b.type == .none {
+        return poison
+    }
+    assert(is_constant(a))
+    assert(is_constant(b))
+    x := exact_sign(&c.exacts, value_of(a)) != 0
+    y := exact_sign(&c.exacts, value_of(b)) != 0
+    r := if kind == .and then x and y else x or y
+    return Operand.{ .type = .bool, .ref = if r then EXACT_ONE else EXACT_ZERO }
+}
+
 @noinline fn logical(c: *Checker, file: u32, node: u32, kind: NodeKind) -> Operand {
     b_token := c.stack[c.stack.len - 1].token
     b := condition_of(c, file, node, b_token, pop(c))
+    reaches := c.body.reachable
     mode := pop_branch(c)
     a := pop(c)
     if b.type != .bool {
@@ -9915,26 +10051,8 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
         }
     }
 
-    if mode == SHORT_PASS {
-        return b
-    }
-    if mode == SHORT_SKIP {
-        if b.type != .none and !is_constant(b) {
-            emit(c, .drop, .none, value_of(b))
-        }
-        emit(c, .end)
-        return a
-    }
-    if mode == SHORT_FOLD {
-        if a.type == .none or b.type == .none {
-            return poison
-        }
-        assert(is_constant(a))
-        assert(is_constant(b))
-        x := exact_sign(&c.exacts, value_of(a)) != 0
-        y := exact_sign(&c.exacts, value_of(b)) != 0
-        r := if kind == .and then x and y else x or y
-        return Operand.{ .type = .bool, .ref = if r then EXACT_ONE else EXACT_ZERO }
+    if mode >= SHORT_FOLD {
+        return decided_logical(c, kind, mode, a, b, reaches)
     }
 
     v := if b.type == .bool then operand_ir(c, b) else ir_const(c, .bool, 0)
@@ -9944,7 +10062,7 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     }
     r := emit_value(c, .end, .bool, v)
     if c.body.narrows {
-        narrow_logical(c, kind, b, r, mode == SHORT_TESTED)
+        narrow_logical(c, kind, b, r, mode == SHORT_TESTED, reaches)
     }
     return r
 }
@@ -10143,34 +10261,6 @@ fn read_from(c: *Checker, o: Operand) -> u32 {
     return if op.kind == .load and slot_at(c, op.a).type == o.type then op.a else NO_SLOT
 }
 
-fn may_not_run(c: *Checker) -> bool {
-    m := c.stack.len
-    while m > 0 {
-        m -= 1
-        o := c.stack[m].operand
-        if o.type == OPERAND_STMT {
-            return false
-        }
-        if u32(o.type) < OPERAND_MARKER {
-            continue
-        }
-        kind := NodeKind(u32(o.type) - OPERAND_MARKER)
-        if kind in .{.and_left, .or_left, .or_else_left} {
-            return kind == .or_else_left or o.ref != SHORT_TESTED
-        }
-        if kind in .{.value_label_start, .case_body, .value_if_then, .value_if_else} {
-            return false
-        }
-    }
-    return false
-}
-
-fn learn_value(c: *Checker, slot: u32) {
-    if slot != NO_SLOT and slot_at(c, slot).name != .none and !is_narrowed(c, slot) and !may_not_run(c) {
-        check_narrow(c, slot)
-    }
-}
-
 @noinline fn unwrap(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
     if o.type == .none {
         return poison
@@ -10309,11 +10399,28 @@ fn take_optional(c: *Checker, to: Operand, o: Operand) -> u32 {
     return wrap_present(c, type, value, join_present(c, mode, other, ir_const(c, .bool, 1), present))
 }
 
-@noinline fn or_else(c: *Checker, file: u32) -> Operand {
+@cold fn join_or_else(c: *Checker, file: u32, node: u32, opened: bool, reaches: bool) {
+    mark := if opened then last_region(c) else u32(c.facts.len)
+    first := u32(c.paths.len)
+    kinds := c.body.kinds
+    left := subtree_first(kinds, node - 1) - 2
+    slot := if kinds[left] == .name then local_named(c, u32(node_name(c, file, left))) else NO_SLOT
+    if slot != NO_SLOT and narrowable(c, slot) {
+        c.paths.push(PathFact.{ .fact = slot, .join = JOIN_HERE })
+    }
+    join_right(c, mark, first, reaches)
+}
+
+@noinline fn or_else(c: *Checker, file: u32, node: u32) -> Operand {
     b_token := c.stack[c.stack.len - 1].token
     b := pop(c)
+    reaches := c.body.reachable
+    opened := c.stack[c.stack.len - 1].token == BRANCH_OPENED
     mode := pop_branch(c)
     a := pop(c)
+    if opened or !reaches and c.body.reachable {
+        join_or_else(c, file, node, opened, reaches)
+    }
     if mode == SHORT_SKIP {
         return poison
     }
@@ -10960,19 +11067,12 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     return mode
 }
 
-fn close_region(c: *Checker) {
-    k := u32(c.facts.len) - 1
-    while c.facts[k] != FACT_REGION {
-        k -= 1
-    }
-    undo_facts(c, k)
-}
-
 @noinline fn or_else_assign(c: *Checker, file: u32, token: u32) {
     v_token := c.stack[c.stack.len - 1].token
     v := pop(c)
+    reaches := c.body.reachable
     mode := pop_branch(c)
-    close_region(c)
+    join_right(c, last_region(c), u32(c.paths.len), reaches)
     target := pop(c)
     push(c, token, OPERAND_STMT, 0)
     if mode == SHORT_SKIP {
@@ -10987,11 +11087,11 @@ fn close_region(c: *Checker) {
         } else {
             check_store_local(c, target.ref, converted)
         }
-        if is_nonnil(converted) {
+        if is_nonnil(converted) or !reaches {
             check_narrow(c, target.ref)
         }
     } else if converted.type != .none and is_memory_optional(c, type) {
-        known := holds_value(c, converted)
+        known := !reaches or holds_value(c, converted)
         copy_place(c, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, mode)) }, converted)
         if target.type == OPERAND_LOCAL and known {
             check_narrow(c, target.ref)
@@ -14680,10 +14780,19 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v: Operand) {
     return v
 }
 
+fn switch_at(c: *Checker, at: u32) -> *Switch {
+    k := c.switches.len - 1
+    while c.switches[k].at != at {
+        k -= 1
+    }
+    return &c.switches[k]
+}
+
 @noinline fn reach_target(c: *Checker, target: *Loop, is_break: bool) {
     copies := target.marker == NO_SLOT and !target.dispatch
     if is_break {
-        seen := target.broken or target.value or target.dispatch or !target.block and target.next != target.loop
+        may_skip := !target.block and !copies and target.next != target.loop
+        seen := target.broken or may_skip or target.dispatch and switch_at(c, target.loop).reaches
         reach_join(c, target.loop, target.facts, target.paths, seen)
     } else if copies {
         reach_join(c, target.next, target.facts, target.paths, target.continued)
@@ -14700,6 +14809,7 @@ fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
     }
     push(c, token, OPERAND_STMT, 0)
     target := if form != 0 then find_label(c, file, token) else innermost_loop(c)
+    reaches := c.body.reachable
     c.body.reachable = false
     if !target {
         if form == 0 {
@@ -14714,7 +14824,7 @@ fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
         }
         v = leave_loops(c, file, token, target, v_token, v)
     }
-    if c.facts.len != target.facts {
+    if c.facts.len != target.facts and reaches {
         reach_target(c, target, is_break)
     }
     if !is_break {
@@ -15075,7 +15185,11 @@ fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
     if c.body.reachable {
         reach_join(c, target.loop, target.facts, target.paths, true)
     }
-    settle_join(c, target.loop, target.facts, target.paths)
+    if target.value {
+        settle_value(c, target.loop, target.facts, target.paths, c.stack.len - 1)
+    } else {
+        settle_join(c, target.loop, target.facts, target.paths)
+    }
 }
 
 fn close_labeled_block(c: *Checker, file: u32, token: u32) -> Operand {
@@ -15343,7 +15457,7 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
 @noinline fn leave_arm(c: *Checker, s: *Switch) {
     if c.body.reachable {
         broken := s.label != 0 and c.loops[c.loops.len - 1].broken
-        reach_join(c, s.at, s.facts, s.paths, s.reaches or s.value or broken)
+        reach_join(c, s.at, s.facts, s.paths, s.reaches or broken)
     }
     rewind_facts(c, s.facts)
 }
@@ -15567,7 +15681,9 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
 
     s := c.switches.pop()
     c.cases.resize(s.first_case)
-    if c.paths.len != c.body.paths {
+    if c.paths.len != c.body.paths and s.value {
+        settle_value(c, s.at, s.facts, s.paths, c.stack.len)
+    } else if c.paths.len != c.body.paths {
         settle_join(c, s.at, s.facts, s.paths)
     }
     reaches := s.reaches
@@ -15590,14 +15706,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
         return 0
     }
 
-    first := u32(c.tests.len) - 2 - count
-    pending: u32 = 0
-    for k in first..first + count {
-        if !(c.tests[k] & 1) {
-            push_fact(c, FACT_PENDING | c.tests[k] >> 1)
-            pending += 1
-        }
-    }
+    pending := pend_tests(c, count, 0)
     narrow_tests(c, count, 1)
     return pending
 }
@@ -16098,7 +16207,7 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     _ = pop(c)
     push(c, cond_token, OPERAND_STMT, shared)
     push(c, cond_token, OPERAND_STMT, mark)
-    push(c, cond_token, OPERAND_STMT, pending)
+    push(c, u32(c.paths.len), OPERAND_STMT, pending)
     push(c, u32(hint), OPERAND_STMT, u32(expected))
     push_branch(c, .value_if_then, mode)
 }
@@ -16196,10 +16305,12 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
         } else {
             at = check_emit(c, .else)
         }
-        if c.facts.len != mark {
-            undo_facts(c, mark + pending)
-            activate_pending(c, mark, mark + pending)
+    }
+    if c.facts.len != mark {
+        if c.body.reachable {
+            reach_join(c, JOIN_IF | u32(c.stack.len - 5), mark, c.stack[c.stack.len - 3].token, false)
         }
+        narrow_else(c, mark, pending)
     }
     push(c, a_token, a.type, a.ref)
     push_branch(c, .value_if_else, at)
@@ -16321,7 +16432,8 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
     b := value_if_branch(c, file, b_token, pop(c))
     b_reaches := c.body.reachable
     at := pop_branch(c)
-    c.body.reachable = c.body.reachable or b_reaches
+    a_reaches := c.body.reachable
+    c.body.reachable = a_reaches or b_reaches
     a_token := c.stack[c.stack.len - 1].token
     a := pop(c)
     mode := pop(c).ref
@@ -16330,11 +16442,16 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
     if hint and (outgrows(c, a, expected) or outgrows(c, b, expected)) {
         expected = .none
     }
+    paths := c.stack[c.stack.len - 1].token
     _ = pop(c)
     mark := pop(c).ref
     _ = pop(c)
     if c.facts.len != mark {
-        undo_facts(c, mark)
+        join := JOIN_IF | u32(c.stack.len)
+        if b_reaches {
+            reach_join(c, join, mark, paths, a_reaches)
+        }
+        settle_value(c, join, mark, paths, c.stack.len)
     }
 
     if mode == SHORT_FOLD {
@@ -18344,7 +18461,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     push_operand(c, base_token, unwrap(c, file, token, pop(c)))
                 }
                 .or_else => {
-                    push_operand(c, token, or_else(c, file))
+                    push_operand(c, token, or_else(c, file, i))
                 }
                 .try => {
                     if inside {
@@ -19176,7 +19293,10 @@ fn code_init(code: *IrCode) {
     c.facts.resize(c.body.facts)
     assert(c.paths.len == c.body.paths)
     c.tests.resize(c.body.tests)
-    c.addressed.resize(c.body.addressed)
+    while c.addressed.len > c.body.addressed {
+        a := c.addressed.pop()
+        c.named[a.name].addressed = a.previous
+    }
     c.untyped.resize(c.body.untyped)
     c.narrowed.resize(c.body.narrowed)
     c.pairs.resize(outer.pairs)
