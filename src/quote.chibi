@@ -209,7 +209,7 @@ fn emit_name_part(c: *Checker, o: Operand) {
         walk(c, decl, begin, end)
         v_token := c.stack[c.stack.len - 1].token
         v := pop(c)
-        if c.stack.len == base and kinds[end] == .hole and kinds[end + 1] in .{.enum_member, .empty_member} and (if is_place(v) then place_type(c, v) else v.type) == .code {
+        if c.stack.len == base and kinds[end] == .hole and kinds[end + 1] in .{.enum_member, .empty_member} and type_of(c, v) == .code {
             quote_member_code(c, file, node, v_token, v)
             return end
         }
@@ -1009,7 +1009,7 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
     if kinds[begin] == .comptime_start and closing_node(kinds, begin, .comptime_start, .comptime) == end - 1 {
         walk_dollar(c, decl, begin, end - 1)
         v := c.stack[c.stack.len - 1].operand
-        if (if is_place(v) then place_type(c, v) else v.type) == .code {
+        if type_of(c, v) == .code {
             return
         }
         v_token := c.stack[c.stack.len - 1].token

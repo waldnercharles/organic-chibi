@@ -97,7 +97,7 @@ fn operand_lanes(c: *Checker, kind: NodeKind, type: TypeId) -> Lanes {
 }
 
 fn lane_type(c: *Checker, o: Operand, kind: NodeKind = .none) -> TypeId {
-    type := if is_place(o) then place_type(c, o) else o.type
+    type := type_of(c, o)
     if !is_value_type(type) {
         return .none
     }
@@ -320,8 +320,8 @@ fn lane_result(c: *Checker, w: *LaneWork, type: TypeId) -> Operand {
 }
 
 @cold fn refuse_lanes(c: *Checker, file: u32, token: u32, a: Operand, b: Operand) {
-    left := if is_place(a) then place_type(c, a) else a.type
-    right := if is_place(b) then place_type(c, b) else b.type
+    left := type_of(c, a)
+    right := type_of(c, b)
     if !is_value_type(left) or !is_value_type(right) {
         refuse_non_value(c, file, token, if is_value_type(left) then b else a)
         return
