@@ -3401,6 +3401,29 @@ fn fill_block(c: *Checker, block: u32, slot: u32, kind: IrKind, b: u32, type: Ty
     code.ops[at + 3] = IrOp.{ .kind = .copy, .type = type, .a = to, .b = source }
 }
 
+fn early_load(c: *Checker, block: u32, place: Operand) -> Operand {
+    type := place_type(c, place)
+    ops := c.body.code.ops[c.body.first + block..]
+    local := place.type == OPERAND_LOCAL
+    if local {
+        weigh(c, place.ref)
+        ops[0] = IrOp.{ .kind = .load, .type = slot_at(c, place.ref).type, .a = place.ref }
+    } else {
+        ops[0] = IrOp.{ .kind = .load_at, .type = type, .a = value_of(place) }
+    }
+    if !is_pair_type(c, type) {
+        return Operand.{ .type = type, .ref = REF_VALUE | block }
+    }
+
+    if local {
+        weigh(c, place.ref + 1)
+        ops[1] = IrOp.{ .kind = .load, .type = slot_at(c, place.ref + 1).type, .a = place.ref + 1 }
+    } else {
+        ops[1] = IrOp.{ .kind = .second, .type = second_type(c, type) }
+    }
+    return make_pair(c, type, block, block + 1)
+}
+
 @noinline fn load_lanes(c: *Checker, at: int, place: Operand, vector: TypeId) -> Operand {
     block := if c.unread.len != 0 then early_block(c, at, place) else NO_SLOT
     if block == NO_SLOT {
@@ -7554,6 +7577,9 @@ fn may_change(c: *Checker, o: Operand) -> bool {
     while k < c.unread.len and c.unread[k].at < below {
         u := &c.unread[k]
         o := c.stack[u.at].operand
+        if o.type == OPERAND_METHOD {
+            o = c.receivers[o.ref].value
+        }
         k += 1
         if o.type != u.place.type or o.ref != u.place.ref or !may_change(c, o) {
             continue
@@ -9901,6 +9927,15 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
     return Operand.{ .type = type, .ref = REF_VALUE | first }
 }
 
+fn move_unread(c: *Checker, first_arg: int) {
+    k := c.unread.len
+    while k > 0 and c.unread[k - 1].at >= first_arg - 2 {
+        k -= 1
+        u := &c.unread[k]
+        u.at = if u.at == first_arg - 2 then u32(first_arg) else u.at + 1
+    }
+}
+
 fn adjust_receiver(c: *Checker, file: u32, first_arg: int, fn_: TypeId) {
     list := c.types[fn_].arg0
     if c.lists[list] == 0 {
@@ -9920,8 +9955,13 @@ fn adjust_receiver(c: *Checker, file: u32, first_arg: int, fn_: TypeId) {
         c.stack[first_arg].operand = address_of(c, file, c.stack[first_arg].token, r)
     } else if is_soa(c, place_type(c, r)) and c.types[c.types[place_type(c, r)].soa].kind == TYPE_POINTER and p == soa_row(c, place_type(c, r)) {
         c.stack[first_arg].operand = soa_deref(c, file, c.stack[first_arg].token, r, false)
-    } else if is_packed(c, place_type(c, r)) {
-        c.stack[first_arg].operand = load_place(c, r)
+    } else if !is_aggregate(c, place_type(c, r)) {
+        block := if c.unread.len != 0 then early_block(c, first_arg, r) else NO_SLOT
+        if block != NO_SLOT {
+            c.stack[first_arg].operand = early_load(c, block, r)
+        } else if is_packed(c, place_type(c, r)) {
+            c.stack[first_arg].operand = load_place(c, r)
+        }
     }
 }
 
@@ -10070,6 +10110,7 @@ fn is_string(c: *Checker, o: Operand) -> bool {
         }
     }
     c.stack.insert(first_arg, StackItem.{ .operand = r.value, .token = r.token })
+    move_unread(c, first_arg)
     if nargs == 1 and is_string(c, c.stack[first_arg + 1].operand) {
         read_string(c, file, r.name, first_arg + 1)
     }
@@ -12287,7 +12328,11 @@ fn add_receiver(c: *Checker, o: Operand, token: u32, name: NameId) -> Operand {
     name := NameId(c.files[file].tokens.ids[token])
     need(c, c.named[name].decl, file, token)
     checked := (o.type == OPERAND_ADDRESS or is_checked(c, o)) and c.files[file].tokens.kinds[token - 2] != .unwrap
-    return add_receiver(c, if checked then optional_receiver(c, file, token, o) else o, token, name)
+    r := if checked then optional_receiver(c, file, token, o) else o
+    if is_place(r) and receiver_depth(c, file, token) == 0 {
+        note_unread(c, r)
+    }
+    return add_receiver(c, r, token, name)
 }
 
 @noinline fn slice_field(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {

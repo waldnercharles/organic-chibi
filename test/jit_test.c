@@ -1327,8 +1327,9 @@ TEST_CASE(passed_arrays)
 }
 
 static const char *const LEFT_TO_RIGHT_FUNCTIONS[] = {
-    "arrays", "structs", "fields", "named", "zeroed", "branch", "either", "block", "chosen",
-    "pass",   "base",    "rows",   "slices", "elems", "inner",  "loops",  "params", "under",
+    "arrays", "structs", "fields", "named",  "zeroed", "branch", "either",  "block",  "chosen",
+    "pass",   "base",    "rows",   "slices", "elems",  "inner",  "loops",   "params", "under",
+    "method", "nested",  "second", "large",  "whole",  "spans",  "shorter", "packs",  "generic",
 };
 
 static int64_t
@@ -1385,6 +1386,34 @@ left_to_right_want(const char *name, int64_t a, int64_t b)
     }
     if (strcmp(name, "under") == 0) {
         return x * 10000 + (x + 100) * 10 + 2;
+    }
+    if (strcmp(name, "method") == 0) {
+        return (x + 1) * 1000 + x + 100;
+    }
+    if (strcmp(name, "nested") == 0) {
+        return (x * 2 + 1) * 1000 + x + 100;
+    }
+    if (strcmp(name, "second") == 0) {
+        return (y * 3 + x + 1) * 1000 + x + 100;
+    }
+    if (strcmp(name, "large") == 0) {
+        return (x * 2 + y + 1) * 1000 + y + 100;
+    }
+    if (strcmp(name, "whole") == 0) {
+        return (x + 6) * 10000 + x + 1000;
+    }
+    if (strcmp(name, "spans") == 0) {
+        return x + 1002;
+    }
+    if (strcmp(name, "shorter") == 0) {
+        int64_t len = 4 - (b & 1);
+        return (len * 10 + 1) * 100 + len - 1;
+    }
+    if (strcmp(name, "packs") == 0) {
+        return (x * 10 + y + 1) * 10 + 5;
+    }
+    if (strcmp(name, "generic") == 0) {
+        return (x + 1) * 1000 + x + 101;
     }
     return x * 1000 + y;
 }
