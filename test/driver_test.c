@@ -216,11 +216,30 @@ static const char RUN_MAIN[] =
     "}\n"
     "return i32(count)\n";
 
-static const char RUN_MATH[] = "extern fn sqrt(x: f64) -> f64\n"
-                               "const ROOT := sqrt(6.25)\n"
-                               "export fn main(argc: i32, argv: [*]cstring) -> i32 {\n"
-                               "    return i32(sqrt(f64(argc) * 16.0)) + i32(ROOT * 10.0)\n"
+static const char RUN_MATH[] = "extern \"sqrt\" fn root(x: f64) -> f64\n"
+                               "const ROOT := root(6.25)\n"
+                               "export \"main\" fn start(argc: i32, argv: [*]cstring) -> i32 {\n"
+                               "    return i32(root(f64(argc) * 16.0)) + i32(ROOT * 10.0)\n"
                                "}\n";
+
+static const char RUN_DEAD_MAIN[] =
+    "$if target_os == .windows {\n"
+    "    export fn main() -> i32 {\n"
+    "        return 1\n"
+    "    }\n"
+    "}\n"
+    "return 5\n";
+
+static const char RUN_UNLOADED[] =
+    "extern \"chibi_no_*\" {\n"
+    "    fn such()\n"
+    "    one: i32\n"
+    "}\n"
+    "\n"
+    "import \"std/os\"\n"
+    "if os.args.len == 9 {\n"
+    "    such()\n"
+    "}\n";
 
 static const char RUN_TRAP[] =
     "import \"std/os\"\n"
@@ -1224,7 +1243,9 @@ static const char PACKAGES_H[] =
     "typedef struct c { int n; } c;\n"
     "typedef struct bits { int n; } bits;\n"
     "#define PK_SUM(c, bits) ((c)->n * 2 + (bits)->n)\n"
-    "static inline int pk_ones(const c *c, bits bits) { return __builtin_popcount(c->n) + bits.n; }\n";
+    "static inline int pk_ones(const c *c, bits bits) { return __builtin_popcount(c->n) + bits.n; }\n"
+    "static inline int in(int n) { return n + 10; }\n"
+    "static inline int in_(int n) { return n + 20; }\n";
 
 static const char PACKAGES[] =
     "const pk := import \"packages.h\"\n"
@@ -1238,13 +1259,15 @@ static const char PACKAGES[] =
     "    rows.push(.{ .x = 3, .y = 4 })\n"
     "    a := pk.c.{ .n = c }\n"
     "    b := pk.bits.{ .n = bits }\n"
-    "    return pk.PK_SUM(&a, &b) + pk.pk_ones(&a, b) + rows[0].y\n"
+    "    return pk.PK_SUM(&a, &b) + pk.pk_ones(&a, b) + rows[0].y + pk.in_(1) * 2 + pk.in_2(1)\n"
     "}\n";
 
 static const char WRITTEN_UNIT_H[] =
     "#pragma once\n"
     "typedef unsigned short wh_unit;\n"
     "typedef enum { WH_LEFT, WH_RIGHT } wh_side;\n"
+    "#define WH_STRING(x) #x\n"
+    "#define WH_EXPAND(x) WH_STRING(x)\n"
     "struct wh_point { float x, y; };\n"
     "int wh_unused(void);\n";
 
@@ -1266,7 +1289,7 @@ static const char WRITTEN_SHAPE_H[] =
     "int wh_shape_at(const wh_shape *shape);\n"
     "int wh_area(const wh_shape *shape, enum wh_kind kind, wh_side side);\n"
     "char wh_letter(char letter);\n"
-    "int wh_old(int x) __asm__(\"wh_new\");\n"
+    "int wh_old(int x) __asm__(WH_EXPAND(__USER_LABEL_PREFIX__) \"wh_new\");\n"
     "void wh_log(const char *format, __builtin_va_list list);\n"
     "static inline int wh_twice(int x) { return 2 * x; }\n"
     "#define wh_double wh_twice\n"
@@ -1288,6 +1311,7 @@ static const char WRITTEN_C[] =
     "int wh_shape_at(const wh_shape *shape) { return shape->at.x; }\n"
     "int wh_area(const wh_shape *shape, enum wh_kind kind, wh_side side) { return shape->size * (int)kind + side; }\n"
     "char wh_letter(char letter) { return (char)(letter + 1); }\n"
+    "int wh_old(int x) { return x - 1; }\n"
     "int wh_print(FILE *out, wh_unit n) { return fprintf(out, \"%d\\n\", n); }\n";
 
 static const char WRITTEN_SHAPE[] =
@@ -1325,6 +1349,7 @@ static const char WRITTEN_SHAPE[] =
     "extern fn wh_shape_at(shape: *wh_shape) -> i32\n"
     "extern fn wh_area(shape: *wh_shape, kind: wh_kind, side: u32) -> i32\n"
     "extern fn wh_letter(letter: i8) -> i8\n"
+    "extern \"wh_new\" fn wh_old(x: i32) -> i32\n"
     "\n"
     "fn wh_twice(x: i32) -> i32 {\n"
     "    return 2 * x\n"
@@ -1335,8 +1360,7 @@ static const char WRITTEN_SHAPE[] =
     "}\n";
 
 static const char WRITTEN_SHAPE_ERR[] =
-    "chibi: wrote 13 of 18 declarations\n"
-    "chibi: left out `wh_old`: its symbol is `wh_new`, and chibi can't declare it under another name\n"
+    "chibi: wrote 14 of 18 declarations\n"
     "chibi: left out `wh_log`: it uses `va_list`\n"
     "chibi: left out `wh_double` and 1 more: it is another name for `wh_twice`\n"
     "chibi: left out `WH_NAME`: it is a macro that uses the text of its argument\n"
@@ -1359,7 +1383,7 @@ static const char WRITTEN_NAMES[] =
     "const WH_FLAT := 0x10\n";
 
 static const char WRITTEN_REFUSED[] =
-    "chibi: can't write `wh_old`: its symbol is `wh_new`, and chibi can't declare it under another name\n"
+    "chibi: can't write `wh_log`: it uses `va_list`\n"
     "chibi: can't write `WH_NAME`: it is a macro that uses the text of its argument\n";
 
 static const char WRITTEN_MAIN[] =
@@ -1374,6 +1398,7 @@ static const char WRITTEN_MAIN[] =
     "    show(wh_shape_at(&shape))\n"
     "    show(wh_area(&shape, WH_FLAT, 1))\n"
     "    show(i32(wh_letter(65)))\n"
+    "    show(wh_old(9))\n"
     "    show(wh_count)\n"
     "    show(WH_SQUARE(wh_twice(9)))\n"
     "    return 0\n"
@@ -1649,6 +1674,10 @@ static const BadFile BAD_FILES[] = {
     { "main_beside.chibi",
       "fn main() -> i32 {\n    return 0\n}\nreturn main()\n",
       "%s/main_beside.chibi:1:4: the program starts at the code in the file you run, so it can't declare `main`\n",
+      false },
+    { "main_symbol.chibi",
+      "export \"main\" fn start() -> i32 {\n    return 0\n}\nreturn 1\n",
+      "%s/main_symbol.chibi:1:18: the program starts at the code in the file you run, so it can't declare `main`\n",
       false },
     { "args_no_code.chibi",
       "import \"std/os\"\nexport fn main() -> i32 {\n    return i32(os.args.len)\n}\n",
@@ -1959,13 +1988,15 @@ TEST_CASE(runs_programs)
     char dir[] = "/tmp/chibi-d-XXXXXX";
     REQUIRE(mkdtemp(dir));
 
-    char main_path[64], trap[64], library[64], math[64], want[192], divided[128];
+    char main_path[64], trap[64], library[64], math[64], dead_main[64], unloaded[64], want[256], divided[128];
     snprintf(main_path, sizeof main_path, "%s/main.chibi", dir);
     snprintf(trap, sizeof trap, "%s/trap.chibi", dir);
     snprintf(library, sizeof library, "%s/library.chibi", dir);
     snprintf(math, sizeof math, "%s/math.chibi", dir);
+    snprintf(dead_main, sizeof dead_main, "%s/dead_main.chibi", dir);
+    snprintf(unloaded, sizeof unloaded, "%s/unloaded.chibi", dir);
     bool ok = write_file(dir, "main.chibi", RUN_MAIN) && write_file(dir, "trap.chibi", RUN_TRAP) && write_file(dir, "library.chibi", FIB) &&
-              write_file(dir, "math.chibi", RUN_MATH);
+              write_file(dir, "math.chibi", RUN_MATH) && write_file(dir, "dead_main.chibi", RUN_DEAD_MAIN) && write_file(dir, "unloaded.chibi", RUN_UNLOADED);
 
     ok = ok && finishes_as((char *[]){ "chibi", "run", main_path, NULL }, true, "hi\nhi\n", 1, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", main_path, "a", "b", NULL }, true, "hi\nhi\na\nhi\nb\nhi\n", 3, 0);
@@ -1975,8 +2006,11 @@ TEST_CASE(runs_programs)
     snprintf(want, sizeof want, "chibi: the program has no code at the top level of %s and no `export fn main`\n", library);
     ok = ok && finishes_as((char *[]){ "chibi", "run", library, NULL }, true, want, 1, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", math, NULL }, true, "", 29, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", dead_main, NULL }, true, "", 5, 0);
+    snprintf(want, sizeof want, "%s:2:8: `chibi_no_such` isn't in libc or libm, the only libraries that `chibi run` loads; `chibi build` links others, as in `-- -lname`\n", unloaded);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", unloaded, NULL }, true, want, 1, 0);
 
-    static const char *const files[] = { "main.chibi", "trap.chibi", "library.chibi", "math.chibi" };
+    static const char *const files[] = { "main.chibi", "trap.chibi", "library.chibi", "math.chibi", "dead_main.chibi", "unloaded.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;
@@ -2440,7 +2474,7 @@ TEST_CASE(imports_c_bodies)
     ok = ok && runs_to((char *[]){ program, NULL }, BODIES_OUT, 0, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", clashing, NULL }, true, CLASHING_OUT, 0, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", handles, NULL }, true, "", 42, 0);
-    ok = ok && finishes_as((char *[]){ "chibi", "run", packages, NULL }, true, "", 31, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", packages, NULL }, true, "", 84, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", arithmetic, NULL }, true, C_ARITHMETIC_OUT, 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "c", bad_bodies, NULL }, 1, "", want);
 
@@ -2515,7 +2549,7 @@ TEST_CASE(writes_c_headers)
     ok = ok && drives_to((char *[]){ "chibi", "c-header", "--target", "x86_64-linux", shape_h, NULL }, 0, want, WRITTEN_SHAPE_ERR);
     snprintf(want, sizeof want, WRITTEN_NAMES, dir);
     ok = ok && drives_to((char *[]){ "chibi", "c-header", "WH_ROUND", "wh_point", "--target", "x86_64-linux", shape_h, "wh_side", "WH_LIMIT", NULL }, 0, want, "");
-    ok = ok && drives_to((char *[]){ "chibi", "c-header", "--target", "x86_64-linux", shape_h, "wh_old", "wh_area", "WH_NAME", NULL }, 1, "", WRITTEN_REFUSED);
+    ok = ok && drives_to((char *[]){ "chibi", "c-header", "--target", "x86_64-linux", shape_h, "wh_log", "wh_area", "WH_NAME", NULL }, 1, "", WRITTEN_REFUSED);
     ok = ok && drives_to((char *[]){ "chibi", "c-header", shape_h, "wh_none", "WH_SHAPE_H", NULL }, 1, "", "chibi: `wh_none` isn't declared\nchibi: `WH_SHAPE_H` is a macro that doesn't stand for a value\n");
     ok = ok && drives_to((char *[]){ "chibi", "c-header", "chibi_missing.h", NULL }, 1, "", "chibi: 'chibi_missing.h' file not found\n");
 
@@ -2523,7 +2557,7 @@ TEST_CASE(writes_c_headers)
     ok = ok && d.status == 0 && d.out_len == 0;
     release(&d);
     ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, main_path, shape, "--", written_c, NULL }, 0, "", "");
-    ok = ok && runs_to((char *[]){ program, NULL }, "7\n49\n66\n56\n324\n", 0, 0);
+    ok = ok && runs_to((char *[]){ program, NULL }, "7\n49\n66\n8\n56\n324\n", 0, 0);
 
     static const char *const files[] = { "include/unit.h", "include/shape.h", "include/stream.h", "include", "written.c", "main.chibi", "shape.chibi", "written" };
     remove_files(dir, files, sizeof files / sizeof files[0]);

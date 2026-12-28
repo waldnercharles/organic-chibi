@@ -355,6 +355,18 @@ struct HeldImport {
     guard: u32,
 }
 
+struct SymbolRange {
+    first: u32,
+    end: u32,
+    token: u32,
+}
+
+struct SymbolParts {
+    before: string,
+    name: string,
+    after: string,
+}
+
 struct EntryItem {
     file: u32,
     begin: u32,
@@ -787,6 +799,7 @@ struct Checker {
     unsure: Unsure,
     moment: u32,
     writing: u32,
+    symbols: [..]SymbolRange,
 }
 
 struct LineBlock {
@@ -21114,7 +21127,7 @@ fn enter_file(c: *Checker, file: u32) {
     if declared == 0 {
         declared = c.named[NameId.main].guarded
     }
-    if declared != 0 {
+    if declared != 0 and !d[declared].flags.exported {
         at := d[declared].file
         report(c, at, c.files[at].nodes.tokens[d[declared].root], .main_beside_code)
     }
@@ -21337,12 +21350,131 @@ fn hole_of(kinds: [*]NodeKind, tokens: [*]u32, first: u32, root: u32) -> u32 {
     return i
 }
 
+fn quoted_text(c: *Checker, file: u32, token: u32) -> string {
+    f := c.files[file]
+    start := f.tokens.starts[token]
+    return (f.src + start + 1)[0:lexer_token_length(f.src, .string, start) - 2]
+}
+
+fn find_byte(text: string, byte: u8) -> int {
+    at := 0
+    while at < text.len and text[at] != byte {
+        at += 1
+    }
+    return at
+}
+
+fn is_symbol_text(text: string) -> bool {
+    stars := 0
+    for b, i in text {
+        letter := b in 'a'..='z' or b in 'A'..='Z' or b in .{'_', '$', '.'}
+        if !letter and b != '*' and (i == 0 or !(b in '0'..='9')) {
+            return false
+        }
+        stars += int(b == '*')
+    }
+    return text.len != 0 and stars <= 1
+}
+
+@cold fn name_symbols(c: *Checker, file: u32, token: u32, first: u32, block: bool) {
+    text := quoted_text(c, file, token)
+    if !is_symbol_text(text) {
+        report(c, file, token, .symbol_text)
+    } else if text == "C" {
+        report(c, file, token, .symbol_c)
+    } else if block and find_byte(text, '*') == text.len {
+        report(c, file, token, .symbol_star)
+    } else {
+        c.symbols.push(SymbolRange.{ .first = first, .end = u32(c.decls.len), .token = token })
+    }
+}
+
+fn symbol_of(c: *Checker, decl: u32) -> SymbolParts {
+    n := names_get(c.names, c.decls[decl].name)
+    lo := 0
+    hi := c.symbols.len
+    while lo < hi {
+        mid := lo + (hi - lo) / 2
+        if c.symbols[mid].end <= decl {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo == c.symbols.len or c.symbols[lo].first > decl {
+        return SymbolParts.{ .name = n.text[0:n.len] }
+    }
+
+    text := quoted_text(c, c.decls[decl].file, c.symbols[lo].token)
+    star := find_byte(text, '*')
+    if star == text.len {
+        return SymbolParts.{ .before = text }
+    }
+    return SymbolParts.{ .before = text[0..star], .name = n.text[0:n.len], .after = text[star + 1..] }
+}
+
+fn symbol_length(s: SymbolParts) -> int {
+    return s.before.len + s.name.len + s.after.len
+}
+
+fn copy_symbol(s: SymbolParts, to: [*]u8) {
+    to[0:s.before.len] = s.before[0..]
+    to[s.before.len:s.name.len] = s.name[0..]
+    to[s.before.len + s.name.len:s.after.len] = s.after[0..]
+}
+
+fn is_symbol(s: SymbolParts, text: string) -> bool {
+    name := s.before.len
+    after := name + s.name.len
+    return after + s.after.len == text.len and s.before == text[0..name] and s.name == text[name..after] and s.after == text[after..]
+}
+
+fn write_symbol(out: *Writer, s: SymbolParts) {
+    write(out, s.before)
+    write(out, s.name)
+    write(out, s.after)
+}
+
+@cold fn check_exports(c: *Checker) {
+    exported: [..]u32
+    for k in 0..c.ir.nexports {
+        decl := c.ir.callbacks[k]
+        symbol := symbol_of(c, decl)
+        length := symbol_length(symbol)
+        text := bitcast([*]u8, arena_alloc(c.names.arena, u64(length), 1))
+        copy_symbol(symbol, text)
+        name := names_intern(c.names, text, u32(length))
+
+        exported.resize(c.names.count)
+        first := exported[name]
+        if first == 0 {
+            exported[name] = decl
+            continue
+        }
+        second := c.decls[if decl == c.entry then first else decl]
+        kind := if c.entry != 0 and c.entry in .{first, decl} then DiagnosticKind.main_beside_code else .symbol_twice
+        report(c, second.file, c.files[second.file].nodes.tokens[second.root], kind, 0, first)
+    }
+    exported.free()
+}
+
 fn leading_literal(kinds: [*]NodeKind, first: u32, root: u32) -> u32 {
     if !(kinds[root] in .{.const_init, .var_init}) or kinds[first] != .fn_start {
         return 0
     }
     end := literal_end(kinds, first)
     return if kinds[end] == .fn_literal then end else 0
+}
+
+@cold fn close_extern_block(c: *Checker, file: u32, first: u32, token: u32, public: bool) {
+    if token != 0 {
+        name_symbols(c, file, token, first, true)
+    }
+    if public {
+        for decl in first..u32(c.decls.len) {
+            c.decls[decl].flags.public = true
+        }
+    }
 }
 
 fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_node: u32, owner: u32) {
@@ -21354,6 +21486,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
     entry := if owner != 0 then d[owner].value != 0 else file.entry
     first := first_node
     guard: u32 = 0
+    block: u32 = 0
     s := begin
     while s < end {
         item: {
@@ -21405,13 +21538,15 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
 
             flags := DeclFlags.{}
             external := false
-            while kinds[root] in .{.pub, .export, .extern, .inline, .noinline, .cold} {
+            symbol: u32 = 0
+            while kinds[root] in .{.pub, .export, .extern, .inline, .noinline, .cold, .symbol} {
                 flags.public = flags.public or kinds[root] == .pub
                 flags.exported = flags.exported or kinds[root] == .export
                 flags.inline_always = flags.inline_always or kinds[root] == .inline
                 flags.inline_never = flags.inline_never or kinds[root] == .noinline
                 flags.cold = flags.cold or kinds[root] == .cold
                 external = kinds[root] == .extern or external
+                symbol = if kinds[root] == .symbol then tokens[root] else symbol
                 root -= 1
             }
             if kinds[root] == .const_init and root == first + 1 and kinds[first] == .import and add_c_import(c, f, root, bitcast(u32, flags) != 0 or external or copy != 0 or guard != 0 or owner != 0) {
@@ -21428,7 +21563,11 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 flags.entry = true
             }
             if kind == DECL_NONE {
-                if kinds[root] == .import_decl and copy != 0 {
+                if kinds[root] == .extern_start {
+                    block = u32(d.len)
+                } else if kinds[root] == .extern_block {
+                    close_extern_block(c, f, block, symbol, flags.public)
+                } else if kinds[root] == .import_decl and copy != 0 {
                     report(c, f, tokens[root], .unsupported)
                 } else if kinds[root] == .import_decl and guard != 0 {
                     hold_import(c, f, tokens[root], guard)
@@ -21499,6 +21638,9 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
             if kind in .{DECL_STRUCT, DECL_ENUM, DECL_UNION} {
                 d[id].type = add_type(c, decl_type_kind(kinds, first, root), id, 0)
                 d[id].flags.opaque = kinds[root] == .opaque
+            }
+            if symbol != 0 {
+                name_symbols(c, f, symbol, id, false)
             }
             if held {
                 d[id].guard = guard
@@ -22396,6 +22538,9 @@ export fn check_package(c: *Checker) {
     }
     c.ir.globals_size = u32(c.ir.globals.len)
     c.ir.nexports = u32(c.ir.callbacks.len)
+    if c.ir.nexports > 1 {
+        check_exports(c)
+    }
     if c.zeroed_align != 0 {
         place_zeroed(c)
     }
@@ -23052,11 +23197,21 @@ fn print_members(out: *Writer, c: *Checker, decl: u32, open: string, close: stri
     write(out, if count != 0 then close else "")
 }
 
+fn print_symbol(out: *Writer, c: *Checker, decl: u32) {
+    symbol := symbol_of(c, decl)
+    if symbol.before.len + symbol.after.len != 0 {
+        write_byte(out, '"')
+        write_symbol(out, symbol)
+        write(out, "\" ")
+    }
+}
+
 fn print_decl(out: *Writer, c: *Checker, decl: u32) {
     d := &c.decls
     write(out, if d[decl].flags.inline_always then "@inline " else if d[decl].flags.inline_never then "@noinline " else if d[decl].flags.cold then "@cold " else "")
     write(out, if d[decl].flags.public then "pub " else "")
-    write(out, if d[decl].flags.exported then "export " else "")
+    write(out, if d[decl].flags.exported then "export " else if d[decl].kind in .{DECL_FN, DECL_VAR} and d[decl].body == NO_BODY then "extern " else "")
+    print_symbol(out, c, decl)
     type := d[decl].type
     if d[decl].flags.overloaded {
         write(out, "fn ")
@@ -23116,7 +23271,7 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
         }
         DECL_FN => {
             variadic := c.types[type].arg1 & FN_VARIADIC != 0
-            write(out, if d[decl].body == NO_BODY then "extern fn " else "fn ")
+            write(out, "fn ")
             print_name(out, c, d[decl].name)
             write(out, if d[decl].member_count != 0 then "" else if variadic then "(..)" else "()")
             print_members(out, c, decl, "(", if variadic then ", ..)" else ")")
@@ -23128,7 +23283,6 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
             print_type(out, c, ret)
         }
         DECL_VAR => {
-            write(out, if d[decl].body == NO_BODY then "extern " else "")
             print_name(out, c, d[decl].name)
             if type == .none {
                 write(out, " = ?")
@@ -23581,6 +23735,7 @@ export fn check_free(c: *Checker) {
     c.imports.free()
     c.entry_items.free()
     c.held_imports.free()
+    c.symbols.free()
     c.branches.free()
     c.local_consts.free()
     c.copies.free()

@@ -1,6 +1,6 @@
 # Vector math for games, and loops without overlap checks
 
-Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Three questions are open: which arrays take the arithmetic operators (section 3), where the math functions live (section 4), and whether chibi gets `noalias` (section 5). Section 2 holds the measurements, which changed what this step should be.
+Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of one number type (section 3, option C), and the math functions need no import (section 4, option C). `noalias` stays out, and the compiler makes the promise itself for the arrays inside one `@soa` value (section 5), which Claude proposed on 2026-12-28 and the owner may still change. None of it is built. Section 2 holds the measurements, which changed what this step should be.
 
 ## 1. What is decided, and what works today
 
@@ -112,9 +112,9 @@ fn fill_segment(dst: *Image, a: [2]f32, b: [2]f32, half: f32, inset: f32, …) {
 | **B** | every one-dimensional array of numbers, of any length | as rewritten | short arrays need padding rules in each backend, long ones a loop |
 | C | B, and structs whose fields are all one number type, such as `b2Vec2` or `SDL_FPoint` | as rewritten, also for C libraries' own types | `struct Money { cents: int }` would multiply by itself without an error |
 
-**I recommend B.** Positions and velocities are two or three numbers in every game, and Odin and WGSL cover exactly these sizes. C can follow later without changing a program. Until then `[2]f32(p)` and `b2Vec2(v)`, decided on 2026-11-10, convert at the calls into a C library.
+**Decided 2026-12-28: C.** Owner: "I would prefer to just support C right away." I had recommended B first, with C to follow later. `[2]f32(p)` and `b2Vec2(v)`, decided on 2026-11-10, still convert between the two.
 
-B brings components with it, as 2.14 recommended:
+Arrays get components, as 2.14 recommended:
 - `.x`, `.y`, `.z`, `.w` name the first four elements of an array of up to four numbers, and `.r`, `.g`, `.b`, `.a` name the same four. `v.x` is `v[0]`: it can be assigned and its address can be taken.
 - Several letters of one set give an array: `v.xy`, `c.bgr`, `v.xxxx`. A set of different letters can be assigned: `v.xy = p` and `v.xy += d`. `v.xx = p` is an error, because it writes one element twice.
 
@@ -130,7 +130,18 @@ A program calls C's `sqrtf` today, through an `extern fn` or `import "math.h"`. 
 | **B. A package `std/math`** whose functions take a number or an array of them | `math.sqrt(x)`, `math.sqrt(v)`, `math.clamp(v, 0.0, 1.0)` | one name for each operation, as in WGSL and Odin's `core:math/linalg` | a new package to name and keep |
 | C. Names without an import | `sqrt(x)`, `min(a, b)` | shortest | `min`, `max`, `dot`, `step` and `mix` are names that programs use for their own things, and the builtins moved into packages for that reason on 2026-11-23 |
 
-**I recommend B**, with [WGSL's names](https://www.w3.org/TR/WGSL/) in chibi's spelling, because chibi will write shaders one day and one set of names then works in both:
+**Decided 2026-12-28: C.** Owner: "I think I prefer C actually. Is there a downside to doing it this way without the package / namespace?" I had recommended B. The downsides, with the rules of 2026-11-11 and 2026-11-12:
+
+| In a program | What happens |
+|---|---|
+| A function of the same name, as cel-shooter's `mix(seed, k)`, a hash | It comes first. chibi's `mix` takes only the calls that it doesn't fit |
+| A local of the same name | `length := length(v)` works. After that line `length` is the number, and `w.length()` still reaches the function |
+| chibi adds a name later | Nothing breaks, because the program's own comes first |
+| Reading `mix(a, b)` | The call doesn't show whether `mix` is the program's or chibi's |
+
+The names stop at those that shader languages have built in, about 35. Everything beyond them goes into packages, and `bits.count_ones` and `simd.lookup` stay where they are. In return `(b - a).length()` and `v.normalize()` work in every file without an import. The compiler's 43 files have about 50 locals, parameters and fields with these names, and cel-shooter has two functions, `mix` and `distance`.
+
+The names are [WGSL's](https://www.w3.org/TR/WGSL/) in chibi's spelling, because chibi will write shaders one day and one set of names then works in both:
 
 - per lane: `abs`, `sign`, `min`, `max`, `clamp`, `saturate`, `floor`, `ceil`, `round`, `trunc`, `fract`, `mix`, `step`, `smoothstep`, `sqrt`, `inverse_sqrt`, `pow`, `exp`, `exp2`, `log`, `log2`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`;
 - on a whole vector: `dot`, `cross`, `length`, `distance`, `normalize`;
@@ -150,9 +161,20 @@ A program calls C's `sqrtf` today, through an `extern fn` or `import "math.h"`. 
 
 **I recommend B.** Slices could later get a promise that checked builds verify, since a slice knows its length: two slice parameters that overlap would trap. That is the form I would propose if a loop needs one.
 
+**`@soa` needs a promise, and no word for it** (measured 2026-12-28). A loop over particles stored as `@soa` touches one array for each field. GCC gives up above 10 overlap checks, and a loop that updates 6 of 8 fields needs 27, so it does one particle at a time. Nanoseconds per particle:
+
+| Particles | 8 | 24 | 100 | 1,000 | 10,000 |
+|---|---|---|---|---|---|
+| GCC 16 | 1.42 | 1.10 | 1.01 | 0.95 | 0.97 |
+| GCC 16 with the promise | 0.59 | 0.34 | 0.24 | 0.24 | 0.26 |
+| clang 22 | 1.43 | 1.09 | 0.82 | 0.30 to 0.36 | 0.27 |
+| clang 22 with the promise | 0.60 | 0.35 | 0.25 | 0.22 to 0.27 | 0.23 |
+
+The arrays inside one `@soa` value never overlap, so the compiler can make this promise itself, with nothing to write and nothing to get wrong. Tried in C: an inlined function whose parameters are `restrict` works in both compilers. `restrict` on locals does nothing, on a struct's fields little (0.76 to 0.80 ns), and `#pragma GCC ivdep` would promise too much, since it also covers one array read and written at different indexes.
+
 Odin has `#no_alias` for parameters. GitHub's search finds it in four files of its library: three in the runtime, on the header of a map or a dynamic array ([core_builtin.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/core_builtin.odin), [core_builtin_soa.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/core_builtin_soa.odin), [dynamic_map_internal.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/dynamic_map_internal.odin)), and one Linux call. Its math and image packages do without.
 
-## 6. What I would build without asking
+## 6. Smaller choices
 
 Each is an ordinary choice for you to change:
 - `+`, `-`, `*`, `/` and unary `-` lane by lane, with `+=` and its kin. On integers they check each lane as they check a number, so an overflow or a division by zero in any lane traps in checked builds. `%` works on integers only. Integer division runs one lane at a time, because neither SSE nor NEON has the instruction.
@@ -160,7 +182,7 @@ Each is an ordinary choice for you to change:
 - `==` and `!=` give one `bool`, as decided. `<` on arrays is an error that names `simd.lt`.
 - `simd.lt(a, b)` and its siblings on `[4]f32` give a `[4]u32` whose lanes are all ones or all zeros, as they do for integers, and `simd.select(mask, a, b)` takes `a`'s lane where the mask is set.
 - `[4]f32(v)` converts each lane, with the checks that `f32(x)` has.
-- Each function means what WGSL's function of that name means. `min(a, b)` is `if b < a then b else a`, one instruction on x86-64, so it gives `a` when either is a NaN. `round` takes halves to the even number, as WGSL, C# and [Unity](https://docs.unity3d.com/ScriptReference/Mathf.Round.html) do, also in one instruction, while C's `roundf` takes them away from zero: `math.round(2.5)` is 2, and `math.floor(x + 0.5)` always rounds up.
+- Each function means what WGSL's function of that name means. `min(a, b)` is `if b < a then b else a`, one instruction on x86-64, so it gives `a` when either is a NaN. `round` takes halves to the even number, as WGSL, C# and [Unity](https://docs.unity3d.com/ScriptReference/Mathf.Round.html) do, also in one instruction, while C's `roundf` takes them away from zero: `round(2.5)` is 2, and `floor(x + 0.5)` always rounds up.
 - No fused multiply-add. x86-64-v2 has no instruction for it, and C's `fmaf` then computes it in software, many times slower than `a * b + c`.
 - Layout doesn't change: `[3]f32` stays 12 bytes with 4-byte alignment. In registers it takes four lanes, and the unused one never traps.
 
@@ -175,7 +197,7 @@ The refactor that follows each feature finds little here, because the compiler h
 | [C3](https://c3-lang.org/language-common/vectors/) | vector types `float[<4>]`; a scalar widens | `xyzw`, `rgba`, and `b.xy = b.zw` | methods such as `.comp_lt(other)` | methods such as `.dot(other)`, `.length()` and `.lerp(other, t)` |
 | [WGSL](https://www.w3.org/TR/WGSL/) | `vec2` to `vec4` and matrices | `xyzw`, `rgba`, never mixed; assigning several needs an extension | a vector of `bool` | each per-lane function takes a scalar or a vector |
 
-What B takes: Odin's rule for arrays, WGSL's names and its rule against mixing `xy` with `rg`, C3's assignment to several components. What it leaves out: Zig's separate vector type, which the 2026-11-23 decision already ruled out, and Odin's matrix type.
+What chibi takes: Odin's rule for arrays, WGSL's names and its rule against mixing `xy` with `rg`, C3's assignment to several components. What it leaves out: Zig's separate vector type, which the 2026-11-23 decision already ruled out, and Odin's matrix type.
 
 ## 8. Not verified
 

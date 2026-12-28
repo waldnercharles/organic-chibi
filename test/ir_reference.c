@@ -1070,12 +1070,12 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 const u32 *list = ir->extra.ptr + fn->first_extra + b;
                 Name name = names_get(c->names, c->decls.name[a]);
                 void *p = (void *)(uintptr_t)OPERAND(list[1]);
-                if (name.len == 7 && memcmp(name.text, "realloc", 7) == 0) {
+                if (name.len == 14 && memcmp(name.text, "[..].c_realloc", 14) == 0) {
                     v = (u64)(uintptr_t)realloc(p, (size_t)OPERAND(list[2]));
-                } else if (name.len == 4 && memcmp(name.text, "free", 4) == 0) {
+                } else if (name.len == 11 && memcmp(name.text, "[..].c_free", 11) == 0) {
                     free(p);
                     v = 0;
-                } else if (name.len == 7 && memcmp(name.text, "memmove", 7) == 0) {
+                } else if (name.len == 14 && memcmp(name.text, "[..].c_memmove", 14) == 0) {
                     const void *from = (const void *)(uintptr_t)OPERAND(list[2]);
                     size_t bytes = (size_t)OPERAND(list[3]);
                     v = (u64)(uintptr_t)(bytes ? memmove(p, from, bytes) : p);

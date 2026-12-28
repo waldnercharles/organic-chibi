@@ -255,9 +255,9 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
 
 fn main_of(err: *Writer, p: *Program) -> u32 {
     c := &p.c
-    for d in 1..u32(c.decls.len) {
-        n := names_get(c.names, c.decls[d].name)
-        if c.decls[d].kind != DECL_FN or !c.decls[d].flags.exported or c.decls[d].phase != PHASE_CHECKED or n.text[0:n.len] != "main" {
+    for k in 0..c.ir.nexports {
+        d := c.ir.callbacks[k]
+        if !is_symbol(symbol_of(c, d), "main") {
             continue
         }
         if c.types[c.decls[d].type].arg1 & 0xFFFFFFFF == u64(TypeId.i32) {
@@ -574,6 +574,19 @@ fn catch_traps() {
     }
 }
 
+@cold fn write_unloaded(err: *Writer, c: *Checker, decl: u32) {
+    file := c.files[c.decls[decl].file]
+    if c.decls[decl].flags.imported {
+        write(err, "chibi: ")
+    } else {
+        write_position(err, file.path, file.src, file.tokens.starts[file.nodes.tokens[c.decls[decl].root]])
+    }
+
+    write(err, "`")
+    write_symbol(err, symbol_of(c, decl))
+    write(err, "` isn't in libc or libm, the only libraries that `chibi run` loads; `chibi build` links others, as in `-- -lname`\n")
+}
+
 fn run_program(err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
     p: Program = undefined
     p.arena = Arena.{}
@@ -588,9 +601,13 @@ fn run_program(err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
 
     n := Native.{}
     if main != 0 and !jit_compile(&n, &p.c, if target_os == .macos and target_arch == .arm64 then CONVENTION_APPLE else 0, JIT_LINES) {
-        write(err, "chibi: ")
-        write_cstring(err, n.error!!)
-        write(err, "\n")
+        if n.unloaded != 0 {
+            write_unloaded(err, &p.c, n.unloaded)
+        } else {
+            write(err, "chibi: ")
+            write_cstring(err, n.error!!)
+            write(err, "\n")
+        }
         main = 0
     }
 

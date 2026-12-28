@@ -4834,22 +4834,13 @@ fn c_passes_char(r: *CReader, fn_type: u32) -> bool {
     return found
 }
 
-fn c_refuse_externs(r: *CReader, read: bool) {
+fn c_refuse_untranslated(r: *CReader) {
     for i in 0..u32(r.objects.len) {
         o := &r.objects[i]
-        if o.stub != 0 or o.translated or (o.body != 0) != read {
-            continue
-        }
-        if o.symbol != .none and o.symbol != o.name {
-            o.reason = c_name_reason(r, "its symbol is `", o.symbol, "`, and chibi can't declare it under another name")
-        } else if c_hidden_text(r, o.name) != o.name {
-            o.reason = c_name_reason(r, "chibi already uses the name `", o.name, "`, and a declaration can't rename a symbol")
-        } else if read and c_passes_char(r, o.type) {
+        if o.stub == 0 and !o.translated and o.body != 0 and c_passes_char(r, o.type) {
             o.reason = c_name_reason(r, "the body of `", o.name, "` has something the import can't translate")
-        } else {
-            continue
+            o.stub = STUB_UNREAD
         }
-        o.stub = STUB_UNREAD
     }
 }
 
@@ -4896,17 +4887,30 @@ fn c_name_nested(r: *CReader, rec: *CRecord) {
     c_mark_text(r, rec.name)
 }
 
-fn c_name_entities(r: *CReader) {
+fn c_settle_text(r: *CReader, text: *NameId, name: NameId, hidden: bool) {
+    free_text := c_hidden_text(r, name)
+    if (free_text != name) == hidden {
+        text.* = if hidden then c_fresh(r, free_text, 1, false) else name
+        c_mark_text(r, text.*)
+    }
+}
+
+fn c_settle_texts(r: *CReader, hidden: bool) {
     for i in 0..u32(r.typedefs.len) {
-        r.typedefs[i].text = c_hidden_text(r, r.typedefs[i].name)
+        c_settle_text(r, &r.typedefs[i].text, r.typedefs[i].name, hidden)
     }
     for i in 0..u32(r.objects.len) {
-        r.objects[i].text = c_hidden_text(r, r.objects[i].name)
+        c_settle_text(r, &r.objects[i].text, r.objects[i].name, hidden)
     }
     for i in 0..u32(r.consts.len) {
-        r.consts[i].text = c_hidden_text(r, r.consts[i].name)
+        c_settle_text(r, &r.consts[i].text, r.consts[i].name, hidden)
     }
-    c_mark_texts(r)
+}
+
+fn c_name_entities(r: *CReader) {
+    r.code.texts.resize(int(r.names.count))
+    c_settle_texts(r, false)
+    c_settle_texts(r, true)
 
     for i in 0..u32(r.records.len) {
         rec := &r.records[i]
@@ -5822,6 +5826,14 @@ fn c_emit_forward(r: *CReader, w: *Writer, o: CObject) {
     write(w, if turned then ")) }\n" else ") }\n")
 }
 
+fn c_write_symbol(r: *CReader, w: *Writer, symbol: NameId, text: NameId) {
+    if r.written and symbol != text {
+        write_byte(w, '"')
+        c_write_name(w, r.names, symbol)
+        write(w, "\" ")
+    }
+}
+
 fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
     o := r.objects[i]
     if o.owner != 0 and !r.objects[o.owner - 1].translated {
@@ -5856,8 +5868,11 @@ fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
         }
     } else if stub == 0 and o.is_fn {
         item.text = o.text
-        write(w, "extern fn ")
-        c_write_name(w, r.names, if o.twin != .none then o.twin else o.text)
+        text := if o.twin != .none then o.twin else o.text
+        write(w, "extern ")
+        c_write_symbol(r, w, item.spelling, text)
+        write(w, "fn ")
+        c_write_name(w, r.names, text)
         write_byte(w, '(')
         c_write_params(r, w, r.types[o.type].arg1, true, true)
         write_byte(w, ')')
@@ -5869,6 +5884,7 @@ fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
     } else if stub == 0 {
         item.text = o.text
         write(w, "extern ")
+        c_write_symbol(r, w, item.spelling, o.text)
         c_write_name(w, r.names, o.text)
         write(w, ": ")
         c_write_type(r, w, o.type, POS_OTHER)
@@ -6585,7 +6601,33 @@ fn c_claims_reason(names: *Names, items: []CItem, claims: [*]u32, n: u32) -> Nam
     return names_intern(names, text, len)
 }
 
+fn c_part_names(names: *Names, items: []CItem) {
+    count := names.count
+    taken := bitcast([*]u8, calloc(u64(count), 1)!!)
+    for item in items {
+        if item.visible != .none and item.visible == item.name {
+            taken[item.name] |= if item.tag then 2 else 1
+        }
+    }
+    for i in 0..items.len {
+        item := &items[i]
+        if item.visible == .none or item.changed or item.visible == item.name {
+            continue
+        }
+        n := names_get(names, item.visible)
+        number: u32 = 2
+        while u32(item.visible) < count and taken[item.visible] & (if item.tag then 2 else 1) != 0 {
+            digits: [10]u8 = undefined
+            len := c_digits(digits[0..].ptr, number)
+            item.visible = c_join(names, n.text, n.len, digits[0..].ptr, len)
+            number += 1
+        }
+    }
+    free(bitcast(?[*]u8, taken))
+}
+
 fn c_bind_names(names: *Names, items: []CItem) -> [..]CBound {
+    c_part_names(names, items)
     bound: [..]CBound = .[]
     nitems := u32(items.len)
     count := names.count
@@ -6678,7 +6720,6 @@ fn c_read_header(c: *Checker, k: u32, cache: *CCache, e: *CEntry, t: *CTranslati
     c_parse(&r)
     if file {
         r.stream = c_file_struct(&r)
-        c_refuse_externs(&r, false)
     }
     c_plan_records(&r)
     c_read_bodies(&r)

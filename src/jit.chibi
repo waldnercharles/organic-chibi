@@ -981,12 +981,13 @@ fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
 
 @noinline fn bind_c(e: *Emit, n: *Native, decl: u32) -> bool {
     global := e.c.decls[decl].kind == DECL_VAR
-    if u64(names_get(e.c.names, e.c.decls[decl].name).len) >= sizeof([256]u8) {
+    if symbol_length(symbol_of(e.c, decl)) > LONGEST_SYMBOL {
         e.as.error = if global then "the name of an `extern` global is longer than 255 bytes" else "the name of an `extern fn` is longer than 255 bytes"
         return false
     }
     address := c_symbol(e.c, decl)
     if !address {
+        n.unloaded = decl
         e.as.error = if global then "an `extern` global names a C variable that isn't loaded" else "an `extern fn` names a C function that is not loaded"
         return false
     }

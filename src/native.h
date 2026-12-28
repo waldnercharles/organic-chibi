@@ -23,6 +23,7 @@ typedef struct
     JitCodeEntry *debugger;
     void *writer;
     const char *error;
+    u32 unloaded;
     GROWABLE(Symbol) symbols;
     GROWABLE(SymbolRow) rows;
 } Native;

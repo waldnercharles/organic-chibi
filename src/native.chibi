@@ -20,6 +20,7 @@ struct Native {
     debugger: ?*JitCodeEntry,
     writer: ?*u8,
     error: ?[*]u8,
+    unloaded: u32,
     symbols: [..]Symbol,
     rows: [..]SymbolRow,
 }

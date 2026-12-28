@@ -2381,48 +2381,102 @@ fn parse_enum(p: *Parser, named: bool) {
 
 @noinline fn parse_export(p: *Parser) {
     at := p.pos
-    if p.tokens.kinds[at + 1] != .fn or !(p.tokens.kinds[at + 2] in .{.ident, .dollar}) {
+    named := p.tokens.kinds[at + 1] == .string
+    fn_ := at + 1 + i32(named)
+    if p.tokens.kinds[fn_] != .fn or !(p.tokens.kinds[fn_ + 1] in .{.ident, .dollar}) {
         parser_fail(p, "`export` must come before `fn`")
         return
     }
 
-    p.pos += 1
+    p.pos = fn_
     parse_function(p, true)
     parser_emit(p, .export, at)
+    if named {
+        parser_emit(p, .symbol, at + 1)
+    }
 }
 
-@noinline fn parse_extern(p: *Parser) {
-    at := p.pos
-    if p.tokens.kinds[at + 1] == .ident and p.tokens.kinds[at + 2] == .colon {
-        p.pos += 3
+fn parse_external(p: *Parser, at: i32, expected: [*]u8) {
+    name := p.pos
+    if p.tokens.kinds[name] == .ident and p.tokens.kinds[name + 1] == .colon {
+        p.pos += 2
         parse_type(p)
         if p.tokens.kinds[p.pos] == .eq {
             parser_fail(p, "an `extern` global has no starting value")
             return
         }
-        parser_emit(p, .var_type, at + 1)
+        parser_emit(p, .var_type, name)
         parser_emit(p, .extern, at)
         return
     }
-    if p.tokens.kinds[at + 1] != .fn or !(p.tokens.kinds[at + 2] in .{.ident, .dollar}) {
-        parser_fail(p, "`extern` must come before `fn` or `name: type`")
+    if p.tokens.kinds[name] != .fn or !(p.tokens.kinds[name + 1] in .{.ident, .dollar}) {
+        p.pos = at
+        parser_fail(p, expected)
         return
     }
 
-    p.pos += 1
     if parse_signature(p, true, true) < 0 {
         return
     }
-    next := p.tokens.kinds[p.pos]
-    if next in .{.lbrace, .fat_arrow} {
+    if p.tokens.kinds[p.pos] in .{.lbrace, .fat_arrow} {
         parser_fail(p, "an `extern fn` has no body")
         return
     }
-    parser_emit(p, .fn, at + 2)
+    parser_emit(p, .fn, name + 1)
     parser_emit(p, .extern, at)
 }
 
-@noinline fn parse_pub(p: *Parser) -> void {
+fn parse_extern_block(p: *Parser, at: i32) {
+    in_arm := p.in_arm
+    p.in_arm = false
+    open := p.pos
+    p.pos += 1
+    parser_emit(p, .extern_start, at)
+    end_item(p, true)
+    while true {
+        first := p.pos
+        kind := p.tokens.kinds[first]
+        if kind in .{.rbrace, .eof} {
+            break
+        }
+        if kind == .semi {
+            p.pos += 1
+            continue
+        }
+
+        p.pos += i32(kind == .pub)
+        parse_external(p, p.pos, if kind == .dollar then "put the `$` around the `extern` block" else "an `extern` block holds only `fn` and `name: type`")
+        if kind == .pub {
+            parser_emit(p, .pub, first)
+        }
+        if !ends_statement(p) {
+            fail_statement_end(p)
+        }
+        end_item(p, true)
+    }
+    expect(p, .rbrace, "expected `}`")
+    parser_emit(p, .extern_block, open)
+    p.in_arm = in_arm
+}
+
+@noinline fn parse_extern(p: *Parser, top: bool) {
+    at := p.pos
+    named := p.tokens.kinds[at + 1] == .string
+    p.pos += 1 + i32(named)
+    if p.tokens.kinds[p.pos] != .lbrace {
+        parse_external(p, at, "`extern` must come before `fn`, `name: type` or a block")
+    } else if top {
+        parse_extern_block(p, at)
+    } else {
+        p.pos = at
+        parser_fail(p, "an `extern` block belongs at the top level of a file")
+    }
+    if named {
+        parser_emit(p, .symbol, at + 1)
+    }
+}
+
+@noinline fn parse_pub(p: *Parser, top: bool) -> void {
     at := p.pos
     kind := p.tokens.kinds[at + 1]
     after := p.tokens.kinds[at + 2]
@@ -2433,7 +2487,7 @@ fn parse_enum(p: *Parser, named: bool) {
     }
 
     p.pos += 1
-    parse_statement(p)
+    parse_statement(p, top)
     parser_emit(p, .pub, at)
 }
 
@@ -2448,7 +2502,8 @@ fn parse_enum(p: *Parser, named: bool) {
 
     fn_ := at + 2
     fn_ += i32(p.tokens.kinds[fn_] == .pub)
-    fn_ += i32(p.tokens.kinds[fn_] == .export)
+    exported := p.tokens.kinds[fn_] == .export
+    fn_ += i32(exported) + i32(exported and p.tokens.kinds[fn_ + 1] == .string)
     if p.tokens.kinds[fn_] != .fn or p.tokens.kinds[fn_ + 1] != .ident {
         parser_fail(p, "`@inline`, `@noinline` and `@cold` must come before a function with a body")
         return
@@ -2535,7 +2590,7 @@ fn parse_statement(p: *Parser, top: bool = false) {
             return
         }
         .pub => {
-            parse_pub(p)
+            parse_pub(p, top)
             return
         }
         .export => {
@@ -2543,7 +2598,7 @@ fn parse_statement(p: *Parser, top: bool = false) {
             return
         }
         .extern => {
-            parse_extern(p)
+            parse_extern(p, top)
             return
         }
         .at => {

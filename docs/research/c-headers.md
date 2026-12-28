@@ -896,7 +896,7 @@ extern fn InitWindow(width: i32, height: i32, title: cstring)
 - **Which files a header stands for.** `raylib.h` stands for itself. `SDL3/SDL.h` stands for the whole folder `SDL3/`, because such a header often only includes the others. A path counts from its `include/`, so `/usr/include/png.h` is `png.h`. A folder, as `vk_video/`, adds every header below it that the others include.
 - **Names.** An enum's name brings its constants and a struct's its fields. A name that isn't declared or can't be written is an error, and then the command writes nothing.
 - **Types of other headers.** A number type or an enum from a header that isn't named becomes its number type: `uint32_t` is `u32`. Structs and function types come along under their names. `FILE` comes without its fields, unless a written function reads one.
-- **C's names stay.** A tag drops its `struct_`, unless C has something else of that name. A struct without a name gets its parent's and the field's, as `Foo_bar`, with a number if C has a `Foo_bar`.
+- **C's names stay,** and a name that chibi can't use gets a `_`, as in `extern "in" fn in_(x: i32) -> i32` (section 16). A tag drops its `struct_`, unless C has something else of that name. A struct without a name gets its parent's and the field's, as `Foo_bar`, with a number if C has a `Foo_bar`.
 - **Plain `char`** in a function is C's own type, `i8`, or `u8` on arm64 Linux. An import hides the conversion in a second function (section 6), which a file would show for each.
 - **Text.** Declarations keep the header's order, and hexadecimal constants stay hexadecimal. The first line holds the command, so that it can run again.
 - **What the command reports.** If something is left out, it says how many declarations it wrote, one line for each reason, and which headers beside the named ones it read. There is no cache, so each run reads the headers as they are.
@@ -909,7 +909,6 @@ extern fn InitWindow(width: i32, height: i32, title: cstring)
 
 ### Holes
 
-- An `extern fn` can't name its symbol. So a function whose name chibi uses, as `in`, is left out, and so is glibc's `strerror_r`, whose header gives it the symbol `__xpg_strerror_r`. The report says so.
 - Another name for a function, as nuklear's `#define NK_STRTOD nk_strtod`, is left out, because a constant can't hold a function yet. A program writes the function's own name. The 28 libraries have 18.
 - Two files of one program that both bring `sqrtf` or `FILE` clash, because a program's files share their names. One command that names all the headers writes it once.
 - A literal argument of a macro has chibi's type, not C's as in an import: `SDL_max(1, 2)` is an `int` in place of an `i32`. An `i32(1)` gives C's.
@@ -946,22 +945,26 @@ That's one such line for each function, copied from the header by hand, and noth
 
 ### NULL
 
-```chibi
-const glfw := import "GLFW/glfw3.h"
+**Open since 2026-12-22.** A header doesn't say which pointers may be NULL. This is all the import sees:
 
-fn open(fullscreen: bool) -> *glfw.GLFWwindow {
-    monitor := glfw.glfwGetPrimaryMonitor()
-    window := glfw.glfwCreateWindow(1280, 720, "game", if fullscreen then monitor else nil, nil)
-    glfw.glfwMakeContextCurrent(window)
-    return window!!
-}
+```c
+SDL_Renderer *SDL_CreateRenderer(SDL_Window *window, const char *name);
 ```
 
-The fifth line means its two NULLs. The sixth is a mistake: `window` is NULL when GLFW couldn't open one.
+SDL's comment says that `name` may be NULL, "to let SDL choose one", and says nothing like it about `window`. Both parameters look the same, so an import treats them the same: neither may be nil.
 
-- **N-A. As now.** Both lines are errors, and the fifth needs a declaration of the program's own.
-- **N-B. A NULL that the call writes.** Where the header says nothing, the parameter takes `nil`, an `if` with a `nil` arm, and `monitor ?? nil`, which reads "the monitor, or else nil". A pointer that may be nil and doesn't say so stays an error, so the sixth line is caught.
-- **N-C. Any pointer.** Where the header says nothing, the parameter is `?*T`. Both lines compile, and the mistake shows when the program runs.
+That rule catches the mistake in the first call, because `SDL_CreateWindow` returns NULL when it fails and nobody checked it. It also refuses the second call, which is right:
+
+```chibi
+window := sdl.SDL_CreateWindow("game", 1280, 720, 0)
+renderer := sdl.SDL_CreateRenderer(window, "vulkan")
+
+renderer := sdl.SDL_CreateRenderer(window!!, nil)
+```
+
+- **N-A. As now.** Both calls are errors, and the second needs a declaration of the program's own.
+- **N-B. Trust a `nil` that the call writes.** Where the header says nothing, the parameter takes `nil`, an `if` with a `nil` arm, and `monitor ?? nil`, which reads "the monitor, or else nil". A pointer that may be nil and doesn't say so stays an error, so the first call is caught.
+- **N-C. Never check.** Where the header says nothing, the parameter is `?*T`. Both calls compile, and the mistake shows when the program runs.
 
 | | N-A | N-B | N-C |
 |---|---|---|---|
@@ -972,30 +975,67 @@ The fifth line means its two NULLs. The sixth is a mistake: `window` is NULL whe
 
 Swift imports an unannotated C pointer as "implicitly-unwrapped optional pointers, `UnsafePointer<T>!`" ([How Swift imports C APIs](https://github.com/swiftlang/swift/blob/main/docs/HowSwiftImportsCAPIs.md)). Kotlin/Native gives a C pointer parameter the type `CValuesRef<T>?`, and its guide calls `LoadCursorA(null, "cursor.bmp".cstr.ptr)` ([interop](https://kotlinlang.org/docs/native-c-interop.html)). Zig's `[*c]T` "allows address 0" ([C pointers](https://ziglang.org/documentation/master/#C-Pointers)).
 
-**Recommendation: N-B.** It keeps the check that `*T` was chosen for on 2026-12-10 and lets a program say what it means. It holds for raw imports only, since a written file says `?*T` itself.
+**Recommendation: N-B.** It keeps the check that `*T` was chosen for on 2026-12-10 and lets a program say what it means. It changes no code that compiles today, and lives where the checker now reports an error, so other code checks as fast as before. It holds for raw imports only, since a written file or a curated binding says `?*T` itself.
 
 ### Arrays
 
-`&points[0]` works for a parameter `*T`, and `&points` or `points.ptr` for a `[*]T`. Which of the two a parameter is depends on how the header's author wrote it, and one function can be both: `execvp` takes `char *const argv[]` in glibc and `char *const *argv` in Apple's header, so no spelling compiles on both systems.
+**Decided 2026-12-28.** A raw import stays strict, and a curated binding (section 7) takes a slice wherever C takes a pointer and a count. The owner's preference: "to have C functions feel like chibi functions, or for us to create wrappers where we know better."
 
-- **P-A. As now.** The three scripts that call `execvp` keep an `extern fn` of their own for it.
-- **P-B. A C function's `*T` also takes a `[*]T` and the address of an array.** Then `ray.DrawSplineLinear(&points, 4, 2, ray.RED)` and `c.execvp(program, args.ptr)` compile everywhere. chibi's own functions keep the difference, because there `*T` means one.
+```chibi
+_ = sdl.SDL_RenderLines(renderer, &points[0], i32(points.len))
 
-Odin converts `^T` and `[^]T` into each other everywhere ([multi-pointers](https://odin-lang.org/docs/overview/#multi-pointers)), and Swift, Zig and Rust each have one pointer type for both in what they import.
+fn draw_lines(renderer: *sdl.SDL_Renderer, points: []sdl.SDL_FPoint) -> bool {
+    return sdl.SDL_RenderLines(renderer, &points[0], i32(points.len))
+}
+```
 
-**Recommendation: P-B,** for imports and for `extern fn` alike. The other direction, a `*T` where C wrote `T x[]`, came up in none of the 342 programs, so it stays an error.
+`&points[0]` works for a parameter `*T`, and `&points` or `points.ptr` for a `[*]T`. Which of the two a parameter is depends on how the header's author wrote it, and one function can be both: `execvp` takes `char *const argv[]` in glibc and `char *const *argv` in Apple's header, so no spelling compiles on both systems. The three scripts that call `execvp` keep an `extern fn` of their own for it.
 
-Neither changes code that compiles today, and both live where the checker now reports an error, so other code checks as fast as before.
+This section had recommended that a C function's `*T` also take a `[*]T` and the address of an array. Odin converts `^T` and `[^]T` into each other everywhere ([multi-pointers](https://odin-lang.org/docs/overview/#multi-pointers)), and Swift, Zig and Rust each have one pointer type for both in what they import. But `*T` would then mean "one or many" in a C function and "exactly one" in chibi's own, to save `[0]` in a call.
 
 ## 16. How a declaration names its C symbol
 
-An `extern fn` has C's name. Three kinds of declaration need another:
+**Built 2026-12-28,** as S-B below, which the owner agreed to. A string after `extern` or `export` is the symbol that C uses:
+
+```chibi
+extern "SDL_Init" fn init(flags: InitFlags) -> bool
+
+extern "SDL_*" {
+    fn Quit()
+    fn PollEvent(event: ?*Event) -> bool
+}
+
+extern {
+    fn getpid() -> i32
+    environ: [*]?cstring
+}
+
+export "SDL_AppIterate" fn iterate(state: *App) -> AppResult {
+    return state.step()
+}
+```
+
+Three kinds of declaration need another name than C's:
 
 - The curated bindings (section 7), where `sdl.Init` is `SDL_Init`, for SDL3's 1,271 functions.
 - C functions whose name chibi uses, as `in`.
-- Functions whose header gives them another symbol. glibc's `strerror_r` is `__xpg_strerror_r`, and on Intel Macs `glob` is `glob$INODE64`. An import binds these itself. A written file leaves them out (section 14).
+- Functions whose header gives them another symbol. glibc's `strerror_r` is `__xpg_strerror_r`, and on Intel Macs `glob` is `glob$INODE64`.
 
-The four ways, with SDL's `Init`:
+**Rules:**
+
+- **`*`** stands for the declared name. A string holds at most one. A single declaration may use it too, so `extern "SDL_*" fn Quit()` binds `SDL_Quit`. A block's string needs one, or all its functions would bind the same symbol.
+- **A block** holds `fn` without a body and `name: type`. `pub` before it covers the whole block, and each line may have a `pub` of its own. Without a string it only saves writing `extern` on each line.
+- **Where a block stands:** at the top level of a file. `$if` and `$for` go around it, since they may choose between blocks with different strings.
+- **A symbol** holds letters, digits, `_`, `$` and `.`, and doesn't start with a digit.
+- **`extern "C"`** is an error that says to leave the string out. Rust writes the calling convention in that place, and no library has a function named `C`.
+- **Overloads** may bind different symbols, as `fn abs(x: i32)` to `abs` and `fn abs(x: i64)` to `labs`.
+- **Two exports of one symbol** are an error. So are two exported functions of one name, which passed the checker before and then failed in the C compiler.
+
+**In an import,** a name that chibi can't use gets a `_`: C's `in` is `h.in_`. If C has an `in_` as well, that one keeps its name and `in` is `h.in_2`. Until 2026-12-28 `h.in_` silently called `in` there.
+
+**When `chibi run` can't find a function,** it now names it: "`SDL_Init` isn't in libc or libm, the only libraries that `chibi run` loads; `chibi build` links others, as in `-- -lname`".
+
+The four ways that were compared:
 
 ```chibi
 @symbol("SDL_Init") extern fn Init(flags: InitFlags) -> bool
@@ -1021,4 +1061,9 @@ pub const Init := SDL_Init
 
 Sources: Odin ([Binding to C](https://odin-lang.org/news/binding-to-c/)), Rust ([external blocks](https://doc.rust-lang.org/reference/items/external-blocks.html)), Crystal ([fun](https://crystal-lang.org/reference/master/syntax_and_semantics/c_bindings/fun.html)), zsdl ([sdl3.zig](https://github.com/zig-gamedev/zsdl/blob/main/src/sdl3.zig), which has `pub const quit = SDL_Quit;`); C3 and Jai in [syntax-options-effects.md](syntax-options-effects.md) section 10b, whose option B for exports is S-B's third row.
 
-**Recommendation: S-B.** One form covers a single function, a whole library and an export, and it adds no attribute. Its cost: Rust writes the calling convention in that place, as `extern "C"`, so someone who comes from Rust may misread it.
+S-B covers a single function, a whole library and an export with one form, and adds no attribute.
+
+### Holes
+
+- `chibi run` doesn't connect an `extern` to the program's own `export`. `chibi build` does.
+- On macOS every C symbol starts with `_`, which chibi adds itself. A header that asks for a symbol without it, as `__asm__("name")`, binds the wrong one there. All 14 labels in Apple's headers have it.

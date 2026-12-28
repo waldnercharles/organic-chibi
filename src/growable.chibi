@@ -3,7 +3,6 @@ import "std/meta"
 const GROWABLE_PATH := "<[..]T>"
 const GROWABLE_PREFIX := "[..]."
 const SOA_PREFIX := "[..].soa_"
-const C_PREFIX := "c_"
 const NGROWABLE_METHODS: u32 = 13
 
 enum ArrayHelper: u8 {
@@ -19,9 +18,9 @@ enum ArrayHelper: u8 {
 }
 
 const GROWABLE_SOURCE := string.[
-    "extern fn c_realloc(p: ?[*]u8, n: u64) -> ?[*]u8",
-    "extern fn c_free(p: ?[*]u8)",
-    "extern fn c_memmove(to: ?[*]u8, from: ?[*]u8, n: u64) -> ?[*]u8",
+    "extern \"realloc\" fn c_realloc(p: ?[*]u8, n: u64) -> ?[*]u8",
+    "extern \"free\" fn c_free(p: ?[*]u8)",
+    "extern \"memmove\" fn c_memmove(to: ?[*]u8, from: ?[*]u8, n: u64) -> ?[*]u8",
     "",
     "fn reallocate(p: ?[*]u8, bytes: u64) -> [*]u8 {",
     "    return c_realloc(p, if bytes != 0 then bytes else 1)!!",
@@ -417,7 +416,7 @@ fn prefixed_name(c: *Checker, prefix: string, name: NameId) -> NameId {
 fn top_name(c: *Checker, file: u32, s: u32) -> NameId {
     f := c.files[file]
     root := f.nodes.top_ends[s] - 1
-    while f.nodes.kinds[root] in .{.extern, .inline, .noinline, .cold} {
+    while f.nodes.kinds[root] in .{.extern, .inline, .noinline, .cold, .symbol} {
         root -= 1
     }
     if decl_kinds[f.nodes.kinds[root]] == DECL_NONE {
@@ -499,15 +498,7 @@ fn hide_package(tokens: Tokens, ntokens: u32, name: NameId) {
 fn link_runtime(c: *Checker, file: u32) {
     d := &c.decls
     for decl in 1..u32(d.len) {
-        if d[decl].file != file {
-            continue
-        }
-        d[decl].flags.runtime = true
-        if d[decl].kind == DECL_FN and d[decl].body == NO_BODY {
-            n := names_get(c.names, d[decl].name)
-            skip := u32(GROWABLE_PREFIX.len + C_PREFIX.len)
-            d[decl].name = names_intern(c.names, n.text + skip, n.len - skip)
-        }
+        d[decl].flags.runtime = d[decl].file == file
     }
     for m in 0..NGROWABLE_METHODS {
         name := NameId(u32(NameId.push) + m)

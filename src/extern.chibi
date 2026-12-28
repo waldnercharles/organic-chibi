@@ -61,29 +61,32 @@ extern fn abort()
 extern fn ldexp(p0: f64, p1: i32) -> f64
 extern fn __clear_cache(begin: ?[*]u8, end: ?[*]u8)
 
+const LONGEST_SYMBOL := 255
+
 c_process: ?*u8 = nil
 c_math: ?*u8 = nil
 
 fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
-    name := names_get(c.names, c.decls[decl].name)
-    symbol: [256]u8 = undefined
-    if u64(name.len) >= sizeof([256]u8) {
+    symbol := symbol_of(c, decl)
+    length := symbol_length(symbol)
+    if length > LONGEST_SYMBOL {
         return nil
     }
-    symbol[0:name.len] = name.text[0:name.len]
-    symbol[name.len] = 0
+    text: [LONGEST_SYMBOL + 1]u8 = undefined
+    copy_symbol(symbol, text[0..].ptr)
+    text[length] = 0
 
     if !c_process {
         c_process = dlopen(nil, 1)
     }
-    address := dlsym(c_process, symbol[0..].ptr)
+    address := dlsym(c_process, text[0..].ptr)
     if address or target_os != .linux {
         return address
     }
     if !c_math {
         c_math = dlopen("libm.so.6", 1)
     }
-    return if c_math then dlsym(c_math, symbol[0..].ptr) else nil
+    return if c_math then dlsym(c_math, text[0..].ptr) else nil
 }
 
 fn nanoseconds(t: FileTime) -> u64 {

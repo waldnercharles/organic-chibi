@@ -341,6 +341,13 @@ typedef struct
 
 typedef struct
 {
+    u32 first;
+    u32 end;
+    u32 token;
+} SymbolRange;
+
+typedef struct
+{
     u32 file;
     u32 begin;
     u32 end;
@@ -880,6 +887,7 @@ typedef struct
     Unsure unsure;
     u32 moment;
     u32 writing;
+    GROWABLE(SymbolRange) symbols;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

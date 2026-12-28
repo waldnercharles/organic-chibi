@@ -856,7 +856,7 @@ export fn lexer_kind_name(k: TokenKind) -> [*]u8 {
     return kind_names[k]
 }
 
-fn write_error_at(out: *Writer, path: [*]u8, src: [*]u8, pos: u32, msg: ?[*]u8) {
+fn write_position(out: *Writer, path: [*]u8, src: [*]u8, pos: u32) {
     lc := advance_line_col(src, LineCol.{ .line = 1, .col = 1 }, 0, pos)
     write_cstring(out, path)
     write(out, ":")
@@ -864,6 +864,10 @@ fn write_error_at(out: *Writer, path: [*]u8, src: [*]u8, pos: u32, msg: ?[*]u8) 
     write(out, ":")
     write_int(out, lc.col)
     write(out, ": ")
+}
+
+fn write_error_at(out: *Writer, path: [*]u8, src: [*]u8, pos: u32, msg: ?[*]u8) {
+    write_position(out, path, src, pos)
     write_cstring(out, msg!!)
     write(out, "\n")
 }

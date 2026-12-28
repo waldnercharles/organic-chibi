@@ -2711,7 +2711,7 @@ fn c_read_bodies(r: *CReader) {
         return
     }
     if r.written {
-        c_refuse_externs(r, true)
+        c_refuse_untranslated(r)
     }
     c_fail_callers(r)
     for b in 0..u32(r.code.bodies.len) {
@@ -4910,19 +4910,6 @@ fn c_mark_text(r: *CReader, name: NameId) {
         r.code.texts.resize(int(r.names.count))
     }
     r.code.texts[name] = 1
-}
-
-fn c_mark_texts(r: *CReader) {
-    r.code.texts.resize(int(r.names.count))
-    for x in r.typedefs {
-        c_mark_text(r, x.text)
-    }
-    for x in r.objects {
-        c_mark_text(r, x.text)
-    }
-    for x in r.consts {
-        c_mark_text(r, x.text)
-    }
 }
 
 fn c_code_free(r: *CReader) {

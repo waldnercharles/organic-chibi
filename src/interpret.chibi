@@ -743,10 +743,9 @@ fn eval_move(to: u64, from: u64, n: u64) {
 }
 
 fn eval_c_name(c: *Checker, decl: u32) -> u32 {
-    name := names_get(c.names, c.decls[decl].name)
-    text := name.text[0:name.len]
+    symbol := symbol_of(c, decl)
     for k in 0..eval_c_functions.len {
-        if text == eval_c_functions[k] {
+        if is_symbol(symbol, eval_c_functions[k]) {
             return u32(k)
         }
     }
