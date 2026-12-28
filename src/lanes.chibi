@@ -1,0 +1,691 @@
+import "std/bits"
+
+const LANES_SPELLED := 8
+const WORDS_SPELLED := 64
+const MOST_COMPONENTS := 4
+const FRESH_WINDOW := 256
+
+struct Lanes {
+    elem: TypeId,
+    count: u64,
+}
+
+enum LaneForm: u8 {
+    one,
+    slot,
+    pointer,
+    data,
+    fresh,
+}
+
+struct LaneSide {
+    value: Operand,
+    elem: TypeId,
+    form: LaneForm,
+    values: [LANES_SPELLED]u32,
+}
+
+enum LaneStep: u8 {
+    copy,
+    convert,
+    unary,
+    binary,
+}
+
+struct LaneWork {
+    file: u32,
+    token: u32,
+    kind: NodeKind,
+    step: LaneStep,
+    elem: TypeId,
+    count: u64,
+    x: LaneSide,
+    y: LaneSide,
+}
+
+struct CountLoop {
+    index: u32,
+    start: u32,
+}
+
+struct Components {
+    count: u32,
+    lanes: [MOST_COMPONENTS]u8,
+}
+
+struct LanePick {
+    base: Operand,
+    type: TypeId,
+    lanes: [MOST_COMPONENTS]u8,
+}
+
+fn lanes_of(c: *Checker, type: TypeId) -> Lanes {
+    t := c.types[type]
+    if t.kind == TYPE_ARRAY {
+        elem := TypeId(t.arg0)
+        return Lanes.{ .elem = if is_number(c, elem) then elem else .none, .count = t.arg1 }
+    }
+    if t.kind != TYPE_STRUCT or c.decls[t.arg0].kind != DECL_STRUCT or c.decls[t.arg0].member_count == 0 {
+        return Lanes.{}
+    }
+
+    first := c.decls[t.arg0].members
+    count := c.decls[t.arg0].member_count
+    elem := c.members[first].type
+    if elem == .none or !is_number(c, elem) or check_type_size(c, type) != u64(count) * check_type_size(c, elem) {
+        return Lanes.{}
+    }
+    for k in 1..count {
+        if c.members[first + k].type != elem {
+            return Lanes.{}
+        }
+    }
+    return Lanes.{ .elem = elem, .count = count }
+}
+
+fn compared_lanes(c: *Checker, type: TypeId) -> Lanes {
+    t := c.types[type]
+    if t.kind != TYPE_ARRAY or !bitwise_comparable(c, TypeId(t.arg0)) {
+        return lanes_of(c, type)
+    }
+    elem := scalar_type(c, TypeId(t.arg0))
+    return Lanes.{ .elem = if elem == .bool then .u8 else elem, .count = t.arg1 }
+}
+
+fn operand_lanes(c: *Checker, kind: NodeKind, type: TypeId) -> Lanes {
+    return if operator_classes[kind] == OP_EQUALITY then compared_lanes(c, type) else lanes_of(c, type)
+}
+
+fn lane_type(c: *Checker, o: Operand, kind: NodeKind = .none) -> TypeId {
+    type := if is_place(o) then place_type(c, o) else o.type
+    if !is_value_type(type) {
+        return .none
+    }
+    if check_is_vector(c, type) {
+        return lane_array(c, type)
+    }
+    return if operand_lanes(c, kind, type).elem != .none then type else .none
+}
+
+@noinline fn takes_lanes(c: *Checker, kind: NodeKind, a: Operand, b: Operand) -> bool {
+    left := lane_type(c, a, kind)
+    right := lane_type(c, b, kind)
+    type := if left != .none then left else right
+    mixed := left != .none and right != .none and left != right
+    if type == .none or mixed or lane_vector(c, type) == .none or !in_body(c) {
+        return type != .none
+    }
+    cls := operator_classes[kind]
+    if cls == OP_SHIFT {
+        return left == .none or right != .none
+    }
+    return cls == OP_EQUALITY or kind in .{.div, .mod} or cls == OP_ARITH and !c.release_fast
+}
+
+fn exact_count(c: *Checker, count: u64) -> Operand {
+    return Operand.{ .type = .i64, .ref = exact_int(&c.exacts, bitcast(int, count)) }
+}
+
+@inline fn open_count(c: *Checker, node: u32, count: Operand) -> CountLoop {
+    index := count_from(c, node, Operand.{ .type = .i64, .ref = EXACT_ZERO })
+    start := check_emit(c, .loop)
+    c.body.depth += 1
+    emit(c, .if, .none, check_emit(c, .lt, .i64, value_of(load_local(c, index)), operand_ir(c, held(c, count))))
+    return CountLoop.{ .index = index, .start = start }
+}
+
+fn close_count(c: *Checker, loop: CountLoop) {
+    step_index(c, loop.index, .add_wrap)
+    emit(c, .repeat, .none, loop.start)
+    emit(c, .end)
+    emit(c, .end)
+    c.body.depth -= 1
+}
+
+fn lane_pointer(c: *Checker, elem: TypeId, place: Operand) -> LaneSide {
+    many := intern_type(c, TYPE_MANY, u32(elem), 0)
+    first := check_emit(c, .index, many, place_address(c, place), ir_const(c, .i64, 0))
+    slot := temp_slot(c, many)
+    check_store_local(c, slot, Operand.{ .type = many, .ref = REF_VALUE | first })
+    return LaneSide.{ .value = Operand.{ .type = OPERAND_LOCAL, .ref = slot }, .elem = elem, .form = .pointer }
+}
+
+fn place_side(c: *Checker, elem: TypeId, place: Operand) -> LaneSide {
+    if place.type == OPERAND_ADDRESS {
+        return lane_pointer(c, elem, place)
+    }
+    return LaneSide.{ .value = place, .elem = elem, .form = .slot }
+}
+
+fn stores_lane(c: *Checker, ops: []IrOp, at: u32, slot: u32, k: u32) -> bool {
+    if at < 2 or ops[at].a + 1 != at or ops[at].b & IR_CONST != 0 or ops[at - 1].a + 2 != at or ops[at - 2].kind != .addr or ops[at - 2].a != slot {
+        return false
+    }
+    part := ops[at - 1]
+    if part.kind == .field {
+        decl := c.types[slot_at(c, slot).type].arg0
+        return part.b == field_layout(c, decl, c.decls[decl].members + k)
+    }
+    return part.kind == .index and part.b & IR_CONST != 0 and const_bits(c, part.b) == k
+}
+
+fn take_fresh(c: *Checker, slot: u32, count: u32, s: *LaneSide) -> bool {
+    if count > LANES_SPELLED or slot_at(c, slot).name != .none {
+        return false
+    }
+    ops := c.body.code.ops[c.body.first..]
+    stores: [LANES_SPELLED]u32 = undefined
+    i := u32(ops.len)
+    least := if i > FRESH_WINDOW then i - FRESH_WINDOW else 0
+    left := count
+    while left != 0 {
+        if i <= least + 2 {
+            return false
+        }
+        i -= 1
+        op := ops[i]
+        if op.kind == .store_at and stores_lane(c, ops, i, slot, left - 1) {
+            left -= 1
+            stores[left] = i
+            i -= 2
+        } else if op.kind >= .ret and op.kind != .nop or op.kind == .addr and op.a == slot {
+            return false
+        }
+    }
+
+    for k in 0..count {
+        at := stores[k]
+        s.values[k] = ops[at].b
+        for j in at - 2..=at {
+            ops[j] = IrOp.{ .kind = .nop }
+        }
+    }
+    slot_at(c, slot).weight = 0
+    s.form = .fresh
+    return true
+}
+
+fn lane_side(c: *Checker, at: int, o_in: Operand, type: TypeId, elem: TypeId) -> LaneSide {
+    o := constant_place(c, o_in)
+    if !is_place(o) and check_is_vector(c, o.type) {
+        o = check_materialize(c, type, o)
+    }
+    if !is_place(o) {
+        return LaneSide.{ .value = o, .elem = elem, .form = .data }
+    }
+    side := LaneSide.{ .elem = elem }
+    if o.type == OPERAND_LOCAL and take_fresh(c, o.ref, u32(lanes_of(c, type).count), &side) {
+        return side
+    }
+
+    block := if c.unread.len != 0 then early_block(c, at, o) else NO_SLOT
+    if block != NO_SLOT {
+        copy := temp_slot(c, type)
+        fill_block(c, block, copy, .nop, 0, type, o)
+        o = Operand.{ .type = OPERAND_LOCAL, .ref = copy }
+    }
+    return place_side(c, elem, o)
+}
+
+@cold fn lane_place(c: *Checker, o: Operand) -> Operand {
+    return check_materialize(c, lane_array(c, o.type), o)
+}
+
+fn takes_lane(c: *Checker, o: Operand, elem: TypeId) -> bool {
+    if elem == .none or !is_value_type(o.type) or !is_number(c, o.type) {
+        return false
+    }
+    return is_untyped(o.type) or o.type == elem or o.ref & REF_RESULT == 0 and widens(c, o.type, elem)
+}
+
+fn number_side(c: *Checker, file: u32, token: u32, o: Operand, elem: TypeId) -> LaneSide {
+    v := if elem != .none then check_convert(c, file, token, o, elem) else o
+    return LaneSide.{ .value = hold(c, 0, v), .form = .one }
+}
+
+fn lane_address(c: *Checker, s: LaneSide, index: u32, k: u64) -> u32 {
+    base := if s.form == .pointer then value_of(load_local(c, s.value.ref)) else place_address(c, s.value)
+    at := if index == NO_SLOT then ir_const(c, .i64, k) else value_of(load_local(c, index))
+    return check_emit(c, .index, pointer_type(c, s.elem), base, at)
+}
+
+fn read_lane(c: *Checker, w: *LaneWork, s: LaneSide, index: u32, k: u64) -> Operand {
+    if s.form == .one {
+        return held(c, s.value)
+    }
+    if s.form == .fresh {
+        return Operand.{ .type = s.elem, .ref = REF_VALUE | s.values[k] }
+    }
+    if s.form == .data {
+        return data_constant(c, w.file, w.token, s.elem, u64(s.value.ref) + k * check_type_size(c, s.elem))
+    }
+    return emit_value(c, .load_at, s.elem, lane_address(c, s, index, k))
+}
+
+fn write_lane(c: *Checker, s: LaneSide, index: u32, k: u64, v: Operand) {
+    if s.form == .data {
+        put_data(c, false, s.value.ref + u32(k * check_type_size(c, s.elem)), s.elem, v)
+        return
+    }
+    address := lane_address(c, s, index, k)
+    emit(c, .store_at, s.elem, address, operand_ir(c, v))
+}
+
+fn lane_value(c: *Checker, w: *LaneWork, index: u32, k: u64) -> Operand {
+    x := read_lane(c, w, w.x, index, k)
+    return switch w.step {
+        .copy => x
+        .convert => cast(c, w.file, w.token, x, w.elem)
+        .unary => check_unary(c, w.file, w.token, w.kind, x)
+        .binary => check_binary(c, w.file, w.token, w.kind, x, read_lane(c, w, w.y, index, k))
+    }
+}
+
+fn pointed_side(c: *Checker, s: LaneSide) -> LaneSide {
+    return if s.form == .slot then lane_pointer(c, s.elem, s.value) else s
+}
+
+fn run_lanes(c: *Checker, w: *LaneWork, to_in: LaneSide) -> bool {
+    if to_in.form == .data or w.count <= LANES_SPELLED {
+        for k in u64(0)..w.count {
+            v := lane_value(c, w, NO_SLOT, k)
+            if v.type == .none {
+                return false
+            }
+            write_lane(c, to_in, NO_SLOT, k, v)
+        }
+        return true
+    }
+
+    to := pointed_side(c, to_in)
+    w.x = pointed_side(c, w.x)
+    w.y = pointed_side(c, w.y)
+    loop := open_count(c, 0, exact_count(c, w.count))
+    v := lane_value(c, w, loop.index, 0)
+    if v.type != .none {
+        write_lane(c, to, loop.index, 0, v)
+    }
+    close_count(c, loop)
+    return v.type != .none
+}
+
+fn lane_result(c: *Checker, w: *LaneWork, type: TypeId) -> Operand {
+    if !in_body(c) {
+        at := reserve_data(c, w.file, w.token, type)
+        r := Operand.{ .type = type, .ref = at }
+        return if at != NO_SLOT and run_lanes(c, w, LaneSide.{ .value = r, .elem = w.elem, .form = .data }) then r else poison
+    }
+    r := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, type) }
+    return if run_lanes(c, w, place_side(c, w.elem, r)) then r else poison
+}
+
+@cold fn refuse_lanes(c: *Checker, file: u32, token: u32, a: Operand, b: Operand) {
+    left := if is_place(a) then place_type(c, a) else a.type
+    right := if is_place(b) then place_type(c, b) else b.type
+    if !is_value_type(left) or !is_value_type(right) {
+        refuse_non_value(c, file, token, if is_value_type(left) then b else a)
+        return
+    }
+    if is_memory_optional(c, left) or is_memory_optional(c, right) {
+        maybe := is_memory_optional(c, left)
+        _ = check_convert(c, file, token, if maybe then a else b, if maybe then right else left)
+        return
+    }
+    if can_fail(c, a) or can_fail(c, b) {
+        report(c, file, token, .can_fail, u32(if can_fail(c, a) then left else right))
+        return
+    }
+    report(c, file, token, .mismatch, u32(left), u32(right))
+}
+
+fn lacks_value(s: LaneSide) -> bool {
+    return s.form != .fresh and s.value.type == .none
+}
+
+fn open_side(c: *Checker, w: *LaneWork, at: int, o: Operand, type: TypeId) -> LaneSide {
+    if lane_type(c, o, w.kind) != .none {
+        return lane_side(c, at, o, type, w.elem)
+    }
+    return number_side(c, w.file, w.token, o, if operator_classes[w.kind] == OP_SHIFT then .none else w.elem)
+}
+
+fn open_lanes(c: *Checker, w: *LaneWork, a: Operand, b: Operand) -> TypeId {
+    left := lane_type(c, a, w.kind)
+    right := lane_type(c, b, w.kind)
+    type := if left != .none then left else right
+    lanes := operand_lanes(c, w.kind, type)
+    cls := operator_classes[w.kind]
+    if cls == OP_COMPARE or cls in .{OP_INT, OP_SHIFT} and !is_int(c, lanes.elem) {
+        report(c, w.file, w.token, .bad_operator, u32(type))
+        return .none
+    }
+    counts := cls == OP_SHIFT and right == .none
+    fits := if left != .none and right != .none then left == right else if counts then is_value_type(b.type) and is_int(c, b.type) else takes_lane(c, if left != .none then b else a, lanes_of(c, type).elem)
+    if !fits {
+        refuse_lanes(c, w.file, w.token, a, b)
+        return .none
+    }
+
+    w.step = .binary
+    w.elem = lanes.elem
+    w.count = lanes.count
+    return type
+}
+
+fn compare_words(c: *Checker, w: *LaneWork, bytes: u64) -> Operand {
+    r := Operand.{ .type = .bool, .ref = if w.kind == .eq then EXACT_ONE else EXACT_ZERO }
+    at: u64 = 0
+    while at < bytes {
+        left := bytes - at
+        piece: TypeId = if left >= 8 then .u64 else if left >= 4 then .u32 else if left >= 2 then .u16 else .u8
+        width := check_type_size(c, piece)
+        w.x.elem = piece
+        w.y.elem = piece
+        r = join_bools(c, if w.kind == .eq then IrKind.and else .or, r, lane_value(c, w, NO_SLOT, at / width))
+        at += width
+    }
+    return r
+}
+
+fn compare_lanes_in_loop(c: *Checker, w: *LaneWork) -> Operand {
+    equal := w.kind == .eq
+    w.kind = .ne
+    w.x = pointed_side(c, w.x)
+    w.y = pointed_side(c, w.y)
+    same := temp_slot(c, .bool)
+    check_store_local(c, same, Operand.{ .type = .bool, .ref = EXACT_ONE })
+
+    loop := open_count(c, 0, exact_count(c, w.count))
+    emit(c, .if, .none, operand_ir(c, lane_value(c, w, loop.index, 0)))
+    check_store_local(c, same, Operand.{ .type = .bool, .ref = EXACT_ZERO })
+    emit(c, .exit, .none, loop.start)
+    emit(c, .end)
+    close_count(c, loop)
+
+    r := load_local(c, same)
+    return if equal then r else bool_not(c, r)
+}
+
+fn equal_lanes(c: *Checker, w: *LaneWork) -> Operand {
+    bytes := w.count * check_type_size(c, w.elem)
+    words := w.x.form in .{.slot, .pointer} and w.y.form in .{.slot, .pointer} and is_int(c, w.elem) and !is_odd_int(c, w.elem)
+    if words and bytes <= WORDS_SPELLED {
+        return compare_words(c, w, bytes)
+    }
+    if words and bytes % 8 == 0 {
+        w.x.elem = .u64
+        w.y.elem = .u64
+        w.count = bytes / 8
+    }
+    if w.count > LANES_SPELLED and in_body(c) {
+        return compare_lanes_in_loop(c, w)
+    }
+
+    r := Operand.{ .type = .bool, .ref = if w.kind == .eq then EXACT_ONE else EXACT_ZERO }
+    for k in u64(0)..w.count {
+        r = join_bools(c, if w.kind == .eq then IrKind.and else .or, r, lane_value(c, w, NO_SLOT, k))
+    }
+    return r
+}
+
+@noinline fn lane_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    w := LaneWork.{ .file = file, .token = token, .kind = kind }
+    type := open_lanes(c, &w, a, b)
+    if type == .none {
+        return poison
+    }
+    w.x = open_side(c, &w, c.stack.len, a, type)
+    w.y = open_side(c, &w, c.stack.len + 1, b, type)
+    if lacks_value(w.x) or lacks_value(w.y) {
+        return poison
+    }
+    return if operator_classes[kind] == OP_EQUALITY then equal_lanes(c, &w) else lane_result(c, &w, type)
+}
+
+@noinline fn lane_unary(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand) -> Operand {
+    type := lane_type(c, a)
+    lanes := lanes_of(c, type)
+    if kind == .not or kind != .neg and !is_int(c, lanes.elem) {
+        report(c, file, token, if kind == .not then DiagnosticKind.not_bool else .bad_operator, u32(type))
+        return poison
+    }
+    w := LaneWork.{ .file = file, .token = token, .kind = kind, .step = .unary, .elem = lanes.elem, .count = lanes.count, .x = lane_side(c, c.stack.len, a, type, lanes.elem) }
+    return lane_result(c, &w, type)
+}
+
+fn is_zero(c: *Checker, v: Operand) -> bool {
+    return is_constant(v) and v.type != OPERAND_LOCAL and exact_sign(&c.exacts, value_of(v)) == 0
+}
+
+@noinline fn fill_lanes(c: *Checker, file: u32, token: u32, v: Operand, to: TypeId, target: Operand) -> bool {
+    lanes := lanes_of(c, to)
+    w := LaneWork.{ .file = file, .token = token, .step = .copy, .elem = lanes.elem, .count = lanes.count, .x = number_side(c, file, token, v, lanes.elem) }
+    if w.x.value.type == .none {
+        return false
+    }
+    if !is_place(target) {
+        return run_lanes(c, &w, LaneSide.{ .value = target, .elem = lanes.elem, .form = .data })
+    }
+    if is_zero(c, w.x.value) {
+        emit(c, .zero, to, place_address(c, target))
+        return true
+    }
+    return run_lanes(c, &w, place_side(c, lanes.elem, target))
+}
+
+@noinline fn filled_lanes(c: *Checker, file: u32, token: u32, v: Operand, to: TypeId) -> Operand {
+    r := Operand.{ .type = to, .ref = 0 }
+    if in_body(c) {
+        r = Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, to) }
+    } else {
+        r.ref = reserve_data(c, file, token, to)
+    }
+    return if r.ref != NO_SLOT and fill_lanes(c, file, token, v, to, r) then r else poison
+}
+
+@noinline fn fill_place(c: *Checker, file: u32, token: u32, target: Operand, type: TypeId, v: Operand) {
+    note_lanes(c, target, type)
+    _ = fill_lanes(c, file, token, v, type, target)
+}
+
+@noinline fn cast_lanes(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
+    if is_struct(c, to) and !is_storable(c, to) and !lays_out(c, file, token, to) {
+        return poison
+    }
+    from := lane_type(c, o)
+    lanes := lanes_of(c, to)
+    if lanes.elem != .none and from == .none and is_value_type(o.type) and is_number(c, o.type) {
+        v := cast(c, file, token, o, lanes.elem)
+        return if v.type != .none then filled_lanes(c, file, token, v, to) else poison
+    }
+
+    given := if from != .none then lanes_of(c, from) else Lanes.{}
+    same := given.elem == lanes.elem
+    if lanes.elem == .none or given.count != lanes.count or !same and !(is_array(c, from) and is_array(c, to)) {
+        refuse_cast(c, file, token, o, to)
+        return poison
+    }
+    w := LaneWork.{ .file = file, .token = token, .step = if same then LaneStep.copy else .convert, .elem = lanes.elem, .count = lanes.count, .x = lane_side(c, NO_SLOT, o, from, given.elem) }
+    return lane_result(c, &w, to)
+}
+
+fn note_lanes(c: *Checker, target: Operand, type: TypeId) {
+    if target.type == OPERAND_LOCAL {
+        note_local(c, target.ref)
+    } else {
+        note_write(c, value_of(target), type, false)
+    }
+}
+
+@noinline fn copy_fresh(c: *Checker, to: Operand, slot: u32, type: TypeId) -> bool {
+    lanes := lanes_of(c, type)
+    from := LaneSide.{ .elem = lanes.elem }
+    if lanes.elem == .none or !take_fresh(c, slot, u32(lanes.count), &from) {
+        return false
+    }
+    note_lanes(c, to, type)
+    target := place_side(c, lanes.elem, to)
+    for k in u64(0)..lanes.count {
+        write_lane(c, target, NO_SLOT, k, Operand.{ .type = lanes.elem, .ref = REF_VALUE | from.values[k] })
+    }
+    return true
+}
+
+@noinline fn operate_lanes(c: *Checker, file: u32, token: u32, op: NodeKind, target: Operand, v: Operand) {
+    w := LaneWork.{ .file = file, .token = token, .kind = op }
+    type := open_lanes(c, &w, target, v)
+    if type == .none {
+        return
+    }
+    note_lanes(c, target, type)
+    w.x = place_side(c, w.elem, target)
+    w.y = open_side(c, &w, NO_SLOT, v, type)
+    if lacks_value(w.y) {
+        return
+    }
+    to := w.x
+    if w.count > LANES_SPELLED {
+        _ = run_lanes(c, &w, to)
+        return
+    }
+
+    values: [LANES_SPELLED]Operand = undefined
+    for k in u64(0)..w.count {
+        values[k] = lane_value(c, &w, NO_SLOT, k)
+        if values[k].type == .none {
+            return
+        }
+    }
+    for k in u64(0)..w.count {
+        write_lane(c, to, NO_SLOT, k, values[k])
+    }
+}
+
+fn component_code(letter: u8) -> u32 {
+    return switch letter {
+        'x' => 0
+        'y' => 1
+        'z' => 2
+        'w' => 3
+        'r' => 4
+        'g' => 5
+        'b' => 6
+        'a' => 7
+        _ => 8
+    }
+}
+
+fn components_of(c: *Checker, type: TypeId, name: NameId) -> Components {
+    lanes := lanes_of(c, type)
+    text := names_get(c.names, name)
+    if lanes.elem == .none or lanes.count > MOST_COMPONENTS or text.len > MOST_COMPONENTS {
+        return Components.{}
+    }
+
+    r := Components.{ .count = text.len }
+    colors := component_code(text.text[0]) >> 2
+    for i in 0..text.len {
+        code := component_code(text.text[i])
+        if code >> 2 != colors or u64(code & 3) >= lanes.count or code == 8 {
+            return Components.{}
+        }
+        r.lanes[i] = u8(code & 3)
+    }
+    return r
+}
+
+fn in_order(parts: Components) -> bool {
+    for i in 1..parts.count {
+        if parts.lanes[i] != parts.lanes[i - 1] + 1 {
+            return false
+        }
+    }
+    return true
+}
+
+fn pick_lanes(c: *Checker, from: LaneSide, type: TypeId, lanes: [MOST_COMPONENTS]u8) -> Operand {
+    r := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, type) }
+    to := place_side(c, from.elem, r)
+    for k in u64(0)..c.types[type].arg1 {
+        write_lane(c, to, NO_SLOT, k, emit_value(c, .load_at, from.elem, lane_address(c, from, NO_SLOT, u64(lanes[k]))))
+    }
+    return r
+}
+
+@noinline fn component(c: *Checker, file: u32, token: u32, o: Operand, parts: Components, place: bool) -> Operand {
+    elem := TypeId(c.types[place_type(c, o)].arg0)
+    type := if parts.count != 1 then intern_type(c, TYPE_ARRAY, u32(elem), parts.count) else elem
+    if !in_order(parts) {
+        if !place {
+            return pick_lanes(c, place_side(c, elem, o), type, parts.lanes)
+        }
+        c.picks.push(LanePick.{ .base = o, .type = type, .lanes = parts.lanes })
+        return Operand.{ .type = OPERAND_PICKED, .ref = u32(c.picks.len) - 1 }
+    }
+
+    address := check_emit(c, .index, pointer_type(c, elem), place_address(c, o), ir_const(c, .i64, u64(parts.lanes[0])))
+    if parts.count == 1 {
+        return if place then Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address } else emit_value(c, .load_at, elem, address)
+    }
+    address = check_emit(c, .index, pointer_type(c, type), address, ir_const(c, .i64, 0))
+    r := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }
+    if place {
+        return r
+    }
+    after := c.files[file].tokens.kinds[token + 1]
+    return read_place(c, r, token, after == .lbrack or after == .period)
+}
+
+@noinline fn constant_component(c: *Checker, file: u32, token: u32, o: Operand, parts: Components) -> Operand {
+    elem := TypeId(c.types[o.type].arg0)
+    size := check_type_size(c, elem)
+    if parts.count == 1 {
+        return data_constant(c, file, token, elem, u64(o.ref) + u64(parts.lanes[0]) * size)
+    }
+    type := intern_type(c, TYPE_ARRAY, u32(elem), parts.count)
+    at := reserve_data(c, file, token, type)
+    if at == NO_SLOT {
+        return poison
+    }
+    for k in 0..parts.count {
+        put_data(c, false, at + k * u32(size), elem, data_constant(c, file, token, elem, u64(o.ref) + u64(parts.lanes[k]) * size))
+    }
+    return Operand.{ .type = type, .ref = at }
+}
+
+fn repeats_component(p: LanePick, count: u64) -> bool {
+    seen: u32 = 0
+    for k in 0..count {
+        seen |= 1 << u32(p.lanes[k])
+    }
+    return u64(bits.count_ones(seen)) != count
+}
+
+@noinline fn assign_picked(c: *Checker, file: u32, token: u32, kind: NodeKind, target: Operand, target_token: u32, v_in: Operand, v_token: u32) {
+    p := c.picks[target.ref]
+    c.picks.resize(target.ref)
+    lanes := lanes_of(c, p.type)
+    if repeats_component(p, lanes.count) {
+        report(c, file, target_token, .component_twice)
+        return
+    }
+
+    note_lanes(c, p.base, place_type(c, p.base))
+    to := place_side(c, lanes.elem, p.base)
+    v := v_in
+    if kind != .assign {
+        v = lane_binary(c, file, token, assign_ops[kind], pick_lanes(c, to, p.type, p.lanes), v)
+    }
+    v = check_convert(c, file, v_token, v, p.type)
+    if v.type == .none {
+        return
+    }
+    from := lane_side(c, NO_SLOT, v, p.type, lanes.elem)
+    values: [MOST_COMPONENTS]Operand = undefined
+    for k in u64(0)..lanes.count {
+        values[k] = if from.form == .fresh then Operand.{ .type = lanes.elem, .ref = REF_VALUE | from.values[k] } else emit_value(c, .load_at, lanes.elem, lane_address(c, from, NO_SLOT, k))
+    }
+    for k in u64(0)..lanes.count {
+        write_lane(c, to, NO_SLOT, u64(p.lanes[k]), values[k])
+    }
+}

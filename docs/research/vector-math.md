@@ -1,6 +1,6 @@
 # Vector math for games, and loops without overlap checks
 
-Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of one number type (section 3, option C), and the math functions need no import (section 4, option C). `noalias` stays out, and the compiler makes the promise itself for the arrays inside one `@soa` value (section 5), which Claude proposed on 2026-12-28 and the owner may still change. None of it is built. Section 2 holds the measurements, which changed what this step should be.
+Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of one number type (section 3, option C), and the math functions need no import (section 4, option C). `noalias` stays out, and the compiler makes the promise itself for the arrays inside one `@soa` value (section 5), which Claude proposed on 2026-12-28 and the owner may still change. The operators, the components and the conversions were built the same day (section 8); the rest isn't built yet. Section 2 holds the measurements, which changed what this step should be.
 
 ## 1. What is decided, and what works today
 
@@ -11,9 +11,9 @@ Decided, from [../decisions.md](../decisions.md):
 
 [adopt-or-settle.md](adopt-or-settle.md) 2.14 recommended element-wise `+`, `-`, `*` and `/` on every fixed array of numbers, and the swizzles `.xyzw` and `.rgba` on arrays of up to four. The owner agreed to "Odin-style array programming and swizzles" for old Chibi (2026-10-20), and hasn't been asked about them for the current language.
 
-Probed at cd3779f, on `x` of the named type:
+Probed at cd3779f, before section 8 was built, on `x` of the named type:
 
-| Code | Today |
+| Code | Then |
 |---|---|
 | `x *% 3`, `x & 7`, `x >> 1` on `[4]i32`, `[16]u8` and the other 16-byte and 64-byte arrays of integers | works, lane by lane |
 | `x + 1` on `[4]i32` | "supports only the wrapping `+%`, `-%` and `*%` so far" |
@@ -199,7 +199,42 @@ The refactor that follows each feature finds little here, because the compiler h
 
 What chibi takes: Odin's rule for arrays, WGSL's names and its rule against mixing `xy` with `rg`, C3's assignment to several components. What it leaves out: Zig's separate vector type, which the 2026-11-23 decision already ruled out, and Odin's matrix type.
 
-## 8. Not verified
+## 8. The operators, as built 2026-12-28
+
+`src/lanes.chibi` holds them. These are the rules that section 3 left open, each an ordinary choice for you to change:
+
+- **Numbers.** A number beside an array or a struct stands for every element, on either side: `2.0 * v`, `1 << v`, `v += 1`, `v == 0.0`. It also fills an array where one is expected: `x: [3]f32 = 0.0`, and `big = 0.0` clears an array of any length in place. It fills a struct only when written as `Vec2(0.5)`, because `draw(1.0)` for a parameter that is a `Vec2` is more likely a forgotten argument.
+- **Types.** Two arrays or structs need the same type, so a `[2]f32` and a `Vec2` don't add, just as two structs with the same fields don't mix elsewhere. `%`, the bitwise operators and shifts need integers. A shift's count is one number or an array like the left side.
+- **Comparisons.** `==` and `!=` give one `bool`, also for arrays of `bool`s, enums and pointers. `<` and its kin are errors, which name `simd.lt` where it exists.
+- **Literals.** A literal beside an operand takes that operand's type: `p + .{ 1.0, 2.0 }`, `v in .{ .[0, 0], .[1, 1] }`. Two literals beside each other take the type expected around them, as in `a: Vec2 = .{ 1.0, 2.0 } * 2.0`.
+- **Conversions.** `[3]f32(k)` converts each element of a `[3]i32`, with the checks that `f32(x)` has. `Vec2(v)`, `[2]f32(p)` and `b2Vec2(p)` copy numbers of one type in order. Between structs of different number types there is no conversion, as decided on 2026-11-10.
+- **Components.** `v.x`, `v.xy` and `v.yz` are places in memory: they can be assigned and have an address. `v.zx` and `v.xxxx` are copies when read, and `v.zx = p` writes each one. All of them are read before the first is written, so `v.yx = v.xy` swaps. An array of five or more numbers has no components.
+- **Constants.** All of it also works in a constant at the top level: `const ROOM: [SIZE.x * SIZE.y]u8 = 7`.
+- **Order.** An array or a struct is read where it is written, as decided on 2026-11-19: `p + bump(&p)` adds `p` from before the call.
+
+**How they compile.** Up to 8 elements are written out one by one, which both C compilers pack into registers as they do hand-written fields. A longer array runs a loop. `x := a + b` computes into `x` itself, and in `a + (b - a) * t` the results between the operators never reach memory. `a += b` on a longer array works in place. Integer arrays of 16 and 64 bytes keep their vector registers for `+%`, `-%`, `*%`, `&`, `|`, `^` and shifts by one number, and in release-fast, where nothing is checked, for `+`, `-` and `*` too.
+
+A loop over 1,000 particles, each with a position and a velocity, a spring and drag, in nanoseconds per particle on the Ryzen 9 9900X. The C is release-fast; `chibi run` keeps its checks:
+
+| | clang 22 | GCC 16 | `chibi run` |
+|---|---|---|---|
+| 2 numbers per vector, written by field | 0.70 | 0.38 | 1.51 |
+| 2 numbers, with operators | 0.70 | 0.38 | 2.07 |
+| 3 numbers per vector, written by element | 0.98 | 1.09 | 2.45 |
+| 3 numbers, with operators | 0.99 | 1.10 | 2.85 |
+
+The same change stores a struct literal of up to 8 numbers straight where it goes, as in `p.* = .{ p.y, -p.x }`, without a temporary copy. Checking the bench's generated programs takes 0.1% more instructions (849.9 → 851.0 per line), and the other phases as many as before.
+
+**Holes:**
+- Every struct whose fields are all one number type takes every operator, also where the result means nothing: `struct Money { cents: int }` multiplies by itself, and raylib's `Matrix` multiplies element by element, where `rl.MatrixMultiply(a, b)` gives the matrix product. An open enum, as in `enum EntityId: u32 { _ }`, is a number's type without arithmetic.
+- The result of an operator on a long array lies on the stack until it is stored, so `big = big + 1.0` on 16 MB overflows it. `big += 1.0` works in place.
+- `==` on arrays of strings, optionals, structs or arrays still says "the checker doesn't support this yet", and so does `==` on a struct with other fields than numbers of one type.
+- `i8.[100, 1] << 3` drops bits in a function and is an error in a constant, as `i8(100) << 3` is.
+- A literal as an argument of a generic function has no type yet: `lerp(a, .[1.0, 2.0], 0.5)` with `fn lerp(a: $T, b: T, t: f32)`. The math functions need this, so it comes with them.
+
+**Checks.** Random programs compare every operator, component and conversion with the same thing written element by element, on 13 integer and 2 float types, in the JIT, as C with clang and GCC, in release-fast and at compile time; more than 1,700 of them agree. Two older mistakes came up on the way and are fixed: `bitcast` between odd integers kept high bits in C, and a constant that reads a 128-bit field of another constant crashed the compiler.
+
+## 9. Not verified
 
 - How often Zig's own library uses `noalias`: the copy at hand holds only part of it.
 - GCC's manual advises against its `optimize` attribute outside debugging, and the pragma works by the same mechanism. Checked instead: GCC 16.2.1 gives the same 1,328,434 bytes of code for the compiler's own C with the pragma as with the flags, and with it as the programs' compiler the test suite passes, apart from one test whose own C headers only clang reads. GCC 13.3, Ubuntu 24.04's, was tried on the film pass and two small programs.

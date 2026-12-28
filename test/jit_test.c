@@ -5851,7 +5851,7 @@ TEST_CASE(targets)
 }
 
 static const char *const RELEASE_FAST_FUNCTIONS[] = {
-    "rf_wrap", "rf_shift", "rf_convert", "rf_enum", "rf_assert", "rf_range",
+    "rf_wrap", "rf_shift", "rf_convert", "rf_enum", "rf_assert", "rf_lanes", "rf_range",
 };
 
 static const CallCase RELEASE_FAST_CASES[] = {
@@ -5869,6 +5869,9 @@ static const CallCase RELEASE_FAST_CASES[] = {
     { "rf_float", 1, -3, 97, 0 },
     { "rf_assert", 5, 3, 12, 0 },
     { "rf_checked", 5, 3, 8, 0 },
+    { "rf_lanes", 5, 3, 12000000578, 0 },
+    { "rf_lanes", -3, 12, 135999995606, 0 },
+    { "rf_lanes", 13, -2, 536871142, 0 },
     { "rf_range", 5, 3, 53, 0 },
     { "rf_range", 13, -3, 127, 0 },
 };
@@ -7649,6 +7652,98 @@ TEST_CASE(checked_places)
     return true;
 }
 
+static const char *const LANE_FUNCTIONS[] = {
+    "la0", "la1", "la2", "la3", "la4", "la5", "la6", "la7", "la8", "la9", "la10", "la11",
+    "la12", "la13", "la14", "la15", "la16", "la17", "la18", "la19", "la20", "la21",
+};
+
+static const CallCase LANE_CASES[] = {
+    { "la0", 3, 1, 6998010, 0 },
+    { "la0", 5, -3, 14986004, 0 },
+    { "la0", -3, 12, -16968967, 0 },
+    { "la1", 3, 1, 480206, 0 },
+    { "la1", -3, 12, -477594, 0 },
+    { "la1", 13, 4, 0, TRAP_OVERFLOW },
+    { "la2", 3, 1, 1334849, 0 },
+    { "la2", 5, -3, 495718, 0 },
+    { "la2", -3, 12, 553197, 0 },
+    { "la3", 1, 2, 1122609, 0 },
+    { "la3", 13, 4, 4260161, 0 },
+    { "la3", 7, 12, 0, TRAP_SHIFT },
+    { "la4", 3, 1, 2404813, 0 },
+    { "la4", 5, -3, 4812417, 0 },
+    { "la4", -3, 12, 401, 0 },
+    { "la5", 3, 1, 4007004, 0 },
+    { "la5", 5, -3, -1000, 0 },
+    { "la5", -3, 12, 14029014, 0 },
+    { "la6", 3, 1, -90656394240, 0 },
+    { "la6", 5, -3, -174339219840, 0 },
+    { "la6", -3, 12, 153418513760, 0 },
+    { "la7", 3, 1, 2311114, 0 },
+    { "la7", 5, -3, 6667618, 0 },
+    { "la7", -3, 12, 2311257, 0 },
+    { "la8", 3, 1, 345, 0 },
+    { "la8", 0, 0, 106, 0 },
+    { "la8", 4, 0, 474, 0 },
+    { "la8", 1, 1, 342, 0 },
+    { "la9", 3, 1, -99504, 0 },
+    { "la9", 5, -3, 400300100, 0 },
+    { "la9", -3, 12, -1000998416, 0 },
+    { "la10", 3, 1, 9000000, 0 },
+    { "la10", 5, -3, 225000000, 0 },
+    { "la10", -3, 12, 900000000, 0 },
+    { "la11", 5, -3, 6872677, 0 },
+    { "la11", 7, 1, 6877747, 0 },
+    { "la12", 1, 2, 1060848, 0 },
+    { "la12", 2, 7, 0, TRAP_OVERFLOW },
+    { "la13", 5, -3, 3082987, 0 },
+    { "la13", 13, 4, 0, TRAP_RANGE },
+    { "la14", 1, 2, 6040406, 0 },
+    { "la14", 3, 3, 13020306, 0 },
+    { "la14", 2, 1, 6010000, 0 },
+    { "la14", 5, -3, 4039600, 0 },
+    { "la15", 3, 1, 15816008966, 0 },
+    { "la15", 5, -3, -242007078, 0 },
+    { "la15", -3, 12, -28854946913, 0 },
+    { "la16", 3, 1, 1714784037, 0 },
+    { "la16", 5, -3, 2223764037, 0 },
+    { "la16", -3, 12, -938537088, 0 },
+    { "la17", 3, 1, 7010008999, 0 },
+    { "la17", 5, -3, 3006012997, 0 },
+    { "la17", -3, 12, 18020997004, 0 },
+    { "la18", 3, 1, 63829023120, 0 },
+    { "la18", 5, -3, 217443003120, 0 },
+    { "la18", -3, 12, 979003072120, 0 },
+    { "la19", 3, 1, 12030221, 0 },
+    { "la19", 5, -3, 13990117, 0 },
+    { "la19", -3, 12, 6140502, 0 },
+    { "la20", 3, 1, 2099231721, 0 },
+    { "la20", 5, -3, 2897634069, 0 },
+    { "la20", -3, 12, -295975336, 0 },
+    { "la21", 3, 1, 10052087061, 0 },
+    { "la21", 5, -3, 14084041115, 0 },
+    { "la21", -3, 12, -10023878993, 0 },
+};
+
+TEST_CASE(lane_operators)
+{
+    Program p;
+    REQUIRE(build(&p, LANE_OPERATORS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof LANE_CASES / sizeof LANE_CASES[0]; i++) {
+        const CallCase t = LANE_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, LANE_FUNCTIONS, sizeof LANE_FUNCTIONS / sizeof LANE_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -8494,6 +8589,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(checked_optionals);
     RUN_TEST_CASE(early_exits);
     RUN_TEST_CASE(checked_places);
+    RUN_TEST_CASE(lane_operators);
 }
 
 #else

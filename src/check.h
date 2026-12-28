@@ -348,6 +348,13 @@ typedef struct
 
 typedef struct
 {
+    Operand base;
+    u32 type;
+    u8 lanes[4];
+} LanePick;
+
+typedef struct
+{
     u32 file;
     u32 begin;
     u32 end;
@@ -888,6 +895,7 @@ typedef struct
     u32 moment;
     u32 writing;
     GROWABLE(SymbolRange) symbols;
+    GROWABLE(LanePick) picks;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

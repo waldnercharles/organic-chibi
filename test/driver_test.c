@@ -363,6 +363,7 @@ static const char RELEASE_FAST_MAIN[] =
     "    put_number(rf_assert(a, b))\n"
     "    put_number(rf_checked(a, b))\n"
     "    put_number(rf_float(a, b))\n"
+    "    put_number(rf_lanes(a, b))\n"
     "    return argc\n"
     "}\n";
 
@@ -525,9 +526,14 @@ static const char SHAPES[] =
     "k: sh.type = sh.where\n"
     "_ = sh.printf(\"%d %d %d %llu %d %d %.2f\\n\", i32(handle == nil), i32(sh.SH_SET(5)), k, sh.SH_LIMIT, sh.SH_LOW, sh.SH_STEP, f64(sh.SH_QUARTER))\n"
     "sh.counter += sh.SH_STEP\n"
-    "_ = sh.printf(\"%d %d %d\\n\", sh.counter, sh.SH_DEEP_32(5), sh.SH_SUM_64(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))\n";
+    "_ = sh.printf(\"%d %d %d\\n\", sh.counter, sh.SH_DEEP_32(5), sh.SH_SUM_64(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))\n"
+    "\n"
+    "o = (o + p) * 2 - .{ 1, 1 }\n"
+    "r.size += sh.size.{ .w = 0.5, .h = 0.5 } * 2.0\n"
+    "r.origin -= 1\n"
+    "_ = sh.printf(\"%d %d %.1f %.1f %d %d %.1f\\n\", o.x, o.y, r.size.w, r.size.h, r.origin.y, i32(o == .{ 21, 15 }), sh.SH_AREA(r.size * 2.0))\n";
 
-static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\n16711680 66051 3.0 4294967295 200 1\nshapes!\nput\n<shown>\nout\n3 8 200 8 7 258\n5 6 2 1 7\ntold\none\ntwo\n5 1.0\n1 1 7 8589934592 -3 16 0.25\n17 5 64\n";
+static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\n16711680 66051 3.0 4294967295 200 1\nshapes!\nput\n<shown>\nout\n3 8 200 8 7 258\n5 6 2 1 7\ntold\none\ntwo\n5 1.0\n1 1 7 8589934592 -3 16 0.25\n17 5 64\n21 15 2.5 3.5 3 1 35.0\n";
 
 static const char AREA[] =
     "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
@@ -2098,7 +2104,7 @@ TEST_CASE(builds_release_fast)
     snprintf(checked, sizeof checked, "%s/rd", dir);
     bool ok = write_file(dir, "main.chibi", RELEASE_FAST_MAIN) && write_file(dir, "rf.chibi", RELEASE_FAST_GRID);
     ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", a, b, "-o", program, "--", "-fsanitize=undefined", "-fno-sanitize-recover=all", NULL }, 0, "", "");
-    ok = ok && runs_to((char *[]){ program, "-1", "7", NULL }, "15372286730238842187\n33554174\n4294967301\n327958\n0\n2\n6\n18446744073709551523\n", 3, 0);
+    ok = ok && runs_to((char *[]){ program, "-1", "7", NULL }, "15372286730238842187\n33554174\n4294967301\n327958\n0\n2\n6\n18446744073709551523\n124000001466\n", 3, 0);
     ok = ok && drives_to((char *[]){ "chibi", "build", a, b, "-o", checked, "--", "-fsanitize=undefined", "-fno-sanitize-recover=all", NULL }, 0, "", "");
     ok = ok && runs_to((char *[]){ checked, "1", "1", NULL }, failed, 0, SIGABRT);
     static const char *const files[] = { "main.chibi", "rf.chibi", "rf", "rd" };
