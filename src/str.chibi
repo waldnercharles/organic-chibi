@@ -7,7 +7,7 @@ struct String {
 export fn str_init(str: *String, s: [*]u8) {
     str.p = s
     str.len = strlen(s)
-    str.hash = XXH64(bitcast(?[*]u8, str.p), str.len, 0)
+    str.hash = xxh64(bitcast(?[*]u8, str.p), str.len, 0)
 }
 
 export fn str_slice(str: String, start: u64, len_in: u64) -> String {
@@ -20,7 +20,7 @@ export fn str_slice(str: String, start: u64, len_in: u64) -> String {
     }
 
     s := str.p + start
-    return String.{ .hash = XXH64(bitcast(?[*]u8, s), len, 0), .len = len, .p = s }
+    return String.{ .hash = xxh64(bitcast(?[*]u8, s), len, 0), .len = len, .p = s }
 }
 
 export fn str_concat(a: *Arena, x: String, y: String) -> String {
@@ -34,7 +34,7 @@ export fn str_concat(a: *Arena, x: String, y: String) -> String {
     s[x.len:y.len] = y.p[0:y.len]
     s[len] = '\0'
 
-    return String.{ .hash = XXH64(s, len, 0), .len = len, .p = s }
+    return String.{ .hash = xxh64(s, len, 0), .len = len, .p = s }
 }
 
 export fn str_eq(a: String, b: String) -> bool {

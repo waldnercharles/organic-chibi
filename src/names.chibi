@@ -40,7 +40,7 @@ fn names_hash_short(k0: u64, k1: u64) -> u64 {
 
 export fn names_hash(s: [*]u8, len: u32, k0: u64, k1: u64) -> u64 {
     if len > 16 {
-        return XXH3_64bits(bitcast(?[*]u8, s), u64(len))
+        return xxh3(bitcast(?[*]u8, s), u64(len))
     }
     return names_hash_short(k0, k1)
 }

@@ -102,7 +102,7 @@ export fn native_end(n: *Native, code_size: u64) {
     $if target_os == .macos and target_arch == .arm64 {
         sys_icache_invalidate(n.code, code_size)
     } else if target_arch == .arm64 {
-        __clear_cache(n.code, bitcast(?[*]u8, n.code + code_size))
+        clear_cache(n.code, bitcast(?[*]u8, n.code + code_size))
     }
 }
 

@@ -1,11 +1,13 @@
 import "std/os"
 
-extern fn fopen(path: [*]u8, mode: [*]u8) -> ?*u8
-extern fn fclose(f: *u8) -> i32
-extern fn fwrite(p: [*]u8, size: u64, n: u64, f: *u8) -> u64
-extern fn fputc(c: i32, f: *u8) -> i32
-extern fn printf(format: [*]u8, ..) -> i32
-extern fn exit(status: i32)
+extern {
+    fn fopen(path: [*]u8, mode: [*]u8) -> ?*u8
+    fn fclose(f: *u8) -> i32
+    fn fwrite(p: [*]u8, size: u64, n: u64, f: *u8) -> u64
+    fn fputc(c: i32, f: *u8) -> i32
+    fn printf(format: [*]u8, ..) -> i32
+    fn exit(status: i32)
+}
 
 fn put(f: *u8, s: string) {
     _ = fwrite(s.ptr, 1, u64(s.len), f)

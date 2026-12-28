@@ -1,6 +1,9 @@
-extern fn printf(p0: ?[*]u8, ..) -> i32
-extern fn snprintf(p0: ?[*]u8, p1: u64, p2: ?[*]u8, ..) -> i32
-extern fn memcpy(p0: ?[*]u8, p1: ?[*]u8, p2: u64) -> ?*u8
+extern {
+    fn printf(format: ?[*]u8, ..) -> i32
+    fn snprintf(out: ?[*]u8, size: u64, format: ?[*]u8, ..) -> i32
+    fn memcpy(to: ?[*]u8, from: ?[*]u8, size: u64) -> ?*u8
+}
+
 struct Info: u8 {
     scale: u2,
     float: bool,
