@@ -12601,12 +12601,15 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
     if is_aggregate(c, type) {
         return Operand.{ .type = type, .ref = u32(at) }
     }
+    from := c.ir.data.ptr + at
     if type == .string {
-        from := c.ir.data.ptr + at
         return string_constant(c, file, token, mem.unaligned_load(u64, from), mem.unaligned_load(u64, from + 8))
     }
     if type == .type_value {
-        return type_constant(c, file, token, mem.unaligned_load(u64, c.ir.data.ptr + at))
+        return type_constant(c, file, token, mem.unaligned_load(u64, from))
+    }
+    if check_is_int128(type) {
+        return Operand.{ .type = type, .ref = wide_exact(c, type, mem.unaligned_load(u64, from), mem.unaligned_load(u64, from + 8)) }
     }
     size := check_type_size(c, type)
     bits: u64 = 0

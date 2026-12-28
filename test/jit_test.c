@@ -6578,7 +6578,7 @@ static const char INT128_SHAPES[] =
 
 static const char *const INT128_GRID_FUNCTIONS[] = {
     "wide_mul", "signed_mul", "divide", "divide_unsigned", "shifts", "counts", "floats",
-    "values", "calls", "compares", "bit_ops", "overflows", "tables", "unaligned",
+    "values", "calls", "compares", "bit_ops", "overflows", "tables", "constant_members", "unaligned",
     "shift_counts", "narrows", "signs", "big_floats", "edge_constants", "blocks", "big_arrays",
 };
 
@@ -6833,7 +6833,7 @@ TEST_CASE(struct_optionals)
 }
 
 static const char *const ODD_WIDTH_FUNCTIONS[] = {
-    "ow0", "ow1", "ow2", "ow3", "ow4", "ow5", "ow6", "ow7", "ow8", "ow9", "ow10", "ow11", "ow12",
+    "ow0", "ow1", "ow2", "ow3", "ow4", "ow5", "ow6", "ow7", "ow8", "ow9", "ow10", "ow11", "ow12", "ow13",
 };
 
 static const CallCase ODD_WIDTH_CASES[] = {
@@ -6851,6 +6851,8 @@ static const CallCase ODD_WIDTH_CASES[] = {
     { "ow10", 7, 0, 0, TRAP_DIVIDE },
     { "ow11", 1, 1, 0, TRAP_OVERFLOW },
     { "ow11", 0, 1, 1, 0 },
+    { "ow13", 5, -3, 165527058189, 0 },
+    { "ow13", -3, 2, 5970002, 0 },
 };
 
 TEST_CASE(odd_widths)

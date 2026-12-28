@@ -1268,6 +1268,10 @@ fn put_members(s: *Source, i: u32, type: TypeId, runs: [*]u32) {
     put_line(s, "}")
 }
 
+fn is_partial(t: Scalar) -> bool {
+    return !t.fl and (t.bits < 8 or t.bits & (t.bits - 1) != 0)
+}
+
 fn put_low_bits(s: *Source, i: u32, type: TypeId, a: u32, to: Scalar) {
     mask := ~u64(0) >> (64 - to.bits)
     if !to.sign {
@@ -1306,7 +1310,7 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     if kind == .narrow and !to.fl {
         put_range(s, a, from_type, from, to, if members then TRAP_RANGE else u64(b))
     }
-    if kind == .truncate and !to.fl and (to.bits < 8 or to.bits & (to.bits - 1) != 0) {
+    if kind == .truncate and is_partial(to) {
         put_low_bits(s, i, type, a, to)
     } else {
         put_line(s, "v%u = (%t)%o;", u64(i), u64(type), u64(a))
@@ -1318,7 +1322,12 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
 
 fn put_bitcast(s: *Source, i: u32, type: TypeId, a: u32) {
     from := if a & IR_CONST then s.code.consts[s.fn.first_const + (a & ~u32(IR_CONST))].type else c_source_value_type(s, a)
-    same := is_address(s.c, from) == is_address(s.c, type) and scalar_of(s.c, from).fl == scalar_of(s.c, type).fl
+    to := scalar_of(s.c, type)
+    same := is_address(s.c, from) == is_address(s.c, type) and scalar_of(s.c, from).fl == to.fl
+    if same and is_partial(to) {
+        put_low_bits(s, i, type, a, to)
+        return
+    }
     if same or s.c.types[type].kind == TYPE_VECTOR or s.c.types[from].kind == TYPE_VECTOR {
         put_line(s, "v%u = (%t)%o;", u64(i), u64(type), u64(a))
         return

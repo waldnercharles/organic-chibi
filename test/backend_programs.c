@@ -4459,6 +4459,9 @@ const char INT128_GRID[] =
     "const MIN: i128 = -0x8000_0000_0000_0000_0000_0000_0000_0000\n"
     "const TABLE := u128.[1, 0x1_0000_0000_0000_0000, 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF, BIG]\n"
     "const SIGNED := i128.[-1, MIN, 0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF, -0x1_0000_0000_0000_0001]\n"
+    "const PAIR := Pair.{ 7, BIG, -5 }\n"
+    "const PAIR_X := PAIR.x\n"
+    "const PAIR_S := PAIR.s\n"
     "\n"
     "fn low(x: u128) -> int {\n"
     "    return int(u64(x & 0xFFFF_FFFF_FFFF))\n"
@@ -4629,6 +4632,10 @@ const char INT128_GRID[] =
     "    x := TABLE[a & 3]\n"
     "    s := SIGNED[b & 3]\n"
     "    return mix(x) ^ smix(s) ^ int(s >> 120)\n"
+    "}\n"
+    "\n"
+    "fn constant_members(a: int, b: int) -> int {\n"
+    "    return mix(PAIR_X +% u128(b + 3)) ^ smix(PAIR_S *% i128(a)) ^ int(PAIR.tag)\n"
     "}\n"
     "\n"
     "fn unaligned(a: int, b: int) -> int {\n"
@@ -7699,6 +7706,12 @@ const char ODD_WIDTHS[] =
     "    x := u63(0x7FFFFFFFFFFFFFF0) + u63(a & 15)\n"
     "    s := i63(-0x4000000000000000) + i63(b)\n"
     "    return int(x >> 60) + int(s >> 60) * 16 + int(bits.count_ones(s)) * 256\n"
+    "}\n"
+    "fn ow13(a: int, b: int) -> int {\n"
+    "    u := bitcast(u13, i13(b))\n"
+    "    t := bitcast(i5, u5(a & 31))\n"
+    "    w := bitcast(u40, i40(b) * 3)\n"
+    "    return int(u) + int(t) * 10000 + int(w & 0xFFFF) * 1000000 + int(w >> 39) * 100000000000\n"
     "}\n";
 
 const char PACKED_STRUCTS[] =
