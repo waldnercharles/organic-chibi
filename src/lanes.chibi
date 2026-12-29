@@ -3,6 +3,7 @@ import "std/bits"
 const LANES_SPELLED := 8
 const WORDS_SPELLED := 64
 const MOST_COMPONENTS := 4
+const NO_COMPONENT := 8
 const FRESH_WINDOW := 256
 
 struct Lanes {
@@ -88,6 +89,47 @@ fn lanes_of(c: *Checker, type: TypeId) -> Lanes {
     return Lanes.{ .elem = elem, .count = count }
 }
 
+fn component_code(letter: u8) -> u32 {
+    return switch letter {
+        'x' => 0
+        'y' => 1
+        'z' => 2
+        'w' => 3
+        'r' => 4
+        'g' => 5
+        'b' => 6
+        'a' => 7
+        _ => NO_COMPONENT
+    }
+}
+
+fn member_code(c: *Checker, member: u32) -> u32 {
+    text := names_get(c.names, c.members[member].name)
+    return if text.len == 1 then component_code(text.text[0]) else NO_COMPONENT
+}
+
+fn names_components(c: *Checker, type: TypeId, count: u64) -> bool {
+    if count < 2 or count > MOST_COMPONENTS {
+        return false
+    }
+    first := c.decls[c.types[type].arg0].members
+    start := member_code(c, first)
+    if !(start in .{0, 4}) {
+        return false
+    }
+    for k in 1..u32(count) {
+        if member_code(c, first + k) != start + k {
+            return false
+        }
+    }
+    return true
+}
+
+fn vector_lanes(c: *Checker, type: TypeId) -> Lanes {
+    lanes := lanes_of(c, type)
+    return if is_struct(c, type) and !names_components(c, type, lanes.count) then Lanes.{} else lanes
+}
+
 fn compared_lanes(c: *Checker, type: TypeId) -> Lanes {
     t := c.types[type]
     if t.kind != TYPE_ARRAY or !bitwise_comparable(c, TypeId(t.arg0)) {
@@ -98,18 +140,20 @@ fn compared_lanes(c: *Checker, type: TypeId) -> Lanes {
 }
 
 fn operand_lanes(c: *Checker, kind: NodeKind, type: TypeId) -> Lanes {
-    return if operator_classes[kind] == OP_EQUALITY then compared_lanes(c, type) else lanes_of(c, type)
+    return if operator_classes[kind] == OP_EQUALITY then compared_lanes(c, type) else vector_lanes(c, type)
 }
 
-fn lane_type(c: *Checker, o: Operand, kind: NodeKind = .none) -> TypeId {
+fn spelled_type(c: *Checker, o: Operand) -> TypeId {
     type := type_of(c, o)
     if !is_value_type(type) {
         return .none
     }
-    if check_is_vector(c, type) {
-        return lane_array(c, type)
-    }
-    return if operand_lanes(c, kind, type).elem != .none then type else .none
+    return if check_is_vector(c, type) then lane_array(c, type) else type
+}
+
+fn lane_type(c: *Checker, o: Operand, kind: NodeKind = .none) -> TypeId {
+    type := spelled_type(c, o)
+    return if type != .none and operand_lanes(c, kind, type).elem != .none then type else .none
 }
 
 @noinline fn takes_lanes(c: *Checker, kind: NodeKind, a: Operand, b: Operand) -> bool {
@@ -373,7 +417,7 @@ fn open_lanes(c: *Checker, w: *LaneWork, a: Operand, b: Operand) -> TypeId {
         return .none
     }
     counts := cls == OP_SHIFT and right == .none
-    fits := if left != .none and right != .none then left == right else if counts then is_value_type(b.type) and is_int(c, b.type) else takes_lane(c, if left != .none then b else a, lanes_of(c, type).elem)
+    fits := if left != .none and right != .none then left == right else if counts then is_value_type(b.type) and is_int(c, b.type) else takes_lane(c, if left != .none then b else a, vector_lanes(c, type).elem)
     if !fits {
         refuse_lanes(c, w.file, w.token, a, b)
         return .none
@@ -505,16 +549,16 @@ fn is_zero(c: *Checker, v: Operand) -> bool {
     if is_struct(c, to) and !is_storable(c, to) and !lays_out(c, file, token, to) {
         return poison
     }
-    from := lane_type(c, o)
     lanes := lanes_of(c, to)
-    if lanes.elem != .none and from == .none and is_value_type(o.type) and is_number(c, o.type) {
+    if is_value_type(o.type) and is_number(c, o.type) and vector_lanes(c, to).elem != .none {
         v := cast(c, file, token, o, lanes.elem)
         return if v.type != .none then filled_lanes(c, file, token, v, to) else poison
     }
 
+    from := spelled_type(c, o)
     given := if from != .none then lanes_of(c, from) else Lanes.{}
     same := given.elem == lanes.elem
-    if lanes.elem == .none or given.count != lanes.count or !same and !(is_array(c, from) and is_array(c, to)) {
+    if lanes.elem == .none or given.elem == .none or given.count != lanes.count or !same and !(is_array(c, from) and is_array(c, to)) {
         refuse_cast(c, file, token, o, to)
         return poison
     }
@@ -574,20 +618,6 @@ fn note_lanes(c: *Checker, target: Operand, type: TypeId) {
     }
 }
 
-fn component_code(letter: u8) -> u32 {
-    return switch letter {
-        'x' => 0
-        'y' => 1
-        'z' => 2
-        'w' => 3
-        'r' => 4
-        'g' => 5
-        'b' => 6
-        'a' => 7
-        _ => 8
-    }
-}
-
 fn components_of(c: *Checker, type: TypeId, name: NameId) -> Components {
     lanes := lanes_of(c, type)
     text := names_get(c.names, name)
@@ -599,7 +629,7 @@ fn components_of(c: *Checker, type: TypeId, name: NameId) -> Components {
     colors := component_code(text.text[0]) >> 2
     for i in 0..text.len {
         code := component_code(text.text[i])
-        if code >> 2 != colors or u64(code & 3) >= lanes.count or code == 8 {
+        if code >> 2 != colors or u64(code & 3) >= lanes.count or code == NO_COMPONENT {
             return Components.{}
         }
         r.lanes[i] = u8(code & 3)

@@ -656,9 +656,9 @@ static const char SHAPES[] =
     "_ = sh.printf(\"%d %d %d\\n\", sh.counter, sh.SH_DEEP_32(5), sh.SH_SUM_64(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))\n"
     "\n"
     "o = (o + p) * 2 - .{ 1, 1 }\n"
-    "r.size += sh.size.{ .w = 0.5, .h = 0.5 } * 2.0\n"
+    "r.size = sh.size([2]f32(r.size) + 1.0)\n"
     "r.origin -= 1\n"
-    "_ = sh.printf(\"%d %d %.1f %.1f %d %d %.1f\\n\", o.x, o.y, r.size.w, r.size.h, r.origin.y, i32(o == .{ 21, 15 }), sh.SH_AREA(r.size * 2.0))\n";
+    "_ = sh.printf(\"%d %d %.1f %.1f %d %d %.1f\\n\", o.x, o.y, r.size.w, r.size.h, r.origin.y, i32(o == .{ 21, 15 }), sh.SH_AREA(sh.size([2]f32(r.size) * 2.0)))\n";
 
 static const char SHAPES_OUT[] = "3 4 16 24\n6 9 -2 16 2147483648 4\n7 9 5 1 3\n1 3 5 7 9\n42 128 1099511627776 0.500 2.625 44 3 6\n16711680 66051 3.0 4294967295 200 1\nshapes!\nput\n<shown>\nout\n3 8 200 8 7 258\n5 6 2 1 7\ntold\none\ntwo\n5 1.0\n1 1 7 8589934592 -3 16 0.25\n17 5 64\n21 15 2.5 3.5 3 1 35.0\n";
 

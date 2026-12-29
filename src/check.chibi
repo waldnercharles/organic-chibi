@@ -5465,6 +5465,26 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
     return check_binary(c, file, token, kind, x, y)
 }
 
+@cold fn refuse_operator(c: *Checker, file: u32, token: u32, kind: NodeKind, type: TypeId) {
+    cls := operator_classes[kind]
+    if !is_struct(c, type) or c.decls[c.types[type].arg0].kind != DECL_STRUCT or c.decls[c.types[type].arg0].member_count == 0 or kind == .not or cls == OP_COMPARE {
+        whole := type == .string or is_array(c, type)
+        diag: DiagnosticKind = if type == .nil then .nil_type else if whole and cls == OP_EQUALITY then .unsupported else if c.types[type].kind == TYPE_ERROR_UNION then .can_fail else .bad_operator
+        report(c, file, token, diag, u32(type))
+        return
+    }
+    if is_memory_optional(c, type) {
+        report(c, file, token, .maybe_nil, u32(type))
+        return
+    }
+    lanes := lanes_of(c, type)
+    if lanes.elem == .none {
+        report(c, file, token, .struct_operator, u32(type))
+        return
+    }
+    report(c, file, token, .struct_names, u32(type), u32(intern_type(c, TYPE_ARRAY, u32(lanes.elem), lanes.count)))
+}
+
 @noinline fn lanewise(c: *Checker, file: u32, token: u32, kind: NodeKind, type: TypeId, a: Operand, b: Operand) -> Operand {
     if type == .nil and a.type != b.type {
         return compare_nil(c, file, token, kind, a, b)
@@ -5480,8 +5500,7 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
         return Operand.{ .type = .bool, .ref = REF_VALUE | REF_RESULT | check_emit(c, binary_irs[kind], type, x, operand_ir(c, b)) }
     }
     if !check_is_vector(c, type) {
-        diag: DiagnosticKind = if type == .nil then DiagnosticKind.nil_type else if type == .string and operator_classes[kind] == OP_EQUALITY then DiagnosticKind.unsupported else if c.types[type].kind == TYPE_ERROR_UNION then DiagnosticKind.can_fail else DiagnosticKind.bad_operator
-        report(c, file, token, diag, u32(type))
+        refuse_operator(c, file, token, kind, type)
         return poison
     }
     if operator_classes[kind] >= OP_COMPARE {
@@ -5496,16 +5515,6 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
         .type = type,
         .ref = REF_VALUE | REF_RESULT | check_emit(c, if wrapping_irs[ir] != .load then wrapping_irs[ir] else ir, type, x, y),
     }
-}
-
-@noinline fn place_operator_diag(c: *Checker, kind: NodeKind, type: TypeId) -> DiagnosticKind {
-    if is_struct(c, type) and c.decls[c.types[type].arg0].kind == DECL_STRUCT and c.decls[c.types[type].arg0].member_count != 0 and kind != .not and operator_classes[kind] != OP_COMPARE {
-        return if is_memory_optional(c, type) then DiagnosticKind.maybe_nil else .struct_operator
-    }
-    if !is_array(c, type) {
-        return .bad_operator
-    }
-    return if operator_classes[kind] == OP_EQUALITY then DiagnosticKind.unsupported else DiagnosticKind.bad_operator
 }
 
 @noinline fn join_set_types(c: *Checker, file: u32, token: u32, a: TypeId, b: TypeId) -> Operand {
@@ -5580,7 +5589,7 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
         }
         vector := lane_vector(c, type)
         if vector == .none {
-            report(c, file, token, place_operator_diag(c, kind, type), u32(type))
+            refuse_operator(c, file, token, kind, type)
             return poison
         }
         ops[k] = load_lanes(c, c.stack.len + k, ops[k], vector)
@@ -5906,10 +5915,10 @@ fn tested_operand(c: *Checker, o: Operand) -> Operand {
     if vector != .none and (kind != .neg or c.release_fast) {
         return unary_lanes(c, file, token, kind, load_lanes(c, c.stack.len, a, vector))
     }
-    if lanes_of(c, type).elem != .none {
+    if vector_lanes(c, type).elem != .none {
         return lane_unary(c, file, token, kind, a)
     }
-    report(c, file, token, place_operator_diag(c, kind, type), u32(type))
+    refuse_operator(c, file, token, kind, type)
     return poison
 }
 
@@ -5921,8 +5930,12 @@ fn tested_operand(c: *Checker, o: Operand) -> Operand {
     if !is_flagged(c, a) and lane_type(c, a) != .none {
         return lane_unary(c, file, token, kind, a)
     }
+    if !is_flagged(c, a) and kind == .not {
+        report(c, file, token, .not_bool, u32(a.type))
+        return poison
+    }
     if !is_flagged(c, a) {
-        report(c, file, token, if kind == .not then DiagnosticKind.not_bool else DiagnosticKind.bad_operator, u32(a.type))
+        refuse_operator(c, file, token, kind, a.type)
         return poison
     }
     a = unflag(c, file, token, a)
@@ -11459,7 +11472,7 @@ fn assign_at(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
         return
     }
     if vector == .none {
-        report(c, file, token, place_operator_diag(c, op, type), u32(type))
+        refuse_operator(c, file, token, op, type)
         return
     }
 
@@ -11757,9 +11770,9 @@ fn bits_container(c: *Checker, container: Operand, slot: u32) -> Operand {
 @cold fn assign_soa(c: *Checker, file: u32, token: u32, kind: NodeKind, target: Operand, target_token: u32, v: Operand, v_token: u32) {
     x := &c.soa_elems[target.ref]
     row := soa_row(c, x.type)
-    if kind != .assign and lanes_of(c, row).elem == .none {
+    if kind != .assign and vector_lanes(c, row).elem == .none {
         drop_soa_elem(c, x)
-        report(c, file, token, place_operator_diag(c, assign_ops[kind], row), u32(row))
+        refuse_operator(c, file, token, assign_ops[kind], row)
         return
     }
     if is_array(c, c.types[x.type].soa) and refuses_target(c, file, target_token, x.base) {

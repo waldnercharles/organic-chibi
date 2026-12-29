@@ -1,6 +1,6 @@
 # Vector math for games, and loops without overlap checks
 
-Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of one number type (section 3, option C), and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Float arrays in vector registers, with `simd.lt` and its siblings and `simd.select`, aren't built, and section 10 recommends to leave them out for now. Section 2 holds the measurements, which changed what this step should be.
+Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of numbers (section 3, option C), since later that day only on structs with fields named `x y z w` or `r g b a`, and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Float arrays in vector registers, with `simd.lt` and its siblings and `simd.select`, aren't built, and section 10 recommends to leave them out for now. Section 2 holds the measurements, which changed what this step should be.
 
 ## 1. What is decided, and what works today
 
@@ -114,6 +114,10 @@ fn fill_segment(dst: *Image, a: [2]f32, b: [2]f32, half: f32, inset: f32, …) {
 
 **Decided 2026-12-28: C.** Owner: "I would prefer to just support C right away." I had recommended B first, with C to follow later. `[2]f32(p)` and `b2Vec2(v)`, decided on 2026-11-10, still convert between the two.
 
+**Narrowed the same day.** Owner, on `Money` and raylib's `Matrix`: "Do you think this is correct? I'm worried it may be bugprone." It was. Claude searched 16 C headers that games use, from raylib and SDL3 to Box2D and flecs, and found 152 structs whose fields are all one number type. 21 of them name their fields `x y z w` or `r g b a`, in that order, and all but one of those are vectors or colors. The other 131 are dates, versions, handles, rectangles, rotations and counters, where an operator compiled and gave nonsense: `date * 2` on an `SDL_DateTime` gave month 24 of the year 4052, and multiplying two of Box2D's quarter turns gave a quarter turn.
+
+So a struct takes operators and math functions if its fields have one number type and are the first two, three or four of `x y z w` or of `r g b a`. Every struct of numbers keeps `==`, `!=` and the conversions, and the error names the way around: "`Rect` doesn't support `*`, because its fields aren't named `x y z w` or `r g b a`; use its fields, or convert it to `[4]f32`". `Rect([4]f32(r) * 0.5)` scales a rectangle. Letting more structs in later breaks no program, while letting fewer in would.
+
 Arrays get components, as 2.14 recommended:
 - `.x`, `.y`, `.z`, `.w` name the first four elements of an array of up to four numbers, and `.r`, `.g`, `.b`, `.a` name the same four. `v.x` is `v[0]`: it can be assigned and its address can be taken.
 - Several letters of one set give an array: `v.xy`, `c.bgr`, `v.xxxx`. A set of different letters can be assigned: `v.xy = p` and `v.xy += d`. `v.xx = p` is an error, because it writes one element twice.
@@ -212,11 +216,11 @@ What chibi takes: Odin's rule for arrays, WGSL's names and its rule against mixi
 
 `src/lanes.chibi` holds them. These are the rules that section 3 left open, each an ordinary choice for you to change:
 
-- **Numbers.** A number beside an array or a struct stands for every element, on either side: `2.0 * v`, `1 << v`, `v += 1`, `v == 0.0`. It also fills an array where one is expected: `x: [3]f32 = 0.0`, and `big = 0.0` clears an array of any length in place. It fills a struct only when written as `Vec2(0.5)`, because `draw(1.0)` for a parameter that is a `Vec2` is more likely a forgotten argument.
+- **Numbers.** A number beside an array or a struct stands for every element, on either side: `2.0 * v`, `1 << v`, `v += 1`, `v == 0.0`. It also fills an array where one is expected: `x: [3]f32 = 0.0`, and `big = 0.0` clears an array of any length in place. It fills a struct that takes operators only when written as `Vec2(0.5)`, because `draw(1.0)` for a parameter that is a `Vec2` is more likely a forgotten argument.
 - **Types.** Two arrays or structs need the same type, so a `[2]f32` and a `Vec2` don't add, just as two structs with the same fields don't mix elsewhere. `%`, the bitwise operators and shifts need integers. A shift's count is one number or an array like the left side.
-- **Comparisons.** `==` and `!=` give one `bool`, also for arrays of `bool`s, enums and pointers. `<` and its kin are errors, which name `simd.lt` where it exists.
+- **Comparisons.** `==` and `!=` give one `bool`, also for arrays of `bool`s, enums and pointers, and for structs of numbers with any field names. `<` and its kin are errors, which name `simd.lt` where it exists.
 - **Literals.** A literal beside an operand takes that operand's type: `p + .{ 1.0, 2.0 }`, `v in .{ .[0, 0], .[1, 1] }`. Two literals beside each other take the type expected around them, as in `a: Vec2 = .{ 1.0, 2.0 } * 2.0`.
-- **Conversions.** `[3]f32(k)` converts each element of a `[3]i32`, with the checks that `f32(x)` has. `Vec2(v)`, `[2]f32(p)` and `b2Vec2(p)` copy numbers of one type in order. Between structs of different number types there is no conversion, as decided on 2026-11-10.
+- **Conversions.** `[3]f32(k)` converts each element of a `[3]i32`, with the checks that `f32(x)` has. `Vec2(v)`, `[2]f32(p)` and `b2Vec2(p)` copy numbers of one type in order, whatever the fields are called. Between structs of different number types there is no conversion, as decided on 2026-11-10.
 - **Components.** `v.x`, `v.xy` and `v.yz` are places in memory: they can be assigned and have an address. `v.zx` and `v.xxxx` are copies when read, and `v.zx = p` writes each one. All of them are read before the first is written, so `v.yx = v.xy` swaps. An array of five or more numbers has no components.
 - **Constants.** All of it also works in a constant at the top level: `const ROOM: [SIZE.x * SIZE.y]u8 = 7`.
 - **Order.** An array or a struct is read where it is written, as decided on 2026-11-19: `p + bump(&p)` adds `p` from before the call.
@@ -235,7 +239,7 @@ A loop over 1,000 particles, each with a position and a velocity, a spring and d
 The same change stores a struct literal of up to 8 numbers straight where it goes, as in `p.* = .{ p.y, -p.x }`, without a temporary copy. Checking the bench's generated programs takes 0.1% more instructions (849.9 → 851.0 per line), and the other phases as many as before.
 
 **Holes:**
-- Every struct whose fields are all one number type takes every operator, also where the result means nothing: `struct Money { cents: int }` multiplies by itself, and raylib's `Matrix` multiplies element by element, where `rl.MatrixMultiply(a, b)` gives the matrix product. An open enum, as in `enum EntityId: u32 { _ }`, is a number's type without arithmetic.
+- Field names decide, not meanings. raylib's `Quaternion` is its `Vector4` by another name, so `q * r` multiplies element by element, where `rl.QuaternionMultiply(q, r)` gives the rotation. libpng's color `{ red, green, blue }` and a `Size { w, h }` take no operators, though they could: `[2]f32` in place of the struct does, and so does a conversion there and back.
 - The result of an operator on a long array lies on the stack until it is stored, so `big = big + 1.0` on 16 MB overflows it. `big += 1.0` works in place.
 - `==` on arrays of strings, optionals, structs or arrays still says "the checker doesn't support this yet", and so does `==` on a struct with other fields than numbers of one type.
 - `i8.[100, 1] << 3` drops bits in a function and is an error in a constant, as `i8(100) << 3` is.
