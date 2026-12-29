@@ -1,0 +1,179 @@
+# Allocators and the context
+
+Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. Today the context is an empty pointer that no code can read, and every `[..]T` grows with C's `realloc`.
+
+Three questions are open:
+
+1. Where does an array find its allocator? **I recommend A: the array keeps a pointer to it,** and is 32 bytes in place of 24.
+2. How does code choose another allocator for a part of the program? **I recommend A: `context.allocator = …`,** which lasts to the end of the block, as in Odin.
+3. What else does the context hold? **I recommend A: a temporary arena, and nothing more until something needs it.**
+
+## 1. The example
+
+A level's memory is freed at once, and a frame's memory once a frame. With the three recommendations:
+
+```chibi
+struct Level {
+    memory: Arena,
+    foes: [..]Foe,
+}
+
+fn load_level(l: *Level, path: string) {
+    context.allocator = &l.memory.allocator
+
+    text := read_file(path)
+    for line in split_lines(text) {
+        l.foes.push(parse_foe(line))
+    }
+}
+
+fn leave_level(l: *Level) {
+    l.memory.free()
+    l.* = .{}
+}
+
+fn draw_frame(l: *Level) {
+    seen := context.temp.array(*Foe)
+    for i in 0..l.foes.len {
+        if on_screen(&l.foes[i]) {
+            seen.push(&l.foes[i])
+        }
+    }
+    sort(seen, fn(a, b) => a.depth < b.depth)
+    …
+}
+```
+
+`read_file`, `split_lines` and `parse_foe` may come from a library that has never heard of arenas. What they allocate still lands in the level's arena, and `leave_level` frees all of it, without a list of what there was. The main loop calls `context.temp.reset()` after each frame, which frees `seen`.
+
+cel-shooter has the small case already. `film_build_grain` takes three buffers with `malloc`, casts each one and frees it with a `defer`. With this it writes `shared := context.temp.alloc(f32, n)` and is done.
+
+## 2. Question 1: where does an array find its allocator?
+
+**A. The array keeps it.** `[..]T` gets a fourth field, a pointer to its allocator. An array that has none takes the context's when it first needs memory, and stays with it. Odin, Jai and C3 keep it in the array too. Theirs are 40 bytes, because an allocator is two pointers there: Odin's [`Raw_Dynamic_Array`](https://github.com/odin-lang/Odin/blob/74db646d3732928a0c15389a53e55ae153494d79/base/runtime/core.odin#L569-L574), Jai's `Resizable_Array` ("takes up 40 bytes", [community book](https://github.com/Ivo-Balbaert/The_Way_to_Jai/blob/7cb2ea307ddb8594c84770c328462090093c5d43/book/18A_Arrays.md)), C3's [`List`](https://github.com/c3lang/c3c/blob/dc53bc306e3d2b98449329364ab5fe5fb65df074/lib/std/collections/list.c3#L19-L25). chibi's would be one pointer, as in C++'s `std::pmr::vector`, which is 32 bytes too.
+
+**B. The buffer keeps it,** in 16 bytes in front of the elements. The array stays at 24 bytes, and an empty one costs nothing. C code that is handed `xs.ptr` can't free it, because `malloc` returned another address, and an empty array has no place to say which allocator it should use.
+
+**C. Every call names it,** as in Zig: `l.foes.push(a, foe)`. Zig made this its default in 0.15, since "having an extra field is more complicated than not having an extra field" ([notes](https://ziglang.org/download/0.15.1/release-notes.html#ArrayList-make-unmanaged-the-default)). `read_file`, `split_lines` and `parse_foe` then each need a parameter for it, and so does everything that calls them. This cascades, and it is one reason why Go put its arenas on hold: "for an API to make use of arenas, it must accept an additional argument: the arena to allocate into. There are far too many APIs that would need to be updated" ([Go](https://github.com/golang/go/discussions/70257)).
+
+| | A. In the array | B. In the buffer | C. At each call |
+|---|---|---|---|
+| Size of `[..]T` | 32 bytes | 24, and 16 more per buffer | 24 |
+| Library code in an arena | works | works | only with a parameter all the way down |
+| Choosing the allocator of an empty array | `xs.allocator = a` | not possible | each call |
+| C can free `xs.ptr` | yes, from the C heap | no | yes, from the C heap |
+| Pushing with the wrong allocator | not possible | not possible | corrupts memory |
+
+I left out two more. An array that always used the context's allocator of the moment would hand arena memory to `realloc` as soon as two parts of a program differ. An allocator in the type, as in Rust's `Vec<T, A>`, cascades through every signature that takes an array.
+
+**What A costs.** Growing and freeing go through a pointer in place of straight to `realloc` and `free`, about half a nanosecond each. In ns per list, for a function that builds a list of `u32`, sums it and frees it (GCC / clang, `--release-fast`, Ryzen 9900X; the arena is reset after every 64 lists):
+
+| Numbers in the list | Today | A, C heap | A, arena | B, C heap | B, arena |
+|---|---|---|---|---|---|
+| 4 | 9.2 / 8.0 | 10.4 / 8.5 | 8.8 / 7.2 | 10.4 / 8.9 | 8.9 / 7.3 |
+| 16 | 38.5 / 35.6 | 34.7 / 37.1 | 15.3 / 13.4 | 34.6 / 35.2 | 15.1 / 13.0 |
+| 50 | 66.9 / 60.0 | 59.0 / 67.6 | 29.1 / 31.1 | 53.1 / 52.6 | 28.9 / 29.9 |
+| 400 | 205.5 / 193.8 | 198.6 / 254.9 | 155.9 / 206.6 | 189.6 / 208.1 | 152.5 / 176.7 |
+
+The larger array shows only in passes over very many arrays. Adding up the lengths of 16,384 arrays takes 0.19 ns each at 24, 32 and 40 bytes. With 262,144 arrays it takes 0.21, 0.26 and 0.32 ns, and with two million 0.33, 0.43 and 0.60. The compiler, built with 32-byte arrays inside, compiles itself in the same 400.0 million instructions.
+
+## 3. Question 2: how does code choose another allocator?
+
+**A. An assignment that lasts to the end of its block,** as in Odin. `load_level` above uses it. The function copies the context into its own frame, changes the copy and passes that to the calls that follow. The caller never sees a change, and a `return` or an error in the middle leaves nothing to undo.
+
+Odin has one trap here, which it documents: "you can't update a context value … from within a loop" ([overview](https://odin-lang.org/docs/overview/#implicit-context-system)), since each round starts from the outer context again. The same goes for an `if`:
+
+```chibi
+if big {
+    context.allocator = &huge.allocator
+}
+load_level(l, path)
+```
+
+The change ends at the `}`, before the call. In chibi this would be an error, because nothing after the assignment in its block can use it. The way around is `context.allocator = if big then &huge.allocator else context.allocator`.
+
+**B. A block of its own,** like Jai's `push_context`:
+
+```chibi
+with context.allocator = &l.memory.allocator {
+    text := read_file(path)
+    …
+}
+```
+
+Where the change ends is plain to see. It costs a keyword and an indent, and a value made inside must be declared outside. With A, chibi's macros give the same block without a keyword. This works today with any other variable in place of the context:
+
+```chibi
+fn with_allocator(a: code, body: code) -> code => $code {
+    context.allocator = $a
+    $body
+}
+
+$with_allocator(&l.memory.allocator, $code {
+    text := read_file(path)
+    …
+})
+```
+
+**C. A function that takes a literal:** `using(&l.memory.allocator, fn() { … })`. Only this one built-in function could change the context. `return`, `break` and `continue` can't leave the literal.
+
+| | A. To the end of the block | B. A block | C. A literal |
+|---|---|---|---|
+| New in the language | an assignment with a scope | a statement and a keyword | a built-in function |
+| `return` from inside | works | works | ends only the literal |
+| Easy to miss | where it ends | nothing | nothing |
+| Can build the others | yes, as macros | no | no |
+
+## 4. Question 3: what else does the context hold?
+
+**A. `allocator` and `temp`.** `temp` is an arena for memory that lasts until the program resets it, which a game does once a frame. Each thread has its own. Odin's `context.temp_allocator` and Jai's `temporary_storage` are the same thing, and so is C3's `tmem`, in a thread-local, since C3 has no context.
+
+**B. Odin's list:** also a logger, a handler for failed assertions, a random generator, and a pointer and a number for the program's use ([core.odin](https://github.com/odin-lang/Odin/blob/74db646d3732928a0c15389a53e55ae153494d79/base/runtime/core.odin#L539-L551)). chibi has no logger or random generator yet that these could hold.
+
+**C. Fields that the program adds,** like Jai's `#add_context`:
+
+```chibi
+context {
+    log: Log = .{ .write = write_to_stderr },
+    clip: Rect,
+}
+```
+
+An immediate-mode interface would keep its style and clip rectangle there, and a log its file. Functions then have inputs that no signature shows, and two libraries can want the same field name.
+
+A function that C calls, such as SDL's audio callback, gets the default context of its thread, so changes don't reach it. This holds for all three.
+
+I recommend A because B and C can be added later without breaking a program. The log of the standard library would be the first case that needs one of them.
+
+## 5. What I'd build
+
+1. `context` names the function's context. It needs no import, and your own declaration of that name comes first, as with the math functions. It can be read, copied and assigned, whole or by field. `&context` is an error, since the copy ends with its block; copy it into a variable that lives long enough.
+2. An allocator is one function, like Lua's [`lua_Alloc`](https://www.lua.org/manual/5.4/manual.html#lua_Alloc). It is given the old memory, its size and the size wanted. A size of 0 frees. When it finds no memory it returns `nil`, and the program traps, as now. Memory is aligned to 16 bytes, which is enough for every chibi type.
+   ```chibi
+   struct Allocator {
+       run: fn(a: *Allocator, old: ?[*]u8, had: u64, want: u64) -> ?[*]u8,
+   }
+   ```
+   A type of your own starts with an `Allocator` field, and its function casts `a` to that type. This keeps an allocator at one pointer. Zig gave this form up in 0.9 for two reasons: LLVM can't turn such calls into direct ones, and copying the field out of its struct breaks the cast ([article](https://pithlessly.github.io/allocgate.html)). In chibi only growing and freeing would go through the pointer, and code that knows its arena calls it directly. The copy stays a mistake one can make.
+3. Three allocators come with chibi: the C heap, which the context starts with; `Arena`, which takes blocks from the C heap; and one that counts what isn't freed, for finding leaks.
+4. Every allocator has `a.new(T)`, `a.alloc(T, n)`, `a.array(T)` and `a.free(p)`, for a `*T`, a `[]T` and an empty `[..]T`. `new` and `alloc` fill in the type's defaults, as declaring a variable does, and `alloc_undefined(T, n)` doesn't. There is no plain `new(T)`: Odin has one, and its manual then has to warn "only free memory with the allocator it was allocated with".
+5. An arena also has `mark()`, `restore(m)`, `reset()` and `free()`. An array that is the last thing in its arena grows in place.
+6. `xs.free()` gives the memory back to the allocator that the array keeps, and the array keeps it for its next push. In an arena, freeing does nothing unless the array is the last thing in it.
+7. In builds with checks, `reset` and `restore` overwrite the memory they free, so that code which still uses it fails early.
+8. Compile-time code gets the same names, and its memory stays in the compiler.
+
+Then the refactor: the compiler's own arena and its scratch arrays.
+
+## 6. What stays open
+
+- **An empty array takes the allocator of whoever pushes first.** If `draw_frame` sets `context.allocator` to the temporary arena, and something it calls pushes to `world.sparks` for the first time, `world.sparks` lives in memory that the next frame overwrites. If it held anything before, all is well, so the mistake can hide. Odin has the same hole. Giving long-lived arrays their memory when the program starts, with `reserve` or `xs.allocator = …`, avoids it, and so does asking for temporary memory by name, as `context.temp.array(*Foe)` does.
+- **Slices and pointers don't know their allocator.** Only arrays do.
+- **Marks and results don't mix.** A function that sets a mark, pushes to a caller's array in the same arena and then restores the mark frees what it just pushed. Odin's `core:os` and Ryan Fleury's scratch arenas keep two arenas per thread and pick the one that the caller doesn't use ([Fleury](https://www.rfleury.com/p/untangling-lifetimes-the-arena-allocator)). I'd wait for a case before adding that.
+- **A growing array leaves its old buffers in the arena** unless it is the last thing in it, so it can use up to twice its final size until the reset.
+- **A thread that a C library starts** gets its own temporary arena at its first use. Nothing frees it when the thread ends, unless the program calls `context.temp.free()`.
+
+## 7. Not verified
+
+- Jai's behaviour comes from a community book.
+- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Nothing of section 5 is built in the compiler.
+- Cycles of the compiler with 32-byte arrays. Only its instructions were counted.

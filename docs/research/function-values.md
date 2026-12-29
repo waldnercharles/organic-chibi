@@ -464,7 +464,7 @@ Compiling the compiler takes 0.10% more instructions (390.78 to 391.18 million).
 4. Literals passed to a `$` parameter use the caller's locals (option B of section 4): built (section 11).
 5. Options for functions that keep copies (option C), with cases from the game: written, in [stored-functions.md](stored-functions.md).
 6. The refactor: built. A generic `sort` replaced the compiler's eight `qsort` calls and their casts, and one hash index, whose lookup takes a literal with the caller's locals, replaced nine hand-written tables.
-7. The context holds an allocator, and `[..]T` uses it (owner, 2026-12-09). What else it holds comes as options.
+7. The context holds an allocator, and `[..]T` uses it (owner, 2026-12-09). The options are in [allocators.md](allocators.md).
 
 The compiler's `sort` against `qsort`, in ns per item (least of 12 runs, Ryzen 9900X). It sorts runs of 16 by insertion and then merges them, keeps equal items in their order, and takes no memory for 16 items or fewer:
 
