@@ -3399,9 +3399,36 @@ fn fill_block(c: *Checker, block: u32, slot: u32, kind: IrKind, b: u32, type: Ty
         weigh(c, from.ref)
         code.ops[at + 2] = IrOp.{ .kind = .addr, .type = pointer_type(c, type), .a = from.ref }
         source = block + 2
+    } else if source > block {
+        code.ops[at + 2] = code.ops[c.body.first + source]
+        code.ops[c.body.first + source].kind = .nop
+        source = block + 2
     }
 
     code.ops[at + 3] = IrOp.{ .kind = .copy, .type = type, .a = to, .b = source }
+}
+
+fn reads_early(c: *Checker, first: int) -> bool {
+    return c.unread_done != 0 and c.unread[c.unread_done - 1].at >= first
+}
+
+@noinline fn settle_item(c: *Checker, at: int, to: TypeId) -> u32 {
+    o := c.stack[at].operand
+    block := early_block(c, at, o)
+    if block == NO_SLOT {
+        return NO_SLOT
+    }
+    from := place_type(c, o)
+    wraps := is_memory_optional(c, to) and optional_elem(c, to) == from
+    if from == to or wraps and is_checked(c, o) {
+        return block
+    }
+    if wraps or is_soa(c, to) and c.types[to].soa == from {
+        copy := temp_slot(c, from)
+        fill_block(c, block, copy, .nop, 0, from, o)
+        c.stack[at].operand = Operand.{ .type = OPERAND_LOCAL, .ref = copy }
+    }
+    return NO_SLOT
 }
 
 fn early_load(c: *Checker, block: u32, place: Operand) -> Operand {
@@ -7704,7 +7731,9 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
     ok := true
     array := Operand.{ .type = OPERAND_LOCAL, .ref = slot }
     vector := lane_vector(c, elem)
+    early := reads_early(c, first)
     for k in 0..n {
+        block := if early then settle_item(c, first + k, elem) else NO_SLOT
         item := c.stack[first + k].operand
         to := if vector != .none and !is_place(item) then vector else elem
         x := check_convert(c, file, c.stack[first + k].token, item, to)
@@ -7714,8 +7743,7 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
         }
 
         index := ir_const(c, .i64, u64(k))
-        block := if c.unread.len != 0 and is_place(x) and is_aggregate(c, elem) then early_block(c, first + k, x) else NO_SLOT
-        if block != NO_SLOT {
+        if block != NO_SLOT and is_place(x) {
             fill_block(c, block, slot, .index, index, elem, x)
             continue
         }
@@ -7761,11 +7789,13 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
     copies: u32 = 0
     used: [2]u32 = .[if to_c then 0 else FIRST_INT_ARG, 0]
     more_words: u32 = 0
+    early := reads_early(c, first_arg)
     for i in 0..n {
         type := TypeId(c.lists[list + 1 + i])
         if !c.types[type].held and !lets_take(c, file, token, type) {
             return poison
         }
+        block := if early and i < nargs then settle_item(c, first_arg + i, type) else NO_SLOT
         v := if i < nargs then check_convert(c, file, c.stack[first_arg + i].token, c.stack[first_arg + i].operand, type) else default_arg(c, type, c.members[d[callee].members + i].value)
         ok = v.type != .none and ok
         if !ok {
@@ -7780,7 +7810,6 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
             used[0] += 1
             used[int(!is_slice(c, type) and check_is_float(c, TypeId(c.types[type].arg0)))] += 1
         } else if is_aggregate(c, type) {
-            block := if c.unread.len != 0 and i < nargs then early_block(c, first_arg + i, c.stack[first_arg + i].operand) else NO_SLOT
             if block != NO_SLOT {
                 copy := add_slot(c, .none, type, node)
                 fill_block(c, block, copy, .nop, 0, type, v)
@@ -14267,6 +14296,7 @@ fn fill_omitted(c: *Checker, node: u32, slot: u32, type: TypeId) {
         zeroed = true
     }
 
+    early := reads_early(c, m)
     next := c.decls[decl].members
     k := m + 1
     while type != .none and k < c.stack.len {
@@ -14286,13 +14316,14 @@ fn fill_omitted(c: *Checker, node: u32, slot: u32, type: TypeId) {
             }
 
             field := c.members[member].type
+            block := if early then settle_item(c, k, field) else NO_SLOT
             to := stored_type(c, field, c.stack[k].operand)
             v := check_convert(c, file, c.stack[k].token, c.stack[k].operand, to)
             if v.type == .none {
                 ok = false
                 break field
             }
-            block := if c.unread.len != 0 and is_place(v) and is_aggregate(c, field) then early_block(c, k, v) else NO_SLOT
+            block = if is_place(v) then block else NO_SLOT
             if block != NO_SLOT and !zeroed {
                 fill_block(c, block, slot, .field, field_layout(c, decl, member), field, v)
                 break field

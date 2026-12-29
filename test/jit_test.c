@@ -1330,6 +1330,7 @@ static const char *const LEFT_TO_RIGHT_FUNCTIONS[] = {
     "arrays", "structs", "fields", "named",  "zeroed", "branch", "either",  "block",  "chosen",
     "pass",   "base",    "rows",   "slices", "elems",  "inner",  "loops",   "params", "under",
     "method", "nested",  "second", "large",  "whole",  "spans",  "shorter", "packs",  "generic",
+    "wraps",  "holds",   "items",  "extras", "known",  "returned", "split",
 };
 
 static int64_t
@@ -1412,8 +1413,23 @@ left_to_right_want(const char *name, int64_t a, int64_t b)
     if (strcmp(name, "packs") == 0) {
         return (x * 10 + y + 1) * 10 + 5;
     }
-    if (strcmp(name, "generic") == 0) {
+    if (strcmp(name, "generic") == 0 || strcmp(name, "wraps") == 0 || strcmp(name, "holds") == 0) {
         return (x + 1) * 1000 + x + 101;
+    }
+    if (strcmp(name, "items") == 0) {
+        return x * 1000 + x + 100;
+    }
+    if (strcmp(name, "extras") == 0) {
+        return (x + 3) * 1000 + x + 103;
+    }
+    if (strcmp(name, "known") == 0) {
+        return ((x + 1) * 1000 + y + 1) * 10 - 1;
+    }
+    if (strcmp(name, "returned") == 0) {
+        return (x + 1) * 1000 + x + 100;
+    }
+    if (strcmp(name, "split") == 0) {
+        return x + y * 1000 + 1;
     }
     return x * 1000 + y;
 }
