@@ -416,6 +416,10 @@ fn quartile(values: []f64, i: int) -> f64 {
     s := sorted(values)
     defer s.free()
     n := s.len
+    if n == 1 {
+        return s[0]
+    }
+
     m := n + 1
     j := clamp(i * m / 4, 1, n - 1)
     delta := f64(i * m - j * 4)
