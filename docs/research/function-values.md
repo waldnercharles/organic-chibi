@@ -2,7 +2,7 @@
 
 Written 2026-12-28 for the owner's review. The roadmap's step lets a local, a parameter or a field hold a chibi function, and lets a function literal stand anywhere a value goes, as in `sort(names, fn(a, b) => a < b)` (owner, 2026-12-07: "Yes, absolutely."). This sheet asks two questions and lists the rules that follow from earlier decisions.
 
-**Decided 2026-12-29 (owner):** question 1 is B, "At least B. C also seems tempting. Is it more powerful than B?", and question 2 is B, "Yes, agreed". The sheet had recommended A for question 1. C comes as a second kind of function type after B works, with options and cases from the game first (section 4).
+**Decided 2026-12-29 (owner):** question 1 is B, "At least B. C also seems tempting. Is it more powerful than B?", and question 2 is B, "Yes, agreed". The sheet had recommended A for question 1. C would come as a second kind of function type; its options, with cases from a game, are in [stored-functions.md](stored-functions.md).
 
 **Built so far:** structs over 16 bytes go by address (section 8), and functions are values in every place that holds one (section 9). Literals take their types from their place, `$` parameters take functions, and a dot call that could mean a field or a function is an error (section 10). A literal passed to a `$` parameter uses the caller's locals (section 11).
 
@@ -100,7 +100,7 @@ after(2.0, fn[id]() { kill(id) })
 
 **Recommendation: A.** It adds no memory rule and no second kind of function, `data` is checked rather than cast, and loops have `code` parameters. The part of B that matters for speed, `$` parameters that take a function, comes with A. What stays awkward with A: a caller with three locals writes a struct for them, and a stored callback keeps its data in a field beside it. If that hurts in the game, B adds locals to literals without changing a program that compiles.
 
-**Decided 2026-12-29: B** (owner: "At least B. C also seems tempting. Is it more powerful than B?"). Neither contains the other. B reads and writes the caller's own locals and ends with the call; C keeps copies and can be called later, but a change to a copy doesn't reach the caller. C will come as its own type, so that a plain `fn` stays one pointer. Claude prefers a type that says how much room the copies get, `run: fn[16]()`, because then nothing needs freeing. The options follow once B works.
+**Decided 2026-12-29: B** (owner: "At least B. C also seems tempting. Is it more powerful than B?"). Neither contains the other. B reads and writes the caller's own locals and ends with the call; C keeps copies and can be called later, but a change to a copy doesn't reach the caller. C will come as its own type, so that a plain `fn` stays one pointer. Claude prefers a type that says how much room the copies get, `run: fn[16]()`, because then nothing needs freeing. The options are in [stored-functions.md](stored-functions.md) (2026-12-29).
 
 ## 5. Question 2: may a literal leave out its parameters' types?
 
