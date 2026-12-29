@@ -1,6 +1,6 @@
 # Vector math for games, and loops without overlap checks
 
-Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of one number type (section 3, option C), and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Float arrays in vector registers, `simd.lt` and its siblings and `simd.select` on them (section 6) aren't built yet. Section 2 holds the measurements, which changed what this step should be.
+Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of one number type (section 3, option C), and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Float arrays in vector registers, with `simd.lt` and its siblings and `simd.select`, aren't built, and section 10 recommends to leave them out for now. Section 2 holds the measurements, which changed what this step should be.
 
 ## 1. What is decided, and what works today
 
@@ -308,7 +308,22 @@ Compiling got no slower. The checker runs 847.1 instructions per line of the ben
 
 **Checks.** 17,000 random programs compare the functions with a model in Python in `chibi run` and at compile time, 2,000 of them also as C with clang and GCC, with and without release-fast, and 900 others on arm64 under qemu. 38,000 programs with own functions of these names, 40 calls each, check that every call the program's function takes reaches it. The tests find every mistake planted in the code generators that changes a result, 22 of 24, and 67 of 69 planted in the rules above. One of the two left changes only the order in which declarations are looked up. The other reads unrelated numbers when a global variable has a math function's name, and no program tried shows it.
 
-## 10. Not verified
+## 10. Float arrays in vector registers: measured 2026-12-28, not built
+
+The roadmap still had `[4]f32`, `[2]f64`, `[16]f32` and `[8]f64` as values in one register, as `[4]i32` and `[16]u8` are, with `simd.lt` and its siblings and `simd.select`. Today their operators run one element at a time in chibi's IR. Nanoseconds per `[4]f32`, over rows of 1,000. The last column runs the same loop on `[4]i32`, which has registers, and so shows about what they would give floats:
+
+| | clang 22, GCC 16 | `chibi run` | `chibi run`, `[4]i32` |
+|---|---|---|---|
+| `b.pos += b.vel * dt` | 0.19 to 0.20 | 0.96 | 0.58 |
+| `a + (b - a) * t` | 0.20 | 1.53 | 0.99 |
+| a 4×4 matrix times a vector | 0.84 to 0.89 | 2.49 | 2.12 |
+| `clamp(a * 1.5 + 0.25, 0.0, 1.0)` | 0.35 to 0.66 | 1.67 | |
+
+The C compilers already put these loops into vector registers, and section 2.3 found that lanes written by hand gain 2% to 9% over the best plain loop. So built programs would gain nothing, and `chibi run` would run `[4]f32` math 1.2 to 1.7 times as fast; `[2]f32` and `[3]f32` positions don't fill a register. A choice per pixel doesn't need `simd.select` either: written as values, `zs[i] = if near then z else zs[i]`, a depth test takes 0.15 ns per pixel with clang and 0.20 with GCC, and 0.39 and 0.42 with an `if` around the writes.
+
+**I recommend to leave this out until a program needs it.** It would add four types and about 20 operations to the interpreter, the C backend and both development backends.
+
+## 11. Not verified
 
 - How often Zig's own library uses `noalias`: the copy at hand holds only part of it.
 - GCC's manual advises against its `optimize` attribute outside debugging, and the pragma works by the same mechanism. Checked instead: GCC 16.2.1 gives the same 1,328,434 bytes of code for the compiler's own C with the pragma as with the flags, and with it as the programs' compiler the test suite passes, apart from one test whose own C headers only clang reads. GCC 13.3, Ubuntu 24.04's, was tried on the film pass and two small programs.
