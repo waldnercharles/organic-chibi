@@ -81,7 +81,7 @@ const K_GOTO: u8 = 182
 
 const A_PACKED := 1
 const A_ALIGNED := 2
-const A_MODE := 4
+const A_NONNULL := 4
 const A_VECTOR := 8
 const A_RETURNS_NONNULL := 16
 const A_CALL := 32
@@ -207,8 +207,8 @@ const C_WORDS := CWord.[
     .{ "__packed__", 0, A_PACKED },
     .{ "aligned", 0, A_ALIGNED },
     .{ "__aligned__", 0, A_ALIGNED },
-    .{ "mode", 0, A_MODE },
-    .{ "__mode__", 0, A_MODE },
+    .{ "mode", 0, A_VECTOR },
+    .{ "__mode__", 0, A_VECTOR },
     .{ "vector_size", 0, A_VECTOR },
     .{ "__vector_size__", 0, A_VECTOR },
     .{ "ext_vector_type", 0, A_VECTOR },
@@ -217,6 +217,8 @@ const C_WORDS := CWord.[
     .{ "__neon_vector_type__", 0, A_VECTOR },
     .{ "neon_polyvector_type", 0, A_VECTOR },
     .{ "__neon_polyvector_type__", 0, A_VECTOR },
+    .{ "nonnull", 0, A_NONNULL },
+    .{ "__nonnull__", 0, A_NONNULL },
     .{ "returns_nonnull", 0, A_RETURNS_NONNULL },
     .{ "__returns_nonnull__", 0, A_RETURNS_NONNULL },
     .{ "aarch64_vector_pcs", 0, A_CALL },
@@ -315,6 +317,8 @@ const TY_RECORD: u8 = 11
 const TY_ENUM: u8 = 12
 const TY_TYPEDEF: u8 = 13
 const TY_BITS: u8 = 14
+
+const C_MARKED_PARAMS := 32
 
 const TF_NULLABLE: u8 = 1
 const TF_NONNULL: u8 = 2
@@ -573,6 +577,7 @@ struct CObject {
     owner: u32,
     form: u32,
     twin: NameId,
+    nonnull: u32,
 }
 
 struct CConst {
@@ -652,6 +657,7 @@ struct CItem {
     reason: NameId,
     decl: u32,
     alias: u32,
+    nilable: u32,
     stub: u8,
     opaque: u8,
     kind: CNameKind,
@@ -749,6 +755,8 @@ struct CReader {
     depth: u32,
     failures: u32,
     last_name: NameId,
+    nonnull: u32,
+    counted: bool,
     volatile: bool,
     code: CCode,
 }
@@ -1730,6 +1738,26 @@ fn c_alignment(r: *CReader) -> u32 {
     return if known then u32(value) << A_SHIFT else A_UNKNOWN
 }
 
+fn c_marked_params(r: *CReader) -> u32 {
+    if r.kinds[r.pos] != '(' {
+        return ~u32(0)
+    }
+    open := r.pos
+    mask: u32 = 0
+    while r.kinds[r.pos] == '(' or r.kinds[r.pos] == ',' {
+        r.pos += 1
+        v: CValue = undefined
+        if !c_constant(r, &v) {
+            break
+        }
+        if v.bits >= 1 and v.bits <= C_MARKED_PARAMS {
+            mask |= u32(1) << u32(v.bits - 1)
+        }
+    }
+    r.pos = open
+    return mask
+}
+
 fn c_attribute(r: *CReader) -> u32 {
     r.pos += 1
     flags: u32 = 0
@@ -1750,6 +1778,9 @@ fn c_attribute(r: *CReader) -> u32 {
         } else if depth == 2 and (k == CT_IDENT or k >= 128) {
             id := r.ids[r.pos - 1]
             flag := if id < r.nwords then u32(r.words[id] >> 8) else 0
+            if flag == A_NONNULL {
+                r.nonnull |= c_marked_params(r)
+            }
             if flag != A_ALIGNED {
                 flags |= flag
             } else if r.kinds[r.pos] == '(' {
@@ -1945,6 +1976,7 @@ fn c_suffixes(r: *CReader, type: *u32) -> bool {
         open := r.pos
         r.pos += 1
         while r.kinds[r.pos] == K_STATIC or r.kinds[r.pos] >= K_CONST and r.kinds[r.pos] <= K_ATOMIC {
+            r.counted = r.counted or r.kinds[r.pos] == K_STATIC
             r.pos += 1
         }
         count := NO_COUNT
@@ -2067,6 +2099,7 @@ fn c_params(r: *CReader) -> u32 {
     r.pos += 1
     r.depth += 1
     base := r.stack.len
+    nonnull := r.nonnull
     variadic: u32 = 0
     if r.kinds[r.pos] == K_VOID and r.kinds[r.pos + 1] == ')' {
         r.pos += 1
@@ -2079,15 +2112,19 @@ fn c_params(r: *CReader) -> u32 {
         }
         s: CSpecs = undefined
         d: CDeclarator = undefined
+        r.counted = false
         if !c_specifiers(r, &s) or !c_declarator(r, s.type, &d) {
             return NO_COUNT
         }
         t := d.type
         resolved := c_resolve(r, t)
+        marked := if r.counted or (s.attrs | d.attrs) & A_NONNULL != 0 then TF_NONNULL else 0
         if r.types[resolved].kind == TY_ARRAY {
-            t = c_type(r, TY_PTR, r.types[resolved].arg0, 0, TF_MANY)
+            t = c_type(r, TY_PTR, r.types[resolved].arg0, 0, TF_MANY | marked)
         } else if r.types[resolved].kind == TY_FN and r.types[t].kind != TY_TYPEDEF {
-            t = c_type(r, TY_PTR, t, 0, 0)
+            t = c_type(r, TY_PTR, t, 0, marked)
+        } else if r.types[t].kind == TY_PTR and marked != 0 {
+            t = c_type(r, TY_PTR, r.types[t].arg0, 0, r.types[t].flags | marked)
         }
         r.stack.push(u32(d.name))
         r.stack.push(t)
@@ -2102,6 +2139,8 @@ fn c_params(r: *CReader) -> u32 {
     }
     r.pos += 1
     r.depth -= 1
+    r.nonnull = nonnull
+    r.counted = false
 
     list := u32(r.lists.len)
     r.lists.push(u32(r.stack.len - base) / 2)
@@ -2200,7 +2239,7 @@ fn c_fields(r: *CReader, rec: u32) -> bool {
                 }
             }
             attrs := s.attrs | d.attrs
-            type := if attrs & (A_MODE | A_VECTOR) != 0 then T_STUBS + STUB_VECTOR else d.type
+            type := if attrs & A_VECTOR != 0 then T_STUBS + STUB_VECTOR else d.type
             c_name_nested(r, d.type, rec, d.name)
             r.open.push(CField.{ .name = d.name, .type = type, .attrs = attrs, .width = width })
             if r.kinds[r.pos] != ',' {
@@ -2545,7 +2584,7 @@ fn c_add_typedef(r: *CReader, s: *CSpecs, d: *CDeclarator) {
     i := u32(r.typedefs.len)
     attrs := s.attrs | d.attrs
     align := u32(c_own_align(attrs))
-    stub := if attrs & (A_MODE | A_VECTOR) != 0 then STUB_VECTOR else if attrs & A_UNKNOWN != 0 then STUB_ALIGN else s.stub
+    stub := if attrs & A_VECTOR != 0 then STUB_VECTOR else if attrs & A_UNKNOWN != 0 then STUB_ALIGN else s.stub
     align = if stub != 0 then 0 else align
     named := false
 
@@ -2598,6 +2637,7 @@ fn c_add_object(r: *CReader, s: *CSpecs, d: *CDeclarator) {
         .volatile = (s.attrs | d.attrs) & A_VOLATILE != 0,
         .fixed = if d.pointer then d.fixed else s.constant,
         .own = r.own,
+        .nonnull = if (s.attrs | d.attrs) & A_NONNULL != 0 then r.nonnull else 0,
     })
     r.ordinary[name] = E_OBJECT | i
     r.order.push(E_OBJECT | i)
@@ -2656,6 +2696,7 @@ fn c_static_value(r: *CReader, type: u32, out: *CConst) -> bool {
 
 fn c_declaration(r: *CReader) -> bool {
     r.volatile = false
+    r.nonnull = 0
     s: CSpecs = undefined
     if !c_specifiers(r, &s) {
         return false
@@ -5728,6 +5769,16 @@ fn c_object_stub(r: *CReader, o: CObject) -> u8 {
     return if o.is_fn then c_fn_stub(r, o.type) else c_type_stub(r, o.type)
 }
 
+fn c_nilable_params(r: *CReader, first: u32, step: u32, count: u32) -> u32 {
+    mask: u32 = 0
+    for p in 0..min(count, C_MARKED_PARAMS) {
+        t := r.types[r.lists[first + step * p]]
+        unmarked := t.kind == TY_PTR and t.flags & (TF_NULLABLE | TF_NONNULL) == 0
+        mask |= u32(unmarked and c_resolve(r, t.arg0) != T_VOID) << p
+    }
+    return mask
+}
+
 fn c_emit_const(r: *CReader, w: *Writer, i: u32) {
     k := r.consts[i]
     item := CItem.{
@@ -5753,7 +5804,9 @@ fn c_emit_const(r: *CReader, w: *Writer, i: u32) {
         item.kind = r.items[target].kind
         item.reason = r.items[target].reason
     } else if k.ctype == CM_FUNCTION {
+        list := u32(k.value >> 32)
         item.text = k.text
+        item.nilable = c_nilable_params(r, list + 1, 1, r.lists[list])
         c_mx_write_fn(r, w, i)
     } else if k.ctype == CR_RUN {
         item.text = k.text
@@ -5853,6 +5906,10 @@ fn c_emit_object(r: *CReader, w: *Writer, i: u32) {
         r.items.push(CItem.{ .text = o.twin, .spelling = item.spelling })
     }
     r.objects[i].item = u32(r.items.len)
+    if o.is_fn {
+        list := r.types[o.type].arg1
+        item.nilable = c_nilable_params(r, list + 3, 2, r.lists[list]) & ~o.nonnull
+    }
     if o.translated {
         item.text = o.text
         if o.twin != .none {
@@ -6516,6 +6573,10 @@ fn c_declare(c: *Checker, items: []CItem, file: u32) {
             decl := u32(d.len)
             declare_items(c, file, s, s + 1, 0, if s == 0 then 0 else c.files[file].nodes.top_ends[s - 1], 0)
             d[decl].flags.imported = true
+            if item.nilable != 0 {
+                d[decl].flags.general_call = true
+                d[decl].value = item.nilable
+            }
             d[decl].name = if item.spelling != .none then item.spelling else item.text
         }
         s += 1

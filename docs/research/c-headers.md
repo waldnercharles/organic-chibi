@@ -22,7 +22,7 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **Decided 2026-12-10:**
   - The curated bindings are generated from the headers and the evidence, and people's edits are merged into each regeneration one declaration at a time (B-D, section 7).
   - The curated libraries judge NULL from the source first, then the docs, then a person (section 8).
-  - A raw import's pointer parameters are `*T`, its results and fields `?*T`, and its `void *` parameters `?*void`, unless the header says otherwise (section 8).
+  - A raw import's pointer parameters are `*T`, its results and fields `?*T`, and its `void *` parameters `?*void`, unless the header says otherwise (section 8). Since 2026-12-29 such a `*T` also takes a `nil` that the call writes (section 15).
   - A failed call returns a chibi error wherever it leaves nothing to return, and a call that only acts keeps C's `bool` (E-D, section 8).
 - **Odin writes its SDL3 bindings by hand, and keeping them right has a cost.** About 21 of the 117 commits to `vendor/sdl3` fixed wrong declarations, 7 of them about which pointers may be nil (section 7).
 - **SDL3's docs and source together settle most pointers.** Of 1,494 pointer parameters, the docs say 230 accept NULL and 94 don't. The source rejects NULL for 605 of the 1,170 the docs don't mention, and reading what a function does with the pointer, one call deep, settles 148 more. Of 264 pointer results, 161 are NULL on failure and 55 are NULL to mean "none" (section 8, corrected the same day).
@@ -36,7 +36,8 @@ Research date: 2026-12-08. Measured on the Ryzen 9 9900X with clang 22.1.8. The 
 - **Built 2026-12-22: what a header defines.** The bodies of `static` and `inline` functions, struct and array constants such as raylib's `RED`, and macros whose value is known only at run time, as `b2.B2_HUGE()`. Section 13 has the rules and the holes.
 - **Built 2026-12-22: the cache.** A cached import of SDL3 adds 0.10 ms to a build, against 26 ms without the cache, and a build declares only the names the program uses. Section 5 has the rules and what goes unnoticed.
 - **Built 2026-12-22: the command.** `chibi c-header -o src/box2d.chibi box2d/box2d.h` writes a header's translation as an ordinary chibi file to commit. Section 14 has the rules, the counts and the holes.
-- **Open since 2026-12-22:** what a C parameter takes when its header doesn't say (section 15), which most programs of GLFW, miniaudio and SDL need, and how a declaration names its C symbol (section 16).
+- **Built 2026-12-28: how a declaration names its C symbol,** as `extern "SDL_*" { fn Quit() }` (section 16).
+- **Built 2026-12-29: `nil` for a C parameter whose header doesn't say.** Such a parameter takes a `nil` that the call writes, and still refuses a pointer that may be nil and that nobody checked (section 15). Most programs of GLFW, miniaudio and SDL need it.
 
 ## 1. What the headers hold
 
@@ -430,7 +431,7 @@ Reading another binding as evidence is fine. Copying its data into chibi's repos
   - 10 where the docs forbid NULL and the source copes. With a NULL `text`, `SDL_snprintf`, `SDL_vsnprintf` and their two wide kin return the length the output needs, as C's `snprintf` does; as slices they need no pointer. `SDL_vsnprintf`, `SDL_vswprintf` and `SDL_vasprintf` print an empty string for a NULL format, and SDL's own iconv reads a NULL encoding as the locale's, as it reads "", while the build that uses the system's `iconv_open` passes the NULL on. Those five are tolerated, so they stay `*T`. `SDL_CreatePopupWindow` stores its `parent` in a property, which accepts NULL, and `SDL_CreateWindowWithProperties` rejects it a call later, deeper than the script read.
 
   Under these rules, each of the 17 gets the type that matches what SDL does in that version. Outputs that become results, and pointers with a length that become slices, leave no pointer to mark. Box2D's and Box3D's headers rarely mention NULL, so there the source carries the evidence: they check their arguments with `B2_ASSERT` (759 uses in `src/`) and `B3_ASSERT` (1,050).
-- **A raw import (decided 2026-12-10; owner: "Confirmed."):** parameters `*T` unless the header says NULL is allowed, results and fields `?*T` unless the header says they're never NULL, and `void *` parameters `?*void`, because libraries pass them on. A header says so through `_Nullable` and `_Nonnull`, GCC's `nonnull` and `returns_nonnull`, and, if the reader keeps comments (`clang -E -C`), comments such as SDL's. Each default fails safe. A parameter wrongly marked `*T` costs a compile error where a caller needs `nil`, and the fix is to commit the translation and edit it. A result wrongly marked `*T` would let a NULL through unchecked. A function whose body the import translates needs no guess: its parameter is `?*T` when the body tests it for NULL (section 13).
+- **A raw import (decided 2026-12-10; owner: "Confirmed."):** parameters `*T` unless the header says NULL is allowed, results and fields `?*T` unless the header says they're never NULL, and `void *` parameters `?*void`, because libraries pass them on. A header says so through `_Nullable` and `_Nonnull`, GCC's `nonnull` and `returns_nonnull`, C's `[static 4]`, and, if the reader keeps comments (`clang -E -C`), comments such as SDL's. Each default fails safe. A parameter wrongly marked `*T` costs a compile error where a caller has a pointer that may be nil, and `?? nil` passes it anyway (section 15, built 2026-12-29; until then a `nil` was refused too). A result wrongly marked `*T` would let a NULL through unchecked. A function whose body the import translates needs no guess: its parameter is `?*T` when the body tests it for NULL (section 13).
 
 **Failures.** C reports failure through a result: SDL3's 161 pointer results are NULL on failure, and its 365 `bool` results are `false`. chibi has errors (`-> !T`, `try`, `catch`), so a curated binding can return one instead, `error.sdl`, with the message from `sdl.GetError()` as in C. Here is the same start and frame under each option.
 
@@ -917,7 +918,7 @@ extern fn InitWindow(width: i32, height: i32, title: cstring)
 
 ## 15. What a C parameter takes
 
-**Found 2026-12-22,** when the scripts moved to an import. C's `T *` says neither whether NULL is allowed nor whether it points to one `T` or to an array. A raw import makes it `*T` (section 8), and chibi then refuses two things that C programs do all the time.
+**Found 2026-12-22,** when the scripts moved to an import. C's `T *` says neither whether NULL is allowed nor whether it points to one `T` or to an array. A raw import makes it `*T` (section 8), and chibi then refused two things that C programs do all the time. It still refuses the second.
 
 Counted with libclang over the libraries' own programs, one argument at a time, against the types that `chibi c-header` writes:
 
@@ -931,7 +932,7 @@ Counted with libclang over the libraries' own programs, one argument at a time, 
 
 GLFW's is `glfwCreateWindow(640, 480, "title", NULL, NULL)`, the call that opens a window. miniaudio's are `ma_engine_init(NULL, &engine)` and `ma_device_init(NULL, &config, &device)`, raylib's is `LoadShader(NULL, "glow.fs")`, and SDL's is mostly `SDL_RenderTexture(renderer, texture, NULL, NULL)`. Some of miniaudio's and Box2D's programs include headers that weren't there, so their counts are a floor. cel-shooter passes five NULLs in four SDL calls, as in `SDL_CreateRenderer(window, nil)`.
 
-**The way around a NULL is to declare the function again.** `nil` is "never nil" there, a pointer that may be nil needs a check first, and `bitcast` traps on nil. But a program may declare the function itself beside the import, with `?` where it passes NULL:
+**Until 2026-12-29 the way around a NULL was to declare the function again.** `nil` was "never nil" there, a pointer that may be nil needed a check first, and `bitcast` traps on nil. But a program could declare the function itself beside the import, with `?` where it passed NULL:
 
 ```chibi
 const sdl := import "SDL3/SDL.h"
@@ -939,21 +940,21 @@ const sdl := import "SDL3/SDL.h"
 extern fn SDL_CreateRenderer(window: *sdl.SDL_Window, name: ?cstring) -> ?*sdl.SDL_Renderer
 ```
 
-That's one such line for each function, copied from the header by hand, and nothing compares it with the header again. (Until 2026-12-22 this section said that no way around exists.) An array has a cheaper one, `&points[0]`.
+That was one such line for each function, copied from the header by hand, and nothing compared it with the header again. An array has a cheaper way around, `&points[0]`.
 
 **Tried on a copy of cel-shooter, 2026-12-22.** The import takes the place of all 125 lines of `sdl.chibi`, with four such lines for the five NULLs. 87 lines of the game changed, most of them for C's own names and types, such as `sdl.SDL_SCANCODE_UP` for `.up` and `*sdl.SDL_Renderer` for `*u8`. The game draws the same picture, and its window loop runs on SDL's dummy display. An array that C returns is `?*bool`, so `SDL_GetKeyboardState`'s is indexed through `bitcast([*]bool, keys!!)`.
 
 ### NULL
 
-**Open since 2026-12-22.** A header doesn't say which pointers may be NULL. This is all the import sees:
+**Decided 2026-12-28 and built 2026-12-29: N-B below** (owner: "Agreed"). A header doesn't say which pointers may be NULL. This is all the import sees:
 
 ```c
 SDL_Renderer *SDL_CreateRenderer(SDL_Window *window, const char *name);
 ```
 
-SDL's comment says that `name` may be NULL, "to let SDL choose one", and says nothing like it about `window`. Both parameters look the same, so an import treats them the same: neither may be nil.
+SDL's comment says that `name` may be NULL, "to let SDL choose one", and says nothing like it about `window`. Both parameters look the same, so an import treats them the same. Until 2026-12-29 neither could be nil.
 
-That rule catches the mistake in the first call, because `SDL_CreateWindow` returns NULL when it fails and nobody checked it. It also refuses the second call, which is right:
+That rule caught the mistake in the first call, because `SDL_CreateWindow` returns NULL when it fails and nobody checked it. It also refused the second call, which is right:
 
 ```chibi
 window := sdl.SDL_CreateWindow("game", 1280, 720, 0)
@@ -962,7 +963,7 @@ renderer := sdl.SDL_CreateRenderer(window, "vulkan")
 renderer := sdl.SDL_CreateRenderer(window!!, nil)
 ```
 
-- **N-A. As now.** Both calls are errors, and the second needs a declaration of the program's own.
+- **N-A. As it was.** Both calls are errors, and the second needs a declaration of the program's own.
 - **N-B. Trust a `nil` that the call writes.** Where the header says nothing, the parameter takes `nil`, an `if` with a `nil` arm, and `monitor ?? nil`, which reads "the monitor, or else nil". A pointer that may be nil and doesn't say so stays an error, so the first call is caught.
 - **N-C. Never check.** Where the header says nothing, the parameter is `?*T`. Both calls compile, and the mistake shows when the program runs.
 
@@ -975,7 +976,29 @@ renderer := sdl.SDL_CreateRenderer(window!!, nil)
 
 Swift imports an unannotated C pointer as "implicitly-unwrapped optional pointers, `UnsafePointer<T>!`" ([How Swift imports C APIs](https://github.com/swiftlang/swift/blob/main/docs/HowSwiftImportsCAPIs.md)). Kotlin/Native gives a C pointer parameter the type `CValuesRef<T>?`, and its guide calls `LoadCursorA(null, "cursor.bmp".cstr.ptr)` ([interop](https://kotlinlang.org/docs/native-c-interop.html)). Zig's `[*c]T` "allows address 0" ([C pointers](https://ziglang.org/documentation/master/#C-Pointers)).
 
-**Recommendation: N-B.** It keeps the check that `*T` was chosen for on 2026-12-10 and lets a program say what it means. It changes no code that compiles today, and lives where the checker now reports an error, so other code checks as fast as before. It holds for raw imports only, since a written file or a curated binding says `?*T` itself.
+**Why N-B.** It keeps the check that `*T` was chosen for on 2026-12-10 and lets a program say what it means. No code that compiled before changes.
+
+**The rules as built (Claude's choices, for the owner to change).**
+
+```chibi
+_ = glfw.glfwCreateWindow(640, 480, "title", nil, nil)
+_ = glfw.glfwCreateWindow(640, 480, "title", if full then monitor else nil, nil)
+_ = glfw.glfwCreateWindow(640, 480, "title", shared ?? nil, nil)
+```
+
+- The argument says `nil` if it is `nil`, if any arm of its `if`, `switch` or labelled block does, or if it ends in `?? nil`. A variable never says it, even right after `name: ?cstring = nil`.
+- An argument with such a `nil` may have other arms of type `?*T`: `if n > 1 then nil else maybe` passes `maybe` as it is.
+- A pointer that may be nil gets an error that names the way through: "`?*GLFWwindow` may be nil, so it needs `!!`, `??` or a check against `nil` first; `?? nil` passes it as it is".
+- A parameter that the header marks as never NULL refuses all three. Marks are `_Nonnull`, GCC's `nonnull` with or without a list of positions, on the function or on one parameter, and C's `[static 4]`, which says that the array has at least four items.
+- A `void *` parameter stays `?*void`, even one that GCC's `nonnull` marks, as in glibc's `memcpy`, because programs that compile today pass such a pointer unchecked.
+- `chibi run`, C builds and both development backends pass a null pointer. The function's type doesn't change, so a function pointer of the program's own made from it takes no `nil`. The function pointers that a header declares take `?*T` already.
+
+**Checked** with the calls that failed before, in SDL 3.4.22, GLFW, raylib and miniaudio: 11 errors became none. A window loop with cel-shooter's five NULLs runs on SDL's dummy display without the four declarations. A program calls `strtol`, `time`, `realpath`, `setlocale`, `waitpid` and `sigaction` with `nil` and prints the same in `chibi run` and in clang and GCC builds.
+
+**Holes.**
+- A function that a header defines through a macro, as `#define next(w, name) next_from(w, name, 0)`, takes `nil` even if the function behind it is marked, because the macro has no marks of its own. If the macro turned into a generic function, it takes none.
+- Only a function's first 32 parameters take `nil`. The longest parameter list in 16 game libraries' headers has 12.
+- In nested `if`s, an error about an inner arm leaves out the hint about `?? nil`.
 
 ### Arrays
 

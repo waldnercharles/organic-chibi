@@ -124,6 +124,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "nil_copy", "`%O` is never nil, because the value it got at %l was already checked; declare it there as `%O: ?%T` to let it be nil" },
     .{ "nil_type", "`nil` needs a type here, as in `p: ?*T = nil`" },
     .{ "maybe_nil", "`%T` may be nil, so it needs `!!`, `??` or a check against `nil` first" },
+    .{ "maybe_null", "`%T` may be nil, so it needs `!!`, `??` or a check against `nil` first; `?? nil` passes it as it is" },
     .{ "nil_call", "`%T` may be nil again, because the call to `%O` at %l may have changed it; check it again, or copy the value to a local before the call" },
     .{ "nil_assign", "`%T` may be nil again, because the assignment at %l may have changed it; check it again, or copy the value to a local before the assignment" },
     .{ "nil_defer", "`%T` may be nil again, because the deferred statement at %l may have changed it; check it again, or copy the value to a local before the check" },

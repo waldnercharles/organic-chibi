@@ -9747,6 +9747,81 @@ fn gather_rest(c: *Checker, file: u32, node: u32, token: u32, fn_: TypeId, first
     return true
 }
 
+fn takes_nil(c: *Checker, decl: u32, param: int) -> bool {
+    d := &c.decls[decl]
+    return d.flags.imported and param < C_MARKED_PARAMS and d.value >> u32(param) & 1 != 0
+}
+
+fn says_nil(c: *Checker, file: u32, end_in: u32) -> bool {
+    kinds := c.body.kinds
+    end := end_in
+    while kinds[end] == .or_else {
+        end -= 1
+    }
+    if kinds[end] == .value_if {
+        return says_nil(c, file, end - 1) or says_nil(c, file, subtree_first(kinds, end - 1) - 2)
+    }
+    if kinds[end] == .value_switch {
+        k := end - 1
+        while kinds[k] == .case {
+            if says_nil(c, file, k - 1) {
+                return true
+            }
+            k = opening_node(kinds, k) - 1
+        }
+        return false
+    }
+    if kinds[end] == .labeled_value {
+        first := opening_node(kinds, end)
+        label := c.files[file].tokens.ids[c.files[file].nodes.tokens[first]]
+        for k in first..end {
+            if kinds[k] == .break_value and break_label(c, file, k) == label and says_nil(c, file, k - 1) {
+                return true
+            }
+        }
+        return false
+    }
+    return kinds[end] == .nil
+}
+
+fn written_arg(kinds: [*]NodeKind, node: u32, nargs: int, index: int) -> u32 {
+    found: u32 = NO_SLOT
+    left := nargs
+    first := node
+    while kinds[first - 1] != .call_args {
+        end := first - 1 - u32(kinds[first - 1] == .item)
+        left -= 1
+        found = if left == index then end else found
+        first = subtree_first(kinds, end)
+    }
+    return if left == 0 then found else NO_SLOT
+}
+
+fn pass_nil(c: *Checker, file: u32, node: u32, decl: u32, first_arg: int, nargs: int) {
+    list := c.types[c.decls[decl].type].arg0
+    for i in 0..min(nargs, C_MARKED_PARAMS) {
+        o := c.stack[first_arg + i].operand
+        if !takes_nil(c, decl, i) or o.type != .nil and (!is_nilable(c, o.type) or is_nonnil(o)) {
+            continue
+        }
+
+        token := c.stack[first_arg + i].token
+        to := TypeId(c.lists[list + 1 + u32(i)])
+        end := if is_constant(o) then NO_SLOT else written_arg(c.body.kinds, node, nargs, i)
+        if is_constant(o) or end != NO_SLOT and says_nil(c, file, end) {
+            v := check_convert(c, file, token, o, optional_type(c, to))
+            c.stack[first_arg + i].operand = if v.type == .none then poison else Operand.{ .type = to, .ref = v.ref & ~u32(REF_NONNIL) }
+        } else if TypeId(c.types[o.type].arg0) == to {
+            at := c.diags.len
+            _ = check_convert(c, file, token, o, to)
+            c.stack[first_arg + i].operand = poison
+            if c.diags.len != at and c.diags[at].kind == .maybe_nil {
+                c.diags[at].kind = .maybe_null
+            }
+        }
+    }
+}
+
 @noinline fn call_general(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: int, nargs: int) -> Operand {
     d := &c.decls
     name := d[decl].name
@@ -9764,6 +9839,9 @@ fn gather_rest(c: *Checker, file: u32, node: u32, token: u32, fn_: TypeId, first
     if return_type(c, fn_) in .{.inferred, .none} {
         note_poison(c, file, token)
         return poison
+    }
+    if d[decl].flags.imported and d[decl].value != 0 {
+        pass_nil(c, file, node, decl, first_arg, nargs)
     }
     rest := c.types[fn_].arg1 & FN_REST != 0
     if rest and !gather_rest(c, file, node, token, fn_, first_arg, nargs) {
@@ -15866,6 +15944,10 @@ fn marker_below(c: *Checker, top: int) -> int {
     return m
 }
 
+fn says_nil_to(c: *Checker, file: u32, end: u32, callee: Operand, param: int) -> bool {
+    return callee.type == OPERAND_FN and takes_nil(c, callee.ref, param) and says_nil(c, file, end)
+}
+
 fn result_type(c: *Checker, file: u32, end: u32, own: int) -> TypeId {
     next := c.body.kinds[end + 1]
     if next == .item {
@@ -15877,7 +15959,8 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int) -> TypeId {
         }
         call := marker == .call_args and c.stack[m - 1].operand.type in .{OPERAND_FN, OPERAND_METHOD}
         literal := marker in .{.literal_start, .anon_literal_start}
-        return if call or literal then expected_type(c, own) else .none
+        type := if call or literal then expected_type(c, own) else .none
+        return if call and says_nil_to(c, file, end, c.stack[m - 1].operand, top - m - 1) then optional_type(c, type) else type
     }
 
     direct := c.stack.len > own and c.stack[c.stack.len - own - 1].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.value))
@@ -19980,6 +20063,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
         }
         general = general or !c.types[type].plain and is_called_generally(c, type)
     }
+    general = general or d[decl].flags.imported and d[decl].value != 0
     d[decl].flags.general_call = general or c.nsoa_rows != 0 and takes_soa_row(c, list)
 }
 

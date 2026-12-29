@@ -223,6 +223,7 @@ typedef struct
     u32 reason;
     u32 decl;
     u32 alias;
+    u32 nilable;
     u8 stub;
     u8 opaque;
     u8 kind;

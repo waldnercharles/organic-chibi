@@ -10,6 +10,7 @@
 #include <glob.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1246,6 +1247,128 @@ static const char CHARS[] =
     "called := h.call(&hooks, 226)\n"
     "swapped := h.swap(&hooks, 226)\n"
     "_ = printf(\"%d %d %d\\n\", called, swapped, h.call(&hooks, 226))\n";
+
+WITH_TEXT(NILS_H,
+    struct nl_thing { int id; };
+    int nl_draw(const struct nl_thing *thing, const struct nl_thing *from, const char *name);
+    int nl_sort(int *xs, int n, int (*order)(const void *, const void *));
+    int nl_first(const char *a, const char *b) __attribute__((nonnull(1)));
+    int nl_every(const char *a, const char *b) __attribute__((__nonnull__));
+    int nl_param(int n, const char *a __attribute__((nonnull)), const char *b);
+    int nl_least(const float v[static 2], const float *w);
+    __attribute__((unused)) static inline int nl_same(const struct nl_thing *a, const struct nl_thing *b) { return nl_draw(a, b, "inline"); }
+    int nl_log(const char *text, int n, ...);
+)
+
+WITH_TEXT(NILS_C,
+    int nl_draw(const struct nl_thing *thing, const struct nl_thing *from, const char *name) { return (thing ? thing->id : 0) * 1000 + (from ? from->id : 0) * 100 + (name ? name[0] - 96 : 0); }
+    int nl_sort(int *xs, int n, int (*order)(const void *, const void *)) { return (xs ? xs[0] * 100 : 0) + (order ? order(xs, &n) * 10 : 0) + n; }
+    int nl_first(const char *a, const char *b) { return a[0] - 96 + (b ? 100 : 200); }
+    int nl_every(const char *a, const char *b) { return a[0] - b[0]; }
+    int nl_param(int n, const char *a, const char *b) { return n + a[0] - 96 + (b ? 100 : 200); }
+    int nl_least(const float v[static 2], const float *w) { return (int)(v[0] + v[1]) + (w ? 100 : 200); }
+    int nl_log(const char *text, int n, ...) {
+        va_list rest;
+        va_start(rest, n);
+        int sum = text ? text[0] - 96 : 0;
+        for (int i = 0; i < n; i++) sum += va_arg(rest, int);
+        va_end(rest);
+        return sum;
+    }
+)
+
+static const char NILS[] =
+    "const nl := import \"nils.h\"\n"
+    "\n"
+    "extern fn printf(format: cstring, ..) -> i32\n"
+    "\n"
+    "fn show(n: i32) {\n"
+    "    _ = printf(\"%d \", n)\n"
+    "}\n"
+    "\n"
+    "fn pass(n: int, one: *nl.nl_thing, maybe: ?*nl.nl_thing, name: ?cstring) {\n"
+    "    show(nl.nl_draw(nil, nil, nil))\n"
+    "    show(nl.nl_draw(one, maybe ?? nil, name ?? nil))\n"
+    "    show(nl.nl_draw(if n > 1 then one else nil, if n > 1 then nil else one, if n > 1 then \"b\" else nil))\n"
+    "    show(nl.nl_draw(one, if n > 1 then nil else if n > 0 then one else maybe, if n > 0 then nil else \"c\"))\n"
+    "    show(nl.nl_draw(one, switch n { 0 => one; 1 => nil; _ => maybe }, nil))\n"
+    "    show(nl.nl_draw(one, found: {\n"
+    "        if n > 1 { break found nil }\n"
+    "        break found maybe\n"
+    "    }, nil))\n"
+    "    show(nl.nl_draw(one, (if n > 1 then maybe else one) ?? nil, nil))\n"
+    "    show(nl.nl_sort(nil, 3, nil))\n"
+    "    show(nl.nl_first(\"c\", nil))\n"
+    "    show(nl.nl_param(1, \"c\", if n > 1 then \"d\" else nil))\n"
+    "    show(nl.nl_least(&f32.[1.5, 2.5], nil))\n"
+    "    show(nl.nl_same(one, nil))\n"
+    "    show(nl.nl_log(nil, 0))\n"
+    "    show(nl.nl_log(if n > 1 then \"d\" else nil, 2, 30, n))\n"
+    "    if maybe != nil {\n"
+    "        show(nl.nl_draw(maybe, maybe ?? nil, nil))\n"
+    "    }\n"
+    "    _ = printf(\"\\n\")\n"
+    "}\n"
+    "\n"
+    "fn run() {\n"
+    "    a := nl.nl_thing.{ 4 }\n"
+    "    b := nl.nl_thing.{ 7 }\n"
+    "    for n in 0..3 {\n"
+    "        pass(n, &a, nil, nil)\n"
+    "        pass(n, &a, &b, \"z\")\n"
+    "    }\n"
+    "}\n"
+    "run()\n";
+
+static const char NILS_OUT[] =
+    "0 4000 400 4003 4400 4000 4400 3 203 204 204 4009 0 30 \n"
+    "0 4726 400 4703 4400 4700 4400 3 203 204 204 4009 0 30 7700 \n"
+    "0 4000 400 4400 4000 4000 4400 3 203 204 204 4009 0 31 \n"
+    "0 4726 400 4400 4000 4700 4400 3 203 204 204 4009 0 31 7700 \n"
+    "0 4000 4002 4000 4000 4000 4000 3 203 104 204 4009 0 36 \n"
+    "0 4726 4002 4000 4700 4000 4700 3 203 104 204 4009 0 36 7700 \n";
+
+static const char BAD_NILS[] =
+    "const nl := import \"nils.h\"\n"
+    "const sh := import \"shapes.h\"\n"
+    "fn pass(n: int, one: *nl.nl_thing, maybe: ?*nl.nl_thing, name: ?cstring) {\n"
+    "    _ = nl.nl_draw(maybe, nil, nil)\n"
+    "    _ = nl.nl_draw(one, nil, name)\n"
+    "    _ = nl.nl_draw(one, if n > 1 then one else maybe, nil)\n"
+    "    _ = nl.nl_draw(one, name ?? nil, nil)\n"
+    "    _ = nl.nl_draw(one, 5, nil)\n"
+    "    _ = nl.nl_draw(one, found: { if n > 1 { break found other: { break other one } }; break found maybe }, nil)\n"
+    "    _ = nl.nl_draw(nil)\n"
+    "    _ = nl.nl_draw(nil, nil, nil, nil)\n"
+    "    _ = nl.nl_sort(nil, nil, nil)\n"
+    "    _ = nl.nl_first(nil, nil)\n"
+    "    _ = nl.nl_first(name ?? nil, nil)\n"
+    "    _ = nl.nl_every(\"a\", nil)\n"
+    "    _ = nl.nl_every(nil, if n > 1 then \"b\" else nil)\n"
+    "    _ = nl.nl_param(1, nil, nil)\n"
+    "    _ = nl.nl_least(nil, nil)\n"
+    "    _ = sh.sh_must(nil)\n"
+    "    _ = nl.nl_log(name, 1, 2)\n"
+    "}\n";
+
+static const char BAD_NILS_ERRORS[] =
+    "%1$s/bad_nils.chibi:4:20: `?*struct nl_thing` may be nil, so it needs `!!`, `??` or a check against `nil` first; `?? nil` passes it as it is\n"
+    "%1$s/bad_nils.chibi:5:30: `?cstring` may be nil, so it needs `!!`, `??` or a check against `nil` first; `?? nil` passes it as it is\n"
+    "%1$s/bad_nils.chibi:6:48: `?*struct nl_thing` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
+    "%1$s/bad_nils.chibi:7:30: `?cstring` and `?*struct nl_thing` don't mix without a conversion\n"
+    "%1$s/bad_nils.chibi:8:25: `untyped integer` and `*struct nl_thing` don't mix without a conversion\n"
+    "%1$s/bad_nils.chibi:9:99: `?*struct nl_thing` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
+    "%1$s/bad_nils.chibi:10:12: wrong number of arguments: expected 3, found 1\n"
+    "%1$s/bad_nils.chibi:11:12: wrong number of arguments: expected 3, found 4\n"
+    "%1$s/bad_nils.chibi:12:25: `i32` is never nil\n"
+    "%1$s/bad_nils.chibi:13:21: `cstring` is never nil\n"
+    "%1$s/bad_nils.chibi:14:26: `?cstring` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
+    "%1$s/bad_nils.chibi:15:26: `cstring` is never nil\n"
+    "%1$s/bad_nils.chibi:16:49: `cstring` is never nil\n"
+    "%1$s/bad_nils.chibi:17:24: `cstring` is never nil\n"
+    "%1$s/bad_nils.chibi:18:21: `[*]f32` is never nil\n"
+    "%1$s/bad_nils.chibi:19:20: `*sh_point` is never nil\n"
+    "%1$s/bad_nils.chibi:20:19: `?cstring` may be nil, so it needs `!!`, `??` or a check against `nil` first; `?? nil` passes it as it is\n";
 
 static const char CACHED_H[] =
     "#include \"depth.h\"\n"
@@ -2724,6 +2847,34 @@ TEST_CASE(passes_c_chars)
     return true;
 }
 
+TEST_CASE(passes_nil_to_c)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char nils[64], nils_c[64], bad[64], program[64], want[4096];
+    snprintf(nils, sizeof nils, "%s/nils.chibi", dir);
+    snprintf(nils_c, sizeof nils_c, "%s/nils.c", dir);
+    snprintf(bad, sizeof bad, "%s/bad_nils.chibi", dir);
+    snprintf(program, sizeof program, "%s/nils", dir);
+    snprintf(want, sizeof want, BAD_NILS_ERRORS, dir);
+    bool ok = write_file(dir, "nils.h", NILS_H) && write_file(dir, "lib.h", NILS_C) && write_file(dir, "nils.chibi", NILS) && write_file(dir, "bad_nils.chibi", BAD_NILS) &&
+              write_file(dir, "shapes.h", SHAPES_H) && write_file(dir, "nils.c", "#include <stdarg.h>\n#include \"nils.h\"\n#include \"lib.h\"\n");
+
+    ok = ok && finishes_as((char *[]){ "chibi", "run", nils, NULL }, true, NILS_OUT, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, nils, "--", nils_c, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, NILS_OUT, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", "-o", program, nils, "--", nils_c, "-O2", NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, NILS_OUT, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "c", bad, NULL }, 1, "", want);
+
+    static const char *const files[] = { "nils.h", "lib.h", "nils.c", "nils.chibi", "nils", "bad_nils.chibi", "shapes.h" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(writes_c_headers)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -2915,6 +3066,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(imports_c_headers);
     RUN_TEST_CASE(imports_c_bodies);
     RUN_TEST_CASE(passes_c_chars);
+    RUN_TEST_CASE(passes_nil_to_c);
     RUN_TEST_CASE(writes_c_headers);
     RUN_TEST_CASE(caches_c_imports);
 #endif
