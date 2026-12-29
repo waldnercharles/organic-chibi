@@ -69,6 +69,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "fn_type_errors", "a function type names its errors: `error%U` for any error, or a set in place of `error`" },
     .{ "param_untyped", "`%t` needs a type, as in `%t: int`" },
     .{ "param_place", "nothing here gives `%t` a type; write one, as in `%t: int`" },
+    .{ "params_place", "nothing here gives every parameter a type; write them all, as in `%t: int`" },
     .{ "param_mixed", "`%t` needs a type too, since `%n` has one; write every parameter's type or none" },
     .{ "param_count", "wrong number of parameters: expected %c, found %C" },
     .{ "literal_generic", "a function literal can't be generic; declare it with `fn name(…)`" },

@@ -247,8 +247,7 @@ struct GenericArg {
     kind: u32,
 }
 
-struct InstanceSlot {
-    hash: u64,
+struct Instance {
     decl: u32,
     generic: u32,
     args: u32,
@@ -284,11 +283,6 @@ struct Receiver {
     value: Operand,
     token: u32,
     name: NameId,
-}
-
-struct GrowableLink {
-    elem: TypeId,
-    type: TypeId,
 }
 
 struct SoaElem {
@@ -778,9 +772,7 @@ struct Checker {
     target_types: [2]TypeId,
     decls: @soa [..]Decl,
     types: @soa [..]Type,
-    type_map: [*]TypeId = undefined,
-    type_map_mask: u32,
-    type_map_count: u32,
+    type_index: HashIndex,
     named: @soa [..]Named,
     imports: [..]u32,
     members: [..]Member,
@@ -822,12 +814,8 @@ struct Checker {
     member_slots: [*]u32 = undefined,
     member_mask: u32,
     member_count: u32,
-    tuple_map: [*]TypeId = undefined,
-    tuple_mask: u32,
-    tuple_count: u32,
-    set_map: [*]TypeId = undefined,
-    set_mask: u32,
-    set_count: u32,
+    tuple_index: HashIndex,
+    set_index: HashIndex,
     set_vars: [..]SetVar,
     set_inputs: [..]SetInput,
     set_checks: [..]SetCheck,
@@ -858,9 +846,8 @@ struct Checker {
     callbacks: [EVAL_CALLBACKS]u32,
     meta_types: [2]TypeId,
     generic_args: [..]GenericArg,
-    instances: ?[*]InstanceSlot = nil,
-    ninstances: u32,
-    instances_mask: u32,
+    instances: [..]Instance,
+    instance_index: HashIndex,
     generic_fn: TypeId,
     type_sites: [..]TypeSite,
     captures: [..]Capture,
@@ -871,9 +858,7 @@ struct Checker {
     layout_mask: u64,
     runtime_file: u32,
     array_methods: [26]u32,
-    growables: ?[*]GrowableLink = nil,
-    growables_mask: u32,
-    ngrowables: u32,
+    growable_index: HashIndex,
     array_helpers: [ArrayHelper]NameId,
     c_imports: [..]CImport,
     c_member: Operand,
@@ -1176,60 +1161,31 @@ fn type_key(c: *Checker, kind: u8, arg0: u32, arg1: u64, index: u32) -> u64 {
     return h ^ h >> 32
 }
 
+fn same_list(c: *Checker, a: u32, b: u32) -> bool {
+    x := c.lists.ptr + a
+    y := c.lists.ptr + b
+    return x[1:x[0]] == y[1:y[0]]
+}
+
 fn same_type(c: *Checker, id: TypeId, kind: u8, arg0: u32, arg1: u64, index: u32) -> bool {
     t := &c.types
     if t[id].kind != i32(kind) or t[id].arg1 != arg1 or t[id].index != index {
         return false
     }
-    if kind != TYPE_FN {
-        return t[id].arg0 == arg0
-    }
-
-    a := c.lists.ptr + t[id].arg0
-    b := c.lists.ptr + arg0
-    return a[1:a[0]] == b[1:b[0]]
-}
-
-fn grow_type_map(c: *Checker, cap: u32) {
-    t := &c.types
-    map := bitcast([*]TypeId, calloc(u64(cap), sizeof(TypeId))!!)
-    for i in 0..=c.type_map_mask {
-        id := c.type_map[i]
-        if id != .none {
-            j := u32(type_key(c, t[id].kind, t[id].arg0, t[id].arg1, t[id].index) & 0xFFFFFFFF) & (cap - 1)
-            while map[j] != .none {
-                j = (j + 1) & (cap - 1)
-            }
-            map[j] = id
-        }
-    }
-
-    free(bitcast(?[*]u8, c.type_map))
-    c.type_map = map
-    c.type_map_mask = cap - 1
+    return if kind == TYPE_FN then same_list(c, t[id].arg0, arg0) else t[id].arg0 == arg0
 }
 
 fn intern_indexed(c: *Checker, kind: u8, arg0: u32, arg1: u64, index: u32) -> TypeId {
-    if (c.type_map_count + 1) * 2 > c.type_map_mask + 1 {
-        grow_type_map(c, (c.type_map_mask + 1) * 2)
+    hash := type_key(c, kind, arg0, arg1, index)
+    found := c.type_index.find_id(hash, fn(id) => same_type(c, TypeId(id), kind, arg0, arg1, index))
+    if found != 0 {
+        return TypeId(found)
     }
 
-    mask := c.type_map_mask
-    i := u32(type_key(c, kind, arg0, arg1, index) & 0xFFFFFFFF) & mask
-    while true {
-        id := c.type_map[i]
-        if id == .none {
-            id = add_type(c, kind, arg0, arg1)
-            c.types[id].index = index
-            c.type_map[i] = id
-            c.type_map_count += 1
-            return id
-        }
-        if same_type(c, id, kind, arg0, arg1, index) {
-            return id
-        }
-        i = (i + 1) & mask
-    }
+    type := add_type(c, kind, arg0, arg1)
+    c.types[type].index = index
+    c.type_index.add_id(hash, u32(type))
+    return type
 }
 
 fn intern_type(c: *Checker, kind: u8, arg0: u32, arg1: u64) -> TypeId {
@@ -3183,12 +3139,6 @@ fn narrowed_value(c: *Checker, o: Operand) -> Operand {
     return poison
 }
 
-fn compare_keys(a: *u8, b: *u8) -> i32 {
-    x := bitcast(*u64, a).*
-    y := bitcast(*u64, b).*
-    return i32(x > y) - i32(x < y)
-}
-
 fn enum_runs(c: *Checker, decl: u32) {
     type := c.decls[decl].type
     first := c.decls[decl].members
@@ -3202,7 +3152,7 @@ fn enum_runs(c: *Checker, decl: u32) {
             count += 1
         }
     }
-    qsort(bitcast(?[*]u8, keys), u64(count), sizeof(u64), compare_keys)
+    sort(keys[0:count])
 
     runs: u32 = 0
     for i in 0..count {
@@ -3283,47 +3233,28 @@ fn set_key(codes: [*]u32) -> u64 {
     return h ^ h >> 32
 }
 
-@noinline fn grow_set_map(c: *Checker, cap: u32) {
-    map := bitcast([*]TypeId, calloc(u64(cap), sizeof(TypeId))!!)
-    for i in 0..=c.set_mask {
-        type := c.set_map[i]
-        if type != .none {
-            j := u32(set_key(c.lists.ptr + c.types[type].arg1) & 0xFFFFFFFF) & (cap - 1)
-            while map[j] != .none {
-                j = (j + 1) & (cap - 1)
-            }
-            map[j] = type
-        }
+fn set_type(c: *Checker, list: u32) -> TypeId {
+    hash := set_key(c.lists.ptr + list)
+    found := c.set_index.find_id(hash, fn(id) => same_list(c, u32(c.types[TypeId(id)].arg1), list))
+    if found != 0 {
+        c.lists.resize(list)
+        return TypeId(found)
     }
 
-    free(bitcast(?[*]u8, c.set_map))
-    c.set_map = map
-    c.set_mask = cap - 1
+    type := add_type(c, TYPE_ERROR, 16, u64(list))
+    c.set_index.add_id(hash, u32(type))
+    return type
 }
 
-fn set_type(c: *Checker, list: u32) -> TypeId {
-    if (c.set_count + 1) * 2 > c.set_mask + 1 {
-        grow_set_map(c, (c.set_mask + 1) * 2)
-    }
-
+fn set_of_codes(c: *Checker, list: u32) -> TypeId {
     codes := c.lists.ptr + list
-    mask := c.set_mask
-    i := u32(set_key(codes) & 0xFFFFFFFF) & mask
-    while true {
-        type := c.set_map[i]
-        if type == .none {
-            type = add_type(c, TYPE_ERROR, 16, u64(list))
-            c.set_map[i] = type
-            c.set_count += 1
-            return type
-        }
-        other := c.lists.ptr + c.types[type].arg1
-        if other[1:other[0]] == codes[1:codes[0]] {
-            c.lists.resize(list)
-            return type
-        }
-        i = (i + 1) & mask
-    }
+    codes[0] = u32(sort_distinct(codes[1:codes[0]]))
+    c.lists.resize(int(list + codes[0] + 1))
+    return set_type(c, list)
+}
+
+fn set_size(c: *Checker, set: TypeId) -> u32 {
+    return c.lists[c.types[set].arg1]
 }
 
 fn is_set(c: *Checker, type: TypeId) -> bool {
@@ -3516,24 +3447,23 @@ fn join_sets(c: *Checker, file: u32, token: u32, a: Operand, b: Operand) -> Type
     return if set_fits(c, file, token, .error, set, code_of(c, any)) then set else .none
 }
 
-fn compare_codes(a: *u8, b: *u8) -> i32 {
-    x := bitcast(*u32, a).*
-    y := bitcast(*u32, b).*
-    return i32(x > y) - i32(x < y)
-}
-
-@noinline fn report_error_twice(c: *Checker, file: u32, m: int, code: u32) {
-    first: int = 0
+@cold fn report_error_twice(c: *Checker, file: u32, m: int) {
+    keys: [..]u64 = .[]
     for k in m + 1..c.stack.len {
-        if code_of(c, c.stack[k].operand) != code {
+        keys.push(u64(code_of(c, c.stack[k].operand)) << 32 | u64(k))
+    }
+    sort(keys)
+
+    first := keys[0]
+    for key in keys[1..] {
+        if key >> 32 != first >> 32 {
+            first = key
             continue
         }
-        if first != 0 {
-            report(c, file, c.stack[k].token, .error_twice, u32(c.error_names[code]), c.stack[first].token)
-        } else {
-            first = k
-        }
+        name := c.error_names[key >> 32]
+        report(c, file, c.stack[key & 0xFFFFFFFF].token, .error_twice, u32(name), c.stack[first & 0xFFFFFFFF].token)
     }
+    keys.free()
 }
 
 @noinline fn error_set(c: *Checker, file: u32, m: int) -> Operand {
@@ -3550,23 +3480,12 @@ fn compare_codes(a: *u8, b: *u8) -> i32 {
     for k in 0..n {
         codes[1 + k] = code_of(c, c.stack[m + 1 + k].operand)
     }
-    qsort(bitcast(?[*]u8, codes + 1), u64(n), sizeof(u32), compare_codes)
-
-    kept: u32 = 0
-    for k in u32(1)..=n {
-        if kept > 0 and codes[kept] == codes[k] {
-            if k == n or codes[k + 1] != codes[k] {
-                report_error_twice(c, file, m, codes[k])
-            }
-            continue
-        }
-        kept += 1
-        codes[kept] = codes[k]
+    set := set_of_codes(c, list)
+    if set_size(c, set) != n {
+        report_error_twice(c, file, m)
     }
-    codes[0] = kept
-    c.lists.resize(int(list + kept + 1))
     pop_to(c, m)
-    return Operand.{ .type = .type, .ref = u32(set_type(c, list)) }
+    return Operand.{ .type = .type, .ref = u32(set) }
 }
 
 @noinline fn enum_member(c: *Checker, file: u32, token: u32, type: TypeId, name: NameId) -> Operand {
@@ -7257,26 +7176,6 @@ fn tuple_key(c: *Checker, first: u32, n: u32) -> u64 {
     return h ^ h >> 32
 }
 
-@noinline fn grow_tuple_map(c: *Checker, cap: u32) {
-    map := bitcast([*]TypeId, calloc(u64(cap), sizeof(TypeId))!!)
-    for i in 0..=c.tuple_mask {
-        type := c.tuple_map[i]
-        if type != .none {
-            decl := c.types[type].arg0
-            n := c.decls[decl].member_count
-            j := u32(tuple_key(c, c.decls[decl].members, n) & 0xFFFFFFFF) & (cap - 1)
-            while map[j] != .none {
-                j = (j + 1) & (cap - 1)
-            }
-            map[j] = type
-        }
-    }
-
-    free(bitcast(?[*]u8, c.tuple_map))
-    c.tuple_map = map
-    c.tuple_mask = cap - 1
-}
-
 fn same_tuple(c: *Checker, type: TypeId, first: u32, n: u32) -> bool {
     decl := c.types[type].arg0
     if c.decls[decl].member_count != n {
@@ -7307,26 +7206,16 @@ fn add_tuple(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> TypeId {
 }
 
 fn tuple_type(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> TypeId {
-    if (c.tuple_count + 1) * 2 > c.tuple_mask + 1 {
-        grow_tuple_map(c, (c.tuple_mask + 1) * 2)
+    hash := tuple_key(c, first, n)
+    found := c.tuple_index.find_id(hash, fn(id) => same_tuple(c, TypeId(id), first, n))
+    if found != 0 {
+        c.members.resize(first)
+        return TypeId(found)
     }
 
-    mask := c.tuple_mask
-    i := u32(tuple_key(c, first, n) & 0xFFFFFFFF) & mask
-    while true {
-        type := c.tuple_map[i]
-        if type == .none {
-            type = add_tuple(c, file, node, first, n)
-            c.tuple_map[i] = type
-            c.tuple_count += 1
-            return type
-        }
-        if same_tuple(c, type, first, n) {
-            c.members.resize(first)
-            return type
-        }
-        i = (i + 1) & mask
-    }
+    type := add_tuple(c, file, node, first, n)
+    c.tuple_index.add_id(hash, u32(type))
+    return type
 }
 
 @noinline fn close_tuple_type(c: *Checker, file: u32, node: u32, token: u32) -> TypeId {
@@ -7535,43 +7424,13 @@ fn relay_soa_holders(c: *Checker, decl: u32, type: TypeId) -> void {
     }
 }
 
-fn growable_slot(c: *Checker, elem: TypeId) -> u32 {
-    links := c.growables!!
-    i := u32((u64(elem) *% 0x9E3779B97F4A7C15) >> 32) & c.growables_mask
-    while links[i].elem != .none and links[i].elem != elem {
-        i = (i + 1) & c.growables_mask
-    }
-    return i
-}
-
-fn link_growable(c: *Checker, elem: TypeId, type: TypeId) {
-    if 2 * (c.ngrowables + 1) > c.growables_mask + 1 {
-        old := c.growables
-        n := c.growables_mask + 1
-        cap := if old then 2 * n else 16
-        c.growables = bitcast(?[*]GrowableLink, calloc(u64(cap), sizeof(GrowableLink)))
-        c.growables_mask = cap - 1
-        if old {
-            for k in 0..n {
-                link := old[k]
-                if link.elem != .none {
-                    c.growables!![growable_slot(c, link.elem)] = link
-                }
-            }
-            free(bitcast(?[*]u8, old))
-        }
-    }
-    c.growables!![growable_slot(c, elem)] = GrowableLink.{ .elem = elem, .type = type }
-    c.ngrowables += 1
-}
-
 @cold fn growable_type(c: *Checker, elem: TypeId) -> TypeId {
-    if c.ngrowables != 0 {
-        link := c.growables!![growable_slot(c, elem)]
-        if link.elem == elem {
-            return link.type
-        }
+    hash := member_hash(u64(elem))
+    found := c.growable_index.find_id(hash, fn(id) => growable_elem(c, TypeId(id)) == elem)
+    if found != 0 {
+        return TypeId(found)
     }
+
     first := u32(c.members.len)
     c.members.push(Member.{ .name = .ptr, .type = intern_type(c, TYPE_MANY, u32(elem), 0), .value = MEMBER_NONE })
     c.members.push(Member.{ .name = .len, .type = .i64, .value = MEMBER_NONE })
@@ -7586,7 +7445,7 @@ fn link_growable(c: *Checker, elem: TypeId, type: TypeId) {
     lay_out_struct(c, decl)
     c.decls[decl].flags.no_zero = false
     c.decls[decl].phase = PHASE_RESOLVED
-    link_growable(c, elem, type)
+    c.growable_index.add_id(hash, u32(type))
     return type
 }
 
@@ -8660,25 +8519,26 @@ fn same_args(c: *Checker, a: u32, b: u32, n: u32) -> bool {
     return true
 }
 
-fn find_slot(c: *Checker, gen: u32, base: u32, n: u32, hash: u64) -> u32 {
-    if c.ninstances == 0 {
-        return NO_SLOT
-    }
-    slots := c.instances!!
-    i := u32(hash & 0xFFFFFFFF) & c.instances_mask
-    while slots[i].decl != 0 {
-        s := slots[i]
-        if s.hash == hash and s.generic == gen and s.nargs == n and same_args(c, s.args, base, n) {
-            return i
-        }
-        i = (i + 1) & c.instances_mask
-    }
-    return NO_SLOT
+fn is_instance(c: *Checker, row: u32, gen: u32, base: u32, n: u32) -> bool {
+    s := &c.instances[row]
+    return s.generic == gen and s.nargs == n and same_args(c, s.args, base, n)
 }
 
 fn find_instance(c: *Checker, gen: u32, base: u32, n: u32, hash: u64) -> u32 {
-    k := find_slot(c, gen, base, n, hash)
-    return if k == NO_SLOT then 0 else c.instances!![k].decl
+    row := c.instance_index.find_id(hash, fn(id) => is_instance(c, id - 1, gen, base, n))
+    return if row != 0 then c.instances[row - 1].decl else 0
+}
+
+fn add_instance(c: *Checker, hash: u64, s: Instance) -> u32 {
+    row := c.instance_index.find_id(hash, fn(id) => is_instance(c, id - 1, s.generic, s.args, s.nargs))
+    if row != 0 {
+        c.instances[row - 1] = s
+        return row - 1
+    }
+    c.instances.push(s)
+    row = u32(c.instances.len)
+    c.instance_index.add_id(hash, row)
+    return row - 1
 }
 
 fn generic_operand(c: *Checker, a: GenericArg) -> Operand {
@@ -8865,39 +8725,6 @@ fn finish_instance(c: *Checker, inst: u32, gen: u32, base: u32, n: u32) {
         carry_args(c, inst, base, n)
     }
     c.unchecked.push(inst)
-}
-
-@noinline fn grow_instances(c: *Checker) {
-    cap := if c.instances then 2 * (c.instances_mask + 1) else 16
-    map := bitcast([*]InstanceSlot, calloc(u64(cap), sizeof(InstanceSlot))!!)
-    if c.instances {
-        old := c.instances
-        for k in 0..c.instances_mask + 1 {
-            if old[k].decl != 0 {
-                i := u32(old[k].hash & 0xFFFFFFFF) & (cap - 1)
-                while map[i].decl != 0 {
-                    i = (i + 1) & (cap - 1)
-                }
-                map[i] = old[k]
-            }
-        }
-    }
-    free(bitcast(?[*]u8, c.instances))
-    c.instances = map
-    c.instances_mask = cap - 1
-}
-
-fn add_instance(c: *Checker, slot: InstanceSlot) {
-    if (c.ninstances + 1) * 2 > c.instances_mask + 1 {
-        grow_instances(c)
-    }
-    map := c.instances!!
-    i := u32(slot.hash & 0xFFFFFFFF) & c.instances_mask
-    while map[i].generic != 0 {
-        i = (i + 1) & c.instances_mask
-    }
-    c.ninstances += u32(map[i].decl == 0)
-    map[i] = slot
 }
 
 @cold fn dollar_params_end(kinds: [*]NodeKind, node: u32) -> u32 {
@@ -9389,8 +9216,8 @@ fn compact_args(c: *Checker, gen: u32, first_arg: int, nargs: int) -> int {
 
 fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_arg: int, nargs: int, candidate: bool) -> u32 {
     n := u32(c.generic_args.len) - base
-    slot := InstanceSlot.{ .hash = instance_hash(c, gen, base, n), .generic = gen, .args = base, .nargs = n, .file = file, .token = token }
-    found := find_instance(c, gen, base, n, slot.hash)
+    hash := instance_hash(c, gen, base, n)
+    found := find_instance(c, gen, base, n, hash)
     if found != 0 {
         c.generic_args.resize(base)
         if c.decls[found].kind == DECL_NONE {
@@ -9402,35 +9229,34 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_ar
 
     depth := c.copies[maker_copy(c)].depth + 1
     inst := open_instance(c, gen)
-    slot.decl = inst
-    add_instance(c, slot)
+    s := Instance.{ .decl = inst, .generic = gen, .args = base, .nargs = n, .file = file, .token = token }
+    given := add_instance(c, hash, s)
     open := n != 0 and c.generic_args[base + n - 1].kind == GENERIC_OPEN
     if !open and needs_settling(c, gen, nargs) {
         settled := settle_params(c, inst, gen, base, file, token, first_arg, nargs)
-        given := find_slot(c, gen, base, n, slot.hash)
         c.decls[inst].phase = PHASE_CHECKED
         if !settled {
-            c.instances!![given].generic = 0
+            c.instances[given].decl = 0
             return 0
         }
 
-        slot.args = settled_args(c, inst, gen)
-        slot.nargs = u32(c.generic_args.len) - slot.args
-        if slot.nargs != n or !same_args(c, base, slot.args, n) {
-            slot.hash = instance_hash(c, gen, slot.args, slot.nargs)
-            found = find_instance(c, gen, slot.args, slot.nargs, slot.hash)
+        s.args = settled_args(c, inst, gen)
+        s.nargs = u32(c.generic_args.len) - s.args
+        if s.nargs != n or !same_args(c, base, s.args, n) {
+            hash = instance_hash(c, gen, s.args, s.nargs)
+            found = find_instance(c, gen, s.args, s.nargs, hash)
             if found != 0 {
-                c.instances!![given].decl = found
+                c.instances[given].decl = found
                 return found
             }
-            add_instance(c, slot)
+            _ = add_instance(c, hash, s)
         }
     } else {
         for i in base..base + n {
             add_param(c, inst, gen, c.generic_args[i], depth)
         }
     }
-    finish_instance(c, inst, gen, slot.args, slot.nargs)
+    finish_instance(c, inst, gen, s.args, s.nargs)
     c.decls[inst].flags.candidate = candidate
     return inst
 }
@@ -9534,62 +9360,41 @@ fn copies_end(c: *Checker, file: u32, token: u32) -> bool {
 }
 
 fn same_params(c: *Checker, a: TypeId, b: TypeId) -> bool {
-    la := c.types[a].arg0
-    lb := c.types[b].arg0
-    n := c.lists[la]
-    if c.lists[lb] != n or (c.types[a].arg1 ^ c.types[b].arg1) & FN_REST != 0 {
-        return false
-    }
-    for i in 1..n + 1 {
-        if c.lists[la + i] != c.lists[lb + i] {
-            return false
-        }
-    }
-    return true
+    return (c.types[a].arg1 ^ c.types[b].arg1) & FN_REST == 0 and same_list(c, c.types[a].arg0, c.types[b].arg0)
 }
 
-fn report_same_params(c: *Checker, set: u32, count: u32) {
+fn report_same_params(c: *Checker, set: u32) {
     d := &c.decls
-    cap: u32 = 16
-    while cap < count * 2 {
-        cap *= 2
-    }
-    firsts: [..]u32
-    firsts.resize(int(cap))
-
+    firsts: HashIndex
     m := d[set].value
     while m != 0 {
-        if !d[m].flags.generic and d[m].type != .none {
-            t := c.types[d[m].type]
-            k := u32(type_key(c, TYPE_FN, t.arg0, t.arg1 & FN_REST, 0) & 0xFFFFFFFF) & (cap - 1)
-            while firsts[k] != 0 and !same_params(c, d[m].type, d[firsts[k]].type) {
-                k = (k + 1) & (cap - 1)
-            }
-            if firsts[k] != 0 {
-                report(c, d[m].file, c.files[d[m].file].nodes.tokens[d[m].root], .duplicate_overload, 0, firsts[k])
+        type := d[m].type
+        if !d[m].flags.generic and type != .none {
+            hash := type_key(c, TYPE_FN, c.types[type].arg0, c.types[type].arg1 & FN_REST, 0)
+            first := firsts.find_id(hash, fn(id) => same_params(c, type, d[id].type))
+            if first != 0 {
+                report(c, d[m].file, c.files[d[m].file].nodes.tokens[d[m].root], .duplicate_overload, 0, first)
             } else {
-                firsts[k] = m
+                firsts.add_id(hash, m)
             }
         }
         m = d[m].next
     }
-    firsts.free()
+    firsts.free_ids()
 }
 
 @cold fn check_overloads(c: *Checker, set: u32) {
     d := &c.decls
     d[set].phase = PHASE_CHECKED
-    count: u32 = 0
     m := d[set].value
     while m != 0 {
         if !d[m].flags.generic {
             need(c, m, d[m].file, c.files[d[m].file].nodes.tokens[d[m].root])
             d[set].flags.incomplete = d[set].flags.incomplete or has_failed_part(c, d[m].type)
-            count += 1
         }
         m = d[m].next
     }
-    report_same_params(c, set, count)
+    report_same_params(c, set)
 }
 
 const RANK_NONE: u32 = 0
@@ -10202,7 +10007,7 @@ fn layout_copy(c: *Checker, gen: u32, mask: u64, file: u32, token: u32) -> u32 {
         .guard = d[gen].guard,
         .copy = d[gen].copy,
     })
-    add_instance(c, InstanceSlot.{ .hash = hash, .decl = copy, .generic = gen, .args = base, .nargs = 1, .file = file, .token = token })
+    _ = add_instance(c, hash, Instance.{ .decl = copy, .generic = gen, .args = base, .nargs = 1, .file = file, .token = token })
     c.unchecked.push(copy)
     return copy
 }
@@ -17376,18 +17181,7 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
             codes[n] = u32(c.cases[k].lo)
         }
     }
-    qsort(bitcast(?[*]u8, codes + 1), u64(n), sizeof(u32), compare_codes)
-
-    kept: u32 = 0
-    for i in u32(1)..=n {
-        if kept == 0 or codes[kept] != codes[i] {
-            kept += 1
-            codes[kept] = codes[i]
-        }
-    }
-    codes[0] = kept
-    c.lists.resize(int(list + kept + 1))
-    slot_at(c, s.subject - 1).type = set_type(c, list)
+    slot_at(c, s.subject - 1).type = set_of_codes(c, list)
 }
 
 @noinline fn case_labels(c: *Checker, file: u32) {
@@ -17452,15 +17246,6 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
     s.reaches = c.body.reachable or s.reaches
     c.body.reachable = false
     pop_to(c, m - 1)
-}
-
-fn compare_cases(a: *u8, b: *u8) -> i32 {
-    x := bitcast(*CaseRange, a)
-    y := bitcast(*CaseRange, b)
-    if x.lo != y.lo {
-        return if x.lo < y.lo then -1 else 1
-    }
-    return i32(x.token > y.token) - i32(x.token < y.token)
 }
 
 fn exact_from_key(c: *Checker, type: TypeId, key: u64) -> u32 {
@@ -17592,7 +17377,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
     s := top_switch(c)
     cases := c.cases.ptr + s.first_case
     n := u32(c.cases.len) - s.first_case
-    qsort(bitcast(?[*]u8, cases), u64(n), sizeof(CaseRange), compare_cases)
+    sort(cases[0:n], fn(a, b) => a.lo < b.lo or a.lo == b.lo and a.token < b.token)
 
     cover: u32 = 0
     for k in 1..n {
@@ -19318,7 +19103,7 @@ fn uses_locals(c: *Checker) -> bool {
         return true
     }
     if place.* == .none {
-        _ = refuse_fn_value(c, file, tokens[open], .param_place)
+        _ = refuse_fn_value(c, file, tokens[open], if count == 1 then DiagnosticKind.param_place else DiagnosticKind.params_place)
         return false
     }
     wanted := c.lists[c.types[place.*].arg0]
@@ -23997,10 +23782,6 @@ fn resolved_type(c: *Checker, type: TypeId) -> TypeId {
     return if is_var(c, type) then c.set_vars[var_of(c, type)].resolved else type
 }
 
-fn set_size(c: *Checker, set: TypeId) -> u32 {
-    return c.lists[c.types[set].arg1]
-}
-
 fn removes(c: *Checker, in_: SetInput, code: u32) -> bool {
     return in_.minus != 0 and list_has(c, in_.minus, code)
 }
@@ -24045,16 +23826,7 @@ fn is_inside(c: *Checker, in_: SetInput, components: [*]u32, component: u32) -> 
             }
         }
     }
-    qsort(bitcast(?[*]u8, universe), u64(nu), sizeof(u32), compare_codes)
-
-    kept: u32 = 0
-    for i in 0..nu {
-        if kept == 0 or universe[kept - 1] != universe[i] {
-            universe[kept] = universe[i]
-            kept += 1
-        }
-    }
-    nu = kept
+    nu = u32(sort_distinct(universe[0:nu]))
     universe[nu] = 0
 
     words := nu / 64 + 1
@@ -24217,18 +23989,8 @@ fn holds_inputs(c: *Checker, g: *SetGraph, members: [*]u32, n: u32, components: 
                 }
             }
         }
-        qsort(bitcast(?[*]u8, codes + 1), u64(filled), sizeof(u32), compare_codes)
-
-        kept: u32 = 0
-        for i in u32(1)..=filled {
-            if kept == 0 or codes[kept] != codes[i] {
-                kept += 1
-                codes[kept] = codes[i]
-            }
-        }
-        codes[0] = kept
-        c.lists.resize(int(list + kept + 1))
-        resolved = set_type(c, list)
+        codes[0] = filled
+        resolved = set_of_codes(c, list)
     }
     for k in 0..n {
         c.set_vars[members[k]].resolved = resolved
@@ -24463,31 +24225,24 @@ fn is_follow_up(c: *Checker, d: Diagnostic) -> bool {
     return d.cause == .other
 }
 
-fn compare_diagnostics(a: *u8, b: *u8) -> i32 {
-    x := bitcast(*Diagnostic, a)
-    y := bitcast(*Diagnostic, b)
-    if x.file != y.file {
-        return if x.file < y.file then -1 else 1
+fn diagnostic_key(d: Diagnostic) -> [4]u64 {
+    return .[
+        u64(d.file) << 32 | u64(d.token),
+        u64(d.kind) << 32 | u64(d.arg),
+        u64(d.arg2) << 32 | u64(d.name),
+        u64(d.origin_file) << 32 | u64(d.origin_token),
+    ]
+}
+
+fn reported_before(a: Diagnostic, b: Diagnostic) -> bool {
+    x := diagnostic_key(a)
+    y := diagnostic_key(b)
+    for k in 0..x.len {
+        if x[k] != y[k] {
+            return x[k] < y[k]
+        }
     }
-    if x.token != y.token {
-        return if x.token < y.token then -1 else 1
-    }
-    if i32(x.kind) != i32(y.kind) {
-        return if i32(x.kind) < i32(y.kind) then -1 else 1
-    }
-    if x.arg != y.arg {
-        return if x.arg < y.arg then -1 else 1
-    }
-    if x.arg2 != y.arg2 {
-        return if x.arg2 < y.arg2 then -1 else 1
-    }
-    if x.name != y.name {
-        return if x.name < y.name then -1 else 1
-    }
-    if x.origin_file != y.origin_file {
-        return if x.origin_file < y.origin_file then -1 else 1
-    }
-    return if x.origin_token < y.origin_token then -1 else if x.origin_token > y.origin_token then 1 else 0
+    return false
 }
 
 fn lost_parts(c: *Checker) -> bool {
@@ -24515,13 +24270,14 @@ fn lost_parts(c: *Checker) -> bool {
 }
 
 @cold fn sort_diagnostics(c: *Checker) {
-    qsort(bitcast(?[*]u8, c.diags.ptr), u64(c.diags.len), sizeof(Diagnostic), compare_diagnostics)
+    sort(c.diags, reported_before)
+
     n: int = 0
     least := Cause.other
     for k in 0..c.diags.len {
         cause := c.diags[k].cause
         least = if cause < least then cause else least
-        if n != 0 and compare_diagnostics(bitcast(*u8, &c.diags[k]), bitcast(*u8, &c.diags[n - 1])) == 0 {
+        if n != 0 and diagnostic_key(c.diags[k]) == diagnostic_key(c.diags[n - 1]) {
             if cause < c.diags[n - 1].cause {
                 c.diags[n - 1].cause = cause
             }
@@ -24631,12 +24387,6 @@ export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u
     c.slot_points.reserve(16)
 
     c.types.reserve(256)
-    c.type_map_mask = 63
-    c.type_map = bitcast([*]TypeId, calloc(u64(c.type_map_mask + 1), sizeof(TypeId))!!)
-    c.tuple_mask = 15
-    c.tuple_map = bitcast([*]TypeId, calloc(u64(c.tuple_mask + 1), sizeof(TypeId))!!)
-    c.set_mask = 15
-    c.set_map = bitcast([*]TypeId, calloc(u64(c.set_mask + 1), sizeof(TypeId))!!)
     c.member_mask = 63
     c.member_keys = bitcast([*]u64, calloc(u64(c.member_mask + 1), sizeof(u64))!!)
     c.member_slots = bitcast([*]u32, malloc(u64(c.member_mask + 1) * sizeof(u32))!!)
@@ -24735,11 +24485,9 @@ fn has_failed(c: *Checker, decl: u32) -> bool {
         }
     }
 
-    slots := c.instances!!
-    for k in 0..c.instances_mask + 1 {
-        decl := slots[k].decl
-        if decl != 0 and has_failed(c, decl) {
-            report(c, slots[k].file, slots[k].token, .instance_errors, u32(d[decl].name))
+    for s in c.instances {
+        if s.decl != 0 and has_failed(c, s.decl) {
+            report(c, s.file, s.token, .instance_errors, u32(d[s.decl].name))
         }
     }
 }
@@ -24843,13 +24591,7 @@ export fn check_package(c: *Checker) {
     if c.types.cap < 2 * d.len {
         c.types.reserve(2 * d.len - c.types.len)
     }
-    map_cap := c.type_map_mask + 1
-    while map_cap < 2 * u32(d.len) {
-        map_cap *= 2
-    }
-    if map_cap > c.type_map_mask + 1 {
-        grow_type_map(c, map_cap)
-    }
+    c.type_index.reserve_ids(u32(d.len))
 
     if c.gens.len != 0 {
         run_gens(c)
@@ -24904,10 +24646,10 @@ export fn check_package(c: *Checker) {
     if c.set_vars.len != 0 {
         solve_sets(c)
     }
-    if c.ninstances != 0 {
+    if c.instances.len != 0 {
         note_failed_instances(c)
     }
-    if c.ngrowables != 0 {
+    if c.growable_index.count != 0 {
         refuse_read_growables(c)
     }
 
@@ -26052,10 +25794,11 @@ fn code_free(code: *IrCode) {
 export fn check_free(c: *Checker) {
     c.decls.free()
     c.types.free()
-    free(bitcast(?[*]u8, c.type_map))
-    free(bitcast(?[*]u8, c.tuple_map))
+    c.type_index.free_ids()
+    c.tuple_index.free_ids()
     c.generic_args.free()
-    free(bitcast(?[*]u8, c.instances))
+    c.instances.free()
+    c.instance_index.free_ids()
     c.type_sites.free()
     c.captures.free()
     c.literals.free()
@@ -26071,7 +25814,7 @@ export fn check_free(c: *Checker) {
     c.soa_elems.free()
     c.picks.free()
     c.soa_pending.free()
-    free(bitcast(?[*]u8, c.growables))
+    c.growable_index.free_ids()
     for k in 0..c.c_imports.len {
         c.c_imports[k].items.free()
         if c.c_imports[k].mapped != 0 {
@@ -26079,7 +25822,7 @@ export fn check_free(c: *Checker) {
         }
     }
     c.c_imports.free()
-    free(bitcast(?[*]u8, c.set_map))
+    c.set_index.free_ids()
     c.set_vars.free()
     c.set_inputs.free()
     c.set_checks.free()

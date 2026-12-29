@@ -43,7 +43,6 @@ extern {
     fn strtod(text: ?[*]u8, end: ?*?*u8) -> f64
     fn strtof(text: ?[*]u8, end: ?*?*u8) -> f32
     fn ldexp(x: f64, exponent: i32) -> f64
-    fn qsort(items: ?[*]u8, count: u64, size: u64, compare: ?extern fn(*u8, *u8) -> i32)
 
     fn exit(status: i32)
     fn abort()

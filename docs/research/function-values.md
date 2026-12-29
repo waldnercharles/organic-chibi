@@ -462,9 +462,19 @@ Compiling the compiler takes 0.10% more instructions (390.78 to 391.18 million).
 2. Functions as values: built (section 9).
 3. Literals that take their parameters' types from the place, `$` parameters that take a function, and the dot-call error: built (section 10).
 4. Literals passed to a `$` parameter use the caller's locals (option B of section 4): built (section 11).
-5. Options for functions that keep copies (option C), with cases from the game.
-6. The refactor: a generic `sort` in place of the compiler's eight `qsort` calls and their casts.
+5. Options for functions that keep copies (option C), with cases from the game: written, in [stored-functions.md](stored-functions.md).
+6. The refactor: built. A generic `sort` replaced the compiler's eight `qsort` calls and their casts, and one hash index, whose lookup takes a literal with the caller's locals, replaced nine hand-written tables.
 7. The context holds an allocator, and `[..]T` uses it (owner, 2026-12-09). What else it holds comes as options.
+
+The compiler's `sort` against `qsort`, in ns per item (least of 12 runs, Ryzen 9900X). It sorts runs of 16 by insertion and then merges them, keeps equal items in their order, and takes no memory for 16 items or fewer:
+
+| Items | GCC: `sort` | `qsort` | clang: `sort` | `qsort` |
+|---|---|---|---|---|
+| 16 random `u32` | 5.7 | 16.8 | 6.0 | 17.0 |
+| 1,000 random `u32` | 22.7 | 43.9 | 14.3 | 44.7 |
+| 65,536 random `u32` | 39.8 | 70.3 | 22.4 | 71.7 |
+| 1,000 sorted `u32` | 1.0 | 8.4 | 1.0 | 9.0 |
+| 1,000 random structs of 40 bytes | 33.3 | 88.1 | 26.7 | 90.0 |
 
 ## 13. Not verified
 

@@ -166,14 +166,13 @@ typedef struct
 
 typedef struct
 {
-    u64 hash;
     u32 decl;
     u32 generic;
     u32 args;
     u32 nargs;
     u32 file;
     u32 token;
-} InstanceSlot;
+} Instance;
 
 typedef struct
 {
@@ -209,9 +208,16 @@ typedef struct
 
 typedef struct
 {
-    u32 elem;
-    u32 type;
-} GrowableLink;
+    u32 hash;
+    u32 id;
+} IndexSlot;
+
+typedef struct
+{
+    IndexSlot *slots;
+    u32 mask;
+    u32 count;
+} HashIndex;
 
 typedef struct
 {
@@ -837,9 +843,7 @@ typedef struct
     u32 target_types[NTARGETS];
     Decls decls;
     Types types;
-    u32 *type_map;
-    u32 type_map_mask;
-    u32 type_map_count;
+    HashIndex type_index;
     struct
     {
         u64 *binding;
@@ -898,12 +902,8 @@ typedef struct
     u32 *member_slots;
     u32 member_mask;
     u32 member_count;
-    u32 *tuple_map;
-    u32 tuple_mask;
-    u32 tuple_count;
-    u32 *set_map;
-    u32 set_mask;
-    u32 set_count;
+    HashIndex tuple_index;
+    HashIndex set_index;
     GROWABLE(SetVar) set_vars;
     GROWABLE(SetInput) set_inputs;
     GROWABLE(SetCheck) set_checks;
@@ -934,9 +934,8 @@ typedef struct
     u32 callbacks[16];
     u32 meta_types[2];
     GROWABLE(GenericArg) generic_args;
-    InstanceSlot *instances;
-    u32 ninstances;
-    u32 instances_mask;
+    GROWABLE(Instance) instances;
+    HashIndex instance_index;
     u32 generic_fn;
     GROWABLE(TypeSite) type_sites;
     GROWABLE(Capture) captures;
@@ -947,9 +946,7 @@ typedef struct
     u64 layout_mask;
     u32 runtime_file;
     u32 array_methods[26];
-    GrowableLink *growables;
-    u32 growables_mask;
-    u32 ngrowables;
+    HashIndex growable_index;
     u32 array_helpers[9];
     GROWABLE(CImport) c_imports;
     Operand c_member;

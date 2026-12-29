@@ -100,12 +100,9 @@ struct Evaluator {
     text_base: u32,
     heap: u64,
     allocs: [..]EvalAlloc,
-    globals: [*]u32 = undefined,
-    globals_mask: u32,
-    nglobals: u32,
-    symbols: [*]EvalSymbol = undefined,
-    symbols_mask: u32,
-    nsymbols: u32,
+    global_index: HashIndex,
+    symbols: [..]EvalSymbol,
+    symbol_index: HashIndex,
     c_globals: [..]EvalRange,
     keep_file: u32,
     keep_token: u32,
@@ -663,40 +660,13 @@ fn eval_malloc(e: *Evaluator, n: u64) -> u64 {
     return p
 }
 
-fn eval_grow_globals(e: *Evaluator) {
-    old := if e.globals_mask != 0 then e.globals_mask + 1 else 0
-    cap := if old != 0 then 2 * old else 16
-    slots := bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
-    for i in 0..old {
-        k := e.globals[i]
-        if k != 0 {
-            h := u32(member_hash(u64(e.allocs[k - 1].decl)) & 0xFFFFFFFF) & (cap - 1)
-            while slots[h] != 0 {
-                h = (h + 1) & (cap - 1)
-            }
-            slots[h] = k
-        }
-    }
-    if old != 0 {
-        free(bitcast(?[*]u8, e.globals))
-    }
-    e.globals = slots
-    e.globals_mask = cap - 1
-}
-
 @noinline fn eval_global(e: *Evaluator, decl: u32) -> u64 {
     c := e.c
     d := &c.decls
-    if 2 * (e.nglobals + 1) > e.globals_mask + 1 {
-        eval_grow_globals(e)
-    }
-    h := u32(member_hash(u64(decl)) & 0xFFFFFFFF) & e.globals_mask
-    while e.globals[h] != 0 {
-        k := e.globals[h] - 1
-        if e.allocs[k].decl == decl {
-            return e.allocs[k].at
-        }
-        h = (h + 1) & e.globals_mask
+    hash := member_hash(u64(decl))
+    found := e.global_index.find_id(hash, fn(id) => e.allocs[id - 1].decl == decl)
+    if found != 0 {
+        return e.allocs[found - 1].at
     }
     if d[decl].flags.entry or decl == c.args {
         e.fail_global = decl
@@ -713,8 +683,7 @@ fn eval_grow_globals(e: *Evaluator) {
         return 0
     }
     e.allocs[e.allocs.len - 1].decl = decl
-    e.globals[h] = u32(e.allocs.len)
-    e.nglobals += 1
+    e.global_index.add_id(hash, u32(e.allocs.len))
     if zeroed {
         return p
     }
@@ -779,42 +748,17 @@ fn eval_c_name(c: *Checker, decl: u32) -> u32 {
     return EVAL_NONE
 }
 
-fn eval_grow_symbols(e: *Evaluator) {
-    old := if e.symbols_mask != 0 then e.symbols_mask + 1 else 0
-    cap := if old != 0 then 2 * old else 16
-    slots := bitcast([*]EvalSymbol, calloc(u64(cap), sizeof(EvalSymbol))!!)
-    for i in 0..old {
-        k := e.symbols[i]
-        if k.decl != 0 {
-            h := u32(member_hash(u64(k.decl)) & 0xFFFFFFFF) & (cap - 1)
-            while slots[h].decl != 0 {
-                h = (h + 1) & (cap - 1)
-            }
-            slots[h] = k
-        }
-    }
-    if old != 0 {
-        free(bitcast(?[*]u8, e.symbols))
-    }
-    e.symbols = slots
-    e.symbols_mask = cap - 1
-}
-
 @noinline fn eval_symbol(e: *Evaluator, decl: u32) -> u64 {
-    if 2 * (e.nsymbols + 1) > e.symbols_mask + 1 {
-        eval_grow_symbols(e)
+    hash := member_hash(u64(decl))
+    found := e.symbol_index.find_id(hash, fn(id) => e.symbols[id - 1].decl == decl)
+    if found != 0 {
+        return e.symbols[found - 1].address
     }
-    h := u32(member_hash(u64(decl)) & 0xFFFFFFFF) & e.symbols_mask
-    while e.symbols[h].decl != 0 {
-        if e.symbols[h].decl == decl {
-            return e.symbols[h].address
-        }
-        h = (h + 1) & e.symbols_mask
-    }
+
     address := bitcast(u64, c_symbol(e.c, decl))
     if address != 0 {
-        e.symbols[h] = EvalSymbol.{ .decl = decl, .address = address }
-        e.nsymbols += 1
+        e.symbols.push(EvalSymbol.{ .decl = decl, .address = address })
+        e.symbol_index.add_id(hash, u32(e.symbols.len))
     }
     return address
 }
@@ -1205,12 +1149,9 @@ fn eval_release(e: *Evaluator) {
     e.c.eval_heap = e.heap
     e.allocs.free()
     e.c_globals.free()
-    if e.globals_mask != 0 {
-        free(bitcast(?[*]u8, e.globals))
-    }
-    if e.symbols_mask != 0 {
-        free(bitcast(?[*]u8, e.symbols))
-    }
+    e.global_index.free_ids()
+    e.symbols.free()
+    e.symbol_index.free_ids()
 }
 
 fn eval_push_entry(c: *Checker, node: u32, value: Operand) -> u32 {
@@ -1604,7 +1545,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
         ndiags := c.diags.len
         inst = make_type_expr(e, f, m, frame, site, token)
         if inst != 0 and (c.diags.len == ndiags or !drops_errors(c)) {
-            add_instance(c, InstanceSlot.{ .hash = hash, .decl = inst, .generic = gen, .args = base, .nargs = n, .file = site.file, .token = token })
+            _ = add_instance(c, hash, Instance.{ .decl = inst, .generic = gen, .args = base, .nargs = n, .file = site.file, .token = token })
         } else {
             c.generic_args.resize(base)
         }

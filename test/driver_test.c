@@ -1598,9 +1598,10 @@ static const char AREA[] =
 
 static const char AREA_MAIN[] =
     "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n"
+    "const ct := import \"count.h\"\n"
     "\n"
-    "r := sh.rect.{ .size = .{ .w = 2.0, .h = 3.5 } }\n"
-    "_ = sh.printf(\"%d\\n\", i32(area(r)))\n";
+    "r := sh.rect.{ .size = .{ .w = 2.0, .h = 4.0 } }\n"
+    "_ = sh.printf(\"%d %d\\n\", i32(area(r)), i32(ct.SH_COUNT))\n";
 
 static const char NAMES[] =
     "const sh := import(\"shapes.h\", .prefix = .[\"sh_\", \"SH_\"])\n"
@@ -3699,7 +3700,7 @@ TEST_CASE(imports_c_headers)
     ok = ok && finishes_as((char *[]){ "chibi", "run", shapes_named, NULL }, true, SHAPES_OUT, 0, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", renamed, NULL }, true, "renamed\nInit 42 4 258 5 6 2\n", 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, area_main, area, NULL }, 0, "", "");
-    ok = ok && runs_to((char *[]){ program, NULL }, "7\n", 0, 0);
+    ok = ok && runs_to((char *[]){ program, NULL }, "8 7\n", 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "c", "-o", "/dev/null", no_import, area, NULL }, 1, "", want);
     ok = ok && finishes_as((char *[]){ "chibi", "run", two_imports, NULL }, true, "42 7\n", 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, records, "--", records_c, NULL }, 0, "", "");

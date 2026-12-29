@@ -254,7 +254,7 @@ fn c_emit_file(r: *CReader, w: *Writer, file: *CFile) {
     for k in 0..r.order.len {
         keys.push_reserved(u64(c_entity(r, r.order[k]).at) << 32 | u64(k))
     }
-    qsort(bitcast(?[*]u8, keys.ptr), u64(keys.len), sizeof(u64), compare_keys)
+    sort(keys)
 
     at := ~u64(0)
     listed := false

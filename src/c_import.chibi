@@ -6902,8 +6902,7 @@ fn c_key_imports(c: *Checker) {
     here: [C_PATH_BYTES]u8 = undefined
     here[0] = 0
     _ = getcwd(here[0..].ptr, C_PATH_BYTES)
-    mask := u64(next_pow2(2 * u64(n)) - 1)
-    owners := bitcast([*]u32, calloc(mask + 1, sizeof(u32))!!)
+    headers: HashIndex
     for k in 0..n {
         imp := &imports[k]
         imp.key = NO_COUNT
@@ -6921,14 +6920,14 @@ fn c_key_imports(c: *Checker) {
         index_members(c, C_FILE_KEY | imp.file, u32(c.members.len) - 1)
 
         imp.dir = c_header_dir(c, k, here[0..strlen(here[0..].ptr)])
-        h := c_import_hash(c, imp) & mask
-        while owners[h] != 0 and !c_same_header(c, &imports[owners[h] - 1], imp) {
-            h = (h + 1) & mask
+        hash := c_import_hash(c, imp)
+        first := headers.find_id(hash, fn(id) => c_same_header(c, &imports[id - 1], imp))
+        if first == 0 {
+            headers.add_id(hash, k + 1)
         }
-        owners[h] = if owners[h] != 0 then owners[h] else k + 1
-        imp.key = owners[h] - 1
+        imp.key = if first != 0 then first - 1 else k
     }
-    free(bitcast(?[*]u8, owners))
+    headers.free_ids()
 }
 
 fn c_find_uses(c: *Checker, heads: [*]u32) -> [..]CNameUse {
