@@ -6,6 +6,10 @@ const SCANNED_KINDS := 16
 
 struct Reach {
     funcs: [..]bool,
+    taken: [..]bool,
+    objects: [..]bool,
+    todo: [..]u32,
+    todo_objects: [..]u32,
     moved: [..]u32,
     data: [..]u8,
     relocs: [..]u32,
@@ -27,11 +31,39 @@ fn object_align(start: u32) -> u32 {
     return if low == 0 or low > 64 then 64 else low
 }
 
-fn mark_func(c: *Checker, r: *Reach, todo: *[..]u32, decl: u32) {
+fn mark_func(c: *Checker, r: *Reach, decl: u32) {
     f := c.decls[decl].func
     if f != 0 and !r.funcs[f - 1] {
         r.funcs[f - 1] = true
-        todo.push(f - 1)
+        r.todo.push(f - 1)
+    }
+}
+
+fn mark_taken(c: *Checker, r: *Reach, decl: u32) {
+    mark_func(c, r, decl)
+    if c.decls[decl].func != 0 {
+        r.taken[c.decls[decl].func - 1] = true
+    }
+}
+
+fn mark_object(c: *Checker, r: *Reach, at: u32) {
+    k := object_of(&c.ir, at)
+    if !r.objects[k] {
+        r.objects[k] = true
+        r.todo_objects.push(k)
+    }
+}
+
+fn mark_targets(c: *Checker, r: *Reach, image: [*]u8, relocs: []u32) {
+    for slot in relocs {
+        word := mem.unaligned_load(u64, image + slot)
+        if word & SLOT_C != 0 and slot_fn(word) != 0 {
+            mark_func(c, r, slot_fn(word))
+        } else if slot_fn(word) != 0 {
+            mark_taken(c, r, slot_fn(word))
+        } else {
+            mark_object(c, r, u32(word))
+        }
     }
 }
 
@@ -53,29 +85,60 @@ fn has_kind(code: *IrCode, first: IrKind, last: IrKind) -> bool {
     return false
 }
 
-fn reach_funcs(c: *Checker, r: *Reach) {
-    ir := &c.ir
-    code := &ir.code
+fn reach_from(c: *Checker, r: *Reach, f: u32) {
+    code := &c.ir.code
     kinds := bitcast([*]u8, code.ops[0..].kind)
-    todo: [..]u32 = .[]
-    for k in 0..ir.nexports {
-        mark_func(c, r, &todo, ir.callbacks[k])
-    }
-    while todo.len != 0 {
-        fn_ := &ir.funcs[todo.pop()]
-        i := fn_.first
-        end := fn_.first + fn_.count
-        while i < end {
-            found := find_kinds(kinds + i, end - i, .callback, .call)
-            while found != 0 {
-                k := i + u32(bits.trailing_zeros(found))
-                mark_func(c, r, &todo, if code.ops[k].kind == .call then code.ops[k].a else code.ops[k].b)
-                found &= found - 1
+    i := c.ir.funcs[f].first
+    end := i + c.ir.funcs[f].count
+    while i < end {
+        found := find_kinds(kinds + i, end - i, .callback, .call)
+        while found != 0 {
+            k := i + u32(bits.trailing_zeros(found))
+            if code.ops[k].kind == .function {
+                mark_taken(c, r, code.ops[k].b)
+            } else {
+                mark_func(c, r, if code.ops[k].kind == .call then code.ops[k].a else code.ops[k].b)
             }
-            i += SCANNED_KINDS
+            found &= found - 1
+        }
+        found = find_kinds(kinds + i, end - i, .data, .data)
+        while found != 0 {
+            k := i + u32(bits.trailing_zeros(found))
+            mark_object(c, r, code.ops[k].a)
+            found &= found - 1
+        }
+        i += SCANNED_KINDS
+    }
+}
+
+fn reach_all(c: *Checker, r: *Reach, all: bool) {
+    ir := &c.ir
+    r.funcs.resize(ir.funcs.len)
+    r.taken.resize(ir.funcs.len)
+    r.objects.resize(ir.objects.len)
+    if all {
+        for f in 0..ir.funcs.len {
+            mark_func(c, r, ir.funcs[f].decl)
+        }
+        for at in ir.objects {
+            mark_object(c, r, at)
         }
     }
-    todo.free()
+    for k in 0..ir.nexports {
+        mark_func(c, r, ir.callbacks[k])
+    }
+    mark_targets(c, r, ir.globals.ptr, ir.global_relocs)
+    while r.todo.len + r.todo_objects.len != 0 {
+        while r.todo.len != 0 {
+            reach_from(c, r, r.todo.pop())
+        }
+        while r.todo_objects.len != 0 {
+            k := r.todo_objects.pop()
+            first := lower_bound(ir.data_relocs, u64(ir.objects[k]))
+            end := lower_bound(ir.data_relocs, u64(object_end(ir, k)))
+            mark_targets(c, r, ir.data.ptr, ir.data_relocs[first..end])
+        }
+    }
 }
 
 fn first_op(code: *IrCode, f: *IrFunc, kind: IrKind) -> u32 {
@@ -97,11 +160,22 @@ fn line_token(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
     return code.lines[f.first_line + f.nlines - 1].token
 }
 
+fn reach_free(r: *Reach) {
+    r.funcs.free()
+    r.taken.free()
+    r.objects.free()
+    r.todo.free()
+    r.todo_objects.free()
+    r.moved.free()
+    r.data.free()
+    r.relocs.free()
+    r.globals.free()
+}
+
 @noinline fn reject_run_time_code(c: *Checker) {
     ir := &c.ir
     r := Reach.{}
-    r.funcs.resize(ir.funcs.len)
-    reach_funcs(c, &r)
+    reach_all(c, &r, false)
     for f in 0..ir.funcs.len {
         fn_ := &ir.funcs[f]
         if !r.funcs[f] or fn_.failed {
@@ -119,51 +193,7 @@ fn line_token(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
             report(c, file, line_token(&ir.code, fn_, at), .code_run_time)
         }
     }
-    r.funcs.free()
-}
-
-fn mark_object(live: []bool, todo: *[..]u32, k: u32) {
-    if !live[k] {
-        live[k] = true
-        todo.push(k)
-    }
-}
-
-fn reach_objects(c: *Checker, r: *Reach, live: []bool) {
-    ir := &c.ir
-    code := &ir.code
-    kinds := bitcast([*]u8, code.ops[0..].kind)
-    todo: [..]u32 = .[]
-    for f in 0..ir.funcs.len {
-        if !r.funcs[f] {
-            continue
-        }
-        i := ir.funcs[f].first
-        end := i + ir.funcs[f].count
-        while i < end {
-            found := find_kinds(kinds + i, end - i, .data, .data)
-            while found != 0 {
-                k := i + u32(bits.trailing_zeros(found))
-                mark_object(live, &todo, object_of(ir, code.ops[k].a))
-                found &= found - 1
-            }
-            i += SCANNED_KINDS
-        }
-    }
-    for slot in ir.global_relocs {
-        target := mem.unaligned_load(u64, ir.globals.ptr + slot)
-        mark_object(live, &todo, object_of(ir, u32(target)))
-    }
-    while todo.len != 0 {
-        k := todo.pop()
-        first := lower_bound(ir.data_relocs, u64(ir.objects[k]))
-        end := lower_bound(ir.data_relocs, u64(object_end(ir, k)))
-        for slot in ir.data_relocs[first..end] {
-            target := mem.unaligned_load(u64, ir.data.ptr + slot)
-            mark_object(live, &todo, object_of(ir, u32(target)))
-        }
-    }
-    todo.free()
+    reach_free(&r)
 }
 
 fn reach_offset(c: *Checker, r: *Reach, at: u32) -> u32 {
@@ -172,12 +202,16 @@ fn reach_offset(c: *Checker, r: *Reach, at: u32) -> u32 {
     return r.moved[k] + (at - c.ir.objects[k])
 }
 
-fn move_objects(c: *Checker, r: *Reach, live: []bool) {
+fn moved_word(c: *Checker, r: *Reach, word: u64) -> u64 {
+    return if slot_fn(word) != 0 then word else u64(reach_offset(c, r, u32(word)))
+}
+
+fn move_objects(c: *Checker, r: *Reach) {
     ir := &c.ir
     r.moved.reserve(ir.objects.len)
     at: u32 = 0
     for start, k in ir.objects {
-        if !live[k] {
+        if !r.objects[k] {
             r.moved.push_reserved(NO_SLOT)
             continue
         }
@@ -189,7 +223,7 @@ fn move_objects(c: *Checker, r: *Reach, live: []bool) {
 
     r.data.resize(at)
     for from, k in ir.objects {
-        if !live[k] {
+        if !r.objects[k] {
             continue
         }
         to := r.moved[k]
@@ -198,39 +232,21 @@ fn move_objects(c: *Checker, r: *Reach, live: []bool) {
         first := lower_bound(ir.data_relocs, u64(from))
         end := lower_bound(ir.data_relocs, u64(from + size))
         for slot in ir.data_relocs[first..end] {
-            target := mem.unaligned_load(u64, ir.data.ptr + slot)
-            mem.unaligned_store(r.data.ptr + (to + slot - from), u64(reach_offset(c, r, u32(target))))
+            word := mem.unaligned_load(u64, ir.data.ptr + slot)
+            mem.unaligned_store(r.data.ptr + (to + slot - from), moved_word(c, r, word))
             r.relocs.push(to + slot - from)
         }
     }
 
     r.globals.push_all(ir.globals)
     for slot in ir.global_relocs {
-        target := mem.unaligned_load(u64, ir.globals.ptr + slot)
-        mem.unaligned_store(r.globals.ptr + slot, u64(reach_offset(c, r, u32(target))))
+        word := mem.unaligned_load(u64, ir.globals.ptr + slot)
+        mem.unaligned_store(r.globals.ptr + slot, moved_word(c, r, word))
     }
 }
 
 fn reach_init(r: *Reach, c: *Checker, all: bool) {
     r.* = Reach.{}
-    r.funcs.resize(c.ir.funcs.len)
-    live: [..]bool = .[]
-    live.resize(c.ir.objects.len)
-    if all {
-        r.funcs[0..] = true
-        live[0..] = true
-    } else {
-        reach_funcs(c, r)
-        reach_objects(c, r, live)
-    }
-    move_objects(c, r, live)
-    live.free()
-}
-
-fn reach_free(r: *Reach) {
-    r.funcs.free()
-    r.moved.free()
-    r.data.free()
-    r.relocs.free()
-    r.globals.free()
+    reach_all(c, r, all)
+    move_objects(c, r)
 }

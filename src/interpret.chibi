@@ -320,11 +320,8 @@ fn eval_sync_data(e: *Evaluator) -> bool {
         e.memory[c.eval_copied..size] = ir.data[c.eval_copied..]
         c.eval_copied = size
     }
-    base := bitcast(u64, e.memory)
-    for slot in ir.data_relocs[c.eval_relocated..] {
-        at := e.memory + slot
-        mem.unaligned_store(at, mem.unaligned_load(u64, at) +% base)
-    }
+    fresh := ir.data_relocs[c.eval_relocated..]
+    ir_relocate(e.memory, fresh.ptr, u32(fresh.len), e.memory)
     c.eval_relocated = u32(ir.data_relocs.len)
     return true
 }
@@ -729,7 +726,8 @@ fn eval_grow_globals(e: *Evaluator) {
     data := bitcast(u64, e.memory)
     for slot in relocs[lower_bound(relocs, u64(at))..lower_bound(relocs, u64(at) + size)] {
         q := to + (slot - at)
-        mem.unaligned_store(q, mem.unaligned_load(u64, q) +% data)
+        word := mem.unaligned_load(u64, q)
+        mem.unaligned_store(q, if slot_fn(word) == 0 then word +% data else word)
     }
     return p
 }
@@ -858,6 +856,25 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
     return c.types[type].kind in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_ENUM, TYPE_PACKED, TYPE_POINTER, TYPE_MANY, TYPE_FN} and !check_is_int128(type) or is_nilable(c, type)
 }
 
+fn eval_holds_pointer(c: *Checker, type_in: TypeId, only_c_fns: bool) -> bool {
+    type := type_in
+    while is_array(c, type) {
+        type = TypeId(c.types[type].arg0)
+    }
+    if !is_struct(c, type) {
+        return is_c_fn(c, fn_part(c, type)) or !only_c_fns and (c.types[type].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_FN} or is_nilable(c, type))
+    }
+
+    decl := c.types[type].arg0
+    first := c.decls[decl].members
+    for k in first..first + c.decls[decl].member_count {
+        if eval_holds_pointer(c, c.members[k].type, only_c_fns) {
+            return true
+        }
+    }
+    return false
+}
+
 @noinline fn eval_call_real(e: *Evaluator, f: *EvalFunc, vals: [*]u64, fn_: TypeId, decl: u32, address_in: u64, list: [*]u32, out: *u64) -> u32 {
     c := e.c
     if (c.target[0] != TARGET_OS_HOST or c.target[1] != TARGET_ARCH_HOST) and !is_c_math(c, decl) {
@@ -883,10 +900,16 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
     for k in 0..n {
         at := list[1 + k]
         type := if k < params[0] then TypeId(params[1 + k]) else eval_operand_type(f, at)
-        if !eval_c_scalar(c, type) {
+        if !eval_c_scalar(c, type) or is_pointer(c, type) and eval_holds_pointer(c, TypeId(c.types[type].arg0), true) {
             return EVAL_C_SIGNATURE
         }
         v := eval_operand(f, vals, at)
+        if slot_fn(v) != 0 and fn_part(c, type) != .none {
+            failure := eval_callback(e, slot_fn(v), &v)
+            if failure != 0 {
+                return failure
+            }
+        }
         if eval_ty(c, type).float {
             if nd == EVAL_C_FLOATS {
                 return EVAL_C_SIGNATURE
@@ -1044,12 +1067,21 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
     return 0
 }
 
+fn eval_called(c: *Checker, word: u64) -> u32 {
+    decl := slot_fn(word)
+    return if c.decls[decl].body != NO_BODY then decl else 0
+}
+
 @noinline fn eval_call_value(e: *Evaluator, f: *EvalFunc, vals: [*]u64, a: u32, b: u32, out: *u64) -> u32 {
     address := eval_operand(f, vals, a)
     if address == 0 {
         return TRAP_NIL
     }
-    return eval_call_real(e, f, vals, eval_operand_type(f, a), 0, address, f.code.extra.ptr + f.first_extra + b, out)
+    type := eval_operand_type(f, a)
+    if slot_fn(address) != 0 {
+        return eval_call_c(e, f, vals, return_type(e.c, type), slot_fn(address), b, out)
+    }
+    return eval_call_real(e, f, vals, type, 0, address, f.code.extra.ptr + f.first_extra + b, out)
 }
 
 @noinline fn eval_enter(k: u32, x: [*]u64, d: [*]f64) -> u64 {
@@ -2415,16 +2447,21 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                     fail = b
                 }
             }
-            .call => {
-                if c.decls[a].func == 0 {
-                    need_body(c, a, c.decls[a].file, c.files[c.decls[a].file].nodes.tokens[c.decls[a].root])
+            .call, .call_value => {
+                called := if kind == .call then a else eval_called(c, eval_operand(f, vals, a))
+                if called == 0 {
+                    fail = eval_call_value(e, f, vals, a, b, &v)
+                    break sw
                 }
-                if c.decls[a].func == 0 or c.ir.funcs[c.decls[a].func - 1].failed {
+                if c.decls[called].func == 0 {
+                    need_body(c, called, c.decls[called].file, c.files[c.decls[called].file].nodes.tokens[c.decls[called].root])
+                }
+                if c.decls[called].func == 0 or c.ir.funcs[c.decls[called].func - 1].failed {
                     fail = EVAL_REPORTED
                     break sw
                 }
                 list := code.extra.ptr + f.first_extra + b
-                index := c.decls[a].func - 1
+                index := c.decls[called].func - 1
                 callee := eval_func(c, index)
                 callee_maps := eval_maps_of(e, index, &callee)
                 nargs := list[0]
@@ -2466,11 +2503,11 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             .call_c => {
                 fail = eval_call_c(e, f, vals, type, a, b, &v)
             }
-            .call_value => {
-                fail = eval_call_value(e, f, vals, a, b, &v)
-            }
             .callback => {
-                fail = eval_callback(e, b, &v)
+                v = SLOT_FN | SLOT_C | u64(b)
+            }
+            .function => {
+                v = SLOT_FN | u64(b)
             }
             .drop, .prefetch, .block, .loop, .nop => {}
             .ret => {
@@ -2643,25 +2680,6 @@ fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
     return failure
 }
 
-fn eval_holds_pointer(c: *Checker, type_in: TypeId) -> bool {
-    type := type_in
-    while is_array(c, type) {
-        type = TypeId(c.types[type].arg0)
-    }
-    if !is_struct(c, type) {
-        return c.types[type].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_FN} or is_nilable(c, type)
-    }
-
-    decl := c.types[type].arg0
-    first := c.decls[decl].members
-    for k in first..first + c.decls[decl].member_count {
-        if eval_holds_pointer(c, c.members[k].type) {
-            return true
-        }
-    }
-    return false
-}
-
 fn eval_keep_block(e: *Evaluator, k: u32, elem: TypeId) -> u64 {
     c := e.c
     if e.allocs[k].kept != 0 {
@@ -2678,7 +2696,7 @@ fn eval_keep_block(e: *Evaluator, k: u32, elem: TypeId) -> u64 {
     if size != 0 {
         c.ir.data[o:size] = bitcast([*]u8, e.allocs[k].at)[0:size]
     }
-    if elem != .none and eval_holds_pointer(c, elem) {
+    if elem != .none and eval_holds_pointer(c, elem, false) {
         step := check_type_size(c, elem)
         for j in 0..size / step {
             if !eval_keep(e, elem, u64(o) + j * step) {
@@ -2729,7 +2747,7 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
     t := &c.types
     if is_array(c, type) {
         elem := TypeId(t[type].arg0)
-        if !eval_holds_pointer(c, elem) {
+        if !eval_holds_pointer(c, elem, false) {
             return true
         }
         size := check_type_size(c, elem)
@@ -2746,7 +2764,7 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
             return eval_keep_growable(e, type, at)
         }
         if c.decls[decl].kind == DECL_UNION {
-            return !eval_holds_pointer(c, type)
+            return !eval_holds_pointer(c, type, false)
         }
         first := c.decls[decl].members
         for k in first..first + c.decls[decl].member_count {
@@ -2765,5 +2783,13 @@ fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
     if is_pointer(c, inner) {
         return eval_keep_word(e, at, 0, TypeId(t[inner].arg0))
     }
-    return t[inner].kind != TYPE_FN or mem.unaligned_load(u64, c.ir.data.ptr + at) == 0
+    word := if t[inner].kind == TYPE_FN then mem.unaligned_load(u64, c.ir.data.ptr + at) else 0
+    if word == 0 {
+        return true
+    }
+    if slot_fn(word) == 0 {
+        return false
+    }
+    add_reloc(&c.ir.data_relocs, u32(at))
+    return true
 }

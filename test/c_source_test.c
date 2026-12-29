@@ -188,9 +188,38 @@ static const char REACHED[] =
     "    return a + 1\n"
     "}\n"
     "\n"
+    "fn listed(a: int) -> int {\n"
+    "    return a + 2\n"
+    "}\n"
+    "\n"
+    "@cold fn rare(a: int) -> int {\n"
+    "    return a + 3\n"
+    "}\n"
+    "\n"
+    "@cold fn backed(a: int) -> int {\n"
+    "    return a + 4\n"
+    "}\n"
+    "\n"
+    "fn hooked(a: int) -> int {\n"
+    "    return a + 5\n"
+    "}\n"
+    "\n"
+    "fn given(a: int, b: ?int) -> int {\n"
+    "    return a + (b ?? 6)\n"
+    "}\n"
+    "\n"
+    "const STEPS := fn(int) -> int.[listed, rare]\n"
+    "const BACK := (extern fn(int) -> int).[backed]\n"
+    "const SPARE := fn(int) -> int.[unused]\n"
+    "hook: fn(int) -> int = hooked\n"
+    "\n"
+    "fn calls(f: fn(int, ?int) -> int, a: int) -> int {\n"
+    "    return f(a, nil) + hook(a) + STEPS[a](a) + BACK[a](a)\n"
+    "}\n"
+    "\n"
     "export fn reached(a: int) -> int {\n"
     "    s := \"kept_text\"\n"
-    "    return helper(a) + s.len\n"
+    "    return helper(a) + s.len + calls(given, a)\n"
     "}\n";
 
 TEST_CASE(writes_only_reached)
@@ -204,7 +233,18 @@ TEST_CASE(writes_only_reached)
     release(&p);
     fclose(out);
 
-    static const char *const want[] = { "w_reached(void *ctx", "w_helper(void *ctx", "kept_text" };
+    static const char *const want[] = {
+        "w_reached(void *ctx",
+        "w_helper(void *ctx",
+        "kept_text",
+        "\nCHIBI_FN int64_t w_listed(void *ctx, int64_t a)\n{",
+        "\nCHIBI_FN __attribute__((noinline, cold)) int64_t w_rare(void *ctx, int64_t a)\n{",
+        "\nCHIBI_FN CHIBI_COLD int64_t w_backed(void *ctx, int64_t a)\n{",
+        "\nCHIBI_FN int64_t w_hooked(void *ctx, int64_t a)\n{",
+        "\n    (const uint8_t *)w_listed,\n    (const uint8_t *)w_rare,\n    (const uint8_t *)chibi_w_adapter_backed,\n",
+        "\n    (const uint8_t *)w_hooked,\n",
+        "((int64_t (*)(void *, int64_t s0, int64_t s1, uint8_t))f)(ctx, a, 0, 0u)",
+    };
     static const char *const unwanted[] = { "w_count_rows", "w_unused", "alpha_row", "beta_row" };
     for (size_t k = 0; ok && k < sizeof want / sizeof want[0]; k++) {
         if (!strstr(text, want[k])) {
@@ -725,7 +765,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 835,
+    GRID_FUNCTIONS = 859,
 };
 
 typedef struct

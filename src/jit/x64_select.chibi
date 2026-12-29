@@ -2159,26 +2159,26 @@ fn move_words(e: *Emit, load: bool, type: TypeId, cls: u32, base: u32, offset: i
 
 
 
+@noinline fn entry_address(e: *Emit, i: u32, type: TypeId, decl: u32, n: *Native) {
+    d := result(e, i, e.info[type])
+    load_absolute(&e.as, d, bitcast(u64, n.entries + decl))
+}
+
 @noinline fn callback_address(e: *Emit, i: u32, type: TypeId, k: u32, decl: u32, n: *Native) {
     if e.c.decls[decl].body != NO_BODY {
         d := result(e, i, e.info[type])
         lea_absolute(&e.as, d, e.adapters!![k])
         return
     }
-    if n.entries[decl] == 0 and !bind_c(e, n, decl) {
-        return
+    if n.entries[decl] != 0 or bind_c(e, n, decl) {
+        entry_address(e, i, type, decl, n)
     }
-
-    d := result(e, i, e.info[type])
-    load_absolute(&e.as, d, bitcast(u64, n.entries + decl))
 }
 
 @noinline fn c_global_address(e: *Emit, i: u32, type: TypeId, decl: u32, n: *Native) {
-    if n.entries[decl] == 0 and !bind_c(e, n, decl) {
-        return
+    if n.entries[decl] != 0 or bind_c(e, n, decl) {
+        entry_address(e, i, type, decl, n)
     }
-    d := result(e, i, e.info[type])
-    load_absolute(&e.as, d, bitcast(u64, n.entries + decl))
 }
 
 fn plain_int(e: *Emit, type: TypeId) -> bool {
@@ -2496,7 +2496,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
 }
 
 @inline fn select_call(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32, n: *Native) {
-    ints: u32 = if kind == .call then FIRST_INT_ARG else 0
+    ints: u32 = if kind == .call then FIRST_INT_ARG else context_args(e, i)
     fn_ := callee_type(e, i)
     args := e.ir.extra.ptr + e.fn.first_extra + b
     plan := plan_of(e, fn_)

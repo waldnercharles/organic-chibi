@@ -438,6 +438,192 @@ static const char LITERALS_OUT[] =
     "1 2 9 1 2\n"
     "3 4 9 5 6\n";
 
+static const char FUNCTIONS_MAIN[] =
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "extern fn qsort(base: [*]int, n: u64, size: u64, compare: extern fn(*int, *int) -> i32)\n"
+    "extern fn strlen(s: cstring) -> u64\n"
+    "\n"
+    "const Unary := fn(int) -> int\n"
+    "const Order := extern fn(*int, *int) -> i32\n"
+    "\n"
+    "struct Body { x: f64, y: f64, vx: f64, vy: f64 }\n"
+    "\n"
+    "struct Rule {\n"
+    "    order: Order,\n"
+    "    run: Unary = twice,\n"
+    "    undo: ?Unary,\n"
+    "    size: ?extern fn(cstring) -> u64,\n"
+    "    move: fn(Body, f64) -> Body = fall,\n"
+    "}\n"
+    "\n"
+    "fn twice(x: int) -> int => x * 2\n"
+    "export fn thrice(x: int) -> int => x * 3\n"
+    "@cold fn rare(x: int) -> int {\n"
+    "    _ = say(\"rare %d\\n\", i32(x))\n"
+    "    return x - 1\n"
+    "}\n"
+    "@noinline fn slow(x: int) -> int => x + 100\n"
+    "fn up(a: *int, b: *int) -> i32 => i32(a.* > b.*) - i32(a.* < b.*)\n"
+    "fn down(a: *int, b: *int) -> i32 => up(b, a)\n"
+    "fn fall(b_in: Body, dt: f64) -> Body {\n"
+    "    b := b_in\n"
+    "    b.vy -= 10.0 * dt\n"
+    "    b.y += b.vy * dt\n"
+    "    return b\n"
+    "}\n"
+    "fn slide(b: Body, dt: f64) -> Body => .{ b.x + b.vx * dt, b.y, b.vx * 0.5, b.vy }\n"
+    "fn half(x: int) -> !int => if x & 1 != 0 then error.Odd else x / 2\n"
+    "fn small(x: ?int, low: f32) -> ?int => if x != nil and f32(x ?? 0) < low then nil else x\n"
+    "\n"
+    "const RULES := Rule.[\n"
+    "    .{ .order = down, .undo = nil, .size = strlen },\n"
+    "    .{ .order = up, .run = rare, .undo = thrice, .size = nil, .move = slide },\n"
+    "]\n"
+    "const OPS := Unary.[twice, thrice, rare, slow]\n"
+    "\n"
+    "fn pick(k: int) -> Unary => OPS[k]\n"
+    "fn made() -> [4]Unary {\n"
+    "    t: [4]Unary = .[slow, slow, slow, slow]\n"
+    "    for i in 0..4 {\n"
+    "        t[i] = pick(3 - i)\n"
+    "    }\n"
+    "    return t\n"
+    "}\n"
+    "fn sorted(k: int) -> [5]int {\n"
+    "    xs := int.[4, 1, 5, 3, 2]\n"
+    "    qsort(xs[0..].ptr, 5, 8, RULES[k].order)\n"
+    "    return xs\n"
+    "}\n"
+    "fn chain(fs: []Unary, x_in: int) -> int {\n"
+    "    x := x_in\n"
+    "    a, b, c, d, e := x + 1, x + 2, x + 3, x + 4, x + 5\n"
+    "    for f in fs {\n"
+    "        x = f(x) + a * b - c * d + e\n"
+    "    }\n"
+    "    return x\n"
+    "}\n"
+    "\n"
+    "const MADE := made()\n"
+    "const DOWN := sorted(0)\n"
+    "const LENGTH := RULES[0].size!!(\"seven\")\n"
+    "current := pick(1)\n"
+    "rule := RULES[1]\n"
+    "\n"
+    "fn swap(k: int) {\n"
+    "    current = MADE[k]\n"
+    "    rule.undo = if k > 1 then nil else current\n"
+    "}\n"
+    "\n"
+    "_ = say(\"%d %d %d\\n\", i32(MADE[3](5)), i32(MADE[2](5)), i32(MADE[0](5)))\n"
+    "_ = say(\"%d %d %d %d\\n\", i32(DOWN[0]), i32(DOWN[4]), i32(sorted(1)[0]), i32(LENGTH))\n"
+    "_ = say(\"%d\\n\", i32(chain(OPS[0..], 3)))\n"
+    "_ = say(\"%d %d\\n\", i32(current(7)), i32(rule.undo == thrice))\n"
+    "swap(0)\n"
+    "_ = say(\"%d %d\\n\", i32(current(7)), i32((rule.undo ?? twice)(1)))\n"
+    "swap(2)\n"
+    "_ = say(\"%d %d\\n\", i32(current(7)), i32((rule.undo ?? twice)(1)))\n"
+    "for r in RULES {\n"
+    "    b := Body.{ 1.0, 2.0, 3.0, 4.0 }\n"
+    "    c := r.move(r.move(b, 0.5), 0.5)\n"
+    "    _ = say(\"%d: %g %g %g %g, %g\\n\", i32(r.run(8)), c.x, c.y, c.vx, c.vy, b.x + b.vy)\n"
+    "}\n"
+    "f: fn(?int, f32) -> ?int = small\n"
+    "g: fn(int) -> error!int = half\n"
+    "_ = say(\"%d %d %d\\n\", i32(f(3, 2.5) ?? -1), i32(f(2, 2.5) ?? -1), i32(f(nil, 2.5) ?? -1))\n"
+    "_ = say(\"%d %d\\n\", i32(g(8) catch -1), i32(g(7) catch e => (if e == error.Odd then -2 else -3)))\n";
+
+static const char FUNCTIONS_OUT[] =
+    "10 15 105\n"
+    "5 1 1 5\n"
+    "rare -38\n"
+    "33\n"
+    "21 1\n"
+    "107 101\n"
+    "21 2\n"
+    "16: 1 -1.5 3 -6, 5\n"
+    "rare 8\n"
+    "7: 3.25 2 0.75 4, 5\n"
+    "3 -1 -1\n"
+    "4 -2\n";
+
+static const char FUNCTIONS_KEPT[] =
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "extern \"qsort\" fn sort_maybe(base: [*]int, n: u64, size: u64, compare: ?extern fn(*int, *int) -> i32)\n"
+    "extern \"bcmp\" fn differ(a: *Box, b: *Box, n: u64) -> i32\n"
+    "extern fn strlen(s: cstring) -> u64\n"
+    "extern fn labs(x: int) -> int\n"
+    "\n"
+    "const Order := extern fn(*int, *int) -> i32\n"
+    "\n"
+    "struct Box { at: ?*int, n: int }\n"
+    "\n"
+    "struct Hooks { order: Order, size: extern fn(cstring) -> u64, all: []Order }\n"
+    "\n"
+    "fn up(a: *int, b: *int) -> i32 => i32(a.* > b.*) - i32(a.* < b.*)\n"
+    "fn down(a: *int, b: *int) -> i32 => up(b, a)\n"
+    "fn near(a: *int, b: *int) -> i32 => up(a, b)\n"
+    "fn sorted(order: Order) -> [5]int {\n"
+    "    xs := int.[4, 1, 5, 3, 2]\n"
+    "    sort_maybe(xs[0..].ptr, 5, 8, order)\n"
+    "    return xs\n"
+    "}\n"
+    "fn orders(k: int) -> [2]Order => if k > 0 then .[down, near] else .[near, down]\n"
+    "fn hooks(k: int) -> Hooks {\n"
+    "    all: [..]Order = .[]\n"
+    "    for i in 0..k {\n"
+    "        all.push(if i & 1 == 0 then down else near)\n"
+    "    }\n"
+    "    return .{ .order = down, .size = strlen, .all = all[0..] }\n"
+    "}\n"
+    "fn boxes(k: int) -> int {\n"
+    "    a := Box.{ nil, k }\n"
+    "    b := Box.{ nil, 4 }\n"
+    "    return int(differ(&a, &b, sizeof(Box)) != 0)\n"
+    "}\n"
+    "\n"
+    "const FIRST := sorted(down)\n"
+    "const ORDERS := orders(1)\n"
+    "const HOOKS := hooks(3)\n"
+    "const BOXES := boxes(4) * 10 + boxes(5)\n"
+    "const SIGNS := (extern fn(int) -> int).[labs, twice]\n"
+    "const TWO: [2]int = .[1, 2]\n"
+    "const FOUR: [4]int = .[1, 2, 3, 4]\n"
+    "\n"
+    "fn unknown(f: ?fn([2]int, [4]int) -> [3]i8, g: ?fn([5]i8) -> [6]i8, xs: *[5]i8) -> int {\n"
+    "    n := 0\n"
+    "    if f != nil { n += int(f(TWO, FOUR)[1]) }\n"
+    "    if g != nil { n += int(g(xs.*)[2]) }\n"
+    "    return n\n"
+    "}\n"
+    "fn spread(xs: [2]int, ys: [4]int) -> [3]i8 => .[i8(xs[1]), i8(ys[3] + xs[0]), 9]\n"
+    "\n"
+    "fn both(c: bool, h: extern fn(cstring) -> u64) -> u64 {\n"
+    "    a := if c then strlen else h\n"
+    "    b := if c then h else count\n"
+    "    return a(\"four\") * 10 + b(\"three\")\n"
+    "}\n"
+    "fn count(s: cstring) -> u64 => 7\n"
+    "fn twice(x: int) -> int => x * 2\n"
+    "\n"
+    "xs: [5]i8 = 1\n"
+    "_ = say(\"%d %d %d\\n\", i32(FIRST[0]), i32(sorted(ORDERS[0])[1]), i32(sorted(ORDERS[1])[1]))\n"
+    "_ = say(\"%d %d %d\\n\", i32(sorted(HOOKS.order)[4]), i32(HOOKS.size(\"nine!\")), i32(HOOKS.all.len))\n"
+    "for order in HOOKS.all {\n"
+    "    _ = say(\"%d \", i32(sorted(order)[0]))\n"
+    "}\n"
+    "_ = say(\"%d\\n\", i32(BOXES))\n"
+    "_ = say(\"%d %d\\n\", i32(unknown(nil, nil, &xs)), i32(unknown(spread, nil, &xs)))\n"
+    "_ = say(\"%d %d\\n\", i32(both(true, count)), i32(both(false, strlen)))\n"
+    "_ = say(\"%d %d\\n\", i32(SIGNS[0](-3)), i32(SIGNS[1](4)))\n";
+
+static const char FUNCTIONS_KEPT_OUT[] =
+    "5 4 2\n"
+    "1 5 3\n"
+    "5 1 5 1\n"
+    "0 5\n"
+    "47 47\n"
+    "3 8\n";
+
 static const char MATH_H_MAIN[] =
     "extern fn printf(format: cstring, ..) -> i32\n"
     "\n"
@@ -1877,7 +2063,6 @@ static const BadImport BAD_IMPORTS[] = {
       "const sh := import(\"shapes.h\", .prefix = \"sh_\")\n_ = sh.SH_GONE\n_ = sh.SH_CALL\n_ = sh.SH_TEMP\n_ = sh.SH_HAS_BOTH\n_ = sh.SH_STR\n_ = sh.SH_LOG\n_ = sh.SH_SWAP\n"
       "_ = sh.SH_BUMP\n_ = sh.SH_AS\n_ = sh.SH_LENGTH\n_ = sh.SH_PAIRS\n_ = sh.SH_MARK\n_ = sh.SH_MUST\n_ = sh.SH_DEEP_96\n_ = sh.SH_OPEN\n_ = sh.SH_FIELD\n_ = sh.SH_KIND_OF\n",
       "%1$s/macros.chibi:2:8: `SH_GONE` can't be imported from C yet: it expands to `SH_GONE_renamed`, which isn't declared\n"
-      "%1$s/macros.chibi:3:8: `SH_CALL` is a function; call it with `SH_CALL()`\n"
       "%1$s/macros.chibi:4:8: the package `sh` has no member `SH_TEMP`\n"
       "%1$s/macros.chibi:5:8: `SH_HAS_BOTH` can't be imported from C yet: it is a macro that uses the text of its argument\n"
       "%1$s/macros.chibi:6:8: `SH_STR` can't be imported from C yet: it is a macro that uses the text of its argument\n"
@@ -2325,6 +2510,39 @@ TEST_CASE(passes_literals)
     ok = ok && runs_to((char *[]){ program, NULL }, LITERALS_OUT, 0, 0);
 
     static const char *const files[] = { "literals.chibi", "literals" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
+TEST_CASE(passes_functions)
+{
+    static const char *const PROGRAMS[][2] = {
+        { FUNCTIONS_MAIN, FUNCTIONS_OUT },
+        { FUNCTIONS_KEPT, FUNCTIONS_KEPT_OUT },
+    };
+    static char *const FLAGS[] = { "-O0", "-O2" };
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], program[64];
+    snprintf(source, sizeof source, "%s/functions.chibi", dir);
+    snprintf(program, sizeof program, "%s/functions", dir);
+    bool ok = true;
+    for (size_t k = 0; ok && k < sizeof PROGRAMS / sizeof PROGRAMS[0]; k++) {
+        const char *want = PROGRAMS[k][1];
+        ok = write_file(dir, "functions.chibi", PROGRAMS[k][0]);
+        ok = ok && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, want, 0, 0);
+        for (size_t f = 0; ok && f < sizeof FLAGS / sizeof FLAGS[0]; f++) {
+            ok = drives_to((char *[]){ "chibi", "build", source, "-o", program, "--", FLAGS[f], NULL }, 0, "", "");
+            ok = ok && runs_to((char *[]){ program, NULL }, want, 0, 0);
+        }
+        ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", source, "-o", program, NULL }, 0, "", "");
+        ok = ok && runs_to((char *[]){ program, NULL }, want, 0, 0);
+    }
+
+    static const char *const files[] = { "functions.chibi", "functions" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;
@@ -3052,6 +3270,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(runs_programs);
     RUN_TEST_CASE(calls_math_functions);
     RUN_TEST_CASE(passes_literals);
+    RUN_TEST_CASE(passes_functions);
     RUN_TEST_CASE(traps_on_caller_lines);
     RUN_TEST_CASE(keeps_values_over_cold_calls);
     RUN_TEST_CASE(traps_on_constant_writes);

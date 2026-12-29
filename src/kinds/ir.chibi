@@ -84,6 +84,7 @@ const IR_ROWS := IrRow.[
     .{ .name = "global" },
     .{ .name = "c_global" },
     .{ .name = "callback" },
+    .{ .name = "function" },
     .{ .name = "call", .uses = USES_ARGS },
     .{ .name = "call_c", .uses = USES_ARGS },
     .{ .name = "call_value", .uses = USES_A | USES_ARGS },

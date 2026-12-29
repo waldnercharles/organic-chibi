@@ -53,6 +53,8 @@ typedef struct
     int operand_types;
     bool dollar_params;
     bool growable;
+    int unnamed_param;
+    bool in_pattern;
 } Parser;
 
 int parser_parse(Parser *p, Tokens tokens, int ntokens, Nodes out);

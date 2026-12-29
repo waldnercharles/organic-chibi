@@ -1,17 +1,21 @@
 # Function values
 
-Written 2026-12-28 for the owner's review. The roadmap's step lets a local, a parameter or a field hold a chibi function, and lets a function literal stand anywhere a value goes, as in `sort(names, fn(a, b) => a < b)` (owner, 2026-12-07: "Yes, absolutely."). This sheet asks two questions and lists the rules that follow from earlier decisions. Only the first step is built: structs over 16 bytes go by address (section 8).
+Written 2026-12-28 for the owner's review. The roadmap's step lets a local, a parameter or a field hold a chibi function, and lets a function literal stand anywhere a value goes, as in `sort(names, fn(a, b) => a < b)` (owner, 2026-12-07: "Yes, absolutely."). This sheet asks two questions and lists the rules that follow from earlier decisions.
+
+**Decided 2026-12-29 (owner):** question 1 is B, "At least B. C also seems tempting. Is it more powerful than B?", and question 2 is B, "Yes, agreed". The sheet had recommended A for question 1. C comes as a second kind of function type after B works, with options and cases from the game first (section 4).
+
+**Built so far:** structs over 16 bytes go by address (section 8), and functions are values in every place that holds one (section 9). Literals, `$` parameters that take a function and the dot-call error follow.
 
 ## 1. The questions in short
 
-| Question | Options | Recommendation |
-|---|---|---|
-| 1. May a function literal use the locals around it? | **A.** No. A function takes what it needs as parameters, and a value is one pointer. **B.** Only in a literal passed to a `$` parameter, which can't be stored. **C.** Yes, by copying the locals it lists; a value is two pointers and something must free the copies. | **A.** B can follow later without breaking a program. |
-| 2. May a literal leave out its parameters' types where the place already gives them? | **A.** No: `fn(a: string, b: string) -> bool => a < b`. **B.** Yes: `fn(a, b) => a < b`. | **B.** |
+| Question | Options | Recommendation | Decided |
+|---|---|---|---|
+| 1. May a function literal use the locals around it? | **A.** No. A function takes what it needs as parameters, and a value is one pointer. **B.** Only in a literal passed to a `$` parameter, which can't be stored. **C.** Yes, by copying the locals it lists; a value is two pointers and something must free the copies. | **A.** B can follow later without breaking a program. | **B**, and options for C later. |
+| 2. May a literal leave out its parameters' types where the place already gives them? | **A.** No: `fn(a: string, b: string) -> bool => a < b`. **B.** Yes: `fn(a, b) => a < b`. | **B.** | **B.** |
 
-## 2. What works today
+## 2. What worked before this step
 
-Tried with small programs on e3fdf17:
+Tried with small programs on e3fdf17, 2026-12-28:
 
 - A chibi function converts to an `extern fn(…)` type by its name, as an argument, a field, a local with a type or a `return`. The value can be called, compared and made optional. The call goes through an adapter with C's convention and gives the function a default context, not the caller's.
 - A chibi `fn(…)` type can't hold anything. `f := twice`, `f: fn(int) -> int = twice` and a parameter `f: fn(int) -> int` are errors.
@@ -96,6 +100,8 @@ after(2.0, fn[id]() { kill(id) })
 
 **Recommendation: A.** It adds no memory rule and no second kind of function, `data` is checked rather than cast, and loops have `code` parameters. The part of B that matters for speed, `$` parameters that take a function, comes with A. What stays awkward with A: a caller with three locals writes a struct for them, and a stored callback keeps its data in a field beside it. If that hurts in the game, B adds locals to literals without changing a program that compiles.
 
+**Decided 2026-12-29: B** (owner: "At least B. C also seems tempting. Is it more powerful than B?"). Neither contains the other. B reads and writes the caller's own locals and ends with the call; C keeps copies and can be called later, but a change to a copy doesn't reach the caller. C will come as its own type, so that a plain `fn` stays one pointer. Claude prefers a type that says how much room the copies get, `run: fn[16]()`, because then nothing needs freeing. The options follow once B works.
+
 ## 5. Question 2: may a literal leave out its parameters' types?
 
 ```rust
@@ -113,6 +119,8 @@ sort(names, fn(a, b) => a < b)                           // B
 - In `map(xs, fn(x) => x.hp)` with `fn map(xs: []$T, f: fn(x: T) -> $U)`, the body gives `U`.
 
 **Recommendation: B.** Go's designers put it this way after eight years: "users primarily want to not repeat the parameter types. This would provide most bang for the buck. Everything else is gravy" ([comment](https://github.com/golang/go/issues/21498#issuecomment-2941432763)).
+
+**Decided 2026-12-29: B** (owner: "Yes, agreed").
 
 ## 6. Rules that follow, open to the owner's change
 
@@ -215,14 +223,77 @@ The loop takes 0.8 ns per sphere with the copy, as before this step, and 1.3 ns 
 
 **One limit is gone.** A callback from C that takes structs of several KB was an error in `chibi run` on x86-64 and works now.
 
-## 9. Order of work
+## 9. Functions as values: built 2026-12-29
+
+```chibi
+struct Enemy {
+    hp: i32,
+    mood: Mood,
+    on_hit: ?fn(e: *Enemy, damage: i32),
+}
+
+const THINK := fn(e: *Enemy).[ idle, chase, flee ]
+
+fn hit(e: *Enemy, damage: i32) {
+    e.hp -= damage
+    if e.on_hit != nil { e.on_hit(e, damage) }
+}
+
+fn area(w: f32, h: f32) -> f32 => w * h
+fn area(r: f32) -> f32 => r * r * PI
+
+fn bigger(a: $T, b: T) -> T => if a > b then a else b
+fn apply(f: fn(a: int, b: int) -> int, x: int) -> int => f(x, 10)
+
+e := Enemy.{ .hp = 10, .mood = .chase, .on_hit = shout }
+THINK[int(e.mood)](&e)
+
+measure: fn(r: f32) -> f32 = area
+most := apply(bigger, 4)
+pick := if e.hp > 5 then chase else flee
+pick(&e)
+```
+
+Locals, parameters, fields, globals, constants, tables, `[..]T`, `@soa` columns, defaults and results hold functions, in `chibi run`, in C builds and at compile time. A value is one pointer, 8 bytes, and so is `?fn(…)`.
+
+**The type.** `fn(e: *Enemy, damage: i32)` and `fn(*Enemy, i32)` are one type.
+
+- A `..int` parameter counts as the `[]int` it is inside the function.
+- Defaults and the names of results aren't part of the type, so a call through a value writes every argument.
+- `==` and `!=` compare which function it is. `switch` on a function is an error.
+
+**The name is the value.** `&twice` is an error that says so. `x: int = seven` and `seven + 1` say "`seven` is a function; call it with `seven()`".
+
+**Overloaded and generic names** need a type to pick from. The place gives it, or else the other side of `??`, `==` or `!=`: `maybe ?? area`, `measure == area`. The parameter types must be exactly the same, and the error lists the candidates. `f := area` is an error.
+
+**Errors.** A function type names its errors, `fn(x: int) -> error.{ Small }!int`, or takes any, `fn(x: int) -> error!int`; `fn(x: int) -> !int` is an error, because a type has no body to infer them from (the errors row of 2026-11-10). A function fits if the type's set holds all its errors, also when the program chooses it while running. A function that can't fail doesn't fit a type that can, because the caller would read an error that the function never wrote. Write a function that calls it.
+
+**C.** A chibi function's name fits an `extern fn(…)` type, as before. A value chosen at run time doesn't, and a C function doesn't fit a chibi `fn(…)`, because it takes no context; each error names the way around. Where one arm of an `if` or `switch` names a chibi function and another holds a C pointer, the result is the C pointer's type.
+
+**Outside a function,** a constant can hold a function or a table of them, and calling one there runs it at compile time: `const AREA := MEASURE[1](2.0)`. Defaults, array lengths and enum values need `$` before the call, `[$slots(4)]int`.
+
+**Reading a type where a body could follow.** In the head of an `if`, `while`, `for` or `switch`, the `{` after `fn(…)` starts the block, and in the patterns of a `switch` `fn(int) => …` is a type and its arm. A literal there needs parentheses.
+
+**The compiler's own speed.** Compiling the compiler to C takes 0.08% fewer instructions, and over 20 shuffled function orders the four phases of the benchmark take as many cycles as before (−0.03% ± 0.13%). A first version tested constants for a function's name inside `operand_ir`, which every operand goes through, and checking took 1.3% more cycles. Constants have a function of their own now.
+
+**What it doesn't do:**
+
+- `m ?? (if c then twice else area)` with an overloaded or generic `area` needs a type on the place, as a struct literal does there.
+- `THINK[1](&e)`, with a constant index, stays a call through the table in `chibi run`. GCC and clang turn it into a direct call.
+- `bitcast(u64, twice)` in compile-time code gives a number that means nothing in the program.
+- A function that returns `code`, used as a run-time value, is reported at its `$code` and not where it is used.
+
+## 10. Order of work
 
 1. Structs over 16 bytes by address: built (section 8).
-2. After the answers: function values, literals, tables, `$` parameters and the dot-call error.
-3. The refactor: a generic `sort` in place of the compiler's eight `qsort` calls and their casts.
-4. The context holds an allocator, and `[..]T` uses it (owner, 2026-12-09). What else it holds comes as options.
+2. Functions as values: built (section 9).
+3. Literals that take their parameters' types from the place, `$` parameters that take a function, and the dot-call error.
+4. Literals passed to a `$` parameter use the caller's locals (option B of section 4).
+5. Options for functions that keep copies (option C), with cases from the game.
+6. The refactor: a generic `sort` in place of the compiler's eight `qsort` calls and their casts.
+7. The context holds an allocator, and `[..]T` uses it (owner, 2026-12-09). What else it holds comes as options.
 
-## 10. Not verified
+## 11. Not verified
 
 - Jai's behaviour comes from community sources.
 - The Nim and V cells marked "not checked here", and the last column for Swift, D and Kotlin, which is from memory.

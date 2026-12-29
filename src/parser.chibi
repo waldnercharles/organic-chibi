@@ -24,6 +24,8 @@ struct Parser {
     operand_types: i32,
     dollar_params: bool,
     growable: bool,
+    unnamed_param: i32,
+    in_pattern: bool,
 }
 
 struct BinaryOp {
@@ -815,6 +817,11 @@ fn starts_results(p: *Parser) -> bool {
     return p.tokens.kinds[p.pos] == .lparen and p.tokens.kinds[p.pos + 1] == .ident and p.tokens.kinds[p.pos + 2] == .colon
 }
 
+@cold fn refuse_range(p: *Parser, named: bool) {
+    listed := !named and p.tokens.kinds[p.pos + 1] != .rparen
+    parser_fail(p, if listed then "a function type takes a `..` list as a slice, as in `[]int`" else "only an `extern fn` can end with `..`")
+}
+
 fn parse_fn_type(p: *Parser, variadic: bool) {
     pos_old := p.pos
     p.pos += 1
@@ -830,7 +837,7 @@ fn parse_fn_type(p: *Parser, variadic: bool) {
     while p.tokens.kinds[p.pos] != .rparen {
         if p.tokens.kinds[p.pos] == .range {
             if !variadic {
-                parser_fail(p, "only an `extern fn` can end with `..`")
+                refuse_range(p, false)
                 return
             }
             if p.tokens.kinds[p.pos + 1] != .rparen {
@@ -1557,6 +1564,19 @@ fn leaves_arm(kind: TokenKind) -> bool {
     return kind in .{.lbrace, .return, .break, .continue}
 }
 
+fn parse_patterns(p: *Parser) {
+    in_pattern := p.in_pattern
+    p.in_pattern = true
+    while true {
+        parse_range(p)
+        if p.tokens.kinds[p.pos] != .comma {
+            break
+        }
+        p.pos += 1
+    }
+    p.in_pattern = in_pattern
+}
+
 fn parse_switch(p: *Parser, value: bool) -> void {
     if !descend(p) {
         return
@@ -1582,13 +1602,7 @@ fn parse_switch(p: *Parser, value: bool) -> void {
     p.brackets = 0
     while p.tokens.kinds[p.pos] != .rbrace and p.tokens.kinds[p.pos] != .eof {
         parser_emit(p, .case_start, p.pos)
-        while true {
-            parse_range(p)
-            if p.tokens.kinds[p.pos] != .comma {
-                break
-            }
-            p.pos += 1
-        }
+        parse_patterns(p)
 
         arrow := p.pos
         if p.tokens.kinds[arrow] != .fat_arrow {
@@ -1700,13 +1714,7 @@ fn parse_comptime_switch(p: *Parser, top: bool, within: NodeKind) -> void {
     p.brackets = 0
     while p.tokens.kinds[p.pos] != .rbrace and p.tokens.kinds[p.pos] != .eof {
         parser_emit(p, .comptime_case, p.pos)
-        while true {
-            parse_range(p)
-            if p.tokens.kinds[p.pos] != .comma {
-                break
-            }
-            p.pos += 1
-        }
+        parse_patterns(p)
 
         arrow := p.pos
         if p.tokens.kinds[arrow] != .fat_arrow {
@@ -1803,11 +1811,16 @@ fn parse_defer(p: *Parser) -> void {
     return !p.error
 }
 
-fn parse_params(p: *Parser, variadic: bool) {
+fn is_unnamed_param(p: *Parser) -> bool {
+    kinds := p.tokens.kinds + p.pos
+    return if kinds[0] == .ident then kinds[1] in .{.period, .lparen, .not} else kinds[0] in .{.star, .lbrack, .question, .or_else, .fn, .extern, .lparen, .not, .at}
+}
+
+fn parse_params(p: *Parser, named: bool, variadic: bool) {
     while p.tokens.kinds[p.pos] != .rparen {
         if p.tokens.kinds[p.pos] == .range {
             if !variadic {
-                parser_fail(p, "only an `extern fn` can end with `..`")
+                refuse_range(p, named)
                 return
             }
             if p.tokens.kinds[p.pos + 1] != .rparen {
@@ -1818,6 +1831,15 @@ fn parse_params(p: *Parser, variadic: bool) {
             p.pos += 1
             parser_emit(p, .variadic, pos_old)
             return
+        }
+        if !named and is_unnamed_param(p) {
+            p.unnamed_param = if p.unnamed_param == 0 then p.pos else p.unnamed_param
+            parse_type(p)
+            if p.tokens.kinds[p.pos] != .comma {
+                return
+            }
+            p.pos += 1
+            continue
         }
         if p.tokens.kinds[p.pos] != .ident {
             if variadic and p.tokens.kinds[p.pos] == .dollar {
@@ -1905,7 +1927,7 @@ fn parse_signature(p: *Parser, named: bool, variadic: bool) -> i32 {
     }
     p.pos += 1
     p.brackets += 1
-    parse_params(p, variadic)
+    parse_params(p, named, variadic)
     p.brackets -= 1
     if p.tokens.kinds[p.pos] != .rparen {
         parser_fail(p, "expected `,` or `)`")
@@ -1927,13 +1949,87 @@ fn parse_signature(p: *Parser, named: bool, variadic: bool) -> i32 {
     return close
 }
 
+@noinline fn end_fn_type(p: *Parser, first: i32, open: i32) {
+    depth := 0
+    for k in first + 1..p.count {
+        kind := p.out.kinds[k]
+        depth += int(kind == .fn_start) - int(kind in .{.fn_type, .fn_literal})
+        if depth != 0 {
+            continue
+        }
+        if kind in .{.param_init, .param_type_init, .rest_type, .comptime_param, .results} {
+            parser_fail(p, "expected `{` or `=>`")
+            return
+        }
+        if kind == .param {
+            p.out.kinds[k] = .name
+        }
+    }
+    parser_emit(p, .fn_type, open)
+    p.depth -= 1
+    parse_postfix(p)
+}
+
+@noinline fn starts_block(p: *Parser, fn_: i32, next: TokenKind) -> bool {
+    if next == .fat_arrow {
+        return p.in_pattern
+    }
+    kinds := p.tokens.kinds
+    depth := 0
+    k := fn_
+    while k > 0 {
+        k -= 1
+        if kinds[k] in .{.rparen, .rbrack, .rbrace} {
+            depth += 1
+        } else if kinds[k] in .{.lparen, .lbrack, .lbrace} {
+            if depth == 0 {
+                return false
+            }
+            depth -= 1
+        } else if depth == 0 {
+            if kinds[k] in .{.if, .while, .for, .switch} {
+                return true
+            }
+            if kinds[k] in .{.then, .else, .dassign, .eq, .return, .fat_arrow, .comma, .semi} {
+                return false
+            }
+        }
+    }
+    return false
+}
+
+@noinline fn parse_literal_signature(p: *Parser) -> i32 {
+    open := p.pos + 1
+    first := p.count
+    outer := p.unnamed_param
+    p.unnamed_param = 0
+    close := parse_signature(p, false, false)
+    unnamed := p.unnamed_param
+    p.unnamed_param = outer
+    if close < 0 {
+        return -1
+    }
+
+    kind := p.tokens.kinds[p.pos]
+    if kind != .lbrace and kind != .fat_arrow or p.brackets == 0 and starts_block(p, open - 1, kind) {
+        end_fn_type(p, first, open)
+        return -1
+    }
+    if unnamed != 0 {
+        p.pos = unnamed
+        parser_fail(p, "expected a parameter name")
+        return -1
+    }
+    return close
+}
+
 fn parse_function(p: *Parser, named: bool) {
     if !descend(p) {
         return
     }
 
     name := p.pos + 1
-    close := parse_signature(p, named, false)
+    close := if named then parse_signature(p, true, false) else parse_literal_signature(p)
     if close < 0 {
         return
     }
@@ -1941,7 +2037,7 @@ fn parse_function(p: *Parser, named: bool) {
     body := p.pos
     kind := p.tokens.kinds[body]
     if kind != .lbrace and kind != .fat_arrow {
-        if !named or kind != .ident or NameId(p.tokens.ids[body]) != .where {
+        if kind != .ident or NameId(p.tokens.ids[body]) != .where {
             parser_fail(p, "expected `{` or `=>`")
             return
         }

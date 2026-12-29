@@ -1,4 +1,5 @@
 import "std/bits"
+import "std/mem"
 
 const CONVENTION_APPLE := 1
 
@@ -408,6 +409,11 @@ fn callee_type(e: *Emit, i: u32) -> TypeId {
     return if a & IR_CONST then e.ir.consts[e.fn.first_const + (a & ~u32(IR_CONST))].type else e.ir.ops[e.fn.first + a].type
 }
 
+fn context_args(e: *Emit, i: u32) -> u32 {
+    kind := e.ir.ops[e.fn.first + i].kind
+    return if kind == .call or kind == .call_value and e.c.types[callee_type(e, i)].arg1 & FN_C_CALL == 0 then FIRST_INT_ARG else 0
+}
+
 fn operand_info(e: *Emit, x: u32) -> Info {
     if x & IR_CONST {
         return e.info[e.ir.consts[e.fn.first_const + (x & ~u32(IR_CONST))].type]
@@ -627,7 +633,7 @@ fn result(e: *Emit, v: u32, info: Info) -> u5 {
             return 0
         } else if ALIAS_ARGUMENTS != 0 and kind in .call..=.call_value {
             args := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[at].b
-            ints: u32 = if kind == .call then FIRST_INT_ARG else 0
+            ints := context_args(e, v + 1)
             fl := jit_is_float(info)
             same := if fl then 0 else ints
             j: u32 = 1
@@ -1500,6 +1506,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 .callback => {
                     callback_address(e, i, type, a, b, n)
                 }
+                .function => {
+                    entry_address(e, i, type, b, n)
+                }
                 .load_at => {
                     select_load_at(e, i, type, a)
                 }
@@ -1746,6 +1755,22 @@ fn write_symfile(arg: *u8) {
     free(bitcast(?[*]u8, job))
 }
 
+fn place_functions(e: *Emit, n: *Native, image: [*]u8, relocs: []u32) {
+    for slot in relocs {
+        word := mem.unaligned_load(u64, image + slot)
+        decl := slot_fn(word)
+        if decl == 0 {
+            continue
+        }
+        d := e.c.decls[decl]
+        if d.body == NO_BODY and n.entries[decl] == 0 and !bind_c(e, n, decl) {
+            return
+        }
+        adapted := word & SLOT_C != 0 and d.body != NO_BODY
+        mem.unaligned_store(image + slot, if adapted then e.adapters!![d.value - 1] else n.entries[decl])
+    }
+}
+
 export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
     ir := &c.ir
     units: u64 = 0
@@ -1843,6 +1868,12 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
         used += u64(here(&e.as))
         assert(used <= units)
         f += 1
+    }
+    if !e.as.error {
+        place_functions(&e, n, n.data, ir.data_relocs)
+    }
+    if !e.as.error and ir.global_relocs.len != 0 {
+        place_functions(&e, n, n.globals!!, ir.global_relocs)
     }
     native_end(n, used * CODE_BYTES)
     if flags & JIT_LINES and !(flags & JIT_DEBUGGER) and !e.as.error {

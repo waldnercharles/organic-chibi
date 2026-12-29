@@ -1916,6 +1916,13 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
 
 
 
+@noinline fn entry_address(e: *Emit, i: u32, type: TypeId, decl: u32, n: *Native) {
+    d := result(e, i, e.info[type])
+    slot := bitcast(u64, n.entries + decl)
+    adrp(&e.as, d, slot)
+    put(&e.as, LoadStore.{ .op = .ldrx, .rt = d, .rn = d, .offset = u12((slot & 4095) >> 3) })
+}
+
 @noinline fn callback_address(e: *Emit, i: u32, type: TypeId, k: u32, decl: u32, n: *Native) {
     if e.c.decls[decl].body != NO_BODY {
         d := result(e, i, e.info[type])
@@ -1926,25 +1933,15 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
         }
         return
     }
-    if n.entries[decl] == 0 and !bind_c(e, n, decl) {
-        return
+    if n.entries[decl] != 0 or bind_c(e, n, decl) {
+        entry_address(e, i, type, decl, n)
     }
-
-    d := result(e, i, e.info[type])
-    slot := bitcast(u64, n.entries + decl)
-    adrp(&e.as, d, slot)
-    put(&e.as, LoadStore.{ .op = .ldrx, .rt = d, .rn = d, .offset = u12((slot & 4095) >> 3) })
 }
 
 @noinline fn c_global_address(e: *Emit, i: u32, type: TypeId, decl: u32, n: *Native) {
-    if n.entries[decl] == 0 and !bind_c(e, n, decl) {
-        return
+    if n.entries[decl] != 0 or bind_c(e, n, decl) {
+        entry_address(e, i, type, decl, n)
     }
-
-    d := result(e, i, e.info[type])
-    slot := bitcast(u64, n.entries + decl)
-    adrp(&e.as, d, slot)
-    put(&e.as, LoadStore.{ .op = .ldrx, .rt = d, .rn = d, .offset = u12((slot & 4095) >> 3) })
 }
 
 @noinline fn pair_result(e: *Emit, i: u32, t: Info, second: Info) {
@@ -1966,7 +1963,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
 }
 
 @inline fn select_call(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32, n: *Native) {
-    ints: u32 = if kind == .call then FIRST_INT_ARG else 0
+    ints: u32 = if kind == .call then FIRST_INT_ARG else context_args(e, i)
     fn_ := callee_type(e, i)
     t := e.info[type]
     args := e.ir.extra.ptr + e.fn.first_extra + b
@@ -3295,7 +3292,7 @@ fn sum_pack(e: *Emit, t: Info, d: u5, r: u5, count: u32) {
         .bitcast => {
             move_lanes(e, V29, a)
         }
-        .call => {
+        .call, .call_value => {
             select_call(e, i, kind, type, a, b, n)
         }
         .ret => {

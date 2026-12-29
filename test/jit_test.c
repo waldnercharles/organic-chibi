@@ -2865,6 +2865,9 @@ TEST_CASE(hidden_context)
         REQUIRE(((I1 *)fn(&p, "spreads"))(CONTEXT, x) == 3333 * x + 31741);
         CW w = ((CW(*)(void *, int64_t))fn(&p, "spread"))(CONTEXT, x);
         REQUIRE(w.a == 3 * x + 1 && w.b == 3 * x + 4 && w.c == 3 * x + 7);
+        REQUIRE(((I1 *)fn(&p, "valued"))(CONTEXT, x) == (x > 3 ? 6 * x + 5 : 6 * x + 7));
+        w = ((CW(*)(void *, int64_t))fn(&p, "widened"))(CONTEXT, x);
+        REQUIRE(x > 3 ? w.a == x + 9 && w.b == 40 && w.c == -6 : w.a == x + 11 && w.b == 60 && w.c == -8);
     }
     REQUIRE(lost_contexts == 0);
     REQUIRE(((S7 *)fn(&p, "seven"))(CONTEXT, 1, 2, 3, 4, 5, 6, -7) == 42);
@@ -8221,6 +8224,203 @@ TEST_CASE(many_loop_reads)
     return true;
 }
 
+static const char *const FUNCTION_VALUE_NAMES[] = {
+    "fv1", "fv2", "fv3", "fv4", "fv5", "fv6", "fv7", "fv8",
+    "fv9", "fv10", "fv11", "fv12", "fv13", "fv14", "fv15", "fv16",
+    "fv17", "fv18", "fv19", "fv20", "fv21", "fv22",
+};
+
+static const CallCase FUNCTION_VALUE_CASES[] = {
+    { "fv1", 3, 1, 10, 0 },
+    { "fv1", 5, 4, 19, 0 },
+    { "fv1", -3, 12, 6, 0 },
+    { "fv1", 0, 3, 3, 0 },
+    { "fv1", 1, 2, 4, 0 },
+    { "fv1", 0, 0, 0, 0 },
+    { "fv2", 3, 1, 12, 0 },
+    { "fv2", 5, 4, 0, TRAP_BOUNDS },
+    { "fv2", -3, 12, 0, TRAP_BOUNDS },
+    { "fv2", 0, 3, 6, 0 },
+    { "fv2", 1, 2, 6, 0 },
+    { "fv2", 0, 0, 0, 0 },
+    { "fv3", 3, 1, 79909, 0 },
+    { "fv3", 5, 4, 271215, 0 },
+    { "fv3", -3, 12, -87697, 0 },
+    { "fv3", 0, 3, 61400, 0 },
+    { "fv3", 1, 2, 60601, 0 },
+    { "fv3", 0, 0, 1100, 0 },
+    { "fv4", 3, 1, -14, 0 },
+    { "fv4", 5, 4, 167, 0 },
+    { "fv4", -3, 12, 1419, 0 },
+    { "fv4", 0, 3, -35, 0 },
+    { "fv4", 1, 2, 37, 0 },
+    { "fv4", 0, 0, 0, TRAP_NIL },
+    { "fv5", 3, 1, -19937, 0 },
+    { "fv5", 5, 4, 5697, 0 },
+    { "fv5", -3, 12, 279, 0 },
+    { "fv5", 0, 3, -18014, 0 },
+    { "fv5", 1, 2, 1185, 0 },
+    { "fv5", 0, 0, 1005, 0 },
+    { "fv6", 3, 1, -69911, 0 },
+    { "fv6", 5, 4, 80855, 0 },
+    { "fv6", -3, 12, -69911, 0 },
+    { "fv6", 0, 3, -69911, 0 },
+    { "fv6", 1, 2, -69911, 0 },
+    { "fv6", 0, 0, -69911, 0 },
+    { "fv7", 3, 1, 1003367, 0 },
+    { "fv7", 5, 4, 12026, 0 },
+    { "fv7", -3, 12, 27162, 0 },
+    { "fv7", 0, 3, 8862, 0 },
+    { "fv7", 1, 2, 1001065, 0 },
+    { "fv7", 0, 0, 999909, 0 },
+    { "fv8", 3, 1, -299, 0 },
+    { "fv8", 5, 4, -296, 0 },
+    { "fv8", -3, 12, 4412, 0 },
+    { "fv8", 0, 3, 4403, 0 },
+    { "fv8", 1, 2, -298, 0 },
+    { "fv8", 0, 0, -780, 0 },
+    { "fv9", 3, 1, 97, 0 },
+    { "fv9", 5, 4, -103, 0 },
+    { "fv9", -3, 12, -292, 0 },
+    { "fv9", 0, 3, 0, 0 },
+    { "fv9", 1, 2, -103, 0 },
+    { "fv9", 0, 0, 0, 0 },
+    { "fv10", 3, 1, 4294967240, 0 },
+    { "fv10", 5, 4, 4294967339, 0 },
+    { "fv10", -3, 12, 308, 0 },
+    { "fv10", 0, 3, 215, 0 },
+    { "fv10", 1, 2, 194, 0 },
+    { "fv10", 0, 0, 200, 0 },
+    { "fv11", 3, 1, 1712, 0 },
+    { "fv11", 5, 4, 1942, 0 },
+    { "fv11", -3, 12, 2071, 0 },
+    { "fv11", 0, 3, 1671, 0 },
+    { "fv11", 1, 2, 1664, 0 },
+    { "fv11", 0, 0, 1485, 0 },
+    { "fv12", 3, 1, 5999, 0 },
+    { "fv12", 5, 4, 14996, 0 },
+    { "fv12", -3, 12, 25988, 0 },
+    { "fv12", 0, 3, 7997, 0 },
+    { "fv12", 1, 2, 8998, 0 },
+    { "fv12", 0, 0, 2000, 0 },
+    { "fv13", 3, 1, 100010, 0 },
+    { "fv13", 5, 4, 100110, 0 },
+    { "fv13", -3, 12, 100110, 0 },
+    { "fv13", 0, 3, 10010, 0 },
+    { "fv13", 1, 2, 100010, 0 },
+    { "fv13", 0, 0, 10111, 0 },
+    { "fv14", 3, 1, 696, 0 },
+    { "fv14", 5, 4, 1835, 0 },
+    { "fv14", -3, 12, 2627, 0 },
+    { "fv14", 0, 3, 258, 0 },
+    { "fv14", 1, 2, 280, 0 },
+    { "fv14", 0, 0, 0, 0 },
+    { "fv15", 3, 1, -22828, 0 },
+    { "fv15", 5, 4, -13135, 0 },
+    { "fv15", -3, 12, 9343, 0 },
+    { "fv15", 0, 3, -17246, 0 },
+    { "fv15", 1, 2, -20187, 0 },
+    { "fv15", 0, 0, -26129, 0 },
+    { "fv16", 3, 1, 121563, 0 },
+    { "fv16", 5, 4, 148811862, 0 },
+    { "fv16", -3, 12, -80301186, 0 },
+    { "fv16", 0, 3, 658056, 0 },
+    { "fv16", 1, 2, 1124804, 0 },
+    { "fv16", 0, 0, 33, 0 },
+    { "fv17", 3, 1, 1910, 0 },
+    { "fv17", 5, 4, 4856, 0 },
+    { "fv17", -3, 12, 7176, 0 },
+    { "fv17", 0, 3, 2112, 0 },
+    { "fv17", 1, 2, 1812, 0 },
+    { "fv17", 0, 0, 0, 0 },
+    { "fv18", 3, 1, 912, 0 },
+    { "fv18", 5, 4, 1012, 0 },
+    { "fv18", -3, 12, -456, 0 },
+    { "fv18", 0, 3, 1106, 0 },
+    { "fv18", 1, 2, -94, 0 },
+    { "fv18", 0, 0, 0, 0 },
+    { "fv19", 3, 1, -49038, 0 },
+    { "fv19", 5, 4, -137642, 0 },
+    { "fv19", -3, 12, -113386, 0 },
+    { "fv19", 0, 3, -149824, 0 },
+    { "fv19", 1, 2, -80706, 0 },
+    { "fv19", 0, 0, 1430, 0 },
+    { "fv20", 3, 1, 486, 0 },
+    { "fv20", 5, 4, 82, 0 },
+    { "fv20", -3, 12, 106, 0 },
+    { "fv20", 0, 3, 55, 0 },
+    { "fv20", 1, 2, 327, 0 },
+    { "fv20", 0, 0, 91, 0 },
+    { "fv21", 3, 1, 302, 0 },
+    { "fv21", 5, 4, 1058, 0 },
+    { "fv21", -3, 12, -1224, 0 },
+    { "fv21", 0, 3, 716, 0 },
+    { "fv21", 1, 2, 396, 0 },
+    { "fv21", 0, 0, 0, 0 },
+    { "fv22", 3, 1, 11207, 0 },
+    { "fv22", 5, 4, 161511, 0 },
+    { "fv22", -3, 12, 1442327, 0 },
+    { "fv22", 0, 3, 91401, 0 },
+    { "fv22", 1, 2, 41303, 0 },
+    { "fv22", 0, 0, 1101, 0 },
+};
+
+static const char FUNCTION_VALUES_EARLY[] =
+    "\n"
+    "fn fv_all() -> [5760]int {\n"
+    "    out: [5760]int\n"
+    "    n := 0\n"
+    "    for a in -3..15 {\n"
+    "        x := if a == 14 then -9223372036854775807 - 1 else a\n"
+    "        for b in -3..13 {\n"
+    "            for v in int.[ fv1(x, b), fv2(b & 3, x), fv3(x, b), fv4(x, b | 1), fv5(x, b), fv6(x, b), fv7(x, b), fv8(x, b), fv9(x, b), fv11(x, b), fv12(x, b), fv13(x, b), fv14(x, b), fv16(x, b), fv17(x, b), fv18(x, b), fv19(x, b), fv20(x, b), fv21(x, b), fv22(x, b) ] {\n"
+    "                out[n] = v\n"
+    "                n += 1\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "    return out\n"
+    "}\n"
+    "\n"
+    "const FV_ALL := fv_all()\n"
+    "\n"
+    "fn fv_differ(a: int, b: int) -> int {\n"
+    "    now := fv_all()\n"
+    "    n := 0\n"
+    "    for v, i in FV_ALL {\n"
+    "        n += int(v != now[i])\n"
+    "    }\n"
+    "    return n\n"
+    "}\n";
+
+TEST_CASE(function_values)
+{
+    Program p;
+    REQUIRE(build(&p, FUNCTION_VALUES));
+    catch_traps();
+    for (size_t i = 0; i < sizeof FUNCTION_VALUE_CASES / sizeof FUNCTION_VALUE_CASES[0]; i++) {
+        const CallCase t = FUNCTION_VALUE_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, FUNCTION_VALUE_NAMES, sizeof FUNCTION_VALUE_NAMES / sizeof FUNCTION_VALUE_NAMES[0]));
+    release_program(&p);
+
+    size_t len = strlen(FUNCTION_VALUES);
+    char *text = malloc(len + sizeof FUNCTION_VALUES_EARLY);
+    memcpy(text, FUNCTION_VALUES, len);
+    memcpy(text + len, FUNCTION_VALUES_EARLY, sizeof FUNCTION_VALUES_EARLY);
+    REQUIRE(build(&p, text));
+    REQUIRE(((I2 *)fn(&p, "fv_differ"))(CONTEXT, 0, 0) == 0);
+    release_program(&p);
+    free(text);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -9073,6 +9273,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(packed_lanes);
     RUN_TEST_CASE(loop_reads);
     RUN_TEST_CASE(many_loop_reads);
+    RUN_TEST_CASE(function_values);
 }
 
 #else

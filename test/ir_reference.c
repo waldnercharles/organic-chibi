@@ -12,6 +12,8 @@ enum
     TRAP_HANG = 99,
 };
 
+static const u64 SLOT_FN = 0x7F4E000000000000;
+
 typedef struct
 {
     bool fl;
@@ -724,7 +726,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             i++;
             continue;
         }
-        if (check_is_int128(type) && kind != IR_CALL && kind < IR_BLOCK) {
+        if (check_is_int128(type) && kind != IR_CALL && kind != IR_CALL_VALUE && kind < IR_BLOCK) {
             unsigned __int128 out = 0, p = 0, q = 0;
             if (kind >= IR_ADD && kind <= IR_MUL_OVERFLOWS) {
                 p = WIDE128(a);
@@ -1176,9 +1178,12 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                     fail = (int)b;
                 }
                 break;
+            case IR_FUNCTION: v = SLOT_FN | b; break;
+            case IR_CALL_VALUE:
             case IR_CALL: {
+                u32 decl = kind == IR_CALL ? a : (u32)OPERAND(a);
                 const u32 *list = ir->extra.ptr + fn->first_extra + b;
-                const IrFunc *callee = &c->ir.funcs.ptr[c->decls.func[a] - 1];
+                const IrFunc *callee = &c->ir.funcs.ptr[c->decls.func[decl] - 1];
                 u64 *call_args = calloc(list[0] + 1, sizeof *call_args);
                 u64(*lanes)[2] = calloc(list[0] + 1, sizeof *lanes);
                 for (u32 k = 0; k < list[0]; k++) {
@@ -1193,7 +1198,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 u64 out[2] = { 0, 0 };
                 bool record = is_aggregate(c, type);
                 u64 *to = record ? (u64 *)(frame + offsets[list[list[0] + 1]]) : out;
-                fail = run(r, c->decls.func[a] - 1, call_args, to);
+                fail = run(r, c->decls.func[decl] - 1, call_args, to);
                 v = out[0];
                 second = out[1];
                 highs[i] = out[1];

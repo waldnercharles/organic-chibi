@@ -59,6 +59,9 @@ struct IrCode {
     lines: [..]IrLine,
 }
 
+const SLOT_FN := 0x7F4E000000000000
+const SLOT_C := 0x100000000
+
 struct IrFunc {
     decl: u32,
     nparams: u32,
@@ -100,9 +103,14 @@ fn original_may_change(code: *IrCode, fn_: *IrFunc, x: u32) -> bool {
     return root > DATA_ROOT or root < DATA_ROOT and code.slots[fn_.first_slot + root].weight == WEIGHT_ADDRESSED
 }
 
+fn slot_fn(word: u64) -> u32 {
+    return if word & ~u64(SLOT_C | 0xFFFFFFFF) == SLOT_FN then u32(word & 0xFFFFFFFF) else 0
+}
+
 export fn ir_relocate(image: [*]u8, relocs: [*]u32, count: u32, data: [*]u8) {
     for k in 0..count {
         at := image + relocs[k]
-        mem.unaligned_store(at, mem.unaligned_load(u64, at) + bitcast(u64, data))
+        word := mem.unaligned_load(u64, at)
+        mem.unaligned_store(at, if slot_fn(word) == 0 then word + bitcast(u64, data) else word)
     }
 }
