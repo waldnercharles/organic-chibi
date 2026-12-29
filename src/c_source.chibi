@@ -764,8 +764,7 @@ fn put_memory(s: *Source, qualifier: string, what: string, bytes: []u8, size: u3
         at = slot + 8
     }
     if size > at {
-        tail := if at < bytes.len then int(at) else bytes.len
-        put_bytes(out, bytes[tail..])
+        put_bytes(out, bytes[min(int(at), bytes.len)..])
     }
     write(out, "\n};\n")
 }
@@ -1298,7 +1297,7 @@ fn put_convert(s: *Source, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     }
     if from.fl and !to.fl {
         bits := bitcast(i32, to.bits)
-        below := if to.sign then -ldexp(f64(1), bits - 1) - ldexp(f64(1), if bits > 53 then bits - 53 else 0) else f64(-1)
+        below := if to.sign then -ldexp(f64(1), bits - 1) - ldexp(f64(1), max(bits - 53, 0)) else f64(-1)
         above := ldexp(f64(1), if to.sign then bits - 1 else bits)
         put_line(s, "{")
         s.depth += 1
@@ -2072,7 +2071,7 @@ fn find_inline_loops(s: *Source) {
 }
 
 fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u8 {
-    assert(strncmp(prefix, "chibi_", if strlen(prefix) < 6 then strlen(prefix) else 6) != 0)
+    assert(strncmp(prefix, "chibi_", min(strlen(prefix), 6)) != 0)
     error_ := c_source_unsupported(c)
     if error_ {
         return error_
@@ -2082,8 +2081,8 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     cap: u32 = 1
     nslots: u32 = 1
     for f in 0..ir.funcs.len {
-        cap = if ir.funcs[f].count + 1 > cap then ir.funcs[f].count + 1 else cap
-        nslots = if ir.funcs[f].nslots > nslots then ir.funcs[f].nslots else nslots
+        cap = max(cap, ir.funcs[f].count + 1)
+        nslots = max(nslots, ir.funcs[f].nslots)
     }
     nnames := c.names.count
     words := bitcast([*]u32, malloc(6 * u64(cap) * sizeof(u32))!!)

@@ -213,7 +213,7 @@ $if target_os == .macos {
 
     fn own_stamp(path: [*]u8) -> FileStamp {
         n := readlink("/proc/self/exe", path, C_PATH_BYTES - 1)
-        path[if n > 0 then n else 0] = 0
+        path[max(n, 0)] = 0
         return file_stamp("/proc/self/exe")
     }
 

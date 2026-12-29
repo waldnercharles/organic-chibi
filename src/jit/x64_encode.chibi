@@ -156,7 +156,7 @@ fn loop_padding() -> [16][16]u8 {
     ]
     rows: [16][16]u8
     for pad in 0..16 {
-        head := if pad > 8 then 8 else pad
+        head := min(pad, 8)
         rows[pad][0:head] = nops[head][0:head]
         rows[pad][head:pad - head] = nops[pad - head][0:pad - head]
     }

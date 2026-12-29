@@ -231,7 +231,7 @@ fn mark_row(e: *Emit, token: u32) {
         close_traps(e)
     }
     mark_row(e, lines[j].token)
-    return if lines[j].end < fn_.count then lines[j].end else fn_.count
+    return min(lines[j].end, fn_.count)
 }
 
 fn start_frame(e: *Emit, code: u32) -> Cfa {
@@ -428,7 +428,7 @@ fn add_fixup(as: *Assembler, list: *u32) {
 fn share_literal(as: *Assembler, bits: u64, dbl: bool) -> *Literal {
     size: u32 = if dbl then WIDE_LITERAL else 0
     n := as.literals.len
-    for l, k in as.literals[..if n < LITERAL_SEARCH then n else LITERAL_SEARCH] {
+    for l, k in as.literals[..min(n, LITERAL_SEARCH)] {
         if l.bits == bits and l.slot & WIDE_LITERAL == size {
             return &as.literals[k]
         }
@@ -458,9 +458,7 @@ fn new_spill(e: *Emit) -> u32 {
     }
     offset := e.locals + e.spill_top
     e.spill_top += 8
-    if e.spill_top > e.spill_max {
-        e.spill_max = e.spill_top
-    }
+    e.spill_max = max(e.spill_max, e.spill_top)
     return offset
 }
 
@@ -1043,9 +1041,7 @@ fn reads_lanes_next(e: *Emit, v: u32) -> bool {
 fn carve_home(e: *Emit, bytes: u32) -> u32 {
     offset := (e.locals + e.spill_top + 15) & ~u32(15)
     e.spill_top = offset + bytes - e.locals
-    if e.spill_top > e.spill_max {
-        e.spill_max = e.spill_top
-    }
+    e.spill_max = max(e.spill_max, e.spill_top)
     return offset
 }
 

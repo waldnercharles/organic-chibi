@@ -1679,7 +1679,7 @@ fn move_struct(e: *Emit, load: bool, type: TypeId, first: u32, base: u5, offset:
         return
     }
     for k in 0..n {
-        bytes := if size - 8 * k < 8 then size - 8 * k else 8
+        bytes := min(size - 8 * k, 8)
         if load {
             load_chunk(e, u5(first + k), base, offset + 8 * k, bytes)
         } else {
@@ -2220,8 +2220,7 @@ fn pin_locals(e: *Emit) {
     e.saved_int = 0
     e.saved_float = 0
     e.by_ref = 0
-    early := if fn_.nparams < 32 then fn_.nparams else 32
-    for p in 0..early {
+    for p in 0..min(fn_.nparams, 32) {
         if e.info[slots[p].type].memory {
             e.by_ref |= by_pointer(e, slots[p].type) << p
         }
@@ -3683,7 +3682,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: TypeId, regs: *Regs) -> u32 {
         to := ArgCursor.{ .ints = FIRST_INT_ARG, .floats = 0, .stack = 0 }
         store_stack_args(e, params, &from, &to)
     }
-    r := if in_.ints < 7 then in_.ints else 7
+    r := min(in_.ints, 7)
     while r > 0 {
         r -= 1
         mov(&e.as, true, u5(r + 1), u5(r))

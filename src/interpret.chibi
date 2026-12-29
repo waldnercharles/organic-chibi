@@ -511,7 +511,7 @@ fn eval_free_maps(m: *EvalMaps) {
 
 fn eval_maps_of(e: *Evaluator, index: u32, f: *EvalFunc) -> *EvalMaps {
     if index >= e.nmaps {
-        cap := if index + 1 > e.nmaps * 2 then index + 1 else e.nmaps * 2
+        cap := max(index + 1, e.nmaps * 2)
         maps := bitcast([*]?*EvalMaps, malloc(u64(cap) * sizeof(?*EvalMaps))!!)
         maps[0:cap] = nil
         if e.nmaps != 0 {
@@ -970,8 +970,7 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
                 if v == 0 {
                     return EVAL_MEMORY
                 }
-                size := e.allocs[old].size
-                eval_move(v, x[0], if size < x[1] then size else x[1])
+                eval_move(v, x[0], min(e.allocs[old].size, x[1]))
                 e.allocs[old].live = false
             }
         }

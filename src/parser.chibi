@@ -2723,7 +2723,7 @@ fn write_nodes(out: *Writer, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes:
             npending -= 1
             hole := pending[npending]
             holes[i] = hole
-            first[i] = if first[hole] < first[i] then first[hole] else first[i]
+            first[i] = min(first[i], first[hole])
         }
         roots[nroots] = i
         nroots += 1

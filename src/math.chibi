@@ -448,7 +448,7 @@ fn c_value(c: *Checker, w: *LaneWork, x: Operand, y: Operand) -> Operand {
     n := math_row(w.name).params
     words: [3]u32 = .[n, operand_ir(c, x), if n == 2 then operand_ir(c, y) else 0]
     c.body.calls += 1
-    c.body.most_words = if n > c.body.most_words then n else c.body.most_words
+    c.body.most_words = max(c.body.most_words, n)
     return Operand.{ .type = x.type, .ref = REF_VALUE | emit_extra(c, .call_c, x.type, decl, words[0..].ptr, n + 1) }
 }
 

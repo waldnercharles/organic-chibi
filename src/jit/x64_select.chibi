@@ -2124,7 +2124,7 @@ fn move_words(e: *Emit, load: bool, type: TypeId, cls: u32, base: u32, offset: i
     ni: u32 = 0
     nf: u32 = 0
     for k in 0..cls & CLASS_WORDS {
-        bytes := if size - 8 * k < 8 then size - 8 * k else 8
+        bytes := min(size - 8 * k, 8)
         at := offset + bitcast(i32, 8 * k)
         if !word_is_int(cls, k) {
             x := u32(floats[nf])
@@ -2710,10 +2710,7 @@ fn outgoing_bytes(e: *Emit) -> u32 {
         if !(e.ir.ops[at].kind in .call..=.call_value) {
             continue
         }
-        n := stack_args(e, callee_type(e, i), e.ir.extra.ptr + fn_.first_extra + e.ir.ops[at].b)
-        if n > most {
-            most = n
-        }
+        most = max(most, stack_args(e, callee_type(e, i), e.ir.extra.ptr + fn_.first_extra + e.ir.ops[at].b))
     }
     return 8 * most
 }

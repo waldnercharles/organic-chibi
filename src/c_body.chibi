@@ -1352,15 +1352,14 @@ fn c_ex_fill(r: *CReader, type: u32, given: u32, braced: bool) -> u32 {
     if count == NO_COUNT {
         count = 0
         for k in 0..n {
-            at := r.stack[base + int(2 * k)] + 1
-            count = if at > count then at else count
+            count = max(count, r.stack[base + int(2 * k)] + 1)
         }
         t = c_type(r, TY_ARRAY, elem, count, 0)
     }
     if n == 0 {
         return c_ex_typed(r, N_LITERAL, 0, 0, 0, 0, t)
     }
-    if count - (if n < count then n else count) > C_ZEROS_MAX {
+    if count - min(n, count) > C_ZEROS_MAX {
         return c_ex_fail(r)
     }
     zero := c_ex_zero(r, elem)
@@ -2457,7 +2456,7 @@ fn c_body_types(r: *CReader, o: u32) -> bool {
 }
 
 fn c_body_words(r: *CReader, body: u32, start: u32, end: u32) {
-    r.code.marks.resize(if r.code.marks.len < int(r.names.count) then int(r.names.count) else r.code.marks.len)
+    r.code.marks.resize(max(r.code.marks.len, int(r.names.count)))
     first := u32(r.lists.len)
     for t in start..end {
         id := r.ids[t]
@@ -2912,9 +2911,9 @@ fn c_known_bits(r: *CReader, n: u32) -> u32 {
         literal := r.nodes[x.b].kind == N_VALUE
         found := most
         if x.op == '&' {
-            found = if a < b then a else b
+            found = min(a, b)
         } else if (x.op == '|' or x.op == '^') and a <= 64 and b <= 64 {
-            found = if a > b then a else b
+            found = max(a, b)
         } else if x.op == CT_SHR and literal and a <= 64 {
             shift := r.nodes[x.b].a
             found = if shift < a then a - shift else 0
@@ -2923,13 +2922,12 @@ fn c_known_bits(r: *CReader, n: u32) -> u32 {
         } else if x.op == '/' and a <= 64 and b <= 64 {
             found = a
         }
-        return if found < most then found else most
+        return min(found, most)
     }
     if x.kind == N_COND {
         a := c_known_bits(r, x.b)
         b := c_known_bits(r, x.c)
-        more := if a > b then a else b
-        return if more < most then more else most
+        return min(max(a, b), most)
     }
     if x.kind == N_CAST and c_ex_number(r, x.a) {
         a := c_known_bits(r, x.a)
@@ -4777,7 +4775,7 @@ fn c_put_statement(r: *CReader, w: *Writer, n: u32) -> void {
 fn c_name_locals(r: *CReader, b: u32) {
     body := r.code.bodies[b]
     r.code.body = b + 1
-    r.code.marks.resize(if r.code.marks.len < int(r.names.count) then int(r.names.count) else r.code.marks.len)
+    r.code.marks.resize(max(r.code.marks.len, int(r.names.count)))
     for k in 0..body.nwords {
         r.code.marks[r.lists[body.words + k]] = b + 1
     }

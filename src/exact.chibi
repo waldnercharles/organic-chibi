@@ -642,7 +642,7 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
     }
 
     bits := int(mag_bits(&num))
-    scale_bits := (if scale < 0 then -scale else scale) * 3321928 / 1000000
+    scale_bits := abs(scale) * 3321928 / 1000000
     if (if scale > 0 then bits + scale_bits > int(limit) + 1 else scale_bits - bits > int(limit) + 1) {
         status.* = EXACT_TOO_LARGE
         return EXACT_ZERO
@@ -650,7 +650,7 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
 
     power: Mag = undefined
     t: Mag = undefined
-    mag_pow10(&power, u32(if scale < 0 then -scale else scale))
+    mag_pow10(&power, u32(abs(scale)))
     if scale > 0 {
         mag_mul(&t, &num, &power)
         mag_copy(&num, &t)
@@ -675,7 +675,7 @@ fn to_twos(w: [*]u64, n: u32, m: *Mag, negative: bool) {
 }
 
 fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool {
-    n := (if a.n > b.n then a.n else b.n) + 1
+    n := max(a.n, b.n) + 1
     x: [152]u64 = undefined
     y: [152]u64 = undefined
     to_twos(x[0..].ptr, n, a, as)
@@ -773,12 +773,12 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
                 }
                 mag_shl(&rn, &an, u32(count))
             } else if !as {
-                mag_shr(&rn, &an, if count > 64 * (2 * ((4095 + 64) / 64) + 24) then 64 * (2 * ((4095 + 64) / 64) + 24) else u32(count))
+                mag_shr(&rn, &an, u32(min(count, 64 * (2 * ((4095 + 64) / 64) + 24))))
             } else {
                 one: Mag = undefined
                 mag_set(&one, 1)
                 mag_sub(&x, &an, &one)
-                mag_shr(&y, &x, if count > 64 * (2 * ((4095 + 64) / 64) + 24) then 64 * (2 * ((4095 + 64) / 64) + 24) else u32(count))
+                mag_shr(&y, &x, u32(min(count, 64 * (2 * ((4095 + 64) / 64) + 24))))
                 mag_add(&rn, &y, &one)
             }
         }
@@ -1006,7 +1006,7 @@ fn float_slow(e: *Exacts, a: u32, width: u32, status: *u32) -> u64 {
         return 0
     }
 
-    q := (if exp < emin then emin else exp) - (p - 1)
+    q := max(exp, emin) - (p - 1)
     num: Mag = undefined
     den: Mag = undefined
     m: Mag = undefined
@@ -1182,7 +1182,7 @@ fn write_exact(out: *Writer, e: *Exacts, a: u32) {
         fives += 1
     }
 
-    k := if twos > fives then twos else fives
+    k := max(twos, fives)
     if !mag_is_one(&odd) or k > 60 {
         write(out, mag_decimal(&num, end))
         write_byte(out, '/')

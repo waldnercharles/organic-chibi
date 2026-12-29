@@ -804,8 +804,7 @@ struct CPart {
 fn c_words_init(r: *CReader) {
     top: u32 = 0
     for w in C_WORDS {
-        id := u32(names_intern(r.names, w.text.ptr, u32(w.text.len)))
-        top = if id > top then id else top
+        top = max(top, u32(names_intern(r.names, w.text.ptr, u32(w.text.len))))
     }
     r.nwords = top + 1
     r.words = bitcast([*]u16, calloc(u64(r.nwords), sizeof(u16))!!)
@@ -2249,8 +2248,7 @@ fn c_free_number(r: *CReader, first: u32) -> u32 {
     for f in first..u32(r.fields.len) {
         x := r.fields[f]
         if x.name == .none and x.width == NO_COUNT {
-            inner := r.records[r.types[x.type].arg0].free_number
-            free = if inner > free then inner else free
+            free = max(free, r.records[r.types[x.type].arg0].free_number)
             continue
         }
         name := names_get(r.names, x.name)
@@ -2321,18 +2319,18 @@ fn c_lay_out(r: *CReader, rec: u32, attrs: u32, pack: u32) {
         at := if out.is_union then 0 else total
         if x.width == NO_COUNT {
             align := if packed then 1 else natural
-            align = if own > align then own else align
+            align = max(align, own)
             align = if pack != 0 and u64(pack) < align then u64(pack) else align
             x.offset = c_round_up(at, 8 * align)
             at = x.offset + 8 * size
             odd = odd or align != plain
-            most = if align > most then align else most
+            most = max(most, align)
         } else {
             align := if packed and x.width != 0 then 1 else 8 * natural
-            align = if 8 * own > align then 8 * own else align
+            align = max(align, 8 * own)
             if pack != 0 and x.width != 0 {
-                align = if packed then 8 * (if own > natural then own else natural) else align
-                align = if 8 * u64(pack) < align then 8 * u64(pack) else align
+                align = if packed then 8 * max(own, natural) else align
+                align = min(align, 8 * u64(pack))
             }
             if x.width == 0 or pack == 0 and (at & (align - 1)) + u64(x.width) > 8 * size {
                 at = c_round_up(at, align)
@@ -2343,7 +2341,7 @@ fn c_lay_out(r: *CReader, rec: u32, attrs: u32, pack: u32) {
             at += u64(x.width)
             odd = odd or x.name == .none or align != 8 * plain
             if x.name != .none or r.unnamed_aligns {
-                most = if align / 8 > most then align / 8 else most
+                most = max(most, align / 8)
             }
         }
         t = r.types[elem]
@@ -2353,7 +2351,7 @@ fn c_lay_out(r: *CReader, rec: u32, attrs: u32, pack: u32) {
 
     own := c_own_align(attrs)
     odd = odd or own > most or most > 8
-    most = if own > most then own else most
+    most = max(most, own)
     size := c_round_up((total + 7) / 8, most)
     known = known and size < u64(C_NO_VALUE)
     end := &r.records[rec]
@@ -2511,9 +2509,9 @@ fn c_enum(r: *CReader) -> u32 {
         }
         if known and v.ctype & 1 == 0 and bitcast(int, v.bits) < 0 {
             negative = true
-            low = if bitcast(int, v.bits) < low then bitcast(int, v.bits) else low
+            low = min(low, bitcast(int, v.bits))
         } else if known {
-            high = if v.bits > high then v.bits else high
+            high = max(high, v.bits)
         }
         next = c_value(v.bits +% 1, v.ctype)
         if r.kinds[r.pos] == ',' {
@@ -2822,8 +2820,8 @@ fn c_place(r: *CReader, p: *CPlan, name: NameId, type: u32, offset: u64, size: u
     }
     r.open.push(CField.{ .name = name, .type = type })
     p.at = if p.is_union then 0 else offset + size
-    p.used = if offset + size > p.used then offset + size else p.used
-    p.most = if align > p.most then align else p.most
+    p.used = max(p.used, offset + size)
+    p.most = max(p.most, align)
 }
 
 fn c_bits_type(r: *CReader, type: u32, width: u32) -> u32 {
@@ -2940,7 +2938,7 @@ fn c_plan_record(r: *CReader, i: u32) {
         .base = r.open.len,
         .size = u64(rec.size),
         .stride = if rec.size != 0 then u64(rec.size) else C_MAX_ALIGN,
-        .align = u64(if rec.raised > rec.align then rec.raised else rec.align),
+        .align = u64(max(rec.raised, rec.align)),
         .most = 1,
         .is_union = rec.is_union,
         .same = true,
@@ -3014,7 +3012,7 @@ fn c_record_stub(r: *CReader, i: u32) -> u8 {
         return rec.stub
     }
     rec.settled = true
-    align := if rec.raised > rec.align then rec.raised else rec.align
+    align := max(rec.raised, rec.align)
     if rec.laid_out and u64(align) <= C_MAX_ALIGN and rec.size & (align - 1) == 0 {
         c_plan_record(r, i)
         return 0
@@ -3133,7 +3131,7 @@ fn c_quote(r: *CReader, head: string, start: u32, end: u32, tail: string) -> Nam
         }
         t += 1
     }
-    n = if n > 72 then 72 else n
+    n = min(n, 72)
     while n > 0 and shown[n - 1] == ' ' {
         n -= 1
     }
@@ -3322,15 +3320,14 @@ fn c_mx_node(r: *CReader, n: CNode) -> u32 {
     child := c_mx_child(r, n, 0)
     while child != 0 {
         effects |= r.nodes[child].depth & NODE_EFFECTS
-        below := c_node_depth(r, child) + 1
-        depth = if below > depth then below else depth
+        depth = max(depth, c_node_depth(r, child) + 1)
         i += 1
         child = c_mx_child(r, n, i)
     }
 
     k := u32(r.nodes.len)
     r.nodes.push(n)
-    r.nodes[k].depth = u8(if depth > MACRO_MAX_DEPTH then MACRO_MAX_DEPTH + 1 else depth) | effects
+    r.nodes[k].depth = u8(min(depth, MACRO_MAX_DEPTH + 1)) | effects
     return k
 }
 
@@ -3378,7 +3375,7 @@ fn c_mx_arith(a: u8, b: u8) -> u8 {
     if x == KIND_F32 or y == KIND_F32 {
         return KIND_F32
     }
-    return if x > y then x else y
+    return max(x, y)
 }
 
 fn c_mx_kind_of(r: *CReader, type: u32, cast: bool) -> u8 {
@@ -4555,7 +4552,7 @@ fn c_write_probe(r: *CReader, w: *Writer) {
                 write_u64(w, u64(p))
             }
             write_byte(w, ')')
-            r.max_params = if m.nparams > r.max_params then m.nparams else r.max_params
+            r.max_params = max(r.max_params, m.nparams)
         }
         write_byte(w, '\n')
         r.probes.push(d)
@@ -5205,7 +5202,7 @@ fn c_write_float(w: *Writer, bits: u64, single: bool) {
         }
     }
     shown := strtod(buf[0..].ptr, nil)
-    size := if shown < 0.0 then -shown else shown
+    size := abs(shown)
     if size < 1e15 and f64(u64(size)) == size {
         n = snprintf(buf[0..].ptr, sizeof([40]u8), "%.0f", shown)
     }
@@ -5238,7 +5235,7 @@ fn c_name_params(r: *CReader, macro: u32) {
     nparams := r.lists[r.mx_list]
     names := r.mx_list + 1 + nparams
     r.code.body = u32(r.code.bodies.len) + 2 + macro
-    r.code.marks.resize(if r.code.marks.len < int(r.names.count) then int(r.names.count) else r.code.marks.len)
+    r.code.marks.resize(max(r.code.marks.len, int(r.names.count)))
     r.code.marks[NameId.c] = r.code.body
     r.code.marks[NameId.bits] = r.code.body
     for p in names..names + nparams {
@@ -6162,7 +6159,7 @@ fn c_import_macros(c: *Checker, r: *CReader, k: u32, clang: [*]u8) -> bool {
         name := names_get(c.names, r.directives[r.probes[last]].name)
         message: [300]u8 = undefined
         n := snprintf(message[0..].ptr, 300, "clang stopped expanding the header's macros at `%.*s`", i32(name.len), name.text)
-        c_report(c, k, message[0..].ptr, if n < 300 then u64(n) else 299)
+        c_report(c, k, message[0..].ptr, u64(min(n, 299)))
         return false
     }
     return true

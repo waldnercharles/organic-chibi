@@ -10,17 +10,14 @@ export fn str_init(str: *String, s: [*]u8) {
     str.hash = xxh64(bitcast(?[*]u8, str.p), str.len, 0)
 }
 
-export fn str_slice(str: String, start: u64, len_in: u64) -> String {
-    len := len_in
+export fn str_slice(str: String, start: u64, len: u64) -> String {
     if start > str.len {
         return String.{ .len = 0, .p = "" }
     }
-    if len > str.len - start {
-        len = str.len - start
-    }
 
     s := str.p + start
-    return String.{ .hash = xxh64(bitcast(?[*]u8, s), len, 0), .len = len, .p = s }
+    n := min(len, str.len - start)
+    return String.{ .hash = xxh64(bitcast(?[*]u8, s), n, 0), .len = n, .p = s }
 }
 
 export fn str_concat(a: *Arena, x: String, y: String) -> String {

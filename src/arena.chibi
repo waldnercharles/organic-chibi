@@ -63,16 +63,10 @@ fn push_chunk(a: *Arena, need: u64) -> bool {
     if !c {
         cap := u64(64) * 1024 - sizeof(ArenaChunk)
         if a.cur and a.cur.cap < (1 << 62) / 4 {
-            doubled := (a.cur.cap + sizeof(ArenaChunk)) * 2 - sizeof(ArenaChunk)
-            if doubled > cap {
-                cap = doubled
-            }
-        }
-        if cap < need {
-            cap = need
+            cap = max(cap, (a.cur.cap + sizeof(ArenaChunk)) * 2 - sizeof(ArenaChunk))
         }
 
-        c = new_chunk(cap)
+        c = new_chunk(max(cap, need))
         if !c {
             return false
         }

@@ -2097,9 +2097,8 @@ fn weigh(c: *Checker, slot: u32) {
     if s.weight == WEIGHT_ADDRESSED {
         return
     }
-    depth := if c.body.depth < 6 then c.body.depth else 6
-    w := u64(s.weight) + u64(u32(1) << 3 * depth)
-    s.weight = if w < WEIGHT_ADDRESSED then u32(w) else WEIGHT_ADDRESSED - 1
+    w := u64(s.weight) + u64(u32(1) << 3 * min(c.body.depth, 6))
+    s.weight = u32(min(w, WEIGHT_ADDRESSED - 1))
 }
 
 fn place_address(c: *Checker, o: Operand) -> u32 {
@@ -2158,7 +2157,7 @@ fn check_load_at(c: *Checker, type: TypeId, address: u32) -> Operand {
     }
     c.unread.resize(n)
     c.unread.push(Unread.{ .at = u32(c.stack.len), .place = place, .block = NO_SLOT, .writes = 0 })
-    c.unread_done = if c.unread_done < n then c.unread_done else n
+    c.unread_done = min(c.unread_done, n)
 }
 
 fn is_nonnil(o: Operand) -> bool {
@@ -3191,7 +3190,7 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
     j: u32 = 1
     n: u32 = 0
     while i <= na and j <= nb {
-        next := if x[i] < y[j] then x[i] else y[j]
+        next := min(x[i], y[j])
         i += u32(x[i] == next)
         j += u32(y[j] == next)
         n += 1
@@ -6458,9 +6457,8 @@ fn lay_out_struct(c: *Checker, decl: u32) -> void {
         no_zero = no_zero or m.value == MEMBER_NONE and !has_zero(c, m.type)
         undefined_ = undefined_ or skips_zero(c, m)
 
-        a := check_type_align(c, m.type)
-        a = if a != 0 then a else 1
-        align = if a > align then a else align
+        a := max(check_type_align(c, m.type), 1)
+        align = max(align, a)
         size = if size > 0xFFFFFFFFFFFFFFFF - u64(a) then 0xFFFFFFFFFFFFFFFF else (size + u64(a) - 1) & ~u64(a - 1)
         at := layout + 2 + 2 * (i - first)
         c.lists[at] = u32(size & 0xFFFFFFFF)
@@ -6766,10 +6764,8 @@ fn lay_out_union(c: *Checker, decl: u32, file: u32) -> void {
         stored = stored and has_layout(c, m.type)
         no_zero = no_zero or !has_zero(c, m.type)
 
-        a := check_type_align(c, m.type)
-        align = if a > align then a else align
-        n := check_type_size(c, m.type)
-        size = if n > size then n else size
+        align = max(align, check_type_align(c, m.type))
+        size = max(size, check_type_size(c, m.type))
         c.lists[layout + 2 + 2 * (i - first)] = 0
         c.lists[layout + 3 + 2 * (i - first)] = 0
     }
@@ -7562,8 +7558,7 @@ fn drop_unread(c: *Checker, at: int) {
     while c.unread.len > 0 and c.unread[c.unread.len - 1].at >= at {
         _ = c.unread.pop()
     }
-    n := u32(c.unread.len)
-    c.unread_done = if c.unread_done < n then c.unread_done else n
+    c.unread_done = min(c.unread_done, u32(c.unread.len))
 }
 
 fn slot_may_change(c: *Checker, slot: u32) -> bool {
@@ -7663,10 +7658,7 @@ fn may_change(c: *Checker, o: Operand) -> bool {
         }
     }
 
-    bytes := at.stack + 8 * u32(if nargs > n then nargs - n else 0)
-    if bytes > c.body.stack_args {
-        c.body.stack_args = bytes
-    }
+    c.body.stack_args = max(c.body.stack_args, at.stack + 8 * u32(max(nargs - n, 0)))
 }
 
 fn break_label(c: *Checker, file: u32, node: u32) -> u32 {
@@ -7754,7 +7746,7 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
 
     list := c.types[fn_].arg0
     n := c.lists[list]
-    total := if nargs > n then u32(nargs) else n
+    total := max(u32(nargs), n)
     if c.nsoa_rows != 0 and kind != .call_value and layout_mask(c, list, first_arg, nargs) != 0 {
         return call_layout(c, file, node, token, callee, first_arg, nargs)
     }
@@ -7829,9 +7821,9 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
     }
 
     code.extra[extra] = w - extra - 1
-    c.body.copies = if copies > c.body.copies then copies else c.body.copies
+    c.body.copies = max(c.body.copies, copies)
     words := code.extra[extra] + more_words + u32(ret != .void and check_type_size(c, ret) > 16)
-    c.body.most_words = if words > c.body.most_words then words else c.body.most_words
+    c.body.most_words = max(c.body.most_words, words)
     slot: u32 = 0
     if is_aggregate(c, ret) {
         slot = result_slot(c, file, node, first_arg - 2, ret)
@@ -9160,7 +9152,7 @@ fn match_key(c: *Checker, decl: u32, gen: u32, first_arg: int, nargs: int, recei
             if r == RANK_NONE and widening and converts(c, v, type) {
                 r = RANK_OPTIONAL
             }
-            rank = if r < rank then r else rank
+            rank = min(rank, r)
         }
         given += u32(given < named)
     }
@@ -9293,7 +9285,7 @@ fn layout_copy(c: *Checker, gen: u32, mask: u64, file: u32, token: u32) -> u32 {
 fn layout_mask(c: *Checker, list: u32, first_arg: int, nargs: int) -> u64 {
     n := c.lists[list]
     mask: u64 = 0
-    for i in 0..(if nargs < n then u32(nargs) else n) {
+    for i in 0..min(u32(nargs), n) {
         o := c.stack[first_arg + i].operand
         type := TypeId(c.lists[list + 1 + i])
         if i < 64 and is_place(o) and is_soa(c, place_type(c, o)) and (c.types[place_type(c, o)].soa == type or is_growable(c, place_type(c, o)) and type == slice_type(c, soa_row(c, place_type(c, o)))) {
@@ -9491,7 +9483,7 @@ fn gather_rest(c: *Checker, file: u32, node: u32, token: u32, fn_: TypeId, first
     i := check_emit(c, if to_c then IrKind.call_c else IrKind.call, ret, decl, relative)
     c.body.calls += 1
     note_call(c, token)
-    c.body.most_words = if words > c.body.most_words then words else c.body.most_words
+    c.body.most_words = max(c.body.most_words, words)
     return if ret == .void then Operand.{ .type = .void, .ref = 0 } else Operand.{
         .type = ret,
         .ref = REF_VALUE | i,
@@ -11212,8 +11204,7 @@ fn call_array_helper(c: *Checker, file: u32, node: u32, token: u32, helper: Arra
     push_operand(c, token, b)
     _ = call_generic(c, file, node, token, decl, at + 2, 2, false)
     pop_to(c, at)
-    left := u32(c.unread.len)
-    c.unread_done = if done < left then done else left
+    c.unread_done = min(done, u32(c.unread.len))
 }
 
 fn match_lengths(c: *Checker, to: u32, from: u32) {
@@ -11280,7 +11271,7 @@ fn range_len(c: *Checker, slot: u32) -> u32 {
     words: [4]u32 = .[3, check_emit(c, .bitcast, pointer, target), check_emit(c, .bitcast, pointer, value_of(load_local(c, from))), bytes]
     emit(c, .drop, .none, emit_extra(c, .call_c, pointer, decl, words[0..].ptr, 4))
     c.body.calls += 1
-    c.body.most_words = if c.body.most_words < 3 then 3 else c.body.most_words
+    c.body.most_words = max(c.body.most_words, 3)
 }
 
 fn item_type(c: *Checker, type: TypeId) -> TypeId {
@@ -13602,8 +13593,7 @@ struct Given {
             continue
         }
         if overlaid and given != 0 {
-            late := if part.token > at then part.token else at
-            report(c, file, late, .shared_memory, c.files[file].tokens.ids[if late == at then part.token else at])
+            report(c, file, max(part.token, at), .shared_memory, c.files[file].tokens.ids[min(part.token, at)])
             return Given.{ .state = .wrong }
         }
         given += 1
@@ -14462,7 +14452,7 @@ fn reserve_zeroed(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
     }
 
     c.zeroed = at + u32(size)
-    c.zeroed_align = if align > c.zeroed_align then align else c.zeroed_align
+    c.zeroed_align = max(c.zeroed_align, align)
     return at
 }
 
@@ -18448,7 +18438,7 @@ fn await_use(c: *Checker, k: u32) {
     uses.last_waiting.resize(c.names.count)
     uses.waiting.push(Wait.{ .gen = k, .next = uses.last_waiting[wait] })
     uses.last_waiting[wait] = u32(uses.waiting.len)
-    uses.first_unknown = if k < uses.first_unknown then k else uses.first_unknown
+    uses.first_unknown = min(uses.first_unknown, k)
 }
 
 fn wake_gens(c: *Checker, name: NameId) {
@@ -18518,7 +18508,7 @@ fn next_gen(c: *Checker) -> u32 {
     first := NO_COUNT
     for k in uses.stalled {
         if is_open(c, k) {
-            first = if k < first then k else first
+            first = min(first, k)
         }
     }
     return first

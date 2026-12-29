@@ -66,7 +66,7 @@ fn names_intern_hashed(t: *Names, s: [*]u8, len: u32, k0: u64, k1: u64, h: u64) 
 
 export fn names_intern(t: *Names, s: [*]u8, len: u32) -> NameId {
     buf: [16]u8 = .[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    head := if len < 16 then len else 16
+    head := min(len, 16)
     buf[0:head] = s[0:head]
 
     k0: u64 = undefined
@@ -79,7 +79,7 @@ export fn names_intern(t: *Names, s: [*]u8, len: u32) -> NameId {
 
 export fn names_find(t: *Names, s: [*]u8, len: u32) -> NameId {
     buf: [16]u8 = .[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    head := if len < 16 then len else 16
+    head := min(len, 16)
     buf[0:head] = s[0:head]
     k0 := mem.unaligned_load(u64, buf[0..].ptr)
     k1 := mem.unaligned_load(u64, buf[0..].ptr + 8)
@@ -115,13 +115,8 @@ fn alloc_slots(arena: *Arena, nslots: u32) -> [*]NameSlot {
     return slots
 }
 
-export fn names_init(t: *Names, arena: *Arena, expected_in: u32) {
-    expected := expected_in
-    if expected < 32 {
-        expected = 32
-    }
-
-    nslots := next_pow2(u64(expected) * 2)
+export fn names_init(t: *Names, arena: *Arena, expected: u32) {
+    nslots := next_pow2(u64(max(expected, 32)) * 2)
     slots := alloc_slots(arena, nslots)
 
     cap := next_pow2(u64(expected) + 1)

@@ -183,7 +183,7 @@ fn reg(w: u32, r: u32) -> [*]u8 {
 
 fn mem_text(out: [*]u8, size: u64, kind: [*]u8, base: u32, disp: i32) {
     if disp != 0 {
-        _ = snprintf(out, size, "%s ptr [%s %c %d]", kind, R64[base], if disp < 0 then i32('-') else '+', if disp < 0 then -disp else disp)
+        _ = snprintf(out, size, "%s ptr [%s %c %d]", kind, R64[base], if disp < 0 then i32('-') else '+', abs(disp))
     } else {
         _ = snprintf(out, size, "%s ptr [%s]", kind, R64[base])
     }

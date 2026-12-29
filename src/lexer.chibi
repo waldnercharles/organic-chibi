@@ -102,7 +102,7 @@ const scan_number_invalid: [17]?[*]u8 = .[
 fn key_masks() -> [17][2]u64 {
     masks: [17][2]u64
     for n in 1..17 {
-        low := if n < 8 then n else 8
+        low := min(n, 8)
         masks[n][0] = ~u64(0) >> (64 - 8 * low)
         if n > 8 {
             masks[n][1] = ~u64(0) >> (128 - 8 * n)
@@ -150,13 +150,8 @@ fn lexer_fail(lx: *Lexer, pos: u32, msg: ?[*]u8) {
 }
 
 export fn lexer_init(lx: *Lexer, arena: *Arena, total_source_bytes: u64) {
-    expected := total_source_bytes / 256
-    if expected > 0xFFFFFFFF / 4 {
-        expected = 0xFFFFFFFF / 4
-    }
-
     names: Names = undefined
-    names_init(&names, arena, u32(expected))
+    names_init(&names, arena, u32(min(total_source_bytes / 256, 0xFFFFFFFF / 4)))
     lx.* = Lexer.{ .names = names }
     for i in u32(0)..NFIXED_NAMES {
         name := lexer_fixed_names[i]
@@ -723,7 +718,7 @@ fn past_runs(run: u64, first: u64) -> u64 {
         w1: u64 = undefined
         w0 = mem.unaligned_load(u64, s)
         w1 = mem.unaligned_load(u64, s + 8)
-        km := key_mask[if len < 16 then len else 16][0..].ptr
+        km := key_mask[min(len, 16)][0..].ptr
         k0 := w0 & km[0]
         k1 := w1 & km[1]
 

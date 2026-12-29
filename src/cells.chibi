@@ -468,7 +468,7 @@ fn either_reach(c: *Checker, x: u32, y: u32) -> u8 {
     if a == ANYWHERE or b == ANYWHERE {
         return SHARED
     }
-    return if a < b then a else b
+    return min(a, b)
 }
 
 fn same_memory(c: *Checker, x_in: u32, y_in: u32) -> u8 {
@@ -526,8 +526,7 @@ fn object_touch(c: *Checker, written: u32, x_in: u32, keeps: bool = false) -> u8
     reach: u8 = APART
     while true {
         if pointee(c, x) == type and !(keeps and x == x_in) {
-            same := same_memory(c, x, written)
-            reach = if same > reach then same else reach
+            reach = max(reach, same_memory(c, x, written))
         }
         cell := &c.cells[x]
         if reach == SHARED or cell.kind != .field and (cell.kind != .element or is_sequence(c, cell.a)) {
@@ -543,8 +542,7 @@ fn object_touch(c: *Checker, written: u32, x_in: u32, keeps: bool = false) -> u8
     if !contains(c, type, pointee(c, x), &left) {
         return reach
     }
-    inside := either_reach(c, x, written)
-    return if inside > reach then inside else reach
+    return max(reach, either_reach(c, x, written))
 }
 
 fn has_index(cell: *Cell) -> bool {
@@ -558,12 +556,10 @@ fn path_touch(c: *Checker, written: u32, x: u32) -> u8 {
     }
     reach := if cell.kind == .load then object_touch(c, written, cell.a) else APART
     if reach < SHARED {
-        a := path_touch(c, written, cell.a)
-        reach = if a > reach then a else reach
+        reach = max(reach, path_touch(c, written, cell.a))
     }
     if reach < SHARED and has_index(cell) {
-        b := path_touch(c, written, cell.b)
-        reach = if b > reach then b else reach
+        reach = max(reach, path_touch(c, written, cell.b))
     }
     return reach
 }
@@ -578,7 +574,7 @@ fn path_reach(c: *Checker, x: u32, whole: bool) -> u8 {
     }
     a := path_reach(c, cell.a, false)
     b := if has_index(cell) then path_reach(c, cell.b, false) else APART
-    return if a > b then a else b
+    return max(a, b)
 }
 
 fn set_cell(c: *Checker, key: u32, on: bool) {
@@ -751,8 +747,7 @@ fn holds_places(c: *Checker, type: TypeId) -> bool {
         }
         reach := path_touch(c, written, x)
         if reach < SHARED {
-            last := object_touch(c, written, x, keeps)
-            reach = if last > reach then last else reach
+            reach = max(reach, object_touch(c, written, x, keeps))
         }
         if reach == SHARED or reach == IF_EXPOSED and slot != NO_SLOT and !trust_slot(c, x, slot) {
             end_cell(c, x, c.writing, by)

@@ -80,8 +80,7 @@ fn payload_offset(c: *Checker, file: u32, token: u32, decl: u32, tag: TypeId) ->
         type := c.members[i].type
         if type != .none {
             claim_contained(c, type, file, token)
-            a := u64(check_type_align(c, type))
-            align = if a > align then a else align
+            align = max(align, u64(check_type_align(c, type)))
         }
     }
     return (check_type_size(c, tag) + align - 1) & ~(align - 1)

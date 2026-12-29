@@ -174,7 +174,7 @@ fn write_spaces(w: *Writer, n: u64) {
     spaces: string = SPACES
     left := n
     while left > 0 {
-        k := if left < u64(spaces.len) then left else u64(spaces.len)
+        k := min(left, u64(spaces.len))
         write(w, spaces[0..k])
         left -= k
     }
