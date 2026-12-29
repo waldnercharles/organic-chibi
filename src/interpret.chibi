@@ -23,7 +23,11 @@ const EVAL_TYPE := 111
 const EVAL_NO_MEMBER := 112
 const EVAL_CONSTANT := 113
 const EVAL_RUN_TIME := 114
-const EVAL_REPORTED := 115
+const EVAL_C_CRASH := 115
+const EVAL_C_EXIT := 116
+const EVAL_POINTER_CRASH := 117
+const EVAL_POINTER_EXIT := 118
+const EVAL_REPORTED := 119
 const EVAL_C_INTS := 6
 const EVAL_C_FLOATS := 8
 const EVAL_CALLBACKS := 16
@@ -80,6 +84,13 @@ struct EvalRange {
     size: u64,
 }
 
+struct EvalCall {
+    e: *Evaluator,
+    f: *EvalFunc,
+    decl: u32,
+    list: u32,
+}
+
 struct Evaluator {
     c: *Checker,
     memory: [*]u8 = undefined,
@@ -91,7 +102,7 @@ struct Evaluator {
     fail_decl: u32,
     fail_at: u32,
     fail_depth: u32,
-    fail_global: u32,
+    fail_name: NameId,
     second: u64,
     maps: [*]?*EvalMaps = undefined,
     nmaps: u32,
@@ -106,11 +117,17 @@ struct Evaluator {
     c_globals: [..]EvalRange,
     keep_file: u32,
     keep_token: u32,
+    token: u32,
 }
 
+const EVAL_SIGNALS := i32.[SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV]
+
 eval_memory: ?[*]u8 = nil
-eval_current: ?*Evaluator = nil
+eval_c_running: ?*EvalCall = nil
 eval_thread: u64 = 0
+eval_watches := false
+eval_sees_exit := false
+eval_outer_actions: [EVAL_SIGNALS.len]SignalAction
 eval_entries: [2 * EVAL_CALLBACKS]u64
 
 fn eval_ty(c: *Checker, type: TypeId) -> EvalTy {
@@ -669,7 +686,7 @@ fn eval_malloc(e: *Evaluator, n: u64) -> u64 {
         return e.allocs[found - 1].at
     }
     if d[decl].flags.entry or decl == c.args {
-        e.fail_global = decl
+        e.fail_name = c.decls[decl].name
         return 0
     }
 
@@ -819,8 +836,62 @@ fn eval_holds_pointer(c: *Checker, type_in: TypeId, only_c_fns: bool) -> bool {
     return false
 }
 
-@noinline fn eval_call_real(e: *Evaluator, f: *EvalFunc, vals: [*]u64, fn_: TypeId, decl: u32, address_in: u64, list: [*]u32, out: *u64) -> u32 {
+@cold fn eval_end_c(call: *EvalCall, named: u32, unnamed: u32) {
+    eval_c_running = nil
+    e := call.e
     c := e.c
+    if e.failure == 0 {
+        f := call.f
+        ops := f.code.ops[f.first:f.count]
+        i: u32 = 0
+        while !(ops[i].kind in .{.call_c, .call_value}) or ops[i].b != call.list {
+            i += 1
+        }
+        _ = eval_fail(e, f, i, if call.decl != 0 then named else unnamed)
+        e.fail_name = c.decls[call.decl].name
+    }
+
+    report_eval(c, e)
+    settle_diagnostics(c)
+    _ = fflush(nil)
+    check_print_diagnostics(c_stderr(), c)
+    _exit(1)
+}
+
+@cold fn eval_unwatch() {
+    for sig, k in EVAL_SIGNALS {
+        _ = sigaction(sig, &eval_outer_actions[k], nil)
+    }
+    eval_watches = false
+}
+
+fn on_c_crash(sig: i32, info: [*]u8, context: [*]u8) {
+    if eval_c_running {
+        eval_end_c(eval_c_running, EVAL_C_CRASH, EVAL_POINTER_CRASH)
+    }
+    eval_unwatch()
+}
+
+fn on_c_exit() {
+    if eval_c_running {
+        eval_end_c(eval_c_running, EVAL_C_EXIT, EVAL_POINTER_EXIT)
+    }
+}
+
+@cold fn eval_watch() {
+    for sig, k in EVAL_SIGNALS {
+        catch_signal(sig, on_c_crash, &eval_outer_actions[k])
+    }
+    eval_watches = true
+    if !eval_sees_exit {
+        _ = atexit(on_c_exit)
+        eval_sees_exit = true
+    }
+}
+
+@noinline fn eval_call_real(e: *Evaluator, f: *EvalFunc, vals: [*]u64, fn_: TypeId, decl: u32, address_in: u64, b: u32, out: *u64) -> u32 {
+    c := e.c
+    list := f.code.extra.ptr + f.first_extra + b
     if (c.target[0] != TARGET_OS_HOST or c.target[1] != TARGET_ARCH_HOST) and !is_c_math(c, decl) {
         return EVAL_C_TARGET
     }
@@ -876,12 +947,16 @@ fn eval_holds_pointer(c: *Checker, type_in: TypeId, only_c_fns: bool) -> bool {
     if address == 0 {
         return EVAL_C_MISSING
     }
+    if !eval_watches {
+        eval_watch()
+    }
+
     t := eval_ty(c, ret)
-    outer := eval_current
-    eval_current = e
+    call := EvalCall.{ .e = e, .f = f, .decl = decl, .list = b }
+    eval_c_running = &call
     eval_thread = pthread_self()
     r := eval_c_invoke(address, x[0..].ptr, d[0..].ptr, t.float, variadic)
-    eval_current = outer
+    eval_c_running = nil
     if e.failure != 0 {
         return e.failure
     }
@@ -895,7 +970,7 @@ fn eval_holds_pointer(c: *Checker, type_in: TypeId, only_c_fns: bool) -> bool {
     list := f.code.extra.ptr + f.first_extra + b
     n := list[0]
     if k == EVAL_NONE {
-        return eval_call_real(e, f, vals, c.decls[a].type, a, 0, list, out)
+        return eval_call_real(e, f, vals, c.decls[a].type, a, 0, b, out)
     }
     if n != eval_c_arity[k] {
         return EVAL_UNSUPPORTED
@@ -1025,14 +1100,18 @@ fn eval_called(c: *Checker, word: u64) -> u32 {
     if slot_fn(address) != 0 {
         return eval_call_c(e, f, vals, return_type(e.c, type), slot_fn(address), b, out)
     }
-    return eval_call_real(e, f, vals, type, 0, address, f.code.extra.ptr + f.first_extra + b, out)
+    return eval_call_real(e, f, vals, type, 0, address, b, out)
 }
 
 @noinline fn eval_enter(k: u32, x: [*]u64, d: [*]f64) -> u64 {
-    if !eval_current or eval_current.failure != 0 or pthread_self() != eval_thread {
+    call := eval_c_running
+    if !call or call.e.failure != 0 or pthread_self() != eval_thread {
         return 0
     }
-    e := eval_current!!
+    eval_c_running = nil
+    defer eval_c_running = call
+
+    e := call.e
     c := e.c
     index := c.decls[c.callbacks[k]].func - 1
     f := eval_func(c, index)
@@ -2192,7 +2271,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             .global => {
                 v = eval_global(e, b)
                 if v == 0 {
-                    fail = if e.fail_global != 0 then EVAL_RUN_TIME else EVAL_MEMORY
+                    fail = if e.fail_name != .none then EVAL_RUN_TIME else EVAL_MEMORY
                 }
             }
             .c_global => {
@@ -2564,10 +2643,10 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
     return eval_fail(e, f, if f.count != 0 then f.count - 1 else 0, if e.c.diags.len != 0 then EVAL_REPORTED else TRAP_UNREACHABLE)
 }
 
-fn eval_start(e: *Evaluator, c: *Checker) -> bool {
+fn eval_start(e: *Evaluator, c: *Checker, token: u32) -> bool {
     memory := eval_map_memory()
     if !memory {
-        e.* = Evaluator.{ .c = c, .failure = EVAL_MEMORY, .fail_at = EVAL_NONE, .heap = c.eval_heap }
+        e.* = Evaluator.{ .c = c, .failure = EVAL_MEMORY, .fail_at = EVAL_NONE, .heap = c.eval_heap, .token = token }
         return false
     }
 
@@ -2580,6 +2659,7 @@ fn eval_start(e: *Evaluator, c: *Checker) -> bool {
         .stack_base = u32(c.code_stack.len),
         .text_base = u32(c.code_text.len),
         .heap = c.eval_heap,
+        .token = token,
     }
     return true
 }
@@ -2600,7 +2680,7 @@ fn eval_stop(e: *Evaluator) {
     c.eval_used = e.base
 }
 
-fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
+fn eval_open_body(c: *Checker, e: *Evaluator, token: u32, result: [*]u64) -> u32 {
     b := &c.body
     code := b.code
     f := EvalFunc.{
@@ -2615,7 +2695,7 @@ fn eval_open_body(c: *Checker, e: *Evaluator, result: [*]u64) -> u32 {
         .first_line = b.first_line,
         .nlines = u32(code.lines.len) - b.first_line,
     }
-    if !eval_start(e, c) {
+    if !eval_start(e, c, token) {
         return EVAL_MEMORY
     }
     m := eval_maps(c, &f)

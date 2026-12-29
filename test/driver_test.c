@@ -3198,6 +3198,120 @@ TEST_CASE(runs_programs)
     return true;
 }
 
+int32_t chibi_test_calls_then_aborts(int32_t (*f)(int32_t));
+
+__attribute__((no_sanitize("function"))) int32_t
+chibi_test_calls_then_aborts(int32_t (*f)(int32_t))
+{
+    f(0);
+    abort();
+}
+
+TEST_CASE(names_c_calls_that_end_the_compiler)
+{
+    static const struct {
+        const char *text, *want;
+        int code, signal;
+    } PROGRAMS[] = {
+        { "extern fn puts(text: cstring) -> i32\n"
+          "extern fn remque(link: ?*u8)\n"
+          "fn unlinked(n: int) -> int {\n"
+          "    _ = puts(\"unlinking\")\n"
+          "    remque(nil)\n"
+          "    return n\n"
+          "}\n"
+          "const COUNT := unlinked(3)\n"
+          "_ = puts(\"ran\")\n",
+          "unlinking\n%1$s:5:5: `remque` crashed while computing `COUNT` at %1$s:8:7\n", 1, 0 },
+        { "extern fn puts(text: cstring) -> i32\n"
+          "extern fn exit(status: i32)\n"
+          "fn small(n: i32) -> i32 {\n"
+          "    if n > 3 {\n"
+          "        _ = puts(\"too large\")\n"
+          "        exit(0)\n"
+          "    }\n"
+          "    return n\n"
+          "}\n"
+          "struct Unknown { $for k in 1.5 { size: int } }\n"
+          "const SIZES := i32.[small(3), small(4)]\n",
+          "too large\n"
+          "%1$s:6:9: `exit` ended the compiler while computing `SIZES` at %1$s:11:7\n"
+          "%1$s:10:28: `$for` goes over a range, an array or a `string`, not `untyped float`\n", 1, 0 },
+        { "extern fn dlopen(path: ?*u8, mode: i32) -> *u8\n"
+          "extern fn dlsym(library: *u8, name: cstring) -> ?extern fn(i32) -> i32\n"
+          "fn raised(n: i32) -> i32 {\n"
+          "    f := dlsym(dlopen(nil, 1), \"raise\")!!\n"
+          "    return f(n)\n"
+          "}\n"
+          "const NONE := raised(0)\n"
+          "const EIGHT := raised(8)\n",
+          "%1$s:5:5: the C function behind this pointer crashed while computing `EIGHT` at %1$s:8:7\n", 1, 0 },
+        { "extern fn dlopen(path: ?*u8, mode: i32) -> *u8\n"
+          "extern fn dlsym(library: *u8, name: cstring) -> ?extern fn(i32)\n"
+          "fn left(n: i32) -> i32 {\n"
+          "    dlsym(dlopen(nil, 1), \"exit\")!!(n)\n"
+          "    return n\n"
+          "}\n"
+          "const ZERO := left(0)\n",
+          "%1$s:4:5: the C function behind this pointer ended the compiler while computing `ZERO` at %1$s:7:7\n", 1, 0 },
+        { "extern fn abort()\n"
+          "extern fn qsort(from: *u8, count: u64, size: u64, order: extern fn(*u8, *u8) -> i32)\n"
+          "fn order(a: *u8, b: *u8) -> i32 {\n"
+          "    if a.* == 4 or b.* == 4 {\n"
+          "        abort()\n"
+          "    }\n"
+          "    return i32(a.*) - i32(b.*)\n"
+          "}\n"
+          "fn least(xs: [3]u8) -> u8 {\n"
+          "    ys := xs\n"
+          "    qsort(&ys[0], 3, 1, order)\n"
+          "    return ys[0]\n"
+          "}\n"
+          "const ONE := least(.[ 2, 1, 3 ])\n"
+          "const TWO := least(.[ 2, 3, 4 ])\n",
+          "%1$s:5:9: `abort` crashed while computing `TWO` at %1$s:15:7\n", 1, 0 },
+        { "extern fn chibi_test_calls_then_aborts(f: extern fn(i32) -> i32) -> i32\n"
+          "level: i32 = 3\n"
+          "fn above(n: i32) -> i32 => n + level\n"
+          "fn highest() -> i32 {\n"
+          "    return $(chibi_test_calls_then_aborts(above))\n"
+          "}\n",
+          "%1$s:3:25: `level` gets its value when the program runs, so compile-time code can't use it, needed for `$` at %1$s:5:12\n", 1, 0 },
+        { "extern fn abs(x: i32) -> i32\n"
+          "extern fn abort()\n"
+          "extern fn puts(text: cstring) -> i32\n"
+          "const THREE := abs(-3)\n"
+          "if THREE == 3 {\n"
+          "    abort()\n"
+          "}\n"
+          "_ = puts(\"ran\")\n",
+          "", 0, SIGABRT },
+        { "extern fn abs(x: i32) -> i32\n"
+          "extern fn exit(status: i32)\n"
+          "extern fn puts(text: cstring) -> i32\n"
+          "extern fn signal(sig: i32, handler: ?extern fn(i32)) -> ?extern fn(i32)\n"
+          "const THREE := abs(-3)\n"
+          "_ = puts(if signal(6, nil) == nil then \"leaving\" else \"handled\")\n"
+          "exit(THREE)\n",
+          "leaving\n", 3, 0 },
+    };
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+
+    char source[64], want[512];
+    snprintf(source, sizeof source, "%s/called.chibi", dir);
+    bool ok = true;
+    for (size_t k = 0; k < sizeof PROGRAMS / sizeof PROGRAMS[0]; k++) {
+        snprintf(want, sizeof want, PROGRAMS[k].want, source);
+        ok = write_file(dir, "called.chibi", PROGRAMS[k].text) && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, want, PROGRAMS[k].code, PROGRAMS[k].signal) && ok;
+    }
+
+    static const char *const files[] = { "called.chibi" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(calls_math_functions)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -4012,6 +4126,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(builds_top_level_code);
     RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);
+    RUN_TEST_CASE(names_c_calls_that_end_the_compiler);
     RUN_TEST_CASE(calls_math_functions);
     RUN_TEST_CASE(passes_literals);
     RUN_TEST_CASE(passes_functions);

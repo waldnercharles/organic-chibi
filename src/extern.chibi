@@ -1,5 +1,13 @@
 const _SC_PAGESIZE := if target_os == .macos then 29 else 30
 
+const SIGILL := 4
+const SIGTRAP := 5
+const SIGABRT := 6
+const SIGBUS := if target_os == .macos then 10 else 7
+const SIGFPE := 8
+const SIGSEGV := 11
+const SA_SIGINFO := if target_os == .macos then 0x40 else 4
+
 extern {
     fn fclose(stream: ?*u8) -> i32
     fn fopen(path: ?[*]u8, mode: ?[*]u8) -> ?*u8
@@ -45,13 +53,15 @@ extern {
     fn ldexp(x: f64, exponent: i32) -> f64
 
     fn exit(status: i32)
+    fn _exit(status: i32)
+    fn atexit(run: ?extern fn()) -> i32
     fn abort()
     fn getenv(name: ?[*]u8) -> ?*u8
     fn getpid() -> i32
     fn sysconf(name: i32) -> int
     fn time(out: ?*i64) -> i64
     fn signal(sig: i32, handler: ?extern fn(i32)) -> ?extern fn(i32)
-    fn sigaction(sig: i32, act: ?*u8, old: ?*u8) -> i32
+    fn sigaction(sig: i32, action: ?*SignalAction, old: ?*SignalAction) -> i32
     fn pthread_self() -> u64
     fn dlopen(path: ?[*]u8, mode: i32) -> ?*u8
     fn dlsym(library: ?*u8, name: ?[*]u8) -> ?*u8
@@ -96,11 +106,22 @@ fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
     return if c_math then dlsym(c_math, text[0..].ptr) else nil
 }
 
+fn catch_signal(sig: i32, handler: extern fn(i32, [*]u8, [*]u8), old: ?*SignalAction = nil) {
+    action := SignalAction.{ .sa_sigaction = handler, .sa_flags = SA_SIGINFO }
+    _ = sigaction(sig, &action, old)
+}
+
 fn nanoseconds(t: FileTime) -> u64 {
     return bitcast(u64, t.tv_sec) *% 1000000000 +% u64(t.tv_nsec)
 }
 
 $if target_os == .macos {
+    struct SignalAction {
+        sa_sigaction: ?extern fn(i32, [*]u8, [*]u8),
+        sa_mask: u32,
+        sa_flags: i32,
+    }
+
     struct FileTime {
         tv_sec: i64,
         tv_nsec: i64,
@@ -168,6 +189,13 @@ $if target_os == .macos {
         return __stderrp
     }
 } else {
+    struct SignalAction {
+        sa_sigaction: ?extern fn(i32, [*]u8, [*]u8),
+        sa_mask: [16]u64,
+        sa_flags: i32,
+        sa_restorer: ?*u8,
+    }
+
     struct FileTime {
         tv_sec: i64,
         tv_nsec: u32,

@@ -73,7 +73,7 @@ build/lib.c: build/chibi0 build/entry.chibi $(LIBRARY) $($(BACKEND))
 
 test: build/lib.c build/kinds.h
 	@build/chibi0 c --layouts -o build/layouts.c build/entry.chibi $(LIBRARY) $($(BACKEND))
-	@$(CC) $(WARN) $(HOST) -fsyntax-only $(foreach h,$(wildcard src/*.h),-include $(h)) build/layouts.c
+	@$(CC) $(WARN) $(HOST) -D_DEFAULT_SOURCE -fsyntax-only $(foreach h,$(wildcard src/*.h),-include $(h)) build/layouts.c
 	@$(CC) $(SAFE) $(LIB) -c -o build/lib.o build/lib.c
 	@$(CC) $(SAFE) -DCHIBI_TEST_CC='"$(CC)"' -o build/test $(TESTS) build/lib.o $(C_ONLY) -lm
 	@build/test
@@ -86,7 +86,7 @@ endif
 ifneq ($(QEMU),)
 	@build/chibi0 c --target arm64-linux -o build/lib-arm64.c build/entry.chibi $(LIBRARY) $(arm64)
 	@build/chibi0 c --target arm64-linux --layouts -o build/layouts-arm64.c build/entry.chibi $(LIBRARY) $(arm64)
-	@$(CC) $(WARN) --target=aarch64-linux-gnu -fsyntax-only $(foreach h,$(wildcard src/*.h),-include $(h)) build/layouts-arm64.c
+	@$(CC) $(WARN) --target=aarch64-linux-gnu -D_DEFAULT_SOURCE -fsyntax-only $(foreach h,$(wildcard src/*.h),-include $(h)) build/layouts-arm64.c
 	@$(CC) $(ARM64) $(LIB) -c -o build/lib-arm64.o build/lib-arm64.c
 	@$(CC) $(ARM64) -o build/test-arm64 $(TESTS) build/lib-arm64.o $(C_ONLY) -lm
 	@QEMU_LD_PREFIX=/usr/aarch64-linux-gnu $(QEMU) build/test-arm64

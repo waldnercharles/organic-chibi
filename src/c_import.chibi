@@ -7248,7 +7248,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     kind: DiagnosticKind = .c_naming
     name: NameId = .none
     if failure != 0 {
-        report_eval(c, e, imp.rename)
+        report_eval(c, e)
     } else if result[1] == 0 {
         item.visible = .none
     } else if !eval_valid(e, result[0], result[1]) {
@@ -7279,8 +7279,8 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         return false
     }
     e: Evaluator = undefined
-    if !eval_start(&e, c) {
-        report_eval(c, &e, imp.rename)
+    if !eval_start(&e, c, imp.rename) {
+        report_eval(c, &e)
         return false
     }
     e.depth = 1

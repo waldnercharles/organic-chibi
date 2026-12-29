@@ -1,6 +1,10 @@
 #ifndef CHIBI_EXTERN_H
 #define CHIBI_EXTERN_H
 
+#include <signal.h>
+
+typedef struct sigaction SignalAction;
+
 #if defined(__APPLE__)
 #include <sys/stat.h>
 

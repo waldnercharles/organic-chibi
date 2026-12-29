@@ -30,24 +30,6 @@ struct Program {
     header: CFile,
 }
 
-struct LinuxSigaction {
-    action: ?extern fn(i32, [*]u8, [*]u8),
-    mask: [16]u64,
-    flags: i32,
-    restorer: ?*u8,
-}
-
-struct MacSigaction {
-    action: ?extern fn(i32, [*]u8, [*]u8),
-    mask: u32,
-    flags: i32,
-}
-
-const SIGILL := 4
-const SIGTRAP := 5
-const SIGBUS := if target_os == .macos then 10 else 7
-const SIGSEGV := 11
-
 const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n       chibi run file.chibi [arguments...]\n       chibi tokens file.chibi\n"
 
 fn cannot_read(err: *Writer, fd: i32, path: [*]u8, msg: string) -> ?[*]u8 {
@@ -563,21 +545,10 @@ fn on_fault(sig: i32, info: [*]u8, context: [*]u8) {
 }
 
 fn catch_traps() {
-    if target_os == .macos {
-        sa := MacSigaction.{ .action = on_trap, .flags = 0x40 }
-        _ = sigaction(SIGILL, bitcast(*u8, &sa), nil)
-        _ = sigaction(SIGTRAP, bitcast(*u8, &sa), nil)
-        fault := MacSigaction.{ .action = on_fault, .flags = 0x40 }
-        _ = sigaction(SIGSEGV, bitcast(*u8, &fault), nil)
-        _ = sigaction(SIGBUS, bitcast(*u8, &fault), nil)
-    } else {
-        sa := LinuxSigaction.{ .action = on_trap, .flags = 4 }
-        _ = sigaction(SIGILL, bitcast(*u8, &sa), nil)
-        _ = sigaction(SIGTRAP, bitcast(*u8, &sa), nil)
-        fault := LinuxSigaction.{ .action = on_fault, .flags = 4 }
-        _ = sigaction(SIGSEGV, bitcast(*u8, &fault), nil)
-        _ = sigaction(SIGBUS, bitcast(*u8, &fault), nil)
-    }
+    catch_signal(SIGILL, on_trap)
+    catch_signal(SIGTRAP, on_trap)
+    catch_signal(SIGSEGV, on_fault)
+    catch_signal(SIGBUS, on_fault)
 }
 
 @cold fn write_unloaded(err: *Writer, c: *Checker, decl: u32) {

@@ -21834,7 +21834,7 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
     return type == .string or c.types[t].kind in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CODE, TYPE_TYPE} or fn_part(c, type) != .none
 }
 
-@cold fn report_eval(c: *Checker, e: *Evaluator, token: u32) {
+@cold fn report_eval(c: *Checker, e: *Evaluator) {
     failure := e.failure
     if failure == EVAL_REPORTED {
         return
@@ -21842,17 +21842,18 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
 
     file := c.body.file
     at_file := file
-    at := token
+    at := e.token
     if e.fail_at != EVAL_NONE {
         at_file = if e.fail_depth <= 1 then file else c.decls[e.fail_decl].file
         at = e.fail_at
     }
     kind := if failure < EVAL_ACCESS then u32(DiagnosticKind.eval_overflow) + failure - 1 else u32(DiagnosticKind.eval_access) + failure - EVAL_ACCESS
     limit: u32 = if failure == EVAL_STEPS_OUT then EVAL_STEPS else if failure == EVAL_C_CALLBACKS then EVAL_CALLBACKS else EVAL_DEPTH
-    report_from(c, at_file, at, DiagnosticKind(kind), 0, limit, SetInput.{ .file = file, .token = token })
-    c.diags[c.diags.len - 1].cause = .computed
-    if failure == EVAL_RUN_TIME {
-        c.diags[c.diags.len - 1].name = c.decls[e.fail_global].name
+    report_from(c, at_file, at, DiagnosticKind(kind), 0, limit, SetInput.{ .file = file, .token = e.token })
+    d := &c.diags[c.diags.len - 1]
+    d.cause = if failure in EVAL_C_CRASH..EVAL_REPORTED then .own else .computed
+    if e.fail_name != .none {
+        d.name = e.fail_name
     }
 }
 
@@ -21987,11 +21988,11 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     e: Evaluator = undefined
     pair: [2]u64 = .[0, 0]
     result := if aggregate then bitcast([*]u64, malloc(size + 8)!!) else pair[0..].ptr
-    failure := eval_open_body(c, &e, result)
+    failure := eval_open_body(c, &e, token, result)
 
     k := poison
     if failure != 0 {
-        report_eval(c, &e, token)
+        report_eval(c, &e)
     } else if run {
         k = v
     } else if aggregate {
@@ -24347,6 +24348,12 @@ fn is_among(copies: []u32, copy: u32) -> bool {
     c.diags.resize(kept)
 }
 
+@cold fn settle_diagnostics(c: *Checker) {
+    settle_causes(c)
+    sort_diagnostics(c)
+    shorten_repeats(c)
+}
+
 export fn check_init(c: *Checker, names: *Names, files: [*]ParsedFile, nfiles: u32) {
     cap: u32 = 1 + NTARGETS
     for f in 0..nfiles {
@@ -24652,11 +24659,12 @@ export fn check_package(c: *Checker) {
     if c.growable_index.count != 0 {
         refuse_read_growables(c)
     }
+    if eval_watches {
+        eval_unwatch()
+    }
 
     if c.diags.len > 1 {
-        settle_causes(c)
-        sort_diagnostics(c)
-        shorten_repeats(c)
+        settle_diagnostics(c)
     } else if c.diags.len == 0 and c.unexplained != 0 {
         report(c, u32(c.unexplained >> 32), u32(c.unexplained & 0xFFFFFFFF) - 1, .lost_error)
     }
