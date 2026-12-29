@@ -1,4 +1,8 @@
+import "std/bits"
 import "std/mem"
+import "std/simd"
+
+const SCANNED_KINDS := 16
 
 struct Reach {
     funcs: [..]bool,
@@ -31,22 +35,44 @@ fn mark_func(c: *Checker, r: *Reach, todo: *[..]u32, decl: u32) {
     }
 }
 
+fn find_kinds(kinds: [*]u8, count: u32, first: IrKind, last: IrKind) -> u32 {
+    found := u32(simd.top_bits(simd.le(simd_load(kinds) -% u8(first), u8(last) - u8(first))))
+    return if count >= SCANNED_KINDS then found else found & ((u32(1) << count) - 1)
+}
+
+fn has_kind(code: *IrCode, first: IrKind, last: IrKind) -> bool {
+    kinds := bitcast([*]u8, code.ops[0..].kind)
+    count := u32(code.ops.len)
+    i: u32 = 0
+    while i < count {
+        if find_kinds(kinds + i, count - i, first, last) != 0 {
+            return true
+        }
+        i += SCANNED_KINDS
+    }
+    return false
+}
+
 fn reach_funcs(c: *Checker, r: *Reach) {
     ir := &c.ir
     code := &ir.code
+    kinds := bitcast([*]u8, code.ops[0..].kind)
     todo: [..]u32 = .[]
     for k in 0..ir.nexports {
         mark_func(c, r, &todo, ir.callbacks[k])
     }
     while todo.len != 0 {
         fn_ := &ir.funcs[todo.pop()]
-        for i in fn_.first..fn_.first + fn_.count {
-            kind := code.ops[i].kind
-            if kind == .call {
-                mark_func(c, r, &todo, code.ops[i].a)
-            } else if kind == .callback {
-                mark_func(c, r, &todo, code.ops[i].b)
+        i := fn_.first
+        end := fn_.first + fn_.count
+        while i < end {
+            found := find_kinds(kinds + i, end - i, .callback, .call)
+            while found != 0 {
+                k := i + u32(bits.trailing_zeros(found))
+                mark_func(c, r, &todo, if code.ops[k].kind == .call then code.ops[k].a else code.ops[k].b)
+                found &= found - 1
             }
+            i += SCANNED_KINDS
         }
     }
     todo.free()
@@ -106,15 +132,22 @@ fn mark_object(live: []bool, todo: *[..]u32, k: u32) {
 fn reach_objects(c: *Checker, r: *Reach, live: []bool) {
     ir := &c.ir
     code := &ir.code
+    kinds := bitcast([*]u8, code.ops[0..].kind)
     todo: [..]u32 = .[]
     for f in 0..ir.funcs.len {
-        if r.funcs[f] {
-            fn_ := &ir.funcs[f]
-            for i in fn_.first..fn_.first + fn_.count {
-                if code.ops[i].kind == .data {
-                    mark_object(live, &todo, object_of(ir, code.ops[i].a))
-                }
+        if !r.funcs[f] {
+            continue
+        }
+        i := ir.funcs[f].first
+        end := i + ir.funcs[f].count
+        while i < end {
+            found := find_kinds(kinds + i, end - i, .data, .data)
+            while found != 0 {
+                k := i + u32(bits.trailing_zeros(found))
+                mark_object(live, &todo, object_of(ir, code.ops[k].a))
+                found &= found - 1
             }
+            i += SCANNED_KINDS
         }
     }
     for slot in ir.global_relocs {

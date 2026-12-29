@@ -7,6 +7,7 @@ const FORMAT_SLOTS := 1024
 const FOLD_PENDING := 0x80000000
 const BLANK_LINES := 8
 const SMALL_STRUCT := 128
+const SHORT_TEXT := 16
 
 const CALLS_UNREAD := 0
 const CALLS_OPEN := 1
@@ -40,16 +41,19 @@ struct Source {
     written: [*]u8,
     line_starts: [..]LineStarts,
     slot_names: [*]u32,
+    slot_texts: [*]ShortText,
     name_marks: [*]u32,
     name_counts: [*]u32,
     name_kinds: [*]u8,
+    value_names: [*]ShortText,
     mark: u32,
     depth: u32,
     line: u32,
     skip: u32,
     open: bool,
     formats: [*]FormatSlot,
-    format_ops: [..]u32,
+    format_parts: [..]FormatPart,
+    format_texts: [..]u8,
     folded: [*]u32,
     pending: [*]u32,
     nformats: u32,
@@ -61,10 +65,20 @@ struct InlineVisit {
     next: u32,
 }
 
+struct ShortText {
+    text: [SHORT_TEXT]u8,
+    length: u32,
+}
+
 struct FormatSlot {
     key: u64,
     first: u32,
-    count: u32,
+}
+
+struct FormatPart {
+    text: u16,
+    length: u8,
+    directive: u8,
 }
 
 const container_index := u8.[0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4]
@@ -192,14 +206,6 @@ export fn c_source_unsupported(c: *Checker) -> ?[*]u8 {
     return nil
 }
 
-fn used_kinds(code: *IrCode) -> [IrKind]bool {
-    used: [IrKind]bool
-    for g in 0..code.ops.len {
-        used[code.ops[g].kind] = true
-    }
-    return used
-}
-
 fn put_vector_helpers(out: *Writer) {
     write(out, "\n#ifndef CHIBI_VECTORS\n#define CHIBI_VECTORS\n\n#if defined(__aarch64__) && !defined(CHIBI_SIMD_GENERIC)\n#define CHIBI_NEON 1\n#include <arm_neon.h>\n#elif defined(__SSE2__) && !defined(CHIBI_SIMD_GENERIC)\n#define CHIBI_SSE2 1\n#include <emmintrin.h>\n#ifdef __SSSE3__\n#define CHIBI_SSSE3 1\n#include <tmmintrin.h>\n#endif\n#endif\n\nstatic inline __attribute__((unused)) chibi_u8x16\nchibi_u8x16_lookup(chibi_u8x16 t, chibi_u8x16 i)\n{\n#if defined(CHIBI_NEON)\n    return (chibi_u8x16)vqtbl1q_u8((uint8x16_t)t, (uint8x16_t)i);\n#elif defined(CHIBI_SSSE3)\n    return (chibi_u8x16)_mm_shuffle_epi8((__m128i)t, _mm_adds_epu8((__m128i)i, _mm_set1_epi8(0x70)));\n#else\n    chibi_u8x16 r;\n    for (int k = 0; k < 16; k++) {\n        r[k] = i[k] < 16 ? t[i[k]] : 0;\n    }\n    return r;\n#endif\n}\n\nstatic inline __attribute__((unused)) void\nchibi_u8x64_lookup(void *r, chibi_u8x16 t, const void *i)\n{\n    chibi_u8x16 q[4];\n    __builtin_memcpy(q, i, 64);\n    for (int k = 0; k < 4; k++) {\n        q[k] = chibi_u8x16_lookup(t, q[k]);\n    }\n    __builtin_memcpy(r, q, 64);\n}\n\nstatic inline __attribute__((unused)) uint16_t\nchibi_u8x16_top_bits(chibi_u8x16 v)\n{\n#if defined(CHIBI_NEON)\n    uint16x8_t a = vreinterpretq_u16_u8(vshrq_n_u8((uint8x16_t)v, 7));\n    uint32x4_t b = vreinterpretq_u32_u16(vsraq_n_u16(a, a, 7));\n    uint64x2_t c = vreinterpretq_u64_u32(vsraq_n_u32(b, b, 14));\n    uint8x16_t d = vreinterpretq_u8_u64(vsraq_n_u64(c, c, 28));\n    return (uint16_t)(vgetq_lane_u8(d, 0) | vgetq_lane_u8(d, 8) << 8);\n#elif defined(CHIBI_SSE2)\n    return (uint16_t)_mm_movemask_epi8((__m128i)v);\n#else\n    uint16_t m = 0;\n    for (int k = 0; k < 16; k++) {\n        m |= (uint16_t)(v[k] >> 7 << k);\n    }\n    return m;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u16x8_top_bits(chibi_u16x8 v)\n{\n#if defined(CHIBI_NEON)\n    uint32x4_t a = vreinterpretq_u32_u16(vshrq_n_u16((uint16x8_t)v, 15));\n    uint64x2_t b = vreinterpretq_u64_u32(vsraq_n_u32(a, a, 15));\n    uint8x16_t c = vreinterpretq_u8_u64(vsraq_n_u64(b, b, 30));\n    return (uint8_t)(vgetq_lane_u8(c, 0) | vgetq_lane_u8(c, 8) << 4);\n#elif defined(CHIBI_SSE2)\n    return (uint8_t)_mm_movemask_epi8(_mm_packs_epi16((__m128i)v, _mm_setzero_si128()));\n#else\n    uint8_t m = 0;\n    for (int k = 0; k < 8; k++) {\n        m |= (uint8_t)(v[k] >> 15 << k);\n    }\n    return m;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u32x4_top_bits(chibi_u32x4 v)\n{\n#if defined(CHIBI_NEON)\n    uint64x2_t a = vreinterpretq_u64_u32(vshrq_n_u32((uint32x4_t)v, 31));\n    uint8x16_t b = vreinterpretq_u8_u64(vsraq_n_u64(a, a, 31));\n    return (uint8_t)(vgetq_lane_u8(b, 0) | vgetq_lane_u8(b, 8) << 2);\n#elif defined(CHIBI_SSE2)\n    return (uint8_t)_mm_movemask_ps(_mm_castsi128_ps((__m128i)v));\n#else\n    uint8_t m = 0;\n    for (int k = 0; k < 4; k++) {\n        m |= (uint8_t)(v[k] >> 31 << k);\n    }\n    return m;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u64x2_top_bits(chibi_u64x2 v)\n{\n#if defined(CHIBI_NEON)\n    uint64x2_t a = vshrq_n_u64((uint64x2_t)v, 63);\n    return (uint8_t)(vgetq_lane_u64(a, 0) | vgetq_lane_u64(a, 1) << 1);\n#elif defined(CHIBI_SSE2)\n    return (uint8_t)_mm_movemask_pd(_mm_castsi128_pd((__m128i)v));\n#else\n    return (uint8_t)(v[0] >> 63 | v[1] >> 63 << 1);\n#endif\n}\n\nstatic inline __attribute__((unused)) uint64_t\nchibi_u8x64_top_bits(const void *v)\n{\n    chibi_u8x16 q[4];\n    __builtin_memcpy(q, v, 64);\n#if defined(CHIBI_NEON)\n    uint8x16_t w = { 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128 };\n    uint8x16_t a = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[0], 7)), w);\n    uint8x16_t b = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[1], 7)), w);\n    uint8x16_t c = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[2], 7)), w);\n    uint8x16_t d = vandq_u8(vreinterpretq_u8_s8(vshrq_n_s8((int8x16_t)q[3], 7)), w);\n    uint8x16_t s = vpaddq_u8(vpaddq_u8(a, b), vpaddq_u8(c, d));\n    return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(s, s)), 0);\n#else\n    return (uint64_t)chibi_u8x16_top_bits(q[0]) | (uint64_t)chibi_u8x16_top_bits(q[1]) << 16 |\n           (uint64_t)chibi_u8x16_top_bits(q[2]) << 32 | (uint64_t)chibi_u8x16_top_bits(q[3]) << 48;\n#endif\n}\n\nstatic inline __attribute__((unused)) uint32_t\nchibi_u16x32_top_bits(const void *v)\n{\n    chibi_u16x8 q[4];\n    __builtin_memcpy(q, v, 64);\n    return (uint32_t)chibi_u16x8_top_bits(q[0]) | (uint32_t)chibi_u16x8_top_bits(q[1]) << 8 |\n           (uint32_t)chibi_u16x8_top_bits(q[2]) << 16 | (uint32_t)chibi_u16x8_top_bits(q[3]) << 24;\n}\n\nstatic inline __attribute__((unused)) uint16_t\nchibi_u32x16_top_bits(const void *v)\n{\n    chibi_u32x4 q[4];\n    __builtin_memcpy(q, v, 64);\n    return (uint16_t)(chibi_u32x4_top_bits(q[0]) | chibi_u32x4_top_bits(q[1]) << 4 |\n                      chibi_u32x4_top_bits(q[2]) << 8 | chibi_u32x4_top_bits(q[3]) << 12);\n}\n\nstatic inline __attribute__((unused)) uint8_t\nchibi_u64x8_top_bits(const void *v)\n{\n    chibi_u64x2 q[4];\n    __builtin_memcpy(q, v, 64);\n    return (uint8_t)(chibi_u64x2_top_bits(q[0]) | chibi_u64x2_top_bits(q[1]) << 2 |\n                     chibi_u64x2_top_bits(q[2]) << 4 | chibi_u64x2_top_bits(q[3]) << 6);\n}\n\n#endif\n")
 }
@@ -310,19 +316,38 @@ fn is_length(s: *Source, slot: u32) -> bool {
     return slot > 0 and s.c.types[slots[slot - 1].type].kind == TYPE_SLICE
 }
 
-fn put_slot_name(s: *Source, slot: u32) {
-    tag := s.slot_names[slot]
-    if tag == 0 {
-        write(s.out, "s")
-        write_u64(s.out, slot)
-        return
-    }
+fn put_short(out: *Writer, t: *ShortText) {
+    mem.unaligned_store(room(out, SHORT_TEXT), t.text)
+    out.len += t.length
+}
 
-    print_name(s.out, s.c, s.code.slots[s.fn.first_slot + slot].name)
-    if tag & 1 {
-        write(s.out, "_")
-        write_u64(s.out, u64(tag >> 1))
-        write(s.out, "_")
+@noinline fn put_new_slot_name(s: *Source, slot: u32) {
+    out := s.out
+    tag := s.slot_names[slot]
+    n := names_get(s.c.names, s.code.slots[s.fn.first_slot + slot].name)
+    from := room(out, 4 * SHORT_TEXT)
+    start := out.len
+    if tag == 0 {
+        write_byte(out, 's')
+        write_u64(out, slot)
+    } else {
+        write_bytes(out, n.text, u64(n.len))
+        if tag & 1 {
+            write_byte(out, '_')
+            write_u64(out, u64(tag >> 1))
+            write_byte(out, '_')
+        }
+    }
+    if (tag == 0 or n.len <= SHORT_TEXT) and out.len - start <= SHORT_TEXT {
+        s.slot_texts[slot] = .{ .text = mem.unaligned_load([SHORT_TEXT]u8, from), .length = out.len - start }
+    }
+}
+
+fn put_slot_name(s: *Source, slot: u32) {
+    if s.slot_texts[slot].length != 0 {
+        put_short(s.out, &s.slot_texts[slot])
+    } else {
+        put_new_slot_name(s, slot)
     }
 }
 
@@ -392,9 +417,7 @@ fn put_c_name(s: *Source, decl: u32) {
 }
 
 fn indent(s: *Source) {
-    for d in 0..s.depth {
-        write(s.out, "    ")
-    }
+    write_spaces(s.out, 4 * u64(s.depth))
 }
 
 fn start_statement(s: *Source) {
@@ -431,123 +454,126 @@ fn put_object_type(s: *Source, type: TypeId) {
     }
 }
 
-@noinline fn parse_format(s: *Source, format: [*]u8) -> FormatSlot {
-    first := u32(s.format_ops.len)
-    k: u32 = 0
-    while format[k] != 0 {
-        if format[k] == '%' {
-            s.format_ops.push(u32(format[k + 1]))
-            k += 2
-            continue
+@noinline fn parse_format(s: *Source, format: [*]u8) -> u32 {
+    first := u32(s.format_parts.len)
+    at: u32 = 0
+    while true {
+        text := s.format_texts.len
+        while format[at] != 0 and (format[at] != '%' or format[at + 1] == '%') {
+            s.format_texts.push(format[at])
+            at += if format[at] == '%' then u32(2) else u32(1)
         }
-        start := k
-        while format[k] != 0 and format[k] != '%' {
-            k += 1
+
+        directive := if format[at] == 0 then u8(0) else format[at + 1]
+        s.format_parts.push(.{ .text = u16(text), .length = u8(s.format_texts.len - text), .directive = directive })
+        if directive == 0 {
+            break
         }
-        assert(k < 4096)
-        s.format_ops.push(start << 8 | (k - start) << 20)
+        at += 2
     }
+    s.format_texts.reserve(PADDED_BYTES)
     s.nformats += 1
     assert(s.nformats < FORMAT_SLOTS / 2)
-    return FormatSlot.{ .key = bitcast(u64, format), .first = first, .count = u32(s.format_ops.len) - first }
+    return first
 }
 
-fn format_of(s: *Source, format: [*]u8) -> FormatSlot {
+fn format_of(s: *Source, format: [*]u8) -> u32 {
     key := bitcast(u64, format)
     at := u32(key *% 0x9E3779B97F4A7C15 >> 54)
     while s.formats[at].key != key {
         if s.formats[at].key == 0 {
-            s.formats[at] = parse_format(s, format)
+            s.formats[at] = .{ .key = key, .first = parse_format(s, format) }
             break
         }
         at = (at + 1) & (FORMAT_SLOTS - 1)
     }
-    return s.formats[at]
+    return s.formats[at].first
+}
+
+@noinline fn name_value_type(s: *Source, type: TypeId) {
+    name := value_name(s.c, type)
+    to := &s.value_names[type]
+    copy_short(to.text[0..].ptr, name.ptr, u64(name.len))
+    to.length = u32(name.len)
+}
+
+fn put_value_type(s: *Source, type: TypeId) {
+    if s.value_names[type].length == 0 {
+        name_value_type(s, type)
+    }
+    put_short(s.out, &s.value_names[type])
 }
 
 fn put_line(s: *Source, format: [*]u8, args: ..u64) {
-    f := format_of(s, format)
-    ap: int = 0
+    first := format_of(s, format)
+    parts := s.format_parts[first..].ptr
+    texts := s.format_texts.ptr
+    out := s.out
     start_statement(s)
-    for k in f.first..f.first + f.count {
-        op := s.format_ops[k]
-        if !(op & 255) {
-            write_bytes(s.out, format + (op >> 8 & 4095), u64(op >> 20))
-            continue
+
+    at: u32 = 0
+    arg: u32 = 0
+    while true {
+        part := parts[at]
+        at += 1
+        write_padded(out, texts + part.text, part.length)
+        if part.directive == 0 {
+            break
         }
-        switch i32(op & 255) {
+
+        value := args[arg]
+        arg += 1
+        switch part.directive {
             'o' => {
-                put_operand(s, u32(args[ap]))
-                ap += 1
+                put_operand(s, u32(value))
             }
             's' => {
-                put_slot(s, u32(args[ap]), false)
-                ap += 1
+                put_slot(s, u32(value), false)
             }
             'S' => {
-                put_slot(s, u32(args[ap]), true)
-                ap += 1
+                put_slot(s, u32(value), true)
             }
             't' => {
-                write(s.out, value_name(s.c, TypeId(args[ap])))
-                ap += 1
+                put_value_type(s, TypeId(value))
             }
             'u' => {
-                write_u64(s.out, u32(args[ap]))
-                ap += 1
+                write_u64(out, u32(value))
             }
             'U' => {
-                write_u64(s.out, args[ap])
-                write(s.out, "u")
-                ap += 1
+                write_u64(out, value)
+                write_byte(out, 'u')
             }
             'D' => {
-                v := bitcast(int, args[ap])
-                ap += 1
-                put_signed(s.out, v)
+                put_signed(out, bitcast(int, value))
             }
             'F' => {
-                v := bitcast(f64, args[ap])
-                ap += 1
-                put_hex_float(s.out, v, "")
+                put_hex_float(out, bitcast(f64, value), "")
             }
             'k' => {
-                bits := args[ap]
-                ap += 1
-                put_constant(s, bits, TypeId(args[ap]))
-                ap += 1
+                put_constant(s, value, TypeId(args[arg]))
+                arg += 1
             }
             'c' => {
-                write_cstring(s.out, bitcast([*]u8, args[ap]))
-                ap += 1
+                write_cstring(out, bitcast([*]u8, value))
             }
             'n' => {
-                put_name(s, u32(args[ap]))
-                ap += 1
+                put_name(s, u32(value))
             }
             'O' => {
-                put_object_type(s, TypeId(args[ap]))
-                ap += 1
+                put_object_type(s, TypeId(value))
             }
             'e' => {
-                put_c_name(s, u32(args[ap]))
-                ap += 1
+                put_c_name(s, u32(value))
             }
             'T' => {
-                write(s.out, "chibi_trap(")
-                write_int(s.out, bitcast(i32, u32(args[ap])))
-                write(s.out, ", __FILE__, __LINE__)")
-                ap += 1
+                write(out, "chibi_trap(")
+                write_u64(out, value)
+                write(out, ", __FILE__, __LINE__)")
             }
             'L' => {
-                at := u32(args[ap])
-                ap += 1
-                s.labels[at] = 1
-                write(s.out, "L")
-                write_u64(s.out, at)
-            }
-            '%' => {
-                write_byte(s.out, '%')
+                s.labels[value] = 1
+                write_byte(out, 'L')
+                write_u64(out, value)
             }
             _ => {
                 assert(false)
@@ -1019,57 +1045,63 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
 
 @noinline fn find_ends(s: *Source) {
     fn_ := s.fn
-    ops := s.code.ops[fn_.first..]
+    ops := s.code.ops[fn_.first..fn_.first + fn_.count]
     slots := s.code.slots.ptr + fn_.first_slot
+    s.ends[0..ops.len] = NONE
+    s.links[0..ops.len] = NONE
+    s.labels[0..ops.len] = 0
+    s.folded[0..ops.len] = 0
+
     depth: u32 = 0
     npending: u32 = 0
     unconsumed: u32 = 0
-    for i in 0..fn_.count {
-        s.ends[i] = NONE
-        s.links[i] = NONE
-        s.labels[i] = 0
-        s.folded[i] = 0
+    for i in u32(0)..fn_.count {
         kind := ops[i].kind
-        if unconsumed != 0 and kind == .store {
-            unconsumed -= invalidate(s, npending, ops[i].a)
-        }
         if unconsumed != 0 {
+            if kind == .store {
+                unconsumed -= invalidate(s, npending, ops[i].a)
+            }
             unconsumed -= consume_operands(s, i, depth)
-        }
-        if unconsumed != 0 {
             if kind in .{.call, .call_c, .call_value, .store_at, .store_pair, .copy, .zero, .ret, .block, .loop, .if, .else, .end, .exit, .repeat, .switch, .case} {
                 unconsumed -= invalidate(s, npending, NONE)
             }
         }
-        if kind == .load {
-            a := ops[i].a
-            if is_length(s, a) or folds(s.c, slots[a].type) {
-                if unconsumed == 0 {
-                    npending = 0
+
+        switch kind {
+            .load => {
+                a := ops[i].a
+                if is_length(s, a) or folds(s.c, slots[a].type) {
+                    if unconsumed == 0 {
+                        npending = 0
+                    }
+                    s.folded[i] = a + 1 | FOLD_PENDING
+                    s.pending[npending] = i
+                    npending += 1
+                    unconsumed += 1
                 }
-                s.folded[i] = a + 1 | FOLD_PENDING
-                s.pending[npending] = i
-                npending += 1
-                unconsumed += 1
             }
-        }
-        if kind in .{.block, .loop, .if, .switch} {
-            s.stack[depth] = i
-            s.last[depth] = i
-            depth += 1
-        } else if kind in .{.else, .case} {
-            s.links[s.last[depth - 1]] = i
-            s.last[depth - 1] = i
-            s.opens[i] = s.stack[depth - 1]
-        } else if kind == .end {
-            depth -= 1
-            open := s.stack[depth]
-            s.opens[i] = open
-            m := open
-            while m != NONE {
-                s.ends[m] = i
-                m = s.links[m]
+            .block, .loop, .if, .switch => {
+                s.labels[i] = u8(kind == .loop)
+                s.stack[depth] = i
+                s.last[depth] = i
+                depth += 1
             }
+            .else, .case => {
+                s.links[s.last[depth - 1]] = i
+                s.last[depth - 1] = i
+                s.opens[i] = s.stack[depth - 1]
+            }
+            .end => {
+                depth -= 1
+                open := s.stack[depth]
+                s.opens[i] = open
+                m := open
+                while m != NONE {
+                    s.ends[m] = i
+                    m = s.links[m]
+                }
+            }
+            _ => {}
         }
     }
     assert(depth == 0)
@@ -1920,6 +1952,7 @@ fn name_slots(s: *Source) {
     slots := s.code.slots.ptr + fn_.first_slot
     s.mark += 1
     for k in 0..fn_.nslots {
+        s.slot_texts[k].length = 0
         name := slots[k].name
         second := k > 0 and name == slots[k - 1].name and slots[k].node == slots[k - 1].node
         if name == .none or second {
@@ -1965,8 +1998,12 @@ fn put_function(s: *Source, fn_: *IrFunc) {
         }
     }
     for v in 0..fn_.count {
-        if produces(s, v) and s.folded[v] == 0 {
-            put_line(s, "%t v%u;", u64(c_source_value_type(s, v)), u64(v))
+        if s.folded[v] == 0 and produces(s, v) {
+            indent(s)
+            put_value_type(s, c_source_value_type(s, v))
+            write(s.out, " v")
+            write_u64(s.out, v)
+            write(s.out, ";\n")
         }
     }
 
@@ -1985,7 +2022,7 @@ fn put_function(s: *Source, fn_: *IrFunc) {
                 continue
             }
             put_instruction(s, i)
-            if s.labels[i] != 0 or s.code.ops[fn_.first + i].kind == .loop {
+            if s.labels[i] != 0 {
                 put_line(s, "L%u:;", u64(i))
             }
         }
@@ -2111,9 +2148,11 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     nnames := c.names.count
     words := bitcast([*]u32, malloc(6 * u64(cap) * sizeof(u32))!!)
     slot_names := bitcast([*]u32, malloc(u64(nslots) * sizeof(u32))!!)
+    slot_texts := bitcast([*]ShortText, malloc(u64(nslots) * sizeof(ShortText))!!)
     name_marks := bitcast([*]u32, calloc(u64(nnames), sizeof(u32))!!)
     name_counts := bitcast([*]u32, malloc(u64(nnames) * sizeof(u32))!!)
     name_kinds := bitcast([*]u8, calloc(u64(nnames), 1)!!)
+    value_names := bitcast([*]ShortText, calloc(u64(c.types.len), sizeof(ShortText))!!)
     labels := bitcast([*]u8, malloc(u64(cap))!!)
     folded := bitcast([*]u32, calloc(u64(cap), sizeof(u32))!!)
     pending := bitcast([*]u32, malloc(u64(cap) * sizeof(u32))!!)
@@ -2135,9 +2174,11 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         .labels = labels,
         .written = done,
         .slot_names = slot_names,
+        .slot_texts = slot_texts,
         .name_marks = name_marks,
         .name_counts = name_counts,
         .name_kinds = name_kinds,
+        .value_names = value_names,
         .formats = bitcast([*]FormatSlot, calloc(FORMAT_SLOTS, sizeof(FormatSlot))!!),
         .folded = folded,
         .pending = pending,
@@ -2146,11 +2187,10 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     find_inline_loops(&s)
 
     put_target_guards(out, c)
-    used := used_kinds(&ir.code)
-    if used[.lookup] or used[.top_bits] {
+    if has_kind(&ir.code, .lookup, .top_bits) {
         put_vector_helpers(out)
     }
-    if used[.sqrt] {
+    if has_kind(&ir.code, .sqrt, .sqrt) {
         write(out, "\nfloat sqrtf(float) __attribute__((const));\ndouble sqrt(double) __attribute__((const));\n")
     }
     seen := bitcast([*]u8, calloc(u64(c.types.len), 1)!!)
@@ -2228,13 +2268,16 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     reach_free(&reach)
     free(bitcast(?[*]u8, done))
     free(bitcast(?[*]u8, labels))
+    free(bitcast(?[*]u8, value_names))
     free(bitcast(?[*]u8, name_kinds))
     free(bitcast(?[*]u8, s.formats))
     free(bitcast(?[*]u8, folded))
     free(bitcast(?[*]u8, pending))
-    s.format_ops.free()
+    s.format_parts.free()
+    s.format_texts.free()
     free(bitcast(?[*]u8, name_counts))
     free(bitcast(?[*]u8, name_marks))
+    free(bitcast(?[*]u8, slot_texts))
     free(bitcast(?[*]u8, slot_names))
     free(bitcast(?[*]u8, words))
     return nil

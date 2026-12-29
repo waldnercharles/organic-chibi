@@ -3,6 +3,8 @@ import "std/mem"
 
 const WRITER_BYTES := 65536
 const SHORT_COPY := 32
+const PADDED_BYTES := 32
+const SHORT_NUMBERS := 1000
 
 const SPACES := "                                "
 
@@ -27,6 +29,27 @@ fn powers_of_ten() -> [20]u64 {
 }
 
 const POWERS_OF_TEN := powers_of_ten()
+
+fn number_texts() -> [SHORT_NUMBERS]u32 {
+    t: [SHORT_NUMBERS]u32 = undefined
+    for n in u32(0)..SHORT_NUMBERS {
+        length: u32 = 0
+        text: u32 = 0
+        rest := n
+        while true {
+            text = text << 8 | '0' + rest % 10
+            length += 1
+            rest /= 10
+            if rest == 0 {
+                break
+            }
+        }
+        t[n] = text | length << 24
+    }
+    return t
+}
+
+const NUMBER_TEXTS := number_texts()
 
 struct Writer {
     file: *u8,
@@ -108,13 +131,25 @@ fn room(w: *Writer, n: u32) -> [*]u8 {
     return w.bytes[w.len..].ptr
 }
 
+fn write_padded(w: *Writer, p: [*]u8, n: u32) {
+    if n > PADDED_BYTES {
+        write_long(w, p, n)
+        return
+    }
+
+    to := room(w, PADDED_BYTES)
+    mem.unaligned_store(to, mem.unaligned_load([16]u8, p))
+    mem.unaligned_store(to + 16, mem.unaligned_load([16]u8, p + 16))
+    w.len += n
+}
+
 fn digit_count(n: u64) -> u32 {
     v := n | 1
     t := (64 - u32(bits.leading_zeros(v))) * 1233 >> 12
     return if v < POWERS_OF_TEN[t] then t else t + 1
 }
 
-fn write_u64(w: *Writer, n: u64) {
+@noinline fn write_long_number(w: *Writer, n: u64) {
     count := digit_count(n)
     to := room(w, 20)
     at := count
@@ -133,6 +168,17 @@ fn write_u64(w: *Writer, n: u64) {
         to[0] = '0' + u8(v)
     }
     w.len += count
+}
+
+fn write_u64(w: *Writer, n: u64) {
+    if n >= SHORT_NUMBERS {
+        write_long_number(w, n)
+        return
+    }
+
+    text := NUMBER_TEXTS[n]
+    mem.unaligned_store(room(w, 4), text)
+    w.len += text >> 24
 }
 
 fn write_int(w: *Writer, n: int) {
@@ -173,9 +219,9 @@ fn write_hex_float(w: *Writer, d: f64) {
 fn write_spaces(w: *Writer, n: u64) {
     spaces: string = SPACES
     left := n
-    while left > 0 {
-        k := min(left, u64(spaces.len))
-        write(w, spaces[0..k])
-        left -= k
+    while left > PADDED_BYTES {
+        write_padded(w, spaces.ptr, PADDED_BYTES)
+        left -= PADDED_BYTES
     }
+    write_padded(w, spaces.ptr, u32(left))
 }
