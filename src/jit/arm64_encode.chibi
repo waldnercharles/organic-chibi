@@ -154,6 +154,7 @@ enum FloatIntOp: u5 {
 }
 
 enum CopyOp: u4 {
+    dup_lane = 0b0000,
     dup = 0b0001,
     ins = 0b0011,
     umov = 0b0111,
@@ -167,12 +168,21 @@ enum VectorOp: u5 {
     add = 0b10000,
     cmtst = 0b10001,
     mul = 0b10011,
+    fadd = 0b11010,
+    fmul = 0b11011,
+    fcmp = 0b11100,
+    fdiv = 0b11111,
 }
 
 enum VectorUnaryOp: u5 {
+    rev64 = 0b00000,
     cnt = 0b00101,
     neg = 0b01011,
+    fabs = 0b01111,
+    frintn = 0b11000,
+    frintm = 0b11001,
     addv = 0b11011,
+    fsqrt = 0b11111,
 }
 
 enum VectorShiftOp: u5 {
@@ -551,6 +561,46 @@ struct VectorImm: u32 {
     fixed31: bool = false,
 }
 
+struct InsertLane: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: bool = true,
+    from: u4,
+    fixed15: bool = false,
+    lane: u5,
+    fixed21: u11 = 0b0_1_1_01110_000,
+}
+
+struct Turn: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: bool = false,
+    bytes: u4,
+    fixed15: bool = false,
+    rm: u5,
+    fixed21: u11 = 0b0_1_1_01110_000,
+}
+
+struct Zip: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: u6 = 0b0_011_10,
+    rm: u5,
+    fixed21: bool = false,
+    size: u2,
+    fixed24: u6 = 0b0_01110,
+    q: bool,
+    fixed31: bool = false,
+}
+
+struct AddPair: u32 {
+    rd: u5,
+    rn: u5,
+    fixed10: u12 = 0b11000_01101_10,
+    double: bool,
+    fixed23: u9 = 0b0_1_1_11110_0,
+}
+
 struct Table: u32 {
     rd: u5,
     rn: u5,
@@ -675,7 +725,7 @@ fn mov(as: *Assembler, sf: bool, d: u5, m: u5) {
 
 fn fmov(as: *Assembler, d: u5, n: u5) {
     if d != n {
-        put(as, FloatUnary.{ .op = .fmov, .double = true, .rd = d, .rn = n })
+        put(as, VectorBinary.{ .op = .and, .q = true, .size = 2, .rd = d, .rn = n, .rm = n })
     }
 }
 
@@ -684,17 +734,24 @@ fn fmov(as: *Assembler, d: u5, n: u5) {
     put(as, LoadLiteral.{ .double = dbl, .rt = reg })
 }
 
+fn float_imm8(bits: u64, is_double: bool) -> int {
+    low := if is_double then bits & 0xFFFFFFFFFFFF != 0 else bits & 0x7FFFF != 0
+    high := if is_double then u32(bits >> 54 & 511) else u32(bits >> 25 & 63)
+    ones: u32 = if is_double then 255 else 31
+    if low or high != ones and high != ones + 1 {
+        return -1
+    }
+    return int(if is_double then bits >> 56 & 128 | bits >> 48 & 127 else bits >> 24 & 128 | bits >> 19 & 127)
+}
+
 fn float_imm(as: *Assembler, reg: u5, bits: u64, is_double: bool) {
     if bits == 0 {
         put(as, FloatInt.{ .op = .from_int, .sf = is_double, .double = is_double, .rd = reg, .rn = ZR })
         return
     }
-    low := if is_double then bits & 0xFFFFFFFFFFFF != 0 else bits & 0x7FFFF != 0
-    high := if is_double then u32(bits >> 54 & 511) else u32(bits >> 25 & 63)
-    ones: u32 = if is_double then 255 else 31
-    if !low and (high == ones or high == ones + 1) {
-        imm8 := u8(if is_double then bits >> 56 & 128 | bits >> 48 & 127 else bits >> 24 & 128 | bits >> 19 & 127)
-        put(as, FloatImm.{ .double = is_double, .rd = reg, .imm8 = imm8 })
+    imm8 := float_imm8(bits, is_double)
+    if imm8 >= 0 {
+        put(as, FloatImm.{ .double = is_double, .rd = reg, .imm8 = u8(imm8) })
         return
     }
     load_literal(as, reg, bits, is_double)
@@ -798,6 +855,14 @@ fn store_op(t: Info, rt: u5) -> LoadStoreOp {
 
 fn store_spill(as: *Assembler, h: u32, offset: u32) {
     memory(as, if h >= 32 then .strd else .strx, 3, u5(h & 31), offset, X8)
+}
+
+fn store_home(as: *Assembler, reg: u5, offset: u32) {
+    memory(as, .strq, 4, reg, offset, X8)
+}
+
+fn load_home(as: *Assembler, reg: u5, offset: u32) {
+    memory(as, .ldrq, 4, reg, offset, X8)
 }
 
 fn load_spill(as: *Assembler, reg: u5, offset: u32, fl: bool) {

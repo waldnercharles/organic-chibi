@@ -337,6 +337,10 @@ fn jit_is_vector(info: Info) -> bool {
     return info.memory and info.unsupported
 }
 
+fn is_pack(info: Info) -> bool {
+    return info.memory and info.float
+}
+
 fn is_wide(info: Info) -> bool {
     return info.memory and info.unsupported and info.pair
 }
@@ -368,7 +372,7 @@ fn type_info(c: *Checker, type: TypeId) -> Info {
     }
     if kind == TYPE_VECTOR {
         lane := type_info(c, TypeId(c.types[type].arg0))
-        return Info.{ .scale = lane.scale, .signed = lane.signed, .small = check_type_size(c, type) == 64, .unsupported = true, .memory = true }
+        return Info.{ .scale = lane.scale, .float = lane.float, .signed = lane.signed, .small = check_type_size(c, type) == 64, .unsupported = true, .memory = true }
     }
     bits := c.types[type].arg0
     integer := kind in .{TYPE_INT, TYPE_ERROR, TYPE_CODE, TYPE_TYPE}
@@ -473,10 +477,24 @@ fn free_holder(e: *Emit, h: u32) {
     }
 }
 
-fn spill_reg(e: *Emit, h: u32) {
-    v := e.holders[h]
+@noinline fn spill_pack(e: *Emit, h: u32) -> u32 {
+    home := new_home(e)
+    store_home(&e.as, u5(h & 31), home)
+    return home
+}
+
+fn store_apart(e: *Emit, h: u32, v: u32) -> u32 {
+    if h >= 32 and is_pack(e.values[v].info) {
+        return spill_pack(e, h)
+    }
     offset := new_spill(e)
     store_spill(&e.as, h, offset)
+    return offset
+}
+
+fn spill_reg(e: *Emit, h: u32) {
+    v := e.holders[h]
+    offset := store_apart(e, h, v)
     free_holder(e, h)
     e.values[v].reg = NO_REG
     e.values[v].spill = offset
@@ -497,9 +515,7 @@ fn spill_holders(e: *Emit, used_in: u32, base: u32) {
     spill_holders(e, ints, 0)
     spill_holders(e, floats, 32)
     for v in e.aliases {
-        h := u32(e.values[v].reg) - ALIAS
-        offset := new_spill(e)
-        store_spill(&e.as, h, offset)
+        offset := store_apart(e, u32(e.values[v].reg) - ALIAS, v)
         e.values[v].reg = NO_REG
         e.values[v].spill = offset
     }
@@ -688,7 +704,7 @@ fn release(e: *Emit, x: u32) {
         if v == NO_VALUE {
             continue
         }
-        if callee.* == 0 {
+        if callee.* == 0 or fl and is_pack(e.values[v].info) {
             spill_reg(e, base + reg)
             continue
         }
@@ -868,13 +884,15 @@ fn collect_pins(e: *Emit, first: u32, lists: *[2][]u32, counted: *[2]u32) {
     slots := e.slots
     lists.* = slot_lists(e)
     assignable: [2]u32 = .[0, 0]
+    quiet := u32(e.fn.calls == 0)
     for s in first..e.fn.nslots {
         info := e.info[slots[s].type]
         w := slots[s].weight
         fl := u32(jit_is_float(info))
-        counts := u32(w != 0) & u32(w != WEIGHT_ADDRESSED) & u32(!info.memory) & u32(e.slot_regs[s] == NO_REG)
+        fits := u32(!info.memory) | fl & quiet
+        counts := u32(w != 0) & u32(w != WEIGHT_ADDRESSED) & fits & u32(e.slot_regs[s] == NO_REG)
         lists[fl][assignable[fl]] = s
-        assignable[fl] += counts & u32(!info.unsupported)
+        assignable[fl] += counts & (u32(!info.unsupported) | fl)
         counted[fl] += counts
     }
     lists[0] = lists[0][..assignable[0]]
@@ -924,9 +942,123 @@ fn pin_by_weight(e: *Emit, fl: bool, list: []u32, cheap: u32, callee: u32) {
     pin_in_order(e, fl, top[..ntop], cheap, callee)
 }
 
+@inline fn end_aliases(e: *Emit, h: u8, b: u32) {
+    k := u32(e.aliases.len)
+    while k > 0 {
+        k -= 1
+        v := e.aliases[k]
+        if v != b and e.values[v].reg == ALIAS + u32(h) {
+            jit_materialize(e, k)
+        }
+    }
+}
+
+fn pack_address(e: *Emit, a: u32, offset: *u32) -> u5 {
+    if a == e.framed {
+        e.framed = NO_VALUE
+        offset.* = e.framed_offset
+        return STACK
+    }
+    offset.* = 0
+    p := fetch(e, a, SCRATCH)
+    release(e, a)
+    return p
+}
+
+fn fetch_part(e: *Emit, x: u32, scratch: u5) -> u5 {
+    return if is_pack(operand_info(e, x)) then fetch_pack(e, x, scratch) else fetch(e, x, scratch)
+}
+
+@noinline fn packs(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
+    t := e.info[type]
+    as := &e.as
+    switch kind {
+        .load => {
+            h := e.slot_regs[a]
+            if h != NO_REG {
+                add_alias(e, i, u32(h), t)
+                return
+            }
+            load_home(as, result(e, i, t), e.slot_offsets[a])
+        }
+        .store => {
+            h := e.slot_regs[a]
+            if h != NO_REG {
+                end_aliases(e, h, b)
+                move_reg(as, u5(h & 31), fetch_pack(e, b, u5(h & 31)), true)
+            } else {
+                store_home(as, fetch_pack(e, b, FLOAT_SCRATCH), e.slot_offsets[a])
+            }
+            release_pack(e, b)
+        }
+        .load_at => {
+            offset: u32 = undefined
+            p := pack_address(e, a, &offset)
+            load_pack(e, type, result(e, i, t), p, offset, b != 0)
+        }
+        .store_at => {
+            r := fetch_pack(e, b, FLOAT_SCRATCH)
+            offset: u32 = undefined
+            p := pack_address(e, a, &offset)
+            store_pack(e, type, r, p, offset)
+            release_pack(e, b)
+        }
+        .splat => {
+            if a & IR_CONST {
+                lane_constant(e, result(e, i, t), t, jit_constant_bits(e, a))
+                return
+            }
+            r := fetch(e, a, FLOAT_SCRATCH)
+            release(e, a)
+            splat_pack(e, t, result(e, i, t), r)
+        }
+        .pack => {
+            if type == .f32x2 and a & b & IR_CONST != 0 {
+                load_literal(as, result(e, i, t), jit_constant_bits(e, a) | jit_constant_bits(e, b) << 32, true)
+                return
+            }
+            ra := fetch_part(e, a, FLOAT_SCRATCH)
+            rb := fetch_part(e, b, FLOAT_SCRATCH2)
+            release_pack(e, a)
+            release_pack(e, b)
+            join_packs(e, type, result(e, i, t), ra, rb)
+        }
+        .shuffle => {
+            r := fetch_pack(e, a, FLOAT_SCRATCH)
+            release_pack(e, a)
+            shuffle_pack(e, type, result(e, i, t), r, b)
+        }
+        .top_bits => {
+            r := fetch_pack(e, a, FLOAT_SCRATCH)
+            release_pack(e, a)
+            top_bits_kernel(e, u32(t.scale), r, result(e, i, e.info[check_top_bits_type(e.c, type)]))
+        }
+        .add, .sub, .mul, .div, .min, .max, .and, .or, .xor, .eq, .ne, .lt, .le, .gt, .ge => {
+            ra := fetch_pack(e, a, FLOAT_SCRATCH)
+            rb := fetch_pack(e, b, FLOAT_SCRATCH2)
+            release_pack(e, a)
+            release_pack(e, b)
+            pack_binary(e, kind, type, result(e, i, t), ra, rb)
+        }
+        _ => {
+            r := fetch_pack(e, a, FLOAT_SCRATCH)
+            release_pack(e, a)
+            pack_unary(e, kind, type, result(e, i, t), r)
+        }
+    }
+}
+
+@noinline fn sum_lanes(e: *Emit, i: u32, type: TypeId, a: u32, count: u32) {
+    t := e.info[type]
+    r := fetch_pack(e, a, FLOAT_SCRATCH)
+    release_pack(e, a)
+    sum_pack(e, t, result(e, i, t), r, count)
+}
+
 fn frame_align(c: *Checker, type: TypeId) -> u32 {
-    lanes := c.types[type].kind == TYPE_ARRAY and c.types[c.types[type].arg0].kind == TYPE_INT and (check_type_size(c, type) == 16 or check_type_size(c, type) == 64)
-    return if lanes then 16 else check_type_align(c, type)
+    size := check_type_size(c, type)
+    lanes := size == 64 and c.types[type].kind == TYPE_ARRAY and c.types[c.types[type].arg0].kind == TYPE_INT
+    return if size == 16 or lanes or check_is_vector(c, type) then 16 else check_type_align(c, type)
 }
 
 fn signed_magic(d: int, w: u32, magic: *int, shift: *u32) {
@@ -1161,21 +1293,33 @@ fn hand_over(e: *Emit, o: *Open, type: TypeId, v: u32) {
     e.values[i + 1].info = e.info[e.ir.ops[e.fn.first + i + 1].type]
 }
 
-fn store_pinned(e: *Emit, h: u8, type: TypeId, b: u32) {
-    k := u32(e.aliases.len)
-    while k > 0 {
-        k -= 1
-        v := e.aliases[k]
-        if v != b and e.values[v].reg == ALIAS + u32(h) {
-            jit_materialize(e, k)
-        }
+fn fetch_pack(e: *Emit, x: u32, scratch: u5) -> u5 {
+    if x & IR_CONST {
+        lane_constant(e, scratch, operand_info(e, x), jit_constant_bits(e, x))
+        return scratch
     }
+    h := e.values[x].reg
+    if h != NO_REG {
+        return u5(h & 31)
+    }
+    load_home(&e.as, scratch, e.values[x].spill)
+    return scratch
+}
 
+fn release_pack(e: *Emit, x: u32) {
+    if x & IR_CONST == 0 and e.values[x].reg == NO_REG and is_pack(e.values[x].info) {
+        e.homes.push(e.values[x].spill)
+    } else {
+        release(e, x)
+    }
+}
+
+fn store_pinned(e: *Emit, h: u8, type: TypeId, b: u32) {
+    end_aliases(e, h, b)
     fl := h >= 32
     r := u5(h & 31)
-    t := e.info[type]
     if b & IR_CONST {
-        load_immediate(&e.as, r, jit_constant_bits(e, b), t)
+        load_immediate(&e.as, r, jit_constant_bits(e, b), e.info[type])
     } else if e.values[b].reg == ALIAS + u32(h) {
         release(e, b)
     } else {
@@ -1231,7 +1375,7 @@ fn lay_out_frame(e: *Emit) {
             }
             type := slots[memory[m]].type
             offset = (offset + align - 1) & ~(align - 1)
-            size := check_type_size(e.c, type)
+            size := if is_pack(e.info[type]) then 16 else check_type_size(e.c, type)
             if offset >= FRAME_LIMIT or size >= u64(FRAME_LIMIT - offset) {
                 e.as.error = "a function's frame is larger than 16 MB"
                 return
@@ -1550,7 +1694,10 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 .case => {
                     start_arm(e, i)
                 }
-                .splat, .lookup, .top_bits => {
+                .sum => {
+                    sum_lanes(e, i, type, a, b)
+                }
+                .splat, .lookup, .top_bits, .pack, .shuffle => {
                     assert(false)
                 }
             }

@@ -346,6 +346,30 @@ put_lane(u64 *w, u32 k, u32 bits, u64 v)
     w[bit / 64] = (w[bit / 64] & ~mask) | ((v << (bit % 64)) & mask);
 }
 
+static u64
+float_lane(u8 kind, u64 a, u64 b, Ty t)
+{
+    switch (kind) {
+        case IR_ADD:
+        case IR_SUB:
+        case IR_MUL:
+        case IR_DIV: return float_op(kind, a, b, t);
+        case IR_MIN:
+        case IR_MAX: return least(kind, a, b, t);
+        case IR_AND: return a & b;
+        case IR_OR: return a | b;
+        case IR_XOR: return a ^ b;
+        case IR_NEG: return a ^ 1ull << (t.bits - 1);
+        case IR_EQ:
+        case IR_NE:
+        case IR_LT:
+        case IR_LE:
+        case IR_GT:
+        case IR_GE: return compare(kind, a, b, t) ? ~0ull : 0;
+        default: return rounded(kind, a, t);
+    }
+}
+
 static int
 lanewise(const Checker *c, u8 kind, u32 type, const u64 *x, const u64 *y, u64 shift, u64 *r)
 {
@@ -356,6 +380,11 @@ lanewise(const Checker *c, u8 kind, u32 type, const u64 *x, const u64 *y, u64 sh
     for (u32 k = 0; k < c->types.arg1[type]; k++) {
         u64 a = get_lane(x, k, t);
         u64 b = get_lane(y, k, t);
+        if (t.fl) {
+            put_lane(r, k, t.bits, float_lane(kind, a, b, t));
+            continue;
+        }
+
         u64 v = 0;
         switch (kind) {
             case IR_ADD_WRAP: v = a + b; break;
@@ -530,6 +559,14 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             memcpy((w) + 2, rest[(x)], sizeof rest[(x)]);                      \
         }                                                                      \
     } while (0)
+#define PART(x, w)                                                             \
+    do {                                                                       \
+        if (is_vector(c, OPERAND_TYPE(x))) {                                   \
+            LANES(x, w);                                                       \
+        } else {                                                               \
+            (w)[0] = OPERAND(x);                                               \
+        }                                                                      \
+    } while (0)
 #define SET_LANES(i, w)                                                        \
     do {                                                                       \
         vals[(i)] = (w)[0];                                                    \
@@ -578,8 +615,31 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                     fail = lanewise(c, kind, type, w, w, n, out);
                     break;
                 }
+                case IR_PACK: {
+                    u64 first = check_type_size(c, OPERAND_TYPE(a));
+                    PART(a, w);
+                    PART(b, z);
+                    memcpy(out, w, first);
+                    memcpy((u8 *)out + first, z, size - first);
+                    break;
+                }
+                case IR_SHUFFLE: {
+                    LANES(a, w);
+                    Ty lane = ty(c, c->types.arg0[type]);
+                    for (u32 k = 0; k < c->types.arg1[type]; k++) {
+                        put_lane(out, k, lane.bits, get_lane(w, b >> 2 * k & 3, lane));
+                    }
+                    break;
+                }
                 case IR_NEG_WRAP:
                 case IR_BIT_NOT:
+                case IR_NEG:
+                case IR_ABS:
+                case IR_SQRT:
+                case IR_FLOOR:
+                case IR_CEIL:
+                case IR_TRUNC:
+                case IR_ROUND:
                     LANES(a, w);
                     fail = lanewise(c, kind, type, w, w, 0, out);
                     break;
@@ -601,6 +661,12 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                     SET_LANES(r->ends[fn->first + a] - fn->first, w);
                     i = r->ends[fn->first + a] - fn->first + 1;
                     continue;
+                case IR_ADD:
+                case IR_SUB:
+                case IR_MUL:
+                case IR_DIV:
+                case IR_MIN:
+                case IR_MAX:
                 case IR_ADD_WRAP:
                 case IR_SUB_WRAP:
                 case IR_MUL_WRAP:
@@ -921,6 +987,15 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                     fail = TRAP_OVERFLOW;
                 }
                 v = (u64)w;
+                break;
+            }
+            case IR_SUM: {
+                u64 w[8] = { 0 };
+                LANES(a, w);
+                v = get_lane(w, 0, t);
+                for (u32 k = 1; k < b; k++) {
+                    v = float_op(IR_ADD, v, get_lane(w, k, t), t);
+                }
                 break;
             }
             case IR_ADD_WRAP: v = canon(x + y, t); break;

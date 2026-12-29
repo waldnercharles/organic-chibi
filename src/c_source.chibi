@@ -1030,29 +1030,34 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
     unconsumed: u32 = 0
     for i in u32(0)..fn_.count {
         kind := ops[i].kind
+        if kind == .load {
+            a := ops[i].a
+            if is_length(s, a) or folds(s.c, slots[a].type) {
+                if unconsumed == 0 {
+                    npending = 0
+                }
+                s.folded[i] = a + 1 | FOLD_PENDING
+                s.pending[npending] = i
+                npending += 1
+                unconsumed += 1
+            }
+            continue
+        }
+
         if unconsumed != 0 {
             if kind == .store {
                 unconsumed -= invalidate(s, npending, ops[i].a)
             }
             unconsumed -= consume_operands(s, i, depth)
-            if kind in .{.call, .call_c, .call_value, .store_at, .store_pair, .copy, .zero, .ret, .block, .loop, .if, .else, .end, .exit, .repeat, .switch, .case} {
-                unconsumed -= invalidate(s, npending, NONE)
-            }
+        }
+        if kind < .call {
+            continue
+        }
+        if unconsumed != 0 and kind in .{.call, .call_c, .call_value, .store_at, .store_pair, .copy, .zero, .ret, .block, .loop, .if, .else, .end, .exit, .repeat, .switch, .case} {
+            unconsumed -= invalidate(s, npending, NONE)
         }
 
         switch kind {
-            .load => {
-                a := ops[i].a
-                if is_length(s, a) or folds(s.c, slots[a].type) {
-                    if unconsumed == 0 {
-                        npending = 0
-                    }
-                    s.folded[i] = a + 1 | FOLD_PENDING
-                    s.pending[npending] = i
-                    npending += 1
-                    unconsumed += 1
-                }
-            }
             .block, .loop, .if, .switch => {
                 s.labels[i] = u8(kind == .loop)
                 s.stack[depth] = i
@@ -1722,6 +1727,9 @@ fn put_instruction(s: *Source, i: u32) {
             } else {
                 put_line(s, "v%u = %c_top_bits((%c)%o);", u64(i), bitcast(u64, wide_name(c, type).ptr), bitcast(u64, wide_name(c, type).ptr), u64(a))
             }
+        }
+        .pack, .shuffle, .sum => {
+            assert(false)
         }
         .callback => {
             put_line(s, "v%u = (uint8_t *)%e;", u64(i), u64(b))

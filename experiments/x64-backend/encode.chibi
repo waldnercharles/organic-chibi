@@ -554,6 +554,10 @@ export fn main() -> i32 {
             rr(&as, 0, OP_ANDPS, 0, d, s2, false)
             _ = snprintf(text[0..].ptr, sizeof([160]u8), "andps xmm%u, xmm%u", d, s2)
             line(text[0..].ptr)
+            start()
+            rr(&as, 0, OP_ORPS, 0, d, s2, false)
+            _ = snprintf(text[0..].ptr, sizeof([160]u8), "orps xmm%u, xmm%u", d, s2)
+            line(text[0..].ptr)
         }
     }
 
@@ -614,6 +618,10 @@ export fn main() -> i32 {
                     start()
                     float_logic(&as, OP_ANDPS, d, a, s2)
                     _ = snprintf(text[0..].ptr, sizeof([160]u8), "vandps xmm%u, xmm%u, xmm%u", d, a, s2)
+                    line(text[0..].ptr)
+                    start()
+                    float_logic(&as, OP_ORPS, d, a, s2)
+                    _ = snprintf(text[0..].ptr, sizeof([160]u8), "vorps xmm%u, xmm%u, xmm%u", d, a, s2)
                     line(text[0..].ptr)
                 }
                 j +%= 1
@@ -709,6 +717,92 @@ export fn main() -> i32 {
                 k +%= 1
             }
         }
+    }
+
+    for d in u32(0)..16 {
+        for a in main_FIRSTS {
+            for s2 in u32(0)..16 {
+                for dbl in u32(0)..2 {
+                    suffix: [*]u8 = if dbl != 0 then "pd" else "ps"
+                    if a == main_FIRSTS[0] {
+                        for k in u32(0)..7 {
+                            start()
+                            pack_op(&as, main_SSE_CODES[k], dbl != 0, d, s2)
+                            _ = snprintf(text[0..].ptr, sizeof([160]u8), "%s%s xmm%u, xmm%u", main_SSE_OPS[k], suffix, d, s2)
+                            line(text[0..].ptr)
+                        }
+                        for mode in u32(ROUND_NEAREST)..=ROUND_TRUNC {
+                            start()
+                            sse_imm3(&as, OP_ROUNDP + dbl, d, 0, s2, mode)
+                            _ = snprintf(text[0..].ptr, sizeof([160]u8), "vround%s xmm%u, xmm%u, %u", suffix, d, s2, mode)
+                            line(text[0..].ptr)
+                        }
+                        start()
+                        pack_op3(&as, OP_SQRTS, dbl != 0, d, 0, s2)
+                        _ = snprintf(text[0..].ptr, sizeof([160]u8), "vsqrt%s xmm%u, xmm%u", suffix, d, s2)
+                        line(text[0..].ptr)
+                    }
+                    for k in u32(0)..7 {
+                        if main_SSE_CODES[k] == OP_SQRTS or k < 2 and s2 >= 8 and a < 8 {
+                            continue
+                        }
+                        start()
+                        pack_op3(&as, main_SSE_CODES[k], dbl != 0, d, a, s2)
+                        _ = snprintf(text[0..].ptr, sizeof([160]u8), "v%s%s xmm%u, xmm%u, xmm%u", main_SSE_OPS[k], suffix, d, a, s2)
+                        line(text[0..].ptr)
+                    }
+                    start()
+                    pack_op3(&as, OP_CMPP, dbl != 0, d, a, s2)
+                    as.at = put_imm(as.at, 2, 1)
+                    _ = snprintf(text[0..].ptr, sizeof([160]u8), "vcmp%s xmm%u, xmm%u, xmm%u, 2", suffix, d, a, s2)
+                    line(text[0..].ptr)
+                }
+                start()
+                pack_op3(&as, OP_MOVLHPS, false, d, a, s2)
+                _ = snprintf(text[0..].ptr, sizeof([160]u8), "vmovlhps xmm%u, xmm%u, xmm%u", d, a, s2)
+                line(text[0..].ptr)
+                start()
+                sse_imm3(&as, OP_INSERTPS, d, a, s2, 40)
+                _ = snprintf(text[0..].ptr, sizeof([160]u8), "vinsertps xmm%u, xmm%u, xmm%u, 40", d, a, s2)
+                line(text[0..].ptr)
+            }
+        }
+        for s2 in u32(0)..16 {
+            start()
+            pack_op(&as, OP_MOVLHPS, false, d, s2)
+            _ = snprintf(text[0..].ptr, sizeof([160]u8), "movlhps xmm%u, xmm%u", d, s2)
+            line(text[0..].ptr)
+            start()
+            rr(&as, PREFIX_DOUBLE, OP_MOVDDUP, 0, d, s2)
+            _ = snprintf(text[0..].ptr, sizeof([160]u8), "movddup xmm%u, xmm%u", d, s2)
+            line(text[0..].ptr)
+            start()
+            pack_op(&as, OP_CMPP, false, d, s2)
+            as.at = put_imm(as.at, 4, 1)
+            _ = snprintf(text[0..].ptr, sizeof([160]u8), "cmpps xmm%u, xmm%u, 4", d, s2)
+            line(text[0..].ptr)
+            for k in 0..8 {
+                disp := main_DISPS[k]
+                mem_text(m[0..].ptr, sizeof([96]u8), "dword", s2, disp)
+                start()
+                sse_rm_imm(&as, OP_INSERTPS, d, s2, disp, 28)
+                _ = snprintf(text[0..].ptr, sizeof([160]u8), "insertps xmm%u, %s, 28", d, m[0..].ptr)
+                line(text[0..].ptr)
+                start()
+                sse_rm_imm(&as, OP_EXTRACTPS, d, s2, disp, 2)
+                _ = snprintf(text[0..].ptr, sizeof([160]u8), "extractps %s, xmm%u, 2", m[0..].ptr, d)
+                line(text[0..].ptr)
+                start()
+                rm(&as, 0, OP_MOVLHPS, 0, d, s2, disp)
+                mem_text(m[0..].ptr, sizeof([96]u8), "qword", s2, disp)
+                _ = snprintf(text[0..].ptr, sizeof([160]u8), "movhps xmm%u, %s", d, m[0..].ptr)
+                line(text[0..].ptr)
+            }
+        }
+        start()
+        load_literal(&as, d, 0x3FF0000000000000, true, OP_MOVDDUP)
+        _ = snprintf(text[0..].ptr, sizeof([160]u8), "movddup xmm%u, qword ptr [rip]", d)
+        line(text[0..].ptr)
     }
 
     for d in u32(0)..16 {

@@ -93,15 +93,19 @@ const OP_CMOVCC := 3904
 const OP_UD1 := 4025
 const OP_MOVSD_LOAD := 3856
 const OP_MOVSD_STORE := 3857
+const OP_MOVDDUP := 3858
+const OP_MOVLHPS := 3862
 const OP_MOVAPS := 3880
 const OP_XORPS := 3927
 const OP_MOVQ_TO_XMM := 3950
+const OP_CMPP := 4034
 const OP_MOVQ_FROM_XMM := 3966
 const OP_CVTSI2S := 3882
 const OP_CVTTS2SI := 3884
 const OP_UCOMIS := 3886
 const OP_SQRTS := 3921
 const OP_ANDPS := 3924
+const OP_ORPS := 3926
 const OP_ADDS := 3928
 const OP_MULS := 3929
 const OP_CVTS2S := 3930
@@ -125,7 +129,10 @@ const OP_POR := 4075
 const OP_PXOR := 4079
 const OP_PSHUFB := 997376
 const OP_PMULLD := 997440
+const OP_ROUNDP := 997896
 const OP_ROUNDS := 997898
+const OP_EXTRACTPS := 997911
+const OP_INSERTPS := 997921
 const PREFIX_16 := 102
 const PREFIX_DOUBLE := 242
 const PREFIX_SINGLE := 243
@@ -365,6 +372,14 @@ fn float_op3(as: *Assembler, op: u32, dbl: bool, d: u32, a: u32, b: u32) {
     as.at = put_vex(as.at, if dbl then VEX_F2 else VEX_F3, MAP_0F, 0, d, a, b, op & 255)
 }
 
+fn pack_op(as: *Assembler, op: u32, dbl: bool, d: u32, s: u32) {
+    rr(as, if dbl then PREFIX_16 else 0, op, 0, d, s)
+}
+
+fn pack_op3(as: *Assembler, op: u32, dbl: bool, d: u32, a: u32, b: u32) {
+    as.at = put_vex(as.at, if dbl then VEX_66 else 0, MAP_0F, 0, d, a, b, op & 255)
+}
+
 fn float_logic(as: *Assembler, op: u32, d: u32, a: u32, b: u32) {
     if b >= 8 and a < 8 {
         as.at = put_vex(as.at, 0, MAP_0F, 0, d, b, a, op & 255)
@@ -519,6 +534,19 @@ fn sse(as: *Assembler, op: u32, d: u32, s: u32) {
     rr(as, PREFIX_16, op, 0, d, s)
 }
 
+fn sse_imm3(as: *Assembler, op: u32, d: u32, a: u32, b: u32, imm: u32) {
+    as.at = put_imm(put_vex(as.at, VEX_66, MAP_0F3A, 0, d, a, b, op & 255), imm, 1)
+}
+
+fn sse_rm_imm(as: *Assembler, op: u32, reg: u32, base: u32, disp: i32, imm: u32) {
+    b := base & 7
+    mod: u32 = if disp == 0 and b != 5 then 0 else if fits8(int(disp)) then 1 else 2
+    sib := u32(b == 4)
+    modrm := mod << 6 | (reg & 7) << 3 | b | sib * 9216
+    at := put_head(as.at, PREFIX_16, rex(0, reg, base), op >> 8, op & 255 | modrm << 8, 2 + sib)
+    as.at = put_imm(put_imm(at, bitcast(u32, disp), mod * mod), imm, 1)
+}
+
 fn sse_round(as: *Assembler, dbl: bool, d: u32, s: u32, mode: u32) {
     sse(as, OP_ROUNDS + u32(dbl), d, s)
     as.at = put_imm(as.at, mode, 1)
@@ -649,6 +677,14 @@ fn store_spill(as: *Assembler, h: u32, offset: u32) {
     }
 }
 
+fn store_home(as: *Assembler, reg: u32, offset: u32) {
+    store_vector(as, reg, RSP, bitcast(i32, offset))
+}
+
+fn load_home(as: *Assembler, reg: u32, offset: u32) {
+    load_vector(as, reg, RSP, bitcast(i32, offset))
+}
+
 fn load_spill(as: *Assembler, reg: u32, offset: u32, fl: bool) {
     if fl {
         rm(as, PREFIX_DOUBLE, OP_MOVSD_LOAD, 0, reg, RSP, bitcast(i32, offset))
@@ -657,8 +693,8 @@ fn load_spill(as: *Assembler, reg: u32, offset: u32, fl: bool) {
     }
 }
 
-@noinline fn load_literal(as: *Assembler, reg: u32, bits: u64, dbl: bool) {
-    as.at = put_head(as.at, precision(dbl), rex(0, reg, 0), OP_MOVSD_LOAD, 5 | (reg & 7) << 3)
+@noinline fn load_literal(as: *Assembler, reg: u32, bits: u64, dbl: bool, op: u32 = OP_MOVSD_LOAD) {
+    as.at = put_head(as.at, precision(dbl), rex(0, reg, 0), op, 5 | (reg & 7) << 3)
     add_fixup(as, &share_literal(as, bits, dbl).fixups)
     as.at = put_imm(as.at, 0)
 }

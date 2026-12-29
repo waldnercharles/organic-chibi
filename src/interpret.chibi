@@ -439,6 +439,9 @@ fn eval_wide_step(c: *Checker, f: *EvalFunc, op: IrOp) -> bool {
     if c.types[op.type].kind == TYPE_VECTOR or check_is_int128(op.type) {
         return !(op.kind in .{.call, .ret, .if, .drop, .block, .loop, .nop, .repeat})
     }
+    if op.kind == .sum {
+        return true
+    }
     return op.kind in .add..=.bitcast and (eval_wide_operand(c, f, op.a) or op.kind in .{.shl, .shr} and eval_wide_operand(c, f, op.b))
 }
 
@@ -1702,6 +1705,9 @@ fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, 
             .shr => v = if t.signed then bitcast(u64, bitcast(i64, p) >> shift) else p >> shift
             .neg_wrap => v = 0 -% p
             .bit_not => v = ~p
+            .add, .sub, .mul, .div => v = eval_float_op(kind, p, q, t)
+            .neg => v = p ^ (if t.bits == 32 then u64(MINUS_ZERO_32) else MINUS_ZERO_64)
+            .min, .max, .abs, .sqrt, .floor, .ceil, .trunc, .round => v = eval_math(kind, p, q, t)
             _ => v = if eval_compare(kind, p, q, t) then ~u64(0) else 0
         }
         eval_put_lane(r, k, t.bits, v)
@@ -1762,11 +1768,11 @@ fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, 
             eval_lanes(c, f, m, vals, wide, a, xs)
             fail = eval_lanewise(c, kind, type, xs, xs, eval_shift_count(f, m, vals, wide, b), outs)
         }
-        .neg_wrap, .bit_not => {
+        .neg_wrap, .bit_not, .neg, .abs, .sqrt, .floor, .ceil, .trunc, .round => {
             eval_lanes(c, f, m, vals, wide, a, xs)
             fail = eval_lanewise(c, kind, type, xs, xs, 0, outs)
         }
-        .add_wrap, .sub_wrap, .mul_wrap, .and, .or, .xor, .eq, .ne, .lt, .le, .gt, .ge => {
+        .add_wrap, .sub_wrap, .mul_wrap, .and, .or, .xor, .eq, .ne, .lt, .le, .gt, .ge, .add, .sub, .mul, .div, .min, .max => {
             eval_lanes(c, f, m, vals, wide, a, xs)
             eval_lanes(c, f, m, vals, wide, b, ys)
             fail = eval_lanewise(c, kind, type, xs, ys, 0, outs)
@@ -1782,6 +1788,22 @@ fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, 
         }
         .bitcast, .end => {
             eval_lanes(c, f, m, vals, wide, a, outs)
+        }
+        .pack => {
+            eval_lanes(c, f, m, vals, wide, a, outs)
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            lane := eval_ty(c, TypeId(c.types[type].arg0))
+            first := u32(lanes_in(c, eval_operand_type(f, a)))
+            for k in first..u32(c.types[type].arg1) {
+                eval_put_lane(outs, k, lane.bits, eval_get_lane(ys, k - first, lane))
+            }
+        }
+        .shuffle => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            lane := eval_ty(c, TypeId(c.types[type].arg0))
+            for k in u32(0)..u32(c.types[type].arg1) {
+                eval_put_lane(outs, k, lane.bits, eval_get_lane(xs, b >> 2 * k & 3, lane))
+            }
         }
         .top_bits => {
             eval_lanes(c, f, m, vals, wide, a, xs)
@@ -2081,6 +2103,13 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
         .trailing_zeros, .leading_zeros, .count_ones => {
             eval_lanes(c, f, m, vals, wide, a, xs)
             vals[i] = eval_count_128(kind, xs)
+        }
+        .sum => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            vals[i] = eval_get_lane(xs, 0, t)
+            for k in 1..b {
+                vals[i] = eval_float_op(.add, vals[i], eval_get_lane(xs, k, t), t)
+            }
         }
         _ => {
             return EVAL_UNSUPPORTED

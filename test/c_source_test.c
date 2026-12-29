@@ -64,6 +64,7 @@ check_files(Package *p, const char *const *texts, const char *const *paths, u32 
 
     check_init(&p->c, &p->lx.names, p->files, n);
     p->c.release_fast = release_fast;
+    p->c.makes_c = true;
     if (target) {
         memcpy(p->c.target, target, sizeof p->c.target);
     }
@@ -724,7 +725,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 821,
+    GRID_FUNCTIONS = 835,
 };
 
 typedef struct

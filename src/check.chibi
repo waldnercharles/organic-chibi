@@ -909,7 +909,7 @@ export fn check_error_union_first(c: *Checker, type: TypeId) -> TypeId {
 
 export fn check_top_bits_type(c: *Checker, vector: TypeId) -> TypeId {
     lanes := c.types[vector].arg1
-    return if lanes <= 8 then .u8 else if lanes == 16 then .u16 else if lanes == 32 then .u32 else .u64
+    return if lanes <= 8 then .u8 else if lanes <= 16 then .u16 else if lanes <= 32 then .u32 else .u64
 }
 
 @cold fn fixed_depth(c: *Checker) -> u32 {
@@ -2116,6 +2116,7 @@ fn copy_place(c: *Checker, to: Operand, from: Operand) {
     type := place_type(c, to)
     ops := c.body.code.ops[c.body.first..]
     if from.type == OPERAND_LOCAL and ops.len != 0 and ops[ops.len - 1].kind == .store_at and copy_fresh(c, to, from.ref, type) {
+        note_lanes(c, to, type)
         return
     }
     dst := place_address(c, to)
@@ -2711,7 +2712,10 @@ fn check_store_local(c: *Checker, slot: u32, v: Operand) {
 fn check_store_at(c: *Checker, type: TypeId, address: u32, v: Operand) {
     note_write(c, address, type, !is_place(v) and is_nonnil(v))
     if is_place(v) {
-        emit(c, .copy, type, address, place_address(c, v))
+        fresh := !c.makes_c and v.type == OPERAND_LOCAL and copy_fresh(c, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }, v.ref, type)
+        if !fresh {
+            emit(c, .copy, type, address, place_address(c, v))
+        }
     } else if check_is_pair(c, v) {
         p := pair_of(c, v)
         words: [2]u32 = .[p.first, p.second]
@@ -5913,7 +5917,8 @@ fn tested_operand(c: *Checker, o: Operand) -> Operand {
         return emit_value(c, .not, .bool, value_of(optional_present(c, a)))
     }
     vector := lane_vector(c, type)
-    if vector != .none and (kind != .neg or c.release_fast) {
+    packed := kind == .bit_not and holds_pack(c, a)
+    if vector != .none and !packed and (kind != .neg or c.release_fast) {
         return unary_lanes(c, file, token, kind, load_lanes(c, c.stack.len, a, vector))
     }
     if vector_lanes(c, type).elem != .none {
@@ -10078,22 +10083,22 @@ fn many_argument(c: *Checker, file: u32, name: NameId, m: int) -> bool {
         report(c, file, token, .arg_count, 1, u32(nargs))
         return poison
     }
+    if !read_arguments(c, file, first_arg, 1) {
+        return poison
+    }
+    found := type_of(c, c.stack[first_arg].operand)
+    given := lane_type(c, c.stack[first_arg].operand)
+    lanes := lanes_of(c, given)
+    if !is_array(c, given) or !is_int(c, lanes.elem) or lanes.count > MOST_TOP_BITS {
+        refuse_argument(c, file, first_arg, found, .top_bits_type, u32(found))
+        return poison
+    }
+    if lane_vector(c, given) == .none or !in_body(c) or holds_pack(c, c.stack[first_arg].operand) {
+        return lane_top_bits(c, file, token, first_arg, given)
+    }
     v := lanes_argument(c, first_arg)
-    v_token := c.stack[first_arg].token
-    if v.type == .none {
-        return poison
-    }
-    if !is_place(v) and !is_value_type(v.type) {
-        refuse_non_value(c, file, v_token, v)
-        return poison
-    }
-    if is_place(v) or !check_is_vector(c, v.type) {
-        type := type_of(c, v)
-        report(c, file, v_token, .builtin_vector, u32(NameId.top_bits), u32(type))
-        return poison
-    }
     i := check_emit(c, .top_bits, v.type, operand_ir(c, v))
-    return Operand.{ .type = check_top_bits_type(c, v.type), .ref = REF_VALUE | i }
+    return Operand.{ .type = check_top_bits_type(c, given), .ref = REF_VALUE | i }
 }
 
 @noinline fn compare_lanes(c: *Checker, file: u32, token: u32, name: NameId, first_arg: int, nargs: int) -> Operand {
@@ -10101,29 +10106,17 @@ fn many_argument(c: *Checker, file: u32, name: NameId, m: int) -> bool {
         report(c, file, token, .arg_count, 2, u32(nargs))
         return poison
     }
-    ops: [2]Operand = undefined
-    for k in u32(0)..2 {
-        o := lanes_argument(c, first_arg + k)
-        o_token := c.stack[first_arg + k].token
-        if o.type == .none {
-            return poison
-        }
-        if is_place(o) {
-            report(c, file, o_token, .builtin_vector, u32(name), u32(place_type(c, o)))
-            return poison
-        }
-        if !is_value_type(o.type) {
-            refuse_non_value(c, file, o_token, o)
-            return poison
-        }
-        ops[k] = o
+    if !read_arguments(c, file, first_arg, 2) {
+        return poison
     }
-    if !check_is_vector(c, ops[0].type) and !check_is_vector(c, ops[1].type) {
-        a_token := c.stack[first_arg].token
-        report(c, file, a_token, .builtin_vector, u32(name), u32(ops[0].type))
+    if !in_body(c) or lane_vector(c, lane_type(c, c.stack[first_arg].operand)) == .none and lane_vector(c, lane_type(c, c.stack[first_arg + 1].operand)) == .none {
+        return compare_each(c, file, token, name, first_arg)
+    }
+    if shared_lanes(c, file, token, name, first_arg) == .none {
         return poison
     }
 
+    ops: [2]Operand = .[lanes_argument(c, first_arg), lanes_argument(c, first_arg + 1)]
     type := unify(c, file, token, &ops[0], &ops[1])
     if type == .none {
         return poison
@@ -10661,6 +10654,9 @@ fn is_string(c: *Checker, o: Operand) -> bool {
         }
         .eq, .ne, .lt, .le, .gt, .ge => {
             return compare_lanes(c, file, token, name, first_arg, nargs)
+        }
+        .select => {
+            return call_select(c, file, token, first_arg, nargs)
         }
         .prefetch => {
             return call_prefetch(c, file, token, first_arg, nargs)
@@ -13496,7 +13492,7 @@ fn literal_target(c: *Checker, m: int) -> TypeId {
             .call_args => {
                 callee := c.stack[m - 1].operand
                 method := callee.type == OPERAND_METHOD
-                if is_math(called_name(c, callee)) and has_failed_arg(c, m + 1, min(top, m + 3)) {
+                if (is_math(called_name(c, callee)) or is_lane_choice(callee)) and has_failed_arg(c, m + 1, min(top, m + 3)) {
                     return true
                 }
                 if callee.type != OPERAND_FN and !method {
@@ -14463,6 +14459,11 @@ fn fill_items(c: *Checker, file: u32, first: int, n: int, xs: Operand, elem: Typ
     return if ok then xs else poison
 }
 
+fn ends_in_float(c: *Checker) -> bool {
+    ops := c.body.code.ops[0..]
+    return !c.makes_c and ops.len != 0 and ops[ops.len - 1].kind == .store_at and ops[ops.len - 1].type in .{.f32, .f64}
+}
+
 @noinline fn array_literal(c: *Checker, file: u32, node: u32, kind: NodeKind) {
     typed := kind == .array_literal
     m := list_start(c, if typed then NodeKind.literal_start else NodeKind.anon_literal_start)
@@ -14489,6 +14490,9 @@ fn fill_items(c: *Checker, file: u32, first: int, n: int, xs: Operand, elem: Typ
         ok = fill_from_data(c, file, token, m + 1, n, array.ref, type)
     } else if ok {
         ok = fill_array(c, file, m + 1, n, array.ref, elem)
+        if ok and ends_in_float(c) {
+            pack_literal(c, array.ref, type)
+        }
     }
     if ok and target != .none {
         array = check_convert(c, file, token, array, target)
@@ -14741,6 +14745,9 @@ fn fill_omitted(c: *Checker, node: u32, slot: u32, type: TypeId) {
     }
     if type != .none and holds_unnamed(c, decl) {
         ok = put_packed(c, file, Operand.{ .type = OPERAND_LOCAL, .ref = slot }, NO_SLOT, decl, decl, 0, ok)
+    }
+    if ok and ends_in_float(c) {
+        pack_literal(c, slot, type)
     }
 
     pop_to(c, base)
@@ -23444,6 +23451,10 @@ fn print_float(out: *Writer, bits_in: u64, width: u32) {
     buf: [40]u8 = undefined
     if width == 32 {
         f := bitcast(f32, u32(bits & 0xFFFFFFFF))
+        if f != f {
+            write(out, "nan")
+            return
+        }
         for digits in i32(1)..=9 {
             _ = snprintf(buf[0..].ptr, sizeof([40]u8), "%.*g", digits, f64(f))
             if strtof(buf[0..].ptr, nil) == f {
@@ -23452,6 +23463,10 @@ fn print_float(out: *Writer, bits_in: u64, width: u32) {
         }
     } else {
         d := bitcast(f64, bits)
+        if d != d {
+            write(out, "nan")
+            return
+        }
         for digits in i32(1)..=17 {
             _ = snprintf(buf[0..].ptr, sizeof([40]u8), "%.*g", digits, d)
             if strtod(buf[0..].ptr, nil) == d {
@@ -24122,6 +24137,8 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                 if is_aggregate(c, type) and check_type_size(c, type) > 16 and b < DATA_ROOT {
                     write(out, ", ")
                     print_slot(out, c, fn_, b)
+                } else if check_is_vector(c, type) and b != 0 {
+                    write(out, ", apart")
                 }
             }
             .zero, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .abs, .sqrt, .floor, .ceil, .trunc, .round, .convert, .narrow, .truncate, .bitcast, .splat, .top_bits => {
@@ -24133,7 +24150,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                     write(out, ", overflow")
                 }
             }
-            .check_align => {
+            .check_align, .shuffle, .sum => {
                 write_byte(out, ' ')
                 print_type(out, c, type)
                 write_byte(out, ' ')

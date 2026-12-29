@@ -30,6 +30,12 @@ const SHIFT_LANES_LEFT := 6
 
 const WORD_FLOAT := 64
 
+const INSERT_SECOND := 28
+const INSERT_THIRD := 40
+const INSERT_FOURTH := 48
+
+const PACK_ORDERS: [6]u8 = .[0, 4, 1, 2, 1, 2]
+
 const NO_FLOATS := "the x86-64 backend doesn't support floats yet"
 
 const NO_MEMORY := "the x86-64 backend doesn't support arrays, structs or slices yet"
@@ -2127,6 +2133,11 @@ fn store_bytes(e: *Emit, r: u32, base: u32, offset: i32, n: u32) {
 
 fn move_words(e: *Emit, load: bool, type: TypeId, cls: u32, base: u32, offset: i32, ints: [*]u8, floats: [*]u8) {
     size := u32(check_type_size(e.c, type))
+    if !load and size == 16 and !word_is_int(cls, 0) and !word_is_int(cls, 1) {
+        rr(&e.as, 0, OP_MOVLHPS, 0, u32(floats[0]), u32(floats[1]))
+        store_vector(&e.as, u32(floats[0]), base, offset)
+        return
+    }
     ni: u32 = 0
     nf: u32 = 0
     for k in 0..cls & CLASS_WORDS {
@@ -3068,8 +3079,7 @@ fn lane_constant(e: *Emit, d: u32, t: Info, bits: u64) {
         sse(&e.as, LANE_EQ[0], d, d)
         return
     }
-    load_literal(&e.as, d, spread_lane(lane, scale), true)
-    sse(&e.as, OP_PUNPCKLQDQ, d, d)
+    load_literal(&e.as, d, spread_lane(lane, scale), true, OP_MOVDDUP)
 }
 
 fn wide_constant(e: *Emit, d: u32, lo: u64, hi: u64) {
@@ -3814,9 +3824,179 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
     e.values[i].info = t
 }
 
+fn load_pack(e: *Emit, type: TypeId, d: u32, p: u32, from: u32, apart: bool) {
+    as := &e.as
+    offset := bitcast(i32, from)
+    if type == .f64x2 and apart {
+        rm(as, PREFIX_DOUBLE, OP_MOVSD_LOAD, 0, d, p, offset)
+        rm(as, 0, OP_MOVLHPS, 0, d, p, offset + 8)
+        return
+    }
+    if type in .{.f32x4, .f64x2} and !apart {
+        load_vector(as, d, p, offset)
+        return
+    }
+
+    rm(as, precision(!apart), OP_MOVSD_LOAD, 0, d, p, offset)
+    if apart {
+        sse_rm_imm(as, OP_INSERTPS, d, p, offset + 4, INSERT_SECOND)
+    }
+    if type != .f32x2 {
+        sse_rm_imm(as, OP_INSERTPS, d, p, offset + 8, INSERT_THIRD)
+    }
+    if type == .f32x4 {
+        sse_rm_imm(as, OP_INSERTPS, d, p, offset + 12, INSERT_FOURTH)
+    }
+}
+
+fn store_pack(e: *Emit, type: TypeId, r: u32, p: u32, to: u32) {
+    offset := bitcast(i32, to)
+    if type in .{.f32x4, .f64x2} {
+        store_vector(&e.as, r, p, offset)
+        return
+    }
+    rm(&e.as, PREFIX_DOUBLE, OP_MOVSD_STORE, 0, r, p, offset)
+    if type == .f32x3 {
+        sse_rm_imm(&e.as, OP_EXTRACTPS, r, p, offset + 8, 2)
+    }
+}
+
+fn splat_pack(e: *Emit, t: Info, d: u32, r: u32) {
+    if t.scale == 3 {
+        rr(&e.as, PREFIX_DOUBLE, OP_MOVDDUP, 0, d, r)
+    } else {
+        sse_imm(&e.as, PREFIX_16, OP_PSHUFD, d, r, 0)
+    }
+}
+
+fn join_packs(e: *Emit, type: TypeId, d: u32, a: u32, b: u32) {
+    as := &e.as
+    single := type in .{.f32x2, .f32x3}
+    lanes: u32 = if type == .f32x2 then INSERT_SECOND else INSERT_THIRD
+    if e.features & CPU_AVX {
+        if single {
+            sse_imm3(as, OP_INSERTPS, d, a, b, lanes)
+        } else {
+            pack_op3(as, OP_MOVLHPS, false, d, a, b)
+        }
+        return
+    }
+
+    to: u32 = if d == b and d != a then XMM14 else d
+    move_reg(as, to, a, true)
+    if single {
+        sse(as, OP_INSERTPS, to, b)
+        as.at = put_imm(as.at, lanes, 1)
+    } else {
+        pack_op(as, OP_MOVLHPS, false, to, b)
+    }
+    move_reg(as, d, to, true)
+}
+
+fn shuffle_pack(e: *Emit, type: TypeId, d: u32, r: u32, order_in: u32) {
+    order := order_in
+    if type == .f64x2 {
+        order = (order & 3) * 10 + (order >> 2 & 3) * 160 + 68
+    }
+    sse_imm(&e.as, PREFIX_16, OP_PSHUFD, d, r, order)
+}
+
+fn pack_binary(e: *Emit, kind: IrKind, type: TypeId, d: u32, a: u32, b: u32) {
+    op: u32 = switch kind {
+        .add => OP_ADDS
+        .sub => OP_SUBS
+        .mul => OP_MULS
+        .div => OP_DIVS
+        .min => OP_MINS
+        .max => OP_MAXS
+        .and => OP_ANDPS
+        .or => OP_ORPS
+        .xor => OP_XORPS
+        _ => OP_CMPP
+    }
+    turned := kind in .{.min, .max, .gt, .ge}
+    x := if turned then b else a
+    y := if turned then a else b
+    avx := e.features & CPU_AVX != 0
+    to: u32 = if !avx and d == y and d != x then XMM14 else d
+    if avx {
+        pack_op3(&e.as, op, type == .f64x2, d, x, y)
+    } else {
+        move_reg(&e.as, to, x, true)
+        pack_op(&e.as, op, type == .f64x2, to, y)
+    }
+    if op == OP_CMPP {
+        e.as.at = put_imm(e.as.at, u32(PACK_ORDERS[u32(kind) - u32(IrKind.eq)]), 1)
+    }
+    move_reg(&e.as, d, to, true)
+}
+
+fn pack_unary(e: *Emit, kind: IrKind, type: TypeId, d: u32, r: u32) {
+    as := &e.as
+    dbl := type == .f64x2
+    avx := e.features & CPU_AVX != 0
+    if kind in .{.neg, .abs} {
+        sign := if dbl then u64(0x8000000000000000) else 0x80000000
+        op: u32 = if kind == .neg then OP_XORPS else OP_ANDPS
+        lane_constant(e, XMM15, e.info[type], if kind == .neg then sign else sign - 1)
+        if avx {
+            float_logic(as, op, d, r, XMM15)
+            return
+        }
+        move_reg(as, d, r, true)
+        pack_op(as, op, false, d, XMM15)
+        return
+    }
+    if kind == .sqrt {
+        if avx {
+            pack_op3(as, OP_SQRTS, dbl, d, 0, r)
+        } else {
+            pack_op(as, OP_SQRTS, dbl, d, r)
+        }
+        return
+    }
+
+    mode: u32 = switch kind {
+        .floor => ROUND_FLOOR
+        .ceil => ROUND_CEIL
+        .trunc => ROUND_TRUNC
+        _ => ROUND_NEAREST
+    }
+    if avx {
+        sse_imm3(as, OP_ROUNDP + u32(dbl), d, 0, r, mode)
+        return
+    }
+    sse(as, OP_ROUNDP + u32(dbl), d, r)
+    as.at = put_imm(as.at, mode, 1)
+}
+
+fn sum_pack(e: *Emit, t: Info, d: u32, r_in: u32, count: u32) {
+    as := &e.as
+    dbl := t.scale == 3
+    avx := e.features & CPU_AVX != 0
+    r := r_in
+    if !avx {
+        move_reg(as, XMM14, r, true)
+        move_reg(as, d, r, true)
+        r = XMM14
+    }
+    for k in 1..count {
+        sse_imm(as, PREFIX_16, OP_PSHUFD, XMM15, r, if dbl then 238 else k)
+        if avx {
+            float_op3(as, OP_ADDS, dbl, d, if k == 1 then r else d, XMM15)
+        } else {
+            float_op(as, OP_ADDS, dbl, d, XMM15)
+        }
+    }
+}
+
 @noinline fn lanes(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32, n: *Native) {
     t := e.info[type]
     scale := u32(t.scale)
+    if jit_is_float(t) {
+        packs(e, i, kind, type, a, b)
+        return
+    }
     if is_wide(t) and kind in .add..=.truncate and !(kind in .{.and, .or, .xor, .bit_not}) {
         wide_int(e, i, kind, type, a, b)
         return

@@ -48,6 +48,7 @@ const NAME_ROWS := NameRow.[
     .{ "le", "le", "" },
     .{ "gt", "gt", "" },
     .{ "ge", "ge", "" },
+    .{ "select", "select", "" },
     .{ "args", "args", "" },
     .{ "fields", "fields", "" },
     .{ "kind", "kind", "" },

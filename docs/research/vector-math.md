@@ -1,6 +1,6 @@
 # Vector math for games, and loops without overlap checks
 
-Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of numbers (section 3, option C), since later that day only on structs with fields named `x y z w` or `r g b a`, and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Loops that reach an array through a pointer got faster on 2026-12-29 (section 11). Float arrays in vector registers, with `simd.lt` and its siblings and `simd.select`, come next (section 10). Section 2 holds the measurements, which changed what this step should be.
+Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of numbers (section 3, option C), since later that day only on structs with fields named `x y z w` or `r g b a`, and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Loops that reach an array through a pointer got faster on 2026-12-29 (section 11). The same day `simd.lt`, its siblings and `simd.select` came to every array of numbers, and `chibi run` got vector registers for floats (section 10). Section 2 holds the measurements, which changed what this step should be.
 
 ## 1. What is decided, and what works today
 
@@ -193,7 +193,7 @@ Each is an ordinary choice for you to change:
 - `+`, `-`, `*`, `/` and unary `-` lane by lane, with `+=` and its kin. On integers they check each lane as they check a number, so an overflow or a division by zero in any lane traps in checked builds. `%` works on integers only. Integer division runs one lane at a time, because neither SSE nor NEON has the instruction.
 - Both sides have the same type, or one is a number that converts to the lanes' type: `v * 2.0`, `2.0 * v`.
 - `==` and `!=` give one `bool`, as decided. `<` on arrays is an error that names `simd.lt`.
-- `simd.lt(a, b)` and its siblings on `[4]f32` give a `[4]u32` whose lanes are all ones or all zeros, as they do for integers, and `simd.select(mask, a, b)` takes `a`'s lane where the mask is set.
+- `simd.lt(a, b)` and its siblings on `[4]f32` give a `[4]u32` whose lanes are all ones or all zeros, as they do for integers, and `simd.select(mask, a, b)` takes `a`'s lane where the mask is set (section 10).
 - `[4]f32(v)` converts each lane, with the checks that `f32(x)` has.
 - Each function means what WGSL's function of that name means. `min(a, b)` is `if b < a then b else a`, one instruction on x86-64, so it gives `a` when either is a NaN. `round` takes halves to the even number, as WGSL, C# and [Unity](https://docs.unity3d.com/ScriptReference/Mathf.Round.html) do, also in one instruction, while C's `roundf` takes them away from zero: `round(2.5)` is 2, and `floor(x + 0.5)` always rounds up.
 - No fused multiply-add. x86-64-v2 has no instruction for it, and C's `fmaf` then computes it in software, many times slower than `a * b + c`.
@@ -218,14 +218,14 @@ What chibi takes: Odin's rule for arrays, WGSL's names and its rule against mixi
 
 - **Numbers.** A number beside an array or a struct stands for every element, on either side: `2.0 * v`, `1 << v`, `v += 1`, `v == 0.0`. It also fills an array where one is expected: `x: [3]f32 = 0.0`, and `big = 0.0` clears an array of any length in place. It fills a struct that takes operators only when written as `Vec2(0.5)`, because `draw(1.0)` for a parameter that is a `Vec2` is more likely a forgotten argument.
 - **Types.** Two arrays or structs need the same type, so a `[2]f32` and a `Vec2` don't add, just as two structs with the same fields don't mix elsewhere. `%`, the bitwise operators and shifts need integers. A shift's count is one number or an array like the left side.
-- **Comparisons.** `==` and `!=` give one `bool`, also for arrays of `bool`s, enums and pointers, and for structs of numbers with any field names. `<` and its kin are errors, which name `simd.lt` where it exists.
+- **Comparisons.** `==` and `!=` give one `bool`, also for arrays of `bool`s, enums and pointers, and for structs of numbers with any field names. `<` and its kin are errors that name `simd.lt` and its kin (section 10).
 - **Literals.** A literal beside an operand takes that operand's type: `p + .{ 1.0, 2.0 }`, `v in .{ .[0, 0], .[1, 1] }`. Two literals beside each other take the type expected around them, as in `a: Vec2 = .{ 1.0, 2.0 } * 2.0`.
 - **Conversions.** `[3]f32(k)` converts each element of a `[3]i32`, with the checks that `f32(x)` has. `Vec2(v)`, `[2]f32(p)` and `b2Vec2(p)` copy numbers of one type in order, whatever the fields are called. Between structs of different number types there is no conversion, as decided on 2026-11-10.
 - **Components.** `v.x`, `v.xy` and `v.yz` are places in memory: they can be assigned and have an address. `v.zx` and `v.xxxx` are copies when read, and `v.zx = p` writes each one. All of them are read before the first is written, so `v.yx = v.xy` swaps. An array of five or more numbers has no components.
 - **Constants.** All of it also works in a constant at the top level: `const ROOM: [SIZE.x * SIZE.y]u8 = 7`.
 - **Order.** An array or a struct is read where it is written, as decided on 2026-11-19: `p + bump(&p)` adds `p` from before the call.
 
-**How they compile.** Up to 8 elements are written out one by one, which both C compilers pack into registers as they do hand-written fields. A longer array runs a loop. `x := a + b` computes into `x` itself, and in `a + (b - a) * t` the results between the operators never reach memory. `a += b` on a longer array works in place. Integer arrays of 16 and 64 bytes keep their vector registers for `+%`, `-%`, `*%`, `&`, `|`, `^` and shifts by one number, and in release-fast, where nothing is checked, for `+`, `-` and `*` too.
+**How they compile.** Up to 8 elements are written out one by one, which both C compilers pack into registers as they do hand-written fields. A longer array runs a loop. `x := a + b` computes into `x` itself, and in `a + (b - a) * t` the results between the operators never reach memory. `a += b` on a longer array works in place. Integer arrays of 16 and 64 bytes keep their vector registers for `+%`, `-%`, `*%`, `&`, `|`, `^` and shifts by one number, and in release-fast, where nothing is checked, for `+`, `-` and `*` too. Since 2026-12-29 `chibi run` computes floats 2 to 4 at a time (section 10), so its column below is out of date.
 
 A loop over 1,000 particles, each with a position and a velocity, a spring and drag, in nanoseconds per particle on the Ryzen 9 9900X. The C is release-fast; `chibi run` keeps its checks:
 
@@ -281,7 +281,7 @@ The rules are Claude's choices, for the owner to change:
 - **Division in `normalize`.** `v / length` gives exactly 1 or −1 for a vector along an axis. Multiplying by `1 / length` rounds twice: of the lengths 1 to 999, 135 give 0.99999994. The table below has the price.
 - **Linking.** `chibi build` passes `-lm` on Linux. Whoever compiles the output of `chibi c` there passes it too.
 
-**How they compile.** The IR gained `min`, `max`, `abs`, `sqrt`, `floor`, `ceil`, `trunc` and `round`, which are one to three instructions on x86-64-v2 and arm64. `sin` and its kin are calls, one per element.
+**How they compile.** The IR gained `min`, `max`, `abs`, `sqrt`, `floor`, `ceil`, `trunc` and `round`, which are one to three instructions on x86-64-v2 and arm64. `sin` and its kin are calls, one per element. Since 2026-12-29 `chibi run` computes the others 2 to 4 floats at a time (section 10).
 
 Nanoseconds per number or vector on the Ryzen 9 9900X, over rows of 1,000, best of 60 runs. Each cell has the function first and then the same thing by hand, written with `if` and fields or with C's function declared by `extern`. The C is release-fast:
 
@@ -312,20 +312,74 @@ Compiling got no slower. The checker runs 847.1 instructions per line of the ben
 
 **Checks.** 17,000 random programs compare the functions with a model in Python in `chibi run` and at compile time, 2,000 of them also as C with clang and GCC, with and without release-fast, and 900 others on arm64 under qemu. 38,000 programs with own functions of these names, 40 calls each, check that every call the program's function takes reaches it. The tests find every mistake planted in the code generators that changes a result, 22 of 24, and 67 of 69 planted in the rules above. One of the two left changes only the order in which declarations are looked up. The other reads unrelated numbers when a global variable has a math function's name, and no program tried shows it.
 
-## 10. Float arrays in vector registers: measured 2026-12-28, not built
+## 10. Comparing and choosing by element, and float vectors in registers, as built 2026-12-29
 
-The roadmap still had `[4]f32`, `[2]f64`, `[16]f32` and `[8]f64` as values in one register, as `[4]i32` and `[16]u8` are, with `simd.lt` and its siblings and `simd.select`. Today their operators run one element at a time in chibi's IR. Nanoseconds per `[4]f32`, over rows of 1,000. The last column runs the same loop on `[4]i32`, which has registers, and so shows about what they would give floats:
+Owner, 2026-12-28, on this section's measurement that `chibi run` could do `[4]f32` math 1.2 to 1.7 times as fast: "I feel like we should fix this. 1.2 to 1.7 times as fast seems worth it."
 
-| | clang 22, GCC 16 | `chibi run` | `chibi run`, `[4]i32` |
+```chibi
+import "std/simd"
+
+fn bounce(b: *Body, low: Vec3, high: Vec3) -> bool {
+    out := simd.lt(b.pos, low) | simd.gt(b.pos, high)
+    b.vel = simd.select(out, -b.vel, b.vel)
+    return simd.top_bits(out) != 0
+}
+```
+
+The rules are Claude's choices, for the owner to change:
+
+- **Comparing.** `simd.eq`, `simd.ne`, `simd.lt`, `simd.le`, `simd.gt` and `simd.ge` take any array of numbers and any struct that takes operators (section 8). One side may be a number, as in `simd.lt(v, 4.0)`. They give a mask, whose elements are all ones where the comparison holds and zero elsewhere. A mask is an array of unsigned integers as wide as the elements: `[3]u32` for a `Vec3`, `[2]u64` for a `[2]f64`. For integers it has the array's own type, as since 2026-11-23.
+- **Combining.** Because masks are integers, `&`, `|`, `^` and `~` work on them.
+- **Choosing.** `simd.select(mask, a, b)` gives `a` where the mask is set and `b` elsewhere. `a` and `b` have one type, or one of them is a number, or both: `simd.select(mask, 1.0, 0.0)` is a `[4]f32` for a `[4]u32`. The mask needs as many elements as the values, of the same width. It chooses bit by bit, so an element of a mask that is neither all ones nor zero mixes the two values. [Zig](https://ziglang.org/documentation/0.15.1/#select), [Rust](https://github.com/rust-lang/portable-simd/blob/master/crates/core_simd/src/select.rs) and [Odin](https://github.com/odin-lang/Odin/blob/master/core/simd/simd.odin) take the mask, then the value for "yes". [WGSL](https://www.w3.org/TR/WGSL/#select-builtin) has `select(f, t, cond)`, the other way round.
+- **Asking.** `simd.top_bits(mask)` packs the top bit of each element into the smallest unsigned number with room for all, so `== 0` asks whether no element is set. It took only arrays of 16 and 64 bytes, and now takes every array of up to 64 integers.
+- **Literals** take their type from an argument before them, as in `simd.lt(v, .[1.0, 2.0, 3.0])`.
+- **`v < w`** on arrays and vectors stays an error, because `==` gives one `bool` and this would give a mask. The error names `simd.lt`.
+- All of it works in constants, too.
+
+**How they compile.** `chibi run` now loads, computes and stores 2 to 4 `f32`s or 2 `f64`s as one vector register, and longer arrays in groups of 4 or 2. A chain of operators, math functions, comparisons, `&`, `|`, `^`, `~` and `simd.select` stays in registers from the first load to the last store. A `Vec3` is loaded as 8 bytes and 4 bytes, so nothing beyond it is read. If its fields were written one by one just before, they are loaded one by one, because a load that covers several fresh writes waits until all of them have left the store buffer. In C builds nothing changed for the operators: the C compilers use such registers by themselves (section 2.3).
+
+Nanoseconds per vector over rows of 1,000 on the Ryzen 9 9900X, best of 300 runs, the C in release-fast:
+
+| | `chibi run`, before | `chibi run`, now | GCC 16 | clang 22 |
+|---|---|---|---|---|
+| `b.pos += b.vel * dt`, `Vec2` | 0.75 | 0.33 | 0.18 | 0.22 |
+| the same, `Vec3` | 0.93 | 0.46 | 0.52 | 0.47 |
+| the same, `Vec4` | 0.94 | 0.38 | 0.21 | 0.19 |
+| the same after `b.vel.y += g * dt`, `Vec3` | 0.94 | 0.75 | 2.60 | 0.47 |
+| a spring with drag, `Vec3` | 2.86 | 1.83 | 1.09 | 1.01 |
+| `normalize(p)`, `Vec3` | 2.23 | 1.38 | 1.03 | 0.68 |
+| `p + turn(axis, p) * t`, where `turn` writes out a cross product | 8.37 | 3.87 | 5.60 | 0.95 |
+| `lerp(p, q, t)`, `Vec4` | 1.50 | 0.57 | 0.19 | 0.20 |
+| one color over another by its alpha, `Vec4` | 1.45 | 0.76 | 0.31 | 0.29 |
+| a 4×4 matrix times a `Vec4` | 2.87 | 1.20 | 0.95 | 0.95 |
+| a 4×4 matrix times another | 11.54 | 4.78 | 3.79 | |
+| `b := bs[i]`, move `b`, `bs[i] = b`, `Vec3` | 3.73 | 3.40 | 0.47 | 0.47 |
+
+Comparing and choosing against the same thing written with `if` and fields:
+
+| | `chibi run` | GCC 16 | clang 22 |
 |---|---|---|---|
-| `b.pos += b.vel * dt` | 0.19 to 0.20 | 0.96 | 0.58 |
-| `a + (b - a) * t` | 0.20 | 1.53 | 0.99 |
-| a 4×4 matrix times a vector | 0.84 to 0.89 | 2.49 | 2.12 |
-| `clamp(a * 1.5 + 0.25, 0.0, 1.0)` | 0.35 to 0.66 | 1.67 | |
+| wrap around: `if p.x > size.x { p.x -= size.x }` and so on | 0.76 | 0.57 | 0.50 |
+| `p = simd.select(simd.gt(p, size), p - size, p)`, `Vec3` | 0.98 | 0.50 | 0.42 |
+| bounce off a box, by field | 1.58 | 0.75 | 0.86 |
+| bounce as above, `Vec3` | 1.27 | 0.77 | 0.66 |
+| the same, `Vec4` | 0.66 | 0.57 | 0.36 |
+| inside a box, six comparisons and `and` | 1.80 | 0.43 | 0.51 |
+| inside a box, `simd.top_bits(out) == 0`, `Vec3` | 0.75 | 1.50 | 0.44 |
+| the same, `Vec4` | 0.39 | 0.38 | 0.38 |
 
-The C compilers already put these loops into vector registers, and section 2.3 found that lanes written by hand gain 2% to 9% over the best plain loop. So built programs would gain nothing, and `chibi run` would run `[4]f32` math 1.2 to 1.7 times as fast; `[2]f32` and `[3]f32` positions don't fill a register. A choice per pixel doesn't need `simd.select` either: written as values, `zs[i] = if near then z else zs[i]`, a depth test takes 0.15 ns per pixel with clang and 0.20 with GCC, and 0.39 and 0.42 with an `if` around the writes.
+An array or a struct of numbers that is built from fresh values now goes straight to its place in `chibi run`, which makes the machine code of the 18,600 test programs 1% smaller.
 
-I recommended to leave this out until a program needs it, since it adds four types and about 20 operations to the interpreter, the C backend and both development backends. Owner, 2026-12-28: "I feel like we should fix this. 1.2 to 1.7 times as fast seems worth it." So it is the next step.
+**Cost.** Compiling the compiler takes 0.4% fewer instructions than before this change, and the benchmark as many (2,441.1 per line in place of 2,442.9). A program that is all vector math compiles with 31% fewer instructions for `chibi run` and with 2.5% more to C.
+
+**Holes:**
+- `chibi run` keeps a vector with a name in memory, so `v := a * t` is stored and read back. That is the next thing to gain.
+- A struct that is copied right after single fields of it were written still waits for those writes, as in the last row of the first table.
+- GCC writes `simd.top_bits` of a `[3]u32` element by element, which takes 1.50 ns where six comparisons take 0.43.
+- `mem.unaligned_load` and `mem.unaligned_store` don't take float arrays. `bitcast(*[4]f32, &xs[i]).*` loads four floats from the middle of a row.
+- `+`, `-` and `*` on a `[3]i32` still run element by element in `chibi run`, and so do comparisons of integers in arrays that aren't 16 or 64 bytes long.
+
+**Checks.** 5,700 random programs of vector statements print the same in `chibi run` as with the compiler before, 160 of them also as C with GCC and clang, and 560 on arm64 under qemu. 5,800 random programs with operators, comparisons, `simd.select` and `simd.top_bits` agree with a model in Python. The tests find 117 of 124 planted mistakes, and the other seven change no result today.
 
 ## 11. Loops that reach an array through a pointer, as built 2026-12-29
 

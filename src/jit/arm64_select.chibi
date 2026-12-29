@@ -15,6 +15,8 @@ const store_chunk_ops: [4]LoadStoreOp = .[.strb, .strh, .strw, .strx]
 
 const lane_constant_modes: [3]u4 = .[0b1110, 0b1000, 0b0000]
 
+const lane_orders: [5]u8 = .[0b11_10_01_00, 0b00_11_10_01, 0b01_00_11_10, 0b10_01_00_11, 0b10_11_00_01]
+
 const routine_saves: [5]u8 = .[0, 2, 4, 6, 9]
 
 const unit_loads: [4]LoadStoreOp = .[.ldrb, .ldrh, .ldrw, .ldrx]
@@ -1745,8 +1747,22 @@ fn dup_lanes(e: *Emit, d: u5, n: u5, scale: u32) {
     put(&e.as, Copy.{ .op = .dup, .q = true, .rd = d, .rn = n, .lane = u5(1 << scale) })
 }
 
+fn dup_lane(e: *Emit, d: u5, n: u5, scale: u32, lane: u32) {
+    put(&e.as, Copy.{ .op = .dup_lane, .q = true, .rd = d, .rn = n, .lane = u5((2 * lane + 1) << scale) })
+}
+
 fn lane_constant(e: *Emit, d: u5, t: Info, bits: u64) {
     scale := u32(t.scale)
+    if jit_is_float(t) and bits != 0 {
+        imm8 := float_imm8(bits, scale == 3)
+        if imm8 >= 0 {
+            put(&e.as, VectorImm.{ .op = scale == 3, .q = true, .mode = 0b1111, .rd = d, .high = u3(imm8 >> 5), .low = u5(imm8 & 31) })
+            return
+        }
+        load_literal(&e.as, d, bits, scale == 3)
+        dup_lane(e, d, d, scale, 0)
+        return
+    }
     ones := if scale == 3 then ~u64(0) else (u64(1) << (u32(8) << scale)) - 1
     lane := bits & ones
     if lane == 0 or lane == ones {
@@ -1794,10 +1810,7 @@ fn fetch_lanes(e: *Emit, x: u32, scratch: u5) -> u5 {
 }
 
 fn move_lanes(e: *Emit, d: u5, x: u32) {
-    r := fetch_lanes(e, x, d)
-    if r != d {
-        put(&e.as, VectorBinary.{ .op = .and, .q = true, .size = 2, .rd = d, .rn = r, .rm = r })
-    }
+    fmov(&e.as, d, fetch_lanes(e, x, d))
 }
 
 @noinline fn pass_vector(e: *Emit, v: u32, at: *ArgCursor) {
@@ -2425,7 +2438,7 @@ fn select_shift_lanes(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32) {
     put_rd_rn(&e.as, op, V29, r)
 }
 
-fn gather_bits(e: *Emit, scale: u32, r: u5, d: u5) {
+fn top_bits_kernel(e: *Emit, scale: u32, r: u5, d: u5) {
     bits := u32(8) << scale
     put(&e.as, VectorShift.{ .op = .shr, .u = true, .q = true, .rd = V29, .rn = r, .shift = u7(bits + 1) })
     n: u32 = 1
@@ -2443,7 +2456,7 @@ fn gather_bits(e: *Emit, scale: u32, r: u5, d: u5) {
 fn gather_top_bits(e: *Emit, i: u32, t: Info, a: u32) {
     scale := u32(t.scale)
     d := result(e, i, e.info[if scale != 0 then i32(TypeId.u8) else i32(TypeId.u16)])
-    gather_bits(e, scale, fetch_lanes(e, a, V30), d)
+    top_bits_kernel(e, scale, fetch_lanes(e, a, V30), d)
 }
 
 fn lane_binary(e: *Emit, kind: IrKind, t: Info, d: u5, n: u5, m: u5) {
@@ -2889,7 +2902,7 @@ fn top_bits64(e: *Emit, i: u32, t: Info, type: TypeId, a: u32) {
     d := result(e, i, e.info[check_top_bits_type(e.c, type)])
     constant_quarter(e, a, V30)
     for q in u32(0)..4 {
-        gather_bits(e, scale, quarter(e, a, q, V30), if q != 0 then X16 else d)
+        top_bits_kernel(e, scale, quarter(e, a, q, V30), if q != 0 then X16 else d)
         if q != 0 {
             put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = d, .rn = d, .rm = X16, .amount = u6(q * (u32(16) >> scale)) })
         }
@@ -3050,8 +3063,176 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
     e.values[i].info = t
 }
 
+fn zip(e: *Emit, d: u5, a: u5, b: u5, scale: u32) {
+    put(&e.as, Zip.{ .q = scale == 3, .size = u2(scale), .rd = d, .rn = a, .rm = b })
+}
+
+fn insert_lane(e: *Emit, d: u5, lane: u32, n: u5, from: u32) {
+    put(&e.as, InsertLane.{ .rd = d, .rn = n, .lane = u5(8 * lane + 4), .from = u4(4 * from) })
+}
+
+fn load_pack(e: *Emit, type: TypeId, d: u5, p: u5, offset: u32, apart: bool) {
+    if type in .{.f32x4, .f64x2} and !apart {
+        piece(e, .ldrq, 4, d, p, offset)
+        return
+    }
+    if type == .f64x2 {
+        piece(e, .ldrd, 3, d, p, offset)
+        piece(e, .ldrd, 3, V31, p, offset + 8)
+        zip(e, d, d, V31, 3)
+        return
+    }
+
+    if apart {
+        piece(e, .ldrs, 2, d, p, offset)
+        piece(e, .ldrs, 2, V31, p, offset + 4)
+        zip(e, d, d, V31, 2)
+    } else {
+        piece(e, .ldrd, 3, d, p, offset)
+    }
+    if type != .f32x2 {
+        piece(e, .ldrs, 2, V31, p, offset + 8)
+        zip(e, d, d, V31, 3)
+    }
+    if type == .f32x4 {
+        piece(e, .ldrs, 2, V31, p, offset + 12)
+        insert_lane(e, d, 3, V31, 0)
+    }
+}
+
+fn store_pack(e: *Emit, type: TypeId, r: u5, p: u5, offset: u32) {
+    if type in .{.f32x4, .f64x2} {
+        piece(e, .strq, 4, r, p, offset)
+        return
+    }
+    piece(e, .strd, 3, r, p, offset)
+    if type == .f32x3 {
+        dup_lane(e, V31, r, 2, 2)
+        piece(e, .strs, 2, V31, p, offset + 8)
+    }
+}
+
+fn splat_pack(e: *Emit, t: Info, d: u5, r: u5) {
+    dup_lane(e, d, r, u32(t.scale), 0)
+}
+
+fn join_packs(e: *Emit, type: TypeId, d: u5, a: u5, b: u5) {
+    zip(e, d, a, b, if type == .f32x2 then 2 else 3)
+}
+
+fn matching_lanes(x: u32, y: u32, count: u32) -> u32 {
+    n: u32 = 0
+    for k in u32(0)..count {
+        n += u32((x ^ y) >> 2 * k & 3 == 0)
+    }
+    return n
+}
+
+fn shuffle_pack(e: *Emit, type: TypeId, d: u5, r_in: u5, order: u32) {
+    r := r_in
+    double := type == .f64x2
+    count: u32 = if type in .{.f32x2, .f64x2} then 2 else if type == .f32x3 then 3 else 4
+    first := order & 3
+    if matching_lanes(order, first * 85, count) == count {
+        dup_lane(e, d, r, if double then 3 else 2, first)
+        return
+    }
+    if double {
+        put(&e.as, Turn.{ .rd = d, .rn = r, .rm = r, .bytes = u4(8 * first) })
+        return
+    }
+
+    best: u32 = 0
+    for k in u32(1)..5 {
+        if matching_lanes(order, u32(lane_orders[k]), count) > matching_lanes(order, u32(lane_orders[best]), count) {
+            best = k
+        }
+    }
+    start := u32(lane_orders[best])
+    if d == r and matching_lanes(order, start, count) != count {
+        fmov(&e.as, V31, r)
+        r = V31
+    }
+    if best == 0 {
+        fmov(&e.as, d, r)
+    } else if best == 4 {
+        put(&e.as, VectorUnary.{ .op = .rev64, .q = true, .size = 2, .rd = d, .rn = r })
+    } else {
+        put(&e.as, Turn.{ .rd = d, .rn = r, .rm = r, .bytes = u4(4 * best) })
+    }
+    for k in u32(0)..count {
+        lane := order >> 2 * k & 3
+        if lane != start >> 2 * k & 3 {
+            insert_lane(e, d, k, r, lane)
+        }
+    }
+}
+
+fn pack_binary(e: *Emit, kind: IrKind, type: TypeId, d: u5, a: u5, b: u5) {
+    q := type != .f32x2
+    double := u2(type == .f64x2)
+    if kind in .{.min, .max} {
+        larger := if kind == .min then a else b
+        smaller := if kind == .min then b else a
+        put(&e.as, VectorBinary.{ .op = .fcmp, .u = true, .q = q, .size = double | 2, .rd = V29, .rn = larger, .rm = smaller })
+        if d == b and d != a {
+            put(&e.as, VectorBinary.{ .op = .and, .u = true, .q = true, .size = 3, .rd = d, .rn = a, .rm = V29 })
+            return
+        }
+        fmov(&e.as, d, a)
+        put(&e.as, VectorBinary.{ .op = .and, .u = true, .q = true, .size = 2, .rd = d, .rn = b, .rm = V29 })
+        return
+    }
+    if kind in .{.and, .or, .xor} {
+        put(&e.as, VectorBinary.{ .op = .and, .u = kind == .xor, .q = true, .size = if kind == .or then 2 else 0, .rd = d, .rn = a, .rm = b })
+        return
+    }
+    if kind in .eq..=.ge {
+        turned := kind in .{.lt, .le}
+        strict := kind in .{.lt, .gt}
+        put(&e.as, VectorBinary.{ .op = .fcmp, .u = !(kind in .{.eq, .ne}), .q = q, .size = if strict then double | 2 else double, .rd = d, .rn = if turned then b else a, .rm = if turned then a else b })
+        if kind == .ne {
+            put(&e.as, VectorUnary.{ .op = .cnt, .u = true, .q = true, .rd = d, .rn = d })
+        }
+        return
+    }
+
+    op: VectorOp = switch kind {
+        .mul => .fmul
+        .div => .fdiv
+        _ => .fadd
+    }
+    size := if kind == .sub then double | 2 else double
+    put(&e.as, VectorBinary.{ .op = op, .u = op != .fadd, .q = q, .size = size, .rd = d, .rn = a, .rm = b })
+}
+
+fn pack_unary(e: *Emit, kind: IrKind, type: TypeId, d: u5, r: u5) {
+    double := u2(type == .f64x2)
+    op: VectorUnaryOp = switch kind {
+        .neg, .abs => .fabs
+        .sqrt => .fsqrt
+        .floor, .trunc => .frintm
+        _ => .frintn
+    }
+    high := kind in .{.neg, .abs, .sqrt, .ceil, .trunc}
+    put(&e.as, VectorUnary.{ .op = op, .u = kind in .{.neg, .sqrt}, .q = type != .f32x2, .size = if high then double | 2 else double, .rd = d, .rn = r })
+}
+
+fn sum_pack(e: *Emit, t: Info, d: u5, r: u5, count: u32) {
+    double := t.scale == 3
+    put(&e.as, AddPair.{ .double = double, .rd = if count == 2 then d else V31, .rn = r })
+    for k in u32(2)..count {
+        dup_lane(e, V29, r, 2, k)
+        put(&e.as, FloatBinary.{ .op = .fadd, .rd = if k + 1 == count then d else V31, .rn = V31, .rm = V29 })
+    }
+}
+
 @noinline fn lanes(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32, n: *Native) {
     t := e.info[type]
+    if jit_is_float(t) {
+        packs(e, i, kind, type, a, b)
+        return
+    }
     if is_wide(t) and kind in .add..=.truncate and !(kind in .{.and, .or, .xor, .bit_not}) {
         wide_int(e, i, kind, type, a, b)
         return
