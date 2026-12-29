@@ -724,7 +724,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 795,
+    GRID_FUNCTIONS = 806,
 };
 
 typedef struct
@@ -1197,6 +1197,25 @@ static const char INTEROP[] =
     "    return (p.x * 100 + p.y) * 1000000 + v.a + v.b * 10 + v.c * 100\n"
     "}\n"
     "\n"
+    "fn value_scribble(x: int) -> int {\n"
+    "    f: extern fn(w: W) -> int = chibi_cs_scribble\n"
+    "    w := W.{ x, 2, 3 }\n"
+    "    s := f(w)\n"
+    "    return s * 1000 + w.a + w.b + w.c\n"
+    "}\n"
+    "\n"
+    "export fn cs_heavy(a: int, w: W, u: W) -> W {\n"
+    "    return W.{ a + w.a * 10 + u.c * 100, w.b + u.b * 10, w.c + u.a * 10 }\n"
+    "}\n"
+    "\n"
+    "fn value_heavy(x: int) -> int {\n"
+    "    f: extern fn(a: int, w: W, u: W) -> W = cs_heavy\n"
+    "    w := W.{ x, 2, 3 }\n"
+    "    w = f(1, w, W.{ 4, 5, 6 })\n"
+    "    w = cs_heavy(1, w, w)\n"
+    "    return w.a + w.b * 10000 + w.c * 100000000\n"
+    "}\n"
+    "\n"
     "fn value_loop(n: int) -> int {\n"
     "    f: extern fn(x: i64) -> i64 = labs\n"
     "    tick: extern fn() = chibi_cs_tick\n"
@@ -1244,6 +1263,7 @@ typedef uint8_t *GET(void *);
 typedef int64_t ADD3(int64_t, int32_t, uint8_t);
 typedef double HALF(double);
 typedef struct i0_P SWAP(struct i0_P);
+typedef struct i0_W HEAVY(int64_t, struct i0_W, struct i0_W);
 typedef void TICK(void);
 typedef int64_t STEP(int64_t);
 typedef int32_t MAIN(int32_t, uint8_t *);
@@ -1928,6 +1948,9 @@ calls_c(const Build *b, int64_t x)
     ok &= gives("value_eight", x, ((I1 *)symbol(b, "i0_value_eight"))(CONTEXT, x), 70 * x + 133);
     ok &= gives_f64("value_mixed", x, ((D1 *)symbol(b, "i0_value_mixed"))(CONTEXT, x), -26.0 * (double)x + 901 + (x > 3 ? 1000 : 0));
     ok &= gives("value_structs", x, ((I1 *)symbol(b, "i0_value_structs"))(CONTEXT, x), (103 * x + 303) * 1000000 + 111 * x + 210);
+    ok &= gives("value_scribble", x, ((I1 *)symbol(b, "i0_value_scribble"))(CONTEXT, x), 1001 * x + 320005);
+    int64_t heavy = 1 + 10 * (10 * x + 601) + 100 * 43 + 5720000 + (int64_t)(43 + 10 * (10 * x + 601)) * 100000000;
+    ok &= gives("value_heavy", x, ((I1 *)symbol(b, "i0_value_heavy"))(CONTEXT, x), heavy);
     int64_t through_sum = 0;
     for (int64_t i = 0; i < x; i++) {
         through_sum += llabs(i - 5) + llabs(i - 10);
@@ -2062,6 +2085,9 @@ exports(const Build *b, int64_t x)
 
     struct i0_P p = ((SWAP *)symbol(b, "cs_swap"))((struct i0_P){ x, x + 5 });
     ok &= gives("cs_swap", x, p.x * 1000 + p.y, (x + 5) * 1000 + x);
+
+    struct i0_W w = ((HEAVY *)symbol(b, "cs_heavy"))(x, (struct i0_W){ 1, 2, 3 }, (struct i0_W){ 4, 5, x + 6 });
+    ok &= gives("cs_heavy", x, w.a * 10000 + w.b * 100 + w.c, (x + 10 + 100 * (x + 6)) * 10000 + 5243);
 
     int64_t ticks = chibi_cs_ticks;
     ((TICK *)symbol(b, "cs_tick"))();

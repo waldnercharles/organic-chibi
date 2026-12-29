@@ -95,6 +95,11 @@ struct Ir {
     objects: [..]u32,
 }
 
+fn original_may_change(code: *IrCode, fn_: *IrFunc, x: u32) -> bool {
+    root := code.ops[fn_.first + x].b
+    return root > DATA_ROOT or root < DATA_ROOT and code.slots[fn_.first_slot + root].weight == WEIGHT_ADDRESSED
+}
+
 export fn ir_relocate(image: [*]u8, relocs: [*]u32, count: u32, data: [*]u8) {
     for k in 0..count {
         at := image + relocs[k]

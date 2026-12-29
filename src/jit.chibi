@@ -827,6 +827,36 @@ fn result_reg(e: *Emit, v: u32, fl: bool) -> u8 {
     return u8(take_reg(e, fl) & 255)
 }
 
+@noinline fn point_params(e: *Emit, slots: [*]IrSlot) -> [*]IrSlot {
+    own := slots
+    for p in 0..e.fn.nparams {
+        type := slots[p].type
+        if !e.info[type].memory or by_pointer(e, type) == 0 {
+            continue
+        }
+        if own == slots {
+            e.retyped.clear()
+            e.retyped.push_all(slots[0:e.fn.nslots])
+            own = e.retyped.ptr
+        }
+        own[p].type = .i64
+        if p < 32 {
+            e.by_ref |= 1 << p
+        }
+    }
+    return own
+}
+
+fn function_slots(e: *Emit) -> [*]IrSlot {
+    slots := e.ir.slots.ptr + e.fn.first_slot
+    e.by_ref = 0
+    if e.c.decls[e.fn.decl].flags.general_call {
+        return point_params(e, slots)
+    }
+    assert(point_params(e, slots) == slots)
+    return slots
+}
+
 fn slot_lists(e: *Emit) -> [2][]u32 {
     n := int(e.fn.nslots)
     e.pins.clear()

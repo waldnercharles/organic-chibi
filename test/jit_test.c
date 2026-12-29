@@ -1054,8 +1054,18 @@ typedef struct
     uint8_t a[2][3];
 } CR23;
 
-typedef double AMIX(void *, int64_t, CA3, float, CD2, CI5, CV4, uint8_t);
-typedef int64_t ASPILL(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, CA3, CD2, CI5, CB11);
+#if defined(__aarch64__)
+typedef CD4 PassedD4;
+#define PASS_D4(d) (d)
+#define D4_OF(a) (a)
+#else
+typedef const CD4 *PassedD4;
+#define PASS_D4(d) (&(d))
+#define D4_OF(a) (*(a))
+#endif
+
+typedef double AMIX(void *, int64_t, CA3, float, CD2, const CI5 *, CV4, uint8_t);
+typedef int64_t ASPILL(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, CA3, CD2, const CI5 *, CB11);
 typedef int64_t AEDGE(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, CB11, int64_t);
 typedef double AFEDGE(void *, double, double, double, double, double, double, double, CD2, double);
 
@@ -1093,10 +1103,10 @@ c_eB15(void *context, CB15 s, CB7 t)
 }
 
 static CD4
-c_eD4(void *context, CD4 a, CP b, double c)
+c_eD4(void *context, PassedD4 a, CP b, double c)
 {
     see_context(context);
-    return (CD4){ a.w + c, a.z + b.x, a.y + b.y, a.x };
+    return (CD4){ D4_OF(a).w + c, D4_OF(a).z + b.x, D4_OF(a).y + b.y, D4_OF(a).x };
 }
 
 static CS
@@ -1205,7 +1215,8 @@ TEST_CASE(passed_structs)
     REQUIRE(v3.x == 3 && v3.y == 1 && v3.z == 2);
     CV4 v4 = ((CV4(*)(void *, CV4))fn(&p, "tV4"))(CONTEXT, (CV4){ { 1, 2, 3, 4 } });
     REQUIRE(v4.v[0] == 2 && v4.v[1] == 2 && v4.v[2] == 3 && v4.v[3] == 3);
-    CD4 d4 = ((CD4(*)(void *, CD4))fn(&p, "tD4"))(CONTEXT, (CD4){ 1, 2, 3, 4 });
+    CD4 in4 = { 1, 2, 3, 4 };
+    CD4 d4 = ((CD4(*)(void *, PassedD4))fn(&p, "tD4"))(CONTEXT, PASS_D4(in4));
     REQUIRE(d4.x == 4 && d4.y == 3 && d4.z == 2 && d4.w == 1);
     CN3 n3 = ((CN3(*)(void *, CN3))fn(&p, "tN3"))(CONTEXT, (CN3){ { 1, 2 }, 3 });
     REQUIRE(n3.a.x == 3 && n3.a.y == 1 && n3.z == 2);
@@ -1263,7 +1274,7 @@ TEST_CASE(passed_arrays)
     REQUIRE(d.x == -2 && d.y == -1.5);
     CI5 ones = { { 1, 2, 3, 4, 5 } };
     CI5 tens = { { 10, 20, 30, 40, 50 } };
-    CI5 sum = ((CI5(*)(void *, CI5, CI5))fn(&p, "ar_add"))(CONTEXT, ones, tens);
+    CI5 sum = ((CI5(*)(void *, const CI5 *, const CI5 *))fn(&p, "ar_add"))(CONTEXT, &ones, &tens);
     for (int i = 0; i < 5; i++) {
         REQUIRE(sum.a[i] == 11 * (i + 1));
     }
@@ -1291,7 +1302,7 @@ TEST_CASE(passed_arrays)
         (CA3){ { 0, 0, 2 } },
         0.5f,
         (CD2){ 0, 4 },
-        (CI5){ { 0, 0, 0, 0, 8 } },
+        &(CI5){ { 0, 0, 0, 0, 8 } },
         (CV4){ { 0, 0, 0, 16 } },
         32
     );
@@ -1308,7 +1319,7 @@ TEST_CASE(passed_arrays)
         8,
         (CA3){ { 0, 0, 9 } },
         (CD2){ 0, 10 },
-        (CI5){ { 0, 0, 0, 0, 11 } },
+        &(CI5){ { 0, 0, 0, 0, 11 } },
         b11
     );
     REQUIRE(spilled == 36 + 9 + 10 + 11 + 0xFA);
@@ -1508,45 +1519,8 @@ typedef struct
     int64_t a[40];
 } CHuge;
 
-typedef double MIXL(void *, int64_t, CW, float, CF5, CBig, double, CD2, uint8_t);
+typedef double MIXL(void *, int64_t, const CW *, float, const CF5 *, const CBig *, double, CD2, uint8_t);
 
-#if defined(__x86_64__)
-static CW
-c_eW(void *context, CW s, int64_t k)
-{
-    see_context(context);
-    return (CW){ s.a + k, s.b * 2, s.c - k };
-}
-
-static CBig
-c_eBig(void *context, CBig s)
-{
-    see_context(context);
-    CBig r;
-    for (int i = 0; i < 9; i++) {
-        r.a[i] = s.a[i] * 2;
-    }
-    return r;
-}
-
-static int64_t
-c_see(void *context, CW s)
-{
-    see_context(context);
-    CW *at = &s;
-    at->a = 999;
-    return 0;
-}
-
-static int64_t
-c_seeWA(void *context, CWA s)
-{
-    see_context(context);
-    CWA *at = &s;
-    at->a[0] = 999;
-    return 0;
-}
-#else
 static CW
 c_eW(void *context, const CW *s, int64_t k)
 {
@@ -1580,7 +1554,6 @@ c_seeWA(void *context, CWA *s)
     s->a[0] = 999;
     return 0;
 }
-#endif
 
 static const char *const LARGE_STRUCT_FUNCTIONS[] = {
     "alias",      "fieldAlias", "sliceAlias", "convertAlias", "derefAlias", "passAlias",
@@ -1678,13 +1651,12 @@ large_want(const char *name, int64_t a, int64_t b)
         }
         return total + x + 10 * y;
     }
-    bool elided = TARGET_ARCH_HOST == NAME_ARM64;
-    if (elided && (strcmp(name, "seeLocal") == 0 || strcmp(name, "seeField") == 0 ||
-                   strcmp(name, "seeElement") == 0)) {
+    if (strcmp(name, "seeLocal") == 0 || strcmp(name, "seeField") == 0 ||
+        strcmp(name, "seeElement") == 0) {
         return 999;
     }
     if (strcmp(name, "seeLoop") == 0) {
-        return elided ? 19980 + a : 11 * a;
+        return 19980 + a;
     }
     if (strcmp(name, "callEW") == 0) {
         return (x + 3 + 20 * y + 200) * 1000 + x + 10 * y + 500;
@@ -1728,42 +1700,42 @@ TEST_CASE(large_structs)
     Program p;
     REQUIRE(build(&p, LARGE_STRUCTS));
 
-    CW w = ((CW(*)(void *, CW))fn(&p, "tW"))(CONTEXT, (CW){ 1, -2, 3 });
+    CW w = ((CW(*)(void *, const CW *))fn(&p, "tW"))(CONTEXT, &(CW){ 1, -2, 3 });
     REQUIRE(w.a == 3 && w.b == 1 && w.c == -2);
-    CB17 b17;
+    CB17 in17;
     for (int i = 0; i < 17; i++) {
-        b17.a[i] = (uint8_t)(0xF0 + i);
+        in17.a[i] = (uint8_t)(0xF0 + i);
     }
-    b17 = ((CB17(*)(void *, CB17))fn(&p, "tB17"))(CONTEXT, b17);
+    CB17 b17 = ((CB17(*)(void *, const CB17 *))fn(&p, "tB17"))(CONTEXT, &in17);
     for (int i = 0; i < 17; i++) {
         REQUIRE(b17.a[i] == (uint8_t)(0xF0 + 2 * i + 1));
     }
-    CF5 f5 = ((CF5(*)(void *, CF5))fn(&p, "tF5"))(CONTEXT, (CF5){ { 1, 2, 3, 4, 5 } });
+    CF5 f5 = ((CF5(*)(void *, const CF5 *))fn(&p, "tF5"))(CONTEXT, &(CF5){ { 1, 2, 3, 4, 5 } });
     for (int i = 0; i < 5; i++) {
         REQUIRE(f5.a[i] == (float)(2 * (5 - i)));
     }
     CD5 in5 = { { 1.5, -2, 3, 0.25, 8 } };
-    CD5 d5 = ((CD5(*)(void *, CD5))fn(&p, "tD5"))(CONTEXT, in5);
+    CD5 d5 = ((CD5(*)(void *, const CD5 *))fn(&p, "tD5"))(CONTEXT, &in5);
     REQUIRE(d5.a[0] == -1.5 && d5.a[1] == 3 && d5.a[2] == -1 && d5.a[3] == 2.75 &&
             d5.a[4] == -4);
     static const uint8_t text[] = "hello";
     CM in = { 7, { 1.5, -2.5 }, { text, 5 } };
-    CM m = ((CM(*)(void *, CM))fn(&p, "tM"))(CONTEXT, in);
+    CM m = ((CM(*)(void *, const CM *))fn(&p, "tM"))(CONTEXT, &in);
     REQUIRE(m.n == 8 && m.d.x == -2.5 && m.d.y == 1.5 && m.s.ptr == text + 1 &&
             m.s.len == 4);
-    CBig big;
+    CBig in_big;
     for (int i = 0; i < 9; i++) {
-        big.a[i] = i * 11 - 3;
+        in_big.a[i] = i * 11 - 3;
     }
-    big = ((CBig(*)(void *, CBig))fn(&p, "tBig"))(CONTEXT, big);
+    CBig big = ((CBig(*)(void *, const CBig *))fn(&p, "tBig"))(CONTEXT, &in_big);
     for (int i = 0; i < 9; i++) {
         REQUIRE(big.a[i] == (8 - i) * 11 - 2);
     }
-    CHuge huge;
+    CHuge in_huge;
     for (int i = 0; i < 40; i++) {
-        huge.a[i] = i * i - 7;
+        in_huge.a[i] = i * i - 7;
     }
-    huge = ((CHuge(*)(void *, CHuge))fn(&p, "tHuge"))(CONTEXT, huge);
+    CHuge huge = ((CHuge(*)(void *, const CHuge *))fn(&p, "tHuge"))(CONTEXT, &in_huge);
     for (int i = 0; i < 40; i++) {
         REQUIRE(huge.a[i] == ((39 - i) * (39 - i) - 7) * 3);
     }
@@ -1771,10 +1743,10 @@ TEST_CASE(large_structs)
     double mix = ((MIXL *)fn(&p, "mixL"))(
         CONTEXT,
         1,
-        (CW){ 2, 3, 4 },
+        &(CW){ 2, 3, 4 },
         5,
-        (CF5){ { 6, 0, 0, 0, 7 } },
-        mb,
+        &(CF5){ { 6, 0, 0, 0, 7 } },
+        &mb,
         10,
         (CD2){ 11, 12 },
         13
@@ -1794,9 +1766,23 @@ TEST_CASE(large_structs)
     REQUIRE(matches_by_hand(&p, SEE_FUNCTIONS, sees, large_want));
     REQUIRE(lost_contexts == 0);
     CW cw = { 5, 6, 7 };
-    int64_t seen = TARGET_ARCH_HOST == NAME_ARM64 ? 999 : 5;
-    REQUIRE(((int64_t(*)(void *, CW))fn(&p, "seeParam"))(CONTEXT, cw) == seen && cw.a == 5);
     REQUIRE(((int64_t(*)(void *, CW *))fn(&p, "seeDeref"))(CONTEXT, &cw) == 5 && cw.a == 5);
+    REQUIRE(((int64_t(*)(void *, CW *))fn(&p, "seeParam"))(CONTEXT, &cw) == 999 && cw.a == 999);
+    release_program(&p);
+    return true;
+}
+
+static const char *const BY_ADDRESS_FUNCTIONS[] = {
+    "by_local", "by_through", "by_global", "by_handed",
+    "by_order", "by_self", "by_places", "by_items",
+    "by_stack", "by_deep", "by_choice",
+};
+
+TEST_CASE(structs_by_address)
+{
+    Program p;
+    REQUIRE(build(&p, BY_ADDRESS));
+    REQUIRE(agree_on_grid(&p, BY_ADDRESS_FUNCTIONS, sizeof BY_ADDRESS_FUNCTIONS / sizeof BY_ADDRESS_FUNCTIONS[0]));
     release_program(&p);
     return true;
 }
@@ -2790,21 +2776,12 @@ c_h(void *context, int64_t x)
     return x * 3 + 1;
 }
 
-#if defined(__x86_64__)
-static CW
-c_hw(void *context, CW w, int64_t k)
-{
-    see_context(context);
-    return (CW){ w.a + k, w.b * k, w.c - k };
-}
-#else
 static CW
 c_hw(void *context, const CW *w, int64_t k)
 {
     see_context(context);
     return (CW){ w->a + k, w->b * k, w->c - k };
 }
-#endif
 
 static int64_t
 c_hs(void *context, Slice s, int64_t k)
@@ -3448,6 +3425,7 @@ static const char STACK_ARGUMENTS[] =
     "int, u: f64) -> f64\n"
     "extern fn chibi_c_last_w(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, w: "
     "W) -> int\n"
+    "extern fn chibi_c_sum_w(w: W) -> int\n"
     "extern fn chibi_c_probe(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: "
     "i8, j: i16, k: i32, l: i8, m: int, n: u8) -> int\n"
     "extern fn chibi_c_fprobe(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: "
@@ -3581,6 +3559,27 @@ static const char STACK_ARGUMENTS[] =
     "    return chibi_c_last_w(1, 2, 3, 4, 5, 6, 7, x, w) + w.a\n"
     "}\n"
     "\n"
+    "fn call_c_sum_w(x: int) -> int {\n"
+    "    v := W.{ x, x + 1, x + 2 }\n"
+    "    w := W.{ 5, x * 3, 7 }\n"
+    "    s := chibi_c_sum_w(w)\n"
+    "    s += 1000 * v.a + 10000 * v.b + 100000 * v.c\n"
+    "    s += chibi_c_sum_w(v)\n"
+    "    return s + 1000 * w.a + 10000 * w.b + 100000 * w.c\n"
+    "}\n"
+    "\n"
+    "fn late_w(p: P, a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int, a9: int, "
+    "a10: int, a11: int, a12: int, a13: int, a14: int, a15: int, a16: int, a17: int, a18: int, a19: int, "
+    "a20: int, a21: int, a22: int, a23: int, a24: int, a25: int, a26: int, a27: int, a28: int, a29: int, "
+    "a30: int, a31: int, w: W) -> int {\n"
+    "    return p.a + 10 * p.b + 100 * w.a + 1000 * w.c + a1 + a31\n"
+    "}\n"
+    "\n"
+    "fn call_late_w(x: int) -> int {\n"
+    "    return late_w(.{ x, x + 1 }, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, "
+    "20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, .{ x + 2, 0, x + 3 })\n"
+    "}\n"
+    "\n"
     "fn call_many(x: int) -> int {\n"
     "    return many(x, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, "
     "22, 23, 24, 25, 26, 27, 28, 29, 30, 31, x + 32, W.{ x, 0, x * 2 })\n"
@@ -3610,7 +3609,7 @@ typedef int64_t TS(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
 typedef double TH(void *, double, double, double, double, double, double, CV3, float, int64_t, double);
 typedef double THA(void *, double, double, double, double, double, double, double, double, double, double, int64_t, double);
 typedef int64_t TL(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, Slice, int64_t);
-typedef int64_t TW(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, CW);
+typedef int64_t TW(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const CW *);
 typedef int64_t TSI(void *, Slice, int64_t);
 typedef int64_t TST(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, CPoint, CPoint);
 typedef int64_t TPN(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int8_t, int16_t);
@@ -3651,6 +3650,17 @@ int64_t
 chibi_c_last_w(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h, CW w)
 {
     int64_t s = a + b + c + d + e + f + g + 8 * h + 10 * w.a + 100 * w.b + 1000 * w.c;
+    volatile CW *v = &w;
+    v->a = 900;
+    v->b = 800;
+    v->c = 700;
+    return s;
+}
+
+int64_t
+chibi_c_sum_w(CW w)
+{
+    int64_t s = w.a + 10 * w.b + 100 * w.c;
     volatile CW *v = &w;
     v->a = 900;
     v->b = 800;
@@ -3736,6 +3746,7 @@ chibi_calls_agree(Program *p, int64_t x)
            ((I1 *)fn(p, "call_big"))(CONTEXT, x) == big &&
            ((I1 *)fn(p, "call_alias"))(CONTEXT, x) == (x + 7) * 10000 + 1000 &&
            ((I1 *)fn(p, "call_many"))(CONTEXT, x) == many_value(x) &&
+           ((I1 *)fn(p, "call_late_w"))(CONTEXT, x) == 1111 * x + 3242 &&
            ((I1 *)fn(p, "call_struct_tail"))(CONTEXT, x) == 20 * x + 49 &&
            ((I1 *)fn(p, "call_pinned"))(CONTEXT, x) == -296 * x - 9;
 }
@@ -3876,8 +3887,12 @@ TEST_CASE(stack_arguments)
         REQUIRE(((TL *)fn(&p, "slice_at_seven"))(CONTEXT, x, 1, 2, 3, 4, 5, s, x + 7) == sliced);
 
         CW w = { x, x + 1, x + 2 };
-        REQUIRE(((TW *)fn(&p, "big_last"))(CONTEXT, 1, 2, 3, 4, 5, 6, x, w) == 1 + 7 * x + 10 * x + 100 * (x + 1) + 1000 * (x + 2));
+        REQUIRE(((TW *)fn(&p, "big_last"))(CONTEXT, 1, 2, 3, 4, 5, 6, x, &w) == 1 + 7 * x + 10 * x + 100 * (x + 1) + 1000 * (x + 2));
         REQUIRE(((I1 *)fn(&p, "call_c_last_w"))(CONTEXT, x) == 28 + 8 * x + 10 * x + 100 * (x + 1) + 1000 * (x + 2) + x);
+
+        int64_t five = 5 + 30 * x + 700, kept = 1000 * x + 10000 * (x + 1) + 100000 * (x + 2);
+        int64_t sum = x + 10 * (x + 1) + 100 * (x + 2), rest = 5000 + 30000 * x + 700000;
+        REQUIRE(((I1 *)fn(&p, "call_c_sum_w"))(CONTEXT, x) == five + kept + sum + rest);
 
         REQUIRE(chibi_calls_agree(&p, x));
 
@@ -4071,6 +4086,7 @@ static const char CALLBACKS[] =
     "struct W { a: int, b: int, c: int }\n"
     "struct V3 { x: f32, y: f32, z: f32 }\n"
     "struct V4 { v: [4]f32 }\n"
+    "struct D4 { x: f64, y: f64, z: f64, w: f64 }\n"
     "struct Hook { f: extern fn(x: int) -> int, n: int }\n"
     "\n"
     "extern fn qsort(base: *[8]int, n: u64, size: u64, cmp: extern fn(a: *int, b: *int) -> i32)\n"
@@ -4197,6 +4213,15 @@ static const char CALLBACKS[] =
     "    return big\n"
     "}\n"
     "\n"
+    "fn four_late(a: int, q: D4, w: W, b: int, c: i16, d: int, e: i8, f: int, v: D4, g: int) -> f64 {\n"
+    "    n := a + 2 * b + 3 * int(c) + 4 * d + 5 * int(e) + 6 * f + 7 * g + 8 * w.a + 9 * w.c\n"
+    "    return f64(n) + q.x + 2.0 * q.w + 3.0 * v.y + 4.0 * v.z\n"
+    "}\n"
+    "\n"
+    "fn get_four_late() -> extern fn(a: int, q: D4, w: W, b: int, c: i16, d: int, e: i8, f: int, v: D4, g: int) -> f64 {\n"
+    "    return four_late\n"
+    "}\n"
+    "\n"
     "fn mixed(a: int, b: int, c: int, d: int, e: int, f: int, g: int, p: f64, q: f64, r: f64, s: "
     "f64, t: f64, u: f64, v: f64, w: f64, y: f64, h: int, k: i16, m: i8) -> f64 {\n"
     "    n := a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * int(k) + 10 * int(m)\n"
@@ -4265,6 +4290,8 @@ typedef int64_t FNPL(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, CPoin
 typedef FNPL *GETPL(void *);
 typedef double FNBIG(CW, CV3, int64_t);
 typedef FNBIG *GETBIG(void *);
+typedef double FNFOUR(int64_t, CD4, CW, int64_t, int64_t, int64_t, int64_t, int64_t, CD4, int64_t);
+typedef FNFOUR *GETFOUR(void *);
 typedef double FNMIX(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, double, double, double, double, double, double, double, double, double, int64_t, int64_t, int64_t);
 typedef FNMIX *GETMIX(void *);
 typedef double FNMIXA(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, double, double, double, double, double, double, double, double, double, int64_t, uint64_t);
@@ -4395,6 +4422,14 @@ odd_layouts(Program *p, int64_t x)
     CV3 v = { (float)x + 0.5f, 0.25f, -1.0f };
     ok &= big(w, v, x * 9) == (double)(x + 2 * (x + 1) + 3 * (x + 2) + 9 * x) + ((double)x + 0.5) + 0.5 - 4.0;
 
+    FNFOUR *four_late = ((GETFOUR *)fn(p, "get_four_late"))(CONTEXT);
+    CD4 q = { 0.5, 100.0, 200.0, (double)x };
+    CD4 u = { 300.0, (double)(x + 1), 0.25, 400.0 };
+    int64_t c4 = (int64_t)(JUNK << 16 | (uint16_t)(x - 5));
+    int64_t e4 = (int64_t)(JUNK << 8 | (uint8_t)(3 - x));
+    double sum4 = (double)(x + 2 * 2 + 3 * (x - 5) + 4 * 4 + 5 * (3 - x) + 6 * 6 + 7 * (x * 3) + 8 * x + 9 * (x + 2));
+    ok &= four_late(x, q, w, 2, c4, 4, e4, 6, u, x * 3) == sum4 + 0.5 + 2.0 * (double)x + 3.0 * (double)(x + 1) + 1.0;
+
     FNHFA *hfa_late = ((GETHFA *)fn(p, "get_hfa_late"))(CONTEXT);
     double want = (double)(1 + 2 + 3 + 4 + 5 + 6 + x + 8 * (x - 4)) + 0.5 + 1.5 + 2.5 + 3.5 + 4.5 + 6.0 * (double)x + ((double)x + 0.5) + 0.5 - 4.0;
     ok &= hfa_late(1, 2, 3, 4, 5, 6, x, x - 4, 0.5, 1.5, 2.5, 3.5, 4.5, (double)x, v) == want;
@@ -4505,6 +4540,17 @@ static const char *const HUGE_ARGUMENTS[] = {
     "}\n",
 };
 
+#if defined(__x86_64__)
+static const char HUGE_CALLBACK[] =
+    "struct S { a: [(1 << 32) - 1]u64 }\n"
+    "fn take(x: S, y: S) -> u64 {\n"
+    "    return 0\n"
+    "}\n"
+    "fn g() -> extern fn(S, S) -> u64 {\n"
+    "    return take\n"
+    "}\n";
+#endif
+
 static const char UNUSED_LARGE_ARGUMENT[] =
     "struct M { a: [1 << 21]u64, b: u8 }\n"
     "fn take(x: M) -> u64 {\n"
@@ -4513,22 +4559,52 @@ static const char UNUSED_LARGE_ARGUMENT[] =
 
 TEST_CASE(huge_arguments)
 {
-    static const char frame[] = "a function's frame is larger than 16 MB";
-#if defined(__x86_64__)
-    static const char stack[] = "a function needs over 1 GB of stack arguments";
-    static const char *const errors[] = { frame, stack, frame };
-#else
-    static const char *const errors[] = { frame, frame, frame };
-#endif
     for (size_t k = 0; k < sizeof HUGE_ARGUMENTS / sizeof HUGE_ARGUMENTS[0]; k++) {
         Program p;
         REQUIRE(check_text(&p, HUGE_ARGUMENTS[k], false, false));
         REQUIRE(!jit_compile(&p.n, &p.c, CONVENTION_HOST, 0));
-        REQUIRE(strcmp(p.n.error, errors[k]) == 0);
+        REQUIRE(strcmp(p.n.error, "a function's frame is larger than 16 MB") == 0);
         release_program(&p);
     }
     Program p;
     REQUIRE(build(&p, UNUSED_LARGE_ARGUMENT));
+    release_program(&p);
+#if defined(__x86_64__)
+    REQUIRE(check_text(&p, HUGE_CALLBACK, false, false));
+    REQUIRE(!jit_compile(&p.n, &p.c, CONVENTION_HOST, 0));
+    REQUIRE(strcmp(p.n.error, "a function needs over 1 GB of stack arguments") == 0);
+    release_program(&p);
+#endif
+    return true;
+}
+
+static const char LARGE_CALLBACK[] =
+    "struct Large { a: [600]int }\n"
+    "fn take(m: int, x: Large, k: int, y: Large) -> int {\n"
+    "    return m + 10 * x.a[0] + 100 * x.a[599] + 1000 * k + 10000 * y.a[0] + 100000 * y.a[599]\n"
+    "}\n"
+    "fn give() -> extern fn(m: int, x: Large, k: int, y: Large) -> int {\n"
+    "    return take\n"
+    "}\n";
+
+typedef struct {
+    int64_t a[600];
+} CLarge;
+
+typedef int64_t TAKE_LARGE(int64_t, CLarge, int64_t, CLarge);
+typedef TAKE_LARGE *GIVE_LARGE(void *);
+
+TEST_CASE(large_callback)
+{
+    Program p;
+    REQUIRE(build(&p, LARGE_CALLBACK));
+    TAKE_LARGE *take = ((GIVE_LARGE *)fn(&p, "give"))(CONTEXT);
+    CLarge x = { { 0 } }, y = { { 0 } };
+    x.a[0] = 2;
+    x.a[599] = 3;
+    y.a[0] = 5;
+    y.a[599] = 6;
+    REQUIRE(take(1, x, 4, y) == 654321);
     release_program(&p);
     return true;
 }
@@ -4575,6 +4651,10 @@ static const char EXPORTS[] =
     "    return W3.{ a, b, a + b }\n"
     "}\n"
     "\n"
+    "export fn heavy(a: int, w: W3, b: int, c: int, d: int, e: int, u: W3, f: int) -> W3 {\n"
+    "    return W3.{ a + w.a * 10 + u.c * 100, b + c * 10 + w.c * 100 + u.a * 1000, d + e * 10 + f * 100 + w.b * 1000 + u.b * 10000 }\n"
+    "}\n"
+    "\n"
     "export fn add3(a: int, b: i32, c: u8) -> int {\n"
     "    return a + int(b) * 10 + int(c) * 1000\n"
     "}\n"
@@ -4612,6 +4692,7 @@ typedef struct
 typedef int64_t SPILLI(int64_t, int64_t, int64_t, int64_t, CPoint, int64_t);
 typedef double SPILLF(int64_t, int64_t, int64_t, int64_t, int64_t, CND, double, double, double, double, double, double, double, double);
 typedef CW WIDE3(int64_t, int64_t);
+typedef CW HEAVY(int64_t, CW, int64_t, int64_t, int64_t, int64_t, CW, int64_t);
 typedef int64_t NINE(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
 typedef void BUMP(int64_t *);
 typedef double HALF(double);
@@ -4642,6 +4723,7 @@ TEST_CASE(exports)
     SPILLI *spill_ints = (SPILLI *)export_named(&p, "spill_ints");
     SPILLF *spill_floats = (SPILLF *)export_named(&p, "spill_floats");
     WIDE3 *wide3 = (WIDE3 *)export_named(&p, "wide3");
+    HEAVY *heavy = (HEAVY *)export_named(&p, "heavy");
     for (int64_t x = 0; x < 20; x++) {
         REQUIRE(spill_ints(1, 2, 3, 4, (CPoint){ x, 2 * x }, x + 1) == 37 + 24 * x);
         double f[8];
@@ -4652,6 +4734,8 @@ TEST_CASE(exports)
         REQUIRE(spill_floats(1, 2, 3, 4, 5, (CND){ x, 0.5 }, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]) == want);
         CW w = wide3(x, 2 * x + 1);
         REQUIRE(w.a == x && w.b == 2 * x + 1 && w.c == 3 * x + 1);
+        CW h = heavy(x, (CW){ 1, 2, 3 }, 4, 5, 6, 7, (CW){ 8, 9, x }, x + 1);
+        REQUIRE(h.a == x + 10 + 100 * x && h.b == 4 + 50 + 300 + 8000 && h.c == 6 + 70 + 100 * (x + 1) + 2000 + 90000);
         int32_t b = (int32_t)(x * -1000);
         uint8_t c = (uint8_t)(x * 13);
         REQUIRE(add3(x, (int64_t)(JUNK << 32 | (uint32_t)b), (int64_t)(JUNK << 8 | c)) == x + b * 10LL + c * 1000LL);
@@ -8658,6 +8742,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(stack_arguments);
     RUN_TEST_CASE(variadic_calls);
     RUN_TEST_CASE(callbacks);
+    RUN_TEST_CASE(large_callback);
     RUN_TEST_CASE(callback_stack_limit);
     RUN_TEST_CASE(huge_arguments);
     RUN_TEST_CASE(exports);
@@ -8703,6 +8788,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_arrays);
     RUN_TEST_CASE(left_to_right);
     RUN_TEST_CASE(large_structs);
+    RUN_TEST_CASE(structs_by_address);
     RUN_TEST_CASE(constant_conditions);
     RUN_TEST_CASE(constant_tables);
     RUN_TEST_CASE(globals);

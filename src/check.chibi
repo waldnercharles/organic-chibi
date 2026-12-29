@@ -7819,12 +7819,10 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
                 v = Operand.{ .type = OPERAND_LOCAL, .ref = copy }
             }
             regs := check_struct_regs(c, type)
-            root := if regs.pointer then copy_root(c, v, type, &copies, to_c) else 0
             size := check_type_size(c, type)
+            root := if size > 16 then copy_root(c, v, type, &copies, to_c) else 0
             more_words += u32(size > 8 and size <= 16)
-            if size > 16 {
-                c.body.passes_memory = true
-            }
+            c.body.passes_memory = c.body.passes_memory or size > 16 and to_c
             address := place_address(c, v)
             code.extra[w] = check_emit(c, .load_at, type, address, root)
             w += 1
@@ -24046,7 +24044,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                 print_type(out, c, type)
                 write_byte(out, ' ')
                 print_operand(out, c, fn_, a)
-                if is_aggregate(c, type) and check_struct_regs(c, type).pointer and b < DATA_ROOT {
+                if is_aggregate(c, type) and check_type_size(c, type) > 16 and b < DATA_ROOT {
                     write(out, ", ")
                     print_slot(out, c, fn_, b)
                 }

@@ -13,6 +13,7 @@ extern const char STORED_SLICES[];
 extern const char PASSED_STRUCTS[];
 extern const char LEFT_TO_RIGHT[];
 extern const char LARGE_STRUCTS[];
+extern const char BY_ADDRESS[];
 extern const char CONSTANT_CONDITIONS[];
 extern const char CONSTANT_TABLES[];
 extern const char SWITCHES[];

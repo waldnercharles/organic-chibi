@@ -1692,8 +1692,7 @@ fn pass_pointer(e: *Emit, v: u32, type: TypeId, d: u5) {
     s := fetch(e, v, X17)
     release(e, v)
 
-    root := e.ir.ops[e.fn.first + v].b
-    if root == DATA_ROOT or root < DATA_ROOT and e.ir.slots[e.fn.first_slot + root].weight != WEIGHT_ADDRESSED {
+    if !original_may_change(e.ir, e.fn, v) {
         mov(&e.as, true, d, s)
         return
     }
@@ -1723,8 +1722,7 @@ fn place_struct(e: *Emit, at: *ArgCursor, regs: Regs) -> u32 {
         return
     }
 
-    root := e.ir.ops[e.fn.first + v].b
-    if root == DATA_ROOT or root < DATA_ROOT and e.ir.slots[e.fn.first_slot + root].weight != WEIGHT_ADDRESSED {
+    if !original_may_change(e.ir, e.fn, v) {
         memory(&e.as, .strx, 3, s, offset, X16)
         return
     }
@@ -2188,51 +2186,18 @@ fn finish_switch(e: *Emit, o: *Open) {
     used[int(regs.float)] += u32(regs.count)
 }
 
-fn late_by_pointer(e: *Emit, slots: [*]IrSlot, p: u32) -> bool {
-    return e.info[slots[p].type].memory and by_pointer(e, slots[p].type) != 0
-}
-
-@noinline fn retype_params(e: *Emit, slots: [*]IrSlot) -> [*]IrSlot {
-    e.retyped.clear()
-    e.retyped.push_all(slots[0:e.fn.nslots])
-    m := e.by_ref
-    while m != 0 {
-        e.retyped[bits.trailing_zeros(m)].type = .i64
-        m &= m - 1
-    }
-    for p in 32..e.fn.nparams {
-        if late_by_pointer(e, slots, p) {
-            e.retyped[p].type = .i64
-        }
-    }
-    return e.retyped.ptr
-}
-
 fn outgoing_bytes(e: *Emit) -> u32 {
     return e.fn.stack_args
 }
 
 fn pin_locals(e: *Emit) {
     fn_ := e.fn
-    slots := e.ir.slots.ptr + fn_.first_slot
+    slots := function_slots(e)
+    e.slots = slots
     e.slot_regs.clear()
     e.slot_regs.extend(fn_.nslots)[0..] = NO_REG
     e.saved_int = 0
     e.saved_float = 0
-    e.by_ref = 0
-    for p in 0..min(fn_.nparams, 32) {
-        if e.info[slots[p].type].memory {
-            e.by_ref |= by_pointer(e, slots[p].type) << p
-        }
-    }
-    late := false
-    for p in 32..fn_.nparams {
-        late = late_by_pointer(e, slots, p) or late
-    }
-    if e.by_ref != 0 or late {
-        slots = retype_params(e, slots)
-    }
-    e.slots = slots
 
     cheap: [2]u32 = .[0, 0]
     first: u32 = 0

@@ -11,6 +11,7 @@ const ARG_STRUCT := 3
 const ARG_HALVES := 4
 const ARG_WIDE := 5
 const ARG_REFUSED := 6
+const ARG_POINTER := 7
 const ARG_BITS := 3
 const STACK_ARG := 0x80000000
 
@@ -2082,6 +2083,11 @@ fn by_pointer(e: *Emit, type: TypeId) -> u32 {
     return u32(struct_class(e, type) & CLASS_MEMORY != 0)
 }
 
+fn chibi_class(e: *Emit, type: TypeId) -> u32 {
+    cls := arg_class(e, type)
+    return if cls == ARG_STRUCT and by_pointer(e, type) != 0 then ARG_POINTER else cls
+}
+
 fn load_bytes(e: *Emit, d: u32, s: u32, offset: i32, n: u32) {
     done: u32 = if n >= 8 then 8 else if n >= 4 then 4 else if n >= 2 then 2 else 1
     op: u32 = if done == 1 then OP_MOVZX8 else if done == 2 then OP_MOVZX16 else OP_MOV_R_RM
@@ -2255,6 +2261,39 @@ fn memory_words(e: *Emit, type: TypeId) -> u32 {
     release(e, v)
 }
 
+fn copy_argument(e: *Emit, v: u32) -> u32 {
+    size := check_type_size(e.c, e.ir.ops[e.fn.first + v].type)
+    at := e.copies_at + e.copied
+    e.copied += u32((size + 7) & ~u64(7))
+    assert(e.copied <= e.fn.copies)
+
+    sp_address(&e.as, SCRATCH, at)
+    copy_between(e, SCRATCH, fetch(e, v, SCRATCH2), size)
+    release(e, v)
+    return at
+}
+
+@noinline fn push_pointer(e: *Emit, word: u32, v: u32) {
+    s: u32 = SCRATCH
+    if original_may_change(e.ir, e.fn, v) {
+        at := copy_argument(e, v)
+        sp_address(&e.as, SCRATCH, at)
+    } else {
+        s = fetch(e, v, SCRATCH)
+        release(e, v)
+    }
+    rm(&e.as, 0, OP_MOV_RM_R, 1, s, RSP, bitcast(i32, 8 * word))
+}
+
+@noinline fn pass_pointer(e: *Emit, d: u32, v: u32) {
+    if !original_may_change(e.ir, e.fn, v) {
+        move_into(e, d, v, false)
+        return
+    }
+    at := copy_argument(e, v)
+    sp_address(&e.as, d, at)
+}
+
 fn hidden_result(e: *Emit, fn_: TypeId) -> bool {
     ret := return_type(e.c, fn_)
     return e.info[ret].memory and by_pointer(e, ret) != 0
@@ -2278,12 +2317,13 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
     at := u32(e.plans.len)
     plan := e.plans.extend(int(PLAN_HEAD + 2 * list[0]))
 
-    first := (if e.c.types[fn_].arg1 & FN_C_CALL then u32(0) else FIRST_INT_ARG) + u32(hidden_result(e, fn_))
+    to_c := e.c.types[fn_].arg1 & FN_C_CALL != 0
+    first := (if to_c then u32(0) else FIRST_INT_ARG) + u32(hidden_result(e, fn_))
     used: [3]u32 = .[first, 0, 0]
     refused: u32 = 0
     j: u32 = PLAN_HEAD
     for k in 0..list[0] {
-        cls := arg_class(e, TypeId(params[k]))
+        cls := if to_c then arg_class(e, TypeId(params[k])) else chibi_class(e, TypeId(params[k]))
         if cls == ARG_HALVES {
             half := first_class(e, TypeId(params[k]))
             plan[j] = half << PLAN_CLASS | place_arg(used[0..].ptr, half)
@@ -2390,6 +2430,8 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
         word := p & PLAN_AT
         if cls == ARG_STRUCT {
             push_struct(e, word, args[j], e.ir.ops[e.fn.first + args[j]].type)
+        } else if cls == ARG_POINTER {
+            push_pointer(e, word, args[j])
         } else if cls == ARG_WIDE {
             fetch_wide(e, args[j], SCRATCH, SCRATCH2)
             rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, 8 * word))
@@ -2417,6 +2459,8 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
             move_into(e, at, args[j], true)
         } else if cls == ARG_STRUCT {
             pass_struct(e, at, args[j], e.ir.ops[e.fn.first + args[j]].type)
+        } else if cls == ARG_POINTER {
+            pass_pointer(e, u32(INT_ARG_REGS[at]), args[j])
         } else if cls == ARG_WIDE {
             fetch_wide(e, args[j], u32(INT_ARG_REGS[at]), u32(INT_ARG_REGS[at + 1]))
         }
@@ -2460,6 +2504,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
     save_for_call(e, ~e.free_int & INT_POOL, false)
     save_for_call(e, ~e.free_float & FLOAT_POOL, true)
     hidden := u32(e.info[type].memory and by_pointer(e, type) != 0)
+    e.copied = 0
     if plan[PLAN_STACK] != 0 or plan[PLAN_NAMED] < args[0] {
         select_store_args(e, plan, args)
     }
@@ -2770,13 +2815,11 @@ fn keep_params(e: *Emit) -> u32 {
 
 fn pin_locals(e: *Emit) {
     fn_ := e.fn
-    slots := e.ir.slots.ptr + fn_.first_slot
     e.slot_regs.clear()
     e.slot_regs.extend(fn_.nslots)[0..] = NO_REG
     e.saved_int = 0
     e.saved_float = 0
-    e.by_ref = 0
-    e.slots = slots
+    e.slots = function_slots(e)
 
     cheap: u32 = if fn_.calls == 0 then 128 else 0
     kept := if fn_.calls == 0 then keep_params(e) else 0
@@ -2809,11 +2852,14 @@ fn pin_locals(e: *Emit) {
     e.free_float &= ~e.pinned_float
 }
 
-fn param_address(e: *Emit, i: u32, p: u32, info: Info) {
-    _ = i
-    _ = p
-    _ = info
-    refuse(e, NO_MEMORY)
+@noinline fn param_address(e: *Emit, i: u32, p: u32, info: Info) {
+    h := e.slot_regs[p]
+    if h != NO_REG {
+        add_alias(e, i, u32(h), info)
+        return
+    }
+    d := result(e, i, info)
+    rm(&e.as, 0, OP_MOV_R_RM, 1, d, RSP, bitcast(i32, e.slot_offsets[p]))
 }
 
 fn receive_param(e: *Emit, p: u32, at: u32, fl: bool) {
@@ -2881,6 +2927,7 @@ fn receive_param(e: *Emit, p: u32, at: u32, fl: bool) {
     }
     to := bitcast(i32, e.slot_offsets[p])
     if at & STACK_ARG {
+        assert(by_pointer(e, slot.type) == 0)
         e.wide_record = true
         lea(&e.as, SCRATCH2, RBP, bitcast(i32, 16 + 8 * (at & ~u32(STACK_ARG))))
         lea(&e.as, SCRATCH, RSP, to)
@@ -4297,24 +4344,25 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
             return
         }
         _ = place_param(e, in_[0..].ptr, TypeId(params[k]), cls)
-        _ = place_param(e, out[0..].ptr, TypeId(params[k]), cls)
+        _ = place_param(e, out[0..].ptr, TypeId(params[k]), chibi_class(e, TypeId(params[k])))
     }
-    if in_[2] > ADAPTER_STACK_LIMIT / 8 or out[2] > ADAPTER_STACK_LIMIT / 8 {
+    if out[2] > ADAPTER_STACK_LIMIT / 8 {
         e.as.error = "a callback for C needs over 4064 bytes of stack arguments"
         return
     }
 
-    frame := (8 * out[2] + 15) & ~u32(15)
-    assert(frame != 0 or in_[2] == 0)
+    frame := max((8 * out[2] + 15) & ~u32(15), if in_[2] != 0 then u32(16) else 0)
     if frame != 0 {
         push_reg(&e.as, RBP)
         mov_rr(&e.as, 1, RBP, RSP)
         sub_rsp(&e.as, frame)
     }
-    shifted: u32 = 0
+    pointed: u32 = 0
+    int_from: [6]u8 = undefined
     float_from: [8]u8 = undefined
     int_loads: [6]u32 = .[0, 0, 0, 0, 0, 0]
     float_loads: [8]u32 = .[0, 0, 0, 0, 0, 0, 0, 0]
+    int_from[0..] = NO_REG
     float_from[0..] = NO_REG
     in_[0] = hidden
     in_[2] = 0
@@ -4324,8 +4372,20 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
     out[1] = out[2]
     for k in 0..list[0] {
         cls := arg_class(e, TypeId(params[k]))
+        to_cls := chibi_class(e, TypeId(params[k]))
         from := place_param(e, in_[0..].ptr, TypeId(params[k]), cls)
-        to := place_param(e, out[0..].ptr, TypeId(params[k]), cls)
+        to := place_param(e, out[0..].ptr, TypeId(params[k]), to_cls)
+        if to_cls == ARG_POINTER {
+            word := from & ~u32(STACK_ARG)
+            if to & STACK_ARG {
+                lea(&e.as, SCRATCH, RBP, bitcast(i32, 16 + 8 * word))
+                rm(&e.as, 0, OP_MOV_RM_R, 1, SCRATCH, RSP, bitcast(i32, 8 * (to & ~u32(STACK_ARG))))
+            } else {
+                int_loads[to] = word + 1
+                pointed |= 1 << to
+            }
+            continue
+        }
         for w in 0..word_count(e, TypeId(params[k]), cls) {
             a := word_location(e, TypeId(params[k]), cls, from, w)
             b := word_location(e, TypeId(params[k]), cls, to, w)
@@ -4336,16 +4396,15 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
             } else if b & WORD_FLOAT {
                 float_from[b & 0xFFFFFFBF] = u8(a & 0xFFFFFFBF & 255)
             } else {
-                assert(b == a + 1)
-                assert(b < INT_ARGS)
-                shifted |= 1 << a
+                assert(b > a and b < INT_ARGS)
+                int_from[b] = u8(a & 255)
             }
         }
     }
     for k in u32(0)..INT_ARGS {
         r := INT_ARGS - 1 - k
-        if shifted >> r & 1 {
-            mov_rr(&e.as, 1, u32(INT_ARG_REGS[r + 1]), u32(INT_ARG_REGS[r]))
+        if int_from[r] != NO_REG {
+            mov_rr(&e.as, 1, u32(INT_ARG_REGS[r]), u32(INT_ARG_REGS[int_from[r]]))
         }
     }
     for x in u32(0)..FLOAT_ARGS {
@@ -4354,8 +4413,14 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
         }
     }
     for r in u32(0)..INT_ARGS {
-        if int_loads[r] != 0 {
-            rm(&e.as, 0, OP_MOV_R_RM, 1, u32(INT_ARG_REGS[r]), RBP, bitcast(i32, 8 + 8 * int_loads[r]))
+        if int_loads[r] == 0 {
+            continue
+        }
+        from := bitcast(i32, 8 + 8 * int_loads[r])
+        if pointed >> r & 1 {
+            lea(&e.as, u32(INT_ARG_REGS[r]), RBP, from)
+        } else {
+            rm(&e.as, 0, OP_MOV_R_RM, 1, u32(INT_ARG_REGS[r]), RBP, from)
         }
     }
     for x in u32(0)..FLOAT_ARGS {
