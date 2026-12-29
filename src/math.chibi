@@ -195,7 +195,7 @@ fn takes_call(c: *Checker, file: u32, token: u32, decl: u32, first_arg: int, nar
     d := &c.decls
     inst: u32 = 0
     if !d[decl].flags.overloaded {
-        takes := overload_key(c, file, token, decl, first_arg, nargs, &inst, receiver, true) > KEY_BROKEN
+        takes := overload_key(c, file, token, decl, first_arg, nargs, &inst, receiver, Fit.{ .widening = true }) > KEY_BROKEN
         return takes or !d[decl].flags.generic and has_failed_part(c, d[decl].type)
     }
     m := d[decl].value
@@ -643,19 +643,37 @@ fn lent_type(c: *Checker, m: int, top: int) -> TypeId {
     return type
 }
 
-fn own_param(c: *Checker, name: NameId, decl: u32, m: int, top: int) -> TypeId {
+fn called_name(c: *Checker, callee: Operand) -> NameId {
+    if callee.type == OPERAND_METHOD {
+        return c.receivers[callee.ref].name
+    }
+    return if callee.type == OPERAND_BUILTIN then NameId(callee.ref) else if callee.type == OPERAND_FN then c.decls[callee.ref].name else .none
+}
+
+fn may_be_math(c: *Checker, m: int) -> bool {
+    callee := c.stack[m - 1].operand
+    ref := c.stack[m].operand.ref
+    name := called_name(c, callee)
+    if !is_math(name) or callee.type == OPERAND_FN and c.named[name].decl != callee.ref or ref & CALL_DECIDED != 0 {
+        return false
+    }
+    given := (ref & (CALL_COUNTED - 1)) + u32(callee.type == OPERAND_METHOD)
+    return ref & CALL_COUNTED == 0 or given == u32(math_row(name).params)
+}
+
+fn own_param(c: *Checker, decl: u32, m: int, top: int) -> TypeId {
+    type := called_param(c, decl, m, top)
+    if type == .none or !may_be_math(c, m) {
+        return type
+    }
+    known := is_aggregate(c, type) or is_slice(c, type) or is_packed(c, type)
+    if starts_literal(c, top) and !(if c.decls[decl].flags.generic then builds(c, top, type) else known) {
+        return .none
+    }
+
     callee := c.stack[m - 1].operand
     before := int(callee.type == OPERAND_METHOD)
     fn_ := c.decls[decl].type
-    type := param_type(c, fn_, top - m - 1 + before)
-    if type == .none or !is_math(name) or c.named[name].decl != decl {
-        return type
-    }
-
-    literal := top < c.stack.len and c.stack[top].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.anon_literal_start))
-    if literal and !(is_aggregate(c, type) or is_slice(c, type) or is_packed(c, type)) {
-        return .none
-    }
     for i in 0..top - m - 1 + before {
         v := if i < before then c.receivers[callee.ref].value else c.stack[m + 1 + i - before].operand
         to := param_type(c, fn_, i)
@@ -667,8 +685,8 @@ fn own_param(c: *Checker, name: NameId, decl: u32, m: int, top: int) -> TypeId {
 }
 
 @cold fn arg_expected(c: *Checker, name: NameId, decl: u32, m: int, top: int) -> TypeId {
-    type := if decl != 0 then own_param(c, name, decl, m, top) else .none
-    if type != .none or !is_math(name) {
+    type := if decl != 0 then own_param(c, decl, m, top) else .none
+    if type != .none or !may_be_math(c, m) {
         return type
     }
     type = lent_type(c, m, top)
@@ -679,16 +697,10 @@ fn own_param(c: *Checker, name: NameId, decl: u32, m: int, top: int) -> TypeId {
 }
 
 fn borrows_type(c: *Checker, m: int, top: int) -> bool {
-    callee := c.stack[m - 1].operand
-    if callee.type == OPERAND_BUILTIN {
-        return is_math(NameId(callee.ref))
-    }
-    method := callee.type == OPERAND_METHOD
-    if !method and callee.type != OPERAND_FN {
+    name := called_name(c, c.stack[m - 1].operand)
+    if !is_math(name) {
         return false
     }
-
-    name := if method then c.receivers[callee.ref].name else c.decls[callee.ref].name
-    decl := if method then called_decl(c, name) else callee.ref
-    return is_math(name) and (decl == 0 or own_param(c, name, decl, m, top) == .none)
+    decl := if c.stack[m - 1].operand.type == OPERAND_FN then c.stack[m - 1].operand.ref else called_decl(c, name)
+    return (decl == 0 or own_param(c, decl, m, top) == .none) and may_be_math(c, m)
 }

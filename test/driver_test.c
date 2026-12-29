@@ -359,6 +359,84 @@ static const char MATH_MAIN[] =
 
 static const char MATH_OUT[] = "30.189 5.063 30189\n6.000 8.000 10.000 -1.000\n2.7183 3.5850 -0.1000 5.0\n7 1 0.15625\n";
 
+static const char LITERALS_MAIN[] =
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "struct Vec2 { x: f32, y: f32 }\n"
+    "struct Rect { w: f32, h: f32 }\n"
+    "struct Money { cents: int }\n"
+    "struct Pair($T: type, $U: type) { a: T, b: U }\n"
+    "struct Buf($T: type, $N: int) { items: [N]T }\n"
+    "enum Side { left, right, up }\n"
+    "fn blend(a: $T, b: T, t: f32) -> T => a + (b - a) * t\n"
+    "fn draw(x: $T, at: Vec2) -> f32 => at.x * 10.0 + at.y\n"
+    "fn row(x: $T, s: []T) -> T => s[s.len - 1]\n"
+    "fn maybe(x: $T, y: ?T) -> bool => y != nil\n"
+    "fn last(rest: ..$T) -> T => rest[rest.len - 1]\n"
+    "fn boxed(p: *$T, v: T) {\n"
+    "    p.* = v\n"
+    "}\n"
+    "fn filled($N: int, v: [N]int) -> int => v[N - 1]\n"
+    "fn half(x: $T, at: Vec2, p: Pair(T, $U)) -> U => p.b\n"
+    "fn buffer(x: $T, at: Vec2, b: *Buf(T, $N)) -> int => N\n"
+    "fn zero(x: $T, at: Vec2, y: $U, z: U = 0) -> U => z\n"
+    "fn sized(x: $T, at: Vec2, $N: int = sizeof(T)) -> int => N\n"
+    "fn pick(x: $T, y: T) -> T => y\n"
+    "fn apply(x: $T, f: extern fn(T) -> T) -> T => f(x)\n"
+    "fn area(r: Rect) -> f32 => r.w * r.h\n"
+    "fn area(r: Rect, by: f32) -> f32 => r.w * r.h * by\n"
+    "fn area(v: Vec2, n: int, more: int) -> f32 => v.x + f32(n)\n"
+    "fn has(xs: []int, ys: []int) -> bool => xs[0] == ys[0] and xs.len == ys.len\n"
+    "fn has(x: int, ys: []int) -> bool => x == ys[0]\n"
+    "fn max(a: Money, b: Money) -> Money => if a.cents > b.cents then a else b\n"
+    "fn mix(a: Rect, b: Rect, t: f32) -> string => \"own\"\n"
+    "export fn c_negate(x: i32) -> i32 => -x\n"
+    "fn turns(side: Side, on: bool, v: [2]int, p: Vec2) {\n"
+    "    a := switch side { .left => v, .right => .[1, 2], .up => .[3, 4] }\n"
+    "    b := pick(p, if on then p else .{ 8.0, 9.0 })\n"
+    "    c := pick(a, switch side { .left => .[7, 8], .right => a, .up => v })\n"
+    "    _ = say(\"%d %d %g %d %d\\n\", i32(a[0]), i32(a[1]), f64(b.y), i32(c[0]), i32(c[1]))\n"
+    "}\n"
+    "v := f32.[1.0, 2.0]\n"
+    "p := Vec2.{ 1.0, 2.0 }\n"
+    "a := blend(v, .[3.0, 6.0], 0.5)\n"
+    "_ = say(\"%g %g %g\\n\", f64(a[0]), f64(a[1]), f64(draw(1, .{ 1.5, 2.0 })))\n"
+    "_ = say(\"%g %d %d\\n\", f64(row(p, .[.{ 1.0, 2.0 }, .{ 3.0, 4.0 }]).y), i32(maybe(p, .{ 1.0, 2.0 })), i32(maybe(1, nil)))\n"
+    "_ = say(\"%g %g\\n\", f64(last(p, .{ 1.0, 2.0 }, .{ 3.0, 5.0 }).y), f64(p.last(.{ 1.0, 7.0 }).y))\n"
+    "boxed(&p, .{ 7.0, 8.0 })\n"
+    "_ = say(\"%g %g\\n\", f64(p.x), f64(p.y))\n"
+    "p.boxed(.{ .y = 9.0, .x = 10.0 })\n"
+    "_ = say(\"%g %g\\n\", f64(p.x), f64(p.y))\n"
+    "buf: Buf(int, 4)\n"
+    "_ = say(\"%d %d %d\\n\", i32(filled(3, .[1, 2, 3])), i32(half(4, .{ 1.0, 2.0 }, Pair(int, u8).{ 1, 201 })), i32(buffer(1, .{ 1.0, 2.0 }, &buf)))\n"
+    "_ = say(\"%d %g %d %d\\n\", i32(zero(1, .{ 1.0, 2.0 }, 6)), f64(zero(1, .{ 1.0, 2.0 }, 6.5, 2.5)), i32(sized(1, .{ 1.0, 2.0 })), i32(sized(1, .{ 1.0, 2.0 }, 3)))\n"
+    "s: u8 = 3\n"
+    "on := s == 3\n"
+    "_ = say(\"%d %d %d\\n\", i32(pick(i64(5), if on then 7 else s)), i32(pick(s, 1 << s)), apply(i32(3), c_negate))\n"
+    "_ = say(\"%g %g %g\\n\", f64(area(.{ 3.0, 4.0 })), f64(area(.{ 3.0, 4.0 }, 2.0)), f64(area(.{ 5.0, 6.0 }, 2, 3)))\n"
+    "_ = say(\"%d %d %d\\n\", i32(has(1, .[1, 2])), i32(has(.[1, 2], .[1, 3])), i32(has(.[1, 2], .[1])))\n"
+    "_ = say(\"%d %g %g\\n\", i32(max(Money.{ 5 }, .{ 9 }).cents), f64(max(v, .[0.5, 3.0])[1]), f64(mix(if on then 1.0 else 2.0, 4.0, 0.5)))\n"
+    "_ = say(\"%s %g\\n\", mix(.{ 1.0, 2.0 }, .{ 3.0, 4.0 }, 0.5).ptr, f64(Vec2(mix(p, .{ 3.0, 4.0 }, 0.5)).y))\n"
+    "turns(.left, true, .[5, 6], p)\n"
+    "turns(.right, false, .[5, 6], p)\n"
+    "turns(.up, false, .[5, 6], p)\n";
+
+static const char LITERALS_OUT[] =
+    "2 4 17\n"
+    "4 1 0\n"
+    "5 7\n"
+    "7 8\n"
+    "10 9\n"
+    "3 201 4\n"
+    "0 2.5 8 3\n"
+    "7 8 -3\n"
+    "12 24 7\n"
+    "1 1 0\n"
+    "9 3 2.5\n"
+    "own 6.5\n"
+    "5 6 9 7 8\n"
+    "1 2 9 1 2\n"
+    "3 4 9 5 6\n";
+
 static const char MATH_H_MAIN[] =
     "extern fn printf(format: cstring, ..) -> i32\n"
     "\n"
@@ -2108,6 +2186,27 @@ TEST_CASE(calls_math_functions)
     return true;
 }
 
+TEST_CASE(passes_literals)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], program[64];
+    snprintf(source, sizeof source, "%s/literals.chibi", dir);
+    snprintf(program, sizeof program, "%s/literals", dir);
+    bool ok = write_file(dir, "literals.chibi", LITERALS_MAIN);
+
+    ok = ok && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, LITERALS_OUT, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", program, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, LITERALS_OUT, 0, 0);
+
+    static const char *const files[] = { "literals.chibi", "literals" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(traps_on_caller_lines)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -2801,6 +2900,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);
     RUN_TEST_CASE(calls_math_functions);
+    RUN_TEST_CASE(passes_literals);
     RUN_TEST_CASE(traps_on_caller_lines);
     RUN_TEST_CASE(keeps_values_over_cold_calls);
     RUN_TEST_CASE(traps_on_constant_writes);

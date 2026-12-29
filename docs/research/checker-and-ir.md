@@ -110,7 +110,7 @@ It does no type checking. It costs 24 cycles per node, or 149 cycles per line (m
   - How Carbon does it: each stack entry is 8 bytes, a node and an id whose meaning follows from the node's kind (`check/node_stack.h`). A parent with a fixed number of children pops that many. A list's first node pushes a placeholder, and the parent pops back to it. Lists are moved to side stacks so that "we never need to search through the stack" (check/README.md). chibi's checker can get the same effect by recording the stack height at each start marker; the closing node then takes everything above that height.
   - Pros: no extra pass or memory, since the parser's output is the input; postorder is also evaluation order, so IR comes out in the order it runs; the markers give context where it is needed.
   - Cons: three things don't fit a single forward pass.
-    - `return .{ 0, 0 }` has no marker before its value, so the literal doesn't know its type when it starts. The same holds for `a == .red` and for `.{ … }` passed to an overloaded function. Section 4.3 handles these with values whose type is filled in later.
+    - `return .{ 0, 0 }` has no marker before its value, so the literal doesn't know its type when it starts. The same holds for `a == .red`. For `.{ … }` passed to a generic or overloaded function, the marker isn't enough: the arguments before the literal have to settle the parameter's type. Section 4.3 handles these with values whose type is filled in later.
     - A `defer` body runs at every exit from its block, so the checker reads its nodes again at each exit. It is the only place a node is read twice. Step 3c reads them once and copies their IR to each exit instead.
     - Finding the top-level declarations needs a scan of every node (see the parser additions below).
 - **B. Build a tree with child links first.** Zig's AST node is 13 bytes: a tag, a main token and 8 bytes of child indices ([fast-compilers.md](fast-compilers.md) section 6). The checker can then look at a parent before its children, so a literal always knows its type from its parent.
@@ -334,7 +334,7 @@ In chibi's postorder stream the parent comes last, but section 1's markers give 
 |---|---|---|
 | `x: Point = .{ 1, 2 }` | the declared type | at `VALUE`, before the literal |
 | `p = .{ 1, 2 }` | the left side's type | at `VALUE` |
-| `draw(.{ 1, 2 })` | the parameter's type | at `CALL_ARGS`, unless `draw` is overloaded |
+| `draw(.{ 1, 2 })` | the parameter's type | at `CALL_ARGS`; if `draw` is generic or overloaded, once the arguments before the literal settle it |
 | `Line.{ .from = .{ 0, 0 } }` | the field's type | at the field's name |
 | `return .{ 0, 0 }` | the function's return type | at `RETURN_VALUE`, after the literal |
 | `c == .red` | the other operand's type | at `==`, after the literal |
@@ -349,6 +349,14 @@ In chibi's postorder stream the parent comes last, but section 1's markers give 
 Cost: where a marker gives the type, C runs exactly A's code and writes the same instructions. Otherwise the literal is one stack entry until the operator that uses it, which already inspects its operand's type, so a provisional type is one more case in a check that runs anyway. B, by contrast, interns a structural type for every literal and writes a conversion that a later pass must remove. Predicted cost of C over A: under 1% of checking time; step 2 measures it. The owner adopted C on 2026-11-13.
 
 One rule keeps this a single pass: a value that isn't constant never stays untyped past its operator. In `1 << n` with a runtime `n`, the `1` takes the expected type if a marker gave one, and `int` otherwise. Go instead types such a `1` from the context of the whole expression, which is the case that forces its walk back down the tree.
+
+**Calls of generic and overloaded functions: built 2026-12-28.** `lerp(a, .{ 1.0, 2.0 }, 0.5)` with `fn lerp(a: $T, b: T, t: f32)` was an error until then, as was any `.{ … }` or `.[ … ]` passed to an overloaded function. When such a literal starts, the checker now does for the arguments before it what it does for all of them at the end of the call: it binds the `$` names, or drops the functions that don't fit. The parameter's type comes from what is left. Claude's row of that date in [decisions.md](../decisions.md) has the rules and what other languages do.
+
+- **Cost.** The call keeps the function once nothing about it is open any more, so later literals only look up a parameter's type. While several functions are left, each literal compares the first 64 arguments again. A call with 40,000 literals takes 0.01 to 0.7 s. Compiling the compiler, which has few such calls, runs 446.18 million instructions in place of 446.07 million.
+- **Still an error,** with the literal's type written as the way around: a literal whose type only a later argument would settle, as in `both(.{ 3, 4 }, b)` with `fn both(a: $T, b: T)`; one for a `xs: []$T`, whose elements would have to settle `T`; and an `if` value passed to an overloaded function while those left want different types, though only one of them could take its literals. The number of items doesn't choose between `[2]f32` and `[3]f32`, nor do the names of the fields between two structs: a reader would have to look up both types to see which function a call means. That can still be allowed later, since it only turns errors into programs.
+- **A call that worked and is an error now:** `pick(b, if on then a + a else 0)` with `fn pick(x: $T, y: T)`, an `i64` `b` and a `u8` `a`. The `if` now takes the parameter's type, as it always did for a plain function, and an operator's result doesn't widen.
+- **Arrays and overloads.** `some(.[1, 2], 3)` passes a `[]int` to an overloaded function. `some(int.[1, 2], 3)` and `some(a, 3)` with an array `a` are still errors, because overloads match without conversions; `a[0..]` is the way around.
+- **Tests.** 12,000 generated programs with 360,000 calls of plain, generic and overloaded functions agree with a model of the rules in Python, and so do 200,000 calls of functions that share a name with a math function, apart from the hole that section 9 of [vector-math.md](vector-math.md) names.
 
 ### 4.4 Lengths: a field or a predeclared function
 

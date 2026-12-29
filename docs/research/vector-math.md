@@ -232,7 +232,6 @@ The same change stores a struct literal of up to 8 numbers straight where it goe
 - The result of an operator on a long array lies on the stack until it is stored, so `big = big + 1.0` on 16 MB overflows it. `big += 1.0` works in place.
 - `==` on arrays of strings, optionals, structs or arrays still says "the checker doesn't support this yet", and so does `==` on a struct with other fields than numbers of one type.
 - `i8.[100, 1] << 3` drops bits in a function and is an error in a constant, as `i8(100) << 3` is.
-- A literal as an argument of a generic function has no type yet: `lerp(a, .[1.0, 2.0], 0.5)` with `fn lerp(a: $T, b: T, t: f32)`. The math functions have a rule of their own for it (section 9).
 
 **Checks.** Random programs compare every operator, component and conversion with the same thing written element by element, on 13 integer and 2 float types, in the JIT, as C with clang and GCC, in release-fast and at compile time; more than 1,700 of them agree. Two older mistakes came up on the way and are fixed: `bitcast` between odd integers kept high bits in C, and a constant that reads a 128-bit field of another constant crashed the compiler.
 
@@ -264,8 +263,8 @@ The rules are Claude's choices, for the owner to change:
 
 - **What they take.** A number, or anything the operators of section 8 take. All arguments have one type, or a plain number stands for every element: `clamp(v, 0.0, 1.0)`, `mix(p, q, 0.5)`. `abs`, `sign`, `min`, `max`, `clamp`, `dot` and `cross` also take integers. The others take floats only: `sqrt(n)` of an `int` is an error, since the choice between `f32` and `f64` would be hidden, while `sqrt(2)` works, because a literal has no type of its own.
 - **The program's function comes first.** chibi's takes only the calls that the program's function doesn't fit, counting the conversions that a call makes by itself, such as `u8` to `int`. For a generic function its parameters and its `where` decide. A function in an `$if` that isn't taken doesn't count. If neither fits, the error is about the program's function. A type or a global variable with such a name hides chibi's plain call, while `v.length()` still works.
-- **Literals.** `max(v, .[0.0, 1.0])` takes the type of the argument before it, `mix(.{ 1.0, 2.0 }, p, t)` as the first argument the type that is expected around the call. Beside the program's own function a literal takes the type of that function's parameter, as in any call.
-- **`if` and `switch` values** as arguments keep their own type, and only literals in their branches take one: `max(p, if fast then 2.0 else 1.0)`.
+- **Literals.** `max(v, .[0.0, 1.0])` takes the type of the argument before it, `mix(.{ 1.0, 2.0 }, p, t)` as the first argument the type that is expected around the call. Beside a function of the program with that name, a literal takes the type of that function's parameter, as in any call, if the function takes as many arguments as the call has and the arguments before the literal fit it.
+- **`if` and `switch` values** as arguments keep their own type, and only literals in their branches take one: `max(p, if fast then 2.0 else 1.0)`. Beside a function of the program they do so as long as chibi's function may take the call.
 - **Checks.** `abs` of the most negative integer traps in checked builds, as `-x` does. A constant that would be infinite or NaN is an error, as in `const A := log(0.0)`. A math function never ends a check on a field, so `if node.next != nil { x = max(x, 1.0); node.next.y … }` stays valid.
 - **At compile time** all of them work in constants, array lengths and functions that run then. `sin` and its kin come from the C library of the machine that compiles, also when it compiles for another one.
 - **Division in `normalize`.** `v / length` gives exactly 1 or −1 for a vector along an axis. Multiplying by `1 / length` rounds twice: of the lengths 1 to 999, 135 give 0.99999994. The table below has the price.
@@ -292,7 +291,7 @@ So the exact axis costs `normalize` 5% in most places and 40% in a loop that the
 Compiling got no slower. The checker runs 847.1 instructions per line of the bench's programs in place of 851.0, and compiling the compiler itself 431.4 million in place of 439.4 million: the interpreter had grown with the new operations, and now works out the types of a function's operations once, not each time one runs.
 
 **Holes:**
-- A literal or an `if` value as the first argument is typed by the program's own function of that name, if there is one: beside `fn min(a: int, b: int)`, `min(if on then 1.5 else 2.5, x)` is an error about `int`. A name for the value solves it.
+- A `.{ … }` or `.[ … ]` that comes first is typed by the program's own function of that name, if there is one: beside `fn mix(a: Color, b: Color, t: f32)`, `mix(.[1.0, 2.0], .[3.0, 4.0], 0.5)` is an error about `Color`. So is a later literal, where the arguments before it fit the program's function and those after it don't. A type on the literal solves it, as in `mix(f32.[1.0, 2.0], .[3.0, 4.0], 0.5)`.
 - `max(v, if on then 1.0 else w)` with an array `w` mixes a number and an array, and is an error.
 - A constant can't be −0.0, so `const A := round(-0.5)` is 0, while `round(x)` of a variable gives −0.0.
 - C compilers may compute `sin` and its kin in their own way, so `chibi run` and `chibi build` can differ in the last digit.

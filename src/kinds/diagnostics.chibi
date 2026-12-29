@@ -30,6 +30,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "no_overload", "no `%n` takes these arguments" },
     .{ "ambiguous_overload", "more than one `%n` takes these arguments" },
     .{ "overload_candidate", "a candidate: the `%n` at %d" },
+    .{ "overloads_differ", "`%t` takes `%T` or `%U` here; write the type of this literal" },
     .{ "duplicate_overload", "`%t` already takes these parameter types at %d" },
     .{ "generic_type_value", "`%t` is a generic type, so it needs arguments, as in `%t(int)`" },
     .{ "symbol_text", "a C symbol holds letters, digits, `_`, `$` and `.`, and one `*` where the declared name goes" },

@@ -4831,6 +4831,9 @@ fn given_type(c: *Checker, target: ?*Loop) -> TypeId {
     if target.slot != NO_SLOT {
         return slot_at(c, target.slot).type
     }
+    if target.peer and check_is_vector(c, target.peers.type) {
+        return lane_array(c, target.peers.type)
+    }
     return target.type
 }
 
@@ -7890,7 +7893,8 @@ const GENERIC_CAPTURE: u32 = 3
 const GENERIC_LAYOUT: u32 = 4
 const GENERIC_UNSIGNED: u32 = 5
 const GENERIC_NAME: u32 = 6
-const GENERIC_VALUE: u32 = 7
+const GENERIC_OPEN: u32 = 7
+const GENERIC_VALUE: u32 = 8
 
 fn closing_node(kinds: [*]NodeKind, node: u32, start: NodeKind, end: NodeKind, other: NodeKind = .none) -> u32 {
     depth: u32 = 0
@@ -8229,6 +8233,17 @@ fn all_bound(c: *Checker, file: u32, token: u32, gfile: u32, first: u32, end: u3
     return ok
 }
 
+@cold fn leave_open(c: *Checker, gfile: u32, first: u32, end: u32, base: u32) {
+    kinds := c.files[gfile].nodes.kinds
+    for i in first + 1..end {
+        bare := kinds[i] == .comptime and is_bare_dollar(c, gfile, i)
+        node := i - u32(bare)
+        if (bare or is_param_node(kinds[i]) and is_dollar_param(kinds, i)) and !is_bound(c, gfile, node_name(c, gfile, node), base) {
+            add_generic_arg(c, GenericArg.{ .node = node, .kind = GENERIC_OPEN })
+        }
+    }
+}
+
 fn instance_hash(c: *Checker, gen: u32, base: u32, n: u32) -> u64 {
     h := u64(gen) *% 0x9E3779B97F4A7C15
     for i in base..base + n {
@@ -8279,6 +8294,9 @@ fn generic_operand(c: *Checker, a: GenericArg) -> Operand {
         type := TypeId(a.kind - GENERIC_VALUE)
         return Operand.{ .type = type, .ref = bits_exact(c, type, a.value) }
     }
+    if a.kind == GENERIC_OPEN {
+        return poison
+    }
     return Operand.{ .type = .untyped_int, .ref = bits_exact(c, if a.kind == GENERIC_UNSIGNED then .u64 else .i64, a.value) }
 }
 
@@ -8299,6 +8317,8 @@ fn print_generic(out: *Writer, c: *Checker, a: GenericArg) {
     } else if a.kind == GENERIC_NAME {
         write_byte(out, '.')
         print_name(out, c, NameId(a.value))
+    } else if a.kind == GENERIC_OPEN {
+        write_byte(out, '?')
     } else if a.kind < GENERIC_VALUE {
         print_bits(out, c, if a.kind == GENERIC_UNSIGNED then .u64 else .i64, a.value)
     } else {
@@ -8727,6 +8747,11 @@ fn has_reported(c: *Checker, kind: DiagnosticKind) -> bool {
     c.endless = c.endless and (has_reported(c, .too_deep) or has_reported(c, .copy_depth))
 }
 
+fn is_rest_param(kinds: [*]NodeKind, p: u32) -> bool {
+    type_end := param_type_end(kinds, p)
+    return type_end != NO_SLOT and kinds[type_end] == .rest_type
+}
+
 fn count_params(c: *Checker, decl: u32) -> ParamCount {
     kinds := c.files[c.decls[decl].file].nodes.kinds
     first := params_first(c, decl)
@@ -8734,8 +8759,7 @@ fn count_params(c: *Checker, decl: u32) -> ParamCount {
     n := ParamCount.{ .open = kinds[end - 1] == .variadic }
     i := next_param(kinds, first + 1, end)
     while i != end {
-        type_end := param_type_end(kinds, i)
-        if type_end != NO_SLOT and kinds[type_end] == .rest_type {
+        if is_rest_param(kinds, i) {
             n.open = true
         } else {
             n.total += 1
@@ -8751,13 +8775,17 @@ fn takes_count(c: *Checker, decl: u32, nargs: u32) -> bool {
     return nargs >= n.required and (n.open or nargs <= n.total)
 }
 
+@cold fn refuse_count(c: *Checker, file: u32, token: u32, decl: u32, nargs: u32) {
+    n := count_params(c, decl)
+    report(c, file, token, if n.open then DiagnosticKind.arg_count_variadic else DiagnosticKind.arg_count, if n.open then n.required else n.total, nargs)
+}
+
 @cold fn refuses_generic_count(c: *Checker, file: u32, token: u32, gen: u32, nargs: int, ndiags: u32) -> bool {
     if takes_count(c, gen, u32(nargs)) {
         return false
     }
-    n := count_params(c, gen)
     drop_errors(c, ndiags)
-    report(c, file, token, if n.open then DiagnosticKind.arg_count_variadic else DiagnosticKind.arg_count, if n.open then n.required else n.total, u32(nargs))
+    refuse_count(c, file, token, gen, u32(nargs))
     return true
 }
 
@@ -8793,7 +8821,7 @@ fn points_to_optional(kinds: [*]NodeKind, node: u32) -> bool {
     return kinds[node] in .{.pointer_type, .pointer_operand} and kinds[node - 1] == .optional_type
 }
 
-fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nargs: int, base: u32, receiver: bool) -> bool {
+fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nargs: int, base: u32, receiver: bool, partial: bool = false) -> bool {
     gfile := c.decls[gen].file
     kinds := c.files[gfile].nodes.kinds
     first := params_first(c, gen)
@@ -8839,6 +8867,13 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nargs: i
             report(c, file, v_token, .void_generic, u32(type))
             ok = false
         }
+        if partial and c.diags.len == ndiags {
+            ok = all_bound(c, file, token, gfile, subtree_first(kinds, pattern) - 1, pattern + 1, base) and ok
+        }
+    }
+    if partial {
+        leave_open(c, gfile, first, end, base)
+        return ok and c.diags.len == ndiags
     }
     if (short or arg < nargs) and refuses_generic_count(c, file, token, gen, nargs, ndiags) {
         return false
@@ -8881,7 +8916,8 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_ar
     inst := open_instance(c, gen)
     slot.decl = inst
     add_instance(c, slot)
-    if needs_settling(c, gen, nargs) {
+    open := n != 0 and c.generic_args[base + n - 1].kind == GENERIC_OPEN
+    if !open and needs_settling(c, gen, nargs) {
         settled := settle_params(c, inst, gen, base, file, token, first_arg, nargs)
         given := find_slot(c, gen, base, n, slot.hash)
         c.decls[inst].phase = PHASE_CHECKED
@@ -8997,6 +9033,11 @@ fn copies_end(c: *Checker, file: u32, token: u32) -> bool {
     inst := instance_of(c, gen, base, file, token, first_arg, nargs, false)
     if inst == 0 {
         return poison
+    }
+    f := &c.decls[inst].flags
+    if f.candidate and !f.broken {
+        f.candidate = false
+        c.unchecked.push(inst)
     }
     return call_instance(c, file, node, token, inst, first_arg, compact_args(c, gen, first_arg, nargs), receiver)
 }
@@ -9124,6 +9165,12 @@ fn match_rank(c: *Checker, v: Operand, t: TypeId, receiver: bool) -> u32 {
     return if value_rank(c, v, elem, receiver) != RANK_NONE then RANK_OPTIONAL else RANK_NONE
 }
 
+struct Fit: u8 {
+    widening: bool,
+    prefix: bool,
+    unused: u6,
+}
+
 const KEY_BROKEN: u32 = 1
 const KEY_NO_DEFAULTS: u32 = 1
 const KEY_NO_REST: u32 = 2
@@ -9147,7 +9194,7 @@ fn converts(c: *Checker, v: Operand, t: TypeId) -> bool {
     return is_number(c, own) and v.ref & REF_RESULT == 0 and widens(c, own, to)
 }
 
-fn match_key(c: *Checker, decl: u32, gen: u32, first_arg: int, nargs: int, receiver: bool, widening: bool = false) -> u32 {
+fn match_key(c: *Checker, decl: u32, gen: u32, first_arg: int, nargs: int, receiver: bool, fit: Fit) -> u32 {
     fn_ := c.decls[decl].type
     if fn_ == .none or c.types[fn_].kind != TYPE_FN {
         return 0
@@ -9178,14 +9225,14 @@ fn match_key(c: *Checker, decl: u32, gen: u32, first_arg: int, nargs: int, recei
             v := c.stack[first_arg + i].operand
             type := if given < named then TypeId(c.lists[list + 1 + given]) else rest
             r := match_rank(c, v, type, receiver and i == 0)
-            if r == RANK_NONE and widening and converts(c, v, type) {
+            if r == RANK_NONE and (fit.prefix and type == .none or fit.widening and converts(c, v, type)) {
                 r = RANK_OPTIONAL
             }
             rank = min(rank, r)
         }
         given += u32(given < named)
     }
-    if rank == RANK_NONE or given + trailing_defaults(c, decl, n) < named {
+    if rank == RANK_NONE or !fit.prefix and given + trailing_defaults(c, decl, n) < named {
         return 0
     }
     omits := given != named
@@ -9196,9 +9243,9 @@ fn match_key(c: *Checker, decl: u32, gen: u32, first_arg: int, nargs: int, recei
     return rank * KEY_RANK + (if gen == 0 then KEY_PLAIN else 0) + (if open then 0 else KEY_NO_REST) + (if omits then 0 else KEY_NO_DEFAULTS)
 }
 
-fn generic_key(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nargs: int, inst: *u32, receiver: bool, widening: bool = false) -> u32 {
+fn generic_key(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nargs: int, inst: *u32, receiver: bool, fit: Fit = Fit.{}) -> u32 {
     base := u32(c.generic_args.len)
-    if !deduce(c, file, token, gen, first_arg, nargs, base, receiver) {
+    if !deduce(c, file, token, gen, first_arg, nargs, base, receiver, fit.prefix) {
         c.generic_args.resize(base)
         return 0
     }
@@ -9208,24 +9255,284 @@ fn generic_key(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nar
     }
     _ = settle_instance(c, file, token, inst.*)
     f := c.decls[inst.*].flags
-    return if f.rejected then 0 else if f.broken then KEY_BROKEN else match_key(c, inst.*, gen, first_arg, nargs, receiver, widening)
+    return if f.rejected then 0 else if f.broken then KEY_BROKEN else match_key(c, inst.*, gen, first_arg, nargs, receiver, fit)
 }
 
-fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, nargs: int, inst: *u32, receiver: bool, widening: bool = false) -> u32 {
+fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, nargs: int, inst: *u32, receiver: bool, fit: Fit = Fit.{}) -> u32 {
     inst.* = 0
     if !c.decls[m].flags.generic {
         need(c, m, file, token)
-        return match_key(c, m, 0, first_arg, nargs, receiver, widening)
+        return match_key(c, m, 0, first_arg, nargs, receiver, fit)
     }
     ndiags := u32(c.diags.len)
     quiet_depth := c.quiet_depth
     c.quiet_depth = c.nclaims + 1
-    key := generic_key(c, file, token, m, first_arg, nargs, inst, receiver, widening)
+    key := generic_key(c, file, token, m, first_arg, nargs, inst, receiver, fit)
     c.quiet_depth = quiet_depth
     if c.diags.len != ndiags {
         drop_errors(c, ndiags)
     }
     return key
+}
+
+@cold fn refuse_overloads(c: *Checker, file: u32, token: u32, set: u32, first_arg: int, nargs: int, receiver: bool, best: u32, failed: bool, fit: Fit = Fit.{}) {
+    d := &c.decls
+    report_follow_up(c, file, token, if best <= KEY_BROKEN then DiagnosticKind.no_overload else DiagnosticKind.ambiguous_overload, u32(d[set].name), 0, failed)
+    m := d[set].value
+    while m != 0 {
+        report_follow_up(c, file, token, .overload_candidate, u32(d[set].name), m, failed)
+        inst: u32 = 0
+        if best == KEY_BROKEN and overload_key(c, file, token, m, first_arg, nargs, &inst, receiver, fit) == best {
+            _ = generic_key(c, file, token, m, first_arg, nargs, &inst, receiver, fit)
+        }
+        m = d[m].next
+    }
+}
+
+fn learns_type(c: *Checker, decl: u32, given: int, literal: bool, index: *int) -> bool {
+    file := c.decls[decl].file
+    kinds := c.files[file].nodes.kinds
+    first := params_first(c, decl)
+    end := params_end(c, decl, first)
+    p := next_param(kinds, first + 1, end)
+    left := given
+    while p != end and left != 0 and !is_rest_param(kinds, p) {
+        index.* -= int(is_dollar_param(kinds, p))
+        p = next_param(kinds, p + 1, end)
+        left -= 1
+    }
+    if p == end {
+        return true
+    }
+
+    type_end := param_type_end(kinds, p)
+    binds := type_end != NO_SLOT and binds_generic(c, file, type_end)
+    return !is_dollar_param(kinds, p) and (!binds or literal and left != 0)
+}
+
+fn type_after(c: *Checker, decl: u32, given: int, literal: bool) -> TypeId {
+    fn_ := c.decls[decl].type
+    index := given
+    if fn_ == .none or c.decls[decl].flags.instance and !learns_type(c, decl, given, literal, &index) {
+        return .none
+    }
+    open := c.types[fn_].arg1 & (FN_REST | FN_VARIADIC) != 0
+    return if open or index < c.lists[c.types[fn_].arg0] then param_type(c, fn_, index) else .void
+}
+
+fn starts_literal(c: *Checker, m: int) -> bool {
+    return m < c.stack.len and c.stack[m].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.anon_literal_start))
+}
+
+fn builds(c: *Checker, m: int, type_in: TypeId) -> bool {
+    type := if is_memory_optional(c, type_in) then optional_elem(c, type_in) else type_in
+    if array_marker(c, m) {
+        return is_array(c, type) or is_slice(c, type) or is_growable(c, type) or is_soa(c, type) or check_is_vector(c, type)
+    }
+    return is_packed(c, type) or is_struct(c, type) and !(is_growable(c, type) or is_soa(c, type) or is_memory_optional(c, type))
+}
+
+const CALL_DECIDED: u32 = 0x80000000
+const CALL_COUNTED: u32 = 0x40000000
+const PASSED_EXACTLY: u32 = 0xFFFFFFFF
+const MOST_COMPARED := 64
+
+struct OpenCall {
+    file: u32,
+    token: u32,
+    first_arg: int,
+    given: int,
+    top: int,
+    total: u32,
+    receiver: bool,
+    literal: bool,
+    math: bool,
+}
+
+fn written_args(c: *Checker, m: int) -> u32 {
+    kinds := c.files[c.body.file].tokens.kinds
+    t := c.stack[m].token + 1
+    depth: u32 = 0
+    n: u32 = 0
+    while depth != 0 or kinds[t] != .rparen {
+        k := kinds[t]
+        depth += u32(k in .{.lparen, .lbrack, .lbrace})
+        depth -= u32(k in .{.rparen, .rbrack, .rbrace})
+        n += u32(depth == 0 and k == .comma)
+        t += 1
+    }
+    return n + u32(!(kinds[t - 1] in .{.lparen, .comma}))
+}
+
+fn has_open_names(c: *Checker, inst: u32) -> bool {
+    return c.copies[c.decls[inst].copy].value.type == .none
+}
+
+fn has_failed_arg(c: *Checker, first_arg: int, end: int) -> bool {
+    for i in first_arg..end {
+        if c.stack[i].operand.type == .none {
+            return true
+        }
+    }
+    return false
+}
+
+fn generic_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
+    d := &c.decls
+    gen := chosen.*
+    index := call.given
+    if is_type_decl_node(c.files[d[gen].file].nodes.kinds[d[gen].root]) or !learns_type(c, gen, call.given, call.literal, &index) {
+        return .none
+    }
+
+    fit := Fit.{ .widening = true, .prefix = true }
+    inst: u32 = 0
+    key := overload_key(c, call.file, call.token, gen, call.first_arg, call.given, &inst, call.receiver, fit)
+    if key <= KEY_BROKEN and call.math {
+        return .none
+    }
+
+    broken := inst != 0 and d[inst].flags.broken
+    if call.literal and (inst == 0 or broken) {
+        ndiags := c.diags.len
+        failed := has_failed_arg(c, call.first_arg, call.top)
+        if !failed {
+            _ = generic_key(c, call.file, call.token, gen, call.first_arg, call.given, &inst, call.receiver, fit)
+        }
+        if broken and c.diags.len != ndiags {
+            report(c, call.file, call.token, .instance_errors, u32(d[inst].name))
+        }
+        chosen.* = if failed or c.diags.len != ndiags then 0 else gen
+    }
+    if inst == 0 or chosen.* == 0 {
+        return .none
+    }
+    if !has_open_names(c, inst) {
+        chosen.* = inst
+    }
+    return type_after(c, inst, call.given, call.literal)
+}
+
+fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
+    d := &c.decls
+    set := chosen.*
+    fit := Fit.{ .prefix = true }
+    nargs := min(call.given, MOST_COMPARED)
+    ndiags := c.diags.len
+    unknown := false
+    agreed: TypeId = .void
+    other: TypeId = .void
+    left: u32 = 0
+    nbroken: u32 = 0
+    broken: u32 = 0
+    m := d[set].value
+    while m != 0 {
+        member := m
+        m = d[m].next
+        if !takes_count(c, member, call.total) {
+            continue
+        }
+        inst: u32 = 0
+        key := overload_key(c, call.file, call.token, member, call.first_arg, nargs, &inst, call.receiver, fit)
+        if key <= KEY_BROKEN {
+            nbroken += key
+            broken = if key == KEY_BROKEN then member else broken
+            continue
+        }
+        left += 1
+        chosen.* = if inst == 0 or has_open_names(c, inst) then member else inst
+
+        type := type_after(c, if inst != 0 then inst else member, call.given, call.literal)
+        known := type != .none and !(call.literal and type == .string)
+        unknown = unknown or !known
+        if !known or call.literal and !builds(c, call.top, type) {
+            continue
+        }
+        if agreed == .void {
+            agreed = type
+        } else if type != agreed and other == .void {
+            other = type
+        }
+    }
+    if left == 0 and nbroken == 1 {
+        chosen.* = broken
+        return generic_param(c, call, chosen)
+    }
+    if left != 1 {
+        chosen.* = set
+    }
+
+    loud := call.literal and !call.math
+    if loud and other != .void {
+        report(c, call.file, c.stack[call.top].token, .overloads_differ, u32(agreed), u32(other))
+        c.diags[c.diags.len - 1].name = d[set].name
+        chosen.* = 0
+    } else if loud and agreed == .void and !unknown {
+        if !has_failed_arg(c, call.first_arg, call.top) {
+            refuse_overloads(c, call.file, call.token, set, call.first_arg, nargs, call.receiver, min(nbroken, KEY_BROKEN), c.diags.len != ndiags, fit)
+        }
+        chosen.* = 0
+    }
+    return if other != .void or agreed == .void or unknown and !call.literal then .none else agreed
+}
+
+@cold fn called_param(c: *Checker, decl: u32, m: int, top: int) -> TypeId {
+    d := &c.decls
+    marker := c.stack[m]
+    ref := marker.operand.ref
+    chosen := if ref & CALL_DECIDED != 0 then ref & ~CALL_DECIDED else decl
+    if chosen == 0 or d[chosen].flags.overloaded and d[chosen].flags.incomplete {
+        return .none
+    }
+    if ref == 0 and (d[chosen].flags.overloaded or is_math(d[chosen].name)) {
+        ref = CALL_COUNTED | written_args(c, m)
+        c.stack[m].operand.ref = ref
+    }
+
+    callee := c.stack[m - 1].operand
+    receiver := callee.type == OPERAND_METHOD
+    first_arg := m + 1 - int(receiver)
+    call := OpenCall.{
+        .file = c.body.file,
+        .token = c.stack[m - 1].token,
+        .first_arg = first_arg,
+        .given = top - first_arg,
+        .top = top,
+        .total = (ref & (CALL_COUNTED - 1)) + u32(receiver),
+        .receiver = receiver,
+        .literal = starts_literal(c, top),
+        .math = may_be_math(c, m),
+    }
+    if receiver {
+        r := c.receivers[callee.ref]
+        call.token = r.token
+        c.stack[m] = StackItem.{ .operand = r.value, .token = r.token }
+    }
+
+    type: TypeId = .none
+    shared := d[chosen].flags.overloaded or d[chosen].flags.generic
+    if shared and copies_end(c, call.file, call.token) {
+        chosen = 0
+    } else if d[chosen].flags.overloaded {
+        type = agreed_param(c, &call, &chosen)
+    } else if call.math and !takes_count(c, chosen, call.total) {
+        type = .none
+    } else if shared {
+        type = generic_param(c, &call, &chosen)
+    } else {
+        type = type_after(c, chosen, call.given, call.literal)
+    }
+
+    c.stack[m] = marker
+    if type == .void and call.literal and !call.math {
+        refuse_count(c, call.file, call.token, chosen, written_args(c, m) + u32(receiver))
+        chosen = 0
+    }
+    c.stack[m].operand.ref = if chosen == 0 or chosen != decl and !call.math then CALL_DECIDED | chosen else ref
+    if call.literal and d[decl].flags.overloaded {
+        c.stack[top].operand.ref = PASSED_EXACTLY
+    }
+    return if type == .void then .none else type
 }
 
 @noinline fn call_overloaded(c: *Checker, file: u32, node: u32, token: u32, set: u32, first_arg: int, nargs: int, receiver: bool) -> Operand {
@@ -9253,17 +9560,7 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
         m = d[m].next
     }
     if best == 0 or ties > 1 {
-        failed := c.diags.len != ndiags
-        report_follow_up(c, file, token, if best <= KEY_BROKEN then DiagnosticKind.no_overload else DiagnosticKind.ambiguous_overload, u32(d[set].name), 0, failed)
-        m = d[set].value
-        while m != 0 {
-            report_follow_up(c, file, token, .overload_candidate, u32(d[set].name), m, failed)
-            inst: u32 = 0
-            if best == KEY_BROKEN and overload_key(c, file, token, m, first_arg, nargs, &inst, receiver) == best {
-                _ = generic_key(c, file, token, m, first_arg, nargs, &inst, receiver)
-            }
-            m = d[m].next
-        }
+        refuse_overloads(c, file, token, set, first_arg, nargs, receiver, best, c.diags.len != ndiags)
         return poison
     }
     if chosen_inst != 0 {
@@ -13108,12 +13405,18 @@ fn literal_target(c: *Checker, m: int) -> TypeId {
             .call_args => {
                 callee := c.stack[m - 1].operand
                 method := callee.type == OPERAND_METHOD
+                if is_math(called_name(c, callee)) and has_failed_arg(c, m + 1, min(top, m + 3)) {
+                    return true
+                }
                 if callee.type != OPERAND_FN and !method {
                     return callee.type == .none
                 }
                 called := if method then called_decl(c, c.receivers[callee.ref].name) else callee.ref
                 if called == 0 {
                     return false
+                }
+                if c.stack[m].operand.ref == CALL_DECIDED or c.decls[called].flags.incomplete {
+                    return true
                 }
                 fn_ := c.decls[called].type
                 params := c.lists.ptr + c.types[fn_].arg0
@@ -13142,15 +13445,15 @@ fn literal_target(c: *Checker, m: int) -> TypeId {
     return false
 }
 
-fn array_literal_type(c: *Checker, file: u32, m: int, base: int, typed: bool, growable: *TypeId) -> TypeId {
+fn array_literal_type(c: *Checker, file: u32, m: int, base: int, typed: bool, whole: *TypeId) -> TypeId {
     n := c.stack.len - m - 1
     token := c.stack[base].token
     if typed {
         elem := type_operand(c, file, token, c.stack[base].operand)
         if elem != .none and (is_storable(c, elem) or lays_out(c, file, token, elem)) {
-            target := literal_target(c, m)
+            target := literal_target(c, base)
             if target != .none and is_growable(c, target) and growable_row(c, target) == elem {
-                growable.* = target
+                whole.* = target
             }
             return intern_type(c, TYPE_ARRAY, u32(elem), u64(n))
         }
@@ -13159,13 +13462,14 @@ fn array_literal_type(c: *Checker, file: u32, m: int, base: int, typed: bool, gr
 
     type := literal_target(c, m)
     if type != .none and is_growable(c, type) {
-        growable.* = type
+        whole.* = type
         type = intern_type(c, TYPE_ARRAY, u32(growable_row(c, type)), u64(n))
     }
     if type != .none and is_soa(c, type) {
         type = c.types[type].soa
     }
     if type != .none and is_slice(c, type) {
+        whole.* = if c.stack[m].operand.ref == PASSED_EXACTLY then type else .none
         type = intern_type(c, TYPE_ARRAY, c.types[type].arg0, u64(n))
     }
     if type != .none and check_is_vector(c, type) {
@@ -14078,7 +14382,7 @@ fn fill_items(c: *Checker, file: u32, first: int, n: int, xs: Operand, elem: Typ
     type := array_literal_type(c, file, m, base, typed, &target)
 
     ok := type != .none
-    if ok and target != .none {
+    if ok and target != .none and !is_slice(c, target) {
         array := growable_literal(c, file, node, token, m + 1, n, base, type, target)
         pop_to(c, base)
         drop_unread(c, base)
@@ -14094,6 +14398,9 @@ fn fill_items(c: *Checker, file: u32, first: int, n: int, xs: Operand, elem: Typ
         ok = fill_from_data(c, file, token, m + 1, n, array.ref, type)
     } else if ok {
         ok = fill_array(c, file, m + 1, n, array.ref, elem)
+    }
+    if ok and target != .none {
+        array = check_convert(c, file, token, array, target)
     }
 
     pop_to(c, base)
@@ -15619,7 +15926,7 @@ fn hint_of(c: *Checker, file: u32, end: u32, base: int, type: TypeId) -> Hint {
     if next == .item {
         m := marker_below(c, base)
         in_call := c.stack[m].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.call_args))
-        return if in_call and borrows_type(c, m, base) then .literals else .none
+        return if in_call and may_be_math(c, m) then .literals else .none
     }
     if next == .case {
         s := &c.switches[c.switches.len - 1]
