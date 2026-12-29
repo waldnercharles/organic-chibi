@@ -1,0 +1,166 @@
+# Function values
+
+Written 2026-12-28 for the owner's review. The roadmap's step lets a local, a parameter or a field hold a chibi function, and lets a function literal stand anywhere a value goes, as in `sort(names, fn(a, b) => a < b)` (owner, 2026-12-07: "Yes, absolutely."). This sheet asks two questions and lists the rules that follow from earlier decisions. Nothing here is built yet, except where it says so.
+
+## 1. The questions in short
+
+| Question | Options | Recommendation |
+|---|---|---|
+| 1. May a function literal use the locals around it? | **A.** No. A function takes what it needs as parameters, and a value is one pointer. **B.** Only in a literal passed to a `$` parameter, which can't be stored. **C.** Yes, by copying the locals it lists; a value is two pointers and something must free the copies. | **A.** B can follow later without breaking a program. |
+| 2. May a literal leave out its parameters' types where the place already gives them? | **A.** No: `fn(a: string, b: string) -> bool => a < b`. **B.** Yes: `fn(a, b) => a < b`. | **B.** |
+
+## 2. What works today
+
+Tried with small programs on e3fdf17:
+
+- A chibi function converts to an `extern fn(…)` type by its name, as an argument, a field, a local with a type or a `return`. The value can be called, compared and made optional. The call goes through an adapter with C's convention and gives the function a default context, not the caller's.
+- A chibi `fn(…)` type can't hold anything. `f := twice`, `f: fn(int) -> int = twice` and a parameter `f: fn(int) -> int` are errors.
+- A function literal is a value only as the whole value of a top-level `const`, where it declares a function. The parser already accepts `fn(a, b) => a < b` without types.
+- `[2]extern fn(int) -> int.[twice, thrice]`, a table of functions, is an error, in a constant and in a local.
+- With a field `on_click: extern fn(int) -> int` and a function `on_click(b: Button, x: int) -> int`, `b.on_click(3)` calls the field without a word. The Methods row of 2026-11-11 asks for an error.
+
+The compiler calls `qsort` eight times with four comparison functions that cast `*u8` back to the real type. cel-shooter's own sources hold no callback and no sort yet.
+
+## 3. What other languages do
+
+| Language | A value holds | Locals in a literal | Literal's parameter types | A field and a function with one name |
+|---|---|---|---|---|
+| Odin | one pointer, `nil` by default ([overview](https://odin-lang.org/docs/overview/#procedure-type)) | no: "some form of automatic memory management is required" ([FAQ](https://odin-lang.org/docs/faq/#does-odin-have-closures)) | written | no functions called with a dot |
+| C3 | one pointer | no | taken from the place: `apply(x, fn (i) => i * i)` ([functions](https://c3-lang.org/language-fundamentals/functions/)) | error where the method is declared ([#1638](https://github.com/c3lang/c3c/issues/1638)) |
+| Zig | one pointer, `*const fn` | no; a `context` parameter instead | written | error where it is declared, since 0.14 ([notes](https://ziglang.org/download/0.14.0/release-notes.html#Fields-and-Declarations-Cannot-Share-Names)) |
+| Jai (community sources) | one pointer | no; macros take code instead | taken from the place | no functions called with a dot |
+| Rust | one pointer for `fn`; each closure has its own type | yes, and the borrow checker watches them | taken from the place | the field needs parentheses: `(x.callable)()` ([reference](https://doc.rust-lang.org/reference/expressions/field-expr.html)) |
+| Go | one pointer to a block with the code's address and the locals ([runtime](https://github.com/golang/go/blob/master/src/runtime/runtime2.go)) | yes, the collector frees them | written; dropping them has been discussed since 2017 in about 1,000 comments ([#21498](https://github.com/golang/go/issues/21498)) | error where the method is declared ([spec](https://go.dev/ref/spec#Method_declarations)) |
+| Swift | pointer and data | yes, reference counted; a parameter's closure can't outlive the call unless marked `@escaping` ([closures](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/closures/)) | taken from the place | error |
+| D | one pointer for `function`, two for `delegate` ([spec](https://dlang.org/spec/function.html#closures)) | yes, in a `delegate`; the collector frees them | taken from the place | the field wins |
+| Nim | one pointer for `nimcall`, "two machine words" for `closure` ([manual](https://nim-lang.org/docs/manual.html#types-procedural-type)) | yes, in a `closure` | written; the `=>` of [`sugar`](https://nim-lang.org/docs/sugar.html) takes them from the place | not checked here |
+| V | one pointer to a small stub | yes, copied, from an explicit list: `fn [i] () int { return i }` ([docs](https://docs.vlang.io/functions-2.html#closures)) | written | not checked here |
+| Kotlin | an object | yes; a lambda passed to an `inline fun` costs nothing and "can only be called inside inline functions or passed as inlinable arguments" ([docs](https://kotlinlang.org/docs/inline-functions.html)) | taken from the place | both allowed |
+
+The four languages closest to chibi (Odin, C3, Zig, Jai) store one pointer and refuse locals. The languages that allow locals everywhere own the memory for them through a collector or reference counts. Three allow them only where nothing can be stored: Kotlin's `inline fun`, C3's trailing macro blocks and Jai's `for_expansion`.
+
+## 4. Question 1: may a literal use the locals around it?
+
+The example: every enemy near the player loses `damage` health, and the caller wants to know how many were hit. Both `damage` and `hits` are locals of the caller.
+
+**A. No.** The function takes a value of any type and hands it on. `D` is learned from the argument, so nothing is cast:
+
+```rust
+fn near(xs: []Enemy, at: Vec2, r: f32, data: $D, visit: fn(e: *Enemy, data: D)) { … }
+
+hit := Hit.{ .damage = 3 }
+near(enemies[0..], player.at, 4.0, &hit, fn(e, hit) { e.hp -= hit.damage; hit.count += 1 })
+```
+
+- A value is one pointer. A struct holds it in 8 bytes, a C compiler sees an ordinary function pointer, and no memory needs an owner.
+- The caller packs its locals into a struct, or passes a pointer to one of them: `sort(ids, &depth, fn(a, b, depth) => depth[a] < depth[b])`.
+- A library function that wants both forms is written twice, or always takes `data`. Odin has `sort_by` and `sort_by_with_data`; in chibi both can be called `sort`.
+- Using a local is an error that names the way out: "`damage` is a local of `strike`, so a function literal can't use it; pass it as a parameter".
+- **A loop whose body needs the locals already works today** with a `code` parameter, which places the body where the function says, as C3's macro blocks and Jai's `for_expansion` do. `break` leaves the loop:
+
+```rust
+fn near(xs: code, x: code, r: code, body: code) -> code => $code {
+    for i in 0..$(xs).len {
+        e := &$(xs)[i]
+        if abs(e.x - $x) < $r { $body }
+    }
+}
+
+$near(enemies, player.x, 4.0, $code { e.hp -= damage; hits += 1 })
+```
+
+**B. Also in a literal passed to a `$` parameter.** Such a parameter is known while compiling (section 6, rule 7), so the function gets its own copy for this literal and the literal never becomes a value that could outlive the caller:
+
+```rust
+fn near(xs: []Enemy, at: Vec2, r: f32, $visit: fn(e: *Enemy)) { … }
+
+near(enemies[0..], player.at, 4.0, fn(e) { e.hp -= damage; hits += 1 })
+```
+
+- The caller writes no struct, and the function has one form.
+- The literal reads and writes the caller's own locals. `return` leaves the literal, not the caller.
+- Such a literal can't be stored, passed to C or handed to an ordinary `fn` parameter, so a helper that passes the function on needs a `$` parameter too. This spreads through the helpers of `near`, though not to its callers.
+- Every call compiles its own copy of `near`. A function used this way in 500 places is compiled 500 times.
+- The compiler needs a hidden parameter for the caller's locals, keeps those locals in memory instead of registers, and forgets what it knew about them (such as "not nil") wherever the literal writes them. That is a step of its own.
+
+**C. Yes, from an explicit list, copied.** V writes `fn [id] () { kill(id) }`, and the value could be stored for later:
+
+```rust
+after(2.0, fn[id]() { kill(id) })
+```
+
+- A stored function brings its own data, which a timer or a tween wants.
+- Every value grows to 16 bytes, also those without locals.
+- The copies need memory with an owner. V, Go and Swift have a runtime that frees them; chibi doesn't. The program would have to free each function value.
+- After a hot reload, the stored copies have the layout of the old code.
+
+**Recommendation: A.** It adds no memory rule and no second kind of function, `data` is checked rather than cast, and loops have `code` parameters. The part of B that matters for speed, `$` parameters that take a function, comes with A. What stays awkward with A: a caller with three locals writes a struct for them, and a stored callback keeps its data in a field beside it. If that hurts in the game, B adds locals to literals without changing a program that compiles.
+
+## 5. Question 2: may a literal leave out its parameters' types?
+
+```rust
+sort(names, fn(a: string, b: string) -> bool => a < b)   // A
+sort(names, fn(a, b) => a < b)                           // B
+```
+
+**A. Always written**, as in Odin, Zig and Go. The literal reads the same wherever it stands, and a wrong type is reported at the parameter.
+
+**B. Left out where the place gives the function's type**, as in C3, Swift, Rust, C#, Kotlin and D. `sort` has already said what `less` takes. chibi takes `.{ … }`, `.name` and numbers from their place the same way, and since cc90208 also in calls of generic and overloaded functions, once the arguments before them settle the type.
+
+- Written types stay allowed, all or none of them.
+- Without a place that gives the type, as in `f := fn(a) => a * 2`, it is an error: "`a` needs a type here: `fn(a: int)`".
+- The reader has to know `sort` to know what `a` is.
+- In `map(xs, fn(x) => x.hp)` with `fn map(xs: []$T, f: fn(x: T) -> $U)`, the body gives `U`.
+
+**Recommendation: B.** Go's designers put it this way after eight years: "users primarily want to not repeat the parameter types. This would provide most bang for the buck. Everything else is gravy" ([comment](https://github.com/golang/go/issues/21498#issuecomment-2941432763)).
+
+## 6. Rules that follow, open to the owner's change
+
+1. **One pointer.** A `fn(…)` value is 8 bytes, the address of the function's code, in every build. It is never nil; `?fn(…)` can be, and stays 8 bytes. `==` and `!=` compare which function it is.
+2. **Where functions become values.** `f := twice` makes one. An overloaded name needs a place with a type, which picks the overload with exactly those parameter types; a generic function learns its types from the place too. `f := over` is an error that lists the overloads.
+3. **Constants and tables hold functions**: `const THINK := fn(e: *Enemy).[ idle, chase, flee ]`, then `THINK[e.state](e)`. Compile-time code calls them too. The C import needs this for the macros that name a function ([c-headers.md](c-headers.md)).
+4. **The caller's context goes along**, as in every chibi call.
+5. **C's pointers stay a type of their own.** A named function or a literal converts to `extern fn(…)` through an adapter. A chibi function chosen while the program runs doesn't, because the adapter must know which function to call (the callbacks row of 2026-11-20).
+6. **`b.on_click(3)`** is an error when the field `on_click` holds a function and a visible function `on_click` takes a `Button` first (the Methods row of 2026-11-11). The error gives both spellings: `(b.on_click)(3)` calls the field and `on_click(b, 3)` the function. A field that holds an optional function counts as one that holds a function, so that a nil check doesn't change what the call means. A field that can't be called, such as a number, doesn't clash; today it hides the function.
+7. **A `$` parameter takes a function**, as Zig's `comptime` and Odin's `$less` do: `fn sort(xs: []$T, $less: fn(a: T, b: T) -> bool)`. The author of `sort` chooses; callers write the same. Section 7 shows what it is worth.
+8. **A hot reload keeps values working.** A development build with reload gives each function a fixed entry that jumps to its newest version, as Nim's hot reload does ([nimhcr](https://github.com/nim-lang/Nim/blob/devel/lib/nimhcr.nim)), and a value holds the address of that entry. In Odin, a pointer stored in the game's memory breaks when the old library is unloaded, and Karl Zylinski advises to use "enums instead of procedure pointers" ([article](https://zylinski.se/posts/hot-reload-gameplay-code/)). How a literal is matched after an edit is decided with the reload step.
+9. **Structs over 16 bytes go by address** in every chibi call, so a function's type fixes how its arguments travel (owner, 2026-12-08: "Okay."). `less(a: T, b: T)` then costs no copy for a large `T`. A `@cold` function whose value is taken uses the ordinary convention.
+
+## 7. Measurements
+
+A call, in ns, on the Ryzen 9 9900X with GCC 16 and clang 22 at `-O2`. "Four functions" are picked at random per item, so the processor often guesses the wrong one:
+
+| | Direct | One pointer | Pointer and data | Table slot |
+|---|---|---|---|---|
+| One function | 0.75–0.81 | 0.95–1.12 | 0.94–1.14 | 1.12–1.17 |
+| Four functions | | 3.7–5.6 | 3.9–5.8 | 4.0–5.8 |
+| Size of a struct with two `i32` and the value | | 16 bytes | 24 bytes | 12 bytes |
+
+How a value is stored makes no difference to a call's time, only to the size of what holds it.
+
+A quicksort of 1,000 items, in ns per item. "Known" is what a `$less` parameter gives:
+
+| | `qsort` | Comparison chosen while running | Named at the call, ordinary parameter | Known |
+|---|---|---|---|---|
+| `u32`, GCC | 12.5 | 12.1 | 12.0 | 2.8 |
+| `u32`, clang | 12.5 | 13.9 | 2.9 | 3.0 |
+| `u32`, `chibi run` | | 18.0 | 18.0 | 6.6 |
+| 40-byte rows, GCC | 50.4 | 19.2 | 8.1 | 6.6 |
+| 40-byte rows, clang | 43.8 | 13.9 | 6.2 | 5.4 |
+
+clang makes its own copy for a comparison that is named at the call. GCC did so for the rows and not for the numbers, and `chibi run` never does. A `$` parameter makes it certain.
+
+Visiting 1,000 enemies and changing about half of them, in ns per enemy: a function value with `data` takes 1.47 in `chibi run`, 0.61 with GCC and 0.56 with clang; a known function with a pointer to the caller's locals, as in option B, takes 1.54, 0.55 and 0.56; the loop written by hand 1.35, 0.46 and 0.56. So option B is a matter of writing, not of speed.
+
+## 8. Order of work
+
+1. Structs over 16 bytes by address in C builds and on the x86-64 development backend. Approved, and independent of the two answers.
+2. After the answers: function values, literals, tables, `$` parameters and the dot-call error.
+3. The refactor: a generic `sort` in place of the compiler's eight `qsort` calls and their casts.
+4. The context holds an allocator, and `[..]T` uses it (owner, 2026-12-09). What else it holds comes as options.
+
+## 9. Not verified
+
+- Jai's behaviour comes from community sources.
+- The Nim and V cells marked "not checked here", and the last column for Swift, D and Kotlin, which is from memory.
+- Whether other versions of GCC make the copy that GCC 16 left out.
