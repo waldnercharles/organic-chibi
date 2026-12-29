@@ -1,0 +1,1212 @@
+import "std/bits"
+import "std/simd"
+
+const STEADY := 1
+const TRAPS := 2
+const UNUSED := 4
+const TAKEN := 8
+const OPENS := 16
+const CLOSES := 32
+const CHANGES := UNUSED | TAKEN | OPENS | CLOSES
+
+const ANY_PLACE := 0xFFFFFFFE
+const FIXED_ROOT := 0xFFFFFFFF
+const NOT_BLOCKED := 0xFFFFFFFF
+
+const MOST_VALUE_OPS := 64
+const MOST_SOURCES := 16
+const MOST_LOOP_READS := 64
+const MOST_CONDITION_OPS := 16
+const MOST_CALLED_OPS := 64
+const MOST_CALL_DEPTH := 64
+const LOOK_BACK := 24
+
+enum PointerWrites: u8 {
+    unknown,
+    none,
+    some,
+}
+
+enum When: u8 {
+    before,
+    round,
+    maybe,
+}
+
+struct ValueNote {
+    root: u32,
+    size: u8,
+    flags: u8,
+}
+
+struct OpNote {
+    source: u32,
+    read: u32,
+    size: u8,
+    flags: u8,
+    depth: u8,
+}
+
+struct SlotNote {
+    loop: u32,
+    writes: u32,
+    loads: u32,
+    dropped: u32,
+    at: u32,
+    region: u32,
+    valued: u32,
+    value: ValueNote,
+    reached: u32,
+    replaced: u32,
+    when: When,
+}
+
+struct OpenRegion {
+    opener: u32,
+    region: u32,
+    doubtful: bool,
+}
+
+struct FoundRead {
+    at: u32,
+    root: u32,
+    read: u32,
+    when: When,
+    depth: u8,
+    asserted: bool,
+}
+
+struct HeldStore {
+    at: u32,
+    depth: u8,
+}
+
+struct EarlyRead {
+    loop: u32,
+    at: u32,
+    root: u32,
+    slot: u32,
+    type: TypeId,
+    when: When,
+    used: bool,
+    written: bool,
+}
+
+struct LoopGuard {
+    loop: u32,
+    condition: u32,
+}
+
+struct Hoist {
+    c: *Checker,
+    code: *IrCode,
+    fn: *IrFunc = undefined,
+    ops: @soa []IrOp,
+    structs: [..]PointerWrites,
+    funcs: [..]PointerWrites,
+
+    slots: [..]SlotNote,
+    open: [..]OpenRegion,
+    regions: [..]u32,
+    found: [..]FoundRead,
+    held: [..]HeldStore,
+    stamp: u32,
+    at: u32,
+    end: u32,
+    unsafe: u32,
+    condition: u32,
+    doubts: u32,
+    blocked: u32,
+    depth: u32,
+    sources: u32,
+    when: When,
+    writes: bool,
+    asserts: bool,
+
+    notes: [..]OpNote,
+    reads: [..]EarlyRead,
+    guards: [..]LoopGuard,
+    start: u32,
+    nslots: u32,
+    room: u32,
+
+    to: @soa []IrOp,
+    moved: [..]u32,
+    count: u32,
+    first_slot: u32,
+    line_start: u32,
+    next_read: u32,
+    next_guard: u32,
+}
+
+fn reads_in_loops(kinds: [*]u8, count: u32) -> bool {
+    loops: [16]u8
+    reads: [16]u8
+    i: u32 = 0
+    while i < count {
+        block := simd_load(kinds + i)
+        loops |= simd.eq(block, u8(IrKind.loop))
+        reads |= simd.eq(block, u8(IrKind.load_at))
+        i += 16
+    }
+    return simd.top_bits(loops) != 0 and simd.top_bits(reads) != 0
+}
+
+fn is_header(c: *Checker, type: TypeId) -> bool {
+    kind := c.types[type].kind
+    return kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE} or kind == TYPE_OPTIONAL and c.types[type].arg1 != 0
+}
+
+fn is_list_field(c: *Checker, ops: @soa []IrOp, x: u32) -> bool {
+    if x & IR_CONST != 0 or ops[x].kind != .field or ops[x].a & IR_CONST != 0 {
+        return false
+    }
+    list := TypeId(c.types[ops[ops[x].a].type].arg0)
+    flags := c.decls[c.types[list].arg0].flags
+    return flags.growable or flags.soa
+}
+
+fn reads_header(c: *Checker, ops: @soa []IrOp, i: u32) -> bool {
+    type := ops[i].type
+    return if type == .i64 then is_list_field(c, ops, ops[i].a) else is_header(c, type)
+}
+
+fn holds_read(h: *Hoist) -> bool {
+    kinds := bitcast([*]u8, h.ops[0..].kind)
+    i := h.at + 1
+    while i < h.end {
+        reads := u32(simd.top_bits(simd.eq(simd_load(kinds + i), u8(IrKind.load_at))))
+        while reads != 0 {
+            k := i + u32(bits.trailing_zeros(reads))
+            if k >= h.end {
+                return false
+            }
+            if reads_header(h.c, h.ops, k) and (h.notes.len == 0 or h.notes[k].flags & (UNUSED | TAKEN) == 0) {
+                return true
+            }
+            reads &= reads - 1
+        }
+        i += 16
+    }
+    return false
+}
+
+fn holds_pointer(h: *Hoist, type_in: TypeId) -> bool {
+    c := h.c
+    type := type_in
+    while c.types[type].kind in .{TYPE_ARRAY, TYPE_ERROR_UNION} or c.types[type].kind == TYPE_OPTIONAL and c.types[type].arg1 == 0 {
+        type = TypeId(c.types[type].arg0)
+    }
+    if c.types[type].kind != TYPE_STRUCT {
+        return !(c.types[type].kind in .{TYPE_VOID, TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_UINTPTR, TYPE_ERROR, TYPE_VECTOR, TYPE_ENUM, TYPE_PACKED})
+    }
+
+    if h.structs[type] == .unknown {
+        d := &c.decls[c.types[type].arg0]
+        holds := false
+        for k in d.members..d.members + d.member_count {
+            holds = holds or holds_pointer(h, c.members[k].type)
+        }
+        h.structs[type] = if holds then .some else .none
+    }
+    return h.structs[type] == .some
+}
+
+fn assigned_slot(h: *Hoist, ops: @soa []IrOp, i: u32) -> u32 {
+    if !holds_pointer(h, ops[i].type) {
+        return NO_SLOT
+    }
+    x := ops[i].a
+    while x & IR_CONST == 0 and ops[x].kind in .{.field, .index} {
+        x = ops[x].a
+    }
+    return if x & IR_CONST == 0 and ops[x].kind == .addr then ops[x].a else ANY_PLACE
+}
+
+fn resizes_list(h: *Hoist, fn_: *IrFunc) -> bool {
+    c := h.c
+    return c.runtime_file != 0 and c.decls[fn_.decl].file == c.runtime_file and fn_.nparams != 0 and c.types[h.code.slots[fn_.first_slot].type].kind == TYPE_POINTER
+}
+
+fn keeps_pointers(h: *Hoist, decl: u32, depth: u32) -> bool {
+    c := h.c
+    f := c.decls[decl].func
+    if f == 0 or depth == MOST_CALL_DEPTH {
+        return false
+    }
+    if h.funcs[f - 1] != .unknown {
+        return h.funcs[f - 1] == .none
+    }
+
+    h.funcs[f - 1] = .some
+    fn_ := &c.ir.funcs[f - 1]
+    if fn_.count > MOST_CALLED_OPS or resizes_list(h, fn_) {
+        return false
+    }
+    ops := h.code.ops[fn_.first..fn_.first + fn_.count]
+    for i in 0..fn_.count {
+        kind := ops[i].kind
+        if kind < .call or kind in .prefetch..=.assume {
+            continue
+        }
+        if kind == .call and !keeps_pointers(h, ops[i].a, depth + 1) or kind == .call_c and !is_c_math(c, ops[i].a) {
+            return false
+        }
+        if kind in .{.call_value, .quote, .meta} or kind in .store_at..=.zero and assigned_slot(h, ops, i) == ANY_PLACE {
+            return false
+        }
+    }
+    h.funcs[f - 1] = .none
+    return true
+}
+
+fn calls_unsafe(h: *Hoist) -> bool {
+    kinds := bitcast([*]u8, h.ops[0..].kind)
+    h.writes = false
+    i := h.at + 1
+    while i < h.end {
+        block := simd_load(kinds + i)
+        inside := if h.end - i < 16 then (u32(1) << h.end - i) - 1 else 0xFFFF
+        calls := u32(simd.top_bits(simd.le(block -% u8(IrKind.call), 2))) & inside
+        stores := u32(simd.top_bits(simd.le(block -% u8(IrKind.store_at), u8(IrKind.zero) - u8(IrKind.store_at)))) & inside
+        h.writes = h.writes or calls | stores != 0
+        while calls != 0 {
+            k := i + u32(bits.trailing_zeros(calls))
+            kind := h.ops[k].kind
+            if kind == .call_value or (if kind == .call then !keeps_pointers(h, h.ops[k].a, 0) else !is_c_math(h.c, h.ops[k].a)) {
+                h.unsafe = k
+                return true
+            }
+            calls &= calls - 1
+        }
+        i += 16
+    }
+    return false
+}
+
+fn find_read(h: *Hoist, i: u32) {
+    if h.notes.len != 0 and h.notes[i].flags & (UNUSED | TAKEN) != 0 {
+        return
+    }
+    when := if h.doubts == 0 and h.blocked == NOT_BLOCKED then h.when else .maybe
+    h.found.push(FoundRead.{ .at = i, .root = 0, .read = NO_SLOT, .when = when, .depth = u8(min(h.depth, 6)), .asserted = h.asserts })
+}
+
+fn enter_region(h: *Hoist, i: u32) {
+    kind := h.ops[i].kind
+    decides := kind == .if and h.ops[i].type == .none and h.open.len == 0 and h.condition == NO_SLOT
+    if decides {
+        h.condition = i
+        if h.ops[i].a & IR_CONST == 0 {
+            h.when = .round
+        }
+    }
+
+    doubtful := kind in .{.if, .switch} and !decides
+    h.doubts += u32(doubtful)
+    h.depth += u32(kind == .loop)
+    h.open.push(OpenRegion.{ .opener = i, .region = u32(h.regions.len), .doubtful = doubtful })
+    h.regions.push(NO_SLOT)
+}
+
+fn next_arm(h: *Hoist, i: u32) {
+    top := &h.open[h.open.len - 1]
+    h.regions[top.region] = i
+    top.region = u32(h.regions.len)
+    h.regions.push(NO_SLOT)
+}
+
+fn leave_region(h: *Hoist, i: u32) {
+    last := h.open.pop()
+    h.regions[last.region] = i
+    h.doubts -= u32(last.doubtful)
+    h.depth -= u32(h.ops[last.opener].kind == .loop)
+    if h.blocked == u32(h.open.len) + 1 {
+        h.blocked = NOT_BLOCKED
+    }
+}
+
+fn jump_out(h: *Hoist, target: u32) {
+    k := u32(h.open.len)
+    while k > 0 and h.open[k - 1].opener != target {
+        k -= 1
+    }
+    h.blocked = min(h.blocked, k)
+}
+
+fn is_shared(h: *Hoist, slot: u32) -> bool {
+    return h.code.slots[h.fn.first_slot + slot].weight == WEIGHT_ADDRESSED
+}
+
+fn note_slot_write(h: *Hoist, slot: u32, i: u32) {
+    s := &h.slots[slot]
+    if s.loop == h.stamp {
+        s.writes += 1
+        return
+    }
+    s.loop = h.stamp
+    s.writes = 1
+    s.loads = 0
+    s.dropped = 0
+    s.at = i
+    s.region = if h.open.len != 0 then h.open[h.open.len - 1].region else 0
+}
+
+fn scan_loop(h: *Hoist) -> bool {
+    c := h.c
+    ops := h.ops
+    h.found.clear()
+    h.held.clear()
+    h.open.clear()
+    h.regions.clear()
+    h.regions.push(NO_SLOT)
+    h.condition = NO_SLOT
+    h.when = .before
+    h.doubts = 0
+    h.depth = h.ops[h.at].a + 1
+    h.blocked = NOT_BLOCKED
+    h.asserts = false
+    i := h.at
+    while true {
+        i += 1
+        kind := ops[i].kind
+        a := ops[i].a
+        if kind == .load {
+            if h.held.len != 0 {
+                h.slots[a].loads += u32(h.slots[a].loop == h.stamp)
+            }
+            continue
+        }
+        if kind < .call {
+            if kind == .load_at and reads_header(c, ops, i) {
+                find_read(h, i)
+            }
+            continue
+        }
+
+        type := ops[i].type
+        slot: u32 = NO_SLOT
+        switch kind {
+            .store => {
+                slot = a
+            }
+            .store_at, .store_pair, .copy, .zero => {
+                slot = assigned_slot(h, ops, i)
+            }
+            .call, .call_c => {
+                if is_aggregate(c, type) {
+                    args := h.code.extra.ptr + h.fn.first_extra + ops[i].b
+                    slot = args[args[0] + 1]
+                }
+            }
+            .quote, .meta => {
+                return false
+            }
+            .block, .loop, .if, .switch => {
+                enter_region(h, i)
+            }
+            .else, .case => {
+                next_arm(h, i)
+            }
+            .end => {
+                if h.open.len == 0 {
+                    h.regions[0] = i
+                    return true
+                }
+                leave_region(h, i)
+            }
+            .exit, .repeat => {
+                jump_out(h, a)
+            }
+            .ret => {
+                h.blocked = 0
+            }
+            .assert => {
+                h.asserts = h.asserts or ops[i].b == TRAP_ASSERT
+            }
+            _ => {}
+        }
+        if slot == NO_SLOT {
+            continue
+        }
+        if slot == ANY_PLACE or is_shared(h, slot) and holds_pointer(h, type) {
+            h.unsafe = i
+            return false
+        }
+        note_slot_write(h, slot, i)
+        if kind == .store and h.code.slots[h.fn.first_slot + slot].name == .none and is_header(c, type) and !is_slice(c, type) {
+            h.held.push(HeldStore.{ .at = i, .depth = u8(min(h.depth, 6)) })
+        }
+    }
+}
+
+fn holds_quote(h: *Hoist) -> bool {
+    if h.c.quotes == 0 {
+        return false
+    }
+    for i in 0..h.fn.count {
+        if h.ops[i].kind in .{.quote, .meta} {
+            return true
+        }
+    }
+    return false
+}
+
+fn joined(a: ValueNote, b: ValueNote) -> ValueNote {
+    size := u32(a.size) + u32(b.size) + 1
+    if a.flags & b.flags & STEADY == 0 or size > MOST_VALUE_OPS {
+        return .{}
+    }
+    return .{ .flags = a.flags | b.flags, .size = u8(size) }
+}
+
+fn origin(h: *Hoist, x: u32) -> u32 {
+    return if x & IR_CONST == 0 and h.notes[x].source != 0 then h.notes[x].source - 1 else x
+}
+
+fn load_note(h: *Hoist, x: u32, left: u32) -> ValueNote {
+    c := h.c
+    slot := h.ops[x].a
+    s := &h.slots[slot]
+    pointer := is_header(c, h.ops[x].type)
+    h.notes[x].source = 0
+    if s.loop == h.stamp {
+        if s.writes != 1 or !pointer or is_slice(c, h.ops[x].type) or x < s.at or x > h.regions[s.region] {
+            return .{}
+        }
+        value := h.ops[s.at].b
+        if s.valued != h.stamp {
+            if h.sources == MOST_SOURCES {
+                return .{}
+            }
+            h.sources += 1
+            s.value = value_note(h, value, left)
+            s.valued = h.stamp
+            h.sources -= 1
+        }
+        if s.value.flags & STEADY != 0 {
+            h.notes[x].source = origin(h, value) + 1
+        }
+        return s.value
+    }
+
+    if !pointer and is_shared(h, slot) and !(slot > 0 and is_slice(c, h.code.slots[h.fn.first_slot + slot - 1].type)) {
+        return .{}
+    }
+    return .{ .flags = STEADY, .size = 1, .root = if pointer then slot + 1 else 0 }
+}
+
+fn read_note(h: *Hoist, x: u32) -> ValueNote {
+    note := h.notes[x]
+    if note.read == 0 {
+        return .{ .flags = note.flags & (STEADY | TRAPS), .size = note.size }
+    }
+    read := h.reads[note.read - 1]
+    pointer := read.type != .i64 and !is_slice(h.c, read.type)
+    return .{ .flags = STEADY, .size = 2, .root = if pointer then read.slot + 1 else 0 }
+}
+
+fn drops_first(h: *Hoist, second: u32) -> bool {
+    return second + 1 < h.fn.count and h.ops[second + 1].kind == .drop and h.ops[second + 1].a == second - 1
+}
+
+fn keeps_columns(h: *Hoist, i: u32) -> bool {
+    c := h.c
+    from := TypeId(c.types[h.ops[h.ops[i].a].type].arg0)
+    to := TypeId(c.types[h.ops[i].type].arg0)
+    return is_soa(c, from) and is_soa(c, to)
+}
+
+fn value_note(h: *Hoist, x: u32, most: u32) -> ValueNote {
+    if x & IR_CONST != 0 {
+        return .{ .flags = STEADY }
+    }
+    if most == 0 {
+        return .{}
+    }
+    c := h.c
+    ops := h.ops
+    a := ops[x].a
+    left := most - 1
+    note: ValueNote
+    switch ops[x].kind {
+        .load => {
+            note = load_note(h, x, left)
+        }
+        .load_at => {
+            note = read_note(h, x)
+        }
+        .addr => {
+            if h.slots[a].loop != h.stamp {
+                note = .{ .flags = STEADY, .size = 1, .root = FIXED_ROOT }
+            }
+        }
+        .data, .global, .c_global => {
+            note = .{ .flags = STEADY, .size = 1, .root = FIXED_ROOT }
+        }
+        .second => {
+            if drops_first(h, x) {
+                note = joined(value_note(h, x - 1, left), .{ .flags = STEADY, .size = 1 })
+            }
+        }
+        .field => {
+            if a & IR_CONST == 0 and c.decls[c.types[c.types[ops[a].type].arg0].arg0].kind != DECL_UNION {
+                from := value_note(h, a, left)
+                note = joined(from, .{ .flags = STEADY })
+                note.root = from.root
+            }
+        }
+        .bitcast => {
+            from := value_note(h, a, left)
+            note = joined(from, .{ .flags = STEADY })
+            note.root = if a & IR_CONST == 0 and from.root != 0 and keeps_columns(h, x) then from.root else 0
+        }
+        .index => {
+            b := ops[x].b
+            from := value_note(h, a, left)
+            note = joined(from, value_note(h, b, left))
+            if a & IR_CONST == 0 and b & IR_CONST != 0 and is_array(c, TypeId(c.types[ops[a].type].arg0)) {
+                note.root = from.root
+            } else {
+                note.flags |= TRAPS
+            }
+        }
+        .index_len => {
+            list := h.code.extra.ptr + h.fn.first_extra + ops[x].b
+            paired := a & IR_CONST == 0 and list[0] == a + 1 and ops[list[0]].kind == .second
+            length := if paired then ValueNote.{ .flags = STEADY } else value_note(h, list[0], left)
+            note = joined(joined(value_note(h, a, left), length), value_note(h, list[1], left))
+            note.flags |= TRAPS
+        }
+        _ => {
+            if ir_uses[ops[x].kind] == USES_A {
+                note = joined(value_note(h, a, left), .{ .flags = STEADY })
+                note.flags |= TRAPS
+            } else if ir_uses[ops[x].kind] == USES_BOTH {
+                note = joined(value_note(h, a, left), value_note(h, ops[x].b, left))
+                note.flags |= TRAPS
+            }
+        }
+    }
+    return note
+}
+
+fn note_reads(h: *Hoist) {
+    for k in 0..h.found.len {
+        x := &h.found[k]
+        address := value_note(h, h.ops[x.at].a, MOST_VALUE_OPS)
+        value := joined(address, .{ .flags = STEADY })
+        h.notes[x.at].size = value.size
+        h.notes[x.at].flags = value.flags
+        x.root = address.root
+        if x.asserted and value.flags & TRAPS != 0 {
+            x.when = .maybe
+        }
+        if address.root == 0 or address.root == FIXED_ROOT {
+            continue
+        }
+        s := &h.slots[address.root - 1]
+        if s.reached != h.stamp or x.when < s.when {
+            s.reached = h.stamp
+            s.when = x.when
+        }
+    }
+}
+
+fn same_value(h: *Hoist, x_in: u32, y_in: u32) -> bool {
+    x := origin(h, x_in)
+    y := origin(h, y_in)
+    if x == y {
+        return true
+    }
+    if (x | y) & IR_CONST != 0 {
+        if x & y & IR_CONST == 0 {
+            return false
+        }
+        p := h.code.consts[h.fn.first_const + (x & ~u32(IR_CONST))]
+        q := h.code.consts[h.fn.first_const + (y & ~u32(IR_CONST))]
+        return p.bits == q.bits and p.type == q.type and !check_is_int128(p.type)
+    }
+    if h.notes[x].read != 0 or h.notes[y].read != 0 {
+        return h.notes[x].read == h.notes[y].read
+    }
+
+    p := h.ops[x]
+    q := h.ops[y]
+    if p.kind != q.kind or p.type != q.type {
+        return false
+    }
+    uses := ir_uses[p.kind]
+    if p.kind == .second {
+        return same_value(h, x - 1, y - 1)
+    }
+    if uses & USES_LIST != 0 {
+        s := h.code.extra.ptr + h.fn.first_extra + p.b
+        t := h.code.extra.ptr + h.fn.first_extra + q.b
+        return p.kind == .index_len and same_value(h, s[1], t[1]) and same_value(h, s[0], t[0]) and same_value(h, p.a, q.a)
+    }
+    if (if uses & USES_B != 0 then !same_value(h, p.b, q.b) else p.b != q.b) {
+        return false
+    }
+    return if uses & USES_A != 0 then same_value(h, p.a, q.a) else p.a == q.a
+}
+
+fn merge_reads(h: *Hoist, first: u32) {
+    for k in 0..h.found.len {
+        x := &h.found[k]
+        if h.notes[x.at].flags & STEADY == 0 {
+            continue
+        }
+        r := first
+        while r < u32(h.reads.len) and !same_value(h, h.reads[r].at, x.at) {
+            r += 1
+        }
+        if r - first == MOST_LOOP_READS {
+            continue
+        }
+
+        if r == u32(h.reads.len) {
+            h.reads.push(EarlyRead.{
+                .loop = h.at,
+                .at = x.at,
+                .root = x.root,
+                .slot = NO_SLOT,
+                .type = h.ops[x.at].type,
+                .when = x.when,
+            })
+        } else if x.when < h.reads[r].when {
+            h.reads[r].when = x.when
+        }
+        x.read = r
+    }
+}
+
+fn look_back(h: *Hoist) {
+    ops := h.ops
+    least := if h.at > LOOK_BACK then h.at - LOOK_BACK else 0
+    i := h.at
+    while i > least {
+        i -= 1
+        kind := ops[i].kind
+        if kind in .call..=.call_value or kind in .{.loop, .else, .end, .exit, .repeat, .ret, .case} {
+            return
+        }
+        if kind == .store {
+            h.slots[ops[i].a].replaced = h.stamp
+        }
+        if !(kind in .{.load_at, .store_at}) {
+            continue
+        }
+
+        x := ops[i].a
+        while x & IR_CONST == 0 and ops[x].kind == .field {
+            x = ops[x].a
+        }
+        if x & IR_CONST == 0 and ops[x].kind == .load and h.slots[ops[x].a].replaced != h.stamp {
+            s := &h.slots[ops[x].a]
+            s.reached = h.stamp
+            s.when = .before
+        }
+    }
+}
+
+fn can_guard(h: *Hoist) -> bool {
+    if h.condition == NO_SLOT or h.condition - h.at > MOST_CONDITION_OPS {
+        return false
+    }
+    for i in h.at + 1..h.condition {
+        if h.ops[i].kind >= .call and h.ops[i].kind != .drop {
+            return false
+        }
+    }
+    return true
+}
+
+fn time_reads(h: *Hoist, first: u32) {
+    looked := false
+    late := false
+    for k in first..u32(h.reads.len) {
+        r := &h.reads[k]
+        if r.root == FIXED_ROOT {
+            r.when = .before
+        }
+        if r.root != 0 and r.when != .before {
+            s := &h.slots[r.root - 1]
+            if s.when != .before and !looked {
+                look_back(h)
+                looked = true
+            }
+            r.when = s.when
+        }
+        late = late or r.when == .round
+    }
+
+    if !late or can_guard(h) {
+        return
+    }
+    for k in first..u32(h.reads.len) {
+        if h.reads[k].when == .round {
+            h.reads[k].when = .maybe
+        }
+    }
+}
+
+fn drop_value(h: *Hoist, x: u32, depth: u8) -> void {
+    if x & IR_CONST != 0 {
+        return
+    }
+    note := &h.notes[x]
+    note.flags |= UNUSED
+    note.depth = depth
+    if note.read != 0 {
+        return
+    }
+
+    op := h.ops[x]
+    uses := ir_uses[op.kind]
+    if op.kind == .load {
+        h.slots[op.a].dropped += u32(h.slots[op.a].loop == h.stamp)
+    } else if op.kind == .second and drops_first(h, x) {
+        h.notes[x + 1].flags |= UNUSED
+        drop_value(h, x - 1, depth)
+    }
+    if uses & USES_LIST != 0 {
+        list := h.code.extra.ptr + h.fn.first_extra + op.b
+        drop_value(h, list[0], depth)
+        drop_value(h, list[1], depth)
+    }
+    if uses & USES_B != 0 {
+        drop_value(h, op.b, depth)
+    }
+    if uses & USES_A != 0 {
+        drop_value(h, op.a, depth)
+    }
+}
+
+fn drop_held(h: *Hoist, held: HeldStore) {
+    s := &h.slots[h.ops[held.at].a]
+    if s.dropped != 0 and s.dropped == s.loads {
+        h.notes[held.at].flags |= UNUSED
+        h.notes[held.at].depth = held.depth
+        drop_value(h, h.ops[held.at].b, held.depth)
+    }
+}
+
+fn take_reads(h: *Hoist) {
+    k := h.found.len
+    n := h.held.len
+    while k + n > 0 {
+        if n > 0 and (k == 0 or h.held[n - 1].at > h.found[k - 1].at) {
+            n -= 1
+            drop_held(h, h.held[n])
+            continue
+        }
+        k -= 1
+        x := h.found[k]
+        if x.read == NO_SLOT or h.reads[x.read].when == .maybe or h.notes[x.at].flags & UNUSED != 0 {
+            continue
+        }
+
+        r := &h.reads[x.read]
+        r.used = true
+        r.at = x.at
+        note := &h.notes[x.at]
+        note.read = x.read + 1
+        note.flags |= TAKEN
+        note.depth = x.depth
+        drop_value(h, h.ops[x.at].a, x.depth)
+    }
+}
+
+fn give_slots(h: *Hoist, first: u32) {
+    guarded := false
+    for k in first..u32(h.reads.len) {
+        r := &h.reads[k]
+        if !r.used {
+            continue
+        }
+        r.slot = h.nslots
+        h.nslots += 1 + u32(is_slice(h.c, r.type))
+        h.room += u32(h.notes[r.at].size) + 4
+        h.notes[h.at].flags |= OPENS
+        h.start = min(h.start, h.at)
+        guarded = guarded or r.when == .round
+    }
+    h.slots.resize(h.nslots)
+
+    if guarded {
+        h.guards.push(LoopGuard.{ .loop = h.at, .condition = h.condition })
+        h.notes[h.end].flags |= CLOSES
+        h.room += h.condition - h.at + 2
+    }
+}
+
+fn choose_reads(h: *Hoist) {
+    first := u32(h.reads.len)
+    note_reads(h)
+    merge_reads(h, first)
+    time_reads(h, first)
+    take_reads(h)
+    give_slots(h, first)
+}
+
+fn next_loop(h: *Hoist, from: u32) -> u32 {
+    if from == h.fn.count {
+        return NO_SLOT
+    }
+    kinds := bitcast([*]u8, h.ops[from..].kind)
+    at := memchr(kinds, i32(u8(IrKind.loop)), u64(h.fn.count - from))
+    return if at then from + u32(bitcast(u64, at) - bitcast(u64, kinds)) else NO_SLOT
+}
+
+fn add_slots(h: *Hoist) {
+    code := h.code
+    fn_ := h.fn
+    h.first_slot = u32(code.slots.len)
+    code.slots.push_all(code.slots[fn_.first_slot:fn_.nslots])
+    for r in h.reads {
+        if r.used {
+            code.slots.push(IrSlot.{ .name = .none, .type = r.type, .node = 0, .weight = 0 })
+        }
+        if r.used and is_slice(h.c, r.type) {
+            code.slots.push(IrSlot.{ .name = .none, .type = .i64, .node = 0, .weight = 0 })
+        }
+    }
+}
+
+fn line_of(h: *Hoist, i: u32) -> u32 {
+    lo := h.fn.first_line
+    hi := lo + h.fn.nlines - 1
+    while lo < hi {
+        middle := (lo + hi) / 2
+        if h.code.lines[middle].end <= i {
+            lo = middle + 1
+        } else {
+            hi = middle
+        }
+    }
+    return lo
+}
+
+fn end_line(h: *Hoist, token: u32) {
+    if h.count != h.line_start {
+        h.code.lines.push(IrLine.{ .end = h.count, .token = token })
+        h.line_start = h.count
+    }
+}
+
+fn add_op(h: *Hoist, kind: IrKind, type: TypeId = .none, a: u32 = 0, b: u32 = 0) -> u32 {
+    i := h.count
+    h.to[i] = IrOp.{ .kind = kind, .type = type, .a = a, .b = b }
+    h.count = i + 1
+    return i
+}
+
+fn count_use(h: *Hoist, slot: u32) {
+    s := &h.code.slots[h.first_slot + slot]
+    if s.weight != WEIGHT_ADDRESSED {
+        s.weight = u32(min(u64(s.weight) + u64(u32(1) << 3 * min(h.depth, 6)), WEIGHT_ADDRESSED - 1))
+    }
+}
+
+fn load_slot(h: *Hoist, type: TypeId, slot: u32) -> u32 {
+    count_use(h, slot)
+    return add_op(h, .load, type, slot)
+}
+
+fn is_ready(h: *Hoist, x: u32) -> bool {
+    return x & IR_CONST == 0 and h.notes[x].read != 0 and h.reads[h.notes[x].read - 1].written
+}
+
+fn hoist_value(h: *Hoist, x_in: u32) -> u32 {
+    x := origin(h, x_in)
+    if x & IR_CONST != 0 {
+        return x
+    }
+    op := h.ops[x]
+    if is_ready(h, x) {
+        return load_slot(h, op.type, h.reads[h.notes[x].read - 1].slot)
+    }
+    if op.kind == .second {
+        if is_ready(h, x - 1) {
+            return load_slot(h, .i64, h.reads[h.notes[x - 1].read - 1].slot + 1)
+        }
+        pair := hoist_value(h, x - 1)
+        _ = add_op(h, .drop, .none, pair)
+        return pair + 1
+    }
+
+    uses := ir_uses[op.kind]
+    a := if uses & USES_A != 0 then hoist_value(h, op.a) else op.a
+    b := if uses & USES_B != 0 then hoist_value(h, op.b) else op.b
+    if op.kind in .{.load, .addr} {
+        count_use(h, a)
+    } else if uses & USES_LIST != 0 {
+        list := h.fn.first_extra + op.b
+        n: u32 = if op.kind == .slice then 3 else 2
+        words: [3]u32
+        for k in 0..n {
+            word := h.code.extra[list + k]
+            paired := k == 0 and word & IR_CONST == 0 and h.ops[word].kind == .second and word == op.a + 1
+            words[k] = if paired and !is_ready(h, op.a) then a + 1 else hoist_value(h, word)
+        }
+        b = u32(h.code.extra.len) - h.fn.first_extra
+        h.code.extra.push_all(words[..n])
+    }
+    i := add_op(h, op.kind, op.type, a, b)
+    if x + 1 < h.fn.count and h.ops[x + 1].kind == .second {
+        _ = add_op(h, .second, h.ops[x + 1].type)
+    }
+    return i
+}
+
+fn store_slot(h: *Hoist, type: TypeId, slot: u32, value: u32) {
+    count_use(h, slot)
+    _ = add_op(h, .store, type, slot, value)
+}
+
+fn write_reads(h: *Hoist, loop: u32, token: u32, when: When) {
+    k := h.next_read
+    while k < u32(h.reads.len) and h.reads[k].loop == loop {
+        r := &h.reads[k]
+        k += 1
+        if !r.used or r.when != when {
+            continue
+        }
+
+        traps := h.notes[r.at].flags & TRAPS != 0
+        if traps {
+            end_line(h, token)
+        }
+        first := hoist_value(h, r.at)
+        store_slot(h, r.type, r.slot, first)
+        if is_slice(h.c, r.type) {
+            store_slot(h, .i64, r.slot + 1, first + 1)
+        }
+        r.written = true
+        if traps {
+            end_line(h, h.code.lines[line_of(h, r.at)].token)
+        }
+    }
+}
+
+fn enter_loop(h: *Hoist, loop: u32, token: u32) {
+    h.depth = h.ops[loop].a
+    while h.reads[h.next_read].loop != loop {
+        h.next_read += 1
+    }
+    write_reads(h, loop, token, .before)
+    if h.next_guard < u32(h.guards.len) and h.guards[h.next_guard].loop == loop {
+        condition := h.ops[h.guards[h.next_guard].condition].a
+        _ = add_op(h, .if, .none, hoist_value(h, condition))
+        write_reads(h, loop, token, .round)
+        h.next_guard += 1
+    }
+}
+
+fn move_read(h: *Hoist, i: u32) {
+    r := h.reads[h.notes[i].read - 1]
+    lone := is_slice(h.c, r.type) and drops_first(h, i + 1)
+    if !lone {
+        h.moved[i] = load_slot(h, h.ops[i].type, r.slot)
+    }
+    if is_slice(h.c, r.type) {
+        h.moved[i + 1] = load_slot(h, .i64, r.slot + 1)
+        h.notes[i + 1].flags |= UNUSED
+        h.notes[i + 2].flags |= if lone then u8(UNUSED) else 0
+    }
+}
+
+fn drop_use(h: *Hoist, slot: u32) {
+    s := &h.code.slots[h.first_slot + slot]
+    if s.weight < WEIGHT_ADDRESSED - 1 {
+        s.weight -= u32(1) << 3 * min(h.depth, 6)
+    }
+}
+
+fn move_changed(h: *Hoist, i: u32, token: u32) {
+    note := &h.notes[i]
+    h.depth = note.depth
+    if note.flags & OPENS != 0 {
+        enter_loop(h, i, token)
+        h.moved[i] = add_op(h, .loop, .none, h.ops[i].a)
+    } else if note.flags & CLOSES != 0 {
+        h.moved[i] = add_op(h, .end)
+        _ = add_op(h, .end)
+    } else if note.flags & UNUSED == 0 {
+        move_read(h, i)
+    } else if h.ops[i].kind in .{.load, .addr, .store} {
+        drop_use(h, h.ops[i].a)
+    }
+}
+
+fn new_ref(moved: []u32, start: u32, x: u32) -> u32 {
+    return if x -% start < u32(moved.len) - start then moved[x] else x
+}
+
+fn move_refs(h: *Hoist, moved: []u32, words: []u32) {
+    for k in 0..words.len {
+        words[k] = new_ref(moved, h.start, words[k])
+    }
+}
+
+fn move_rest(h: *Hoist, moved: []u32, i: u32) {
+    op := h.to[i]
+    uses := ir_uses[op.kind]
+    words := h.code.extra.ptr + h.fn.first_extra + op.b
+    if uses & USES_LIST != 0 {
+        move_refs(h, moved, words[0..if op.kind == .slice then 3 else 2])
+    } else if uses & USES_ARGS != 0 {
+        move_refs(h, moved, words[1..words[0] + 1])
+    } else if op.type == .none {
+        return
+    } else if uses & USES_JOIN != 0 {
+        h.to[i].a = new_ref(moved, h.start, op.a)
+        h.to[i].b = new_ref(moved, h.start, op.b)
+    } else if is_pair_type(h.c, op.type) {
+        move_refs(h, moved, words[0..2])
+    } else {
+        h.to[i].b = new_ref(moved, h.start, op.b)
+    }
+}
+
+@noinline fn rebuild(h: *Hoist) {
+    code := h.code
+    fn_ := h.fn
+    add_slots(h)
+
+    start := h.start
+    count := fn_.count
+    first := u32(code.ops.len)
+    _ = code.ops.extend(int(count + h.room))
+    h.ops = code.ops[fn_.first..fn_.first + count]
+    h.to = code.ops[first..]
+    h.to[0..start] = h.ops[0..start]
+    h.count = start
+
+    first_line := u32(code.lines.len)
+    next := line_of(h, start)
+    code.lines.push_all(code.lines[fn_.first_line..next])
+    h.line_start = if next != fn_.first_line then code.lines[next - 1].end else 0
+
+    extra := u32(code.extra.len)
+    h.next_read = 0
+    h.next_guard = 0
+    h.moved.clear()
+    moved := h.moved.extend(int(count))
+    notes := h.notes[0..]
+    all := code.ops[0..]
+    from := int(fn_.first)
+    to := int(first)
+    line := code.lines[next]
+    n := int(start)
+    for i in int(start)..int(count) {
+        if i == int(line.end) {
+            h.count = u32(n)
+            end_line(h, line.token)
+            next += 1
+            line = code.lines[next]
+        }
+        if notes[i].flags & CHANGES != 0 {
+            h.count = u32(n)
+            move_changed(h, u32(i), line.token)
+            n = int(h.count)
+            continue
+        }
+
+        kind := all[from + i].kind
+        uses := ir_uses[kind]
+        a := all[from + i].a
+        b := all[from + i].b
+        all[to + n].kind = kind
+        all[to + n].type = all[from + i].type
+        all[to + n].a = if uses & (USES_A | USES_TARGET) != 0 then new_ref(moved, start, a) else a
+        all[to + n].b = if uses & USES_B != 0 then new_ref(moved, start, b) else b
+        if uses >= USES_LIST {
+            move_rest(h, moved, u32(n))
+        }
+        moved[i] = u32(n)
+        n += 1
+    }
+    h.count = u32(n)
+    end_line(h, line.token)
+    assert(h.count <= count + h.room)
+    code.ops.resize(int(first + h.count))
+
+    fn_.first = first
+    fn_.count = h.count
+    fn_.first_slot = h.first_slot
+    fn_.nslots = h.nslots
+    fn_.first_line = first_line
+    fn_.nlines = u32(code.lines.len) - first_line
+    fn_.nextra += u32(code.extra.len) - extra
+}
+
+@noinline fn hoist_function(h: *Hoist, first_loop: u32) {
+    fn_ := h.fn
+    h.notes.clear()
+    h.reads.clear()
+    h.guards.clear()
+    h.unsafe = 0
+    h.start = NO_SLOT
+    h.nslots = fn_.nslots
+    h.room = 0
+    if h.slots.len < fn_.nslots {
+        h.slots.resize(fn_.nslots)
+    }
+
+    h.at = first_loop
+    while h.at != NO_SLOT {
+        h.stamp = fn_.first + h.at + 1
+        h.end = h.ops[h.at].b
+        assert(h.end > h.at)
+        if !holds_read(h) {
+            h.at = next_loop(h, h.end)
+            continue
+        }
+
+        if !(h.unsafe in h.at..h.end) and !calls_unsafe(h) and (h.writes or !h.c.makes_c) and scan_loop(h) {
+            if h.notes.len == 0 {
+                if holds_quote(h) {
+                    return
+                }
+                h.notes.resize(fn_.count)
+            }
+            choose_reads(h)
+        }
+        h.at = next_loop(h, h.at + 1)
+    }
+    if h.start != NO_SLOT {
+        rebuild(h)
+    }
+}
+
+fn hoist_reads(c: *Checker) {
+    h := Hoist.{ .c = c, .code = &c.ir.code }
+    h.structs.resize(c.types.len)
+    h.funcs.resize(c.ir.funcs.len)
+    for f in 0..c.ir.funcs.len {
+        h.fn = &c.ir.funcs[f]
+        h.ops = h.code.ops[h.fn.first..h.fn.first + h.fn.count]
+        if !reads_in_loops(bitcast([*]u8, h.ops[0..].kind), h.fn.count) {
+            continue
+        }
+
+        loop := next_loop(&h, 0)
+        if loop != NO_SLOT and !resizes_list(&h, h.fn) {
+            hoist_function(&h, loop)
+        }
+    }
+
+    h.structs.free()
+    h.funcs.free()
+    h.slots.free()
+    h.open.free()
+    h.regions.free()
+    h.found.free()
+    h.held.free()
+    h.notes.free()
+    h.reads.free()
+    h.guards.free()
+    h.moved.free()
+}

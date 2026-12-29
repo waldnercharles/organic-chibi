@@ -7969,6 +7969,162 @@ TEST_CASE(math_functions)
     return true;
 }
 
+static const char *const LOOP_READ_NAMES[] = {
+    "lr0", "lr1", "lr2", "lr3", "lr4", "lr5", "lr6", "lr7", "lr8", "lr9",
+    "lr10", "lr11", "lr12", "lr13", "lr14",
+};
+
+static const CallCase LOOP_READ_CASES[] = {
+    { "lr0", 3, 1, 271451444, 0 },
+    { "lr0", 5, -3, -895013952, 0 },
+    { "lr0", -3, 12, 3481686480, 0 },
+    { "lr0", 0, 3, 864504930, 0 },
+    { "lr0", 1, 2, 570433384, 0 },
+    { "lr0", 0, 0, -2978526, 0 },
+    { "lr1", 3, 1, 871822, 0 },
+    { "lr1", 5, -3, 742936, 0 },
+    { "lr1", -3, 12, 1182921, 0 },
+    { "lr1", 0, 3, 762915, 0 },
+    { "lr1", 1, 2, 774031, 0 },
+    { "lr1", 0, 0, 536238, 0 },
+    { "lr2", 3, 1, 54520368571166977, 0 },
+    { "lr2", 5, -3, 90199708953247045, 0 },
+    { "lr2", -3, 12, -52660703717651352, 0 },
+    { "lr2", 0, 3, 429153427734375, 0 },
+    { "lr2", 1, 2, 18411874761352534, 0 },
+    { "lr2", 0, 0, 0, 0 },
+    { "lr3", 3, 1, 8608, 0 },
+    { "lr3", 5, -3, 605, 0 },
+    { "lr3", -3, 12, 605, 0 },
+    { "lr3", 0, 3, 605, 0 },
+    { "lr3", 1, 2, 13606, 0 },
+    { "lr3", 0, 0, 605, 0 },
+    { "lr4", 3, 1, 0, TRAP_BOUNDS },
+    { "lr4", 5, -3, 0, 0 },
+    { "lr4", -3, 12, 0, TRAP_BOUNDS },
+    { "lr4", 0, 3, 14, 0 },
+    { "lr4", 1, 2, 11, 0 },
+    { "lr4", 0, 0, 0, 0 },
+    { "lr5", 3, 1, 0, TRAP_BOUNDS },
+    { "lr5", 5, -3, 0, TRAP_ASSERT },
+    { "lr5", -3, 12, 0, TRAP_BOUNDS },
+    { "lr5", 0, 3, 6, 0 },
+    { "lr5", 1, 2, 0, TRAP_BOUNDS },
+    { "lr5", 0, 0, 0, TRAP_ASSERT },
+    { "lr6", 3, 1, 30468, 0 },
+    { "lr6", 5, -3, 29604, 0 },
+    { "lr6", -3, 12, 32644, 0 },
+    { "lr6", 0, 3, 30100, 0 },
+    { "lr6", 1, 2, 30084, 0 },
+    { "lr6", 0, 0, 28852, 0 },
+    { "lr7", 3, 1, 372027, 0 },
+    { "lr7", 5, -3, 308357, 0 },
+    { "lr7", -3, 12, 547053, 0 },
+    { "lr7", 0, 3, 403596, 0 },
+    { "lr7", 1, 2, 387745, 0 },
+    { "lr7", 0, 0, 355644, 0 },
+    { "lr8", 3, 1, 2254, 0 },
+    { "lr8", 5, -3, 2034, 0 },
+    { "lr8", -3, 12, 2811, 0 },
+    { "lr8", 0, 3, 2172, 0 },
+    { "lr8", 1, 2, 2165, 0 },
+    { "lr8", 0, 0, 1863, 0 },
+    { "lr9", 3, 1, 1703070, 0 },
+    { "lr9", 5, -3, 2493342, 0 },
+    { "lr9", -3, 12, -670112, 0 },
+    { "lr9", 0, 3, 508198, 0 },
+    { "lr9", 1, 2, 905700, 0 },
+    { "lr9", 0, 0, 501100, 0 },
+    { "lr10", 3, 1, 3601849414666, 0 },
+    { "lr10", 5, -3, 3573095699190, 0 },
+    { "lr10", -3, 12, 3679653585954, 0 },
+    { "lr10", 0, 3, 3611152087320, 0 },
+    { "lr10", 1, 2, 3605232204722, 0 },
+    { "lr10", 0, 0, 3585781161900, 0 },
+    { "lr11", 3, 1, 0, 0 },
+    { "lr11", 5, -3, 0, TRAP_BOUNDS },
+    { "lr11", -3, 12, 0, 0 },
+    { "lr11", 0, 3, 0, TRAP_BOUNDS },
+    { "lr11", 1, 2, 5, 0 },
+    { "lr11", 0, 0, 30, 0 },
+    { "lr12", 3, 1, 1719, 0 },
+    { "lr12", 5, -3, 1881, 0 },
+    { "lr12", -3, 12, -13752, 0 },
+    { "lr12", 0, 3, 6174, 0 },
+    { "lr12", 1, 2, 1557, 0 },
+    { "lr12", 0, 0, 1476, 0 },
+    { "lr13", 3, 1, 1559, 0 },
+    { "lr13", 5, -3, 1802, 0 },
+    { "lr13", -3, 12, 1802, 0 },
+    { "lr13", 0, 3, 1667, 0 },
+    { "lr13", 1, 2, 1748, 0 },
+    { "lr13", 0, 0, 704, 0 },
+    { "lr14", 3, 1, 525, 0 },
+    { "lr14", 5, -3, 290, 0 },
+    { "lr14", -3, 12, -174, 0 },
+    { "lr14", 0, 3, 0, 0 },
+    { "lr14", 1, 2, 94, 0 },
+    { "lr14", 0, 0, 0, 0 },
+};
+
+TEST_CASE(loop_reads)
+{
+    Program p;
+    REQUIRE(build(&p, LOOP_READS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof LOOP_READ_CASES / sizeof LOOP_READ_CASES[0]; i++) {
+        const CallCase t = LOOP_READ_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, LOOP_READ_NAMES, sizeof LOOP_READ_NAMES / sizeof LOOP_READ_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
+TEST_CASE(many_loop_reads)
+{
+    enum {
+        COLUMNS = 70,
+    };
+    char text[16384];
+    size_t cap = sizeof text;
+    size_t len = (size_t)snprintf(text, cap, "struct Row {\n");
+    for (int k = 0; k < COLUMNS; k++) {
+        len += (size_t)snprintf(text + len, cap - len, "    c%d: int,\n", k);
+    }
+    len += (size_t)snprintf(
+        text + len, cap - len,
+        "}\n\nstruct Table {\n    rows: @soa []Row,\n}\n\nstruct Holder {\n    table: *Table,\n}\n\n"
+        "fn many(n: int, b: int) -> int {\n    rows: @soa [12]Row\n    for i in 0..12 {\n"
+    );
+    for (int k = 0; k < COLUMNS; k++) {
+        len += (size_t)snprintf(text + len, cap - len, "        rows[i].c%d = i *%% b + %d\n", k, k);
+    }
+    len += (size_t)snprintf(text + len, cap - len, "    }\n    t := Table.{ .rows = rows[0..] }\n    h := Holder.{ .table = &t }\n    p := &h\n    sum := 0\n    for i in 0..n {\n        q := p.table\n");
+    for (int k = 0; k < COLUMNS; k++) {
+        len += (size_t)snprintf(text + len, cap - len, "        sum = sum +%% q.rows[i].c%d\n", k);
+    }
+    len += (size_t)snprintf(text + len, cap - len, "    }\n    return sum\n}\n");
+    assert(len < cap);
+
+    static const char *const NAMES[] = { "many" };
+    Program p;
+    REQUIRE(build(&p, text));
+    catch_traps();
+    int64_t got = 0;
+    REQUIRE(call_i2((I2 *)fn(&p, "many"), 11, 3, &got) == 0);
+    REQUIRE(got == 3 * COLUMNS * 55 + 11 * (COLUMNS * (COLUMNS - 1) / 2));
+    REQUIRE(call_i2((I2 *)fn(&p, "many"), 13, 3, &got) == TRAP_BOUNDS);
+    REQUIRE(agree_on_grid(&p, NAMES, 1));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -8818,6 +8974,8 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(checked_places);
     RUN_TEST_CASE(lane_operators);
     RUN_TEST_CASE(math_functions);
+    RUN_TEST_CASE(loop_reads);
+    RUN_TEST_CASE(many_loop_reads);
 }
 
 #else

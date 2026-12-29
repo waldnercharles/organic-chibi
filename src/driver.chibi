@@ -26,6 +26,7 @@ struct Program {
     checked: bool,
     release_fast: bool,
     layouts: bool,
+    makes_c: bool,
     header: CFile,
 }
 
@@ -245,6 +246,7 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
     }
     p.c.release_fast = p.release_fast
     p.c.check_imports = p.layouts
+    p.c.makes_c = p.makes_c
     check_package(&p.c)
     if p.c.diags.len != 0 {
         write_diagnostics(err, &p.c)
@@ -422,6 +424,7 @@ fn write_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, command:
     p.target = o.target
     p.release_fast = o.release_fast
     p.layouts = o.layouts
+    p.makes_c = true
     if command == .header {
         ok = ok and read_headers(err, &p, &o)
     } else {
@@ -597,6 +600,7 @@ fn run_program(err: *Writer, argc: i32, argv: [*][*]u8) -> i32 {
     p.target = nil
     p.release_fast = false
     p.layouts = false
+    p.makes_c = false
     main: u32 = 0
     if check_program(err, &p, argv + 2, 1) {
         main = main_of(err, &p)

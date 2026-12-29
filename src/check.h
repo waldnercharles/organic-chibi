@@ -901,6 +901,7 @@ typedef struct
     GROWABLE(LanePick) picks;
     u32 c_math;
     u64 made_math;
+    bool makes_c;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

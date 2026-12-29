@@ -280,6 +280,14 @@ fn assign_op_table() -> [NodeKind]NodeKind {
     return ops
 }
 
+fn ir_uses_table() -> [IrKind]u8 {
+    uses: [IrKind]u8
+    for row, i in IR_ROWS {
+        uses[IrKind(u8(i))] = row.uses
+    }
+    return uses
+}
+
 fn fixed_ir_table() -> [IrKind]u8 {
     fixed: [IrKind]u8
     for row, i in IR_ROWS {
@@ -439,6 +447,7 @@ const operator_classes := node_column_table(.op_class)
 const binary_irs := binary_ir_table()
 const exact_ops := node_column_table(.exact)
 const assign_ops := assign_op_table()
+const ir_uses := ir_uses_table()
 const fixed_irs := fixed_ir_table()
 const wrapping_irs := wrapping_ir_table()
 const fixed_kinds := fixed_kind_table()

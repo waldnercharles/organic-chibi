@@ -177,7 +177,7 @@ fn exact_count(c: *Checker, count: u64) -> Operand {
 
 @inline fn open_count(c: *Checker, node: u32, count: Operand) -> CountLoop {
     index := count_from(c, node, Operand.{ .type = .i64, .ref = EXACT_ZERO })
-    start := check_emit(c, .loop)
+    start := check_emit(c, .loop, .none, c.body.depth)
     c.body.depth += 1
     emit(c, .if, .none, check_emit(c, .lt, .i64, value_of(load_local(c, index)), operand_ir(c, held(c, count))))
     return CountLoop.{ .index = index, .start = start }
@@ -187,8 +187,7 @@ fn close_count(c: *Checker, loop: CountLoop) {
     step_index(c, loop.index, .add_wrap)
     emit(c, .repeat, .none, loop.start)
     emit(c, .end)
-    emit(c, .end)
-    c.body.depth -= 1
+    end_loop(c, loop.start)
 }
 
 fn lane_pointer(c: *Checker, elem: TypeId, place: Operand) -> LaneSide {

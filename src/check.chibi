@@ -811,6 +811,7 @@ struct Checker {
     picks: [..]LanePick,
     c_math: u32,
     made_math: u64,
+    makes_c: bool,
 }
 
 struct LineBlock {
@@ -7558,6 +7559,7 @@ fn push_loop(c: *Checker, loop_in: Loop) {
 
 fn begin_loop(c: *Checker) {
     loop := &c.loops[c.loops.len - 1]
+    c.body.code.ops[c.body.first + loop.loop].a = c.body.depth - 1
     loop.start = c.moment
     loop.slots = u32(c.body.code.slots.len) - c.body.first_slot
     loop.outer = c.body.loop
@@ -15477,78 +15479,44 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
         op := from.ops[k]
         kind := op.kind
         type := op.type
-        a := op.a
-        b := op.b
+        uses := ir_uses[kind]
+        a := if uses & (USES_A | USES_TARGET) != 0 then moved(d, shift, op.a) else op.a
+        b := if uses & USES_B != 0 then moved(d, shift, op.b) else op.b
+        if uses & USES_LIST != 0 {
+            n: u32 = if kind == .slice then 3 else 2
+            b = copy_list(c, d, shift, b, n, 0, n)
+        } else if uses & USES_ARGS != 0 {
+            n := code.extra[c.body.first_extra + b]
+            b = copy_list(c, d, shift, b, n + 1 + u32(is_aggregate(c, type)), 1, n + 1)
+        } else if uses & USES_LEAVE != 0 and type != .none {
+            b = if is_pair_type(c, type) then copy_list(c, d, shift, b, 2, 0, 2) else moved(d, shift, b)
+        }
+
         switch kind {
-            .load, .addr => {
+            .load, .addr, .store => {
                 weigh(c, a)
             }
-            .store => {
-                weigh(c, a)
-                b = moved(d, shift, b)
-            }
-            .data, .global, .c_global, .callback, .second, .nop, .case => {}
-            .load_at, .field, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .abs, .sqrt, .floor, .ceil, .trunc, .round, .convert, .narrow, .truncate, .bitcast, .check_align, .check_nil, .splat, .top_bits, .zero, .prefetch, .drop, .assert, .assume => {
-                a = moved(d, shift, a)
-            }
-            .index, .add, .sub, .mul, .div, .rem, .add_wrap, .sub_wrap, .mul_wrap, .shl, .shr, .and, .or, .xor, .min, .max, .eq, .ne, .lt, .le, .gt, .ge, .add_overflows, .sub_overflows, .mul_overflows, .lookup, .store_at, .copy => {
-                a = moved(d, shift, a)
-                b = moved(d, shift, b)
-            }
-            .index_len, .slice_from, .store_pair => {
-                a = moved(d, shift, a)
-                b = copy_list(c, d, shift, b, 2, 0, 2)
-            }
-            .slice => {
-                a = moved(d, shift, a)
-                b = copy_list(c, d, shift, b, 3, 0, 3)
-            }
-            .call, .call_c, .call_value => {
-                n := code.extra[c.body.first_extra + b]
-                if kind == .call_value {
-                    a = moved(d, shift, a)
-                }
-                b = copy_list(c, d, shift, b, n + 1 + u32(is_aggregate(c, type)), 1, n + 1)
-            }
-            .block => {
+            .block, .if, .switch => {
                 openers[depth] = kind
                 depth += 1
             }
             .loop => {
+                a = c.body.depth
+                b = moved(d, shift, b)
                 openers[depth] = kind
                 depth += 1
                 c.body.depth += 1
             }
-            .if, .switch => {
-                a = moved(d, shift, a)
-                openers[depth] = kind
-                depth += 1
-            }
-            .else => {
-                if type != .none and openers[depth - 1] == .if {
+            .else, .end => {
+                opener := openers[depth - 1]
+                if type != .none and opener == .if {
                     a = moved(d, shift, a)
                     b = if is_pair_type(c, type) then moved(d, shift, b) else b
                 }
-            }
-            .end => {
-                depth -= 1
-                c.body.depth -= u32(openers[depth] == .loop)
-                if type != .none and openers[depth] == .if {
-                    a = moved(d, shift, a)
-                    b = if is_pair_type(c, type) then moved(d, shift, b) else b
+                if kind == .end {
+                    depth -= 1
+                    c.body.depth -= u32(opener == .loop)
                 }
-            }
-            .exit => {
-                a = moved(d, shift, a)
-                if type != .none {
-                    b = if is_pair_type(c, type) then copy_list(c, d, shift, b, 2, 0, 2) else moved(d, shift, b)
-                }
-            }
-            .repeat => {
-                a = moved(d, shift, a)
-            }
-            .ret => {
-                assert(false)
             }
             .quote => {
                 if a in .{QUOTE_VALUE, QUOTE_PART} {
@@ -15567,6 +15535,9 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
                 if NameId(a) != .ident {
                     b = copy_list(c, d, shift, b, meta_words(NameId(a)), 0, meta_operands(NameId(a)))
                 }
+            }
+            _ => {
+                assert(kind != .ret)
             }
         }
         emit(c, kind, type, a, b)
@@ -16916,6 +16887,12 @@ fn close_if(c: *Checker, token: u32) {
     settle_join(c, loop.loop, loop.facts, loop.paths)
 }
 
+@noinline fn end_loop(c: *Checker, loop: u32) {
+    end := check_emit(c, .end)
+    c.body.code.ops[c.body.first + loop].b = end
+    c.body.depth -= 1
+}
+
 fn close_while(c: *Checker, token: u32) {
     m := c.stack.len - 4
     assert(c.stack[m].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.while_start)))
@@ -16928,8 +16905,7 @@ fn close_while(c: *Checker, token: u32) {
     }
     emit(c, .repeat, .none, loop.loop)
     emit(c, .end)
-    emit(c, .end)
-    c.body.depth -= 1
+    end_loop(c, loop.loop)
     c.body.loop = loop.outer
     if loop.nentered != 0 {
         leave_entered(c, loop.start, loop.entered, loop.nentered, true)
@@ -17303,8 +17279,7 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
         emit(c, .repeat, .none, loop.loop)
     }
     emit(c, .end)
-    emit(c, .end)
-    c.body.depth -= 1
+    end_loop(c, loop.loop)
     c.body.loop = loop.outer
     if loop.nentered != 0 {
         leave_entered(c, loop.start, loop.entered, loop.nentered, false)
@@ -23299,6 +23274,9 @@ export fn check_package(c: *Checker) {
         shorten_repeats(c)
     } else if c.diags.len == 0 and c.unexplained != 0 {
         report(c, u32(c.unexplained >> 32), u32(c.unexplained & 0xFFFFFFFF) - 1, .lost_error)
+    }
+    if c.diags.len == 0 {
+        hoist_reads(c)
     }
 }
 

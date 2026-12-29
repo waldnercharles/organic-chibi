@@ -1,6 +1,6 @@
 # Vector math for games, and loops without overlap checks
 
-Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of numbers (section 3, option C), since later that day only on structs with fields named `x y z w` or `r g b a`, and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Float arrays in vector registers, with `simd.lt` and its siblings and `simd.select`, aren't built, and section 10 recommends to leave them out for now. Section 2 holds the measurements, which changed what this step should be.
+Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of numbers (section 3, option C), since later that day only on structs with fields named `x y z w` or `r g b a`, and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Loops that reach an array through a pointer got faster on 2026-12-29 (section 11). Float arrays in vector registers, with `simd.lt` and its siblings and `simd.select`, come next (section 10). Section 2 holds the measurements, which changed what this step should be.
 
 ## 1. What is decided, and what works today
 
@@ -181,9 +181,9 @@ Section 9 has the rules as built.
 - The checks cost up to 9 ns before a loop. In the worst case tried, 4 rows with 14 written fields, the loop takes 30 ns in place of 10; from about 12 rows on it gains. The film pass of section 2 and the compiler's own C come out the same with and without the flag.
 - GCC doesn't take this setting in a pragma, so whoever compiles the output of `chibi c` with GCC passes the flag there.
 
-**Hole: a loop that reaches its array through a pointer.** With `w: *World`, `for i in 0..w.parts.len { w.parts[i].x += w.parts[i].vx * dt }` and the other five fields take 1.5 ns per particle with both compilers, and 4.0 in `chibi run`. For all the C compiler knows, each write may change the pointers inside `w`, so it reads them again for every particle. A slice taken before the loop, `ps := w.parts[0..]`, or a parameter `ps: @soa []Particle`, gives 0.28, and 2.9 in `chibi run`.
+**A loop that reaches its array through a pointer** was slow until 2026-12-29. With `w: *World`, `for i in 0..w.parts.len { w.parts[i].x += w.parts[i].vx * dt }` and the other five fields took 1.46 ns per particle with GCC, 0.94 with clang and 3.98 in `chibi run`. For all the C compiler knows, each write may change the pointers inside `w`, so it read them again for every particle. chibi now reads them once, before the loop (section 11). The loop takes 0.25, 0.29 and 1.95 ns, as if a slice had been taken first with `ps := w.parts[0..]`.
 
-C written by hand takes 0.27 ns in the first form, because C assumes that writing a `float` never changes a pointer. With `-fno-strict-aliasing`, which turns that rule off, it takes 1.55. The rule makes some allocators and other code that reuses memory undefined behavior, and by posts in their forums [Rust](https://users.rust-lang.org/t/are-there-type-based-strict-aliasing-rules-that-unsafe-code-must-follow/71328), [Zig](https://ziggit.dev/t/zig-compilers-behavior-in-regards-to-strict-aliasing/8659) and [Odin](https://forum.odin-lang.org/t/is-type-punning-safe-in-odin/2093) do without it, as chibi does. chibi could get the speed another way: read such pointers once, before a loop that has no calls and writes no pointers. That isn't built.
+C written by hand takes 0.27 ns without that, because C assumes that writing a `float` never changes a pointer. With `-fno-strict-aliasing`, which turns that rule off, it takes 1.55. The rule makes some allocators and other code that reuses memory undefined behavior, and by posts in their forums [Rust](https://users.rust-lang.org/t/are-there-type-based-strict-aliasing-rules-that-unsafe-code-must-follow/71328), [Zig](https://ziggit.dev/t/zig-compilers-behavior-in-regards-to-strict-aliasing/8659) and [Odin](https://forum.odin-lang.org/t/is-type-punning-safe-in-odin/2093) do without it. So does chibi, but for the pointers that such a loop reads.
 
 Odin has `#no_alias` for parameters. GitHub's search finds it in four files of its library: three in the runtime, on the header of a map or a dynamic array ([core_builtin.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/core_builtin.odin), [core_builtin_soa.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/core_builtin_soa.odin), [dynamic_map_internal.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/dynamic_map_internal.odin)), and one Linux call. Its math and image packages do without.
 
@@ -325,9 +325,52 @@ The roadmap still had `[4]f32`, `[2]f64`, `[16]f32` and `[8]f64` as values in on
 
 The C compilers already put these loops into vector registers, and section 2.3 found that lanes written by hand gain 2% to 9% over the best plain loop. So built programs would gain nothing, and `chibi run` would run `[4]f32` math 1.2 to 1.7 times as fast; `[2]f32` and `[3]f32` positions don't fill a register. A choice per pixel doesn't need `simd.select` either: written as values, `zs[i] = if near then z else zs[i]`, a depth test takes 0.15 ns per pixel with clang and 0.20 with GCC, and 0.39 and 0.42 with an `if` around the writes.
 
-**I recommend to leave this out until a program needs it.** It would add four types and about 20 operations to the interpreter, the C backend and both development backends.
+I recommended to leave this out until a program needs it, since it adds four types and about 20 operations to the interpreter, the C backend and both development backends. Owner, 2026-12-28: "I feel like we should fix this. 1.2 to 1.7 times as fast seems worth it." So it is the next step.
 
-## 11. Not verified
+## 11. Loops that reach an array through a pointer, as built 2026-12-29
+
+With `w: *World`, `for i in 0..w.xs.len { w.xs[i] += w.vs[i] * dt }` reads the pointer and the length of both slices again in every round. A C compiler can't move those reads in front of the loop: for all it knows, the write to `w.xs[i]` changes them. `src/loops.chibi` now moves them, for C builds and for `chibi run`. Nanoseconds per round, before → after, over 1,000 elements:
+
+| Loop | GCC | clang | GCC, checked | clang, checked | `chibi run` |
+|---|---|---|---|---|---|
+| `w.xs[i] += w.vs[i] * dt`, slices or lists | 0.29 → 0.07 | 0.30 → 0.06 | 0.37 → 0.30 | 0.39 → 0.06 | 0.58 → 0.39 |
+| `w.parts[i].x += w.parts[i].vx * dt` and two more, `@soa` | 0.86 → 0.15 | 0.89 → 0.15 | 0.98 → 0.57 | 1.03 → 0.15 | 1.91 → 0.96 |
+| the same, a list of structs | 0.82 → 0.52 | 0.83 → 0.43 | 0.91 → 0.57 | 0.92 → 0.43 | 1.54 → 1.18 |
+| `if w.alive[i] { w.xs[i] += … }` | 0.36 → 0.26 | 0.39 → 0.21 | 0.45 → 0.32 | 0.42 → 0.26 | 0.51 → 0.39 |
+| `w.xs[i] += ease(w.vs[i]) * dt`, a function of the program | 0.57 → 0.15 | 0.39 → 0.10 | 0.47 → 0.35 | 0.40 → 0.10 | 1.34 → 1.15 |
+| `w.xs[i] += sqrt(w.vs[i]) * dt` | 0.85 → 0.21 | 0.85 → 0.22 | 0.86 → 0.33 | 0.86 → 0.22 | 0.88 → 0.86 |
+| `w.pixels[y * wide + x] = c`, `wide` a local | 0.30 → 0.04 | 0.11 → 0.03 | 0.23 → 0.25 | 0.23 → 0.22 | 0.38 → 0.37 |
+
+Taking the slices first by hand, `xs := w.xs`, gives the same times.
+
+**The rule.** A loop reads each pointer, slice and list length that it reaches through a pointer or a global once, before its first round, if nothing in the loop can assign one:
+- It assigns only numbers, `bool`s, enums, and structs and arrays of those. Local pointers don't count, unless the program takes their address.
+- It calls only math functions and chibi functions of up to 64 operations that keep to the same rule.
+
+A read moves only if it was going to happen, or can't go wrong:
+- A loop of no rounds reads nothing. `for i in 0..n { w.level.tiles[i] = 0 }` becomes the test `0 < n`, the reads and then the loop.
+- A pointer that is read only in an `if`, or after a `break`, `continue` or `return`, moves only if the loop, or the few lines before it, use the struct that holds it in any case.
+- A read that can trap, as `w.rows[r].cells` does for a wrong `r`, stays behind an `assert` of the program that comes first.
+
+**What a program can notice.** Without casts nothing, but for one case with a union:
+- **A union** of a number and a pointer, where the loop writes the number and reads the pointer through a `**T` that points at it. `u.ptr` itself is read in every round.
+- **A cast:** a loop that overwrites the bytes of a slice or a pointer through a `[*]u8` made by `bitcast` sees the old one until it ends, the same in every build.
+- **A pointer to part of a struct:** a loop that uses one field of `*T` for certain may read the pointers of the whole `T` early, so a `*T` has to point at a whole `T`.
+- **Another thread:** a loop that waits for another thread to change a pointer never sees the change. In C builds that was so before, since C compilers move such reads as well.
+
+**Holes:**
+- Numbers are still read in every round, because the loop writes numbers. `w.pixels[y * w.w + x] = c` takes 0.24 ns with GCC and 0.19 with clang, and 0.04 and 0.03 if `wide := w.w` comes first.
+- A loop that assigns a pointer, pushes to a list, or calls a C function or a larger function stays as it was. A slice taken before the loop, `ps := w.parts[0..]`, is still the way there.
+- A loop moves at most 64 reads, each of up to 64 operations.
+- When an index is wrong, the trap may name a later line of the loop that uses the same element: the `p.vals[i]` after `p := &w.parts[k]`, for a wrong `k`.
+
+**Cost.** The checker runs the pass once, after everything else. It skips each function whose loops read no pointer after a glance at its operations, 16 at a time, so the benchmark's programs, which have a loop every 14 lines and no pointers, check in the same time as before. Compiling the compiler to C takes 0.9% more instructions (371.5 → 374.9 million) and 2% more cycles. The pass changes 171 loops in 142 of its functions, 17 loops of cel-shooter and 24 of its drawing tool. Loops that write no memory and call nothing are left to the C compiler, which moves such reads itself. Programs of 40,000 loops, fields or nested structs compile in under 0.2 s.
+
+**Prior art.** Go's compiler has the same rule and no other about types: "Pointers and non-pointers are disjoint" ([rewrite.go](https://github.com/golang/go/blob/master/src/cmd/compile/internal/ssa/rewrite.go), read 2026-12-29), so storing an `int` never forces it to load a pointer again. C's rule is wider, but doesn't help a loop that writes bytes: [GCC's manual](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html) says "A character type may alias any other type".
+
+**Checks.** 1,000 random programs with loops over lists, `@soa` arrays, structs and functions give the same results as with the compiler before, in `chibi run` and in C with GCC and clang, checked and in release-fast, and 1,000 programs with wrong indexes and asserts trap where they did, but for the line named above. The tests find all 32 mistakes planted in the pass.
+
+## 12. Not verified
 
 - How often Zig's own library uses `noalias`: the copy at hand holds only part of it.
 - GCC's manual advises against its `optimize` attribute outside debugging, and the pragma works by the same mechanism. Checked instead: GCC 16.2.1 gives the same 1,328,434 bytes of code for the compiler's own C with the pragma as with the flags, and with it as the programs' compiler the test suite passes, apart from one test whose own C headers only clang reads. GCC 13.3, Ubuntu 24.04's, was tried on the film pass and two small programs.

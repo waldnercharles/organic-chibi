@@ -18,7 +18,7 @@ typedef struct
 } Case;
 
 static ParsedFile *
-check_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n, u32 entry, bool release_fast, const u32 *target)
+check_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n, u32 entry, bool release_fast, const u32 *target, bool makes_c)
 {
     size_t total = 0;
     for (u32 i = 0; i < n; i++) {
@@ -49,6 +49,7 @@ check_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n
 
     check_init(c, &lx->names, files, n);
     c->release_fast = release_fast;
+    c->makes_c = makes_c;
     if (target) {
         memcpy(c->target, target, sizeof c->target);
     }
@@ -62,7 +63,7 @@ check_files(const char *const *texts, u32 n, u32 entry, bool ir, bool release_fa
     Arena arena = { 0 };
     Lexer lx;
     Checker c;
-    ParsedFile *files = check_texts(&c, &arena, &lx, texts, n, entry, release_fast, target);
+    ParsedFile *files = check_texts(&c, &arena, &lx, texts, n, entry, release_fast, target, false);
 
     char *got = NULL;
     size_t got_len = 0;
@@ -18165,7 +18166,7 @@ TEST_CASE(variadic_promotions)
     Arena arena = { 0 };
     Lexer lx;
     Checker c;
-    ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL);
+    ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, false);
 
     const IrCode *code = &c.ir.code;
     const IrFunc *f = &c.ir.funcs.ptr[0];
@@ -18204,7 +18205,7 @@ TEST_CASE(callback_list)
     Arena arena = { 0 };
     Lexer lx;
     Checker c;
-    ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL);
+    ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, false);
 
     const IrCode *code = &c.ir.code;
     const IrFunc *f = &c.ir.funcs.ptr[1];
@@ -18244,7 +18245,7 @@ TEST_CASE(export_list)
     Arena arena = { 0 };
     Lexer lx;
     Checker c;
-    ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL);
+    ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, false);
 
     const IrCode *code = &c.ir.code;
     const IrFunc *f = &c.ir.funcs.ptr[3];
@@ -19568,7 +19569,7 @@ checks_in_any_order(const char *text)
         Arena arena = { 0 };
         Lexer lx;
         Checker c;
-        ParsedFile *files = check_texts(&c, &arena, &lx, (const char *const *)&src, 1, 1, false, NULL);
+        ParsedFile *files = check_texts(&c, &arena, &lx, (const char *const *)&src, 1, 1, false, NULL, false);
 
         ok = c.diags.len == 0;
         if (!ok) {
@@ -19827,7 +19828,7 @@ static bool
 load_program(Program *p, const char *text, bool release_fast)
 {
     *p = (Program){ 0 };
-    p->files = check_texts(&p->c, &p->arena, &p->lx, &text, 1, 1, release_fast, NULL);
+    p->files = check_texts(&p->c, &p->arena, &p->lx, &text, 1, 1, release_fast, NULL, false);
     check_print_diagnostics(stderr, &p->c);
     if (p->c.diags.len) {
         return false;
@@ -22548,6 +22549,483 @@ TEST_CASE(math_calls)
     return true;
 }
 
+static const Case LOOP_BODIES[] = {
+    { "struct Body { x: f32, vx: f32 }\n"
+      "struct World { bodies: []Body, limit: int }\n"
+      "fn move(w: *World) {\n"
+      "    for i in 0..w.bodies.len {\n"
+      "        w.bodies[i].x += w.bodies[i].vx\n"
+      "    }\n"
+      "}\n",
+      "fn move(w: *World) -> void\n"
+      "    slots: w: *World, i: int, $2: int, $3: *f32, $4: []Body, $5: int\n"
+      "    %0 = load *World w\n"
+      "    %1 = field *[]Body %0, .bodies\n"
+      "    %2 = load-at []Body %1\n"
+      "    %3 = second int\n"
+      "    drop %2\n"
+      "    store int i, 0\n"
+      "    store int $2, %3\n"
+      "    %7 = load *World w\n"
+      "    %8 = field *[]Body %7, .bodies\n"
+      "    %9 = load-at []Body %8\n"
+      "    %10 = second int\n"
+      "    store []Body $4, %9\n"
+      "    store int $5, %10\n"
+      "    loop @13\n"
+      "        %14 = load int i\n"
+      "        %15 = load int $2\n"
+      "        %16 = lt int %14, %15\n"
+      "        if @17 %16\n"
+      "            block @18\n"
+      "                %19 = load []Body $4\n"
+      "                %20 = load int $5\n"
+      "                %21 = load int i\n"
+      "                %22 = index-len *Body %19, %20, %21\n"
+      "                %23 = field *f32 %22, .x\n"
+      "                %24 = load []Body $4\n"
+      "                %25 = load int $5\n"
+      "                %26 = load int i\n"
+      "                %27 = index-len *Body %24, %25, %26\n"
+      "                %28 = field *f32 %27, .vx\n"
+      "                %29 = load-at f32 %28\n"
+      "                store *f32 $3, %23\n"
+      "                %31 = load *f32 $3\n"
+      "                %32 = load-at f32 %31\n"
+      "                %33 = add f32 %32, %29\n"
+      "                %34 = load *f32 $3\n"
+      "                store-at f32 %34, %33\n"
+      "            end\n"
+      "            %37 = load int i\n"
+      "            %38 = add-wrap int %37, 1\n"
+      "            store int i, %38\n"
+      "            repeat @13\n"
+      "        end\n"
+      "    end\n"
+      "    ret void\n" },
+    { "struct World { bodies: []int, limit: int }\n"
+      "fn clear(w: *World, n: int) {\n"
+      "    for i in 0..n {\n"
+      "        w.bodies[i] = w.limit\n"
+      "    }\n"
+      "}\n",
+      "fn clear(w: *World, n: int) -> void\n"
+      "    slots: w: *World, n: int, i: int, $3: int, $4: []int, $5: int\n"
+      "    %0 = load int n\n"
+      "    store int i, 0\n"
+      "    store int $3, %0\n"
+      "    %3 = load int i\n"
+      "    %4 = load int $3\n"
+      "    %5 = lt int %3, %4\n"
+      "    if @6 %5\n"
+      "        %7 = load *World w\n"
+      "        %8 = field *[]int %7, .bodies\n"
+      "        %9 = load-at []int %8\n"
+      "        %10 = second int\n"
+      "        store []int $4, %9\n"
+      "        store int $5, %10\n"
+      "        loop @13\n"
+      "            %14 = load int i\n"
+      "            %15 = load int $3\n"
+      "            %16 = lt int %14, %15\n"
+      "            if @17 %16\n"
+      "                block @18\n"
+      "                    %19 = load []int $4\n"
+      "                    %20 = load int $5\n"
+      "                    %21 = load int i\n"
+      "                    %22 = index-len *int %19, %20, %21\n"
+      "                    %23 = load *World w\n"
+      "                    %24 = field *int %23, .limit\n"
+      "                    %25 = load-at int %24\n"
+      "                    store-at int %22, %25\n"
+      "                end\n"
+      "                %28 = load int i\n"
+      "                %29 = add-wrap int %28, 1\n"
+      "                store int i, %29\n"
+      "                repeat @13\n"
+      "            end\n"
+      "        end\n"
+      "    end\n"
+      "    ret void\n" },
+    { "struct Tiles { cells: []int }\n"
+      "struct World { tiles: *Tiles }\n"
+      "fn count(w: *World, n: int) -> int {\n"
+      "    sum := 0\n"
+      "    for i in 0..n {\n"
+      "        t := w.tiles\n"
+      "        sum += t.cells[i]\n"
+      "    }\n"
+      "    return sum\n"
+      "}\n",
+      "fn count(w: *World, n: int) -> int\n"
+      "    slots: w: *World, n: int, sum: int, i: int, $4: int, t: *Tiles, $6: *Tiles, $7: []int, $8: int\n"
+      "    store int sum, 0\n"
+      "    %1 = load int n\n"
+      "    store int i, 0\n"
+      "    store int $4, %1\n"
+      "    %4 = load int i\n"
+      "    %5 = load int $4\n"
+      "    %6 = lt int %4, %5\n"
+      "    if @7 %6\n"
+      "        %8 = load *World w\n"
+      "        %9 = field **Tiles %8, .tiles\n"
+      "        %10 = load-at *Tiles %9\n"
+      "        store *Tiles $6, %10\n"
+      "        %12 = load *Tiles $6\n"
+      "        %13 = field *[]int %12, .cells\n"
+      "        %14 = load-at []int %13\n"
+      "        %15 = second int\n"
+      "        store []int $7, %14\n"
+      "        store int $8, %15\n"
+      "        loop @18\n"
+      "            %19 = load int i\n"
+      "            %20 = load int $4\n"
+      "            %21 = lt int %19, %20\n"
+      "            if @22 %21\n"
+      "                block @23\n"
+      "                    %24 = load *Tiles $6\n"
+      "                    store *Tiles t, %24\n"
+      "                    %26 = load []int $7\n"
+      "                    %27 = load int $8\n"
+      "                    %28 = load int i\n"
+      "                    %29 = index-len *int %26, %27, %28\n"
+      "                    %30 = load-at int %29\n"
+      "                    %31 = load int sum\n"
+      "                    %32 = add int %31, %30\n"
+      "                    store int sum, %32\n"
+      "                end\n"
+      "                %35 = load int i\n"
+      "                %36 = add-wrap int %35, 1\n"
+      "                store int i, %36\n"
+      "                repeat @18\n"
+      "            end\n"
+      "        end\n"
+      "    end\n"
+      "    %42 = load int sum\n"
+      "    ret int %42\n" },
+    { "struct Grid { rows: [][]f32 }\n"
+      "fn scale(g: *Grid, by: f32) {\n"
+      "    for r in 0..g.rows.len {\n"
+      "        for i in 0..g.rows[r].len {\n"
+      "            g.rows[r][i] *= by\n"
+      "        }\n"
+      "    }\n"
+      "}\n",
+      "fn scale(g: *Grid, by: f32) -> void\n"
+      "    slots: g: *Grid, by: f32, r: int, $3: int, i: int, $5: int, $6: *f32, $7: [][]f32, $8: int, $9: []f32, $10: int\n"
+      "    %0 = load *Grid g\n"
+      "    %1 = field *[][]f32 %0, .rows\n"
+      "    %2 = load-at [][]f32 %1\n"
+      "    %3 = second int\n"
+      "    drop %2\n"
+      "    store int r, 0\n"
+      "    store int $3, %3\n"
+      "    %7 = load *Grid g\n"
+      "    %8 = field *[][]f32 %7, .rows\n"
+      "    %9 = load-at [][]f32 %8\n"
+      "    %10 = second int\n"
+      "    store [][]f32 $7, %9\n"
+      "    store int $8, %10\n"
+      "    loop @13\n"
+      "        %14 = load int r\n"
+      "        %15 = load int $3\n"
+      "        %16 = lt int %14, %15\n"
+      "        if @17 %16\n"
+      "            block @18\n"
+      "                %19 = load [][]f32 $7\n"
+      "                %20 = load int $8\n"
+      "                %21 = load int r\n"
+      "                %22 = index-len *[]f32 %19, %20, %21\n"
+      "                %23 = load-at []f32 %22\n"
+      "                %24 = second int\n"
+      "                drop %23\n"
+      "                store int i, 0\n"
+      "                store int $5, %24\n"
+      "                %28 = load int i\n"
+      "                %29 = load int $5\n"
+      "                %30 = lt int %28, %29\n"
+      "                if @31 %30\n"
+      "                    %32 = load [][]f32 $7\n"
+      "                    %33 = load int $8\n"
+      "                    %34 = load int r\n"
+      "                    %35 = index-len *[]f32 %32, %33, %34\n"
+      "                    %36 = load-at []f32 %35\n"
+      "                    %37 = second int\n"
+      "                    store []f32 $9, %36\n"
+      "                    store int $10, %37\n"
+      "                    loop @40\n"
+      "                        %41 = load int i\n"
+      "                        %42 = load int $5\n"
+      "                        %43 = lt int %41, %42\n"
+      "                        if @44 %43\n"
+      "                            block @45\n"
+      "                                %46 = load []f32 $9\n"
+      "                                %47 = load int $10\n"
+      "                                %48 = load int i\n"
+      "                                %49 = index-len *f32 %46, %47, %48\n"
+      "                                %50 = load f32 by\n"
+      "                                store *f32 $6, %49\n"
+      "                                %52 = load *f32 $6\n"
+      "                                %53 = load-at f32 %52\n"
+      "                                %54 = mul f32 %53, %50\n"
+      "                                %55 = load *f32 $6\n"
+      "                                store-at f32 %55, %54\n"
+      "                            end\n"
+      "                            %58 = load int i\n"
+      "                            %59 = add-wrap int %58, 1\n"
+      "                            store int i, %59\n"
+      "                            repeat @40\n"
+      "                        end\n"
+      "                    end\n"
+      "                end\n"
+      "            end\n"
+      "            %66 = load int r\n"
+      "            %67 = add-wrap int %66, 1\n"
+      "            store int r, %67\n"
+      "            repeat @13\n"
+      "        end\n"
+      "    end\n"
+      "    ret void\n" },
+    { "struct Tiles { cells: []int }\n"
+      "fn mark(on: []bool, t: *Tiles) {\n"
+      "    for i in 0..on.len {\n"
+      "        if on[i] {\n"
+      "            t.cells[i] += 1\n"
+      "        }\n"
+      "    }\n"
+      "}\n",
+      "fn mark(on: []bool, t: *Tiles) -> void\n"
+      "    slots: on: []bool, on.len: int, t: *Tiles, i: int, $4: int, $5: *int\n"
+      "    %0 = load int on.len\n"
+      "    store int i, 0\n"
+      "    store int $4, %0\n"
+      "    loop @3\n"
+      "        %4 = load int i\n"
+      "        %5 = load int $4\n"
+      "        %6 = lt int %4, %5\n"
+      "        if @7 %6\n"
+      "            block @8\n"
+      "                %9 = load int i\n"
+      "                %10 = load []bool on\n"
+      "                %11 = load int on.len\n"
+      "                %12 = index-len *bool %10, %11, %9\n"
+      "                %13 = load-at bool %12\n"
+      "                if @14 %13\n"
+      "                    %15 = load *Tiles t\n"
+      "                    %16 = field *[]int %15, .cells\n"
+      "                    %17 = load-at []int %16\n"
+      "                    %18 = second int\n"
+      "                    %19 = load int i\n"
+      "                    %20 = index-len *int %17, %18, %19\n"
+      "                    store *int $5, %20\n"
+      "                    %22 = load *int $5\n"
+      "                    %23 = load-at int %22\n"
+      "                    %24 = add int %23, 1\n"
+      "                    %25 = load *int $5\n"
+      "                    store-at int %25, %24\n"
+      "                end\n"
+      "            end\n"
+      "            %29 = load int i\n"
+      "            %30 = add-wrap int %29, 1\n"
+      "            store int i, %30\n"
+      "            repeat @3\n"
+      "        end\n"
+      "    end\n"
+      "    ret void\n" },
+    { "struct World { heights: []int, seen: int }\n"
+      "fn count(w: *World, x: int) {\n"
+      "    w.seen += x\n"
+      "}\n"
+      "fn raise(w: *World) {\n"
+      "    for i in 0..w.heights.len {\n"
+      "        w.heights[i] += 1\n"
+      "        count(w, i)\n"
+      "    }\n"
+      "}\n",
+      "fn count(w: *World, x: int) -> void\n"
+      "    slots: w: *World, x: int, $2: *int\n"
+      "    %0 = load *World w\n"
+      "    %1 = field *int %0, .seen\n"
+      "    %2 = load int x\n"
+      "    store *int $2, %1\n"
+      "    %4 = load *int $2\n"
+      "    %5 = load-at int %4\n"
+      "    %6 = add int %5, %2\n"
+      "    %7 = load *int $2\n"
+      "    store-at int %7, %6\n"
+      "    ret void\n"
+      "fn raise(w: *World) -> void\n"
+      "    slots: w: *World, i: int, $2: int, $3: *int, $4: []int, $5: int\n"
+      "    %0 = load *World w\n"
+      "    %1 = field *[]int %0, .heights\n"
+      "    %2 = load-at []int %1\n"
+      "    %3 = second int\n"
+      "    drop %2\n"
+      "    store int i, 0\n"
+      "    store int $2, %3\n"
+      "    %7 = load *World w\n"
+      "    %8 = field *[]int %7, .heights\n"
+      "    %9 = load-at []int %8\n"
+      "    %10 = second int\n"
+      "    store []int $4, %9\n"
+      "    store int $5, %10\n"
+      "    loop @13\n"
+      "        %14 = load int i\n"
+      "        %15 = load int $2\n"
+      "        %16 = lt int %14, %15\n"
+      "        if @17 %16\n"
+      "            block @18\n"
+      "                %19 = load []int $4\n"
+      "                %20 = load int $5\n"
+      "                %21 = load int i\n"
+      "                %22 = index-len *int %19, %20, %21\n"
+      "                store *int $3, %22\n"
+      "                %24 = load *int $3\n"
+      "                %25 = load-at int %24\n"
+      "                %26 = add int %25, 1\n"
+      "                %27 = load *int $3\n"
+      "                store-at int %27, %26\n"
+      "                %29 = load *World w\n"
+      "                %30 = load int i\n"
+      "                call void count(%29, %30)\n"
+      "            end\n"
+      "            %33 = load int i\n"
+      "            %34 = add-wrap int %33, 1\n"
+      "            store int i, %34\n"
+      "            repeat @13\n"
+      "        end\n"
+      "    end\n"
+      "    ret void\n" },
+    { "struct Node { next: ?*Node, cells: []int }\n"
+      "fn thread(n: *Node, all: []Node) {\n"
+      "    for i in 0..all.len {\n"
+      "        n.cells[i] = 1\n"
+      "        all[i].next = n\n"
+      "    }\n"
+      "}\n",
+      "fn thread(n: *Node, all: []Node) -> void\n"
+      "    slots: n: *Node, all: []Node, all.len: int, i: int, $4: int\n"
+      "    %0 = load int all.len\n"
+      "    store int i, 0\n"
+      "    store int $4, %0\n"
+      "    loop @3\n"
+      "        %4 = load int i\n"
+      "        %5 = load int $4\n"
+      "        %6 = lt int %4, %5\n"
+      "        if @7 %6\n"
+      "            block @8\n"
+      "                %9 = load *Node n\n"
+      "                %10 = field *[]int %9, .cells\n"
+      "                %11 = load-at []int %10\n"
+      "                %12 = second int\n"
+      "                %13 = load int i\n"
+      "                %14 = index-len *int %11, %12, %13\n"
+      "                store-at int %14, 1\n"
+      "                %16 = load int i\n"
+      "                %17 = load []Node all\n"
+      "                %18 = load int all.len\n"
+      "                %19 = index-len *Node %17, %18, %16\n"
+      "                %20 = field *?*Node %19, .next\n"
+      "                %21 = load *Node n\n"
+      "                store-at ?*Node %20, %21\n"
+      "            end\n"
+      "            %24 = load int i\n"
+      "            %25 = add-wrap int %24, 1\n"
+      "            store int i, %25\n"
+      "            repeat @3\n"
+      "        end\n"
+      "    end\n"
+      "    ret void\n" },
+    { "fn pick(rows: [][]int, k: int, n: int) -> int {\n"
+      "    sum := 0\n"
+      "    for i in 0..n {\n"
+      "        assert(i < 8)\n"
+      "        sum += rows[k][i]\n"
+      "    }\n"
+      "    return sum\n"
+      "}\n",
+      "fn pick(rows: [][]int, k: int, n: int) -> int\n"
+      "    slots: rows: [][]int, rows.len: int, k: int, n: int, sum: int, i: int, $6: int\n"
+      "    store int sum, 0\n"
+      "    %1 = load int n\n"
+      "    store int i, 0\n"
+      "    store int $6, %1\n"
+      "    loop @4\n"
+      "        %5 = load int i\n"
+      "        %6 = load int $6\n"
+      "        %7 = lt int %5, %6\n"
+      "        if @8 %7\n"
+      "            block @9\n"
+      "                %10 = load int i\n"
+      "                %11 = lt int %10, 8\n"
+      "                assert %11\n"
+      "                %13 = load int k\n"
+      "                %14 = load [][]int rows\n"
+      "                %15 = load int rows.len\n"
+      "                %16 = index-len *[]int %14, %15, %13\n"
+      "                %17 = load-at []int %16\n"
+      "                %18 = second int\n"
+      "                %19 = load int i\n"
+      "                %20 = index-len *int %17, %18, %19\n"
+      "                %21 = load-at int %20\n"
+      "                %22 = load int sum\n"
+      "                %23 = add int %22, %21\n"
+      "                store int sum, %23\n"
+      "            end\n"
+      "            %26 = load int i\n"
+      "            %27 = add-wrap int %26, 1\n"
+      "            store int i, %27\n"
+      "            repeat @4\n"
+      "        end\n"
+      "    end\n"
+      "    %32 = load int sum\n"
+      "    ret int %32\n" },
+};
+
+TEST_CASE(loop_bodies)
+{
+    for (size_t i = 0; i < sizeof LOOP_BODIES / sizeof LOOP_BODIES[0]; i++) {
+        REQUIRE(compiles_to(&LOOP_BODIES[i].src, 1, 1, true, LOOP_BODIES[i].want));
+    }
+    return true;
+}
+
+TEST_CASE(loops_in_c)
+{
+    const char *text = "struct World { cells: []int }\n"
+                       "fn sum(w: *World) -> int {\n"
+                       "    n := 0\n"
+                       "    for i in 0..w.cells.len {\n"
+                       "        n += w.cells[i]\n"
+                       "    }\n"
+                       "    return n\n"
+                       "}\n"
+                       "fn clear(w: *World) -> int {\n"
+                       "    n := 0\n"
+                       "    for i in 0..9 {\n"
+                       "        n += i\n"
+                       "    }\n"
+                       "    for i in 0..w.cells.len {\n"
+                       "        w.cells[i] = 0\n"
+                       "    }\n"
+                       "    return n\n"
+                       "}\n";
+    for (int makes_c = 0; makes_c < 2; makes_c++) {
+        Arena arena = { 0 };
+        Lexer lx;
+        Checker c;
+        ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, makes_c);
+        REQUIRE(c.diags.len == 0 && c.ir.funcs.len == 2);
+        REQUIRE(c.ir.funcs.ptr[0].nslots == (makes_c ? 4 : 6));
+        REQUIRE(c.ir.funcs.ptr[1].nslots == 8);
+
+        check_free(&c);
+        free(files);
+        arena_free(&arena);
+    }
+    return true;
+}
+
 TEST_CASE(math_beside_many_generators)
 {
     u32 n = 1100;
@@ -22993,7 +23471,7 @@ TEST_CASE(positions)
     Lexer lx;
     Checker c;
     const char *texts[] = { text };
-    ParsedFile *files = check_texts(&c, &arena, &lx, texts, 1, 1, false, NULL);
+    ParsedFile *files = check_texts(&c, &arena, &lx, texts, 1, 1, false, NULL, false);
     bool ok = c.diags.len == 0 && c.ir.funcs.len == 5;
     u32 total = 0;
     for (u32 f = 0; ok && f < c.ir.funcs.len; f++) {
@@ -23038,7 +23516,7 @@ TEST_CASE(statement_positions)
     Lexer lx;
     Checker c;
     const char *texts[] = { text };
-    ParsedFile *files = check_texts(&c, &arena, &lx, texts, 1, 1, false, NULL);
+    ParsedFile *files = check_texts(&c, &arena, &lx, texts, 1, 1, false, NULL, false);
     bool ok = c.diags.len == 0 && c.ir.funcs.len == 1;
     u32 got[20];
     u32 n = 0;
@@ -28414,6 +28892,8 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(odd_width_ir);
     RUN_TEST_CASE(lane_operators);
     RUN_TEST_CASE(math_calls);
+    RUN_TEST_CASE(loop_bodies);
+    RUN_TEST_CASE(loops_in_c);
     RUN_TEST_CASE(math_beside_many_generators);
     RUN_TEST_CASE(packed_ir);
     RUN_TEST_CASE(condition_ir);
