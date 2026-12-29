@@ -78,9 +78,9 @@ const main_DISPS: [8]i32 = .[0, 8, -8, 127, 128, -129, 4096, 2147483632]
 
 const main_SHIFTS: [8][*]u8 = .["", "", "", "", "shl", "shr", "", "sar"]
 
-const main_SSE_OPS: [4][*]u8 = .["add", "mul", "sub", "div"]
+const main_SSE_OPS: [7][*]u8 = .["add", "mul", "sub", "div", "sqrt", "min", "max"]
 
-const main_SSE_CODES: [4]u32 = .[OP_ADDS, OP_MULS, OP_SUBS, OP_DIVS]
+const main_SSE_CODES: [7]u32 = .[OP_ADDS, OP_MULS, OP_SUBS, OP_DIVS, OP_SQRTS, OP_MINS, OP_MAXS]
 
 const main_SHIFTX: [8]?[*]u8 = .[nil, nil, nil, nil, "shlx", "shrx", nil, "sarx"]
 
@@ -505,10 +505,16 @@ export fn main() -> i32 {
         for s2 in u32(0)..16 {
             for dbl in u32(0)..2 {
                 suffix: [*]u8 = if dbl != 0 then "sd" else "ss"
-                for k in u32(0)..4 {
+                for k in u32(0)..7 {
                     start()
                     float_op(&as, main_SSE_CODES[k], dbl != 0, d, s2)
                     _ = snprintf(text[0..].ptr, sizeof([160]u8), "%s%s xmm%u, xmm%u", main_SSE_OPS[k], suffix, d, s2)
+                    line(text[0..].ptr)
+                }
+                for mode in u32(ROUND_NEAREST)..=ROUND_TRUNC {
+                    start()
+                    sse_round(&as, dbl != 0, d, s2, mode)
+                    _ = snprintf(text[0..].ptr, sizeof([160]u8), "round%s xmm%u, xmm%u, %u", suffix, d, s2, mode)
                     line(text[0..].ptr)
                 }
                 start()
@@ -543,6 +549,10 @@ export fn main() -> i32 {
             start()
             rr(&as, 0, OP_XORPS, 0, d, s2, false)
             _ = snprintf(text[0..].ptr, sizeof([160]u8), "xorps xmm%u, xmm%u", d, s2)
+            line(text[0..].ptr)
+            start()
+            rr(&as, 0, OP_ANDPS, 0, d, s2, false)
+            _ = snprintf(text[0..].ptr, sizeof([160]u8), "andps xmm%u, xmm%u", d, s2)
             line(text[0..].ptr)
         }
     }
@@ -590,7 +600,7 @@ export fn main() -> i32 {
                 a := main_FIRSTS[j]
                 for s2 in u32(0)..16 {
                     for dbl in u32(0)..2 {
-                        for k in u32(0)..4 {
+                        for k in u32(0)..7 {
                             start()
                             float_op3(&as, main_SSE_CODES[k], dbl != 0, d, a, s2)
                             _ = snprintf(text[0..].ptr, sizeof([160]u8), "v%s%s xmm%u, xmm%u, xmm%u", main_SSE_OPS[k], if dbl != 0 then [*]u8("sd") else "ss", d, a, s2)
@@ -598,8 +608,12 @@ export fn main() -> i32 {
                         }
                     }
                     start()
-                    xorps3(&as, d, a, s2)
+                    float_logic(&as, OP_XORPS, d, a, s2)
                     _ = snprintf(text[0..].ptr, sizeof([160]u8), "vxorps xmm%u, xmm%u, xmm%u", d, a, s2)
+                    line(text[0..].ptr)
+                    start()
+                    float_logic(&as, OP_ANDPS, d, a, s2)
+                    _ = snprintf(text[0..].ptr, sizeof([160]u8), "vandps xmm%u, xmm%u, xmm%u", d, a, s2)
                     line(text[0..].ptr)
                 }
                 j +%= 1
@@ -611,6 +625,12 @@ export fn main() -> i32 {
                 change_precision3(&as, dbl != 0, d, s2)
                 _ = snprintf(text[0..].ptr, sizeof([160]u8), "%s xmm%u, xmm%u, xmm%u", if dbl != 0 then [*]u8("vcvtss2sd") else "vcvtsd2ss", d, s2, s2)
                 line(text[0..].ptr)
+                for mode in u32(ROUND_NEAREST)..=ROUND_TRUNC {
+                    start()
+                    float_round(&as, dbl != 0, d, s2, mode)
+                    _ = snprintf(text[0..].ptr, sizeof([160]u8), "vround%s xmm%u, xmm%u, xmm%u, %u", if dbl != 0 then [*]u8("sd") else "ss", d, s2, s2, mode)
+                    line(text[0..].ptr)
+                }
             }
         }
     }

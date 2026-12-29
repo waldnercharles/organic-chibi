@@ -436,7 +436,7 @@ fn cell_of(c: *Checker, v: u32, left: *u32) -> u32 {
         .neg, .neg_wrap, .bit_not, .convert, .narrow, .truncate, .check_align => {
             return add_cell(c, .value, op.type, cell_of(c, op.a, left), NO_CELL, op.kind)
         }
-        .add, .sub, .mul, .div, .rem, .add_wrap, .sub_wrap, .mul_wrap, .shl, .shr, .and, .or, .xor => {
+        .add, .sub, .mul, .div, .rem, .add_wrap, .sub_wrap, .mul_wrap, .shl, .shr, .and, .or, .xor, .min, .max => {
             a := cell_of(c, op.a, left)
             return add_cell(c, .value, op.type, a, cell_of(c, op.b, left), op.kind)
         }
@@ -802,6 +802,9 @@ fn makes_call(c: *Checker, file: u32, callee: u32) -> bool {
     kinds := c.files[file].nodes.kinds
     if kinds[callee] == .name {
         name := node_name(c, file, callee)
+        if is_math(name) and c.named[name].decl == 0 and c.named[name].guarded == 0 and !makes_math(c, name) {
+            return false
+        }
         d := &c.decls[c.named[name].decl]
         return !is_builtin_type_name(name) and !(name in .{.assert, .parse}) and !(d.kind in .{DECL_STRUCT, DECL_ENUM, DECL_UNION}) and d.type != .type
     }

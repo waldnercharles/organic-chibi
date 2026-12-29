@@ -139,7 +139,7 @@ A program calls C's `sqrtf` today, through an `extern fn` or `import "math.h"`. 
 | chibi adds a name later | Nothing breaks, because the program's own comes first |
 | Reading `mix(a, b)` | The call doesn't show whether `mix` is the program's or chibi's |
 
-The names stop at those that shader languages have built in, about 35. Everything beyond them goes into packages, and `bits.count_ones` and `simd.lookup` stay where they are. In return `(b - a).length()` and `v.normalize()` work in every file without an import. The compiler's 43 files have about 50 locals, parameters and fields with these names, and cel-shooter has two functions, `mix` and `distance`.
+The names stop at those that shader languages have built in, 33 functions and two constants. Everything beyond them goes into packages, and `bits.count_ones` and `simd.lookup` stay where they are. In return `(b - a).length()` and `v.normalize()` work in every file without an import. The compiler's 43 files have about 50 locals, parameters and fields with these names, and cel-shooter has two functions, `mix` and `distance`.
 
 The names are [WGSL's](https://www.w3.org/TR/WGSL/) in chibi's spelling, because chibi will write shaders one day and one set of names then works in both:
 
@@ -148,6 +148,8 @@ The names are [WGSL's](https://www.w3.org/TR/WGSL/) in chibi's spelling, because
 - constants: `PI` and `TAU`.
 
 `sqrt`, `abs`, `min`, `max`, `floor`, `ceil` and `trunc` become one to three instructions in every backend. Most of the others are one line of chibi each, such as `mix`: `a + (b - a) * t`. `sin`, `cos`, `exp`, `log`, `pow` and their kin call the C library, one lane at a time, so their last digits can differ between Linux and macOS. A game that replays inputs on another system needs its own versions, and they can take these names' place later.
+
+Section 9 has the rules as built.
 
 ## 5. Question 3: `noalias`
 
@@ -230,11 +232,77 @@ The same change stores a struct literal of up to 8 numbers straight where it goe
 - The result of an operator on a long array lies on the stack until it is stored, so `big = big + 1.0` on 16 MB overflows it. `big += 1.0` works in place.
 - `==` on arrays of strings, optionals, structs or arrays still says "the checker doesn't support this yet", and so does `==` on a struct with other fields than numbers of one type.
 - `i8.[100, 1] << 3` drops bits in a function and is an error in a constant, as `i8(100) << 3` is.
-- A literal as an argument of a generic function has no type yet: `lerp(a, .[1.0, 2.0], 0.5)` with `fn lerp(a: $T, b: T, t: f32)`. The math functions need this, so it comes with them.
+- A literal as an argument of a generic function has no type yet: `lerp(a, .[1.0, 2.0], 0.5)` with `fn lerp(a: $T, b: T, t: f32)`. The math functions have a rule of their own for it (section 9).
 
 **Checks.** Random programs compare every operator, component and conversion with the same thing written element by element, on 13 integer and 2 float types, in the JIT, as C with clang and GCC, in release-fast and at compile time; more than 1,700 of them agree. Two older mistakes came up on the way and are fixed: `bitcast` between odd integers kept high bits in C, and a constant that reads a 128-bit field of another constant crashed the compiler.
 
-## 9. Not verified
+## 9. The math functions, as built 2026-12-28
+
+`src/math.chibi` holds them, and `src/kinds/math.chibi` lists them. They need no import, and `x.min(y)` is `min(x, y)`.
+
+| Function | Gives |
+|---|---|
+| `abs(x)`, `sign(x)` | the size of `x`; −1, 0 or 1 |
+| `min(a, b)`, `max(a, b)` | the smaller, the larger; `a` when either is a NaN |
+| `clamp(x, low, high)` | `min(max(x, low), high)` |
+| `saturate(x)` | `clamp(x, 0, 1)` |
+| `floor(x)`, `ceil(x)`, `trunc(x)` | the whole number below, above, towards zero |
+| `round(x)` | the nearest whole number, and the even one between two: `round(2.5)` is 2 |
+| `fract(x)` | `x - floor(x)`, so `fract(-0.25)` is 0.75 |
+| `mix(a, b, t)` | `a + (b - a) * t` |
+| `step(edge, x)` | 1 where `edge <= x`, otherwise 0 |
+| `smoothstep(low, high, x)` | `t * t * (3 - 2 * t)`, where `t` is `saturate((x - low) / (high - low))` |
+| `sqrt(x)`, `inverse_sqrt(x)` | the square root; 1 divided by it |
+| `pow(x, y)`, `exp(x)`, `exp2(x)`, `log(x)`, `log2(x)` | what C's functions give; `pow(x, 2.0)` is `x * x` |
+| `sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan(x)`, `atan2(y, x)` | what C's functions give |
+| `dot(a, b)`, `cross(a, b)` | the products; `cross` takes three elements |
+| `length(v)`, `distance(a, b)` | `sqrt(dot(v, v))`; for plain numbers `abs(x)` and `abs(a - b)` |
+| `normalize(v)` | `v` divided by its length, and zero for a zero vector |
+| `PI`, `TAU` | constants that fit any float type; `TAU == 2 * PI` |
+
+The rules are Claude's choices, for the owner to change:
+
+- **What they take.** A number, or anything the operators of section 8 take. All arguments have one type, or a plain number stands for every element: `clamp(v, 0.0, 1.0)`, `mix(p, q, 0.5)`. `abs`, `sign`, `min`, `max`, `clamp`, `dot` and `cross` also take integers. The others take floats only: `sqrt(n)` of an `int` is an error, since the choice between `f32` and `f64` would be hidden, while `sqrt(2)` works, because a literal has no type of its own.
+- **The program's function comes first.** chibi's takes only the calls that the program's function doesn't fit, counting the conversions that a call makes by itself, such as `u8` to `int`. For a generic function its parameters and its `where` decide. A function in an `$if` that isn't taken doesn't count. If neither fits, the error is about the program's function. A type or a global variable with such a name hides chibi's plain call, while `v.length()` still works.
+- **Literals.** `max(v, .[0.0, 1.0])` takes the type of the argument before it, `mix(.{ 1.0, 2.0 }, p, t)` as the first argument the type that is expected around the call. Beside the program's own function a literal takes the type of that function's parameter, as in any call.
+- **`if` and `switch` values** as arguments keep their own type, and only literals in their branches take one: `max(p, if fast then 2.0 else 1.0)`.
+- **Checks.** `abs` of the most negative integer traps in checked builds, as `-x` does. A constant that would be infinite or NaN is an error, as in `const A := log(0.0)`. A math function never ends a check on a field, so `if node.next != nil { x = max(x, 1.0); node.next.y … }` stays valid.
+- **At compile time** all of them work in constants, array lengths and functions that run then. `sin` and its kin come from the C library of the machine that compiles, also when it compiles for another one.
+- **Division in `normalize`.** `v / length` gives exactly 1 or −1 for a vector along an axis. Multiplying by `1 / length` rounds twice: of the lengths 1 to 999, 135 give 0.99999994. The table below has the price.
+- **Linking.** `chibi build` passes `-lm` on Linux. Whoever compiles the output of `chibi c` there passes it too.
+
+**How they compile.** The IR gained `min`, `max`, `abs`, `sqrt`, `floor`, `ceil`, `trunc` and `round`, which are one to three instructions on x86-64-v2 and arm64. `sin` and its kin are calls, one per element.
+
+Nanoseconds per number or vector on the Ryzen 9 9900X, over rows of 1,000, best of 60 runs. Each cell has the function first and then the same thing by hand, written with `if` and fields or with C's function declared by `extern`. The C is release-fast:
+
+| | clang 22 | GCC 16 | `chibi run` |
+|---|---|---|---|
+| `clamp(x, 0.25, 0.75)` | 0.05 / 0.05 | 0.08 / 0.07 | 0.40 / 0.67 |
+| `min(x, y) + max(x, z)` | 0.08 / 0.08 | 0.08 / 0.08 | 0.83 / 1.30 |
+| `mix(p, q, 0.25)`, 3 numbers | 0.52 / 0.51 | 0.57 / 0.57 | 1.22 / 1.24 |
+| `length(p)`, 3 numbers | 0.35 / 0.32 | 0.42 / 0.42 | 0.86 / 0.88 |
+| `sqrt(x)`, against C's `sqrtf` | 0.21 / 0.21 | 0.21 / 1.31 | 0.84 / 0.94 |
+| `sin(x)`, against C's `sinf` | 1.1 to 1.5 for both | 1.1 to 1.5 for both | 1.40 / 1.40 |
+| `normalize(p)`, 3 numbers, against `p * (1 / length)` | 0.71 / 0.68 | 1.77 / 1.53 | 2.23 / 2.00 |
+| the same with 2 numbers | 0.45 / 0.43 | 0.69 / 1.49 | 1.77 / 1.59 |
+| the same with each field in a row of its own | 0.56 / 0.40 | 0.56 / 0.40 | 2.32 / 1.81 |
+
+So the exact axis costs `normalize` 5% in most places and 40% in a loop that the C compiler vectorizes. A program that wants the speed there writes `v * inverse_sqrt(dot(v, v))`.
+
+Compiling got no slower. The checker runs 847.1 instructions per line of the bench's programs in place of 851.0, and compiling the compiler itself 431.4 million in place of 439.4 million: the interpreter had grown with the new operations, and now works out the types of a function's operations once, not each time one runs.
+
+**Holes:**
+- A literal or an `if` value as the first argument is typed by the program's own function of that name, if there is one: beside `fn min(a: int, b: int)`, `min(if on then 1.5 else 2.5, x)` is an error about `int`. A name for the value solves it.
+- `max(v, if on then 1.0 else w)` with an array `w` mixes a number and an array, and is an error.
+- A constant can't be −0.0, so `const A := round(-0.5)` is 0, while `round(x)` of a variable gives −0.0.
+- C compilers may compute `sin` and its kin in their own way, so `chibi run` and `chibi build` can differ in the last digit.
+- `xs.length()` on an array of floats is the length of a vector, not `xs.len`.
+- `min` and `max` take two arguments, not a row. Slices aren't taken, as with the operators.
+- `dot` of an array with more than 8 elements adds one product at a time, so it doesn't vectorize: adding in another order would change the result.
+
+**Checks.** 17,000 random programs compare the functions with a model in Python in `chibi run` and at compile time, 2,000 of them also as C with clang and GCC, with and without release-fast, and 900 others on arm64 under qemu. 38,000 programs with own functions of these names, 40 calls each, check that every call the program's function takes reaches it. The tests find every mistake planted in the code generators that changes a result, 22 of 24, and 67 of 69 planted in the rules above. One of the two left changes only the order in which declarations are looked up. The other reads unrelated numbers when a global variable has a math function's name, and no program tried shows it.
+
+## 10. Not verified
 
 - How often Zig's own library uses `noalias`: the copy at hand holds only part of it.
 - GCC's manual advises against its `optimize` attribute outside debugging, and the pragma works by the same mechanism. Checked instead: GCC 16.2.1 gives the same 1,328,434 bytes of code for the compiler's own C with the pragma as with the flags, and with it as the programs' compiler the test suite passes, apart from one test whose own C headers only clang reads. GCC 13.3, Ubuntu 24.04's, was tried on the film pass and two small programs.

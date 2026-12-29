@@ -157,6 +157,10 @@ fn fixed_name_texts() -> [NFIXED_NAMES]string {
         texts[n] = NAME_ROWS[i].text
         n += 1
     }
+    for row in MATH_ROWS {
+        texts[n] = row.name
+        n += 1
+    }
     return texts
 }
 

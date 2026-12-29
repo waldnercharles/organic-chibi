@@ -34,6 +34,7 @@ const eval_c_arity := u32.[1, 2, 2, 1, 3, 3, 3, 3, 1]
 struct EvalTy {
     float: bool,
     signed: bool,
+    wide: bool,
     bits: u32,
 }
 
@@ -56,6 +57,7 @@ struct EvalMaps {
     elses: [*]u32,
     offsets: [*]u32,
     wide: [*]u32,
+    types: [*]EvalTy,
     frame: u32,
     nwide: u32,
 }
@@ -219,6 +221,30 @@ fn eval_compare(kind: IrKind, a: u64, b: u64, t: EvalTy) -> bool {
     }
 }
 
+fn eval_float_math(kind: IrKind, x: $T) -> T {
+    return switch kind {
+        .abs => abs(x)
+        .sqrt => sqrt(x)
+        .floor => floor(x)
+        .ceil => ceil(x)
+        .trunc => trunc(x)
+        _ => round(x)
+    }
+}
+
+@noinline fn eval_math(kind: IrKind, a: u64, b: u64, t: EvalTy) -> u64 {
+    if kind == .min {
+        return if eval_compare(.lt, b, a, t) then b else a
+    }
+    if kind == .max {
+        return if eval_compare(.lt, a, b, t) then b else a
+    }
+    if t.bits == 32 {
+        return u64(bitcast(u32, eval_float_math(kind, bitcast(f32, u32(a & 0xFFFFFFFF)))))
+    }
+    return bitcast(u64, eval_float_math(kind, bitcast(f64, a)))
+}
+
 fn eval_within(x: u64, range: [*]u32, t: EvalTy) -> bool {
     lo := u64(range[0]) | u64(range[1]) << 32
     hi := u64(range[2]) | u64(range[3]) << 32
@@ -243,10 +269,6 @@ fn eval_finite(bits: u64, width: u32) -> bool {
 
 fn eval_low(w: i128) -> u64 {
     return u64(bitcast(u128, w) & 0xFFFFFFFFFFFFFFFF)
-}
-
-fn eval_trunc(d: f64) -> f64 {
-    return if d > -4503599627370496.0 and d < 4503599627370496.0 then f64(i64(d)) else d
 }
 
 fn eval_load(p: u64, n: u32) -> u64 {
@@ -399,6 +421,27 @@ fn eval_is_wide(c: *Checker, kind: IrKind, type: TypeId) -> bool {
     return check_is_int128(type) and !(kind in .eq..=.mul_overflows)
 }
 
+fn eval_operand_type(f: *EvalFunc, x: u32) -> TypeId {
+    if x & IR_CONST != 0 {
+        return f.code.consts[f.first_const + (x & ~u32(IR_CONST))].type
+    }
+    g := f.first + x
+    kind := f.code.ops[g].kind
+    return if kind in .eq..=.mul_overflows then .bool else f.code.ops[g].type
+}
+
+fn eval_wide_operand(c: *Checker, f: *EvalFunc, x: u32) -> bool {
+    type := eval_operand_type(f, x)
+    return c.types[type].kind == TYPE_VECTOR or check_is_int128(type)
+}
+
+fn eval_wide_step(c: *Checker, f: *EvalFunc, op: IrOp) -> bool {
+    if c.types[op.type].kind == TYPE_VECTOR or check_is_int128(op.type) {
+        return !(op.kind in .{.call, .ret, .if, .drop, .block, .loop, .nop, .repeat})
+    }
+    return op.kind in .add..=.bitcast and (eval_wide_operand(c, f, op.a) or op.kind in .{.shl, .shr} and eval_wide_operand(c, f, op.b))
+}
+
 fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
     code := f.code
     n := f.count + 1
@@ -407,14 +450,17 @@ fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
     opens := bitcast([*]u32, malloc(u64(n) * sizeof(u32))!!)
     last := bitcast([*]u32, malloc(u64(n) * sizeof(u32))!!)
     wide := bitcast([*]u32, malloc(u64(n) * sizeof(u32))!!)
+    types := bitcast([*]EvalTy, malloc(u64(n) * sizeof(EvalTy))!!)
     nwide: u32 = 0
     depth: u32 = 0
     for i in 0..f.count {
         ends[i] = EVAL_NONE
         elses[i] = EVAL_NONE
-        kind := code.ops[f.first + i].kind
+        op := code.ops[f.first + i]
+        kind := op.kind
+        types[i] = if eval_wide_step(c, f, op) then EvalTy.{ .wide = true } else eval_ty(c, op.type)
         wide[i] = EVAL_NONE
-        if eval_is_wide(c, kind, code.ops[f.first + i].type) {
+        if eval_is_wide(c, kind, op.type) {
             wide[i] = nwide * 64
             nwide += 1
         }
@@ -450,7 +496,7 @@ fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
         size += (bytes + 7) & ~u64(7)
     }
     m := bitcast(*EvalMaps, malloc(sizeof(EvalMaps))!!)
-    m.* = EvalMaps.{ .ends = ends, .elses = elses, .offsets = offsets, .wide = wide, .frame = u32(size), .nwide = nwide }
+    m.* = EvalMaps.{ .ends = ends, .elses = elses, .offsets = offsets, .wide = wide, .types = types, .frame = u32(size), .nwide = nwide }
     return m
 }
 
@@ -459,6 +505,7 @@ fn eval_free_maps(m: *EvalMaps) {
     free(bitcast(?[*]u8, m.elses))
     free(bitcast(?[*]u8, m.offsets))
     free(bitcast(?[*]u8, m.wide))
+    free(bitcast(?[*]u8, m.types))
     free(bitcast(?[*]u8, m))
 }
 
@@ -504,27 +551,6 @@ fn eval_operand(f: *EvalFunc, vals: [*]u64, x: u32) -> u64 {
     return if x & IR_CONST != 0 then f.code.consts[f.first_const + (x & ~u32(IR_CONST))].bits else vals[x]
 }
 
-fn eval_operand_type(f: *EvalFunc, x: u32) -> TypeId {
-    if x & IR_CONST != 0 {
-        return f.code.consts[f.first_const + (x & ~u32(IR_CONST))].type
-    }
-    g := f.first + x
-    kind := f.code.ops[g].kind
-    return if kind in .eq..=.mul_overflows then .bool else f.code.ops[g].type
-}
-
-fn eval_wide_operand(c: *Checker, f: *EvalFunc, x: u32) -> bool {
-    type := eval_operand_type(f, x)
-    return c.types[type].kind == TYPE_VECTOR or check_is_int128(type)
-}
-
-fn eval_wide_step(c: *Checker, f: *EvalFunc, kind: IrKind, type: TypeId, a: u32, b: u32) -> bool {
-    if c.types[type].kind == TYPE_VECTOR or check_is_int128(type) {
-        return !(kind in .{.call, .ret, .if, .drop, .block, .loop, .nop, .repeat})
-    }
-    return kind in .add..=.bitcast and (eval_wide_operand(c, f, a) or kind in .{.shl, .shr} and eval_wide_operand(c, f, b))
-}
-
 fn eval_convert(e: *Evaluator, f: *EvalFunc, kind: IrKind, type: TypeId, s: u64, from: EvalTy, t: EvalTy, b: u32, out: *u64) -> u32 {
     c := e.c
     if kind == .truncate {
@@ -544,7 +570,7 @@ fn eval_convert(e: *Evaluator, f: *EvalFunc, kind: IrKind, type: TypeId, s: u64,
         return 0
     }
     if from.float {
-        d := eval_trunc(eval_double(s, from))
+        d := trunc(eval_double(s, from))
         lo := if t.signed then -ldexp(1.0, i32(t.bits) - 1) else 0.0
         hi := ldexp(1.0, i32(if t.signed then t.bits - 1 else t.bits))
         if !(d >= lo and d < hi) {
@@ -831,7 +857,7 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
 
 @noinline fn eval_call_real(e: *Evaluator, f: *EvalFunc, vals: [*]u64, fn_: TypeId, decl: u32, address_in: u64, list: [*]u32, out: *u64) -> u32 {
     c := e.c
-    if c.target[0] != TARGET_OS_HOST or c.target[1] != TARGET_ARCH_HOST {
+    if (c.target[0] != TARGET_OS_HOST or c.target[1] != TARGET_ARCH_HOST) and !is_c_math(c, decl) {
         return EVAL_C_TARGET
     }
     params := c.lists.ptr + c.types[fn_].arg0
@@ -1880,7 +1906,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
     if kind in .add..=.mul_overflows {
         eval_lanes(c, f, m, vals, wide, a, xs)
         p = eval_wide128(xs)
-        if !(kind in .neg..=.count_ones) and !(kind in .{.shl, .shr}) {
+        if !(kind in .neg..=.round) and !(kind in .{.shl, .shr}) {
             eval_lanes(c, f, m, vals, wide, b, ys)
             q = eval_wide128(ys)
         }
@@ -1971,7 +1997,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
         .convert, .narrow, .truncate => {
             from := eval_ty(c, eval_operand_type(f, a))
             if from.float {
-                d := eval_trunc(eval_double(eval_operand(f, vals, a), from))
+                d := trunc(eval_double(eval_operand(f, vals, a), from))
                 lo := if t.signed then -ldexp(1.0, 127) else 0.0
                 hi := ldexp(1.0, if t.signed then 127 else 128)
                 if !(d >= lo and d < hi) {
@@ -2112,7 +2138,8 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
         type := code.ops[g].type
         a := code.ops[g].a
         b := code.ops[g].b
-        if eval_wide_step(c, f, kind, type, a, b) {
+        t := m.types[i]
+        if t.wide {
             at := i
             failed: u32 = 0
             if c.types[type].kind == TYPE_VECTOR {
@@ -2129,12 +2156,11 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             i = at
             continue
         }
-        t := eval_ty(c, type)
         x: u64 = 0
         y: u64 = 0
         if kind in .add..=.mul_overflows {
             x = eval_operand(f, vals, a)
-            if !(kind in .neg..=.count_ones) {
+            if !(kind in .neg..=.round) {
                 y = eval_operand(f, vals, b)
             }
         }
@@ -2325,6 +2351,9 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             }
             .trailing_zeros, .leading_zeros, .count_ones => {
                 v = eval_count(kind, x, eval_ty(c, eval_operand_type(f, a)).bits)
+            }
+            .min, .max, .abs, .sqrt, .floor, .ceil, .trunc, .round => {
+                v = eval_math(kind, x, y, t)
             }
             .eq, .ne, .lt, .le, .gt, .ge => {
                 v = u64(eval_compare(kind, x, y, t))

@@ -264,6 +264,7 @@ fn build_bench(tree: string, side: string) {
     add(&link, lib_o)
     add(&link, cat(tree, "/src/gdb_jit.c"))
     add_matches(&link, cat(tree, "/vendor/*/*.c"), "")
+    add(&link, "-lm")
     run(&link, -1)
     _ = c.unlink(c_text(bench_c))
 }

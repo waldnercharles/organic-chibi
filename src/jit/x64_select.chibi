@@ -572,6 +572,30 @@ fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in:
     select_binary(e, alu, w, d, ra, rb, if is_imm then &imm else nil)
 }
 
+fn select_least(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
+    t := e.info[type]
+    if jit_is_float(t) {
+        float_arith(e, i, if kind == .min then OP_MINS else OP_MAXS, t, b, a)
+        return
+    }
+
+    w := width(t)
+    ra := fetch(e, a, SCRATCH)
+    rb := fetch(e, b, SCRATCH2)
+    release(e, a)
+    release(e, b)
+    d := result(e, i, t)
+    alu_rr(&e.as, ALU_CMP, w, ra, rb)
+    above: u8 = if is_signed(t) then CC_G else CC_A
+    below: u8 = if is_signed(t) then CC_L else CC_B
+    if d == rb {
+        cmov(&e.as, if kind == .min then below else above, w, d, ra)
+        return
+    }
+    mov_rr(&e.as, w, d, ra)
+    cmov(&e.as, if kind == .min then above else below, w, d, rb)
+}
+
 fn fetch_wide(e: *Emit, x: u32, lo: u32, hi: u32) {
     if x & IR_CONST {
         mov_imm(&e.as, lo, jit_constant_bits(e, x), 1)
@@ -770,7 +794,7 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
         release(e, a)
         d := result(e, i, t)
         if e.features & CPU_AVX {
-            xorps3(&e.as, d, ra, XMM15)
+            float_logic(&e.as, OP_XORPS, d, ra, XMM15)
             return
         }
         move_reg(&e.as, d, ra, true)
@@ -819,6 +843,41 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
         _ => {
             assert(false)
         }
+    }
+}
+
+fn select_float_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
+    t := e.info[type]
+    dbl := bits_of(t) == 64
+    avx := e.features & CPU_AVX != 0
+    ra := fetch(e, a, XMM14)
+    if kind == .abs {
+        load_immediate(&e.as, XMM15, if dbl then 0x7FFFFFFFFFFFFFFF else 0x7FFFFFFF, t)
+    }
+    release(e, a)
+    d := result(e, i, t)
+
+    if kind == .abs and avx {
+        float_logic(&e.as, OP_ANDPS, d, ra, XMM15)
+        return
+    }
+    if kind == .sqrt and avx {
+        float_op3(&e.as, OP_SQRTS, dbl, d, ra, ra)
+        return
+    }
+    mode: u32 = if kind == .floor then ROUND_FLOOR else if kind == .ceil then ROUND_CEIL else if kind == .trunc then ROUND_TRUNC else ROUND_NEAREST
+    if avx {
+        float_round(&e.as, dbl, d, ra, mode)
+        return
+    }
+
+    move_reg(&e.as, d, ra, true)
+    if kind == .abs {
+        rr(&e.as, 0, OP_ANDPS, 0, d, XMM15)
+    } else if kind == .sqrt {
+        float_op(&e.as, OP_SQRTS, dbl, d, d)
+    } else {
+        sse_round(&e.as, dbl, d, d, mode)
     }
 }
 
@@ -2205,7 +2264,8 @@ fn argument_info(e: *Emit, x: u32) -> Info {
     if x & IR_CONST {
         return operand_info(e, x)
     }
-    return e.info[e.ir.ops[e.fn.first + x].type]
+    op := &e.ir.ops[e.fn.first + x]
+    return e.info[if op.kind in .eq..=.mul_overflows then TypeId.bool else op.type]
 }
 
 fn variadic_class(e: *Emit, x: u32) -> u32 {

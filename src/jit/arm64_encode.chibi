@@ -131,6 +131,10 @@ enum FloatUnaryOp: u6 {
     fsqrt,
     to_single,
     to_double,
+    frintn = 8,
+    frintp,
+    frintm,
+    frintz,
 }
 
 enum FloatBinaryOp: u4 {

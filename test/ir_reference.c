@@ -228,6 +228,58 @@ compare(u8 kind, u64 a, u64 b, Ty t)
     }
 }
 
+static u64
+least(u8 kind, u64 a, u64 b, Ty t)
+{
+    return (kind == IR_MIN ? compare(IR_LT, b, a, t) : compare(IR_LT, a, b, t)) ? b : a;
+}
+
+static u64
+rounded(u8 kind, u64 a, Ty t)
+{
+    double x = as_double(a, t);
+    switch (kind) {
+        case IR_ABS: return a & (t.bits == 32 ? 0x7FFFFFFFull : ~0ull >> 1);
+        case IR_SQRT: return from_double(sqrt(x), t);
+        case IR_FLOOR: return from_double(floor(x), t);
+        case IR_CEIL: return from_double(ceil(x), t);
+        case IR_TRUNC: return from_double(trunc(x), t);
+        default: return from_double(rint(x), t);
+    }
+}
+
+static u64
+c_math(Name name, u64 a, u64 b, Ty t)
+{
+    double x = as_double(a, t);
+    double y = as_double(b, t);
+    char text[8] = { 0 };
+    u32 before = sizeof "C's " - 1;
+    u32 len = name.len - before - 2;
+    assert(len < sizeof text && memcmp(name.text, "C's ", before) == 0);
+    memcpy(text, name.text + before, len);
+
+#define C_MATH(NAME, NARROW, WIDE)                           \
+    if (strcmp(text, NAME) == 0) {                           \
+        return from_double(t.bits == 32 ? NARROW : WIDE, t); \
+    }
+    C_MATH("pow", powf((float)x, (float)y), pow(x, y))
+    C_MATH("exp", expf((float)x), exp(x))
+    C_MATH("exp2_", exp2f((float)x), exp2(x))
+    C_MATH("log", logf((float)x), log(x))
+    C_MATH("log2_", log2f((float)x), log2(x))
+    C_MATH("sin", sinf((float)x), sin(x))
+    C_MATH("cos", cosf((float)x), cos(x))
+    C_MATH("tan", tanf((float)x), tan(x))
+    C_MATH("asin", asinf((float)x), asin(x))
+    C_MATH("acos", acosf((float)x), acos(x))
+    C_MATH("atan", atanf((float)x), atan(x))
+    C_MATH("atan2_", atan2f((float)x, (float)y), atan2(x, y))
+#undef C_MATH
+    assert(false && "unknown C function");
+    return 0;
+}
+
 static bool
 within(u64 x, const u32 *range, Ty t)
 {
@@ -610,7 +662,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             unsigned __int128 out = 0, p = 0, q = 0;
             if (kind >= IR_ADD && kind <= IR_MUL_OVERFLOWS) {
                 p = WIDE128(a);
-                if ((kind < IR_NEG || kind > IR_COUNT_ONES) && kind != IR_SHL && kind != IR_SHR) {
+                if ((kind < IR_NEG || kind > IR_ROUND) && kind != IR_SHL && kind != IR_SHR) {
                     q = WIDE128(b);
                 }
             }
@@ -736,7 +788,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
         }
         if (kind >= IR_ADD && kind <= IR_MUL_OVERFLOWS) {
             x = OPERAND(a);
-            if (kind < IR_NEG || kind > IR_COUNT_ONES) {
+            if (kind < IR_NEG || kind > IR_ROUND) {
                 y = OPERAND(b);
             }
         }
@@ -905,6 +957,8 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             case IR_AND: v = x & y; break;
             case IR_OR: v = x | y; break;
             case IR_XOR: v = canon(x ^ y, t); break;
+            case IR_MIN:
+            case IR_MAX: v = least(kind, x, y, t); break;
             case IR_NEG:
                 if (t.fl) {
                     v = x ^ (t.bits == 32 ? 0x80000000ull : 0x8000000000000000ull);
@@ -917,6 +971,12 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             case IR_NEG_WRAP: v = canon(0 - x, t); break;
             case IR_NOT: v = !x; break;
             case IR_BIT_NOT: v = canon(~x, t); break;
+            case IR_ABS:
+            case IR_SQRT:
+            case IR_FLOOR:
+            case IR_CEIL:
+            case IR_TRUNC:
+            case IR_ROUND: v = rounded(kind, x, t); break;
             case IR_TRAILING_ZEROS:
             case IR_LEADING_ZEROS:
             case IR_COUNT_ONES: {
@@ -1069,6 +1129,11 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             case IR_CALL_C: {
                 const u32 *list = ir->extra.ptr + fn->first_extra + b;
                 Name name = names_get(c->names, c->decls.name[a]);
+                if (t.fl) {
+                    v = c_math(name, OPERAND(list[1]), list[0] > 1 ? OPERAND(list[2]) : 0, t);
+                    break;
+                }
+
                 void *p = (void *)(uintptr_t)OPERAND(list[1]);
                 if (name.len == 14 && memcmp(name.text, "[..].c_realloc", 14) == 0) {
                     v = (u64)(uintptr_t)realloc(p, (size_t)OPERAND(list[2]));

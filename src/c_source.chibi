@@ -191,13 +191,12 @@ export fn c_source_unsupported(c: *Checker) -> ?[*]u8 {
     return nil
 }
 
-fn needs_vector_helpers(code: *IrCode) -> bool {
+fn used_kinds(code: *IrCode) -> [IrKind]bool {
+    used: [IrKind]bool
     for g in 0..code.ops.len {
-        if code.ops[g].kind in .{.lookup, .top_bits} {
-            return true
-        }
+        used[code.ops[g].kind] = true
     }
-    return false
+    return used
 }
 
 fn put_vector_helpers(out: *Writer) {
@@ -375,6 +374,11 @@ fn put_name(s: *Source, decl: u32) {
 }
 
 fn put_c_name(s: *Source, decl: u32) {
+    if is_c_math(s.c, decl) {
+        write(s.out, "__builtin_")
+        write_symbol(s.out, symbol_of(s.c, decl))
+        return
+    }
     write(s.out, "chibi_")
     write(s.out, s.prefix)
     write(s.out, if s.c.decls[decl].body == NO_BODY then "c_" else "adapter_")
@@ -912,7 +916,7 @@ fn consume_operands(s: *Source, i: u32, depth: u32) -> u32 {
         .store => {
             n += consume(s, b)
         }
-        .load_at, .field, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .convert, .narrow, .truncate, .bitcast, .check_align, .check_nil, .splat, .top_bits, .zero, .prefetch, .drop, .assert, .assume, .if, .switch => {
+        .load_at, .field, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .abs, .sqrt, .floor, .ceil, .trunc, .round, .convert, .narrow, .truncate, .bitcast, .check_align, .check_nil, .splat, .top_bits, .zero, .prefetch, .drop, .assert, .assume, .if, .switch => {
             n += consume(s, a)
         }
         .index_len, .slice_from, .store_pair => {
@@ -1613,6 +1617,12 @@ fn put_instruction(s: *Source, i: u32) {
         .and, .or, .xor => {
             put_line(s, "v%u = %o %c %o;", u64(i), u64(a), bitcast(u64, operators[kind]), u64(b))
         }
+        .min => {
+            put_line(s, "v%u = %o < %o ? %o : %o;", u64(i), u64(b), u64(a), u64(b), u64(a))
+        }
+        .max => {
+            put_line(s, "v%u = %o < %o ? %o : %o;", u64(i), u64(a), u64(b), u64(b), u64(a))
+        }
         .neg => {
             if scalar_of(c, type).fl {
                 put_line(s, "v%u = -%o;", u64(i), u64(a))
@@ -1631,6 +1641,12 @@ fn put_instruction(s: *Source, i: u32) {
         }
         .trailing_zeros, .leading_zeros, .count_ones => {
             put_count(s, i, kind, type, a)
+        }
+        .abs, .floor, .ceil, .trunc, .round => {
+            put_line(s, if scalar_of(c, type).bits == 64 then "v%u = __builtin_%c(%o);" else "v%u = __builtin_%cf(%o);", u64(i), bitcast(u64, builtins[kind]), u64(a))
+        }
+        .sqrt => {
+            put_line(s, if scalar_of(c, type).bits == 64 then "v%u = sqrt(%o);" else "v%u = sqrtf(%o);", u64(i), u64(a))
         }
         .eq, .ne, .lt, .le, .gt, .ge => {
             if c.types[type].kind == TYPE_VECTOR {
@@ -2107,8 +2123,12 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     find_inline_loops(&s)
 
     put_target_guards(out, c)
-    if needs_vector_helpers(&ir.code) {
+    used := used_kinds(&ir.code)
+    if used[.lookup] or used[.top_bits] {
         put_vector_helpers(out)
+    }
+    if used[.sqrt] {
+        write(out, "\nfloat sqrtf(float) __attribute__((const));\ndouble sqrt(double) __attribute__((const));\n")
     }
     seen := bitcast([*]u8, calloc(u64(c.types.len), 1)!!)
     for t in NFIXED_TYPES..c.types.len {
@@ -2158,7 +2178,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         if c.decls[d].phase != PHASE_CHECKED {
             continue
         }
-        if c.decls[d].kind == DECL_FN and c.decls[d].body == NO_BODY {
+        if c.decls[d].kind == DECL_FN and c.decls[d].body == NO_BODY and !is_c_math(c, d) {
             put_c_signature(&s, d)
             put_symbol(&s, d)
         } else if c.decls[d].kind == DECL_VAR and c.decls[d].body == NO_BODY and c.decls[d].type != .none {

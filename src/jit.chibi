@@ -1374,6 +1374,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 .and, .or, .xor => {
                     select_bitwise(e, i, kind, type, a, b)
                 }
+                .min, .max => {
+                    select_least(e, i, kind, type, a, b)
+                }
                 .shl, .shr => {
                     select_shift(e, i, kind, type, a, b)
                 }
@@ -1382,6 +1385,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 }
                 .trailing_zeros, .leading_zeros, .count_ones => {
                     count_bits(e, i, kind, type, a)
+                }
+                .abs, .sqrt, .floor, .ceil, .trunc, .round => {
+                    select_float_unary(e, i, kind, type, a)
                 }
                 .eq, .ne, .lt, .le, .gt, .ge => {
                     compare(e, i, kind, type, a, b)

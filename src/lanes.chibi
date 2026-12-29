@@ -16,6 +16,7 @@ enum LaneForm: u8 {
     pointer,
     data,
     fresh,
+    kept,
 }
 
 struct LaneSide {
@@ -30,6 +31,7 @@ enum LaneStep: u8 {
     convert,
     unary,
     binary,
+    math,
 }
 
 struct LaneWork {
@@ -37,10 +39,13 @@ struct LaneWork {
     token: u32,
     kind: NodeKind,
     step: LaneStep,
+    name: NameId,
     elem: TypeId,
     count: u64,
     x: LaneSide,
     y: LaneSide,
+    z: LaneSide,
+    held: [2]Operand,
 }
 
 struct CountLoop {
@@ -235,7 +240,8 @@ fn takes_lane(c: *Checker, o: Operand, elem: TypeId) -> bool {
     if elem == .none or !is_value_type(o.type) or !is_number(c, o.type) {
         return false
     }
-    return is_untyped(o.type) or o.type == elem or o.ref & REF_RESULT == 0 and widens(c, o.type, elem)
+    open := is_untyped(o.type) or c.untyped.len != c.body.untyped and find_untyped(c, o) != 0
+    return open or o.type == elem or o.ref & REF_RESULT == 0 and widens(c, o.type, elem)
 }
 
 fn number_side(c: *Checker, file: u32, token: u32, o: Operand, elem: TypeId) -> LaneSide {
@@ -256,6 +262,9 @@ fn read_lane(c: *Checker, w: *LaneWork, s: LaneSide, index: u32, k: u64) -> Oper
     if s.form == .fresh {
         return Operand.{ .type = s.elem, .ref = REF_VALUE | s.values[k] }
     }
+    if s.form == .kept {
+        return load_local(c, s.values[k])
+    }
     if s.form == .data {
         return data_constant(c, w.file, w.token, s.elem, u64(s.value.ref) + k * check_type_size(c, s.elem))
     }
@@ -272,12 +281,15 @@ fn write_lane(c: *Checker, s: LaneSide, index: u32, k: u64, v: Operand) {
 }
 
 fn lane_value(c: *Checker, w: *LaneWork, index: u32, k: u64) -> Operand {
+    if w.step == .math {
+        return math_lane(c, w, index, k)
+    }
     x := read_lane(c, w, w.x, index, k)
     return switch w.step {
         .copy => x
         .convert => cast(c, w.file, w.token, x, w.elem)
         .unary => check_unary(c, w.file, w.token, w.kind, x)
-        .binary => check_binary(c, w.file, w.token, w.kind, x, read_lane(c, w, w.y, index, k))
+        _ => check_binary(c, w.file, w.token, w.kind, x, read_lane(c, w, w.y, index, k))
     }
 }
 
@@ -300,6 +312,7 @@ fn run_lanes(c: *Checker, w: *LaneWork, to_in: LaneSide) -> bool {
     to := pointed_side(c, to_in)
     w.x = pointed_side(c, w.x)
     w.y = pointed_side(c, w.y)
+    w.z = pointed_side(c, w.z)
     loop := open_count(c, 0, exact_count(c, w.count))
     v := lane_value(c, w, loop.index, 0)
     if v.type != .none {

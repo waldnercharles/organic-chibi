@@ -3911,6 +3911,11 @@ static const char VARIADIC_CALLS[] =
     "2, 123456789012, 7, -1, x * 3, x * 5, 2.5)\n"
     "}\n"
     "\n"
+    "fn answers(buf: *[128]u8, fmt: *[64]u8, x: int) -> i32 {\n"
+    "    y := f64(x)\n"
+    "    return snprintf(buf, 128, fmt, y < 5.0, y, x > 3, f32(x) == 7.0, y * 0.5, y >= 9.0, y != 4.0, x == 4)\n"
+    "}\n"
+    "\n"
     "fn pairs(x: int) -> f64 {\n"
     "    return chibi_c_va(10, x, 0.5, x + 1, f32(x), x * 4, 1.25, x - 5, 2.0, x + 6, 0.75, x * 7, "
     "f64(x), x + 8, 3.5, x * 9, 4.5, x - 10, 0.25, x + 11, 8.0)\n"
@@ -4007,6 +4012,11 @@ TEST_CASE(variadic_calls)
         char buf[128] = { 0 }, want[128];
         int m = snprintf(want, sizeof want, fmt, (long)x, (int)(int8_t)(x - 3), (int)(uint16_t)(x + 7), (double)((float)x * 0.5f), (double)x / 4.0, (int)(x > 2), 123456789012L, 7, -1, (long)(x * 3), (long)(x * 5), 2.5);
         REQUIRE(((TF *)fn(&p, "format"))(CONTEXT, buf, fmt, x) == m);
+        REQUIRE(strcmp(buf, want) == 0);
+
+        char truths[64] = "%d %.1f %d %d %.1f %d %d %d";
+        m = snprintf(want, sizeof want, truths, x < 5, (double)x, x > 3, x == 7, (double)x * 0.5, x >= 9, x != 4, x == 4);
+        REQUIRE(((TF *)fn(&p, "answers"))(CONTEXT, buf, truths, x) == m);
         REQUIRE(strcmp(buf, want) == 0);
 
         int64_t k[10] = { x, x + 1, x * 4, x - 5, x + 6, x * 7, x + 8, x * 9, x - 10, x + 11 };
@@ -7773,6 +7783,92 @@ TEST_CASE(lane_operators)
     return true;
 }
 
+static const char *const MATH_NAMES[] = {
+    "ma0", "ma1", "ma2", "ma3", "ma4", "ma5", "ma6", "ma7", "ma8", "ma9", "ma10", "ma11",
+    "ma12", "ma13", "ma14", "ma15",
+};
+
+static const CallCase MATH_CASES[] = {
+    { "ma0", 3, 1, 7211162, 0 },
+    { "ma0", 5, -3, 3351239, 0 },
+    { "ma0", -3, 12, -4787772, 0 },
+    { "ma1", 3, 1, 8, 0 },
+    { "ma1", 5, -3, 10, 0 },
+    { "ma1", -3, 12, 43, 0 },
+    { "ma2", 3, 1, 67901, 0 },
+    { "ma2", 5, -3, 116498, 0 },
+    { "ma2", -3, 12, 87803, 0 },
+    { "ma2", 12, 11, 190531, 0 },
+    { "ma3", 3, 1, 218985337999851520, 0 },
+    { "ma3", 5, -3, 509207504622714891, 0 },
+    { "ma3", -3, 12, 390799447681925130, 0 },
+    { "ma3", 1, 0, 865253561796132864, 0 },
+    { "ma3", 2, 6, 891976628396097536, 0 },
+    { "ma3", 6, 2, 487780743393574912, 0 },
+    { "ma3", 4, 3, -268076824091688960, 0 },
+    { "ma4", 3, 1, -72057591887221733, 0 },
+    { "ma4", 5, -3, -3210159979, 0 },
+    { "ma4", -3, 12, -72057593097202122, 0 },
+    { "ma4", 0, 1, -72057594037926044, 0 },
+    { "ma4", 13, 2, -72057590775327200, 0 },
+    { "ma5", 3, 1, 7302897168884026, 0 },
+    { "ma5", 5, -3, 6215719267937679, 0 },
+    { "ma5", -3, 12, 6232488012716487, 0 },
+    { "ma6", 3, 1, -74828, 0 },
+    { "ma6", 5, -3, -132735, 0 },
+    { "ma6", -3, 12, 88843, 0 },
+    { "ma7", 3, 1, -13909435984, 0 },
+    { "ma7", 5, -3, -13914935294, 0 },
+    { "ma7", -3, 12, -11771953022, 0 },
+    { "ma8", 3, 1, 35959580018253529, 0 },
+    { "ma8", 5, -3, 35908342117543008, 0 },
+    { "ma8", -3, 12, 35839011565107190, 0 },
+    { "ma8", 4, 1, 35959580018219613, 0 },
+    { "ma9", 3, 1, 97398, 0 },
+    { "ma9", 5, -3, 113437, 0 },
+    { "ma9", -3, 12, 136558, 0 },
+    { "ma10", 3, 1, 2313777835, 0 },
+    { "ma10", 5, -3, 2515801221, 0 },
+    { "ma10", -3, 12, 3323888807, 0 },
+    { "ma11", 3, 1, 3090, 0 },
+    { "ma11", 5, -3, 7488, 0 },
+    { "ma11", -3, 12, 34485, 0 },
+    { "ma12", 3, 1, -232, 0 },
+    { "ma12", 5, -3, -705, 0 },
+    { "ma12", -3, 12, 836, 0 },
+    { "ma13", 3, 1, 34979836, 0 },
+    { "ma13", 5, -3, 34979805, 0 },
+    { "ma13", -3, 12, 34980011, 0 },
+    { "ma14", 3, 1, 59826, 0 },
+    { "ma14", 5, -3, 101738, 0 },
+    { "ma14", -3, 12, 207406, 0 },
+    { "ma15", 3, 1, 6858, 0 },
+    { "ma15", 5, -3, 9899, 0 },
+    { "ma15", -3, 12, 4791, 0 },
+    { "ma15", 0, 0, 0, 0 },
+    { "ma1", INT64_MIN, 1, 0, TRAP_OVERFLOW },
+    { "ma1", 1, INT64_MIN, 0, TRAP_OVERFLOW },
+};
+
+TEST_CASE(math_functions)
+{
+    Program p;
+    REQUIRE(build(&p, MATH_FUNCTIONS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof MATH_CASES / sizeof MATH_CASES[0]; i++) {
+        const CallCase t = MATH_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, MATH_NAMES, sizeof MATH_NAMES / sizeof MATH_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -8619,6 +8715,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(early_exits);
     RUN_TEST_CASE(checked_places);
     RUN_TEST_CASE(lane_operators);
+    RUN_TEST_CASE(math_functions);
 }
 
 #else

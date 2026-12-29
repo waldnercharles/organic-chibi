@@ -100,11 +100,15 @@ const OP_MOVQ_FROM_XMM := 3966
 const OP_CVTSI2S := 3882
 const OP_CVTTS2SI := 3884
 const OP_UCOMIS := 3886
+const OP_SQRTS := 3921
+const OP_ANDPS := 3924
 const OP_ADDS := 3928
 const OP_MULS := 3929
 const OP_CVTS2S := 3930
 const OP_SUBS := 3932
+const OP_MINS := 3933
 const OP_DIVS := 3934
+const OP_MAXS := 3935
 const OP_SHIFTX := 247
 const OP_MOVMSK := 3920
 const OP_PUNPCKLBW := 3936
@@ -121,6 +125,7 @@ const OP_POR := 4075
 const OP_PXOR := 4079
 const OP_PSHUFB := 997376
 const OP_PMULLD := 997440
+const OP_ROUNDS := 997898
 const PREFIX_16 := 102
 const PREFIX_DOUBLE := 242
 const PREFIX_SINGLE := 243
@@ -130,6 +135,12 @@ const VEX_F3 := 2
 const VEX_F2 := 3
 const MAP_0F := 1
 const MAP_0F38 := 2
+const MAP_0F3A := 3
+
+const ROUND_NEAREST := 8
+const ROUND_FLOOR := 9
+const ROUND_CEIL := 10
+const ROUND_TRUNC := 11
 
 fn loop_padding() -> [16][16]u8 {
     nops: [9][8]u8 = .[
@@ -354,12 +365,17 @@ fn float_op3(as: *Assembler, op: u32, dbl: bool, d: u32, a: u32, b: u32) {
     as.at = put_vex(as.at, if dbl then VEX_F2 else VEX_F3, MAP_0F, 0, d, a, b, op & 255)
 }
 
-fn xorps3(as: *Assembler, d: u32, a: u32, b: u32) {
+fn float_logic(as: *Assembler, op: u32, d: u32, a: u32, b: u32) {
     if b >= 8 and a < 8 {
-        as.at = put_vex(as.at, 0, MAP_0F, 0, d, b, a, OP_XORPS & 255)
+        as.at = put_vex(as.at, 0, MAP_0F, 0, d, b, a, op & 255)
         return
     }
-    as.at = put_vex(as.at, 0, MAP_0F, 0, d, a, b, OP_XORPS & 255)
+    as.at = put_vex(as.at, 0, MAP_0F, 0, d, a, b, op & 255)
+}
+
+fn float_round(as: *Assembler, dbl: bool, d: u32, s: u32, mode: u32) {
+    op := OP_ROUNDS + u32(dbl)
+    as.at = put_imm(put_vex(as.at, VEX_66, MAP_0F3A, 0, d, s, s, op & 255), mode, 1)
 }
 
 fn float_compare(as: *Assembler, dbl: bool, a: u32, b: u32) {
@@ -501,6 +517,11 @@ fn sse(as: *Assembler, op: u32, d: u32, s: u32) {
         return
     }
     rr(as, PREFIX_16, op, 0, d, s)
+}
+
+fn sse_round(as: *Assembler, dbl: bool, d: u32, s: u32, mode: u32) {
+    sse(as, OP_ROUNDS + u32(dbl), d, s)
+    as.at = put_imm(as.at, mode, 1)
 }
 
 fn sse_imm(as: *Assembler, prefix: u32, op: u32, reg: u32, rm: u32, imm: u32) {

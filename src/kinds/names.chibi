@@ -100,6 +100,8 @@ const NAME_ROWS := NameRow.[
     .{ "push_reserved", "push_reserved", "" },
     .{ "extend", "extend", "" },
     .{ "free", "free", "" },
+    .{ "PI", "PI", "" },
+    .{ "TAU", "TAU", "" },
 ]
 
 fn builtin_type_count() -> int {
@@ -128,7 +130,7 @@ const NAME_LAST_KEYWORD: u32 = NKEYWORDS
 const NBUILTIN_TYPES: u32 = u32(builtin_type_count())
 const NINT_NAMES: u32 = u32(int_name_count())
 const NAME_INTS: u32 = NKEYWORDS + 1 + NBUILTIN_TYPES
-const NFIXED_NAMES: u32 = NKEYWORDS + u32(NAME_ROWS.len) + NINT_NAMES
+const NFIXED_NAMES: u32 = NKEYWORDS + u32(NAME_ROWS.len) + NINT_NAMES + u32(MATH_ROWS.len)
 
 enum NameId: u32 {
     none
@@ -140,6 +142,9 @@ enum NameId: u32 {
         } else {
             $(row.name)
         }
+    }
+    $for row in MATH_ROWS {
+        $(row.name)
     }
     _
 }

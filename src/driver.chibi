@@ -310,6 +310,9 @@ fn build_program(err: *Writer, c: *Checker, o: *Options) -> bool {
     for i in 0..o.ncc_args {
         put_quoted(&m, o.cc_args!![i], strlen(o.cc_args[i]))
     }
+    if c.target[TARGET_OS] == .linux {
+        write(&m, " -Wl,--as-needed -lm")
+    }
     flush(&m)
     _ = fclose(stream)
 

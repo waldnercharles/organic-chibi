@@ -649,6 +649,34 @@ bitcast_value(Gen *g, u8 t, int depth)
 }
 
 static void
+math_value(Gen *g, u8 t, int depth)
+{
+    static const char *const names[] = {
+        "abs",  "sign", "floor", "ceil", "round", "trunc", "fract",      "saturate", "sqrt",
+        "min",  "max",  "step",  "min",  "max",   "clamp", "smoothstep", "mix",
+    };
+    static const u8 whole[] = { 0, 1, 9, 10, 12, 13, 14 };
+    u32 k = is_float(t) ? (u32)random_below(g->rng, sizeof names / sizeof names[0])
+                        : whole[random_below(g->rng, sizeof whole)];
+    int params = k < 9 ? 1 : k < 14 ? 2 : 3;
+    int below = depth - (params == 3 ? 2 : 1);
+
+    emit(g, "%s(", names[k]);
+    bool constant = params > 1;
+    for (int p = 0; p < params; p++) {
+        emit(g, p ? ", " : "");
+        if (constant && p < params - 1) {
+            constant = expr(g, t, below);
+        } else if (constant || params == 1) {
+            nonliteral(g, t, below);
+        } else {
+            expr(g, t, below);
+        }
+    }
+    emit(g, ")");
+}
+
+static void
 conversion(Gen *g, u8 t, int depth)
 {
     if (t != T_BOOL && chance(g, 15)) {
@@ -1361,7 +1389,7 @@ static void
 nonliteral(Gen *g, u8 t, int depth)
 {
     if (depth > 0 && chance(g, 40)) {
-        int form = random_below(g->rng, 4);
+        int form = random_below(g->rng, 5);
         if (form == 0 && !g->in_path && chance(g, 30) && call_leaf(g, t)) {
             return;
         }
@@ -1382,6 +1410,10 @@ nonliteral(Gen *g, u8 t, int depth)
         }
         if (form == 1) {
             conversion(g, t, depth);
+            return;
+        }
+        if (form == 2) {
+            math_value(g, t, depth);
             return;
         }
         emit(g, "(");
@@ -2149,7 +2181,7 @@ expr(Gen *g, u8 t, int depth)
         return false;
     }
 
-    int form = random_below(g->rng, 12);
+    int form = random_below(g->rng, 13);
     if (form < 6) {
         static const char *const int_ops[] = { "+",  "-",  "*",  "/",
                                                "%",  "+%", "-%", "*%",
@@ -2196,6 +2228,10 @@ expr(Gen *g, u8 t, int depth)
     }
     if (form < 11) {
         conversion(g, t, depth);
+        return false;
+    }
+    if (form == 11) {
+        math_value(g, t, depth);
         return false;
     }
     if (!call_helper(g, t, depth)) {

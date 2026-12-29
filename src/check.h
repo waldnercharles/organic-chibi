@@ -402,6 +402,7 @@ typedef struct
     bool block;
     bool value;
     bool peer;
+    bool lent;
     bool dispatch;
     bool before;
     bool refused;
@@ -706,6 +707,7 @@ typedef struct
 {
     GROWABLE(u8) marks;
     GROWABLE(NameHole) holes;
+    bool parses;
 } GeneratedNames;
 
 typedef struct
@@ -896,6 +898,8 @@ typedef struct
     u32 writing;
     GROWABLE(SymbolRange) symbols;
     GROWABLE(LanePick) picks;
+    u32 c_math;
+    u64 made_math;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

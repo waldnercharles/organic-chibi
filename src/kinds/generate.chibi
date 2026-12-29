@@ -126,6 +126,13 @@ fn write_c_tokens(f: *u8) {
         put_c_text(f, NAME_ROWS[i].text)
         put(f, ") \\\n")
     }
+    for row in MATH_ROWS {
+        put(f, "    OTHER(")
+        put_name(f, "NAME_", row.name)
+        put(f, ", ")
+        put_c_text(f, row.name)
+        put(f, ") \\\n")
+    }
     put(f, "\n")
 }
 

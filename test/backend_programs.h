@@ -67,6 +67,7 @@ extern const char CHECKED_OPTIONALS[];
 extern const char EARLY_EXITS[];
 extern const char CHECKED_PLACES[];
 extern const char LANE_OPERATORS[];
+extern const char MATH_FUNCTIONS[];
 extern const char WIDE_ERRORS[];
 
 enum

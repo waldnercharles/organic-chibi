@@ -1,0 +1,694 @@
+const PI_DIGITS := "3.14159265358979323846264338327950288419716939937510"
+const TAU_DIGITS := "6.28318530717958647692528676655900576839433879875020"
+
+const C_MATH_PATH := "<C's math functions>"
+const C_MATH_PREFIX := "C's "
+const C_MATH_LINES := string.[
+    "extern \"powf\" fn pow32(x: f32, y: f32) -> f32",
+    "extern \"pow\" fn pow64(x: f64, y: f64) -> f64",
+    "extern \"expf\" fn exp32(x: f32) -> f32",
+    "extern \"exp\" fn exp64(x: f64) -> f64",
+    "extern \"exp2f\" fn exp2_32(x: f32) -> f32",
+    "extern \"exp2\" fn exp2_64(x: f64) -> f64",
+    "extern \"logf\" fn log32(x: f32) -> f32",
+    "extern \"log\" fn log64(x: f64) -> f64",
+    "extern \"log2f\" fn log2_32(x: f32) -> f32",
+    "extern \"log2\" fn log2_64(x: f64) -> f64",
+    "extern \"sinf\" fn sin32(x: f32) -> f32",
+    "extern \"sin\" fn sin64(x: f64) -> f64",
+    "extern \"cosf\" fn cos32(x: f32) -> f32",
+    "extern \"cos\" fn cos64(x: f64) -> f64",
+    "extern \"tanf\" fn tan32(x: f32) -> f32",
+    "extern \"tan\" fn tan64(x: f64) -> f64",
+    "extern \"asinf\" fn asin32(x: f32) -> f32",
+    "extern \"asin\" fn asin64(x: f64) -> f64",
+    "extern \"acosf\" fn acos32(x: f32) -> f32",
+    "extern \"acos\" fn acos64(x: f64) -> f64",
+    "extern \"atanf\" fn atan32(x: f32) -> f32",
+    "extern \"atan\" fn atan64(x: f64) -> f64",
+    "extern \"atan2f\" fn atan2_32(y: f32, x: f32) -> f32",
+    "extern \"atan2\" fn atan2_64(y: f64, x: f64) -> f64",
+]
+
+const LEAST_NORMAL_32 := 0x00800000
+const LEAST_NORMAL_64 := 0x0010000000000000
+const MINUS_ZERO_32 := 0x80000000
+const MINUS_ZERO_64 := 0x8000000000000000
+
+fn is_math_name(name: NameId) -> bool {
+    return name in NameId.PI..=NameId.normalize
+}
+
+fn is_math(name: NameId) -> bool {
+    return name in NameId.abs..=NameId.normalize
+}
+
+fn math_row(name: NameId) -> MathRow {
+    return MATH_ROWS[u32(name) - u32(NameId.abs)]
+}
+
+fn is_c_math(c: *Checker, decl: u32) -> bool {
+    return c.c_math != 0 and decl in c.c_math..c.c_math + u32(C_MATH_LINES.len)
+}
+
+@cold fn resolve_math(c: *Checker, file: u32, node: u32, token: u32, name: NameId) -> Operand {
+    if !is_math(name) {
+        status: u32 = undefined
+        digits := if name == .PI then PI_DIGITS else TAU_DIGITS
+        return Operand.{ .type = .untyped_float, .ref = exact_parse(&c.exacts, digits.ptr, 4095, &status) }
+    }
+    if c.body.kinds[node + 1] != .call_args {
+        report(c, file, token, .fn_value)
+        return poison
+    }
+    return Operand.{ .type = OPERAND_BUILTIN, .ref = u32(name) }
+}
+
+fn number_type(c: *Checker, o: Operand) -> TypeId {
+    if is_flagged(c, o) {
+        elem := TypeId(c.types[o.type].arg0)
+        return if o.ref & REF_NONNIL != 0 and is_number(c, elem) then elem else .none
+    }
+    if !is_value_type(o.type) or !is_number(c, o.type) {
+        return .none
+    }
+    if c.untyped.len != c.body.untyped and find_untyped(c, o) != 0 {
+        return if o.type == .f32 then .untyped_float else .untyped_int
+    }
+    return o.type
+}
+
+@cold fn refuse_math(c: *Checker, file: u32, name: NameId, at: int, type: TypeId) {
+    token := c.stack[at].token
+    o := c.stack[at].operand
+    if !is_value_type(type) {
+        refuse_non_value(c, file, token, o)
+    } else if is_memory_optional(c, type) {
+        _ = check_convert(c, file, token, o, optional_elem(c, type))
+    } else if can_fail(c, o) {
+        report(c, file, token, .can_fail, u32(type))
+    } else {
+        kind: DiagnosticKind = if math_row(name).floats then .math_float else .math_number
+        report(c, file, token, kind, u32(name), u32(type))
+    }
+}
+
+fn mixed_type(c: *Checker, file: u32, name: NameId, first_arg: int, nargs: int) -> TypeId {
+    type := number_type(c, c.stack[first_arg].operand)
+    for i in 1..nargs {
+        type = peer_type(c, type, number_type(c, c.stack[first_arg + i].operand))
+    }
+    if math_row(name).floats and type == .untyped_int {
+        type = .untyped_float
+    }
+    if math_row(name).floats and !check_is_float(c, type) {
+        refuse_math(c, file, name, first_arg, type)
+        return .none
+    }
+
+    constant := true
+    for i in 0..nargs {
+        o := c.stack[first_arg + i].operand
+        from := number_type(c, o)
+        if !(is_untyped(from) or from == type or o.ref & REF_RESULT == 0 and widens(c, from, type)) {
+            report(c, file, c.stack[first_arg + i].token, .mismatch, u32(type), u32(from))
+            return .none
+        }
+        constant = constant and is_constant(o)
+    }
+    if is_untyped(type) and !constant {
+        return if type == .untyped_int then .i64 else .f32
+    }
+    return type
+}
+
+fn math_type(c: *Checker, file: u32, token: u32, name: NameId, first_arg: int, nargs: int) -> TypeId {
+    row := math_row(name)
+    if nargs != row.params {
+        report(c, file, token, .arg_count, row.params, u32(nargs))
+        return .none
+    }
+
+    whole: TypeId = .none
+    for i in 0..nargs {
+        o := c.stack[first_arg + i].operand
+        type := lane_type(c, o)
+        if type == .none and number_type(c, o) == .none {
+            refuse_math(c, file, name, first_arg + i, type_of(c, o))
+            return .none
+        }
+        whole = if whole == .none then type else whole
+    }
+    if whole == .none and name in .{.dot, .cross, .normalize} {
+        report(c, file, c.stack[first_arg].token, .math_vector, u32(name), u32(type_of(c, c.stack[first_arg].operand)))
+        return .none
+    }
+    if whole == .none {
+        return mixed_type(c, file, name, first_arg, nargs)
+    }
+
+    lanes := lanes_of(c, whole)
+    if name == .cross and lanes.count != 3 {
+        report(c, file, c.stack[first_arg].token, .math_three, u32(name), u32(whole))
+        return .none
+    }
+    for i in 0..nargs {
+        o := c.stack[first_arg + i].operand
+        type := lane_type(c, o)
+        fits := if type != .none then type == whole else !row.whole and takes_lane(c, o, lanes.elem)
+        if !fits {
+            report(c, file, c.stack[first_arg + i].token, .mismatch, u32(whole), u32(type_of(c, o)))
+            return .none
+        }
+    }
+    if row.floats and !check_is_float(c, lanes.elem) {
+        refuse_math(c, file, name, first_arg, whole)
+        return .none
+    }
+    return whole
+}
+
+fn math_fits(c: *Checker, file: u32, token: u32, name: NameId, first_arg: int, nargs: int) -> bool {
+    ndiags := u32(c.diags.len)
+    quiet_depth := c.quiet_depth
+    c.quiet_depth = c.nclaims + 1
+    type := math_type(c, file, token, name, first_arg, nargs)
+    c.quiet_depth = quiet_depth
+    if c.diags.len != ndiags {
+        drop_errors(c, ndiags)
+    }
+    if type == .none {
+        return false
+    }
+
+    elem := if is_number(c, type) then type else lanes_of(c, type).elem
+    for i in 0..nargs {
+        o := c.stack[first_arg + i].operand
+        if is_value_type(o.type) and is_untyped(o.type) and !is_untyped(elem) and !constant_fits(c, o, elem) {
+            return false
+        }
+    }
+    return true
+}
+
+fn takes_call(c: *Checker, file: u32, token: u32, decl: u32, first_arg: int, nargs: int, receiver: bool) -> bool {
+    d := &c.decls
+    inst: u32 = 0
+    if !d[decl].flags.overloaded {
+        takes := overload_key(c, file, token, decl, first_arg, nargs, &inst, receiver, true) > KEY_BROKEN
+        return takes or !d[decl].flags.generic and has_failed_part(c, d[decl].type)
+    }
+    m := d[decl].value
+    while m != 0 {
+        if overload_key(c, file, token, m, first_arg, nargs, &inst, receiver) > KEY_BROKEN {
+            return true
+        }
+        m = d[m].next
+    }
+    return d[decl].flags.incomplete
+}
+
+@cold fn gives_way(c: *Checker, file: u32, token: u32, decl: u32, first_arg: int, nargs: int, receiver: bool) -> bool {
+    return !takes_call(c, file, token, decl, first_arg, nargs, receiver) and math_fits(c, file, token, c.decls[decl].name, first_arg, nargs)
+}
+
+fn math_operand(c: *Checker, file: u32, at: int, type: TypeId) -> Operand {
+    o := c.stack[at].operand
+    return if is_untyped(type) then Operand.{ .type = type, .ref = value_of(o) } else check_convert(c, file, c.stack[at].token, o, type)
+}
+
+fn math_side(c: *Checker, w: *LaneWork, at: int, type: TypeId) -> LaneSide {
+    o := c.stack[at].operand
+    if lane_type(c, o) != .none {
+        return lane_side(c, at, o, type, w.elem)
+    }
+    return number_side(c, w.file, c.stack[at].token, o, w.elem)
+}
+
+fn arith(c: *Checker, w: *LaneWork, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    return check_binary(c, w.file, w.token, kind, a, b)
+}
+
+fn small_number(c: *Checker, type: TypeId, n: int) -> Operand {
+    return Operand.{ .type = type, .ref = exact_int(&c.exacts, n) }
+}
+
+fn keep(c: *Checker, w: *LaneWork, k: u32, v: Operand) -> Operand {
+    if is_constant(v) {
+        return v
+    }
+    if w.held[k].type == .none {
+        w.held[k] = Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, v.type) }
+    }
+    check_store_local(c, w.held[k].ref, v)
+    return w.held[k]
+}
+
+@cold fn pick_wide(c: *Checker, w: *LaneWork, kind: IrKind, a: Operand, b: Operand) -> Operand {
+    x := hold(c, 0, a)
+    y := hold(c, 0, b)
+    r := temp_slot(c, a.type)
+    check_store_local(c, r, held(c, x))
+
+    less := held(c, if kind == .min then y else x)
+    more := held(c, if kind == .min then x else y)
+    emit(c, .if, .none, value_of(arith(c, w, .lt, less, more)))
+    check_store_local(c, r, held(c, y))
+    emit(c, .end)
+    return load_local(c, r)
+}
+
+fn pick(c: *Checker, w: *LaneWork, kind: IrKind, a: Operand, b: Operand) -> Operand {
+    if a.type == .none or b.type == .none {
+        return poison
+    }
+    if is_constant(a) and is_constant(b) {
+        order := exact_compare(&c.exacts, value_of(a), value_of(b))
+        return if order > 0 and kind == .min or order < 0 and kind == .max then b else a
+    }
+    if check_is_int128(a.type) {
+        return pick_wide(c, w, kind, a, b)
+    }
+    x := operand_ir(c, a)
+    return emit_value(c, kind, a.type, x, operand_ir(c, b))
+}
+
+fn magnitude(c: *Checker, w: *LaneWork, x: Operand) -> Operand {
+    if is_constant(x) {
+        return if exact_sign(&c.exacts, value_of(x)) < 0 then check_unary(c, w.file, w.token, .neg, x) else x
+    }
+    if check_is_float(c, x.type) {
+        return emit_value(c, .abs, x.type, value_of(x))
+    }
+    if !signed_type(c, x.type) {
+        return x
+    }
+    v := keep(c, w, 0, x)
+    same := held(c, v)
+    return pick(c, w, .max, same, check_unary(c, w.file, w.token, .neg, held(c, v)))
+}
+
+fn one_where(c: *Checker, w: *LaneWork, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    holds := arith(c, w, kind, a, b)
+    if is_constant(holds) {
+        return if holds.type != .none then Operand.{ .type = a.type, .ref = value_of(holds) } else poison
+    }
+    return emit_value(c, .convert, a.type, value_of(holds))
+}
+
+fn sign_of_number(c: *Checker, w: *LaneWork, x: Operand) -> Operand {
+    zero := Operand.{ .type = x.type, .ref = EXACT_ZERO }
+    if is_constant(x) {
+        return small_number(c, x.type, int(exact_sign(&c.exacts, value_of(x))))
+    }
+    whole := is_int(c, x.type)
+    if whole and !signed_type(c, x.type) {
+        return one_where(c, w, .gt, x, zero)
+    }
+
+    v := keep(c, w, 0, x)
+    above := one_where(c, w, .gt, held(c, v), zero)
+    below := one_where(c, w, .lt, held(c, v), zero)
+    return Operand.{ .type = x.type, .ref = REF_VALUE | emit_arith(c, if whole then IrKind.sub_wrap else .sub, x.type, value_of(above), value_of(below)) }
+}
+
+fn saturated(c: *Checker, w: *LaneWork, x: Operand) -> Operand {
+    zero := Operand.{ .type = x.type, .ref = EXACT_ZERO }
+    one := Operand.{ .type = x.type, .ref = EXACT_ONE }
+    return pick(c, w, .min, pick(c, w, .max, x, zero), one)
+}
+
+fn round_constant(c: *Checker, kind: IrKind, v: u32) -> u32 {
+    e := &c.exacts
+    below := exact_floor(e, v)
+    if below == v or kind == .floor or kind == .trunc and exact_sign(e, v) > 0 {
+        return below
+    }
+    status: u32 = undefined
+    above := exact_binary(e, EXACT_ADD, below, EXACT_ONE, 4095, &status)
+    if kind != .round {
+        return above
+    }
+
+    past := exact_binary(e, EXACT_SUB, v, below, 4095, &status)
+    order := exact_compare(e, exact_binary(e, EXACT_ADD, past, past, 4095, &status), EXACT_ONE)
+    up := order > 0 or order == 0 and exact_bits(e, below) & 1 != 0
+    return if up then above else below
+}
+
+fn rounded(c: *Checker, kind: IrKind, x: Operand) -> Operand {
+    if is_constant(x) {
+        return Operand.{ .type = x.type, .ref = round_constant(c, kind, value_of(x)) }
+    }
+    return emit_value(c, kind, x.type, value_of(x))
+}
+
+fn past_floor(c: *Checker, w: *LaneWork, x: Operand) -> Operand {
+    v := keep(c, w, 0, x)
+    same := held(c, v)
+    return arith(c, w, .sub, same, rounded(c, .floor, held(c, v)))
+}
+
+fn between(c: *Checker, w: *LaneWork, from_in: Operand, to: Operand, part: Operand) -> Operand {
+    from := keep(c, w, 0, from_in)
+    start := held(c, from)
+    way := arith(c, w, .sub, to, held(c, from))
+    return arith(c, w, .add, start, arith(c, w, .mul, way, part))
+}
+
+fn smooth(c: *Checker, w: *LaneWork, from_in: Operand, to: Operand, x: Operand) -> Operand {
+    from := keep(c, w, 0, from_in)
+    past := arith(c, w, .sub, x, held(c, from))
+    part := arith(c, w, .div, past, arith(c, w, .sub, to, held(c, from)))
+    if part.type == .none {
+        return poison
+    }
+    t := keep(c, w, 1, saturated(c, w, part))
+    rest := arith(c, w, .sub, small_number(c, x.type, 3), arith(c, w, .mul, small_number(c, x.type, 2), held(c, t)))
+    square := arith(c, w, .mul, held(c, t), held(c, t))
+    return arith(c, w, .mul, square, rest)
+}
+
+fn float_bits_of(c: *Checker, w: *LaneWork, x: Operand, bits: *u64) -> bool {
+    type: TypeId = if x.type == .untyped_float then .f64 else x.type
+    status: u32 = undefined
+    bits.* = exact_float(&c.exacts, value_of(x), c.types[type].arg0, &status)
+    if status != EXACT_OK {
+        report(c, w.file, w.token, .does_not_fit, value_of(x), u32(type))
+    }
+    return status == EXACT_OK
+}
+
+fn finite_constant(c: *Checker, w: *LaneWork, type: TypeId, bits: u64) -> Operand {
+    width: u32 = if type == .f32 then 32 else 64
+    if !eval_finite(bits, width) {
+        report(c, w.file, w.token, .eval_float)
+        return poison
+    }
+    return Operand.{ .type = type, .ref = exact_from_float(&c.exacts, bits, width) }
+}
+
+fn root(c: *Checker, w: *LaneWork, x: Operand) -> Operand {
+    if x.type == .none {
+        return poison
+    }
+    if !is_constant(x) {
+        return emit_value(c, .sqrt, x.type, value_of(x))
+    }
+    bits: u64 = undefined
+    if !float_bits_of(c, w, x, &bits) {
+        return poison
+    }
+    return finite_constant(c, w, x.type, eval_math(.sqrt, bits, 0, EvalTy.{ .float = true, .bits = if x.type == .f32 then 32 else 64 }))
+}
+
+@cold fn add_c_math(c: *Checker) {
+    file := add_own_file(c, C_MATH_PATH, C_MATH_PREFIX, C_MATH_LINES[0..])
+    d := &c.decls
+    c.c_math = u32(d.len)
+    declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
+    for decl in c.c_math..u32(d.len) {
+        d[decl].flags.imported = true
+    }
+}
+
+@cold fn c_constant(c: *Checker, w: *LaneWork, decl: u32, x: Operand, y: Operand) -> Operand {
+    bits: [2]u64 = .[0, 0]
+    if !float_bits_of(c, w, x, &bits[0]) or y.type != .none and !float_bits_of(c, w, y, &bits[1]) {
+        return poison
+    }
+    address := c_symbol(c, decl)
+    if !address {
+        report_from(c, w.file, w.token, .eval_c_missing, 0, 0, SetInput.{ .file = w.file, .token = w.token })
+        return poison
+    }
+
+    integers: [EVAL_C_INTS]u64
+    floats: [EVAL_C_FLOATS]f64
+    floats[0] = bitcast(f64, bits[0])
+    floats[1] = bitcast(f64, bits[1])
+    r := eval_c_invoke(bitcast(u64, address), integers[0..].ptr, floats[0..].ptr, true, false)
+    return finite_constant(c, w, x.type, if x.type == .f32 then r & 0xFFFFFFFF else r)
+}
+
+fn c_value(c: *Checker, w: *LaneWork, x: Operand, y: Operand) -> Operand {
+    if w.name == .pow and is_constant(y) and exact_compare(&c.exacts, value_of(y), exact_int(&c.exacts, 2)) == 0 {
+        v := keep(c, w, 0, x)
+        return arith(c, w, .mul, held(c, v), held(c, v))
+    }
+    if c.c_math == 0 {
+        add_c_math(c)
+    }
+    decl := c.c_math + 2 * (u32(w.name) - u32(NameId.pow)) + u32(x.type != .f32)
+    need(c, decl, w.file, w.token)
+    if is_constant(x) and is_constant(y) {
+        return c_constant(c, w, decl, x, y)
+    }
+
+    n := math_row(w.name).params
+    words: [3]u32 = .[n, operand_ir(c, x), if n == 2 then operand_ir(c, y) else 0]
+    c.body.calls += 1
+    c.body.most_words = if n > c.body.most_words then n else c.body.most_words
+    return Operand.{ .type = x.type, .ref = REF_VALUE | emit_extra(c, .call_c, x.type, decl, words[0..].ptr, n + 1) }
+}
+
+fn math_value(c: *Checker, w: *LaneWork, x: Operand, y: Operand, z: Operand) -> Operand {
+    return switch w.name {
+        .abs, .length => magnitude(c, w, x)
+        .distance => magnitude(c, w, arith(c, w, .sub, x, y))
+        .sign => sign_of_number(c, w, x)
+        .min => pick(c, w, .min, x, y)
+        .max => pick(c, w, .max, x, y)
+        .clamp => pick(c, w, .min, pick(c, w, .max, x, y), z)
+        .saturate => saturated(c, w, x)
+        .floor => rounded(c, .floor, x)
+        .ceil => rounded(c, .ceil, x)
+        .round => rounded(c, .round, x)
+        .trunc => rounded(c, .trunc, x)
+        .fract => past_floor(c, w, x)
+        .mix => between(c, w, x, y, z)
+        .step => one_where(c, w, .le, x, y)
+        .smoothstep => smooth(c, w, x, y, z)
+        .sqrt => root(c, w, x)
+        .inverse_sqrt => arith(c, w, .div, Operand.{ .type = x.type, .ref = EXACT_ONE }, root(c, w, x))
+        _ => c_value(c, w, x, y)
+    }
+}
+
+fn cross_lane(c: *Checker, w: *LaneWork, k: u64) -> Operand {
+    i := (k + 1) % 3
+    j := (k + 2) % 3
+    x := read_lane(c, w, w.x, NO_SLOT, i)
+    first := arith(c, w, .mul, x, read_lane(c, w, w.y, NO_SLOT, j))
+    x = read_lane(c, w, w.x, NO_SLOT, j)
+    return arith(c, w, .sub, first, arith(c, w, .mul, x, read_lane(c, w, w.y, NO_SLOT, i)))
+}
+
+fn math_lane(c: *Checker, w: *LaneWork, index: u32, k: u64) -> Operand {
+    if w.name == .cross {
+        return cross_lane(c, w, k)
+    }
+    n := math_row(w.name).params
+    x := read_lane(c, w, w.x, index, k)
+    y := if n > 1 then read_lane(c, w, w.y, index, k) else poison
+    z := if n > 2 then read_lane(c, w, w.z, index, k) else poison
+    if x.type == .none or n > 1 and y.type == .none or n > 2 and z.type == .none {
+        return poison
+    }
+    return math_value(c, w, x, y, z)
+}
+
+fn product_lane(c: *Checker, w: *LaneWork, index: u32, k: u64) -> Operand {
+    x := read_lane(c, w, w.x, index, k)
+    if w.name == .dot {
+        return arith(c, w, .mul, x, read_lane(c, w, w.y, index, k))
+    }
+    if w.name == .distance {
+        x = arith(c, w, .sub, x, read_lane(c, w, w.y, index, k))
+    }
+    v := keep(c, w, 0, x)
+    return arith(c, w, .mul, held(c, v), held(c, v))
+}
+
+fn start_sum(c: *Checker, type: TypeId) -> u32 {
+    total := temp_slot(c, type)
+    if check_is_float(c, type) {
+        zero: u64 = if c.types[type].arg0 == 32 then MINUS_ZERO_32 else MINUS_ZERO_64
+        weigh(c, total)
+        emit(c, .store, type, total, ir_const_64(c, type, zero))
+    } else {
+        check_store_local(c, total, Operand.{ .type = type, .ref = EXACT_ZERO })
+    }
+    return total
+}
+
+fn sum_products(c: *Checker, w: *LaneWork) -> Operand {
+    if w.count <= LANES_SPELLED or !in_body(c) {
+        sum := product_lane(c, w, NO_SLOT, 0)
+        for k in u64(1)..w.count {
+            if sum.type == .none {
+                break
+            }
+            sum = arith(c, w, .add, sum, product_lane(c, w, NO_SLOT, k))
+        }
+        return sum
+    }
+
+    w.x = pointed_side(c, w.x)
+    w.y = pointed_side(c, w.y)
+    total := start_sum(c, w.elem)
+    loop := open_count(c, 0, exact_count(c, w.count))
+    sum := load_local(c, total)
+    check_store_local(c, total, arith(c, w, .add, sum, product_lane(c, w, loop.index, 0)))
+    close_count(c, loop)
+    return load_local(c, total)
+}
+
+fn keep_side(c: *Checker, s: LaneSide, count: u64) -> LaneSide {
+    if s.form != .fresh {
+        return s
+    }
+    r := LaneSide.{ .elem = s.elem, .form = .kept }
+    for k in 0..count {
+        r.values[k] = temp_slot(c, s.elem)
+        check_store_local(c, r.values[k], Operand.{ .type = s.elem, .ref = REF_VALUE | s.values[k] })
+    }
+    return r
+}
+
+fn normalized(c: *Checker, w: *LaneWork, type: TypeId) -> Operand {
+    narrow := c.types[w.elem].arg0 == 32
+    least := exact_from_float(&c.exacts, if narrow then LEAST_NORMAL_32 else LEAST_NORMAL_64, c.types[w.elem].arg0)
+    size := root(c, w, pick(c, w, .max, sum_products(c, w), Operand.{ .type = w.elem, .ref = least }))
+    if size.type == .none {
+        return poison
+    }
+    w.y = LaneSide.{ .value = hold(c, 0, size), .form = .one }
+    w.kind = .div
+    w.step = .binary
+    return lane_result(c, w, type)
+}
+
+fn math_lanes(c: *Checker, w: *LaneWork, first_arg: int, type: TypeId) -> Operand {
+    n := math_row(w.name).params
+    lanes := lanes_of(c, type)
+    w.elem = lanes.elem
+    w.count = lanes.count
+    w.x = math_side(c, w, first_arg, type)
+    w.y = if n > 1 then math_side(c, w, first_arg + 1, type) else LaneSide.{}
+    w.z = if n > 2 then math_side(c, w, first_arg + 2, type) else LaneSide.{}
+    if lacks_value(w.x) or n > 1 and lacks_value(w.y) or n > 2 and lacks_value(w.z) {
+        return poison
+    }
+
+    if w.name in .{.cross, .normalize} {
+        w.x = keep_side(c, w.x, w.count)
+        w.y = keep_side(c, w.y, w.count)
+    }
+    return switch w.name {
+        .dot => sum_products(c, w)
+        .length, .distance => root(c, w, sum_products(c, w))
+        .normalize => normalized(c, w, type)
+        _ => lane_result(c, w, type)
+    }
+}
+
+@noinline fn call_math(c: *Checker, file: u32, token: u32, name: NameId, first_arg: int, nargs: int) -> Operand {
+    for i in first_arg..first_arg + nargs {
+        if is_flagged(c, c.stack[i].operand) {
+            c.stack[i].operand = unflag(c, file, c.stack[i].token, c.stack[i].operand)
+        }
+        if c.stack[i].operand.type == .none {
+            return poison
+        }
+    }
+    type := math_type(c, file, token, name, first_arg, nargs)
+    if type == .none {
+        return poison
+    }
+
+    w := LaneWork.{ .file = file, .token = token, .step = .math, .name = name }
+    if !is_number(c, type) {
+        r := math_lanes(c, &w, first_arg, type)
+        drop_unread(c, first_arg - 2)
+        return if is_place(r) then r else Operand.{ .type = r.type, .ref = r.ref & ~u32(REF_RESULT) }
+    }
+
+    values: [3]Operand = .[poison, poison, poison]
+    for i in 0..nargs {
+        values[i] = math_operand(c, file, first_arg + i, type)
+        if values[i].type == .none {
+            return poison
+        }
+    }
+    r := math_value(c, &w, values[0], values[1], values[2])
+    return Operand.{ .type = r.type, .ref = r.ref & ~u32(REF_RESULT) }
+}
+
+fn lent_type(c: *Checker, m: int, top: int) -> TypeId {
+    callee := c.stack[m - 1].operand
+    type: TypeId = .none
+    if callee.type == OPERAND_METHOD {
+        type = type_of(c, c.receivers[callee.ref].value)
+        while is_value_type(type) and c.types[type].kind == TYPE_POINTER {
+            type = TypeId(c.types[type].arg0)
+        }
+        type = whole_type(c, Operand.{ .type = type, .ref = 0 })
+    }
+    for i in m + 1..top {
+        if type == .none {
+            type = whole_type(c, c.stack[i].operand)
+        }
+    }
+    return type
+}
+
+fn own_param(c: *Checker, name: NameId, decl: u32, m: int, top: int) -> TypeId {
+    callee := c.stack[m - 1].operand
+    before := int(callee.type == OPERAND_METHOD)
+    fn_ := c.decls[decl].type
+    type := param_type(c, fn_, top - m - 1 + before)
+    if type == .none or !is_math(name) or c.named[name].decl != decl {
+        return type
+    }
+
+    literal := top < c.stack.len and c.stack[top].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.anon_literal_start))
+    if literal and !(is_aggregate(c, type) or is_slice(c, type) or is_packed(c, type)) {
+        return .none
+    }
+    for i in 0..top - m - 1 + before {
+        v := if i < before then c.receivers[callee.ref].value else c.stack[m + 1 + i - before].operand
+        to := param_type(c, fn_, i)
+        if to != .none and match_rank(c, v, to, i < before) == RANK_NONE and !converts(c, v, to) {
+            return .none
+        }
+    }
+    return type
+}
+
+@cold fn arg_expected(c: *Checker, name: NameId, decl: u32, m: int, top: int) -> TypeId {
+    type := if decl != 0 then own_param(c, name, decl, m, top) else .none
+    if type != .none or !is_math(name) {
+        return type
+    }
+    type = lent_type(c, m, top)
+    if type != .none or name in .{.dot, .length, .distance} {
+        return type
+    }
+    return literal_expected(c, m - 1, c.stack[m - 1].token)
+}
+
+fn borrows_type(c: *Checker, m: int, top: int) -> bool {
+    callee := c.stack[m - 1].operand
+    if callee.type == OPERAND_BUILTIN {
+        return is_math(NameId(callee.ref))
+    }
+    method := callee.type == OPERAND_METHOD
+    if !method and callee.type != OPERAND_FN {
+        return false
+    }
+
+    name := if method then c.receivers[callee.ref].name else c.decls[callee.ref].name
+    decl := if method then called_decl(c, name) else callee.ref
+    return is_math(name) and (decl == 0 or own_param(c, name, decl, m, top) == .none)
+}

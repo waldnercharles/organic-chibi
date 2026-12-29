@@ -910,6 +910,25 @@ export fn exact_is_int(e: *Exacts, a: u32) -> bool {
     return !x.big or x.den == 0
 }
 
+fn exact_floor(e: *Exacts, a: u32) -> u32 {
+    if exact_is_int(e, a) {
+        return a
+    }
+
+    num: Mag = undefined
+    den: Mag = undefined
+    whole: Mag = undefined
+    rest: Mag = undefined
+    negative: bool = undefined
+    load(e, a, &num, &den, &negative)
+    mag_divmod(&whole, &rest, &num, &den)
+    mag_set(&den, 1)
+    if negative {
+        mag_add(&whole, &whole, &den)
+    }
+    return store(e, &whole, &den, negative)
+}
+
 @noinline fn big_fits(e: *Exacts, x: Exact, bits_: u32, is_signed: bool) -> bool {
     if x.den != 0 or x.negative and !is_signed {
         return false

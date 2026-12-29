@@ -489,6 +489,31 @@ fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in:
     }
 }
 
+fn select_least(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
+    t := e.info[type]
+    sf := wide(t)
+    if jit_is_float(t) {
+        ra := fetch(e, a, V30)
+        rb := fetch(e, b, V31)
+        release(e, a)
+        release(e, b)
+        d := result(e, i, t)
+        put(&e.as, FloatCompare.{ .double = sf, .rn = if kind == .min then rb else ra, .rm = if kind == .min then ra else rb })
+        put(&e.as, FloatSelect.{ .double = sf, .rd = d, .rn = rb, .rm = ra, .cond = .mi })
+        return
+    }
+
+    ra := fetch(e, a, X16)
+    rb := fetch(e, b, X17)
+    release(e, a)
+    release(e, b)
+    d := result(e, i, t)
+    put(&e.as, AddReg.{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra, .rm = rb })
+    least: Cond = if is_signed(t) then .lt else .lo
+    most: Cond = if is_signed(t) then .gt else .hi
+    put(&e.as, Select.{ .sf = sf, .rd = d, .rn = ra, .rm = rb, .cond = if kind == .min then least else most })
+}
+
 fn pair_at(e: *Emit, op: PairOp, lo: u5, hi: u5, home: u32) {
     if home < 512 {
         put(&e.as, LoadStorePair.{ .op = op, .rt = lo, .rt2 = hi, .rn = SP, .offset = i7(home >> 3) })
@@ -684,6 +709,22 @@ fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
             assert(false)
         }
     }
+}
+
+fn select_float_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
+    t := e.info[type]
+    ra := fetch(e, a, V30)
+    release(e, a)
+    d := result(e, i, t)
+    op: FloatUnaryOp = switch kind {
+        .abs => .fabs
+        .sqrt => .fsqrt
+        .floor => .frintm
+        .ceil => .frintp
+        .trunc => .frintz
+        _ => .frintn
+    }
+    put(&e.as, FloatUnary.{ .op = op, .double = wide(t), .rd = d, .rn = ra })
 }
 
 @noinline fn count_wide(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {

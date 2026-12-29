@@ -331,6 +331,55 @@ static const char FIB[] =
     "    return a\n"
     "}\n";
 
+static const char MATH_MAIN[] =
+    "extern fn printf(format: cstring, ..) -> i32\n"
+    "extern fn hypot(x: f64, y: f64) -> f64\n"
+    "\n"
+    "struct Vec2 { x: f32, y: f32 }\n"
+    "\n"
+    "const STEPS := i32(round(swing(3.0) * 1000.0))\n"
+    "\n"
+    "fn swing(t: f32) -> f32 {\n"
+    "    kept := round(t * 8.0)\n"
+    "    return kept + sin(t) * cos(t * 0.5) + pow(t, 1.5) + atan2(t, 2.0)\n"
+    "}\n"
+    "\n"
+    "fn min(a: Vec2, b: Vec2) -> Vec2 {\n"
+    "    return if a.length() < b.length() then a else b\n"
+    "}\n"
+    "\n"
+    "at := Vec2.{ 3.0, 4.0 }\n"
+    "way := normalize(at) * 10.0\n"
+    "short := min(at, .{ -1.0, 2.0 })\n"
+    "size := length(way)\n"
+    "_ = printf(\"%.3f %.3f %d\\n\", swing(3.0), swing(0.5), STEPS)\n"
+    "_ = printf(\"%.3f %.3f %.3f %.3f\\n\", way.x, way.y, size, short.x.min(short.y))\n"
+    "_ = printf(\"%.4f %.4f %.4f %.1f\\n\", exp(1.0), log2(at.x * at.y), clamp(tan(at.x), -0.1, 0.1), hypot(at.x, at.y))\n"
+    "_ = printf(\"%d %d %.5f\\n\", min(7, STEPS), max(at.x.round(), 5.0) == 5.0, smoothstep(0.0, at.y, 1.0))\n";
+
+static const char MATH_OUT[] = "30.189 5.063 30189\n6.000 8.000 10.000 -1.000\n2.7183 3.5850 -0.1000 5.0\n7 1 0.15625\n";
+
+static const char MATH_H_MAIN[] =
+    "extern fn printf(format: cstring, ..) -> i32\n"
+    "\n"
+    "const math := import \"math.h\"\n"
+    "const lib := import \"stdlib.h\"\n"
+    "\n"
+    "fn mix(a: int, b: int) -> int => a * 100 + b\n"
+    "\n"
+    "v := f32.[4.0, 9.0]\n"
+    "_ = printf(\"%.3f %.3f %.1f %d %d\\n\", math.pow(2.0, 0.5), pow(2.0, 0.5), math.sqrt(v[1]), lib.abs(-3), abs(-4))\n"
+    "_ = printf(\"%.1f %.1f %d %.1f %d\\n\", v.sqrt().y, math.fmax(1.0, 2.0), int(math.floor(2.5)) + mix(1, 2), mix(1.0, 2.0, 0.5), max(v.dot(.[1.0, 2.0]), 1.0) == 22.0)\n";
+
+static const char MATH_H_OUT[] = "1.414 1.414 3.0 3 4\n3.0 2.0 104 1.5 1\n";
+
+static const char MATH_H_WRONG[] =
+    "const math := import \"math.h\"\n"
+    "\n"
+    "v := f32.[4.0, 9.0]\n"
+    "a := math.sqrt(v)\n"
+    "b := math.pow(v, .[1.0, 2.0])\n";
+
 static const char RELEASE_FAST_MAIN[] =
     "extern fn putchar(c: i32) -> i32\n"
     "extern fn atoi(s: [*]u8) -> i32\n"
@@ -2022,6 +2071,43 @@ TEST_CASE(runs_programs)
     return true;
 }
 
+TEST_CASE(calls_math_functions)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], program[64];
+    snprintf(source, sizeof source, "%s/waves.chibi", dir);
+    snprintf(program, sizeof program, "%s/waves", dir);
+    bool ok = write_file(dir, "waves.chibi", MATH_MAIN) && write_file(dir, "header.chibi", MATH_H_MAIN) && write_file(dir, "wrong.chibi", MATH_H_WRONG);
+
+    ok = ok && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, MATH_OUT, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", program, "--", "-O0", NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, MATH_OUT, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", source, "-o", program, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, MATH_OUT, 0, 0);
+
+    static const char *const targets[] = { "x86_64-linux", "arm64-linux", "arm64-macos", "x86_64-windows" };
+    for (u32 k = 0; ok && k < sizeof targets / sizeof targets[0]; k++) {
+        Drive d = drive((char *[]){ "chibi", "c", "--target", (char *)targets[k], source, NULL });
+        ok = d.status == 0 && d.err_len == 0 && strstr(d.out, "(int32_t)30189");
+        release(&d);
+    }
+
+    char header[64], wrong[64], want[256];
+    snprintf(header, sizeof header, "%s/header.chibi", dir);
+    snprintf(wrong, sizeof wrong, "%s/wrong.chibi", dir);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", header, NULL }, true, MATH_H_OUT, 0, 0);
+    snprintf(want, sizeof want, "%s:4:16: `[2]f32` and `f64` don't mix without a conversion\n%s:5:19: `f64` is not an array, so an array literal can't build it\n", wrong, wrong);
+    ok = ok && drives_to((char *[]){ "chibi", "c", wrong, NULL }, 1, "", want);
+
+    static const char *const files[] = { "waves.chibi", "waves", "header.chibi", "wrong.chibi" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(traps_on_caller_lines)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -2244,6 +2330,12 @@ TEST_CASE(links_c)
 #define BASELINE ""
 #endif
 
+#ifdef __linux__
+#define LIBM " -Wl,--as-needed -lm"
+#else
+#define LIBM ""
+#endif
+
 TEST_CASE(reports_compiler_failure)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -2261,7 +2353,7 @@ TEST_CASE(reports_compiler_failure)
     char big[64], program[64], want[512];
     snprintf(big, sizeof big, "%s/big.chibi", dir);
     snprintf(program, sizeof program, "%s/big", dir);
-    snprintf(want, sizeof want, "chibi: the C compiler failed: " CHIBI_TEST_CC " -std=c11 -O2 -w" BASELINE " -o '%s' -x c - -x none '-fno-such-flag' 'it'\\''s'\n", program);
+    snprintf(want, sizeof want, "chibi: the C compiler failed: " CHIBI_TEST_CC " -std=c11 -O2 -w" BASELINE " -o '%s' -x c - -x none '-fno-such-flag' 'it'\\''s'" LIBM "\n", program);
 
     int saved = dup(2);
     int null = open("/dev/null", O_WRONLY);
@@ -2708,6 +2800,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(builds_top_level_code);
     RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);
+    RUN_TEST_CASE(calls_math_functions);
     RUN_TEST_CASE(traps_on_caller_lines);
     RUN_TEST_CASE(keeps_values_over_cold_calls);
     RUN_TEST_CASE(traps_on_constant_writes);
