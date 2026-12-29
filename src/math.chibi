@@ -466,7 +466,7 @@ fn math_value(c: *Checker, w: *LaneWork, x: Operand, y: Operand, z: Operand) -> 
         .round => rounded(c, .round, x)
         .trunc => rounded(c, .trunc, x)
         .fract => past_floor(c, w, x)
-        .mix => between(c, w, x, y, z)
+        .lerp => between(c, w, x, y, z)
         .step => one_where(c, w, .le, x, y)
         .smoothstep => smooth(c, w, x, y, z)
         .sqrt => root(c, w, x)

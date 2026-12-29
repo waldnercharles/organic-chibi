@@ -17,7 +17,7 @@ const MATH_ROWS := MathRow.[
     .{ .name = "round", .params = 1, .floats = true },
     .{ .name = "trunc", .params = 1, .floats = true },
     .{ .name = "fract", .params = 1, .floats = true },
-    .{ .name = "mix", .params = 3, .floats = true },
+    .{ .name = "lerp", .params = 3, .floats = true },
     .{ .name = "step", .params = 2, .floats = true },
     .{ .name = "smoothstep", .params = 3, .floats = true },
     .{ .name = "sqrt", .params = 1, .floats = true },

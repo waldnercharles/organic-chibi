@@ -653,7 +653,7 @@ math_value(Gen *g, u8 t, int depth)
 {
     static const char *const names[] = {
         "abs",  "sign", "floor", "ceil", "round", "trunc", "fract",      "saturate", "sqrt",
-        "min",  "max",  "step",  "min",  "max",   "clamp", "smoothstep", "mix",
+        "min",  "max",  "step",  "min",  "max",   "clamp", "smoothstep", "lerp",
     };
     static const u8 whole[] = { 0, 1, 9, 10, 12, 13, 14 };
     u32 k = is_float(t) ? (u32)random_below(g->rng, sizeof names / sizeof names[0])

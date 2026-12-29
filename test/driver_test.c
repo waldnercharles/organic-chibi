@@ -389,7 +389,7 @@ static const char LITERALS_MAIN[] =
     "fn has(xs: []int, ys: []int) -> bool => xs[0] == ys[0] and xs.len == ys.len\n"
     "fn has(x: int, ys: []int) -> bool => x == ys[0]\n"
     "fn max(a: Money, b: Money) -> Money => if a.cents > b.cents then a else b\n"
-    "fn mix(a: Rect, b: Rect, t: f32) -> string => \"own\"\n"
+    "fn lerp(a: Rect, b: Rect, t: f32) -> string => \"own\"\n"
     "export fn c_negate(x: i32) -> i32 => -x\n"
     "fn turns(side: Side, on: bool, v: [2]int, p: Vec2) {\n"
     "    a := switch side { .left => v, .right => .[1, 2], .up => .[3, 4] }\n"
@@ -415,8 +415,8 @@ static const char LITERALS_MAIN[] =
     "_ = say(\"%d %d %d\\n\", i32(pick(i64(5), if on then 7 else s)), i32(pick(s, 1 << s)), apply(i32(3), c_negate))\n"
     "_ = say(\"%g %g %g\\n\", f64(area(.{ 3.0, 4.0 })), f64(area(.{ 3.0, 4.0 }, 2.0)), f64(area(.{ 5.0, 6.0 }, 2, 3)))\n"
     "_ = say(\"%d %d %d\\n\", i32(has(1, .[1, 2])), i32(has(.[1, 2], .[1, 3])), i32(has(.[1, 2], .[1])))\n"
-    "_ = say(\"%d %g %g\\n\", i32(max(Money.{ 5 }, .{ 9 }).cents), f64(max(v, .[0.5, 3.0])[1]), f64(mix(if on then 1.0 else 2.0, 4.0, 0.5)))\n"
-    "_ = say(\"%s %g\\n\", mix(.{ 1.0, 2.0 }, .{ 3.0, 4.0 }, 0.5).ptr, f64(Vec2(mix(p, .{ 3.0, 4.0 }, 0.5)).y))\n"
+    "_ = say(\"%d %g %g\\n\", i32(max(Money.{ 5 }, .{ 9 }).cents), f64(max(v, .[0.5, 3.0])[1]), f64(lerp(if on then 1.0 else 2.0, 4.0, 0.5)))\n"
+    "_ = say(\"%s %g\\n\", lerp(.{ 1.0, 2.0 }, .{ 3.0, 4.0 }, 0.5).ptr, f64(Vec2(lerp(p, .{ 3.0, 4.0 }, 0.5)).y))\n"
     "turns(.left, true, .[5, 6], p)\n"
     "turns(.right, false, .[5, 6], p)\n"
     "turns(.up, false, .[5, 6], p)\n";
@@ -444,11 +444,11 @@ static const char MATH_H_MAIN[] =
     "const math := import \"math.h\"\n"
     "const lib := import \"stdlib.h\"\n"
     "\n"
-    "fn mix(a: int, b: int) -> int => a * 100 + b\n"
+    "fn lerp(a: int, b: int) -> int => a * 100 + b\n"
     "\n"
     "v := f32.[4.0, 9.0]\n"
     "_ = printf(\"%.3f %.3f %.1f %d %d\\n\", math.pow(2.0, 0.5), pow(2.0, 0.5), math.sqrt(v[1]), lib.abs(-3), abs(-4))\n"
-    "_ = printf(\"%.1f %.1f %d %.1f %d\\n\", v.sqrt().y, math.fmax(1.0, 2.0), int(math.floor(2.5)) + mix(1, 2), mix(1.0, 2.0, 0.5), max(v.dot(.[1.0, 2.0]), 1.0) == 22.0)\n";
+    "_ = printf(\"%.1f %.1f %d %.1f %d\\n\", v.sqrt().y, math.fmax(1.0, 2.0), int(math.floor(2.5)) + lerp(1, 2), lerp(1.0, 2.0, 0.5), max(v.dot(.[1.0, 2.0]), 1.0) == 22.0)\n";
 
 static const char MATH_H_OUT[] = "1.414 1.414 3.0 3 4\n3.0 2.0 104 1.5 1\n";
 

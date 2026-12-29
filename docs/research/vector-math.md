@@ -132,26 +132,26 @@ A program calls C's `sqrtf` today, through an `extern fn` or `import "math.h"`. 
 |---|---|---|---|
 | A. Lane functions in `std/simd`, C's `math.h` for numbers | `simd.sqrt(v)`, `c.sqrtf(x)` | smallest | two names for one operation; `simd.min(a.x, b.x)` for a plain number reads oddly |
 | **B. A package `std/math`** whose functions take a number or an array of them | `math.sqrt(x)`, `math.sqrt(v)`, `math.clamp(v, 0.0, 1.0)` | one name for each operation, as in WGSL and Odin's `core:math/linalg` | a new package to name and keep |
-| C. Names without an import | `sqrt(x)`, `min(a, b)` | shortest | `min`, `max`, `dot`, `step` and `mix` are names that programs use for their own things, and the builtins moved into packages for that reason on 2026-11-23 |
+| C. Names without an import | `sqrt(x)`, `min(a, b)` | shortest | `min`, `max`, `dot` and `step` are names that programs use for their own things, and the builtins moved into packages for that reason on 2026-11-23 |
 
 **Decided 2026-12-28: C.** Owner: "I think I prefer C actually. Is there a downside to doing it this way without the package / namespace?" I had recommended B. The downsides, with the rules of 2026-11-11 and 2026-11-12:
 
 | In a program | What happens |
 |---|---|
-| A function of the same name, as cel-shooter's `mix(seed, k)`, a hash | It comes first. chibi's `mix` takes only the calls that it doesn't fit |
+| A function of the same name, as `distance(a, b)` of two colors in cel-shooter's tools | It comes first. chibi's `distance` takes only the calls that it doesn't fit |
 | A local of the same name | `length := length(v)` works. After that line `length` is the number, and `w.length()` still reaches the function |
 | chibi adds a name later | Nothing breaks, because the program's own comes first |
-| Reading `mix(a, b)` | The call doesn't show whether `mix` is the program's or chibi's |
+| Reading `distance(a, b)` | The call doesn't show whether `distance` is the program's or chibi's |
 
-The names stop at those that shader languages have built in, 33 functions and two constants. Everything beyond them goes into packages, and `bits.count_ones` and `simd.lookup` stay where they are. In return `(b - a).length()` and `v.normalize()` work in every file without an import. The compiler's 43 files have about 50 locals, parameters and fields with these names, and cel-shooter has two functions, `mix` and `distance`.
+The names stop at those that shader languages have built in, 33 functions and two constants. Everything beyond them goes into packages, and `bits.count_ones` and `simd.lookup` stay where they are. In return `(b - a).length()` and `v.normalize()` work in every file without an import. The compiler's 43 files have about 50 locals, parameters and fields with these names, and cel-shooter has one function with such a name, `distance`.
 
-The names are [WGSL's](https://www.w3.org/TR/WGSL/) in chibi's spelling, because chibi will write shaders one day and one set of names then works in both:
+The names are [WGSL's](https://www.w3.org/TR/WGSL/) in chibi's spelling, because chibi will write shaders one day and one set of names then works in both. One differs since 2026-12-29: WGSL's `mix` is `lerp` in chibi (owner: "Yes", to "Do you want `lerp` instead?"). `mix` is the word of GLSL and WGSL alone. [HLSL](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-lerp), Unity, Unreal, Godot, raylib and Odin say `lerp`, and cel-shooter has a hash named `mix`.
 
-- per lane: `abs`, `sign`, `min`, `max`, `clamp`, `saturate`, `floor`, `ceil`, `round`, `trunc`, `fract`, `mix`, `step`, `smoothstep`, `sqrt`, `inverse_sqrt`, `pow`, `exp`, `exp2`, `log`, `log2`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`;
+- per lane: `abs`, `sign`, `min`, `max`, `clamp`, `saturate`, `floor`, `ceil`, `round`, `trunc`, `fract`, `lerp`, `step`, `smoothstep`, `sqrt`, `inverse_sqrt`, `pow`, `exp`, `exp2`, `log`, `log2`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`;
 - on a whole vector: `dot`, `cross`, `length`, `distance`, `normalize`;
 - constants: `PI` and `TAU`.
 
-`sqrt`, `abs`, `min`, `max`, `floor`, `ceil` and `trunc` become one to three instructions in every backend. Most of the others are one line of chibi each, such as `mix`: `a + (b - a) * t`. `sin`, `cos`, `exp`, `log`, `pow` and their kin call the C library, one lane at a time, so their last digits can differ between Linux and macOS. A game that replays inputs on another system needs its own versions, and they can take these names' place later.
+`sqrt`, `abs`, `min`, `max`, `floor`, `ceil` and `trunc` become one to three instructions in every backend. Most of the others are one line of chibi each, such as `lerp`: `a + (b - a) * t`. `sin`, `cos`, `exp`, `log`, `pow` and their kin call the C library, one lane at a time, so their last digits can differ between Linux and macOS. A game that replays inputs on another system needs its own versions, and they can take these names' place later.
 
 Section 9 has the rules as built.
 
@@ -259,7 +259,7 @@ The same change stores a struct literal of up to 8 numbers straight where it goe
 | `floor(x)`, `ceil(x)`, `trunc(x)` | the whole number below, above, towards zero |
 | `round(x)` | the nearest whole number, and the even one between two: `round(2.5)` is 2 |
 | `fract(x)` | `x - floor(x)`, so `fract(-0.25)` is 0.75 |
-| `mix(a, b, t)` | `a + (b - a) * t` |
+| `lerp(a, b, t)` | `a + (b - a) * t` |
 | `step(edge, x)` | 1 where `edge <= x`, otherwise 0 |
 | `smoothstep(low, high, x)` | `t * t * (3 - 2 * t)`, where `t` is `saturate((x - low) / (high - low))` |
 | `sqrt(x)`, `inverse_sqrt(x)` | the square root; 1 divided by it |
@@ -272,9 +272,9 @@ The same change stores a struct literal of up to 8 numbers straight where it goe
 
 The rules are Claude's choices, for the owner to change:
 
-- **What they take.** A number, or anything the operators of section 8 take. All arguments have one type, or a plain number stands for every element: `clamp(v, 0.0, 1.0)`, `mix(p, q, 0.5)`. `abs`, `sign`, `min`, `max`, `clamp`, `dot` and `cross` also take integers. The others take floats only: `sqrt(n)` of an `int` is an error, since the choice between `f32` and `f64` would be hidden, while `sqrt(2)` works, because a literal has no type of its own.
+- **What they take.** A number, or anything the operators of section 8 take. All arguments have one type, or a plain number stands for every element: `clamp(v, 0.0, 1.0)`, `lerp(p, q, 0.5)`. `abs`, `sign`, `min`, `max`, `clamp`, `dot` and `cross` also take integers. The others take floats only: `sqrt(n)` of an `int` is an error, since the choice between `f32` and `f64` would be hidden, while `sqrt(2)` works, because a literal has no type of its own.
 - **The program's function comes first.** chibi's takes only the calls that the program's function doesn't fit, counting the conversions that a call makes by itself, such as `u8` to `int`. For a generic function its parameters and its `where` decide. A function in an `$if` that isn't taken doesn't count. If neither fits, the error is about the program's function. A type or a global variable with such a name hides chibi's plain call, while `v.length()` still works.
-- **Literals.** `max(v, .[0.0, 1.0])` takes the type of the argument before it, `mix(.{ 1.0, 2.0 }, p, t)` as the first argument the type that is expected around the call. Beside a function of the program with that name, a literal takes the type of that function's parameter, as in any call, if the function takes as many arguments as the call has and the arguments before the literal fit it.
+- **Literals.** `max(v, .[0.0, 1.0])` takes the type of the argument before it, `lerp(.{ 1.0, 2.0 }, p, t)` as the first argument the type that is expected around the call. Beside a function of the program with that name, a literal takes the type of that function's parameter, as in any call, if the function takes as many arguments as the call has and the arguments before the literal fit it.
 - **`if` and `switch` values** as arguments keep their own type, and only literals in their branches take one: `max(p, if fast then 2.0 else 1.0)`. Beside a function of the program they do so as long as chibi's function may take the call.
 - **Checks.** `abs` of the most negative integer traps in checked builds, as `-x` does. A constant that would be infinite or NaN is an error, as in `const A := log(0.0)`. A math function never ends a check on a field, so `if node.next != nil { x = max(x, 1.0); node.next.y … }` stays valid.
 - **At compile time** all of them work in constants, array lengths and functions that run then. `sin` and its kin come from the C library of the machine that compiles, also when it compiles for another one.
@@ -289,7 +289,7 @@ Nanoseconds per number or vector on the Ryzen 9 9900X, over rows of 1,000, best 
 |---|---|---|---|
 | `clamp(x, 0.25, 0.75)` | 0.05 / 0.05 | 0.08 / 0.07 | 0.40 / 0.67 |
 | `min(x, y) + max(x, z)` | 0.08 / 0.08 | 0.08 / 0.08 | 0.83 / 1.30 |
-| `mix(p, q, 0.25)`, 3 numbers | 0.52 / 0.51 | 0.57 / 0.57 | 1.22 / 1.24 |
+| `lerp(p, q, 0.25)`, 3 numbers | 0.52 / 0.51 | 0.57 / 0.57 | 1.22 / 1.24 |
 | `length(p)`, 3 numbers | 0.35 / 0.32 | 0.42 / 0.42 | 0.86 / 0.88 |
 | `sqrt(x)`, against C's `sqrtf` | 0.21 / 0.21 | 0.21 / 1.31 | 0.84 / 0.94 |
 | `sin(x)`, against C's `sinf` | 1.1 to 1.5 for both | 1.1 to 1.5 for both | 1.40 / 1.40 |
@@ -302,7 +302,7 @@ So the exact axis costs `normalize` 5% in most places and 40% in a loop that the
 Compiling got no slower. The checker runs 847.1 instructions per line of the bench's programs in place of 851.0, and compiling the compiler itself 431.4 million in place of 439.4 million: the interpreter had grown with the new operations, and now works out the types of a function's operations once, not each time one runs.
 
 **Holes:**
-- A `.{ … }` or `.[ … ]` that comes first is typed by the program's own function of that name, if there is one: beside `fn mix(a: Color, b: Color, t: f32)`, `mix(.[1.0, 2.0], .[3.0, 4.0], 0.5)` is an error about `Color`. So is a later literal, where the arguments before it fit the program's function and those after it don't. A type on the literal solves it, as in `mix(f32.[1.0, 2.0], .[3.0, 4.0], 0.5)`.
+- A `.{ … }` or `.[ … ]` that comes first is typed by the program's own function of that name, if there is one: beside `fn lerp(a: Color, b: Color, t: f32)`, `lerp(.[1.0, 2.0], .[3.0, 4.0], 0.5)` is an error about `Color`. So is a later literal, where the arguments before it fit the program's function and those after it don't. A type on the literal solves it, as in `lerp(f32.[1.0, 2.0], .[3.0, 4.0], 0.5)`.
 - `max(v, if on then 1.0 else w)` with an array `w` mixes a number and an array, and is an error.
 - A constant can't be −0.0, so `const A := round(-0.5)` is 0, while `round(x)` of a variable gives −0.0.
 - C compilers may compute `sin` and its kin in their own way, so `chibi run` and `chibi build` can differ in the last digit.
