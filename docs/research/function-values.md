@@ -1,6 +1,6 @@
 # Function values
 
-Written 2026-12-28 for the owner's review. The roadmap's step lets a local, a parameter or a field hold a chibi function, and lets a function literal stand anywhere a value goes, as in `sort(names, fn(a, b) => a < b)` (owner, 2026-12-07: "Yes, absolutely."). This sheet asks two questions and lists the rules that follow from earlier decisions. Nothing here is built yet, except where it says so.
+Written 2026-12-28 for the owner's review. The roadmap's step lets a local, a parameter or a field hold a chibi function, and lets a function literal stand anywhere a value goes, as in `sort(names, fn(a, b) => a < b)` (owner, 2026-12-07: "Yes, absolutely."). This sheet asks two questions and lists the rules that follow from earlier decisions. Only the first step is built: structs over 16 bytes go by address (section 8).
 
 ## 1. The questions in short
 
@@ -152,14 +152,77 @@ clang makes its own copy for a comparison that is named at the call. GCC did so 
 
 Visiting 1,000 enemies and changing about half of them, in ns per enemy: a function value with `data` takes 1.47 in `chibi run`, 0.61 with GCC and 0.56 with clang; a known function with a pointer to the caller's locals, as in option B, takes 1.54, 0.55 and 0.56; the loop written by hand 1.35, 0.46 and 0.56. So option B is a matter of writing, not of speed.
 
-## 8. Order of work
+## 8. Large structs by address: built 2026-12-28
 
-1. Structs over 16 bytes by address in C builds and on the x86-64 development backend. Approved, and independent of the two answers.
+A chibi function now takes a struct or an array over 16 bytes as a pointer on every target. `chibi run` on arm64 did so already; C builds and `chibi run` on x86-64 copied the whole struct for each call.
+
+**When the caller copies.** A parameter holds the value from the call (the 2026-11-19 row on parameters), so the caller copies first when something could change the original while the function runs:
+
+```chibi
+boss: Enemy
+
+fn hit(e: Enemy, all: []Enemy) { … }
+
+hit(enemies[i], enemies[0..])
+hit(boss, enemies[0..])
+
+e := Enemy.{ .hp = 10 }
+hit(e, enemies[0..])
+```
+
+The first two calls copy: `enemies[i]` is read through a slice that `hit` can write, and `boss` is a global. The third passes the address of `e`, which nothing else can reach. The rule, the same on every target: a global, a place read through a pointer or a slice, and a variable whose address is taken anywhere in the function are copied; other variables, the caller's own parameters, constants and results aren't. Calls to C, callbacks from C and `export fn`s keep C's form.
+
+A call in ns on the Ryzen 9 9900X, before → after. The function reads two fields and writes a global:
+
+| | | 24 bytes | 88 bytes | 1 KB |
+|---|---|---|---|---|
+| A variable | GCC | 0.8 → 0.8 | 0.8 → 0.8 | 0.8 → 0.8 |
+| | clang | 4.6 → 0.8 | 4.7 → 1.0 | 14.1 → 0.8 |
+| | `chibi run` | 1.4 → 1.0 | 2.5 → 1.1 | 15.9 → 1.0 |
+| Read through a pointer, so copied | GCC | 0.8 → 0.8 | 0.8 → 0.8 | 0.8 → 0.8 |
+| | clang | 0.8 → 1.0 | 1.0 → 1.0 | 12.3 → 6.1 |
+| | `chibi run` | 1.4 → 1.0 | 2.6 → 1.6 | 15.7 → 9.1 |
+| A parameter passed on to a second function | GCC | 0.8 → 0.8 | 1.2 → 0.8 | 6.2 → 0.8 |
+| | clang | 6.5 → 1.6 | 6.5 → 1.8 | 26.4 → 1.6 |
+| | `chibi run` | 2.9 → 2.0 | 5.7 → 2.0 | 33.3 → 2.0 |
+| `s = turn(s, i)` | GCC | 8.0 → 5.7 | 8.0 → 8.0 | 31.8 → 23.1 |
+| | clang | 6.8 → 5.7 | 10.2 → 8.4 | 32.8 → 13.7 |
+| | `chibi run` | 9.9 → 6.5 | 10.7 → 7.0 | 43.2 → 30.1 |
+
+**The C differs by compiler.** GCC gets the parameter as `const T *restrict`, and it then passes only the fields that the function reads. clang gets `const T name[static restrict 1]`, which tells it that the pointer is valid, so it can read a field once before a loop.
+
+clang also gets a copy at the call for a struct of up to 128 bytes. It keeps a variable's fields in registers only while no call takes the variable's address, so without a copy this loop writes every `hit` to memory, though few calls happen:
+
+```chibi
+for s in spheres {
+    hit := trace(ray, s)
+    if hit.ok {
+        on_hit(hit)
+    }
+}
+```
+
+The loop takes 0.8 ns per sphere with the copy, as before this step, and 1.3 ns without it for 32 bytes or 1.8 ns for 64. clang removes the copy itself where it gains nothing. GCC doesn't, and there a copy would turn 2.4 ns into 7.1 for a struct that was just built, so GCC gets the address.
+
+**The compiler's own speed.** Compiling the compiler to C takes the same instructions (−0.03%). On the timing corpus the four phases take 0.3% more instructions per line (2,431.2 → 2,438.0) and 1.1% fewer cycles (quartiles −2.9% to +0.7%, with other programs running).
+
+**What it costs.**
+
+- A debugger shows such a parameter of a C build as a pointer. `chibi run` still shows the struct.
+- A C build on arm64 passes a struct of three or four `f64` by address, where C's convention has registers for it. `chibi run` on arm64 keeps the registers.
+- `s = turn(s, i)` still goes through a hidden variable, because the function reads `s` while it writes the result. GCC takes 12 ns for 256 bytes there, up from 8.3.
+- A global is copied even when the function never writes it. The checker doesn't look into the function it calls.
+
+**One limit is gone.** A callback from C that takes structs of several KB was an error in `chibi run` on x86-64 and works now.
+
+## 9. Order of work
+
+1. Structs over 16 bytes by address: built (section 8).
 2. After the answers: function values, literals, tables, `$` parameters and the dot-call error.
 3. The refactor: a generic `sort` in place of the compiler's eight `qsort` calls and their casts.
 4. The context holds an allocator, and `[..]T` uses it (owner, 2026-12-09). What else it holds comes as options.
 
-## 9. Not verified
+## 10. Not verified
 
 - Jai's behaviour comes from community sources.
 - The Nim and V cells marked "not checked here", and the last column for Swift, D and Kotlin, which is from memory.
