@@ -1,6 +1,6 @@
 # Vector math for games, and loops without overlap checks
 
-Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of one number type (section 3, option C), and the math functions need no import (section 4, option C). `noalias` stays out, and the compiler makes the promise itself for the arrays inside one `@soa` value (section 5), which Claude proposed on 2026-12-28 and the owner may still change. The operators, the components and the conversions were built the same day (section 8); the rest isn't built yet. Section 2 holds the measurements, which changed what this step should be.
+Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of one number type (section 3, option C), and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Float arrays in vector registers, `simd.lt` and its siblings and `simd.select` on them (section 6) aren't built yet. Section 2 holds the measurements, which changed what this step should be.
 
 ## 1. What is decided, and what works today
 
@@ -163,16 +163,23 @@ Section 9 has the rules as built.
 
 **I recommend B.** Slices could later get a promise that checked builds verify, since a slice knows its length: two slice parameters that overlap would trap. That is the form I would propose if a loop needs one.
 
-**`@soa` needs a promise, and no word for it** (measured 2026-12-28). A loop over particles stored as `@soa` touches one array for each field. GCC gives up above 10 overlap checks, and a loop that updates 6 of 8 fields needs 27, so it does one particle at a time. Nanoseconds per particle:
+**`@soa` needs no promise either** (measured and built 2026-12-28). A loop over particles stored as `@soa` touches one array for each field. GCC gives up above 10 overlap checks, and a loop that updates 6 of 8 fields needs 27, so it did one particle at a time. `chibi build` now lets GCC make 100 checks, with `--param=vect-max-version-for-alias-checks=100`; clang ignores the flag and has a limit of its own. Nanoseconds per particle:
 
-| Particles | 8 | 24 | 100 | 1,000 | 10,000 |
-|---|---|---|---|---|---|
-| GCC 16 | 1.42 | 1.10 | 1.01 | 0.95 | 0.97 |
-| GCC 16 with the promise | 0.59 | 0.34 | 0.24 | 0.24 | 0.26 |
-| clang 22 | 1.43 | 1.09 | 0.82 | 0.30 to 0.36 | 0.27 |
-| clang 22 with the promise | 0.60 | 0.35 | 0.25 | 0.22 to 0.27 | 0.23 |
+| Particles | 4 | 8 | 24 | 100 | 1,000 | 10,000 |
+|---|---|---|---|---|---|---|
+| GCC 16, before | 1.86 | 1.44 | 1.11 | 0.99 | 0.96 | 0.98 |
+| **GCC 16, now** | 2.45 | 1.37 | 0.63 | 0.34 | 0.27 | 0.27 |
+| GCC 16 with a promise | 0.78 | 0.64 | 0.35 | 0.24 | 0.24 | 0.23 |
+| clang 22 | 1.89 | 1.44 | 1.10 | 0.86 | 0.31 | 0.27 |
+| clang 22 with a promise | 0.76 | 0.60 | 0.36 | 0.25 | 0.23 | 0.23 |
 
-The arrays inside one `@soa` value never overlap, so the compiler can make this promise itself, with nothing to write and nothing to get wrong. Tried in C: an inlined function whose parameters are `restrict` works in both compilers. `restrict` on locals does nothing, on a struct's fields little (0.76 to 0.80 ns), and `#pragma GCC ivdep` would promise too much, since it also covers one array read and written at different indexes.
+- A promise would save little beyond that: per loop over 100 particles 10 ns with GCC and 60 with clang, and 15% of the time over 10,000. I had proposed that chibi makes it by itself, since the arrays inside one `@soa` value never overlap. C can't say just that. `restrict` also forbids reaching the same array through a second slice, which chibi allows. Clang's `__builtin_assume_separate_storage` says that the arrays come from separate allocations, and an `@soa [..]T` holds them all in one.
+- The checks cost up to 9 ns before a loop. In the worst case tried, 4 rows with 14 written fields, the loop takes 30 ns in place of 10; from about 12 rows on it gains. The film pass of section 2 and the compiler's own C come out the same with and without the flag.
+- GCC doesn't take this setting in a pragma, so whoever compiles the output of `chibi c` with GCC passes the flag there.
+
+**Hole: a loop that reaches its array through a pointer.** With `w: *World`, `for i in 0..w.parts.len { w.parts[i].x += w.parts[i].vx * dt }` and the other five fields take 1.5 ns per particle with both compilers, and 4.0 in `chibi run`. For all the C compiler knows, each write may change the pointers inside `w`, so it reads them again for every particle. A slice taken before the loop, `ps := w.parts[0..]`, or a parameter `ps: @soa []Particle`, gives 0.28, and 2.9 in `chibi run`.
+
+C written by hand takes 0.27 ns in the first form, because C assumes that writing a `float` never changes a pointer. With `-fno-strict-aliasing`, which turns that rule off, it takes 1.55. The rule makes some allocators and other code that reuses memory undefined behavior, and by posts in their forums [Rust](https://users.rust-lang.org/t/are-there-type-based-strict-aliasing-rules-that-unsafe-code-must-follow/71328), [Zig](https://ziggit.dev/t/zig-compilers-behavior-in-regards-to-strict-aliasing/8659) and [Odin](https://forum.odin-lang.org/t/is-type-punning-safe-in-odin/2093) do without it, as chibi does. chibi could get the speed another way: read such pointers once, before a loop that has no calls and writes no pointers. That isn't built.
 
 Odin has `#no_alias` for parameters. GitHub's search finds it in four files of its library: three in the runtime, on the header of a map or a dynamic array ([core_builtin.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/core_builtin.odin), [core_builtin_soa.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/core_builtin_soa.odin), [dynamic_map_internal.odin](https://github.com/odin-lang/Odin/blob/master/base/runtime/dynamic_map_internal.odin)), and one Linux call. Its math and image packages do without.
 

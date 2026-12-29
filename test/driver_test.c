@@ -2452,7 +2452,7 @@ TEST_CASE(reports_compiler_failure)
     char big[64], program[64], want[512];
     snprintf(big, sizeof big, "%s/big.chibi", dir);
     snprintf(program, sizeof program, "%s/big", dir);
-    snprintf(want, sizeof want, "chibi: the C compiler failed: " CHIBI_TEST_CC " -std=c11 -O2 -w" BASELINE " -o '%s' -x c - -x none '-fno-such-flag' 'it'\\''s'" LIBM "\n", program);
+    snprintf(want, sizeof want, "chibi: the C compiler failed: " CHIBI_TEST_CC " -std=c11 -O2 -w --param=vect-max-version-for-alias-checks=100" BASELINE " -o '%s' -x c - -x none '-fno-such-flag' 'it'\\''s'" LIBM "\n", program);
 
     int saved = dup(2);
     int null = open("/dev/null", O_WRONLY);
