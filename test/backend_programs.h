@@ -72,6 +72,7 @@ extern const char MATH_FUNCTIONS[];
 extern const char PACKED_LANES[];
 extern const char LOOP_READS[];
 extern const char FUNCTION_VALUES[];
+extern const char FUNCTION_LITERALS[];
 extern const char WIDE_ERRORS[];
 
 enum

@@ -52,7 +52,7 @@ fn number_texts() -> [SHORT_NUMBERS]u32 {
 const NUMBER_TEXTS := number_texts()
 
 struct Writer {
-    file: *u8,
+    file: ?*u8 = nil,
     len: u32,
     bytes: [WRITER_BYTES]u8 = undefined,
 }

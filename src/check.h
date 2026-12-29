@@ -324,6 +324,27 @@ typedef struct
 
 typedef struct
 {
+    u32 place;
+    u32 decl;
+    u32 around;
+} FnLiteral;
+
+typedef struct
+{
+    u32 file;
+    u32 begin;
+    u32 end;
+    u32 placing;
+} NodeRange;
+
+typedef struct
+{
+    u32 file;
+    u32 node;
+} NameUse;
+
+typedef struct
+{
     u32 gen;
     u32 node;
     Operand value;
@@ -331,6 +352,7 @@ typedef struct
     u32 parent;
     u32 code;
     u32 depth;
+    u32 name;
 } ForCopy;
 
 typedef struct
@@ -592,6 +614,7 @@ typedef struct
     bool exposes;
     bool filling;
     bool passes;
+    u32 nliterals;
 } Body;
 
 #define CELL_HEADS 1024
@@ -676,7 +699,7 @@ typedef struct
     u32 *guard;
     u32 *link;
     u32 *copy;
-    u32 *meta_fields;
+    u32 *extra;
     u32 *next;
     int64_t len;
     int64_t cap;
@@ -902,6 +925,9 @@ typedef struct
     u32 c_math;
     u64 made_math;
     bool makes_c;
+    GROWABLE(FnLiteral) literals;
+    GROWABLE(NodeRange) ranges;
+    GROWABLE(NameUse) name_uses;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

@@ -765,7 +765,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 859,
+    GRID_FUNCTIONS = 871,
 };
 
 typedef struct
@@ -1746,7 +1746,7 @@ lookup(const Build *b, const Package *p, u32 decl, char tag, u32 k)
 {
     Name n = names_get(&p->lx.names, p->c.decls.name[decl]);
     char name[64];
-    if (memchr(n.text, '(', n.len)) {
+    if (memchr(n.text, '(', n.len) || memchr(n.text, '.', n.len)) {
         snprintf(name, sizeof name, "chibi_%c%u_fn_%u", tag, k, decl);
     } else {
         snprintf(name, sizeof name, "%c%u_%.*s", tag, k, (int)n.len, n.text);

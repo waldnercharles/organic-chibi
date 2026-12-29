@@ -8421,6 +8421,53 @@ TEST_CASE(function_values)
     return true;
 }
 
+static const char *const FUNCTION_LITERAL_NAMES[] = {
+    "fl1", "fl2", "fl3", "fl4", "fl5", "fl6", "fl7",
+};
+
+static const CallCase FUNCTION_LITERAL_CASES[] = {
+    { "fl1", 3, -1, 43, 0 },
+    { "fl1", 5, 4, 190, 0 },
+    { "fl1", 4, 11, 452, 0 },
+    { "fl2", 3, -1, 1074490, 0 },
+    { "fl2", 5, 4, 1195644, 0 },
+    { "fl2", 4, 11, 1381086, 0 },
+    { "fl3", 3, -1, 3783, 0 },
+    { "fl3", 5, 4, 3882, 0 },
+    { "fl3", 4, 11, 2002, 0 },
+    { "fl4", 3, -1, 6227, 0 },
+    { "fl4", 5, 4, 53598, 0 },
+    { "fl4", 4, 11, 367650, 0 },
+    { "fl5", 3, -1, 10026, 0 },
+    { "fl5", 5, 4, 10051, 0 },
+    { "fl5", 4, 11, 10048, 0 },
+    { "fl6", 3, -1, -7701, 0 },
+    { "fl6", 5, 4, 604, 0 },
+    { "fl6", 4, 11, 511, 0 },
+    { "fl7", 3, -1, 397, 0 },
+    { "fl7", 5, 4, 512, 0 },
+    { "fl7", 4, 11, 1112, 0 },
+};
+
+TEST_CASE(function_literals)
+{
+    Program p;
+    REQUIRE(build(&p, FUNCTION_LITERALS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof FUNCTION_LITERAL_CASES / sizeof FUNCTION_LITERAL_CASES[0]; i++) {
+        const CallCase t = FUNCTION_LITERAL_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, FUNCTION_LITERAL_NAMES, sizeof FUNCTION_LITERAL_NAMES / sizeof FUNCTION_LITERAL_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -9274,6 +9321,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(loop_reads);
     RUN_TEST_CASE(many_loop_reads);
     RUN_TEST_CASE(function_values);
+    RUN_TEST_CASE(function_literals);
 }
 
 #else

@@ -4,7 +4,7 @@ Written 2026-12-28 for the owner's review. The roadmap's step lets a local, a pa
 
 **Decided 2026-12-29 (owner):** question 1 is B, "At least B. C also seems tempting. Is it more powerful than B?", and question 2 is B, "Yes, agreed". The sheet had recommended A for question 1. C comes as a second kind of function type after B works, with options and cases from the game first (section 4).
 
-**Built so far:** structs over 16 bytes go by address (section 8), and functions are values in every place that holds one (section 9). Literals, `$` parameters that take a function and the dot-call error follow.
+**Built so far:** structs over 16 bytes go by address (section 8), and functions are values in every place that holds one (section 9). Literals take their types from their place, `$` parameters take functions, and a dot call that could mean a field or a function is an error (section 10). Literals that use the caller's locals follow.
 
 ## 1. The questions in short
 
@@ -129,7 +129,7 @@ sort(names, fn(a, b) => a < b)                           // B
 3. **Constants and tables hold functions**: `const THINK := fn(e: *Enemy).[ idle, chase, flee ]`, then `THINK[e.state](e)`. Compile-time code calls them too. The C import needs this for the macros that name a function ([c-headers.md](c-headers.md)).
 4. **The caller's context goes along**, as in every chibi call.
 5. **C's pointers stay a type of their own.** A named function or a literal converts to `extern fn(…)` through an adapter. A chibi function chosen while the program runs doesn't, because the adapter must know which function to call (the callbacks row of 2026-11-20).
-6. **`b.on_click(3)`** is an error when the field `on_click` holds a function and a visible function `on_click` takes a `Button` first (the Methods row of 2026-11-11). The error gives both spellings: `(b.on_click)(3)` calls the field and `on_click(b, 3)` the function. A field that holds an optional function counts as one that holds a function, so that a nil check doesn't change what the call means. A field that can't be called, such as a number, doesn't clash; today it hides the function.
+6. **`b.on_click(3)`** is an error when the field `on_click` holds a function and a visible function `on_click` takes a `Button` first (the Methods row of 2026-11-11). The error gives both spellings: `(b.on_click)(3)` calls the field and `on_click(b, 3)` the function. A field that holds an optional function counts as one that holds a function, so that a nil check doesn't change what the call means. A field that can't be called, such as a number, doesn't clash: it hides the function, and the error says how to call that.
 7. **A `$` parameter takes a function**, as Zig's `comptime` and Odin's `$less` do: `fn sort(xs: []$T, $less: fn(a: T, b: T) -> bool)`. The author of `sort` chooses; callers write the same. Section 7 shows what it is worth.
 8. **A hot reload keeps values working.** A development build with reload gives each function a fixed entry that jumps to its newest version, as Nim's hot reload does ([nimhcr](https://github.com/nim-lang/Nim/blob/devel/lib/nimhcr.nim)), and a value holds the address of that entry. In Odin, a pointer stored in the game's memory breaks when the old library is unloaded, and Karl Zylinski advises to use "enums instead of procedure pointers" ([article](https://zylinski.se/posts/hot-reload-gameplay-code/)). How a literal is matched after an edit is decided with the reload step.
 9. **Structs over 16 bytes go by address** in every chibi call, so a function's type fixes how its arguments travel (owner, 2026-12-08: "Okay."). `less(a: T, b: T)` then costs no copy for a large `T`. A `@cold` function whose value is taken uses the ordinary convention.
@@ -283,17 +283,82 @@ Locals, parameters, fields, globals, constants, tables, `[..]T`, `@soa` columns,
 - `bitcast(u64, twice)` in compile-time code gives a number that means nothing in the program.
 - A function that returns `code`, used as a run-time value, is reported at its `$code` and not where it is used.
 
-## 10. Order of work
+## 10. Literals: built 2026-12-29
+
+```chibi
+struct Foe { hp: int, speed: f32 }
+
+struct Button {
+    clicks: int,
+    on_click: ?fn(b: *Button, x: int) = nil,
+}
+
+struct Pool($T: type, $free: ?fn(x: *T) = nil) {
+    items: [4]T,
+    n: int,
+}
+
+fn sort(xs: []$T, $less: fn(a: T, b: T) -> bool) { … }
+fn best(xs: []$T, f: fn(x: T) -> $U) -> U { … }
+
+const EASE := (fn(t: f32) -> f32).[ fn(t) => t, fn(t) => t * t, fn(t) => t * (2.0 - t) ]
+
+sort(foes[0..], fn(a, b) => a.hp < b.hp)
+top := best(foes[0..], fn(f) => f.speed * 2.0)
+
+button.on_click = fn(b, x) { b.clicks += x }
+pool: Pool(int, fn(x) { freed += x.* })
+```
+
+A literal is a function without a name. It stands wherever a value does, in `chibi run`, in C builds and at compile time, and C takes it as a callback like a named function.
+
+**Types.** The place gives the types of the parameters and the result: a variable, a field, a parameter, a result or an array of functions, also through `if`, `switch` and `??`. A literal writes all its parameters' types or none of them. In a call, the arguments before the literal settle its types, so a parameter that takes a function belongs after the values it works on:
+
+```chibi
+fn later(x: $T, f: fn(x: T) -> T) -> T => f(x)
+fn sooner(f: fn(x: $T) -> T, x: T) -> T => f(x)
+
+later(3, fn(x) => x + 1)
+sooner(fn(x: int) => x + 1, 3)
+```
+
+Without the `int`, the last line says "nothing here gives `x` a type; write one, as in `x: int`". In `best`, the literal's body gives `U`.
+
+**Locals.** A literal reads constants, functions, types and the variables at the top level. A local of the function around it is an error that names it, until step 4 of section 11 lifts that for `$` parameters. The literal's own parameters and locals can't have the name of a local around it, as in any inner block (the shadowing row of 2026-11-12).
+
+**`$` parameters.** `sort` is compiled once per `$less`, and `less(a, b)` in it is a direct call. An optional one is `nil` by default, and `$if free != nil` leaves its call out. Structs take functions the same way.
+
+**Defaults.** `fn sort(xs: []$T, less: fn(a: T, b: T) -> bool = fn(a, b) => a < b)` also sorts structs without a `<`, as long as the call passes `less`: the default is checked where a call uses it.
+
+**Overloads.** Among functions of one name, a named function or a literal fits a parameter of its own type best. Next comes a parameter it has to convert to, an `extern fn` or a function type with more errors, and that still beats a parameter that a number literal converts to. A function chosen while the program runs needs the parameter's exact type. `12b036f` had refused the conversions there.
+
+**A field and a function with one name.** `b.on_click(3)` is an error: "`on_click` is a field of `Button` and a function that takes one; write `(x.on_click)(…)` to call the field or `on_click(x, …)` to call the function".
+
+**Results.** `fn(x) => log(x)` may end in a call that returns nothing, and so may `fn go(x: int) => log(x)`. `return log(x)` stays an error.
+
+**Names.** Debuggers and the C output call a literal `strike.fn1`, after the function around it, and one inside that `strike.fn1.fn1`.
+
+**The compiler's own speed.** A table of 40,000 literals compiles in 0.02 s, and 40,000 calls that each make a copy through a `$` parameter in 0.08 s. Compiling the compiler to C takes 0.05% more instructions than before literals. Over 20 shuffled function orders the four phases take 0.3% more cycles (+0.29% ± 0.12%), all of it in checking (+1.1% ± 0.3%, and +0.4% ± 0.3% in an earlier run with other orders). A `return` inside the checker's main loop had cost 2.9% there: clang then expects the loop to end early and stops inlining the calls in it.
+
+**What it doesn't do:**
+
+- A literal can't call itself or be generic. Declare a function for either.
+- A macro that holds a literal can't be used inside another use of itself, because the literal's parameter would have the name of one around it.
+- A literal doesn't recognize a local whose name `$` makes, as `$(meta.ident("t_", $k))`. The name is unknown there, or means a top-level declaration of that name without a word.
+- `$(fn(x: int) => x)(3)` applies the `$` to the literal alone. `$((fn(x: int) => x)(3))` makes the call at compile time.
+- An error in the default literal of a generic struct doesn't name the use that made the copy.
+
+## 11. Order of work
 
 1. Structs over 16 bytes by address: built (section 8).
 2. Functions as values: built (section 9).
-3. Literals that take their parameters' types from the place, `$` parameters that take a function, and the dot-call error.
+3. Literals that take their parameters' types from the place, `$` parameters that take a function, and the dot-call error: built (section 10).
 4. Literals passed to a `$` parameter use the caller's locals (option B of section 4).
 5. Options for functions that keep copies (option C), with cases from the game.
 6. The refactor: a generic `sort` in place of the compiler's eight `qsort` calls and their casts.
 7. The context holds an allocator, and `[..]T` uses it (owner, 2026-12-09). What else it holds comes as options.
 
-## 11. Not verified
+## 12. Not verified
 
 - Jai's behaviour comes from community sources.
 - The Nim and V cells marked "not checked here", and the last column for Swift, D and Kotlin, which is from memory.

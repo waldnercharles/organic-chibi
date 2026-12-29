@@ -106,6 +106,7 @@ const OPERAND_SOA := TypeId(0xFFFFFE12)
 const OPERAND_C_MEMBER := TypeId(0xFFFFFE13)
 const OPERAND_NEVER := TypeId(0xFFFFFE14)
 const OPERAND_PICKED := TypeId(0xFFFFFE15)
+const OPERAND_OUTER := TypeId(0xFFFFFE16)
 const OPERAND_MARKER := 0xFFFFFF00
 const OPERAND_FENCE := TypeId(OPERAND_MARKER)
 const TARGET_FAILED := 0xFFFFFFFF
@@ -340,6 +341,24 @@ struct ForItems {
     range: bool,
 }
 
+struct FnLiteral {
+    place: TypeId,
+    decl: u32,
+    around: u32,
+}
+
+struct NodeRange {
+    file: u32,
+    begin: u32,
+    end: u32,
+    placing: u32,
+}
+
+struct NameUse {
+    file: u32,
+    node: u32,
+}
+
 struct LocalConst {
     value: Operand,
     owner: u32,
@@ -354,6 +373,7 @@ struct ForCopy {
     parent: u32,
     code: u32,
     depth: u32,
+    name: NameId,
 }
 
 struct HeldImport {
@@ -597,6 +617,7 @@ struct Body {
     exposes: bool,
     filling: bool,
     passes: bool,
+    nliterals: u32,
 }
 
 struct HoleName {
@@ -623,7 +644,7 @@ struct Decl {
     guard: u32,
     link: u32,
     copy: u32,
-    meta_fields: u32,
+    extra: u32,
     next: u32,
 }
 
@@ -812,6 +833,9 @@ struct Checker {
     c_math: u32,
     made_math: u64,
     makes_c: bool,
+    literals: [..]FnLiteral,
+    ranges: [..]NodeRange,
+    name_uses: [..]NameUse,
 }
 
 struct LineBlock {
@@ -1955,8 +1979,17 @@ fn names_fn(c: *Checker, o: Operand) -> bool {
     return c.types[o.type].kind in .{TYPE_FN, TYPE_OPTIONAL} and fn_part(c, o.type) != .none and exact_sign(&c.exacts, value_of(o)) != 0
 }
 
+fn wanted_fn(c: *Checker, type: TypeId) -> TypeId {
+    return fn_part(c, if c.types[type].kind == TYPE_ERROR_UNION then TypeId(c.types[type].arg0) else type)
+}
+
 fn named_fn(c: *Checker, o: Operand) -> u32 {
-    return u32(exact_bits(&c.exacts, value_of(o)))
+    decl := u32(exact_bits(&c.exacts, value_of(o)))
+    if c.decls[decl].flags.candidate {
+        c.decls[decl].flags.candidate = false
+        c.unchecked.push(decl)
+    }
+    return decl
 }
 
 fn callback_index(c: *Checker, decl: u32) -> u32 {
@@ -7533,6 +7566,12 @@ fn bind_const(c: *Checker, file: u32, node: u32, v: Operand) {
     push_binding(c, name, u64(CONST_OWNER) << 32 | u64(k))
 }
 
+fn bind_outer(c: *Checker, name: NameId, node: u32, v: Operand) {
+    k := u32(c.local_consts.len)
+    c.local_consts.push(LocalConst.{ .value = v, .owner = LAYOUT_OWNER | c.body.decl, .node = node })
+    push_binding(c, name, u64(CONST_OWNER) << 32 | u64(k))
+}
+
 fn bind_layout_const(c: *Checker, file: u32, node: u32, v: Operand) {
     name := node_name(c, file, node)
     if name == NameId.discard {
@@ -7549,9 +7588,7 @@ fn bind_layout_const(c: *Checker, file: u32, node: u32, v: Operand) {
         report(c, file, token, .shadow, 0, c.local_consts[u32(previous & 0xFFFFFFFF)].node)
         return
     }
-    k := u32(c.local_consts.len)
-    c.local_consts.push(LocalConst.{ .value = v, .owner = LAYOUT_OWNER | c.body.decl, .node = node })
-    push_binding(c, name, u64(CONST_OWNER) << 32 | u64(k))
+    bind_outer(c, name, node, v)
 }
 
 fn unbind_to(c: *Checker, n: u32) {
@@ -8183,6 +8220,9 @@ fn generic_value(c: *Checker, node: u32, v: Operand) -> GenericArg {
     if v.type in .{.type, .enum_literal} {
         return GenericArg.{ .value = u64(v.ref), .node = node, .kind = if v.type == .type then GENERIC_TYPE else GENERIC_NAME }
     }
+    if names_fn(c, v) {
+        return GenericArg.{ .value = fn_word(c, v), .node = node, .kind = GENERIC_VALUE + u32(v.type) }
+    }
     value := value_of(v)
     whole := if int_fits(c, .i64, value) then GENERIC_INT else GENERIC_UNSIGNED
     return GenericArg.{ .value = exact_bits(&c.exacts, value), .node = node, .kind = if is_int(c, v.type) then whole else GENERIC_VALUE + u32(v.type) }
@@ -8276,6 +8316,26 @@ fn match_instance(c: *Checker, file: u32, name: u32, call: u32, type: TypeId, ba
     return ok
 }
 
+@noinline fn match_fn(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> bool {
+    kinds := c.files[file].nodes.kinds
+    open := opening_node(kinds, end)
+    ok := true
+    e := end - 1
+    if kinds[e] == .fn_return {
+        ok = match_pattern(c, file, e - 1, return_type(c, type), base)
+        e = subtree_first(kinds, e) - 1
+    }
+
+    n := count_args(kinds, open, e)
+    list := c.types[type].arg0
+    while e > open and n <= c.lists[list] {
+        ok = match_pattern(c, file, e - u32(kinds[e] == .param_type), TypeId(c.lists[list + n]), base) and ok
+        e = subtree_first(kinds, e) - 1
+        n -= 1
+    }
+    return ok
+}
+
 fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> bool {
     kinds := c.files[file].nodes.kinds
     e := end
@@ -8301,6 +8361,9 @@ fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> b
             return match_instance(c, file, e - 1, call, t, base)
         }
         tk := c.types[t].kind
+        if k in .{.fn_type, .extern} and tk == TYPE_FN {
+            return match_fn(c, file, e - u32(k == .extern), t, base)
+        }
         next := TypeId(c.types[t].arg0)
         if k in .{.pointer_type, .pointer_operand} and tk == TYPE_POINTER and next == .void and (kinds[e - 1] == .call or kinds[e - 1] == .comptime and is_bare_dollar(c, file, e - 1)) {
             return false
@@ -8334,11 +8397,11 @@ fn takes_type(c: *Checker, file: u32, param: u32) -> bool {
 }
 
 fn is_generic_type(c: *Checker, type: TypeId) -> bool {
-    return is_int(c, type) or type == .bool or c.types[type].kind == TYPE_ENUM
+    return is_int(c, type) or type == .bool or c.types[type].kind == TYPE_ENUM or fn_part(c, type) != .none
 }
 
 fn is_generic_value(c: *Checker, file: u32, token: u32, name: NameId, v: Operand) -> bool {
-    if v.type in .{.type, .enum_literal} {
+    if v.type in .{.type, .enum_literal, .nil} {
         return true
     }
     if !is_value_type(v.type) or !is_constant(v) or !is_generic_type(c, v.type) {
@@ -8361,6 +8424,10 @@ fn generic_arg(c: *Checker, file: u32, token: u32, gfile: u32, p: u32, v: Operan
     }
     if takes_type(c, gfile, p) and v.type != .type {
         report(c, file, token, if v.type == .type_value then DiagnosticKind.generic_type_known else DiagnosticKind.generic_type_arg, u32(name))
+        return false
+    }
+    if c.files[gfile].nodes.kinds[p] == .param and v.type == .nil {
+        report(c, file, token, .generic_constant_arg, u32(name))
         return false
     }
     if !is_generic_value(c, file, token, name, v) {
@@ -8487,6 +8554,14 @@ fn print_generic(out: *Writer, c: *Checker, a: GenericArg) {
         print_bits(out, c, if a.kind == GENERIC_UNSIGNED then .u64 else .i64, a.value)
     } else {
         type := TypeId(a.kind - GENERIC_VALUE)
+        if a.value == 0 and (type == .nil or fn_part(c, type) != .none) {
+            write(out, "nil")
+            return
+        }
+        if fn_part(c, type) != .none {
+            print_name(out, c, c.decls[slot_fn(a.value)].name)
+            return
+        }
         unnamed := type != .bool and enum_member(c, type, a.value) == .none
         if type != .bool {
             print_type(out, c, type)
@@ -8728,6 +8803,9 @@ fn fit_generic(c: *Checker, file: u32, token: u32, name: NameId, v: Operand, typ
         report(c, file, token, .generic_type_arg, u32(name))
         return poison
     }
+    if fn_part(c, type) != .none {
+        return check_convert(c, file, token, v, type)
+    }
     if !is_int(c, type) or !is_int(c, v.type) {
         report(c, file, token, .generic_arg_type, u32(name), u32(type))
         return poison
@@ -8853,14 +8931,29 @@ fn call_type_fn(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first_
     return v
 }
 
-fn binds_generic(c: *Checker, file: u32, end: u32) -> bool {
+fn holds_dollar(c: *Checker, file: u32, begin: u32, end: u32) -> bool {
     kinds := c.files[file].nodes.kinds
-    for i in subtree_first(kinds, end)..end + 1 {
+    for i in begin..end {
         if kinds[i] == .comptime and is_bare_dollar(c, file, i) {
             return true
         }
     }
     return false
+}
+
+fn binds_generic(c: *Checker, file: u32, end: u32) -> bool {
+    return holds_dollar(c, file, subtree_first(c.files[file].nodes.kinds, end), end + 1)
+}
+
+fn binds_before_result(c: *Checker, file: u32, end: u32) -> bool {
+    kinds := c.files[file].nodes.kinds
+    e := end - u32(kinds[end] == .optional_type)
+    e -= u32(kinds[e] == .extern)
+    stop := end + 1
+    if kinds[e] == .fn_type and kinds[e - 1] == .fn_return {
+        stop = subtree_first(kinds, e - 2)
+    }
+    return holds_dollar(c, file, subtree_first(kinds, end), stop)
 }
 
 fn rest_arg_type(c: *Checker, imported: bool, v: Operand) -> TypeId {
@@ -9006,7 +9099,6 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nargs: i
         arg += 1
         if is_dollar_param(kinds, i) {
             ok = generic_arg(c, file, c.stack[a].token, gfile, i, c.stack[a].operand, base) and ok
-            continue
         }
         pattern := param_type_end(kinds, i)
         if pattern == NO_SLOT or !binds_generic(c, gfile, pattern) {
@@ -9268,7 +9360,8 @@ fn report_same_params(c: *Checker, set: u32, count: u32) {
 const RANK_NONE: u32 = 0
 const RANK_OPTIONAL: u32 = 1
 const RANK_LITERAL: u32 = 2
-const RANK_EXACT: u32 = 3
+const RANK_NAME: u32 = 3
+const RANK_EXACT: u32 = 4
 
 fn trailing_defaults(c: *Checker, decl: u32, params: u32) -> u32 {
     n: u32 = 0
@@ -9285,6 +9378,15 @@ fn has_member(c: *Checker, type: TypeId, name: NameId) -> bool {
     decl := c.types[type].arg0
     need(c, decl, c.decls[decl].file, c.files[c.decls[decl].file].nodes.tokens[c.decls[decl].root])
     return find_member(c, decl, name) != NO_SLOT
+}
+
+@cold fn name_fits(c: *Checker, v: Operand, t: TypeId) -> bool {
+    if !is_constant(v) or is_adapted(c, v.type, t) or !differs_in_errors(c, v.type, t) {
+        return is_constant(v) and is_adapted(c, v.type, t)
+    }
+    from := error_set_of(c, return_type(c, v.type))
+    to := error_set_of(c, return_type(c, t))
+    return is_var(c, from) or is_var(c, to) or !is_set(c, to) or is_set(c, from) and first_outside(c, from, to) == 0
 }
 
 fn value_rank(c: *Checker, v: Operand, t: TypeId, receiver: bool) -> u32 {
@@ -9310,6 +9412,9 @@ fn value_rank(c: *Checker, v: Operand, t: TypeId, receiver: bool) -> u32 {
     }
     if v.type == .untyped_string {
         return if t == .string then RANK_EXACT else if is_pointer(c, t) and points_to_bytes(c, t) then RANK_LITERAL else RANK_NONE
+    }
+    if is_value_type(v.type) and c.types[v.type].kind == TYPE_FN {
+        return if name_fits(c, v, t) then RANK_NAME else RANK_NONE
     }
     return if v.type == .enum_literal and has_member(c, t, NameId(v.ref)) then RANK_LITERAL else RANK_NONE
 }
@@ -9457,42 +9562,23 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
     }
 }
 
-fn learns_type(c: *Checker, decl: u32, given: int, literal: bool, index: *int) -> bool {
-    file := c.decls[decl].file
-    kinds := c.files[file].nodes.kinds
-    first := params_first(c, decl)
-    end := params_end(c, decl, first)
-    p := next_param(kinds, first + 1, end)
-    left := given
-    while p != end and left != 0 and !is_rest_param(kinds, p) {
-        index.* -= int(is_dollar_param(kinds, p))
-        p = next_param(kinds, p + 1, end)
-        left -= 1
-    }
-    if p == end {
-        return true
-    }
-
-    type_end := param_type_end(kinds, p)
-    binds := type_end != NO_SLOT and binds_generic(c, file, type_end)
-    return !is_dollar_param(kinds, p) and (!binds or literal and left != 0)
-}
-
-fn type_after(c: *Checker, decl: u32, given: int, literal: bool) -> TypeId {
-    fn_ := c.decls[decl].type
-    index := given
-    if fn_ == .none or c.decls[decl].flags.instance and !learns_type(c, decl, given, literal, &index) {
-        return .none
-    }
-    open := c.types[fn_].arg1 & (FN_REST | FN_VARIADIC) != 0
-    return if open or index < c.lists[c.types[fn_].arg0] then param_type(c, fn_, index) else .void
-}
+const ANY_COUNT: u32 = 0x7FFFFFFF
+const OWN_COUNT: u32 = 0x7FFFFFFE
 
 fn starts_literal(c: *Checker, m: int) -> bool {
     return m < c.stack.len and c.stack[m].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.anon_literal_start))
 }
 
+fn starts_fn(c: *Checker, m: int) -> bool {
+    return m < c.stack.len and c.stack[m].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.fn_start))
+}
+
 fn builds(c: *Checker, m: int, type_in: TypeId) -> bool {
+    if starts_fn(c, m) {
+        count := c.stack[m].operand.ref
+        fn_ := fn_part(c, type_in)
+        return fn_ != .none and count in .{c.lists[c.types[fn_].arg0], ANY_COUNT, OWN_COUNT}
+    }
     type := if is_memory_optional(c, type_in) then optional_elem(c, type_in) else type_in
     if array_marker(c, m) {
         return is_array(c, type) or is_slice(c, type) or is_growable(c, type) or is_soa(c, type) or check_is_vector(c, type)
@@ -9515,6 +9601,93 @@ struct OpenCall {
     receiver: bool,
     literal: bool,
     math: bool,
+    function: bool,
+}
+
+struct OpenParam {
+    node: u32,
+    index: int,
+    known: bool,
+    dollar: bool,
+}
+
+fn open_param(c: *Checker, decl: u32, call: *OpenCall) -> OpenParam {
+    file := c.decls[decl].file
+    kinds := c.files[file].nodes.kinds
+    first := params_first(c, decl)
+    end := params_end(c, decl, first)
+    r := OpenParam.{ .node = next_param(kinds, first + 1, end), .index = call.given, .known = true }
+    left := call.given
+    while r.node != end and left != 0 and !is_rest_param(kinds, r.node) {
+        r.index -= int(is_dollar_param(kinds, r.node))
+        r.node = next_param(kinds, r.node + 1, end)
+        left -= 1
+    }
+    if r.node == end {
+        return r
+    }
+
+    type_end := param_type_end(kinds, r.node)
+    if call.function {
+        r.dollar = is_dollar_param(kinds, r.node)
+        r.known = type_end != NO_SLOT and !binds_before_result(c, file, type_end)
+        return r
+    }
+    binds := type_end != NO_SLOT and binds_generic(c, file, type_end)
+    r.known = !is_dollar_param(kinds, r.node) and (!binds or call.literal and left != 0)
+    return r
+}
+
+@noinline fn dollar_type(c: *Checker, inst: u32, p: u32, call: *OpenCall) -> TypeId {
+    if !claimable(c, inst, call.file, call.token) {
+        return .none
+    }
+    frame := open_frame(c, inst)
+    fence_stack(c, 0, 0)
+    bind_copy(c, c.decls[inst].copy)
+    type := param_type(c, inst, p)
+    unfence_stack(c)
+    close_frame(c, inst, &frame)
+    return type
+}
+
+fn has_open_names(c: *Checker, inst: u32) -> bool {
+    return c.copies[c.decls[inst].copy].value.type == .none
+}
+
+fn has_open_param(c: *Checker, type: TypeId) -> bool {
+    fn_ := wanted_fn(c, type)
+    if fn_ == .none {
+        return false
+    }
+    list := c.types[fn_].arg0
+    for t in c.lists[list + 1:c.lists[list]] {
+        if t == u32(TypeId.none) {
+            return true
+        }
+    }
+    return false
+}
+
+fn type_after(c: *Checker, decl: u32, call: *OpenCall) -> TypeId {
+    fn_ := c.decls[decl].type
+    if fn_ == .none {
+        return .none
+    }
+    index := call.given
+    if c.decls[decl].flags.instance {
+        p := open_param(c, decl, call)
+        if !p.known {
+            return .none
+        }
+        if p.dollar {
+            return dollar_type(c, decl, p.node, call)
+        }
+        index = p.index
+    }
+    open := c.types[fn_].arg1 & (FN_REST | FN_VARIADIC) != 0
+    type := if open or index < c.lists[c.types[fn_].arg0] then param_type(c, fn_, index) else .void
+    return if call.function and has_open_param(c, type) then .none else type
 }
 
 fn written_args(c: *Checker, m: int) -> u32 {
@@ -9532,10 +9705,6 @@ fn written_args(c: *Checker, m: int) -> u32 {
     return n + u32(!(kinds[t - 1] in .{.lparen, .comma}))
 }
 
-fn has_open_names(c: *Checker, inst: u32) -> bool {
-    return c.copies[c.decls[inst].copy].value.type == .none
-}
-
 fn has_failed_arg(c: *Checker, first_arg: int, end: int) -> bool {
     for i in first_arg..end {
         if c.stack[i].operand.type == .none {
@@ -9545,12 +9714,38 @@ fn has_failed_arg(c: *Checker, first_arg: int, end: int) -> bool {
     return false
 }
 
+@noinline fn type_decl_param(c: *Checker, call: *OpenCall, chosen: *u32, param: u32) -> TypeId {
+    gen := chosen.*
+    if call.given >= int(count_params(c, gen).total) {
+        return .void
+    }
+
+    base := u32(c.generic_args.len)
+    if has_failed_arg(c, call.first_arg, call.top) or !deduce(c, call.file, call.token, gen, call.first_arg, call.given, base, false, true) {
+        c.generic_args.resize(base)
+        chosen.* = 0
+        return .none
+    }
+
+    inst := open_instance(c, gen)
+    c.decls[inst].phase = PHASE_CHECKED
+    depth := c.copies[maker_copy(c)].depth + 1
+    for i in base..u32(c.generic_args.len) {
+        add_param(c, inst, gen, c.generic_args[i], depth)
+    }
+    c.generic_args.resize(base)
+    return dollar_type(c, inst, param, call)
+}
+
 fn generic_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
     d := &c.decls
     gen := chosen.*
-    index := call.given
-    if is_type_decl_node(c.files[d[gen].file].nodes.kinds[d[gen].root]) or !learns_type(c, gen, call.given, call.literal, &index) {
+    param := open_param(c, gen, call)
+    if !param.known {
         return .none
+    }
+    if is_type_decl_node(c.files[d[gen].file].nodes.kinds[d[gen].root]) {
+        return type_decl_param(c, call, chosen, param.node)
     }
 
     fit := Fit.{ .widening = true, .prefix = true }
@@ -9578,7 +9773,7 @@ fn generic_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
     if !has_open_names(c, inst) {
         chosen.* = inst
     }
-    return type_after(c, inst, call.given, call.literal)
+    return type_after(c, inst, call)
 }
 
 fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
@@ -9610,10 +9805,10 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
         left += 1
         chosen.* = if inst == 0 or has_open_names(c, inst) then member else inst
 
-        type := type_after(c, if inst != 0 then inst else member, call.given, call.literal)
-        known := type != .none and !(call.literal and type == .string)
+        type := type_after(c, if inst != 0 then inst else member, call)
+        known := type != .none and !(call.literal and !call.function and type == .string)
         unknown = unknown or !known
-        if !known or call.literal and !builds(c, call.top, type) {
+        if !known or (call.literal or call.function) and !builds(c, call.top, type) {
             continue
         }
         if agreed == .void {
@@ -9632,7 +9827,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
 
     loud := call.literal and !call.math
     if loud and other != .void {
-        report(c, call.file, c.stack[call.top].token, .overloads_differ, u32(agreed), u32(other))
+        report(c, call.file, c.stack[call.top].token, if call.function then DiagnosticKind.overloads_differ_fn else .overloads_differ, u32(agreed), u32(other))
         c.diags[c.diags.len - 1].name = d[set].name
         chosen.* = 0
     } else if loud and agreed == .void and !unknown {
@@ -9668,8 +9863,9 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
         .top = top,
         .total = (ref & (CALL_COUNTED - 1)) + u32(receiver),
         .receiver = receiver,
-        .literal = starts_literal(c, top),
+        .literal = starts_literal(c, top) or starts_fn(c, top) and c.stack[top].operand.ref != OWN_COUNT,
         .math = may_be_math(c, m),
+        .function = starts_fn(c, top),
     }
     if receiver {
         r := c.receivers[callee.ref]
@@ -9688,7 +9884,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
     } else if shared {
         type = generic_param(c, &call, &chosen)
     } else {
-        type = type_after(c, chosen, call.given, call.literal)
+        type = type_after(c, chosen, &call)
     }
 
     c.stack[m] = marker
@@ -9697,7 +9893,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
         chosen = 0
     }
     c.stack[m].operand.ref = if chosen == 0 or chosen != decl and !call.math then CALL_DECIDED | chosen else ref
-    if call.literal and d[decl].flags.overloaded {
+    if call.literal and !call.function and d[decl].flags.overloaded {
         c.stack[top].operand.ref = PASSED_EXACTLY
     }
     return if type == .void then .none else type
@@ -10062,9 +10258,55 @@ fn pass_nil(c: *Checker, file: u32, node: u32, decl: u32, first_arg: int, nargs:
     }
 }
 
+@cold fn is_dot_call(c: *Checker, file: u32, token: u32) -> bool {
+    return token != 0 and c.files[file].tokens.kinds[token - 1] == .period and dot_call_follows(c, file, token) and called_decl(c, NameId(c.files[file].tokens.ids[token])) != 0
+}
+
+@cold fn refuses_dot_call(c: *Checker, file: u32, token: u32, holder: TypeId) -> bool {
+    if !is_dot_call(c, file, token) {
+        return false
+    }
+    d := &c.decls
+    set := called_decl(c, NameId(c.files[file].tokens.ids[token]))
+    slots := &c.body.code.slots
+    nslots := slots.len
+    receiver := c.stack.len
+    push(c, token, OPERAND_LOCAL, add_slot(c, .none, holder, 0))
+
+    takes := false
+    m := if d[set].flags.overloaded then d[set].value else set
+    while m != 0 and !takes {
+        inst: u32 = 0
+        takes = overload_key(c, file, token, m, receiver, 1, &inst, true, Fit.{ .prefix = true }) > KEY_BROKEN
+        m = if d[set].flags.overloaded then d[m].next else 0
+    }
+    pop_to(c, receiver)
+    slots.resize(nslots)
+
+    if takes {
+        report(c, file, token, .field_or_fn, u32(holder))
+    }
+    return takes
+}
+
+@cold fn called_field(c: *Checker, callee: Operand) -> TypeId {
+    ops := c.body.code.ops[c.body.first..]
+    v := value_of(callee)
+    if is_constant(callee) or ops[v].kind != .load_at or ops[v].a & IR_CONST != 0 or ops[ops[v].a].kind != .field {
+        return .none
+    }
+    base := ops[ops[v].a].a
+    assert(base & IR_CONST == 0)
+    return TypeId(c.types[ops[base].type].arg0)
+}
+
 @noinline fn call_value(c: *Checker, file: u32, node: u32, token: u32, callee: Operand, first_arg: int, nargs: int) -> Operand {
     if !in_body(c) {
         report(c, file, token, .fn_called)
+        return poison
+    }
+    holder := called_field(c, callee)
+    if holder != .none and refuses_dot_call(c, file, token, holder) {
         return poison
     }
     fn_ := fn_part(c, type_of(c, callee))
@@ -10790,7 +11032,11 @@ fn is_string(c: *Checker, o: Operand) -> bool {
         if is_value_type(type) and fn_part(c, type) != .none {
             return call_value(c, file, node, token, callee, first_arg, nargs)
         }
-        report(c, file, token, if is_type_value(c, callee) then DiagnosticKind.type_unknown else DiagnosticKind.not_callable)
+        if is_type_value(c, callee) {
+            report(c, file, token, .type_unknown)
+        } else {
+            report(c, file, token, if is_dot_call(c, file, token) then DiagnosticKind.field_called else DiagnosticKind.not_callable)
+        }
         return poison
     }
     name := NameId(callee.ref)
@@ -13171,6 +13417,9 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
     field := c.members[member].type
     address := soa_column(c, x, member - c.decls[decl].members)
     r := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }
+    if !place and fn_part(c, field) != .none and refuses_dot_call(c, file, token, soa_row(c, x.type)) {
+        return poison
+    }
     if promoted {
         return if is_packed(c, field) then packed_field(c, file, token, r, place, chained) else struct_field(c, file, token, r, place, chained)
     }
@@ -13460,6 +13709,9 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
         return packed_field(c, file, token, data_constant(c, file, token, packed_holder(c, decl, member), at), false, chained)
     }
     field := c.members[member].type
+    if fn_part(c, field) != .none and refuses_dot_call(c, file, token, o.type) {
+        return poison
+    }
     if !evaluates_to(c, field) and !is_aggregate(c, field) {
         report(c, file, token, .unsupported)
         return poison
@@ -15868,12 +16120,13 @@ fn reload_failure(c: *Checker, v: Operand) -> Operand {
     finish_return(c, file, token, v_token, v, has_value)
 }
 
-fn check_return_value(c: *Checker, file: u32, token: u32, has_value: bool) {
-    v_token := if has_value then c.stack[c.stack.len - 1].token else token
-    v := if has_value then pop(c) else poison
-    if has_value {
+fn check_return_value(c: *Checker, file: u32, token: u32, valued: bool) {
+    v_token := if valued then c.stack[c.stack.len - 1].token else token
+    v := if valued then pop(c) else poison
+    if valued {
         _ = pop(c)
     }
+    has_value := valued and !(v.type == .void and c.files[file].tokens.kinds[token] == .fat_arrow)
     push(c, token, OPERAND_STMT, 0)
     c.body.reachable = false
     if c.defers.len != c.body.defers {
@@ -16127,7 +16380,7 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int) -> TypeId {
         s := &c.switches[c.switches.len - 1]
         return if s.value then given_type(c, &c.loops[s.loop]) else .none
     }
-    if direct and next in .{.var_type_init, .assign, .named_arg} {
+    if direct and next in .{.var_type_init, .const_type_init, .param_type_init, .member_type_init, .assign, .named_arg} {
         return expected_type(c, own)
     }
     if next in .{.value_if_else, .value_if} {
@@ -17866,23 +18119,6 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
     return result
 }
 
-fn literal_end(kinds: [*]NodeKind, i: u32) -> u32 {
-    depth: u32 = 0
-    j := i + 1
-    while true {
-        k := kinds[j]
-        if k == .fn_start {
-            depth += 1
-        } else if k in .{.fn, .fn_literal, .fn_type} {
-            if depth == 0 {
-                return j
-            }
-            depth -= 1
-        }
-        j += 1
-    }
-}
-
 @cold fn open_defer(c: *Checker, token: u32) {
     code := c.body.code
     c.defers.push(Defer.{
@@ -18229,6 +18465,234 @@ fn list_end(kinds: [*]NodeKind, node: u32) -> u32 {
     return i
 }
 
+@noinline fn fn_constant(c: *Checker, file: u32, token: u32, decl: u32) -> Operand {
+    need(c, decl, file, token)
+    if return_type(c, c.decls[decl].type) == .inferred {
+        need_body(c, decl, file, token)
+    }
+    type := c.decls[decl].type
+    if return_type(c, type) in .{.inferred, .none} {
+        note_poison(c, file, token)
+        return poison
+    }
+    if c.types[type].arg1 & FN_REST {
+        type = intern_type(c, TYPE_FN, c.types[type].arg0, c.types[type].arg1 & ~u64(FN_REST))
+    }
+    return Operand.{ .type = type, .ref = exact_int(&c.exacts, int(decl)) }
+}
+
+fn place_fn(c: *Checker, token: u32, params: u32) -> TypeId {
+    top := c.stack.len
+    push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.fn_start)), params)
+    type := expected_at(c, top)
+    pop_to(c, top)
+    return wanted_fn(c, type)
+}
+
+fn declares_name(kind: NodeKind) -> bool {
+    return kind in NodeKind.var_init..=NodeKind.target or kind in NodeKind.param..=NodeKind.param_type_init or kind in .{.const_init, .const_type_init, .for_value, .for_index, .switch_value, .switch_ref, .catch_name, .result}
+}
+
+fn is_outer(c: *Checker, id: u32) -> bool {
+    binding := c.named[id].binding
+    owner := u32(binding >> 32)
+    if owner == CONST_OWNER {
+        return const_visible(c, u32(binding & 0xFFFFFFFF))
+    }
+    return owner != 0 and owner in .{c.body.owner, c.body.dollar}
+}
+
+fn site_end(kinds: [*]NodeKind, node: u32) -> u32 {
+    return switch kinds[node] {
+        .comptime_start => closing_node(kinds, node, .comptime_start, .comptime)
+        .hole_start => closing_node(kinds, node, .hole_start, .hole)
+        .comptime_for_start => closing_node(kinds, node, .comptime_for_start, .comptime_for)
+        .comptime_if_start, .comptime_switch_start => choice_end(kinds, node)
+        _ => node
+    }
+}
+
+fn add_code_ranges(c: *Checker, handle: u32) -> void {
+    if handle == 0 {
+        return
+    }
+    v := c.codes[handle - 1]
+    if v.kind != .list {
+        c.ranges.push(NodeRange.{ .file = v.file, .begin = v.begin, .end = v.end, .placing = if v.parsed then 0 else handle })
+        return
+    }
+    for k in v.first..v.first + v.count {
+        add_code_ranges(c, code_handle(c, c.code_entries[k].value))
+    }
+}
+
+fn scan_names(c: *Checker, r: NodeRange) {
+    f := c.files[r.file]
+    kinds := f.nodes.kinds
+    node := r.begin
+    type_end: u32 = 0
+    while node < r.end {
+        kind := kinds[node]
+        at := node
+        node += 1
+        if r.placing != 0 and site_end(kinds, at) != at {
+            k := code_entry(c, r.placing, at)
+            if k != NO_SLOT and c.code_entries[k].value.type == .code {
+                add_code_ranges(c, code_handle(c, c.code_entries[k].value))
+            }
+            node = site_end(kinds, at) + 1
+            continue
+        }
+        if kind == .fn_start and at >= type_end and kinds[list_end(kinds, at)] == .fn_type {
+            type_end = list_end(kinds, at)
+        }
+        token := f.nodes.tokens[at]
+        declares := at >= type_end and declares_name(kind)
+        if kind != .name and !declares or !lexer_kind_has_id(f.tokens.kinds[token]) {
+            continue
+        }
+        id := f.tokens.ids[token]
+        if !is_outer(c, id) {
+            continue
+        }
+        if declares and c.named[id].bound == 0 and shadows(c, r.file, at, c.named[id].binding) {
+            c.named[id].bound = 1
+        }
+        c.name_uses.push(NameUse.{ .file = r.file, .node = at })
+    }
+}
+
+fn add_outer(c: *Checker, lit: u32, node: u32, id: u32) {
+    binding := c.named[id].binding
+    owner := u32(binding >> 32)
+    v := Operand.{ .type = OPERAND_OUTER, .ref = if owner == c.body.owner then c.body.decl else 0 }
+    if owner == CONST_OWNER {
+        v = c.local_consts[u32(binding & 0xFFFFFFFF)].value
+    }
+    c.decls[lit].copy = add_copy(c, ForCopy.{ .node = node, .value = v, .parent = c.decls[lit].copy, .name = NameId(id) })
+}
+
+@noinline fn scan_literal(c: *Checker, lit: u32) {
+    first := c.decls[lit].first
+    placing := if c.placing != 0 and placed(c, first) then c.placing else 0
+    if placing != 0 {
+        c.decls[lit].copy = add_copy(c, ForCopy.{ .node = NO_SLOT, .parent = c.decls[lit].copy, .code = placing })
+    }
+
+    c.name_uses.clear()
+    c.ranges.clear()
+    c.ranges.push(NodeRange.{ .file = c.decls[lit].file, .begin = first + 1, .end = c.decls[lit].root, .placing = placing })
+    k := 0
+    while k < c.ranges.len {
+        scan_names(c, c.ranges[k])
+        k += 1
+    }
+
+    for u in c.name_uses {
+        id := u32(node_name(c, u.file, u.node))
+        if c.named[id].bound == 0 {
+            c.named[id].bound = 1
+            add_outer(c, lit, u.node, id)
+        }
+    }
+    for u in c.name_uses {
+        c.named[u32(node_name(c, u.file, u.node))].bound = 0
+    }
+}
+
+@noinline fn literal_place(c: *Checker, file: u32, node: u32, end: u32, place: *TypeId) -> bool {
+    f := c.files[file]
+    kinds := f.nodes.kinds
+    tokens := f.nodes.tokens
+    stop := signature_end(f, node, end)
+    for i in node + 1..stop {
+        if kinds[i] == .comptime_param or kinds[i] == .comptime and is_bare_dollar(c, file, i) {
+            report(c, file, tokens[i], .literal_generic)
+            return false
+        }
+    }
+
+    open: u32 = 0
+    typed: u32 = 0
+    count: u32 = 0
+    p := next_param(kinds, node + 1, stop)
+    while p != stop {
+        if kinds[p] != .param {
+            typed = p
+        } else if open == 0 {
+            open = p
+        }
+        count += 1
+        p = next_param(kinds, p + 1, stop)
+    }
+    if open != 0 and typed != 0 {
+        report(c, file, tokens[open], .param_mixed, u32(node_name(c, file, typed)))
+        return false
+    }
+
+    place.* = place_fn(c, tokens[node], if open != 0 then count else OWN_COUNT)
+    if open == 0 {
+        return true
+    }
+    if place.* == .none {
+        _ = refuse_fn_value(c, file, tokens[open], .param_place)
+        return false
+    }
+    wanted := c.lists[c.types[place.*].arg0]
+    if count != wanted {
+        report(c, file, tokens[node], .param_count, wanted, count)
+        return false
+    }
+    if has_open_param(c, place.*) {
+        note_poison(c, file, tokens[node])
+        return false
+    }
+    return true
+}
+
+fn literal_name(c: *Checker) -> NameId {
+    c.body.nliterals += 1
+    around := names_get(c.names, c.decls[c.body.decl].name)
+    w := Writer.{ .len = 0 }
+    write_bytes(&w, around.text, u64(min(around.len, MAX_TYPE_TEXT)))
+    write(&w, ".fn")
+    write_u64(&w, c.body.nliterals)
+    return kept_text(c, w.bytes[0..].ptr, u64(w.len))
+}
+
+@noinline fn fn_literal(c: *Checker, file: u32, node: u32, end: u32) -> Operand {
+    token := c.files[file].nodes.tokens[node]
+    place: TypeId = .none
+    if !literal_place(c, file, node, end, &place) {
+        return poison
+    }
+
+    lit := u32(c.decls.len)
+    default := !in_body(c) and c.decls[c.body.decl].flags.instance
+    c.literals.push(FnLiteral.{ .place = place, .decl = lit, .around = c.body.decl })
+    c.decls.push(Decl.{
+        .name = literal_name(c),
+        .kind = DECL_FN,
+        .flags = DeclFlags.{ .member = true, .candidate = default },
+        .phase = PHASE_DECLARED,
+        .file = file,
+        .first = node,
+        .root = end,
+        .copy = c.decls[c.body.decl].copy,
+        .extra = u32(c.literals.len),
+    })
+    scan_literal(c, lit)
+    if !default {
+        c.unchecked.push(lit)
+    }
+    return fn_constant(c, file, token, lit)
+}
+
+fn is_fn_literal(c: *Checker, decl: u32, node: u32) -> bool {
+    kinds := c.files[c.body.file].nodes.kinds
+    return (c.decls[decl].kind != DECL_FN or node != c.decls[decl].first) and kinds[list_end(kinds, node)] == .fn_literal
+}
+
 fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) -> u32 {
     switch kind {
         .block_start => {
@@ -18382,6 +18846,10 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) ->
         .fn_start, .struct_start, .enum_start, .union_start => {
             kinds := c.files[file].nodes.kinds
             end := list_end(kinds, node)
+            if kinds[end] == .fn_literal {
+                push_operand(c, token, fn_literal(c, file, node, end))
+                return end
+            }
             if decl_kinds[kinds[end]] != DECL_NONE {
                 push(c, token, TypeId(OPERAND_MARKER + u32(kind)), u32(c.scratch.len))
                 check_unsupported(c, file, end)
@@ -18430,12 +18898,17 @@ fn constant_place(c: *Checker, v: Operand) -> Operand {
     return v
 }
 
-fn const_operand(c: *Checker, k: u32) -> Operand {
-    return constant_place(c, c.local_consts[k].value)
+@cold fn refuse_outer(c: *Checker, token: u32, decl: u32) -> Operand {
+    report(c, c.body.file, token, if decl != 0 then DiagnosticKind.literal_local else DiagnosticKind.eval_local, u32(c.decls[decl].name))
+    return poison
 }
 
-@noinline fn bound_const(c: *Checker, k: u32, field: bool) -> Operand {
-    return if field then c.local_consts[k].value else const_operand(c, k)
+@noinline fn bound_const(c: *Checker, k: u32, token: u32, field: bool) -> Operand {
+    v := c.local_consts[k].value
+    if v.type == OPERAND_OUTER {
+        return refuse_outer(c, token, v.ref)
+    }
+    return if field then v else constant_place(c, v)
 }
 
 @noinline fn push_layout_const(c: *Checker, token: u32, id: u32) -> bool {
@@ -18443,24 +18916,8 @@ fn const_operand(c: *Checker, k: u32) -> Operand {
     if u32(binding >> 32) != CONST_OWNER or !const_visible(c, u32(binding & 0xFFFFFFFF)) {
         return false
     }
-    push_operand(c, token, c.local_consts[u32(binding & 0xFFFFFFFF)].value)
+    push_operand(c, token, bound_const(c, u32(binding & 0xFFFFFFFF), token, true))
     return true
-}
-
-@noinline fn fn_constant(c: *Checker, file: u32, token: u32, decl: u32) -> Operand {
-    need(c, decl, file, token)
-    if return_type(c, c.decls[decl].type) == .inferred {
-        need_body(c, decl, file, token)
-    }
-    type := c.decls[decl].type
-    if return_type(c, type) in .{.inferred, .none} {
-        note_poison(c, file, token)
-        return poison
-    }
-    if c.types[type].arg1 & FN_REST {
-        type = intern_type(c, TYPE_FN, c.types[type].arg0, c.types[type].arg1 & ~u64(FN_REST))
-    }
-    return Operand.{ .type = type, .ref = exact_int(&c.exacts, int(decl)) }
 }
 
 @noinline fn global_place(c: *Checker, file: u32, node: u32, decl: u32) -> Operand {
@@ -18565,7 +19022,7 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
 }
 
 @cold fn refuse_fn_value(c: *Checker, file: u32, token: u32, kind: DiagnosticKind) -> Operand {
-    if !in_body(c) or !target_failed(c, c.stack.len) {
+    if !target_failed(c, c.stack.len) {
         report(c, file, token, kind)
     }
     return poison
@@ -18588,6 +19045,10 @@ fn same_param_types(c: *Checker, a: TypeId, b: TypeId) -> bool {
 @cold fn picked_fn(c: *Checker, file: u32, token: u32, decl: u32, to: TypeId) -> Operand {
     d := &c.decls
     if d[decl].flags.incomplete or copies_end(c, file, token) {
+        return poison
+    }
+    if has_open_param(c, to) {
+        note_poison(c, file, token)
         return poison
     }
     ndiags := c.diags.len
@@ -18660,12 +19121,9 @@ fn same_param_types(c: *Checker, a: TypeId, b: TypeId) -> bool {
     } else if next == .call_args {
         return refuse_fn_value(c, file, token, .fn_called)
     }
-    to := expected_at(c, c.stack.len)
-    if is_nilable(c, to) {
-        to = TypeId(c.types[to].arg0)
-    }
     if overloaded or c.decls[decl].flags.generic {
-        to = if c.types[to].kind == TYPE_FN then to else type_beside(c, next)
+        to := type_beside(c, next)
+        to = if to != .none then to else place_fn(c, token, ANY_COUNT)
         if to != .none {
             return picked_fn(c, file, token, decl, to)
         }
@@ -18949,7 +19407,7 @@ fn mark_locals(c: *Checker, decl: u32, begin: u32, end: u32) {
     for node in begin..end {
         kind := kinds[node]
         type_param := node > begin and node < body and kind == .name and kinds[node - 1] == .comptime_start and kinds[node + 1] == .comptime
-        if type_param or kind in NodeKind.var_init..=NodeKind.target or kind in NodeKind.param..=NodeKind.param_type_init or kind in .{.const_init, .const_type_init, .for_value, .for_index, .switch_value, .switch_ref, .catch_name, .result} {
+        if type_param or declares_name(kind) {
             mark_local(c, decl, file, node)
         }
     }
@@ -18961,6 +19419,8 @@ fn mark_locals(c: *Checker, decl: u32, begin: u32, end: u32) {
         home := d[r.gen].file
         if r.code != 0 {
             c.uses.placed = true
+        } else if r.name != .none {
+            c.uses.locals[u32(r.name)] = decl
         } else {
             mark_local(c, decl, home, r.node)
             if c.files[home].nodes.kinds[r.node + 1] == .for_index {
@@ -19669,6 +20129,15 @@ fn is_captured(c: *Checker, file: u32, first: u32, name: NameId) -> bool {
     return end
 }
 
+@noinline fn untyped_param(c: *Checker, decl: u32, token: u32, index: int) -> TypeId {
+    k := c.decls[decl].extra
+    if k == 0 {
+        report(c, c.body.file, token, .param_untyped)
+        return .none
+    }
+    return TypeId(c.lists[c.types[c.literals[k - 1].place].arg0 + 1 + u32(index)])
+}
+
 fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
     file := c.body.file
     kinds := c.body.kinds
@@ -19705,7 +20174,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         break node
                     }
                     if u32(binding >> 32) == CONST_OWNER and const_visible(c, u32(binding & 0xFFFFFFFF)) {
-                        push_operand(c, token, bound_const(c, u32(binding & 0xFFFFFFFF), kinds[i + 1] == .field))
+                        push_operand(c, token, bound_const(c, u32(binding & 0xFFFFFFFF), token, kinds[i + 1] == .field))
                         break node
                     }
                     decl_id := c.named[id].decl
@@ -19725,11 +20194,8 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
             }
             if is_marker[kind] {
                 if kind == .fn_body {
-                    if !inside and list_start(c, .fn_start) == base {
-                        c.decls[decl].body = i
-                        return
-                    }
-                    i = literal_end(kinds, i) - 1
+                    c.decls[decl].body = i
+                    i = end
                     break node
                 }
                 if inside {
@@ -19750,6 +20216,10 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     report(c, file, token, .unsupported)
                     i = closing_node(kinds, i, kind, .value_switch)
                     push(c, token, .none, 0)
+                } else if kind == .fn_start and is_fn_literal(c, decl, i) {
+                    last := list_end(kinds, i)
+                    push_operand(c, token, fn_literal(c, file, i, last))
+                    i = last
                 } else {
                     if kind in .{.literal_start, .anon_literal_start} {
                         claim_literal(c, file, token, kind)
@@ -20071,6 +20541,9 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                 .enum_member, .empty_member => {
                     push_member(c, file, i, .none, MEMBER_NONE)
                 }
+                .param => {
+                    push_member(c, file, i, untyped_param(c, decl, token, c.stack.len - base - 1), MEMBER_NONE)
+                }
                 .enum_value => {
                     v := pop(c)
                     if v.type != .none and (!is_int(c, v.type) or !is_constant(v)) {
@@ -20321,6 +20794,11 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
     d[decl].flags.general_call = general or c.nsoa_rows != 0 and takes_soa_row(c, list)
 }
 
+@noinline fn literal_result(c: *Checker, decl: u32) -> TypeId {
+    ret := return_type(c, c.literals[c.decls[decl].extra - 1].place)
+    return if ret != .none then ret else .inferred
+}
+
 fn finish_signature(c: *Checker, decl: u32) -> bool {
     file := c.decls[decl].file
     external := c.decls[decl].body == NO_BODY
@@ -20328,6 +20806,9 @@ fn finish_signature(c: *Checker, decl: u32) -> bool {
     not_c: DiagnosticKind = if external then DiagnosticKind.not_c else DiagnosticKind.not_c_export
     m := list_start(c, .fn_start)
     ret: TypeId = if c.decls[decl].flags.public or c.decls[decl].flags.exported or external then .void else .inferred
+    if c.decls[decl].extra != 0 {
+        ret = literal_result(c, decl)
+    }
     end := c.stack.len
     if end > m + 1 and c.stack[end - 1].operand.type == OPERAND_RETURN {
         end -= 1
@@ -20793,29 +21274,40 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
     if kinds[root] == .const_type_init and kinds[first] == .name and NameId(f.tokens.ids[f.nodes.tokens[first]]) == .string {
         return true
     }
-    for i in first + 1..root {
-        if kinds[i] in .{.quote_start, .index, .type_expr_start, .eq, .ne} or kinds[i] in NodeKind.slice..=NodeKind.slice_count {
-            return true
-        }
-        if kinds[i] != .call_args {
+    i := first
+    if kinds[first] != .fn_start {
+        i += 1
+    }
+    while i < root {
+        kind := kinds[i]
+        at := i
+        i += 1
+        if kind == .fn_start and kinds[list_end(kinds, at)] == .fn_literal {
+            i = list_end(kinds, at) + 1
             continue
         }
-        if kinds[i - 1] in .{.call, .unwrap, .or_else, .value_if, .value_switch, .labeled_value, .comptime} {
+        if kind in .{.quote_start, .index, .type_expr_start, .eq, .ne} or kind in NodeKind.slice..=NodeKind.slice_count {
             return true
         }
-        if !(kinds[i - 1] in .{.name, .field}) {
+        if kind != .call_args {
             continue
         }
-        id := f.tokens.ids[f.nodes.tokens[i - 1]]
+        if kinds[at - 1] in .{.call, .unwrap, .or_else, .value_if, .value_switch, .labeled_value, .comptime, .fn_literal} {
+            return true
+        }
+        if !(kinds[at - 1] in .{.name, .field}) {
+            continue
+        }
+        id := f.tokens.ids[f.nodes.tokens[at - 1]]
         callee := c.named[id].decl
-        if callee != 0 and c.decls[callee].kind == DECL_FN or calls_constant(c, file, i - 1) {
+        if callee != 0 and c.decls[callee].kind == DECL_FN or calls_constant(c, file, at - 1) {
             return true
         }
-        if kinds[i - 1] == .field and kinds[i - 2] == .name and names_c(c, file, f.tokens.ids[f.nodes.tokens[i - 2]]) {
+        if kinds[at - 1] == .field and kinds[at - 2] == .name and names_c(c, file, f.tokens.ids[f.nodes.tokens[at - 2]]) {
             return true
         }
         math := is_math(NameId(id)) and c.named[id].guarded == 0 and !makes_math(c, NameId(id))
-        if math and kinds[i - 1] == .field {
+        if math and kinds[at - 1] == .field {
             return true
         }
         if callee == 0 and !math and !(NameId(id) in NameId.trailing_zeros..NameId.assert) and (c.named[id].guarded != 0 or c.gens_done < c.gens.len) {
@@ -21379,7 +21871,7 @@ fn for_value_node(kinds: [*]NodeKind, node: u32) -> u32 {
     value := node + 1
     while kinds[value] != .for_value {
         if kinds[value] == .fn_start {
-            value = literal_end(kinds, value)
+            value = list_end(kinds, value)
         }
         value += 1
     }
@@ -21558,6 +22050,10 @@ fn clashes(c: *Checker, decl: u32) -> u32 {
 
 fn bind_copy_constants(c: *Checker, copy: u32) {
     r := c.copies[copy]
+    if r.name != .none {
+        bind_outer(c, r.name, r.node, r.value)
+        return
+    }
     file := c.decls[r.gen].file
     bind_layout_const(c, file, r.node, r.value)
     if c.files[file].nodes.kinds[r.node + 1] == .for_index {
@@ -21841,21 +22337,29 @@ fn check_decl(c: *Checker, decl: u32) {
     }
 }
 
-@cold fn body_failed(c: *Checker, file: u32, begin: u32, end: u32, ndiags: u32) -> bool {
+@cold fn body_failed(c: *Checker, begin: u32, end: u32, ndiags: u32) -> bool {
     if c.diags.len != ndiags {
         return true
     }
-    f := c.files[file]
+    locals := c.body.code.slots[c.body.first_slot..]
+    for s in locals {
+        c.named[s.name].bound = 1
+    }
+
+    f := c.files[c.body.file]
+    failed := false
     for node in begin..end {
         token := f.nodes.tokens[node]
         if f.nodes.kinds[node] == .name and lexer_kind_has_id(f.tokens.kinds[token]) {
-            used := c.named[f.tokens.ids[token]].decl
-            if used != 0 and c.decls[used].phase >= PHASE_RESOLVED and c.decls[used].type == .none {
-                return true
-            }
+            used := c.named[f.tokens.ids[token]]
+            failed = failed or used.bound == 0 and used.decl != 0 and c.decls[used.decl].phase >= PHASE_RESOLVED and c.decls[used.decl].type == .none
         }
     }
-    return false
+
+    for s in locals {
+        c.named[s.name].bound = 0
+    }
+    return failed
 }
 
 @cold fn check_extern(c: *Checker, decl: u32) {
@@ -21943,8 +22447,9 @@ fn check_body(c: *Checker, decl: u32) {
     }
 
     leave_scope(c, mark)
+    failed := c.diags.len != 0 and body_failed(c, begin, end, ndiags)
     close_body(c, decl, &outer, param_slots)
-    c.ir.funcs[d[decl].func - 1].failed = c.diags.len != 0 and body_failed(c, file, begin, end, ndiags)
+    c.ir.funcs[d[decl].func - 1].failed = failed
 }
 
 @noinline fn check_store_args(c: *Checker, file: u32, token: u32, argc: u32, argv: u32) {
@@ -22456,14 +22961,6 @@ fn write_symbol(out: *Writer, s: SymbolParts) {
     exported.free()
 }
 
-fn leading_literal(kinds: [*]NodeKind, first: u32, root: u32) -> u32 {
-    if !(kinds[root] in .{.const_init, .var_init}) or kinds[first] != .fn_start {
-        return 0
-    }
-    end := literal_end(kinds, first)
-    return if kinds[end] == .fn_literal then end else 0
-}
-
 @cold fn close_extern_block(c: *Checker, file: u32, first: u32, token: u32, public: bool) {
     if token != 0 {
         name_symbols(c, file, token, first, true)
@@ -22603,10 +23100,9 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 break item
             }
 
-            literal := leading_literal(kinds, first, root)
-            function := literal != 0 and literal == root - 1 and kinds[root] == .const_init
+            function := kinds[root] == .const_init and kinds[root - 1] == .fn_literal
             if function {
-                tokens[literal] = tokens[root]
+                tokens[root - 1] = tokens[root]
             }
 
             id := u32(d.len)
@@ -22617,7 +23113,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 .phase = PHASE_DECLARED,
                 .file = f,
                 .first = first,
-                .root = if function then literal else root,
+                .root = if function then root - 1 else root,
                 .body = if external then NO_BODY else 0,
                 .copy = copy,
             })
@@ -22628,10 +23124,6 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 d[id].kind = DECL_FN
                 mark_generic(c, id)
                 kind = DECL_FN
-            }
-            if literal != 0 and !function and !flags.entry {
-                report(c, f, tokens[literal], .unsupported)
-                d[id].phase = PHASE_CHECKED
             }
             if kind in .{DECL_STRUCT, DECL_ENUM, DECL_UNION} {
                 d[id].type = add_type(c, decl_type_kind(kinds, first, root), id, 0)
@@ -23408,12 +23900,24 @@ fn place_zeroed(c: *Checker) {
     ir.globals_size = base + c.zeroed
 }
 
+fn has_failed(c: *Checker, decl: u32) -> bool {
+    func := c.decls[decl].func
+    return func != 0 and c.ir.funcs[func - 1].failed
+}
+
 @cold fn note_failed_instances(c: *Checker) {
     d := &c.decls
+    for k in 1..c.literals.len + 1 {
+        lit := c.literals[c.literals.len - k]
+        if d[lit.around].func != 0 and has_failed(c, lit.decl) {
+            c.ir.funcs[d[lit.around].func - 1].failed = true
+        }
+    }
+
     slots := c.instances!!
     for k in 0..c.instances_mask + 1 {
         decl := slots[k].decl
-        if decl != 0 and d[decl].func != 0 and c.ir.funcs[d[decl].func - 1].failed {
+        if decl != 0 and has_failed(c, decl) {
             report(c, slots[k].file, slots[k].token, .instance_errors, u32(d[decl].name))
         }
     }
@@ -24708,6 +25212,9 @@ export fn check_free(c: *Checker) {
     free(bitcast(?[*]u8, c.instances))
     c.type_sites.free()
     c.captures.free()
+    c.literals.free()
+    c.ranges.free()
+    c.name_uses.free()
     c.receivers.free()
     c.soa_elems.free()
     c.picks.free()

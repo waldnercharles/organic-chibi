@@ -119,15 +119,15 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
     d := &c.decls
     decl := c.types[t].arg0
     need(c, decl, file, token)
-    if d[decl].phase < PHASE_RESOLVED or d[decl].meta_fields == 0 and lacks_field(c, t) {
+    if d[decl].phase < PHASE_RESOLVED or d[decl].extra == 0 and lacks_field(c, t) {
         return poison
     }
 
     record := meta_type(c, 1)
     n := d[decl].member_count
     array := intern_type(c, TYPE_ARRAY, u32(record), u64(n))
-    if d[decl].meta_fields != 0 {
-        return Operand.{ .type = array, .ref = d[decl].meta_fields - 1 }
+    if d[decl].extra != 0 {
+        return Operand.{ .type = array, .ref = d[decl].extra - 1 }
     }
 
     tag := if k == TYPE_UNION then TypeId(c.types[t].arg1) else .none
@@ -164,7 +164,7 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
         mem.unaligned_store(to + offset_at, offset)
         mem.unaligned_store(to + value_at, value)
     }
-    d[decl].meta_fields = at + 1
+    d[decl].extra = at + 1
     return Operand.{ .type = array, .ref = at }
 }
 
