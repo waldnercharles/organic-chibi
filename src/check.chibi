@@ -107,6 +107,7 @@ const OPERAND_C_MEMBER := TypeId(0xFFFFFE13)
 const OPERAND_NEVER := TypeId(0xFFFFFE14)
 const OPERAND_PICKED := TypeId(0xFFFFFE15)
 const OPERAND_OUTER := TypeId(0xFFFFFE16)
+const OPERAND_LENT := TypeId(0xFFFFFE17)
 const OPERAND_MARKER := 0xFFFFFF00
 const OPERAND_FENCE := TypeId(OPERAND_MARKER)
 const TARGET_FAILED := 0xFFFFFFFF
@@ -175,6 +176,19 @@ const IF_PATHS := 8
 const IF_OPENED := 16
 
 const NPACKAGES := 6
+
+const OUTER_NAMED := 0x80000000
+const OUTER_KNOWN := 0x40000000
+const OUTER_POINTER := 0x20000000
+const OUTER_CHANGED := 0x10000000
+const OUTER_ASSIGNS := 0x08000000
+const OUTER_INDEX := 0x07FFFFFF
+
+const TAKES_ADDRESS := 1
+const TAKES_METHOD := 2
+const TAKES_PART := 4
+const LITERAL_CHANGES := 8
+const LITERAL_ASSIGNS := 16
 
 struct ParsedFile {
     path: [*]u8,
@@ -257,6 +271,7 @@ struct Capture {
     slot: u32,
     node: u32,
     type: TypeId,
+    lent: bool,
 }
 
 enum Receives: u8 {
@@ -345,6 +360,10 @@ struct FnLiteral {
     place: TypeId,
     decl: u32,
     around: u32,
+    carrier: u32,
+    file: u32,
+    token: u32,
+    named: bool,
 }
 
 struct NodeRange {
@@ -352,11 +371,61 @@ struct NodeRange {
     begin: u32,
     end: u32,
     placing: u32,
+    depth: u32,
 }
 
 struct NameUse {
     file: u32,
     node: u32,
+}
+
+enum OuterMode: u8 {
+    value,
+    exposed,
+    address,
+}
+
+struct OuterLocal {
+    name: NameId,
+    type: TypeId,
+    mode: OuterMode,
+    binding: NodeKind,
+    pointer: bool,
+    owned: bool,
+    assigns: bool,
+    decl: u32,
+    owner: u32,
+    slot: u32,
+    copy: u32,
+    listed: u32,
+    file: u32,
+    token: u32,
+}
+
+struct OuterName {
+    name: NameId,
+    previous: u32,
+    uses: u32,
+    literal: u32,
+    changes: u32,
+    local: u32,
+}
+
+struct OuterPlace {
+    owner: u32,
+    slot: u32,
+    pointer: bool,
+    owned: bool,
+    assigns: bool,
+}
+
+struct Carrier {
+    decl: u32,
+    first: u32,
+    count: u32,
+    args: u32,
+    nargs: u32,
+    type: TypeId,
 }
 
 struct LocalConst {
@@ -424,6 +493,8 @@ struct CodeValue {
     count: u32,
     kind: CodeKind,
     parsed: bool,
+    noted: u32,
+    outer: u32,
 }
 
 struct CodeEntry {
@@ -618,6 +689,11 @@ struct Body {
     filling: bool,
     passes: bool,
     nliterals: u32,
+    placing: u32,
+    outer_names: u32,
+    lent: u32,
+    noted: bool,
+    shadows: u32,
 }
 
 struct HoleName {
@@ -668,6 +744,7 @@ struct Named {
     bound: u32,
     error: u32,
     addressed: u32,
+    outer: u32,
 }
 
 struct Addressed {
@@ -836,6 +913,12 @@ struct Checker {
     literals: [..]FnLiteral,
     ranges: [..]NodeRange,
     name_uses: [..]NameUse,
+    outer_locals: [..]OuterLocal,
+    outer_names: [..]OuterName,
+    outer_places: [..]OuterPlace,
+    lent: [..]u32,
+    carriers: [..]Carrier,
+    carried: [..]u32,
 }
 
 struct LineBlock {
@@ -897,6 +980,7 @@ const WAITS_FOR_DECL := u32(1) << 31
 
 const MAX_CLAIMS := 1000
 const MAX_COPY_DEPTH: u32 = 10000
+const MAX_CARRY_DEPTH: u32 = 1000
 const MAX_SHOWN_COPIES := 3
 const IN_ROUND := u32(1) << 31
 const MAX_TYPE_TEXT := 1000
@@ -1992,6 +2076,37 @@ fn named_fn(c: *Checker, o: Operand) -> u32 {
     return decl
 }
 
+fn literal_of(c: *Checker, decl: u32) -> u32 {
+    d := &c.decls[decl]
+    return if d.kind == DECL_FN and !d.flags.instance then d.extra else 0
+}
+
+fn carrier_of(c: *Checker, decl: u32) -> u32 {
+    d := &c.decls[decl]
+    if d.kind != DECL_FN or d.extra == 0 {
+        return 0
+    }
+    return if d.flags.instance then d.extra else c.literals[d.extra - 1].carrier
+}
+
+@noinline fn refuse_carrier(c: *Checker, o: Operand) -> bool {
+    decl := named_fn(c, o)
+    k := carrier_of(c, decl)
+    if k == 0 {
+        return false
+    }
+    lit := c.literals[literal_of(c, decl) - 1]
+    entry := c.carried[c.carriers[k - 1].first]
+    outer := c.outer_locals[entry & OUTER_INDEX]
+    if lit.named or entry & OUTER_NAMED == 0 {
+        report(c, lit.file, lit.token, .literal_kept, u32(outer.name))
+    } else {
+        kind := if is_c_fn(c, fn_part(c, o.type)) then DiagnosticKind.literal_c else DiagnosticKind.literal_local
+        report(c, lit.file, lit.token, kind, u32(c.decls[outer.decl].name))
+    }
+    return true
+}
+
 fn callback_index(c: *Checker, decl: u32) -> u32 {
     if c.decls[decl].body == NO_BODY {
         return 0
@@ -2005,6 +2120,7 @@ fn callback_index(c: *Checker, decl: u32) -> u32 {
 
 fn fn_op(c: *Checker, o: Operand) -> IrOp {
     decl := named_fn(c, o)
+    _ = refuse_carrier(c, o)
     if is_c_fn(c, fn_part(c, o.type)) {
         return IrOp.{ .kind = .callback, .type = o.type, .a = callback_index(c, decl), .b = decl }
     }
@@ -2017,12 +2133,8 @@ fn fn_op(c: *Checker, o: Operand) -> IrOp {
 }
 
 @noinline fn fn_word(c: *Checker, o: Operand) -> u64 {
-    decl := named_fn(c, o)
-    if !is_c_fn(c, fn_part(c, o.type)) {
-        return SLOT_FN | u64(decl)
-    }
-    _ = callback_index(c, decl)
-    return SLOT_FN | SLOT_C | u64(decl)
+    word := SLOT_FN | u64(named_fn(c, o))
+    return if is_c_fn(c, fn_part(c, o.type)) then word | SLOT_C else word
 }
 
 @noinline fn constant_ir(c: *Checker, o: Operand) -> u32 {
@@ -2095,6 +2207,7 @@ fn binding_kind(c: *Checker, slot: u32) -> NodeKind {
     return switch c.files[slot_file(c, slot)].nodes.kinds[slot_at(c, slot).node] {
         .param, .param_init, .param_type, .param_type_init => .param
         .for_value, .for_index => .for_value
+        .fn_body => .fn_body
         _ => .none
     }
 }
@@ -2136,9 +2249,40 @@ fn place_binding(c: *Checker, file: u32, o: Operand) -> NodeKind {
     return if slot != NO_SLOT then binding_kind(c, slot) else .none
 }
 
+fn shadow_of(c: *Checker, slot: u32) -> u32 {
+    shadow := slot + c.body.shadows
+    held := c.body.shadows != 0 and binding_kind(c, slot) == .fn_body and u32(slot_at(c, shadow).type) == c.types[slot_at(c, slot).type].arg0
+    return if held then shadow else NO_SLOT
+}
+
+fn outer_of(c: *Checker, slot: u32) -> u32 {
+    k := c.named[slot_at(c, slot).name].outer
+    local := if k > c.body.outer_names then c.outer_names[k - 1].local else 0
+    return if local != 0 and c.outer_locals[local - 1].slot == slot then local else 0
+}
+
+@noinline fn check_taken(c: *Checker, k: u32, whole: bool, token: u32) {
+    o := c.outer_locals[k - 1]
+    if o.mode != .address and (whole or o.mode != .exposed) {
+        report_name(c, c.body.file, token, .literal_hidden, o.name, 0)
+    }
+}
+
+@noinline fn expose_lent(c: *Checker, token: u32, o: Operand) {
+    v := root_value(c, o)
+    op := c.body.code.ops[v]
+    k := if op.kind == .load then outer_of(c, op.a) else 0
+    if k != 0 and c.outer_locals[k - 1].pointer {
+        check_taken(c, k, v == c.body.first + value_of(o), token)
+    }
+}
+
 @noinline fn expose(c: *Checker, token: u32, o: Operand) -> NodeKind {
     slot := place_root(c, o)
     if slot >= DATA_ROOT {
+        if slot == NO_SLOT and c.decls[c.body.decl].extra != 0 {
+            expose_lent(c, token, o)
+        }
         return if slot == DATA_ROOT then NodeKind.const_init else NodeKind.none
     }
     binding := binding_kind(c, slot)
@@ -2152,8 +2296,13 @@ fn constant_name(c: *Checker, o: Operand) -> NameId {
     return c.decls[c.body.code.ops[root_value(c, o)].b].name
 }
 
-@noinline fn refuse_root(c: *Checker, file: u32, token: u32, o: Operand, binding: NodeKind, diag: DiagnosticKind) {
+@noinline fn refuse_root(c: *Checker, file: u32, token: u32, o: Operand, binding_in: NodeKind, diag: DiagnosticKind) {
     slot := place_root(c, o)
+    binding := if binding_in == .fn_body then c.outer_locals[outer_of(c, slot) - 1].binding else binding_in
+    if binding == .none {
+        report_name(c, file, token, .literal_hidden, slot_at(c, slot).name, 0)
+        return
+    }
     name := if slot != DATA_ROOT then slot_at(c, slot).name else constant_name(c, o)
     offset: u8 = if binding == .param then 0 else if binding == .for_value then 1 else 2
     report(c, file, token, DiagnosticKind(u16(diag) + offset), u32(name))
@@ -2341,13 +2490,28 @@ fn local_named(c: *Checker, name: u32) -> u32 {
     d.origin_token = nodes.tokens[node]
 }
 
-@noinline fn scan_addressed(c: *Checker) {
-    decl := c.body.decl
-    f := c.files[c.decls[decl].file]
+fn each_own_range(c: *Checker, $visit: fn(c: *Checker, r: NodeRange) -> void) {
+    if c.body.decl != c.entry {
+        d := &c.decls[c.body.decl]
+        visit(c, NodeRange.{ .file = d.file, .begin = d.body + 1, .end = d.root, .placing = c.body.placing })
+        return
+    }
+
+    k := c.entry_items[0].next
+    while k != 0 {
+        n := c.entry_items[k]
+        if n.gen == 0 {
+            visit(c, NodeRange.{ .file = n.file, .begin = n.begin, .end = n.end, .placing = c.copies[n.copy].code })
+        }
+        k = n.next
+    }
+}
+
+@noinline fn scan_addressed(c: *Checker, r: NodeRange) {
+    f := c.files[r.file]
     kinds := f.nodes.kinds
-    end := c.decls[decl].root
-    for i in c.decls[decl].body + 2..end {
-        if kinds[i - 1] != .name or kinds[i] != .addr and (kinds[i] != .field or f.tokens.kinds[f.nodes.tokens[i] + 1] != .lparen) {
+    for i in r.begin + 1..r.end {
+        if kinds[i - 1] != .name or !(kinds[i] in .{.addr, .quote_expr}) and (kinds[i] != .field or f.tokens.kinds[f.nodes.tokens[i] + 1] != .lparen) {
             continue
         }
         name := NameId(f.tokens.ids[f.nodes.tokens[i - 1]])
@@ -2356,7 +2520,6 @@ fn local_named(c: *Checker, name: u32) -> u32 {
             c.named[name].addressed = c.body.owner
         }
     }
-    c.body.scanned = true
 }
 
 fn narrowable(c: *Checker, slot: u32) -> bool {
@@ -2364,7 +2527,8 @@ fn narrowable(c: *Checker, slot: u32) -> bool {
         return true
     }
     if !c.body.scanned {
-        scan_addressed(c)
+        each_own_range(c, scan_addressed)
+        c.body.scanned = true
     }
     return c.named[slot_at(c, slot).name].addressed != c.body.owner
 }
@@ -8629,6 +8793,59 @@ fn add_param(c: *Checker, inst: u32, gen: u32, a: GenericArg, depth: u32) {
     c.decls[inst].copy = add_copy(c, ForCopy.{ .gen = gen, .node = a.node, .value = generic_operand(c, a), .parent = c.decls[inst].copy, .depth = depth })
 }
 
+fn carry(c: *Checker, first: u32, entry: u32) {
+    o := &c.outer_locals[entry & OUTER_INDEX]
+    at := o.listed
+    if at >= first and at < u32(c.carried.len) and c.carried[at] & OUTER_INDEX == entry & OUTER_INDEX {
+        c.carried[at] |= entry & ~u32(OUTER_INDEX)
+        return
+    }
+    o.listed = u32(c.carried.len)
+    c.carried.push(entry)
+}
+
+fn carry_all(c: *Checker, first: u32, decl: u32) {
+    k := carrier_of(c, decl)
+    if k == 0 {
+        return
+    }
+    from := c.carriers[k - 1]
+    for i in from.first..from.first + from.count {
+        carry(c, first, c.carried[i] & ~u32(OUTER_NAMED))
+    }
+}
+
+fn add_carrier(c: *Checker, decl: u32, first: u32) -> u32 {
+    count := u32(c.carried.len) - first
+    if count == 0 {
+        return 0
+    }
+    c.carriers.push(Carrier.{ .decl = decl, .first = first, .count = count })
+    c.decls[decl].flags.general_call = true
+    return u32(c.carriers.len)
+}
+
+@noinline fn carry_args(c: *Checker, inst: u32, base: u32, n: u32) {
+    first := u32(c.carried.len)
+    for k in base..base + n {
+        a := c.generic_args[k]
+        if a.kind < GENERIC_VALUE or fn_part(c, TypeId(a.kind - GENERIC_VALUE)) == .none {
+            continue
+        }
+        if c.decls[inst].kind == DECL_FN {
+            carry_all(c, first, slot_fn(a.value))
+        } else {
+            _ = refuse_carrier(c, generic_operand(c, a))
+        }
+    }
+    k := add_carrier(c, inst, first)
+    if k != 0 {
+        c.decls[inst].extra = k
+        c.carriers[k - 1].args = base
+        c.carriers[k - 1].nargs = n
+    }
+}
+
 fn finish_instance(c: *Checker, inst: u32, gen: u32, base: u32, n: u32) {
     d := &c.decls
     kinds := c.files[d[gen].file].nodes.kinds
@@ -8644,6 +8861,9 @@ fn finish_instance(c: *Checker, inst: u32, gen: u32, base: u32, n: u32) {
     d[inst].flags.instance = true
     d[inst].phase = PHASE_DECLARED
     d[inst].name = instance_name(c, gen, base, n, d[inst].kind != DECL_FN)
+    if c.carriers.len != 0 {
+        carry_args(c, inst, base, n)
+    }
     c.unchecked.push(inst)
 }
 
@@ -8804,7 +9024,9 @@ fn fit_generic(c: *Checker, file: u32, token: u32, name: NameId, v: Operand, typ
         return poison
     }
     if fn_part(c, type) != .none {
-        return check_convert(c, file, token, v, type)
+        f := check_convert(c, file, token, v, type)
+        refused := f.type != .none and is_c_fn(c, fn_part(c, type)) and refuse_carrier(c, f)
+        return if refused then poison else f
     }
     if !is_int(c, type) or !is_int(c, v.type) {
         report(c, file, token, .generic_arg_type, u32(name), u32(type))
@@ -9142,15 +9364,25 @@ fn compact_args(c: *Checker, gen: u32, first_arg: int, nargs: int) -> int {
     kinds := c.files[gfile].nodes.kinds
     node := params_first(c, gen)
     end := params_end(c, gen, node)
+    waiting := c.unread.len
+    while waiting > 0 and c.unread[waiting - 1].at >= first_arg {
+        waiting -= 1
+    }
+
     kept: u32 = 0
     for i in 0..nargs {
         if node != end {
             node = next_param(kinds, node + 1, end)
         }
-        if node == end or !is_dollar_param(kinds, node) {
-            c.stack[first_arg + kept] = c.stack[first_arg + i]
-            kept += 1
+        if node != end and is_dollar_param(kinds, node) {
+            continue
         }
+        c.stack[first_arg + kept] = c.stack[first_arg + i]
+        if waiting < c.unread.len and c.unread[waiting].at == first_arg + i {
+            c.unread[waiting].at = u32(first_arg) + kept
+            waiting += 1
+        }
+        kept += 1
     }
     return kept
 }
@@ -9271,8 +9503,11 @@ fn call_instance(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first
 
 fn copies_end(c: *Checker, file: u32, token: u32) -> bool {
     depth := c.copies[maker_copy(c)].depth
-    if depth == MAX_COPY_DEPTH and !c.endless {
-        report_too_deep(c, file, token)
+    if depth >= MAX_CARRY_DEPTH and !c.endless {
+        k := carrier_of(c, c.claims[c.nclaims - 1])
+        if depth == MAX_COPY_DEPTH or k != 0 and c.carriers[k - 1].count >= MAX_CARRY_DEPTH {
+            report_too_deep(c, file, token)
+        }
     }
     return depth != 0 and c.endless
 }
@@ -10175,6 +10410,172 @@ fn pass_nil(c: *Checker, file: u32, node: u32, decl: u32, first_arg: int, nargs:
     }
 }
 
+fn carried_type(c: *Checker, entry: u32) -> TypeId {
+    type := c.outer_locals[entry & OUTER_INDEX].type
+    return if entry & OUTER_POINTER != 0 then pointer_type(c, type) else type
+}
+
+@noinline fn full_type(c: *Checker, k: u32, fn_: TypeId) -> TypeId {
+    carrier := c.carriers[k - 1]
+    flags := c.types[fn_].arg1 & ~u64(FN_REST)
+    if carrier.type != .none {
+        return intern_type(c, TYPE_FN, c.types[carrier.type].arg0, flags)
+    }
+
+    params := c.types[fn_].arg0
+    n := c.lists[params]
+    list := reserve_list(c, n + carrier.count)
+    for i in 0..n {
+        c.lists[list + 1 + i] = c.lists[params + 1 + i]
+    }
+    for i in 0..carrier.count {
+        c.lists[list + 1 + n + i] = u32(carried_type(c, c.carried[carrier.first + i]))
+    }
+    type := fn_type(c, list, flags)
+    c.carriers[k - 1].type = type
+    return type
+}
+
+fn lent_address(c: *Checker, o: OuterLocal) -> u32 {
+    at := place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = o.copy - 1 })
+    return if o.copy - 1 == o.slot then at else check_emit(c, .index, pointer_type(c, o.type), at, ir_const(c, .i64, 0))
+}
+
+fn outer_value(c: *Checker, o: OuterLocal) -> Operand {
+    local := Operand.{ .type = OPERAND_LOCAL, .ref = o.slot }
+    if is_aggregate(c, o.type) {
+        return local
+    }
+    return if is_pair_type(c, o.type) then read_slice(c, local) else load_local(c, o.slot)
+}
+
+fn outer_operand(c: *Checker, file: u32, token: u32, entry: u32) -> Operand {
+    o := c.outer_locals[entry & OUTER_INDEX]
+    if o.owner != c.body.owner {
+        report(c, file, token, .eval_outer, u32(o.name))
+        return poison
+    }
+    by_pointer := entry & OUTER_POINTER != 0
+    if entry & OUTER_KNOWN != 0 and o.owned {
+        slot := if o.pointer then shadow_of(c, o.slot) else o.slot
+        if !is_known(c, slot) {
+            report(c, o.file, o.token, .maybe_nil, u32(o.type))
+            explain_nil(c, o.file, Operand.{ .type = OPERAND_LOCAL, .ref = slot })
+            return poison
+        }
+        rely(c, local_key(c, slot), NO_SLOT, o.token)
+    }
+
+    if o.pointer {
+        at := load_local(c, o.slot)
+        if by_pointer {
+            return at
+        }
+        return if is_aggregate(c, o.type) then Operand.{ .type = OPERAND_ADDRESS, .ref = at.ref } else check_load_at(c, o.type, value_of(at))
+    }
+    if !by_pointer {
+        return outer_value(c, o)
+    }
+    if o.mode == .address {
+        return address_of(c, file, token, Operand.{ .type = OPERAND_LOCAL, .ref = o.slot })
+    }
+    if o.mode == .exposed {
+        expose_slot(c, o.slot, false, token)
+    }
+
+    inside := is_memory_optional(c, o.type)
+    if o.copy == 0 {
+        o.copy = (if inside then o.slot else temp_slot(c, intern_type(c, TYPE_ARRAY, u32(o.type), 1))) + 1
+        c.outer_locals[entry & OUTER_INDEX].copy = o.copy
+        c.lent.push(o.copy - 1)
+    }
+    if !inside {
+        check_store_at(c, o.type, lent_address(c, o), outer_value(c, o))
+    }
+    return Operand.{ .type = pointer_type(c, o.type), .ref = REF_VALUE | lent_address(c, o) }
+}
+
+fn take_back(c: *Checker, token: u32, entry: u32) {
+    o := c.outer_locals[entry & OUTER_INDEX]
+    if entry & OUTER_POINTER == 0 or o.pointer and !o.owned or o.mode == .address {
+        return
+    }
+
+    c.writing = token
+    slot := if o.pointer then shadow_of(c, o.slot) else o.slot
+    inside := is_memory_optional(c, o.type)
+    assigns := entry & OUTER_ASSIGNS != 0
+    if may_end(c, o.type) {
+        end_written(c, if inside and !assigns then value_part(c, slot) else slot_cell(c, slot), false, .call)
+    }
+    if assigns and !o.pointer and is_optional(c, o.type) {
+        lose_value(c, slot, .call)
+    }
+    if o.pointer or inside {
+        return
+    }
+
+    at := lent_address(c, o)
+    if is_pair_type(c, o.type) {
+        check_store_pair(c, o.slot, check_load_at(c, o.type, at))
+    } else {
+        check_store_local(c, o.slot, check_load_at(c, o.type, at))
+    }
+}
+
+fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
+    for i in carrier.args..carrier.args + carrier.nargs {
+        a := c.generic_args[i]
+        if a.kind < GENERIC_VALUE or fn_part(c, TypeId(a.kind - GENERIC_VALUE)) == .none {
+            continue
+        }
+        given := carrier_of(c, slot_fn(a.value))
+        if given == 0 {
+            continue
+        }
+        first := c.carriers[given - 1].first
+        for at in first..first + c.carriers[given - 1].count {
+            if c.carried[at] & (OUTER_INDEX | OUTER_KNOWN) != k | OUTER_KNOWN {
+                continue
+            }
+            if c.decls[slot_fn(a.value)].phase == PHASE_CHECKED {
+                o := c.outer_locals[k]
+                report(c, o.file, o.token, .literal_nil, u32(o.type))
+            }
+            c.carried[at] = c.carried[at] & ~u32(OUTER_KNOWN) | OUTER_CHANGED
+        }
+    }
+}
+
+@noinline fn call_carrier(c: *Checker, file: u32, node: u32, token: u32, decl: u32, fn_: TypeId, first_arg: int, given: int) -> Operand {
+    k := carrier_of(c, decl)
+    carrier := c.carriers[k - 1]
+    params := c.types[fn_].arg0
+    n := int(c.lists[params])
+    drop_unread(c, first_arg + given)
+    pop_to(c, first_arg + given)
+    c.stack.reserve(n - given + int(carrier.count))
+    for i in u32(given)..u32(n) {
+        type := TypeId(c.lists[params + 1 + i])
+        push_operand(c, token, default_arg(c, type, c.members[c.decls[decl].members + i].value))
+    }
+
+    for i in carrier.first..carrier.first + carrier.count {
+        if c.carried[i] & (OUTER_KNOWN | OUTER_ASSIGNS) == OUTER_KNOWN | OUTER_ASSIGNS {
+            drop_known(c, carrier, c.carried[i] & OUTER_INDEX)
+        }
+        push_operand(c, token, outer_operand(c, file, token, c.carried[i]))
+    }
+
+    r := call_by_type(c, file, node, token, full_type(c, k, fn_), decl, first_arg, n + int(carrier.count), .call)
+    if r.type != .none {
+        for i in carrier.first..carrier.first + carrier.count {
+            take_back(c, token, c.carried[i])
+        }
+    }
+    return r
+}
+
 @noinline fn call_general(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: int, nargs: int) -> Operand {
     d := &c.decls
     name := d[decl].name
@@ -10203,6 +10604,9 @@ fn pass_nil(c: *Checker, file: u32, node: u32, decl: u32, first_arg: int, nargs:
     given := if rest then int(c.lists[c.types[fn_].arg0]) else nargs
     if !can_call(c, file, token, decl, given) {
         return poison
+    }
+    if d[decl].extra != 0 and carrier_of(c, decl) != 0 {
+        return call_carrier(c, file, node, token, decl, fn_, first_arg, given)
     }
     return call_by_type(c, file, node, token, fn_, decl, first_arg, given, if c.types[fn_].arg1 & FN_C_CALL != 0 then IrKind.call_c else IrKind.call)
 }
@@ -10325,6 +10729,9 @@ fn pass_nil(c: *Checker, file: u32, node: u32, decl: u32, first_arg: int, nargs:
         return poison
     }
     if is_constant(f) and names_fn(c, f) and !(is_c_fn(c, fn_) and c.decls[named_fn(c, f)].body != NO_BODY) {
+        if carrier_of(c, named_fn(c, f)) != 0 {
+            return call_carrier(c, file, node, token, named_fn(c, f), fn_, first_arg, nargs)
+        }
         return call_by_type(c, file, node, token, fn_, named_fn(c, f), first_arg, nargs, if is_c_fn(c, fn_) then IrKind.call_c else IrKind.call)
     }
     return call_by_type(c, file, node, token, fn_, operand_ir(c, f), first_arg, nargs, .call_value)
@@ -10758,19 +11165,22 @@ fn count_bits_128(kind: IrKind, low: u64, high: u64) -> u32 {
     return if high != 0 then u32(bits.leading_zeros(high)) else 64 + u32(bits.leading_zeros(low))
 }
 
+fn code_at(c: *Checker, placing: u32, node: u32) -> u32 {
+    k := if placing != 0 then code_entry(c, placing, node) else NO_SLOT
+    if k == NO_SLOT or c.code_entries[k].value.type != .code {
+        return 0
+    }
+    return code_handle(c, c.code_entries[k].value)
+}
+
 @cold fn names_place(c: *Checker, file: u32, root: u32, placing: u32, local: bool) -> bool {
     kinds := c.files[file].nodes.kinds
     if kinds[root] != .comptime {
         return kinds[root] == .name or !local and kinds[root] in .{.field, .index, .deref}
     }
-    k := if placing != 0 then code_entry(c, placing, opening_node(kinds, root)) else NO_SLOT
-    if k == NO_SLOT or c.code_entries[k].value.type != .code {
-        return false
-    }
-    h := code_handle(c, c.code_entries[k].value)
+    h := code_at(c, placing, opening_node(kinds, root))
     return h != 0 and c.codes[h - 1].kind == .expr and names_place(c, c.codes[h - 1].file, c.codes[h - 1].end - 1, h, local)
 }
-
 
 @cold fn read_address(c: *Checker, file: u32, token: u32, v: Operand) -> Operand {
     ops := c.body.code.ops[c.body.first..]
@@ -14563,6 +14973,10 @@ fn put_data(c: *Checker, global: bool, at: u32, type: TypeId, v: Operand) {
     }
     if !is_aggregate(c, type) {
         if names_fn(c, v) {
+            assert(carrier_of(c, named_fn(c, v)) == 0)
+            if is_c_fn(c, fn_part(c, type)) {
+                _ = callback_index(c, named_fn(c, v))
+            }
             mem.unaligned_store(to, fn_word(c, v))
             add_reloc(relocs, at)
         } else {
@@ -18493,6 +18907,19 @@ fn declares_name(kind: NodeKind) -> bool {
     return kind in NodeKind.var_init..=NodeKind.target or kind in NodeKind.param..=NodeKind.param_type_init or kind in .{.const_init, .const_type_init, .for_value, .for_index, .switch_value, .switch_ref, .catch_name, .result}
 }
 
+fn local_slot(c: *Checker, id: u32) -> u32 {
+    binding := c.named[id].binding
+    owner := u32(binding >> 32)
+    at := u32(binding & 0xFFFFFFFF)
+    if owner == c.body.owner {
+        return at
+    }
+    if owner != CONST_OWNER or c.local_consts[at].owner != c.body.owner or c.local_consts[at].value.type != OPERAND_LENT {
+        return NO_SLOT
+    }
+    return c.local_consts[at].value.ref
+}
+
 fn is_outer(c: *Checker, id: u32) -> bool {
     binding := c.named[id].binding
     owner := u32(binding >> 32)
@@ -18512,17 +18939,17 @@ fn site_end(kinds: [*]NodeKind, node: u32) -> u32 {
     }
 }
 
-fn add_code_ranges(c: *Checker, handle: u32) -> void {
+fn add_code_ranges(c: *Checker, handle: u32, depth: u32) -> void {
     if handle == 0 {
         return
     }
     v := c.codes[handle - 1]
     if v.kind != .list {
-        c.ranges.push(NodeRange.{ .file = v.file, .begin = v.begin, .end = v.end, .placing = if v.parsed then 0 else handle })
+        c.ranges.push(NodeRange.{ .file = v.file, .begin = v.begin, .end = v.end, .placing = if v.parsed then 0 else handle, .depth = depth })
         return
     }
     for k in v.first..v.first + v.count {
-        add_code_ranges(c, code_handle(c, c.code_entries[k].value))
+        add_code_ranges(c, code_handle(c, c.code_entries[k].value), depth)
     }
 }
 
@@ -18536,10 +18963,7 @@ fn scan_names(c: *Checker, r: NodeRange) {
         at := node
         node += 1
         if r.placing != 0 and site_end(kinds, at) != at {
-            k := code_entry(c, r.placing, at)
-            if k != NO_SLOT and c.code_entries[k].value.type == .code {
-                add_code_ranges(c, code_handle(c, c.code_entries[k].value))
-            }
+            add_code_ranges(c, code_at(c, r.placing, at), 1)
             node = site_end(kinds, at) + 1
             continue
         }
@@ -18562,14 +18986,265 @@ fn scan_names(c: *Checker, r: NodeRange) {
     }
 }
 
-fn add_outer(c: *Checker, lit: u32, node: u32, id: u32) {
+fn outer_name(c: *Checker, name: NameId) -> *OuterName {
+    k := c.named[name].outer
+    if k <= c.body.outer_names {
+        c.outer_names.push(OuterName.{ .name = name, .previous = k })
+        k = u32(c.outer_names.len)
+        c.named[name].outer = k
+    }
+    return &c.outer_names[k - 1]
+}
+
+fn place_name(c: *Checker, r: NodeRange, place: u32, whole: *bool) -> NameId {
+    kinds := c.files[r.file].nodes.kinds
+    i := place
+    while kinds[i] in NodeKind.field..=NodeKind.unwrap {
+        whole.* = false
+        i = place_base(kinds, i)
+    }
+    if kinds[i] == .name {
+        return node_name(c, r.file, i)
+    }
+    h := if r.placing != 0 and kinds[i] == .comptime then code_at(c, r.placing, opening_node(kinds, i)) else 0
+    if h == 0 or c.codes[h - 1].kind != .expr {
+        return .none
+    }
+    v := c.codes[h - 1]
+    return place_name(c, NodeRange.{ .file = v.file, .placing = h }, v.end - 1, whole)
+}
+
+fn may_refer(c: *Checker, file: u32, node: u32) -> bool {
+    kind := c.files[file].nodes.kinds[node]
+    if kind != .name {
+        return !(kind in .{.slice_type, .array_type}) and !is_bare_dollar(c, file, node)
+    }
+    name := node_name(c, file, node)
+    decl := c.named[name].decl
+    return !is_builtin_type_name(name) and (decl == 0 or !is_type_decl_node(c.files[c.decls[decl].file].nodes.kinds[c.decls[decl].root]))
+}
+
+fn method_uses(c: *Checker, name: NameId) -> u32 {
+    d := &c.decls
+    uses: u32 = 0
+    set := called_decl(c, name)
+    m := if d[set].flags.overloaded then d[set].value else set
+    while m != 0 {
+        e := if d[m].kind == DECL_FN then first_param_type(c, m) else NO_SLOT
+        if e != NO_SLOT and may_refer(c, d[m].file, e) {
+            kinds := c.files[d[m].file].nodes.kinds
+            uses |= TAKES_METHOD
+            pointer := e - u32(kinds[e] == .optional_type)
+            if !is_pointer_node(kinds, e) or may_refer(c, d[m].file, pointer - 1) {
+                uses |= TAKES_ADDRESS
+            }
+        }
+        m = if d[set].flags.overloaded then d[m].next else 0
+    }
+    return uses
+}
+
+fn note_uses(c: *Checker, r: NodeRange, lit: u32) {
+    f := c.files[r.file]
+    kinds := f.nodes.kinds
+    depth := r.depth
+    i := r.begin
+    while i < r.end {
+        last := i
+        if r.placing != 0 {
+            last = site_end(kinds, i)
+        }
+        if last != i and lit == 0 {
+            add_code_ranges(c, code_at(c, r.placing, i), depth)
+        }
+        i = last + 1
+
+        kind := kinds[last]
+        depth += u32(kind == .fn_start)
+        depth -= u32(kind in .{.fn_literal, .fn_type})
+        next := if i < r.end then kinds[i] else NodeKind.none
+        token := f.nodes.tokens[last]
+        method := kind == .field and f.tokens.kinds[token + 1] == .lparen
+        taken := if method then method_uses(c, NameId(f.tokens.ids[token])) else 0
+        if method and taken == 0 or !method and !takes_place[next] and next != .quote_expr {
+            continue
+        }
+
+        whole := true
+        name := place_name(c, r, if method then last - 1 else last, &whole)
+        if name == .none {
+            continue
+        }
+        uses := if !whole then TAKES_PART else if method then taken else TAKES_ADDRESS
+        if !method and next != .addr {
+            uses = if next == .quote_expr then uses else 0
+            uses |= if depth == 0 then 0 else if whole then LITERAL_ASSIGNS else LITERAL_CHANGES
+        }
+        if uses == 0 {
+            continue
+        }
+        n := outer_name(c, name)
+        if lit == 0 {
+            n.uses |= uses
+        } else {
+            n.changes = uses | (if n.literal == lit then n.changes else 0)
+            n.literal = lit
+        }
+    }
+}
+
+fn add_range(c: *Checker, r: NodeRange) {
+    c.ranges.push(r)
+}
+
+@noinline fn note_body_uses(c: *Checker) {
+    c.ranges.clear()
+    if !c.body.noted {
+        c.body.noted = true
+        each_own_range(c, add_range)
+    }
+    h := c.placing
+    while h != 0 and h != c.body.placing and c.codes[h - 1].outer != 0 {
+        h = c.codes[h - 1].outer
+    }
+    if h != 0 and h != c.body.placing and c.codes[h - 1].noted != c.body.owner {
+        c.codes[h - 1].noted = c.body.owner
+        add_code_ranges(c, h, 0)
+    }
+
+    k := 0
+    while k < c.ranges.len {
+        note_uses(c, c.ranges[k], 0)
+        k += 1
+    }
+}
+
+fn holds_array(c: *Checker, type: TypeId, left: *u32) -> bool {
+    if !is_struct(c, type) {
+        return is_array(c, type)
+    }
+    first := c.decls[c.types[type].arg0].members
+    for k in first..first + c.decls[c.types[type].arg0].member_count {
+        if left.* == 0 {
+            return true
+        }
+        left.* -= 1
+        if holds_array(c, c.members[k].type, left) {
+            return true
+        }
+    }
+    return false
+}
+
+fn own_uses(c: *Checker, type_in: TypeId, uses: u32) -> u32 {
+    type := if is_soa(c, type_in) then c.types[type_in].soa else type_in
+    kind := c.types[type].kind
+    if kind in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL} {
+        return uses & (TAKES_ADDRESS | LITERAL_ASSIGNS)
+    }
+    return if kind in .{TYPE_SLICE, TYPE_FN} then uses & ~u32(TAKES_PART | LITERAL_CHANGES) else uses
+}
+
+fn outer_mode(c: *Checker, slot: u32, uses_in: u32) -> OuterMode {
+    if binding_kind(c, slot) != .none {
+        return .value
+    }
+    type := slot_at(c, slot).type
+    uses := own_uses(c, type, uses_in)
+    exposed := slot_at(c, slot).weight == WEIGHT_ADDRESSED
+    shared := if is_optional(c, type) then narrow_state(c, slot).* == NARROW_SHARED else exposed
+    if check_is_flag_optional(c, type) {
+        return .value
+    }
+    if shared or uses & TAKES_ADDRESS != 0 {
+        return .address
+    }
+    if !is_aggregate(c, type) {
+        return if uses & TAKES_METHOD != 0 then .address else .value
+    }
+
+    left: u32 = MOST_MEMBERS
+    arrays := holds_array(c, type, &left)
+    if is_memory_optional(c, type) {
+        return if exposed or arrays or uses & (TAKES_METHOD | TAKES_PART) != 0 then .exposed else .value
+    }
+    return if arrays or uses != 0 or !is_passed(c, type) then .address else .value
+}
+
+fn outer_local(c: *Checker, n: *OuterName, slot: u32) -> u32 {
+    if outer_of(c, slot) != 0 {
+        return n.local - 1
+    }
+    c.outer_locals.push(OuterLocal.{
+        .name = n.name,
+        .type = slot_at(c, slot).type,
+        .mode = outer_mode(c, slot, n.uses),
+        .binding = binding_kind(c, slot),
+        .owned = binding_kind(c, slot) == .none,
+        .decl = c.body.decl,
+        .owner = c.body.owner,
+        .slot = slot,
+    })
+    n.local = u32(c.outer_locals.len)
+    return n.local - 1
+}
+
+fn outer_entry(c: *Checker, n: *OuterName, slot: u32, lit: u32) -> u32 {
+    k := outer_local(c, n, slot)
+    o := c.outer_locals[k]
+    changes := if n.literal == lit then own_uses(c, o.type, n.changes) & (LITERAL_CHANGES | LITERAL_ASSIGNS) else 0
+    entry := k | OUTER_NAMED
+    if (o.owned or o.pointer) and (o.mode != .value or changes != 0) {
+        entry |= OUTER_POINTER
+    }
+    if changes & LITERAL_ASSIGNS != 0 {
+        return entry | OUTER_ASSIGNS
+    }
+    checked := is_optional(c, o.type) and (!o.pointer or o.owned) and (entry & OUTER_POINTER == 0 or o.mode != .address)
+    known := checked and is_known(c, if o.pointer then shadow_of(c, slot) else slot)
+    return if known then entry | OUTER_KNOWN else entry
+}
+
+fn add_outer(c: *Checker, lit: u32, first: u32, u: NameUse, id: u32) {
     binding := c.named[id].binding
-    owner := u32(binding >> 32)
-    v := Operand.{ .type = OPERAND_OUTER, .ref = if owner == c.body.owner then c.body.decl else 0 }
-    if owner == CONST_OWNER {
+    v := Operand.{ .type = OPERAND_OUTER }
+    if u32(binding >> 32) == CONST_OWNER and c.local_consts[u32(binding & 0xFFFFFFFF)].value.type != OPERAND_LENT {
         v = c.local_consts[u32(binding & 0xFFFFFFFF)].value
     }
-    c.decls[lit].copy = add_copy(c, ForCopy.{ .node = node, .value = v, .parent = c.decls[lit].copy, .name = NameId(id) })
+
+    token := c.files[u.file].nodes.tokens[u.node]
+    slot := local_slot(c, id)
+    carried := u32(c.carried.len)
+    if slot != NO_SLOT and (slot_at(c, slot).type == .none or binding_kind(c, slot) != .none and !c.types[slot_at(c, slot).type].held and !lets_take(c, u.file, token, slot_at(c, slot).type)) {
+        v = poison
+    } else if slot != NO_SLOT {
+        entry := outer_entry(c, outer_name(c, NameId(id)), slot, lit)
+        o := &c.outer_locals[entry & OUTER_INDEX]
+        if entry & OUTER_KNOWN != 0 {
+            o.file = u.file
+            o.token = token
+        }
+        v.ref = o.decl
+        carry(c, first, entry)
+    } else if is_value_type(v.type) and names_fn(c, v) {
+        carry_all(c, first, named_fn(c, v))
+    }
+    if carried == first and u32(c.carried.len) != first {
+        literal := &c.literals[literal_of(c, lit) - 1]
+        literal.file = u.file
+        literal.token = token
+    }
+    c.decls[lit].copy = add_copy(c, ForCopy.{ .node = u.node, .value = v, .parent = c.decls[lit].copy, .name = NameId(id) })
+}
+
+fn uses_locals(c: *Checker) -> bool {
+    for u in c.name_uses {
+        slot := local_slot(c, u32(node_name(c, u.file, u.node)))
+        if slot != NO_SLOT and binding_kind(c, slot) in .{.none, .fn_body} {
+            return true
+        }
+    }
+    return false
 }
 
 @noinline fn scan_literal(c: *Checker, lit: u32) {
@@ -18581,23 +19256,31 @@ fn add_outer(c: *Checker, lit: u32, node: u32, id: u32) {
 
     c.name_uses.clear()
     c.ranges.clear()
-    c.ranges.push(NodeRange.{ .file = c.decls[lit].file, .begin = first + 1, .end = c.decls[lit].root, .placing = placing })
+    c.ranges.push(NodeRange.{ .file = c.decls[lit].file, .begin = first + 1, .end = c.decls[lit].root, .placing = placing, .depth = 1 })
     k := 0
     while k < c.ranges.len {
         scan_names(c, c.ranges[k])
         k += 1
     }
+    if uses_locals(c) {
+        for r in c.ranges {
+            note_uses(c, r, lit)
+        }
+        note_body_uses(c)
+    }
 
+    carried := u32(c.carried.len)
     for u in c.name_uses {
         id := u32(node_name(c, u.file, u.node))
         if c.named[id].bound == 0 {
             c.named[id].bound = 1
-            add_outer(c, lit, u.node, id)
+            add_outer(c, lit, carried, u, id)
         }
     }
     for u in c.name_uses {
         c.named[u32(node_name(c, u.file, u.node))].bound = 0
     }
+    c.literals[literal_of(c, lit) - 1].carrier = add_carrier(c, lit, carried)
 }
 
 @noinline fn literal_place(c: *Checker, file: u32, node: u32, end: u32, place: *TypeId) -> bool {
@@ -18899,16 +19582,50 @@ fn constant_place(c: *Checker, v: Operand) -> Operand {
 }
 
 @cold fn refuse_outer(c: *Checker, token: u32, decl: u32) -> Operand {
-    report(c, c.body.file, token, if decl != 0 then DiagnosticKind.literal_local else DiagnosticKind.eval_local, u32(c.decls[decl].name))
+    report(c, c.body.file, token, if decl != 0 then DiagnosticKind.literal_signature else DiagnosticKind.eval_local, u32(c.decls[decl].name))
     return poison
 }
 
-@noinline fn bound_const(c: *Checker, k: u32, token: u32, field: bool) -> Operand {
+fn memory_place(c: *Checker, file: u32, token: u32, type: TypeId, at: u32, next: NodeKind) -> Operand {
+    r := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | at }
+    if takes_place[next] or next == .field and is_packed(c, type) {
+        return r
+    }
+    if !is_aggregate(c, type) {
+        return read_at(c, type, at, token)
+    }
+    after := c.files[file].tokens.kinds[token + 1]
+    return read_place(c, r, token, after == .lbrack or after == .period)
+}
+
+fn lent_place(c: *Checker, k: u32, token: u32, next: NodeKind) -> Operand {
+    if c.local_consts[k].owner != c.body.owner {
+        return refuse_outer(c, token, 0)
+    }
+    slot := c.local_consts[k].value.ref
+    o := c.outer_locals[outer_of(c, slot) - 1]
+    if takes_place[next] and !o.assigns and o.owned {
+        report_name(c, c.body.file, token, .literal_hidden, o.name, 0)
+        return poison
+    }
+    return memory_place(c, c.body.file, token, o.type, value_of(load_local(c, slot)), next)
+}
+
+@noinline fn bound_const(c: *Checker, k: u32, token: u32, next: NodeKind) -> Operand {
     v := c.local_consts[k].value
     if v.type == OPERAND_OUTER {
         return refuse_outer(c, token, v.ref)
     }
-    return if field then v else constant_place(c, v)
+    if v.type == OPERAND_LENT {
+        return lent_place(c, k, token, next)
+    }
+    if is_value_type(v.type) and names_fn(c, v) and literal_of(c, named_fn(c, v)) != 0 {
+        lit := &c.literals[literal_of(c, named_fn(c, v)) - 1]
+        lit.file = c.body.file
+        lit.token = token
+        lit.named = true
+    }
+    return if next == .field then v else constant_place(c, v)
 }
 
 @noinline fn push_layout_const(c: *Checker, token: u32, id: u32) -> bool {
@@ -18916,7 +19633,7 @@ fn constant_place(c: *Checker, v: Operand) -> Operand {
     if u32(binding >> 32) != CONST_OWNER or !const_visible(c, u32(binding & 0xFFFFFFFF)) {
         return false
     }
-    push_operand(c, token, bound_const(c, u32(binding & 0xFFFFFFFF), token, true))
+    push_operand(c, token, bound_const(c, u32(binding & 0xFFFFFFFF), token, .field))
     return true
 }
 
@@ -18940,16 +19657,7 @@ fn constant_place(c: *Checker, v: Operand) -> Operand {
 
     ptr := pointer_type(c, type)
     at := if c.decls[decl].body == NO_BODY then check_emit(c, .c_global, ptr, 0, decl) else check_emit(c, .global, ptr, c.decls[decl].value, decl)
-    r := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | at }
-    next := c.body.kinds[node + 1]
-    if takes_place[next] or next == .field and is_packed(c, type) {
-        return r
-    }
-    if !is_aggregate(c, type) {
-        return read_at(c, type, at, token)
-    }
-    after := f.tokens.kinds[token + 1]
-    return read_place(c, r, token, after == .lbrack or after == .period)
+    return memory_place(c, file, token, type, at, c.body.kinds[node + 1])
 }
 
 fn builtin_package(id: NameId) -> u32 {
@@ -20114,9 +20822,16 @@ fn is_captured(c: *Checker, file: u32, first: u32, name: NameId) -> bool {
         }
         binding := c.named[name].binding
         k := u32(binding & 0xFFFFFFFF)
-        if in_body(c) and u32(binding >> 32) == c.body.owner {
-            weigh(c, k)
-            add_capture(c, Capture.{ .slot = k, .node = i, .type = slot_at(c, k).type })
+        slot := if in_body(c) then local_slot(c, u32(name)) else NO_SLOT
+        if slot != NO_SLOT {
+            weigh(c, slot)
+            lent := u32(binding >> 32) == CONST_OWNER
+            add_capture(c, Capture.{
+                .slot = slot,
+                .node = i,
+                .type = if lent then c.outer_locals[outer_of(c, slot) - 1].type else slot_at(c, slot).type,
+                .lent = lent,
+            })
         } else if u32(binding >> 32) == CONST_OWNER and c.local_consts[k].owner in .{c.body.owner, c.body.dollar} {
             add_capture(c, Capture.{ .value = c.local_consts[k].value, .slot = NO_SLOT, .node = i })
         }
@@ -20130,7 +20845,7 @@ fn is_captured(c: *Checker, file: u32, first: u32, name: NameId) -> bool {
 }
 
 @noinline fn untyped_param(c: *Checker, decl: u32, token: u32, index: int) -> TypeId {
-    k := c.decls[decl].extra
+    k := literal_of(c, decl)
     if k == 0 {
         report(c, c.body.file, token, .param_untyped)
         return .none
@@ -20174,7 +20889,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         break node
                     }
                     if u32(binding >> 32) == CONST_OWNER and const_visible(c, u32(binding & 0xFFFFFFFF)) {
-                        push_operand(c, token, bound_const(c, u32(binding & 0xFFFFFFFF), token, kinds[i + 1] == .field))
+                        push_operand(c, token, bound_const(c, u32(binding & 0xFFFFFFFF), token, kinds[i + 1]))
                         break node
                     }
                     decl_id := c.named[id].decl
@@ -20795,7 +21510,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
 }
 
 @noinline fn literal_result(c: *Checker, decl: u32) -> TypeId {
-    ret := return_type(c, c.literals[c.decls[decl].extra - 1].place)
+    ret := return_type(c, c.literals[literal_of(c, decl) - 1].place)
     return if ret != .none then ret else .inferred
 }
 
@@ -20806,7 +21521,7 @@ fn finish_signature(c: *Checker, decl: u32) -> bool {
     not_c: DiagnosticKind = if external then DiagnosticKind.not_c else DiagnosticKind.not_c_export
     m := list_start(c, .fn_start)
     ret: TypeId = if c.decls[decl].flags.public or c.decls[decl].flags.exported or external then .void else .inferred
-    if c.decls[decl].extra != 0 {
+    if literal_of(c, decl) != 0 {
         ret = literal_result(c, decl)
     }
     end := c.stack.len
@@ -21071,6 +21786,8 @@ fn code_init(code: *IrCode) {
         .reachable = true,
         .paths = u32(c.paths.len),
         .kinds = kinds,
+        .outer_names = u32(c.outer_names.len),
+        .lent = u32(c.lent.len),
     }
     outer.scope = u32(c.scope.len)
     outer.pairs = u32(c.pairs.len)
@@ -21212,6 +21929,13 @@ fn code_init(code: *IrCode) {
     while c.addressed.len > c.body.addressed {
         a := c.addressed.pop()
         c.named[a.name].addressed = a.previous
+    }
+    while c.outer_names.len > c.body.outer_names {
+        n := c.outer_names.pop()
+        c.named[n.name].outer = n.previous
+    }
+    while c.lent.len > c.body.lent {
+        slot_at(c, c.lent.pop()).weight = WEIGHT_ADDRESSED
     }
     c.untyped.resize(c.body.untyped)
     c.narrowed.resize(c.body.narrowed)
@@ -22378,6 +23102,93 @@ fn check_decl(c: *Checker, decl: u32) {
     }
 }
 
+@noinline fn open_outer(c: *Checker, decl: u32) {
+    k := carrier_of(c, decl)
+    if k == 0 {
+        return
+    }
+    node := c.decls[decl].body
+    carrier := c.carriers[k - 1]
+    for i in carrier.first..carrier.first + carrier.count {
+        entry := c.carried[i]
+        named := entry & OUTER_NAMED != 0
+        o := &c.outer_locals[entry & OUTER_INDEX]
+        name := if named then o.name else .none
+        type := carried_type(c, entry)
+        slot := add_slot(c, name, type, node)
+        if is_pair_type(c, type) {
+            _ = add_slot(c, name, second_type(c, type), node)
+        }
+        c.outer_places.push(OuterPlace.{ .owner = o.owner, .slot = o.slot, .pointer = o.pointer, .owned = o.owned, .assigns = o.assigns })
+        o.owner = c.body.owner
+        o.slot = slot
+        o.pointer = entry & OUTER_POINTER != 0
+        o.owned = named and o.pointer and o.mode != .address and is_optional(c, o.type)
+        o.assigns = entry & OUTER_ASSIGNS != 0
+
+        if named and !o.pointer {
+            push_binding(c, name, u64(c.body.owner) << 32 | u64(slot))
+        } else if named {
+            at := u32(c.local_consts.len)
+            c.local_consts.push(LocalConst.{ .value = Operand.{ .type = OPERAND_LENT, .ref = slot }, .owner = c.body.owner, .node = node })
+            push_binding(c, name, u64(CONST_OWNER) << 32 | u64(at))
+        }
+        if named {
+            outer_name(c, name).local = (entry & OUTER_INDEX) + 1
+        }
+        if entry & OUTER_KNOWN != 0 and !o.pointer {
+            learn_known(c, local_key(c, slot))
+        }
+    }
+}
+
+@noinline fn add_shadows(c: *Checker, decl: u32, slots: u32) {
+    k := carrier_of(c, decl)
+    if k == 0 {
+        return
+    }
+    carrier := c.carriers[k - 1]
+    first := c.outer_locals[c.carried[carrier.first] & OUTER_INDEX].slot
+    for i in carrier.first..carrier.first + carrier.count {
+        o := c.outer_locals[c.carried[i] & OUTER_INDEX]
+        if !o.owned {
+            continue
+        }
+        if c.body.shadows == 0 {
+            c.body.shadows = slots - first
+            for slot in first..slots {
+                _ = add_slot(c, .none, slot_at(c, slot).type, c.decls[decl].first)
+            }
+        }
+        shadow := o.slot + c.body.shadows
+        slot_at(c, shadow).type = o.type
+        slot_at(c, shadow).weight = if o.mode == .exposed then WEIGHT_ADDRESSED else 0
+        narrow_state(c, shadow).* = NARROW_NEVER
+        if c.carried[i] & OUTER_KNOWN != 0 {
+            learn_known(c, local_key(c, shadow))
+        }
+    }
+}
+
+@noinline fn close_outer(c: *Checker, decl: u32) {
+    k := carrier_of(c, decl)
+    if k == 0 {
+        return
+    }
+    carrier := c.carriers[k - 1]
+    i := carrier.first + carrier.count
+    while i > carrier.first {
+        i -= 1
+        p := c.outer_places.pop()
+        o := &c.outer_locals[c.carried[i] & OUTER_INDEX]
+        o.owner = p.owner
+        o.slot = p.slot
+        o.pointer = p.pointer
+        o.owned = p.owned
+        o.assigns = p.assigns
+    }
+}
+
 fn check_body(c: *Checker, decl: u32) {
     d := &c.decls
     file := d[decl].file
@@ -22395,6 +23206,7 @@ fn check_body(c: *Checker, decl: u32) {
     if d[decl].copy != 0 {
         restore_hole(c, decl)
         bind_copy(c, d[decl].copy)
+        c.body.placing = c.placing
     }
 
     tokens := nodes.tokens
@@ -22417,7 +23229,13 @@ fn check_body(c: *Checker, decl: u32) {
             bind(c, file, m.node, m.name, slot)
         }
     }
+    if d[decl].extra != 0 {
+        open_outer(c, decl)
+    }
     param_slots := u32(code.slots.len) - c.body.first_slot
+    if d[decl].extra != 0 {
+        add_shadows(c, decl, param_slots)
+    }
 
     c.stack.reserve(int(end - begin + 1))
     if d[decl].flags.results {
@@ -22447,6 +23265,9 @@ fn check_body(c: *Checker, decl: u32) {
     }
 
     leave_scope(c, mark)
+    if d[decl].extra != 0 {
+        close_outer(c, decl)
+    }
     failed := c.diags.len != 0 and body_failed(c, begin, end, ndiags)
     close_body(c, decl, &outer, param_slots)
     c.ir.funcs[d[decl].func - 1].failed = failed
@@ -24007,6 +24828,15 @@ fn check_copies(c: *Checker) {
     }
 }
 
+fn set_full_types(c: *Checker) {
+    for k in 0..u32(c.carriers.len) {
+        d := &c.decls[c.carriers[k].decl]
+        if d.func != 0 {
+            d.type = full_type(c, k + 1, d.type)
+        }
+    }
+}
+
 export fn check_package(c: *Checker) {
     d := &c.decls
     declare(c)
@@ -24089,6 +24919,7 @@ export fn check_package(c: *Checker) {
         report(c, u32(c.unexplained >> 32), u32(c.unexplained & 0xFFFFFFFF) - 1, .lost_error)
     }
     if c.diags.len == 0 {
+        set_full_types(c)
         hoist_reads(c)
     }
 }
@@ -24723,6 +25554,17 @@ fn print_symbol(out: *Writer, c: *Checker, decl: u32) {
     }
 }
 
+fn print_carried(out: *Writer, c: *Checker, k: u32) {
+    carrier := c.carriers[k - 1]
+    for i in carrier.first..carrier.first + carrier.count {
+        write(out, if i == carrier.first then "; " else ", ")
+        print_name(out, c, c.outer_locals[c.carried[i] & OUTER_INDEX].name)
+        write(out, ": ")
+        print_type(out, c, carried_type(c, c.carried[i]))
+    }
+    write(out, ")")
+}
+
 fn print_decl(out: *Writer, c: *Checker, decl: u32) {
     d := &c.decls
     write(out, if d[decl].flags.inline_always then "@inline " else if d[decl].flags.inline_never then "@noinline " else if d[decl].flags.cold then "@cold " else "")
@@ -24790,8 +25632,12 @@ fn print_decl(out: *Writer, c: *Checker, decl: u32) {
             variadic := c.types[type].arg1 & FN_VARIADIC != 0
             write(out, "fn ")
             print_name(out, c, d[decl].name)
-            write(out, if d[decl].member_count != 0 then "" else if variadic then "(..)" else "()")
-            print_members(out, c, decl, "(", if variadic then ", ..)" else ")")
+            carrier := carrier_of(c, decl)
+            write(out, if d[decl].member_count != 0 then "" else if variadic then "(..)" else if carrier != 0 then "(" else "()")
+            print_members(out, c, decl, "(", if variadic then ", ..)" else if carrier != 0 then "" else ")")
+            if carrier != 0 {
+                print_carried(out, c, carrier)
+            }
             write(out, " -> ")
             ret := return_type(c, type)
             if is_inferred_union(c, ret) {
@@ -25215,6 +26061,12 @@ export fn check_free(c: *Checker) {
     c.literals.free()
     c.ranges.free()
     c.name_uses.free()
+    c.outer_locals.free()
+    c.outer_names.free()
+    c.outer_places.free()
+    c.lent.free()
+    c.carriers.free()
+    c.carried.free()
     c.receivers.free()
     c.soa_elems.free()
     c.picks.free()

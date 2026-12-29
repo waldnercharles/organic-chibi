@@ -83,7 +83,7 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
             at = choice_then(kinds, at)
         } else if k == .name {
             id := f.tokens.ids[tokens[at]]
-            if u32(c.named[id].binding >> 32) == c.body.owner and c.named[id].bound == 0 {
+            if local_slot(c, id) != NO_SLOT and c.named[id].bound == 0 {
                 report(c, file, tokens[at], .quote_local)
             }
         }
@@ -518,6 +518,7 @@ fn placed_kinds(c: *Checker, v: CodeValue, parent: NodeKind) -> [*]NodeKind {
         c.body.placed_label = break_label(c, file, parent)
     }
     c.placing = handle
+    c.codes[handle - 1].outer = placing
     c.place_depth += 1
     enter_file(c, v.file)
     if v.kind == .expr {

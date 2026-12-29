@@ -197,6 +197,7 @@ typedef struct
     u32 slot;
     u32 node;
     u32 type;
+    bool lent;
 } Capture;
 
 typedef struct
@@ -327,6 +328,10 @@ typedef struct
     u32 place;
     u32 decl;
     u32 around;
+    u32 carrier;
+    u32 file;
+    u32 token;
+    bool named;
 } FnLiteral;
 
 typedef struct
@@ -335,6 +340,7 @@ typedef struct
     u32 begin;
     u32 end;
     u32 placing;
+    u32 depth;
 } NodeRange;
 
 typedef struct
@@ -342,6 +348,53 @@ typedef struct
     u32 file;
     u32 node;
 } NameUse;
+
+typedef struct
+{
+    u32 name;
+    u32 type;
+    u8 mode;
+    u8 binding;
+    bool pointer;
+    bool owned;
+    bool assigns;
+    u32 decl;
+    u32 owner;
+    u32 slot;
+    u32 copy;
+    u32 listed;
+    u32 file;
+    u32 token;
+} OuterLocal;
+
+typedef struct
+{
+    u32 name;
+    u32 previous;
+    u32 uses;
+    u32 literal;
+    u32 changes;
+    u32 local;
+} OuterName;
+
+typedef struct
+{
+    u32 owner;
+    u32 slot;
+    bool pointer;
+    bool owned;
+    bool assigns;
+} OuterPlace;
+
+typedef struct
+{
+    u32 decl;
+    u32 first;
+    u32 count;
+    u32 args;
+    u32 nargs;
+    u32 type;
+} Carrier;
 
 typedef struct
 {
@@ -399,6 +452,8 @@ typedef struct
     u32 count;
     u8 kind;
     bool parsed;
+    u32 noted;
+    u32 outer;
 } CodeValue;
 
 typedef struct
@@ -615,6 +670,11 @@ typedef struct
     bool filling;
     bool passes;
     u32 nliterals;
+    u32 placing;
+    u32 outer_names;
+    u32 lent;
+    bool noted;
+    u32 shadows;
 } Body;
 
 #define CELL_HEADS 1024
@@ -788,6 +848,7 @@ typedef struct
         u32 *bound;
         u32 *error;
         u32 *addressed;
+        u32 *outer;
         int64_t len;
         int64_t cap;
     } named;
@@ -928,6 +989,12 @@ typedef struct
     GROWABLE(FnLiteral) literals;
     GROWABLE(NodeRange) ranges;
     GROWABLE(NameUse) name_uses;
+    GROWABLE(OuterLocal) outer_locals;
+    GROWABLE(OuterName) outer_names;
+    GROWABLE(OuterPlace) outer_places;
+    GROWABLE(u32) lent;
+    GROWABLE(Carrier) carriers;
+    GROWABLE(u32) carried;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

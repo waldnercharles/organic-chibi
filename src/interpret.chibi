@@ -1543,6 +1543,11 @@ fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
     return h
 }
 
+fn captured(m: *EvalMaps, frame: [*]u8, cap: Capture) -> [*]u8 {
+    at := frame + m.offsets[cap.slot]
+    return if cap.lent then bitcast(*[*]u8, at).* else at
+}
+
 fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site: TypeSite, token: u32) -> u32 {
     c := e.c
     d := &c.decls
@@ -1562,11 +1567,11 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     copy := d[f.decl].copy
     for k in site.first..site.first + site.count {
         cap := c.captures[k]
-        v := if cap.slot == NO_SLOT then cap.value else keep_capture(c, e, f.decl, token, cap.type, frame + m.offsets[cap.slot])
+        v := if cap.slot == NO_SLOT then cap.value else keep_capture(c, e, f.decl, token, cap.type, captured(m, frame, cap))
         if v.type == .none {
             return 0
         }
-        copy = add_copy(c, ForCopy.{ .gen = inst, .node = cap.node, .value = v, .parent = copy })
+        copy = add_copy(c, ForCopy.{ .gen = inst, .node = cap.node, .value = v, .parent = copy, .name = node_name(c, site.file, cap.node) })
     }
     d[inst].copy = copy
     d[inst].name = if site.naming == NAME_BY_CALL then eval_call_name(e, f, m, frame) else if site.naming != 0 then d[site.naming].name else .none
@@ -1586,7 +1591,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     add_generic_arg(c, GenericArg.{ .value = u64(f.decl), .kind = GENERIC_CAPTURE })
     for k in site.first..site.first + site.count {
         cap := c.captures[k]
-        value := if cap.slot == NO_SLOT then u64(cap.value.type) << 32 | u64(cap.value.ref) else content_hash(e, cap.type, frame + m.offsets[cap.slot])
+        value := if cap.slot == NO_SLOT then u64(cap.value.type) << 32 | u64(cap.value.ref) else content_hash(e, cap.type, captured(m, frame, cap))
         add_generic_arg(c, GenericArg.{ .value = value, .node = cap.node, .kind = GENERIC_CAPTURE })
     }
     n := u32(c.generic_args.len) - base

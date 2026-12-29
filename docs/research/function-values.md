@@ -4,7 +4,7 @@ Written 2026-12-28 for the owner's review. The roadmap's step lets a local, a pa
 
 **Decided 2026-12-29 (owner):** question 1 is B, "At least B. C also seems tempting. Is it more powerful than B?", and question 2 is B, "Yes, agreed". The sheet had recommended A for question 1. C comes as a second kind of function type after B works, with options and cases from the game first (section 4).
 
-**Built so far:** structs over 16 bytes go by address (section 8), and functions are values in every place that holds one (section 9). Literals take their types from their place, `$` parameters take functions, and a dot call that could mean a field or a function is an error (section 10). Literals that use the caller's locals follow.
+**Built so far:** structs over 16 bytes go by address (section 8), and functions are values in every place that holds one (section 9). Literals take their types from their place, `$` parameters take functions, and a dot call that could mean a field or a function is an error (section 10). A literal passed to a `$` parameter uses the caller's locals (section 11).
 
 ## 1. The questions in short
 
@@ -324,7 +324,7 @@ sooner(fn(x: int) => x + 1, 3)
 
 Without the `int`, the last line says "nothing here gives `x` a type; write one, as in `x: int`". In `best`, the literal's body gives `U`.
 
-**Locals.** A literal reads constants, functions, types and the variables at the top level. A local of the function around it is an error that names it, until step 4 of section 11 lifts that for `$` parameters. The literal's own parameters and locals can't have the name of a local around it, as in any inner block (the shadowing row of 2026-11-12).
+**Locals.** A literal reads constants, functions, types and the variables at the top level. It uses a local of the function around it only as the argument of a `$` parameter (section 11). The literal's own parameters and locals can't have the name of a local around it, as in any inner block (the shadowing row of 2026-11-12).
 
 **`$` parameters.** `sort` is compiled once per `$less`, and `less(a, b)` in it is a direct call. An optional one is `nil` by default, and `$if free != nil` leaves its call out. Structs take functions the same way.
 
@@ -348,17 +348,125 @@ Without the `int`, the last line says "nothing here gives `x` a type; write one,
 - `$(fn(x: int) => x)(3)` applies the `$` to the literal alone. `$((fn(x: int) => x)(3))` makes the call at compile time.
 - An error in the default literal of a generic struct doesn't name the use that made the copy.
 
-## 11. Order of work
+## 11. Literals that use the caller's locals: built 2026-12-29
+
+```chibi
+fn near(enemies: []Enemy, at: Vec2, radius: f32, $visit: fn(e: *Enemy)) {
+    for i in 0..enemies.len {
+        if distance(enemies[i].at, at) < radius {
+            visit(&enemies[i])
+        }
+    }
+}
+
+fn strike(enemies: []Enemy, at: Vec2, damage: int) -> int {
+    hits := 0
+    near(enemies, at, 4.0, fn(e) { e.hp -= damage; hits += 1 })
+    return hits
+}
+
+fn closest(enemies: []Enemy, at: Vec2) -> ?*Enemy {
+    best: ?*Enemy = nil
+    near(enemies, at, 10.0, fn(e) {
+        if best == nil or distance(at, e.at) < distance(at, best.at) {
+            best = e
+        }
+    })
+    return best
+}
+```
+
+A literal passed to a `$` parameter reads and writes the locals of the function around it, as a block at its place would. A parameter or a loop's variable stays read-only.
+
+**How it works.** The literal becomes a function that takes those locals as extra parameters, and so does the copy of `near` made for it. The checker prints them after a `;`:
+
+```
+fn strike.fn1(e: *Enemy; damage: int, hits: *int) -> void
+fn near($visit = strike.fn1)(enemies: []Enemy, at: Vec2, radius: f32; damage: int, hits: *int) -> void
+```
+
+A local that the literal changes goes by pointer, and most others by value. Nothing is allocated or stored. This is [lambda lifting](https://en.wikipedia.org/wiki/Lambda_lifting), a term of Thomas Johnsson's from around 1982. It "requires all call sites to be adjusted" and "does not introduce a closure". A `$` parameter names its function while compiling, so all call sites are known.
+
+**Handing it on.** The called function may pass the literal to another `$` parameter, by name or from a literal of its own:
+
+```chibi
+fn alive(enemies: []Enemy, at: Vec2, radius: f32, $visit: fn(e: *Enemy)) {
+    near(enemies, at, radius, fn(e) {
+        if e.hp > 0 {
+            visit(e)
+        }
+    })
+}
+```
+
+It may also be the argument of a `$visit: ?fn(e: *Enemy) = nil`, be compared (`if visit != nothing`), stand in a `defer`, and run at compile time.
+
+**It is never a value.** A `fn(…)` value is one pointer and has no room for locals, so nothing can keep such a literal beyond the call:
+
+| Code in `strike` or `near` | Error |
+|---|---|
+| `f := fn(e: *Enemy) { e.hp -= damage }`, a field, an ordinary `fn` parameter, the `$` parameter of a struct | "`damage` is a local of `strike`, so only a `$` parameter of a function can take this literal; a function value has no room for locals" |
+| an `extern fn` parameter | "`damage` is a local of `strike`, so this literal can't be an `extern fn`; a function pointer has no room for locals" |
+| `f := visit` in `near` | "`visit` uses `damage`, a local of its caller, so it can only be called or passed to a `$` parameter; a function value has no room for locals" |
+
+**Leaving it.** `return` ends the literal, not the function around it, and `break` and `continue` can't leave it either. Code given to a macro can: in `$each(enemies, $code { if e.hp > least { return e.hp } })` the `return` leaves the caller, and a `break` would end the macro's loop. A function that may stop early takes a literal that says so:
+
+```chibi
+fn until(enemies: []Enemy, $stop: fn(e: *Enemy) -> bool) {
+    for i in 0..enemies.len {
+        if stop(&enemies[i]) {
+            return
+        }
+    }
+}
+```
+
+**Nil checks.** A check on a local before the call holds in the literal, as long as no literal of that call assigns the local and nothing in the function takes its address. Changing what it points to or holds is fine:
+
+```chibi
+if best != nil {
+    near(enemies, at, 4.0, fn(e) { best.hp += e.hp })
+}
+```
+
+Otherwise the literal checks for itself. A check on a field, such as `me.target != nil`, doesn't reach into a literal: "check it in the literal, or check a copy in a local before the call". After the call, a check on a local ends if a literal assigned it.
+
+**Macros.** `$code(n)` in a literal hands the caller's `n` to a macro, which may change it. A macro may also name a local of its caller without being given it. If it then changes that local or takes its address, a literal of the function may have a copy of the old value. The compiler reports that: "placed code changes `n` or takes its address, and a function literal uses `n` too; pass it to the macro as `$code(n)`".
+
+**What it costs.** Time per enemy for 1,000 enemies, the literal's version and the loop written by hand:
+
+| Nanoseconds: literal / by hand | GCC | clang | `chibi run` |
+|---|---|---|---|
+| closest enemy, copied to a `?Enemy` of 104 bytes | 0.52 / 0.51 | 0.52 / 0.52 | 2.51 / 0.95 |
+| closest enemy, two fields kept in a `?Small` | 0.52 / 0.56 | 0.79 / 0.53 | 2.51 / 1.01 |
+| closest enemy, kept as a `?*Enemy` | 0.52 / 0.52 | 0.50 / 0.48 | 2.34 / 0.99 |
+| two sums | 0.57 / 0.57 | 0.39 / 0.39 | 2.74 / 0.68 |
+
+The C columns are `--release-fast`. The 0.79 comes from where the loop lies in memory: clang writes the same instructions for both, and in its checked build the two change places (0.52 / 0.79).
+
+Compiling the compiler takes 0.10% more instructions (390.78 to 391.18 million). A program with 40,000 such literals takes 0.09 s to C, and one literal that checks and changes 40,000 optional locals takes 0.45 s.
+
+**What it doesn't do:**
+
+- A literal that uses locals can't have a name, as in `f := fn(e: *Enemy) { hits += 1 }`. It is written where it is passed.
+- The rules on addresses go by name. With `&p` or `$code(p)` anywhere in the function, a check on any local called `p` doesn't hold in literals.
+- Once a literal has changed a struct, a check on one of the struct's fields ends at every later call, as after `&s`.
+- An optional struct that holds an array always goes by pointer. A check on one of its fields ends at every call, in the literal and after it.
+- A debugger shows a local that went by pointer as a pointer.
+- `chibi run` doesn't put the literal's code in place of the call, so each call costs time there.
+- Copies that hand on more and more locals stop with an error at 1,000 locals.
+
+## 12. Order of work
 
 1. Structs over 16 bytes by address: built (section 8).
 2. Functions as values: built (section 9).
 3. Literals that take their parameters' types from the place, `$` parameters that take a function, and the dot-call error: built (section 10).
-4. Literals passed to a `$` parameter use the caller's locals (option B of section 4).
+4. Literals passed to a `$` parameter use the caller's locals (option B of section 4): built (section 11).
 5. Options for functions that keep copies (option C), with cases from the game.
 6. The refactor: a generic `sort` in place of the compiler's eight `qsort` calls and their casts.
 7. The context holds an allocator, and `[..]T` uses it (owner, 2026-12-09). What else it holds comes as options.
 
-## 12. Not verified
+## 13. Not verified
 
 - Jai's behaviour comes from community sources.
 - The Nim and V cells marked "not checked here", and the last column for Swift, D and Kotlin, which is from memory.

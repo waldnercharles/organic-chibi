@@ -252,6 +252,10 @@ fn held_type(c: *Checker, type: TypeId) -> TypeId {
 fn loaded_local(c: *Checker, v: u32, left: *u32) -> u32 {
     op := c.body.code.ops[c.body.first + v]
     slot := op.a
+    shadow := if c.body.shadows != 0 then shadow_of(c, slot) else NO_SLOT
+    if shadow != NO_SLOT {
+        return slot_cell(c, shadow)
+    }
     if slot_at(c, slot).name == .none {
         from := stored_in(c, v, slot)
         return if from == NO_SLOT then add_cell(c, .untraced, op.type, v) else cell_of(c, from, left)
@@ -829,14 +833,18 @@ fn end_before_call(c: *Checker, file: u32, callee: u32) {
     }
 }
 
+fn place_base(kinds: [*]NodeKind, place: u32) -> u32 {
+    at := place - 1
+    for _ in 1..u32(node_arity[kinds[place]]) {
+        at = subtree_first(kinds, at) - 1
+    }
+    return at
+}
+
 fn assigned_name(kinds: [*]NodeKind, place: u32) -> u32 {
     i := place
     while kinds[i] in NodeKind.index..=NodeKind.unwrap {
-        at := i - 1
-        for _ in 1..u32(node_arity[kinds[i]]) {
-            at = subtree_first(kinds, at) - 1
-        }
-        i = at
+        i = place_base(kinds, i)
     }
     return i
 }
@@ -863,9 +871,10 @@ fn has_root(c: *Checker, x: u32, kind: CellKind, a: u32) -> bool {
 fn end_before_write(c: *Checker, file: u32, node: u32, whole: bool) {
     field := c.files[file].nodes.kinds[node] == .field
     name := node_name(c, file, node)
-    named := &c.named[name]
-    local := u32(named.binding >> 32) == c.body.owner
-    root := if local then u32(named.binding & 0xFFFFFFFF) else named.decl
+    slot := local_slot(c, u32(name))
+    local := slot != NO_SLOT
+    shadow := if local then shadow_of(c, slot) else NO_SLOT
+    root := if shadow != NO_SLOT then shadow else if local then slot else c.named[name].decl
     first := first_known(c)
     k := u32(c.live.len)
     while k > first {
@@ -887,6 +896,19 @@ fn end_before_write(c: *Checker, file: u32, node: u32, whole: bool) {
     }
 }
 
+fn end_before_literal(c: *Checker, file: u32, first: u32, last: u32) {
+    f := c.files[file]
+    kinds := f.nodes.kinds
+    for i in first..last {
+        if takes_place[kinds[i + 1]] and kinds[i + 1] != .addr {
+            at := assigned_name(kinds, i)
+            if kinds[at] == .name {
+                end_before_write(c, file, at, !never_stores_nil(f, i + 1))
+            }
+        }
+    }
+}
+
 @noinline fn end_ahead(c: *Checker, file: u32, node: u32, last: u32) {
     f := c.files[file]
     kinds := f.nodes.kinds
@@ -900,7 +922,11 @@ fn end_before_write(c: *Checker, file: u32, node: u32, whole: bool) {
         loops -= u32(kind in .{.while_start, .for_start})
         leaves := kind == .block and (kinds[i - 1] in .{.return, .return_value} or kinds[i - 1] == .break and loops == 0)
         if leaves or kind == .fn_literal {
-            i = opening_node(kinds, i)
+            first := opening_node(kinds, i)
+            if kind == .fn_literal {
+                end_before_literal(c, file, first, i)
+            }
+            i = first
         } else if kind == .call_args and makes_call(c, file, i - 1) {
             end_before_call(c, file, i - 1)
         } else if takes_place[next] and next != .addr {
@@ -1121,7 +1147,14 @@ fn expose_slot(c: *Checker, slot: u32, whole: bool, token: u32) {
         first = state.* != NARROW_SHARED
         state.* = NARROW_SHARED
     }
-    if !first or c.body.depth == 0 or c.body.ncells == 0 {
+    if !first {
+        return
+    }
+    k := outer_of(c, slot)
+    if k != 0 {
+        check_taken(c, k, whole, token)
+    }
+    if c.body.depth == 0 or c.body.ncells == 0 {
         return
     }
 
@@ -1143,6 +1176,34 @@ fn origin_key(c: *Checker, o: Operand) -> u32 {
     return if op.kind == .load_at then cell_key(c, op.a) else NO_SLOT
 }
 
+@cold fn explain_outside(c: *Checker, part: u32) {
+    x := part
+    while c.cells[x].kind >= .field {
+        x = c.cells[x].a
+    }
+    k := carrier_of(c, c.body.decl)
+    if k == 0 or c.cells[x].kind != .slot {
+        return
+    }
+
+    first := c.carriers[k - 1].first
+    for i in first..first + c.carriers[k - 1].count {
+        o := c.outer_locals[c.carried[i] & OUTER_INDEX]
+        slot := if o.owned then shadow_of(c, o.slot) else o.slot
+        if slot != c.cells[x].a {
+            continue
+        }
+        d := &c.diags[c.diags.len - 1]
+        if pointee(c, part) != o.type {
+            d.kind = .nil_field_outside
+        } else if o.pointer and (o.mode == .address or c.carried[i] & OUTER_ASSIGNS != 0) {
+            d.kind = .nil_outside
+        } else if c.carried[i] & OUTER_CHANGED != 0 {
+            d.kind = .literal_nil
+        }
+    }
+}
+
 @cold fn explain_nil(c: *Checker, file: u32, o: Operand) {
     key := origin_key(c, o)
     if key == NO_SLOT or c.diags[c.diags.len - 1].kind != .maybe_nil {
@@ -1153,6 +1214,7 @@ fn origin_key(c: *Checker, o: Operand) -> u32 {
         k -= 1
     }
     if k == c.body.facts {
+        explain_outside(c, key_cell(c, key))
         return
     }
 

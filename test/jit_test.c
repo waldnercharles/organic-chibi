@@ -8468,6 +8468,97 @@ TEST_CASE(function_literals)
     return true;
 }
 
+static const char *const CAPTURED_LOCAL_NAMES[] = {
+    "cl1", "cl2", "cl3", "cl4", "cl5", "cl6", "cl7", "cl8", "cl9",
+};
+
+static const CallCase CAPTURED_LOCAL_CASES[] = {
+    { "cl1", 5, 3, 1210879228, 0 },
+    { "cl1", 3, 4, 1363096801, 0 },
+    { "cl1", -2, 1, 4651885149, 0 },
+    { "cl2", 5, 3, 4295287947, 0 },
+    { "cl2", 3, 4, 2659639721, 0 },
+    { "cl2", -2, 1, -1436873163, 0 },
+    { "cl3", 5, 3, 1758, 0 },
+    { "cl3", 3, 4, 499, 0 },
+    { "cl3", -2, 1, -123, 0 },
+    { "cl4", 5, 3, 833, 0 },
+    { "cl4", 3, 4, 353, 0 },
+    { "cl4", -2, 1, 340, 0 },
+    { "cl5", 5, 3, 3041, 0 },
+    { "cl5", 3, 4, 3036, 0 },
+    { "cl5", -2, 1, 3018, 0 },
+    { "cl6", 5, 3, 6181, 0 },
+    { "cl6", 3, 4, 5646, 0 },
+    { "cl6", -2, 1, -475, 0 },
+    { "cl7", 5, 3, 1188, 0 },
+    { "cl7", 3, 4, 391, 0 },
+    { "cl7", -2, 1, 3292, 0 },
+    { "cl8", 5, 3, 1260, 0 },
+    { "cl8", 3, 4, 766, 0 },
+    { "cl8", -2, 1, -184, 0 },
+    { "cl9", 5, 3, 1570, 0 },
+    { "cl9", 3, 4, 1404, 0 },
+    { "cl9", -2, 1, -1, 0 },
+};
+
+TEST_CASE(captured_locals)
+{
+    Program p;
+    REQUIRE(build(&p, CAPTURED_LOCALS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof CAPTURED_LOCAL_CASES / sizeof CAPTURED_LOCAL_CASES[0]; i++) {
+        const CallCase t = CAPTURED_LOCAL_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, CAPTURED_LOCAL_NAMES, sizeof CAPTURED_LOCAL_NAMES / sizeof CAPTURED_LOCAL_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
+static const char *const MOVED_ARGUMENT_NAMES[] = {
+    "mv1", "mv2", "mv3", "mv4",
+};
+
+static const CallCase MOVED_ARGUMENT_CASES[] = {
+    { "mv1", 5, 3, 50497800, 0 },
+    { "mv1", 3, 4, 48861207, 0 },
+    { "mv1", -2, 1, 36701274, 0 },
+    { "mv2", 5, 3, 1511162, 0 },
+    { "mv2", 3, 4, 979047, 0 },
+    { "mv2", -2, 1, -471520, 0 },
+    { "mv3", 5, 3, 411555, 0 },
+    { "mv3", 3, 4, 205141, 0 },
+    { "mv3", -2, 1, -16243, 0 },
+    { "mv4", 5, 3, 90579702, 0 },
+    { "mv4", 3, 4, 117410801, 0 },
+    { "mv4", -2, 1, 26832968, 0 },
+};
+
+TEST_CASE(moved_arguments)
+{
+    Program p;
+    REQUIRE(build(&p, MOVED_ARGUMENTS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof MOVED_ARGUMENT_CASES / sizeof MOVED_ARGUMENT_CASES[0]; i++) {
+        const CallCase t = MOVED_ARGUMENT_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, MOVED_ARGUMENT_NAMES, sizeof MOVED_ARGUMENT_NAMES / sizeof MOVED_ARGUMENT_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -9322,6 +9413,8 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(many_loop_reads);
     RUN_TEST_CASE(function_values);
     RUN_TEST_CASE(function_literals);
+    RUN_TEST_CASE(captured_locals);
+    RUN_TEST_CASE(moved_arguments);
 }
 
 #else

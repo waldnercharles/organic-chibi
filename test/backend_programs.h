@@ -73,6 +73,8 @@ extern const char PACKED_LANES[];
 extern const char LOOP_READS[];
 extern const char FUNCTION_VALUES[];
 extern const char FUNCTION_LITERALS[];
+extern const char CAPTURED_LOCALS[];
+extern const char MOVED_ARGUMENTS[];
 extern const char WIDE_ERRORS[];
 
 enum
