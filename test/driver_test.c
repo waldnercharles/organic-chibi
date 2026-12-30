@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <glob.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -3010,6 +3011,7 @@ run(char **argv, bool driver, char *out, size_t cap)
         close(fds[0]);
         close(fds[1]);
         if (driver) {
+            sigaltstack(&(stack_t){ .ss_flags = SS_DISABLE, .ss_size = SIGSTKSZ }, NULL);
             int argc = 0;
             while (argv[argc]) {
                 argc++;
@@ -3422,7 +3424,61 @@ TEST_CASE(runs_exit_handlers)
     return true;
 }
 
+static const char DEEP_CALLS[] =
+    "import \"std/os\"\n"
+    "extern fn chibi_test_calls_deep(f: extern fn(i32) -> i32)\n"
+    "fn deep(n: int) -> int => deep(n + 1) + 1\n"
+    "fn wide(n: int) -> int { xs: [99999]int; xs[n & 63] = n; xs[1] += wide(n + 1); return xs[n & 63] }\n"
+    "export fn again(n: i32) -> i32 { chibi_test_calls_deep(again)\n"
+    "    return n }\n"
+    "export fn once(n: i32) -> i32 => n\n"
+    "n := int(os.args.len)\n"
+    "if n == 1 { _ = deep(n) }\n"
+    "if n == 2 { _ = wide(n) }\n"
+    "if n == 3 { _ = again(once(1)) }\n"
+    "bitcast(*int, u64(0x123456789000)).* = n\n";
+
+void chibi_test_calls_deep(int32_t (*f)(int32_t));
+
+__attribute__((no_sanitize("function", "address"))) void
+chibi_test_calls_deep(int32_t (*f)(int32_t))
+{
+    volatile char bytes[20000];
+    size_t at = (uintptr_t)f % sizeof bytes;
+    bytes[at] = 1;
+    bytes[at] = (char)f(bytes[at]);
+}
+
+TEST_CASE(names_full_stacks)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+
+    char source[64], want[128];
+    snprintf(source, sizeof source, "%s/deep.chibi", dir);
+    bool ok = write_file(dir, "deep.chibi", DEEP_CALLS);
+    for (int k = 0; k < 3; k++) {
+        snprintf(want, sizeof want, "%s:%d: trap: the stack is full\n", source, 3 + k);
+        ok = finishes_as((char *[]){ "chibi", "run", source, k > 0 ? "x" : NULL, k > 1 ? "x" : NULL, NULL }, true, want, 0, SIGABRT) && ok;
+    }
+    ok = finishes_as((char *[]){ "chibi", "run", source, "x", "x", "x", NULL }, true, "", 0, SIGSEGV) && ok;
+
+    static const char *const files[] = { "deep.chibi" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
+int32_t chibi_test_exits(int32_t status);
 int32_t chibi_test_calls_then_aborts(int32_t (*f)(int32_t));
+int32_t chibi_test_fills_stack(int32_t n);
+int32_t chibi_test_aborts_under_lock(void);
+
+int32_t
+chibi_test_exits(int32_t status)
+{
+    exit(status);
+}
 
 __attribute__((no_sanitize("function"))) int32_t
 chibi_test_calls_then_aborts(int32_t (*f)(int32_t))
@@ -3430,6 +3486,44 @@ chibi_test_calls_then_aborts(int32_t (*f)(int32_t))
     f(0);
     abort();
 }
+
+int32_t
+chibi_test_fills_stack(int32_t n)
+{
+    volatile char bytes[256];
+    bytes[n & 255] = 1;
+    return n < 0 ? 0 : chibi_test_fills_stack(n + 1) + bytes[n & 255];
+}
+
+static _Atomic bool stderr_kept;
+
+static void *
+keep_stderr(void *arg)
+{
+    flockfile(stderr);
+    stderr_kept = true;
+    while (stderr_kept) {
+        pause();
+    }
+    return arg;
+}
+
+int32_t
+chibi_test_aborts_under_lock(void)
+{
+    pthread_t thread;
+    pthread_create(&thread, NULL, keep_stderr, NULL);
+    while (!stderr_kept) {
+        usleep(100);
+    }
+    abort();
+}
+
+static const char RAISES[] =
+    "extern fn raise(sig: i32) -> i32\n"
+    "extern fn puts(text: cstring) -> i32\n"
+    "const FIRST := raise(2)\n"
+    "_ = puts(if FIRST == 0 then \"ran\" else \"wrong\")\n";
 
 TEST_CASE(names_c_calls_that_end_the_compiler)
 {
@@ -3459,7 +3553,7 @@ TEST_CASE(names_c_calls_that_end_the_compiler)
           "struct Unknown { $for k in 1.5 { size: int } }\n"
           "const SIZES := i32.[small(3), small(4)]\n",
           "too large\n"
-          "%1$s:6:9: `exit` ended the compiler while computing `SIZES` at %1$s:11:7\n"
+          "%1$s:6:9: `exit` would end the compiler, so compile-time code can't call it, needed for `SIZES` at %1$s:11:7\n"
           "%1$s:10:28: `$for` goes over a range, an array or a `string`, not `untyped float`\n", 1, 0 },
         { "extern fn dlopen(path: ?*u8, mode: i32) -> *u8\n"
           "extern fn dlsym(library: *u8, name: cstring) -> ?extern fn(i32) -> i32\n"
@@ -3478,11 +3572,14 @@ TEST_CASE(names_c_calls_that_end_the_compiler)
           "}\n"
           "const ZERO := left(0)\n",
           "%1$s:4:5: the C function behind this pointer ended the compiler while computing `ZERO` at %1$s:7:7\n", 1, 0 },
-        { "extern fn abort()\n"
+        { "extern fn chibi_test_exits(status: i32) -> i32\n"
+          "const LEFT := chibi_test_exits(0)\n",
+          "%1$s:2:7: `chibi_test_exits` ended the compiler while computing `LEFT` at %1$s:2:7\n", 1, 0 },
+        { "extern fn raise(sig: i32) -> i32\n"
           "extern fn qsort(from: *u8, count: u64, size: u64, order: extern fn(*u8, *u8) -> i32)\n"
           "fn order(a: *u8, b: *u8) -> i32 {\n"
           "    if a.* == 4 or b.* == 4 {\n"
-          "        abort()\n"
+          "        _ = raise(6)\n"
           "    }\n"
           "    return i32(a.*) - i32(b.*)\n"
           "}\n"
@@ -3493,7 +3590,56 @@ TEST_CASE(names_c_calls_that_end_the_compiler)
           "}\n"
           "const ONE := least(.[ 2, 1, 3 ])\n"
           "const TWO := least(.[ 2, 3, 4 ])\n",
-          "%1$s:5:9: `abort` crashed while computing `TWO` at %1$s:15:7\n", 1, 0 },
+          "%1$s:5:11: `raise` crashed while computing `TWO` at %1$s:15:7\n", 1, 0 },
+        { "extern fn abort()\n"
+          "extern fn execv(path: cstring, args: ?*u8) -> i32\n"
+          "fn small(n: i32) -> i32 {\n"
+          "    if n == 4 { abort() }\n"
+          "    if n == 5 { _ = execv(\"/bin/true\", nil) }\n"
+          "    return n\n"
+          "}\n"
+          "const FOUR := small(3) + small(4)\n"
+          "const FIVE := small(5)\n"
+          "const SIX: i32 = small(6) + 1.5\n",
+          "%1$s:4:17: `abort` would end the compiler, so compile-time code can't call it, needed for `FOUR` at %1$s:8:7\n"
+          "%1$s:5:19: `execv` would end the compiler, so compile-time code can't call it, needed for `FIVE` at %1$s:9:7\n"
+          "%1$s:10:27: 1.5 does not fit in `i32`\n", 1, 0 },
+        { "extern fn fork() -> i32\n"
+          "extern fn abort()\n"
+          "extern fn exit(status: i32)\n"
+          "extern fn _exit(status: i32)\n"
+          "extern fn chibi_test_calls_then_aborts(f: extern fn(i32) -> i32) -> i32\n"
+          "extern fn waitpid(child: i32, status: *i32, options: i32) -> i32\n"
+          "extern fn puts(text: cstring) -> i32\n"
+          "fn same(n: i32) -> i32 => n\n"
+          "fn ended(how: i32) -> i32 {\n"
+          "    child := fork()\n"
+          "    if child == 0 {\n"
+          "        if how == 0 { _exit(7) }\n"
+          "        if how == 1 { exit(8) }\n"
+          "        if how == 2 { abort() }\n"
+          "        _ = chibi_test_calls_then_aborts(same)\n"
+          "    }\n"
+          "    status: i32 = 0\n"
+          "    _ = waitpid(child, &status, 0)\n"
+          "    return status & 0xFF7F\n"
+          "}\n"
+          "const ENDED := i32.[ ended(0), ended(1), ended(2), ended(3) ]\n"
+          "_ = puts(if ENDED == i32.[ 7 << 8, 8 << 8, 6, 6 ] then \"ended\" else \"wrong\")\n",
+          "ended\n", 0, 0 },
+        { "extern fn chibi_test_fills_stack(n: i32) -> i32\n"
+          "const FULL := chibi_test_fills_stack(0)\n",
+          "%1$s:2:7: `chibi_test_fills_stack` filled the stack while computing `FULL` at %1$s:2:7\n", 1, 0 },
+        { "extern fn chibi_test_aborts_under_lock() -> i32\n"
+          "const LOCKED := chibi_test_aborts_under_lock()\n",
+          "", 0, SIGALRM },
+        { "extern fn raise(sig: i32) -> i32\n"
+          "const FIRST := raise(2)\n",
+          "%1$s:2:7: `raise` hadn't returned yet while computing `FIRST` at %1$s:2:7\n", 0, SIGINT },
+        { "extern fn dlopen(path: ?*u8, mode: i32) -> *u8\n"
+          "extern fn dlsym(library: *u8, name: cstring) -> ?extern fn(i32) -> i32\n"
+          "const LAST := dlsym(dlopen(nil, 1), \"raise\")!!(15)\n",
+          "%1$s:3:7: the C function behind this pointer hadn't returned yet while computing `LAST` at %1$s:3:7\n", 0, SIGTERM },
         { "extern fn chibi_test_calls_then_aborts(f: extern fn(i32) -> i32) -> i32\n"
           "level: i32 = 3\n"
           "fn above(n: i32) -> i32 => n + level\n"
@@ -3524,11 +3670,16 @@ TEST_CASE(names_c_calls_that_end_the_compiler)
 
     char source[64], want[512];
     snprintf(source, sizeof source, "%s/called.chibi", dir);
+    void (*outer)(int) = signal(SIGINT, SIG_DFL);
     bool ok = true;
     for (size_t k = 0; k < sizeof PROGRAMS / sizeof PROGRAMS[0]; k++) {
         snprintf(want, sizeof want, PROGRAMS[k].want, source);
         ok = write_file(dir, "called.chibi", PROGRAMS[k].text) && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, want, PROGRAMS[k].code, PROGRAMS[k].signal) && ok;
     }
+
+    signal(SIGINT, SIG_IGN);
+    ok = write_file(dir, "called.chibi", RAISES) && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, "ran\n", 0, 0) && ok;
+    signal(SIGINT, outer);
 
     static const char *const files[] = { "called.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
@@ -4353,6 +4504,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);
     RUN_TEST_CASE(runs_exit_handlers);
+    RUN_TEST_CASE(names_full_stacks);
     RUN_TEST_CASE(names_c_calls_that_end_the_compiler);
     RUN_TEST_CASE(calls_math_functions);
     RUN_TEST_CASE(passes_literals);

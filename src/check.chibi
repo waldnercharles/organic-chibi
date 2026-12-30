@@ -2189,6 +2189,9 @@ fn binding_kind(c: *Checker, slot: u32) -> NodeKind {
     code := c.body.code
     v := v_in
     while code.ops[v].kind in .{.index, .field, .index_len, .load_at, .bitcast} {
+        if code.ops[v].a & IR_CONST != 0 {
+            return v_in
+        }
         v = c.body.first + code.ops[v].a
     }
     return if code.ops[v].kind == .data then v else v_in
@@ -21712,7 +21715,7 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
     limit: u32 = if failure == EVAL_STEPS_OUT then EVAL_STEPS else if failure == EVAL_C_CALLBACKS then EVAL_CALLBACKS else EVAL_DEPTH
     report_from(c, at_file, at, DiagnosticKind(kind), 0, limit, SetInput.{ .file = file, .token = e.token })
     d := &c.diags[c.diags.len - 1]
-    d.cause = if failure in EVAL_C_CRASH..EVAL_REPORTED then .own else .computed
+    d.cause = if failure in EVAL_C_ENDS..EVAL_REPORTED then .own else .computed
     if e.fail_name != .none {
         d.name = e.fail_name
     }

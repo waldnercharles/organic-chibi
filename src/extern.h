@@ -4,6 +4,7 @@
 #include <signal.h>
 
 typedef struct sigaction SignalAction;
+typedef stack_t SignalStack;
 
 #if defined(__APPLE__)
 #include <sys/stat.h>

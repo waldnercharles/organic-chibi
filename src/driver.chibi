@@ -231,6 +231,7 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> bool {
     p.c.makes_c = p.makes_c
     check_package(&p.c)
     if p.c.diags.len != 0 {
+        _ = fflush(c_stdout())
         write_diagnostics(err, &p.c)
         return false
     }
@@ -448,8 +449,14 @@ fn trap_pc(info: [*]u8, context: [*]u8) -> [*]u8 {
     return bitcast(*[*]u8, info + 16).*
 }
 
+const STACK_WORDS := 8192
+
 trap_program: ?*Program = nil
 trap_native: ?*Native = nil
+
+fn holds_code(n: *Native, pc: [*]u8) -> bool {
+    return pc - n.code >= 0 and pc - n.code < int(n.code_size)
+}
 
 fn trap_token(n: *Native, offset: u32, decl: *u32) -> u32 {
     for sym in n.symbols {
@@ -471,22 +478,21 @@ fn trap_token(n: *Native, offset: u32, decl: *u32) -> u32 {
 fn put_trap_line(pc: [*]u8) {
     p := trap_program
     n := trap_native
-    if !p or !n {
-        return
-    }
-    at := pc - n.code
-    if at < 0 or at >= int(n.code_size) {
+    if !p or !n or !holds_code(n, pc) {
         return
     }
 
     decl: u32 = 0
-    token := trap_token(n, u32(at), &decl)
-    if token == NO_LINE {
+    token := trap_token(n, u32(pc - n.code), &decl)
+    if decl == 0 {
         return
     }
 
     c := &p.c
     f := c.files[c.decls[decl].file]
+    if token == NO_LINE {
+        token = f.nodes.tokens[c.decls[decl].root]
+    }
     line: u32 = 1
     for i in 0..f.tokens.starts[token] {
         line += u32(f.src[i] == '\n')
@@ -518,33 +524,63 @@ fn fault_pc(info: [*]u8, context: [*]u8) -> [*]u8 {
 }
 
 fn return_address(context: [*]u8) -> [*]u8 {
-    registers := if target_os == .macos then bitcast(*[*]u8, context + 48).* else context
     if target_arch == .arm64 {
-        return bitcast(*[*]u8, registers + (if target_os == .macos then 256 else 424)).*
+        return bitcast(*[*]u8, signal_registers(context) + (if target_os == .macos then 256 else 424)).*
     }
-    stack := bitcast(*[*][*]u8, registers + (if target_os == .macos then 72 else 160)).*
-    return stack[0]
+    return bitcast(*[*]u8, stack_pointer(context)).*
+}
+
+fn is_entry(n: *Native, pc: [*]u8) -> bool {
+    for sym in n.symbols {
+        if n.code + sym.low == pc {
+            return true
+        }
+    }
+    return false
+}
+
+fn call_on_stack(n: *Native, context: [*]u8) -> [*]u8 {
+    if target_arch == .arm64 and holds_code(n, return_address(context)) {
+        return return_address(context) - 1
+    }
+
+    page := bitcast(u64, sysconf(_SC_PAGESIZE))
+    at := stack_pointer(context)
+    end := at + FRAME_LIMIT
+    while at < end and madvise(bitcast([*]u8, at & ~(page - 1)), page, 0) != 0 {
+        at = (at | page - 1) + 1
+    }
+
+    words := bitcast([*][*]u8, at)
+    for k in 0..STACK_WORDS {
+        if holds_code(n, words[k]) and !is_entry(n, words[k]) {
+            return words[k] - 1
+        }
+    }
+    return n.code + n.code_size
 }
 
 fn on_fault(sig: i32, info: [*]u8, context: [*]u8) {
     n := trap_native
-    at := bitcast(*u64, info + (if target_os == .macos then 24 else 16)).*
-    if !n or at < bitcast(u64, n.data) or at >= bitcast(u64, n.code) {
+    at := fault_address(info)
+    full := fills_stack(sig, info, context)
+    if !n or !full and (at < bitcast(u64, n.data) or at >= bitcast(u64, n.code)) {
         _ = signal(sig, nil)
         return
     }
 
     pc := fault_pc(info, context)
-    if pc - n.code < 0 or pc - n.code >= int(n.code_size) {
-        pc = return_address(context) - 1
+    if !holds_code(n, pc) {
+        pc = if full then call_on_stack(n, context) else return_address(context) - 1
     }
     _ = fflush(nil)
     put_trap_line(pc)
-    _ = fputs("trap: a write to constant data, which is read-only\n", c_stderr())
+    _ = fputs(if full then "trap: the stack is full\n" else "trap: a write to constant data, which is read-only\n", c_stderr())
     abort()
 }
 
 fn catch_traps() {
+    use_signal_stack()
     catch_signal(SIGILL, on_trap)
     catch_signal(SIGTRAP, on_trap)
     catch_signal(SIGSEGV, on_fault)

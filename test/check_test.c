@@ -18255,6 +18255,22 @@ static const Case BODIES[] = {
       "    end\n"
       "    %42 = addr *?[4]i32 $2\n"
       "    ret ?[4]i32 %42\n" },
+    { "struct Port { on: bool, levels: [4]int }\n"
+      "fn f(n: int) {\n"
+      "    bitcast(*int, u64(4096)).* = n\n"
+      "    bitcast(*Port, u64(8192)).levels[1] = n\n"
+      "}\n",
+      "fn f(n: int) -> void\n"
+      "    slots: n: int\n"
+      "    %0 = bitcast *int 4096\n"
+      "    %1 = load int n\n"
+      "    store-at int %0, %1\n"
+      "    %3 = bitcast *Port 8192\n"
+      "    %4 = field *[4]int %3, .levels\n"
+      "    %5 = index *int %4, 1\n"
+      "    %6 = load int n\n"
+      "    store-at int %5, %6\n"
+      "    ret void\n" },
 };
 
 TEST_CASE(declarations)

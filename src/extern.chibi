@@ -1,12 +1,16 @@
 const _SC_PAGESIZE := if target_os == .macos then 29 else 30
 
+const SIGINT := 2
 const SIGILL := 4
 const SIGTRAP := 5
 const SIGABRT := 6
 const SIGBUS := if target_os == .macos then 10 else 7
 const SIGFPE := 8
 const SIGSEGV := 11
+const SIGALRM := 14
+const SIGTERM := 15
 const SA_SIGINFO := if target_os == .macos then 0x40 else 4
+const SA_ONSTACK := if target_os == .macos then 1 else 0x08000000
 
 extern {
     fn fclose(stream: ?*u8) -> i32
@@ -62,6 +66,9 @@ extern {
     fn time(out: ?*i64) -> i64
     fn signal(sig: i32, handler: ?extern fn(i32)) -> ?extern fn(i32)
     fn sigaction(sig: i32, action: ?*SignalAction, old: ?*SignalAction) -> i32
+    fn sigaltstack(stack: ?*SignalStack, old: ?*SignalStack) -> i32
+    fn raise(sig: i32) -> i32
+    fn alarm(seconds: u32) -> u32
     fn pthread_self() -> u64
     fn dlopen(path: ?[*]u8, mode: i32) -> ?*u8
     fn dlsym(library: ?*u8, name: ?[*]u8) -> ?*u8
@@ -82,6 +89,7 @@ const LONGEST_SYMBOL := 255
 
 c_process: ?*u8 = nil
 c_math: ?*u8 = nil
+signal_stack: [1 << 18]u8
 
 fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
     symbol := symbol_of(c, decl)
@@ -113,8 +121,35 @@ fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
 }
 
 fn catch_signal(sig: i32, handler: extern fn(i32, [*]u8, [*]u8), old: ?*SignalAction = nil) {
-    action := SignalAction.{ .sa_sigaction = handler, .sa_flags = SA_SIGINFO }
+    action := SignalAction.{ .sa_sigaction = handler, .sa_flags = SA_SIGINFO | SA_ONSTACK }
     _ = sigaction(sig, &action, old)
+}
+
+fn is_ignored(action: *SignalAction) -> bool {
+    return bitcast(u64, action.sa_sigaction) == 1
+}
+
+fn use_signal_stack() {
+    stack := SignalStack.{ .ss_sp = signal_stack[0..].ptr, .ss_size = u64(signal_stack.len) }
+    _ = sigaltstack(&stack, nil)
+}
+
+fn signal_registers(context: [*]u8) -> [*]u8 {
+    return if target_os == .macos then bitcast(*[*]u8, context + 48).* else context
+}
+
+fn stack_pointer(context: [*]u8) -> u64 {
+    at := if target_arch == .arm64 then (if target_os == .macos then 264 else 432) else (if target_os == .macos then 72 else 160)
+    return bitcast(*u64, signal_registers(context) + at).*
+}
+
+fn fault_address(info: [*]u8) -> u64 {
+    return bitcast(*u64, info + (if target_os == .macos then 24 else 16)).*
+}
+
+fn fills_stack(sig: i32, info: [*]u8, context: [*]u8) -> bool {
+    below := stack_pointer(context) -% 65536
+    return sig in .{SIGSEGV, SIGBUS} and fault_address(info) -% below < FRAME_LIMIT
 }
 
 fn nanoseconds(t: FileTime) -> u64 {
@@ -126,6 +161,12 @@ $if target_os == .macos {
         sa_sigaction: ?extern fn(i32, [*]u8, [*]u8),
         sa_mask: u32,
         sa_flags: i32,
+    }
+
+    struct SignalStack {
+        ss_sp: ?[*]u8,
+        ss_size: u64,
+        ss_flags: i32,
     }
 
     struct FileTime {
@@ -200,6 +241,12 @@ $if target_os == .macos {
         sa_mask: [16]u64,
         sa_flags: i32,
         sa_restorer: ?*u8,
+    }
+
+    struct SignalStack {
+        ss_sp: ?[*]u8,
+        ss_flags: i32,
+        ss_size: u64,
     }
 
     struct FileTime {
