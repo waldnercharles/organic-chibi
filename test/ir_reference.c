@@ -21,6 +21,25 @@ typedef struct
     u32 bits;
 } Ty;
 
+typedef struct IrTypeFacts
+{
+    Ty number;
+    bool vector;
+    bool int128;
+    bool flagged;
+    bool pair;
+} TypeFacts;
+
+typedef struct IrValues
+{
+    struct IrValues *next;
+    u64 *vals;
+    u64 *highs;
+    u64 (*rest)[6];
+    u64 *args;
+    u64 (*wide_args)[2];
+} Values;
+
 static Ty
 ty(const Checker *c, u32 type)
 {
@@ -431,11 +450,40 @@ slot_bytes(const Checker *c, u32 type)
     return wide ? check_type_size(c, type) : 8;
 }
 
+static u64
+stride(const Checker *c, u32 g)
+{
+    u32 type = c->ir.code.ops.type[g];
+    switch (c->ir.code.ops.kind[g]) {
+        case IR_INDEX:
+        case IR_INDEX_LEN:
+        case IR_SLICE:
+        case IR_SLICE_FROM: return check_type_size(c, c->types.arg0[type]);
+        case IR_FIELD: return check_field_offset(c, c->ir.code.ops.b[g]);
+        default: return 0;
+    }
+}
+
 void
 ir_reference_init(IrReference *r, const Checker *c)
 {
     const Ir *ir = &c->ir;
     *r = (IrReference){ .c = c };
+    r->types = malloc(c->types.len * sizeof *r->types);
+    for (u32 type = 0; type < c->types.len; type++) {
+        r->types[type] = (TypeFacts){
+            .number = ty(c, type),
+            .vector = is_vector(c, type),
+            .int128 = check_is_int128(type),
+            .flagged = check_is_flag_optional(c, type),
+            .pair = is_pair(c, type),
+        };
+    }
+
+    r->spare = calloc(ir->funcs.len + 1, sizeof *r->spare);
+    r->most_args = calloc(ir->funcs.len + 1, sizeof *r->most_args);
+    r->has_vectors = calloc(ir->funcs.len + 1, sizeof *r->has_vectors);
+    r->strides = malloc((ir->code.ops.len + 1) * sizeof *r->strides);
     r->ends = malloc((ir->code.ops.len + 1) * sizeof *r->ends);
     r->elses = malloc((ir->code.ops.len + 1) * sizeof *r->elses);
     r->opens = malloc((ir->code.ops.len + 1) * sizeof *r->opens);
@@ -449,7 +497,13 @@ ir_reference_init(IrReference *r, const Checker *c)
         for (u32 g = fn->first; g < fn->first + fn->count; g++) {
             r->ends[g] = NONE;
             r->elses[g] = NONE;
+            r->strides[g] = stride(c, g);
             u8 kind = ir->code.ops.kind[g];
+            r->has_vectors[f] |= is_vector(c, ir->code.ops.type[g]);
+            if (kind == IR_CALL || kind == IR_CALL_VALUE) {
+                u32 nargs = ir->code.extra.ptr[fn->first_extra + ir->code.ops.b[g]];
+                r->most_args[f] = nargs > r->most_args[f] ? nargs : r->most_args[f];
+            }
             context = kind == IR_SET_CONTEXT ? ir->code.ops.a[g] : context;
             r->contexts[g] = context;
             if (kind == IR_BLOCK || kind == IR_LOOP || kind == IR_IF ||
@@ -504,6 +558,23 @@ ir_reference_init(IrReference *r, const Checker *c)
 void
 ir_reference_free(IrReference *r)
 {
+    for (u32 f = 0; f < r->c->ir.funcs.len; f++) {
+        while (r->spare[f]) {
+            Values *v = r->spare[f];
+            r->spare[f] = v->next;
+            free(v->vals);
+            free(v->highs);
+            free(v->rest);
+            free(v->args);
+            free(v->wide_args);
+            free(v);
+        }
+    }
+    free(r->types);
+    free(r->spare);
+    free(r->most_args);
+    free(r->has_vectors);
+    free(r->strides);
     free(r->ends);
     free(r->elses);
     free(r->opens);
@@ -514,15 +585,70 @@ ir_reference_free(IrReference *r)
     free(r->globals);
 }
 
+static Values *
+take_values(IrReference *r, u32 f)
+{
+    u32 count = r->c->ir.funcs.ptr[f].count + 1;
+    Values *v = r->spare[f];
+    if (v) {
+        r->spare[f] = v->next;
+    } else {
+        v = malloc(sizeof *v);
+        v->vals = malloc(count * sizeof *v->vals);
+        v->highs = malloc(count * sizeof *v->highs);
+        v->rest = r->has_vectors[f] ? malloc(count * sizeof *v->rest) : NULL;
+        v->args = malloc((r->most_args[f] + 1) * sizeof *v->args);
+        v->wide_args = malloc((r->most_args[f] + 1) * sizeof *v->wide_args);
+    }
+
+    memset(v->vals, 0, count * sizeof *v->vals);
+    memset(v->highs, 0, count * sizeof *v->highs);
+    if (v->rest) {
+        memset(v->rest, 0, count * sizeof *v->rest);
+    }
+    return v;
+}
+
+static u64
+read_number(const u8 *p, u32 bytes)
+{
+    u64 v = 0;
+    switch (bytes) {
+        case 1: memcpy(&v, p, 1); break;
+        case 2: memcpy(&v, p, 2); break;
+        case 4: memcpy(&v, p, 4); break;
+        default: memcpy(&v, p, 8);
+    }
+    return v;
+}
+
+static void
+write_number(u8 *p, u64 v, u32 bytes)
+{
+    switch (bytes) {
+        case 1: memcpy(p, &v, 1); break;
+        case 2: memcpy(p, &v, 2); break;
+        case 4: memcpy(p, &v, 4); break;
+        default: memcpy(p, &v, 8);
+    }
+}
+
 static int
 run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
 {
     const Checker *c = r->c;
     const IrCode *ir = &c->ir.code;
     const IrFunc *fn = &c->ir.funcs.ptr[f];
-    u64 *vals = calloc(fn->count + 1, sizeof *vals);
-    u64 *highs = calloc(fn->count + 1, sizeof *highs);
-    u64(*rest)[6] = calloc(fn->count + 1, sizeof *rest);
+    const TypeFacts *types = r->types;
+    const u8 *kinds = ir->ops.kind + fn->first;
+    const u32 *op_types = ir->ops.type + fn->first;
+    const u32 *as = ir->ops.a + fn->first;
+    const u32 *bs = ir->ops.b + fn->first;
+    const IrConst *consts = ir->consts.ptr + fn->first_const;
+    Values *values = take_values(r, f);
+    u64 *vals = values->vals;
+    u64 *highs = values->highs;
+    u64(*rest)[6] = values->rest;
     u8 *frame = calloc(r->frames[f] + 8, 1);
     const u32 *offsets = r->offsets + fn->first_slot;
     for (u32 p = 0; p < fn->nparams; p++) {
@@ -535,16 +661,14 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
     }
 
 #define OPERAND(x)                                                             \
-    (((x) & IR_CONST) ? ir->consts.ptr[fn->first_const + ((x) & ~IR_CONST)].bits \
-                      : vals[(x)])
+    (((x) & IR_CONST) ? consts[(x) & ~IR_CONST].bits : vals[(x)])
 #define OPERAND_TYPE(x)                                                        \
-    (((x) & IR_CONST) ? ir->consts.ptr[fn->first_const + ((x) & ~IR_CONST)].type \
-                      : value_type(c, fn->first + (x)))
+    (((x) & IR_CONST) ? consts[(x) & ~IR_CONST].type : value_type(c, fn->first + (x)))
 #define WIDE(x, w)                                                             \
     do {                                                                       \
         if ((x) & IR_CONST) {                                                  \
             const IrConst *k_ = &ir->consts.ptr[fn->first_const + ((x) & ~IR_CONST)]; \
-            if (check_is_int128(k_->type)) {                                   \
+            if (types[k_->type].int128) {                                      \
                 (w)[0] = k_[0].bits;                                           \
                 (w)[1] = k_[1].bits;                                           \
             } else {                                                           \
@@ -597,13 +721,13 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             break;
         }
         u32 g = fn->first + i;
-        u8 kind = ir->ops.kind[g];
-        u32 type = ir->ops.type[g];
-        u32 a = ir->ops.a[g];
-        u32 b = ir->ops.b[g];
-        Ty t = ty(c, type);
+        u8 kind = kinds[i];
+        u32 type = op_types[i];
+        u32 a = as[i];
+        u32 b = bs[i];
+        Ty t = types[type].number;
         u64 x = 0, y = 0;
-        if (is_vector(c, type)) {
+        if (types[type].vector) {
             u64 w[8] = { 0 }, z[8] = { 0 }, out[8] = { 0 };
             u64 size = check_type_size(c, type);
             int fail = 0;
@@ -735,7 +859,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             i++;
             continue;
         }
-        if (check_is_int128(type) && kind != IR_CALL && kind != IR_CALL_VALUE && kind < IR_BLOCK) {
+        if (types[type].int128 && kind != IR_CALL && kind != IR_CALL_VALUE && kind < IR_BLOCK) {
             unsigned __int128 out = 0, p = 0, q = 0;
             if (kind >= IR_ADD && kind <= IR_MUL_OVERFLOWS) {
                 p = WIDE128(a);
@@ -785,7 +909,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                     break;
                 case IR_SHL:
                 case IR_SHR: {
-                    Ty count = ty(c, OPERAND_TYPE(b));
+                    Ty count = types[OPERAND_TYPE(b)].number;
                     unsigned __int128 n = count.bits > 64 ? WIDE128(b) : (unsigned __int128)OPERAND(b);
                     if (n >= 128) {
                         fail = TRAP_SHIFT;
@@ -823,7 +947,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                 case IR_CONVERT:
                 case IR_NARROW:
                 case IR_TRUNCATE: {
-                    Ty from = ty(c, OPERAND_TYPE(a));
+                    Ty from = types[OPERAND_TYPE(a)].number;
                     if (from.fl) {
                         double d = trunc(as_double(OPERAND(a), from));
                         double lo = t.sign ? -ldexp(1, 127) : 0;
@@ -883,17 +1007,12 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                 memcpy(frame + offsets[a], &raw, sizeof raw);
                 break;
             }
-            case IR_LOAD_LANE: {
-                u64 raw = 0;
-                memcpy(&raw, frame + offsets[a >> 2] + (a & 3) * bytes_of(t), bytes_of(t));
-                v = canon(raw, t);
+            case IR_LOAD_LANE:
+                v = canon(read_number(frame + offsets[a >> 2] + (a & 3) * bytes_of(t), bytes_of(t)), t);
                 break;
-            }
-            case IR_STORE_LANE: {
-                u64 raw = OPERAND(b);
-                memcpy(frame + offsets[a >> 2] + (a & 3) * bytes_of(t), &raw, bytes_of(t));
+            case IR_STORE_LANE:
+                write_number(frame + offsets[a >> 2] + (a & 3) * bytes_of(t), OPERAND(b), bytes_of(t));
                 break;
-            }
             case IR_SET_PAIR: {
                 const u32 *x = ir->extra.ptr + fn->first_extra + b;
                 u64 words[2] = { OPERAND(x[0]), OPERAND(x[1]) };
@@ -917,7 +1036,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                 u8 *p = kind == IR_HOME ? frame + offsets[a] : zeros ? NULL : (u8 *)(uintptr_t)OPERAND(a);
                 for (u32 k = 0; k < x[0]; k++) {
                     u32 held = ir->slots.ptr[fn->first_slot + x[1 + 2 * k]].type;
-                    u64 size = check_type_size(c, held) / (is_pair(c, held) ? 2 : 1);
+                    u64 size = check_type_size(c, held) / (types[held].pair ? 2 : 1);
                     u8 *part = frame + offsets[x[1 + 2 * k]];
                     if (zeros) {
                         memset(part, 0, size);
@@ -936,44 +1055,44 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             case IR_GLOBAL: v = (u64)(uintptr_t)(r->globals + a); break;
             case IR_INDEX: {
                 u32 base = OPERAND_TYPE(a);
-                __int128 k = wide(OPERAND(b), ty(c, OPERAND_TYPE(b)));
+                __int128 k = wide(OPERAND(b), types[OPERAND_TYPE(b)].number);
                 bool checked = !(b & IR_CONST) && c->types.kind[base] == TYPE_POINTER;
                 if (checked &&
                     (k < 0 || k >= (__int128)c->types.arg1[c->types.arg0[base]])) {
                     fail = TRAP_BOUNDS;
                     break;
                 }
-                v = OPERAND(a) + (u64)k * check_type_size(c, c->types.arg0[type]);
+                v = OPERAND(a) + (u64)k * r->strides[g];
                 break;
             }
             case IR_INDEX_LEN: {
                 const u32 *x = ir->extra.ptr + fn->first_extra + b;
                 __int128 n = (int64_t)OPERAND(x[0]);
-                __int128 k = wide(OPERAND(x[1]), ty(c, OPERAND_TYPE(x[1])));
+                __int128 k = wide(OPERAND(x[1]), types[OPERAND_TYPE(x[1])].number);
                 if (k < 0 || k >= n) {
                     fail = TRAP_BOUNDS;
                     break;
                 }
-                v = OPERAND(a) + (u64)k * check_type_size(c, c->types.arg0[type]);
+                v = OPERAND(a) + (u64)k * r->strides[g];
                 break;
             }
             case IR_SLICE:
             case IR_SLICE_FROM: {
                 const u32 *x = ir->extra.ptr + fn->first_extra + b;
                 __int128 n = (int64_t)OPERAND(x[0]);
-                __int128 lo = wide(OPERAND(x[1]), ty(c, OPERAND_TYPE(x[1])));
+                __int128 lo = wide(OPERAND(x[1]), types[OPERAND_TYPE(x[1])].number);
                 __int128 hi = kind == IR_SLICE
-                                ? wide(OPERAND(x[2]), ty(c, OPERAND_TYPE(x[2])))
+                                ? wide(OPERAND(x[2]), types[OPERAND_TYPE(x[2])].number)
                                 : n;
                 if (lo < 0 || lo > hi || hi > n) {
                     fail = TRAP_BOUNDS;
                     break;
                 }
-                v = OPERAND(a) + (u64)lo * check_type_size(c, c->types.arg0[type]);
+                v = OPERAND(a) + (u64)lo * r->strides[g];
                 second = (u64)(hi - lo);
                 break;
             }
-            case IR_FIELD: v = OPERAND(a) + check_field_offset(c, b); break;
+            case IR_FIELD: v = OPERAND(a) + r->strides[g]; break;
             case IR_SECOND: v = second; break;
             case IR_COPY:
                 memmove(
@@ -990,27 +1109,23 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                     v = OPERAND(a);
                     break;
                 }
-                u64 raw = 0;
                 const u8 *p = (const u8 *)(uintptr_t)OPERAND(a);
-                memcpy(&raw, p, bytes_of(t));
-                v = canon(raw, t);
+                v = canon(read_number(p, bytes_of(t)), t);
                 if (c->types.kind[type] == TYPE_SLICE) {
                     memcpy(&second, p + 8, sizeof second);
-                } else if (check_is_flag_optional(c, type)) {
+                } else if (types[type].flagged) {
                     second = p[bytes_of(t)];
                 }
                 break;
             }
-            case IR_STORE_AT: {
-                u64 raw = OPERAND(b);
-                memcpy((void *)(uintptr_t)OPERAND(a), &raw, bytes_of(t));
+            case IR_STORE_AT:
+                write_number((u8 *)(uintptr_t)OPERAND(a), OPERAND(b), bytes_of(t));
                 break;
-            }
             case IR_STORE_PAIR: {
                 const u32 *x = ir->extra.ptr + fn->first_extra + b;
                 u64 words[2] = { OPERAND(x[0]), OPERAND(x[1]) };
                 u8 *p = (u8 *)(uintptr_t)OPERAND(a);
-                if (check_is_flag_optional(c, type)) {
+                if (types[type].flagged) {
                     memcpy(p, words, bytes_of(t));
                     p[bytes_of(t)] = (u8)words[1];
                     break;
@@ -1080,7 +1195,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             }
             case IR_SHL:
             case IR_SHR:
-                if (y >= t.bits || (check_is_int128(OPERAND_TYPE(b)) && HIGH(b) != 0)) {
+                if (y >= t.bits || (types[OPERAND_TYPE(b)].int128 && HIGH(b) != 0)) {
                     fail = TRAP_SHIFT;
                     break;
                 }
@@ -1114,7 +1229,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             case IR_TRAILING_ZEROS:
             case IR_LEADING_ZEROS:
             case IR_COUNT_ONES: {
-                u32 bits = ty(c, OPERAND_TYPE(a)).bits;
+                u32 bits = types[OPERAND_TYPE(a)].number.bits;
                 if (bits > 64) {
                     u64 h = HIGH(a);
                     v = kind == IR_COUNT_ONES     ? (u64)(__builtin_popcountll(x) + __builtin_popcountll(h))
@@ -1156,7 +1271,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             case IR_NARROW:
             case IR_TRUNCATE: {
                 u64 s = OPERAND(a);
-                Ty from = ty(c, OPERAND_TYPE(a));
+                Ty from = types[OPERAND_TYPE(a)].number;
                 if (from.bits > 64) {
                     unsigned __int128 w = WIDE128(a);
                     if (kind == IR_TRUNCATE) {
@@ -1241,27 +1356,23 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                 u32 decl = kind == IR_CALL ? a : (u32)OPERAND(a);
                 const u32 *list = ir->extra.ptr + fn->first_extra + b;
                 const IrFunc *callee = &c->ir.funcs.ptr[c->decls.func[decl] - 1];
-                u64 *call_args = calloc(list[0] + 1, sizeof *call_args);
-                u64(*lanes)[2] = calloc(list[0] + 1, sizeof *lanes);
                 for (u32 k = 0; k < list[0]; k++) {
                     u32 param = ir->slots.ptr[callee->first_slot + k].type;
-                    if (check_is_int128(param)) {
-                        WIDE(list[1 + k], lanes[k]);
-                        call_args[k] = (u64)(uintptr_t)lanes[k];
+                    if (types[param].int128) {
+                        WIDE(list[1 + k], values->wide_args[k]);
+                        values->args[k] = (u64)(uintptr_t)values->wide_args[k];
                     } else {
-                        call_args[k] = OPERAND(list[1 + k]);
+                        values->args[k] = OPERAND(list[1 + k]);
                     }
                 }
                 u64 out[2] = { 0, 0 };
                 bool record = is_aggregate(c, type);
                 u64 *to = record ? (u64 *)(frame + offsets[list[list[0] + 1]]) : out;
                 const u8 *given = r->contexts[g] ? frame + offsets[r->contexts[g] - 1] : context;
-                fail = run(r, c->decls.func[decl] - 1, given, call_args, to);
+                fail = run(r, c->decls.func[decl] - 1, given, values->args, to);
                 v = out[0];
                 second = out[1];
                 highs[i] = out[1];
-                free(lanes);
-                free(call_args);
                 break;
             }
             case IR_CALL_C: {
@@ -1299,7 +1410,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                     goto done;
                 }
                 result[0] = type == TYPE_ID_VOID ? 0 : OPERAND(a);
-                result[1] = is_pair(c, type) ? OPERAND(b) : 0;
+                result[1] = types[type].pair ? OPERAND(b) : 0;
                 trap = 0;
                 goto done;
             case IR_BLOCK:
@@ -1314,8 +1425,8 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             case IR_ELSE:
                 if (type != TYPE_ID_NONE) {
                     vals[r->ends[g] - fn->first] = OPERAND(a);
-                    highs[r->ends[g] - fn->first] = check_is_int128(type) ? HIGH(a) : 0;
-                    if (is_pair(c, type)) {
+                    highs[r->ends[g] - fn->first] = types[type].int128 ? HIGH(a) : 0;
+                    if (types[type].pair) {
                         second = OPERAND(b);
                     }
                 }
@@ -1325,20 +1436,20 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                 assert(type == TYPE_ID_NONE || ir->ops.kind[r->opens[g]] == IR_IF);
                 if (type != TYPE_ID_NONE) {
                     v = OPERAND(a);
-                    highs[i] = check_is_int128(type) ? HIGH(a) : 0;
-                    if (is_pair(c, type)) {
+                    highs[i] = types[type].int128 ? HIGH(a) : 0;
+                    if (types[type].pair) {
                         second = OPERAND(b);
                     }
                 }
                 break;
             case IR_EXIT:
-                if (type != TYPE_ID_NONE && is_pair(c, type)) {
+                if (type != TYPE_ID_NONE && types[type].pair) {
                     const u32 *x = ir->extra.ptr + fn->first_extra + b;
                     vals[r->ends[fn->first + a] - fn->first] = OPERAND(x[0]);
                     second = OPERAND(x[1]);
                 } else if (type != TYPE_ID_NONE) {
                     vals[r->ends[fn->first + a] - fn->first] = OPERAND(b);
-                    highs[r->ends[fn->first + a] - fn->first] = check_is_int128(type) ? HIGH(b) : 0;
+                    highs[r->ends[fn->first + a] - fn->first] = types[type].int128 ? HIGH(b) : 0;
                 }
                 i = r->ends[fn->first + a] - fn->first + 1;
                 continue;
@@ -1378,9 +1489,8 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
     }
 
 done:
-    free(vals);
-    free(highs);
-    free(rest);
+    values->next = r->spare[f];
+    r->spare[f] = values;
     free(frame);
     return trap;
 #undef OPERAND

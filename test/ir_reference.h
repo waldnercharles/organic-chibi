@@ -6,6 +6,11 @@
 typedef struct
 {
     const Checker *c;
+    struct IrTypeFacts *types;
+    struct IrValues **spare;
+    u64 *strides;
+    u32 *most_args;
+    bool *has_vectors;
     u32 *ends;
     u32 *elses;
     u32 *opens;
