@@ -36,8 +36,12 @@ const MINUS_ZERO_32 := 0x80000000
 const MINUS_ZERO_64 := 0x8000000000000000
 const LANES_TURNED := 1 | 2 << 2 | 0 << 4 | 3 << 6
 
-fn is_math_name(name: NameId) -> bool {
+fn is_fallback_name(name: NameId) -> bool {
     return name in NameId.PI..=NameId.normalize
+}
+
+fn is_fallback_fn(name: NameId) -> bool {
+    return name in NameId.sort..=NameId.normalize
 }
 
 fn is_math(name: NameId) -> bool {
@@ -56,7 +60,10 @@ fn is_c_math(c: *Checker, decl: u32) -> bool {
     return c.c_math != 0 and decl in c.c_math..c.c_math + u32(C_MATH_LINES.len)
 }
 
-@cold fn resolve_math(c: *Checker, file: u32, node: u32, token: u32, name: NameId) -> Operand {
+@cold fn resolve_fallback(c: *Checker, file: u32, node: u32, token: u32, name: NameId) -> Operand {
+    if name == .sort {
+        return fn_operand(c, file, node, token, sort_decl(c))
+    }
     if !is_math(name) {
         status: u32 = undefined
         digits := if name == .PI then PI_DIGITS else TAU_DIGITS
@@ -194,7 +201,7 @@ fn takes_call(c: *Checker, file: u32, token: u32, decl: u32, first_arg: int, nar
     }
     m := d[decl].value
     while m != 0 {
-        if overload_key(c, file, token, m, first_arg, nargs, &inst, receiver) > KEY_BROKEN {
+        if overload_key(c, file, token, m, first_arg, nargs, &inst, receiver, Fit.{ .widening = d[decl].name == .sort }) > KEY_BROKEN {
             return true
         }
         m = d[m].next
@@ -202,8 +209,15 @@ fn takes_call(c: *Checker, file: u32, token: u32, decl: u32, first_arg: int, nar
     return d[decl].flags.incomplete
 }
 
-@cold fn gives_way(c: *Checker, file: u32, token: u32, decl: u32, first_arg: int, nargs: int, receiver: bool) -> bool {
-    return !takes_call(c, file, token, decl, first_arg, nargs, receiver) and math_fits(c, file, token, c.decls[decl].name, first_arg, nargs)
+fn fallback_fits(c: *Checker, file: u32, token: u32, name: NameId, first_arg: int, nargs: int, receiver: bool) -> bool {
+    if name == .sort {
+        return sort_fits(c, file, token, first_arg, nargs, receiver)
+    }
+    return math_fits(c, file, token, name, first_arg, nargs)
+}
+
+@cold fn falls_back(c: *Checker, file: u32, token: u32, decl: u32, first_arg: int, nargs: int, receiver: bool) -> bool {
+    return !takes_call(c, file, token, decl, first_arg, nargs, receiver) and fallback_fits(c, file, token, c.decls[decl].name, first_arg, nargs, receiver)
 }
 
 fn math_operand(c: *Checker, file: u32, at: int, type: TypeId) -> Operand {
@@ -659,23 +673,26 @@ fn called_name(c: *Checker, callee: Operand) -> NameId {
     return if callee.type == OPERAND_BUILTIN then NameId(callee.ref) else if callee.type == OPERAND_FN then c.decls[callee.ref].name else .none
 }
 
-fn may_be_math(c: *Checker, m: int) -> bool {
+fn may_fall_back(c: *Checker, m: int) -> bool {
     callee := c.stack[m - 1].operand
     if is_lane_choice(callee) {
         return true
     }
     ref := c.stack[m].operand.ref
     name := called_name(c, callee)
-    if !is_math(name) or callee.type == OPERAND_FN and c.named[name].decl != callee.ref or ref & CALL_DECIDED != 0 {
+    if !is_fallback_fn(name) or callee.type == OPERAND_FN and c.named[name].decl != callee.ref or ref & CALL_DECIDED != 0 {
         return false
     }
     given := (ref & (CALL_COUNTED - 1)) + u32(callee.type == OPERAND_METHOD)
+    if name == .sort {
+        return own_decl(c, name) != 0 and (ref & CALL_COUNTED == 0 or given in 1..=2)
+    }
     return ref & CALL_COUNTED == 0 or given == u32(math_row(name).params)
 }
 
 fn own_param(c: *Checker, decl: u32, m: int, top: int) -> TypeId {
     type := called_param(c, decl, m, top)
-    if type == .none or !may_be_math(c, m) {
+    if type == .none or !may_fall_back(c, m) {
         return type
     }
     known := is_aggregate(c, type) or is_slice(c, type) or is_packed(c, type)
@@ -684,6 +701,9 @@ fn own_param(c: *Checker, decl: u32, m: int, top: int) -> TypeId {
     }
 
     callee := c.stack[m - 1].operand
+    if called_name(c, callee) == .sort and starts_fn(c, top) and !builds(c, top, type) {
+        return .none
+    }
     before := int(callee.type == OPERAND_METHOD)
     fn_ := c.decls[decl].type
     for i in 0..top - m - 1 + before {
@@ -698,8 +718,11 @@ fn own_param(c: *Checker, decl: u32, m: int, top: int) -> TypeId {
 
 @cold fn arg_expected(c: *Checker, name: NameId, decl: u32, m: int, top: int) -> TypeId {
     type := if decl != 0 then own_param(c, decl, m, top) else .none
-    if type != .none or !may_be_math(c, m) {
+    if type != .none or !may_fall_back(c, m) {
         return type
+    }
+    if name == .sort {
+        return called_param(c, sort_decl(c), m, top)
     }
     type = lent_type(c, m, top)
     if type != .none or name in .{.dot, .length, .distance, .eq, .ne, .lt, .le, .gt, .ge} {
@@ -714,5 +737,5 @@ fn borrows_type(c: *Checker, m: int, top: int) -> bool {
         return is_lane_choice(c.stack[m - 1].operand)
     }
     decl := if c.stack[m - 1].operand.type == OPERAND_FN then c.stack[m - 1].operand.ref else called_decl(c, name)
-    return (decl == 0 or own_param(c, decl, m, top) == .none) and may_be_math(c, m)
+    return (decl == 0 or own_param(c, decl, m, top) == .none) and may_fall_back(c, m)
 }

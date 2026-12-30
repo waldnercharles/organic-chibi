@@ -1217,7 +1217,10 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 void *p = (void *)(uintptr_t)OPERAND(list[1]);
                 if (name.len == 14 && memcmp(name.text, "[..].c_realloc", 14) == 0) {
                     v = (u64)(uintptr_t)realloc(p, (size_t)OPERAND(list[2]));
-                } else if (name.len == 11 && memcmp(name.text, "[..].c_free", 11) == 0) {
+                } else if (name.len == 11 && memcmp(name.text, "sort.malloc", 11) == 0) {
+                    v = (u64)(uintptr_t)malloc((size_t)OPERAND(list[1]));
+                } else if ((name.len == 11 && memcmp(name.text, "[..].c_free", 11) == 0) ||
+                           (name.len == 9 && memcmp(name.text, "sort.free", 9) == 0)) {
                     free(p);
                     v = 0;
                 } else if (name.len == 14 && memcmp(name.text, "[..].c_memmove", 14) == 0) {

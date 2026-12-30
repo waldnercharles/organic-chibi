@@ -801,7 +801,7 @@ fn makes_call(c: *Checker, file: u32, callee: u32) -> bool {
     kinds := c.files[file].nodes.kinds
     if kinds[callee] == .name {
         name := node_name(c, file, callee)
-        if is_math(name) and c.named[name].decl == 0 and c.named[name].guarded == 0 and !makes_math(c, name) {
+        if is_math(name) and c.named[name].decl == 0 and c.named[name].guarded == 0 and !makes_fallback(c, name) {
             return false
         }
         d := &c.decls[c.named[name].decl]

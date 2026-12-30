@@ -988,7 +988,7 @@ typedef struct
     GROWABLE(SymbolRange) symbols;
     GROWABLE(LanePick) picks;
     u32 c_math;
-    u64 made_math;
+    u64 made_fallbacks;
     bool makes_c;
     GROWABLE(FnLiteral) literals;
     GROWABLE(NodeRange) ranges;
@@ -1000,6 +1000,7 @@ typedef struct
     GROWABLE(Carrier) carriers;
     GROWABLE(u32) carried;
     GROWABLE(PathStep) path;
+    u32 sort;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

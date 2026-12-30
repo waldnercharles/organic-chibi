@@ -103,6 +103,7 @@ const NAME_ROWS := NameRow.[
     .{ "free", "free", "" },
     .{ "PI", "PI", "" },
     .{ "TAU", "TAU", "" },
+    .{ "sort", "sort", "" },
 ]
 
 fn builtin_type_count() -> int {

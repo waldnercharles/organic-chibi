@@ -8624,6 +8624,72 @@ TEST_CASE(moved_arguments)
     return true;
 }
 
+static const char *const SORTED_ITEM_NAMES[] = {
+    "si1", "si2", "si3", "si4", "si5", "si6", "si7", "si8", "si9", "si10", "si11",
+};
+
+static const CallCase SORTED_ITEM_CASES[] = {
+    { "si1", 5, 3, 3065116372747512956, 0 },
+    { "si2", 5, 3, 5279171602733094, 0 },
+    { "si3", 5, 3, 23088183559, 0 },
+    { "si4", 5, 3, -261029594432947860, 0 },
+    { "si6", 5, 3, -7737911800589159950, 0 },
+    { "si7", 5, 3, 5732898938717276653, 0 },
+    { "si8", 5, 3, 694951333866241538, 0 },
+    { "si9", 5, 3, 8, 0 },
+    { "si10", 5, 3, -968888967253435670, 0 },
+    { "si11", 5, 3, 9, 0 },
+    { "si1", 43, 30, -6121426222995022570, 0 },
+    { "si2", 43, 30, -2529746727744110280, 0 },
+    { "si3", 43, 30, -6552641060961231161, 0 },
+    { "si4", 43, 30, -6890552820519741752, 0 },
+    { "si6", 43, 30, 2209736669915336243, 0 },
+    { "si7", 43, 30, -4742368770037218527, 0 },
+    { "si8", 43, 30, 6958539293761604006, 0 },
+    { "si9", 43, 30, 8, 0 },
+    { "si10", 43, 30, -3977065218864284160, 0 },
+    { "si11", 43, 30, 90, 0 },
+    { "si1", -2, 17, 8671341463226829646, 0 },
+    { "si2", -2, 17, 8452228281703290790, 0 },
+    { "si3", -2, 17, -9173314514282702533, 0 },
+    { "si4", -2, 17, -8927677780250240738, 0 },
+    { "si6", -2, 17, -342178459293336398, 0 },
+    { "si7", -2, 17, 3533596648410658778, 0 },
+    { "si8", -2, 17, -3521298348460875791, 0 },
+    { "si9", -2, 17, 8, 0 },
+    { "si10", -2, 17, 7547552571128166544, 0 },
+    { "si11", -2, 17, 327929, 0 },
+    { "si1", 0, 0, -4926194094393728608, 0 },
+    { "si2", 0, 0, 0, 0 },
+    { "si3", 0, 0, 1, 0 },
+    { "si4", 0, 0, 4735615620584162668, 0 },
+    { "si6", 0, 0, 1217449209716047787, 0 },
+    { "si7", 0, 0, -3729356662755923652, 0 },
+    { "si8", 0, 0, 0, 0 },
+    { "si9", 0, 0, 8, 0 },
+    { "si10", 0, 0, 6607053051170705664, 0 },
+    { "si11", 0, 0, 0, 0 },
+};
+
+TEST_CASE(sorted_items)
+{
+    Program p;
+    REQUIRE(build(&p, SORTED_ITEMS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof SORTED_ITEM_CASES / sizeof SORTED_ITEM_CASES[0]; i++) {
+        const CallCase t = SORTED_ITEM_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, SORTED_ITEM_NAMES, sizeof SORTED_ITEM_NAMES / sizeof SORTED_ITEM_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -9481,6 +9547,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(captured_locals);
     RUN_TEST_CASE(element_loops);
     RUN_TEST_CASE(moved_arguments);
+    RUN_TEST_CASE(sorted_items);
 }
 
 #else

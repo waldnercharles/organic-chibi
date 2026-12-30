@@ -76,6 +76,7 @@ extern const char FUNCTION_LITERALS[];
 extern const char CAPTURED_LOCALS[];
 extern const char ELEMENT_LOOPS[];
 extern const char MOVED_ARGUMENTS[];
+extern const char SORTED_ITEMS[];
 extern const char WIDE_ERRORS[];
 
 enum

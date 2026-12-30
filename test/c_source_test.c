@@ -428,6 +428,18 @@ static const char SHAPES[] =
     "        }\n"
     "    }\n"
     "    return n\n"
+    "}\n"
+    "\n"
+    "fn picks(a: int, b: int, c: bool) -> int {\n"
+    "    return a + (b - a) * int(c)\n"
+    "}\n"
+    "\n"
+    "fn picks_bytes(a: u8, c: bool) -> u8 {\n"
+    "    return u8(c) *% a\n"
+    "}\n"
+    "\n"
+    "fn scales(a: int, c: u8) -> int {\n"
+    "    return a *% int(c)\n"
     "}\n";
 
 static const char *const SHAPE_TEXTS[][3] = {
@@ -449,6 +461,9 @@ static const char *const SHAPE_TEXTS[][3] = {
     { "splits", "v1 = a < 0; if (v1) {", "CHIBI_EXPECT" },
     { "nests", "v1 = a < 0; if (v1) {\n        v4 = b < 0; if (CHIBI_EXPECT(v4, 0)) {", ", 1)) {" },
     { "loops", "s_rare(ctx, ", "CHIBI_EXPECT" },
+    { "picks", " = (int64_t)CHIBI_TIMES_BOOL((uint64_t)v", "__builtin_mul_overflow" },
+    { "picks_bytes", " = (uint8_t)CHIBI_TIMES_BOOL((uint32_t)a, (uint32_t)v", "* (uint32_t)" },
+    { "scales", "* (uint64_t)v", "CHIBI_TIMES_BOOL" },
 };
 
 static bool
@@ -995,7 +1010,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 894,
+    GRID_FUNCTIONS = 906,
 };
 
 typedef struct

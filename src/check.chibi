@@ -893,7 +893,7 @@ struct Checker {
     symbols: [..]SymbolRange,
     picks: [..]LanePick,
     c_math: u32,
-    made_math: u64,
+    made_fallbacks: u64,
     makes_c: bool,
     literals: [..]FnLiteral,
     ranges: [..]NodeRange,
@@ -905,6 +905,7 @@ struct Checker {
     carriers: [..]Carrier,
     carried: [..]u32,
     path: [..]PathStep,
+    sort: u32,
 }
 
 struct LineBlock {
@@ -1403,6 +1404,12 @@ fn need_body(c: *Checker, decl: u32, file: u32, token: u32) -> void {
     need(c, decl, file, token)
     if c.decls[decl].phase == PHASE_RESOLVED {
         check_nested(c, decl, file, token)
+    }
+}
+
+@noinline fn need_result(c: *Checker, decl: u32, file: u32, token: u32) -> void {
+    if !is_fallback_fn(c.decls[decl].name) {
+        need_body(c, decl, file, token)
     }
 }
 
@@ -5140,9 +5147,14 @@ fn growable_method(c: *Checker, name: NameId) -> NameId {
     return if is_value_type(type) and c.types[type].kind == TYPE_FN then param_type(c, type, index) else .none
 }
 
-fn called_decl(c: *Checker, name: NameId) -> u32 {
+fn own_decl(c: *Checker, name: NameId) -> u32 {
     decl := c.named[name].decl
-    return if is_math(name) and !(decl != 0 and overloads(c, decl)) then 0 else decl
+    return if is_fallback_fn(name) and !(decl != 0 and overloads(c, decl)) then 0 else decl
+}
+
+fn called_decl(c: *Checker, name: NameId) -> u32 {
+    decl := own_decl(c, name)
+    return if decl == 0 and name == .sort then sort_decl(c) else decl
 }
 
 @cold fn method_expected(c: *Checker, k: u32, m: int, top: int) -> TypeId {
@@ -5296,7 +5308,7 @@ fn whole_type(c: *Checker, o: Operand) -> TypeId {
             type = place_type(c, below)
         } else if kind == .call_args and below.type == OPERAND_FN {
             type = param_type(c, c.decls[below.ref].type, top - m - 1)
-            if type == .none or is_math(c.decls[below.ref].name) {
+            if type == .none or is_fallback_fn(c.decls[below.ref].name) {
                 type = arg_expected(c, c.decls[below.ref].name, below.ref, m, top)
             }
         } else if kind == .value and below.type == OPERAND_SOA {
@@ -9344,8 +9356,12 @@ fn copies_end(c: *Checker, file: u32, token: u32) -> bool {
     return depth != 0 and c.endless
 }
 
-@noinline fn call_generic(c: *Checker, file: u32, node: u32, token: u32, gen: u32, first_arg: int, nargs: int, receiver: bool) -> Operand {
+@noinline fn call_generic(c: *Checker, file: u32, node: u32, token: u32, gen_in: u32, first_arg: int, nargs: int, receiver: bool) -> Operand {
     if copies_end(c, file, token) {
+        return poison
+    }
+    gen := if gen_in == c.sort then sort_called(c, file, token, first_arg, nargs) else gen_in
+    if gen == 0 {
         return poison
     }
     base := u32(c.generic_args.len)
@@ -9499,7 +9515,12 @@ fn converts(c: *Checker, v: Operand, t: TypeId) -> bool {
     }
     if is_slice(c, t) {
         whole := if check_is_vector(c, own) then lane_array(c, own) else own
-        return is_array(c, whole) and c.types[whole].arg0 == c.types[t].arg0
+        elem := if is_growable(c, whole) and !is_soa(c, whole) then growable_elem(c, whole) else if is_array(c, whole) then TypeId(c.types[whole].arg0) else .none
+        return elem == TypeId(c.types[t].arg0)
+    }
+    if is_soa(c, t) {
+        sliced := is_slice(c, c.types[t].soa) and is_soa(c, own) and (is_growable(c, own) or is_array(c, c.types[own].soa))
+        return sliced and soa_row(c, own) == soa_row(c, t)
     }
     to := if is_memory_optional(c, t) then optional_elem(c, t) else if c.types[t].kind == TYPE_OPTIONAL then TypeId(c.types[t].arg0) else t
     if is_array(c, to) {
@@ -9646,7 +9667,7 @@ struct OpenCall {
     total: u32,
     receiver: bool,
     literal: bool,
-    math: bool,
+    fallback: bool,
     function: bool,
 }
 
@@ -9797,7 +9818,7 @@ fn generic_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
     fit := Fit.{ .widening = true, .prefix = true }
     inst: u32 = 0
     key := overload_key(c, call.file, call.token, gen, call.first_arg, call.given, &inst, call.receiver, fit)
-    if key <= KEY_BROKEN and call.math {
+    if key <= KEY_BROKEN and call.fallback {
         return .none
     }
 
@@ -9805,7 +9826,7 @@ fn generic_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
     if call.literal and (inst == 0 or broken) {
         ndiags := c.diags.len
         failed := has_failed_arg(c, call.first_arg, call.top)
-        if !failed {
+        if !failed and (!is_sort(c, gen) or sort_called(c, call.file, call.token, call.first_arg, call.given + 1) != 0) {
             _ = generic_key(c, call.file, call.token, gen, call.first_arg, call.given, &inst, call.receiver, fit)
         }
         if broken and c.diags.len != ndiags {
@@ -9871,7 +9892,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
         chosen.* = set
     }
 
-    loud := call.literal and !call.math
+    loud := call.literal and !call.fallback
     if loud and other != .void {
         report(c, call.file, c.stack[call.top].token, if call.function then DiagnosticKind.overloads_differ_fn else .overloads_differ, u32(agreed), u32(other))
         c.diags[c.diags.len - 1].name = d[set].name
@@ -9885,15 +9906,16 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
     return if other != .void or agreed == .void or unknown and !call.literal then .none else agreed
 }
 
-@cold fn called_param(c: *Checker, decl: u32, m: int, top: int) -> TypeId {
+@cold fn called_param(c: *Checker, decl_in: u32, m: int, top: int) -> TypeId {
     d := &c.decls
+    decl := if decl_in == c.sort then open_sort(c, m, top) else decl_in
     marker := c.stack[m]
     ref := marker.operand.ref
     chosen := if ref & CALL_DECIDED != 0 then ref & ~CALL_DECIDED else decl
     if chosen == 0 or d[chosen].flags.overloaded and d[chosen].flags.incomplete {
         return .none
     }
-    if ref == 0 and (d[chosen].flags.overloaded or is_math(d[chosen].name)) {
+    if ref == 0 and (d[chosen].flags.overloaded or is_fallback_fn(d[chosen].name)) {
         ref = CALL_COUNTED | written_args(c, m)
         c.stack[m].operand.ref = ref
     }
@@ -9910,7 +9932,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
         .total = (ref & (CALL_COUNTED - 1)) + u32(receiver),
         .receiver = receiver,
         .literal = starts_literal(c, top) or starts_fn(c, top) and c.stack[top].operand.ref != OWN_COUNT,
-        .math = may_be_math(c, m),
+        .fallback = decl_in != c.sort and may_fall_back(c, m),
         .function = starts_fn(c, top),
     }
     if receiver {
@@ -9925,7 +9947,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
         chosen = 0
     } else if d[chosen].flags.overloaded {
         type = agreed_param(c, &call, &chosen)
-    } else if call.math and !takes_count(c, chosen, call.total) {
+    } else if call.fallback and !takes_count(c, chosen, call.total) {
         type = .none
     } else if shared {
         type = generic_param(c, &call, &chosen)
@@ -9934,11 +9956,11 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
     }
 
     c.stack[m] = marker
-    if type == .void and call.literal and !call.math {
+    if type == .void and call.literal and !call.fallback {
         refuse_count(c, call.file, call.token, chosen, written_args(c, m) + u32(receiver))
         chosen = 0
     }
-    c.stack[m].operand.ref = if chosen == 0 or chosen != decl and !call.math then CALL_DECIDED | chosen else ref
+    c.stack[m].operand.ref = if chosen == 0 or chosen != decl and !call.fallback then CALL_DECIDED | chosen else ref
     if call.literal and !call.function and d[decl].flags.overloaded {
         c.stack[top].operand.ref = PASSED_EXACTLY
     }
@@ -10387,11 +10409,18 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
     return r
 }
 
+@cold fn call_fallback(c: *Checker, file: u32, node: u32, token: u32, name: NameId, first_arg: int, nargs: int, receiver: bool) -> Operand {
+    if name == .sort {
+        return call_generic(c, file, node, token, sort_decl(c), first_arg, nargs, receiver)
+    }
+    return call_math(c, file, token, name, first_arg, nargs)
+}
+
 @noinline fn call_general(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: int, nargs: int) -> Operand {
     d := &c.decls
     name := d[decl].name
-    if is_math(name) and c.named[name].decl == decl and gives_way(c, file, token, decl, first_arg, nargs, false) {
-        return call_math(c, file, token, name, first_arg, nargs)
+    if is_fallback_fn(name) and c.named[name].decl == decl and falls_back(c, file, token, decl, first_arg, nargs, false) {
+        return call_fallback(c, file, node, token, name, first_arg, nargs, false)
     }
     if d[decl].flags.generic {
         return call_generic(c, file, node, token, decl, first_arg, nargs, false)
@@ -10400,6 +10429,9 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
         return call_overloaded(c, file, node, token, decl, first_arg, nargs, false)
     }
 
+    if is_fallback_fn(name) and return_type(c, d[decl].type) == .inferred {
+        need_body(c, decl, file, token)
+    }
     fn_ := d[decl].type
     if return_type(c, fn_) in .{.inferred, .none} {
         note_poison(c, file, token)
@@ -11191,15 +11223,15 @@ fn is_string(c: *Checker, o: Operand) -> bool {
     c.stack[k].operand = Operand.{ .type = slice_type(c, .u8), .ref = text.ref }
 }
 
-@cold fn receives_math(c: *Checker, file: u32, r: Receiver, first_arg: int, nargs: int) -> bool {
-    decl := called_decl(c, r.name)
+@cold fn method_falls_back(c: *Checker, file: u32, r: Receiver, first_arg: int, nargs: int) -> bool {
+    decl := own_decl(c, r.name)
     if decl != 0 and takes_call(c, file, r.token, decl, first_arg, nargs, true) {
         return false
     }
     if is_value_type(r.value.type) and c.types[r.value.type].kind == TYPE_POINTER {
         c.stack[first_arg].operand = through_pointers(c, r.value, 0)
     }
-    fits := decl == 0 or math_fits(c, file, r.token, r.name, first_arg, nargs)
+    fits := decl == 0 or fallback_fits(c, file, r.token, r.name, first_arg, nargs, true)
     if !fits {
         c.stack[first_arg].operand = r.value
     }
@@ -11222,8 +11254,8 @@ fn is_string(c: *Checker, o: Operand) -> bool {
     }
 
     d := &c.decls
-    if is_math(r.name) and receives_math(c, file, r, first_arg, nargs + 1) {
-        return call_math(c, file, r.token, r.name, first_arg, nargs + 1)
+    if is_fallback_fn(r.name) and method_falls_back(c, file, r, first_arg, nargs + 1) {
+        return call_fallback(c, file, node, r.token, r.name, first_arg, nargs + 1, true)
     }
     decl := c.named[if nargs == 1 then method_for(c, r.name, c.stack[first_arg + 1].operand) else r.name].decl
     need(c, decl, file, r.token)
@@ -13301,7 +13333,7 @@ fn dot_call_follows(c: *Checker, file: u32, token: u32) -> bool {
     if decl == 0 {
         decl = find_called(c, file, token)
     }
-    return decl != 0 and overloads(c, decl) or is_math(name)
+    return decl != 0 and overloads(c, decl) or is_fallback_fn(name)
 }
 
 @cold fn refuse_member(c: *Checker, file: u32, token: u32, type: u32) -> Operand {
@@ -13312,7 +13344,8 @@ fn dot_call_follows(c: *Checker, file: u32, token: u32) -> bool {
     } else if f.tokens.kinds[token + 1] != .lparen and is_opaque(c, TypeId(type)) {
         report(c, file, token, .no_members, u32(c_opaque_reason(c, c.types[type].arg0)), type)
     } else if f.tokens.kinds[token + 1] != .lparen or !in_body(c) or c.named[id].decl != 0 {
-        uncalled := f.tokens.kinds[token + 1] != .lparen and in_body(c) and c.named[id].decl != 0 and overloads(c, c.named[id].decl)
+        called := is_fallback_fn(NameId(id)) or c.named[id].decl != 0 and overloads(c, c.named[id].decl)
+        uncalled := f.tokens.kinds[token + 1] != .lparen and in_body(c) and called
         report(c, file, token, if uncalled then DiagnosticKind.member_uncalled else DiagnosticKind.no_member, id, type)
     } else if c.named[id].guarded == 0 {
         report_unknown(c, file, token, .no_member, id, id, type)
@@ -16650,7 +16683,7 @@ fn hint_of(c: *Checker, file: u32, end: u32, base: int, type: TypeId) -> Hint {
     if next == .item {
         m := marker_below(c, base)
         in_call := c.stack[m].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.call_args))
-        return if in_call and may_be_math(c, m) then .literals else .none
+        return if in_call and may_fall_back(c, m) then .literals else .none
     }
     if next == .case {
         s := &c.switches[c.switches.len - 1]
@@ -19345,7 +19378,7 @@ fn same_param_types(c: *Checker, a: TypeId, b: TypeId) -> bool {
         key: u32 = 0
         if d[m].flags.generic {
             key = overload_key(c, file, token, m, first, n, &inst, false)
-            key = if key == KEY_BROKEN or key >= RANK_EXACT * KEY_RANK and key & KEY_NO_DEFAULTS != 0 then key else 0
+            key = if key == KEY_BROKEN or key >= RANK_EXACT * KEY_RANK and same_param_types(c, d[inst].type, to) then key else 0
         } else {
             need(c, m, file, token)
             same := d[m].type != .none and same_param_types(c, d[m].type, to)
@@ -19379,7 +19412,7 @@ fn same_param_types(c: *Checker, a: TypeId, b: TypeId) -> bool {
     if in_body(c) and c.body.kinds[node + 1] == .call_args {
         need(c, decl, file, token)
         if c.types[c.decls[decl].type].arg1 & 0xFFFFFFFF == u64(TypeId.inferred) {
-            need_body(c, decl, file, token)
+            need_result(c, decl, file, token)
         }
         return Operand.{ .type = OPERAND_FN, .ref = decl }
     }
@@ -19459,7 +19492,7 @@ fn guarded_decl(c: *Checker, file: u32, token: u32, head: u32) -> u32 {
 
     if found != 0 {
         c.named[d[found].name].decl = found
-    } else if !failed and !is_math_name(d[first].name) {
+    } else if !failed and !is_fallback_name(d[first].name) {
         report(c, file, token, .untaken_name, 0, first)
     }
     return found
@@ -19471,7 +19504,7 @@ fn guarded_decl(c: *Checker, file: u32, token: u32, head: u32) -> u32 {
         return resolve_decl(c, file, node, token, decl)
     }
     name := c.decls[head].name
-    return if is_math_name(name) then resolve_math(c, file, node, token, name) else poison
+    return if is_fallback_name(name) then resolve_fallback(c, file, node, token, name) else poison
 }
 
 fn std_package(c: *Checker, file: u32, token: u32) -> u32 {
@@ -19728,22 +19761,22 @@ fn quote_level(uses: *Uses, kind: NodeKind, level: u32) -> u32 {
     return if level != 0 then level - 1 else 0
 }
 
-fn makes_math(c: *Checker, name: NameId) -> bool {
+fn makes_fallback(c: *Checker, name: NameId) -> bool {
     if c.gens.len == 0 {
         return false
     }
-    if c.made_math == 0 {
-        c.made_math = 1 << 63
+    if c.made_fallbacks == 0 {
+        c.made_fallbacks = 1 << 63
         for id in u32(NameId.PI)..=u32(NameId.normalize) {
             made := is_generated(c, id) or c.generated!!.parses
-            c.made_math |= u64(made) << (id - u32(NameId.PI))
+            c.made_fallbacks |= u64(made) << (id - u32(NameId.PI))
         }
     }
-    return c.made_math >> (u32(name) - u32(NameId.PI)) & 1 != 0
+    return c.made_fallbacks >> (u32(name) - u32(NameId.PI)) & 1 != 0
 }
 
 fn may_be_declared(c: *Checker, id: u32) -> bool {
-    return if is_math_name(NameId(id)) then makes_math(c, NameId(id)) else id >= NFIXED_NAMES
+    return if is_fallback_name(NameId(id)) then makes_fallback(c, NameId(id)) else id >= NFIXED_NAMES
 }
 
 fn add_uses(c: *Checker, decl: u32, begin: u32, end: u32, level_in: u32) {
@@ -19959,7 +19992,7 @@ fn skip_gens(c: *Checker) {
 }
 
 @noinline fn search_gens(c: *Checker, file: u32, token: u32, id: u32) {
-    if c.gens_done == c.gens.len or is_math_name(NameId(id)) and !makes_math(c, NameId(id)) {
+    if c.gens_done == c.gens.len or is_fallback_name(NameId(id)) and !makes_fallback(c, NameId(id)) {
         return
     }
     if c.nclaims == MAX_CLAIMS {
@@ -20078,8 +20111,8 @@ fn unknown_cause(c: *Checker, file: u32, id: u32) -> Cause {
     if c.named[id].guarded != 0 {
         return resolve_guarded(c, file, node, token, c.named[id].guarded)
     }
-    if is_math_name(NameId(id)) {
-        return resolve_math(c, file, node, token, NameId(id))
+    if is_fallback_name(NameId(id)) {
+        return resolve_fallback(c, file, node, token, NameId(id))
     }
     if is_named(c, file, id) {
         return package_member(c, file, node, id - u32(NameId.bits))
@@ -20464,7 +20497,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     if kinds[i + 1] == .call_args and decl_id != 0 and c.decls[decl_id].kind == DECL_FN {
                         need(c, decl_id, file, token)
                         if c.types[c.decls[decl_id].type].arg1 & 0xFFFFFFFF == u64(TypeId.inferred) {
-                            need_body(c, decl_id, file, token)
+                            need_result(c, decl_id, file, token)
                         }
                         push(c, token, OPERAND_FN, decl_id)
                         break node
@@ -21065,7 +21098,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
     fn_ := d[decl].type
     list := c.types[fn_].arg0
     n := c.lists[list]
-    general := d[decl].flags.layout or c.types[fn_].arg1 & (FN_VARIADIC | FN_REST) != 0 or n + u32(d[decl].body != NO_BODY) > 8 or is_math(d[decl].name)
+    general := d[decl].flags.layout or c.types[fn_].arg1 & (FN_VARIADIC | FN_REST) != 0 or n + u32(d[decl].body != NO_BODY) > 8 or is_fallback_fn(d[decl].name)
     for i in 0..=n {
         type := if i == n then return_type(c, fn_) else TypeId(c.lists[list + 1 + i])
         if c.types[type].kind in .{TYPE_ENUM, TYPE_PACKED} {
@@ -21110,7 +21143,7 @@ fn finish_signature(c: *Checker, decl: u32) -> bool {
     pop_to(c, end)
     first := collect_members(c, file, m + 1, .duplicate_param)
     count := u32(c.members.len) - first
-    general := !c.types[ret].plain and is_called_generally(c, ret) or variadic or rest or count + u32(!external) > 8 or is_math(c.decls[decl].name)
+    general := !c.types[ret].plain and is_called_generally(c, ret) or variadic or rest or count + u32(!external) > 8 or is_fallback_fn(c.decls[decl].name)
     unsettled := !c.types[ret].plain and c.types[ret].kind in .{TYPE_ENUM, TYPE_PACKED}
     defaults := false
     failed := false
@@ -21598,11 +21631,11 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
         if kinds[at - 1] == .field and kinds[at - 2] == .name and names_c(c, file, f.tokens.ids[f.nodes.tokens[at - 2]]) {
             return true
         }
-        math := is_math(NameId(id)) and c.named[id].guarded == 0 and !makes_math(c, NameId(id))
+        math := is_math(NameId(id)) and c.named[id].guarded == 0 and !makes_fallback(c, NameId(id))
         if math and kinds[at - 1] == .field {
             return true
         }
-        if callee == 0 and !math and !(NameId(id) in NameId.trailing_zeros..NameId.assert) and (c.named[id].guarded != 0 or c.gens_done < c.gens.len) {
+        if callee == 0 and !math and !(NameId(id) in NameId.trailing_zeros..NameId.assert) and (NameId(id) == .sort or c.named[id].guarded != 0 or c.gens_done < c.gens.len) {
             return true
         }
     }
