@@ -2,6 +2,8 @@
 
 Written 2026-12-29 for the owner's decision. A literal passed to a `$` parameter uses its caller's locals and ends with the call ([function-values.md](function-values.md) section 11). A timer, a tween or an event handler runs after the function that set it up has returned, so what it needs must be stored with it. The owner called that option "tempting" on 2026-12-29 and asked whether it is more powerful than the one now built. Neither contains the other: the built one changes the caller's own locals, and this one keeps copies for later.
 
+**Decided 2026-12-29 (owner): option 1,** and later perhaps option 2, but not option 3: "1 makes sense for now. I wouldn't mind 2, but, would prefer to avoid 3 if possible. (Mostly because I don't like the necessity of specifying [grenade].)" The text below is the sheet as the owner read it.
+
 **Recommendation: option 1, a library of 20 lines that works today.** Add option 3, `fn[32](…)`, once the game holds enough stored functions to show what they need. No program written with option 1 breaks then.
 
 ## 1. Three cases from a game

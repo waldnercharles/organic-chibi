@@ -1018,11 +1018,11 @@ fn argument_side(c: *Checker, w: *LaneWork, at: int, type: TypeId) -> LaneSide {
 }
 
 fn read_arguments(c: *Checker, file: u32, first_arg: int, nargs: int) -> bool {
-    for i in first_arg..first_arg + nargs {
-        if is_flagged(c, c.stack[i].operand) {
-            c.stack[i].operand = unflag(c, file, c.stack[i].token, c.stack[i].operand)
+    for &item in c.stack[first_arg:nargs] {
+        if is_flagged(c, item.operand) {
+            item.operand = unflag(c, file, item.token, item.operand)
         }
-        if c.stack[i].operand.type == .none {
+        if item.operand.type == .none {
             return false
         }
     }

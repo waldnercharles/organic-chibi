@@ -1508,6 +1508,8 @@ fn parse_for_head(p: *Parser, start: NodeKind) -> i32 {
     p.pos += 1
     parser_emit(p, start, pos_old)
 
+    by_pointer := start == .for_start and p.tokens.kinds[p.pos] == .amp
+    p.pos += i32(by_pointer)
     value := p.pos
     if p.tokens.kinds[value] != .ident {
         parser_fail(p, "expected a name")
@@ -1530,7 +1532,7 @@ fn parse_for_head(p: *Parser, start: NodeKind) -> i32 {
     expect(p, .in, "expected `in`")
     parse_range(p)
 
-    parser_emit(p, .for_value, value)
+    parser_emit(p, if by_pointer then NodeKind.for_ref else NodeKind.for_value, value)
     if index >= 0 {
         parser_emit(p, .for_index, index)
     }

@@ -2,7 +2,9 @@
 
 Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. Today the context is an empty pointer that no code can read, and every `[..]T` grows with C's `realloc`.
 
-Three questions are open:
+**Decided 2026-12-29 (owner): A, A and C.** "Agreed on all counts, except, I'd want 2c to be C. The user should have full control over what is in the context." So an array keeps a pointer to its allocator, an assignment to `context.allocator` lasts to the end of its block, and a program adds fields of its own to the context. The text below is the sheet as the owner read it, with Claude's recommendation of A for the third question.
+
+Three questions were open:
 
 1. Where does an array find its allocator? **I recommend A: the array keeps a pointer to it,** and is 32 bytes in place of 24.
 2. How does code choose another allocator for a part of the program? **I recommend A: `context.allocator = …`,** which lasts to the end of the block, as in Odin.

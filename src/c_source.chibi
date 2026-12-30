@@ -2168,10 +2168,10 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     cap: u32 = 1
     nslots: u32 = 1
     indirect := false
-    for f in 0..ir.funcs.len {
-        cap = max(cap, ir.funcs[f].count + 1)
-        nslots = max(nslots, ir.funcs[f].nslots)
-        indirect = indirect or ir.funcs[f].indirect
+    for &fn_ in ir.funcs {
+        cap = max(cap, fn_.count + 1)
+        nslots = max(nslots, fn_.nslots)
+        indirect = indirect or fn_.indirect
     }
     nnames := c.names.count
     words := bitcast([*]u32, malloc(6 * u64(cap) * sizeof(u32))!!)
@@ -2236,11 +2236,10 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         }
     }
     free(bitcast(?[*]u8, needed))
-    for f in 0..ir.funcs.len {
+    for &fn_, f in ir.funcs {
         if !reach.funcs[f] {
             continue
         }
-        fn_ := &ir.funcs[f]
         slots := ir.code.slots.ptr + fn_.first_slot
         put_array_type(&s, return_type(c, c.decls[fn_.decl].type), seen)
         for p in 0..fn_.nparams {
@@ -2253,13 +2252,13 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     free(bitcast(?[*]u8, seen))
 
     write(out, "\n")
-    for f in 0..ir.funcs.len {
+    for &fn_, f in ir.funcs {
         if !reach.funcs[f] {
             continue
         }
-        s.fn = &ir.funcs[f]
+        s.fn = fn_
         name_slots(&s)
-        put_signature(&s, &ir.funcs[f])
+        put_signature(&s, fn_)
         write(out, ";\n")
     }
     for d in 1..u32(c.decls.len) {
@@ -2288,9 +2287,9 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     if ir.globals_size != 0 {
         put_memory(&s, "", "globals", reach.globals, ir.globals_size, ir.global_relocs)
     }
-    for f in 0..ir.funcs.len {
+    for &fn_, f in ir.funcs {
         if reach.funcs[f] {
-            put_function(&s, &ir.funcs[f])
+            put_function(&s, fn_)
         }
     }
 

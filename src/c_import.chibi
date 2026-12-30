@@ -2337,8 +2337,7 @@ fn c_lay_out(r: *CReader, rec: u32, attrs: u32, pack: u32) {
     odd := false
     most: u64 = 1
     total: u64 = 0
-    for f in out.first..out.first + out.count {
-        x := &r.fields[f]
+    for &x in r.fields[out.first:out.count] {
         t := r.types[c_resolve(r, x.type)]
         if t.kind == TY_ARRAY and t.arg1 == NO_COUNT {
             x.type = c_type(r, TY_ARRAY, t.arg0, 0, 0)
@@ -4873,8 +4872,7 @@ fn c_passes_char(r: *CReader, fn_type: u32) -> bool {
 }
 
 fn c_refuse_untranslated(r: *CReader) {
-    for i in 0..u32(r.objects.len) {
-        o := &r.objects[i]
+    for &o in r.objects {
         if o.stub == 0 and !o.translated and o.body != 0 and c_passes_char(r, o.type) {
             o.reason = c_name_reason(r, "the body of `", o.name, "` has something the import can't translate")
             o.stub = STUB_UNREAD
@@ -4883,15 +4881,14 @@ fn c_refuse_untranslated(r: *CReader) {
 }
 
 fn c_name_twins(r: *CReader) {
-    for i in 0..u32(r.objects.len) {
-        o := r.objects[i]
+    for &o in r.objects {
         crosses := if o.translated then o.held else o.stub == 0 and !r.written
         if !o.is_fn or !crosses or r.lists[r.types[o.type].arg1 + 1] != 0 or !c_passes_char(r, o.type) {
             continue
         }
         n := names_get(r.names, o.text)
         name := c_fresh(r, c_join(r.names, n.text, n.len, "_c", 2), 1, false)
-        r.objects[i].twin = name
+        o.twin = name
         c_mark_text(r, name)
     }
 }
@@ -4934,14 +4931,14 @@ fn c_settle_text(r: *CReader, text: *NameId, name: NameId, hidden: bool) {
 }
 
 fn c_settle_texts(r: *CReader, hidden: bool) {
-    for i in 0..u32(r.typedefs.len) {
-        c_settle_text(r, &r.typedefs[i].text, r.typedefs[i].name, hidden)
+    for &td in r.typedefs {
+        c_settle_text(r, &td.text, td.name, hidden)
     }
-    for i in 0..u32(r.objects.len) {
-        c_settle_text(r, &r.objects[i].text, r.objects[i].name, hidden)
+    for &o in r.objects {
+        c_settle_text(r, &o.text, o.name, hidden)
     }
-    for i in 0..u32(r.consts.len) {
-        c_settle_text(r, &r.consts[i].text, r.consts[i].name, hidden)
+    for &x in r.consts {
+        c_settle_text(r, &x.text, x.name, hidden)
     }
 }
 
@@ -4950,8 +4947,7 @@ fn c_name_entities(r: *CReader) {
     c_settle_texts(r, false)
     c_settle_texts(r, true)
 
-    for i in 0..u32(r.records.len) {
-        rec := &r.records[i]
+    for &rec in r.records {
         if rec.typedef_name != .none {
             td := &r.typedefs[r.ordinary[rec.typedef_name] & E_INDEX]
             rec.name = td.text
@@ -4963,8 +4959,7 @@ fn c_name_entities(r: *CReader) {
         }
     }
 
-    for i in 0..u32(r.enums.len) {
-        en := &r.enums[i]
+    for &en in r.enums {
         e := if en.tag != .none then r.ordinary[en.tag] else 0
         if e & E_KIND == E_TYPEDEF and r.typedefs[e & E_INDEX].type == en.type {
             en.typedef_name = en.tag
@@ -4979,9 +4974,9 @@ fn c_name_entities(r: *CReader) {
         c_mark_text(r, en.name)
     }
 
-    for i in 0..u32(r.records.len) {
-        if r.records[i].typedef_name == .none and r.records[i].tag == .none {
-            c_name_nested(r, &r.records[i])
+    for &rec in r.records {
+        if rec.typedef_name == .none and rec.tag == .none {
+            c_name_nested(r, rec)
         }
     }
     c_name_twins(r)
@@ -6506,9 +6501,8 @@ fn c_hide_names(c: *Checker, index: u32, items: []CItem, src: [*]u8, tokens: Tok
     for m in mentions {
         tokens.ids[m.token] = hidden[tokens.ids[m.token]]
     }
-    for i in 0..items.len {
-        text := items[i].text
-        items[i].text = if text != .none then NameId(hidden[text]) else .none
+    for &item in items {
+        item.text = if item.text != .none then NameId(hidden[item.text]) else .none
     }
     mentions.free()
     starts.free()
@@ -6630,8 +6624,7 @@ fn c_strip_prefixes(c: *Checker, k: u32, items: []CItem) {
         }
     }
 
-    for i in 0..items.len {
-        item := &items[i]
+    for &item in items {
         if item.name != .none {
             c_name_item(c.names, item, c_strip(c.names, prefixes[0..n], item.name))
         }
@@ -6667,8 +6660,7 @@ fn c_part_names(names: *Names, items: []CItem) {
             taken[item.name] |= if item.tag then 2 else 1
         }
     }
-    for i in 0..items.len {
-        item := &items[i]
+    for &item in items {
         if item.visible == .none or item.changed or item.visible == item.name {
             continue
         }
@@ -7058,18 +7050,16 @@ fn c_declare_import(c: *Checker, k: u32, part: *CPart) {
     imp := &c.c_imports[k]
     imp.source = file
     imp.items = t.items
-    for i in 0..part.bound.len {
-        b := &part.bound[i]
+    for &b in part.bound {
         b.item = if b.item != 0 then part.chosen[b.item - 1] else 0
         b.claims = c_kept_name(c, &part.packed, b.claims)
     }
 }
 
 fn c_bind_items(c: *Checker, k: u32) {
-    items := &c.c_imports[k].items
-    for i in 0..u32(items.len) {
-        item := &items.ptr[i]
-        item.decl = if item.alias != 0 then items.ptr[item.alias - 1].decl else if item.text != .none then c.named[item.text].decl else 0
+    items := c.c_imports[k].items[0..]
+    for &item in items {
+        item.decl = if item.alias != 0 then items[item.alias - 1].decl else if item.text != .none then c.named[item.text].decl else 0
     }
 }
 
@@ -7120,10 +7110,10 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     cache.key.free()
 
     c_pick_items(c, parts[0..])
-    for k in 0..n {
-        if parts[k].found {
-            c_declare_import(c, k, &parts[k])
-            free(bitcast(?[*]u8, parts[k].chosen))
+    for &part, k in parts {
+        if part.found {
+            c_declare_import(c, u32(k), part)
+            free(bitcast(?[*]u8, part.chosen))
         }
     }
     grow_named(c)
@@ -7289,9 +7279,9 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     f := eval_func(c, index)
     maps := eval_maps_of(&e, index, &f)
     named := true
-    for i in 0..imp.items.len {
-        if named and imp.items[i].name != .none {
-            named = c_call_naming(c, &e, &f, maps, imp, &imp.items[i])
+    for &item in imp.items {
+        if named and item.name != .none {
+            named = c_call_naming(c, &e, &f, maps, imp, item)
         }
     }
     eval_stop(&e)

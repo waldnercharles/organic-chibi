@@ -592,8 +592,7 @@ fn value_note(h: *Hoist, x: u32, most: u32) -> ValueNote {
 }
 
 fn note_reads(h: *Hoist) {
-    for k in 0..h.found.len {
-        x := &h.found[k]
+    for &x in h.found {
         address := value_note(h, h.ops[x.at].a, MOST_VALUE_OPS)
         value := joined(address, .{ .flags = STEADY })
         h.notes[x.at].size = value.size
@@ -652,8 +651,7 @@ fn same_value(h: *Hoist, x_in: u32, y_in: u32) -> bool {
 }
 
 fn merge_reads(h: *Hoist, first: u32) {
-    for k in 0..h.found.len {
-        x := &h.found[k]
+    for &x in h.found {
         if h.notes[x.at].flags & STEADY == 0 {
             continue
         }
@@ -725,8 +723,7 @@ fn can_guard(h: *Hoist) -> bool {
 fn time_reads(h: *Hoist, first: u32) {
     looked := false
     late := false
-    for k in first..u32(h.reads.len) {
-        r := &h.reads[k]
+    for &r in h.reads[first..] {
         if r.root == FIXED_ROOT {
             r.when = .before
         }
@@ -744,9 +741,9 @@ fn time_reads(h: *Hoist, first: u32) {
     if !late or can_guard(h) {
         return
     }
-    for k in first..u32(h.reads.len) {
-        if h.reads[k].when == .round {
-            h.reads[k].when = .maybe
+    for &r in h.reads[first..] {
+        if r.when == .round {
+            r.when = .maybe
         }
     }
 }
@@ -820,8 +817,7 @@ fn take_reads(h: *Hoist) {
 
 fn give_slots(h: *Hoist, first: u32) {
     guarded := false
-    for k in first..u32(h.reads.len) {
-        r := &h.reads[k]
+    for &r in h.reads[first..] {
         if !r.used {
             continue
         }
@@ -1185,8 +1181,8 @@ fn hoist_reads(c: *Checker) {
     h := Hoist.{ .c = c, .code = &c.ir.code }
     h.structs.resize(c.types.len)
     h.funcs.resize(c.ir.funcs.len)
-    for f in 0..c.ir.funcs.len {
-        h.fn = &c.ir.funcs[f]
+    for &fn_ in c.ir.funcs {
+        h.fn = fn_
         h.ops = h.code.ops[h.fn.first..h.fn.first + h.fn.count]
         if !reads_in_loops(bitcast([*]u8, h.ops[0..].kind), h.fn.count) {
             continue

@@ -197,6 +197,7 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "range", .shape = .node, .arity = 2, .label = ".." },
     .{ .name = "range_inclusive", .shape = .node, .arity = 2, .label = "..=" },
     .{ .name = "for_value", .shape = .node },
+    .{ .name = "for_ref", .shape = .node, .label = "&", .shows_name = true },
     .{ .name = "switch_value", .shape = .node },
     .{ .name = "switch_ref", .shape = .node, .label = "&", .shows_name = true },
     .{ .name = "for_index", .shape = .node },

@@ -1,0 +1,412 @@
+struct PathStep {
+    op: IrOp,
+    slot: u32,
+    length: u32,
+}
+
+enum ItemForm: u8 {
+    none,
+    array,
+    slice,
+    list,
+    columns,
+}
+
+struct LoopItems {
+    place: Operand,
+    form: ItemForm,
+    type: TypeId,
+    elem: TypeId,
+    base: u32,
+    moves: bool,
+    by_pointer: bool,
+}
+
+fn items_in(c: *Checker, form: ItemForm, place: Operand, type: TypeId, elem: TypeId) -> LoopItems {
+    return LoopItems.{ .place = place, .form = form, .type = type, .elem = elem, .base = NO_SLOT }
+}
+
+@cold fn other_items(c: *Checker, file: u32, node: u32, range_in: Operand) -> LoopItems {
+    token := c.files[file].nodes.tokens[node - 1]
+    range := range_in
+    if is_value_type(range.type) and is_optional_pointer(c, range.type) and is_nonnil(range) {
+        range = narrowed_value(c, range)
+    }
+    if is_value_type(range.type) and check_is_vector(c, range.type) {
+        return find_items(c, file, node, lane_place(c, range))
+    }
+
+    type := if is_place(range) then place_type(c, range) else if is_value_type(range.type) then range.type else .none
+    if c.types[type].kind == TYPE_POINTER {
+        f := final_pointee(c, type)
+        if is_indexable(c, f) or is_growable(c, f) or is_soa(c, f) and c.types[c.types[f].soa].kind in .{TYPE_ARRAY, TYPE_SLICE} {
+            lost := is_indexable(c, f) and !lets_hold(c, file, token, TypeId(c.types[f].arg0))
+            return if lost then LoopItems.{} else find_items(c, file, node, through_pointers(c, range, 0))
+        }
+    } else if is_soa(c, type) and is_place(range) {
+        if is_growable(c, type) {
+            range = soa_view(c, range, TYPE_SLICE, type)
+            type = place_type(c, range)
+        }
+        if c.types[c.types[type].soa].kind in .{TYPE_ARRAY, TYPE_SLICE} {
+            row := soa_row(c, type)
+            return if lays_out(c, file, token, row) then items_in(c, .columns, range, type, row) else LoopItems.{}
+        }
+    } else if is_growable(c, type) and is_place(range) {
+        elem := growable_elem(c, type)
+        return if lets_hold(c, file, token, elem) then items_in(c, .list, range, type, elem) else LoopItems.{}
+    }
+    if range.type == .untyped_string {
+        return items_in(c, .slice, string_pointer(c, file, 0, range, .string), .string, .u8)
+    }
+
+    if range.type == .none {
+        note_poison(c, file, token)
+    } else {
+        found := argument_type(c, file, token, range)
+        if found != .none {
+            pointer := is_optional_pointer(c, found) and indexes_through(c, TypeId(c.types[found].arg0))
+            report(c, file, token, if pointer then DiagnosticKind.maybe_nil else DiagnosticKind.not_iterable, u32(found))
+            explain_nil(c, file, range)
+        }
+    }
+    return LoopItems.{}
+}
+
+fn find_items(c: *Checker, file: u32, node: u32, range: Operand) -> LoopItems {
+    if is_place(range) and is_array(c, place_type(c, range)) {
+        type := place_type(c, range)
+        return items_in(c, .array, range, type, TypeId(c.types[type].arg0))
+    }
+    if is_place(range) and is_slice(c, place_type(c, range)) or is_value_type(range.type) and is_slice(c, range.type) {
+        type := type_of(c, range)
+        return items_in(c, .slice, range, type, TypeId(c.types[type].arg0))
+    }
+    return other_items(c, file, node, range)
+}
+
+fn lets_point(c: *Checker, file: u32, node: u32, x: *LoopItems) -> bool {
+    token := c.files[file].nodes.tokens[node - 1]
+    if x.type == .string {
+        report(c, file, token, .string_read_only)
+        return false
+    }
+    held := x.form == .array or x.form == .columns and is_array(c, c.types[x.type].soa)
+    binding := if held then expose(c, token, x.place) else NodeKind.none
+    return binding == .none or !refuses_binding(c, file, token, x.place, binding, .address_param, x.elem)
+}
+
+fn pointed_type(c: *Checker, v: u32) -> TypeId {
+    type := c.body.code.ops[c.body.first + v].type
+    return if c.types[type].kind == TYPE_POINTER then TypeId(c.types[type].arg0) else .none
+}
+
+fn address_from(c: *Checker, x: u32) -> u32 {
+    op := c.body.code.ops[c.body.first + x]
+    if op.kind in .{.field, .index, .index_len, .bitcast} {
+        return op.a
+    }
+    return if op.kind == .load and slot_at(c, op.a).name == .none then stored_in(c, x, op.a) else NO_SLOT
+}
+
+fn reads_list(c: *Checker, x: u32) -> bool {
+    op := c.body.code.ops[c.body.first + x]
+    a := if op.kind == .load_at then op.a else NO_SLOT
+    while a & IR_CONST == 0 and !is_growable(c, pointed_type(c, a)) {
+        a = if c.body.code.ops[c.body.first + a].kind in .{.index, .index_len} then NO_SLOT else address_from(c, a)
+    }
+    return a & IR_CONST == 0
+}
+
+fn lies_in_list(c: *Checker, address: u32) -> bool {
+    x := address
+    while x & IR_CONST == 0 and !reads_list(c, x) {
+        x = address_from(c, x)
+    }
+    return x & IR_CONST == 0
+}
+
+fn hold_value(c: *Checker, v: u32) -> u32 {
+    type := c.body.code.ops[c.body.first + v].type
+    slot := temp_slot(c, type)
+    check_store_local(c, slot, Operand.{ .type = type, .ref = REF_VALUE | v })
+    return slot
+}
+
+fn drop_length(c: *Checker, length: u32) -> u32 {
+    member: u32 = NO_SLOT
+    x := length
+    while x & IR_CONST == 0 {
+        op := c.body.code.ops[c.body.first + x]
+        assert(op.kind in .{.second, .load_at, .field, .load})
+        c.body.code.ops[c.body.first + x].kind = .nop
+        member = if op.kind == .field then op.b else member
+        x = if op.kind in .{.second, .load} then NO_SLOT else op.a
+    }
+    return member
+}
+
+fn takes_store(c: *Checker, load: u32) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    slot := ops[load].a
+    store := load
+    while ops[store].kind != .store or ops[store].a != slot {
+        store -= 1
+    }
+    for i in store + 1..u32(ops.len) {
+        if i != load and ops[i].kind in .{.load, .addr, .store} and ops[i].a == slot {
+            return false
+        }
+    }
+    ops[store].kind = .nop
+    ops[load].kind = .nop
+    return true
+}
+
+@cold fn hold_path(c: *Checker, address: u32) {
+    c.path.clear()
+    x := address
+    while lies_in_list(c, x) or c.path.len > 1 and c.path[c.path.len - 2].length != NO_SLOT {
+        op := c.body.code.ops[c.body.first + x]
+        from := if op.kind == .load_at then op.a else address_from(c, x)
+        if op.kind == .load {
+            if !takes_store(c, x) {
+                break
+            }
+            x = from
+            continue
+        }
+
+        c.body.code.ops[c.body.first + x].kind = .nop
+        step := PathStep.{ .op = op, .slot = NO_SLOT, .length = NO_SLOT }
+        if op.kind == .index_len {
+            words := c.body.code.extra.ptr + c.body.first_extra + op.b
+            step.op.b = words[1]
+            step.length = drop_length(c, words[0])
+        } else if op.kind == .load_at and is_slice(c, op.type) {
+            c.body.code.ops[c.body.first + x + 1].kind = .nop
+        }
+        if op.kind in .{.index, .index_len} and step.op.b & IR_CONST == 0 {
+            step.slot = hold_value(c, step.op.b)
+        }
+        c.path.push(step)
+        x = from
+    }
+    c.path.push(PathStep.{ .op = c.body.code.ops[c.body.first + x], .slot = hold_value(c, x), .length = NO_SLOT })
+}
+
+@cold fn find_again(c: *Checker) -> u32 {
+    k := c.path.len - 1
+    v := value_of(load_local(c, c.path[k].slot))
+    length: u32 = NO_SLOT
+    header: u32 = NO_SLOT
+    while k > 0 {
+        k -= 1
+        step := c.path[k]
+        if k > 1 and c.path[k - 2].length != NO_SLOT {
+            header = hold_value(c, v)
+            v = value_of(load_local(c, header))
+        }
+
+        b := if step.slot != NO_SLOT then value_of(load_local(c, step.slot)) else step.op.b
+        if step.op.kind == .index_len {
+            words: [2]u32 = .[ length, b ]
+            v = emit_extra(c, .index_len, step.op.type, v, words[0..].ptr, 2)
+        } else {
+            v = check_emit(c, step.op.kind, step.op.type, v, b)
+        }
+
+        if step.op.kind == .load_at and is_slice(c, step.op.type) {
+            length = check_emit(c, .second, .i64)
+        } else if k > 0 and c.path[k - 1].length != NO_SLOT {
+            at := check_emit(c, .field, pointer_type(c, .i64), value_of(load_local(c, header)), c.path[k - 1].length)
+            length = check_emit(c, .load_at, .i64, at)
+        }
+    }
+    return v
+}
+
+fn hold_slice(c: *Checker, file: u32, node: u32, x: *LoopItems) {
+    if x.place.type == OPERAND_LOCAL and place_binding(c, file, x.place) != .none {
+        x.base = x.place.ref
+        return
+    }
+    v := if is_place(x.place) then read_slice(c, x.place) else x.place
+    x.base = add_local(c, .none, x.type, node)
+    check_store_pair(c, x.base, v)
+}
+
+fn hold_address(c: *Checker, node: u32, x: *LoopItems) {
+    pointer := pointer_type(c, x.type)
+    x.base = add_slot(c, .none, pointer, node)
+    x.moves = lies_in_list(c, value_of(x.place))
+    if x.moves {
+        hold_path(c, value_of(x.place))
+    } else {
+        check_store_local(c, x.base, Operand.{ .type = pointer, .ref = x.place.ref })
+    }
+}
+
+fn items_address(c: *Checker, x: *LoopItems) -> u32 {
+    return if x.base != NO_SLOT then value_of(load_local(c, x.base)) else place_address(c, x.place)
+}
+
+fn count_items(c: *Checker, x: *LoopItems, row: *SoaElem) -> u32 {
+    return switch x.form {
+        .slice => value_of(load_local(c, x.base + 1))
+        .list => growable_count(c, items_address(c, x), x.type, 0)
+        .columns => soa_len(c, row)
+        _ => ir_const(c, .i64, c.types[x.type].arg1)
+    }
+}
+
+fn first_item(c: *Checker, x: *LoopItems) -> u32 {
+    address := items_address(c, x)
+    if x.form != .list {
+        return address
+    }
+    decl := c.types[x.type].arg0
+    member := c.decls[decl].members
+    many := c.members[member].type
+    return check_emit(c, .load_at, many, check_emit(c, .field, pointer_type(c, many), address, field_layout(c, decl, member)))
+}
+
+fn take_row(c: *Checker, x: *LoopItems, value: u32, row: *SoaElem) {
+    decl := c.types[x.elem].arg0
+    first := c.decls[decl].members
+    for k in 0..c.decls[decl].member_count {
+        field := c.members[first + k].type
+        pointer := pointer_type(c, field)
+        from := check_emit(c, .index, pointer, column_start(c, row, k), value_of(load_local(c, row.held)))
+        if x.by_pointer {
+            store_column(c, value, k, from)
+        } else {
+            to := check_emit(c, .field, pointer, place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = value }), field_layout(c, decl, first + k))
+            move_field(c, field, to, from)
+        }
+    }
+}
+
+fn take_item(c: *Checker, x: *LoopItems, value: u32, index: u32) {
+    pointer := pointer_type(c, x.elem)
+    first := first_item(c, x)
+    at := check_emit(c, .index, pointer, first, value_of(load_local(c, index)))
+    if x.by_pointer {
+        check_store_local(c, value, Operand.{ .type = pointer, .ref = REF_VALUE | at })
+    } else if is_aggregate(c, x.elem) {
+        to := place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = value })
+        emit(c, .copy, x.elem, to, at)
+    } else if is_pair_type(c, x.elem) {
+        check_store_pair(c, value, check_load_at(c, x.elem, at))
+    } else {
+        check_store_local(c, value, check_load_at(c, x.elem, at))
+    }
+}
+
+fn bind_loop_variable(c: *Checker, file: u32, node: u32, name: NameId, slot: u32) {
+    if is_builtin_type_name(name) {
+        report(c, file, c.files[file].nodes.tokens[node], .reserved)
+        return
+    }
+    bind(c, file, node, name, slot)
+}
+
+fn name_loop_variable(c: *Checker, file: u32, node: u32, slot: u32) {
+    name := node_name(c, file, node)
+    slot_at(c, slot).name = name
+    slot_at(c, slot).node = node
+    bind_loop_variable(c, file, node, name, slot)
+}
+
+fn loop_type(c: *Checker, file: u32, node: u32, x: *LoopItems) -> TypeId {
+    if !x.by_pointer {
+        return x.elem
+    }
+    pointer := pointer_type(c, x.elem)
+    return if x.form == .columns then soa_type(c, file, c.files[file].nodes.tokens[node], pointer) else pointer
+}
+
+fn loop_over(c: *Checker, file: u32, node: u32, label: u32, x: *LoopItems, indexed: bool) {
+    if x.form == .slice {
+        hold_slice(c, file, node, x)
+    } else if x.place.type == OPERAND_ADDRESS {
+        hold_address(c, node, x)
+    }
+
+    index := add_slot(c, .none, .i64, node)
+    check_store_local(c, index, Operand.{ .type = .i64, .ref = EXACT_ZERO })
+    name := node_name(c, file, node)
+    value := add_local(c, name, loop_type(c, file, node, x), node)
+    bind_loop_variable(c, file, node, name, value)
+
+    index_enum := if x.form == .array then TypeId(c.types[x.type].index) else .none
+    typed: u32 = NO_SLOT
+    if indexed and index_enum != .none {
+        index_name := node_name(c, file, node + 1)
+        typed = add_local(c, index_name, index_enum, node + 1)
+        bind_loop_variable(c, file, node + 1, index_name, typed)
+    } else if indexed {
+        name_loop_variable(c, file, node + 1, index)
+    }
+
+    row := SoaElem.{ .base = x.place, .pointer = x.base, .index = 0, .held = index, .index_type = .i64, .type = x.type }
+    loop := check_emit(c, .loop)
+    c.body.depth += 1
+    if x.moves {
+        check_store_local(c, x.base, Operand.{ .type = pointer_type(c, x.type), .ref = REF_VALUE | find_again(c) })
+    }
+    i := value_of(load_local(c, index))
+    emit(c, .if, .none, check_emit(c, .lt, .i64, i, count_items(c, x, &row)))
+    push_loop(c, Loop.{
+        .loop = loop,
+        .next = check_emit(c, .block),
+        .slot = index,
+        .label = label,
+    })
+    begin_loop(c)
+    if typed != NO_SLOT {
+        check_store_local(c, typed, wrap_to(c, value_of(load_local(c, index)), .i64, index_enum, c.types[scalar_type(c, index_enum)].arg0))
+    }
+    if name == NameId.discard {
+        return
+    }
+    if x.form == .columns {
+        take_row(c, x, value, &row)
+    } else {
+        take_item(c, x, value, index)
+    }
+}
+
+@cold fn loop_unknown(c: *Checker, file: u32, node: u32, label: u32, indexed: bool) {
+    name := node_name(c, file, node)
+    bind_loop_variable(c, file, node, name, add_slot(c, name, .none, node))
+    if indexed {
+        index_name := node_name(c, file, node + 1)
+        bind_loop_variable(c, file, node + 1, index_name, add_slot(c, index_name, .none, node + 1))
+    }
+
+    loop := check_emit(c, .loop)
+    c.body.depth += 1
+    emit(c, .if, .none, ir_const(c, .bool, 0))
+    push_loop(c, Loop.{
+        .loop = loop,
+        .next = check_emit(c, .block),
+        .slot = NO_SLOT,
+        .label = label,
+    })
+    begin_loop(c)
+}
+
+@noinline fn open_items(c: *Checker, file: u32, node: u32, label: u32, range: Operand, indexed: bool) {
+    if range.type == OPERAND_RANGE {
+        open_counted_range(c, file, node, label, range.ref)
+        return
+    }
+    x := find_items(c, file, node, range)
+    x.by_pointer = c.files[file].nodes.kinds[node] == .for_ref
+    if x.form == .none or x.by_pointer and !lets_point(c, file, node, &x) {
+        loop_unknown(c, file, node, label, indexed)
+        return
+    }
+    loop_over(c, file, node, label, &x, indexed)
+}

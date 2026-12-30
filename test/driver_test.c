@@ -3077,6 +3077,115 @@ aborts_with(char **argv, const char *want)
     return ok;
 }
 
+static const char MOVED_LISTS[] =
+    "import \"std/os\"\n"
+    "\n"
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "struct Row {\n"
+    "    cells: [2]int,\n"
+    "    items: [..]int,\n"
+    "}\n"
+    "\n"
+    "struct Room {\n"
+    "    rows: [..]Row,\n"
+    "    table: @soa [..]Row,\n"
+    "}\n"
+    "\n"
+    "rooms: [..]Room\n"
+    "rows: [..]Row\n"
+    "table: @soa [..]Row\n"
+    "\n"
+    "fn walk(how: int, i: int) {\n"
+    "    if how == 0 {\n"
+    "        for x in rows[i].items {\n"
+    "            _ = say(\"%lld \", x)\n"
+    "            rows.resize(1)\n"
+    "        }\n"
+    "    } else if how == 1 {\n"
+    "        for &x in rows[i].cells {\n"
+    "            _ = say(\"%lld \", x.*)\n"
+    "            rows.resize(1)\n"
+    "        }\n"
+    "    } else if how == 2 {\n"
+    "        for x in table[i].items {\n"
+    "            _ = say(\"%lld \", x)\n"
+    "            table.resize(1)\n"
+    "        }\n"
+    "    } else if how == 3 {\n"
+    "        for &x in rooms[i].table[i].cells {\n"
+    "            _ = say(\"%lld \", x.*)\n"
+    "            rooms[i].table.free()\n"
+    "        }\n"
+    "    } else if how == 4 {\n"
+    "        for &row in rooms[i].rows {\n"
+    "            _ = say(\"%lld \", row.cells[1])\n"
+    "            rooms.free()\n"
+    "        }\n"
+    "    } else if how == 5 {\n"
+    "        for row in rows {\n"
+    "            _ = say(\"%lld \", row.cells[1])\n"
+    "            rows.resize(1)\n"
+    "        }\n"
+    "    } else {\n"
+    "        for &row in table {\n"
+    "            _ = say(\"%lld \", row.cells[1])\n"
+    "            table.free()\n"
+    "        }\n"
+    "    }\n"
+    "    _ = say(\"done\\n\")\n"
+    "}\n"
+    "\n"
+    "for i in 0..2 {\n"
+    "    row := Row.{ .cells = .[ i, i + 10 ], .items = .[ i + 20, i + 30 ] }\n"
+    "    rows.push(row)\n"
+    "    table.push(row)\n"
+    "    rooms.push(.{ .rows = .[ row, row ], .table = .[ row, row ] })\n"
+    "}\n"
+    "walk(os.args.len - 1, 1)\n";
+
+TEST_CASE(finds_lists_again)
+{
+    static const char *const RUNS[] = {
+        "21 %s:21: trap: index out of bounds\n",
+        "1 %s:26: trap: index out of bounds\n",
+        "21 %s:31: trap: index out of bounds\n",
+        "1 %s:36: trap: index out of bounds\n",
+        "11 %s:41: trap: index out of bounds\n",
+        "10 done\n",
+        "10 done\n",
+    };
+    enum
+    {
+        NRUNS = sizeof RUNS / sizeof RUNS[0],
+    };
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], program[64], want[128];
+    snprintf(source, sizeof source, "%s/lists.chibi", dir);
+    snprintf(program, sizeof program, "%s/lists", dir);
+    bool ok = write_file(dir, "lists.chibi", MOVED_LISTS);
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", program, NULL }, 0, "", "");
+    for (u32 k = 0; ok && k < NRUNS; k++) {
+        char *run_args[3 + NRUNS] = { "chibi", "run", source };
+        char *program_args[1 + NRUNS] = { program };
+        for (u32 i = 0; i < k; i++) {
+            run_args[3 + i] = "x";
+            program_args[1 + i] = "x";
+        }
+        int signal = strstr(RUNS[k], "trap") ? SIGABRT : 0;
+        snprintf(want, sizeof want, RUNS[k], source);
+        ok = finishes_as(run_args, true, want, 0, signal) && runs_to(program_args, want, 0, signal);
+    }
+
+    static const char *const files[] = { "lists.chibi", "lists" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(builds_programs)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -4123,6 +4232,7 @@ TEST_SUITE(driver_tests)
 #ifdef CHIBI_TEST_CC
     setenv("XDG_CACHE_HOME", "/dev/null", 1);
     RUN_TEST_CASE(builds_programs);
+    RUN_TEST_CASE(finds_lists_again);
     RUN_TEST_CASE(builds_top_level_code);
     RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);

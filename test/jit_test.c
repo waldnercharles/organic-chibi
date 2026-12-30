@@ -8521,6 +8521,68 @@ TEST_CASE(captured_locals)
     return true;
 }
 
+static const char *const ELEMENT_LOOP_NAMES[] = {
+    "el1", "el2", "el3", "el4", "el5", "el6", "el7", "el8", "el9",
+};
+
+static const CallCase ELEMENT_LOOP_CASES[] = {
+    { "el1", 5, 3, 8646, 0 },
+    { "el1", 3, 4, 7375, 0 },
+    { "el1", -2, 1, -131, 0 },
+    { "el1", 0, 0, 1140, 0 },
+    { "el2", 5, 3, 34154144434831, 0 },
+    { "el2", 3, 4, 470996121996, 0 },
+    { "el2", -2, 1, -660317670995, 0 },
+    { "el2", 0, 0, 131696173711, 0 },
+    { "el3", 5, 3, 205921332868344, 0 },
+    { "el3", 3, 4, 203614056296395, 0 },
+    { "el3", -2, 1, 41335604069209, 0 },
+    { "el3", 0, 0, 43642880641158, 0 },
+    { "el4", 5, 3, 866, 0 },
+    { "el4", 3, 4, 883, 0 },
+    { "el4", -2, 1, 18, 0 },
+    { "el4", 0, 0, 1, 0 },
+    { "el5", 5, 3, 1407930333273675182, 0 },
+    { "el5", 3, 4, -884614496032096210, 0 },
+    { "el5", -2, 1, 1022669961599383941, 0 },
+    { "el5", 0, 0, 3315214790905155333, 0 },
+    { "el6", 5, 3, -159808154475, 0 },
+    { "el6", 3, 4, -171382936176, 0 },
+    { "el6", -2, 1, -200319905700, 0 },
+    { "el6", 0, 0, -188745124000, 0 },
+    { "el7", 5, 3, 45671, 0 },
+    { "el7", 3, 4, 41825, 0 },
+    { "el7", -2, 1, 9945, 0 },
+    { "el7", 0, 0, 13900, 0 },
+    { "el8", 5, 3, 1116, 0 },
+    { "el8", 3, 4, 989, 0 },
+    { "el8", -2, 1, 204, 0 },
+    { "el8", 0, 0, 331, 0 },
+    { "el9", 5, 3, 1159291461497, 0 },
+    { "el9", 3, 4, 834416817466, 0 },
+    { "el9", -2, 1, -12773248049, 0 },
+    { "el9", 0, 0, 312101395982, 0 },
+};
+
+TEST_CASE(element_loops)
+{
+    Program p;
+    REQUIRE(build(&p, ELEMENT_LOOPS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof ELEMENT_LOOP_CASES / sizeof ELEMENT_LOOP_CASES[0]; i++) {
+        const CallCase t = ELEMENT_LOOP_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, ELEMENT_LOOP_NAMES, sizeof ELEMENT_LOOP_NAMES / sizeof ELEMENT_LOOP_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const MOVED_ARGUMENT_NAMES[] = {
     "mv1", "mv2", "mv3", "mv4",
 };
@@ -9414,6 +9476,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(function_values);
     RUN_TEST_CASE(function_literals);
     RUN_TEST_CASE(captured_locals);
+    RUN_TEST_CASE(element_loops);
     RUN_TEST_CASE(moved_arguments);
 }
 

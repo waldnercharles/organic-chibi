@@ -1774,8 +1774,7 @@ fn place_functions(e: *Emit, n: *Native, image: [*]u8, relocs: []u32) {
 export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
     ir := &c.ir
     units: u64 = 0
-    for f in 0..ir.funcs.len {
-        fn_ := &ir.funcs[f]
+    for &fn_ in ir.funcs {
         units += CODE_PER_FUNCTION + u64(CODE_PER_INSTRUCTION) * u64(fn_.count) + u64(CODE_PER_ARGUMENT) * u64(fn_.nextra)
     }
     for decl in ir.callbacks {

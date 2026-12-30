@@ -394,6 +394,13 @@ typedef struct
 
 typedef struct
 {
+    IrOp op;
+    u32 slot;
+    u32 length;
+} PathStep;
+
+typedef struct
+{
     u32 decl;
     u32 first;
     u32 count;
@@ -992,6 +999,7 @@ typedef struct
     GROWABLE(u32) lent;
     GROWABLE(Carrier) carriers;
     GROWABLE(u32) carried;
+    GROWABLE(PathStep) path;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

@@ -488,8 +488,7 @@ fn c_pack(c: *Checker, cache: *CCache, e: *CEntry, t: *CTranslation, tokens: Tok
 
     kept := CKept.{ .places = bitcast([*]u32, calloc(count, sizeof(u32))!!) }
     kept.ends.push(0)
-    for i in 0..nitems {
-        item := &t.items[i]
+    for &item in t.items {
         $for f in meta.fields(CItem) {
             $if f.type == NameId {
                 item.$(f.name) = c_keep_name(c.names, &kept, item.$(f.name))

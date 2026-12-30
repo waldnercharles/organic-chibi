@@ -797,7 +797,7 @@ These choices are cheaper than the semantics above, because the compiler finds e
 | 3.2 Pointer kinds | Mechanical, but it touches every pointer type in the generated bindings | No |
 | 3.3 `undefined` | Low; a rename | No |
 | 3.4 Wrapping operators | Low to add, but until they exist, hashing code can't be written under the trapping rule of 2.1 | No |
-| 3.5 Iterating by reference | Low to add; loops written meanwhile index by hand | No |
+| 3.5 Iterating by reference | Low to add; loops written meanwhile index by hand | Yes, built 2026-12-29 |
 | 3.6 Slicing with ranges | Low to add; slicing calls written meanwhile need rewriting | No |
 | 3.7 Labels | Low, because the form is additive | No |
 | 3.8 Attributes | Medium. Changing the sigil later touches every annotated declaration, and any keyword added meanwhile breaks identifiers with that name | No |
@@ -864,6 +864,8 @@ Negation was the most common case. A unary `-%x`, which Zig has, or named bit fu
 - **C3's** `foreach` may take the element "by value or reference" ([features](https://c3-lang.org/faq/allfeatures/)).
 
 **Recommendation.** `for &x in items` gives `x` the type `*T`. It reads like taking an address, and a `&` after `for` is free in today's grammar. Updating every entity in place is the most common loop in data-oriented game code, so the form should exist before that code does.
+
+**Decided and built 2026-12-29** (owner: "Yes."), with an index as well: `for &x, i in items`. The rules are in Claude's row of that date in [decisions.md](../decisions.md).
 
 ### 3.6 Slicing with ranges
 

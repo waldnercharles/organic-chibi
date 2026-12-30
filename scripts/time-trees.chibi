@@ -331,9 +331,9 @@ fn number_at(s: string) -> f64 {
 }
 
 fn phase_named(r: *Report, name: string) -> *Phase {
-    for k in 0..r.phases.len {
-        if r.phases[k].name == name {
-            return &r.phases[k]
+    for &phase in r.phases {
+        if phase.name == name {
+            return phase
         }
     }
     r.phases.push(.{ .name = name })
@@ -488,8 +488,7 @@ b_runs := b.runs.len / RUN_FIELDS
 n := min(a_runs, b_runs)
 print(1, cat("phase          before    after  ratio ins before  ins after  paired cyc ratio, quartiles (", number(a_runs), " pairs)\n"))
 ratios: [..]f64
-for k in 0..a.phases.len {
-    pa := &a.phases[k]
+for &pa, k in a.phases {
     pb := phase_named(&b, pa.name)
     ma := median(pa.cycles)
     mb := median(pb.cycles)

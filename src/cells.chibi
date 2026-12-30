@@ -1024,8 +1024,7 @@ fn learn_written(c: *Checker, key: u32) {
 }
 
 @noinline fn note_repeat(c: *Checker, first: u32, n: u32) {
-    for k in first..first + n {
-        e := &c.entered[k]
+    for &e in c.entered[first:n] {
         e.lost = e.lost or !c.cells[e.cell].known
     }
 }
@@ -1057,21 +1056,20 @@ fn blame(c: *Checker, x: u32, call: DiagnosticKind) {
 }
 
 fn lose_outside(c: *Checker, start: u32, first: u32, n: u32) {
-    for t in c.body.loops..u32(c.loops.len) {
-        target := &c.loops[t]
+    for &target in c.loops[c.body.loops..] {
         copies := target.block or target.marker == NO_SLOT
         continued := target.continued_at > start
         if continued and !copies {
-            for k in target.entered..target.entered + target.nentered {
-                c.entered[k].lost = c.entered[k].lost or c.cells[c.entered[k].cell].lost == start
+            for &e in c.entered[target.entered:target.nentered] {
+                e.lost = e.lost or c.cells[e.cell].lost == start
             }
         }
-        for k in first..first + n {
-            fact := FACT_CELL | FACT_DROPPED | c.entered[k].cell
-            if c.entered[k].lost and target.broken_at > start {
+        for &e in c.entered[first:n] {
+            fact := FACT_CELL | FACT_DROPPED | e.cell
+            if e.lost and target.broken_at > start {
                 c.paths.push(PathFact.{ .fact = fact, .join = target.loop })
             }
-            if c.entered[k].lost and continued and copies {
+            if e.lost and continued and copies {
                 c.paths.push(PathFact.{ .fact = fact, .join = target.next })
             }
         }
@@ -1082,8 +1080,7 @@ fn lose_outside(c: *Checker, start: u32, first: u32, n: u32) {
 @noinline fn leave_entered(c: *Checker, start: u32, first: u32, n: u32, exact: bool) {
     commit_read(c)
     lost := false
-    for k in first..first + n {
-        e := c.entered[k]
+    for &e in c.entered[first:n] {
         key := FACT_CELL | e.cell
         if e.lost and c.cells[e.cell].read.moment > start {
             report_lost(c, e.cell)

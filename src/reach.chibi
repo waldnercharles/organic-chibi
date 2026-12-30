@@ -176,8 +176,7 @@ fn reach_free(r: *Reach) {
     ir := &c.ir
     r := Reach.{}
     reach_all(c, &r, false)
-    for f in 0..ir.funcs.len {
-        fn_ := &ir.funcs[f]
+    for &fn_, f in ir.funcs {
         if !r.funcs[f] or fn_.failed {
             continue
         }

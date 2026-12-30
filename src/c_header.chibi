@@ -267,11 +267,11 @@ fn c_emit_file(r: *CReader, w: *Writer, file: *CFile) {
 
         first := r.items.len
         c_emit_entity(r, w, e)
-        for i in first..r.items.len {
-            asked := r.items[i].name != .none and (if r.asked.len == 0 then x.own else c_asks(r, x.name) or c_asks(r, x.tag))
+        for &item in r.items[first..] {
+            asked := item.name != .none and (if r.asked.len == 0 then x.own else c_asks(r, x.name) or c_asks(r, x.tag))
             file.items.push(CFileItem.{ .asked = asked, .joined = listed and kind == E_CONST, .reads = x.reads })
             if !asked and kind == E_RECORD and e & E_INDEX == r.stream {
-                r.items[i].opaque = STUB_INCOMPLETE
+                item.opaque = STUB_INCOMPLETE
             }
         }
         listed = listed or (kind == E_ENUM or kind == E_CONST) and r.items.len != first
@@ -300,8 +300,7 @@ fn c_put_kept(w: *Writer, p: *CPacked, name: NameId) {
 fn c_refuse_asked(err: *Writer, file: *CFile) -> bool {
     p := &file.part.packed
     refused := false
-    for i in 0..p.head.items {
-        item := &p.items[i]
+    for &item, i in p.items[0..p.head.items] {
         if file.items[i].asked and item.stub != 0 {
             write(err, "chibi: can't write ")
             c_put_kept(err, p, item.name)
@@ -329,8 +328,7 @@ fn c_put_left_out(err: *Writer, file: *CFile) -> bool {
     left: [..]CLeftOut = .[]
     asked: u32 = 0
     written: u32 = 0
-    for i in 0..p.head.items {
-        item := &p.items[i]
+    for &item, i in p.items[0..p.head.items] {
         wanted := file.items[i].asked
         asked += u32(wanted)
         written += u32(wanted and item.stub == 0)
@@ -344,7 +342,7 @@ fn c_put_left_out(err: *Writer, file: *CFile) -> bool {
             g += 1
         }
         if g == left.len {
-            left.push(CLeftOut.{ .hash = hash, .item = i, .fields = fields })
+            left.push(CLeftOut.{ .hash = hash, .item = u32(i), .fields = fields })
         }
         left[g].count += 1
     }

@@ -2529,10 +2529,9 @@ fn c_read_body(r: *CReader, o: u32) {
 
 fn c_fail_callers(r: *CReader) {
     heads := bitcast([*]u32, calloc(u64(r.objects.len) + 1, sizeof(u32))!!)
-    for i in 0..u32(r.code.uses.len) {
-        use := &r.code.uses[i]
+    for &use, i in r.code.uses {
         use.next = heads[use.callee]
-        heads[use.callee] = i + 1
+        heads[use.callee] = u32(i) + 1
     }
     for o in 0..u32(r.objects.len) {
         if r.objects[o].is_fn and r.objects[o].body != 0 and !r.objects[o].translated and r.objects[o].stub != 0 {
@@ -2567,8 +2566,7 @@ fn c_spread(r: *CReader) {
             c_ex_flow(r, r.code.bodies[o.body - 1].first + p.param, p.local, L_MANY)
         }
     }
-    for l in 0..u32(r.code.locals.len) {
-        x := &r.code.locals[l]
+    for &x, l in r.code.locals {
         t := c_resolve(r, x.type)
         if r.types[t].kind != TY_PTR {
             x.flags &= ~L_SPREADS
@@ -2578,7 +2576,7 @@ fn c_spread(r: *CReader) {
             x.flags |= L_OPTIONAL
         }
         if x.flags & L_SPREADS != 0 {
-            r.stack.push(l)
+            r.stack.push(u32(l))
         }
     }
     while r.stack.len != 0 {
@@ -2725,8 +2723,7 @@ fn c_read_bodies(r: *CReader) {
     for b in 0..u32(r.code.bodies.len) {
         c_settle_body(r, b)
     }
-    for o in 0..u32(r.objects.len) {
-        x := &r.objects[o]
+    for &x in r.objects {
         if x.is_fn {
             x.stub = if x.translated then 0 else x.stub
             x.body = if x.translated then x.body else 0
@@ -4780,13 +4777,12 @@ fn c_name_locals(r: *CReader, b: u32) {
         r.code.marks[r.lists[body.words + k]] = b + 1
     }
     unnamed := "p"
-    for l in body.first..body.first + body.nlocals {
-        x := &r.code.locals[l]
+    for &x in r.code.locals[body.first:body.nlocals] {
         base := if x.name != .none then c_name_text(r.names, x.name) else names_intern(r.names, unnamed.ptr, 1)
         base = if base == .bits or base == .c then c_join_names(r, unnamed.ptr, 0, c_fresh(r, base, 2, true)) else base
         own := base == x.name and x.flags & L_SHADOWS == 0 and !(int(base) < r.code.texts.len and r.code.texts[base] != 0)
         name := if own then base else c_fresh(r, base, if base == x.name then 2 else 1, true)
-        r.code.locals[l].text = name
+        x.text = name
         if int(name) >= r.code.marks.len {
             r.code.marks.resize(int(r.names.count))
         }

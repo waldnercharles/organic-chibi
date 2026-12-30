@@ -71,6 +71,14 @@ typedef struct
 
 typedef struct
 {
+    u8 kind;
+    u32 type;
+    u32 a;
+    u32 b;
+} IrOp;
+
+typedef struct
+{
     struct
     {
         u8 *kind;
