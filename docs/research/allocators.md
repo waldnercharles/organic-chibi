@@ -1,6 +1,6 @@
 # Allocators and the context
 
-Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, section 9 the addresses in constants that allocators need, and section 10 the allocators.
+Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, section 9 the addresses in constants that allocators need, section 10 the allocators, and section 11 the arenas.
 
 **Decided 2026-12-29 (owner): A, A and C.** "Agreed on all counts, except, I'd want 2c to be C. The user should have full control over what is in the context." So an array keeps a pointer to its allocator, an assignment to `context.allocator` lasts to the end of its block, and a program adds fields of its own to the context. The text below is the sheet as the owner read it, with Claude's recommendation of A for the third question.
 
@@ -269,7 +269,6 @@ So a context may hold a few dozen numbers and pointers, and a large table belong
 
 - `while context.depth < 5 { context.depth += 1; step() }` never ends, because each round starts from the context around the loop.
 - A default can't read the caller's context, as `allocator := context.allocator` does in Odin. `a: ?*Allocator = nil` and `a ?? context.allocator` in the body do the same.
-- `context.frames[i].x = 1`, where `frames` is an array of optional structs and `i` isn't constant, ends the checks on the context's other fields at the next call, though that call can't change them. Copy what you checked to a local first, as the error says.
 - gdb and lldb show `context` as a variable in the functions that change it. In a function that only reads it, they show nothing.
 - Two libraries that want the same field name can't be used together yet. Packages will put a library's fields under its own name.
 - A slice of an array in the context, `context.items[0..2] = 5`, can't be assigned. Copy the array to a local, change it and assign it back.
@@ -342,7 +341,7 @@ My first version looked at the numbers in memory instead and took each one that 
 
 ## 10. Allocators as built
 
-Built 2026-12-30: the allocator in the context and in every list, its methods, and the C heap. `Arena`, the allocator that counts and `context.temp` come next. The names and rules are Claude's choice, for the owner to change.
+Built 2026-12-30: the allocator in the context and in every list, its methods, and the C heap. Arenas and a counting allocator followed the same day (section 11), and `context.temp` comes next. The names and rules are Claude's choice, for the owner to change.
 
 ```chibi
 extern "printf" fn say(format: cstring, ..) -> i32
@@ -437,7 +436,7 @@ A program may declare functions with these names too. `fn new(a: *Allocator, nam
 
 Growing or freeing goes through the allocator's pointer, at 1 to 2 ns a call. A push into memory that is there costs what it did. Compiling the compiler takes as many instructions as before.
 
-A loop that pushes to a list still reads number fields once ([vector-math.md](vector-math.md) section 11), except those that one of the program's allocator functions may write. chibi looks at what these functions do to find out.
+A loop that pushes to a list still reads number fields once ([vector-math.md](vector-math.md) section 11), except those that one of the program's allocator functions may write. chibi looks at what these functions do to find out. The same holds for loops that call an allocator's methods.
 
 **What stays open.**
 
@@ -446,3 +445,113 @@ A loop that pushes to a list still reads number fields once ([vector-math.md](ve
 - When an allocator has no memory for a list, the message names the line in chibi's own list code, `<[..]T>:20`, and not the push that needed it. A debugger shows the caller.
 - `allocator` must be the first field of an allocator of your own, and nothing checks that. Copying the `Allocator` out of its struct breaks it, because its function then casts the wrong address.
 - If a program has a function named `run` that takes a `*Allocator`, `c_heap.run(…)` could mean either, and is an error. `(c_heap.run)(…)` calls the field.
+
+## 11. Arenas as built
+
+Built 2026-12-30: `Arena`, and `CountingAllocator`, which counts what isn't freed. The names and rules are Claude's choice, for the owner to change.
+
+```chibi
+extern "printf" fn say(format: cstring, ..) -> i32
+
+struct Foe {
+    hp: int = 10,
+    path: []f32,
+}
+
+struct Level {
+    memory: Arena,
+    foes: [..]*Foe,
+}
+
+fn load_level(l: *Level, n: int) {
+    context.allocator = &l.memory.allocator
+    for i in 0..n {
+        foe := l.memory.new(Foe)
+        foe.hp += i
+        foe.path = l.memory.alloc(f32, 16)
+        l.foes.push(foe)
+    }
+}
+
+fn median_hp(l: *Level) -> int {
+    before := l.memory.mark()
+    defer l.memory.restore(before)
+
+    sorted := l.memory.alloc(int, l.foes.len)
+    for foe, i in l.foes {
+        sorted[i] = foe.hp
+    }
+    sort(sorted)
+    return sorted[sorted.len / 2]
+}
+
+fn leave_level(l: *Level) {
+    l.memory.free()
+    l.* = .{}
+}
+
+counted: CountingAllocator
+level: Level
+level.memory.from = &counted.allocator
+
+load_level(&level, 1000)
+_ = say("%lld\n", median_hp(&level))
+_ = say("%lld blocks with %lld bytes\n", counted.blocks, counted.bytes)
+
+leave_level(&level)
+_ = say("%lld blocks are left\n", counted.blocks)
+```
+
+This prints `510`, `5 blocks with 126976 bytes` and `0 blocks are left`. The foes, their paths and the list lie in the level's arena, and `leave_level` frees them all with one call. `median_hp` borrows room for a sorted copy and gives it back.
+
+**Calls.** An arena has the methods of section 10 and four of its own:
+
+| Call | Result |
+|---|---|
+| `m := a.mark()` | remembers how much the arena holds, as an `ArenaMark` |
+| `a.restore(m)` | frees everything taken since the mark |
+| `a.reset()` | frees everything, for the next level or frame |
+| `a.free()` | does the same, and gives the blocks back to where they came from |
+
+`l.memory.new(Foe)` calls the arena directly. Code that works with any allocator takes a `*Allocator`, and gets `&l.memory.allocator`. As with the names of section 10, a program's own `Arena`, `ArenaMark` or `CountingAllocator` comes first.
+
+**Blocks.** An arena is 48 bytes and starts without memory. Its first block has 4 KB, and each further one is twice as large, or larger if one allocation needs that. The blocks come from `a.from`, which starts as the C heap and can be any allocator, another arena included. `reset` and `restore` keep the largest block they free. So when each level needs as much as the last, the third one takes nothing more from the heap.
+
+**Lists.** A list that is the last thing in its arena grows in place. Any other list moves when it grows and leaves its old memory behind until the reset. Likewise, `a.free(p)` and `xs.free()` free memory only if it is the last thing in the arena.
+
+**Checks.** `a.restore(m)` with a mark that lies in none of the arena's blocks, such as one from another arena, stops the program at that line: "the arena doesn't hold this mark". `reset`, `restore` and `free()` fill what they free with the byte 0xDD, so code that still uses it reads nonsense, and not data that looks right. `--release-fast` leaves out both.
+
+**Counting.** `CountingAllocator` passes each request on to its `from` and counts. `blocks` and `bytes` say what is in use, `most_bytes` is the most that `bytes` has been, and `allocations` counts every block ever taken. It can stand below an arena, as in the example, or in place of the C heap, with `context.allocator = &counted.allocator`.
+
+**Compile time.** Arenas work in compile-time code too. Each allocation is a block of its own there, because a constant keeps only what its pointers lead to, and `mark`, `restore`, `reset` and `free()` do nothing.
+
+**Errors.**
+
+- `context.allocator = &l.memory`: "`*Arena` isn't `*Allocator`; point to its field `allocator`, as in `&x.allocator`". The same goes for any pointer to a struct that has a field of the type wanted.
+- `a.reset` without a call: "`Arena` has no member `reset`; the function `reset` needs a call, as in `.reset()`".
+- `context.scratch.new(int)`, where `scratch` is an arena in the context: "the context changes only by assignment, so `&` can't point into it; copy the value to a local first, or make the field a pointer". An arena in the context has to be a pointer.
+- After `if a.block { a.reset(); … }`, a use of `a.block.size`: "`?*Arena.Block` may be nil again, because the call to `reset` at 5:7 may have changed it; check it again, or copy the value to a local before the call". An arena's calls don't end the checks on a program's own fields.
+
+**What it costs.** In ns for each `Foe` of 32 bytes that is made, read once and freed, or for each `int` that is pushed to a list and read once (Ryzen 9900X, GCC / clang with `--release-fast` / `chibi run`):
+
+| | 10 at a time | 1,000 at a time |
+|---|---|---|
+| `level.memory.new(Foe)`, then `reset` | 1.0 / 1.0 / 4.0 | 1.3 / 1.3 / 3.4 |
+| the same through a `*Allocator` | 1.9 / 1.8 / 4.7 | 2.3 / 2.3 / 4.3 |
+| `c_heap.new(Foe)`, and a `free` for each | 5.1 / 4.1 / 7.9 | 12.6 / 11.9 / 14.9 |
+| `push` to a list in an arena | 1.3 / 1.7 / 4.6 | 0.4 / 0.4 / 2.1 |
+| `push` in turn to two lists in an arena | 2.7 / 3.3 / 8.0 | 0.8 / 0.8 / 4.1 |
+| `push` to a list on the C heap | 3.1 / 3.3 / 7.5 | 0.6 / 0.5 / 2.2 |
+
+`mark`, one `new` and `restore` take 4.0, 3.1 and 12 ns together. With checks, GCC and clang need 0.1 to 0.4 ns more for each `Foe`. Loops that take memory from an arena still read the number fields of other structs once. Compiling the compiler takes as many instructions as before.
+
+**Prior art.** [Odin's](https://github.com/odin-lang/Odin/blob/74db646d3732928a0c15389a53e55ae153494d79/base/runtime/default_temp_allocator_arena.odin), [Zig's](https://github.com/ziglang/zig/blob/0.15.1/lib/std/heap/arena_allocator.zig) and [LLVM's](https://github.com/llvm/llvm-project/blob/main/llvm/include/llvm/Support/Allocator.h) arenas are chains of blocks too, and differ in what a reset keeps. Odin and LLVM keep the first block, so each round takes the others again. Zig merges all blocks into one of the total size, which allocates in the reset. Keeping the largest block gets to a single one a round later, and a reset never allocates. Overwriting freed memory is [C3's](https://github.com/c3lang/c3c/blob/dc53bc306e3d2b98449329364ab5fe5fb65df074/lib/std/core/allocators/temp_allocator.c3) idea, for its temporary allocator. Odin also counts the open marks, which finds one that is restored twice or never. I left that out, since `defer a.restore(m)` right after the mark gets it right.
+
+**What stays open.**
+
+- An arena can't move once it is in use, because its lists keep pointers to it. `b := a` copies it, and both then hand out the same memory.
+- One thread at a time may use an arena.
+- A mark is known only by its place. If the arena was emptied further than that and filled again, the old mark passes the check, and `restore` frees what was put there since.
+- Marks and results don't mix (section 6): `restore` also frees what a caller's list took from the arena since the mark.
+- An arena keeps its largest block until `free()`.
+- `CountingAllocator` says how much isn't freed, and not where it was taken. Odin's and C3's tracking allocators keep a table with the line of each allocation. That needs the caller's line, as the message about memory that ran out does (section 10).

@@ -30,6 +30,7 @@ typedef enum
     TRAP_ASSERT,
     TRAP_ALLOCATOR,
     TRAP_MEMORY,
+    TRAP_MARK,
     NTRAPS,
 } TrapKind;
 

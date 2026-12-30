@@ -13,6 +13,7 @@ enum
 };
 
 static const u64 SLOT_FN = 0x7F4E000000000000;
+static const u64 FUNCTION = 0x00007F4E00000000;
 
 typedef struct
 {
@@ -464,6 +465,20 @@ stride(const Checker *c, u32 g)
     }
 }
 
+static void
+place_image(u8 *image, const u32 *relocs, u32 count, const u8 *data)
+{
+    ir_relocate(image, relocs, count, data);
+    for (u32 k = 0; k < count; k++) {
+        u64 word;
+        memcpy(&word, image + relocs[k], sizeof word);
+        if (word >> 48 == SLOT_FN >> 48) {
+            word = FUNCTION | (u32)word;
+            memcpy(image + relocs[k], &word, sizeof word);
+        }
+    }
+}
+
 void
 ir_reference_init(IrReference *r, const Checker *c)
 {
@@ -545,13 +560,13 @@ ir_reference_init(IrReference *r, const Checker *c)
     r->data = malloc(ir->data.len + 1);
     if (ir->data.len) {
         memcpy(r->data, ir->data.ptr, ir->data.len);
-        ir_relocate(r->data, ir->data_relocs.ptr, (u32)ir->data_relocs.len, r->data);
+        place_image(r->data, ir->data_relocs.ptr, (u32)ir->data_relocs.len, r->data);
     }
 
     r->globals = calloc(ir->globals_size + 1, 1);
     if (ir->globals.len) {
         memcpy(r->globals, ir->globals.ptr, ir->globals.len);
-        ir_relocate(r->globals, ir->global_relocs.ptr, (u32)ir->global_relocs.len, r->data);
+        place_image(r->globals, ir->global_relocs.ptr, (u32)ir->global_relocs.len, r->data);
     }
 }
 
@@ -1350,7 +1365,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                     fail = (int)b;
                 }
                 break;
-            case IR_FUNCTION: v = SLOT_FN | b; break;
+            case IR_FUNCTION: v = FUNCTION | b; break;
             case IR_CALL_VALUE:
             case IR_CALL: {
                 u32 decl = kind == IR_CALL ? a : (u32)OPERAND(a);
@@ -1392,10 +1407,13 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                            (name.len == 9 && memcmp(name.text, "sort.free", 9) == 0)) {
                     free(p);
                     v = 0;
-                } else if (name.len == 14 && memcmp(name.text, "[..].c_memmove", 14) == 0) {
+                } else if ((name.len == 14 && memcmp(name.text, "[..].c_memmove", 14) == 0) ||
+                           (name.len == 14 && memcmp(name.text, "Arena.c_memcpy", 14) == 0)) {
                     const void *from = (const void *)(uintptr_t)OPERAND(list[2]);
                     size_t bytes = (size_t)OPERAND(list[3]);
                     v = (u64)(uintptr_t)(bytes ? memmove(p, from, bytes) : p);
+                } else if (name.len == 14 && memcmp(name.text, "Arena.c_memset", 14) == 0) {
+                    v = (u64)(uintptr_t)memset(p, (int)OPERAND(list[2]), (size_t)OPERAND(list[3]));
                 } else {
                     assert(false && "unknown C function");
                 }

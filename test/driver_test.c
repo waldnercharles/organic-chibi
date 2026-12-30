@@ -3638,6 +3638,165 @@ TEST_CASE(runs_own_allocators)
     return true;
 }
 
+static const char LEVEL_MEMORY[] =
+    "import \"std/os\"\n"
+    "\n"
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "struct Foe {\n"
+    "    hp: int = 10,\n"
+    "    name: string = \"bat\",\n"
+    "    path: []f32,\n"
+    "    next: ?*Foe,\n"
+    "}\n"
+    "\n"
+    "struct Level {\n"
+    "    memory: Arena,\n"
+    "    foes: [..]*Foe,\n"
+    "    last: ?*Foe,\n"
+    "}\n"
+    "\n"
+    "fn load(l: *Level, n: int) {\n"
+    "    context.allocator = &l.memory.allocator\n"
+    "    for i in 0..n {\n"
+    "        foe := l.memory.new(Foe)\n"
+    "        foe.hp += i\n"
+    "        foe.path = l.memory.alloc(f32, 16)\n"
+    "        foe.next = l.last\n"
+    "        l.last = foe\n"
+    "        l.foes.push(foe)\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "fn strength(l: *Level) -> int {\n"
+    "    total := 0\n"
+    "    foe := l.last\n"
+    "    while foe {\n"
+    "        total += foe.hp + foe.path.len + foe.name.len\n"
+    "        foe = foe.next\n"
+    "    }\n"
+    "    for listed in l.foes {\n"
+    "        total += listed.hp\n"
+    "    }\n"
+    "    return total\n"
+    "}\n"
+    "\n"
+    "fn scratch(a: *Arena, n: int) -> f32 {\n"
+    "    m := a.mark()\n"
+    "    defer a.restore(m)\n"
+    "    xs := a.alloc(f32, n)\n"
+    "    for i in 0..n {\n"
+    "        xs[i] += f32(i)\n"
+    "    }\n"
+    "    return xs[n / 2] + xs[n - 1]\n"
+    "}\n"
+    "\n"
+    "fn none(a: *Allocator, old: ?[*]u8, had: u64, want: u64) -> ?[*]u8 {\n"
+    "    return nil\n"
+    "}\n"
+    "\n"
+    "const NONE: Allocator = .{ none }\n"
+    "\n"
+    "counted: CountingAllocator\n"
+    "level: Level\n"
+    "\n"
+    "fn demo(how: int) {\n"
+    "    level.memory.from = &counted.allocator\n"
+    "    load(&level, 3)\n"
+    "    _ = say(\"%lld %lld %lld\\n\", strength(&level), counted.blocks, counted.bytes)\n"
+    "    load(&level, 1000)\n"
+    "    sum := scratch(&level.memory, 100000)\n"
+    "    _ = say(\"%lld %g %lld %lld\\n\", strength(&level), f64(sum), counted.blocks, counted.bytes)\n"
+    "\n"
+    "    before := level.memory.mark()\n"
+    "    foe := level.memory.new(Foe)\n"
+    "    level.memory.restore(before)\n"
+    "    left := foe.hp\n"
+    "    again := level.memory.new(Foe)\n"
+    "    _ = say(\"%llx %d %lld\\n\", left, i32(again == foe), again.hp)\n"
+    "\n"
+    "    small: Arena = .{ .from = &level.memory.allocator }\n"
+    "    xs := small.array(int)\n"
+    "    ys: @soa [..]Foe\n"
+    "    ys.allocator = &small.allocator\n"
+    "    for i in 0..500 {\n"
+    "        xs.push(i)\n"
+    "        ys.push(.{ .hp = xs[i / 2] })\n"
+    "    }\n"
+    "    _ = say(\"%lld %s %d\\n\", xs[499] + ys[499].hp, ys[499].name.ptr, i32(xs.allocator == ys.allocator))\n"
+    "\n"
+    "    if how == 1 {\n"
+    "        small.restore(before)\n"
+    "    } else if how == 2 {\n"
+    "        _ = small.alloc(int, how - 3)\n"
+    "    } else if how == 3 {\n"
+    "        full: Arena = .{ .from = &NONE }\n"
+    "        _ = full.new(Foe)\n"
+    "    }\n"
+    "\n"
+    "    level.memory.reset()\n"
+    "    kept := counted.blocks\n"
+    "    level.memory.free()\n"
+    "    level = .{}\n"
+    "    _ = say(\"%lld %lld %lld %lld\\n\", kept, counted.blocks, counted.bytes, counted.most_bytes)\n"
+    "}\n"
+    "\n"
+    "demo(os.args.len - 1)\n";
+
+TEST_CASE(runs_arenas)
+{
+    static const char *const RUNS[] = {
+        "123 1 4096\n"
+        "1038123 149999 7 658080\n"
+        "dddddddddddddddd 1 10\n"
+        "748 bat 1\n"
+        "1 0 0 658080\n",
+        "123 1 4096\n"
+        "1038123 149999 7 658080\n"
+        "dddddddddddddddd 1 10\n"
+        "748 bat 1\n"
+        "%s:88: trap: the arena doesn't hold this mark\n",
+        "123 1 4096\n"
+        "1038123 149999 7 658080\n"
+        "dddddddddddddddd 1 10\n"
+        "748 bat 1\n"
+        "%s:90: trap: value out of range\n",
+        "123 1 4096\n"
+        "1038123 149999 7 658080\n"
+        "dddddddddddddddd 1 10\n"
+        "748 bat 1\n"
+        "<arena>:69: trap: out of memory: an allocator returned nil\n",
+    };
+    REQUIRE(runs_alike(LEVEL_MEMORY, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
+TEST_CASE(runs_arenas_unchecked)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], program[64];
+    snprintf(source, sizeof source, "%s/main.chibi", dir);
+    snprintf(program, sizeof program, "%s/main", dir);
+    static const char WANT[] =
+        "123 1 4096\n"
+        "1038123 149999 7 658080\n"
+        "a 1 10\n"
+        "748 bat 1\n"
+        "1 0 0 658080\n";
+    bool ok = write_file(dir, "main.chibi", LEVEL_MEMORY);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", source, "-o", program, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, WANT, 0, 0);
+    ok = ok && runs_to((char *[]){ program, "x", NULL }, WANT, 0, 0);
+
+    static const char *const files[] = { "main.chibi", "main" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 static const char STARTS[] =
     "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
     "\n"
@@ -3808,11 +3967,19 @@ static const char OWN_NAMES[] =
     "    c: int,\n"
     "}\n"
     "\n"
+    "struct Block {\n"
+    "    d: int,\n"
+    "}\n"
+    "\n"
     "const c_heap := 5\n"
     "\n"
     "context {\n"
     "    volume: int = 7\n"
     "}\n"
+    "\n"
+    "fn take(b: *Block, n: int) -> int => b.d + n\n"
+    "\n"
+    "fn restore(b: *Block, n: int) -> int => b.d * n\n"
     "\n"
     "fn made(n: int) -> [..]int {\n"
     "    xs := context.allocator.array(int)\n"
@@ -3830,7 +3997,11 @@ static const char OWN_NAMES[] =
     "    ys := context.allocator.alloc(int, 4)\n"
     "    ys[0] = context.volume\n"
     "    zs := made(3)\n"
-    "    _ = say(\"%lld %lld %lld\\n\", xs[0], ys[0] + ys[1], zs.len)\n"
+    "    memory: Arena\n"
+    "    b := memory.new(Block.{ 2 })\n"
+    "    memory.restore(memory.mark())\n"
+    "    _ = say(\"%lld %lld %lld %lld\\n\", xs[0], ys[0] + ys[1], zs.len, b.take(3) + b.restore(4))\n"
+    "    memory.free()\n"
     "    xs.free()\n"
     "    zs.free()\n"
     "    context.allocator.free(ys)\n"
@@ -3841,7 +4012,7 @@ static const char OWN_NAMES[] =
 TEST_CASE(keeps_own_names)
 {
     static const char *const RUNS[] = {
-        "18 8 3\n",
+        "18 8 3 13\n",
     };
     REQUIRE(runs_alike(OWN_NAMES, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;
@@ -5285,6 +5456,8 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(passes_context);
     RUN_TEST_CASE(keeps_linked_constants);
     RUN_TEST_CASE(runs_own_allocators);
+    RUN_TEST_CASE(runs_arenas);
+    RUN_TEST_CASE(runs_arenas_unchecked);
     RUN_TEST_CASE(fills_new_memory);
     RUN_TEST_CASE(keeps_own_names);
     RUN_TEST_CASE(keeps_ends_of_arrays);

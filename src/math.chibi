@@ -67,11 +67,12 @@ fn is_c_math(c: *Checker, decl: u32) -> bool {
     if name in .{.own_context, .context, .context_type} {
         return resolve_context(c, file, node, token, name)
     }
-    if name in .{.allocator_type, .c_heap} {
-        if c.allocator == 0 {
-            add_allocators(c)
+    if name in NameId.allocator_type..=NameId.counting_type {
+        own := u32(name) - NOWN_NAMES
+        if c.named[own].decl == 0 {
+            add_allocator(c, name)
         }
-        return resolve_decl(c, file, node, token, c.named[u32(name) - NOWN_NAMES].decl)
+        return resolve_decl(c, file, node, token, c.named[own].decl)
     }
     if !is_math(name) {
         status: u32 = undefined

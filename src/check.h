@@ -564,6 +564,7 @@ typedef struct
     u32 calls;
     u32 file;
     u32 token;
+    u32 errors;
     bool used;
 } ContextChange;
 
@@ -1115,6 +1116,8 @@ typedef struct
     Watched watched;
     GROWABLE(u32) lost;
     GROWABLE(Cast) casts;
+    u32 arena;
+    u32 arena_methods[8];
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

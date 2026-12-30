@@ -459,8 +459,7 @@ Compiling the compiler takes 0.10% more instructions (390.78 to 391.18 million).
 
 - A literal that uses locals can't have a name, as in `f := fn(e: *Enemy) { hits += 1 }`. It is written where it is passed.
 - The rules on addresses go by name. With `&p` or `$code(p)` anywhere in the function, a check on any local called `p` doesn't hold in literals.
-- Once a literal has changed a struct, a check on one of the struct's fields ends at every later call, as after `&s`.
-- An optional struct that holds an array always goes by pointer. A check on one of its fields ends at every call, in the literal and after it.
+- An optional struct that holds an array always goes by pointer. A check on one of its fields ends at the call that the literal is passed to, also if the literal only reads the struct.
 - A debugger shows a local that went by pointer as a pointer.
 - `chibi run` doesn't put the literal's code in place of the call, so each call costs time there.
 - Copies that hand on more and more locals stop with an error at 1,000 locals.

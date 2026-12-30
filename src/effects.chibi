@@ -706,7 +706,8 @@ fn function_kinds(c: *Checker) -> [*]u8 {
 fn scan_function(e: *Effects, f: u32) {
     c := e.c
     count := c.ir.funcs[f].count
-    fresh := c.allocator != 0 and c.decls[c.ir.funcs[f].decl].file == c.decls[c.allocator].file
+    decl := &c.decls[c.ir.funcs[f].decl]
+    fresh := decl.flags.instance and is_allocators_file(c, decl.file)
     enter_code(c, f)
 
     kinds := function_kinds(c)

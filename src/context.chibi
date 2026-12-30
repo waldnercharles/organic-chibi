@@ -12,6 +12,7 @@ struct ContextChange {
     calls: u32,
     file: u32,
     token: u32,
+    errors: u32,
     used: bool,
 }
 
@@ -328,6 +329,7 @@ fn moved_place(c: *Checker, target: Operand, root: u32, slot: u32) -> Operand {
     change.calls = c.body.calls
     change.file = c.body.file
     change.token = token
+    change.errors = u32(c.diags.len)
     change.used = c.placing != 0 or !c.body.reachable
     return moved_place(c, target, root, change.slot)
 }
@@ -368,7 +370,7 @@ fn forget_copy(c: *Checker, slot: u32) {
             continue
         }
         change := c.contexts.pop()
-        if !change.used and !calls_since(c, change) {
+        if !change.used and change.errors == u32(c.diags.len) and !calls_since(c, change) {
             report(c, change.file, change.token, .context_unused)
         }
         forget_copy(c, change.slot)

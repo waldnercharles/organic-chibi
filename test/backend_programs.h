@@ -97,6 +97,7 @@ extern const char CONTEXT_CHANGES[];
 extern const char KEPT_CONTEXT[];
 extern const char CONSTANT_ADDRESSES[];
 extern const char OWN_ALLOCATORS[];
+extern const char ARENAS[];
 extern const u32 NBACKEND_PROGRAMS;
 
 #endif

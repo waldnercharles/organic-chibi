@@ -47,6 +47,7 @@ struct Place {
 struct PlaceList {
     first: u32,
     count: u32,
+    allocates: bool,
 }
 
 struct ValueNote {
@@ -162,6 +163,8 @@ struct Hoist {
     next_read: u32,
     next_guard: u32,
     allocators: PlaceList,
+    nested: bool,
+    allocates: bool,
 }
 
 fn is_header(c: *Checker, type: TypeId) -> bool {
@@ -553,9 +556,20 @@ fn runs_allocator(h: *Hoist, fn_: *IrFunc) -> bool {
     return false
 }
 
+fn note_allocation(h: *Hoist) {
+    if h.nested {
+        h.allocates = true
+    } else {
+        note_places(h, h.allocators)
+    }
+}
+
 fn note_places(h: *Hoist, list: PlaceList) {
     for k in list.first - 1..list.first - 1 + list.count {
         add_place(&h.written, 0, h.called[k])
+    }
+    if list.allocates {
+        note_allocation(h)
     }
 }
 
@@ -572,7 +586,7 @@ fn note_list_call(h: *Hoist, fn_: *IrFunc, callee: *IrFunc, address: u32) {
         add_written(h, place)
     }
     if runs_allocator(h, callee) {
-        note_places(h, h.allocators)
+        note_allocation(h)
     }
     item := Place.{ .type = .none, .owner = .none, .part = PART_ELEMENT, .parent = PART_ANY, .root = NO_SLOT }
     if !is_soa(c, list) {
@@ -597,6 +611,10 @@ fn note_written(h: *Hoist, fn_: *IrFunc, i: u32) {
             return
         }
         note_places(h, h.funcs[c.decls[op.a].func - 1])
+        return
+    }
+    if op.kind == .call_value {
+        note_allocation(h)
         return
     }
 
@@ -624,7 +642,7 @@ fn note_allocators(h: *Hoist, image: [*]u8, relocs: []u32, noted: []bool, found:
     }
 }
 
-@cold fn written_by_allocators(h: *Hoist, depth: u32) -> PlaceList {
+@cold fn written_by_allocators(h: *Hoist) -> PlaceList {
     if h.allocators.first != 0 {
         return h.allocators
     }
@@ -642,12 +660,15 @@ fn note_allocators(h: *Hoist, image: [*]u8, relocs: []u32, noted: []bool, found:
 
     all := PlaceList.{ .first = 1, .count = ALL_PLACES }
     h.allocators = all
+    known := true
     for decl in found {
-        if written_by(h, decl, depth).count == ALL_PLACES {
-            found.free()
-            return all
-        }
+        known = known and written_by(h, decl, 1).count != ALL_PLACES
     }
+    if !known {
+        found.free()
+        return all
+    }
+
     first := h.called.len
     for decl in found {
         list := h.funcs[h.c.decls[decl].func - 1]
@@ -660,6 +681,10 @@ fn note_allocators(h: *Hoist, image: [*]u8, relocs: []u32, noted: []bool, found:
     return h.allocators
 }
 
+fn may_allocate(h: *Hoist, depth: u32) -> bool {
+    return depth != 0 or written_by_allocators(h).count != ALL_PLACES
+}
+
 fn is_safe_call(h: *Hoist, fn_: *IrFunc, i: u32, depth: u32) -> bool {
     c := h.c
     kind := h.code.ops[fn_.first + i].kind
@@ -667,11 +692,16 @@ fn is_safe_call(h: *Hoist, fn_: *IrFunc, i: u32, depth: u32) -> bool {
     if kind == .call {
         f := c.decls[callee].func
         if f != 0 and resizes_list(h, &c.ir.funcs[f - 1]) {
-            return !runs_allocator(h, &c.ir.funcs[f - 1]) or written_by_allocators(h, depth + 1).count != ALL_PLACES
+            return !runs_allocator(h, &c.ir.funcs[f - 1]) or may_allocate(h, depth)
         }
-        return written_by(h, callee, depth + 1).count != ALL_PLACES
+        list := written_by(h, callee, depth + 1)
+        return list.count != ALL_PLACES and (!list.allocates or may_allocate(h, depth))
     }
-    return kind == .call_c and (is_c_math(c, callee) or c.allocator != 0 and c.decls[callee].file == c.decls[c.allocator].file)
+    if kind == .call_value {
+        runs := c.allocator != 0 and callee & IR_CONST == 0 and h.code.ops[fn_.first + callee].type == c.members[c.decls[c.allocator].members].type
+        return runs and may_allocate(h, depth)
+    }
+    return kind == .call_c and (is_c_math(c, callee) or is_allocators_file(c, c.decls[callee].file))
 }
 
 fn written_by(h: *Hoist, decl: u32, depth: u32) -> PlaceList {
@@ -687,7 +717,7 @@ fn written_by(h: *Hoist, decl: u32, depth: u32) -> PlaceList {
 
     h.funcs[f - 1] = all
     fn_ := &c.ir.funcs[f - 1]
-    if fn_.count > MOST_CALLED_OPS {
+    if fn_.count > MOST_CALLED_OPS and !c.decls[decl].flags.runtime {
         return all
     }
     kinds := h.code.ops[fn_.first..fn_.first + fn_.count].kind
@@ -699,15 +729,18 @@ fn written_by(h: *Hoist, decl: u32, depth: u32) -> PlaceList {
 
     h.written.clear()
     h.all = false
+    h.nested = true
+    h.allocates = false
     for i in 0..fn_.count {
-        if kinds[i] == .call or kinds[i] in .store_at..=.zero {
+        if kinds[i] in .{.call, .call_value} or kinds[i] in .store_at..=.zero {
             note_written(h, fn_, i)
         }
     }
+    h.nested = false
     if h.all {
         return all
     }
-    h.funcs[f - 1] = PlaceList.{ .first = u32(h.called.len) + 1, .count = u32(h.written.len) }
+    h.funcs[f - 1] = PlaceList.{ .first = u32(h.called.len) + 1, .count = u32(h.written.len), .allocates = h.allocates }
     h.called.push_all(h.written[0..])
     return h.funcs[f - 1]
 }
@@ -854,14 +887,14 @@ fn scan_loop(h: *Hoist) -> bool {
                     note_slot_write(h, ops[a].a, i)
                 }
             }
-            .call, .call_c => {
+            .call, .call_c, .call_value => {
                 if is_aggregate(c, type) {
                     args := h.code.extra.ptr + h.fn.first_extra + ops[i].b
                     slot := args[args[0] + 1]
                     note_slot_write(h, slot, i)
                     add_written(h, Place.{ .type = type, .owner = .none, .part = PART_LOCAL | slot, .parent = PART_ANY, .root = if is_shared(h, slot) then NO_SLOT else slot })
                 }
-                if kind == .call {
+                if kind != .call_c {
                     note_written(h, h.fn, i)
                 }
             }

@@ -194,7 +194,7 @@ const GROWABLE_SOURCE := string.[
     "    had := from",
     "    a := xs.allocator ?? context.allocator",
     "    columns := bitcast([*]?[*]u8, xs)",
-    "    small := from < 131072",
+    "    small := from < 131072 and a == c_heap",
     "    old := columns[0]",
     "    block := (if small then (a.run)(a, nil, 0, to) else (a.run)(a, old, had, to))!!",
     "    source := if small then old else block",
@@ -445,7 +445,7 @@ fn top_name(c: *Checker, file: u32, s: u32) -> NameId {
 }
 
 fn is_own_name(name: NameId) -> bool {
-    return name in NameId.own_context..=NameId.own_c_heap
+    return name in NameId.own_context..=NameId.own_counting
 }
 
 fn hide_shared_names(tokens: Tokens, ntokens: u32) {

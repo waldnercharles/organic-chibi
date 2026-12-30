@@ -436,7 +436,7 @@ A read moves only if it was going to happen, or can't go wrong:
 - An element of a slice or list at a constant index, as `w.sizes[0]`, and `x.*` for an `x: *f32` are read in every round.
 - What a called function reads, as the `width` in `img.set(x, y, c)`, is read in every call.
 - `chibi run` read a float vector of 2 to 4 numbers, as `w.pull * w.dt` does, in every round. Closed 2026-12-30 (section 12).
-- A loop that calls a C function or a function of more than 64 operations, copies a slice, or writes more than 64 different places stays as it was. A function translated from a C header may write any place through a `char *`, so a loop that does so through any pointer or array stays as well.
+- A loop that calls a C function or a function of more than 64 operations (other than chibi's own allocators), copies a slice, or writes more than 64 different places stays as it was. A function translated from a C header may write any place through a `char *`, so a loop that does so through any pointer or array stays as well.
 - A loop moves at most 64 reads, each of up to 64 operations.
 - When two checks of one round fail, the trap may name the second, because its read moved in front of the loop.
 

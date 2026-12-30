@@ -121,7 +121,7 @@ const c_source_runtime_texts: [NTRAPS]?[*]u8 = .[
     nil, "integer overflow", "division by zero", "shift count out of range", "value out of range",
     "unreachable code reached", "index out of bounds", "misaligned pointer", "unexpected nil",
     "assertion failed", "a list with memory got another allocator",
-    "out of memory: an allocator returned nil",
+    "out of memory: an allocator returned nil", "the arena doesn't hold this mark",
 ]
 
 fn write_c_prelude(out: *Writer) {

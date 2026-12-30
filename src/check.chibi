@@ -940,6 +940,8 @@ struct Checker {
     watched: Watched,
     lost: [..]u32,
     casts: [..]Cast,
+    arena: u32,
+    arena_methods: [NARENA_METHODS]NameId,
 }
 
 struct LineBlock {
@@ -3979,6 +3981,23 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
     return Operand.{ .type = to, .ref = if known and is_nilable(c, to) then ref | REF_NONNIL else ref }
 }
 
+@cold fn report_mismatch(c: *Checker, file: u32, token: u32, from: TypeId, to: TypeId) {
+    t := &c.types
+    pointer := if t[to].kind == TYPE_OPTIONAL then TypeId(t[to].arg0) else to
+    outer := if t[from].kind == TYPE_POINTER then TypeId(t[from].arg0) else from
+    if t[pointer].kind == TYPE_POINTER and is_struct(c, outer) {
+        d := &c.decls[t[outer].arg0]
+        for m in d.members..d.members + d.member_count {
+            if u32(c.members[m].type) == t[pointer].arg0 and c.members[m].name != .none {
+                report(c, file, token, .points_outside, u32(from), u32(to))
+                c.diags[c.diags.len - 1].name = c.members[m].name
+                return
+            }
+        }
+    }
+    report(c, file, token, if is_soa(c, to) and is_aggregate(c, from) then DiagnosticKind.unsupported else DiagnosticKind.mismatch, u32(from), u32(to))
+}
+
 @noinline fn convert_optional(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     t := &c.types
     from := o.type
@@ -4038,7 +4057,7 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
         report(c, file, token, .void_pointer, u32(from), u32(to))
         return poison
     }
-    report(c, file, token, .mismatch, u32(from), u32(to))
+    report_mismatch(c, file, token, from, to)
     return poison
 }
 
@@ -4425,7 +4444,11 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     if late.type != .none {
         return check_convert(c, file, token, late, to)
     }
-    report_nil(c, file, token, if maybe then DiagnosticKind.maybe_nil else DiagnosticKind.mismatch, u32(from), to)
+    if maybe {
+        report_nil(c, file, token, .maybe_nil, u32(from), to)
+    } else {
+        report_mismatch(c, file, token, from, to)
+    }
     explain_nil(c, file, o)
     return poison
 }
@@ -4617,7 +4640,7 @@ fn refuses_slice(c: *Checker, file: u32, token: u32, array: TypeId) -> bool {
         }
     }
     if !refuse_uncalled(c, file, token, o, to) {
-        report(c, file, token, if is_soa(c, to) and is_aggregate(c, from) then DiagnosticKind.unsupported else DiagnosticKind.mismatch, u32(from), u32(to))
+        report_mismatch(c, file, token, from, to)
     }
     return poison
 }
@@ -11644,15 +11667,20 @@ fn is_string(c: *Checker, o: Operand) -> bool {
     if is_fallback_fn(r.name) and method_falls_back(c, file, r, first_arg, nargs + 1) {
         return call_fallback(c, file, node, r.token, r.name, first_arg, nargs + 1, true)
     }
-    if calls_allocator(c, r) and !takes_call(c, file, r.token, c.named[r.name].decl, first_arg, nargs + 1, true) {
-        r.name = c.allocator_methods[u32(r.name) - u32(NameId.free)]
+    method := r.name
+    if method in NameId.free..=NameId.reset and is_value_type(type_of(c, r.value)) {
+        own := own_method(c, final_pointee(c, type_of(c, r.value)), method)
+        declared := c.named[method].decl
+        if own != .none and (declared == 0 or !takes_call(c, file, r.token, declared, first_arg, nargs + 1, true)) {
+            r.name = own
+        }
     }
     decl := c.named[if nargs == 1 then method_for(c, r.name, c.stack[first_arg + 1].operand) else r.name].decl
     need(c, decl, file, r.token)
     if d[decl].flags.runtime and !c.release_fast {
         check_growable_call(c, file, node, r.name, first_arg, nargs + 1)
     }
-    if d[decl].flags.runtime and !check_allocation(c, file, node, r.name, first_arg, nargs + 1) {
+    if r.name != method and !check_allocation(c, file, node, method, first_arg, nargs + 1) {
         return poison
     }
     if d[decl].flags.overloaded {
@@ -11665,7 +11693,8 @@ fn is_string(c: *Checker, o: Operand) -> bool {
         need_result(c, decl, file, r.token)
     }
     adjust_receiver(c, file, first_arg, d[decl].type)
-    return call_fn(c, file, node, r.token, decl, first_arg, nargs + 1)
+    result := call_fn(c, file, node, r.token, decl, first_arg, nargs + 1)
+    return if r.name != method and method == .restore then check_restored(c, result) else result
 }
 
 @noinline fn call_builtin(c: *Checker, file: u32, node: u32, callee: Operand, first_arg: int, nargs: int) -> Operand {
@@ -14350,8 +14379,8 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
     if member == NO_SLOT and dot_call_follows(c, file, token) {
         return dot_call(c, file, token, o)
     }
-    if member == NO_SLOT and is_allocator(c, type) and name in NameId.free..=NameId.array and c.files[file].tokens.kinds[token + 1] == .lparen and in_body(c) {
-        return allocator_call(c, file, token, o)
+    if member == NO_SLOT and own_method(c, type, name) != .none and c.files[file].tokens.kinds[token + 1] == .lparen and in_body(c) {
+        return add_receiver(c, o, token, name)
     }
     if is_promoted_bits(c, decl, member) {
         address := check_emit(c, .field, pointer_type(c, packed_holder(c, decl, member)), place_address(c, o), field_layout(c, decl, member))
@@ -20611,6 +20640,8 @@ fn quote_level(uses: *Uses, kind: NodeKind, level: u32) -> u32 {
     return if level != 0 then level - 1 else 0
 }
 
+$assert(u32(NameId.normalize) - u32(NameId.own_context) < 63)
+
 fn makes_fallback(c: *Checker, name: NameId) -> bool {
     if c.gens.len == 0 {
         return false
@@ -22484,7 +22515,7 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
         if math and kinds[at - 1] == .field {
             return true
         }
-        own := NameId(id) == .sort or kinds[at - 1] == .field and NameId(id) in NameId.push..=NameId.array
+        own := NameId(id) == .sort or kinds[at - 1] == .field and NameId(id) in NameId.push..=NameId.reset
         if callee == 0 and !math and !(NameId(id) in NameId.trailing_zeros..NameId.assert) and (own or c.named[id].guarded != 0 or c.gens_done < c.gens.len) {
             return true
         }
@@ -23570,7 +23601,7 @@ fn check_decl(c: *Checker, decl: u32) {
     assert(c.stack.len == base)
     close_frame(c, decl, &frame)
     d[decl].phase = if external then PHASE_CHECKED else PHASE_RESOLVED
-    if d[decl].flags.imported and d[decl].kind == DECL_FN and !external {
+    if (d[decl].flags.imported or d[decl].flags.runtime) and d[decl].kind == DECL_FN and !external {
         c.unchecked.push(decl)
     }
     if unsettled and c.nclaims == 0 {

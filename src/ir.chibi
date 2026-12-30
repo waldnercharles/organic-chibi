@@ -13,7 +13,8 @@ const TRAP_NIL := 8
 const TRAP_ASSERT := 9
 const TRAP_ALLOCATOR := 10
 const TRAP_MEMORY := 11
-const NTRAPS := 12
+const TRAP_MARK := 12
+const NTRAPS := 13
 
 const QUOTE_OPEN := 0
 const QUOTE_CONST := 1
