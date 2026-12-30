@@ -28,6 +28,8 @@ typedef enum
     TRAP_ALIGN,
     TRAP_NIL,
     TRAP_ASSERT,
+    TRAP_ALLOCATOR,
+    TRAP_MEMORY,
     NTRAPS,
 } TrapKind;
 
@@ -93,6 +95,7 @@ typedef struct
         u32 *b;
         int64_t len;
         int64_t cap;
+        void *allocator;
     } ops;
     GROWABLE(u32) extra;
     GROWABLE(IrSlot) slots;

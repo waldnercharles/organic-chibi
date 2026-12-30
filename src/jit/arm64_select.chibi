@@ -1235,10 +1235,10 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
     mov(&e.as, true, result(e, i, e.info[type]), ra)
 }
 
-@noinline fn check_nil(e: *Emit, i: u32, type: TypeId, a: u32) {
+@noinline fn check_nil(e: *Emit, i: u32, type: TypeId, a: u32, trap: u8) {
     ra := fetch(e, a, X16)
     if !e.c.release_fast {
-        trap_if_zero(e, ra, true, TRAP_NIL)
+        trap_if_zero(e, ra, true, trap)
     }
     if can_take_over(e, i, a) {
         take_over(e, a, i, e.info[type])

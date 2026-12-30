@@ -1,6 +1,6 @@
 # Allocators and the context
 
-Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, and section 9 the addresses in constants that allocators need.
+Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, section 9 the addresses in constants that allocators need, and section 10 the allocators.
 
 **Decided 2026-12-29 (owner): A, A and C.** "Agreed on all counts, except, I'd want 2c to be C. The user should have full control over what is in the context." So an array keeps a pointer to its allocator, an assignment to `context.allocator` lasts to the end of its block, and a program adds fields of its own to the context. The text below is the sheet as the owner read it, with Claude's recommendation of A for the third question.
 
@@ -179,12 +179,12 @@ Then the refactor: the compiler's own arena and its scratch arrays.
 ## 7. Not verified
 
 - Jai's behaviour comes from a community book.
-- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Of section 5 only point 1 is built in the compiler (section 8).
+- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Of section 5, points 1, 2, 4, 6 and 8 are built (sections 8 and 10), and of point 3 the C heap.
 - Cycles of the compiler with 32-byte arrays. Only its instructions were counted.
 
 ## 8. The context as built
 
-Built 2026-12-30: the context and the fields that a program adds to it. `allocator`, `temp` and the allocators of section 5 come next and will be fields of the same context. The form below is Claude's choice, for the owner to change.
+Built 2026-12-30: the context and the fields that a program adds to it. `allocator` followed the same day (section 10), and `temp` comes next. The form below is Claude's choice, for the owner to change.
 
 ```chibi
 struct Style { size: f32 = 16.0, bold: bool }
@@ -339,3 +339,110 @@ My first version looked at the numbers in memory instead and took each one that 
 - Compile-time code that frees C's memory twice can crash the compiler, as it would crash a program.
 
 **Found on the way.** Fuzzing with about two million changed programs, and 294,000 programs that apply every operator to every kind of constant, also found faults of the released compiler, all fixed: a constant struct lost the strings in its optional structs; a computed result was cut short when a pointer to one of its fields came first; and the compiler crashed on a function whose paths return `0` and an array, on `const $("f", i) := fn(x: int) => …`, on a packed struct that contains itself, and on a few others.
+
+## 10. Allocators as built
+
+Built 2026-12-30: the allocator in the context and in every list, its methods, and the C heap. `Arena`, the allocator that counts and `context.temp` come next. The names and rules are Claude's choice, for the owner to change.
+
+```chibi
+extern "printf" fn say(format: cstring, ..) -> i32
+
+struct Foe {
+    name: string = "bat",
+    hp: int = 10,
+    path: []f32,
+}
+
+struct Counted {
+    allocator: Allocator = .{ count },
+    blocks: int,
+    bytes: int,
+}
+
+fn count(a: *Allocator, old: ?[*]u8, had: u64, want: u64) -> ?[*]u8 {
+    c := bitcast(*Counted, a)
+    c.blocks += int(had == 0) - int(want == 0)
+    c.bytes += int(want) - int(had)
+    return c_heap.run(c_heap, old, had, want)
+}
+
+struct Level {
+    memory: Counted,
+    foes: [..]*Foe,
+}
+
+fn load_level(l: *Level) {
+    context.allocator = &l.memory.allocator
+    for i in 0..3 {
+        foe := context.allocator.new(Foe)
+        foe.path = context.allocator.alloc(f32, 16)
+        l.foes.push(foe)
+    }
+}
+
+fn leave_level(l: *Level) {
+    for foe in l.foes {
+        l.memory.allocator.free(foe)
+    }
+    l.foes.free()
+    _ = say("%lld blocks with %lld bytes are left\n", l.memory.blocks, l.memory.bytes)
+}
+
+level: Level
+load_level(&level)
+leave_level(&level)
+```
+
+This prints "3 blocks with 192 bytes are left": nothing freed the paths. `l.foes` was filled while the context held the level's allocator, so it took its memory from there, and `l.foes.free()` gave it back to the same one.
+
+**Names.** `Allocator` is the struct of section 5, `c_heap` is the C heap, and `context.allocator` starts as `c_heap`. A program's own declaration of one of these names comes first, as with `max`. The context has the field as soon as a program uses a list, `context` or `Allocator`. Other programs compile to what they were before.
+
+| Call | Result |
+|---|---|
+| `a.new(Foe)` | a `*Foe` with the type's defaults |
+| `a.new(Foe.{ .hp = 3 })` | a `*Foe` with that value |
+| `a.alloc(f32, n)` | a `[]f32` of n items with the type's defaults |
+| `a.alloc_undefined(f32, n)` | the same, but nothing is written to it |
+| `a.array(Foe)` | an empty `[..]Foe` that takes its memory from `a` |
+| `a.free(p)`, `a.free(items)` | gives back what `new` or `alloc` returned |
+
+A program may declare functions with these names too. `fn new(a: *Allocator, name: string) -> *Foe` makes `a.new("imp")` work, and `a.new(Foe)` still finds chibi's.
+
+**Lists.** A `[..]T` is 32 bytes. It takes the context's allocator when it first needs memory and stays with it, also after `xs.free()`. `xs.allocator = a` chooses another one while the list has no memory, and after that it stops the program: "a list with memory got another allocator". `xs.allocator` can be read, and is `nil` until the list has one.
+
+**No memory left.** An allocator returns `nil`, and the program stops with "out of memory: an allocator returned nil".
+
+**Large values.** `p.* = .{}`, `x = .{}` and `a.new(World)` now write the starting values where they belong. They used to build the value on the stack and copy it, so a struct of 12 MB ran out of stack.
+
+**Compile time.** Compile-time code uses the same names, and what its result leads to becomes constant data (section 9). An empty list in a constant starts like a new one when the program runs. It keeps an allocator that the code chose, unless that is the C heap.
+
+**Errors.**
+
+- `a.new(Node)`, where `Node` has a field `next: *Node`: "`Node` has no zero value because of its field `next`, so this needs a value".
+- `a.alloc(f32, -3)`: "`alloc` and `alloc_undefined` take a count of zero or more, not -3". A count that is negative when the program runs stops it there with "value out of range".
+- `a.free(xs)` with a list: "a `[..]int` gives its memory back itself, as in `xs.free()`".
+- `&xs.allocator`: "`&` can't point to a list's allocator, because a list may get another one only while it has no memory; copy it, or assign it to the list".
+- `context { allocator: int }`: "the context already has a field `allocator`, which says where new lists take their memory; give this one another name".
+- `Allocator` without a function: "`Allocator` has no zero value because of its field `run`, so this needs a value".
+
+**What it costs.** In ns for a function that builds a list of `u32`, sums it and frees it, before this step and after it (Ryzen 9900X, `--release-fast`). "Reserved" calls `xs.reserve(n)` first:
+
+| Numbers in the list | GCC | clang | `chibi run` |
+|---|---|---|---|
+| 4 | 8.9 → 9.8 | 8.1 → 9.5 | 17.1 → 20.3 |
+| 50 | 56.6 → 49.4 | 49.0 → 53.0 | 167 → 181 |
+| 400 | 185 → 173 | 170 → 177 | 976 → 1,002 |
+| 4, reserved | 8.7 → 10.2 | 7.9 → 9.6 | 18.2 → 21.5 |
+| 400, reserved | 130 → 124 | 191 → 142 | 951 → 910 |
+
+Growing or freeing goes through the allocator's pointer, at 1 to 2 ns a call. A push into memory that is there costs what it did. Compiling the compiler takes as many instructions as before.
+
+A loop that pushes to a list still reads number fields once ([vector-math.md](vector-math.md) section 11), except those that one of the program's allocator functions may write. chibi looks at what these functions do to find out.
+
+**What stays open.**
+
+- An empty list takes the allocator of whoever pushes first (section 6).
+- `p.* = .{ .hp = 3 }` and `a.new(World.{ .hp = 3 })` still build the value on the stack. For a very large struct write `w := a.new(World)` and then `w.hp = 3`.
+- When an allocator has no memory for a list, the message names the line in chibi's own list code, `<[..]T>:20`, and not the push that needed it. A debugger shows the caller.
+- `allocator` must be the first field of an allocator of your own, and nothing checks that. Copying the `Allocator` out of its struct breaks it, because its function then casts the wrong address.
+- If a program has a function named `run` that takes a `*Allocator`, `c_heap.run(…)` could mean either, and is an error. `(c_heap.run)(…)` calls the field.

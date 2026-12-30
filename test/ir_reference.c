@@ -1226,7 +1226,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             case IR_CHECK_NIL:
                 v = OPERAND(a);
                 if (v == 0) {
-                    fail = TRAP_NIL;
+                    fail = (int)b;
                 }
                 break;
             case IR_ASSERT:
@@ -1273,11 +1273,11 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                 }
 
                 void *p = (void *)(uintptr_t)OPERAND(list[1]);
-                if (name.len == 14 && memcmp(name.text, "[..].c_realloc", 14) == 0) {
+                if (name.len == 19 && memcmp(name.text, "Allocator.c_realloc", 19) == 0) {
                     v = (u64)(uintptr_t)realloc(p, (size_t)OPERAND(list[2]));
                 } else if (name.len == 11 && memcmp(name.text, "sort.malloc", 11) == 0) {
                     v = (u64)(uintptr_t)malloc((size_t)OPERAND(list[1]));
-                } else if ((name.len == 11 && memcmp(name.text, "[..].c_free", 11) == 0) ||
+                } else if ((name.len == 16 && memcmp(name.text, "Allocator.c_free", 16) == 0) ||
                            (name.len == 9 && memcmp(name.text, "sort.free", 9) == 0)) {
                     free(p);
                     v = 0;

@@ -1049,7 +1049,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 1030,
+    GRID_FUNCTIONS = 1044,
 };
 
 typedef struct
@@ -1936,6 +1936,15 @@ integer_name(u32 type)
 }
 
 static void
+put_start(FILE *out, const Checker *c, const char *prefix)
+{
+    if (c->context) {
+        fprintf(out, "\nconst uint8_t *start_%s(void)\n{\n", prefix);
+        fprintf(out, "    return (const uint8_t *)&chibi_%sdata + %u;\n}\n", prefix, c->decls.value[c->context + 1]);
+    }
+}
+
+static void
 put_wrappers(FILE *out, const Package *p, const char *prefix)
 {
     const Checker *c = &p->c;
@@ -1972,8 +1981,11 @@ add_package(Build *b, u32 k, const char *text, char tag, bool wrap)
         if (error) {
             fprintf(stderr, "c_source test: %s\n%s", error, text);
             ok = false;
-        } else if (wrap) {
-            put_wrappers(b->outs[k % b->jobs], &p, prefix);
+        } else {
+            put_start(b->outs[k % b->jobs], &p.c, prefix);
+            if (wrap) {
+                put_wrappers(b->outs[k % b->jobs], &p, prefix);
+            }
         }
     }
     release(&p);
@@ -2076,9 +2088,28 @@ takes_two_ints(const Checker *c, const IrFunc *fn)
            ret == TYPE_ID_I64;
 }
 
+typedef const uint8_t *START(void);
+
+static void
+fill_context(const Build *b, const Package *p, u32 k)
+{
+    const Checker *c = &p->c;
+    if (c->context) {
+        char name[64];
+        snprintf(name, sizeof name, "start_g%u_", k);
+        START *start = (START *)dlsym(b->library, name);
+        assert(start);
+
+        size_t size = check_type_size(c, c->decls.type[c->context + 1]);
+        assert(size <= sizeof CONTEXT);
+        memcpy(CONTEXT, start(), size);
+    }
+}
+
 static bool
 agree_on_grid(const Build *b, Package *p, u32 k, u32 *tested)
 {
+    fill_context(b, p, k);
     IrReference ref;
     ir_reference_init(&ref, &p->c);
     bool ok = true;

@@ -1525,10 +1525,10 @@ fn keep_or_copy(e: *Emit, i: u32, type: TypeId, a: u32, ra: u32) {
     keep_or_copy(e, i, type, a, ra)
 }
 
-@noinline fn check_nil(e: *Emit, i: u32, type: TypeId, a: u32) {
+@noinline fn check_nil(e: *Emit, i: u32, type: TypeId, a: u32, trap: u8) {
     ra := fetch(e, a, SCRATCH)
     if !e.c.release_fast {
-        trap_if_zero(e, ra, 1, TRAP_NIL)
+        trap_if_zero(e, ra, 1, trap)
     }
     keep_or_copy(e, i, type, a, ra)
 }

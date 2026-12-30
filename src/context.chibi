@@ -35,10 +35,16 @@ struct ContextChange {
 }
 
 @cold fn add_context(c: *Checker) {
+    if c.allocator == 0 {
+        add_allocators(c)
+    }
     file := add_own_file(c, CONTEXT_PATH, CONTEXT_PREFIX, CONTEXT_LINES[0..])
     c.context = u32(c.decls.len)
     declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
     c.decls[c.context].name = .context_type
+    for decl in c.context..u32(c.decls.len) {
+        c.decls[decl].flags.runtime = c.context_blocks.len == 1
+    }
 }
 
 fn block_of(c: *Checker, field: u32) -> u32 {
@@ -53,6 +59,10 @@ fn block_of(c: *Checker, field: u32) -> u32 {
 @cold fn report_twice(c: *Checker, decl: u32, field: u32, other: u32) {
     file := c.decls[decl].file
     home := c.decls[block_of(c, other)].file
+    if is_own_file(c, file) {
+        report(c, home, c.files[home].nodes.tokens[c.members[other].node], .context_allocator)
+        return
+    }
     origin := SetInput.{ .file = home, .token = c.files[home].nodes.tokens[c.members[other].node] }
     report_from(c, file, c.files[file].nodes.tokens[c.members[field].node], .context_twice, 0, 0, origin)
 }
@@ -112,18 +122,16 @@ fn fields_start(c: *Checker, decl: u32) -> bool {
     }
 
     c.stack.reserve(c.context_blocks.len + 1)
-    empty := true
     for decl in c.context_blocks {
         if c.decls[decl].member_count == 0 {
             continue
         }
         starts = fields_start(c, decl) and starts
-        empty = false
         c.nunnamed += 1
         c.scratch.push(Member.{ .type = c.decls[decl].type, .node = root, .value = MEMBER_NONE })
         push(c, token, OPERAND_MEMBER, u32(c.scratch.len) - 1)
     }
-    if !starts or empty {
+    if !starts {
         c.decls[c.context + 1].phase = PHASE_CHECKED
     }
 }
@@ -170,8 +178,7 @@ fn context_address(c: *Checker) -> u32 {
         return poison
     }
     if c.context == 0 {
-        report(c, file, token, .context_empty)
-        return poison
+        add_context(c)
     }
     if name == .context_type {
         return Operand.{ .type = .type, .ref = u32(c.decls[c.context].type) }
@@ -183,10 +190,6 @@ fn context_address(c: *Checker) -> u32 {
         return poison
     }
     need(c, c.context, file, token)
-    if c.decls[c.context].member_count == 0 and !c.decls[c.context].flags.incomplete {
-        report(c, file, token, .context_empty)
-        return poison
-    }
 
     start := c.context + 1
     need(c, start, file, token)

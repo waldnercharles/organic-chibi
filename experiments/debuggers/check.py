@@ -80,7 +80,7 @@ if debugger == "gdb":
     ]
     out = gdb("changes", ["break types.chibi:87", "run", "print context", "print context.pace"], "types.chibi")
     checks += [
-        ("a changed context shows its fields", rf"\$1 = \{{\{{depth = 5, pace = 1\.5\}}, \{{name = \{{ptr = {ADDR} \"ada.*, len = 3\}}\}}\}}\n\$2 = 1\.5\n", out),
+        ("a changed context shows its fields", rf"\$1 = \{{\{{depth = 5, pace = 1\.5\}}, \{{name = \{{ptr = {ADDR} \"ada.*, len = 3\}}\}}, \{{allocator = {ADDR}\}}\}}\n\$2 = 1\.5\n", out),
     ]
 else:
     out = lldb("run", ["breakpoint set --file debug.chibi --line 5", "run", "bt", "next", "next", "finish", "breakpoint delete -f", "continue"], [])

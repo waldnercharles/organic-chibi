@@ -11,7 +11,9 @@ const TRAP_BOUNDS := 6
 const TRAP_ALIGN := 7
 const TRAP_NIL := 8
 const TRAP_ASSERT := 9
-const NTRAPS := 10
+const TRAP_ALLOCATOR := 10
+const TRAP_MEMORY := 11
+const NTRAPS := 12
 
 const QUOTE_OPEN := 0
 const QUOTE_CONST := 1

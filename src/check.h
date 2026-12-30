@@ -790,6 +790,7 @@ typedef struct
     u32 *next;
     int64_t len;
     int64_t cap;
+    void *allocator;
 } Decls;
 
 typedef struct
@@ -806,6 +807,7 @@ typedef struct
     u32 *soa;
     int64_t len;
     int64_t cap;
+    void *allocator;
 } Types;
 
 typedef struct
@@ -876,6 +878,7 @@ typedef struct
         u32 *outer;
         int64_t len;
         int64_t cap;
+        void *allocator;
     } named;
     GROWABLE(u32) imports;
     GROWABLE(Member) members;
@@ -889,6 +892,7 @@ typedef struct
         u32 *token;
         int64_t len;
         int64_t cap;
+        void *allocator;
     } stack;
     GROWABLE(Unread) unread;
     u32 unread_done;
@@ -1021,6 +1025,10 @@ typedef struct
     bool context_lost;
     GROWABLE(ContextChange) contexts;
     bool changes_context;
+    u32 allocator;
+    u32 kept_allocator;
+    u32 allocator_methods[5];
+    GROWABLE(u32) taken;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

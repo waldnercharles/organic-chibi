@@ -122,7 +122,7 @@ struct Emit {
     branches: [..]Branch,
     arm_at: [..]u32,
     ranges: [..]Range,
-    traps: [10]u32,
+    traps: [NTRAPS]u32,
     sites: [..]TrapSite,
     divisions: u32,
     products: u32,
@@ -1886,7 +1886,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     check_align(e, i, type, a, b)
                 }
                 .check_nil => {
-                    check_nil(e, i, type, a)
+                    check_nil(e, i, type, a, u8(b))
                 }
                 .call => {
                     select_call(e, i, .call, type, a, b, n)

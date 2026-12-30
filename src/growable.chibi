@@ -18,18 +18,13 @@ enum ArrayHelper: u8 {
 }
 
 const GROWABLE_SOURCE := string.[
-    "extern \"realloc\" fn c_realloc(p: ?[*]u8, n: u64) -> ?[*]u8",
-    "extern \"free\" fn c_free(p: ?[*]u8)",
     "extern \"memmove\" fn c_memmove(to: ?[*]u8, from: ?[*]u8, n: u64) -> ?[*]u8",
-    "",
-    "fn reallocate(p: ?[*]u8, bytes: u64) -> [*]u8 {",
-    "    return c_realloc(p, if bytes != 0 then bytes else 1)!!",
-    "}",
     "",
     "struct Raw {",
     "    ptr: ?[*]u8,",
     "    len: i64,",
     "    cap: i64,",
+    "    allocator: ?*Allocator,",
     "}",
     "",
     "@cold fn grow(a: *Raw, need: i64, size: i64) {",
@@ -41,8 +36,10 @@ const GROWABLE_SOURCE := string.[
     "    if cap < least {",
     "        cap = least",
     "    }",
-    "    a.ptr = reallocate(a.ptr, u64(cap) * u64(size))",
+    "    from := a.allocator ?? context.allocator",
+    "    a.ptr = (from.run)(from, a.ptr, u64(a.cap) * u64(size), u64(cap) * u64(size))!!",
     "    a.cap = cap",
+    "    a.allocator = from",
     "}",
     "",
     "@inline fn push(xs: *[..]$T, v: T) {",
@@ -152,19 +149,30 @@ const GROWABLE_SOURCE := string.[
     "    return xs.ptr[at..end]",
     "}",
     "",
-    "fn literal(xs: *[..]$T, n: i64) {",
-    "    a := bitcast(*Raw, xs)",
-    "    a.ptr = reallocate(nil, u64(n) * u64(sizeof(T)))",
+    "fn allocate(a: *Raw, n: i64, size: i64) {",
+    "    from := context.allocator",
+    "    a.ptr = (from.run)(from, nil, 0, u64(n) * u64(size))!!",
     "    a.len = n",
     "    a.cap = n",
+    "    a.allocator = from",
     "}",
     "",
-    "fn free(xs: *[..]$T) {",
-    "    a := bitcast(*Raw, xs)",
-    "    c_free(a.ptr)",
+    "@inline fn literal(xs: *[..]$T, n: i64) {",
+    "    allocate(bitcast(*Raw, xs), n, sizeof(T))",
+    "}",
+    "",
+    "fn release(a: *Raw, size: i64) {",
+    "    if a.cap != 0 {",
+    "        from := a.allocator!!",
+    "        _ = (from.run)(from, a.ptr, u64(a.cap) * u64(size), 0)",
+    "    }",
     "    a.ptr = nil",
     "    a.len = 0",
     "    a.cap = 0",
+    "}",
+    "",
+    "@inline fn free(xs: *[..]$T) {",
+    "    release(bitcast(*Raw, xs), sizeof(T))",
     "}",
     "",
     "fn column_bytes(cap: i64, size: i64) -> u64 {",
@@ -172,17 +180,23 @@ const GROWABLE_SOURCE := string.[
     "    return if bytes < 4096 then bytes else bytes + 64",
     "}",
     "",
-    "fn soa_allocate(xs: *@soa [..]$T, cap: i64) {",
-    "    to: u64 = 0",
-    "    from: u64 = 0",
+    "fn soa_bytes($T: type, cap: i64) -> u64 {",
+    "    bytes: u64 = 0",
     "    $for f in meta.fields(T) {",
-    "        to += column_bytes(cap, sizeof($(f.type)))",
-    "        from += column_bytes(xs.cap, sizeof($(f.type)))",
+    "        bytes += column_bytes(cap, sizeof($(f.type)))",
     "    }",
+    "    return bytes",
+    "}",
+    "",
+    "fn soa_allocate(xs: *@soa [..]$T, cap: i64) {",
+    "    to := soa_bytes(T, cap)",
+    "    from := soa_bytes(T, xs.cap)",
+    "    had := from",
+    "    a := xs.allocator ?? context.allocator",
     "    columns := bitcast([*]?[*]u8, xs)",
     "    small := from < 131072",
     "    old := columns[0]",
-    "    block := reallocate(if small then nil else old, to)",
+    "    block := (if small then (a.run)(a, nil, 0, to) else (a.run)(a, old, had, to))!!",
     "    source := if small then old else block",
     "    $for k in 0..meta.fields(T).len {",
     "        size := sizeof($(meta.fields(T)[meta.fields(T).len - 1 - k].type))",
@@ -194,10 +208,11 @@ const GROWABLE_SOURCE := string.[
     "        }",
     "        columns[$(meta.fields(T).len - 1 - k)] = block + to",
     "    }",
-    "    if small {",
-    "        c_free(old)",
+    "    if small and had != 0 {",
+    "        _ = (a.run)(a, old, had, 0)",
     "    }",
     "    xs.cap = cap",
+    "    xs.allocator = a",
     "}",
     "",
     "@cold fn soa_grow(xs: *@soa [..]$T, need: i64) {",
@@ -380,13 +395,17 @@ const GROWABLE_SOURCE := string.[
     "    bitcast([*]?[*]u8, xs)[0] = nil",
     "    xs.len = 0",
     "    xs.cap = 0",
+    "    xs.allocator = nil",
     "    soa_allocate(xs, n)",
     "    xs.len = n",
     "}",
     "",
     "fn soa_free(xs: *@soa [..]$T) {",
     "    columns := bitcast([*]?[*]u8, xs)",
-    "    c_free(columns[0])",
+    "    if xs.cap != 0 {",
+    "        a := xs.allocator!!",
+    "        _ = (a.run)(a, columns[0], soa_bytes(T, xs.cap), 0)",
+    "    }",
     "    $for k in 0..meta.fields(T).len {",
     "        columns[$(k)] = nil",
     "    }",
@@ -425,11 +444,23 @@ fn top_name(c: *Checker, file: u32, s: u32) -> NameId {
     return node_name(c, file, root)
 }
 
+fn is_own_name(name: NameId) -> bool {
+    return name in NameId.own_context..=NameId.own_c_heap
+}
+
+fn hide_shared_names(tokens: Tokens, ntokens: u32) {
+    for k in 0..ntokens {
+        if tokens.kinds[k] == .ident and is_own_name(NameId(tokens.ids[k] - NOWN_NAMES)) {
+            tokens.ids[k] -= NOWN_NAMES
+        }
+    }
+}
+
 fn hide_own_names(c: *Checker, file: u32, ntokens: u32, prefix: string) {
     hidden := bitcast([*]u32, calloc(u64(c.names.count), sizeof(u32))!!)
     for s in 0..c.files[file].top_count {
         name := top_name(c, file, s)
-        if name != .none {
+        if name != .none and !is_own_name(name) {
             hidden[name] = u32(prefixed_name(c, prefix, name))
         }
     }
@@ -488,6 +519,7 @@ fn hide_package(tokens: Tokens, ntokens: u32, name: NameId) {
         .top_count = u32(p.top_count),
     }, 0)
     c.imports[file * NPACKAGES:NPACKAGES] = 0
+    hide_shared_names(tokens, u32(ntokens))
     hide_own_names(c, file, u32(ntokens), prefix)
     hide_package(tokens, u32(ntokens), .meta)
     grow_named(c)
@@ -495,11 +527,18 @@ fn hide_package(tokens: Tokens, ntokens: u32, name: NameId) {
     return file
 }
 
-fn link_runtime(c: *Checker, file: u32) {
-    d := &c.decls
-    for decl in 1..u32(d.len) {
-        d[decl].flags.runtime = d[decl].file == file
+@cold fn declare_own_file(c: *Checker, path: string, prefix: string, lines: []string) -> u32 {
+    file := add_own_file(c, path, prefix, lines)
+    first := u32(c.decls.len)
+    declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
+    for decl in first..u32(c.decls.len) {
+        c.decls[decl].flags.runtime = true
     }
+    return file
+}
+
+@cold fn add_runtime(c: *Checker) {
+    c.runtime_file = declare_own_file(c, GROWABLE_PATH, GROWABLE_PREFIX, GROWABLE_SOURCE[0..])
     for m in 0..NGROWABLE_METHODS {
         name := NameId(u32(NameId.push) + m)
         c.array_methods[m] = u32(prefixed_name(c, GROWABLE_PREFIX, name))
@@ -510,11 +549,8 @@ fn link_runtime(c: *Checker, file: u32) {
         c.array_helpers[ArrayHelper($(k))] = prefixed_name(c, GROWABLE_PREFIX, names_intern(c.names, bitcast([*]u8, text.ptr), u32(text.len)))
     }
     grow_named(c)
-}
 
-@cold fn add_runtime(c: *Checker) {
-    file := add_own_file(c, GROWABLE_PATH, GROWABLE_PREFIX, GROWABLE_SOURCE[0..])
-    c.runtime_file = file
-    declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
-    link_runtime(c, file)
+    if c.context == 0 {
+        add_context(c)
+    }
 }

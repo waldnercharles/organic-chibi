@@ -6,6 +6,7 @@
 #include "../../test/backend_programs.h"
 #include "../../test/ir_reference.h"
 
+#include <assert.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
@@ -590,6 +591,17 @@ catch_traps(void)
     sigaction(SIGBUS, &sa, NULL);
 }
 
+static void
+fill_context(const Program *p)
+{
+    const Checker *c = &p->c;
+    if (c->context) {
+        size_t size = check_type_size(c, c->decls.type[c->context + 1]);
+        assert(size <= sizeof CONTEXT);
+        memcpy(CONTEXT, p->n.data + c->decls.value[c->context + 1], size);
+    }
+}
+
 static int
 call_i2(I2 *f, int64_t a, int64_t b, int64_t *result)
 {
@@ -650,6 +662,7 @@ takes_two_ints(const Checker *c, const IrFunc *fn)
 static bool
 agree_on_grid(Program *p, const char *label, bool verbose)
 {
+    fill_context(p);
     IrReference ref;
     ir_reference_init(&ref, &p->c);
     bool ok = true;

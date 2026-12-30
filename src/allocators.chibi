@@ -1,0 +1,181 @@
+const ALLOCATORS_PATH := "<allocators>"
+const ALLOCATORS_PREFIX := "Allocator."
+const NALLOCATOR_METHODS := u32(NameId.array) - u32(NameId.free) + 1
+const NOWN_NAMES := u32(NameId.context) - u32(NameId.own_context)
+
+const ALLOCATORS_SOURCE := string.[
+    "extern \"realloc\" fn c_realloc(p: ?[*]u8, n: u64) -> ?[*]u8",
+    "extern \"free\" fn c_free(p: ?[*]u8)",
+    "",
+    "struct Allocator {",
+    "    run: fn(a: *Allocator, old: ?[*]u8, had: u64, want: u64) -> ?[*]u8,",
+    "}",
+    "",
+    "fn run_c_heap(a: *Allocator, old: ?[*]u8, had: u64, want: u64) -> ?[*]u8 {",
+    "    if want == 0 {",
+    "        c_free(old)",
+    "        return nil",
+    "    }",
+    "    return c_realloc(old, want)",
+    "}",
+    "",
+    "const c_heap_allocator: Allocator = .{ run_c_heap }",
+    "const c_heap := &c_heap_allocator",
+    "",
+    "context {",
+    "    allocator: *Allocator = c_heap,",
+    "}",
+    "",
+    "fn new(a: *Allocator, $T: type) -> *T {",
+    "    p := bitcast(*T, (a.run)(a, nil, 0, sizeof(T))!!)",
+    "    p.* = .{}",
+    "    return p",
+    "}",
+    "",
+    "fn new(a: *Allocator, value: $T) -> *T {",
+    "    p := bitcast(*T, (a.run)(a, nil, 0, sizeof(T))!!)",
+    "    p.* = value",
+    "    return p",
+    "}",
+    "",
+    "fn alloc_undefined(a: *Allocator, $T: type, n: i64) -> []T {",
+    "    if n == 0 {",
+    "        none: []T",
+    "        return none",
+    "    }",
+    "    return bitcast([*]T, (a.run)(a, nil, 0, u64(n) * sizeof(T))!!)[0..n]",
+    "}",
+    "",
+    "fn alloc(a: *Allocator, $T: type, n: i64) -> []T {",
+    "    items := a.alloc_undefined(T, n)",
+    "    for &x in items {",
+    "        x.* = .{}",
+    "    }",
+    "    return items",
+    "}",
+    "",
+    "fn array(a: *Allocator, $T: type) -> [..]T {",
+    "    items: [..]T",
+    "    items.allocator = a",
+    "    return items",
+    "}",
+    "",
+    "fn free(a: *Allocator, p: *$T) {",
+    "    _ = (a.run)(a, bitcast([*]u8, p), sizeof(T), 0)",
+    "}",
+    "",
+    "fn free(a: *Allocator, items: []$T) {",
+    "    if items.len != 0 {",
+    "        _ = (a.run)(a, bitcast([*]u8, items.ptr), u64(items.len) * sizeof(T), 0)",
+    "    }",
+    "}",
+]
+
+@cold fn add_allocators(c: *Checker) {
+    _ = declare_own_file(c, ALLOCATORS_PATH, ALLOCATORS_PREFIX, ALLOCATORS_SOURCE[0..])
+    d := &c.decls
+    c.allocator = c.named[NameId.own_allocator].decl
+    c.kept_allocator = optional_type(c, pointer_type(c, d[c.allocator].type))
+    for id in u32(NameId.own_allocator)..=u32(NameId.own_c_heap) {
+        d[c.named[id].decl].name = NameId(id + NOWN_NAMES)
+    }
+    for k in 0..NALLOCATOR_METHODS {
+        c.allocator_methods[k] = prefixed_name(c, ALLOCATORS_PREFIX, NameId(u32(NameId.free) + k))
+    }
+    grow_named(c)
+}
+
+fn is_own_file(c: *Checker, file: u32) -> bool {
+    return file != 0 and file in .{c.runtime_file, c.decls[c.allocator].file}
+}
+
+fn is_allocator(c: *Checker, type: TypeId) -> bool {
+    return c.allocator != 0 and is_struct(c, type) and c.types[type].arg0 == c.allocator
+}
+
+fn is_list_allocator(c: *Checker, type: TypeId, address: u32) -> bool {
+    if c.allocator == 0 or type != c.kept_allocator or address & IR_CONST != 0 {
+        return false
+    }
+    op := c.body.code.ops[c.body.first + address]
+    return op.kind == .field and op.a & IR_CONST == 0 and is_growable(c, pointed_type(c, op.a))
+}
+
+@cold fn check_no_memory(c: *Checker, node: u32, address: u32) -> u32 {
+    op := c.body.code.ops[c.body.first + address]
+    c.body.code.ops[c.body.first + address] = .{ .kind = .nop }
+
+    type := pointed_type(c, op.a)
+    list := hold_address(c, node, type, op.a)
+    cap := growable_count(c, value_of(load_local(c, list)), type, 1)
+    emit(c, .assert, .none, check_emit(c, .eq, .i64, cap, ir_const(c, .i64, 0)), TRAP_ALLOCATOR)
+    return check_emit(c, .field, op.type, value_of(load_local(c, list)), op.b)
+}
+
+@cold fn allocator_call(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
+    name := u32(c.files[file].tokens.ids[token]) - u32(NameId.free)
+    return add_receiver(c, o, token, c.allocator_methods[name])
+}
+
+fn calls_allocator(c: *Checker, r: Receiver) -> bool {
+    type := type_of(c, r.value)
+    return r.name in NameId.free..=NameId.array and is_value_type(type) and is_allocator(c, final_pointee(c, type))
+}
+
+@cold fn check_allocation(c: *Checker, file: u32, node: u32, name: NameId, first_arg: int, nargs: int) -> bool {
+    method: u32 = 0
+    while method < NALLOCATOR_METHODS and c.allocator_methods[method] != name {
+        method += 1
+    }
+    which := NameId(u32(NameId.free) + method)
+    if method == NALLOCATOR_METHODS or nargs < 2 {
+        return true
+    }
+
+    x := c.stack[first_arg + 1]
+    if which == .free {
+        type := type_of(c, x.operand)
+        listed := is_value_type(type) and is_growable(c, type)
+        if listed {
+            report(c, file, x.token, .list_freed, 0, u32(type))
+        }
+        return !listed
+    }
+    if x.operand.type != .type {
+        return true
+    }
+
+    elem := TypeId(x.operand.ref)
+    claim_elem(c, elem, file, x.token)
+    if which in .{.new, .alloc} and !can_zero(c, file, x.token, elem) {
+        return false
+    }
+    if !(which in .{.alloc, .alloc_undefined}) or nargs != 3 {
+        return true
+    }
+    if !hold_count(c, file, node, first_arg + 2, elem, .negative_alloc) {
+        return false
+    }
+    if c.stack[first_arg + 2].operand.type == OPERAND_LOCAL and !c.release_fast and !is_own_file(c, file) {
+        emit(c, .assert, .none, check_emit(c, .ge, .i64, count_value(c, first_arg + 2), ir_const(c, .i64, 0)), TRAP_RANGE)
+    }
+    reload_count(c, first_arg + 2)
+    return true
+}
+
+fn has_own_method(c: *Checker, type: TypeId, name: NameId) -> bool {
+    return is_growable(c, type) and name in NameId.push..=NameId.free or is_allocator(c, type) and name in NameId.free..=NameId.array
+}
+
+fn print_signature(out: *Writer, c: *Checker, decl: u32) {
+    f := c.files[c.decls[decl].file]
+    from := u64(f.tokens.starts[f.nodes.tokens[c.decls[decl].root]])
+    while f.src[from - 1] != '\n' {
+        from -= 1
+    }
+    to := from
+    while f.src[to] != '{' {
+        to += 1
+    }
+    write_bytes(out, f.src + from, to - 1 - from)
+}

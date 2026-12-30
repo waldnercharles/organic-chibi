@@ -16,7 +16,7 @@ typedef uint64_t u64;
 #define NORETURN __attribute__((noreturn))
 #define RETURNS_NONNULL __attribute__((returns_nonnull))
 
-#define GROWABLE(T) struct { T *ptr; int64_t len; int64_t cap; }
+#define GROWABLE(T) struct { T *ptr; int64_t len; int64_t cap; void *allocator; }
 
 #define LIKELY(x) __builtin_expect(!!(x), 1)
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)

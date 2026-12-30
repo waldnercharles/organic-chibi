@@ -515,7 +515,7 @@ fn eval_slot_size(c: *Checker, type: TypeId) -> u64 {
 
 fn eval_notes_cast(c: *Checker, f: *EvalFunc, type: TypeId) -> bool {
     pointer := present_type(c, type)
-    if !is_pointer(c, pointer) or c.decls[f.decl].flags.runtime {
+    if !is_pointer(c, pointer) or c.decls[f.decl].flags.runtime and c.decls[f.decl].file == c.runtime_file {
         return false
     }
     return c.types[c.types[pointer].arg0].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL, TYPE_SLICE, TYPE_ARRAY, TYPE_STRUCT, TYPE_FN}
@@ -622,7 +622,8 @@ fn eval_token(f: *EvalFunc, i: u32) -> u32 {
 
 fn eval_fail(e: *Evaluator, f: *EvalFunc, i: u32, failure: u32) -> u32 {
     if e.failure == 0 {
-        e.failure = failure
+        nil_checked := failure == TRAP_NIL and f.code.ops[f.first + i].kind == .check_nil
+        e.failure = if nil_checked then f.code.ops[f.first + i].b else failure
         e.fail_decl = f.decl
         e.fail_at = eval_token(f, i)
         e.fail_depth = e.depth
@@ -2953,6 +2954,12 @@ fn eval_clear_word(e: *Evaluator, at: u64) {
     e.clears.push(EvalWord.{ e.marked, u32(at - e.marked_at) })
 }
 
+fn eval_is_c_heap(e: *Evaluator, word: u64) -> bool {
+    c := e.c
+    heap := c.decls[c.named[NameId.own_c_heap].decl]
+    return heap.phase >= PHASE_RESOLVED and word == bitcast(u64, e.memory) + (exact_bits(&c.exacts, heap.value) & 0xFFFFFFFF)
+}
+
 @cold fn eval_mark_growable(e: *Evaluator, type: TypeId, at: u64) -> bool {
     c := e.c
     decl := c.types[type].arg0
@@ -2961,14 +2968,19 @@ fn eval_clear_word(e: *Evaluator, at: u64) {
     if e.cast and eval_owned(e, bitcast(*u64, at).*, 0) == EVAL_NONE {
         return true
     }
-    if bitcast(*u64, at + check_field_offset(c, field_layout(c, decl, end - 2))).* != 0 {
+    if bitcast(*u64, at + check_field_offset(c, field_layout(c, decl, end - 3))).* != 0 {
         report(c, e.keep_file, e.keep_token, .eval_growable, 0, u32(type))
         return false
     }
-    for k in first..end {
+    for k in first..end - 1 {
         eval_clear_word(e, at + check_field_offset(c, field_layout(c, decl, k)))
     }
-    return true
+    kept := at + check_field_offset(c, field_layout(c, decl, end - 1))
+    if eval_is_c_heap(e, bitcast(*u64, kept).*) {
+        eval_clear_word(e, kept)
+        return true
+    }
+    return eval_mark_value(e, c.kept_allocator, kept)
 }
 
 fn eval_names_fn(c: *Checker, word: u64) -> bool {

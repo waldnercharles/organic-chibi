@@ -117,10 +117,11 @@ const put_target_guards_macros: [5]string = .[
     "__linux__", "__APPLE__", "_WIN32", "__aarch64__", "__x86_64__",
 ]
 
-const c_source_runtime_texts: [10]?[*]u8 = .[
+const c_source_runtime_texts: [NTRAPS]?[*]u8 = .[
     nil, "integer overflow", "division by zero", "shift count out of range", "value out of range",
     "unreachable code reached", "index out of bounds", "misaligned pointer", "unexpected nil",
-    "assertion failed",
+    "assertion failed", "a list with memory got another allocator",
+    "out of memory: an allocator returned nil",
 ]
 
 fn write_c_prelude(out: *Writer) {
@@ -385,7 +386,7 @@ fn put_hex_float(out: *Writer, d: f64, suffix: string) {
 
 fn put_name(s: *Source, decl: u32) {
     flags := s.c.decls[decl].flags
-    if flags.tuple or flags.optional or flags.soa or flags.instance or flags.member or flags.layout or flags.growable or flags.runtime or flags.imported or s.c.decls[decl].name == .none {
+    if flags.tuple or flags.optional or flags.soa or flags.instance or flags.member or flags.layout or flags.growable or flags.runtime or flags.imported or s.c.decls[decl].name == .none or decl == s.c.context {
         write(s.out, "chibi_")
         write(s.out, s.prefix)
         write(s.out, if flags.tuple then "tuple_" else if flags.optional then "optional_" else if (flags.instance or flags.member or flags.layout or flags.runtime) and s.c.decls[decl].kind == DECL_FN then "fn_" else "type_")
@@ -1814,7 +1815,7 @@ fn put_instruction(s: *Source, i: u32) {
         }
         .check_nil => {
             if !c.release_fast {
-                put_line(s, "if (!%o) %T;", u64(a), TRAP_NIL)
+                put_line(s, "if (!%o) %T;", u64(a), b)
             }
             put_line(s, "v%u = %o;", u64(i), u64(a))
         }
@@ -2510,7 +2511,7 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
         }
     }
     for decl in 1..u32(d.len) {
-        if d[decl].name == .none {
+        if d[decl].name == .none or decl == c.context {
             continue
         }
         flags := d[decl].flags

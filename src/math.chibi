@@ -37,7 +37,7 @@ const MINUS_ZERO_64 := 0x8000000000000000
 const LANES_TURNED := 1 | 2 << 2 | 0 << 4 | 3 << 6
 
 fn is_fallback_name(name: NameId) -> bool {
-    return name in NameId.context..=NameId.normalize
+    return name in NameId.own_context..=NameId.normalize
 }
 
 fn is_fallback_fn(name: NameId) -> bool {
@@ -64,8 +64,14 @@ fn is_c_math(c: *Checker, decl: u32) -> bool {
     if name == .sort {
         return fn_operand(c, file, node, token, sort_decl(c))
     }
-    if name in .{.context, .context_type} {
+    if name in .{.own_context, .context, .context_type} {
         return resolve_context(c, file, node, token, name)
+    }
+    if name in .{.allocator_type, .c_heap} {
+        if c.allocator == 0 {
+            add_allocators(c)
+        }
+        return resolve_decl(c, file, node, token, c.named[u32(name) - NOWN_NAMES].decl)
     }
     if !is_math(name) {
         status: u32 = undefined

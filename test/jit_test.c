@@ -86,6 +86,25 @@ check_text(Program *p, const char *text, bool release_fast, bool entry)
     return check_text_for(p, IMPROVED, text, release_fast, entry);
 }
 
+static _Alignas(16) uint8_t CONTEXT[1024];
+
+static void *
+start_context(const Program *p)
+{
+    return p->n.data + p->c.decls.value[p->c.context + 1];
+}
+
+static void
+fill_context(const Program *p)
+{
+    const Checker *c = &p->c;
+    if (c->context) {
+        size_t size = check_type_size(c, c->decls.type[c->context + 1]);
+        assert(size <= sizeof CONTEXT);
+        memcpy(CONTEXT, start_context(p), size);
+    }
+}
+
 static bool
 compile_program(Program *p)
 {
@@ -93,6 +112,7 @@ compile_program(Program *p)
         fprintf(stderr, "jit test: %s\n", p->n.error);
         return false;
     }
+    fill_context(p);
     return true;
 }
 
@@ -129,7 +149,6 @@ fn(Program *p, const char *name)
     return native_entry(&p->n, decl_named(p, name));
 }
 
-static _Alignas(16) uint8_t CONTEXT[1024];
 static u32 lost_contexts;
 
 static void
@@ -785,8 +804,8 @@ TEST_CASE(splits_every_local)
     for (u32 k = 0; k < NBACKEND_PROGRAMS; k++) {
         Program p, written;
         REQUIRE(check_text_for(&p, SPLIT_ALL, BACKEND_PROGRAMS[k], false, false));
-        p.c.changes_context |= p.c.context == 0;
-        REQUIRE(jit_compile(&p.n, &p.c, CONVENTION_HOST, 0));
+        p.c.changes_context = true;
+        REQUIRE(compile_program(&p));
         REQUIRE(check_text_for(&written, AS_WRITTEN, BACKEND_PROGRAMS[k], false, false));
 
         IrReference ref;
@@ -901,6 +920,28 @@ TEST_CASE(slot_weights)
             }
             release_text(&p);
         }
+    }
+    return true;
+}
+
+TEST_CASE(notes_taken_functions)
+{
+    for (u32 k = 0; k < NBACKEND_PROGRAMS; k++) {
+        Program p;
+        REQUIRE(check_text_for(&p, AS_WRITTEN, BACKEND_PROGRAMS[k], false, false));
+        const Checker *c = &p.c;
+        bool *taken = calloc(c->decls.len, sizeof *taken);
+        for (int64_t i = 0; i < c->taken.len; i++) {
+            taken[c->taken.ptr[i]] = true;
+        }
+
+        bool ok = true;
+        for (int64_t i = 0; i < c->ir.code.ops.len; i++) {
+            ok &= c->ir.code.ops.kind[i] != IR_FUNCTION || taken[c->ir.code.ops.b[i]];
+        }
+        free(taken);
+        release_text(&p);
+        REQUIRE(ok);
     }
     return true;
 }
@@ -4593,12 +4634,6 @@ c_tap(void *context, int64_t x)
     return x + 100;
 }
 
-static void *
-start_context(const Program *p)
-{
-    return p->n.data + p->c.decls.value[p->c.context + 1];
-}
-
 static bool
 sorts(Program *p, int64_t x)
 {
@@ -7499,9 +7534,9 @@ static const CallCase COMPILE_TIME_CASES[] = {
     { "ct47", 1, 4, 442, 0 },
     { "ct47", 999, 6990, 19192, 0 },
     { "ct47", -7, -52, 98, 0 },
-    { "ct48", 1, 4, 801, 0 },
-    { "ct48", 999, 6990, 27744, 0 },
-    { "ct48", -7, -52, 588, 0 },
+    { "ct48", 1, 4, 809, 0 },
+    { "ct48", 999, 6990, 27752, 0 },
+    { "ct48", -7, -52, 596, 0 },
     { "ct49", 1, 4, 1457, 0 },
     { "ct49", 999, 6990, 108238, 0 },
     { "ct49", -7, -52, 643, 0 },
@@ -9496,6 +9531,78 @@ TEST_CASE(constant_addresses)
     return true;
 }
 
+static const char *const OWN_ALLOCATORS_NAMES[] = {
+    "al0", "al1", "al2", "al3", "al4", "al5", "al6", "al7", "al8", "al9", "al10", "al11", "al12", "al13",
+};
+
+static const CallCase OWN_ALLOCATORS_CASES[] = {
+    { "al0", 3, 2, 3703260, 0 },
+    { "al1", 3, 2, 678785, 0 },
+    { "al2", 3, 2, 9763804627, 0 },
+    { "al3", 3, 2, 94, 0 },
+    { "al4", 3, 2, 15214368668, 0 },
+    { "al5", 3, 2, 379458819888, 0 },
+    { "al6", 3, 2, 20109168843780, 0 },
+    { "al7", 3, 2, 16808293260985782, 0 },
+    { "al8", 3, 2, 2401116, 0 },
+    { "al9", 3, 2, 3735737677, 0 },
+    { "al10", 3, 2, 3346676308802409762, 0 },
+    { "al11", 3, 2, 176298626, 0 },
+    { "al12", 3, 2, 2866821, 0 },
+    { "al13", 3, 2, 3610162762, 0 },
+    { "al0", 2, 3, 683472316, 0 },
+    { "al1", 2, 3, 3176240, 0 },
+    { "al2", 2, 3, 7988528247, 0 },
+    { "al3", 2, 3, 63, 0 },
+    { "al4", 2, 3, 471674093542, 0 },
+    { "al5", 2, 3, 12241667435, 0 },
+    { "al6", 2, 3, 20106762988929, 0 },
+    { "al7", 2, 3, 435577792674632662, 0 },
+    { "al8", 2, 3, 14750992, 0 },
+    { "al9", 2, 3, 181999109, 0 },
+    { "al10", 2, 3, -3007015863188841783, 0 },
+    { "al11", 2, 3, 72957492, 0 },
+    { "al12", 2, 3, 61693, 0 },
+    { "al13", 2, 3, 88777188, 0 },
+    { "al0", 4, 1, 136751850, 0 },
+    { "al1", 4, 1, 127012, 0 },
+    { "al2", 4, 1, 897136267, 0 },
+    { "al3", 4, 1, 125, 0 },
+    { "al4", 4, 1, 490756042, 0 },
+    { "al5", 4, 1, 0, 0 },
+    { "al6", 4, 1, 20111799799427, 0 },
+    { "al7", 4, 1, 12621, 0 },
+    { "al8", 4, 1, 1762178, 0 },
+    { "al9", 4, 1, 58882900431, 0 },
+    { "al10", 4, 1, 271920061568675978, 0 },
+    { "al11", 4, 1, 3379899757, 0 },
+    { "al12", 4, 1, 118394366, 0 },
+    { "al13", 4, 1, 138510722273, 0 },
+    { "al1", 14, 0, 0, TRAP_MEMORY },
+    { "al1", -1, 0, 0, TRAP_RANGE },
+    { "al2", 1, -1, 0, TRAP_RANGE },
+    { "al3", 1, 2, 0, TRAP_ALLOCATOR },
+};
+
+TEST_CASE(own_allocators)
+{
+    Program p;
+    REQUIRE(build(&p, OWN_ALLOCATORS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof OWN_ALLOCATORS_CASES / sizeof OWN_ALLOCATORS_CASES[0]; i++) {
+        const CallCase t = OWN_ALLOCATORS_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, OWN_ALLOCATORS_NAMES, sizeof OWN_ALLOCATORS_NAMES / sizeof OWN_ALLOCATORS_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -10266,6 +10373,7 @@ TEST_SUITE(jit_tests)
     catch_traps();
     RUN_TEST_CASE(splits_every_local);
     RUN_TEST_CASE(slot_weights);
+    RUN_TEST_CASE(notes_taken_functions);
     RUN_TEST_CASE(hidden_context);
     RUN_TEST_CASE(calls_into_c);
     RUN_TEST_CASE(optional_c_calls);
@@ -10363,6 +10471,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(folded_addresses);
     RUN_TEST_CASE(overlapping_copies);
     RUN_TEST_CASE(split_locals);
+    RUN_TEST_CASE(own_allocators);
     RUN_TEST_CASE(constant_addresses);
     RUN_TEST_CASE(context_changes);
     RUN_TEST_CASE(loop_vectors);
