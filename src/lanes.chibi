@@ -104,7 +104,7 @@ fn lanes_of(c: *Checker, type: TypeId) -> Lanes {
             return Lanes.{}
         }
     }
-    return Lanes.{ .elem = elem, .count = count }
+    return Lanes.{ elem, count }
 }
 
 fn component_code(letter: u8) -> u32 {
@@ -270,7 +270,7 @@ fn exact_count(c: *Checker, count: u64) -> Operand {
     start := check_emit(c, .loop, .none, c.body.depth)
     c.body.depth += 1
     emit(c, .if, .none, check_emit(c, .lt, .i64, value_of(load_local(c, index)), operand_ir(c, held(c, count))))
-    return CountLoop.{ .index = index, .start = start }
+    return CountLoop.{ index, start }
 }
 
 fn close_count(c: *Checker, loop: CountLoop) {

@@ -1392,7 +1392,7 @@ fn set_line(h: *Hoist, token: u32) {
 
 fn add_op(h: *Hoist, kind: IrKind, type: TypeId = .none, a: u32 = 0, b: u32 = 0) -> u32 {
     i := h.count
-    h.to[i] = IrOp.{ .kind = kind, .type = type, .a = a, .b = b }
+    h.to[i] = IrOp.{ kind, type, a, b }
     h.count = i + 1
     return i
 }

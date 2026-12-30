@@ -1268,7 +1268,7 @@ fn list_u64(c: *Checker, at: u32) -> u64 {
 
 fn push(c: *Checker, token: u32, type: TypeId, ref: u32) {
     assert(type != .none or ref == 0)
-    c.stack.push_reserved(StackItem.{ .operand = Operand.{ .type = type, .ref = ref }, .token = token })
+    c.stack.push_reserved(StackItem.{ .operand = Operand.{ type, ref }, .token = token })
 }
 
 fn push_operand(c: *Checker, token: u32, o: Operand) {
@@ -2040,7 +2040,7 @@ fn widens(c: *Checker, from: TypeId, to: TypeId) -> bool {
 fn check_emit(c: *Checker, kind: IrKind, type: TypeId = .none, a: u32 = 0, b: u32 = 0) -> u32 {
     code := c.body.code
     i := u32(code.ops.len)
-    code.ops.push(IrOp.{ .kind = kind, .type = type, .a = a, .b = b })
+    code.ops.push(IrOp.{ kind, type, a, b })
     return i - c.body.first
 }
 
@@ -2067,7 +2067,7 @@ fn mark_line(c: *Checker, token: u32) {
         return
     }
 
-    code.lines.push(IrLine.{ .end = end, .token = token })
+    code.lines.push(IrLine.{ end, token })
     b.marked = end
 }
 
@@ -2083,7 +2083,7 @@ fn ir_const_64(c: *Checker, type: TypeId, bits: u64) -> u32 {
     assert(!check_is_int128(type))
     code := c.body.code
     k := u32(code.consts.len)
-    code.consts.push(IrConst.{ .bits = bits, .type = type })
+    code.consts.push(IrConst.{ bits, type })
     return IR_CONST | (k - c.body.first_const)
 }
 
@@ -2243,7 +2243,7 @@ fn operand_ir(c: *Checker, o: Operand) -> u32 {
 
 fn make_pair(c: *Checker, type: TypeId, first: u32, second: u32) -> Operand {
     k := u32(c.pairs.len)
-    c.pairs.push(Pair.{ .first = first, .second = second })
+    c.pairs.push(Pair.{ first, second })
     return Operand.{ .type = type, .ref = REF_VALUE | k }
 }
 
@@ -2832,7 +2832,7 @@ fn ended_since(c: *Checker, key: u32, mark: u32) -> bool {
         if fact != key {
             end_path(c, join, first, key, k, again)
         } else {
-            c.paths.push(PathFact.{ .fact = fact, .join = join })
+            c.paths.push(PathFact.{ fact, join })
         }
     }
 
@@ -5500,7 +5500,7 @@ fn whole_type(c: *Checker, o: Operand) -> TypeId {
     while top > 0 and u32(c.stack[top - 1].operand.type) < OPERAND_MARKER and follows_operator(c, first) {
         type := whole_type(c, c.stack[top - 1].operand)
         if type != .none {
-            return Beside.{ .type = type, .top = top }
+            return Beside.{ type, top }
         }
         top -= 1
         first = c.stack[top].token
@@ -14103,7 +14103,7 @@ export fn check_member_offset(c: *Checker, decl: u32, member: u32) -> u64 {
 }
 
 fn new_bit_place(c: *Checker, container: Operand, packed: TypeId, offset: u32, field: TypeId) -> Operand {
-    c.bit_places.push(BitPlace.{ .container = container, .packed = packed, .offset = offset, .field = field })
+    c.bit_places.push(BitPlace.{ container, packed, offset, field })
     return Operand.{ .type = OPERAND_BITS, .ref = u32(c.bit_places.len) - 1 }
 }
 
@@ -15310,6 +15310,59 @@ struct Given {
     return Given.{ .state = if covered then .all else .part, .token = at }
 }
 
+fn named_place(c: *Checker, file: u32, token: u32, decl: u32) -> u32 {
+    kinds := c.files[file].tokens.kinds
+    if kinds[token] != .ident {
+        return NO_SLOT
+    }
+    before := kinds[token - 1]
+    after := kinds[token + 1]
+    if (before != .lbrace and before != .comma) or (after != .comma and after != .rbrace) {
+        return NO_SLOT
+    }
+
+    member := find_member(c, decl, NameId(c.files[file].tokens.ids[token]))
+    place := member - c.decls[decl].members
+    return if member != NO_SLOT and place < c.decls[decl].member_count then place else NO_SLOT
+}
+
+@cold fn traded_place(c: *Checker, file: u32, m: int, decl: u32) -> u32 {
+    first := c.decls[decl].members
+    count := c.decls[decl].member_count
+    fields := c.members[first..first + count]
+    traded: u32 = NO_SLOT
+    for start in 0..count {
+        k := start
+        while k < count and c.named[fields[k].name].bound == 0 {
+            c.named[fields[k].name].bound = start + 1
+            place := named_place(c, file, c.stack[m + 1 + int(k)].token, decl)
+            k = if place == k then NO_SLOT else place
+        }
+        if k < count and c.named[fields[k].name].bound == start + 1 {
+            traded = k
+            break
+        }
+    }
+    for f in fields {
+        c.named[f.name].bound = 0
+    }
+    return traded
+}
+
+fn keeps_names(c: *Checker, file: u32, m: int, decl: u32) -> bool {
+    misplaced := false
+    for k in m + 1..c.stack.len {
+        place := named_place(c, file, c.stack[k].token, decl)
+        misplaced = misplaced or place != NO_SLOT and int(place) != k - m - 1
+    }
+    traded := if misplaced then traded_place(c, file, m, decl) else NO_SLOT
+    if traded == NO_SLOT {
+        return true
+    }
+    report(c, file, c.stack[m + 1 + int(traded)].token, .misplaced_name, u32(c.members[c.decls[decl].members + traded].name))
+    return false
+}
+
 fn literal_fields(c: *Checker, file: u32, m: int, type: TypeId, token: u32, items: *u32) -> bool {
     decl := c.types[type].arg0
     first := c.decls[decl].members
@@ -15363,6 +15416,9 @@ fn literal_fields(c: *Checker, file: u32, m: int, type: TypeId, token: u32, item
         list := c.files[file].tokens.kinds[token] == .comma
         report_follow_up(c, file, token, if list then DiagnosticKind.value_count else DiagnosticKind.field_count, count, given, has_failed_part(c, type))
         return false
+    }
+    if ok and named == 0 and given != 0 {
+        return keeps_names(c, file, m, decl)
     }
     if !ok or given >= count {
         return ok
@@ -24034,7 +24090,7 @@ fn hold_gen(c: *Checker, gen: u32) {
 }
 
 fn hold_import(c: *Checker, file: u32, token: u32, guard: u32) {
-    c.held_imports.push(HeldImport.{ .file = file, .token = token, .guard = guard })
+    c.held_imports.push(HeldImport.{ file, token, guard })
     hold_gen(c, branch_gen(c, guard))
 }
 

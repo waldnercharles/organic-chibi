@@ -1031,7 +1031,7 @@ fn c_lex(r: *CReader, n: u64) {
 }
 
 fn c_type(r: *CReader, kind: u8, arg0: u32, arg1: u32, flags: u8) -> u32 {
-    r.types.push(CType.{ .kind = kind, .flags = flags, .arg0 = arg0, .arg1 = arg1 })
+    r.types.push(CType.{ arg0, arg1, kind, flags })
     return u32(r.types.len) - 1
 }
 
@@ -6962,7 +6962,7 @@ fn c_find_uses(c: *Checker, heads: [*]u32) -> [..]CNameUse {
 fn c_pick(parts: []CPart, picks: *[..]CPick, part: u32, item: u32) {
     if parts[part].chosen[item] == 0 {
         parts[part].chosen[item] = 1
-        picks.push(CPick.{ .part = part, .item = item })
+        picks.push(CPick.{ part, item })
     }
 }
 

@@ -1381,7 +1381,7 @@ fn eval_push_entry(c: *Checker, node: u32, value: Operand) -> u32 {
     if c.code_entries.len + c.code_stack.len >= CODE_LIMIT {
         return EVAL_MEMORY
     }
-    c.code_stack.push(CodeEntry.{ .node = node, .value = value })
+    c.code_stack.push(CodeEntry.{ node, value })
     return 0
 }
 

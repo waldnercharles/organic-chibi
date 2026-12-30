@@ -172,7 +172,7 @@ export fn names_insert(t: *Names, slot_in: u32, s: [*]u8, len: u32, k0: u64, k1:
     id := NameId(t.count)
     t.count += 1
     t.names[id] = Name.{ .text = s, .len = len, .slot = slot }
-    t.slots[slot] = NameSlot.{ .k0 = k0, .k1 = k1, .hash = hash, .len = len, .id = id }
+    t.slots[slot] = NameSlot.{ k0, k1, hash, len, id }
     return id
 }
 

@@ -185,7 +185,7 @@ fn mark_row(e: *Emit, token: u32) {
     if offset == e.row_offset {
         _ = s.rows.pop()
     }
-    s.rows.push(.{ .offset = offset, .token = token })
+    s.rows.push(.{ offset, token })
     e.row_offset = offset
 }
 
