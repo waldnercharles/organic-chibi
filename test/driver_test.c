@@ -3004,7 +3004,7 @@ run(char **argv, bool driver, char *out, size_t cap)
     fflush(NULL);
     pid_t pid = fork();
     if (pid == 0) {
-        setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 });
+        setrlimit(RLIMIT_CORE, &(struct rlimit){ 1, 1 });
         dup2(fds[1], 1);
         dup2(fds[1], 2);
         close(fds[0]);
