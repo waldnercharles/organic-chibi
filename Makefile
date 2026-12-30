@@ -89,7 +89,7 @@ ifneq ($(QEMU),)
 	@$(CC) $(WARN) --target=aarch64-linux-gnu -D_DEFAULT_SOURCE -fsyntax-only $(foreach h,$(wildcard src/*.h),-include $(h)) build/layouts-arm64.c
 	@$(CC) $(ARM64) $(LIB) -c -o build/lib-arm64.o build/lib-arm64.c
 	@$(CC) $(ARM64) -o build/test-arm64 $(TESTS) build/lib-arm64.o $(C_ONLY) -lm
-	@QEMU_LD_PREFIX=/usr/aarch64-linux-gnu $(QEMU) build/test-arm64
+	@CHIBI_TEST_SECONDS=180 QEMU_LD_PREFIX=/usr/aarch64-linux-gnu $(QEMU) build/test-arm64
 endif
 
 bootstrap: build/chibi

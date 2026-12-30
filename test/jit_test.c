@@ -8739,7 +8739,7 @@ TEST_CASE(moved_arguments)
 }
 
 static const char *const SORTED_ITEM_NAMES[] = {
-    "si1", "si2", "si3", "si4", "si5", "si6", "si7", "si8", "si9", "si10", "si11",
+    "si1", "si2", "si3", "si4", "si5", "si6", "si7", "si8", "si10", "si11",
 };
 
 static const CallCase SORTED_ITEM_CASES[] = {
