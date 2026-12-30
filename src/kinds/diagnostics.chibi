@@ -12,6 +12,8 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "reserved", "`%t` is a builtin type name" },
     .{ "cycle", "`%t` depends on itself" },
     .{ "cycle_through", "`%t` depends on itself through `%n`" },
+    .{ "cycle_result", "`%t` depends on itself, and its result type comes from its body; write the type, as in `-> int`" },
+    .{ "cycle_result_through", "`%t` depends on itself through `%n`, and its result type comes from its body; write the type, as in `-> int`" },
     .{ "too_deep", "this needs more than 1000 nested declarations" },
     .{ "copy_depth", "copies of `%n` make one another at least %C deep; a `$if` can end them, an `if` can't" },
     .{ "not_type", "expected a type" },

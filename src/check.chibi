@@ -1326,8 +1326,13 @@ fn report_cycle(c: *Checker, decl: u32) {
     at := c.claims[first]
     next := c.claims[after]
     direct := d[next].name == d[at].name
+    inferred := d[at].kind == DECL_FN and c.types[d[at].type].arg1 & 0xFFFFFFFF == u64(TypeId.inferred)
+    kind := if direct then DiagnosticKind.cycle else DiagnosticKind.cycle_through
+    if inferred {
+        kind = if direct then .cycle_result else .cycle_result_through
+    }
     token := c.files[d[at].file].nodes.tokens[d[at].root]
-    report_blocked(c, d[at].file, token, if direct then DiagnosticKind.cycle else DiagnosticKind.cycle_through, if direct then 0 else u32(d[next].name), 0, k)
+    report_blocked(c, d[at].file, token, kind, if direct then 0 else u32(d[next].name), 0, k)
 
     if !drops_errors(c) {
         for i in k..c.nclaims {
@@ -1408,9 +1413,42 @@ fn need_body(c: *Checker, decl: u32, file: u32, token: u32) -> void {
     }
 }
 
+fn gives_value(c: *Checker, decl: u32) -> bool {
+    kinds := c.files[c.decls[decl].file].nodes.kinds
+    depth := 0
+    i := c.decls[decl].root
+    while i > c.decls[decl].body {
+        i -= 1
+        switch kinds[i] {
+            .fn, .fn_literal, .fn_type => {
+                depth += 1
+            }
+            .fn_start => {
+                depth -= 1
+            }
+            .return_value, .try, .defer_catch, .defer_catch_named, .comptime => {
+                if depth == 0 {
+                    return true
+                }
+            }
+            _ => {}
+        }
+    }
+    return false
+}
+
 @noinline fn need_result(c: *Checker, decl: u32, file: u32, token: u32) -> void {
-    if !is_fallback_fn(c.decls[decl].name) {
+    if c.decls[decl].flags.cycle or gives_value(c, decl) {
         need_body(c, decl, file, token)
+        return
+    }
+    fn_ := c.types[c.decls[decl].type]
+    c.decls[decl].type = intern_type(c, TYPE_FN, fn_.arg0, u64(TypeId.void) | fn_.arg1 & ~u64(0xFFFFFFFF))
+}
+
+@noinline fn need_own_result(c: *Checker, decl: u32, file: u32, token: u32) -> void {
+    if !is_fallback_fn(c.decls[decl].name) {
+        need_result(c, decl, file, token)
     }
 }
 
@@ -9339,7 +9377,7 @@ fn call_instance(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first
         need_body(c, inst, file, token)
     }
     if c.types[d[inst].type].arg1 & 0xFFFFFFFF == u64(TypeId.inferred) {
-        need_body(c, inst, file, token)
+        need_result(c, inst, file, token)
     }
     if c.diags.len > ndiags {
         report(c, file, token, .instance_errors, u32(d[inst].name))
@@ -10011,7 +10049,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
         return call_instance(c, file, node, token, chosen_inst, first_arg, compact_args(c, chosen, first_arg, nargs), receiver)
     }
     if return_type(c, d[chosen].type) == .inferred {
-        need_body(c, chosen, file, token)
+        need_result(c, chosen, file, token)
     }
     if receiver {
         adjust_receiver(c, file, first_arg, d[chosen].type)
@@ -10125,7 +10163,7 @@ fn refuse_layouts(c: *Checker, file: u32, list: u32, first_arg: int, mask: u64) 
     need(c, copy, file, token)
     c.layout_mask = saved
     if c.types[d[copy].type].arg1 & 0xFFFFFFFF == u64(TypeId.inferred) {
-        need_body(c, copy, file, token)
+        need_result(c, copy, file, token)
     }
     if c.diags.len > ndiags {
         report(c, file, token, .instance_errors, u32(d[copy].name))
@@ -10442,7 +10480,7 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
     }
 
     if is_fallback_fn(name) and return_type(c, d[decl].type) == .inferred {
-        need_body(c, decl, file, token)
+        need_result(c, decl, file, token)
     }
     fn_ := d[decl].type
     if return_type(c, fn_) in .{.inferred, .none} {
@@ -11281,7 +11319,7 @@ fn is_string(c: *Checker, o: Operand) -> bool {
         return call_generic(c, file, node, r.token, decl, first_arg, nargs + 1, true)
     }
     if c.types[d[decl].type].arg1 & 0xFFFFFFFF == u64(TypeId.inferred) {
-        need_body(c, decl, file, r.token)
+        need_result(c, decl, file, r.token)
     }
     adjust_receiver(c, file, first_arg, d[decl].type)
     return call_fn(c, file, node, r.token, decl, first_arg, nargs + 1)
@@ -18531,7 +18569,7 @@ fn list_end(kinds: [*]NodeKind, node: u32) -> u32 {
 @noinline fn fn_constant(c: *Checker, file: u32, token: u32, decl: u32) -> Operand {
     need(c, decl, file, token)
     if return_type(c, c.decls[decl].type) == .inferred {
-        need_body(c, decl, file, token)
+        need_result(c, decl, file, token)
     }
     type := c.decls[decl].type
     if return_type(c, type) in .{.inferred, .none} {
@@ -19460,7 +19498,7 @@ fn same_param_types(c: *Checker, a: TypeId, b: TypeId) -> bool {
     if in_body(c) and c.body.kinds[node + 1] == .call_args {
         need(c, decl, file, token)
         if c.types[c.decls[decl].type].arg1 & 0xFFFFFFFF == u64(TypeId.inferred) {
-            need_result(c, decl, file, token)
+            need_own_result(c, decl, file, token)
         }
         return Operand.{ .type = OPERAND_FN, .ref = decl }
     }
@@ -20545,7 +20583,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     if kinds[i + 1] == .call_args and decl_id != 0 and c.decls[decl_id].kind == DECL_FN {
                         need(c, decl_id, file, token)
                         if c.types[c.decls[decl_id].type].arg1 & 0xFFFFFFFF == u64(TypeId.inferred) {
-                            need_result(c, decl_id, file, token)
+                            need_own_result(c, decl_id, file, token)
                         }
                         push(c, token, OPERAND_FN, decl_id)
                         break node
