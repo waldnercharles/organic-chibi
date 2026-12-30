@@ -3,6 +3,6 @@
 
 #include <stdio.h>
 
-int driver_run(FILE *out, FILE *err, int argc, char **argv);
+int driver_run(FILE *out, FILE *err, int argc, char **argv, bool ends);
 
 #endif

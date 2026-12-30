@@ -1058,6 +1058,8 @@ Three kinds of declaration need another name than C's:
 
 **When `chibi run` can't find a function,** it now names it: "`SDL_Init` isn't in libc or libm, the only libraries that `chibi run` loads; `chibi build` links others, as in `-- -lname`".
 
+**Exit handlers.** glibc keeps `atexit` and `at_quick_exit` out of its shared library and links them into each program, so `dlsym` finds neither. Until 2026-12-29 `chibi run` refused a program that calls `atexit`, with the wrong reason that it isn't in libc. Now the program gets the compiler's own `atexit`, and `chibi run` ends the process when the program returns, instead of freeing the program's code before its exit handlers run. `at_quick_exit` still isn't found.
+
 The four ways that were compared:
 
 ```chibi

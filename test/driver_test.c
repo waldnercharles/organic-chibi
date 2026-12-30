@@ -2917,7 +2917,7 @@ drive(char **argv)
     Drive d = { 0 };
     FILE *out = open_memstream(&d.out, &d.out_len);
     FILE *err = open_memstream(&d.err, &d.err_len);
-    d.status = driver_run(out, err, argc, argv);
+    d.status = driver_run(out, err, argc, argv, false);
     fclose(out);
     fclose(err);
     return d;
@@ -2991,6 +2991,8 @@ describe_child(pid_t pid, char *out, size_t cap)
     return n < cap ? n : cap - 1;
 }
 
+static bool ends_process;
+
 static int
 run(char **argv, bool driver, char *out, size_t cap)
 {
@@ -3012,7 +3014,7 @@ run(char **argv, bool driver, char *out, size_t cap)
             while (argv[argc]) {
                 argc++;
             }
-            int status = driver_run(stdout, stderr, argc, argv);
+            int status = driver_run(stdout, stderr, argc, argv, ends_process);
             fflush(NULL);
             _exit(status);
         }
@@ -3307,6 +3309,40 @@ TEST_CASE(runs_programs)
     ok = ok && finishes_as((char *[]){ "chibi", "run", unloaded, NULL }, true, want, 1, 0);
 
     static const char *const files[] = { "main.chibi", "trap.chibi", "library.chibi", "math.chibi", "dead_main.chibi", "unloaded.chibi" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
+static const char RUN_AT_EXIT[] =
+    "extern \"atexit\" fn at_exit(run: extern fn()) -> i32\n"
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "calls: int\n"
+    "\n"
+    "export fn say_calls() {\n"
+    "    calls += 1\n"
+    "    _ = say(\"call %lld\\n\", calls)\n"
+    "}\n"
+    "\n"
+    "_ = at_exit(say_calls)\n"
+    "_ = at_exit(say_calls)\n"
+    "_ = say(\"done\\n\")\n"
+    "return 7\n";
+
+TEST_CASE(runs_exit_handlers)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+
+    char source[64];
+    snprintf(source, sizeof source, "%s/exits.chibi", dir);
+    ends_process = true;
+    bool ok = write_file(dir, "exits.chibi", RUN_AT_EXIT) &&
+              finishes_as((char *[]){ "chibi", "run", source, NULL }, true, "done\ncall 1\ncall 2\n", 7, 0);
+    ends_process = false;
+
+    static const char *const files[] = { "exits.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;
@@ -4241,6 +4277,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(builds_top_level_code);
     RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);
+    RUN_TEST_CASE(runs_exit_handlers);
     RUN_TEST_CASE(names_c_calls_that_end_the_compiler);
     RUN_TEST_CASE(calls_math_functions);
     RUN_TEST_CASE(passes_literals);

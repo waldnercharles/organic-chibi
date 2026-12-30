@@ -209,7 +209,8 @@ main(int argc, char **argv)
                 return 1;
             }
             files[i] = (ParsedFile){ argv[i + 1], srcs[i],          tokens, out,
-                                     (u32)count,  (u32)p.top_count, false, !p.dollar_params, p.growable };
+                                     (u32)count,  (u32)p.top_count, strstr(argv[i + 1], "main.chibi") != NULL,
+                                     !p.dollar_params, p.growable };
             nodes += (u64)count;
         }
         double t1 = now();

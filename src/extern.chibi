@@ -103,7 +103,13 @@ fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
     if !c_math {
         c_math = dlopen("libm.so.6", 1)
     }
-    return if c_math then dlsym(c_math, text[0..].ptr) else nil
+    if c_math {
+        address = dlsym(c_math, text[0..].ptr)
+    }
+    if !address and text[0:length] == "atexit" {
+        return bitcast(*u8, atexit)
+    }
+    return address
 }
 
 fn catch_signal(sig: i32, handler: extern fn(i32, [*]u8, [*]u8), old: ?*SignalAction = nil) {
