@@ -60,7 +60,7 @@ So the candidates compete for two places: the release backend that follows the C
 
 **chibi's own contracts** add these (section 5):
 - `+`, `-` and `*` trap on overflow in debug and release builds (rank 1, decided 2026-11-10), so the backend needs cheap overflow checks.
-- No strict aliasing (the Casts row), so the backend must not assume type-based aliasing. One exception since 2026-12-29: a loop that assigns no pointer reads the pointers it uses once ([vector-math.md](vector-math.md) section 11). The front end moves those reads, so a backend needs no rule of its own.
+- No strict aliasing (the Casts row), so the backend must not assume type-based aliasing. One exception since 2026-12-29: a loop reads the pointers and numbers that it can't change once, judged by their types and fields ([vector-math.md](vector-math.md) section 11). The front end moves those reads, so a backend needs no rule of its own.
 - No FMA contraction is proposed for every CPU backend (rank 3, still open).
 - Mach-O on the owner's M4 Pro, and ELF.
 - Code generation per function on all cores (README, "The shape the four notes agree on", point 4).

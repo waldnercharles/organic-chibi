@@ -191,14 +191,6 @@ fn value_name(c: *Checker, type_in: TypeId) -> string {
     return if is_address(c, type) then "uint8_t *" else scalar_name(scalar_of(c, type))
 }
 
-fn c_source_element_of(c: *Checker, type_in: TypeId) -> TypeId {
-    type := type_in
-    while c.types[type].kind == TYPE_ARRAY {
-        type = TypeId(c.types[type].arg0)
-    }
-    return type
-}
-
 export fn c_source_unsupported(c: *Checker) -> ?[*]u8 {
     t := &c.types
     for type in u32(NFIXED_TYPES)..u32(t.len) {
@@ -612,7 +604,7 @@ fn put_stored_type(s: *Source, type: TypeId) {
 
 fn put_declaration(s: *Source, type: TypeId, tag: u8, id: u32) {
     c := s.c
-    elem := c_source_element_of(c, type)
+    elem := innermost_elem(c, type)
     if tag == 'f' or elem != type {
         put_stored_type(s, elem)
     } else {
@@ -641,7 +633,7 @@ fn put_struct(s: *Source, decl: u32, done: [*]u8) -> void {
     first := c.decls[decl].members
     end := first + c.decls[decl].member_count
     for i in first..end {
-        t := c_source_element_of(c, c.members[i].type)
+        t := innermost_elem(c, c.members[i].type)
         if c.types[t].kind == TYPE_STRUCT and done[c.types[t].arg0] == 0 {
             put_struct(s, c.types[t].arg0, done)
         }
@@ -897,7 +889,7 @@ fn put_c_global(s: *Source, decl: u32) {
     c := s.c
     type := c.decls[decl].type
     write(s.out, "extern ")
-    put_stored_type(s, c_source_element_of(c, type))
+    put_stored_type(s, innermost_elem(c, type))
     write_byte(s.out, ' ')
     put_c_name(s, decl)
     t := type
@@ -2100,7 +2092,7 @@ fn put_target_guards(out: *Writer, c: *Checker) {
 }
 
 fn mark_struct(c: *Checker, needed: [*]u8, type: TypeId) {
-    t := c_source_element_of(c, type)
+    t := innermost_elem(c, type)
     if c.types[t].kind == TYPE_STRUCT {
         needed[c.types[t].arg0] = 1
     }

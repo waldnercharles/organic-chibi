@@ -1,6 +1,6 @@
 # Vector math for games, and loops without overlap checks
 
-Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of numbers (section 3, option C), since later that day only on structs with fields named `x y z w` or `r g b a`, and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Loops that reach an array through a pointer got faster on 2026-12-29 (section 11). The same day `simd.lt`, its siblings and `simd.select` came to every array of numbers, and `chibi run` got vector registers for floats (section 10). Section 2 holds the measurements, which changed what this step should be.
+Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of numbers (section 3, option C), since later that day only on structs with fields named `x y z w` or `r g b a`, and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Loops that reach an array or a number through a pointer got faster on 2026-12-29 (section 11). The same day `simd.lt`, its siblings and `simd.select` came to every array of numbers, and `chibi run` got vector registers for floats (section 10). Section 2 holds the measurements, which changed what this step should be.
 
 ## 1. What is decided, and what works today
 
@@ -381,9 +381,9 @@ An array or a struct of numbers that is built from fresh values now goes straigh
 
 **Checks.** 5,700 random programs of vector statements print the same in `chibi run` as with the compiler before, 160 of them also as C with GCC and clang, and 560 on arm64 under qemu. 5,800 random programs with operators, comparisons, `simd.select` and `simd.top_bits` agree with a model in Python. The tests find 117 of 124 planted mistakes, and the other seven change no result today.
 
-## 11. Loops that reach an array through a pointer, as built 2026-12-29
+## 11. Loops that reach an array or a number through a pointer, as built 2026-12-29
 
-With `w: *World`, `for i in 0..w.xs.len { w.xs[i] += w.vs[i] * dt }` reads the pointer and the length of both slices again in every round. A C compiler can't move those reads in front of the loop: for all it knows, the write to `w.xs[i]` changes them. `src/loops.chibi` now moves them, for C builds and for `chibi run`. Nanoseconds per round, before → after, over 1,000 elements:
+With `w: *World`, `for i in 0..w.xs.len { w.xs[i] += w.vs[i] * w.dt }` reads the pointer and the length of both slices, and the number `w.dt`, again in every round. A C compiler can't move those reads in front of the loop: for all it knows, the write to `w.xs[i]` changes them. `src/loops.chibi` now moves them, for C builds and for `chibi run`. Nanoseconds per round, before → after, over 1,000 elements. First the pointers and lengths:
 
 | Loop | GCC | clang | GCC, checked | clang, checked | `chibi run` |
 |---|---|---|---|---|---|
@@ -395,34 +395,57 @@ With `w: *World`, `for i in 0..w.xs.len { w.xs[i] += w.vs[i] * dt }` reads the p
 | `w.xs[i] += sqrt(w.vs[i]) * dt` | 0.85 → 0.21 | 0.85 → 0.22 | 0.86 → 0.33 | 0.86 → 0.22 | 0.88 → 0.86 |
 | `w.pixels[y * wide + x] = c`, `wide` a local | 0.30 → 0.04 | 0.11 → 0.03 | 0.23 → 0.25 | 0.23 → 0.22 | 0.38 → 0.37 |
 
-Taking the slices first by hand, `xs := w.xs`, gives the same times.
+Then the numbers, later the same day:
 
-**The rule.** A loop reads each pointer, slice and list length that it reaches through a pointer or a global once, before its first round, if nothing in the loop can assign one:
-- It assigns only numbers, `bool`s, enums, and structs and arrays of those. Local pointers don't count, unless the program takes their address.
-- It calls only math functions and chibi functions of up to 64 operations that keep to the same rule.
+| Loop | GCC | clang | GCC, checked | clang, checked | `chibi run` |
+|---|---|---|---|---|---|
+| `w.pixels[y * w.w + x] = c` | 0.23 → 0.03 | 0.18 → 0.03 | 0.39 → 0.25 | 0.39 → 0.22 | 0.40 → 0.37 |
+| `for &x in xs { x.* *= w.scale }` | 0.05 → 0.05 | 0.04 → 0.04 | 0.05 → 0.05 | 0.04 → 0.04 | 0.39 → 0.21 |
+| `b.vel.x += w.gravity.x * w.dt` and three more, a list of structs | 0.27 → 0.26 | 0.48 → 0.29 | 0.27 → 0.26 | 0.48 → 0.39 | 1.36 → 0.97 |
+| `w.cols[i].x += w.cols[i].vx * w.dt` and one more, `@soa` | 0.15 → 0.15 | 0.10 → 0.10 | 0.61 → 0.39 | 0.10 → 0.10 | 0.78 → 0.66 |
+| `if p.x < w.reach { p.next = w.first; w.first = p }`, then `w.xs[i] += w.dt` | 0.47 → 0.25 | 0.50 → 0.25 | 0.56 → 0.30 | 0.57 → 0.39 | 0.65 → 0.49 |
+
+The hand-written forms, with `xs := w.xs` and `dt := w.dt` in front of the loop, take the same times.
+
+**The rule.** A loop reads a number, a pointer, a slice or a list's length once, before its first round, if it reaches it through a pointer or a global and nothing in the loop can write that place. `bool`s, enums and packed structs are numbers here. A number moves if it is a field, a global or an element of a fixed array at a constant index, as `m.vel[1]`. A write reaches a read if both have the same type and the last two steps of their paths can be the same:
+
+| The loop writes | It then reads again in every round |
+|---|---|
+| `p.dt` | `q.dt`, since `p` and `q` may point at the same struct |
+| `p.pos.x` | `q.pos.x`, and `v.x` for a `v: *Vec`, but not `q.vel.x` |
+| `x.*`, for an `x: *f32` | every `f32` |
+| `xs[i]`, of `f32`s | the elements of every array of `f32`s, as `m.vel[1]`, but not `w.dt` |
+| `p.pos = v`, a whole struct | everything in a `pos` of that struct, and `v.x` for a `v: *Vec` |
+| `p.list.push(x)` | the `list` of every such struct, but not its `other_list` |
+| a field of a union, or a place whose pointer comes from a cast in the same function | everything |
+
+A variable whose address the program never takes can't be reached through a pointer. The loop may call math functions, `push` and the other functions of lists, and chibi functions of up to 64 operations, whose writes then count as the loop's own.
 
 A read moves only if it was going to happen, or can't go wrong:
 - A loop of no rounds reads nothing. `for i in 0..n { w.level.tiles[i] = 0 }` becomes the test `0 < n`, the reads and then the loop.
-- A pointer that is read only in an `if`, or after a `break`, `continue` or `return`, moves only if the loop, or the few lines before it, use the struct that holds it in any case.
+- A place that is read only in an `if`, or after a `break`, `continue` or `return`, moves only if the loop, or the few lines before it, use the struct that holds it in any case.
 - A read that can trap, as `w.rows[r].cells` does for a wrong `r`, stays behind an `assert` of the program that comes first.
 
-**What a program can notice.** Without casts nothing, but for one case with a union:
-- **A union** of a number and a pointer, where the loop writes the number and reads the pointer through a `**T` that points at it. `u.ptr` itself is read in every round.
-- **A cast:** a loop that overwrites the bytes of a slice or a pointer through a `[*]u8` made by `bitcast` sees the old one until it ends, the same in every build.
-- **A pointer to part of a struct:** a loop that uses one field of `*T` for certain may read the pointers of the whole `T` early, so a `*T` has to point at a whole `T`.
-- **Another thread:** a loop that waits for another thread to change a pointer never sees the change. In C builds that was so before, since C compilers move such reads as well.
+**What a program can notice.** Without casts, unions and threads nothing:
+- **A cast made elsewhere:** a loop that writes a number through a pointer of another type, or a pointer or a slice through a `[*]u8`, sees the old value until it ends, the same in every build. If the loop's function makes the cast, in the write itself or in a local assigned once, the loop reads everything in every round. A cast from `*u8`, `*void` or a number doesn't count, since a pointer from an allocator starts as one.
+- **A union** of two structs, where the loop writes through a pointer to one and reads through a pointer to the other, and both pointers come from elsewhere.
+- **A pointer to part of a struct:** a loop that uses one field of `*T` for certain may read others of the whole `T` early, so a `*T` has to point at a whole `T`.
+- **Another thread or a signal handler:** a loop that waits for one of them to change a value, as `while !w.done { spins += 1 }`, never sees the change, unless it calls a C function in every round. In C builds that was so before, since C compilers move such reads as well.
 
 **Holes:**
-- Numbers are still read in every round, because the loop writes numbers. `w.pixels[y * w.w + x] = c` takes 0.24 ns with GCC and 0.19 with clang, and 0.04 and 0.03 if `wide := w.w` comes first.
-- A loop that assigns a pointer, pushes to a list, or calls a C function or a larger function stays as it was. A slice taken before the loop, `ps := w.parts[0..]`, is still the way there.
+- A number that the loop itself changes, as `w.total += x`, is read and written in every round.
+- An element of a slice or list at a constant index, as `w.sizes[0]`, and `x.*` for an `x: *f32` are read in every round.
+- What a called function reads, as the `width` in `img.set(x, y, c)`, is read in every call.
+- `chibi run` reads a float vector of 2 to 4 numbers, as `w.pull * w.dt` does, in every round. That changes once such vectors live in registers.
+- A loop that calls a C function or a function of more than 64 operations, copies a slice, or writes more than 64 different places stays as it was. A function translated from a C header may write any place through a `char *`, so a loop that does so through any pointer or array stays as well.
 - A loop moves at most 64 reads, each of up to 64 operations.
 - When an index is wrong, the trap may name a later line of the loop that uses the same element: the `p.vals[i]` after `p := &w.parts[k]`, for a wrong `k`.
 
-**Cost.** The checker runs the pass once, after everything else. It skips each function whose loops read no pointer after a glance at its operations, 16 at a time, so the benchmark's programs, which have a loop every 14 lines and no pointers, check in the same time as before. Compiling the compiler to C takes 0.9% more instructions (371.5 → 374.9 million) and 2% more cycles. The pass changes 171 loops in 142 of its functions, 17 loops of cel-shooter and 24 of its drawing tool. Loops that write no memory and call nothing are left to the C compiler, which moves such reads itself. Programs of 40,000 loops, fields or nested structs compile in under 0.2 s.
+**Cost.** The checker runs the pass once, after everything else. It skips each function whose loops read nothing through a pointer after a glance at its operations, 16 at a time. Compiling the compiler to C takes 0.9% more instructions for the pointers and 0.6% more for the numbers (402.8 → 405.2 million), and the benchmark's four phases take as many cycles as before (−0.13% ± 0.16% over 12 shuffled layouts). The pass changes 171 loops in 142 of the compiler's functions for the pointers and 112 more for the numbers, and 33 loops of cel-shooter. Loops that write no memory and call nothing are left to the C compiler, which moves such reads itself. Programs of 40,000 loops, fields, nested structs, called functions or copied structs compile in under 0.2 s.
 
-**Prior art.** Go's compiler has the same rule and no other about types: "Pointers and non-pointers are disjoint" ([rewrite.go](https://github.com/golang/go/blob/master/src/cmd/compile/internal/ssa/rewrite.go), read 2026-12-29), so storing an `int` never forces it to load a pointer again. C's rule is wider, but doesn't help a loop that writes bytes: [GCC's manual](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html) says "A character type may alias any other type".
+**Prior art.** The rule is that of Diwan, McKinley and Moss, [Type-Based Alias Analysis](https://web.cs.ucla.edu/~palsberg/tba/papers/diwan-mckinley-moss-pldi98.pdf) (PLDI 1998, read 2026-12-29), for Modula-3: `p.f` and `q.g` can only be the same place if `f` and `g` are the same field, `p.f` and `q[i]` never are, and `q^` can be either if the types fit. "For C++ programs, the rules must be more conservative to handle arbitrary pointer casts and pointer arithmetic", they write, which is why a cast in the function stops the pass here. LLVM's [`tbaa` metadata](https://llvm.org/docs/LangRef.html) says the same with "a base type, an access type and an offset", but clang and GCC can't be told through C: there "a character type may alias any other type" ([GCC's manual](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)), and chibi's C reads and writes memory as characters. Go's compiler only separates pointers from numbers: "Pointers and non-pointers are disjoint" ([rewrite.go](https://github.com/golang/go/blob/master/src/cmd/compile/internal/ssa/rewrite.go), read 2026-12-29).
 
-**Checks.** 1,000 random programs with loops over lists, `@soa` arrays, structs and functions give the same results as with the compiler before, in `chibi run` and in C with GCC and clang, checked and in release-fast, and 1,000 programs with wrong indexes and asserts trap where they did, but for the line named above. The tests find all 32 mistakes planted in the pass.
+**Checks.** 30,000 random programs whose loops write and read the same fields in many ways, through pointers, copies, lists, unions, casts and called functions, give the same results as with a compiler without the pass, in `chibi run` and in C with GCC and clang, checked and in release-fast. So did 1,000 programs with loops over lists and `@soa` arrays, and 1,000 with wrong indexes and asserts trap where they did, but for the line named above. The random programs found one mistake, a copy written as two numbers, and one more came to light while the tests grew: a cast behind the alignment check of a debug build. The pointers' pass as pushed that morning had a third: it took a pointer in an unnamed union for one that a number's write can't change. The test suite interprets every program as written, without the pass, and compares. It finds 59 of the 61 mistakes planted in the pass's rule; the other two only make it move less.
 
 ## 12. Not verified
 

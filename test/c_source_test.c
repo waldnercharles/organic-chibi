@@ -33,7 +33,7 @@ static const char *const UNSUPPORTED[][2] = {
 };
 
 static bool
-check_files(Package *p, const char *const *texts, const char *const *paths, u32 n, const u32 *target, bool release_fast)
+check_files_for(Package *p, bool as_written, const char *const *texts, const char *const *paths, u32 n, const u32 *target, bool release_fast)
 {
     *p = (Package){ 0 };
     size_t total = 0;
@@ -68,12 +68,22 @@ check_files(Package *p, const char *const *texts, const char *const *paths, u32 
     if (target) {
         memcpy(p->c.target, target, sizeof p->c.target);
     }
-    check_package(&p->c);
+    if (as_written) {
+        check_as_written(&p->c);
+    } else {
+        check_package(&p->c);
+    }
     if (p->c.diags.len) {
         check_print_diagnostics(stderr, &p->c);
         return false;
     }
     return true;
+}
+
+static bool
+check_files(Package *p, const char *const *texts, const char *const *paths, u32 n, const u32 *target, bool release_fast)
+{
+    return check_files_for(p, false, texts, paths, n, target, release_fast);
 }
 
 static bool
@@ -1010,7 +1020,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 906,
+    GRID_FUNCTIONS = 931,
 };
 
 typedef struct
@@ -1023,6 +1033,12 @@ typedef struct
 
 typedef int64_t I2(void *, int64_t, int64_t);
 typedef int64_t E4(void *, int64_t, int64_t, int64_t, double);
+
+static bool
+check_as_reference(Package *p, const char *text)
+{
+    return check_files_for(p, true, &text, (const char *const[]){ "a" }, 1, NULL, false);
+}
 
 static const char *const C_PROGRAMS[] = {
     "struct Deep { lines: [2]Line, n: u8 = 3 }\n"
@@ -2158,7 +2174,7 @@ TEST_CASE(agrees_with_reference)
     u32 tested = 0;
     for (u32 k = 0; ok && k < grid; k++) {
         Package p;
-        ok = check_source(&p, grid_program(k)) && agree_on_grid(&b, &p, k, &tested);
+        ok = check_as_reference(&p, grid_program(k)) && agree_on_grid(&b, &p, k, &tested);
         release(&p);
     }
     if (ok && tested != GRID_FUNCTIONS) {
@@ -2172,7 +2188,7 @@ TEST_CASE(agrees_with_reference)
         size_t len = random_typed_program(&r, text);
         text[len] = 0;
         Package p;
-        ok = check_source(&p, text) && agree_on_random(&b, &p, k, seeds[k], &args, text);
+        ok = check_as_reference(&p, text) && agree_on_random(&b, &p, k, seeds[k], &args, text);
         release(&p);
     }
     free(seeds);
@@ -2390,7 +2406,7 @@ TEST_CASE(passes_arrays)
     u32 tested = 0;
     if (ok) {
         Package p;
-        ok = check_source(&p, ARRAY_ARGS) && agree_on_grid(&b, &p, 0, &tested);
+        ok = check_as_reference(&p, ARRAY_ARGS) && agree_on_grid(&b, &p, 0, &tested);
         release(&p);
     }
     if (ok && tested != 15) {
@@ -2412,7 +2428,7 @@ TEST_CASE(handles_wide_error_codes)
     u32 tested = 0;
     if (ok) {
         Package p;
-        ok = check_source(&p, text) && agree_on_grid(&b, &p, 0, &tested);
+        ok = check_as_reference(&p, text) && agree_on_grid(&b, &p, 0, &tested);
         release(&p);
     }
     if (ok && tested != 2) {

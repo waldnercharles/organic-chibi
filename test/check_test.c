@@ -30637,7 +30637,7 @@ static const Case LOOP_BODIES[] = {
       "    }\n"
       "}\n",
       "fn clear(w: *World, n: int) -> void\n"
-      "    slots: w: *World, n: int, i: int, $3: int, $4: []int, $5: int\n"
+      "    slots: w: *World, n: int, i: int, $3: int, $4: []int, $5: int, $6: int\n"
       "    %0 = load int n\n"
       "    store int i, 0\n"
       "    store int $3, %0\n"
@@ -30651,25 +30651,27 @@ static const Case LOOP_BODIES[] = {
       "        %10 = second int\n"
       "        store []int $4, %9\n"
       "        store int $5, %10\n"
-      "        loop @13\n"
-      "            %14 = load int i\n"
-      "            %15 = load int $3\n"
-      "            %16 = lt int %14, %15\n"
-      "            if @17 %16\n"
-      "                block @18\n"
-      "                    %19 = load []int $4\n"
-      "                    %20 = load int $5\n"
-      "                    %21 = load int i\n"
-      "                    %22 = index-len *int %19, %20, %21\n"
-      "                    %23 = load *World w\n"
-      "                    %24 = field *int %23, .limit\n"
-      "                    %25 = load-at int %24\n"
-      "                    store-at int %22, %25\n"
+      "        %13 = load *World w\n"
+      "        %14 = field *int %13, .limit\n"
+      "        %15 = load-at int %14\n"
+      "        store int $6, %15\n"
+      "        loop @17\n"
+      "            %18 = load int i\n"
+      "            %19 = load int $3\n"
+      "            %20 = lt int %18, %19\n"
+      "            if @21 %20\n"
+      "                block @22\n"
+      "                    %23 = load []int $4\n"
+      "                    %24 = load int $5\n"
+      "                    %25 = load int i\n"
+      "                    %26 = index-len *int %23, %24, %25\n"
+      "                    %27 = load int $6\n"
+      "                    store-at int %26, %27\n"
       "                end\n"
-      "                %28 = load int i\n"
-      "                %29 = add-wrap int %28, 1\n"
-      "                store int i, %29\n"
-      "                repeat @13\n"
+      "                %30 = load int i\n"
+      "                %31 = add-wrap int %30, 1\n"
+      "                store int i, %31\n"
+      "                repeat @17\n"
       "            end\n"
       "        end\n"
       "    end\n"
@@ -30931,35 +30933,44 @@ static const Case LOOP_BODIES[] = {
       "    }\n"
       "}\n",
       "fn thread(n: *Node, all: []Node) -> void\n"
-      "    slots: n: *Node, all: []Node, all.len: int, i: int, $4: int\n"
+      "    slots: n: *Node, all: []Node, all.len: int, i: int, $4: int, $5: []int, $6: int\n"
       "    %0 = load int all.len\n"
       "    store int i, 0\n"
       "    store int $4, %0\n"
-      "    loop @3\n"
-      "        %4 = load int i\n"
-      "        %5 = load int $4\n"
-      "        %6 = lt int %4, %5\n"
-      "        if @7 %6\n"
-      "            block @8\n"
-      "                %9 = load *Node n\n"
-      "                %10 = field *[]int %9, .cells\n"
-      "                %11 = load-at []int %10\n"
-      "                %12 = second int\n"
-      "                %13 = load int i\n"
-      "                %14 = index-len *int %11, %12, %13\n"
-      "                store-at int %14, 1\n"
-      "                %16 = load int i\n"
-      "                %17 = load []Node all\n"
-      "                %18 = load int all.len\n"
-      "                %19 = index-len *Node %17, %18, %16\n"
-      "                %20 = field *?*Node %19, .next\n"
-      "                %21 = load *Node n\n"
-      "                store-at ?*Node %20, %21\n"
+      "    %3 = load int i\n"
+      "    %4 = load int $4\n"
+      "    %5 = lt int %3, %4\n"
+      "    if @6 %5\n"
+      "        %7 = load *Node n\n"
+      "        %8 = field *[]int %7, .cells\n"
+      "        %9 = load-at []int %8\n"
+      "        %10 = second int\n"
+      "        store []int $5, %9\n"
+      "        store int $6, %10\n"
+      "        loop @13\n"
+      "            %14 = load int i\n"
+      "            %15 = load int $4\n"
+      "            %16 = lt int %14, %15\n"
+      "            if @17 %16\n"
+      "                block @18\n"
+      "                    %19 = load []int $5\n"
+      "                    %20 = load int $6\n"
+      "                    %21 = load int i\n"
+      "                    %22 = index-len *int %19, %20, %21\n"
+      "                    store-at int %22, 1\n"
+      "                    %24 = load int i\n"
+      "                    %25 = load []Node all\n"
+      "                    %26 = load int all.len\n"
+      "                    %27 = index-len *Node %25, %26, %24\n"
+      "                    %28 = field *?*Node %27, .next\n"
+      "                    %29 = load *Node n\n"
+      "                    store-at ?*Node %28, %29\n"
+      "                end\n"
+      "                %32 = load int i\n"
+      "                %33 = add-wrap int %32, 1\n"
+      "                store int i, %33\n"
+      "                repeat @13\n"
       "            end\n"
-      "            %24 = load int i\n"
-      "            %25 = add-wrap int %24, 1\n"
-      "            store int i, %25\n"
-      "            repeat @3\n"
       "        end\n"
       "    end\n"
       "    ret void\n" },
@@ -31013,6 +31024,196 @@ TEST_CASE(loop_bodies)
 {
     for (size_t i = 0; i < sizeof LOOP_BODIES / sizeof LOOP_BODIES[0]; i++) {
         REQUIRE(compiles_to(&LOOP_BODIES[i].src, 1, 1, true, LOOP_BODIES[i].want));
+    }
+    return true;
+}
+
+typedef struct
+{
+    const char *body;
+    u32 in_c;
+    u32 in_run;
+} LoopLoads;
+
+static const char LOOP_LOADS_PROGRAM[] =
+    "extern fn abs(x: i32) -> i32\n"
+    "\n"
+    "enum Mode: u8 { calm, busy }\n"
+    "struct Vec { x: int, y: int }\n"
+    "struct Arm { n: int, v: Vec, k: [3]int }\n"
+    "union Mix { i: int, v: Vec }\n"
+    "struct Wide { x: f64, y: f64, z: f64, w: f64 }\n"
+    "struct World {\n"
+    "    n: int,\n"
+    "    m: int,\n"
+    "    v: Vec,\n"
+    "    arm: Arm,\n"
+    "    arms: []Arm,\n"
+    "    xs: []int,\n"
+    "    list: [..]int,\n"
+    "    other: [..]int,\n"
+    "    rows: @soa [..]Vec,\n"
+    "    to: *Arm,\n"
+    "    pull: [2]f32,\n"
+    "    vel: [2]f32,\n"
+    "    dt: f32,\n"
+    "    done: bool,\n"
+    "    modes: [2]Mode,\n"
+    "    two: [2]Arm,\n"
+    "    grid: [2][2]int,\n"
+    "    wide: Wide,\n"
+    "    mix: Mix,\n"
+    "    union {\n"
+    "        whole: int,\n"
+    "        half: u32,\n"
+    "    },\n"
+    "}\n"
+    "total: int\n"
+    "most: int\n"
+    "\n"
+    "fn bump(w: *World) {\n"
+    "    w.m += 1\n"
+    "}\n"
+    "fn stop(w: *World) {\n"
+    "    bump(w)\n"
+    "    w.done = w.m > 9\n"
+    "}\n"
+    "fn put(at: *int, x: int) {\n"
+    "    at.* = x\n"
+    "}\n"
+    "fn mean(i: int) -> int {\n"
+    "    z := Vec.{ i, i + 2 }\n"
+    "    return (z.x + z.y) / 2\n"
+    "}\n"
+    "fn arm(i: int) -> Arm {\n"
+    "    return .{ .n = i, .v = .{ i, i } }\n"
+    "}\n"
+    "fn f(p: *World, q: *World, a: *Arm, v: *Vec, x: *int, bytes: *u8, many: [*]int, n: int) -> int {\n"
+    "    sum := 0\n"
+    "%s    return sum\n"
+    "}\n";
+
+static const LoopLoads LOOP_LOADS[] = {
+    { "    for _ in 0..n { sum += p.n }\n", 1, 0 },
+    { "    for i in 0..n { p.m += i }\n", 1, 1 },
+    { "    for _ in 0..n { p.m += p.n }\n", 1, 1 },
+    { "    for _ in 0..n { q.n += p.n }\n", 2, 2 },
+    { "    for _ in 0..n { x.* += p.n }\n", 2, 2 },
+    { "    for i in 0..n { p.xs[i] += p.n }\n", 1, 1 },
+    { "    for _ in 0..n { p.v.x += p.arm.v.x }\n", 1, 1 },
+    { "    for _ in 0..n { v.x += p.arm.v.x }\n", 2, 2 },
+    { "    for _ in 0..n { a.v.x += p.arm.v.y }\n", 1, 1 },
+    { "    for _ in 0..n { a.v.x += p.v.x }\n", 1, 1 },
+    { "    for _ in 0..n { a.v.x += p.arm.v.x }\n", 2, 2 },
+    { "    for _ in 0..n { p.v = q.arm.v; sum += p.v.x }\n", 1, 1 },
+    { "    for _ in 0..n { p.v = q.arm.v; sum += p.arm.v.x }\n", 0, 0 },
+    { "    for _ in 0..n { v.* = q.v; sum += p.arm.v.x }\n", 1, 1 },
+    { "    for i in 0..n { p.arm = p.arms[i]; sum += p.arm.v.x + p.arm.k[0] + p.n }\n", 2, 2 },
+    { "    for i in 0..n { a.* = p.arms[i]; sum += p.v.x }\n", 0, 0 },
+    { "    for i in 0..n { p.* = q.*; sum += p.arm.n }\n", 1, 1 },
+    { "    for i in 0..n { p.v = Vec.{ i, p.v.x } }\n", 1, 1 },
+    { "    for i in 0..n { p.v = Vec.{ i, p.arm.v.x } }\n", 0, 0 },
+    { "    for i in 0..n { p.xs[i] = p.arm.k[1] }\n", 1, 1 },
+    { "    for i in 0..n { p.xs[i] = p.arm.n }\n", 0, 0 },
+    { "    for i in 0..n { p.pull[i] = p.dt; sum += p.arm.k[1] }\n", 0, 0 },
+    { "    for _ in 0..n { p.list.push(p.n) }\n", 0, 0 },
+    { "    for i in 0..n { p.list.push(i); sum += p.other.len }\n", 0, 0 },
+    { "    for i in 0..n { p.list.push(i); sum += p.list.len }\n", 1, 1 },
+    { "    for i in 0..n { q.list.push(i); sum += p.list.len }\n", 1, 1 },
+    { "    for i in 0..n { p.rows.push(.{ i, i }); sum += p.list.len + p.v.x }\n", 1, 1 },
+    { "    for i in 0..n { sum += total; total = i }\n", 1, 1 },
+    { "    for i in 0..n { sum += total; p.n = i }\n", 0, 0 },
+    { "    for i in 0..n { sum += total; x.* = i }\n", 1, 1 },
+    { "    for i in 0..n { sum += p.whole; p.n = i }\n", 1, 1 },
+    { "    for i in 0..n { sum += p.mix.i; p.n = i }\n", 1, 1 },
+    { "    for i in 0..n { sum += p.n; p.whole = i }\n", 1, 1 },
+    { "    for i in 0..n { sum += p.n; p.mix.v = .{ i, i } }\n", 1, 1 },
+    { "    for _ in 0..n { p.to.n += p.to.v.x }\n", 1, 1 },
+    { "    for i in 0..n { p.to = &p.arms[i]; sum += p.n }\n", 0, 0 },
+    { "    for i in 0..n { p.to = &p.arms[i]; sum += p.to.n }\n", 2, 2 },
+    { "    while !p.done { bump(p) }\n", 0, 0 },
+    { "    while !p.done { stop(p) }\n", 1, 1 },
+    { "    for i in 0..n { put(&p.m, i); sum += p.n }\n", 1, 1 },
+    { "    for i in 0..n { sum += p.n; _ = abs(1) }\n", 1, 1 },
+    { "    for i in 0..n { sum += p.n; bitcast(*f32, &p.v).* = 1.0 }\n", 1, 1 },
+    { "    for _ in 0..n { p.vel += p.pull * p.dt }\n", 2, 2 },
+    { "    for i in 0..n { if i > 3 { sum += p.to.n } }\n", 2, 2 },
+    { "    for i in 0..n { if p.modes[0] == .busy { sum += i } }\n", 1, 0 },
+    { "    for i in 0..n { if p.modes[0] == .busy { q.modes[1] = .calm } }\n", 1, 1 },
+    { "    z := p.arm\n    for _ in 0..n { sum += z.n; p.n = sum }\n", 1, 1 },
+    { "    z := p.arm\n    r := &z\n    for _ in 0..n { r.n += 1; sum += z.n }\n", 2, 2 },
+    { "    z := p.arm\n    r := &z\n    for _ in 0..n { p.v.x = 1; sum += z.n }\n", 0, 0 },
+    { "    z := p.arm\n    r := &z\n    for _ in 0..n { a.n = 1; sum += r.n }\n", 1, 1 },
+    { "    for i in 0..n { sum += p.two[1].k[2]; p.n = i }\n", 0, 0 },
+    { "    for i in 0..n { sum += bitcast(*Arm, bytes).n; p.m = i }\n", 0, 0 },
+    { "    for i in 0..n { sum += bitcast(*Arm, bytes).n; a.n = i }\n", 1, 1 },
+    { "    for i in 0..p.rows.len { sum += p.rows[i].x; p.n = i }\n", 1, 1 },
+    { "    for _ in 0..n { p.* = q.*; sum += p.list.len }\n", 1, 1 },
+    { "    for _ in 0..n { p.* = q.*; sum += p.arm.v.x + p.arm.k[0] }\n", 2, 2 },
+    { "    z: Vec\n    for i in 0..n { z.x = i; sum += v.x }\n", 0, 0 },
+    { "    for i in 0..n { sum += mean(i) + v.x }\n", 0, 0 },
+    { "    for i in 0..n { p.v = q.arm.v; sum += x.* }\n", 1, 1 },
+    { "    for i in 0..n { p.n = i; sum += x.* }\n", 1, 1 },
+    { "    for i in 0..n { z := p.arm; z.n += i; p.v.x += z.n }\n", 3, 3 },
+    { "    for i in 0..n { z := arm(i); sum += z.n + p.n; p.m = i }\n", 1, 1 },
+    { "    for i in 0..n { p.arm.k = p.arms[i].k; sum += p.arm.k[1] }\n", 1, 1 },
+    { "    for i in 0..n { p.grid = q.grid; sum += p.grid[1][1] }\n", 1, 1 },
+    { "    for i in 0..n { sum += total; most = i }\n", 0, 0 },
+    { "    for i in 0..n { sum += many[0]; p.n = i; if i > 3 { sum += many[5] } }\n", 2, 2 },
+    { "    for i in 0..n { p.wide.x += 1.0; sum += q.arm.n }\n", 1, 1 },
+    { "    for i in 0..n { p.wide += q.wide; sum += int(p.wide.w) }\n", 9, 5 },
+    { "    for i in 0..n { p.arm = q.arm; sum += x.* }\n", 1, 1 },
+    { "    for i in 0..n { sum += a.n; if i > 3 { sum += bitcast(*World, a).m } }\n", 2, 1 },
+};
+
+static u32
+loads_in_loops(const Checker *c, const IrFunc *fn)
+{
+    const u8 *kinds = c->ir.code.ops.kind + fn->first;
+    u64 loops = 0;
+    u32 loads = 0;
+    for (u32 i = 0; i < fn->count; i++) {
+        u8 kind = kinds[i];
+        if (kind == IR_BLOCK || kind == IR_LOOP || kind == IR_IF || kind == IR_SWITCH) {
+            loops = loops << 1 | (kind == IR_LOOP);
+        } else if (kind == IR_END) {
+            loops >>= 1;
+        }
+        loads += loops && kind == IR_LOAD_AT;
+    }
+    return loads;
+}
+
+TEST_CASE(loop_loads)
+{
+    for (size_t i = 0; i < sizeof LOOP_LOADS / sizeof LOOP_LOADS[0]; i++) {
+        char program[4096];
+        int len = snprintf(program, sizeof program, LOOP_LOADS_PROGRAM, LOOP_LOADS[i].body);
+        assert(len > 0 && (size_t)len < sizeof program);
+        const char *text = program;
+        for (int makes_c = 0; makes_c < 2; makes_c++) {
+            Arena arena = { 0 };
+            Lexer lx;
+            Checker c;
+            ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, makes_c);
+            check_print_diagnostics(stderr, &c);
+            REQUIRE(c.diags.len == 0);
+
+            u32 want = makes_c ? LOOP_LOADS[i].in_c : LOOP_LOADS[i].in_run;
+            u32 got = 0;
+            for (u32 f = 0; f < c.ir.funcs.len; f++) {
+                Name name = names_get(&lx.names, c.decls.name[c.ir.funcs.ptr[f].decl]);
+                got += name.len == 1 && name.text[0] == 'f' ? loads_in_loops(&c, &c.ir.funcs.ptr[f]) : 0;
+            }
+            if (got != want) {
+                fprintf(stderr, "loop loads: expected %u, got %u in\n%s", want, got, LOOP_LOADS[i].body);
+            }
+            REQUIRE(got == want);
+
+            check_free(&c);
+            free(files);
+            arena_free(&arena);
+        }
     }
     return true;
 }
@@ -37619,6 +37820,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(math_calls);
     RUN_TEST_CASE(sorts);
     RUN_TEST_CASE(loop_bodies);
+    RUN_TEST_CASE(loop_loads);
     RUN_TEST_CASE(elements);
     RUN_TEST_CASE(element_bodies);
     RUN_TEST_CASE(loops_in_c);

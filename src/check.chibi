@@ -1479,6 +1479,14 @@ fn is_array(c: *Checker, type: TypeId) -> bool {
     return c.types[type].kind == TYPE_ARRAY
 }
 
+fn innermost_elem(c: *Checker, type_in: TypeId) -> TypeId {
+    type := type_in
+    while is_array(c, type) {
+        type = TypeId(c.types[type].arg0)
+    }
+    return type
+}
+
 fn is_slice(c: *Checker, type: TypeId) -> bool {
     return c.types[type].kind == TYPE_SLICE
 }
@@ -24405,7 +24413,7 @@ fn set_full_types(c: *Checker) {
     }
 }
 
-export fn check_package(c: *Checker) {
+export fn check_as_written(c: *Checker) {
     d := &c.decls
     declare(c)
     if c.types.cap < 2 * d.len {
@@ -24483,6 +24491,12 @@ export fn check_package(c: *Checker) {
     }
     if c.diags.len == 0 {
         set_full_types(c)
+    }
+}
+
+export fn check_package(c: *Checker) {
+    check_as_written(c)
+    if c.diags.len == 0 {
         hoist_reads(c)
     }
 }

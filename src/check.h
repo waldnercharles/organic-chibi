@@ -1015,6 +1015,8 @@ void check_init(Checker *c, const Names *names, const ParsedFile *files, u32 nfi
 
 bool check_target(Checker *c, u32 k, const char *text, u32 len);
 
+void check_as_written(Checker *c);
+
 void check_package(Checker *c);
 
 void check_print_diagnostics(FILE *out, const Checker *c);

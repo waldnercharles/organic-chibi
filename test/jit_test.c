@@ -32,12 +32,13 @@ typedef struct
     ParsedFile file;
     Checker c;
     Native n;
+    const char *text;
 } Program;
 
 static bool
-check_text(Program *p, const char *text, bool release_fast, bool entry)
+check_text_for(Program *p, bool as_written, const char *text, bool release_fast, bool entry)
 {
-    *p = (Program){ 0 };
+    *p = (Program){ .text = text };
     size_t len = strlen(text);
     lexer_init(&p->lx, &p->arena, len);
     char *src = arena_alloc(&p->arena, len + LEXER_SOURCE_PADDING, 16);
@@ -59,12 +60,22 @@ check_text(Program *p, const char *text, bool release_fast, bool entry)
                             entry, !parser.dollar_params, parser.growable };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     p->c.release_fast = release_fast;
-    check_package(&p->c);
+    if (as_written) {
+        check_as_written(&p->c);
+    } else {
+        check_package(&p->c);
+    }
     if (p->c.diags.len) {
         check_print_diagnostics(stderr, &p->c);
         return false;
     }
     return true;
+}
+
+static bool
+check_text(Program *p, const char *text, bool release_fast, bool entry)
+{
+    return check_text_for(p, false, text, release_fast, entry);
 }
 
 static bool
@@ -109,11 +120,17 @@ see_context(const void *context)
 }
 
 static void
+release_text(Program *p)
+{
+    check_free(&p->c);
+    arena_free(&p->arena);
+}
+
+static void
 release_program(Program *p)
 {
     native_free(&p->n);
-    check_free(&p->c);
-    arena_free(&p->arena);
+    release_text(p);
 }
 
 static sigjmp_buf trap_jump;
@@ -689,9 +706,10 @@ typedef Slice IIS(void *, int64_t, int64_t, Slice);
 static bool
 agree_on_grid(Program *p, const char *const *names, size_t count)
 {
+    Program written;
+    bool ok = check_text_for(&written, true, p->text, p->c.release_fast, false);
     IrReference ref;
-    ir_reference_init(&ref, &p->c);
-    bool ok = true;
+    ir_reference_init(&ref, &written.c);
     for (size_t f = 0; f < count && ok; f++) {
         u32 decl = decl_named(p, names[f]);
         I2 *native = (I2 *)native_entry(&p->n, decl);
@@ -722,6 +740,7 @@ agree_on_grid(Program *p, const char *const *names, size_t count)
         }
     }
     ir_reference_free(&ref);
+    release_text(&written);
     return ok;
 }
 
@@ -2031,8 +2050,10 @@ TEST_CASE(differential)
 
         Native described;
         REQUIRE(jit_compile(&described, &p.c, CONVENTION_HOST, JIT_DEBUGGER));
+        Program written;
+        REQUIRE(check_text_for(&written, true, text, false, false));
         IrReference ref;
-        ir_reference_init(&ref, &p.c);
+        ir_reference_init(&ref, &written.c);
         for (u32 e = 0; e < 2 * PROGRAM_ENTRIES; e++) {
             char name[8];
             snprintf(name, sizeof name, "e%u", e % PROGRAM_ENTRIES);
@@ -2077,6 +2098,7 @@ TEST_CASE(differential)
             }
         }
         ir_reference_free(&ref);
+        release_text(&written);
         native_free(&described);
         release_program(&p);
     }
@@ -8188,6 +8210,98 @@ TEST_CASE(loop_reads)
     return true;
 }
 
+static const char *const NUMBER_FIELD_NAMES[] = {
+    "nf0", "nf1", "nf2", "nf3", "nf4", "nf5", "nf6", "nf7", "nf8", "nf9",
+    "nf10", "nf11", "nf12", "nf13", "nf14", "nf15", "nf16", "nf17", "nf18", "nf19",
+    "nf20", "nf21", "nf22", "nf23", "nf24",
+};
+
+TEST_CASE(number_fields)
+{
+    Program p;
+    REQUIRE(build(&p, NUMBER_FIELDS));
+    catch_traps();
+    REQUIRE(agree_on_grid(&p, NUMBER_FIELD_NAMES, sizeof NUMBER_FIELD_NAMES / sizeof NUMBER_FIELD_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
+TEST_CASE(many_loop_writes)
+{
+    enum {
+        FIELDS = 70,
+        EACH = 14,
+    };
+    char text[24576];
+    size_t cap = sizeof text;
+    size_t len = (size_t)snprintf(text, cap, "struct Pair {\n    x: int,\n    y: int,\n}\n\nstruct Wide {\n");
+    for (int k = 0; k < FIELDS; k++) {
+        len += (size_t)snprintf(text + len, cap - len, "    c%d: int,\n", k);
+    }
+    len += (size_t)snprintf(text + len, cap - len, "}\n\nstruct Nest {\n");
+    for (int k = 0; k < FIELDS; k++) {
+        len += (size_t)snprintf(text + len, cap - len, "    s%d: Pair,\n", k);
+    }
+    len += (size_t)snprintf(text + len, cap - len, "}\n\nstruct Deep0 {\n    n: Pair,\n}\n");
+    for (int k = 1; k < FIELDS; k++) {
+        len += (size_t)snprintf(text + len, cap - len, "\nstruct Deep%d {\n    n: Deep%d,\n}\n", k, k - 1);
+    }
+
+    for (int k = 0; k < FIELDS; k++) {
+        if (k % EACH == 0) {
+            len += (size_t)snprintf(text + len, cap - len, "\nfn set%d(w: *Wide, i: int) {\n", k / EACH);
+        }
+        len += (size_t)snprintf(text + len, cap - len, "    w.c%d = i\n%s", k, k % EACH == EACH - 1 ? "}\n" : "");
+    }
+    len += (size_t)snprintf(text + len, cap - len, "\nfn set(w: *Wide, i: int) {\n");
+    for (int k = 0; k < FIELDS / EACH; k++) {
+        len += (size_t)snprintf(text + len, cap - len, "    set%d(w, i)\n", k);
+    }
+
+    len += (size_t)snprintf(
+        text + len, cap - len,
+        "}\n\nfn mw0(n: int, b: int) -> int {\n    w: Wide\n    p := &w\n    q := &w\n    sum := 0\n"
+        "    for i in 0..n & 7 {\n        sum = (sum *%% 3 +%% p.c1) *%% 3 +%% p.c69\n"
+    );
+    for (int k = 0; k < FIELDS; k++) {
+        len += (size_t)snprintf(text + len, cap - len, "        q.c%d = i +%% b\n", k);
+    }
+    len += (size_t)snprintf(
+        text + len, cap - len,
+        "    }\n    return sum\n}\n\n"
+        "fn mw1(n: int, b: int) -> int {\n    w: Wide\n    p := &w\n    sum := 0\n"
+        "    for i in 0..n & 7 {\n        sum = (sum *%% 3 +%% p.c1) *%% 3 +%% p.c69\n        set(&w, i +%% b)\n    }\n    return sum\n}\n\n"
+        "fn mw2(n: int, b: int) -> int {\n    w: Nest\n    o: Nest\n    p := &w\n    q := &w\n    sum := 0\n"
+        "    for i in 0..n & 7 {\n        sum = (sum *%% 3 +%% p.s1.x) *%% 3 +%% p.s69.y\n"
+        "        o.s1.x = i +%% b\n        o.s69.y = i\n        q.* = o\n    }\n    return sum\n}\n\n"
+        "fn mw3(n: int, b: int) -> int {\n    w: Deep69\n    o: Deep69\n    from := &o"
+    );
+    for (int k = 0; k < FIELDS; k++) {
+        len += (size_t)snprintf(text + len, cap - len, ".n");
+    }
+    len += (size_t)snprintf(text + len, cap - len, "\n    p := &w");
+    for (int k = 0; k < FIELDS; k++) {
+        len += (size_t)snprintf(text + len, cap - len, ".n");
+    }
+    len += (size_t)snprintf(
+        text + len, cap - len,
+        "\n    q := &w\n    sum := 0\n    for i in 0..n & 7 {\n        sum = (sum *%% 3 +%% p.x) *%% 3 +%% p.y\n"
+        "        from.* = .{ i +%% b, i }\n        q.* = o\n    }\n    return sum\n}\n"
+    );
+    assert(len < cap);
+
+    static const char *const NAMES[] = { "mw0", "mw1", "mw2", "mw3" };
+    Program p;
+    REQUIRE(build(&p, text));
+    catch_traps();
+    int64_t got = 0;
+    REQUIRE(call_i2((I2 *)fn(&p, "mw3"), 3, 4, &got) == 0);
+    REQUIRE(got == (4 * 3 + 0) * 9 + 5 * 3 + 1);
+    REQUIRE(agree_on_grid(&p, NAMES, sizeof NAMES / sizeof NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
 TEST_CASE(many_loop_reads)
 {
     enum {
@@ -9541,6 +9655,8 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(math_functions);
     RUN_TEST_CASE(packed_lanes);
     RUN_TEST_CASE(loop_reads);
+    RUN_TEST_CASE(number_fields);
+    RUN_TEST_CASE(many_loop_writes);
     RUN_TEST_CASE(many_loop_reads);
     RUN_TEST_CASE(function_values);
     RUN_TEST_CASE(function_literals);
