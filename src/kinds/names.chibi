@@ -101,6 +101,8 @@ const NAME_ROWS := NameRow.[
     .{ "push_reserved", "push_reserved", "" },
     .{ "extend", "extend", "" },
     .{ "free", "free", "" },
+    .{ "context", "context", "" },
+    .{ "context_type", "Context", "" },
     .{ "PI", "PI", "" },
     .{ "TAU", "TAU", "" },
     .{ "sort", "sort", "" },

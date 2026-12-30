@@ -225,7 +225,10 @@ fn reads_part(h: *Hoist, i: u32) -> bool {
     if x & IR_CONST != 0 {
         return false
     }
-    return if inside then ops[x].kind != .addr or is_shared(h, ops[x].a) else ops[x].kind == .global
+    if inside and ops[x].kind == .addr {
+        return h.code.slots[h.fn.first_slot + ops[x].a].weight >= WEIGHT_ADDRESSED - 1
+    }
+    return inside or ops[x].kind == .global
 }
 
 fn holds_read(h: *Hoist) -> bool {
@@ -306,8 +309,24 @@ fn view_fields(c: *Checker, place: *Place, holder: TypeId, component: u64) -> in
     return 0
 }
 
-fn is_overlaid(c: *Checker, decl: u32, layout: u32) -> bool {
-    return c.decls[decl].kind == DECL_UNION or is_promoted(c, decl, field_member(c, decl, layout))
+fn own_layout(c: *Checker, holder: TypeId, layout: u32) -> u32 {
+    decl := c.types[holder].arg0
+    member := field_member(c, decl, layout)
+    while c.decls[decl].kind != DECL_UNION {
+        if !is_promoted(c, decl, member) {
+            return field_layout(c, decl, member)
+        }
+
+        outer := unnamed_holder(c, decl, member)
+        unnamed := c.members[outer].type
+        if is_packed(c, unnamed) {
+            return field_layout(c, decl, outer)
+        }
+        name := c.members[member].name
+        decl = c.types[unnamed].arg0
+        member = find_member(c, decl, name)
+    }
+    return PART_ANY
 }
 
 fn place_of(h: *Hoist, fn_: *IrFunc, address: u32, type: TypeId) -> Place {
@@ -374,13 +393,13 @@ fn place_of(h: *Hoist, fn_: *IrFunc, address: u32, type: TypeId) -> Place {
         part: u32 = PART_ANY
         inside := false
         if kind == .field and holder != .none {
-            if is_overlaid(c, c.types[holder].arg0, ops[x].b) {
+            part = own_layout(c, holder, ops[x].b)
+            if part == PART_ANY {
                 break
             }
             if nparts == 0 {
                 place.owner = holder
             }
-            part = ops[x].b
             inside = true
         } else if kind in .{.index, .index_len} {
             part = PART_ELEMENT
@@ -391,6 +410,7 @@ fn place_of(h: *Hoist, fn_: *IrFunc, address: u32, type: TypeId) -> Place {
             part = PART_LOCAL | a
             place.root = if fn_ != h.fn then CALLED_ROOT else if is_shared(h, a) then NO_SLOT else a
         } else {
+            place.root = if kind == .context then CONTEXT_ROOT else place.root
             return place
         }
 
@@ -917,7 +937,7 @@ fn value_note(h: *Hoist, x: u32, most: u32) -> ValueNote {
         .load_at => {
             note = read_note(h, x)
         }
-        .addr, .data, .global, .c_global => {
+        .addr, .data, .context, .global, .c_global => {
             note = .{ .flags = STEADY, .size = 1, .root = FIXED_ROOT }
         }
         .second => {

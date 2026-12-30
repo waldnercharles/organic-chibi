@@ -549,7 +549,19 @@ typedef struct
     bool reachable;
     bool ends;
     bool catches;
+    u32 change;
 } Defer;
+
+typedef struct
+{
+    u32 slot;
+    u32 before;
+    u32 op;
+    u32 calls;
+    u32 file;
+    u32 token;
+    bool used;
+} ContextChange;
 
 typedef struct
 {
@@ -688,6 +700,7 @@ typedef struct
     u32 lent;
     bool noted;
     u32 shadows;
+    u32 context;
 } Body;
 
 #define CELL_HEADS 1024
@@ -1002,6 +1015,10 @@ typedef struct
     GROWABLE(PathStep) path;
     u32 sort;
     bool splits_all;
+    GROWABLE(u32) context_blocks;
+    u32 context;
+    bool context_lost;
+    GROWABLE(ContextChange) contexts;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

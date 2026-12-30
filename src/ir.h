@@ -52,6 +52,7 @@ enum
 {
     NO_SLOT = UINT32_MAX,
     DATA_ROOT = UINT32_MAX - 1,
+    CONTEXT_ROOT = UINT32_MAX - 2,
 };
 
 typedef struct

@@ -78,6 +78,10 @@ if debugger == "gdb":
     checks += [
         ("a struct split into registers and memory shows its fields", rf"\$1 = \{{x = 55, y = <optimized out>\}}\n\$2 = \{{15, 1\.5, <optimized out>\}}\n\$3 = \{{ptr = {ADDR} \"ada.*, len = 3\}}\n\$4 = 10 ", out),
     ]
+    out = gdb("changes", ["break types.chibi:87", "run", "print context", "print context.pace"], "types.chibi")
+    checks += [
+        ("a changed context shows its fields", rf"\$1 = \{{\{{depth = 5, pace = 1\.5\}}, \{{name = \{{ptr = {ADDR} \"ada.*, len = 3\}}\}}\}}\n\$2 = 1\.5\n", out),
+    ]
 else:
     out = lldb("run", ["breakpoint set --file debug.chibi --line 5", "run", "bt", "next", "next", "finish", "breakpoint delete -f", "continue"], [])
     checks += [
@@ -108,6 +112,10 @@ else:
     out = lldb("walks", ["breakpoint set --file types.chibi --line 66", "run", "frame variable w.at.x w.pace w.name w.steps"], [], "types.chibi")
     checks += [
         ("a struct split into registers and memory shows its fields", r"\(i32\) w\.at\.x = 55\n\(f32\[3\]\) w\.pace = \(\[0\] = 15, \[1\] = 1\.5, [^)]*\)\n\(string\) w\.name = \(ptr = \"ada\", len = 3\)\n\(u8\) w\.steps = '\\n'\n", out),
+    ]
+    out = lldb("changes", ["breakpoint set --file types.chibi --line 87", "run", "frame variable context.depth context.pace context.name"], [], "types.chibi")
+    checks += [
+        ("a changed context shows its fields", r"\(int\) context\.depth = 5\n\(f32\) context\.pace = 1\.5\n\(string\) context\.name = \(ptr = \"ada\", len = 3\)\n", out),
     ]
 
 failed = 0

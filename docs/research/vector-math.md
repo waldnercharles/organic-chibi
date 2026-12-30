@@ -418,7 +418,7 @@ The hand-written forms, with `xs := w.xs` and `dt := w.dt` in front of the loop,
 | `p.list.push(x)` | the `list` of every such struct, but not its `other_list` |
 | a field of a union, or a place whose pointer comes from a cast in the same function | everything |
 
-A variable whose address the program never takes can't be reached through a pointer. The loop may call math functions, `push` and the other functions of lists, and chibi functions of up to 64 operations, whose writes then count as the loop's own.
+A variable whose address the program never takes can't be reached through a pointer, and neither can the context, whose fields are read once since 2026-12-30. Since then the fields of a `struct { … }` without a name inside another struct count like any others. The loop may call math functions, `push` and the other functions of lists, and chibi functions of up to 64 operations, whose writes then count as the loop's own.
 
 A read moves only if it was going to happen, or can't go wrong:
 - A loop of no rounds reads nothing. `for i in 0..n { w.level.tiles[i] = 0 }` becomes the test `0 < n`, the reads and then the loop.

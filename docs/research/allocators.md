@@ -1,6 +1,6 @@
 # Allocators and the context
 
-Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. Today the context is an empty pointer that no code can read, and every `[..]T` grows with C's `realloc`.
+Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30.
 
 **Decided 2026-12-29 (owner): A, A and C.** "Agreed on all counts, except, I'd want 2c to be C. The user should have full control over what is in the context." So an array keeps a pointer to its allocator, an assignment to `context.allocator` lasts to the end of its block, and a program adds fields of its own to the context. The text below is the sheet as the owner read it, with Claude's recommendation of A for the third question.
 
@@ -103,12 +103,14 @@ with context.allocator = &l.memory.allocator {
 }
 ```
 
-Where the change ends is plain to see. It costs a keyword and an indent, and a value made inside must be declared outside. With A, chibi's macros give the same block without a keyword. This works today with any other variable in place of the context:
+Where the change ends is plain to see. It costs a keyword and an indent, and a value made inside must be declared outside. With A, chibi's macros give the same block without a keyword. The braces inside the `$code` end the change, since a macro's code belongs to the block it stands in (corrected 2026-12-30; the sheet had left them out):
 
 ```chibi
 fn with_allocator(a: code, body: code) -> code => $code {
-    context.allocator = $a
-    $body
+    {
+        context.allocator = $a
+        $body
+    }
 }
 
 $with_allocator(&l.memory.allocator, $code {
@@ -177,5 +179,99 @@ Then the refactor: the compiler's own arena and its scratch arrays.
 ## 7. Not verified
 
 - Jai's behaviour comes from a community book.
-- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Nothing of section 5 is built in the compiler.
+- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Of section 5 only point 1 is built in the compiler (section 8).
 - Cycles of the compiler with 32-byte arrays. Only its instructions were counted.
+
+## 8. The context as built
+
+Built 2026-12-30: the context and the fields that a program adds to it. `allocator`, `temp` and the allocators of section 5 come next and will be fields of the same context. The form below is Claude's choice, for the owner to change.
+
+```chibi
+struct Style { size: f32 = 16.0, bold: bool }
+struct Log { write: fn(text: string), indent: int }
+
+context {
+    style: Style
+    clip: Rect = .{ 0, 0, 1920, 1080 }
+}
+
+context {
+    log: Log = .{ .write = to_screen }
+}
+
+fn log(text: string) {
+    context.log.write(text)
+}
+
+fn label(text: string) {
+    log(text)
+    draw_text(text, context.style, context.clip)
+}
+
+fn panel(title: string) {
+    context.clip = .{ 40, 40, 300, 200 }
+    context.log.indent += 2
+    context.style.size = 24.0
+    label(title)
+    context.style.size = 16.0
+    label("Body")
+}
+
+panel("Inventory")
+label("Footer")
+```
+
+`Inventory` and `Body` are drawn inside the panel's rectangle, and the log indents both by two. `Footer` gets the whole screen and no indent, though `panel` put nothing back.
+
+**Fields.** A `context { … }` block stands at the top level of any file, and a program has as many as it likes; their fields add up. They are written like the fields of a struct, with starting values, unnamed structs, `$if`, `$for` and inserted fields. A field without a starting value starts as zero. The type of the whole is `Context`. A program's own `context` or `Context`, also a parameter or a local, comes first, as with `max`.
+
+**Changes.** An assignment to the context, or to any part of it, holds from there to the end of its block, in this function and in what it calls. The caller never sees it.
+
+- The first change in a block copies the context into the function's frame, and later ones in the same block change that copy. Each round of a loop starts from the context around the loop.
+- `context = other` changes all of it. `context = .{ .style = big }` sets one field and gives the others their starting values.
+- A deferred statement sees the context of the place where the `defer` stands.
+- `$if` and a macro's code belong to the block they stand in. A macro whose change should end with it writes braces of its own.
+- Only assignments change the context, so `&context.style`, `context.seen.push(3)`, `for &x in context.items` and a slice of an array in it are errors. What a pointer, a slice or a list in the context points to is written as usual: `context.foe.hp = 7`.
+- A check such as `if context.foe != nil` holds through every call, because no call can change its caller's context.
+
+| Code | The context it starts with |
+|---|---|
+| A function | the one its caller has at the call |
+| A function literal | that of whoever calls it, not of the place where it is written |
+| Top-level code | the starting values |
+| `export fn`, and a function that C calls back | the starting values |
+| A new thread | the starting values; `context = job.context` takes over a copy that the job carries |
+| Compile-time code | the starting values, and its own changes |
+| The value of a constant or a global | the starting values |
+
+**Errors.**
+
+- A change that nothing can see: "this change has no effect: it ends with its block, and nothing after it in the block calls a chibi function or reads the context". This catches Odin's trap of section 3 in a loop and in an `if`. The way around is one assignment outside, as in `context.depth = if deep then 9 else context.depth`. The error also comes when only C functions follow, since C gets no context.
+- `fn load(path: string, limit: int = context.limit)`: "`context` is known only when code runs, and this value is fixed while compiling; read it in the code of a function instead". The same goes for the default of a field, the length of an array in a struct or a signature, `$context.limit` in a function, and `$if` at the top level.
+- The same field in two blocks: "the context already has a field `depth`, declared at ui.chibi:1:11".
+- A type without a zero: "`*Foe` has no zero value, so the context's field `home` needs a starting value, as in `home: *Foe = ...`".
+- `&context.depth`: "the context changes only by assignment, so `&` can't point into it; copy the value to a local first, or make the field a pointer".
+
+**What it costs.** Reading a field takes a load or two, and a loop reads the number fields it uses once ([vector-math.md](vector-math.md) section 11). A program that never reads the context pays for one more argument per call, as it has since 2026-11-20, and GCC and clang drop that argument from functions that lead to no read. A change copies the whole context once per block. In ns for a call from a function that changes one field first, over the same call without the change (Ryzen 9900X, `--release-fast`):
+
+| Size of the context | GCC | clang | `chibi run` |
+|---|---|---|---|
+| 16 bytes | 0.0 | 0.0 | 0.2 |
+| 64 bytes | 0.0 | 0.0 | 0.4 |
+| 128 bytes | 0.0 | 0.2 | 1.0 |
+| 256 bytes | 0.8 | 1.3 | 2.3 |
+| 1 KB | 3.3 | 4.2 | 7.7 |
+| 4 KB | 13 | 17 | 28 |
+
+So a context may hold a few dozen numbers and pointers, and a large table belongs behind a pointer.
+
+**What stays open.**
+
+- `while context.depth < 5 { context.depth += 1; step() }` never ends, because each round starts from the context around the loop.
+- A default can't read the caller's context, as `allocator := context.allocator` does in Odin. `a: ?*Allocator = nil` and `a ?? context.allocator` in the body do the same.
+- `context.frames[i].x = 1`, where `frames` is an array of optional structs and `i` isn't constant, ends the checks on the context's other fields at the next call, though that call can't change them. Copy what you checked to a local first, as the error says.
+- gdb and lldb show `context` as a variable in the functions that change it. In a function that only reads it, they show nothing.
+- Two libraries that want the same field name can't be used together yet. Packages will put a library's fields under its own name.
+- A slice of an array in the context, `context.items[0..2] = 5`, can't be assigned. Copy the array to a local, change it and assign it back.
+
+**Where the form comes from.** Jai adds single fields with [`#add_context name := value`](https://github.com/Ivo-Balbaert/The_Way_to_Jai/blob/7cb2ea307ddb8594c84770c328462090093c5d43/book/25A_Context.md) and changes them with `push_context c { … }`. Odin has a [fixed list of fields](https://github.com/odin-lang/Odin/blob/74db646d3732928a0c15389a53e55ae153494d79/base/runtime/core.odin#L539-L551), with a pointer and a number for the program's use, and assignments that last to the end of the block. chibi takes the fields from Jai and the assignments from Odin. The error for a change without effect is chibi's own.

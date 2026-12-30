@@ -9,9 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef int64_t Entry(void *);
-
-static uint8_t CONTEXT[16];
+typedef int64_t Entry(const void *);
 
 int
 main(int argc, char **argv)
@@ -69,7 +67,6 @@ main(int argc, char **argv)
         fwrite(n.symfile, 1, n.symfile_size, out);
         fclose(out);
     }
-    native_set_context(&n, CONTEXT);
 
     u32 before = lx.names.count;
     u32 id = names_intern(&lx.names, argv[2], (u32)strlen(argv[2]));
@@ -79,7 +76,8 @@ main(int argc, char **argv)
         return 1;
     }
     Entry *entry = (Entry *)native_entry(&n, decl);
-    printf("%s returned %lld\n", argv[2], (long long)entry(CONTEXT));
+    const void *start = c.context ? n.data + c.decls.value[c.context + 1] : NULL;
+    printf("%s returned %lld\n", argv[2], (long long)entry(start));
 
     char path[64];
     snprintf(path, sizeof path, "/tmp/perf-%d.map", (int)getpid());

@@ -61,6 +61,8 @@ struct Source {
     pending: [*]u32,
     nformats: u32,
     inline_loops: [..]bool,
+    context: u32,
+    start: u32,
 }
 
 struct InlineVisit {
@@ -122,7 +124,7 @@ const c_source_runtime_texts: [10]?[*]u8 = .[
 ]
 
 fn write_c_prelude(out: *Writer) {
-    write(out, "#include <stdint.h>\n\n#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#elif defined(__GNUC__)\n#pragma GCC optimize (\"vect-cost-model=dynamic\", \"no-trapping-math\", \"fp-contract=off\")\n#endif\n\n#ifndef CHIBI_FN\n#define CHIBI_FN static\n#endif\n\n#define CHIBI_STRING(x) #x\n#define CHIBI_EXPAND(x) CHIBI_STRING(x)\n#define CHIBI_SYMBOL(name) __asm__(CHIBI_EXPAND(__USER_LABEL_PREFIX__) name)\n\n#if defined(__has_attribute)\n#if __has_attribute(nonstring)\n#define CHIBI_NONSTRING __attribute__((nonstring))\n#endif\n#endif\n#ifndef CHIBI_NONSTRING\n#define CHIBI_NONSTRING\n#endif\n#ifdef __clang__\n#define CHIBI_INDIRECT __attribute__((no_sanitize(\"function\")))\n#else\n#define CHIBI_INDIRECT\n#endif\n#define CHIBI_COPY(type, name, from) type name##_; __builtin_memcpy(&name##_, from, sizeof name##_); const type *name = &name##_\n#define CHIBI_LEND(type, name, from) const type *name = (const void *)(from)\n#ifdef __clang__\n#define CHIBI_LEND_SMALL CHIBI_COPY\n#define CHIBI_LENT(type, name) const type name[static restrict 1]\n#else\n#define CHIBI_LEND_SMALL CHIBI_LEND\n#define CHIBI_LENT(type, name) const type *restrict name\n#endif\n#if defined(__clang__) && __clang_major__ >= 17 && defined(__x86_64__)\n#define CHIBI_COLD __attribute__((noinline, cold, preserve_most, force_align_arg_pointer))\n#elif defined(__clang__) && __clang_major__ >= 17 && defined(__aarch64__)\n#define CHIBI_COLD __attribute__((noinline, cold, preserve_most))\n#elif defined(__clang__)\n#define CHIBI_COLD __attribute__((noinline, cold))\n#else\n#define CHIBI_COLD __attribute__((noinline))\n#endif\n#ifdef __clang__\n#define CHIBI_COLD_TAKEN __attribute__((noinline, cold))\n#define CHIBI_EXPECT(x, value) x\n#define CHIBI_TIMES_BOOL(a, b) (__builtin_unpredictable(b) ? (a) : 0)\n#else\n#define CHIBI_COLD_TAKEN __attribute__((noinline))\n#define CHIBI_EXPECT(x, value) __builtin_expect(x, value)\n#define CHIBI_TIMES_BOOL(a, b) ((a) * (b))\n#endif\n\ntypedef struct\n{\n    uint8_t *ptr;\n    int64_t len;\n} chibi_slice;\n\ntypedef uint8_t chibi_u8x16 __attribute__((vector_size(16)));\ntypedef int8_t chibi_i8x16 __attribute__((vector_size(16)));\ntypedef uint16_t chibi_u16x8 __attribute__((vector_size(16)));\ntypedef int16_t chibi_i16x8 __attribute__((vector_size(16)));\ntypedef uint32_t chibi_u32x4 __attribute__((vector_size(16)));\ntypedef int32_t chibi_i32x4 __attribute__((vector_size(16)));\ntypedef uint64_t chibi_u64x2 __attribute__((vector_size(16)));\ntypedef int64_t chibi_i64x2 __attribute__((vector_size(16)));\ntypedef uint8_t chibi_u8x64 __attribute__((vector_size(64)));\ntypedef int8_t chibi_i8x64 __attribute__((vector_size(64)));\ntypedef uint16_t chibi_u16x32 __attribute__((vector_size(64)));\ntypedef int16_t chibi_i16x32 __attribute__((vector_size(64)));\ntypedef uint32_t chibi_u32x16 __attribute__((vector_size(64)));\ntypedef int32_t chibi_i32x16 __attribute__((vector_size(64)));\ntypedef uint64_t chibi_u64x8 __attribute__((vector_size(64)));\ntypedef int64_t chibi_i64x8 __attribute__((vector_size(64)));\n__extension__ typedef unsigned __int128 chibi_u128;\n__extension__ typedef __int128 chibi_i128;\n\n__attribute__((noreturn, cold)) void chibi_trap(int kind, const char *file, int line);\nextern void *chibi_context;\n")
+    write(out, "#include <stdint.h>\n\n#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#elif defined(__GNUC__)\n#pragma GCC optimize (\"vect-cost-model=dynamic\", \"no-trapping-math\", \"fp-contract=off\")\n#endif\n\n#ifndef CHIBI_FN\n#define CHIBI_FN static\n#endif\n\n#define CHIBI_STRING(x) #x\n#define CHIBI_EXPAND(x) CHIBI_STRING(x)\n#define CHIBI_SYMBOL(name) __asm__(CHIBI_EXPAND(__USER_LABEL_PREFIX__) name)\n\n#if defined(__has_attribute)\n#if __has_attribute(nonstring)\n#define CHIBI_NONSTRING __attribute__((nonstring))\n#endif\n#endif\n#ifndef CHIBI_NONSTRING\n#define CHIBI_NONSTRING\n#endif\n#ifdef __clang__\n#define CHIBI_INDIRECT __attribute__((no_sanitize(\"function\")))\n#else\n#define CHIBI_INDIRECT\n#endif\n#define CHIBI_COPY(type, name, from) type name##_; __builtin_memcpy(&name##_, from, sizeof name##_); const type *name = &name##_\n#define CHIBI_LEND(type, name, from) const type *name = (const void *)(from)\n#ifdef __clang__\n#define CHIBI_LEND_SMALL CHIBI_COPY\n#define CHIBI_LENT(type, name) const type name[static restrict 1]\n#else\n#define CHIBI_LEND_SMALL CHIBI_LEND\n#define CHIBI_LENT(type, name) const type *restrict name\n#endif\n#if defined(__clang__) && __clang_major__ >= 17 && defined(__x86_64__)\n#define CHIBI_COLD __attribute__((noinline, cold, preserve_most, force_align_arg_pointer))\n#elif defined(__clang__) && __clang_major__ >= 17 && defined(__aarch64__)\n#define CHIBI_COLD __attribute__((noinline, cold, preserve_most))\n#elif defined(__clang__)\n#define CHIBI_COLD __attribute__((noinline, cold))\n#else\n#define CHIBI_COLD __attribute__((noinline))\n#endif\n#ifdef __clang__\n#define CHIBI_COLD_TAKEN __attribute__((noinline, cold))\n#define CHIBI_EXPECT(x, value) x\n#define CHIBI_TIMES_BOOL(a, b) (__builtin_unpredictable(b) ? (a) : 0)\n#else\n#define CHIBI_COLD_TAKEN __attribute__((noinline))\n#define CHIBI_EXPECT(x, value) __builtin_expect(x, value)\n#define CHIBI_TIMES_BOOL(a, b) ((a) * (b))\n#endif\n\ntypedef struct\n{\n    uint8_t *ptr;\n    int64_t len;\n} chibi_slice;\n\ntypedef uint8_t chibi_u8x16 __attribute__((vector_size(16)));\ntypedef int8_t chibi_i8x16 __attribute__((vector_size(16)));\ntypedef uint16_t chibi_u16x8 __attribute__((vector_size(16)));\ntypedef int16_t chibi_i16x8 __attribute__((vector_size(16)));\ntypedef uint32_t chibi_u32x4 __attribute__((vector_size(16)));\ntypedef int32_t chibi_i32x4 __attribute__((vector_size(16)));\ntypedef uint64_t chibi_u64x2 __attribute__((vector_size(16)));\ntypedef int64_t chibi_i64x2 __attribute__((vector_size(16)));\ntypedef uint8_t chibi_u8x64 __attribute__((vector_size(64)));\ntypedef int8_t chibi_i8x64 __attribute__((vector_size(64)));\ntypedef uint16_t chibi_u16x32 __attribute__((vector_size(64)));\ntypedef int16_t chibi_i16x32 __attribute__((vector_size(64)));\ntypedef uint32_t chibi_u32x16 __attribute__((vector_size(64)));\ntypedef int32_t chibi_i32x16 __attribute__((vector_size(64)));\ntypedef uint64_t chibi_u64x8 __attribute__((vector_size(64)));\ntypedef int64_t chibi_i64x8 __attribute__((vector_size(64)));\n__extension__ typedef unsigned __int128 chibi_u128;\n__extension__ typedef __int128 chibi_i128;\n\n__attribute__((noreturn, cold)) void chibi_trap(int kind, const char *file, int line);\n")
 }
 
 export fn c_source_prelude(file: *u8) {
@@ -921,6 +923,27 @@ fn put_position(s: *Source, decl: u32) {
     write(s.out, "\"\n")
 }
 
+fn context_start(c: *Checker, reach: *Reach) -> u32 {
+    if c.context == 0 or c.decls[c.context + 1].type == .none {
+        return NO_SLOT
+    }
+    at := c.decls[c.context + 1].value
+    return if reach.moved[object_of(&c.ir, at)] != NO_SLOT then reach_offset(c, reach, at) else NO_SLOT
+}
+
+fn put_start(s: *Source, defined: bool) {
+    write(s.out, "\nstatic uint8_t *const chibi_")
+    write(s.out, s.prefix)
+    write(s.out, "start")
+    if defined {
+        write(s.out, " = (uint8_t *)&chibi_")
+        write(s.out, s.prefix)
+        write(s.out, "data + ")
+        write_u64(s.out, s.start)
+    }
+    write(s.out, ";\n")
+}
+
 fn put_adapter(s: *Source, decl: u32, exported: bool) {
     c := s.c
     type := c.decls[decl].type
@@ -931,7 +954,13 @@ fn put_adapter(s: *Source, decl: u32, exported: bool) {
     put_c_signature(s, decl)
     write(s.out, if c.types[type].arg1 & 0xFFFFFFFF == u64(TypeId.void) then " { " else " { return ")
     put_name(s, decl)
-    write(s.out, "(chibi_context")
+    if s.start == NO_SLOT {
+        write(s.out, "(0")
+    } else {
+        write(s.out, "(chibi_")
+        write(s.out, s.prefix)
+        write(s.out, "start")
+    }
     params := c.lists.ptr + c.types[type].arg0
     for p in 0..params[0] {
         write(s.out, if by_address(c, TypeId(params[1 + p])) then ", &s" else ", s")
@@ -1431,6 +1460,15 @@ fn put_objects(s: *Source, params: [*]u32, args: [*]u32, callee: u32, to_c: bool
     }
 }
 
+fn put_context(s: *Source) {
+    if s.context == 0 {
+        write(s.out, "(ctx")
+        return
+    }
+    write(s.out, "(&")
+    put_slot_name(s, s.context - 1)
+}
+
 fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [*]u32) {
     c := s.c
     fn_ := if kind != .call_value then c.decls[callee].type else if callee & IR_CONST then s.code.consts[s.fn.first_const + (callee & ~u32(IR_CONST))].type else c_source_value_type(s, callee)
@@ -1491,14 +1529,19 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
         }
         write(s.out, "))")
         put_operand(s, callee)
-        write(s.out, if to_c then ")(" else ")(ctx")
+        write_byte(s.out, ')')
+        if to_c {
+            write_byte(s.out, '(')
+        } else {
+            put_context(s)
+        }
     } else if kind == .call_c {
         put_c_name(s, callee)
         write_byte(s.out, '(')
         separator = ""
     } else {
         put_name(s, callee)
-        write(s.out, "(ctx")
+        put_context(s)
     }
     o: u32 = 1
     p: u32 = 0
@@ -1651,6 +1694,12 @@ fn put_instruction(s: *Source, i: u32) {
         }
         .data => {
             put_line(s, "v%u = (uint8_t *)&chibi_%cdata + %u;", u64(i), bitcast(u64, s.prefix.ptr), u64(reach_offset(s.c, s.reach, a)))
+        }
+        .context => {
+            put_line(s, "v%u = ctx;", u64(i))
+        }
+        .set_context => {
+            s.context = a
         }
         .global => {
             put_line(s, "v%u = (uint8_t *)&chibi_%cglobals + %u;", u64(i), bitcast(u64, s.prefix.ptr), u64(a))
@@ -2018,6 +2067,7 @@ fn name_slots(s: *Source) {
 fn put_function(s: *Source, fn_: *IrFunc) {
     s.fn = fn_
     s.skip = 0
+    s.context = 0
     find_ends(s)
     name_slots(s)
     write(s.out, "\n")
@@ -2237,6 +2287,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         .formats = bitcast([*]FormatSlot, calloc(FORMAT_SLOTS, sizeof(FormatSlot))!!),
         .folded = folded,
         .pending = pending,
+        .start = if ir.callbacks.len != 0 then context_start(c, &reach) else NO_SLOT,
     }
     s.line_starts.resize(c.files.len)
     find_inline_loops(&s)
@@ -2303,6 +2354,9 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         put_c_signature(&s, ir.callbacks[k])
         put_symbol(&s, ir.callbacks[k])
     }
+    if s.start != NO_SLOT {
+        put_start(&s, false)
+    }
     for decl, k in ir.callbacks {
         if c.decls[decl].body != NO_BODY and reach.funcs[c.decls[decl].func - 1] {
             put_adapter(&s, decl, k < ir.nexports)
@@ -2310,6 +2364,9 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
     }
     if reach.data.len != 0 {
         put_memory(&s, "const ", "data", reach.data, u32(reach.data.len), reach.relocs)
+    }
+    if s.start != NO_SLOT {
+        put_start(&s, true)
     }
     if ir.globals_size != 0 {
         put_memory(&s, "", "globals", reach.globals, ir.globals_size, ir.global_relocs)
@@ -2348,7 +2405,7 @@ export fn c_source_package(file: *u8, c: *Checker, prefix: [*]u8, all: bool) -> 
 }
 
 fn write_c_runtime(out: *Writer) {
-    write(out, "\n#include <stdio.h>\n#include <stdlib.h>\n\nvoid *chibi_context;\n\nvoid\nchibi_trap(int kind, const char *file, int line)\n{\n    static const char *const texts[] = {\n")
+    write(out, "\n#include <stdio.h>\n#include <stdlib.h>\n\nvoid\nchibi_trap(int kind, const char *file, int line)\n{\n    static const char *const texts[] = {\n")
     for k in u32(TRAP_OVERFLOW)..NTRAPS {
         write(out, "        [")
         write_u64(out, k)

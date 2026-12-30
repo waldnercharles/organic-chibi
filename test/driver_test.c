@@ -3169,7 +3169,7 @@ runs_alike(const char *text, const char *const *runs, u32 nruns)
     REQUIRE(mkdtemp(dir));
     setenv("CC", CHIBI_TEST_CC, 1);
 
-    char source[64], program[64], want[128];
+    char source[64], program[64], want[256];
     snprintf(source, sizeof source, "%s/main.chibi", dir);
     snprintf(program, sizeof program, "%s/main", dir);
     bool ok = write_file(dir, "main.chibi", text);
@@ -3203,6 +3203,128 @@ TEST_CASE(finds_lists_again)
         "10 done\n",
     };
     REQUIRE(runs_alike(MOVED_LISTS, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
+static const char CONTEXTS[] =
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "extern fn qsort(first: *i32, n: u64, size: u64, order: extern fn(a: *i32, b: *i32) -> i32)\n"
+    "\n"
+    "extern fn pthread_create(thread: *u64, options: ?*u8, run: extern fn(job: *Job) -> ?*u8, job: *Job) -> i32\n"
+    "\n"
+    "extern fn pthread_join(thread: u64, result: ?*u8) -> i32\n"
+    "\n"
+    "const NAMES := string.[ \"first\", \"second\" ]\n"
+    "\n"
+    "struct Log { write: fn(text: string), depth: int = 1 }\n"
+    "\n"
+    "struct Job { context: Context, sum: int }\n"
+    "\n"
+    "context {\n"
+    "    log: Log = .{ .write = to_stdout }\n"
+    "    down: bool\n"
+    "}\n"
+    "\n"
+    "fn to_stdout(text: string) {\n"
+    "    _ = say(\"%lld %.*s\\n\", context.log.depth, i32(text.len), text.ptr)\n"
+    "}\n"
+    "\n"
+    "fn to_nowhere(text: string) {}\n"
+    "\n"
+    "fn write(text: string) {\n"
+    "    context.log.write(text)\n"
+    "}\n"
+    "\n"
+    "fn deeper(n: int) -> int {\n"
+    "    context.log.depth += 1\n"
+    "    return if n == 0 then context.log.depth else deeper(n - 1)\n"
+    "}\n"
+    "\n"
+    "fn twice($f: fn(k: int)) {\n"
+    "    context.log.depth *= 2\n"
+    "    f(1)\n"
+    "    f(2)\n"
+    "}\n"
+    "\n"
+    "export fn up(a: *i32, b: *i32) -> i32 {\n"
+    "    return if context.down then b.* - a.* else a.* - b.*\n"
+    "}\n"
+    "\n"
+    "export fn work(job: *Job) -> ?*u8 {\n"
+    "    write(\"a thread starts afresh\")\n"
+    "    context = job.context\n"
+    "    write(\"a thread\")\n"
+    "    job.sum = deeper(3)\n"
+    "    return nil\n"
+    "}\n"
+    "\n"
+    "const EARLY := deeper(4)\n"
+    "\n"
+    "fn sorted(xs: [3]i32) -> [4]i32 {\n"
+    "    ys := xs\n"
+    "    qsort(&ys[0], 3, 4, up)\n"
+    "    return .[ ys[0], ys[1], ys[2], i32(context.log.depth) ]\n"
+    "}\n"
+    "\n"
+    "fn sorted_early() -> [4]i32 {\n"
+    "    context.down = true\n"
+    "    context.log.depth = 6\n"
+    "    return sorted(.[ 3, 1, 2 ])\n"
+    "}\n"
+    "\n"
+    "const EARLY_SORTED := sorted_early()\n"
+    "\n"
+    "write(\"start\")\n"
+    "{\n"
+    "    context.log.depth = 3\n"
+    "    defer write(\"deferred\")\n"
+    "    write(\"inner\")\n"
+    "    context.log.write = to_nowhere\n"
+    "    write(\"silent\")\n"
+    "}\n"
+    "write(\"outer\")\n"
+    "\n"
+    "context.log.depth = 5\n"
+    "twice(fn(k) {\n"
+    "    write(NAMES[k - 1])\n"
+    "    context.log.depth = 0\n"
+    "    write(\"in the literal\")\n"
+    "})\n"
+    "\n"
+    "context.down = true\n"
+    "ys := sorted(.[ 3, 1, 2 ])\n"
+    "_ = say(\"%d %d %d %d\\n\", ys[0], ys[1], ys[2], ys[3])\n"
+    "ys = EARLY_SORTED\n"
+    "_ = say(\"%d %d %d %d\\n\", ys[0], ys[1], ys[2], ys[3])\n"
+    "\n"
+    "job := Job.{ .context = context }\n"
+    "job.context.log.depth = 7\n"
+    "thread: u64\n"
+    "_ = pthread_create(&thread, nil, work, &job)\n"
+    "_ = pthread_join(thread, nil)\n"
+    "write(\"end\")\n"
+    "_ = say(\"%lld %lld\\n\", job.sum, EARLY)\n";
+
+TEST_CASE(passes_context)
+{
+    static const char *const RUNS[] = {
+        "1 start\n"
+        "3 inner\n"
+        "3 deferred\n"
+        "1 outer\n"
+        "10 first\n"
+        "0 in the literal\n"
+        "10 second\n"
+        "0 in the literal\n"
+        "1 2 3 5\n"
+        "1 2 3 6\n"
+        "1 a thread starts afresh\n"
+        "7 a thread\n"
+        "5 end\n"
+        "11 6\n",
+    };
+    REQUIRE(runs_alike(CONTEXTS, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;
 }
 
@@ -4520,6 +4642,7 @@ TEST_SUITE(driver_tests)
     setenv("XDG_CACHE_HOME", "/dev/null", 1);
     RUN_TEST_CASE(builds_programs);
     RUN_TEST_CASE(finds_lists_again);
+    RUN_TEST_CASE(passes_context);
     RUN_TEST_CASE(moved_checks_keep_lines);
     RUN_TEST_CASE(builds_top_level_code);
     RUN_TEST_CASE(builds_generated_top_level_code);

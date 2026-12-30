@@ -29,6 +29,7 @@ const PART_NODE: u32 = 0x80000000
 const PART_LAST: u32 = 0x40000000
 const PART_OFFSET: u32 = 0x3FFFFFFF
 const DATA_ROOT := 0xFFFFFFFE
+const CONTEXT_ROOT := 0xFFFFFFFD
 
 struct IrSlot {
     name: NameId,
@@ -148,7 +149,7 @@ fn only_reads(c: *Checker, decl: u32, depth: u32) -> bool {
 fn original_may_change(c: *Checker, fn_: *IrFunc, x: u32, callee: u32) -> bool {
     code := &c.ir.code
     root := code.ops[fn_.first + x].b
-    exposed := root > DATA_ROOT or root < DATA_ROOT and code.slots[fn_.first_slot + root].weight == WEIGHT_ADDRESSED
+    exposed := root > DATA_ROOT or root < CONTEXT_ROOT and code.slots[fn_.first_slot + root].weight == WEIGHT_ADDRESSED
     return exposed and !only_reads(c, callee, 0)
 }
 

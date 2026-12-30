@@ -103,6 +103,11 @@ fn trap_unless_zero(e: *Emit, reg: u32, w: u32, kind: u8) {
     lea_absolute(&e.as, d, bitcast(u64, e.data + offset))
 }
 
+@noinline fn own_context(e: *Emit, i: u32, type: TypeId) {
+    rm(&e.as, 0, OP_MOV_R_RM, 1, u32(result(e, i, e.info[type])), RBP, -8)
+    e.context_saved = true
+}
+
 @noinline fn global_address(e: *Emit, i: u32, type: TypeId, offset: u32) {
     d := result(e, i, e.info[type])
     lea_absolute(&e.as, d, bitcast(u64, e.globals!! + offset))
@@ -2539,7 +2544,9 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
         select_store_args(e, plan, args)
     }
     floats := pass_args(e, plan, args)
-    if ints != 0 and (e.called or inside_loop(e)) {
+    if ints != 0 and e.context_slot != 0 {
+        sp_address(&e.as, if hidden != 0 then RSI else RDI, e.slot_offsets[e.context_slot - 1])
+    } else if ints != 0 and (e.called or inside_loop(e)) {
         rm(&e.as, 0, OP_MOV_R_RM, 1, if hidden != 0 then RSI else RDI, RBP, -8)
         e.context_saved = true
     } else if ints != 0 and hidden != 0 {
@@ -4618,7 +4625,9 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
             rm(&e.as, precision(true), OP_MOVSD_LOAD, 0, x, RBP, bitcast(i32, 8 + 8 * float_loads[x]))
         }
     }
-    load_absolute(&e.as, u32(INT_ARG_REGS[hidden]), bitcast(u64, n.entries + e.c.decls.len))
+    if e.c.context != 0 {
+        lea_absolute(&e.as, u32(INT_ARG_REGS[hidden]), start_address(e))
+    }
     if frame == 0 {
         branch_through(&e.as, GROUP5_JUMP, bitcast(u64, n.entries + decl))
         return

@@ -1240,7 +1240,7 @@ The work goes in this order, and each step is measured before the next starts (t
          - `extern fn(...)` spells a C function pointer type, as `extern fn` spells a C declaration (3h.1) and as Rust writes `extern "C" fn(i32) -> i32`.
          - A function converts only where an `extern fn` type is expected, so `x := tap` stays an error until rank 13 decides chibi function values. A `break` value of a block that has a type, and a `switch` arm, don't convert one yet.
          - One adapter per function, so every use gives the same pointer and C can compare them.
-         - The default context is one pointer per program that the host sets. What it points to waits for what the context holds (rank 7), and threads (step 4) may need one per thread.
+         - The default context is one pointer per program that the host sets. What it points to waits for what the context holds (rank 7), and threads (step 4) may need one per thread. Since 2026-12-30 it is the starting value of the program's own fields, and a thread takes over another context by assigning it ([allocators.md](allocators.md) section 8).
          - The adapter extends no narrow integer and trusts the chibi function to do it on entry.
          - The adapter loads the function's entry at each call, one load more than a direct branch, so a replaced function reaches pointers that C already holds.
          - Calling through an `extern fn` value from chibi isn't built: `f(1)` gives "expected a function or a type".

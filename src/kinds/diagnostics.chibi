@@ -136,6 +136,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "address_loop_variable", "`%n` is a loop variable, so `&` can't take its address" },
     .{ "address_constant", "`%n` is a constant holding a `%U`, so `&` can't point into it, since `push` or `free` through the pointer would write to read-only memory; copy it to a variable first" },
     .{ "address_element", "`%n` is a copy of the element, so `&` can't take its address; write `for &%n in …` to get a pointer to the element" },
+    .{ "address_context", "the context changes only by assignment, so `&` can't point into it; copy the value to a local first, or make the field a pointer" },
     .{ "not_pointer", "`%T` is not a pointer, so `.*` can't follow it" },
     .{ "deref", "use `.*` to dereference" },
     .{ "many_deref", "`%T` points at many items, so write `p[0]`, not `p.*`" },
@@ -189,6 +190,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "slice_loop_variable", "`%n` is a loop variable, so a slice can't point into it" },
     .{ "slice_constant", "`%n` is a constant holding a `%U`, so a slice can't point into it, since `push` or `free` through the slice would write to read-only memory; copy it to a variable first" },
     .{ "slice_element", "`%n` is a copy of the element, so a slice can't point into it; write `for &%n in …` to get a pointer to the element" },
+    .{ "slice_context", "the context changes only by assignment, so a slice can't point into it; copy the value to a local first, or make the field a slice" },
     .{ "literal_type", "the type of this literal isn't known here; write it, as in `u8.[1, 2]`" },
     .{ "literal_count", "expected the length of `%U`, found %c elements" },
     .{ "not_array", "`%U` is not an array, so an array literal can't build it" },
@@ -356,6 +358,12 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "c_naming", "`%n` was naming `%t`" },
     .{ "c_renamed", "`%t` is called `%n` in this import" },
     .{ "c_hidden", "`%n` hides `%t` from this import" },
+    .{ "context_choice", "a `context` block stands at the top level of a file, not in `$if`, `$for` or inserted code; put those inside the block, around its fields" },
+    .{ "context_empty", "the context has no fields yet; add them with `context { name: type }` at the top level of a file" },
+    .{ "context_twice", "the context already has a field `%t`, declared at %o" },
+    .{ "context_start", "`%U` has no zero value, so the context's field `%n` needs a starting value, as in `%n: %U = ...`" },
+    .{ "context_outside", "`context` is known only when code runs, and this value is fixed while compiling; read it in the code of a function instead" },
+    .{ "context_unused", "this change has no effect: it ends with its block, and nothing after it in the block calls a chibi function or reads the context" },
     .{ "lost_error", "the compiler found an error here but failed to report it, which is a bug in the compiler" },
 ]
 

@@ -221,6 +221,10 @@ static const char REACHED[] =
     "const STEPS := fn(int) -> int.[listed, rare]\n"
     "const BACK := (extern fn(int) -> int).[backed]\n"
     "const SPARE := fn(int) -> int.[unused]\n"
+    "context { unread: int }\n"
+    "fn spare(a: int) -> int {\n"
+    "    return a + context.unread\n"
+    "}\n"
     "hook: fn(int) -> int = hooked\n"
     "\n"
     "fn calls(f: fn(int, ?int) -> int, a: int) -> int {\n"
@@ -253,9 +257,10 @@ TEST_CASE(writes_only_reached)
         "\nCHIBI_FN int64_t w_hooked(void *ctx, int64_t a)\n{",
         "\n    (const uint8_t *)w_listed,\n    (const uint8_t *)w_rare,\n    (const uint8_t *)chibi_w_adapter_backed,\n",
         "\n    (const uint8_t *)w_hooked,\n",
+        "{ return w_backed(0, s0); }",
         "((int64_t (*)(void *, int64_t s0, int64_t s1, uint8_t))f)(ctx, a, 0, 0u)",
     };
-    static const char *const unwanted[] = { "w_count_rows", "w_unused", "alpha_row", "beta_row" };
+    static const char *const unwanted[] = { "w_count_rows", "w_unused", "w_spare", "chibi_w_start", "alpha_row", "beta_row" };
     for (size_t k = 0; ok && k < sizeof want / sizeof want[0]; k++) {
         if (!strstr(text, want[k])) {
             fprintf(stderr, "c_source test: missing %s\n", want[k]);
@@ -344,6 +349,17 @@ static const char SHAPES[] =
     "    a := f.x * f.y + f.z * f.w + f.x * f.z + f.y * f.w\n"
     "    b := f.x + f.y * f.z + f.w * f.x + f.y + f.z * f.w\n"
     "    return a * b + f.x\n"
+    "}\n"
+    "\n"
+    "context { foe: Foe }\n"
+    "\n"
+    "fn lent_own() -> int {\n"
+    "    return counts(context.foe)\n"
+    "}\n"
+    "\n"
+    "fn lent_changed(n: int) -> int {\n"
+    "    context.foe.hp = i32(n)\n"
+    "    return counts(context.foe)\n"
     "}\n"
     "\n"
     "fn lent_reads(fs: []Foe) -> bool {\n"
@@ -466,6 +482,8 @@ static const char *const SHAPE_TEXTS[][3] = {
     { "copied_hands", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
     { "copied_grinds", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
     { "copied_value", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
+    { "lent_own", "{ CHIBI_LEND_SMALL(struct s_Foe, a1, ", "CHIBI_COPY" },
+    { "lent_changed", "{ CHIBI_LEND_SMALL(struct s_Foe, a1, ", "CHIBI_COPY" },
     { "falls", "v1 = a < 0; if (CHIBI_EXPECT(v1, 0)) {", ", 1)) {" },
     { "rises", "v1 = a < 0; if (CHIBI_EXPECT(v1, 1)) {", ", 0)) {" },
     { "splits", "v1 = a < 0; if (v1) {", "CHIBI_EXPECT" },
@@ -1020,7 +1038,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 1000,
+    GRID_FUNCTIONS = 1018,
 };
 
 typedef struct
@@ -1570,11 +1588,10 @@ typedef void TICK(void);
 typedef int64_t STEP(int64_t);
 typedef int32_t MAIN(int32_t, uint8_t *);
 
-static uint8_t CONTEXT[16];
+static _Alignas(16) uint8_t CONTEXT[1024];
 static jmp_buf trap_jump;
 static volatile int trap_kind;
 
-void *chibi_context = CONTEXT;
 int64_t chibi_cs_ticks;
 struct i0_P chibi_cs_origin = { 1, 2 };
 uint8_t chibi_cs_codes[3] = { 5, 6, 7 };

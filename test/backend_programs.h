@@ -92,6 +92,7 @@ extern const char FOLDED_ADDRESSES[];
 extern const char OVERLAPPING_COPIES[];
 extern const char SPLIT_LOCALS[];
 extern const char LOOP_VECTORS[];
+extern const char CONTEXT_CHANGES[];
 extern const u32 NBACKEND_PROGRAMS;
 
 #endif

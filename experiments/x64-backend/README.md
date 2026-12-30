@@ -161,7 +161,7 @@ The instructions take 2.1% fewer bytes (17.50 MB), and the pool adds 413 KB for 
   2. it moves integer registers up one, from the highest;
   3. it moves `xmm` registers down, which happens only when a struct with an integer word falls to chibi's stack while C still had a register for it, freeing an `xmm` register too;
   4. it loads the words that come from C's stack into chibi's registers, which happens in the same case;
-  5. it loads the default context into the context's register, `rsi` when a hidden result pointer stays in `rdi`.
+  5. it puts the address of the program's starting context (until 2026-12-30 a pointer that the host set) into the context's register, `rsi` when a hidden result pointer stays in `rdi`.
 
   An adapter without stack words jumps to the function. Otherwise it builds a frame aligned to 16 bytes, calls, and returns, and describes the frame to the debugger.
 - **Limit.** 4,064 bytes of stack arguments, with arm64's message, so the frame stays under a page and needs no stack probe.

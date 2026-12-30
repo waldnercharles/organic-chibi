@@ -70,3 +70,19 @@ fn walk(n: i32) -> int {
 fn walks() -> int {
     return walk(10)
 }
+
+context { depth: int = 1, pace: f32 }
+
+context { name: string = "start" }
+
+fn seen() -> f32 {
+    return f32(context.depth) * context.pace
+}
+
+fn changes() -> int {
+    context.depth = 5
+    context.pace = 1.5
+    context.name = "ada"
+    pace := seen()
+    return int(pace)
+}

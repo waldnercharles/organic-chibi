@@ -24,7 +24,7 @@ typedef struct
 
 typedef int64_t I2(void *, int64_t, int64_t);
 
-static uint8_t CONTEXT[16];
+static _Alignas(16) uint8_t CONTEXT[1024];
 static sigjmp_buf trap_jump;
 static volatile sig_atomic_t trap_kind;
 static u32 agreed, refused, failed, skipped;

@@ -143,6 +143,7 @@ struct Emit {
     row_offset: u32,
     features: u32,
     callee: u32,
+    context_slot: u32,
 }
 
 struct Cfa {
@@ -414,6 +415,10 @@ fn callee_type(e: *Emit, i: u32) -> TypeId {
 fn context_args(e: *Emit, i: u32) -> u32 {
     kind := e.ir.ops[e.fn.first + i].kind
     return if kind == .call or kind == .call_value and e.c.types[callee_type(e, i)].arg1 & FN_C_CALL == 0 then FIRST_INT_ARG else 0
+}
+
+fn start_address(e: *Emit) -> u64 {
+    return bitcast(u64, e.data + e.c.decls[e.c.context + 1].value)
 }
 
 fn operand_info(e: *Emit, x: u32) -> Info {
@@ -1705,6 +1710,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
     e.epilogue = 0
     e.called = false
     e.context_saved = false
+    e.context_slot = 0
     e.wide_record = false
     e.free_int = INT_POOL
     e.free_float = FLOAT_POOL
@@ -1776,6 +1782,12 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                 }
                 .data => {
                     data_address(e, i, type, a)
+                }
+                .context => {
+                    own_context(e, i, type)
+                }
+                .set_context => {
+                    e.context_slot = a
                 }
                 .global => {
                     global_address(e, i, type, a)

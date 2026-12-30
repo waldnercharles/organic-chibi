@@ -128,6 +128,7 @@ struct Evaluator {
     keep_file: u32,
     keep_token: u32,
     token: u32,
+    context: u64,
 }
 
 const EVAL_SIGNALS := i32.[SIGINT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGTERM]
@@ -478,6 +479,7 @@ fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
     types := bitcast([*]EvalTy, malloc(u64(n) * sizeof(EvalTy))!!)
     nwide: u32 = 0
     depth: u32 = 0
+    context: u32 = 0
     for i in 0..f.count {
         ends[i] = EVAL_NONE
         elses[i] = EVAL_NONE
@@ -496,6 +498,10 @@ fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
         } else if kind in .{.else, .case} {
             elses[last[depth - 1]] = i
             last[depth - 1] = i
+        } else if kind == .set_context {
+            context = op.a
+        } else if kind in .{.call, .call_value} {
+            ends[i] = context
         } else if kind == .end {
             depth -= 1
             open := opens[depth]
@@ -1167,12 +1173,13 @@ fn eval_called(c: *Checker, word: u64) -> u32 {
         }
     }
 
+    context := e.context
+    e.context = 0
     out: [8]u64 = undefined
     out[0..8] = 0
-    if eval_run(e, &f, maps, args[0..].ptr, out[0..].ptr) != 0 {
-        return 0
-    }
-    return out[0]
+    failure := eval_run(e, &f, maps, args[0..].ptr, out[0..].ptr)
+    e.context = context
+    return if failure == 0 then out[0] else 0
 }
 
 $for k in 0..EVAL_CALLBACKS {
@@ -2304,6 +2311,14 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 }
                 v = bitcast(u64, e.memory) + u64(a)
             }
+            .context => {
+                v = e.context
+                if v == 0 and !eval_sync_data(e) {
+                    fail = EVAL_MEMORY
+                    break sw
+                }
+                v = if v != 0 then v else bitcast(u64, e.memory) + u64(a)
+            }
             .global => {
                 v = eval_global(e, b)
                 if v == 0 {
@@ -2552,7 +2567,12 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 if is_aggregate(c, type) {
                     to = bitcast([*]u64, frame + m.offsets[list[nargs + 1]])
                 }
+                context := e.context
+                if m.ends[i] != 0 {
+                    e.context = bitcast(u64, frame + m.offsets[m.ends[i] - 1])
+                }
                 fail = eval_run(e, &callee, callee_maps, call_args, to)
+                e.context = context
                 e.top = below
                 c.eval_used = below
                 v = out[0]
@@ -2570,7 +2590,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             .function => {
                 v = SLOT_FN | u64(b)
             }
-            .drop, .prefetch, .block, .loop, .nop => {}
+            .drop, .prefetch, .block, .loop, .nop, .set_context => {}
             .ret => {
                 if c.code_opens.len > e.opens_base {
                     eval_drop_opens(e)

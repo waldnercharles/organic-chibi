@@ -439,15 +439,19 @@ ir_reference_init(IrReference *r, const Checker *c)
     r->ends = malloc((ir->code.ops.len + 1) * sizeof *r->ends);
     r->elses = malloc((ir->code.ops.len + 1) * sizeof *r->elses);
     r->opens = malloc((ir->code.ops.len + 1) * sizeof *r->opens);
+    r->contexts = malloc((ir->code.ops.len + 1) * sizeof *r->contexts);
     u32 *stack = malloc((ir->code.ops.len + 1) * sizeof *stack);
     u32 *last = malloc((ir->code.ops.len + 1) * sizeof *last);
     for (u32 f = 0; f < ir->funcs.len; f++) {
         const IrFunc *fn = &ir->funcs.ptr[f];
         u32 depth = 0;
+        u32 context = 0;
         for (u32 g = fn->first; g < fn->first + fn->count; g++) {
             r->ends[g] = NONE;
             r->elses[g] = NONE;
             u8 kind = ir->code.ops.kind[g];
+            context = kind == IR_SET_CONTEXT ? ir->code.ops.a[g] : context;
+            r->contexts[g] = context;
             if (kind == IR_BLOCK || kind == IR_LOOP || kind == IR_IF ||
                 kind == IR_SWITCH) {
                 last[depth] = g;
@@ -503,6 +507,7 @@ ir_reference_free(IrReference *r)
     free(r->ends);
     free(r->elses);
     free(r->opens);
+    free(r->contexts);
     free(r->offsets);
     free(r->frames);
     free(r->data);
@@ -510,7 +515,7 @@ ir_reference_free(IrReference *r)
 }
 
 static int
-run(IrReference *r, u32 f, const u64 *args, u64 *result)
+run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
 {
     const Checker *c = r->c;
     const IrCode *ir = &c->ir.code;
@@ -927,6 +932,7 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             }
             case IR_ADDR: v = (u64)(uintptr_t)(frame + offsets[a]); break;
             case IR_DATA: v = (u64)(uintptr_t)(r->data + a); break;
+            case IR_CONTEXT: v = (u64)(uintptr_t)context; break;
             case IR_GLOBAL: v = (u64)(uintptr_t)(r->globals + a); break;
             case IR_INDEX: {
                 u32 base = OPERAND_TYPE(a);
@@ -1249,7 +1255,8 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 u64 out[2] = { 0, 0 };
                 bool record = is_aggregate(c, type);
                 u64 *to = record ? (u64 *)(frame + offsets[list[list[0] + 1]]) : out;
-                fail = run(r, c->decls.func[decl] - 1, call_args, to);
+                const u8 *given = r->contexts[g] ? frame + offsets[r->contexts[g] - 1] : context;
+                fail = run(r, c->decls.func[decl] - 1, given, call_args, to);
                 v = out[0];
                 second = out[1];
                 highs[i] = out[1];
@@ -1336,7 +1343,8 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
                 i = r->ends[fn->first + a] - fn->first + 1;
                 continue;
             case IR_REPEAT: i = a + 1; continue;
-            case IR_NOP: break;
+            case IR_NOP:
+            case IR_SET_CONTEXT: break;
             case IR_SWITCH: {
                 const u32 *x = ir->extra.ptr + fn->first_extra + b;
                 u64 s = OPERAND(a);
@@ -1391,7 +1399,8 @@ ir_reference_run(IrReference *r, u32 decl, const u64 *args, u64 *result)
     assert(!is_aggregate(c, c->types.arg1[c->decls.type[decl]]));
     r->steps = 0;
     u64 out[2] = { 0, 0 };
-    int trap = run(r, r->c->decls.func[decl] - 1, args, out);
+    const u8 *context = c->context ? r->data + c->decls.value[c->context + 1] : NULL;
+    int trap = run(r, c->decls.func[decl] - 1, context, args, out);
     *result = out[0];
     return trap;
 }

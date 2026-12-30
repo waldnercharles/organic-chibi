@@ -2625,6 +2625,19 @@ fn starts_labeled(kind: TokenKind) -> bool {
     parser_emit(p, .labeled, name)
 }
 
+@noinline fn parse_context(p: *Parser, top: bool) {
+    if !top {
+        parser_fail(p, "a `context` block belongs at the top level of a file")
+        return
+    }
+
+    at := p.pos
+    p.pos += 2
+    parser_emit(p, .struct_start, at)
+    parse_members(p, .struct)
+    close_members(p, .context, at)
+}
+
 fn parse_statement(p: *Parser, top: bool = false) {
     switch p.tokens.kinds[p.pos] {
         .lbrace => {
@@ -2740,6 +2753,10 @@ fn parse_statement(p: *Parser, top: bool = false) {
             }
             if next in .{.dassign, .colon} {
                 parse_binding(p, var_nodes)
+                return
+            }
+            if next == .lbrace and NameId(p.tokens.ids[p.pos]) == .context {
+                parse_context(p, top)
                 return
             }
         }

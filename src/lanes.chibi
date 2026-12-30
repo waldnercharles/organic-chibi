@@ -540,7 +540,7 @@ fn same_value(c: *Checker, x: u32, y: u32, depth: int) -> bool {
     if p.kind != q.kind or p.type != q.type {
         return false
     }
-    if p.kind in .{.load, .addr, .data, .global, .c_global} {
+    if p.kind in .{.load, .addr, .data, .context, .global, .c_global} {
         return p.a == q.a and p.b == q.b
     }
     if p.kind == .field {

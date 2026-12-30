@@ -34,7 +34,7 @@ CHECKS := -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omi
 SAFE   := $(WARN) $(CHECKS) $(HOST)
 ARM64  := $(WARN) -g -O1 -fsanitize=undefined -fsanitize-trap=all -fno-omit-frame-pointer -rdynamic --target=aarch64-linux-gnu
 SEEDED := -std=c23 -O0 -w $(HOST)
-LIB    := -w -Dchibi_trap=chibi_trap_lib -Dchibi_context=chibi_context_lib
+LIB    := -w -Dchibi_trap=chibi_trap_lib
 
 KINDS   := src/kinds/generate.chibi $(filter-out src/kinds/generate.chibi src/kinds/tables.chibi, $(sort $(wildcard src/kinds/*.chibi)))
 LIBRARY := $(filter-out src/main.chibi, $(sort $(wildcard src/*.chibi))) $(filter-out src/kinds/generate.chibi, $(sort $(wildcard src/kinds/*.chibi)))

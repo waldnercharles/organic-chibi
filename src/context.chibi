@@ -1,0 +1,375 @@
+const CONTEXT_PATH := "<context>"
+const CONTEXT_PREFIX := "context."
+const CONTEXT_LINES := string.[
+    "struct Context {}",
+    "const start: Context = .{}",
+]
+
+struct ContextChange {
+    slot: u32,
+    before: u32,
+    op: u32,
+    calls: u32,
+    file: u32,
+    token: u32,
+    used: bool,
+}
+
+@cold fn declare_context(c: *Checker, file: u32, first: u32, root: u32, chosen: bool) {
+    if chosen {
+        report(c, file, c.files[file].nodes.tokens[root], .context_choice)
+        c.context_lost = true
+        return
+    }
+
+    decl := u32(c.decls.len)
+    c.decls.push(Decl.{
+        .kind = DECL_STRUCT,
+        .phase = PHASE_DECLARED,
+        .file = file,
+        .first = first,
+        .root = root,
+        .type = add_type(c, TYPE_STRUCT, decl, 0),
+    })
+    c.context_blocks.push(decl)
+}
+
+@cold fn add_context(c: *Checker) {
+    file := add_own_file(c, CONTEXT_PATH, CONTEXT_PREFIX, CONTEXT_LINES[0..])
+    c.context = u32(c.decls.len)
+    declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
+    c.decls[c.context].name = .context_type
+}
+
+fn block_of(c: *Checker, field: u32) -> u32 {
+    blocks := c.context_blocks[0..]
+    while blocks.len > 1 {
+        half := blocks.len / 2
+        blocks = if c.decls[blocks[half]].members <= field then blocks[half..] else blocks[..half]
+    }
+    return blocks[0]
+}
+
+@cold fn report_twice(c: *Checker, decl: u32, field: u32, other: u32) {
+    file := c.decls[decl].file
+    home := c.decls[block_of(c, other)].file
+    origin := SetInput.{ .file = home, .token = c.files[home].nodes.tokens[c.members[other].node] }
+    report_from(c, file, c.files[file].nodes.tokens[c.members[field].node], .context_twice, 0, 0, origin)
+}
+
+fn refuse_twice(c: *Checker) {
+    for decl in c.context_blocks {
+        first := c.decls[decl].members
+        for i in first..first + entry_count(c, decl) {
+            name := c.members[i].name
+            if name == .none {
+                continue
+            }
+            if c.named[name].bound == 0 {
+                c.named[name].bound = i + 1
+                continue
+            }
+            report_twice(c, decl, i, c.named[name].bound - 1)
+            c.members[i].name = .none
+        }
+    }
+
+    for decl in c.context_blocks {
+        first := c.decls[decl].members
+        for m in c.members[first..first + entry_count(c, decl)] {
+            c.named[m.name].bound = 0
+        }
+    }
+}
+
+fn fields_start(c: *Checker, decl: u32) -> bool {
+    d := c.decls[decl]
+    start := true
+    for m in c.members[d.members..d.members + d.member_count] {
+        if m.value == MEMBER_NONE and !has_zero(c, m.type) {
+            field := if m.name != .none then m else c.members[zeroless_member(c, m.type)]
+            report(c, d.file, c.files[d.file].nodes.tokens[m.node], .context_start, u32(field.name), u32(field.type))
+            start = false
+        }
+    }
+    return start
+}
+
+@cold fn gather_context(c: *Checker) {
+    file := c.decls[c.context].file
+    root := c.decls[c.context].root
+    token := c.files[file].nodes.tokens[root]
+    starts := true
+    complete := !c.context_lost
+    for decl in c.context_blocks {
+        need(c, decl, file, token)
+        starts = starts and c.decls[decl].phase >= PHASE_RESOLVED
+        complete = complete and !c.decls[decl].flags.incomplete
+    }
+    c.decls[c.context].flags.incomplete = !complete or !starts
+    if starts {
+        refuse_twice(c)
+    }
+
+    c.stack.reserve(c.context_blocks.len + 1)
+    empty := true
+    for decl in c.context_blocks {
+        if c.decls[decl].member_count == 0 {
+            continue
+        }
+        starts = fields_start(c, decl) and starts
+        empty = false
+        c.nunnamed += 1
+        c.scratch.push(Member.{ .type = c.decls[decl].type, .node = root, .value = MEMBER_NONE })
+        push(c, token, OPERAND_MEMBER, u32(c.scratch.len) - 1)
+    }
+    if !starts or empty {
+        c.decls[c.context + 1].phase = PHASE_CHECKED
+    }
+}
+
+fn holds_start(c: *Checker) -> bool {
+    decl := if c.nclaims != 0 then c.claims[c.nclaims - 1] else 0
+    if decl == 0 or !(c.decls[decl].kind in .{DECL_CONST, DECL_VAR}) {
+        return false
+    }
+    if c.body.dollar in .{0, NO_OWNER} {
+        return true
+    }
+    kinds := c.files[c.decls[decl].file].nodes.kinds
+    for i in c.decls[decl].first..c.decls[decl].root {
+        if kinds[i] == .value_label_start {
+            return false
+        }
+    }
+    return true
+}
+
+fn use_context(c: *Checker) {
+    if c.body.context != 0 {
+        c.contexts[c.body.context - 1].used = true
+    }
+}
+
+fn own_address(c: *Checker) -> u32 {
+    start := c.context + 1
+    return check_emit(c, .context, pointer_type(c, c.decls[start].type), c.decls[start].value, start)
+}
+
+fn copy_address(c: *Checker, slot: u32) -> u32 {
+    return check_emit(c, .addr, pointer_type(c, slot_at(c, slot).type), slot)
+}
+
+fn context_address(c: *Checker) -> u32 {
+    return if c.body.context != 0 then copy_address(c, c.contexts[c.body.context - 1].slot) else own_address(c)
+}
+
+@cold fn resolve_context(c: *Checker, file: u32, node: u32, token: u32, name: NameId) -> Operand {
+    if c.context == 0 and c.context_lost {
+        note_poison(c, file, token)
+        return poison
+    }
+    if c.context == 0 {
+        report(c, file, token, .context_empty)
+        return poison
+    }
+    if name == .context_type {
+        return Operand.{ .type = .type, .ref = u32(c.decls[c.context].type) }
+    }
+
+    runs := in_body(c) and c.body.dollar == 0
+    if !runs and !holds_start(c) {
+        report(c, file, token, .context_outside)
+        return poison
+    }
+    need(c, c.context, file, token)
+    if c.decls[c.context].member_count == 0 and !c.decls[c.context].flags.incomplete {
+        report(c, file, token, .context_empty)
+        return poison
+    }
+
+    start := c.context + 1
+    need(c, start, file, token)
+    if c.decls[start].type == .none {
+        note_poison(c, file, token)
+        return poison
+    }
+    if !runs {
+        return resolve_decl(c, file, node, token, start)
+    }
+    next := c.body.kinds[node + 1]
+    if !takes_place[next] {
+        use_context(c)
+    }
+    return memory_place(c, file, token, c.decls[start].type, context_address(c), next)
+}
+
+fn set_context(c: *Checker, change: u32) {
+    emit(c, .set_context, .none, if change != 0 then c.contexts[change - 1].slot + 1 else 0)
+}
+
+fn continues_change(c: *Checker, at: u32) -> bool {
+    if c.defers.len == c.body.defers {
+        return false
+    }
+    d := c.defers[c.defers.len - 1]
+    k := d.at
+    while d.change != 0 and k < at and c.stack[k].operand.type == OPERAND_STMT {
+        k += 1
+    }
+    return d.change != 0 and k == at
+}
+
+fn carried_cell(c: *Checker, x: u32, from: u32, to: u32) -> u32 {
+    if x == from {
+        return to
+    }
+    cell := c.cells[x]
+    if cell.kind < .field {
+        return x
+    }
+
+    a := carried_cell(c, cell.a, from, to)
+    b := if has_index(&c.cells[x]) then carried_cell(c, cell.b, from, to) else cell.b
+    return if a == cell.a and b == cell.b then x else add_cell(c, cell.kind, cell.type, a, b, cell.op)
+}
+
+fn carry_facts(c: *Checker, from: u32, to: u32) {
+    first := first_known(c)
+    for k in first..first + c.body.known {
+        y := carried_cell(c, c.live[k], from, to)
+        if y != c.live[k] {
+            learn_known(c, FACT_CELL | y)
+        }
+    }
+}
+
+fn begin_change(c: *Checker, node: u32, whole: bool) {
+    slot := add_slot(c, .context, c.decls[c.context + 1].type, node)
+    slot_at(c, slot).weight = WEIGHT_ADDRESSED - 1
+    if !whole {
+        to := copy_address(c, slot)
+        from := context_address(c)
+        emit(c, .copy, slot_at(c, slot).type, to, from)
+        if any_known(c) {
+            carry_facts(c, address_cell(c, from), slot_cell(c, slot))
+        }
+    }
+
+    c.contexts.push(ContextChange.{ .slot = slot, .before = c.body.context })
+    c.body.context = u32(c.contexts.len)
+    c.defers.push(Defer.{
+        .first = u32(c.defer_code.ops.len),
+        .first_line = u32(c.defer_code.lines.len),
+        .drops = u32(c.defer_drops.len),
+        .name = NO_SLOT,
+        .change = c.body.context,
+    })
+    set_context(c, c.body.context)
+}
+
+fn copied_path(c: *Checker, v: u32, slot: u32, left: u32) -> u32 {
+    op := c.body.code.ops[c.body.first + v]
+    if op.kind in .{.context, .addr} {
+        return copy_address(c, slot)
+    }
+    fixed := op.kind in .{.field, .load} or op.kind == .index and op.b & IR_CONST != 0
+    from := if fixed and left != 0 then address_from(c, v) else NO_SLOT
+    base := if from & IR_CONST == 0 then copied_path(c, from, slot, left - 1) else NO_SLOT
+    return if base == NO_SLOT or op.kind == .load then base else check_emit(c, op.kind, op.type, base, op.b)
+}
+
+fn moved_place(c: *Checker, target: Operand, root: u32, slot: u32) -> Operand {
+    if root == slot {
+        return target
+    }
+    ops := c.body.code.ops[c.body.first..]
+    type := ops[value_of(target)].type
+    v := value_of(target)
+    while ops[v].kind in .{.field, .index} {
+        v = ops[v].a
+    }
+    if ops[v].kind in .{.context, .addr} {
+        ops[v] = IrOp.{ .kind = .addr, .type = pointer_type(c, slot_at(c, slot).type), .a = slot }
+        return target
+    }
+
+    path := copied_path(c, value_of(target), slot, CELL_OPS)
+    if path != NO_SLOT {
+        emit(c, .drop, .none, value_of(target))
+        return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | path }
+    }
+
+    slot_at(c, slot).weight = WEIGHT_ADDRESSED
+    at := check_emit(c, .bitcast, .u64, value_of(target))
+    from := check_emit(c, .bitcast, .u64, if root == CONTEXT_ROOT then own_address(c) else copy_address(c, root))
+    offset := check_emit(c, .sub_wrap, .u64, at, from)
+    to := check_emit(c, .bitcast, .u64, copy_address(c, slot))
+    address := check_emit(c, .bitcast, type, check_emit(c, .add_wrap, .u64, to, offset))
+    return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }
+}
+
+@cold fn change_context(c: *Checker, node: u32, token: u32, target: Operand, root: u32) -> Operand {
+    several := c.files[c.body.file].nodes.kinds[node] == .destructure_assign
+    at := u32(if several then list_start(c, .targets_start) else c.stack.len - 1)
+    if !continues_change(c, at) {
+        whole := c.body.code.ops[c.body.first + value_of(target)].kind in .{.context, .addr}
+        begin_change(c, node, whole)
+    }
+
+    c.defers[c.defers.len - 1].at = at
+    change := &c.contexts[c.body.context - 1]
+    change.op = u32(c.body.code.ops.len) - c.body.first
+    change.calls = c.body.calls
+    change.file = c.body.file
+    change.token = token
+    change.used = c.placing != 0 or !c.body.reachable
+    return moved_place(c, target, root, change.slot)
+}
+
+fn calls_since(c: *Checker, change: ContextChange) -> bool {
+    if c.body.calls == change.calls {
+        return false
+    }
+    ops := c.body.code.ops[c.body.first..]
+    k := u32(ops.len)
+    while k > change.op {
+        k -= 1
+        if ops[k].kind in .{.call, .call_value} {
+            return true
+        }
+    }
+    return false
+}
+
+fn forget_copy(c: *Checker, slot: u32) {
+    k := u32(c.live.len)
+    while k > first_known(c) {
+        k -= 1
+        x := c.live[k]
+        while c.cells[x].kind >= .field {
+            x = c.cells[x].a
+        }
+        if c.cells[x].kind == .slot and c.cells[x].a == slot {
+            drop_narrow(c, FACT_CELL | c.live[k])
+        }
+    }
+}
+
+@cold fn end_changes(c: *Checker, from: u32) {
+    before := c.body.context
+    for k in from..u32(c.defers.len) {
+        if c.defers[k].change == 0 {
+            continue
+        }
+        change := c.contexts.pop()
+        if !change.used and !calls_since(c, change) {
+            report(c, change.file, change.token, .context_unused)
+        }
+        forget_copy(c, change.slot)
+        c.body.context = change.before
+    }
+    if c.body.context != before {
+        set_context(c, c.body.context)
+    }
+}

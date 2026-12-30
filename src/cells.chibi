@@ -401,7 +401,7 @@ fn cell_of(c: *Checker, v: u32, left: *u32) -> u32 {
         .global, .c_global => {
             return add_cell(c, .global, op.type, op.b)
         }
-        .data => {
+        .data, .context => {
             return add_cell(c, .data, op.type, op.a)
         }
         .field => {
@@ -849,12 +849,20 @@ fn assigned_name(kinds: [*]NodeKind, place: u32) -> u32 {
     return i
 }
 
+fn never_written(c: *Checker, x_in: u32) -> bool {
+    x := x_in
+    while c.cells[x].kind in .{.field, .element} {
+        x = c.cells[x].a
+    }
+    return c.cells[x].kind == .data or c.cells[x].kind == .slot and binding_kind(c, c.cells[x].a) == .context
+}
+
 fn has_field(c: *Checker, x: u32, name: NameId) -> bool {
     cell := &c.cells[x]
     if cell.kind < .field {
         return false
     }
-    if cell.kind == .field and c.members[field_member(c, c.types[pointee(c, cell.a)].arg0, cell.b)].name == name {
+    if cell.kind == .field and c.members[field_member(c, c.types[pointee(c, cell.a)].arg0, cell.b)].name == name and !never_written(c, x) {
         return true
     }
     return has_field(c, cell.a, name) or has_index(cell) and has_field(c, cell.b, name)

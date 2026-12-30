@@ -273,6 +273,7 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "growable_type", .shape = .node, .arity = 1, .label = "growable" },
     .{ .name = "extern_block", .shape = .list, .start = "extern_start", .label = "extern-block" },
     .{ .name = "extern_start", .shape = .node },
+    .{ .name = "context", .shape = .list, .start = "struct_start", .label = "context" },
     .{ .name = "call_args", .shape = .marker },
     .{ .name = "and_left", .shape = .marker },
     .{ .name = "or_left", .shape = .marker },

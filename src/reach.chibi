@@ -101,7 +101,7 @@ fn reach_from(c: *Checker, r: *Reach, f: u32) {
             }
             found &= found - 1
         }
-        found = find_kinds(kinds + i, end - i, .data, .data)
+        found = find_kinds(kinds + i, end - i, .data, .context)
         while found != 0 {
             k := i + u32(bits.trailing_zeros(found))
             mark_object(c, r, code.ops[k].a)

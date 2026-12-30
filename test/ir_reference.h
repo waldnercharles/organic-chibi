@@ -9,6 +9,7 @@ typedef struct
     u32 *ends;
     u32 *elses;
     u32 *opens;
+    u32 *contexts;
     u32 *offsets;
     u32 *frames;
     u8 *data;
