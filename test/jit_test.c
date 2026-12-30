@@ -8908,6 +8908,103 @@ TEST_CASE(folded_addresses)
     return true;
 }
 
+static const char *const OVERLAPPING_COPY_NAMES[] = {
+    "ol0", "ol1", "ol2", "ol3", "ol4", "ol5", "ol6", "ol7", "ol8",
+};
+
+static const CallCase OVERLAPPING_COPY_CASES[] = {
+    { "ol0", 5, 3, -7128174685709734080, 0 },
+    { "ol1", 5, 3, -4619471727739217730, 0 },
+    { "ol2", 5, 3, 459869, 0 },
+    { "ol3", 5, 3, -9149266631714116088, 0 },
+    { "ol4", 5, 3, 1457943194422814073, 0 },
+    { "ol5", 5, 3, -6591408670697695607, 0 },
+    { "ol6", 5, 3, 6762267340816016860, 0 },
+    { "ol7", 5, 3, -9102597600174786684, 0 },
+    { "ol8", 5, 3, 5609565161395711980, 0 },
+    { "ol0", -2, 11, 3270862466192623904, 0 },
+    { "ol1", -2, 11, 2846382458669056019, 0 },
+    { "ol2", -2, 11, 461588, 0 },
+    { "ol3", -2, 11, -1127977950913627383, 0 },
+    { "ol4", -2, 11, -8873349360789218812, 0 },
+    { "ol5", -2, 11, 6359738964240442257, 0 },
+    { "ol6", -2, 11, -462941265592226230, 0 },
+    { "ol7", -2, 11, 2541460223457425164, 0 },
+    { "ol8", -2, 11, 5013840995143592275, 0 },
+    { "ol0", 0, 0, 7413022902557392768, 0 },
+    { "ol1", 0, 0, 2875358760214726465, 0 },
+    { "ol2", 0, 0, 458752, 0 },
+    { "ol3", 0, 0, 0, 0 },
+    { "ol4", 0, 0, -1040994816600416971, 0 },
+    { "ol5", 0, 0, -384283521660651187, 0 },
+    { "ol6", 0, 0, -7782832174293574050, 0 },
+    { "ol7", 0, 0, 8742595687342446448, 0 },
+    { "ol8", 0, 0, 7399933507492801804, 0 },
+    { "ol0", 11, 7, -1353103642369859840, 0 },
+    { "ol1", 11, 7, 3664302273571172860, 0 },
+    { "ol2", 11, 7, 461295, 0 },
+    { "ol3", 11, 7, -628993219542820846, 0 },
+    { "ol4", 11, 7, -802702228336853116, 0 },
+    { "ol5", 11, 7, 7904609476211606375, 0 },
+    { "ol6", 11, 7, 8666328570461804567, 0 },
+    { "ol7", 11, 7, 8499587757755216066, 0 },
+    { "ol8", 11, 7, 5173844207401847122, 0 },
+};
+
+#if defined(__aarch64__)
+enum
+{
+    WORD_LDR_B_AT = 0x3C606800u,
+    LDR_B_AT_REGS = 0x001F03FFu,
+};
+
+static bool
+checks_for_overlap(Program *p, const char *name)
+{
+    return count_words(p, name, WORD_LDR_B_AT, LDR_B_AT_REGS) != 0;
+}
+#else
+static bool
+checks_for_overlap(Program *p, const char *name)
+{
+    const u8 *start = fn(p, name);
+    const u8 *end = p->n.code + p->n.code_size;
+    for (u32 f = 0; f < p->c.ir.funcs.len; f++) {
+        const u8 *entry = native_entry(&p->n, p->c.ir.funcs.ptr[f].decl);
+        end = entry > start && entry < end ? entry : end;
+    }
+
+    for (const u8 *at = start; at + 1 < end; at++) {
+        if (at[0] == 0xF3 && at[1] == 0xA4) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+TEST_CASE(overlapping_copies)
+{
+    Program p;
+    REQUIRE(build(&p, OVERLAPPING_COPIES));
+    catch_traps();
+    for (size_t i = 0; i < sizeof OVERLAPPING_COPY_CASES / sizeof OVERLAPPING_COPY_CASES[0]; i++) {
+        const CallCase t = OVERLAPPING_COPY_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, OVERLAPPING_COPY_NAMES, sizeof OVERLAPPING_COPY_NAMES / sizeof OVERLAPPING_COPY_NAMES[0]));
+    REQUIRE(checks_for_overlap(&p, "ol_grow"));
+    REQUIRE(!checks_for_overlap(&p, "ol_kept"));
+    REQUIRE(!checks_for_overlap(&p, "ol_between"));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -9769,6 +9866,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(moved_arguments);
     RUN_TEST_CASE(sorted_items);
     RUN_TEST_CASE(folded_addresses);
+    RUN_TEST_CASE(overlapping_copies);
 }
 
 #else

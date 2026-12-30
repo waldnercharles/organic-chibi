@@ -466,6 +466,12 @@ Owner, 2026-12-29, on "In `chibi run`, named vectors still live in memory. Copyi
 
 **Checks.** 54,000 random programs give the same results as with the compiler before, and so do 3,600 on arm64 under qemu. The tests find each of the 144 planted mistakes that change a result. At the end of each function the compiler now asserts that every register it handed out came back.
 
+**An assignment reads everything before it writes, fixed 2026-12-30.** `v.yzw = v.xyz` moves three numbers one place up, so the target covers part of the source. `chibi build` uses C's `memmove`, which allows that. `chibi run` copied in pieces from the front and read numbers it had just overwritten: `1 2 3 4` became `1 1 2 2` in place of `1 1 2 3`, silently, since components were built on 2026-12-28. Two fields of a union, or two pointers from `bitcast`, could go wrong the same way.
+
+- A copy of up to three pieces of 16, 8, 4, 2 or 1 bytes, which covers all components of numbers up to 64 bits, now loads every piece before it stores the first. That takes as many instructions as before. Go does the same for small moves ([rewrite.go](https://github.com/golang/go/blob/master/src/cmd/compile/internal/ssa/rewrite.go), `isInlinableMemmove`).
+- A larger copy between two addresses that chibi can't tell apart compares them first, and copies from the back when the target starts inside the source. That adds six instructions, on arm64 eight. Copies to or from a local that nothing points to skip it, so of the compiler's 1,246 struct copies 30 have it, and its own machine code grew by 0.06%. Go calls `memmove` for arrays here and leaves partial overlap through `unsafe` alone ([ssa.go](https://github.com/golang/go/blob/master/src/cmd/compile/internal/ssagen/ssa.go), `moveWhichMayOverlap`).
+- Checks: copies of 89 sizes over 30 distances in both directions give what `memmove` gives, on x86-64 and arm64. The compiler before got 1,575 of those 2,848 lines wrong.
+
 ## 13. Not verified
 
 - How often Zig's own library uses `noalias`: the copy at hand holds only part of it.

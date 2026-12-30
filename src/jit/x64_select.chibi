@@ -1779,33 +1779,57 @@ fn zero_bytes(e: *Emit, p: u32, at: i32, size_in: u64, zero: u32) {
     zero_bytes(e, SCRATCH2, 0, size % 32, SCRATCH)
 }
 
-fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64, temp: u32, to: i32 = 0, from: i32 = 0) {
-    size := size_in
-    k: i32 = 0
-    while size >= 16 {
-        load_vector(&e.as, XMM15, s, from + k)
-        store_vector(&e.as, XMM15, d, to + k)
-        size -= 16
-        k += 16
+fn move_small(e: *Emit, store: bool, size: u32, r: u32, base: u32, at: i32) {
+    if size >= 4 {
+        rm(&e.as, 0, if store then OP_MOV_RM_R else OP_MOV_R_RM, u32(size == 8), r, base, at)
+    } else if !store {
+        rm(&e.as, 0, if size == 2 then OP_MOVZX16 else OP_MOVZX8, 0, r, base, at)
+    } else if size == 2 {
+        rm(&e.as, PREFIX_16, OP_MOV_RM_R, 0, r, base, at)
+    } else {
+        rm(&e.as, 0, OP_MOV_RM_R8, 0, r, base, at, byte_reg(r))
     }
-    if size & 8 {
-        rm(&e.as, PREFIX_DOUBLE, OP_MOVSD_LOAD, 0, XMM15, s, from + k)
-        rm(&e.as, PREFIX_DOUBLE, OP_MOVSD_STORE, 0, XMM15, d, to + k)
-        k += 8
+}
+
+fn move_large(e: *Emit, store: bool, size: u32, x: u32, base: u32, at: i32) {
+    if size >= 4 {
+        prefix: u32 = if size == 16 then 0 else if size == 8 then PREFIX_DOUBLE else PREFIX_SINGLE
+        rm(&e.as, prefix, if store then OP_MOVSD_STORE else OP_MOVSD_LOAD, 0, x, base, at)
+    } else if store {
+        sse_rm_imm(&e.as, OP_PEXTRW, x, base, at, 0)
+    } else {
+        rm_imm(&e.as, PREFIX_16, OP_PINSRW, 0, x, base, at, 0, 1)
     }
-    if size & 4 {
-        rm(&e.as, PREFIX_SINGLE, OP_MOVSD_LOAD, 0, XMM15, s, from + k)
-        rm(&e.as, PREFIX_SINGLE, OP_MOVSD_STORE, 0, XMM15, d, to + k)
-        k += 4
+}
+
+fn move_pieces(e: *Emit, store: bool, left: u32, temp: u32, base: u32, at: i32) -> u32 {
+    done: u32 = 0
+    for k in u32(0)..3 {
+        if done == left {
+            break
+        }
+        size := next_piece(left - done)
+        if k == 2 and (size == 16 or temp == NO_REG) {
+            break
+        }
+        if k == 2 or size <= 2 and done + size == left {
+            move_small(e, store, size, temp, base, at + bitcast(i32, done))
+        } else {
+            move_large(e, store, size, XMM15 - k, base, at + bitcast(i32, done))
+        }
+        done += size
     }
-    if size & 2 {
-        rm(&e.as, 0, OP_MOVZX16, 0, temp, s, from + k)
-        rm(&e.as, PREFIX_16, OP_MOV_RM_R, 0, temp, d, to + k)
-        k += 2
-    }
-    if size & 1 {
-        rm(&e.as, 0, OP_MOVZX8, 0, temp, s, from + k)
-        rm(&e.as, 0, OP_MOV_RM_R8, 0, temp, d, to + k, byte_reg(temp))
+    return done
+}
+
+fn copy_bytes(e: *Emit, d: u32, s: u32, size: u64, temp: u32, to: i32 = 0, from: i32 = 0) {
+    left := u32(size)
+    done: i32 = 0
+    while left != 0 {
+        _ = move_pieces(e, false, left, temp, s, from + done)
+        moved := move_pieces(e, true, left, temp, d, to + done)
+        left -= moved
+        done += bitcast(i32, moved)
     }
 }
 
@@ -1813,13 +1837,13 @@ fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64, temp: u32, to: i32 = 0, fr
     assert(d != SCRATCH2)
     assert(s != SCRATCH)
     if size <= UNROLLED_BYTES {
-        temp: u32 = if d != SCRATCH then SCRATCH else if s != SCRATCH2 then SCRATCH2 else RAX
-        borrowed := temp == RAX and size & 3
+        temp: u32 = if d != SCRATCH then SCRATCH else if s != SCRATCH2 then SCRATCH2 else NO_REG
+        borrowed := temp == NO_REG and (size & 3 != 0 or size < 48 and pieces_in(size) == 3)
         if borrowed {
             e.wide_record = true
             push_reg(&e.as, RAX)
         }
-        copy_bytes(e, d, s, size, temp, to, from)
+        copy_bytes(e, d, s, size, if borrowed then RAX else temp, to, from)
         if borrowed {
             pop_reg(&e.as, RAX)
         }
@@ -1843,6 +1867,38 @@ fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64, temp: u32, to: i32 = 0, fr
     pop_reg(&e.as, RAX)
 }
 
+fn copy_overlapping(e: *Emit, d: u32, s: u32, size: u64, to: i32, from: i32) {
+    as := &e.as
+    forwards: u32 = 0
+    done: u32 = 0
+    e.wide_record = true
+    lea(as, SCRATCH, d, to - 1)
+    address_at(as, SCRATCH2, s, bitcast(u32, from))
+    alu_rr(as, ALU_SUB, 1, SCRATCH, SCRATCH2)
+    alu_imm(as, ALU_CMP, 1, SCRATCH, i32(min(size - 1, 0x7FFFFFFF)))
+    lea_index(as, 1, SCRATCH, SCRATCH, SCRATCH2, 0)
+    jump_if(as, &forwards, CC_AE)
+
+    push_reg(as, RSI)
+    push_reg(as, RDI)
+    push_reg(as, RCX)
+    mov_imm(as, RCX, size, u32(size > 0xFFFFFFFF))
+    lea_index(as, 1, RDI, SCRATCH, RCX, 0)
+    lea_index(as, 1, RSI, SCRATCH2, RCX, 0)
+    alu_imm(as, ALU_SUB, 1, RSI, 1)
+    put(as, OP_STD)
+    as.at = put_imm(as.at, OP_REP_MOVSB, 2)
+    put(as, OP_CLD)
+    pop_reg(as, RCX)
+    pop_reg(as, RDI)
+    pop_reg(as, RSI)
+    jump_later(as, &done)
+
+    patch(as, forwards, here(as))
+    copy_between(e, SCRATCH, SCRATCH2, size, 1)
+    patch(as, done, here(as))
+}
+
 @noinline fn copy_memory(e: *Emit, type: TypeId, a: u32, b: u32) {
     size := check_type_size(e.c, type)
     to: u32 = undefined
@@ -1851,7 +1907,11 @@ fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64, temp: u32, to: i32 = 0, fr
     s := fetch_address(e, b, SCRATCH2, &from)
     release(e, a)
     release(e, b)
-    copy_between(e, d, s, size, bitcast(i32, to), bitcast(i32, from))
+    if copies_at_once(size) or stays_apart(e, a, b) {
+        copy_between(e, d, s, size, bitcast(i32, to), bitcast(i32, from))
+    } else {
+        copy_overlapping(e, d, s, size, bitcast(i32, to), bitcast(i32, from))
+    }
 }
 
 fn move_pair(e: *Emit, d0: u32, d1: u32, a: u32, b: u32) {

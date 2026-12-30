@@ -702,6 +702,44 @@ fn fetch_address(e: *Emit, x: u32, scratch: u5, offset: *u32) -> u5 {
     return fetch(e, x, scratch)
 }
 
+fn next_piece(left: u32) -> u32 {
+    return if left >= 16 then 16 else u32(1) << (31 - u32(bits.leading_zeros(left)))
+}
+
+fn pieces_in(size: u64) -> u64 {
+    return size / 16 + u64(bits.count_ones(size & 15))
+}
+
+fn copies_at_once(size: u64) -> bool {
+    return size < 48 and pieces_in(size) <= 3
+}
+
+fn root_op(e: *Emit, address: u32) -> IrOp {
+    ops := e.ir.ops
+    x := e.fn.first + address
+    while ops[x].kind in .{.field, .index, .bitcast} {
+        x = e.fn.first + ops[x].a
+    }
+    return ops[x]
+}
+
+fn is_own_local(e: *Emit, root: IrOp) -> bool {
+    return root.kind == .addr and e.slots[root.a].weight != WEIGHT_ADDRESSED
+}
+
+fn is_held(e: *Emit, root: IrOp) -> bool {
+    return root.kind == .load and e.slots[root.a].name == .none
+}
+
+fn stays_apart(e: *Emit, a: u32, b: u32) -> bool {
+    to := root_op(e, a)
+    from := root_op(e, b)
+    if to.kind == .addr and from.kind == .addr {
+        return to.a != from.a
+    }
+    return is_own_local(e, to) and !is_held(e, from) or is_own_local(e, from) and !is_held(e, to)
+}
+
 fn take_over(e: *Emit, from: u32, v: u32, info: Info) {
     h := e.values[from].reg
     e.values[from].reg = NO_REG

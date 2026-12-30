@@ -1542,36 +1542,53 @@ fn zero_memory(e: *Emit, type: TypeId, a: u32) {
     store_zeros(e, p, size, offset)
 }
 
+fn small_piece(store: bool, size: u32) -> LoadStoreOp {
+    return switch size {
+        8 => if store then .strx else .ldrx
+        4 => if store then .strw else .ldrw
+        2 => if store then .strh else .ldrh
+        _ => if store then .strb else .ldrb
+    }
+}
+
+fn large_piece(store: bool, size: u32) -> LoadStoreOp {
+    return switch size {
+        16 => if store then .strq else .ldrq
+        8 => if store then .strd else .ldrd
+        4 => if store then .strs else .ldrs
+        _ => if store then .strh_v else .ldrh_v
+    }
+}
+
+fn move_pieces(e: *Emit, store: bool, left: u32, base: u5, at: u32) -> u32 {
+    if left >= 32 {
+        put(&e.as, LoadStorePair.{ .op = if store then .stp_q else .ldp_q, .rt = V30, .rn = base, .rt2 = V31, .offset = i7(at / 16) })
+    }
+    done: u32 = if left >= 32 then 32 else 0
+    for k in done / 16..3 {
+        if done == left {
+            break
+        }
+        size := next_piece(left - done)
+        if k == 2 and size == 16 {
+            break
+        }
+        small := k == 2 or size <= 2 and done + size == left
+        op := if small then small_piece(store, size) else large_piece(store, size)
+        put(&e.as, LoadStore.{ .op = op, .rt = if small then X8 else u5(V30 + k), .rn = base, .offset = u12((at + done) / size) })
+        done += size
+    }
+    return done
+}
+
 fn copy_bytes(e: *Emit, d: u5, s: u5, size: u64, to: u32 = 0, from: u32 = 0) {
-    k: u32 = 0
-    while size - k >= 32 {
-        put(&e.as, LoadStorePair.{ .op = .ldp_q, .rt = V30, .rn = s, .rt2 = V31, .offset = i7((from + k) / 16) })
-        put(&e.as, LoadStorePair.{ .op = .stp_q, .rt = V30, .rn = d, .rt2 = V31, .offset = i7((to + k) / 16) })
-        k += 32
-    }
-    if size & 16 {
-        put(&e.as, LoadStore.{ .op = .ldrq, .rt = V30, .rn = s, .offset = u12((from + k) / 16) })
-        put(&e.as, LoadStore.{ .op = .strq, .rt = V30, .rn = d, .offset = u12((to + k) / 16) })
-        k += 16
-    }
-    if size & 8 {
-        put(&e.as, LoadStore.{ .op = .ldrx, .rt = X8, .rn = s, .offset = u12((from + k) / 8) })
-        put(&e.as, LoadStore.{ .op = .strx, .rt = X8, .rn = d, .offset = u12((to + k) / 8) })
-        k += 8
-    }
-    if size & 4 {
-        put(&e.as, LoadStore.{ .op = .ldrw, .rt = X8, .rn = s, .offset = u12((from + k) / 4) })
-        put(&e.as, LoadStore.{ .op = .strw, .rt = X8, .rn = d, .offset = u12((to + k) / 4) })
-        k += 4
-    }
-    if size & 2 {
-        put(&e.as, LoadStore.{ .op = .ldrh, .rt = X8, .rn = s, .offset = u12((from + k) / 2) })
-        put(&e.as, LoadStore.{ .op = .strh, .rt = X8, .rn = d, .offset = u12((to + k) / 2) })
-        k += 2
-    }
-    if size & 1 {
-        put(&e.as, LoadStore.{ .op = .ldrb, .rt = X8, .rn = s, .offset = u12(from + k) })
-        put(&e.as, LoadStore.{ .op = .strb, .rt = X8, .rn = d, .offset = u12(to + k) })
+    left := u32(size)
+    done: u32 = 0
+    while left != 0 {
+        _ = move_pieces(e, false, left, s, from + done)
+        moved := move_pieces(e, true, left, d, to + done)
+        left -= moved
+        done += moved
     }
 }
 
@@ -1599,6 +1616,31 @@ fn copy_between(e: *Emit, d_in: u5, s_in: u5, size_in: u64, to_in: u32 = 0, from
     copy_bytes(e, d, s, size, to, from)
 }
 
+fn copy_overlapping(e: *Emit, d: u5, s: u5, size: u64, to: u32, from: u32) {
+    as := &e.as
+    forwards: u32 = 0
+    done: u32 = 0
+    address_at(as, X16, d, to)
+    address_at(as, X17, s, from)
+    mov_imm(as, X8, size, true)
+    put(as, AddReg.{ .op = .add, .sf = true, .rd = X8, .rn = X17, .rm = X8 })
+    put(as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = X16, .rm = X17 })
+    skip_unless_flags(as, &forwards, u8(Cond.hi))
+    put(as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = X16, .rm = X8 })
+    skip_unless_flags(as, &forwards, u8(Cond.lo))
+
+    mov_imm(as, X8, size, true)
+    put(as, AddImm.{ .op = .sub, .sf = true, .rd = X8, .rn = X8, .imm = .{ .value = 1 } })
+    put(as, ByteIndexed.{ .rt = V30, .rn = X17, .rm = X8, .load = true })
+    put(as, ByteIndexed.{ .rt = V30, .rn = X16, .rm = X8, .load = false })
+    put(as, BranchZero.{ .nonzero = true, .sf = true, .rt = X8, .offset = -3 })
+    jump_later(as, &done)
+
+    patch(as, forwards, here(as))
+    copy_between(e, X16, X17, size)
+    patch(as, done, here(as))
+}
+
 fn copy_memory(e: *Emit, type: TypeId, a: u32, b: u32) {
     size := check_type_size(e.c, type)
     to: u32 = undefined
@@ -1607,7 +1649,11 @@ fn copy_memory(e: *Emit, type: TypeId, a: u32, b: u32) {
     s := fetch_near(e, b, X17, &from, NEAR_COPY)
     release(e, a)
     release(e, b)
-    copy_between(e, d, s, size, to, from)
+    if copies_at_once(size) or stays_apart(e, a, b) {
+        copy_between(e, d, s, size, to, from)
+    } else {
+        copy_overlapping(e, d, s, size, to, from)
+    }
 }
 
 fn piece(e: *Emit, op: LoadStoreOp, scale: u32, rt: u5, base: u5, offset: u32) {

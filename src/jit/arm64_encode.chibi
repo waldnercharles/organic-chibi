@@ -97,6 +97,8 @@ enum LoadStoreOp: u10 {
     strh = 0b01_111_0_01_00,
     ldrh = 0b01_111_0_01_01,
     ldrsh = 0b01_111_0_01_11,
+    strh_v = 0b01_111_1_01_00,
+    ldrh_v = 0b01_111_1_01_01,
     strw = 0b10_111_0_01_00,
     ldrw = 0b10_111_0_01_01,
     strs = 0b10_111_1_01_00,
@@ -415,6 +417,16 @@ struct LoadIndexed: u32 {
     extend: Extend,
     rm: u5,
     fixed21: u11 = 0b10_111_0_00_10_1,
+}
+
+struct ByteIndexed: u32 {
+    rt: u5,
+    rn: u5,
+    fixed10: u6 = 0b011_0_10,
+    rm: u5,
+    fixed21: bool = true,
+    load: bool,
+    fixed23: u9 = 0b00_111_1_00_0,
 }
 
 struct LoadStorePair: u32 {
