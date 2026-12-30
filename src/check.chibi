@@ -21280,7 +21280,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     }
                     push_member(c, file, i, t, default_value(c, file, token, v, t))
                 }
-                .member_init => {
+                .member_init, .param_init => {
                     v := pop(c)
                     t := inferred_type(c, file, token, v)
                     push_member(c, file, i, t, if t != .none then default_value(c, file, token, v, t) else MEMBER_NONE)

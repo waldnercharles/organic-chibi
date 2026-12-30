@@ -885,6 +885,32 @@ static const Case DECLARATIONS[] = {
       "enum Kind: u8 { a = 2, b = 3 }\n"
       "fn area(w: int = 3) -> int\n"
       "fn whole(w: int = 2) -> int\n" },
+    { "struct Vec3 { x: f32, y: f32, z: f32 }\n"
+      "enum Color: u8 { red, green }\n"
+      "const UP := Vec3.{ 0, 1, 0 }\n"
+      "const NONE: ?int = nil\n"
+      "const LIST: []int = .[ 1, 2, 3 ]\n"
+      "fn numbers(n := 3, x := -1.5, on := true, c := 'c') {}\n"
+      "fn values(v := UP, w := Vec3.{ .x = 1 }, xs := int.[ 4, 5 ], color := Color.green) {}\n"
+      "fn views(s := \"none\", o := NONE, l := LIST, p := &LIST[1], n := LIST.len) {}\n"
+      "fn functions(f := numbers, g := fn(x: int) => x * 3) {}\n"
+      "fn mixed(a: int, b := 2, c: f32 = 3) -> f32 => f32(a) * f32(b) * c\n"
+      "fn copied(x: $T, n := 4, $N := 5) -> T => x * T(n * N)\n"
+      "fn use() -> f32 => mixed(1) + mixed(1, 3) + copied(1.5)\n",
+      "struct Vec3 { x: f32, y: f32, z: f32 }\n"
+      "enum Color: u8 { red = 0, green = 1 }\n"
+      "const UP: Vec3 = .{ 0, 1, 0 }\n"
+      "const NONE: ?int = nil\n"
+      "const LIST: []int = .[1, 2, 3]\n"
+      "fn numbers(n: int = 3, x: f32 = -1.5, on: bool = true, c: int = 99) -> void\n"
+      "fn values(v: Vec3 = .{ 0, 1, 0 }, w: Vec3 = .{ 1, 0, 0 }, xs: [2]int = .[4, 5], color: Color = 1) -> void\n"
+      "fn views(s: string = \"none\", o: ?int = nil, l: []int = .[1, 2, 3], p: *int = data+24, n: int = 3) -> void\n"
+      "fn functions(f: fn(int, f32, bool, int) -> void = numbers, g: fn(int) -> int = functions.fn1) -> void\n"
+      "fn mixed(a: int, b: int = 2, c: f32 = 3) -> f32\n"
+      "fn copied is generic\n"
+      "fn use() -> f32\n"
+      "fn functions.fn1(x: int) -> int\n"
+      "fn copied($T = f32, $N = 5)(x: f32, n: int = 4) -> f32\n" },
 };
 
 static const Case ERRORS[] = {
@@ -9430,6 +9456,35 @@ static const Case ERRORS[] = {
       "struct Sized { n: int = undefined, xs: ? }\n"
       "enum Kind: u8 { a }\n"
       "fn area(w: int = undefined) -> ?\n" },
+    { "fn a(n := nil) {}\n"
+      "fn b(n := .red) {}\n"
+      "fn c(n := .{ 1, 2 }) {}\n"
+      "fn d(n := .[ 1, 2 ]) {}\n"
+      "fn e(n := missing) {}\n"
+      "fn f(n := g(3)) {}\n"
+      "fn g(n := g) -> int => 3\n"
+      "fn h(n := 1, m := n) {}\n"
+      "fn i(n := 1) {}\n"
+      "fn j() { i(\"text\") }\n",
+      "a:1:6: `nil` needs a type here, as in `p: ?*T = nil`\n"
+      "a:2:6: the enum of `.red` isn't known here; write its name, as in `Name.red`\n"
+      "a:3:12: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:4:12: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
+      "a:5:11: unknown name `missing`\n"
+      "a:6:11: this place needs a constant; put `$` before the call, which makes it at compile time\n"
+      "a:7:4: `g` depends on itself\n"
+      "a:8:19: unknown name `n`\n"
+      "a:10:12: `untyped string` and `int` don't mix without a conversion\n"
+      "fn a(n: ?) -> void\n"
+      "fn b(n: ?) -> void\n"
+      "fn c(n: ?) -> void\n"
+      "fn d(n: ?) -> void\n"
+      "fn e(n: ?) -> void\n"
+      "fn f(n: ?) -> void\n"
+      "fn g(n: ?) -> int\n"
+      "fn h(n: int = 1, m: ?) -> void\n"
+      "fn i(n: int = 1) -> void\n"
+      "fn j() -> void\n" },
 };
 
 static const Case BODIES[] = {
