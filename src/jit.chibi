@@ -12,6 +12,9 @@ const NO_REG := 255
 const NO_CLASS := 255
 const NO_VALUE := 0xFFFFFFFF
 const ALIAS := 64
+const MOVED := 128
+const FRAMED := MOVED | ALIAS | STACK
+const MOST_MOVED := 0xFF0000
 
 struct Info: u8 {
     scale: u2,
@@ -125,8 +128,6 @@ struct Emit {
     products: u32,
     fused: u32,
     fused_cond: u8,
-    framed: u32,
-    framed_offset: u32,
     tested: u32,
     adapters: ?[*]u64,
     homes: [..]u32,
@@ -499,8 +500,19 @@ fn store_apart(e: *Emit, h: u32, v: u32) -> u32 {
     return offset
 }
 
+fn is_moved(h: u8) -> bool {
+    return h >= MOVED and h != NO_REG
+}
+
+@noinline fn settle_address(e: *Emit, h: u32, v: u32) {
+    address_at(&e.as, u5(h & 31), u5(h & 31), e.values[v].spill)
+}
+
 fn spill_reg(e: *Emit, h: u32) {
     v := e.holders[h]
+    if is_moved(e.values[v].reg) {
+        settle_address(e, h, v)
+    }
     offset := store_apart(e, h, v)
     free_holder(e, h)
     e.values[v].reg = NO_REG
@@ -522,7 +534,12 @@ fn spill_holders(e: *Emit, used_in: u32, base: u32) {
     spill_holders(e, ints, 0)
     spill_holders(e, floats, 32)
     for v in e.aliases {
-        offset := store_apart(e, u32(e.values[v].reg) - ALIAS, v)
+        h := u32(e.values[v].reg) & ~u32(MOVED | ALIAS)
+        if is_moved(e.values[v].reg) {
+            address_at(&e.as, SCRATCH2, u5(h & 31), e.values[v].spill)
+            h = SCRATCH2
+        }
+        offset := store_apart(e, h, v)
         e.values[v].reg = NO_REG
         e.values[v].spill = offset
     }
@@ -589,7 +606,7 @@ fn drop_alias(e: *Emit, k: u32) {
 
 fn aliased(e: *Emit, h: u32) -> bool {
     for v in e.aliases {
-        if e.values[v].reg == ALIAS + h {
+        if u32(e.values[v].reg) & ~u32(MOVED) == ALIAS + h {
             return true
         }
     }
@@ -655,32 +672,82 @@ fn result(e: *Emit, v: u32, info: Info) -> u5 {
     return alloc(e, v, info)
 }
 
-fn fetch(e: *Emit, x: u32, scratch: u5) -> u5 {
+@noinline fn load_into(e: *Emit, x: u32, d: u5) {
     if x & IR_CONST {
-        load_immediate(&e.as, scratch, jit_constant_bits(e, x), operand_info(e, x))
-        return scratch
+        load_immediate(&e.as, d, jit_constant_bits(e, x), operand_info(e, x))
+        return
     }
     h := e.values[x].reg
     if h != NO_REG {
-        return u5(h & 31)
+        address_at(&e.as, d, u5(h & 31), e.values[x].spill)
+        return
     }
-    load_spill(&e.as, scratch, e.values[x].spill, jit_is_float(e.values[x].info))
+    load_spill(&e.as, d, e.values[x].spill, jit_is_float(e.values[x].info))
+}
+
+fn fetch(e: *Emit, x: u32, scratch: u5) -> u5 {
+    if x & IR_CONST == 0 and e.values[x].reg < MOVED {
+        return u5(e.values[x].reg & 31)
+    }
+    load_into(e, x, scratch)
     return scratch
 }
 
-fn take_over(e: *Emit, from: u32, v: u32, info: Info) -> u5 {
+fn fetch_address(e: *Emit, x: u32, scratch: u5, offset: *u32) -> u5 {
+    if x & IR_CONST == 0 and is_moved(e.values[x].reg) {
+        offset.* = e.values[x].spill
+        return u5(e.values[x].reg & 31)
+    }
+    offset.* = 0
+    return fetch(e, x, scratch)
+}
+
+fn take_over(e: *Emit, from: u32, v: u32, info: Info) {
     h := e.values[from].reg
     e.values[from].reg = NO_REG
     e.values[v].reg = h
     e.values[v].info = info
-    if h >= ALIAS {
+    e.values[v].spill = e.values[from].spill
+    if h in .{FRAMED, NO_REG} {
+        return
+    }
+    if h & ALIAS != 0 {
         k := e.values[from].alias
         e.aliases[k] = v
         e.values[v].alias = k
-        return u5((h - ALIAS) & 31)
+        return
     }
-    e.holders[h] = v
-    return u5(h & 31)
+    e.holders[h & ~u8(MOVED)] = v
+}
+
+fn keep_offset(e: *Emit, v: u32, offset: u32) {
+    if offset != 0 {
+        e.values[v].reg |= MOVED
+        e.values[v].spill = offset
+    }
+}
+
+fn offset_address(e: *Emit, i: u32, info: Info, a: u32, offset: u64) {
+    if a & IR_CONST == 0 {
+        h := e.values[a].reg
+        at := if is_moved(h) then u64(e.values[a].spill) else 0
+        if offset == 0 or h != NO_REG and offset < MOST_MOVED - at {
+            take_over(e, a, i, info)
+            keep_offset(e, i, u32(at + offset))
+            return
+        }
+    }
+    p := fetch(e, a, SCRATCH)
+    release(e, a)
+    add_offset(e, result(e, i, info), p, offset)
+}
+
+fn in_register(e: *Emit, x: u32, r: u32) -> bool {
+    if x & IR_CONST {
+        return false
+    }
+    h := e.values[x].reg
+    return h != NO_REG and u32(h) & ~u32(MOVED | ALIAS) == r
 }
 
 fn release(e: *Emit, x: u32) {
@@ -688,16 +755,23 @@ fn release(e: *Emit, x: u32) {
         return
     }
     h := e.values[x].reg
-    if h == NO_REG {
-        e.spill_free.push(e.values[x].spill)
-        return
-    }
-    if h >= ALIAS {
-        drop_alias(e, e.values[x].alias)
-    } else {
-        free_holder(e, u32(h))
-    }
     e.values[x].reg = NO_REG
+    if h & ALIAS == 0 {
+        free_holder(e, u32(h) & ~u32(MOVED))
+    } else if h == NO_REG {
+        e.spill_free.push(e.values[x].spill)
+    } else if h != FRAMED {
+        drop_alias(e, e.values[x].alias)
+    }
+}
+
+fn move_into(e: *Emit, d: u32, x: u32, fl: bool) {
+    if x & IR_CONST == 0 and e.values[x].reg < MOVED {
+        move_reg(&e.as, u5(d), u5(e.values[x].reg & 31), fl)
+    } else {
+        load_into(e, x, u5(d))
+    }
+    release(e, x)
 }
 
 @inline fn save_for_call(e: *Emit, used_in: u32, fl: bool) {
@@ -721,16 +795,20 @@ fn release(e: *Emit, x: u32) {
         move_reg(&e.as, to, reg, fl)
         free_holder(e, base + reg)
         e.holders[base + to] = v
-        e.values[v].reg = u8((base + to) & 255)
+        e.values[v].reg = u8(base + to) | e.values[v].reg & MOVED
     }
 }
 
 fn jit_materialize(e: *Emit, k: u32) {
     v := e.aliases[k]
-    h := u32(e.values[v].reg) - ALIAS
+    h := e.values[v].reg
     drop_alias(e, k)
     r := alloc(e, v, e.values[v].info)
-    move_reg(&e.as, r, u5(h & 31), h >= 32)
+    if is_moved(h) {
+        address_at(&e.as, r, u5(h & 31), e.values[v].spill)
+    } else {
+        move_reg(&e.as, r, u5(h & 31), h >= ALIAS + 32)
+    }
 }
 
 fn innermost(e: *Emit) -> *Open {
@@ -954,22 +1032,10 @@ fn pin_by_weight(e: *Emit, fl: bool, list: []u32, cheap: u32, callee: u32) {
     while k > 0 {
         k -= 1
         v := e.aliases[k]
-        if v != b and e.values[v].reg == ALIAS + u32(h) {
+        if v != b and e.values[v].reg & ~u8(MOVED) == ALIAS + h {
             jit_materialize(e, k)
         }
     }
-}
-
-fn pack_address(e: *Emit, a: u32, offset: *u32) -> u5 {
-    if a == e.framed {
-        e.framed = NO_VALUE
-        offset.* = e.framed_offset
-        return STACK
-    }
-    offset.* = 0
-    p := fetch(e, a, SCRATCH)
-    release(e, a)
-    return p
 }
 
 fn fetch_part(e: *Emit, x: u32, scratch: u5) -> u5 {
@@ -1000,14 +1066,16 @@ fn fetch_part(e: *Emit, x: u32, scratch: u5) -> u5 {
         }
         .load_at => {
             offset: u32 = undefined
-            p := pack_address(e, a, &offset)
+            p := fetch_address(e, a, SCRATCH, &offset)
+            release(e, a)
             load_pack(e, type, result(e, i, t), p, offset, b != 0)
         }
         .store_at => {
             r := fetch_pack(e, b, FLOAT_SCRATCH)
             offset: u32 = undefined
-            p := pack_address(e, a, &offset)
+            p := fetch_address(e, a, SCRATCH, &offset)
             store_pack(e, type, r, p, offset)
+            release(e, a)
             release_pack(e, b)
         }
         .splat => {
@@ -1163,15 +1231,6 @@ fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
 }
 
 
-
-fn frames_lanes(e: *Emit, v: u32) -> bool {
-    if v + 1 >= e.fn.count {
-        return false
-    }
-    at := e.fn.first + v + 1
-    kind := e.ir.ops[at].kind
-    return kind in .{.load_at, .store_at} and e.ir.ops[at].a == v and jit_is_vector(e.info[e.ir.ops[at].type])
-}
 
 fn reads_lanes_next(e: *Emit, v: u32) -> bool {
     at := e.fn.first + v + 1
@@ -1431,7 +1490,6 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
     e.free_int = INT_POOL
     e.free_float = FLOAT_POOL
     e.fused = NO_VALUE
-    e.framed = NO_VALUE
     e.tested = NO_VALUE
     e.divisions = 0
     e.products = 0
@@ -1447,6 +1505,8 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
     pin_locals(e)
     lay_out_frame(e)
     begin_function(e, code)
+    ints := e.free_int
+    floats := e.free_float
 
     i: u32 = 0
     first := fn_.first
@@ -1488,12 +1548,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         param_address(e, i, a, e.info[type])
                         break op
                     }
-                    if frames_lanes(e, i) {
-                        e.framed = i
-                        e.framed_offset = e.slot_offsets[a]
-                        break op
-                    }
-                    sp_address(&e.as, result(e, i, e.info[type]), e.slot_offsets[a])
+                    e.values[i].reg = FRAMED
+                    e.values[i].spill = e.slot_offsets[a]
+                    e.values[i].info = e.info[type]
                 }
                 .data => {
                     data_address(e, i, type, a)
@@ -1729,6 +1786,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
         i += 1
     }
 
+    assert(e.as.error or e.free_int == ints and e.free_float == floats and e.aliases.len == 0)
     if !e.c.release_fast and (fn_.count == 0 or ir.ops[fn_.first + fn_.count - 1].kind != .ret) {
         jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
     }

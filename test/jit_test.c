@@ -2786,6 +2786,10 @@ typedef int64_t S7(void *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
 enum
 {
     WORD_RET = 0xD65F03C0u,
+    WORD_ENTER_FRAME = 0x910003FDu,
+    WORD_LEAVE_FRAME = 0x910003BFu,
+    WORD_ADD_IMM = 0x91000000u,
+    ADD_IMM_FIELDS = 0x007FFFFFu,
     WORD_SAVE_CONTEXT = 0xF9000BA0u,
     WORD_LOAD_CONTEXT = 0xF9400BA0u,
     WORD_PUSH_CONTEXT_FRAME = 0xA9BE7BFDu,
@@ -2849,6 +2853,26 @@ keeps_context(Program *p, const char *name, u32 loads)
            count_words(p, name, WORD_SAVE_CONTEXT, 0) == saves &&
            count_words(p, name, WORD_PUSH_CONTEXT_FRAME, 0) == saves &&
            count_words(p, name, WORD_POP_CONTEXT_FRAME, 0) == saves;
+}
+#endif
+
+#if defined(__aarch64__)
+static bool
+computes_no_address(Program *p, const char *name)
+{
+    u32 frame = count_words(p, name, WORD_ENTER_FRAME, 0) + count_words(p, name, WORD_LEAVE_FRAME, 0);
+    return count_words(p, name, WORD_ADD_IMM, ADD_IMM_FIELDS) == frame;
+}
+#else
+static bool
+computes_no_address(Program *p, const char *name)
+{
+    for (const u8 *at = fn(p, name); at[0] != 0x0F || at[1] != 0xB9; at++) {
+        if (at[0] == 0x8D) {
+            return false;
+        }
+    }
+    return true;
 }
 #endif
 
@@ -6610,7 +6634,7 @@ TEST_CASE(vectors)
 
     REQUIRE(((I2 *)fn(&p, "one_row"))(CONTEXT, 5, 3) == 6);
     REQUIRE(((I2 *)fn(&p, "one_row"))(CONTEXT, 255, 15) == 0);
-    REQUIRE_ARM64_CODE(count_words(&p, "one_row", WORD_STR_Q_SP, Q_FIELDS) == 1);
+    REQUIRE_ARM64_CODE(count_words(&p, "one_row", WORD_STR_Q_SP, Q_FIELDS) == 2);
     REQUIRE_ARM64_CODE(count_words(&p, "one_row", WORD_LDR_Q_SP, Q_FIELDS) == 1);
     release_program(&p);
     return true;
@@ -8804,6 +8828,86 @@ TEST_CASE(sorted_items)
     return true;
 }
 
+static const char *const FOLDED_ADDRESS_NAMES[] = {
+    "fa0", "fa1", "fa2", "fa3", "fa4", "fa5", "fa6", "fa7", "fa8", "fa9", "fa10", "fa11", "fa12",
+};
+
+static const CallCase FOLDED_ADDRESS_CASES[] = {
+    { "fa0", 5, 3, 10613417058429791, 0 },
+    { "fa1", 5, 3, 39144174794594400, 0 },
+    { "fa2", 5, 3, -15512789887543, 0 },
+    { "fa3", 5, 3, 9802413215177236, 0 },
+    { "fa4", 5, 3, 38580946977124985, 0 },
+    { "fa5", 5, 3, 722762, 0 },
+    { "fa6", 5, 3, 15271911, 0 },
+    { "fa7", 5, 3, -119202119577696, 0 },
+    { "fa8", 5, 3, -123133854136958, 0 },
+    { "fa9", 5, 3, 15523676366185831, 0 },
+    { "fa10", 5, 3, 49414858424, 0 },
+    { "fa11", 5, 3, 2250063448452, 0 },
+    { "fa12", 5, 3, 246877509895, 0 },
+    { "fa0", -2, 11, 67413234130364955, 0 },
+    { "fa1", -2, 11, 54295859563613841, 0 },
+    { "fa2", -2, 11, -1276116858581640, 0 },
+    { "fa3", -2, 11, 2689478678235342111, 0 },
+    { "fa4", -2, 11, -4549778002013448020, 0 },
+    { "fa5", -2, 11, 256306910, 0 },
+    { "fa6", -2, 11, 757576342, 0 },
+    { "fa7", -2, 11, 13433256490824324, 0 },
+    { "fa8", -2, 11, -121592156461899, 0 },
+    { "fa9", -2, 11, 1957404871354005, 0 },
+    { "fa10", -2, 11, 49414858928, 0 },
+    { "fa11", -2, 11, 1709267750806, 0 },
+    { "fa12", -2, 11, 1013274348179, 0 },
+    { "fa0", 0, 0, -10101620336555943, 0 },
+    { "fa1", 0, 0, 14924558732502198, 0 },
+    { "fa2", 0, 0, 6110535251697975, 0 },
+    { "fa3", 0, 0, 1792760633837994, 0 },
+    { "fa4", 0, 0, 9034337588957871, 0 },
+    { "fa5", 0, 0, 129469, 0 },
+    { "fa6", 0, 0, 36, 0 },
+    { "fa7", 0, 0, -118101290564537, 0 },
+    { "fa8", 0, 0, -123232237299717, 0 },
+    { "fa9", 0, 0, -115540541574523, 0 },
+    { "fa10", 0, 0, 49414858120, 0 },
+    { "fa11", 0, 0, 916635232397, 0 },
+    { "fa12", 0, 0, 2000689208, 0 },
+};
+
+static bool
+reaches_far(Program *p)
+{
+    static int64_t places[24];
+    int64_t at = (int64_t)&places[16];
+    int64_t near = 0, far = 0;
+    REQUIRE(call_i2((I2 *)fn(p, "fa_near"), at - 0xFEFFE8, 42, &near) == 0);
+    REQUIRE(near == 4275 && places[18] == 5 && places[19] == 42);
+    REQUIRE(call_i2((I2 *)fn(p, "fa_far"), at - 0x1007FF0, 42, &far) == 0);
+    REQUIRE(far == 721 && places[16] == 42 && places[18] == 3);
+    return true;
+}
+
+TEST_CASE(folded_addresses)
+{
+    Program p;
+    REQUIRE(build(&p, FOLDED_ADDRESSES));
+    catch_traps();
+    for (size_t i = 0; i < sizeof FOLDED_ADDRESS_CASES / sizeof FOLDED_ADDRESS_CASES[0]; i++) {
+        const CallCase t = FOLDED_ADDRESS_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, FOLDED_ADDRESS_NAMES, sizeof FOLDED_ADDRESS_NAMES / sizeof FOLDED_ADDRESS_NAMES[0]));
+    REQUIRE(computes_no_address(&p, "fa_direct"));
+    REQUIRE(reaches_far(&p));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -9664,6 +9768,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(element_loops);
     RUN_TEST_CASE(moved_arguments);
     RUN_TEST_CASE(sorted_items);
+    RUN_TEST_CASE(folded_addresses);
 }
 
 #else

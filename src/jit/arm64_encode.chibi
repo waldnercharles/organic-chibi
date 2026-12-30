@@ -763,24 +763,36 @@ fn adrp(as: *Assembler, d: u5, to: u64) {
     put(as, PcRel.{ .page = true, .rd = d, .low = u2(pages & 3), .high = i19(pages >> 2) })
 }
 
-fn sp_address(as: *Assembler, d: u5, offset: u32) {
+fn address_at(as: *Assembler, d: u5, base: u5, offset: u32) {
+    if offset == 0 and base != SP {
+        mov(as, true, d, base)
+        return
+    }
     if offset >= 1 << 24 {
         as.error = "a function's frame is larger than 16 MB"
         return
     }
-    put(as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = SP, .imm = Imm12.{ .value = u12(offset & 4095) } })
+    put(as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = base, .imm = Imm12.{ .value = u12(offset & 4095) } })
     if offset >> 12 != 0 {
         put(as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = d, .imm = Imm12.{ .value = u12(offset >> 12), .lsl12 = true } })
     }
 }
 
-fn memory(as: *Assembler, op: LoadStoreOp, scale: u32, rt: u5, offset: u32, address: u5) {
+fn sp_address(as: *Assembler, d: u5, offset: u32) {
+    address_at(as, d, SP, offset)
+}
+
+fn memory_at(as: *Assembler, op: LoadStoreOp, scale: u32, rt: u5, base: u5, offset: u32, address: u5) {
     if !(offset & ((1 << scale) - 1)) and offset >> scale < 4096 {
-        put(as, LoadStore.{ .op = op, .rt = rt, .rn = SP, .offset = u12(offset >> scale) })
+        put(as, LoadStore.{ .op = op, .rt = rt, .rn = base, .offset = u12(offset >> scale) })
         return
     }
-    sp_address(as, address, offset)
+    address_at(as, address, base, offset)
     put(as, LoadStore.{ .op = op, .rt = rt, .rn = address })
+}
+
+fn memory(as: *Assembler, op: LoadStoreOp, scale: u32, rt: u5, offset: u32, address: u5) {
+    memory_at(as, op, scale, rt, SP, offset, address)
 }
 
 fn load_typed(as: *Assembler, t: Info, rt: u5, offset: u32) {

@@ -431,13 +431,13 @@ export fn main() -> i32 {
         j: u32 = 0
         while u64(j) < sizeof([8]i32) / sizeof(i32) {
             disp := main_DISPS[j]
-            {
+            for b in u32(0)..16 {
                 bits: u32 = 8
                 while bits <= 64 {
                     start()
-                    store_imm(&as, Info.{ .scale = u2(if bits == 8 then 0 else if bits == 16 then 1 else if bits == 32 then 2 else 3) }, -5, bitcast(u32, disp))
+                    store_imm(&as, Info.{ .scale = u2(if bits == 8 then 0 else if bits == 16 then 1 else if bits == 32 then 2 else 3) }, -5, b, disp)
                     kind: [*]u8 = if bits == 8 then "byte" else if bits == 16 then "word" else if bits == 32 then "dword" else "qword"
-                    mem_text(m[0..].ptr, sizeof([96]u8), kind, RSP, disp)
+                    mem_text(m[0..].ptr, sizeof([96]u8), kind, b, disp)
                     _ = snprintf(text[0..].ptr, sizeof([160]u8), "mov %s, -5", m[0..].ptr)
                     line(text[0..].ptr)
                     bits *%= 2

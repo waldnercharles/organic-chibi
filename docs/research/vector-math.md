@@ -1,6 +1,6 @@
 # Vector math for games, and loops without overlap checks
 
-Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of numbers (section 3, option C), since later that day only on structs with fields named `x y z w` or `r g b a`, and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Loops that reach an array or a number through a pointer got faster on 2026-12-29 (section 11). The same day `simd.lt`, its siblings and `simd.select` came to every array of numbers, and `chibi run` got vector registers for floats (section 10). Section 2 holds the measurements, which changed what this step should be.
+Options for the owner, written 2026-12-22 for the roadmap's step "Float vectors and `noalias`". Decided 2026-12-28: the operators work on arrays and on structs of numbers (section 3, option C), since later that day only on structs with fields named `x y z w` or `r g b a`, and the math functions need no import (section 4, option C). `noalias` stays out, and `@soa` needs no promise in its place, only a setting of GCC (section 5). The operators, the components and the conversions (section 8), the math functions (section 9) and that setting were built the same day. Loops that reach an array or a number through a pointer got faster on 2026-12-29 (section 11). The same day `simd.lt`, its siblings and `simd.select` came to every array of numbers, and `chibi run` got vector registers for floats (section 10) and smaller code for fields of local structs (section 12). Section 2 holds the measurements, which changed what this step should be.
 
 ## 1. What is decided, and what works today
 
@@ -447,7 +447,26 @@ A read moves only if it was going to happen, or can't go wrong:
 
 **Checks.** 30,000 random programs whose loops write and read the same fields in many ways, through pointers, copies, lists, unions, casts and called functions, give the same results as with a compiler without the pass, in `chibi run` and in C with GCC and clang, checked and in release-fast. So did 1,000 programs with loops over lists and `@soa` arrays, and 4,000 with wrong indexes and asserts trap where they did, except one that fails two checks in one round. The random programs found one mistake, a copy written as two numbers, and one more came to light while the tests grew: a cast behind the alignment check of a debug build. The pointers' pass as pushed that morning had a third: it took a pointer in an unnamed union for one that a number's write can't change. The test suite interprets every program as written, without the pass, and compares. It finds 59 of the 61 mistakes planted in the pass's rule; the other two only make it move less.
 
-## 12. Not verified
+## 12. Named vectors and structs in `chibi run`
+
+Owner, 2026-12-29, on "In `chibi run`, named vectors still live in memory. Copying a struct right after writing its fields one by one costs 3.4 ns.": "Are we able to fix these?"
+
+**A field's address goes into the load or store that uses it, as built 2026-12-29.** For `e.pos.y` in a local `e`, `chibi run` wrote two instructions, `lea rcx, [rsp + 44]` and `mov eax, [rcx]`. Now the offset waits beside the register and ends up in the load, store, copy or call that needs it: `mov eax, [rsp + 44]`. The same holds for a constant index, and for the start of an array that is read with a variable one. On x86-64 a constant is written straight to memory as well. An address is still computed if the program stores it, compares it or passes it to a function.
+
+| | Before | Now |
+|---|---|---|
+| The compiler's own machine code in `chibi run`, x86-64 | 2,497,529 bytes | 2,262,279 bytes |
+| the same in release-fast | 2,205,673 | 1,973,575 |
+| on arm64 | 2,222,724 | 2,015,480 |
+| on arm64 in release-fast | 2,007,492 | 1,808,104 |
+| Instructions to compile a line of the compiler, all four phases, arm64 | 4,383.8 | 4,298.2 |
+| the same for a line of the benchmark, x86-64 | 2,439.6 | 2,447.4 |
+
+**What got slower.** A 4×4 matrix times a `Vec4` takes 1.42 ns in place of 1.22, and times another matrix 5.80 in place of 4.86. Both copy four floats to a local and read them one by one while the copy is still on its way to memory. On the Ryzen 9 9900X such a read takes 5 to 25% longer when its address is the stack pointer plus an offset than with any other register, and the code before used another register by accident. A copy that lives in registers, the next part, needs no such reads.
+
+**Checks.** 54,000 random programs give the same results as with the compiler before, and so do 3,600 on arm64 under qemu. The tests find each of the 144 planted mistakes that change a result. At the end of each function the compiler now asserts that every register it handed out came back.
+
+## 13. Not verified
 
 - How often Zig's own library uses `noalias`: the copy at hand holds only part of it.
 - GCC's manual advises against its `optimize` attribute outside debugging, and the pragma works by the same mechanism. Checked instead: GCC 16.2.1 gives the same 1,328,434 bytes of code for the compiler's own C with the pragma as with the flags, and with it as the programs' compiler the test suite passes, apart from one test whose own C headers only clang reads. GCC 13.3, Ubuntu 24.04's, was tried on the film pass and two small programs.

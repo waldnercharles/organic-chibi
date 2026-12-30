@@ -278,7 +278,7 @@ fn free_reg(e: *Emit, reg: u32, avoid: u32) {
     e.free_int = e.free_int & ~(1 << to) | 1 << reg
     e.holders[to] = v
     e.holders[reg] = NO_VALUE
-    e.values[v].reg = u8(to & 255)
+    e.values[v].reg = u8(to) | e.values[v].reg & MOVED
 }
 
 fn free_rax_rdx(e: *Emit) {
@@ -1468,7 +1468,7 @@ fn half_result(e: *Emit, i: u32, half: u32, info: Info) -> u32 {
 fn move_half(e: *Emit, i: u32, half: u32, info: Info, x: u32) {
     h := half_target(e, i, half)
     if h == NO_REG and !(x & IR_CONST) and e.values[x].reg != NO_REG {
-        _ = take_over(e, x, i + half, info)
+        take_over(e, x, i + half, info)
         return
     }
     r := fetch(e, x, SCRATCH)
@@ -1498,7 +1498,7 @@ fn move_half(e: *Emit, i: u32, half: u32, info: Info, x: u32) {
         return
     }
     if bits_of(tt) == 64 and can_take_over(e, i, a) {
-        _ = take_over(e, a, i, tt)
+        take_over(e, a, i, tt)
         return
     }
     truncate_to(e, i, to, a)
@@ -1506,7 +1506,7 @@ fn move_half(e: *Emit, i: u32, half: u32, info: Info, x: u32) {
 
 fn keep_or_copy(e: *Emit, i: u32, type: TypeId, a: u32, ra: u32) {
     if can_take_over(e, i, a) {
-        _ = take_over(e, a, i, e.info[type])
+        take_over(e, a, i, e.info[type])
         return
     }
     release(e, a)
@@ -1532,27 +1532,6 @@ fn keep_or_copy(e: *Emit, i: u32, type: TypeId, a: u32, ra: u32) {
     ra := fetch(e, a, SCRATCH)
     trap_if_zero(e, ra, 0, kind)
     release(e, a)
-}
-
-@noinline fn offset_address(e: *Emit, i: u32, info: Info, a: u32, offset: u64) {
-    if offset == 0 and can_take_over(e, i, a) {
-        _ = take_over(e, a, i, info)
-        return
-    }
-    ra := fetch(e, a, SCRATCH)
-    far := !fits32(bitcast(int, offset))
-    if far {
-        mov_imm(&e.as, SCRATCH2, offset, 1)
-    }
-    release(e, a)
-    d := result(e, i, info)
-    if far {
-        lea_index(&e.as, 1, d, ra, SCRATCH2, 0)
-    } else if offset == 0 {
-        mov_rr(&e.as, 1, d, ra)
-    } else {
-        lea(&e.as, d, ra, bitcast(i32, u32(offset & 0xFFFFFFFF)))
-    }
 }
 
 fn fetch_index(e: *Emit, x: u32, scratch: u5) -> u32 {
@@ -1616,11 +1595,12 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
         check_bound(e, r, t[t[base].arg0].arg1, CC_AE)
     }
     r = scale_index(e, r, size)
-    p := fetch(e, a, SCRATCH)
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH, &offset)
     release(e, a)
     release(e, b)
-    d := result(e, i, e.info[type])
-    scaled_address(e, d, p, r, size)
+    scaled_address(e, result(e, i, e.info[type]), p, r, size)
+    keep_offset(e, i, offset)
 }
 
 @noinline fn index_len(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
@@ -1652,11 +1632,12 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
         release(e, len)
     }
     r = scale_index(e, r, size)
-    p := fetch(e, a, SCRATCH)
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH, &offset)
     release(e, a)
     release(e, at)
-    d := result(e, i, e.info[type])
-    scaled_address(e, d, p, r, size)
+    scaled_address(e, result(e, i, e.info[type]), p, r, size)
+    keep_offset(e, i, offset)
 }
 
 fn check_order(e: *Emit, x: u32, y: u32) {
@@ -1749,9 +1730,9 @@ fn subtract_from(e: *Emit, d: u32, r: u32, k: u64) {
     release(e, hi)
 }
 
-fn zero_bytes(e: *Emit, p: u32, size_in: u64, zero: u32) {
+fn zero_bytes(e: *Emit, p: u32, at: i32, size_in: u64, zero: u32) {
     size := size_in
-    k: i32 = 0
+    k := at
     while size >= 16 {
         store_vector(&e.as, XMM15, p, k)
         size -= 16
@@ -1779,14 +1760,15 @@ fn zero_bytes(e: *Emit, p: u32, size_in: u64, zero: u32) {
 
 @noinline fn zero_memory(e: *Emit, type: TypeId, a: u32) {
     size := check_type_size(e.c, type)
-    p := fetch(e, a, SCRATCH)
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH, &offset)
     release(e, a)
     rr(&e.as, 0, OP_XORPS, 0, XMM15, XMM15)
     if size <= UNROLLED_BYTES {
-        zero_bytes(e, p, size, SCRATCH2)
+        zero_bytes(e, p, bitcast(i32, offset), size, SCRATCH2)
         return
     }
-    mov_rr(&e.as, 1, SCRATCH2, p)
+    address_at(&e.as, SCRATCH2, p, offset)
     mov_imm(&e.as, SCRATCH, size / 32, u32(size / 32 > 0xFFFFFFFF))
     loop := here(&e.as)
     store_vector(&e.as, XMM15, SCRATCH2, 0)
@@ -1794,40 +1776,40 @@ fn zero_bytes(e: *Emit, p: u32, size_in: u64, zero: u32) {
     alu_imm(&e.as, ALU_ADD, 1, SCRATCH2, 32)
     rr(&e.as, 0, OP_GROUP5, 1, 1, SCRATCH)
     jump_back_if(&e.as, loop, CC_NE)
-    zero_bytes(e, SCRATCH2, size % 32, SCRATCH)
+    zero_bytes(e, SCRATCH2, 0, size % 32, SCRATCH)
 }
 
-fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64, temp: u32) {
+fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64, temp: u32, to: i32 = 0, from: i32 = 0) {
     size := size_in
     k: i32 = 0
     while size >= 16 {
-        load_vector(&e.as, XMM15, s, k)
-        store_vector(&e.as, XMM15, d, k)
+        load_vector(&e.as, XMM15, s, from + k)
+        store_vector(&e.as, XMM15, d, to + k)
         size -= 16
         k += 16
     }
     if size & 8 {
-        rm(&e.as, PREFIX_DOUBLE, OP_MOVSD_LOAD, 0, XMM15, s, k)
-        rm(&e.as, PREFIX_DOUBLE, OP_MOVSD_STORE, 0, XMM15, d, k)
+        rm(&e.as, PREFIX_DOUBLE, OP_MOVSD_LOAD, 0, XMM15, s, from + k)
+        rm(&e.as, PREFIX_DOUBLE, OP_MOVSD_STORE, 0, XMM15, d, to + k)
         k += 8
     }
     if size & 4 {
-        rm(&e.as, PREFIX_SINGLE, OP_MOVSD_LOAD, 0, XMM15, s, k)
-        rm(&e.as, PREFIX_SINGLE, OP_MOVSD_STORE, 0, XMM15, d, k)
+        rm(&e.as, PREFIX_SINGLE, OP_MOVSD_LOAD, 0, XMM15, s, from + k)
+        rm(&e.as, PREFIX_SINGLE, OP_MOVSD_STORE, 0, XMM15, d, to + k)
         k += 4
     }
     if size & 2 {
-        rm(&e.as, 0, OP_MOVZX16, 0, temp, s, k)
-        rm(&e.as, PREFIX_16, OP_MOV_RM_R, 0, temp, d, k)
+        rm(&e.as, 0, OP_MOVZX16, 0, temp, s, from + k)
+        rm(&e.as, PREFIX_16, OP_MOV_RM_R, 0, temp, d, to + k)
         k += 2
     }
     if size & 1 {
-        rm(&e.as, 0, OP_MOVZX8, 0, temp, s, k)
-        rm(&e.as, 0, OP_MOV_RM_R8, 0, temp, d, k, byte_reg(temp))
+        rm(&e.as, 0, OP_MOVZX8, 0, temp, s, from + k)
+        rm(&e.as, 0, OP_MOV_RM_R8, 0, temp, d, to + k, byte_reg(temp))
     }
 }
 
-@noinline fn copy_between(e: *Emit, d: u32, s: u32, size: u64) {
+@noinline fn copy_between(e: *Emit, d: u32, s: u32, size: u64, to: i32 = 0, from: i32 = 0) {
     assert(d != SCRATCH2)
     assert(s != SCRATCH)
     if size <= UNROLLED_BYTES {
@@ -1837,15 +1819,15 @@ fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64, temp: u32) {
             e.wide_record = true
             push_reg(&e.as, RAX)
         }
-        copy_bytes(e, d, s, size, temp)
+        copy_bytes(e, d, s, size, temp, to, from)
         if borrowed {
             pop_reg(&e.as, RAX)
         }
         return
     }
     e.wide_record = true
-    mov_rr(&e.as, 1, SCRATCH, d)
-    mov_rr(&e.as, 1, SCRATCH2, s)
+    address_at(&e.as, SCRATCH, d, bitcast(u32, to))
+    address_at(&e.as, SCRATCH2, s, bitcast(u32, from))
     push_reg(&e.as, RAX)
     mov_imm(&e.as, RAX, size / 32, u32(size / 32 > 0xFFFFFFFF))
     loop := here(&e.as)
@@ -1863,42 +1845,20 @@ fn copy_bytes(e: *Emit, d: u32, s: u32, size_in: u64, temp: u32) {
 
 @noinline fn copy_memory(e: *Emit, type: TypeId, a: u32, b: u32) {
     size := check_type_size(e.c, type)
-    d := fetch(e, a, SCRATCH)
-    s := fetch(e, b, SCRATCH2)
+    to: u32 = undefined
+    from: u32 = undefined
+    d := fetch_address(e, a, SCRATCH, &to)
+    s := fetch_address(e, b, SCRATCH2, &from)
     release(e, a)
     release(e, b)
-    copy_between(e, d, s, size)
-}
-
-fn move_into(e: *Emit, d: u32, x: u32, fl: bool) {
-    t := operand_info(e, x)
-    if x & IR_CONST {
-        load_immediate(&e.as, d, jit_constant_bits(e, x), t)
-        return
-    }
-    if e.values[x].reg != NO_REG {
-        move_reg(&e.as, d, u32(e.values[x].reg) & 31, fl)
-    } else {
-        load_spill(&e.as, d, e.values[x].spill, fl)
-    }
-    release(e, x)
-}
-
-fn in_register(e: *Emit, x: u32, r: u32) -> bool {
-    if x & IR_CONST {
-        return false
-    }
-    h := e.values[x].reg
-    return h != NO_REG and (if h >= ALIAS then u32(h) - ALIAS else u32(h)) == r
+    copy_between(e, d, s, size, bitcast(i32, to), bitcast(i32, from))
 }
 
 fn move_pair(e: *Emit, d0: u32, d1: u32, a: u32, b: u32) {
     if in_register(e, a, d1) and in_register(e, b, d0) {
-        mov_rr(&e.as, 1, SCRATCH, d0)
-        mov_rr(&e.as, 1, d0, d1)
+        move_into(e, SCRATCH, b, false)
+        move_into(e, d0, a, false)
         mov_rr(&e.as, 1, d1, SCRATCH)
-        release(e, a)
-        release(e, b)
     } else if in_register(e, b, d0) {
         move_into(e, d1, b, false)
         move_into(e, d0, a, false)
@@ -1960,36 +1920,33 @@ fn store_value(e: *Emit, t: Info, r: u32, p: u32, offset: i32) {
     }
 }
 
-@noinline fn store_flagged(e: *Emit, type: TypeId, a: u32, b: u32) {
-    x := e.ir.extra.ptr + e.fn.first_extra + b
-    t := e.info[type]
-    size := i32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
-    p := fetch(e, a, SCRATCH)
-    r := fetch(e, x[0], if jit_is_float(t) then XMM15 else SCRATCH2)
-    store_value(e, t, r, p, 0)
-    release(e, x[0])
-    f := fetch(e, x[1], SCRATCH2)
-    rm(&e.as, 0, OP_MOV_RM_R8, 0, f, p, size, byte_reg(f))
-    release(e, x[1])
-    release(e, a)
-}
-
-fn store_word(e: *Emit, p: u32, offset: i32, x: u32) {
+fn store_operand(e: *Emit, t: Info, x: u32, p: u32, offset: i32) {
     imm: i32 = 0
-    if imm_operand(e, x, 1, &imm) {
-        rm_imm(&e.as, 0, OP_MOV_RM_IMM, 1, 0, p, offset, bitcast(u32, imm), 4)
+    if imm_operand(e, x, width(t), &imm) {
+        store_imm(&e.as, t, imm, p, offset)
         return
     }
-    r := fetch(e, x, SCRATCH2)
-    rm(&e.as, 0, OP_MOV_RM_R, 1, r, p, offset)
+    r := fetch(e, x, if jit_is_float(t) then XMM15 else SCRATCH2)
+    store_value(e, t, r, p, offset)
     release(e, x)
+}
+
+@noinline fn store_flagged(e: *Emit, type: TypeId, a: u32, b: u32) {
+    x := e.ir.extra.ptr + e.fn.first_extra + b
+    size := i32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH, &offset)
+    store_operand(e, e.info[type], x[0], p, bitcast(i32, offset))
+    store_operand(e, e.info[TypeId.bool], x[1], p, bitcast(i32, offset) + size)
+    release(e, a)
 }
 
 @noinline fn select_store_pair(e: *Emit, a: u32, b: u32) {
     x := e.ir.extra.ptr + e.fn.first_extra + b
-    p := fetch(e, a, SCRATCH)
-    store_word(e, p, 0, x[0])
-    store_word(e, p, 8, x[1])
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH, &offset)
+    store_operand(e, e.info[TypeId.i64], x[0], p, bitcast(i32, offset))
+    store_operand(e, e.info[TypeId.i64], x[1], p, bitcast(i32, offset) + 8)
     release(e, a)
 }
 
@@ -2267,8 +2224,9 @@ fn memory_words(e: *Emit, type: TypeId) -> u32 {
 }
 
 @noinline fn pass_struct(e: *Emit, at: u32, v: u32, type: TypeId) {
-    s := fetch(e, v, SCRATCH)
-    move_words(e, true, type, struct_class(e, type), s, 0, INT_ARG_REGS[0..].ptr + (at & 255), FLOAT_ARG_REGS[0..].ptr + (at >> 8))
+    offset: u32 = undefined
+    s := fetch_address(e, v, SCRATCH, &offset)
+    move_words(e, true, type, struct_class(e, type), s, bitcast(i32, offset), INT_ARG_REGS[0..].ptr + (at & 255), FLOAT_ARG_REGS[0..].ptr + (at >> 8))
     release(e, v)
 }
 
@@ -2573,39 +2531,30 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
     move_reg(&e.as, d, if jit_is_float(t) then 0 else RAX, jit_is_float(t))
 }
 
-@noinline fn load_pair(e: *Emit, i: u32, p: u32, t: Info) {
+@noinline fn load_pair(e: *Emit, i: u32, p: u32, at: i32, t: Info) {
     d0 := half_result(e, i, 0, t)
     d1 := half_result(e, i, 1, e.info[TypeId.i64])
     if d0 == p {
-        rm(&e.as, 0, OP_MOV_R_RM, 1, d1, p, 8)
-        rm(&e.as, 0, OP_MOV_R_RM, 1, d0, p, 0)
+        rm(&e.as, 0, OP_MOV_R_RM, 1, d1, p, at + 8)
+        rm(&e.as, 0, OP_MOV_R_RM, 1, d0, p, at)
         return
     }
-    rm(&e.as, 0, OP_MOV_R_RM, 1, d0, p, 0)
-    rm(&e.as, 0, OP_MOV_R_RM, 1, d1, p, 8)
+    rm(&e.as, 0, OP_MOV_R_RM, 1, d0, p, at)
+    rm(&e.as, 0, OP_MOV_R_RM, 1, d1, p, at + 8)
 }
 
-@noinline fn hold_struct(e: *Emit, i: u32, a: u32) {
-    if e.values[a].reg != NO_REG {
-        _ = take_over(e, a, i, Info.{ .scale = 3, .memory = true })
-        return
-    }
-    e.values[i].spill = e.values[a].spill
-    e.values[i].info = Info.{ .scale = 3, .memory = true }
-}
-
-@noinline fn load_flagged(e: *Emit, i: u32, p: u32, type: TypeId) {
+@noinline fn load_flagged(e: *Emit, i: u32, p: u32, at: i32, type: TypeId) {
     t := e.info[type]
     size := i32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
     d0 := half_result(e, i, 0, t)
     d1 := half_result(e, i, 1, e.info[TypeId.bool])
     if !jit_is_float(t) and d0 == p {
-        rm(&e.as, 0, OP_MOVZX8, 0, d1, p, size)
-        load_value(e, t, d0, p, 0)
+        rm(&e.as, 0, OP_MOVZX8, 0, d1, p, at + size)
+        load_value(e, t, d0, p, at)
         return
     }
-    load_value(e, t, d0, p, 0)
-    rm(&e.as, 0, OP_MOVZX8, 0, d1, p, size)
+    load_value(e, t, d0, p, at)
+    rm(&e.as, 0, OP_MOVZX8, 0, d1, p, at + size)
 }
 
 fn select_load_at(e: *Emit, i: u32, type: TypeId, a: u32) {
@@ -2617,24 +2566,26 @@ fn select_load_at(e: *Emit, i: u32, type: TypeId, a: u32) {
         return
     }
     if cls == ARG_STRUCT {
-        hold_struct(e, i, a)
+        take_over(e, a, i, Info.{ .scale = 3, .memory = true })
         return
     }
     if cls == ARG_HALVES and !check_is_flag_optional(e.c, type) {
         refuse(e, NO_PAIRS)
         return
     }
-    p := fetch(e, a, SCRATCH)
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH, &offset)
+    at := bitcast(i32, offset)
     release(e, a)
     if pair {
-        load_pair(e, i, p, t)
+        load_pair(e, i, p, at, t)
         return
     }
     if cls == ARG_HALVES {
-        load_flagged(e, i, p, type)
+        load_flagged(e, i, p, at, type)
         return
     }
-    load_value(e, t, result(e, i, t), p, 0)
+    load_value(e, t, result(e, i, t), p, at)
 }
 
 fn select_store_at(e: *Emit, type: TypeId, a: u32, b: u32) {
@@ -2643,24 +2594,16 @@ fn select_store_at(e: *Emit, type: TypeId, a: u32, b: u32) {
         refuse(e, NO_MEMORY)
         return
     }
-    if jit_is_float(t) {
-        r := fetch(e, b, XMM15)
-        p := fetch(e, a, SCRATCH)
-        store_value(e, t, r, p, 0)
-        release(e, a)
-        release(e, b)
-        return
-    }
-    p := fetch(e, a, SCRATCH)
-    r := fetch(e, b, SCRATCH2)
-    store_value(e, t, r, p, 0)
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH, &offset)
+    store_operand(e, t, b, p, bitcast(i32, offset))
     release(e, a)
-    release(e, b)
 }
 
 fn prefetch_at(e: *Emit, a: u32) {
-    p := fetch(e, a, SCRATCH)
-    rm(&e.as, 0, OP_PREFETCH, 0, 1, p, 0)
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH, &offset)
+    rm(&e.as, 0, OP_PREFETCH, 0, 1, p, bitcast(i32, offset))
     release(e, a)
 }
 
@@ -2997,8 +2940,8 @@ fn begin_function(e: *Emit, code: [*]u8) {
 fn select_store_local(e: *Emit, type: TypeId, slot: u32, b: u32) {
     t := e.info[type]
     imm: i32 = 0
-    if !jit_is_float(t) and imm_operand(e, b, width(t), &imm) {
-        store_imm(&e.as, t, imm, e.slot_offsets[slot])
+    if imm_operand(e, b, width(t), &imm) {
+        store_imm(&e.as, t, imm, RSP, bitcast(i32, e.slot_offsets[slot]))
         return
     }
     r := fetch(e, b, if jit_is_float(t) then XMM15 else SCRATCH)
@@ -3008,21 +2951,22 @@ fn select_store_local(e: *Emit, type: TypeId, slot: u32, b: u32) {
 
 @noinline fn return_struct(e: *Emit, type: TypeId, a: u32) {
     cls := struct_class(e, type)
+    offset: u32 = undefined
     if cls & CLASS_MEMORY {
-        s := fetch(e, a, SCRATCH2)
+        s := fetch_address(e, a, SCRATCH2, &offset)
         release(e, a)
         rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, e.result_at))
-        copy_between(e, SCRATCH, s, check_type_size(e.c, type))
+        copy_between(e, SCRATCH, s, check_type_size(e.c, type), 0, bitcast(i32, offset))
         rm(&e.as, 0, OP_MOV_R_RM, 1, RAX, RSP, bitcast(i32, e.result_at))
         return
     }
-    s := fetch(e, a, SCRATCH)
+    s := fetch_address(e, a, SCRATCH, &offset)
     if s in .{RAX, RDX} {
         mov_rr(&e.as, 1, SCRATCH, s)
         s = SCRATCH
     }
     release(e, a)
-    move_words(e, true, type, cls, s, 0, INT_RESULTS[0..].ptr, FLOAT_RESULTS[0..].ptr)
+    move_words(e, true, type, cls, s, bitcast(i32, offset), INT_RESULTS[0..].ptr, FLOAT_RESULTS[0..].ptr)
 }
 
 fn select_return_value(e: *Emit, type: TypeId, a: u32, b: u32) {
@@ -3388,36 +3332,22 @@ fn top_bits64(e: *Emit, i: u32, t: Info, type: TypeId, a: u32) {
 }
 
 fn store_at64(e: *Emit, a: u32, b: u32) {
-    p: u32 = RSP
-    base := bitcast(i32, e.framed_offset)
-    if a != e.framed {
-        p = fetch(e, a, SCRATCH2)
-        base = 0
-    }
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH2, &offset)
     for q in u32(0)..4 {
         quarter_into(e, b, q, XMM15)
-        store_vector(&e.as, XMM15, p, base + bitcast(i32, 16 * q))
+        store_vector(&e.as, XMM15, p, bitcast(i32, offset + 16 * q))
     }
-    if a == e.framed {
-        e.framed = NO_VALUE
-    } else {
-        release(e, a)
-    }
+    release(e, a)
     release_quarters(e, b)
 }
 
 fn load_at64(e: *Emit, a: u32, home: u32) {
-    p: u32 = RSP
-    base := bitcast(i32, e.framed_offset)
-    if a == e.framed {
-        e.framed = NO_VALUE
-    } else {
-        p = fetch(e, a, SCRATCH2)
-        release(e, a)
-        base = 0
-    }
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH2, &offset)
+    release(e, a)
     for q in u32(0)..4 {
-        load_vector(&e.as, LANES, p, base + bitcast(i32, 16 * q))
+        load_vector(&e.as, LANES, p, bitcast(i32, offset + 16 * q))
         put_quarter(e, LANES, home, q)
     }
 }
@@ -4011,14 +3941,10 @@ fn sum_pack(e: *Emit, t: Info, d: u32, r_in: u32, count: u32) {
             load_vector(&e.as, LANES, RSP, bitcast(i32, e.slot_offsets[a]))
         }
         .load_at => {
-            if a == e.framed {
-                load_vector(&e.as, LANES, RSP, bitcast(i32, e.framed_offset))
-                e.framed = NO_VALUE
-            } else {
-                p := fetch(e, a, SCRATCH)
-                release(e, a)
-                load_vector(&e.as, LANES, p, 0)
-            }
+            offset: u32 = undefined
+            p := fetch_address(e, a, SCRATCH, &offset)
+            release(e, a)
+            load_vector(&e.as, LANES, p, bitcast(i32, offset))
         }
         .splat => {
             splat_lanes(e, scale, a)
@@ -4045,13 +3971,9 @@ fn sum_pack(e: *Emit, t: Info, d: u32, r_in: u32, count: u32) {
         }
         .store_at => {
             r := fetch_lanes(e, b, XMM15)
-            if a == e.framed {
-                store_vector(&e.as, r, RSP, bitcast(i32, e.framed_offset))
-                e.framed = NO_VALUE
-                return
-            }
-            p := fetch(e, a, SCRATCH)
-            store_vector(&e.as, r, p, 0)
+            offset: u32 = undefined
+            p := fetch_address(e, a, SCRATCH, &offset)
+            store_vector(&e.as, r, p, bitcast(i32, offset))
             release(e, a)
             return
         }

@@ -650,16 +650,16 @@ fn store_typed(as: *Assembler, t: Info, rt: u32, offset: u32) {
     }
 }
 
-fn store_imm(as: *Assembler, t: Info, imm: i32, offset: u32) {
+fn store_imm(as: *Assembler, t: Info, imm: i32, base: u32, offset: i32) {
     switch bits_of(t) {
         8 => {
-            rm_imm(as, 0, OP_MOV_RM_IMM8, 0, 0, RSP, bitcast(i32, offset), bitcast(u32, imm), 1)
+            rm_imm(as, 0, OP_MOV_RM_IMM8, 0, 0, base, offset, bitcast(u32, imm), 1)
         }
         16 => {
-            rm_imm(as, PREFIX_16, OP_MOV_RM_IMM, 0, 0, RSP, bitcast(i32, offset), bitcast(u32, imm), 2)
+            rm_imm(as, PREFIX_16, OP_MOV_RM_IMM, 0, 0, base, offset, bitcast(u32, imm), 2)
         }
         _ => {
-            rm_imm(as, 0, OP_MOV_RM_IMM, u32(bits_of(t) == 64), 0, RSP, bitcast(i32, offset), bitcast(u32, imm), 4)
+            rm_imm(as, 0, OP_MOV_RM_IMM, width(t), 0, base, offset, bitcast(u32, imm), 4)
         }
     }
 }
@@ -791,6 +791,14 @@ fn align_loop(as: *Assembler) {
     as.at = as.at + pad
 }
 
+fn address_at(as: *Assembler, d: u32, base: u32, offset: u32) {
+    if offset == 0 {
+        mov_rr(as, 1, d, base)
+        return
+    }
+    lea(as, d, base, bitcast(i32, offset))
+}
+
 fn sp_address(as: *Assembler, d: u32, offset: u32) {
-    lea(as, d, RSP, bitcast(i32, offset))
+    address_at(as, d, RSP, offset)
 }
