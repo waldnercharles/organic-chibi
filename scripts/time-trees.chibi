@@ -393,15 +393,8 @@ fn load(path: string) -> Report {
 
 fn sorted(values: []f64) -> [..]f64 {
     order: [..]f64
-    for v in values {
-        j := order.len
-        order.push(v)
-        while j > 0 and order[j - 1] > v {
-            order[j] = order[j - 1]
-            j -= 1
-        }
-        order[j] = v
-    }
+    order.push_all(values)
+    order.sort()
     return order
 }
 

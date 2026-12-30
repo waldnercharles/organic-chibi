@@ -273,66 +273,6 @@ fn is_read_only(c: *Checker, o: Operand) -> bool {
     return sort_for(c, type)
 }
 
-const SORTED_RUN := 16
-
-fn insertion_sort(xs: []$T, $less: fn(a: T, b: T) -> bool) {
-    for i in 1..xs.len {
-        x := xs[i]
-        at := i
-        while at > 0 and less(x, xs[at - 1]) {
-            xs[at] = xs[at - 1]
-            at -= 1
-        }
-        xs[at] = x
-    }
-}
-
-fn merge_runs(xs: []$T, mid: int, room: [*]T, $less: fn(a: T, b: T) -> bool) {
-    room[0:mid] = xs[0:mid]
-
-    from := 0
-    next := mid
-    at := 0
-    while from < mid and next < xs.len {
-        if less(xs[next], room[from]) {
-            xs[at] = xs[next]
-            next += 1
-        } else {
-            xs[at] = room[from]
-            from += 1
-        }
-        at += 1
-    }
-    xs[at:mid - from] = room[from:mid - from]
-}
-
-fn sort(xs: []$T, $less: fn(a: T, b: T) -> bool = fn(a, b) => a < b) {
-    n := xs.len
-    from := 0
-    while from < n {
-        insertion_sort(xs[from..min(from + SORTED_RUN, n)], less)
-        from += SORTED_RUN
-    }
-    if n <= SORTED_RUN {
-        return
-    }
-
-    room := bitcast([*]T, malloc(u64(n) * sizeof(T))!!)
-    run := SORTED_RUN
-    while run < n {
-        from = 0
-        while from + run < n {
-            part := xs[from..min(from + 2 * run, n)]
-            if less(part[run], part[run - 1]) {
-                merge_runs(part, run, room, less)
-            }
-            from += 2 * run
-        }
-        run *= 2
-    }
-    free(bitcast(?[*]u8, room))
-}
-
 fn sort_distinct(xs: []$T) -> int {
     sort(xs)
 
