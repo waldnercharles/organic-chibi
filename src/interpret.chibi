@@ -853,8 +853,7 @@ fn eval_holds_pointer(c: *Checker, type_in: TypeId, only_c_fns: bool) -> bool {
 
 @cold fn eval_end_c(call: *EvalCall, failure: u32) {
     eval_c_running = nil
-    _ = signal(SIGALRM, nil)
-    _ = alarm(2)
+    end_after(2)
     e := call.e
     c := e.c
     if e.failure == 0 {

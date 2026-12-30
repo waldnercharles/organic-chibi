@@ -3436,7 +3436,7 @@ static const char DEEP_CALLS[] =
     "if n == 1 { _ = deep(n) }\n"
     "if n == 2 { _ = wide(n) }\n"
     "if n == 3 { _ = again(once(1)) }\n"
-    "bitcast(*int, u64(0x123456789000)).* = n\n";
+    "bitcast(*int, u64(0x1000)).* = n\n";
 
 void chibi_test_calls_deep(int32_t (*f)(int32_t));
 
@@ -3511,6 +3511,11 @@ keep_stderr(void *arg)
 int32_t
 chibi_test_aborts_under_lock(void)
 {
+    sigset_t others;
+    sigfillset(&others);
+    sigdelset(&others, SIGABRT);
+    pthread_sigmask(SIG_BLOCK, &others, NULL);
+
     pthread_t thread;
     pthread_create(&thread, NULL, keep_stderr, NULL);
     while (!stderr_kept) {

@@ -11,6 +11,7 @@ const SIGALRM := 14
 const SIGTERM := 15
 const SA_SIGINFO := if target_os == .macos then 0x40 else 4
 const SA_ONSTACK := if target_os == .macos then 1 else 0x08000000
+const SIG_UNBLOCK := if target_os == .macos then 2 else 1
 
 extern {
     fn fclose(stream: ?*u8) -> i32
@@ -70,6 +71,7 @@ extern {
     fn raise(sig: i32) -> i32
     fn alarm(seconds: u32) -> u32
     fn pthread_self() -> u64
+    fn pthread_sigmask(how: i32, set: ?*[16]u64, old: ?*[16]u64) -> i32
     fn dlopen(path: ?[*]u8, mode: i32) -> ?*u8
     fn dlsym(library: ?*u8, name: ?[*]u8) -> ?*u8
 
@@ -127,6 +129,14 @@ fn catch_signal(sig: i32, handler: extern fn(i32, [*]u8, [*]u8), old: ?*SignalAc
 
 fn is_ignored(action: *SignalAction) -> bool {
     return bitcast(u64, action.sa_sigaction) == 1
+}
+
+@cold fn end_after(seconds: u32) {
+    set: [16]u64
+    set[0] = 1 << (SIGALRM - 1)
+    _ = signal(SIGALRM, nil)
+    _ = pthread_sigmask(SIG_UNBLOCK, &set, nil)
+    _ = alarm(seconds)
 }
 
 fn use_signal_stack() {
