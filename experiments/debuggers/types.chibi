@@ -40,3 +40,33 @@ fn values() -> int {
     v := Value.{ .kind = 3, .i = 41, .low = 5, .flags = -2 }
     return overlap(&v, Flags.{ .wide = true, .mode = .busy, .scale = 9 })
 }
+
+struct Walker {
+    at: Point,
+    pace: [3]f32,
+    name: string,
+    steps: u8,
+    left: ?i32,
+}
+
+@noinline fn step(k: i32) -> i32 {
+    return k + 1
+}
+
+fn walk(n: i32) -> int {
+    w: Walker
+    w.name = "ada"
+    w.pace[1] = 1.5
+    for i in 0..n {
+        w.at.x += step(i)
+        w.pace[0] += w.pace[1]
+        w.steps += 1
+        w.left = n - i
+    }
+    total := int(w.at.x + (w.left ?? 0)) + int(w.pace[0]) + w.name.len + int(w.steps)
+    return total
+}
+
+fn walks() -> int {
+    return walk(10)
+}

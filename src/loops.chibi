@@ -123,6 +123,7 @@ struct Hoist {
     called: [..]Place,
     written: [..]Place,
     stores: [..]u32,
+    targets: [..]u32,
     all: bool = false,
 
     slots: [..]SlotNote,
@@ -161,19 +162,6 @@ struct Hoist {
     next_guard: u32,
 }
 
-fn reads_in_loops(kinds: [*]u8, count: u32) -> bool {
-    loops: [16]u8
-    reads: [16]u8
-    i: u32 = 0
-    while i < count {
-        block := simd_load(kinds + i)
-        loops |= simd.eq(block, u8(IrKind.loop))
-        reads |= simd.eq(block, u8(IrKind.load_at))
-        i += 16
-    }
-    return simd.top_bits(loops) != 0 and simd.top_bits(reads) != 0
-}
-
 fn is_header(c: *Checker, type: TypeId) -> bool {
     kind := c.types[type].kind
     return kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE} or kind == TYPE_OPTIONAL and c.types[type].arg1 != 0
@@ -183,12 +171,17 @@ fn holds_number(c: *Checker, type: TypeId) -> bool {
     return c.types[type].kind in .{TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_UINTPTR, TYPE_ERROR, TYPE_ENUM, TYPE_PACKED}
 }
 
+fn is_unnamed_slot(h: *Hoist, fn_: *IrFunc, slot: u32) -> bool {
+    s := h.code.slots[fn_.first_slot + slot]
+    return s.name == .none and s.node & PART_NODE == 0
+}
+
 fn picks_component(h: *Hoist, i: u32) -> bool {
     a := h.ops[i].a
     if (a & IR_CONST) != 0 or (h.ops[i].b & IR_CONST) == 0 {
         return false
     }
-    return h.c.types[h.ops[a].type].kind == TYPE_POINTER or h.ops[a].kind == .load and h.code.slots[h.fn.first_slot + h.ops[a].a].name == .none
+    return h.c.types[h.ops[a].type].kind == TYPE_POINTER or h.ops[a].kind == .load and is_unnamed_slot(h, h.fn, h.ops[a].a)
 }
 
 fn is_list(c: *Checker, type: TypeId) -> bool {
@@ -208,6 +201,9 @@ fn reads_part(h: *Hoist, i: u32) -> bool {
     ops := h.ops
     if is_header(c, ops[i].type) {
         return true
+    }
+    if ops[i].type in .{.f32x2, .f32x3, .f32x4, .f64x2} {
+        return h.fn.calls == 0 or ops[i].type == .f32x3
     }
     if !holds_number(c, ops[i].type) {
         return false
@@ -252,6 +248,24 @@ fn holds_read(h: *Hoist) -> bool {
     return false
 }
 
+fn slots_written(h: *Hoist, fn_: *IrFunc, i: u32) -> []u32 {
+    op := h.code.ops[fn_.first + i]
+    h.targets.clear()
+    if op.kind in .{.move, .take} {
+        words := h.code.extra.ptr + fn_.first_extra + op.b
+        for k in 0..words[0] {
+            h.targets.push(words[1 + 2 * k])
+        }
+        return h.targets[0..]
+    }
+
+    h.targets.push(if op.kind == .store_lane then op.a >> 2 else op.a)
+    if op.kind == .set_pair {
+        h.targets.push(op.a + 1)
+    }
+    return h.targets[0..]
+}
+
 fn stored_once(h: *Hoist, fn_: *IrFunc, slot: u32) -> u32 {
     if h.code.slots[fn_.first_slot + slot].weight == WEIGHT_ADDRESSED {
         return NO_SLOT
@@ -263,8 +277,13 @@ fn stored_once(h: *Hoist, fn_: *IrFunc, slot: u32) -> u32 {
     ops := h.code.ops[fn_.first..fn_.first + fn_.count]
     value: u32 = NO_SLOT
     for i in 0..fn_.count {
-        if ops[i].kind == .store and ops[i].a == slot {
+        kind := ops[i].kind
+        if kind == .store and ops[i].a == slot {
             value = if value == NO_SLOT then ops[i].b else MANY_STORES
+        } else if kind in .store_lane..=.take {
+            for written in slots_written(h, fn_, i) {
+                value = if written == slot then MANY_STORES else value
+            }
         }
     }
     return value
@@ -308,7 +327,7 @@ fn place_of(h: *Hoist, fn_: *IrFunc, address: u32, type: TypeId) -> Place {
         a := ops[x].a
         if kind == .load {
             x = stored_once(h, fn_, a)
-            if x >= MANY_STORES and code.slots[fn_.first_slot + a].name == .none {
+            if x >= MANY_STORES and is_unnamed_slot(h, fn_, a) {
                 break
             }
             continue
@@ -444,20 +463,26 @@ fn places_in(h: *Hoist, type: TypeId, depth: u32) -> PlaceList {
     return h.structs[type]
 }
 
+fn element_place(c: *Checker, place: Place) -> Place {
+    if !is_array(c, place.type) {
+        return place
+    }
+    element := place
+    element.type = innermost_elem(c, place.type)
+    if place.part != PART_ELEMENT {
+        element.parent = place.part
+        element.part = PART_ELEMENT
+    }
+    return element
+}
+
 fn add_written(h: *Hoist, place_in: Place) {
     c := h.c
-    place := place_in
-    if place.type == .none {
+    if place_in.type == .none {
         h.all = true
         return
     }
-    if is_array(c, place.type) {
-        place.type = innermost_elem(c, place.type)
-        if place.part != PART_ELEMENT {
-            place.parent = place.part
-            place.part = PART_ELEMENT
-        }
-    }
+    place := element_place(c, place_in)
     add_place(&h.written, 0, place)
     if !holds_fields(c, place.type) {
         return
@@ -704,11 +729,16 @@ fn scan_loop(h: *Hoist) -> bool {
                 note_slot_write(h, a, i)
                 if is_shared(h, a) {
                     add_written(h, Place.{ .type = type, .owner = .none, .part = PART_LOCAL | a, .parent = PART_ANY, .root = NO_SLOT })
-                } else if h.code.slots[h.fn.first_slot + a].name == .none and is_header(c, type) and !is_slice(c, type) {
+                } else if is_unnamed_slot(h, h.fn, a) and is_header(c, type) and !is_slice(c, type) {
                     h.held.push(HeldStore.{ .at = i, .depth = u8(min(h.depth, 6)) })
                 }
             }
-            .store_at, .store_pair, .copy, .zero => {
+            .store_lane, .set_pair, .move, .take => {
+                for slot in slots_written(h, h.fn, i) {
+                    note_slot_write(h, slot, i)
+                }
+            }
+            .store_at, .store_pair, .copy, .put, .zero => {
                 note_written(h, h.fn, i)
                 if a & IR_CONST == 0 and ops[a].kind == .addr {
                     note_slot_write(h, ops[a].a, i)
@@ -789,18 +819,26 @@ fn may_overlap(a: u32, b: u32) -> bool {
     return a == b or a == PART_ANY or b == PART_ANY
 }
 
-fn is_written(h: *Hoist, place: Place) -> bool {
-    if place.type == .none or holds_fields(h.c, place.type) {
+fn is_written(h: *Hoist, place_in: Place) -> bool {
+    c := h.c
+    place := element_place(c, place_in)
+    fields := holds_fields(c, place.type)
+    elem := if fields then lanes_of(c, place.type).elem else TypeId.none
+    assert(!fields or elem != .none)
+    if place.type == .none {
         return h.written.len != 0
     }
     for &w in h.written {
         if w.root != place.root {
             continue
         }
-        if w.type == place.owner and may_overlap(w.part, place.parent) or place.part == PART_ANY and holds_fields(h.c, w.type) {
+        if w.type == place.owner and may_overlap(w.part, place.parent) or place.part == PART_ANY and !fields and holds_fields(c, w.type) {
             return true
         }
         if w.type == place.type and may_overlap(w.part, place.part) and may_overlap(w.parent, place.parent) {
+            return true
+        }
+        if fields and (w.owner == place.type and may_overlap(w.parent, place.part) or w.type == elem and w.part == PART_ANY) {
             return true
         }
     }
@@ -814,7 +852,7 @@ fn load_note(h: *Hoist, x: u32, left: u32) -> ValueNote {
     pointer := is_header(c, h.ops[x].type)
     h.notes[x].source = 0
     if s.loop == h.stamp {
-        if s.writes != 1 or !pointer or is_shared(h, slot) or is_slice(c, h.ops[x].type) or x < s.at or x > h.regions[s.region] {
+        if s.writes != 1 or h.ops[s.at].kind != .store or !pointer or is_shared(h, slot) or is_slice(c, h.ops[x].type) or x < s.at or x > h.regions[s.region] {
             return .{}
         }
         value := h.ops[s.at].b
@@ -1031,8 +1069,10 @@ fn look_back(h: *Hoist) {
         if kind in .call..=.call_value or kind in .{.loop, .else, .end, .exit, .repeat, .ret, .case} {
             return
         }
-        if kind == .store {
-            h.slots[ops[i].a].replaced = h.stamp
+        if kind in .store..=.take {
+            for slot in slots_written(h, h.fn, i) {
+                h.slots[slot].replaced = h.stamp
+            }
         }
         if !(kind in .{.load_at, .store_at}) {
             continue
@@ -1495,15 +1535,21 @@ fn find_stores(h: *Hoist) {
     kinds := bitcast([*]u8, h.ops[0..].kind)
     i: u32 = 0
     while i < h.fn.count {
-        stores := u32(simd.top_bits(simd.eq(simd_load(kinds + i), u8(IrKind.store))))
+        stores := u32(simd.top_bits(simd.le(simd_load(kinds + i) -% u8(IrKind.store), u8(IrKind.take) - u8(IrKind.store))))
         while stores != 0 {
             k := i + u32(bits.trailing_zeros(stores))
             if k >= h.fn.count {
                 return
             }
+            stores &= stores - 1
+            if h.ops[k].kind != .store {
+                for slot in slots_written(h, h.fn, k) {
+                    h.stores[slot] = MANY_STORES
+                }
+                continue
+            }
             value := &h.stores[h.ops[k].a]
             value.* = if value.* == NO_SLOT then h.ops[k].b else MANY_STORES
-            stores &= stores - 1
         }
         i += 16
     }
@@ -1554,29 +1600,28 @@ fn find_stores(h: *Hoist) {
     }
 }
 
-fn hoist_reads(c: *Checker) {
-    h := Hoist.{ .c = c, .code = &c.ir.code }
-    h.structs.resize(c.types.len)
-    h.funcs.resize(c.ir.funcs.len)
-    for &fn_ in c.ir.funcs {
-        h.fn = fn_
-        h.ops = h.code.ops[h.fn.first..h.fn.first + h.fn.count]
-        if !reads_in_loops(bitcast([*]u8, h.ops[0..].kind), h.fn.count) {
-            continue
-        }
-
-        loop := next_loop(&h, 0)
-        if loop != NO_SLOT and !resizes_list(&h, h.fn) {
-            hoist_function(&h, loop)
-        }
+fn hoist_reads(h: *Hoist, fn_: *IrFunc) {
+    h.fn = fn_
+    h.ops = h.code.ops[fn_.first..fn_.first + fn_.count]
+    if h.structs.len == 0 {
+        h.structs.resize(h.c.types.len)
+        h.funcs.resize(h.c.ir.funcs.len)
     }
 
+    loop := next_loop(h, 0)
+    if loop != NO_SLOT and !resizes_list(h, fn_) {
+        hoist_function(h, loop)
+    }
+}
+
+fn free_hoist(h: *Hoist) {
     h.structs.free()
     h.funcs.free()
     h.inner.free()
     h.called.free()
     h.written.free()
     h.stores.free()
+    h.targets.free()
     h.slots.free()
     h.open.free()
     h.regions.free()

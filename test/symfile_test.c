@@ -4,6 +4,7 @@
 #include "../vendor/pico_unit/pico_unit.h"
 #include "backend_programs.h"
 
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,12 @@ typedef struct
     u32 line;
 } Row;
 
+typedef struct
+{
+    u32 size;
+    bool held;
+} Piece;
+
 static const char DESCRIBED[] = "fn add(a: int, b: int) -> int {\n"
                                 "    c := a + b\n"
                                 "    return c * 2\n"
@@ -48,6 +55,30 @@ static const char LOCALS[] = "fn area(width: int, height: i32) -> int {\n"
                              "    scaled := width * int(height)\n"
                              "    return scaled\n"
                              "}\n";
+
+static const char PARTS[] = "struct Walker {\n"
+                            "    at: int,\n"
+                            "    steps: u8,\n"
+                            "    pace: f32,\n"
+                            "    name: string,\n"
+                            "    spare: int,\n"
+                            "}\n"
+                            "\n"
+                            "fn walk(n: int) -> int {\n"
+                            "    walker: Walker\n"
+                            "    walker.name = \"ada\"\n"
+                            "    for i in 0..n {\n"
+                            "        walker.at += i\n"
+                            "        walker.steps +%= 1\n"
+                            "        walker.pace += 0.5\n"
+                            "        walker.spare = i\n"
+                            "    }\n"
+                            "    return walker.at + int(walker.steps) + int(walker.pace) + walker.name.len\n"
+                            "}\n";
+
+static const Piece PIECES[] = {
+    { 8, true }, { 1, true }, { 3, false }, { 4, true }, { 8, true }, { 8, true }, { 8, false },
+};
 
 static bool
 compile(Program *p, const char *text, u32 flags)
@@ -295,6 +326,63 @@ TEST_CASE(debugger_sees_locals)
     return true;
 }
 
+static u32
+read_pieces(Section info, Section strings, const char *name, Piece *out, u32 most)
+{
+    enum { VARIABLE = 4, OP_REG0 = 0x50, OP_BREG0 = 0x70, OP_REGX = 0x90, OP_PIECE = 0x93 };
+
+    u64 at = 0;
+    while (strcmp((const char *)strings.at + at, name) != 0) {
+        at += strlen((const char *)strings.at + at) + 1;
+    }
+    const u8 *p = info.at;
+    while (*p != VARIABLE || read_le(p + 1, 4) != at) {
+        p++;
+    }
+    p += 9;
+
+    u64 length = read_uleb(&p);
+    const u8 *end = p + length;
+    u32 n = 0;
+    bool held = false;
+    while (p < end) {
+        u8 op = *p++;
+        if (op == OP_PIECE) {
+            assert(n < most);
+            out[n++] = (Piece){ (u32)read_uleb(&p), held };
+            held = false;
+            continue;
+        }
+        held = true;
+        if (op == OP_REGX) {
+            read_uleb(&p);
+        } else if (op >= OP_BREG0 && op < OP_REGX) {
+            read_sleb(&p);
+        } else if (op < OP_REG0 || op > OP_REGX) {
+            return 0;
+        }
+    }
+    return p == end ? n : 0;
+}
+
+TEST_CASE(debugger_sees_parts)
+{
+    Program p;
+    REQUIRE(compile(&p, PARTS, JIT_DEBUGGER));
+    Section info = section_named(p.n.symfile, ".debug_info");
+    Section strings = section_named(p.n.symfile, ".debug_str");
+    REQUIRE(has_text(strings, "walker"));
+
+    Piece got[16];
+    u32 n = read_pieces(info, strings, "walker", got, 16);
+    REQUIRE(n == sizeof PIECES / sizeof PIECES[0]);
+    for (u32 k = 0; k < n; k++) {
+        REQUIRE(got[k].size == PIECES[k].size && got[k].held == PIECES[k].held);
+    }
+    release(&p);
+    return true;
+}
+
 TEST_CASE(frames_follow_the_prologue)
 {
     Program p;
@@ -434,6 +522,7 @@ TEST_SUITE(symfile_tests)
 {
     RUN_TEST_CASE(debugger_sees_functions_and_lines);
     RUN_TEST_CASE(debugger_sees_locals);
+    RUN_TEST_CASE(debugger_sees_parts);
     RUN_TEST_CASE(frames_follow_the_prologue);
     RUN_TEST_CASE(failed_checks_stop_at_their_lines);
     RUN_TEST_CASE(line_tables_leave_code_unchanged);

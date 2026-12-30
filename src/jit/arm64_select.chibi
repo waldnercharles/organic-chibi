@@ -3086,45 +3086,69 @@ fn insert_lane(e: *Emit, d: u5, lane: u32, n: u5, from: u32) {
     put(&e.as, InsertLane.{ .rd = d, .rn = n, .lane = u5(8 * lane + 4), .from = u4(4 * from) })
 }
 
+fn lane_piece(e: *Emit, op: LoadStoreOp, scale: u32, rt: u5, base: u5, offset: u32) {
+    memory_at(&e.as, op, scale, rt, base, offset, X8)
+}
+
 fn load_pack(e: *Emit, type: TypeId, d: u5, p: u5, offset: u32, apart: bool) {
     if type in .{.f32x4, .f64x2} and !apart {
-        piece(e, .ldrq, 4, d, p, offset)
+        lane_piece(e, .ldrq, 4, d, p, offset)
         return
     }
     if type == .f64x2 {
-        piece(e, .ldrd, 3, d, p, offset)
-        piece(e, .ldrd, 3, V31, p, offset + 8)
+        lane_piece(e, .ldrd, 3, d, p, offset)
+        lane_piece(e, .ldrd, 3, V31, p, offset + 8)
         zip(e, d, d, V31, 3)
         return
     }
 
     if apart {
-        piece(e, .ldrs, 2, d, p, offset)
-        piece(e, .ldrs, 2, V31, p, offset + 4)
+        lane_piece(e, .ldrs, 2, d, p, offset)
+        lane_piece(e, .ldrs, 2, V31, p, offset + 4)
         zip(e, d, d, V31, 2)
     } else {
-        piece(e, .ldrd, 3, d, p, offset)
+        lane_piece(e, .ldrd, 3, d, p, offset)
     }
     if type != .f32x2 {
-        piece(e, .ldrs, 2, V31, p, offset + 8)
+        lane_piece(e, .ldrs, 2, V31, p, offset + 8)
         zip(e, d, d, V31, 3)
     }
     if type == .f32x4 {
-        piece(e, .ldrs, 2, V31, p, offset + 12)
+        lane_piece(e, .ldrs, 2, V31, p, offset + 12)
         insert_lane(e, d, 3, V31, 0)
     }
 }
 
 fn store_pack(e: *Emit, type: TypeId, r: u5, p: u5, offset: u32) {
     if type in .{.f32x4, .f64x2} {
-        piece(e, .strq, 4, r, p, offset)
+        lane_piece(e, .strq, 4, r, p, offset)
         return
     }
-    piece(e, .strd, 3, r, p, offset)
+    lane_piece(e, .strd, 3, r, p, offset)
     if type == .f32x3 {
         dup_lane(e, V31, r, 2, 2)
-        piece(e, .strs, 2, V31, p, offset + 8)
+        lane_piece(e, .strs, 2, V31, p, offset + 8)
     }
+}
+
+fn load_part_value(e: *Emit, t: Info, d: u5, p: u5, offset: u32) {
+    lane_piece(e, load_op(t), u32(t.scale), d, p, offset)
+}
+
+fn store_part_value(e: *Emit, t: Info, r: u5, p: u5, offset: u32) {
+    lane_piece(e, store_op(t, r), u32(t.scale), r, p, offset)
+}
+
+fn clear_home(e: *Emit, t: Info, offset: u32) {
+    store_typed(&e.as, t, ZR, offset)
+}
+
+fn broadcast_lane(e: *Emit, t: Info, d: u5, r: u5, lane: u32) {
+    dup_lane(e, d, r, u32(t.scale), lane)
+}
+
+fn put_lane(e: *Emit, t: Info, d: u5, r: u5, lane: u32) {
+    put(&e.as, InsertLane.{ .rd = d, .rn = r, .lane = u5((2 * lane + 1) << u32(t.scale)) })
 }
 
 fn splat_pack(e: *Emit, t: Info, d: u5, r: u5) {
@@ -3525,7 +3549,7 @@ fn begin_function(e: *Emit, code: [*]u32) {
     }
 }
 
-fn select_store_local(e: *Emit, type: TypeId, slot: u32, b: u32) {
+@inline fn select_store_local(e: *Emit, type: TypeId, slot: u32, b: u32) {
     r: u5 = undefined
     if b & IR_CONST and jit_constant_bits(e, b) == 0 {
         r = ZR

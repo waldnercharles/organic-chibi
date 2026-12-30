@@ -18,7 +18,7 @@ typedef struct
 } Case;
 
 static ParsedFile *
-check_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n, u32 entry, bool release_fast, const u32 *target, bool makes_c)
+parse_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n, u32 entry, bool release_fast, const u32 *target, bool makes_c)
 {
     size_t total = 0;
     for (u32 i = 0; i < n; i++) {
@@ -53,8 +53,31 @@ check_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n
     if (target) {
         memcpy(c->target, target, sizeof c->target);
     }
+    return files;
+}
+
+static ParsedFile *
+check_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n, u32 entry, bool release_fast, const u32 *target, bool makes_c)
+{
+    ParsedFile *files = parse_texts(c, arena, lx, texts, n, entry, release_fast, target, makes_c);
     check_package(c);
     return files;
+}
+
+static char *
+dump_checked(const Checker *c, bool ir)
+{
+    char *got = NULL;
+    size_t got_len = 0;
+    FILE *out = open_memstream(&got, &got_len);
+    check_print_diagnostics(out, c);
+    if (ir) {
+        check_dump_ir(out, c);
+    } else {
+        check_dump(out, c);
+    }
+    fclose(out);
+    return got;
 }
 
 static char *
@@ -64,18 +87,7 @@ check_files(const char *const *texts, u32 n, u32 entry, bool ir, bool release_fa
     Lexer lx;
     Checker c;
     ParsedFile *files = check_texts(&c, &arena, &lx, texts, n, entry, release_fast, target, makes_c);
-
-    char *got = NULL;
-    size_t got_len = 0;
-    FILE *out = open_memstream(&got, &got_len);
-    check_print_diagnostics(out, &c);
-    if (ir) {
-        check_dump_ir(out, &c);
-    } else {
-        check_dump(out, &c);
-    }
-    fclose(out);
-
+    char *got = dump_checked(&c, ir);
     check_free(&c);
     free(files);
     arena_free(&arena);
@@ -83,12 +95,11 @@ check_files(const char *const *texts, u32 n, u32 entry, bool ir, bool release_fa
 }
 
 static bool
-prints(const char *const *texts, u32 n, u32 entry, bool ir, const char *want, bool makes_c)
+is_text(const char *source, char *got, const char *want)
 {
-    char *got = check_files(texts, n, entry, ir, false, NULL, makes_c);
     bool same = strcmp(got, want) == 0;
     if (!same) {
-        fprintf(stderr, "check \"%s\"\n  got:\n%s  want:\n%s", texts[0], got, want);
+        fprintf(stderr, "check \"%s\"\n  got:\n%s  want:\n%s", source, got, want);
     }
     free(got);
     return same;
@@ -97,13 +108,28 @@ prints(const char *const *texts, u32 n, u32 entry, bool ir, const char *want, bo
 static bool
 compiles_to(const char *const *texts, u32 n, u32 entry, bool ir, const char *want)
 {
-    return prints(texts, n, entry, ir, want, false);
+    Arena arena = { 0 };
+    Lexer lx;
+    Checker c;
+    ParsedFile *files = parse_texts(&c, &arena, &lx, texts, n, entry, false, NULL, false);
+    check_as_written(&c);
+    char *got = dump_checked(&c, ir);
+    check_free(&c);
+    free(files);
+    arena_free(&arena);
+    return is_text(texts[0], got, want);
+}
+
+static bool
+improves_to(const char *text, const char *want)
+{
+    return is_text(text, check_files(&text, 1, 1, true, false, NULL, false), want);
 }
 
 static bool
 compiles_for_c_to(const char *const *texts, u32 n, u32 entry, const char *want)
 {
-    return prints(texts, n, entry, true, want, true);
+    return is_text(texts[0], check_files(texts, n, entry, true, false, NULL, true), want);
 }
 
 static bool
@@ -31023,7 +31049,7 @@ static const Case LOOP_BODIES[] = {
 TEST_CASE(loop_bodies)
 {
     for (size_t i = 0; i < sizeof LOOP_BODIES / sizeof LOOP_BODIES[0]; i++) {
-        REQUIRE(compiles_to(&LOOP_BODIES[i].src, 1, 1, true, LOOP_BODIES[i].want));
+        REQUIRE(improves_to(LOOP_BODIES[i].src, LOOP_BODIES[i].want));
     }
     return true;
 }
@@ -31043,6 +31069,8 @@ static const char LOOP_LOADS_PROGRAM[] =
     "struct Arm { n: int, v: Vec, k: [3]int }\n"
     "union Mix { i: int, v: Vec }\n"
     "struct Wide { x: f64, y: f64, z: f64, w: f64 }\n"
+    "struct Quad { x: f32, y: f32, z: f32, w: f32 }\n"
+    "struct Mat { a: Quad, b: Quad }\n"
     "struct World {\n"
     "    n: int,\n"
     "    m: int,\n"
@@ -31063,6 +31091,10 @@ static const char LOOP_LOADS_PROGRAM[] =
     "    grid: [2][2]int,\n"
     "    wide: Wide,\n"
     "    mix: Mix,\n"
+    "    mat: Mat,\n"
+    "    pos: Quad,\n"
+    "    near: [3]f32,\n"
+    "    far: [3]f32,\n"
     "    union {\n"
     "        whole: int,\n"
     "        half: u32,\n"
@@ -31070,6 +31102,7 @@ static const char LOOP_LOADS_PROGRAM[] =
     "}\n"
     "total: int\n"
     "most: int\n"
+    "origin: Quad\n"
     "\n"
     "fn bump(w: *World) {\n"
     "    w.m += 1\n"
@@ -31088,7 +31121,7 @@ static const char LOOP_LOADS_PROGRAM[] =
     "fn arm(i: int) -> Arm {\n"
     "    return .{ .n = i, .v = .{ i, i } }\n"
     "}\n"
-    "fn f(p: *World, q: *World, a: *Arm, v: *Vec, x: *int, bytes: *u8, many: [*]int, n: int) -> int {\n"
+    "fn f(p: *World, q: *World, a: *Arm, v: *Vec, x: *int, bytes: *u8, many: [*]int, n: int, us: []Quad, u: *Quad, g: Quad, y: *f32) -> int {\n"
     "    sum := 0\n"
     "%s    return sum\n"
     "}\n";
@@ -31136,11 +31169,11 @@ static const LoopLoads LOOP_LOADS[] = {
     { "    for i in 0..n { put(&p.m, i); sum += p.n }\n", 1, 1 },
     { "    for i in 0..n { sum += p.n; _ = abs(1) }\n", 1, 1 },
     { "    for i in 0..n { sum += p.n; bitcast(*f32, &p.v).* = 1.0 }\n", 1, 1 },
-    { "    for _ in 0..n { p.vel += p.pull * p.dt }\n", 2, 2 },
+    { "    for _ in 0..n { p.vel += p.pull * p.dt }\n", 2, 1 },
     { "    for i in 0..n { if i > 3 { sum += p.to.n } }\n", 2, 2 },
     { "    for i in 0..n { if p.modes[0] == .busy { sum += i } }\n", 1, 0 },
     { "    for i in 0..n { if p.modes[0] == .busy { q.modes[1] = .calm } }\n", 1, 1 },
-    { "    z := p.arm\n    for _ in 0..n { sum += z.n; p.n = sum }\n", 1, 1 },
+    { "    z := p.arm\n    for _ in 0..n { sum += z.n; p.n = sum }\n", 1, 0 },
     { "    z := p.arm\n    r := &z\n    for _ in 0..n { r.n += 1; sum += z.n }\n", 2, 2 },
     { "    z := p.arm\n    r := &z\n    for _ in 0..n { p.v.x = 1; sum += z.n }\n", 0, 0 },
     { "    z := p.arm\n    r := &z\n    for _ in 0..n { a.n = 1; sum += r.n }\n", 1, 1 },
@@ -31154,7 +31187,7 @@ static const LoopLoads LOOP_LOADS[] = {
     { "    for i in 0..n { sum += mean(i) + v.x }\n", 0, 0 },
     { "    for i in 0..n { p.v = q.arm.v; sum += x.* }\n", 1, 1 },
     { "    for i in 0..n { p.n = i; sum += x.* }\n", 1, 1 },
-    { "    for i in 0..n { z := p.arm; z.n += i; p.v.x += z.n }\n", 3, 3 },
+    { "    for i in 0..n { z := p.arm; z.n += i; p.v.x += z.n }\n", 3, 1 },
     { "    for i in 0..n { z := arm(i); sum += z.n + p.n; p.m = i }\n", 1, 1 },
     { "    for i in 0..n { p.arm.k = p.arms[i].k; sum += p.arm.k[1] }\n", 1, 1 },
     { "    for i in 0..n { p.grid = q.grid; sum += p.grid[1][1] }\n", 1, 1 },
@@ -31164,7 +31197,40 @@ static const LoopLoads LOOP_LOADS[] = {
     { "    for i in 0..n { p.wide += q.wide; sum += int(p.wide.w) }\n", 9, 5 },
     { "    for i in 0..n { p.arm = q.arm; sum += x.* }\n", 1, 1 },
     { "    for i in 0..n { sum += a.n; if i > 3 { sum += bitcast(*World, a).m } }\n", 2, 1 },
+    { "    for &r in us { r.* += g }\n", 8, 1 },
+    { "    for &r in us { r.* += p.mat.a }\n", 4, 1 },
+    { "    for _ in 0..n { p.pos += p.mat.a }\n", 4, 1 },
+    { "    for _ in 0..n { u.* += p.mat.a }\n", 8, 2 },
+    { "    for _ in 0..n { y.* += 1.0; p.pos = p.mat.a * 2.0 }\n", 5, 2 },
+    { "    for _ in 0..n { p.mat.a.x += 1.0; p.pos = p.mat.b * 2.0 }\n", 1, 1 },
+    { "    for _ in 0..n { p.mat.a.x += 1.0; p.pos = p.mat.a * 2.0 }\n", 2, 2 },
+    { "    for _ in 0..n { p.mat = q.mat; p.pos = p.mat.a * 2.0 }\n", 4, 1 },
+    { "    for _ in 0..n { p.* = q.*; p.pos = p.mat.a * 2.0 }\n", 4, 1 },
+    { "    for _ in 0..n { p.arm.n += 1; p.pos = p.mat.a * 2.0 }\n", 1, 1 },
+    { "    for _ in 0..n { p.pull[1] += 1.0; p.vel += p.pull * 2.0 }\n", 5, 3 },
+    { "    for _ in 0..n { p.vel[1] += 1.0; p.far += p.near * 2.0 }\n", 4, 2 },
+    { "    for &r in us { r.* += origin }\n", 4, 1 },
+    { "    for _ in 0..n { u.* += origin }\n", 8, 2 },
+    { "    for &r in us { r.* += g; bump(p) }\n", 8, 2 },
+    { "    for _ in 0..n { p.far += p.near; bump(p) }\n", 3, 1 },
+    { "    for _ in 0..n { for &r in us { r.* += p.mat.a } }\n", 8, 2 },
+    { "    for i in 0..n { if i > 3 { p.pos += p.mat.b } }\n", 8, 2 },
+    { "    for i in 0..n { if i > 3 { p.pos += g } }\n", 8, 1 },
+    { "    for i in 0..n { z := p.arm; z.n += i; p.arm = z; sum += p.arm.v.x }\n", 2, 1 },
 };
+
+static const IrFunc *
+named_function(const Checker *c, const Lexer *lx, char letter)
+{
+    for (u32 f = 0; f < c->ir.funcs.len; f++) {
+        Name name = names_get(&lx->names, c->decls.name[c->ir.funcs.ptr[f].decl]);
+        if (name.len == 1 && name.text[0] == letter) {
+            return &c->ir.funcs.ptr[f];
+        }
+    }
+    assert(false && "no such function");
+    return NULL;
+}
 
 static u32
 loads_in_loops(const Checker *c, const IrFunc *fn)
@@ -31200,13 +31266,725 @@ TEST_CASE(loop_loads)
             REQUIRE(c.diags.len == 0);
 
             u32 want = makes_c ? LOOP_LOADS[i].in_c : LOOP_LOADS[i].in_run;
-            u32 got = 0;
-            for (u32 f = 0; f < c.ir.funcs.len; f++) {
-                Name name = names_get(&lx.names, c.decls.name[c.ir.funcs.ptr[f].decl]);
-                got += name.len == 1 && name.text[0] == 'f' ? loads_in_loops(&c, &c.ir.funcs.ptr[f]) : 0;
-            }
+            u32 got = loads_in_loops(&c, named_function(&c, &lx, 'f'));
             if (got != want) {
                 fprintf(stderr, "loop loads: expected %u, got %u in\n%s", want, got, LOOP_LOADS[i].body);
+            }
+            REQUIRE(got == want);
+
+            check_free(&c);
+            free(files);
+            arena_free(&arena);
+        }
+    }
+    return true;
+}
+
+static const Case SPLIT_BODIES[] = {
+    { "struct Vec { x: f32, y: f32, z: f32 }\n"
+      "struct Body { pos: Vec, vel: Vec, mass: f32 }\n"
+      "fn move(bs: []Body, dt: f32) {\n"
+      "    for i in 0..bs.len {\n"
+      "        b := bs[i]\n"
+      "        b.vel.y -= 9.0 * dt\n"
+      "        b.pos += b.vel * dt\n"
+      "        bs[i] = b\n"
+      "    }\n"
+      "}\n",
+      "fn move(bs: []Body, dt: f32) -> void\n"
+      "    slots: bs: []Body, bs.len: int, dt: f32, i: int, $4: int, b: Body, $6: *f32, $7: Vec, $8: [*]f32, $9: f32x3, $10: f32x3, $11: f32\n"
+      "    %0 = load int bs.len\n"
+      "    store int i, 0\n"
+      "    store int $4, %0\n"
+      "    loop @3\n"
+      "        %4 = load int i\n"
+      "        %5 = load int $4\n"
+      "        %6 = lt int %4, %5\n"
+      "        if @7 %6\n"
+      "            block @8\n"
+      "                %9 = load int i\n"
+      "                %10 = load []Body bs\n"
+      "                %11 = load int bs.len\n"
+      "                %12 = index-len *Body %10, %11, %9\n"
+      "                nop\n"
+      "                take Body %12, $9@0, $10@12, $11@24\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %18 = load f32 dt\n"
+      "                %19 = mul f32 9, %18\n"
+      "                nop\n"
+      "                nop\n"
+      "                %22 = load-lane f32 $10[1]\n"
+      "                %23 = sub f32 %22, %19\n"
+      "                store-lane f32 $10[1], %23\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %30 = load f32 dt\n"
+      "                %31 = load f32x3 $10\n"
+      "                %32 = splat f32x3 %30\n"
+      "                %33 = mul f32x3 %31, %32\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %39 = load f32x3 $9\n"
+      "                %40 = add f32x3 %39, %33\n"
+      "                store f32x3 $9, %40\n"
+      "                nop\n"
+      "                %43 = load int i\n"
+      "                %44 = load []Body bs\n"
+      "                %45 = load int bs.len\n"
+      "                %46 = index-len *Body %44, %45, %43\n"
+      "                nop\n"
+      "                put Body %46, $9@0, $10@12, $11@24\n"
+      "            end\n"
+      "            %50 = load int i\n"
+      "            %51 = add-wrap int %50, 1\n"
+      "            store int i, %51\n"
+      "            repeat @3\n"
+      "        end\n"
+      "    end\n"
+      "    ret void\n" },
+    { "struct Part { n: int, name: string, k: ?u16, seen: int }\n"
+      "fn count(p: *Part, n: int) -> int {\n"
+      "    q: Part\n"
+      "    q.name = p.name\n"
+      "    for i in 0..n {\n"
+      "        q.n += i\n"
+      "        q.seen = q.n\n"
+      "        if q.n > 9 {\n"
+      "            q.k = 3\n"
+      "            q.seen = 1\n"
+      "            q.name = \"big\"\n"
+      "        }\n"
+      "    }\n"
+      "    return q.n + q.name.len + int(q.k ?\? 1)\n"
+      "}\n",
+      "fn count(p: *Part, n: int) -> int\n"
+      "    slots: p: *Part, n: int, q: Part, i: int, $4: int, $5: *int, $6: int, $7: string, $8: int, $9: ?u16, $10: bool\n"
+      "    nop\n"
+      "    take Part zeros, $6@0, $7@8, $8@16, $9@24, $10@26\n"
+      "    nop\n"
+      "    nop\n"
+      "    %4 = load *Part p\n"
+      "    %5 = field *string %4, .name\n"
+      "    %6 = load-at string %5\n"
+      "    %7 = second int\n"
+      "    set-pair string $7, %6, %7\n"
+      "    %9 = load int n\n"
+      "    store int i, 0\n"
+      "    store int $4, %9\n"
+      "    loop @12\n"
+      "        %13 = load int i\n"
+      "        %14 = load int $4\n"
+      "        %15 = lt int %13, %14\n"
+      "        if @16 %15\n"
+      "            block @17\n"
+      "                nop\n"
+      "                nop\n"
+      "                %20 = load int i\n"
+      "                nop\n"
+      "                nop\n"
+      "                %23 = load int $6\n"
+      "                %24 = add int %23, %20\n"
+      "                store int $6, %24\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %31 = load int $6\n"
+      "                drop %31\n"
+      "                nop\n"
+      "                nop\n"
+      "                %35 = load int $6\n"
+      "                %36 = gt int %35, 9\n"
+      "                if @37 %36\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    set-pair ?u16 $9, 3, true\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    %46 = data [*]u8 \"big\"\n"
+      "                    set-pair string $7, %46, 3\n"
+      "                end\n"
+      "            end\n"
+      "            %50 = load int i\n"
+      "            %51 = add-wrap int %50, 1\n"
+      "            store int i, %51\n"
+      "            repeat @12\n"
+      "        end\n"
+      "    end\n"
+      "    nop\n"
+      "    nop\n"
+      "    %58 = load int $6\n"
+      "    nop\n"
+      "    nop\n"
+      "    %61 = load string $7\n"
+      "    %62 = load int $8\n"
+      "    drop %61\n"
+      "    %64 = add int %58, %62\n"
+      "    nop\n"
+      "    nop\n"
+      "    %67 = load ?u16 $9\n"
+      "    %68 = load bool $10\n"
+      "    if @69 u16 %68\n"
+      "    else u16 %67\n"
+      "    %71 = end u16 1\n"
+      "    %72 = convert int %71\n"
+      "    %73 = add int %64, %72\n"
+      "    ret int %73\n" },
+    { "struct Two { a: int, b: int }\n"
+      "struct Four { x: Two, y: Two }\n"
+      "fn turn(p: *Four, n: int) -> int {\n"
+      "    a := p.*\n"
+      "    b: Four\n"
+      "    v := int.[ 1, 2, n ]\n"
+      "    for i in 0..n {\n"
+      "        t := a\n"
+      "        a = b\n"
+      "        b = t\n"
+      "        a.x = a.y\n"
+      "        a.y.b += b.x.a\n"
+      "        b.y.a = i\n"
+      "        v.yz = v.xy\n"
+      "        v.x = a.x.b\n"
+      "    }\n"
+      "    return a.x.a + b.y.b + v.z\n"
+      "}\n",
+      "fn turn(p: *Four, n: int) -> int\n"
+      "    slots: p: *Four, n: int, a: Four, b: Four, v: [3]int, i: int, $6: int, t: Four, $8: *int, $9: int, $10: int, $11: int, $12: int, $13: int, $14: int, $15: int, $16: int, $17: int, $18: int, $19: int\n"
+      "    %0 = load *Four p\n"
+      "    nop\n"
+      "    take Four %0, $9@0, $10@8, $11@16, $12@24\n"
+      "    nop\n"
+      "    take Four zeros, $13@0, $14@8, $15@16, $16@24\n"
+      "    %5 = load int n\n"
+      "    nop\n"
+      "    nop\n"
+      "    store int $17, 1\n"
+      "    nop\n"
+      "    nop\n"
+      "    store int $18, 2\n"
+      "    nop\n"
+      "    nop\n"
+      "    store int $19, %5\n"
+      "    %15 = load int n\n"
+      "    store int i, 0\n"
+      "    store int $6, %15\n"
+      "    loop @18\n"
+      "        %19 = load int i\n"
+      "        %20 = load int $6\n"
+      "        %21 = lt int %19, %20\n"
+      "        if @22 %21\n"
+      "            block @23\n"
+      "                %24 = addr *Four t\n"
+      "                nop\n"
+      "                put Four %24, $9@0, $10@8, $11@16, $12@24\n"
+      "                nop\n"
+      "                nop\n"
+      "                move Four $9 = $13, $10 = $14, $11 = $15, $12 = $16\n"
+      "                nop\n"
+      "                %31 = addr *Four t\n"
+      "                take Four %31, $13@0, $14@8, $15@16, $16@24\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                move Two $9 = $11, $10 = $12\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %44 = load int $13\n"
+      "                nop\n"
+      "                nop\n"
+      "                %47 = load int $12\n"
+      "                %48 = add int %47, %44\n"
+      "                store int $12, %48\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %54 = load int i\n"
+      "                store int $15, %54\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                move [2]int $19 = $18, $18 = $17\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %68 = load int $10\n"
+      "                store int $17, %68\n"
+      "            end\n"
+      "            %71 = load int i\n"
+      "            %72 = add-wrap int %71, 1\n"
+      "            store int i, %72\n"
+      "            repeat @18\n"
+      "        end\n"
+      "    end\n"
+      "    nop\n"
+      "    nop\n"
+      "    nop\n"
+      "    %80 = load int $9\n"
+      "    nop\n"
+      "    nop\n"
+      "    nop\n"
+      "    %84 = load int $16\n"
+      "    %85 = add int %80, %84\n"
+      "    nop\n"
+      "    nop\n"
+      "    %88 = load int $19\n"
+      "    %89 = add int %85, %88\n"
+      "    ret int %89\n" },
+    { "struct Pair { a: int, b: int }\n"
+      "struct Three { at: Pair, c: int }\n"
+      "@noinline fn add(t: Three, p: Pair) -> int {\n"
+      "    return t.c + p.b\n"
+      "}\n"
+      "fn grow(n: int) -> Three {\n"
+      "    t: Three\n"
+      "    p := Pair.{ n, 2 }\n"
+      "    for i in 0..n {\n"
+      "        t.at.a += i\n"
+      "        t.c += t.at.a\n"
+      "        t.at.b += t.c\n"
+      "        p.a = p.b + i\n"
+      "        p.b += p.a + add(t, p)\n"
+      "    }\n"
+      "    return t\n"
+      "}\n",
+      "@noinline fn add(t: Three, p: Pair) -> int\n"
+      "    slots: t: Three, p: Pair\n"
+      "    %0 = addr *Three t\n"
+      "    %1 = field *int %0, .c\n"
+      "    %2 = load-at int %1\n"
+      "    %3 = addr *Pair p\n"
+      "    %4 = field *int %3, .b\n"
+      "    %5 = load-at int %4\n"
+      "    %6 = add int %2, %5\n"
+      "    ret int %6\n"
+      "fn grow(n: int) -> Three\n"
+      "    slots: n: int, t: Three, p: Pair, i: int, $4: int, $5: *int, $6: *int, $7: *int, $8: *int, $9: int, $10: int, $11: int, $12: int, $13: int\n"
+      "    copies: 24 bytes\n"
+      "    nop\n"
+      "    take Three zeros, $9@0, $10@8, $11@16\n"
+      "    %2 = load int n\n"
+      "    store int $12, %2\n"
+      "    nop\n"
+      "    nop\n"
+      "    nop\n"
+      "    nop\n"
+      "    store int $13, 2\n"
+      "    %9 = load int n\n"
+      "    store int i, 0\n"
+      "    store int $4, %9\n"
+      "    loop @12\n"
+      "        %13 = load int i\n"
+      "        %14 = load int $4\n"
+      "        %15 = lt int %13, %14\n"
+      "        if @16 %15\n"
+      "            block @17\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %21 = load int i\n"
+      "                nop\n"
+      "                nop\n"
+      "                %24 = load int $9\n"
+      "                %25 = add int %24, %21\n"
+      "                store int $9, %25\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %33 = load int $9\n"
+      "                nop\n"
+      "                nop\n"
+      "                %36 = load int $11\n"
+      "                %37 = add int %36, %33\n"
+      "                store int $11, %37\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %45 = load int $11\n"
+      "                nop\n"
+      "                nop\n"
+      "                %48 = load int $10\n"
+      "                %49 = add int %48, %45\n"
+      "                store int $10, %49\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %56 = load int $13\n"
+      "                %57 = load int i\n"
+      "                %58 = add int %56, %57\n"
+      "                store int $12, %58\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %64 = load int $12\n"
+      "                %65 = home *Three t, $9@0, $10@8, $11@16\n"
+      "                %66 = load-at Three %65, t\n"
+      "                %67 = home *Pair p, $12@0, $13@8\n"
+      "                %68 = load-at Pair %67\n"
+      "                %69 = call int add(%66, %68)\n"
+      "                %70 = add int %64, %69\n"
+      "                nop\n"
+      "                nop\n"
+      "                %73 = load int $13\n"
+      "                %74 = add int %73, %70\n"
+      "                store int $13, %74\n"
+      "                nop\n"
+      "            end\n"
+      "            %78 = load int i\n"
+      "            %79 = add-wrap int %78, 1\n"
+      "            store int i, %79\n"
+      "            repeat @12\n"
+      "        end\n"
+      "    end\n"
+      "    %84 = home *Three t, $9@0, $10@8, $11@16\n"
+      "    ret Three %84\n" },
+    { "struct Pair { a: int, b: int }\n"
+      "fn sum(n: int) -> int {\n"
+      "    p: Pair\n"
+      "    for i in 0..n {\n"
+      "        defer p.a += i\n"
+      "        if i == 3 { continue }\n"
+      "        p.b += p.a\n"
+      "    }\n"
+      "    return p.b\n"
+      "}\n",
+      "fn sum(n: int) -> int\n"
+      "    slots: n: int, p: Pair, i: int, $3: int, $4: *int, $5: *int, $6: int, $7: int\n"
+      "    nop\n"
+      "    take Pair zeros, $6@0, $7@8\n"
+      "    %2 = load int n\n"
+      "    store int i, 0\n"
+      "    store int $3, %2\n"
+      "    loop @5\n"
+      "        %6 = load int i\n"
+      "        %7 = load int $3\n"
+      "        %8 = lt int %6, %7\n"
+      "        if @9 %8\n"
+      "            block @10\n"
+      "                %11 = load int i\n"
+      "                %12 = eq int %11, 3\n"
+      "                if @13 %12\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    %16 = load int i\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    %19 = load int $6\n"
+      "                    %20 = add int %19, %16\n"
+      "                    store int $6, %20\n"
+      "                    nop\n"
+      "                    exit @10\n"
+      "                end\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %29 = load int $6\n"
+      "                nop\n"
+      "                nop\n"
+      "                %32 = load int $7\n"
+      "                %33 = add int %32, %29\n"
+      "                store int $7, %33\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %38 = load int i\n"
+      "                nop\n"
+      "                nop\n"
+      "                %41 = load int $6\n"
+      "                %42 = add int %41, %38\n"
+      "                store int $6, %42\n"
+      "                nop\n"
+      "            end\n"
+      "            %46 = load int i\n"
+      "            %47 = add-wrap int %46, 1\n"
+      "            store int i, %47\n"
+      "            repeat @5\n"
+      "        end\n"
+      "    end\n"
+      "    nop\n"
+      "    nop\n"
+      "    %54 = load int $7\n"
+      "    ret int %54\n" },
+    { "struct Vec { x: f32, y: f32, z: f32 }\n"
+      "fn mix(p: *Vec, q: *Vec, n: int) -> f32 {\n"
+      "    a := p.*\n"
+      "    b := q.*\n"
+      "    for _ in 0..n {\n"
+      "        a += p.*\n"
+      "        a *= 0.5\n"
+      "        b.x += b.y\n"
+      "        b.y = b.x * b.z\n"
+      "    }\n"
+      "    b = a\n"
+      "    return b.x + b.y\n"
+      "}\n",
+      "fn mix(p: *Vec, q: *Vec, n: int) -> f32\n"
+      "    slots: p: *Vec, q: *Vec, n: int, a: Vec, b: Vec, _: int, $6: int, $7: *f32, $8: f32x3, $9: f32, $10: f32, $11: f32, $12: f32x3\n"
+      "    %0 = load *Vec p\n"
+      "    nop\n"
+      "    take Vec %0, $8@0\n"
+      "    %3 = load *Vec q\n"
+      "    nop\n"
+      "    take Vec %3, $9@0, $10@4, $11@8\n"
+      "    %6 = load int n\n"
+      "    store int _, 0\n"
+      "    store int $6, %6\n"
+      "    %9 = load int _\n"
+      "    %10 = load int $6\n"
+      "    %11 = lt int %9, %10\n"
+      "    if @12 %11\n"
+      "        %13 = load *Vec p\n"
+      "        %14 = load-at f32x3 %13\n"
+      "        store f32x3 $12, %14\n"
+      "        loop @16\n"
+      "            %17 = load int _\n"
+      "            %18 = load int $6\n"
+      "            %19 = lt int %17, %18\n"
+      "            if @20 %19\n"
+      "                block @21\n"
+      "                    %22 = load f32x3 $12\n"
+      "                    nop\n"
+      "                    %24 = load f32x3 $8\n"
+      "                    %25 = add f32x3 %24, %22\n"
+      "                    store f32x3 $8, %25\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    %29 = load f32x3 $8\n"
+      "                    %30 = mul f32x3 %29, 0.5\n"
+      "                    store f32x3 $8, %30\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    %37 = load f32 $10\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    %40 = load f32 $9\n"
+      "                    %41 = add f32 %40, %37\n"
+      "                    store f32 $9, %41\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    %48 = load f32 $9\n"
+      "                    nop\n"
+      "                    nop\n"
+      "                    %51 = load f32 $11\n"
+      "                    %52 = mul f32 %48, %51\n"
+      "                    store f32 $10, %52\n"
+      "                end\n"
+      "                %55 = load int _\n"
+      "                %56 = add-wrap int %55, 1\n"
+      "                store int _, %56\n"
+      "                repeat @16\n"
+      "            end\n"
+      "        end\n"
+      "    end\n"
+      "    nop\n"
+      "    %63 = home *Vec a, $8@0\n"
+      "    take Vec %63, $9@0, $10@4, $11@8\n"
+      "    nop\n"
+      "    nop\n"
+      "    %67 = load f32 $9\n"
+      "    nop\n"
+      "    nop\n"
+      "    %70 = load f32 $10\n"
+      "    %71 = add f32 %67, %70\n"
+      "    ret f32 %71\n" },
+};
+
+TEST_CASE(split_bodies)
+{
+    for (size_t i = 0; i < sizeof SPLIT_BODIES / sizeof SPLIT_BODIES[0]; i++) {
+        REQUIRE(improves_to(SPLIT_BODIES[i].src, SPLIT_BODIES[i].want));
+    }
+    return true;
+}
+
+typedef struct
+{
+    const char *body;
+    u32 parts;
+} SplitCase;
+
+static const char SPLIT_PROGRAM[] =
+    "struct Two { a: int, b: int }\n"
+    "struct Vec { x: f32, y: f32, z: f32 }\n"
+    "struct Double { x: f64, y: f64, z: f64 }\n"
+    "struct Small { a: u8, b: u8, c: u16, d: u32 }\n"
+    "struct Body { at: Vec, vel: Vec, n: int }\n"
+    "struct Mix { name: string, k: ?u16, b: bool, c: u8 }\n"
+    "struct Hold { to: ?*Two, n: int }\n"
+    "struct Bits: u8 { a: u3, b: bool, c: u4 }\n"
+    "struct Marks { bits: Bits, n: int }\n"
+    "struct Nested { two: [2]Two, n: int }\n"
+    "union Any { i: int, two: Two }\n"
+    "struct Odd { n: int, any: Any }\n"
+    "struct Promoted { n: int, union { i: int, f: f64 } }\n"
+    "struct Whole { n: int, x: i128 }\n"
+    "struct Place { at: Two, n: int }\n"
+    "struct Duo { a: i32, b: i32 }\n"
+    "struct Joined { n: int, struct { i: int, j: int } }\n"
+    "struct Failed { e: error, n: int }\n"
+    "struct Thin { n: int, none: [16][2][0]int }\n"
+    "struct Thick { n: int, none: [16][3][0]int }\n"
+    "\n"
+    "@noinline fn two(n: int) -> Two {\n"
+    "    return .{ n, 1 }\n"
+    "}\n"
+    "@noinline fn bump(p: *Two) {\n"
+    "    p.a += 1\n"
+    "}\n"
+    "@noinline fn total(p: Two) -> int {\n"
+    "    return p.a + p.b\n"
+    "}\n"
+    "@noinline fn longest(v: Vec) -> f32 {\n"
+    "    return max(v.x, v.y)\n"
+    "}\n"
+    "@noinline fn small(s: Small) -> int {\n"
+    "    return int(s.a)\n"
+    "}\n"
+    "@noinline fn both(d: Duo) -> int {\n"
+    "    return int(d.a)\n"
+    "}\n"
+    "fn f(p: *Two, q: *Place, n: int, v: *Vec, w: *Vec) -> int {\n"
+    "    sum := 0\n"
+    "%s    return sum\n"
+    "}\n";
+
+static const SplitCase SPLITS[] = {
+    { "    z: Two\n    for i in 0..n { z.a += i }\n    sum = z.a + z.b\n", 2 },
+    { "    z: Two\n    for i in 0..n { z.a += i; z.b = i }\n    sum = z.a\n", 1 },
+    { "    z: Two\n    for i in 0..n { z.b = i }\n", 0 },
+    { "    z := p.*\n    for i in 0..n { z.a += i }\n    sum = z.a + z.b\n", 2 },
+    { "    for i in 0..n { z := p.*; z.a += i; p.* = z }\n", 2 },
+    { "    for i in 0..n { z := p.*; z.a += i; q.at = z }\n", 2 },
+    { "    z := p.*\n    for _ in 0..n { q.at = z }\n", 0 },
+    { "    for _ in 0..n { z := p.*; p.* = q.at; q.at = z }\n", 0 },
+    { "    z := p.*\n    y := z\n    for i in 0..n { y.a += i; z.b += i }\n    sum = y.a + z.b\n", 3 },
+    { "    z := p.*\n    y: Two\n    for i in 0..n { t := z; z = y; y = t; z.a += i; y.b += z.a }\n    sum = z.a + y.b\n", 6 },
+    { "    z := p.*\n    y: Two\n    for i in 0..n { z, y = y, z; z.a += i; y.b += z.a }\n    sum = z.a + y.b\n", 6 },
+    { "    z := two(n)\n    for i in 0..n { z.a += i }\n    sum = z.a\n", 0 },
+    { "    z := two(n)\n    y := z\n    for i in 0..n { y.a += i }\n    sum = y.a\n", 1 },
+    { "    z: Two\n    for i in 0..n { bump(&z); z.a += i }\n    sum = z.a\n", 0 },
+    { "    z: Two\n    r := &z.a\n    for i in 0..n { r.* += i }\n    sum = z.a\n", 0 },
+    { "    z: Two\n    for i in 0..n { z.a += i; sum += total(z) }\n", 0 },
+    { "    z: Two\n    for i in 0..n { z.a += i; z.b += z.a; sum += total(z) }\n", 2 },
+    { "    z: Vec\n    for i in 0..n { z.x += 1.0; z.y += z.x; sum += int(longest(z)) }\n", 0 },
+    { "    z: Small\n    for i in 0..n { z.a += 1; sum += small(z) }\n", 0 },
+    { "    z := int.[ 1, 2, n ]\n    for i in 0..n { z[1] += i }\n    sum = z[0] + z[1] + z[2]\n", 3 },
+    { "    z := int.[ 1, 2, n ]\n    for i in 0..3 { sum += z[i] }\n", 0 },
+    { "    z := int.[ 1, 2, n ]\n    for x in z { sum += x }\n", 0 },
+    { "    z: [4]i32\n    for i in 0..n { z[1] += i32(i) }\n    sum = int(z[1])\n", 1 },
+    { "    z: [4]i32\n    for i in 0..n { z += i32(i) }\n    sum = int(z[1])\n", 4 },
+    { "    z: [4]f32\n    for i in 0..n { z += f32(i) }\n    sum = int(z[1])\n", 1 },
+    { "    z: [4]f32\n    for i in 0..n { z[2] += f32(i) }\n    sum = int(z[2])\n", 1 },
+    { "    z: [4]f32\n    for i in 0..n { z.xy += z.zw; z.w += 1.0 }\n    sum = int(z[1])\n", 0 },
+    { "    z: [6]f32\n    for i in 0..n { z[4] += f32(i) }\n    sum = int(z[4] + z[5])\n", 2 },
+    { "    z: [16]u8\n    for i in 0..n { z[3] +%= u8(i & 7) }\n    sum = int(z[3])\n", 1 },
+    { "    z: [17]u8\n    for i in 0..n { z[3] +%= u8(i & 7) }\n    sum = int(z[3])\n", 0 },
+    { "    z: Body\n    for _ in 0..n { z.at += z.vel * 0.5; z.vel.y -= 1.0 }\n    sum = int(z.at.y)\n", 2 },
+    { "    z: Body\n    for _ in 0..n { z.at.x += z.vel.x; z.vel.x -= 1.0 }\n    sum = int(z.at.x)\n", 2 },
+    { "    z: Double\n    for _ in 0..n { z.x += 1.0; z.z += z.x }\n    sum = int(z.z)\n", 2 },
+    { "    z: Double\n    for _ in 0..n { z += 1.0 }\n    sum = int(z.z)\n", 2 },
+    { "    z: Mix\n    for i in 0..n { z.k = u16(i & 7); z.b = !z.b; z.c +%= 1 }\n    sum = z.name.len + int(z.c) + int(z.k ?\? 0)\n", 6 },
+    { "    z: Mix\n    z.name = \"abc\"\n    for _ in 0..n { sum += z.name.len }\n", 2 },
+    { "    z: Hold\n    for i in 0..n { z.to = p; z.n += i }\n    sum = z.n + (z.to ?\? p).a\n", 2 },
+    { "    z: Marks\n    for i in 0..n { z.bits.a = u3(i & 7); z.n += int(z.bits.c) }\n    sum = z.n\n", 2 },
+    { "    z: Odd\n    for i in 0..n { z.n += i }\n    sum = z.n\n", 0 },
+    { "    z: Promoted\n    for i in 0..n { z.n += i }\n    sum = z.n\n", 0 },
+    { "    z: Whole\n    for i in 0..n { z.n += i }\n    sum = z.n\n", 0 },
+    { "    z: Nested\n    for i in 0..n { z.two[1].a += i }\n    sum = z.two[1].a + z.two[0].b\n", 2 },
+    { "    z: Thin\n    for i in 0..n { z.n += i }\n    sum = z.n\n", 1 },
+    { "    z: Thick\n    for i in 0..n { z.n += i }\n    sum = z.n\n", 0 },
+    { "    z: [4]Vec\n    for _ in 0..n { z[2].x += 1.0 }\n    sum = int(z[2].x)\n", 1 },
+    { "    z: [6]Vec\n    for _ in 0..n { z[2].x += 1.0 }\n    sum = int(z[2].x)\n", 0 },
+    { "    z: Two\n    for i in 0..n { defer z.a += i; if i == 3 { continue }; z.b += z.a }\n    sum = z.b\n", 2 },
+    { "    z: Two\n    if n > 3 { z.a = 1 } else { z.b = 2 }\n    sum = z.a + z.b\n", 2 },
+    { "    z := Two.{ n, 2 }\n    if z == p.* { sum = 1 }\n", 0 },
+    { "    z: Two\n    for i in 0..n { z.a, z.b = z.b, z.a + i }\n    sum = z.a\n", 2 },
+    { "    z: Two\n    for i in 0..n { z = if i > 3 then p.* else .{ i, z.a } }\n    sum = z.b\n", 4 },
+    { "    z: ?Two\n    for i in 0..n { z = Two.{ i, n } }\n    if z != nil { sum = z!!.a }\n", 7 },
+    { "    z: Two\n    for i in 0..n { sum += (fn(a: int) => a + i)(z.a); z.a += 1 }\n", 1 },
+    { "    z: Hold\n    z.to = p\n    for i in 0..n { if z.to != nil { sum += z.to.a }; z.n += i }\n    sum += z.n\n", 2 },
+    { "    z: Mix\n    for _ in 0..n { z.name = \"abc\"; z.c +%= 1 }\n    sum = int(z.c)\n", 3 },
+    { "    z: [4]f32\n    for i in 0..n { z[1] += f32(i); y := z.xy; y[0] += 1.0; sum += int(y[0]) }\n", 1 },
+    { "    z: Vec\n    for i in 0..n { z = Vec.{ 1.0, 2.0, 3.0 } * f32(i) }\n", 0 },
+    { "    z := Duo.{ 3, 4 }\n    for _ in 0..n { sum += int(z.a + z.b) + both(z) }\n", 0 },
+    { "    z := Duo.{ 3, 4 }\n    for _ in 0..n { sum += int(z.a + z.b) * int(z.a - z.b) + both(z) }\n", 0 },
+    { "    z: Duo\n    for _ in 0..n { z.a += 1; z.b += z.a; sum += both(z) }\n", 2 },
+    { "    z: Two\n    for i in 0..n { y := p.*; p.* = q.at; q.at = y; z.a += i }\n    sum = z.a\n", 1 },
+    { "    z: Joined\n    for i in 0..n { z.i += i; z.n += z.i }\n    sum = z.n\n", 2 },
+    { "    z: Failed = .{ .e = error.quick, .n = 1 }\n    for i in 0..n { z.n += i; if z.e == error.slow { sum += 1 } }\n    sum = z.n\n", 2 },
+    { "    for _ in 0..n { z := v.*; v.* = w.*; w.* = z }\n", 1 },
+    { "    z: Body\n    defer z.at += z.vel\n    for i in 0..n { defer z.at += z.vel; if i == 3 { continue }; z.vel.y -= 1.0 }\n    sum = int(z.at.y)\n", 2 },
+};
+
+static u32
+parts_in(const Checker *c, const IrFunc *fn)
+{
+    u32 parts = 0;
+    for (u32 i = fn->first_slot; i < fn->first_slot + fn->nslots; i++) {
+        const IrSlot *s = &c->ir.code.slots.ptr[i];
+        u8 kind = c->types.kind[s->type];
+        parts += s->name == 0 && s->node >= PART_NODE && kind != TYPE_STRUCT && kind != TYPE_ARRAY;
+    }
+    return parts;
+}
+
+TEST_CASE(splits)
+{
+    for (size_t i = 0; i < sizeof SPLITS / sizeof SPLITS[0]; i++) {
+        char program[4096];
+        int len = snprintf(program, sizeof program, SPLIT_PROGRAM, SPLITS[i].body);
+        assert(len > 0 && (size_t)len < sizeof program);
+        const char *text = program;
+        for (int makes_c = 0; makes_c < 2; makes_c++) {
+            Arena arena = { 0 };
+            Lexer lx;
+            Checker c;
+            ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, makes_c);
+            check_print_diagnostics(stderr, &c);
+            REQUIRE(c.diags.len == 0);
+
+            u32 got = parts_in(&c, named_function(&c, &lx, 'f'));
+            u32 want = makes_c ? 0 : SPLITS[i].parts;
+            if (got != want) {
+                fprintf(stderr, "splits: expected %u parts, got %u in\n%s", want, got, SPLITS[i].body);
             }
             REQUIRE(got == want);
 
@@ -31644,7 +32422,7 @@ static const Case ELEMENT_BODIES[] = {
       "    end\n"
       "    ret void\n"
       "fn hurt(foes: *@soa [..]Foe) -> void\n"
-      "    slots: foes: *@soa [..]Foe, $1: *@soa []Foe, $2: int, f: @soa *Foe, $4: *int, $5: int, $6: [*]int, $7: [*]f32\n"
+      "    slots: foes: *@soa [..]Foe, $1: *@soa []Foe, $2: int, f: @soa *Foe, $4: *int, $5: *int, $6: int, $7: [*]int, $8: [*]f32\n"
       "    %0 = load *@soa [..]Foe foes\n"
       "    %1 = bitcast *@soa []Foe %0\n"
       "    store *@soa []Foe $1, %1\n"
@@ -31652,36 +32430,36 @@ static const Case ELEMENT_BODIES[] = {
       "    %4 = load *@soa []Foe $1\n"
       "    %5 = field *int %4, .2\n"
       "    %6 = load-at int %5\n"
-      "    store int $5, %6\n"
+      "    store int $6, %6\n"
       "    %8 = load *@soa []Foe $1\n"
       "    %9 = field *[*]int %8, .0\n"
       "    %10 = load-at [*]int %9\n"
-      "    store [*]int $6, %10\n"
+      "    store [*]int $7, %10\n"
       "    %12 = load *@soa []Foe $1\n"
       "    %13 = field *[*]f32 %12, .1\n"
       "    %14 = load-at [*]f32 %13\n"
-      "    store [*]f32 $7, %14\n"
+      "    store [*]f32 $8, %14\n"
       "    loop @16\n"
       "        %17 = load int $2\n"
-      "        %18 = load int $5\n"
+      "        %18 = load int $6\n"
       "        %19 = lt int %17, %18\n"
       "        if @20 %19\n"
       "            block @21\n"
-      "                %22 = load [*]int $6\n"
+      "                %22 = load [*]int $7\n"
       "                %23 = load int $2\n"
       "                %24 = index *int %22, %23\n"
-      "                %25 = addr *@soa *Foe f\n"
-      "                %26 = field **int %25, .0\n"
-      "                store-at *int %26, %24\n"
-      "                %28 = load [*]f32 $7\n"
+      "                store *int $5, %24\n"
+      "                nop\n"
+      "                nop\n"
+      "                %28 = load [*]f32 $8\n"
       "                %29 = load int $2\n"
       "                %30 = index *f32 %28, %29\n"
-      "                %31 = addr *@soa *Foe f\n"
-      "                %32 = field **f32 %31, .1\n"
-      "                store-at *f32 %32, %30\n"
-      "                %34 = addr *@soa *Foe f\n"
-      "                %35 = field **int %34, .0\n"
-      "                %36 = load-at *int %35\n"
+      "                drop %30\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                nop\n"
+      "                %36 = load *int $5\n"
       "                store *int $4, %36\n"
       "                %38 = load *int $4\n"
       "                %39 = load-at int %38\n"
@@ -31697,7 +32475,7 @@ static const Case ELEMENT_BODIES[] = {
       "    end\n"
       "    ret void\n"
       "fn slow(w: *World, i: int) -> void\n"
-      "    slots: w: *World, i: int, $2: *@soa []Foe, $3: int, $4: *[..]Room, $5: int, f: Foe, $7: *int, $8: []Room, $9: int, $10: int\n"
+      "    slots: w: *World, i: int, $2: *@soa []Foe, $3: int, $4: *[..]Room, $5: int, f: Foe, $7: *int, $8: int, $9: []Room, $10: int, $11: int\n"
       "    %0 = load *World w\n"
       "    %1 = field *[..]Room %0, .rooms\n"
       "    %2 = load int i\n"
@@ -31712,27 +32490,27 @@ static const Case ELEMENT_BODIES[] = {
       "    %11 = load *[..]Room $4\n"
       "    %12 = load-at []Room %11\n"
       "    %13 = second int\n"
-      "    store []Room $8, %12\n"
-      "    store int $9, %13\n"
-      "    %16 = load []Room $8\n"
-      "    %17 = load int $9\n"
+      "    store []Room $9, %12\n"
+      "    store int $10, %13\n"
+      "    %16 = load []Room $9\n"
+      "    %17 = load int $10\n"
       "    %18 = load int $3\n"
       "    %19 = index-len *Room %16, %17, %18\n"
       "    %20 = field *@soa [..]Foe %19, .foes\n"
       "    %21 = bitcast *@soa []Foe %20\n"
       "    %22 = field *int %21, .2\n"
       "    %23 = load-at int %22\n"
-      "    store int $10, %23\n"
+      "    store int $11, %23\n"
       "    loop @25\n"
-      "        %26 = load []Room $8\n"
-      "        %27 = load int $9\n"
+      "        %26 = load []Room $9\n"
+      "        %27 = load int $10\n"
       "        %28 = load int $3\n"
       "        %29 = index-len *Room %26, %27, %28\n"
       "        %30 = field *@soa [..]Foe %29, .foes\n"
       "        %31 = bitcast *@soa []Foe %30\n"
       "        store *@soa []Foe $2, %31\n"
       "        %33 = load int $5\n"
-      "        %34 = load int $10\n"
+      "        %34 = load int $11\n"
       "        %35 = lt int %33, %34\n"
       "        if @36 %35\n"
       "            block @37\n"
@@ -31741,24 +32519,24 @@ static const Case ELEMENT_BODIES[] = {
       "                %40 = load-at [*]int %39\n"
       "                %41 = load int $5\n"
       "                %42 = index *int %40, %41\n"
-      "                %43 = addr *Foe f\n"
-      "                %44 = field *int %43, .hp\n"
+      "                nop\n"
+      "                nop\n"
       "                %45 = load-at int %42\n"
-      "                store-at int %44, %45\n"
+      "                store int $8, %45\n"
       "                %47 = load *@soa []Foe $2\n"
       "                %48 = field *[*]f32 %47, .1\n"
       "                %49 = load-at [*]f32 %48\n"
       "                %50 = load int $5\n"
       "                %51 = index *f32 %49, %50\n"
-      "                %52 = addr *Foe f\n"
-      "                %53 = field *f32 %52, .speed\n"
+      "                nop\n"
+      "                nop\n"
       "                %54 = load-at f32 %51\n"
-      "                store-at f32 %53, %54\n"
+      "                drop %54\n"
       "                %56 = load *World w\n"
       "                %57 = field *int %56, .n\n"
-      "                %58 = addr *Foe f\n"
-      "                %59 = field *int %58, .hp\n"
-      "                %60 = load-at int %59\n"
+      "                nop\n"
+      "                nop\n"
+      "                %60 = load int $8\n"
       "                store *int $7, %57\n"
       "                %62 = load *int $7\n"
       "                %63 = load-at int %62\n"
@@ -31903,7 +32681,7 @@ static const Case ELEMENT_BODIES[] = {
 TEST_CASE(element_bodies)
 {
     for (size_t i = 0; i < sizeof ELEMENT_BODIES / sizeof ELEMENT_BODIES[0]; i++) {
-        REQUIRE(compiles_to(&ELEMENT_BODIES[i].src, 1, 1, true, ELEMENT_BODIES[i].want));
+        REQUIRE(improves_to(ELEMENT_BODIES[i].src, ELEMENT_BODIES[i].want));
     }
     return true;
 }
@@ -37821,6 +38599,8 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(sorts);
     RUN_TEST_CASE(loop_bodies);
     RUN_TEST_CASE(loop_loads);
+    RUN_TEST_CASE(split_bodies);
+    RUN_TEST_CASE(splits);
     RUN_TEST_CASE(elements);
     RUN_TEST_CASE(element_bodies);
     RUN_TEST_CASE(loops_in_c);

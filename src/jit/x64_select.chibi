@@ -2997,7 +2997,7 @@ fn begin_function(e: *Emit, code: [*]u8) {
     }
 }
 
-fn select_store_local(e: *Emit, type: TypeId, slot: u32, b: u32) {
+@inline fn select_store_local(e: *Emit, type: TypeId, slot: u32, b: u32) {
     t := e.info[type]
     imm: i32 = 0
     if imm_operand(e, b, width(t), &imm) {
@@ -3857,6 +3857,33 @@ fn splat_pack(e: *Emit, t: Info, d: u32, r: u32) {
         rr(&e.as, PREFIX_DOUBLE, OP_MOVDDUP, 0, d, r)
     } else {
         sse_imm(&e.as, PREFIX_16, OP_PSHUFD, d, r, 0)
+    }
+}
+
+fn load_part_value(e: *Emit, t: Info, d: u32, p: u32, offset: u32) {
+    load_value(e, t, d, p, bitcast(i32, offset))
+}
+
+fn store_part_value(e: *Emit, t: Info, r: u32, p: u32, offset: u32) {
+    store_value(e, t, r, p, bitcast(i32, offset))
+}
+
+fn clear_home(e: *Emit, t: Info, offset: u32) {
+    store_imm(&e.as, t, 0, RSP, bitcast(i32, offset))
+}
+
+fn broadcast_lane(e: *Emit, t: Info, d: u32, r: u32, lane: u32) {
+    sse_imm(&e.as, PREFIX_16, OP_PSHUFD, d, r, if t.scale == 3 then 0xEE else lane * 0x55)
+}
+
+fn put_lane(e: *Emit, t: Info, d: u32, r: u32, lane: u32) {
+    if t.scale == 3 and lane != 0 {
+        pack_op(&e.as, OP_MOVLHPS, false, d, r)
+    } else if lane == 0 {
+        rr(&e.as, precision(t.scale == 3), OP_MOVSD_LOAD, 0, d, r)
+    } else {
+        sse(&e.as, OP_INSERTPS, d, r)
+        e.as.at = put_imm(e.as.at, lane << 4, 1)
     }
 }
 

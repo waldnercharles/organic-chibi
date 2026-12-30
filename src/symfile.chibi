@@ -21,6 +21,7 @@ const HOME_NONE := 0
 const HOME_BY_POINTER := 536870912
 const HOME_REGISTER := 1073741824
 const HOME_STACK := 0x80000000
+const HOME_PARTS := 0xC0000000
 const HOME_KIND := 0xC0000000
 const HOME_VALUE := 0x1FFFFFFF
 
@@ -389,6 +390,44 @@ fn var_placed(c: *Checker, type: TypeId, homes: [*]u32, pair: bool) -> bool {
     return c.types[type].kind == TYPE_SLICE and (homes[0] | homes[1]) & HOME_KIND
 }
 
+fn put_piece(b: *Bytes, size: u64) {
+    bytes_u8(b, DW_OP_piece)
+    bytes_uleb(b, size)
+}
+
+fn put_parts(b: *Bytes, c: *Checker, slots: [*]IrSlot, homes: [*]u32, k: u32, sp: u32) {
+    at := b.count
+    b.count += 2
+    end: u64 = 0
+    p := homes[k] & HOME_VALUE
+    while true {
+        s := slots[p]
+        offset := u64(s.node & PART_OFFSET)
+        if offset != end {
+            put_piece(b, offset - end)
+        }
+        if homes[p] & HOME_KIND != 0 {
+            put_home(b, homes[p], sp)
+        }
+        size := check_type_size(c, s.type)
+        size = if is_pair_type(c, s.type) then size / 2 else size
+        put_piece(b, size)
+        end = offset + size
+        p += 1
+        if s.node & PART_LAST != 0 {
+            break
+        }
+    }
+
+    whole := check_type_size(c, slots[k].type)
+    if end != whole {
+        put_piece(b, whole - end)
+    }
+    written := b.count - at - 2
+    b.at[at] = u8(written & 127 | 128)
+    b.at[at + 1] = u8(written >> 7)
+}
+
 fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
     at := u32(b.count)
     b.count += 1
@@ -399,8 +438,7 @@ fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
             if homes[k] & HOME_KIND {
                 put_home(b, homes[k], sp)
             }
-            bytes_u8(b, DW_OP_piece)
-            bytes_uleb(b, 8)
+            put_piece(b, 8)
         }
     }
     b.at[at] = u8((b.count - u64(at) - 1) & 255)
@@ -415,16 +453,18 @@ fn put_string(b: *Bytes, c: *Checker, st: *Strings, name: NameId) {
     bytes_u32(b, st.at[name])
 }
 
-fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slot: *IrSlot, homes: [*]u32, flags: u32, sp: u32) {
+fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slots: [*]IrSlot, homes: [*]u32, k: u32, flags: u32, sp: u32) {
     pair := flags & VAR_PAIR != 0
-    placed := var_placed(c, slot.type, homes, pair)
+    placed := var_placed(c, slots[k].type, homes + k, pair)
 
     abbrev: u32 = if flags & VAR_PARAM then ABBREV_PARAM else ABBREV_VARIABLE
     bytes_u8(b, if placed then abbrev else abbrev + 2)
-    put_string(b, c, st, slot.name)
-    put_type_ref(b, d, u32(slot.type))
-    if placed {
-        put_var_home(b, homes, pair, sp)
+    put_string(b, c, st, slots[k].name)
+    put_type_ref(b, d, u32(slots[k].type))
+    if homes[k] & HOME_KIND == HOME_PARTS {
+        put_parts(b, c, slots, homes, k, sp)
+    } else if placed {
+        put_var_home(b, homes + k, pair, sp)
     }
 }
 
@@ -442,7 +482,7 @@ fn write_vars(b: *Bytes, s: *Symfile, c: *Checker, d: *TypeDies, st: *Strings, d
 
         pair := k + 1 < fn_.nslots and slots[k + 1].name == name and slots[k + 1].node == node
         flags := (if k < fn_.nparams then u32(VAR_PARAM) else 0) | (if pair then u32(VAR_PAIR) else 0)
-        write_var(b, c, d, st, &slots[k], homes + k, flags, sp)
+        write_var(b, c, d, st, slots, homes, k, flags, sp)
     }
 }
 

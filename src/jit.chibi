@@ -1273,7 +1273,7 @@ fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
 fn reads_lanes_next(e: *Emit, v: u32) -> bool {
     at := e.fn.first + v + 1
     end := e.fn.first + e.fn.count
-    while at < end and e.ir.ops[at].kind in .{.addr, .field, .index} {
+    while at < end and e.ir.ops[at].kind in .{.addr, .field, .index, .nop} {
         at += 1
     }
     if at >= end {
@@ -1418,7 +1418,7 @@ fn release_pack(e: *Emit, x: u32) {
     }
 }
 
-fn store_pinned(e: *Emit, h: u8, type: TypeId, b: u32) {
+@inline fn store_pinned(e: *Emit, h: u8, type: TypeId, b: u32) {
     end_aliases(e, h, b)
     fl := h >= 32
     r := u5(h & 31)
@@ -1507,6 +1507,187 @@ fn lay_out_frame(e: *Emit) {
     e.locals = offset
 }
 
+fn store_slot(e: *Emit, type: TypeId, slot: u32, b: u32) {
+    h := e.slot_regs[slot]
+    if h != NO_REG {
+        store_pinned(e, h, type, b)
+    } else {
+        select_store_local(e, type, slot, b)
+    }
+}
+
+fn part_register(e: *Emit, slot: u32) -> u5 {
+    h := e.slot_regs[slot]
+    if h != NO_REG {
+        return u5(h & 31)
+    }
+    return if jit_is_float(e.info[e.slots[slot].type]) then FLOAT_SCRATCH else SCRATCH2
+}
+
+fn load_home_part(e: *Emit, slot: u32, r: u5) {
+    t := e.info[e.slots[slot].type]
+    if e.slot_regs[slot] != NO_REG {
+        return
+    }
+    if is_pack(t) {
+        load_home(&e.as, r, e.slot_offsets[slot])
+    } else {
+        load_part_value(e, t, r, STACK, e.slot_offsets[slot])
+    }
+}
+
+fn store_home_part(e: *Emit, slot: u32, r: u5) {
+    t := e.info[e.slots[slot].type]
+    if e.slot_regs[slot] != NO_REG {
+        return
+    }
+    if is_pack(t) {
+        store_home(&e.as, r, e.slot_offsets[slot])
+    } else {
+        store_part_value(e, t, r, STACK, e.slot_offsets[slot])
+    }
+}
+
+fn load_part(e: *Emit, slot: u32, p: u5, offset: u32) {
+    type := e.slots[slot].type
+    t := e.info[type]
+    r := part_register(e, slot)
+    if is_pack(t) {
+        load_pack(e, type, r, p, offset, false)
+    } else {
+        load_part_value(e, t, r, p, offset)
+    }
+    store_home_part(e, slot, r)
+}
+
+fn store_part(e: *Emit, slot: u32, p: u5, offset: u32) {
+    type := e.slots[slot].type
+    t := e.info[type]
+    r := part_register(e, slot)
+    load_home_part(e, slot, r)
+    if is_pack(t) {
+        store_pack(e, type, r, p, offset)
+    } else {
+        store_part_value(e, t, r, p, offset)
+    }
+}
+
+fn move_part(e: *Emit, to: u32, from: u32) {
+    r := part_register(e, if e.slot_regs[from] != NO_REG then from else to)
+    load_home_part(e, from, r)
+    if e.slot_regs[to] == NO_REG {
+        store_home_part(e, to, r)
+    } else if e.slot_regs[from] != NO_REG {
+        move_reg(&e.as, part_register(e, to), r, e.slot_regs[to] >= 32)
+    }
+}
+
+fn clear_part(e: *Emit, slot: u32) {
+    t := e.info[e.slots[slot].type]
+    if is_pack(t) {
+        r := part_register(e, slot)
+        lane_constant(e, r, t, 0)
+        store_home_part(e, slot, r)
+    } else if e.slot_regs[slot] != NO_REG {
+        load_immediate(&e.as, part_register(e, slot), 0, t)
+    } else {
+        clear_home(e, t, e.slot_offsets[slot])
+    }
+}
+
+fn end_part_aliases(e: *Emit, parts: [*]u32) {
+    for k in 0..parts[0] {
+        h := e.slot_regs[parts[1 + 2 * k]]
+        if h != NO_REG {
+            end_aliases(e, h, NO_VALUE)
+        }
+    }
+}
+
+fn load_parts(e: *Emit, a: u32, parts: [*]u32) {
+    n := parts[0]
+    end_part_aliases(e, parts)
+    if a == IR_CONST {
+        for k in 0..n {
+            clear_part(e, parts[1 + 2 * k])
+        }
+        return
+    }
+
+    offset: u32 = undefined
+    p := fetch_address(e, a, SCRATCH, &offset)
+    release(e, a)
+    for k in 0..n {
+        load_part(e, parts[1 + 2 * k], p, offset + parts[2 + 2 * k])
+    }
+}
+
+@noinline fn move_parts(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
+    words := e.ir.extra.ptr + e.fn.first_extra + b
+    t := e.info[type]
+    switch kind {
+        .load_lane => {
+            slot := a >> 2
+            lane := a & 3
+            h := e.slot_regs[slot]
+            if h == NO_REG {
+                load_part_value(e, t, result(e, i, t), STACK, e.slot_offsets[slot] + (lane << u32(t.scale)))
+            } else if lane == 0 {
+                add_alias(e, i, u32(h), t)
+            } else {
+                broadcast_lane(e, t, result(e, i, t), u5(h & 31), lane)
+            }
+        }
+        .store_lane => {
+            slot := a >> 2
+            h := e.slot_regs[slot]
+            if h != NO_REG {
+                end_aliases(e, h, b)
+            }
+            r := fetch(e, b, FLOAT_SCRATCH)
+            d := if h != NO_REG then u5(h & 31) else FLOAT_SCRATCH2
+            if h == NO_REG {
+                load_home(&e.as, d, e.slot_offsets[slot])
+            }
+            put_lane(e, t, d, r, a & 3)
+            store_home_part(e, slot, d)
+            release(e, b)
+        }
+        .home => {
+            for k in 0..words[0] {
+                store_part(e, words[1 + 2 * k], STACK, e.slot_offsets[a] + words[2 + 2 * k])
+            }
+            e.values[i].reg = FRAMED
+            e.values[i].spill = e.slot_offsets[a]
+            e.values[i].info = t
+        }
+        .set_pair => {
+            store_slot(e, type, a, words[0])
+            store_slot(e, e.slots[a + 1].type, a + 1, words[1])
+        }
+        .move => {
+            end_part_aliases(e, words)
+            for k in 0..words[0] {
+                move_part(e, words[1 + 2 * k], words[2 + 2 * k])
+            }
+        }
+        .take => {
+            load_parts(e, a, words)
+        }
+        .put => {
+            offset: u32 = undefined
+            p := fetch_address(e, a, SCRATCH, &offset)
+            for k in 0..words[0] {
+                store_part(e, words[1 + 2 * k], p, offset + words[2 + 2 * k])
+            }
+            release(e, a)
+        }
+        _ => {
+            assert(false)
+        }
+    }
+}
+
 fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
     ir := e.ir
     e.fn = fn_
@@ -1589,6 +1770,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     e.values[i].reg = FRAMED
                     e.values[i].spill = e.slot_offsets[a]
                     e.values[i].info = e.info[type]
+                }
+                .load_lane, .home, .store_lane, .set_pair, .move, .take, .put => {
+                    move_parts(e, i, kind, type, a, b)
                 }
                 .data => {
                     data_address(e, i, type, a)
@@ -1837,7 +2021,8 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
     for k in 0..fn_.nslots {
         r := e.slot_regs[k]
         by_ref := if k < 32 then e.by_ref >> k & 1 != 0 else k < fn_.nparams and e.slots[k].type != slot_type(e, k)
-        home := if r != NO_REG then HOME_REGISTER | dwarf_register(u32(r)) else if e.slots[k].weight != 0 then HOME_STACK | e.slot_offsets[k] else HOME_NONE
+        split := e.slots[k].name != .none and e.slots[k].node & PART_NODE != 0
+        home := if r != NO_REG then HOME_REGISTER | dwarf_register(u32(r)) else if split then HOME_PARTS | e.slots[k].node & PART_OFFSET else if e.slots[k].weight != 0 then HOME_STACK | e.slot_offsets[k] else HOME_NONE
         homes[k] = home | (if by_ref then u32(HOME_BY_POINTER) else 0)
     }
 }

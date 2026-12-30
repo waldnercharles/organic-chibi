@@ -45,6 +45,11 @@ enum
 
 enum
 {
+    PART_NODE = 1u << 31,
+};
+
+enum
+{
     NO_SLOT = UINT32_MAX,
     DATA_ROOT = UINT32_MAX - 1,
 };

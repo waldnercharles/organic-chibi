@@ -1001,6 +1001,7 @@ typedef struct
     GROWABLE(u32) carried;
     GROWABLE(PathStep) path;
     u32 sort;
+    bool splits_all;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

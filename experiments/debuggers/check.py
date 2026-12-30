@@ -74,6 +74,10 @@ if debugger == "gdb":
         ("unnamed members show their fields", r"\$1 = \{kind = 3 '\\003', \{i = 42, f = [^}]*\}, \{low = 5, flags = -2\}\}\n\$2 = 41\n\$3 = -2\n", out),
         ("a packed struct shows its fields", r"\$4 = \{wide = true, mode = busy, scale = 9 [^}]*\}\n", out),
     ]
+    out = gdb("walks", ["break types.chibi:66", "run", "print w.at", "print w.pace", "print w.name", "print w.steps"], "types.chibi")
+    checks += [
+        ("a struct split into registers and memory shows its fields", rf"\$1 = \{{x = 55, y = <optimized out>\}}\n\$2 = \{{15, 1\.5, <optimized out>\}}\n\$3 = \{{ptr = {ADDR} \"ada.*, len = 3\}}\n\$4 = 10 ", out),
+    ]
 else:
     out = lldb("run", ["breakpoint set --file debug.chibi --line 5", "run", "bt", "next", "next", "finish", "breakpoint delete -f", "continue"], [])
     checks += [
@@ -100,6 +104,10 @@ else:
         ("a struct and an array show their values", r"\(Point\) p = \{\n  x = 5\n  y = -4\n\}\n\(int\[3\]\) xs = \(\[0\] = 1, \[1\] = 2, \[2\] = 3\)\n", out),
         ("a string and a slice show their values", rf"\(string\) name = \(ptr = \"chibi\", len = 5\)\n.*part = \{{\n  ptr = {ADDR}\n  len = 2\n\}}\n", out),
         ("a pointer, an enum and an int show their values", r"\(Mode\) mode = busy\n\(int\) total = 38\n(.*\n)*.*\(Point\) \$0 = \{\n  x = 5\n  y = -4\n\}", out),
+    ]
+    out = lldb("walks", ["breakpoint set --file types.chibi --line 66", "run", "frame variable w.at.x w.pace w.name w.steps"], [], "types.chibi")
+    checks += [
+        ("a struct split into registers and memory shows its fields", r"\(i32\) w\.at\.x = 55\n\(f32\[3\]\) w\.pace = \(\[0\] = 15, \[1\] = 1\.5, [^)]*\)\n\(string\) w\.name = \(ptr = \"ada\", len = 3\)\n\(u8\) w\.steps = '\\n'\n", out),
     ]
 
 failed = 0

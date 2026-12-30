@@ -35,8 +35,15 @@ typedef struct
     const char *text;
 } Program;
 
+typedef enum
+{
+    AS_WRITTEN,
+    IMPROVED,
+    SPLIT_ALL,
+} Passes;
+
 static bool
-check_text_for(Program *p, bool as_written, const char *text, bool release_fast, bool entry)
+check_text_for(Program *p, Passes passes, const char *text, bool release_fast, bool entry)
 {
     *p = (Program){ .text = text };
     size_t len = strlen(text);
@@ -60,7 +67,8 @@ check_text_for(Program *p, bool as_written, const char *text, bool release_fast,
                             entry, !parser.dollar_params, parser.growable };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     p->c.release_fast = release_fast;
-    if (as_written) {
+    p->c.splits_all = passes == SPLIT_ALL;
+    if (passes == AS_WRITTEN) {
         check_as_written(&p->c);
     } else {
         check_package(&p->c);
@@ -75,7 +83,7 @@ check_text_for(Program *p, bool as_written, const char *text, bool release_fast,
 static bool
 check_text(Program *p, const char *text, bool release_fast, bool entry)
 {
-    return check_text_for(p, false, text, release_fast, entry);
+    return check_text_for(p, IMPROVED, text, release_fast, entry);
 }
 
 static bool
@@ -704,44 +712,185 @@ typedef int64_t ISIS(void *, int64_t, Slice, int64_t, Slice);
 typedef Slice IIS(void *, int64_t, int64_t, Slice);
 
 static bool
+agrees_on_grid(Program *p, IrReference *ref, u32 decl, int stride)
+{
+    I2 *native = (I2 *)native_entry(&p->n, decl);
+    for (int64_t a = -3; a <= 14; a += stride) {
+        for (int64_t b = -3; b <= 12; b += stride) {
+            int64_t x = a < 14 ? a : INT64_MIN;
+            u64 slots[2] = { (u64)x, (u64)b };
+            u64 want = 0;
+            int64_t got = 0;
+            int want_trap = ir_reference_run(ref, decl, slots, &want);
+            int got_trap = call_i2(native, x, b, &got);
+            if (want_trap != got_trap || (!want_trap && (int64_t)want != got)) {
+                Name name = names_get(&p->lx.names, p->c.decls.name[decl]);
+                fprintf(
+                    stderr,
+                    "jit test: %.*s(%lld, %lld): reference %lld (trap %d), "
+                    "native %lld (trap %d)\n",
+                    (int)name.len,
+                    name.text,
+                    (long long)x,
+                    (long long)b,
+                    (long long)want,
+                    want_trap,
+                    (long long)got,
+                    got_trap
+                );
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static bool
 agree_on_grid(Program *p, const char *const *names, size_t count)
 {
     Program written;
-    bool ok = check_text_for(&written, true, p->text, p->c.release_fast, false);
+    bool ok = check_text_for(&written, AS_WRITTEN, p->text, p->c.release_fast, false);
     IrReference ref;
     ir_reference_init(&ref, &written.c);
     for (size_t f = 0; f < count && ok; f++) {
-        u32 decl = decl_named(p, names[f]);
-        I2 *native = (I2 *)native_entry(&p->n, decl);
-        for (int64_t a = -3; a <= 14 && ok; a++) {
-            for (int64_t b = -3; b <= 12 && ok; b++) {
-                int64_t x = a < 14 ? a : INT64_MIN;
-                u64 slots[2] = { (u64)x, (u64)b };
-                u64 want = 0;
-                int64_t got = 0;
-                int want_trap = ir_reference_run(&ref, decl, slots, &want);
-                int got_trap = call_i2(native, x, b, &got);
-                if (want_trap != got_trap || (!want_trap && (int64_t)want != got)) {
-                    fprintf(
-                        stderr,
-                        "jit test: %s(%lld, %lld): reference %lld (trap %d), "
-                        "native %lld (trap %d)\n",
-                        names[f],
-                        (long long)x,
-                        (long long)b,
-                        (long long)want,
-                        want_trap,
-                        (long long)got,
-                        got_trap
-                    );
-                    ok = false;
-                }
-            }
-        }
+        ok = agrees_on_grid(p, &ref, decl_named(p, names[f]), 1);
     }
     ir_reference_free(&ref);
     release_text(&written);
     return ok;
+}
+
+static bool
+takes_two_ints(const Checker *c, const IrFunc *fn)
+{
+    const IrSlot *slots = c->ir.code.slots.ptr + fn->first_slot;
+    u32 ret = (u32)c->types.arg1[c->decls.type[fn->decl]];
+    return fn->nparams == 2 && slots[0].type == TYPE_ID_I64 && slots[1].type == TYPE_ID_I64 && ret == TYPE_ID_I64;
+}
+
+TEST_CASE(splits_every_local)
+{
+    catch_traps();
+    for (u32 k = 0; k < NBACKEND_PROGRAMS; k++) {
+        Program p, written;
+        REQUIRE(check_text_for(&p, SPLIT_ALL, BACKEND_PROGRAMS[k], false, false));
+        REQUIRE(jit_compile(&p.n, &p.c, CONVENTION_HOST, 0));
+        REQUIRE(check_text_for(&written, AS_WRITTEN, BACKEND_PROGRAMS[k], false, false));
+
+        IrReference ref;
+        ir_reference_init(&ref, &written.c);
+        for (u32 f = 0; f < p.c.ir.funcs.len; f++) {
+            if (takes_two_ints(&p.c, &p.c.ir.funcs.ptr[f])) {
+                REQUIRE(agrees_on_grid(&p, &ref, p.c.ir.funcs.ptr[f].decl, 3));
+            }
+        }
+        ir_reference_free(&ref);
+        release_text(&written);
+        release_program(&p);
+    }
+    return true;
+}
+
+static u32
+slots_used(const Checker *c, const IrFunc *fn, u32 i, u32 used[static 64])
+{
+    const IrCode *code = &c->ir.code;
+    u32 a = code->ops.a[fn->first + i];
+    const u32 *words = code->extra.ptr + fn->first_extra + code->ops.b[fn->first + i];
+    u32 step = 0;
+    u32 n = 0;
+    switch (code->ops.kind[fn->first + i]) {
+    case IR_LOAD:
+    case IR_ADDR:
+    case IR_STORE:
+        used[n++] = a;
+        return n;
+    case IR_LOAD_LANE:
+    case IR_STORE_LANE:
+        used[n++] = a >> 2;
+        return n;
+    case IR_SET_PAIR:
+        used[n++] = a;
+        used[n++] = a + 1;
+        return n;
+    case IR_CALL:
+    case IR_CALL_C:
+    case IR_CALL_VALUE:
+        if (c->types.kind[code->ops.type[fn->first + i]] == TYPE_STRUCT || c->types.kind[code->ops.type[fn->first + i]] == TYPE_ARRAY) {
+            used[n++] = words[words[0] + 1];
+        }
+        return n;
+    case IR_HOME:
+        used[n++] = a;
+        step = 2;
+        break;
+    case IR_TAKE:
+    case IR_PUT:
+        step = 2;
+        break;
+    case IR_MOVE:
+        step = 1;
+        break;
+    default:
+        return n;
+    }
+    for (u32 k = 0; k < words[0] * 2; k += step) {
+        used[n++] = words[1 + k];
+    }
+    return n;
+}
+
+static bool
+weights_are_exact(const Checker *c, const IrFunc *fn)
+{
+    const u8 *kinds = c->ir.code.ops.kind + fn->first;
+    u64 *sums = calloc(fn->nslots + 1, sizeof *sums);
+    u64 loops = 0;
+    bool quotes = false;
+    for (u32 i = 0; i < fn->count; i++) {
+        u8 kind = kinds[i];
+        quotes = quotes || kind == IR_QUOTE || kind == IR_META;
+        if (kind == IR_BLOCK || kind == IR_LOOP || kind == IR_IF || kind == IR_SWITCH) {
+            assert(loops >> 63 == 0);
+            loops = loops << 1 | (kind == IR_LOOP);
+        } else if (kind == IR_END) {
+            loops >>= 1;
+        }
+
+        u32 depth = (u32)__builtin_popcountll(loops);
+        u32 used[64];
+        u32 n = slots_used(c, fn, i, used);
+        for (u32 k = 0; k < n; k++) {
+            sums[used[k]] += 1u << 3 * (depth < 6 ? depth : 6);
+        }
+    }
+
+    bool ok = true;
+    for (u32 s = 0; s < fn->nslots && ok; s++) {
+        u32 weight = c->ir.code.slots.ptr[fn->first_slot + s].weight;
+        ok = weight == WEIGHT_ADDRESSED || weight == sums[s] || (quotes && weight > sums[s]);
+        if (!ok) {
+            Name name = names_get(c->names, c->decls.name[fn->decl]);
+            fprintf(stderr, "jit test: slot %u of %.*s weighs %u, its uses %llu\n", s, (int)name.len, name.text, weight, (unsigned long long)sums[s]);
+        }
+    }
+    free(sums);
+    return ok;
+}
+
+TEST_CASE(slot_weights)
+{
+    for (u32 k = 0; k < NBACKEND_PROGRAMS; k++) {
+        for (Passes passes = AS_WRITTEN; passes <= SPLIT_ALL; passes++) {
+            Program p;
+            REQUIRE(check_text_for(&p, passes, BACKEND_PROGRAMS[k], false, false));
+            for (u32 f = 0; f < p.c.ir.funcs.len; f++) {
+                REQUIRE(weights_are_exact(&p.c, &p.c.ir.funcs.ptr[f]));
+            }
+            release_text(&p);
+        }
+    }
+    return true;
 }
 
 static const char *const SLICE_FUNCTIONS[] = {
@@ -2051,7 +2200,7 @@ TEST_CASE(differential)
         Native described;
         REQUIRE(jit_compile(&described, &p.c, CONVENTION_HOST, JIT_DEBUGGER));
         Program written;
-        REQUIRE(check_text_for(&written, true, text, false, false));
+        REQUIRE(check_text_for(&written, AS_WRITTEN, text, false, false));
         IrReference ref;
         ir_reference_init(&ref, &written.c);
         for (u32 e = 0; e < 2 * PROGRAM_ENTRIES; e++) {
@@ -9005,6 +9154,150 @@ TEST_CASE(overlapping_copies)
     return true;
 }
 
+static const char *const SPLIT_LOCALS_NAMES[] = {
+    "sp0", "sp1", "sp2", "sp3", "sp4", "sp5", "sp6", "sp7", "sp8", "sp9", "sp10", "sp11", "sp12", "sp13", "sp14", "sp15", "sp16", "sp17", "sp18", "sp19", "sp20", "sp21", "sp22", "sp23", "sp24", "sp25", "sp26", "sp27", "sp28", "sp29", "sp30", "sp31", "sp32", "sp33", "sp34", "sp35",
+};
+
+static const CallCase SPLIT_LOCALS_CASES[] = {
+    { "sp0", 5, 3, 7203, 0 },
+    { "sp1", 5, 3, 46061159128, 0 },
+    { "sp2", 5, 3, 2208, 0 },
+    { "sp3", 5, 3, 3106899857, 0 },
+    { "sp4", 5, 3, 6419763994, 0 },
+    { "sp5", 5, 3, 134129870058, 0 },
+    { "sp6", 5, 3, 7952, 0 },
+    { "sp7", 5, 3, 11491, 0 },
+    { "sp8", 5, 3, 2562, 0 },
+    { "sp9", 5, 3, 2070, 0 },
+    { "sp10", 5, 3, 24026, 0 },
+    { "sp11", 5, 3, 41739535, 0 },
+    { "sp12", 5, 3, 1539, 0 },
+    { "sp13", 5, 3, 30807, 0 },
+    { "sp14", 5, 3, 3874, 0 },
+    { "sp15", 5, 3, 1898, 0 },
+    { "sp16", 5, 3, -65920760458778, 0 },
+    { "sp17", 5, 3, 5919394, 0 },
+    { "sp18", 5, 3, 566230, 0 },
+    { "sp19", 5, 3, 5153, 0 },
+    { "sp20", 5, 3, 463, 0 },
+    { "sp21", 5, 3, 423, 0 },
+    { "sp22", 5, 3, 5014343, 0 },
+    { "sp23", 5, 3, 28326, 0 },
+    { "sp24", 5, 3, 13367, 0 },
+    { "sp25", 5, 3, 13698, 0 },
+    { "sp26", 5, 3, 45435, 0 },
+    { "sp27", 5, 3, 66, 0 },
+    { "sp28", 5, 3, 3885, 0 },
+    { "sp29", 5, 3, 3071, 0 },
+    { "sp30", 5, 3, 279459, 0 },
+    { "sp31", 5, 3, 7789, 0 },
+    { "sp32", 5, 3, 21536, 0 },
+    { "sp33", 5, 3, 8576, 0 },
+    { "sp34", 5, 3, 1986, 0 },
+    { "sp35", 5, 3, 23269, 0 },
+    { "sp0", 11, 7, 10479, 0 },
+    { "sp1", 11, 7, 56362434485, 0 },
+    { "sp2", 11, 7, 2896, 0 },
+    { "sp3", 11, 7, 4059379555, 0 },
+    { "sp4", 11, 7, 4925526, 0 },
+    { "sp5", 11, 7, 134130499670, 0 },
+    { "sp6", 11, 7, 12784, 0 },
+    { "sp7", 11, 7, 14969, 0 },
+    { "sp8", 11, 7, 10770, 0 },
+    { "sp9", 11, 7, 79906, 0 },
+    { "sp10", 11, 7, 101528, 0 },
+    { "sp11", 11, 7, 34736703, 0 },
+    { "sp12", 11, 7, 1775, 0 },
+    { "sp13", 11, 7, 30221, 0 },
+    { "sp14", 11, 7, 5446, 0 },
+    { "sp15", 11, 7, 2138, 0 },
+    { "sp16", 11, 7, -65921870422470, 0 },
+    { "sp17", 11, 7, 11626456, 0 },
+    { "sp18", 11, 7, 556090, 0 },
+    { "sp19", 11, 7, 10537, 0 },
+    { "sp20", 11, 7, 735, 0 },
+    { "sp21", 11, 7, -199, 0 },
+    { "sp22", 11, 7, 326646903, 0 },
+    { "sp23", 11, 7, 54484, 0 },
+    { "sp24", 11, 7, 12012, 0 },
+    { "sp25", 11, 7, 14288, 0 },
+    { "sp26", 11, 7, 42844, 0 },
+    { "sp27", 11, 7, 191, 0 },
+    { "sp28", 11, 7, 3871, 0 },
+    { "sp29", 11, 7, 4041, 0 },
+    { "sp30", 11, 7, 505945, 0 },
+    { "sp31", 11, 7, 9219, 0 },
+    { "sp32", 11, 7, 30533, 0 },
+    { "sp33", 11, 7, 14976, 0 },
+    { "sp34", 11, 7, 3854, 0 },
+    { "sp35", 11, 7, 52159, 0 },
+};
+
+TEST_CASE(split_locals)
+{
+    Program p;
+    REQUIRE(build(&p, SPLIT_LOCALS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof SPLIT_LOCALS_CASES / sizeof SPLIT_LOCALS_CASES[0]; i++) {
+        const CallCase t = SPLIT_LOCALS_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, SPLIT_LOCALS_NAMES, sizeof SPLIT_LOCALS_NAMES / sizeof SPLIT_LOCALS_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
+static const char *const LOOP_VECTORS_NAMES[] = {
+    "vl0", "vl1", "vl2", "vl3", "vl4", "vl5", "vl6", "vl7", "vl8", "vl9",
+};
+
+static const CallCase LOOP_VECTORS_CASES[] = {
+    { "vl0", 5, 3, -6673715873692230688, 0 },
+    { "vl1", 5, 3, 1948299041878181044, 0 },
+    { "vl2", 5, 3, -4743430203934211676, 0 },
+    { "vl3", 5, 3, -6378597115692942667, 0 },
+    { "vl4", 5, 3, 5620524775867831204, 0 },
+    { "vl5", 5, 3, 5481393432887134815, 0 },
+    { "vl6", 5, 3, 1720970109538940928, 0 },
+    { "vl7", 5, 3, 6649743862093555680, 0 },
+    { "vl8", 5, 3, 1422990796181567544, 0 },
+    { "vl9", 5, 3, -6608709207657252864, 0 },
+    { "vl0", 10, 6, -788239469400132680, 0 },
+    { "vl1", 10, 6, 7604919318101081504, 0 },
+    { "vl2", 10, 6, -9052365719267678960, 0 },
+    { "vl3", 10, 6, -6058439520122343746, 0 },
+    { "vl4", 10, 6, 6042447902784635106, 0 },
+    { "vl5", 10, 6, -3671036505290439882, 0 },
+    { "vl6", 10, 6, 583729102571463464, 0 },
+    { "vl7", 10, 6, -1471788788461916796, 0 },
+    { "vl8", 10, 6, -3386524851472157176, 0 },
+    { "vl9", 10, 6, 1369596738713310008, 0 },
+};
+
+TEST_CASE(loop_vectors)
+{
+    Program p;
+    REQUIRE(build(&p, LOOP_VECTORS));
+    catch_traps();
+    for (size_t i = 0; i < sizeof LOOP_VECTORS_CASES / sizeof LOOP_VECTORS_CASES[0]; i++) {
+        const CallCase t = LOOP_VECTORS_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, LOOP_VECTORS_NAMES, sizeof LOOP_VECTORS_NAMES / sizeof LOOP_VECTORS_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -9772,6 +10065,8 @@ TEST_CASE(top_level_code)
 TEST_SUITE(jit_tests)
 {
     catch_traps();
+    RUN_TEST_CASE(splits_every_local);
+    RUN_TEST_CASE(slot_weights);
     RUN_TEST_CASE(hidden_context);
     RUN_TEST_CASE(calls_into_c);
     RUN_TEST_CASE(optional_c_calls);
@@ -9867,6 +10162,8 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(sorted_items);
     RUN_TEST_CASE(folded_addresses);
     RUN_TEST_CASE(overlapping_copies);
+    RUN_TEST_CASE(split_locals);
+    RUN_TEST_CASE(loop_vectors);
 }
 
 #else

@@ -423,6 +423,14 @@ value_type(const Checker *c, u32 g)
     return kind >= IR_EQ && kind <= IR_MUL_OVERFLOWS ? TYPE_ID_BOOL : type;
 }
 
+static u64
+slot_bytes(const Checker *c, u32 type)
+{
+    u8 kind = c->types.kind[type];
+    bool wide = kind == TYPE_ARRAY || kind == TYPE_STRUCT || kind == TYPE_VECTOR || check_is_int128(type);
+    return wide ? check_type_size(c, type) : 8;
+}
+
 void
 ir_reference_init(IrReference *r, const Checker *c)
 {
@@ -468,11 +476,7 @@ ir_reference_init(IrReference *r, const Checker *c)
         u64 size = 0;
         for (u32 s = 0; s < fn->nslots; s++) {
             u32 type = ir->code.slots.ptr[fn->first_slot + s].type;
-            u8 kind = c->types.kind[type];
-            u64 bytes = kind == TYPE_ARRAY || kind == TYPE_STRUCT || kind == TYPE_VECTOR ||
-                              check_is_int128(type)
-                          ? check_type_size(c, type)
-                          : 8;
+            u64 bytes = slot_bytes(c, type);
             assert(bytes < (1u << 24) && size < (1u << 24));
             r->offsets[fn->first_slot + s] = (u32)size;
             size += (bytes + 7) & ~(u64)7;
@@ -872,6 +876,53 @@ run(IrReference *r, u32 f, const u64 *args, u64 *result)
             case IR_STORE: {
                 u64 raw = OPERAND(b);
                 memcpy(frame + offsets[a], &raw, sizeof raw);
+                break;
+            }
+            case IR_LOAD_LANE: {
+                u64 raw = 0;
+                memcpy(&raw, frame + offsets[a >> 2] + (a & 3) * bytes_of(t), bytes_of(t));
+                v = canon(raw, t);
+                break;
+            }
+            case IR_STORE_LANE: {
+                u64 raw = OPERAND(b);
+                memcpy(frame + offsets[a >> 2] + (a & 3) * bytes_of(t), &raw, bytes_of(t));
+                break;
+            }
+            case IR_SET_PAIR: {
+                const u32 *x = ir->extra.ptr + fn->first_extra + b;
+                u64 words[2] = { OPERAND(x[0]), OPERAND(x[1]) };
+                memcpy(frame + offsets[a], &words[0], sizeof *words);
+                memcpy(frame + offsets[a + 1], &words[1], sizeof *words);
+                break;
+            }
+            case IR_MOVE: {
+                const u32 *x = ir->extra.ptr + fn->first_extra + b;
+                for (u32 k = 0; k < x[0]; k++) {
+                    u32 held = ir->slots.ptr[fn->first_slot + x[1 + 2 * k]].type;
+                    memcpy(frame + offsets[x[1 + 2 * k]], frame + offsets[x[2 + 2 * k]], slot_bytes(c, held));
+                }
+                break;
+            }
+            case IR_HOME:
+            case IR_TAKE:
+            case IR_PUT: {
+                const u32 *x = ir->extra.ptr + fn->first_extra + b;
+                bool zeros = kind == IR_TAKE && a == IR_CONST;
+                u8 *p = kind == IR_HOME ? frame + offsets[a] : zeros ? NULL : (u8 *)(uintptr_t)OPERAND(a);
+                for (u32 k = 0; k < x[0]; k++) {
+                    u32 held = ir->slots.ptr[fn->first_slot + x[1 + 2 * k]].type;
+                    u64 size = check_type_size(c, held) / (is_pair(c, held) ? 2 : 1);
+                    u8 *part = frame + offsets[x[1 + 2 * k]];
+                    if (zeros) {
+                        memset(part, 0, size);
+                    } else if (kind == IR_TAKE) {
+                        memcpy(part, p + x[2 + 2 * k], size);
+                    } else {
+                        memcpy(p + x[2 + 2 * k], part, size);
+                    }
+                }
+                v = (u64)(uintptr_t)p;
                 break;
             }
             case IR_ADDR: v = (u64)(uintptr_t)(frame + offsets[a]); break;

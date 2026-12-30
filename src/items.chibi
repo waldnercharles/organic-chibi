@@ -140,6 +140,9 @@ fn drop_length(c: *Checker, length: u32) -> u32 {
         op := c.body.code.ops[c.body.first + x]
         assert(op.kind in .{.second, .load_at, .field, .load})
         c.body.code.ops[c.body.first + x].kind = .nop
+        if op.kind == .load {
+            unweigh(c, op.a, c.body.depth)
+        }
         member = if op.kind == .field then op.b else member
         x = if op.kind in .{.second, .load} then NO_SLOT else op.a
     }
@@ -160,6 +163,8 @@ fn takes_store(c: *Checker, load: u32) -> bool {
     }
     ops[store].kind = .nop
     ops[load].kind = .nop
+    unweigh(c, slot, c.body.depth)
+    unweigh(c, slot, c.body.depth)
     return true
 }
 

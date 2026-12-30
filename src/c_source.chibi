@@ -1781,7 +1781,7 @@ fn put_instruction(s: *Source, i: u32) {
                 put_line(s, "v%u = %c_top_bits((%c)%o);", u64(i), bitcast(u64, wide_name(c, type).ptr), bitcast(u64, wide_name(c, type).ptr), u64(a))
             }
         }
-        .pack, .shuffle, .sum => {
+        .pack, .shuffle, .sum, .load_lane, .home, .store_lane, .set_pair, .move, .take, .put => {
             assert(false)
         }
         .callback => {

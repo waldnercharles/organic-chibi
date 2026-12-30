@@ -373,8 +373,7 @@ An array or a struct of numbers that is built from fresh values now goes straigh
 **Cost.** Compiling the compiler takes 0.4% fewer instructions than before this change, and the benchmark as many (2,441.1 per line in place of 2,442.9). A program that is all vector math compiles with 31% fewer instructions for `chibi run` and with 2.5% more to C.
 
 **Holes:**
-- `chibi run` keeps a vector with a name in memory, so `v := a * t` is stored and read back. That is the next thing to gain.
-- A struct that is copied right after single fields of it were written still waits for those writes, as in the last row of the first table.
+- `chibi run` kept a vector with a name in memory, and a struct that was copied right after single fields of it were written waited for those writes, as in the last row of the first table. Closed 2026-12-30 (section 12).
 - GCC writes `simd.top_bits` of a `[3]u32` element by element, which takes 1.50 ns where six comparisons take 0.43.
 - `mem.unaligned_load` and `mem.unaligned_store` don't take float arrays. `bitcast(*[4]f32, &xs[i]).*` loads four floats from the middle of a row.
 - `+`, `-` and `*` on a `[3]i32` still run element by element in `chibi run`, and so do comparisons of integers in arrays that aren't 16 or 64 bytes long.
@@ -436,7 +435,7 @@ A read moves only if it was going to happen, or can't go wrong:
 - A number that the loop itself changes, as `w.total += x`, is read and written in every round.
 - An element of a slice or list at a constant index, as `w.sizes[0]`, and `x.*` for an `x: *f32` are read in every round.
 - What a called function reads, as the `width` in `img.set(x, y, c)`, is read in every call.
-- `chibi run` reads a float vector of 2 to 4 numbers, as `w.pull * w.dt` does, in every round. That changes once such vectors live in registers.
+- `chibi run` read a float vector of 2 to 4 numbers, as `w.pull * w.dt` does, in every round. Closed 2026-12-30 (section 12).
 - A loop that calls a C function or a function of more than 64 operations, copies a slice, or writes more than 64 different places stays as it was. A function translated from a C header may write any place through a `char *`, so a loop that does so through any pointer or array stays as well.
 - A loop moves at most 64 reads, each of up to 64 operations.
 - When two checks of one round fail, the trap may name the second, because its read moved in front of the loop.
@@ -465,6 +464,65 @@ Owner, 2026-12-29, on "In `chibi run`, named vectors still live in memory. Copyi
 **What got slower.** A 4×4 matrix times a `Vec4` takes 1.42 ns in place of 1.22, and times another matrix 5.80 in place of 4.86. Both copy four floats to a local and read them one by one while the copy is still on its way to memory. On the Ryzen 9 9900X such a read takes 5 to 25% longer when its address is the stack pointer plus an offset than with any other register, and the code before used another register by accident. A copy that lives in registers, the next part, needs no such reads.
 
 **Checks.** 54,000 random programs give the same results as with the compiler before, and so do 3,600 on arm64 under qemu. The tests find each of the 144 planted mistakes that change a result. At the end of each function the compiler now asserts that every register it handed out came back.
+
+**A local struct becomes its fields, as built 2026-12-30.** `chibi run` kept every struct and array in memory. So `v := a * t` was stored and read back, and a struct that was changed field by field waited for those writes when it was copied. A new pass over the checked program, `src/parts.chibi`, replaces such a local by one variable per field, and the code generator keeps those in registers as it does numbers. Two to four `f32`s that are computed together, or two `f64`s, share one vector register:
+
+```chibi
+for i in 0..bs.len {
+    b := bs[i]
+    b.vel.y -= 9.8 * dt
+    b.pos += b.vel * dt
+    bs[i] = b
+}
+```
+
+Here `b.pos`, `b.vel` and `b.mass` are one register each, and nothing goes through the stack. Nanoseconds per element on the Ryzen 9 9900X, best of 100 runs over 1,000 elements, `chibi run` as the median over eight positions of the code in memory, the C in release-fast:
+
+| | `chibi run`, before | `chibi run`, now | GCC 16 | clang 22 |
+|---|---|---|---|---|
+| `b := bs[i]`, `b.pos += b.vel * dt`, `bs[i] = b`, `Vec3` | 3.24 | 0.75 | 0.47 | 0.47 |
+| a 4×4 matrix times a `Vec4` | 1.40 | 0.75 | 0.95 | 0.95 |
+| a 4×4 matrix times another | 5.71 | 3.18 | 3.79 | |
+| a spring with drag, `Vec3` | 1.83 | 1.28 | 1.09 | 1.01 |
+| one color over another by its alpha, `Vec4` | 0.73 | 0.56 | 0.31 | 0.29 |
+| `d := Vec3.{ a, a * 0.5, 1.0 }`, `out[i] = d * dt + out[i]` | 0.79 | 0.63 | 0.38 | 0.38 |
+| `p + turn(axis, p) * t`, a cross product by field | 3.93 | 3.75 | 5.60 | 0.95 |
+| `b.vel.y += g * dt`, `b.pos += b.vel * dt` through a pointer, `Vec3` | 0.66 | 0.66 | 2.67 | 0.47 |
+
+This pass leaves the other rows of section 10's first table as they are.
+
+**What becomes registers.** A local struct or array of up to 16 numbers, pointers, `bool`s, enums, strings, slices and optionals, also when they are nested, if the program uses it by field, by constant index or whole. Such a local stays in memory if
+
+- a function writes its result into it, as in `p := make()`. After `q := p`, `q` can be split;
+- the program takes its address with `&`, indexes it with a variable, or changes it in a function literal;
+- it is a parameter;
+- it holds a union or a 128-bit number, or more than 64 nested members and elements, empty ones included;
+- its uses cut it differently, as in `z.xy += z.zw` on a `[4]f32`, or `==` on a struct of integers, which compares eight bytes at a time;
+- or splitting it costs more than it saves.
+
+**When it pays.** The pass counts the loads and stores that go away and those that come, and multiplies each by eight for every loop around it. A struct that is only copied from one place to another gains nothing and is still copied 16 bytes at a time. A function that takes the struct needs it in memory, so its fields are written there before each call. If two fields share eight bytes, the call then reads both at once and waits about 12 cycles for the two writes, and the pass counts that too. Registers are limited: on x86-64, five numbers and pointers stay in registers across calls, and up to six float registers are free in a function without calls and none in one with calls. A field that finds no register counts as a load or store again.
+
+**A loop reads a float vector once.** The rule of section 11 now covers vectors of 2 to 4 floats in `chibi run`: `w.pull * w.dt` loads `w.pull` before the loop if nothing in the loop can write it. A write of `w.pull.y`, of a whole `w`, or through an `x: *f32` counts. This takes the spring above from 1.47 to 1.28 ns. In a function with calls only `Vec3`s move, because no float register survives a call on x86-64, and a `Vec3` takes two instructions to load. In C builds chibi reads each float of a vector by itself, so the rule for numbers already covers them.
+
+**What a program can notice.** `chibi run` no longer copies the bytes between fields that exist only for alignment. `chibi build` still does, but C promises nothing for them: they "take unspecified values" when a struct is stored ([C11, 6.2.6.1](https://port70.net/~nsz/c/c11/n1570.html#6.2.6.1p6)). So a program that hashes or compares a struct with such gaps byte by byte should clear it first, or go by field.
+
+**In a debugger** a split struct looks like any other. A field that nothing reads has no place any more: gdb prints `<optimized out>`, and lldb prints 0.
+
+**Cost.** Ordinary code compiles as before: 2,448.0 instructions a line for the benchmark's four phases, 2,447.4 before. The compiler's own sources, which hold about 3,800 local structs and arrays, take 2.4% more. About 460 of those are split, which makes the compiler's machine code in `chibi run` 0.3% smaller. The compiler that `chibi run` runs compiles itself in 90.9 ms, 91.8 before: it spends its time in lists, not in structs of numbers.
+
+**Prior art**, read 2026-12-29:
+
+- LLVM ([SROA.cpp](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Transforms/Scalar/SROA.cpp)) cuts a local by how the program uses it, "so that regions which are merely transferred in and out of external memory remain unchanged", and turns a part into a vector if all its uses fit one. Both ideas are taken.
+- GCC ([tree-sra.cc](https://github.com/gcc-mirror/gcc/blob/master/gcc/tree-sra.cc)) keeps a local whole if two uses overlap in part: "Such an access disqualifies the whole aggregate from being scalarized." Taken as well.
+- .NET ([promotion.cpp](https://github.com/dotnet/runtime/blob/main/src/coreclr/jit/promotion.cpp)) decides with a cost model, three cycles for an access to the struct and half a cycle for one to a register. Taken, with counts in place of cycles and the wait for narrow writes added. Left out: it keeps a struct in registers and in memory at once and copies between them around calls.
+- Go ([value.go](https://github.com/golang/go/blob/master/src/cmd/compile/internal/ssa/value.go)) decides by type alone: at most four words and four fields, and no arrays of more than one element, because "dynamic indexing is not supported on SSA variables". Not taken, since a `Vec3` with a mass is common in games.
+
+**Holes:**
+- A struct that a function returns stays in memory, and so do parameters. Splitting what calls return was estimated with the same cost model: it would split 24 more locals of the compiler and save 3% of what the pass saves today.
+- In a function that calls another, float vectors stay in memory on x86-64, because no float register survives a call there.
+- A copy between two structs whose floats are grouped differently, one read by field and one as a vector, goes through memory.
+
+**Checks.** 7,200 random programs full of local structs, components, swaps, `defer`s and loops over vectors give the same results as with the compiler before, and so do 9,000 of other kinds and 1,700 on arm64 under qemu. The test suite also runs its 999 grid functions with every local split that may be split, whether it pays or not, and checks after each pass that the use counts of all variables are exact. It finds 141 of 153 planted mistakes on x86-64, where the other 12 change no result.
 
 **An assignment reads everything before it writes, fixed 2026-12-30.** `v.yzw = v.xyz` moves three numbers one place up, so the target covers part of the source. `chibi build` uses C's `memmove`, which allows that. `chibi run` copied in pieces from the front and read numbers it had just overwritten: `1 2 3 4` became `1 1 2 2` in place of `1 1 2 3`, silently, since components were built on 2026-12-28. Two fields of a union, or two pointers from `bitcast`, could go wrong the same way.
 
