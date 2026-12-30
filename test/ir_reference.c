@@ -1067,6 +1067,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             case IR_ADDR: v = (u64)(uintptr_t)(frame + offsets[a]); break;
             case IR_DATA: v = (u64)(uintptr_t)(r->data + a); break;
             case IR_CONTEXT: v = (u64)(uintptr_t)context; break;
+            case IR_RESULT: v = result[1]; break;
             case IR_GLOBAL: v = (u64)(uintptr_t)(r->globals + a); break;
             case IR_INDEX: {
                 u32 base = OPERAND_TYPE(a);
@@ -1383,6 +1384,9 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                 u64 out[2] = { 0, 0 };
                 bool record = is_aggregate(c, type);
                 u64 *to = record ? (u64 *)(frame + offsets[list[list[0] + 1]]) : out;
+                if (check_fails_apart(c, type)) {
+                    out[1] = (u64)(uintptr_t)(frame + offsets[list[list[0] + 1]]);
+                }
                 const u8 *given = r->contexts[g] ? frame + offsets[r->contexts[g] - 1] : context;
                 fail = run(r, c->decls.func[decl] - 1, given, values->args, to);
                 v = out[0];
@@ -1424,6 +1428,19 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             case IR_RET:
                 if (is_aggregate(c, type)) {
                     memcpy(result, (const void *)(uintptr_t)OPERAND(a), check_type_size(c, type));
+                    trap = 0;
+                    goto done;
+                }
+                if (b && check_fails_apart(c, type)) {
+                    u32 value = c->types.arg0[type];
+                    u64 words[2] = { OPERAND(a), OPERAND(b) };
+                    if (types[value].int128) {
+                        WIDE(a, words);
+                    }
+                    u32 n = types[value].flagged ? bytes_of(ty(c, value)) : 8;
+                    memcpy((void *)(uintptr_t)result[1], words, n);
+                    memcpy((void *)(uintptr_t)(result[1] + n), words + 1, types[value].flagged ? 1 : 8);
+                    result[0] = 0;
                     trap = 0;
                     goto done;
                 }

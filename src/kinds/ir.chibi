@@ -29,6 +29,7 @@ const IR_ROWS := IrRow.[
     .{ .name = "home" },
     .{ .name = "data" },
     .{ .name = "context" },
+    .{ .name = "result" },
     .{ .name = "index", .uses = USES_BOTH },
     .{ .name = "index_len", .uses = USES_A | USES_LIST },
     .{ .name = "field", .uses = USES_A },

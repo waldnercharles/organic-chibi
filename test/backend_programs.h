@@ -48,6 +48,7 @@ extern const char VALUE_OPTIONALS[];
 extern const char STORED_OPTIONALS[];
 extern const char OPTIONAL_BRANCHES[];
 extern const char ERROR_UNIONS[];
+extern const char LARGE_FAILURES[];
 extern const char ENUM_TABLES[];
 extern const char EXTREMES[];
 extern const char POINTER_DIFFERENCES[];

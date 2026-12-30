@@ -827,6 +827,7 @@ slots_used(const Checker *c, const IrFunc *fn, u32 i, u32 used[static 64])
 {
     const IrCode *code = &c->ir.code;
     u32 a = code->ops.a[fn->first + i];
+    u32 type = code->ops.type[fn->first + i];
     const u32 *words = code->extra.ptr + fn->first_extra + code->ops.b[fn->first + i];
     u32 step = 0;
     u32 n = 0;
@@ -847,7 +848,7 @@ slots_used(const Checker *c, const IrFunc *fn, u32 i, u32 used[static 64])
     case IR_CALL:
     case IR_CALL_C:
     case IR_CALL_VALUE:
-        if (c->types.kind[code->ops.type[fn->first + i]] == TYPE_STRUCT || c->types.kind[code->ops.type[fn->first + i]] == TYPE_ARRAY) {
+        if (c->types.kind[type] == TYPE_STRUCT || c->types.kind[type] == TYPE_ARRAY || check_fails_apart(c, type)) {
             used[n++] = words[words[0] + 1];
         }
         return n;
@@ -10484,6 +10485,87 @@ TEST_CASE(error_unions)
     return true;
 }
 
+static const char *const LARGE_FAILURE_FUNCTIONS[] = {
+    "lf_tried", "lf_caught", "lf_handled", "lf_blocks", "lf_ifs", "lf_switches", "lf_labeled",
+    "lf_inferred", "lf_defers", "lf_loops", "lf_stores", "lf_results", "lf_arguments", "lf_values",
+    "lf_recursion", "lf_bigs", "lf_constants", "lf_order", "lf_nothing", "lf_chained", "lf_beside",
+    "lf_known",
+};
+
+static const CallCase LARGE_FAILURE_CASES[] = {
+    { "lf_tried", 1, -9, -1, 0 },
+    { "lf_tried", 8, 12, 12199, 0 },
+    { "lf_tried", 6, 1, 1015, 0 },
+    { "lf_tried", 12, -4, -4673, 0 },
+    { "lf_caught", 4, 0, 4459, 0 },
+    { "lf_caught", 5, 8, 77683, 0 },
+    { "lf_caught", 11, 8, 3248, 0 },
+    { "lf_caught", -9, 6, 31401512, 0 },
+    { "lf_blocks", -3, 101, -178, 0 },
+    { "lf_blocks", 5, 8, -85, 0 },
+    { "lf_blocks", -9, 12, -89, 0 },
+    { "lf_blocks", 1, -2, -75, 0 },
+    { "lf_labeled", -3, 1, 4, 0 },
+    { "lf_labeled", 12, 100, 3, 0 },
+    { "lf_labeled", 7, 10, 0, 0 },
+    { "lf_labeled", 4, 4, 5, 0 },
+    { "lf_defers", 11, -2, -3, 0 },
+    { "lf_defers", -2, 7, -162, 0 },
+    { "lf_defers", 1, 1, 25, 0 },
+    { "lf_defers", 0, -1, 20, 0 },
+    { "lf_results", 4, 5, 151, 0 },
+    { "lf_results", 6, 5, 217, 0 },
+    { "lf_results", 5, 0, 190, 0 },
+    { "lf_results", 2, -2, -84, 0 },
+    { "lf_recursion", -3, -1, -31, 0 },
+    { "lf_recursion", 10, -2, 1639, 0 },
+    { "lf_recursion", 10, 101, 1453, 0 },
+    { "lf_recursion", 4, 8, 430, 0 },
+    { "lf_constants", 1, 11, 31180, 0 },
+    { "lf_constants", 1, 5, 31174, 0 },
+    { "lf_constants", 12, 100, 31274, 0 },
+    { "lf_constants", 11, 4, 31185, 0 },
+    { "lf_order", 10, 7, 24806, 0 },
+    { "lf_order", -3, 2, 118, 0 },
+    { "lf_order", 11, 3, 4420, 0 },
+    { "lf_order", -3, 1, 94, 0 },
+    { "lf_nothing", 4, 12, 47513447, 0 },
+    { "lf_nothing", 12, 6, 69856587, 0 },
+    { "lf_nothing", -9, 100, 547052, 0 },
+    { "lf_nothing", -3, 100, 276422, 0 },
+    { "lf_chained", -9, -3, 7633, 0 },
+    { "lf_chained", 12, 2, 35819, 0 },
+    { "lf_chained", 5, -1, 14224130, 0 },
+    { "lf_chained", 2, 2, 7809, 0 },
+    { "lf_beside", 2, 6, 19856, 0 },
+    { "lf_beside", 1, 7, 18, 0 },
+    { "lf_beside", 101, 6, 4318, 0 },
+    { "lf_beside", 1, 4, 71, 0 },
+    { "lf_known", 10, 12, 160018, 0 },
+    { "lf_known", -3, -9, 160022, 0 },
+    { "lf_known", -4, 8, 160000, 0 },
+    { "lf_known", -4, -3, 160013, 0 },
+};
+
+TEST_CASE(large_failures)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, LARGE_FAILURES));
+    for (size_t k = 0; k < sizeof LARGE_FAILURE_CASES / sizeof LARGE_FAILURE_CASES[0]; k++) {
+        CallCase t = LARGE_FAILURE_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, LARGE_FAILURE_FUNCTIONS, sizeof LARGE_FAILURE_FUNCTIONS / sizeof LARGE_FAILURE_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -10579,6 +10661,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(stored_optionals);
     RUN_TEST_CASE(optional_branches);
     RUN_TEST_CASE(error_unions);
+    RUN_TEST_CASE(large_failures);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);
     RUN_TEST_CASE(constant_division);

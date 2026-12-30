@@ -55,6 +55,7 @@ typedef struct
     bool growable;
     int unnamed_param;
     bool in_pattern;
+    int arrow;
 } Parser;
 
 int parser_parse(Parser *p, Tokens tokens, int ntokens, Nodes out);

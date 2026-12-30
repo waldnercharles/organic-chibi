@@ -26,6 +26,7 @@ struct Parser {
     growable: bool,
     unnamed_param: i32,
     in_pattern: bool,
+    arrow: i32,
 }
 
 struct BinaryOp {
@@ -886,7 +887,7 @@ fn parse_fn_type(p: *Parser, variadic: bool) {
 
 fn expect_value_type(p: *Parser, bang: i32) -> bool {
     kind := p.tokens.kinds[p.pos]
-    type := kind in .{.ident, .star, .question, .or_else, .lbrack, .fn, .extern, .lparen}
+    type := kind in .{.ident, .star, .question, .or_else, .lbrack, .fn, .extern, .lparen, .dollar}
     if type and (p.brackets > 0 or !starts_line(p)) {
         return true
     }
@@ -918,6 +919,46 @@ fn expect_value_type(p: *Parser, bang: i32) -> bool {
     parser_emit(p, .tuple_type, open)
 }
 
+@noinline fn parse_results(p: *Parser) {
+    open := p.pos
+    p.pos += 1
+    parser_emit(p, .tuple_start, open)
+    p.brackets += 1
+    while p.tokens.kinds[p.pos] != .rparen {
+        name := p.pos
+        if p.tokens.kinds[name] != .ident or p.tokens.kinds[name + 1] != .colon {
+            parser_fail(p, "name every result or none")
+            return
+        }
+        p.pos += 2
+        parse_type(p)
+        parser_emit(p, .result, name)
+        if p.tokens.kinds[p.pos] != .comma {
+            break
+        }
+        p.pos += 1
+    }
+    p.brackets -= 1
+
+    if p.tokens.kinds[p.pos] != .rparen {
+        parser_fail(p, "expected `,` or `)`")
+        return
+    }
+    p.pos += 1
+    parser_emit(p, .results, open)
+}
+
+fn parse_failable(p: *Parser, at: i32) {
+    if !starts_results(p) {
+        parse_type(p)
+    } else if p.arrow != 0 and p.arrow == at - 1 {
+        parse_results(p)
+    } else {
+        p.pos += 1
+        parser_fail(p, "only a function declaration can name its results")
+    }
+}
+
 fn starts_set_union(p: *Parser) -> bool {
     depth: i32 = 0
     i := p.pos + 1
@@ -940,6 +981,7 @@ fn starts_set_union(p: *Parser) -> bool {
 }
 
 @noinline fn parse_set_union(p: *Parser) {
+    at := p.pos
     p.pos += 1
     p.brackets += 1
     parse_type(p)
@@ -963,7 +1005,7 @@ fn starts_set_union(p: *Parser) -> bool {
     bang := p.pos
     p.pos += 1
     if expect_value_type(p, bang) {
-        parse_type(p)
+        parse_failable(p, at)
         parser_emit(p, .error_union, bang)
     }
 }
@@ -1033,7 +1075,7 @@ fn parse_composite_type(p: *Parser) -> void {
             bang := p.pos
             p.pos += 1
             if expect_value_type(p, bang) {
-                parse_type(p)
+                parse_failable(p, at)
                 parser_emit(p, .error_union, bang)
             }
             p.depth -= 1
@@ -1088,7 +1130,7 @@ fn parse_composite_type(p: *Parser) -> void {
     } else if kind == .not {
         p.pos += 1
         if expect_value_type(p, at) {
-            parse_type(p)
+            parse_failable(p, at)
             parser_emit(p, .error_union_inferred, at)
         }
     } else if optional {
@@ -1882,35 +1924,6 @@ fn parse_params(p: *Parser, named: bool, variadic: bool) {
     }
 }
 
-@noinline fn parse_results(p: *Parser) {
-    open := p.pos
-    p.pos += 1
-    parser_emit(p, .tuple_start, open)
-    p.brackets += 1
-    while p.tokens.kinds[p.pos] != .rparen {
-        name := p.pos
-        if p.tokens.kinds[name] != .ident or p.tokens.kinds[name + 1] != .colon {
-            parser_fail(p, "name every result or none")
-            return
-        }
-        p.pos += 2
-        parse_type(p)
-        parser_emit(p, .result, name)
-        if p.tokens.kinds[p.pos] != .comma {
-            break
-        }
-        p.pos += 1
-    }
-    p.brackets -= 1
-
-    if p.tokens.kinds[p.pos] != .rparen {
-        parser_fail(p, "expected `,` or `)`")
-        return
-    }
-    p.pos += 1
-    parser_emit(p, .results, open)
-}
-
 fn parse_signature(p: *Parser, named: bool, variadic: bool) -> i32 {
     pos_old := p.pos
     p.pos += 1
@@ -1941,6 +1954,7 @@ fn parse_signature(p: *Parser, named: bool, variadic: bool) -> i32 {
     if p.tokens.kinds[p.pos] == .arrow {
         arrow := p.pos
         p.pos += 1
+        p.arrow = arrow
         if starts_results(p) {
             parse_results(p)
         } else {

@@ -431,7 +431,7 @@ fn place_of(h: *Hoist, fn_: *IrFunc, address: u32, type: TypeId) -> Place {
             part = PART_LOCAL | a
             place.root = if fn_ != h.fn then CALLED_ROOT else if is_shared(h, a) then NO_SLOT else a
         } else {
-            place.root = if kind == .context then CONTEXT_ROOT else place.root
+            place.root = if kind == .context then CONTEXT_ROOT else if kind == .result then CALLED_ROOT else place.root
             return place
         }
 
@@ -888,11 +888,12 @@ fn scan_loop(h: *Hoist) -> bool {
                 }
             }
             .call, .call_c, .call_value => {
-                if is_aggregate(c, type) {
+                if returns_in_memory(c, type) {
                     args := h.code.extra.ptr + h.fn.first_extra + ops[i].b
                     slot := args[args[0] + 1]
+                    held := h.code.slots[h.fn.first_slot + slot].type
                     note_slot_write(h, slot, i)
-                    add_written(h, Place.{ .type = type, .owner = .none, .part = PART_LOCAL | slot, .parent = PART_ANY, .root = if is_shared(h, slot) then NO_SLOT else slot })
+                    add_written(h, Place.{ .type = held, .owner = .none, .part = PART_LOCAL | slot, .parent = PART_ANY, .root = if is_shared(h, slot) then NO_SLOT else slot })
                 }
                 if kind != .call_c {
                     note_written(h, h.fn, i)
@@ -1060,7 +1061,7 @@ fn value_note(h: *Hoist, x: u32, most: u32) -> ValueNote {
         .load_at => {
             note = read_note(h, x)
         }
-        .addr, .data, .context, .global, .c_global => {
+        .addr, .data, .context, .result, .global, .c_global => {
             note = .{ .flags = STEADY, .size = 1, .root = FIXED_ROOT }
         }
         .second => {
@@ -1592,7 +1593,7 @@ fn move_rest(h: *Hoist, moved: []u32, i: u32) {
         return
     } else if uses & USES_JOIN != 0 {
         h.to[i].a = new_ref(moved, h.start, op.a)
-        h.to[i].b = new_ref(moved, h.start, op.b)
+        h.to[i].b = if op.b != 0 then new_ref(moved, h.start, op.b) else 0
     } else if is_pair_type(h.c, op.type) {
         move_refs(h, moved, words[0..2])
     } else {

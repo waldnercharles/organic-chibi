@@ -20,7 +20,8 @@ const PLAN_INTS := 1
 const PLAN_FLOATS := 2
 const PLAN_STACK := 3
 const PLAN_REFUSED := 4
-const PLAN_HEAD := 5
+const PLAN_HIDDEN := 5
+const PLAN_HEAD := 6
 const PLAN_CLASS := 28
 const PLAN_AT := 0xFFFFFFF
 
@@ -1996,22 +1997,22 @@ fn store_operand(e: *Emit, t: Info, x: u32, p: u32, offset: i32) {
     release(e, x)
 }
 
-@noinline fn store_flagged(e: *Emit, type: TypeId, a: u32, b: u32) {
-    x := e.ir.extra.ptr + e.fn.first_extra + b
-    size := i32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
-    offset: u32 = undefined
-    p := fetch_address(e, a, SCRATCH, &offset)
-    store_operand(e, e.info[type], x[0], p, bitcast(i32, offset))
-    store_operand(e, e.info[TypeId.bool], x[1], p, bitcast(i32, offset) + size)
-    release(e, a)
+fn store_halves(e: *Emit, type: TypeId, first: u32, second: u32, p: u5, offset: i32) {
+    if check_is_flag_optional(e.c, type) {
+        size := i32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
+        store_operand(e, e.info[type], first, p, offset)
+        store_operand(e, e.info[TypeId.bool], second, p, offset + size)
+        return
+    }
+    store_operand(e, e.info[TypeId.i64], first, p, offset)
+    store_operand(e, e.info[TypeId.i64], second, p, offset + 8)
 }
 
-@noinline fn select_store_pair(e: *Emit, a: u32, b: u32) {
+@noinline fn select_store_pair(e: *Emit, type: TypeId, a: u32, b: u32) {
     x := e.ir.extra.ptr + e.fn.first_extra + b
     offset: u32 = undefined
     p := fetch_address(e, a, SCRATCH, &offset)
-    store_operand(e, e.info[TypeId.i64], x[0], p, bitcast(i32, offset))
-    store_operand(e, e.info[TypeId.i64], x[1], p, bitcast(i32, offset) + 8)
+    store_halves(e, type, x[0], x[1], p, bitcast(i32, offset))
     release(e, a)
 }
 
@@ -2330,7 +2331,7 @@ fn copy_argument(e: *Emit, v: u32) -> u32 {
 
 fn hidden_result(e: *Emit, fn_: TypeId) -> bool {
     ret := return_type(e.c, fn_)
-    return e.info[ret].memory and by_pointer(e, ret) != 0
+    return check_fails_apart(e.c, ret) or e.info[ret].memory and by_pointer(e, ret) != 0
 }
 
 fn argument_info(e: *Emit, x: u32) -> Info {
@@ -2352,7 +2353,8 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
     plan := e.plans.extend(int(PLAN_HEAD + 2 * list[0]))
 
     to_c := e.c.types[fn_].arg1 & FN_C_CALL != 0
-    first := (if to_c then u32(0) else FIRST_INT_ARG) + u32(hidden_result(e, fn_))
+    hidden := u32(hidden_result(e, fn_))
+    first := (if to_c then u32(0) else FIRST_INT_ARG) + hidden
     used: [3]u32 = .[first, 0, 0]
     refused: u32 = 0
     j: u32 = PLAN_HEAD
@@ -2386,6 +2388,7 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
     plan[PLAN_FLOATS] = used[1]
     plan[PLAN_STACK] = used[2]
     plan[PLAN_REFUSED] = refused
+    plan[PLAN_HIDDEN] = hidden
     e.plans.resize(int(at + j))
     e.plan_at[fn_] = at
     return at
@@ -2537,7 +2540,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
 
     save_for_call(e, ~e.free_int & INT_POOL, false)
     save_for_call(e, ~e.free_float & FLOAT_POOL, true)
-    hidden := u32(e.info[type].memory and by_pointer(e, type) != 0)
+    hidden := plan[PLAN_HIDDEN]
     e.copied = 0
     e.callee = if kind == .call then a else 0
     if plan[PLAN_STACK] != 0 or plan[PLAN_NAMED] < args[0] {
@@ -3017,6 +3020,11 @@ fn begin_function(e: *Emit, code: [*]u8) {
     store_typed(&e.as, t, r, e.slot_offsets[slot])
 }
 
+@noinline fn result_address(e: *Emit, i: u32, info: Info) {
+    d := result(e, i, info)
+    rm(&e.as, 0, OP_MOV_R_RM, 1, d, RSP, bitcast(i32, e.result_at))
+}
+
 @noinline fn return_struct(e: *Emit, type: TypeId, a: u32) {
     cls := struct_class(e, type)
     offset: u32 = undefined
@@ -3037,9 +3045,23 @@ fn begin_function(e: *Emit, code: [*]u8) {
     move_words(e, true, type, cls, s, bitcast(i32, offset), INT_RESULTS[0..].ptr, FLOAT_RESULTS[0..].ptr)
 }
 
+@noinline fn return_success(e: *Emit, type: TypeId, a: u32, b: u32) {
+    lanes := if check_is_int128(type) then fetch_lanes(e, a, XMM15) else XMM15
+    rm(&e.as, 0, OP_MOV_R_RM, 1, SCRATCH, RSP, bitcast(i32, e.result_at))
+    if check_is_int128(type) {
+        store_vector(&e.as, lanes, SCRATCH, 0)
+    } else {
+        store_halves(e, type, a, b, SCRATCH, 0)
+    }
+    mov_imm(&e.as, RAX, 0, 0)
+}
+
 fn select_return_value(e: *Emit, type: TypeId, a: u32, b: u32) {
-    _ = b
     if type == .void {
+        return
+    }
+    if b != 0 and check_fails_apart(e.c, type) {
+        return_success(e, TypeId(e.c.types[type].arg0), a, b)
         return
     }
     if plain_slice(e, type) {

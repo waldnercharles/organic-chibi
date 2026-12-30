@@ -847,6 +847,9 @@ fn put_signature(s: *Source, fn_: *IrFunc) {
     write_byte(s.out, ' ')
     put_name(s, fn_.decl)
     write(s.out, "(void *ctx")
+    if check_fails_apart(c, return_type(c, c.decls[fn_.decl].type)) {
+        write(s.out, ", uint8_t *restrict out_")
+    }
 
     slots := s.code.slots.ptr + fn_.first_slot
     p: u32 = 0
@@ -989,7 +992,8 @@ fn consume_words(s: *Source, words: []u32) -> u32 {
 }
 
 fn consume_pair(s: *Source, type: TypeId, a: u32, b: u32) -> u32 {
-    return consume(s, a) + (if is_pair_type(s.c, type) then consume(s, b) else 0)
+    pair := is_pair_type(s.c, type) or b != 0 and check_fails_apart(s.c, type)
+    return consume(s, a) + (if pair then consume(s, b) else 0)
 }
 
 fn consume_quoted(s: *Source, kind: IrKind, type: TypeId, a: u32, x: [*]u32) -> u32 {
@@ -1502,6 +1506,11 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
         put_object_type(s, type)
         write(s.out, " r_ = ")
     } else if result == TYPE_STRUCT {
+        if s.code.slots[s.fn.first_slot + list[n + 1]].type != type {
+            write(s.out, "*(")
+            put_object_type(s, type)
+            write(s.out, " *)&")
+        }
         put_slot_name(s, list[n + 1])
         write(s.out, " = ")
     } else if type != .void {
@@ -1519,6 +1528,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
             put_c_params(s, fn_)
             separator = ""
         } else {
+            write(s.out, if check_fails_apart(c, type) then ", uint8_t *" else "")
             for q in 0..params[0] {
                 t := TypeId(params[1 + q])
                 put_param(s, t, 's', q)
@@ -1540,6 +1550,10 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
     } else {
         put_name(s, callee)
         put_context(s)
+    }
+    if check_fails_apart(c, type) {
+        write(s.out, ", (uint8_t *)&")
+        put_slot_name(s, list[n + 1])
     }
     o: u32 = 1
     p: u32 = 0
@@ -1606,6 +1620,19 @@ fn put_return(s: *Source, type: TypeId, a: u32, b: u32) {
     kind := s.c.types[type].kind
     if type == .void {
         put_line(s, "return;")
+    } else if b != 0 and check_fails_apart(s.c, type) {
+        value := TypeId(s.c.types[type].arg0)
+        if check_is_flag_optional(s.c, value) {
+            size := check_type_size(s.c, TypeId(s.c.types[value].arg0))
+            put_line(s, "__builtin_memcpy(out_, &(%t){ %o }, %U);", u64(value), u64(a), size)
+            put_line(s, "out_[%U] = %o;", size, u64(b))
+        } else if check_is_int128(value) {
+            put_line(s, "__builtin_memcpy(out_, &(%t){ %o }, sizeof(%t));", u64(value), u64(a), u64(value))
+        } else {
+            put_line(s, "__builtin_memcpy(out_, &(uint8_t *){ %o }, 8);", u64(a))
+            put_line(s, "__builtin_memcpy(out_ + 8, &(int64_t){ %o }, 8);", u64(b))
+        }
+        put_line(s, "return 0;")
     } else if kind in .{TYPE_STRUCT, TYPE_ARRAY} {
         put_line(s, "{")
         s.depth += 1
@@ -1703,6 +1730,9 @@ fn put_instruction(s: *Source, i: u32) {
             } else {
                 put_data(s, i, a)
             }
+        }
+        .result => {
+            put_line(s, "v%u = out_;", u64(i))
         }
         .set_context => {
             s.context = a

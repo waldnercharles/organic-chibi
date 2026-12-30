@@ -1943,7 +1943,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
 }
 
 @noinline fn point_result(e: *Emit, type: TypeId, args: [*]u32) {
-    if by_pointer(e, type) != 0 {
+    if check_fails_apart(e.c, type) or by_pointer(e, type) != 0 {
         sp_address(&e.as, X8, e.slot_offsets[args[args[0] + 1]])
     }
 }
@@ -2022,7 +2022,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
     pass_args(e, args, ints, named)
     save_for_call(e, ~e.free_int & INT_POOL, false)
     save_for_call(e, ~e.free_float & FLOAT_POOL, true)
-    if t.memory {
+    if t.memory or check_fails_apart(e.c, type) {
         point_result(e, type, args)
     }
     passes := ints != 0 and e.c.changes_context
@@ -2093,31 +2093,27 @@ fn pair_memory(e: *Emit, op: PairOp, first: u5, second: u5, base: u5, offset: u3
     piece(e, load_op(t), u32(t.scale), d0, p, offset)
 }
 
-@noinline fn store_flagged(e: *Emit, type: TypeId, a: u32, b: u32) {
-    x := e.ir.extra.ptr + e.fn.first_extra + b
+fn store_halves(e: *Emit, type: TypeId, first: u32, second: u32, p: u5, offset: u32) {
     t := e.info[type]
-    offset: u32 = undefined
-    p := fetch_address(e, a, X16, &offset)
-    r0 := if x[0] & IR_CONST and jit_constant_bits(e, x[0]) == 0 then ZR else fetch(e, x[0], if jit_is_float(t) then V30 else X17)
-    r1 := if x[1] & IR_CONST and jit_constant_bits(e, x[1]) == 0 then ZR else fetch(e, x[1], X8)
-    size := u32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
-    piece(e, store_op(t, r0), u32(t.scale), r0, p, offset)
-    piece(e, .strb, 0, r1, p, offset + size)
-    release(e, a)
-    release(e, x[0])
-    release(e, x[1])
+    r0 := if first & IR_CONST and jit_constant_bits(e, first) == 0 then ZR else fetch(e, first, if jit_is_float(t) then V30 else X17)
+    r1 := if second & IR_CONST and jit_constant_bits(e, second) == 0 then ZR else fetch(e, second, X8)
+    if check_is_flag_optional(e.c, type) {
+        size := u32(check_type_size(e.c, TypeId(e.c.types[type].arg0)))
+        piece(e, store_op(t, r0), u32(t.scale), r0, p, offset)
+        piece(e, .strb, 0, r1, p, offset + size)
+    } else {
+        pair_memory(e, .stp_x, r0, r1, p, offset)
+    }
+    release(e, first)
+    release(e, second)
 }
 
-@noinline fn select_store_pair(e: *Emit, a: u32, b: u32) {
+@noinline fn select_store_pair(e: *Emit, type: TypeId, a: u32, b: u32) {
     x := e.ir.extra.ptr + e.fn.first_extra + b
     offset: u32 = undefined
     p := fetch_address(e, a, X16, &offset)
-    r0 := if x[0] & IR_CONST and jit_constant_bits(e, x[0]) == 0 then ZR else fetch(e, x[0], X17)
-    r1 := if x[1] & IR_CONST and jit_constant_bits(e, x[1]) == 0 then ZR else fetch(e, x[1], X8)
-    pair_memory(e, .stp_x, r0, r1, p, offset)
+    store_halves(e, type, x[0], x[1], p, offset)
     release(e, a)
-    release(e, x[0])
-    release(e, x[1])
 }
 
 fn move_pair(e: *Emit, d0: u5, d1: u5, a: u32, b: u32) {
@@ -2409,6 +2405,11 @@ fn param_address(e: *Emit, i: u32, p: u32, info: Info) {
     }
     d := result(e, i, info)
     memory(&e.as, .ldrx, 3, d, e.slot_offsets[p], d)
+}
+
+@noinline fn result_address(e: *Emit, i: u32, info: Info) {
+    d := result(e, i, info)
+    memory(&e.as, .ldrx, 3, d, e.result_at, d)
 }
 
 @noinline fn return_struct(e: *Emit, type: TypeId, a: u32) {
@@ -3605,7 +3606,22 @@ fn prefetch_at(e: *Emit, a: u32) {
     release(e, a)
 }
 
+@noinline fn return_success(e: *Emit, type: TypeId, a: u32, b: u32) {
+    lanes := if check_is_int128(type) then fetch_lanes(e, a, V30) else V30
+    memory(&e.as, .ldrx, 3, X16, e.result_at, X16)
+    if check_is_int128(type) {
+        piece(e, .strq, 4, lanes, X16, 0)
+    } else {
+        store_halves(e, type, a, b, X16, 0)
+    }
+    mov_imm(&e.as, 0, 0, false)
+}
+
 fn select_return_value(e: *Emit, type: TypeId, a: u32, b: u32) {
+    if b != 0 and check_fails_apart(e.c, type) {
+        return_success(e, TypeId(e.c.types[type].arg0), a, b)
+        return
+    }
     if e.info[type].pair {
         move_pair(e, 0, 1, a, b)
     } else if check_is_flag_optional(e.c, type) or check_is_error_pair(e.c, type) {

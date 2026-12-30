@@ -236,7 +236,7 @@ fn writes_temporary(c: *Checker, address: u32) -> bool {
     while v & IR_CONST == 0 and ops[v].kind in .{.index, .field} {
         v = ops[v].a
     }
-    return v & IR_CONST == 0 and ops[v].kind == .addr and slot_at(c, ops[v].a).name == .none
+    return v & IR_CONST == 0 and (ops[v].kind == .result or ops[v].kind == .addr and slot_at(c, ops[v].a).name == .none)
 }
 
 fn stays(c: *Checker, v: u32, slot: u32, reach: u8) -> bool {

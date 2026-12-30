@@ -1505,7 +1505,7 @@ fn lay_out_frame(e: *Emit) {
 
     ret := return_type(e.c, e.c.decls[fn_.decl].type)
     e.result_at = NO_VALUE
-    if e.info[ret].memory and by_pointer(e, ret) != 0 {
+    if check_fails_apart(e.c, ret) or e.info[ret].memory and by_pointer(e, ret) != 0 {
         e.result_at = offset
         offset += 8
     }
@@ -1790,6 +1790,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         data_address(e, i, type, a)
                     }
                 }
+                .result => {
+                    result_address(e, i, e.info[type])
+                }
                 .set_context => {
                     e.context_slot = a
                 }
@@ -1831,11 +1834,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     select_store_at(e, type, a, b)
                 }
                 .store_pair => {
-                    if check_is_flag_optional(e.c, type) {
-                        store_flagged(e, type, a, b)
-                        break op
-                    }
-                    select_store_pair(e, a, b)
+                    select_store_pair(e, type, a, b)
                 }
                 .add, .sub, .add_wrap, .sub_wrap => {
                     add_sub(e, i, kind, type, a, b)

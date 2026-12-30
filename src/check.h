@@ -498,6 +498,7 @@ typedef struct
     bool before;
     bool refused;
     bool continued;
+    bool fails;
     u32 label;
     u32 type;
     u32 marker;
@@ -879,6 +880,7 @@ typedef struct
     u8 *kind;
     bool *plain;
     bool *held;
+    bool *apart;
     u32 *arg0;
     u64 *arg1;
     u32 *pointer;
@@ -1121,6 +1123,8 @@ typedef struct
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
+
+bool check_fails_apart(const Checker *c, u32 type);
 
 bool check_is_error_pair(const Checker *c, u32 type);
 

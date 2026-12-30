@@ -123,7 +123,7 @@ fn is_own_place(ops: @soa []IrOp, address: u32) -> bool {
     while x & IR_CONST == 0 and ops[x].kind in .{.field, .index, .index_len} {
         x = ops[x].a
     }
-    return x & IR_CONST == 0 and ops[x].kind == .addr
+    return x & IR_CONST == 0 and ops[x].kind in .{.addr, .result}
 }
 
 fn only_reads(c: *Checker, decl: u32, depth: u32) -> bool {
