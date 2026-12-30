@@ -219,7 +219,16 @@ The loop takes 0.8 ns per sphere with the copy, as before this step, and 1.3 ns 
 - A debugger shows such a parameter of a C build as a pointer. `chibi run` still shows the struct.
 - A C build on arm64 passes a struct of three or four `f64` by address, where C's convention has registers for it. `chibi run` on arm64 keeps the registers.
 - `s = turn(s, i)` still goes through a hidden variable, because the function reads `s` while it writes the result. GCC takes 12 ns for 256 bytes there, up from 8.3.
-- A global is copied even when the function never writes it. The checker doesn't look into the function it calls.
+- ~~A global is copied even when the function never writes it.~~ Small functions that only read get the address since 2026-12-29, as the next paragraph says.
+
+**Functions that only read (2026-12-29).** `if nearer(foes[i], foes[best])` copied both foes, because the slice could reach them, although `nearer` only compares two numbers. The three backends now look into the called function. It gets the address of the original when it can't write anything: it has up to 64 instructions, writes only its own variables, and calls only functions of the same kind and C's math functions. A function that writes a global or through a pointer, calls C or a function value, or calls itself still gets a copy where the first rule asks for one.
+
+| ns | 24 bytes | 64 bytes | 200 bytes |
+|---|---|---|---|
+| `chibi run`: `if nearer(foes[i], foes[best]) { best = i }`, per round | 2.1 → 1.5 | 2.4 → 1.5 | 5.1 → 1.5 |
+| GCC: merge sort by one field, per item of 1,000 | 25.6 → 15.5 | 26.2 → 17.0 | 58 → 37 |
+
+clang removes the copies of small structs itself, and it still gets them up to 128 bytes, for the reason above. The scan runs once per function; compiling the compiler takes 0.04% more instructions.
 
 **One limit is gone.** A callback from C that takes structs of several KB was an error in `chibi run` on x86-64 and works now.
 

@@ -238,7 +238,7 @@ TEST_CASE(writes_only_reached)
         "w_helper(void *ctx",
         "kept_text",
         "\nCHIBI_FN int64_t w_listed(void *ctx, int64_t a)\n{",
-        "\nCHIBI_FN __attribute__((noinline, cold)) int64_t w_rare(void *ctx, int64_t a)\n{",
+        "\nCHIBI_FN CHIBI_COLD_TAKEN int64_t w_rare(void *ctx, int64_t a)\n{",
         "\nCHIBI_FN CHIBI_COLD int64_t w_backed(void *ctx, int64_t a)\n{",
         "\nCHIBI_FN int64_t w_hooked(void *ctx, int64_t a)\n{",
         "\n    (const uint8_t *)w_listed,\n    (const uint8_t *)w_rare,\n    (const uint8_t *)chibi_w_adapter_backed,\n",
@@ -257,6 +257,236 @@ TEST_CASE(writes_only_reached)
             fprintf(stderr, "c_source test: wrote %s, which run time never reaches\n", unwanted[k]);
             ok = false;
         }
+    }
+    free(text);
+    REQUIRE(ok);
+    return true;
+}
+
+static const char SHAPES[] =
+    "struct Foe { x: f32, y: f32, z: f32, w: f32, hp: i32, id: i32 }\n"
+    "struct Wide { a: [20]int }\n"
+    "\n"
+    "extern fn notify(n: int) -> int\n"
+    "hits := 0\n"
+    "\n"
+    "@cold fn rare(a: int) -> int {\n"
+    "    return a + 3\n"
+    "}\n"
+    "\n"
+    "fn reads(f: Foe) -> bool {\n"
+    "    return f.x < f.y\n"
+    "}\n"
+    "\n"
+    "fn asks(f: Foe) -> bool {\n"
+    "    return reads(f)\n"
+    "}\n"
+    "\n"
+    "fn measures(f: Foe) -> f32 {\n"
+    "    return sin(f.x)\n"
+    "}\n"
+    "\n"
+    "fn keeps(f: Foe) -> int {\n"
+    "    g := f\n"
+    "    xs: [4]int\n"
+    "    xs[int(f.id) & 3] = 1\n"
+    "    return int(g.hp) + xs[1]\n"
+    "}\n"
+    "\n"
+    "fn sums(w: Wide) -> int {\n"
+    "    total := 0\n"
+    "    for x in w.a {\n"
+    "        total += x\n"
+    "    }\n"
+    "    return total\n"
+    "}\n"
+    "\n"
+    "fn counts(f: Foe) -> int {\n"
+    "    hits += 1\n"
+    "    return int(f.hp)\n"
+    "}\n"
+    "\n"
+    "fn relays(f: Foe) -> int {\n"
+    "    return counts(f)\n"
+    "}\n"
+    "\n"
+    "fn stores(f: Foe, to: *Foe) -> int {\n"
+    "    to.hp = 0\n"
+    "    return int(f.hp)\n"
+    "}\n"
+    "\n"
+    "fn repeats(f: Foe, n: int) -> int {\n"
+    "    if n > 0 {\n"
+    "        return repeats(f, n - 1)\n"
+    "    }\n"
+    "    return int(f.hp)\n"
+    "}\n"
+    "\n"
+    "fn notifies(f: Foe) -> int {\n"
+    "    return notify(int(f.hp))\n"
+    "}\n"
+    "\n"
+    "fn hands(f: Foe, to: fn(int) -> int) -> int {\n"
+    "    return to(int(f.hp))\n"
+    "}\n"
+    "\n"
+    "fn grinds(f: Foe) -> f32 {\n"
+    "    a := f.x * f.y + f.z * f.w + f.x * f.z + f.y * f.w\n"
+    "    b := f.x + f.y * f.z + f.w * f.x + f.y + f.z * f.w\n"
+    "    return a * b + f.x\n"
+    "}\n"
+    "\n"
+    "fn lent_reads(fs: []Foe) -> bool {\n"
+    "    return reads(fs[0])\n"
+    "}\n"
+    "\n"
+    "fn lent_asks(fs: []Foe) -> bool {\n"
+    "    return asks(fs[0])\n"
+    "}\n"
+    "\n"
+    "fn lent_measures(fs: []Foe) -> f32 {\n"
+    "    return measures(fs[0])\n"
+    "}\n"
+    "\n"
+    "fn lent_keeps(fs: []Foe) -> int {\n"
+    "    return keeps(fs[0])\n"
+    "}\n"
+    "\n"
+    "fn lent_sums(ws: []Wide) -> int {\n"
+    "    return sums(ws[0])\n"
+    "}\n"
+    "\n"
+    "fn copied_counts(fs: []Foe) -> int {\n"
+    "    return counts(fs[0])\n"
+    "}\n"
+    "\n"
+    "fn copied_relays(fs: []Foe) -> int {\n"
+    "    return relays(fs[0])\n"
+    "}\n"
+    "\n"
+    "fn copied_stores(fs: []Foe) -> int {\n"
+    "    return stores(fs[0], &fs[0])\n"
+    "}\n"
+    "\n"
+    "fn copied_repeats(fs: []Foe) -> int {\n"
+    "    return repeats(fs[0], 3)\n"
+    "}\n"
+    "\n"
+    "fn copied_notifies(fs: []Foe) -> int {\n"
+    "    return notifies(fs[0])\n"
+    "}\n"
+    "\n"
+    "fn copied_hands(fs: []Foe) -> int {\n"
+    "    return hands(fs[0], rare)\n"
+    "}\n"
+    "\n"
+    "fn copied_grinds(fs: []Foe) -> f32 {\n"
+    "    return grinds(fs[0])\n"
+    "}\n"
+    "\n"
+    "fn copied_value(fs: []Foe, f: fn(Foe) -> bool) -> bool {\n"
+    "    return f(fs[0])\n"
+    "}\n"
+    "\n"
+    "fn falls(a: int) -> int {\n"
+    "    if a < 0 {\n"
+    "        return rare(a)\n"
+    "    }\n"
+    "    return a\n"
+    "}\n"
+    "\n"
+    "fn rises(a: int) -> int {\n"
+    "    if a < 0 {\n"
+    "        return a\n"
+    "    } else {\n"
+    "        return rare(a)\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "fn splits(a: int) -> int {\n"
+    "    if a < 0 {\n"
+    "        return rare(a)\n"
+    "    } else {\n"
+    "        return rare(1)\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "fn nests(a: int, b: int) -> int {\n"
+    "    if a < 0 {\n"
+    "        if b < 0 {\n"
+    "            return rare(a)\n"
+    "        }\n"
+    "    }\n"
+    "    return b\n"
+    "}\n"
+    "\n"
+    "fn loops(a: int) -> int {\n"
+    "    n := 0\n"
+    "    if a > 0 {\n"
+    "        for i in 0..a {\n"
+    "            n +%= rare(i)\n"
+    "        }\n"
+    "    }\n"
+    "    return n\n"
+    "}\n";
+
+static const char *const SHAPE_TEXTS[][3] = {
+    { "lent_reads", "{ CHIBI_LEND_SMALL(struct s_Foe, a1, ", "CHIBI_COPY" },
+    { "lent_asks", "{ CHIBI_LEND_SMALL(struct s_Foe, a1, ", "CHIBI_COPY" },
+    { "lent_measures", "{ CHIBI_LEND_SMALL(struct s_Foe, a1, ", "CHIBI_COPY" },
+    { "lent_keeps", "{ CHIBI_LEND_SMALL(struct s_Foe, a1, ", "CHIBI_COPY" },
+    { "lent_sums", "{ CHIBI_LEND(struct s_Wide, a1, ", "CHIBI_COPY" },
+    { "copied_counts", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
+    { "copied_relays", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
+    { "copied_stores", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
+    { "copied_repeats", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
+    { "copied_notifies", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
+    { "copied_hands", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
+    { "copied_grinds", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
+    { "copied_value", "{ CHIBI_COPY(struct s_Foe, a1, ", "CHIBI_LEND" },
+    { "falls", "v1 = a < 0; if (CHIBI_EXPECT(v1, 0)) {", ", 1)) {" },
+    { "rises", "v1 = a < 0; if (CHIBI_EXPECT(v1, 1)) {", ", 0)) {" },
+    { "splits", "v1 = a < 0; if (v1) {", "CHIBI_EXPECT" },
+    { "nests", "v1 = a < 0; if (v1) {\n        v4 = b < 0; if (CHIBI_EXPECT(v4, 0)) {", ", 1)) {" },
+    { "loops", "s_rare(ctx, ", "CHIBI_EXPECT" },
+};
+
+static bool
+holds_shape(const char *text, const char *const shape[3])
+{
+    char name[64];
+    snprintf(name, sizeof name, " s_%s(void *ctx", shape[0]);
+    const char *at = strstr(text, name);
+    at = at ? strstr(at + 1, name) : NULL;
+    const char *end = at ? strstr(at, "\n}\n") : NULL;
+    if (!end) {
+        fprintf(stderr, "c_source test: %s isn't written\n", shape[0]);
+        return false;
+    }
+
+    char *body = strndup(at, (size_t)(end - at));
+    assert(body);
+    bool ok = strstr(body, shape[1]) && !strstr(body, shape[2]);
+    if (!ok) {
+        fprintf(stderr, "c_source test: expected %s without %s in\n%s\n", shape[1], shape[2], body);
+    }
+    free(body);
+    return ok;
+}
+
+TEST_CASE(lends_and_marks)
+{
+    char *text = NULL;
+    size_t len = 0;
+    FILE *out = open_memstream(&text, &len);
+    assert(out);
+    Package p;
+    bool ok = check_source(&p, SHAPES) && c_source_package(out, &p.c, "s_", true) == NULL;
+    release(&p);
+    fclose(out);
+
+    for (size_t k = 0; ok && k < sizeof SHAPE_TEXTS / sizeof SHAPE_TEXTS[0]; k++) {
+        ok = holds_shape(text, SHAPE_TEXTS[k]);
     }
     free(text);
     REQUIRE(ok);
@@ -2712,6 +2942,7 @@ TEST_SUITE(c_source_tests)
     RUN_TEST_CASE(emits_doubling_structs);
     RUN_TEST_CASE(writes_inline_marks);
     RUN_TEST_CASE(writes_only_reached);
+    RUN_TEST_CASE(lends_and_marks);
     RUN_TEST_CASE(writes_assumptions);
     RUN_TEST_CASE(writes_enum_constants);
     RUN_TEST_CASE(writes_zero_padding);

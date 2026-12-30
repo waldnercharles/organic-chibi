@@ -2286,7 +2286,7 @@ fn copy_argument(e: *Emit, v: u32) -> u32 {
 
 @noinline fn push_pointer(e: *Emit, word: u32, v: u32) {
     s: u32 = SCRATCH
-    if original_may_change(e.ir, e.fn, v) {
+    if original_may_change(e.c, e.fn, v, e.callee) {
         at := copy_argument(e, v)
         sp_address(&e.as, SCRATCH, at)
     } else {
@@ -2297,7 +2297,7 @@ fn copy_argument(e: *Emit, v: u32) -> u32 {
 }
 
 @noinline fn pass_pointer(e: *Emit, d: u32, v: u32) {
-    if !original_may_change(e.ir, e.fn, v) {
+    if !original_may_change(e.c, e.fn, v, e.callee) {
         move_into(e, d, v, false)
         return
     }
@@ -2516,6 +2516,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
     save_for_call(e, ~e.free_float & FLOAT_POOL, true)
     hidden := u32(e.info[type].memory and by_pointer(e, type) != 0)
     e.copied = 0
+    e.callee = if kind == .call then a else 0
     if plan[PLAN_STACK] != 0 or plan[PLAN_NAMED] < args[0] {
         select_store_args(e, plan, args)
     }

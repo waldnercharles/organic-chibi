@@ -1760,6 +1760,7 @@ TEST_CASE(large_structs)
     native_replace(&p.n, decl_named(&p, "eW"), (void *)c_eW);
     native_replace(&p.n, decl_named(&p, "eBig"), (void *)c_eBig);
     native_replace(&p.n, decl_named(&p, "see"), (void *)c_see);
+    native_replace(&p.n, decl_named(&p, "look"), (void *)c_see);
     native_replace(&p.n, decl_named(&p, "seeWA"), (void *)c_seeWA);
     size_t sees = sizeof SEE_FUNCTIONS / sizeof SEE_FUNCTIONS[0];
     lost_contexts = 0;
@@ -1767,6 +1768,8 @@ TEST_CASE(large_structs)
     REQUIRE(lost_contexts == 0);
     CW cw = { 5, 6, 7 };
     REQUIRE(((int64_t(*)(void *, CW *))fn(&p, "seeDeref"))(CONTEXT, &cw) == 5 && cw.a == 5);
+    REQUIRE(((int64_t(*)(void *, CW *))fn(&p, "lookDeref"))(CONTEXT, &cw) == 999 && cw.a == 999);
+    cw.a = 5;
     REQUIRE(((int64_t(*)(void *, CW *))fn(&p, "seeParam"))(CONTEXT, &cw) == 999 && cw.a == 999);
     release_program(&p);
     return true;

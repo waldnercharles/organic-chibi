@@ -115,6 +115,7 @@ typedef struct
     bool passes_memory;
     bool failed;
     bool indirect;
+    u8 writes;
     u32 fixed_ops;
 } IrFunc;
 

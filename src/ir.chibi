@@ -62,6 +62,12 @@ struct IrCode {
 const SLOT_FN := 0x7F4E000000000000
 const SLOT_C := 0x100000000
 
+enum Writes: u8 {
+    unknown,
+    none,
+    some,
+}
+
 struct IrFunc {
     decl: u32,
     nparams: u32,
@@ -82,6 +88,7 @@ struct IrFunc {
     passes_memory: bool,
     failed: bool,
     indirect: bool,
+    writes: Writes,
     fixed_ops: u32,
 }
 
@@ -98,9 +105,48 @@ struct Ir {
     objects: [..]u32,
 }
 
-fn original_may_change(code: *IrCode, fn_: *IrFunc, x: u32) -> bool {
+fn is_own_place(ops: @soa []IrOp, i: u32) -> bool {
+    x := ops[i].a
+    while x & IR_CONST == 0 and ops[x].kind in .{.field, .index} {
+        x = ops[x].a
+    }
+    return x & IR_CONST == 0 and ops[x].kind == .addr
+}
+
+fn only_reads(c: *Checker, decl: u32, depth: u32) -> bool {
+    f := c.decls[decl].func
+    if f == 0 or depth == MOST_CALL_DEPTH {
+        return false
+    }
+    fn_ := &c.ir.funcs[f - 1]
+    if fn_.writes != .unknown {
+        return fn_.writes == .none
+    }
+
+    fn_.writes = .some
+    if fn_.count > MOST_CALLED_OPS {
+        return false
+    }
+    ops := c.ir.code.ops[fn_.first..fn_.first + fn_.count]
+    for i in 0..fn_.count {
+        kind := ops[i].kind
+        if kind < .call or kind == .store or kind in .prefetch..=.assume {
+            continue
+        }
+        reads := if kind == .call then only_reads(c, ops[i].a, depth + 1) else if kind == .call_c then is_c_math(c, ops[i].a) else kind in .store_at..=.zero and is_own_place(ops, i)
+        if !reads {
+            return false
+        }
+    }
+    fn_.writes = .none
+    return true
+}
+
+fn original_may_change(c: *Checker, fn_: *IrFunc, x: u32, callee: u32) -> bool {
+    code := &c.ir.code
     root := code.ops[fn_.first + x].b
-    return root > DATA_ROOT or root < DATA_ROOT and code.slots[fn_.first_slot + root].weight == WEIGHT_ADDRESSED
+    exposed := root > DATA_ROOT or root < DATA_ROOT and code.slots[fn_.first_slot + root].weight == WEIGHT_ADDRESSED
+    return exposed and !only_reads(c, callee, 0)
 }
 
 fn slot_fn(word: u64) -> u32 {

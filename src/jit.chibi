@@ -141,6 +141,7 @@ struct Emit {
     line: u32,
     row_offset: u32,
     features: u32,
+    callee: u32,
 }
 
 struct Cfa {

@@ -9,6 +9,9 @@ const BLANK_LINES := 8
 const SMALL_STRUCT := 128
 const SHORT_TEXT := 16
 
+const RARELY := 1
+const USUALLY := 2
+
 const CALLS_UNREAD := 0
 const CALLS_OPEN := 1
 const CALLS_READ := 2
@@ -119,7 +122,7 @@ const c_source_runtime_texts: [10]?[*]u8 = .[
 ]
 
 fn write_c_prelude(out: *Writer) {
-    write(out, "#include <stdint.h>\n\n#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#elif defined(__GNUC__)\n#pragma GCC optimize (\"vect-cost-model=dynamic\", \"no-trapping-math\", \"fp-contract=off\")\n#endif\n\n#ifndef CHIBI_FN\n#define CHIBI_FN static\n#endif\n\n#define CHIBI_STRING(x) #x\n#define CHIBI_EXPAND(x) CHIBI_STRING(x)\n#define CHIBI_SYMBOL(name) __asm__(CHIBI_EXPAND(__USER_LABEL_PREFIX__) name)\n\n#if defined(__has_attribute)\n#if __has_attribute(nonstring)\n#define CHIBI_NONSTRING __attribute__((nonstring))\n#endif\n#endif\n#ifndef CHIBI_NONSTRING\n#define CHIBI_NONSTRING\n#endif\n#ifdef __clang__\n#define CHIBI_INDIRECT __attribute__((no_sanitize(\"function\")))\n#else\n#define CHIBI_INDIRECT\n#endif\n#define CHIBI_COPY(type, name, from) type name##_; __builtin_memcpy(&name##_, from, sizeof name##_); const type *name = &name##_\n#define CHIBI_LEND(type, name, from) const type *name = (const void *)(from)\n#ifdef __clang__\n#define CHIBI_LEND_SMALL CHIBI_COPY\n#define CHIBI_LENT(type, name) const type name[static restrict 1]\n#else\n#define CHIBI_LEND_SMALL CHIBI_LEND\n#define CHIBI_LENT(type, name) const type *restrict name\n#endif\n#if defined(__clang__) && __clang_major__ >= 17 && defined(__x86_64__)\n#define CHIBI_COLD __attribute__((noinline, cold, preserve_most, force_align_arg_pointer))\n#elif defined(__clang__) && __clang_major__ >= 17 && defined(__aarch64__)\n#define CHIBI_COLD __attribute__((noinline, cold, preserve_most))\n#else\n#define CHIBI_COLD __attribute__((noinline, cold))\n#endif\n\ntypedef struct\n{\n    uint8_t *ptr;\n    int64_t len;\n} chibi_slice;\n\ntypedef uint8_t chibi_u8x16 __attribute__((vector_size(16)));\ntypedef int8_t chibi_i8x16 __attribute__((vector_size(16)));\ntypedef uint16_t chibi_u16x8 __attribute__((vector_size(16)));\ntypedef int16_t chibi_i16x8 __attribute__((vector_size(16)));\ntypedef uint32_t chibi_u32x4 __attribute__((vector_size(16)));\ntypedef int32_t chibi_i32x4 __attribute__((vector_size(16)));\ntypedef uint64_t chibi_u64x2 __attribute__((vector_size(16)));\ntypedef int64_t chibi_i64x2 __attribute__((vector_size(16)));\ntypedef uint8_t chibi_u8x64 __attribute__((vector_size(64)));\ntypedef int8_t chibi_i8x64 __attribute__((vector_size(64)));\ntypedef uint16_t chibi_u16x32 __attribute__((vector_size(64)));\ntypedef int16_t chibi_i16x32 __attribute__((vector_size(64)));\ntypedef uint32_t chibi_u32x16 __attribute__((vector_size(64)));\ntypedef int32_t chibi_i32x16 __attribute__((vector_size(64)));\ntypedef uint64_t chibi_u64x8 __attribute__((vector_size(64)));\ntypedef int64_t chibi_i64x8 __attribute__((vector_size(64)));\n__extension__ typedef unsigned __int128 chibi_u128;\n__extension__ typedef __int128 chibi_i128;\n\n__attribute__((noreturn, cold)) void chibi_trap(int kind, const char *file, int line);\nextern void *chibi_context;\n")
+    write(out, "#include <stdint.h>\n\n#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#elif defined(__GNUC__)\n#pragma GCC optimize (\"vect-cost-model=dynamic\", \"no-trapping-math\", \"fp-contract=off\")\n#endif\n\n#ifndef CHIBI_FN\n#define CHIBI_FN static\n#endif\n\n#define CHIBI_STRING(x) #x\n#define CHIBI_EXPAND(x) CHIBI_STRING(x)\n#define CHIBI_SYMBOL(name) __asm__(CHIBI_EXPAND(__USER_LABEL_PREFIX__) name)\n\n#if defined(__has_attribute)\n#if __has_attribute(nonstring)\n#define CHIBI_NONSTRING __attribute__((nonstring))\n#endif\n#endif\n#ifndef CHIBI_NONSTRING\n#define CHIBI_NONSTRING\n#endif\n#ifdef __clang__\n#define CHIBI_INDIRECT __attribute__((no_sanitize(\"function\")))\n#else\n#define CHIBI_INDIRECT\n#endif\n#define CHIBI_COPY(type, name, from) type name##_; __builtin_memcpy(&name##_, from, sizeof name##_); const type *name = &name##_\n#define CHIBI_LEND(type, name, from) const type *name = (const void *)(from)\n#ifdef __clang__\n#define CHIBI_LEND_SMALL CHIBI_COPY\n#define CHIBI_LENT(type, name) const type name[static restrict 1]\n#else\n#define CHIBI_LEND_SMALL CHIBI_LEND\n#define CHIBI_LENT(type, name) const type *restrict name\n#endif\n#if defined(__clang__) && __clang_major__ >= 17 && defined(__x86_64__)\n#define CHIBI_COLD __attribute__((noinline, cold, preserve_most, force_align_arg_pointer))\n#elif defined(__clang__) && __clang_major__ >= 17 && defined(__aarch64__)\n#define CHIBI_COLD __attribute__((noinline, cold, preserve_most))\n#elif defined(__clang__)\n#define CHIBI_COLD __attribute__((noinline, cold))\n#else\n#define CHIBI_COLD __attribute__((noinline))\n#endif\n#ifdef __clang__\n#define CHIBI_COLD_TAKEN __attribute__((noinline, cold))\n#define CHIBI_EXPECT(x, value) x\n#else\n#define CHIBI_COLD_TAKEN __attribute__((noinline))\n#define CHIBI_EXPECT(x, value) __builtin_expect(x, value)\n#endif\n\ntypedef struct\n{\n    uint8_t *ptr;\n    int64_t len;\n} chibi_slice;\n\ntypedef uint8_t chibi_u8x16 __attribute__((vector_size(16)));\ntypedef int8_t chibi_i8x16 __attribute__((vector_size(16)));\ntypedef uint16_t chibi_u16x8 __attribute__((vector_size(16)));\ntypedef int16_t chibi_i16x8 __attribute__((vector_size(16)));\ntypedef uint32_t chibi_u32x4 __attribute__((vector_size(16)));\ntypedef int32_t chibi_i32x4 __attribute__((vector_size(16)));\ntypedef uint64_t chibi_u64x2 __attribute__((vector_size(16)));\ntypedef int64_t chibi_i64x2 __attribute__((vector_size(16)));\ntypedef uint8_t chibi_u8x64 __attribute__((vector_size(64)));\ntypedef int8_t chibi_i8x64 __attribute__((vector_size(64)));\ntypedef uint16_t chibi_u16x32 __attribute__((vector_size(64)));\ntypedef int16_t chibi_i16x32 __attribute__((vector_size(64)));\ntypedef uint32_t chibi_u32x16 __attribute__((vector_size(64)));\ntypedef int32_t chibi_i32x16 __attribute__((vector_size(64)));\ntypedef uint64_t chibi_u64x8 __attribute__((vector_size(64)));\ntypedef int64_t chibi_i64x8 __attribute__((vector_size(64)));\n__extension__ typedef unsigned __int128 chibi_u128;\n__extension__ typedef __int128 chibi_i128;\n\n__attribute__((noreturn, cold)) void chibi_trap(int kind, const char *file, int line);\nextern void *chibi_context;\n")
 }
 
 export fn c_source_prelude(file: *u8) {
@@ -841,7 +844,7 @@ fn put_param(s: *Source, type: TypeId, tag: u8, id: u32) {
 fn put_signature(s: *Source, fn_: *IrFunc) {
     c := s.c
     flags := c.decls[fn_.decl].flags
-    write(s.out, if flags.inline_always and !s.inline_loops[c.decls[fn_.decl].func - 1] then "CHIBI_FN __attribute__((always_inline)) " else if flags.inline_never then "CHIBI_FN __attribute__((noinline)) " else if flags.cold and s.reach.taken[c.decls[fn_.decl].func - 1] then "CHIBI_FN __attribute__((noinline, cold)) " else if flags.cold then "CHIBI_FN CHIBI_COLD " else "CHIBI_FN ")
+    write(s.out, if flags.inline_always and !s.inline_loops[c.decls[fn_.decl].func - 1] then "CHIBI_FN __attribute__((always_inline)) " else if flags.inline_never then "CHIBI_FN __attribute__((noinline)) " else if flags.cold and s.reach.taken[c.decls[fn_.decl].func - 1] then "CHIBI_FN CHIBI_COLD_TAKEN " else if flags.cold then "CHIBI_FN CHIBI_COLD " else "CHIBI_FN ")
     if fn_.indirect {
         write(s.out, "CHIBI_INDIRECT ")
     }
@@ -1033,6 +1036,12 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
     return n
 }
 
+fn mark_cold_call(s: *Source, open: u32, last: u32) {
+    if s.code.ops[s.fn.first + open].kind == .if {
+        s.opens[open] |= if last == open then RARELY else USUALLY
+    }
+}
+
 @noinline fn find_ends(s: *Source) {
     fn_ := s.fn
     ops := s.code.ops[fn_.first..fn_.first + fn_.count]
@@ -1075,8 +1084,14 @@ fn invalidate(s: *Source, npending: u32, slot: u32) -> u32 {
         }
 
         switch kind {
+            .call => {
+                if depth != 0 and s.c.decls[ops[i].a].flags.cold {
+                    mark_cold_call(s, s.stack[depth - 1], s.last[depth - 1])
+                }
+            }
             .block, .loop, .if, .switch => {
                 s.labels[i] = u8(kind == .loop)
+                s.opens[i] = 0
                 s.stack[depth] = i
                 s.last[depth] = i
                 depth += 1
@@ -1392,7 +1407,7 @@ fn put_splat(s: *Source, i: u32, type: TypeId, a: u32) {
     end_statement(s)
 }
 
-fn put_objects(s: *Source, params: [*]u32, args: [*]u32, to_c: bool) {
+fn put_objects(s: *Source, params: [*]u32, args: [*]u32, callee: u32, to_c: bool) {
     c := s.c
     o: u32 = 1
     for p in 1..=params[0] {
@@ -1402,7 +1417,7 @@ fn put_objects(s: *Source, params: [*]u32, args: [*]u32, to_c: bool) {
                 put_line(s, "%O a%u;", u64(t), u64(o))
                 put_line(s, "__builtin_memcpy(&a%u, %o, sizeof a%u);", u64(o), u64(args[o]), u64(o))
             } else {
-                pass: [*]u8 = if original_may_change(s.code, s.fn, args[o]) then "CHIBI_COPY(%O, a%u, %o);" else if check_type_size(c, t) <= SMALL_STRUCT then "CHIBI_LEND_SMALL(%O, a%u, %o);" else "CHIBI_LEND(%O, a%u, %o);"
+                pass: [*]u8 = if original_may_change(c, s.fn, args[o], callee) then "CHIBI_COPY(%O, a%u, %o);" else if check_type_size(c, t) <= SMALL_STRUCT then "CHIBI_LEND_SMALL(%O, a%u, %o);" else "CHIBI_LEND(%O, a%u, %o);"
                 put_line(s, pass, u64(t), u64(o), u64(args[o]))
             }
         }
@@ -1429,7 +1444,7 @@ fn put_call(s: *Source, i: u32, kind: IrKind, type: TypeId, callee: u32, list: [
         s.depth += 1
     }
     if objects {
-        put_objects(s, params, list, c.types[fn_].arg1 & FN_C_CALL != 0)
+        put_objects(s, params, list, if kind == .call then callee else 0, c.types[fn_].arg1 & FN_C_CALL != 0)
     }
 
     start_statement(s)
@@ -1814,7 +1829,7 @@ fn put_instruction(s: *Source, i: u32) {
                 s.depth += 1
                 return
             }
-            put_line(s, "if (%o) {", u64(a))
+            put_line(s, if s.opens[i] == RARELY then "if (CHIBI_EXPECT(%o, 0)) {" else if s.opens[i] == USUALLY then "if (CHIBI_EXPECT(%o, 1)) {" else "if (%o) {", u64(a))
             s.depth += 1
         }
         .else => {
