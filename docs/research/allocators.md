@@ -1,6 +1,6 @@
 # Allocators and the context
 
-Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30.
+Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, and section 9 the addresses in constants that allocators need.
 
 **Decided 2026-12-29 (owner): A, A and C.** "Agreed on all counts, except, I'd want 2c to be C. The user should have full control over what is in the context." So an array keeps a pointer to its allocator, an assignment to `context.allocator` lasts to the end of its block, and a program adds fields of its own to the context. The text below is the sheet as the owner read it, with Claude's recommendation of A for the third question.
 
@@ -275,3 +275,67 @@ So a context may hold a few dozen numbers and pointers, and a large table belong
 - A slice of an array in the context, `context.items[0..2] = 5`, can't be assigned. Copy the array to a local, change it and assign it back.
 
 **Where the form comes from.** Jai adds single fields with [`#add_context name := value`](https://github.com/Ivo-Balbaert/The_Way_to_Jai/blob/7cb2ea307ddb8594c84770c328462090093c5d43/book/25A_Context.md) and changes them with `push_context c { … }`. Odin has a [fixed list of fields](https://github.com/odin-lang/Odin/blob/74db646d3732928a0c15389a53e55ae153494d79/base/runtime/core.odin#L539-L551), with a pointer and a number for the program's use, and assignments that last to the end of the block. chibi takes the fields from Jai and the assignments from Odin. The error for a change without effect is chibi's own.
+
+## 9. Addresses in constants
+
+Built 2026-12-30, as the first part of the allocators, because the context starts with the address of one. The rules are Claude's choice, for the owner to change. It is as useful to a program's own tables:
+
+```chibi
+struct Enemy { name: string, hp: int }
+struct Wave { delay: f32, enemies: []Enemy }
+struct Move { name: string, next: ?*Move, frames: []int }
+
+const FIRST := Enemy.[ .{ "bat", 3 }, .{ "bat", 3 }, .{ "ogre", 20 } ]
+const WAVES := Wave.[
+    .{ 0, FIRST[0..2] },
+    .{ 5, FIRST[0..] },
+    .{ 9, .[ .{ "dragon", 200 } ] },
+]
+
+const LAND: Move = .{ "land", nil, .[ 7, 8, 9 ] }
+const JUMP: Move = .{ "jump", &LAND, .[ 4, 5, 6 ] }
+
+fn primes(most: int) -> []int {
+    found: [..]int
+    for x in 2..most {
+        prime := true
+        for p in found {
+            prime = prime and x % p != 0
+        }
+        if prime {
+            found.push(x)
+        }
+    }
+    return found[0..]
+}
+
+const PRIMES := primes(50)
+```
+
+Two waves are slices of `FIRST`, and the third has an array of its own. `JUMP` leads to `LAND`. `PRIMES` is what the function left in its list. All of it lies in read-only memory, and nothing is copied or allocated when the program starts. Until this step, chibi refused all of these constants but `FIRST`.
+
+**What a constant can hold.** A pointer, a `[*]T`, a `cstring`, a slice or a function, alone, as an optional, or anywhere in structs and arrays. The starting value of a global, the default of a field or a parameter and a `$` value can hold the same. A compile-time function may return a pointer, a slice or a `?int` by itself. A field read through a constant pointer is a constant too: with `const MOVE := &JUMP`, `MOVE.name` needs no load, and a call of a function that `JUMP` holds is a direct call.
+
+**Writing.** Constants stay read-only, as decided on 2026-12-15. `JUMP.frames[0] = 1` and `FIRST[0..1] = …` are errors. A write through a pointer that the compiler can't follow stops `chibi run` with the line, and crashes a built program.
+
+**How a result is kept.** Compile-time code runs in memory of the compiler, so everything a result leads to is copied into the program's data, and its addresses are replaced. chibi goes by types. It walks the type of the result, follows each pointer and slice, and keeps the whole block it finds there, each block once, so shared parts and circles stay what they were. Memory that was allocated as bytes gets its type from the casts that the code made on it, `bitcast(*Node, p)`. A constant list of 300,000 nodes takes `chibi run` 0.18 s, computing it included.
+
+My first version looked at the numbers in memory instead and took each one that matched an address for a pointer. The compiler's memory began at `1 << 45`, so a computed table that held the number `1 << 45` came out wrong. That version never left my machine.
+
+**Errors.**
+
+- An address kept as a number, as in `const N := bitcast(u64, &FIRST)`: "this value holds an address as a number, and addresses aren't known until the program runs; keep the pointer or the function itself". Until now chibi took the address in the compiler's memory, which worked in `chibi run` and crashed the built program. Bytes that may hold an address, as in [stored-functions.md](stored-functions.md), are declared as `union Word { n: u64, p: ?*u8 }`.
+- A slice of a local array that ends with its function, `return found[0..n]` with `found: [64]int`: "this value points at memory that compile-time code doesn't keep, such as a local of a function that has returned; allocate that memory, or return the value itself". The same line is a mistake at run time too. A value block may point at its own locals, `$blk: { xs: [16]int; …; break blk xs[0..] }`.
+- `const Z := try load(0)`: "`try` can't leave a compile-time value; handle the error with `catch`". It had compiled without an error, and every statement that used `Z` disappeared.
+
+**What it costs.** Compiling the compiler takes 0.3% more instructions.
+
+**What stays open.**
+
+- The address of a global can't be a constant yet: "`speed` gets its value when the program runs, so compile-time code can't use it". It comes with this step, since a program will want to choose what the context starts with.
+- Two constants can't point at each other: "`IDLE` depends on itself through `WALK`". One compile-time function can build both and return them in one struct.
+- In an imported file, `xs: []int = .[ 1, 2, 3 ]` points at constant data, so `xs[0] = 5` stops the program. In the file you run, the same line makes elements that can be changed.
+- When a function's local has ended, its address kept as a number isn't recognized.
+- Compile-time code that frees C's memory twice can crash the compiler, as it would crash a program.
+
+**Found on the way.** Fuzzing with about two million changed programs, and 294,000 programs that apply every operator to every kind of constant, also found faults of the released compiler, all fixed: a constant struct lost the strings in its optional structs; a computed result was cut short when a pointer to one of its fields came first; and the compiler crashed on a function whose paths return `0` and an array, on `const $("f", i) := fn(x: int) => …`, on a packed struct that contains itself, and on a few others.

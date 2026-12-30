@@ -26,11 +26,6 @@ fn object_end(ir: *Ir, k: u32) -> u32 {
     return if k + 1 < u32(ir.objects.len) then ir.objects[k + 1] else u32(ir.data.len)
 }
 
-fn object_align(start: u32) -> u32 {
-    low := start & (0 -% start)
-    return if low == 0 or low > 64 then 64 else low
-}
-
 fn mark_func(c: *Checker, r: *Reach, decl: u32) {
     f := c.decls[decl].func
     if f != 0 and !r.funcs[f - 1] {
@@ -214,8 +209,7 @@ fn move_objects(c: *Checker, r: *Reach) {
             r.moved.push_reserved(NO_SLOT)
             continue
         }
-        align := object_align(start)
-        at = (at + align - 1) & ~(align - 1)
+        at += (start -% at) & 15
         r.moved.push_reserved(at)
         at += object_end(ir, u32(k)) - start
     }

@@ -699,6 +699,7 @@ typedef struct
     u32 outer_names;
     u32 lent;
     bool noted;
+    bool evaluated;
     u32 shadows;
     u32 context;
 } Body;

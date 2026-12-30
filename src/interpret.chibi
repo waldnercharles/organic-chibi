@@ -5,7 +5,7 @@ import "std/meta"
 const EVAL_NONE := 0xFFFFFFFF
 const EVAL_STEPS := 100000000
 const EVAL_DEPTH := 1000
-const EVAL_BASE := 0x200000000000
+const EVAL_BASE := 0x35A71C4B0000
 const EVAL_DATA := 1 << 28
 const EVAL_SIZE := 1 << 32
 const EVAL_ACCESS := 100
@@ -81,6 +81,31 @@ struct EvalAlloc {
     kept: u64,
     live: bool,
     decl: u32,
+    casts: u32,
+}
+
+struct EvalCast {
+    at: u64,
+    type: TypeId,
+    many: bool,
+    next: u32,
+}
+
+struct EvalItems {
+    at: u64,
+    count: u64,
+    type: TypeId,
+    cast: bool,
+}
+
+struct EvalBlock {
+    alloc: u32,
+    marks: u32,
+}
+
+struct EvalWord {
+    block: u32,
+    at: u32,
 }
 
 struct EvalSymbol {
@@ -129,6 +154,19 @@ struct Evaluator {
     keep_token: u32,
     token: u32,
     context: u64,
+    frame: u64,
+    casts: [..]EvalCast,
+    cast_index: HashIndex,
+    marked_at: u64,
+    marked: u32,
+    marks_at: u32,
+    cast: bool,
+    refused: bool,
+    items: [..]EvalItems,
+    item_index: HashIndex,
+    blocks: [..]EvalBlock,
+    marks: [..]u64,
+    clears: [..]EvalWord,
 }
 
 const EVAL_SIGNALS := i32.[SIGINT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGTERM]
@@ -468,6 +506,21 @@ fn eval_wide_step(c: *Checker, f: *EvalFunc, op: IrOp) -> bool {
     return op.kind in .add..=.bitcast and (eval_wide_operand(c, f, op.a) or op.kind in .{.shl, .shr} and eval_wide_operand(c, f, op.b))
 }
 
+fn eval_slot_size(c: *Checker, type: TypeId) -> u64 {
+    if is_aggregate(c, type) {
+        return (check_type_size(c, type) + 8) & ~u64(7)
+    }
+    return if c.types[type].kind == TYPE_VECTOR or check_is_int128(type) then (check_type_size(c, type) + 7) & ~u64(7) else 8
+}
+
+fn eval_notes_cast(c: *Checker, f: *EvalFunc, type: TypeId) -> bool {
+    pointer := present_type(c, type)
+    if !is_pointer(c, pointer) or c.decls[f.decl].flags.runtime {
+        return false
+    }
+    return c.types[c.types[pointer].arg0].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL, TYPE_SLICE, TYPE_ARRAY, TYPE_STRUCT, TYPE_FN}
+}
+
 fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
     code := f.code
     n := f.count + 1
@@ -502,6 +555,8 @@ fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
             context = op.a
         } else if kind in .{.call, .call_value} {
             ends[i] = context
+        } else if kind == .bitcast and eval_notes_cast(c, f, op.type) {
+            ends[i] = u32(present_type(c, op.type))
         } else if kind == .end {
             depth -= 1
             open := opens[depth]
@@ -520,11 +575,8 @@ fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
     offsets := bitcast([*]u32, malloc(u64(f.nslots + 1) * sizeof(u32))!!)
     size: u64 = 0
     for s in 0..f.nslots {
-        type := code.slots[f.first_slot + s].type
-        kind := c.types[type].kind
-        bytes := if kind in .{TYPE_ARRAY, TYPE_STRUCT, TYPE_VECTOR} or check_is_int128(type) then check_type_size(c, type) else 8
         offsets[s] = u32(size)
-        size += (bytes + 7) & ~u64(7)
+        size += eval_slot_size(c, code.slots[f.first_slot + s].type)
     }
     m := bitcast(*EvalMaps, malloc(sizeof(EvalMaps))!!)
     m.* = EvalMaps.{ .ends = ends, .elses = elses, .offsets = offsets, .wide = wide, .types = types, .frame = u32(size), .nwide = nwide }
@@ -678,12 +730,29 @@ fn eval_arith(kind: IrKind, x: u64, y: u64, t: EvalTy, out: *u64) -> u32 {
     return if eval_fits(w, t) then 0 else u32(TRAP_OVERFLOW)
 }
 
+@noinline fn eval_note_cast(e: *Evaluator, at: u64, pointer: TypeId) {
+    c := e.c
+    if at -% (bitcast(u64, e.memory) + EVAL_DATA + c.eval_heap) >= EVAL_SIZE {
+        return
+    }
+    type := TypeId(c.types[pointer].arg0)
+    many := c.types[pointer].kind == TYPE_MANY
+    hash := member_hash(at) ^ member_hash(u64(pointer))
+    if e.cast_index.find_id(hash, fn(id) => e.casts[id - 1].at == at and e.casts[id - 1].type == type and e.casts[id - 1].many == many) != 0 {
+        return
+    }
+
+    k := eval_heap_block(e, at, 0)
+    if k != EVAL_NONE {
+        e.casts.push(EvalCast.{ .at = at, .type = type, .many = many, .next = e.allocs[k].casts })
+        e.allocs[k].casts = u32(e.casts.len)
+        e.cast_index.add_id(hash, e.allocs[k].casts)
+    }
+}
+
 fn eval_malloc(e: *Evaluator, n: u64) -> u64 {
     c := e.c
-    size := (n + 15) & ~u64(15)
-    if n == 0 {
-        size = 16
-    }
+    size := (n + 16) & ~u64(15)
     if size < n or size > c.eval_heap or c.eval_heap - size < e.top {
         return 0
     }
@@ -838,19 +907,36 @@ fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
     return c.types[type].kind in .{TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_ENUM, TYPE_PACKED, TYPE_POINTER, TYPE_MANY, TYPE_FN} and !check_is_int128(type) or is_nilable(c, type)
 }
 
-fn eval_holds_pointer(c: *Checker, type_in: TypeId, only_c_fns: bool) -> bool {
+enum EvalHeld: u8 {
+    c_fns,
+    addresses,
+    words,
+}
+
+fn eval_stores_words(c: *Checker, type: TypeId) -> bool {
+    item := if is_array(c, type) then TypeId(c.types[type].arg0) else type
+    return is_int(c, item) and check_type_size(c, item) in .{1, 8} and check_type_size(c, type) >= 8
+}
+
+fn eval_holds(c: *Checker, type_in: TypeId, held: EvalHeld) -> bool {
     type := type_in
     while is_array(c, type) {
+        if held == .words and eval_stores_words(c, type) {
+            return true
+        }
         type = TypeId(c.types[type].arg0)
     }
     if !is_struct(c, type) {
-        return is_c_fn(c, fn_part(c, type)) or !only_c_fns and (c.types[type].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_FN} or is_nilable(c, type))
+        if held == .c_fns {
+            return is_c_fn(c, fn_part(c, type))
+        }
+        return c.types[type].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE, TYPE_FN} or is_nilable(c, type) or held == .words and eval_stores_words(c, type)
     }
 
     decl := c.types[type].arg0
     first := c.decls[decl].members
     for k in first..first + c.decls[decl].member_count {
-        if eval_holds_pointer(c, c.members[k].type, only_c_fns) {
+        if eval_holds(c, c.members[k].type, held) {
             return true
         }
     }
@@ -953,7 +1039,7 @@ fn on_c_exit() {
     for k in 0..n {
         at := list[1 + k]
         type := if k < params[0] then TypeId(params[1 + k]) else eval_operand_type(f, at)
-        if !eval_c_scalar(c, type) or is_pointer(c, type) and eval_holds_pointer(c, TypeId(c.types[type].arg0), true) {
+        if !eval_c_scalar(c, type) or is_pointer(c, type) and eval_holds(c, TypeId(c.types[type].arg0), .c_fns) {
             return EVAL_C_SIGNATURE
         }
         v := eval_operand(f, vals, at)
@@ -1006,6 +1092,17 @@ fn on_c_exit() {
     return 0
 }
 
+@cold fn eval_foreign_failure(e: *Evaluator, decl: u32, k: u32, x: [3]u64) -> u32 {
+    if !(k in 4..=7) or x[2] == 0 {
+        return 0
+    }
+    n := x[2]
+    owned := e.c.decls[decl].flags.runtime
+    to := eval_foreign(e, x[0], n) or (if k == 7 then eval_valid(e, x[0], n) else eval_writable(e, x[0], n))
+    from := k == 6 or eval_foreign(e, x[1], n) or eval_valid(e, x[1], n)
+    return if to and from and !owned then 0 else if k == 7 then EVAL_ACCESS else eval_unwritable(e, x[0], n)
+}
+
 @noinline fn eval_call_c(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, a: u32, b: u32, out: *u64) -> u32 {
     c := e.c
     k := eval_c_name(c, a)
@@ -1020,6 +1117,10 @@ fn on_c_exit() {
     x: [3]u64 = .[0, 0, 0]
     for j in 0..n {
         x[j] = eval_operand(f, vals, list[1 + j])
+    }
+    if k > 1 and (eval_foreign(e, x[0], 1) or k in .{4, 5, 7} and eval_foreign(e, x[1], 1)) {
+        fail := eval_foreign_failure(e, a, k, x)
+        return if fail != 0 then fail else eval_call_real(e, f, vals, c.decls[a].type, a, 0, b, out)
     }
 
     v: u64 = 0
@@ -1046,8 +1147,6 @@ fn on_c_exit() {
                 if v == 0 {
                     return EVAL_MEMORY
                 }
-            } else if eval_foreign(e, x[0], 1) {
-                v = bitcast(u64, realloc(bitcast(?[*]u8, x[0]), x[1]))
             } else {
                 old := eval_block(e, x[0])
                 if old == EVAL_NONE {
@@ -1062,9 +1161,7 @@ fn on_c_exit() {
             }
         }
         3 => {
-            if eval_foreign(e, x[0], 1) {
-                free(bitcast(?[*]u8, x[0]))
-            } else if x[0] != 0 {
+            if x[0] != 0 {
                 old := eval_block(e, x[0])
                 if old == EVAL_NONE {
                     return EVAL_ACCESS
@@ -1073,22 +1170,21 @@ fn on_c_exit() {
             }
         }
         4, 5 => {
-            checked := c.decls[a].flags.runtime
-            if x[2] != 0 and (!eval_writable(e, x[0], x[2]) and (checked or !eval_foreign(e, x[0], x[2])) or !eval_valid(e, x[1], x[2]) and (checked or !eval_foreign(e, x[1], x[2]))) {
+            if x[2] != 0 and (!eval_writable(e, x[0], x[2]) or !eval_valid(e, x[1], x[2])) {
                 return eval_unwritable(e, x[0], x[2])
             }
             eval_move(x[0], x[1], x[2])
             v = x[0]
         }
         6 => {
-            if x[2] != 0 and !eval_writable(e, x[0], x[2]) and !eval_foreign(e, x[0], x[2]) {
+            if x[2] != 0 and !eval_writable(e, x[0], x[2]) {
                 return eval_unwritable(e, x[0], x[2])
             }
             bitcast([*]u8, x[0])[0:x[2]] = u8(x[1] & 255)
             v = x[0]
         }
         7 => {
-            if x[2] != 0 and (!eval_valid(e, x[0], x[2]) and !eval_foreign(e, x[0], x[2]) or !eval_valid(e, x[1], x[2]) and !eval_foreign(e, x[1], x[2])) {
+            if x[2] != 0 and (!eval_valid(e, x[0], x[2]) or !eval_valid(e, x[1], x[2])) {
                 return EVAL_ACCESS
             }
             p := bitcast([*]u8, x[0])
@@ -1103,24 +1199,20 @@ fn on_c_exit() {
             v = eval_canon(bitcast(u64, r), eval_ty(c, type))
         }
         _ => {
-            if eval_foreign(e, x[0], 1) {
-                v = strlen(bitcast(?[*]u8, x[0]))
-            } else {
-                limit := eval_extent(e, x[0])
-                if limit == 0 {
-                    return EVAL_ACCESS
+            limit := eval_extent(e, x[0])
+            if limit == 0 {
+                return EVAL_ACCESS
+            }
+            p := bitcast([*]u8, x[0])
+            v = EVAL_NONE
+            for j in 0..limit {
+                if p[j] == 0 {
+                    v = j
+                    break
                 }
-                p := bitcast([*]u8, x[0])
-                v = EVAL_NONE
-                for j in 0..limit {
-                    if p[j] == 0 {
-                        v = j
-                        break
-                    }
-                }
-                if v == EVAL_NONE {
-                    return EVAL_ACCESS
-                }
+            }
+            if v == EVAL_NONE {
+                return EVAL_ACCESS
             }
         }
     }
@@ -1269,11 +1361,19 @@ fn eval_c_callable(c: *Checker, fn_: TypeId) -> bool {
 
 fn eval_release(e: *Evaluator) {
     e.c.eval_heap = e.heap
+    e.c.eval_used = e.base
     e.allocs.free()
     e.c_globals.free()
     e.global_index.free_ids()
     e.symbols.free()
     e.symbol_index.free_ids()
+    e.casts.free()
+    e.cast_index.free_ids()
+    e.items.free()
+    e.item_index.free_ids()
+    e.blocks.free()
+    e.marks.free()
+    e.clears.free()
 }
 
 fn eval_push_entry(c: *Checker, node: u32, value: Operand) -> u32 {
@@ -2505,6 +2605,9 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
             .bitcast => {
                 s := eval_operand(f, vals, a)
                 v = eval_canon(if t.bits >= 64 then s else s & (u64(1) << t.bits) - 1, t)
+                if m.ends[i] != EVAL_NONE {
+                    eval_note_cast(e, v, TypeId(m.ends[i]))
+                }
             }
             .check_align => {
                 v = eval_operand(f, vals, a)
@@ -2702,7 +2805,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
 fn eval_start(e: *Evaluator, c: *Checker, token: u32) -> bool {
     memory := eval_map_memory()
     if !memory {
-        e.* = Evaluator.{ .c = c, .failure = EVAL_MEMORY, .fail_at = EVAL_NONE, .heap = c.eval_heap, .token = token }
+        e.* = Evaluator.{ .c = c, .base = c.eval_used, .failure = EVAL_MEMORY, .fail_at = EVAL_NONE, .heap = c.eval_heap, .token = token }
         return false
     }
 
@@ -2733,7 +2836,6 @@ fn eval_stop(e: *Evaluator) {
     if e.nmaps != 0 {
         free(bitcast(?[*]u8, e.maps))
     }
-    c.eval_used = e.base
 }
 
 fn eval_open_body(c: *Checker, e: *Evaluator, token: u32, result: [*]u64) -> u32 {
@@ -2756,122 +2858,377 @@ fn eval_open_body(c: *Checker, e: *Evaluator, token: u32, result: [*]u64) -> u32
     }
     m := eval_maps(c, &f)
     none: [1]u64 = .[0]
+    frame := (e.top + 15) & ~u64(15)
     failure := eval_run(e, &f, m, none[0..].ptr, result)
+    if failure == 0 {
+        e.frame = bitcast(u64, e.memory) + EVAL_DATA + frame
+        c.eval_used = frame + u64(m.frame)
+    }
     eval_free_maps(m)
     eval_stop(e)
     return failure
 }
 
-fn eval_keep_block(e: *Evaluator, k: u32, elem: TypeId) -> u64 {
+@cold fn eval_add_locals(e: *Evaluator) {
     c := e.c
-    if e.allocs[k].kept != 0 {
-        return e.allocs[k].kept - 1
+    slots := c.body.code.slots[c.body.first_slot..]
+    at := e.frame
+    for s in slots {
+        at += eval_slot_size(c, s.type)
     }
-    size := e.allocs[k].size
-    from := c.ir.data.len
-    o := reserve_bytes(c, e.keep_file, e.keep_token, size, 16)
-    if o == NO_SLOT {
-        return NO_DATA
+
+    e.frame = 0
+    for k in 1..=slots.len {
+        s := slots[slots.len - k]
+        at -= eval_slot_size(c, s.type)
+        e.casts.push(EvalCast.{ .at = at, .type = s.type })
+        e.allocs.push(EvalAlloc.{ .at = at, .size = check_type_size(c, s.type), .live = true, .casts = u32(e.casts.len) })
     }
-    c.ir.data[from..o] = 0
-    e.allocs[k].kept = u64(o) + 1
-    if size != 0 {
-        c.ir.data[o:size] = bitcast([*]u8, e.allocs[k].at)[0:size]
-    }
-    if elem != .none and eval_holds_pointer(c, elem, false) {
-        step := check_type_size(c, elem)
-        for j in 0..size / step {
-            if !eval_keep(e, elem, u64(o) + j * step) {
-                return NO_DATA
-            }
-        }
-    }
-    return u64(o)
 }
 
-fn eval_keep_word(e: *Evaluator, at: u64, n: u64, elem: TypeId) -> bool {
+fn eval_mark_items(e: *Evaluator, at: u64, type: TypeId, count: u64, cast: bool) {
+    if count == 0 or eval_in_data(e, at, 0) or !eval_holds(e.c, type, .words) or at & u64(check_type_align(e.c, type) - 1) != 0 {
+        return
+    }
+    hash := member_hash(at) ^ member_hash(count << 32 | u64(type)) ^ u64(cast)
+    same := EvalItems.{ at, count, type, cast }
+    if e.item_index.find_id(hash, fn(id) {
+        x := e.items[id - 1]
+        return x.at == same.at and x.count == same.count and x.type == same.type and x.cast == same.cast
+    }) == 0 {
+        e.items.push(same)
+        e.item_index.add_id(hash, u32(e.items.len))
+    }
+}
+
+fn eval_mark_casts(e: *Evaluator, block: EvalAlloc) {
     c := e.c
-    p := mem.unaligned_load(u64, c.ir.data.ptr + at)
-    if p == 0 {
+    id := block.casts
+    while id != 0 {
+        x := e.casts[id - 1]
+        size := if has_layout(c, x.type) then check_type_size(c, x.type) else 0
+        count := if size != 0 then (block.size - (x.at - block.at)) / size else 0
+        eval_mark_items(e, x.at, x.type, if x.many then count else min(count, 1), true)
+        id = x.next
+    }
+}
+
+fn eval_mark_count(size: u64) -> int {
+    return int((size + 511) / 512)
+}
+
+fn eval_mark(e: *Evaluator, p: u64, n: u64) -> bool {
+    if eval_in_data(e, p, n) {
         return true
     }
-    target := p - bitcast(u64, e.memory)
-    if !eval_in_data(e, p, n) {
-        k := eval_owned(e, p, n)
-        o := if k != EVAL_NONE then eval_keep_block(e, k, elem) else NO_DATA
-        if o == NO_DATA {
-            return false
-        }
-        target = o + (p - e.allocs[k].at)
+    if e.frame != 0 {
+        eval_add_locals(e)
     }
-    mem.unaligned_store(c.ir.data.ptr + at, target)
-    add_reloc(&c.ir.data_relocs, u32(at))
+    k := if e.allocs.len != 0 then eval_heap_block(e, p, n) else EVAL_NONE
+    if k == EVAL_NONE {
+        return false
+    }
+
+    block := e.allocs[k]
+    if block.decl != 0 {
+        report(e.c, e.keep_file, e.keep_token, .eval_global, u32(e.c.decls[block.decl].name))
+        e.refused = true
+        return false
+    }
+    if block.kept == 0 {
+        e.allocs[k].kept = u64(e.marks.len) + 1
+        e.marks.resize(e.marks.len + eval_mark_count(block.size))
+        e.blocks.push(EvalBlock.{ .alloc = k })
+        eval_mark_casts(e, block)
+    }
     return true
 }
 
-@cold fn eval_keep_growable(e: *Evaluator, type: TypeId, at: u64) -> bool {
+fn eval_mark_word(e: *Evaluator, at: u64) {
+    word := (at - e.marked_at) / 8
+    e.marks[u64(e.marks_at) + word / 64] |= u64(1) << u32(word & 63)
+}
+
+fn eval_clear_word(e: *Evaluator, at: u64) {
+    e.clears.push(EvalWord.{ e.marked, u32(at - e.marked_at) })
+}
+
+@cold fn eval_mark_growable(e: *Evaluator, type: TypeId, at: u64) -> bool {
     c := e.c
     decl := c.types[type].arg0
     first := c.decls[decl].members
     end := first + c.decls[decl].member_count
-    if mem.unaligned_load(u64, c.ir.data.ptr + at + check_field_offset(c, field_layout(c, decl, end - 2))) != 0 {
+    if e.cast and eval_owned(e, bitcast(*u64, at).*, 0) == EVAL_NONE {
+        return true
+    }
+    if bitcast(*u64, at + check_field_offset(c, field_layout(c, decl, end - 2))).* != 0 {
         report(c, e.keep_file, e.keep_token, .eval_growable, 0, u32(type))
         return false
     }
     for k in first..end {
-        mem.unaligned_store(c.ir.data.ptr + at + check_field_offset(c, field_layout(c, decl, k)), u64(0))
+        eval_clear_word(e, at + check_field_offset(c, field_layout(c, decl, k)))
     }
     return true
 }
 
-fn eval_keep(e: *Evaluator, type: TypeId, at: u64) -> bool {
+fn eval_names_fn(c: *Checker, word: u64) -> bool {
+    decl := slot_fn(word)
+    return decl != 0 and decl < u32(c.decls.len) and c.decls[decl].kind == DECL_FN
+}
+
+fn eval_is_address(e: *Evaluator, word: u64) -> bool {
+    c := e.c
+    at := word -% bitcast(u64, e.memory)
+    if at >= EVAL_SIZE {
+        return eval_names_fn(c, word)
+    }
+    return at <= c.eval_copied or at >= EVAL_DATA and (at - EVAL_DATA < c.eval_used or at - EVAL_DATA >= c.eval_heap)
+}
+
+fn eval_check_numbers(e: *Evaluator, at: u64, size: u64) {
+    if e.cast or e.refused or at & 7 != 0 {
+        return
+    }
+    words := bitcast([*]u64, at)[0:size / 8]
+    base := bitcast(u64, e.memory)
+    near: u64 = 0
+    for word in words {
+        near |= u64(word -% base < EVAL_SIZE) | u64(word >> 48 == SLOT_FN >> 48)
+    }
+    if near == 0 {
+        return
+    }
+
+    for word in words {
+        if eval_is_address(e, word) {
+            report(e.c, e.keep_file, e.keep_token, .eval_number)
+            e.refused = true
+            return
+        }
+    }
+}
+
+@cold fn eval_mark_union(e: *Evaluator, at: u64, size: u64) {
+    for k in 0..size / 8 {
+        word := bitcast(*u64, at + k * 8).*
+        if eval_names_fn(e.c, word) or word -% bitcast(u64, e.memory) < EVAL_SIZE and eval_mark(e, word, 0) {
+            eval_mark_word(e, at + k * 8)
+        }
+    }
+}
+
+fn eval_mark_slice(e: *Evaluator, elem: TypeId, at: u64) -> bool {
+    words := bitcast([*]u64, at)
+    p := words[0]
+    n := words[1]
+    if p == 0 and n == 0 {
+        return true
+    }
+    size := check_type_size(e.c, elem)
+    if (size == 0 or n <= EVAL_SIZE / size) and eval_mark(e, p, n * size) {
+        eval_mark_word(e, at)
+        eval_mark_items(e, p, elem, n, e.cast)
+        return true
+    }
+    if n == 0 and !e.cast {
+        eval_clear_word(e, at)
+    }
+    return n == 0 or e.cast
+}
+
+fn eval_mark_target(e: *Evaluator, pointer: TypeId, p: u64) {
+    c := e.c
+    type := TypeId(c.types[pointer].arg0)
+    size := if has_layout(c, type) then check_type_size(c, type) else 0
+    k := if size != 0 then eval_owned(e, p, size) else EVAL_NONE
+    if k == EVAL_NONE {
+        return
+    }
+    if c.types[pointer].kind == TYPE_POINTER {
+        eval_mark_items(e, p, type, 1, e.cast)
+        return
+    }
+    block := e.allocs[k]
+    first := block.at + (p - block.at) % size
+    eval_mark_items(e, first, type, (block.at + block.size - first) / size, true)
+}
+
+fn eval_mark_value(e: *Evaluator, type: TypeId, at: u64) -> bool {
     c := e.c
     t := &c.types
     if is_array(c, type) {
         elem := TypeId(t[type].arg0)
-        if !eval_holds_pointer(c, elem, false) {
+        if eval_stores_words(c, type) {
+            eval_check_numbers(e, at, check_type_size(c, type))
+            return true
+        }
+        if !eval_holds(c, elem, .words) {
             return true
         }
         size := check_type_size(c, elem)
         for k in 0..t[type].arg1 {
-            if !eval_keep(e, elem, at + k * size) {
+            if !eval_mark_value(e, elem, at + k * size) {
                 return false
             }
         }
         return true
     }
+    if is_struct(c, type) and c.decls[t[type].arg0].kind == DECL_UNION {
+        if eval_holds(c, type, .addresses) {
+            eval_mark_union(e, at, check_type_size(c, type))
+        }
+        return true
+    }
+    if is_growable(c, type) {
+        return eval_mark_growable(e, type, at)
+    }
     if is_struct(c, type) {
         decl := t[type].arg0
-        if c.decls[decl].flags.growable {
-            return eval_keep_growable(e, type, at)
-        }
-        if c.decls[decl].kind == DECL_UNION {
-            return !eval_holds_pointer(c, type, false)
-        }
         first := c.decls[decl].members
         for k in first..first + c.decls[decl].member_count {
-            if !eval_keep(e, c.members[k].type, at + check_field_offset(c, field_layout(c, decl, k))) {
+            if !eval_mark_value(e, c.members[k].type, at + check_field_offset(c, field_layout(c, decl, k))) {
                 return false
             }
         }
         return true
     }
     if is_slice(c, type) {
-        n := mem.unaligned_load(u64, c.ir.data.ptr + at + 8)
-        size := check_type_size(c, TypeId(t[type].arg0))
-        return (size == 0 or n <= EVAL_DATA / size) and eval_keep_word(e, at, n * size, TypeId(t[type].arg0))
+        return eval_mark_slice(e, TypeId(t[type].arg0), at)
     }
+    if eval_stores_words(c, type) {
+        eval_check_numbers(e, at, 8)
+        return true
+    }
+
     inner := if is_nilable(c, type) then TypeId(t[type].arg0) else type
-    if is_pointer(c, inner) {
-        return eval_keep_word(e, at, 0, TypeId(t[inner].arg0))
-    }
-    word := if t[inner].kind == TYPE_FN then mem.unaligned_load(u64, c.ir.data.ptr + at) else 0
+    points := is_pointer(c, inner)
+    word := if points or t[inner].kind == TYPE_FN then bitcast(*u64, at).* else 0
     if word == 0 {
         return true
     }
-    if slot_fn(word) == 0 {
+    if !(if points then eval_mark(e, word, 0) else eval_names_fn(c, word)) {
+        return e.cast
+    }
+    eval_mark_word(e, at)
+    if points {
+        eval_mark_target(e, inner, word)
+    }
+    return true
+}
+
+fn eval_mark_all(e: *Evaluator, type: TypeId, root: u64) -> bool {
+    c := e.c
+    e.marked = EVAL_NONE
+    e.marked_at = root
+    e.marks_at = 0
+    e.cast = false
+    e.refused = false
+    e.marks.resize(eval_mark_count(check_type_size(c, type)))
+    if !eval_mark_value(e, type, root) {
         return false
     }
-    add_reloc(&c.ir.data_relocs, u32(at))
-    return true
+
+    k := 0
+    while k < e.items.len {
+        items := e.items[k]
+        size := check_type_size(c, items.type)
+        e.marked = eval_find(e, items.at)
+        block := e.allocs[e.marked]
+        e.marked_at = block.at
+        e.marks_at = u32(block.kept - 1)
+        e.cast = items.cast
+        k += 1
+        if is_int(c, items.type) {
+            eval_check_numbers(e, items.at, items.count * size)
+            continue
+        }
+        for j in 0..items.count {
+            if !eval_mark_value(e, items.type, items.at + j * size) {
+                return false
+            }
+        }
+    }
+    return !e.refused
+}
+
+fn eval_copy(e: *Evaluator, from: u64, size: u64, align: u32) -> u32 {
+    data := &e.c.ir.data
+    start := data.len
+    at := reserve_bytes(e.c, e.keep_file, e.keep_token, size, align)
+    if at != NO_SLOT {
+        data[start..at] = 0
+        data[at:size] = bitcast([*]u8, from)[0:size]
+    }
+    return at
+}
+
+fn eval_moved(e: *Evaluator, word: u64) -> u64 {
+    if slot_fn(word) != 0 {
+        return word
+    }
+    if eval_in_data(e, word, 0) {
+        return word - bitcast(u64, e.memory)
+    }
+    block := e.allocs[eval_find(e, word)]
+    return block.kept - 1 + (word - block.at)
+}
+
+fn eval_move_words(e: *Evaluator, to: u32, size: u64, marks: u32) {
+    data := e.c.ir.data.ptr
+    for set, k in e.marks[marks:eval_mark_count(size)] {
+        left := set
+        while left != 0 {
+            at := to + u32(k) * 512 + u32(bits.trailing_zeros(left)) * 8
+            left &= left - 1
+            word := mem.unaligned_load(u64, data + at)
+            if word != 0 {
+                mem.unaligned_store(data + at, eval_moved(e, word))
+                add_reloc(&e.c.ir.data_relocs, at)
+            }
+        }
+    }
+}
+
+fn eval_copy_all(e: *Evaluator, root: u64, size: u64, align: u32) -> u32 {
+    c := e.c
+    at := eval_copy(e, root, size, align)
+    for &b in e.blocks {
+        block := &e.allocs[b.alloc]
+        b.marks = u32(block.kept - 1)
+        to := if at != NO_SLOT then eval_copy(e, block.at, block.size, 16) else NO_SLOT
+        at = if to != NO_SLOT then at else NO_SLOT
+        block.kept = u64(to) + 1
+    }
+    if at == NO_SLOT {
+        return NO_SLOT
+    }
+
+    for w in e.clears {
+        to := if w.block == EVAL_NONE then u64(at) else e.allocs[w.block].kept - 1
+        mem.unaligned_store(c.ir.data.ptr + to + w.at, u64(0))
+    }
+    eval_move_words(e, at, size, 0)
+    for b in e.blocks {
+        block := e.allocs[b.alloc]
+        eval_move_words(e, u32(block.kept - 1), block.size, b.marks)
+    }
+    return at
+}
+
+fn eval_keep(e: *Evaluator, type: TypeId, from: [*]u8) -> u32 {
+    c := e.c
+    root := bitcast(u64, from)
+    marked := eval_mark_all(e, type, root)
+    at := if marked then eval_copy_all(e, root, check_type_size(c, type), check_type_align(c, type)) else NO_SLOT
+
+    for b in e.blocks {
+        e.allocs[b.alloc].kept = 0
+    }
+    e.items.resize(0)
+    e.blocks.resize(0)
+    e.marks.resize(0)
+    e.clears.resize(0)
+    e.item_index.free_ids()
+    e.item_index = .{}
+    return at
 }

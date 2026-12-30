@@ -63,6 +63,8 @@ fn tween(length: f32, data: $T, $step: fn(data: T, t: f32)) {
 }
 ```
 
+A constant can hold a stored function too, as in a table of what each item does. If its data may hold a pointer, a string or a function, the bytes must say so, `data: [4]Word` with `union Word { n: u64, p: ?*u8 }`, because a constant can't keep an address as a number ([allocators.md](allocators.md) section 9).
+
 A function that already takes the value goes by its name: `after(0.5, grenade, explode)`. Two or more values need a struct with a name, and the literal's parameter can't have the name of the local it stands for (`g`, not `grenade`).
 
 **Option 2: structs without a name.** `.{ … }` for a `$T` makes a struct type from its fields, as Zig does for `anytype`: "the result location does not include a type, and so Zig infers the type" ([manual](https://ziglang.org/documentation/0.14.0/#Anonymous-Struct-Literals)). Today it is an error, "the type of this literal isn't known here".

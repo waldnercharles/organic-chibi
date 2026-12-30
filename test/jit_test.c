@@ -9434,6 +9434,68 @@ TEST_CASE(context_changes)
     return true;
 }
 
+static const char *const CONSTANT_ADDRESSES_NAMES[] = {
+    "ca0", "ca1", "ca2", "ca3", "ca4", "ca5", "ca6", "ca7", "ca8",
+};
+
+static const CallCase CONSTANT_ADDRESSES_CASES[] = {
+    { "ca0", 3, 2, -2170538383144451077, 0 },
+    { "ca1", 3, 2, 1015422078082216885, 0 },
+    { "ca2", 3, 2, 998284014, 0 },
+    { "ca3", 3, 2, 437776918, 0 },
+    { "ca4", 3, 2, 2562625639624, 0 },
+    { "ca5", 3, 2, 7611584010703124, 0 },
+    { "ca6", 3, 2, 6500286418847417644, 0 },
+    { "ca7", 3, 2, 1630142825570277, 0 },
+    { "ca8", 3, 2, 7798591135, 0 },
+    { "ca0", 6, 3, 6873998974166609619, 0 },
+    { "ca1", 6, 3, -5415403726864599225, 0 },
+    { "ca2", 6, 3, 998283958, 0 },
+    { "ca3", 6, 3, 437776888, 0 },
+    { "ca4", 6, 3, 2462684746476806, 0 },
+    { "ca5", 6, 3, -5415403711938469660, 0 },
+    { "ca6", 6, 3, 6500286429059743645, 0 },
+    { "ca7", 6, 3, -5415175775350188614, 0 },
+    { "ca8", 6, 3, 6023583765, 0 },
+    { "ca0", 5, 1, -2170538383144451175, 0 },
+    { "ca1", 5, 1, 32755550905870272, 0 },
+    { "ca2", 5, 1, 998283930, 0 },
+    { "ca3", 5, 1, 437776917, 0 },
+    { "ca4", 5, 1, 79441379432680, 0 },
+    { "ca5", 5, 1, -5415403711938256907, 0 },
+    { "ca6", 5, 1, -2170538383096477055, 0 },
+    { "ca7", 5, 1, 18864890222, 0 },
+    { "ca8", 5, 1, 6023583762, 0 },
+    { "ca0", 8, 0, 6873998974166609717, 0 },
+    { "ca1", 8, 0, -1856818869473992707, 0 },
+    { "ca2", 8, 0, 998284020, 0 },
+    { "ca3", 8, 0, 437776885, 0 },
+    { "ca4", 8, 0, 79441431855850, 0 },
+    { "ca5", 8, 0, 7100311103598153, 0 },
+    { "ca6", 8, 0, 6500286429059744482, 0 },
+    { "ca7", 8, 0, 1629812972301223, 0 },
+    { "ca8", 8, 0, 6023583781, 0 },
+};
+
+TEST_CASE(constant_addresses)
+{
+    Program p;
+    REQUIRE(build(&p, CONSTANT_ADDRESSES));
+    catch_traps();
+    for (size_t i = 0; i < sizeof CONSTANT_ADDRESSES_CASES / sizeof CONSTANT_ADDRESSES_CASES[0]; i++) {
+        const CallCase t = CONSTANT_ADDRESSES_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, CONSTANT_ADDRESSES_NAMES, sizeof CONSTANT_ADDRESSES_NAMES / sizeof CONSTANT_ADDRESSES_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -10301,6 +10363,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(folded_addresses);
     RUN_TEST_CASE(overlapping_copies);
     RUN_TEST_CASE(split_locals);
+    RUN_TEST_CASE(constant_addresses);
     RUN_TEST_CASE(context_changes);
     RUN_TEST_CASE(loop_vectors);
 }

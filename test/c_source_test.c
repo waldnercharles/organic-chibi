@@ -227,13 +227,22 @@ static const char REACHED[] =
     "}\n"
     "hook: fn(int) -> int = hooked\n"
     "\n"
+    "struct Link { name: string, next: ?*Link }\n"
+    "const CHAIN: Link = .{ \"chain_start\", &CHAIN_END }\n"
+    "const CHAIN_END: Link = .{ \"chain_end\", nil }\n"
+    "const LOOSE: Link = .{ \"loose_link\", &CHAIN_END }\n"
+    "\n"
+    "fn named(l: *Link) -> int {\n"
+    "    return l.name.len\n"
+    "}\n"
+    "\n"
     "fn calls(f: fn(int, ?int) -> int, a: int) -> int {\n"
     "    return f(a, nil) + hook(a) + STEPS[a](a) + BACK[a](a)\n"
     "}\n"
     "\n"
     "export fn reached(a: int) -> int {\n"
     "    s := \"kept_text\"\n"
-    "    return helper(a) + s.len + calls(given, a)\n"
+    "    return helper(a) + s.len + calls(given, a) + named(&CHAIN)\n"
     "}\n";
 
 TEST_CASE(writes_only_reached)
@@ -251,6 +260,8 @@ TEST_CASE(writes_only_reached)
         "w_reached(void *ctx",
         "w_helper(void *ctx",
         "kept_text",
+        "chain_start",
+        "chain_end",
         "\nCHIBI_FN int64_t w_listed(void *ctx, int64_t a)\n{",
         "\nCHIBI_FN CHIBI_COLD_TAKEN int64_t w_rare(void *ctx, int64_t a)\n{",
         "\nCHIBI_FN CHIBI_COLD int64_t w_backed(void *ctx, int64_t a)\n{",
@@ -260,7 +271,7 @@ TEST_CASE(writes_only_reached)
         "{ return w_backed(0, s0); }",
         "((int64_t (*)(void *, int64_t s0, int64_t s1, uint8_t))f)(ctx, a, 0, 0u)",
     };
-    static const char *const unwanted[] = { "w_count_rows", "w_unused", "w_spare", "chibi_w_start", "alpha_row", "beta_row" };
+    static const char *const unwanted[] = { "w_count_rows", "w_unused", "w_spare", "chibi_w_start", "alpha_row", "beta_row", "loose_link" };
     for (size_t k = 0; ok && k < sizeof want / sizeof want[0]; k++) {
         if (!strstr(text, want[k])) {
             fprintf(stderr, "c_source test: missing %s\n", want[k]);
@@ -1038,7 +1049,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 1021,
+    GRID_FUNCTIONS = 1030,
 };
 
 typedef struct

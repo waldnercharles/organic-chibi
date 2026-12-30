@@ -1170,7 +1170,7 @@ fn origin_key(c: *Checker, o: Operand) -> u32 {
     if is_place(o) {
         return read_from(c, o)
     }
-    v := if !is_value_type(o.type) or is_constant(o) then u32(IR_CONST) else if is_flagged(c, o) then pair_of(c, o).first else value_of(o)
+    v := if !is_value_type(o.type) or is_constant(o) then u32(IR_CONST) else if check_is_pair(c, o) then pair_of(c, o).first else value_of(o)
     if v & IR_CONST != 0 {
         return NO_SLOT
     }
