@@ -155,6 +155,8 @@ struct Hoist {
     count: u32,
     first_slot: u32,
     line_start: u32,
+    token: u32,
+    traps: bool,
     next_read: u32,
     next_guard: u32,
 }
@@ -1231,6 +1233,13 @@ fn end_line(h: *Hoist, token: u32) {
     }
 }
 
+fn set_line(h: *Hoist, token: u32) {
+    if token != h.token {
+        end_line(h, h.token)
+        h.token = token
+    }
+}
+
 fn add_op(h: *Hoist, kind: IrKind, type: TypeId = .none, a: u32 = 0, b: u32 = 0) -> u32 {
     i := h.count
     h.to[i] = IrOp.{ .kind = kind, .type = type, .a = a, .b = b }
@@ -1289,6 +1298,9 @@ fn hoist_value(h: *Hoist, x_in: u32) -> u32 {
         b = u32(h.code.extra.len) - h.fn.first_extra
         h.code.extra.push_all(words[..n])
     }
+    if h.traps {
+        set_line(h, h.code.lines[line_of(h, x)].token)
+    }
     i := add_op(h, op.kind, op.type, a, b)
     if x + 1 < h.fn.count and h.ops[x + 1].kind == .second {
         _ = add_op(h, .second, h.ops[x + 1].type)
@@ -1301,8 +1313,9 @@ fn store_slot(h: *Hoist, type: TypeId, slot: u32, value: u32) {
     _ = add_op(h, .store, type, slot, value)
 }
 
-fn write_reads(h: *Hoist, loop: u32, token: u32, when: When) {
+fn write_reads(h: *Hoist, loop: u32, when: When) {
     k := h.next_read
+    token := h.token
     while k < u32(h.reads.len) and h.reads[k].loop == loop {
         r := &h.reads[k]
         k += 1
@@ -1310,32 +1323,30 @@ fn write_reads(h: *Hoist, loop: u32, token: u32, when: When) {
             continue
         }
 
-        traps := h.notes[r.at].flags & TRAPS != 0
-        if traps {
-            end_line(h, token)
-        }
+        h.traps = h.notes[r.at].flags & TRAPS != 0
         first := hoist_value(h, r.at)
         store_slot(h, r.type, r.slot, first)
         if is_slice(h.c, r.type) {
             store_slot(h, .i64, r.slot + 1, first + 1)
         }
         r.written = true
-        if traps {
-            end_line(h, h.code.lines[line_of(h, r.at)].token)
-        }
+        set_line(h, token)
     }
 }
 
 fn enter_loop(h: *Hoist, loop: u32, token: u32) {
     h.depth = h.ops[loop].a
+    h.token = token
     while h.reads[h.next_read].loop != loop {
         h.next_read += 1
     }
-    write_reads(h, loop, token, .before)
+    write_reads(h, loop, .before)
     if h.next_guard < u32(h.guards.len) and h.guards[h.next_guard].loop == loop {
-        condition := h.ops[h.guards[h.next_guard].condition].a
-        _ = add_op(h, .if, .none, hoist_value(h, condition))
-        write_reads(h, loop, token, .round)
+        h.traps = true
+        condition := hoist_value(h, h.ops[h.guards[h.next_guard].condition].a)
+        set_line(h, token)
+        _ = add_op(h, .if, .none, condition)
+        write_reads(h, loop, .round)
         h.next_guard += 1
     }
 }

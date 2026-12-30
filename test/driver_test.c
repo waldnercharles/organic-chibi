@@ -3151,6 +3151,40 @@ static const char MOVED_LISTS[] =
     "}\n"
     "walk(os.args.len - 1, 1)\n";
 
+enum
+{
+    MAX_RUNS = 8,
+};
+
+static bool
+runs_alike(const char *text, const char *const *runs, u32 nruns)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], program[64], want[128];
+    snprintf(source, sizeof source, "%s/main.chibi", dir);
+    snprintf(program, sizeof program, "%s/main", dir);
+    bool ok = write_file(dir, "main.chibi", text);
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", program, NULL }, 0, "", "");
+    for (u32 k = 0; ok && k < nruns; k++) {
+        char *run_args[3 + MAX_RUNS] = { "chibi", "run", source };
+        char *program_args[1 + MAX_RUNS] = { program };
+        for (u32 i = 0; i < k; i++) {
+            run_args[3 + i] = "x";
+            program_args[1 + i] = "x";
+        }
+        int signal = strstr(runs[k], "trap") ? SIGABRT : 0;
+        snprintf(want, sizeof want, runs[k], source);
+        ok = finishes_as(run_args, true, want, 0, signal) && runs_to(program_args, want, 0, signal);
+    }
+
+    static const char *const files[] = { "main.chibi", "main" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    return ok;
+}
+
 TEST_CASE(finds_lists_again)
 {
     static const char *const RUNS[] = {
@@ -3162,34 +3196,74 @@ TEST_CASE(finds_lists_again)
         "10 done\n",
         "10 done\n",
     };
-    enum
-    {
-        NRUNS = sizeof RUNS / sizeof RUNS[0],
+    REQUIRE(runs_alike(MOVED_LISTS, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
+static const char MOVED_CHECKS[] =
+    "import \"std/os\"\n"
+    "\n"
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "struct Body {\n"
+    "    hits: []int,\n"
+    "    next: ?*Body,\n"
+    "}\n"
+    "\n"
+    "struct World {\n"
+    "    bodies: []Body,\n"
+    "    first: ?*Body,\n"
+    "    step: int,\n"
+    "    total: int,\n"
+    "}\n"
+    "\n"
+    "fn count(w: *World, how: int, i: int) {\n"
+    "    if how == 0 {\n"
+    "        for k in 0..4 {\n"
+    "            b := &w.bodies[i]\n"
+    "            w.total += b.hits[k]\n"
+    "        }\n"
+    "    } else if how == 1 {\n"
+    "        for k in 0..4 {\n"
+    "            j := i / w.step\n"
+    "            w.total += w.bodies[j].hits[k]\n"
+    "        }\n"
+    "    } else if how == 2 {\n"
+    "        for k in 0..4 {\n"
+    "            some := w.bodies[i..9]\n"
+    "            w.total += some[0].hits[k]\n"
+    "        }\n"
+    "    } else if how == 3 {\n"
+    "        for k in 0..4 {\n"
+    "            b := w.first!!\n"
+    "            w.total += b.hits[k]\n"
+    "        }\n"
+    "    } else {\n"
+    "        k := 0\n"
+    "        while k <\n"
+    "            w.total / w.step {\n"
+    "            b := &w.bodies[i]\n"
+    "            k += b.hits[k]\n"
+    "        }\n"
+    "    }\n"
+    "    _ = say(\"done\\n\")\n"
+    "}\n"
+    "\n"
+    "hits := int.[ 1, 2, 3, 4 ]\n"
+    "bodies := Body.[ .{ .hits = hits[0..] }, .{ .hits = hits[0..] } ]\n"
+    "w := World.{ .bodies = bodies[0..] }\n"
+    "count(&w, os.args.len - 1, 2)\n";
+
+TEST_CASE(moved_checks_keep_lines)
+{
+    static const char *const RUNS[] = {
+        "%s:20: trap: index out of bounds\n",
+        "%s:25: trap: division by zero\n",
+        "%s:30: trap: index out of bounds\n",
+        "%s:35: trap: unexpected nil\n",
+        "%s:40: trap: division by zero\n",
     };
-    char dir[] = "/tmp/chibi-d-XXXXXX";
-    REQUIRE(mkdtemp(dir));
-    setenv("CC", CHIBI_TEST_CC, 1);
-
-    char source[64], program[64], want[128];
-    snprintf(source, sizeof source, "%s/lists.chibi", dir);
-    snprintf(program, sizeof program, "%s/lists", dir);
-    bool ok = write_file(dir, "lists.chibi", MOVED_LISTS);
-    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", program, NULL }, 0, "", "");
-    for (u32 k = 0; ok && k < NRUNS; k++) {
-        char *run_args[3 + NRUNS] = { "chibi", "run", source };
-        char *program_args[1 + NRUNS] = { program };
-        for (u32 i = 0; i < k; i++) {
-            run_args[3 + i] = "x";
-            program_args[1 + i] = "x";
-        }
-        int signal = strstr(RUNS[k], "trap") ? SIGABRT : 0;
-        snprintf(want, sizeof want, RUNS[k], source);
-        ok = finishes_as(run_args, true, want, 0, signal) && runs_to(program_args, want, 0, signal);
-    }
-
-    static const char *const files[] = { "lists.chibi", "lists" };
-    remove_files(dir, files, sizeof files / sizeof files[0]);
-    REQUIRE(ok);
+    REQUIRE(runs_alike(MOVED_CHECKS, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;
 }
 
@@ -4274,6 +4348,7 @@ TEST_SUITE(driver_tests)
     setenv("XDG_CACHE_HOME", "/dev/null", 1);
     RUN_TEST_CASE(builds_programs);
     RUN_TEST_CASE(finds_lists_again);
+    RUN_TEST_CASE(moved_checks_keep_lines);
     RUN_TEST_CASE(builds_top_level_code);
     RUN_TEST_CASE(builds_generated_top_level_code);
     RUN_TEST_CASE(runs_programs);
