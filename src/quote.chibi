@@ -580,6 +580,11 @@ fn placed_kinds(c: *Checker, v: CodeValue, parent: NodeKind) -> [*]NodeKind {
     }
     if in_body(c) {
         pop_to(c, base)
+        k := u32(c.defers.len)
+        while k > c.body.defers and c.defers[k - 1].at > u32(base) {
+            k -= 1
+            c.defers[k].at = u32(base)
+        }
     }
     return Operand.{ .type = .void }
 }

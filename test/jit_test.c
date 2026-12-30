@@ -9507,7 +9507,7 @@ TEST_CASE(named_results)
 
 static const char *const DEFER_FUNCTIONS[] = {
     "df_order", "df_loops", "df_label", "df_value", "df_results", "df_pinned", "df_globals", "df_nested",
-    "df_slices", "df_opt", "df_arms", "df_calls", "df_vec", "df_assert", "df_unread",
+    "df_slices", "df_opt", "df_arms", "df_calls", "df_vec", "df_assert", "df_unread", "df_placed",
 };
 
 static const CallCase DEFER_CASES[] = {
@@ -9550,6 +9550,8 @@ static const CallCase DEFER_CASES[] = {
     { "df_assert", 1, 2, 0, TRAP_ASSERT },
     { "df_unread", 4, 1, 9044, 0 },
     { "df_unread", INT64_MAX, 0, 0, TRAP_OVERFLOW },
+    { "df_placed", 1, 1, 1123456789, 0 },
+    { "df_placed", 2, 0, 212345689, 0 },
 };
 
 TEST_CASE(defers)

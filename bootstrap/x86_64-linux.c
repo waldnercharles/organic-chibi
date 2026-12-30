@@ -78800,7 +78800,7 @@ CHIBI_FN void p_c_hide_names(void *ctx, uint8_t * c, uint32_t index, chibi_slice
     return; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 813 "src/quote.chibi"
+#line 818 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) void p_report_parse(void *ctx, uint8_t * c, uint32_t file, uint32_t token, uint8_t * src, uint8_t * message, uint32_t pos)
 {
     uint32_t line;
@@ -78835,13 +78835,13 @@ CHIBI_FN __attribute__((noinline)) void p_report_parse(void *ctx, uint8_t * c, u
     int64_t v63;
     uint8_t * v64;
     uint8_t * v65;
-#line 814
+#line 819
     line = 1u;
     col = 1u;
     k = 0u; s9 = pos; L5:; v8 = k < s9; if (v8) {
         v13 = src + (int64_t)((uint64_t)k * 1u); __builtin_memcpy(&v14, v13, sizeof v14); v15 = v14 == 10u; v16 = (uint32_t)v15; if (__builtin_add_overflow(line, v16, &v18)) chibi_trap(1, __FILE__, __LINE__); line = v18;
         v22 = src + (int64_t)((uint64_t)k * 1u); __builtin_memcpy(&v23, v22, sizeof v23); v24 = v23 == 10u; if (v24) { v29 = 1u; } else { if (__builtin_add_overflow(col, 1u, &v28)) chibi_trap(1, __FILE__, __LINE__); v29 = v28; } col = v29;
-#line 816
+#line 821
         v33 = (uint32_t)((uint32_t)k + (uint32_t)1u); k = v33; goto L5; }
 
 
@@ -80108,7 +80108,7 @@ CHIBI_FN void chibi_p_fn_5516(void *ctx, uint8_t * xs, int64_t n)
     } return; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 764 "src/quote.chibi"
+#line 769 "src/quote.chibi"
 CHIBI_FN void p_place_entry(void *ctx, uint8_t * c, uint32_t copy, uint32_t node)
 {
     struct p_ForCopy r;
@@ -80169,7 +80169,7 @@ CHIBI_FN void p_place_entry(void *ctx, uint8_t * c, uint32_t copy, uint32_t node
     uint8_t * v77;
     uint8_t * v78;
     uint32_t v79;
-#line 765
+#line 770
     v1 = c + 2152u; __builtin_memcpy(&v3, v1, 8); __builtin_memcpy(&v4, v1 + 8, 8); if ((uint64_t)copy >= (uint64_t)v4) chibi_trap(6, __FILE__, __LINE__); v5 = v3 + (int64_t)((uint64_t)copy * 40u); v6 = (uint8_t *)&r; __builtin_memmove(v6, v5, 40u);
     v9 = (uint8_t *)&r; v10 = v9 + 28u; __builtin_memcpy(&v11, v10, sizeof v11); v13 = p_code_entry(ctx, c, v11, node); k = v13;
     v16 = k == 4294967295u; if (v16) {
@@ -316284,7 +316284,7 @@ CHIBI_FN __attribute__((noinline)) void p_quote_sites(void *ctx, uint8_t * c, ui
     return; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 1007 "src/quote.chibi"
+#line 1012 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) void p_quote_argument(void *ctx, uint8_t * c, uint32_t decl, uint32_t file, uint32_t begin, uint32_t end)
 {
     uint8_t * kinds;
@@ -316362,7 +316362,7 @@ CHIBI_FN __attribute__((noinline)) void p_quote_argument(void *ctx, uint8_t * c,
     uint32_t v127;
     uint32_t v130;
     uint32_t v131;
-#line 1008
+#line 1013
     v1 = c + 8u; __builtin_memcpy(&v3, v1, 8); __builtin_memcpy(&v4, v1 + 8, 8); if ((uint64_t)file >= (uint64_t)v4) chibi_trap(6, __FILE__, __LINE__); v5 = v3 + (int64_t)((uint64_t)file * 8u); __builtin_memcpy(&v6, v5, sizeof v6); v7 = v6 + 48u; v8 = v7 + 0u; __builtin_memcpy(&v9, v8, sizeof v9); kinds = v9;
     v12 = c + 8u; __builtin_memcpy(&v14, v12, 8); __builtin_memcpy(&v15, v12 + 8, 8); if ((uint64_t)file >= (uint64_t)v15) chibi_trap(6, __FILE__, __LINE__); v16 = v14 + (int64_t)((uint64_t)file * 8u); __builtin_memcpy(&v17, v16, sizeof v17); v18 = v17 + 48u; v19 = v18 + 8u; __builtin_memcpy(&v20, v19, sizeof v20); v22 = v20 + (int64_t)((uint64_t)begin * 4u); __builtin_memcpy(&v23, v22, sizeof v23); token = v23;
     v27 = kinds + (int64_t)((uint64_t)begin * 1u); __builtin_memcpy(&v28, v27, sizeof v28); v29 = v28 == 177u; if (v29) { v33 = p_closing_node(ctx, kinds, begin, 177u, 176u, 0u); if (__builtin_sub_overflow(end, 1u, &v35)) chibi_trap(1, __FILE__, __LINE__); v36 = v33 == v35; v38 = v36; } else { v38 = 0u; } if (v38) {
@@ -316384,7 +316384,7 @@ CHIBI_FN __attribute__((noinline)) void p_quote_argument(void *ctx, uint8_t * c,
     return; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 1028 "src/quote.chibi"
+#line 1033 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) void p_quote_call(void *ctx, uint8_t * c, uint32_t decl, uint32_t callee, uint32_t first, uint32_t end)
 {
     uint32_t file;
@@ -316460,7 +316460,7 @@ CHIBI_FN __attribute__((noinline)) void p_quote_call(void *ctx, uint8_t * c, uin
     uint32_t v144;
     uint32_t v147;
     uint32_t v155;
-#line 1029
+#line 1034
     v1 = c + 1232u; v2 = v1 + 132u; __builtin_memcpy(&v3, v2, sizeof v3); file = v3;
     v6 = c + 8u; __builtin_memcpy(&v8, v6, 8); __builtin_memcpy(&v9, v6 + 8, 8); if ((uint64_t)file >= (uint64_t)v9) chibi_trap(6, __FILE__, __LINE__); v10 = v8 + (int64_t)((uint64_t)file * 8u); __builtin_memcpy(&v11, v10, sizeof v11); f = v11;
     v14 = f + 48u; v15 = v14 + 0u; __builtin_memcpy(&v16, v15, sizeof v16); kinds = v16;
@@ -316476,7 +316476,7 @@ CHIBI_FN __attribute__((noinline)) void p_quote_call(void *ctx, uint8_t * c, uin
         e = b;
         L62:; if (__builtin_sub_overflow(end, 1u, &v65)) chibi_trap(1, __FILE__, __LINE__); v66 = e < v65; if (v66) { v70 = tokens + (int64_t)((uint64_t)e * 4u); __builtin_memcpy(&v71, v70, sizeof v71); v73 = v71 < stop; v75 = v73; } else { v75 = 0u; } if (v75) {
             if (__builtin_add_overflow(e, 1u, &v78)) chibi_trap(1, __FILE__, __LINE__); e = v78;
-#line 1042
+#line 1047
             goto L62; }
 
 
@@ -316489,9 +316489,9 @@ CHIBI_FN __attribute__((noinline)) void p_quote_call(void *ctx, uint8_t * c, uin
         } b = e;
         if (__builtin_add_overflow(stop, 1u, &v144)) chibi_trap(1, __FILE__, __LINE__); start = v144;
         if (__builtin_add_overflow(k, 1u, &v147)) chibi_trap(1, __FILE__, __LINE__); k = v147;
-#line 1039
+#line 1044
         goto L50; }
-#line 1055
+#line 1060
     if (__builtin_sub_overflow(end, 1u, &v155)) chibi_trap(1, __FILE__, __LINE__); p_walk(ctx, c, decl, v155, end);
     return; chibi_trap(5, __FILE__, __LINE__);
 }
@@ -318033,7 +318033,10 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_place_code(void *ctx, uint
     struct p_Operand s14;
     uint8_t * s15;
     struct p_Operand s16;
-    struct p_Operand s17;
+    uint32_t k_2_;
+    struct p_Operand s18;
+    uint32_t s19;
+    chibi_slice s20;
     uint8_t * v1;
     uint8_t * v2;
     uint32_t v3;
@@ -318128,9 +318131,31 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_place_code(void *ctx, uint
     uint8_t * v176;
     uint8_t v180;
     uint8_t * v186;
-    uint8_t * v188;
-    uint8_t * v189;
-    uint8_t * v191;
+    uint8_t * v187;
+    int64_t v188;
+    uint32_t v189;
+    uint8_t * v192;
+    uint8_t * v193;
+    uint32_t v194;
+    uint8_t * v197;
+    uint8_t * v198;
+    int64_t v199;
+    uint8_t v205;
+    uint32_t v208;
+    uint8_t * v211;
+    uint8_t * v212;
+    uint32_t v213;
+    uint32_t v215;
+    uint8_t v216;
+    uint8_t v218;
+    uint32_t v221;
+    uint8_t * v226;
+    uint8_t * v227;
+    uint32_t v229;
+    uint8_t * v235;
+    uint8_t * v237;
+    uint8_t * v238;
+    uint8_t * v240;
 #line 550
     v1 = c + 1232u; v2 = v1 + 132u; __builtin_memcpy(&v3, v2, sizeof v3); file = v3;
     v6 = handle == 0u; if (v6) {
@@ -318168,11 +318193,20 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_place_code(void *ctx, uint
 
     } v180 = p_in_body(ctx, c); if (v180) {
         p_pop_to(ctx, c, base);
+        v186 = c + 1544u; v187 = v186 + 8u; __builtin_memcpy(&v188, v187, sizeof v188); if (v188 < 0 || v188 > 4294967295) chibi_trap(4, __FILE__, __LINE__); v189 = (uint32_t)v188; k_2_ = v189;
+        v192 = c + 1232u; v193 = v192 + 68u; __builtin_memcpy(&v194, v193, sizeof v194); s19 = v194; v197 = c + 1544u; __builtin_memcpy(&v198, v197, 8); __builtin_memcpy(&v199, v197 + 8, 8); s20.ptr = v198; s20.len = v199; L202:; v205 = k_2_ > s19; if (v205) { if (__builtin_sub_overflow(k_2_, 1u, &v208)) chibi_trap(1, __FILE__, __LINE__); if ((uint64_t)v208 >= (uint64_t)s20.len) chibi_trap(6, __FILE__, __LINE__); v211 = s20.ptr + (int64_t)((uint64_t)v208 * 64u); v212 = v211 + 0u; __builtin_memcpy(&v213, v212, sizeof v213); if (base < 0 || base > 4294967295) chibi_trap(4, __FILE__, __LINE__); v215 = (uint32_t)base; v216 = v213 > v215; v218 = v216; } else { v218 = 0u; } if (v218) {
+            if (__builtin_sub_overflow(k_2_, 1u, &v221)) chibi_trap(1, __FILE__, __LINE__); k_2_ = v221;
+            if ((uint64_t)k_2_ >= (uint64_t)s20.len) chibi_trap(6, __FILE__, __LINE__); v226 = s20.ptr + (int64_t)((uint64_t)k_2_ * 64u); v227 = v226 + 0u; if (base < 0 || base > 4294967295) chibi_trap(4, __FILE__, __LINE__); v229 = (uint32_t)base; __builtin_memcpy(v227, &(uint32_t){ v229 }, sizeof(uint32_t));
+#line 584
+            goto L202; }
 
-    } v186 = (uint8_t *)&s17; __builtin_memset(v186, 0, 8u); v188 = (uint8_t *)&s17; v189 = v188 + 0u; __builtin_memcpy(v189, &(uint32_t){ 1u }, sizeof(uint32_t)); v191 = (uint8_t *)&s17; { struct p_Operand r; __builtin_memcpy(&r, v191, sizeof r); return r; } chibi_trap(5, __FILE__, __LINE__);
+
+
+
+    } v235 = (uint8_t *)&s18; __builtin_memset(v235, 0, 8u); v237 = (uint8_t *)&s18; v238 = v237 + 0u; __builtin_memcpy(v238, &(uint32_t){ 1u }, sizeof(uint32_t)); v240 = (uint8_t *)&s18; { struct p_Operand r; __builtin_memcpy(&r, v240, sizeof r); return r; } chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 587 "src/quote.chibi"
+#line 592 "src/quote.chibi"
 CHIBI_FN uint8_t p_open_members(void *ctx, uint8_t * c)
 {
     int64_t k;
@@ -318194,7 +318228,7 @@ CHIBI_FN uint8_t p_open_members(void *ctx, uint8_t * c)
     uint8_t v26;
     uint32_t v31;
     uint8_t v32;
-#line 588
+#line 593
     v1 = c + 576u; v2 = v1 + 16u; __builtin_memcpy(&v3, v2, sizeof v3); k = v3;
     L5:; {
         if (__builtin_sub_overflow(k, 1, &v8)) chibi_trap(1, __FILE__, __LINE__); k = v8;
@@ -318207,11 +318241,11 @@ CHIBI_FN uint8_t p_open_members(void *ctx, uint8_t * c)
         goto L40; L35:; return 4u;
         goto L40; L37:; return 5u;
         goto L40; L39:;
-#line 589
+#line 594
         L40:; goto L5; } chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 604 "src/quote.chibi"
+#line 609 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) uint8_t p_bare_members_fit(void *ctx, uint8_t * c, CHIBI_LENT(struct p_CodeValue, v))
 {
     int64_t m;
@@ -318273,7 +318307,7 @@ CHIBI_FN __attribute__((noinline)) uint8_t p_bare_members_fit(void *ctx, uint8_t
     uint8_t * v85;
     uint32_t v86;
     uint32_t v92;
-#line 605
+#line 610
     v1 = p_list_start(ctx, c, 228u); m = v1;
     if (__builtin_add_overflow(m, 1, &v4)) chibi_trap(1, __FILE__, __LINE__); v6 = c + 576u; v7 = v6 + 16u; __builtin_memcpy(&v8, v7, sizeof v8); v9 = v4 < v8; if (v9) { v12 = c + 576u; if (__builtin_add_overflow(m, 1, &v14)) chibi_trap(1, __FILE__, __LINE__); v15 = (uint8_t *)v12; s3 = v15; v18 = s3 + 0u; __builtin_memcpy(&v19, v18, sizeof v19); v21 = s3 + 16u; __builtin_memcpy(&v22, v21, sizeof v22); if ((uint64_t)v14 >= (uint64_t)v22) chibi_trap(6, __FILE__, __LINE__); v23 = v19 + (int64_t)((uint64_t)v14 * 8u); v24 = v23 + 0u; __builtin_memcpy(&v25, v24, sizeof v25); v26 = v25 == 4294966788u; v28 = v26; } else { v28 = 0u; } if (v28) {
         return 1u;
@@ -318291,13 +318325,13 @@ CHIBI_FN __attribute__((noinline)) uint8_t p_bare_members_fit(void *ctx, uint8_t
                 fits = 0u;
 
             } } if (__builtin_add_overflow(i, 1u, &v92)) chibi_trap(1, __FILE__, __LINE__); i = v92;
-#line 613
+#line 618
         goto L47; }
-#line 623
+#line 628
     return fits; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 626 "src/quote.chibi"
+#line 631 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) struct p_Operand p_place_members(void *ctx, uint8_t * c, uint32_t decl, uint32_t site, uint32_t token, struct p_Operand o)
 {
     uint32_t file;
@@ -318396,7 +318430,7 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_place_members(void *ctx, u
     uint8_t * v170;
     int64_t v175;
     uint8_t * v181;
-#line 627
+#line 632
     v1 = c + 1232u; v2 = v1 + 132u; __builtin_memcpy(&v3, v2, sizeof v3); file = v3;
     v5 = (uint8_t *)&o; v6 = v5 + 0u; __builtin_memcpy(&v7, v6, sizeof v7); v8 = v7 != 47u; if (CHIBI_EXPECT(v8, 0)) {
         v10 = (uint8_t *)&o; v11 = v10 + 0u; __builtin_memcpy(&v12, v11, sizeof v12); v13 = v12 != 1u; if (v13) { v15 = (uint8_t *)&o; v16 = v15 + 0u; __builtin_memcpy(&v17, v16, sizeof v17); v18 = v17 != 0u; v20 = v18; } else { v20 = 0u; } if (CHIBI_EXPECT(v20, 0)) {
@@ -318431,7 +318465,7 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_place_members(void *ctx, u
     v137 = (uint8_t *)&v; v138 = v137 + 0u; __builtin_memcpy(&v139, v138, sizeof v139); v141 = c + 1232u; v142 = v141 + 136u; __builtin_memcpy(&v143, v142, sizeof v143); v144 = v139 != v143; if (v144) {
         v148 = c + 456u; v149 = v148 + 8u; __builtin_memcpy(&v150, v149, sizeof v150); v151 = (int64_t)first; k = v151; s12 = v150; v155 = c + 456u; __builtin_memcpy(&v156, v155, 8); __builtin_memcpy(&v157, v155 + 8, 8); s13.ptr = v156; s13.len = v157; L160:; v163 = k < s12; if (v163) {
             if ((uint64_t)k >= (uint64_t)s13.len) chibi_trap(6, __FILE__, __LINE__); v169 = s13.ptr + (int64_t)((uint64_t)k * 16u); v170 = v169 + 8u; __builtin_memcpy(v170, &(uint32_t){ site }, sizeof(uint32_t));
-#line 659
+#line 664
             v175 = (int64_t)((uint64_t)k + (uint64_t)1); k = v175; goto L160; }
 
 
@@ -318439,7 +318473,7 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_place_members(void *ctx, u
     } v181 = (uint8_t *)&chibi_p_data + 52272; { struct p_Operand r; __builtin_memcpy(&r, v181, sizeof r); return r; } chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 666 "src/quote.chibi"
+#line 671 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) struct p_Operand p_place_operand(void *ctx, uint8_t * c, uint32_t decl, uint32_t last, uint32_t token, struct p_Operand v)
 {
     uint8_t parent;
@@ -318474,7 +318508,7 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_place_operand(void *ctx, u
     uint8_t v46;
     uint32_t v53;
     uint8_t * v56;
-#line 667
+#line 672
     v1 = c + 1232u; v2 = v1 + 160u; __builtin_memcpy(&v3, v2, sizeof v3); if (__builtin_add_overflow(last, 1u, &v5)) chibi_trap(1, __FILE__, __LINE__); v6 = v3 + (int64_t)((uint64_t)v5 * 1u); __builtin_memcpy(&v7, v6, sizeof v7); parent = v7;
     v10 = parent == 245u; if (v10) {
         v16 = (uint8_t *)&v; v17 = v16; { struct p_Operand a5; __builtin_memcpy(&a5, v17, sizeof a5); s6 = p_place_members(ctx, c, decl, last, token, a5); } v19 = (uint8_t *)&s6; { struct p_Operand r; __builtin_memcpy(&r, v19, sizeof r); return r; }
@@ -318484,7 +318518,7 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_place_operand(void *ctx, u
     if (__builtin_add_overflow(last, 1u, &v53)) chibi_trap(1, __FILE__, __LINE__); s9 = p_place_code(ctx, c, decl, h, token, v53, statement); v56 = (uint8_t *)&s9; { struct p_Operand r; __builtin_memcpy(&r, v56, sizeof r); return r; } chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 676 "src/quote.chibi"
+#line 681 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) struct p_Operand p_site_value(void *ctx, uint8_t * c, uint32_t decl, uint32_t node, uint32_t last)
 {
     uint32_t token;
@@ -318540,7 +318574,7 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_site_value(void *ctx, uint
     uint8_t * v79;
     uint8_t * v80;
     uint8_t * v83;
-#line 677
+#line 682
     v1 = c + 8u; v3 = c + 1232u; v4 = v3 + 132u; __builtin_memcpy(&v5, v4, sizeof v5); __builtin_memcpy(&v6, v1, 8); __builtin_memcpy(&v7, v1 + 8, 8); if ((uint64_t)v5 >= (uint64_t)v7) chibi_trap(6, __FILE__, __LINE__); v8 = v6 + (int64_t)((uint64_t)v5 * 8u); __builtin_memcpy(&v9, v8, sizeof v9); v10 = v9 + 48u; v11 = v10 + 8u; __builtin_memcpy(&v12, v11, sizeof v12); v14 = v12 + (int64_t)((uint64_t)node * 4u); __builtin_memcpy(&v15, v14, sizeof v15); token = v15;
     v18 = c + 1232u; v19 = v18 + 160u; __builtin_memcpy(&v20, v19, sizeof v20); if (__builtin_add_overflow(last, 1u, &v22)) chibi_trap(1, __FILE__, __LINE__); v23 = v20 + (int64_t)((uint64_t)v22 * 1u); __builtin_memcpy(&v24, v23, sizeof v24); parent = v24;
     v28 = c + 2328u; __builtin_memcpy(&v29, v28, sizeof v29); v31 = p_code_entry(ctx, c, v29, node); k = v31;
@@ -318551,7 +318585,7 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_site_value(void *ctx, uint
     v61 = (uint8_t *)&v; v62 = v61 + 0u; __builtin_memcpy(&v63, v62, sizeof v63); v64 = v63 == 47u; if (v64) { v69 = 1u; } else { v68 = parent == 245u; v69 = v68; } if (v69) { v75 = (uint8_t *)&v; v76 = v75; { struct p_Operand a5; __builtin_memcpy(&a5, v76, sizeof a5); s9 = p_place_operand(ctx, c, decl, last, token, a5); } } else { v79 = (uint8_t *)&s9; v80 = (uint8_t *)&v; __builtin_memmove(v79, v80, 8u); } v83 = (uint8_t *)&s9; { struct p_Operand r; __builtin_memcpy(&r, v83, sizeof r); return r; } chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 687 "src/quote.chibi"
+#line 692 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) uint32_t p_place_hole(void *ctx, uint8_t * c, uint32_t decl, uint32_t node)
 {
     uint8_t * f;
@@ -318613,7 +318647,7 @@ CHIBI_FN __attribute__((noinline)) uint32_t p_place_hole(void *ctx, uint8_t * c,
     uint8_t * v86;
     uint32_t v87;
     uint32_t v89;
-#line 688
+#line 693
     v1 = c + 8u; v3 = c + 1232u; v4 = v3 + 132u; __builtin_memcpy(&v5, v4, sizeof v5); __builtin_memcpy(&v6, v1, 8); __builtin_memcpy(&v7, v1 + 8, 8); if ((uint64_t)v5 >= (uint64_t)v7) chibi_trap(6, __FILE__, __LINE__); v8 = v6 + (int64_t)((uint64_t)v5 * 8u); __builtin_memcpy(&v9, v8, sizeof v9); f = v9;
     v12 = f + 48u; v13 = v12 + 0u; __builtin_memcpy(&v14, v13, sizeof v14); v16 = p_closing_node(ctx, v14, node, 197u, 196u, 0u); end = v16;
     v20 = c + 2328u; __builtin_memcpy(&v21, v20, sizeof v21); v23 = p_code_entry(ctx, c, v21, node); k = v23;
@@ -318625,7 +318659,7 @@ CHIBI_FN __attribute__((noinline)) uint32_t p_place_hole(void *ctx, uint8_t * c,
     return end; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 717 "src/quote.chibi"
+#line 722 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) void p_place_copies(void *ctx, uint8_t * c, uint32_t decl, uint32_t list, uint32_t token)
 {
     uint32_t loop;
@@ -318671,7 +318705,7 @@ CHIBI_FN __attribute__((noinline)) void p_place_copies(void *ctx, uint8_t * c, u
     uint8_t * v62;
     uint8_t v63;
     uint32_t v67;
-#line 718
+#line 723
     v1 = c + 1496u; v2 = v1 + 8u; __builtin_memcpy(&v3, v2, sizeof v3); if (v3 < 0 || v3 > 4294967295) chibi_trap(4, __FILE__, __LINE__); v4 = (uint32_t)v3; loop = v4;
     p_open_copies(ctx, c);
     v9 = c + 1232u; v10 = v9 + 124u; __builtin_memcpy(&v11, v10, sizeof v11); reachable = v11;
@@ -318681,7 +318715,7 @@ CHIBI_FN __attribute__((noinline)) void p_place_copies(void *ctx, uint8_t * c, u
         v44 = c; v45 = decl; v48 = c + 2232u; __builtin_memcpy(&v50, v48, 8); __builtin_memcpy(&v51, v48 + 8, 8); if ((uint64_t)k >= (uint64_t)v51) chibi_trap(6, __FILE__, __LINE__); v52 = v50 + (int64_t)((uint64_t)k * 12u); v53 = v52 + 4u; v54 = v53; { struct p_Operand a2; __builtin_memcpy(&a2, v54, sizeof a2); v55 = p_code_handle(ctx, c, a2); } s9 = p_place_code(ctx, v44, v45, v55, token, 0u, 1u);
         p_emit(ctx, c, 85u, 0u, 0u, 0u);
         v61 = c + 1232u; v62 = v61 + 124u; __builtin_memcpy(&v63, v62, sizeof v63); reachable = v63;
-#line 722
+#line 727
         v67 = (uint32_t)((uint32_t)k + (uint32_t)1u); k = v67; goto L34; }
 
 
@@ -318692,7 +318726,7 @@ CHIBI_FN __attribute__((noinline)) void p_place_copies(void *ctx, uint8_t * c, u
     return; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 699 "src/quote.chibi"
+#line 704 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) uint32_t p_place_choice(void *ctx, uint8_t * c, uint32_t decl, uint32_t node)
 {
     uint8_t * f;
@@ -318753,7 +318787,7 @@ CHIBI_FN __attribute__((noinline)) uint32_t p_place_choice(void *ctx, uint8_t * 
     uint8_t v91;
     uint8_t v93;
     uint8_t v108;
-#line 700
+#line 705
     v1 = c + 8u; v3 = c + 1232u; v4 = v3 + 132u; __builtin_memcpy(&v5, v4, sizeof v5); __builtin_memcpy(&v6, v1, 8); __builtin_memcpy(&v7, v1 + 8, 8); if ((uint64_t)v5 >= (uint64_t)v7) chibi_trap(6, __FILE__, __LINE__); v8 = v6 + (int64_t)((uint64_t)v5 * 8u); __builtin_memcpy(&v9, v8, sizeof v9); f = v9;
     v12 = f + 48u; v13 = v12 + 0u; __builtin_memcpy(&v14, v13, sizeof v14); kinds = v14;
     v17 = f + 48u; v18 = v17 + 8u; __builtin_memcpy(&v19, v18, sizeof v19); v21 = v19 + (int64_t)((uint64_t)node * 4u); __builtin_memcpy(&v22, v21, sizeof v22); token = v22;
@@ -318771,7 +318805,7 @@ CHIBI_FN __attribute__((noinline)) uint32_t p_place_choice(void *ctx, uint8_t * 
     } return end; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 731 "src/quote.chibi"
+#line 736 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) void p_place_top(void *ctx, uint8_t * c, uint32_t gen, uint32_t handle, uint32_t parent)
 {
     uint8_t * d;
@@ -318936,7 +318970,7 @@ CHIBI_FN __attribute__((noinline)) void p_place_top(void *ctx, uint8_t * c, uint
     uint8_t * v240;
     uint32_t v243;
     uint32_t v244;
-#line 732
+#line 737
     v1 = handle == 0u; if (v1) {
         return;
 
@@ -318957,7 +318991,7 @@ CHIBI_FN __attribute__((noinline)) void p_place_top(void *ctx, uint8_t * c, uint
     v111 = (uint8_t *)&v; v112 = v111 + 28u; __builtin_memcpy(&v113, v112, sizeof v113); v114 = v113 == 2u; if (v114) {
         v116 = (uint8_t *)&v; v117 = v116 + 20u; __builtin_memcpy(&v118, v117, sizeof v118); v119 = (uint8_t *)&v; v120 = v119 + 20u; __builtin_memcpy(&v121, v120, sizeof v121); v122 = (uint8_t *)&v; v123 = v122 + 24u; __builtin_memcpy(&v124, v123, sizeof v124); if (__builtin_add_overflow(v121, v124, &v125)) chibi_trap(1, __FILE__, __LINE__); k = v118; s13 = v125; L128:; v131 = k < s13; if (v131) {
             v134 = c; v135 = gen; v138 = c + 2232u; __builtin_memcpy(&v140, v138, 8); __builtin_memcpy(&v141, v138 + 8, 8); if ((uint64_t)k >= (uint64_t)v141) chibi_trap(6, __FILE__, __LINE__); v142 = v140 + (int64_t)((uint64_t)k * 12u); v143 = v142 + 4u; v144 = v143; { struct p_Operand a2; __builtin_memcpy(&a2, v144, sizeof a2); v145 = p_code_handle(ctx, c, a2); } p_place_top(ctx, v134, v135, v145, parent);
-#line 750
+#line 755
             v150 = (uint32_t)((uint32_t)k + (uint32_t)1u); k = v150; goto L128; }
 
 
@@ -318973,7 +319007,7 @@ CHIBI_FN __attribute__((noinline)) void p_place_top(void *ctx, uint8_t * c, uint
     return; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 779 "src/quote.chibi"
+#line 784 "src/quote.chibi"
 CHIBI_FN uint32_t p_token_line(void *ctx, uint8_t * f, uint32_t token)
 {
     uint32_t line;
@@ -318994,19 +319028,19 @@ CHIBI_FN uint32_t p_token_line(void *ctx, uint8_t * f, uint32_t token)
     uint32_t v25;
     uint32_t v27;
     uint32_t v31;
-#line 780
+#line 785
     line = 1u;
     v2 = f + 16u; v3 = v2 + 8u; __builtin_memcpy(&v4, v3, sizeof v4); v6 = v4 + (int64_t)((uint64_t)token * 4u); __builtin_memcpy(&v7, v6, sizeof v7); end = v7;
     k = 0u; s5 = end; L12:; v15 = k < s5; if (v15) {
         v19 = f + 8u; __builtin_memcpy(&v20, v19, sizeof v20); v22 = v20 + (int64_t)((uint64_t)k * 1u); __builtin_memcpy(&v23, v22, sizeof v23); v24 = v23 == 10u; v25 = (uint32_t)v24; if (__builtin_add_overflow(line, v25, &v27)) chibi_trap(1, __FILE__, __LINE__); line = v27;
-#line 782
+#line 787
         v31 = (uint32_t)((uint32_t)k + (uint32_t)1u); k = v31; goto L12; }
 
 
     return line; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 788 "src/quote.chibi"
+#line 793 "src/quote.chibi"
 CHIBI_FN uint8_t * p_parse_path(void *ctx, uint8_t * c, uint32_t file, uint32_t token)
 {
     uint8_t * f;
@@ -319096,7 +319130,7 @@ CHIBI_FN uint8_t * p_parse_path(void *ctx, uint8_t * c, uint32_t file, uint32_t 
     uint8_t * v158;
     uint8_t * v159;
     uint8_t * v163;
-#line 789
+#line 794
     v1 = c + 8u; __builtin_memcpy(&v3, v1, 8); __builtin_memcpy(&v4, v1 + 8, 8); if ((uint64_t)file >= (uint64_t)v4) chibi_trap(6, __FILE__, __LINE__); v5 = v3 + (int64_t)((uint64_t)file * 8u); __builtin_memcpy(&v6, v5, sizeof v6); f = v6;
     v9 = f + 0u; __builtin_memcpy(&v10, v9, sizeof v10); v11 = chibi_p_c_strlen(v10); if (v11 > 9223372036854775807u) chibi_trap(4, __FILE__, __LINE__); v12 = (int64_t)v11; n = v12;
     v16 = p_token_line(ctx, f, token); line = v16;
@@ -319109,7 +319143,7 @@ CHIBI_FN uint8_t * p_parse_path(void *ctx, uint8_t * c, uint32_t file, uint32_t 
         v35 = v / 10u; v = v35;
         v38 = v == 0u; if (v38) {
             goto L44;
-#line 795
+#line 800
         } goto L21; } L44:;
 
 
@@ -319154,7 +319188,7 @@ CHIBI_FN __attribute__((always_inline)) void chibi_p_fn_5945(void *ctx, uint8_t 
     return; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 826 "src/quote.chibi"
+#line 831 "src/quote.chibi"
 CHIBI_FN uint32_t p_add_file(void *ctx, uint8_t * c, CHIBI_LENT(struct p_ParsedFile, f), uint32_t from)
 {
     uint8_t * kept;
@@ -319181,7 +319215,7 @@ CHIBI_FN uint32_t p_add_file(void *ctx, uint8_t * c, CHIBI_LENT(struct p_ParsedF
     int64_t v34;
     uint32_t v35;
     uint32_t v36;
-#line 827
+#line 832
     v1 = c + 0u; __builtin_memcpy(&v2, v1, sizeof v2); v3 = v2 + 32u; __builtin_memcpy(&v4, v3, sizeof v4); v5 = p_arena_alloc(ctx, v4, 88u, 8u); v6 = (uint8_t *)v5; if ((uintptr_t)v6 & 7u) chibi_trap(7, __FILE__, __LINE__); v7 = v6; kept = v7;
     v10 = (uint8_t *)f; __builtin_memmove(kept, v10, 88u);
     v13 = c + 8u; chibi_p_fn_5945(ctx, v13, kept);
@@ -319189,7 +319223,7 @@ CHIBI_FN uint32_t p_add_file(void *ctx, uint8_t * c, CHIBI_LENT(struct p_ParsedF
     v32 = c + 8u; v33 = v32 + 8u; __builtin_memcpy(&v34, v33, sizeof v34); if (v34 < 0 || v34 > 4294967295) chibi_trap(4, __FILE__, __LINE__); v35 = (uint32_t)v34; if (__builtin_sub_overflow(v35, 1u, &v36)) chibi_trap(1, __FILE__, __LINE__); return v36; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 834 "src/quote.chibi"
+#line 839 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) uint32_t p_parse_text(void *ctx, uint8_t * c, uint32_t file, uint32_t token, uint8_t * text, uint64_t n)
 {
     uint8_t * arena;
@@ -319355,7 +319389,7 @@ CHIBI_FN __attribute__((noinline)) uint32_t p_parse_text(void *ctx, uint8_t * c,
     uint8_t * v268;
     int64_t v269;
     uint32_t v270;
-#line 835
+#line 840
     v1 = c + 0u; __builtin_memcpy(&v2, v1, sizeof v2); v3 = v2 + 32u; __builtin_memcpy(&v4, v3, sizeof v4); arena = v4;
     if (__builtin_add_overflow(n, 256u, &v8)) chibi_trap(1, __FILE__, __LINE__); v9 = p_arena_alloc(ctx, arena, v8, 16u); v10 = (uint8_t *)v9; src = v10;
     v13 = n != 0u; if (v13) {
@@ -319404,7 +319438,7 @@ CHIBI_FN __attribute__((noinline)) uint32_t p_parse_text(void *ctx, uint8_t * c,
     v267 = c + 2208u; v268 = v267 + 8u; __builtin_memcpy(&v269, v268, sizeof v269); if (v269 < 0 || v269 > 4294967295) chibi_trap(4, __FILE__, __LINE__); v270 = (uint32_t)v269; return v270; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 883 "src/quote.chibi"
+#line 888 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) struct p_Operand p_call_parse(void *ctx, uint8_t * c, uint32_t file, uint32_t token, int64_t first_arg, int64_t nargs)
 {
     uint8_t * s5;
@@ -319462,7 +319496,7 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_call_parse(void *ctx, uint
     uint8_t * v81;
     uint8_t * v82;
     uint8_t * v84;
-#line 884
+#line 889
     v1 = nargs != 1; if (CHIBI_EXPECT(v1, 0)) {
         if (nargs < 0 || nargs > 4294967295) chibi_trap(4, __FILE__, __LINE__); v7 = (uint32_t)nargs; p_report(ctx, c, file, token, 205u, 1u, v7);
         v9 = (uint8_t *)&chibi_p_data + 52272; { struct p_Operand r; __builtin_memcpy(&r, v9, sizeof r); return r; }
@@ -319477,7 +319511,7 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_call_parse(void *ctx, uint
     v74 = (uint8_t *)&words; v75 = v74; v76 = p_emit_extra(ctx, c, 93u, 47u, 7u, v75, 2u); v77 = 2147483648u | v76; v78 = (uint8_t *)&s11; v79 = v78 + 0u; __builtin_memcpy(v79, &(uint32_t){ 47u }, sizeof(uint32_t)); v81 = (uint8_t *)&s11; v82 = v81 + 4u; __builtin_memcpy(v82, &(uint32_t){ v77 }, sizeof(uint32_t)); v84 = (uint8_t *)&s11; { struct p_Operand r; __builtin_memcpy(&r, v84, sizeof r); return r; } chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 898 "src/quote.chibi"
+#line 903 "src/quote.chibi"
 CHIBI_FN uint8_t p_takes_code(void *ctx, uint8_t * c, uint32_t decl, uint32_t index)
 {
     uint8_t * s3;
@@ -319686,7 +319720,7 @@ CHIBI_FN uint8_t p_takes_code(void *ctx, uint8_t * c, uint32_t decl, uint32_t in
     uint32_t v320;
     uint32_t v324;
     uint32_t v326;
-#line 899
+#line 904
     v1 = c + 56u; v3 = (uint8_t *)v1; s3 = v3; v6 = s3 + 40u; __builtin_memcpy(&v7, v6, sizeof v7); v9 = s3 + 152u; __builtin_memcpy(&v10, v9, sizeof v10); if ((uint64_t)decl >= (uint64_t)v10) chibi_trap(6, __FILE__, __LINE__); v11 = v7 + (int64_t)((uint64_t)decl * 4u); __builtin_memcpy(&v12, v11, sizeof v12); file = v12;
     v15 = c + 56u; v17 = (uint8_t *)v15; s5 = v17; v20 = s5 + 16u; __builtin_memcpy(&v21, v20, sizeof v21); v23 = s5 + 152u; __builtin_memcpy(&v24, v23, sizeof v24); if ((uint64_t)decl >= (uint64_t)v24) chibi_trap(6, __FILE__, __LINE__); v25 = v21 + (int64_t)((uint64_t)decl * 4u); __builtin_memcpy(&v26, v25, sizeof v26); v27 = v26 & 131072u; v28 = v27 != 0u; v29 = !v28; if (v29) {
         v32 = c + 224u; v34 = c + 56u; v36 = (uint8_t *)v34; s6 = v36; v39 = s6 + 64u; __builtin_memcpy(&v40, v39, sizeof v40); v42 = s6 + 152u; __builtin_memcpy(&v43, v42, sizeof v43); if ((uint64_t)decl >= (uint64_t)v43) chibi_trap(6, __FILE__, __LINE__); v44 = v40 + (int64_t)((uint64_t)decl * 4u); __builtin_memcpy(&v45, v44, sizeof v45); v46 = (uint8_t *)v32; s8 = v46; s9 = v45; v50 = s8 + 0u; __builtin_memcpy(&v51, v50, sizeof v51); v53 = s8 + 80u; __builtin_memcpy(&v54, v53, sizeof v54); if ((uint64_t)s9 >= (uint64_t)v54) chibi_trap(6, __FILE__, __LINE__); v56 = v51 + (int64_t)((uint64_t)s9 * 1u); v57 = (uint8_t *)&t; v58 = v57 + 0u; __builtin_memcpy(&v59, v56, sizeof v59); __builtin_memcpy(v58, &(uint8_t){ v59 }, sizeof(uint8_t)); v62 = s8 + 8u; __builtin_memcpy(&v63, v62, sizeof v63); v65 = s8 + 80u; __builtin_memcpy(&v66, v65, sizeof v66); if ((uint64_t)s9 >= (uint64_t)v66) chibi_trap(6, __FILE__, __LINE__); v68 = v63 + (int64_t)((uint64_t)s9 * 1u); v69 = (uint8_t *)&t; v70 = v69 + 1u; __builtin_memcpy(&v71, v68, sizeof v71); __builtin_memcpy(v70, &(uint8_t){ v71 }, sizeof(uint8_t)); v74 = s8 + 16u; __builtin_memcpy(&v75, v74, sizeof v75); v77 = s8 + 80u; __builtin_memcpy(&v78, v77, sizeof v78); if ((uint64_t)s9 >= (uint64_t)v78) chibi_trap(6, __FILE__, __LINE__); v80 = v75 + (int64_t)((uint64_t)s9 * 1u); v81 = (uint8_t *)&t; v82 = v81 + 2u; __builtin_memcpy(&v83, v80, sizeof v83); __builtin_memcpy(v82, &(uint8_t){ v83 }, sizeof(uint8_t)); v86 = s8 + 24u; __builtin_memcpy(&v87, v86, sizeof v87); v89 = s8 + 80u; __builtin_memcpy(&v90, v89, sizeof v90); if ((uint64_t)s9 >= (uint64_t)v90) chibi_trap(6, __FILE__, __LINE__); v92 = v87 + (int64_t)((uint64_t)s9 * 4u); v93 = (uint8_t *)&t; v94 = v93 + 4u; __builtin_memcpy(&v95, v92, sizeof v95); __builtin_memcpy(v94, &(uint32_t){ v95 }, sizeof(uint32_t)); v98 = s8 + 32u; __builtin_memcpy(&v99, v98, sizeof v99); v101 = s8 + 80u; __builtin_memcpy(&v102, v101, sizeof v102); if ((uint64_t)s9 >= (uint64_t)v102) chibi_trap(6, __FILE__, __LINE__); v104 = v99 + (int64_t)((uint64_t)s9 * 8u); v105 = (uint8_t *)&t; v106 = v105 + 8u; __builtin_memcpy(&v107, v104, sizeof v107); __builtin_memcpy(v106, &(uint64_t){ v107 }, sizeof(uint64_t)); v110 = s8 + 40u; __builtin_memcpy(&v111, v110, sizeof v111); v113 = s8 + 80u; __builtin_memcpy(&v114, v113, sizeof v114); if ((uint64_t)s9 >= (uint64_t)v114) chibi_trap(6, __FILE__, __LINE__); v116 = v111 + (int64_t)((uint64_t)s9 * 4u); v117 = (uint8_t *)&t; v118 = v117 + 16u; __builtin_memcpy(&v119, v116, sizeof v119); __builtin_memcpy(v118, &(uint32_t){ v119 }, sizeof(uint32_t)); v122 = s8 + 48u; __builtin_memcpy(&v123, v122, sizeof v123); v125 = s8 + 80u; __builtin_memcpy(&v126, v125, sizeof v126); if ((uint64_t)s9 >= (uint64_t)v126) chibi_trap(6, __FILE__, __LINE__); v128 = v123 + (int64_t)((uint64_t)s9 * 4u); v129 = (uint8_t *)&t; v130 = v129 + 20u; __builtin_memcpy(&v131, v128, sizeof v131); __builtin_memcpy(v130, &(uint32_t){ v131 }, sizeof(uint32_t)); v134 = s8 + 56u; __builtin_memcpy(&v135, v134, sizeof v135); v137 = s8 + 80u; __builtin_memcpy(&v138, v137, sizeof v138); if ((uint64_t)s9 >= (uint64_t)v138) chibi_trap(6, __FILE__, __LINE__); v140 = v135 + (int64_t)((uint64_t)s9 * 4u); v141 = (uint8_t *)&t; v142 = v141 + 24u; __builtin_memcpy(&v143, v140, sizeof v143); __builtin_memcpy(v142, &(uint32_t){ v143 }, sizeof(uint32_t)); v146 = s8 + 64u; __builtin_memcpy(&v147, v146, sizeof v147); v149 = s8 + 80u; __builtin_memcpy(&v150, v149, sizeof v150); if ((uint64_t)s9 >= (uint64_t)v150) chibi_trap(6, __FILE__, __LINE__); v152 = v147 + (int64_t)((uint64_t)s9 * 4u); v153 = (uint8_t *)&t; v154 = v153 + 28u; __builtin_memcpy(&v155, v152, sizeof v155); __builtin_memcpy(v154, &(uint32_t){ v155 }, sizeof(uint32_t)); v158 = s8 + 72u; __builtin_memcpy(&v159, v158, sizeof v159); v161 = s8 + 80u; __builtin_memcpy(&v162, v161, sizeof v162); if ((uint64_t)s9 >= (uint64_t)v162) chibi_trap(6, __FILE__, __LINE__); v164 = v159 + (int64_t)((uint64_t)s9 * 4u); v165 = (uint8_t *)&t; v166 = v165 + 32u; __builtin_memcpy(&v167, v164, sizeof v167); __builtin_memcpy(v166, &(uint32_t){ v167 }, sizeof(uint32_t));
@@ -319711,13 +319745,13 @@ CHIBI_FN uint8_t p_takes_code(void *ctx, uint8_t * c, uint32_t decl, uint32_t in
 
         } if (__builtin_sub_overflow(left, 1u, &v320)) chibi_trap(1, __FILE__, __LINE__); left = v320;
         if (__builtin_add_overflow(p, 1u, &v324)) chibi_trap(1, __FILE__, __LINE__); v326 = p_next_param(ctx, kinds, v324, end); p = v326;
-#line 914
+#line 919
         goto L267; }
-#line 924
+#line 929
     return 0u; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 927 "src/quote.chibi"
+#line 932 "src/quote.chibi"
 CHIBI_FN uint8_t p_quotes_argument(void *ctx, uint8_t * c, uint32_t callee, uint32_t index, uint32_t nargs)
 {
     uint8_t * s4;
@@ -319757,7 +319791,7 @@ CHIBI_FN uint8_t p_quotes_argument(void *ctx, uint8_t * c, uint32_t callee, uint
     int64_t v67;
     uint8_t * v68;
     uint32_t v69;
-#line 928
+#line 933
     v1 = c + 56u; v3 = (uint8_t *)v1; s4 = v3; v6 = s4 + 16u; __builtin_memcpy(&v7, v6, sizeof v7); v9 = s4 + 152u; __builtin_memcpy(&v10, v9, sizeof v10); if ((uint64_t)callee >= (uint64_t)v10) chibi_trap(6, __FILE__, __LINE__); v11 = v7 + (int64_t)((uint64_t)callee * 4u); __builtin_memcpy(&v12, v11, sizeof v12); v13 = v12 & 1048576u; v14 = v13 != 0u; v15 = !v14; if (v15) {
         v20 = p_takes_code(ctx, c, callee, index); return v20;
 
@@ -319771,7 +319805,7 @@ CHIBI_FN uint8_t p_quotes_argument(void *ctx, uint8_t * c, uint32_t callee, uint
             } quotes = 1u;
 
         } v58 = c + 56u; v60 = (uint8_t *)v58; s8 = v60; v63 = s8 + 144u; __builtin_memcpy(&v64, v63, sizeof v64); v66 = s8 + 152u; __builtin_memcpy(&v67, v66, sizeof v67); if ((uint64_t)m >= (uint64_t)v67) chibi_trap(6, __FILE__, __LINE__); v68 = v64 + (int64_t)((uint64_t)m * 4u); __builtin_memcpy(&v69, v68, sizeof v69); m = v69;
-#line 933
+#line 938
         goto L38; }
 
 
@@ -319784,7 +319818,7 @@ CHIBI_FN uint8_t p_quotes_argument(void *ctx, uint8_t * c, uint32_t callee, uint
     return quotes; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 945 "src/quote.chibi"
+#line 950 "src/quote.chibi"
 CHIBI_FN uint32_t p_argument_stop(void *ctx, uint8_t * f, uint32_t start)
 {
     uint32_t depth;
@@ -319814,7 +319848,7 @@ CHIBI_FN uint32_t p_argument_stop(void *ctx, uint8_t * f, uint32_t start)
     uint8_t v53;
     uint8_t v55;
     uint32_t v63;
-#line 946
+#line 951
     depth = 0u;
     t = start;
     L3:; {
@@ -319830,11 +319864,11 @@ CHIBI_FN uint32_t p_argument_stop(void *ctx, uint8_t * f, uint32_t start)
                     return t;
 
                 } } } if (__builtin_add_overflow(t, 1u, &v63)) chibi_trap(1, __FILE__, __LINE__); t = v63;
-#line 948
+#line 953
         goto L3; } chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 964 "src/quote.chibi"
+#line 969 "src/quote.chibi"
 CHIBI_FN uint32_t p_count_arguments(void *ctx, uint8_t * f, uint32_t start)
 {
     uint32_t n;
@@ -319855,14 +319889,14 @@ CHIBI_FN uint32_t p_count_arguments(void *ctx, uint8_t * f, uint32_t start)
     uint32_t v25;
     uint32_t v27;
     uint32_t v30;
-#line 965
+#line 970
     n = 0u;
     t = start;
     L3:; v5 = f + 16u; v6 = v5 + 0u; __builtin_memcpy(&v7, v6, sizeof v7); v9 = v7 + (int64_t)((uint64_t)t * 1u); __builtin_memcpy(&v10, v9, sizeof v10); v11 = v10 != 98u; if (v11) {
         v15 = p_argument_stop(ctx, f, t); t = v15;
         v18 = f + 16u; v19 = v18 + 0u; __builtin_memcpy(&v20, v19, sizeof v20); v22 = v20 + (int64_t)((uint64_t)t * 1u); __builtin_memcpy(&v23, v22, sizeof v23); v24 = v23 == 95u; v25 = (uint32_t)v24; if (__builtin_add_overflow(t, v25, &v27)) chibi_trap(1, __FILE__, __LINE__); t = v27;
         if (__builtin_add_overflow(n, 1u, &v30)) chibi_trap(1, __FILE__, __LINE__); n = v30;
-#line 967
+#line 972
         goto L3; }
 
 
@@ -319871,7 +319905,7 @@ CHIBI_FN uint32_t p_count_arguments(void *ctx, uint8_t * f, uint32_t start)
     return n; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 975 "src/quote.chibi"
+#line 980 "src/quote.chibi"
 CHIBI_FN uint32_t p_code_callee(void *ctx, uint8_t * c, uint32_t first, uint32_t end)
 {
     uint8_t * f;
@@ -320008,7 +320042,7 @@ CHIBI_FN uint32_t p_code_callee(void *ctx, uint8_t * c, uint32_t first, uint32_t
     uint8_t v221;
     uint8_t v228;
     uint32_t v235;
-#line 976
+#line 981
     v1 = c + 8u; v3 = c + 1232u; v4 = v3 + 132u; __builtin_memcpy(&v5, v4, sizeof v5); __builtin_memcpy(&v6, v1, 8); __builtin_memcpy(&v7, v1 + 8, 8); if ((uint64_t)v5 >= (uint64_t)v7) chibi_trap(6, __FILE__, __LINE__); v8 = v6 + (int64_t)((uint64_t)v5 * 8u); __builtin_memcpy(&v9, v8, sizeof v9); f = v9;
     v12 = f + 48u; v13 = v12 + 0u; __builtin_memcpy(&v14, v13, sizeof v14); kinds = v14;
     if (__builtin_add_overflow(first, 1u, &v18)) chibi_trap(1, __FILE__, __LINE__); v19 = kinds + (int64_t)((uint64_t)v18 * 1u); __builtin_memcpy(&v20, v19, sizeof v20); v21 = v20 != 1u; if (v21) { v30 = 1u; } else { if (__builtin_add_overflow(first, 2u, &v26)) chibi_trap(1, __FILE__, __LINE__); v27 = kinds + (int64_t)((uint64_t)v26 * 1u); __builtin_memcpy(&v28, v27, sizeof v28); v29 = v28 != 205u; v30 = v29; } if (v30) { v39 = 1u; } else { if (__builtin_sub_overflow(end, 1u, &v35)) chibi_trap(1, __FILE__, __LINE__); v36 = kinds + (int64_t)((uint64_t)v35 * 1u); __builtin_memcpy(&v37, v36, sizeof v37); v38 = v37 != 145u; v39 = v38; } if (v39) { v46 = 1u; } else { if (__builtin_add_overflow(first, 4u, &v44)) chibi_trap(1, __FILE__, __LINE__); v45 = end == v44; v46 = v45; } if (v46) {
@@ -320029,7 +320063,7 @@ CHIBI_FN uint32_t p_code_callee(void *ctx, uint8_t * c, uint32_t first, uint32_t
     L168:; v170 = m != 0u; if (v170) {
         v175 = c + 1232u; v176 = v175 + 132u; __builtin_memcpy(&v177, v176, sizeof v177); p_need(ctx, c, m, v177, token);
         if (set) { v183 = c + 56u; v185 = (uint8_t *)v183; s15 = v185; v188 = s15 + 144u; __builtin_memcpy(&v189, v188, sizeof v189); v191 = s15 + 152u; __builtin_memcpy(&v192, v191, sizeof v192); if ((uint64_t)m >= (uint64_t)v192) chibi_trap(6, __FILE__, __LINE__); v193 = v189 + (int64_t)((uint64_t)m * 4u); __builtin_memcpy(&v194, v193, sizeof v194); v196 = v194; } else { v196 = 0u; } m = v196;
-#line 993
+#line 998
         goto L168; }
 
 
@@ -320039,7 +320073,7 @@ CHIBI_FN uint32_t p_code_callee(void *ctx, uint8_t * c, uint32_t first, uint32_t
     k = 0u; s18 = nargs; L218:; v221 = k < s18; if (v221) {
         v228 = p_quotes_argument(ctx, c, callee, k, nargs); if (v228) {
             return callee;
-#line 999
+#line 1004
         } v235 = (uint32_t)((uint32_t)k + (uint32_t)1u); k = v235; goto L218; }
 
 
@@ -320048,7 +320082,7 @@ CHIBI_FN uint32_t p_code_callee(void *ctx, uint8_t * c, uint32_t first, uint32_t
     return 0u; chibi_trap(5, __FILE__, __LINE__);
 }
 
-#line 1058 "src/quote.chibi"
+#line 1063 "src/quote.chibi"
 CHIBI_FN __attribute__((noinline)) struct p_Operand p_quoted_call(void *ctx, uint8_t * c, uint32_t decl, uint32_t callee, uint32_t first, uint32_t end, uint32_t token)
 {
     uint32_t ndiags;
@@ -320072,7 +320106,7 @@ CHIBI_FN __attribute__((noinline)) struct p_Operand p_quoted_call(void *ctx, uin
     uint8_t * v38;
     uint8_t * v43;
     uint8_t * v45;
-#line 1059
+#line 1064
     v2 = c + 1232u; v3 = v2 + 132u; __builtin_memcpy(&v4, v3, sizeof v4); v6 = p_nests_too_deep(ctx, c, v4, token); if (v6) {
         v8 = (uint8_t *)&chibi_p_data + 52272; { struct p_Operand r; __builtin_memcpy(&r, v8, sizeof r); return r; }
 

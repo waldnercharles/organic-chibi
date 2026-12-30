@@ -1020,7 +1020,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 999,
+    GRID_FUNCTIONS = 1000,
 };
 
 typedef struct

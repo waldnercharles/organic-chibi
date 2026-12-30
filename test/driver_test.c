@@ -21,6 +21,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
+
 #ifdef CHIBI_TEST_CC
 
 static const char USAGE[] =
@@ -3449,6 +3453,18 @@ chibi_test_calls_deep(int32_t (*f)(int32_t))
     bytes[at] = (char)f(bytes[at]);
 }
 
+static bool
+runs_under_rosetta(void)
+{
+#ifdef __APPLE__
+    int translated = 0;
+    size_t size = sizeof translated;
+    return sysctlbyname("sysctl.proc_translated", &translated, &size, NULL, 0) == 0 && translated;
+#else
+    return false;
+#endif
+}
+
 TEST_CASE(names_full_stacks)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -3457,7 +3473,7 @@ TEST_CASE(names_full_stacks)
     char source[64], want[128];
     snprintf(source, sizeof source, "%s/deep.chibi", dir);
     bool ok = write_file(dir, "deep.chibi", DEEP_CALLS);
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < 3 && !runs_under_rosetta(); k++) {
         snprintf(want, sizeof want, "%s:%d: trap: the stack is full\n", source, 3 + k);
         ok = finishes_as((char *[]){ "chibi", "run", source, k > 0 ? "x" : NULL, k > 1 ? "x" : NULL, NULL }, true, want, 0, SIGABRT) && ok;
     }
