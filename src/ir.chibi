@@ -68,6 +68,12 @@ struct IrCode {
 const SLOT_FN := 0x7F4E000000000000
 const SLOT_C := 0x100000000
 
+enum Runs: u32 {
+    maybe,
+    always,
+    never,
+}
+
 enum Writes: u8 {
     unknown,
     none,
@@ -111,9 +117,9 @@ struct Ir {
     objects: [..]u32,
 }
 
-fn is_own_place(ops: @soa []IrOp, i: u32) -> bool {
-    x := ops[i].a
-    while x & IR_CONST == 0 and ops[x].kind in .{.field, .index} {
+fn is_own_place(ops: @soa []IrOp, address: u32) -> bool {
+    x := address
+    while x & IR_CONST == 0 and ops[x].kind in .{.field, .index, .index_len} {
         x = ops[x].a
     }
     return x & IR_CONST == 0 and ops[x].kind == .addr
@@ -139,7 +145,7 @@ fn only_reads(c: *Checker, decl: u32, depth: u32) -> bool {
         if kind < .call or kind in .store..=.take or kind in .prefetch..=.assume {
             continue
         }
-        reads := if kind == .call then only_reads(c, ops[i].a, depth + 1) else if kind == .call_c then is_c_math(c, ops[i].a) else kind in .store_at..=.zero and is_own_place(ops, i)
+        reads := if kind == .call then only_reads(c, ops[i].a, depth + 1) else if kind == .call_c then is_c_math(c, ops[i].a) else kind in .store_at..=.zero and is_own_place(ops, ops[i].a)
         if !reads {
             return false
         }

@@ -8073,6 +8073,63 @@ TEST_CASE(checked_places)
     return true;
 }
 
+static const char *const CALLED_FUNCTIONS[] = { "cl_fields", "cl_loops", "cl_forced", "cl_rows", "cl_deferred" };
+
+static const CallCase CALLED_CASES[] = {
+    { "cl_fields", 0, 0, -1, 0 },
+    { "cl_fields", -1, -1, 885713, 0 },
+    { "cl_fields", 1, 4, 4029, 0 },
+    { "cl_fields", 3, 6, 16043, 0 },
+    { "cl_fields", 9, 12, 52085, 0 },
+    { "cl_fields", 255, 14, 644471, 0 },
+    { "cl_fields", 1, 12, -1, 0 },
+    { "cl_loops", 0, 4, -1, 0 },
+    { "cl_loops", -1, -1, 6906, 0 },
+    { "cl_loops", 2, 4, 114, 0 },
+    { "cl_loops", 3, 4, 115, 0 },
+    { "cl_loops", 6, 7, 209, 0 },
+    { "cl_loops", 7, 44, 1172, 0 },
+    { "cl_loops", 3, 0, -1, 0 },
+    { "cl_forced", 0, 0, 0, 0 },
+    { "cl_forced", 1, 0, 321, 0 },
+    { "cl_forced", 2, 0, 642, 0 },
+    { "cl_forced", 3, 7, 963, 0 },
+    { "cl_forced", 3, 6, 0, TRAP_NIL },
+    { "cl_forced", 3, 5, 0, TRAP_NIL },
+    { "cl_forced", 3, 3, 0, TRAP_NIL },
+    { "cl_forced", 5, 0, 0, TRAP_NIL },
+    { "cl_rows", 0, 0, 12, 0 },
+    { "cl_rows", -1, -1, 78105, 0 },
+    { "cl_rows", 1, 5, 6019, 0 },
+    { "cl_rows", 6, 63, 69087, 0 },
+    { "cl_rows", 15, 32, 47074, 0 },
+    { "cl_deferred", 0, 0, -1, 0 },
+    { "cl_deferred", 0, 4, 4005, 0 },
+    { "cl_deferred", 1, 4, 4008, 0 },
+    { "cl_deferred", -1, -1, 318513, 0 },
+    { "cl_deferred", 200, 100, 100301, 0 },
+    { "cl_deferred", 201, 100, 136304, 0 },
+};
+
+TEST_CASE(called_places)
+{
+    Program p;
+    REQUIRE(build(&p, CALLED_PLACES));
+    catch_traps();
+    for (size_t i = 0; i < sizeof CALLED_CASES / sizeof CALLED_CASES[0]; i++) {
+        const CallCase t = CALLED_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, CALLED_FUNCTIONS, sizeof CALLED_FUNCTIONS / sizeof CALLED_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const LANE_FUNCTIONS[] = {
     "la0", "la1", "la2", "la3", "la4", "la5", "la6", "la7", "la8", "la9", "la10", "la11",
     "la12", "la13", "la14", "la15", "la16", "la17", "la18", "la19", "la20", "la21",
@@ -10455,6 +10512,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(checked_optionals);
     RUN_TEST_CASE(early_exits);
     RUN_TEST_CASE(checked_places);
+    RUN_TEST_CASE(called_places);
     RUN_TEST_CASE(lane_operators);
     RUN_TEST_CASE(math_functions);
     RUN_TEST_CASE(packed_lanes);

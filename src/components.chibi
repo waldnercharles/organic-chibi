@@ -1,0 +1,71 @@
+struct Visit {
+    index: u32,
+    low: u32,
+    closed: bool,
+}
+
+struct ComponentWalk {
+    visits: [..]Visit,
+    open: [..]u32,
+    path: [..]u32,
+    count: u32,
+}
+
+fn visit_components(w: *ComponentWalk, root: u32, $enter: fn(v: u32), $next: fn(v: u32) -> u32, $close: fn(part: []u32)) {
+    if w.visits[root].index != 0 {
+        return
+    }
+
+    entered := root
+    while true {
+        if entered != NO_SLOT {
+            w.count += 1
+            w.visits[entered] = Visit.{ .index = w.count, .low = w.count }
+            w.open.push(entered)
+            w.path.push(entered)
+            enter(entered)
+        }
+        if w.path.len == 0 {
+            return
+        }
+
+        v := w.path[w.path.len - 1]
+        entered = next(v)
+        if entered != NO_SLOT {
+            x := w.visits[entered]
+            if x.index != 0 {
+                entered = NO_SLOT
+            }
+            if x.index != 0 and !x.closed {
+                w.visits[v].low = min(w.visits[v].low, x.index)
+            }
+            continue
+        }
+
+        _ = w.path.pop()
+        low := w.visits[v].low
+        if w.path.len != 0 {
+            above := &w.visits[w.path[w.path.len - 1]]
+            above.low = min(above.low, low)
+        }
+        if low != w.visits[v].index {
+            continue
+        }
+
+        first := w.open.len - 1
+        while w.open[first] != v {
+            first -= 1
+        }
+        for x in w.open[first..] {
+            w.visits[x].closed = true
+        }
+        close(w.open[first..])
+        w.open.resize(first)
+    }
+}
+
+fn free_components(w: *ComponentWalk) {
+    w.visits.free()
+    w.open.free()
+    w.path.free()
+}

@@ -1,0 +1,1514 @@
+import "std/bits"
+import "std/mem"
+
+const STEP_COLUMN := 0x20000000
+const STEP_GLOBAL := 0x40000000
+const STEP_ELEMENT := 0x80000000
+const STEP_LOCAL := 0x80000001
+const STEP_ANY := 0x80000002
+
+const KEPT_OPS := 64
+const BATCH_BITS := 6
+const MOST_JUDGED := 63
+const MOST_EXPLAINED := 256
+const ALIVE: u64 = 1 << 63
+const BEFORE_READ: u64 = 1 << 40
+
+const c_library_functions := string.[
+    "abort", "abs", "aligned_alloc", "atof", "atoi", "atol", "atoll", "calloc", "div", "exit", "free", "getenv", "labs", "llabs", "malloc",
+    "quick_exit", "rand", "realloc", "srand", "strtod", "strtof", "strtol", "strtold", "strtoll", "strtoul", "strtoull", "system", "_Exit", "_exit",
+    "clearerr", "fclose", "feof", "ferror", "fflush", "fgetc", "fgetpos", "fgets", "fopen", "fprintf", "fputc", "fputs", "fread", "freopen", "fscanf",
+    "fseek", "fsetpos", "ftell", "fwrite", "getc", "getchar", "perror", "printf", "putc", "putchar", "puts", "remove", "rename", "rewind", "scanf",
+    "setbuf", "setvbuf", "snprintf", "sprintf", "sscanf", "tmpfile", "tmpnam", "ungetc", "vfprintf", "vprintf", "vsnprintf", "vsprintf",
+    "memchr", "memcmp", "memcpy", "memmove", "memset", "strcat", "strchr", "strcmp", "strcoll", "strcpy", "strcspn", "strerror", "strlen", "strncat",
+    "strncmp", "strncpy", "strpbrk", "strrchr", "strspn", "strstr", "strtok", "strxfrm",
+    "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace", "isupper", "isxdigit", "tolower",
+    "toupper",
+    "asctime", "clock", "ctime", "difftime", "gmtime", "localtime", "mktime", "strftime", "time", "timespec_get",
+    "acos", "acosf", "acosh", "acoshf", "asin", "asinf", "asinh", "asinhf", "atan", "atan2", "atan2f", "atanf", "atanh", "atanhf", "cbrt", "cbrtf",
+    "ceil", "ceilf", "copysign", "copysignf", "cos", "cosf", "cosh", "coshf", "exp", "exp2", "exp2f", "expf", "expm1", "expm1f", "fabs", "fabsf",
+    "fdim", "fdimf", "floor", "floorf", "fma", "fmaf", "fmax", "fmaxf", "fmin", "fminf", "fmod", "fmodf", "frexp", "frexpf", "hypot", "hypotf",
+    "ldexp", "ldexpf", "llrint", "llrintf", "llround", "llroundf", "log", "log10", "log10f", "log1p", "log1pf", "log2", "log2f", "logf", "lrint",
+    "lrintf", "lround", "lroundf", "modf", "modff", "nearbyint", "nearbyintf", "nextafter", "nextafterf", "pow", "powf", "remainder", "remainderf",
+    "rint", "rintf", "round", "roundf", "scalbn", "scalbnf", "sin", "sinf", "sinh", "sinhf", "sqrt", "sqrtf", "tan", "tanf", "tanh", "tanhf", "trunc",
+    "truncf",
+    "clock_gettime", "clock_nanosleep", "fdopen", "fileno", "fseeko", "fstat", "ftello", "getcwd", "getline", "getpid", "gettimeofday", "gmtime_r",
+    "isatty", "localtime_r", "lstat", "memmem", "mkdtemp", "mkstemp", "mmap", "mprotect", "munmap", "nanosleep", "open_memstream", "opendir",
+    "pclose", "popen", "posix_memalign", "readdir", "realpath", "setenv", "stpcpy", "strcasecmp", "strdup", "strncasecmp", "strndup", "strnlen",
+    "strtok_r", "unsetenv", "usleep",
+]
+
+enum HitBy: u8 {
+    nil_write,
+    any_write,
+    holder_write,
+    column_write,
+}
+
+enum TypePart: u8 {
+    object,
+    holder,
+    stored,
+    stored_nil,
+}
+
+const TYPE_PARTS := 4
+
+enum StepKind: u8 {
+    mark,
+    change,
+    branch,
+    skip,
+    choose,
+    block,
+    loop,
+    arm,
+    leave,
+    again,
+    stop,
+    end,
+}
+
+struct Cast {
+    type: TypeId,
+    file: u32,
+    token: u32,
+    erases: bool,
+}
+
+struct Covered {
+    whole: u32,
+    inside: u32,
+}
+
+struct Erased {
+    decl: u32,
+    type: TypeId,
+    file: u32,
+    token: u32,
+}
+
+struct Target {
+    type: TypeId,
+    step: u32,
+    by: HitBy,
+    next: u32,
+}
+
+struct Watch {
+    type: TypeId,
+    first: u32,
+    count: u32,
+    from: u32,
+    to: u32,
+    cast_file: u32,
+    cast_token: u32,
+}
+
+struct WatchedBody {
+    decl: u32,
+    first: u32,
+    count: u32,
+    marks: u32,
+    nmarks: u32,
+}
+
+struct Watched {
+    targets: [..]Target,
+    index: HashIndex,
+    parts: [..]u32,
+    places: [..]Watch,
+    marks: [..]Mark,
+    bodies: [..]WatchedBody,
+    covered: [..]Covered,
+    ncasts: u32,
+    erased: [..]Erased,
+}
+
+struct EffectNode {
+    key: u32,
+    hits: u32,
+    nhits: u32,
+    calls: u32,
+    ncalls: u32,
+    next: u32,
+    stamp: u32,
+    scanned: bool,
+    mask: u64,
+}
+
+struct Taken {
+    shape: u64,
+    decl: u32,
+}
+
+struct Chunk {
+    body: u32,
+    first: u32,
+    count: u32,
+}
+
+struct FlowStep {
+    kind: StepKind,
+    mark: MarkKind,
+    failed: bool,
+    moved: bool,
+    scanned: bool,
+    source: u32,
+    opener: u32,
+    bits: u64,
+    state: u64,
+    out: u64,
+    back: u64,
+}
+
+struct Effects {
+    c: *Checker,
+    ids: [*]u32,
+    first_target: [*]u32,
+    nfuncs: u32,
+    first_c: u32,
+    batch: u32,
+    stamp: u32,
+    body: u32,
+    holders: bool,
+    gathered: bool,
+
+    nodes: [..]EffectNode,
+    hits: [..]u32,
+    calls: [..]u32,
+    new_hits: [..]u32,
+    new_calls: [..]u32,
+    taken: [..]Taken,
+    callbacks: [..]u32,
+    walk: ComponentWalk,
+    visited: [..]u32,
+    todo: [..]u32,
+    callers: [..]u32,
+
+    chunks: [..]Chunk,
+    tops: [..]u32,
+    steps: [..]FlowStep,
+    open: [..]u32,
+    wants: [MOST_JUDGED]u64,
+    covered: u64,
+    saved: u64,
+    traced: u64,
+    failing: u32,
+    culprit: u64,
+    explained: u32,
+    reported: HashIndex,
+    failed: [..]u32,
+}
+
+fn pointer_part(c: *Checker, type: TypeId) -> TypeId {
+    return if is_nilable(c, type) then TypeId(c.types[type].arg0) else type
+}
+
+fn pointed_elem(c: *Checker, type_in: TypeId) -> TypeId {
+    type := pointer_part(c, type_in)
+    return if c.types[type].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE} then TypeId(c.types[type].arg0) else .none
+}
+
+fn loses_type(c: *Checker, from: TypeId, to: TypeId) -> bool {
+    a := pointed_elem(c, from)
+    b := pointed_elem(c, to)
+    if a == .none or b == .none or is_soa(c, a) and is_soa(c, b) and soa_row(c, a) == soa_row(c, b) {
+        return false
+    }
+    return a != b or c.types[pointer_part(c, from)].kind == TYPE_POINTER and c.types[pointer_part(c, to)].kind != TYPE_POINTER
+}
+
+@noinline fn note_cast(c: *Checker, file: u32, token: u32, v: u32, from: TypeId, to: TypeId) {
+    if v & IR_CONST == 0 and in_body(c) and loses_type(c, from, to) {
+        erases := pointed_elem(c, to) == .void and !is_own_place(c.body.code.ops[c.body.first..], v)
+        c.casts.push(Cast.{ .type = pointed_elem(c, from), .file = file, .token = token, .erases = erases })
+    }
+}
+
+fn target_hash(type: TypeId, step: u32, by: HitBy) -> u64 {
+    key := (u64(type) << 32 | u64(step)) +% u64(by) *% 0x9E3779B97F4A7C15
+    return key *% 0xBF58476D1CE4E5B9 >> 32
+}
+
+fn find_target(c: *Checker, type: TypeId, step: u32, by: HitBy) -> u32 {
+    targets := c.watched.targets[0..]
+    return c.watched.index.find_id(target_hash(type, step, by), fn(id) => targets[id - 1].type == type and targets[id - 1].step == step and targets[id - 1].by == by)
+}
+
+fn add_target(c: *Checker, type: TypeId, step: u32, by: HitBy) {
+    w := &c.watched
+    id := find_target(c, type, step, by)
+    if id == 0 {
+        w.targets.push(Target.{ .type = type, .step = step, .by = by })
+        id = u32(w.targets.len)
+        w.index.add_id(target_hash(type, step, by), id)
+    }
+    w.parts.push(id - 1)
+}
+
+fn is_private(c: *Checker, x: u32, params: u32) -> bool {
+    root := x
+    while c.cells[root].kind in .{.field, .element} {
+        root = c.cells[root].a
+    }
+    cell := &c.cells[root]
+    if cell.kind != .slot {
+        return cell.kind == .data
+    }
+    shadow := c.body.shadows != 0 and cell.a >= params and cell.a - c.body.shadows < params
+    return !shadow and slot_at(c, cell.a).weight != WEIGHT_ADDRESSED
+}
+
+fn cell_step(cell: *Cell) -> u32 {
+    return switch cell.kind {
+        .field => cell.b
+        .element => STEP_ELEMENT
+        .slot => STEP_LOCAL
+        .global => STEP_GLOBAL | cell.a
+        _ => STEP_ANY
+    }
+}
+
+fn watch_place(c: *Checker, x_in: u32, by_in: HitBy, params: u32) {
+    if is_private(c, x_in, params) {
+        return
+    }
+
+    x := x_in
+    by := by_in
+    while true {
+        cell := &c.cells[x]
+        type := pointee(c, x)
+        add_target(c, type, cell_step(cell), by)
+        owner := column_owner(c, x)
+        if owner != NO_CELL {
+            add_target(c, type, STEP_ELEMENT, by)
+            add_target(c, type, 0, .column_write)
+            if c.cells[owner].kind == .load {
+                return
+            }
+        } else if cell.kind == .element {
+            add_target(c, type, STEP_COLUMN, by)
+        }
+
+        by = .any_write
+        if cell.kind != .field and (cell.kind != .element or is_sequence(c, cell.a)) {
+            break
+        }
+        x = if owner != NO_CELL then owner else cell.a
+    }
+    if !(c.cells[x].kind in .{.slot, .global}) {
+        add_target(c, pointee(c, x), 0, .holder_write)
+    }
+}
+
+fn watch_path(c: *Checker, x: u32, params: u32) -> void {
+    cell := &c.cells[x]
+    if cell.kind < .field {
+        return
+    }
+    if cell.kind == .load {
+        watch_place(c, cell.a, .any_write, params)
+    }
+    watch_path(c, cell.a, params)
+    if has_index(cell) {
+        watch_path(c, cell.b, params)
+    }
+}
+
+fn watch_cell(c: *Checker, x: u32, first: u32, params: u32) {
+    w := &c.watched
+    part := u32(w.parts.len)
+    cell := &c.cells[x]
+    if cell.kind == .route {
+        watch_path(c, cell.a, params)
+    } else if cell.kind != .copied {
+        watch_place(c, x, .nil_write, params)
+        watch_path(c, x, params)
+    }
+    w.places.push(Watch.{ .type = pointee(c, x), .first = part, .count = u32(w.parts.len) - part, .from = NO_SLOT })
+    cell.watch = u32(w.places.len) - first
+}
+
+fn cover(c: *Checker, type: TypeId, cast: u32, base: u32) -> void {
+    seen := &c.watched.covered[type]
+    if seen.inside > base {
+        return
+    }
+    seen.inside = cast
+    if is_array(c, type) {
+        cover(c, TypeId(c.types[type].arg0), cast, base)
+    } else if is_struct(c, type) {
+        d := &c.decls[c.types[type].arg0]
+        for k in d.members..d.members + d.member_count {
+            cover(c, c.members[k].type, cast, base)
+        }
+    }
+}
+
+@noinline fn note_covered(c: *Checker, first: u32) {
+    w := &c.watched
+    casts := c.casts[c.body.casts..]
+    base := w.ncasts
+    w.ncasts += u32(casts.len)
+    w.covered.resize(c.types.len)
+    for cast, k in casts {
+        seen := &w.covered[cast.type]
+        seen.whole = if seen.whole > base then seen.whole else base + u32(k) + 1
+        cover(c, cast.type, base + u32(k) + 1, base)
+    }
+
+    for &p in w.places[first..] {
+        for t in w.parts[p.first:p.count] {
+            seen := w.covered[w.targets[t].type]
+            found := if seen.whole <= base and w.targets[t].by == .holder_write then seen.inside else seen.whole
+            if found > base {
+                p.cast_file = casts[found - base - 1].file
+                p.cast_token = casts[found - base - 1].token
+                break
+            }
+        }
+    }
+}
+
+@noinline fn keep_watched(c: *Checker, decl: u32, params: u32) {
+    w := &c.watched
+    marks := c.marks[c.body.marks..]
+    first := u32(w.places.len)
+    for m in marks {
+        if m.kind != .used or c.cells[m.cell].watch != 0 {
+            continue
+        }
+        route := c.cells[m.cell].route
+        if route != 0 and (u32(w.places.len) - first) % MOST_JUDGED == MOST_JUDGED - 1 {
+            w.places.push(Watch.{ .from = NO_SLOT })
+        }
+        watch_cell(c, m.cell, first, params)
+        if route != 0 {
+            watch_cell(c, route - 1, first, params)
+        }
+    }
+    if u32(c.casts.len) != c.body.casts {
+        note_covered(c, first)
+    }
+
+    first_mark := u32(w.marks.len)
+    for m in marks {
+        if m.kind == .called {
+            w.marks.push(m)
+            continue
+        }
+        watch := c.cells[m.cell].watch
+        if m.kind in .{.read, .relied} or watch == 0 {
+            continue
+        }
+        kept := m
+        kept.cell = watch - 1
+        w.marks.push(kept)
+        x := &w.places[first + watch - 1]
+        x.from = min(x.from, m.at)
+        x.to = if m.kind == .used then m.at else x.to
+    }
+    w.bodies.push(WatchedBody.{ .decl = decl, .first = first, .count = u32(w.places.len) - first, .marks = first_mark, .nmarks = u32(w.marks.len) - first_mark })
+}
+
+@noinline fn keep_erased(c: *Checker, decl: u32) {
+    for cast in c.casts[c.body.casts..] {
+        if cast.erases {
+            c.watched.erased.push(Erased.{ .decl = decl, .type = cast.type, .file = cast.file, .token = cast.token })
+        }
+    }
+}
+
+fn enter_code(c: *Checker, f: u32) {
+    fn_ := &c.ir.funcs[f]
+    b := &c.body
+    b.code = &c.ir.code
+    b.first = fn_.first
+    b.first_extra = fn_.first_extra
+    b.first_slot = fn_.first_slot
+    b.first_const = fn_.first_const
+}
+
+fn ir_type(c: *Checker, v: u32) -> TypeId {
+    code := c.body.code
+    return if v & IR_CONST != 0 then code.consts[c.body.first_const + (v & ~u32(IR_CONST))].type else code.ops[c.body.first + v].type
+}
+
+fn part_key(e: *Effects, type: TypeId, part: TypePart) -> u32 {
+    return e.nfuncs + TYPE_PARTS * u32(type) + u32(part)
+}
+
+fn runs_code(e: *Effects, n: u32) -> bool {
+    key := e.nodes[n].key
+    if key < e.nfuncs or key >= e.first_c {
+        return true
+    }
+    type := TypeId((key - e.nfuncs) / TYPE_PARTS)
+    return (key - e.nfuncs) % TYPE_PARTS == u32(TypePart.object) and (type == .none or e.c.types[type].kind == TYPE_FN)
+}
+
+fn add_call(e: *Effects, key: u32) {
+    if e.ids[key] == 0 {
+        e.nodes.push(EffectNode.{ .key = key })
+        e.ids[key] = u32(e.nodes.len)
+    }
+    n := &e.nodes[e.ids[key] - 1]
+    if n.stamp != e.stamp {
+        n.stamp = e.stamp
+        e.new_calls.push(e.ids[key] - 1)
+    }
+}
+
+fn add_function(e: *Effects, decl: u32) {
+    f := e.c.decls[decl].func
+    if f != 0 and !e.c.ir.funcs[f - 1].failed {
+        add_call(e, f - 1)
+    }
+}
+
+fn add_object(e: *Effects, type: TypeId) {
+    if type != .none and e.c.types[type].kind != TYPE_FN {
+        add_call(e, part_key(e, type, .object))
+    }
+}
+
+fn add_reached(e: *Effects, type: TypeId) -> void {
+    c := e.c
+    add_object(e, pointed_elem(c, type))
+    if is_array(c, type) {
+        add_reached(e, TypeId(c.types[type].arg0))
+    } else if is_struct(c, type) {
+        d := &c.decls[c.types[type].arg0]
+        for k in d.members..d.members + d.member_count {
+            add_reached(e, c.members[k].type)
+        }
+    }
+}
+
+fn scan_c_call(e: *Effects, decl: u32, list: u32) {
+    c := e.c
+    args := c.body.code.extra.ptr + c.body.first_extra + list
+    for k in 1..=args[0] {
+        if args[k] & IR_CONST == 0 {
+            add_reached(e, ir_type(c, args[k]))
+        }
+    }
+    add_call(e, if decl != 0 then e.first_c + decl else part_key(e, .none, .object))
+}
+
+fn add_hit(e: *Effects, type: TypeId, step: u32, by: HitBy) {
+    id := find_target(e.c, type, step, by)
+    if id != 0 {
+        e.new_hits.push(id - 1)
+    }
+}
+
+fn add_hits(e: *Effects, type: TypeId, step: u32, sure: bool) {
+    add_hit(e, type, step, .any_write)
+    if !sure {
+        add_hit(e, type, step, .nil_write)
+    }
+}
+
+fn note_store(e: *Effects, type: TypeId, step: u32, sure: bool) {
+    if e.holders and is_aggregate(e.c, type) {
+        add_call(e, part_key(e, type, .holder))
+    }
+    if e.first_target[type] == 0 {
+        return
+    }
+    if step == STEP_ANY {
+        add_call(e, part_key(e, type, if sure then TypePart.stored else .stored_nil))
+        return
+    }
+    add_hits(e, type, step & ~u32(STEP_COLUMN), sure)
+    if step & STEP_COLUMN != 0 {
+        add_hits(e, type, STEP_COLUMN, sure)
+    }
+    add_hits(e, type, STEP_ANY, sure)
+}
+
+fn scan_cast(e: *Effects, op: IrOp) {
+    if op.a & IR_CONST == 0 and loses_type(e.c, ir_type(e.c, op.a), op.type) {
+        note_store(e, pointed_elem(e.c, ir_type(e.c, op.a)), STEP_ANY, false)
+    }
+}
+
+fn erased_in(e: *Effects, f: u32) -> []Erased {
+    erased := e.c.watched.erased[0..]
+    decl := u64(e.c.ir.funcs[f].decl)
+    return erased[lower_bound(erased, decl, fn(x) => u64(x.decl))..lower_bound(erased, decl + 1, fn(x) => u64(x.decl))]
+}
+
+fn kept_value(c: *Checker, load: u32, reach: u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    slot := ops[load].a
+    if slot_at(c, slot).weight == WEIGHT_ADDRESSED {
+        return NO_SLOT
+    }
+
+    depth := 0
+    k := load
+    while k > reach {
+        k -= 1
+        op := ops[k]
+        if op.kind in .store..=.move and op.a <= slot and slot <= op.a + 1 {
+            return if op.kind == .store and op.a == slot and depth == 0 then op.b else NO_SLOT
+        }
+        if op.kind == .end or op.kind in .{.else, .case} and depth == 0 {
+            depth += 1
+        } else if op.kind in .{.block, .loop, .if, .switch} {
+            if depth == 0 and op.kind == .loop {
+                return NO_SLOT
+            }
+            depth = max(depth - 1, 0)
+        }
+    }
+    return NO_SLOT
+}
+
+fn stored_address(c: *Checker, address: u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    v := address
+    reach := v - min(v, KEPT_OPS)
+    while v & IR_CONST == 0 and ops[v].kind in .{.load, .check_nil} {
+        from := if ops[v].kind == .load then kept_value(c, v, reach) else ops[v].a
+        if from == NO_SLOT {
+            break
+        }
+        v = from
+    }
+    return v
+}
+
+fn column_step(c: *Checker, v: u32, plain: u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    single := ops[v].kind == .load_at
+    field := if single then v else ops[v].a
+    if field & IR_CONST == 0 and ops[field].kind == .load_at {
+        field = ops[field].a
+    }
+    view := column_view(c, field)
+    if view == .none or single != (c.types[c.types[view].soa].kind == TYPE_POINTER) {
+        return plain
+    }
+    decl := c.types[view].arg0
+    row := c.types[soa_row(c, view)].arg0
+    member := field_member(c, decl, ops[field].b) - c.decls[decl].members
+    return STEP_COLUMN | field_layout(c, row, c.decls[row].members + member)
+}
+
+fn address_step(c: *Checker, address: u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    v := stored_address(c, address)
+    if v & IR_CONST != 0 {
+        return STEP_ANY
+    }
+    return switch ops[v].kind {
+        .field => ops[v].b
+        .index, .index_len => column_step(c, v, STEP_ELEMENT)
+        .load_at => column_step(c, v, STEP_ANY)
+        .global, .c_global => STEP_GLOBAL | ops[v].b
+        _ => STEP_ANY
+    }
+}
+
+fn wraps_value(c: *Checker, i: u32) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    from := ops[i].b
+    k := i
+    while k > 0 and ops[k - 1].kind < .call {
+        k -= 1
+    }
+    if k == 0 or ops[k - 1].kind != .store_at or from & IR_CONST != 0 or ops[from].kind != .addr {
+        return false
+    }
+    flag := ops[k - 1]
+    whole := if flag.type == .bool then optional_around(c, flag.a) else NO_SLOT
+    known := flag.b & IR_CONST != 0 and const_bits(c, flag.b) != 0
+    return known and whole != NO_SLOT and ops[whole].kind == .addr and ops[whole].a == ops[from].a
+}
+
+fn stores_value(c: *Checker, i: u32) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    op := ops[i]
+    if op.kind == .store_at {
+        return if op.b & IR_CONST != 0 then const_bits(c, op.b) != 0 else c.types[ops[op.b].type].kind != TYPE_OPTIONAL
+    }
+    if op.kind == .store_pair {
+        flag := c.body.code.extra[c.body.first_extra + op.b + 1]
+        return check_is_flag_optional(c, op.type) and flag & IR_CONST != 0 and const_bits(c, flag) != 0
+    }
+    return op.kind == .copy and wraps_value(c, i)
+}
+
+fn is_wanted(e: *Effects, address: u32) -> bool {
+    type := pointed_elem(e.c, ir_type(e.c, address))
+    return e.first_target[type] != 0 or e.holders and is_aggregate(e.c, type)
+}
+
+fn scan_store(e: *Effects, i: u32) {
+    c := e.c
+    ops := c.body.code.ops[c.body.first..]
+    op := ops[i]
+    if op.type != .bool and !is_wanted(e, op.a) or is_own_place(ops, stored_address(c, op.a)) {
+        return
+    }
+
+    whole := if op.type == .bool then optional_around(c, op.a) else NO_SLOT
+    if whole != NO_SLOT {
+        note_store(e, TypeId(c.types[ops[whole].type].arg0), address_step(c, whole), op.b & IR_CONST != 0 and const_bits(c, op.b) != 0)
+        return
+    }
+    type := pointed_elem(c, ir_type(c, op.a))
+    wide := check_is_vector(c, op.type) and op.type != type and !is_aggregate(c, type)
+    step := if wide then u32(STEP_ANY) else address_step(c, op.a)
+    note_store(e, type, step, e.first_target[type] != 0 and is_optional(c, type) and stores_value(c, i))
+}
+
+fn scan_op(e: *Effects, i: u32) {
+    c := e.c
+    op := c.body.code.ops[c.body.first + i]
+    if op.kind >= .store_at {
+        scan_store(e, i)
+    } else if op.kind == .bitcast {
+        if is_wanted(e, op.a) and !is_own_place(c.body.code.ops[c.body.first..], op.a) {
+            scan_cast(e, op)
+        }
+    } else if op.kind == .call {
+        add_function(e, op.a)
+    } else if op.kind == .call_value {
+        called := fn_part(c, ir_type(c, op.a))
+        if is_c_fn(c, called) {
+            scan_c_call(e, 0, op.b)
+        } else {
+            add_call(e, part_key(e, called, .object))
+        }
+    } else if !is_c_math(c, op.a) {
+        scan_c_call(e, op.a, op.b)
+    }
+}
+
+fn call_ops(kinds: [*]u8, count: u32) -> u32 {
+    return find_kinds(kinds, count, .call, .call_value)
+}
+
+fn effect_ops(kinds: [*]u8, count: u32) -> u32 {
+    return call_ops(kinds, count) | find_kinds(kinds, count, .bitcast, .bitcast) | find_kinds(kinds, count, .store_at, .zero)
+}
+
+fn function_kinds(c: *Checker) -> [*]u8 {
+    return bitcast([*]u8, c.ir.code.ops[0..].kind) + c.body.first
+}
+
+fn scan_function(e: *Effects, f: u32) {
+    c := e.c
+    count := c.ir.funcs[f].count
+    fresh := c.allocator != 0 and c.decls[c.ir.funcs[f].decl].file == c.decls[c.allocator].file
+    enter_code(c, f)
+
+    kinds := function_kinds(c)
+    i: u32 = 0
+    while i < count {
+        found := if fresh then call_ops(kinds + i, count - i) else effect_ops(kinds + i, count - i)
+        while found != 0 {
+            scan_op(e, i + u32(bits.trailing_zeros(found)))
+            found &= found - 1
+        }
+        i += SCANNED_KINDS
+    }
+    for x in erased_in(e, f) {
+        note_store(e, x.type, STEP_ANY, false)
+    }
+}
+
+fn fn_shape(c: *Checker, type: TypeId) -> u64 {
+    ret := return_type(c, type)
+    value := if c.types[ret].kind == TYPE_ERROR_UNION then TypeId(c.types[ret].arg0) else ret
+    return type_key(c, TYPE_FN, c.types[type].arg0, c.types[type].arg1 & ~u64(0xFFFFFFFF) | u64(value), 0)
+}
+
+fn take_function(e: *Effects, decl: u32) {
+    e.taken.push(Taken.{ .shape = fn_shape(e.c, e.c.decls[decl].type), .decl = decl })
+}
+
+fn take_slot(e: *Effects, word: u64) {
+    decl := slot_fn(word)
+    if decl == 0 {
+        return
+    }
+    if word & SLOT_C != 0 {
+        e.callbacks.push(decl)
+    } else {
+        take_function(e, decl)
+    }
+}
+
+@noinline fn gather_functions(e: *Effects) {
+    c := e.c
+    ir := &c.ir
+    for decl in c.taken {
+        take_function(e, decl)
+    }
+    for slot in ir.data_relocs {
+        take_slot(e, mem.unaligned_load(u64, ir.data.ptr + slot))
+    }
+    for slot in ir.global_relocs {
+        take_slot(e, mem.unaligned_load(u64, ir.globals.ptr + slot))
+    }
+    for decl, k in ir.callbacks {
+        if k >= int(ir.nexports) or c.decls[decl].name != .main {
+            e.callbacks.push(decl)
+        }
+    }
+    sort(e.taken, fn(a, b) => a.shape < b.shape)
+    e.gathered = true
+}
+
+fn scan_taken(e: *Effects, type: TypeId) {
+    shape := fn_shape(e.c, type)
+    k := lower_bound(e.taken, shape, fn(x) => x.shape)
+    while k < e.taken.len and e.taken[k].shape == shape {
+        add_function(e, e.taken[k].decl)
+        k += 1
+    }
+}
+
+fn scan_member(e: *Effects, type: TypeId, part: TypePart) {
+    if part == .object {
+        add_object(e, type)
+        return
+    }
+    add_hit(e, type, 0, .holder_write)
+    if is_aggregate(e.c, type) {
+        add_call(e, part_key(e, type, .holder))
+    }
+}
+
+fn scan_type(e: *Effects, type: TypeId, part: TypePart) {
+    c := e.c
+    if part >= .stored {
+        t := e.first_target[type]
+        while t != 0 {
+            target := c.watched.targets[t - 1]
+            if target.by == .any_write or target.by == .nil_write and part == .stored_nil {
+                e.new_hits.push(t - 1)
+            }
+            t = target.next
+        }
+        return
+    }
+
+    if (type == .none or c.types[type].kind == TYPE_FN) and !e.gathered {
+        gather_functions(e)
+    }
+    if type == .none {
+        for decl in e.callbacks {
+            add_function(e, decl)
+        }
+        return
+    }
+    if c.types[type].kind == TYPE_FN {
+        scan_taken(e, type)
+        return
+    }
+
+    if part == .object {
+        add_object(e, pointed_elem(c, type))
+    }
+    if part == .object and e.first_target[type] != 0 {
+        add_call(e, part_key(e, type, .stored_nil))
+    }
+    if is_array(c, type) {
+        elem := TypeId(c.types[type].arg0)
+        scan_member(e, elem, part)
+        if part == .holder {
+            add_hit(e, elem, 0, .column_write)
+        }
+    } else if is_struct(c, type) {
+        d := &c.decls[c.types[type].arg0]
+        for k in d.members..d.members + d.member_count {
+            scan_member(e, c.members[k].type, part)
+        }
+    }
+}
+
+fn scan_c_function(e: *Effects, decl: u32) {
+    symbol := symbol_of(e.c, decl)
+    for name in c_library_functions {
+        if is_symbol(symbol, name) {
+            return
+        }
+    }
+    add_call(e, part_key(e, .none, .object))
+}
+
+fn start_scan(e: *Effects) {
+    e.stamp += 1
+    e.new_hits.clear()
+    e.new_calls.clear()
+}
+
+fn scan_node(e: *Effects, v: u32) {
+    start_scan(e)
+    key := e.nodes[v].key
+    if key < e.nfuncs {
+        scan_function(e, key)
+    } else if key >= e.first_c {
+        scan_c_function(e, key - e.first_c)
+    } else {
+        scan_type(e, TypeId((key - e.nfuncs) / TYPE_PARTS), TypePart((key - e.nfuncs) % TYPE_PARTS))
+    }
+
+    n := &e.nodes[v]
+    n.scanned = true
+    n.hits = u32(e.hits.len)
+    n.calls = u32(e.calls.len)
+    n.nhits = u32(sort_distinct(e.new_hits))
+    n.ncalls = u32(e.new_calls.len)
+    e.hits.push_all(e.new_hits[0:n.nhits])
+    e.calls.push_all(e.new_calls)
+}
+
+fn enter_node(e: *Effects, v: u32) {
+    if !e.nodes[v].scanned {
+        scan_node(e, v)
+        e.walk.visits.resize(e.nodes.len)
+    }
+    n := &e.nodes[v]
+    n.next = n.calls
+    n.mask = 0
+}
+
+fn next_call(e: *Effects, v: u32) -> u32 {
+    n := &e.nodes[v]
+    if n.next == n.calls + n.ncalls {
+        return NO_SLOT
+    }
+    n.next += 1
+    return e.calls[n.next - 1]
+}
+
+fn batch_bits(e: *Effects, hits: []u32) -> u64 {
+    found: u64 = 0
+    for t in hits {
+        found |= if t >> BATCH_BITS == e.batch then u64(1) << (t & 63) else 0
+    }
+    return found
+}
+
+fn close_nodes(e: *Effects, part: []u32) {
+    mask: u64 = 0
+    for v in part {
+        n := e.nodes[v]
+        mask |= batch_bits(e, e.hits[n.hits:n.nhits])
+        for w in e.calls[n.calls:n.ncalls] {
+            mask |= e.nodes[w].mask
+        }
+    }
+    for v in part {
+        e.nodes[v].mask = mask
+    }
+    e.visited.push_all(part)
+}
+
+fn settle_node(e: *Effects, root: u32) {
+    e.walk.visits.resize(e.nodes.len)
+    visit_components(&e.walk, root, fn(v) { enter_node(e, v) }, fn(v) => next_call(e, v), fn(part) { close_nodes(e, part) })
+}
+
+fn scan_event(e: *Effects, i: u32) {
+    start_scan(e)
+    scan_op(e, i)
+}
+
+fn event_mask(e: *Effects, f: u32, i: u32) -> u64 {
+    scan_event(e, i)
+    mask := batch_bits(e, e.new_hits)
+    e.todo.clear()
+    e.todo.push_all(e.new_calls)
+    for n in e.todo {
+        settle_node(e, n)
+        mask |= e.nodes[n].mask
+    }
+    enter_code(e.c, f)
+    return mask
+}
+
+fn first_mark(marks: []Mark, at: u32) -> u32 {
+    return u32(lower_bound(marks, u64(at), fn(m) => u64(m.at)))
+}
+
+fn find_tops(e: *Effects, count: u32) {
+    e.tops.clear()
+    e.tops.push(0)
+    kinds := function_kinds(e.c)
+    depth: u32 = 0
+    i: u32 = 0
+    while i < count {
+        found := find_kinds(kinds + i, count - i, .block, .case)
+        while found != 0 {
+            k := i + u32(bits.trailing_zeros(found))
+            kind := IrKind(kinds[k])
+            depth += u32(kind in .{.block, .loop, .if, .switch})
+            if kind == .end {
+                depth -= 1
+                if depth == 0 {
+                    e.tops.push(k + 1)
+                }
+            }
+            found &= found - 1
+        }
+        i += SCANNED_KINDS
+    }
+}
+
+fn add_step(e: *Effects, kind: StepKind, source: u32, opener: u32 = NO_SLOT) {
+    e.steps.push(FlowStep.{ .kind = kind, .source = source, .opener = opener })
+}
+
+fn add_marks(e: *Effects, x: Chunk, marks: []Mark, first: u32, at: u32, opener: u32) -> u32 {
+    k := first
+    while k < u32(marks.len) and marks[k].at == at {
+        m := marks[k]
+        if m.kind != .called and m.cell in x.first..x.first + x.count {
+            add_step(e, .mark, k, opener)
+            s := &e.steps[e.steps.len - 1]
+            s.mark = m.kind
+            s.bits = u64(1) << (m.cell - x.first)
+        }
+        k += 1
+    }
+    return k
+}
+
+fn opener_of(e: *Effects, op: u32) -> u32 {
+    k := e.open.len - 1
+    while e.steps[e.open[k]].source != op {
+        k -= 1
+    }
+    return e.open[k]
+}
+
+fn open_step(e: *Effects, kind: StepKind, i: u32) {
+    e.open.push(u32(e.steps.len))
+    add_step(e, kind, i)
+}
+
+fn add_op(e: *Effects, i: u32) {
+    c := e.c
+    op := c.body.code.ops[c.body.first + i]
+    switch op.kind {
+        .if => {
+            open_step(e, if op.b == u32(Runs.always) then StepKind.block else if op.b == u32(Runs.never) then .skip else .branch, i)
+        }
+        .switch => {
+            open_step(e, .choose, i)
+        }
+        .block => {
+            open_step(e, .block, i)
+        }
+        .loop => {
+            open_step(e, .loop, i)
+        }
+        .else, .case => {
+            add_step(e, .arm, i, e.open[e.open.len - 1])
+        }
+        .end => {
+            add_step(e, .end, i, e.open.pop())
+        }
+        .exit => {
+            add_step(e, .leave, i, opener_of(e, op.a))
+        }
+        .repeat => {
+            add_step(e, .again, i, opener_of(e, op.a))
+        }
+        .ret => {
+            add_step(e, .stop, i)
+        }
+        .call, .call_c, .call_value => {
+            add_step(e, .change, i)
+        }
+        _ => {}
+    }
+}
+
+fn build_steps(e: *Effects, x: Chunk, count: u32) {
+    w := &e.c.watched
+    body := w.bodies[x.body]
+    marks := w.marks[body.marks:body.nmarks]
+    from: u32 = NO_SLOT
+    to: u32 = 0
+    for p in w.places[body.first + x.first:x.count] {
+        from = min(from, p.from)
+        to = max(to, p.to)
+    }
+
+    e.steps.clear()
+    e.open.clear()
+    i := e.tops[lower_bound(e.tops, u64(from / 2) + 1) - 1]
+    k := first_mark(marks, before_op(i))
+    while i < count and (e.open.len != 0 or before_op(i) <= to) {
+        k = add_marks(e, x, marks, k, before_op(i), NO_SLOT)
+        add_op(e, i)
+        k = add_marks(e, x, marks, k, past_if(i), if e.open.len != 0 then e.open[e.open.len - 1] else NO_SLOT)
+        i += 1
+    }
+    assert(k == first_mark(marks, before_op(i)))
+}
+
+fn scan_step(e: *Effects, x: Chunk, f: u32, s: *FlowStep) {
+    mask := event_mask(e, f, s.source)
+    for k in 0..x.count {
+        s.bits |= u64(e.wants[k] & mask != 0) << k
+    }
+    op := e.c.body.code.ops[e.c.body.first + s.source]
+    s.bits |= if op.kind == .call_c and is_c_math(e.c, op.a) then 0 else e.covered
+    s.scanned = true
+}
+
+fn join_states(e: *Effects, a: u64, b: u64) -> u64 {
+    return if e.traced != 0 then max(a, b) else a | b
+}
+
+fn apply_step(e: *Effects, s: *FlowStep, at: u32, state: u64) -> u64 {
+    if state == 0 or e.traced != 0 and s.bits & e.traced == 0 {
+        return state
+    }
+    bits := if e.traced != 0 then ~ALIVE else s.bits
+    hurt := if e.traced != 0 then (if at < e.failing then BEFORE_READ else 0) | u64(at + 1) else s.bits
+    if s.kind == .change {
+        return state & ~bits | hurt
+    }
+
+    switch s.mark {
+        .checked => {
+            return state & ~bits
+        }
+        .changed => {
+            return state & ~bits | hurt
+        }
+        .saved => {
+            e.saved = e.saved & ~bits | state & bits
+        }
+        .restored => {
+            return state & ~bits | e.saved & bits
+        }
+        .stored => {
+            if e.traced != 0 {
+                return state & ~bits | (if s.moved then hurt else 0)
+            }
+            s.moved = s.moved or (state >> 1) & bits != 0
+            return state & ~bits | (state >> 1) & bits
+        }
+        .forgotten => {
+            return if e.traced == 0 or state == ALIVE then state | hurt else state
+        }
+        .used => {
+            if e.traced != 0 and at == e.failing {
+                e.culprit = max(e.culprit, state & bits)
+            }
+            s.failed = s.failed or e.traced == 0 and state & bits != 0
+        }
+        .read, .relied, .called => {}
+    }
+    return state
+}
+
+fn run_steps(e: *Effects, x: Chunk, f: u32) {
+    for &s in e.steps {
+        s.state = 0
+        s.out = 0
+        s.back = 0
+    }
+    e.saved = 0
+    state := if e.traced != 0 then ALIVE else ~u64(0)
+    i: u32 = 0
+    while i < u32(e.steps.len) {
+        s := &e.steps[i]
+        at := i
+        i += 1
+        if s.kind in .{.mark, .change} and s.opener == NO_SLOT {
+            if s.kind == .change and !s.scanned and state != 0 and state != ~u64(0) {
+                scan_step(e, x, f, s)
+            }
+            state = apply_step(e, s, at, state)
+            continue
+        }
+        o := &e.steps[if s.opener != NO_SLOT then s.opener else at]
+        switch s.kind {
+            .change => {}
+            .mark => {
+                o.state = apply_step(e, s, at, o.state)
+            }
+            .branch => {
+                s.out = 0
+                s.state = state
+            }
+            .skip => {
+                s.out = 0
+                s.state = state
+                state = 0
+            }
+            .choose => {
+                s.out = 0
+                s.state = state
+            }
+            .block => {
+                s.out = 0
+            }
+            .loop => {
+                s.out = 0
+                s.state = join_states(e, s.state, state)
+                state = s.state
+            }
+            .arm => {
+                o.out = join_states(e, o.out, state)
+                state = o.state
+                o.state = if o.kind == .branch then 0 else o.state
+            }
+            .leave => {
+                o.out = join_states(e, o.out, state)
+                state = 0
+            }
+            .again => {
+                o.back = join_states(e, o.back, state)
+                state = 0
+            }
+            .stop => {
+                state = 0
+            }
+            .end => {
+                head := join_states(e, o.state, o.back)
+                if o.kind == .loop and head != o.state {
+                    o.state = head
+                    o.out = 0
+                    state = head
+                    i = s.opener + 1
+                    continue
+                }
+                state = join_states(e, state, o.out)
+                state = if o.kind in .{.branch, .skip} then join_states(e, state, o.state) else state
+            }
+        }
+    }
+}
+
+fn call_token(e: *Effects, x: Chunk, f: u32, i: u32, file: u32) -> u32 {
+    c := e.c
+    body := c.watched.bodies[x.body]
+    marks := c.watched.marks[body.marks:body.nmarks]
+    k := first_mark(marks, before_op(i))
+    while k < u32(marks.len) and marks[k].at == before_op(i) {
+        if marks[k].kind == .called {
+            return if marks[k].file == file then marks[k].token else NO_SLOT
+        }
+        k += 1
+    }
+    return if c.decls[body.decl].file == file then line_token(&c.ir.code, &c.ir.funcs[f], i) else NO_SLOT
+}
+
+fn writes_any(e: *Effects, hits: []u32, calls: []u32, bits: u64, through: bool) -> bool {
+    if batch_bits(e, hits) & bits != 0 {
+        return true
+    }
+    for n in calls {
+        if (through or !runs_code(e, n)) and e.nodes[n].mask & bits != 0 {
+            return true
+        }
+    }
+    return false
+}
+
+fn blame_write(e: *Effects, f: u32, bits: u64, through: bool, d: *Diagnostic) {
+    c := e.c
+    enter_code(c, f)
+    fn_ := &c.ir.funcs[f]
+    for i in 0..fn_.count {
+        if effect_ops(function_kinds(c) + i, 1) == 0 {
+            continue
+        }
+        start_scan(e)
+        scan_op(e, i)
+        if writes_any(e, e.new_hits, e.new_calls, bits, through) {
+            token := line_token(&c.ir.code, fn_, i)
+            d.origin_file = c.decls[fn_.decl].file
+            d.origin_token = token - u32(assign_nodes[c.files[d.origin_file].tokens.kinds[token]] != .none)
+            return
+        }
+    }
+
+    for x in erased_in(e, f) {
+        start_scan(e)
+        note_store(e, x.type, STEP_ANY, false)
+        if writes_any(e, e.new_hits, e.new_calls, bits, through) {
+            d.origin_file = x.file
+            d.origin_token = x.token
+            return
+        }
+    }
+}
+
+fn find_writer(e: *Effects, bits: u64) -> u32 {
+    e.todo.clear()
+    e.todo.push_all(e.new_calls)
+    e.callers.clear()
+    e.callers.resize(e.todo.len)
+    e.callers[0..] = NO_SLOT
+    e.stamp += 1
+    seen := e.stamp
+    k: u32 = 0
+    while k < u32(e.todo.len) {
+        n := e.nodes[e.todo[k]]
+        if n.mask & bits == 0 {
+            k += 1
+            continue
+        }
+        if n.key < e.nfuncs and writes_any(e, e.hits[n.hits:n.nhits], e.calls[n.calls:n.ncalls], bits, false) {
+            return k
+        }
+        for w in e.calls[n.calls:n.ncalls] {
+            if runs_code(e, w) and e.nodes[w].stamp != seen {
+                e.nodes[w].stamp = seen
+                e.todo.push(w)
+                e.callers.push(k)
+            }
+        }
+        k += 1
+    }
+    return NO_SLOT
+}
+
+fn written_by_user(e: *Effects, key: u32) -> bool {
+    c := e.c
+    if key >= e.nfuncs {
+        return false
+    }
+    file := c.decls[c.ir.funcs[key].decl].file
+    return !is_own_file(c, file) and (c.sort == 0 or file != c.decls[c.sort].file)
+}
+
+fn find_write(e: *Effects, f: u32, i: u32, bits: u64, d: *Diagnostic) -> bool {
+    c := e.c
+    enter_code(c, f)
+    scan_event(e, i)
+    k := find_writer(e, bits)
+    through := false
+    while k != NO_SLOT and !written_by_user(e, e.nodes[e.todo[k]].key) {
+        k = e.callers[k]
+        through = true
+    }
+    if k == NO_SLOT {
+        return false
+    }
+
+    blame_write(e, e.nodes[e.todo[k]].key, bits, through, d)
+    return true
+}
+
+fn helper_root(c: *Checker, helper: ArrayHelper) -> u32 {
+    return c.decls[c.named[c.array_helpers[helper]].decl].root
+}
+
+fn makes_list(c: *Checker, op: IrOp) -> bool {
+    if op.kind != .call or c.runtime_file == 0 or c.decls[op.a].file != c.runtime_file {
+        return false
+    }
+    return c.decls[op.a].root in .{helper_root(c, .literal), helper_root(c, .soa_literal)}
+}
+
+@noinline fn explain_changed(e: *Effects, x: Chunk, f: u32, read: Mark) {
+    c := e.c
+    d := &c.diags[c.diags.len - 1]
+    if e.culprit == 0 {
+        return
+    }
+    marks := c.watched.marks[c.watched.bodies[x.body].marks..]
+    at := (e.culprit & (BEFORE_READ - 1)) - 1
+    k := at
+    while k != 0 and e.steps[k].kind == .mark and e.steps[at].mark != .forgotten and marks[e.steps[k].source].by == .call {
+        k -= 1
+    }
+    s := e.steps[if e.steps[k].kind == .change then k else at]
+    call := if e.culprit & BEFORE_READ != 0 then DiagnosticKind.nil_call else .nil_call_loop
+    if s.kind == .mark {
+        m := marks[s.source]
+        if m.by == .limit {
+            d.kind = .nil_limit
+        } else if m.token != 0 and m.file == d.file {
+            blame_token(d, m.by, call, m.token)
+        }
+        return
+    }
+
+    token := call_token(e, x, f, s.source, d.file)
+    if token == NO_SLOT {
+        return
+    }
+    blame_token(d, .call, call, token)
+    p := c.watched.places[c.watched.bodies[x.body].first + read.cell]
+    found := find_write(e, f, s.source, e.wants[read.cell - x.first], d)
+    if !found and p.cast_token != 0 {
+        d.origin_file = p.cast_file
+        d.origin_token = p.cast_token
+    }
+    if found or p.cast_token != 0 {
+        d.kind = if call == .nil_call then DiagnosticKind.nil_call_at else .nil_call_at_loop
+    }
+    enter_code(c, f)
+    if makes_list(c, c.body.code.ops[c.body.first + s.source]) {
+        d.kind = .nil_list_at
+    }
+}
+
+@noinline fn report_changed(e: *Effects, x: Chunk, f: u32, at: u32) {
+    c := e.c
+    body := c.watched.bodies[x.body]
+    s := e.steps[at]
+    m := c.watched.marks[body.marks + s.source]
+    hash := target_hash(TypeId(m.file), m.token, .nil_write) +% u64(m.copy) *% 0x9E3779B97F4A7C15
+    if e.reported.find_id(hash, fn(id) => c.diags[id - 1].file == m.file and c.diags[id - 1].token == m.token and c.diags[id - 1].copy == m.copy) != 0 {
+        return
+    }
+
+    report(c, m.file, m.token, .maybe_nil, u32(c.watched.places[body.first + m.cell].type))
+    c.diags[c.diags.len - 1].copy = m.copy
+    e.reported.add_id(hash, u32(c.diags.len))
+    e.failed.push(f)
+    if e.explained == MOST_EXPLAINED {
+        return
+    }
+
+    e.explained += 1
+    e.traced = s.bits
+    e.failing = at
+    e.culprit = 0
+    run_steps(e, x, f)
+    e.traced = 0
+    explain_changed(e, x, f, m)
+}
+
+fn judge_chunk(e: *Effects, x: Chunk) {
+    c := e.c
+    w := &c.watched
+    body := w.bodies[x.body]
+    f := c.decls[body.decl].func - 1
+    enter_code(c, f)
+    if e.body != x.body {
+        e.body = x.body
+        find_tops(e, c.ir.funcs[f].count)
+    }
+    e.covered = 0
+    for k in 0..x.count {
+        p := w.places[body.first + x.first + k]
+        e.wants[k] = batch_bits(e, w.parts[p.first:p.count])
+        e.covered |= u64(p.cast_token != 0) << k
+    }
+
+    build_steps(e, x, c.ir.funcs[f].count)
+    run_steps(e, x, f)
+    for i in 0..u32(e.steps.len) {
+        if e.steps[i].failed {
+            report_changed(e, x, f, i)
+        }
+    }
+}
+
+fn split_bodies(e: *Effects, rounds: *[..]u64) {
+    w := &e.c.watched
+    for body, b in w.bodies {
+        first: u32 = 0
+        while first < body.count {
+            x := Chunk.{ .body = u32(b), .first = first, .count = min(MOST_JUDGED, body.count - first) }
+            rounds.push(u64(e.chunks.len))
+            for p in w.places[body.first + first:x.count] {
+                for t in w.parts[p.first:p.count] {
+                    rounds.push(u64(t >> BATCH_BITS) << 32 | u64(e.chunks.len))
+                }
+            }
+            e.chunks.push(x)
+            first += x.count
+        }
+    }
+    rounds.resize(sort_distinct(rounds.*))
+}
+
+fn start_batch(e: *Effects, batch: u32) {
+    for v in e.visited {
+        e.walk.visits[v] = Visit.{}
+    }
+    e.visited.clear()
+    e.walk.count = 0
+    e.batch = batch
+}
+
+fn free_effects(e: *Effects) {
+    free(bitcast(?[*]u8, e.ids))
+    free(bitcast(?[*]u8, e.first_target))
+    e.nodes.free()
+    e.hits.free()
+    e.calls.free()
+    e.new_hits.free()
+    e.new_calls.free()
+    e.taken.free()
+    e.callbacks.free()
+    free_components(&e.walk)
+    e.visited.free()
+    e.todo.free()
+    e.callers.free()
+    e.chunks.free()
+    e.tops.free()
+    e.steps.free()
+    e.open.free()
+    e.reported.free_ids()
+    e.failed.free()
+}
+
+@noinline fn judge_watched(c: *Checker) {
+    w := &c.watched
+    nfuncs := u32(c.ir.funcs.len)
+    first_c := nfuncs + TYPE_PARTS * u32(c.types.len)
+    e := Effects.{
+        .c = c,
+        .ids = bitcast([*]u32, calloc(u64(first_c) + u64(c.decls.len), sizeof(u32))!!),
+        .first_target = bitcast([*]u32, calloc(u64(c.types.len), sizeof(u32))!!),
+        .nfuncs = nfuncs,
+        .first_c = first_c,
+        .body = NO_SLOT,
+    }
+    for &t, k in w.targets {
+        t.next = e.first_target[t.type]
+        e.first_target[t.type] = u32(k) + 1
+        e.holders = e.holders or t.by >= .holder_write
+    }
+
+    sort(w.erased, fn(a, b) => a.decl < b.decl)
+    rounds: [..]u64
+    split_bodies(&e, &rounds)
+    for round in rounds {
+        if u32(round >> 32) != e.batch {
+            start_batch(&e, u32(round >> 32))
+        }
+        judge_chunk(&e, e.chunks[round & 0xFFFFFFFF])
+    }
+    for f in e.failed {
+        c.ir.funcs[f].failed = true
+    }
+
+    rounds.free()
+    free_effects(&e)
+    c.body = Body.{}
+}
+
+fn free_watched(w: *Watched) {
+    w.targets.free()
+    w.index.free_ids()
+    w.parts.free()
+    w.places.free()
+    w.marks.free()
+    w.bodies.free()
+    w.covered.free()
+    w.erased.free()
+}

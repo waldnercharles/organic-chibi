@@ -341,7 +341,7 @@ fn write_output(out: *Writer, err: *Writer, p: *Program, o: *Options) -> bool {
     f := fopen(o.output, "w")
     if !f {
         write(err, "chibi: ")
-        write_cstring(err, o.output!!)
+        write_cstring(err, o.output)
         write(err, ": cannot create\n")
         return false
     }

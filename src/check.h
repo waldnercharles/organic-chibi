@@ -512,6 +512,7 @@ typedef struct
     u32 nentered;
     u32 broken_at;
     u32 continued_at;
+    u32 marks;
 } Loop;
 
 typedef struct
@@ -550,6 +551,9 @@ typedef struct
     bool ends;
     bool catches;
     u32 change;
+    u32 marks;
+    u32 first_mark;
+    u32 nmarks;
 } Defer;
 
 typedef struct
@@ -702,17 +706,16 @@ typedef struct
     bool evaluated;
     u32 shadows;
     u32 context;
+    u32 lasting;
+    u32 marks;
+    u32 late;
+    u32 trusted;
+    bool rewritten;
+    u32 passed;
+    u32 casts;
 } Body;
 
 #define CELL_HEADS 1024
-
-typedef struct
-{
-    u32 cell;
-    u32 moment;
-    u32 file;
-    u32 token;
-} CellRead;
 
 typedef struct
 {
@@ -733,17 +736,95 @@ typedef struct
     u32 live;
     u32 kept;
     u32 kept_below;
-    CellRead read;
-    CellRead read_below;
     u32 ended;
     u32 ended_file;
     u32 ended_token;
-    CellRead exposed;
+    u32 exposed;
+    u32 exposed_file;
+    u32 exposed_token;
+    u32 judged;
     u32 trusts;
     u32 lost;
     u32 ended_at;
-    u32 ended_paths[2];
+    u32 ended_paths[3];
+    u32 watch;
+    bool lasting;
+    u32 route;
 } Cell;
+
+typedef struct
+{
+    u32 at;
+    u32 cell;
+    u32 file;
+    u32 token;
+    u32 copy;
+    u8 kind;
+    u8 by;
+} Mark;
+
+typedef struct
+{
+    u32 type;
+    u32 step;
+    u8 by;
+    u32 next;
+} Target;
+
+typedef struct
+{
+    u32 type;
+    u32 first;
+    u32 count;
+    u32 from;
+    u32 to;
+    u32 cast_file;
+    u32 cast_token;
+} Watch;
+
+typedef struct
+{
+    u32 decl;
+    u32 first;
+    u32 count;
+    u32 marks;
+    u32 nmarks;
+} WatchedBody;
+
+typedef struct
+{
+    u32 whole;
+    u32 inside;
+} Covered;
+
+typedef struct
+{
+    u32 decl;
+    u32 type;
+    u32 file;
+    u32 token;
+} Erased;
+
+typedef struct
+{
+    GROWABLE(Target) targets;
+    HashIndex index;
+    GROWABLE(u32) parts;
+    GROWABLE(Watch) places;
+    GROWABLE(Mark) marks;
+    GROWABLE(WatchedBody) bodies;
+    GROWABLE(Covered) covered;
+    u32 ncasts;
+    GROWABLE(Erased) erased;
+} Watched;
+
+typedef struct
+{
+    u32 type;
+    u32 file;
+    u32 token;
+    bool erases;
+} Cast;
 
 typedef struct
 {
@@ -754,7 +835,6 @@ typedef struct
 typedef struct
 {
     u32 cell;
-    CellRead read;
     bool sure;
     bool lost;
 } Entered;
@@ -763,8 +843,8 @@ typedef struct
 {
     u32 op;
     u32 owner;
+    u32 mark;
     bool tested;
-    CellRead read;
 } Unsure;
 
 typedef struct
@@ -1029,6 +1109,12 @@ typedef struct
     u32 kept_allocator;
     u32 allocator_methods[5];
     GROWABLE(u32) taken;
+    GROWABLE(u32) lasting;
+    GROWABLE(Mark) marks;
+    GROWABLE(Mark) defer_marks;
+    Watched watched;
+    GROWABLE(u32) lost;
+    GROWABLE(Cast) casts;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
