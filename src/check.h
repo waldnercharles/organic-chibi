@@ -1019,6 +1019,7 @@ typedef struct
     u32 context;
     bool context_lost;
     GROWABLE(ContextChange) contexts;
+    bool changes_context;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

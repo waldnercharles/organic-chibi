@@ -913,6 +913,7 @@ struct Checker {
     context: u32,
     context_lost: bool,
     contexts: [..]ContextChange,
+    changes_context: bool,
 }
 
 struct LineBlock {

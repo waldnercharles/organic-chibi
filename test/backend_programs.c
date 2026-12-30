@@ -17976,6 +17976,28 @@ const char CONTEXT_CHANGES[] =
     "    return s\n"
     "}\n";
 
+const char KEPT_CONTEXT[] =
+    "context { depth: int = 3, name: string = \"abc\" }\n"
+    "\n"
+    "struct KcWide { a: int, b: int, c: int }\n"
+    "\n"
+    "fn kc_read(x: int) -> int => x +% context.depth\n"
+    "fn kc_wide(x: int) -> KcWide => KcWide.{ kc_read(x), context.depth, context.name.len }\n"
+    "fn kc_each(n: int, f: fn(x: int) -> int) -> int {\n"
+    "    t := 0\n"
+    "    for i in 0..n & 7 { t = t *% 3 +% f(i) +% kc_read(i) }\n"
+    "    return t\n"
+    "}\n"
+    "export fn kc_from_c(x: int) -> int => kc_read(x) *% 5 +% context.depth\n"
+    "\n"
+    "fn kc0(a: int, b: int) -> int => kc_read(a) *% 2 +% kc_read(b) +% context.name.len\n"
+    "fn kc1(a: int, b: int) -> int => kc_each(a, kc_read) +% kc_each(b, fn(x) => x *% context.depth) +% kc_from_c(b)\n"
+    "fn kc2(a: int, b: int) -> int {\n"
+    "    w := kc_wide(a)\n"
+    "    v := kc_wide(w.a *% b)\n"
+    "    return v.a *% 7 +% w.b +% v.c\n"
+    "}\n";
+
 const char *const BACKEND_PROGRAMS[] = {
     ARITHMETIC,
     CONTROL,
@@ -18055,6 +18077,7 @@ const char *const BACKEND_PROGRAMS[] = {
     SPLIT_LOCALS,
     LOOP_VECTORS,
     CONTEXT_CHANGES,
+    KEPT_CONTEXT,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];

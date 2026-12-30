@@ -252,7 +252,7 @@ label("Footer")
 - A type without a zero: "`*Foe` has no zero value, so the context's field `home` needs a starting value, as in `home: *Foe = ...`".
 - `&context.depth`: "the context changes only by assignment, so `&` can't point into it; copy the value to a local first, or make the field a pointer".
 
-**What it costs.** Reading a field takes a load or two, and a loop reads the number fields it uses once ([vector-math.md](vector-math.md) section 11). A program that never reads the context pays for one more argument per call, as it has since 2026-11-20, and GCC and clang drop that argument from functions that lead to no read. A change copies the whole context once per block. In ns for a call from a function that changes one field first, over the same call without the change (Ryzen 9900X, `--release-fast`):
+**What it costs.** Reading a field takes a load or two, and a loop reads the number fields it uses once ([vector-math.md](vector-math.md) section 11). A program that never changes the context doesn't pay for it. Its functions read the starting values where they lie, `chibi run` doesn't pass the context, and GCC and clang drop the parameter. That made the compiler's own code 3.8% smaller in `chibi run`, where it now runs 2.7% fewer instructions. One change anywhere in the program brings the argument back, in every call of `chibi run` and, with GCC and clang, in the functions that lead to a read. A change copies the whole context once per block. In ns for a call from a function that changes one field first, over the same call without the change (Ryzen 9900X, `--release-fast`):
 
 | Size of the context | GCC | clang | `chibi run` |
 |---|---|---|---|

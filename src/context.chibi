@@ -245,6 +245,7 @@ fn carry_facts(c: *Checker, from: u32, to: u32) {
 }
 
 fn begin_change(c: *Checker, node: u32, whole: bool) {
+    c.changes_context = true
     slot := add_slot(c, .context, c.decls[c.context + 1].type, node)
     slot_at(c, slot).weight = WEIGHT_ADDRESSED - 1
     if !whole {

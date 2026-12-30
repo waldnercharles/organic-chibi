@@ -87,16 +87,27 @@ check_text(Program *p, const char *text, bool release_fast, bool entry)
 }
 
 static bool
-build(Program *p, const char *text)
+compile_program(Program *p)
 {
-    if (!check_text(p, text, false, false)) {
-        return false;
-    }
     if (!jit_compile(&p->n, &p->c, CONVENTION_HOST, 0)) {
         fprintf(stderr, "jit test: %s\n", p->n.error);
         return false;
     }
     return true;
+}
+
+static bool
+build(Program *p, const char *text)
+{
+    return check_text(p, text, false, false) && compile_program(p);
+}
+
+static bool
+build_passing(Program *p, const char *text)
+{
+    bool ok = check_text(p, text, false, false);
+    p->c.changes_context = true;
+    return ok && compile_program(p);
 }
 
 static u32
@@ -774,6 +785,7 @@ TEST_CASE(splits_every_local)
     for (u32 k = 0; k < NBACKEND_PROGRAMS; k++) {
         Program p, written;
         REQUIRE(check_text_for(&p, SPLIT_ALL, BACKEND_PROGRAMS[k], false, false));
+        p.c.changes_context |= p.c.context == 0;
         REQUIRE(jit_compile(&p.n, &p.c, CONVENTION_HOST, 0));
         REQUIRE(check_text_for(&written, AS_WRITTEN, BACKEND_PROGRAMS[k], false, false));
 
@@ -1330,7 +1342,7 @@ passes_to_c(Program *p)
 TEST_CASE(passed_structs)
 {
     Program p;
-    REQUIRE(build(&p, PASSED_STRUCTS));
+    REQUIRE(build_passing(&p, PASSED_STRUCTS));
 
     REQUIRE(((CB1(*)(void *, CB1))fn(&p, "tB1"))(CONTEXT, (CB1){ 0xFF }).a == 0);
     CB3 b3 = ((CB3(*)(void *, CB3))fn(&p, "tB3"))(CONTEXT, (CB3){ 10, 20, 254 });
@@ -1866,7 +1878,7 @@ matches_by_hand(Program *p, const char *const *names, size_t count, Want *rule)
 TEST_CASE(large_structs)
 {
     Program p;
-    REQUIRE(build(&p, LARGE_STRUCTS));
+    REQUIRE(build_passing(&p, LARGE_STRUCTS));
 
     CW w = ((CW(*)(void *, const CW *))fn(&p, "tW"))(CONTEXT, &(CW){ 1, -2, 3 });
     REQUIRE(w.a == 3 && w.b == 1 && w.c == -2);
@@ -3028,7 +3040,7 @@ computes_no_address(Program *p, const char *name)
 TEST_CASE(hidden_context)
 {
     Program p;
-    REQUIRE(build(&p, HIDDEN_CONTEXT));
+    REQUIRE(build_passing(&p, HIDDEN_CONTEXT));
     native_replace(&p.n, decl_named(&p, "h"), (void *)c_h);
     native_replace(&p.n, decl_named(&p, "hw"), (void *)c_hw);
     native_replace(&p.n, decl_named(&p, "hs"), (void *)c_hs);
@@ -3523,7 +3535,7 @@ static const char *const C_CALL_LIMITS[][2] = {
 TEST_CASE(calls_into_c)
 {
     Program p;
-    REQUIRE(build(&p, CALLS_INTO_C));
+    REQUIRE(build_passing(&p, CALLS_INTO_C));
     native_replace(&p.n, decl_named(&p, "h"), (void *)c_h);
 
     REQUIRE_ARM64_CODE(keeps_context(&p, "after_c", 1));
@@ -4684,7 +4696,7 @@ mixed_agrees(Program *p, int64_t x, Convention convention)
 TEST_CASE(callbacks)
 {
     Program p;
-    REQUIRE(build(&p, CALLBACKS));
+    REQUIRE(build_passing(&p, CALLBACKS));
     for (int64_t x = 0; x < 20; x++) {
         REQUIRE(sorts(&p, x));
         REQUIRE(((I1 *)fn(&p, "each"))(CONTEXT, x % 6) == fold_each(x % 6, 3, 1) * 1000 + fold_each(x % 6, 2, 0));
@@ -4922,7 +4934,7 @@ export_named(Program *p, const char *name)
 TEST_CASE(exports)
 {
     Program p;
-    REQUIRE(build(&p, EXPORTS));
+    REQUIRE(build_passing(&p, EXPORTS));
     ADD3 *add3 = (ADD3 *)export_named(&p, "add3");
     NINE *nine = (NINE *)export_named(&p, "nine");
     BUMP *bump = (BUMP *)export_named(&p, "bump");
@@ -4961,6 +4973,34 @@ TEST_CASE(exports)
     native_replace(&p.n, decl_named(&p, "step"), (void *)c_tap);
     tap_context = NULL;
     REQUIRE(step(5) == 105 && tap_context == start_context(&p));
+    release_program(&p);
+    return true;
+}
+
+TEST_CASE(kept_context)
+{
+    Program p;
+    REQUIRE(build(&p, KEPT_CONTEXT));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "kc0", 0));
+    REQUIRE_ARM64_CODE(keeps_context(&p, "kc_each", 0));
+
+    for (int64_t a = -3; a < 9; a++) {
+        for (int64_t b = -3; b < 9; b++) {
+            int64_t own = 0, scaled = 0;
+            for (int64_t i = 0; i < (a & 7); i++) {
+                own = own * 3 + 2 * (i + 3);
+            }
+            for (int64_t i = 0; i < (b & 7); i++) {
+                scaled = scaled * 3 + 4 * i + 3;
+            }
+            REQUIRE(((I2 *)fn(&p, "kc0"))(NULL, a, b) == 2 * (a + 3) + b + 3 + 3);
+            REQUIRE(((I2 *)fn(&p, "kc1"))(NULL, a, b) == own + scaled + 5 * (b + 3) + 3);
+            REQUIRE(((I2 *)fn(&p, "kc2"))(NULL, a, b) == 7 * ((a + 3) * b + 3) + 3 + 3);
+        }
+        REQUIRE(((FN1 *)export_named(&p, "kc_from_c"))(a) == 5 * (a + 3) + 3);
+    }
+    static const char *const names[] = { "kc0", "kc1", "kc2" };
+    REQUIRE(agree_on_grid(&p, names, 3));
     release_program(&p);
     return true;
 }
@@ -10174,6 +10214,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(callback_stack_limit);
     RUN_TEST_CASE(huge_arguments);
     RUN_TEST_CASE(exports);
+    RUN_TEST_CASE(kept_context);
     RUN_TEST_CASE(many_pointers);
     RUN_TEST_CASE(top_level_code);
     RUN_TEST_CASE(bit_counts);

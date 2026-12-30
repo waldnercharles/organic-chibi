@@ -2544,12 +2544,13 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
         select_store_args(e, plan, args)
     }
     floats := pass_args(e, plan, args)
-    if ints != 0 and e.context_slot != 0 {
+    passes := ints != 0 and e.c.changes_context
+    if passes and e.context_slot != 0 {
         sp_address(&e.as, if hidden != 0 then RSI else RDI, e.slot_offsets[e.context_slot - 1])
-    } else if ints != 0 and (e.called or inside_loop(e)) {
+    } else if passes and (e.called or inside_loop(e)) {
         rm(&e.as, 0, OP_MOV_R_RM, 1, if hidden != 0 then RSI else RDI, RBP, -8)
         e.context_saved = true
-    } else if ints != 0 and hidden != 0 {
+    } else if passes and hidden != 0 {
         mov_rr(&e.as, 1, RSI, RDI)
     }
     if hidden != 0 {
@@ -4385,8 +4386,11 @@ fn take_signs(e: *Emit) {
 fn finish_function(e: *Emit, code: [*]u8) -> u32 {
     fn_ := e.fn
     nsaves := u32(bits.count_ones(e.saved_int))
-    pushes := nsaves + u32(e.context_saved)
     frame := e.locals + e.spill_max
+    if frame == 0 and nsaves & 1 != 0 {
+        e.context_saved = true
+    }
+    pushes := nsaves + u32(e.context_saved)
     frame += (16 - (frame + 8 * pushes) % 16) % 16
     record := fn_.calls != 0 or frame != 0 or pushes != 0 or e.wide_record
 
@@ -4625,7 +4629,7 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
             rm(&e.as, precision(true), OP_MOVSD_LOAD, 0, x, RBP, bitcast(i32, 8 + 8 * float_loads[x]))
         }
     }
-    if e.c.context != 0 {
+    if e.c.changes_context {
         lea_absolute(&e.as, u32(INT_ARG_REGS[hidden]), start_address(e))
     }
     if frame == 0 {

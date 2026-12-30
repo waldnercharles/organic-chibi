@@ -2025,9 +2025,10 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
     if t.memory {
         point_result(e, type, args)
     }
-    if ints != 0 and e.context_slot != 0 {
+    passes := ints != 0 and e.c.changes_context
+    if passes and e.context_slot != 0 {
         sp_address(&e.as, 0, e.slot_offsets[e.context_slot - 1])
-    } else if ints != 0 and (e.called or inside_loop(e)) {
+    } else if passes and (e.called or inside_loop(e)) {
         put(&e.as, LoadStore.{ .op = .ldrx, .rt = 0, .rn = X29, .offset = 2 })
         e.context_saved = true
     }
@@ -3874,7 +3875,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: TypeId, regs: *Regs) -> u32 {
         mov(&e.as, true, u5(r + 1), u5(r))
     }
 
-    if e.c.context != 0 {
+    if e.c.changes_context {
         start := start_address(e)
         adrp(&e.as, 0, start)
         put(&e.as, AddImm.{ .op = .add, .sf = true, .imm = .{ .value = u12(start & 4095) } })

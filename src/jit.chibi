@@ -1784,7 +1784,11 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     data_address(e, i, type, a)
                 }
                 .context => {
-                    own_context(e, i, type)
+                    if e.c.changes_context {
+                        own_context(e, i, type)
+                    } else {
+                        data_address(e, i, type, a)
+                    }
                 }
                 .set_context => {
                     e.context_slot = a
