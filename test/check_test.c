@@ -23455,48 +23455,49 @@ static const Case FN_LITERAL_BODIES[] = {
       "    %16 = call int apply(%15, %14)\n"
       "    drop %16\n"
       "    %18 = load *[4]i32 xs\n"
-      "    %19 = callback extern fn(*void, *void) -> i32 go.fn6\n"
-      "    call-c void sort_c(%18, 4, 4, %19)\n"
-      "    %21 = global *fn(int) -> int kept\n"
-      "    %22 = function fn(int) -> int go.fn7\n"
-      "    store-at fn(int) -> int %21, %22\n"
-      "    %24 = function ?fn(int) -> int go.fn8\n"
-      "    store ?fn(int) -> int m, %24\n"
+      "    %19 = bitcast *void %18\n"
+      "    %20 = callback extern fn(*void, *void) -> i32 go.fn6\n"
+      "    call-c void sort_c(%19, 4, 4, %20)\n"
+      "    %22 = global *fn(int) -> int kept\n"
+      "    %23 = function fn(int) -> int go.fn7\n"
+      "    store-at fn(int) -> int %22, %23\n"
+      "    %25 = function ?fn(int) -> int go.fn8\n"
+      "    store ?fn(int) -> int m, %25\n"
       "    call void go.fn9()\n"
-      "    %27 = addr *Button c\n"
-      "    zero Button %27\n"
-      "    %29 = addr *Button c\n"
-      "    %30 = field *fn(int) -> int %29, .on\n"
-      "    %31 = function fn(int) -> int Button.fn1\n"
-      "    store-at fn(int) -> int %30, %31\n"
-      "    %33 = addr *Button c\n"
-      "    %34 = field *int %33, .n\n"
-      "    store-at int %34, 1\n"
-      "    %36 = load fn(int) -> int f\n"
-      "    %37 = load int k\n"
-      "    %38 = call-value int %36(%37)\n"
-      "    %39 = load fn(int) -> int g\n"
-      "    %40 = load int k\n"
-      "    %41 = call-value int %39(%40)\n"
-      "    %42 = add int %38, %41\n"
-      "    %43 = load int k\n"
-      "    %44 = call int go.fn10(%43)\n"
-      "    %45 = add int %42, %44\n"
-      "    %46 = load fn(int) -> int m\n"
-      "    %47 = call-value int %46(1)\n"
-      "    %48 = add int %45, %47\n"
-      "    %49 = data *[2]fn(int) -> int TABLE\n"
-      "    %50 = load int k\n"
-      "    %51 = index *fn(int) -> int %49, %50\n"
-      "    %52 = load-at fn(int) -> int %51\n"
-      "    %53 = call-value int %52(2)\n"
-      "    %54 = add int %48, %53\n"
-      "    %55 = addr *Button c\n"
-      "    %56 = field *fn(int) -> int %55, .on\n"
-      "    %57 = load-at fn(int) -> int %56\n"
-      "    %58 = call-value int %57(3)\n"
-      "    %59 = add int %54, %58\n"
-      "    ret int %59\n"
+      "    %28 = addr *Button c\n"
+      "    zero Button %28\n"
+      "    %30 = addr *Button c\n"
+      "    %31 = field *fn(int) -> int %30, .on\n"
+      "    %32 = function fn(int) -> int Button.fn1\n"
+      "    store-at fn(int) -> int %31, %32\n"
+      "    %34 = addr *Button c\n"
+      "    %35 = field *int %34, .n\n"
+      "    store-at int %35, 1\n"
+      "    %37 = load fn(int) -> int f\n"
+      "    %38 = load int k\n"
+      "    %39 = call-value int %37(%38)\n"
+      "    %40 = load fn(int) -> int g\n"
+      "    %41 = load int k\n"
+      "    %42 = call-value int %40(%41)\n"
+      "    %43 = add int %39, %42\n"
+      "    %44 = load int k\n"
+      "    %45 = call int go.fn10(%44)\n"
+      "    %46 = add int %43, %45\n"
+      "    %47 = load fn(int) -> int m\n"
+      "    %48 = call-value int %47(1)\n"
+      "    %49 = add int %46, %48\n"
+      "    %50 = data *[2]fn(int) -> int TABLE\n"
+      "    %51 = load int k\n"
+      "    %52 = index *fn(int) -> int %50, %51\n"
+      "    %53 = load-at fn(int) -> int %52\n"
+      "    %54 = call-value int %53(2)\n"
+      "    %55 = add int %49, %54\n"
+      "    %56 = addr *Button c\n"
+      "    %57 = field *fn(int) -> int %56, .on\n"
+      "    %58 = load-at fn(int) -> int %57\n"
+      "    %59 = call-value int %58(3)\n"
+      "    %60 = add int %55, %59\n"
+      "    ret int %60\n"
       "fn TABLE.fn1(x: int) -> int\n"
       "    slots: x: int\n"
       "    %0 = load int x\n"
@@ -35372,6 +35373,8 @@ static const char LOOP_LOADS_PROGRAM[] =
     "    list: [..]int,\n"
     "    other: [..]int,\n"
     "    rows: @soa [..]Vec,\n"
+    "    side: @soa []Vec,\n"
+    "    start: @soa [*]Vec,\n"
     "    to: *Arm,\n"
     "    pull: [2]f32,\n"
     "    vel: [2]f32,\n"
@@ -35419,6 +35422,9 @@ static const char LOOP_LOADS_PROGRAM[] =
     "fn put(at: *int, x: int) {\n"
     "    at.* = x\n"
     "}\n"
+    "fn poke(at: [*]u8, x: f32) {\n"
+    "    bitcast(*f32, at).* = x\n"
+    "}\n"
     "fn mean(i: int) -> int {\n"
     "    z := Vec.{ i, i + 2 }\n"
     "    return (z.x + z.y) / 2\n"
@@ -35426,7 +35432,12 @@ static const char LOOP_LOADS_PROGRAM[] =
     "fn arm(i: int) -> Arm {\n"
     "    return .{ .n = i, .v = .{ i, i } }\n"
     "}\n"
-    "fn f(p: *World, q: *World, a: *Arm, v: *Vec, x: *int, bytes: *u8, many: [*]int, n: int, us: []Quad, u: *Quad, g: Quad, y: *f32) -> int {\n"
+    "fn fill(at: [*]int, n: int) {\n"
+    "    for i in 0..n {\n"
+    "        bitcast(*f32, at + i).* = 1.0\n"
+    "    }\n"
+    "}\n"
+    "fn f(p: *World, q: *World, a: *Arm, v: *Vec, x: *int, bytes: *u8, many: [*]int, n: int, us: []Quad, u: *Quad, g: Quad, y: *f32, raw: *void) -> int {\n"
     "    sum := 0\n"
     "%s    return sum\n"
     "}\n";
@@ -35541,6 +35552,41 @@ static const LoopLoads LOOP_LOADS[] = {
     { "    for _ in 0..n { p.red.wins += p.blue.wins }\n", 1, 1 },
     { "    for _ in 0..n { p.red = q.blue; sum += p.red.wins + p.blue.wins }\n", 1, 1 },
     { "    for _ in 0..n { p.half = 3; sum += context.count }\n", 1, 1 },
+    { "    z := bitcast([*]u8, p); for _ in 0..n { bitcast(*f32, z + 8).* = 1.0; sum += p.n }\n", 1, 1 },
+    { "    z := bitcast([*]u8, p); for _ in 0..n { bitcast(*f32, z).* = 1.0; z = z + 4; sum += p.n }\n", 1, 1 },
+    { "    for _ in 0..n { bitcast(*f32, bitcast(u64, p) + 8).* = 1.0; sum += p.n }\n", 1, 1 },
+    { "    z: *void = p; for _ in 0..n { bitcast(*f32, z).* = 1.0; sum += p.n }\n", 1, 1 },
+    { "    z: ?*void = p; for _ in 0..n { if z != nil { bitcast(*f32, z).* = 1.0; sum += p.n } }\n", 1, 1 },
+    { "    for i in 0..n { poke(bitcast([*]u8, p) + 8 * i, 1.0); sum += p.n }\n", 1, 1 },
+    { "    z := bitcast([*]u8, &p.arm); for i in 0..n { z[i] = 1; sum += p.arm.n + p.n }\n", 2, 2 },
+    { "    b: [4]u8; for i in 0..n { bitcast(*u32, &b[0]).* = u32(i); sum += int(b[0]) }\n", 1, 1 },
+    { "    b: [64]u8; for i in 0..n { b[0] = u8(i); sum += bitcast(*Arm, &b[0]).n }\n", 1, 1 },
+    { "    z := bitcast([*]int, &p.m); for i in 0..n { z[i] = 1; sum += p.m }\n", 1, 1 },
+    { "    z := bitcast(*[2]f32, &p.dt); for _ in 0..n { z[1] = 1.0; sum += int(p.dt) }\n", 1, 1 },
+    { "    w := bitcast(*Quad, bytes); r: *void = u; for _ in 0..n { w.x = 1.0; sum += int(p.dt) }\n", 0, 0 },
+    { "    for _ in 0..n { bitcast(*f32, bytes).* = 1.0; sum += p.n }\n", 0, 0 },
+    { "    b: [64]u8; for _ in 0..n { poke(b[0..].ptr, 1.0); sum += p.n }\n", 0, 0 },
+    { "    s := bitcast(*World, bytes); for i in 0..n { s.m = i; sum += s.n }\n", 0, 0 },
+    { "    s := bitcast(*World, bytes); r: *void = v; for i in 0..n { s.m = i; sum += s.n }\n", 0, 0 },
+    { "    s := bitcast(*World, bytes); r: *void = v; for i in 0..n { s.m = i; sum += v.x }\n", 1, 1 },
+    { "    z := bitcast([*]u8, a); r := bitcast(*World, bytes); for i in 0..n { r.arm.n = i; sum += a.n + v.x }\n", 2, 2 },
+    { "    r := bitcast(*Arm, raw); for _ in 0..n { bytes.* = 1; sum += r.n }\n", 1, 1 },
+    { "    r := bitcast(*Arm, u64(4096)); for _ in 0..n { bytes.* = 1; sum += r.n }\n", 1, 1 },
+    { "    z := bitcast(*[2]f32, &p.dt); if n > 3 { z = bitcast(*[2]f32, &p.pos.x) }; for i in 0..n { z[i & 1] = 1.0; sum += int(p.dt) }\n", 1, 1 },
+    { "    z := bitcast([*]u8, y); m := bitcast([*]f32, &p.dt); if n > 3 { m = bitcast([*]f32, y) }; for i in 0..n { m[i & 1] = 1.0; sum += int(p.dt) }\n", 1, 1 },
+    { "    r := bitcast(*Quad, &p.mat); for _ in 0..n { r.x = 1.0; sum += int(p.mat.b.y) }\n", 0, 0 },
+    { "    z := bitcast([*]Quad, &p.mat); if n > 3 { z = bitcast([*]Quad, &q.mat) }; for _ in 0..n { z[1].x = 1.0; sum += int(p.mat.b.x) }\n", 1, 1 },
+    { "    z := bitcast([*]u8, a); r := bitcast(*Vec, z + 8); for i in 0..n { many[i] = i; sum += r.x }\n", 1, 1 },
+    { "    z := bitcast([*]u8, v); r := bitcast(*Score, z); for i in 0..n { many[i] = i; sum += r.losses }\n", 0, 0 },
+    { "    z := bitcast([*]u8, a); r := bitcast(*Vec, z + 8); w: [3]int; for i in 0..n { w[i & 1] = i; sum += r.x }\n", 0, 0 },
+    { "    z := bitcast([*]u8, p); r := bitcast(*Arm, z + 8); for i in 0..n { r.v.x = i; sum += p.n }\n", 1, 1 },
+    { "    z := bitcast(*[..]u32, &p.list); if n > 3 { z = bitcast(*[..]u32, &p.other) }; for i in 0..n { z.push(u32(i)); sum += p.list.len }\n", 1, 1 },
+    { "    z := bitcast(*@soa []Vec, &p.rows); if n > 3 { z = bitcast(*@soa []Vec, &q.rows) }; for i in 0..n { p.rows.push(.{ i, i }); sum += z.len }\n", 2, 2 },
+    { "    for i in 0..n { p.rows.push(.{ i, i }); sum += p.side.len + p.rows[0].x }\n", 4, 4 },
+    { "    t0 := bitcast(*i8, bytes); t1 := bitcast(*i16, bytes); t2 := bitcast(*u16, bytes); t3 := bitcast(*i32, bytes); t4 := bitcast(*u32, bytes); t5 := bitcast(*i64, bytes); t6 := bitcast(*u64, bytes); t7 := bitcast(*f32, bytes); t8 := bitcast(*f64, bytes); t9 := bitcast(*Vec, bytes); t10 := bitcast(*Arm, bytes); t11 := bitcast(*Wide, bytes); t12 := bitcast(*Quad, bytes); t13 := bitcast(*Mat, bytes); t14 := bitcast(*Score, bytes); t15 := bitcast(*World, bytes); t16 := bitcast(*Mode, bytes); z := bytes; for i in 0..n { z.* = 1; z = bitcast(*u8, bitcast(u64, z) + 1); sum += p.n }\n", 1, 1 },
+    { "    z := bitcast([*]u8, p); r := bitcast(*Vec, z + 8); for _ in 0..n { y.* = 2.0; sum += r.x }; for i in 0..n { poke(bitcast([*]u8, many) + 4 * i, 1.0); sum += p.n }; for _ in 0..n { y.* = 1.0; sum += r.x }\n", 3, 3 },
+    { "    m := p.side.ptr; for _ in 0..n { p.side = p.side[1..]; sum += p.start[0].x + m[0].y }\n", 5, 5 },
+    { "    for _ in 0..n { y.* = 1.0; sum += p.n }\n", 0, 0 },
 };
 
 static const IrFunc *
@@ -35663,7 +35709,7 @@ TEST_CASE(allocator_loads)
 }
 
 static const char ARENA_LOADS_PROGRAM[] =
-    "struct World { k: int, limit: int }\n"
+    "struct World { k: int, limit: int, shade: u8 }\n"
     "struct Foe { hp: int, next: ?*Foe }\n"
     "struct Heap { allocator: Allocator = .{ run }, blocks: int, tag: int }\n"
     "extern \"write\" fn note(file: i32, text: [*]u8, n: u64) -> i64\n"
@@ -35683,6 +35729,7 @@ static const char ARENA_LOADS_PROGRAM[] =
 
 static const LoopLoads ARENA_LOADS[] = {
     { "        a.new(Foe).hp = i\n", 0, 0 },
+    { "        a.new(Foe).hp = i\n        sum += int(w.shade)\n", 0, 0 },
     { "        m := a.mark()\n        _ = a.alloc(f32, i)\n        a.restore(m)\n", 1, 1 },
     { "        a.free(a.new(Foe))\n        a.reset()\n", 0, 0 },
     { "        a.free()\n", 0, 0 },

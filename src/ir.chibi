@@ -33,6 +33,7 @@ const PART_LAST: u32 = 0x40000000
 const PART_OFFSET: u32 = 0x3FFFFFFF
 const DATA_ROOT := 0xFFFFFFFE
 const CONTEXT_ROOT := 0xFFFFFFFD
+const COLUMN_VIEW: u32 = 1
 
 struct IrSlot {
     name: NameId,

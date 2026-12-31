@@ -4109,6 +4109,15 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
     report(c, file, token, if is_soa(c, to) and is_aggregate(c, from) then DiagnosticKind.unsupported else DiagnosticKind.mismatch, u32(from), u32(to))
 }
 
+fn void_pointer(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
+    if is_constant(o) {
+        return Operand.{ .type = to, .ref = o.ref }
+    }
+    v := check_emit(c, .bitcast, to, value_of(o))
+    note_cast(c, file, token, value_of(o), o.type, to)
+    return Operand.{ .type = to, .ref = REF_VALUE | o.ref & REF_NONNIL | v }
+}
+
 @noinline fn convert_optional(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     t := &c.types
     from := o.type
@@ -4151,12 +4160,10 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
         return Operand.{ .type = to, .ref = REF_VALUE | REF_NONNIL | at }
     }
     if is_void_pointer(c, inner) and is_pointer(c, from) {
-        note_cast(c, file, token, value_of(o), from, to)
-        return Operand.{ .type = to, .ref = known }
+        return void_pointer(c, file, token, Operand.{ .type = from, .ref = known }, to)
     }
     if is_optional_pointer(c, from) and is_void_pointer(c, inner) {
-        note_cast(c, file, token, value_of(o), from, to)
-        return Operand.{ .type = to, .ref = o.ref }
+        return void_pointer(c, file, token, o, to)
     }
     if is_optional_pointer(c, from) and TypeId(t[from].arg0) == .cstring and is_byte_many(c, inner) {
         return Operand.{ .type = to, .ref = o.ref }
@@ -4514,7 +4521,7 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     row := soa_row(c, type)
     plain := if form == TYPE_SLICE then slice_type(c, row) else intern_type(c, TYPE_MANY, u32(row), 0)
     view := c.types[plain].soa
-    return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | check_emit(c, .bitcast, pointer_type(c, view), place_address(c, o)) }
+    return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | check_emit(c, .bitcast, pointer_type(c, view), place_address(c, o), COLUMN_VIEW) }
 }
 
 @cold fn soa_slice(c: *Checker, file: u32, token: u32, base_in: Operand, type: TypeId, lo: Operand, lo_token: u32, hi: Operand, hi_token: u32, has_hi: bool, inclusive: bool) -> Operand {
@@ -4863,8 +4870,7 @@ fn refuses_slice(c: *Checker, file: u32, token: u32, array: TypeId) -> bool {
         return Operand.{ .type = to, .ref = o.ref }
     }
     if is_void_pointer(c, to) and is_pointer(c, from) {
-        note_cast(c, file, token, value_of(o), from, to)
-        return Operand.{ .type = to, .ref = o.ref }
+        return void_pointer(c, file, token, o, to)
     }
     if is_void_pointer(c, from) and is_pointer(c, to) {
         report(c, file, token, .void_pointer, u32(from), u32(to))
@@ -14977,7 +14983,7 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
     }
     if name == .ptr and form == TYPE_SLICE and !place {
         many := soa_type(c, file, token, intern_type(c, TYPE_MANY, c.types[plain].arg0, 0))
-        return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | check_emit(c, .bitcast, pointer_type(c, many), place_address(c, o)) }
+        return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | check_emit(c, .bitcast, pointer_type(c, many), place_address(c, o), COLUMN_VIEW) }
     }
     if !place and dot_call_follows(c, file, token) {
         return dot_call(c, file, token, o)

@@ -416,9 +416,30 @@ The hand-written forms, with `xs := w.xs` and `dt := w.dt` in front of the loop,
 | `xs[i]`, of `f32`s | the elements of every array of `f32`s, as `m.vel[1]`, but not `w.dt` |
 | `p.pos = v`, a whole struct | everything in a `pos` of that struct, and `v.x` for a `v: *Vec` |
 | `p.list.push(x)` | the `list` of every such struct, but not its `other_list` |
-| a field of a union, or a place whose pointer comes from a cast in the same function | everything |
+| a field of a union, or a place whose pointer is cast on the way, as `bitcast(*Quad, &p.pos).x` | everything |
+| a place of a type that a cast in the same function starts from or leads to | every place of the other types in such casts |
 
 A variable whose address the program never takes can't be reached through a pointer, and neither can the context, whose fields are read once since 2026-12-30. Since then the fields of a `struct { … }` without a name inside another struct count like any others. The loop may call math functions, `push` and the other functions of lists, and chibi functions of up to 64 operations, whose writes then count as the loop's own.
+
+**Casts,** as built 2026-12-30. The last row of the table is for code that sees one piece of memory as two types:
+
+```chibi
+fn unpack(b: [*]u8, n: int) -> int {
+    sum := 0
+    head := bitcast(*Head, b)
+    at := b
+    for i in 0..n {
+        at[0] = u8(i)
+        at = at + 1
+        sum += head.count
+    }
+    return sum
+}
+```
+
+The function casts between `u8` and `Head`, so once the loop writes a `u8`, it reads every `Head` again. `*void` and an address kept as a number count as bytes. A cast from a `*T` to a `[*]T` lets the loop reach the fields next to the first, so it counts for all of `T`. The casts and writes of each function that the loop calls count in the same way. A callback that casts its `*void` to `*World` and then uses nothing but the `World` still reads its fields once, because no second type is written. With more than 16 types in the casts of one function, its loops that write stay as they were.
+
+The first version, of the day before, asked only whether the pointer of the write itself came from a cast, and not from bytes, `*void` or a number at all. So `for i in 0..4 { bitcast(*u32, &b[0]).* = u32(i); sum += int(b[0]) }` added up the old `b[0]` four times, in every build. Of 200 random programs with such casts, 28 gave wrong results. The planted mistakes then showed that the new rule still left out casts between two list types.
 
 A read moves only if it was going to happen, or can't go wrong:
 - A loop of no rounds reads nothing. `for i in 0..n { w.level.tiles[i] = 0 }` becomes the test `0 < n`, the reads and then the loop.
@@ -426,7 +447,7 @@ A read moves only if it was going to happen, or can't go wrong:
 - A read that can trap, as `w.rows[r].cells` does for a wrong `r`, stays behind an `assert` of the program that comes first.
 
 **What a program can notice.** Without casts, unions and threads nothing:
-- **A cast made elsewhere:** a loop that writes a number through a pointer of another type, or a pointer or a slice through a `[*]u8`, sees the old value until it ends, the same in every build. If the loop's function makes the cast, in the write itself or in a local assigned once, the loop reads everything in every round. A cast from `*u8`, `*void` or a number doesn't count, since a pointer from an allocator starts as one.
+- **A cast made elsewhere:** a loop that writes through a pointer of another type sees the old value until it ends, the same in every build, if neither its function nor one that it calls makes the cast. That happens when a caller casts and passes both pointers, when a function returns the cast pointer, or when a table holds it that compile-time code filled. A union that holds a pointer as two types, and walking by bytes from one member of a struct to the next, hide it as well.
 - **A union** of two structs, where the loop writes through a pointer to one and reads through a pointer to the other, and both pointers come from elsewhere.
 - **A pointer to part of a struct:** a loop that uses one field of `*T` for certain may read others of the whole `T` early, so a `*T` has to point at a whole `T`.
 - **Another thread or a signal handler:** a loop that waits for one of them to change a value, as `while !w.done { spins += 1 }`, never sees the change, unless it calls a C function in every round. In C builds that was so before, since C compilers move such reads as well.
@@ -440,11 +461,11 @@ A read moves only if it was going to happen, or can't go wrong:
 - A loop moves at most 64 reads, each of up to 64 operations.
 - When two checks of one round fail, the trap may name the second, because its read moved in front of the loop.
 
-**Cost.** The checker runs the pass once, after everything else. It skips each function whose loops read nothing through a pointer after a glance at its operations, 16 at a time. Compiling the compiler to C takes 0.9% more instructions for the pointers and 0.6% more for the numbers (402.8 → 405.2 million), and the benchmark's four phases take as many cycles as before (−0.13% ± 0.16% over 12 shuffled layouts). The pass changes 171 loops in 142 of the compiler's functions for the pointers and 112 more for the numbers, and 33 loops of cel-shooter. Loops that write no memory and call nothing are left to the C compiler, which moves such reads itself. Programs of 40,000 loops, fields, nested structs, called functions or copied structs compile in under 0.2 s.
+**Cost.** The checker runs the pass once, after everything else. It skips each function whose loops read nothing through a pointer after a glance at its operations, 16 at a time. Compiling the compiler to C takes 0.9% more instructions for the pointers and 0.6% more for the numbers (402.8 → 405.2 million), and the benchmark's four phases take as many cycles as before (−0.13% ± 0.16% over 12 shuffled layouts). The rule for casts adds 0.04%, and two reads in one function of the compiler no longer move. The pass changes 171 loops in 142 of the compiler's functions for the pointers and 112 more for the numbers, and 33 loops of cel-shooter. Loops that write no memory and call nothing are left to the C compiler, which moves such reads itself. Programs of 40,000 loops, fields, nested structs, called functions or copied structs compile in under 0.2 s.
 
 **Prior art.** The rule is that of Diwan, McKinley and Moss, [Type-Based Alias Analysis](https://web.cs.ucla.edu/~palsberg/tba/papers/diwan-mckinley-moss-pldi98.pdf) (PLDI 1998, read 2026-12-29), for Modula-3: `p.f` and `q.g` can only be the same place if `f` and `g` are the same field, `p.f` and `q[i]` never are, and `q^` can be either if the types fit. "For C++ programs, the rules must be more conservative to handle arbitrary pointer casts and pointer arithmetic", they write, which is why a cast in the function stops the pass here. LLVM's [`tbaa` metadata](https://llvm.org/docs/LangRef.html) says the same with "a base type, an access type and an offset", but clang and GCC can't be told through C: there "a character type may alias any other type" ([GCC's manual](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)), and chibi's C reads and writes memory as characters. Go's compiler only separates pointers from numbers: "Pointers and non-pointers are disjoint" ([rewrite.go](https://github.com/golang/go/blob/master/src/cmd/compile/internal/ssa/rewrite.go), read 2026-12-29).
 
-**Checks.** 30,000 random programs whose loops write and read the same fields in many ways, through pointers, copies, lists, unions, casts and called functions, give the same results as with a compiler without the pass, in `chibi run` and in C with GCC and clang, checked and in release-fast. So did 1,000 programs with loops over lists and `@soa` arrays, and 4,000 with wrong indexes and asserts trap where they did, except one that fails two checks in one round. The random programs found one mistake, a copy written as two numbers, and one more came to light while the tests grew: a cast behind the alignment check of a debug build. The pointers' pass as pushed that morning had a third: it took a pointer in an unnamed union for one that a number's write can't change. The test suite interprets every program as written, without the pass, and compares. It finds 59 of the 61 mistakes planted in the pass's rule; the other two only make it move less.
+**Checks.** 30,000 random programs whose loops write and read the same fields in many ways, through pointers, copies, lists, unions, casts and called functions, give the same results as with a compiler without the pass, in `chibi run` and in C with GCC and clang, checked and in release-fast. So did 1,000 programs with loops over lists and `@soa` arrays, and 4,000 with wrong indexes and asserts trap where they did, except one that fails two checks in one round. The random programs found one mistake, a copy written as two numbers, and one more came to light while the tests grew: a cast behind the alignment check of a debug build. The pointers' pass as pushed that morning had a third: it took a pointer in an unnamed union for one that a number's write can't change. The test suite interprets every program as written, without the pass, and compares. It finds 59 of the 61 mistakes planted in the pass's rule; the other two only make it move less. For the rule for casts, 10,000 random programs that read and write the same memory as two types give the same results with and without the pass, and the suite finds each of the 31 mistakes planted in it.
 
 ## 12. Named vectors and structs in `chibi run`
 

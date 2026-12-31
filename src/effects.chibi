@@ -692,7 +692,7 @@ fn scan_op(e: *Effects, i: u32) {
     if op.kind >= .store_at {
         scan_store(e, i)
     } else if op.kind == .bitcast {
-        if is_wanted(e, op.a) and !is_own_place(c.body.code.ops[c.body.first..], op.a) {
+        if pointed_elem(c, op.type) != .void and is_wanted(e, op.a) and !is_own_place(c.body.code.ops[c.body.first..], op.a) {
             scan_cast(e, op)
         }
     } else if op.kind == .call {

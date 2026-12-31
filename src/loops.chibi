@@ -25,6 +25,8 @@ const MOST_CONDITION_OPS := 16
 const MOST_CALLED_OPS := 64
 const MOST_CALL_DEPTH := 64
 const MOST_PLACES := 64
+const MOST_VIEWS := 16
+const CALLED_VIEWS := 32
 const MANY_COMPONENTS: u64 = 0x100000000
 const ALL_PLACES := 0xFFFFFFFF
 const MANY_STORES := 0xFFFFFFFE
@@ -48,6 +50,11 @@ struct PlaceList {
     first: u32,
     count: u32,
     allocates: bool,
+}
+
+struct View {
+    type: TypeId,
+    many: bool,
 }
 
 struct ValueNote {
@@ -165,6 +172,10 @@ struct Hoist {
     allocators: PlaceList,
     nested: bool,
     allocates: bool,
+    views: [..]View,
+    holders: [..]u64,
+    held_types: [..]TypeId,
+    viewed: bool,
 }
 
 fn is_header(c: *Checker, type: TypeId) -> bool {
@@ -541,6 +552,132 @@ fn add_written(h: *Hoist, place_in: Place) {
     }
 }
 
+fn viewed_type(c: *Checker, type_in: TypeId) -> TypeId {
+    type := pointer_part(c, type_in)
+    held := if is_pointer(c, type) then innermost_elem(c, TypeId(c.types[type].arg0)) else TypeId.void
+    return if held == .void then .u8 else held
+}
+
+fn points_to_many(c: *Checker, type_in: TypeId) -> bool {
+    type := pointer_part(c, type_in)
+    return c.types[type].kind == TYPE_MANY or is_array(c, pointed_to(c, type))
+}
+
+fn add_view(h: *Hoist, first: int, type: TypeId, many: bool) {
+    for &view in h.views[first..] {
+        if view.type == type {
+            view.many = view.many or many
+            return
+        }
+    }
+    h.views.push(View.{ .type = type, .many = many })
+}
+
+fn add_views(h: *Hoist, first: int, from: TypeId, to: TypeId) {
+    c := h.c
+    a := viewed_type(c, from)
+    b := viewed_type(c, to)
+    many := !points_to_many(c, from) and points_to_many(c, to)
+    if a == b and many or a != b and (many or !is_same_object(c, a, b)) {
+        add_view(h, first, a, a == b)
+        add_view(h, first, b, false)
+    }
+}
+
+fn hold_type(h: *Hoist, type_in: TypeId, bits: u64) {
+    type := innermost_elem(h.c, type_in)
+    held := h.holders[type]
+    h.holders[type] = held | (if type != type_in then bits << MOST_VIEWS else bits)
+    if held & (bits | bits << MOST_VIEWS) == 0 {
+        h.held_types.push(type)
+    }
+}
+
+fn hold_view(h: *Hoist, type: TypeId, bits: u64) {
+    c := h.c
+    next := h.held_types.len
+    hold_type(h, type, bits)
+    while next < h.held_types.len {
+        if holds_fields(c, h.held_types[next]) {
+            decl := &c.decls[c.types[h.held_types[next]].arg0]
+            for m in c.members[decl.members:decl.member_count] {
+                hold_type(h, m.type, bits)
+            }
+        }
+        next += 1
+    }
+}
+
+fn find_views(h: *Hoist, fn_: *IrFunc, first: int, shift: u32) {
+    code := h.code
+    kinds := bitcast([*]u8, code.ops[fn_.first..fn_.first + fn_.count].kind)
+    i: u32 = 0
+    while i < fn_.count {
+        casts := find_kinds(kinds + i, fn_.count - i, .bitcast, .bitcast)
+        while casts != 0 {
+            cast := code.ops[fn_.first + i + u32(bits.trailing_zeros(casts))]
+            if cast.b != COLUMN_VIEW {
+                from := if cast.a & IR_CONST != 0 then TypeId.u64 else code.ops[fn_.first + cast.a].type
+                add_views(h, first, from, cast.type)
+            }
+            casts &= casts - 1
+        }
+        i += SCANNED_KINDS
+    }
+    if h.views.len - first > MOST_VIEWS {
+        return
+    }
+    for view, k in h.views[first..] {
+        hold_view(h, view.type, u64(1) << u32(k) + shift)
+    }
+}
+
+fn holding_views(h: *Hoist, first: int, shift: u32, place: Place) -> u64 {
+    found := h.holders[if place.owner != .none then place.owner else place.type] >> shift
+    fields := if place.owner == .none and place.part == PART_ELEMENT then u64(0) else found
+    views := (fields | found >> MOST_VIEWS) & ((u64(1) << MOST_VIEWS) - 1)
+    for view, k in h.views[first..] {
+        views |= u64(view.type == place.type) << u32(k)
+    }
+    return views
+}
+
+fn write_views(h: *Hoist, first: int, shift: u32) {
+    if h.views.len - first > MOST_VIEWS {
+        h.all = h.all or h.written.len != 0
+        return
+    }
+
+    written: u64 = 0
+    for place in h.written {
+        if place.root == NO_SLOT {
+            written |= holding_views(h, first, shift, place)
+        }
+    }
+    for view, k in h.views[first..] {
+        others := written & ~(u64(1) << u32(k))
+        if others != 0 or written != 0 and view.many {
+            add_written(h, Place.{ .type = view.type, .owner = .none, .part = PART_ANY, .parent = PART_ANY, .root = NO_SLOT })
+        }
+    }
+}
+
+fn drop_views(h: *Hoist, first: int, first_type: int) {
+    for type in h.held_types[first_type..] {
+        h.holders[type] = if first_type == 0 then u64(0) else h.holders[type] & ((u64(1) << CALLED_VIEWS) - 1)
+    }
+    h.held_types.resize(first_type)
+    h.views.resize(first)
+}
+
+@noinline fn write_called_views(h: *Hoist, fn_: *IrFunc) {
+    first := h.views.len
+    first_type := h.held_types.len
+    find_views(h, fn_, first, CALLED_VIEWS)
+    write_views(h, first, CALLED_VIEWS)
+    drop_views(h, first, first_type)
+}
+
 fn resizes_list(h: *Hoist, fn_: *IrFunc) -> bool {
     c := h.c
     return c.runtime_file != 0 and c.decls[fn_.decl].file == c.runtime_file and fn_.nparams != 0 and is_pointer(c, h.code.slots[fn_.first_slot].type)
@@ -737,6 +874,9 @@ fn written_by(h: *Hoist, decl: u32, depth: u32) -> PlaceList {
         }
     }
     h.nested = false
+    if !is_allocators_file(c, c.decls[decl].file) {
+        write_called_views(h, fn_)
+    }
     if h.all {
         return all
     }
@@ -911,7 +1051,12 @@ fn scan_loop(h: *Hoist) -> bool {
             .end => {
                 if h.open.len == 0 {
                     h.regions[0] = i
-                    return true
+                    if !h.viewed {
+                        h.viewed = true
+                        find_views(h, h.fn, 0, 0)
+                    }
+                    write_views(h, 0, 0)
+                    return !h.all and h.written.len <= MOST_PLACES
                 }
                 leave_region(h, i)
             }
@@ -1707,6 +1852,8 @@ fn find_stores(h: *Hoist) {
     h.unsafe = 0
     h.start = NO_SLOT
     h.stores.clear()
+    drop_views(h, 0, 0)
+    h.viewed = false
     h.nslots = fn_.nslots
     h.room = 0
     if h.slots.len < fn_.nslots {
@@ -1750,6 +1897,7 @@ fn hoist_reads(h: *Hoist, fn_: *IrFunc) {
     if h.structs.len == 0 {
         h.structs.resize(h.c.types.len)
         h.funcs.resize(h.c.ir.funcs.len)
+        h.holders.resize(h.c.types.len)
     }
 
     loop := next_loop(h, 0)
@@ -1761,6 +1909,9 @@ fn hoist_reads(h: *Hoist, fn_: *IrFunc) {
 fn free_hoist(h: *Hoist) {
     h.structs.free()
     h.funcs.free()
+    h.views.free()
+    h.holders.free()
+    h.held_types.free()
     h.inner.free()
     h.called.free()
     h.written.free()
