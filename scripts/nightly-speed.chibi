@@ -3,9 +3,8 @@ import "shell"
 import "text"
 
 fn unpack(commit: string, to: string) {
-    shell.make_dirs(to)
-    unpacks := shell.command("sh", "-c", text.cat("git -C '", root, "' archive ", commit, " | tar -x -C '", to, "'"))
-    unpacks.run()
+    shell.run_quietly("git", "clone", "-q", "-s", "-n", root, to)
+    shell.run_quietly("git", "-C", to, "checkout", "-q", commit)
 }
 
 fn first_line(path: string) -> string {

@@ -33,7 +33,7 @@ BENCH  := $(FAST) -DNDEBUG -pthread
 CHECKS := -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -rdynamic
 SAFE   := $(WARN) $(CHECKS) $(HOST)
 ARM64  := $(WARN) -g -O1 -fsanitize=undefined -fsanitize-trap=all -fno-omit-frame-pointer -rdynamic --target=aarch64-linux-gnu
-SEEDED := -std=c23 -O0 -w $(HOST)
+QUICK  := -std=c23 -O0 -w $(HOST)
 LIB    := -w -Dchibi_trap=chibi_trap_lib
 
 KINDS   := src/kinds/generate.chibi $(filter-out src/kinds/generate.chibi src/kinds/tables.chibi, $(sort $(wildcard src/kinds/*.chibi)))
@@ -43,14 +43,25 @@ x64     := $(sort $(wildcard src/jit/x64_*.chibi))
 arm64   := $(sort $(wildcard src/jit/arm64_*.chibi))
 C_ONLY  := src/gdb_jit.c $(wildcard vendor/*/*.c)
 TESTS   := test/*.c test/random/*.c
-SEED    := bootstrap/$(TARGET).c
+
+COMPILER   := $(or $(shell cat compiler.txt),$(error compiler.txt names no commit))
+HOST_CHIBI ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/chibi/compilers/$(COMPILER)-$(TARGET)
 
 run: build/chibi
 	build/chibi tokens test/hello.chibi
 
-build/chibi0: $(SEED) $(C_ONLY)
+$(HOST_CHIBI):
+	@echo "building the compiler of commit $(COMPILER)"
+	@git cat-file -e $(COMPILER) 2>/dev/null || git fetch -q --depth 1 origin $(COMPILER)
+	@mkdir -p build/$(COMPILER) $(@D)
+	@git -C "$$(git rev-parse --show-toplevel)" archive $(COMPILER) | tar -xf - -C build/$(COMPILER)
+	@$(MAKE) --no-print-directory -C build/$(COMPILER) build/chibi-O0
+	@cp build/$(COMPILER)/build/chibi-O0 $@.$$$$ && mv $@.$$$$ $@
+	@rm -rf build/$(COMPILER)
+
+build/chibi0: compiler.txt | $(HOST_CHIBI)
 	@mkdir -p build
-	@$(CC) $(SEEDED) -o $@ $(SEED) $(C_ONLY) -lm
+	@cp $(HOST_CHIBI) $@.new && mv $@.new $@
 
 build/generate: build/chibi0 $(KINDS)
 	@CC=$(CC) build/chibi0 build -o $@ $(KINDS)
@@ -65,7 +76,7 @@ build/chibi: build/chibi.c $(C_ONLY)
 	@$(CC) $(FAST) -fno-lto -w -g -o $@ build/chibi.c $(C_ONLY) -lm
 
 build/chibi-O0: build/chibi.c $(C_ONLY)
-	@$(CC) $(SEEDED) -o $@ build/chibi.c $(C_ONLY) -lm
+	@$(CC) $(QUICK) -o $@ build/chibi.c $(C_ONLY) -lm
 
 build/entry.chibi:
 	@mkdir -p build
@@ -95,20 +106,18 @@ ifneq ($(QEMU),)
 	@CHIBI_TEST_SECONDS=180 QEMU_LD_PREFIX=/usr/aarch64-linux-gnu $(QEMU) build/test-arm64
 endif
 
-bootstrap: build/chibi
+self-build: build/chibi
 	@build/chibi c -o build/chibi.2.c $(CHIBI) $($(BACKEND))
 	@$(CC) $(SAFE) -w -o build/chibi-2 build/chibi.2.c $(C_ONLY) -lm
 	@build/chibi-2 c -o build/chibi.3.c $(CHIBI) $($(BACKEND))
 	@cmp build/chibi.2.c build/chibi.3.c
-	@build/chibi0 c -o build/chibi.0.c $(CHIBI) $($(BACKEND))
-	@cmp -s build/chibi.0.c build/chibi.2.c || echo "bootstrap: $(SEED) is older than the source"
-	@echo "bootstrap: passed ($(TARGET))"
+	@echo "self-build: passed ($(TARGET))"
 ifneq ($(QEMU),)
 	@build/chibi c --target arm64-linux -o build/chibi-arm64.2.c $(CHIBI) $(arm64)
 	@$(CC) $(ARM64) -w -o build/chibi-arm64-2 build/chibi-arm64.2.c $(C_ONLY) -lm
 	@QEMU_LD_PREFIX=/usr/aarch64-linux-gnu $(QEMU) build/chibi-arm64-2 c -o build/chibi-arm64.3.c $(CHIBI) $(arm64)
 	@cmp build/chibi-arm64.2.c build/chibi-arm64.3.c
-	@echo "bootstrap: passed (arm64-linux)"
+	@echo "self-build: passed (arm64-linux)"
 endif
 
 sdl-layouts: build/chibi
@@ -123,11 +132,6 @@ ifneq ($(QEMU),)
 	@$(CC) --target=aarch64-linux-gnu -std=gnu11 -fsyntax-only -I$(SDL3_INCLUDE) build/sdl-layouts-arm64.c
 endif
 	@echo "sdl-layouts: passed"
-
-seeds: build/chibi
-	@build/chibi c --target x86_64-linux -o bootstrap/x86_64-linux.c $(CHIBI) $(x64)
-	@build/chibi c --target arm64-linux -o bootstrap/arm64-linux.c $(CHIBI) $(arm64)
-	@build/chibi c --target arm64-macos -o bootstrap/arm64-macos.c $(CHIBI) $(arm64)
 
 translator:
 	@mkdir -p build
@@ -152,4 +156,4 @@ bench: build/chibi0 build/entry.chibi build/kinds.h
 clean:
 	rm -rf build
 
-.PHONY: run test bootstrap seeds translator bench clean
+.PHONY: run test self-build translator bench clean

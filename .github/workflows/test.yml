@@ -19,6 +19,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Restore the compiler that builds this one
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/chibi/compilers
+          key: ${{ matrix.os }}-compilers-${{ hashFiles('compiler.txt') }}
+          restore-keys: ${{ matrix.os }}-compilers-
+
       - name: Install tools (x86-64 Linux)
         if: matrix.os == 'ubuntu-24.04'
         run: |
@@ -54,9 +61,9 @@ jobs:
           tar -xzf build/SDL3-3.4.22.tar.gz -C build SDL3-3.4.22/include
           make sdl-layouts SDL3_INCLUDE=$PWD/build/SDL3-3.4.22/include
 
-      - name: make bootstrap
+      - name: make self-build
         if: ${{ !cancelled() }}
-        run: make bootstrap
+        run: make self-build
 
       - name: make translator
         if: ${{ !cancelled() }}
