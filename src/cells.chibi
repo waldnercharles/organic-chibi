@@ -1073,14 +1073,15 @@ fn makes_call(c: *Checker, file: u32, callee: u32) -> bool {
     kinds := c.files[file].nodes.kinds
     if kinds[callee] == .name {
         name := node_name(c, file, callee)
-        if is_math(name) and c.named[name].decl == 0 and c.named[name].guarded == 0 and !makes_fallback(c, name) {
+        plain := plain_name(c.names, name)
+        if is_math(plain) and c.named[name].decl == 0 and c.named[name].guarded == 0 and !makes_fallback(c, plain) {
             return false
         }
         d := &c.decls[c.named[name].decl]
-        return !is_builtin_type_name(name) and !(name in .{.assert, .parse}) and !(d.kind in DECL_STRUCT..=DECL_TAGGED) and d.type != .type
+        return !is_builtin_type_name(name) and !(plain in .{.assert, .parse}) and !(d.kind in DECL_STRUCT..=DECL_TAGGED) and d.type != .type
     }
     if kinds[callee] == .field and kinds[callee - 1] == .name {
-        holder := u32(node_name(c, file, callee - 1))
+        holder := u32(plain_name(c.names, node_name(c, file, callee - 1)))
         builtin := holder in u32(NameId.bits)..u32(NameId.bits) + NPACKAGES or holder in u32(NameId.own_bits)..u32(NameId.own_bits) + NPACKAGES
         return !builtin or node_name(c, file, callee) == .unaligned_store
     }

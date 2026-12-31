@@ -711,7 +711,8 @@ fn open_members(c: *Checker) -> CodeKind {
         _ = place_members(c, decl, node, f.nodes.tokens[node], c.code_entries[k].value)
         return end + 1
     }
-    name_hole(c, c.body.file, f.nodes.tokens[node], if k != NO_SLOT then c.code_entries[k].value.ref else 0)
+    name := if k != NO_SLOT then c.code_entries[k].value.ref else 0
+    name_hole(c, c.body.file, f.nodes.tokens[node], if c.packages.len != 0 then scoped_hole(c, node, name) else name)
     return end
 }
 
@@ -848,7 +849,7 @@ fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
     return u32(c.files.len) - 1
 }
 
-@noinline fn parse_text(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> u32 {
+@noinline fn parse_text(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64, made: bool = false) -> u32 {
     arena := c.names.arena
     src := arena.alloc_undefined(u8, int(n) + SOURCE_PADDING).ptr
     if n != 0 {
@@ -873,23 +874,19 @@ fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
         return 0
     }
 
-    k := add_file(c, ParsedFile.{
-        .path = parse_path(c, file, token),
-        .src = src,
-        .tokens = tokens,
-        .nodes = nodes,
-        .count = u32(count),
-        .top_count = u32(p.top_count),
-        .growable = p.growable,
-        .temp = p.temp,
-    }, file)
+    f := ParsedFile.{ .path = parse_path(c, file, token), .src = src, .tokens = tokens, .nodes = nodes }
+    take_parsed(&f, &p)
+    k := add_file(c, f, file)
+    if c.packages.len != 0 or c.imported.len != 0 {
+        scope_text(c, k, file, made)
+    }
     if p.growable and c.runtime_file == 0 {
         add_runtime(c)
     }
-    expr := p.top_count == 1 and count > 0 and nodes.kinds[count - 1] == .expr_stmt
+    expr := p.top_count == 1 and count > 0 and nodes.kinds[c.files[k].count - 1] == .expr_stmt
     c.codes.push(CodeValue.{
         .file = k,
-        .end = if expr then u32(count) - 1 else u32(count),
+        .end = c.files[k].count - u32(expr),
         .nitems = u32(p.top_count),
         .first = u32(c.code_entries.len),
         .kind = if expr then CodeKind.expr else .block,
@@ -943,7 +940,7 @@ fn takes_code(c: *Checker, decl: u32, arg: WrittenArgument) -> bool {
         rest := type != NO_SLOT and kinds[type] == .rest_type
         if left == 0 or rest {
             type -= u32(rest)
-            return type != NO_SLOT and kinds[type] == .name and node_name(c, file, type) == .code
+            return type != NO_SLOT and kinds[type] == .name and plain_name(c.names, node_name(c, file, type)) == .code
         }
         left -= 1
         p = next_param(kinds, p + 1, end)
@@ -1015,7 +1012,10 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
     id := f.tokens.ids[token]
     callee := c.named[id].decl
     if callee == 0 and c.named[id].binding == 0 {
-        callee = find_called(c, c.body.file, token)
+        callee = find_called(c, c.body.file, token, NameId(id))
+        if callee == 0 and c.packages.len != 0 {
+            callee = c.named[placed_name(c, c.body.file, token, NameId(id))].decl
+        }
     }
     if callee == 0 or c.decls[callee].kind != DECL_FN {
         return 0

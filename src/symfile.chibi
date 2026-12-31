@@ -1059,11 +1059,13 @@ export fn symfile_write_perf_map(s: *Symfile, c: *Checker, code: ?[*]u8) -> bool
         return false
     }
     w := Writer.{ .file = f }
+    c.reader = 1
     for sym in s.symbols {
         write_hex(&w, u64(bitcast(u64, code!! + sym.low)))
         write(&w, " ")
         write_hex(&w, u64(sym.high - sym.low))
         write(&w, " ")
+        print_package(&w, c, package_of(c, sym.decl))
         print_name(&w, c, c.decls[sym.decl].name)
         write(&w, if sym.flags & SYMBOL_ADAPTER then ".adapter" else "")
         write(&w, "\n")

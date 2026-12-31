@@ -53,7 +53,8 @@ typedef struct
     int operand_types;
     bool dollar_params;
     bool growable;
-    u8 temp;
+    u8 names;
+    u32 imports;
     int unnamed_param;
     bool in_pattern;
     int arrow;

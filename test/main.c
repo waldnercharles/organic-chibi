@@ -33,6 +33,7 @@ TEST_SUITE(jit_tests);
 TEST_SUITE(symfile_tests);
 TEST_SUITE(c_source_tests);
 TEST_SUITE(driver_tests);
+TEST_SUITE(packages_tests);
 
 static unsigned alarm_seconds = 30;
 
@@ -66,6 +67,7 @@ main(void)
     RUN_TEST_SUITE(symfile_tests);
     RUN_TEST_SUITE(c_source_tests);
     RUN_TEST_SUITE(driver_tests);
+    RUN_TEST_SUITE(packages_tests);
 
     printf("test: %s (" ARCH SIMD PATH ")\n", pu_test_failed() ? "FAILED" : "passed");
     return pu_test_failed();

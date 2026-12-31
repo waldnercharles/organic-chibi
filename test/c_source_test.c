@@ -22,7 +22,7 @@ typedef struct
     Lexer lx;
     ParsedFile files[2];
     Checker c;
-} Package;
+} Translated;
 
 static const char *const UNSUPPORTED[][2] = {
     { "extern fn tally(..) -> int\n"
@@ -33,9 +33,9 @@ static const char *const UNSUPPORTED[][2] = {
 };
 
 static bool
-check_files_for(Package *p, bool as_written, const char *const *texts, const char *const *paths, u32 n, const u32 *target, bool release_fast)
+check_files_for(Translated *p, bool as_written, const char *const *texts, const char *const *paths, u32 n, const u32 *target, bool release_fast)
 {
-    *p = (Package){ 0 };
+    *p = (Translated){ 0 };
     size_t total = 0;
     for (u32 i = 0; i < n; i++) {
         total += strlen(texts[i]);
@@ -60,7 +60,7 @@ check_files_for(Package *p, bool as_written, const char *const *texts, const cha
         }
         p->files[i] = (ParsedFile){ paths[i], src,        tokens,
                                     nodes,    (u32)count, (u32)parser.top_count,
-                                    false,    !parser.dollar_params, parser.growable, parser.temp };
+                                    false,    !parser.dollar_params, parser.growable, parser.names, false, false, parser.imports, 0, 0, 0, NULL, 0 };
     }
 
     check_init(&p->c, &p->lx.names, p->files, n);
@@ -82,19 +82,19 @@ check_files_for(Package *p, bool as_written, const char *const *texts, const cha
 }
 
 static bool
-check_files(Package *p, const char *const *texts, const char *const *paths, u32 n, const u32 *target, bool release_fast)
+check_files(Translated *p, const char *const *texts, const char *const *paths, u32 n, const u32 *target, bool release_fast)
 {
     return check_files_for(p, false, texts, paths, n, target, release_fast);
 }
 
 static bool
-check_source(Package *p, const char *text)
+check_source(Translated *p, const char *text)
 {
     return check_files(p, &text, (const char *const[]){ "a" }, 1, NULL, false);
 }
 
 static void
-release(Package *p)
+release(Translated *p)
 {
     check_free(&p->c);
     arena_free(&p->arena);
@@ -107,7 +107,7 @@ TEST_CASE(reports_unsupported)
 
     bool ok = true;
     for (u32 k = 0; ok && k < sizeof UNSUPPORTED / sizeof UNSUPPORTED[0]; k++) {
-        Package p;
+        Translated p;
         ok = check_source(&p, UNSUPPORTED[k][0]);
         const char *error = ok ? c_source_package(out, &p.c, "u_", true) : NULL;
         release(&p);
@@ -136,7 +136,7 @@ TEST_CASE(emits_doubling_structs)
 
     FILE *out = fopen("/dev/null", "w");
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_source(&p, text) && c_source_package(out, &p.c, "d_", true) == NULL;
     release(&p);
     fclose(out);
@@ -150,7 +150,7 @@ TEST_CASE(writes_inline_marks)
     size_t len = 0;
     FILE *out = open_memstream(&text, &len);
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_source(&p, INLINE_MARKS) && c_source_package(out, &p.c, "m_", true) == NULL;
     release(&p);
     fclose(out);
@@ -257,7 +257,7 @@ TEST_CASE(writes_only_reached)
     size_t len = 0;
     FILE *out = open_memstream(&text, &len);
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_source(&p, REACHED) && c_source_package(out, &p.c, "w_", false) == NULL;
     release(&p);
     fclose(out);
@@ -540,7 +540,7 @@ TEST_CASE(lends_and_marks)
     size_t len = 0;
     FILE *out = open_memstream(&text, &len);
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_source(&p, SHAPES) && c_source_package(out, &p.c, "s_", true) == NULL;
     release(&p);
     fclose(out);
@@ -609,7 +609,7 @@ target_source(const char *text, const u32 *target)
     size_t len = 0;
     FILE *out = open_memstream(&got, &len);
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_files(&p, &text, (const char *const[]){ "a" }, 1, target, false) &&
               c_source_package(out, &p.c, "t_", true) == NULL;
     release(&p);
@@ -638,7 +638,7 @@ TEST_CASE(writes_assumptions)
     FILE *out = open_memstream(&text, &len);
     assert(out);
     const char *source = RELEASE_FAST_GRID;
-    Package p;
+    Translated p;
     bool ok = check_files(&p, &source, (const char *const[]){ "a" }, 1, NULL, true) &&
               c_source_package(out, &p.c, "r_", true) == NULL;
     release(&p);
@@ -658,7 +658,7 @@ TEST_CASE(writes_enum_constants)
     size_t len = 0;
     FILE *out = open_memstream(&text, &len);
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_source(&p, "enum EcKind: u8 { a, b, c, d }\n"
                                "fn ec_in(k: EcKind) -> bool {\n"
                                "    return k in EcKind.b..=EcKind.c\n"
@@ -684,7 +684,7 @@ TEST_CASE(writes_zero_padding)
     size_t len = 0;
     FILE *out = open_memstream(&text, &len);
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_source(&p, "struct Squares { items: []int }\n"
                                "fn squares(n: int) -> Squares {\n"
                                "    all: [..]int = .[]\n"
@@ -713,7 +713,7 @@ bounds_checks(const char *source, bool release_fast)
     size_t len = 0;
     FILE *out = open_memstream(&text, &len);
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_files(&p, &source, (const char *const[]){ "a" }, 1, NULL, release_fast) &&
               c_source_package(out, &p.c, "b_", true) == NULL;
     release(&p);
@@ -733,7 +733,7 @@ traps(const char *source, bool release_fast)
     size_t len = 0;
     FILE *out = open_memstream(&text, &len);
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_files(&p, &source, (const char *const[]){ "a" }, 1, NULL, release_fast) &&
               c_source_package(out, &p.c, "t_", true) == NULL;
     release(&p);
@@ -857,7 +857,7 @@ TEST_CASE(writes_128_bit_forms)
     size_t len = 0;
     FILE *out = open_memstream(&text, &len);
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_source(&p, INT128_FORMS) && c_source_package(out, &p.c, "b_", true) == NULL;
     release(&p);
     fclose(out);
@@ -1032,7 +1032,7 @@ layouts_of(const char *text)
     size_t len = 0;
     FILE *out = open_memstream(&got, &len);
     assert(out);
-    Package p;
+    Translated p;
     bool ok = check_source(&p, text);
     if (ok) {
         c_source_layouts(out, &p.c);
@@ -1110,7 +1110,7 @@ typedef int64_t I2(void *, int64_t, int64_t);
 typedef int64_t E4(void *, int64_t, int64_t, int64_t, double);
 
 static bool
-check_as_reference(Package *p, const char *text)
+check_as_reference(Translated *p, const char *text)
 {
     return check_files_for(p, true, &text, (const char *const[]){ "a" }, 1, NULL, false);
 }
@@ -1991,7 +1991,7 @@ put_start(FILE *out, const Checker *c, const char *prefix)
 }
 
 static void
-put_wrappers(FILE *out, const Package *p, const char *prefix)
+put_wrappers(FILE *out, const Translated *p, const char *prefix)
 {
     const Checker *c = &p->c;
     for (u32 f = 0; f < c->ir.funcs.len; f++) {
@@ -2018,7 +2018,7 @@ put_wrappers(FILE *out, const Package *p, const char *prefix)
 static bool
 add_package(Build *b, u32 k, const char *text, char tag, bool wrap)
 {
-    Package p;
+    Translated p;
     bool ok = check_source(&p, text);
     if (ok) {
         char prefix[32];
@@ -2089,7 +2089,7 @@ close_build(Build *b, bool ok)
 }
 
 static void *
-lookup(const Build *b, const Package *p, u32 decl, char tag, u32 k)
+lookup(const Build *b, const Translated *p, u32 decl, char tag, u32 k)
 {
     Name n = names_get(&p->lx.names, p->c.decls.name[decl]);
     char name[64];
@@ -2137,7 +2137,7 @@ takes_two_ints(const Checker *c, const IrFunc *fn)
 typedef const uint8_t *START(void);
 
 static void
-fill_context(const Build *b, const Package *p, u32 k)
+fill_context(const Build *b, const Translated *p, u32 k)
 {
     const Checker *c = &p->c;
     if (c->context) {
@@ -2153,7 +2153,7 @@ fill_context(const Build *b, const Package *p, u32 k)
 }
 
 static bool
-agree_on_grid(const Build *b, Package *p, u32 k, u32 *tested)
+agree_on_grid(const Build *b, Translated *p, u32 k, u32 *tested)
 {
     fill_context(b, p, k);
     IrReference ref;
@@ -2199,7 +2199,7 @@ agree_on_grid(const Build *b, Package *p, u32 k, u32 *tested)
 }
 
 static u32
-decl_named(Package *p, const char *name)
+decl_named(Translated *p, const char *name)
 {
     u32 before = p->lx.names.count;
     u32 id = names_intern(&p->lx.names, name, (u32)strlen(name));
@@ -2209,7 +2209,7 @@ decl_named(Package *p, const char *name)
 }
 
 static bool
-agree_on_random(const Build *b, Package *p, u32 k, u64 seed, u64 *rng, const char *text)
+agree_on_random(const Build *b, Translated *p, u32 k, u64 seed, u64 *rng, const char *text)
 {
     IrReference ref;
     ir_reference_init(&ref, &p->c);
@@ -2278,7 +2278,7 @@ TEST_CASE(agrees_with_reference)
 
     u32 tested = 0;
     for (u32 k = 0; ok && k < grid; k++) {
-        Package p;
+        Translated p;
         ok = check_as_reference(&p, grid_program(k)) && agree_on_grid(&b, &p, k, &tested);
         release(&p);
     }
@@ -2292,7 +2292,7 @@ TEST_CASE(agrees_with_reference)
         u64 r = seeds[k];
         size_t len = random_typed_program(&r, text);
         text[len] = 0;
-        Package p;
+        Translated p;
         ok = check_as_reference(&p, text) && agree_on_random(&b, &p, k, seeds[k], &args, text);
         release(&p);
     }
@@ -2510,7 +2510,7 @@ TEST_CASE(passes_arrays)
 
     u32 tested = 0;
     if (ok) {
-        Package p;
+        Translated p;
         ok = check_as_reference(&p, ARRAY_ARGS) && agree_on_grid(&b, &p, 0, &tested);
         release(&p);
     }
@@ -2532,7 +2532,7 @@ TEST_CASE(handles_wide_error_codes)
 
     u32 tested = 0;
     if (ok) {
-        Package p;
+        Translated p;
         ok = check_as_reference(&p, text) && agree_on_grid(&b, &p, 0, &tested);
         release(&p);
     }
@@ -2926,7 +2926,7 @@ TEST_CASE(maps_lines)
 {
     Build b;
     REQUIRE(open_build(&b, 1));
-    Package p;
+    Translated p;
     bool ok = check_files(&p, LINE_TEXTS, LINE_PATHS, 2, NULL, false) &&
               c_source_package(b.outs[0], &p.c, "l0_", true) == NULL;
     release(&p);

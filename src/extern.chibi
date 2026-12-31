@@ -36,6 +36,8 @@ extern {
     fn open(path: ?[*]u8, flags: i32, ..) -> i32
     fn close(file: i32) -> i32
     fn read(file: i32, to: ?[*]u8, size: u64) -> int
+    fn closedir(folder: ?*u8) -> i32
+    fn realpath(path: ?[*]u8, to: ?[*]u8) -> ?[*]u8
     fn lseek(file: i32, offset: int, whence: i32) -> int
 
     fn malloc(size: u64) -> ?*u8
@@ -86,6 +88,7 @@ extern {
 extern "XXH3_64bits" fn xxh3(p: ?[*]u8, size: u64) -> u64
 extern "__clear_cache" fn clear_cache(begin: ?[*]u8, end: ?[*]u8)
 
+const DT_DIR := 4
 const LONGEST_SYMBOL := 255
 
 c_process: ?*u8 = nil
@@ -210,13 +213,26 @@ $if target_os == .macos {
     extern __stdoutp: *u8
     extern __stderrp: *u8
 
+    struct FolderEntry {
+        d_ino: u64,
+        d_seekoff: u64,
+        d_reclen: u16,
+        d_namlen: u16,
+        d_type: u8,
+        d_name: [1024]u8,
+    }
+
     $if target_arch == .x86_64 {
+        extern "opendir$INODE64" fn opendir(path: ?[*]u8) -> ?*u8
+        extern "readdir$INODE64" fn readdir(folder: ?*u8) -> ?*FolderEntry
         extern fn stat64(path: [*]u8, out: *FileStatus) -> i32
 
         fn read_status(path: [*]u8, out: *FileStatus) -> bool {
             return stat64(path, out) == 0
         }
     } else {
+        extern fn opendir(path: ?[*]u8) -> ?*u8
+        extern fn readdir(folder: ?*u8) -> ?*FolderEntry
         extern fn stat(path: [*]u8, out: *FileStatus) -> i32
 
         fn read_status(path: [*]u8, out: *FileStatus) -> bool {
@@ -287,6 +303,16 @@ $if target_os == .macos {
         stx_mnt_id: [14]u64,
     }
 
+    struct FolderEntry {
+        d_ino: u64,
+        d_off: i64,
+        d_reclen: u16,
+        d_type: u8,
+        d_name: [256]u8,
+    }
+
+    extern fn opendir(path: ?[*]u8) -> ?*u8
+    extern fn readdir(folder: ?*u8) -> ?*FolderEntry
     extern fn statx(dir: i32, path: [*]u8, flags: i32, mask: u32, out: *FileStatus) -> i32
     extern fn readlink(path: ?[*]u8, to: [*]u8, size: u64) -> int
     extern stdout: *u8

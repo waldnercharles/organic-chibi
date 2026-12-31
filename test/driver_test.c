@@ -5,10 +5,10 @@
 #include "../src/driver.h"
 #include "../vendor/pico_unit/pico_unit.h"
 #include "backend_programs.h"
+#include "child.h"
 
 #include <fcntl.h>
 #include <glob.h>
-#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -28,11 +28,12 @@
 #ifdef CHIBI_TEST_CC
 
 static const char USAGE[] =
-    "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n"
-    "       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n"
+    "usage: chibi build [--release-fast] [--target arch-os] [-o program] source... [-- C compiler arguments]\n"
+    "       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] source...\n"
     "       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n"
-    "       chibi run file.chibi [arguments...]\n"
-    "       chibi tokens file.chibi\n";
+    "       chibi run source [arguments...]\n"
+    "       chibi tokens file.chibi\n"
+    "A source is a .chibi file or a folder of them.\n";
 
 static const char FIB_MAIN[] =
     "extern fn puts(s: [*]u8) -> i32\n"
@@ -2920,15 +2921,15 @@ static const BadFile BAD_FILES[] = {
       false },
     { "main_beside.chibi",
       "fn main() -> i32 {\n    return 0\n}\nreturn main()\n",
-      "%s/main_beside.chibi:1:4: the program starts at the code in the file you run, so it can't declare `main`\n",
+      "%1$s/main_beside.chibi:1:4: the program starts with the code at the top level of `%1$s/main_beside.chibi`, so it can't declare `main`\n",
       false },
     { "main_symbol.chibi",
       "export \"main\" fn start() -> i32 {\n    return 0\n}\nreturn 1\n",
-      "%s/main_symbol.chibi:1:18: the program starts at the code in the file you run, so it can't declare `main`\n",
+      "%1$s/main_symbol.chibi:1:18: the program starts with the code at the top level of `%1$s/main_symbol.chibi`, so it can't declare `main`\n",
       false },
     { "args_no_code.chibi",
       "import \"std/os\"\nexport fn main() -> i32 {\n    return i32(os.args.len)\n}\n",
-      "%s/args_no_code.chibi:3:19: `os.args` is set only when the program starts at the code in the file you run\n",
+      "%s/args_no_code.chibi:3:19: `os.args` is set only when the program starts with code at its top level, not with `export fn main`\n",
       false },
 };
 
@@ -3030,82 +3031,13 @@ drives_to(char **argv, int status, const char *out, const char *err)
     return ok;
 }
 
-static size_t
-describe_child(pid_t pid, char *out, size_t cap)
-{
-    size_t n = (size_t)snprintf(out, cap, "child %d is stuck:\n", (int)pid);
-    static const char *const files[] = { "stat", "wchan", "syscall" };
-    for (size_t k = 0; k < sizeof files / sizeof files[0] && n + 1 < cap; k++) {
-        char path[64];
-        snprintf(path, sizeof path, "/proc/%d/%s", (int)pid, files[k]);
-        int fd = open(path, O_RDONLY);
-        if (fd < 0) {
-            continue;
-        }
-        n += (size_t)snprintf(out + n, cap - n, "%s: ", files[k]);
-        ssize_t got = n + 1 < cap ? read(fd, out + n, cap - 1 - n) : 0;
-        n += got > 0 ? (size_t)got : 0;
-        n += n + 1 < cap ? (size_t)snprintf(out + n, cap - n, "\n") : 0;
-        close(fd);
-    }
-    return n < cap ? n : cap - 1;
-}
-
 static bool ends_process;
 
 static int
 run(char **argv, bool driver, char *out, size_t cap)
 {
-    int fds[2];
-    if (pipe(fds) != 0) {
-        return -1;
-    }
-
-    fflush(NULL);
-    pid_t pid = fork();
-    if (pid == 0) {
-        setrlimit(RLIMIT_CORE, &(struct rlimit){ 1, 1 });
-        dup2(fds[1], 1);
-        dup2(fds[1], 2);
-        close(fds[0]);
-        close(fds[1]);
-        if (driver) {
-            sigaltstack(&(stack_t){ .ss_flags = SS_DISABLE, .ss_size = SIGSTKSZ }, NULL);
-            int argc = 0;
-            while (argv[argc]) {
-                argc++;
-            }
-            int status = driver_run(stdout, stderr, argc, argv, ends_process);
-            fflush(NULL);
-            _exit(status);
-        }
-        execv(argv[0], argv);
-        _exit(127);
-    }
-    close(fds[1]);
-
-    size_t n = 0;
-    char rest[4096];
-    for (;;) {
-        struct pollfd ready = { fds[0], POLLIN, 0 };
-        if (poll(&ready, 1, 8000) == 0) {
-            n += describe_child(pid, out + n, cap - n);
-            kill(pid, SIGKILL);
-            break;
-        }
-        bool keep = n + 1 < cap;
-        ssize_t got = read(fds[0], keep ? out + n : rest, keep ? cap - 1 - n : sizeof rest);
-        if (got <= 0) {
-            break;
-        }
-        n += keep ? (size_t)got : 0;
-    }
-    out[n] = '\0';
-    close(fds[0]);
-
-    int status = -1;
-    waitpid(pid, &status, 0);
-    return status;
+    ChildKind kind = !driver ? CHILD_PROGRAM : ends_process ? CHILD_LAST_DRIVER : CHILD_DRIVER;
+    return child_run(NULL, argv, kind, out, cap);
 }
 
 static bool
@@ -5836,13 +5768,12 @@ TEST_CASE(reports_errors)
     snprintf(entry, sizeof entry, "%s/entry.chibi", dir);
     snprintf(code, sizeof code, "%s/code.chibi", dir);
     ok = ok && write_file(dir, "entry.chibi", ENTRY) && write_file(dir, "code.chibi", CODE);
-    snprintf(want, sizeof want, "%s:4:1: only the file you run may contain code\n", code);
+    snprintf(want, sizeof want, "%s:1:11: the program starts with the code at the top level of `%s`, so it can't declare `main`\n", entry, code);
     ok = ok && drives_to((char *[]){ "chibi", "build", "-o", never, entry, code, NULL }, 1, "", want);
-    snprintf(want, sizeof want, "%s:1:11: the program starts at the code in the file you run, so it can't declare `main`\n", entry);
     ok = ok && drives_to((char *[]){ "chibi", "build", "-o", never, code, entry, NULL }, 1, "", want);
 
     for (u32 k = 0; ok && k < sizeof BAD_ARGS / sizeof BAD_ARGS[0]; k++) {
-        char want[512];
+        char want[768];
         snprintf(want, sizeof want, "%s%s", BAD_ARGS[k].error, BAD_ARGS[k].usage ? USAGE : "");
         ok = drives_to((char **)BAD_ARGS[k].args, 1, "", want);
     }

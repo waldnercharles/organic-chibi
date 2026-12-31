@@ -6389,15 +6389,9 @@ fn c_add_source(c: *Checker, k: u32, t: *CTranslation) -> u32 {
         return 0
     }
 
-    file := add_file(c, ParsedFile.{
-        .path = c_source_path(c, k),
-        .src = src,
-        .tokens = tokens,
-        .nodes = nodes,
-        .count = u32(count),
-        .top_count = u32(p.top_count),
-        .plain_signatures = !p.dollar_params,
-    }, 0)
+    f := ParsedFile.{ .path = c_source_path(c, k), .src = src, .tokens = tokens, .nodes = nodes }
+    take_parsed(&f, &p)
+    file := add_file(c, f, 0)
     c.imports[file * NPACKAGES:NPACKAGES] = 0
     return file
 }
@@ -7026,18 +7020,12 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
 }
 
 @cold fn c_naming_decl(c: *Checker, file: u32, token: u32) -> u32 {
-    id := c.files[file].tokens.ids[token]
-    if !is_named(c, file, id) {
-        search_gens(c, file, token, id)
+    name := name_inside(c, c.files[file].package, NameId(c.files[file].tokens.ids[token]))
+    decl := find_called(c, file, token, name)
+    if decl == 0 and c.named[name].guarded == 0 {
+        report_unknown(c, file, token, .unknown_name, u32(name), 0, 0)
     }
-    if c.named[id].decl != 0 {
-        return c.named[id].decl
-    }
-    if c.named[id].guarded != 0 {
-        return guarded_decl(c, file, token, c.named[id].guarded)
-    }
-    report_unknown(c, file, token, .unknown_name, id, 0, 0)
-    return 0
+    return decl
 }
 
 @cold fn c_checks_naming(c: *Checker, file: u32, token: u32, decl: u32) -> bool {

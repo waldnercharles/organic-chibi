@@ -317,7 +317,11 @@ fn fixed_count(c: *Checker, type: TypeId) -> int {
 
 fn names_any(c: *Checker, file: u32, node: u32) -> bool {
     f := c.files[file]
-    return f.nodes.kinds[node] == .name and f.tokens.ids[f.nodes.tokens[node]] == u32(NameId.any_type) and c.named[NameId.any_type].decl == 0
+    if f.nodes.kinds[node] != .name {
+        return false
+    }
+    id := f.tokens.ids[f.nodes.tokens[node]]
+    return plain_name(c.names, NameId(id)) == .any_type and c.named[id].decl == 0
 }
 
 fn is_optional_any(c: *Checker, type: TypeId) -> bool {

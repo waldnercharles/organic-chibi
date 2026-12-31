@@ -24,7 +24,7 @@ main(int argc, char **argv)
     Nodes o = parser_alloc_nodes(&arena, nt);
     Parser p;
     int c = parser_parse(&p, t, nt, o);
-    ParsedFile f = { "a", src, t, o, c, p.top_count, true, !p.dollar_params, p.growable, p.temp };
+    ParsedFile f = { "a", src, t, o, c, p.top_count, true, !p.dollar_params, p.growable, p.names, false, false, p.imports, 0, 0, 0, NULL, 0 };
     Checker ch;
     check_init(&ch, &lx.names, &f, 1);
     check_package(&ch);

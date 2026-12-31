@@ -30,7 +30,7 @@ struct Program {
     header: CFile,
 }
 
-const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] file.chibi... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] file.chibi...\n       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n       chibi run file.chibi [arguments...]\n       chibi tokens file.chibi\n"
+const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] source... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] source...\n       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n       chibi run source [arguments...]\n       chibi tokens file.chibi\nA source is a .chibi file or a folder of them.\n"
 
 fn refuse_file(err: *Writer, path: [*]u8, msg: string) -> error {
     write(err, "chibi: ")
@@ -41,45 +41,18 @@ fn refuse_file(err: *Writer, path: [*]u8, msg: string) -> error {
     return error.reported
 }
 
-fn read_source(err: *Writer, arena: *Arena, path: [*]u8) -> ![]u8 {
-    fd := open(path, 0 | 0)
-    if fd < 0 {
-        return refuse_file(err, path, "cannot open")
+fn open_source(err: *Writer, arena: *Arena, path: [*]u8) -> ![]u8 {
+    src := read_source(arena, path) catch e => {
+        return refuse_file(err, path, read_failure(e))
     }
-    defer _ = close(fd)
-    end := lseek(fd, 0, 2)
-    if end < 0 or lseek(fd, 0, 0) != 0 {
-        return refuse_file(err, path, "cannot open")
-    }
-
-    len := bitcast(u64, end)
-    if len > u64(0x7FFFFFFF) - SOURCE_PADDING {
-        return refuse_file(err, path, "too large")
-    }
-
-    src := arena.alloc_undefined(u8, int(len) + SOURCE_PADDING).ptr
-    got: u64 = 0
-    while got < len {
-        n := read(fd, bitcast(?[*]u8, src + got), len - got)
-        if n <= 0 {
-            return refuse_file(err, path, "cannot read")
-        }
-        got += bitcast(u64, n)
-    }
-
-    src[len:SOURCE_PADDING] = 0
-    if len >= 2 and src[0] == '#' and src[1] == '!' {
-        line := memchr(src, '\n', len)
-        src[0:if line then u64(bitcast([*]u8, line) - src) else len] = ' '
-    }
-    return src[0:len]
+    return src
 }
 
 fn dump_tokens(out: *Writer, err: *Writer, path: [*]u8) -> !void {
     arena: Arena = undefined
     arena_init(&arena)
     defer arena.free()
-    src := try read_source(err, &arena, path)
+    src := try open_source(err, &arena, path)
 
     tokens := lexer_alloc_tokens(&arena, u64(src.len))
     lx: Lexer = undefined
@@ -90,6 +63,48 @@ fn dump_tokens(out: *Writer, err: *Writer, path: [*]u8) -> !void {
         return error.reported
     }
     write_tokens(out, src.ptr, tokens, ntok - 1)
+}
+
+fn text_of(word: [*]u8) -> string {
+    return word[0..strlen(word)]
+}
+
+fn is_folder(path: [*]u8) -> bool {
+    dir := opendir(path)
+    if !dir {
+        return false
+    }
+    _ = closedir(dir)
+    return true
+}
+
+fn copy_name(name: string) -> [*]u8 {
+    copy := bitcast([*]u8, malloc(u64(name.len) + 1)!!)
+    copy[0:name.len] = name[0..]
+    copy[name.len] = 0
+    return copy
+}
+
+fn name_program(err: *Writer, o: *Options) -> !void {
+    word := o.files[0]
+    name := last_part(without_slashes(text_of(word)))
+    if ends_with(name, SOURCE_ENDING) and name.len > SOURCE_ENDING.len {
+        o.named = copy_name(name[0..name.len - SOURCE_ENDING.len])
+    } else if is_folder(word) {
+        path := realpath(word, nil)!!
+        o.named = copy_name(last_part(text_of(path)))
+        free(path)
+    }
+
+    output := o.named
+    if !output or output[0] == 0 {
+        write(err, "chibi: name the program with -o\n")
+        return error.reported
+    }
+    if is_folder(output) {
+        return refuse_file(err, output, "a folder has this name, so name the program with -o")
+    }
+    o.output = output
 }
 
 fn parse_options(err: *Writer, argc: i32, argv: [*][*]u8, command: Command) -> !Options {
@@ -138,21 +153,10 @@ fn parse_options(err: *Writer, argc: i32, argv: [*][*]u8, command: Command) -> !
         write(err, USAGE)
         return error.reported
     }
-    if command != .build or o.output {
-        return o
+    defer catch free(o.named)
+    if command == .build and !o.output {
+        try name_program(err, &o)
     }
-
-    slash := strrchr(o.files[0], '/')
-    base := if slash then slash + 1 else o.files[0]
-    n := strlen(base)
-    if n <= 6 or strcmp(base + (n - 6), ".chibi") != 0 {
-        write(err, "chibi: name the program with -o\n")
-        return error.reported
-    }
-    o.named = bitcast([*]u8, malloc(n - 5)!!)
-    o.named[0:n - 6] = base[0:n - 6]
-    o.named[n - 6] = '\0'
-    o.output = o.named
     return o
 }
 
@@ -167,7 +171,50 @@ fn set_target(err: *Writer, c: *Checker, text: [*]u8) -> !void {
     return error.reported
 }
 
-fn parse_program(err: *Writer, p: *Program, paths: [*][*]u8, srcs: [][]u8) -> !void {
+fn code_rank(f: *ParsedFile) -> int {
+    kinds := f.nodes.kinds
+    rank := 0
+    first: u32 = 0
+    for end in f.nodes.top_ends[0..f.top_count] {
+        root := end - 1
+        from := first
+        first = end
+        if decl_kinds[kinds[root]] != DECL_NONE {
+            continue
+        }
+        if kinds[from] == .comptime_start and kinds[root] == .expr_stmt {
+            for kind in kinds[from..root] {
+                rank = if kind in .{.block, .quote} then 1 else rank
+            }
+        } else if is_statement(kinds, from, root) {
+            return 2
+        }
+    }
+    return rank
+}
+
+fn choose_entry(files: []ParsedFile) {
+    if files.len == 1 {
+        files[0].entry = true
+        return
+    }
+
+    entry := 0
+    most := 0
+    for &f, i in files {
+        rank := code_rank(f)
+        if rank > most {
+            most = rank
+            entry = i
+        }
+        if rank == 2 {
+            break
+        }
+    }
+    files[entry].entry = most != 0
+}
+
+fn parse_program(err: *Writer, p: *Program, paths: []string, srcs: [][]u8) -> !void {
     total: u64 = 0
     for src in srcs {
         total += u64(src.len)
@@ -178,7 +225,7 @@ fn parse_program(err: *Writer, p: *Program, paths: [*][*]u8, srcs: [][]u8) -> !v
         tokens := lexer_alloc_tokens(&p.arena, u64(src.len))
         ntokens := lexer_tokenize(&p.lx, src.ptr, tokens)
         if ntokens == 0 {
-            write_lexer_error(err, &p.lx, paths[i], src.ptr)
+            write_lexer_error(err, &p.lx, paths[i].ptr, src.ptr)
             return error.reported
         }
 
@@ -186,22 +233,13 @@ fn parse_program(err: *Writer, p: *Program, paths: [*][*]u8, srcs: [][]u8) -> !v
         parser: Parser = undefined
         count := parser_parse(&parser, tokens, ntokens, nodes)
         if count < 0 {
-            write_parser_error(err, &parser, paths[i], src.ptr)
+            write_parser_error(err, &parser, paths[i].ptr, src.ptr)
             return error.reported
         }
-        p.files[i] = ParsedFile.{
-            .path = paths[i],
-            .src = src.ptr,
-            .tokens = tokens,
-            .nodes = nodes,
-            .count = bitcast(u32, count),
-            .top_count = bitcast(u32, parser.top_count),
-            .entry = i == 0,
-            .plain_signatures = !parser.dollar_params,
-            .growable = parser.growable,
-            .temp = parser.temp,
-        }
+        p.files[i] = ParsedFile.{ .path = paths[i].ptr, .src = src.ptr, .tokens = tokens, .nodes = nodes }
+        take_parsed(&p.files[i], &parser)
     }
+    choose_entry(p.files[0:srcs.len])
 
     check_init(&p.c, &p.lx.names, p.files, u32(srcs.len))
     p.checked = true
@@ -210,13 +248,24 @@ fn parse_program(err: *Writer, p: *Program, paths: [*][*]u8, srcs: [][]u8) -> !v
     }
 }
 
-fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> !void {
-    srcs := p.arena.alloc_undefined([]u8, int(n))
-    for i in 0..n {
-        srcs[i] = try read_source(err, &p.arena, paths[i])
+fn check_program(err: *Writer, p: *Program, words: [][*]u8) -> !void {
+    paths: [..]string
+    defer paths.free()
+    for word in words {
+        n := paths.len
+        path := text_of(word)
+        if ends_with(path, SOURCE_ENDING) or !list_sources(&p.arena, path, &paths) {
+            paths.push(path)
+        } else if paths.len == n {
+            return refuse_file(err, word, "the folder holds no `.chibi` files")
+        }
+    }
+    srcs := p.arena.alloc_undefined([]u8, paths.len)
+    for path, i in paths {
+        srcs[i] = try open_source(err, &p.arena, path.ptr)
     }
 
-    try parse_program(err, p, paths, srcs[0:n])
+    try parse_program(err, p, paths, srcs)
     p.c.release_fast = p.release_fast
     p.c.check_imports = p.layouts
     p.c.makes_c = p.makes_c
@@ -243,9 +292,13 @@ fn main_of(err: *Writer, p: *Program) -> !u32 {
         write_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
         return error.reported
     }
-    write(err, "chibi: the program has no code at the top level of ")
-    write_cstring(err, p.files[0].path)
-    write(err, " and no `export fn main`\n")
+    if p.files[0].entry {
+        write(err, "chibi: the program has no code at the top level of ")
+        write_cstring(err, p.files[0].path)
+        write(err, " and no `export fn main`\n")
+    } else {
+        write(err, "chibi: no file of the program has code at its top level, and none has an `export fn main`\n")
+    }
     return error.reported
 }
 
@@ -351,7 +404,7 @@ fn sort_asked(p: *Program, o: *Options) -> bool {
     n: u32 = 0
     for names in bool.[false, true] {
         for i in 0..o.nfiles {
-            word: string = o.files[i][0..strlen(o.files[i])]
+            word := text_of(o.files[i])
             header := names_header(word)
             headers = headers or header
             if (header or word.len != 0 and word[word.len - 1] == '/') != names {
@@ -375,7 +428,7 @@ fn read_headers(err: *Writer, p: *Program, o: *Options) -> !void {
     }
 
     empty := p.arena.alloc(u8, SOURCE_PADDING)
-    try parse_program(err, p, o.files, []u8.[empty[0..0]])
+    try parse_program(err, p, .[text_of(o.files[0])], []u8.[empty[0..0]])
     try read_c_headers(err, &p.c, &p.header)
 }
 
@@ -409,7 +462,7 @@ fn write_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, command:
         return write_output(out, err, &p, &o)
     }
 
-    try check_program(err, &p, o.files, o.nfiles)
+    try check_program(err, &p, o.files[0:o.nfiles])
     unsupported := c_source_unsupported(&p.c)
     if unsupported {
         write(err, "chibi: ")
@@ -601,7 +654,7 @@ fn run_program(err: *Writer, argc: i32, argv: [*][*]u8, ends: bool) -> !i32 {
     p.layouts = false
     p.makes_c = false
     defer free_program(&p)
-    try check_program(err, &p, argv + 2, 1)
+    try check_program(err, &p, argv[2:1])
     main := try main_of(err, &p)
 
     n := Native.{}

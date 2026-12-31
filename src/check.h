@@ -20,8 +20,73 @@ typedef struct
     bool entry;
     bool plain_signatures;
     bool growable;
-    u8 temp;
+    u8 names;
+    bool broken;
+    bool own;
+    u32 imports;
+    u32 package;
+    u32 first_import;
+    u32 nimports;
+    const u32 *quote_ends;
+    int64_t quote_ends_len;
 } ParsedFile;
+
+typedef struct
+{
+    u32 name;
+    u32 path;
+    const char *folder;
+    int64_t folder_len;
+    const char *place;
+    int64_t place_len;
+    u32 first;
+    u32 count;
+    u32 named;
+    u32 first_block;
+    u32 nblocks;
+    u32 context;
+    u32 field;
+    bool temp;
+    u64 declares[NFIXED_NAMES / 64 + 1];
+} Package;
+
+typedef struct
+{
+    u32 name;
+    u32 package;
+    u32 file;
+    u32 token;
+    u32 inside;
+    u32 hidden_from;
+    u32 hidden_to;
+    u32 std;
+    bool public;
+} Import;
+
+typedef struct
+{
+    u32 file;
+    u32 token;
+    u32 type;
+    u32 written;
+    u32 decl;
+    u32 placing;
+    u32 name;
+} Dotted;
+
+typedef struct
+{
+    u32 name;
+    u32 next;
+} MethodSet;
+
+typedef struct
+{
+    u32 type;
+    u32 file;
+    u32 token;
+    u16 not_c;
+} AskedOfC;
 
 typedef enum
 {
@@ -586,7 +651,6 @@ typedef struct
     u32 name;
     u32 decl;
     u32 node;
-    u32 field;
     u32 first_const;
     u32 nconsts;
 } ContextStart;
@@ -959,6 +1023,7 @@ typedef struct
     GROWABLE(u8) marks;
     GROWABLE(NameHole) holes;
     bool parses;
+    bool parts;
 } GeneratedNames;
 
 typedef struct
@@ -1197,6 +1262,17 @@ typedef struct
     u32 any_type;
     GROWABLE(u32) given;
     GROWABLE(uint64_t) passed;
+    GROWABLE(Package) packages;
+    GROWABLE(Import) imported;
+    GROWABLE(u32) name_map;
+    Dotted dotted;
+    GROWABLE(MethodSet) method_sets;
+    GROWABLE(u32) first_sets;
+    u32 split_context;
+    u32 temp_name;
+    u32 reader;
+    GROWABLE(AskedOfC) asked_of_c;
+    GROWABLE(u64) dead_imports;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

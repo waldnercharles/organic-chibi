@@ -44,7 +44,7 @@ parse_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n
         assert(count >= 0);
         files[i] = (ParsedFile){
             i == 0 ? "a" : "b", src,       tokens, nodes, (u32)count,
-            (u32)p.top_count,   i == entry, !p.dollar_params, p.growable, p.temp
+            (u32)p.top_count,   i == entry, !p.dollar_params, p.growable, p.names, false, false, p.imports, 0, 0, 0, NULL, 0
         };
     }
 
@@ -1393,7 +1393,6 @@ static const Case ERRORS[] = {
     { "import \"std/bits\"\n"
       "import \"std/fmt\"\n"
       "import \"std/bitsy\"\n"
-      "import \"geo/shapes\"\n"
       "import \"std/bits\"\n"
       "import \"std/mem\"\n"
       "fn mem() {}\n"
@@ -1413,18 +1412,17 @@ static const Case ERRORS[] = {
       "}\n",
       "a:2:8: no built-in package has the path \"std/fmt\"\n"
       "a:3:8: no built-in package has the path \"std/bitsy\"\n"
-      "a:4:8: the checker doesn't support this yet\n"
-      "a:5:8: this package is already imported at 1:8\n"
-      "a:6:8: `mem` is already declared at a:7:4\n"
-      "a:9:10: `trailing_zeros` is in the package `bits`; write `bits.trailing_zeros` after `import \"std/bits\"`\n"
-      "a:10:15: `unaligned_load` is in the package `mem`; write `mem.unaligned_load` after `import \"std/mem\"`\n"
-      "a:11:15: the package `bits` has no member `nothing`\n"
-      "a:12:10: `bits` is a package, so it can't be used here\n"
-      "a:13:15: `count_ones` is a function, so it can't be used here\n"
-      "a:14:10: unknown name `simd`\n"
-      "a:15:10: `lookup` is in the package `simd`; write `simd.lookup` after `import \"std/simd\"`\n"
-      "a:16:10: `leading_zeros` is a function, so it can't be used here\n"
-      "a:20:17: `int` has no member `count_ones`\n"
+      "a:4:8: this package is already imported at 1:8\n"
+      "a:5:8: `mem` is already declared at a:6:4\n"
+      "a:8:10: `trailing_zeros` is in the package `bits`; write `bits.trailing_zeros` after `import \"std/bits\"`\n"
+      "a:9:15: `unaligned_load` is in the package `mem`; write `mem.unaligned_load` after `import \"std/mem\"`\n"
+      "a:10:15: the package `bits` has no member `nothing`\n"
+      "a:11:10: `bits` is a package, so it can't be used here\n"
+      "a:12:15: `count_ones` is a function, so it can't be used here\n"
+      "a:13:10: unknown name `simd`\n"
+      "a:14:10: `lookup` is in the package `simd`; write `simd.lookup` after `import \"std/simd\"`\n"
+      "a:15:10: `leading_zeros` is a function, so it can't be used here\n"
+      "a:19:17: `int` has no member `count_ones`\n"
       "fn mem() -> void\n"
       "fn f(x: u64) -> int\n"
       "fn g(bits: int) -> int\n" },
@@ -1637,7 +1635,7 @@ static const Case ERRORS[] = {
       "union G { a }\n" },
     { "x := 5\nif x {}\nconst F := 1.5\nstruct S { a: geo.Point, union { i: "
       "int } }\nfn h(x) {}\n",
-      "a:2:1: only the file you run may contain code\n"
+      "a:2:1: a program of several files starts with the one that has code at its top level; code that a macro places doesn't count\n"
       "a:4:15: unknown name `geo`\n"
       "a:5:6: `x` needs a type, as in `x: int`\n"
       "x: int = 5\n"
@@ -6124,7 +6122,7 @@ static const Case ERRORS[] = {
       "a:5:8: the checker doesn't support this yet\n"
       "a:6:15: the checker doesn't support this yet\n"
       "a:9:71: unknown name `typo`\n"
-      "a:12:12: the checker doesn't support this yet\n"
+      "a:12:12: an import belongs at the top level of a file, where it holds for the whole file\n"
       "fn a(n: int) -> int\n"
       "fn b(n: u32) -> int\n" },
     { "fn a(n: int) -> int {\n"
@@ -8907,6 +8905,7 @@ static const Case ERRORS[] = {
       "    third = nil\n"
       "    fourth: ?int = score\n"
       "    fourth = nil\n"
+      "    copy = MORE.at.open\n"
       "}\n"
       "fn names(score: ?int, h: *Holder) {\n"
       "    if score == nil { return }\n"
@@ -8915,21 +8914,28 @@ static const Case ERRORS[] = {
       "    plain := 5\n"
       "    plain = nil\n"
       "    { score := 4; copy = nil }\n"
-      "}\n",
+      "}\n"
+      "struct At { open: ?int }\n"
+      "struct More { at: At }\n"
+      "const MORE := More.{ .at = .{ nil } }\n",
       "a:7:12: `copy` is never nil, because the value it got at 6:5 was already checked; declare it there as `copy: ?int` to let it be nil\n"
       "a:8:12: `copy` is never nil, because the value it got at 6:5 was already checked; declare it there as `copy: ?int` to let it be nil\n"
       "a:9:12: `copy` is never nil, because the value it got at 6:5 was already checked; declare it there as `copy: ?int` to let it be nil\n"
       "a:12:13: `other` is never nil, because the value it got at 11:5 was already checked; declare it there as `other: ?P` to let it be nil\n"
       "a:14:13: `third` is never nil, because the value it got at 13:5 was already checked; declare it there as `third: ?*int` to let it be nil\n"
-      "a:21:14: `int` is never nil\n"
-      "a:23:13: `int` is never nil\n"
-      "a:24:7: `score` is already a local at 18:10\n"
-      "a:24:26: `copy` is never nil, because the value it got at 20:5 was already checked; declare it there as `copy: ?int` to let it be nil\n"
+      "a:17:20: `copy` is never nil, because the value it got at 6:5 was already checked; declare it there as `copy: ?int` to let it be nil\n"
+      "a:22:14: `int` is never nil\n"
+      "a:24:13: `int` is never nil\n"
+      "a:25:7: `score` is already a local at 19:10\n"
+      "a:25:26: `copy` is never nil, because the value it got at 21:5 was already checked; declare it there as `copy: ?int` to let it be nil\n"
       "struct P { x: int }\n"
       "struct Holder { copy: int }\n"
       "fn mk() -> ?int\n"
       "fn copies(score: ?int, q: ?P, w: ?*int, open: ?int) -> void\n"
-      "fn names(score: ?int, h: *Holder) -> void\n" },
+      "fn names(score: ?int, h: *Holder) -> void\n"
+      "struct At { open: ?int }\n"
+      "struct More { at: At }\n"
+      "const MORE: More = .{ .{ nil } }\n" },
     { "struct P { x: int }\n"
       "enum Color { red, green }\n"
       "enum Fruit { apple, green }\n"
@@ -25708,8 +25714,12 @@ TEST_CASE(entry_file)
         texts,
         2,
         0,
-        "b:2:1: only the file you run may contain code\n"
-        "n: int\nconst A = 1\nlocal: int\nstruct Player { hp: int }\nscore: int = 5\n"
+        "b:2:1: the program starts in `a`, so this file can't have code at its top level\n"
+        "n: int\n"
+        "const A = 1\n"
+        "local: int\n"
+        "struct Player { hp: int }\n"
+        "score: int = 5\n"
         "export fn main(argc: i32, argv: [*]cstring) -> i32\n"
     ));
 
@@ -25964,7 +25974,7 @@ TEST_CASE(top_level_errors)
         "a:8:5: `args` is in the package `os`; write `os.args` after `import \"std/os\"`\n"
         "a:10:12: `int` and `i32` don't mix without a conversion\n"
         "a:12:8: `untyped string` and `i32` don't mix without a conversion\n"
-        "b:2:11: the program starts at the code in the file you run, so it can't declare `main`\n"
+        "b:2:11: the program starts with the code at the top level of `a`, so it can't declare `main`\n"
         "const K = ?\n"
         "fn uses() -> int\n"
         "local: int\n"
@@ -25981,7 +25991,7 @@ TEST_CASE(top_level_errors)
         library,
         2,
         0,
-        "b:2:25: `os.args` is set only when the program starts at the code in the file you run\n"
+        "b:2:25: `os.args` is set only when the program starts with code at its top level, not with `export fn main`\n"
         "fn f() -> void\n"
         "fn count() -> int\n"
     ));
@@ -38272,6 +38282,91 @@ TEST_CASE(unnamed_struct_bodies)
 {
     for (size_t i = 0; i < sizeof UNNAMED_STRUCT_BODIES / sizeof UNNAMED_STRUCT_BODIES[0]; i++) {
         REQUIRE(compiles_to(&UNNAMED_STRUCT_BODIES[i].src, 1, 1, true, UNNAMED_STRUCT_BODIES[i].want));
+    }
+    return true;
+}
+
+static const Case LATER_TYPES[] = {
+    { "export fn exp(x: E) {}\n"
+      "export fn back() -> E => .a\n"
+      "extern fn ext(x: E) -> E\n"
+      "export fn pack(x: P) {}\n"
+      "enum E: i3 { a = -4, b = 3 }\n"
+      "struct P: u5 { a: u2, b: u3 }\n"
+      "export fn again(x: E) {}\n"
+      "export fn packs(x: P) {}\n",
+      "a:1:15: C has no `E`, so an `export fn` can't pass or return it\n"
+      "a:2:18: C has no `E`, so an `export fn` can't pass or return it\n"
+      "a:3:15: C has no `E`, so an `extern fn` can't pass or return it\n"
+      "a:3:21: C has no `E`, so an `extern fn` can't pass or return it\n"
+      "a:4:16: C has no `P`, so an `export fn` can't pass or return it\n"
+      "a:7:17: C has no `E`, so an `export fn` can't pass or return it\n"
+      "a:8:17: C has no `P`, so an `export fn` can't pass or return it\n"
+      "export fn exp(x: E) -> void\n"
+      "export fn back() -> E\n"
+      "extern fn ext(x: E) -> E\n"
+      "export fn pack(x: P) -> void\n"
+      "enum E: i3 { a = -4, b = 3 }\n"
+      "struct P: u5 { a: u2, b: u3 }\n"
+      "export fn again(x: E) -> void\n"
+      "export fn packs(x: P) -> void\n" },
+    { "fn use(f: extern fn(x: L) -> int) {}\n"
+      "struct Holds { f: extern fn(x: L) -> L, p: *L }\n"
+      "enum L: i3 { a = -4, b = 3 }\n"
+      "extern fn takes(e: Kind, f: Flags) -> Kind\n"
+      "enum Kind { a, b }\n"
+      "struct Flags: u8 { on: bool, rest: u7 }\n",
+      "a:1:11: C has no `L`, so an `extern fn` can't pass or return it\n"
+      "a:2:19: C has no `L`, so an `extern fn` can't pass or return it\n"
+      "fn use(f: extern fn(L) -> int) -> void\n"
+      "struct Holds { f: extern fn(L) -> L, p: *L }\n"
+      "enum L: i3 { a = -4, b = 3 }\n"
+      "extern fn takes(e: Kind, f: Flags) -> Kind\n"
+      "enum Kind: u8 { a = 0, b = 1 }\n"
+      "struct Flags: u8 { on: bool, rest: u7 }\n" },
+    { "struct Cb: u64 { bits: u64 }\n"
+      "struct Node { next: *Node, run: extern fn(n: *Node, c: Cb, k: Kind) -> Kind }\n"
+      "enum Kind { a = SIZE, b }\n"
+      "const SIZE := sizeof(Node)\n"
+      "export fn go(n: *Node) -> Kind => n.run(n, .{ 1 }, .b)\n",
+      "struct Cb: u64 { bits: u64 }\n"
+      "struct Node { next: *Node, run: extern fn(*Node, Cb, Kind) -> Kind }\n"
+      "enum Kind: u8 { a = 16, b = 17 }\n"
+      "const SIZE = 16\n"
+      "export fn go(n: *Node) -> Kind\n" },
+    { "const RAW := Bytes.{ buffer[0..3] }\n"
+      "const P := bitcast(*Named, &RAW)\n"
+      "const TEXT := P.text\n"
+      "fn f() -> int => P.text.len\n"
+      "struct Bytes { bytes: []u8 }\n"
+      "struct Named { text: string }\n"
+      "buffer: [4]u8\n",
+      "a:3:17: a constant `string` can't point into the variable `buffer`, because its text is fixed; use a `[]u8`\n"
+      "a:4:20: a constant `string` can't point into the variable `buffer`, because its text is fixed; use a `[]u8`\n"
+      "const RAW: Bytes = .{ &buffer[0:3] }\n"
+      "const P: *Named = data+0\n"
+      "const TEXT = ?\n"
+      "fn f() -> int\n"
+      "struct Bytes { bytes: []u8 }\n"
+      "struct Named { text: string }\n"
+      "buffer: [4]u8\n" },
+    { "const RAW := Bytes.{ .bytes = .[ 1, 2 ] }\n"
+      "const P := bitcast(*Named, &RAW)\n"
+      "const N := P.other.len\n"
+      "$assert(N == 2)\n"
+      "struct Bytes { bytes: []u8 }\n"
+      "struct Named { other: []u8 }\n",
+      "const RAW: Bytes = .{ \"\\u0001\\u0002\" }\n"
+      "const P: *Named = data+8\n"
+      "const N: int = 2\n"
+      "struct Bytes { bytes: []u8 }\n"
+      "struct Named { other: []u8 }\n" },
+};
+
+TEST_CASE(later_types)
+{
+    for (size_t i = 0; i < sizeof LATER_TYPES / sizeof LATER_TYPES[0]; i++) {
+        REQUIRE(checks_to(&LATER_TYPES[i].src, 1, 1, LATER_TYPES[i].want));
     }
     return true;
 }
@@ -51531,6 +51626,35 @@ static const Case CONTEXT_STARTS[] = {
       "fn place() -> *Arena\n"
       "struct Context { struct { allocator: *Allocator = data+8 }, struct { temp: *Arena = &mine } }\n"
       "const context.start: Context = .{ .{ data+8 }, .{ &mine } }\n" },
+    { "extern \"malloc\" fn c_alloc(n: u64) -> ?[*]u8\n"
+      "struct Own { allocator: Allocator, n: int }\n"
+      "fn run_own(a: *Allocator, old: ?[*]u8, had: u64, want: u64) -> ?[*]u8 {\n"
+      "    own := bitcast(*Own, a)\n"
+      "    own.n += 1\n"
+      "    return if want == 0 then nil else c_alloc(want)\n"
+      "}\n"
+      "own := Own.{ .{ run_own }, 0 }\n"
+      "context { allocator = &own.allocator }\n"
+      "fn count() -> int {\n"
+      "    xs: [..]int\n"
+      "    xs.push(1)\n"
+      "    xs.push(2)\n"
+      "    return xs.len\n"
+      "}\n"
+      "const N := $count()\n"
+      "fn scratch() -> int {\n"
+      "    p := context.temp.alloc(int, 4)\n"
+      "    return p.len\n"
+      "}\n",
+      "extern \"malloc\" fn c_alloc(n: u64) -> ?[*]u8\n"
+      "struct Own { allocator: Allocator, n: int }\n"
+      "fn run_own(a: *Allocator, old: ?[*]u8, had: u64, want: u64) -> ?[*]u8\n"
+      "own: Own = .{ .{ run_own }, 0 }\n"
+      "fn count() -> int\n"
+      "const N: int = 2\n"
+      "fn scratch() -> int\n"
+      "struct Context { struct { allocator: *Allocator = &own }, struct { temp: *Arena = &temp.main_arena } }\n"
+      "const context.start: Context = .{ .{ &own }, .{ &temp.main_arena } }\n" },
 };
 
 TEST_CASE(context_starts)
@@ -59816,7 +59940,7 @@ static const Case QUOTES[] = {
       "}\n"
       "fn f() {}\n"
       "$statements()\n",
-      "a:3:9: only the file you run may contain code\n"
+      "a:3:9: a program of several files starts with the one that has code at its top level; code that a macro places doesn't count\n"
       "fn statements() -> code\n"
       "fn f() -> void\n"
       "const K = 1\n" },
@@ -60846,6 +60970,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(named_argument_bodies);
     RUN_TEST_CASE(unnamed_structs);
     RUN_TEST_CASE(unnamed_struct_bodies);
+    RUN_TEST_CASE(later_types);
     RUN_TEST_CASE(sorts);
     RUN_TEST_CASE(stored_types);
     RUN_TEST_CASE(any_values);

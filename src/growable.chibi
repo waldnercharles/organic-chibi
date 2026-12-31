@@ -519,6 +519,7 @@ fn hide_package(tokens: Tokens, ntokens: u32, name: NameId) {
         .nodes = nodes,
         .count = u32(count),
         .top_count = u32(p.top_count),
+        .own = true,
     }, 0)
     c.imports[file * NPACKAGES:NPACKAGES] = 0
     hide_shared_names(tokens, u32(ntokens))

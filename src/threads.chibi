@@ -104,7 +104,7 @@ struct CallerGraph {
 fn temp_use(c: *Checker) -> u8 {
     use := if c.named_temp then NAMES_TEMP else 0
     for &f in c.files {
-        use |= f.temp
+        use |= f.names & (MAKES_NAMES | NAMES_TEMP)
     }
     return use
 }
@@ -115,11 +115,12 @@ fn temp_use(c: *Checker) -> u8 {
     }
     _ = declare_own_file(c, TEMP_PATH, TEMP_PREFIX, TEMP_SOURCE[0..])
     c.temp_block = c.context_blocks[c.context_blocks.len - 1]
+    c.temp_name = .temp
 }
 
-fn replaces_temp(c: *Checker) -> bool {
-    for decl in c.context_blocks {
-        if decl != c.temp_block and find_member(c, decl, .temp) != NO_SLOT {
+fn shares_temp(c: *Checker) -> bool {
+    for f in c.files {
+        if f.package != 0 and f.names & NAMES_TEMP != 0 and !c.packages[f.package].temp {
             return true
         }
     }
@@ -131,7 +132,7 @@ fn context_field(c: *Checker, name: NameId) -> u32 {
 }
 
 fn find_apart(c: *Checker, g: *CallerGraph) -> bool {
-    g.temp = if c.temp_block != 0 and temp_use(c) & NAMES_TEMP != 0 then context_field(c, .temp) else NO_SLOT
+    g.temp = if c.temp_block != 0 and temp_use(c) & NAMES_TEMP != 0 then context_field(c, c.temp_name) else NO_SLOT
     g.allocator = NO_SLOT
     for start in c.context_starts {
         if start.name == .allocator {

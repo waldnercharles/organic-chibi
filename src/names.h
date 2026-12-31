@@ -33,6 +33,7 @@ typedef struct
     u32 count;
     u32 cap;
     Arena *arena;
+    u32 first_scoped;
 } Names;
 
 void names_init(Names *t, Arena *arena, u32 expected);

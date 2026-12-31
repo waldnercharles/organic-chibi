@@ -5,6 +5,7 @@ enum NodeFlag: u8 {
     shows_name,
     takes_place,
     marked_item,
+    scoped,
 }
 
 enum NodeColumn: u8 {
@@ -243,6 +244,7 @@ fn node_flag_table(flag: NodeFlag) -> [NodeKind]bool {
             .shows_name => flags[k] = row.shows_name
             .takes_place => flags[k] = row.takes_place
             .marked_item => flags[k] = row.marked_item
+            .scoped => flags[k] = row.scoped
         }
     }
     return flags
@@ -254,6 +256,17 @@ fn node_label_table() -> [NodeKind]string {
         labels[NodeKind(u8(i + 1))] = row.label
     }
     return labels
+}
+
+fn scope_set_table() -> [2][16]u8 {
+    sets: [2][16]u8
+    for row, i in NODE_ROWS {
+        kind := i + 1
+        if row.scoped {
+            sets[kind >> 7][kind & 15] |= u8(1) << (kind >> 4 & 7)
+        }
+    }
+    return sets
 }
 
 fn node_column_table(column: NodeColumn) -> [NodeKind]u8 {
@@ -452,6 +465,8 @@ const node_labels := node_label_table()
 
 const takes_place := node_flag_table(.takes_place)
 const marked_item := node_flag_table(.marked_item)
+const in_scope := node_flag_table(.scoped)
+const scope_sets := scope_set_table()
 const decl_kinds := node_column_table(.decl)
 const operator_classes := node_column_table(.op_class)
 const binary_irs := binary_ir_table()

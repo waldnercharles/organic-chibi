@@ -345,7 +345,8 @@ fn write_helper(w: *Writer, h: CHelper) {
 }
 
 fn names_c(c: *Checker, file: u32, id: u32) -> bool {
-    return NameId(id) == .own_c or NameId(id) == .c and c.imports[file * NPACKAGES + C_PACKAGE] != 0 or c_import_named(c, file, id) != NO_COUNT
+    name := plain_name(c.names, NameId(id))
+    return name == .own_c or name == .c and c.imports[file * NPACKAGES + C_PACKAGE] != 0 or c_import_named(c, file, id) != NO_COUNT
 }
 
 @cold fn add_c_package(c: *Checker, file: u32, token: u32) {

@@ -216,7 +216,24 @@ struct ParsedFile {
     entry: bool,
     plain_signatures: bool,
     growable: bool,
-    temp: u8,
+    names: u8,
+    broken: bool,
+    own: bool,
+    imports: u32,
+    package: u32,
+    first_import: u32,
+    nimports: u32,
+    quote_ends: []u32,
+}
+
+fn take_parsed(f: *ParsedFile, p: *Parser) {
+    f.count = u32(p.count)
+    f.top_count = u32(p.top_count)
+    f.plain_signatures = !p.dollar_params
+    f.growable = p.growable
+    f.names = p.names
+    f.imports = p.imports
+    f.quote_ends = p.out.top_ends[p.end + 1 - p.kept:p.kept]
 }
 
 struct NameHole {
@@ -228,6 +245,7 @@ struct GeneratedNames {
     marks: [..]u8,
     holes: [..]NameHole,
     parses: bool,
+    parts: bool,
 }
 
 enum Cause: u32 {
@@ -816,6 +834,13 @@ struct StringSpan {
     length: u32,
 }
 
+struct AskedOfC {
+    type: TypeId,
+    file: u32,
+    token: u32,
+    not_c: DiagnosticKind,
+}
+
 struct FinishedItems {
     file: u32,
     marker: u32,
@@ -1006,6 +1031,17 @@ struct Checker {
     any_type: TypeId,
     given: [..]TypeId,
     passed: [..]Operand,
+    packages: [..]Package,
+    imported: [..]Import,
+    name_map: [..]u32,
+    dotted: Dotted,
+    method_sets: [..]MethodSet,
+    first_sets: [..]u32,
+    split_context: u32,
+    temp_name: NameId,
+    reader: u32,
+    asked_of_c: [..]AskedOfC,
+    dead_imports: [..]u64,
 }
 
 struct LineBlock {
@@ -1630,7 +1666,7 @@ fn gives_value(c: *Checker, decl: u32) -> bool {
 }
 
 @noinline fn need_own_result(c: *Checker, decl: u32, file: u32, token: u32) -> void {
-    if !is_fallback_fn(c.decls[decl].name) {
+    if !is_fallback_decl(c, decl) {
         need_result(c, decl, file, token)
     }
 }
@@ -2954,11 +2990,16 @@ fn local_named(c: *Checker, name: u32) -> u32 {
     report(c, file, token, kind, from, u32(to))
     tokens := &c.files[file].tokens
     nodes := &c.files[file].nodes
-    assigned := token >= 3 and tokens.kinds[token - 1] == .eq and tokens.kinds[token - 2] == .ident and tokens.kinds[token - 3] != .period
+
+    at := token
+    while at >= 2 and tokens.kinds[at - 1] == .period and tokens.kinds[at - 2] == .ident {
+        at -= 2
+    }
+    assigned := at >= 3 and tokens.kinds[at - 1] == .eq and tokens.kinds[at - 2] == .ident and tokens.kinds[at - 3] != .period
     if !assigned or !in_body(c) or !(kind in .{.nil_mismatch, .maybe_nil}) {
         return
     }
-    slot := local_named(c, tokens.ids[token - 2])
+    slot := local_named(c, tokens.ids[at - 2])
     if slot == NO_SLOT or slot_file(c, slot) != file or slot_at(c, slot).type != to {
         return
     }
@@ -3005,6 +3046,10 @@ fn takes_reference(c: *Checker, f: *ParsedFile, kinds: [*]NodeKind, node: u32) -
         return false
     }
     name := NameId(f.tokens.ids[token])
+    if c.packages.len != 0 {
+        known := called_decl(c, name) != 0 or u32(name) < u32(c.first_sets.len) and c.first_sets[name] != 0
+        return !known or any_method_uses(c, name) != 0
+    }
     return called_decl(c, name) == 0 or method_uses(c, name) != 0
 }
 
@@ -6336,19 +6381,19 @@ fn growable_method(c: *Checker, name: NameId) -> NameId {
 
 fn own_decl(c: *Checker, name: NameId) -> u32 {
     decl := c.named[name].decl
-    return if is_fallback_fn(name) and !(decl != 0 and overloads(c, decl)) then 0 else decl
+    return if is_fallback_fn(plain_name(c.names, name)) and !(decl != 0 and overloads(c, decl)) then 0 else decl
 }
 
 fn called_decl(c: *Checker, name: NameId) -> u32 {
     decl := own_decl(c, name)
-    return if decl == 0 and name == .sort then sort_decl(c) else decl
+    return if decl == 0 and plain_name(c.names, name) == .sort then sort_decl(c) else decl
 }
 
 @cold fn method_expected(c: *Checker, k: u32, m: int, top: int) -> TypeId {
     r := c.receivers[k]
     method := growable_method(c, r.name)
     if method == .none {
-        return arg_expected(c, r.name, called_decl(c, r.name), m, top)
+        return arg_expected(c, plain_name(c.names, r.name), called_decl(c, r.name), m, top)
     }
 
     row := growable_row(c, place_type(c, r.value))
@@ -6495,8 +6540,8 @@ fn whole_type(c: *Checker, o: Operand) -> TypeId {
             type = place_type(c, below)
         } else if kind == .call_args and below.type == OPERAND_FN {
             type = param_type(c, c.decls[below.ref].type, top - m - 1)
-            if type == .none or is_fallback_fn(c.decls[below.ref].name) {
-                type = arg_expected(c, c.decls[below.ref].name, below.ref, m, top)
+            if type == .none or is_fallback_decl(c, below.ref) {
+                type = arg_expected(c, plain_name(c.names, c.decls[below.ref].name), below.ref, m, top)
             }
         } else if kind == .value and below.type == OPERAND_SOA {
             type = soa_row(c, c.soa_elems[below.ref].type)
@@ -6541,7 +6586,7 @@ fn literal_target(c: *Checker, m: int) -> TypeId {
 fn item_member(c: *Checker, type: TypeId, name: NameId, index: int) -> u32 {
     decl := c.types[type].arg0
     if name != .none {
-        return find_member(c, decl, name)
+        return find_member(c, decl, if decl == c.split_context then literal_field(c, c.body.file, name) else name)
     }
     return if index >= 0 and index < c.decls[decl].member_count then c.decls[decl].members + u32(index) else NO_SLOT
 }
@@ -8266,6 +8311,8 @@ fn take_members(c: *Checker, decl: u32, file: u32, start: int) {
 @noinline fn close_struct(c: *Checker, decl: u32, file: u32) {
     if decl == c.context {
         gather_context(c)
+    } else if c.split_context != 0 and is_part(c, decl) {
+        gather_part(c, decl)
     }
     take_members(c, decl, file, list_start(c, .struct_start))
     index_members(c, decl, c.decls[decl].members)
@@ -8941,7 +8988,9 @@ fn holds_128_bit(c: *Checker, type_in: TypeId, ints: bool = false) -> bool {
 }
 
 fn refuse_non_c(c: *Checker, file: u32, token: u32, type: TypeId, not_c: DiagnosticKind) {
-    if c.types[type].kind == TYPE_ERROR_UNION {
+    if c.types[type].kind in .{TYPE_ENUM, TYPE_PACKED} and scalar_type(c, type) == .none {
+        c.asked_of_c.push(AskedOfC.{ .type = type, .file = file, .token = token, .not_c = not_c })
+    } else if c.types[type].kind == TYPE_ERROR_UNION {
         report(c, file, token, .not_c_failure, .arg2 = u32(type))
     } else if is_slice(c, type) or is_array(c, type) or is_tuple(c, type) or check_is_flag_optional(c, type) or is_odd_int(c, scalar_type(c, type)) {
         report(c, file, token, not_c, .arg2 = u32(type))
@@ -10027,7 +10076,7 @@ fn match_pattern(c: *Checker, file: u32, end: u32, type: TypeId, base: u32) -> b
 fn takes_type(c: *Checker, file: u32, param: u32) -> bool {
     kinds := c.files[file].nodes.kinds
     type_end := param_type_end(kinds, param)
-    return type_end != NO_SLOT and kinds[type_end] == .name and node_name(c, file, type_end) == .type
+    return type_end != NO_SLOT and kinds[type_end] == .name and plain_name(c.names, node_name(c, file, type_end)) == .type
 }
 
 fn is_generic_type(c: *Checker, type: TypeId) -> bool {
@@ -11712,7 +11761,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
     if chosen == 0 or d[chosen].flags.overloaded and d[chosen].flags.incomplete {
         return .none
     }
-    if ref == 0 and (d[chosen].flags.overloaded or is_fallback_fn(d[chosen].name)) {
+    if ref == 0 and (d[chosen].flags.overloaded or is_fallback_decl(c, chosen)) {
         count, listed := written_args(c, m)
         ref = CALL_COUNTED | count | (if listed then CALL_LISTED else 0)
         c.stack[m].operand.ref = ref
@@ -12249,8 +12298,9 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
     d := &c.decls
     name := d[decl].name
     named := is_named_call(c.stack[first_arg - 2].operand)
-    if is_fallback_fn(name) and !named and c.named[name].decl == decl and falls_back(c, file, token, decl, first_arg, nargs, .receiver = false) {
-        return call_fallback(c, file, node, token, name, first_arg, nargs, .receiver = false)
+    fallback := plain_name(c.names, name)
+    if is_fallback_fn(fallback) and !named and c.named[name].decl == decl and falls_back(c, file, token, decl, first_arg, nargs, .receiver = false) {
+        return call_fallback(c, file, node, token, fallback, first_arg, nargs, .receiver = false)
     }
     if d[decl].flags.generic {
         return call_generic(c, file, node, token, decl, first_arg, nargs, .receiver = false)
@@ -12259,7 +12309,7 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
         return call_overloaded(c, file, node, token, decl, first_arg, nargs, .receiver = false)
     }
 
-    if is_fallback_fn(name) and return_type(c, d[decl].type) == .inferred {
+    if is_fallback_fn(fallback) and return_type(c, d[decl].type) == .inferred {
         need_result(c, decl, file, token)
     }
     fn_ := d[decl].type
@@ -12335,16 +12385,15 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
     }
 }
 
-@cold fn is_dot_call(c: *Checker, file: u32, token: u32) -> bool {
-    return token != 0 and c.files[file].tokens.kinds[token - 1] == .period and dot_call_follows(c, file, token) and called_decl(c, NameId(c.files[file].tokens.ids[token])) != 0
-}
-
-@cold fn refuses_dot_call(c: *Checker, file: u32, token: u32, holder: TypeId) -> bool {
-    if !is_dot_call(c, file, token) {
+@cold fn is_dot_call(c: *Checker, file: u32, token: u32, holder: TypeId) -> bool {
+    if token == 0 or c.files[file].tokens.kinds[token - 1] != .period or is_qualified(c, file, token) {
         return false
     }
+    return dot_call_follows(c, file, token, holder) and called_decl(c, called_member(c, file, token, holder)) != 0
+}
+
+@cold fn takes_receiver(c: *Checker, file: u32, token: u32, set: u32, holder: TypeId) -> bool {
     d := &c.decls
-    set := called_decl(c, NameId(c.files[file].tokens.ids[token]))
     slots := &c.body.code.slots
     nslots := slots.len
     receiver := c.stack.len
@@ -12359,11 +12408,15 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
     }
     pop_to(c, receiver)
     slots.resize(nslots)
-
-    if takes {
-        report(c, file, token, .field_or_fn, u32(holder))
-    }
     return takes
+}
+
+@cold fn refuses_dot_call(c: *Checker, file: u32, token: u32, holder: TypeId) -> bool {
+    if !is_dot_call(c, file, token, holder) or !takes_receiver(c, file, token, called_decl(c, called_member(c, file, token, holder)), holder) {
+        return false
+    }
+    report(c, file, token, .field_or_fn, u32(holder))
+    return true
 }
 
 @cold fn called_field(c: *Checker, callee: Operand) -> TypeId {
@@ -13185,7 +13238,7 @@ fn is_string(c: *Checker, o: Operand) -> bool {
     if is_value_type(r.value.type) and c.types[r.value.type].kind == TYPE_POINTER {
         c.stack[first_arg].operand = through_pointers(c, r.value, r.token)
     }
-    fits := decl == 0 or fallback_fits(c, file, r.token, r.name, first_arg, nargs, .receiver = true)
+    fits := decl == 0 or fallback_fits(c, file, r.token, plain_name(c.names, r.name), first_arg, nargs, .receiver = true)
     if !fits {
         c.stack[first_arg].operand = r.value
     }
@@ -13214,13 +13267,14 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
     }
 
     d := &c.decls
-    if is_fallback_fn(r.name) and method_falls_back(c, file, r, first_arg, nargs + 1) {
-        return call_fallback(c, file, node, r.token, r.name, first_arg, nargs + 1, .receiver = true)
+    method := plain_name(c.names, r.name)
+    if is_fallback_fn(method) and method_falls_back(c, file, r, first_arg, nargs + 1) {
+        return call_fallback(c, file, node, r.token, method, first_arg, nargs + 1, .receiver = true)
     }
-    method := r.name
+    called := r.name
     if method in NameId.free..=NameId.reset and is_value_type(type_of(c, r.value)) {
         own := own_method(c, final_pointee(c, type_of(c, r.value)), method)
-        declared := c.named[method].decl
+        declared := c.named[called].decl
         if own != .none and (declared == 0 or !takes_call(c, file, r.token, declared, first_arg, nargs + 1, .receiver = true)) {
             r.name = own
         }
@@ -13230,7 +13284,7 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
     if d[decl].flags.runtime and !c.release_fast {
         check_growable_call(c, file, node, r.name, first_arg, nargs + 1)
     }
-    if r.name != method and !check_allocation(c, file, node, method, first_arg, nargs + 1) {
+    if r.name != called and !check_allocation(c, file, node, method, first_arg, nargs + 1) {
         return poison
     }
     if d[decl].flags.overloaded {
@@ -13244,7 +13298,7 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
     }
     adjust_receiver(c, file, first_arg, d[decl].type)
     result := call_fn(c, file, node, r.token, decl, first_arg, nargs + 1)
-    return if r.name != method and method == .restore then check_restored(c, result) else result
+    return if r.name != called and method == .restore then check_restored(c, result) else result
 }
 
 @noinline fn call_builtin(c: *Checker, file: u32, node: u32, callee: Operand, first_arg: int, nargs: int) -> Operand {
@@ -13268,7 +13322,8 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
         } else if can_fail(c, callee) {
             refuse_failure(c, file, token, callee)
         } else {
-            report(c, file, token, if is_dot_call(c, file, token) then DiagnosticKind.field_called else DiagnosticKind.not_callable)
+            holder := if is_value_type(callee.type) then called_field(c, callee) else .none
+            report(c, file, token, if is_dot_call(c, file, token, holder) then DiagnosticKind.field_called else DiagnosticKind.not_callable)
         }
         return poison
     }
@@ -14691,7 +14746,8 @@ fn bits_container(c: *Checker, container: Operand, slot: u32) -> Operand {
 
 @cold fn refuse_target(c: *Checker, file: u32, token: u32, target: Operand) {
     tokens := &c.files[file].tokens
-    decl := if tokens.kinds[token] == .ident and (token == 0 or tokens.kinds[token - 1] != .period) then c.named[tokens.ids[token]].decl else 0
+    whole := token == 0 or tokens.kinds[token - 1] != .period or is_scoped(c.names, NameId(tokens.ids[token]))
+    decl := if tokens.kinds[token] == .ident and whole then c.named[tokens.ids[token]].decl else 0
     if decl != 0 and c.decls[decl].kind == DECL_CONST {
         report(c, file, token, .assign_constant, u32(c.decls[decl].name))
     } else {
@@ -15593,8 +15649,11 @@ fn slice_ptr(c: *Checker, o: Operand, type: TypeId) -> Operand {
     return emit_value(c, .index, many, first, ir_const(c, .i64, 0))
 }
 
-@cold fn find_called(c: *Checker, file: u32, token: u32) -> u32 {
-    id := c.files[file].tokens.ids[token]
+@cold fn find_called(c: *Checker, file: u32, token: u32, name: NameId) -> u32 {
+    if is_outside(c.names, name) {
+        return outside_decl(c, file, token, name)
+    }
+    id := u32(name)
     if !is_named(c, file, id) {
         search_gens(c, file, token, id)
     }
@@ -15604,17 +15663,17 @@ fn slice_ptr(c: *Checker, o: Operand, type: TypeId) -> Operand {
     return c.named[id].decl
 }
 
-fn dot_call_follows(c: *Checker, file: u32, token: u32) -> bool {
+fn dot_call_follows(c: *Checker, file: u32, token: u32, type: TypeId) -> bool {
     f := c.files[file]
     if f.tokens.kinds[token + 1] != .lparen or !in_body(c) {
         return false
     }
-    name := NameId(f.tokens.ids[token])
+    name := called_member(c, file, token, type)
     decl := c.named[name].decl
     if decl == 0 {
-        decl = find_called(c, file, token)
+        decl = find_called(c, file, token, name)
     }
-    return decl != 0 and overloads(c, decl) or is_fallback_fn(name)
+    return decl != 0 and overloads(c, decl) or is_fallback_fn(plain_name(c.names, name))
 }
 
 @cold fn refuse_member(c: *Checker, file: u32, token: u32, type: u32) -> Operand {
@@ -15623,15 +15682,31 @@ fn dot_call_follows(c: *Checker, file: u32, token: u32) -> bool {
     call := f.tokens.kinds[token + 1] == .lparen
     if is_failing_type(c, TypeId(type)) {
         report(c, file, token, .can_fail, type)
-    } else if is_soa(c, TypeId(type)) and find_member(c, c.types[soa_row(c, TypeId(type))].arg0, NameId(id)) != NO_SLOT {
+        return poison
+    }
+    if is_soa(c, TypeId(type)) and find_member(c, c.types[soa_row(c, TypeId(type))].arg0, NameId(id)) != NO_SLOT {
         report(c, file, token, .no_column, id, u32(soa_row(c, TypeId(type))))
-    } else if !call and is_opaque(c, TypeId(type)) {
+        return poison
+    }
+    if !call and is_opaque(c, TypeId(type)) {
         report(c, file, token, .no_members, u32(c_opaque_reason(c, c.types[type].arg0)), type)
-    } else if !call or !in_body(c) or c.named[id].decl != 0 {
-        called := is_fallback_fn(NameId(id)) or c.named[id].decl != 0 and overloads(c, c.named[id].decl) or has_own_method(c, TypeId(type), NameId(id))
+        return poison
+    }
+
+    if !call and c.split_context != 0 and type == u32(c.decls[c.split_context].type) and report_elsewhere(c, file, token) {
+        return poison
+    }
+
+    name := called_member(c, file, token, TypeId(type))
+    hidden := call and in_body(c) and is_outside(c.names, name) and c.named[name].decl == 0
+    if hidden {
+        return poison
+    }
+    if !call or !in_body(c) or c.named[name].decl != 0 {
+        called := is_fallback_fn(NameId(id)) or c.named[name].decl != 0 and overloads(c, c.named[name].decl) or has_own_method(c, TypeId(type), NameId(id))
         kind := if !called or call == in_body(c) then DiagnosticKind.no_member else if call then DiagnosticKind.fn_called else DiagnosticKind.member_uncalled
         report(c, file, token, kind, id, type)
-    } else if c.named[id].guarded == 0 {
+    } else if c.named[name].guarded == 0 and (c.packages.len == 0 or !report_third(c, file, token, TypeId(type))) {
         report_unknown(c, file, token, .no_member, id, id, type)
     }
     return poison
@@ -15651,9 +15726,9 @@ fn first_type(c: *Checker, decl: u32) -> TypeId {
     return if c.lists[list] != 0 then TypeId(c.lists[list + 1]) else .none
 }
 
-fn receiver_depth(c: *Checker, file: u32, token: u32) -> u32 {
+fn receiver_depth(c: *Checker, file: u32, token: u32, receiver: TypeId) -> u32 {
     d := &c.decls
-    decl := called_decl(c, NameId(c.files[file].tokens.ids[token]))
+    decl := called_decl(c, called_member(c, file, token, receiver))
     if decl == 0 {
         return 0
     }
@@ -15706,7 +15781,7 @@ fn receives_at(c: *Checker, by: Receives, decl: u32, type: TypeId) -> bool {
 
 @cold fn takes_optional(c: *Checker, file: u32, token: u32, type: TypeId) -> bool {
     d := &c.decls
-    set := called_decl(c, NameId(c.files[file].tokens.ids[token]))
+    set := called_decl(c, called_member(c, file, token, type))
     m := if d[set].flags.overloaded then d[set].value else set
     while m != 0 {
         by := receives(c, file, token, m)
@@ -15720,7 +15795,7 @@ fn receives_at(c: *Checker, by: Receives, decl: u32, type: TypeId) -> bool {
 
 @cold fn wants_optional(c: *Checker, file: u32, token: u32, o: Operand, type: TypeId) -> bool {
     d := &c.decls
-    set := called_decl(c, NameId(c.files[file].tokens.ids[token]))
+    set := called_decl(c, called_member(c, file, token, type))
     m := if d[set].flags.overloaded then d[set].value else set
     wants := false
     while m != 0 {
@@ -15766,9 +15841,9 @@ fn receives_at(c: *Checker, by: Receives, decl: u32, type: TypeId) -> bool {
 
     name := NameId(c.files[file].tokens.ids[token])
     depth: u32 = 0
-    if dot_call_follows(c, file, token) and !(is_growable(c, f) and name >= .push and name <= .free) {
+    if dot_call_follows(c, file, token, f) and !(is_growable(c, f) and name >= .push and name <= .free) {
         opens := (is_optional_pointer(c, f) or check_is_flag_optional(c, f)) and !wants_optional(c, file, token, o, f)
-        depth = if opens then 0 else receiver_depth(c, file, token)
+        depth = if opens then 0 else receiver_depth(c, file, token, f)
     } else if !(is_compound(c, f) or is_packed(c, f) or is_optional_pointer(c, f)) {
         return o
     }
@@ -15789,7 +15864,8 @@ fn add_receiver(c: *Checker, o: Operand, token: u32, name: NameId) -> Operand {
 }
 
 @cold fn dot_call(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
-    name := NameId(c.files[file].tokens.ids[token])
+    type := type_of(c, o)
+    name := called_member(c, file, token, type)
     decl := called_decl(c, name)
     if decl != 0 {
         need(c, decl, file, token)
@@ -15804,7 +15880,7 @@ fn add_receiver(c: *Checker, o: Operand, token: u32, name: NameId) -> Operand {
     } else if !unwraps and (o.type == OPERAND_ADDRESS or is_checked(c, o)) {
         r = optional_receiver(c, file, token, o)
     }
-    if is_place(r) and receiver_depth(c, file, token) == 0 {
+    if is_place(r) and receiver_depth(c, file, token, type) == 0 {
         note_unread(c, r)
     }
     return add_receiver(c, r, token, name)
@@ -15817,7 +15893,7 @@ fn add_receiver(c: *Checker, o: Operand, token: u32, name: NameId) -> Operand {
         return slice_ptr(c, o, type)
     }
     if name != .len {
-        if dot_call_follows(c, file, token) {
+        if dot_call_follows(c, file, token, type) {
             return dot_call(c, file, token, o)
         }
         if !is_place(o) {
@@ -15855,7 +15931,7 @@ fn drop_address(c: *Checker, v: u32) {
 fn array_field(c: *Checker, file: u32, token: u32, o: Operand, place: bool) -> Operand {
     type := place_type(c, o)
     name := NameId(c.files[file].tokens.ids[token])
-    if name != .len and dot_call_follows(c, file, token) {
+    if name != .len and dot_call_follows(c, file, token, type) {
         return dot_call(c, file, token, o)
     }
     parts := if name != .len then components_of(c, type, name) else Components.{}
@@ -15947,7 +16023,7 @@ fn field_mask(width: u32) -> u64 {
         member = find_member(c, decl, name)
     }
     if member == NO_SLOT {
-        if dot_call_follows(c, file, token) {
+        if dot_call_follows(c, file, token, type) {
             return dot_call(c, file, token, if o.type == OPERAND_BITS then read_bits(c, o) else o)
         }
         if at.container.type == OPERAND_ADDRESS {
@@ -16016,7 +16092,7 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
         many := soa_type(c, file, token, intern_type(c, TYPE_MANY, c.types[plain].arg0, 0))
         return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | check_emit(c, .bitcast, pointer_type(c, many), place_address(c, o), COLUMN_VIEW) }
     }
-    if !place and dot_call_follows(c, file, token) {
+    if !place and dot_call_follows(c, file, token, type) {
         return dot_call(c, file, token, o)
     }
     if o.type == OPERAND_ADDRESS {
@@ -16036,7 +16112,7 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
     name := NameId(c.files[file].tokens.ids[token])
     member := find_member(c, c.types[row].arg0, name)
     if member == NO_SLOT {
-        if dot_call_follows(c, file, token) {
+        if dot_call_follows(c, file, token, row) {
             return dot_call(c, file, token, soa_address(c, file, token, o.ref))
         }
         drop_soa_elem(c, x)
@@ -16094,13 +16170,28 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
         v := check_load_at(c, field, address)
         return if chained then copy_value(c, v) else v
     }
-    if member == NO_SLOT and dot_call_follows(c, file, token) {
+    if member == NO_SLOT and dot_call_follows(c, file, token, type) {
         return dot_call(c, file, token, o)
     }
     if o.type == OPERAND_ADDRESS {
         emit(c, .drop, .a = value_of(o))
     }
     return if member == NO_SLOT then refuse_member(c, file, token, u32(type)) else poison
+}
+
+@cold fn context_member(c: *Checker, file: u32, token: u32, o: Operand, place: bool, chained: bool) -> Operand {
+    path := context_path(c, file, NameId(c.files[file].tokens.ids[token]))
+    if path.part != .none {
+        return struct_field(c, file, token, part_place(c, o, path.part), place, chained)
+    }
+    member := if path.name != .none then find_member(c, c.context, path.name) else NO_SLOT
+    if member == NO_SLOT or !is_storable(c, c.members[member].type) {
+        return missing_member(c, file, token, o, place, chained, member)
+    }
+
+    field := c.members[member].type
+    address := check_emit(c, .field, pointer_type(c, field), place_address(c, o), field_layout(c, c.context, member))
+    return field_at(c, file, token, field, address, place, chained)
 }
 
 @cold fn missing_member(c: *Checker, file: u32, token: u32, o: Operand, place: bool, chained: bool, member: u32) -> Operand {
@@ -16125,14 +16216,14 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
     if member == NO_SLOT and is_memory_optional(c, type) {
         inside := read_place(c, o, token, .chained = true)
         if inside.ref == o.ref {
-            whole := dot_call_follows(c, file, token) and takes_optional(c, file, token, type)
+            whole := dot_call_follows(c, file, token, type) and takes_optional(c, file, token, type)
             inside = if whole then poison else late_value(c, file, token, o, .chained = true)
         }
         if inside.type != .none {
             return member_access(c, file, token, inside, place, chained)
         }
     }
-    if member == NO_SLOT and dot_call_follows(c, file, token) {
+    if member == NO_SLOT and dot_call_follows(c, file, token, type) {
         return dot_call(c, file, token, o)
     }
     if member == NO_SLOT and own_method(c, type, name) != .none and c.files[file].tokens.kinds[token + 1] == .lparen and in_body(c) {
@@ -16177,6 +16268,9 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
     decl := c.types[type].arg0
     member := find_member(c, decl, name)
     field := if member != NO_SLOT then c.members[member].type else .none
+    if decl == c.split_context {
+        return context_member(c, file, token, o, place, chained)
+    }
     if member == NO_SLOT or !is_storable(c, field) or c.decls[decl].kind == DECL_TAGGED {
         return missing_member(c, file, token, o, place, chained, member)
     }
@@ -16304,7 +16398,24 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
     }
 
     decl := c.types[o.type].arg0
+    if is_struct(c, o.type) and decl == c.split_context {
+        path := context_path(c, file, name)
+        if path.part != .none {
+            m := find_member(c, decl, path.part)
+            part := data_constant(c, file, token, c.members[m].type, u64(o.ref) + check_member_offset(c, decl, m))
+            return constant_member(c, file, token, part, chained)
+        }
+        name = path.name
+    }
     member := if is_struct(c, o.type) then find_member(c, decl, name) else NO_SLOT
+    if member == NO_SLOT and is_struct(c, o.type) and c.decls[decl].phase < PHASE_RESOLVED {
+        if in_progress(c, decl) {
+            report_cycle(c, decl)
+            return poison
+        }
+        need(c, decl, file, token)
+        return if c.decls[decl].phase >= PHASE_RESOLVED then constant_member(c, file, token, o, chained) else poison
+    }
     if member != NO_SLOT and is_tagged_union(c, o.type) {
         valued := c.members[member].type != .void
         if !valued or data_member(c, decl, u64(o.ref)) != member {
@@ -16340,7 +16451,7 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
     if name == .len {
         return Operand.{ .type = .i64, .ref = exact_int(&c.exacts, int(c.strings[o.ref].length)) }
     }
-    if name != .ptr and !dot_call_follows(c, file, token) {
+    if name != .ptr and !dot_call_follows(c, file, token, .string) {
         return refuse_member(c, file, token, u32(TypeId.string))
     }
     if name == .ptr and !in_body(c) {
@@ -16351,7 +16462,7 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
 }
 
 @cold fn flagged_member(c: *Checker, file: u32, token: u32, o: Operand, place: bool, chained: bool) -> Operand {
-    if dot_call_follows(c, file, token) {
+    if dot_call_follows(c, file, token, type_of(c, o)) {
         return dot_call(c, file, token, o)
     }
     v := member_value_of(c, file, token, o)
@@ -16418,7 +16529,7 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
     if is_packed(c, type) or is_value_type(o.type) and is_packed(c, o.type) or o.type == OPERAND_BITS and is_packed(c, c.bit_places[o.ref].field) {
         return packed_field(c, file, token, o, place, chained)
     }
-    if o.type == OPERAND_BITS and dot_call_follows(c, file, token) {
+    if o.type == OPERAND_BITS and dot_call_follows(c, file, token, c.bit_places[o.ref].field) {
         return dot_call(c, file, token, read_bits(c, o))
     }
     if o.type == OPERAND_BITS {
@@ -16433,7 +16544,7 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
 
     t := if is_place(o) then type else if is_value_type(o.type) then o.type else .none
     if is_scalar(c, t) {
-        if dot_call_follows(c, file, token) and (!is_optional_pointer(c, t) or !is_nonnil(o) and (takes_optional(c, file, token, t) or is_checked(c, o) and takes_optional(c, file, token, optional_type(c, t)))) {
+        if dot_call_follows(c, file, token, t) and (!is_optional_pointer(c, t) or !is_nonnil(o) and (takes_optional(c, file, token, t) or is_checked(c, o) and takes_optional(c, file, token, optional_type(c, t)))) {
             return dot_call(c, file, token, o)
         }
         if o.type == OPERAND_ADDRESS {
@@ -16625,7 +16736,7 @@ fn ends_item(c: *Checker, brace: u32) -> bool {
                     return named_failed(c, m, name)
                 }
                 method := callee.type == OPERAND_METHOD
-                if (is_math(called_name(c, callee)) or is_lane_choice(callee)) and has_failed_arg(c, m + 1, min(top, m + 3)) {
+                if (is_math(plain_name(c.names, called_name(c, callee))) or is_lane_choice(callee)) and has_failed_arg(c, m + 1, min(top, m + 3)) {
                     return true
                 }
                 if callee.type != OPERAND_FN and !method {
@@ -17326,7 +17437,7 @@ fn named_place(c: *Checker, file: u32, token: u32, decl: u32) -> u32 {
         return NO_SLOT
     }
 
-    member := find_member(c, decl, NameId(c.files[file].tokens.ids[token]))
+    member := find_member(c, decl, plain_name(c.names, NameId(c.files[file].tokens.ids[token])))
     place := member - c.decls[decl].members
     return if member != NO_SLOT and place < c.decls[decl].member_count then place else NO_SLOT
 }
@@ -17375,6 +17486,11 @@ fn literal_fields(c: *Checker, file: u32, m: int, type: TypeId, token: u32, item
     given: u32 = 0
     named: u32 = 0
     ok := type != .none
+    split := ok and decl == c.split_context
+    if split and c.files[file].package != 0 {
+        report(c, file, token, .context_literal)
+        return false
+    }
     k := m + 1
     while ok and k < c.stack.len {
         given += 1
@@ -17385,6 +17501,10 @@ fn literal_fields(c: *Checker, file: u32, m: int, type: TypeId, token: u32, item
         named += 1
         name := NameId(c.stack[k].operand.ref)
         name_token := c.stack[k].token
+        if split {
+            name = literal_field(c, file, name)
+            c.stack[k].operand.ref = u32(name)
+        }
         if find_member(c, decl, name) == NO_SLOT {
             report(c, file, name_token, .no_member, u32(name), u32(type))
             ok = false
@@ -21816,7 +21936,8 @@ fn follows_poison(c: *Checker, first: int) -> bool {
     m := if list then list_start(c, list_starts[kind]) else c.stack.len - int(node_arity[kind])
     if !follows_poison(c, m) {
         to_range := kind in .{.range, .range_inclusive} and f.nodes.kinds[node + 1] == .for_ref
-        report(c, file, f.nodes.tokens[node + u32(to_range)], if to_range then DiagnosticKind.ref_range else .unsupported, if to_range then f.tokens.ids[f.nodes.tokens[node + 1]] else 0)
+        refused: DiagnosticKind = if kind in .{.import, .import_decl} then .import_inside else .unsupported
+        report(c, file, f.nodes.tokens[node + u32(to_range)], if to_range then DiagnosticKind.ref_range else refused, if to_range then f.tokens.ids[f.nodes.tokens[node + 1]] else 0)
     }
 
     if list {
@@ -22262,7 +22383,11 @@ fn note_uses(c: *Checker, r: NodeRange, lit: u32) {
         next := if i < r.end then kinds[i] else NodeKind.none
         token := f.nodes.tokens[last]
         method := kind == .field and f.tokens.kinds[token + 1] == .lparen
-        taken := if method then method_uses(c, NameId(f.tokens.ids[token])) else 0
+        taken: u32 = 0
+        if method {
+            called := NameId(f.tokens.ids[token])
+            taken = if c.packages.len != 0 then any_method_uses(c, called) else method_uses(c, called)
+        }
         if method and taken == 0 or !method and !takes_place[next] and !(next in .{.quote_expr, .for_ref}) {
             continue
         }
@@ -23154,7 +23279,7 @@ fn guarded_decl(c: *Checker, file: u32, token: u32, head: u32) -> u32 {
 
     if found != 0 {
         c.named[d[found].name].decl = found
-    } else if !failed and !is_fallback_name(d[first].name) {
+    } else if !failed and !is_fallback_name(plain_name(c.names, d[first].name)) {
         report(c, file, token, .untaken_name, .arg2 = first)
     }
     return found
@@ -23165,7 +23290,7 @@ fn guarded_decl(c: *Checker, file: u32, token: u32, head: u32) -> u32 {
     if decl != 0 {
         return resolve_decl(c, file, node, token, decl)
     }
-    name := c.decls[head].name
+    name := plain_name(c.names, c.decls[head].name)
     return if is_fallback_name(name) then resolve_fallback(c, file, node, token, name) else poison
 }
 
@@ -23186,8 +23311,14 @@ fn std_package(c: *Checker, file: u32, token: u32) -> u32 {
     return NPACKAGES
 }
 
+fn std_import(c: *Checker, id: u32) -> u32 {
+    name := u32(plain_name(c.names, NameId(id)))
+    return if name in u32(NameId.bits)..u32(NameId.bits) + NPACKAGES then name - u32(NameId.bits) else NO_COUNT
+}
+
 fn is_named(c: *Checker, file: u32, id: u32) -> bool {
-    return c.named[id].decl != 0 or c.named[id].guarded != 0 or id in u32(NameId.bits)..u32(NameId.bits) + NPACKAGES and c.imports[file * NPACKAGES + id - u32(NameId.bits)] != 0
+    k := std_import(c, id)
+    return c.named[id].decl != 0 or c.named[id].guarded != 0 or k != NO_COUNT and c.imports[file * NPACKAGES + k] != 0
 }
 
 fn makes_names(c: *Checker, gen: u32) -> bool {
@@ -23195,7 +23326,8 @@ fn makes_names(c: *Checker, gen: u32) -> bool {
     if d[gen].kind == DECL_RUN {
         f := c.files[d[gen].file]
         token := f.nodes.tokens[d[gen].first + 1]
-        return !lexer_kind_has_id(f.tokens.kinds[token]) or NameId(f.tokens.ids[token]) != .assert or c.named[u32(NameId.assert)].decl != 0
+        id := if lexer_kind_has_id(f.tokens.kinds[token]) then NameId(f.tokens.ids[token]) else NameId.none
+        return plain_name(c.names, id) != .assert or c.named[id].decl != 0
     }
     if d[gen].kind == DECL_CHOICE {
         for decl in gen + 1..d[gen].body {
@@ -23208,8 +23340,8 @@ fn makes_names(c: *Checker, gen: u32) -> bool {
     return true
 }
 
-fn held_import(c: *Checker, h: HeldImport, file: u32, id: u32) -> bool {
-    return h.file == file and std_package(c, file, h.token) == id - u32(NameId.bits)
+fn held_import(c: *Checker, h: HeldImport, file: u32, k: u32) -> bool {
+    return h.file == file and std_package(c, file, h.token) == k
 }
 
 fn hole_part_end(kinds: [*]NodeKind, begin: u32) -> u32 {
@@ -23228,66 +23360,94 @@ fn hole_part_end(kinds: [*]NodeKind, begin: u32) -> u32 {
     }
 }
 
-@cold fn find_generated(c: *Checker) -> *GeneratedNames {
-    g := bitcast(*GeneratedNames, malloc(sizeof(GeneratedNames))!!)
-    g.* = GeneratedNames.{}
+fn is_member_node(kind: NodeKind) -> bool {
+    return kind in .{.member_init, .member_type, .member_type_init, .enum_member, .enum_value, .empty_member}
+}
+
+@cold fn note_made(c: *Checker, g: *GeneratedNames, f: u32) {
+    file := c.files[f]
     open: [..]u32
     depths: [..]u32
-    for f in 0..u32(c.files.len) {
-        file := c.files[f]
-        fns: u32 = 0
-        for node in 0..file.count {
-            kind := file.nodes.kinds[node]
-            token := file.nodes.tokens[node]
-            if kind == .name and node_name(c, f, node) == .parse {
-                g.parses = true
-            }
-            if kind == .string {
-                start := file.tokens.starts[token]
-                id := names_intern(c.names, file.src + start + 1, lexer_token_length(file.src, .string, start) - 2)
-                g.marks.resize(c.names.count)
-                g.marks[u32(id)] |= MAKES_PART
-            } else if kind in .{.quote_start, .comptime_for_start} {
-                depths.push(fns)
-                fns = 0
-            } else if kind in .{.quote, .quote_expr, .comptime_for} {
-                fns = depths.pop()
-            } else if kind == .hole_start {
-                open.push(node)
-            } else if kind == .fn_start {
-                fns += 1
-            } else if list_starts[kind] == .fn_start {
-                fns -= 1
-            }
-
-            member := kind in .{.member_init, .member_type, .member_type_init, .enum_member, .enum_value, .empty_member}
-            if !member and decl_kinds[kind] == DECL_NONE {
-                continue
-            }
-            if file.tokens.kinds[token] == .dollar {
-                while file.nodes.tokens[open[open.len - 1]] != token {
-                    _ = open.pop()
-                }
-                hole := open.pop()
-                if !member {
-                    g.holes.push(NameHole.{ .file = f, .part = hole + 1 })
-                }
-            } else if lexer_kind_has_id(file.tokens.kinds[token]) {
-                part := member or is_type_decl_node(kind)
-                named := !member and depths.len != 0 and fns == 0
-                g.marks.resize(c.names.count)
-                g.marks[file.tokens.ids[token]] |= (if part then MAKES_PART else 0) | (if named then MAKES_NAME else 0)
-            }
+    fns: u32 = 0
+    for node in 0..file.count {
+        kind := file.nodes.kinds[node]
+        token := file.nodes.tokens[node]
+        if kind in .{.quote_start, .comptime_for_start} {
+            depths.push(fns)
+            fns = 0
+        } else if kind in .{.quote, .quote_expr, .comptime_for} {
+            fns = depths.pop()
+        } else if kind == .hole_start {
+            open.push(node)
+        } else if kind == .fn_start {
+            fns += 1
+        } else if list_starts[kind] == .fn_start {
+            fns -= 1
         }
-        open.clear()
+
+        member := is_member_node(kind)
+        if !member and decl_kinds[kind] == DECL_NONE {
+            continue
+        }
+        if file.tokens.kinds[token] == .dollar {
+            while file.nodes.tokens[open[open.len - 1]] != token {
+                _ = open.pop()
+            }
+            hole := open.pop()
+            if !member {
+                g.holes.push(NameHole.{ .file = f, .part = hole + 1 })
+            }
+        } else if !member and depths.len != 0 and fns == 0 and lexer_kind_has_id(file.tokens.kinds[token]) {
+            g.marks[plain_name(c.names, NameId(file.tokens.ids[token]))] |= MAKES_NAME
+        }
     }
     open.free()
     depths.free()
+}
+
+@cold fn note_parts(c: *Checker, g: *GeneratedNames) {
+    g.parts = true
+    for f in c.files {
+        for node in 0..f.count {
+            kind := f.nodes.kinds[node]
+            if kind != .string and !is_member_node(kind) and !is_type_decl_node(kind) {
+                continue
+            }
+
+            token := f.nodes.tokens[node]
+            id: NameId = .none
+            if kind == .string {
+                start := f.tokens.starts[token]
+                id = names_intern(c.names, f.src + start + 1, lexer_token_length(f.src, .string, start) - 2)
+            } else if lexer_kind_has_id(f.tokens.kinds[token]) {
+                id = plain_name(c.names, NameId(f.tokens.ids[token]))
+            }
+            if id != .none {
+                g.marks.resize(c.names.count)
+                g.marks[id] |= MAKES_PART
+            }
+        }
+    }
     grow_named(c)
+}
+
+@cold fn find_generated(c: *Checker) -> *GeneratedNames {
+    g := bitcast(*GeneratedNames, malloc(sizeof(GeneratedNames))!!)
+    g.* = GeneratedNames.{}
+    g.marks.resize(c.names.count)
+    for f in 0..u32(c.files.len) {
+        g.parses = g.parses or c.files[f].names & PARSES != 0
+        if c.files[f].names & MAKES_DECLS != 0 {
+            note_made(c, g, f)
+        }
+    }
     return g
 }
 
 fn makes_part(c: *Checker, g: *GeneratedNames, text: [*]u8, len: u32) -> bool {
+    if !g.parts {
+        note_parts(c, g)
+    }
     name := names_find(c.names, text, len)
     id := u32(name)
     if is_builtin_type_name(name) or id < u32(g.marks.len) and g.marks[id] & MAKES_PART != 0 {
@@ -23324,9 +23484,10 @@ fn makes_text(c: *Checker, g: *GeneratedNames, file: u32, part: u32, text: [*]u8
     return false
 }
 
-fn is_generated(c: *Checker, id: u32) -> bool {
+fn is_generated(c: *Checker, scoped: u32) -> bool {
     g := c.generated ?? find_generated(c)
     c.generated = g
+    id := u32(plain_name(c.names, NameId(scoped)))
     if id < u32(g.marks.len) and g.marks[id] & MAKES_NAME != 0 {
         return true
     }
@@ -23337,6 +23498,16 @@ fn is_generated(c: *Checker, id: u32) -> bool {
         }
     }
     return false
+}
+
+fn forget_generated(c: *Checker) {
+    g := c.generated
+    if g {
+        g.marks.free()
+        g.holes.free()
+        free(bitcast(?[*]u8, g))
+    }
+    c.generated = nil
 }
 
 struct Wait {
@@ -23440,7 +23611,8 @@ fn makes_fallback(c: *Checker, name: NameId) -> bool {
 }
 
 fn may_be_declared(c: *Checker, id: u32) -> bool {
-    return if is_fallback_name(NameId(id)) then makes_fallback(c, NameId(id)) else id >= NFIXED_NAMES
+    name := plain_name(c.names, NameId(id))
+    return if is_fallback_name(name) then makes_fallback(c, name) else !is_fixed_name(name)
 }
 
 fn add_uses(c: *Checker, decl: u32, begin: u32, end: u32, level_in: u32) {
@@ -23459,6 +23631,12 @@ fn add_uses(c: *Checker, decl: u32, begin: u32, end: u32, level_in: u32) {
         id := f.tokens.ids[token]
         if uses.locals[id] == decl {
             continue
+        }
+        if is_outside(c.names, NameId(id)) {
+            id = u32(inside_name(c, NameId(id)))
+        }
+        if c.packages.len != 0 and c.named[id].decl == 0 and c.named[id].guarded == 0 {
+            id = placed_use(c, decl, id)
         }
 
         known := c.named[id].decl
@@ -23633,9 +23811,9 @@ fn next_gen(c: *Checker) -> u32 {
     return first
 }
 
-fn look_for_import(c: *Checker, file: u32, id: u32) {
+fn look_for_import(c: *Checker, file: u32, imported: u32) {
     for h in c.held_imports {
-        if held_import(c, h, file, id) {
+        if held_import(c, h, file, imported) {
             for k in 0..c.gens.len {
                 if c.gens[k] == branch_gen(c, h.guard) {
                     c.uses.pending.push(u32(k))
@@ -23670,8 +23848,9 @@ fn skip_gens(c: *Checker) {
     uses.searches += 1
     uses.search = uses.searches
     c.searching = c.nclaims
-    if id in u32(NameId.bits)..u32(NameId.bits) + NPACKAGES {
-        look_for_import(c, file, id)
+    imported := std_import(c, id)
+    if imported != NO_COUNT {
+        look_for_import(c, file, imported)
     }
     while !is_named(c, file, id) {
         k := next_gen(c)
@@ -23696,11 +23875,12 @@ fn waits_for_names(c: *Checker) -> bool {
 
 fn unknown_cause(c: *Checker, file: u32, id: u32) -> Cause {
     d := &c.decls
-    if id in u32(NameId.bits)..u32(NameId.bits) + NPACKAGES {
+    imported := std_import(c, id)
+    if imported != NO_COUNT {
         for h in c.held_imports {
             gen := branch_gen(c, h.guard)
             failed := d[gen].value == FAILED_BRANCH
-            if (failed or d[gen].busy != 0 and claim_index(c, gen) < c.searching) and held_import(c, h, file, id) {
+            if (failed or d[gen].busy != 0 and claim_index(c, gen) < c.searching) and held_import(c, h, file, imported) {
                 return if failed then .other else .shared
             }
         }
@@ -23723,11 +23903,17 @@ fn unknown_cause(c: *Checker, file: u32, id: u32) -> Cause {
 }
 
 @noinline fn resolve_builtin(c: *Checker, file: u32, node: u32, token: u32, id: u32) -> Operand {
+    if is_outside(c.names, NameId(id)) {
+        decl := outside_decl(c, file, token, NameId(id))
+        return if decl != 0 then resolve_decl(c, file, node, token, decl) else poison
+    }
     if c.named[id].guarded != 0 {
         return resolve_guarded(c, file, node, token, c.named[id].guarded)
     }
-    if id in NAME_INTS..NAME_INTS + NINT_NAMES {
-        k := int_names[id - NAME_INTS]
+    plain := plain_name(c.names, NameId(id))
+    at := u32(plain)
+    if at in NAME_INTS..NAME_INTS + NINT_NAMES {
+        k := int_names[at - NAME_INTS]
         return Operand.{ .type = .type, .ref = u32(int_type(c, u32(k & 127), k >= 128)) }
     }
     if c.c_imports.len != 0 {
@@ -23736,37 +23922,38 @@ fn unknown_cause(c: *Checker, file: u32, id: u32) -> Cause {
             return c_import_member(c, file, node, k)
         }
     }
-    if id in u32(NameId.target_os)..u32(NameId.target_os) + NTARGETS {
-        k := id - u32(NameId.target_os)
+    if at in u32(NameId.target_os)..u32(NameId.target_os) + NTARGETS {
+        k := at - u32(NameId.target_os)
         c.target_read[k] = true
         value := u32(c.target[k]) - u32(target_names[k])
         return Operand.{ .type = target_type(c, k), .ref = exact_int(&c.exacts, int(value)) }
     }
-    if id in u32(NameId.target_os) + NTARGETS..u32(NameId.target_os) + 2 * NTARGETS {
-        return Operand.{ .type = .type, .ref = u32(target_type(c, id - u32(NameId.target_os) - NTARGETS)) }
+    if at in u32(NameId.target_os) + NTARGETS..u32(NameId.target_os) + 2 * NTARGETS {
+        return Operand.{ .type = .type, .ref = u32(target_type(c, at - u32(NameId.target_os) - NTARGETS)) }
     }
-    if NameId(id) == .code {
+    if plain == .code {
         return Operand.{ .type = .type, .ref = u32(TypeId.code) }
     }
-    if NameId(id) == .type {
+    if plain == .type {
         return Operand.{ .type = .type, .ref = u32(TypeId.type_value) }
     }
-    if id in u32(NameId.bits)..u32(NameId.bits) + NPACKAGES and c.imports[file * NPACKAGES + id - u32(NameId.bits)] != 0 {
-        return package_member(c, file, node, id - u32(NameId.bits))
+    imported := std_import(c, id)
+    if imported != NO_COUNT and c.imports[file * NPACKAGES + imported] != 0 {
+        return package_member(c, file, node, imported)
     }
-    if id in u32(NameId.own_bits)..u32(NameId.own_bits) + NPACKAGES {
-        return package_member(c, file, node, id - u32(NameId.own_bits))
+    if at in u32(NameId.own_bits)..u32(NameId.own_bits) + NPACKAGES {
+        return package_member(c, file, node, at - u32(NameId.own_bits))
     }
-    if NameId(id) in NameId.trailing_zeros..NameId.assert {
-        report(c, file, token, .in_package, u32(NameId.bits) + builtin_package(NameId(id)))
+    if plain in NameId.trailing_zeros..NameId.assert {
+        report(c, file, token, .in_package, u32(NameId.bits) + builtin_package(plain))
         return poison
     }
-    if NameId(id) in .{.assert, .parse} {
+    if plain in .{.assert, .parse} {
         if c.body.kinds[node + 1] != .call_args {
             report(c, file, token, .fn_value)
             return poison
         }
-        return Operand.{ .type = OPERAND_BUILTIN, .ref = id }
+        return Operand.{ .type = OPERAND_BUILTIN, .ref = at }
     }
     search_gens(c, file, token, id)
     if c.named[id].decl != 0 {
@@ -23775,13 +23962,30 @@ fn unknown_cause(c: *Checker, file: u32, id: u32) -> Cause {
     if c.named[id].guarded != 0 {
         return resolve_guarded(c, file, node, token, c.named[id].guarded)
     }
-    if is_fallback_name(NameId(id)) {
-        return resolve_fallback(c, file, node, token, NameId(id))
+    if c.packages.len != 0 {
+        ndiags := c.diags.len
+        other := placed_name(c, file, token, NameId(id))
+        if other != .none {
+            return resolve_decl(c, file, node, token, c.named[other].decl)
+        }
+        if c.diags.len != ndiags {
+            return poison
+        }
+    }
+    if is_fallback_name(plain) {
+        return resolve_fallback(c, file, node, token, plain)
     }
     if is_named(c, file, id) {
-        return package_member(c, file, node, id - u32(NameId.bits))
+        return package_member(c, file, node, imported)
+    }
+    if names_import(c, file, NameId(id)) {
+        report(c, file, token, .package_value)
+        return poison
     }
     if names_nothing(c, file, token, NameId(id)) {
+        return poison
+    }
+    if c.packages.len != 0 and in_body(c) and report_hidden_local(c, file, token, NameId(id)) {
         return poison
     }
     local := c.body.dollar != 0 and u32(c.named[id].binding >> 32) == c.body.dollar
@@ -24002,7 +24206,7 @@ fn is_name_text(text: [*]u8, len: u64) -> bool {
         if kinds[end] == .hole {
             name := hole_name(c, file, token, first)
             pop_to(c, first)
-            name_hole(c, file, token, u32(name))
+            name_hole(c, file, token, if c.packages.len != 0 then scoped_hole(c, node, u32(name)) else u32(name))
             if name == .none {
                 note_failed_part(c, decl)
             }
@@ -24757,7 +24961,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
     fn_ := d[decl].type
     list := c.types[fn_].arg0
     n := c.lists[list]
-    general := d[decl].flags.layout or c.types[fn_].arg1 & (FN_VARIADIC | FN_REST) != 0 or n + u32(d[decl].body != NO_BODY) > 8 or is_fallback_fn(d[decl].name)
+    general := d[decl].flags.layout or c.types[fn_].arg1 & (FN_VARIADIC | FN_REST) != 0 or n + u32(d[decl].body != NO_BODY) > 8 or is_fallback_decl(c, decl)
     for i in 0..=n {
         type := if i == n then return_type(c, fn_) else TypeId(c.lists[list + 1 + i])
         if c.types[type].kind in .{TYPE_ENUM, TYPE_PACKED} {
@@ -24802,7 +25006,7 @@ fn finish_signature(c: *Checker, decl: u32) -> bool {
     pop_to(c, end)
     first := collect_members(c, file, m + 1, .duplicate_param)
     count := u32(c.members.len) - first
-    general := !c.types[ret].plain and is_called_generally(c, ret) or variadic or rest or count + u32(!external) > 8 or is_fallback_fn(c.decls[decl].name)
+    general := !c.types[ret].plain and is_called_generally(c, ret) or variadic or rest or count + u32(!external) > 8 or is_fallback_decl(c, decl)
     unsettled := !c.types[ret].plain and c.types[ret].kind in .{TYPE_ENUM, TYPE_PACKED}
     defaults := false
     failed := false
@@ -25316,7 +25520,7 @@ fn calls_constant(c: *Checker, file: u32, callee: u32) -> bool {
     first := subtree_first(kinds, callee)
     name := if kinds[first] == .name then NameId(f.tokens.ids[f.nodes.tokens[first]]) else NameId.none
     decl := c.named[name].decl
-    if decl == 0 and name == .context and c.context != 0 {
+    if decl == 0 and plain_name(c.names, name) == .context and c.context != 0 {
         decl = c.context + 1
     }
     if decl == 0 or c.decls[decl].kind != DECL_CONST {
@@ -25360,15 +25564,19 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
         if callee != 0 and c.decls[callee].kind == DECL_FN or calls_constant(c, file, at - 1) {
             return true
         }
+        if kinds[at - 1] == .field and has_method_set(c, NameId(id)) {
+            return true
+        }
         if kinds[at - 1] == .field and kinds[at - 2] == .name and names_c(c, file, f.tokens.ids[f.nodes.tokens[at - 2]]) {
             return true
         }
-        math := is_math(NameId(id)) and c.named[id].guarded == 0 and !makes_fallback(c, NameId(id))
+        name := plain_name(c.names, NameId(id))
+        math := is_math(name) and c.named[id].guarded == 0 and !makes_fallback(c, name)
         if math and kinds[at - 1] == .field {
             return true
         }
-        own := NameId(id) == .sort or kinds[at - 1] == .field and NameId(id) in NameId.push..=NameId.reset
-        if callee == 0 and !math and !(NameId(id) in NameId.trailing_zeros..NameId.assert) and (own or c.named[id].guarded != 0 or c.gens_done < c.gens.len) {
+        own := name == .sort or kinds[at - 1] == .field and name in NameId.push..=NameId.reset
+        if callee == 0 and !math and !(name in NameId.trailing_zeros..NameId.assert) and (own or c.named[id].guarded != 0 or c.gens_done < c.gens.len or is_outside(c.names, NameId(id))) {
             return true
         }
     }
@@ -26240,9 +26448,11 @@ fn bind_copy(c: *Checker, copy: u32) -> void {
     if c.copies[copy].parent != 0 {
         bind_copy(c, c.copies[copy].parent)
     }
-    if c.copies[copy].code != 0 {
-        c.placing = c.copies[copy].code
-    } else {
+    code := c.copies[copy].code
+    if code != 0 and code != c.placing {
+        c.codes[code - 1].outer = c.placing
+        c.placing = code
+    } else if code == 0 {
         bind_copy_constants(c, copy)
     }
 }
@@ -26295,15 +26505,15 @@ fn add_copy(c: *Checker, r: ForCopy) -> u32 {
 }
 
 fn report_import_clash(c: *Checker, i: u32) {
-    name := u32(NameId.bits) + i % NPACKAGES
-    decl := c.named[name].decl
-    if decl == 0 {
-        decl = c.named[name].guarded
-    }
     if c.imports[i] == 0 {
         return
     }
     file := i / NPACKAGES
+    name := u32(name_inside(c, c.files[file].package, NameId(u32(NameId.bits) + i % NPACKAGES)))
+    decl := c.named[name].decl
+    if decl == 0 {
+        decl = c.named[name].guarded
+    }
     if decl != 0 {
         report(c, file, c.imports[i], .import_clash, name, decl)
     }
@@ -26312,6 +26522,10 @@ fn report_import_clash(c: *Checker, i: u32) {
         report_from(c, file, c.imports[i], .c_import_twice, SetInput.{ .file = file, .token = c.c_imports[k].token })
         c.diags[c.diags.len - 1].name = NameId(name)
     }
+}
+
+fn declared_in(c: *Checker, gen: u32, name: NameId) -> NameId {
+    return if c.packages.len == 0 or name == .none then name else name_inside(c, package_of(c, gen), plain_name(c.names, name))
 }
 
 @noinline fn declare_held(c: *Checker, gen: u32) {
@@ -26326,7 +26540,7 @@ fn report_import_clash(c: *Checker, i: u32) {
         f := c.files[file]
         root := d[decl].root
         _ = comptime_hole(c, gen, hole_of(f.nodes.kinds, f.nodes.tokens, d[decl].first, root))
-        name := node_name(c, file, root)
+        name := declared_in(c, gen, node_name(c, file, root))
         if is_builtin_type_name(name) {
             report(c, file, f.nodes.tokens[root], .reserved)
             name = .none
@@ -26851,8 +27065,8 @@ fn enter_file(c: *Checker, file: u32) {
 
 @noinline fn declare_import(c: *Checker, file: u32, token: u32) {
     package_ := std_package(c, file, token)
-    if package_ >= NPACKAGES {
-        report(c, file, token, if package_ == NPACKAGES then DiagnosticKind.unknown_package else DiagnosticKind.unsupported)
+    if package_ == NPACKAGES {
+        report(c, file, token, .unknown_package)
         return
     }
     import_ := &c.imports[file * NPACKAGES + package_]
@@ -26878,6 +27092,15 @@ fn enter_file(c: *Checker, file: u32) {
         .type = type,
         .value = value,
     })
+}
+
+@cold fn entry_path(c: *Checker) -> NameId {
+    for f in c.files {
+        if f.entry {
+            return kept_name(c, f.path, u32(strlen(f.path)))
+        }
+    }
+    return .none
 }
 
 @noinline fn declare_entry(c: *Checker, file: u32) {
@@ -26929,13 +27152,10 @@ fn enter_file(c: *Checker, file: u32) {
     }
     if declared != 0 and !d[declared].flags.exported {
         at := d[declared].file
-        report(c, at, c.files[at].nodes.tokens[d[declared].root], .main_beside_code)
+        report_name(c, at, c.files[at].nodes.tokens[d[declared].root], .main_beside_code, entry_path(c))
     }
-    for k in 0..u32(c.files.len) {
-        if c.imports[k * NPACKAGES + u32(NameId.os) - u32(NameId.bits)] != 0 {
-            declare_args(c, file, node)
-            return
-        }
+    if imports_os(c) {
+        declare_args(c, file, node)
     }
 }
 
@@ -26945,7 +27165,7 @@ fn add_branch(c: *Checker, gen: u32, index: u32) -> u32 {
     return k
 }
 
-@noinline fn declare_choice(c: *Checker, file: u32, first: u32, root: u32, guard: u32, copy: u32) -> u32 {
+@noinline fn declare_choice(c: *Checker, file: u32, first: u32, root: u32, guard: u32, copy: u32, owner: u32) -> u32 {
     d := &c.decls
     kinds := c.files[file].nodes.kinds
     kind := kinds[root]
@@ -26964,6 +27184,7 @@ fn add_branch(c: *Checker, gen: u32, index: u32) -> u32 {
             .root = first,
             .value = NO_BRANCH,
             .guard = guard,
+            .link = owner,
             .copy = copy,
         })
         if kinds[first] == .comptime_switch_start {
@@ -26986,6 +27207,21 @@ fn overloads(c: *Checker, decl: u32) -> bool {
 fn add_overload(c: *Checker, decl: u32, prev: u32) {
     d := &c.decls
     d[decl].flags.member = true
+    private := c.packages.len != 0 and !d[decl].flags.public
+    if d[prev].flags.overloaded and private {
+        last := d[prev].link
+        d[decl].next = if last != 0 then d[last].next else d[prev].value
+        if last == 0 {
+            d[prev].value = decl
+        } else {
+            d[last].next = decl
+        }
+        if d[decl].next == 0 {
+            d[prev].next = decl
+        }
+        d[prev].link = decl
+        return
+    }
     if d[prev].flags.overloaded {
         last := d[prev].next
         d[last].next = decl
@@ -26996,6 +27232,7 @@ fn add_overload(c: *Checker, decl: u32, prev: u32) {
         c.generic_fn = fn_type(c, reserve_list(c, 0), u64(TypeId.void) | u64(FN_VARIADIC))
     }
     set := u32(d.len)
+    before := private and d[prev].flags.public
     d.push(Decl.{
         .name = d[prev].name,
         .kind = DECL_FN,
@@ -27005,11 +27242,12 @@ fn add_overload(c: *Checker, decl: u32, prev: u32) {
         .first = d[prev].first,
         .root = d[prev].root,
         .type = c.generic_fn,
-        .value = prev,
-        .next = decl,
+        .value = if before then decl else prev,
+        .next = if before then prev else decl,
+        .link = if private then decl else if d[prev].flags.public then 0 else prev,
     })
     d[prev].flags.member = true
-    d[prev].next = decl
+    d[d[set].value].next = d[set].next
     c.named[d[set].name].decl = set
 }
 
@@ -27026,6 +27264,12 @@ fn register(c: *Checker, decl: u32, guard: u32) {
         } else {
             c.named[name].decl = decl
         }
+        if c.packages.len != 0 {
+            link_outside(c, name)
+        }
+        if c.packages.len != 0 and prev == 0 and overloads(c, decl) {
+            note_method_set(c, name)
+        }
         return
     }
 
@@ -27039,6 +27283,12 @@ fn register(c: *Checker, decl: u32, guard: u32) {
     }
     d[decl].link = c.named[name].guarded
     c.named[name].guarded = decl
+    if c.packages.len != 0 {
+        link_outside(c, name)
+    }
+    if c.packages.len != 0 and overloads(c, decl) {
+        note_method_set(c, name)
+    }
 }
 
 fn hold_gen(c: *Checker, gen: u32) {
@@ -27124,7 +27374,7 @@ fn closing_choice_item(c: *Checker, file: u32, s: u32) -> u32 {
     }
 }
 
-fn declare_for(c: *Checker, file: u32, s: u32, first: u32, guard: u32, copy: u32) -> u32 {
+fn declare_for(c: *Checker, file: u32, s: u32, first: u32, guard: u32, copy: u32, owner: u32) -> u32 {
     closing := closing_for_item(c, file, s)
     gen := u32(c.decls.len)
     c.decls.push(Decl.{
@@ -27136,6 +27386,7 @@ fn declare_for(c: *Checker, file: u32, s: u32, first: u32, guard: u32, copy: u32
         .members = s + 1,
         .member_count = closing - s - 1,
         .guard = guard,
+        .link = owner,
         .copy = copy,
     })
     add_gen(c, gen)
@@ -27254,21 +27505,32 @@ fn write_symbol(out: *Writer, s: SymbolParts) {
             continue
         }
         second := c.decls[if decl == c.entry then first else decl]
-        kind := if c.entry != 0 and c.entry in .{first, decl} then DiagnosticKind.main_beside_code else .symbol_twice
-        report(c, second.file, c.files[second.file].nodes.tokens[second.root], kind, .arg2 = first)
+        token := c.files[second.file].nodes.tokens[second.root]
+        if c.entry != 0 and c.entry in .{first, decl} {
+            report_name(c, second.file, token, .main_beside_code, entry_path(c))
+        } else {
+            report(c, second.file, token, .symbol_twice, .arg2 = first)
+        }
     }
     exported.free()
 }
 
-@cold fn close_extern_block(c: *Checker, file: u32, first: u32, token: u32, public: bool) {
-    if token != 0 {
-        name_symbols(c, file, token, first, .block = true)
+fn is_statement(kinds: [*]NodeKind, first: u32, root: u32) -> bool {
+    kind := kinds[root]
+    starts_loop := kinds[first] == .comptime_for_start and kind in .{.for_value, .for_index}
+    return !starts_loop and !(kind in .{
+        .package, .import_decl, .context, .extern_start, .extern_block,
+        .comptime_if, .comptime_switch, .comptime_for, .comptime_then, .comptime_else,
+        .pub, .export, .extern, .inline, .noinline, .cold, .symbol,
+    })
+}
+
+@cold fn report_code(c: *Checker, file: u32, token: u32) {
+    if c.diags.len != 0 and c.diags[c.diags.len - 1].kind in .{.code_outside_entry, .code_beside_entry} and c.diags[c.diags.len - 1].file == file {
+        return
     }
-    if public {
-        for decl in first..u32(c.decls.len) {
-            c.decls[decl].flags.public = true
-        }
-    }
+    path := entry_path(c)
+    report_name(c, file, token, if path != .none then DiagnosticKind.code_beside_entry else .code_outside_entry, path)
 }
 
 fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32 = 0, first_node: u32 = 0, owner: u32 = 0) {
@@ -27281,6 +27543,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32 = 0, first
     first := first_node
     guard: u32 = 0
     block: u32 = 0
+    public := false
     s := begin
     while s < end {
         item: {
@@ -27293,7 +27556,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32 = 0, first
                     break item
                 }
                 gen := u32(d.len)
-                s = declare_for(c, f, s, first, guard, copy)
+                s = declare_for(c, f, s, first, guard, copy, owner)
                 if entry {
                     add_entry_gen(c, owner, gen, f, first, item_end)
                 }
@@ -27305,7 +27568,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32 = 0, first
                     s = closing_choice_item(c, f, s)
                     break item
                 }
-                guard = declare_choice(c, f, first, root, guard, copy)
+                guard = declare_choice(c, f, first, root, guard, copy, owner)
                 break item
             }
             if kinds[root] == .expr_stmt and kinds[root - 1] == .comptime and kinds[first] == .comptime_start {
@@ -27321,6 +27584,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32 = 0, first
                     .first = first,
                     .root = root,
                     .guard = guard,
+                    .link = owner,
                     .copy = copy,
                 })
                 add_gen(c, id)
@@ -27330,7 +27594,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32 = 0, first
                 break item
             }
 
-            flags := DeclFlags.{}
+            flags := DeclFlags.{ .public = public }
             external := false
             symbol: u32 = 0
             while kinds[root] in .{.pub, .export, .extern, .inline, .noinline, .cold, .symbol} {
@@ -27343,7 +27607,15 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32 = 0, first
                 symbol = if kinds[root] == .symbol then tokens[root] else symbol
                 root -= 1
             }
-            if kinds[root] == .const_init and root == first + 1 and kinds[first] == .import and add_c_import(c, f, root, bitcast(u32, flags) != 0 or external or copy != 0 or guard != 0 or owner != 0) {
+            if kinds[root] == .const_init and root == first + 1 and kinds[first] == .import {
+                marked := item_end - 1 - root
+                if copy != 0 or owner != 0 {
+                    report(c, f, tokens[root], .import_made)
+                } else if guard != 0 and is_dead_import(c, f, tokens[root]) {
+                    break item
+                } else if !add_c_import(c, f, root, marked != 0) and marked > u32(flags.public) {
+                    report(c, f, tokens[root], .unsupported)
+                }
                 break item
             }
 
@@ -27360,12 +27632,20 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32 = 0, first
             if kind == DECL_NONE {
                 if kinds[root] == .extern_start {
                     block = u32(d.len)
+                    public = tokens[root] != 0 and file.tokens.kinds[tokens[root] - 1] == .pub
                 } else if kinds[root] == .extern_block {
-                    close_extern_block(c, f, block, symbol, flags.public)
+                    if symbol != 0 {
+                        name_symbols(c, f, symbol, block, .block = true)
+                    }
+                    public = false
                 } else if kinds[root] == .context {
                     declare_context(c, f, first, root, guard != 0 or owner != 0)
-                } else if kinds[root] == .import_decl and copy != 0 {
-                    report(c, f, tokens[root], .unsupported)
+                } else if kinds[root] == .import_decl and (copy != 0 or owner != 0 and std_package(c, f, tokens[root]) == NO_COUNT) {
+                    report(c, f, tokens[root], .import_made)
+                } else if kinds[root] == .import_decl and std_package(c, f, tokens[root]) == NO_COUNT {
+                    break item
+                } else if kinds[root] == .import_decl and flags.public {
+                    report(c, f, tokens[root], .import_private)
                 } else if kinds[root] == .import_decl and guard != 0 {
                     hold_import(c, f, tokens[root], guard)
                 } else if kinds[root] == .import_decl {
@@ -27373,7 +27653,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32 = 0, first
                 } else if kinds[root] != .package and entry {
                     _ = add_entry_code(c, owner, f, first, item_end, copy, guard)
                 } else if kinds[root] != .package {
-                    report(c, f, tokens[first], .code_outside_entry)
+                    report_code(c, f, tokens[first])
                 }
                 break item
             }
@@ -27400,6 +27680,9 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32 = 0, first
             if is_builtin_type_name(name) {
                 report(c, f, tokens[root], .reserved)
                 break item
+            }
+            if owner != 0 {
+                name = declared_in(c, owner, name)
             }
 
             function := kinds[root] == .const_init and kinds[root - 1] == .fn_literal
@@ -27474,6 +27757,9 @@ fn declare(c: *Checker) {
         if c.runtime_file == 0 or i / NPACKAGES != c.runtime_file {
             report_import_clash(c, i)
         }
+    }
+    if c.imported.len != 0 {
+        report_imported_clashes(c)
     }
     if c.nentry_code > 0 {
         declare_entry(c, entry_file)
@@ -28260,6 +28546,14 @@ fn set_full_types(c: *Checker) {
 }
 
 export fn check_as_written(c: *Checker) {
+    if has_imports(c) {
+        load_packages(c)
+        if c.diags.len != 0 {
+            settle_diagnostics(c)
+            return
+        }
+    }
+
     d := &c.decls
     declare(c)
     if c.types.cap < 2 * d.len {
@@ -28278,6 +28572,11 @@ export fn check_as_written(c: *Checker) {
         decl += 1
     }
     c.body = Body.{}
+    for a in c.asked_of_c {
+        if is_odd_int(c, scalar_type(c, a.type)) {
+            report(c, a.file, a.token, a.not_c, .arg2 = u32(a.type))
+        }
+    }
     if c.c_imports.len != 0 {
         name_c_imports(c)
     }
@@ -28397,6 +28696,13 @@ fn check_print_token(out: *Writer, c: *Checker, f: *ParsedFile, token: u32) {
     }
     start := f.tokens.starts[token]
     write_bytes(out, f.src + start, u64(lexer_token_length(f.src, f.tokens.kinds[token], start)))
+}
+
+fn print_package(out: *Writer, c: *Checker, package_: u32) {
+    if c.reader != 0 and package_ != 0 and package_ != c.reader - 1 {
+        print_name(out, c, c.packages[package_].name)
+        write_byte(out, '.')
+    }
 }
 
 fn write_type(out: *Writer, c: *Checker, type: TypeId, room: *int) -> void {
@@ -28519,6 +28825,9 @@ fn write_type(out: *Writer, c: *Checker, type: TypeId, room: *int) -> void {
             tuple := c.decls[decl].flags.tuple
             if !tuple and c.decls[decl].name != .none {
                 room.* -= int(names_get(c.names, c.decls[decl].name).len)
+                if c.reader != 0 and !c.decls[decl].flags.imported {
+                    print_package(out, c, package_of(c, decl))
+                }
                 print_name(out, c, c.decls[decl].name)
                 return
             }
@@ -28955,6 +29264,7 @@ fn write_diagnostics(out: *Writer, c: *Checker) {
     for i in 0..c.diags.len {
         d := c.diags[i]
         f := c.files[d.file]
+        c.reader = if c.packages.len != 0 then f.package + 1 else 0
         write_cstring(out, f.path)
         write(out, ":")
         print_location(out, c, lines, d.file, d.token)
@@ -28977,7 +29287,11 @@ fn write_diagnostics(out: *Writer, c: *Checker) {
                     }
                 }
                 'n' => {
-                    print_name(out, c, NameId(d.arg & ~SHOWN_MEMBER))
+                    name := NameId(d.arg & ~SHOWN_MEMBER)
+                    if is_outside(c.names, name) {
+                        print_package(out, c, scope_of(c.names, name) / 2)
+                    }
+                    print_name(out, c, name)
                 }
                 'q' => {
                     member := d.arg & SHOWN_MEMBER != 0
@@ -29690,6 +30004,13 @@ export fn check_free(c: *Checker) {
     c.given.free()
     c.passed.free()
     c.typed_ids.free_ids()
+    c.packages.free()
+    c.imported.free()
+    c.name_map.free()
+    c.method_sets.free()
+    c.asked_of_c.free()
+    c.dead_imports.free()
+    c.first_sets.free()
     c.type_sites.free()
     c.captures.free()
     c.context_blocks.free()
@@ -29724,12 +30045,7 @@ export fn check_free(c: *Checker) {
     c.set_vars.free()
     c.set_inputs.free()
     c.set_checks.free()
-    generated := c.generated
-    if generated {
-        generated.marks.free()
-        generated.holes.free()
-        free(bitcast(?[*]u8, generated))
-    }
+    forget_generated(c)
 
     for i in 1..=c.nbuilders {
         code_free(&c.builders[i])

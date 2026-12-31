@@ -301,7 +301,7 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
         return poison
     }
     text := names_get(c.names, name)
-    h := parse_text(c, file, token, text.text, u64(text.len))
+    h := parse_text(c, file, token, text.text, u64(text.len), .made = true)
     return if h != 0 then Operand.{ .type = .code, .ref = exact_int(&c.exacts, int(h)) } else poison
 }
 

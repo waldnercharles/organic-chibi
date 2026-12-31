@@ -1,7 +1,10 @@
 const MAX_DIMS := 4
+const KIND_BLOCK := 64
 
 const MAKES_NAMES: u8 = 1
 const NAMES_TEMP: u8 = 2
+const MAKES_DECLS: u8 = 4
+const PARSES: u8 = 8
 
 struct Nodes {
     kinds: [*]NodeKind,
@@ -27,7 +30,8 @@ struct Parser {
     operand_types: i32,
     dollar_params: bool,
     growable: bool,
-    temp: u8,
+    names: u8,
+    imports: u32,
     unnamed_param: i32,
     in_pattern: bool,
     arrow: i32,
@@ -123,7 +127,7 @@ fn starts_line(p: *Parser) -> bool {
 
 @inline fn note_member(p: *Parser, at: i32) {
     if NameId(p.tokens.ids[at]) == .temp {
-        p.temp |= NAMES_TEMP
+        p.names |= NAMES_TEMP
     }
 }
 
@@ -271,6 +275,7 @@ fn parse_hole(p: *Parser, declares: bool = false) -> i32 {
     p.tokens.ids[at] = 0
     p.pos += 1
     parser_emit(p, .hole_start, at)
+    p.names |= if declares then MAKES_DECLS else 0
     kind := p.tokens.kinds[p.pos]
     if kind == .ident {
         parser_emit(p, .name, p.pos)
@@ -338,7 +343,7 @@ fn parse_postfix(p: *Parser) -> void {
                     if hole < 0 {
                         return
                     }
-                    p.temp |= MAKES_NAMES
+                    p.names |= MAKES_NAMES
                     parser_emit(p, .field, hole)
                     continue
                 }
@@ -419,7 +424,7 @@ fn parse_postfix(p: *Parser) -> void {
                 pos_old := p.pos
                 p.pos += 1
                 if NameId(p.tokens.ids[pos_old - 1]) == .parse {
-                    p.temp |= MAKES_NAMES
+                    p.names |= MAKES_NAMES | PARSES
                 }
                 parser_emit(p, .call_args, pos_old)
                 p.brackets += 1
@@ -598,6 +603,7 @@ fn parse_operand(p: *Parser) -> void {
         p.pos += 1
         parser_emit(p, .comptime_start, at)
         if p.tokens.kinds[p.pos] != .lparen {
+            p.dollar_params = true
             parse_operand(p)
             parser_emit(p, .comptime, at)
             p.depth -= 1
@@ -663,6 +669,7 @@ fn parse_operand(p: *Parser) -> void {
             return
         }
         p.pos = if called then end + 1 else end
+        p.imports += 1
         parser_emit(p, .import, path)
         parse_postfix(p)
         return
@@ -1468,6 +1475,7 @@ fn keep_quote_items(p: *Parser, mark: i32, code_token: i32, end_token: i32) {
     at := p.pos
     p.tokens.ids[at] = 0
     parser_emit(p, .quote_start, at)
+    p.names |= MAKES_DECLS
     brackets := p.brackets
     in_arm := p.in_arm
     p.in_arm = false
@@ -1867,6 +1875,7 @@ fn parse_comptime_for(p: *Parser, within: NodeKind = .none, top: bool = false) {
         return
     }
     if top or within != .none {
+        p.names |= if top then MAKES_DECLS else 0
         end_item(p, top)
         parse_branch(p, top, within)
     } else {
@@ -2218,13 +2227,17 @@ fn parse_struct_member(p: *Parser, within: NodeKind) -> bool {
     if p.tokens.kinds[p.pos] == .eq and within == .context {
         note_member(p, name)
         if NameId(p.tokens.ids[name]) == .none {
-            p.temp |= MAKES_NAMES
+            p.names |= MAKES_NAMES
         }
         parser_emit(p, .member_value_start, p.pos)
         p.pos += 1
         parse_binary(p, PREC_OR)
         parser_emit(p, .member_value, name)
         return true
+    }
+    if within == .context and p.tokens.kinds[name] == .ident and p.tokens.kinds[p.pos] == .period and p.tokens.kinds[p.pos + 2] == .eq {
+        p.pos += 1
+        return parse_struct_member(p, within)
     }
     if !(p.tokens.kinds[p.pos] in .{.colon, .dassign}) {
         parser_fail(p, if within == .context then "expected `:`, `:=` or `=`" else "expected `:` or `:=`")
@@ -2562,6 +2575,7 @@ fn parse_enum(p: *Parser, named: bool = false) {
     }
     pos_old := p.pos
     p.pos += 1
+    p.imports += 1
     parser_emit(p, .import_decl, pos_old)
 }
 
@@ -2666,7 +2680,7 @@ fn parse_extern_block(p: *Parser, at: i32) {
     at := p.pos
     kind := p.tokens.kinds[at + 1]
     after := p.tokens.kinds[at + 2]
-    declaration := kind in .{.struct, .enum, .union, .const, .export, .extern} or kind == .fn and after in .{.ident, .dollar} or kind == .ident and after in .{.dassign, .colon}
+    declaration := kind in .{.struct, .enum, .union, .const, .export, .extern, .import} or kind == .fn and after in .{.ident, .dollar} or kind == .ident and after in .{.dassign, .colon}
     if !declaration {
         parser_fail(p, "`pub` must come before a declaration")
         return
@@ -2881,7 +2895,7 @@ export fn parser_print_error(file: *u8, p: *Parser, path: [*]u8, src: [*]u8) -> 
 export fn parser_alloc_nodes(arena: *Arena, ntokens: i32) -> Nodes {
     n := 2 * int(ntokens)
     return Nodes.{
-        .kinds = arena.alloc_undefined(NodeKind, n).ptr,
+        .kinds = arena.alloc_undefined(NodeKind, n + KIND_BLOCK).ptr,
         .tokens = arena.alloc_undefined(u32, n).ptr,
         .top_ends = arena.alloc_undefined(u32, ntokens).ptr,
     }

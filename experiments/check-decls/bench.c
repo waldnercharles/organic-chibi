@@ -88,7 +88,7 @@ main(int argc, char **argv)
             fprintf(stderr, "check-decls: %s does not parse\n", argv[i + 1]);
             return 1;
         }
-        files[i] = (ParsedFile){ argv[i + 1], srcs[i], tokens, out, (u32)count, (u32)p.top_count, false, !p.dollar_params, p.growable, p.temp };
+        files[i] = (ParsedFile){ argv[i + 1], srcs[i], tokens, out, (u32)count, (u32)p.top_count, false, !p.dollar_params, p.growable, p.names, false, false, p.imports, 0, 0, 0, NULL, 0 };
         nodes += (u64)count;
     }
 

@@ -489,9 +489,7 @@ Edit and Continue needs a resident process anyway. So the question for chibi-v2 
 
 ## Importing a folder of your own
 
-Written 2026-12-31. This is a plan; nothing of it is built. The owner decided the main rules in the Modules row of [decisions.md](../decisions.md): a package is a directory, every file starts with `package name`, names are private unless marked `pub`, and `import "x"` binds the package's name in that file.
-
-**The four questions below are answered (owner, 2026-12-31): "Agreed." to each recommendation.** A path starts at the folder of the file that imports. Packages may import each other. `foe.hurt(3)` calls the calling package's `hurt` if one takes the value, and otherwise the one of the package that declares the type. A folder can be run.
+**Built 2026-12-31.** The Modules row of [decisions.md](../decisions.md) had the main rules: a package is a directory, every file starts with `package name`, names are private unless marked `pub`, and `import "x"` binds the package's name in that file. The owner then answered the four questions below. The other rules are Claude's choices, for the owner to change.
 
 ```
 shooter/
@@ -523,14 +521,68 @@ fn start_flash(foe: *Foe) {
 ```
 
 ```chibi
-// main.chibi
-import "enemies"
+// enemies/waves.chibi
+package enemies
 
-foe := enemies.Foe.{ .hp = 20 }
-foe.hurt(3)
+import "../ui"
+
+pub fn next_wave(foes: *[..]Foe, n: int) {
+    for i in 0..n {
+        foes.push(.{ .hp = 10 + i })
+    }
+    ui.warn("a new wave")
+}
 ```
 
-The files of one folder see each other's names, as the files of one `chibi build` do today. `enemies.start_flash(&foe)` in main.chibi is an error, because `start_flash` isn't `pub`. The fields of a `pub struct` are visible everywhere, as in Zig and Odin. `const foes := import "enemies"` picks another name.
+```chibi
+// ui/button.chibi
+package ui
+
+import "../enemies"
+
+extern "puts" fn c_puts(text: cstring) -> i32
+
+context { volume: int = 3 }
+
+pub fn warn(text: cstring) {
+    for _ in 0..context.volume {
+        _ = c_puts(text)
+    }
+}
+
+pub fn health(foes: []enemies.Foe) -> int {
+    sum := 0
+    for foe in foes {
+        sum += foe.hp
+    }
+    return sum
+}
+```
+
+```chibi
+// main.chibi
+import "enemies"
+import "ui"
+
+extern "printf" fn say(format: cstring, ..) -> i32
+
+struct Door { hp: int = 50 }
+
+fn hurt(door: *Door, damage: int) {
+    door.hp -= damage
+}
+
+door: Door
+door.hurt(5)
+
+context.ui.volume = 1
+foes: [..]enemies.Foe
+foes.next_wave(3)
+foes[0].hurt(3)
+_ = say("%lld %lld\n", door.hp, ui.health(foes))
+```
+
+`chibi run shooter` and `chibi run shooter/main.chibi` both print `a new wave` and `45 30`. The files of one folder see each other's names. `enemies.start_flash(&foes[0])` in main.chibi is an error, because `start_flash` isn't `pub`.
 
 ### Question 1: where does the path start?
 
@@ -550,7 +602,7 @@ waves.chibi wants a warning on the screen, so it needs `ui`.
 
 ### Question 2: may two packages import each other?
 
-`enemies` draws a health bar with `ui`, and `ui` shows a list of `[]enemies.Foe`.
+`enemies` warns the player with `ui`, and `ui` sums the health of a `[]enemies.Foe`.
 
 - **A. No,** as in Go and Odin, which reports "Cyclic importation". One of the two moves the shared types to a third package.
 - **B. Yes,** as in Zig and C3.
@@ -561,51 +613,124 @@ Go needs the rule because it compiles one package after another and runs their i
 
 ### Question 3: which function does `foe.hurt(3)` call?
 
-main.chibi has no `hurt` of its own. The proposal of 2026-11-11 was to look in the calling package first, then in the package that declares the type of `foe`. C++ finds functions in the same way, in "the namespaces of their arguments" ([argument-dependent lookup](https://en.cppreference.com/w/cpp/language/adl)). It leaves one case open:
+The proposal of 2026-11-11 was to look in the calling package first, then in the package that declares the type of `foe`. C++ finds functions in the same way, in "the namespaces of their arguments" ([argument-dependent lookup](https://en.cppreference.com/w/cpp/language/adl)). It leaves one case open: main.chibi has a `hurt` of its own, which takes a `*Door`.
 
-```chibi
-// main.chibi
-import "enemies"
+- **A. The calling package wins as soon as it has the name.** `foes[0].hurt(3)` is an error. You write `enemies.hurt(&foes[0], 3)`.
+- **B. The calling package wins if one of its functions takes the value.** `foes[0].hurt(3)` calls the one in `enemies`.
 
-struct Door {
-    hp: int = 50,
-}
+**Decided: B** (owner, 2026-12-31). Under A, adding a `hurt` for doors breaks calls elsewhere that have nothing to do with doors. B is also the rule for chibi's own functions: `v.length()` calls yours if one takes `v`, and the built-in one otherwise. For a `*Foe`, a `[]Foe` or a `?Foe`, the package of `Foe` counts, which is how `foes.next_wave(3)` finds its function.
 
-fn hurt(door: *Door, damage: int) {
-    door.hp -= damage
-}
-
-door: Door
-foe: enemies.Foe
-door.hurt(5)
-foe.hurt(3)
-```
-
-- **A. The calling package wins as soon as it has the name.** `foe.hurt(3)` is an error, because main's `hurt` takes a `*Door`. You write `enemies.hurt(&foe, 3)`.
-- **B. The calling package wins if one of its functions takes the value.** `foe.hurt(3)` calls the one in `enemies`.
-
-**Decided: B** (owner, 2026-12-31). Under A, adding a `hurt` for doors breaks calls elsewhere that have nothing to do with doors. B is also the rule for chibi's own functions today: `v.length()` calls yours if one takes `v`, and the built-in one otherwise. For a `*Foe`, a `[]Foe` or a `?Foe`, the package of `Foe` counts.
+A function of a third package needs that package's name. Where `combat` has the only `hit`, `foe.hit()` says: "`enemies.Foe` has no member `hit`, but the package `combat` has a function that takes it; write `combat.hit(...)`".
 
 ### Question 4: may you run a folder?
 
-`chibi run` takes one file, so a program of several files in one folder needs `chibi build a.chibi b.chibi` today. With packages, `chibi run shooter` could take all `.chibi` files of the folder, and start with the one that has code at its top level. `odin run .` works like that.
+**Decided: yes** (owner, 2026-12-31). `chibi run shooter` takes all `.chibi` files of the folder and starts with the one that has code at its top level. `odin run .` works like that. A program can then start as one folder and split into packages later.
 
-**Decided: yes** (owner, 2026-12-31). It is a small addition, and a program can then start as one folder and split into packages later.
+`chibi build` and `chibi c` take folders too, also mixed with files. **The order of the files no longer matters:** `chibi build lib.chibi main.chibi` starts with main.chibi. Until now the first file was the one that runs. Without any top-level code the program needs an `export fn main`. `chibi build shooter` names the program `shooter`, or asks for `-o` where the folder itself is in the way.
 
-### The other rules, which I'd choose as follows
+### The other rules
 
-- **The `package` line.** Every file of an imported folder needs it, and all must agree. It gives the package its name, so the folder `sdl3-3.4` can hold `package sdl`. It also catches a stray file, such as a script that lies in the folder. The file you run doesn't need the line.
-- **Which files.** All `.chibi` files directly in the folder. A folder inside it is a package of its own.
-- **Code at the top level** stays the privilege of the file you run. Variables may stand at the top level of any package.
-- **Code that nobody calls** is checked too, so mistakes show up before the first use. Shipped libraries could be checked only as far as a program uses them, as C headers are now.
-- **`context` blocks.** Inside its package a field keeps its plain name, as in `context.style`. Elsewhere it is `context.ui.style`.
-- **Lists as starting values.** A package's variable may start with a filled `[..]T`, as decided on 2026-12-15. Its elements are copied to the heap before the program starts.
+**Files**
 
-### How it would work in the compiler
+- Every file of an imported folder needs the `package` line, and all must agree. The line gives the package its name, so the folder `sdl3-3.4` can hold `package sdl`. It also catches a stray file, such as a script that lies in the folder. The files you run don't need it.
+- A package is all `.chibi` files directly in the folder, without hidden ones. A folder inside it is a package of its own.
+- Only the program you run has code at its top level. Any package may have variables there.
+- An import holds for its file. `const foes := import "enemies"` picks another name, and so does `const b := import "std/bits"` for a package of chibi's own.
+- Code that nobody calls is checked too, so mistakes show up before the first use.
+- A program can't be imported, as in Go.
 
-All lookups go through one table with an entry for each name. When a package is loaded, a pass over its syntax tree gives each name in it an entry of that package's own, as chibi does now for its own source files and for C headers. `Foe` in `enemies` and `Foe` in main.chibi are then two names that print alike. Names after a dot stay as they are, so fields match across packages.
+**Names**
 
-A program that imports no folder pays nothing. I expect about 50 instructions for each line of an imported package, 2% of a compile, and will measure it. Code that a macro takes from its caller keeps the caller's names, so `$ui.button(x)` finds the caller's `x`.
+- `pub` offers a function, macro, type, constant or variable to other packages. If only some overloads of a function are `pub`, a caller outside sees only those. The fields of a `pub struct` are visible everywhere, as in Zig and Odin.
+- The files you run need no `pub`. A generic function in `ui` that calls `x.draw()` finds your private `draw` for your own type.
+- `pub import "audio"` in `engine` hands a package on, so its users can write `engine.audio.open(2)`.
+- `foes.max(1, 2)` never means chibi's own `max`.
+
+**Imports under a condition**
+
+```chibi
+const EDITOR := false
+
+$if target_os == .macos { const gpu := import "metal" } else { const gpu := import "vulkan" }
+$if EDITOR { import "editor" }
+$if target_os == .windows { const win := import "windows.h" }
+```
+
+An import decides which names exist, so it has to be settled before any other code. Its condition can use `target_os`, `target_arch` and constants of the same package made from them, with `and`, `or`, `!`, `==`, `!=` and `in`. A branch that isn't taken doesn't need its folder or header. Code made at compile time can't import.
+
+**Macros**
+
+```chibi
+// tools/tools.chibi
+package tools
+
+const TOP := 100
+
+pub fn limited(value: code) -> code => $code(if $value > TOP then TOP else $value)
+
+pub fn each(name: string, items: code, body: code) -> code => $code {
+    for x in $items {
+        $name := x
+        $body
+    }
+}
+```
+
+```chibi
+// main.chibi
+import "tools"
+
+extern "printf" fn say(format: cstring, ..) -> i32
+
+fn run() -> int {
+    x := $tools.limited(250)
+    total := 0
+    $tools.each("item", $code(int.[ 1, 2, 3 ]), $code { total += item * x })
+    return total
+}
+
+_ = say("%lld\n", run())
+```
+
+This prints 600. Four rules make it work:
+
+1. A name in a macro's code is looked up in the package that wrote it, then in the one that uses the macro. So `limited` reads the private `TOP` of `tools`. Code handed to a macro keeps its own package, so `total` and `item` are the caller's.
+2. What a macro declares at the top level belongs to the package that uses the macro.
+3. A macro's locals never clash with the caller's, nor see them: `x` in `each` isn't the `x` in `run`. To share a local, a macro takes its name as a string and declares it with `$name := …`, or takes it as code. Rust's `macro_rules!` keeps locals apart in the same way.
+4. A name made from text, as in `$meta.ident(name)`, is looked up first where the macro is used.
+
+Within one package nothing changes: there a macro still sees the caller's locals.
+
+**The context**
+
+Each package adds its own fields to the context. Inside the package a field keeps its plain name, as in `context.volume`; elsewhere it is `context.ui.volume`. So two libraries can both have a `volume`. The program may give a library's field another starting value, with `context { ui.volume = 1 }`. A library can't do that to others, nor replace the whole context, and it doesn't see the program's own fields.
+
+### How it works in the compiler
+
+All lookups go through one table with an entry for each name. When a package is loaded, a pass over its syntax tree gives each name that is looked up an entry of that package's own. `Foe` in `enemies` and `Foe` in main.chibi are then two names that print alike. Names after a dot stay as they are, so fields match across packages. The same pass turns `enemies.Foe` into one name, so the checker finds it with a single lookup, like a name of the same file.
+
+| Compiling the compiler, 81,370 lines | Instructions |
+|---|---|
+| before this step | 489.0 million |
+| now, as plain files | 489.8 million (+0.15%) |
+| now, as one imported package | 500.0 million (+2.1% on top) |
+
+A line of an imported package costs 126 instructions more than a line of the program itself. I had expected 50. The pass over the tree takes 44 of them; it finds the names by looking at 64 nodes at a time. Writing longer names into the C code takes 24, and searching the generators for names they may make takes 16. The rest is reading the files and entering the names. Time grows with the size of the program and no faster: 40,000 packages compile in 0.3 s, and 40,000 files in one package in 0.1 s.
+
+### Limits
+
+- A package's variable can't start with a filled `[..]T` yet. The owner decided on 2026-12-15 that it may. It comes next.
+- `foes.$(…)`, a name made at compile time after a package's name, isn't supported.
+- `pub import` hands on only folders, not chibi's own packages or C headers.
+- The function that renames the members of a C header must stand in the package that imports the header.
+- A macro that brings its own top-level code doesn't make a file the one that runs.
+- A `pub fn` without `->` returns nothing, while a private one gets its result from its body. This older rule shows more often now.
+
+### How it was tested
+
+- 127 programs of several files in `test/packages_test.c`, run through the compiler's own command line, some also built with a C compiler.
+- A tool that cuts a program into random packages, adds the `pub`s it needs, and compares what the program prints. It ran 4,224 random programs and the 2,559 programs of the C tests, and found five bugs. Three of them were older and had nothing to do with packages.
+- The whole test suite with a compiler that treats every program as an imported package.
 
 ## Questions the owner must answer
 

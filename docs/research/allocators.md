@@ -270,7 +270,7 @@ So a context may hold a few dozen numbers and pointers, and a large table belong
 - `while context.depth < 5 { context.depth += 1; step() }` never ends, because each round starts from the context around the loop.
 - A default can't read the caller's context, as `allocator := context.allocator` does in Odin. `a: ?*Allocator = nil` and `a ?? context.allocator` in the body do the same.
 - gdb and lldb show `context` as a variable in the functions that change it. In a function that only reads it, they show nothing.
-- Two libraries that want the same field name can't be used together yet. Packages will put a library's fields under its own name.
+- ~~Two libraries that want the same field name can't be used together.~~ Since 2026-12-31 each package's fields stand under its own name, as in `context.ui.style` ([packages.md](packages.md#the-other-rules)).
 - A slice of an array in the context, `context.items[0..2] = 5`, can't be assigned. Copy the array to a local, change it and assign it back.
 
 **Where the form comes from.** Jai adds single fields with [`#add_context name := value`](https://github.com/Ivo-Balbaert/The_Way_to_Jai/blob/7cb2ea307ddb8594c84770c328462090093c5d43/book/25A_Context.md) and changes them with `push_context c { … }`. Odin has a [fixed list of fields](https://github.com/odin-lang/Odin/blob/74db646d3732928a0c15389a53e55ae153494d79/base/runtime/core.odin#L539-L551), with a pointer and a number for the program's use, and assignments that last to the end of the block. chibi takes the fields from Jai and the assignments from Odin. The error for a change without effect is chibi's own.

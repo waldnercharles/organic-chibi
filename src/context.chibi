@@ -20,10 +20,19 @@ struct ContextStart {
     name: NameId,
     decl: u32,
     node: u32,
-    field: u32,
     first_const: u32,
     nconsts: u32,
 }
+
+struct ContextPath {
+    part: NameId,
+    name: NameId,
+}
+
+const FIELD_KEY: u32 = 0x40000000
+const COMMON_KEY: u32 = 0x4FFFFFFF
+const START_KEY: u32 = 0x50000000
+const PART_KEY: u32 = 0x60000000
 
 @cold fn declare_context(c: *Checker, file: u32, first: u32, root: u32, chosen: bool) {
     if chosen {
@@ -44,6 +53,30 @@ struct ContextStart {
     c.context_blocks.push(decl)
 }
 
+@cold fn add_parts(c: *Checker) {
+    for decl, i in c.context_blocks {
+        package_ := c.files[c.decls[decl].file].package
+        p := &c.packages[package_]
+        if package_ == 0 {
+            continue
+        }
+        p.nblocks += 1
+        if p.nblocks != 1 {
+            continue
+        }
+
+        p.first_block = u32(i)
+        p.context = u32(c.decls.len)
+        p.field = names_scoped(c.names, p.name, outside_scope(package_))
+        part := c.decls[c.context]
+        part.name = names_scoped(c.names, .context_type, inside_scope(package_))
+        part.type = add_type(c, TYPE_STRUCT, p.context)
+        part.flags.runtime = false
+        c.decls.push(part)
+    }
+    grow_named(c)
+}
+
 @cold fn add_context(c: *Checker) {
     if c.allocator == 0 {
         add_allocators(c)
@@ -59,6 +92,10 @@ struct ContextStart {
     for decl in c.context..u32(c.decls.len) {
         c.decls[decl].flags.runtime = !extended
     }
+    if extended and c.packages.len != 0 {
+        c.split_context = c.context
+        add_parts(c)
+    }
 }
 
 fn block_of(c: *Checker, field: u32) -> u32 {
@@ -70,41 +107,41 @@ fn block_of(c: *Checker, field: u32) -> u32 {
     return blocks[0]
 }
 
-@cold fn report_twice(c: *Checker, decl: u32, field: u32, other: u32) {
-    file := c.decls[decl].file
-    home := c.decls[block_of(c, other)].file
-    if is_own_file(c, file) {
-        report(c, home, c.files[home].nodes.tokens[c.members[other].node], .context_allocator)
-        return
-    }
-    origin := SetInput.{ .file = home, .token = c.files[home].nodes.tokens[c.members[other].node] }
-    report_from(c, file, c.files[file].nodes.tokens[c.members[field].node], .context_twice, origin)
-}
+fn note_fields(c: *Checker, decl: u32) {
+    d := c.decls[decl]
+    own := d.flags.runtime
+    key := if own then COMMON_KEY else FIELD_KEY | c.files[d.file].package
+    n := entry_count(c, decl)
+    reserve_members(c, n)
+    for i in d.members..d.members + n {
+        name := c.members[i].name
+        if name == .none {
+            continue
+        }
 
-fn refuse_twice(c: *Checker) {
-    for decl in c.context_blocks {
-        first := c.decls[decl].members
-        for i in first..first + entry_count(c, decl) {
-            name := c.members[i].name
-            if name == .none {
-                continue
-            }
-            if c.named[name].bound == 0 {
-                c.named[name].bound = i + 1
-                continue
-            }
-            report_twice(c, decl, i, c.named[name].bound - 1)
+        token := c.files[d.file].nodes.tokens[c.members[i].node]
+        other := find_member(c, key, name)
+        if other != NO_SLOT {
+            home := c.decls[block_of(c, other)].file
+            origin := SetInput.{ .file = home, .token = c.files[home].nodes.tokens[c.members[other].node] }
+            report_from(c, d.file, token, .context_twice, origin)
+            c.members[i].name = .none
+            continue
+        }
+        if name == .allocator and !own {
+            report(c, d.file, token, .context_allocator)
+        } else if name == .allocator and find_member(c, FIELD_KEY, name) != NO_SLOT {
             c.members[i].name = .none
         }
+        map_member(c, key, name, i)
     }
+}
 
-    for &start in c.context_starts {
-        start.field = c.named[start.name].bound
-    }
-    for decl in c.context_blocks {
-        first := c.decls[decl].members
-        for m in c.members[first..first + entry_count(c, decl)] {
-            c.named[m.name].bound = 0
+fn note_parts(c: *Checker) {
+    reserve_members(c, u32(c.imported.len))
+    for imp in c.imported {
+        if imp.std == .none and c.packages[imp.package].context != 0 {
+            map_member(c, PART_KEY | c.files[imp.file].first_import, imp.name, imp.package)
         }
     }
 }
@@ -133,20 +170,41 @@ fn start_token(c: *Checker, start: ContextStart) -> SetInput {
     return SetInput.{ .file = file, .token = c.files[file].nodes.tokens[start.node] }
 }
 
-fn refuse_starts_twice(c: *Checker) {
-    for &start, i in c.context_starts {
-        first := c.named[start.name].bound
-        if first == 0 {
-            c.named[start.name].bound = u32(i) + 1
-            continue
+fn imported_package(c: *Checker, file: u32, name: NameId) -> u32 {
+    f := c.files[file]
+    for imp in c.imported[f.first_import:f.nimports] {
+        if imp.name == name and imp.std == .none {
+            return imp.package
         }
-        at := start_token(c, start.*)
-        report_from(c, at.file, at.token, .context_given, start_token(c, c.context_starts[first - 1]))
-        start.name = .none
     }
-    for start in c.context_starts {
-        c.named[start.name].bound = 0
+    return NO_COUNT
+}
+
+fn started_field(c: *Checker, start: ContextStart, complete: bool) -> u32 {
+    at := start_token(c, start)
+    f := c.files[at.file]
+    qualified := f.tokens.kinds[at.token - 1] == .period
+    package_ := if qualified then imported_package(c, at.file, NameId(f.tokens.ids[at.token - 2])) else f.package
+    if package_ == NO_COUNT {
+        report(c, at.file, at.token - 2, .unknown_name)
+        return NO_SLOT
     }
+
+    field := find_member(c, FIELD_KEY | package_, start.name)
+    foreign := package_ != f.package
+    if field == NO_SLOT and !qualified {
+        field = find_member(c, COMMON_KEY, start.name)
+        foreign = true
+    }
+    if field == NO_SLOT and complete {
+        kind := if qualified then DiagnosticKind.context_missing else .context_unknown
+        report(c, at.file, at.token, kind, if qualified then u32(c.packages[package_].name) else 0)
+    }
+    if field != NO_SLOT and foreign and f.package != 0 {
+        report(c, at.file, at.token, .context_foreign)
+        return NO_SLOT
+    }
+    return field
 }
 
 fn start_value(c: *Checker, start: ContextStart, type: TypeId) -> u32 {
@@ -198,17 +256,20 @@ fn settle_starts(c: *Checker, decl: u32) {
 }
 
 fn give_starts(c: *Checker, complete: bool) {
-    refuse_starts_twice(c)
-    for start in c.context_starts {
-        if start.name == .none {
+    reserve_members(c, u32(c.context_starts.len))
+    for start, i in c.context_starts {
+        field := started_field(c, start, complete)
+        if field == NO_SLOT {
             continue
         }
-        if start.field != 0 {
-            give_start(c, block_of(c, start.field - 1), start.field - 1, start)
-        } else if complete {
+        first := find_member(c, START_KEY, NameId(field))
+        if first != NO_SLOT {
             at := start_token(c, start)
-            report(c, at.file, at.token, .context_unknown)
+            report_from(c, at.file, at.token, .context_given, start_token(c, c.context_starts[first]))
+            continue
         }
+        map_member(c, START_KEY, NameId(field), u32(i))
+        give_start(c, block_of(c, field), field, start)
     }
     if c.context_starts.len != 0 {
         for decl in c.context_blocks {
@@ -219,52 +280,159 @@ fn give_starts(c: *Checker, complete: bool) {
 
 fn fields_start(c: *Checker, decl: u32) -> bool {
     d := c.decls[decl]
+    package_ := c.files[d.file].package
     start := true
     for m in c.members[d.members..d.members + d.member_count] {
         if m.value == MEMBER_NONE and !has_zero(c, m.type) {
             field := if m.name != .none then m else c.members[zeroless_member(c, m.type)]
-            report(c, d.file, c.files[d.file].nodes.tokens[m.node], .context_start, u32(field.name), u32(field.type))
+            kind := if package_ == 0 then DiagnosticKind.context_start else .context_start_in
+            called := if package_ == 0 then field.name else c.packages[package_].name
+            report(c, d.file, c.files[d.file].nodes.tokens[m.node], kind, u32(called), u32(field.type))
+            c.diags[c.diags.len - 1].name = field.name
             start = false
         }
     }
     return start
 }
 
+fn push_part(c: *Checker, decl: u32, name: NameId) {
+    if c.decls[decl].member_count == 0 {
+        return
+    }
+    root := c.decls[c.context].root
+    c.nunnamed += u32(name == .none)
+    c.scratch.push(Member.{ .name = name, .type = c.decls[decl].type, .node = root, .value = MEMBER_NONE })
+    push(c, c.files[c.decls[c.context].file].nodes.tokens[root], OPERAND_MEMBER, u32(c.scratch.len) - 1)
+}
+
 @cold fn gather_context(c: *Checker) {
     file := c.decls[c.context].file
-    root := c.decls[c.context].root
-    token := c.files[file].nodes.tokens[root]
+    token := c.files[file].nodes.tokens[c.decls[c.context].root]
     starts := true
     complete := !c.context_lost
+    replaced := false
     for decl in c.context_blocks {
-        if decl == c.temp_block and replaces_temp(c) {
+        if decl == c.temp_block and replaced and !shares_temp(c) {
             _ = c.context_blocks.pop()
             c.temp_block = 0
             break
         }
+        if decl == c.temp_block and replaced {
+            c.temp_name = names_scoped(c.names, .temp, outside_scope(0))
+            grow_named(c)
+        }
         need(c, decl, file, token)
         starts = starts and c.decls[decl].phase >= PHASE_RESOLVED
         complete = complete and !c.decls[decl].flags.incomplete
+
+        package_ := c.files[c.decls[decl].file].package
+        named := find_member(c, decl, .temp) != NO_SLOT
+        replaced = replaced or named and package_ == 0
+        if named and package_ != 0 {
+            c.packages[package_].temp = true
+        }
     }
     c.decls[c.context].flags.incomplete = !complete or !starts
     if starts {
-        refuse_twice(c)
+        for decl in c.context_blocks {
+            note_fields(c, decl)
+        }
+        note_parts(c)
         give_starts(c, complete)
     }
-
-    c.stack.reserve(c.context_blocks.len + 1)
     for decl in c.context_blocks {
-        if c.decls[decl].member_count == 0 {
-            continue
-        }
         starts = fields_start(c, decl) and starts
-        c.nunnamed += 1
-        c.scratch.push(Member.{ .type = c.decls[decl].type, .node = root, .value = MEMBER_NONE })
-        push(c, token, OPERAND_MEMBER, u32(c.scratch.len) - 1)
+    }
+    for p in c.packages {
+        if p.context != 0 {
+            need(c, p.context, file, token)
+        }
+    }
+
+    c.stack.reserve(c.context_blocks.len + c.packages.len + 1)
+    for decl in c.context_blocks {
+        if c.files[c.decls[decl].file].package == 0 {
+            push_part(c, decl, if decl == c.temp_block and c.temp_name != .temp then c.temp_name else .none)
+        }
+    }
+    for p in c.packages {
+        if p.context != 0 {
+            push_part(c, p.context, p.field)
+        }
     }
     if !starts {
         c.decls[c.context + 1].phase = PHASE_CHECKED
     }
+}
+
+fn is_part(c: *Checker, decl: u32) -> bool {
+    return c.packages[scope_of(c.names, c.decls[decl].name) / 2].context == decl
+}
+
+@cold fn gather_part(c: *Checker, decl: u32) {
+    p := c.packages[scope_of(c.names, c.decls[decl].name) / 2]
+    c.stack.reserve(int(p.nblocks) + 1)
+    for block in c.context_blocks[p.first_block:p.nblocks] {
+        push_part(c, block, .none)
+    }
+}
+
+fn own_field(c: *Checker, package_: u32, name: NameId) -> ContextPath {
+    if find_member(c, FIELD_KEY | package_, name) == NO_SLOT {
+        return ContextPath.{}
+    }
+    return ContextPath.{ .part = if package_ == 0 then .none else c.packages[package_].field, .name = name }
+}
+
+@cold fn context_path(c: *Checker, file: u32, name: NameId) -> ContextPath {
+    f := c.files[file]
+    path := if f.own then ContextPath.{} else own_field(c, f.package, name)
+    if path.name != .none {
+        return path
+    }
+    if find_member(c, COMMON_KEY, name) != NO_SLOT {
+        return ContextPath.{ .part = if name == .temp and c.temp_name != .temp then c.temp_name else .none, .name = name }
+    }
+    k := if f.nimports != 0 then find_member(c, PART_KEY | f.first_import, name) else NO_SLOT
+    if k != NO_SLOT {
+        return ContextPath.{ .name = c.packages[k].field }
+    }
+
+    places := Places.{ .c = c, .code = c.placing }
+    while path.name == .none and !places.done {
+        path = own_field(c, next_place(&places), name)
+    }
+    return path
+}
+
+fn literal_field(c: *Checker, file: u32, name: NameId) -> NameId {
+    if find_member(c, c.context, name) != NO_SLOT {
+        return name
+    }
+    path := context_path(c, file, name)
+    return if path.name == .none or path.part != .none then name else path.name
+}
+
+fn part_place(c: *Checker, o: Operand, part: NameId) -> Operand {
+    m := find_member(c, c.context, part)
+    address := check_emit(c, .field, pointer_type(c, c.members[m].type), place_address(c, o), field_layout(c, c.context, m))
+    return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }
+}
+
+fn report_elsewhere(c: *Checker, file: u32, token: u32) -> bool {
+    f := c.files[file]
+    name := NameId(f.tokens.ids[token])
+    if f.package != 0 and find_member(c, FIELD_KEY, name) != NO_SLOT {
+        report(c, file, token, .context_program)
+        return true
+    }
+    for imp in c.imported[f.first_import:f.nimports] {
+        if imp.std == .none and find_member(c, FIELD_KEY | imp.package, name) != NO_SLOT {
+            report(c, file, token, .context_elsewhere, u32(imp.name))
+            return true
+        }
+    }
+    return false
 }
 
 fn holds_start(c: *Checker) -> bool {
@@ -448,7 +616,7 @@ fn moved_place(c: *Checker, target: Operand, root: u32, slot: u32) -> Operand {
 fn names_temp(c: *Checker, node: u32) -> bool {
     f := c.files[c.body.file]
     kinds := f.nodes.kinds
-    if !(kinds[node - 1] in .{.literal, .anon_literal}) {
+    if c.temp_name != .temp or !(kinds[node - 1] in .{.literal, .anon_literal}) {
         return false
     }
 
@@ -464,12 +632,18 @@ fn names_temp(c: *Checker, node: u32) -> bool {
 }
 
 fn temp_address(c: *Checker, context: u32) -> u32 {
-    m := find_member(c, c.context, .temp)
-    return check_emit(c, .field, pointer_type(c, c.members[m].type), context, field_layout(c, c.context, m))
+    place := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | context }
+    apart := c.temp_name != .temp
+    if apart {
+        place = part_place(c, place, c.temp_name)
+    }
+    holder := if apart then c.temp_block else c.context
+    m := find_member(c, holder, .temp)
+    return check_emit(c, .field, pointer_type(c, c.members[m].type), value_of(place), field_layout(c, holder, m))
 }
 
 fn keep_temp(c: *Checker, node: u32) {
-    type := c.members[find_member(c, c.context, .temp)].type
+    type := c.members[find_member(c, c.temp_block, .temp)].type
     slot := add_slot(c, type, node)
     check_store_local(c, slot, check_load_at(c, type, temp_address(c, context_address(c))))
     c.kept_temp = slot + 1

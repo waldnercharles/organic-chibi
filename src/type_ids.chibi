@@ -24,6 +24,10 @@ fn path_name(c: *Checker, h: u64, name: NameId) -> u64 {
     return path_text(h, n.text[0:u64(n.len)])
 }
 
+fn path_package(c: *Checker, h: u64, package_: u32) -> u64 {
+    return if package_ == 0 then h else path_text(path_text(h, c.packages[package_].place), ".")
+}
+
 @cold fn has_c_twin(c: *Checker, name: NameId) -> bool {
     prefix: [16]u8 = undefined
     for k in 0..u32(c.c_imports.len) {
@@ -53,7 +57,14 @@ fn path_name(c: *Checker, h: u64, name: NameId) -> u64 {
         return path_name(c, h, name)
     }
     header := c.files[d.file].path
-    return path_name(c, path_text(path_text(h, C_HIDDEN), header[0:strlen(header)]), plain)
+    from := h
+    for imp in c.c_imports {
+        if imp.source == d.file {
+            from = path_package(c, h, c.files[imp.file].package)
+            break
+        }
+    }
+    return path_name(c, path_text(path_text(from, C_HIDDEN), header[0:strlen(header)]), plain)
 }
 
 @cold fn path_value(c: *Checker, h: u64, v: Operand) -> u64 {
@@ -131,6 +142,10 @@ fn path_decl(c: *Checker, h_in: u64, decl: u32) -> u64 {
         h = path_c_name(c, h, decl)
     } else if literal_of(c, decl) != 0 {
         h = path_name(c, path_decl(c, h, literal_home(c, decl)), d.name)
+    } else if d.name == .none and c.files[d.file].package != 0 {
+        path := c.files[d.file].path
+        h = path_text(path_package(c, h, c.files[d.file].package), last_part(path[0:strlen(path)]))
+        h = path_word(h, u64(d.first))
     } else if d.name == .none {
         h = path_word(h, u64(d.file) << 32 | u64(d.first))
     } else if d.root == 0 {
@@ -139,7 +154,7 @@ fn path_decl(c: *Checker, h_in: u64, decl: u32) -> u64 {
         name := node_name(c, d.file, d.root)
         h = path_name(c, path_text(h, "std/"), if is_own_name(name) then d.name else name)
     } else {
-        h = path_name(c, h, d.name)
+        h = path_name(c, path_package(c, h, package_of(c, decl)), d.name)
     }
     if made and c.copies[d.copy].gen == decl or d.flags.instance and !made {
         h = path_args(c, h, decl)

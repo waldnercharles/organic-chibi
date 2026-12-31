@@ -101,7 +101,7 @@ compile(Program *p, const char *text, u32 flags)
     }
 
     p->file = (ParsedFile){ "described.chibi", src, tokens, nodes, (u32)count, (u32)parser.top_count,
-                            false, !parser.dollar_params, parser.growable, parser.temp };
+                            false, !parser.dollar_params, parser.growable, parser.names, false, false, parser.imports, 0, 0, 0, NULL, 0 };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     check_package(&p->c);
     if (p->c.diags.len != 0 || !jit_compile(&p->n, &p->c, CONVENTION_HOST, flags)) {

@@ -1,8 +1,10 @@
 #ifndef CHIBI_EXTERN_H
 #define CHIBI_EXTERN_H
 
+#include <dirent.h>
 #include <signal.h>
 
+typedef struct dirent FolderEntry;
 typedef struct sigaction SignalAction;
 typedef stack_t SignalStack;
 

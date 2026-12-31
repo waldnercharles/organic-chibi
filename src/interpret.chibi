@@ -516,9 +516,8 @@ fn eval_forget_places(c: *Checker) {
     if start.phase < PHASE_RESOLVED or start.type == .none {
         return
     }
-    d := c.decls[c.context]
     heap := c.decls[c.named[NameId.own_c_heap].decl]
-    at := u64(start.value) + check_field_offset(c, field_layout(c, c.context, d.members + d.member_count - 1))
+    at := u64(start.value) + check_field_offset(c, context_field(c, .allocator))
     mem.unaligned_store(e.memory + at, bitcast(u64, e.memory) + (exact_bits(&c.exacts, heap.value) & 0xFFFFFFFF))
 }
 
@@ -1797,7 +1796,7 @@ fn eval_take_name(e: *Evaluator) -> NameId {
         refuse_name(c, file, token, name)
         return EVAL_REPORTED
     }
-    h := parse_text(c, file, token, text.text, u64(text.len))
+    h := parse_text(c, file, token, text.text, u64(text.len), .made = true)
     if h == 0 {
         return EVAL_REPORTED
     }

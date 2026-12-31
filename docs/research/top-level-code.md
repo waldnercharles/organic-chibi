@@ -23,7 +23,7 @@ Sources:
 
 **Recommendation: A.** chibi is its own build system (the compile-time row of decisions.md), so the build description can name the entry where the command line doesn't.
 
-Built: the driver's first file is the entry, as it was for the error on code in other files.
+Built: the driver's first file is the entry, as it was for the error on code in other files. Since 2026-12-31 it is C: running a folder needs it, and the order of the files no longer matters. Two files with code are an error that names both, and a file of an imported package can't have any ([packages.md](packages.md#question-4-may-you-run-a-folder)).
 
 ## 2. Top-level code and a `fn main` in the same program
 
