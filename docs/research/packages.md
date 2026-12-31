@@ -487,7 +487,127 @@ Edit and Continue needs a resident process anyway. So the question for chibi-v2 
 | Hot reload unit: whole DLL | Odin | Rebuild the whole DLL | All code in it | — | Simple; state lives in the host by hand | Stopgap only |
 | **Visibility: public with `pub`, private to package by default, optional file-private** | Go (package), Odin/C3 (file level) | — | — | — | Familiar | **Recommended**; interface = `pub` items, so the interface hash covers only them |
 
+## Importing a folder of your own
+
+Written 2026-12-31. This is a plan; nothing of it is built. The owner decided the main rules in the Modules row of [decisions.md](../decisions.md): a package is a directory, every file starts with `package name`, names are private unless marked `pub`, and `import "x"` binds the package's name in that file. Four questions are left.
+
+```
+shooter/
+    main.chibi
+    enemies/
+        foe.chibi
+        waves.chibi
+    ui/
+        button.chibi
+```
+
+```chibi
+// enemies/foe.chibi
+package enemies
+
+pub struct Foe {
+    hp: int = 10,
+    flash: f32,
+}
+
+pub fn hurt(foe: *Foe, damage: int) {
+    foe.hp -= damage
+    start_flash(foe)
+}
+
+fn start_flash(foe: *Foe) {
+    foe.flash = 0.2
+}
+```
+
+```chibi
+// main.chibi
+import "enemies"
+
+foe := enemies.Foe.{ .hp = 20 }
+foe.hurt(3)
+```
+
+The files of one folder see each other's names, as the files of one `chibi build` do today. `enemies.start_flash(&foe)` in main.chibi is an error, because `start_flash` isn't `pub`. The fields of a `pub struct` are visible everywhere, as in Zig and Odin. `const foes := import "enemies"` picks another name.
+
+### Question 1: where does the path start?
+
+waves.chibi wants a warning on the screen, so it needs `ui`.
+
+- **A. At the folder of the file that imports,** as in Odin ("the import will look relative to the current file", [overview](https://odin-lang.org/docs/overview/#import-statement)) and for files in Zig. waves.chibi writes `import "../ui"`.
+- **B. At the folder of the file you run,** close to Go, whose paths start at the module's root. waves.chibi writes `import "ui"`, as main.chibi does.
+
+| | A: from the importing file | B: from the file you run |
+|---|---|---|
+| waves.chibi imports `ui` | `import "../ui"` | `import "ui"` |
+| You copy a library with a folder `codec` of its own into the program | its `import "codec"` still works | it breaks: `codec` would have to lie beside main.chibi |
+| You move `enemies` to `game/enemies` | its own `"../ui"` changes, and so do the imports of `enemies` | only the imports of `enemies` change |
+| You run a small test program in `enemies` | works | the root is now `enemies`, so `import "ui"` in waves.chibi fails |
+
+**I recommend A.** A chibi program starts at whichever file you run, so B would give the same line another meaning in each program. Shipped and downloaded libraries get names of their own later, as `std/…` has now.
+
+### Question 2: may two packages import each other?
+
+`enemies` draws a health bar with `ui`, and `ui` shows a list of `[]enemies.Foe`.
+
+- **A. No,** as in Go and Odin, which reports "Cyclic importation". One of the two moves the shared types to a third package.
+- **B. Yes,** as in Zig and C3.
+
+Go needs the rule because it compiles one package after another and runs their initializers in that order. chibi checks the whole program at once and resolves each declaration when something needs it, and a library's variables get their values while compiling. So a circle costs nothing. A cache of checked packages could later treat a circle as one package.
+
+**I recommend B.** The report of 2026-11-09 recommended A, because a graph without circles is easier to schedule and to cache. The checker built since then gets by without one.
+
+### Question 3: which function does `foe.hurt(3)` call?
+
+main.chibi has no `hurt` of its own. The proposal of 2026-11-11 was to look in the calling package first, then in the package that declares the type of `foe`. C++ finds functions in the same way, in "the namespaces of their arguments" ([argument-dependent lookup](https://en.cppreference.com/w/cpp/language/adl)). It leaves one case open:
+
+```chibi
+// main.chibi
+import "enemies"
+
+struct Door {
+    hp: int = 50,
+}
+
+fn hurt(door: *Door, damage: int) {
+    door.hp -= damage
+}
+
+door: Door
+foe: enemies.Foe
+door.hurt(5)
+foe.hurt(3)
+```
+
+- **A. The calling package wins as soon as it has the name.** `foe.hurt(3)` is an error, because main's `hurt` takes a `*Door`. You write `enemies.hurt(&foe, 3)`.
+- **B. The calling package wins if one of its functions takes the value.** `foe.hurt(3)` calls the one in `enemies`.
+
+**I recommend B.** Under A, adding a `hurt` for doors breaks calls elsewhere that have nothing to do with doors. B is also the rule for chibi's own functions today: `v.length()` calls yours if one takes `v`, and the built-in one otherwise. For a `*Foe`, a `[]Foe` or a `?Foe`, the package of `Foe` counts.
+
+### Question 4: may you run a folder?
+
+`chibi run` takes one file, so a program of several files in one folder needs `chibi build a.chibi b.chibi` today. With packages, `chibi run shooter` could take all `.chibi` files of the folder, and start with the one that has code at its top level. `odin run .` works like that.
+
+**I recommend it.** It is a small addition, and a program can then start as one folder and split into packages later.
+
+### The other rules, which I'd choose as follows
+
+- **The `package` line.** Every file of an imported folder needs it, and all must agree. It gives the package its name, so the folder `sdl3-3.4` can hold `package sdl`. It also catches a stray file, such as a script that lies in the folder. The file you run doesn't need the line.
+- **Which files.** All `.chibi` files directly in the folder. A folder inside it is a package of its own.
+- **Code at the top level** stays the privilege of the file you run. Variables may stand at the top level of any package.
+- **Code that nobody calls** is checked too, so mistakes show up before the first use. Shipped libraries could be checked only as far as a program uses them, as C headers are now.
+- **`context` blocks.** Inside its package a field keeps its plain name, as in `context.style`. Elsewhere it is `context.ui.style`.
+- **Lists as starting values.** A package's variable may start with a filled `[..]T`, as decided on 2026-12-15. Its elements are copied to the heap before the program starts.
+
+### How it would work in the compiler
+
+All lookups go through one table with an entry for each name. When a package is loaded, a pass over its syntax tree gives each name in it an entry of that package's own, as chibi does now for its own source files and for C headers. `Foe` in `enemies` and `Foe` in main.chibi are then two names that print alike. Names after a dot stay as they are, so fields match across packages.
+
+A program that imports no folder pays nothing. I expect about 50 instructions for each line of an imported package, 2% of a compile, and will measure it. Code that a macro takes from its caller keeps the caller's names, so `$ui.button(x)` finds the caller's `x`.
+
 ## Questions the owner must answer
+
+The list of 2026-11-09. The Modules row of [decisions.md](../decisions.md) has settled 1 and 13 since, and the section above comes back to 2 and 3.
 
 1. **Package on disk.** Is a package exactly one directory, as in Go and Odin? Can one directory hold a package plus its tests?
 2. **Cycles.** Are import cycles between packages forbidden? This report recommends yes.
