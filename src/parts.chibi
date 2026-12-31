@@ -180,14 +180,14 @@ fn add_parts(s: *Split, type: TypeId, offset: u32, first: u32) -> bool {
     t := c.types[type]
     room := MOST_PARTS + first - u32(s.parts.len)
     s.visits += 1
-    if room == 0 or s.visits > MOST_VISITS or t.kind == TYPE_INT and t.arg0 > 64 {
+    if room == 0 or s.visits > MOST_VISITS or t.kind == .int and t.arg0 > 64 {
         return false
     }
     if !is_aggregate(c, type) {
         s.parts.push(Part.{ .offset = offset, .end = offset + u32(check_type_size(c, type)), .type = type, .lanes = 1 })
         return true
     }
-    if t.kind == TYPE_ARRAY and t.arg1 > MOST_PARTS {
+    if t.kind == .array and t.arg1 > MOST_PARTS {
         return false
     }
 
@@ -198,7 +198,7 @@ fn add_parts(s: *Split, type: TypeId, offset: u32, first: u32) -> bool {
         }
         return lanes.count <= room
     }
-    if t.kind == TYPE_ARRAY {
+    if t.kind == .array {
         step := u32(check_type_size(c, TypeId(t.arg0)))
         for k in 0..u32(t.arg1) {
             if !add_parts(s, TypeId(t.arg0), offset + k * step, first) {
@@ -209,7 +209,7 @@ fn add_parts(s: *Split, type: TypeId, offset: u32, first: u32) -> bool {
     }
 
     d := c.decls[t.arg0]
-    if d.kind != DECL_STRUCT {
+    if d.kind != .struct {
         return false
     }
     for m in d.members..d.members + d.member_count {

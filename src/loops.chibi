@@ -180,11 +180,11 @@ struct Hoist {
 
 fn is_header(c: *Checker, type: TypeId) -> bool {
     kind := c.types[type].kind
-    return kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE} or kind == TYPE_OPTIONAL and c.types[type].arg1 != 0
+    return kind in .{.pointer, .many, .slice} or kind == .optional and c.types[type].arg1 != 0
 }
 
 fn holds_number(c: *Checker, type: TypeId) -> bool {
-    return c.types[type].kind in .{TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_UINTPTR, TYPE_ERROR, TYPE_ENUM, TYPE_PACKED}
+    return c.types[type].kind in .{.bool, .int, .float, .uintptr, .error, .enum, .packed}
 }
 
 fn is_unnamed_slot(h: *Hoist, fn_: *IrFunc, slot: u32) -> bool {
@@ -197,7 +197,7 @@ fn picks_component(h: *Hoist, i: u32) -> bool {
     if (a & IR_CONST) != 0 or (h.ops[i].b & IR_CONST) == 0 {
         return false
     }
-    return h.c.types[h.ops[a].type].kind == TYPE_POINTER or h.ops[a].kind == .load and is_unnamed_slot(h, h.fn, h.ops[a].a)
+    return h.c.types[h.ops[a].type].kind == .pointer or h.ops[a].kind == .load and is_unnamed_slot(h, h.fn, h.ops[a].a)
 }
 
 fn is_list(c: *Checker, type: TypeId) -> bool {
@@ -316,7 +316,7 @@ fn starts_with(c: *Checker, whole: TypeId, part: TypeId) -> bool {
     type := whole
     while type != part and holds_fields(c, type) {
         d := &c.decls[c.types[type].arg0]
-        if d.kind == DECL_UNION or d.member_count == 0 {
+        if d.kind == .union or d.member_count == 0 {
             return false
         }
         type = c.members[d.members].type
@@ -344,7 +344,7 @@ fn view_fields(c: *Checker, place: *Place, holder: TypeId, component: u64) -> in
 fn own_layout(c: *Checker, holder: TypeId, layout: u32) -> u32 {
     decl := c.types[holder].arg0
     member := field_member(c, decl, layout)
-    while c.decls[decl].kind != DECL_UNION {
+    while c.decls[decl].kind != .union {
         if !is_promoted(c, decl, member) {
             return field_layout(c, decl, member)
         }
@@ -393,7 +393,7 @@ fn place_of(h: *Hoist, fn_: *IrFunc, address: u32, type: TypeId) -> Place {
             to := pointed_to(c, ops[x].type)
             if nparts == 0 and is_list(c, holder) and is_list(c, to) {
                 place.type = holder
-            } else if holder in .{.none, .void, .u8} or holder != to and c.types[ops[x].type].kind == TYPE_POINTER and is_same_object(c, holder, to) {
+            } else if holder in .{.none, .void, .u8} or holder != to and c.types[ops[x].type].kind == .pointer and is_same_object(c, holder, to) {
                 return place
             } else if holder != to {
                 break
@@ -411,7 +411,7 @@ fn place_of(h: *Hoist, fn_: *IrFunc, address: u32, type: TypeId) -> Place {
             known := b & IR_CONST != 0 and component < MANY_COMPONENTS
             component = if known then component + min(code.consts[fn_.first_const + (b & ~u32(IR_CONST))].bits, MANY_COMPONENTS) else MANY_COMPONENTS
         }
-        if kind == .index and holder != .none and c.types[ops[a].type].kind == TYPE_POINTER {
+        if kind == .index and holder != .none and c.types[ops[a].type].kind == .pointer {
             if holds_fields(c, holder) {
                 nparts = view_fields(c, &place, holder, component)
                 x = a
@@ -569,7 +569,7 @@ fn viewed_type(c: *Checker, type_in: TypeId) -> TypeId {
 
 fn points_to_many(c: *Checker, type_in: TypeId) -> bool {
     type := pointer_part(c, type_in)
-    return c.types[type].kind == TYPE_MANY or is_array(c, pointed_to(c, type))
+    return c.types[type].kind == .many or is_array(c, pointed_to(c, type))
 }
 
 fn add_view(h: *Hoist, first: int, type: TypeId, many: bool = false) {

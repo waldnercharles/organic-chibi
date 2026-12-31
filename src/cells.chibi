@@ -299,7 +299,7 @@ fn stored_in(c: *Checker, v: u32, slot: u32) -> u32 {
 }
 
 fn held_type(c: *Checker, type: TypeId) -> TypeId {
-    return if c.types[type].kind == TYPE_OPTIONAL then TypeId(c.types[type].arg0) else type
+    return if c.types[type].kind == .optional then TypeId(c.types[type].arg0) else type
 }
 
 fn loaded_local(c: *Checker, v: u32, left: *u32) -> u32 {
@@ -326,8 +326,8 @@ fn loaded_local(c: *Checker, v: u32, left: *u32) -> u32 {
 fn overlays(c: *Checker, decl_in: u32, member_in: u32) -> bool {
     decl := decl_in
     member := member_in
-    while c.decls[decl].kind != DECL_UNION {
-        if c.decls[decl].kind == DECL_TAGGED or !is_promoted(c, decl, member) {
+    while c.decls[decl].kind != .union {
+        if c.decls[decl].kind == .tagged or !is_promoted(c, decl, member) {
             return false
         }
         name := c.members[member].name
@@ -358,7 +358,7 @@ fn layout_holder(c: *Checker, holder: TypeId, layout: u32) -> TypeId {
     if !is_soa(c, holder) or (layout -% d.value -% 2) / 2 < d.member_count {
         return holder
     }
-    return c.types[intern_type(c, TYPE_MANY, u32(soa_row(c, holder)), 0)].soa
+    return c.types[intern_type(c, .many, u32(soa_row(c, holder)), 0)].soa
 }
 
 fn column_view(c: *Checker, field: u32) -> TypeId {
@@ -384,7 +384,7 @@ fn column_cell(c: *Checker, field: u32, view: TypeId, load: u32, index: u32, lef
         if !stays(c, load, root_reach(c, at)) {
             return add_cell(c, .unknown, type, load)
         }
-        at = add_cell(c, .load, if form == TYPE_POINTER then pointer_type(c, row) else slice_type(c, row), at)
+        at = add_cell(c, .load, if form == .pointer then pointer_type(c, row) else slice_type(c, row), at)
     }
     if index != NO_CELL {
         at = add_cell(c, .element, pointer_type(c, row), at, index)
@@ -395,7 +395,7 @@ fn column_cell(c: *Checker, field: u32, view: TypeId, load: u32, index: u32, lef
 fn loaded_cell(c: *Checker, v: u32, left: *u32) -> u32 {
     op := c.body.code.ops[c.body.first + v]
     view := column_view(c, op.a)
-    if view != .none and c.types[c.types[view].soa].kind == TYPE_POINTER {
+    if view != .none and c.types[c.types[view].soa].kind == .pointer {
         return column_cell(c, op.a, view, v, NO_CELL, left)
     }
     at := cell_of(c, op.a, left)
@@ -419,7 +419,7 @@ fn element_cell(c: *Checker, v: u32, left: *u32) -> u32 {
 
     from := cell_of(c, op.a, left)
     first := c.cells[index].kind == .constant and c.cells[index].a == 0 and c.cells[index].b == 0
-    if first and c.types[op.type].kind != TYPE_POINTER {
+    if first and c.types[op.type].kind != .pointer {
         return from
     }
     return add_cell(c, .element, op.type, from, index)
@@ -435,7 +435,7 @@ fn viewed_cell(c: *Checker, v: u32, left: *u32) -> u32 {
         }
         a := TypeId(c.types[was].arg0)
         b := TypeId(c.types[op.type].arg0)
-        views := c.types[was].kind == TYPE_POINTER and c.types[op.type].kind == TYPE_POINTER
+        views := c.types[was].kind == .pointer and c.types[op.type].kind == .pointer
         if views and is_soa(c, a) and is_soa(c, b) and soa_row(c, a) == soa_row(c, b) {
             return from
         }
@@ -560,7 +560,7 @@ fn shown_cell(c: *Checker, x: u32) -> u32 {
 }
 
 fn is_sequence(c: *Checker, x: u32) -> bool {
-    return c.types[c.cells[x].type].kind != TYPE_POINTER
+    return c.types[c.cells[x].type].kind != .pointer
 }
 
 fn column_owner(c: *Checker, x: u32) -> u32 {
@@ -969,7 +969,7 @@ fn root_slot(c: *Checker, x_in: u32) -> u32 {
 }
 
 fn holds_places(c: *Checker, type: TypeId) -> bool {
-    return is_aggregate(c, type) or c.types[type].kind == TYPE_OPTIONAL
+    return is_aggregate(c, type) or c.types[type].kind == .optional
 }
 
 fn misses(c: *Checker, w: *Written, x: u32) -> bool {
@@ -1078,7 +1078,7 @@ fn makes_call(c: *Checker, file: u32, callee: u32) -> bool {
             return false
         }
         d := &c.decls[c.named[name].decl]
-        return !is_builtin_type_name(name) and !(plain in .{.assert, .parse}) and !(d.kind in DECL_STRUCT..=DECL_TAGGED) and d.type != .type
+        return !is_builtin_type_name(name) and !(plain in .{.assert, .parse}) and !(d.kind in .struct..=.tagged) and d.type != .type
     }
     if kinds[callee] == .field and kinds[callee - 1] == .name {
         holder := u32(plain_name(c.names, node_name(c, file, callee - 1)))
@@ -1133,7 +1133,7 @@ fn never_written(c: *Checker, x_in: u32) -> bool {
 
 fn is_beside(c: *Checker, x: u32, name: NameId) -> bool {
     holder := c.types[pointee(c, c.cells[x].a)].arg0
-    return c.decls[holder].kind == DECL_TAGGED and cell_member(c, x) != name and find_member(c, holder, name) != NO_SLOT
+    return c.decls[holder].kind == .tagged and cell_member(c, x) != name and find_member(c, holder, name) != NO_SLOT
 }
 
 fn has_field(c: *Checker, x: u32, name: NameId) -> bool {
@@ -1482,7 +1482,7 @@ fn expose_slot(c: *Checker, slot: u32, token: u32, whole: bool = false) {
     inside := is_memory_optional(c, type)
     first := slot_at(c, slot).weight != WEIGHT_ADDRESSED
     slot_at(c, slot).weight = WEIGHT_ADDRESSED
-    if whole and (inside or c.types[type].kind == TYPE_OPTIONAL) {
+    if whole and (inside or c.types[type].kind == .optional) {
         state := narrow_state(c, slot)
         if state.* == NARROW_ON or state.* == NARROW_OFF and c.body.depth != 0 and is_hidden(c, slot) {
             report_name(c, c.body.file, token, .code_narrowed, slot_at(c, slot).name)
@@ -1580,7 +1580,7 @@ fn is_unchecked(c: *Checker, o: Operand) -> bool {
     if is_place(o) {
         return is_memory_optional(c, place_type(c, o))
     }
-    return is_value_type(o.type) and c.types[o.type].kind == TYPE_OPTIONAL and !is_nonnil(o)
+    return is_value_type(o.type) and c.types[o.type].kind == .optional and !is_nonnil(o)
 }
 
 fn is_late(c: *Checker, o: Operand) -> bool {
@@ -1595,7 +1595,7 @@ fn is_late(c: *Checker, o: Operand) -> bool {
 }
 
 fn points_inside(c: *Checker, from: TypeId, to: TypeId) -> bool {
-    if c.types[from].kind != TYPE_POINTER or c.types[to].kind != TYPE_POINTER {
+    if c.types[from].kind != .pointer or c.types[to].kind != .pointer {
         return false
     }
     whole := TypeId(c.types[from].arg0)

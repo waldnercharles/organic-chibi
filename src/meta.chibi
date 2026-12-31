@@ -1,7 +1,7 @@
 import "std/mem"
 
 const META_KIND_NAMES := string.["void", "bool", "int", "float", "uintptr", "error", "type", "pointer", "optional", "error_union", "slice", "array", "struct", "vector", "fn", "enum", "union", "many", "packed", "code", "growable", "soa"]
-const META_KIND_OF := u8.[0xFF, 0, 1, 2, 3, 4, 5, 6, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 0xFF, 18, 19]
+const META_KIND_OF: [TypeKind]u8 = .[0xFF, 0, 1, 2, 3, 4, 5, 6, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 0xFF, 18, 19]
 
 const NAME_BY_CALL := 0xFFFFFFFF
 const FIELD_BYTES := 40
@@ -17,12 +17,12 @@ fn meta_name(c: *Checker, text: string) -> NameId {
 
 fn meta_enum(c: *Checker) -> TypeId {
     decl := u32(c.decls.len)
-    type := add_type(c, TYPE_ENUM, decl, u64(TypeId.u8))
+    type := add_type(c, .enum, decl, u64(TypeId.u8))
     first := u32(c.members.len)
     n := u32(META_KIND_NAMES.len)
     c.decls.push(Decl.{
         .name = .meta_kind,
-        .kind = DECL_ENUM,
+        .kind = .enum,
         .phase = PHASE_CHECKED,
         .type = type,
         .members = first,
@@ -39,9 +39,9 @@ fn meta_enum(c: *Checker) -> TypeId {
 fn meta_struct(c: *Checker) -> TypeId {
     d := &c.decls
     decl := u32(d.len)
-    type := add_type(c, TYPE_STRUCT, decl)
+    type := add_type(c, .struct, decl)
     first := u32(c.members.len)
-    d.push(Decl.{ .name = .meta_field, .kind = DECL_STRUCT, .type = type, .members = first, .member_count = 4 })
+    d.push(Decl.{ .name = .meta_field, .kind = .struct, .type = type, .members = first, .member_count = 4 })
     c.members.push(Member.{ .name = meta_name(c, "name"), .type = .string, .value = MEMBER_NONE })
     c.members.push(Member.{ .name = .type, .type = .type_value, .value = MEMBER_NONE })
     c.members.push(Member.{ .name = meta_name(c, "offset"), .type = .i64, .value = MEMBER_NONE })
@@ -89,7 +89,7 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
     if has_failed_part(c, t) {
         return true
     }
-    if c.types[t].kind in .{TYPE_STRUCT, TYPE_PACKED} {
+    if c.types[t].kind in .{.struct, .packed} {
         d := c.decls[listed_decl(c, c.types[t].arg0)]
         for m in c.members[d.members..d.members + d.member_count] {
             if m.type == .none {
@@ -103,14 +103,14 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
 fn set_in(c: *Checker, t: TypeId) -> TypeId {
     type := if is_outcome(c, t) then c.types[t].outcome else t
     return switch c.types[type].kind {
-        TYPE_ERROR => type
-        TYPE_ERROR_UNION => error_set_of(c, type)
+        .error => type
+        .error_union => error_set_of(c, type)
         _ => .none
     }
 }
 
 fn has_fields(c: *Checker, t: TypeId) -> bool {
-    return c.types[t].kind in .{TYPE_STRUCT, TYPE_PACKED, TYPE_ENUM} and !is_hidden(c, t) or set_in(c, t) != .none
+    return c.types[t].kind in .{.struct, .packed, .enum} and !is_hidden(c, t) or set_in(c, t) != .none
 }
 
 const COUNT_NAMES := NameId.[.len, .cap, .allocator]
@@ -161,7 +161,7 @@ fn named_set(c: *Checker, set: TypeId) -> TypeId {
 @cold fn error_fields(c: *Checker, file: u32, token: u32, set: TypeId) -> Operand {
     list := u32(c.types[set].arg1)
     n := c.lists[list]
-    array := intern_type(c, TYPE_ARRAY, u32(meta_type(c, 1)), u64(n))
+    array := intern_type(c, .array, u32(meta_type(c, 1)), u64(n))
     written := c.lists[list + n + 1]
     if written != 0 {
         return Operand.{ .type = array, .ref = written - 1 }
@@ -201,7 +201,7 @@ fn named_set(c: *Checker, set: TypeId) -> TypeId {
     record := meta_type(c, 1)
     list := listed_decl(c, decl)
     n := d[list].member_count
-    array := intern_type(c, TYPE_ARRAY, u32(record), u64(n))
+    array := intern_type(c, .array, u32(record), u64(n))
     if d[decl].extra != 0 {
         return Operand.{ .type = array, .ref = d[decl].extra - 1 }
     }
@@ -214,8 +214,8 @@ fn named_set(c: *Checker, set: TypeId) -> TypeId {
     for i in 0..n {
         member := d[list].members + i
         m := c.members[member]
-        offset := if k == TYPE_ENUM then 0 else payload + check_member_offset(c, list, member)
-        value := if k == TYPE_ENUM then known_value(c, m.value) else if list != decl then tag_value(c, c.types[tag_type(c, decl)].arg0, m.name) else 0
+        offset := if k == .enum then 0 else payload + check_member_offset(c, list, member)
+        value := if k == .enum then known_value(c, m.value) else if list != decl then tag_value(c, c.types[tag_type(c, decl)].arg0, m.name) else 0
         if !put_field(c, file, token, at + FIELD_BYTES * i, field_name(c, t, member), if m.type != .none then m.type else TypeId.void, offset, value) {
             return poison
         }
@@ -231,7 +231,7 @@ fn meta_kind_of(c: *Checker, t: TypeId) -> u8 {
     if is_growable(c, t) or is_soa(c, t) {
         return if is_soa(c, t) then KIND_SOA else KIND_GROWABLE
     }
-    return META_KIND_OF[if is_outcome(c, t) then TYPE_ERROR_UNION else if is_memory_optional(c, t) then TYPE_OPTIONAL else if is_untagged_union(c, t) or is_tagged_union(c, t) then TYPE_UNION else c.types[t].kind]
+    return META_KIND_OF[if is_outcome(c, t) then .error_union else if is_memory_optional(c, t) then .optional else if is_untagged_union(c, t) or is_tagged_union(c, t) then .union else c.types[t].kind]
 }
 
 fn meta_kind(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
@@ -271,10 +271,10 @@ fn meta_words(x: [*]u32, name: NameId) -> u32 {
 fn type_naming(c: *Checker, file: u32, node: u32) -> u32 {
     d := &c.decls
     decl := c.body.decl
-    if d[decl].kind == DECL_CONST and d[decl].root == node + 1 and d[decl].file == file {
+    if d[decl].kind == .const and d[decl].root == node + 1 and d[decl].file == file {
         return decl
     }
-    return if d[decl].kind == DECL_FN and c.body.kinds[node + 1] == .return_value then NAME_BY_CALL else 0
+    return if d[decl].kind == .fn and c.body.kinds[node + 1] == .return_value then NAME_BY_CALL else 0
 }
 
 @noinline fn shape_name(c: *Checker, decl: u32) -> NameId {
@@ -284,8 +284,8 @@ fn type_naming(c: *Checker, file: u32, node: u32) -> u32 {
     size: u64 = 0
     stream := open_memstream(bitcast(?*?*u8, &text), &size)
     w := Writer.{ .file = stream!! }
-    write(&w, if d[decl].kind == DECL_ENUM then "enum" else if d[decl].kind in DECL_UNION..=DECL_TAGGED then "union" else "struct")
-    before := if d[decl].kind == DECL_TAGGED then written_tag(c, decl) else if is_struct(c, type) then .none else TypeId(c.types[type].arg1)
+    write(&w, if d[decl].kind == .enum then "enum" else if d[decl].kind in .union..=.tagged then "union" else "struct")
+    before := if d[decl].kind == .tagged then written_tag(c, decl) else if is_struct(c, type) then .none else TypeId(c.types[type].arg1)
     if before != .none {
         write(&w, ": ")
         print_type(&w, c, before)
@@ -308,7 +308,7 @@ fn elem_of(c: *Checker, type: TypeId) -> TypeId {
     if is_growable(c, t) {
         return growable_elem(c, t)
     }
-    return if c.types[t].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL, TYPE_SLICE, TYPE_ARRAY, TYPE_VECTOR} then TypeId(c.types[t].arg0) else .none
+    return if c.types[t].kind in .{.pointer, .many, .optional, .slice, .array, .vector} then TypeId(c.types[t].arg0) else .none
 }
 
 fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {

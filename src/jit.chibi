@@ -365,41 +365,41 @@ fn jit_is_vector64(info: Info) -> bool {
 
 fn type_info(c: *Checker, type: TypeId) -> Info {
     kind := c.types[type].kind
-    if kind in .{TYPE_ENUM, TYPE_PACKED} {
+    if kind in .{.enum, .packed} {
         backing := TypeId(c.types[type].arg1)
         return if backing != .none then type_info(c, backing) else Info.{ .unsupported = true }
     }
     if check_is_flag_optional(c, type) {
         return type_info(c, TypeId(c.types[type].arg0))
     }
-    if kind == TYPE_ERROR_UNION {
+    if kind == .error_union {
         return type_info(c, check_error_union_first(c, type))
     }
-    if kind in .{TYPE_POINTER, TYPE_MANY, TYPE_FN, TYPE_OPTIONAL} {
+    if kind in .{.pointer, .many, .fn, .optional} {
         return Info.{ .scale = 3 }
     }
-    if kind == TYPE_SLICE {
+    if kind == .slice {
         return Info.{ .scale = 3, .pair = true }
     }
-    if kind in .{TYPE_ARRAY, TYPE_STRUCT} {
+    if kind in .{.array, .struct} {
         return Info.{ .memory = true }
     }
-    if kind == TYPE_VECTOR {
+    if kind == .vector {
         lane := type_info(c, TypeId(c.types[type].arg0))
         return Info.{ .scale = lane.scale, .float = lane.float, .signed = lane.signed, .small = check_type_size(c, type) == 64, .unsupported = true, .memory = true }
     }
     bits := c.types[type].arg0
-    integer := kind in .{TYPE_INT, TYPE_ERROR, TYPE_CODE, TYPE_TYPE}
+    integer := kind in .{.int, .error, .code, .type}
     if integer and bits == 128 {
         return Info.{ .scale = 3, .signed = c.types[type].arg1 != 0, .unsupported = true, .memory = true, .pair = true }
     }
     width := if integer then u32(check_int_size(bits)) * 8 else bits
     scale: u2 = switch width { 64 => 3, 32 => 2, 16 => 1, _ => 0 }
-    supported := kind in .{TYPE_NONE, TYPE_VOID, TYPE_BOOL} or integer and bits <= 64 or kind in .{TYPE_UINTPTR, TYPE_FLOAT}
+    supported := kind in .{.none, .void, .bool} or integer and bits <= 64 or kind in .{.uintptr, .float}
     return Info.{
         .scale = scale,
-        .float = kind == TYPE_FLOAT,
-        .signed = kind == TYPE_INT and c.types[type].arg1 != 0,
+        .float = kind == .float,
+        .signed = kind == .int and c.types[type].arg1 != 0,
         .small = integer and width < 32,
         .unsupported = !supported,
     }
@@ -407,10 +407,10 @@ fn type_info(c: *Checker, type: TypeId) -> Info {
 
 fn exact_width(c: *Checker, type_in: TypeId) -> u32 {
     type := type_in
-    if c.types[type].kind in .{TYPE_ENUM, TYPE_PACKED} and c.types[type].arg1 != 0 {
+    if c.types[type].kind in .{.enum, .packed} and c.types[type].arg1 != 0 {
         type = TypeId(c.types[type].arg1)
     }
-    return if c.types[type].kind == TYPE_INT then c.types[type].arg0 else u32(check_type_size(c, type)) * 8
+    return if c.types[type].kind == .int then c.types[type].arg0 else u32(check_type_size(c, type)) * 8
 }
 
 fn callee_type(e: *Emit, i: u32) -> TypeId {
@@ -1186,7 +1186,7 @@ fn fetch_part(e: *Emit, x: u32, scratch: u5) -> u5 {
 
 fn frame_align(c: *Checker, type: TypeId) -> u32 {
     size := check_type_size(c, type)
-    lanes := size == 64 and c.types[type].kind == TYPE_ARRAY and c.types[c.types[type].arg0].kind == TYPE_INT
+    lanes := size == 64 and c.types[type].kind == .array and c.types[c.types[type].arg0].kind == .int
     return if size == 16 or lanes or check_is_vector(c, type) then 16 else check_type_align(c, type)
 }
 
@@ -1269,7 +1269,7 @@ fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
 }
 
 @noinline fn bind_c(e: *Emit, n: *Native, decl: u32) -> bool {
-    global := e.c.decls[decl].kind == DECL_VAR
+    global := e.c.decls[decl].kind == .var
     if symbol_length(symbol_of(e.c, decl)) > LONGEST_SYMBOL {
         e.as.error = if global then "the name of an `extern` global is longer than 255 bytes" else "the name of an `extern fn` is longer than 255 bytes"
         return false

@@ -10,7 +10,7 @@ fn called_set(c: *Checker, callee: Operand) -> u32 {
         return 0
     }
     decl := c.named[c.receivers[callee.ref].name].decl
-    return if decl != 0 and c.decls[decl].kind == DECL_FN and !c.decls[decl].flags.runtime then decl else 0
+    return if decl != 0 and c.decls[decl].kind == .fn and !c.decls[decl].flags.runtime then decl else 0
 }
 
 fn param_name(c: *Checker, file: u32, node: u32) -> NameId {

@@ -358,13 +358,13 @@ fn round_constant(c: *Checker, kind: IrKind, v: u32) -> u32 {
         return below
     }
     status: u32 = undefined
-    above := exact_binary(e, EXACT_ADD, below, EXACT_ONE, 4095, &status)
+    above := exact_binary(e, .add, below, EXACT_ONE, 4095, &status)
     if kind != .round {
         return above
     }
 
-    past := exact_binary(e, EXACT_SUB, v, below, 4095, &status)
-    order := exact_compare(e, exact_binary(e, EXACT_ADD, past, past, 4095, &status), EXACT_ONE)
+    past := exact_binary(e, .sub, v, below, 4095, &status)
+    order := exact_compare(e, exact_binary(e, .add, past, past, 4095, &status), EXACT_ONE)
     up := order > 0 or order == 0 and exact_bits(e, below) & 1 != 0
     return if up then above else below
 }
@@ -689,7 +689,7 @@ fn lent_type(c: *Checker, m: int, top: int) -> TypeId {
     type: TypeId = .none
     if callee.type == OPERAND_METHOD {
         type = type_of(c, c.receivers[callee.ref].value)
-        while is_value_type(type) and c.types[type].kind == TYPE_POINTER {
+        while is_value_type(type) and c.types[type].kind == .pointer {
             type = TypeId(c.types[type].arg0)
         }
         type = whole_type(c, Operand.{ .type = type, .ref = 0 })

@@ -99,7 +99,7 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
 
 fn quotes_value(c: *Checker, type: TypeId) -> bool {
     k := c.types[type].kind
-    return type == .string or k in .{TYPE_CODE, TYPE_TYPE, TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_ENUM} and !check_is_int128(type)
+    return type == .string or k in .{.code, .type, .int, .float, .bool, .enum} and !check_is_int128(type)
 }
 
 @noinline fn quote_operand(c: *Checker, file: u32, node: u32, v_token: u32, v_in: Operand) {
@@ -173,7 +173,7 @@ fn name_part(c: *Checker, file: u32, token: u32, v: Operand) -> Operand {
         return v
     }
     type := if is_place(v) then place_type(c, v) else check_value_type(c, file, token, v)
-    if type != .none and (type != .string and !(c.types[type].kind in .{TYPE_INT, TYPE_ENUM}) or check_is_int128(type)) {
+    if type != .none and (type != .string and !(c.types[type].kind in .{.int, .enum}) or check_is_int128(type)) {
         report(c, file, token, .hole_part, .arg2 = u32(type))
         return poison
     }
@@ -1017,7 +1017,7 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
             callee = c.named[placed_name(c, c.body.file, token, NameId(id))].decl
         }
     }
-    if callee == 0 or c.decls[callee].kind != DECL_FN {
+    if callee == 0 or c.decls[callee].kind != .fn {
         return 0
     }
 

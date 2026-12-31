@@ -1107,7 +1107,7 @@ fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
     from := operand_info(e, a)
     to_bits := exact_width(e.c, to)
     to_signed := is_signed(tt)
-    members := e.c.types[to].kind == TYPE_ENUM
+    members := e.c.types[to].kind == .enum
     trap := if members then u8(TRAP_RANGE) else u8(e.ir.ops[e.fn.first + i].b)
     if jit_is_float(from) {
         ra := fetch(e, a, V30)

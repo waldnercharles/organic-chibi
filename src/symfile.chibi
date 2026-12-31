@@ -387,7 +387,7 @@ fn var_placed(c: *Checker, type: TypeId, homes: [*]u32, pair: bool) -> bool {
     if !pair {
         return homes[0] & HOME_KIND != 0
     }
-    return (c.types[type].kind == TYPE_SLICE or check_is_flag_optional(c, type)) and (homes[0] | homes[1]) & HOME_KIND
+    return (c.types[type].kind == .slice or check_is_flag_optional(c, type)) and (homes[0] | homes[1]) & HOME_KIND
 }
 
 fn put_piece(b: *Bytes, size: u64) {
@@ -434,7 +434,7 @@ fn put_var_home(b: *Bytes, c: *Checker, type: TypeId, homes: [*]u32, pair: bool,
     if !pair {
         put_home(b, homes[0], sp)
     } else {
-        optional := c.types[type].kind == TYPE_OPTIONAL
+        optional := c.types[type].kind == .optional
         whole := check_type_size(c, type)
         first := if optional then check_type_size(c, TypeId(c.types[type].arg0)) else 8
         sizes := u64.[first, if optional then sizeof(bool) else 8]
@@ -501,14 +501,14 @@ fn write_base(b: *Bytes, name: [*]u8, encoding: u32, size: u32) {
 }
 
 fn base_name(c: *Checker, type: TypeId) -> [*]u8 {
-    return if c.types[type].kind == TYPE_ERROR then "error" else symfile_fixed_names[u32(type)]
+    return if c.types[type].kind == .error then "error" else symfile_fixed_names[u32(type)]
 }
 
 fn write_typedef(b: *Bytes, c: *Checker, d: *TypeDies, type: TypeId) {
     name := base_name(c, type)
     bytes_u8(b, ABBREV_TYPEDEF)
     bytes_text(b, name, strlen(name))
-    put_type_ref(b, d, BASE_KEY | u32(if c.types[type].kind == TYPE_ERROR then TypeId.error else type))
+    put_type_ref(b, d, BASE_KEY | u32(if c.types[type].kind == .error then TypeId.error else type))
 }
 
 fn write_errors(b: *Bytes, c: *Checker, d: *TypeDies) {
@@ -528,7 +528,7 @@ fn write_errors(b: *Bytes, c: *Checker, d: *TypeDies) {
 fn write_named_base(b: *Bytes, c: *Checker, type: TypeId) {
     t := &c.types
     kind := t[type].kind
-    encoding: u32 = if kind == TYPE_FLOAT then DW_ATE_float else if kind == TYPE_INT and t[type].arg1 != 0 then DW_ATE_signed else DW_ATE_unsigned
+    encoding: u32 = if kind == .float then DW_ATE_float else if kind == .int and t[type].arg1 != 0 then DW_ATE_signed else DW_ATE_unsigned
     write_base(b, base_name(c, type), encoding, u32(check_type_size(c, type)))
 }
 
@@ -642,7 +642,7 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
         field := names_get(c.names, m.name)
         if flags.hidden {
             field = hidden_name(c, decl, i)
-        } else if c.decls[decl].kind == DECL_TAGGED {
+        } else if c.decls[decl].kind == .tagged {
             field = part_name("tag")
         } else if tuple or m.name == .none {
             field = Name.{
@@ -679,7 +679,7 @@ fn write_packed(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
 fn write_enum(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, type: TypeId) {
     t := &c.types
     under := u32(t[type].arg1)
-    sign := t[under].kind == TYPE_INT and t[under].arg1 != 0
+    sign := t[under].kind == .int and t[under].arg1 != 0
     first := c.decls[decl].members
     n := c.decls[decl].member_count
     name := names_get(c.names, c.decls[decl].name)
@@ -712,9 +712,9 @@ fn type_bytes(c: *Checker) -> u64 {
     for type in 0..t.len {
         kind := t[type].kind
         bytes += 3 * BYTES_PER_TYPE
-        if kind in .{TYPE_STRUCT, TYPE_ENUM, TYPE_PACKED} {
+        if kind in .{.struct, .enum, .packed} {
             bytes += member_names(c, t[type].arg0)
-        } else if kind in .{TYPE_SLICE, TYPE_OPTIONAL} {
+        } else if kind in .{.slice, .optional} {
             bytes += 2 * BYTES_PER_MEMBER
         }
     }
@@ -759,31 +759,31 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
         return
     }
     switch t[type].kind {
-        TYPE_BOOL => {
+        .bool => {
             write_base(b, "bool", DW_ATE_boolean, 1)
             return
         }
-        TYPE_INT, TYPE_FLOAT, TYPE_UINTPTR, TYPE_ERROR, TYPE_CODE => {
-            if u32(type) >= NFIXED_TYPES and t[type].kind == TYPE_INT {
+        .int, .float, .uintptr, .error, .code => {
+            if u32(type) >= NFIXED_TYPES and t[type].kind == .int {
                 write_odd_base(b, c, type)
                 return
             }
-            assert(u32(type) < NFIXED_TYPES or t[type].kind == TYPE_ERROR)
+            assert(u32(type) < NFIXED_TYPES or t[type].kind == .error)
             write_typedef(b, c, d, type)
             return
         }
-        TYPE_POINTER, TYPE_MANY => {
+        .pointer, .many => {
             write_pointer(b, d, arg0)
             return
         }
-        TYPE_FN => {
+        .fn => {
             write_pointer(b, d, u32(TypeId.void))
             return
         }
-        TYPE_OPTIONAL => {
+        .optional => {
             inner := t[arg0].kind
-            if inner in .{TYPE_POINTER, TYPE_MANY, TYPE_FN} {
-                write_pointer(b, d, if inner == TYPE_FN then u32(TypeId.void) else t[arg0].arg0)
+            if inner in .{.pointer, .many, .fn} {
+                write_pointer(b, d, if inner == .fn then u32(TypeId.void) else t[arg0].arg0)
                 return
             }
             if check_is_flag_optional(c, type) {
@@ -791,27 +791,27 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
                 return
             }
         }
-        TYPE_SLICE => {
+        .slice => {
             write_slice(b, d, type, arg0)
             return
         }
-        TYPE_ARRAY => {
+        .array => {
             write_array(b, d, ABBREV_ARRAY, arg0, t[type].arg1)
             return
         }
-        TYPE_VECTOR => {
+        .vector => {
             write_array(b, d, ABBREV_VECTOR, arg0, t[type].arg1)
             return
         }
-        TYPE_STRUCT => {
+        .struct => {
             write_struct(b, c, d, arg0, t[type].arg1)
             return
         }
-        TYPE_ENUM => {
+        .enum => {
             write_enum(b, c, d, arg0, type)
             return
         }
-        TYPE_PACKED => {
+        .packed => {
             write_packed(b, c, d, arg0, check_type_size(c, type))
             return
         }

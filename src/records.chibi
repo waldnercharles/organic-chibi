@@ -234,7 +234,7 @@ fn write_records(k: *KeptTypes) {
     need(c, record, k.file, k.token)
     size := u32(check_type_size(c, c.decls[record].type))
     assert(size == u32(sizeof(TypeRecord)))
-    array := intern_type(c, TYPE_ARRAY, u32(c.decls[record].type), u64(k.types.len) + 1)
+    array := intern_type(c, .array, u32(c.decls[record].type), u64(k.types.len) + 1)
     at := reserve_data(c, k.file, k.token, array)
     if at == NO_SLOT {
         return
@@ -258,7 +258,7 @@ fn write_slots(k: *KeptTypes) {
     while count < 2 * u64(k.types.len) {
         count *= 2
     }
-    array := intern_type(c, TYPE_ARRAY, u32(TypeId.u32), count)
+    array := intern_type(c, .array, u32(TypeId.u32), count)
     at := reserve_data(c, k.file, k.token, array)
     if at == NO_SLOT {
         return

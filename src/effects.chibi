@@ -208,7 +208,7 @@ fn pointer_part(c: *Checker, type: TypeId) -> TypeId {
 
 fn pointed_elem(c: *Checker, type_in: TypeId) -> TypeId {
     type := pointer_part(c, type_in)
-    return if c.types[type].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_SLICE} then TypeId(c.types[type].arg0) else .none
+    return if c.types[type].kind in .{.pointer, .many, .slice} then TypeId(c.types[type].arg0) else .none
 }
 
 fn loses_type(c: *Checker, from: TypeId, to: TypeId) -> bool {
@@ -217,11 +217,11 @@ fn loses_type(c: *Checker, from: TypeId, to: TypeId) -> bool {
     if a == .none or b == .none or is_soa(c, a) and is_soa(c, b) and soa_row(c, a) == soa_row(c, b) {
         return false
     }
-    single := c.types[pointer_part(c, to)].kind == TYPE_POINTER
+    single := c.types[pointer_part(c, to)].kind == .pointer
     if b == number_inside(c, a) {
         return !single
     }
-    return a != b or !single and c.types[pointer_part(c, from)].kind == TYPE_POINTER
+    return a != b or !single and c.types[pointer_part(c, from)].kind == .pointer
 }
 
 @noinline fn note_cast(c: *Checker, file: u32, token: u32, v: u32, from: TypeId, to: TypeId) {
@@ -455,7 +455,7 @@ fn runs_code(e: *Effects, n: u32) -> bool {
         return true
     }
     type := TypeId((key - e.nfuncs) / TYPE_PARTS)
-    return (key - e.nfuncs) % TYPE_PARTS == u32(TypePart.object) and (type == .none or e.c.types[type].kind == TYPE_FN)
+    return (key - e.nfuncs) % TYPE_PARTS == u32(TypePart.object) and (type == .none or e.c.types[type].kind == .fn)
 }
 
 fn add_call(e: *Effects, key: u32) {
@@ -478,7 +478,7 @@ fn add_function(e: *Effects, decl: u32) {
 }
 
 fn add_object(e: *Effects, type: TypeId) {
-    if type != .none and e.c.types[type].kind != TYPE_FN {
+    if type != .none and e.c.types[type].kind != .fn {
         add_call(e, part_key(e, type, .object))
     }
 }
@@ -613,7 +613,7 @@ fn column_step(c: *Checker, v: u32, plain: u32) -> u32 {
         field = ops[field].a
     }
     view := column_view(c, field)
-    if view == .none or single != (c.types[c.types[view].soa].kind == TYPE_POINTER) {
+    if view == .none or single != (c.types[c.types[view].soa].kind == .pointer) {
         return plain
     }
     decl := c.types[view].arg0
@@ -657,7 +657,7 @@ fn stores_value(c: *Checker, i: u32) -> bool {
     ops := c.body.code.ops[c.body.first..]
     op := ops[i]
     if op.kind == .store_at {
-        return if op.b & IR_CONST != 0 then const_bits(c, op.b) != 0 else c.types[ops[op.b].type].kind != TYPE_OPTIONAL
+        return if op.b & IR_CONST != 0 then const_bits(c, op.b) != 0 else c.types[ops[op.b].type].kind != .optional
     }
     if op.kind == .store_pair {
         flag := c.body.code.extra[c.body.first_extra + op.b + 1]
@@ -784,9 +784,9 @@ fn scan_function(e: *Effects, f: u32) {
 
 fn fn_shape(c: *Checker, type: TypeId) -> u64 {
     ret := return_type(c, type)
-    value := if c.types[ret].kind == TYPE_ERROR_UNION then TypeId(c.types[ret].arg0) else ret
+    value := if c.types[ret].kind == .error_union then TypeId(c.types[ret].arg0) else ret
     flags := c.types[type].arg1 & ~u64(FN_REST | 0xFFFFFFFF)
-    return type_key(c, TYPE_FN, c.types[type].arg0, flags | u64(value), 0)
+    return type_key(c, .fn, c.types[type].arg0, flags | u64(value), 0)
 }
 
 fn take_function(c: *Checker, taken: *[..]Taken, decl: u32) {
@@ -858,7 +858,7 @@ fn scan_type(e: *Effects, type: TypeId, part: TypePart) {
         return
     }
 
-    if (type == .none or c.types[type].kind == TYPE_FN) and !e.gathered {
+    if (type == .none or c.types[type].kind == .fn) and !e.gathered {
         gather_functions(c, &e.taken, &e.callbacks)
         e.gathered = true
     }
@@ -868,7 +868,7 @@ fn scan_type(e: *Effects, type: TypeId, part: TypePart) {
         }
         return
     }
-    if c.types[type].kind == TYPE_FN {
+    if c.types[type].kind == .fn {
         scan_taken(e, type)
         return
     }

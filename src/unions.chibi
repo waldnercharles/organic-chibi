@@ -9,24 +9,24 @@ fn payload_decl(c: *Checker, decl: u32) -> u32 {
 }
 
 fn listed_decl(c: *Checker, decl: u32) -> u32 {
-    return if c.decls[decl].kind == DECL_TAGGED and c.decls[decl].member_count != 0 then payload_decl(c, decl) else decl
+    return if c.decls[decl].kind == .tagged and c.decls[decl].member_count != 0 then payload_decl(c, decl) else decl
 }
 
 fn is_tag(c: *Checker, type: TypeId) -> bool {
-    if c.types[type].kind != TYPE_ENUM {
+    if c.types[type].kind != .enum {
         return false
     }
     d := &c.decls[c.types[type].arg0]
-    return d.name == .none and c.decls[d.link].kind == DECL_TAGGED
+    return d.name == .none and c.decls[d.link].kind == .tagged
 }
 
 fn written_tag(c: *Checker, decl: u32) -> TypeId {
     kind := c.decls[decl].kind
-    if kind == DECL_UNION or kind == DECL_TAGGED and c.decls[decl].member_count == 0 {
+    if kind == .union or kind == .tagged and c.decls[decl].member_count == 0 {
         return .none
     }
-    type := if kind == DECL_TAGGED then tag_type(c, decl) else c.decls[decl].type
-    return if kind == DECL_ENUM or is_tag(c, type) then TypeId(c.types[type].arg1) else type
+    type := if kind == .tagged then tag_type(c, decl) else c.decls[decl].type
+    return if kind == .enum or is_tag(c, type) then TypeId(c.types[type].arg1) else type
 }
 
 fn member_tag(c: *Checker, decl: u32, name: NameId) -> Operand {
@@ -97,7 +97,7 @@ fn gives_tag(c: *Checker, o: Operand, to: TypeId) -> bool {
     if !is_value_type(from) or !is_tagged_union(c, from) {
         return false
     }
-    return c.types[to].kind in .{TYPE_INT, TYPE_UINTPTR} or to == tag_type(c, c.types[from].arg0)
+    return c.types[to].kind in .{.int, .uintptr} or to == tag_type(c, c.types[from].arg0)
 }
 
 fn store_tag(c: *Checker, whole: Operand, tag: Operand) {
@@ -162,7 +162,7 @@ fn names_tag(c: *Checker, part: u32) -> bool {
 fn tag_load(c: *Checker, at: u32) -> u32 {
     ops := c.body.code.ops[c.body.first..]
     op := ops[at]
-    if !(op.kind in .{.eq, .ne}) or c.types[op.type].kind != TYPE_ENUM or (op.a ^ op.b) & IR_CONST == 0 {
+    if !(op.kind in .{.eq, .ne}) or c.types[op.type].kind != .enum or (op.a ^ op.b) & IR_CONST == 0 {
         return NO_SLOT
     }
     load := if op.a & IR_CONST != 0 then op.b else op.a
@@ -212,7 +212,7 @@ fn opened_union(c: *Checker, file: u32, token: u32, o_in: Operand) -> Operand {
     } else if is_value_type(o.type) and is_optional_pointer(c, o.type) and is_tagged_union(c, TypeId(c.types[c.types[o.type].arg0].arg0)) {
         o = if is_nonnil(o) then narrowed_value(c, o) else unflag(c, file, token, o)
     }
-    if is_value_type(o.type) and c.types[o.type].kind == TYPE_POINTER and is_tagged_union(c, TypeId(c.types[o.type].arg0)) {
+    if is_value_type(o.type) and c.types[o.type].kind == .pointer and is_tagged_union(c, TypeId(c.types[o.type].arg0)) {
         o = constant_place(c, o)
         return Operand.{ .type = OPERAND_ADDRESS, .ref = o.ref }
     }
@@ -428,7 +428,7 @@ fn known_member(c: *Checker, o: Operand) -> u32 {
         n -= 1
     }
     last := if n != 0 then ops[n - 1] else IrOp.{}
-    tags := last.kind == .store_at and last.b & IR_CONST != 0 and c.types[last.type].kind == TYPE_ENUM
+    tags := last.kind == .store_at and last.b & IR_CONST != 0 and c.types[last.type].kind == .enum
     whole := if tags then whole_around(c, last) else NO_SLOT
     if o.type == OPERAND_LOCAL and whole != NO_SLOT and ops[whole].kind == .addr and ops[whole].a == o.ref {
         return held_layout(c, decl, tagged_member(c, decl, const_bits(c, last.b)))
@@ -464,7 +464,7 @@ fn switches_union(c: *Checker, v: Operand) -> bool {
         return false
     }
     inner := if is_optional_pointer(c, v.type) then TypeId(c.types[v.type].arg0) else v.type
-    return is_tagged_union(c, if c.types[inner].kind == TYPE_POINTER then TypeId(c.types[inner].arg0) else inner)
+    return is_tagged_union(c, if c.types[inner].kind == .pointer then TypeId(c.types[inner].arg0) else inner)
 }
 
 @noinline fn union_subject(c: *Checker, file: u32, token: u32, v: Operand) -> Operand {
@@ -578,12 +578,12 @@ fn payload_operand(c: *Checker, file: u32, token: u32, s: *Switch, member: u32) 
 fn make_tag(c: *Checker, decl: u32, payload: u32, backing: TypeId) -> TypeId {
     file := c.decls[decl].file
     tag := u32(c.decls.len)
-    type := add_type(c, TYPE_ENUM, tag, u64(backing))
+    type := add_type(c, .enum, tag, u64(backing))
     from := c.decls[payload].members
     count := c.decls[payload].member_count
     first := u32(c.members.len)
     c.decls.push(Decl.{
-        .kind = DECL_ENUM,
+        .kind = .enum,
         .phase = PHASE_CHECKED,
         .file = file,
         .root = c.decls[decl].root,
@@ -634,10 +634,10 @@ fn index_tags(c: *Checker, decl: u32, file: u32) {
     given := TypeId(c.stack[m + 1].operand.ref)
     root := c.decls[decl].root
     payload := u32(c.decls.len)
-    type := add_type(c, TYPE_STRUCT, payload)
+    type := add_type(c, .struct, payload)
     incomplete := c.decls[decl].flags.incomplete or given == .none
     c.decls.push(Decl.{
-        .kind = DECL_UNION,
+        .kind = .union,
         .flags = DeclFlags.{ .incomplete = incomplete },
         .phase = PHASE_CHECKED,
         .file = file,
@@ -650,7 +650,7 @@ fn index_tags(c: *Checker, decl: u32, file: u32) {
     _ = layout_list(c, payload)
 
     tag := given
-    if c.types[given].kind == TYPE_ENUM {
+    if c.types[given].kind == .enum {
         incomplete = !match_tag(c, payload, file, given)
     } else if given != .none {
         tag = make_tag(c, decl, payload, given)

@@ -691,7 +691,7 @@ fn declared_name(f: *ParsedFile, root_in: u32) -> NameId {
     while f.nodes.kinds[root] in .{.pub, .export, .extern, .inline, .noinline, .cold, .symbol} {
         root -= 1
     }
-    return if decl_kinds[f.nodes.kinds[root]] == DECL_NONE then .none else NameId(f.tokens.ids[f.nodes.tokens[root]])
+    return if decl_kinds[f.nodes.kinds[root]] == .none then .none else NameId(f.tokens.ids[f.nodes.tokens[root]])
 }
 
 fn is_declarable(name: NameId) -> bool {
@@ -1205,7 +1205,7 @@ fn has_method_set(c: *Checker, name: NameId) -> bool {
 fn receiver_base(c: *Checker, type: TypeId) -> TypeId {
     t := final_pointee(c, type)
     while is_optional(c, t) {
-        t = final_pointee(c, if c.types[t].kind == TYPE_OPTIONAL then TypeId(c.types[t].arg0) else optional_elem(c, t))
+        t = final_pointee(c, if c.types[t].kind == .optional then TypeId(c.types[t].arg0) else optional_elem(c, t))
     }
     return t
 }
@@ -1213,7 +1213,7 @@ fn receiver_base(c: *Checker, type: TypeId) -> TypeId {
 fn home_package(c: *Checker, base: TypeId) -> u32 {
     t := base
     while true {
-        if c.types[t].kind in .{TYPE_SLICE, TYPE_ARRAY, TYPE_MANY} {
+        if c.types[t].kind in .{.slice, .array, .many} {
             t = receiver_base(c, TypeId(c.types[t].arg0))
         } else if is_soa(c, t) {
             t = receiver_base(c, soa_row(c, t))
@@ -1223,7 +1223,7 @@ fn home_package(c: *Checker, base: TypeId) -> u32 {
             break
         }
     }
-    if !(c.types[t].kind in .{TYPE_STRUCT, TYPE_PACKED, TYPE_ENUM}) {
+    if !(c.types[t].kind in .{.struct, .packed, .enum}) {
         return NO_COUNT
     }
     decl := c.types[t].arg0

@@ -37,18 +37,18 @@ fn items_in(c: *Checker, form: ItemForm, place: Operand, type: TypeId, elem: Typ
     }
 
     type := if is_place(range) then place_type(c, range) else if is_value_type(range.type) then range.type else .none
-    if c.types[type].kind == TYPE_POINTER {
+    if c.types[type].kind == .pointer {
         f := final_pointee(c, type)
-        if is_indexable(c, f) or is_growable(c, f) or is_soa(c, f) and c.types[c.types[f].soa].kind in .{TYPE_ARRAY, TYPE_SLICE} or indexes_inside(c, f) {
+        if is_indexable(c, f) or is_growable(c, f) or is_soa(c, f) and c.types[c.types[f].soa].kind in .{.array, .slice} or indexes_inside(c, f) {
             lost := is_indexable(c, f) and !lets_hold(c, file, token, TypeId(c.types[f].arg0))
             return if lost then LoopItems.{} else find_items(c, file, node, through_pointers(c, range, token))
         }
     } else if is_soa(c, type) and is_place(range) {
         if is_growable(c, type) {
-            range = soa_view(c, range, TYPE_SLICE, type)
+            range = soa_view(c, range, .slice, type)
             type = place_type(c, range)
         }
-        if c.types[c.types[type].soa].kind in .{TYPE_ARRAY, TYPE_SLICE} {
+        if c.types[c.types[type].soa].kind in .{.array, .slice} {
             row := soa_row(c, type)
             return if lays_out(c, file, token, row) then items_in(c, .columns, range, type, row) else LoopItems.{}
         }
@@ -101,7 +101,7 @@ fn lets_point(c: *Checker, file: u32, node: u32, x: *LoopItems) -> bool {
 
 fn pointed_type(c: *Checker, v: u32) -> TypeId {
     type := c.body.code.ops[c.body.first + v].type
-    return if c.types[type].kind == TYPE_POINTER then TypeId(c.types[type].arg0) else .none
+    return if c.types[type].kind == .pointer then TypeId(c.types[type].arg0) else .none
 }
 
 fn address_from(c: *Checker, x: u32) -> u32 {

@@ -193,7 +193,7 @@ fn open_sort(c: *Checker, m: int, top: int) -> u32 {
         return c.sort
     }
     type := trusted_type(c, if method then c.receivers[callee.ref].value else c.stack[m + 1].operand)
-    while method and is_value_type(type) and c.types[type].kind == TYPE_POINTER {
+    while method and is_value_type(type) and c.types[type].kind == .pointer {
         type = TypeId(c.types[type].arg0)
     }
     return sort_for(c, type)
@@ -224,7 +224,7 @@ fn sort_fits(c: *Checker, file: u32, token: u32, first_arg: int, nargs: int, rec
 }
 
 fn ordered_field(c: *Checker, type_in: TypeId) -> NameId {
-    type := if c.types[type_in].kind == TYPE_POINTER then TypeId(c.types[type_in].arg0) else type_in
+    type := if c.types[type_in].kind == .pointer then TypeId(c.types[type_in].arg0) else type_in
     if !is_struct(c, type) and !is_packed(c, type) or is_growable(c, type) or is_soa(c, type) or is_hidden(c, type) {
         return .none
     }
@@ -261,7 +261,7 @@ fn is_read_only(c: *Checker, o: Operand) -> bool {
 
     item := sorted_item(c, type)
     if item == .none {
-        pointer := c.types[type].kind == TYPE_POINTER and sorted_item(c, TypeId(c.types[type].arg0)) != .none
+        pointer := c.types[type].kind == .pointer and sorted_item(c, TypeId(c.types[type].arg0)) != .none
         report(c, file, first.token, if pointer then DiagnosticKind.sort_pointer else .sort_items, .arg2 = u32(type))
         return 0
     }

@@ -235,7 +235,7 @@ fn call_may_fail(c: *Checker, file: u32, call: u32) -> bool {
         return false
     }
     d := c.decls[c.named[if is_outside(c.names, name) then inside_name(c, name) else name].decl]
-    if d.kind != DECL_FN or d.flags.overloaded {
+    if d.kind != .fn or d.flags.overloaded {
         return true
     }
 
@@ -359,7 +359,7 @@ fn chain_of(c: *Checker, v: Operand) -> u32 {
     if !is_value_type(v.type) or is_constant(v) {
         return NEW_CHAIN
     }
-    if c.types[v.type].kind == TYPE_ERROR_UNION {
+    if c.types[v.type].kind == .error_union {
         return NO_SLOT
     }
 
@@ -376,7 +376,7 @@ fn chain_of(c: *Checker, v: Operand) -> u32 {
 }
 
 fn may_rise(c: *Checker, v: Operand) -> bool {
-    if !is_value_type(v.type) or c.types[v.type].kind != TYPE_ERROR_UNION or !returns_opened(c, v) {
+    if !is_value_type(v.type) or c.types[v.type].kind != .error_union or !returns_opened(c, v) {
         return false
     }
     return error_code_of(c, v) & IR_CONST == 0
@@ -607,7 +607,7 @@ fn raised(c: *Checker, v: Operand) -> Operand {
         f.lines.resize(c.files.len)
     }
 
-    fails := c.types[b.ret].kind == TYPE_ERROR_UNION
+    fails := c.types[b.ret].kind == .error_union
     k := b.first_line
     for i in b.first..u32(code.ops.len) {
         op := code.ops[i]

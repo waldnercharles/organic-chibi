@@ -8,12 +8,6 @@ enum NodeFlag: u8 {
     scoped,
 }
 
-enum NodeColumn: u8 {
-    decl,
-    op_class,
-    exact,
-}
-
 fn token_rows_fit() -> bool {
     keywords := false
     ended := false
@@ -269,17 +263,20 @@ fn scope_set_table() -> [2][16]u8 {
     return sets
 }
 
-fn node_column_table(column: NodeColumn) -> [NodeKind]u8 {
-    values: [NodeKind]u8
+fn decl_kind_table() -> [NodeKind]DeclKind {
+    kinds: [NodeKind]DeclKind
     for row, i in NODE_ROWS {
-        k := NodeKind(u8(i + 1))
-        switch column {
-            .decl => values[k] = row.decl
-            .op_class => values[k] = row.op_class
-            .exact => values[k] = row.exact
-        }
+        kinds[NodeKind(u8(i + 1))] = row.decl
     }
-    return values
+    return kinds
+}
+
+fn operator_class_table() -> [NodeKind]OpClass {
+    classes: [NodeKind]OpClass
+    for row, i in NODE_ROWS {
+        classes[NodeKind(u8(i + 1))] = row.op_class
+    }
+    return classes
 }
 
 fn binary_ir_table() -> [NodeKind]IrKind {
@@ -290,6 +287,14 @@ fn binary_ir_table() -> [NodeKind]IrKind {
         }
     }
     return irs
+}
+
+fn exact_op_table() -> [NodeKind]ExactOp {
+    ops: [NodeKind]ExactOp
+    for row, i in NODE_ROWS {
+        ops[NodeKind(u8(i + 1))] = row.exact
+    }
+    return ops
 }
 
 fn assign_op_table() -> [NodeKind]NodeKind {
@@ -328,8 +333,8 @@ fn wrapping_ir_table() -> [IrKind]IrKind {
     return wrapping
 }
 
-fn fixed_kind_table() -> [NFIXED_TYPES]u8 {
-    kinds: [NFIXED_TYPES]u8
+fn fixed_kind_table() -> [NFIXED_TYPES]TypeKind {
+    kinds: [NFIXED_TYPES]TypeKind
     for row, i in TYPE_ROWS {
         kinds[i + 1] = row.kind
     }
@@ -467,10 +472,10 @@ const takes_place := node_flag_table(.takes_place)
 const marked_item := node_flag_table(.marked_item)
 const in_scope := node_flag_table(.scoped)
 const scope_sets := scope_set_table()
-const decl_kinds := node_column_table(.decl)
-const operator_classes := node_column_table(.op_class)
+const decl_kinds := decl_kind_table()
+const operator_classes := operator_class_table()
 const binary_irs := binary_ir_table()
-const exact_ops := node_column_table(.exact)
+const exact_ops := exact_op_table()
 const assign_ops := assign_op_table()
 const ir_uses := ir_uses_table()
 const fixed_irs := fixed_ir_table()

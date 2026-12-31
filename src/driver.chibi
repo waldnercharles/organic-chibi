@@ -179,7 +179,7 @@ fn code_rank(f: *ParsedFile) -> int {
         root := end - 1
         from := first
         first = end
-        if decl_kinds[kinds[root]] != DECL_NONE {
+        if decl_kinds[kinds[root]] != .none {
             continue
         }
         if kinds[from] == .comptime_start and kinds[root] == .expr_stmt {

@@ -159,7 +159,7 @@ fn path_decl(c: *Checker, h_in: u64, decl: u32) -> u64 {
     if made and c.copies[d.copy].gen == decl or d.flags.instance and !made {
         h = path_args(c, h, decl)
     }
-    if d.kind == DECL_FN and u32(d.type) >= NFIXED_TYPES and c.types[d.type].kind == TYPE_FN {
+    if d.kind == .fn and u32(d.type) >= NFIXED_TYPES and c.types[d.type].kind == .fn {
         list := c.types[d.type].arg0
         for i in list + 1..=list + c.lists[list] {
             h = path_word(h, known_type_id(c, TypeId(c.lists[i])))
@@ -244,14 +244,14 @@ fn path_fn(c: *Checker, h_in: u64, type: TypeId) -> u64 {
     t := c.types[type]
     elem := TypeId(t.arg0)
     return switch t.kind {
-        TYPE_INT => path_word(path_text(h, if t.arg1 != 0 then "i" else "u"), u64(t.arg0))
-        TYPE_POINTER => path_word(path_text(h, "*"), known_type_id(c, elem))
-        TYPE_OPTIONAL => path_word(path_text(h, "?"), known_type_id(c, elem))
-        TYPE_SLICE => path_word(path_text(h, "[]"), known_type_id(c, elem))
-        TYPE_MANY => path_word(path_text(h, "[*]"), known_type_id(c, elem))
-        TYPE_ARRAY => path_word(path_word(path_text(h, "["), if t.index != 0 then known_type_id(c, TypeId(t.index)) else t.arg1), known_type_id(c, elem))
-        TYPE_ERROR => path_set(c, h, type)
-        TYPE_FN => path_fn(c, h, type)
+        .int => path_word(path_text(h, if t.arg1 != 0 then "i" else "u"), u64(t.arg0))
+        .pointer => path_word(path_text(h, "*"), known_type_id(c, elem))
+        .optional => path_word(path_text(h, "?"), known_type_id(c, elem))
+        .slice => path_word(path_text(h, "[]"), known_type_id(c, elem))
+        .many => path_word(path_text(h, "[*]"), known_type_id(c, elem))
+        .array => path_word(path_word(path_text(h, "["), if t.index != 0 then known_type_id(c, TypeId(t.index)) else t.arg1), known_type_id(c, elem))
+        .error => path_set(c, h, type)
+        .fn => path_fn(c, h, type)
         _ => path_declared(c, h, type)
     }
 }
@@ -261,7 +261,7 @@ fn type_of_id(c: *Checker, id: u64) -> TypeId {
 }
 
 fn known_type_id(c: *Checker, type_in: TypeId) -> u64 {
-    type := if c.types[type_in].kind == TYPE_ERROR_UNION then outcome_type(c, type_in) else type_in
+    type := if c.types[type_in].kind == .error_union then outcome_type(c, type_in) else type_in
     if int(u32(type)) < c.type_ids.len and c.type_ids[type] != 0 {
         return c.type_ids[type]
     }

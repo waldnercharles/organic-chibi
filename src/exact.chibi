@@ -674,7 +674,7 @@ fn to_twos(w: [*]u64, n: u32, m: *Mag, negative: bool = false) {
     }
 }
 
-fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool {
+fn exact_bitwise(r: *Mag, op: ExactOp, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool {
     n := max(a.n, b.n) + 1
     x: [152]u64 = undefined
     y: [152]u64 = undefined
@@ -682,7 +682,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
     to_twos(y[0..].ptr, n, b, bs)
 
     for i in 0..n {
-        r.w[i] = if op == EXACT_AND then x[i] & y[i] else if op == EXACT_OR then x[i] | y[i] else x[i] ^ y[i]
+        r.w[i] = if op == .and then x[i] & y[i] else if op == .or then x[i] | y[i] else x[i] ^ y[i]
     }
 
     negative := r.w[n - 1] >> 63 != 0
@@ -695,7 +695,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
     return negative
 }
 
-@noinline fn exact_slow(e: *Exacts, op: u32, a: u32, b: u32, limit: u32, status: *u32) -> u32 {
+@noinline fn exact_slow(e: *Exacts, op: ExactOp, a: u32, b: u32, limit: u32, status: *u32) -> u32 {
     an: Mag = undefined
     ad: Mag = undefined
     bn: Mag = undefined
@@ -712,8 +712,8 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
     mag_set(&rd, 1)
 
     switch op {
-        EXACT_ADD, EXACT_SUB => {
-            if op == EXACT_SUB {
+        .add, .sub => {
+            if op == .sub {
                 bs = !bs and bn.n != 0
             }
             mag_mul(&x, &an, &bd)
@@ -730,12 +730,12 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
             }
             mag_mul(&rd, &ad, &bd)
         }
-        EXACT_MUL => {
+        .mul => {
             mag_mul(&rn, &an, &bn)
             mag_mul(&rd, &ad, &bd)
             rs = as != bs
         }
-        EXACT_QUO => {
+        .quo => {
             if bn.n == 0 {
                 status.* = EXACT_DIVIDE_BY_ZERO
                 return EXACT_ZERO
@@ -744,7 +744,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
             mag_mul(&rd, &ad, &bn)
             rs = as != bs
         }
-        EXACT_DIV, EXACT_REM => {
+        .div, .rem => {
             assert(mag_is_one(&ad))
             assert(mag_is_one(&bd))
             if bn.n == 0 {
@@ -752,21 +752,21 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
                 return EXACT_ZERO
             }
             mag_divmod(&x, &y, &an, &bn)
-            mag_copy(&rn, if op == EXACT_DIV then &x else &y)
-            rs = if op == EXACT_DIV then as != bs else as
+            mag_copy(&rn, if op == .div then &x else &y)
+            rs = if op == .div then as != bs else as
         }
-        EXACT_AND, EXACT_OR, EXACT_XOR => {
+        .and, .or, .xor => {
             assert(mag_is_one(&ad))
             assert(mag_is_one(&bd))
             rs = exact_bitwise(&rn, op, &an, as, &bn, bs)
         }
-        EXACT_SHL, EXACT_SHR => {
+        .shl, .shr => {
             assert(mag_is_one(&ad))
             assert(mag_is_one(&bd))
             assert(!bs)
             count := if bn.n == 0 then 0 else if bn.n == 1 then bn.w[0] else 0xFFFFFFFFFFFFFFFF
             rs = as
-            if op == EXACT_SHL {
+            if op == .shl {
                 if an.n != 0 and (count > u64(limit) or u64(mag_bits(&an)) + count > u64(limit)) {
                     status.* = EXACT_TOO_LARGE
                     return EXACT_ZERO
@@ -791,7 +791,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
     return finish(e, &rn, &rd, rs, limit, status)
 }
 
-export fn exact_binary(e: *Exacts, op: u32, a: u32, b: u32, limit: u32, status: *u32) -> u32 {
+export fn exact_binary(e: *Exacts, op: ExactOp, a: u32, b: u32, limit: u32, status: *u32) -> u32 {
     status.* = EXACT_OK
     x := e.values[a]
     y := e.values[b]
@@ -803,28 +803,28 @@ export fn exact_binary(e: *Exacts, op: u32, a: u32, b: u32, limit: u32, status: 
     v := y.small
     r: int = undefined
     small: switch op {
-        EXACT_ADD => {
+        .add => {
             overflowed: bool = undefined
             r, overflowed = bits.add_overflow(u, v)
             if !overflowed {
                 return exact_int(e, r)
             }
         }
-        EXACT_SUB => {
+        .sub => {
             overflowed: bool = undefined
             r, overflowed = bits.sub_overflow(u, v)
             if !overflowed {
                 return exact_int(e, r)
             }
         }
-        EXACT_MUL => {
+        .mul => {
             overflowed: bool = undefined
             r, overflowed = bits.mul_overflow(u, v)
             if !overflowed {
                 return exact_int(e, r)
             }
         }
-        EXACT_QUO, EXACT_DIV, EXACT_REM => {
+        .quo, .div, .rem => {
             if v == 0 {
                 status.* = EXACT_DIVIDE_BY_ZERO
                 return EXACT_ZERO
@@ -832,23 +832,23 @@ export fn exact_binary(e: *Exacts, op: u32, a: u32, b: u32, limit: u32, status: 
             if u == -0x7FFFFFFFFFFFFFFF - 1 and v == -1 {
                 break small
             }
-            if op == EXACT_REM {
+            if op == .rem {
                 return exact_int(e, u % v)
             }
-            if op == EXACT_DIV or u % v == 0 {
+            if op == .div or u % v == 0 {
                 return exact_int(e, u / v)
             }
         }
-        EXACT_AND => {
+        .and => {
             return exact_int(e, u & v)
         }
-        EXACT_OR => {
+        .or => {
             return exact_int(e, u | v)
         }
-        EXACT_XOR => {
+        .xor => {
             return exact_int(e, u ^ v)
         }
-        EXACT_SHL => {
+        .shl => {
             assert(v >= 0)
             if v < 63 {
                 r = bitcast(int, bitcast(u64, u) << v)
@@ -857,7 +857,7 @@ export fn exact_binary(e: *Exacts, op: u32, a: u32, b: u32, limit: u32, status: 
                 }
             }
         }
-        EXACT_SHR => {
+        .shr => {
             assert(v >= 0)
             return exact_int(e, if v >= 63 then if u < 0 then -1 else 0 else u >> v)
         }

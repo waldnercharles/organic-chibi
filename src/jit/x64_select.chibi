@@ -1343,7 +1343,7 @@ fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
     }
     to_bits := exact_width(e.c, to)
     to_signed := is_signed(tt)
-    members := e.c.types[to].kind == TYPE_ENUM
+    members := e.c.types[to].kind == .enum
     trap := if members then u8(TRAP_RANGE) else u8(e.ir.ops[e.fn.first + i].b)
     ra: u32 = SCRATCH
     if is_wide(from) {
@@ -1989,10 +1989,10 @@ fn mark_words(e: *Emit, type: TypeId, offset: u64, ints: *u32) -> void {
     t := &e.c.types
     kind := t[type].kind
     size := check_type_size(e.c, type)
-    if size == 0 or kind == TYPE_FLOAT {
+    if size == 0 or kind == .float {
         return
     }
-    if kind == TYPE_ARRAY {
+    if kind == .array {
         elem := TypeId(t[type].arg0)
         step := check_type_size(e.c, elem)
         for k in 0..size / step {
@@ -2000,7 +2000,7 @@ fn mark_words(e: *Emit, type: TypeId, offset: u64, ints: *u32) -> void {
         }
         return
     }
-    if kind == TYPE_STRUCT {
+    if kind == .struct {
         decl := t[type].arg0
         first := e.c.decls[decl].members
         for m in first..first + e.c.decls[decl].member_count {
@@ -2030,7 +2030,7 @@ fn words_class(e: *Emit, type: TypeId) -> u32 {
 }
 
 fn plain_slice(e: *Emit, type: TypeId) -> bool {
-    return e.c.types[type].kind == TYPE_SLICE
+    return e.c.types[type].kind == .slice
 }
 
 fn kind_class(e: *Emit, type: TypeId) -> u32 {

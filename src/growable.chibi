@@ -454,7 +454,7 @@ fn top_name(c: *Checker, file: u32, s: u32) -> NameId {
     while f.nodes.kinds[root] in .{.extern, .inline, .noinline, .cold, .symbol} {
         root -= 1
     }
-    if decl_kinds[f.nodes.kinds[root]] == DECL_NONE {
+    if decl_kinds[f.nodes.kinds[root]] == .none {
         return .none
     }
     return node_name(c, file, root)

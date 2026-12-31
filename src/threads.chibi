@@ -279,7 +279,7 @@ fn thread_entry(c: *Checker, enter: u32, decl: u32) -> u32 {
     made := u32(c.decls.len)
     c.decls.push(Decl.{
         .name = prefixed_name(c, THREAD_PREFIX, d.name),
-        .kind = DECL_FN,
+        .kind = .fn,
         .flags = DeclFlags.{ .runtime = true, .general_call = d.flags.general_call },
         .file = d.file,
         .first = d.first,

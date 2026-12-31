@@ -43,12 +43,12 @@ const PART_KEY: u32 = 0x60000000
 
     decl := u32(c.decls.len)
     c.decls.push(Decl.{
-        .kind = DECL_STRUCT,
+        .kind = .struct,
         .phase = PHASE_DECLARED,
         .file = file,
         .first = first,
         .root = root,
-        .type = add_type(c, TYPE_STRUCT, decl),
+        .type = add_type(c, .struct, decl),
     })
     c.context_blocks.push(decl)
 }
@@ -70,7 +70,7 @@ const PART_KEY: u32 = 0x60000000
         p.field = names_scoped(c.names, p.name, outside_scope(package_))
         part := c.decls[c.context]
         part.name = names_scoped(c.names, .context_type, inside_scope(package_))
-        part.type = add_type(c, TYPE_STRUCT, p.context)
+        part.type = add_type(c, .struct, p.context)
         part.flags.runtime = false
         c.decls.push(part)
     }
@@ -228,7 +228,7 @@ fn start_value(c: *Checker, start: ContextStart, type: TypeId) -> u32 {
 }
 
 fn give_start(c: *Checker, decl: u32, k: u32, start: ContextStart) {
-    if c.decls[decl].kind == DECL_UNION {
+    if c.decls[decl].kind == .union {
         at := start_token(c, start)
         report(c, at.file, at.token, .unsupported)
         return
@@ -247,7 +247,7 @@ fn settle_starts(c: *Checker, decl: u32) {
     no_zero := false
     for m in c.members[d.members..d.members + d.member_count] {
         inner := c.types[m.type].arg0
-        if m.name == .none and c.types[m.type].kind == TYPE_STRUCT and c.decls[inner].kind != DECL_UNION {
+        if m.name == .none and c.types[m.type].kind == .struct and c.decls[inner].kind != .union {
             settle_starts(c, inner)
         }
         no_zero = no_zero or m.value == MEMBER_NONE and !has_zero(c, m.type)
@@ -437,7 +437,7 @@ fn report_elsewhere(c: *Checker, file: u32, token: u32) -> bool {
 
 fn holds_start(c: *Checker) -> bool {
     decl := if c.nclaims != 0 then c.claims[c.nclaims - 1] else 0
-    if decl == 0 or !(c.decls[decl].kind in .{DECL_CONST, DECL_VAR}) {
+    if decl == 0 or !(c.decls[decl].kind in .{.const, .var}) {
         return false
     }
     if c.body.dollar in .{0, NO_OWNER} {

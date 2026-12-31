@@ -83,11 +83,11 @@ struct LanePick {
 
 fn lanes_of(c: *Checker, type: TypeId) -> Lanes {
     t := c.types[type]
-    if t.kind == TYPE_ARRAY {
+    if t.kind == .array {
         elem := TypeId(t.arg0)
         return Lanes.{ .elem = if is_number(c, elem) then elem else .none, .count = t.arg1 }
     }
-    if t.kind != TYPE_STRUCT or c.decls[t.arg0].kind != DECL_STRUCT or c.decls[t.arg0].member_count == 0 {
+    if t.kind != .struct or c.decls[t.arg0].kind != .struct or c.decls[t.arg0].member_count == 0 {
         return Lanes.{}
     }
 
@@ -148,7 +148,7 @@ fn vector_lanes(c: *Checker, type: TypeId) -> Lanes {
 
 fn compared_lanes(c: *Checker, type: TypeId) -> Lanes {
     t := c.types[type]
-    if t.kind != TYPE_ARRAY or !bitwise_comparable(c, TypeId(t.arg0)) {
+    if t.kind != .array or !bitwise_comparable(c, TypeId(t.arg0)) {
         return lanes_of(c, type)
     }
     elem := scalar_type(c, TypeId(t.arg0))
@@ -156,7 +156,7 @@ fn compared_lanes(c: *Checker, type: TypeId) -> Lanes {
 }
 
 fn operand_lanes(c: *Checker, kind: NodeKind, type: TypeId) -> Lanes {
-    return if operator_classes[kind] == OP_EQUALITY then compared_lanes(c, type) else vector_lanes(c, type)
+    return if operator_classes[kind] == .equality then compared_lanes(c, type) else vector_lanes(c, type)
 }
 
 fn spelled_type(c: *Checker, o: Operand) -> TypeId {
@@ -209,13 +209,13 @@ fn holds_pack(c: *Checker, o: Operand) -> bool {
         return type != .none
     }
     cls := operator_classes[kind]
-    if cls == OP_SHIFT {
+    if cls == .shift {
         return left == .none or right != .none
     }
     if kind in .{.bit_and, .bit_or, .bit_xor} {
         return holds_pack(c, a) or holds_pack(c, b)
     }
-    return cls == OP_EQUALITY or kind in .{.div, .mod} or cls == OP_ARITH and !c.release_fast
+    return cls == .equality or kind in .{.div, .mod} or cls == .arith and !c.release_fast
 }
 
 fn pack_width(c: *Checker, lanes: Lanes) -> u64 {
@@ -279,7 +279,7 @@ fn close_count(c: *Checker, loop: CountLoop) {
 }
 
 fn lane_pointer(c: *Checker, elem: TypeId, place: Operand) -> LaneSide {
-    many := intern_type(c, TYPE_MANY, u32(elem), 0)
+    many := intern_type(c, .many, u32(elem), 0)
     first := check_emit(c, .index, many, place_address(c, place), ir_const(c, .i64, 0))
     slot := temp_slot(c, many)
     check_store_local(c, slot, Operand.{ .type = many, .ref = REF_VALUE | first })
@@ -742,7 +742,7 @@ fn write_lane(c: *Checker, s: LaneSide, k: u64, v: Operand, index: u32 = NO_SLOT
 }
 
 fn arith_pack(c: *Checker, w: *LaneWork, kind: NodeKind, a: Operand, b: Operand) -> Operand {
-    if is_constant(a) and is_constant(b) and operator_classes[kind] == OP_ARITH {
+    if is_constant(a) and is_constant(b) and operator_classes[kind] == .arith {
         r := check_binary(c, w.file, w.token, kind, lane_number(c, a), lane_number(c, b))
         return if r.type != .none then Operand.{ .type = a.type, .ref = r.ref } else poison
     }
@@ -891,7 +891,7 @@ fn open_side(c: *Checker, w: *LaneWork, at: int, o: Operand, type: TypeId) -> La
     if lane_type(c, o, w.kind) != .none {
         return lane_side(c, w, at, o, type, w.elem)
     }
-    return number_side(c, w, w.token, o, if operator_classes[w.kind] == OP_SHIFT then .none else w.elem)
+    return number_side(c, w, w.token, o, if operator_classes[w.kind] == .shift then .none else w.elem)
 }
 
 fn open_lanes(c: *Checker, w: *LaneWork, a: Operand, b: Operand) -> TypeId {
@@ -900,15 +900,15 @@ fn open_lanes(c: *Checker, w: *LaneWork, a: Operand, b: Operand) -> TypeId {
     type := if left != .none then left else right
     lanes := operand_lanes(c, w.kind, type)
     cls := operator_classes[w.kind]
-    if cls == OP_COMPARE {
+    if cls == .compare {
         report(c, w.file, w.token, .lane_compare, u32(NameId.eq) + u32(w.kind) - u32(NodeKind.eq), u32(type))
         return .none
     }
-    if cls in .{OP_INT, OP_SHIFT} and !is_int(c, lanes.elem) {
+    if cls in .{.int, .shift} and !is_int(c, lanes.elem) {
         report(c, w.file, w.token, .bad_operator, u32(type))
         return .none
     }
-    counts := cls == OP_SHIFT and right == .none
+    counts := cls == .shift and right == .none
     fits := if left != .none and right != .none then left == right else if counts then is_value_type(b.type) and is_int(c, b.type) else takes_lane(c, if left != .none then b else a, vector_lanes(c, type).elem)
     if !fits {
         refuse_lanes(c, w.file, w.token, a, b)
@@ -918,7 +918,7 @@ fn open_lanes(c: *Checker, w: *LaneWork, a: Operand, b: Operand) -> TypeId {
     w.step = .binary
     w.elem = lanes.elem
     w.count = lanes.count
-    w.width = if cls == OP_ARITH then pack_width(c, lanes) else if w.kind in .{.bit_and, .bit_or, .bit_xor} then mask_width(c, lanes) else 1
+    w.width = if cls == .arith then pack_width(c, lanes) else if w.kind in .{.bit_and, .bit_or, .bit_xor} then mask_width(c, lanes) else 1
     return type
 }
 
@@ -993,7 +993,7 @@ fn equal_lanes(c: *Checker, w: *LaneWork) -> Operand {
     if lacks_value(w.x) or lacks_value(w.y) {
         return poison
     }
-    return if operator_classes[kind] == OP_EQUALITY then equal_lanes(c, &w) else lane_result(c, &w, type)
+    return if operator_classes[kind] == .equality then equal_lanes(c, &w) else lane_result(c, &w, type)
 }
 
 @noinline fn lane_unary(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand) -> Operand {
@@ -1139,7 +1139,7 @@ fn mask_elem(c: *Checker, elem: TypeId) -> TypeId {
     }
 
     w.elem = mask_elem(c, lanes.elem)
-    r := lane_result(c, &w, intern_type(c, TYPE_ARRAY, u32(w.elem), w.count))
+    r := lane_result(c, &w, intern_type(c, .array, u32(w.elem), w.count))
     drop_unread(c, first_arg - 2)
     return r
 }
@@ -1182,7 +1182,7 @@ fn selected_type(c: *Checker, file: u32, token: u32, first_arg: int, mask: Lanes
         refuse_lanes(c, file, token, a, b)
         return .none
     }
-    return intern_type(c, TYPE_ARRAY, u32(elem), mask.count)
+    return intern_type(c, .array, u32(elem), mask.count)
 }
 
 @noinline fn call_select(c: *Checker, file: u32, token: u32, first_arg: int, nargs: int) -> Operand {
@@ -1206,7 +1206,7 @@ fn selected_type(c: *Checker, file: u32, token: u32, first_arg: int, mask: Lanes
     }
     lanes := lanes_of(c, type)
     if mask.count != lanes.count or bit_width(c, mask.elem) != bit_width(c, lanes.elem) {
-        needed := intern_type(c, TYPE_ARRAY, u32(mask_elem(c, lanes.elem)), lanes.count)
+        needed := intern_type(c, .array, u32(mask_elem(c, lanes.elem)), lanes.count)
         report(c, file, c.stack[first_arg].token, .select_lanes, u32(needed), u32(given))
         return poison
     }
@@ -1398,7 +1398,7 @@ fn pick_lanes(c: *Checker, from_in: LaneSide, whole: Lanes, type: TypeId, lanes:
 @noinline fn component(c: *Checker, file: u32, token: u32, o: Operand, parts: Components, place: bool) -> Operand {
     whole := lanes_of(c, place_type(c, o))
     elem := whole.elem
-    type := if parts.count != 1 then intern_type(c, TYPE_ARRAY, u32(elem), parts.count) else elem
+    type := if parts.count != 1 then intern_type(c, .array, u32(elem), parts.count) else elem
     if !in_order(parts) {
         if !place {
             return pick_lanes(c, LaneSide.{ .elem = elem, .from = .{ .place = o } }, whole, type, parts.lanes)
@@ -1426,7 +1426,7 @@ fn pick_lanes(c: *Checker, from_in: LaneSide, whole: Lanes, type: TypeId, lanes:
     if parts.count == 1 {
         return data_constant(c, file, token, elem, u64(o.ref) + u64(parts.lanes[0]) * size)
     }
-    type := intern_type(c, TYPE_ARRAY, u32(elem), parts.count)
+    type := intern_type(c, .array, u32(elem), parts.count)
     at := reserve_data(c, file, token, type)
     if at == NO_SLOT {
         return poison

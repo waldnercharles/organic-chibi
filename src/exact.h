@@ -15,7 +15,7 @@ typedef enum
     EXACT_DIVIDE_BY_ZERO,
 } ExactStatus;
 
-typedef enum
+typedef enum : u8
 {
     EXACT_ADD,
     EXACT_SUB,

@@ -284,18 +284,18 @@ fn number_form(c: *Checker, type: TypeId) -> u32 {
     }
     t := c.types[type]
     return switch t.kind {
-        TYPE_BOOL => 1
-        TYPE_INT => t.arg0 | (if t.arg1 != 0 then FORM_SIGNED else 0)
-        TYPE_UINTPTR, TYPE_ERROR => t.arg0
-        TYPE_ENUM => number_form(c, TypeId(t.arg1)) | (if c.decls[t.arg0].flags.open then 0 else FORM_CLOSED)
-        TYPE_PACKED => number_form(c, TypeId(t.arg1))
+        .bool => 1
+        .int => t.arg0 | (if t.arg1 != 0 then FORM_SIGNED else 0)
+        .uintptr, .error => t.arg0
+        .enum => number_form(c, TypeId(t.arg1)) | (if c.decls[t.arg0].flags.open then 0 else FORM_CLOSED)
+        .packed => number_form(c, TypeId(t.arg1))
         _ => 0
     }
 }
 
 fn takes_number(c: *Checker, type: TypeId) -> bool {
     form := number_form(c, type)
-    return form & FORM_BITS != 0 and form & FORM_TAG == 0 and c.types[type].kind != TYPE_ERROR
+    return form & FORM_BITS != 0 and form & FORM_TAG == 0 and c.types[type].kind != .error
 }
 
 fn fixed_count(c: *Checker, type: TypeId) -> int {
@@ -343,7 +343,7 @@ fn becomes_any(c: *Checker, o: Operand) -> bool {
     if type == .none or !is_value_type(type) {
         return type == .type
     }
-    unhandled := !is_place(o) and c.types[type].kind == TYPE_ERROR_UNION and o.ref & REF_UNHANDLED != 0
+    unhandled := !is_place(o) and c.types[type].kind == .error_union and o.ref & REF_UNHANDLED != 0
     return !(type in .{.void, .nil, .enum_literal}) and !unhandled and !is_optional_any(c, type)
 }
 

@@ -6228,7 +6228,7 @@ fn c_alias_end(c: *Checker, decl: u32) -> u32 {
     while at != 0 {
         d := c.decls[at]
         f := c.files[d.file]
-        if d.kind != DECL_CONST or d.root != d.first + 1 or f.nodes.kinds[d.first] != .name {
+        if d.kind != .const or d.root != d.first + 1 or f.nodes.kinds[d.first] != .name {
             break
         }
         end = f.tokens.ids[f.nodes.tokens[d.first]]
@@ -7030,7 +7030,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
 
 @cold fn c_checks_naming(c: *Checker, file: u32, token: u32, decl: u32) -> bool {
     d := &c.decls
-    fits := d[decl].kind == DECL_FN and d[decl].body != NO_BODY and !d[decl].flags.generic and !d[decl].flags.overloaded
+    fits := d[decl].kind == .fn and d[decl].body != NO_BODY and !d[decl].flags.generic and !d[decl].flags.overloaded
     if fits {
         need_body(c, decl, file, token)
         if d[decl].func == 0 or c.ir.funcs[d[decl].func - 1].failed {
