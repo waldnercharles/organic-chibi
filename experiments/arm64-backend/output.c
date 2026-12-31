@@ -34,11 +34,12 @@ int
 main(void)
 {
     static char context[16];
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     size_t len = strlen(text);
     Lexer lx;
     lexer_init(&lx, &arena, len);
-    char *src = arena_alloc(&arena, len + LEXER_SOURCE_PADDING, 16);
+    char *src = arena_alloc(&arena, len + LEXER_SOURCE_PADDING);
     memset(src, 0, len + LEXER_SOURCE_PADDING);
     memcpy(src, text, len);
     Tokens t = lexer_alloc_tokens(&arena, len);

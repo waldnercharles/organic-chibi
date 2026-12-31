@@ -2854,11 +2854,11 @@ export fn parser_print_error(file: *u8, p: *Parser, path: [*]u8, src: [*]u8) -> 
 }
 
 export fn parser_alloc_nodes(arena: *Arena, ntokens: i32) -> Nodes {
-    n := 2 * bitcast(u64, int(ntokens))
+    n := 2 * int(ntokens)
     return Nodes.{
-        .kinds = bitcast([*]NodeKind, arena_alloc(arena, n, 1)),
-        .tokens = bitcast([*]u32, arena_alloc(arena, n * sizeof(u32), alignof(u32))),
-        .top_ends = bitcast([*]u32, arena_alloc(arena, bitcast(u64, int(ntokens)) * sizeof(u32), alignof(u32))),
+        .kinds = arena.alloc_undefined(NodeKind, n).ptr,
+        .tokens = arena.alloc_undefined(u32, n).ptr,
+        .top_ends = arena.alloc_undefined(u32, ntokens).ptr,
     }
 }
 
@@ -2869,12 +2869,12 @@ fn parser_print_token(out: *Writer, src: [*]u8, tokens: Tokens, token: u32) -> v
 }
 
 fn write_nodes(out: *Writer, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes: Nodes, n: i32) {
-    mark := arena_mark(scratch)
-    first := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) * sizeof(i32), alignof(i32)))
-    roots := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) * sizeof(i32), alignof(i32)))
-    holes := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) * sizeof(i32), alignof(i32)))
-    pending := bitcast([*]i32, arena_alloc(scratch, bitcast(u64, int(n)) * sizeof(i32), alignof(i32)))
-    todo := bitcast([*]i32, arena_alloc(scratch, (2 * bitcast(u64, int(n)) + 2) * sizeof(i32), alignof(i32)))
+    mark := scratch.mark()
+    first := scratch.alloc_undefined(i32, n)
+    roots := scratch.alloc_undefined(i32, n)
+    holes := scratch.alloc_undefined(i32, n)
+    pending := scratch.alloc_undefined(i32, n)
+    todo := scratch.alloc_undefined(i32, 2 * int(n) + 2)
 
     nroots: i32 = 0
     npending: i32 = 0
@@ -2998,7 +2998,7 @@ fn write_nodes(out: *Writer, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes:
         write_byte(out, '\n')
     }
 
-    arena_restore(scratch, mark)
+    scratch.restore(mark)
 }
 
 export fn parser_dump(file: *u8, scratch: *Arena, src: [*]u8, tokens: Tokens, nodes: Nodes, n: i32) {

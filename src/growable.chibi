@@ -426,10 +426,10 @@ fn needs_runtime(c: *Checker) -> bool {
 fn prefixed_name(c: *Checker, prefix: string, name: NameId) -> NameId {
     n := names_get(c.names, name)
     len := u32(prefix.len) + n.len
-    text := bitcast([*]u8, arena_alloc(c.names.arena, u64(len), 1))
+    text := c.names.arena.alloc_undefined(u8, int(len))
     text[0:prefix.len] = prefix[0..]
     text[prefix.len:n.len] = n.text[0:n.len]
-    return names_intern(c.names, text, len)
+    return names_intern(c.names, text.ptr, len)
 }
 
 fn top_name(c: *Checker, file: u32, s: u32) -> NameId {
@@ -491,7 +491,7 @@ fn hide_package(tokens: Tokens, ntokens: u32, name: NameId) {
         n += u64(line.len) + 1
     }
     arena := c.names.arena
-    src := bitcast([*]u8, arena_alloc(arena, n + SOURCE_PADDING, 16))
+    src := arena.alloc_undefined(u8, int(n) + SOURCE_PADDING).ptr
     at: u64 = 0
     for line in lines {
         src[at:u64(line.len)] = line[0..]

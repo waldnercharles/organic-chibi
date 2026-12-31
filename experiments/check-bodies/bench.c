@@ -50,7 +50,8 @@ main(int argc, char **argv)
 #endif
 
     int n = argc - 1;
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     char **srcs = calloc((size_t)n, sizeof *srcs);
     size_t *lens = calloc((size_t)n, sizeof *lens);
     size_t total = 0;
@@ -60,7 +61,7 @@ main(int argc, char **argv)
         fseek(f, 0, SEEK_END);
         long len = ftell(f);
         fseek(f, 0, SEEK_SET);
-        srcs[i] = arena_alloc(&arena, (size_t)len + LEXER_SOURCE_PADDING, 16);
+        srcs[i] = arena_alloc(&arena, (size_t)len + LEXER_SOURCE_PADDING);
         if (fread(srcs[i], 1, (size_t)len, f) != (size_t)len) {
             return 1;
         }

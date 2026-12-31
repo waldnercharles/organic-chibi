@@ -485,7 +485,8 @@ median(double *v, int n)
 int
 main(void)
 {
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     u64 rng = 1;
     Vocabulary v;
     vocabulary_init(&rng, &v, &arena);
@@ -498,7 +499,7 @@ main(void)
     for (int f = 0; f < FILES; f++) {
         size_t size = 8000 + (size_t)random_below(&rng, 16000);
         size_t cap = size + CODE_SLACK + LEXER_SOURCE_PADDING;
-        char *text = arena_alloc(&arena, cap, 64);
+        char *text = arena_alloc(&arena, cap);
         memset(text, 0, cap);
         size_t len = random_code(&rng, text, &v, size);
 

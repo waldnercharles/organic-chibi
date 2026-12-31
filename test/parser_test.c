@@ -23,7 +23,7 @@ static Parse
 parse(Arena *arena, const char *text)
 {
     size_t len = strlen(text);
-    Parse r = { .src = arena_alloc(arena, len + LEXER_SOURCE_PADDING, 16) };
+    Parse r = { .src = arena_alloc(arena, len + LEXER_SOURCE_PADDING) };
     memset(r.src, 0, len + LEXER_SOURCE_PADDING);
     memcpy(r.src, text, len);
 
@@ -58,7 +58,8 @@ tokens_used_at_most_twice(const char *text, Parse r)
 static bool
 parses_to(const char *text, const char *want)
 {
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Parse r = parse(&arena, text);
 
     char *got = NULL;
@@ -90,7 +91,8 @@ parses_to(const char *text, const char *want)
 static bool
 fails_with(const char *text, const char *error, u32 pos)
 {
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Parse r = parse(&arena, text);
 
     bool same = r.count < 0 && strcmp(r.parser.error, error) == 0 &&
@@ -1007,7 +1009,8 @@ static const char *const node_kind_names[NNODES] = {
 static bool
 postorder_is(const char *text, const char *want)
 {
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Parse r = parse(&arena, text);
 
     char got[512] = "";
@@ -1178,7 +1181,8 @@ top_ends_cover_nodes(Parse r)
 static bool
 top_level_is(const char *text, const char *want)
 {
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Parse r = parse(&arena, text);
 
     char got[512] = "";
@@ -1246,7 +1250,8 @@ TEST_CASE(top_level)
 static bool
 quote_items_are(const char *text, const char *want)
 {
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Parse r = parse(&arena, text);
 
     char got[512] = "";
@@ -1354,7 +1359,8 @@ depth_ok(const char *open, const char *close, u32 at, const char *prefix)
     char *deepest = nested(open, PARSER_MAX_DEPTH, close, prefix);
     char *too_deep = nested(open, PARSER_MAX_DEPTH + 1, close, prefix);
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     bool ok = parse(&arena, deepest).count >= 0;
     u32 failing_byte = (u32)strlen(prefix) + PARSER_MAX_DEPTH * (u32)strlen(open) + at;
     ok = ok && fails_with(too_deep, "nested too deeply", failing_byte);
@@ -1398,7 +1404,8 @@ TEST_CASE(long_chains)
 {
     char *chain = nested("", PARSER_MAX_DEPTH + 1, ".b(c)[d]", "");
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     bool ok = parse(&arena, chain).count >= 0;
 
     arena_free(&arena);
@@ -1419,7 +1426,8 @@ TEST_CASE(long_else_if)
         p = stpcpy(p, link);
     }
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     bool ok = parse(&arena, chain).count >= 0;
 
     arena_free(&arena);
@@ -1440,7 +1448,8 @@ TEST_CASE(long_conditionals)
         p = stpcpy(p, line);
     }
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     bool ok = parse(&arena, text).count >= 0;
 
     arena_free(&arena);
@@ -1457,11 +1466,12 @@ TEST_CASE(generated_code)
         PROGRAM_SIZE = 8192,
     };
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     u64 rng = 1;
     Vocabulary v;
     vocabulary_init(&rng, &v, &arena);
-    char *text = arena_alloc(&arena, PROGRAM_SIZE + CODE_SLACK + 1, 1);
+    char *text = arena_alloc(&arena, PROGRAM_SIZE + CODE_SLACK + 1);
 
     bool ok = true;
     for (int i = 0; i < NPROGRAMS && ok; i++) {

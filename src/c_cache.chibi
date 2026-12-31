@@ -515,7 +515,7 @@ fn c_pack(c: *Checker, cache: *CCache, e: *CEntry, t: *CTranslation, tokens: Tok
         .text = u32(t.size),
     }
     size := c_packed_at(bitcast([*]u8, &head)).size
-    bytes := bitcast([*]u8, arena_alloc(c.names.arena, size, 16))
+    bytes := c.names.arena.alloc_undefined(u8, int(size)).ptr
     bytes[0:size] = 0
     bitcast(*CPackedHead, bytes).* = head
     p := c_packed_at(bytes)
@@ -619,7 +619,7 @@ fn c_unpack(c: *Checker, p: *CPacked, chosen: [*]u32, t: *CTranslation) {
             t.size += u64(p.starts[i + 1] - p.starts[i])
         }
     }
-    t.text = bitcast([*]u8, arena_alloc(c.names.arena, t.size + SOURCE_PADDING, 16))
+    t.text = c.names.arena.alloc_undefined(u8, int(t.size) + SOURCE_PADDING).ptr
     t.items.reserve(count)
     at: u32 = 0
     for i in 0..p.head.items {

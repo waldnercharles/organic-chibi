@@ -57,7 +57,7 @@ fn read_source(err: *Writer, arena: *Arena, path: [*]u8) -> ![]u8 {
         return refuse_file(err, path, "too large")
     }
 
-    src := bitcast([*]u8, arena_alloc(arena, len + SOURCE_PADDING, 16))
+    src := arena.alloc_undefined(u8, int(len) + SOURCE_PADDING).ptr
     got: u64 = 0
     while got < len {
         n := read(fd, bitcast(?[*]u8, src + got), len - got)
@@ -76,8 +76,9 @@ fn read_source(err: *Writer, arena: *Arena, path: [*]u8) -> ![]u8 {
 }
 
 fn dump_tokens(out: *Writer, err: *Writer, path: [*]u8) -> !void {
-    arena := Arena.{}
-    defer arena_free(&arena)
+    arena: Arena = undefined
+    arena_init(&arena)
+    defer arena.free()
     src := try read_source(err, &arena, path)
 
     tokens := lexer_alloc_tokens(&arena, u64(src.len))
@@ -172,7 +173,7 @@ fn parse_program(err: *Writer, p: *Program, paths: [*][*]u8, srcs: [][]u8) -> !v
         total += u64(src.len)
     }
     lexer_init(&p.lx, &p.arena, total)
-    p.files = bitcast([*]ParsedFile, arena_alloc(&p.arena, u64(srcs.len) * sizeof(ParsedFile), alignof(ParsedFile)))
+    p.files = p.arena.alloc_undefined(ParsedFile, srcs.len).ptr
     for src, i in srcs {
         tokens := lexer_alloc_tokens(&p.arena, u64(src.len))
         ntokens := lexer_tokenize(&p.lx, src.ptr, tokens)
@@ -210,7 +211,7 @@ fn parse_program(err: *Writer, p: *Program, paths: [*][*]u8, srcs: [][]u8) -> !v
 }
 
 fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> !void {
-    srcs := bitcast([*][]u8, arena_alloc(&p.arena, u64(n) * sizeof([]u8), alignof([]u8)))
+    srcs := p.arena.alloc_undefined([]u8, int(n))
     for i in 0..n {
         srcs[i] = try read_source(err, &p.arena, paths[i])
     }
@@ -345,7 +346,7 @@ fn names_header(word: string) -> bool {
 }
 
 fn sort_asked(p: *Program, o: *Options) -> bool {
-    words := bitcast([*]string, arena_alloc(&p.arena, u64(o.nfiles) * sizeof(string), alignof(string)))
+    words := p.arena.alloc_undefined(string, int(o.nfiles))
     headers := false
     n: u32 = 0
     for names in bool.[false, true] {
@@ -373,8 +374,7 @@ fn read_headers(err: *Writer, p: *Program, o: *Options) -> !void {
         return error.reported
     }
 
-    empty := bitcast([*]u8, arena_alloc(&p.arena, SOURCE_PADDING, 16))
-    empty[0:SOURCE_PADDING] = 0
+    empty := p.arena.alloc(u8, SOURCE_PADDING)
     try parse_program(err, p, o.files, []u8.[empty[0..0]])
     try read_c_headers(err, &p.c, &p.header)
 }
@@ -384,7 +384,7 @@ fn free_program(p: *Program) {
     if p.checked {
         check_free(&p.c)
     }
-    arena_free(&p.arena)
+    p.arena.free()
 }
 
 fn write_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, command: Command) -> !void {
@@ -395,7 +395,7 @@ fn write_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, command:
     }
 
     p: Program = undefined
-    p.arena = Arena.{}
+    arena_init(&p.arena)
     p.checked = false
     p.header = CFile.{}
     p.target = o.target
@@ -593,7 +593,7 @@ fn catch_traps() {
 
 fn run_program(err: *Writer, argc: i32, argv: [*][*]u8, ends: bool) -> !i32 {
     p: Program = undefined
-    p.arena = Arena.{}
+    arena_init(&p.arena)
     p.checked = false
     p.header = CFile.{}
     p.target = nil

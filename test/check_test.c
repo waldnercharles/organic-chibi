@@ -25,11 +25,12 @@ parse_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n
         total += strlen(texts[i]);
     }
 
+    arena_init(arena);
     lexer_init(lx, arena, total);
     ParsedFile *files = calloc(n, sizeof *files);
     for (u32 i = 0; i < n; i++) {
         size_t len = strlen(texts[i]);
-        char *src = arena_alloc(arena, len + LEXER_SOURCE_PADDING, 16);
+        char *src = arena_alloc(arena, len + LEXER_SOURCE_PADDING);
         memset(src, 0, len + LEXER_SOURCE_PADDING);
         memcpy(src, texts[i], len);
 
@@ -83,7 +84,7 @@ dump_checked(const Checker *c, bool ir)
 static char *
 check_files(const char *const *texts, u32 n, u32 entry, bool ir, bool release_fast, const u32 *target, bool makes_c)
 {
-    Arena arena = { 0 };
+    Arena arena;
     Lexer lx;
     Checker c;
     ParsedFile *files = check_texts(&c, &arena, &lx, texts, n, entry, release_fast, target, makes_c);
@@ -108,7 +109,7 @@ is_text(const char *source, char *got, const char *want)
 static bool
 compiles_to(const char *const *texts, u32 n, u32 entry, bool ir, const char *want)
 {
-    Arena arena = { 0 };
+    Arena arena;
     Lexer lx;
     Checker c;
     ParsedFile *files = parse_texts(&c, &arena, &lx, texts, n, entry, false, NULL, false);
@@ -25459,7 +25460,7 @@ TEST_CASE(variadic_promotions)
                        "fn f(p: *u8, b: f32) -> i32 {\n"
                        "    return printf(p, 1, -1, 3000000000, 18446744073709551615, 2.5, b)\n"
                        "}\n";
-    Arena arena = { 0 };
+    Arena arena;
     Lexer lx;
     Checker c;
     ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, false);
@@ -25498,7 +25499,7 @@ TEST_CASE(callback_list)
                        "fn g() -> int {\n"
                        "    return each(tap) + each(twice) + each(tap) + each(twice)\n"
                        "}\n";
-    Arena arena = { 0 };
+    Arena arena;
     Lexer lx;
     Checker c;
     ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, false);
@@ -25537,7 +25538,7 @@ TEST_CASE(export_list)
                        "fn g() -> int {\n"
                        "    return each(b) + each(a) + each(c) + a(1)\n"
                        "}\n";
-    Arena arena = { 0 };
+    Arena arena;
     Lexer lx;
     Checker c;
     ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, false);
@@ -26861,7 +26862,7 @@ checks_in_any_order(const char *text)
         }
         src[len] = 0;
 
-        Arena arena = { 0 };
+        Arena arena;
         Lexer lx;
         Checker c;
         ParsedFile *files = check_texts(&c, &arena, &lx, (const char *const *)&src, 1, 1, false, NULL, false);
@@ -37797,7 +37798,7 @@ loads_as(const char *around, const LoopLoads *row)
     assert(len > 0 && (size_t)len < sizeof program);
     const char *text = program;
     for (int makes_c = 0; makes_c < 2; makes_c++) {
-        Arena arena = { 0 };
+        Arena arena;
         Lexer lx;
         Checker c;
         ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, makes_c);
@@ -38617,7 +38618,7 @@ TEST_CASE(splits)
         assert(len > 0 && (size_t)len < sizeof program);
         const char *text = program;
         for (int makes_c = 0; makes_c < 2; makes_c++) {
-            Arena arena = { 0 };
+            Arena arena;
             Lexer lx;
             Checker c;
             ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, makes_c);
@@ -47774,7 +47775,7 @@ static const Case CONTEXT_STARTS[] = {
       "    return int(context.scale) + context.size.h + int(context.on_log(3)) + int(context.window.*)\n"
       "}\n",
       "struct Level { memory: Arena, foes: [..]i32 }\n"
-      "level: Level = .{ .{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil }, .{ 0, 0, 0, nil } }\n"
+      "level: Level = .{ .{ .{ Arena.run_arena }, data+8, 0, nil, 0, nil }, .{ 0, 0, 0, nil } }\n"
       "enum Mode: u8 { slow = 0, fast = 1 }\n"
       "struct Size { w: int = 3, h: int }\n"
       "const LIMIT = 4\n"
@@ -47861,7 +47862,7 @@ static const Case CONTEXT_STARTS[] = {
       "a:4:9: unknown name `nope`\n"
       "a:5:5: `*Arena` isn't `*Allocator`; point to its field `allocator`, as in `&x.allocator`\n"
       "a:6:9: `context` is known only when code runs, and this value is fixed while compiling; read it in the code of a function instead\n"
-      "memory: Arena = .{ .{ Arena.run_arena }, data+0, 0, 0, nil, nil }\n"
+      "memory: Arena = .{ .{ Arena.run_arena }, data+0, 0, nil, 0, nil }\n"
       "fn half() -> f32\n"
       "fn see() -> f32\n"
       "struct Context { struct { a: f32 = undefined, b: f32 = undefined, c: *Allocator = undefined, d: int = undefined }, struct { allocator: *Allocator = data+0 } }\n"
@@ -48055,7 +48056,7 @@ static const Case CONTEXT_STARTS[] = {
     { "mine: Arena\n"
       "context { temp = &mine }\n"
       "fn arena() -> *Arena => context.temp\n",
-      "mine: Arena = .{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil }\n"
+      "mine: Arena = .{ .{ Arena.run_arena }, data+8, 0, nil, 0, nil }\n"
       "fn arena() -> *Arena\n"
       "struct Context { struct { allocator: *Allocator = data+8 }, struct { temp: *Arena = &mine } }\n"
       "const context.start: Context = .{ .{ data+8 }, .{ &mine } }\n" },
@@ -48063,7 +48064,7 @@ static const Case CONTEXT_STARTS[] = {
       "context { temp = mine }\n"
       "fn arena() -> *Arena => context.temp\n",
       "a:2:18: expected a constant, but `mine` is a variable\n"
-      "mine: Arena = .{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil }\n"
+      "mine: Arena = .{ .{ Arena.run_arena }, data+8, 0, nil, 0, nil }\n"
       "fn arena() -> *Arena\n"
       "struct Context { struct { allocator: *Allocator = data+8 }, struct { temp: *Arena = undefined } }\n"
       "const context.start: Context = .{ .{ data+8 }, .{ 0 } }\n" },
@@ -48117,7 +48118,7 @@ static const Case CONTEXT_STARTS[] = {
     { "mine: Arena\n"
       "context { $(\"temp\") = &mine }\n"
       "fn place() -> *Arena => &mine\n",
-      "mine: Arena = .{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil }\n"
+      "mine: Arena = .{ .{ Arena.run_arena }, data+8, 0, nil, 0, nil }\n"
       "fn place() -> *Arena\n"
       "struct Context { struct { allocator: *Allocator = data+8 }, struct { temp: *Arena = &mine } }\n"
       "const context.start: Context = .{ .{ data+8 }, .{ &mine } }\n" },
@@ -48425,7 +48426,7 @@ static const Case THREAD_ENTRIES[] = {
 static bool
 enters_threads(const char *text, const char *want)
 {
-    Arena arena = { 0 };
+    Arena arena;
     Lexer lx;
     Checker c;
     ParsedFile *files = parse_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, false);
@@ -49924,7 +49925,7 @@ static const Case ARENAS[] = {
       "}\n",
       "struct Foe { hp: int = 3, name: string }\n"
       "fn use(a: *Arena, b: **Arena, n: u8) -> int\n"
-      "held: [2]Arena = .[.{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil }, .{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil }]\n"
+      "held: [2]Arena = .[.{ .{ Arena.run_arena }, data+8, 0, nil, 0, nil }, .{ .{ Arena.run_arena }, data+8, 0, nil, 0, nil }]\n"
       "fn second() -> ArenaMark\n"
       "fn counted(c: *CountingAllocator, a: *Arena) -> *Foe\n" },
     { "struct Node { next: ?*Node, value: int }\n"
@@ -50063,11 +50064,11 @@ static const Case ARENAS[] = {
       "fn c(m: *Arena) -> void\n"
       "fn d() -> Arena\n"
       "fn e() -> *int\n"
-      "const A: Arena = .{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil }\n"
+      "const A: Arena = .{ .{ Arena.run_arena }, data+8, 0, nil, 0, nil }\n"
       "fn g() -> *int\n"
       "fn h() -> *int\n"
       "struct Context { struct { scratch: Arena }, struct { allocator: *Allocator = data+8 } }\n"
-      "const context.start: Context = .{ .{ .{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil } }, .{ data+8 } }\n" },
+      "const context.start: Context = .{ .{ .{ .{ Arena.run_arena }, data+8, 0, nil, 0, nil } }, .{ data+8 } }\n" },
     { "struct Foe { hp: int = 3, target: ?*Foe }\n"
       "fn hit(foe: *Foe, a: *Arena) -> int {\n"
       "    if !foe.target {\n"
@@ -51476,7 +51477,7 @@ TEST_CASE(loops_in_c)
                        "    return n\n"
                        "}\n";
     for (int makes_c = 0; makes_c < 2; makes_c++) {
-        Arena arena = { 0 };
+        Arena arena;
         Lexer lx;
         Checker c;
         ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, makes_c);
@@ -51932,7 +51933,7 @@ TEST_CASE(positions)
         len += (size_t)snprintf(text + len, cap - len, "    break blk x\n}\n");
     }
 
-    Arena arena = { 0 };
+    Arena arena;
     Lexer lx;
     Checker c;
     const char *texts[] = { text };
@@ -51977,7 +51978,7 @@ TEST_CASE(statement_positions)
         "}\n";
     static const u32 want[] = { 1, 2, 3, 4, 5, 4, 7, 8, 7, 10, 11, 13, 15, 16, 17, 18 };
 
-    Arena arena = { 0 };
+    Arena arena;
     Lexer lx;
     Checker c;
     const char *texts[] = { text };

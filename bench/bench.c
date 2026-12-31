@@ -201,6 +201,8 @@ measure(const Programs *sets, Arena *setup, u32 nthreads, bool parse)
             .nodes = parser_alloc_nodes(setup, (int)lexer_max_tokens(sets[t].max_len)),
             .parse = parse,
         };
+        arena_init(&w[t].pass);
+
         if (pthread_create(&tids[t], NULL, worker_main, &w[t]) != 0) {
             perror("pthread_create");
             exit(1);
@@ -296,7 +298,10 @@ main(int argc, char **argv)
 {
     bool train = argc > 1 && strcmp(argv[1], "train") == 0;
 
-    Arena setup = { 0 }, scratch = { 0 };
+    Arena setup, scratch;
+    arena_init(&setup);
+    arena_init(&scratch);
+
     Programs sets[MAX_THREADS];
     sets[0] = make_programs(&scratch, train ? 2 : 1);
 

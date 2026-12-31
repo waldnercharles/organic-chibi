@@ -23473,7 +23473,7 @@ fn made_name(c: *Checker, text: [*]u8, len: u32, mark: ArenaMark) -> NameId {
     count := c.names.count
     name := names_intern(c.names, text, len)
     if c.names.count == count {
-        arena_restore(c.names.arena, mark)
+        c.names.arena.restore(mark)
     } else {
         grow_named(c)
     }
@@ -23482,12 +23482,12 @@ fn made_name(c: *Checker, text: [*]u8, len: u32, mark: ArenaMark) -> NameId {
 }
 
 fn kept_name(c: *Checker, text: [*]u8, len: u32) -> NameId {
-    mark := arena_mark(c.names.arena)
-    kept := bitcast([*]u8, arena_alloc(c.names.arena, u64(len), 1))
+    mark := c.names.arena.mark()
+    kept := c.names.arena.alloc_undefined(u8, int(len))
     if len != 0 {
-        kept[0:len] = text[0:len]
+        kept[0..] = text[0:len]
     }
-    return made_name(c, kept, len, mark)
+    return made_name(c, kept.ptr, len, mark)
 }
 
 fn kept_text(c: *Checker, text: [*]u8, size: u64) -> NameId {
@@ -23537,20 +23537,20 @@ fn is_name_text(text: [*]u8, len: u64) -> bool {
         len += n
     }
 
-    mark := arena_mark(c.names.arena)
-    text := bitcast([*]u8, arena_alloc(c.names.arena, len, 1))
-    at: u64 = 0
+    mark := c.names.arena.mark()
+    text := c.names.arena.alloc_undefined(u8, int(len))
+    at := 0
     for i in first..c.stack.len {
-        at += write_hole_part(c, c.stack[i].operand, text + at)
+        at += int(write_hole_part(c, c.stack[i].operand, text[at..].ptr))
     }
-    if !is_name_text(text, len) {
-        bad := names_intern(c.names, text, u32(len))
+    if !is_name_text(text.ptr, len) {
+        bad := names_intern(c.names, text.ptr, u32(len))
         grow_named(c)
         refuse_name(c, file, token, bad)
         return .none
     }
 
-    return made_name(c, text, u32(len), mark)
+    return made_name(c, text.ptr, u32(len), mark)
 }
 
 @cold fn note_failed_part(c: *Checker, decl: u32) {
@@ -26822,7 +26822,7 @@ fn write_symbol(out: *Writer, s: SymbolParts) {
         }
         symbol := symbol_of(c, decl)
         length := symbol_length(symbol)
-        text := bitcast([*]u8, arena_alloc(c.names.arena, u64(length), 1))
+        text := c.names.arena.alloc_undefined(u8, int(length)).ptr
         copy_symbol(symbol, text)
         name := names_intern(c.names, text, u32(length))
 

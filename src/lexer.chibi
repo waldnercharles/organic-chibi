@@ -872,12 +872,12 @@ fn write_lexer_error(out: *Writer, lx: *Lexer, path: [*]u8, src: [*]u8) {
 }
 
 export fn lexer_alloc_tokens(arena: *Arena, len: u64) -> Tokens {
-    n := lexer_max_tokens(len)
+    n := int(lexer_max_tokens(len))
     return Tokens.{
-        .kinds = bitcast([*]TokenKind, arena_alloc(arena, n, 1)),
-        .starts = bitcast([*]u32, arena_alloc(arena, n * sizeof(u32), alignof(u32))),
-        .ids = bitcast([*]u32, arena_alloc(arena, n * sizeof(u32), alignof(u32))),
-        .line_starts = bitcast([*]u64, arena_alloc(arena, lexer_line_words(len) * sizeof(u64), alignof(u64))),
+        .kinds = arena.alloc_undefined(TokenKind, n).ptr,
+        .starts = arena.alloc_undefined(u32, n).ptr,
+        .ids = arena.alloc_undefined(u32, n).ptr,
+        .line_starts = arena.alloc_undefined(u64, int(lexer_line_words(len))).ptr,
     }
 }
 

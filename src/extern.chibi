@@ -83,7 +83,6 @@ extern {
     fn job_wait(job: ?*u8)
 }
 
-extern "XXH64" fn xxh64(p: ?[*]u8, size: u64, seed: u64) -> u64
 extern "XXH3_64bits" fn xxh3(p: ?[*]u8, size: u64) -> u64
 extern "__clear_cache" fn clear_cache(begin: ?[*]u8, end: ?[*]u8)
 

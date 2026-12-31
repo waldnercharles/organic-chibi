@@ -857,11 +857,11 @@ fn c_ex_builtin(r: *CReader, id: NameId) -> u32 {
     word := if n.len > 10 then text[10..] else text[0..0]
     if r.code.object != NO_COUNT and (text == "__func__" or text == "__FUNCTION__" or text == "__PRETTY_FUNCTION__") {
         name := names_get(r.names, r.objects[r.code.object].name)
-        quoted := bitcast([*]u8, arena_alloc(r.names.arena, u64(name.len) + 2, 1))
+        quoted := r.names.arena.alloc_undefined(u8, int(name.len) + 2)
         quoted[0] = '"'
         quoted[1:name.len] = name.text[0:name.len]
         quoted[name.len + 1] = '"'
-        return c_ex_typed(r, N_STRING, 0, u32(names_intern(r.names, quoted, name.len + 2)), 0, 0, c_type(r, TY_PTR, T_CONST_CHAR, 0, TF_NONNULL))
+        return c_ex_typed(r, N_STRING, 0, u32(names_intern(r.names, quoted.ptr, name.len + 2)), 0, 0, c_type(r, TY_PTR, T_CONST_CHAR, 0, TF_NONNULL))
     }
     if n.len <= 10 or text[0:10] != "__builtin_" {
         return c_unknown_name(r, id)

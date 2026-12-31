@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 typedef struct
 {
@@ -50,11 +52,12 @@ run_files(const char *label, u32 index, char **texts, u32 n, bool release_fast, 
     for (u32 i = 0; i < n; i++) {
         total += strlen(texts[i]);
     }
+    arena_init(&u.arena);
     lexer_init(&u.lx, &u.arena, total);
     u.files = calloc(n, sizeof *u.files);
     for (u32 i = 0; i < n; i++) {
         size_t len = strlen(texts[i]);
-        char *src = arena_alloc(&u.arena, len + LEXER_SOURCE_PADDING, 16);
+        char *src = arena_alloc(&u.arena, len + LEXER_SOURCE_PADDING);
         memset(src, 0, len + LEXER_SOURCE_PADDING);
         memcpy(src, texts[i], len);
         Tokens tokens = lexer_alloc_tokens(&u.arena, len);
@@ -96,6 +99,24 @@ run_text(const char *label, u32 index, const char *text)
     run_files(label, index, &t, 1, false, false);
     run_files(label, index, &t, 1, true, false);
     run_files(label, index, &t, 1, false, true);
+}
+
+static void
+run_in_child(const char *label, u32 index, const char *text)
+{
+    fflush(out);
+    pid_t child = fork();
+    if (child == 0) {
+        run_text(label, index, text);
+        fflush(out);
+        _exit(0);
+    }
+
+    int status;
+    waitpid(child, &status, 0);
+    if (status != 0) {
+        fprintf(out, "%s %u ended while it compiled\n", label, index);
+    }
 }
 
 static char *
@@ -144,7 +165,7 @@ main(int argc, char **argv)
     char *all = read_file(extracted, &len);
     u32 index = 0;
     for (size_t at = 0; at < len; index++) {
-        run_text("extracted", index, all + at);
+        run_in_child("extracted", index, all + at);
         at += strlen(all + at) + 1;
     }
 

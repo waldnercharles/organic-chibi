@@ -125,9 +125,9 @@ void
 vocabulary_init(u64 *rng, Vocabulary *v, Arena *arena)
 {
     u32 total = VOCABULARY_TYPES + VOCABULARY_NAMES + 26;
-    v->text = arena_alloc(arena, (size_t)total * CODE_NAME_MAX_LEN, 1);
-    v->lens = arena_alloc(arena, total, 1);
-    v->weights = arena_alloc(arena, total * sizeof(u32), alignof(u32));
+    v->text = arena_alloc(arena, (size_t)total * CODE_NAME_MAX_LEN);
+    v->lens = arena_alloc(arena, total);
+    v->weights = arena_alloc(arena, total * sizeof(u32));
 
     u32 n = 0;
     v->pools[0] = 0;

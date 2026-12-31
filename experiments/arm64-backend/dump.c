@@ -12,10 +12,11 @@ main(int argc, char **argv)
     fseek(fp, 0, SEEK_END);
     size_t len = (size_t)ftell(fp);
     fseek(fp, 0, SEEK_SET);
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Lexer lx;
     lexer_init(&lx, &arena, len);
-    char *src = arena_alloc(&arena, len + LEXER_SOURCE_PADDING, 16);
+    char *src = arena_alloc(&arena, len + LEXER_SOURCE_PADDING);
     memset(src, 0, len + LEXER_SOURCE_PADDING);
     fread(src, 1, len, fp);
     Tokens t = lexer_alloc_tokens(&arena, len);

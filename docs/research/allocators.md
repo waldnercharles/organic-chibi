@@ -179,7 +179,7 @@ Then the refactor: the compiler's own arena and its scratch arrays.
 ## 7. Not verified
 
 - Jai's behaviour comes from a community book.
-- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Everything in section 5 is built (sections 8 to 13) except the compiler's own arena and its scratch arrays.
+- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Everything in section 5 is built (sections 8 to 14), except that the compiler's scratch arrays stay on the C heap (section 14).
 - Cycles of the compiler with 32-byte arrays. Only its instructions were counted.
 
 ## 8. The context as built
@@ -741,3 +741,37 @@ A program that uses `context.temp` compiles chibi's arenas with it, which takes 
 - Windows will need another way to find a thread's context.
 
 **Prior art.** Odin's `context.temp_allocator` is an arena for each thread as well, in a [thread-local variable](https://github.com/odin-lang/Odin/blob/5f6251cd1d65340d6c94088ab07a8076108ce817/base/runtime/core_builtin.odin#L59), and its first block has 4 MB. When a program hands a new thread a context, Odin puts the thread's own arena into it: "Without this, the thread will use the same temp allocator state as the parent thread, and thus, bork it up" ([thread.odin](https://github.com/odin-lang/Odin/blob/5f6251cd1d65340d6c94088ab07a8076108ce817/core/thread/thread.odin#L616-L620)). The program then has to free that arena itself. C3's `tmem` is "a thread local arena allocator" ([temp_allocator.c3](https://github.com/c3lang/c3c/blob/d8101a75d215356da4b8e46f4b5374aafeb7215f/lib/std/core/allocators/temp_allocator.c3#L11-L15)), whose memory ends with a block, `@pool() { … }`. In Odin each function that C calls sets up its context by hand. That chibi does it, and only where a function needs it, is its own.
+
+## 14. The compiler on chibi's arena
+
+Since 2026-12-31 the compiler takes its memory from chibi's own `Arena`. Until then it had one in src/arena.chibi, written before chibi had any. Source texts, tokens, nodes and names lie in it, and `free()` gives them back together.
+
+```chibi
+old:  names := bitcast([*]Name, arena_alloc(arena, u64(cap) * sizeof(Name), alignof(Name)))
+new:  names := arena.alloc_undefined(Name, int(cap))
+```
+
+The new line gives a slice, so builds with checks also check the indices into it. src/arena.chibi went from 150 lines to 34: the calls that the C tests make, and the allocator below.
+
+**Running out of memory.** `--release-fast` leaves out the check for memory that ran out (section 10), but the compiler should say so and exit, as the owner chose on 2026-11-23. Its arena therefore takes its blocks from an allocator of the compiler's own:
+
+```chibi
+fn run_heap(a: *Allocator, old: ?[*]u8, had: u64, want: u64) -> ?[*]u8 {
+    p := c_heap.run(c_heap, old, had, want)
+    if !p and want != 0 {
+        _ = fputs("chibi: out of memory\n", c_stderr())
+        exit(1)
+    }
+    return p
+}
+
+const HEAP: Allocator = .{ run_heap }
+```
+
+Only a new block goes through it, so this costs nothing. A list of the compiler that runs out of memory still crashes the released compiler without a message, as before.
+
+**Apple chips.** The owner had noted in the old arena that `top` and the end of the block must not be neighbours: clang then loads both with one 16-byte load, which waits for the 8-byte store to `top` before it, "twice as slow on my M4". chibi's `Arena` had them side by side. They are now apart, and clang 18 writes two loads for the M1 in a loop that calls `new`. On a Ryzen 9900X, all times of section 11 are the same in both orders.
+
+**What it costs.** Nothing: compiling the compiler takes as many instructions (+0.004%), and the most memory it holds went from 32.9 to 32.6 MB.
+
+**Lists stay on the C heap.** Compiling the compiler makes 4,300 calls that take memory for lists and tables, and 3,400 that free it. Together they are 0.2% of its instructions, so `context.temp` could save no more than that. In return every function of the compiler would get the address of its context as an argument, because C calls some of them (section 13).

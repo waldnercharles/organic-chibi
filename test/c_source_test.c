@@ -40,11 +40,12 @@ check_files_for(Package *p, bool as_written, const char *const *texts, const cha
     for (u32 i = 0; i < n; i++) {
         total += strlen(texts[i]);
     }
+    arena_init(&p->arena);
     lexer_init(&p->lx, &p->arena, total);
 
     for (u32 i = 0; i < n; i++) {
         size_t len = strlen(texts[i]);
-        char *src = arena_alloc(&p->arena, len + LEXER_SOURCE_PADDING, 16);
+        char *src = arena_alloc(&p->arena, len + LEXER_SOURCE_PADDING);
         memset(src, 0, len + LEXER_SOURCE_PADDING);
         memcpy(src, texts[i], len);
 

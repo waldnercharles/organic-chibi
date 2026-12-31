@@ -255,7 +255,8 @@ edge_case_matches(size_t i, int offset)
     char label[48];
     snprintf(label, sizeof label, "edge case #%zu at offset %d", i, offset);
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Lexer lx;
     lexer_init(&lx, &arena, len);
     RefLexer *rl = ref_lexer_new();
@@ -310,7 +311,8 @@ lex_fails_with(const char *text, const char *error, u32 pos)
     char *src = calloc(len + LEXER_SOURCE_PADDING, 1);
     memcpy(src, text, len);
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Lexer lx;
     lexer_init(&lx, &arena, len);
     Tokens t = tokens_new(len);
@@ -385,7 +387,8 @@ TEST_CASE(builtin_names)
     char *src = calloc(len + LEXER_SOURCE_PADDING, 1);
     memcpy(src, text, len);
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Lexer lx;
     lexer_init(&lx, &arena, len);
     Tokens t = tokens_new(len);
@@ -411,7 +414,8 @@ TEST_CASE(name_hashes)
     char *src = calloc(len + LEXER_SOURCE_PADDING, 1);
     memcpy(src, text, len);
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Lexer lx;
     lexer_init(&lx, &arena, len);
     Tokens t = tokens_new(len);
@@ -503,7 +507,8 @@ TEST_CASE(random_programs)
 
     char **programs = calloc(NPROGRAMS, sizeof *programs);
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Lexer lx;
     lexer_init(&lx, &arena, 0);
     RefLexer *rl = ref_lexer_new();
@@ -576,7 +581,8 @@ TEST_CASE(golden_output)
     Sample src = sample_read("test/hello.chibi");
     Sample want = sample_read("test/hello.txt");
 
-    Arena arena = { 0 };
+    Arena arena;
+    arena_init(&arena);
     Lexer lx;
     lexer_init(&lx, &arena, src.len);
     Tokens tokens = tokens_new(src.len);

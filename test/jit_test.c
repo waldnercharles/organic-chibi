@@ -48,8 +48,9 @@ check_text_for(Program *p, Passes passes, const char *text, bool release_fast, b
 {
     *p = (Program){ .text = text };
     size_t len = strlen(text);
+    arena_init(&p->arena);
     lexer_init(&p->lx, &p->arena, len);
-    char *src = arena_alloc(&p->arena, len + LEXER_SOURCE_PADDING, 16);
+    char *src = arena_alloc(&p->arena, len + LEXER_SOURCE_PADDING);
     memset(src, 0, len + LEXER_SOURCE_PADDING);
     memcpy(src, text, len);
 

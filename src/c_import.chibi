@@ -1888,9 +1888,9 @@ fn c_asm_label(r: *CReader) -> !NameId {
         return error.unexpected
     }
     skip := u32(r.macos and buf[0] == '_')
-    text := bitcast([*]u8, arena_alloc(r.names.arena, u64(n - skip), 1))
-    text[0:n - skip] = buf[skip:n - skip]
-    return names_intern(r.names, text, n - skip)
+    text := r.names.arena.alloc_undefined(u8, int(n - skip))
+    text[0..] = buf[skip:n - skip]
+    return names_intern(r.names, text.ptr, n - skip)
 }
 
 fn c_suffixes(r: *CReader, type_in: u32) -> !u32 {
@@ -2082,10 +2082,10 @@ fn c_name_nested(r: *CReader, type: u32, parent: u32, field: NameId) {
 }
 
 fn c_join(names: *Names, a: [*]u8, alen: u32, b: [*]u8, blen: u32) -> NameId {
-    text := bitcast([*]u8, arena_alloc(names.arena, u64(alen + blen), 1))
+    text := names.arena.alloc_undefined(u8, int(alen + blen))
     text[0:alen] = a[0:alen]
     text[alen:blen] = b[0:blen]
-    return names_intern(names, text, alen + blen)
+    return names_intern(names, text.ptr, alen + blen)
 }
 
 fn c_join_names(r: *CReader, a: [*]u8, alen: u32, name: NameId) -> NameId {
@@ -3055,7 +3055,7 @@ fn c_quote(r: *CReader, head: string, start: u32, end: u32, tail: string) -> Nam
     n = if n > 60 then 57 else n
 
     len := u32(head.len) + n + dots + u32(tail.len)
-    text := bitcast([*]u8, arena_alloc(r.names.arena, u64(len), 1))
+    text := r.names.arena.alloc_undefined(u8, int(len))
     text[0:u32(head.len)] = head.ptr[0:u32(head.len)]
     at := u32(head.len)
     text[at:n] = shown[0:n]
@@ -3065,7 +3065,7 @@ fn c_quote(r: *CReader, head: string, start: u32, end: u32, tail: string) -> Nam
     }
     at += dots
     text[at:u32(tail.len)] = tail.ptr[0:u32(tail.len)]
-    return names_intern(r.names, text, len)
+    return names_intern(r.names, text.ptr, len)
 }
 
 fn c_macro_reason(r: *CReader, start: u32, end: u32) -> NameId {
@@ -3078,11 +3078,11 @@ fn c_macro_reason(r: *CReader, start: u32, end: u32) -> NameId {
 fn c_name_reason(r: *CReader, head: string, name: NameId, tail: string) -> NameId {
     n := names_get(r.names, name)
     len := u32(head.len) + n.len + u32(tail.len)
-    text := bitcast([*]u8, arena_alloc(r.names.arena, u64(len), 1))
+    text := r.names.arena.alloc_undefined(u8, int(len))
     text[0:u32(head.len)] = head.ptr[0:u32(head.len)]
     text[u32(head.len):n.len] = n.text[0:n.len]
     text[u32(head.len) + n.len:u32(tail.len)] = tail.ptr[0:u32(tail.len)]
-    return names_intern(r.names, text, len)
+    return names_intern(r.names, text.ptr, len)
 }
 
 fn c_hex_digit(ch: u8) -> u32 {
@@ -3158,7 +3158,7 @@ fn c_string_code(text: [*]u8, n: u32, code: u32) -> u32 {
 fn c_string_const(r: *CReader, start: u32, end: u32) -> NameId {
     src := r.src
     cap := 4 * (r.starts[end] - r.starts[start]) + 2
-    text := bitcast([*]u8, arena_alloc(r.names.arena, u64(cap), 1))
+    text := r.names.arena.alloc_undefined(u8, int(cap)).ptr
     n: u32 = 1
     text[0] = '"'
     for t in start..end {
@@ -4674,7 +4674,7 @@ fn c_spell_member(r: *CReader, parent: NameId, field: NameId, dims: u32) -> Name
     p := names_get(r.names, parent)
     f := names_get(r.names, field)
     len := u32(open.len) + p.len + u32(arrow.len) + f.len + 3 * dims + 1
-    text := bitcast([*]u8, arena_alloc(r.names.arena, u64(len), 1))
+    text := r.names.arena.alloc_undefined(u8, int(len))
     at: u32 = 0
     text[at:u32(open.len)] = open.ptr[0:u32(open.len)]
     at += u32(open.len)
@@ -4691,7 +4691,7 @@ fn c_spell_member(r: *CReader, parent: NameId, field: NameId, dims: u32) -> Name
         at += 3
     }
     text[at] = ')'
-    return names_intern(r.names, text, len)
+    return names_intern(r.names, text.ptr, len)
 }
 
 fn c_name_text(names: *Names, name: NameId) -> NameId {
@@ -5104,12 +5104,12 @@ fn c_entity_item(r: *CReader, e: u32) -> u32 {
 
 fn c_type_param(r: *CReader, name: NameId) -> NameId {
     n := names_get(r.names, name)
-    upper := bitcast([*]u8, arena_alloc(r.names.arena, u64(n.len), 1))
+    upper := r.names.arena.alloc_undefined(u8, int(n.len))
     for i in 0..n.len {
         b := n.text[i]
         upper[i] = if b in 'a'..='z' then b - 32 else b
     }
-    id := names_intern(r.names, upper, n.len)
+    id := names_intern(r.names, upper.ptr, n.len)
     return if id != name then id else c_join_names(r, "T", 1, name)
 }
 
@@ -5821,9 +5821,9 @@ fn c_target_triple(c: *Checker) -> string {
 
 fn c_report(c: *Checker, k: u32, text: [*]u8, n: u64) {
     imp := c.c_imports[k]
-    copy := bitcast([*]u8, arena_alloc(c.names.arena, n, 1))
-    copy[0:n] = text[0:n]
-    message := names_intern(c.names, copy, u32(n))
+    copy := c.names.arena.alloc_undefined(u8, int(n))
+    copy[0..] = text[0:n]
+    message := names_intern(c.names, copy.ptr, u32(n))
     grow_named(c)
     report(c, imp.file, imp.path, .c_import, u32(message))
 }
@@ -5884,9 +5884,9 @@ fn c_header_dir(c: *Checker, k: u32, here: []u8) -> NameId {
     if n >= C_PATH_BYTES or file_stamp(path[0..].ptr).changed == 0 {
         return .none
     }
-    dir := bitcast([*]u8, arena_alloc(c.names.arena, dir_end, 1))
-    dir[0:dir_end] = path[0:dir_end]
-    id := names_intern(c.names, dir, u32(dir_end))
+    dir := c.names.arena.alloc_undefined(u8, int(dir_end))
+    dir[0..] = path[0:dir_end]
+    id := names_intern(c.names, dir.ptr, u32(dir_end))
     grow_named(c)
     return id
 }
@@ -6005,7 +6005,7 @@ fn c_run_clang(c: *Checker, k: u32, clang: [*]u8, headers: []string) -> !COutput
 }
 
 fn c_padded(c: *Checker, text: []u8) -> [*]u8 {
-    src := bitcast([*]u8, arena_alloc(c.names.arena, u64(text.len) + SOURCE_PADDING, 16))
+    src := c.names.arena.alloc_undefined(u8, text.len + SOURCE_PADDING).ptr
     src[0:text.len] = text[0..]
     src[text.len:SOURCE_PADDING] = 0
     return src
@@ -6177,7 +6177,7 @@ fn c_reader_free(r: *CReader) {
 fn c_source_path(c: *Checker, k: u32) -> [*]u8 {
     header := c_import_path(c, k)
     n := u64(header.len)
-    path := bitcast([*]u8, arena_alloc(c.names.arena, n + 3, 1))
+    path := c.names.arena.alloc_undefined(u8, int(n) + 3).ptr
     path[0] = '<'
     path[1:n] = header.ptr[0:n]
     path[n + 1] = '>'
@@ -6456,7 +6456,7 @@ fn c_name_item(names: *Names, item: *CItem, name: NameId) {
 fn c_strip_prefixes(c: *Checker, k: u32, items: []CItem) {
     imp := c.c_imports[k]
     f := c.files[imp.file]
-    prefixes := bitcast([*]string, arena_alloc(c.names.arena, u64(imp.nprefixes) * sizeof(string), 8))
+    prefixes := c.names.arena.alloc_undefined(string, int(imp.nprefixes)).ptr
     n: u32 = 0
     for p in 0..imp.nprefixes {
         at := f.tokens.starts[imp.prefix + 2 * p]
@@ -6480,7 +6480,7 @@ fn c_claims_reason(names: *Names, items: []CItem, claims: [*]u32, n: u32) -> Nam
         len += names_get(names, items[claims[j]].fallback).len + 2
         len += if j == 0 then u32(0) else if j + 1 == n then u32(4) else u32(2)
     }
-    text := bitcast([*]u8, arena_alloc(names.arena, u64(len), 1))
+    text := names.arena.alloc_undefined(u8, int(len))
     at: u32 = 0
     for j in 0..n {
         sep := if j == 0 then "" else if j + 1 == n then " or " else ", "
@@ -6492,7 +6492,7 @@ fn c_claims_reason(names: *Names, items: []CItem, claims: [*]u32, n: u32) -> Nam
         text[at + 1 + name.len] = '`'
         at += name.len + 2
     }
-    return names_intern(names, text, len)
+    return names_intern(names, text.ptr, len)
 }
 
 fn c_part_names(names: *Names, items: []CItem) {

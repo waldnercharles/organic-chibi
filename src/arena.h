@@ -3,37 +3,28 @@
 
 #include "common.h"
 
-typedef struct ArenaChunk
-{
-    struct ArenaChunk *next;
-    size_t cap;
-} ArenaChunk;
-
-// PERF: The field order matters here. If `top` sat next to `bottom`, clang loads both
+// PERF: The field order matters here. If `top` sat next to `end`, clang loads both
 // with one 16-byte load, which waits for the pending store to `top` (twice as slow on my M4).
 typedef struct
 {
-    u8 *top;
-    ArenaChunk *cur;
-    u8 *bottom;
-    ArenaChunk *free_list;
+    void *run;
+    void *from;
+    u64 top;
+    void *block;
+    u64 end;
+    void *spare;
 } Arena;
-
-#define ARENA_MAX_ALLOC ((size_t)1 << 62)
-
-RETURNS_NONNULL void *arena_alloc_slow(Arena *a, size_t n, size_t align);
-
-RETURNS_NONNULL void *arena_alloc(Arena *a, size_t n, size_t align);
-
-bool arena_reserve(Arena *a, size_t cap);
 
 typedef struct
 {
-    u8 *top;
-    ArenaChunk *cur;
+    u64 top;
 } ArenaMark;
 
-ArenaMark arena_mark(const Arena *a);
+void arena_init(Arena *a);
+
+RETURNS_NONNULL void *arena_alloc(Arena *a, size_t n);
+
+ArenaMark arena_mark(Arena *a);
 
 void arena_restore(Arena *a, ArenaMark m);
 

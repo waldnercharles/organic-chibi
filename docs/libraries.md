@@ -6,7 +6,7 @@ This file lists the third-party code in chibi: what the compiler vendors, which 
 
 | Library | Version | License | Size | Used for |
 |---|---|---|---|---|
-| [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | BSD-2-Clause | 7,280 lines | `XXH3_64bits` in the name table (`src/names.chibi`) and for the keys and checksums of the C import cache (`src/c_cache.chibi`), `XXH64` in `src/str.chibi` |
+| [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | BSD-2-Clause | 7,280 lines | `XXH3_64bits` in the name table (`src/names.chibi`) and for the keys and checksums of the C import cache (`src/c_cache.chibi`) |
 | pico_unit, from [pico_headers](https://github.com/empyreanx/pico_headers) | not stated in the file | zlib or public domain | 509 lines | the C tests in `test/` |
 
 ## Programs the compiler runs
