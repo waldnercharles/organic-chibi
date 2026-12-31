@@ -35936,6 +35936,18 @@ static const Case TAGGED_UNIONS[] = {
       "struct Crate { inner: Broken }\n"
       "union Broken: u8 { wait, walk: ? }\n"
       "fn k(crate: *Crate) -> int\n" },
+    { "enum Kind: u8 { none, text, items, maybe }\n"
+      "union Line: Kind { none, text: string, items: []int, maybe: ?int }\n"
+      "fn size(v: Line) -> int {\n"
+      "    return switch x in v { .none => 1, .text => x.len * 10, .items => x.len * 100, .maybe => if x != nil then 2 else 3 }\n"
+      "}\n"
+      "const NUMBERS := int.[ 1, 2, 3 ]\n"
+      "const SIZES := int.[ size(.none), size(.{ .text = \"ouch\" }), size(.{ .items = NUMBERS[0..] }), size(.{ .maybe = 0 }), size(.{ .maybe = nil }) ]\n",
+      "enum Kind: u8 { none = 0, text = 1, items = 2, maybe = 3 }\n"
+      "union Line: Kind { none, text: string, items: []int, maybe: ?int }\n"
+      "fn size(v: Line) -> int\n"
+      "const NUMBERS: [3]int = .[1, 2, 3]\n"
+      "const SIZES: [5]int = .[1, 40, 300, 2, 3]\n" },
 };
 
 TEST_CASE(tagged_unions)
@@ -36643,6 +36655,42 @@ static const Case TAGGED_UNION_BODIES[] = {
       "    end\n"
       "    %26 = addr *Hit $2\n"
       "    ret Hit %26\n" },
+    { "enum Kind: u8 { none, text, items }\n"
+      "union Line: Kind { none, text: string, items: []int }\n"
+      "fn size(v: *Line) -> int {\n"
+      "    switch x in v.* {\n"
+      "        .none => return 1\n"
+      "        .text => return x.len\n"
+      "        .items => return 2\n"
+      "    }\n"
+      "}\n",
+      "fn size(v: *Line) -> int\n"
+      "    slots: v: *Line, $1: *Line, x: string, x.len: int, x: []int, x.len: int\n"
+      "    %0 = load *Line v\n"
+      "    store *Line $1, %0\n"
+      "    %2 = load *Line $1\n"
+      "    %3 = field *Kind %2, .\n"
+      "    %4 = load-at Kind %3\n"
+      "    switch @5 Kind %4 [.none => 0, .text => 1, .items => 2]\n"
+      "        ret int 1\n"
+      "    case 1\n"
+      "        %8 = load *Line $1\n"
+      "        %9 = field *string %8, .text\n"
+      "        %10 = load-at string %9\n"
+      "        %11 = second int\n"
+      "        store string x, %10\n"
+      "        store int x.len, %11\n"
+      "        %14 = load int x.len\n"
+      "        ret int %14\n"
+      "    case 2\n"
+      "        nop\n"
+      "        nop\n"
+      "        nop\n"
+      "        nop\n"
+      "        nop\n"
+      "        nop\n"
+      "        ret int 2\n"
+      "    end\n" },
 };
 
 TEST_CASE(tagged_union_bodies)

@@ -553,6 +553,9 @@ fn payload_operand(c: *Checker, file: u32, token: u32, s: *Switch, member: u32) 
     if s.valueless != .none or s.bound_from == s.bound_to or slot.weight != s.bound_weight or slot.weight >= WEIGHT_ADDRESSED - 1 {
         return
     }
+    if is_pair_type(c, slot.type) and slot_at(c, s.bound + 1).weight != s.bound_weight {
+        return
+    }
     ops := c.body.code.ops[c.body.first..]
     for &op in ops[s.bound_from : s.bound_to - s.bound_from] {
         if op.kind in .{.load, .addr, .store} {

@@ -11019,7 +11019,7 @@ TEST_CASE(stored_failures)
 
 static const char *const TAGGED_UNION_FUNCTIONS[] = {
     "tu_shown", "tu_writes", "tu_tests", "tu_pointers", "tu_places", "tu_overlap", "tu_steps",
-    "tu_defers", "tu_inside", "tu_generics", "tu_tags", "tu_constants", "tu_fields",
+    "tu_defers", "tu_inside", "tu_generics", "tu_tags", "tu_constants", "tu_fields", "tu_parts",
 };
 
 static const CallCase TAGGED_UNION_CASES[] = {
@@ -11075,6 +11075,14 @@ static const CallCase TAGGED_UNION_CASES[] = {
     { "tu_fields", 5, 6, 48436, 0 },
     { "tu_fields", 7, 700, 63528, 0 },
     { "tu_fields", 9, 2, 49101, 0 },
+    { "tu_parts", 3, 2, 465, 0 },
+    { "tu_parts", 3, 5, 17, 0 },
+    { "tu_parts", 5, 3, 315, 0 },
+    { "tu_parts", 4, 10, 40, 0 },
+    { "tu_parts", 9, 1, 65, 0 },
+    { "tu_parts", 7, 8, 57, 0 },
+    { "tu_parts", 2, 6, 48, 0 },
+    { "tu_parts", -6, 11, 85, 0 },
 };
 
 TEST_CASE(tagged_unions)
