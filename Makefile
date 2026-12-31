@@ -44,23 +44,27 @@ arm64   := $(sort $(wildcard src/jit/arm64_*.chibi))
 C_ONLY  := src/gdb_jit.c $(wildcard vendor/*/*.c)
 TESTS   := test/*.c test/random/*.c
 
-COMPILER   := $(or $(shell cat compiler.txt),$(error compiler.txt names no commit))
-HOST_CHIBI ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/chibi/compilers/$(COMPILER)-$(TARGET)
+COMPILER   := $(or $(shell grep -xE '[0-9a-f]{40}' compiler.txt),$(error compiler.txt names no commit))
+CACHE      := $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/chibi/compilers
+COMPILERS  := $(or $(shell mkdir -p $(CACHE) 2>/dev/null && echo $(CACHE)),$(CURDIR)/build/compilers)
+HOST_CHIBI ?= $(COMPILERS)/$(COMPILER)-$(TARGET)
 
 run: build/chibi
 	build/chibi tokens test/hello.chibi
 
-$(HOST_CHIBI):
-	@echo "building the compiler of commit $(COMPILER)"
+$(COMPILERS)/$(COMPILER)-$(TARGET):
 	@git cat-file -e $(COMPILER) 2>/dev/null || git fetch -q --depth 1 origin $(COMPILER)
+	@from=$$(git show $(COMPILER):compiler.txt 2>/dev/null); [ -z "$$from" ] || $(MAKE) -s COMPILER=$$from $(@D)/$$from-$(TARGET)
+	@echo "building the compiler of commit $(COMPILER)"
 	@mkdir -p build/$(COMPILER) $(@D)
 	@git -C "$$(git rev-parse --show-toplevel)" archive $(COMPILER) | tar -xf - -C build/$(COMPILER)
-	@$(MAKE) --no-print-directory -C build/$(COMPILER) build/chibi-O0
+	@$(MAKE) -s -C build/$(COMPILER) HOST_CHIBI=$(@D)/$$(git show $(COMPILER):compiler.txt 2>/dev/null)-$(TARGET) build/chibi-O0
 	@cp build/$(COMPILER)/build/chibi-O0 $@.$$$$ && mv $@.$$$$ $@
 	@rm -rf build/$(COMPILER)
 
-build/chibi0: compiler.txt | $(HOST_CHIBI)
+build/chibi0: compiler.txt
 	@mkdir -p build
+	@[ -f $(HOST_CHIBI) ] || $(MAKE) -s $(HOST_CHIBI)
 	@cp $(HOST_CHIBI) $@.new && mv $@.new $@
 
 build/generate: build/chibi0 $(KINDS)
