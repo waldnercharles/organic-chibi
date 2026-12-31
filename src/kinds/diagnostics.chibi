@@ -181,7 +181,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "handler_end", "the handler can reach its end without a value of type `%U`" },
     .{ "too_many_errors", "a program can't have more than 65,535 error names" },
     .{ "not_set", "expected an error set before `!`, found `%U`" },
-    .{ "error_beside_errors", "`return` can't tell an error that is the value from one that is the failure; put the `%U` in a struct" },
+    .{ "error_beside_errors", "`return` can't tell an error that is the value from one that is the failure; write `-> %U`, or put the `%U` in a struct" },
     .{ "set_union", "`|` joins error sets, not `%U`; a `union` holds one of several types" },
     .{ "error_twice", "`error.%n` is already in this set at %l" },
     .{ "not_in_set", "`%U` can't hold `error.%n`" },

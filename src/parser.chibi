@@ -538,7 +538,7 @@ fn parse_operand(p: *Parser) -> void {
         return
     }
 
-    if kind == .question {
+    if kind in .{.question, .or_else} {
         parse_operand_type(p)
         parse_postfix(p)
         return

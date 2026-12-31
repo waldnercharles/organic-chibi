@@ -1499,7 +1499,7 @@ fn find_read(c: *Checker, at: u32) -> u32 {
         note_late(c, x)
         return if x != NO_CELL then before_op(next_op(c)) else NO_CELL
     }
-    v := if !is_value_type(o.type) or is_constant(o) then u32(IR_CONST) else if is_flagged(c, o) then pair_of(c, o).first else value_of(o)
+    v := if !is_value_type(o.type) or is_constant(o) then u32(IR_CONST) else read_op(c, o)
     return if v & IR_CONST == 0 and find_read(c, before_op(v)) != NO_CELL then before_op(v) else NO_CELL
 }
 
@@ -1529,7 +1529,7 @@ fn use_read(c: *Checker, file: u32, token: u32, at: u32) {
     return true
 }
 
-@cold fn late_value(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
+@cold fn late_value(c: *Checker, file: u32, token: u32, o: Operand, chained: bool = false) -> Operand {
     at := if drops_errors(c) then NO_CELL else late_read(c, o)
     if at == NO_CELL {
         return poison
@@ -1537,7 +1537,7 @@ fn use_read(c: *Checker, file: u32, token: u32, at: u32) {
 
     use_read(c, file, token, at)
     if is_place(o) {
-        return optional_value(c, kept_place(c, keep_address(c, o), o))
+        return open_optional(c, kept_place(c, keep_address(c, o), o), chained)
     }
     if !is_flagged(c, o) {
         c.body.code.ops[c.body.first + value_of(o)].type = TypeId(c.types[o.type].arg0)
@@ -1545,6 +1545,23 @@ fn use_read(c: *Checker, file: u32, token: u32, at: u32) {
         emit(c, .drop, .none, pair_of(c, o).second)
     }
     return narrowed_value(c, o)
+}
+
+@cold fn written_inside(c: *Checker, file: u32, token: u32, target: Operand) -> Operand {
+    key := read_from(c, target)
+    known := if target.type == OPERAND_LOCAL then is_known(c, target.ref) else any_known(c) and key != NO_SLOT and holds(c, key)
+    late := if known or drops_errors(c) then NO_CELL else late_read(c, target)
+    if !known and late == NO_CELL {
+        return target
+    }
+
+    inside := optional_value(c, kept_place(c, keep_address(c, target), target))
+    if known {
+        rely(c, key, value_of(inside), token)
+    } else {
+        use_read(c, file, token, late)
+    }
+    return inside
 }
 
 fn copy_late(c: *Checker, slot: u32, at: u32) {
@@ -1560,7 +1577,7 @@ fn origin_key(c: *Checker, o: Operand) -> u32 {
     if is_place(o) {
         return read_from(c, o)
     }
-    v := if !is_value_type(o.type) or is_constant(o) then u32(IR_CONST) else if check_is_pair(c, o) then pair_of(c, o).first else value_of(o)
+    v := if !is_value_type(o.type) or is_constant(o) then u32(IR_CONST) else read_op(c, o)
     if v & IR_CONST != 0 {
         return NO_SLOT
     }

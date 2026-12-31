@@ -69,8 +69,7 @@ fn items_in(c: *Checker, form: ItemForm, place: Operand, type: TypeId, elem: Typ
             if late.type != .none {
                 return find_items(c, file, node, late)
             }
-            pointer := is_optional_pointer(c, found) and indexes_through(c, TypeId(c.types[found].arg0))
-            report(c, file, token, if pointer then DiagnosticKind.maybe_nil else DiagnosticKind.not_iterable, u32(found))
+            report(c, file, token, if indexes_inside(c, found) then DiagnosticKind.maybe_nil else DiagnosticKind.not_iterable, u32(found))
             explain_nil(c, file, range)
         }
     }

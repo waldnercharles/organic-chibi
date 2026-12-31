@@ -1260,6 +1260,12 @@ fn selected_type(c: *Checker, file: u32, token: u32, first_arg: int, mask: Lanes
 }
 
 @noinline fn cast_lanes(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
+    if is_unopened(c, o) {
+        elem := bare_type(c, place_type(c, o))
+        if is_number(c, elem) or vector_lanes(c, elem).elem != .none {
+            return cast(c, file, token, unflag(c, file, token, o), to)
+        }
+    }
     if is_struct(c, to) and !is_storable(c, to) and !lays_out(c, file, token, to) {
         return poison
     }
