@@ -764,7 +764,7 @@ fn scan_function(e: *Effects, f: u32) {
     if any {
         scan_any(e, f)
     }
-    fresh := any or decl.flags.instance and is_allocators_file(c, decl.file)
+    fresh := any or is_print_file(c, decl.file) or decl.flags.instance and is_allocators_file(c, decl.file)
     enter_code(c, f)
 
     kinds := function_kinds(c)
@@ -1350,7 +1350,7 @@ fn written_by_user(e: *Effects, key: u32) -> bool {
         return false
     }
     file := c.decls[c.ir.funcs[key].decl].file
-    return !is_own_file(c, file) and !is_any_file(c, file) and (c.sort == 0 or file != c.decls[c.sort].file)
+    return !is_own_file(c, file) and !is_any_file(c, file) and !is_print_file(c, file) and (c.sort == 0 or file != c.decls[c.sort].file)
 }
 
 fn find_write(e: *Effects, f: u32, i: u32, bits: u64, d: *Diagnostic) -> bool {

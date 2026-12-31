@@ -5,6 +5,7 @@ const MAKES_NAMES: u8 = 1
 const NAMES_TEMP: u8 = 2
 const MAKES_DECLS: u8 = 4
 const PARSES: u8 = 8
+const CALLS_FORMAT: u8 = 16
 
 struct Nodes {
     kinds: [*]NodeKind,
@@ -427,6 +428,9 @@ fn parse_postfix(p: *Parser) -> void {
                 p.pos += 1
                 if NameId(p.tokens.ids[pos_old - 1]) == .parse {
                     p.names |= MAKES_NAMES | PARSES
+                }
+                if NameId(p.tokens.ids[pos_old - 1]) == .format {
+                    p.names |= CALLS_FORMAT
                 }
                 parser_emit(p, .call_args, pos_old)
                 p.brackets += 1

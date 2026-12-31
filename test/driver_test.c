@@ -6264,6 +6264,138 @@ TEST_CASE(shows_any_value)
     return true;
 }
 
+static const char PRINTS_VALUES[] =
+    "import \"std/meta\"\n"
+    "import \"std/os\"\n"
+    "\n"
+    "extern \"printf\" fn c_print(format: cstring, ..) -> i32\n"
+    "\n"
+    "enum Mood: u8 { calm, angry, _ }\n"
+    "struct Spot { x: f32, y: f32 }\n"
+    "struct Flags: u8 { alive: bool, level: u7 }\n"
+    "union Act: u8 { idle, walk: Spot, say: string }\n"
+    "struct Foe { name: string, hp: int, at: Spot, mood: Mood, best: ?int, seen: []int, act: Act, flags: Flags, next: ?*Foe }\n"
+    "const LoadError := error.{ missing, broken }\n"
+    "\n"
+    "json: [..]u8\n"
+    "rows: @soa [..]Spot\n"
+    "big: [300]u16\n"
+    "seen := int.[1, 2]\n"
+    "boss := Foe.{ .name = \"Ada\", .hp = -7, .at = .{ 0.5, 2.0 }, .mood = .angry, .best = nil, .seen = seen[0..], .act = .idle, .flags = .{ .alive = true, .level = 9 }, .next = nil }\n"
+    "foe := Foe.{ .name = \"B\\\"b\\\"\", .hp = 40, .at = .{ 1.25, -3.0 }, .mood = Mood(9), .best = 3, .seen = .[], .act = .{ .walk = .{ 1.0, 0.1 } }, .flags = .{ .alive = false, .level = 2 }, .next = nil }\n"
+    "\n"
+    "fn load(n: int) -> LoadError!int {\n"
+    "    return if n == 0 then error.missing else n\n"
+    "}\n"
+    "\n"
+    "fn log(level: Mood, text: string, values: ..any) {\n"
+    "    print(\"[{:<5}] \", level)\n"
+    "    println(text, ..values)\n"
+    "}\n"
+    "\n"
+    "fn show(name: string, value: $T) {\n"
+    "    println(\"{}: {} {}\", name, value, T)\n"
+    "}\n"
+    "\n"
+    "hook: fn(text: string, values: []any) = println\n"
+    "fn through(text: string, values: ..any) {\n"
+    "    hook(text, values)\n"
+    "}\n"
+    "\n"
+    "fn twice(n: *int) -> int {\n"
+    "    n.* *= 2\n"
+    "    return n.*\n"
+    "}\n"
+    "\n"
+    "print(\"hp {}, 100%\\n\", foe.hp)\n"
+    "println(\"{{}} {} {} {:c} {}\", true, 'a', 0x20AC, Mood.calm)\n"
+    "println(\"[{:6}] [{:<6}] [{:06}] [{:>6}] [{:6}] [{:3}]\", foe.hp, foe.hp, boss.hp, \"é\", foe.name, 12345)\n"
+    "println(\"{:x} {:X} {:b} {:x} {:08x} {}\", 48879, u16(48879), 10, i8(-1), foe.hp, u64(18446744073709551615))\n"
+    "println(\"{} {} {} {} {:.2} {:8.3}| {:.0}\", 0.1, f64(0.1), 1.0e30, -0.0, 2.345, f64(1.0) / 3.0, 2.5)\n"
+    "println(\"{1} {0} {1:>4}\", \"a\", \"b\")\n"
+    "println(\"{}\", foe)\n"
+    "println(\"{:.1} {}\", boss, .{ 1, \"two\", 3.5, Mood.angry })\n"
+    "missed: LoadError!int = load(0)\n"
+    "loaded: LoadError!int = load(3)\n"
+    "println(\"{} {} {} {}\", missed, loaded, error.broken, foe.best)\n"
+    "println(\"{} {} {}\", foe.act, Act.{ .say = \"hi\" }, foe.flags)\n"
+    "println(\"{} {} {}\", &foe.at, format(\"{}\", .{ &foe, 1 })[0:4], format(\"{:p}\", &foe) == format(\"{}\", bitcast(*void, &foe)))\n"
+    "\n"
+    "rows.push(foe.at)\n"
+    "rows.push(boss.at)\n"
+    "big[2] = 7\n"
+    "println(\"{} {} {}\", rows, seen, big[0:4])\n"
+    "n := 3\n"
+    "println(\"{} {} {}\", n, twice(&n), n)\n"
+    "log(.calm, \"{:>4}|\", 5)\n"
+    "log(Mood(7), \"nothing\")\n"
+    "show(\"list\", seen[0..])\n"
+    "show(\"pair\", .{ 1, true })\n"
+    "\n"
+    "late := \"{} {:.1} {x} {} {9}\"\n"
+    "println(late, 1, 0.25)\n"
+    "log(.angry, late)\n"
+    "json.print(\"{{ \\\"name\\\": \\\"{}\\\", \", foe.name)\n"
+    "json.println(\"\\\"hp\\\": {} }}\", foe.hp)\n"
+    "print(string(json[0..]))\n"
+    "text := format(\"{}/{}\", foe.hp, 50)\n"
+    "_ = c_print(\"%s\\n\", text.ptr)\n"
+    "println(\"{}\", text.len)\n"
+    "through(\"from a value {}\", 1)\n"
+    "const FOLDED := $(format(\"part{}\", 3))\n"
+    "println(FOLDED)\n"
+    "eprint(\"{}\\n\", os.args.len)\n"
+    "eprintln(\"done\")\n";
+
+TEST_CASE(prints_values)
+{
+    static const char WANT[] =
+        "hp 40, 100%\n"
+        "{} true 97 € calm\n"
+        "[    40] [40    ] [-00007] [     é] [B\"b\"  ] [12345]\n"
+        "beef BEEF 1010 ff 00000028 18446744073709551615\n"
+        "0.1 0.1 1e30 0 2.35    0.333| 2\n"
+        "b a    b\n"
+        "{ .name = \"B\\\"b\\\"\", .hp = 40, .at = { .x = 1.25, .y = -3 }, .mood = Mood(9), .best = 3, .seen = [], .act = { .walk = { .x = 1, .y = 0.1 } }, .flags = { .alive = false, .level = 2 }, .next = nil }\n"
+        "{ .name = \"Ada\", .hp = -7, .at = { .x = 0.5, .y = 2.0 }, .mood = .angry, .best = nil, .seen = [1, 2], .act = .idle, .flags = { .alive = true, .level = 9 }, .next = nil } { 1, \"two\", 3.5, .angry }\n"
+        "missing 3 broken 3\n"
+        "{ .walk = { .x = 1, .y = 0.1 } } { .say = \"hi\" } { .alive = false, .level = 2 }\n"
+        "{ .x = 1.25, .y = -3 } { 0x true\n"
+        "[{ .x = 1.25, .y = -3 }, { .x = 0.5, .y = 2 }] [1, 2] [0, 0, 7, 0]\n"
+        "3 6 6\n"
+        "[calm ]    5|\n"
+        "[Mood(7)] nothing\n"
+        "list: [1, 2] []int\n"
+        "pair: { 1, true } (int, bool)\n"
+        "1 0.2 {x} {} {9}\n"
+        "[angry] {} {:.1} {x} {} {9}\n"
+        "{ \"name\": \"B\"b\"\", \"hp\": 40 }\n"
+        "40/50\n"
+        "5\n"
+        "from a value 1\n"
+        "part3\n"
+        "1\n"
+        "done\n";
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], checked[64], fast[64];
+    snprintf(source, sizeof source, "%s/prints.chibi", dir);
+    snprintf(checked, sizeof checked, "%s/checked", dir);
+    snprintf(fast, sizeof fast, "%s/fast", dir);
+    bool ok = write_file(dir, "prints.chibi", PRINTS_VALUES);
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", checked, NULL }, 0, "", "");
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", source, "-o", fast, NULL }, 0, "", "");
+    ok = ok && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, WANT, 0, 0);
+    ok = ok && runs_to((char *[]){ checked, NULL }, WANT, 0, 0) && runs_to((char *[]){ fast, NULL }, WANT, 0, 0);
+
+    static const char *const files[] = { "prints.chibi", "checked", "fast" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 static const char LEAVES_WITH_ERRORS[] =
     "import \"std/os\"\n"
     "\n"
@@ -6850,6 +6982,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(imports_c_headers);
     RUN_TEST_CASE(inspects_types);
     RUN_TEST_CASE(shows_any_value);
+    RUN_TEST_CASE(prints_values);
     RUN_TEST_CASE(leaves_with_an_error);
     RUN_TEST_CASE(traces_an_error);
     RUN_TEST_CASE(imports_c_bodies);

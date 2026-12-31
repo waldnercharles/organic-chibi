@@ -104,9 +104,10 @@ struct CallerGraph {
 fn temp_use(c: *Checker) -> u8 {
     use := if c.named_temp then NAMES_TEMP else 0
     for &f in c.files {
-        use |= f.names & (MAKES_NAMES | NAMES_TEMP)
+        use |= f.names & (MAKES_NAMES | NAMES_TEMP | CALLS_FORMAT)
     }
-    return use
+    formats := use & CALLS_FORMAT != 0 and c.named[NameId.format].decl == 0
+    return use & ~CALLS_FORMAT | (if formats then NAMES_TEMP else 0)
 }
 
 @cold fn add_temp(c: *Checker) {

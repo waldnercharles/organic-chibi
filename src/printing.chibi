@@ -1,0 +1,1815 @@
+import "std/mem"
+
+const PRINT_PREFIX := "print."
+
+const PRINT_SOURCE := string.[
+    "extern \"stdout\" c_stdout: ?*void",
+    "extern \"stderr\" c_stderr: ?*void",
+    "extern \"fwrite\" fn c_fwrite(text: [*]u8, size: u64, n: u64, stream: ?*void) -> u64",
+    "extern \"fflush\" fn c_fflush(stream: ?*void) -> i32",
+    "",
+    "const ROOM := 512",
+    "const PAIRS := \"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899\"",
+    "",
+    "struct Shape {",
+    "    width: i64,",
+    "    digits: i64,",
+    "    kind: u8,",
+    "    side: u8,",
+    "    zeros: bool,",
+    "}",
+    "",
+    "struct Piece {",
+    "    text: string,",
+    "    put: ?fn(out: *[..]u8, value: *void, piece: *Piece),",
+    "    type: type,",
+    "    value: i64,",
+    "    width: i64,",
+    "    shape: Shape,",
+    "}",
+    "",
+    "struct Raw {",
+    "    ptr: [*]u8,",
+    "    len: i64,",
+    "    cap: i64,",
+    "    allocator: ?*Allocator,",
+    "}",
+    "",
+    "fn write_out(stream: ?*void, text: string) {",
+    "    _ = c_fwrite(text.ptr, 1, u64(text.len), stream)",
+    "    _ = c_fflush(stream)",
+    "}",
+    "",
+    "fn begin_text(out: *[..]u8, room: *[ROOM]u8) {",
+    "    bitcast(*Raw, out).* = .{ .ptr = room[0..].ptr, .len = 0, .cap = ROOM, .allocator = nil }",
+    "}",
+    "",
+    "fn end_text(out: *[..]u8) {",
+    "    if out.allocator != nil {",
+    "        out.free()",
+    "    }",
+    "}",
+    "",
+    "fn put_text(out: *[..]u8, text: string) {",
+    "    out.push_all(text)",
+    "}",
+    "",
+    "fn put_unsigned(out: *[..]u8, value: u64) {",
+    "    digits: [20]u8 = undefined",
+    "    n := value",
+    "    at := 20",
+    "    while n >= 100 {",
+    "        pair := i64(n % 100) * 2",
+    "        n /= 100",
+    "        at -= 2",
+    "        digits[at] = PAIRS[pair]",
+    "        digits[at + 1] = PAIRS[pair + 1]",
+    "    }",
+    "    if n >= 10 {",
+    "        at -= 2",
+    "        digits[at] = PAIRS[i64(n) * 2]",
+    "        digits[at + 1] = PAIRS[i64(n) * 2 + 1]",
+    "    } else {",
+    "        at -= 1",
+    "        digits[at] = '0' + u8(n)",
+    "    }",
+    "    out.push_all(digits[at..])",
+    "}",
+    "",
+    "fn put_number(out: *[..]u8, value: i64) {",
+    "    if value < 0 {",
+    "        out.push('-')",
+    "    }",
+    "    put_unsigned(out, bitcast(u64, if value < 0 then -%value else value))",
+    "}",
+    "",
+    "fn put_letter(out: *[..]u8, n: u64) {",
+    "    if n < 0x80 {",
+    "        out.push(u8(n))",
+    "    } else if n < 0x800 {",
+    "        out.push(u8(0xC0 | n >> 6))",
+    "        out.push(u8(0x80 | n & 0x3F))",
+    "    } else if n > 0x10FFFF or n in 0xD800..0xE000 {",
+    "        put_letter(out, 0xFFFD)",
+    "    } else {",
+    "        if n < 0x10000 {",
+    "            out.push(u8(0xE0 | n >> 12))",
+    "        } else {",
+    "            out.push(u8(0xF0 | n >> 18))",
+    "            out.push(u8(0x80 | n >> 12 & 0x3F))",
+    "        }",
+    "        out.push(u8(0x80 | n >> 6 & 0x3F))",
+    "        out.push(u8(0x80 | n & 0x3F))",
+    "    }",
+    "}",
+    "",
+    "fn put_bits(out: *[..]u8, value: u64, kind: u8, least: i64) {",
+    "    each: u64 = if kind == 'b' then 1 else 4",
+    "    ten: u8 = if kind == 'X' then 'A' - 10 else 'a' - 10",
+    "    digits: [64]u8 = undefined",
+    "    at := 64",
+    "    rest := value",
+    "    while rest != 0 or at > 64 - least {",
+    "        digit := u8(rest & (u64(1) << each) - 1)",
+    "        rest >>= each",
+    "        at -= 1",
+    "        digits[at] = digit + (if digit < 10 then '0' else ten)",
+    "    }",
+    "    out.push_all(digits[at..])",
+    "}",
+    "",
+    "fn pad(out: *[..]u8, start: i64, width: i64, right: bool, zeros: bool) {",
+    "    missing := width",
+    "    for letter in out[start..] {",
+    "        missing -= i64(letter & 0xC0 != 0x80)",
+    "    }",
+    "    if missing <= 0 {",
+    "        return",
+    "    }",
+    "",
+    "    spread := out.extend(missing)",
+    "    if !right {",
+    "        spread[0..] = ' '",
+    "        return",
+    "    }",
+    "    at := start + i64(zeros and out[start] == '-')",
+    "    zero := zeros and !(out[at] in .{'i', 'n'})",
+    "    at = if zero then at else start",
+    "    n := out.len - missing - at",
+    "    out[at + missing:n] = out[at:n]",
+    "    out[at:missing] = if zero then '0' else ' '",
+    "}",
+    "",
+    "fn put_string_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_text(out, bitcast(*string, value).*)",
+    "}",
+    "",
+    "fn put_c_text_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    letters := bitcast(*[*]u8, value).*",
+    "    n := 0",
+    "    while letters[n] != 0 {",
+    "        n += 1",
+    "    }",
+    "    out.push_all(letters[0:n])",
+    "}",
+    "",
+    "fn put_bool_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_text(out, if bitcast(*bool, value).* then \"true\" else \"false\")",
+    "}",
+    "",
+    "fn put_signed_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_number(out, bitcast(*i64, value).*)",
+    "}",
+    "",
+    "fn put_unsigned_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_unsigned(out, bitcast(*u64, value).*)",
+    "}",
+    "",
+    "fn put_byte_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    out.push(u8(bitcast(*u64, value).*))",
+    "}",
+    "",
+    "fn put_letter_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_letter(out, bitcast(*u64, value).*)",
+    "}",
+    "",
+    "fn put_bits_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    n := bitcast(*u64, value).*",
+    "    bits := u64(piece.shape.digits)",
+    "    put_bits(out, if bits < 64 then n & (u64(1) << bits) - 1 else n, piece.shape.kind, 1)",
+    "}",
+    "",
+    "fn put_pieces(out: *[..]u8, pieces: [*]Piece, values: [*]*void) {",
+    "    at := 0",
+    "    while true {",
+    "        piece := &pieces[at]",
+    "        put_text(out, piece.text)",
+    "        put := piece.put",
+    "        if put == nil {",
+    "            return",
+    "        }",
+    "",
+    "        start := out.len",
+    "        put(out, values[piece.value], piece)",
+    "        if piece.width != 0 {",
+    "            pad(out, start, piece.width, piece.shape.side == '>', piece.shape.zeros)",
+    "        }",
+    "        at += 1",
+    "    }",
+    "}",
+    "",
+    "fn write_pieces(stream: ?*void, pieces: [*]Piece, values: [*]*void) {",
+    "    room: [ROOM]u8 = undefined",
+    "    out: [..]u8 = undefined",
+    "    begin_text(&out, &room)",
+    "    put_pieces(&out, pieces, values)",
+    "    write_out(stream, out[0..])",
+    "    end_text(&out)",
+    "}",
+    "",
+    "fn write_line(stream: ?*void, text: string) {",
+    "    room: [ROOM]u8 = undefined",
+    "    out: [..]u8 = undefined",
+    "    begin_text(&out, &room)",
+    "    put_text(&out, text)",
+    "    out.push('\\n')",
+    "    write_out(stream, out[0..])",
+    "    end_text(&out)",
+    "}",
+    "",
+    "fn print(text: string, values: ..any) {",
+    "}",
+    "",
+    "fn print_plain(text: string) {",
+    "    write_out(c_stdout, text)",
+    "}",
+    "",
+    "fn print_pieces(pieces: [*]Piece, values: [*]*void) {",
+    "    write_pieces(c_stdout, pieces, values)",
+    "}",
+    "",
+    "fn println(text: string, values: ..any) {",
+    "}",
+    "",
+    "fn println_plain(text: string) {",
+    "    write_line(c_stdout, text)",
+    "}",
+    "",
+    "fn eprint(text: string, values: ..any) {",
+    "}",
+    "",
+    "fn eprint_plain(text: string) {",
+    "    write_out(c_stderr, text)",
+    "}",
+    "",
+    "fn eprint_pieces(pieces: [*]Piece, values: [*]*void) {",
+    "    write_pieces(c_stderr, pieces, values)",
+    "}",
+    "",
+    "fn eprintln(text: string, values: ..any) {",
+    "}",
+    "",
+    "fn eprintln_plain(text: string) {",
+    "    write_line(c_stderr, text)",
+    "}",
+    "",
+    "fn format(text: string, values: ..any) -> string {",
+    "    return text",
+    "}",
+    "",
+    "fn format_plain(text: string) -> string {",
+    "    kept := context.temp.alloc_undefined(u8, text.len + 1)",
+    "    kept[0:text.len] = text[0..]",
+    "    kept[text.len] = 0",
+    "    return kept[0:text.len]",
+    "}",
+    "",
+    "fn format_pieces(pieces: [*]Piece, values: [*]*void) -> string {",
+    "    room: [ROOM]u8 = undefined",
+    "    out: [..]u8 = undefined",
+    "    begin_text(&out, &room)",
+    "    put_pieces(&out, pieces, values)",
+    "    kept := format_plain(out[0..])",
+    "    end_text(&out)",
+    "    return kept",
+    "}",
+    "",
+    "fn list_print(list: *[..]u8, text: string, values: ..any) {",
+    "}",
+    "",
+    "fn list_print_plain(list: *[..]u8, text: string) {",
+    "    list.push_all(text)",
+    "}",
+    "",
+    "fn list_print_pieces(list: *[..]u8, pieces: [*]Piece, values: [*]*void) {",
+    "    room: [ROOM]u8 = undefined",
+    "    out: [..]u8 = undefined",
+    "    begin_text(&out, &room)",
+    "    put_pieces(&out, pieces, values)",
+    "    list.push_all(out[0..])",
+    "    end_text(&out)",
+    "}",
+    "",
+    "fn list_println(list: *[..]u8, text: string, values: ..any) {",
+    "}",
+    "",
+    "fn list_println_plain(list: *[..]u8, text: string) {",
+    "    list.push_all(text)",
+    "    list.push('\\n')",
+    "}",
+]
+
+const DIGITS_SOURCE := string.[
+    "fn put_zeros(out: *[..]u8, n: i64) {",
+    "    out.extend(n)[0..] = '0'",
+    "}",
+    "",
+    "const TENS := u64.[",
+    "    1, 10, 100, 1000, 10000,",
+    "    100000, 1000000, 10000000, 100000000, 1000000000,",
+    "    10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000,",
+    "    1000000000000000, 10000000000000000, 100000000000000000, 1000000000000000000, 10000000000000000000,",
+    "]",
+    "",
+    "const FIVES := u64.[",
+    "    1, 5, 25, 125, 625, 3125,",
+    "    15625, 78125, 390625, 1953125, 9765625, 48828125,",
+    "    244140625, 1220703125, 6103515625, 30517578125, 152587890625, 762939453125,",
+    "    3814697265625, 19073486328125, 95367431640625, 476837158203125, 2384185791015625, 11920928955078125,",
+    "    59604644775390625, 298023223876953125, 1490116119384765625,",
+    "]",
+    "",
+    "const BASES := u64.[",
+    "    0xFF77B1FCBEBCDC4F, 0x25E8E89C13BB0F7A, 0xDF9B302944A88414, 0xCE5D73FF402D98E3, 0xFB0A3D212DC8128F, 0xB839CA17A14A01CA,",
+    "    0xA6B34AD8C9DFC06F, 0xF42FAA48C0EA481E, 0xD7BDE82603302C05, 0x86A8D39EF77164BC, 0xAE5DFF9C02033197, 0x02C85D6B781B02D3,",
+    "    0xD98DDAEE19068C76, 0x3BADD624DD9B0957, 0x2DBB637D5B77493D, 0xAFBD2350644EEACF, 0xE5D1929EF90898FA, 0x88865218F5493E64,",
+    "    0x8DF5EFABC5979C8F, 0xCA8D3FFA1EF463C1, 0xD897747ED9D851E7, 0xE55990879DDCAABD, 0xCC420A6A101D0515, 0xC2F41CF139D59E0F,",
+    "    0xB94470938FA89BCE, 0xF808E40E8D5B3E69, 0xBF953486D9966117, 0x95A8637627989AAD, 0xDDE7001379A44AA8, 0x2EB5B82EA93E5F5C,",
+    "    0xF1C90080BAF72CB1, 0x5324C68B12DD6338, 0x70CB148213CAA7E4, 0xC350000000000000, 0x0000000000000000, 0x0000000000000000,",
+    "    0x9DC5ADA82B70B59D, 0xF020000000000000, 0x0000000000000000, 0xFEE50B7025C36A08, 0x02F236D04753D5B4, 0x8E80000000000000,",
+    "    0xCDE6FD5E09ABCF26, 0xED4C0226B55E6F86, 0xAD18DB241667CF41, 0xA6539930BF6BFF45, 0x84DB8346B786151C, 0x91D1EAC1FE9754BD,",
+    "    0x865B86925B9BC5C2, 0x0B8A2392BA45A9B2, 0x5C6658D409FB8BF7, 0xD910F7FF28069DA4, 0x1B2BA1518094DA04, 0xC4E8E60F9CF29C84,",
+    "    0xAF58416654A6BABB, 0x387AC8D1970027B2, 0x03C5B3EEBD70B862, 0x8DA471A9DE737E24, 0x5CEAECFED289E5D2, 0xAC195DF9A79706B6,",
+    "    0xE4D5E82392A40515, 0x0FABAF3FEAA5334A, 0x611FE6A4368498B9, 0xB8DA1662E7B00A17, 0x3D6A751F3B936243, 0xFCC1493DCB1551DF,",
+    "    0x95527A5202DF0CCB, 0x0F37801E0C43EBC8, 0x985032667E54EFD3,",
+    "]",
+    "",
+    "const LEAST_POWER := -292",
+    "const POWERS_APART := 27",
+    "const LOW := (u128(1) << 64) - 1",
+    "",
+    "fn log2_of_ten(k: i64) -> i64 {",
+    "    return k * 1741647 >> 19",
+    "}",
+    "",
+    "fn power_of_ten(k: i64) -> u128 {",
+    "    at := (k - LEAST_POWER) / POWERS_APART",
+    "    base := at * POWERS_APART + LEAST_POWER",
+    "    five := u128(FIVES[k - base])",
+    "    shift := log2_of_ten(k) - log2_of_ten(base) - (k - base)",
+    "",
+    "    low := u128(BASES[at * 3 + 2]) * five",
+    "    middle := u128(BASES[at * 3 + 1]) * five + (low >> 64)",
+    "    high := u128(BASES[at * 3]) * five + (middle >> 64)",
+    "    return (high << (64 - shift) | (middle & LOW) >> shift) + 1",
+    "}",
+    "",
+    "fn scaled(ten: u128, m: u64) -> u64 {",
+    "    low := (ten & LOW) * u128(m)",
+    "    high := (ten >> 64) * u128(m) + (low >> 64)",
+    "    return u64(high >> 64) | u64(high & LOW > 1)",
+    "}",
+    "",
+    "struct Decimal {",
+    "    digits: u64,",
+    "    exponent: i64,",
+    "}",
+    "",
+    "fn shortest(m: u64, exponent: i64, closer: bool) -> Decimal {",
+    "    k := (exponent * 1262611 - (if closer then 524031 else 0)) >> 22",
+    "    shift := exponent + log2_of_ten(-k) + 1",
+    "    ten := power_of_ten(-k)",
+    "    even := m & 1 == 0",
+    "    low := scaled(ten, (4 * m - 2 + u64(closer)) << shift) + u64(!even)",
+    "    here := scaled(ten, (4 * m) << shift)",
+    "    high := scaled(ten, (4 * m + 2) << shift) - u64(!even)",
+    "",
+    "    s := here / 4",
+    "    if s >= 10 {",
+    "        tens := s / 10",
+    "        under := low <= 40 * tens",
+    "        over := 40 * tens + 40 <= high",
+    "        if under != over {",
+    "            return .{ .digits = tens + u64(over), .exponent = k + 1 }",
+    "        }",
+    "    }",
+    "    under := low <= 4 * s",
+    "    over := 4 * s + 4 <= high",
+    "    if under != over {",
+    "        return .{ .digits = s + u64(over), .exponent = k }",
+    "    }",
+    "    middle := 4 * s + 2",
+    "    up := here > middle or here == middle and s & 1 != 0",
+    "    return .{ .digits = s + u64(up), .exponent = k }",
+    "}",
+    "",
+    "fn put_decimal(out: *[..]u8, d: Decimal) {",
+    "    digits := d.digits",
+    "    exponent := d.exponent",
+    "    while digits % 10 == 0 {",
+    "        digits /= 10",
+    "        exponent += 1",
+    "    }",
+    "",
+    "    start := out.len",
+    "    put_unsigned(out, digits)",
+    "    n := out.len - start",
+    "    point := n + exponent",
+    "    if point <= -6 or point > 21 {",
+    "        if n > 1 {",
+    "            out.insert(start + 1, '.')",
+    "        }",
+    "        out.push('e')",
+    "        put_number(out, point - 1)",
+    "    } else if exponent >= 0 {",
+    "        put_zeros(out, exponent)",
+    "    } else if point > 0 {",
+    "        out.insert(start + point, '.')",
+    "    } else {",
+    "        lead := 2 - point",
+    "        _ = out.extend(lead)",
+    "        text := out[start..]",
+    "        text[lead..] = text[0..n]",
+    "        text[0..lead] = '0'",
+    "        text[1] = '.'",
+    "    }",
+    "}",
+    "",
+    "fn put_parts(out: *[..]u8, m: u64, biased: i64, bits: i64) {",
+    "    bias := if bits == 52 then 1075 else 150",
+    "    if biased == (if bits == 52 then 2047 else 255) {",
+    "        put_text(out, if m == 0 then \"inf\" else \"nan\")",
+    "        return",
+    "    }",
+    "    if m == 0 and biased == 0 {",
+    "        out.push('0')",
+    "        return",
+    "    }",
+    "",
+    "    whole := if biased != 0 then m | 1 << bits else m",
+    "    exponent := max(biased, 1) - bias",
+    "    if exponent <= 0 and exponent >= -bits and whole & (u64(1) << -exponent) - 1 == 0 {",
+    "        put_unsigned(out, whole >> -exponent)",
+    "        return",
+    "    }",
+    "    put_decimal(out, shortest(whole, exponent, m == 0 and biased > 1))",
+    "}",
+    "",
+    "fn put_f64(out: *[..]u8, x: f64) {",
+    "    bits := bitcast(u64, x)",
+    "    if bits >> 63 != 0 and x == x {",
+    "        out.push('-')",
+    "    }",
+    "    put_parts(out, bits & 0xFFFFFFFFFFFFF, i64(bits >> 52 & 0x7FF), 52)",
+    "}",
+    "",
+    "fn put_f32(out: *[..]u8, x: f32) {",
+    "    bits := bitcast(u32, x)",
+    "    if bits >> 31 != 0 and x == x {",
+    "        out.push('-')",
+    "    }",
+    "    put_parts(out, u64(bits & 0x7FFFFF), i64(bits >> 23 & 0xFF), 23)",
+    "}",
+    "",
+    "fn put_padded(out: *[..]u8, value: u64, n: i64) {",
+    "    text := out.extend(n)",
+    "    rest := value",
+    "    at := n",
+    "    while at > 0 {",
+    "        at -= 1",
+    "        text[at] = '0' + u8(rest % 10)",
+    "        rest /= 10",
+    "    }",
+    "}",
+    "",
+    "@cold fn put_large(out: *[..]u8, m: u64, shift: i64) {",
+    "    words: [17]u64",
+    "    words[shift / 64] = m << shift % 64",
+    "    if shift % 64 != 0 {",
+    "        words[shift / 64 + 1] = m >> (64 - shift % 64)",
+    "    }",
+    "",
+    "    chunks: [17]u64",
+    "    n := 0",
+    "    top := 17",
+    "    while top > 0 {",
+    "        rest: u128 = 0",
+    "        at := top",
+    "        while at > 0 {",
+    "            at -= 1",
+    "            whole := rest << 64 | u128(words[at])",
+    "            words[at] = u64(whole / u128(TENS[19]))",
+    "            rest = whole % u128(TENS[19])",
+    "        }",
+    "        chunks[n] = u64(rest)",
+    "        n += 1",
+    "        while top > 0 and words[top - 1] == 0 {",
+    "            top -= 1",
+    "        }",
+    "    }",
+    "    put_unsigned(out, chunks[n - 1])",
+    "    while n > 1 {",
+    "        n -= 1",
+    "        put_padded(out, chunks[n - 1], 19)",
+    "    }",
+    "}",
+    "",
+    "fn count_up(out: *[..]u8, start: i64) {",
+    "    at := out.len",
+    "    while at > start {",
+    "        at -= 1",
+    "        if out[at] == '9' {",
+    "            out[at] = '0'",
+    "        } else if out[at] != '.' {",
+    "            out[at] += 1",
+    "            return",
+    "        }",
+    "    }",
+    "    out.insert(start, '1')",
+    "}",
+    "",
+    "fn put_fixed(out: *[..]u8, x: f64, digits: i64) {",
+    "    bits := bitcast(u64, x)",
+    "    biased := i64(bits >> 52 & 0x7FF)",
+    "    part := bits & 0xFFFFFFFFFFFFF",
+    "    if bits >> 63 != 0 and x == x {",
+    "        out.push('-')",
+    "    }",
+    "    if biased == 2047 {",
+    "        put_text(out, if part == 0 then \"inf\" else \"nan\")",
+    "        return",
+    "    }",
+    "",
+    "    start := out.len",
+    "    m := if biased != 0 then part | 1 << 52 else part",
+    "    shift := 1075 - max(biased, 1)",
+    "    if shift < -11 {",
+    "        put_large(out, m, -shift)",
+    "    } else if shift <= 0 {",
+    "        put_unsigned(out, m << -shift)",
+    "    } else {",
+    "        put_unsigned(out, if shift < 64 then m >> shift else 0)",
+    "    }",
+    "    if digits > 0 {",
+    "        out.push('.')",
+    "    }",
+    "    if shift <= 0 {",
+    "        put_zeros(out, digits)",
+    "        return",
+    "    }",
+    "",
+    "    words: [18]u64",
+    "    n := (shift + 63) / 64",
+    "    rest := if shift < 64 then m & (u64(1) << shift) - 1 else m",
+    "    up := n * 64 - shift",
+    "    words[0] = rest << up",
+    "    if up != 0 and n > 1 {",
+    "        words[1] = rest >> (64 - up)",
+    "    }",
+    "    left := digits",
+    "    while left > 0 {",
+    "        count := min(left, 19)",
+    "        carry: u64 = 0",
+    "        for k in 0..n {",
+    "            whole := u128(words[k]) * u128(TENS[count]) + u128(carry)",
+    "            words[k] = u64(whole & LOW)",
+    "            carry = u64(whole >> 64)",
+    "        }",
+    "        put_padded(out, carry, count)",
+    "        left -= count",
+    "    }",
+    "",
+    "    half: u64 = 1 << 63",
+    "    exact := words[n - 1] == half",
+    "    for k in 0..n - 1 {",
+    "        exact = exact and words[k] == 0",
+    "    }",
+    "    if words[n - 1] > half or words[n - 1] == half and (!exact or out[out.len - 1] & 1 != 0) {",
+    "        count_up(out, start)",
+    "    }",
+    "}",
+    "",
+    "fn put_f64_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_f64(out, bitcast(*f64, value).*)",
+    "}",
+    "",
+    "fn put_f32_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_f32(out, bitcast(*f32, value).*)",
+    "}",
+    "",
+    "fn put_fixed_f64_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_fixed(out, bitcast(*f64, value).*, piece.shape.digits)",
+    "}",
+    "",
+    "fn put_fixed_f32_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_fixed(out, f64(bitcast(*f32, value).*), piece.shape.digits)",
+    "}",
+]
+
+const VALUES_SOURCE := string.[
+    "const FORM_BITS := 0xFF",
+    "const FORM_SIGNED := 0x100",
+    "const FORM_OPAQUE := 0x800",
+    "",
+    "const TOP := 0",
+    "const FOLLOWED := 1",
+    "const DEEPEST := 18",
+    "",
+    "@cold fn put_wide(out: *[..]u8, value: u128) {",
+    "    if value >> 64 == 0 {",
+    "        put_unsigned(out, u64(value))",
+    "        return",
+    "    }",
+    "    put_wide(out, value / u128(TENS[19]))",
+    "    put_padded(out, u64(value % u128(TENS[19])), 19)",
+    "}",
+    "",
+    "@cold fn put_wide_number(out: *[..]u8, words: [*]u64, signed: bool, kind: u8) {",
+    "    value := u128(words[1]) << 64 | u128(words[0])",
+    "    if kind == 'c' {",
+    "        put_letter(out, if words[1] == 0 then words[0] else ~u64(0))",
+    "    } else if kind != 0 {",
+    "        least := if words[1] == 0 then 1 else if kind == 'b' then 64 else 16",
+    "        if words[1] != 0 {",
+    "            put_bits(out, words[1], kind, 1)",
+    "        }",
+    "        put_bits(out, words[0], kind, least)",
+    "    } else if signed and words[1] >> 63 != 0 {",
+    "        out.push('-')",
+    "        put_wide(out, -%value)",
+    "    } else {",
+    "        put_wide(out, value)",
+    "    }",
+    "}",
+    "",
+    "fn put_whole(out: *[..]u8, v: any, kind_in: u8) {",
+    "    kind := if kind_in == 'p' then 0 else kind_in",
+    "    form := meta.number_form(v.type)",
+    "    bits := form & FORM_BITS",
+    "    signed := form & FORM_SIGNED != 0",
+    "    if bits == 128 {",
+    "        put_wide_number(out, bitcast([*]u64, v.ptr), signed, kind)",
+    "        return",
+    "    }",
+    "",
+    "    n := bitcast(u64, meta.number(v))",
+    "    if kind == 'c' and v.type == u8 {",
+    "        out.push(u8(n))",
+    "    } else if kind == 'c' {",
+    "        put_letter(out, n)",
+    "    } else if kind != 0 {",
+    "        put_bits(out, if bits < 64 then n & (u64(1) << u64(bits)) - 1 else n, kind, 1)",
+    "    } else if signed {",
+    "        put_number(out, bitcast(i64, n))",
+    "    } else {",
+    "        put_unsigned(out, n)",
+    "    }",
+    "}",
+    "",
+    "fn put_address(out: *[..]u8, address: u64) {",
+    "    put_text(out, \"0x\")",
+    "    put_bits(out, address, 'x', 1)",
+    "}",
+    "",
+    "fn put_quoted(out: *[..]u8, text: string) {",
+    "    out.push('\"')",
+    "    from := 0",
+    "    for letter, i in text {",
+    "        if letter >= ' ' and letter != '\"' and letter != '\\\\' and letter != 0x7F {",
+    "            continue",
+    "        }",
+    "        put_text(out, text[from..i])",
+    "        from = i + 1",
+    "        out.push('\\\\')",
+    "        if letter in .{'\"', '\\\\'} {",
+    "            out.push(letter)",
+    "        } else if letter == '\\n' {",
+    "            out.push('n')",
+    "        } else if letter == '\\t' {",
+    "            out.push('t')",
+    "        } else if letter == '\\r' {",
+    "            out.push('r')",
+    "        } else {",
+    "            out.push('x')",
+    "            put_bits(out, u64(letter), 'X', 2)",
+    "        }",
+    "    }",
+    "    put_text(out, text[from..])",
+    "    out.push('\"')",
+    "}",
+    "",
+    "fn put_string(out: *[..]u8, text: string, level: i64) {",
+    "    if level <= FOLLOWED {",
+    "        put_text(out, text)",
+    "    } else {",
+    "        put_quoted(out, text)",
+    "    }",
+    "}",
+    "",
+    "fn c_text(text: cstring) -> []u8 {",
+    "    letters := bitcast([*]u8, text)",
+    "    n := 0",
+    "    while letters[n] != 0 {",
+    "        n += 1",
+    "    }",
+    "    return letters[0:n]",
+    "}",
+    "",
+    "fn put_name(out: *[..]u8, v: any, level: i64) {",
+    "    m := meta.member(v)",
+    "    failed := meta.kind(v.type) in .{.error, .error_union}",
+    "    if m == nil {",
+    "        put_text(out, meta.type_name(v.type))",
+    "        out.push('(')",
+    "        put_number(out, meta.number(v))",
+    "        out.push(')')",
+    "        return",
+    "    }",
+    "    if level > FOLLOWED {",
+    "        put_text(out, if failed then \"error.\" else \".\")",
+    "    }",
+    "    put_text(out, m.name)",
+    "}",
+    "",
+    "fn below(level: i64) -> i64 {",
+    "    return max(level, FOLLOWED) + 1",
+    "}",
+    "",
+    "fn put_items(out: *[..]u8, v: any, shape: *Shape, level: i64) {",
+    "    out.push('[')",
+    "    for i in 0..meta.count(v) {",
+    "        if i != 0 {",
+    "            put_text(out, \", \")",
+    "        }",
+    "        put_value(out, meta.item(v, i), shape, below(level))",
+    "    }",
+    "    out.push(']')",
+    "}",
+    "",
+    "fn put_row(out: *[..]u8, v: any, row: i64, shape: *Shape, level: i64) {",
+    "    names := meta.fields(meta.elem(v.type))",
+    "    put_text(out, if names.len == 0 then \"{\" else \"{ \")",
+    "    for column, i in meta.fields(v.type)[0:names.len] {",
+    "        put_field_name(out, names[i].name, i)",
+    "        at := bitcast([*]u8, v.ptr) + column.offset",
+    "        first := if meta.kind(column.type) == .array then at else bitcast(*[*]u8, at).*",
+    "        size := sizeof(names[i].type)",
+    "        put_value(out, any.{ .ptr = bitcast(*void, first + row * size), .type = names[i].type }, shape, below(below(level)))",
+    "    }",
+    "    put_text(out, if names.len == 0 then \"}\" else \" }\")",
+    "}",
+    "",
+    "fn put_rows(out: *[..]u8, v: any, shape: *Shape, level: i64) {",
+    "    out.push('[')",
+    "    for i in 0..meta.count(v) {",
+    "        if i != 0 {",
+    "            put_text(out, \", \")",
+    "        }",
+    "        put_row(out, v, i, shape, level)",
+    "    }",
+    "    out.push(']')",
+    "}",
+    "",
+    "fn put_field_name(out: *[..]u8, name: string, i: i64) {",
+    "    if i != 0 {",
+    "        put_text(out, \", \")",
+    "    }",
+    "    if name.len != 0 {",
+    "        out.push('.')",
+    "        put_text(out, name)",
+    "        put_text(out, \" = \")",
+    "    }",
+    "}",
+    "",
+    "fn put_parts_of(out: *[..]u8, v: any, shape: *Shape, level: i64) {",
+    "    packed := meta.kind(v.type) == .packed",
+    "    for f, i in meta.fields(v.type) {",
+    "        put_field_name(out, f.name, i)",
+    "        if packed {",
+    "            n := meta.number(v, f)",
+    "            put_value(out, any.{ .ptr = bitcast(*void, &n), .type = f.type }, shape, below(level))",
+    "        } else if f.name.len == 0 and meta.kind(f.type) == .struct and meta.type_name(v.type)[0] != '(' {",
+    "            put_parts_of(out, meta.field(v, f), shape, level)",
+    "        } else {",
+    "            put_value(out, meta.field(v, f), shape, below(level))",
+    "        }",
+    "    }",
+    "}",
+    "",
+    "fn put_fields(out: *[..]u8, v: any, shape: *Shape, level: i64) {",
+    "    if meta.fields(v.type).len == 0 {",
+    "        put_text(out, \"{}\")",
+    "        return",
+    "    }",
+    "    put_text(out, \"{ \")",
+    "    put_parts_of(out, v, shape, level)",
+    "    put_text(out, \" }\")",
+    "}",
+    "",
+    "fn put_member(out: *[..]u8, v: any, shape: *Shape, level: i64) {",
+    "    if meta.number_form(v.type) == 0 {",
+    "        put_text(out, \"{ ... }\")",
+    "        return",
+    "    }",
+    "    m := meta.member(v)",
+    "    if m == nil or m.type == void {",
+    "        put_name(out, v, level)",
+    "        return",
+    "    }",
+    "    put_text(out, \"{ .\")",
+    "    put_text(out, m.name)",
+    "    put_text(out, \" = \")",
+    "    put_value(out, meta.field(v, m), shape, below(level))",
+    "    put_text(out, \" }\")",
+    "}",
+    "",
+    "fn put_pointer(out: *[..]u8, v: any, shape: *Shape, level: i64) {",
+    "    elem := meta.elem(v.type)",
+    "    address := bitcast(*u64, v.ptr).*",
+    "    if level != TOP or shape.kind == 'p' or meta.number_form(elem) & FORM_OPAQUE != 0 {",
+    "        put_address(out, address)",
+    "    } else {",
+    "        put_value(out, meta.target(v)!!, shape, FOLLOWED)",
+    "    }",
+    "}",
+    "",
+    "fn put_float(out: *[..]u8, v: any, digits: i64) {",
+    "    if v.type == f32 {",
+    "        x := meta.pointer(f32, v).*",
+    "        if digits < 0 {",
+    "            put_f32(out, x)",
+    "        } else {",
+    "            put_fixed(out, f64(x), digits)",
+    "        }",
+    "        return",
+    "    }",
+    "    x := meta.pointer(f64, v).*",
+    "    if digits < 0 {",
+    "        put_f64(out, x)",
+    "    } else {",
+    "        put_fixed(out, x, digits)",
+    "    }",
+    "}",
+    "",
+    "fn put_value(out: *[..]u8, v: any, shape: *Shape, level: i64) {",
+    "    if v.type == string {",
+    "        put_string(out, meta.pointer(string, v).*, level)",
+    "        return",
+    "    }",
+    "    if level == DEEPEST {",
+    "        put_text(out, \"...\")",
+    "        return",
+    "    }",
+    "    switch meta.kind(v.type) {",
+    "        .int, .uintptr => put_whole(out, v, shape.kind)",
+    "        .float => put_float(out, v, shape.digits)",
+    "        .bool => put_text(out, if meta.number(v) != 0 then \"true\" else \"false\")",
+    "        .enum, .error => put_name(out, v, level)",
+    "        .type => put_text(out, meta.type_name(meta.pointer(type, v).*))",
+    "        .array, .vector, .slice, .growable => put_items(out, v, shape, level)",
+    "        .soa => put_rows(out, v, shape, level)",
+    "        .struct, .packed => {",
+    "            if v.type == any {",
+    "                put_value(out, meta.pointer(any, v).*, shape, level)",
+    "            } else {",
+    "                put_fields(out, v, shape, level)",
+    "            }",
+    "        }",
+    "        .union => put_member(out, v, shape, level)",
+    "        .pointer => put_pointer(out, v, shape, level)",
+    "        .optional, .error_union => {",
+    "            inside := meta.target(v)",
+    "            if inside != nil {",
+    "                put_value(out, inside, shape, level)",
+    "            } else if meta.kind(v.type) == .optional {",
+    "                put_text(out, \"nil\")",
+    "            } else {",
+    "                put_name(out, v, level)",
+    "            }",
+    "        }",
+    "        .many => {",
+    "            if v.type == cstring {",
+    "                put_string(out, string(c_text(meta.pointer(cstring, v).*)), level)",
+    "            } else {",
+    "                put_address(out, bitcast(*u64, v.ptr).*)",
+    "            }",
+    "        }",
+    "        _ => put_address(out, bitcast(*u64, v.ptr).*)",
+    "    }",
+    "}",
+    "",
+    "struct Mark {",
+    "    shape: Shape,",
+    "    value: i64,",
+    "    end: i64,",
+    "}",
+    "",
+    "fn read_count(text: string, at: *i64) -> i64 {",
+    "    first := at.*",
+    "    n := 0",
+    "    while at.* < text.len and at.* < first + 3 and text[at.*] in '0'..='9' {",
+    "        n = 10 * n + i64(text[at.*] - '0')",
+    "        at.* += 1",
+    "    }",
+    "    return if at.* != first then n else -1",
+    "}",
+    "",
+    "fn read_mark(text: string, start: i64) -> Mark {",
+    "    mark := Mark.{ .shape = .{ .width = 0, .digits = -1, .kind = 0, .side = 0, .zeros = false }, .value = 0, .end = 0 }",
+    "    shape := &mark.shape",
+    "    at := start + 1",
+    "    mark.value = read_count(text, &at)",
+    "    if at < text.len and text[at] == ':' {",
+    "        at += 1",
+    "        if at < text.len and text[at] in .{'<', '>'} {",
+    "            shape.side = text[at]",
+    "            at += 1",
+    "        }",
+    "        if at < text.len and text[at] == '0' {",
+    "            shape.zeros = true",
+    "            at += 1",
+    "        }",
+    "        shape.width = max(read_count(text, &at), 0)",
+    "        if shape.zeros and (shape.side == '<' or shape.width == 0) {",
+    "            return mark",
+    "        }",
+    "        if at < text.len and text[at] == '.' {",
+    "            at += 1",
+    "            shape.digits = read_count(text, &at)",
+    "            if shape.digits < 0 {",
+    "                return mark",
+    "            }",
+    "        }",
+    "        if at < text.len and text[at] in .{'x', 'X', 'b', 'c', 'p'} {",
+    "            shape.kind = text[at]",
+    "            at += 1",
+    "        }",
+    "    }",
+    "    if at < text.len and text[at] == '}' {",
+    "        mark.end = at + 1",
+    "    }",
+    "    return mark",
+    "}",
+    "",
+    "fn stands_right(type_in: type, shape: *Shape) -> bool {",
+    "    if shape.side != 0 or shape.kind == 'c' {",
+    "        return shape.side == '>'",
+    "    }",
+    "    t := type_in",
+    "    while meta.kind(t) in .{.pointer, .optional, .error_union} {",
+    "        t = meta.elem(t)",
+    "    }",
+    "    return meta.kind(t) in .{.int, .float, .uintptr}",
+    "}",
+    "",
+    "fn prints_number(v_in: any) -> bool {",
+    "    v := v_in",
+    "    while meta.kind(v.type) in .{.pointer, .optional, .error_union} {",
+    "        inside := meta.target(v)",
+    "        if inside == nil {",
+    "            return false",
+    "        }",
+    "        v = inside",
+    "    }",
+    "    return meta.kind(v.type) in .{.int, .float, .uintptr}",
+    "}",
+    "",
+    "fn put_shaped(out: *[..]u8, v: any, shape: *Shape) {",
+    "    start := out.len",
+    "    put_value(out, v, shape, TOP)",
+    "    if shape.width != 0 {",
+    "        pad(out, start, shape.width, stands_right(v.type, shape), shape.zeros and prints_number(v))",
+    "    }",
+    "}",
+    "",
+    "fn put_marks(out: *[..]u8, text: string, values: []any) {",
+    "    next := 0",
+    "    from := 0",
+    "    at := 0",
+    "    while at < text.len {",
+    "        letter := text[at]",
+    "        if letter != '{' and letter != '}' {",
+    "            at += 1",
+    "            continue",
+    "        }",
+    "        if at + 1 < text.len and text[at + 1] == letter {",
+    "            put_text(out, text[from..at])",
+    "            from = at + 1",
+    "            at += 2",
+    "            continue",
+    "        }",
+    "        if letter == '}' {",
+    "            at += 1",
+    "            continue",
+    "        }",
+    "",
+    "        mark := read_mark(text, at)",
+    "        value := if mark.value < 0 then next else mark.value",
+    "        if mark.end == 0 {",
+    "            at += 1",
+    "            continue",
+    "        }",
+    "        next += i64(mark.value < 0)",
+    "        if value < values.len {",
+    "            put_text(out, text[from..at])",
+    "            put_shaped(out, values[value], &mark.shape)",
+    "            from = mark.end",
+    "        }",
+    "        at = mark.end",
+    "    }",
+    "    put_text(out, text[from..])",
+    "}",
+    "",
+    "fn put_name_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_name(out, any.{ .ptr = value, .type = piece.type }, TOP)",
+    "}",
+    "",
+    "fn put_any_at(out: *[..]u8, value: *void, piece: *Piece) {",
+    "    put_shaped(out, any.{ .ptr = value, .type = piece.type }, &piece.shape)",
+    "}",
+    "",
+    "fn write_marks(stream: ?*void, text: string, values: []any, line: bool) {",
+    "    room: [ROOM]u8 = undefined",
+    "    out: [..]u8 = undefined",
+    "    begin_text(&out, &room)",
+    "    put_marks(&out, text, values)",
+    "    if line {",
+    "        out.push('\\n')",
+    "    }",
+    "    write_out(stream, out[0..])",
+    "    end_text(&out)",
+    "}",
+    "",
+    "fn print_marks(text: string, values: ..any) {",
+    "    write_marks(c_stdout, text, values, .line = false)",
+    "}",
+    "",
+    "fn println_marks(text: string, values: ..any) {",
+    "    write_marks(c_stdout, text, values, .line = true)",
+    "}",
+    "",
+    "fn eprint_marks(text: string, values: ..any) {",
+    "    write_marks(c_stderr, text, values, .line = false)",
+    "}",
+    "",
+    "fn eprintln_marks(text: string, values: ..any) {",
+    "    write_marks(c_stderr, text, values, .line = true)",
+    "}",
+    "",
+    "fn format_marks(text: string, values: ..any) -> string {",
+    "    room: [ROOM]u8 = undefined",
+    "    out: [..]u8 = undefined",
+    "    begin_text(&out, &room)",
+    "    put_marks(&out, text, values)",
+    "    kept := format_plain(out[0..])",
+    "    end_text(&out)",
+    "    return kept",
+    "}",
+    "",
+    "fn list_print_marks(list: *[..]u8, text: string, values: ..any) {",
+    "    room: [ROOM]u8 = undefined",
+    "    out: [..]u8 = undefined",
+    "    begin_text(&out, &room)",
+    "    put_marks(&out, text, values)",
+    "    list.push_all(out[0..])",
+    "    end_text(&out)",
+    "}",
+    "",
+    "fn list_println_marks(list: *[..]u8, text: string, values: ..any) {",
+    "    list_print_marks(list, text, ..values)",
+    "    list.push('\\n')",
+    "}",
+]
+
+enum PrintPart: u32 { texts, digits, values }
+
+struct PrintFunction {
+    name: string,
+    known: string,
+    plain: string,
+    pieces: string,
+    marks: string,
+    line: bool,
+}
+
+const PRINTS := PrintFunction.[
+    .{ "print", "print_plain", "print_plain", "print_pieces", "print_marks", false },
+    .{ "println", "print_plain", "println_plain", "print_pieces", "println_marks", true },
+    .{ "eprint", "eprint_plain", "eprint_plain", "eprint_pieces", "eprint_marks", false },
+    .{ "eprintln", "eprint_plain", "eprintln_plain", "eprint_pieces", "eprintln_marks", true },
+    .{ "format", "", "format_plain", "format_pieces", "format_marks", false },
+    .{ "list_print", "list_print_plain", "list_print_plain", "list_print_pieces", "list_print_marks", false },
+    .{ "list_println", "list_print_plain", "list_println_plain", "list_print_pieces", "list_println_marks", true },
+]
+const NPRINTS := 7
+const FORMAT := 4
+const LIST_PRINTS := 5
+const SHOWN_MARK := 24
+
+struct TextMark {
+    start: u32,
+    end: u32,
+    value: i32,
+    width: i32,
+    digits: i32,
+    kind: u8,
+    side: u8,
+    zeros: bool,
+}
+
+struct GivenValue {
+    type: TypeId,
+    token: u32,
+}
+
+struct TextCall {
+    decl: u32,
+    param: u32,
+    file: u32,
+    token: u32,
+    text: Operand,
+    first: u32,
+    count: u32,
+}
+
+struct TextEdge {
+    from: u32,
+    from_param: u32,
+    to: u32,
+    to_param: u32,
+    next: u32,
+}
+
+struct Printing {
+    files: [PrintPart]u32,
+    decls: [NPRINTS]u32,
+    marked: [NPRINTS]u32,
+    marks: [..]TextMark,
+    values: [..]GivenValue,
+    calls: [..]TextCall,
+    edges: [..]TextEdge,
+}
+
+fn is_print_file(c: *Checker, file: u32) -> bool {
+    files := &c.printing.files
+    return file != 0 and file in .{files[PrintPart.texts], files[PrintPart.digits], files[PrintPart.values]}
+}
+
+@cold fn add_print_part(c: *Checker, part: PrintPart) {
+    p := &c.printing
+    if part == .texts {
+        if c.runtime_file == 0 {
+            add_runtime(c)
+        }
+        if c.any == 0 {
+            add_any(c)
+        }
+        lines := PRINT_SOURCE
+        if c.target[TARGET_OS] == .macos {
+            lines[0] = "extern \"__stdoutp\" c_stdout: ?*void"
+            lines[1] = "extern \"__stderrp\" c_stderr: ?*void"
+        }
+        p.files[PrintPart.texts] = declare_own_file(c, "<print>", PRINT_PREFIX, lines[0..])
+        for f, k in PRINTS {
+            p.decls[k] = own_decl(c, PRINT_PREFIX, f.name)
+            c.decls[p.decls[k]].name = NameId(u32(NameId.print) + u32(k) % LIST_PRINTS)
+        }
+        return
+    }
+
+    before := PrintPart(u32(part) - 1)
+    if p.files[before] == 0 {
+        add_print_part(c, before)
+    }
+    file := add_own_file(c, if part == .digits then "<digits>" else "<values>", PRINT_PREFIX, if part == .digits then DIGITS_SOURCE[0..] else VALUES_SOURCE[0..])
+    for k in 0..u32(part) {
+        borrow_names(c, file, p.files[PrintPart(k)], PRINT_PREFIX)
+    }
+    declare_added(c, file)
+    p.files[part] = file
+}
+
+fn print_function(c: *Checker, file: u32, token: u32, part: PrintPart, name: string) -> u32 {
+    if c.printing.files[part] == 0 {
+        add_print_part(c, part)
+    }
+    decl := own_decl(c, PRINT_PREFIX, name)
+    need(c, decl, file, token)
+    need_result(c, decl, file, token)
+    return decl
+}
+
+fn marked_print(c: *Checker, file: u32, token: u32, k: u32) -> u32 {
+    p := &c.printing
+    if p.marked[k] == 0 {
+        p.marked[k] = print_function(c, file, token, .values, PRINTS[k].marks)
+        c.decls[p.marked[k]].name = c.decls[p.decls[k]].name
+    }
+    return p.marked[k]
+}
+
+@cold fn print_decl(c: *Checker, file: u32, token: u32, k: u32) -> u32 {
+    if c.printing.files[PrintPart.texts] == 0 {
+        add_print_part(c, .texts)
+    }
+    decl := c.printing.decls[k]
+    need(c, decl, file, token)
+    c.decls[decl].flags.general_call = true
+    return decl
+}
+
+@cold fn has_own_print(c: *Checker, file: u32, token: u32, type: TypeId) -> bool {
+    own := called_decl(c, called_member(c, file, token, type))
+    return own != 0 and overloads(c, own) and takes_receiver(c, file, token, own, type)
+}
+
+@cold fn list_print_name(c: *Checker, file: u32, token: u32, name: NameId) -> NameId {
+    k := LIST_PRINTS + u32(name) - u32(NameId.print)
+    _ = print_decl(c, file, token, k)
+    return prefixed_name(c, PRINT_PREFIX, meta_name(c, PRINTS[k].name))
+}
+
+fn keeps_text(c: *Checker, file: u32, token: u32) -> bool {
+    need(c, c.context, file, token)
+    apart := c.temp_block != 0 and c.temp_name != .temp
+    m := find_member(c, if apart then c.temp_block else c.context, .temp)
+    return m != NO_SLOT and c.arena != 0 and c.members[m].type == pointer_type(c, c.decls[c.arena].type)
+}
+
+@cold fn resolve_print(c: *Checker, file: u32, node: u32, token: u32, name: NameId) -> Operand {
+    k := u32(name) - u32(NameId.print)
+    decl := print_decl(c, file, token, k)
+    if k == FORMAT and !keeps_text(c, file, token) {
+        report(c, file, token, .format_temp)
+        return poison
+    }
+    if in_body(c) and c.body.kinds[node + 1] == .call_args {
+        return Operand.{ .type = OPERAND_FN, .ref = decl }
+    }
+    return resolve_decl(c, file, node, token, marked_print(c, file, token, k))
+}
+
+fn print_index(c: *Checker, decl: u32) -> u32 {
+    if c.printing.files[PrintPart.texts] == 0 or c.decls[decl].file != c.printing.files[PrintPart.texts] {
+        return NO_SLOT
+    }
+    for d, k in c.printing.decls {
+        if d == decl {
+            return u32(k)
+        }
+    }
+    return NO_SLOT
+}
+
+fn read_count(text: []u8, at: *u32) -> i32 {
+    first := at.*
+    n: i32 = 0
+    while at.* < u32(text.len) and at.* < first + 3 and text[at.*] in '0'..='9' {
+        n = 10 * n + i32(text[at.*] - '0')
+        at.* += 1
+    }
+    return if at.* != first then n else -1
+}
+
+fn read_mark(text: []u8, start: u32) -> TextMark {
+    n := u32(text.len)
+    mark := TextMark.{ .start = start, .end = 0, .value = 0, .width = 0, .digits = -1, .kind = 0, .side = 0, .zeros = false }
+    at := start + 1
+    mark.value = read_count(text, &at)
+    if at < n and text[at] == ':' {
+        at += 1
+        if at < n and text[at] in .{'<', '>'} {
+            mark.side = text[at]
+            at += 1
+        }
+        if at < n and text[at] == '0' {
+            mark.zeros = true
+            at += 1
+        }
+        mark.width = max(read_count(text, &at), 0)
+        if mark.zeros and (mark.side == '<' or mark.width == 0) {
+            return mark
+        }
+        if at < n and text[at] == '.' {
+            at += 1
+            mark.digits = read_count(text, &at)
+            if mark.digits < 0 {
+                return mark
+            }
+        }
+        if at < n and text[at] in .{'x', 'X', 'b', 'c', 'p'} {
+            mark.kind = text[at]
+            at += 1
+        }
+    }
+    if at < n and text[at] == '}' {
+        mark.end = at + 1
+    }
+    return mark
+}
+
+@cold fn shown_mark(c: *Checker, text: []u8, start: u32) -> u32 {
+    end := start + 1
+    while end < u32(text.len) and text[end - 1] != '}' and end - start < SHOWN_MARK {
+        end += 1
+    }
+    return u32(kept_text(c, text.ptr + start, u64(end - start)))
+}
+
+fn read_marks(c: *Checker, file: u32, token: u32, text: []u8) -> bool {
+    marks := &c.printing.marks
+    marks.clear()
+    numbered := 0
+    at: u32 = 0
+    while at < u32(text.len) {
+        letter := text[at]
+        if letter != '{' and letter != '}' {
+            at += 1
+            continue
+        }
+        if at + 1 < u32(text.len) and text[at + 1] == letter {
+            at += 2
+            continue
+        }
+        if letter == '}' {
+            report(c, file, token, .text_brace)
+            return false
+        }
+
+        mark := read_mark(text, at)
+        if mark.end == 0 {
+            report(c, file, token, .text_mark, shown_mark(c, text, at))
+            return false
+        }
+        numbered += int(mark.value >= 0)
+        marks.push(mark)
+        at = mark.end
+    }
+    if numbered != 0 and numbered != marks.len {
+        report(c, file, token, .text_numbers)
+        return false
+    }
+    return true
+}
+
+fn innermost(c: *Checker, type: TypeId, items: bool) -> TypeId {
+    t := type
+    while is_value_type(t) and !(t in .{.string, .cstring}) {
+        kind := c.types[t].kind
+        wraps := kind in .{.pointer, .optional, .error_union} or is_hidden(c, t)
+        if !wraps and !(items and (kind in .{.slice, .array, .vector} or is_growable(c, t) or is_soa(c, t))) {
+            break
+        }
+        t = if kind == .error_union then TypeId(c.types[t].arg0) else elem_of(c, t)
+    }
+    return t
+}
+
+fn misfit(c: *Checker, type: TypeId, mark: TextMark) -> ?DiagnosticKind {
+    if mark.zeros and !is_number(c, innermost(c, type, .items = false)) {
+        return .mark_zeros
+    }
+    if mark.kind == 'p' {
+        at := if is_optional(c, type) then elem_of(c, type) else type
+        return if c.types[at].kind in .{.pointer, .many, .fn} then nil else .mark_address
+    }
+
+    t := innermost(c, type, .items = true)
+    if c.types[t].kind in .{.struct, .packed} {
+        return nil
+    }
+    if mark.digits >= 0 and !check_is_float(c, t) {
+        return .mark_digits
+    }
+    if mark.kind == 0 or is_int(c, t) {
+        return nil
+    }
+    return if mark.kind == 'c' then .mark_letter else .mark_base
+}
+
+fn check_marks(c: *Checker, file: u32, token: u32, text: []u8, values: []GivenValue) -> bool {
+    if !read_marks(c, file, token, text) {
+        return false
+    }
+    ok := true
+    used: u64 = 0
+    next := 0
+    for mark in c.printing.marks {
+        k := int(mark.value)
+        if k < 0 {
+            k = next
+            next += 1
+        }
+        name := shown_mark(c, text, mark.start)
+        if k >= values.len {
+            report(c, file, token, if values.len == 0 then .mark_alone else .mark_empty, name, u32(values.len))
+            return false
+        }
+        used |= u64(k < 64) << u64(k & 63)
+        type := values[k].type
+        why := if is_value_type(type) then misfit(c, type, mark) else nil
+        if why != nil {
+            report(c, file, values[k].token, why, name, u32(type))
+            ok = false
+        }
+    }
+    for v, k in values {
+        if k < 64 and used >> u64(k) & 1 == 0 {
+            report(c, file, v.token, .mark_missing, .arg2 = u32(c.printing.marks.len))
+            return false
+        }
+    }
+    return ok
+}
+
+fn settled_type(c: *Checker, o: Operand) -> TypeId {
+    type := type_of(c, o)
+    return switch type {
+        .untyped_int => .i64
+        .untyped_float => .f32
+        .untyped_string => .string
+        _ => type
+    }
+}
+
+fn is_known_text(c: *Checker, o: Operand) -> bool {
+    return is_value_type(o.type) and is_constant(o) and is_string(c, o) and viewed_global(c, o) == 0
+}
+
+fn has_braces(text: []u8) -> bool {
+    for letter in text {
+        if letter in .{'{', '}'} {
+            return true
+        }
+    }
+    return false
+}
+
+fn param_index(c: *Checker, o: Operand, type: TypeId) -> u32 {
+    if o.type != OPERAND_LOCAL or type_of(c, o) != type {
+        return NO_SLOT
+    }
+    d := c.decls[c.body.decl]
+    name := slot_at(c, o.ref).name
+    for i in 0..d.member_count {
+        if name != .none and c.members[d.members + i].name == name {
+            return i
+        }
+    }
+    return NO_SLOT
+}
+
+fn is_marked_print(c: *Checker, decl: u32) -> bool {
+    for d in c.printing.marked {
+        if d == decl {
+            return true
+        }
+    }
+    return false
+}
+
+@cold fn note_texts(c: *Checker, file: u32, decl: u32, first_arg: int, n: int, nargs: int) {
+    passes := passes_list(c, first_arg, nargs)
+    if passes and param_index(c, passed_list(c, c.stack[first_arg + nargs - 1].operand), slice_type(c, c.any_type)) == NO_SLOT {
+        return
+    }
+    p := &c.printing
+    first := u32(p.values.len)
+    for i in 0..n - 1 {
+        item := c.stack[first_arg + i]
+        if passes {
+            param := param_index(c, item.operand, .string)
+            if param != NO_SLOT {
+                p.edges.push(.{ .from = c.body.decl, .from_param = param, .to = decl, .to_param = u32(i), .next = 0 })
+            }
+            continue
+        }
+        if !is_known_text(c, item.operand) or is_marked_print(c, decl) {
+            continue
+        }
+        if p.values.len == first {
+            for item_ in c.stack[first_arg + n - 1..first_arg + nargs] {
+                p.values.push(.{ .type = settled_type(c, item_.operand), .token = item_.token })
+            }
+        }
+        p.calls.push(.{ .decl = decl, .param = u32(i), .file = file, .token = item.token, .text = item.operand, .first = first, .count = u32(nargs + 1 - n) })
+    }
+}
+
+fn takes_marks(masks: [*]u64, decl: u32, param: u32) -> bool {
+    return param < 64 and masks[decl] >> param & 1 != 0
+}
+
+@cold fn check_handed_texts(c: *Checker) {
+    p := &c.printing
+    masks := bitcast([*]u64, calloc(u64(c.decls.len), sizeof(u64))!!)
+    heads := bitcast([*]u32, calloc(u64(c.decls.len), sizeof(u32))!!)
+    work: [..]TextEdge
+    for &e, k in p.edges {
+        e.next = heads[e.to]
+        heads[e.to] = u32(k) + 1
+    }
+    for decl, k in p.marked {
+        if decl != 0 and heads[decl] != 0 {
+            work.push(.{ .from = decl, .from_param = u32(k >= LIST_PRINTS), .to = 0, .to_param = 0, .next = 0 })
+        }
+    }
+    while work.len != 0 {
+        at := work.pop()
+        if at.from_param >= 64 or takes_marks(masks, at.from, at.from_param) {
+            continue
+        }
+        masks[at.from] |= u64(1) << at.from_param
+        k := heads[at.from]
+        while k != 0 {
+            if p.edges[k - 1].to_param == at.from_param {
+                work.push(p.edges[k - 1])
+            }
+            k = p.edges[k - 1].next
+        }
+    }
+
+    for call in p.calls {
+        if takes_marks(masks, call.decl, call.param) {
+            _ = check_marks(c, call.file, call.token, constant_bytes(c, call.text), p.values[call.first:call.count])
+        }
+    }
+    work.free()
+    free(bitcast(?[*]u8, masks))
+    free(bitcast(?[*]u8, heads))
+}
+
+enum PutFunction: u32 { text, c_text, bool, signed, unsigned, byte, letter, bits, f64, f32, fixed_f64, fixed_f32, name, any }
+
+struct PutName {
+    name: string,
+    part: PrintPart,
+}
+
+const PUT_NAMES: [PutFunction]PutName = .[
+    .{ "put_string_at", .texts },
+    .{ "put_c_text_at", .texts },
+    .{ "put_bool_at", .texts },
+    .{ "put_signed_at", .texts },
+    .{ "put_unsigned_at", .texts },
+    .{ "put_byte_at", .texts },
+    .{ "put_letter_at", .texts },
+    .{ "put_bits_at", .texts },
+    .{ "put_f64_at", .digits },
+    .{ "put_f32_at", .digits },
+    .{ "put_fixed_f64_at", .digits },
+    .{ "put_fixed_f32_at", .digits },
+    .{ "put_name_at", .values },
+    .{ "put_any_at", .values },
+]
+
+struct Piece {
+    text: u64,
+    length: u64,
+    put: u64,
+    type: u64,
+    value: i64,
+    width: i64,
+    shape_width: i64,
+    digits: i64,
+    kind: u8,
+    side: u8,
+    zeros: bool,
+}
+
+const PIECE_PUT := 16
+const COPIED_SIZE := 64
+
+fn is_word_int(c: *Checker, type: TypeId) -> bool {
+    return c.types[type].kind == .int and c.types[type].arg0 <= 64
+}
+
+fn put_function(c: *Checker, type: TypeId, mark: TextMark) -> PutFunction {
+    if type == .string {
+        return .text
+    }
+    if type == .cstring {
+        return .c_text
+    }
+    if is_word_int(c, type) {
+        if mark.kind == 0 {
+            return if c.types[type].arg1 != 0 then .signed else .unsigned
+        }
+        return if mark.kind != 'c' then .bits else if type == .u8 then .byte else .letter
+    }
+    if type in .{.f32, .f64} {
+        if mark.digits < 0 {
+            return if type == .f64 then .f64 else .f32
+        }
+        return if type == .f64 then .fixed_f64 else .fixed_f32
+    }
+    kind := c.types[type].kind
+    return if kind == .bool then .bool else if kind in .{.enum, .error} then .name else .any
+}
+
+fn lies_elsewhere(c: *Checker, o: Operand, type: TypeId) -> bool {
+    if !is_place(o) or !is_aggregate(c, type) or check_type_size(c, type) <= COPIED_SIZE {
+        return false
+    }
+    root := place_root(c, o)
+    return root >= CONTEXT_ROOT or binding_kind(c, root) == .param
+}
+
+fn keep_address(c: *Checker, file: u32, at: int, early: bool, slot: u32, k: u32) -> TypeId {
+    item := &c.stack[at]
+    token := item.token
+    type := given_type(c, file, token, item.operand)
+    if type == .none {
+        return .none
+    }
+
+    stored := type
+    if is_word_int(c, type) {
+        stored = if c.types[type].arg1 != 0 then .i64 else .u64
+        item.operand = cast(c, file, token, item.operand, stored)
+    }
+    from := item.operand
+    if early or !lies_elsewhere(c, from, type) {
+        from = kept_place(c, file, at, stored, early)
+        if from.type == .none {
+            return .none
+        }
+        _ = expose(c, token, from)
+    }
+
+    void_ptr := pointer_type(c, .void)
+    address := check_emit(c, .bitcast, void_ptr, place_address(c, from))
+    base := place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot })
+    to := check_emit(c, .index, pointer_type(c, void_ptr), base, ir_const(c, .i64, u64(k)))
+    check_store_at(c, void_ptr, to, Operand.{ .type = void_ptr, .ref = REF_VALUE | address })
+    return type
+}
+
+fn copy_halved(to: [*]u8, text: []u8) -> u32 {
+    n: u32 = 0
+    at := 0
+    while at < text.len {
+        to[n] = text[at]
+        n += 1
+        at += if text[at] in .{'{', '}'} then 2 else 1
+    }
+    return n
+}
+
+fn known_text(c: *Checker, file: u32, token: u32, o: Operand, line: bool) -> Operand {
+    text := constant_bytes(c, o)
+    if !line and !has_braces(text) {
+        return o
+    }
+    at := reserve_bytes(c, file, token, u64(text.len) + 2)
+    if at == NO_SLOT {
+        return poison
+    }
+    data := c.ir.data.ptr
+    n := copy_halved(data + at, constant_bytes(c, o))
+    if line {
+        data[at + n] = '\n'
+        n += 1
+    }
+    data[at + n] = 0
+    return add_string(c, at, n)
+}
+
+fn put_piece(c: *Checker, file: u32, token: u32, mark: TextMark, type: TypeId, piece: *Piece) {
+    put := put_function(c, type, mark)
+    decl := print_function(c, file, token, PUT_NAMES[put].part, PUT_NAMES[put].name)
+    right := mark.side == '>' or mark.side == 0 and mark.kind != 'c' and is_number(c, type)
+    piece.put = SLOT_FN | u64(decl)
+    piece.digits = if put == .bits then i64(c.types[type].arg0) else i64(mark.digits)
+    piece.kind = mark.kind
+    piece.zeros = mark.zeros
+    if put in .{.name, .any} {
+        piece.type = type_id(c, file, token, type)
+    }
+    if put == .any {
+        piece.shape_width = i64(mark.width)
+        piece.side = mark.side
+    } else {
+        piece.width = i64(mark.width)
+        piece.side = if right then '>' else '<'
+    }
+}
+
+fn piece_table(c: *Checker, file: u32, token: u32, o: Operand, line: bool, values: []GivenValue) -> Operand {
+    marks := &c.printing.marks
+    decl := own_decl(c, PRINT_PREFIX, "Piece")
+    need(c, decl, file, token)
+    type := c.decls[decl].type
+    assert(check_type_size(c, type) == sizeof(Piece))
+    pieces: [..]Piece
+    pieces.resize(marks.len + 1)
+    next := 0
+    for mark, i in marks {
+        k := if mark.value < 0 then next else int(mark.value)
+        next += int(mark.value < 0)
+        pieces[i].value = k
+        put_piece(c, file, token, mark, values[k].type, &pieces[i])
+    }
+
+    at := reserve_data(c, file, token, intern_type(c, .array, u32(type), u64(pieces.len)))
+    letters := reserve_bytes(c, file, token, u64(constant_bytes(c, o).len) + 2)
+    if at == NO_SLOT or letters == NO_SLOT {
+        pieces.free()
+        return poison
+    }
+    text := constant_bytes(c, o)
+    data := c.ir.data.ptr
+    from: u32 = 0
+    for &piece, i in pieces {
+        last := i == marks.len
+        n := copy_halved(data + letters, text[from..if last then text.len else int(marks[i].start)])
+        if last and line {
+            data[letters + n] = '\n'
+            n += 1
+        }
+        piece.text = u64(letters)
+        piece.length = u64(n)
+        letters += n
+        from = if last then from else marks[i].end
+        here := at + u32(i) * sizeof(Piece)
+        bitcast(*Piece, data + here).* = piece.*
+        add_reloc(&c.ir.data_relocs, here)
+        if !last {
+            add_reloc(&c.ir.data_relocs, here + PIECE_PUT)
+        }
+    }
+    pieces.free()
+    many := many_type(c, file, token, type)
+    return Operand.{ .type = many, .ref = REF_VALUE | check_emit(c, .data, many, at) }
+}
+
+fn call_known(c: *Checker, file: u32, node: u32, token: u32, k: u32, first_arg: int, at: int, count: int) -> Operand {
+    print := PRINTS[k]
+    text := c.stack[at]
+    if count == 0 {
+        folded := known_text(c, file, text.token, text.operand, print.line)
+        if folded.type == .none or k == FORMAT {
+            return check_convert(c, file, text.token, folded, .string)
+        }
+        c.stack[at].operand = folded
+        plain := print_function(c, file, token, .texts, print.known)
+        return call_fn(c, file, node, token, plain, first_arg, at + 1 - first_arg)
+    }
+
+    values := &c.printing.values
+    first := values.len
+    void_ptr := pointer_type(c, .void)
+    slot := add_slot(c, intern_type(c, .array, u32(void_ptr), u64(count)), node)
+    early := reads_early(c, at + 1)
+    ok := true
+    for i in 0..count {
+        type := keep_address(c, file, at + 1 + i, early, slot, u32(i))
+        values.push(.{ .type = type, .token = c.stack[at + 1 + i].token })
+        ok = ok and type != .none
+    }
+    table := if ok then piece_table(c, file, text.token, text.operand, print.line, values[first..]) else poison
+    values.resize(first)
+    if table.type == .none {
+        return poison
+    }
+
+    many := many_type(c, file, token, void_ptr)
+    base := place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot })
+    c.stack[at].operand = table
+    c.stack[at + 1].operand = Operand.{ .type = many, .ref = REF_VALUE | check_emit(c, .bitcast, many, base) }
+    decl := print_function(c, file, token, .texts, print.pieces)
+    return call_fn(c, file, node, token, decl, first_arg, at + 2 - first_arg)
+}
+
+fn holds_letters(c: *Checker, type: TypeId) -> bool {
+    t := innermost(c, type, .items = false)
+    return t == .string or (c.types[t].kind in .{.slice, .array} or is_growable(c, t)) and elem_of(c, t) == .u8
+}
+
+@noinline fn call_print(c: *Checker, file: u32, node: u32, token: u32, k: u32, first_arg: int, nargs: int) -> Operand {
+    at := first_arg + int(k >= LIST_PRINTS)
+    count := first_arg + nargs - at - 1
+    if count < 0 {
+        report(c, file, token, .arg_count_variadic, u32(at + 1 - first_arg), u32(nargs))
+        return poison
+    }
+
+    text := c.stack[at]
+    type := settled_type(c, text.operand)
+    if is_value_type(type) and !holds_letters(c, type) {
+        report(c, file, text.token, .text_first, u32(NameId.print) + k % LIST_PRINTS, u32(type))
+        return poison
+    }
+
+    passes := passes_list(c, first_arg, nargs)
+    if is_known_text(c, text.operand) and passes {
+        if !read_marks(c, file, text.token, constant_bytes(c, text.operand)) {
+            return poison
+        }
+    } else if is_known_text(c, text.operand) {
+        first := c.printing.values.len
+        for item in c.stack[at + 1..first_arg + nargs] {
+            c.printing.values.push(.{ .type = settled_type(c, item.operand), .token = item.token })
+        }
+        ok := check_marks(c, file, text.token, constant_bytes(c, text.operand), c.printing.values[first..])
+        c.printing.values.resize(first)
+        return if ok then call_known(c, file, node, token, k, first_arg, at, count) else poison
+    }
+
+    if count == 0 {
+        plain := print_function(c, file, token, .texts, PRINTS[k].plain)
+        return call_fn(c, file, node, token, plain, first_arg, nargs)
+    }
+    decl := marked_print(c, file, token, k)
+    return call_gathered(c, file, node, token, decl, first_arg, nargs)
+}

@@ -472,7 +472,17 @@ fn hide_shared_names(tokens: Tokens, ntokens: u32) {
     }
 }
 
-fn hide_own_names(c: *Checker, file: u32, ntokens: u32, prefix: string) {
+fn rename(tokens: Tokens, names: [*]u32) {
+    k := 0
+    while tokens.kinds[k] != .eof {
+        if tokens.kinds[k] == .ident and names[tokens.ids[k]] != 0 {
+            tokens.ids[k] = names[tokens.ids[k]]
+        }
+        k += 1
+    }
+}
+
+fn hide_own_names(c: *Checker, file: u32, prefix: string) {
     hidden := bitcast([*]u32, calloc(u64(c.names.count), sizeof(u32))!!)
     for s in 0..c.files[file].top_count {
         name := top_name(c, file, s)
@@ -480,12 +490,25 @@ fn hide_own_names(c: *Checker, file: u32, ntokens: u32, prefix: string) {
             hidden[name] = u32(prefixed_name(c, prefix, name))
         }
     }
-    tokens := c.files[file].tokens
-    for k in 0..ntokens {
-        if tokens.kinds[k] == .ident and hidden[tokens.ids[k]] != 0 {
-            tokens.ids[k] = hidden[tokens.ids[k]]
+    rename(c.files[file].tokens, hidden)
+    free(bitcast(?[*]u8, hidden))
+}
+
+fn borrow_names(c: *Checker, file: u32, from: u32, prefix: string) {
+    count := c.names.count
+    hidden := bitcast([*]u32, calloc(u64(count), sizeof(u32))!!)
+    for s in 0..c.files[from].top_count {
+        name := top_name(c, from, s)
+        if name == .none or is_own_name(name) {
+            continue
+        }
+        text := names_get(c.names, name)
+        plain := names_intern(c.names, text.text + prefix.len, text.len - u32(prefix.len))
+        if u32(plain) < count {
+            hidden[plain] = u32(name)
         }
     }
+    rename(c.files[file].tokens, hidden)
     free(bitcast(?[*]u8, hidden))
 }
 
@@ -537,20 +560,24 @@ fn hide_package(tokens: Tokens, ntokens: u32, name: NameId) {
     }, 0)
     c.imports[file * NPACKAGES:NPACKAGES] = 0
     hide_shared_names(tokens, u32(ntokens))
-    hide_own_names(c, file, u32(ntokens), prefix)
+    hide_own_names(c, file, prefix)
     hide_package(tokens, u32(ntokens), .meta)
     grow_named(c)
     c.decls.reserve(p.top_count)
     return file
 }
 
-@cold fn declare_own_file(c: *Checker, path: string, prefix: string, lines: []string) -> u32 {
-    file := add_own_file(c, path, prefix, lines)
+@cold fn declare_added(c: *Checker, file: u32) {
     first := u32(c.decls.len)
     declare_items(c, file, 0, c.files[file].top_count)
     for decl in first..u32(c.decls.len) {
         c.decls[decl].flags.runtime = true
     }
+}
+
+@cold fn declare_own_file(c: *Checker, path: string, prefix: string, lines: []string) -> u32 {
+    file := add_own_file(c, path, prefix, lines)
+    declare_added(c, file)
     return file
 }
 

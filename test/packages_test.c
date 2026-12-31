@@ -2486,6 +2486,83 @@ TEST_CASE(starts_variables_with_lists)
     return true;
 }
 
+static const Project PRINTS[] = {
+    { "printing", "run main.chibi", 0, true,
+      "-- main.chibi\n"
+      "import \"foes\"\n"
+      "import \"own\"\n"
+      "ada := foes.Foe.{ .name = \"Ada\", .hp = 7, .mood = .angry }\n"
+      "foes.show(&ada)\n"
+      "foes.log(\"{} {}\", ada, 3)\n"
+      "foes.log(\"plain\")\n"
+      "foes.both(4, \"{:x}\", 255)\n"
+      "println(\"{} {}\", own.calc(5), own.println(1))\n"
+      "-- foes/foes.chibi\n"
+      "package foes\n"
+      "pub enum Mood: u8 { calm, angry, _ }\n"
+      "pub struct Foe { name: string, hp: int, mood: Mood }\n"
+      "out: [..]u8\n"
+      "pub fn show(foe: *Foe) {\n"
+      "    println(\"{} {:>4} {}\", foe.name, foe.hp, foe.mood)\n"
+      "    println(\"{}\", foe)\n"
+      "    print(format(\"{:<8}|{:.1}\\n\", foe.name, 2.25))\n"
+      "    out.println(\"{}\", foe.*)\n"
+      "    print(string(out[0..]))\n"
+      "    eprintln(\"done {}\", Mood(9))\n"
+      "}\n"
+      "pub fn log(text: string, values: ..any) {\n"
+      "    print(\"log: \")\n"
+      "    println(text, ..values)\n"
+      "}\n"
+      "pub fn both(x: $T, text: string, values: ..any) {\n"
+      "    log(\"{} {}\", x, T)\n"
+      "    log(text, ..values)\n"
+      "}\n"
+      "-- own/own.chibi\n"
+      "package own\n"
+      "pub fn println(n: int) -> int => n + 1\n"
+      "fn format(n: int) -> int => n * 2\n"
+      "pub fn calc(n: int) -> int {\n"
+      "    print(\"calc {}\\n\", n)\n"
+      "    return println(n) + format(n)\n"
+      "}\n",
+      "Ada    7 angry\n"
+      "{ .name = \"Ada\", .hp = 7, .mood = .angry }\n"
+      "Ada     |2.2\n"
+      "{ .name = \"Ada\", .hp = 7, .mood = .angry }\n"
+      "done Mood(9)\n"
+      "log: { .name = \"Ada\", .hp = 7, .mood = .angry } 3\n"
+      "log: plain\n"
+      "log: 4 int\n"
+      "log: ff\n"
+      "calc 5\n"
+      "16 2\n" },
+    { "texts that a package prints", "run main.chibi", 1, false,
+      "-- main.chibi\n"
+      "import \"foes\"\n"
+      "foes.log(\"{} {}\", 3)\n"
+      "foes.both(4, \"{:x}\", 2.5)\n"
+      "foes.log(\"{}\", 3, 4)\n"
+      "-- foes/foes.chibi\n"
+      "package foes\n"
+      "pub fn log(text: string, values: ..any) {\n"
+      "    println(text, ..values)\n"
+      "}\n"
+      "pub fn both(x: $T, text: string, values: ..any) {\n"
+      "    log(\"{} {}\", x, T)\n"
+      "    log(text, ..values)\n"
+      "}\n",
+      "main.chibi:2:10: the mark `{}` has no value; the call gives only 1\n"
+      "main.chibi:3:22: `{:x}` prints a whole number in another base, and `f32` isn't one\n"
+      "main.chibi:4:19: the text has no mark, such as `{}`, for this value\n" },
+};
+
+TEST_CASE(prints_in_packages)
+{
+    REQUIRE(all_run(PRINTS, sizeof PRINTS / sizeof PRINTS[0]));
+    return true;
+}
+
 static const Project FOLDERS[] = {
     { "a folder of three files", "run shooter", 0, false,
       "-- shooter/foe.chibi\n"
@@ -2803,5 +2880,6 @@ TEST_SUITE(packages_tests)
     RUN_TEST_CASE(names_packages_in_messages);
     RUN_TEST_CASE(imports_under_conditions);
     RUN_TEST_CASE(starts_variables_with_lists);
+    RUN_TEST_CASE(prints_in_packages);
     RUN_TEST_CASE(runs_folders);
 }

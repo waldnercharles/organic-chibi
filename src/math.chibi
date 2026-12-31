@@ -90,6 +90,9 @@ fn is_c_reader(c: *Checker, decl: u32) -> bool {
         }
         return resolve_decl(c, file, node, token, c.any)
     }
+    if name in NameId.print..=NameId.format {
+        return resolve_print(c, file, node, token, name)
+    }
     if !is_math(name) {
         status: u32 = undefined
         digits := if name == .PI then PI_DIGITS else TAU_DIGITS

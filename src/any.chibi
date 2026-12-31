@@ -1,10 +1,12 @@
 const ANY_PATH := "<any>"
+const ANY_FUNCTIONS_PATH := "<any functions>"
 const ANY_PREFIX := "any."
 
 const FORM_BITS := 0xFF
 const FORM_SIGNED := 0x100
 const FORM_CLOSED := 0x200
 const FORM_TAG := 0x400
+const FORM_OPAQUE := 0x800
 
 const META_PACKAGE := u32(NameId.meta) - u32(NameId.bits)
 
@@ -12,17 +14,19 @@ const COUNT_STORED := -1
 const COUNT_NONE := -2
 
 const ANY_SOURCE := string.[
+    "struct any {",
+    "    ptr: *void,",
+    "    type: type,",
+    "}",
+]
+
+const ANY_FUNCTIONS_SOURCE := string.[
     "const CHECKS := true",
     "",
     "const BITS := 0xFF",
     "const SIGNED := 0x100",
     "const CLOSED := 0x200",
     "const TAG := 0x400",
-    "",
-    "struct any {",
-    "    ptr: *void,",
-    "    type: type,",
-    "}",
     "",
     "fn bytes(p: *void) -> [*]u8 {",
     "    return bitcast([*]u8, p)",
@@ -259,15 +263,22 @@ const ANY_FUNCTIONS := AnyFunction.[
 ]
 
 @cold fn add_any(c: *Checker) {
-    lines := ANY_SOURCE
-    if c.release_fast {
-        lines[0] = "const CHECKS := false"
-    }
-    _ = declare_own_file(c, ANY_PATH, ANY_PREFIX, lines[0..])
+    _ = declare_own_file(c, ANY_PATH, ANY_PREFIX, ANY_SOURCE[0..])
     c.any = c.named[NameId.own_any].decl
     c.any_type = c.decls[c.any].type
     show_own_names(c, .own_any, .own_any)
     need(c, c.any, c.decls[c.any].file, 0)
+}
+
+@cold fn add_any_functions(c: *Checker) {
+    if c.any == 0 {
+        add_any(c)
+    }
+    lines := ANY_FUNCTIONS_SOURCE
+    if c.release_fast {
+        lines[0] = "const CHECKS := false"
+    }
+    c.any_functions = declare_own_file(c, ANY_FUNCTIONS_PATH, ANY_PREFIX, lines[0..])
 }
 
 fn is_any(c: *Checker, type: TypeId) -> bool {
@@ -275,10 +286,17 @@ fn is_any(c: *Checker, type: TypeId) -> bool {
 }
 
 fn is_any_file(c: *Checker, file: u32) -> bool {
-    return c.any != 0 and file == c.decls[c.any].file
+    return file != 0 and file == c.any_functions
+}
+
+fn looks_inside(c: *Checker, file: u32) -> bool {
+    return is_any_file(c, file) or file != 0 and file == c.printing.files[PrintPart.values]
 }
 
 fn number_form(c: *Checker, type: TypeId) -> u32 {
+    if type == .void or is_opaque(c, type) {
+        return FORM_OPAQUE
+    }
     if is_tagged_union(c, type) {
         return number_form(c, tag_type(c, c.types[type].arg0)) | FORM_TAG
     }
@@ -315,8 +333,8 @@ fn fixed_count(c: *Checker, type: TypeId) -> int {
     text := names_get(c.names, id)
     for f, k in ANY_FUNCTIONS {
         if f.name == text.text[0:text.len] {
-            if c.any == 0 {
-                add_any(c)
+            if c.any_functions == 0 {
+                add_any_functions(c)
             }
             c.c_member = Operand.{ .type = OPERAND_ANY_CALL, .ref = u32(k) }
             return true

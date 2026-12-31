@@ -1053,6 +1053,8 @@ struct Checker {
     entry_ret: TypeId,
     failures: Failures,
     writable: [..]WritableObject,
+    printing: Printing,
+    any_functions: u32,
 }
 
 struct LineBlock {
@@ -12133,6 +12135,9 @@ fn gather_rest(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_a
 
     rest := first_arg + n - 1
     elem := TypeId(c.types[type].arg0)
+    if is_any(c, elem) and n > 1 {
+        note_texts(c, file, decl, first_arg, int(n), nargs)
+    }
     if passes_list(c, first_arg, nargs) {
         return open_passed(c, file, decl, &c.stack[rest], elem)
     }
@@ -12416,8 +12421,25 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
     return call_math(c, file, token, name, first_arg, nargs)
 }
 
+fn call_gathered(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: int, nargs: int) -> Operand {
+    if !gather_rest(c, file, node, token, decl, first_arg, nargs) {
+        return poison
+    }
+    fn_ := c.decls[decl].type
+    given := int(c.lists[c.types[fn_].arg0])
+    if c.decls[decl].extra != 0 and carrier_of(c, decl) != 0 {
+        return call_carrier(c, file, node, token, decl, fn_, first_arg, given)
+    }
+    return call_by_type(c, file, node, token, fn_, decl, first_arg, given, .call)
+}
+
 @noinline fn call_general(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: int, nargs: int) -> Operand {
     d := &c.decls
+    print := print_index(c, decl)
+    if print != NO_SLOT {
+        return call_print(c, file, node, token, print, first_arg, nargs)
+    }
+
     name := d[decl].name
     named := is_named_call(c.stack[first_arg - 2].operand)
     fallback := plain_name(c.names, name)
@@ -12442,11 +12464,10 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
     if d[decl].flags.imported and d[decl].value != 0 {
         pass_nil(c, file, node, decl, first_arg, nargs)
     }
-    rest := c.types[fn_].arg1 & FN_REST != 0
-    if rest and !gather_rest(c, file, node, token, decl, first_arg, nargs) {
-        return poison
+    if c.types[fn_].arg1 & FN_REST != 0 {
+        return call_gathered(c, file, node, token, decl, first_arg, nargs)
     }
-    given := if rest then int(c.lists[c.types[fn_].arg0]) else nargs
+    given := nargs
     if !can_call(c, file, token, decl, given) {
         return poison
     }
@@ -16278,6 +16299,9 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
         }
         layout := if soa then NGROWABLE_METHODS else 0
         return add_receiver(c, o, token, NameId(c.array_methods[layout + u32(name) - u32(NameId.push)]))
+    }
+    if name in .{.print, .println} and !soa and growable_elem(c, type) == .u8 and c.files[file].tokens.kinds[token + 1] == .lparen and in_body(c) and !has_own_print(c, file, token, type) {
+        return add_receiver(c, o, token, list_print_name(c, file, token, name))
     }
     member: u32 = NO_SLOT
     if name in .{.len, .cap, .allocator} or name == .ptr and !soa {
@@ -23284,7 +23308,7 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
         return Operand.{ .type = OPERAND_C_MEMBER }
     }
     first := package_members[package_]
-    hidden := id in .{.number_form, .fixed_count} and !is_any_file(c, file)
+    hidden := id in .{.number_form, .fixed_count} and !looks_inside(c, file)
     if id < first or id >= package_members[package_ + 1] or hidden {
         if id in NameId.trailing_zeros..NameId.assert and !hidden {
             report(c, file, token, .in_package, u32(NameId.bits) + builtin_package(id))
@@ -24284,7 +24308,7 @@ fn made_name(c: *Checker, text: [*]u8, len: u32, mark: ArenaMark) -> NameId {
     } else {
         grow_named(c)
     }
-    c.named_temp = c.named_temp or name == .temp
+    c.named_temp = c.named_temp or name in .{.temp, .format}
     return name
 }
 
@@ -28811,7 +28835,7 @@ export fn check_as_written(c: *Checker) {
     }
     decl: u32 = 1
     while decl < u32(d.len) {
-        if d[decl].phase < PHASE_RESOLVED and !d[decl].flags.entry and (d[decl].guard == 0 or d[decl].kind >= .choice or live(c, decl)) and (!d[decl].flags.imported or c.check_imports or d[decl].kind in .{.struct, .union} or d[decl].kind == .var and d[decl].body != NO_BODY) {
+        if d[decl].phase < PHASE_RESOLVED and !d[decl].flags.entry and !(d[decl].flags.runtime and d[decl].kind == .fn) and (d[decl].guard == 0 or d[decl].kind >= .choice or live(c, decl)) and (!d[decl].flags.imported or c.check_imports or d[decl].kind in .{.struct, .union} or d[decl].kind == .var and d[decl].body != NO_BODY) {
             check_decl(c, decl)
         }
         decl += 1
@@ -28860,6 +28884,9 @@ export fn check_as_written(c: *Checker) {
     }
     if c.context != 0 and c.ir.callbacks.len != 0 and c.diags.len == 0 {
         enter_threads(c)
+    }
+    if c.printing.edges.len != 0 and c.printing.calls.len != 0 {
+        check_handed_texts(c)
     }
     if c.set_vars.len != 0 {
         solve_sets(c)
@@ -30257,6 +30284,10 @@ export fn check_free(c: *Checker) {
     c.asked_of_c.free()
     c.dead_imports.free()
     c.writable.free()
+    c.printing.marks.free()
+    c.printing.values.free()
+    c.printing.calls.free()
+    c.printing.edges.free()
     c.first_sets.free()
     c.type_sites.free()
     c.captures.free()

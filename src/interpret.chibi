@@ -2132,7 +2132,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
         out.* = if n.type != .none then exact_bits(&c.exacts, value_of(n)) else 0
         return if n.type != .none then 0 else EVAL_REPORTED
     }
-    if asks_late(c, name, t) and !is_any_file(c, file) {
+    if asks_late(c, name, t) and !looks_inside(c, file) {
         report(c, file, token, .meta_late)
         return EVAL_REPORTED
     }

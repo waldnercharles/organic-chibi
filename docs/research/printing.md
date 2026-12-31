@@ -2,6 +2,8 @@
 
 Written 2026-12-31 for the owner's decision. `any` is built since that day, so one function can print a value of every type. This sheet asks how a call to it is written, and what `print` does with the text.
 
+**The owner chose option A, a text with marks, on 2026-12-31,** and for the end of the line to lean on Zig and Odin, where `print` writes the text as it is and a second function ends the line. Both are built; the rules are in the row of that date in [decisions.md](../decisions.md). Two names changed: `text(…)` became `format(…)`, because the scripts have a package `text`, and `list.append(…)` became `list.print(…)`, as Zig's lists have it. Everything below is the sheet as the owner read it.
+
 **Recommendation: values inside the text, `print("saved \(saved) frames to \(folder)")`,** as a short form of `print("saved ", saved, " frames to ", folder)`. No mark can be missing, extra or of the wrong kind, nothing is allocated, and every function with a `..any` parameter takes such a text: a log, a label, an assert.
 
 ## 1. What the game and its tools print

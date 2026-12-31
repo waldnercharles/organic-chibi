@@ -125,6 +125,55 @@ typedef struct
     GROWABLE(u32) handlers;
 } Failures;
 
+typedef struct
+{
+    u32 start;
+    u32 end;
+    int32_t value;
+    int32_t width;
+    int32_t digits;
+    u8 kind;
+    u8 side;
+    bool zeros;
+} TextMark;
+
+typedef struct
+{
+    u32 type;
+    u32 token;
+} GivenValue;
+
+typedef struct
+{
+    u32 decl;
+    u32 param;
+    u32 file;
+    u32 token;
+    struct { u32 type; u32 ref; } text;
+    u32 first;
+    u32 count;
+} TextCall;
+
+typedef struct
+{
+    u32 from;
+    u32 from_param;
+    u32 to;
+    u32 to_param;
+    u32 next;
+} TextEdge;
+
+typedef struct
+{
+    u32 files[3];
+    u32 decls[7];
+    u32 marked[7];
+    GROWABLE(TextMark) marks;
+    GROWABLE(GivenValue) values;
+    GROWABLE(TextCall) calls;
+    GROWABLE(TextEdge) edges;
+} Printing;
+
 typedef enum
 {
     TYPE_NONE,
@@ -1315,6 +1364,8 @@ typedef struct
     u32 entry_ret;
     Failures failures;
     GROWABLE(WritableObject) writable;
+    Printing printing;
+    u32 any_functions;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

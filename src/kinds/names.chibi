@@ -134,6 +134,11 @@ const NAME_ROWS := NameRow.[
     .{ "context_type", "Context", "" },
     .{ "PI", "PI", "" },
     .{ "TAU", "TAU", "" },
+    .{ "print", "print", "" },
+    .{ "println", "println", "" },
+    .{ "eprint", "eprint", "" },
+    .{ "eprintln", "eprintln", "" },
+    .{ "format", "format", "" },
     .{ "sort", "sort", "" },
 ]
 
