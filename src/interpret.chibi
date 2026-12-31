@@ -2132,6 +2132,10 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
         out.* = if n.type != .none then exact_bits(&c.exacts, value_of(n)) else 0
         return if n.type != .none then 0 else EVAL_REPORTED
     }
+    if asks_late(c, name, t) and !is_any_file(c, file) {
+        report(c, file, token, .meta_late)
+        return EVAL_REPORTED
+    }
     r := if name == .elem then meta_elem(c, file, token, t) else if name == .fields then meta_fields(c, file, token, t) else meta_type_name(c, file, token, t)
     if r.type == .none {
         return EVAL_REPORTED

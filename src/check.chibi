@@ -3922,6 +3922,7 @@ fn set_type(c: *Checker, list: u32) -> TypeId {
 
     type := add_type(c, TYPE_ERROR, 16, u64(list))
     c.set_index.add_id(hash, u32(type))
+    c.lists.push(0)
     return type
 }
 
@@ -28616,11 +28617,11 @@ export fn check_as_written(c: *Checker) {
     if c.context != 0 and c.ir.callbacks.len != 0 and c.diags.len == 0 {
         enter_threads(c)
     }
-    if c.quotes != 0 {
-        settle_quotes(c)
-    }
     if c.set_vars.len != 0 {
         solve_sets(c)
+    }
+    if c.quotes != 0 {
+        settle_quotes(c)
     }
     if c.watched.bodies.len != 0 {
         judge_watched(c)
@@ -28758,7 +28759,8 @@ fn write_type(out: *Writer, c: *Checker, type: TypeId, room: *int) -> void {
         }
         TYPE_ERROR => {
             if is_var(c, type) {
-                write_type(out, c, c.set_vars[var_of(c, type)].resolved, room)
+                set := resolved_type(c, type)
+                write_type(out, c, if set != .none then set else .error, room)
                 return
             }
             codes := c.lists.ptr + t[type].arg1

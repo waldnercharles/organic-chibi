@@ -11648,9 +11648,9 @@ static const CallCase RUN_TIME_TYPE_CASES[] = {
     { "rt_any_fields", 8, 0, 0, TRAP_FIELDS },
     { "rt_any_fields", 9, 0, 0, TRAP_FIELDS },
     { "rt_any_elem", 9, 0, 0, TRAP_ELEM },
-    { "rt_any_fields", 10, 0, 0, TRAP_FIELDS },
+    { "rt_any_fields", 10, 0, 2, 0 },
     { "rt_any_elem", 10, 0, 0, TRAP_ELEM },
-    { "rt_any_fields", 11, 0, 0, TRAP_FIELDS },
+    { "rt_any_fields", 11, 0, 2, 0 },
     { "rt_any_elem", 11, 0, 0, TRAP_ELEM },
     { "rt_any_elem", 12, 0, 0, TRAP_ELEM },
     { "rt_any_elem", 13, 0, 0, TRAP_ELEM },
@@ -11672,9 +11672,9 @@ static const CallCase RUN_TIME_TYPE_CASES[] = {
     { "rt_any_fields", 29, 0, 0, TRAP_FIELDS },
     { "rt_any_fields", 31, 0, 0, TRAP_FIELDS },
     { "rt_any_elem", 31, 0, 0, TRAP_ELEM },
-    { "rt_any_fields", 32, 0, 0, TRAP_FIELDS },
-    { "rt_any_fields", 33, 0, 0, TRAP_FIELDS },
-    { "rt_any_fields", 34, 0, 0, TRAP_FIELDS },
+    { "rt_any_fields", 32, 0, 2, 0 },
+    { "rt_any_fields", 33, 0, 2, 0 },
+    { "rt_any_fields", 34, 0, 2, 0 },
     { "rt_any_fields", 35, 0, 0, TRAP_FIELDS },
     { "rt_unknown", 0, 0, 0, TRAP_TYPE },
     { "rt_unknown", 13, 2, 0, TRAP_TYPE },
@@ -11776,13 +11776,13 @@ static const CallCase ANY_VALUE_CASES[] = {
     { "av_word", 7, 1022, 7027428, 0 },
     { "av_large", 7, 1022, 2468964410, 0 },
     { "av_word", 8, 0, 2152948392, 0 },
-    { "av_large", 8, 0, 1369586774, 0 },
+    { "av_large", 8, 0, 152322462, 0 },
     { "av_word", 8, 5, 2152948392, 0 },
-    { "av_large", 8, 5, 2185413787, 0 },
+    { "av_large", 8, 5, 2890912171, 0 },
     { "av_word", 8, 18, 2152948392, 0 },
-    { "av_large", 8, 18, 1884911492, 0 },
+    { "av_large", 8, 18, 910046668, 0 },
     { "av_word", 8, 1022, 2152948392, 0 },
-    { "av_large", 8, 1022, 563808024, 0 },
+    { "av_large", 8, 1022, 1178983264, 0 },
     { "av_word", 9, 0, 6820, 0 },
     { "av_large", 9, 0, 3440009187, 0 },
     { "av_word", 9, 5, 6840, 0 },
@@ -12152,6 +12152,131 @@ TEST_CASE(passed_lists)
     return true;
 }
 
+static const char *const ERROR_NAME_FUNCTIONS[] = {
+    "en_written", "en_inferred", "en_rest", "en_stored", "en_fields", "en_numbers", "en_generic", "en_early_too", "en_part",
+};
+
+static const CallCase ERROR_NAME_CASES[] = {
+    { "en_written", 0, 0, 2812259909, 0 },
+    { "en_written", 1, 2, 3801854742, 0 },
+    { "en_written", 2, 1, 4237863, 0 },
+    { "en_written", 3, 5, 3, 0 },
+    { "en_written", 4, 8, 2812259909, 0 },
+    { "en_written", 5, 6, 3801854742, 0 },
+    { "en_written", 6, 7, 4237863, 0 },
+    { "en_written", 7, 3, 3, 0 },
+    { "en_written", -8, -6, 2812259909, 0 },
+    { "en_written", 4611686018427387907, 4, 3, 0 },
+    { "en_written", INT64_MIN, 6, 2812259909, 0 },
+    { "en_inferred", 0, 0, 2812259909, 0 },
+    { "en_inferred", 1, 2, 4237863, 0 },
+    { "en_inferred", 2, 1, 3801854742, 0 },
+    { "en_inferred", 3, 5, 3824950445, 0 },
+    { "en_inferred", 4, 8, 2812259909, 0 },
+    { "en_inferred", 5, 6, 2828357551, 0 },
+    { "en_inferred", 6, 7, 7, 0 },
+    { "en_inferred", 7, 3, 3, 0 },
+    { "en_inferred", -8, -6, 4237863, 0 },
+    { "en_inferred", 4611686018427387907, 4, 4, 0 },
+    { "en_inferred", INT64_MIN, 6, 2828357551, 0 },
+    { "en_rest", 0, 0, 2812259913, 0 },
+    { "en_rest", 1, 2, 4237867, 0 },
+    { "en_rest", 2, 1, -5, 0 },
+    { "en_rest", 3, 5, 3824950449, 0 },
+    { "en_rest", 4, 8, 2812259913, 0 },
+    { "en_rest", 5, 6, 2828357555, 0 },
+    { "en_rest", 6, 7, 7, 0 },
+    { "en_rest", 7, 3, 3, 0 },
+    { "en_rest", -8, -6, 4237867, 0 },
+    { "en_rest", 4611686018427387907, 4, 4, 0 },
+    { "en_rest", INT64_MIN, 6, 2828357555, 0 },
+    { "en_stored", 0, 0, 2954953388, 0 },
+    { "en_stored", 1, 2, 1236458979, 0 },
+    { "en_stored", 2, 1, 2562826961, 0 },
+    { "en_stored", 3, 5, 1785363515, 0 },
+    { "en_stored", 4, 8, 202591936, 0 },
+    { "en_stored", 5, 6, 2025192551, 0 },
+    { "en_stored", 6, 7, 1977661165, 0 },
+    { "en_stored", 7, 3, 3807062110, 0 },
+    { "en_stored", -8, -6, 2779864348, 0 },
+    { "en_stored", 4611686018427387907, 4, 1368152071, 0 },
+    { "en_stored", INT64_MIN, 6, 403757624, 0 },
+    { "en_fields", 0, 0, 995555506, 0 },
+    { "en_fields", 1, 2, 2772105830, 0 },
+    { "en_fields", 2, 1, 3523488588, 0 },
+    { "en_fields", 3, 5, 995555506, 0 },
+    { "en_fields", 4, 8, 3885699342, 0 },
+    { "en_fields", 5, 6, 1816791742, 0 },
+    { "en_fields", 6, 7, 2772105830, 0 },
+    { "en_fields", 7, 3, 3885699342, 0 },
+    { "en_fields", -8, -6, 995555506, 0 },
+    { "en_fields", 4611686018427387907, 4, 995555506, 0 },
+    { "en_fields", INT64_MIN, 6, 995555506, 0 },
+    { "en_numbers", 0, 0, 9, 0 },
+    { "en_numbers", 1, 2, 9, 0 },
+    { "en_numbers", 2, 1, 9, 0 },
+    { "en_numbers", 3, 5, 9, 0 },
+    { "en_numbers", 4, 8, 9, 0 },
+    { "en_numbers", 5, 6, 9, 0 },
+    { "en_numbers", 6, 7, 9, 0 },
+    { "en_numbers", 7, 3, 9, 0 },
+    { "en_numbers", -8, -6, 9, 0 },
+    { "en_numbers", 4611686018427387907, 4, 9, 0 },
+    { "en_numbers", INT64_MIN, 6, 9, 0 },
+    { "en_generic", 0, 0, 995555501, 0 },
+    { "en_generic", 1, 2, 248103616, 0 },
+    { "en_generic", 2, 1, 995555501, 0 },
+    { "en_generic", 3, 5, 248103616, 0 },
+    { "en_generic", 4, 8, 995555501, 0 },
+    { "en_generic", 5, 6, 248103616, 0 },
+    { "en_generic", 6, 7, 995555501, 0 },
+    { "en_generic", 7, 3, 3, 0 },
+    { "en_generic", -8, -6, 995555501, 0 },
+    { "en_generic", 4611686018427387907, 4, 4, 0 },
+    { "en_generic", INT64_MIN, 6, 995555501, 0 },
+    { "en_early_too", 0, 0, 2812259909, 0 },
+    { "en_early_too", 1, 2, 4237863, 0 },
+    { "en_early_too", 2, 1, 3801854742, 0 },
+    { "en_early_too", 3, 5, 3824950445, 0 },
+    { "en_early_too", 4, 8, 2812259909, 0 },
+    { "en_early_too", 5, 6, 2828357551, 0 },
+    { "en_early_too", 6, 7, 7, 0 },
+    { "en_early_too", 7, 3, 3, 0 },
+    { "en_early_too", -8, -6, 4237863, 0 },
+    { "en_early_too", 4611686018427387907, 4, 4, 0 },
+    { "en_early_too", INT64_MIN, 6, 2828357551, 0 },
+    { "en_part", 0, 0, 0, TRAP_FIELD },
+    { "en_part", 1, 2, 0, TRAP_FIELD },
+    { "en_part", 2, 1, 0, TRAP_FIELD },
+    { "en_part", 3, 5, 3, 0 },
+    { "en_part", 4, 8, 0, TRAP_FIELD },
+    { "en_part", 5, 6, 0, TRAP_FIELD },
+    { "en_part", 6, 7, 0, TRAP_FIELD },
+    { "en_part", 7, 3, 3, 0 },
+    { "en_part", -8, -6, 0, TRAP_FIELD },
+    { "en_part", 4611686018427387907, 4, 3, 0 },
+    { "en_part", INT64_MIN, 6, 0, TRAP_FIELD },
+};
+
+TEST_CASE(error_names)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, ERROR_NAMES));
+    for (size_t k = 0; k < sizeof ERROR_NAME_CASES / sizeof ERROR_NAME_CASES[0]; k++) {
+        CallCase t = ERROR_NAME_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, ERROR_NAME_FUNCTIONS, sizeof ERROR_NAME_FUNCTIONS / sizeof ERROR_NAME_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_ORDER_FUNCTIONS[] = { "so1", "so2", "so3", "so4", "so5", "so6", "so7" };
 
 static const CallCase STRING_ORDER_CASES[] = {
@@ -12338,6 +12463,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(run_time_types);
     RUN_TEST_CASE(any_values);
     RUN_TEST_CASE(passed_lists);
+    RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);

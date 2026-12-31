@@ -58,6 +58,7 @@ extern const char UNNAMED_STRUCTS[];
 extern const char RUN_TIME_TYPES[];
 extern const char ANY_VALUES[];
 extern const char PASSED_LISTS[];
+extern const char ERROR_NAMES[];
 extern const char ENUM_TABLES[];
 extern const char EXTREMES[];
 extern const char POINTER_DIFFERENCES[];
