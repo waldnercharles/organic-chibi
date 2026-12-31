@@ -15,7 +15,11 @@ const TRAP_ALLOCATOR := 10
 const TRAP_MEMORY := 11
 const TRAP_MARK := 12
 const TRAP_UNSET := 13
-const NTRAPS := 14
+const TRAP_TYPE := 14
+const TRAP_FIELDS := 15
+const TRAP_ELEM := 16
+const TRAP_SIZE := 17
+const NTRAPS := 18
 
 const QUOTE_OPEN := 0
 const QUOTE_CONST := 1

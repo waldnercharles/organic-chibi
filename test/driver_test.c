@@ -5985,6 +5985,116 @@ TEST_CASE(imports_c_headers)
     return true;
 }
 
+static const char INSPECTED_H[] =
+    "typedef struct Window Window;\n"
+    "typedef enum { COLOR_RED, COLOR_BLUE = 4 } Color;\n"
+    "typedef struct {\n"
+    "    int hp;\n"
+    "    float speed[2];\n"
+    "    const char *name;\n"
+    "    Window *window;\n"
+    "    Color color;\n"
+    "    int (*act)(Window *window, int how);\n"
+    "} Foe;\n"
+    "typedef union {\n"
+    "    int whole;\n"
+    "    float part;\n"
+    "} Raw;\n";
+
+static const char INSPECTOR[] =
+    "import \"std/meta\"\n"
+    "import \"std/os\"\n"
+    "const h := import \"inspect.h\"\n"
+    "extern fn printf(format: [*]u8, ..) -> i32\n"
+    "\n"
+    "struct Slot {\n"
+    "    foe: h.Foe,\n"
+    "    raw: h.Raw,\n"
+    "    next: ?*Slot,\n"
+    "    kind: type,\n"
+    "    other: ?type,\n"
+    "}\n"
+    "\n"
+    "const SAVED := type.[Slot, h.Foe, h.Raw, *h.Window, int]\n"
+    "\n"
+    "fn text(s: string) {\n"
+    "    _ = printf(\"%.*s\", i32(s.len), s.ptr)\n"
+    "}\n"
+    "\n"
+    "fn show(t: type) {\n"
+    "    text(meta.type_name(t))\n"
+    "    _ = printf(\" %lld %lld\", sizeof(t), alignof(t))\n"
+    "    for f in meta.fields(t) {\n"
+    "        _ = printf(\" %s:\", f.name.ptr)\n"
+    "        text(meta.type_name(f.type))\n"
+    "        _ = printf(\"@%lld\", f.offset)\n"
+    "    }\n"
+    "    _ = printf(\"\\n\")\n"
+    "}\n"
+    "\n"
+    "fn wrong(how: int) -> int {\n"
+    "    t := SAVED[how]\n"
+    "    if how == 1 {\n"
+    "        return sizeof(meta.elem(t))\n"
+    "    }\n"
+    "    if how == 2 {\n"
+    "        return meta.fields(SAVED[how + 1]).len\n"
+    "    }\n"
+    "    if how == 3 {\n"
+    "        text(meta.type_name(meta.elem(t)))\n"
+    "        return sizeof(meta.elem(t))\n"
+    "    }\n"
+    "    return alignof(t)\n"
+    "}\n"
+    "\n"
+    "for t in SAVED[0..3] {\n"
+    "    show(t)\n"
+    "}\n"
+    "_ = printf(\"%lld\\n\", wrong(os.args.len))\n";
+
+#define INSPECTED \
+    "Slot 88 8 foe:Foe@0 raw:Raw@48 next:?*Slot@56 kind:type@64 other:?type@72\n" \
+    "Foe 48 8 hp:i32@0 speed:[2]f32@4 name:?cstring@16 window:?*Window@24 color:u32@32 act:?extern fn(?*Window, i32) -> i32@40\n" \
+    "Raw 4 4 whole:i32@0 part:f32@0\n"
+
+TEST_CASE(inspects_types)
+{
+    static const char *const RUNS[] = {
+        INSPECTED "%s:34: trap: this type has no element type, or the program keeps no record of it\n",
+        INSPECTED "%s:37: trap: this type has no fields, or the program keeps no record of it\n",
+        INSPECTED "Window%s:41: trap: this type has no size, or the program keeps no record of it\n",
+        INSPECTED "8\n",
+    };
+    static const char *const UNCHECKED[] = { INSPECTED "0\n", INSPECTED "0\n", INSPECTED "Window0\n", INSPECTED "8\n" };
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], checked[64], fast[64], want[1024];
+    snprintf(source, sizeof source, "%s/inspect.chibi", dir);
+    snprintf(checked, sizeof checked, "%s/checked", dir);
+    snprintf(fast, sizeof fast, "%s/fast", dir);
+    bool ok = write_file(dir, "inspect.h", INSPECTED_H) && write_file(dir, "inspect.chibi", INSPECTOR);
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", checked, NULL }, 0, "", "");
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", source, "-o", fast, NULL }, 0, "", "");
+
+    static char *const ARGS[] = { "x", "x", "x" };
+    for (u32 k = 0; ok && k < sizeof RUNS / sizeof RUNS[0]; k++) {
+        char *run_args[7] = { "chibi", "run", source }, *checked_args[5] = { checked }, *fast_args[5] = { fast };
+        memcpy(&run_args[3], ARGS, k * sizeof ARGS[0]);
+        memcpy(&checked_args[1], ARGS, k * sizeof ARGS[0]);
+        memcpy(&fast_args[1], ARGS, k * sizeof ARGS[0]);
+        int signal = strstr(RUNS[k], "trap") ? SIGABRT : 0;
+        snprintf(want, sizeof want, RUNS[k], source);
+        ok = finishes_as(run_args, true, want, 0, signal) && runs_to(checked_args, want, 0, signal) && runs_to(fast_args, UNCHECKED[k], 0, 0);
+    }
+
+    static const char *const files[] = { "inspect.h", "inspect.chibi", "checked", "fast" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(imports_c_bodies)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -6307,6 +6417,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(reports_errors);
     RUN_TEST_CASE(writes_c);
     RUN_TEST_CASE(imports_c_headers);
+    RUN_TEST_CASE(inspects_types);
     RUN_TEST_CASE(imports_c_bodies);
     RUN_TEST_CASE(passes_c_chars);
     RUN_TEST_CASE(passes_nil_to_c);

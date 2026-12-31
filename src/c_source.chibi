@@ -122,7 +122,10 @@ const c_source_runtime_texts: [NTRAPS]?[*]u8 = .[
     "unreachable code reached", "index out of bounds", "misaligned pointer", "unexpected nil",
     "assertion failed", "a list with memory got another allocator",
     "out of memory: an allocator returned nil", "the arena doesn't hold this mark",
-    "an allocator was used before it was set up",
+    "an allocator was used before it was set up", "the program keeps no record of this type",
+    "this type has no fields, or the program keeps no record of it",
+    "this type has no element type, or the program keeps no record of it",
+    "this type has no size, or the program keeps no record of it",
 ]
 
 fn write_c_prelude(out: *Writer) {
@@ -1042,7 +1045,7 @@ fn consume_pair(s: *Source, type: TypeId, a: u32, b: u32) -> u32 {
 
 fn consume_quoted(s: *Source, kind: IrKind, type: TypeId, a: u32, x: [*]u32) -> u32 {
     if kind == .meta {
-        return consume_words(s, x[0..meta_operands(NameId(a))])
+        return consume_words(s, meta_operands(x, NameId(a)))
     }
     if a in .{QUOTE_VALUE, QUOTE_PART} {
         return consume_pair(s, type, x[1], x[2])

@@ -55,6 +55,7 @@ extern const char STORED_FAILURES[];
 extern const char TAGGED_UNIONS[];
 extern const char NAMED_ARGUMENTS[];
 extern const char UNNAMED_STRUCTS[];
+extern const char RUN_TIME_TYPES[];
 extern const char ENUM_TABLES[];
 extern const char EXTREMES[];
 extern const char POINTER_DIFFERENCES[];

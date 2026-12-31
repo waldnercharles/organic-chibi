@@ -454,7 +454,11 @@ fn parse_postfix(p: *Parser) -> void {
 
     p.pos += 1
     p.brackets += 1
-    parse_type(p)
+    if node != .bitcast and p.tokens.kinds[p.pos] in .{.ident, .if, .switch} {
+        parse_binary(p, PREC_OR)
+    } else {
+        parse_type(p)
+    }
     if node == .bitcast {
         expect(p, .comma, "expected `,`")
         parse_binary(p, PREC_OR)

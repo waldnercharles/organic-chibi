@@ -1,6 +1,6 @@
 import "std/mem"
 
-const META_KIND_NAMES := string.["void", "bool", "int", "float", "uintptr", "error", "type", "pointer", "optional", "error_union", "slice", "array", "struct", "vector", "fn", "enum", "union", "many", "packed", "code"]
+const META_KIND_NAMES := string.["void", "bool", "int", "float", "uintptr", "error", "type", "pointer", "optional", "error_union", "slice", "array", "struct", "vector", "fn", "enum", "union", "many", "packed", "code", "growable", "soa"]
 const META_KIND_OF := u8.[0xFF, 0, 1, 2, 3, 4, 5, 6, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 0xFF, 18, 19]
 
 const NAME_BY_CALL := 0xFFFFFFFF
@@ -97,9 +97,27 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
     return false
 }
 
+fn has_fields(c: *Checker, t: TypeId) -> bool {
+    return c.types[t].kind in .{TYPE_STRUCT, TYPE_PACKED, TYPE_ENUM} and !is_hidden(c, t)
+}
+
+const COUNT_NAMES := NameId.[.len, .cap, .allocator]
+
+fn field_name(c: *Checker, t: TypeId, member: u32) -> string {
+    name := c.members[member].name
+    if is_soa(c, t) {
+        row := c.types[soa_row(c, t)].arg0
+        i := member - c.decls[c.types[t].arg0].members
+        n := c.decls[row].member_count
+        name = if i < n then c.members[c.decls[row].members + i].name else COUNT_NAMES[i - n]
+    }
+    text := names_get(c.names, name)
+    return text.text[0:text.len]
+}
+
 @noinline fn meta_fields(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     k := c.types[t].kind
-    if !(k in .{TYPE_STRUCT, TYPE_PACKED, TYPE_ENUM}) or is_hidden(c, t) {
+    if !has_fields(c, t) {
         report(c, file, token, .meta_no_fields, .arg2 = u32(t))
         return poison
     }
@@ -132,8 +150,8 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
     }
     for i in 0..n {
         m := c.members[d[list].members + i]
-        name := names_get(c.names, m.name)
-        s := text_constant(c, file, token, name.text, u64(name.len))
+        name := field_name(c, t, d[list].members + i)
+        s := text_constant(c, file, token, name.ptr, u64(name.len))
         if s.type == .none {
             return poison
         }
@@ -152,7 +170,13 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
     return Operand.{ .type = array, .ref = at }
 }
 
+const KIND_GROWABLE := 20
+const KIND_SOA := 21
+
 fn meta_kind_of(c: *Checker, t: TypeId) -> u8 {
+    if is_growable(c, t) or is_soa(c, t) {
+        return if is_soa(c, t) then KIND_SOA else KIND_GROWABLE
+    }
     return META_KIND_OF[if is_outcome(c, t) then TYPE_ERROR_UNION else if is_memory_optional(c, t) then TYPE_OPTIONAL else if is_untagged_union(c, t) or is_tagged_union(c, t) then TYPE_UNION else c.types[t].kind]
 }
 
@@ -178,12 +202,16 @@ fn meta_kind(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     return s
 }
 
-fn meta_operands(name: NameId) -> u32 {
-    return u32(!(name in .{.ident, .type}))
+fn is_question(name: NameId) -> bool {
+    return !(name in .{.ident, .type})
 }
 
-fn meta_words(name: NameId) -> u32 {
-    return meta_operands(name) + u32(name != .ident) + u32(name == .type)
+fn meta_operands(x: [*]u32, name: NameId) -> []u32 {
+    return if is_question(name) then x[1:x[0]] else x[0:0]
+}
+
+fn meta_words(x: [*]u32, name: NameId) -> u32 {
+    return if is_question(name) then x[0] + 2 else 2
 }
 
 fn type_naming(c: *Checker, file: u32, node: u32) -> u32 {
@@ -218,15 +246,24 @@ fn type_naming(c: *Checker, file: u32, node: u32) -> u32 {
     return name
 }
 
-fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
+fn elem_of(c: *Checker, type: TypeId) -> TypeId {
+    t := if is_soa(c, type) then c.types[type].soa else type
     if is_hidden(c, t) {
-        return Operand.{ .type = .type, .ref = u32(hidden_value(c, t)) }
+        return hidden_value(c, t)
     }
-    if !(c.types[t].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL, TYPE_SLICE, TYPE_ARRAY, TYPE_VECTOR}) {
+    if is_growable(c, t) {
+        return growable_elem(c, t)
+    }
+    return if c.types[t].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL, TYPE_SLICE, TYPE_ARRAY, TYPE_VECTOR} then TypeId(c.types[t].arg0) else .none
+}
+
+fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
+    elem := elem_of(c, t)
+    if elem == .none {
         report(c, file, token, .meta_no_elem, .arg2 = u32(t))
         return poison
     }
-    return Operand.{ .type = .type, .ref = c.types[t].arg0 }
+    return Operand.{ .type = .type, .ref = u32(elem) }
 }
 
 @noinline fn meta_ident_run_time(c: *Checker, file: u32, token: u32, first_arg: int, nargs: int) -> Operand {
@@ -268,16 +305,91 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     return if h != 0 then Operand.{ .type = .code, .ref = exact_int(&c.exacts, int(h)) } else poison
 }
 
-@noinline fn meta_run_time(c: *Checker, token: u32, name: NameId, a: Operand) -> Operand {
-    words: [2]u32 = .[operand_ir(c, a), token]
+fn ask(c: *Checker, token: u32, question: NameId, type: TypeId, words: []u32) -> u32 {
     c.quotes += 1
-    if name in .{.fields, .type_name} {
-        type := if name == .fields then slice_type(c, meta_type(c, 1)) else TypeId.string
-        at := emit_extra(c, .meta, type, u32(name), words[0..].ptr, 2)
-        return make_pair(c, type, at, check_emit(c, .second, .i64))
+    c.body.calls += 1
+    c.body.most_words = max(c.body.most_words, u32(words.len))
+
+    extra := &c.body.code.extra
+    at := u32(extra.len) - c.body.first_extra
+    extra.push(u32(words.len))
+    extra.push_all(words)
+    extra.push(token)
+    return check_emit(c, .meta, type, u32(question), at)
+}
+
+fn answer_type(c: *Checker, question: NameId) -> TypeId {
+    return switch question {
+        .fields => slice_type(c, meta_type(c, 1))
+        .kind => meta_type(c, 0)
+        .type_name => .string
+        .elem => .type_value
+        .find => optional_type(c, .type_value)
+        _ => .i64
     }
-    type := if name == .kind then meta_type(c, 0) else TypeId.type_value
-    return Operand.{ .type = type, .ref = REF_VALUE | emit_extra(c, .meta, type, u32(name), words[0..].ptr, 2) }
+}
+
+fn trait_asked(question: NameId) -> int {
+    return switch question {
+        .fields => TRAIT_FIELDS
+        .elem => TRAIT_ELEM
+        .own_size, .own_align => TRAIT_SIZE
+        _ => TRAIT_KNOWN
+    }
+}
+
+fn wrong_question(question: NameId) -> u32 {
+    return switch question {
+        .fields => TRAP_FIELDS
+        .elem => TRAP_ELEM
+        .own_size, .own_align => TRAP_SIZE
+        _ => TRAP_TYPE
+    }
+}
+
+@noinline fn ask_about(c: *Checker, token: u32, question: NameId, t_in: Operand) -> Operand {
+    t := t_in
+    if !c.release_fast {
+        slot := temp_slot(c, .type_value)
+        check_store_local(c, slot, t)
+        answers := ask(c, token, .own_answers, .bool, .[value_of(load_local(c, slot)), ir_const(c, .u32, u64(trait_asked(question)))])
+        emit(c, .assert, .a = answers, .b = wrong_question(question))
+        t = load_local(c, slot)
+    }
+
+    type := answer_type(c, question)
+    first := ask(c, token, question, type, .[operand_ir(c, t)])
+    return if is_pair_type(c, type) then make_pair(c, type, first, check_emit(c, .second, second_type(c, type))) else Operand.{ .type = type, .ref = REF_VALUE | first }
+}
+
+@noinline fn asked_type(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
+    from := if is_place(o) then place_type(c, o) else o.type
+    if from == .type_value and is_place(o) {
+        return check_convert(c, file, token, o, .type_value)
+    }
+    if from != .none and from == c.types[TypeId.type_value].optional {
+        report(c, file, token, .maybe_nil, u32(from))
+        return poison
+    }
+    if can_fail(c, o) {
+        refuse_failure(c, file, token, o)
+        return poison
+    }
+    return o
+}
+
+@noinline fn call_find(c: *Checker, file: u32, token: u32, id: Operand) -> Operand {
+    v := check_convert(c, file, token, id, .u64)
+    if v.type == .none {
+        return poison
+    }
+    type := answer_type(c, .find)
+    if !in_body(c) {
+        found := type_of_id(c, exact_bits(&c.exacts, value_of(v)))
+        return check_convert(c, file, token, if found != .none then .{ .type = .type, .ref = u32(found) } else .{ .type = .nil }, type)
+    }
+    first := ask(c, token, .find, type, .[operand_ir(c, v)])
+    return make_pair(c, type, first, check_emit(c, .second, .bool))
 }
 
 @noinline fn call_meta(c: *Checker, file: u32, node: u32, token: u32, name: NameId, first_arg: int, nargs: int) -> Operand {
@@ -290,11 +402,12 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     }
     a := c.stack[first_arg].operand
     a_token := c.stack[first_arg].token
-    if is_place(a) and place_type(c, a) == .type_value {
-        a = check_convert(c, file, a_token, a, .type_value)
+    if name == .find {
+        return call_find(c, file, a_token, a)
     }
+    a = asked_type(c, file, a_token, a)
     if a.type == .type_value and !is_constant(a) {
-        return meta_run_time(c, a_token, name, a)
+        return ask_about(c, a_token, name, a)
     }
     t := type_operand(c, file, a_token, a)
     if t == .none {

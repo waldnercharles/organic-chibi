@@ -1,0 +1,298 @@
+import "std/mem"
+
+const RECORDS_PATH := "<records>"
+const RECORDS_PREFIX := "meta."
+
+const TRAIT_KNOWN := 1
+const TRAIT_FIELDS := 2
+const TRAIT_ELEM := 4
+const TRAIT_SIZE := 8
+
+const RECORDS_SOURCE := string.[
+    "struct Record {",
+    "    type: type,",
+    "    elem: type,",
+    "    fields: []meta.Field,",
+    "    name: string,",
+    "    size: i64,",
+    "    align: i64,",
+    "    kind: meta.Kind,",
+    "    traits: u8,",
+    "}",
+    "",
+    "const RECORDS := Record.[ .{ .type = void, .elem = void } ]",
+    "const SLOTS := u32.[ 0 ]",
+    "",
+    "const RECORD := RECORDS[0..].ptr",
+    "const SLOT := SLOTS[0..].ptr",
+    "",
+    "fn record_at(id: u64) -> u32 {",
+    "    i := id & u64(SLOTS.len - 1)",
+    "    while SLOT[i] != 0 and bitcast(u64, RECORD[SLOT[i]].type) != id {",
+    "        i = i + 1 & u64(SLOTS.len - 1)",
+    "    }",
+    "    return SLOT[i]",
+    "}",
+    "",
+    "fn answers(t: type, trait: u32) -> bool {",
+    "    return u32(RECORD[record_at(bitcast(u64, t))].traits) & trait != 0",
+    "}",
+    "",
+    "fn fields(t: type) -> []meta.Field {",
+    "    return RECORD[record_at(bitcast(u64, t))].fields",
+    "}",
+    "",
+    "fn kind(t: type) -> meta.Kind {",
+    "    return RECORD[record_at(bitcast(u64, t))].kind",
+    "}",
+    "",
+    "fn type_name(t: type) -> string {",
+    "    return RECORD[record_at(bitcast(u64, t))].name",
+    "}",
+    "",
+    "fn elem(t: type) -> type {",
+    "    return RECORD[record_at(bitcast(u64, t))].elem",
+    "}",
+    "",
+    "fn size(t: type) -> i64 {",
+    "    return RECORD[record_at(bitcast(u64, t))].size",
+    "}",
+    "",
+    "fn align(t: type) -> i64 {",
+    "    return RECORD[record_at(bitcast(u64, t))].align",
+    "}",
+    "",
+    "fn find(id: u64) -> ?type {",
+    "    k := record_at(id)",
+    "    return if k != 0 then RECORD[k].type else nil",
+    "}",
+]
+
+struct Lookup {
+    question: NameId,
+    name: string,
+}
+
+const LOOKUPS := Lookup.[
+    .{ .own_answers, "answers" },
+    .{ .fields, "fields" },
+    .{ .kind, "kind" },
+    .{ .type_name, "type_name" },
+    .{ .elem, "elem" },
+    .{ .own_size, "size" },
+    .{ .own_align, "align" },
+    .{ .find, "find" },
+]
+
+struct TypeRecord {
+    type: u64,
+    elem: u64,
+    fields: u64,
+    field_count: u64,
+    name: u64,
+    name_len: u64,
+    size: u64,
+    align: u64,
+    kind: u8,
+    traits: u8,
+}
+
+struct KeptTypes {
+    c: *Checker,
+    file: u32,
+    token: u32,
+    types: [..]TypeId,
+    kept: [..]bool,
+}
+
+fn own_decl(c: *Checker, prefix: string, name: string) -> u32 {
+    decl := c.named[prefixed_name(c, prefix, meta_name(c, name))].decl
+    assert(decl != 0)
+    return decl
+}
+
+fn keep_id(k: *KeptTypes, id: u64) {
+    c := k.c
+    type := if id >> 62 == 1 then type_of_id(c, id) else .none
+    if type == .none {
+        return
+    }
+    if int(u32(type)) >= k.kept.len {
+        k.kept.resize(c.types.len)
+    }
+    if !k.kept[type] {
+        k.kept[type] = true
+        k.types.push(type)
+    }
+}
+
+fn keep_words(k: *KeptTypes, image: [*]u8, from: u32, to: u32) {
+    at := (from + 7) & ~u32(7)
+    while at + 8 <= to {
+        keep_id(k, mem.unaligned_load(u64, image + at))
+        at += 8
+    }
+}
+
+fn keep_held(k: *KeptTypes, r: *Reach) {
+    ir := &k.c.ir
+    for &fn_, f in ir.funcs {
+        if !r.funcs[f] {
+            continue
+        }
+        for x in ir.code.consts[fn_.first_const:fn_.nconsts] {
+            if x.type == .type_value {
+                keep_id(k, x.bits)
+            }
+        }
+    }
+    for from, o in ir.objects {
+        if r.objects[o] {
+            keep_words(k, ir.data.ptr, from, object_end(ir, u32(o)))
+        }
+    }
+    keep_words(k, ir.globals.ptr, 0, u32(ir.globals.len))
+}
+
+fn fields_of(k: *KeptTypes, type: TypeId) -> Operand {
+    return if has_fields(k.c, type) then meta_fields(k.c, k.file, k.token, type) else poison
+}
+
+fn keep_parts(k: *KeptTypes) {
+    c := k.c
+    i := 0
+    while i < k.types.len {
+        type := k.types[i]
+        elem := elem_of(c, type)
+        if elem != .none {
+            keep_id(k, type_id(c, k.file, k.token, elem))
+        }
+        fields := fields_of(k, type)
+        if fields.type != .none {
+            keep_words(k, c.ir.data.ptr, fields.ref, fields.ref + u32(check_type_size(c, fields.type)))
+        }
+        i += 1
+    }
+}
+
+fn type_record(k: *KeptTypes, type: TypeId) -> TypeRecord {
+    c := k.c
+    elem := elem_of(c, type)
+    fields := fields_of(k, type)
+    count := if fields.type != .none then c.types[fields.type].arg1 else 0
+    name := meta_type_name(c, k.file, k.token, type)
+    if name.type == .none {
+        return .{}
+    }
+
+    text := c.strings[name.ref]
+    sized := has_size(c, type)
+    traits := TRAIT_KNOWN
+    traits |= if fields.type != .none then TRAIT_FIELDS else 0
+    traits |= if elem != .none then TRAIT_ELEM else 0
+    traits |= if sized then TRAIT_SIZE else 0
+    return .{
+        .type = known_type_id(c, type),
+        .elem = if elem != .none then known_type_id(c, elem) else 0,
+        .fields = if count != 0 then u64(fields.ref) else 0,
+        .field_count = count,
+        .name = u64(text.offset),
+        .name_len = u64(text.length),
+        .size = if sized then size_or_align(c, type, .size = true) else 0,
+        .align = if sized then size_or_align(c, type, .size = false) else 0,
+        .kind = meta_kind_of(c, type),
+        .traits = u8(traits),
+    }
+}
+
+fn set_table(c: *Checker, name: string, type: TypeId, at: u32) {
+    d := &c.decls[own_decl(c, RECORDS_PREFIX, name)]
+    d.type = type
+    d.value = at
+    d.phase = PHASE_CHECKED
+}
+
+fn write_records(k: *KeptTypes) {
+    c := k.c
+    record := own_decl(c, RECORDS_PREFIX, "Record")
+    need(c, record, k.file, k.token)
+    size := u32(check_type_size(c, c.decls[record].type))
+    assert(size == u32(sizeof(TypeRecord)))
+    array := intern_type(c, TYPE_ARRAY, u32(c.decls[record].type), u64(k.types.len) + 1)
+    at := reserve_data(c, k.file, k.token, array)
+    if at == NO_SLOT {
+        return
+    }
+
+    for type, i in k.types {
+        r := type_record(k, type)
+        to := at + size * (u32(i) + 1)
+        (c.ir.data.ptr + to)[0:size] = bitcast([*]u8, &r)[0:size]
+        if r.field_count != 0 {
+            add_reloc(&c.ir.data_relocs, to + 16)
+        }
+        add_reloc(&c.ir.data_relocs, to + 32)
+    }
+    set_table(c, "RECORDS", array, at)
+}
+
+fn write_slots(k: *KeptTypes) {
+    c := k.c
+    count: u64 = 2
+    while count < 2 * u64(k.types.len) {
+        count *= 2
+    }
+    array := intern_type(c, TYPE_ARRAY, u32(TypeId.u32), count)
+    at := reserve_data(c, k.file, k.token, array)
+    if at == NO_SLOT {
+        return
+    }
+
+    slots := bitcast([*]u32, c.ir.data.ptr + at)
+    for type, i in k.types {
+        s := c.type_ids[type] & (count - 1)
+        while slots[s] != 0 {
+            s = s + 1 & (count - 1)
+        }
+        slots[s] = u32(i) + 1
+    }
+    set_table(c, "SLOTS", array, at)
+}
+
+fn call_lookups(k: *KeptTypes) {
+    c := k.c
+    decls: [LOOKUPS.len]u32 = undefined
+    for lookup, i in LOOKUPS {
+        decls[i] = own_decl(c, RECORDS_PREFIX, lookup.name)
+        need(c, decls[i], k.file, k.token)
+    }
+    check_copies(c)
+    c.body = Body.{}
+    flush_deferred(c)
+
+    for &op in c.ir.code.ops {
+        if op.kind != .meta or !is_question(NameId(op.a)) {
+            continue
+        }
+        i := 0
+        while u32(LOOKUPS[i].question) != op.a {
+            i += 1
+        }
+        op.kind = .call
+        op.a = decls[i]
+    }
+}
+
+fn answer_questions(c: *Checker, r: *Reach, file: u32, token: u32) {
+    k := KeptTypes.{ .c = c, .file = file, .token = token }
+    _ = declare_own_file(c, RECORDS_PATH, RECORDS_PREFIX, RECORDS_SOURCE[0..])
+    keep_held(&k, r)
+    keep_parts(&k)
+    write_records(&k)
+    write_slots(&k)
+    if c.diags.len == 0 {
+        call_lookups(&k)
+    }
+    k.types.free()
+    k.kept.free()
+}

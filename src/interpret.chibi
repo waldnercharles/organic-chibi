@@ -2106,23 +2106,35 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     if name == .type {
         return eval_type_expr(e, f, m, frame, x, out)
     }
-    bits := eval_operand(f, vals, x[0])
+    bits := eval_operand(f, vals, x[1])
+    if name in .{.own_answers, .find} {
+        found := name == .own_answers or type_of_id(c, bits) != .none
+        out.* = if name == .own_answers or !found then u64(found) else bits
+        e.second = u64(found)
+        return 0
+    }
     if !holds_type(c, bits) {
         return EVAL_TYPE
     }
 
     t := type_of_id(c, bits)
     file := c.decls[f.decl].file
+    token := x[1 + x[0]]
     if name == .kind {
         out.* = u64(meta_kind_of(c, t))
         return 0
     }
-    r := if name == .elem then meta_elem(c, file, x[1], t) else if name == .fields then meta_fields(c, file, x[1], t) else meta_type_name(c, file, x[1], t)
+    if name in .{.own_size, .own_align} {
+        n := layout_value(c, file, token, t, name == .own_size)
+        out.* = if n.type != .none then exact_bits(&c.exacts, value_of(n)) else 0
+        return if n.type != .none then 0 else EVAL_REPORTED
+    }
+    r := if name == .elem then meta_elem(c, file, token, t) else if name == .fields then meta_fields(c, file, token, t) else meta_type_name(c, file, token, t)
     if r.type == .none {
         return EVAL_REPORTED
     }
     if name == .elem {
-        out.* = type_id(c, file, x[1], TypeId(r.ref))
+        out.* = type_id(c, file, token, TypeId(r.ref))
         return 0
     }
     if !eval_sync_data(e) {

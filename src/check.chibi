@@ -5466,6 +5466,16 @@ fn refuses_slice(c: *Checker, file: u32, token: u32, array: TypeId) -> bool {
     return Operand.{ .type = .bool, .ref = REF_VALUE | check_emit(c, .eq, .bool, ir_const(c, .bool, 1), ir_const(c, .bool, 0)) }
 }
 
+@noinline fn convert_type(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
+    if to != .type_value and !is_optional(c, to) and !is_outcome(c, to) and c.types[to].kind != TYPE_ERROR_UNION {
+        report(c, file, token, .not_value)
+        return poison
+    }
+
+    v := Operand.{ .type = .type_value, .ref = exact_int(&c.exacts, int(type_id(c, file, token, TypeId(o.ref)))) }
+    return check_convert(c, file, token, v, to)
+}
+
 fn check_convert(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     if o.type == .none or to == .none {
         note_poison(c, file, token)
@@ -5478,8 +5488,8 @@ fn check_convert(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> 
         return slice_of_place(c, file, token, o, to)
     }
     if !is_value_type(o.type) {
-        if o.type == .type and to == .type_value {
-            return Operand.{ .type = .type_value, .ref = exact_int(&c.exacts, int(type_id(c, file, token, TypeId(o.ref)))) }
+        if o.type == .type {
+            return convert_type(c, file, token, o, to)
         }
         if is_place(o) {
             from := place_type(c, o)
@@ -7026,8 +7036,11 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
     if a.type == .type and b.type == .type {
         return Operand.{ .type = .bool, .ref = if (a.ref == b.ref) == (kind == .eq) then EXACT_ONE else EXACT_ZERO }
     }
-    x := check_convert(c, file, token, a, .type_value)
-    y := check_convert(c, file, token, b, .type_value)
+    x := if a.type == .type then check_convert(c, file, token, a, .type_value) else a
+    y := if b.type == .type then check_convert(c, file, token, b, .type_value) else b
+    if x.type != .type_value or y.type != .type_value {
+        return check_binary(c, file, token, kind, x, y)
+    }
     if is_constant(x) and is_constant(y) {
         return Operand.{ .type = .bool, .ref = if (exact_bits(&c.exacts, value_of(x)) == exact_bits(&c.exacts, value_of(y))) == (kind == .eq) then EXACT_ONE else EXACT_ZERO }
     }
@@ -7145,7 +7158,7 @@ fn is_unopened(c: *Checker, o: Operand) -> bool {
         if kind == .bit_or and ops[0].type == .type and ops[1].type == .type {
             return join_set_types(c, file, token, TypeId(ops[0].ref), TypeId(ops[1].ref))
         }
-        if kind in .{.eq, .ne} and ops[0].type in .{.type, .type_value} and ops[1].type in .{.type, .type_value} {
+        if kind in .{.eq, .ne} and (ops[0].type == .type or ops[1].type == .type) {
             return compare_types(c, file, token, kind, ops[0], ops[1])
         }
         refuse_non_value(c, file, token, a)
@@ -8069,7 +8082,7 @@ fn has_zero(c: *Checker, type_in: TypeId) -> bool {
         type = TypeId(c.types[type].arg0)
     }
     return switch c.types[type].kind {
-        TYPE_POINTER, TYPE_MANY, TYPE_FN, TYPE_ERROR => false
+        TYPE_POINTER, TYPE_MANY, TYPE_FN, TYPE_ERROR, TYPE_TYPE => false
         TYPE_ENUM => c.decls[c.types[type].arg0].phase < PHASE_RESOLVED or c.decls[c.types[type].arg0].flags.open or enum_has(c, type, order_key(c, type))
         TYPE_STRUCT, TYPE_PACKED => !c.decls[c.types[type].arg0].flags.no_zero
         _ => true
@@ -12703,22 +12716,43 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: TypeId) -> TypeId {
     return place
 }
 
-@noinline fn layout_value(c: *Checker, file: u32, token: u32, type: TypeId, size: bool) -> Operand {
+fn has_size(c: *Checker, type: TypeId) -> bool {
+    return type == .void or has_layout(c, type)
+}
+
+fn size_or_align(c: *Checker, type: TypeId, size: bool) -> u64 {
+    if type == .void {
+        return u64(!size)
+    }
+    return if size then check_type_size(c, type) else u64(check_type_align(c, type))
+}
+
+fn layout_value(c: *Checker, file: u32, token: u32, type: TypeId, size: bool) -> Operand {
     if type == .none {
         return poison
     }
     claim_contained(c, type, file, token)
-    if !has_layout(c, type) {
+    if !has_size(c, type) {
         refuse_type(c, file, token, type)
         return poison
     }
 
-    n := if size then check_type_size(c, type) else u64(check_type_align(c, type))
+    n := size_or_align(c, type, size)
     if n > 0x7FFFFFFFFFFFFFFF {
         report(c, file, token, .size_too_large, u32(type))
         return poison
     }
     return Operand.{ .type = .untyped_int, .ref = exact_int(&c.exacts, bitcast(int, n)) }
+}
+
+@noinline fn check_layout(c: *Checker, file: u32, token: u32, kind: NodeKind) {
+    item := c.stack.pop()
+    t := asked_type(c, file, item.token, item.operand)
+    if t.type == .type_value and !is_constant(t) {
+        push_operand(c, token, ask_about(c, item.token, if kind == .sizeof then .own_size else .own_align, t))
+        return
+    }
+    push_operand(c, token, layout_value(c, file, item.token, type_operand(c, file, item.token, t), kind == .sizeof))
 }
 
 @noinline fn call_assert(c: *Checker, file: u32, token: u32, first_arg: int, nargs: int) -> Operand {
@@ -13210,7 +13244,7 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
         .parse => {
             return call_parse(c, file, token, first_arg, nargs)
         }
-        .fields, .kind, .type_name, .elem, .ident => {
+        .fields, .kind, .type_name, .elem, .find, .ident => {
             return call_meta(c, file, node, token, name, first_arg, nargs)
         }
         _ => {}
@@ -16160,9 +16194,14 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
     }
     if check_is_flag_optional(c, type) {
         inner := TypeId(c.types[type].arg0)
+        if from[check_type_size(c, inner)] == 0 {
+            return Operand.{ .type = type, .ref = EXACT_ZERO }
+        }
         v := data_constant(c, file, token, inner, at)
-        known := if from[check_type_size(c, inner)] != 0 then u32(REF_NONNIL) else 0
-        return if v.type != .none then Operand.{ .type = type, .ref = v.ref | known } else poison
+        if v.type == .type {
+            v = check_convert(c, file, token, v, .type_value)
+        }
+        return if v.type != .none then Operand.{ .type = type, .ref = v.ref | REF_NONNIL } else poison
     }
     if type == .type_value {
         return type_constant(c, file, token, mem.unaligned_load(u64, from))
@@ -16812,7 +16851,7 @@ fn can_zero(c: *Checker, file: u32, token: u32, type_in: TypeId) -> bool {
             report(c, file, token, .never_nil, .arg2 = u32(type))
             return false
         }
-        TYPE_ERROR => {
+        TYPE_ERROR, TYPE_TYPE => {
             report(c, file, token, .no_zero, .arg2 = u32(type))
             return false
         }
@@ -18535,8 +18574,8 @@ fn exit_to_peers(c: *Checker, file: u32, token: u32, peers: *Peers, kind: IrKind
     if is_place(v) and is_slice(c, place_type(c, v)) {
         v = read_slice(c, v)
     }
-    if v.type == .untyped_string {
-        v = check_convert(c, file, token, v, .string)
+    if v.type in .{.untyped_string, .type} {
+        v = check_convert(c, file, token, v, if v.type == .type then .type_value else .string)
     }
     if is_place(v) and is_aggregate(c, place_type(c, v)) {
         vector := if kind != .ret then lane_vector(c, place_type(c, v)) else .none
@@ -18986,7 +19025,8 @@ fn copy_marks(c: *Checker, d: *Defer, shift: u32) {
             }
             .meta => {
                 if NameId(a) != .ident {
-                    b = copy_list(c, d, shift, b, meta_words(NameId(a)), 0, meta_operands(NameId(a)))
+                    x := code.extra.ptr + c.body.first_extra + b
+                    b = copy_list(c, d, shift, b, meta_words(x, NameId(a)), 1, 1 + u32(meta_operands(x, NameId(a)).len))
                 }
             }
             _ => {
@@ -24284,9 +24324,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     check_call(c, file, i)
                 }
                 .sizeof, .alignof => {
-                    type_token := c.stack[c.stack.len - 1].token
-                    t := type_operand(c, file, type_token, pop(c))
-                    push_operand(c, token, layout_value(c, file, type_token, t, kind == .sizeof))
+                    check_layout(c, file, token, kind)
                 }
                 .bitcast => {
                     value_token := c.stack[c.stack.len - 1].token
@@ -28200,7 +28238,7 @@ export fn check_as_written(c: *Checker) {
         enter_threads(c)
     }
     if c.quotes != 0 {
-        reject_run_time_code(c)
+        settle_quotes(c)
     }
     if c.set_vars.len != 0 {
         solve_sets(c)
@@ -29481,9 +29519,9 @@ fn print_function(out: *Writer, c: *Checker, fn_: *IrFunc) {
                 write_byte(out, ' ')
                 print_name(out, c, NameId(a))
                 x := code.extra.ptr + fn_.first_extra + b
-                for k in 0..meta_operands(NameId(a)) {
+                for operand in meta_operands(x, NameId(a)) {
                     write_byte(out, ' ')
-                    print_operand(out, c, fn_, x[k])
+                    print_operand(out, c, fn_, operand)
                 }
             }
             .switch => {

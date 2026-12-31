@@ -1,27 +1,27 @@
-IDENT      @ 1:1 "Example" id=309
+IDENT      @ 1:1 "Example" id=313
 ::         @ 1:9 "::"
-IDENT      @ 1:12 "library" id=310
+IDENT      @ 1:12 "library" id=314
 {          @ 1:20 "{"
-IDENT      @ 2:5 "Run" id=311
+IDENT      @ 2:5 "Run" id=315
 ::         @ 2:9 "::"
 (          @ 2:12 "("
 )          @ 2:13 ")"
 {          @ 2:15 "{"
-IDENT      @ 3:9 "score" id=312
+IDENT      @ 3:9 "score" id=316
 :=         @ 3:15 ":="
 INT        @ 3:18 "0"
-IDENT      @ 4:9 "speed" id=313
+IDENT      @ 4:9 "speed" id=317
 :=         @ 4:15 ":="
 FLOAT      @ 4:18 "120.0"
-IDENT      @ 5:9 "title" id=314
+IDENT      @ 5:9 "title" id=318
 :=         @ 5:15 ":="
 STRING     @ 5:18 ""My Game""
-IDENT      @ 7:9 "lives" id=315
+IDENT      @ 7:9 "lives" id=319
 :          @ 7:14 ":"
 IDENT      @ 7:16 "int" id=36
 =          @ 7:20 "="
 INT        @ 7:22 "3"
-IDENT      @ 8:9 "initial" id=316
+IDENT      @ 8:9 "initial" id=320
 :=         @ 8:17 ":="
 CHAR       @ 8:20 "'G'"
 }          @ 9:5 "}"

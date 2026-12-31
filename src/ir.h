@@ -32,6 +32,10 @@ typedef enum
     TRAP_MEMORY,
     TRAP_MARK,
     TRAP_UNSET,
+    TRAP_TYPE,
+    TRAP_FIELDS,
+    TRAP_ELEM,
+    TRAP_SIZE,
     NTRAPS,
 } TrapKind;
 

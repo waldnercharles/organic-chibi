@@ -963,8 +963,8 @@ fn jit_is_pair(e: *Emit, type: TypeId) -> bool {
 }
 
 @noinline fn meta_op(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
-    if meta_operands(NameId(a)) != 0 {
-        release(e, (e.ir.extra.ptr + e.fn.first_extra + b)[0])
+    for operand in meta_operands(e.ir.extra.ptr + e.fn.first_extra + b, NameId(a)) {
+        release(e, operand)
     }
     jump_later(&e.as, &e.traps[TRAP_UNREACHABLE])
     if jit_is_pair(e, type) {
