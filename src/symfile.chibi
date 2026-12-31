@@ -387,7 +387,7 @@ fn var_placed(c: *Checker, type: TypeId, homes: [*]u32, pair: bool) -> bool {
     if !pair {
         return homes[0] & HOME_KIND != 0
     }
-    return c.types[type].kind == TYPE_SLICE and (homes[0] | homes[1]) & HOME_KIND
+    return (c.types[type].kind == TYPE_SLICE or check_is_flag_optional(c, type)) and (homes[0] | homes[1]) & HOME_KIND
 }
 
 fn put_piece(b: *Bytes, size: u64) {
@@ -428,17 +428,24 @@ fn put_parts(b: *Bytes, c: *Checker, slots: [*]IrSlot, homes: [*]u32, k: u32, sp
     b.at[at + 1] = u8(written >> 7)
 }
 
-fn put_var_home(b: *Bytes, homes: [*]u32, pair: bool, sp: u32) {
+fn put_var_home(b: *Bytes, c: *Checker, type: TypeId, homes: [*]u32, pair: bool, sp: u32) {
     at := u32(b.count)
     b.count += 1
     if !pair {
         put_home(b, homes[0], sp)
     } else {
+        optional := c.types[type].kind == TYPE_OPTIONAL
+        whole := check_type_size(c, type)
+        first := if optional then check_type_size(c, TypeId(c.types[type].arg0)) else 8
+        sizes := u64.[first, if optional then sizeof(bool) else 8]
         for k in u32(0)..2 {
             if homes[k] & HOME_KIND {
                 put_home(b, homes[k], sp)
             }
-            put_piece(b, 8)
+            put_piece(b, sizes[k])
+        }
+        if sizes[0] + sizes[1] != whole {
+            put_piece(b, whole - sizes[0] - sizes[1])
         }
     }
     b.at[at] = u8((b.count - u64(at) - 1) & 255)
@@ -464,7 +471,7 @@ fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slots: [*]IrSlo
     if homes[k] & HOME_KIND == HOME_PARTS {
         put_parts(b, c, slots, homes, k, sp)
     } else if placed {
-        put_var_home(b, homes + k, pair, sp)
+        put_var_home(b, c, slots[k].type, homes + k, pair, sp)
     }
 }
 
@@ -501,7 +508,21 @@ fn write_typedef(b: *Bytes, c: *Checker, d: *TypeDies, type: TypeId) {
     name := base_name(c, type)
     bytes_u8(b, ABBREV_TYPEDEF)
     bytes_text(b, name, strlen(name))
-    put_type_ref(b, d, BASE_KEY | u32(type))
+    put_type_ref(b, d, BASE_KEY | u32(if c.types[type].kind == TYPE_ERROR then TypeId.error else type))
+}
+
+fn write_errors(b: *Bytes, c: *Checker, d: *TypeDies) {
+    bytes_u8(b, ABBREV_ENUM)
+    bytes_text(b, "error", 5)
+    put_type_ref(b, d, u32(TypeId.u16))
+    bytes_u8(b, u32(sizeof(error)))
+    for code in 1..c.error_names.len {
+        name := names_get(c.names, c.error_names[code])
+        bytes_u8(b, ABBREV_UNSIGNED_ENUMERATOR)
+        bytes_text(b, name.text, u64(name.len))
+        bytes_uleb(b, u64(code))
+    }
+    bytes_u8(b, 0)
 }
 
 fn write_named_base(b: *Bytes, c: *Checker, type: TypeId) {
@@ -542,6 +563,19 @@ fn write_member(b: *Bytes, d: *TypeDies, name: Name, type: u32, offset: u64) {
     bytes_uleb(b, offset)
 }
 
+fn part_name(text: string) -> Name {
+    return Name.{ .text = text.ptr, .len = u32(text.len), .slot = 0 }
+}
+
+fn write_optional(b: *Bytes, c: *Checker, d: *TypeDies, type: TypeId) {
+    value := TypeId(c.types[type].arg0)
+    bytes_u8(b, ABBREV_ANONYMOUS_STRUCT)
+    bytes_uleb(b, check_type_size(c, type))
+    write_member(b, d, part_name("value"), u32(value), 0)
+    write_member(b, d, part_name("present"), u32(TypeId.bool), check_type_size(c, value))
+    bytes_u8(b, 0)
+}
+
 fn write_slice(b: *Bytes, d: *TypeDies, type: TypeId, elem: u32) {
     if type == .string {
         bytes_u8(b, ABBREV_STRUCT)
@@ -551,8 +585,8 @@ fn write_slice(b: *Bytes, d: *TypeDies, type: TypeId, elem: u32) {
     }
     bytes_uleb(b, 16)
     to := if type == .string then TEXT_BYTE else elem
-    write_member(b, d, Name.{ .text = "ptr", .len = 3, .slot = 0 }, POINTER_KEY | to, 0)
-    write_member(b, d, Name.{ .text = "len", .len = 3, .slot = 0 }, u32(TypeId.i64), 8)
+    write_member(b, d, part_name("ptr"), POINTER_KEY | to, 0)
+    write_member(b, d, part_name("len"), u32(TypeId.i64), 8)
     bytes_u8(b, 0)
 }
 
@@ -574,11 +608,16 @@ fn member_names(c: *Checker, decl: u32) -> u64 {
     return bytes
 }
 
+fn hidden_name(c: *Checker, decl: u32, k: u32) -> Name {
+    last := if is_outcome(c, c.decls[decl].type) then "error" else "present"
+    return part_name(if k + 1 == c.decls[decl].member_count then last else "value")
+}
+
 fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
     first := c.decls[decl].members
     n := c.decls[decl].member_count
     flags := c.decls[decl].flags
-    tuple := flags.tuple or flags.optional
+    tuple := flags.tuple or flags.hidden
 
     if tuple or flags.soa or flags.growable or c.decls[decl].name == .none {
         bytes_u8(b, ABBREV_ANONYMOUS_STRUCT)
@@ -598,7 +637,9 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
         }
         digits: [12]u8 = undefined
         field := names_get(c.names, m.name)
-        if tuple or m.name == .none {
+        if flags.hidden {
+            field = hidden_name(c, decl, i)
+        } else if tuple or m.name == .none {
             field = Name.{
                 .text = digits[0..].ptr,
                 .len = bitcast(u32, snprintf(digits[0..].ptr, sizeof([12]u8), "%u", i)),
@@ -668,9 +709,12 @@ fn type_bytes(c: *Checker) -> u64 {
         bytes += 3 * BYTES_PER_TYPE
         if kind in .{TYPE_STRUCT, TYPE_ENUM, TYPE_PACKED} {
             bytes += member_names(c, t[type].arg0)
-        } else if kind == TYPE_SLICE {
+        } else if kind in .{TYPE_SLICE, TYPE_OPTIONAL} {
             bytes += 2 * BYTES_PER_MEMBER
         }
+    }
+    for name in c.error_names {
+        bytes += u64(names_get(c.names, name).len + BYTES_PER_MEMBER)
     }
     return bytes
 }
@@ -692,7 +736,11 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
         return
     }
     if key & BASE_KEY {
-        write_named_base(b, c, type)
+        if type == .error {
+            write_errors(b, c, d)
+        } else {
+            write_named_base(b, c, type)
+        }
         return
     }
 
@@ -731,6 +779,10 @@ fn write_type(b: *Bytes, c: *Checker, d: *TypeDies, key: u32, unit: u64) {
             inner := t[arg0].kind
             if inner in .{TYPE_POINTER, TYPE_MANY, TYPE_FN} {
                 write_pointer(b, d, if inner == TYPE_FN then u32(TypeId.void) else t[arg0].arg0)
+                return
+            }
+            if check_is_flag_optional(c, type) {
+                write_optional(b, c, d, type)
                 return
             }
         }

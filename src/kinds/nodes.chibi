@@ -9,6 +9,7 @@ const PREC_BIT_AND := 7
 const PREC_SHIFT := 8
 const PREC_ADD := 9
 const PREC_MUL := 10
+const PREC_UNION := 11
 
 const DECL_NONE := 0
 const DECL_CONST := 1

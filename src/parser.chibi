@@ -746,6 +746,19 @@ fn parse_in_right(p: *Parser) {
     parser_emit(p, if kind == .range then NodeKind.range else NodeKind.range_inclusive, at)
 }
 
+@noinline fn parse_union_value(p: *Parser, bang: i32) -> bool {
+    if p.brackets == 0 and lexer_token_starts_line(p.tokens, bang) {
+        p.pos = bang
+        return false
+    }
+    if !expect_value_type(p, bang) {
+        return false
+    }
+    parse_failable(p, bang)
+    parser_emit(p, .error_union, bang)
+    return true
+}
+
 fn parse_binary(p: *Parser, min_prec: i32) -> void {
     if min_prec == PREC_OR and p.tokens.kinds[p.pos] == .if {
         parse_value_if(p)
@@ -774,6 +787,12 @@ fn parse_binary(p: *Parser, min_prec: i32) -> void {
         at := p.pos
         p.pos += 1
         if op.marker != .none {
+            if op.node == .error_union {
+                if !parse_union_value(p, at) {
+                    return
+                }
+                continue
+            }
             parser_emit(p, op.marker, at)
             if op.node == .catch and parse_catch_handler(p, at) {
                 continue
@@ -1047,6 +1066,19 @@ fn parse_type_args(p: *Parser) {
     parser_emit(p, .soa_type, at)
 }
 
+fn parse_union_type(p: *Parser, at: i32) {
+    if p.tokens.kinds[p.pos] != .not or !descend(p) {
+        return
+    }
+    bang := p.pos
+    p.pos += 1
+    if expect_value_type(p, bang) {
+        parse_failable(p, at)
+        parser_emit(p, .error_union, bang)
+    }
+    p.depth -= 1
+}
+
 fn parse_composite_type(p: *Parser) -> void {
     at := p.pos
     kind := p.tokens.kinds[at]
@@ -1061,25 +1093,14 @@ fn parse_composite_type(p: *Parser) -> void {
             parser_emit(p, .field, p.pos + 1)
             p.pos += 2
         }
-        if p.tokens.kinds[p.pos] == .lparen {
+        if p.tokens.kinds[p.pos] == .lparen and (p.brackets != 0 or !starts_line(p)) {
             if p.operand_types != p.brackets + 1 {
                 parse_type_args(p)
-            } else if p.brackets != 0 or !starts_line(p) {
+            } else {
                 parser_emit(p, .called_type, p.pos - 1)
             }
         }
-        if p.tokens.kinds[p.pos] == .not {
-            if !descend(p) {
-                return
-            }
-            bang := p.pos
-            p.pos += 1
-            if expect_value_type(p, bang) {
-                parse_failable(p, at)
-                parser_emit(p, .error_union, bang)
-            }
-            p.depth -= 1
-        }
+        parse_union_type(p, at)
         return
     }
 
@@ -1094,6 +1115,7 @@ fn parse_composite_type(p: *Parser) -> void {
         parse_operand(p)
         parser_emit(p, .comptime, at)
         p.depth -= 1
+        parse_union_type(p, at)
         return
     }
 

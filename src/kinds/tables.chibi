@@ -184,6 +184,7 @@ fn binary_op_table() -> [TokenKind]BinaryOp {
             }
         }
     }
+    ops[.not] = .{ .prec = PREC_UNION, .node = .error_union, .marker = .error_union }
     return ops
 }
 

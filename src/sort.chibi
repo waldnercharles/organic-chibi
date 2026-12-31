@@ -221,7 +221,7 @@ fn sort_fits(c: *Checker, file: u32, token: u32, first_arg: int, nargs: int, rec
 
 fn ordered_field(c: *Checker, type_in: TypeId) -> NameId {
     type := if c.types[type_in].kind == TYPE_POINTER then TypeId(c.types[type_in].arg0) else type_in
-    if !is_struct(c, type) and !is_packed(c, type) or is_growable(c, type) or is_soa(c, type) or is_memory_optional(c, type) {
+    if !is_struct(c, type) and !is_packed(c, type) or is_growable(c, type) or is_soa(c, type) or is_hidden(c, type) {
         return .none
     }
     decl := c.types[type].arg0

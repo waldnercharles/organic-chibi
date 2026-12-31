@@ -1133,7 +1133,7 @@ fn eval_holds(c: *Checker, type_in: TypeId, held: EvalHeld) -> bool {
     }
 
     decl := c.types[type].arg0
-    if held == .words and c.decls[decl].flags.optional {
+    if held == .words and c.decls[decl].flags.hidden {
         return true
     }
     first := c.decls[decl].members
@@ -3425,6 +3425,16 @@ fn eval_mark_target(e: *Evaluator, pointer: TypeId, p: u64) {
     eval_mark_items(e, first, type, (block.at + block.size - first) / size, true)
 }
 
+fn eval_lacks_value(c: *Checker, type: TypeId, at: u64) -> bool {
+    decl := c.types[type].arg0
+    count := c.decls[decl].member_count
+    mark := at + check_field_offset(c, field_layout(c, decl, c.decls[decl].members + count - 1))
+    if is_outcome(c, type) {
+        return count > 1 and bitcast(*u16, mark).* != 0
+    }
+    return !bitcast(*bool, mark).*
+}
+
 fn eval_mark_value(e: *Evaluator, type: TypeId, at: u64) -> bool {
     c := e.c
     t := &c.types
@@ -3457,7 +3467,7 @@ fn eval_mark_value(e: *Evaluator, type: TypeId, at: u64) -> bool {
     if is_struct(c, type) {
         decl := t[type].arg0
         first := c.decls[decl].members
-        if c.decls[decl].flags.optional and !e.cast and !bitcast(*bool, at + check_field_offset(c, field_layout(c, decl, first + 1))).* {
+        if c.decls[decl].flags.hidden and !e.cast and eval_lacks_value(c, type, at) {
             eval_clear(e, at, check_type_size(c, c.members[first].type))
             return true
         }

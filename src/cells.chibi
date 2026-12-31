@@ -346,6 +346,12 @@ fn field_cell(c: *Checker, type: TypeId, base: u32, decl: u32, member: u32) -> u
     return x
 }
 
+fn value_part(c: *Checker, slot: u32) -> u32 {
+    decl := c.types[slot_at(c, slot).type].arg0
+    member := c.decls[decl].members
+    return field_cell(c, pointer_type(c, c.members[member].type), slot_cell(c, slot), decl, member)
+}
+
 fn layout_holder(c: *Checker, holder: TypeId, layout: u32) -> TypeId {
     d := &c.decls[c.types[holder].arg0]
     if !is_soa(c, holder) or (layout -% d.value -% 2) / 2 < d.member_count {
@@ -453,7 +459,8 @@ fn cell_of(c: *Checker, v: u32, left: *u32) -> u32 {
     left.* -= 1
     switch op.kind {
         .addr => {
-            return slot_cell(c, op.a)
+            whole := slot_cell(c, op.a)
+            return if op.type == c.cells[whole].type or !is_outcome(c, pointee(c, whole)) then whole else value_part(c, op.a)
         }
         .global, .c_global => {
             return add_cell(c, .global, op.type, op.b)
@@ -896,12 +903,6 @@ fn note_call(c: *Checker, token: u32) {
             lose_lasting(c, c.lasting[k], token, .assign)
         }
     }
-}
-
-fn value_part(c: *Checker, slot: u32) -> u32 {
-    decl := c.types[slot_at(c, slot).type].arg0
-    member := c.decls[decl].members
-    return field_cell(c, pointer_type(c, c.members[member].type), slot_cell(c, slot), decl, member)
 }
 
 fn trust_part(c: *Checker, x: u32, part: u32) -> bool {

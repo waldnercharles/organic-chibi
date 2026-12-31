@@ -10899,6 +10899,89 @@ TEST_CASE(addressed_optionals)
     return true;
 }
 
+static const char *const STORED_FAILURE_FUNCTIONS[] = {
+    "sf_small", "sf_rooms", "sf_defaults", "sf_joined", "sf_inferred", "sf_maybe", "sf_inside",
+    "sf_lists", "sf_defers", "sf_order", "sf_unwrapped", "sf_nested", "sf_numbers", "sf_columns",
+};
+
+static const CallCase STORED_FAILURE_CASES[] = {
+    { "sf_small", 1, 5, -833, 0 },
+    { "sf_small", 5, 3, 930, 0 },
+    { "sf_small", 10, 4, -3569, 0 },
+    { "sf_small", 13, 1, 19468, 0 },
+    { "sf_rooms", 3, 2, 7666167, 0 },
+    { "sf_rooms", -1, 64, 56227050, 0 },
+    { "sf_rooms", 7, -3, 12016506, 0 },
+    { "sf_rooms", 0, 6, 1085571, 0 },
+    { "sf_defaults", 6, 9, -234178, 0 },
+    { "sf_defaults", 2, 7, -234864, 0 },
+    { "sf_defaults", 8, 8, -234521, 0 },
+    { "sf_defaults", -6, 11, -233492, 0 },
+    { "sf_joined", 5, 3, 1289, 0 },
+    { "sf_joined", 10, 4, 1578, 0 },
+    { "sf_joined", 13, 1, 3837, 0 },
+    { "sf_joined", 1, 5, 311, 0 },
+    { "sf_inferred", -1, 64, -43, 0 },
+    { "sf_inferred", 7, -3, 28007, 0 },
+    { "sf_inferred", 0, 6, 41, 0 },
+    { "sf_inferred", 3, 2, 45, 0 },
+    { "sf_maybe", 2, 7, -1669280, 0 },
+    { "sf_maybe", 8, 8, -1627797, 0 },
+    { "sf_maybe", -6, 11, -1669049, 0 },
+    { "sf_maybe", 6, 9, -1657266, 0 },
+    { "sf_inside", 10, 4, 193, 0 },
+    { "sf_inside", 13, 1, 3497, 0 },
+    { "sf_inside", 1, 5, 3497, 0 },
+    { "sf_inside", 5, 3, 3462, 0 },
+    { "sf_lists", 7, -3, 13787, 0 },
+    { "sf_lists", 0, 6, 123160, 0 },
+    { "sf_lists", 3, 2, 103766, 0 },
+    { "sf_lists", -1, 64, -799000, 0 },
+    { "sf_defers", 8, 8, 4942, 0 },
+    { "sf_defers", -6, 11, -49, 0 },
+    { "sf_defers", 6, 9, 1463, 0 },
+    { "sf_defers", 2, 7, -329, 0 },
+    { "sf_order", 13, 1, -2610844, 0 },
+    { "sf_order", 1, 5, -2632348, 0 },
+    { "sf_order", 5, 3, -1966620, 0 },
+    { "sf_order", 10, 4, 7009732, 0 },
+    { "sf_unwrapped", 0, 6, 7, 0 },
+    { "sf_unwrapped", 3, 2, 286, 0 },
+    { "sf_unwrapped", -1, 64, -86, 0 },
+    { "sf_unwrapped", 7, -3, 659, 0 },
+    { "sf_nested", -6, 11, 94, 0 },
+    { "sf_nested", 6, 9, -30, 0 },
+    { "sf_nested", 2, 7, 59, 0 },
+    { "sf_nested", 8, 8, 70, 0 },
+    { "sf_numbers", 1, 5, 68663, 0 },
+    { "sf_numbers", 5, 3, 68667, 0 },
+    { "sf_numbers", 10, 4, 3794, 0 },
+    { "sf_numbers", 13, 1, 68663, 0 },
+    { "sf_columns", 3, 2, 726, 0 },
+    { "sf_columns", -1, 64, -469, 0 },
+    { "sf_columns", 7, -3, 196, 0 },
+    { "sf_columns", 0, 6, 624, 0 },
+};
+
+TEST_CASE(stored_failures)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, STORED_FAILURES));
+    for (size_t k = 0; k < sizeof STORED_FAILURE_CASES / sizeof STORED_FAILURE_CASES[0]; k++) {
+        CallCase t = STORED_FAILURE_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, STORED_FAILURE_FUNCTIONS, sizeof STORED_FAILURE_FUNCTIONS / sizeof STORED_FAILURE_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -10997,6 +11080,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(large_failures);
     RUN_TEST_CASE(wide_optionals);
     RUN_TEST_CASE(addressed_optionals);
+    RUN_TEST_CASE(stored_failures);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);
     RUN_TEST_CASE(constant_division);

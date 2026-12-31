@@ -908,6 +908,7 @@ typedef struct
     u32 *slice;
     u32 *index;
     u32 *soa;
+    u32 *outcome;
     int64_t len;
     int64_t cap;
     void *allocator;

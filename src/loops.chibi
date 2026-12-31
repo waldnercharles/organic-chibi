@@ -439,6 +439,15 @@ fn place_of(h: *Hoist, fn_: *IrFunc, address: u32, type: TypeId) -> Place {
         } else if kind in .{.global, .c_global} {
             part = PART_GLOBAL | ops[x].b
         } else if kind == .addr {
+            whole := code.slots[fn_.first_slot + a].type
+            if is_outcome(c, whole) and pointed_to(c, ops[x].type) != whole {
+                decl := c.types[whole].arg0
+                value := field_layout(c, decl, c.decls[decl].members)
+                place.owner = if nparts == 0 then whole else place.owner
+                place.part = if nparts == 0 then value else place.part
+                place.parent = if nparts == 1 then value else place.parent
+                nparts += 1
+            }
             part = PART_LOCAL | a
             place.root = if fn_ != h.fn then CALLED_ROOT else if is_shared(h, a) then NO_SLOT else a
         } else {

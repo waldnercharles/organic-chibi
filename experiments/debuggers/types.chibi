@@ -86,3 +86,23 @@ fn changes() -> int {
     pace := seen()
     return int(pace)
 }
+
+const LoadError := error.{ missing, broken }
+
+struct Guard {
+    hp: ?int,
+    name: ?string,
+    level: LoadError!int,
+}
+
+@noinline fn hurt(guard: *Guard, by: ?i32) -> int {
+    left := by
+    kept := guard.level
+    guard.hp = 2
+    return (guard.hp ?? 0) + (left ?? 1) + (kept catch 2)
+}
+
+fn guards() -> int {
+    guard := Guard.{ .hp = 3, .name = "bob", .level = error.broken }
+    return hurt(&guard, 7)
+}
