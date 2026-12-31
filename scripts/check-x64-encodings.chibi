@@ -1,20 +1,17 @@
 #!/usr/bin/env -S chibi run
+import "std/meta"
 import "std/os"
 
 const c := import "posix.h"
 
 extern fn execvp(file: cstring, argv: [*]?[*]u8) -> i32
 
-fn cat(parts: ..string) -> string {
-    start := used
-    for p in parts {
-        heap[used:p.len] = p[0..]
-        used += p.len
-    }
-    return heap[start..used]
+fn add_text(text: string) {
+    heap[used:text.len] = text[0..]
+    used += text.len
 }
 
-fn number(n: int) -> string {
+fn add_number(n: int) {
     digits: [20]u8
     k := 20
     m := n
@@ -26,7 +23,19 @@ fn number(n: int) -> string {
             break
         }
     }
-    return cat(digits[k..])
+    add_text(digits[k..])
+}
+
+fn cat(parts: ..any) -> string {
+    start := used
+    for p in parts {
+        if p.type == string {
+            add_text(meta.pointer(string, p).*)
+        } else {
+            add_number(meta.number(p))
+        }
+    }
+    return heap[start..used]
 }
 
 fn print(fd: i32, text: string) {
@@ -196,7 +205,7 @@ bad := 0
     }
 }
 if nencodings != texts.len {
-    fail(cat("check-x64-encodings: llvm-mc wrote ", number(nencodings), " encodings for ", number(texts.len), " instructions\n"))
+    fail(cat("check-x64-encodings: llvm-mc wrote ", nencodings, " encodings for ", texts.len, " instructions\n"))
 }
-print(1, cat("x64 encode: ", number(texts.len - bad), " of ", number(texts.len), " instructions match llvm-mc\n"))
+print(1, cat("x64 encode: ", texts.len - bad, " of ", texts.len, " instructions match llvm-mc\n"))
 return if bad != 0 then 1 else 0

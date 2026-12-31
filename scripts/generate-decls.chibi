@@ -1,5 +1,6 @@
 #!/usr/bin/env -S chibi run
 import "std/bits"
+import "std/meta"
 import "std/os"
 
 const c := import "posix.h"
@@ -91,16 +92,12 @@ fn range(lo: int, hi: int) -> int {
     return lo + below(hi - lo)
 }
 
-fn cat(parts: ..string) -> string {
-    start := used
-    for p in parts {
-        heap[used:p.len] = p[0..]
-        used += p.len
-    }
-    return heap[start..used]
+fn add_text(text: string) {
+    heap[used:text.len] = text[0..]
+    used += text.len
 }
 
-fn number(n: int) -> string {
+fn add_number(n: int) {
     digits: [20]u8
     k := 20
     m := n
@@ -112,7 +109,19 @@ fn number(n: int) -> string {
             break
         }
     }
-    return cat(digits[k..])
+    add_text(digits[k..])
+}
+
+fn cat(parts: ..any) -> string {
+    start := used
+    for p in parts {
+        if p.type == string {
+            add_text(meta.pointer(string, p).*)
+        } else {
+            add_number(meta.number(p))
+        }
+    }
+    return heap[start..used]
 }
 
 fn line(text: string) {
@@ -121,7 +130,7 @@ fn line(text: string) {
 }
 
 fn name_of(i: int) -> string {
-    return cat(switch kinds[i] { STRUCT => "S", ENUM => "E", CONST => "C", _ => "f" }, number(i))
+    return cat(switch kinds[i] { STRUCT => "S", ENUM => "E", CONST => "C", _ => "f" }, i)
 }
 
 fn pick(first: int, n: int) -> string {
@@ -145,7 +154,7 @@ fn type_expr() -> string {
     if r < 0.92 and nenums != 0 {
         return pick(nstructs, nenums)
     }
-    n := if nconsts != 0 and random() < 0.5 then pick(nstructs + nenums, nconsts) else number(range(1, 64))
+    n := if nconsts != 0 and random() < 0.5 then pick(nstructs + nenums, nconsts) else cat(range(1, 64))
     return cat("[", n, "]", SCALARS[below(9)])
 }
 
@@ -154,7 +163,7 @@ if os.args.len != 4 {
 }
 files := int(c.atoi(os.args[1]))
 per_file := int(c.atoi(os.args[2]))
-dir := bitcast([*]u8, os.args[3])[0..int(c.strlen(os.args[3]))]
+dir: string = bitcast([*]u8, os.args[3])[0..int(c.strlen(os.args[3]))]
 
 mt: [624]u32
 mti := 0
@@ -192,7 +201,7 @@ consts_before := 0
 for f in 0..files {
     used = 0
     out.clear()
-    line(cat("package bench", number(f)))
+    line(cat("package bench", f))
     line("")
     for i in f * per_file..(f + 1) * per_file {
         pub_ := random() < 0.3
@@ -201,7 +210,7 @@ for f in 0..files {
         if kinds[i] == STRUCT {
             line(cat(prefix, "struct ", name, " {"))
             for m in 0..range(2, 8) {
-                line(cat("    field", number(m), ": ", type_expr(), ","))
+                line(cat("    field", m, ": ", type_expr(), ","))
             }
             line("}")
         } else if kinds[i] == ENUM {
@@ -210,9 +219,9 @@ for f in 0..files {
             for m in 0..range(3, 10) {
                 if random() < 0.2 {
                     v += range(1, 5)
-                    line(cat("    member", number(m), " = ", number(v), ","))
+                    line(cat("    member", m, " = ", v, ","))
                 } else {
-                    line(cat("    member", number(m), ","))
+                    line(cat("    member", m, ","))
                 }
                 v += 1
             }
@@ -221,16 +230,16 @@ for f in 0..files {
             if consts_before != 0 and random() < 0.6 {
                 a := pick(nstructs + nenums, consts_before)
                 scale := range(1, 8)
-                line(cat(prefix, "const ", name, " := ", a, " % 1000 * ", number(scale), " + ", number(range(0, 100)), " % 7"))
+                line(cat(prefix, "const ", name, " := ", a, " % 1000 * ", scale, " + ", range(0, 100), " % 7"))
             } else {
                 value := range(0, 1 << 20)
-                line(cat(prefix, "const ", name, ": u32 = ", number(value), " >> ", number(range(0, 8))))
+                line(cat(prefix, "const ", name, ": u32 = ", value, " >> ", range(0, 8)))
             }
             consts_before += 1
         } else {
             params := ""
             for p in 0..range(0, 5) {
-                param := cat("p", number(p), ": ", type_expr())
+                param := cat("p", p, ": ", type_expr())
                 params = if p == 0 then param else cat(params, ", ", param)
             }
             returns := random() < 0.7 or pub_
@@ -246,7 +255,7 @@ for f in 0..files {
         }
     }
 
-    path := cat(dir, "/bench", number(f), ".chibi\x00")
+    path := cat(dir, "/bench", f, ".chibi\x00")
     file := c.fopen(cstring(path.ptr), "w")
     if !file {
         fail(cat("generate-decls: can't write ", path[0..path.len - 1], "\n"))

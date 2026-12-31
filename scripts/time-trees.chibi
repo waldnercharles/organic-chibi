@@ -1,4 +1,5 @@
 #!/usr/bin/env -S chibi run
+import "std/meta"
 import "std/os"
 
 const c := import "posix.h"
@@ -20,16 +21,12 @@ struct Report {
 
 const RUN_FIELDS := 8
 
-fn cat(parts: ..string) -> string {
-    start := used
-    for p in parts {
-        heap[used:p.len] = p[0..]
-        used += p.len
-    }
-    return heap[start..used]
+fn add_text(text: string) {
+    heap[used:text.len] = text[0..]
+    used += text.len
 }
 
-fn number(n: int) -> string {
+fn add_number(n: int) {
     digits: [20]u8
     k := 20
     m := n
@@ -41,7 +38,19 @@ fn number(n: int) -> string {
             break
         }
     }
-    return cat(digits[k..])
+    add_text(digits[k..])
+}
+
+fn cat(parts: ..any) -> string {
+    start := used
+    for p in parts {
+        if p.type == string {
+            add_text(meta.pointer(string, p).*)
+        } else {
+            add_number(meta.number(p))
+        }
+    }
+    return heap[start..used]
 }
 
 fn print(fd: i32, text: string) {
@@ -240,7 +249,7 @@ fn build_bench(tree: string, side: string) {
     if at < 0 {
         fail(cat("time-trees: ", tree, "/experiments/arm64-backend/bench.c has no `#define RUNS 11`\n"))
     }
-    write_file(bench_c, cat(source[0..at], "\n#define RUNS ", number(runs), "\n", source[at + 17..]))
+    write_file(bench_c, cat(source[0..at], "\n#define RUNS ", runs, "\n", source[at + 17..]))
 
     object := command("clang")
     add_flags(&object)
@@ -303,8 +312,8 @@ fn run_pair(i: int) {
 
     a_closes: [3]i32 = .[to_a[1], to_b[0], b_out]
     b_closes: [3]i32 = .[to_b[1], to_a[0], a_out]
-    a_pid := spawn(&a_argv, a_out, a_closes[0..], cat(number(int(to_a[0])), " ", number(int(to_b[1]))))
-    b_pid := spawn(&b_argv, b_out, b_closes[0..], cat(number(int(to_b[0])), " ", number(int(to_a[1]))))
+    a_pid := spawn(&a_argv, a_out, a_closes[0..], cat(to_a[0], " ", to_b[1]))
+    b_pid := spawn(&b_argv, b_out, b_closes[0..], cat(to_b[0], " ", to_a[1]))
     token: string = "t"
     _ = c.write(if i % 2 == 0 then to_a[1] else to_b[1], token.ptr, 1)
     _ = c.close(to_a[1])
@@ -420,9 +429,9 @@ fn quartile(values: []f64, i: int) -> f64 {
 }
 
 fn formatted(pattern: cstring, first: f64, second: f64) -> string {
-    text: [256]u8
-    n := c.snprintf(&text, sizeof([256]u8), pattern, first, second)
-    return cat(text[0..int(n)])
+    start := used
+    used += int(c.snprintf(heap + start, 256, pattern, first, second))
+    return heap[start..used]
 }
 
 if os.args.len < 4 or os.args.len > 6 {
@@ -479,7 +488,7 @@ b := load(cat(work, "/b.txt"))
 a_runs := a.runs.len / RUN_FIELDS
 b_runs := b.runs.len / RUN_FIELDS
 n := min(a_runs, b_runs)
-print(1, cat("phase          before    after  ratio ins before  ins after  paired cyc ratio, quartiles (", number(a_runs), " pairs)\n"))
+print(1, cat("phase          before    after  ratio ins before  ins after  paired cyc ratio, quartiles (", a_runs, " pairs)\n"))
 ratios: [..]f64
 for &pa, k in a.phases {
     pb := phase_named(&b, pa.name)

@@ -1,5 +1,6 @@
 #!/usr/bin/env -S chibi run
 import "std/bits"
+import "std/meta"
 import "std/os"
 
 const c := import "posix.h"
@@ -102,16 +103,12 @@ fn range(lo: int, hi: int) -> int {
     return lo + below(hi - lo)
 }
 
-fn cat(parts: ..string) -> string {
-    start := used
-    for p in parts {
-        heap[used:p.len] = p[0..]
-        used += p.len
-    }
-    return heap[start..used]
+fn add_text(text: string) {
+    heap[used:text.len] = text[0..]
+    used += text.len
 }
 
-fn number(n: int) -> string {
+fn add_number(n: int) {
     digits: [20]u8
     k := 20
     m := n
@@ -123,7 +120,19 @@ fn number(n: int) -> string {
             break
         }
     }
-    return cat(digits[k..])
+    add_text(digits[k..])
+}
+
+fn cat(parts: ..any) -> string {
+    start := used
+    for p in parts {
+        if p.type == string {
+            add_text(meta.pointer(string, p).*)
+        } else {
+            add_number(meta.number(p))
+        }
+    }
+    return heap[start..used]
 }
 
 fn emit(indent: int, text: string) {
@@ -134,7 +143,7 @@ fn emit(indent: int, text: string) {
 
 fn new_name(prefix: string) -> string {
     counter += 1
-    return cat(prefix, number(counter))
+    return cat(prefix, counter)
 }
 
 fn pick_var(type: int) -> string {
@@ -162,9 +171,9 @@ fn literal(type: int) -> string {
     }
     if type >= F32 {
         whole := range(1, 100)
-        return cat(number(whole), ".", number(range(0, 100)))
+        return cat(whole, ".", range(0, 100))
     }
-    return number(range(1, 10))
+    return cat(range(1, 10))
 }
 
 fn call(type: int, depth: int) -> string {
@@ -318,7 +327,7 @@ fn statement(indent: int, loop_depth: int) -> void {
         i := new_name("x")
         bound := pick_var(INT)
         if bound.len == 0 {
-            bound = number(range(2, 20))
+            bound = cat(range(2, 20))
         }
         emit(indent, cat("for ", i, " in 0..", bound, " {"))
         vars.push(.{ .name = i, .type = INT, .fixed = true })
@@ -328,7 +337,7 @@ fn statement(indent: int, loop_depth: int) -> void {
     } else if r < 0.88 and indent < 4 {
         k := new_name("k")
         emit(indent, cat(k, ": i32 = 0"))
-        emit(indent, cat("while ", k, " < ", number(range(2, 50)), " {"))
+        emit(indent, cat("while ", k, " < ", range(2, 50), " {"))
         emit(indent + 1, cat(k, " += 1"))
         vars.push(.{ .name = k, .type = I32, .fixed = false })
         block(indent + 1, range(1, 3), loop_depth + 1)
@@ -358,7 +367,7 @@ if os.args.len != 4 {
 }
 files := int(c.atoi(os.args[1]))
 per_file := int(c.atoi(os.args[2]))
-dir := bitcast([*]u8, os.args[3])[0..int(c.strlen(os.args[3]))]
+dir: string = bitcast([*]u8, os.args[3])[0..int(c.strlen(os.args[3]))]
 
 mt: [624]u32
 mti := 0
@@ -384,7 +393,7 @@ for f in 0..files {
         }
         fn_first.push(params.len)
         fn_returns.push(below(8))
-        fn_names.push(cat("f", number(f), "_", number(i)))
+        fn_names.push(cat("f", f, "_", i))
     }
 }
 for t in fn_returns {
@@ -406,14 +415,14 @@ kept := used
 for f in 0..files {
     used = kept
     out.clear()
-    emit(0, cat("package bench", number(f), "\n"))
+    emit(0, cat("package bench", f, "\n"))
     for i in 0..per_file {
         k := f * per_file + i
         counter = 0
         vars.clear()
         list := ""
         for p in fn_first[k]..fn_first[k + 1] {
-            name := cat("p", number(p - fn_first[k]))
+            name := cat("p", p - fn_first[k])
             list = if p == fn_first[k] then cat(name, ": ", TYPES[params[p]]) else cat(list, ", ", name, ": ", TYPES[params[p]])
             vars.push(.{ .name = name, .type = params[p], .fixed = true })
         }
@@ -426,7 +435,7 @@ for f in 0..files {
         }
     }
 
-    path := cat(dir, "/bench", number(f), ".chibi\x00")
+    path := cat(dir, "/bench", f, ".chibi\x00")
     file := c.fopen(cstring(path.ptr), "w")
     if !file {
         fail(cat("generate-bodies: can't write ", path[0..path.len - 1], "\n"))
