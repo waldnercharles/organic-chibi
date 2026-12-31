@@ -913,8 +913,17 @@ fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
     return Operand.{ .type = .code, .ref = REF_VALUE | emit_extra(c, .quote, .code, QUOTE_PARSE, words[0..].ptr, 2) }
 }
 
-fn takes_code(c: *Checker, decl: u32, index: u32) -> bool {
+struct WrittenArgument {
+    index: u32,
+    name: NameId,
+}
+
+fn takes_code(c: *Checker, decl: u32, arg: WrittenArgument) -> bool {
     file := c.decls[decl].file
+    index := if arg.name == .none then arg.index else find_param(c, decl, arg.name)
+    if index == NO_SLOT {
+        return false
+    }
     if !c.decls[decl].flags.generic {
         t := c.types[c.decls[decl].type]
         n := c.lists[t.arg0]
@@ -942,15 +951,15 @@ fn takes_code(c: *Checker, decl: u32, index: u32) -> bool {
     return false
 }
 
-fn quotes_argument(c: *Checker, callee: u32, index: u32, nargs: u32) -> bool {
+fn quotes_argument(c: *Checker, callee: u32, arg: WrittenArgument, nargs: u32) -> bool {
     if !c.decls[callee].flags.overloaded {
-        return takes_code(c, callee, index)
+        return takes_code(c, callee, arg)
     }
     quotes := false
     m := c.decls[callee].value
     while m != 0 {
         if takes_count(c, m, nargs) {
-            if !takes_code(c, m, index) {
+            if !takes_code(c, m, arg) {
                 return false
             }
             quotes = true
@@ -977,6 +986,12 @@ fn argument_stop(f: *ParsedFile, start: u32) -> u32 {
         }
         t += 1
     }
+}
+
+fn written_argument(f: *ParsedFile, start: u32, index: u32) -> WrittenArgument {
+    kinds := f.tokens.kinds
+    named := kinds[start] == .period and lexer_kind_has_id(kinds[start + 1]) and kinds[start + 2] == .eq
+    return WrittenArgument.{ .index = index, .name = if named then NameId(f.tokens.ids[start + 1]) else .none }
 }
 
 fn count_arguments(f: *ParsedFile, start: u32) -> u32 {
@@ -1014,10 +1029,12 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
     }
 
     nargs := count_arguments(c.files[c.body.file], token + 2)
+    start := token + 2
     for k in 0..nargs {
-        if quotes_argument(c, callee, k, nargs) {
+        if quotes_argument(c, callee, written_argument(c.files[c.body.file], start, k), nargs) {
             return callee
         }
+        start = argument_stop(c.files[c.body.file], start) + 1
     }
     return 0
 }
@@ -1060,11 +1077,18 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
         while e < end - 1 and tokens[e] < stop {
             e += 1
         }
-        if quotes_argument(c, callee, k, nargs) and !(kinds[e - 1] in .{.quote, .quote_expr, .named_arg}) {
-            quote_argument(c, decl, file, b, e - u32(kinds[e - 1] == .item))
-        } else {
+        arg := written_argument(f, start, k)
+        last := e - 1 - u32(arg.name != .none)
+        if !quotes_argument(c, callee, arg, nargs) or kinds[last] in .{.quote, .quote_expr} {
             c.stack.reserve(int(e - b + 1))
             walk(c, decl, b, e)
+        } else if arg.name != .none {
+            c.stack.reserve(4)
+            walk(c, decl, b, b + 2)
+            quote_argument(c, decl, file, b + 2, e - 1)
+            walk(c, decl, e - 1, e)
+        } else {
+            quote_argument(c, decl, file, b, e - u32(kinds[last] == .item))
         }
         b = e
         start = stop + 1

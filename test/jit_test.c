@@ -11126,6 +11126,86 @@ TEST_CASE(tagged_unions)
     return true;
 }
 
+static const char *const NAMED_ARGUMENT_FUNCTIONS[] = {
+    "nm_order", "nm_defaults", "nm_places", "nm_methods", "nm_generics", "nm_checked", "nm_fails", "nm_compiled", "nm_many",
+};
+
+static const CallCase NAMED_ARGUMENT_CASES[] = {
+    { "nm_order", 1, 2, 239671234567, 0 },
+    { "nm_order", 6, 4, 250251234567, 0 },
+    { "nm_order", 3, 3, 259181234567, 0 },
+    { "nm_order", -5, 12, 269051234567, 0 },
+    { "nm_order", 500, 77, 819681234567, 0 },
+    { "nm_order", 1099511627776, -1, 7086976742402131335, 0 },
+    { "nm_defaults", 1, 2, 1624457, 0 },
+    { "nm_defaults", 6, 4, 5924660, 0 },
+    { "nm_defaults", 3, 3, 3424557, 0 },
+    { "nm_defaults", -5, 12, 718225457, 0 },
+    { "nm_defaults", 500, 77, 380925560, 0 },
+    { "nm_defaults", 1099511627776, -1, 409330560, 0 },
+    { "nm_places", 1, 2, 7759644, 0 },
+    { "nm_places", 6, 4, 36474690, 0 },
+    { "nm_places", 3, 3, 19485116, 0 },
+    { "nm_places", -5, 12, 149908208, 0 },
+    { "nm_places", 500, 77, 2558522127, 0 },
+    { "nm_places", 1099511627776, -1, 5077110390060250013, 0 },
+    { "nm_methods", 1, 2, 95832, 0 },
+    { "nm_methods", 6, 4, 101476, 0 },
+    { "nm_methods", 3, 3, 98004, 0 },
+    { "nm_methods", -5, 12, 603622, 0 },
+    { "nm_methods", 500, 77, 133764, 0 },
+    { "nm_methods", 1099511627776, -1, 93774, 0 },
+    { "nm_generics", 1, 2, 2555931, 0 },
+    { "nm_generics", 6, 4, 8796088, 0 },
+    { "nm_generics", 3, 3, 4835978, 0 },
+    { "nm_generics", -5, 12, 303756251, 0 },
+    { "nm_generics", 500, 77, 302930897, 0 },
+    { "nm_generics", 1099511627776, -1, 32985380309159, 0 },
+    { "nm_checked", 1, 2, 3011101, 0 },
+    { "nm_checked", 6, 4, 21133150, 0 },
+    { "nm_checked", 3, 3, 9072113, 0 },
+    { "nm_checked", -5, 12, 177072169, 0 },
+    { "nm_checked", 500, 77, 3, 0 },
+    { "nm_checked", 1099511627776, -1, 3, 0 },
+    { "nm_fails", 1, 2, -89, 0 },
+    { "nm_fails", 6, 4, -87, 0 },
+    { "nm_fails", 3, 3, -89, 0 },
+    { "nm_fails", -5, 12, -89, 0 },
+    { "nm_fails", 500, 77, 11013, 0 },
+    { "nm_fails", 1099511627776, -1, -87, 0 },
+    { "nm_compiled", 1, 2, 1528, 0 },
+    { "nm_compiled", 6, 4, 1708, 0 },
+    { "nm_compiled", 3, 3, 1573, 0 },
+    { "nm_compiled", -5, 12, 1978, 0 },
+    { "nm_compiled", 500, 77, 5938, 0 },
+    { "nm_compiled", 1099511627776, -1, 5938, 0 },
+    { "nm_many", 1, 2, -347661, 0 },
+    { "nm_many", 6, 4, -361849, 0 },
+    { "nm_many", 3, 3, -353740, 0 },
+    { "nm_many", -5, 12, -2434391, 0 },
+    { "nm_many", 500, 77, -1512056, 0 },
+    { "nm_many", 1099511627776, -1, -2407030, 0 },
+};
+
+TEST_CASE(named_arguments)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, NAMED_ARGUMENTS));
+    for (size_t k = 0; k < sizeof NAMED_ARGUMENT_CASES / sizeof NAMED_ARGUMENT_CASES[0]; k++) {
+        CallCase t = NAMED_ARGUMENT_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, NAMED_ARGUMENT_FUNCTIONS, sizeof NAMED_ARGUMENT_FUNCTIONS / sizeof NAMED_ARGUMENT_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -11227,6 +11307,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(addressed_optionals);
     RUN_TEST_CASE(stored_failures);
     RUN_TEST_CASE(tagged_unions);
+    RUN_TEST_CASE(named_arguments);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);
     RUN_TEST_CASE(constant_division);
