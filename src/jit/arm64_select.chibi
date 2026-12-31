@@ -3881,7 +3881,7 @@ fn place_param(e: *Emit, at: *ArgCursor, type: TypeId, regs: *Regs) -> u32 {
         adrp(&e.as, 0, start)
         put(&e.as, AddImm.{ .op = .add, .sf = true, .imm = .{ .value = u12(start & 4095) } })
     }
-    entry := bitcast(u64, n.entries + decl)
+    entry := bitcast(u64, n.entries + called_by_c(e.c, decl))
     adrp(&e.as, X16, entry)
     put(&e.as, LoadStore.{ .op = .ldrx, .rt = X16, .rn = X16, .offset = u12((entry & 4095) >> 3) })
     if frame == 0 {

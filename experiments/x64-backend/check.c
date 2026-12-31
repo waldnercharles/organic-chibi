@@ -636,7 +636,7 @@ check_text(Program *p, const char *text)
     }
     p->file = (ParsedFile){ "a",   src,        tokens,
                             nodes, (u32)count, (u32)parser.top_count,
-                            false, !parser.dollar_params, parser.growable };
+                            false, !parser.dollar_params, parser.growable, parser.temp };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     check_package(&p->c);
     return p->c.diags.len == 0;

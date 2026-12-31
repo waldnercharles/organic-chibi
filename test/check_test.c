@@ -43,7 +43,7 @@ parse_texts(Checker *c, Arena *arena, Lexer *lx, const char *const *texts, u32 n
         assert(count >= 0);
         files[i] = (ParsedFile){
             i == 0 ? "a" : "b", src,       tokens, nodes, (u32)count,
-            (u32)p.top_count,   i == entry, !p.dollar_params, p.growable
+            (u32)p.top_count,   i == entry, !p.dollar_params, p.growable, p.temp
         };
     }
 
@@ -40881,8 +40881,8 @@ static const Case CONTEXTS[] = {
       "a-parse-1:1:1: a `context` block stands at the top level of a file, not in `$if`, `$for` or inserted code; put those inside the block, around its fields\n"
       "fn f() -> int\n"
       "fn g() -> int\n"
-      "struct Context { struct { b: int = 5 }, struct { allocator: *Allocator = data+24 } }\n"
-      "const context.start: Context = .{ .{ 5 }, .{ data+24 } }\n" },
+      "struct Context { struct { b: int = 5 }, struct { allocator: *Allocator = data+24 }, struct { temp: *Arena = &temp.main_arena } }\n"
+      "const context.start: Context = .{ .{ 5 }, .{ data+24 }, .{ &temp.main_arena } }\n" },
     { "context { a: int }\n"
       "fn f() -> int {\n"
       "    context.b = 5\n"
@@ -46418,8 +46418,8 @@ static const Case CONTEXT_STARTS[] = {
       "counted: CountingAllocator = .{ .{ CountingAllocator.run_counting }, data+8, 0, 0, 0, 0 }\n"
       "n: i32 = 8\n"
       "fn all() -> int\n"
-      "struct Context { struct { struct { a: i32 = 5, b: *i32 = &n }, f0: int = 5, f1: int = 6 }, struct { allocator: *Allocator = &counted } }\n"
-      "const context.start: Context = .{ .{ .{ 5, &n }, 5, 6 }, .{ &counted } }\n" },
+      "struct Context { struct { struct { a: i32 = 5, b: *i32 = &n }, f0: int = 5, f1: int = 6 }, struct { allocator: *Allocator = &counted }, struct { temp: *Arena = &temp.main_arena } }\n"
+      "const context.start: Context = .{ .{ .{ 5, &n }, 5, 6 }, .{ &counted }, .{ &temp.main_arena } }\n" },
     { "context { scale: f32 = 2, depth: int, window: *i32 }\n"
       "context {\n"
       "    scal = 3\n"
@@ -46628,12 +46628,423 @@ static const Case CONTEXT_STARTS[] = {
       "gold: int = 4\n"
       "struct Context { struct { depth: int = 5, scale: f32, home: *int = &gold, name: string }, struct { allocator: *Allocator = data+0 } }\n"
       "const context.start: Context = .{ .{ 5, 0, &gold, .[] }, .{ data+0 } }\n" },
+    { "fn arena() -> *Arena => context.temp\n"
+      "const SAME := context.temp == context.temp\n",
+      "fn arena() -> *Arena\n"
+      "const SAME: bool = true\n" },
+    { "context { temp: int = 3, depth: int }\n"
+      "fn degrees() -> int => context.temp + context.depth\n",
+      "fn degrees() -> int\n"
+      "struct Context { struct { temp: int = 3, depth: int }, struct { allocator: *Allocator = data+0 } }\n"
+      "const context.start: Context = .{ .{ 3, 0 }, .{ data+0 } }\n" },
+    { "context { depth: int }\n"
+      "context { temp: string = \"cold\" }\n"
+      "context { temp = \"warm\" }\n"
+      "fn text() -> string => context.temp\n",
+      "fn text() -> string\n"
+      "struct Context { struct { depth: int }, struct { temp: string = \"warm\" }, struct { allocator: *Allocator = data+8 } }\n"
+      "const context.start: Context = .{ .{ 0 }, .{ \"warm\" }, .{ data+8 } }\n" },
+    { "mine: Arena\n"
+      "context { temp = &mine }\n"
+      "fn arena() -> *Arena => context.temp\n",
+      "mine: Arena = .{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil }\n"
+      "fn arena() -> *Arena\n"
+      "struct Context { struct { allocator: *Allocator = data+8 }, struct { temp: *Arena = &mine } }\n"
+      "const context.start: Context = .{ .{ data+8 }, .{ &mine } }\n" },
+    { "mine: Arena\n"
+      "context { temp = mine }\n"
+      "fn arena() -> *Arena => context.temp\n",
+      "a:2:18: expected a constant, but `mine` is a variable\n"
+      "mine: Arena = .{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil }\n"
+      "fn arena() -> *Arena\n"
+      "struct Context { struct { allocator: *Allocator = data+8 }, struct { temp: *Arena = undefined } }\n"
+      "const context.start: Context = .{ .{ data+8 }, .{ 0 } }\n" },
+    { "context { temp = 3 }\n",
+      "a:1:11: `untyped integer` and `*Arena` don't mix without a conversion\n"
+      "struct Context { struct { allocator: *Allocator = data+0 }, struct { temp: *Arena = undefined } }\n"
+      "const context.start: Context = .{ .{ data+0 }, .{ 0 } }\n" },
+    { "context { allocator = &context.temp.allocator }\n"
+      "fn f() -> int => context.temp.array(int).len\n",
+      "a:1:24: `context` is known only when code runs, and this value is fixed while compiling; read it in the code of a function instead\n"
+      "fn f() -> int\n"
+      "struct Context { struct { allocator: *Allocator = undefined }, struct { temp: *Arena = &temp.main_arena } }\n"
+      "const context.start: Context = .{ .{ 0 }, .{ &temp.main_arena } }\n" },
+    { "fn f() -> int => context.temperature + int(context.temp == context.temp)\n",
+      "a:1:26: `Context` has no member `temperature`\n"
+      "fn f() -> int\n" },
+    { "context { temp: int }\n"
+      "context { temp: u8 }\n"
+      "fn f() -> int => int(context.temp)\n",
+      "a:2:11: the context already has a field `temp`, declared at a:1:11\n"
+      "fn f() -> int\n"
+      "struct Context { struct { temp: int }, struct { : u8 }, struct { allocator: *Allocator = data+0 } }\n"
+      "const context.start: Context = .{ .{ 0 }, .{ 0 }, .{ data+0 } }\n" },
+    { "$for name in string.[ \"temp\", \"depth\" ] {\n"
+      "    context { $(name): int = 4 }\n"
+      "}\n"
+      "fn f() -> int => context.temp + context.depth\n",
+      "a:2:5: a `context` block stands at the top level of a file, not in `$if`, `$for` or inserted code; put those inside the block, around its fields\n"
+      "fn f() -> int\n" },
+    { "struct Weather { temp: f32 = 20.5, wind: f32 }\n"
+      "fn f(w: Weather, a: Arena) -> f32 => w.temp + f32(a.top)\n"
+      "xs: [..]Weather\n",
+      "struct Weather { temp: f32 = 20.5, wind: f32 }\n"
+      "fn f(w: Weather, a: Arena) -> f32\n"
+      "xs: [..]Weather\n" },
+    { "struct Weather { temp: f32 = 20.5, wind: f32 }\n"
+      "fn f(context: Weather) -> f32 => context.temp\n",
+      "struct Weather { temp: f32 = 20.5, wind: f32 }\n"
+      "fn f(context: Weather) -> f32\n" },
+    { "struct Foe { hp: int }\n"
+      "fn get(foe: *Foe) -> int => foe.temp\n"
+      "fn call() -> int => temp(3)\n"
+      "fn read() -> int => temp\n",
+      "a:2:33: `Foe` has no member `temp`\n"
+      "a:3:21: unknown name `temp`\n"
+      "a:4:21: unknown name `temp`\n"
+      "struct Foe { hp: int }\n"
+      "fn get(foe: *Foe) -> int\n"
+      "fn call() -> int\n"
+      "fn read() -> int\n" },
+    { "mine: Arena\n"
+      "context { $(\"temp\") = &mine }\n"
+      "fn place() -> *Arena => &mine\n",
+      "mine: Arena = .{ .{ Arena.run_arena }, data+8, 0, 0, nil, nil }\n"
+      "fn place() -> *Arena\n"
+      "struct Context { struct { allocator: *Allocator = data+8 }, struct { temp: *Arena = &mine } }\n"
+      "const context.start: Context = .{ .{ data+8 }, .{ &mine } }\n" },
 };
 
 TEST_CASE(context_starts)
 {
     for (size_t i = 0; i < sizeof CONTEXT_STARTS / sizeof CONTEXT_STARTS[0]; i++) {
         REQUIRE(checks_to(&CONTEXT_STARTS[i].src, 1, 1, CONTEXT_STARTS[i].want));
+    }
+    return true;
+}
+
+static const Case THREAD_ENTRIES[] = {
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn plain(n: int) -> int => n + 1\n"
+      "fn start() -> int => run(uses) + run(plain)\n",
+      "uses\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "context { depth: int = 3 }\n"
+      "xs: [..]int\n"
+      "fn pushes(n: int) -> int {\n"
+      "    xs.push(n + context.depth)\n"
+      "    ys: [..]int\n"
+      "    ys.push(n)\n"
+      "    ys.free()\n"
+      "    return xs.len\n"
+      "}\n"
+      "fn start() -> int => run(pushes) + context.temp.new(int).*\n",
+      "" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "fn down(n: int) -> int => if n > 0 then up(n - 1) else 0\n"
+      "fn up(n: int) -> int => if n > 5 then down(n - 1) else last(n)\n"
+      "fn last(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn round(n: int) -> int => if n > 0 then round(n - 1) else turn(n)\n"
+      "fn turn(n: int) -> int => if n > 3 then round(n - 1) else n\n"
+      "fn start() -> int => run(down) + run(up) + run(round) + run(last)\n",
+      "down\n"
+      "up\n"
+      "last\n" },
+    { "extern fn run(f: extern fn(j: *Job) -> int) -> int\n"
+      "struct Job { one: fn(n: int) -> int, other: fn(n: i32) -> int }\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn plain(n: i32) -> int => 1\n"
+      "fn first(j: *Job) -> int => j.one(3)\n"
+      "fn second(j: *Job) -> int => j.other(3)\n"
+      "const JOB: Job = .{ uses, plain }\n"
+      "fn start() -> int => run(first) + run(second)\n",
+      "first\n" },
+    { "extern fn run(f: extern fn(j: *Job) -> int) -> int\n"
+      "struct Job { one: fn(n: int) -> int, other: fn(n: i32) -> int }\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn plain(n: i32) -> int => 1\n"
+      "fn first(j: *Job) -> int => j.one(3)\n"
+      "fn second(j: *Job) -> int => j.other(3)\n"
+      "fn start(j: *Job) -> int {\n"
+      "    j.* = .{ uses, plain }\n"
+      "    return run(first) + run(second)\n"
+      "}\n",
+      "first\n" },
+    { "extern fn run(f: extern fn(j: *Job) -> int) -> int\n"
+      "struct Job { one: fn(p: *void) -> int, with: *void }\n"
+      "struct Foe { hp: int }\n"
+      "fn uses(f: *Foe) -> int => context.temp.new(int).* + f.hp\n"
+      "fn first(j: *Job) -> int => j.one(j.with)\n"
+      "fn start(j: *Job) -> int {\n"
+      "    j.one = bitcast(fn(p: *void) -> int, uses)\n"
+      "    return run(first)\n"
+      "}\n",
+      "first\n" },
+    { "struct Row { name: string, run: extern fn(n: int) -> int }\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn plain(n: int) -> int => n\n"
+      "fn other(n: int) -> int => context.temp.new(int).* - n\n"
+      "const ROWS := Row.[ .{ \"uses\", uses }, .{ \"plain\", plain } ]\n"
+      "rows: [1]Row = .[ .{ \"other\", other } ]\n"
+      "fn start(i: int) -> int => ROWS[i].run(3) + rows[0].run(4)\n",
+      "uses\n"
+      "other\n" },
+    { "export fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "export fn plain(n: int) -> int => n\n"
+      "export fn main(argc: i32, argv: [*]cstring) -> i32 {\n"
+      "    return i32(uses(3)) + i32(context.temp.new(i32).*)\n"
+      "}\n",
+      "uses\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "context { depth: int }\n"
+      "struct Job { context: Context }\n"
+      "job: Job\n"
+      "fn copies(n: int) -> int {\n"
+      "    c := context\n"
+      "    return c.depth + n\n"
+      "}\n"
+      "fn takes(n: int) -> int {\n"
+      "    context = job.context\n"
+      "    return reads()\n"
+      "}\n"
+      "fn changes(n: int) -> int {\n"
+      "    context.depth = n\n"
+      "    return reads()\n"
+      "}\n"
+      "fn reads() -> int => context.depth\n"
+      "fn start() -> int => run(copies) + run(takes) + run(changes) + run(fn(n) => reads() + n) + context.temp.new(int).*\n",
+      "copies\n"
+      "takes\n"
+      "changes\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "pool: Arena\n"
+      "context { allocator = &pool.allocator, depth: int }\n"
+      "fn pushes(n: int) -> int {\n"
+      "    xs: [..]int\n"
+      "    xs.push(n)\n"
+      "    return xs[0]\n"
+      "}\n"
+      "fn kept(xs: *[..]int) -> int => xs.len\n"
+      "fn reads(n: int) -> int => context.depth + n\n"
+      "fn start() -> int => run(pushes) + run(reads)\n",
+      "pushes\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "mine: Arena\n"
+      "context { temp = &mine }\n"
+      "fn pushes(n: int) -> int {\n"
+      "    xs: [..]int\n"
+      "    xs.push(n)\n"
+      "    return xs[0]\n"
+      "}\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn start() -> int => run(pushes) + run(uses)\n",
+      "uses\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "mine: Arena\n"
+      "context { temp: *Arena = &mine }\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn start() -> int => run(uses)\n",
+      "" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "struct Weather { temp: int }\n"
+      "today: Weather\n"
+      "fn measures(n: int) -> int {\n"
+      "    xs: [..]int\n"
+      "    xs.push(today.temp)\n"
+      "    return xs[0] + n\n"
+      "}\n"
+      "fn start() -> int => run(measures)\n",
+      "" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "mine: Arena\n"
+      "context { depth: int }\n"
+      "fn takes(n: int) -> int {\n"
+      "    context = .{ .temp = &mine, .depth = n }\n"
+      "    return reads()\n"
+      "}\n"
+      "fn reads() -> int => context.depth\n"
+      "fn start() -> int => run(takes) + run(fn(n) => reads() + n)\n",
+      "" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "extern fn c_twice(n: int) -> int\n"
+      "fn uses($T: type, n: int) -> int => int(context.temp.new(T).*) + n\n"
+      "fn of_i32(n: int) -> int => uses(i32, n)\n"
+      "fn start() -> int => run(of_i32) + run(c_twice) + run(fn(n) => uses(u8, n)) + run(fn(n) => n * 2)\n",
+      "of_i32\n"
+      "start.fn1\n" },
+    { "fn uses(n: int) -> int => context.temp.new(int).* + n\n",
+      "" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "pool: Arena\n"
+      "mine: Arena\n"
+      "context { allocator = &pool.allocator, temp = &mine }\n"
+      "fn pushes(n: int) -> int {\n"
+      "    xs: [..]int\n"
+      "    xs.push(n)\n"
+      "    return xs[0]\n"
+      "}\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn plain(n: int) -> int => n\n"
+      "fn start() -> int => run(pushes) + run(uses) + run(plain)\n",
+      "pushes\n"
+      "uses\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "context { depth: int, name: string }\n"
+      "context { depth = 3 }\n"
+      "fn reads(n: int) -> int => context.depth + n\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn start() -> int => run(reads) + run(uses)\n",
+      "uses\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "context { depth: int }\n"
+      "context { depth = 3 }\n"
+      "fn reads(n: int) -> int => context.depth + n\n"
+      "fn start() -> int => run(reads)\n",
+      "" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "extern fn c_twice(n: int) -> int\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "const ROWS := (extern fn(n: int) -> int).[ c_twice, uses ]\n"
+      "fn start(i: int) -> int => run(ROWS[i])\n",
+      "uses\n" },
+    { "extern fn run(f: extern fn(j: *Job) -> int) -> int\n"
+      "context { depth: int }\n"
+      "struct Job { n: int, m: int }\n"
+      "fn depth_of(c: Context, n: int) -> int => c.depth + n\n"
+      "fn passes(j: *Job) -> int => depth_of(context, j.n)\n"
+      "fn passes_other(j: *Job) -> int => depth_of(context, j.m)\n"
+      "fn reads(j: *Job) -> int => context.depth + j.m\n"
+      "fn start() -> int => run(passes) + run(passes_other) + run(reads) + context.temp.new(int).*\n",
+      "passes\n"
+      "passes_other\n" },
+    { "extern fn run(f: extern fn(j: *Job) -> int) -> int\n"
+      "extern fn find(name: cstring) -> extern fn()\n"
+      "struct Job { one: extern fn(n: int) -> int, two: fn(n: int) -> int, three: fn(n: i32) -> int }\n"
+      "fn uses(n: i32) -> int => context.temp.new(int).* + int(n)\n"
+      "fn plain(n: int) -> int => n\n"
+      "fn calls(j: *Job) -> int => j.one(3) + j.two(4)\n"
+      "fn start(j: *Job) -> int {\n"
+      "    j.one = bitcast(extern fn(n: int) -> int, find(\"one\"))\n"
+      "    j.two = plain\n"
+      "    j.three = uses\n"
+      "    return run(calls)\n"
+      "}\n",
+      "" },
+    { "extern fn run(f: extern fn(j: *Job) -> int) -> int\n"
+      "struct Job { one: extern fn(n: int) -> int, two: fn(n: int) -> int }\n"
+      "fn uses(n: i32) -> int => context.temp.new(int).* + int(n)\n"
+      "fn calls_c(j: *Job) -> int => j.one(3)\n"
+      "fn calls(j: *Job) -> int => j.two(4)\n"
+      "fn start(j: *Job) -> int {\n"
+      "    j.two = bitcast(fn(n: int) -> int, uses)\n"
+      "    return run(calls_c) + run(calls)\n"
+      "}\n",
+      "calls\n" },
+    { "extern fn run(f: extern fn(j: *Job) -> int) -> int\n"
+      "struct Job { none: ?fn(n: u8) -> int, a: fn(n: i32) -> int, b: fn(n: f32) -> int, c: fn(j: *Job) -> int, d: fn(n: i16) -> int, e: fn() -> int }\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn of_i32(n: i32) -> int => uses(1)\n"
+      "fn of_f32(n: f32) -> int => uses(2)\n"
+      "fn of_job(j: *Job) -> int => uses(3)\n"
+      "fn of_i16(n: i16) -> int => uses(4)\n"
+      "fn of_nothing() -> int => uses(5)\n"
+      "fn calls(j: *Job) -> int => j.none!!(3)\n"
+      "fn start(j: *Job) -> int {\n"
+      "    j.* = .{ nil, of_i32, of_f32, of_job, of_i16, of_nothing }\n"
+      "    return run(calls)\n"
+      "}\n",
+      "" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "fn uses(n: int) -> int => context.temp.new(int).* + n\n"
+      "fn start() -> int => run(uses) + missing\n",
+      "a:3:34: unknown name `missing`\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "struct Context { n: int }\n"
+      "struct Arena { n: int }\n"
+      "struct Thread { n: int }\n"
+      "once: int\n"
+      "key: int\n"
+      "main_arena: int\n"
+      "fn leave(n: int) -> int => n\n"
+      "fn enter(n: int) -> int => context.temp.new(int).* + leave(n) + once + key + main_arena\n"
+      "fn start(c: *Context, a: *Arena, t: *Thread) -> int => run(enter) + c.n + a.n + t.n\n",
+      "enter\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "mine: Arena\n"
+      "context { depth: int }\n"
+      "fn typed(n: int) -> int {\n"
+      "    context = Context.{ .temp = &mine, .depth = n }\n"
+      "    return reads()\n"
+      "}\n"
+      "fn other(n: int) -> int {\n"
+      "    context = Context.{ .depth = n }\n"
+      "    return reads()\n"
+      "}\n"
+      "fn reads() -> int => context.depth\n"
+      "fn start() -> int => run(typed) + run(other)\n",
+      "other\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "xs: [..]int\n"
+      "$parse(\"fn late(n: int) -> int => context.temp.new(int).* + n\")\n"
+      "fn start() -> int => run(late) + xs.len\n",
+      "late\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "xs: [..]int\n"
+      "fn field(name: string) -> code => $code(context.$(name))\n"
+      "fn named(n: int) -> int {\n"
+      "    p := $field(\"temp\")\n"
+      "    return p.new(int).* + n\n"
+      "}\n"
+      "fn start() -> int => run(named) + xs.len\n",
+      "named\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "fn main(n: int) -> int => context.temp.new(int).* + n\n"
+      "const MAIN: extern fn(n: int) -> int = main\n"
+      "export fn main() -> i32 => i32(run(MAIN))\n",
+      "main\n" },
+    { "extern fn run(f: extern fn(n: int) -> int) -> int\n"
+      "struct Foe { hp: int }\n"
+      "fn reads(n: int) -> int {\n"
+      "    kept := context\n"
+      "    foe := Foe.{ n }\n"
+      "    return foe.$(\"hp\") + int(kept.allocator == c_heap)\n"
+      "}\n"
+      "fn start() -> int => run(reads)\n",
+      "" },
+};
+
+static bool
+enters_threads(const char *text, const char *want)
+{
+    Arena arena = { 0 };
+    Lexer lx;
+    Checker c;
+    ParsedFile *files = parse_texts(&c, &arena, &lx, &text, 1, 1, false, NULL, false);
+    check_as_written(&c);
+
+    char *got = NULL;
+    size_t got_len = 0;
+    FILE *out = open_memstream(&got, &got_len);
+    check_print_diagnostics(out, &c);
+    for (int64_t k = 0; k < c.thread_entries.len; k++) {
+        if (c.thread_entries.ptr[k]) {
+            Name name = names_get(&lx.names, c.decls.name[c.ir.callbacks.ptr[k]]);
+            fprintf(out, "%.*s\n", (int)name.len, name.text);
+        }
+    }
+    fclose(out);
+
+    check_free(&c);
+    free(files);
+    arena_free(&arena);
+    return is_text(text, got, want);
+}
+
+TEST_CASE(thread_entries)
+{
+    for (size_t i = 0; i < sizeof THREAD_ENTRIES / sizeof THREAD_ENTRIES[0]; i++) {
+        REQUIRE(enters_threads(THREAD_ENTRIES[i].src, THREAD_ENTRIES[i].want));
     }
     return true;
 }
@@ -55631,6 +56042,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(entry_bodies);
     RUN_TEST_CASE(type_arguments);
     RUN_TEST_CASE(context_starts);
+    RUN_TEST_CASE(thread_entries);
     RUN_TEST_CASE(entry_starts);
     RUN_TEST_CASE(allocators);
     RUN_TEST_CASE(allocator_bodies);

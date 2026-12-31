@@ -59,7 +59,7 @@ check_files_for(Package *p, bool as_written, const char *const *texts, const cha
         }
         p->files[i] = (ParsedFile){ paths[i], src,        tokens,
                                     nodes,    (u32)count, (u32)parser.top_count,
-                                    false,    !parser.dollar_params, parser.growable };
+                                    false,    !parser.dollar_params, parser.growable, parser.temp };
     }
 
     check_init(&p->c, &p->lx.names, p->files, n);
@@ -1058,7 +1058,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 1147,
+    GRID_FUNCTIONS = 1150,
 };
 
 typedef struct

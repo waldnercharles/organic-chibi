@@ -10,6 +10,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -64,7 +65,7 @@ check_text_for(Program *p, Passes passes, const char *text, bool release_fast, b
 
     p->file = (ParsedFile){ "a",   src,        tokens,
                             nodes, (u32)count, (u32)parser.top_count,
-                            entry, !parser.dollar_params, parser.growable };
+                            entry, !parser.dollar_params, parser.growable, parser.temp };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     p->c.release_fast = release_fast;
     p->c.splits_all = passes == SPLIT_ALL;
@@ -564,7 +565,7 @@ rejects(const char *text)
     int count = parser_parse(&parser, tokens, ntokens, nodes);
     p.file = (ParsedFile){ "a",   src,        tokens,
                            nodes, (u32)count, (u32)parser.top_count,
-                           true,  !parser.dollar_params, parser.growable };
+                           true,  !parser.dollar_params, parser.growable, parser.temp };
     check_init(&p.c, &p.lx.names, &p.file, 1);
     check_package(&p.c);
     bool ok = count >= 0 && p.c.diags.len == 0 && !jit_compile(&p.n, &p.c, CONVENTION_HOST, 0) &&
@@ -4888,6 +4889,45 @@ TEST_CASE(large_callback)
     y.a[0] = 5;
     y.a[599] = 6;
     REQUIRE(take(1, x, 4, y) == 654321);
+    release_program(&p);
+    return true;
+}
+
+static const char THREAD_CALLBACK[] =
+    "struct Job { n: int, here: ?*Arena, there: ?*Arena }\n"
+    "fn work(job: *Job) -> ?*u8 {\n"
+    "    xs := context.temp.array(int)\n"
+    "    for i in 0..job.n {\n"
+    "        xs.push(i)\n"
+    "    }\n"
+    "    job.n = xs[xs.len - 1]\n"
+    "    job.there = context.temp\n"
+    "    return nil\n"
+    "}\n"
+    "fn give(job: *Job) -> extern fn(job: *Job) -> ?*u8 {\n"
+    "    job.here = context.temp\n"
+    "    return work\n"
+    "}\n";
+
+typedef struct {
+    int64_t n;
+    void *here, *there;
+} ThreadJob;
+
+typedef void *RUN_JOB(void *);
+typedef RUN_JOB *GIVE_JOB(void *, ThreadJob *);
+
+TEST_CASE(thread_callback)
+{
+    Program p;
+    REQUIRE(build(&p, THREAD_CALLBACK));
+    ThreadJob job = { .n = 100000 };
+    RUN_JOB *run = ((GIVE_JOB *)fn(&p, "give"))(CONTEXT, &job);
+
+    pthread_t thread;
+    REQUIRE(pthread_create(&thread, NULL, run, &job) == 0);
+    REQUIRE(pthread_join(thread, NULL) == 0);
+    REQUIRE(job.n == 99999 && job.there && job.there != job.here);
     release_program(&p);
     return true;
 }
@@ -9702,7 +9742,7 @@ TEST_CASE(own_allocators)
 }
 
 static const char *const ARENAS_NAMES[] = {
-    "ar0", "ar1", "ar2", "ar3", "ar4", "ar5", "ar6", "ar7", "ar8", "ar9", "ar10", "ar11",
+    "ar0", "ar1", "ar2", "ar3", "ar4", "ar5", "ar6", "ar7", "ar8", "ar9", "ar10", "ar11", "ar12", "ar13", "ar14",
 };
 
 static const CallCase ARENAS_CASES[] = {
@@ -9718,6 +9758,9 @@ static const CallCase ARENAS_CASES[] = {
     { "ar9", 0, 0, 64001, 0 },
     { "ar10", 0, 0, 16110489, 0 },
     { "ar11", 0, 0, 194222, 0 },
+    { "ar12", 0, 0, 202, 0 },
+    { "ar13", 0, 0, 50246929525107565, 0 },
+    { "ar14", 0, 0, 19710784267495, 0 },
     { "ar0", 5, 3, 7955376, 0 },
     { "ar1", 5, 3, -1925491044515212598, 0 },
     { "ar2", 5, 3, 31288845368616, 0 },
@@ -9730,6 +9773,9 @@ static const CallCase ARENAS_CASES[] = {
     { "ar9", 5, 3, 128128, 0 },
     { "ar10", 5, 3, 7536993, 0 },
     { "ar11", 5, 3, -3831861785737534985, 0 },
+    { "ar12", 5, 3, 341599, 0 },
+    { "ar13", 5, 3, 50246980938248515, 0 },
+    { "ar14", 5, 3, 74675534860005, 0 },
     { "ar0", -3, -3, 6742319662323715456, 0 },
     { "ar1", -3, -3, -3354176669500831618, 0 },
     { "ar2", -3, -3, 71386980562817, 0 },
@@ -9742,6 +9788,9 @@ static const CallCase ARENAS_CASES[] = {
     { "ar9", -3, -3, 256256, 0 },
     { "ar10", -3, -3, 7998273, 0 },
     { "ar11", -3, -3, -4701346948966779659, 0 },
+    { "ar12", -3, -3, 897737015811589290, 0 },
+    { "ar13", -3, -3, 50246898677222995, 0 },
+    { "ar14", -3, -3, -14524179721025, 0 },
     { "ar0", 13, 12, 47425993123490, 0 },
     { "ar1", 13, 12, 4431506757130469468, 0 },
     { "ar2", 13, 12, 71386980562817, 0 },
@@ -9754,6 +9803,9 @@ static const CallCase ARENAS_CASES[] = {
     { "ar9", 13, 12, 288224, 0 },
     { "ar10", 13, 12, 8305793, 0 },
     { "ar11", 13, 12, -2821221759625937214, 0 },
+    { "ar12", 13, 12, 8855209846081976, 0 },
+    { "ar13", 13, 12, -4640945464564144979, 0 },
+    { "ar14", 13, 12, 167015533523505, 0 },
     { "ar0", 7, -1, 389817437, 0 },
     { "ar1", 7, -1, 4727584723660212350, 0 },
     { "ar2", 7, -1, 68602887621022049, 0 },
@@ -9766,6 +9818,9 @@ static const CallCase ARENAS_CASES[] = {
     { "ar9", 7, -1, 160160, 0 },
     { "ar10", 7, -1, 7680513, 0 },
     { "ar11", 7, -1, -271848276920463391, 0 },
+    { "ar12", 7, -1, -7366024108848791174, 0 },
+    { "ar13", 7, -1, 50247001503504895, 0 },
+    { "ar14", 7, -1, 91218276020505, 0 },
     { "ar0", 4, 8, 343233, 0 },
     { "ar1", 4, 8, 647228282130647964, 0 },
     { "ar2", 4, 8, 3716599893929, 0 },
@@ -9778,6 +9833,9 @@ static const CallCase ARENAS_CASES[] = {
     { "ar9", 4, 8, 128096, 0 },
     { "ar10", 4, 8, 6864409, 0 },
     { "ar11", 4, 8, 8217225448371440324, 0 },
+    { "ar12", 4, 8, 526892274, 0 },
+    { "ar13", 4, 8, -4641038789748642729, 0 },
+    { "ar14", 4, 8, 69544448362295, 0 },
     { "ar0", 12, 5, 2792744022847, 0 },
     { "ar1", 12, 5, -6058090697183251676, 0 },
     { "ar2", 12, 5, 1922859265936, 0 },
@@ -9790,6 +9848,9 @@ static const CallCase ARENAS_CASES[] = {
     { "ar9", 12, 5, 256224, 0 },
     { "ar10", 12, 5, 6556889, 0 },
     { "ar11", 12, 5, -7834211687175424329, 0 },
+    { "ar12", 12, 5, 34876372992, 0 },
+    { "ar13", 12, 5, -4640955901370622519, 0 },
+    { "ar14", 12, 5, 149323310695515, 0 },
 };
 
 TEST_CASE(arenas)
@@ -11046,6 +11107,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(variadic_calls);
     RUN_TEST_CASE(callbacks);
     RUN_TEST_CASE(large_callback);
+    RUN_TEST_CASE(thread_callback);
     RUN_TEST_CASE(callback_stack_limit);
     RUN_TEST_CASE(huge_arguments);
     RUN_TEST_CASE(exports);

@@ -36,6 +36,8 @@ const MINUS_ZERO_32 := 0x80000000
 const MINUS_ZERO_64 := 0x8000000000000000
 const LANES_TURNED := 1 | 2 << 2 | 0 << 4 | 3 << 6
 
+$assert(u32(NameId.abs) == u32(NameId.sort) + 1)
+
 fn is_fallback_name(name: NameId) -> bool {
     return name in NameId.own_context..=NameId.normalize
 }

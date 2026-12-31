@@ -4343,6 +4343,202 @@ TEST_CASE(starts_contexts)
     return true;
 }
 
+static const char THREAD_ARENAS[] =
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "extern fn pthread_create(thread: *u64, options: ?*u8, run: extern fn(job: *Job) -> ?*u8, job: *Job) -> i32\n"
+    "\n"
+    "extern fn pthread_join(thread: u64, result: ?*u8) -> i32\n"
+    "\n"
+    "extern \"qsort\" fn c_sort(first: *Item, n: u64, size: u64, order: extern fn(a: *Item, b: *Item) -> i32)\n"
+    "\n"
+    "struct Level { memory: Arena }\n"
+    "\n"
+    "struct Job {\n"
+    "    context: Context\n"
+    "    count: int\n"
+    "    step: fn(n: int) -> int = double\n"
+    "    next: ?*Job\n"
+    "    sum: int\n"
+    "    places: [4]?*Arena\n"
+    "    depths: [4]int\n"
+    "    strays: int\n"
+    "    on_heap: bool\n"
+    "}\n"
+    "\n"
+    "struct Item { key: i32, job: *Job }\n"
+    "\n"
+    "context {\n"
+    "    allocator = &level.memory.allocator\n"
+    "    depth: int = 1\n"
+    "}\n"
+    "\n"
+    "level: Level\n"
+    "mine: Arena\n"
+    "\n"
+    "fn squares(n: int) -> []int {\n"
+    "    xs := context.temp.array(int)\n"
+    "    for i in 0..n {\n"
+    "        xs.push(i * i)\n"
+    "    }\n"
+    "    return xs[0..]\n"
+    "}\n"
+    "\n"
+    "fn total(n: int) -> int {\n"
+    "    sum := 0\n"
+    "    for x in squares(n) {\n"
+    "        sum += x\n"
+    "    }\n"
+    "    return sum\n"
+    "}\n"
+    "\n"
+    "fn double(n: int) -> int => 2 * n\n"
+    "\n"
+    "fn note(job: *Job, k: int) {\n"
+    "    job.places[k] = context.temp\n"
+    "    job.depths[k] = context.depth\n"
+    "}\n"
+    "\n"
+    "fn order(a: *Item, b: *Item) -> i32 {\n"
+    "    a.job.strays += int(context.temp != a.job.places[0])\n"
+    "    difference := context.temp.new(i32)\n"
+    "    difference.* = a.key - b.key\n"
+    "    return difference.*\n"
+    "}\n"
+    "\n"
+    "fn sorted(job: *Job) -> bool {\n"
+    "    items := Item.[ .{ 3, job }, .{ 1, job }, .{ 2, job } ]\n"
+    "    c_sort(&items[0], 3, sizeof(Item), order)\n"
+    "    return items[0].key == 1 and items[1].key == 2 and items[2].key == 3\n"
+    "}\n"
+    "\n"
+    "fn work(job: *Job) -> ?*u8 {\n"
+    "    note(job, 0)\n"
+    "    job.on_heap = context.allocator == c_heap\n"
+    "\n"
+    "    thread: u64\n"
+    "    if job.next {\n"
+    "        _ = pthread_create(&thread, nil, RUNS[job.strays], job.next)\n"
+    "    }\n"
+    "\n"
+    "    for _ in 0..300 {\n"
+    "        job.sum += job.step(job.count)\n"
+    "        context.temp.reset()\n"
+    "    }\n"
+    "    job.sum += int(sorted(job))\n"
+    "\n"
+    "    context = job.context\n"
+    "    note(job, 1)\n"
+    "    {\n"
+    "        context = .{ .temp = &mine, .depth = 8 }\n"
+    "        note(job, 2)\n"
+    "    }\n"
+    "    context = .{}\n"
+    "    note(job, 3)\n"
+    "\n"
+    "    if job.next {\n"
+    "        _ = pthread_join(thread, nil)\n"
+    "    }\n"
+    "    return nil\n"
+    "}\n"
+    "\n"
+    "fn plain(job: *Job) -> ?*u8 {\n"
+    "    job.sum = job.count + 1\n"
+    "    return nil\n"
+    "}\n"
+    "\n"
+    "const RUNS := (extern fn(job: *Job) -> ?*u8).[ work, plain ]\n"
+    "\n"
+    "own := context.temp\n"
+    "context.depth = 5\n"
+    "jobs: [5]Job\n"
+    "for &job, i in jobs {\n"
+    "    job.* = .{ .context = context, .count = 10 * (i + 1), .step = if i == 2 then double else total }\n"
+    "}\n"
+    "for i in 0..3 {\n"
+    "    jobs[i].next = &jobs[i + 1]\n"
+    "}\n"
+    "\n"
+    "for run, i in RUNS {\n"
+    "    thread: u64\n"
+    "    _ = pthread_create(&thread, nil, run, &jobs[4 * i])\n"
+    "    _ = pthread_join(thread, nil)\n"
+    "}\n"
+    "\n"
+    "for job in jobs {\n"
+    "    shared := 0\n"
+    "    for other in jobs {\n"
+    "        shared += int(job.places[0] == other.places[0])\n"
+    "    }\n"
+    "    kept := int(job.places[1] == job.places[0]) + int(job.places[3] == job.places[0])\n"
+    "    _ = say(\"%lld %d %d %lld\", job.sum, shared, job.places[0] == own, kept)\n"
+    "    _ = say(\" %d %d %lld\", job.places[2] == &mine, job.on_heap, job.strays)\n"
+    "    for depth in job.depths {\n"
+    "        _ = say(\" %lld\", depth)\n"
+    "    }\n"
+    "    _ = say(\"\\n\")\n"
+    "}\n"
+    "\n"
+    "here := Job.{ .context = context }\n"
+    "here.places[0] = own\n"
+    "_ = say(\"%d %lld \", sorted(&here), here.strays)\n"
+    "_ = say(\"%lld %d\\n\", total(4), context.temp == own)\n"
+    "context.temp.free()\n";
+
+TEST_CASE(gives_threads_arenas)
+{
+    static const char *const RUNS[] = {
+        "85501 1 0 2 1 1 0 1 5 8 1\n"
+        "741001 1 0 2 1 1 0 1 5 8 1\n"
+        "18001 1 0 2 1 1 0 1 5 8 1\n"
+        "6162001 1 0 2 1 1 0 1 5 8 1\n"
+        "51 1 0 2 0 0 0 0 0 0 0\n"
+        "1 0 14 1\n",
+    };
+    REQUIRE(runs_alike(THREAD_ARENAS, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
+static const char THREAD_STARTS[] =
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "extern fn pthread_create(thread: *u64, options: ?*u8, run: extern fn(found: *Found) -> ?*u8, found: *Found) -> i32\n"
+    "\n"
+    "extern fn pthread_join(thread: u64, result: ?*u8) -> i32\n"
+    "\n"
+    "struct Found { allocator: ?*Allocator, place: ?*void }\n"
+    "\n"
+    "context { allocator = &pool.allocator }\n"
+    "\n"
+    "pool: Arena\n"
+    "\n"
+    "fn work(found: *Found) -> ?*u8 {\n"
+    "    found.* = .{ context.allocator, place() }\n"
+    "    return nil\n"
+    "}\n"
+    "\n"
+    "here: Found\n"
+    "there: Found\n"
+    "_ = work(&here)\n"
+    "thread: u64\n"
+    "_ = pthread_create(&thread, nil, work, &there)\n"
+    "_ = pthread_join(thread, nil)\n"
+    "_ = say(\"%d %d\", here.allocator == &pool.allocator, there.allocator == c_heap)\n"
+    "_ = say(\" %d\\n\", here.place != there.place)\n"
+    "\n";
+
+TEST_CASE(starts_contexts_of_threads)
+{
+    static const char *const PLACES[] = { "fn place() -> ?*void => context.temp\n", "fn place() -> ?*void => nil\n" };
+    static const char *const RUNS[] = { "1 1 1\n", "1 1 0\n" };
+    for (u32 k = 0; k < sizeof RUNS / sizeof RUNS[0]; k++) {
+        char text[4096];
+        snprintf(text, sizeof text, "%s%s", THREAD_STARTS, PLACES[k]);
+        REQUIRE(runs_alike(text, &RUNS[k], 1));
+    }
+    return true;
+}
+
 static const char SIGNATURES[] =
     "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
     "\n"
@@ -4400,6 +4596,7 @@ TEST_CASE(moves_arguments_from_c)
     static const char *const STARTS[] = {
         "fn touch() {\n}\nrun()\n",
         "fn touch() {\n}\ncontext.depth = 2\nrun()\n",
+        "fn touch() {\n    context.temp.reset()\n}\nrun()\n",
     };
     static const char *const RUNS[] = {
         "12341 567 0.5 1.5 2.5 3.5\n"
@@ -4408,6 +4605,11 @@ TEST_CASE(moves_arguments_from_c)
         "12345 67891\n"
         "4 3\n",
         "12342 567 0.5 1.5 2.5 3.5\n"
+        "12341 567 0.5 1.5 2.5 3.5\n"
+        "12345 6 0.5 1.5 2.5 3.5\n"
+        "12345 67891\n"
+        "4 3\n",
+        "12341 567 0.5 1.5 2.5 3.5\n"
         "12341 567 0.5 1.5 2.5 3.5\n"
         "12345 6 0.5 1.5 2.5 3.5\n"
         "12345 67891\n"
@@ -6048,6 +6250,8 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(points_constants_at_variables);
     RUN_TEST_CASE(points_constants_across_files);
     RUN_TEST_CASE(starts_contexts);
+    RUN_TEST_CASE(gives_threads_arenas);
+    RUN_TEST_CASE(starts_contexts_of_threads);
     RUN_TEST_CASE(moves_arguments_from_c);
     RUN_TEST_CASE(rereads_memory_seen_as_bytes);
     RUN_TEST_CASE(makes_types_from_variables);

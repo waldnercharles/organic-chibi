@@ -20,6 +20,7 @@ typedef struct
     bool entry;
     bool plain_signatures;
     bool growable;
+    u8 temp;
 } ParsedFile;
 
 typedef enum
@@ -1149,6 +1150,12 @@ typedef struct
     bool names_globals;
     GROWABLE(ContextStart) context_starts;
     GROWABLE(LocalConst) start_consts;
+    bool globals_placed;
+    bool casts_functions;
+    bool named_temp;
+    u32 temp_block;
+    u32 kept_temp;
+    GROWABLE(u32) thread_entries;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

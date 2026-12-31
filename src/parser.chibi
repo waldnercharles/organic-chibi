@@ -1,5 +1,8 @@
 const MAX_DIMS := 4
 
+const MAKES_NAMES: u8 = 1
+const NAMES_TEMP: u8 = 2
+
 struct Nodes {
     kinds: [*]NodeKind,
     tokens: [*]u32,
@@ -24,6 +27,7 @@ struct Parser {
     operand_types: i32,
     dollar_params: bool,
     growable: bool,
+    temp: u8,
     unnamed_param: i32,
     in_pattern: bool,
     arrow: i32,
@@ -117,6 +121,12 @@ fn starts_line(p: *Parser) -> bool {
     return lexer_token_starts_line(p.tokens, p.pos)
 }
 
+@inline fn note_member(p: *Parser, at: i32) {
+    if NameId(p.tokens.ids[at]) == .temp {
+        p.temp |= NAMES_TEMP
+    }
+}
+
 @inline fn mark_item(p: *Parser) {
     if marked_item[p.out.kinds[p.count - 1]] {
         parser_emit(p, .item, p.pos - 1)
@@ -128,6 +138,7 @@ fn starts_line(p: *Parser) -> bool {
         at := p.pos
         kinds := p.tokens.kinds
         if kinds[at] == .period and lexer_kind_has_id(kinds[at + 1]) and kinds[at + 2] == .eq {
+            note_member(p, at + 1)
             parser_emit(p, .arg_name, at + 1)
             parser_emit(p, .value, at + 2)
             p.pos += 3
@@ -327,6 +338,7 @@ fn parse_postfix(p: *Parser) -> void {
                     if hole < 0 {
                         return
                     }
+                    p.temp |= MAKES_NAMES
                     parser_emit(p, .field, hole)
                     continue
                 }
@@ -336,6 +348,7 @@ fn parse_postfix(p: *Parser) -> void {
                 }
                 pos_old := p.pos
                 p.pos += 1
+                note_member(p, pos_old)
                 parser_emit(p, .field, pos_old)
             }
             .deref => {
@@ -405,6 +418,9 @@ fn parse_postfix(p: *Parser) -> void {
                 }
                 pos_old := p.pos
                 p.pos += 1
+                if NameId(p.tokens.ids[pos_old - 1]) == .parse {
+                    p.temp |= MAKES_NAMES
+                }
                 parser_emit(p, .call_args, pos_old)
                 p.brackets += 1
                 parse_items(p, .rparen)
@@ -2175,6 +2191,10 @@ fn parse_struct_member(p: *Parser, within: NodeKind) -> bool {
         return false
     }
     if p.tokens.kinds[p.pos] == .eq and within == .context {
+        note_member(p, name)
+        if NameId(p.tokens.ids[name]) == .none {
+            p.temp |= MAKES_NAMES
+        }
         parser_emit(p, .member_value_start, p.pos)
         p.pos += 1
         parse_binary(p, PREC_OR)

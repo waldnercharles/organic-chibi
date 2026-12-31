@@ -995,7 +995,7 @@ fn put_adapter(s: *Source, decl: u32) {
     write(s.out, if c.decls[decl].flags.exported then "" else "static ")
     put_c_signature(s, decl)
     write(s.out, if c.types[type].arg1 & 0xFFFFFFFF == u64(TypeId.void) then " { " else " { return ")
-    put_name(s, decl)
+    put_name(s, called_by_c(c, decl))
     if s.start == NO_SLOT {
         write(s.out, "(0")
     } else {

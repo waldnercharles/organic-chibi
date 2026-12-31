@@ -445,7 +445,7 @@ fn top_name(c: *Checker, file: u32, s: u32) -> NameId {
 }
 
 fn is_own_name(name: NameId) -> bool {
-    return name in NameId.own_context..=NameId.own_counting
+    return name in NameId.own_context..=NameId.own_context_type
 }
 
 fn hide_shared_names(tokens: Tokens, ntokens: u32) {

@@ -48,12 +48,16 @@ struct ContextStart {
     if c.allocator == 0 {
         add_allocators(c)
     }
+    extended := c.context_blocks.len != 1
+    if temp_use(c) != 0 {
+        add_temp(c)
+    }
     file := add_own_file(c, CONTEXT_PATH, CONTEXT_PREFIX, CONTEXT_LINES[0..])
     c.context = u32(c.decls.len)
     declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
     c.decls[c.context].name = .context_type
     for decl in c.context..u32(c.decls.len) {
-        c.decls[decl].flags.runtime = c.context_blocks.len == 1
+        c.decls[decl].flags.runtime = !extended
     }
 }
 
@@ -233,6 +237,11 @@ fn fields_start(c: *Checker, decl: u32) -> bool {
     starts := true
     complete := !c.context_lost
     for decl in c.context_blocks {
+        if decl == c.temp_block and replaces_temp(c) {
+            _ = c.context_blocks.pop()
+            c.temp_block = 0
+            break
+        }
         need(c, decl, file, token)
         starts = starts and c.decls[decl].phase >= PHASE_RESOLVED
         complete = complete and !c.decls[decl].flags.incomplete
@@ -436,11 +445,51 @@ fn moved_place(c: *Checker, target: Operand, root: u32, slot: u32) -> Operand {
     return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }
 }
 
+fn names_temp(c: *Checker, node: u32) -> bool {
+    f := c.files[c.body.file]
+    kinds := f.nodes.kinds
+    if !(kinds[node - 1] in .{.literal, .anon_literal}) {
+        return false
+    }
+
+    last := node - 2
+    while kinds[last] != list_starts[kinds[node - 1]] {
+        first := subtree_first(kinds, last)
+        if kinds[last] == .named_arg and NameId(f.tokens.ids[f.nodes.tokens[first]]) == .temp {
+            return true
+        }
+        last = first - 1
+    }
+    return false
+}
+
+fn temp_address(c: *Checker, context: u32) -> u32 {
+    m := find_member(c, c.context, .temp)
+    return check_emit(c, .field, pointer_type(c, c.members[m].type), context, field_layout(c, c.context, m))
+}
+
+fn keep_temp(c: *Checker, node: u32) {
+    type := c.members[find_member(c, c.context, .temp)].type
+    slot := add_slot(c, .none, type, node)
+    check_store_local(c, slot, check_load_at(c, type, temp_address(c, context_address(c))))
+    c.kept_temp = slot + 1
+}
+
+@cold fn restore_temp(c: *Checker) {
+    kept := load_local(c, c.kept_temp - 1)
+    to := temp_address(c, copy_address(c, c.contexts[c.body.context - 1].slot))
+    check_store_at(c, kept.type, to, kept)
+    c.kept_temp = 0
+}
+
 @cold fn change_context(c: *Checker, node: u32, token: u32, target: Operand, root: u32) -> Operand {
     several := c.files[c.body.file].nodes.kinds[node] == .destructure_assign
     at := u32(if several then list_start(c, .targets_start) else c.stack.len - 1)
+    whole := c.body.code.ops[c.body.first + value_of(target)].kind in .{.context, .addr}
+    if whole and c.temp_block != 0 and !names_temp(c, node) {
+        keep_temp(c, node)
+    }
     if !continues_change(c, at) {
-        whole := c.body.code.ops[c.body.first + value_of(target)].kind in .{.context, .addr}
         begin_change(c, node, whole)
     }
 

@@ -53,7 +53,7 @@ fn mark_targets(c: *Checker, r: *Reach, image: [*]u8, relocs: []u32) {
     for slot in relocs {
         word := mem.unaligned_load(u64, image + slot)
         if word & SLOT_C != 0 and slot_fn(word) != 0 {
-            mark_func(c, r, slot_fn(word))
+            mark_func(c, r, called_by_c(c, slot_fn(word)))
         } else if slot_fn(word) != 0 {
             mark_taken(c, r, slot_fn(word))
         } else if !is_global_word(word) {
@@ -92,7 +92,7 @@ fn reach_from(c: *Checker, r: *Reach, f: u32) {
             if code.ops[k].kind == .function {
                 mark_taken(c, r, code.ops[k].b)
             } else {
-                mark_func(c, r, if code.ops[k].kind == .call then code.ops[k].a else code.ops[k].b)
+                mark_func(c, r, if code.ops[k].kind == .call then code.ops[k].a else called_by_c(c, code.ops[k].b))
             }
             found &= found - 1
         }
@@ -121,7 +121,7 @@ fn reach_all(c: *Checker, r: *Reach, all: bool) {
     }
     for decl in ir.callbacks {
         if c.decls[decl].flags.exported {
-            mark_func(c, r, decl)
+            mark_func(c, r, called_by_c(c, decl))
         }
     }
     mark_targets(c, r, ir.globals.ptr, ir.global_relocs)

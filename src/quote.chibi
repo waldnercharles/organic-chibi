@@ -883,6 +883,7 @@ fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
         .count = u32(count),
         .top_count = u32(p.top_count),
         .growable = p.growable,
+        .temp = p.temp,
     }, file)
     if p.growable and c.runtime_file == 0 {
         add_runtime(c)

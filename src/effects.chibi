@@ -749,41 +749,39 @@ fn fn_shape(c: *Checker, type: TypeId) -> u64 {
     return type_key(c, TYPE_FN, c.types[type].arg0, c.types[type].arg1 & ~u64(0xFFFFFFFF) | u64(value), 0)
 }
 
-fn take_function(e: *Effects, decl: u32) {
-    e.taken.push(Taken.{ .shape = fn_shape(e.c, e.c.decls[decl].type), .decl = decl })
+fn take_function(c: *Checker, taken: *[..]Taken, decl: u32) {
+    taken.push(Taken.{ .shape = fn_shape(c, c.decls[decl].type), .decl = decl })
 }
 
-fn take_slot(e: *Effects, word: u64) {
+fn take_slot(c: *Checker, taken: *[..]Taken, callbacks: *[..]u32, word: u64) {
     decl := slot_fn(word)
     if decl == 0 {
         return
     }
     if word & SLOT_C != 0 {
-        e.callbacks.push(decl)
+        callbacks.push(decl)
     } else {
-        take_function(e, decl)
+        take_function(c, taken, decl)
     }
 }
 
-@noinline fn gather_functions(e: *Effects) {
-    c := e.c
+@noinline fn gather_functions(c: *Checker, taken: *[..]Taken, callbacks: *[..]u32) {
     ir := &c.ir
     for decl in c.taken {
-        take_function(e, decl)
+        take_function(c, taken, decl)
     }
     for slot in ir.data_relocs {
-        take_slot(e, mem.unaligned_load(u64, ir.data.ptr + slot))
+        take_slot(c, taken, callbacks, mem.unaligned_load(u64, ir.data.ptr + slot))
     }
     for slot in ir.global_relocs {
-        take_slot(e, mem.unaligned_load(u64, ir.globals.ptr + slot))
+        take_slot(c, taken, callbacks, mem.unaligned_load(u64, ir.globals.ptr + slot))
     }
     for decl in ir.callbacks {
         if !c.decls[decl].flags.exported or c.decls[decl].name != .main {
-            e.callbacks.push(decl)
+            callbacks.push(decl)
         }
     }
-    sort(e.taken, fn(a, b) => a.shape < b.shape)
-    e.gathered = true
+    sort(taken.*, fn(a, b) => a.shape < b.shape)
 }
 
 fn scan_taken(e: *Effects, type: TypeId) {
@@ -821,7 +819,8 @@ fn scan_type(e: *Effects, type: TypeId, part: TypePart) {
     }
 
     if (type == .none or c.types[type].kind == TYPE_FN) and !e.gathered {
-        gather_functions(e)
+        gather_functions(c, &e.taken, &e.callbacks)
+        e.gathered = true
     }
     if type == .none {
         for decl in e.callbacks {

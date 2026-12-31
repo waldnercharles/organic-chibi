@@ -198,6 +198,7 @@ fn parse_program(err: *Writer, p: *Program, paths: [*][*]u8, srcs: [][]u8) -> !v
             .entry = i == 0,
             .plain_signatures = !parser.dollar_params,
             .growable = parser.growable,
+            .temp = parser.temp,
         }
     }
 

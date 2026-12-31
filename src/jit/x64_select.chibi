@@ -4647,11 +4647,12 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
     if e.c.changes_context {
         lea_absolute(&e.as, u32(INT_ARG_REGS[hidden]), start_address(e))
     }
+    entry := bitcast(u64, n.entries + called_by_c(e.c, decl))
     if frame == 0 {
-        branch_through(&e.as, GROUP5_JUMP, bitcast(u64, n.entries + decl))
+        branch_through(&e.as, GROUP5_JUMP, entry)
         return
     }
-    branch_through(&e.as, GROUP5_CALL, bitcast(u64, n.entries + decl))
+    branch_through(&e.as, GROUP5_CALL, entry)
     put(&e.as, OP_LEAVE)
     popped := here(&e.as)
     put(&e.as, OP_RET)

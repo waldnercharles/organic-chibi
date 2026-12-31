@@ -215,6 +215,7 @@ struct ParsedFile {
     entry: bool,
     plain_signatures: bool,
     growable: bool,
+    temp: u8,
 }
 
 struct NameHole {
@@ -966,6 +967,12 @@ struct Checker {
     names_globals: bool,
     context_starts: [..]ContextStart,
     start_consts: [..]LocalConst,
+    globals_placed: bool,
+    casts_functions: bool,
+    named_temp: bool,
+    temp_block: u32,
+    kept_temp: u32,
+    thread_entries: [..]u32,
 }
 
 struct LineBlock {
@@ -5966,6 +5973,10 @@ fn global_align(c: *Checker, type: TypeId) -> u32 {
             o = cast_untyped(c, o, to)
         }
         return Operand.{ .type = to, .ref = o.ref & ~u32(REF_RESULT) }
+    }
+    called := fn_part(c, from)
+    if called != .none and !is_c_fn(c, called) and !is_own_file(c, file) {
+        c.casts_functions = true
     }
 
     need := pointee_align(c, to)
@@ -14344,6 +14355,51 @@ fn bits_container(c: *Checker, container: Operand, slot: u32) -> Operand {
     lose_value(c, target.ref)
 }
 
+fn assign_aggregate(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, target: Operand, target_token: u32, v: Operand, v_token: u32) {
+    type := place_type(c, target)
+    inside := if kind != .assign and is_memory_optional(c, type) then written_inside(c, file, target_token, target) else target
+    if inside.ref != target.ref and !is_aggregate(c, place_type(c, inside)) {
+        assign_at(c, file, node, token, kind, inside, v, v_token)
+        return
+    }
+    if kind != .assign {
+        assign_lanes(c, file, node, token, kind, inside, v)
+        return
+    }
+    if v.type == OPERAND_START {
+        start_place(c, node, target, type)
+        return
+    }
+    if is_array(c, type) and takes_lane(c, v, lanes_of(c, type).elem) {
+        fill_place(c, file, v_token, target, type, v)
+        return
+    }
+    if v.type == .nil and is_memory_optional(c, type) or takes_inside(c, type, v) {
+        assign_inside(c, target, v)
+        return
+    }
+    to := stored_type(c, type, v)
+    from := check_convert(c, file, v_token, v, to)
+    if from.type == .none {
+        return
+    }
+    late := late_read(c, from)
+    key := if holds_value(c, from) then filled_key(c, target) else NO_SLOT
+    if to != type {
+        address := place_address(c, target)
+        note_write(c, address, type, false)
+        emit(c, .store_at, to, address, operand_ir(c, from))
+    } else {
+        copy_place(c, target, from)
+    }
+    if key != NO_SLOT {
+        learn_written(c, key)
+    } else if target.type == OPERAND_LOCAL {
+        lose_value(c, target.ref)
+        copy_late(c, target.ref, late)
+    }
+}
+
 fn assign_to(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, target_in: Operand, target_token: u32, v_in: Operand, v_token_in: u32) {
     target := target_in
     v := v_in
@@ -14385,47 +14441,9 @@ fn assign_to(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
         return
     }
     if is_place(target) and is_aggregate(c, place_type(c, target)) {
-        type := place_type(c, target)
-        inside := if kind != .assign and is_memory_optional(c, type) then written_inside(c, file, target_token, target) else target
-        if inside.ref != target.ref and !is_aggregate(c, place_type(c, inside)) {
-            assign_at(c, file, node, token, kind, inside, v, v_token)
-            return
-        }
-        if kind != .assign {
-            assign_lanes(c, file, node, token, kind, inside, v)
-            return
-        }
-        if v.type == OPERAND_START {
-            start_place(c, node, target, type)
-            return
-        }
-        if is_array(c, type) and takes_lane(c, v, lanes_of(c, type).elem) {
-            fill_place(c, file, v_token, target, type, v)
-            return
-        }
-        if v.type == .nil and is_memory_optional(c, type) or takes_inside(c, type, v) {
-            assign_inside(c, target, v)
-            return
-        }
-        to := stored_type(c, type, v)
-        from := check_convert(c, file, v_token, v, to)
-        if from.type == .none {
-            return
-        }
-        late := late_read(c, from)
-        key := if holds_value(c, from) then filled_key(c, target) else NO_SLOT
-        if to != type {
-            address := place_address(c, target)
-            note_write(c, address, type, false)
-            emit(c, .store_at, to, address, operand_ir(c, from))
-        } else {
-            copy_place(c, target, from)
-        }
-        if key != NO_SLOT {
-            learn_written(c, key)
-        } else if target.type == OPERAND_LOCAL {
-            lose_value(c, target.ref)
-            copy_late(c, target.ref, late)
+        assign_aggregate(c, file, node, token, kind, target, target_token, v, v_token)
+        if c.kept_temp != 0 {
+            restore_temp(c)
         }
         return
     }
@@ -16490,7 +16508,7 @@ fn place_entry_var(c: *Checker, file: u32, token: u32, decl: u32, t: TypeId) -> 
         return false
     }
 
-    at := if d[c.entry].busy != 0 then append_global(c, file, token, t) else reserve_zeroed(c, file, token, t)
+    at := if c.globals_placed then append_global(c, file, token, t) else reserve_zeroed(c, file, token, t)
     if at == NO_SLOT {
         return false
     }
@@ -23305,21 +23323,25 @@ fn write_hole_part(c: *Checker, o: Operand, out: ?[*]u8) -> u64 {
     return u64(n)
 }
 
-fn kept_name(c: *Checker, text: [*]u8, len: u32) -> NameId {
-    arena := c.names.arena
-    mark := arena_mark(arena)
-    kept := bitcast([*]u8, arena_alloc(arena, u64(len), 1))
-    if len != 0 {
-        kept[0:len] = text[0:len]
-    }
+fn made_name(c: *Checker, text: [*]u8, len: u32, mark: ArenaMark) -> NameId {
     count := c.names.count
-    name := names_intern(c.names, kept, len)
+    name := names_intern(c.names, text, len)
     if c.names.count == count {
-        arena_restore(arena, mark)
+        arena_restore(c.names.arena, mark)
     } else {
         grow_named(c)
     }
+    c.named_temp = c.named_temp or name == .temp
     return name
+}
+
+fn kept_name(c: *Checker, text: [*]u8, len: u32) -> NameId {
+    mark := arena_mark(c.names.arena)
+    kept := bitcast([*]u8, arena_alloc(c.names.arena, u64(len), 1))
+    if len != 0 {
+        kept[0:len] = text[0:len]
+    }
+    return made_name(c, kept, len, mark)
 }
 
 fn kept_text(c: *Checker, text: [*]u8, size: u64) -> NameId {
@@ -23369,9 +23391,8 @@ fn is_name_text(text: [*]u8, len: u64) -> bool {
         len += n
     }
 
-    arena := c.names.arena
-    mark := arena_mark(arena)
-    text := bitcast([*]u8, arena_alloc(arena, len, 1))
+    mark := arena_mark(c.names.arena)
+    text := bitcast([*]u8, arena_alloc(c.names.arena, len, 1))
     at: u64 = 0
     for i in first..c.stack.len {
         at += write_hole_part(c, c.stack[i].operand, text + at)
@@ -23383,14 +23404,7 @@ fn is_name_text(text: [*]u8, len: u64) -> bool {
         return .none
     }
 
-    count := c.names.count
-    name := names_intern(c.names, text, u32(len))
-    if c.names.count == count {
-        arena_restore(arena, mark)
-    } else {
-        grow_named(c)
-    }
-    return name
+    return made_name(c, text, u32(len), mark)
 }
 
 @cold fn note_failed_part(c: *Checker, decl: u32) {
@@ -24332,7 +24346,7 @@ fn finish_signature(c: *Checker, decl: u32) -> bool {
             put_defaults(c, true, u64(at), t)
         }
     } else {
-        at = reserve_zeroed(c, file, token, t)
+        at = if c.globals_placed then append_global(c, file, token, t) else reserve_zeroed(c, file, token, t)
         d[decl].flags.zeroed = true
     }
     if at == NO_SLOT {
@@ -26880,7 +26894,7 @@ fn declare(c: *Checker) {
     if needs_runtime(c) {
         add_runtime(c)
     }
-    if c.context == 0 and c.context_blocks.len != 0 {
+    if c.context == 0 and (c.context_blocks.len != 0 or temp_use(c) != 0) {
         add_context(c)
     }
 
@@ -27707,6 +27721,7 @@ export fn check_as_written(c: *Checker) {
     if c.zeroed_align != 0 {
         place_zeroed(c)
     }
+    c.globals_placed = true
     nodes: int = 0
     for f in 0..c.files.len {
         nodes += c.files[f].count
@@ -27728,6 +27743,9 @@ export fn check_as_written(c: *Checker) {
     c.body = Body.{}
     if c.ir.funcs.len > c.flushed {
         flush_deferred(c)
+    }
+    if c.context != 0 and c.ir.callbacks.len != 0 and c.diags.len == 0 {
+        enter_threads(c)
     }
     if c.quotes != 0 {
         reject_run_time_code(c)
@@ -29049,6 +29067,7 @@ export fn check_free(c: *Checker) {
     c.context_blocks.free()
     c.context_starts.free()
     c.start_consts.free()
+    c.thread_entries.free()
     c.contexts.free()
     c.literals.free()
     c.ranges.free()

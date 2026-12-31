@@ -1,6 +1,6 @@
 # Allocators and the context
 
-Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, section 9 the addresses in constants that allocators need, section 10 the allocators, section 11 the arenas, and section 12 variables in constants and what the context starts with.
+Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, section 9 the addresses in constants that allocators need, section 10 the allocators, section 11 the arenas, section 12 variables in constants and what the context starts with, and section 13 the temporary arena.
 
 **Decided 2026-12-29 (owner): A, A and C.** "Agreed on all counts, except, I'd want 2c to be C. The user should have full control over what is in the context." So an array keeps a pointer to its allocator, an assignment to `context.allocator` lasts to the end of its block, and a program adds fields of its own to the context. The text below is the sheet as the owner read it, with Claude's recommendation of A for the third question.
 
@@ -174,17 +174,17 @@ Then the refactor: the compiler's own arena and its scratch arrays.
 - **Slices and pointers don't know their allocator.** Only arrays do.
 - **Marks and results don't mix.** A function that sets a mark, pushes to a caller's array in the same arena and then restores the mark frees what it just pushed. Odin's `core:os` and Ryan Fleury's scratch arenas keep two arenas per thread and pick the one that the caller doesn't use ([Fleury](https://www.rfleury.com/p/untangling-lifetimes-the-arena-allocator)). I'd wait for a case before adding that.
 - **A growing array leaves its old buffers in the arena** unless it is the last thing in it, so it can use up to twice its final size until the reset.
-- **A thread that a C library starts** gets its own temporary arena at its first use. Nothing frees it when the thread ends, unless the program calls `context.temp.free()`.
+- **A thread that a C library starts** gets its own temporary arena at its first use. Nothing frees it when the thread ends, unless the program calls `context.temp.free()`. (As built, the end of the thread frees it; section 13.)
 
 ## 7. Not verified
 
 - Jai's behaviour comes from a community book.
-- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Everything in section 5 is built (sections 8 to 11) except `context.temp`, the compiler's own arena and its scratch arrays.
+- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Everything in section 5 is built (sections 8 to 13) except the compiler's own arena and its scratch arrays.
 - Cycles of the compiler with 32-byte arrays. Only its instructions were counted.
 
 ## 8. The context as built
 
-Built 2026-12-30: the context and the fields that a program adds to it. `allocator` followed the same day (section 10), and `temp` comes next. The form below is Claude's choice, for the owner to change.
+Built 2026-12-30: the context and the fields that a program adds to it. `allocator` followed the same day (section 10), and `temp` a day later (section 13). The form below is Claude's choice, for the owner to change.
 
 ```chibi
 struct Style { size: f32 = 16.0, bold: bool }
@@ -228,7 +228,7 @@ label("Footer")
 **Changes.** An assignment to the context, or to any part of it, holds from there to the end of its block, in this function and in what it calls. The caller never sees it.
 
 - The first change in a block copies the context into the function's frame, and later ones in the same block change that copy. Each round of a loop starts from the context around the loop.
-- `context = other` changes all of it. `context = .{ .style = big }` sets one field and gives the others their starting values.
+- `context = other` changes all of it, except that each thread keeps its own `temp` (section 13). `context = .{ .style = big }` sets one field and gives the others their starting values.
 - A deferred statement sees the context of the place where the `defer` stands.
 - `$if` and a macro's code belong to the block they stand in. A macro whose change should end with it writes braces of its own.
 - Only assignments change the context, so `&context.style`, `context.seen.push(3)`, `for &x in context.items` and a slice of an array in it are errors. What a pointer, a slice or a list in the context points to is written as usual: `context.foe.hp = 7`.
@@ -239,8 +239,8 @@ label("Footer")
 | A function | the one its caller has at the call |
 | A function literal | that of whoever calls it, not of the place where it is written |
 | Top-level code | the starting values |
-| `export fn`, and a function that C calls back | the starting values |
-| A new thread | the starting values; `context = job.context` takes over a copy that the job carries |
+| `export fn`, and a function that C calls back | the starting values; on another thread, as below |
+| A new thread | the starting values, but the C heap and an arena of its own (section 13); `context = job.context` takes over a copy that the job carries, except `temp` |
 | Compile-time code | the starting values, except that `allocator` is the C heap (section 12), and its own changes |
 | The value of a constant or a global | the starting values |
 
@@ -340,7 +340,7 @@ My first version looked at the numbers in memory instead and took each one that 
 
 ## 10. Allocators as built
 
-Built 2026-12-30: the allocator in the context and in every list, its methods, and the C heap. Arenas and a counting allocator followed the same day (section 11), and `context.temp` comes next. The names and rules are Claude's choice, for the owner to change.
+Built 2026-12-30: the allocator in the context and in every list, its methods, and the C heap. Arenas and a counting allocator followed the same day (section 11), and `context.temp` a day later (section 13). The names and rules are Claude's choice, for the owner to change.
 
 ```chibi
 extern "printf" fn say(format: cstring, ..) -> i32
@@ -603,7 +603,7 @@ This prints `foe speed is 5.5`, `volume is 0.6` and `the first foe runs at 5.5`.
 
 **What a constant can point at.** A variable, a field or an element of one, or a slice of an array in one, as `foes[1..3]`. The variable may stand further down or in another file. The default of a field or a parameter can hold such an address too, as `speed` in `Foe` does, and so can the starting value of a global and what a compile-time function returns. With `best: ?int` the address is a `*?int`, and `const P: *int = &best` is an error, because `best` may be `nil`. Until this step chibi said that the variable "gets its value when the program runs, so compile-time code can't use it".
 
-**The context's starting values.** In a `context` block, `name: T = value` declares a field, and `name = value` gives another starting value to a field that some block declares, chibi's own `allocator` included. So a library can declare a field and the program chooses its value. Top-level code, `export fn`s and functions that C calls back all start with these values. It isn't a change of the context, so a program that does no more than this doesn't pay for passing it.
+**The context's starting values.** In a `context` block, `name: T = value` declares a field, and `name = value` gives another starting value to a field that some block declares, chibi's own `allocator` included. So a library can declare a field and the program chooses its value. Top-level code, `export fn`s and functions that C calls back all start with these values; on another thread `allocator` and `temp` differ (section 13). It isn't a change of the context, so a program that does no more than this doesn't pay for passing it.
 
 **Compile-time code** takes and compares addresses of variables and stores them in what it returns. What a variable of the file you run holds is known only at run time, so reading or writing it is an error. A variable of an imported file has a starting value, and compile-time code can read that. What it writes there is gone when the constant is computed, so the next constant starts afresh. Lists that compile-time code fills always come from the C heap, whatever the context of the program starts with, because `level` has no arena yet.
 
@@ -638,10 +638,106 @@ Arenas and lists take the times of section 11. The check for an allocator that i
 
 - A type whose default points at a variable of that type is an error, as `struct Node { parent: *Node = &root }` with `root: Node`: "`Node` depends on itself through `root`". So are two globals of an imported file that point at each other. A statement such as `root.parent = &root` does it.
 - The address of a C global can't be a constant.
-- `context { allocator = &level.memory.allocator }` holds for functions that a C library calls on a thread of its own too, and an arena is for one thread.
 - A function value in a variable with a value is `nil` until the variable's statement runs, and calling it earlier crashes without a message.
 - `xs.len` and `sizeof(xs)` aren't constants for a variable `xs`.
 - Whether a constant's own address fits a larger alignment, as in `bitcast(*u64, &PAIR[0])` with a constant `PAIR`, still depends on where chibi puts it. An unrelated constant can turn it into an error.
 - Compile-time code that touches a variable reserves 12 GB of addresses in place of 4 GB. No memory lies behind them, but a limit such as `ulimit -v` counts them.
 
 **Prior art.** C calls this an [address constant](https://en.cppreference.com/w/c/language/constant_expression.html), "plus or minus an integer constant expression", and allows it wherever an object with static storage gets its value. In Rust a `static` may [refer to and read other statics](https://doc.rust-lang.org/reference/items/static-items.html), and "when reading from mutable statics, they read the initial value of that static", as compile-time code does here for an imported file; [writing one is not allowed](https://doc.rust-lang.org/reference/const_eval.html). In [Odin](https://odin-lang.org/docs/overview/) the context has "default values for its parameters which is decided in the package runtime", and `context.allocator` starts as the C heap; a program changes it in `main`, and each function that C calls sets up a context by itself.
+
+## 13. The temporary arena as built
+
+Built 2026-12-31: `context.temp`, an arena for memory that goes all at once, as after a frame. Each thread has its own. The rules are Claude's choice, for the owner to change.
+
+```chibi
+extern "printf" fn say(format: cstring, ..) -> i32
+extern fn pthread_create(thread: *u64, options: ?*void, run: extern fn(mix: *Mix) -> ?*void, mix: *Mix) -> i32
+extern fn pthread_join(thread: u64, result: ?*void) -> i32
+
+struct Foe {
+    x: f32,
+    hp: int,
+}
+
+struct Mix {
+    volume: f32,
+    peak: f32,
+}
+
+fn draw_frame(foes: []Foe) {
+    seen := context.temp.array(*Foe)
+    for &foe in foes {
+        if foe.x < 1920.0 {
+            seen.push(foe)
+        }
+    }
+    sort(seen, fn(a, b) => a.x < b.x)
+    for foe in seen {
+        _ = say("%g ", f64(foe.x))
+    }
+}
+
+fn mix_audio(mix: *Mix) -> ?*void {
+    samples := context.temp.alloc(f32, 512)
+    for &sample, i in samples {
+        sample.* = mix.volume * f32(i % 64)
+    }
+    for sample in samples {
+        mix.peak = max(mix.peak, sample)
+    }
+    context.temp.reset()
+    return nil
+}
+
+foes := Foe.[ .{ 900.0, 10 }, .{ 2500.0, 20 }, .{ 300.0, 30 } ]
+mix := Mix.{ .volume = 0.5 }
+audio: u64
+_ = pthread_create(&audio, nil, mix_audio, &mix)
+
+for frame in 0..3 {
+    draw_frame(foes[0..])
+    context.temp.reset()
+}
+
+_ = pthread_join(audio, nil)
+_ = say("peak %g\n", f64(mix.peak))
+```
+
+This prints `300 900 300 900 300 900 peak 31.5`. `draw_frame` and `mix_audio` run at the same time on two threads. Each takes its memory from the arena of its own thread, so neither waits for the other or writes over its memory.
+
+**Use.** `context.temp` is a `*Arena` with all the calls of section 11. Nothing resets it by itself. The main loop does it once a frame, and a function that C calls does it before it returns, as `mix_audio` does.
+
+**Threads.** chibi starts no threads, so a chibi function runs on another thread only when C calls it there. The first such call sets up a context for that thread. Its `temp` is a new arena, its `allocator` is the C heap, and all other fields have their starting values. Later calls on the thread find the same arena again, and the end of the thread frees it.
+
+`allocator` is the C heap there even if the program says `context { allocator = &level.memory.allocator }`, because only one thread at a time may use an arena. If your own allocator works on several threads, set it in the function that C calls.
+
+**Assigning the whole context.** A program often hands a new thread a copy of its context, and the thread says `context = job.context`. This takes over every field except `temp`. If both threads used one arena, each would write over what the other put there. `context = .{ .depth = 8 }` and `context, n = f()` leave `temp` as it is too. To use another arena, name the field: `context.temp = &mine`, or `context = .{ .temp = &mine }`.
+
+**Your own `temp`.** If the program declares a field `temp` in a `context` block, chibi adds none, so yours can have any type. `context { temp = &mine }` keeps chibi's field and lets the main thread start with `mine`.
+
+**What it costs.** On the main thread `context.temp` is the address of a plain variable, so `context.temp.new(Foe)` takes as long as `level.memory.new(Foe)`.
+
+A function that C calls first has to find the context of its thread. chibi follows the calls of each such function, also through function values, and leaves this step out if nothing there reads `temp`, or `allocator` where the program chose its starting value. One call by C's `lfind`, in ns on a Ryzen 9900X:
+
+| The function | GCC | clang | `chibi run` |
+|---|---|---|---|
+| reads neither | 1.1 | 1.1 | 1.1 |
+| reads `context.temp` | 3.0 | 3.2 | 4.5 |
+| makes an `int` in it | 3.3 | 3.3 | 7.5 |
+
+If one function needs the step, all functions of the program get the address of their context as an argument, as after a change (section 8).
+
+A program that uses `context.temp` compiles chibi's arenas with it, which takes 0.14 ms. So does one that makes the names of members at compile time, as in `foe.$(name)`, or calls `parse`, because `temp` may be among those names. The compiler does the former, and compiling it takes 0.2% more instructions.
+
+**What stays open.**
+
+- What lies in a thread's arena is gone when the thread ends, so a result for another thread needs memory from elsewhere.
+- `job.context.temp`, read from the copy, is the other thread's arena.
+- Only a literal directly behind the `=` can name `temp`. In `context = if quick then .{ .temp = &mine } else saved` the thread keeps its arena.
+- `context = saved` doesn't undo an earlier change of `temp` in the same block.
+- If the program's own field `temp` points at an arena, all threads share that arena.
+- chibi can't follow a function value that a union or a cast pointer gives out as another type. If a function that C calls reaches `context.temp` only this way, it gets the arena of the main thread.
+- A signal handler that uses `context.temp` calls `malloc`, which isn't allowed in one.
+- Windows will need another way to find a thread's context.
+
+**Prior art.** Odin's `context.temp_allocator` is an arena for each thread as well, in a [thread-local variable](https://github.com/odin-lang/Odin/blob/5f6251cd1d65340d6c94088ab07a8076108ce817/base/runtime/core_builtin.odin#L59), and its first block has 4 MB. When a program hands a new thread a context, Odin puts the thread's own arena into it: "Without this, the thread will use the same temp allocator state as the parent thread, and thus, bork it up" ([thread.odin](https://github.com/odin-lang/Odin/blob/5f6251cd1d65340d6c94088ab07a8076108ce817/core/thread/thread.odin#L616-L620)). The program then has to free that arena itself. C3's `tmem` is "a thread local arena allocator" ([temp_allocator.c3](https://github.com/c3lang/c3c/blob/d8101a75d215356da4b8e46f4b5374aafeb7215f/lib/std/core/allocators/temp_allocator.c3#L11-L15)), whose memory ends with a block, `@pool() { … }`. In Odin each function that C calls sets up its context by hand. That chibi does it, and only where a function needs it, is its own.
