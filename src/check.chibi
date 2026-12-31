@@ -179,10 +179,6 @@ const LEAVE_OK := 0
 const LEAVE_FAILED := 1
 const LEAVE_MAYBE := 2
 
-const CHECK_FIT := 0
-const CHECK_SWITCH := 1
-const CHECK_CATCH := 2
-
 const IF_BEFORE := 1
 const IF_ANY := 2
 const IF_ELSE := 4
@@ -613,14 +609,27 @@ struct SetInput {
     minus: u32,
 }
 
+struct SetFit {
+    from: TypeId,
+    to: TypeId,
+    code: u32,
+}
+
+struct SetSwitch {
+    set: TypeId,
+    cases: u32,
+}
+
+union SetRule: u8 {
+    fit: SetFit,
+    lists_all: SetSwitch,
+    catch_runs: u32,
+}
+
 struct SetCheck {
     file: u32,
     token: u32,
-    from: u32,
-    to: TypeId,
-    code: u32,
-    cases: u32,
-    kind: u8,
+    rule: SetRule,
 }
 
 struct Switch {
@@ -3936,21 +3945,13 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
     c.set_inputs.push(in_)
 }
 
-@noinline fn add_check(c: *Checker, check: SetCheck) {
-    c.set_checks.push(check)
+@noinline fn add_check(c: *Checker, file: u32, token: u32, rule: SetRule) {
+    c.set_checks.push(SetCheck.{ .file = file, .token = token, .rule = rule })
 }
 
 @noinline fn set_fits(c: *Checker, file: u32, token: u32, from: TypeId, to: TypeId, code: u32) -> bool {
     if is_var(c, to) or is_var(c, from) and is_set(c, to) {
-        add_check(c, SetCheck.{
-            .file = file,
-            .token = token,
-            .from = u32(from),
-            .to = to,
-            .code = code,
-            .cases = 0,
-            .kind = CHECK_FIT,
-        })
+        add_check(c, file, token, .{ .fit = .{ .from = from, .to = to, .code = code } })
         return true
     }
     if !is_set(c, to) {
@@ -20141,15 +20142,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64) -> ?u64
     for k in 0..n {
         c.lists[list + 1 + k] = u32(cases[k].lo)
     }
-    add_check(c, SetCheck.{
-        .file = file,
-        .token = s.token,
-        .from = u32(s.type),
-        .to = .none,
-        .code = 0,
-        .cases = list,
-        .kind = CHECK_SWITCH,
-    })
+    add_check(c, file, s.token, .{ .lists_all = .{ .set = s.type, .cases = list } })
 }
 
 @noinline fn report_missing_error(c: *Checker, file: u32, s: *Switch, cases: [*]CaseRange, n: u32) {
@@ -21172,15 +21165,7 @@ fn catch_runs(c: *Checker, file: u32, token: u32) -> bool {
     ret := c.body.ret
     if ret == .inferred {
         _ = code_slot(c)
-        add_check(c, SetCheck.{
-            .file = file,
-            .token = token,
-            .from = c.body.decl,
-            .to = .none,
-            .code = 0,
-            .cases = 0,
-            .kind = CHECK_CATCH,
-        })
+        add_check(c, file, token, .{ .catch_runs = c.body.decl })
         return true
     }
     if c.types[ret].kind != TYPE_ERROR_UNION {
@@ -21192,15 +21177,7 @@ fn catch_runs(c: *Checker, file: u32, token: u32) -> bool {
         return false
     }
     if is_var(c, error_set_of(c, ret)) {
-        add_check(c, SetCheck.{
-            .file = file,
-            .token = token,
-            .from = c.body.decl,
-            .to = .none,
-            .code = 0,
-            .cases = 0,
-            .kind = CHECK_CATCH,
-        })
+        add_check(c, file, token, .{ .catch_runs = c.body.decl })
     }
     return true
 }
@@ -27314,61 +27291,61 @@ fn holds_inputs(c: *Checker, g: *SetGraph, members: [*]u32, n: u32, components: 
     return c.set_inputs[0]
 }
 
-@noinline fn check_switch_set(c: *Checker, g: *SetGraph, k: SetCheck) {
-    set := resolved_type(c, TypeId(k.from))
+@noinline fn check_set_fit(c: *Checker, file: u32, token: u32, g: *SetGraph, fit: SetFit) {
+    to := resolved_type(c, fit.to)
+    if !is_set(c, to) {
+        return
+    }
+    from := resolved_type(c, fit.from)
+    inferred := fit.code == 0 and is_var(c, fit.from)
+    if fit.code == 0 and !is_set(c, from) {
+        if inferred {
+            report_from(c, file, token, .any_error_from, 0, u32(fit.to), find_origin(c, g, fit.from, 0))
+        } else {
+            report(c, file, token, .any_error, u32(fit.from), u32(fit.to))
+        }
+        return
+    }
+
+    missing := fit.code
+    if fit.code != 0 {
+        missing = if set_has(c, to, fit.code) then 0 else fit.code
+    } else {
+        missing = first_outside(c, from, to)
+    }
+    if missing != 0 and inferred {
+        origin := find_origin(c, g, fit.from, missing)
+        report_from(c, file, token, .not_in_set_from, u32(c.error_names[missing]), u32(fit.to), origin)
+    } else if missing != 0 {
+        report(c, file, token, .not_in_set, u32(c.error_names[missing]), u32(fit.to))
+    }
+}
+
+@noinline fn check_lists_all(c: *Checker, file: u32, token: u32, g: *SetGraph, s: SetSwitch) {
+    set := resolved_type(c, s.set)
     if !is_set(c, set) {
-        report_from(c, k.file, k.token, .switch_any_from, 0, 0, find_origin(c, g, TypeId(k.from), 0))
+        report_from(c, file, token, .switch_any_from, 0, 0, find_origin(c, g, s.set, 0))
         return
     }
 
     codes := c.lists.ptr + c.types[set].arg1
     for i in 1..=codes[0] {
-        if !list_has(c, k.cases, codes[i]) {
-            origin := find_origin(c, g, TypeId(k.from), codes[i])
-            report_from(c, k.file, k.token, .missing_error_from, u32(c.error_names[codes[i]]), 0, origin)
+        if !list_has(c, s.cases, codes[i]) {
+            origin := find_origin(c, g, s.set, codes[i])
+            report_from(c, file, token, .missing_error_from, u32(c.error_names[codes[i]]), 0, origin)
             return
         }
     }
 }
 
-@noinline fn check_set_fit(c: *Checker, g: *SetGraph, k: SetCheck) {
-    to := resolved_type(c, k.to)
-    if !is_set(c, to) {
-        return
-    }
-    from := resolved_type(c, TypeId(k.from))
-    inferred := k.code == 0 and is_var(c, TypeId(k.from))
-    if k.code == 0 and !is_set(c, from) {
-        if inferred {
-            report_from(c, k.file, k.token, .any_error_from, 0, u32(k.to), find_origin(c, g, TypeId(k.from), 0))
-        } else {
-            report(c, k.file, k.token, .any_error, k.from, u32(k.to))
-        }
-        return
-    }
-
-    missing := k.code
-    if k.code != 0 {
-        missing = if set_has(c, to, k.code) then 0 else k.code
-    } else {
-        missing = first_outside(c, from, to)
-    }
-    if missing != 0 and inferred {
-        origin := find_origin(c, g, TypeId(k.from), missing)
-        report_from(c, k.file, k.token, .not_in_set_from, u32(c.error_names[missing]), u32(k.to), origin)
-    } else if missing != 0 {
-        report(c, k.file, k.token, .not_in_set, u32(c.error_names[missing]), u32(k.to))
-    }
-}
-
-@noinline fn check_catch_runs(c: *Checker, k: SetCheck) {
-    ret := return_type(c, c.decls[k.from].type)
+@noinline fn check_catch_runs(c: *Checker, file: u32, token: u32, decl: u32) {
+    ret := return_type(c, c.decls[decl].type)
     if c.types[ret].kind != TYPE_ERROR_UNION {
         return
     }
     set := resolved_type(c, error_set_of(c, ret))
     if is_set(c, set) and set_size(c, set) == 0 {
-        report_follow_up(c, k.file, k.token, .catch_never, 0, u32(intern_type(c, TYPE_ERROR_UNION, c.types[ret].arg0, u64(set))), true)
+        report_follow_up(c, file, token, .catch_never, 0, u32(intern_type(c, TYPE_ERROR_UNION, c.types[ret].arg0, u64(set))), true)
     }
 }
 
@@ -27421,14 +27398,11 @@ fn next_input(c: *Checker, g: *SetGraph, next: [*]u32, v: u32) -> u32 {
     }
     free_components(&walk)
 
-    for i in 0..c.set_checks.len {
-        k := c.set_checks[i]
-        if k.kind == CHECK_SWITCH {
-            check_switch_set(c, &g, k)
-        } else if k.kind == CHECK_FIT {
-            check_set_fit(c, &g, k)
-        } else {
-            check_catch_runs(c, k)
+    for k in c.set_checks {
+        switch rule in k.rule {
+            .fit => check_set_fit(c, k.file, k.token, &g, rule)
+            .lists_all => check_lists_all(c, k.file, k.token, &g, rule)
+            .catch_runs => check_catch_runs(c, k.file, k.token, rule)
         }
     }
 

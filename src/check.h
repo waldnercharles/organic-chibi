@@ -618,13 +618,33 @@ typedef struct
 
 typedef struct
 {
-    u32 file;
-    u32 token;
     u32 from;
     u32 to;
     u32 code;
+} SetFit;
+
+typedef struct
+{
+    u32 set;
     u32 cases;
-    u8 kind;
+} SetSwitch;
+
+typedef struct
+{
+    u8 tag;
+    union
+    {
+        SetFit fit;
+        SetSwitch lists_all;
+        u32 catch_runs;
+    };
+} SetRule;
+
+typedef struct
+{
+    u32 file;
+    u32 token;
+    SetRule rule;
 } SetCheck;
 
 typedef struct

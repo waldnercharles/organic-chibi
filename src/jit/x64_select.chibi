@@ -10,8 +10,7 @@ const ARG_PAIR := 2
 const ARG_STRUCT := 3
 const ARG_HALVES := 4
 const ARG_WIDE := 5
-const ARG_REFUSED := 6
-const ARG_POINTER := 7
+const ARG_POINTER := 6
 const ARG_BITS := 3
 const STACK_ARG := 0x80000000
 
@@ -19,9 +18,8 @@ const PLAN_NAMED := 0
 const PLAN_INTS := 1
 const PLAN_FLOATS := 2
 const PLAN_STACK := 3
-const PLAN_REFUSED := 4
-const PLAN_HIDDEN := 5
-const PLAN_HEAD := 6
+const PLAN_HIDDEN := 4
+const PLAN_HEAD := 5
 const PLAN_CLASS := 28
 const PLAN_AT := 0xFFFFFFF
 
@@ -36,16 +34,6 @@ const INSERT_THIRD := 40
 const INSERT_FOURTH := 48
 
 const PACK_ORDERS: [6]u8 = .[0, 4, 1, 2, 1, 2]
-
-const NO_FLOATS := "the x86-64 backend doesn't support floats yet"
-
-const NO_MEMORY := "the x86-64 backend doesn't support arrays, structs or slices yet"
-
-const NO_WIDE := "the x86-64 backend doesn't support 128-bit integers yet"
-
-const NO_PAIRS := "the x86-64 backend doesn't support optionals, errors or tuples yet"
-
-const NO_VECTORS := "the x86-64 backend doesn't support vectors yet"
 
 const compare_cond_conds: [6]u8 = .[CC_FEQ, CC_FNE, CC_A, CC_AE, CC_A, CC_AE]
 
@@ -78,12 +66,6 @@ const LANE_SRL: [4]u32 = .[4049, 4049, 4050, 4051]
 const LANE_SRA: [4]u32 = .[4065, 4065, 4066, 4066]
 
 const ROUTINE_SAVES: [8]u8 = .[RAX, RCX, RDX, RSI, RDI, R8, R9, RBX]
-
-fn refuse(e: *Emit, why: [*]u8) {
-    if !e.as.error {
-        e.as.error = why
-    }
-}
 
 fn trap_if(e: *Emit, cond: u8, kind: u8) {
     jump_if(&e.as, &e.traps[kind], cond)
@@ -1405,10 +1387,7 @@ fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
 fn truncate_to(e: *Emit, i: u32, to: TypeId, a: u32) {
     tt := e.info[to]
     from := operand_info(e, a)
-    if jit_is_float(tt) or jit_is_float(from) {
-        refuse(e, NO_FLOATS)
-        return
-    }
+    assert(!jit_is_float(tt) and !jit_is_float(from))
     ra: u32 = SCRATCH
     if is_wide(from) {
         fetch_wide(e, a, SCRATCH, SCRATCH2)
@@ -2059,14 +2038,12 @@ fn kind_class(e: *Emit, type: TypeId) -> u32 {
     if is_wide(t) {
         return ARG_WIDE
     }
+    assert(!t.unsupported)
     if t.pair {
-        return if plain_slice(e, type) then ARG_PAIR else ARG_REFUSED
+        return ARG_PAIR
     }
-    if t.memory and !t.unsupported {
+    if t.memory {
         return ARG_STRUCT
-    }
-    if (t.memory or t.unsupported) {
-        return ARG_REFUSED
     }
     if check_is_flag_optional(e.c, type) or check_is_error_pair(e.c, type) {
         return ARG_HALVES
@@ -2199,16 +2176,6 @@ fn plain_int(e: *Emit, type: TypeId) -> bool {
     return !t.memory and !t.pair and !t.unsupported and !jit_is_float(t) and !check_is_flag_optional(e.c, type) and !check_is_error_pair(e.c, type)
 }
 
-fn plain_value(e: *Emit, type: TypeId) -> bool {
-    t := e.info[type]
-    return plain_int(e, type) or jit_is_float(t) and !t.memory and !t.unsupported
-}
-
-fn select_unsupported(e: *Emit, type: TypeId) -> [*]u8 {
-    t := e.info[type]
-    return if is_wide(t) then NO_WIDE else if jit_is_vector(t) then NO_VECTORS else if t.memory then NO_MEMORY else NO_PAIRS
-}
-
 fn param_types(e: *Emit, decl: u32) -> [*]u32 {
     return e.c.lists.ptr + e.c.types[e.c.decls[decl].type].arg0
 }
@@ -2219,10 +2186,6 @@ fn first_class(e: *Emit, type: TypeId) -> u32 {
 
 fn second_info(e: *Emit, type: TypeId) -> Info {
     return e.info[if check_is_flag_optional(e.c, type) then i32(TypeId.bool) else i32(TypeId.error)]
-}
-
-fn passable(e: *Emit, type: TypeId) -> bool {
-    return arg_class(e, type) != ARG_REFUSED
 }
 
 fn place_arg(used: [*]u32, cls: u32) -> u32 {
@@ -2261,7 +2224,7 @@ fn memory_words(e: *Emit, type: TypeId) -> u32 {
         return at
     }
     if used[2] + words > STACK_ARGS_LIMIT / 8 {
-        refuse(e, "a function needs over 1 GB of stack arguments")
+        e.as.error = "a function needs over 1 GB of stack arguments"
         return STACK_ARG | used[2]
     }
     used[2] += words
@@ -2346,7 +2309,6 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
     hidden := u32(hidden_result(e, fn_))
     first := (if to_c then u32(0) else FIRST_INT_ARG) + hidden
     used: [3]u32 = .[first, 0, 0]
-    refused: u32 = 0
     j: u32 = PLAN_HEAD
     for k in 0..list[0] {
         cls := if to_c then arg_class(e, TypeId(params[k])) else chibi_class(e, TypeId(params[k]))
@@ -2357,9 +2319,6 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
             plan[j] = ARG_INT << PLAN_CLASS | place_arg(used[0..].ptr, ARG_INT)
             j += 1
             continue
-        }
-        if cls == ARG_REFUSED and refused == 0 {
-            refused = k + 1
         }
         place := place_param(e, used[0..].ptr, TypeId(params[k]), cls)
         if cls == ARG_PAIR {
@@ -2377,7 +2336,6 @@ fn variadic_class(e: *Emit, x: u32) -> u32 {
     plan[PLAN_INTS] = used[0]
     plan[PLAN_FLOATS] = used[1]
     plan[PLAN_STACK] = used[2]
-    plan[PLAN_REFUSED] = refused
     plan[PLAN_HIDDEN] = hidden
     e.plans.resize(int(at + j))
     e.plan_at[fn_] = at
@@ -2516,15 +2474,7 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
     fn_ := callee_type(e, i)
     args := e.ir.extra.ptr + e.fn.first_extra + b
     plan := plan_of(e, fn_)
-    if type != .void and !passable(e, type) {
-        refuse(e, select_unsupported(e, type))
-        return
-    }
     if kind == .call_c and n.entries[a] == 0 and !bind_c(e, n, a) {
-        return
-    }
-    if plan[PLAN_REFUSED] != 0 {
-        refuse(e, select_unsupported(e, TypeId((e.c.lists.ptr + e.c.types[fn_].arg0)[plan[PLAN_REFUSED]])))
         return
     }
 
@@ -2620,25 +2570,16 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
 
 fn select_load_at(e: *Emit, i: u32, type: TypeId, a: u32) {
     t := e.info[type]
-    pair := plain_slice(e, type)
     cls := arg_class(e, type)
-    if cls == ARG_REFUSED {
-        refuse(e, select_unsupported(e, type))
-        return
-    }
     if cls == ARG_STRUCT {
         take_over(e, a, i, Info.{ .scale = 3, .memory = true })
-        return
-    }
-    if cls == ARG_HALVES and !check_is_flag_optional(e.c, type) {
-        refuse(e, NO_PAIRS)
         return
     }
     offset: u32 = undefined
     p := fetch_address(e, a, SCRATCH, &offset)
     at := bitcast(i32, offset)
     release(e, a)
-    if pair {
+    if cls == ARG_PAIR {
         load_pair(e, i, p, at, t)
         return
     }
@@ -2650,14 +2591,9 @@ fn select_load_at(e: *Emit, i: u32, type: TypeId, a: u32) {
 }
 
 fn select_store_at(e: *Emit, type: TypeId, a: u32, b: u32) {
-    t := e.info[type]
-    if !plain_value(e, type) {
-        refuse(e, NO_MEMORY)
-        return
-    }
     offset: u32 = undefined
     p := fetch_address(e, a, SCRATCH, &offset)
-    store_operand(e, t, b, p, bitcast(i32, offset))
+    store_operand(e, e.info[type], b, p, bitcast(i32, offset))
     release(e, a)
 }
 
@@ -2680,14 +2616,11 @@ fn prefetch_at(e: *Emit, a: u32) {
     spill_all(e)
     mov_rr(&e.as, 1, SCRATCH, r)
 
-    o := Open.{
-        .target = i,
+    s := OpenSwitch.{
         .first_branch = u32(e.branches.len),
         .first_arm = u32(e.arm_at.len),
         .table = NO_VALUE,
         .stub = NO_VALUE,
-        .kind = .switch,
-        .result = NO_REG,
     }
     e.ranges.clear()
     count: u64 = 0
@@ -2704,9 +2637,7 @@ fn prefetch_at(e: *Emit, a: u32) {
 
     span := if n != 0 then ((e.ranges[n -% 1].hi -% e.ranges[0].lo) & mask) +% 1 else 0
     if n >= 4 and span != 0 and span <= 8 * u64(n) and 10 * count >= 4 * span {
-        o.min = e.ranges[0].lo
-        o.span = u32(span)
-        subtract_value(e, SCRATCH2, SCRATCH, o.min, w)
+        subtract_value(e, SCRATCH2, SCRATCH, e.ranges[0].lo, w)
         if fallback != NO_VALUE or !e.c.release_fast {
             compare_value(e, SCRATCH2, span - 1, w)
             branch_to(e, CC_A, fallback, TRAP_UNREACHABLE)
@@ -2715,13 +2646,12 @@ fn prefetch_at(e: *Emit, a: u32) {
         load_entry(&e.as, SCRATCH2, SCRATCH, SCRATCH2)
         alu_rr(&e.as, ALU_ADD, 1, SCRATCH, SCRATCH2)
         jump_reg(&e.as, SCRATCH)
-        o.table = here(&e.as)
-        rel := o.table - (disp + 4)
+        s.table = here(&e.as)
+        rel := s.table - (disp + 4)
         mem.unaligned_store(e.as.code + disp, rel)
-        e.as.at[0:4 * span] = 0
         e.as.at = e.as.at + 4 * span
         if count < span and fallback == NO_VALUE {
-            o.stub = here(&e.as)
+            s.stub = here(&e.as)
             if !e.c.release_fast {
                 branch_to(e, JUMP, NO_VALUE, TRAP_UNREACHABLE)
             }
@@ -2731,33 +2661,33 @@ fn prefetch_at(e: *Emit, a: u32) {
     }
 
     e.arm_at.push(here(&e.as))
-    e.open.push(o)
+    e.open.push(.{ .target = i, .result = NO_REG, .form = .{ .switch = s } })
 }
 
-@noinline fn finish_switch(e: *Emit, o: *Open) {
-    arms := e.arm_at[o.first_arm..]
-    for branch in e.branches[o.first_branch..] {
+@noinline fn finish_switch(e: *Emit, target: u32, s: *OpenSwitch) {
+    arms := e.arm_at[s.first_arm..]
+    for branch in e.branches[s.first_branch..] {
         patch_one(&e.as, branch.at, arms[branch.target])
     }
-    if o.table != NO_VALUE {
-        x := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[e.fn.first + o.target].b
-        fallback := if x[1] == NO_VALUE then o.stub else arms[x[1]]
-        entry := fallback -% o.table
-        for k in 0..o.span {
-            mem.unaligned_store(e.as.code + o.table + 4 * k, entry)
-        }
+    if s.table != NO_VALUE {
+        x := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[e.fn.first + target].b
+        fallback := if x[1] == NO_VALUE then s.stub else arms[x[1]]
+        next: u32 = 0
         for k in 0..x[0] {
             v := x + 2 + 5 * k
-            lo := u32(((u64(v[0]) | u64(v[1]) << 32) -% o.min) & 0xFFFFFFFF)
-            hi := u32(((u64(v[2]) | u64(v[3]) << 32) -% o.min) & 0xFFFFFFFF)
-            entry = arms[v[4]] -% o.table
-            for m in lo..=hi {
-                mem.unaligned_store(e.as.code + o.table + 4 * m, entry)
+            lo := v[0] -% x[2]
+            hi := v[2] -% x[2]
+            for m in next..lo {
+                mem.unaligned_store(e.as.code + s.table + 4 * m, fallback -% s.table)
             }
+            for m in lo..=hi {
+                mem.unaligned_store(e.as.code + s.table + 4 * m, arms[v[4]] -% s.table)
+            }
+            next = hi + 1
         }
     }
-    e.branches.resize(o.first_branch)
-    e.arm_at.resize(o.first_arm)
+    e.branches.resize(s.first_branch)
+    e.arm_at.resize(s.first_arm)
 }
 
 fn outgoing_bytes(e: *Emit) -> u32 {
@@ -2803,9 +2733,6 @@ fn keep_params(e: *Emit) -> u32 {
     while p < fn_.nparams and room != 0 {
         type := slots[p].type
         cls := arg_class(e, type)
-        if cls == ARG_REFUSED {
-            break
-        }
         if cls == ARG_HALVES {
             first := first_class(e, type)
             at := place_arg(used[0..].ptr, first)
@@ -2971,10 +2898,6 @@ fn begin_function(e: *Emit, code: [*]u8) {
     while p < fn_.nparams {
         type := slots[p].type
         cls := arg_class(e, type)
-        if cls == ARG_REFUSED {
-            refuse(e, select_unsupported(e, type))
-            return
-        }
         if cls == ARG_HALVES {
             first := first_class(e, type)
             receive_param(e, p, place_arg(used[0..].ptr, first), first == ARG_FLOAT)
@@ -3064,10 +2987,6 @@ fn select_return_value(e: *Emit, type: TypeId, a: u32, b: u32) {
     }
     if arg_class(e, type) == ARG_STRUCT {
         return_struct(e, type, a)
-        return
-    }
-    if !passable(e, type) {
-        refuse(e, select_unsupported(e, type))
         return
     }
     fl := jit_is_float(e.info[type])
@@ -3723,7 +3642,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
             convert_to_wide(e, i, kind, t, a)
         }
         _ => {
-            refuse(e, NO_WIDE)
+            assert(false)
         }
     }
 }
@@ -3807,8 +3726,8 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
         }
         .end => {
             o := e.open.pop()
-            assert(o.kind == .block or o.kind == .if)
-            if o.kind == .if {
+            assert(o.form is .block or o.form is .if)
+            if o.form is .if {
                 copy_quarters(e, transfer_home(e), a)
             }
             patch(&e.as, o.ends, here(&e.as))
@@ -4105,25 +4024,19 @@ fn sum_pack(e: *Emit, t: Info, d: u32, r_in: u32, count: u32) {
         }
         .end => {
             o := e.open.pop()
-            assert(o.kind == .block or o.kind == .if)
-            if o.kind == .if {
+            assert(o.form is .block or o.form is .if)
+            if o.form is .if {
                 move_lanes(e, LANES, a)
             }
             patch(&e.as, o.ends, here(&e.as))
         }
         .call, .call_c, .call_value => {
-            if !is_wide(t) {
-                refuse(e, NO_VECTORS)
-                return
-            }
+            assert(is_wide(t))
             select_call(e, i, kind, type, a, b, n)
             return
         }
         .ret => {
-            if !is_wide(t) {
-                refuse(e, NO_VECTORS)
-                return
-            }
+            assert(is_wide(t))
             fetch_wide(e, a, RAX, RDX)
             if i + 1 < e.fn.count {
                 jump_later(&e.as, &e.epilogue)
@@ -4549,10 +4462,7 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
     out: [3]u32 = .[FIRST_INT_ARG + hidden, 0, 0]
     for k in 0..list[0] {
         cls := arg_class(e, TypeId(params[k]))
-        if cls in .{ARG_REFUSED, ARG_HALVES} {
-            refuse(e, select_unsupported(e, TypeId(params[k])))
-            return
-        }
+        assert(cls != ARG_HALVES)
         _ = place_param(e, in_[0..].ptr, TypeId(params[k]), cls)
         _ = place_param(e, out[0..].ptr, TypeId(params[k]), chibi_class(e, TypeId(params[k])))
     }

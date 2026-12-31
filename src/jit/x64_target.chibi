@@ -63,8 +63,6 @@ const DWARF_REGS: [16]u8 = .[0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 1
 
 INT_ARG_REGS: [6]u8 = .[RDI, RSI, RDX, RCX, R8, R9]
 
-const UNSUPPORTED_TYPE := "the x86-64 backend supports only integers, bool and pointers so far"
-
 fn dwarf_register(r: u32) -> u32 {
     return if r < 32 then u32(DWARF_REGS[r]) else DWARF_XMM0 + r - 32
 }

@@ -54,21 +54,31 @@ struct TrapSite {
     kind: u8,
 }
 
-struct Open {
-    target: u32,
-    start: u32,
+struct OpenIf {
     skip: u32,
-    ends: u32,
+    dead_else: bool,
+}
+
+struct OpenSwitch {
     first_branch: u32,
     first_arm: u32,
     table: u32,
-    span: u32,
     stub: u32,
-    min: u64,
-    kind: IrKind,
+}
+
+union OpenForm: u8 {
+    block,
+    if: OpenIf,
+    loop: u32,
+    switch: OpenSwitch,
+}
+
+struct Open {
+    target: u32,
+    ends: u32,
     result: u8,
     result2: u8,
-    dead_else: bool,
+    form: OpenForm,
 }
 
 struct Value {
@@ -867,8 +877,8 @@ fn find_open(e: *Emit, target: u32) -> *Open {
 }
 
 fn inside_loop(e: *Emit) -> bool {
-    for o in e.open {
-        if o.kind == .loop {
+    for &o in e.open {
+        if o.form is .loop {
             return true
         }
     }
@@ -876,24 +886,25 @@ fn inside_loop(e: *Emit) -> bool {
 }
 
 fn open_if(e: *Emit, i: u32, a: u32) {
-    o := Open.{ .target = i, .kind = .if, .result = NO_REG }
+    skip: u32 = 0
     if e.fused == a {
         spill_all(e)
-        skip_unless_flags(&e.as, &o.skip, e.fused_cond)
+        skip_unless_flags(&e.as, &skip, e.fused_cond)
         e.fused = NO_VALUE
     } else {
         r := fetch(e, a, SCRATCH)
         release(e, a)
         spill_all(e)
-        skip_if_zero(&e.as, &o.skip, r)
+        skip_if_zero(&e.as, &skip, r)
     }
-    e.open.push(o)
+    e.open.push(.{ .target = i, .result = NO_REG, .form = .{ .if = .{ .skip = skip } } })
 }
 
 fn start_else(e: *Emit, o: *Open) {
+    assert(o.form is .if)
     jump_later(&e.as, &o.ends)
-    patch(&e.as, o.skip, here(&e.as))
-    o.skip = 0
+    patch(&e.as, o.form.if.skip, here(&e.as))
+    o.form.if.skip = 0
 }
 
 fn leave_open(e: *Emit, i: u32, o: *Open) {
@@ -1384,7 +1395,7 @@ fn hand_over(e: *Emit, o: *Open, type: TypeId, v: u32) {
 }
 
 @noinline fn jit_end_pair(e: *Emit, o: *Open, i: u32, type: TypeId, a: u32, b: u32) {
-    if o.kind == .if {
+    if o.form is .if {
         move_halves(e, type, u5(o.result), u5(o.result2), a, b)
     } else if o.result == NO_REG {
         fl := jit_is_float(e.info[type])
@@ -1448,9 +1459,6 @@ fn lay_out_frame(e: *Emit) {
     nmemory: u32 = 0
     for s in 0..fn_.nslots {
         info := e.info[slots[s].type]
-        if info.unsupported and !jit_is_vector(info) {
-            e.as.error = UNSUPPORTED_TYPE
-        }
         stack := u32(e.slot_regs[s] == NO_REG) & u32(slots[s].weight != 0)
         in_memory := u32(info.memory)
         memory[nmemory] = s
@@ -1921,26 +1929,28 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     if kind == .if and a & IR_CONST {
                         assert(type == .none)
                         if jit_constant_bits(e, a) != 0 {
-                            e.open.push(.{ .target = i, .kind = .if, .dead_else = true })
+                            e.open.push(.{ .target = i, .form = .{ .if = .{ .dead_else = true } } })
                             break op
                         }
                         i = arm_end(e, i)
                         if ir.ops[first + i].kind == .else {
-                            e.open.push(.{ .target = i, .kind = .block })
+                            e.open.push(.{ .target = i, .form = .block })
                         }
                     } else if kind == .if {
                         open_if(e, i, a)
                     } else {
                         spill_all(e)
+                        o := Open.{ .target = i, .result = NO_REG, .form = .block }
                         if kind == .loop {
                             align_loop(&e.as)
+                            o.form.loop = here(&e.as)
                         }
-                        e.open.push(.{ .target = i, .start = here(&e.as), .kind = kind, .result = NO_REG })
+                        e.open.push(o)
                     }
                 }
                 .else => {
                     o := innermost(e)
-                    if o.dead_else {
+                    if o.form is .if and o.form.if.dead_else {
                         _ = e.open.pop()
                         i = arm_end(e, i)
                         break op
@@ -1958,7 +1968,7 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         fl := jit_is_float(e.info[type])
                         if jit_is_pair(e, type) {
                             jit_end_pair(e, &o, i, type, a, b)
-                        } else if o.kind == .if {
+                        } else if o.form is .if {
                             move_into(e, u5(o.result), a, fl)
                         } else if o.result == NO_REG {
                             o.result = u8(take_reg(e, fl) & 255)
@@ -1972,10 +1982,12 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                         e.values[i].reg = u8(h & 255)
                         e.values[i].info = e.info[type]
                     }
-                    patch(&e.as, o.skip, here(&e.as))
+                    if o.form is .if {
+                        patch(&e.as, o.form.if.skip, here(&e.as))
+                    }
                     patch(&e.as, o.ends, here(&e.as))
-                    if o.kind == .switch {
-                        finish_switch(e, &o)
+                    if o.form is .switch {
+                        finish_switch(e, o.target, &o.form.switch)
                     }
                 }
                 .exit => {
@@ -1989,7 +2001,9 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
                     leave_open(e, i, o)
                 }
                 .repeat => {
-                    jump_back(&e.as, find_open(e, a).start)
+                    o := find_open(e, a)
+                    assert(o.form is .loop)
+                    jump_back(&e.as, o.form.loop)
                 }
                 .nop => {}
                 .switch => {
@@ -2015,10 +2029,6 @@ fn emit_function(e: *Emit, fn_: *IrFunc, n: *Native) -> u32 {
             continue
         }
         at := first + i
-        if !jit_is_vector(e.info[ir.ops[at].type]) {
-            e.as.error = UNSUPPORTED_TYPE
-            break
-        }
         lanes(e, i, ir.ops[at].kind, ir.ops[at].type, ir.ops[at].a, ir.ops[at].b, n)
         i += 1
     }

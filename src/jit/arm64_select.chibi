@@ -2142,14 +2142,11 @@ fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     release(e, a)
     spill_all(e)
 
-    o := Open.{
-        .target = i,
+    s := OpenSwitch.{
         .first_branch = u32(e.branches.len),
         .first_arm = u32(e.arm_at.len),
         .table = NO_VALUE,
         .stub = NO_VALUE,
-        .kind = .switch,
-        .result = NO_REG,
     }
     e.ranges.clear()
     count: u64 = 0
@@ -2166,9 +2163,7 @@ fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
 
     span := if n != 0 then ((e.ranges[n -% 1].hi -% e.ranges[0].lo) & mask) +% 1 else 0
     if n >= 4 and span != 0 and span <= 8 * u64(n) and 10 * count >= 4 * span {
-        o.min = e.ranges[0].lo
-        o.span = u32(span)
-        subtract_imm(e, X17, r, o.min, sf)
+        subtract_imm(e, X17, r, e.ranges[0].lo, sf)
         if fallback != NO_VALUE or !e.c.release_fast {
             compare_imm(e, X17, span - 1, sf)
             mark_branch(e, fallback, TRAP_UNREACHABLE)
@@ -2178,12 +2173,10 @@ fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
         put(&e.as, LoadIndexed.{ .scaled = true, .extend = .uxtx, .rt = X17, .rn = X16, .rm = X17 })
         put(&e.as, AddReg.{ .op = .add, .sf = true, .rd = X16, .rn = X16, .rm = X17 })
         put(&e.as, Jump.{ .op = .br, .rn = X16 })
-        o.table = here(&e.as)
-        for k in 0..span {
-            put(&e.as, u32(0))
-        }
+        s.table = here(&e.as)
+        e.as.at = e.as.at + span
         if count < span and fallback == NO_VALUE {
-            o.stub = here(&e.as)
+            s.stub = here(&e.as)
             if !e.c.release_fast {
                 mark_branch(e, NO_VALUE, TRAP_UNREACHABLE)
                 put(&e.as, BranchAlways.{})
@@ -2194,32 +2187,33 @@ fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     }
 
     e.arm_at.push(here(&e.as))
-    e.open.push(o)
+    e.open.push(.{ .target = i, .result = NO_REG, .form = .{ .switch = s } })
 }
 
-fn finish_switch(e: *Emit, o: *Open) {
-    arms := e.arm_at[o.first_arm..]
-    for branch in e.branches[o.first_branch..] {
+fn finish_switch(e: *Emit, target: u32, s: *OpenSwitch) {
+    arms := e.arm_at[s.first_arm..]
+    for branch in e.branches[s.first_branch..] {
         patch_one(&e.as, branch.at, arms[branch.target])
     }
-    if o.table != NO_VALUE {
-        x := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[e.fn.first + o.target].b
-        fallback := if x[1] == NO_VALUE then o.stub else arms[x[1]]
-        for k in u32(0)..o.span {
-            e.as.code[o.table +% k] = (fallback -% o.table) *% 4
-        }
+    if s.table != NO_VALUE {
+        x := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[e.fn.first + target].b
+        fallback := if x[1] == NO_VALUE then s.stub else arms[x[1]]
+        next: u32 = 0
         for k in 0..x[0] {
             w := x + 2 + 5 * k
-            lo := u32(((u64(w[0]) | u64(w[1]) << 32) -% o.min) & 0xFFFFFFFF)
-            hi := u32(((u64(w[2]) | u64(w[3]) << 32) -% o.min) & 0xFFFFFFFF)
-            offset := (arms[w[4]] -% o.table) *% 4
-            for v in lo..=hi {
-                e.as.code[o.table + v] = offset
+            lo := w[0] -% x[2]
+            hi := w[2] -% x[2]
+            for v in next..lo {
+                e.as.code[s.table + v] = (fallback -% s.table) *% 4
             }
+            for v in lo..=hi {
+                e.as.code[s.table + v] = (arms[w[4]] -% s.table) *% 4
+            }
+            next = hi + 1
         }
     }
-    e.branches.resize(o.first_branch)
-    e.arm_at.resize(o.first_arm)
+    e.branches.resize(s.first_branch)
+    e.arm_at.resize(s.first_arm)
 }
 
 @noinline fn skip_memory_param(e: *Emit, type: TypeId, used: [*]u32) {
@@ -3055,8 +3049,8 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
         }
         .end => {
             o := e.open.pop()
-            assert(o.kind == .block or o.kind == .if)
-            if o.kind == .if {
+            assert(o.form is .block or o.form is .if)
+            if o.form is .if {
                 copy_quarters(e, transfer_home(e), a)
             }
             patch(&e.as, o.ends, here(&e.as))
@@ -3348,8 +3342,8 @@ fn sum_pack(e: *Emit, t: Info, d: u5, r: u5, count: u32) {
         }
         .end => {
             o := e.open.pop()
-            assert(o.kind == .block or o.kind == .if)
-            if o.kind == .if {
+            assert(o.form is .block or o.form is .if)
+            if o.form is .if {
                 move_lanes(e, V29, a)
             }
             patch(&e.as, o.ends, here(&e.as))

@@ -528,7 +528,7 @@ fn product_lane(c: *Checker, w: *LaneWork, index: u32, k: u64) -> Operand {
     if w.name == .dot {
         return arith(c, w, .mul, x, read_lane(c, w, w.y, index, k))
     }
-    if w.x.form == .kept {
+    if w.x.from is .kept {
         return arith(c, w, .mul, x, read_lane(c, w, w.x, index, k))
     }
     if w.name == .distance {
@@ -577,16 +577,16 @@ fn sum_products(c: *Checker, w: *LaneWork) -> Operand {
 }
 
 fn keep_side(c: *Checker, w: *LaneWork, s: LaneSide) -> LaneSide {
-    if s.form != .fresh {
+    if !(s.from is .fresh) {
         return s
     }
-    r := LaneSide.{ .elem = s.elem, .form = .kept }
+    slots: [LANES_SPELLED]u32
     for k in 0..(w.count + w.width - 1) / w.width {
         v := read_lane(c, w, s, NO_SLOT, k * w.width)
-        r.values[k] = temp_slot(c, v.type)
-        check_store_local(c, r.values[k], v)
+        slots[k] = temp_slot(c, v.type)
+        check_store_local(c, slots[k], v)
     }
-    return r
+    return LaneSide.{ .elem = s.elem, .from = .{ .kept = slots } }
 }
 
 fn normalized(c: *Checker, w: *LaneWork, type: TypeId) -> Operand {
