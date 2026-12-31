@@ -1011,7 +1011,8 @@ fn note_local(c: *Checker, slot: u32) {
         } else if op.kind in .{.call, .call_c, .call_value} {
             end_called(c, c.writing, .deferred)
         } else if op.kind in .{.store_at, .store_pair, .copy, .zero} {
-            end_written(c, address_cell(c, op.a), false, .deferred)
+            whole := if op.type == .bool then optional_around(c, op.a) else NO_SLOT
+            end_written(c, address_cell(c, if whole != NO_SLOT then whole else op.a), false, .deferred)
         } else if op.kind == .store {
             end_written(c, slot_cell(c, op.a), false, .deferred)
         }

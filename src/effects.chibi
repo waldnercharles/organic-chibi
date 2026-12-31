@@ -583,6 +583,15 @@ fn stored_address(c: *Checker, address: u32) -> u32 {
     return v
 }
 
+fn is_own_store(c: *Checker, address: u32) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    x := stored_address(c, address)
+    while x & IR_CONST == 0 and ops[x].kind in .{.field, .index, .index_len} {
+        x = stored_address(c, ops[x].a)
+    }
+    return x & IR_CONST == 0 and ops[x].kind in .{.addr, .result}
+}
+
 fn column_step(c: *Checker, v: u32, plain: u32) -> u32 {
     ops := c.body.code.ops[c.body.first..]
     single := ops[v].kind == .load_at
@@ -653,7 +662,7 @@ fn scan_store(e: *Effects, i: u32) {
     c := e.c
     ops := c.body.code.ops[c.body.first..]
     op := ops[i]
-    if op.type != .bool and !is_wanted(e, op.a) or is_own_place(ops, stored_address(c, op.a)) {
+    if op.type != .bool and !is_wanted(e, op.a) or is_own_store(c, op.a) {
         return
     }
 

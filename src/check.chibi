@@ -4253,6 +4253,58 @@ fn set_present(c: *Checker, whole: Operand, present: u32) {
     emit(c, .store_at, .bool, flag, present)
 }
 
+fn keep_address(c: *Checker, o: Operand) -> u32 {
+    if o.type != OPERAND_ADDRESS {
+        return NO_SLOT
+    }
+    pointer := pointer_type(c, place_type(c, o))
+    slot := temp_slot(c, pointer)
+    check_store_local(c, slot, Operand.{ .type = pointer, .ref = o.ref })
+    return slot
+}
+
+fn kept_place(c: *Checker, slot: u32, o: Operand) -> Operand {
+    return if slot == NO_SLOT then o else Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, slot)) }
+}
+
+fn fits_registers(c: *Checker, type: TypeId) -> bool {
+    return check_type_size(c, type) <= 8 * MOST_PARTS
+}
+
+@noinline fn clear_optional(c: *Checker, whole: Operand) {
+    type := place_type(c, whole)
+    if whole.type == OPERAND_LOCAL and fits_registers(c, type) {
+        emit(c, .zero, type, place_address(c, whole))
+    } else {
+        set_present(c, whole, ir_const(c, .bool, 0))
+    }
+}
+
+fn is_wide_optional(c: *Checker, type: TypeId) -> bool {
+    return is_memory_optional(c, type) and !fits_registers(c, type)
+}
+
+fn takes_inside(c: *Checker, type: TypeId, v: Operand) -> bool {
+    if !is_wide_optional(c, type) {
+        return false
+    }
+    return v.type == .nil or type_of(c, v) == optional_elem(c, type) and !is_checked(c, v)
+}
+
+@noinline fn store_optional(c: *Checker, whole: Operand, v: Operand, slot: u32 = NO_SLOT) {
+    if v.type == .nil {
+        clear_optional(c, kept_place(c, slot, whole))
+        return
+    }
+    kept := if slot != NO_SLOT then slot else keep_address(c, whole)
+    store_inside(c, kept_place(c, kept, whole), constant_place(c, v))
+    set_present(c, kept_place(c, kept, whole), ir_const(c, .bool, 1))
+}
+
+fn store_optional_at(c: *Checker, address: u32, v: Operand) {
+    store_optional(c, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }, v)
+}
+
 @noinline fn wrap_memory(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     elem := optional_elem(c, to)
     v := if o.type == .nil then o else check_convert(c, file, token, o, elem)
@@ -4275,12 +4327,7 @@ fn set_present(c: *Checker, whole: Operand, present: u32) {
     }
 
     place := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, to) }
-    if v.type == .nil {
-        emit(c, .zero, to, place_address(c, place))
-        return place
-    }
-    store_inside(c, place, constant_place(c, v))
-    set_present(c, place, ir_const(c, .bool, 1))
+    store_optional(c, place, v)
     return place
 }
 
@@ -8622,10 +8669,15 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
     ok := true
     array := Operand.{ .type = OPERAND_LOCAL, .ref = slot }
     vector := lane_vector(c, elem)
+    wide := is_wide_optional(c, elem)
     early := reads_early(c, first)
     for k in 0..n {
         block := if early then settle_item(c, first + k, elem) else NO_SLOT
         item := c.stack[first + k].operand
+        if wide and block == NO_SLOT and takes_inside(c, elem, item) {
+            store_optional_at(c, check_emit(c, .index, pointer_type(c, elem), place_address(c, array), ir_const(c, .i64, u64(k))), item)
+            continue
+        }
         to := if vector != .none and !is_place(item) then vector else elem
         x := check_convert(c, file, c.stack[first + k].token, item, to)
         if x.type == .none {
@@ -12619,20 +12671,6 @@ fn holds_present(c: *Checker, o: Operand) -> bool {
     return value_half(c, o)
 }
 
-fn keep_address(c: *Checker, o: Operand) -> u32 {
-    if o.type != OPERAND_ADDRESS {
-        return NO_SLOT
-    }
-    pointer := pointer_type(c, place_type(c, o))
-    slot := temp_slot(c, pointer)
-    check_store_local(c, slot, Operand.{ .type = pointer, .ref = o.ref })
-    return slot
-}
-
-fn kept_place(c: *Checker, slot: u32, o: Operand) -> Operand {
-    return if slot == NO_SLOT then o else Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(load_local(c, slot)) }
-}
-
 fn read_from(c: *Checker, o: Operand) -> u32 {
     if o.type == OPERAND_LOCAL {
         return local_key(c, o.ref)
@@ -12822,7 +12860,7 @@ fn join_present(c: *Checker, mode: u32, other: u32, a_present: u32, b_present: u
     ops[0].type = .none
 
     if b.type == .nil {
-        emit(c, .zero, type, place_address(c, r))
+        clear_optional(c, r)
     } else {
         copy_place(c, r, constant_place(c, b))
     }
@@ -13432,6 +13470,23 @@ fn bits_container(c: *Checker, container: Operand, slot: u32) -> Operand {
     }
 }
 
+@noinline fn assign_inside(c: *Checker, target: Operand, v: Operand) {
+    if v.type != .nil {
+        key := filled_key(c, target)
+        store_optional(c, target, v)
+        learn_written(c, key)
+        return
+    }
+    if target.type != OPERAND_LOCAL {
+        note_write(c, value_of(target), place_type(c, target), false)
+        clear_optional(c, target)
+        return
+    }
+    note_local(c, target.ref)
+    clear_optional(c, target)
+    lose_value(c, target.ref)
+}
+
 fn assign_to(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, target_in: Operand, target_token: u32, v_in: Operand, v_token_in: u32) {
     target := target_in
     v := v_in
@@ -13487,6 +13542,10 @@ fn assign_to(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
         }
         if is_array(c, type) and takes_lane(c, v, lanes_of(c, type).elem) {
             fill_place(c, file, v_token, target, type, v)
+            return
+        }
+        if v.type == .nil and is_memory_optional(c, type) or takes_inside(c, type, v) {
+            assign_inside(c, target, v)
             return
         }
         to := stored_type(c, type, v)
@@ -13637,6 +13696,15 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     }
 
     type := if mode == SHORT_PASS then slot_at(c, target.ref).type else TypeId(c.types[slot_at(c, mode).type].arg0)
+    if takes_inside(c, type, v) {
+        if reaches {
+            key = if v.type != .nil then filled_key(c, target) else NO_SLOT
+        }
+        store_optional(c, target, v, mode)
+        learn_written(c, key)
+        emit(c, .end)
+        return
+    }
     converted := check_convert(c, file, v_token, v, type)
     if converted.type != .none {
         if reaches {
@@ -16451,6 +16519,11 @@ fn fill_omitted(c: *Checker, node: u32, slot: u32, type: TypeId) {
     push_operand(c, token, if is_aggregate(c, type) then Operand.{ .type = OPERAND_START, .ref = 0 } else zero_value(c, type))
 }
 
+fn member_address(c: *Checker, slot: u32, decl: u32, member: u32) -> u32 {
+    base := place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot })
+    return check_emit(c, .field, pointer_type(c, c.members[member].type), base, field_layout(c, decl, member))
+}
+
 @noinline fn struct_literal(c: *Checker, file: u32, node: u32, kind: NodeKind) {
     typed := kind == .literal
     m := list_start(c, if typed then NodeKind.literal_start else NodeKind.anon_literal_start)
@@ -16510,6 +16583,10 @@ fn fill_omitted(c: *Checker, node: u32, slot: u32, type: TypeId) {
 
             field := c.members[member].type
             block := if early then settle_item(c, k, field) else NO_SLOT
+            if block == NO_SLOT and takes_inside(c, field, c.stack[k].operand) {
+                store_optional_at(c, member_address(c, slot, decl, member), c.stack[k].operand)
+                break field
+            }
             to := stored_type(c, field, c.stack[k].operand)
             v := check_convert(c, file, c.stack[k].token, c.stack[k].operand, to)
             if v.type == .none {
@@ -16526,11 +16603,7 @@ fn fill_omitted(c: *Checker, node: u32, slot: u32, type: TypeId) {
                 fill_block(c, block, copy, .nop, 0, field, v)
                 v = Operand.{ .type = OPERAND_LOCAL, .ref = copy }
             }
-            at := check_emit(c, .field, pointer_type(c, field), place_address(c, Operand.{
-                .type = OPERAND_LOCAL,
-                .ref = slot,
-            }), field_layout(c, decl, member))
-            check_store_at(c, to, at, v)
+            check_store_at(c, to, member_address(c, slot, decl, member), v)
         }
         k += 1
     }
@@ -17744,6 +17817,9 @@ fn holds_optional(c: *Checker, v: Operand, elem: TypeId) -> bool {
     } else if target.peer and holds_optional(c, v, own) {
         given = Operand.{ .type = place_type(c, v), .ref = REF_VALUE | take_optional(c, held, v) }
         target.peers.result |= PEER_NIL
+    } else if takes_inside(c, own, v) {
+        store_optional(c, held, v)
+        target.peers.result |= if v.type == .nil then PEER_MAYBE else 0
     } else {
         to := stored_type(c, own, v)
         x := check_convert(c, file, token, v, to)
@@ -19403,7 +19479,8 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
 @noinline fn hold_value_if(c: *Checker, file: u32, node: u32, token: u32, a_in: Operand, expected: TypeId, mode: u32, shared: u32) -> Operand {
     a := a_in
     type := if expected != .none then expected else place_type(c, a)
-    a = check_convert(c, file, token, a, type)
+    inside := takes_inside(c, type, a)
+    a = if inside then a else check_convert(c, file, token, a, type)
     c.body.code.ops[c.body.first + mode].type = .none
     if a.type == .none {
         return poison
@@ -19412,11 +19489,13 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     held := a
     if shared != NO_SLOT and slot_at(c, shared).type == type {
         held = Operand.{ .type = OPERAND_LOCAL, .ref = shared }
-    } else if a.type != OPERAND_LOCAL or slot_at(c, a.ref).name != .none {
+    } else if inside or a.type != OPERAND_LOCAL or slot_at(c, a.ref).name != .none {
         held = Operand.{ .type = OPERAND_LOCAL, .ref = add_slot(c, .none, type, node) }
     }
-    known := holds_value(c, a)
-    if a.type != OPERAND_LOCAL or a.ref != held.ref {
+    known := if inside then a.type != .nil else holds_value(c, a)
+    if inside {
+        store_optional(c, held, a)
+    } else if a.type != OPERAND_LOCAL or a.ref != held.ref {
         copy_place(c, held, a)
     }
     if known {
@@ -19766,6 +19845,14 @@ fn elem_beside(c: *Checker, v: Operand, other: Operand) -> TypeId {
     }
     if is_place(a) {
         type := place_type(c, a)
+        if takes_inside(c, type, b) {
+            store_optional(c, a, b)
+            emit(c, .end)
+            if b.type != .nil {
+                learn_known(c, local_key(c, a.ref))
+            }
+            return a
+        }
         to := stored_type(c, type, b)
         x := check_convert(c, file, b_token, b, to)
         known := holds_value(c, x)
@@ -20200,7 +20287,7 @@ fn follows_poison(c: *Checker, first: int) -> bool {
         place := Operand.{ .type = OPERAND_LOCAL, .ref = pair_of(c, a).first }
         slot_at(c, place.ref).type = type
         if h.type == .nil {
-            emit(c, .zero, type, place_address(c, place))
+            clear_optional(c, place)
         } else {
             copy_place(c, place, constant_place(c, v))
         }

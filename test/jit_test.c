@@ -10575,6 +10575,7 @@ static const char *const WIDE_OPTIONAL_FUNCTIONS[] = {
     "wo_checked", "wo_defaults", "wo_filled", "wo_unwrapped", "wo_joined", "wo_inferred", "wo_equal",
     "wo_levels", "wo_methods", "wo_lates", "wo_lists", "wo_generic", "wo_failures", "wo_captured",
     "wo_deferred", "wo_globals", "wo_constants", "wo_arguments", "wo_foes", "wo_nested", "wo_every",
+    "wo_worlds", "wo_levels_left",
 };
 
 static const CallCase WIDE_OPTIONAL_CASES[] = {
@@ -10659,6 +10660,14 @@ static const CallCase WIDE_OPTIONAL_CASES[] = {
     { "wo_every", 4, 4, 117410179, 0 },
     { "wo_every", 6, 9, 174730114, 0 },
     { "wo_every", 3, 2, 90568487, 0 },
+    { "wo_worlds", 5, 3, 5085286573759801027, 0 },
+    { "wo_worlds", 4, 4, -8885842758414335019, 0 },
+    { "wo_worlds", 6, 9, -6385216070501291167, 0 },
+    { "wo_worlds", 3, 2, -9203937532138800608, 0 },
+    { "wo_levels_left", 5, 3, -1425, 0 },
+    { "wo_levels_left", 4, 4, -1140, 0 },
+    { "wo_levels_left", 6, 9, -1710, 0 },
+    { "wo_levels_left", 3, 2, -855, 0 },
 };
 
 TEST_CASE(wide_optionals)

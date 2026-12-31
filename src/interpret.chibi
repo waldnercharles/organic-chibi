@@ -103,9 +103,10 @@ struct EvalBlock {
     marks: u32,
 }
 
-struct EvalWord {
+struct EvalClear {
     block: u32,
     at: u32,
+    size: u32,
 }
 
 struct EvalSymbol {
@@ -166,7 +167,7 @@ struct Evaluator {
     item_index: HashIndex,
     blocks: [..]EvalBlock,
     marks: [..]u64,
-    clears: [..]EvalWord,
+    clears: [..]EvalClear,
 }
 
 const EVAL_SIGNALS := i32.[SIGINT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGTERM]
@@ -935,6 +936,9 @@ fn eval_holds(c: *Checker, type_in: TypeId, held: EvalHeld) -> bool {
     }
 
     decl := c.types[type].arg0
+    if held == .words and c.decls[decl].flags.optional {
+        return true
+    }
     first := c.decls[decl].members
     for k in first..first + c.decls[decl].member_count {
         if eval_holds(c, c.members[k].type, held) {
@@ -2971,8 +2975,8 @@ fn eval_mark_word(e: *Evaluator, at: u64) {
     e.marks[u64(e.marks_at) + word / 64] |= u64(1) << u32(word & 63)
 }
 
-fn eval_clear_word(e: *Evaluator, at: u64) {
-    e.clears.push(EvalWord.{ e.marked, u32(at - e.marked_at) })
+fn eval_clear(e: *Evaluator, at: u64, size: u64) {
+    e.clears.push(EvalClear.{ e.marked, u32(at - e.marked_at), u32(size) })
 }
 
 fn eval_is_c_heap(e: *Evaluator, word: u64) -> bool {
@@ -2994,11 +2998,11 @@ fn eval_is_c_heap(e: *Evaluator, word: u64) -> bool {
         return false
     }
     for k in first..end - 1 {
-        eval_clear_word(e, at + check_field_offset(c, field_layout(c, decl, k)))
+        eval_clear(e, at + check_field_offset(c, field_layout(c, decl, k)), 8)
     }
     kept := at + check_field_offset(c, field_layout(c, decl, end - 1))
     if eval_is_c_heap(e, bitcast(*u64, kept).*) {
-        eval_clear_word(e, kept)
+        eval_clear(e, kept, 8)
         return true
     }
     return eval_mark_value(e, c.kept_allocator, kept)
@@ -3064,7 +3068,7 @@ fn eval_mark_slice(e: *Evaluator, elem: TypeId, at: u64) -> bool {
         return true
     }
     if n == 0 and !e.cast {
-        eval_clear_word(e, at)
+        eval_clear(e, at, 8)
     }
     return n == 0 or e.cast
 }
@@ -3118,6 +3122,10 @@ fn eval_mark_value(e: *Evaluator, type: TypeId, at: u64) -> bool {
     if is_struct(c, type) {
         decl := t[type].arg0
         first := c.decls[decl].members
+        if c.decls[decl].flags.optional and !e.cast and !bitcast(*bool, at + check_field_offset(c, field_layout(c, decl, first + 1))).* {
+            eval_clear(e, at, check_type_size(c, c.members[first].type))
+            return true
+        }
         for k in first..first + c.decls[decl].member_count {
             if !eval_mark_value(e, c.members[k].type, at + check_field_offset(c, field_layout(c, decl, k))) {
                 return false
@@ -3238,7 +3246,7 @@ fn eval_copy_all(e: *Evaluator, root: u64, size: u64, align: u32) -> u32 {
 
     for w in e.clears {
         to := if w.block == EVAL_NONE then u64(at) else e.allocs[w.block].kept - 1
-        mem.unaligned_store(c.ir.data.ptr + to + w.at, u64(0))
+        c.ir.data[to + w.at:w.size] = 0
     }
     eval_move_words(e, at, size, 0)
     for b in e.blocks {
