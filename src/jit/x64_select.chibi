@@ -120,20 +120,15 @@ fn swap(a: *u32, b: *u32) {
     b.* = t
 }
 
-fn imm_operand(e: *Emit, x: u32, w: u32, imm: *i32) -> bool {
+fn imm_operand(e: *Emit, x: u32, w: u32) -> ?i32 {
     if !(x & IR_CONST) {
-        return false
+        return nil
     }
     v := jit_constant_bits(e, x)
-    if w == 0 {
-        imm.* = bitcast(i32, u32(v & 0xFFFFFFFF))
-        return true
+    if w != 0 and !fits32(bitcast(int, v)) {
+        return nil
     }
-    if !fits32(bitcast(int, v)) {
-        return false
-    }
-    imm.* = bitcast(i32, u32(v & 0xFFFFFFFF))
-    return true
+    return bitcast(i32, u32(v & 0xFFFFFFFF))
 }
 
 fn normalize(e: *Emit, t: Info, d: u32, n: u32) {
@@ -166,10 +161,10 @@ fn check_small(e: *Emit, t: Info, d: u32) {
     trap_if(e, CC_A, TRAP_OVERFLOW)
 }
 
-fn select_binary(e: *Emit, alu: u32, w: u32, d: u32, ra: u32, rb: u32, imm: ?*i32) {
-    if imm {
+fn select_binary(e: *Emit, alu: u32, w: u32, d: u32, ra: u32, rb: u32, imm: ?i32) {
+    if imm != nil {
         mov_rr(&e.as, w, d, ra)
-        alu_imm(&e.as, alu, w, d, imm.*)
+        alu_imm(&e.as, alu, w, d, imm)
         return
     }
     if d == rb and d != ra {
@@ -227,17 +222,16 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: u32) {
         swap(&a, &b)
     }
     w := width(t)
-    imm: i32 = 0
-    is_imm := imm_operand(e, b, w, &imm)
+    imm := imm_operand(e, b, w)
     ra := fetch(e, a, SCRATCH)
-    rb := if is_imm then 0 else fetch(e, b, SCRATCH2)
+    rb := if imm != nil then 0 else fetch(e, b, SCRATCH2)
     release(e, a)
     release(e, b)
     d := result(e, i, t)
     flags := checked and !small
-    if flags or d == ra or sub and is_imm and imm == -0x7FFFFFFF - 1 {
-        select_binary(e, if sub then ALU_SUB else ALU_ADD, w, d, ra, rb, if is_imm then &imm else nil)
-    } else if is_imm {
+    if flags or d == ra or sub and imm != nil and imm == -0x7FFFFFFF - 1 {
+        select_binary(e, if sub then ALU_SUB else ALU_ADD, w, d, ra, rb, imm)
+    } else if imm != nil {
         rm(&e.as, 0, OP_LEA, w, d, ra, if sub then -imm else imm)
     } else if !sub and d != rb {
         lea_index(&e.as, w, d, ra, rb, 0)
@@ -256,9 +250,9 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: u32) {
     }
 }
 
-fn product(e: *Emit, w: u32, d: u32, ra: u32, rb: u32, imm: ?*i32) {
-    if imm {
-        imul_imm(&e.as, w, d, ra, imm.*)
+fn product(e: *Emit, w: u32, d: u32, ra: u32, rb: u32, imm: ?i32) {
+    if imm != nil {
+        imul_imm(&e.as, w, d, ra, imm)
     } else if d == ra {
         imul_rr(&e.as, w, d, rb)
     } else if d == rb {
@@ -331,14 +325,13 @@ fn multiply(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: u32) 
         swap(&a, &b)
     }
     op_w := if !wrap and !small and !s then 1 else w
-    imm: i32 = 0
-    is_imm := imm_operand(e, b, op_w, &imm)
+    imm := imm_operand(e, b, op_w)
     ra := fetch(e, a, SCRATCH)
-    rb := if is_imm then 0 else fetch(e, b, SCRATCH2)
+    rb := if imm != nil then 0 else fetch(e, b, SCRATCH2)
     release(e, a)
     release(e, b)
     d := result(e, i, t)
-    product(e, op_w, d, ra, rb, if is_imm then &imm else nil)
+    product(e, op_w, d, ra, rb, imm)
     if wrap {
         if small {
             normalize(e, t, d, d)
@@ -565,14 +558,13 @@ fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in:
     if a & IR_CONST and !(b & IR_CONST) {
         swap(&a, &b)
     }
-    imm: i32 = 0
-    is_imm := imm_operand(e, b, w, &imm)
+    imm := imm_operand(e, b, w)
     ra := fetch(e, a, SCRATCH)
-    rb := if is_imm then 0 else fetch(e, b, SCRATCH2)
+    rb := if imm != nil then 0 else fetch(e, b, SCRATCH2)
     release(e, a)
     release(e, b)
     if kind == .and and tests_zero(e, i) {
-        if is_imm {
+        if imm != nil {
             test_imm(&e.as, w, ra, imm)
         } else {
             test_rr(&e.as, w, ra, rb)
@@ -582,7 +574,7 @@ fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in:
     }
     d := result(e, i, t)
     alu: u32 = if kind == .and then ALU_AND else if kind == .or then ALU_OR else ALU_XOR
-    select_binary(e, alu, w, d, ra, rb, if is_imm then &imm else nil)
+    select_binary(e, alu, w, d, ra, rb, imm)
 }
 
 fn select_least(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
@@ -781,13 +773,12 @@ fn compare(e: *Emit, i: u32, kind_in: IrKind, type: TypeId, a_in: u32, b_in: u32
             kind = if kind >= .lt then compare_mirrored[u8(kind) - u8(IrKind.lt)] else kind
         }
         w := width(t)
-        imm: i32 = 0
-        is_imm := imm_operand(e, b, w, &imm)
+        imm := imm_operand(e, b, w)
         ra := fetch(e, a, SCRATCH)
-        rb := if is_imm then 0 else fetch(e, b, SCRATCH2)
+        rb := if imm != nil then 0 else fetch(e, b, SCRATCH2)
         release(e, a)
         release(e, b)
-        if is_imm {
+        if imm != nil {
             alu_imm(&e.as, ALU_CMP, w, ra, imm)
         } else {
             alu_rr(&e.as, ALU_CMP, w, ra, rb)
@@ -1010,17 +1001,16 @@ fn test_overflow(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: 
         swap(&a, &b)
     }
     op_w := if mul and !small and !s then 1 else w
-    imm: i32 = 0
-    is_imm := imm_operand(e, b, op_w, &imm)
+    imm := imm_operand(e, b, op_w)
     ra := fetch(e, a, SCRATCH)
-    rb := if is_imm then 0 else fetch(e, b, SCRATCH2)
+    rb := if imm != nil then 0 else fetch(e, b, SCRATCH2)
     release(e, a)
     release(e, b)
 
     if mul {
-        product(e, op_w, SCRATCH, ra, rb, if is_imm then &imm else nil)
+        product(e, op_w, SCRATCH, ra, rb, imm)
     } else {
-        select_binary(e, if sub then ALU_SUB else ALU_ADD, w, SCRATCH, ra, rb, if is_imm then &imm else nil)
+        select_binary(e, if sub then ALU_SUB else ALU_ADD, w, SCRATCH, ra, rb, imm)
     }
     cond: u8 = if s then CC_O else CC_B
     if small {
@@ -1987,8 +1977,8 @@ fn store_value(e: *Emit, t: Info, r: u32, p: u32, offset: i32) {
 }
 
 fn store_operand(e: *Emit, t: Info, x: u32, p: u32, offset: i32) {
-    imm: i32 = 0
-    if imm_operand(e, x, width(t), &imm) {
+    imm := imm_operand(e, x, width(t))
+    if imm != nil {
         store_imm(&e.as, t, imm, p, offset)
         return
     }
@@ -3010,8 +3000,8 @@ fn begin_function(e: *Emit, code: [*]u8) {
 
 @inline fn select_store_local(e: *Emit, type: TypeId, slot: u32, b: u32) {
     t := e.info[type]
-    imm: i32 = 0
-    if imm_operand(e, b, width(t), &imm) {
+    imm := imm_operand(e, b, width(t))
+    if imm != nil {
         store_imm(&e.as, t, imm, RSP, bitcast(i32, e.slot_offsets[slot]))
         return
     }
@@ -3281,7 +3271,7 @@ fn lane_kernel(e: *Emit, kind: IrKind, t: Info) {
     }
 }
 
-fn shift_bytes(e: *Emit, kind: IrKind, arith: bool, constant: bool, count: u32) {
+fn shift_bytes(e: *Emit, kind: IrKind, arith: bool, count: ?u32) {
     t := take_xmm(e)
     move_reg(&e.as, t, LANES, true)
     sse(&e.as, OP_PUNPCKLBW, LANES, LANES)
@@ -3293,7 +3283,7 @@ fn shift_bytes(e: *Emit, kind: IrKind, arith: bool, constant: bool, count: u32) 
     op := if kind == .shl then LANE_SLL[1] else if arith then LANE_SRA[1] else LANE_SRL[1]
     for k in u32(0)..2 {
         r := if k != 0 then t else LANES
-        if constant {
+        if count != nil {
             shift_imm_lanes(e, 1, ext, r, count)
         } else {
             sse(&e.as, op, r, XMM15)
@@ -3307,11 +3297,11 @@ fn shift_bytes(e: *Emit, kind: IrKind, arith: bool, constant: bool, count: u32) 
     give_xmm(e, t)
 }
 
-fn shift_kernel(e: *Emit, kind: IrKind, t: Info, constant: bool, count: u32) {
+fn shift_kernel(e: *Emit, kind: IrKind, t: Info, count: ?u32) {
     scale := u32(t.scale)
     arith := kind == .shr and is_signed(t)
     if scale == 0 {
-        shift_bytes(e, kind, arith, constant, count)
+        shift_bytes(e, kind, arith, count)
         return
     }
     sign: u32 = NO_REG
@@ -3323,7 +3313,7 @@ fn shift_kernel(e: *Emit, kind: IrKind, t: Info, constant: bool, count: u32) {
         arith = false
     }
     ext: u32 = if kind == .shl then SHIFT_LANES_LEFT else if arith then SHIFT_LANES_ARITH else SHIFT_LANES_RIGHT
-    if constant {
+    if count != nil {
         shift_imm_lanes(e, scale, ext, LANES, count)
     } else {
         sse(&e.as, if kind == .shl then LANE_SLL[scale] else if arith then LANE_SRA[scale] else LANE_SRL[scale], LANES, XMM15)
@@ -3334,13 +3324,12 @@ fn shift_kernel(e: *Emit, kind: IrKind, t: Info, constant: bool, count: u32) {
     }
 }
 
-fn count_lanes(e: *Emit, b: u32, bits: u32, count: *u32) -> bool {
+fn count_lanes(e: *Emit, b: u32, bits: u32) -> ?u32 {
     if b & IR_CONST {
-        count.* = u32(jit_constant_bits(e, b))
-        return true
+        return u32(jit_constant_bits(e, b))
     }
     move_to_xmm(&e.as, 1, XMM15, wide_count(e, b, bits, SCRATCH))
-    return false
+    return nil
 }
 
 fn top_bits_kernel(e: *Emit, scale: u32, r: u32, d: u32) {
@@ -3782,11 +3771,10 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
             }
         }
         .shl, .shr => {
-            count: u32 = 0
-            constant := count_lanes(e, b, 8 << scale, &count)
+            count := count_lanes(e, b, 8 << scale)
             for q in u32(0)..4 {
                 quarter_into(e, a, q, LANES)
-                shift_kernel(e, kind, t, constant, count)
+                shift_kernel(e, kind, t, count)
                 put_quarter(e, LANES, home, q)
             }
             release_quarters(e, a)
@@ -4067,10 +4055,9 @@ fn sum_pack(e: *Emit, t: Info, d: u32, r_in: u32, count: u32) {
             splat_lanes(e, scale, a)
         }
         .shl, .shr => {
-            count: u32 = 0
-            constant := count_lanes(e, b, 8 << scale, &count)
+            count := count_lanes(e, b, 8 << scale)
             move_lanes(e, LANES, a)
-            shift_kernel(e, kind, t, constant, count)
+            shift_kernel(e, kind, t, count)
         }
         .neg_wrap => {
             move_lanes(e, XMM15, a)

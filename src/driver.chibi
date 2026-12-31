@@ -448,10 +448,14 @@ fn holds_code(n: *Native, pc: [*]u8) -> bool {
     return pc - n.code >= 0 and pc - n.code < int(n.code_size)
 }
 
-fn trap_token(n: *Native, offset: u32, decl: *u32) -> u32 {
+struct TrapPlace {
+    decl: u32,
+    token: u32,
+}
+
+fn trap_place(n: *Native, offset: u32) -> ?TrapPlace {
     for sym in n.symbols {
         if offset >= sym.low and offset < sym.high {
-            decl.* = sym.decl
             token: u32 = NO_LINE
             for row in n.rows[sym.first_row:sym.nrows] {
                 if row.offset > offset {
@@ -459,10 +463,10 @@ fn trap_token(n: *Native, offset: u32, decl: *u32) -> u32 {
                 }
                 token = row.token
             }
-            return token
+            return TrapPlace.{ .decl = sym.decl, .token = token }
         }
     }
-    return NO_LINE
+    return nil
 }
 
 fn put_trap_line(pc: [*]u8) {
@@ -472,17 +476,14 @@ fn put_trap_line(pc: [*]u8) {
         return
     }
 
-    decl: u32 = 0
-    token := trap_token(n, u32(pc - n.code), &decl)
-    if decl == 0 {
+    place := trap_place(n, u32(pc - n.code))
+    if !place or place.decl == 0 {
         return
     }
 
     c := &p.c
-    f := c.files[c.decls[decl].file]
-    if token == NO_LINE {
-        token = f.nodes.tokens[c.decls[decl].root]
-    }
+    f := c.files[c.decls[place.decl].file]
+    token := if place.token != NO_LINE then place.token else f.nodes.tokens[c.decls[place.decl].root]
     line: u32 = 1
     for i in 0..f.tokens.starts[token] {
         line += u32(f.src[i] == '\n')

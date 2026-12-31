@@ -228,27 +228,29 @@ fn c_packed_at(bytes: [*]u8) -> CPacked {
     return p
 }
 
-fn c_map_entry(e: *CEntry, size: *u64) -> ?[*]u8 {
+fn c_map_entry(e: *CEntry) -> ?[]u8 {
     fd := open(e.file[0..].ptr, 0)
     if fd < 0 {
         return nil
     }
-    n := lseek(fd, 0, 2)
-    bytes: ?[*]u8 = nil
-    if n >= sizeof(CPackedHead) {
-        bytes = bitcast(?[*]u8, mmap(nil, u64(n), 1, 2, fd, 0))
+    size := lseek(fd, 0, 2)
+    bytes: ?[]u8 = nil
+    if size >= sizeof(CPackedHead) {
+        at := bitcast([*]u8, mmap(nil, u64(size), 1, 2, fd, 0))
+        if bitcast(int, at) != -1 {
+            bytes = at[0:size]
+        }
     }
     _ = close(fd)
-    size.* = bitcast(u64, n)
-    return if bitcast(int, bytes) == -1 then nil else bytes
+    return bytes
 }
 
-fn c_is_current(bytes: [*]u8, size: u64, cache: *CCache, e: *CEntry) -> bool {
-    head := bitcast(*CPackedHead, bytes)
-    if !same_stamp(head.compiler, cache.compiler) or head.checksum != xxh3(bytes + 8, size - 8) {
+fn c_is_current(bytes: []u8, cache: *CCache, e: *CEntry) -> bool {
+    head := bitcast(*CPackedHead, bytes.ptr)
+    if !same_stamp(head.compiler, cache.compiler) or head.checksum != xxh3(bytes.ptr + 8, u64(bytes.len) - 8) {
         return false
     }
-    p := c_packed_at(bytes)
+    p := c_packed_at(bytes.ptr)
     if p.key[0..head.key] != e.key[0..] {
         return false
     }
@@ -260,10 +262,10 @@ fn c_is_current(bytes: [*]u8, size: u64, cache: *CCache, e: *CEntry) -> bool {
     return true
 }
 
-fn c_load(cache: *CCache, e: *CEntry, size: *u64) -> ?[*]u8 {
-    bytes := c_map_entry(e, size)
-    if bytes and !c_is_current(bytes, size.*, cache, e) {
-        _ = munmap(bytes, size.*)
+fn c_load(cache: *CCache, e: *CEntry) -> ?[]u8 {
+    bytes := c_map_entry(e)
+    if bytes and !c_is_current(bytes, cache, e) {
+        _ = munmap(bytes.ptr, u64(bytes.len))
         return nil
     }
     if bytes and seconds_since(file_stamp(e.file[0..].ptr)) > C_DAY {
@@ -327,8 +329,8 @@ fn c_check_file(e: *CEntry, path: []u8) {
     e.checked.push(CheckedFile.{ .stamp = stamp, .path = at })
 }
 
-fn c_check_read(e: *CEntry, r: *CReader) -> []u8 {
-    header: []u8 = .[]
+fn c_check_read(e: *CEntry, r: *CReader) -> ?[]u8 {
+    header: ?[]u8 = nil
     seen: [..]bool = .[]
     for mark in r.line_marks {
         path := c_mark_path(r, mark)
@@ -346,14 +348,14 @@ fn c_check_read(e: *CEntry, r: *CReader) -> []u8 {
         if !seen[id] {
             seen[id] = true
             c_check_file(e, path)
-            header = if header.len == 0 then path else header
+            header ??= path
         }
     }
     seen.free()
     return header
 }
 
-fn c_check_searched(e: *CEntry, log: []u8, name: []u8, header: []u8) {
+fn c_check_searched(e: *CEntry, log: []u8, name: []u8, header: ?[]u8) {
     path: [..]u8 = .[]
     listed := false
     at := 0
@@ -366,7 +368,7 @@ fn c_check_searched(e: *CEntry, log: []u8, name: []u8, header: []u8) {
         line = line[0..n]
         at += n + 1
 
-        dir: []u8 = .[]
+        dir: ?[]u8 = nil
         if n > C_MISSING_FOLDER.len and line[0..C_MISSING_FOLDER.len] == C_MISSING_FOLDER[0..] {
             dir = line[C_MISSING_FOLDER.len..n - 1]
         } else if listed and line[0] == ' ' {
@@ -376,14 +378,14 @@ fn c_check_searched(e: *CEntry, log: []u8, name: []u8, header: []u8) {
         } else {
             listed = n > 10 and line[0..10] == "#include <"
         }
-        if dir.len == 0 {
+        if !dir {
             continue
         }
         path.clear()
         path.push_all(dir)
         path.push('/')
         path.push_all(name)
-        if path[0..] == header {
+        if header and path[0..] == header {
             break
         }
         c_check_file(e, path[0..])

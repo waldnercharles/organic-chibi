@@ -19,6 +19,11 @@ const lane_orders: [5]u8 = .[0b11_10_01_00, 0b00_11_10_01, 0b01_00_11_10, 0b10_0
 
 const routine_saves: [5]u8 = .[0, 2, 4, 6, 9]
 
+struct ArithImm {
+    field: Imm12,
+    negated: bool,
+}
+
 const unit_loads: [4]LoadStoreOp = .[.ldrb, .ldrh, .ldrw, .ldrx]
 
 const unit_stores: [4]LoadStoreOp = .[.strb, .strh, .strw, .strx]
@@ -59,22 +64,19 @@ fn trap_if_zero(e: *Emit, reg: u5, sf: bool, kind: u8) {
     mov_imm(&e.as, d, bitcast(u64, e.globals!! + offset), true)
 }
 
-fn imm12(v: u64, field: *Imm12) -> bool {
+fn imm12(v: u64) -> ?Imm12 {
     if v < 4096 {
-        field.* = Imm12.{ .value = u12(v) }
-        return true
+        return Imm12.{ .value = u12(v) }
     }
     if !(v & 4095) and v >> 12 < 4096 {
-        field.* = Imm12.{ .value = u12(v >> 12), .lsl12 = true }
-        return true
+        return Imm12.{ .value = u12(v >> 12), .lsl12 = true }
     }
-    return false
+    return nil
 }
 
-fn arith_imm(e: *Emit, x: u32, t: Info, negate: bool, field: *Imm12, flip: *bool) -> bool {
-    flip.* = false
+fn arith_imm(e: *Emit, x: u32, t: Info, negate: bool) -> ?ArithImm {
     if !(x & IR_CONST) or jit_is_float(t) {
-        return false
+        return nil
     }
     v := jit_constant_bits(e, x)
     sv := bitcast(int, v)
@@ -82,11 +84,15 @@ fn arith_imm(e: *Emit, x: u32, t: Info, negate: bool, field: *Imm12, flip: *bool
         v &= 0xFFFFFFFF
         sv = int(bitcast(i32, u32(v & 0xFFFFFFFF)))
     }
-    if imm12(v, field) {
-        return true
+    plain := imm12(v)
+    if plain {
+        return ArithImm.{ .field = plain }
     }
-    flip.* = negate and sv < 0 and imm12(0 -% bitcast(u64, sv), field)
-    return flip.*
+    negated := if negate and sv < 0 then imm12(0 -% bitcast(u64, sv)) else nil
+    if negated {
+        return ArithImm.{ .field = negated, .negated = true }
+    }
+    return nil
 }
 
 fn swap(a: *u32, b: *u32) {
@@ -164,9 +170,7 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: u32) {
     if !sub and a & IR_CONST and !(b & IR_CONST) {
         swap(&a, &b)
     }
-    field: Imm12 = undefined
-    flip: bool = undefined
-    imm := arith_imm(e, b, t, is_signed(t) or !checked, &field, &flip)
+    imm := arith_imm(e, b, t, is_signed(t) or !checked)
     sf := wide(t)
     ra := fetch(e, a, X16)
     rb := if imm then 0 else fetch(e, b, X17)
@@ -174,10 +178,10 @@ fn add_sub(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in: u32) {
     release(e, b)
     d := result(e, i, t)
     flags := checked and !small
-    negative := sub != flip
+    negative := if imm then sub != imm.negated else sub
     op: AddOp = if negative then if flags then .subs else .sub else if flags then .adds else .add
     if imm {
-        put(&e.as, AddImm.{ .op = op, .sf = sf, .rd = d, .rn = ra, .imm = field })
+        put(&e.as, AddImm.{ .op = op, .sf = sf, .rd = d, .rn = ra, .imm = imm.field })
     } else {
         put(&e.as, AddReg.{ .op = op, .sf = sf, .rd = d, .rn = ra, .rm = rb })
     }
@@ -243,7 +247,7 @@ fn shifted_mask(v: u64) -> bool {
     return filled & (filled +% 1) == 0
 }
 
-fn logical_imm(value_in: u64, sf: bool, field: *Bitmask) -> bool {
+fn logical_imm(value_in: u64, sf: bool) -> ?Bitmask {
     value := value_in
     size: u32 = if sf then 64 else 32
     if !sf {
@@ -251,7 +255,7 @@ fn logical_imm(value_in: u64, sf: bool, field: *Bitmask) -> bool {
     }
     all: u64 = if sf then 0xFFFFFFFFFFFFFFFF else 0xFFFFFFFF
     if value == 0 or value == all {
-        return false
+        return nil
     }
     while size > 2 {
         half := size / 2
@@ -271,7 +275,7 @@ fn logical_imm(value_in: u64, sf: bool, field: *Bitmask) -> bool {
     } else {
         v |= ~mask
         if !shifted_mask(~v) {
-            return false
+            return nil
         }
         leading := u32(bits.leading_zeros(~v))
         zeros = 64 - leading
@@ -279,8 +283,7 @@ fn logical_imm(value_in: u64, sf: bool, field: *Bitmask) -> bool {
     }
     immr := (size - zeros) & (size - 1)
     nimms := ~u64(size - 1) << 1 | u64(ones - 1)
-    field.* = Bitmask.{ .n = nimms & 64 == 0, .immr = u6(immr), .imms = u6(nimms & 63) }
-    return true
+    return Bitmask.{ .n = nimms & 64 == 0, .immr = u6(immr), .imms = u6(nimms & 63) }
 }
 
 fn shift_imm(e: *Emit, op: BitfieldOp, sf: bool, d: u5, n: u5, count: u32) {
@@ -308,13 +311,10 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, divisor: u64
     rem := kind == .rem
     pow2 := (!s or bitcast(int, divisor) > 0) and !(divisor & (divisor - 1))
     k := u32(bits.trailing_zeros(divisor))
-    field: Bitmask = undefined
     if rem and pow2 and k > 0 and tests_zero(e, i) {
         ra := fetch(e, a, X16)
         release(e, a)
-        mask := logical_imm(divisor - 1, sf, &field)
-        assert(mask)
-        put(&e.as, LogicImm.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = field })
+        put(&e.as, LogicImm.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = logical_imm(divisor - 1, sf)!! })
         e.tested = i + 1
         return
     }
@@ -328,21 +328,18 @@ fn divide_constant(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, divisor: u64
     }
     if pow2 and !s {
         if rem {
-            mask := logical_imm(divisor - 1, sf, &field)
-            assert(mask)
-            put(&e.as, LogicImm.{ .op = .and, .sf = sf, .rd = d, .rn = ra, .mask = field })
+            put(&e.as, LogicImm.{ .op = .and, .sf = sf, .rd = d, .rn = ra, .mask = logical_imm(divisor - 1, sf)!! })
         } else {
             shift_imm(e, .ubfm, sf, d, ra, k)
         }
         return
     }
     if pow2 {
-        mask := logical_imm(divisor - 1, sf, &field)
-        assert(mask)
         if rem {
+            mask := logical_imm(divisor - 1, sf)!!
             put(&e.as, AddReg.{ .op = .subs, .sf = sf, .rd = X8, .rn = ZR, .rm = ra })
-            put(&e.as, LogicImm.{ .op = .and, .sf = sf, .rd = X17, .rn = ra, .mask = field })
-            put(&e.as, LogicImm.{ .op = .and, .sf = sf, .rd = X8, .rn = X8, .mask = field })
+            put(&e.as, LogicImm.{ .op = .and, .sf = sf, .rd = X17, .rn = ra, .mask = mask })
+            put(&e.as, LogicImm.{ .op = .and, .sf = sf, .rd = X8, .rn = X8, .mask = mask })
             put(&e.as, Select.{ .sf = sf, .invert = true, .increment = true, .rd = d, .rn = X17, .rm = X8, .cond = .mi })
             return
         }
@@ -473,15 +470,14 @@ fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in:
     if a & IR_CONST and !(b & IR_CONST) {
         swap(&a, &b)
     }
-    field: Bitmask = undefined
-    imm := b & IR_CONST and logical_imm(jit_constant_bits(e, b), sf, &field)
+    mask := if b & IR_CONST then logical_imm(jit_constant_bits(e, b), sf) else nil
     ra := fetch(e, a, X16)
-    rb := if imm then 0 else fetch(e, b, X17)
+    rb := if mask then 0 else fetch(e, b, X17)
     release(e, a)
     release(e, b)
     if kind == .and and tests_zero(e, i) {
-        if imm {
-            put(&e.as, LogicImm.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = field })
+        if mask {
+            put(&e.as, LogicImm.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = mask })
         } else {
             put(&e.as, LogicReg.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .rm = rb })
         }
@@ -490,8 +486,8 @@ fn select_bitwise(e: *Emit, i: u32, kind: IrKind, type: TypeId, a_in: u32, b_in:
     }
     d := result(e, i, t)
     op: LogicOp = if kind == .and then .and else if kind == .or then .orr else .eor
-    if imm {
-        put(&e.as, LogicImm.{ .op = op, .sf = sf, .rd = d, .rn = ra, .mask = field })
+    if mask {
+        put(&e.as, LogicImm.{ .op = op, .sf = sf, .rd = d, .rn = ra, .mask = mask })
     } else {
         put(&e.as, LogicReg.{ .op = op, .sf = sf, .rd = d, .rn = ra, .rm = rb })
     }
@@ -652,16 +648,14 @@ fn compare(e: *Emit, i: u32, kind_in: IrKind, type: TypeId, a_in: u32, b_in: u32
 
             kind = if kind >= .lt then compare_mirrored[u8(kind) - u8(IrKind.lt)] else kind
         }
-        field: Imm12 = undefined
-        flip: bool = undefined
-        imm := arith_imm(e, b, t, is_signed(t) or kind <= .ne, &field, &flip)
+        imm := arith_imm(e, b, t, is_signed(t) or kind <= .ne)
         ra := fetch(e, a, X16)
         rb := if imm then 0 else fetch(e, b, X17)
         release(e, a)
         release(e, b)
         sf := wide(t)
         if imm {
-            put(&e.as, AddImm.{ .op = if flip then .adds else .subs, .sf = sf, .rd = ZR, .rn = ra, .imm = field })
+            put(&e.as, AddImm.{ .op = if imm.negated then .adds else .subs, .sf = sf, .rd = ZR, .rn = ra, .imm = imm.field })
         } else {
             put(&e.as, AddReg.{ .op = .subs, .sf = sf, .rd = ZR, .rn = ra, .rm = rb })
         }
@@ -822,15 +816,13 @@ fn select_float_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
     if !sub and a & IR_CONST and !(b & IR_CONST) {
         swap(&a, &b)
     }
-    field: Imm12 = undefined
-    flip := false
-    imm := kind != .mul_overflows and arith_imm(e, b, t, s, &field, &flip)
+    imm := if kind != .mul_overflows then arith_imm(e, b, t, s) else nil
     ra := fetch(e, a, X16)
     rb := if imm then 0 else fetch(e, b, X17)
     release(e, a)
     release(e, b)
 
-    negative := sub != flip
+    negative := if imm then sub != imm.negated else sub
     extend := extension(bits_of(t), s)
     cond: Cond = .ne
     if kind == .mul_overflows and !sf {
@@ -846,7 +838,7 @@ fn select_float_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
     } else if is_small(t) {
         op: AddOp = if negative then .sub else .add
         if imm {
-            put(&e.as, AddImm.{ .op = op, .rd = X16, .rn = ra, .imm = field })
+            put(&e.as, AddImm.{ .op = op, .rd = X16, .rn = ra, .imm = imm.field })
         } else {
             put(&e.as, AddReg.{ .op = op, .rd = X16, .rn = ra, .rm = rb })
         }
@@ -854,7 +846,7 @@ fn select_float_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
     } else {
         op: AddOp = if negative then .subs else .adds
         if imm {
-            put(&e.as, AddImm.{ .op = op, .sf = sf, .rd = ZR, .rn = ra, .imm = field })
+            put(&e.as, AddImm.{ .op = op, .sf = sf, .rd = ZR, .rn = ra, .imm = imm.field })
         } else {
             put(&e.as, AddReg.{ .op = op, .sf = sf, .rd = ZR, .rn = ra, .rm = rb })
         }
@@ -1000,14 +992,14 @@ fn compare_imm(e: *Emit, reg: u5, v_in: u64, sf: bool, may_negate: bool = false)
     if !sf {
         v &= 0xFFFFFFFF
     }
-    field: Imm12 = undefined
-    if imm12(v, &field) {
-        put(&e.as, AddImm.{ .op = .subs, .sf = sf, .rd = ZR, .rn = reg, .imm = field })
+    plain := imm12(v)
+    if plain {
+        put(&e.as, AddImm.{ .op = .subs, .sf = sf, .rd = ZR, .rn = reg, .imm = plain })
         return
     }
-    negated := if sf then 0 -% v else (0 -% v) & 0xFFFFFFFF
-    if may_negate and imm12(negated, &field) {
-        put(&e.as, AddImm.{ .op = .adds, .sf = sf, .rd = ZR, .rn = reg, .imm = field })
+    negated := if may_negate then imm12(if sf then 0 -% v else (0 -% v) & 0xFFFFFFFF) else nil
+    if negated {
+        put(&e.as, AddImm.{ .op = .adds, .sf = sf, .rd = ZR, .rn = reg, .imm = negated })
         return
     }
     temp: u5 = if reg == X17 then X8 else X17
@@ -1020,13 +1012,16 @@ fn subtract_imm(e: *Emit, d: u5, n: u5, v_in: u64, sf: bool) {
     if !sf {
         v &= 0xFFFFFFFF
     }
-    field: Imm12 = undefined
     if v == 0 {
         put(&e.as, LogicReg.{ .op = .orr, .sf = sf, .rd = d, .rn = ZR, .rm = n })
-    } else if imm12(v, &field) {
-        put(&e.as, AddImm.{ .op = .sub, .sf = sf, .rd = d, .rn = n, .imm = field })
-    } else if imm12(if sf then 0 -% v else (0 -% v) & 0xFFFFFFFF, &field) {
-        put(&e.as, AddImm.{ .op = .add, .sf = sf, .rd = d, .rn = n, .imm = field })
+        return
+    }
+    plain := imm12(v)
+    negated := if !plain then imm12(if sf then 0 -% v else (0 -% v) & 0xFFFFFFFF) else nil
+    if plain {
+        put(&e.as, AddImm.{ .op = .sub, .sf = sf, .rd = d, .rn = n, .imm = plain })
+    } else if negated {
+        put(&e.as, AddImm.{ .op = .add, .sf = sf, .rd = d, .rn = n, .imm = negated })
     } else {
         mov_imm(&e.as, X8, v, sf)
         put(&e.as, AddReg.{ .op = .sub, .sf = sf, .rd = d, .rn = n, .rm = X8 })
@@ -1150,10 +1145,8 @@ fn select_narrow(e: *Emit, i: u32, to: TypeId, a: u32) {
     } else if to_bits - u32(to_signed) == 0 {
         trap_unless_zero(e, ra, sf, trap)
     } else if to_bits - u32(to_signed) < from_bits {
-        field: Bitmask = undefined
-        mask := logical_imm(~((1 << (to_bits - u32(to_signed))) - 1), sf, &field)
-        assert(mask)
-        put(&e.as, LogicImm.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = field })
+        mask := logical_imm(~((1 << (to_bits - u32(to_signed))) - 1), sf)!!
+        put(&e.as, LogicImm.{ .op = .ands, .sf = sf, .rd = ZR, .rn = ra, .mask = mask })
         trap_if(e, .ne, trap)
     }
     d := result(e, i, tt)
@@ -1221,11 +1214,8 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
 }
 
 @noinline fn check_align(e: *Emit, i: u32, type: TypeId, a: u32, align: u32) {
-    field: Bitmask = undefined
-    mask := logical_imm(u64(align - 1), true, &field)
-    assert(mask)
     ra := fetch(e, a, X16)
-    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = ra, .mask = field })
+    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = ra, .mask = logical_imm(u64(align - 1), true)!! })
     trap_if(e, .ne, TRAP_ALIGN)
     if can_take_over(e, i, a) {
         take_over(e, a, i, e.info[type])
@@ -1255,11 +1245,13 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
 }
 
 fn add_offset(e: *Emit, d: u5, n: u5, offset: u64) {
-    field: Imm12 = undefined
     if offset == 0 {
         mov(&e.as, true, d, n)
-    } else if imm12(offset, &field) {
-        put(&e.as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = n, .imm = field })
+        return
+    }
+    imm := imm12(offset)
+    if imm {
+        put(&e.as, AddImm.{ .op = .add, .sf = true, .rd = d, .rn = n, .imm = imm })
     } else {
         mov_imm(&e.as, X17, offset, true)
         put(&e.as, AddReg.{ .op = .add, .sf = true, .rd = d, .rn = n, .rm = X17 })
@@ -2548,13 +2540,6 @@ fn multiply_wide_lanes(e: *Emit, ra: u5, rb: u5) {
     put(&e.as, Copy.{ .op = .ins, .q = true, .rd = V29, .rn = X17, .lane = 0b11000 })
 }
 
-fn logical_field(value: u64, sf: bool) -> Bitmask {
-    field: Bitmask = undefined
-    ok := logical_imm(value, sf, &field)
-    assert(ok)
-    return field
-}
-
 fn keep_wide(e: *Emit, v: u32, t: Info, lo: u5, hi: u5) {
     home := new_home(e)
     pair_at(e, .stp_x, lo, hi, home)
@@ -2702,7 +2687,7 @@ fn shift_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
     }
     fetch_wide(e, a, X16, X17)
 
-    field := logical_field(64, false)
+    field := logical_imm(64, false)!!
     put(&e.as, LogicReg.{ .op = .orr, .sf = true, .invert = true, .rd = X8, .rn = ZR, .rm = n })
     if kind == .shl {
         shift_imm(e, .ubfm, true, t1, X16, 1)
@@ -3424,7 +3409,7 @@ fn patch_test(e: *Emit, at: u32) {
     to_unsigned := here(&e.as)
     put(&e.as, BranchBit.{ .rt = X8, .bit = 1 })
     put(&e.as, LogicReg.{ .op = .eor, .sf = true, .rd = 10, .rn = 1, .rm = 3 })
-    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_field(1, true) })
+    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_imm(1, true)!! })
     put(&e.as, Select.{ .sf = true, .rd = 10, .rn = 1, .rm = 10, .cond = .ne })
     shift_imm(e, .sbfm, true, 9, 1, 63)
     negate_if(e, 0, 1, 9)
@@ -3460,7 +3445,7 @@ fn patch_test(e: *Emit, at: u32) {
     put(&e.as, BranchIf.{ .cond = .ne, .offset = i19(bitcast(i32, loop -% here(&e.as))) })
     patch_one(&e.as, to_select, here(&e.as))
 
-    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_field(1, true) })
+    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_imm(1, true)!! })
     put(&e.as, Select.{ .sf = true, .rd = 0, .rn = 4, .rm = 0, .cond = .ne })
     put(&e.as, Select.{ .sf = true, .rd = 1, .rn = 5, .rm = 1, .cond = .ne })
     to_store := here(&e.as)
@@ -3476,7 +3461,7 @@ fn patch_test(e: *Emit, at: u32) {
     negate_if(e, 0, 1, 10)
     patch_test(e, to_store)
 
-    put(&e.as, LogicImm.{ .op = .and, .sf = true, .rd = X8, .rn = X8, .mask = logical_field(~u64(3), true) })
+    put(&e.as, LogicImm.{ .op = .and, .sf = true, .rd = X8, .rn = X8, .mask = logical_imm(~u64(3), true)!! })
     put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = 0, .rn = X8, .rt2 = 1 })
     restore_routine_regs(e)
     put(&e.as, RET)

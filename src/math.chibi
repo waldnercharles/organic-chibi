@@ -378,14 +378,15 @@ fn smooth(c: *Checker, w: *LaneWork, from_in: Operand, to: Operand, x: Operand) 
     return arith(c, w, .mul, square, rest)
 }
 
-fn float_bits_of(c: *Checker, w: *LaneWork, x: Operand, bits: *u64) -> bool {
+fn float_bits_of(c: *Checker, w: *LaneWork, x: Operand) -> ?u64 {
     type: TypeId = if x.type == .untyped_float then .f64 else x.type
     status: u32 = undefined
-    bits.* = exact_float(&c.exacts, value_of(x), c.types[type].arg0, &status)
+    bits := exact_float(&c.exacts, value_of(x), c.types[type].arg0, &status)
     if status != EXACT_OK {
         report(c, w.file, w.token, .does_not_fit, value_of(x), u32(type))
+        return nil
     }
-    return status == EXACT_OK
+    return bits
 }
 
 fn finite_constant(c: *Checker, w: *LaneWork, type: TypeId, bits: u64) -> Operand {
@@ -404,8 +405,8 @@ fn root(c: *Checker, w: *LaneWork, x: Operand) -> Operand {
     if !is_constant(x) {
         return emit_value(c, .sqrt, x.type, value_of(x))
     }
-    bits: u64 = undefined
-    if !float_bits_of(c, w, x, &bits) {
+    bits := float_bits_of(c, w, x)
+    if bits == nil {
         return poison
     }
     return finite_constant(c, w, x.type, eval_math(.sqrt, bits, 0, EvalTy.{ .float = true, .bits = if x.type == .f32 then 32 else 64 }))
@@ -422,8 +423,9 @@ fn root(c: *Checker, w: *LaneWork, x: Operand) -> Operand {
 }
 
 @cold fn c_constant(c: *Checker, w: *LaneWork, decl: u32, x: Operand, y: Operand) -> Operand {
-    bits: [2]u64 = .[0, 0]
-    if !float_bits_of(c, w, x, &bits[0]) or y.type != .none and !float_bits_of(c, w, y, &bits[1]) {
+    a := float_bits_of(c, w, x)
+    b := if a != nil and y.type != .none then float_bits_of(c, w, y) else 0
+    if a == nil or b == nil {
         return poison
     }
     address := c_symbol(c, decl)
@@ -434,8 +436,8 @@ fn root(c: *Checker, w: *LaneWork, x: Operand) -> Operand {
 
     integers: [EVAL_C_INTS]u64
     floats: [EVAL_C_FLOATS]f64
-    floats[0] = bitcast(f64, bits[0])
-    floats[1] = bitcast(f64, bits[1])
+    floats[0] = bitcast(f64, a)
+    floats[1] = bitcast(f64, b)
     r := eval_c_invoke(bitcast(u64, address), integers[0..].ptr, floats[0..].ptr, true, false)
     return finite_constant(c, w, x.type, if x.type == .f32 then r & 0xFFFFFFFF else r)
 }

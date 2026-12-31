@@ -7011,27 +7011,24 @@ fn type_operand(c: *Checker, file: u32, token: u32, o: Operand) -> TypeId {
     return not_type_operand(c, file, token, o)
 }
 
-fn array_length(c: *Checker, file: u32, token: u32, n: Operand, ok: *bool) -> u64 {
-    ok.* = false
+fn array_length(c: *Checker, file: u32, token: u32, n: Operand) -> ?u64 {
     if n.type == .none {
-        return 0
+        return nil
     }
     if !is_value_type(n.type) or !is_int(c, n.type) or !is_constant(n) {
         report(c, file, token, .not_constant)
-        return 0
+        return nil
     }
 
     v := value_of(n)
     if exact_sign(&c.exacts, v) < 0 {
         report(c, file, token, .negative_length)
-        return 0
+        return nil
     }
     if !exact_fits(&c.exacts, v, 64, true) {
         report(c, file, token, .does_not_fit, v, u32(TypeId.i64))
-        return 0
+        return nil
     }
-
-    ok.* = true
     return exact_bits(&c.exacts, v)
 }
 
@@ -13181,9 +13178,7 @@ fn call_array_helper(c: *Checker, file: u32, node: u32, token: u32, helper: Arra
 }
 
 fn match_lengths(c: *Checker, to: u32, from: u32) {
-    if !c.release_fast {
-        emit(c, .assert, .none, check_emit(c, .eq, .i64, to, from), TRAP_BOUNDS)
-    }
+    emit(c, .assert, .none, check_emit(c, .eq, .i64, to, from), TRAP_BOUNDS)
 }
 
 fn range_operand(c: *Checker, slot: u32) -> Operand {
@@ -13225,7 +13220,9 @@ fn range_len(c: *Checker, slot: u32) -> u32 {
     }
 
     source := slice_slot(c, node, v)
-    match_lengths(c, range_len(c, to), range_len(c, source))
+    if !c.release_fast {
+        match_lengths(c, range_len(c, to), range_len(c, source))
+    }
     helper := if !columns then ArrayHelper.soa_gather else if wide then ArrayHelper.soa_copy else ArrayHelper.soa_scatter
     if any_known(c) {
         end_shared(c, c.writing)
@@ -13237,7 +13234,9 @@ fn range_len(c: *Checker, slot: u32) -> u32 {
     decl := array_helper(c, file, token, .c_memmove)
     pointer := return_type(c, c.decls[decl].type)
 
-    match_lengths(c, value_of(load_local(c, to + 1)), value_of(load_local(c, from + 1)))
+    if !c.release_fast {
+        match_lengths(c, value_of(load_local(c, to + 1)), value_of(load_local(c, from + 1)))
+    }
     bytes := check_emit(c, .bitcast, .u64, value_of(load_local(c, to + 1)))
     size := check_type_size(c, elem)
     if size != 1 {
@@ -18811,11 +18810,11 @@ fn add_case(c: *Checker, lo: u64, hi: u64, token: u32) {
     })
 }
 
-fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool {
+fn case_value(c: *Checker, file: u32, token: u32, o: Operand) -> ?u64 {
     s := top_switch(c)
     if s.type == .none or o.type == .none {
         s.skipped = true
-        return false
+        return nil
     }
     x := check_convert(c, file, token, o, s.type)
     if x.type != .none and (!is_constant(x) or o.type == OPERAND_NEVER) {
@@ -18824,10 +18823,9 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
     }
     if x.type == .none {
         s.skipped = true
-        return false
+        return nil
     }
-    key.* = order_key(c, s.type, exact_bits(&c.exacts, value_of(x)))
-    return true
+    return order_key(c, s.type, exact_bits(&c.exacts, value_of(x)))
 }
 
 @noinline fn case_range(c: *Checker, file: u32, token: u32, inclusive: bool) {
@@ -18844,11 +18842,9 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
         s.skipped = true
         return
     }
-    a: u64 = 0
-    b: u64 = 0
-    ok := case_value(c, file, lo_token, lo, &a)
-    ok = case_value(c, file, hi_token, hi, &b) and ok
-    if !ok {
+    a := case_value(c, file, lo_token, lo)
+    b := case_value(c, file, hi_token, hi)
+    if a == nil or b == nil {
         return
     }
     if (if inclusive then b < a else b <= a) {
@@ -18906,8 +18902,8 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand, key: *u64) -> bool
             }
             continue
         }
-        key: u64 = undefined
-        if case_value(c, file, token, o, &key) {
+        key := case_value(c, file, token, o)
+        if key != nil {
             add_case(c, key, key, token)
         }
     }
@@ -18956,19 +18952,17 @@ fn exact_from_key(c: *Checker, type: TypeId, key: u64) -> u32 {
     return bits_exact(c, type, key ^ order_key(c, type, 0))
 }
 
-fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing: *bool) -> u64 {
+fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64) -> ?u64 {
     next := lo
     while true {
         while j.* < n and cases[j.*].hi < next {
             j.* += 1
         }
         if j.* == n or cases[j.*].lo > next {
-            missing.* = true
             return next
         }
         if cases[j.*].hi >= hi {
-            missing.* = false
-            return 0
+            return nil
         }
         next = cases[j.*].hi + 1
     }
@@ -19003,9 +18997,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
     codes := c.lists.ptr + c.types[s.type].arg1
     j: u32 = 0
     for i in 1..=codes[0] {
-        missing := false
-        _ = first_missing(cases, n, &j, u64(codes[i]), u64(codes[i]), &missing)
-        if missing {
+        if first_missing(cases, n, &j, u64(codes[i]), u64(codes[i])) != nil {
             report(c, file, s.token, .missing_error, u32(c.error_names[codes[i]]))
             return
         }
@@ -19015,7 +19007,6 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
 @noinline fn report_missing(c: *Checker, file: u32, s: *Switch, cases: [*]CaseRange, n: u32) {
     type := s.type
     j: u32 = 0
-    missing := false
     if c.types[type].kind == TYPE_ERROR {
         report_missing_error(c, file, s, cases, n)
         return
@@ -19033,8 +19024,8 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
         flip := order_key(c, type, 0)
         for r in 0..c.lists[list] / 4 {
             at := list + 1 + 4 * r
-            key := first_missing(cases, n, &j, list_u64(c, at) ^ flip, list_u64(c, at + 2) ^ flip, &missing)
-            if !missing {
+            key := first_missing(cases, n, &j, list_u64(c, at) ^ flip, list_u64(c, at + 2) ^ flip)
+            if key == nil {
                 continue
             }
             decl := c.types[type].arg0
@@ -19055,8 +19046,8 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
     sign := signed_type(c, type)
     lo := if sign then (1 << 63) - (u64(1) << (bits - 1)) else 0
     hi := if sign then (1 << 63) + ((u64(1) << (bits - 1)) - 1) else if bits == 64 then 0xFFFFFFFFFFFFFFFF else (u64(1) << bits) - 1
-    key := first_missing(cases, n, &j, lo, hi, &missing)
-    if missing {
+    key := first_missing(cases, n, &j, lo, hi)
+    if key != nil {
         report(c, file, s.token, .missing_case, exact_from_key(c, type, key), u32(type))
     }
 }
@@ -22764,9 +22755,8 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         check_push_type(c, token, if t != .none then enum_array_type(c, file, token, t, TypeId(length.ref)) else .none)
                         break node
                     }
-                    ok: bool = undefined
-                    n := array_length(c, file, token, length, &ok)
-                    check_push_type(c, token, if t != .none and ok then intern_type(c, TYPE_ARRAY, u32(t), n) else .none)
+                    n := array_length(c, file, token, length)
+                    check_push_type(c, token, if t != .none and n != nil then intern_type(c, TYPE_ARRAY, u32(t), n) else .none)
                 }
                 .error_union => {
                     t := type_operand(c, file, child_token(tokens, begin, i), pop(c))

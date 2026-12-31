@@ -6316,6 +6316,13 @@ TEST_CASE(release_fast)
     REQUIRE(agree_on_grid(&p, RELEASE_FAST_FUNCTIONS, sizeof RELEASE_FAST_FUNCTIONS / sizeof RELEASE_FAST_FUNCTIONS[0]));
     REQUIRE_ARM64_CODE(count_words(&p, "rf_range", WORD_STR_X_SP, Q_FIELDS) == 0);
     release_program(&p);
+
+    for (u32 k = 0; k < NBACKEND_PROGRAMS; k++) {
+        for (Passes passes = AS_WRITTEN; passes <= SPLIT_ALL; passes++) {
+            REQUIRE(check_text_for(&p, passes, BACKEND_PROGRAMS[k], true, false) && compile_program(&p));
+            release_program(&p);
+        }
+    }
     return true;
 }
 

@@ -769,10 +769,8 @@ enum CNaming: u8 {
 }
 
 struct COutput {
-    text: [*]u8 = undefined,
-    size: u64,
-    log: [*]u8 = undefined,
-    log_size: u64,
+    text: []u8,
+    log: []u8,
 }
 
 struct CImport {
@@ -803,9 +801,8 @@ struct CPick {
 }
 
 struct CPart {
-    packed: CPacked = undefined,
-    found: bool,
-    chosen: [*]u32 = undefined,
+    packed: CPacked,
+    chosen: [*]u32,
     bound: [..]CBound,
 }
 
@@ -5831,8 +5828,9 @@ fn c_report(c: *Checker, k: u32, text: [*]u8, n: u64) {
     report(c, imp.file, imp.path, .c_import, u32(message))
 }
 
-fn c_report_failure(c: *Checker, k: u32, text: [*]u8, n: u64) {
-    at: u64 = 0
+fn c_report_failure(c: *Checker, k: u32, text: []u8) {
+    n := text.len
+    at := 0
     while at + 6 <= n and text[at:6] != "error:" {
         at += 1
     }
@@ -5853,7 +5851,7 @@ fn c_report_failure(c: *Checker, k: u32, text: [*]u8, n: u64) {
     while end < n and text[end] != '\n' and end - start < 300 {
         end += 1
     }
-    c_report(c, k, text + start, end - start)
+    c_report(c, k, text.ptr + start, u64(end - start))
 }
 
 fn c_dir_len(path: [*]u8) -> u64 {
@@ -5904,7 +5902,7 @@ fn c_clang_command(c: *Checker, m: *Writer, clang: [*]u8) {
     }
 }
 
-fn c_read_all(pipe: *u8, size: *u64) -> [*]u8 {
+fn c_read_all(pipe: *u8) -> []u8 {
     cap: u64 = 1 << 16
     text := bitcast([*]u8, malloc(cap)!!)
     n: u64 = 0
@@ -5919,8 +5917,7 @@ fn c_read_all(pipe: *u8, size: *u64) -> [*]u8 {
         }
         n += got
     }
-    size.* = n
-    return text
+    return text[0:n]
 }
 
 fn c_temp_file(path: [*]u8) -> ?*u8 {
@@ -5992,25 +5989,25 @@ fn c_run_clang(c: *Checker, k: u32, clang: [*]u8, headers: []string) -> !COutput
         return error.reported
     }
     out := COutput.{}
-    out.text = c_read_all(pipe, &out.size)
+    out.text = c_read_all(pipe)
     failed := pclose(pipe) != 0
     written := fopen(log[0..].ptr, "r")!!
-    out.log = c_read_all(written, &out.log_size)
+    out.log = c_read_all(written)
     _ = fclose(written)
     _ = remove(log[0..].ptr)
     if failed {
-        c_report_failure(c, k, out.log, out.log_size)
-        free(bitcast(?[*]u8, out.text))
-        free(bitcast(?[*]u8, out.log))
+        c_report_failure(c, k, out.log)
+        free(out.text.ptr)
+        free(out.log.ptr)
         return error.reported
     }
     return out
 }
 
-fn c_padded(c: *Checker, text: [*]u8, n: u64) -> [*]u8 {
-    src := bitcast([*]u8, arena_alloc(c.names.arena, n + SOURCE_PADDING, 16))
-    src[0:n] = text[0:n]
-    src[n:SOURCE_PADDING] = 0
+fn c_padded(c: *Checker, text: []u8) -> [*]u8 {
+    src := bitcast([*]u8, arena_alloc(c.names.arena, u64(text.len) + SOURCE_PADDING, 16))
+    src[0:text.len] = text[0..]
+    src[text.len:SOURCE_PADDING] = 0
     return src
 }
 
@@ -6043,10 +6040,9 @@ fn c_import_macros(c: *Checker, r: *CReader, k: u32, clang: [*]u8) -> !void {
 
     pipe := popen(command, "r")
     free(bitcast(?[*]u8, command))
-    size: u64 = 0
-    text: ?[*]u8 = nil
+    text: ?[]u8 = nil
     if pipe {
-        text = c_read_all(pipe, &size)
+        text = c_read_all(pipe)
         _ = pclose(pipe)
     }
     _ = remove(path[0..].ptr)
@@ -6054,10 +6050,10 @@ fn c_import_macros(c: *Checker, r: *CReader, k: u32, clang: [*]u8) -> !void {
         c_report(c, k, "can't run clang", 15)
         return error.reported
     }
-    src := c_padded(c, text, size)
-    free(text)
+    src := c_padded(c, text)
+    free(text.ptr)
 
-    last := c_macros(r, src, size)
+    last := c_macros(r, src, u64(text.len))
     if last < u64(r.probes.len) {
         name := names_get(c.names, r.directives[r.probes[last]].name)
         message: [300]u8 = undefined
@@ -6595,16 +6591,16 @@ fn c_read_header(c: *Checker, k: u32, cache: *CCache, e: *CEntry, file: ?*CFile)
     defer catch c_drop_entry(e)
     headers: []string = if file then file.headers else .[]
     expanded := try c_run_clang(c, k, cache.clang[0..].ptr, headers)
-    src := c_padded(c, expanded.text, expanded.size)
-    free(bitcast(?[*]u8, expanded.text))
+    src := c_padded(c, expanded.text)
+    free(expanded.text.ptr)
 
     r: CReader = undefined
-    c_reader_init(c, &r, src, expanded.size)
+    c_reader_init(c, &r, src, u64(expanded.text.len))
     defer c_reader_free(&r)
     if e.file[0] != 0 {
-        c_check_import(c, k, cache, e, &r, expanded.log[0..expanded.log_size])
+        c_check_import(c, k, cache, e, &r, expanded.log)
     }
-    free(bitcast(?[*]u8, expanded.log))
+    free(expanded.log.ptr)
     if file {
         r.written = true
         c_own_files(&r, file)
@@ -6638,7 +6634,7 @@ fn c_read_header(c: *Checker, k: u32, cache: *CCache, e: *CEntry, file: ?*CFile)
     }
     flush(&w)
     _ = fclose(stream)
-    t.text = c_padded(c, bitcast([*]u8, out!!), t.size)
+    t.text = c_padded(c, bitcast([*]u8, out!!)[0:t.size])
     free(bitcast(?[*]u8, out))
     t.items = r.items
     r.items = .[]
@@ -6665,10 +6661,9 @@ fn c_translate(c: *Checker, k: u32, cache: *CCache, e: *CEntry) -> ![*]u8 {
 fn c_open_import(c: *Checker, k: u32, cache: *CCache) -> ?[*]u8 {
     e := CEntry.{}
     c_open_entry(c, k, cache, &e)
-    size: u64 = 0
-    loaded := c_load(cache, &e, &size)
-    c.c_imports[k].mapped = if loaded then size else 0
-    bytes := if loaded then loaded else c_translate(c, k, cache, &e) catch nil
+    loaded := c_load(cache, &e)
+    c.c_imports[k].mapped = if loaded then u64(loaded.len) else 0
+    bytes := if loaded then loaded.ptr else c_translate(c, k, cache, &e) catch nil
     c_close_entry(&e)
     return bytes
 }
@@ -6794,22 +6789,23 @@ fn c_find_uses(c: *Checker, heads: [*]u32) -> [..]CNameUse {
     return uses
 }
 
-fn c_pick(parts: []CPart, picks: *[..]CPick, part: u32, item: u32) {
-    if parts[part].chosen[item] == 0 {
-        parts[part].chosen[item] = 1
+fn c_pick(parts: []?CPart, picks: *[..]CPick, part: u32, item: u32) {
+    chosen := parts[part]!!.chosen
+    if chosen[item] == 0 {
+        chosen[item] = 1
         picks.push(CPick.{ part, item })
     }
 }
 
-fn c_pick_used(c: *Checker, parts: []CPart, picks: *[..]CPick) {
+fn c_pick_used(c: *Checker, parts: []?CPart, picks: *[..]CPick) {
     heads := bitcast([*]u32, calloc(u64(parts.len), sizeof(u32))!!)
     uses := c_find_uses(c, heads)
     seen := bitcast([*]u32, calloc(u64(c.names.count), sizeof(u32))!!)
     for k in 0..u32(parts.len) {
-        part := &parts[k]
-        if !part.found {
+        if !parts[k] {
             continue
         }
+        part := &parts[k]!!
         if c.check_imports or c.c_imports[k].rename != 0 {
             for i in 0..part.packed.head.items {
                 c_pick(parts, picks, k, i)
@@ -6837,12 +6833,12 @@ fn c_pick_used(c: *Checker, parts: []CPart, picks: *[..]CPick) {
     free(bitcast(?[*]u8, heads))
 }
 
-fn c_pick_body(parts: []CPart, picks: *[..]CPick, part: u32, text: NameId) {
-    p := &parts[part].packed
+fn c_pick_body(parts: []?CPart, picks: *[..]CPick, part: u32, text: NameId) {
+    p := &parts[part]!!.packed
     start := p.ends[u32(text) - 1]
     name := Name.{ .text = p.bytes + start, .len = p.ends[text] - start }
     for k in 0..u32(parts.len) {
-        if k == part or !parts[k].found {
+        if k == part or !parts[k] {
             continue
         }
         other := &parts[k].packed
@@ -6853,12 +6849,12 @@ fn c_pick_body(parts: []CPart, picks: *[..]CPick, part: u32, text: NameId) {
     }
 }
 
-fn c_pick_items(c: *Checker, parts: []CPart) {
+fn c_pick_items(c: *Checker, parts: []?CPart) {
     picks: [..]CPick = .[]
     c_pick_used(c, parts, &picks)
     while picks.len != 0 {
         pick := picks.pop()
-        p := &parts[pick.part].packed
+        p := &parts[pick.part]!!.packed
         item := p.items[pick.item]
         if item.alias != 0 {
             c_pick(parts, &picks, pick.part, item.alias - 1)
@@ -6921,7 +6917,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     c_key_imports(c)
     imports := c.c_imports.ptr
     n := u32(c.c_imports.len)
-    parts: [..]CPart = .[]
+    parts: [..]?CPart = .[]
     parts.resize(n)
     cache := CCache.{}
     ready := c_open_cache(c, &cache)
@@ -6936,18 +6932,18 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         bytes := c_open_import(c, k, &cache)
         imports[k].packed = bytes
         if bytes {
-            part := &parts[k]
-            part.found = true
-            part.packed = c_packed_at(bytes)
-            part.chosen = bitcast([*]u32, calloc(u64(part.packed.head.items + 1), sizeof(u32))!!)
+            packed := c_packed_at(bytes)
+            chosen := bitcast([*]u32, calloc(u64(packed.head.items + 1), sizeof(u32))!!)
+            parts[k] = CPart.{ .packed = packed, .chosen = chosen }
         }
     }
     cache.key.free()
 
     c_pick_items(c, parts[0..])
-    for &part, k in parts {
-        if part.found {
-            c_declare_import(c, u32(k), part)
+    for k in 0..n {
+        if parts[k] {
+            part := &parts[k]!!
+            c_declare_import(c, k, part)
             free(bitcast(?[*]u8, part.chosen))
         }
     }
@@ -6962,10 +6958,12 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
             if imports[k].rename != 0 {
                 imports[k].naming = .waiting
             } else {
-                c_add_members(c, k, parts[k].bound[0..])
+                c_add_members(c, k, parts[k]!!.bound[0..])
             }
         }
-        parts[k].bound.free()
+        if parts[k] {
+            parts[k].bound.free()
+        }
     }
     parts.free()
 }

@@ -14,7 +14,7 @@ struct CFile {
     names: []string,
     others: [..]COther,
     items: [..]CFileItem,
-    part: CPart,
+    part: CPart = undefined,
     bits: bool,
     c: bool,
 }
@@ -86,13 +86,13 @@ fn c_add_root(roots: *[..]string, name: string, path: []u8) {
     roots.push(path[0..if start != 0 then start else c_folder_len(path)])
 }
 
-fn c_below(roots: []string, path: []u8) -> []u8 {
+fn c_below(roots: []string, path: []u8) -> ?[]u8 {
     for root in roots {
         if root.len <= path.len and path[0..root.len] == root {
             return path[root.len..]
         }
     }
-    return .[]
+    return nil
 }
 
 fn c_is_system(after: [*]u8) -> bool {
@@ -125,7 +125,7 @@ fn c_own_files(r: *CReader, file: *CFile) {
                 c_add_root(&r.roots, name, path)
             }
             below := c_below(r.roots[0..], path)
-            if !own[id] and below.len != 0 {
+            if !own[id] and below {
                 file.others.push(COther.{ .name = below, .system = c_is_system(path.ptr + path.len) })
             }
         }
@@ -143,7 +143,7 @@ fn c_root_len(r: *CReader, text: [*]u8, at: u32) -> u32 {
     }
     path := c_mark_path(r, r.line_marks[index - 1])
     below := c_below(r.roots[0..], path)
-    return if below.len != 0 and text[0:path.len] == path and text[path.len] == '"' then u32(path.len - below.len) else 0
+    return if below and text[0:path.len] == path and text[path.len] == '"' then u32(path.len - below.len) else 0
 }
 
 fn c_file_struct(r: *CReader) -> u32 {
