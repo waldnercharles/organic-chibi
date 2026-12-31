@@ -4575,9 +4575,17 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     return poison
 }
 
-fn views_as(c: *Checker, type: TypeId, to: TypeId) -> bool {
-    row := if is_indexable(c, type) then TypeId(c.types[type].arg0) else if is_growable(c, type) and !is_soa(c, type) then growable_elem(c, type) else .none
-    return type == to or is_slice(c, to) and row == TypeId(c.types[to].arg0)
+fn views(c: *Checker, own: TypeId, t: TypeId) -> bool {
+    if is_slice(c, t) {
+        whole := if check_is_vector(c, own) then lane_array(c, own) else own
+        elem := if is_growable(c, whole) and !is_soa(c, whole) then growable_elem(c, whole) else if is_array(c, whole) then TypeId(c.types[whole].arg0) else .none
+        return elem == TypeId(c.types[t].arg0)
+    }
+    if !is_soa(c, t) {
+        return false
+    }
+    sliced := is_slice(c, c.types[t].soa) and is_soa(c, own) and (is_growable(c, own) or is_array(c, c.types[own].soa))
+    return sliced and soa_row(c, own) == soa_row(c, t)
 }
 
 fn wraps(c: *Checker, from: TypeId, to: TypeId) -> bool {
@@ -4606,7 +4614,7 @@ fn wraps(c: *Checker, from: TypeId, to: TypeId) -> bool {
     if late.type != .none {
         return check_convert(c, file, token, late, to)
     }
-    if is_memory_optional(c, from) and views_as(c, optional_elem(c, from), to) {
+    if is_memory_optional(c, from) and (optional_elem(c, from) == to or views(c, optional_elem(c, from), to)) {
         report_nil(c, file, token, .maybe_nil, u32(from), to)
     } else {
         report_mismatch(c, file, token, from, to)
@@ -10101,10 +10109,12 @@ fn report_same_params(c: *Checker, set: u32) {
 }
 
 const RANK_NONE: u32 = 0
-const RANK_OPTIONAL: u32 = 1
-const RANK_LITERAL: u32 = 2
-const RANK_NAME: u32 = 3
-const RANK_EXACT: u32 = 4
+const RANK_OPTIONAL_VIEW: u32 = 1
+const RANK_VIEW: u32 = 2
+const RANK_OPTIONAL: u32 = 3
+const RANK_LITERAL: u32 = 4
+const RANK_NAME: u32 = 5
+const RANK_EXACT: u32 = 6
 
 fn trailing_defaults(c: *Checker, decl: u32, params: u32) -> u32 {
     n: u32 = 0
@@ -10136,6 +10146,9 @@ fn value_rank(c: *Checker, v: Operand, t: TypeId, receiver: bool) -> u32 {
     own := type_of(c, v)
     if own == t or receiver and c.types[t].kind == TYPE_POINTER and TypeId(c.types[t].arg0) == own and has_address(c, v) {
         return RANK_EXACT
+    }
+    if is_value_type(own) and views(c, own, t) {
+        return RANK_VIEW
     }
     if is_value_type(own) and check_is_vector(c, own) {
         return if lane_array(c, own) == t then RANK_EXACT else RANK_NONE
@@ -10174,7 +10187,8 @@ fn match_rank(c: *Checker, v: Operand, t: TypeId, receiver: bool) -> u32 {
     if v.type == .nil {
         return RANK_LITERAL
     }
-    return if match_rank(c, v, elem, receiver) != RANK_NONE then RANK_OPTIONAL else RANK_NONE
+    inside := match_rank(c, v, elem, receiver)
+    return if inside in RANK_OPTIONAL_VIEW..=RANK_VIEW then RANK_OPTIONAL_VIEW else min(inside, RANK_OPTIONAL)
 }
 
 struct Fit: u8 {
@@ -10194,14 +10208,8 @@ fn converts(c: *Checker, v: Operand, t: TypeId) -> bool {
     if !is_value_type(own) or t == .none {
         return false
     }
-    if is_slice(c, t) {
-        whole := if check_is_vector(c, own) then lane_array(c, own) else own
-        elem := if is_growable(c, whole) and !is_soa(c, whole) then growable_elem(c, whole) else if is_array(c, whole) then TypeId(c.types[whole].arg0) else .none
-        return elem == TypeId(c.types[t].arg0)
-    }
-    if is_soa(c, t) {
-        sliced := is_slice(c, c.types[t].soa) and is_soa(c, own) and (is_growable(c, own) or is_array(c, c.types[own].soa))
-        return sliced and soa_row(c, own) == soa_row(c, t)
+    if is_slice(c, t) or is_soa(c, t) {
+        return views(c, own, t)
     }
     to := without_nil(c, t)
     if is_array(c, to) {
@@ -10534,6 +10542,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
     agreed: TypeId = .void
     other: TypeId = .void
     left: u32 = 0
+    viewed := false
     nbroken: u32 = 0
     broken: u32 = 0
     m := d[set].value
@@ -10550,6 +10559,17 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
             broken = if key == KEY_BROKEN then member else broken
             continue
         }
+        views := key < RANK_OPTIONAL * KEY_RANK
+        if views and !viewed and left != 0 {
+            continue
+        }
+        if viewed and !views {
+            left = 0
+            unknown = false
+            agreed = .void
+            other = .void
+        }
+        viewed = views
         left += 1
         chosen.* = if inst == 0 or has_open_names(c, inst) then member else inst
 
