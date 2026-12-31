@@ -23583,10 +23583,10 @@ fn integer_constant(o: Operand) -> bool {
     return is_value_type(o.type) and is_constant(o)
 }
 
-@noinline fn range_items(c: *Checker, decl: u32, begin: u32, node: u32, token: u32, items: *ForItems) -> bool {
+@noinline fn range_items(c: *Checker, decl: u32, begin: u32, node: u32, token: u32) -> !ForItems {
     file := c.body.file
     if nests_too_deep(c, file, token) {
-        return false
+        return error.reported
     }
     ndiags := u32(c.diags.len)
     outer := begin_dollar(c, decl)
@@ -23613,26 +23613,26 @@ fn integer_constant(o: Operand) -> bool {
     unfence_stack(c)
     abandon_body(c, &outer)
     if !known or c.diags.len != ndiags {
-        return false
+        return error.reported
     }
 
     bits_type := if type == .untyped_int then TypeId.i64 else type
     lo = check_convert(c, file, lo_token, lo, bits_type)
     hi = check_convert(c, file, hi_token, hi, bits_type)
     if c.diags.len != ndiags {
-        return false
+        return error.reported
     }
 
     e := &c.exacts
     status: u32 = undefined
     span := exact_binary(e, EXACT_SUB, value_of(hi), value_of(lo), 512, &status)
     inclusive := c.files[file].nodes.kinds[node] == .range_inclusive
-    items.* = ForItems.{ .elem = type, .base = u64(value_of(lo)), .range = true }
+    items := ForItems.{ .elem = type, .base = u64(value_of(lo)), .range = true }
     if exact_sign(e, span) > 0 or inclusive and exact_sign(e, span) == 0 {
         few := exact_fits(e, span, 32, false) and exact_bits(e, span) <= FOR_COPIES
         items.count = if few then exact_bits(e, span) + u64(inclusive) else FOR_COPIES + 1
     }
-    return true
+    return items
 }
 
 fn string_constant(c: *Checker, file: u32, token: u32, p: u64, n: u64) -> Operand {
@@ -23669,42 +23669,39 @@ fn for_index(c: *Checker, items: *ForItems, k: u64) -> Operand {
     return Operand.{ .type = .untyped_int, .ref = exact_int(&c.exacts, bitcast(int, k)) }
 }
 
-@noinline fn for_items(c: *Checker, decl: u32, node: u32, value: u32, token: u32, items: *ForItems) -> bool {
+@noinline fn for_items(c: *Checker, decl: u32, node: u32, value: u32, token: u32) -> !ForItems {
     file := c.body.file
     kinds := c.files[file].nodes.kinds
     tokens := c.files[file].nodes.tokens
     if kinds[value - 1] in .{.range, .range_inclusive} {
         if kinds[value + 1] == .for_index {
             report(c, file, tokens[value + 1], .unsupported)
-            return false
+            return error.reported
         }
-        return range_items(c, decl, node + 1, value - 1, token, items)
+        return range_items(c, decl, node + 1, value - 1, token)
     }
 
     v := comptime_value(c, decl, node + 1, value, token, false, 0)
-    items.* = ForItems.{}
     if v.type == .none {
-        return false
+        return error.reported
     }
     if v.type == .untyped_string {
-        items.elem = .u8
-        items.base = u64(c.strings[v.ref].offset)
-        items.count = u64(c.strings[v.ref].length)
-        items.size = 1
-        return true
+        text := c.strings[v.ref]
+        return ForItems.{ .elem = .u8, .base = u64(text.offset), .count = u64(text.length), .size = 1 }
     }
     slice := is_slice(c, v.type)
     elem := if slice or is_array(c, v.type) then TypeId(c.types[v.type].arg0) else .none
     if elem == .none or !(is_aggregate(c, elem) or evaluates_to(c, elem)) {
         report(c, file, tokens[node + 1], .for_type, 0, u32(v.type))
-        return false
+        return error.reported
     }
-    items.elem = elem
-    items.index = TypeId(c.types[v.type].index)
-    items.base = if slice then mem.unaligned_load(u64, c.ir.data.ptr + v.ref) else u64(v.ref)
-    items.count = if slice then mem.unaligned_load(u64, c.ir.data.ptr + v.ref + 8) else c.types[v.type].arg1
-    items.size = check_type_size(c, elem)
-    return true
+    return ForItems.{
+        .elem = elem,
+        .index = TypeId(c.types[v.type].index),
+        .base = if slice then mem.unaligned_load(u64, c.ir.data.ptr + v.ref) else u64(v.ref),
+        .count = if slice then mem.unaligned_load(u64, c.ir.data.ptr + v.ref + 8) else c.types[v.type].arg1,
+        .size = check_type_size(c, elem),
+    }
 }
 
 fn for_jumps(kinds: [*]NodeKind, begin: u32, end: u32) -> bool {
@@ -23719,8 +23716,7 @@ fn for_jumps(kinds: [*]NodeKind, begin: u32, end: u32) -> bool {
 @noinline fn comptime_for_members(c: *Checker, decl: u32, node: u32, value: u32, body: u32, end: u32) -> u32 {
     file := c.body.file
     token := c.files[file].nodes.tokens[node] - 1
-    items := ForItems.{}
-    if !for_items(c, decl, node, value, token, &items) {
+    items := for_items(c, decl, node, value, token) catch {
         c.decls[decl].flags.incomplete = true
         return end
     }
@@ -23814,8 +23810,7 @@ fn close_copies(c: *Checker, reachable: bool) {
         return comptime_for_members(c, decl, node, value, block, end)
     }
 
-    items := ForItems.{}
-    if !for_items(c, decl, node, value, token, &items) {
+    items := for_items(c, decl, node, value, token) catch {
         push(c, token, OPERAND_STMT, 0)
         return end
     }
@@ -23976,8 +23971,7 @@ fn add_copy(c: *Checker, r: ForCopy) -> u32 {
     node := d[gen].first
     token := c.files[file].nodes.tokens[node] - 1
     value := for_value_node(kinds, node)
-    items := ForItems.{}
-    if !for_items(c, gen, node, value, token, &items) {
+    items := for_items(c, gen, node, value, token) catch {
         return false
     }
     if items.count > FOR_COPIES {

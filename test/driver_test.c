@@ -2758,6 +2758,19 @@ static const BadImport BAD_IMPORTS[] = {
     { "ambiguous.chibi",
       "const sh := import(\"shapes.h\", .prefix = .[\"sh_\", \"SH_\"])\n_ = sh.next\n",
       "%1$s/ambiguous.chibi:2:8: `next` could mean `sh_next` or `SH_next`; use one of those names\n" },
+    { "mistakes.chibi",
+      "const m := import \"mistakes.h\"\n_ = m.gap_low(nil)\n_ = m.loosen(nil)\n_ = m.body()\n_ = m.wide_bits\n_ = m.ODD_A\n_ = m.ODD_B\n_ = m.ODD_C\n_ = m.counts\n_ = m.sizes\n"
+      "_ = m.nested\n_ = m.nothing\n_ = m.LIMIT\n_ = m.HUGE_RATIO\n_ = m.ROOM\n_ = m.last(1)\n",
+      "%1$s/mistakes.chibi:4:7: `body` can't be imported from C yet: it is `static`, and the reader can't translate its body\n"
+      "%1$s/mistakes.chibi:5:7: `wide_bits` can't be imported from C yet: it passes a value whose type has no body\n"
+      "%1$s/mistakes.chibi:7:7: `ODD_B` can't be imported from C yet: it uses a constant the reader can't compute\n"
+      "%1$s/mistakes.chibi:8:7: `ODD_C` can't be imported from C yet: it uses a constant the reader can't compute\n"
+      "%1$s/mistakes.chibi:9:7: `counts` can't be imported from C yet: it uses a constant the reader can't compute\n"
+      "%1$s/mistakes.chibi:10:7: `sizes` can't be imported from C yet: it uses a constant the reader can't compute\n"
+      "%1$s/mistakes.chibi:11:7: the package `m` has no member `nested`\n"
+      "%1$s/mistakes.chibi:12:7: `nothing` can't be imported from C yet: the reader can't read its declaration\n"
+      "%1$s/mistakes.chibi:13:7: `LIMIT` can't be imported from C yet: it is `static`, and its value isn't a constant\n"
+      "%1$s/mistakes.chibi:14:7: `HUGE_RATIO` can't be imported from C yet: it is `static`, and its value isn't a constant\n" },
     { "prefixes.chibi", "const c := import(\"stdio.h\", .prefix = .[\"a\", 5])\n", "%1$s/prefixes.chibi:1:47: expected a prefix in quotes\n" },
     { "commas.chibi", "const c := import(\"stdio.h\", .prefix = .[\"a\" \"b\"])\n", "%1$s/commas.chibi:1:46: expected `,` or `]`\n" },
     { "vectors.chibi",
@@ -2843,6 +2856,24 @@ static const char VECTORS_H[] =
     "typedef __SVFloat32_t sv_f32;\n"
     "sv_f32 scale(sv_f32 x, __SVBool_t mask);\n"
     "__attribute__((__aarch64_vector_pcs__)) double vector_call(double x);\n";
+
+static const char MISTAKES_H[] =
+    "struct gap { unsigned , low : 3; int high; };\n"
+    "int gap_low(struct gap *g);\n"
+    "struct loose { int a; _Static_assert };\n"
+    "int loosen(struct loose *x);\n"
+    "static inline int body(void) { _Static_assert }\n"
+    "struct wide { int bits : 200; };\n"
+    "int wide_bits(struct wide w);\n"
+    "enum odd { ODD_A = 1, ODD_B = , ODD_C };\n"
+    "int counts[2.5];\n"
+    "int sizes[-1];\n"
+    "int (nested;\n"
+    "int nothing(int x) __asm__();\n"
+    "static const int LIMIT = 1 / 0;\n"
+    "static const double HUGE_RATIO = 1e300 * 1e300;\n"
+    "static const int ROOM = 3 << 2;\n"
+    "int last(int x);\n";
 
 typedef struct
 {
@@ -5125,6 +5156,7 @@ TEST_CASE(imports_c_headers)
     bool ok = write_file(dir, "shapes.h", SHAPES_H) && write_file(dir, "shapes.chibi", SHAPES) && write_file(dir, "area.chibi", AREA) &&
               write_file(dir, "area_main.chibi", AREA_MAIN) && write_file(dir, "no_import.chibi", NO_IMPORT) && write_file(dir, "system.h", SYSTEM_H) &&
               write_file(dir, "system.chibi", SYSTEM) && write_file(dir, "broken.h", "#error broken on purpose\n") && write_file(dir, "vectors.h", VECTORS_H) && write_file(dir, "open.h", OPEN_H) &&
+              write_file(dir, "mistakes.h", MISTAKES_H) &&
               write_file(dir, "count.h", "#include <stdio.h>\n#define SH_COUNT 7\n") && write_file(dir, "two_imports.chibi", TWO_IMPORTS) &&
               write_file(dir, "names.chibi", NAMES) && write_file(dir, "renamed.chibi", RENAMED) && write_file(dir, "one.h", "int one(void);\n") &&
               write_file(dir, "records.h", RECORDS_H) && write_file(dir, "records.c", RECORDS_C) && write_file(dir, "records.chibi", RECORDS);
@@ -5163,7 +5195,7 @@ TEST_CASE(imports_c_headers)
         ok = ok && drives_to((char *[]){ "chibi", "c", path, NULL }, 1, "", want);
     }
 
-    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h", "vectors.h", "open.h", "count.h", "two_imports.chibi", "names.chibi", "shapes_named.chibi", "renamed.chibi", "one.h", "records.h", "records.c", "records.chibi" };
+    static const char *const files[] = { "shapes.h", "shapes.chibi", "shapes", "area.chibi", "area_main.chibi", "no_import.chibi", "system.h", "system.chibi", "layouts.c", "broken.h", "vectors.h", "open.h", "mistakes.h", "count.h", "two_imports.chibi", "names.chibi", "shapes_named.chibi", "renamed.chibi", "one.h", "records.h", "records.c", "records.chibi" };
     for (u32 k = 0; k < sizeof files / sizeof files[0]; k++) {
         char path[96];
         snprintf(path, sizeof path, "%s/%s", dir, files[k]);

@@ -157,9 +157,9 @@ fn c_file_struct(r: *CReader) -> u32 {
     return if t.kind == TY_RECORD then t.arg0 else NO_COUNT
 }
 
-fn c_ask_names(c: *Checker, k: u32, r: *CReader, names: []string) -> bool {
+fn c_ask_names(c: *Checker, k: u32, r: *CReader, names: []string) -> !void {
     if names.len == 0 {
-        return true
+        return
     }
     ids: [..]NameId = .[]
     for name in names {
@@ -179,7 +179,9 @@ fn c_ask_names(c: *Checker, k: u32, r: *CReader, names: []string) -> bool {
         c_report(c, k, text.text, u64(text.len))
     }
     ids.free()
-    return found
+    if !found {
+        return error.reported
+    }
 }
 
 fn c_settle_alias(r: *CReader, i: u32) {
@@ -472,7 +474,7 @@ fn c_file_uses(part: *CPart, tokens: Tokens, ntokens: u32, name: NameId) -> bool
     return false
 }
 
-@cold fn read_c_headers(err: *Writer, c: *Checker, file: *CFile) -> bool {
+@cold fn read_c_headers(err: *Writer, c: *Checker, file: *CFile) -> !void {
     c.c_imports.push(CImport.{})
     cache := CCache.{}
     found := c_open_cache(c, &cache)
@@ -481,27 +483,25 @@ fn c_file_uses(part: *CPart, tokens: Tokens, ntokens: u32, name: NameId) -> bool
     e := CEntry.{}
     c_open_entry(c, 0, &cache, &e)
 
-    t := CTranslation.{}
-    defer t.items.free()
-    tokens: Tokens = undefined
-    ntokens: u32 = 0
-    if !found {
-        c_report(c, 0, "can't find clang, which reads the header", 40)
-    } else if c_read_header(c, 0, &cache, &e, &t, file) {
-        ntokens = u32(c_lex_text(c, 0, &t, &tokens))
-    }
-    if ntokens == 0 {
+    defer catch {
         for d in c.diags {
             write(err, "chibi: ")
             print_name(err, c, if d.kind == .c_import then NameId(d.arg) else d.name)
             write(err, "\n")
         }
-        return false
     }
+    if !found {
+        c_report(c, 0, "can't find clang, which reads the header", 40)
+        return error.reported
+    }
+    t := try c_read_header(c, 0, &cache, &e, file)
+    defer t.items.free()
+    tokens, count := try c_lex_text(c, 0, &t)
+    ntokens := u32(count)
 
     file.part.packed = c_pack(c, &cache, &e, &t, tokens, ntokens, .[])
     if file.names.len != 0 and c_refuse_asked(err, file) {
-        return false
+        return error.reported
     }
     some := c_put_left_out(err, file)
     if !some {
@@ -511,7 +511,7 @@ fn c_file_uses(part: *CPart, tokens: Tokens, ntokens: u32, name: NameId) -> bool
         c_put_others(err, file.others[0..], !some)
     }
     if !some {
-        return false
+        return error.reported
     }
 
     n := file.items.len
@@ -520,7 +520,6 @@ fn c_file_uses(part: *CPart, tokens: Tokens, ntokens: u32, name: NameId) -> bool
     c_choose(file)
     file.bits = c_file_uses(&file.part, tokens, ntokens, .bits)
     file.c = c_file_uses(&file.part, tokens, ntokens, .c)
-    return true
 }
 
 fn c_extern_shape(line: string) -> CShape {
