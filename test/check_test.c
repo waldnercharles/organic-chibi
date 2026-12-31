@@ -1161,6 +1161,11 @@ static const Case ERRORS[] = {
       "export fn over(x: int) -> void\n"
       "fn over is overloaded\n"
       "export \"fine\" fn go() -> void\n" },
+    { "export fn a() {}\n"
+      "export \"a\" fn b() {}\n",
+      "a:2:15: `b` exports a symbol that is already exported at a:1:11; give it another, as in `export \"name\" fn`\n"
+      "export fn a() -> void\n"
+      "export \"a\" fn b() -> void\n" },
     { "struct S { s: []u8 }\n"
       "export fn f(s: []u8, cb: fn(x: int) -> int) -> int {\n    return 1\n}\n"
       "export fn h(p: *S) -> []u8 {\n    return p.s\n}\n",
@@ -25546,7 +25551,7 @@ TEST_CASE(export_list)
             got[n++] = code->ops.a[i];
         }
     }
-    bool ok = c.diags.len == 0 && c.ir.funcs.len == 4 && c.ir.callbacks.len == 3 && c.ir.nexports == 2 &&
+    bool ok = c.diags.len == 0 && c.ir.funcs.len == 4 && c.ir.callbacks.len == 3 &&
               c.ir.callbacks.ptr[0] == 2 && c.ir.callbacks.ptr[1] == 4 && c.ir.callbacks.ptr[2] == 3 &&
               n == 3 && got[0] == 2 && got[1] == 0 && got[2] == 1;
 
@@ -34937,6 +34942,15 @@ static const Case KEPT_FAILURES[] = {
       "const Wrong = ?\n"
       "fn nested(k: int) -> int\n"
       "fn keep($T = error.{ missing, broken }!int)(v: error.{ missing, broken }!int) -> error.{ missing, broken }!int\n" },
+    { "const Bad := error.{ missing, broken }\n"
+      "fn load(k: int) -> Bad!int => if k == 0 then error.missing else k / 0\n"
+      "const Later: Bad!int = $load(3)\n"
+      "const Soon := $load(4)\n",
+      "a:2:67: division by zero\n"
+      "const Bad = error.{ missing, broken }\n"
+      "fn load(k: int) -> error.{ missing, broken }!int\n"
+      "const Later = ?\n"
+      "const Soon = ?\n" },
 };
 
 TEST_CASE(kept_failures)
@@ -46185,6 +46199,73 @@ static const Case TYPE_ARGUMENTS[] = {
       "struct Low(nil) { x: ?i8 = nil }\n"
       "struct Room(0) { n: ?i32 = 0 }\n"
       "struct Low(0) { x: ?i8 = 0 }\n" },
+    { "struct Big { items: [40]int, last: int }\n"
+      "const LoadError := error.{ missing, broken }\n"
+      "const SaveError := error.{ full }\n"
+      "fn Kept(n: error!int) -> type { return struct { e: error!int = n } }\n"
+      "fn Large(b: error!Big) -> type { return struct { e: error!Big = b } }\n"
+      "fn Void(b: error!void) -> type { return struct { e: error!void = b } }\n"
+      "fn Both(b: LoadError!SaveError!int) -> type { return struct { e: LoadError!SaveError!int = b } }\n"
+      "fn Code(e: error) -> type { return struct { e: error = e } }\n"
+      "fn left(n: int) -> error!Big {\n"
+      "    b: Big\n"
+      "    b.last = n\n"
+      "    e: error!Big = b\n"
+      "    e = error.missing\n"
+      "    return e\n"
+      "}\n"
+      "fn both(n: int) -> LoadError!SaveError!int {\n"
+      "    if n == 0 {\n"
+      "        return error.broken\n"
+      "    }\n"
+      "    x: SaveError!int = if n == 1 then error.full else n\n"
+      "    return x\n"
+      "}\n"
+      "fn none() -> error!void {}\n"
+      "const SAME := bool.[ Large(left(4)) == Large(left(5)), Large(error.missing) == Large(left(4)), Large(error.broken) == Large(left(4)) ]\n"
+      "const MORE := bool.[ Kept(3) == Kept(3), Kept(3) == Kept(4), Kept(error.missing) == Kept(0), Void(none()) == Void(error.missing), Both(both(0)) == Both(both(1)) ]\n"
+      "const A := Kept(-3)\n"
+      "const B := Kept(error.missing)\n"
+      "const C := Large(left(4))\n"
+      "const D := Void(error.missing)\n"
+      "const E := Both(both(0))\n"
+      "const F := Both(both(1))\n"
+      "const G := Both(both(2))\n"
+      "const H := Code(error.lost)\n",
+      "struct Big { items: [40]int, last: int }\n"
+      "const LoadError = error.{ missing, broken }\n"
+      "const SaveError = error.{ full }\n"
+      "fn Kept(n: error!int) -> type\n"
+      "fn Large(b: error!Big) -> type\n"
+      "fn Void(b: error!void) -> type\n"
+      "fn Both(b: error.{ missing, broken }!error.{ full }!int) -> type\n"
+      "fn Code(e: error) -> type\n"
+      "fn left(n: int) -> error!Big\n"
+      "fn both(n: int) -> error.{ missing, broken }!error.{ full }!int\n"
+      "fn none() -> error!void\n"
+      "const SAME: [3]bool = .[true, true, false]\n"
+      "const MORE: [5]bool = .[true, false, false, false, false]\n"
+      "const A = Kept(-3)\n"
+      "const B = Kept(error.missing)\n"
+      "const C = Large(error.missing)\n"
+      "const D = Void(error.missing)\n"
+      "const E = Both(error.broken)\n"
+      "const F = Both(error.full)\n"
+      "const G = Both(2)\n"
+      "const H = Code(error.lost)\n"
+      "struct Large(error.missing) { e: error!Big = .{ .{ .[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0 }, error.missing } }\n"
+      "struct Large(error.broken) { e: error!Big = .{ .{ .[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0 }, error.broken } }\n"
+      "struct Kept(3) { e: error!int = .{ 3, 0 } }\n"
+      "struct Kept(4) { e: error!int = .{ 4, 0 } }\n"
+      "struct Kept(error.missing) { e: error!int = .{ 0, error.missing } }\n"
+      "struct Kept(0) { e: error!int = .{ 0, 0 } }\n"
+      "struct Void(…) { e: error!void = .{ 0 } }\n"
+      "struct Void(error.missing) { e: error!void = .{ error.missing } }\n"
+      "struct Both(error.broken) { e: error.{ missing, broken }!error.{ full }!int = .{ .{ 0, 0 }, error.broken } }\n"
+      "struct Both(error.full) { e: error.{ missing, broken }!error.{ full }!int = .{ .{ 0, error.full }, 0 } }\n"
+      "struct Kept(-3) { e: error!int = .{ -3, 0 } }\n"
+      "struct Both(2) { e: error.{ missing, broken }!error.{ full }!int = .{ .{ 2, 0 }, 0 } }\n"
+      "struct Code(error.lost) { e: error = error.lost }\n" },
 };
 
 TEST_CASE(type_arguments)
@@ -51772,6 +51853,39 @@ static const Case COMPILE_TIME[] = {
       "fn use(nope: int) -> int\n"
       "fn num_plus(v: code, k: int) -> code\n"
       "fn num_getter(field: string) -> code\n" },
+    { "fn twice($T: type, x: T) -> T {\n"
+      "    y: T = x\n"
+      "    return y + y\n"
+      "}\n"
+      "fn text() -> int {\n"
+      "    b := twice(int, 3)\n"
+      "    return b + missing\n"
+      "}\n"
+      "const T := text()\n",
+      "a:7:16: unknown name `missing`\n"
+      "fn twice is generic\n"
+      "fn text() -> int\n"
+      "const T = ?\n"
+      "fn twice($T = int)(x: int) -> int\n" },
+    { "fn over() -> int {\n"
+      "    a := 1\n"
+      "    room: [0x20000001]u64 = undefined\n"
+      "    b := 2\n"
+      "    room[2] = 77\n"
+      "    return a + b * 10 + int(room[2]) * 100\n"
+      "}\n"
+      "fn most() -> int {\n"
+      "    room: [0x2000000000000000]u64 = undefined\n"
+      "    return 3\n"
+      "}\n"
+      "const OVER := over()\n"
+      "const MOST := most()\n",
+      "a:2:5: compile-time code ran out of memory while computing `OVER` at a:12:7\n"
+      "a:10:5: compile-time code ran out of memory while computing `MOST` at a:13:7\n"
+      "fn over() -> int\n"
+      "fn most() -> int\n"
+      "const OVER = ?\n"
+      "const MOST = ?\n" },
 };
 
 static const Case META[] = {

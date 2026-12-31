@@ -2888,7 +2888,7 @@ static const BadFile BAD_FILES[] = {
     { "bad_string.chibi", "fn f() -> int {\n    return \"abc\n}\n", "%s/bad_string.chibi:2:16: unterminated string\n", false },
     { "bad_parse.chibi", "fn f() -> int {\n    return 1 +\n}\n", "%s/bad_parse.chibi:3:1: expected an expression\n", false },
     { "bad_check.chibi", "fn f() -> int {\n    return x\n}\n", "%s/bad_check.chibi:2:12: unknown name `x`\n", false },
-    { "no_main.chibi", "fn main() -> i32 {\n    return 0\n}\n", "chibi: the program has no code at the top level of %s/no_main.chibi and no `export fn main`\n", true },
+    { "no_main.chibi", "const RUNS := (extern fn() -> i32).[main]\n\nfn main() -> i32 {\n    return 0\n}\n", "chibi: the program has no code at the top level of %s/no_main.chibi and no `export fn main`\n", true },
     { "int_main.chibi", "export fn main() -> int {\n    return 1\n}\n", "%s/int_main.chibi:1:11: `export fn main` must return `i32`\n", true },
     { "only_dots.chibi",
       "extern fn tally(..) -> int\nexport fn main() -> i32 {\n    return 0\n}\n",
@@ -4040,12 +4040,48 @@ static const char OWN_NAMES[] =
     "\n"
     "demo()\n";
 
+static const char TABLE_NAMES[] =
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "extern \"strlen\" fn c_length(s: cstring) -> u64\n"
+    "\n"
+    "const LENGTHS := (extern fn(n: i32) -> i32).[ strlen, main ]\n"
+    "const STEPS := (extern fn(n: i32) -> i32).[ step ]\n"
+    "const SCALES := (extern fn(n: f32) -> f32).[ step ]\n"
+    "\n"
+    "fn strlen(n: i32) -> i32 {\n"
+    "    return n + 1\n"
+    "}\n"
+    "\n"
+    "fn step(n: i32) -> i32 {\n"
+    "    return n * 2\n"
+    "}\n"
+    "\n"
+    "fn step(n: f32) -> f32 {\n"
+    "    return n * 0.5\n"
+    "}\n"
+    "\n"
+    "fn main(n: i32) -> i32 {\n"
+    "    return n * 3\n"
+    "}\n"
+    "\n"
+    "export fn main() -> i32 {\n"
+    "    for run in LENGTHS {\n"
+    "        _ = say(\"%d \", run(4))\n"
+    "    }\n"
+    "    _ = say(\"%d %g %d\\n\", STEPS[0](4), f64(SCALES[0](4)), i32(c_length(\"abc\")))\n"
+    "    return 0\n"
+    "}\n";
+
 TEST_CASE(keeps_own_names)
 {
     static const char *const RUNS[] = {
         "18 8 3 13\n",
     };
+    static const char *const TABLE_RUNS[] = {
+        "5 12 8 2 3\n",
+    };
     REQUIRE(runs_alike(OWN_NAMES, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    REQUIRE(runs_alike(TABLE_NAMES, TABLE_RUNS, sizeof TABLE_RUNS / sizeof TABLE_RUNS[0]));
     return true;
 }
 
@@ -4304,6 +4340,84 @@ TEST_CASE(starts_contexts)
         "<[..]T>:20: trap: an allocator was used before it was set up\n",
     };
     REQUIRE(runs_alike(STARTED_CONTEXTS, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
+static const char SIGNATURES[] =
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "extern \"labs\" fn size(n: int) -> int\n"
+    "\n"
+    "context { depth: int = 1 }\n"
+    "\n"
+    "struct Pair { a: int, b: int }\n"
+    "\n"
+    "struct Mixed { n: int, x: f64 }\n"
+    "\n"
+    "struct Big { a: int, b: int, c: int }\n"
+    "\n"
+    "fn show(a: int, b: int, c: int, d: int, e: int) {\n"
+    "    touch()\n"
+    "    _ = say(\"%lld%lld%lld%lld%lld \", a, b, c, d, e)\n"
+    "}\n"
+    "\n"
+    "fn rises(a: int, b: int, c: int, d: int, p: Pair, m: Mixed, x: f64, y: f64, z: f32) {\n"
+    "    show(a, b, c, d, context.depth)\n"
+    "    _ = say(\"%lld%lld%lld %g %g %g %g\\n\", p.a, p.b, m.n, m.x, x, y, f64(z))\n"
+    "}\n"
+    "\n"
+    "fn falls(a: int, b: int, c: int, d: int, e: int, m: Mixed, x: f64, y: f64, z: f32) {\n"
+    "    show(a, b, c, d, e)\n"
+    "    _ = say(\"%lld %g %g %g %g\\n\", m.n, m.x, x, y, f64(z))\n"
+    "}\n"
+    "\n"
+    "fn stays(a: Big, b: int, c: int, d: int, p: Pair, x: int, y: int) -> int {\n"
+    "    show(a.a, a.b, a.c, b, c)\n"
+    "    _ = say(\"%lld%lld%lld%lld%lld\\n\", d, p.a, p.b, x, y)\n"
+    "    return a.c * y\n"
+    "}\n"
+    "\n"
+    "export fn chibi_test_touch(n: int) -> int {\n"
+    "    touch()\n"
+    "    return n\n"
+    "}\n"
+    "\n"
+    "fn run() {\n"
+    "    c_rises: extern fn(a: int, b: int, c: int, d: int, p: Pair, m: Mixed, x: f64, y: f64, z: f32) = rises\n"
+    "    c_falls: extern fn(a: int, b: int, c: int, d: int, e: int, m: Mixed, x: f64, y: f64, z: f32) = falls\n"
+    "    c_size: extern fn(n: int) -> int = size\n"
+    "    c_stays: extern fn(a: Big, b: int, c: int, d: int, p: Pair, x: int, y: int) -> int = stays\n"
+    "\n"
+    "    rises(1, 2, 3, 4, .{ 5, 6 }, .{ 7, 0.5 }, 1.5, 2.5, 3.5)\n"
+    "    c_rises(1, 2, 3, 4, .{ 5, 6 }, .{ 7, 0.5 }, 1.5, 2.5, 3.5)\n"
+    "    c_falls(1, 2, 3, 4, 5, .{ 6, 0.5 }, 1.5, 2.5, 3.5)\n"
+    "    _ = say(\"%lld %lld\\n\", c_size(-4), c_stays(.{ 1, 2, 3 }, 4, 5, 6, .{ 7, 8 }, 9, 1))\n"
+    "}\n"
+    "\n";
+
+TEST_CASE(moves_arguments_from_c)
+{
+    static const char *const STARTS[] = {
+        "fn touch() {\n}\nrun()\n",
+        "fn touch() {\n}\ncontext.depth = 2\nrun()\n",
+    };
+    static const char *const RUNS[] = {
+        "12341 567 0.5 1.5 2.5 3.5\n"
+        "12341 567 0.5 1.5 2.5 3.5\n"
+        "12345 6 0.5 1.5 2.5 3.5\n"
+        "12345 67891\n"
+        "4 3\n",
+        "12342 567 0.5 1.5 2.5 3.5\n"
+        "12341 567 0.5 1.5 2.5 3.5\n"
+        "12345 6 0.5 1.5 2.5 3.5\n"
+        "12345 67891\n"
+        "4 3\n",
+    };
+    for (u32 k = 0; k < sizeof RUNS / sizeof RUNS[0]; k++) {
+        char text[4096];
+        snprintf(text, sizeof text, "%s%s", SIGNATURES, STARTS[k]);
+        REQUIRE(runs_alike(text, &RUNS[k], 1));
+    }
     return true;
 }
 
@@ -5934,6 +6048,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(points_constants_at_variables);
     RUN_TEST_CASE(points_constants_across_files);
     RUN_TEST_CASE(starts_contexts);
+    RUN_TEST_CASE(moves_arguments_from_c);
     RUN_TEST_CASE(rereads_memory_seen_as_bytes);
     RUN_TEST_CASE(makes_types_from_variables);
     RUN_TEST_CASE(keeps_ends_of_arrays);

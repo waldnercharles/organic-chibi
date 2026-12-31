@@ -4986,7 +4986,7 @@ static void *
 export_named(Program *p, const char *name)
 {
     u32 decl = decl_named(p, name);
-    for (u32 i = 0; i < p->c.ir.nexports; i++) {
+    for (u32 i = 0; i < p->c.ir.callbacks.len; i++) {
         if (p->c.ir.callbacks.ptr[i] == decl) {
             return native_export(&p->n, i);
         }
@@ -11015,7 +11015,7 @@ TEST_CASE(top_level_code)
     Program p;
     REQUIRE(check_text(&p, TOP_LEVEL, false, true));
     REQUIRE(jit_compile(&p.n, &p.c, CONVENTION_HOST, 0));
-    REQUIRE(p.c.ir.nexports == 1 && p.c.ir.callbacks.ptr[0] == p.c.entry);
+    REQUIRE(p.c.ir.callbacks.ptr[0] == p.c.entry);
     MAIN *entry = (MAIN *)native_export(&p.n, 0);
     I0 *count = (I0 *)fn(&p, "count");
 

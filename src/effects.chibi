@@ -777,8 +777,8 @@ fn take_slot(e: *Effects, word: u64) {
     for slot in ir.global_relocs {
         take_slot(e, mem.unaligned_load(u64, ir.globals.ptr + slot))
     }
-    for decl, k in ir.callbacks {
-        if k >= int(ir.nexports) or c.decls[decl].name != .main {
+    for decl in ir.callbacks {
+        if !c.decls[decl].flags.exported or c.decls[decl].name != .main {
             e.callbacks.push(decl)
         }
     }

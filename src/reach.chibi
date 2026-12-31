@@ -119,8 +119,10 @@ fn reach_all(c: *Checker, r: *Reach, all: bool) {
             mark_object(c, r, at)
         }
     }
-    for k in 0..ir.nexports {
-        mark_func(c, r, ir.callbacks[k])
+    for decl in ir.callbacks {
+        if c.decls[decl].flags.exported {
+            mark_func(c, r, decl)
+        }
     }
     mark_targets(c, r, ir.globals.ptr, ir.global_relocs)
     while r.todo.len + r.todo_objects.len != 0 {

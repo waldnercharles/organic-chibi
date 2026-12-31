@@ -117,7 +117,6 @@ struct Ir {
     globals_size: u32,
     global_relocs: [..]u32,
     callbacks: [..]u32,
-    nexports: u32,
     objects: [..]u32,
 }
 

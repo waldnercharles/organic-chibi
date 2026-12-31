@@ -140,7 +140,6 @@ typedef struct
     u32 globals_size;
     GROWABLE(u32) global_relocs;
     GROWABLE(u32) callbacks;
-    u32 nexports;
     GROWABLE(u32) objects;
 } Ir;
 

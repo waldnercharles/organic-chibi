@@ -228,9 +228,8 @@ fn check_program(err: *Writer, p: *Program, paths: [*][*]u8, n: u32) -> !void {
 
 fn main_of(err: *Writer, p: *Program) -> !u32 {
     c := &p.c
-    for k in 0..c.ir.nexports {
-        d := c.ir.callbacks[k]
-        if !is_symbol(symbol_of(c, d), "main") {
+    for d in c.ir.callbacks {
+        if !c.decls[d].flags.exported or !is_symbol(symbol_of(c, d), "main") {
             continue
         }
         if c.types[c.decls[d].type].arg1 & 0xFFFFFFFF == u64(TypeId.i32) {

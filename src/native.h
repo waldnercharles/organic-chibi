@@ -10,8 +10,8 @@ typedef struct
     u8 *memory;
     size_t size;
     u64 *entries;
-    u64 *exports;
-    u32 nexports;
+    u64 *adapters;
+    u32 nadapters;
     u8 *data;
     u8 *code;
     size_t code_size;

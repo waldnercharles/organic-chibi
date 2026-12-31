@@ -2646,7 +2646,7 @@ declare_functions(Lower *l)
             continue;
         }
         Name n = decl_name(l, d);
-        bool exported = k < ir->nexports;
+        bool exported = c->decls.flags[d] & DECL_EXPORT;
         int len = exported
                     ? sprintf(l->name, "%.*s", (int)n.len, n.text)
                     : sprintf(l->name, "chibi_%sadapter_%.*s", l->prefix, (int)n.len, n.text);

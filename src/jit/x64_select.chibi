@@ -4605,7 +4605,7 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
                 (if b & WORD_FLOAT then &float_loads[b & 0xFFFFFFBF] else &int_loads[b]).* = (a & ~u32(STACK_ARG)) + 1
             } else if b & WORD_FLOAT {
                 float_from[b & 0xFFFFFFBF] = u8(a & 0xFFFFFFBF & 255)
-            } else {
+            } else if b != a {
                 assert(b > a and b < INT_ARGS)
                 int_from[b] = u8(a & 255)
             }
@@ -4618,7 +4618,13 @@ fn adapter_store(e: *Emit, from: u32, slot: u32) {
         }
     }
     for x in u32(0)..FLOAT_ARGS {
-        if float_from[x] != NO_REG and u32(float_from[x]) != x {
+        if float_from[x] != NO_REG and u32(float_from[x]) > x {
+            move_reg(&e.as, x, u32(float_from[x]), true)
+        }
+    }
+    for k in u32(0)..FLOAT_ARGS {
+        x := FLOAT_ARGS - 1 - k
+        if u32(float_from[x]) < x {
             move_reg(&e.as, x, u32(float_from[x]), true)
         }
     }

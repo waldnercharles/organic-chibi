@@ -210,6 +210,10 @@ static const char REACHED[] =
     "    return a + 4\n"
     "}\n"
     "\n"
+    "fn left(a: int) -> int {\n"
+    "    return a + 7\n"
+    "}\n"
+    "\n"
     "fn hooked(a: int) -> int {\n"
     "    return a + 5\n"
     "}\n"
@@ -220,6 +224,7 @@ static const char REACHED[] =
     "\n"
     "const STEPS := fn(int) -> int.[listed, rare]\n"
     "const BACK := (extern fn(int) -> int).[backed]\n"
+    "const LEFT := (extern fn(int) -> int).[left]\n"
     "const SPARE := fn(int) -> int.[unused]\n"
     "context { unread: int }\n"
     "fn spare(a: int) -> int {\n"
@@ -268,10 +273,10 @@ TEST_CASE(writes_only_reached)
         "\nCHIBI_FN int64_t w_hooked(void *ctx, int64_t a)\n{",
         "\n    (const uint8_t *)w_listed,\n    (const uint8_t *)w_rare,\n    (const uint8_t *)chibi_w_adapter_backed,\n",
         "\n    (const uint8_t *)w_hooked,\n",
-        "{ return w_backed(0, s0); }",
+        "\nstatic int64_t chibi_w_adapter_backed(int64_t s0) { return w_backed(0, s0); }",
         "((int64_t (*)(void *, int64_t s0, int64_t s1, uint8_t))f)(ctx, a, 0, 0u)",
     };
-    static const char *const unwanted[] = { "w_count_rows", "w_unused", "w_spare", "chibi_w_start", "alpha_row", "beta_row", "loose_link" };
+    static const char *const unwanted[] = { "w_count_rows", "w_unused", "w_spare", "_left", "chibi_w_start", "alpha_row", "beta_row", "loose_link" };
     for (size_t k = 0; ok && k < sizeof want / sizeof want[0]; k++) {
         if (!strstr(text, want[k])) {
             fprintf(stderr, "c_source test: missing %s\n", want[k]);

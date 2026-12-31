@@ -2225,8 +2225,8 @@ export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> b
     e.branches.free()
     e.arm_at.free()
     e.ranges.free()
-    n.exports = adapters
-    n.nexports = ir.nexports
+    n.adapters = adapters
+    n.nadapters = u32(ir.callbacks.len)
     n.error = e.as.error
     return e.as.error == nil
 }

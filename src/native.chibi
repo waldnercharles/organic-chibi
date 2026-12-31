@@ -9,8 +9,8 @@ struct Native {
     memory: ?[*]u8,
     size: u64,
     entries: [*]u64 = undefined,
-    exports: [*]u64 = undefined,
-    nexports: u32,
+    adapters: [*]u64 = undefined,
+    nadapters: u32,
     data: [*]u8 = undefined,
     code: [*]u8 = undefined,
     code_size: u64,
@@ -110,8 +110,8 @@ export fn native_entry(n: *Native, decl: u32) -> ?*u8 {
 }
 
 export fn native_export(n: *Native, i: u32) -> ?*u8 {
-    assert(i < n.nexports)
-    return bitcast(?*u8, n.exports[i])
+    assert(i < n.nadapters)
+    return bitcast(?*u8, n.adapters[i])
 }
 
 export fn native_replace(n: *Native, decl: u32, entry: *u8) {
@@ -148,7 +148,7 @@ export fn native_free(n: *Native) {
     n.rows.free()
     if n.memory {
         _ = munmap(n.memory, n.size)
-        free(bitcast(?[*]u8, n.exports))
+        free(bitcast(?[*]u8, n.adapters))
     }
     if n.globals {
         _ = munmap(n.globals, n.globals_size)

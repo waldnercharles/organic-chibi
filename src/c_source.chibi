@@ -986,13 +986,13 @@ fn put_start(s: *Source, defined: bool) {
     write(s.out, ";\n")
 }
 
-fn put_adapter(s: *Source, decl: u32, exported: bool) {
+fn put_adapter(s: *Source, decl: u32) {
     c := s.c
     type := c.decls[decl].type
 
     write(s.out, "\n")
     put_position(s, decl)
-    write(s.out, if exported then "" else "static ")
+    write(s.out, if c.decls[decl].flags.exported then "" else "static ")
     put_c_signature(s, decl)
     write(s.out, if c.types[type].arg1 & 0xFFFFFFFF == u64(TypeId.void) then " { " else " { return ")
     put_name(s, decl)
@@ -2427,16 +2427,18 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
             put_c_global(&s, d)
         }
     }
-    for k in 0..ir.nexports {
-        put_c_signature(&s, ir.callbacks[k])
-        put_symbol(&s, ir.callbacks[k])
+    for decl in ir.callbacks {
+        if c.decls[decl].flags.exported {
+            put_c_signature(&s, decl)
+            put_symbol(&s, decl)
+        }
     }
     if s.start != NO_SLOT {
         put_start(&s, false)
     }
-    for decl, k in ir.callbacks {
+    for decl in ir.callbacks {
         if c.decls[decl].body != NO_BODY and reach.funcs[c.decls[decl].func - 1] {
-            put_adapter(&s, decl, k < ir.nexports)
+            put_adapter(&s, decl)
         }
     }
     if c.names_globals {

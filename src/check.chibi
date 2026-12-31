@@ -25108,7 +25108,7 @@ fn evaluate_value(c: *Checker, token: u32, v_in: Operand, ndiags: u32, effects: 
     v = evaluate_value(c, token, v, ndiags, effects)
     unfence_stack(c)
     abandon_body(c, &outer)
-    if mark != 0 and in_body(c) {
+    if mark != 0 and v.type != .none and in_body(c) {
         v = opened_copy(c, v)
         v.ref |= mark
     }
@@ -25942,7 +25942,7 @@ fn check_decl(c: *Checker, decl: u32) {
         token := f.nodes.tokens[node]
         if f.nodes.kinds[node] == .name and lexer_kind_has_id(f.tokens.kinds[token]) {
             used := c.named[f.tokens.ids[token]]
-            failed = failed or used.bound == 0 and used.decl != 0 and c.decls[used.decl].phase >= PHASE_RESOLVED and c.decls[used.decl].type == .none
+            failed = failed or used.binding == 0 and used.bound == 0 and used.decl != 0 and c.decls[used.decl].phase >= PHASE_RESOLVED and c.decls[used.decl].type == .none
         }
     }
 
@@ -26130,11 +26130,11 @@ fn check_body(c: *Checker, decl: u32) {
         d[decl].flags.general_call = d[decl].flags.general_call or !c.types[c.body.ret].plain and is_called_generally(c, c.body.ret)
     }
 
+    failed := c.diags.len != 0 and body_failed(c, begin, end, ndiags)
     leave_scope(c, mark)
     if d[decl].extra != 0 {
         close_outer(c, decl)
     }
-    failed := c.diags.len != 0 and body_failed(c, begin, end, ndiags)
     close_body(c, decl, &outer, param_slots)
     c.ir.funcs[d[decl].func - 1].failed = failed
 }
@@ -26651,8 +26651,10 @@ fn write_symbol(out: *Writer, s: SymbolParts) {
 
 @cold fn check_exports(c: *Checker) {
     exported: [..]u32
-    for k in 0..c.ir.nexports {
-        decl := c.ir.callbacks[k]
+    for decl in c.ir.callbacks {
+        if !c.decls[decl].flags.exported {
+            continue
+        }
         symbol := symbol_of(c, decl)
         length := symbol_length(symbol)
         text := bitcast([*]u8, arena_alloc(c.names.arena, u64(length), 1))
@@ -27699,8 +27701,7 @@ export fn check_as_written(c: *Checker) {
         declare_entry(c, c.entry_items[c.entry_items[0].next].file)
     }
     c.ir.globals_size = u32(c.ir.globals.len)
-    c.ir.nexports = u32(c.ir.callbacks.len)
-    if c.ir.nexports > 1 {
+    if c.ir.callbacks.len > 1 {
         check_exports(c)
     }
     if c.zeroed_align != 0 {

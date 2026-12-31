@@ -1838,6 +1838,7 @@ This prints `27 81 2`. `Pause` and `Again` are one type, because their arguments
 | a pointer to a variable or a constant | it is the same address |
 | a pointer to memory that compile-time code made | never; each call makes a type of its own |
 | a struct, an array or an optional | all of this holds for what it contains |
+| a failure kept in `error!T` | it is the same error; what the variable held before doesn't count |
 
 An argument that the type doesn't use makes no difference. A type that uses none is one type for all calls and keeps the name of the first.
 

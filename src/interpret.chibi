@@ -8,6 +8,7 @@ const EVAL_DEPTH := 1000
 const EVAL_BASE := 0x35A71C4B0000
 const EVAL_DATA := 1 << 28
 const EVAL_SIZE := 1 << 32
+const EVAL_MOST_FRAME: u64 = 0xFFFFFFF8
 const EVAL_PLACES := 2 * EVAL_SIZE
 const EVAL_PAGE := 1 << 16
 const EVAL_ACCESS := 100
@@ -726,7 +727,7 @@ fn eval_wide_step(c: *Checker, f: *EvalFunc, op: IrOp) -> bool {
 
 fn eval_slot_size(c: *Checker, type: TypeId) -> u64 {
     if is_aggregate(c, type) {
-        return (check_type_size(c, type) + 8) & ~u64(7)
+        return (min(check_type_size(c, type), EVAL_MOST_FRAME) + 8) & ~u64(7)
     }
     return if c.types[type].kind == TYPE_VECTOR or check_is_int128(type) then (check_type_size(c, type) + 7) & ~u64(7) else 8
 }
@@ -794,7 +795,7 @@ fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
     size: u64 = 0
     for s in 0..f.nslots {
         offsets[s] = u32(size)
-        size += eval_slot_size(c, code.slots[f.first_slot + s].type)
+        size = min(size + eval_slot_size(c, code.slots[f.first_slot + s].type), EVAL_MOST_FRAME)
     }
     m := bitcast(*EvalMaps, malloc(sizeof(EvalMaps))!!)
     m.* = EvalMaps.{ .ends = ends, .elses = elses, .offsets = offsets, .wide = wide, .types = types, .frame = u32(size), .nwide = nwide }
@@ -1835,6 +1836,20 @@ fn slot_value(c: *Checker, m: *EvalMaps, frame: [*]u8, slot: u32, type: TypeId, 
     return room
 }
 
+fn eval_mark_place(c: *Checker, type: TypeId, at: u64) -> u64 {
+    decl := c.types[type].arg0
+    last := c.decls[decl].members + c.decls[decl].member_count - 1
+    return at + check_field_offset(c, field_layout(c, decl, last))
+}
+
+fn eval_lacks_value(c: *Checker, type: TypeId, at: u64) -> bool {
+    mark := eval_mark_place(c, type, at)
+    if is_outcome(c, type) {
+        return outcome_value(c, type) != .void and bitcast(*u16, mark).* != 0
+    }
+    return !bitcast(*bool, mark).*
+}
+
 fn eval_write_value(e: *Evaluator, w: *Writer, type: TypeId, p: [*]u8) {
     c := e.c
     size := check_type_size(c, type)
@@ -1862,8 +1877,15 @@ fn eval_write_value(e: *Evaluator, w: *Writer, type: TypeId, p: [*]u8) {
         print_float(w, bits, c.types[type].arg0)
     } else if check_is_int128(type) {
         write_exact(w, &c.exacts, wide_exact(c, type, bits, mem.unaligned_load(u64, p + 8)))
-    } else if c.types[type].kind in .{TYPE_INT, TYPE_BOOL, TYPE_ENUM, TYPE_UINTPTR} {
+    } else if c.types[type].kind in .{TYPE_INT, TYPE_BOOL, TYPE_ENUM, TYPE_UINTPTR, TYPE_ERROR} {
         print_bits(w, c, type, eval_canon(bits, eval_ty(c, type)))
+    } else if is_outcome(c, type) {
+        code := bitcast(*u16, eval_mark_place(c, type, bitcast(u64, p))).*
+        if code != 0 {
+            print_bits(w, c, .error, u64(code))
+        } else {
+            eval_write_value(e, w, outcome_value(c, type), p)
+        }
     } else {
         write(w, "…")
     }
@@ -1963,7 +1985,11 @@ fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
             return h
         }
         first := c.decls[decl].members
-        for i in first..first + c.decls[decl].member_count {
+        end := first + c.decls[decl].member_count
+        if is_hidden(c, type) and eval_lacks_value(c, type, bitcast(u64, p)) {
+            first = end - 1
+        }
+        for i in first..end {
             h = (h ^ content_hash(e, c.members[i].type, p + check_member_offset(c, decl, i))) *% 0xFF51AFD7ED558CCD
         }
         return h
@@ -3423,16 +3449,6 @@ fn eval_mark_target(e: *Evaluator, pointer: TypeId, p: u64) {
     block := e.allocs[k]
     first := block.at + (p - block.at) % size
     eval_mark_items(e, first, type, (block.at + block.size - first) / size, true)
-}
-
-fn eval_lacks_value(c: *Checker, type: TypeId, at: u64) -> bool {
-    decl := c.types[type].arg0
-    count := c.decls[decl].member_count
-    mark := at + check_field_offset(c, field_layout(c, decl, c.decls[decl].members + count - 1))
-    if is_outcome(c, type) {
-        return count > 1 and bitcast(*u16, mark).* != 0
-    }
-    return !bitcast(*bool, mark).*
 }
 
 fn eval_mark_value(e: *Evaluator, type: TypeId, at: u64) -> bool {
