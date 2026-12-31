@@ -2147,13 +2147,20 @@ fn unnamed_kind(p: *Parser) -> NodeKind {
     return if after[0] == .lbrace then .anon_packed else .none
 }
 
-fn parse_struct_member(p: *Parser) -> bool {
+fn parse_struct_member(p: *Parser, within: NodeKind) -> bool {
     name := parse_member_name(p, "expected a field name")
     if name < 0 {
         return false
     }
+    if p.tokens.kinds[p.pos] == .eq and within == .context {
+        parser_emit(p, .member_value_start, p.pos)
+        p.pos += 1
+        parse_binary(p, PREC_OR)
+        parser_emit(p, .member_value, name)
+        return true
+    }
     if !(p.tokens.kinds[p.pos] in .{.colon, .dassign}) {
-        parser_fail(p, "expected `:` or `:=`")
+        parser_fail(p, if within == .context then "expected `:`, `:=` or `=`" else "expected `:` or `:=`")
         return false
     }
     parse_binding_after(p, member_nodes, name)
@@ -2200,7 +2207,7 @@ fn places_members(p: *Parser, within: NodeKind) -> bool {
     if after in .{.lparen, .period, .lbrack} {
         return true
     }
-    return within in .{.struct, .packed, .anon_union} and (after in .{.comma, .semi, .rbrace, .eof} or lexer_token_starts_line(p.tokens, p.pos + 2))
+    return within in .{.struct, .packed, .anon_union, .context} and (after in .{.comma, .semi, .rbrace, .eof} or lexer_token_starts_line(p.tokens, p.pos + 2))
 }
 
 @noinline fn parse_member_code(p: *Parser, within: NodeKind) -> bool {
@@ -2284,8 +2291,8 @@ fn parse_member(p: *Parser, within: NodeKind) -> bool {
     if unnamed != .none {
         return parse_unnamed_member(p, within, unnamed)
     }
-    if within in .{.struct, .packed} {
-        return parse_struct_member(p)
+    if within in .{.struct, .packed, .context} {
+        return parse_struct_member(p, within)
     }
     return parse_union_member(p, within == .union)
 }
@@ -2648,7 +2655,7 @@ fn starts_labeled(kind: TokenKind) -> bool {
     at := p.pos
     p.pos += 2
     parser_emit(p, .struct_start, at)
-    parse_members(p, .struct)
+    parse_members(p, .context)
     close_members(p, .context, at)
 }
 

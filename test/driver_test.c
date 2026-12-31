@@ -4049,6 +4049,264 @@ TEST_CASE(keeps_own_names)
     return true;
 }
 
+static const char POINTED_VARIABLES[] =
+    "import \"std/meta\"\n"
+    "import \"std/os\"\n"
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "extern \"memset\" fn c_fill(to: *void, byte: i32, n: u64) -> *void\n"
+    "\n"
+    "struct Slider { name: string, target: *f32, step: f32 = 1 }\n"
+    "struct Foe { hp: i32 = 10, path: [3]f32, aim: ?*Foe = nil }\n"
+    "struct Level { gold: i32 = 7, foes: [4]Foe, scale: f32 = 2 }\n"
+    "struct Panel { value: *f32 = &speed, foes: []Foe = level.foes[1..3], label: *string = &names[1] }\n"
+    "struct Row { sliders: []Slider, foe: *Foe, on: fn(p: *Foe) -> i32 }\n"
+    "\n"
+    "const SLIDERS := Slider.[ .{ \"speed\", &speed, 0.5 }, .{ .name = \"path\", .target = &level.foes[2].path[1] }, .{ \"zoom\", &zoom, 1 } ]\n"
+    "const HP := &level.foes[1].hp\n"
+    "const PATH := level.foes[2].path[0..]\n"
+    "const BYTES := bitcast([*]u8, &bits)\n"
+    "const ROWS := Row.[ .{ SLIDERS[0..1], picked(2), fn(p) => p.hp }, .{ SLIDERS[1..], picked(3), hurt } ]\n"
+    "const END := BYTES + 8\n"
+    "\n"
+    "fn picked(k: int) -> *Foe => &level.foes[k]\n"
+    "fn hurt(p: *Foe) -> i32 {\n"
+    "    p.hp -= 4\n"
+    "    return p.hp\n"
+    "}\n"
+    "fn add(by: f32, to: *f32 = &zoom) { to.* += by }\n"
+    "\n"
+    "speed := 3.0\n"
+    "zoom := speed / 2\n"
+    "level: Level\n"
+    "bits: u64 = 0x0807060504030201\n"
+    "names := string.[ \"a\", \"b\" ]\n"
+    "panel: Panel\n"
+    "$for name, i in string.[ \"red\", \"green\" ] {\n"
+    "    $(name): i32 = i32(i) * 10 + 1\n"
+    "    const $(\"AT_\", name) := &$(meta.ident(name))\n"
+    "}\n"
+    "mark: u8 = 1\n"
+    "board: [5]i32 = .[ 1, 2, 3, 4, 5 ]\n"
+    "\n"
+    "for s, i in SLIDERS {\n"
+    "    s.target.* += s.step * f32(i + 1)\n"
+    "}\n"
+    "add(0.25)\n"
+    "add(0.5, SLIDERS[0].target)\n"
+    "HP.* -= 3\n"
+    "PATH[2] = 9\n"
+    "BYTES[1] = 0xFF\n"
+    "AT_green.* += AT_red.*\n"
+    "panel.label.* = \"changed\"\n"
+    "panel.foes[0].aim = ROWS[1].foe\n"
+    "_ = say(\"%g %g %g %g %d %d\\n\", f64(speed), f64(zoom), f64(level.foes[2].path[1]), f64(level.foes[2].path[2]), level.foes[1].hp, i32(bitcast(u64, &board[0]) & 15))\n"
+    "_ = say(\"%llx %d %d %.*s %d\\n\", bits, red, green, i32(names[1].len), names[1].ptr, i32(END - BYTES))\n"
+    "for row in ROWS {\n"
+    "    _ = say(\"%d %.*s %d\\n\", i32(row.sliders.len), i32(row.sliders[0].name.len), row.sliders[0].name.ptr, row.on(row.foe))\n"
+    "}\n"
+    "_ = say(\"%d %d\\n\", panel.foes[0].aim!!.hp, i32(panel.foes[0].aim == &level.foes[3]))\n"
+    "if os.args.len == 1 {\n"
+    "    _ = c_fill(HP, 0, sizeof(i32))\n"
+    "    _ = say(\"%d %d\\n\", level.foes[1].hp, i32(panel.value == SLIDERS[0].target))\n"
+    "} else if os.args.len == 2 {\n"
+    "    PATH[os.args.len + 1] = 1\n"
+    "} else {\n"
+    "    _ = say(\"%d\\n\", ROWS[0].foe.aim!!.hp)\n"
+    "}\n";
+
+TEST_CASE(points_constants_at_variables)
+{
+    static const char *const RUNS[] = {
+        "4 4.75 2 9 7 0\n"
+        "80706050403ff01 1 12 changed 8\n"
+        "1 speed 10\n"
+        "2 path 6\n"
+        "6 1\n"
+        "0 1\n",
+        "4 4.75 2 9 7 0\n"
+        "80706050403ff01 1 12 changed 8\n"
+        "1 speed 10\n"
+        "2 path 6\n"
+        "6 1\n"
+        "%s:60: trap: index out of bounds\n",
+        "4 4.75 2 9 7 0\n"
+        "80706050403ff01 1 12 changed 8\n"
+        "1 speed 10\n"
+        "2 path 6\n"
+        "6 1\n"
+        "%s:62: trap: unexpected nil\n",
+    };
+    REQUIRE(runs_alike(POINTED_VARIABLES, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
+static const char SLIDER_MAIN[] =
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "struct Slider {\n"
+    "    name: string,\n"
+    "    target: *f32 = &volume,\n"
+    "}\n"
+    "\n"
+    "const SLIDERS := Slider.[ .{ .name = \"volume\" }, .{ \"speed\", &speed }, .{ \"zoom\", &VIEW.zoom[1] } ]\n"
+    "\n"
+    "context {\n"
+    "    scale = 3\n"
+    "}\n"
+    "\n"
+    "fn show() {\n"
+    "    for s in SLIDERS {\n"
+    "        _ = say(\"%.*s %g \", i32(s.name.len), s.name.ptr, f64(s.target.*))\n"
+    "    }\n"
+    "    _ = say(\"%lld %lld %g\\n\", rounds, turns, f64(last))\n"
+    "}\n"
+    "\n"
+    "rounds := 2\n"
+    "speed: f32 = 1.5\n"
+    "last: f32 = 0.25\n"
+    "show()\n"
+    "for i in 0..rounds {\n"
+    "    for s in SLIDERS {\n"
+    "        s.target.* += 1\n"
+    "    }\n"
+    "    last += turn(0.5)\n"
+    "}\n"
+    "show()\n"
+    "_ = turn(1, SLIDERS[1].target)\n"
+    "view.owner = &speed\n"
+    "_ = turn(1, view.owner)\n"
+    "_ = turn(1, louder)\n"
+    "show()\n";
+
+static const char SLIDER_LIBRARY[] =
+    "struct View {\n"
+    "    zoom: [2]f32 = .[ 3, 4 ],\n"
+    "    owner: *f32 = &volume,\n"
+    "}\n"
+    "\n"
+    "context {\n"
+    "    scale: f32 = 2,\n"
+    "}\n"
+    "\n"
+    "const VIEW := &view\n"
+    "\n"
+    "volume: f32 = 0.5\n"
+    "view: View\n"
+    "turns: int\n"
+    "louder: *f32 = &volume\n"
+    "\n"
+    "fn turn(by: f32, what: *f32 = &volume) -> f32 {\n"
+    "    what.* += by * context.scale\n"
+    "    turns += 1\n"
+    "    return volume\n"
+    "}\n";
+
+TEST_CASE(points_constants_across_files)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char a[64], b[64], program[64];
+    snprintf(a, sizeof a, "%s/sliders.chibi", dir);
+    snprintf(b, sizeof b, "%s/view.chibi", dir);
+    snprintf(program, sizeof program, "%s/sliders", dir);
+    bool ok = write_file(dir, "sliders.chibi", SLIDER_MAIN) && write_file(dir, "view.chibi", SLIDER_LIBRARY);
+
+    static const char WANT[] =
+        "volume 0.5 speed 1.5 zoom 4 2 0 0.25\n"
+        "volume 5.5 speed 3.5 zoom 6 2 2 8.75\n"
+        "volume 8.5 speed 9.5 zoom 6 2 5 8.75\n";
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, a, b, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, WANT, 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", "-o", program, a, b, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, WANT, 0, 0);
+
+    static const char *const files[] = { "sliders.chibi", "view.chibi", "sliders" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
+static const char STARTED_CONTEXTS[] =
+    "import \"std/os\"\n"
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "extern \"qsort\" fn c_sort(items: *void, count: u64, size: u64, order: extern fn(a: *void, b: *void) -> i32) -> void\n"
+    "\n"
+    "struct Level { memory: Arena, foes: [..]i32, gold: i32 = 5 }\n"
+    "context { allocator = &level.memory.allocator, depth: int = 1, log: fn(n: int) -> int = same, by: *i32 }\n"
+    "context {\n"
+    "    depth = $twice(4)\n"
+    "    log = fn(n) => n + context.depth\n"
+    "    $if DEBUG { by = &step }\n"
+    "}\n"
+    "const DEBUG := true\n"
+    "const SQUARES := squares(5)\n"
+    "const START := context.depth\n"
+    "\n"
+    "fn same(n: int) -> int => n\n"
+    "fn twice(n: int) -> int => n * 2\n"
+    "fn squares(n: int) -> []int {\n"
+    "    xs: [..]int\n"
+    "    for i in 0..n {\n"
+    "        xs.push(i * i)\n"
+    "    }\n"
+    "    return xs[0..]\n"
+    "}\n"
+    "fn order(a: *void, b: *void) -> i32 {\n"
+    "    seen.push(1)\n"
+    "    return bitcast(*i32, a).* - bitcast(*i32, b).*\n"
+    "}\n"
+    "fn early() {\n"
+    "    level.foes.push(9)\n"
+    "    level.gold += 1\n"
+    "    count += 3\n"
+    "}\n"
+    "fn unset() {\n"
+    "    xs: [..]int\n"
+    "    xs.allocator = &later.allocator\n"
+    "    xs.push(1)\n"
+    "}\n"
+    "fn tell() {\n"
+    "    _ = say(\"%d %d %d\\n\", i32(context.depth), i32(context.log(100)), context.by.*)\n"
+    "}\n"
+    "\n"
+    "if os.args.len == 2 {\n"
+    "    unset()\n"
+    "}\n"
+    "early()\n"
+    "early()\n"
+    "level: Level\n"
+    "count: int\n"
+    "seen: [..]int\n"
+    "step: i32 = 3\n"
+    "later := Arena.{}\n"
+    "tell()\n"
+    "context.by = &level.gold\n"
+    "context.depth += 1\n"
+    "tell()\n"
+    "c_sort(&level.foes[0], 2, sizeof(i32), order)\n"
+    "_ = say(\"%d %d %d %d\\n\", i32(level.foes.len), level.gold, i32(count), i32(seen.len != 0))\n"
+    "_ = say(\"%d %d %d\\n\", i32(seen.allocator == &level.memory.allocator), i32(level.memory.top != 0), i32(START))\n"
+    "_ = say(\"%d %d\\n\", i32(SQUARES[4]), i32(squares(4)[3]))\n"
+    "context = .{ .by = &level.gold }\n"
+    "tell()\n";
+
+TEST_CASE(starts_contexts)
+{
+    static const char *const RUNS[] = {
+        "8 108 3\n"
+        "9 109 7\n"
+        "2 7 6 1\n"
+        "1 1 8\n"
+        "16 9\n"
+        "8 108 7\n",
+        "<[..]T>:20: trap: an allocator was used before it was set up\n",
+    };
+    REQUIRE(runs_alike(STARTED_CONTEXTS, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
 static const char BYTE_VIEWS[] =
     "import \"std/os\"\n"
     "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
@@ -4165,6 +4423,68 @@ TEST_CASE(rereads_memory_seen_as_bytes)
         "6 6 6 3 6 6 6 6 6 6\n",
     };
     REQUIRE(runs_alike(BYTE_VIEWS, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
+static const char MADE_TYPES[] =
+    "import \"std/os\"\n"
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "fn View(xs: []int, p: *int) -> type {\n"
+    "    return struct { items: [xs.len]u8, first: *int = &xs[0], at: *int = p, all: []int = xs }\n"
+    "}\n"
+    "const A := View(speeds[0..], &speeds[1])\n"
+    "const B := View(others[0..], &others[1])\n"
+    "fn Holds(p: *int) -> type { return struct { x: int = p.*, at: *int = p } }\n"
+    "fn made(n: int) -> type {\n"
+    "    v := c_heap.new(int)\n"
+    "    v.* = n\n"
+    "    return Holds(v)\n"
+    "}\n"
+    "const ONE := made(1)\n"
+    "const TWO := made(2)\n"
+    "fn Small(a: i8, b: ?int, c: u128, d: f32) -> type {\n"
+    "    return struct { a: int = int(a), b: int = b ?\? 7, c: u64 = u64(c >> 64), d: f32 = d }\n"
+    "}\n"
+    "const NONE := Small(-3, nil, 1, 1.5)\n"
+    "const ZERO := Small(-3, 0, 18446744073709551617, -0.5)\n"
+    "\n"
+    "fn bump(k: $T) -> T {\n"
+    "    total += int(k)\n"
+    "    return k\n"
+    "}\n"
+    "\n"
+    "speeds := int.[ 1, 2, 3 ]\n"
+    "others := int.[ 1, 2, 3 ]\n"
+    "_ = bump(3)\n"
+    "a: A\n"
+    "b: B\n"
+    "a.first.* = 10\n"
+    "b.first.* = 20\n"
+    "a.at.* = 30\n"
+    "b.at.* = 40\n"
+    "_ = say(\"%lld %lld %lld %lld %lld %lld\\n\", speeds[0], others[0], speeds[1], others[1], a.all[1], b.all[0])\n"
+    "one: ONE\n"
+    "two: TWO\n"
+    "_ = say(\"%lld %lld %lld %lld\\n\", one.x, two.x, one.at.*, two.at.*)\n"
+    "none: NONE\n"
+    "zero: ZERO\n"
+    "_ = say(\"%lld %lld %llu %g\\n\", none.a, none.b, none.c, f64(none.d))\n"
+    "_ = say(\"%lld %lld %llu %g\\n\", zero.a, zero.b, zero.c, f64(zero.d))\n"
+    "total := 100\n"
+    "_ = bump(i32(os.args.len))\n"
+    "_ = say(\"%lld\\n\", total)\n";
+
+TEST_CASE(makes_types_from_variables)
+{
+    static const char *const RUNS[] = {
+        "10 20 30 40 30 20\n"
+        "1 2 1 2\n"
+        "-3 7 0 1.5\n"
+        "-3 0 1 -0.5\n"
+        "101\n",
+    };
+    REQUIRE(runs_alike(MADE_TYPES, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;
 }
 
@@ -5611,7 +5931,11 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(runs_arenas_unchecked);
     RUN_TEST_CASE(fills_new_memory);
     RUN_TEST_CASE(keeps_own_names);
+    RUN_TEST_CASE(points_constants_at_variables);
+    RUN_TEST_CASE(points_constants_across_files);
+    RUN_TEST_CASE(starts_contexts);
     RUN_TEST_CASE(rereads_memory_seen_as_bytes);
+    RUN_TEST_CASE(makes_types_from_variables);
     RUN_TEST_CASE(keeps_ends_of_arrays);
     RUN_TEST_CASE(moved_checks_keep_lines);
     RUN_TEST_CASE(builds_top_level_code);

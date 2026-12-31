@@ -101,6 +101,7 @@ extern const char KEPT_CONTEXT[];
 extern const char CONSTANT_ADDRESSES[];
 extern const char OWN_ALLOCATORS[];
 extern const char ARENAS[];
+extern const char VARIABLE_ADDRESSES[];
 extern const u32 NBACKEND_PROGRAMS;
 
 #endif

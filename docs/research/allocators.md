@@ -1,6 +1,6 @@
 # Allocators and the context
 
-Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, section 9 the addresses in constants that allocators need, section 10 the allocators, and section 11 the arenas.
+Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, section 9 the addresses in constants that allocators need, section 10 the allocators, section 11 the arenas, and section 12 variables in constants and what the context starts with.
 
 **Decided 2026-12-29 (owner): A, A and C.** "Agreed on all counts, except, I'd want 2c to be C. The user should have full control over what is in the context." So an array keeps a pointer to its allocator, an assignment to `context.allocator` lasts to the end of its block, and a program adds fields of its own to the context. The text below is the sheet as the owner read it, with Claude's recommendation of A for the third question.
 
@@ -179,7 +179,7 @@ Then the refactor: the compiler's own arena and its scratch arrays.
 ## 7. Not verified
 
 - Jai's behaviour comes from a community book.
-- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Of section 5, points 1, 2, 4, 6 and 8 are built (sections 8 and 10), and of point 3 the C heap.
+- The times come from arrays written in chibi for this note, with today's `[..]T` beside them. Everything in section 5 is built (sections 8 to 11) except `context.temp`, the compiler's own arena and its scratch arrays.
 - Cycles of the compiler with 32-byte arrays. Only its instructions were counted.
 
 ## 8. The context as built
@@ -223,7 +223,7 @@ label("Footer")
 
 `Inventory` and `Body` are drawn inside the panel's rectangle, and the log indents both by two. `Footer` gets the whole screen and no indent, though `panel` put nothing back.
 
-**Fields.** A `context { … }` block stands at the top level of any file, and a program has as many as it likes; their fields add up. They are written like the fields of a struct, with starting values, unnamed structs, `$if`, `$for` and inserted fields. A field without a starting value starts as zero. The type of the whole is `Context`. A program's own `context` or `Context`, also a parameter or a local, comes first, as with `max`.
+**Fields.** A `context { … }` block stands at the top level of any file, and a program has as many as it likes; their fields add up. They are written like the fields of a struct, with starting values, unnamed structs, `$if`, `$for` and inserted fields. A field without a starting value starts as zero. A program can give a field that another block declares its own starting value, `allocator = &level.memory.allocator` (section 12). The type of the whole is `Context`. A program's own `context` or `Context`, also a parameter or a local, comes first, as with `max`.
 
 **Changes.** An assignment to the context, or to any part of it, holds from there to the end of its block, in this function and in what it calls. The caller never sees it.
 
@@ -241,7 +241,7 @@ label("Footer")
 | Top-level code | the starting values |
 | `export fn`, and a function that C calls back | the starting values |
 | A new thread | the starting values; `context = job.context` takes over a copy that the job carries |
-| Compile-time code | the starting values, and its own changes |
+| Compile-time code | the starting values, except that `allocator` is the C heap (section 12), and its own changes |
 | The value of a constant or a global | the starting values |
 
 **Errors.**
@@ -331,7 +331,6 @@ My first version looked at the numbers in memory instead and took each one that 
 
 **What stays open.**
 
-- The address of a global can't be a constant yet: "`speed` gets its value when the program runs, so compile-time code can't use it". It comes with this step, since a program will want to choose what the context starts with.
 - Two constants can't point at each other: "`IDLE` depends on itself through `WALK`". One compile-time function can build both and return them in one struct.
 - In an imported file, `xs: []int = .[ 1, 2, 3 ]` points at constant data, so `xs[0] = 5` stops the program. In the file you run, the same line makes elements that can be changed.
 - When a function's local has ended, its address kept as a number isn't recognized.
@@ -555,3 +554,94 @@ This prints `510`, `5 blocks with 126976 bytes` and `0 blocks are left`. The foe
 - Marks and results don't mix (section 6): `restore` also frees what a caller's list took from the arena since the mark.
 - An arena keeps its largest block until `free()`.
 - `CountingAllocator` says how much isn't freed, and not where it was taken. Odin's and C3's tracking allocators keep a table with the line of each allocation. That needs the caller's line, as the message about memory that ran out does (section 10).
+
+## 12. Variables in constants, and what the context starts with
+
+Built 2026-12-30. A constant can hold the address of a variable, and a program can say what the context starts with. The rules are Claude's choice, for the owner to change.
+
+```chibi
+extern "printf" fn say(format: cstring, ..) -> i32
+
+struct Slider { label: cstring, target: *f32, step: f32 = 0.5 }
+struct Sound { volume: f32 = 0.8, muted: bool }
+struct Foe { hp: int = 10, speed: *f32 = &foe_speed }
+struct Level { memory: Arena, foes: [..]Foe }
+
+const SLIDERS := Slider.[
+    .{ .label = "foe speed", .target = &foe_speed },
+    .{ "volume", &sound.volume, 0.1 },
+]
+
+context { allocator = &level.memory.allocator }
+
+fn drag(i: int, steps: f32) {
+    slider := SLIDERS[i]
+    slider.target.* += slider.step * steps
+}
+
+fn leave_level(l: *Level) {
+    l.memory.free()
+    l.* = .{}
+}
+
+foe_speed: f32 = 4.0
+sound: Sound
+level: Level
+
+level.foes.push(.{})
+level.foes.push(.{ .hp = 30, .speed = &sound.volume })
+drag(0, 3.0)
+drag(1, -2.0)
+for slider in SLIDERS {
+    _ = say("%s is %.1f\n", slider.label, f64(slider.target.*))
+}
+_ = say("the first foe runs at %.1f\n", f64(level.foes[0].speed.*))
+leave_level(&level)
+```
+
+This prints `foe speed is 5.5`, `volume is 0.6` and `the first foe runs at 5.5`. `SLIDERS` lies in read-only memory and leads to two variables, and no code fills it when the program starts. The foes lie in the level's arena, though nothing assigned `context.allocator`.
+
+**What a constant can point at.** A variable, a field or an element of one, or a slice of an array in one, as `foes[1..3]`. The variable may stand further down or in another file. The default of a field or a parameter can hold such an address too, as `speed` in `Foe` does, and so can the starting value of a global and what a compile-time function returns. With `best: ?int` the address is a `*?int`, and `const P: *int = &best` is an error, because `best` may be `nil`. Until this step chibi said that the variable "gets its value when the program runs, so compile-time code can't use it".
+
+**The context's starting values.** In a `context` block, `name: T = value` declares a field, and `name = value` gives another starting value to a field that some block declares, chibi's own `allocator` included. So a library can declare a field and the program chooses its value. Top-level code, `export fn`s and functions that C calls back all start with these values. It isn't a change of the context, so a program that does no more than this doesn't pay for passing it.
+
+**Compile-time code** takes and compares addresses of variables and stores them in what it returns. What a variable of the file you run holds is known only at run time, so reading or writing it is an error. A variable of an imported file has a starting value, and compile-time code can read that. What it writes there is gone when the constant is computed, so the next constant starts afresh. Lists that compile-time code fills always come from the C heap, whatever the context of the program starts with, because `level` has no arena yet.
+
+**The order of the top-level code.** A variable without a value, as `level: Level`, gets the defaults of its type before the first statement runs. So a function that is called above the declaration can use it, and what the function did to it stays. Before, `level: Level` was a statement like any other: it undid what such a function had done, and an arena that was used above it crashed. A variable with a value still gets it when its statement runs, and holds zeros until then.
+
+**Alignment.** A cast to a type with a larger alignment is checked, and at compile time the check now asks what is certain. `bitcast(*u64, &pair[0])` with `pair: [2]u32` is always an error, because `pair` is only sure to start at a multiple of 4. It used to depend on where the compiler had put `pair`. An array of 16 bytes or more at the top level always starts at a multiple of 16, so `bitcast(*u64, &room[8])` with `room: [64]u8` is always right. C does the same: "a local or global array variable of length at least 16 bytes … always has alignment of at least 16 bytes", which "allows the use of SSE instructions when operating on the array" ([System V ABI for x86-64](https://gitlab.com/x86-psABIs/x86-64-ABI), section 3.1.2, read 2026-12-30).
+
+**Errors.**
+
+- `const N := doubled()`, where the function reads `gold`: "`gold` gets its value when the program runs, so compile-time code can't use it, needed for `N` at main.chibi:3:7".
+- The cast above: "this address is only sure to be a multiple of 4, and `*u64` needs more".
+- `context { dept = 3 }`: "no `context` block has a field `dept`; to add one, give it a type, as in `dept: T = ...`".
+- Two starting values for a field: "the context's field `depth` already gets a starting value at main.chibi:2:11".
+- A computed `string` that lies in a variable: "a constant `string` can't point into the variable `name`, because its text is fixed; use a `[]u8`".
+- `const P := &later` with `later := $made(3)`: "compile-time code at main.chibi:1:13 needs the type of `later` before its value is computed; write the type, as in `later: T = ...`".
+- An allocator that is used before its statement has run stops the program: "an allocator was used before it was set up". `--release-fast` leaves out this check and crashes.
+
+**What it costs.** Addresses of variables, starting values and the new rule for casts in loops made the compiler 0.29% slower in instructions. To win that back, the interpreter that runs compile-time code changed in two ways: it counts its steps once for each stretch of code without a jump, in place of once for each operation, and calls, returns and arithmetic left its main loop. Compiling the compiler now takes 1.1% fewer instructions than before the step (449.8 → 444.7 million), and the 200 files of the benchmark the same (2,450.8 and 2,451.7 a line). Compile-time code, in millions of cycles:
+
+| | Before | Now |
+|---|---|---|
+| a sum over 4 million numbers | 514 | 466 |
+| a table of 4,096 structs | 197 | 166 |
+| a hash of a text | 418 | 329 |
+| a loop over `[4]f32`s | 1,161 | 849 |
+| an insertion sort of 1,000 numbers | 85 | 74 |
+| `fib(27)`, which does little but call itself | 110 | 120 |
+
+Arenas and lists take the times of section 11. The check for an allocator that isn't set up can't be measured, and neither can the alignment of arrays.
+
+**What stays open.**
+
+- A type whose default points at a variable of that type is an error, as `struct Node { parent: *Node = &root }` with `root: Node`: "`Node` depends on itself through `root`". So are two globals of an imported file that point at each other. A statement such as `root.parent = &root` does it.
+- The address of a C global can't be a constant.
+- `context { allocator = &level.memory.allocator }` holds for functions that a C library calls on a thread of its own too, and an arena is for one thread.
+- A function value in a variable with a value is `nil` until the variable's statement runs, and calling it earlier crashes without a message.
+- `xs.len` and `sizeof(xs)` aren't constants for a variable `xs`.
+- Whether a constant's own address fits a larger alignment, as in `bitcast(*u64, &PAIR[0])` with a constant `PAIR`, still depends on where chibi puts it. An unrelated constant can turn it into an error.
+- Compile-time code that touches a variable reserves 12 GB of addresses in place of 4 GB. No memory lies behind them, but a limit such as `ulimit -v` counts them.
+
+**Prior art.** C calls this an [address constant](https://en.cppreference.com/w/c/language/constant_expression.html), "plus or minus an integer constant expression", and allows it wherever an object with static storage gets its value. In Rust a `static` may [refer to and read other statics](https://doc.rust-lang.org/reference/items/static-items.html), and "when reading from mutable statics, they read the initial value of that static", as compile-time code does here for an imported file; [writing one is not allowed](https://doc.rust-lang.org/reference/const_eval.html). In [Odin](https://odin-lang.org/docs/overview/) the context has "default values for its parameters which is decided in the package runtime", and `context.allocator` starts as the C heap; a program changes it in `main`, and each function that C calls sets up a context by itself.

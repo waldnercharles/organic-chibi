@@ -1082,7 +1082,7 @@ fn code_callee(c: *Checker, first: u32, end: u32) -> u32 {
     outer := begin_dollar(c, decl)
     fence_stack(c, end - first, 0)
     quote_call(c, decl, callee, first, end)
-    v := evaluate_value(c, decl, token, pop(c), ndiags, true)
+    v := evaluate_value(c, token, pop(c), ndiags, true)
     unfence_stack(c)
     abandon_body(c, &outer)
     return v

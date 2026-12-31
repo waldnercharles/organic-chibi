@@ -26,6 +26,7 @@ Research date: 2026-11-09. Primary sources only, except where a row says "third 
 9. [Questions for the owner](#9-questions-for-the-owner)
 10. [Not verified](#10-not-verified)
 11. [Code and docs to read first](#11-code-and-docs-to-read-first)
+12. [When two calls make one type, as built](#12-when-two-calls-make-one-type-as-built)
 
 ## Pinned sources
 
@@ -1793,3 +1794,57 @@ Ordered by what they block. The first four decide how the checker and IR are bui
 14. **[Go `reader.go` L891-L969 and L1505-L1538](https://github.com/golang/go/blob/go1.26.0/src/cmd/compile/internal/noder/reader.go#L891-L969) and [`deadcode.go` L141-L143](https://github.com/golang/go/blob/go1.26.0/src/cmd/link/internal/ld/deadcode.go#L141-L143).** Shapes, dictionary layout, and how one reflection call disables dead-method removal.
 15. **[Pestov, *Compiling Swift Generics*, introduction](https://github.com/swiftlang/swift/blob/swift-6.4.2-RELEASE/docs/Generics/chapters/introduction.tex#L7-L288).** Why a language would pay for dictionaries: separate compilation and library evolution. It is the clearest statement of the other side of the trade-off.
 16. **[gingerBill, "CTTI is Exponential, RTTI is Linear"](https://www.gingerbill.org/article/2026/09/02/ctti-is-exponential-rtti-is-linear/) and [Lernö, "The downsides of compile time evaluation"](https://c3.handmade.network/blog/p/8590-the_downsides_of_compile_time_evaluation).** The two strongest arguments for keeping comptime small, from authors of C-speed languages. Read them last, against the evidence above.
+
+---
+
+## 12. When two calls make one type, as built
+
+A function that returns `struct { … }`, `union { … }` or `enum { … }` makes a type (owner, 2026-12-08). The type can use the function's arguments and locals. Which arguments it can take, and which calls give the same type, was completed on 2026-12-30. The rules are Claude's choice, for the owner to change.
+
+```chibi
+extern "printf" fn say(format: cstring, ..) -> i32
+
+struct Item { label: string, keys: []int, hint: ?string }
+
+fn Menu(items: []Item) -> type {
+    return struct {
+        $for item in items {
+            $(item.label): int = item.keys[0]
+        }
+        count: int = items.len
+    }
+}
+
+const Pause := Menu(Item.[
+    .{ "resume", .[ 27, 13 ], nil },
+    .{ "quit", .[ 81 ], "leaves the game" },
+])
+const Again := Menu(Item.[ .{ "resume", .[ 27, 13 ], nil }, .{ "quit", .[ 81 ], "leaves the game" } ])
+const Other := Menu(Item.[ .{ "resume", .[ 27, 13 ], nil }, .{ "quit", .[ 81 ], "" } ])
+
+$assert(Again == Pause and Other != Pause)
+
+pause: Pause
+_ = say("%lld %lld %lld\n", pause.resume, pause.quit, pause.count)
+```
+
+This prints `27 81 2`. `Pause` and `Again` are one type, because their arguments hold the same values. `Other` has a different hint, so it is another type.
+
+| An argument that the type uses | Two calls make one type if |
+|---|---|
+| a number, a `bool`, an enum, a type or a function | it is the same; `nil` differs from 0 |
+| a `string`, a `cstring` or a slice | the text or the elements are the same; empty ones always are |
+| a slice or a text that lies in a variable | it starts at the same place and has the same length |
+| a pointer to a variable or a constant | it is the same address |
+| a pointer to memory that compile-time code made | never; each call makes a type of its own |
+| a struct, an array or an optional | all of this holds for what it contains |
+
+An argument that the type doesn't use makes no difference. A type that uses none is one type for all calls and keeps the name of the first.
+
+**What the type keeps.** It gets a copy of everything its values lead to in the memory of compile-time code: slices of slices, lists of nodes that point at each other, and locals of functions that still run. Constants and variables aren't copied. A slice stays a slice inside the type. Memory of a function that has returned is an error, as in any constant ([allocators.md](allocators.md) section 9).
+
+**Names.** A type that a function returns directly prints as the call that made it: `Wrap(5, nil, "ann", …)`. Numbers, texts, enums, types and `nil` are written out, and `…` stands for the rest.
+
+**Faults of the compiler before,** all fixed: an `i32` below zero became a large number inside the type, so `Small(-3)` was wrong; `nil` and `?int` 0 gave one type; a `u128` lost its upper half, and an infinite `f32` became 0; two pointers to compile-time memory gave one type, whatever they led to; two calls with the same `cstring` gave two types; an error in an argument named the wrong line if the function stood in another file; and a slice of a variable crashed the compiler.
+
+**What stays open.** An error inside such a type doesn't name the call that made it. Each value is copied on its own, so two pointers to one object become pointers to two copies.

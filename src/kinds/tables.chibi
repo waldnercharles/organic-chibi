@@ -225,6 +225,14 @@ fn list_start_table() -> [NodeKind]NodeKind {
     return starts
 }
 
+fn list_opener_table() -> [NodeKind]bool {
+    opens: [NodeKind]bool
+    for start in list_start_table() {
+        opens[start] = start != .none
+    }
+    return opens
+}
+
 fn node_flag_table(flag: NodeFlag) -> [NodeKind]bool {
     flags: [NodeKind]bool
     for row, i in NODE_ROWS {
@@ -436,6 +444,7 @@ const binary_ops := binary_op_table()
 const assign_nodes := assign_node_table()
 const node_arity := node_arity_table()
 const list_starts := list_start_table()
+const opens_list := list_opener_table()
 const is_marker := node_flag_table(.marker)
 const shows_name := node_flag_table(.shows_name)
 const node_labels := node_label_table()

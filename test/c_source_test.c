@@ -783,6 +783,10 @@ TEST_CASE(drops_checks_in_release_fast)
                          "}\n"
                          "export fn at(p: [*]int, n: int, i: int) -> int {\n"
                          "    return p[0..n][i]\n"
+                         "}\n"
+                         "export fn take(a: *Allocator, xs: *[..]int) -> *int {\n"
+                         "    xs.push(1)\n"
+                         "    return a.new(int)\n"
                          "}\n";
     REQUIRE(traps(source, false) > 10);
     REQUIRE(traps(source, true) == 0);
@@ -1049,7 +1053,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 1122,
+    GRID_FUNCTIONS = 1133,
 };
 
 typedef struct

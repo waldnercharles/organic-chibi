@@ -114,6 +114,7 @@ const OPERAND_OUTER := TypeId(0xFFFFFE16)
 const OPERAND_LENT := TypeId(0xFFFFFE17)
 const OPERAND_START := TypeId(0xFFFFFE18)
 const OPERAND_ANCHORED := TypeId(0xFFFFFE19)
+const OPERAND_HELD := TypeId(0xFFFFFE1A)
 const OPERAND_MARKER := 0xFFFFFF00
 const OPERAND_FENCE := TypeId(OPERAND_MARKER)
 const TARGET_FAILED := 0xFFFFFFFF
@@ -129,6 +130,7 @@ const PLACE_DEPTH := 1000
 const NODE_ELSEWHERE := 0xFFFFFFFE
 const HOLE_INVALID := 0xFFFFFFFFFFFFFFFF
 const NO_DATA := 0xFFFFFFFFFFFFFFFF
+const MOST_ROOT_WORDS := 1000
 
 const DATA_LIMIT := 268435456
 const GLOBALS_LIMIT := 0x80000000
@@ -282,6 +284,7 @@ struct Capture {
     node: u32,
     type: TypeId,
     lent: bool,
+    anchored: bool,
 }
 
 enum Receives: u8 {
@@ -477,6 +480,7 @@ struct EntryItem {
     site: u32,
     gen: u32,
     next: u32,
+    decl: u32,
 }
 
 enum CodeKind: u8 {
@@ -951,6 +955,14 @@ struct Checker {
     casts: [..]Cast,
     arena: u32,
     arena_methods: [NARENA_METHODS]NameId,
+    eval_shown: [..]EvalPlace,
+    eval_hidden: [..]EvalPlace,
+    eval_place_index: HashIndex,
+    eval_made: int,
+    eval_runs: u32,
+    names_globals: bool,
+    context_starts: [..]ContextStart,
+    start_consts: [..]LocalConst,
 }
 
 struct LineBlock {
@@ -1149,6 +1161,13 @@ fn refuses_operand(kind: DiagnosticKind) -> bool {
 @cold fn report_name(c: *Checker, file: u32, token: u32, kind: DiagnosticKind, name: NameId, arg2: u32) {
     report(c, file, token, kind, 0, arg2)
     c.diags[c.diags.len - 1].name = name
+}
+
+@cold fn name_generated(c: *Checker, decl: u32) {
+    d := &c.diags[c.diags.len - 1]
+    if d.name != .none {
+        d.name = c.decls[decl].name
+    }
 }
 
 fn value_elem(c: *Checker, elem_in: TypeId) -> bool {
@@ -1380,6 +1399,11 @@ fn starts_with_name(c: *Checker, decl: u32) -> bool {
     return d.kind < DECL_CHOICE and f.tokens.kinds[f.nodes.tokens[d.root]] == .ident
 }
 
+fn takes_value_type(c: *Checker, decl: u32) -> bool {
+    d := c.decls[decl]
+    return d.flags.entry and c.files[d.file].nodes.kinds[d.root] == .var_init
+}
+
 fn report_cycle(c: *Checker, decl: u32) {
     d := &c.decls
     k := claim_index(c, decl)
@@ -1392,6 +1416,11 @@ fn report_cycle(c: *Checker, decl: u32) {
     first := k
     for i in k + 1..c.nclaims {
         if starts_with_name(c, c.claims[i]) and (!starts_with_name(c, c.claims[first]) or earlier(c, c.claims[i], c.claims[first])) {
+            first = i
+        }
+    }
+    for i in k..c.nclaims {
+        if takes_value_type(c, c.claims[i]) {
             first = i
         }
     }
@@ -1410,9 +1439,12 @@ fn report_cycle(c: *Checker, decl: u32) {
     kind := if direct then DiagnosticKind.cycle else DiagnosticKind.cycle_through
     if inferred {
         kind = if direct then .cycle_result else .cycle_result_through
+    } else if takes_value_type(c, at) {
+        kind = if direct then .cycle_value else .cycle_value_through
     }
     token := c.files[d[at].file].nodes.tokens[d[at].root]
     report_blocked(c, d[at].file, token, kind, if direct then 0 else u32(d[next].name), 0, k)
+    name_generated(c, at)
 
     if !drops_errors(c) {
         for i in k..c.nclaims {
@@ -2173,16 +2205,25 @@ fn holds_address(c: *Checker, type: TypeId) -> bool {
     return is_pointer(c, present_type(c, type))
 }
 
-fn names_data(c: *Checker, o: Operand) -> bool {
+fn names_address(c: *Checker, o: Operand) -> bool {
     return holds_address(c, o.type) and exact_sign(&c.exacts, value_of(o)) != 0
+}
+
+fn address_word(c: *Checker, o: Operand) -> u64 {
+    word := exact_bits(&c.exacts, value_of(o))
+    return if is_global_word(word) then word else word & 0xFFFFFFFF
+}
+
+fn names_data(c: *Checker, o: Operand) -> bool {
+    return names_address(c, o) and !is_global_word(address_word(c, o))
 }
 
 fn known_constant(c: *Checker, type: TypeId, value: u32) -> Operand {
     return Operand.{ .type = type, .ref = if c.types[type].kind == TYPE_OPTIONAL then REF_NONNIL | value else value }
 }
 
-fn data_address(c: *Checker, type: TypeId, at: u64) -> Operand {
-    return known_constant(c, type, exact_int(&c.exacts, int(DATA_ADDRESS | at)))
+fn address_constant(c: *Checker, type: TypeId, word: u64) -> Operand {
+    return known_constant(c, type, exact_int(&c.exacts, int(if is_global_word(word) then word else DATA_ADDRESS | word)))
 }
 
 fn named_data(c: *Checker, o: Operand) -> u32 {
@@ -2264,13 +2305,134 @@ fn fn_op(c: *Checker, o: Operand) -> IrOp {
     return if is_c_fn(c, fn_part(c, o.type)) then word | SLOT_C else word
 }
 
+struct GlobalPart {
+    type: TypeId,
+    at: u64,
+    member: u32,
+}
+
+fn part_at(c: *Checker, type: TypeId, at: u64) -> GlobalPart {
+    none := GlobalPart.{ .type = .none, .at = 0, .member = NO_SLOT }
+    if is_array(c, type) {
+        elem := TypeId(c.types[type].arg0)
+        size := check_type_size(c, elem)
+        inside := size != 0 and at / size < c.types[type].arg1
+        return if inside then GlobalPart.{ .type = elem, .at = at / size * size, .member = NO_SLOT } else none
+    }
+
+    start: u64 = 0
+    holder := type
+    while is_struct(c, holder) {
+        d := &c.decls[c.types[holder].arg0]
+        if d.kind == DECL_UNION or d.flags.soa {
+            return none
+        }
+
+        lo: u32 = 0
+        hi := d.member_count
+        while lo < hi {
+            mid := lo + (hi - lo) / 2
+            if start + check_field_offset(c, d.value + 2 + 2 * mid) <= at {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        if lo == 0 {
+            return none
+        }
+
+        member := d.members + lo - 1
+        m := c.members[member]
+        start += check_field_offset(c, d.value + 2 * lo)
+        if at - start >= check_type_size(c, m.type) {
+            return none
+        }
+        if m.name != .none or d.flags.tuple or d.flags.optional {
+            if holder != type {
+                member = find_member(c, c.types[type].arg0, m.name)
+            }
+            return if member != NO_SLOT then GlobalPart.{ .type = m.type, .at = start, .member = member } else none
+        }
+        holder = m.type
+    }
+    return none
+}
+
+@noinline fn global_ir(c: *Checker, file: u32, token: u32, to: TypeId, word: u64) -> u32 {
+    decl := global_decl(word)
+    elem := TypeId(c.types[to].arg0)
+    many := c.types[to].kind == TYPE_MANY
+    size := if many and has_layout(c, elem) then check_type_size(c, elem) else 0
+
+    type := c.decls[decl].type
+    rest := global_offset(word)
+    exact := false
+    starts := false
+    depth := 0
+    steps := 0
+    while type != .none {
+        exact = if many then size != 0 and is_array(c, type) and TypeId(c.types[type].arg0) == elem and rest % size == 0 else rest == 0 and type == elem
+        if exact or !starts {
+            steps = depth
+        }
+        if exact {
+            break
+        }
+        starts = starts or rest == 0
+        part := part_at(c, type, rest)
+        type = part.type
+        rest -= part.at
+        depth += 1
+    }
+
+    type = c.decls[decl].type
+    rest = global_offset(word)
+    at := check_emit(c, .global, pointer_type(c, type), c.decls[decl].value, decl)
+    for _ in 0..steps {
+        part := part_at(c, type, rest)
+        if part.member == NO_SLOT {
+            at = check_emit(c, .index, pointer_type(c, part.type), at, ir_const(c, .i64, part.at / check_type_size(c, part.type)))
+        } else {
+            at = check_emit(c, .field, pointer_type(c, part.type), at, field_layout(c, c.types[type].arg0, part.member))
+        }
+        type = part.type
+        rest -= part.at
+    }
+    if exact {
+        return if many then check_emit(c, .index, to, at, ir_const(c, .i64, rest / size)) else at
+    }
+
+    bytes := intern_type(c, TYPE_MANY, u32(TypeId.u8), 0)
+    if rest != 0 {
+        at = check_emit(c, .bitcast, bytes, at)
+        at = check_emit(c, .index, bytes, at, ir_const(c, .i64, rest))
+    }
+    cast := check_emit(c, .bitcast, to, at)
+    cast_file := file
+    cast_token := token
+    if token == 0 {
+        d := c.decls[c.body.decl]
+        cast_file = d.file
+        cast_token = max(c.files[d.file].nodes.tokens[d.root], 1)
+    }
+    note_cast(c, cast_file, cast_token, at, pointer_type(c, type), to)
+    return cast
+}
+
+fn address_ir(c: *Checker, file: u32, token: u32, o: Operand) -> u32 {
+    word := address_word(c, o)
+    type := present_type(c, o.type)
+    return if is_global_word(word) then global_ir(c, file, token, type, word) else check_emit(c, .data, type, u32(word))
+}
+
 @noinline fn constant_ir(c: *Checker, o: Operand) -> u32 {
     if u32(o.type) >= u32(TypeId.cstring) and c.types[o.type].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL, TYPE_FN} {
         if names_fn(c, o) {
             return emit_fn(c, o)
         }
-        if names_data(c, o) {
-            return check_emit(c, .data, present_type(c, o.type), named_data(c, o))
+        if names_address(c, o) {
+            return address_ir(c, 0, 0, o)
         }
     }
     if check_is_int128(o.type) {
@@ -2349,16 +2511,47 @@ fn binding_kind(c: *Checker, slot: u32) -> NodeKind {
     }
 }
 
+@cold fn leads_to_global(c: *Checker, at: u32, loads: u32) -> bool {
+    ir := &c.ir
+    reached: [..]u32
+    defer reached.free()
+    reached.push(at)
+    k := 0
+    words := 0
+    for _ in 0..loads {
+        end := reached.len
+        while k < end {
+            object := object_of(ir, reached[k])
+            first := lower_bound(ir.data_relocs, u64(ir.objects[object]))
+            last := lower_bound(ir.data_relocs, u64(object_end(ir, object)))
+            for slot in ir.data_relocs[first..last] {
+                word := mem.unaligned_load(u64, ir.data.ptr + slot)
+                words += 1
+                if is_global_word(word) or words == MOST_ROOT_WORDS {
+                    return true
+                }
+                if slot_fn(word) == 0 {
+                    reached.push(u32(word))
+                }
+            }
+            k += 1
+        }
+    }
+    return false
+}
+
 @cold fn loaded_root(c: *Checker, v_in: u32) -> u32 {
     code := c.body.code
     v := v_in
+    loads: u32 = 0
     while code.ops[v].kind in .{.index, .field, .index_len, .load_at, .bitcast} {
         if code.ops[v].a & IR_CONST != 0 {
             return v_in
         }
+        loads += u32(code.ops[v].kind == .load_at)
         v = c.body.first + code.ops[v].a
     }
-    return if code.ops[v].kind == .data then v else v_in
+    return if code.ops[v].kind == .data and !(c.names_globals and leads_to_global(c, code.ops[v].a, loads)) then v else v_in
 }
 
 fn root_value(c: *Checker, o: Operand) -> u32 {
@@ -2670,7 +2863,8 @@ fn local_named(c: *Checker, name: u32) -> u32 {
 fn each_own_range(c: *Checker, $visit: fn(c: *Checker, r: NodeRange) -> void) {
     if c.body.decl != c.entry {
         d := &c.decls[c.body.decl]
-        visit(c, NodeRange.{ .file = d.file, .begin = d.body + 1, .end = d.root, .placing = c.body.placing })
+        first := if d.kind == DECL_FN then d.body + 1 else d.first
+        visit(c, NodeRange.{ .file = d.file, .begin = first, .end = d.root, .placing = c.body.placing })
         return
     }
 
@@ -4011,7 +4205,7 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
         return poison
     }
     if !in_body(c) {
-        return if to == .string then o else data_address(c, to, u64(c.strings[value_of(o)].offset))
+        return if to == .string then o else address_constant(c, to, u64(c.strings[value_of(o)].offset))
     }
     if to == .string {
         bytes := intern_type(c, TYPE_MANY, u32(TypeId.u8), 0)
@@ -4148,7 +4342,7 @@ fn void_pointer(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> O
     if t[inner].kind == TYPE_FN and fn_part(c, from) != .none {
         return convert_fn(c, file, token, o, to)
     }
-    known := if !is_constant(o) or holds_address(c, from) and names_data(c, o) then o.ref | REF_NONNIL else o.ref
+    known := if !is_constant(o) or names_address(c, o) then o.ref | REF_NONNIL else o.ref
     if from == inner or from == .cstring and is_byte_many(c, inner) {
         return Operand.{ .type = to, .ref = known }
     }
@@ -5477,6 +5671,10 @@ fn bit_width(c: *Checker, type: TypeId) -> u64 {
     return if is_odd_int(c, t) then u64(c.types[t].arg0) else check_type_size(c, t) * 8
 }
 
+fn global_align(c: *Checker, type: TypeId) -> u32 {
+    return if is_array(c, type) and check_type_size(c, type) >= 16 then 16 else check_type_align(c, type)
+}
+
 @noinline fn bitcast_(c: *Checker, file: u32, token: u32, type_token: u32, to_in: TypeId, value_token: u32, o_in: Operand) -> Operand {
     to := to_in
     o := o_in
@@ -5533,16 +5731,18 @@ fn bit_width(c: *Checker, type: TypeId) -> u64 {
         }
         return known_constant(c, to, value_of(o))
     }
-    if is_constant(o) and names_data(c, o) {
+    if is_constant(o) and names_address(c, o) {
         if !holds_address(c, to) {
             report(c, file, value_token, if is_int(c, to) or check_is_float(c, to) then DiagnosticKind.eval_number else DiagnosticKind.not_constant)
             return poison
         }
-        if named_data(c, o) & (need - 1) != 0 {
-            report(c, file, value_token, .misaligned, exact_int(&c.exacts, int(named_data(c, o))), u32(to))
+        word := address_word(c, o)
+        known := if is_global_word(word) then global_offset(word) | u64(global_align(c, c.decls[global_decl(word)].type)) else word
+        if known & u64(need - 1) != 0 {
+            report(c, file, value_token, .address_align, u32(known & (0 -% known)), u32(to))
             return poison
         }
-        return data_address(c, to, u64(named_data(c, o)))
+        return address_constant(c, to, word)
     }
     if is_constant(o) and !names_fn(c, o) {
         bits := check_constant_bits(c, o)
@@ -6228,8 +6428,11 @@ fn odd_inverse(odd: u64) -> u64 {
 }
 
 @cold fn constant_difference(c: *Checker, file: u32, token: u32, p: Operand, q: Operand, size: u64) -> Operand {
-    d := if names_data(c, p) and names_data(c, q) then int(named_data(c, p)) - int(named_data(c, q)) else 1
-    if !names_data(c, p) or !names_data(c, q) or d % int(size) != 0 {
+    known := names_address(c, p) and names_address(c, q)
+    from := if known then address_word(c, q) else 0
+    to := if known then address_word(c, p) else 0
+    d := int(to) - int(from)
+    if !known or from >> 31 != to >> 31 or d % int(size) != 0 {
         report(c, file, token, .not_constant)
         return poison
     }
@@ -6290,12 +6493,15 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
 
 @cold fn advance_constant(c: *Checker, file: u32, token: u32, p: Operand, offset: int) -> Operand {
     size := int(check_type_size(c, TypeId(c.types[p.type].arg0)))
-    at := if names_data(c, p) then int(named_data(c, p)) else 0
-    if !names_data(c, p) or size != 0 and (offset < -(at / size) or offset > (c.ir.data.len - at) / size) {
+    word := address_word(c, p)
+    global := is_global_word(word)
+    at := int(if global then global_offset(word) else word)
+    end := if global then int(check_type_size(c, c.decls[global_decl(word)].type)) else c.ir.data.len
+    if !names_address(c, p) or size != 0 and (offset < -(at / size) or offset > (end - at) / size) {
         report(c, file, token, .not_constant)
         return poison
     }
-    return data_address(c, p.type, u64(at + offset *% size))
+    return address_constant(c, p.type, word +% bitcast(u64, offset *% size))
 }
 
 @noinline fn advance(c: *Checker, file: u32, token: u32, kind: NodeKind, p_in: Operand, n: Operand) -> Operand {
@@ -6721,6 +6927,11 @@ fn bitwise_comparable(c: *Checker, type: TypeId) -> bool {
     return is_int(c, type) or type == .bool or kind in .{TYPE_ENUM, TYPE_POINTER, TYPE_MANY}
 }
 
+fn viewed_global(c: *Checker, o: Operand) -> u32 {
+    word := if o.type != .untyped_string then mem.unaligned_load(u64, c.ir.data.ptr + o.ref) else 0
+    return if is_global_word(word) then global_decl(word) else 0
+}
+
 fn constant_bytes(c: *Checker, o: Operand) -> []u8 {
     data := c.ir.data[0..]
     if o.type == .untyped_string {
@@ -6741,6 +6952,11 @@ fn constant_bytes(c: *Checker, o: Operand) -> []u8 {
     }
     if !bitwise_comparable(c, elem) {
         report(c, file, token, .bad_operator, u32(x))
+        return poison
+    }
+    variable := if viewed_global(c, a) != 0 then viewed_global(c, a) else viewed_global(c, b)
+    if variable != 0 {
+        report_name(c, file, token, .variable, c.decls[variable].name, 0)
         return poison
     }
     same := constant_bytes(c, a) == constant_bytes(c, b)
@@ -9792,7 +10008,7 @@ fn call_type_fn(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first_
     ndiags := u32(c.diags.len)
     outer := begin_dollar(c, c.body.decl)
     v := call_fn(c, file, node, token, inst, first_arg, nargs)
-    v = evaluate_value(c, c.body.decl, token, v, ndiags, false)
+    v = evaluate_value(c, token, v, ndiags, false)
     abandon_body(c, &outer)
     return v
 }
@@ -11480,7 +11696,11 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
         }
         return call_by_type(c, file, node, token, fn_, named_fn(c, f), first_arg, nargs, if is_c_fn(c, fn_) then IrKind.call_c else IrKind.call)
     }
-    return call_by_type(c, file, node, token, fn_, operand_ir(c, f), first_arg, nargs, .call_value)
+    v := operand_ir(c, f)
+    if is_own_file(c, file) {
+        v = check_emit(c, .check_nil, fn_, v, TRAP_UNSET)
+    }
+    return call_by_type(c, file, node, token, fn_, v, first_arg, nargs, .call_value)
 }
 
 fn int_argument(c: *Checker, file: u32, name: NameId, m: int) -> bool {
@@ -11979,6 +12199,11 @@ fn code_at(c: *Checker, placing: u32, node: u32) -> u32 {
 
 @cold fn inside_address(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
     type := TypeId(c.types[o.type].arg0)
+    if is_constant(o) {
+        report(c, file, token, .maybe_nil, u32(type))
+        return poison
+    }
+
     whole := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(o) }
     if !points_to_checked(c, o) {
         report(c, file, token, .maybe_nil, u32(type))
@@ -15211,7 +15436,7 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
         relocs := c.ir.data_relocs[0..]
         k := lower_bound(relocs, at)
         kept := k < relocs.len and u64(relocs[k]) == at
-        return if kept then data_address(c, type, mem.unaligned_load(u64, from)) else Operand.{ .type = type, .ref = EXACT_ZERO }
+        return if kept then address_constant(c, type, mem.unaligned_load(u64, from)) else Operand.{ .type = type, .ref = EXACT_ZERO }
     }
     if check_is_flag_optional(c, type) {
         inner := TypeId(c.types[type].arg0)
@@ -15261,6 +15486,10 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
 
     decl := c.types[o.type].arg0
     member := if is_struct(c, o.type) then find_member(c, decl, name) else NO_SLOT
+    if member == NO_SLOT and is_memory_optional(c, o.type) {
+        report(c, file, token, .maybe_nil, u32(o.type))
+        return poison
+    }
     if member == NO_SLOT {
         return refuse_member(c, file, token, u32(o.type))
     }
@@ -15307,6 +15536,10 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
     name := NameId(c.files[file].tokens.ids[token])
     if is_slice(c, o.type) {
         return if in_body(c) and name != .len then constant_place(c, o) else o
+    }
+    if !names_data(c, o) and names_address(c, o) and !in_body(c) {
+        report_name(c, file, token, .variable, c.decls[global_decl(address_word(c, o))].name, 0)
+        return poison
     }
     if !names_data(c, o) and is_never_nil(c, o.type) and !in_body(c) {
         report(c, file, token, .not_constant)
@@ -15390,6 +15623,8 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
         } else {
             return refuse_member(c, file, token, u32(t))
         }
+    } else if o.type == OPERAND_HELD {
+        return o
     } else if o.type == OPERAND_PACKAGE and NameId(o.ref) == .args {
         return os_args(c, file, token, place)
     } else if o.type == OPERAND_PACKAGE and NameId(o.ref) in .{.meta_field, .meta_kind} {
@@ -15834,31 +16069,114 @@ fn entry_address(c: *Checker, decl: u32) -> u32 {
     return check_emit(c, .global, pointer_type(c, c.decls[decl].type), c.decls[decl].value, decl)
 }
 
-@noinline fn define_entry_var(c: *Checker, file: u32, token: u32, decl: u32, t: TypeId) -> bool {
-    d := &c.decls
-    d[decl].phase = PHASE_CHECKED
-    if t == .none {
-        return false
+fn append_global(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
+    size := global_size(c, type)
+    align := global_align(c, type)
+    at := (c.ir.globals_size + align - 1) & ~(align - 1)
+    if u64(at) + 16 > GLOBALS_LIMIT or size > GLOBALS_LIMIT - u64(at) - 16 {
+        report(c, file, token, .globals_too_large)
+        return NO_SLOT
     }
+    c.ir.globals_size = at + u32(size)
+    return at
+}
+
+fn place_entry_var(c: *Checker, file: u32, token: u32, decl: u32, t: TypeId) -> bool {
+    d := &c.decls
     claim_contained(c, t, file, token)
     if !has_layout(c, t) or holds_128_bit(c, t, false) {
         refuse_type(c, file, token, t)
         return false
     }
 
-    size := global_size(c, t)
-    align := check_type_align(c, t)
-    at := (c.ir.globals_size + align - 1) & ~(align - 1)
-    if u64(at) + 16 > GLOBALS_LIMIT or size > GLOBALS_LIMIT - u64(at) - 16 {
-        report(c, file, token, .globals_too_large)
+    at := if d[c.entry].busy != 0 then append_global(c, file, token, t) else reserve_zeroed(c, file, token, t)
+    if at == NO_SLOT {
         return false
     }
-    c.ir.globals_size = at + u32(size)
-
     d[decl].type = t
     d[decl].value = at
     d[decl].flags.zeroed = true
     return true
+}
+
+@noinline fn define_entry_var(c: *Checker, file: u32, token: u32, decl: u32, t: TypeId) -> bool {
+    d := &c.decls
+    early := d[decl].type
+    d[decl].phase = PHASE_CHECKED
+    if early != .none and t != .none and t != early {
+        report(c, file, token, .checked_type, u32(t), u32(early))
+        d[decl].type = .none
+        return false
+    }
+    return t != .none and (early != .none or place_entry_var(c, file, token, decl, t))
+}
+
+fn written_type(c: *Checker, decl: u32, file: u32, first: u32, end: u32) -> TypeId {
+    walk(c, decl, first, end)
+    token := c.stack[c.stack.len - 1].token
+    return local_type(c, file, token, type_operand(c, file, token, pop(c)))
+}
+
+fn holds_dollar(kinds: [*]NodeKind, first: u32, end: u32) -> bool {
+    for i in first..end {
+        if kinds[i] == .comptime_start {
+            return true
+        }
+    }
+    return false
+}
+
+fn value_type(c: *Checker, decl: u32, file: u32, first: u32, end: u32) -> TypeId {
+    kinds := c.files[file].nodes.kinds
+    outer := begin_body(c, decl, .i32, kinds)
+    walk(c, decl, first, end)
+    token := c.stack[c.stack.len - 1].token
+    v := pop(c)
+    type := if is_place(v) then place_type(c, v) else check_value_type(c, file, token, v)
+    abandon_body(c, &outer)
+    return type
+}
+
+@cold fn find_entry_type(c: *Checker, file: u32, token: u32, decl: u32) {
+    if !claimable(c, decl, file, token) {
+        return
+    }
+    d := &c.decls
+    home := d[decl].file
+    first := d[decl].first
+    root := d[decl].root
+    kinds := c.files[home].nodes.kinds
+    at := c.files[home].nodes.tokens[root]
+    if kinds[root] == .var_init and holds_dollar(kinds, first, root) {
+        d[decl].phase = PHASE_RESOLVED
+        report_from(c, home, at, .entry_type, 0, 0, SetInput.{ .file = file, .token = token })
+        name_generated(c, decl)
+        return
+    }
+
+    holes := c.hole_names.len
+    fence_stack(c, 0, 0)
+    frame := open_frame(c, decl)
+    c.stack.reserve(int(root - first + 1))
+    if d[decl].copy != 0 {
+        restore_hole(c, decl)
+        bind_copy(c, d[decl].copy)
+    }
+    type := switch kinds[root] {
+        .var_type => written_type(c, decl, home, first, root)
+        .var_type_init => written_type(c, decl, home, first, subtree_first(kinds, root - 1) - 1)
+        _ => value_type(c, decl, home, first, root)
+    }
+    close_frame(c, decl, &frame)
+    unfence_stack(c)
+    restore_holes(c, holes)
+
+    d[decl].phase = PHASE_RESOLVED
+    if type == .none {
+        note_poison(c, home, at)
+    } else {
+        _ = place_entry_var(c, home, at, decl, type)
+    }
 }
 
 @noinline fn init_entry_var(c: *Checker, file: u32, node: u32, token: u32, decl: u32, t: TypeId, v: Operand, v_token: u32) {
@@ -15867,28 +16185,12 @@ fn entry_address(c: *Checker, decl: u32) -> u32 {
     }
 }
 
-@noinline fn zero_entry_var(c: *Checker, file: u32, node: u32, token: u32, decl: u32, type_token: u32) {
+@noinline fn zero_entry_var(c: *Checker, file: u32, token: u32, decl: u32, type_token: u32) {
     t := local_type(c, file, type_token, type_operand(c, file, type_token, pop(c)))
     if t != .none and !can_zero(c, file, token, t) {
         t = .none
     }
-
-    if !define_entry_var(c, file, token, decl, t) {
-        return
-    }
-    if !is_aggregate(c, t) {
-        assign_to(c, file, node, token, .assign, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | entry_address(c, decl) }, token, zero_value(c, t), token)
-        return
-    }
-
-    if keeps_undefined(c, t) {
-        zero_defined(c, node, hold_address(c, node, t, entry_address(c, decl)), true, t)
-    } else {
-        emit(c, .zero, t, entry_address(c, decl))
-    }
-    if has_defaults(c, t) {
-        fill_defaults(c, node, hold_address(c, node, t, entry_address(c, decl)), true, t)
-    }
+    _ = define_entry_var(c, file, token, decl, t)
 }
 
 @noinline fn declare_zeroed(c: *Checker, file: u32, node: u32, token: u32, type_token: u32) {
@@ -16239,8 +16541,10 @@ fn put_data(c: *Checker, global: bool, at: u32, type: TypeId, v: Operand) {
         return
     }
     if !is_compound(c, type) {
-        if names_data(c, v) {
-            mem.unaligned_store(to, u64(named_data(c, v)))
+        if names_address(c, v) {
+            word := address_word(c, v)
+            c.names_globals = c.names_globals or is_global_word(word)
+            mem.unaligned_store(to, word)
             add_reloc(relocs, at)
         } else if names_fn(c, v) {
             assert(carrier_of(c, named_fn(c, v)) == 0)
@@ -17007,7 +17311,7 @@ fn global_size(c: *Checker, type: TypeId) -> u64 {
 fn reserve_global(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
     ir := &c.ir
     size := global_size(c, type)
-    align := check_type_align(c, type)
+    align := global_align(c, type)
     at := (u32(ir.globals.len) + align - 1) & ~(align - 1)
     used := u64(at) + u64(c.zeroed) + 16
     if used > GLOBALS_LIMIT or size > GLOBALS_LIMIT - used {
@@ -17021,7 +17325,7 @@ fn reserve_global(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
 
 fn reserve_zeroed(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
     size := global_size(c, type)
-    align := check_type_align(c, type)
+    align := global_align(c, type)
     at := (c.zeroed + align - 1) & ~(align - 1)
     used := u64(at) + u64(c.ir.globals.len) + 16
     if used > GLOBALS_LIMIT or size > GLOBALS_LIMIT - used {
@@ -17435,7 +17739,7 @@ fn result_value(c: *Checker, file: u32, node: u32) -> Operand {
 
 @noinline fn named_results(c: *Checker, file: u32, token: u32, ret_in: TypeId) -> Operand {
     if !c.decls[c.body.decl].flags.results {
-        if c.body.decl == c.entry {
+        if c.body.decl == c.entry or c.decls[c.body.decl].flags.entry {
             return Operand.{ .type = .i32, .ref = exact_int(&c.exacts, 0) }
         }
         if is_error_void(c, ret_in) {
@@ -18406,7 +18710,7 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int) -> TypeId {
         return if s.value then given_type(c, &c.loops[s.loop]) else .none
     }
     caught := next in .{.catch, .catch_named}
-    if caught or direct and next in .{.var_type_init, .const_type_init, .param_type_init, .member_type_init, .assign, .named_arg} {
+    if caught or direct and next in .{.var_type_init, .const_type_init, .param_type_init, .member_type_init, .member_value, .assign, .named_arg} {
         return expected_type(c, own)
     }
     if next in .{.value_if_else, .value_if} {
@@ -20679,6 +20983,38 @@ fn list_end(kinds: [*]NodeKind, node: u32) -> u32 {
     return i
 }
 
+@cold fn takes_address(kinds: [*]NodeKind, node: u32) -> bool {
+    most := u32(node_arity[NodeKind.index4])
+    i := node
+    above: u32 = 0
+    while true {
+        i += 1
+        if opens_list[kinds[i]] {
+            i = list_end(kinds, i)
+        } else if list_starts[kinds[i]] != .none {
+            return false
+        }
+
+        kind := kinds[i]
+        arity := u32(node_arity[kind])
+        if arity <= above and above < most {
+            above = above + 1 - arity
+            continue
+        }
+        if arity != above + 1 {
+            return false
+        }
+        if kind == .addr or kind in NodeKind.slice..=NodeKind.slice_count {
+            return true
+        }
+        if !(kind == .field or kind in NodeKind.index..=NodeKind.index4) {
+            return false
+        }
+        above = 0
+    }
+    return false
+}
+
 @noinline fn fn_constant(c: *Checker, file: u32, token: u32, decl: u32) -> Operand {
     need(c, decl, file, token)
     if return_type(c, c.decls[decl].type) == .inferred {
@@ -21391,17 +21727,17 @@ fn reads_constant(c: *Checker, file: u32, node: u32, type_in: TypeId) -> bool {
     return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | at }
 }
 
-@noinline fn constant_address(c: *Checker, v: Operand) -> Operand {
+@noinline fn constant_address(c: *Checker, file: u32, token: u32, v: Operand) -> Operand {
     if check_is_flag_optional(c, v.type) {
         return flagged_constant(c, v)
     }
     if is_slice(c, v.type) {
         first := data_constant(c, 0, 0, intern_type(c, TYPE_MANY, c.types[v.type].arg0, 0), u64(v.ref))
         n := mem.unaligned_load(u64, c.ir.data.ptr + v.ref + 8)
-        return make_pair(c, v.type, constant_ir(c, first), ir_const(c, .i64, n))
+        return make_pair(c, v.type, if names_address(c, first) then address_ir(c, file, token, first) else constant_ir(c, first), ir_const(c, .i64, n))
     }
-    if names_data(c, v) {
-        return Operand.{ .type = v.type, .ref = REF_VALUE | v.ref & REF_NONNIL | constant_ir(c, v) }
+    if names_address(c, v) {
+        return Operand.{ .type = v.type, .ref = REF_VALUE | v.ref & REF_NONNIL | address_ir(c, file, token, v) }
     }
     return if is_never_nil(c, v.type) and holds_address(c, v.type) then Operand.{ .type = v.type, .ref = REF_VALUE | check_emit(c, .bitcast, v.type, ir_const(c, .u64, 0)) } else v
 }
@@ -21413,7 +21749,7 @@ fn constant_place(c: *Checker, v: Operand) -> Operand {
     if is_aggregate(c, v.type) {
         return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | check_emit(c, .data, pointer_type(c, v.type), v.ref) }
     }
-    return if may_hold_address(c, v.type) and is_constant(v) then constant_address(c, v) else v
+    return if may_hold_address(c, v.type) and is_constant(v) then constant_address(c, 0, 0, v) else v
 }
 
 @cold fn refuse_outer(c: *Checker, token: u32, decl: u32) -> Operand {
@@ -21475,19 +21811,43 @@ fn named_place(c: *Checker, k: u32, token: u32, next: NodeKind) -> Operand {
     return true
 }
 
+fn runs_in_entry(c: *Checker) -> bool {
+    decl := c.body.decl
+    while literal_of(c, decl) != 0 {
+        decl = c.literals[literal_of(c, decl) - 1].around
+    }
+    return decl == c.entry
+}
+
+@cold fn early_entry_var(c: *Checker, file: u32, node: u32, token: u32, decl: u32) -> bool {
+    refused := if c.body.evaluated then !takes_address(c.body.kinds, node) else runs_in_entry(c)
+    if refused {
+        report(c, file, token, if c.body.evaluated then DiagnosticKind.run_time_value else DiagnosticKind.before_declaration, 0, decl)
+        return false
+    }
+    if c.decls[decl].phase < PHASE_RESOLVED {
+        find_entry_type(c, file, token, decl)
+    }
+    return true
+}
+
 @noinline fn global_place(c: *Checker, file: u32, node: u32, decl: u32) -> Operand {
     f := c.files[file]
     token := f.nodes.tokens[node]
+    if !in_body(c) and takes_address(f.nodes.kinds, node) {
+        return Operand.{ .type = OPERAND_HELD, .ref = decl }
+    }
     if !in_body(c) {
         report(c, file, token, .variable)
         return poison
     }
-    if c.decls[decl].flags.entry and (c.body.dollar != 0 or c.decls[decl].phase < PHASE_CHECKED) {
-        early := c.body.dollar == 0 and c.decls[c.entry].busy != 0
-        report(c, file, token, if early then DiagnosticKind.before_declaration else DiagnosticKind.run_time_value, 0, decl)
-        return poison
+    if c.decls[decl].flags.entry {
+        if (c.body.dollar != 0 or c.decls[decl].phase < PHASE_CHECKED) and !early_entry_var(c, file, node, token, decl) {
+            return poison
+        }
+    } else {
+        need(c, decl, file, token)
     }
-    need(c, decl, file, token)
     type := c.decls[decl].type
     if type == .none {
         return poison
@@ -21691,7 +22051,7 @@ fn same_param_types(c: *Checker, a: TypeId, b: TypeId) -> bool {
             }
             k := Operand.{ .type = type, .ref = c.decls[decl].value }
             fixed := !in_body(c) or !may_hold_address(c, type) or c.body.kinds[node + 1] == .field and !check_is_flag_optional(c, type)
-            return if fixed then k else constant_address(c, k)
+            return if fixed then k else constant_address(c, file, token, k)
         }
         DECL_FN => {
             return fn_operand(c, file, node, token, decl)
@@ -22664,12 +23024,14 @@ fn is_captured(c: *Checker, file: u32, first: u32, name: NameId) -> bool {
         slot := if in_body(c) then local_slot(c, u32(name)) else NO_SLOT
         if slot != NO_SLOT {
             weigh(c, slot)
-            lent := u32(binding >> 32) == CONST_OWNER and !is_anchored(c, slot)
+            anchored := is_anchored(c, slot)
+            lent := u32(binding >> 32) == CONST_OWNER and !anchored
             add_capture(c, Capture.{
                 .slot = slot,
                 .node = i,
                 .type = if lent then c.outer_locals[outer_of(c, slot) - 1].type else variable_type(c, slot),
                 .lent = lent,
+                .anchored = anchored,
             })
         } else if u32(binding >> 32) == CONST_OWNER and c.local_consts[k].owner in .{c.body.owner, c.body.dollar} {
             add_capture(c, Capture.{ .value = c.local_consts[k].value, .slot = NO_SLOT, .node = i })
@@ -22770,6 +23132,8 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     last := list_end(kinds, i)
                     push_operand(c, token, fn_literal(c, file, i, last))
                     i = last
+                } else if kind == .member_value_start {
+                    i = note_start(c, i)
                 } else {
                     if kind in .{.literal_start, .anon_literal_start} {
                         claim_literal(c, file, token, kind)
@@ -23168,7 +23532,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                 .var_type => {
                     global := entry_var(c, file, i)
                     if global != 0 {
-                        zero_entry_var(c, file, i, token, global, child_token(tokens, begin, i))
+                        zero_entry_var(c, file, token, global, child_token(tokens, begin, i))
                     } else {
                         declare_zeroed(c, file, i, token, child_token(tokens, begin, i))
                     }
@@ -23968,14 +24332,19 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
         at = e.fail_at
     }
     kind := if failure < EVAL_ACCESS then u32(DiagnosticKind.eval_overflow) + failure - 1 else u32(DiagnosticKind.eval_access) + failure - EVAL_ACCESS
-    limit: u32 = if failure == EVAL_STEPS_OUT then EVAL_STEPS else if failure == EVAL_C_CALLBACKS then EVAL_CALLBACKS else EVAL_DEPTH
+    limit := switch failure {
+        EVAL_STEPS_OUT => u32(EVAL_STEPS)
+        EVAL_LESS_ALIGNED => u32(e.fail_type)
+        EVAL_C_CALLBACKS => u32(EVAL_CALLBACKS)
+        _ => u32(EVAL_DEPTH)
+    }
     origin := e.token
     named := c.files[file].tokens.kinds[origin]
     if named != .dollar and !lexer_kind_has_id(named) {
         file = c.decls[c.body.decl].file
         origin = c.files[file].nodes.tokens[c.decls[c.body.decl].root]
     }
-    report_from(c, at_file, at, DiagnosticKind(kind), 0, limit, SetInput.{ .file = file, .token = origin })
+    report_from(c, at_file, at, DiagnosticKind(kind), e.aligned, limit, SetInput.{ .file = file, .token = origin })
     d := &c.diags[c.diags.len - 1]
     d.cause = if failure in EVAL_C_ENDS..EVAL_REPORTED then .own else .computed
     if e.fail_name != .none {
@@ -23992,75 +24361,108 @@ fn load_bits(p: [*]u8, size: u64) -> u64 {
     }
 }
 
-fn keep_scalar(c: *Checker, e: *Evaluator, token: u32, type: TypeId, word: u64) -> Operand {
+fn refuse_kept(e: *Evaluator, kind: DiagnosticKind) -> Operand {
+    report(e.c, e.keep_file, e.keep_token, kind)
+    return poison
+}
+
+fn keep_scalar(e: *Evaluator, type: TypeId, word: u64) -> Operand {
+    c := e.c
     if word != 0 and slot_fn(word) == 0 and fn_part(c, type) != .none {
-        report(c, c.body.file, token, .eval_escape)
-        return poison
+        return refuse_kept(e, .eval_escape)
     }
     if fn_part(c, type) == .none and eval_is_address(e, word) {
-        report(c, c.body.file, token, .eval_number)
-        return poison
+        return refuse_kept(e, .eval_number)
     }
     return Operand.{ .type = type, .ref = bits_exact(c, type, word) }
 }
 
-fn keep_aggregate(c: *Checker, e: *Evaluator, token: u32, type: TypeId, result: [*]u8) -> Operand {
-    e.keep_file = c.body.file
-    e.keep_token = token
-    ndiags := c.diags.len
-    at := eval_keep(e, type, result)
+fn keep_aggregate(e: *Evaluator, type: TypeId, from: [*]u8) -> Operand {
+    ndiags := e.c.diags.len
+    at := eval_keep(e, type, from)
     if at != NO_SLOT {
         return Operand.{ .type = type, .ref = at }
     }
-    if c.diags.len == ndiags {
-        report(c, c.body.file, token, .eval_escape)
-    }
-    return poison
+    return if e.c.diags.len == ndiags then refuse_kept(e, .eval_escape) else poison
 }
 
-fn keep_capture(c: *Checker, e: *Evaluator, decl: u32, token: u32, type: TypeId, p: [*]u8) -> Operand {
-    if type == .type_value {
-        return type_constant(c, c.body.file, token, mem.unaligned_load(u64, p))
-    }
-    if type == .string {
-        return keep_string(c, e, decl, token, mem.unaligned_load(u64, p), mem.unaligned_load(u64, p + 8))
-    }
-    if is_slice(c, type) {
-        n := mem.unaligned_load(u64, p + 8)
-        return keep_aggregate(c, e, token, intern_type(c, TYPE_ARRAY, c.types[type].arg0, n), bitcast([*]u8, mem.unaligned_load(u64, p)))
-    }
-    if is_aggregate(c, type) {
-        return keep_aggregate(c, e, token, type, p)
-    }
-    if holds_address(c, type) {
-        kept := keep_aggregate(c, e, token, type, p)
-        return if kept.type != .none then data_constant(c, c.body.file, token, type, u64(kept.ref)) else poison
-    }
-    return keep_scalar(c, e, token, type, load_bits(p, check_type_size(c, type)))
-}
-
-fn keep_string(c: *Checker, e: *Evaluator, decl: u32, token: u32, p: u64, n: u64) -> Operand {
-    inside := eval_in_data(e, p, n)
-    if (p != 0 or n != 0) and !inside and eval_owned(e, p, n) == EVAL_NONE {
-        report(c, c.body.file, token, .eval_escape)
+fn keep_string(e: *Evaluator, p: u64, n: u64) -> Operand {
+    c := e.c
+    place := if n != 0 then eval_place_at(e, p, 0) else nil
+    if place {
+        report(c, e.keep_file, e.keep_token, .eval_string, u32(c.decls[place.decl].name))
         return poison
     }
-    at := reserve_bytes(c, c.body.file, token, n + 1, 1)
+    if n != 0 and !eval_in_data(e, p, n) and eval_kept_block(e, p, n) == EVAL_NONE {
+        return refuse_kept(e, .eval_escape)
+    }
+    at := reserve_bytes(c, e.keep_file, e.keep_token, n + 1, 1)
     if at == NO_SLOT {
         return poison
     }
 
     data := c.ir.data.ptr
-    if n != 0 and inside {
-        data[at:n] = data[p - bitcast(u64, e.memory):n]
-    } else if n != 0 {
+    if n != 0 {
         data[at:n] = bitcast([*]u8, p)[0:n]
     }
     data[u64(at) + n] = 0
     return add_string(c, at, u32(n))
 }
 
-fn data_offset(c: *Checker, address: u32) -> u64 {
+fn keep_value(e: *Evaluator, type: TypeId, words: [*]u64) -> Operand {
+    c := e.c
+    if type == .string {
+        return keep_string(e, words[0], words[1])
+    }
+    if is_slice(c, type) {
+        return keep_aggregate(e, type, bitcast([*]u8, words))
+    }
+    if holds_address(c, type) {
+        k := keep_aggregate(e, type, bitcast([*]u8, words))
+        return if k.type != .none then data_constant(c, e.keep_file, e.keep_token, type, u64(k.ref)) else poison
+    }
+    if check_is_flag_optional(c, type) {
+        if words[1] & 1 == 0 {
+            return Operand.{ .type = type, .ref = EXACT_ZERO }
+        }
+        inner := TypeId(c.types[type].arg0)
+        k := if inner == .type_value then keep_scalar(e, inner, words[0]) else keep_value(e, inner, words)
+        return if k.type != .none then Operand.{ .type = type, .ref = k.ref | REF_NONNIL } else poison
+    }
+    if c.types[type].kind == TYPE_FLOAT and !eval_finite(words[0], c.types[type].arg0) {
+        return refuse_kept(e, .eval_float)
+    }
+    if check_is_int128(type) {
+        return Operand.{ .type = type, .ref = wide_exact(c, type, words[0], words[1]) }
+    }
+    if type == .type_value {
+        return type_constant(c, e.keep_file, e.keep_token, words[0])
+    }
+    return keep_scalar(e, type, words[0])
+}
+
+fn keep_capture(e: *Evaluator, type: TypeId, p: [*]u8) -> Operand {
+    c := e.c
+    if is_aggregate(c, type) {
+        return keep_aggregate(e, type, p)
+    }
+    at := bitcast(u64, p)
+    t := eval_ty(c, type)
+    n := eval_bytes(t)
+    words := u64.[ eval_canon(eval_load(at, n), t), 0 ]
+    if check_is_flag_optional(c, type) {
+        words[1] = eval_load(at + u64(n), 1)
+    } else if check_type_size(c, type) == 16 {
+        words[1] = eval_load(at + 8, 8)
+    }
+    if is_slice(c, type) and eval_in_frames(e, words[0], 0) {
+        items := keep_aggregate(e, intern_type(c, TYPE_ARRAY, c.types[type].arg0, words[1]), bitcast([*]u8, words[0]))
+        return if items.type != .none then sliced_constant(c, e.keep_file, e.keep_token, items, type) else poison
+    }
+    return keep_value(e, type, words[0..].ptr)
+}
+
+fn named_place(c: *Checker, address: u32) -> u64 {
     code := c.body.code
     offset: u64 = 0
     at := address
@@ -24069,6 +24471,9 @@ fn data_offset(c: *Checker, address: u32) -> u64 {
         if op.kind == .data {
             offset = offset +% u64(op.a)
             return if offset <= u64(c.ir.data.len) then offset else NO_DATA
+        }
+        if op.kind == .global {
+            return if offset <= check_type_size(c, c.decls[op.b].type) then global_word(op.b, offset) else NO_DATA
         }
         if op.kind == .field {
             offset = offset +% check_field_offset(c, op.b)
@@ -24082,12 +24487,7 @@ fn data_offset(c: *Checker, address: u32) -> u64 {
     return NO_DATA
 }
 
-fn holds_infinite(c: *Checker, type: TypeId, word: u64) -> bool {
-    inner := if check_is_flag_optional(c, type) then TypeId(c.types[type].arg0) else type
-    return c.types[inner].kind == TYPE_FLOAT and !eval_finite(word, c.types[inner].arg0)
-}
-
-fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32, effects: bool) -> Operand {
+fn evaluate_value(c: *Checker, token: u32, v_in: Operand, ndiags: u32, effects: bool) -> Operand {
     v := v_in
     file := c.body.file
     place := is_place(v)
@@ -24108,15 +24508,15 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     type := if place then place_type(c, v) else v.type
     value := is_value_type(type)
     if v.type == OPERAND_ADDRESS and (is_aggregate(c, type) or evaluates_to(c, type)) {
-        at := data_offset(c, value_of(v))
-        if at != NO_DATA {
+        at := named_place(c, value_of(v))
+        if at != NO_DATA and !is_global_word(at) {
             return data_constant(c, file, token, type, at)
         }
     }
     if !place and holds_address(c, type) {
-        at := data_offset(c, value_of(v))
-        if at != NO_DATA {
-            return data_address(c, type, at)
+        word := named_place(c, value_of(v))
+        if word != NO_DATA {
+            return address_constant(c, type, word)
         }
     }
     aggregate := value and is_aggregate(c, type)
@@ -24145,6 +24545,8 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     pair: [2]u64 = .[0, 0]
     result := if aggregate then bitcast([*]u64, malloc(size + 8)!!) else pair[0..].ptr
     failure := eval_open_body(c, &e, token, result)
+    e.keep_file = file
+    e.keep_token = token
 
     k := poison
     if failure != 0 {
@@ -24152,25 +24554,9 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     } else if run {
         k = v
     } else if aggregate {
-        k = keep_aggregate(c, &e, token, type, bitcast([*]u8, result))
-    } else if type == .string {
-        k = keep_string(c, &e, decl, token, result[0], result[1])
-    } else if is_slice(c, type) or holds_address(c, type) {
-        k = keep_aggregate(c, &e, token, type, bitcast([*]u8, result))
-        if k.type != .none and !is_slice(c, type) {
-            k = data_constant(c, file, token, type, u64(k.ref))
-        }
-    } else if holds_infinite(c, type, result[0]) {
-        report(c, file, token, .eval_float)
-    } else if check_is_int128(type) {
-        k = Operand.{ .type = type, .ref = wide_exact(c, type, result[0], result[1]) }
-    } else if type == .type_value {
-        k = type_constant(c, file, token, result[0])
-    } else if check_is_flag_optional(c, type) {
-        k = keep_scalar(c, &e, token, TypeId(c.types[type].arg0), result[0])
-        k = Operand.{ .type = type, .ref = k.ref | (if result[1] & 1 != 0 then u32(REF_NONNIL) else 0) }
+        k = keep_aggregate(&e, type, bitcast([*]u8, result))
     } else {
-        k = keep_scalar(c, &e, token, type, result[0])
+        k = keep_value(&e, type, result)
     }
     if aggregate {
         free(bitcast(?[*]u8, result))
@@ -24196,7 +24582,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
             v = check_convert(c, file, token, v, t)
         }
     }
-    v = evaluate_value(c, decl, token, v, ndiags, false)
+    v = evaluate_value(c, token, v, ndiags, false)
     abandon_body(c, &outer)
     push(c, v_token, v.type, v.ref)
 }
@@ -24220,7 +24606,7 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
     outer := begin_dollar(c, decl)
     fence_stack(c, end - begin, expected)
     walk(c, decl, begin, end)
-    v := evaluate_value(c, decl, token, pop(c), ndiags, effects)
+    v := evaluate_value(c, token, pop(c), ndiags, effects)
     unfence_stack(c)
     abandon_body(c, &outer)
     return v
@@ -24239,8 +24625,10 @@ fn evaluate_value(c: *Checker, decl: u32, token: u32, v_in: Operand, ndiags: u32
         }
     }
     held := c.stack[base].operand
+    takes := kinds[node] == .addr or kinds[node] in NodeKind.slice..=NodeKind.slice_count
+    waits := kinds[node + 1] == .addr or held.type == OPERAND_HELD and !takes
     pop_to(c, base)
-    push_operand(c, token, if failed then poison else if kinds[node + 1] == .addr then held else comptime_value(c, decl, first, node + 1, token, false, 0))
+    push_operand(c, token, if failed then poison else if waits then held else comptime_value(c, decl, first, node + 1, token, false, 0))
 }
 
 fn site_target(c: *Checker) -> u32 {
@@ -24449,6 +24837,10 @@ fn integer_constant(o: Operand) -> bool {
 }
 
 fn string_constant(c: *Checker, file: u32, token: u32, p: u64, n: u64) -> Operand {
+    if is_global_word(p) {
+        report(c, file, token, .eval_string, u32(c.decls[global_decl(p)].name))
+        return poison
+    }
     k := find_string(c, u32(p))
     if k < c.strings.len and u64(c.strings[k].offset) == p and u64(c.strings[k].length) == n {
         return Operand.{ .type = .untyped_string, .ref = k }
@@ -24508,10 +24900,16 @@ fn for_index(c: *Checker, items: *ForItems, k: u64) -> Operand {
         report(c, file, tokens[node + 1], .for_type, 0, u32(v.type))
         return error.reported
     }
+
+    base := if slice then mem.unaligned_load(u64, c.ir.data.ptr + v.ref) else u64(v.ref)
+    if is_global_word(base) {
+        report_name(c, file, tokens[node + 1], .variable, c.decls[global_decl(base)].name, 0)
+        return error.reported
+    }
     return ForItems.{
         .elem = elem,
         .index = TypeId(c.types[v.type].index),
-        .base = if slice then mem.unaligned_load(u64, c.ir.data.ptr + v.ref) else u64(v.ref),
+        .base = base,
         .count = if slice then mem.unaligned_load(u64, c.ir.data.ptr + v.ref + 8) else c.types[v.type].arg1,
         .size = check_type_size(c, elem),
     }
@@ -25287,6 +25685,28 @@ fn enter_file(c: *Checker, file: u32) {
     }
 }
 
+@noinline fn set_up_entry_vars(c: *Checker, node: u32) {
+    file := c.body.file
+    k := c.entry_items[0].next
+    while k != 0 {
+        n := c.entry_items[k]
+        k = n.next
+        if n.decl == 0 or n.guard != 0 and !holds(c, n.guard, n.file, c.files[n.file].nodes.tokens[n.begin]) {
+            continue
+        }
+
+        token := c.files[n.file].nodes.tokens[n.end - 1]
+        if c.decls[n.decl].phase < PHASE_RESOLVED {
+            find_entry_type(c, n.file, token, n.decl)
+        }
+        t := c.decls[n.decl].type
+        if t != .none and has_defaults(c, t) {
+            fill_defaults(c, node, hold_address(c, node, t, entry_address(c, n.decl)), true, t)
+            mark_line(c, if n.file == file then token else n.site)
+        }
+    }
+}
+
 @noinline fn check_entry(c: *Checker) {
     d := &c.decls
     decl := c.entry
@@ -25307,6 +25727,7 @@ fn enter_file(c: *Checker, file: u32) {
 
     c.stack.reserve(1)
     push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.block_start)), u32(c.scope.len))
+    set_up_entry_vars(c, node)
     last := token
     k := c.entry_items[0].next
     while k != 0 {
@@ -25560,9 +25981,9 @@ fn add_entry_item(c: *Checker, owner: u32, item: EntryItem) -> u32 {
     return k
 }
 
-fn add_entry_code(c: *Checker, owner: u32, file: u32, first: u32, end: u32, copy: u32, guard: u32) {
+fn add_entry_code(c: *Checker, owner: u32, file: u32, first: u32, end: u32, copy: u32, guard: u32) -> u32 {
     site := c.files[file].nodes.tokens[first]
-    _ = add_entry_item(c, owner, EntryItem.{ .file = file, .begin = first, .end = end, .copy = copy, .guard = guard, .site = site })
+    return add_entry_item(c, owner, EntryItem.{ .file = file, .begin = first, .end = end, .copy = copy, .guard = guard, .site = site })
 }
 
 fn add_entry_gen(c: *Checker, owner: u32, gen: u32, file: u32, first: u32, end: u32) {
@@ -25836,12 +26257,13 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
             }
 
             kind := decl_kinds[kinds[root]]
+            entry_item: u32 = 0
             if kind == DECL_VAR and entry and !external {
                 if bitcast(u32, flags) != 0 {
                     report(c, f, tokens[root], .unsupported)
                     break item
                 }
-                add_entry_code(c, owner, f, first, item_end, copy, guard)
+                entry_item = add_entry_code(c, owner, f, first, item_end, copy, guard)
                 flags.entry = true
             }
             if kind == DECL_NONE {
@@ -25858,7 +26280,7 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 } else if kinds[root] == .import_decl {
                     declare_import(c, f, tokens[root])
                 } else if kinds[root] != .package and entry {
-                    add_entry_code(c, owner, f, first, item_end, copy, guard)
+                    _ = add_entry_code(c, owner, f, first, item_end, copy, guard)
                 } else if kinds[root] != .package {
                     report(c, f, tokens[first], .code_outside_entry)
                 }
@@ -25906,6 +26328,9 @@ fn declare_items(c: *Checker, f: u32, begin: u32, end: u32, copy: u32, first_nod
                 .body = if external then NO_BODY else 0,
                 .copy = copy,
             })
+            if flags.entry and kinds[root] == .var_type {
+                c.entry_items[entry_item].decl = id
+            }
             if d[id].kind == DECL_FN and !file.plain_signatures and generic_signature(c, id) {
                 mark_generic(c, id)
             }
@@ -26735,6 +27160,16 @@ fn set_full_types(c: *Checker) {
     }
 }
 
+@cold fn settle_globals(c: *Checker, global: bool) {
+    image := image_bytes(c, global)
+    for slot in image_relocs(c, global).* {
+        word := mem.unaligned_load(u64, image + slot)
+        if is_global_word(word) {
+            mem.unaligned_store(image + slot, global_word(0, u64(c.decls[global_decl(word)].value) + global_offset(word)))
+        }
+    }
+}
+
 export fn check_as_written(c: *Checker) {
     d := &c.decls
     declare(c)
@@ -26816,6 +27251,10 @@ export fn check_as_written(c: *Checker) {
     }
     if c.diags.len == 0 {
         set_full_types(c)
+    }
+    if c.diags.len == 0 and c.names_globals {
+        settle_globals(c, false)
+        settle_globals(c, true)
     }
 }
 
@@ -27173,7 +27612,30 @@ fn print_128(out: *Writer, low_in: u64, high_in: u64, is_signed: bool) {
     }
 }
 
+@cold fn print_global(out: *Writer, c: *Checker, word: u64) {
+    decl := global_decl(word)
+    offset := global_offset(word)
+    if decl == 0 {
+        for d, k in c.decls {
+            if d.kind == DECL_VAR and d.body != NO_BODY and d.type != .none and u64(d.value) <= offset and d.value >= c.decls[decl].value {
+                decl = u32(k)
+            }
+        }
+        offset -= u64(c.decls[decl].value)
+    }
+    write_byte(out, '&')
+    print_name(out, c, c.decls[decl].name)
+    if offset != 0 {
+        write_byte(out, '+')
+        write_u64(out, offset)
+    }
+}
+
 fn print_address(out: *Writer, c: *Checker, at: u64) {
+    if is_global_word(at) {
+        print_global(out, c, at)
+        return
+    }
     string_ := find_string(c, u32(at))
     if string_ < c.strings.len and u64(c.strings[string_].offset) == at {
         print_string(out, c, string_)
@@ -27228,6 +27690,13 @@ fn print_data(out: *Writer, c: *Checker, global: bool, at: u64, type: TypeId) ->
         offset := mem.unaligned_load(u64, from)
         n := mem.unaligned_load(u64, from + 8)
         elem := TypeId(c.types[type].arg0)
+        if is_global_word(offset) {
+            print_address(out, c, offset)
+            write(out, "[0:")
+            write_u64(out, n)
+            write_byte(out, ']')
+            return
+        }
         if elem == .u8 {
             print_bytes(out, c.ir.data.ptr + offset, n)
             return
@@ -27276,8 +27745,8 @@ fn print_constant(out: *Writer, c: *Checker, type: TypeId, value: u32) -> void {
         print_string(out, c, value)
     } else if is_compound(c, type) {
         print_data(out, c, false, u64(value), type)
-    } else if holds_address(c, type) and names_data(c, Operand.{ .type = type, .ref = value }) {
-        print_address(out, c, exact_bits(&c.exacts, value & REF_INDEX) & 0xFFFFFFFF)
+    } else if names_address(c, Operand.{ .type = type, .ref = value }) {
+        print_address(out, c, address_word(c, Operand.{ .type = type, .ref = value }))
     } else if type == .bool {
         write(out, if exact_sign(&c.exacts, value) != 0 then "true" else "false")
     } else if kind == TYPE_ERROR {
@@ -28070,6 +28539,8 @@ export fn check_free(c: *Checker) {
     c.type_sites.free()
     c.captures.free()
     c.context_blocks.free()
+    c.context_starts.free()
+    c.start_consts.free()
     c.contexts.free()
     c.literals.free()
     c.ranges.free()
@@ -28170,6 +28641,7 @@ export fn check_free(c: *Checker) {
     c.lasting.free()
     c.lost.free()
     c.casts.free()
+    eval_forget_places(c)
     c.marks.free()
     c.defer_marks.free()
     free_watched(&c.watched)

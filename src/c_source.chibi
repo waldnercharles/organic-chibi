@@ -122,6 +122,7 @@ const c_source_runtime_texts: [NTRAPS]?[*]u8 = .[
     "unreachable code reached", "index out of bounds", "misaligned pointer", "unexpected nil",
     "assertion failed", "a list with memory got another allocator",
     "out of memory: an allocator returned nil", "the arena doesn't hold this mark",
+    "an allocator was used before it was set up",
 ]
 
 fn write_c_prelude(out: *Writer) {
@@ -728,28 +729,26 @@ fn put_bytes(out: *Writer, bytes: []u8) {
     write_byte(out, '"')
 }
 
-fn put_memory(s: *Source, qualifier: string, what: string, bytes: []u8, size: u32, relocs: []u32) {
-    out := s.out
-    if relocs.len == 0 {
-        write(out, "\nstatic ")
-        write(out, qualifier)
-        write(out, "uint8_t chibi_")
-        write(out, s.prefix)
-        write(out, what)
-        write(out, "[")
-        write_u64(out, size)
-        write(out, "] CHIBI_NONSTRING __attribute__((aligned(16)))")
-        if bytes.len != 0 {
-            write(out, " =")
-            put_bytes(out, bytes)
-        }
-        write(out, ";\n")
-        return
-    }
+fn put_memory_name(s: *Source, what: string) {
+    write(s.out, "chibi_")
+    write(s.out, s.prefix)
+    write(s.out, what)
+}
 
+fn put_plain_memory(s: *Source, qualifier: string, what: string, size: u32) {
+    out := s.out
     write(out, "\nstatic ")
     write(out, qualifier)
-    write(out, "struct {\n")
+    write(out, "uint8_t ")
+    put_memory_name(s, what)
+    write_byte(out, '[')
+    write_u64(out, size)
+    write(out, "] CHIBI_NONSTRING __attribute__((aligned(16)))")
+}
+
+fn put_layout(s: *Source, size: u32, relocs: []u32) {
+    out := s.out
+    write(out, "{\n")
     at: u32 = 0
     for slot in relocs {
         assert(slot % 8 == 0)
@@ -773,12 +772,53 @@ fn put_memory(s: *Source, qualifier: string, what: string, bytes: []u8, size: u3
         write_u64(out, u64(size - at))
         write(out, "] CHIBI_NONSTRING;\n")
     }
+    write_byte(out, '}')
+}
 
-    write(out, "} chibi_")
-    write(out, s.prefix)
-    write(out, what)
+@cold fn declare_memory(s: *Source, what: string, size: u32, relocs: []u32) {
+    out := s.out
+    if relocs.len == 0 {
+        put_plain_memory(s, "", what, size)
+        write(out, ";\n")
+        return
+    }
+
+    write(out, "\nstruct ")
+    put_memory_name(s, what)
+    write(out, "_layout ")
+    put_layout(s, size, relocs)
+    write(out, ";\nstatic struct ")
+    put_memory_name(s, what)
+    write(out, "_layout ")
+    put_memory_name(s, what)
+    write(out, " __attribute__((aligned(16)));\n")
+}
+
+fn put_memory(s: *Source, qualifier: string, what: string, bytes: []u8, size: u32, relocs: []u32, declared: bool) {
+    out := s.out
+    if relocs.len == 0 {
+        put_plain_memory(s, qualifier, what, size)
+        if bytes.len != 0 {
+            write(out, " =")
+            put_bytes(out, bytes)
+        }
+        write(out, ";\n")
+        return
+    }
+
+    write(out, "\nstatic ")
+    write(out, qualifier)
+    write(out, "struct ")
+    if declared {
+        put_memory_name(s, what)
+        write(out, "_layout")
+    } else {
+        put_layout(s, size, relocs)
+    }
+    write_byte(out, ' ')
+    put_memory_name(s, what)
     write(out, " __attribute__((aligned(16))) = {")
-    at = 0
+    at: u32 = 0
     for slot in relocs {
         if slot > at {
             put_bytes(out, bytes[at..slot])
@@ -792,10 +832,11 @@ fn put_memory(s: *Source, qualifier: string, what: string, bytes: []u8, size: u3
         } else if slot_fn(word) != 0 {
             put_name(s, slot_fn(word))
         } else {
-            write(out, "&chibi_")
-            write(out, s.prefix)
-            write(out, "data + ")
-            write_u64(out, word)
+            global := is_global_word(word)
+            write_byte(out, '&')
+            put_memory_name(s, if global then "globals" else "data")
+            write(out, " + ")
+            write_u64(out, if global then global_offset(word) else word)
         }
         write(out, ",")
         at = slot + 8
@@ -2398,14 +2439,17 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
             put_adapter(&s, decl, k < ir.nexports)
         }
     }
+    if c.names_globals {
+        declare_memory(&s, "globals", ir.globals_size, ir.global_relocs)
+    }
     if reach.data.len != 0 {
-        put_memory(&s, "const ", "data", reach.data, u32(reach.data.len), reach.relocs)
+        put_memory(&s, "const ", "data", reach.data, u32(reach.data.len), reach.relocs, false)
     }
     if s.start != NO_SLOT {
         put_start(&s, true)
     }
     if ir.globals_size != 0 {
-        put_memory(&s, "", "globals", reach.globals, ir.globals_size, ir.global_relocs)
+        put_memory(&s, "", "globals", reach.globals, ir.globals_size, ir.global_relocs, c.names_globals)
     }
     for &fn_, f in ir.funcs {
         if reach.funcs[f] {

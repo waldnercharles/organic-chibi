@@ -197,6 +197,7 @@ typedef struct
     u32 node;
     u32 type;
     bool lent;
+    bool anchored;
 } Capture;
 
 typedef struct
@@ -218,6 +219,14 @@ typedef struct
     u32 mask;
     u32 count;
 } HashIndex;
+
+typedef struct
+{
+    u64 at;
+    u64 size;
+    u32 decl;
+    u32 run;
+} EvalPlace;
 
 typedef struct
 {
@@ -452,6 +461,7 @@ typedef struct
     u32 site;
     u32 gen;
     u32 next;
+    u32 decl;
 } EntryItem;
 
 typedef struct
@@ -568,6 +578,16 @@ typedef struct
     u32 errors;
     bool used;
 } ContextChange;
+
+typedef struct
+{
+    u32 name;
+    u32 decl;
+    u32 node;
+    u32 field;
+    u32 first_const;
+    u32 nconsts;
+} ContextStart;
 
 typedef struct
 {
@@ -1120,6 +1140,14 @@ typedef struct
     GROWABLE(Cast) casts;
     u32 arena;
     u32 arena_methods[8];
+    GROWABLE(EvalPlace) eval_shown;
+    GROWABLE(EvalPlace) eval_hidden;
+    HashIndex eval_place_index;
+    int64_t eval_made;
+    u32 eval_runs;
+    bool names_globals;
+    GROWABLE(ContextStart) context_starts;
+    GROWABLE(LocalConst) start_consts;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

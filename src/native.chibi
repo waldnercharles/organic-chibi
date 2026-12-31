@@ -1,6 +1,8 @@
 const MAP_ANON := if target_os == .macos then 0x1000 else 0x20
 const MAP_JIT := 0x800
+const MAP_FIXED := 0x10
 const MAP_NORESERVE := if target_os == .linux then 0x4000 else 0
+const MADV_DONTNEED := 4
 const MADV_DONTDUMP := 16
 
 struct Native {
@@ -76,14 +78,14 @@ export fn native_begin(n: *Native, c: *Checker, code_size: u64, executable: bool
         n.globals_size = globals_size
         if ir.globals.len != 0 {
             n.globals[0:ir.globals.len] = ir.globals[0..]
-            ir_relocate(n.globals, ir.global_relocs.ptr, u32(ir.global_relocs.len), n.data)
+            ir_relocate(n.globals, ir.global_relocs.ptr, u32(ir.global_relocs.len), n.data, n.globals)
         }
     }
 
     jit_write(true)
     if ir.data.len != 0 {
         n.data[0:ir.data.len] = ir.data[0..]
-        ir_relocate(n.data, ir.data_relocs.ptr, u32(ir.data_relocs.len), n.data)
+        ir_relocate(n.data, ir.data_relocs.ptr, u32(ir.data_relocs.len), n.data, n.globals)
     }
     return true
 }

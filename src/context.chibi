@@ -16,6 +16,15 @@ struct ContextChange {
     used: bool,
 }
 
+struct ContextStart {
+    name: NameId,
+    decl: u32,
+    node: u32,
+    field: u32,
+    first_const: u32,
+    nconsts: u32,
+}
+
 @cold fn declare_context(c: *Checker, file: u32, first: u32, root: u32, chosen: bool) {
     if chosen {
         report(c, file, c.files[file].nodes.tokens[root], .context_choice)
@@ -85,10 +94,121 @@ fn refuse_twice(c: *Checker) {
         }
     }
 
+    for &start in c.context_starts {
+        start.field = c.named[start.name].bound
+    }
     for decl in c.context_blocks {
         first := c.decls[decl].members
         for m in c.members[first..first + entry_count(c, decl)] {
             c.named[m.name].bound = 0
+        }
+    }
+}
+
+@cold fn note_start(c: *Checker, node: u32) -> u32 {
+    file := c.body.file
+    end := list_end(c.files[file].nodes.kinds, node)
+    first := u32(c.start_consts.len)
+    for const_, k in c.local_consts {
+        if const_visible(c, u32(k)) {
+            c.start_consts.push(const_)
+        }
+    }
+    c.context_starts.push(ContextStart.{
+        .name = node_name(c, file, end),
+        .decl = c.body.decl,
+        .node = end,
+        .first_const = first,
+        .nconsts = u32(c.start_consts.len) - first,
+    })
+    return end
+}
+
+fn start_token(c: *Checker, start: ContextStart) -> SetInput {
+    file := c.decls[start.decl].file
+    return SetInput.{ .file = file, .token = c.files[file].nodes.tokens[start.node] }
+}
+
+fn refuse_starts_twice(c: *Checker) {
+    for &start, i in c.context_starts {
+        first := c.named[start.name].bound
+        if first == 0 {
+            c.named[start.name].bound = u32(i) + 1
+            continue
+        }
+        at := start_token(c, start.*)
+        report_from(c, at.file, at.token, .context_given, 0, 0, start_token(c, c.context_starts[first - 1]))
+        start.name = .none
+    }
+    for start in c.context_starts {
+        c.named[start.name].bound = 0
+    }
+}
+
+fn start_value(c: *Checker, start: ContextStart, type: TypeId) -> u32 {
+    at := start_token(c, start)
+    first := opening_node(c.files[at.file].nodes.kinds, start.node) + 1
+    fence_stack(c, start.node - first + 3, 0)
+    base := c.stack.len
+    frame := open_frame(c, start.decl)
+    for const_ in c.start_consts[start.first_const..start.first_const + start.nconsts] {
+        bind_outer(c, node_name(c, at.file, const_.node), const_.node, const_.value)
+    }
+
+    push(c, at.token, .type, u32(type))
+    push(c, at.token, TypeId(OPERAND_MARKER + u32(NodeKind.value)), 0)
+    walk(c, start.decl, first, start.node)
+    value := default_value(c, at.file, at.token, pop(c), type)
+    pop_to(c, base)
+    close_frame(c, start.decl, &frame)
+    unfence_stack(c)
+    return value
+}
+
+fn give_start(c: *Checker, decl: u32, k: u32, start: ContextStart) {
+    if c.decls[decl].kind == DECL_UNION {
+        at := start_token(c, start)
+        report(c, at.file, at.token, .unsupported)
+        return
+    }
+    if is_promoted(c, decl, k) {
+        inner := c.types[c.members[unnamed_holder(c, decl, k)].type].arg0
+        give_start(c, inner, find_member(c, inner, start.name), start)
+        return
+    }
+    value := start_value(c, start, c.members[k].type)
+    c.members[k].value = value
+}
+
+fn settle_starts(c: *Checker, decl: u32) {
+    d := &c.decls[decl]
+    no_zero := false
+    for m in c.members[d.members..d.members + d.member_count] {
+        inner := c.types[m.type].arg0
+        if m.name == .none and c.types[m.type].kind == TYPE_STRUCT and c.decls[inner].kind != DECL_UNION {
+            settle_starts(c, inner)
+        }
+        no_zero = no_zero or m.value == MEMBER_NONE and !has_zero(c, m.type)
+    }
+    d.flags.no_zero = no_zero
+}
+
+fn give_starts(c: *Checker, complete: bool) {
+    refuse_starts_twice(c)
+    for start in c.context_starts {
+        if start.name == .none {
+            continue
+        }
+        if start.field != 0 {
+            give_start(c, block_of(c, start.field - 1), start.field - 1, start)
+        } else if complete {
+            at := start_token(c, start)
+            report(c, at.file, at.token, .context_unknown)
+        }
+    }
+    if c.context_starts.len != 0 {
+        for decl in c.context_blocks {
+            settle_starts(c, decl)
         }
     }
 }
@@ -120,6 +240,7 @@ fn fields_start(c: *Checker, decl: u32) -> bool {
     c.decls[c.context].flags.incomplete = !complete or !starts
     if starts {
         refuse_twice(c)
+        give_starts(c, complete)
     }
 
     c.stack.reserve(c.context_blocks.len + 1)

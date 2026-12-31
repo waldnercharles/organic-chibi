@@ -56,7 +56,7 @@ fn mark_targets(c: *Checker, r: *Reach, image: [*]u8, relocs: []u32) {
             mark_func(c, r, slot_fn(word))
         } else if slot_fn(word) != 0 {
             mark_taken(c, r, slot_fn(word))
-        } else {
+        } else if !is_global_word(word) {
             mark_object(c, r, u32(word))
         }
     }
@@ -197,7 +197,7 @@ fn reach_offset(c: *Checker, r: *Reach, at: u32) -> u32 {
 }
 
 fn moved_word(c: *Checker, r: *Reach, word: u64) -> u64 {
-    return if slot_fn(word) != 0 then word else u64(reach_offset(c, r, u32(word)))
+    return if slot_fn(word) != 0 or is_global_word(word) then word else u64(reach_offset(c, r, u32(word)))
 }
 
 fn move_objects(c: *Checker, r: *Reach) {

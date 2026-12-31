@@ -466,9 +466,9 @@ stride(const Checker *c, u32 g)
 }
 
 static void
-place_image(u8 *image, const u32 *relocs, u32 count, const u8 *data)
+place_image(IrReference *r, u8 *image, const u32 *relocs, u32 count)
 {
-    ir_relocate(image, relocs, count, data);
+    ir_relocate(image, relocs, count, r->data, r->globals);
     for (u32 k = 0; k < count; k++) {
         u64 word;
         memcpy(&word, image + relocs[k], sizeof word);
@@ -558,15 +558,14 @@ ir_reference_init(IrReference *r, const Checker *c)
     }
 
     r->data = malloc(ir->data.len + 1);
+    r->globals = calloc(ir->globals_size + 1, 1);
     if (ir->data.len) {
         memcpy(r->data, ir->data.ptr, ir->data.len);
-        place_image(r->data, ir->data_relocs.ptr, (u32)ir->data_relocs.len, r->data);
+        place_image(r, r->data, ir->data_relocs.ptr, (u32)ir->data_relocs.len);
     }
-
-    r->globals = calloc(ir->globals_size + 1, 1);
     if (ir->globals.len) {
         memcpy(r->globals, ir->globals.ptr, ir->globals.len);
-        place_image(r->globals, ir->global_relocs.ptr, (u32)ir->global_relocs.len, r->data);
+        place_image(r, r->globals, ir->global_relocs.ptr, (u32)ir->global_relocs.len);
     }
 }
 

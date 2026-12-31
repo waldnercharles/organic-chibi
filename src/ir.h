@@ -31,6 +31,7 @@ typedef enum
     TRAP_ALLOCATOR,
     TRAP_MEMORY,
     TRAP_MARK,
+    TRAP_UNSET,
     NTRAPS,
 } TrapKind;
 
@@ -143,6 +144,6 @@ typedef struct
     GROWABLE(u32) objects;
 } Ir;
 
-void ir_relocate(u8 *image, const u32 *relocs, u32 count, const u8 *data);
+void ir_relocate(u8 *image, const u32 *relocs, u32 count, const u8 *data, const u8 *globals);
 
 #endif

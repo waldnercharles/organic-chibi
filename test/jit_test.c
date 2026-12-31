@@ -2919,6 +2919,34 @@ TEST_CASE(empty_globals)
     return true;
 }
 
+TEST_CASE(aligns_arrays)
+{
+    static const char TEXT[] =
+        "one: u8 = 1\n"
+        "four := i32.[ 1, 2, 3, 4 ]\n"
+        "two: u8 = 2\n"
+        "key: [2]u64 = .[ 1, 2 ]\n"
+        "three: u8 = 3\n"
+        "few: [3]i32 = .[ 1, 2, 3 ]\n"
+        "low: u8\n"
+        "text: [16]u8\n"
+        "high: u8\n"
+        "grid: [2][4]u16\n";
+
+    Program p;
+    REQUIRE(build(&p, TEXT));
+
+    const u32 *at = p.c.decls.value;
+    REQUIRE(at[decl_named(&p, "four")] == 16);
+    REQUIRE(at[decl_named(&p, "key")] == 48);
+    REQUIRE(at[decl_named(&p, "few")] == 68);
+    REQUIRE(at[decl_named(&p, "text")] == at[decl_named(&p, "low")] + 16);
+    REQUIRE(at[decl_named(&p, "grid")] == at[decl_named(&p, "high")] + 16);
+    REQUIRE(at[decl_named(&p, "text")] % 16 == 0);
+    release_program(&p);
+    return true;
+}
+
 TEST_CASE(globals)
 {
     Program p;
@@ -9783,6 +9811,98 @@ TEST_CASE(arenas)
     return true;
 }
 
+static const char *const VARIABLE_ADDRESSES_NAMES[] = {
+    "gv0", "gv1", "gv2", "gv3", "gv4", "gv5", "gv6", "gv7", "gv8", "gv9", "gv10",
+};
+
+static const CallCase VARIABLE_ADDRESSES_CASES[] = {
+    { "gv0", 0, 0, 50710, 0 },
+    { "gv1", 0, 0, 576480100, 0 },
+    { "gv2", 0, 0, 23041, 0 },
+    { "gv3", 0, 0, 16, 0 },
+    { "gv4", 0, 0, 7050158, 0 },
+    { "gv5", 0, 0, 136260, 0 },
+    { "gv6", 0, 0, 11, 0 },
+    { "gv7", 0, 0, 5536344, 0 },
+    { "gv8", 0, 0, 61, 0 },
+    { "gv9", 0, 0, 15392, 0 },
+    { "gv10", 0, 0, 17509790, 0 },
+    { "gv0", 3, 2, 70410, 0 },
+    { "gv1", 3, 2, 11798514, 0 },
+    { "gv2", 3, 2, 386580611072, 0 },
+    { "gv3", 3, 2, 9725, 0 },
+    { "gv4", 3, 2, 19058292, 0 },
+    { "gv5", 3, 2, 13, 0 },
+    { "gv6", 3, 2, 300229, 0 },
+    { "gv7", 3, 2, 5536375, 0 },
+    { "gv8", 3, 2, 181, 0 },
+    { "gv9", 3, 2, 24008, 0 },
+    { "gv10", 3, 2, 21883763, 0 },
+    { "gv0", 6, -3, 20110, 0 },
+    { "gv1", 6, -3, 82303879, 0 },
+    { "gv2", 6, -3, 6556396632521310208, 0 },
+    { "gv3", 6, -3, 33413, 0 },
+    { "gv4", 6, -3, 31038146, 0 },
+    { "gv5", 6, -3, 200904, 0 },
+    { "gv6", 6, -3, 599720, 0 },
+    { "gv7", 6, -3, 5536606, 0 },
+    { "gv8", 6, -3, 141, 0 },
+    { "gv9", 6, -3, 32843, 0 },
+    { "gv10", 6, -3, 10948628, 0 },
+    { "gv0", -1, 5, 100810, 0 },
+    { "gv1", -1, 5, 11848935, 0 },
+    { "gv2", -1, 5, 360287970189639770, 0 },
+    { "gv3", -1, 5, 273096, 0 },
+    { "gv4", -1, 5, 3070340, 0 },
+    { "gv5", -1, 5, 46, 0 },
+    { "gv6", -1, 5, -99471, 0 },
+    { "gv7", -1, 5, 5536364, 0 },
+    { "gv8", -1, 5, 262, 0 },
+    { "gv9", -1, 5, 10666, 0 },
+    { "gv10", -1, 5, 28444817, 0 },
+    { "gv0", 13, 12, 53010, 0 },
+    { "gv1", 13, 12, 576508912, 0 },
+    { "gv2", 13, 12, 25345942043492352, 0 },
+    { "gv3", 13, 12, 238750, 0 },
+    { "gv4", 13, 12, 59098872, 0 },
+    { "gv5", 13, 12, 23, 0 },
+    { "gv6", 13, 12, 1301211, 0 },
+    { "gv7", 13, 12, 5536475, 0 },
+    { "gv8", 13, 12, 22, 0 },
+    { "gv9", 13, 12, 52910, 0 },
+    { "gv10", 13, 12, 20133137, 0 },
+    { "gv0", -3, -3, 50110, 0 },
+    { "gv1", -3, -3, 82347097, 0 },
+    { "gv2", -3, -3, 25610924345786368, 0 },
+    { "gv3", -3, -3, 54755, 0 },
+    { "gv4", -3, -3, -4962016, 0 },
+    { "gv5", -3, -3, 38, 0 },
+    { "gv6", -3, -3, -300280, 0 },
+    { "gv7", -3, -3, 5536408, 0 },
+    { "gv8", -3, -3, 101, 0 },
+    { "gv9", -3, -3, 4884, 0 },
+    { "gv10", -3, -3, 16853771, 0 },
+};
+
+TEST_CASE(variable_addresses)
+{
+    Program p;
+    REQUIRE(build(&p, VARIABLE_ADDRESSES));
+    catch_traps();
+    for (size_t i = 0; i < sizeof VARIABLE_ADDRESSES_CASES / sizeof VARIABLE_ADDRESSES_CASES[0]; i++) {
+        const CallCase t = VARIABLE_ADDRESSES_CASES[i];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, VARIABLE_ADDRESSES_NAMES, sizeof VARIABLE_ADDRESSES_NAMES / sizeof VARIABLE_ADDRESSES_NAMES[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_VIEW_FUNCTIONS[] = {
     "sv_index", "sv_constant", "sv_literal", "sv_each", "sv_receiver", "sv_fill", "sv_copy", "sv_mismatch", "sv_equal", "sv_count", "sv_slice", "sv_bytes", "sv_loop", "sv_word", "sv_pass", "sv_cstring",
 };
@@ -10895,6 +11015,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(structs_by_address);
     RUN_TEST_CASE(constant_conditions);
     RUN_TEST_CASE(constant_tables);
+    RUN_TEST_CASE(aligns_arrays);
     RUN_TEST_CASE(globals);
     RUN_TEST_CASE(empty_globals);
     RUN_TEST_CASE(deep_logic);
@@ -10937,6 +11058,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(folded_addresses);
     RUN_TEST_CASE(overlapping_copies);
     RUN_TEST_CASE(split_locals);
+    RUN_TEST_CASE(variable_addresses);
     RUN_TEST_CASE(arenas);
     RUN_TEST_CASE(own_allocators);
     RUN_TEST_CASE(constant_addresses);

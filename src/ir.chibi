@@ -14,7 +14,8 @@ const TRAP_ASSERT := 9
 const TRAP_ALLOCATOR := 10
 const TRAP_MEMORY := 11
 const TRAP_MARK := 12
-const NTRAPS := 13
+const TRAP_UNSET := 13
+const NTRAPS := 14
 
 const QUOTE_OPEN := 0
 const QUOTE_CONST := 1
@@ -69,6 +70,7 @@ struct IrCode {
 
 const SLOT_FN := 0x7F4E000000000000
 const SLOT_C := 0x100000000
+const WORD_GLOBAL: u64 = 1 << 62
 
 enum Runs: u32 {
     maybe,
@@ -167,10 +169,29 @@ fn slot_fn(word: u64) -> u32 {
     return if word & ~u64(SLOT_C | 0xFFFFFFFF) == SLOT_FN then u32(word & 0xFFFFFFFF) else 0
 }
 
-export fn ir_relocate(image: [*]u8, relocs: [*]u32, count: u32, data: [*]u8) {
+fn global_word(decl: u32, offset: u64) -> u64 {
+    assert(decl < 1 << 30 and offset < 1 << 31)
+    return WORD_GLOBAL | u64(decl) << 31 | offset
+}
+
+fn is_global_word(word: u64) -> bool {
+    return word >> 61 == 2
+}
+
+fn global_decl(word: u64) -> u32 {
+    return u32(word >> 31 & 0x3FFFFFFF)
+}
+
+fn global_offset(word: u64) -> u64 {
+    return word & 0x7FFFFFFF
+}
+
+export fn ir_relocate(image: [*]u8, relocs: [*]u32, count: u32, data: [*]u8, globals: ?[*]u8) {
     for k in 0..count {
         at := image + relocs[k]
         word := mem.unaligned_load(u64, at)
-        mem.unaligned_store(at, if slot_fn(word) == 0 then word + bitcast(u64, data) else word)
+        if slot_fn(word) == 0 {
+            mem.unaligned_store(at, if is_global_word(word) then bitcast(u64, globals) + global_offset(word) else bitcast(u64, data) + word)
+        }
     }
 }
