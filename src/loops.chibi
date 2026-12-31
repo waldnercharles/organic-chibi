@@ -572,7 +572,7 @@ fn points_to_many(c: *Checker, type_in: TypeId) -> bool {
     return c.types[type].kind == TYPE_MANY or is_array(c, pointed_to(c, type))
 }
 
-fn add_view(h: *Hoist, first: int, type: TypeId, many: bool) {
+fn add_view(h: *Hoist, first: int, type: TypeId, many: bool = false) {
     for &view in h.views[first..] {
         if view.type == type {
             view.many = view.many or many
@@ -589,7 +589,7 @@ fn add_views(h: *Hoist, first: int, from: TypeId, to: TypeId) {
     many := !points_to_many(c, from) and points_to_many(c, to)
     if a == b and many or a != b and (many or !is_same_object(c, a, b)) {
         add_view(h, first, a, a == b)
-        add_view(h, first, b, false)
+        add_view(h, first, b)
     }
 }
 

@@ -106,7 +106,7 @@ fn reach_from(c: *Checker, r: *Reach, f: u32) {
     }
 }
 
-fn reach_all(c: *Checker, r: *Reach, all: bool) {
+fn reach_all(c: *Checker, r: *Reach, all: bool = false) {
     ir := &c.ir
     r.funcs.resize(ir.funcs.len)
     r.taken.resize(ir.funcs.len)
@@ -172,7 +172,7 @@ fn reach_free(r: *Reach) {
 @noinline fn reject_run_time_code(c: *Checker) {
     ir := &c.ir
     r := Reach.{}
-    reach_all(c, &r, false)
+    reach_all(c, &r)
     for &fn_, f in ir.funcs {
         if !r.funcs[f] or fn_.failed {
             continue

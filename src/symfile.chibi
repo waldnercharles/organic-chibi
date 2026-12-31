@@ -915,7 +915,7 @@ fn write_frames(b: *Bytes, s: *Symfile, t: *SymfileTarget, code: ?[*]u8) {
     }
 }
 
-fn write_section(b: *Bytes, name: u32, type: u32, flags: u64, addr: u64, offset: u64, size: u64, link: u32, info: u32, align: u64, entsize: u64) {
+fn write_section(b: *Bytes, name: u32, type: u32, offset: u64, size: u64, flags: u64 = 0, addr: u64 = 0, link: u32 = 0, info: u32 = 0, align: u64 = 1, entsize: u64 = 0) {
     bytes_u32(b, name)
     bytes_u32(b, type)
     bytes_u64(b, flags)
@@ -1016,13 +1016,13 @@ export fn symfile_write(s: *Symfile, c: *Checker, t: *SymfileTarget, code: ?[*]u
     headers := b.count
     b.at[b.count:SECTION_HEADER_BYTES] = 0
     b.count += SECTION_HEADER_BYTES
-    write_section(&b, name_offsets[SECTION_TEXT], SHT_NOBITS, SHF_ALLOC | SHF_EXECINSTR, bitcast(u64, code), ELF_HEADER_BYTES, code_size, 0, 0, 16, 0)
+    write_section(&b, name_offsets[SECTION_TEXT], SHT_NOBITS, ELF_HEADER_BYTES, code_size, .flags = SHF_ALLOC | SHF_EXECINSTR, .addr = bitcast(u64, code), .align = 16)
     for k in SECTION_ABBREV..=SECTION_FRAME {
-        write_section(&b, name_offsets[k], SHT_PROGBITS, 0, 0, offsets[k], sizes[k], 0, 0, 1, 0)
+        write_section(&b, name_offsets[k], SHT_PROGBITS, offsets[k], sizes[k])
     }
-    write_section(&b, name_offsets[SECTION_SYMTAB], SHT_SYMTAB, 0, 0, offsets[SECTION_SYMTAB], sizes[SECTION_SYMTAB], SECTION_STRTAB, 1, 8, SYMBOL_BYTES)
+    write_section(&b, name_offsets[SECTION_SYMTAB], SHT_SYMTAB, offsets[SECTION_SYMTAB], sizes[SECTION_SYMTAB], .link = SECTION_STRTAB, .info = 1, .align = 8, .entsize = SYMBOL_BYTES)
     for k in SECTION_STRTAB..=SECTION_SHSTRTAB {
-        write_section(&b, name_offsets[k], SHT_STRTAB, 0, 0, offsets[k], sizes[k], 0, 0, 1, 0)
+        write_section(&b, name_offsets[k], SHT_STRTAB, offsets[k], sizes[k])
     }
     assert(b.count <= cap)
     h := Bytes.{ .at = out, .count = 0 }

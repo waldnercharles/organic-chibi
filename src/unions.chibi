@@ -186,7 +186,7 @@ fn push_live(c: *Checker, whole: Operand, member: u32, when: u32, flip: u32) -> 
     ops := c.body.code.ops[c.body.first..]
     op := ops[at]
     load := tag_load(c, at)
-    if !stays(c, load, NO_SLOT, SHARED) {
+    if !stays(c, load, SHARED) {
         return 0
     }
 
@@ -290,7 +290,7 @@ fn is_live(c: *Checker, file: u32, token: u32, whole: Operand, key: u32) -> bool
 
 @cold fn refuse_member_read(c: *Checker, file: u32, token: u32, o: Operand, name: NameId, key: u32, kind: DiagnosticKind) -> Operand {
     if o.type == OPERAND_ADDRESS {
-        emit(c, .drop, .none, value_of(o))
+        emit(c, .drop, .a = value_of(o))
     }
     shown := if kind == .dead_member then SHOWN_MEMBER | u32(name) else u32(name)
     report_follow_up(c, file, token, kind, shown, 0, has_failed_part(c, place_type(c, o)))
@@ -312,7 +312,7 @@ fn is_live(c: *Checker, file: u32, token: u32, whole: Operand, key: u32) -> bool
     laid_out := is_storable(c, type) or lays_out(c, file, token, type)
     if !laid_out or m.type == .none or !is_storable(c, m.type) and !lays_out(c, file, token, m.type) {
         if o.type == OPERAND_ADDRESS {
-            emit(c, .drop, .none, value_of(o))
+            emit(c, .drop, .a = value_of(o))
         }
         return poison
     }
@@ -380,7 +380,7 @@ fn kept_union(c: *Checker, kept: u32, whole: Operand) -> Operand {
     decl := c.types[type].arg0
     name := c.members[field_member(c, decl, field.b)].name
     key := filled_key(c, whole, field.b)
-    note_write(c, value_of(whole), type, false)
+    note_write(c, value_of(whole), type)
 
     kept := keep_union(c, whole)
     if kept != NO_SLOT or value_of(whole) != field.a {
@@ -502,7 +502,7 @@ fn arm_member(c: *Checker, s: *Switch) -> u32 {
     if last > s.first_case and c.cases[last - 1].arm == arm or c.cases[last].lo != c.cases[last].hi {
         return NO_SLOT
     }
-    return tagged_member(c, s.tagged, c.cases[last].lo ^ order_key(c, s.type, 0))
+    return tagged_member(c, s.tagged, c.cases[last].lo ^ order_key(c, s.type))
 }
 
 fn pointer_to(c: *Checker, place: Operand) -> Operand {
@@ -522,7 +522,7 @@ fn payload_operand(c: *Checker, file: u32, token: u32, s: *Switch, member: u32) 
     if s.by_pointer {
         return pointer_to(c, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address })
     }
-    return field_at(c, file, token, type, address, false, false)
+    return field_at(c, file, token, type, address)
 }
 
 @noinline fn open_arm(c: *Checker, file: u32, token: u32) {
@@ -634,7 +634,7 @@ fn index_tags(c: *Checker, decl: u32, file: u32) {
     given := TypeId(c.stack[m + 1].operand.ref)
     root := c.decls[decl].root
     payload := u32(c.decls.len)
-    type := add_type(c, TYPE_STRUCT, payload, 0)
+    type := add_type(c, TYPE_STRUCT, payload)
     incomplete := c.decls[decl].flags.incomplete or given == .none
     c.decls.push(Decl.{
         .kind = DECL_UNION,

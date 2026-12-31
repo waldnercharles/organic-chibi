@@ -137,15 +137,15 @@ fn c_kind_bits(tk: u8) -> u32 {
 }
 
 fn c_ex_fail(r: *CReader) -> u32 {
-    return c_mx_fail(r, 0, .none)
+    return c_mx_fail(r)
 }
 
 fn c_ex_refuse(r: *CReader, reason: string) -> u32 {
-    return c_mx_fail(r, 0, names_intern(r.names, reason.ptr, u32(reason.len)))
+    return c_mx_fail(r, .reason = names_intern(r.names, reason.ptr, u32(reason.len)))
 }
 
 fn c_st_fail(r: *CReader, stub: u8 = 0) -> bool {
-    return c_mx_fail(r, stub, .none) != 0
+    return c_mx_fail(r, stub) != 0
 }
 
 fn c_st_refuse(r: *CReader, reason: string) -> bool {
@@ -153,7 +153,7 @@ fn c_st_refuse(r: *CReader, reason: string) -> bool {
 }
 
 fn c_ex_unusable(r: *CReader, name: NameId) -> u32 {
-    return c_mx_fail(r, 0, c_name_reason(r, "it uses `", name, "`, which can't be imported"))
+    return c_mx_fail(r, .reason = c_name_reason(r, "it uses `", name, "`, which can't be imported"))
 }
 
 fn c_ex_value(r: *CReader, v: CValue, spelling: u32 = SPELL_DECIMAL) -> u32 {
@@ -177,8 +177,8 @@ fn c_ex_null(r: *CReader, type: u32) -> u32 {
     return c_mx_node(r, CNode.{ .kind = N_NULL, .type = type, .tk = KIND_OTHER })
 }
 
-fn c_ex_typed(r: *CReader, kind: u8, op: u8, a: u32, b: u32, c: u32, type: u32) -> u32 {
-    return c_mx_node(r, CNode.{ .kind = kind, .op = op, .a = a, .b = b, .c = c, .type = type, .tk = c_mx_kind_of(r, type, true) })
+fn c_ex_typed(r: *CReader, kind: u8, type: u32, a: u32 = 0, b: u32 = 0, c: u32 = 0, op: u8 = 0) -> u32 {
+    return c_mx_node(r, CNode.{ .kind = kind, .op = op, .a = a, .b = b, .c = c, .type = type, .tk = c_mx_kind_of(r, type, .cast = true) })
 }
 
 fn c_ex_nil(x: CNode) -> bool {
@@ -205,7 +205,7 @@ fn c_ex_local(r: *CReader, l: u32) -> u32 {
         x.uses = if x.statement == r.code.statement then x.uses + 1 else 1
         x.statement = r.code.statement
     }
-    return c_ex_typed(r, N_LOCAL, 0, l, 0, 0, x.type)
+    return c_ex_typed(r, N_LOCAL, x.type, l)
 }
 
 fn c_ex_base(r: *CReader, n: u32) -> CNode {
@@ -253,7 +253,7 @@ fn c_ex_condition(r: *CReader, n: u32) -> bool {
     return c_ex_number(r, n)
 }
 
-fn c_ex_settled(r: *CReader, n: u32, truth: bool) -> bool {
+fn c_ex_settled(r: *CReader, n: u32, truth: bool = false) -> bool {
     return r.nodes[n].kind == N_VALUE and c_truth(c_mx_cvalue(r.nodes[n])) == truth
 }
 
@@ -275,7 +275,7 @@ fn c_ex_load(r: *CReader, n: u32) -> u32 {
         return c_ex_fail(r)
     }
     c_ex_touch(r, n, L_ADDRESSED)
-    return c_ex_typed(r, N_DECAY, 0, n, 0, 0, c_type(r, TY_PTR, r.types[t].arg0, 0, TF_MANY | TF_NONNULL))
+    return c_ex_typed(r, N_DECAY, c_type(r, TY_PTR, r.types[t].arg0, .flags = TF_MANY | TF_NONNULL), n)
 }
 
 fn c_ex_flow(r: *CReader, from: u32, to: u32, carries: u32) {
@@ -342,7 +342,7 @@ fn c_same_spelling(r: *CReader, a: u32, b: u32) -> bool {
     return same
 }
 
-fn c_ex_give(r: *CReader, l: u32, n: u32, same: bool) -> void {
+fn c_ex_give(r: *CReader, l: u32, n: u32, same: bool = false) -> void {
     if r.code.unevaluated != 0 {
         return
     }
@@ -380,7 +380,7 @@ fn c_ex_give(r: *CReader, l: u32, n: u32, same: bool) -> void {
 fn c_ex_accepts(r: *CReader, type: u32, n: u32) -> bool {
     x := r.nodes[n]
     t := c_resolve(r, type)
-    tk := c_mx_kind_of(r, t, true)
+    tk := c_mx_kind_of(r, t, .cast = true)
     if tk < KIND_PARAMS {
         if tk == KIND_BOOL {
             return c_ex_condition(r, n)
@@ -395,7 +395,7 @@ fn c_ex_accepts(r: *CReader, type: u32, n: u32) -> bool {
 
 fn c_ex_convert(r: *CReader, type: u32, n: u32) -> u32 {
     x := r.nodes[n]
-    tk := c_mx_kind_of(r, type, true)
+    tk := c_mx_kind_of(r, type, .cast = true)
     if tk == KIND_VOID {
         return c_mx_node(r, CNode.{ .kind = N_VOID, .a = n, .type = T_VOID, .tk = KIND_VOID })
     }
@@ -410,8 +410,8 @@ fn c_ex_convert(r: *CReader, type: u32, n: u32) -> u32 {
         if tk == KIND_BOOL and !c_ex_condition(r, n) or tk != KIND_BOOL and !c_ex_number(r, n) and (c_mx_float(tk) or !pointer) {
             return c_ex_fail(r)
         }
-        from := if pointer and tk != KIND_BOOL then c_ex_typed(r, N_BITCAST, 0, n, 0, 0, T_INTS + U64) else n
-        return if from != n and tk == KIND_U64 then from else c_ex_typed(r, N_CAST, 0, from, 0, 0, type)
+        from := if pointer and tk != KIND_BOOL then c_ex_typed(r, N_BITCAST, T_INTS + U64, n) else n
+        return if from != n and tk == KIND_U64 then from else c_ex_typed(r, N_CAST, type, from)
     }
     if r.types[c_resolve(r, type)].kind != TY_PTR or c_type_stub(r, type) != 0 {
         return c_ex_fail(r)
@@ -422,7 +422,7 @@ fn c_ex_convert(r: *CReader, type: u32, n: u32) -> u32 {
     if x.kind == N_FN or !c_ex_integer(r, n) and c_mx_pointer(r, n) == 0 {
         return c_ex_fail(r)
     }
-    return c_ex_typed(r, N_CAST, 0, n, 0, 0, type)
+    return c_ex_typed(r, N_CAST, type, n)
 }
 
 fn c_ex_unary_op(r: *CReader, k: u8, a: u32) -> u32 {
@@ -432,13 +432,13 @@ fn c_ex_unary_op(r: *CReader, k: u8, a: u32) -> u32 {
         return c_ex_value(r, v, if k == '+' then x.c else SPELL_DECIMAL)
     }
     if k == '!' {
-        return if c_ex_condition(r, a) then c_ex_typed(r, N_UNARY, k, a, 0, 0, T_INTS + I32) else c_ex_fail(r)
+        return if c_ex_condition(r, a) then c_ex_typed(r, N_UNARY, T_INTS + I32, a, .op = k) else c_ex_fail(r)
     }
     if !c_ex_number(r, a) or k == '~' and c_mx_float(x.tk) {
         return c_ex_fail(r)
     }
     type := c_kind_type(c_mx_promote(x.tk))
-    return if k == '+' then c_ex_typed(r, N_CAST, 0, a, 0, 0, type) else c_ex_typed(r, N_UNARY, k, a, 0, 0, type)
+    return if k == '+' then c_ex_typed(r, N_CAST, type, a) else c_ex_typed(r, N_UNARY, type, a, .op = k)
 }
 
 fn c_ex_step_type(r: *CReader, p: u32) -> u32 {
@@ -449,7 +449,7 @@ fn c_ex_step_type(r: *CReader, p: u32) -> u32 {
     } else if r.types[target].kind == TY_FN or c_type_stub(r, elem) != 0 {
         return 0
     }
-    return c_type(r, TY_PTR, elem, 0, TF_MANY | TF_NONNULL)
+    return c_type(r, TY_PTR, elem, .flags = TF_MANY | TF_NONNULL)
 }
 
 fn c_ex_offset(r: *CReader, k: u8, a: u32, b: u32) -> u32 {
@@ -458,7 +458,7 @@ fn c_ex_offset(r: *CReader, k: u8, a: u32, b: u32) -> u32 {
         return c_ex_fail(r)
     }
     c_ex_shape(r, a, L_MANY)
-    return c_ex_typed(r, N_OFFSET, k, a, b, 0, type)
+    return c_ex_typed(r, N_OFFSET, type, a, b, .op = k)
 }
 
 fn c_ex_pair(r: *CReader, a: u32, b: u32) {
@@ -491,7 +491,7 @@ fn c_ex_binary_op(r: *CReader, k: u8, a: u32, b: u32) -> u32 {
         }
         c_ex_shape(r, a, L_MANY)
         c_ex_shape(r, b, L_MANY)
-        return c_ex_typed(r, N_DIFFERENCE, k, a, b, 0, T_INTS + I64)
+        return c_ex_typed(r, N_DIFFERENCE, T_INTS + I64, a, b, .op = k)
     }
     if (k == '+' or k == '-') and p != 0 {
         return c_ex_offset(r, k, a, b)
@@ -510,7 +510,7 @@ fn c_ex_binary_op(r: *CReader, k: u8, a: u32, b: u32) -> u32 {
         } else {
             c_ex_pair(r, a, b)
         }
-        return c_ex_typed(r, N_BINARY, k, a, b, 0, T_INTS + I32)
+        return c_ex_typed(r, N_BINARY, T_INTS + I32, a, b, .op = k)
     }
     if k == CT_ANDAND or k == CT_OROR {
         if !c_ex_condition(r, a) or !c_ex_condition(r, b) {
@@ -519,7 +519,7 @@ fn c_ex_binary_op(r: *CReader, k: u8, a: u32, b: u32) -> u32 {
         if x.kind == N_VALUE and (y.kind == N_VALUE or c_ex_settled(r, a, k == CT_OROR)) {
             return c_ex_int(r, u32(if k == CT_OROR then c_truth(c_mx_cvalue(x)) or c_truth(c_mx_cvalue(y)) else c_truth(c_mx_cvalue(x)) and c_truth(c_mx_cvalue(y))))
         }
-        return c_ex_typed(r, N_LOGIC, k, a, b, 0, T_INTS + I32)
+        return c_ex_typed(r, N_LOGIC, T_INTS + I32, a, b, .op = k)
     }
     if x.kind == N_VALUE and y.kind == N_VALUE {
         v := c_apply(k, c_mx_cvalue(x), c_mx_cvalue(y)) catch { return c_ex_fail(r) }
@@ -531,7 +531,7 @@ fn c_ex_binary_op(r: *CReader, k: u8, a: u32, b: u32) -> u32 {
         return c_ex_fail(r)
     }
     tk := if shift then c_mx_promote(x.tk) else c_mx_arith(x.tk, y.tk)
-    return c_ex_typed(r, N_BINARY, k, a, b, 0, if c_compare(k) then T_INTS + I32 else c_kind_type(tk))
+    return c_ex_typed(r, N_BINARY, if c_compare(k) then T_INTS + I32 else c_kind_type(tk), a, b, .op = k)
 }
 
 fn c_ex_cond(r: *CReader, c: u32, a: u32, b: u32) -> u32 {
@@ -543,14 +543,14 @@ fn c_ex_cond(r: *CReader, c: u32, a: u32, b: u32) -> u32 {
     fixed := r.nodes[c].kind == N_VALUE
     chosen := if !fixed or c_truth(c_mx_cvalue(r.nodes[c])) then a else b
     if x.tk == KIND_VOID and y.tk == KIND_VOID {
-        return if fixed then chosen else c_ex_typed(r, N_COND, 0, c, a, b, T_VOID)
+        return if fixed then chosen else c_ex_typed(r, N_COND, T_VOID, c, a, b)
     }
     if c_ex_number(r, a) and c_ex_number(r, b) {
         type := c_kind_type(c_mx_arith(x.tk, y.tk))
         if fixed {
-            return if r.nodes[chosen].tk == c_mx_kind_of(r, type, true) then chosen else c_ex_convert(r, type, chosen)
+            return if r.nodes[chosen].tk == c_mx_kind_of(r, type, .cast = true) then chosen else c_ex_convert(r, type, chosen)
         }
-        return c_ex_typed(r, N_COND, 0, c, a, b, type)
+        return c_ex_typed(r, N_COND, type, c, a, b)
     }
     p := c_mx_pointer(r, a)
     q := c_mx_pointer(r, b)
@@ -561,10 +561,10 @@ fn c_ex_cond(r: *CReader, c: u32, a: u32, b: u32) -> u32 {
             same := r.nodes[chosen].kind == N_FN or c_resolve(r, r.nodes[chosen].type) == c_resolve(r, type)
             return if same then chosen else c_ex_convert(r, type, chosen)
         }
-        return c_ex_typed(r, N_COND, 0, c, a, b, type)
+        return c_ex_typed(r, N_COND, type, c, a, b)
     }
     if x.tk == KIND_OTHER and y.tk == KIND_OTHER and c_resolve(r, x.type) == c_resolve(r, y.type) and r.types[c_resolve(r, x.type)].kind == TY_RECORD {
-        return if fixed then chosen else c_ex_typed(r, N_COND, 0, c, a, b, x.type)
+        return if fixed then chosen else c_ex_typed(r, N_COND, x.type, c, a, b)
     }
     return c_ex_fail(r)
 }
@@ -582,16 +582,16 @@ fn c_ex_address(r: *CReader, a: u32) -> u32 {
         return c_ex_fail(r)
     }
     c_ex_touch(r, place, L_ADDRESSED)
-    return c_ex_typed(r, N_ADDRESS, 0, place, 0, 0, c_type(r, TY_PTR, x.type, 0, TF_NONNULL))
+    return c_ex_typed(r, N_ADDRESS, c_type(r, TY_PTR, x.type, .flags = TF_NONNULL), place)
 }
 
 fn c_ex_index(r: *CReader, a: u32, index: u32) -> u32 {
     x := r.nodes[a]
     if x.kind == N_DECAY {
-        return c_ex_typed(r, N_INDEX, 0, x.a, index, 0, r.types[c_mx_pointer(r, a)].arg0)
+        return c_ex_typed(r, N_INDEX, r.types[c_mx_pointer(r, a)].arg0, x.a, index)
     }
     if x.tk == KIND_OTHER and r.types[c_resolve(r, x.type)].kind == TY_ARRAY {
-        return c_ex_typed(r, N_INDEX, 0, a, index, 0, r.types[c_resolve(r, x.type)].arg0)
+        return c_ex_typed(r, N_INDEX, r.types[c_resolve(r, x.type)].arg0, a, index)
     }
     p := c_mx_pointer(r, a)
     elem := r.types[p].arg0
@@ -605,7 +605,7 @@ fn c_ex_index(r: *CReader, a: u32, index: u32) -> u32 {
     if !first {
         c_ex_shape(r, a, L_MANY)
     }
-    return c_ex_typed(r, N_INDEX, 0, a, if first then 0 else index, 0, elem)
+    return c_ex_typed(r, N_INDEX, elem, a, if first then 0 else index)
 }
 
 fn c_ex_member(r: *CReader, a: u32, name: NameId, arrow: bool) -> u32 {
@@ -628,11 +628,11 @@ fn c_ex_member(r: *CReader, a: u32, name: NameId, arrow: bool) -> u32 {
     }
     f := c_find_field(r, r.types[t].arg0, name)
     if f == NO_COUNT {
-        return c_mx_fail(r, 0, c_name_reason(r, "it uses the field `", name, "`, which this import holds in another form"))
+        return c_mx_fail(r, .reason = c_name_reason(r, "it uses the field `", name, "`, which this import holds in another form"))
     }
     x := r.fields[f]
     r.volatile = r.volatile or x.attrs & A_VOLATILE != 0
-    return c_ex_typed(r, N_FIELD, u8(through), base, u32(name), f + 1, if x.width != NO_COUNT then c_bits_read_type(r, x) else x.type)
+    return c_ex_typed(r, N_FIELD, if x.width != NO_COUNT then c_bits_read_type(r, x) else x.type, base, u32(name), f + 1, .op = u8(through))
 }
 
 fn c_ex_store(r: *CReader, op: u8, a: u32, b: u32, result: u8) -> u32 {
@@ -659,7 +659,7 @@ fn c_ex_store(r: *CReader, op: u8, a: u32, b: u32, result: u8) -> u32 {
     }
     c_ex_touch(r, a, L_STORED)
     if op == 0 and pointer and x.kind == N_LOCAL {
-        c_ex_give(r, x.a, b, true)
+        c_ex_give(r, x.a, b, .same = true)
     }
     n := c_mx_node(r, CNode.{ .kind = N_STORE, .op = result, .a = a, .b = b, .c = u32(op), .type = x.type, .tk = x.tk })
     if result != STORE_PLAIN and x.kind == N_LOCAL and r.code.guarded == 0 and r.code.unevaluated == 0 {
@@ -718,16 +718,16 @@ fn c_ex_call(r: *CReader, o: u32) -> u32 {
     obj := r.objects[o]
     if r.code.unevaluated != 0 {
         c_skip_group(r) catch { return c_ex_fail(r) }
-        return c_ex_typed(r, N_CALL, 0, o, 0, 0, r.types[obj.type].arg0)
+        return c_ex_typed(r, N_CALL, r.types[obj.type].arg0, o)
     }
     if obj.body == 0 and (obj.stub != 0 or c_fn_stub(r, obj.type) != 0) {
-        return c_mx_fail(r, 0, c_name_reason(r, "it calls `", obj.name, "`, which can't be imported"))
+        return c_mx_fail(r, .reason = c_name_reason(r, "it calls `", obj.name, "`, which can't be imported"))
     }
     if obj.body != 0 and r.code.object != NO_COUNT {
         r.code.uses.push(CUse.{ .callee = o, .caller = r.code.object })
     }
     count := c_ex_arguments(r, obj.type, o)
-    return if count == NO_COUNT then 0 else c_ex_typed(r, N_CALL, 0, o, u32(r.lists.len) - count, count, c_call_type(r, obj))
+    return if count == NO_COUNT then 0 else c_ex_typed(r, N_CALL, c_call_type(r, obj), o, u32(r.lists.len) - count, count)
 }
 
 fn c_ex_invoke(r: *CReader, a: u32) -> u32 {
@@ -741,7 +741,7 @@ fn c_ex_invoke(r: *CReader, a: u32) -> u32 {
         return c_ex_fail(r)
     }
     count := c_ex_arguments(r, fn_type, NO_COUNT)
-    return if count == NO_COUNT then 0 else c_ex_typed(r, N_INVOKE, 0, a, u32(r.lists.len) - count, count, c_passed_type(r, r.types[fn_type].arg0))
+    return if count == NO_COUNT then 0 else c_ex_typed(r, N_INVOKE, c_passed_type(r, r.types[fn_type].arg0), a, u32(r.lists.len) - count, count)
 }
 
 struct CBuiltin {
@@ -770,7 +770,7 @@ const C_BUILTINS := CBuiltin.[
 
 fn c_ex_overflow(r: *CReader, op: u8, a: u32, b: u32, out: u32) -> u32 {
     p := c_mx_pointer(r, out)
-    tk := if p != 0 then c_mx_kind_of(r, r.types[p].arg0, true) else 0
+    tk := if p != 0 then c_mx_kind_of(r, r.types[p].arg0, .cast = true) else 0
     typed := tk >= KIND_I32 and tk <= KIND_U64 and r.nodes[a].tk == tk and r.nodes[b].tk == tk
     if !typed or r.types[c_resolve(r, r.types[p].arg0)].kind == TY_CHAR {
         return c_ex_fail(r)
@@ -861,7 +861,7 @@ fn c_ex_builtin(r: *CReader, id: NameId) -> u32 {
         quoted[0] = '"'
         quoted[1:name.len] = name.text[0:name.len]
         quoted[name.len + 1] = '"'
-        return c_ex_typed(r, N_STRING, 0, u32(names_intern(r.names, quoted.ptr, name.len + 2)), 0, 0, c_type(r, TY_PTR, T_CONST_CHAR, 0, TF_NONNULL))
+        return c_ex_typed(r, N_STRING, c_type(r, TY_PTR, T_CONST_CHAR, .flags = TF_NONNULL), u32(names_intern(r.names, quoted.ptr, name.len + 2)))
     }
     if n.len <= 10 or text[0:10] != "__builtin_" {
         return c_unknown_name(r, id)
@@ -873,12 +873,12 @@ fn c_ex_builtin(r: *CReader, id: NameId) -> u32 {
         r.pos += if inf then 2 else 3
         single := word == "inff" or word == "huge_valf" or word == "nanf"
         exact: u64 = if single then (if inf then 0x7F800000 else 0x7FC00000) else if inf then 0x7FF0000000000000 else 0x7FF8000000000000
-        return c_ex_typed(r, N_EXACT, 0, c_ex_value(r, CValue.{ .bits = exact, .ctype = if single then CI_UINT else CI_ULONG }, SPELL_HEX), 0, 0, if single then T_F32 else T_F64)
+        return c_ex_typed(r, N_EXACT, if single then T_F32 else T_F64, c_ex_value(r, CValue.{ .bits = exact, .ctype = if single then CI_UINT else CI_ULONG }, SPELL_HEX))
     }
     helped := c_find_helped(text)
     if helped != u32(C_HELPED.len) and r.kinds[r.pos] == '(' {
         a := c_ex_unary(r)
-        return if a == 0 or !c_ex_number(r, a) then c_ex_fail(r) else c_ex_typed(r, N_HELPED, u8(C_HELPED[helped].helper), a, 0, 0, c_kind_type(C_HELPED[helped].tk))
+        return if a == 0 or !c_ex_number(r, a) then c_ex_fail(r) else c_ex_typed(r, N_HELPED, c_kind_type(C_HELPED[helped].tk), a, .op = u8(C_HELPED[helped].helper))
     }
     stem := names_intern(r.names, n.text + 10, n.len - 10)
     e := if int(stem) < r.ordinary.len then r.ordinary[stem] else 0
@@ -923,7 +923,7 @@ fn c_ex_builtin(r: *CReader, id: NameId) -> u32 {
     if x.kind == N_COUNT {
         return c_mx_node(r, CNode.{ .kind = N_COUNT, .op = x.op, .a = args[0], .b = u32(x.tk), .type = T_INTS + I32, .tk = KIND_I32 })
     }
-    return if x.kind == N_CAST then c_ex_convert(r, c_kind_type(x.tk), args[0]) else c_ex_typed(r, x.kind, x.op, args[0], 0, 0, c_kind_type(x.tk))
+    return if x.kind == N_CAST then c_ex_convert(r, c_kind_type(x.tk), args[0]) else c_ex_typed(r, x.kind, c_kind_type(x.tk), args[0], .op = x.op)
 }
 
 fn c_ex_name(r: *CReader) -> u32 {
@@ -943,13 +943,13 @@ fn c_ex_name(r: *CReader) -> u32 {
             return c_ex_unusable(r, id)
         }
         if c.ctype == CS_STRING {
-            return c_ex_typed(r, N_STRING, 0, u32(c.value), 0, 0, c_type(r, TY_PTR, T_CONST_CHAR, 0, TF_NONNULL))
+            return c_ex_typed(r, N_STRING, c_type(r, TY_PTR, T_CONST_CHAR, .flags = TF_NONNULL), u32(c.value))
         }
         if c.ctype == CP_NIL {
             return c_ex_null(r, u32(c.value))
         }
         if c.ctype == CT_TABLE {
-            return c_ex_typed(r, N_TABLE, 0, i, 0, 0, r.nodes[u32(c.value)].type)
+            return c_ex_typed(r, N_TABLE, r.nodes[u32(c.value)].type, i)
         }
         return c_ex_value(r, CValue.{ .bits = c.value, .ctype = c.ctype }, SPELL_NAMED + i)
     }
@@ -966,10 +966,10 @@ fn c_ex_name(r: *CReader) -> u32 {
                 r.code.uses.push(CUse.{ .callee = i, .caller = r.code.object })
             }
             o.held = true
-            return c_ex_typed(r, N_FN, 0, i, 0, 0, c_type(r, TY_PTR, o.type, 0, TF_NONNULL))
+            return c_ex_typed(r, N_FN, c_type(r, TY_PTR, o.type, .flags = TF_NONNULL), i)
         }
         r.volatile = r.volatile or o.volatile
-        return c_ex_typed(r, N_VAR, 0, i, 0, 0, o.type)
+        return c_ex_typed(r, N_VAR, o.type, i)
     }
     return if e == 0 then c_ex_builtin(r, id) else c_ex_fail(r)
 }
@@ -980,8 +980,8 @@ fn c_ex_step(r: *CReader, a: u32, k: u8, result: u8) -> u32 {
     if n == 0 or result != STORE_OLD or x.kind != N_FIELD or r.fields[x.c - 1].width == NO_COUNT {
         return n
     }
-    kind := c_mx_promote(c_mx_kind_of(r, r.fields[x.c - 1].type, false))
-    return if kind == x.tk then n else c_ex_typed(r, N_CAST, 0, n, 0, 0, c_kind_type(kind))
+    kind := c_mx_promote(c_mx_kind_of(r, r.fields[x.c - 1].type))
+    return if kind == x.tk then n else c_ex_typed(r, N_CAST, c_kind_type(kind), n)
 }
 
 fn c_ex_postfix(r: *CReader, a: u32) -> u32 {
@@ -1088,7 +1088,7 @@ fn c_ex_characters(r: *CReader, elem: u32, text: NameId, count: u32) -> u32 {
     first := u32(r.lists.len)
     r.lists.push_all(r.stack[base..])
     r.stack.resize(base)
-    return c_ex_typed(r, N_LITERAL, 0, 0, first, total, c_type(r, TY_ARRAY, elem, total, 0))
+    return c_ex_typed(r, N_LITERAL, c_type(r, TY_ARRAY, elem, total), .b = first, .c = total)
 }
 
 fn c_ex_zero(r: *CReader, type: u32) -> u32 {
@@ -1100,7 +1100,7 @@ fn c_ex_zero(r: *CReader, type: u32) -> u32 {
         v := c_cast(r, t, CValue.{ .ctype = CI_INT }) catch { return c_ex_fail(r) }
         return c_ex_value(r, v)
     }
-    return c_ex_typed(r, N_LITERAL, 0, 0, 0, 0, type)
+    return c_ex_typed(r, N_LITERAL, type)
 }
 
 fn c_ex_next_field(r: *CReader, rec: u32, at: u32) -> u32 {
@@ -1169,7 +1169,7 @@ fn c_ex_overlaps(r: *CReader, rec: u32, base: int) -> bool {
     return false
 }
 
-fn c_ex_item(r: *CReader, type: u32, given: u32) -> u32 {
+fn c_ex_item(r: *CReader, type: u32, given: u32 = 0) -> u32 {
     if given == 0 and r.kinds[r.pos] == '{' {
         return c_ex_braced(r, type)
     }
@@ -1184,7 +1184,7 @@ fn c_ex_item(r: *CReader, type: u32, given: u32) -> u32 {
     if c_ex_accepts(r, type, e) {
         return e
     }
-    return if c_ex_aggregate(r, type) then c_ex_fill(r, type, e, false) else c_ex_fail(r)
+    return if c_ex_aggregate(r, type) then c_ex_fill(r, type, e) else c_ex_fail(r)
 }
 
 fn c_ex_record_items(r: *CReader, rec: u32, given: u32, braced: bool) -> bool {
@@ -1208,7 +1208,7 @@ fn c_ex_record_items(r: *CReader, rec: u32, given: u32, braced: bool) -> bool {
             r.pos += 3
             if r.fields[f].name == .none {
                 inner := c_find_field(r, r.types[r.fields[f].type].arg0, name)
-                item := c_ex_item(r, r.fields[inner].type, 0)
+                item := c_ex_item(r, r.fields[inner].type)
                 if item == 0 {
                     return false
                 }
@@ -1227,10 +1227,10 @@ fn c_ex_record_items(r: *CReader, rec: u32, given: u32, braced: bool) -> bool {
         x := r.fields[f]
         unnamed := x.name == .none
         if !unnamed and !x.direct {
-            _ = c_mx_fail(r, 0, c_name_reason(r, "it uses the field `", x.name, "`, which this import holds in another form"))
+            _ = c_mx_fail(r, .reason = c_name_reason(r, "it uses the field `", x.name, "`, which this import holds in another form"))
             return false
         }
-        item := c_ex_item(r, x.type, value)
+        item := c_ex_item(r, x.type, .given = value)
         if item == 0 {
             return false
         }
@@ -1277,7 +1277,7 @@ fn c_ex_array_items(r: *CReader, elem: u32, count: u32, given: u32, braced: bool
         if count != NO_COUNT and at >= count {
             return c_st_fail(r)
         }
-        item := c_ex_item(r, elem, value)
+        item := c_ex_item(r, elem, .given = value)
         if item == 0 {
             return false
         }
@@ -1295,7 +1295,7 @@ fn c_ex_array_items(r: *CReader, elem: u32, count: u32, given: u32, braced: bool
     }
 }
 
-fn c_ex_fill(r: *CReader, type: u32, given: u32, braced: bool) -> u32 {
+fn c_ex_fill(r: *CReader, type: u32, given: u32, braced: bool = false) -> u32 {
     r.depth += 1
     if r.depth > C_NEST_MAX {
         return c_ex_fail(r)
@@ -1329,7 +1329,7 @@ fn c_ex_fill(r: *CReader, type: u32, given: u32, braced: bool) -> u32 {
             r.lists.push(r.stack[base + int(2 * k)])
         }
         r.stack.resize(base)
-        return c_ex_typed(r, N_LITERAL, 0, 0, first, n, type)
+        return c_ex_typed(r, N_LITERAL, type, .b = first, .c = n)
     }
 
     elem := r.types[t].arg0
@@ -1339,10 +1339,10 @@ fn c_ex_fill(r: *CReader, type: u32, given: u32, braced: bool) -> u32 {
         for k in 0..n {
             count = max(count, r.stack[base + int(2 * k)] + 1)
         }
-        t = c_type(r, TY_ARRAY, elem, count, 0)
+        t = c_type(r, TY_ARRAY, elem, count)
     }
     if n == 0 {
-        return c_ex_typed(r, N_LITERAL, 0, 0, 0, 0, t)
+        return c_ex_typed(r, N_LITERAL, t)
     }
     if count - min(n, count) > C_ZEROS_MAX {
         return c_ex_fail(r)
@@ -1359,7 +1359,7 @@ fn c_ex_fill(r: *CReader, type: u32, given: u32, braced: bool) -> u32 {
         r.lists[first + r.stack[base + int(2 * k)]] = r.stack[base + int(2 * k) + 1]
     }
     r.stack.resize(base)
-    return c_ex_typed(r, N_LITERAL, 0, 0, first, count, if t == c_resolve(r, type) then type else t)
+    return c_ex_typed(r, N_LITERAL, if t == c_resolve(r, type) then type else t, .b = first, .c = count)
 }
 
 fn c_ex_braced(r: *CReader, type: u32) -> u32 {
@@ -1367,14 +1367,14 @@ fn c_ex_braced(r: *CReader, type: u32) -> u32 {
     n: u32 = 0
     if c_ex_aggregate(r, type) {
         if r.kinds[r.pos] == CT_STRING and c_ex_characters_of(r, type) {
-            n = c_ex_item(r, type, 0)
+            n = c_ex_item(r, type)
         } else {
-            n = c_ex_fill(r, type, 0, true)
+            n = c_ex_fill(r, type, 0, .braced = true)
         }
     } else if r.kinds[r.pos] == '}' {
         n = c_ex_zero(r, type)
     } else {
-        n = c_ex_item(r, type, 0)
+        n = c_ex_item(r, type)
         r.pos += u32(r.kinds[r.pos] == ',')
     }
     if n == 0 {
@@ -1416,7 +1416,7 @@ fn c_ex_block(r: *CReader) -> u32 {
     x := r.nodes[s]
     last := if x.c != 0 then r.nodes[r.lists[x.b + x.c - 1]] else CNode.{}
     type := if last.kind == S_EVAL then r.nodes[last.a].type else T_VOID
-    return c_ex_typed(r, N_BLOCK, 0, s, 0, 0, type)
+    return c_ex_typed(r, N_BLOCK, type, s)
 }
 
 fn c_ex_unary(r: *CReader) -> u32 {
@@ -1490,7 +1490,7 @@ fn c_ex_operand(r: *CReader) -> u32 {
         while r.kinds[r.pos] == CT_STRING {
             r.pos += 1
         }
-        return c_ex_postfix(r, c_ex_typed(r, N_STRING, 0, u32(c_string_const(r, start, r.pos)), 0, 0, c_type(r, TY_PTR, T_CONST_CHAR, 0, TF_NONNULL)))
+        return c_ex_postfix(r, c_ex_typed(r, N_STRING, c_type(r, TY_PTR, T_CONST_CHAR, .flags = TF_NONNULL), u32(c_string_const(r, start, r.pos))))
     }
     if k != CT_IDENT {
         return c_ex_fail(r)
@@ -1525,8 +1525,8 @@ fn c_ex_expr(r: *CReader) -> u32 {
     if c == 0 or r.kinds[r.pos] != '?' {
         return c
     }
-    holds := u32(c_ex_settled(r, c, true))
-    fails := u32(c_ex_settled(r, c, false))
+    holds := u32(c_ex_settled(r, c, .truth = true))
+    fails := u32(c_ex_settled(r, c))
     r.pos += 1
     r.depth += 1
     r.code.guarded += 1
@@ -1576,7 +1576,7 @@ fn c_ex_deep(r: *CReader, n: u32) -> bool {
     return c_node_depth(r, n) > MACRO_MAX_DEPTH
 }
 
-fn c_st_node(r: *CReader, kind: u8, op: u8, a: u32, b: u32, c: u32) -> u32 {
+fn c_st_node(r: *CReader, kind: u8, a: u32 = 0, b: u32 = 0, c: u32 = 0, op: u8 = 0) -> u32 {
     r.nodes.push(CNode.{ .kind = kind, .op = op, .a = a, .b = b, .c = c })
     return u32(r.nodes.len) - 1
 }
@@ -1627,7 +1627,7 @@ fn c_st_gather(r: *CReader, base: int) -> u32 {
     count := u32(r.stack.len - base)
     r.lists.push_all(r.stack[base..])
     r.stack.resize(base)
-    return c_st_node(r, S_BLOCK, 0, 0, first, count)
+    return c_st_node(r, S_BLOCK, .b = first, .c = count)
 }
 
 fn c_add_local(r: *CReader, name: NameId, type: u32, flags: u32) -> u32 {
@@ -1736,7 +1736,7 @@ fn c_st_static(r: *CReader, s: *CSpecs) -> bool {
         n: u32 = 0
         if r.kinds[r.pos] == '=' {
             r.pos += 1
-            n = c_ex_item(r, d.type, 0)
+            n = c_ex_item(r, d.type)
         } else {
             n = c_ex_zero(r, d.type)
         }
@@ -1801,12 +1801,12 @@ fn c_st_evaluate(r: *CReader, n: u32) {
         l := &r.code.locals[i]
         if l.mentions == 1 and l.declared != 0 and l.block == r.code.block and r.nodes[l.declared].b == 0 {
             r.nodes[l.declared].kind = S_EMPTY
-            l.declared = c_st_node(r, S_LOCAL, 0, i, x.b, moves)
+            l.declared = c_st_node(r, S_LOCAL, i, x.b, moves)
             r.stack.push(l.declared)
             return
         }
     }
-    r.stack.push(c_st_node(r, S_EVAL, 0, n, 0, moves))
+    r.stack.push(c_st_node(r, S_EVAL, n, .c = moves))
 }
 
 fn c_st_declaration(r: *CReader) -> bool {
@@ -1839,7 +1839,7 @@ fn c_st_declaration(r: *CReader) -> bool {
         init: u32 = 0
         if r.kinds[r.pos] == '=' {
             r.pos += 1
-            init = c_ex_item(r, type, 0)
+            init = c_ex_item(r, type)
             if init == 0 {
                 return false
             }
@@ -1855,17 +1855,17 @@ fn c_st_declaration(r: *CReader) -> bool {
         if stub != 0 {
             return c_st_fail(r, stub)
         }
-        if init != 0 and c_mx_kind_of(r, type, false) == KIND_OTHER and r.types[c_resolve(r, type)].kind == TY_PTR {
-            c_ex_give(r, l, init, true)
+        if init != 0 and c_mx_kind_of(r, type) == KIND_OTHER and r.types[c_resolve(r, type)].kind == TY_PTR {
+            c_ex_give(r, l, init, .same = true)
         }
         itself := init != 0 and r.code.locals[l].mentions != 0
-        node := c_st_node(r, S_LOCAL, 0, l, if itself then 0 else init, c_st_moves(r))
+        node := c_st_node(r, S_LOCAL, l, if itself then 0 else init, c_st_moves(r))
         r.code.locals[l].declared = node
         r.stack.push(node)
         if itself {
             place := c_ex_local(r, l)
             c_ex_touch(r, place, L_STORED)
-            c_st_evaluate(r, c_ex_typed(r, N_STORE, STORE_PLAIN, place, init, 0, type))
+            c_st_evaluate(r, c_ex_typed(r, N_STORE, type, place, init, .op = STORE_PLAIN))
         }
         if r.kinds[r.pos] != ',' {
             break
@@ -1902,8 +1902,8 @@ fn c_st_if(r: *CReader) -> bool {
     if cond == 0 or !c_ex_condition(r, cond) {
         return c_st_fail(r)
     }
-    holds := c_ex_settled(r, cond, true)
-    fails := c_ex_settled(r, cond, false)
+    holds := c_ex_settled(r, cond, .truth = true)
+    fails := c_ex_settled(r, cond)
     r.code.unevaluated += u32(fails)
     then_ := c_st_nested(r)
     r.code.unevaluated -= u32(fails)
@@ -1927,7 +1927,7 @@ fn c_st_if(r: *CReader) -> bool {
         }
         return true
     }
-    r.stack.push(c_st_node(r, S_IF, 0, cond, then_, else_))
+    r.stack.push(c_st_node(r, S_IF, cond, then_, else_))
     return true
 }
 
@@ -1948,7 +1948,7 @@ fn c_st_while(r: *CReader) -> bool {
     if cond == 0 or !c_ex_condition(r, cond) {
         return c_st_fail(r)
     }
-    loop := c_st_node(r, S_LOOP, LOOP_WHILE, cond, 0, 0)
+    loop := c_st_node(r, S_LOOP, cond, .op = LOOP_WHILE)
     body := c_st_loop_body(r, loop)
     if body == 0 {
         return false
@@ -1967,7 +1967,7 @@ fn c_st_while(r: *CReader) -> bool {
 
 fn c_st_do(r: *CReader) -> bool {
     r.pos += 1
-    loop := c_st_node(r, S_LOOP, LOOP_DO, 0, 0, 0)
+    loop := c_st_node(r, S_LOOP, .op = LOOP_DO)
     body := c_st_loop_body(r, loop)
     if body == 0 {
         return false
@@ -2017,7 +2017,7 @@ fn c_st_range(r: *CReader, base: int, cond: u32, step: u32, body: u32, since: u3
     x := r.nodes[cond]
     y := r.nodes[step]
     l := r.code.locals[first.a]
-    tk := c_mx_kind_of(r, l.type, true)
+    tk := c_mx_kind_of(r, l.type, .cast = true)
     counts := y.kind == N_STORE and y.c == '+' and r.nodes[y.a].kind == N_LOCAL and r.nodes[y.a].a == first.a and r.nodes[y.b].kind == N_VALUE and r.nodes[y.b].a == 1
     tests := x.kind == N_BINARY and (x.op == '<' or x.op == CT_LE) and r.nodes[x.a].kind == N_LOCAL and r.nodes[x.a].a == first.a
     if !counts or !tests or tk < KIND_I32 or tk > KIND_U64 or first.b == 0 or first.c != 0 or r.nodes[first.b].depth & NODE_EFFECTS != 0 {
@@ -2043,7 +2043,7 @@ fn c_st_range(r: *CReader, base: int, cond: u32, step: u32, body: u32, since: u3
     list := u32(r.lists.len)
     r.lists.push(first.b)
     r.lists.push(x.b)
-    return c_st_node(r, S_RANGE, u8(x.op == CT_LE), first.a, body, list)
+    return c_st_node(r, S_RANGE, first.a, body, list, .op = u8(x.op == CT_LE))
 }
 
 fn c_st_declares(r: *CReader) -> bool {
@@ -2095,7 +2095,7 @@ fn c_st_for(r: *CReader) -> bool {
     }
     r.pos += 1
 
-    loop := c_st_node(r, S_LOOP, LOOP_WHILE, cond, 0, step)
+    loop := c_st_node(r, S_LOOP, cond, .c = step, .op = LOOP_WHILE)
     since := r.code.statements + 1
     body := c_st_loop_body(r, loop)
     if body == 0 {
@@ -2201,7 +2201,7 @@ fn c_st_switch(r: *CReader) -> bool {
         return c_st_fail(r)
     }
     r.pos += 1
-    node := c_st_node(r, S_SWITCH, 0, subject, 0, 0)
+    node := c_st_node(r, S_SWITCH, subject)
     breaks := r.code.breaks
     r.code.breaks = node
     base := r.stack.len
@@ -2248,7 +2248,7 @@ fn c_st_switch(r: *CReader) -> bool {
         if !c_st_tail(r, body, node) and r.kinds[r.pos] != '}' {
             return c_st_refuse(r, "one `case` of its `switch` runs into the next")
         }
-        r.stack.push(c_st_node(r, S_ARM, u8(default_), body, first, count))
+        r.stack.push(c_st_node(r, S_ARM, body, first, count, .op = u8(default_)))
     }
     r.pos += 1
     r.code.breaks = breaks
@@ -2280,11 +2280,11 @@ fn c_st_return(r: *CReader) -> bool {
     r.pos += 1
     moves := c_st_moves(r)
     if void_ and n != 0 {
-        r.stack.push(c_st_node(r, S_EVAL, 0, n, 0, moves))
+        r.stack.push(c_st_node(r, S_EVAL, n, .c = moves))
         n = 0
         moves = 0
     }
-    r.stack.push(c_st_node(r, S_RETURN, 0, n, 0, moves))
+    r.stack.push(c_st_node(r, S_RETURN, n, .c = moves))
     return true
 }
 
@@ -2297,7 +2297,7 @@ fn c_st_leave(r: *CReader, k: u8) -> bool {
     if r.nodes[target].kind == S_LOOP {
         r.nodes[target].type |= if k == K_BREAK then LEFT_BREAK else LEFT_CONTINUE
     }
-    r.stack.push(c_st_node(r, if k == K_BREAK then S_BREAK else S_CONTINUE, 0, target, 0, 0))
+    r.stack.push(c_st_node(r, if k == K_BREAK then S_BREAK else S_CONTINUE, target))
     return true
 }
 
@@ -2308,7 +2308,7 @@ fn c_st_expression(r: *CReader) -> bool {
     }
     r.pos += 1
     if r.code.block == r.code.valued and r.kinds[r.pos] == '}' {
-        r.stack.push(c_st_node(r, S_EVAL, 0, n, 0, c_st_moves(r)))
+        r.stack.push(c_st_node(r, S_EVAL, n, .c = c_st_moves(r)))
     } else {
         c_st_evaluate(r, n)
     }
@@ -2372,7 +2372,7 @@ fn c_st_item(r: *CReader) -> bool {
         r.pos = start
         c_skip_expr(r)
         end = r.pos
-        _ = c_mx_fail(r, 0, c_quote(r, "its body has `", start, end, "`, which the import can't translate"))
+        _ = c_mx_fail(r, .reason = c_quote(r, "its body has `", start, end, "`, which the import can't translate"))
     }
     return false
 }
@@ -2479,7 +2479,7 @@ fn c_read_body(r: *CReader, o: u32) {
         for k in 0..x.c {
             r.stack.push(r.lists[x.b + k])
         }
-        r.stack.push(c_st_node(r, S_RETURN, 0, zero, 0, 0))
+        r.stack.push(c_st_node(r, S_RETURN, zero))
         root = if zero == 0 then 0 else c_st_gather(r, base)
     }
     end := r.pos
@@ -2576,7 +2576,7 @@ fn c_settle(r: *CReader, l: u32) {
     }
     many := x.flags & L_MANY != 0 or r.types[t].flags & TF_MANY != 0
     optional := x.flags & L_OPTIONAL != 0
-    x.type = c_type(r, TY_PTR, if elem == T_CONST_CHAR and many then T_CHAR else elem, 0, (if optional then TF_NULLABLE else TF_NONNULL) | (if many then TF_MANY else 0))
+    x.type = c_type(r, TY_PTR, if elem == T_CONST_CHAR and many then T_CHAR else elem, .flags = (if optional then TF_NULLABLE else TF_NONNULL) | (if many then TF_MANY else 0))
 }
 
 fn c_settle_param(r: *CReader, l: u32, declared: u32, held: bool) -> u32 {
@@ -2590,9 +2590,9 @@ fn c_settle_param(r: *CReader, l: u32, declared: u32, held: bool) -> u32 {
     elem := r.types[t].arg0
     optional := held or x.flags & L_TESTED != 0 or r.types[t].flags & TF_NULLABLE != 0
     many := !held and (x.flags & L_MANY != 0 or r.types[t].flags & TF_MANY != 0)
-    form := c_type(r, TY_PTR, elem, 0, (if optional then TF_NULLABLE else 0) | (if many or held and r.types[t].flags & TF_MANY != 0 then TF_MANY else 0))
+    form := c_type(r, TY_PTR, elem, .flags = (if optional then TF_NULLABLE else 0) | (if many or held and r.types[t].flags & TF_MANY != 0 then TF_MANY else 0))
     given := if r.types[declared].kind == TY_TYPEDEF and optional and c_same_pointer(r, form, declared) then declared else form
-    explicit := c_type(r, TY_PTR, elem, 0, (r.types[form].flags & TF_MANY) | (if optional then TF_NULLABLE else TF_NONNULL))
+    explicit := c_type(r, TY_PTR, elem, .flags = (r.types[form].flags & TF_MANY) | (if optional then TF_NULLABLE else TF_NONNULL))
     same := c_same_spelling(r, explicit, x.type)
     x.flags |= if stored or !same then L_COPIED else 0
     return given
@@ -2614,7 +2614,7 @@ fn c_settle_body(r: *CReader, b: u32) {
         r.lists.push(r.lists[old + 2 + 2 * p])
         r.lists.push(c_settle_param(r, body.first + p, r.lists[old + 3 + 2 * p], o.held))
     }
-    o.type = c_type(r, TY_FN, type.arg0, list, 0)
+    o.type = c_type(r, TY_FN, type.arg0, list)
 }
 
 fn c_read_static(r: *CReader, o: u32) {
@@ -2627,12 +2627,12 @@ fn c_read_static(r: *CReader, o: u32) {
     r.objects[o].body = 0
     n: u32 = 0
     if stub != 0 {
-        n = c_mx_fail(r, stub, .none)
+        n = c_mx_fail(r, stub)
     } else if obj.body == 0 {
         n = c_ex_zero(r, obj.type)
     } else {
         r.pos = obj.body
-        n = c_ex_item(r, obj.type, 0)
+        n = c_ex_item(r, obj.type)
         n = if r.kinds[r.pos] == ',' or r.kinds[r.pos] == ';' then n else c_ex_fail(r)
     }
     c_reset(r)
@@ -2644,7 +2644,7 @@ fn c_read_static(r: *CReader, o: u32) {
     }
 }
 
-fn c_run_macro(r: *CReader, name: NameId, start: u32, end: u32, called: bool) -> bool {
+fn c_run_macro(r: *CReader, name: NameId, start: u32, end: u32, called: bool = false) -> bool {
     r.pos = start
     r.mx_stub = 0
     r.mx_reason = .none
@@ -2744,7 +2744,7 @@ fn c_put_end(r: *CReader, w: *Writer) {
     }
 }
 
-fn c_fresh(r: *CReader, base: NameId, first: u32, local: bool) -> NameId {
+fn c_fresh(r: *CReader, base: NameId, first: u32 = 1, local: bool = false) -> NameId {
     n := names_get(r.names, base)
     number := first
     while true {
@@ -2764,11 +2764,11 @@ fn c_fresh(r: *CReader, base: NameId, first: u32, local: bool) -> NameId {
 }
 
 fn c_label(r: *CReader, base: string) -> NameId {
-    return c_fresh(r, names_intern(r.names, base.ptr, u32(base.len)), 1, false)
+    return c_fresh(r, names_intern(r.names, base.ptr, u32(base.len)))
 }
 
 fn c_take_name(r: *CReader, base: NameId) -> NameId {
-    name := c_fresh(r, base, 1, true)
+    name := c_fresh(r, base, .local = true)
     if int(name) >= r.code.marks.len {
         r.code.marks.resize(int(r.names.count))
     }
@@ -2835,7 +2835,7 @@ fn c_text_kind(r: *CReader, n: u32) -> u8 {
     if x.kind == N_BLOCK {
         return c_text_kind(r, c_block_value(r, n))
     }
-    return c_mx_kind_of(r, x.type, false)
+    return c_mx_kind_of(r, x.type)
 }
 
 fn c_signed_char(r: *CReader, n: u32) -> bool {
@@ -2963,7 +2963,7 @@ fn c_put_value(r: *CReader, w: *Writer, n: u32, tk: u8, prec: i32) {
     }
 }
 
-fn c_put_wide(r: *CReader, w: *Writer, n: u32, char: bool) -> void {
+fn c_put_wide(r: *CReader, w: *Writer, n: u32, char: bool = false) -> void {
     if char {
         write(w, "bitcast(i8, ")
     }
@@ -3005,7 +3005,7 @@ fn c_put_number(r: *CReader, w: *Writer, n: u32, tk: u8, prec: i32) -> void {
         return
     }
     if tk == KIND_BOOL {
-        c_put_truth(r, w, n, prec, false)
+        c_put_truth(r, w, n, prec)
         return
     }
     from := c_text_kind(r, n)
@@ -3020,7 +3020,7 @@ fn c_put_number(r: *CReader, w: *Writer, n: u32, tk: u8, prec: i32) -> void {
     }
     name := C_KIND_NAMES[tk]
     if char and tk == KIND_I8 {
-        c_put_wide(r, w, n, true)
+        c_put_wide(r, w, n, .char = true)
         return
     }
     if from == KIND_BOOL {
@@ -3079,7 +3079,7 @@ fn c_put_typed(r: *CReader, w: *Writer, n: u32, tk: u8, prec: i32) -> void {
         return
     }
     if x.kind == N_COND {
-        c_put_cond(r, w, n, prec, tk, 0, true)
+        c_put_cond(r, w, n, prec, tk, 0, .exact = true)
         return
     }
     write(w, C_KIND_NAMES[tk])
@@ -3109,7 +3109,7 @@ fn c_put_cond(r: *CReader, w: *Writer, n: u32, prec: i32, tk: u8, type: u32, exa
         write_byte(w, '(')
     }
     write(w, "if ")
-    c_put_truth(r, w, x.a, PREC_NONE, false)
+    c_put_truth(r, w, x.a, PREC_NONE)
     write(w, " then ")
     if tk != 0 and (exact or c_beyond_default(r, x.b, tk)) {
         c_put_typed(r, w, x.b, tk, PREC_OR)
@@ -3163,7 +3163,7 @@ fn c_put_text(r: *CReader, w: *Writer, n: u32) {
 
 fn c_explicit(r: *CReader, type: u32, pos: u8) -> u32 {
     t := r.types[type]
-    return c_type(r, TY_PTR, t.arg0, 0, (t.flags & TF_MANY) | (if c_optional(r, type, pos) then TF_NULLABLE else TF_NONNULL))
+    return c_type(r, TY_PTR, t.arg0, .flags = (t.flags & TF_MANY) | (if c_optional(r, type, pos) then TF_NULLABLE else TF_NONNULL))
 }
 
 fn c_fn_form(r: *CReader, o: u32) -> u32 {
@@ -3180,7 +3180,7 @@ fn c_fn_form(r: *CReader, o: u32) -> u32 {
         r.lists.push(r.lists[type.arg1 + 2 + 2 * p])
         r.lists.push(if r.types[param].kind == TY_PTR then c_explicit(r, param, POS_PARAM) else param)
     }
-    r.objects[o].form = c_type(r, TY_PTR, c_type(r, TY_FN, type.arg0, list, 0), 0, TF_NONNULL)
+    r.objects[o].form = c_type(r, TY_PTR, c_type(r, TY_FN, type.arg0, list), .flags = TF_NONNULL)
     return r.objects[o].form
 }
 
@@ -3190,7 +3190,7 @@ fn c_form(r: *CReader, n: u32) -> u32 {
     elem := r.types[t].arg0
     many := r.types[t].flags & TF_MANY
     if x.kind == N_NULL {
-        return c_type(r, TY_PTR, elem, 0, TF_NULLABLE | many)
+        return c_type(r, TY_PTR, elem, .flags = TF_NULLABLE | many)
     }
     if x.kind == N_COMMA {
         return c_form(r, x.b)
@@ -3204,7 +3204,7 @@ fn c_form(r: *CReader, n: u32) -> u32 {
     if x.kind == N_CAST {
         whole := c_mx_pointer(r, x.a) != 0
         optional := !whole or c_optional(r, c_resolve(r, c_form(r, x.a)), POS_OTHER)
-        return c_type(r, TY_PTR, elem, 0, (if optional then TF_NULLABLE else TF_NONNULL) | many)
+        return c_type(r, TY_PTR, elem, .flags = (if optional then TF_NULLABLE else TF_NONNULL) | many)
     }
     if x.kind == N_COND {
         a := if c_ex_nil(r.nodes[x.b]) then 0 else c_resolve(r, c_form(r, x.b))
@@ -3212,16 +3212,16 @@ fn c_form(r: *CReader, n: u32) -> u32 {
         optional := a == 0 or b == 0 or c_optional(r, a, POS_OTHER) or c_optional(r, b, POS_OTHER)
         lead := if a != 0 and c_same_spelling(r, r.types[a].arg0, elem) or b == 0 then a else b
         kept := if lead != 0 and c_same_spelling(r, r.types[lead].arg0, elem) then lead else t
-        return c_type(r, TY_PTR, r.types[kept].arg0, 0, (if optional then TF_NULLABLE else TF_NONNULL) | (r.types[kept].flags & TF_MANY))
+        return c_type(r, TY_PTR, r.types[kept].arg0, .flags = (if optional then TF_NULLABLE else TF_NONNULL) | (r.types[kept].flags & TF_MANY))
     }
     if x.kind == N_CALL and r.objects[x.a].returns_nonnull {
-        return c_type(r, TY_PTR, elem, 0, TF_NONNULL | many)
+        return c_type(r, TY_PTR, elem, .flags = TF_NONNULL | many)
     }
     if (x.kind == N_OFFSET or x.kind == N_DECAY) and elem == T_CONST_CHAR {
-        return c_type(r, TY_PTR, T_CHAR, 0, TF_NONNULL | TF_MANY)
+        return c_type(r, TY_PTR, T_CHAR, .flags = TF_NONNULL | TF_MANY)
     }
     if x.kind == N_ADDRESS and (elem == T_CONST_CHAR or elem == T_CHAR) {
-        return c_type(r, TY_PTR, T_INTS + U8, 0, TF_NONNULL)
+        return c_type(r, TY_PTR, T_INTS + U8, .flags = TF_NONNULL)
     }
     return if x.kind == N_FN then c_fn_form(r, x.a) else x.type
 }
@@ -3278,7 +3278,7 @@ fn c_decayed(r: *CReader, n: u32) -> u32 {
         return n
     }
     elem := r.types[c_resolve(r, r.nodes[n].type)].arg0
-    return c_ex_typed(r, N_DECAY, 0, n, 0, 0, c_type(r, TY_PTR, elem, 0, TF_NONNULL | TF_MANY))
+    return c_ex_typed(r, N_DECAY, c_type(r, TY_PTR, elem, .flags = TF_NONNULL | TF_MANY), n)
 }
 
 fn c_put_address(r: *CReader, w: *Writer, n: u32) -> void {
@@ -3428,7 +3428,7 @@ fn c_truth_of(r: *CReader, x: CNode) -> u32 {
     return if a.kind == N_VALUE and a.op < CF_FLOAT and a.b == 0 and a.a <= 1 and c_ex_number(r, x.b) and !c_untyped(r, x.b) and c_text_kind(r, x.b) == KIND_BOOL then x.b else 0
 }
 
-fn c_put_truth(r: *CReader, w: *Writer, n: u32, prec: i32, negate: bool) -> void {
+fn c_put_truth(r: *CReader, w: *Writer, n: u32, prec: i32, negate: bool = false) -> void {
     x := r.nodes[n]
     if x.kind == N_VALUE and c_untyped(r, n) {
         write(w, if c_truth(c_mx_cvalue(x)) != negate then "true" else "false")
@@ -3474,9 +3474,9 @@ fn c_put_truth(r: *CReader, w: *Writer, n: u32, prec: i32, negate: bool) -> void
         if parens {
             write_byte(w, '(')
         }
-        c_put_truth(r, w, x.a, own, false)
+        c_put_truth(r, w, x.a, own)
         write(w, if x.op == CT_ANDAND then " and " else " or ")
-        c_put_truth(r, w, x.b, own + 1, false)
+        c_put_truth(r, w, x.b, own + 1)
         if parens {
             write_byte(w, ')')
         }
@@ -3498,7 +3498,7 @@ fn c_put_truth(r: *CReader, w: *Writer, n: u32, prec: i32, negate: bool) -> void
     }
     if c_mx_pointer(r, n) != 0 {
         zero := c_ex_null(r, x.type)
-        c_put_truth(r, w, c_ex_typed(r, N_BINARY, CT_NE, n, zero, 0, T_INTS + I32), prec, negate)
+        c_put_truth(r, w, c_ex_typed(r, N_BINARY, T_INTS + I32, n, zero, .op = CT_NE), prec, negate)
         return
     }
     tk := c_text_kind(r, n)
@@ -3534,7 +3534,7 @@ fn c_target_align(r: *CReader, pointer: u32) -> u64 {
     return align
 }
 
-fn c_put_recast(r: *CReader, w: *Writer, from: u32, to: u32, keeps_nil: bool) -> void {
+fn c_put_recast(r: *CReader, w: *Writer, from: u32, to: u32, keeps_nil: bool = false) -> void {
     nil_ := keeps_nil and (from == 0 or c_optional(r, c_resolve(r, from), POS_OTHER)) and !c_optional(r, c_resolve(r, to), POS_OTHER)
     if !nil_ and c_target_align(r, to) <= c_target_align(r, from) {
         c_put_cast_type(r, w, to)
@@ -3546,7 +3546,7 @@ fn c_put_recast(r: *CReader, w: *Writer, from: u32, to: u32, keeps_nil: bool) ->
 }
 
 fn c_byte_shape(r: *CReader, t: u32, shape: u8) -> bool {
-    return shape == P_CSTRING or shape == P_MANY and c_mx_kind_of(r, r.types[t].arg0, false) == KIND_U8
+    return shape == P_CSTRING or shape == P_MANY and c_mx_kind_of(r, r.types[t].arg0) == KIND_U8
 }
 
 fn c_plain_pointer(r: *CReader, n: u32, want: u32) -> bool {
@@ -3582,7 +3582,7 @@ fn c_put_exact(r: *CReader, w: *Writer, n: u32, type: u32, prec: i32) -> void {
     pointer := r.types[c_resolve(r, type)].kind == TY_PTR
     source := if pointer then c_through_casts(r, n) else n
     if r.nodes[source].kind == N_COND {
-        c_put_cond(r, w, source, prec, 0, type, true)
+        c_put_cond(r, w, source, prec, 0, type, .exact = true)
         return
     }
     if !pointer {
@@ -3597,7 +3597,7 @@ fn c_put_exact(r: *CReader, w: *Writer, n: u32, type: u32, prec: i32) -> void {
         c_put_cast_type(r, w, type)
         write(w, "u64(0)")
     } else {
-        c_put_recast(r, w, c_form(r, n), type, true)
+        c_put_recast(r, w, c_form(r, n), type, .keeps_nil = true)
         c_put_address(r, w, n)
     }
     write_byte(w, ')')
@@ -3627,7 +3627,7 @@ fn c_put_pointer(r: *CReader, w: *Writer, n: u32, want: u32, prec: i32) -> void 
         return
     }
     if x.kind == N_CAST {
-        c_put_recast(r, w, 0, want, true)
+        c_put_recast(r, w, 0, want, .keeps_nil = true)
         c_put_typed(r, w, x.a, KIND_U64, PREC_NONE)
         write_byte(w, ')')
         return
@@ -3638,7 +3638,7 @@ fn c_put_pointer(r: *CReader, w: *Writer, n: u32, want: u32, prec: i32) -> void 
         if shape == P_VOID or c_byte_shape(r, t, shape) {
             c_write_name(w, r.names, NameId(x.a))
         } else {
-            c_put_recast(r, w, have, want, true)
+            c_put_recast(r, w, have, want, .keeps_nil = true)
             c_put_text(r, w, n)
             write_byte(w, ')')
         }
@@ -3670,7 +3670,7 @@ fn c_put_pointer(r: *CReader, w: *Writer, n: u32, want: u32, prec: i32) -> void 
         c_put(r, w, n, prec)
         return
     }
-    c_put_recast(r, w, have, want, true)
+    c_put_recast(r, w, have, want, .keeps_nil = true)
     c_put_address(r, w, n)
     write_byte(w, ')')
 }
@@ -3682,7 +3682,7 @@ fn c_as_char(r: *CReader, n: u32, type: u32) -> u32 {
 
 fn c_put_as(r: *CReader, w: *Writer, n: u32, type: u32, prec: i32) -> void {
     x := r.nodes[n]
-    tk := c_mx_kind_of(r, type, false)
+    tk := c_mx_kind_of(r, type)
     if tk < KIND_PARAMS {
         c_put_number(r, w, c_as_char(r, n, type), tk, prec)
     } else if r.types[c_resolve(r, type)].kind == TY_PTR {
@@ -3696,15 +3696,15 @@ fn c_put_as(r: *CReader, w: *Writer, n: u32, type: u32, prec: i32) -> void {
     }
 }
 
-fn c_put_base(r: *CReader, w: *Writer, n: u32, many: bool, prec: i32, keeps_nil: bool = false) -> void {
+fn c_put_base(r: *CReader, w: *Writer, n: u32, many: bool = false, prec: i32, keeps_nil: bool = false) -> void {
     source := c_through_casts(r, n)
     x := r.nodes[source]
     elem := r.types[c_mx_pointer(r, n)].arg0
-    if x.kind == N_STRING and c_mx_kind_of(r, elem, false) == KIND_U8 and many {
+    if x.kind == N_STRING and c_mx_kind_of(r, elem) == KIND_U8 and many {
         c_put_text(r, w, source)
         return
     }
-    want := c_type(r, TY_PTR, if elem == T_CONST_CHAR then T_CHAR else elem, 0, TF_NONNULL | (if many then TF_MANY else 0))
+    want := c_type(r, TY_PTR, if elem == T_CONST_CHAR then T_CHAR else elem, .flags = TF_NONNULL | (if many then TF_MANY else 0))
     if x.kind == N_CAST {
         c_put_recast(r, w, 0, want, keeps_nil)
         c_put_typed(r, w, x.a, KIND_U64, PREC_NONE)
@@ -3760,7 +3760,7 @@ fn c_put_offset(r: *CReader, w: *Writer, op: u8, p: u32, i: u32, prec: i32) -> v
     if prec > PREC_ADD {
         write_byte(w, '(')
     }
-    c_put_base(r, w, p, true, PREC_ADD, true)
+    c_put_base(r, w, p, .many = true, .prec = PREC_ADD, .keeps_nil = true)
     v := c_mx_cvalue(r.nodes[i])
     back := r.nodes[i].kind == N_VALUE and v.ctype & 1 == 0 and bitcast(int, v.bits) < 0
     write(w, if back == (op == '-') then " + " else " - ")
@@ -3779,7 +3779,7 @@ fn c_put_element(r: *CReader, w: *Writer, x: CNode) -> void {
     if c_mx_pointer(r, x.a) == 0 {
         if c_trailing_array(r, x.a) {
             elem := r.types[c_resolve(r, r.nodes[x.a].type)].arg0
-            c_put_cast_type(r, w, c_type(r, TY_PTR, elem, 0, TF_NONNULL | TF_MANY))
+            c_put_cast_type(r, w, c_type(r, TY_PTR, elem, .flags = TF_NONNULL | TF_MANY))
             write_byte(w, '&')
             c_put(r, w, x.a, PREC_PREFIX)
             write_byte(w, ')')
@@ -3803,7 +3803,7 @@ fn c_put_element(r: *CReader, w: *Writer, x: CNode) -> void {
         write(w, "[0]")
         return
     }
-    c_put_base(r, w, x.a, true, PREC_POSTFIX)
+    c_put_base(r, w, x.a, .many = true, .prec = PREC_POSTFIX)
     write_byte(w, '[')
     c_put_count(r, w, x.b, PREC_NONE)
     write_byte(w, ']')
@@ -3888,7 +3888,7 @@ fn c_put_literal(r: *CReader, w: *Writer, n: u32) -> void {
 fn c_put_bits(r: *CReader, w: *Writer, n: u32, f: u32) -> void {
     x := r.fields[f]
     if r.types[c_resolve(r, x.type)].kind == TY_BOOL {
-        c_put_truth(r, w, n, PREC_NONE, false)
+        c_put_truth(r, w, n, PREC_NONE)
         return
     }
     signed := c_signed_bits(r, f)
@@ -3904,7 +3904,7 @@ fn c_put_bits(r: *CReader, w: *Writer, n: u32, f: u32) -> void {
         return
     }
     usual := if x.width == 8 then KIND_U8 else if x.width == 16 then KIND_U16 else if x.width == 32 then KIND_U32 else if x.width == 64 then KIND_U64 else u8(0)
-    whole := if c_mx_float(y.tk) then c_ex_typed(r, N_CAST, 0, n, 0, 0, T_INTS + I64) else n
+    whole := if c_mx_float(y.tk) then c_ex_typed(r, N_CAST, T_INTS + I64, n) else n
     if usual != 0 {
         c_put_number(r, w, whole, usual - u8(signed), PREC_NONE)
         return
@@ -3921,7 +3921,7 @@ fn c_put_bits(r: *CReader, w: *Writer, n: u32, f: u32) -> void {
         return
     }
     if narrow {
-        whole = c_ex_typed(r, N_CAST, 0, whole, 0, 0, T_INTS + (if x.width < 32 then I32 else I64))
+        whole = c_ex_typed(r, N_CAST, T_INTS + (if x.width < 32 then I32 else I64), whole)
     }
     if signed {
         write(w, "bitcast(i")
@@ -3941,7 +3941,7 @@ fn c_put_bits(r: *CReader, w: *Writer, n: u32, f: u32) -> void {
     write(w, if signed then "))" else ")")
 }
 
-fn c_put_arguments(r: *CReader, w: *Writer, x: CNode, fn_type: u32, pos: u8, passed: bool) -> void {
+fn c_put_arguments(r: *CReader, w: *Writer, x: CNode, fn_type: u32, pos: u8, passed: bool = false) -> void {
     list := r.types[fn_type].arg1
     write_byte(w, '(')
     for p in 0..x.c {
@@ -3963,7 +3963,7 @@ fn c_put_arguments(r: *CReader, w: *Writer, x: CNode, fn_type: u32, pos: u8, pas
         } else if pointer and kind in .{N_FN, N_COND} {
             c_put_exact(r, w, arg, given, PREC_NONE)
         } else if kind == N_COND and c_untyped(r, arg) {
-            c_put_typed(r, w, arg, c_mx_kind_of(r, type, false), PREC_NONE)
+            c_put_typed(r, w, arg, c_mx_kind_of(r, type), PREC_NONE)
         } else if !pointer and !c_ex_number(r, arg) {
             c_put(r, w, arg, PREC_NONE)
         } else {
@@ -4011,7 +4011,7 @@ fn c_put_compound(r: *CReader, w: *Writer, x: CNode, place: u32) -> void {
             return
         }
         write(w, " = ")
-        c_put_pointer(r, w, c_ex_typed(r, N_OFFSET, op, place, x.b, 0, c_ex_step_type(r, c_mx_pointer(r, place))), form, PREC_NONE)
+        c_put_pointer(r, w, c_ex_typed(r, N_OFFSET, c_ex_step_type(r, c_mx_pointer(r, place)), place, x.b, .op = op), form, PREC_NONE)
         return
     }
     shift := op == CT_SHL or op == CT_SHR
@@ -4039,10 +4039,10 @@ fn c_put_compound(r: *CReader, w: *Writer, x: CNode, place: u32) -> void {
     write(w, " = ")
     if packed {
         wrapping := wraps and !c_mx_float(tk) and !c_unsigned(tk) and !c_signed_bits(r, p.c - 1)
-        value := c_ex_typed(r, N_BINARY, op, place, x.b, 0, c_kind_type(tk + u8(wrapping)))
+        value := c_ex_typed(r, N_BINARY, c_kind_type(tk + u8(wrapping)), place, x.b, .op = op)
         c_put_bits(r, w, value, p.c - 1)
     } else {
-        value := c_ex_typed(r, N_BINARY, op, place, x.b, 0, c_kind_type(tk))
+        value := c_ex_typed(r, N_BINARY, c_kind_type(tk), place, x.b, .op = op)
         c_put_as(r, w, value, x.type, PREC_NONE)
     }
 }
@@ -4079,7 +4079,7 @@ fn c_steady(r: *CReader, n: u32) -> bool {
         return false
     }
     i: u32 = 0
-    child := c_mx_child(r, x, 0)
+    child := c_mx_child(r, x)
     while child != 0 {
         if !c_steady(r, child) {
             return false
@@ -4108,7 +4108,7 @@ fn c_put_held(r: *CReader, w: *Writer, place: u32) -> u32 {
     c_write_name(w, r.names, name)
     write(w, " := ")
     if packed and x.op != 0 {
-        c_put_base(r, w, x.a, false, PREC_NONE)
+        c_put_base(r, w, x.a, .prec = PREC_NONE)
     } else {
         write_byte(w, '&')
         c_put(r, w, if packed then x.a else place, PREC_PREFIX)
@@ -4124,13 +4124,13 @@ fn c_put_held(r: *CReader, w: *Writer, place: u32) -> u32 {
     return c_mx_node(r, x)
 }
 
-fn c_put_store(r: *CReader, w: *Writer, n: u32, again: bool) -> u32 {
+fn c_put_store(r: *CReader, w: *Writer, n: u32, again: bool = false) -> u32 {
     x := r.nodes[n]
     y := r.nodes[x.b]
     place := x.a
     effects := r.nodes[place].depth & NODE_EFFECTS != 0
     if x.c == 0 and !effects and y.kind == N_STORE and y.op != STORE_OLD and y.op != STORE_LATER and !c_moved(r, y) and r.nodes[y.a].depth & NODE_EFFECTS == 0 {
-        x.b = c_put_store(r, w, x.b, true)
+        x.b = c_put_store(r, w, x.b, .again = true)
     }
     if effects and x.c != 0 or again and !c_steady_place(r, place) {
         place = c_put_held(r, w, place)
@@ -4172,7 +4172,7 @@ fn c_put_store_value(r: *CReader, w: *Writer, n: u32) -> void {
         c_write_name(w, r.names, name)
         write(w, if narrows then ")" else "")
     } else {
-        place := c_put_store(r, w, n, true)
+        place := c_put_store(r, w, n, .again = true)
         plain := x.c == 0 and c_mx_pointer(r, n) != 0 and r.nodes[c_through_casts(r, x.b)].kind != N_STORE
         if plain and c_exactly(r, x.b, c_form(r, n)) {
             c_put_give(r, w, label)
@@ -4201,7 +4201,7 @@ fn c_put_effect(r: *CReader, w: *Writer, n: u32) -> void {
     }
     if x.kind == N_STORE {
         if !c_moved(r, x) {
-            _ = c_put_store(r, w, n, false)
+            _ = c_put_store(r, w, n)
         }
         return
     }
@@ -4263,13 +4263,13 @@ fn c_put_overflow(r: *CReader, w: *Writer, x: CNode) -> void {
     c_write_name(w, r.names, over)
     write(w, " := bits.")
     write(w, if x.op == '+' then "add_overflow(" else if x.op == '-' then "sub_overflow(" else "mul_overflow(")
-    tk := c_mx_kind_of(r, r.types[c_mx_pointer(r, x.c)].arg0, true)
+    tk := c_mx_kind_of(r, r.types[c_mx_pointer(r, x.c)].arg0, .cast = true)
     c_put_typed(r, w, x.a, tk, PREC_NONE)
     write(w, ", ")
     c_put_typed(r, w, x.b, tk, PREC_NONE)
     write_byte(w, ')')
     c_put_line(r, w)
-    out := c_ex_typed(r, N_INDEX, 0, x.c, 0, 0, r.types[c_mx_pointer(r, x.c)].arg0)
+    out := c_ex_typed(r, N_INDEX, r.types[c_mx_pointer(r, x.c)].arg0, x.c)
     out = if r.nodes[x.c].kind == N_ADDRESS then r.nodes[x.c].a else out
     c_put_place(r, w, out)
     write(w, " = ")
@@ -4343,7 +4343,7 @@ fn c_put(r: *CReader, w: *Writer, n: u32, prec: i32) -> void {
         c_write_name(w, r.names, NameId(x.a))
         write(w, ".*")
     } else if kind == N_LOGIC or kind == N_UNARY and x.op == '!' or kind == N_BINARY and c_compare(x.op) {
-        c_put_truth(r, w, n, prec, false)
+        c_put_truth(r, w, n, prec)
     } else if kind == N_UNARY {
         if prec > PREC_PREFIX {
             write_byte(w, '(')
@@ -4356,7 +4356,7 @@ fn c_put(r: *CReader, w: *Writer, n: u32, prec: i32) -> void {
     } else if kind == N_COND and c_ex_number(r, n) {
         c_put_cond(r, w, n, prec, c_text_kind(r, n), 0, c_untyped(r, n))
     } else if kind == N_COND {
-        c_put_cond(r, w, n, prec, 0, if c_mx_pointer(r, n) != 0 then c_form(r, n) else x.type, true)
+        c_put_cond(r, w, n, prec, 0, if c_mx_pointer(r, n) != 0 then c_form(r, n) else x.type, .exact = true)
     } else if kind == N_CAST and x.tk < KIND_PARAMS {
         tk := c_text_kind(r, n)
         from := c_as_char(r, x.a, x.type)
@@ -4378,7 +4378,7 @@ fn c_put(r: *CReader, w: *Writer, n: u32, prec: i32) -> void {
         form := c_resolve(r, c_form(r, x.a))
         c_put(r, w, x.a, PREC_POSTFIX)
         write(w, if c_optional(r, form, POS_OTHER) then "!!" else "")
-        c_put_arguments(r, w, x, c_resolve(r, r.types[form].arg0), POS_OTHER, true)
+        c_put_arguments(r, w, x, c_resolve(r, r.types[form].arg0), POS_OTHER, .passed = true)
     } else if kind == N_HELPED {
         write_helper(w, CHelper(x.op))
         c_put_typed(r, w, x.a, if x.op <= u8(CHelper.bswap64) then x.tk else r.nodes[x.a].tk, PREC_NONE)
@@ -4445,9 +4445,9 @@ fn c_put(r: *CReader, w: *Writer, n: u32, prec: i32) -> void {
         if prec > PREC_ADD {
             write_byte(w, '(')
         }
-        c_put_base(r, w, x.a, true, PREC_ADD, true)
+        c_put_base(r, w, x.a, .many = true, .prec = PREC_ADD, .keeps_nil = true)
         write(w, " - ")
-        c_put_base(r, w, x.b, true, PREC_ADD + 1, true)
+        c_put_base(r, w, x.b, .many = true, .prec = PREC_ADD + 1, .keeps_nil = true)
         if prec > PREC_ADD {
             write_byte(w, ')')
         }
@@ -4475,7 +4475,7 @@ fn c_put_moves(r: *CReader, w: *Writer, list: u32, op: u8) -> void {
 fn c_put_local(r: *CReader, w: *Writer, x: CNode) -> void {
     l := r.code.locals[x.a]
     pointer := r.types[c_resolve(r, l.type)].kind == TY_PTR
-    tk := c_mx_kind_of(r, l.type, false)
+    tk := c_mx_kind_of(r, l.type)
     y := r.nodes[x.b]
     c_put_line(r, w)
     c_write_name(w, r.names, l.text)
@@ -4536,7 +4536,7 @@ fn c_put_sequence(r: *CReader, w: *Writer, s: u32) -> void {
 fn c_put_if(r: *CReader, w: *Writer, n: u32) -> void {
     x := r.nodes[n]
     write(w, "if ")
-    c_put_truth(r, w, x.a, PREC_NONE, false)
+    c_put_truth(r, w, x.a, PREC_NONE)
     write_byte(w, ' ')
     c_put_nested(r, w, x.b)
     if x.c == 0 {
@@ -4573,7 +4573,7 @@ fn c_put_loop(r: *CReader, w: *Writer, x: CNode) -> void {
     if x.a == 0 or x.op == LOOP_DO {
         write(w, "true")
     } else {
-        c_put_truth(r, w, x.a, PREC_NONE, false)
+        c_put_truth(r, w, x.a, PREC_NONE)
     }
     write_byte(w, ' ')
     c_put_begin(r, w)
@@ -4591,7 +4591,7 @@ fn c_put_loop(r: *CReader, w: *Writer, x: CNode) -> void {
     if x.op == LOOP_DO {
         c_put_line(r, w)
         write(w, "if ")
-        c_put_truth(r, w, x.a, PREC_NONE, true)
+        c_put_truth(r, w, x.a, PREC_NONE, .negate = true)
         write_byte(w, ' ')
         c_put_begin(r, w)
         c_put_line(r, w)
@@ -4605,7 +4605,7 @@ fn c_put_range(r: *CReader, w: *Writer, x: CNode) -> void {
     from := r.lists[x.c]
     to := r.lists[x.c + 1]
     l := r.code.locals[x.a]
-    tk := c_mx_kind_of(r, l.type, true)
+    tk := c_mx_kind_of(r, l.type, .cast = true)
     c_put_line(r, w)
     write(w, "for ")
     c_write_name(w, r.names, l.text)
@@ -4749,9 +4749,9 @@ fn c_name_locals(r: *CReader, b: u32) {
     unnamed := "p"
     for &x in r.code.locals[body.first:body.nlocals] {
         base := if x.name != .none then c_name_text(r.names, x.name) else names_intern(r.names, unnamed.ptr, 1)
-        base = if base == .bits or base == .c then c_join_names(r, unnamed.ptr, 0, c_fresh(r, base, 2, true)) else base
+        base = if base == .bits or base == .c then c_join_names(r, unnamed.ptr, 0, c_fresh(r, base, .first = 2, .local = true)) else base
         own := base == x.name and x.flags & L_SHADOWS == 0 and !(int(base) < r.code.texts.len and r.code.texts[base] != 0)
-        name := if own then base else c_fresh(r, base, if base == x.name then 2 else 1, true)
+        name := if own then base else c_fresh(r, base, .first = if base == x.name then 2 else 1, .local = true)
         x.text = name
         if int(name) >= r.code.marks.len {
             r.code.marks.resize(int(r.names.count))
@@ -4778,7 +4778,7 @@ fn c_put_function(r: *CReader, w: *Writer, o: u32) {
         name := x.text
         if x.flags & L_COPIED != 0 {
             n := names_get(r.names, name)
-            name = c_fresh(r, c_join(r.names, n.text, n.len, "_in", 3), 1, true)
+            name = c_fresh(r, c_join(r.names, n.text, n.len, "_in", 3), .local = true)
         } else if r.types[r.lists[list + 3 + 2 * p]].kind == TY_PTR {
             x.type = c_explicit(r, r.lists[list + 3 + 2 * p], POS_PARAM)
         }
@@ -4811,7 +4811,7 @@ fn c_put_function(r: *CReader, w: *Writer, o: u32) {
         }
         have := if r.types[declared].kind == TY_PTR then c_explicit(r, declared, POS_PARAM) else declared
         r.code.locals.push(CLocal.{ .text = NameId(r.stack[given + int(p)]), .type = have })
-        source := c_ex_typed(r, N_LOCAL, 0, u32(r.code.locals.len) - 1, 0, 0, have)
+        source := c_ex_typed(r, N_LOCAL, have, u32(r.code.locals.len) - 1)
         if c_same_spelling(r, have, x.type) {
             write(w, " := ")
         } else {

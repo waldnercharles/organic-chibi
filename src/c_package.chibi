@@ -352,7 +352,7 @@ fn names_c(c: *Checker, file: u32, id: u32) -> bool {
     own := add_own_file(c, C_PACKAGE_PATH, C_PACKAGE_PREFIX, C_PACKAGE_LINES[0..])
     d := &c.decls
     first := u32(d.len)
-    declare_items(c, own, 0, c.files[own].top_count, 0, 0, 0)
+    declare_items(c, own, 0, c.files[own].top_count)
     for decl in first..u32(d.len) {
         d[decl].flags.imported = true
     }

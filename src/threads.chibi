@@ -292,10 +292,10 @@ fn thread_entry(c: *Checker, enter: u32, decl: u32) -> u32 {
     params := c.members[d.members..d.members + d.member_count]
     outer := open_body(c, made, d.type, c.files[d.file].nodes.kinds)
     for m in params {
-        _ = add_slot(c, m.name, m.type, m.node)
+        _ = add_slot(c, m.type, m.node, .name = m.name)
     }
     type := c.decls[c.context + 1].type
-    own := add_slot(c, .context, type, node)
+    own := add_slot(c, type, node, .name = .context)
     slot_at(c, own).weight = WEIGHT_ADDRESSED - 1
 
     base := c.stack.len
@@ -305,7 +305,7 @@ fn thread_entry(c: *Checker, enter: u32, decl: u32) -> u32 {
     push(c, token, pointer_type(c, type), REF_VALUE | own_address(c))
     from := call_by_type(c, d.file, node, token, c.decls[enter].type, enter, first, 1, .call)
     emit(c, .copy, type, copy_address(c, own), value_of(from))
-    emit(c, .set_context, .none, own + 1)
+    emit(c, .set_context, .a = own + 1)
 
     pop_to(c, first)
     for m, i in params {

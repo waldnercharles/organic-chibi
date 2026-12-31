@@ -41,7 +41,7 @@ fn items_in(c: *Checker, form: ItemForm, place: Operand, type: TypeId, elem: Typ
         f := final_pointee(c, type)
         if is_indexable(c, f) or is_growable(c, f) or is_soa(c, f) and c.types[c.types[f].soa].kind in .{TYPE_ARRAY, TYPE_SLICE} or indexes_inside(c, f) {
             lost := is_indexable(c, f) and !lets_hold(c, file, token, TypeId(c.types[f].arg0))
-            return if lost then LoopItems.{} else find_items(c, file, node, through_pointers(c, range, 0, token))
+            return if lost then LoopItems.{} else find_items(c, file, node, through_pointers(c, range, token))
         }
     } else if is_soa(c, type) and is_place(range) {
         if is_growable(c, type) {
@@ -246,7 +246,7 @@ fn hold_slice(c: *Checker, file: u32, node: u32, x: *LoopItems) {
 
 fn hold_address(c: *Checker, node: u32, x: *LoopItems) {
     pointer := pointer_type(c, x.type)
-    x.base = add_slot(c, .none, pointer, node)
+    x.base = add_slot(c, pointer, node)
     x.moves = lies_in_list(c, value_of(x.place))
     if x.moves {
         hold_path(c, value_of(x.place))
@@ -341,7 +341,7 @@ fn loop_over(c: *Checker, file: u32, node: u32, label: u32, x: *LoopItems, index
         hold_address(c, node, x)
     }
 
-    index := add_slot(c, .none, .i64, node)
+    index := add_slot(c, .i64, node)
     check_store_local(c, index, Operand.{ .type = .i64, .ref = EXACT_ZERO })
     name := node_name(c, file, node)
     value := add_local(c, name, loop_type(c, file, node, x), node)
@@ -364,7 +364,7 @@ fn loop_over(c: *Checker, file: u32, node: u32, label: u32, x: *LoopItems, index
         check_store_local(c, x.base, Operand.{ .type = pointer_type(c, x.type), .ref = REF_VALUE | find_again(c) })
     }
     i := value_of(load_local(c, index))
-    emit(c, .if, .none, check_emit(c, .lt, .i64, i, count_items(c, x, &row)))
+    emit(c, .if, .a = check_emit(c, .lt, .i64, i, count_items(c, x, &row)))
     push_loop(c, Loop.{
         .loop = loop,
         .next = check_emit(c, .block),
@@ -387,15 +387,15 @@ fn loop_over(c: *Checker, file: u32, node: u32, label: u32, x: *LoopItems, index
 
 @cold fn loop_unknown(c: *Checker, file: u32, node: u32, label: u32, indexed: bool) {
     name := node_name(c, file, node)
-    bind_loop_variable(c, file, node, name, add_slot(c, name, .none, node))
+    bind_loop_variable(c, file, node, name, add_slot(c, .none, node, name))
     if indexed {
         index_name := node_name(c, file, node + 1)
-        bind_loop_variable(c, file, node + 1, index_name, add_slot(c, index_name, .none, node + 1))
+        bind_loop_variable(c, file, node + 1, index_name, add_slot(c, .none, node + 1, .name = index_name))
     }
 
     loop := check_emit(c, .loop)
     c.body.depth += 1
-    emit(c, .if, .none, ir_const(c, .bool, 0))
+    emit(c, .if, .a = ir_const(c, .bool, 0))
     push_loop(c, Loop.{
         .loop = loop,
         .next = check_emit(c, .block),

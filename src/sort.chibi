@@ -161,7 +161,7 @@ const SORT_SOURCE := string.[
     file := add_own_file(c, SORT_PATH, SORT_PREFIX, SORT_SOURCE[0..])
     d := &c.decls
     first := u32(d.len)
-    declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
+    declare_items(c, file, 0, c.files[file].top_count)
     for decl in first..u32(d.len) {
         d[decl].flags.imported = d[decl].body == NO_BODY
     }
@@ -258,7 +258,7 @@ fn is_read_only(c: *Checker, o: Operand) -> bool {
     item := sorted_item(c, type)
     if item == .none {
         pointer := c.types[type].kind == TYPE_POINTER and sorted_item(c, TypeId(c.types[type].arg0)) != .none
-        report(c, file, first.token, if pointer then DiagnosticKind.sort_pointer else .sort_items, 0, u32(type))
+        report(c, file, first.token, if pointer then DiagnosticKind.sort_pointer else .sort_items, .arg2 = u32(type))
         return 0
     }
     if in_body(c) and is_read_only(c, first.operand) {

@@ -956,12 +956,12 @@ fn float_bound(e: *Emit, reg: u5, t: Info, value_in: f64) {
     if bits_of(t) == 64 {
         bits: u64 = undefined
         bits = mem.unaligned_load(u64, bitcast([*]f64, &value))
-        float_imm(&e.as, reg, bits, true)
+        float_imm(&e.as, reg, bits, .is_double = true)
     } else {
         f := f32(value)
         bits: u32 = undefined
         bits = mem.unaligned_load(u32, bitcast([*]f32, &f))
-        float_imm(&e.as, reg, u64(bits), false)
+        float_imm(&e.as, reg, u64(bits), .is_double = false)
     }
 }
 
@@ -1039,7 +1039,7 @@ fn mark_branch(e: *Emit, target: u32, trap: u8) {
 fn test_range(e: *Emit, r: u5, t: Info, range: Range, trap: u8) {
     sf := wide(t)
     if range.lo == range.hi {
-        compare_imm(e, r, range.lo, sf, true)
+        compare_imm(e, r, range.lo, sf, .may_negate = true)
         mark_branch(e, range.target, trap)
         put(&e.as, BranchIf.{ .cond = .eq })
         return
@@ -1215,7 +1215,7 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
 
 @noinline fn check_align(e: *Emit, i: u32, type: TypeId, a: u32, align: u32) {
     ra := fetch(e, a, X16)
-    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = ra, .mask = logical_imm(u64(align - 1), true)!! })
+    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = ra, .mask = logical_imm(u64(align - 1), .sf = true)!! })
     trap_if(e, .ne, TRAP_ALIGN)
     if can_take_over(e, i, a) {
         take_over(e, a, i, e.info[type])
@@ -1269,7 +1269,7 @@ fn fetch_index(e: *Emit, x: u32, scratch: u5) -> u5 {
 }
 
 fn fetch_base(e: *Emit, x: u32, scratch: u5, offset: *u32) -> u5 {
-    p := fetch_address(e, x, scratch, offset)
+    p := fetch_address(e, x, offset, scratch)
     if p != SP {
         return p
     }
@@ -1303,7 +1303,7 @@ fn index_address(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     p := fetch_base(e, a, X16, &offset)
     r := fetch_index(e, b, X17)
     if check_index_checked(e.c, base) {
-        compare_imm(e, r, t[t[base].arg0].arg1, true)
+        compare_imm(e, r, t[t[base].arg0].arg1, .sf = true)
         trap_if(e, .hs, TRAP_BOUNDS)
     }
     release(e, a)
@@ -1321,7 +1321,7 @@ fn index_len(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     if at & IR_CONST {
         k := jit_constant_bits(e, at)
         if !e.c.release_fast {
-            compare_imm(e, fetch(e, len, X17), k, true)
+            compare_imm(e, fetch(e, len, X17), k, .sf = true)
             trap_if(e, .ls, TRAP_BOUNDS)
         }
         release(e, len)
@@ -1335,7 +1335,7 @@ fn index_len(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
             release(e, len)
         }
     } else if len & IR_CONST {
-        compare_imm(e, r, jit_constant_bits(e, len), true)
+        compare_imm(e, r, jit_constant_bits(e, len), .sf = true)
         trap_if(e, .hs, TRAP_BOUNDS)
     } else {
         n := fetch(e, len, X16)
@@ -1419,13 +1419,13 @@ fn check_order(e: *Emit, x: u32, y: u32) {
     }
     if x & IR_CONST {
         r := fetch_index(e, y, X16)
-        compare_imm(e, r, jit_constant_bits(e, x), true)
+        compare_imm(e, r, jit_constant_bits(e, x), .sf = true)
         trap_if(e, .lo, TRAP_BOUNDS)
         return
     }
     r := fetch_index(e, x, X16)
     if y & IR_CONST {
-        compare_imm(e, r, jit_constant_bits(e, y), true)
+        compare_imm(e, r, jit_constant_bits(e, y), .sf = true)
     } else {
         q := fetch_index(e, y, X17)
         put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = r, .rm = q })
@@ -1458,7 +1458,7 @@ fn slice(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
             r := fetch_index(e, hi, X17)
             release(e, hi)
             d := half_result(e, i, 1, n)
-            subtract_imm(e, d, r, k, true)
+            subtract_imm(e, d, r, k, .sf = true)
         }
         if k == 0 {
             move_half(e, i, 0, t, a)
@@ -1487,7 +1487,7 @@ fn slice(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
 }
 
 fn fetch_near(e: *Emit, x: u32, scratch: u5, offset: *u32, near: u32) -> u5 {
-    p := fetch_address(e, x, scratch, offset)
+    p := fetch_address(e, x, offset, scratch)
     if offset.* & 15 == 0 and offset.* <= near {
         return p
     }
@@ -1727,7 +1727,7 @@ fn move_struct(e: *Emit, load: bool, type: TypeId, first: u32, base: u5, offset:
 
 fn pass_pointer(e: *Emit, v: u32, type: TypeId, d: u5) {
     if !original_may_change(e.c, e.fn, v, e.callee) {
-        move_into(e, d, v, false)
+        move_into(e, d, v)
         return
     }
 
@@ -1880,7 +1880,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
         return
     }
     offset: u32 = undefined
-    p := fetch_address(e, v, X16, &offset)
+    p := fetch_address(e, v, &offset, .scratch = X16)
     move_struct(e, true, type, first, p, offset)
     release(e, v)
 }
@@ -2012,8 +2012,8 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
     }
     e.callee = if kind == .call then a else 0
     pass_args(e, args, ints, named)
-    save_for_call(e, ~e.free_int & INT_POOL, false)
-    save_for_call(e, ~e.free_float & FLOAT_POOL, true)
+    save_for_call(e, ~e.free_int & INT_POOL)
+    save_for_call(e, ~e.free_float & FLOAT_POOL, .fl = true)
     if t.memory or check_fails_apart(e.c, type) {
         point_result(e, type, args)
     }
@@ -2103,22 +2103,22 @@ fn store_halves(e: *Emit, type: TypeId, first: u32, second: u32, p: u5, offset: 
 @noinline fn select_store_pair(e: *Emit, type: TypeId, a: u32, b: u32) {
     x := e.ir.extra.ptr + e.fn.first_extra + b
     offset: u32 = undefined
-    p := fetch_address(e, a, X16, &offset)
+    p := fetch_address(e, a, &offset, .scratch = X16)
     store_halves(e, type, x[0], x[1], p, offset)
     release(e, a)
 }
 
 fn move_pair(e: *Emit, d0: u5, d1: u5, a: u32, b: u32) {
     if in_register(e, a, d1) and in_register(e, b, d0) {
-        move_into(e, X16, b, false)
-        move_into(e, d0, a, false)
+        move_into(e, X16, b)
+        move_into(e, d0, a)
         mov(&e.as, true, d1, X16)
     } else if in_register(e, b, d0) {
-        move_into(e, d1, b, false)
-        move_into(e, d0, a, false)
+        move_into(e, d1, b)
+        move_into(e, d0, a)
     } else {
-        move_into(e, d0, a, false)
-        move_into(e, d1, b, false)
+        move_into(e, d0, a)
+        move_into(e, d1, b)
     }
 }
 
@@ -2127,8 +2127,8 @@ fn move_pair(e: *Emit, d0: u5, d1: u5, a: u32, b: u32) {
         move_pair(e, d0, d1, a, b)
         return
     }
-    move_into(e, d0, a, true)
-    move_into(e, d1, b, false)
+    move_into(e, d0, a, .fl = true)
+    move_into(e, d1, b)
 }
 
 fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
@@ -2407,7 +2407,7 @@ fn param_address(e: *Emit, i: u32, p: u32, info: Info) {
         copy_between(e, X16, s, check_type_size(e.c, type), 0, offset)
         return
     }
-    p := fetch_address(e, a, X16, &offset)
+    p := fetch_address(e, a, &offset, .scratch = X16)
     if p < 8 {
         address_at(&e.as, X16, p, offset)
         p = X16
@@ -2681,7 +2681,7 @@ fn shift_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32, b: u32) {
     }
     fetch_wide(e, a, X16, X17)
 
-    field := logical_imm(64, false)!!
+    field := logical_imm(64, .sf = false)!!
     put(&e.as, LogicReg.{ .op = .orr, .sf = true, .invert = true, .rd = X8, .rn = ZR, .rm = n })
     if kind == .shl {
         shift_imm(e, .ubfm, true, t1, X16, 1)
@@ -2930,7 +2930,7 @@ fn top_bits64(e: *Emit, i: u32, t: Info, type: TypeId, a: u32) {
 fn store_at64(e: *Emit, a: u32, b: u32) {
     constant_quarter(e, b, V30)
     offset: u32 = undefined
-    p := fetch_address(e, a, X16, &offset)
+    p := fetch_address(e, a, &offset, .scratch = X16)
     for q in u32(0)..4 {
         piece(e, .strq, 4, quarter(e, b, q, V30), p, offset + 16 * q)
     }
@@ -2940,7 +2940,7 @@ fn store_at64(e: *Emit, a: u32, b: u32) {
 
 fn load_at64(e: *Emit, a: u32, home: u32) {
     offset: u32 = undefined
-    p := fetch_address(e, a, X16, &offset)
+    p := fetch_address(e, a, &offset, .scratch = X16)
     release(e, a)
     for q in u32(0)..4 {
         piece(e, .ldrq, 4, V29, p, offset + 16 * q)
@@ -3275,7 +3275,7 @@ fn sum_pack(e: *Emit, t: Info, d: u5, r: u5, count: u32) {
         }
         .load_at => {
             offset: u32 = undefined
-            p := fetch_address(e, a, X16, &offset)
+            p := fetch_address(e, a, &offset, .scratch = X16)
             release(e, a)
             piece(e, .ldrq, 4, V29, p, offset)
         }
@@ -3303,7 +3303,7 @@ fn sum_pack(e: *Emit, t: Info, d: u5, r: u5, count: u32) {
         .store_at => {
             r := fetch_lanes(e, b, V30)
             offset: u32 = undefined
-            p := fetch_address(e, a, X16, &offset)
+            p := fetch_address(e, a, &offset, .scratch = X16)
             piece(e, .strq, 4, r, p, offset)
             release(e, a)
             return
@@ -3403,7 +3403,7 @@ fn patch_test(e: *Emit, at: u32) {
     to_unsigned := here(&e.as)
     put(&e.as, BranchBit.{ .rt = X8, .bit = 1 })
     put(&e.as, LogicReg.{ .op = .eor, .sf = true, .rd = 10, .rn = 1, .rm = 3 })
-    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_imm(1, true)!! })
+    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_imm(1, .sf = true)!! })
     put(&e.as, Select.{ .sf = true, .rd = 10, .rn = 1, .rm = 10, .cond = .ne })
     shift_imm(e, .sbfm, true, 9, 1, 63)
     negate_if(e, 0, 1, 9)
@@ -3439,7 +3439,7 @@ fn patch_test(e: *Emit, at: u32) {
     put(&e.as, BranchIf.{ .cond = .ne, .offset = i19(bitcast(i32, loop -% here(&e.as))) })
     patch_one(&e.as, to_select, here(&e.as))
 
-    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_imm(1, true)!! })
+    put(&e.as, LogicImm.{ .op = .ands, .sf = true, .rd = ZR, .rn = X8, .mask = logical_imm(1, .sf = true)!! })
     put(&e.as, Select.{ .sf = true, .rd = 0, .rn = 4, .rm = 0, .cond = .ne })
     put(&e.as, Select.{ .sf = true, .rd = 1, .rn = 5, .rm = 1, .cond = .ne })
     to_store := here(&e.as)
@@ -3455,7 +3455,7 @@ fn patch_test(e: *Emit, at: u32) {
     negate_if(e, 0, 1, 10)
     patch_test(e, to_store)
 
-    put(&e.as, LogicImm.{ .op = .and, .sf = true, .rd = X8, .rn = X8, .mask = logical_imm(~u64(3), true)!! })
+    put(&e.as, LogicImm.{ .op = .and, .sf = true, .rd = X8, .rn = X8, .mask = logical_imm(~u64(3), .sf = true)!! })
     put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = 0, .rn = X8, .rt2 = 1 })
     restore_routine_regs(e)
     put(&e.as, RET)
@@ -3556,7 +3556,7 @@ fn select_load_at(e: *Emit, i: u32, type: TypeId, a: u32) {
         return
     }
     offset: u32 = undefined
-    p := fetch_address(e, a, X16, &offset)
+    p := fetch_address(e, a, &offset, .scratch = X16)
     release(e, a)
     if t.pair {
         load_pair(e, i, p, offset, t)
@@ -3572,7 +3572,7 @@ fn select_load_at(e: *Emit, i: u32, type: TypeId, a: u32) {
 fn select_store_at(e: *Emit, type: TypeId, a: u32, b: u32) {
     t := e.info[type]
     offset: u32 = undefined
-    p := fetch_address(e, a, X16, &offset)
+    p := fetch_address(e, a, &offset, .scratch = X16)
     r := if b & IR_CONST and jit_constant_bits(e, b) == 0 then ZR else fetch(e, b, if jit_is_float(t) then V30 else X17)
     piece(e, store_op(t, r), u32(t.scale), r, p, offset)
     release(e, a)

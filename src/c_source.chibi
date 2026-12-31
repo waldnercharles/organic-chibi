@@ -166,14 +166,14 @@ fn c_source_is_vector64(c: *Checker, type: TypeId) -> bool {
     return c.types[type].kind == TYPE_VECTOR and check_type_size(c, type) == 64
 }
 
-@noinline fn vector_name(c: *Checker, type: TypeId, wide: bool) -> string {
+@noinline fn vector_name(c: *Checker, type: TypeId, wide: bool = false) -> string {
     lane := scalar_of(c, TypeId(c.types[type].arg0))
     return vector_name_vectors[int(c_source_is_vector64(c, type))][int(lane.sign and !wide)][i32(bits.trailing_zeros(lane.bits)) - 3]
 }
 
 fn wide_name(c: *Checker, type: TypeId) -> string {
     if c.types[type].kind == TYPE_VECTOR {
-        return vector_name(c, type, true)
+        return vector_name(c, type, .wide = true)
     }
     bits := scalar_of(c, type).bits
     return if bits <= 32 then "uint32_t" else if bits <= 64 then "uint64_t" else "chibi_u128"
@@ -187,7 +187,7 @@ fn is_address(c: *Checker, type: TypeId) -> bool {
 fn value_name(c: *Checker, type_in: TypeId) -> string {
     type := type_in
     if c.types[type].kind == TYPE_VECTOR {
-        return vector_name(c, type, false)
+        return vector_name(c, type)
     }
     if c.types[type].kind == TYPE_ERROR_UNION {
         type = check_error_union_first(c, type)
@@ -303,7 +303,7 @@ fn put_operand(s: *Source, x: u32) {
         return
     }
     if s.folded[x] != 0 {
-        put_slot(s, s.folded[x] - 1, false)
+        put_slot(s, s.folded[x] - 1)
         return
     }
     write(s.out, "v")
@@ -350,7 +350,7 @@ fn put_slot_name(s: *Source, slot: u32) {
     }
 }
 
-fn put_slot(s: *Source, slot: u32, object: bool) {
+fn put_slot(s: *Source, slot: u32, object: bool = false) {
     slots := s.code.slots.ptr + s.fn.first_slot
     if is_length(s, slot) {
         put_slot_name(s, slot - 1)
@@ -527,10 +527,10 @@ fn put_line(s: *Source, format: [*]u8, args: ..u64) {
                 put_operand(s, u32(value))
             }
             's' => {
-                put_slot(s, u32(value), false)
+                put_slot(s, u32(value))
             }
             'S' => {
-                put_slot(s, u32(value), true)
+                put_slot(s, u32(value), .object = true)
             }
             't' => {
                 put_value_type(s, TypeId(value))
@@ -797,7 +797,7 @@ fn put_layout(s: *Source, size: u32, relocs: []u32) {
     write(out, " __attribute__((aligned(16)));\n")
 }
 
-fn put_memory(s: *Source, qualifier: string, what: string, bytes: []u8, size: u32, relocs: []u32, declared: bool) {
+fn put_memory(s: *Source, qualifier: string, what: string, bytes: []u8, size: u32, relocs: []u32, declared: bool = false) {
     out := s.out
     if relocs.len == 0 {
         put_plain_memory(s, qualifier, what, size)
@@ -976,7 +976,7 @@ fn context_start(c: *Checker, reach: *Reach) -> u32 {
     return if reach.moved[object_of(&c.ir, at)] != NO_SLOT then reach_offset(c, reach, at) else NO_SLOT
 }
 
-fn put_start(s: *Source, defined: bool) {
+fn put_start(s: *Source, defined: bool = false) {
     write(s.out, "\nstatic uint8_t *const chibi_")
     write(s.out, s.prefix)
     write(s.out, "start")
@@ -2314,7 +2314,7 @@ fn put_called_arrays(s: *Source, seen: [*]u8) {
     }
 }
 
-fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u8 {
+fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool = false) -> ?[*]u8 {
     assert(strncmp(prefix, "chibi_", min(strlen(prefix), 6)) != 0)
     error_ := c_source_unsupported(c)
     if error_ {
@@ -2437,7 +2437,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         }
     }
     if s.start != NO_SLOT {
-        put_start(&s, false)
+        put_start(&s)
     }
     for decl in ir.callbacks {
         if c.decls[decl].body != NO_BODY and reach.funcs[c.decls[decl].func - 1] {
@@ -2448,10 +2448,10 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         declare_memory(&s, "globals", ir.globals_size, ir.global_relocs)
     }
     if reach.data.len != 0 {
-        put_memory(&s, "const ", "data", reach.data, u32(reach.data.len), reach.relocs, false)
+        put_memory(&s, "const ", "data", reach.data, u32(reach.data.len), reach.relocs)
     }
     if s.start != NO_SLOT {
-        put_start(&s, true)
+        put_start(&s, .defined = true)
     }
     if ir.globals_size != 0 {
         put_memory(&s, "", "globals", reach.globals, ir.globals_size, ir.global_relocs, c.names_globals)

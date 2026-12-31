@@ -48,7 +48,7 @@ fn count_unnamed(c: *Checker, first_arg: int, nargs: int) -> int {
     return n
 }
 
-@cold fn arrange(c: *Checker, decl: u32, first_arg: int, nargs: int, partial: bool, moves: bool) -> int {
+@cold fn arrange(c: *Checker, decl: u32, first_arg: int, nargs: int, partial: bool = false, moves: bool = false) -> int {
     file := c.decls[decl].file
     kinds := c.files[file].nodes.kinds
     first := params_first(c, decl)
@@ -109,7 +109,7 @@ fn count_unnamed(c: *Checker, first_arg: int, nargs: int) -> int {
     fit := fit_in
     fit.named = false
     top := c.stack.len
-    given := arrange(c, m, first_arg, nargs, fit.prefix, false)
+    given := arrange(c, m, first_arg, nargs, fit.prefix)
     key := if given < 0 then u32(0) else overload_key(c, file, token, m, top, given, inst, receiver, fit)
     pop_to(c, top)
 
@@ -118,19 +118,35 @@ fn count_unnamed(c: *Checker, first_arg: int, nargs: int) -> int {
     return if omits and key > KEY_BROKEN then key & ~KEY_NO_DEFAULTS else key
 }
 
+fn keeps_order(c: *Checker, decl: u32, first_arg: int, nargs: int) -> bool {
+    at := first_arg + count_unnamed(c, first_arg, nargs)
+    last: u32 = 0
+    while at < first_arg + nargs {
+        index := find_param(c, decl, NameId(c.stack[at].operand.ref))
+        if index < last {
+            return false
+        }
+        last = index
+        at += 2
+    }
+    return true
+}
+
 @cold fn order_arguments(c: *Checker, decl: u32, first_arg: int, nargs: int) -> int {
     top := c.stack.len
     drop_unread(c, top)
-    if c.unread.len != c.unread_done {
+    if c.unread.len != c.unread_done and !keeps_order(c, decl, first_arg, nargs) {
         reserve_copies(c, top)
     }
-    given := arrange(c, decl, first_arg, nargs, false, true)
+    given := arrange(c, decl, first_arg, nargs, .moves = true)
     if given < 0 {
         return given
     }
 
     from := first_unread(c, first_arg)
+    done := c.unread_done
     to := from
+    c.unread_done = min(done, to)
     for k in from..u32(c.unread.len) {
         item := c.stack[c.unread[k].at].operand
         if item.type == OPERAND_FIELD {
@@ -139,11 +155,10 @@ fn count_unnamed(c: *Checker, first_arg: int, nargs: int) -> int {
         place := c.unread[k].place
         moved := c.stack[top + item.ref].operand
         if moved.type == place.type and moved.ref == place.ref {
-            to = keep_unread(c, k, to, u32(first_arg) + item.ref, 0)
+            to = keep_unread(c, k, to, u32(first_arg) + item.ref, done)
         }
     }
     c.unread.resize(to)
-    c.unread_done = to
     sort(c.unread[from..], fn(a, b) => a.at < b.at)
 
     for i in 0..given {

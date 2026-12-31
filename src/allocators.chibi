@@ -370,7 +370,7 @@ fn is_list_allocator(c: *Checker, type: TypeId, address: u32) -> bool {
     type := pointed_type(c, op.a)
     list := hold_address(c, node, type, op.a)
     cap := growable_count(c, value_of(load_local(c, list)), type, 1)
-    emit(c, .assert, .none, check_emit(c, .eq, .i64, cap, ir_const(c, .i64, 0)), TRAP_ALLOCATOR)
+    emit(c, .assert, .a = check_emit(c, .eq, .i64, cap, ir_const(c, .i64, 0)), .b = TRAP_ALLOCATOR)
     return check_emit(c, .field, op.type, value_of(load_local(c, list)), op.b)
 }
 
@@ -396,7 +396,7 @@ fn own_method(c: *Checker, type: TypeId, name: NameId) -> NameId {
         type := type_of(c, x.operand)
         listed := is_value_type(type) and is_growable(c, type)
         if listed {
-            report(c, file, x.token, .list_freed, 0, u32(type))
+            report(c, file, x.token, .list_freed, .arg2 = u32(type))
         }
         return !listed
     }
@@ -416,7 +416,7 @@ fn own_method(c: *Checker, type: TypeId, name: NameId) -> NameId {
         return false
     }
     if c.stack[first_arg + 2].operand.type == OPERAND_LOCAL and !c.release_fast and !is_own_file(c, file) {
-        emit(c, .assert, .none, check_emit(c, .ge, .i64, count_value(c, first_arg + 2), ir_const(c, .i64, 0)), TRAP_RANGE)
+        emit(c, .assert, .a = check_emit(c, .ge, .i64, count_value(c, first_arg + 2), ir_const(c, .i64, 0)), .b = TRAP_RANGE)
     }
     reload_count(c, first_arg + 2)
     return true
@@ -427,9 +427,9 @@ fn own_method(c: *Checker, type: TypeId, name: NameId) -> NameId {
         return o
     }
     if c.release_fast {
-        emit(c, .drop, .none, value_of(o))
+        emit(c, .drop, .a = value_of(o))
     } else {
-        emit(c, .assert, .none, value_of(o), TRAP_MARK)
+        emit(c, .assert, .a = value_of(o), .b = TRAP_MARK)
     }
     return Operand.{ .type = .void, .ref = 0 }
 }

@@ -39,7 +39,7 @@ struct ContextStart {
         .file = file,
         .first = first,
         .root = root,
-        .type = add_type(c, TYPE_STRUCT, decl, 0),
+        .type = add_type(c, TYPE_STRUCT, decl),
     })
     c.context_blocks.push(decl)
 }
@@ -54,7 +54,7 @@ struct ContextStart {
     }
     file := add_own_file(c, CONTEXT_PATH, CONTEXT_PREFIX, CONTEXT_LINES[0..])
     c.context = u32(c.decls.len)
-    declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
+    declare_items(c, file, 0, c.files[file].top_count)
     c.decls[c.context].name = .context_type
     for decl in c.context..u32(c.decls.len) {
         c.decls[decl].flags.runtime = !extended
@@ -78,7 +78,7 @@ fn block_of(c: *Checker, field: u32) -> u32 {
         return
     }
     origin := SetInput.{ .file = home, .token = c.files[home].nodes.tokens[c.members[other].node] }
-    report_from(c, file, c.files[file].nodes.tokens[c.members[field].node], .context_twice, 0, 0, origin)
+    report_from(c, file, c.files[file].nodes.tokens[c.members[field].node], .context_twice, origin)
 }
 
 fn refuse_twice(c: *Checker) {
@@ -141,7 +141,7 @@ fn refuse_starts_twice(c: *Checker) {
             continue
         }
         at := start_token(c, start.*)
-        report_from(c, at.file, at.token, .context_given, 0, 0, start_token(c, c.context_starts[first - 1]))
+        report_from(c, at.file, at.token, .context_given, start_token(c, c.context_starts[first - 1]))
         start.name = .none
     }
     for start in c.context_starts {
@@ -152,7 +152,7 @@ fn refuse_starts_twice(c: *Checker) {
 fn start_value(c: *Checker, start: ContextStart, type: TypeId) -> u32 {
     at := start_token(c, start)
     first := opening_node(c.files[at.file].nodes.kinds, start.node) + 1
-    fence_stack(c, start.node - first + 3, 0)
+    fence_stack(c, start.node - first + 3)
     base := c.stack.len
     frame := open_frame(c, start.decl)
     for const_ in c.start_consts[start.first_const..start.first_const + start.nconsts] {
@@ -339,7 +339,7 @@ fn context_address(c: *Checker) -> u32 {
 }
 
 fn set_context(c: *Checker, change: u32) {
-    emit(c, .set_context, .none, if change != 0 then c.contexts[change - 1].slot + 1 else 0)
+    emit(c, .set_context, .a = if change != 0 then c.contexts[change - 1].slot + 1 else 0)
 }
 
 fn continues_change(c: *Checker, at: u32) -> bool {
@@ -380,7 +380,7 @@ fn carry_facts(c: *Checker, from: u32, to: u32) {
 
 fn begin_change(c: *Checker, node: u32, whole: bool) {
     c.changes_context = true
-    slot := add_slot(c, .context, c.decls[c.context + 1].type, node)
+    slot := add_slot(c, c.decls[c.context + 1].type, node, .name = .context)
     slot_at(c, slot).weight = WEIGHT_ADDRESSED - 1
     if !whole {
         to := copy_address(c, slot)
@@ -432,7 +432,7 @@ fn moved_place(c: *Checker, target: Operand, root: u32, slot: u32) -> Operand {
 
     path := copied_path(c, value_of(target), slot, CELL_OPS)
     if path != NO_SLOT {
-        emit(c, .drop, .none, value_of(target))
+        emit(c, .drop, .a = value_of(target))
         return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | path }
     }
 
@@ -470,7 +470,7 @@ fn temp_address(c: *Checker, context: u32) -> u32 {
 
 fn keep_temp(c: *Checker, node: u32) {
     type := c.members[find_member(c, c.context, .temp)].type
-    slot := add_slot(c, .none, type, node)
+    slot := add_slot(c, type, node)
     check_store_local(c, slot, check_load_at(c, type, temp_address(c, context_address(c))))
     c.kept_temp = slot + 1
 }

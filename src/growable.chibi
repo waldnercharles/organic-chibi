@@ -530,7 +530,7 @@ fn hide_package(tokens: Tokens, ntokens: u32, name: NameId) {
 @cold fn declare_own_file(c: *Checker, path: string, prefix: string, lines: []string) -> u32 {
     file := add_own_file(c, path, prefix, lines)
     first := u32(c.decls.len)
-    declare_items(c, file, 0, c.files[file].top_count, 0, 0, 0)
+    declare_items(c, file, 0, c.files[file].top_count)
     for decl in first..u32(c.decls.len) {
         c.decls[decl].flags.runtime = true
     }

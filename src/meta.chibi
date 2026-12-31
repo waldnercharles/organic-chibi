@@ -38,7 +38,7 @@ fn meta_enum(c: *Checker) -> TypeId {
 fn meta_struct(c: *Checker) -> TypeId {
     d := &c.decls
     decl := u32(d.len)
-    type := add_type(c, TYPE_STRUCT, decl, 0)
+    type := add_type(c, TYPE_STRUCT, decl)
     first := u32(c.members.len)
     d.push(Decl.{ .name = .meta_field, .kind = DECL_STRUCT, .type = type, .members = first, .member_count = 4 })
     c.members.push(Member.{ .name = meta_name(c, "name"), .type = .string, .value = MEMBER_NONE })
@@ -61,7 +61,7 @@ fn meta_type(c: *Checker, which: u32) -> TypeId {
 }
 
 fn text_constant(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> Operand {
-    at := reserve_bytes(c, file, token, n + 1, 1)
+    at := reserve_bytes(c, file, token, n + 1)
     if at == NO_SLOT {
         return poison
     }
@@ -100,7 +100,7 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
 @noinline fn meta_fields(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     k := c.types[t].kind
     if !(k in .{TYPE_STRUCT, TYPE_PACKED, TYPE_ENUM}) or is_hidden(c, t) {
-        report(c, file, token, .meta_no_fields, 0, u32(t))
+        report(c, file, token, .meta_no_fields, .arg2 = u32(t))
         return poison
     }
     d := &c.decls
@@ -222,7 +222,7 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
         return Operand.{ .type = .type, .ref = u32(hidden_value(c, t)) }
     }
     if !(c.types[t].kind in .{TYPE_POINTER, TYPE_MANY, TYPE_OPTIONAL, TYPE_SLICE, TYPE_ARRAY, TYPE_VECTOR}) {
-        report(c, file, token, .meta_no_elem, 0, u32(t))
+        report(c, file, token, .meta_no_elem, .arg2 = u32(t))
         return poison
     }
     return Operand.{ .type = .type, .ref = c.types[t].arg0 }

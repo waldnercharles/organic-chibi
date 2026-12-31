@@ -660,7 +660,7 @@ export fn exact_parse(e: *Exacts, text: [*]u8, limit: u32, status: *u32) -> u32 
     return finish(e, &num, &den, false, limit, status)
 }
 
-fn to_twos(w: [*]u64, n: u32, m: *Mag, negative: bool) {
+fn to_twos(w: [*]u64, n: u32, m: *Mag, negative: bool = false) {
     for i in 0..n {
         w[i] = if i < m.n then m.w[i] else 0
     }
@@ -689,7 +689,7 @@ fn exact_bitwise(r: *Mag, op: u32, a: *Mag, as: bool, b: *Mag, bs: bool) -> bool
     r.n = n
     if negative {
         m := r.*
-        to_twos(r.w[0..].ptr, n, &m, true)
+        to_twos(r.w[0..].ptr, n, &m, .negative = true)
     }
     mag_trim(r)
     return negative

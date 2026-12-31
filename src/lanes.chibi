@@ -263,17 +263,17 @@ fn exact_count(c: *Checker, count: u64) -> Operand {
     return Operand.{ .type = .i64, .ref = exact_int(&c.exacts, bitcast(int, count)) }
 }
 
-@inline fn open_count(c: *Checker, node: u32, count: Operand) -> CountLoop {
+@inline fn open_count(c: *Checker, count: Operand, node: u32 = 0) -> CountLoop {
     index := count_from(c, node, Operand.{ .type = .i64, .ref = EXACT_ZERO })
-    start := check_emit(c, .loop, .none, c.body.depth)
+    start := check_emit(c, .loop, .a = c.body.depth)
     c.body.depth += 1
-    emit(c, .if, .none, check_emit(c, .lt, .i64, value_of(load_local(c, index)), operand_ir(c, held(c, count))))
+    emit(c, .if, .a = check_emit(c, .lt, .i64, value_of(load_local(c, index)), operand_ir(c, held(c, count))))
     return CountLoop.{ index, start }
 }
 
 fn close_count(c: *Checker, loop: CountLoop) {
     step_index(c, loop.index, .add_wrap)
-    emit(c, .repeat, .none, loop.start)
+    emit(c, .repeat, .a = loop.start)
     emit(c, .end)
     end_loop(c, loop.start)
 }
@@ -662,7 +662,7 @@ fn spread_group(c: *Checker, v: Operand, type: TypeId, elem: TypeId) -> Operand 
     }
 }
 
-fn read_lane(c: *Checker, w: *LaneWork, s: LaneSide, index: u32, k: u64) -> Operand {
+fn read_lane(c: *Checker, w: *LaneWork, s: LaneSide, k: u64, index: u32 = NO_SLOT) -> Operand {
     if w.width != 1 {
         return read_group(c, w, s, index, k)
     }
@@ -697,11 +697,11 @@ fn lane_side(c: *Checker, w: *LaneWork, at: int, o_in: Operand, type: TypeId, el
     block := if c.unread.len != 0 then early_block(c, at, o) else NO_SLOT
     if block != NO_SLOT {
         copy := temp_slot(c, type)
-        fill_block(c, block, copy, .nop, 0, type, o)
+        fill_block(c, block, copy, .nop, type, o)
         o = Operand.{ .type = OPERAND_LOCAL, .ref = copy }
     }
     if fits_pack(w) {
-        ahead := read_lane(c, w, LaneSide.{ .elem = elem, .from = .{ .place = o } }, NO_SLOT, 0)
+        ahead := read_lane(c, w, LaneSide.{ .elem = elem, .from = .{ .place = o } }, 0)
         return fresh_side(elem, value_of(ahead))
     }
     return place_side(c, elem, o)
@@ -727,7 +727,7 @@ fn number_side(c: *Checker, w: *LaneWork, token: u32, o: Operand, elem: TypeId) 
     return fresh_side(elem, spread(c, v, pack_type(elem, w.count)))
 }
 
-fn write_lane(c: *Checker, s: LaneSide, index: u32, k: u64, v: Operand) {
+fn write_lane(c: *Checker, s: LaneSide, k: u64, v: Operand, index: u32 = NO_SLOT) {
     if s.from is .data {
         put_data(c, false, s.from.data.ref + u32(k * check_type_size(c, s.elem)), s.elem, v)
         return
@@ -791,22 +791,22 @@ fn chosen_lane(c: *Checker, w: *LaneWork, mask: Operand, x: Operand, y: Operand)
     if is_zero(c, y) {
         return lane_bits(c, w, arith(c, w, .bit_and, first, mask), x.type)
     }
-    second := keep(c, w, 0, lane_bits(c, w, y, mask.type))
+    second := keep(c, w, lane_bits(c, w, y, mask.type))
     apart := arith(c, w, .bit_and, arith(c, w, .bit_xor, first, held(c, second)), mask)
     return lane_bits(c, w, arith(c, w, .bit_xor, apart, held(c, second)), x.type)
 }
 
-fn lane_value(c: *Checker, w: *LaneWork, index: u32, k: u64) -> Operand {
+fn lane_value(c: *Checker, w: *LaneWork, k: u64, index: u32 = NO_SLOT) -> Operand {
     if w.step == .math {
         return math_lane(c, w, index, k)
     }
-    x := read_lane(c, w, w.x, index, k)
+    x := read_lane(c, w, w.x, k, index)
     if w.step >= .binary {
-        y := read_lane(c, w, w.y, index, k)
+        y := read_lane(c, w, w.y, k, index)
         if w.step == .binary {
             return arith(c, w, w.kind, x, y)
         }
-        return if w.step == .compare then mask_lane(c, w, x, y) else chosen_lane(c, w, x, y, read_lane(c, w, w.z, index, k))
+        return if w.step == .compare then mask_lane(c, w, x, y) else chosen_lane(c, w, x, y, read_lane(c, w, w.z, k, index))
     }
     return switch w.step {
         .convert => cast(c, w.file, w.token, x, w.elem)
@@ -831,10 +831,10 @@ fn run_lanes(c: *Checker, w: *LaneWork, to_in: LaneSide) -> bool {
         w.x = pointed_side(c, w.x)
         w.y = pointed_side(c, w.y)
         w.z = pointed_side(c, w.z)
-        loop := open_count(c, 0, exact_count(c, w.count / w.width))
-        v := lane_value(c, w, loop.index, 0)
+        loop := open_count(c, exact_count(c, w.count / w.width))
+        v := lane_value(c, w, 0, .index = loop.index)
         if v.type != .none {
-            write_lane(c, to, loop.index, 0, v)
+            write_lane(c, to, 0, v, .index = loop.index)
         }
         close_count(c, loop)
         if v.type == .none {
@@ -844,11 +844,11 @@ fn run_lanes(c: *Checker, w: *LaneWork, to_in: LaneSide) -> bool {
     }
 
     while k < w.count {
-        v := lane_value(c, w, NO_SLOT, k)
+        v := lane_value(c, w, k)
         if v.type == .none {
             return false
         }
-        write_lane(c, to, NO_SLOT, k, v)
+        write_lane(c, to, k, v)
         k += w.width
     }
     return true
@@ -931,7 +931,7 @@ fn compare_words(c: *Checker, w: *LaneWork, bytes: u64) -> Operand {
         width := check_type_size(c, piece)
         w.x.elem = piece
         w.y.elem = piece
-        r = join_bools(c, if w.kind == .eq then IrKind.and else .or, r, lane_value(c, w, NO_SLOT, at / width))
+        r = join_bools(c, if w.kind == .eq then IrKind.and else .or, r, lane_value(c, w, at / width))
         at += width
     }
     return r
@@ -945,10 +945,10 @@ fn compare_lanes_in_loop(c: *Checker, w: *LaneWork) -> Operand {
     same := temp_slot(c, .bool)
     check_store_local(c, same, Operand.{ .type = .bool, .ref = EXACT_ONE })
 
-    loop := open_count(c, 0, exact_count(c, w.count))
-    emit(c, .if, .none, operand_ir(c, lane_value(c, w, loop.index, 0)))
+    loop := open_count(c, exact_count(c, w.count))
+    emit(c, .if, .a = operand_ir(c, lane_value(c, w, 0, .index = loop.index)))
     check_store_local(c, same, Operand.{ .type = .bool, .ref = EXACT_ZERO })
-    emit(c, .exit, .none, loop.start)
+    emit(c, .exit, .a = loop.start)
     emit(c, .end)
     close_count(c, loop)
 
@@ -977,7 +977,7 @@ fn equal_lanes(c: *Checker, w: *LaneWork) -> Operand {
 
     r := Operand.{ .type = .bool, .ref = if w.kind == .eq then EXACT_ONE else EXACT_ZERO }
     for k in u64(0)..w.count {
-        r = join_bools(c, if w.kind == .eq then IrKind.and else .or, r, lane_value(c, w, NO_SLOT, k))
+        r = join_bools(c, if w.kind == .eq then IrKind.and else .or, r, lane_value(c, w, k))
     }
     return r
 }
@@ -1043,14 +1043,14 @@ fn read_arguments(c: *Checker, file: u32, first_arg: int, nargs: int) -> bool {
 }
 
 fn packed_bits(c: *Checker, w: *LaneWork, type: TypeId) -> Operand {
-    v := read_lane(c, w, w.x, NO_SLOT, 0)
+    v := read_lane(c, w, w.x, 0)
     r := Operand.{ .type = type, .ref = REF_VALUE | check_emit(c, .top_bits, v.type, value_of(v)) }
     return if w.count == w.width then r else arith(c, w, .bit_and, r, exact_count(c, (u64(1) << w.count) - 1))
 }
 
 fn top_bit(c: *Checker, w: *LaneWork, index: u32, k: u64, type: TypeId) -> Operand {
-    bare := int_type(c, u32(bit_width(c, w.elem)), false)
-    x := lane_bits(c, w, read_lane(c, w, w.x, index, k), bare)
+    bare := int_type(c, u32(bit_width(c, w.elem)), .signed = false)
+    x := lane_bits(c, w, read_lane(c, w, w.x, k, index), bare)
     top := arith(c, w, .shr, x, exact_count(c, bit_width(c, bare) - 1))
     if is_constant(top) or bare == type {
         return Operand.{ .type = type, .ref = top.ref }
@@ -1073,7 +1073,7 @@ fn counted_bits(c: *Checker, w: *LaneWork, type: TypeId) -> Operand {
     total := temp_slot(c, type)
     check_store_local(c, total, Operand.{ .type = type, .ref = EXACT_ZERO })
 
-    loop := open_count(c, 0, exact_count(c, w.count))
+    loop := open_count(c, exact_count(c, w.count))
     before := arith(c, w, .shr, load_local(c, total), exact_count(c, 1))
     top := arith(c, w, .shl, top_bit(c, w, loop.index, 0, type), exact_count(c, width - 1))
     check_store_local(c, total, arith(c, w, .bit_or, before, top))
@@ -1293,7 +1293,7 @@ fn note_lanes(c: *Checker, target: Operand, type: TypeId) {
     if target.type == OPERAND_LOCAL {
         note_local(c, target.ref)
     } else {
-        note_write(c, value_of(target), type, false)
+        note_write(c, value_of(target), type)
     }
 }
 
@@ -1335,13 +1335,13 @@ fn note_lanes(c: *Checker, target: Operand, type: TypeId) {
     values: [LANES_SPELLED]Operand = undefined
     groups := (w.count + w.width - 1) / w.width
     for g in 0..groups {
-        values[g] = lane_value(c, &w, NO_SLOT, g * w.width)
+        values[g] = lane_value(c, &w, g * w.width)
         if values[g].type == .none {
             return
         }
     }
     for g in 0..groups {
-        write_lane(c, to, NO_SLOT, g * w.width, values[g])
+        write_lane(c, to, g * w.width, values[g])
     }
 }
 
@@ -1384,13 +1384,13 @@ fn pick_lanes(c: *Checker, from_in: LaneSide, whole: Lanes, type: TypeId, lanes:
         }
         pack := pack_type(whole.elem, whole.count)
         v := load_group(c, pack, first_address(c, from_in), whole.elem)
-        write_lane(c, to, NO_SLOT, 0, emit_value(c, .shuffle, pack_type(whole.elem, picked), value_of(v), order))
+        write_lane(c, to, 0, emit_value(c, .shuffle, pack_type(whole.elem, picked), value_of(v), order))
         return r
     }
 
     from := pointed_place(c, from_in)
     for k in 0..picked {
-        write_lane(c, to, NO_SLOT, k, emit_value(c, .load_at, from.elem, lane_address(c, from, NO_SLOT, u64(lanes[k]), from.elem)))
+        write_lane(c, to, k, emit_value(c, .load_at, from.elem, lane_address(c, from, NO_SLOT, u64(lanes[k]), from.elem)))
     }
     return r
 }
@@ -1469,9 +1469,9 @@ fn repeats_component(p: LanePick, count: u64) -> bool {
     from := lane_side(c, &w, NO_SLOT, v, p.type, lanes.elem)
     values: [MOST_COMPONENTS]Operand = undefined
     for k in 0..lanes.count {
-        values[k] = read_lane(c, &w, from, NO_SLOT, k)
+        values[k] = read_lane(c, &w, from, k)
     }
     for k in 0..lanes.count {
-        write_lane(c, to, NO_SLOT, u64(p.lanes[k]), values[k])
+        write_lane(c, to, u64(p.lanes[k]), values[k])
     }
 }

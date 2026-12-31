@@ -429,7 +429,7 @@ fn eval_map(base: int, size: u64, access: i32) -> ?[*]u8 {
     return at
 }
 
-fn eval_place_at(e: *Evaluator, p: u64, n: u64) -> ?*EvalPlace {
+fn eval_place_at(e: *Evaluator, p: u64, n: u64 = 0) -> ?*EvalPlace {
     at := p -% bitcast(u64, eval_places)
     if at >= EVAL_PLACES {
         return nil
@@ -445,7 +445,7 @@ fn eval_place_at(e: *Evaluator, p: u64, n: u64) -> ?*EvalPlace {
 
 @noinline fn eval_aligned(e: *Evaluator, p: u64, need: u32) -> bool {
     c := e.c
-    place := eval_place_at(e, p, 0)
+    place := eval_place_at(e, p)
     known := if place then p - place.at | u64(global_align(c, c.decls[place.decl].type)) else p
     if known & u64(need - 1) == 0 {
         return true
@@ -609,7 +609,7 @@ fn eval_find(e: *Evaluator, p: u64) -> u32 {
     return false
 }
 
-@noinline fn eval_in_global(e: *Evaluator, p: u64, n: u64, writes: bool) -> bool {
+@noinline fn eval_in_global(e: *Evaluator, p: u64, n: u64, writes: bool = false) -> bool {
     e.hidden = 0
     place := eval_place_at(e, p, n)
     if !place {
@@ -634,12 +634,12 @@ fn eval_find(e: *Evaluator, p: u64) -> u32 {
     return p >= frames and p - frames <= e.top and n <= e.top - (p - frames)
 }
 
-fn eval_reaches(e: *Evaluator, p: u64, n: u64, writes: bool) -> bool {
+fn eval_reaches(e: *Evaluator, p: u64, n: u64, writes: bool = false) -> bool {
     return eval_in_frames(e, p, n) or eval_outside_frames(e, p, n, writes)
 }
 
 fn eval_writable(e: *Evaluator, p: u64, n: u64) -> bool {
-    return eval_reaches(e, p, n, true)
+    return eval_reaches(e, p, n, .writes = true)
 }
 
 fn eval_owned(e: *Evaluator, p: u64, n: u64) -> u32 {
@@ -653,7 +653,7 @@ fn eval_in_data(e: *Evaluator, p: u64, n: u64) -> bool {
 }
 
 fn eval_valid(e: *Evaluator, p: u64, n: u64) -> bool {
-    return eval_in_data(e, p, n) or eval_reaches(e, p, n, false)
+    return eval_in_data(e, p, n) or eval_reaches(e, p, n)
 }
 
 @cold fn eval_unwritable(e: *Evaluator, p: u64, n: u64) -> u32 {
@@ -1009,7 +1009,7 @@ fn eval_extent(e: *Evaluator, p: u64) -> u64 {
     if k != EVAL_NONE and e.allocs[k].live and p - e.allocs[k].at < e.allocs[k].size {
         return e.allocs[k].size - (p - e.allocs[k].at)
     }
-    place := if eval_in_global(e, p, 0, false) then eval_place_at(e, p, 0) else nil
+    place := if eval_in_global(e, p, 0) then eval_place_at(e, p) else nil
     return if place then place.size - (p - place.at) else 0
 }
 
@@ -1561,7 +1561,7 @@ fn eval_c_callable(c: *Checker, fn_: TypeId) -> bool {
 fn eval_release(e: *Evaluator) {
     while e.changes.len != 0 {
         old := e.changes.pop()
-        place := eval_place_at(e, old.at, 0)!!
+        place := eval_place_at(e, old.at)!!
         place.run = old.run
         if old.run == 0 {
             eval_reset(e.c, place.*)
@@ -1625,7 +1625,7 @@ fn eval_site_file(c: *Checker) -> u32 {
         if n != 0 and !eval_valid(e, bits, n) {
             return EVAL_ACCESS
         }
-        at := reserve_bytes(c, eval_site_file(c), eval_site_token(c, x[0]), n + 1, 1)
+        at := reserve_bytes(c, eval_site_file(c), eval_site_token(c, x[0]), n + 1)
         if at == NO_SLOT {
             return EVAL_REPORTED
         }
@@ -1644,7 +1644,7 @@ fn eval_site_file(c: *Checker) -> u32 {
     return eval_push_entry(c, x[0], Operand.{ .type = type, .ref = bits_exact(c, type, eval_canon(bits, t)) })
 }
 
-@noinline fn eval_part(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, x: [*]u32, constant: bool) -> u32 {
+@noinline fn eval_part(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, x: [*]u32, constant: bool = false) -> u32 {
     c := e.c
     if !constant and type == .string {
         p := eval_operand(f, vals, x[1])
@@ -1665,7 +1665,7 @@ fn eval_site_file(c: *Checker) -> u32 {
     if !constant {
         o.ref = bits_exact(c, type, eval_canon(eval_operand(f, vals, x[1]), eval_ty(c, type)))
     }
-    n := write_hole_part(c, o, nil)
+    n := write_hole_part(c, o)
     if n == HOLE_INVALID {
         return EVAL_NO_MEMBER
     }
@@ -1783,9 +1783,9 @@ fn eval_take_name(e: *Evaluator) -> NameId {
         return eval_site_value(e, f, vals, type, x)
     }
     if a == QUOTE_PART_CONST {
-        return eval_part(e, f, vals, TypeId(x[2]), x, true)
+        return eval_part(e, f, vals, TypeId(x[2]), x, .constant = true)
     }
-    return eval_part(e, f, vals, type, x, false)
+    return eval_part(e, f, vals, type, x)
 }
 
 @noinline fn eval_ident(e: *Evaluator, f: *EvalFunc, token: u32, out: *u64) -> u32 {
@@ -1950,7 +1950,7 @@ fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
         if n == 0 or each == 0 {
             return h
         }
-        if eval_place_at(e, q, 0) != nil or !eval_valid(e, q, n * each) {
+        if eval_place_at(e, q) != nil or !eval_valid(e, q, n * each) {
             return (h ^ q) *% 0xFF51AFD7ED558CCD
         }
         if type == .string {
@@ -1963,7 +1963,7 @@ fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
     }
     if present_type(c, type) == .cstring {
         q := mem.unaligned_load(u64, p)
-        n := if eval_place_at(e, q, 0) == nil then eval_strlen(e, q) else EVAL_NONE
+        n := if eval_place_at(e, q) == nil then eval_strlen(e, q) else EVAL_NONE
         return if n != EVAL_NONE then bytes_hash(bitcast([*]u8, q), n) else address_hash(e, q)
     }
     if k == TYPE_ARRAY {
@@ -2018,7 +2018,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     inst := u32(d.len)
     root := site.end - 1
     kinds := c.files[site.file].nodes.kinds
-    type := add_type(c, decl_type_kind(kinds[root]), inst, 0)
+    type := add_type(c, decl_type_kind(kinds[root]), inst)
     d.push(Decl.{
         .kind = declared_kind(kinds, site.node + 1, root),
         .flags = DeclFlags.{ .instance = true },
@@ -3264,8 +3264,8 @@ fn eval_open_body(c: *Checker, e: *Evaluator, token: u32, result: [*]u64) -> u32
     }
 }
 
-fn eval_mark_items(e: *Evaluator, at: u64, type: TypeId, count: u64, cast: bool) {
-    if count == 0 or eval_in_data(e, at, 0) or eval_place_at(e, at, 0) != nil or !eval_holds(e.c, type, .words) or at & u64(check_type_align(e.c, type) - 1) != 0 {
+fn eval_mark_items(e: *Evaluator, at: u64, type: TypeId, count: u64, cast: bool = false) {
+    if count == 0 or eval_in_data(e, at, 0) or eval_place_at(e, at) != nil or !eval_holds(e.c, type, .words) or at & u64(check_type_align(e.c, type) - 1) != 0 {
         return
     }
     hash := member_hash(at) ^ member_hash(count << 32 | u64(type)) ^ u64(cast)
@@ -3286,7 +3286,7 @@ fn eval_mark_casts(e: *Evaluator, block: EvalAlloc) {
         x := e.casts[id - 1]
         size := if has_layout(c, x.type) then check_type_size(c, x.type) else 0
         count := if size != 0 then (block.size - (x.at - block.at)) / size else 0
-        eval_mark_items(e, x.at, x.type, if x.many then count else min(count, 1), true)
+        eval_mark_items(e, x.at, x.type, if x.many then count else min(count, 1), .cast = true)
         id = x.next
     }
 }
@@ -3345,7 +3345,7 @@ fn eval_is_c_heap(e: *Evaluator, word: u64) -> bool {
         return true
     }
     if bitcast(*u64, at + check_field_offset(c, field_layout(c, decl, end - 3))).* != 0 {
-        report(c, e.keep_file, e.keep_token, .eval_growable, 0, u32(type))
+        report(c, e.keep_file, e.keep_token, .eval_growable, .arg2 = u32(type))
         return false
     }
     for k in first..end - 1 {
@@ -3368,7 +3368,7 @@ fn eval_is_address(e: *Evaluator, word: u64) -> bool {
     c := e.c
     at := word -% bitcast(u64, e.memory)
     if at >= EVAL_SIZE {
-        return eval_names_fn(c, word) or eval_place_at(e, word, 0) != nil
+        return eval_names_fn(c, word) or eval_place_at(e, word) != nil
     }
     return at <= c.eval_copied or at >= EVAL_DATA and (at - EVAL_DATA < c.eval_used or at - EVAL_DATA >= c.eval_heap)
 }
@@ -3401,7 +3401,7 @@ fn eval_check_numbers(e: *Evaluator, at: u64, size: u64) {
 @cold fn eval_mark_union(e: *Evaluator, at: u64, size: u64) {
     for k in 0..size / 8 {
         word := bitcast(*u64, at + k * 8).*
-        if eval_names_fn(e.c, word) or (word -% bitcast(u64, e.memory) < EVAL_SIZE or eval_place_at(e, word, 0) != nil) and eval_mark(e, word, 0) {
+        if eval_names_fn(e.c, word) or (word -% bitcast(u64, e.memory) < EVAL_SIZE or eval_place_at(e, word) != nil) and eval_mark(e, word, 0) {
             eval_mark_word(e, at + k * 8)
         }
     }
@@ -3409,7 +3409,7 @@ fn eval_check_numbers(e: *Evaluator, at: u64, size: u64) {
 
 fn eval_mark_string(e: *Evaluator, at: u64) -> bool {
     words := bitcast([*]u64, at)
-    place := if e.cast then nil else eval_place_at(e, words[0], 0)
+    place := if e.cast then nil else eval_place_at(e, words[0])
     if place and words[1] != 0 {
         report(e.c, e.keep_file, e.keep_token, .eval_string, u32(e.c.decls[place.decl].name))
         return false
@@ -3454,7 +3454,7 @@ fn eval_mark_target(e: *Evaluator, pointer: TypeId, p: u64) {
     }
     block := e.allocs[k]
     first := block.at + (p - block.at) % size
-    eval_mark_items(e, first, type, (block.at + block.size - first) / size, true)
+    eval_mark_items(e, first, type, (block.at + block.size - first) / size, .cast = true)
 }
 
 fn eval_mark_tagged(e: *Evaluator, decl: u32, at: u64) -> bool {
@@ -3590,7 +3590,7 @@ fn eval_moved(e: *Evaluator, word: u64) -> u64 {
     if eval_in_data(e, word, 0) {
         return word - bitcast(u64, e.memory)
     }
-    place := eval_place_at(e, word, 0)
+    place := eval_place_at(e, word)
     if place {
         e.c.names_globals = true
         return global_word(place.decl, word - place.at)

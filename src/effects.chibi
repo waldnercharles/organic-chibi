@@ -521,7 +521,7 @@ fn add_hits(e: *Effects, type: TypeId, step: u32, sure: bool) {
     }
 }
 
-fn note_store(e: *Effects, type: TypeId, step: u32, sure: bool) {
+fn note_store(e: *Effects, type: TypeId, step: u32, sure: bool = false) {
     if e.holders and is_aggregate(e.c, type) {
         add_call(e, part_key(e, type, .holder))
     }
@@ -541,7 +541,7 @@ fn note_store(e: *Effects, type: TypeId, step: u32, sure: bool) {
 
 fn scan_cast(e: *Effects, op: IrOp) {
     if op.a & IR_CONST == 0 and loses_type(e.c, ir_type(e.c, op.a), op.type) {
-        note_store(e, pointed_elem(e.c, ir_type(e.c, op.a)), STEP_ANY, false)
+        note_store(e, pointed_elem(e.c, ir_type(e.c, op.a)), STEP_ANY)
     }
 }
 
@@ -739,7 +739,7 @@ fn scan_function(e: *Effects, f: u32) {
         i += SCANNED_KINDS
     }
     for x in erased_in(e, f) {
-        note_store(e, x.type, STEP_ANY, false)
+        note_store(e, x.type, STEP_ANY)
     }
 }
 
@@ -1228,7 +1228,7 @@ fn call_token(e: *Effects, x: Chunk, f: u32, i: u32, file: u32) -> u32 {
     return if c.decls[body.decl].file == file then line_token(&c.ir.code, &c.ir.funcs[f], i) else NO_SLOT
 }
 
-fn writes_any(e: *Effects, hits: []u32, calls: []u32, bits: u64, through: bool) -> bool {
+fn writes_any(e: *Effects, hits: []u32, calls: []u32, bits: u64, through: bool = false) -> bool {
     if batch_bits(e, hits) & bits != 0 {
         return true
     }
@@ -1260,7 +1260,7 @@ fn blame_write(e: *Effects, f: u32, bits: u64, through: bool, d: *Diagnostic) {
 
     for x in erased_in(e, f) {
         start_scan(e)
-        note_store(e, x.type, STEP_ANY, false)
+        note_store(e, x.type, STEP_ANY)
         if writes_any(e, e.new_hits, e.new_calls, bits, through) {
             d.origin_file = x.file
             d.origin_token = x.token
@@ -1284,7 +1284,7 @@ fn find_writer(e: *Effects, bits: u64) -> u32 {
             k += 1
             continue
         }
-        if n.key < e.nfuncs and writes_any(e, e.hits[n.hits:n.nhits], e.calls[n.calls:n.ncalls], bits, false) {
+        if n.key < e.nfuncs and writes_any(e, e.hits[n.hits:n.nhits], e.calls[n.calls:n.ncalls], bits) {
             return k
         }
         for w in e.calls[n.calls:n.ncalls] {

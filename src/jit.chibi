@@ -708,7 +708,7 @@ fn fetch(e: *Emit, x: u32, scratch: u5) -> u5 {
     return scratch
 }
 
-fn fetch_address(e: *Emit, x: u32, scratch: u5, offset: *u32) -> u5 {
+fn fetch_address(e: *Emit, x: u32, offset: *u32, scratch: u5 = SCRATCH) -> u5 {
     if x & IR_CONST == 0 and is_moved(e.values[x].reg) {
         offset.* = e.values[x].spill
         return u5(e.values[x].reg & 31)
@@ -818,7 +818,7 @@ fn release(e: *Emit, x: u32) {
     }
 }
 
-fn move_into(e: *Emit, d: u32, x: u32, fl: bool) {
+fn move_into(e: *Emit, d: u32, x: u32, fl: bool = false) {
     if x & IR_CONST == 0 and e.values[x].reg < MOVED {
         move_reg(&e.as, u5(d), u5(e.values[x].reg & 31), fl)
     } else {
@@ -827,7 +827,7 @@ fn move_into(e: *Emit, d: u32, x: u32, fl: bool) {
     release(e, x)
 }
 
-@inline fn save_for_call(e: *Emit, used_in: u32, fl: bool) {
+@inline fn save_for_call(e: *Emit, used_in: u32, fl: bool = false) {
     used := used_in
     base: u32 = if fl then 32 else 0
     callee := if fl then &e.free_callee_float else &e.free_callee_int
@@ -975,7 +975,7 @@ fn jit_is_pair(e: *Emit, type: TypeId) -> bool {
     }
 }
 
-fn result_reg(e: *Emit, v: u32, fl: bool) -> u8 {
+fn result_reg(e: *Emit, v: u32, fl: bool = false) -> u8 {
     if !(v & IR_CONST) and in_pool(e.values[v].reg) {
         return u8(u32(e.values[v].reg) & 31 & 255)
     }
@@ -1120,14 +1120,14 @@ fn fetch_part(e: *Emit, x: u32, scratch: u5) -> u5 {
         }
         .load_at => {
             offset: u32 = undefined
-            p := fetch_address(e, a, SCRATCH, &offset)
+            p := fetch_address(e, a, &offset)
             release(e, a)
             load_pack(e, type, result(e, i, t), p, offset, b != 0)
         }
         .store_at => {
             r := fetch_pack(e, b, FLOAT_SCRATCH)
             offset: u32 = undefined
-            p := fetch_address(e, a, SCRATCH, &offset)
+            p := fetch_address(e, a, &offset)
             store_pack(e, type, r, p, offset)
             release(e, a)
             release_pack(e, b)
@@ -1387,7 +1387,7 @@ fn hand_over(e: *Emit, o: *Open, type: TypeId, v: u32) {
 
     fl := jit_is_float(e.info[type])
     o.result = result_reg(e, a, fl)
-    o.result2 = result_reg(e, b, false)
+    o.result2 = result_reg(e, b)
     assert(fl or i32(o.result) != i32(o.result2))
     move_halves(e, type, u5(o.result), u5(o.result2), a, b)
     (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
@@ -1628,7 +1628,7 @@ fn load_parts(e: *Emit, a: u32, parts: [*]u32) {
     }
 
     offset: u32 = undefined
-    p := fetch_address(e, a, SCRATCH, &offset)
+    p := fetch_address(e, a, &offset)
     release(e, a)
     for k in 0..n {
         load_part(e, parts[1 + 2 * k], p, offset + parts[2 + 2 * k])
@@ -1689,7 +1689,7 @@ fn load_parts(e: *Emit, a: u32, parts: [*]u32) {
         }
         .put => {
             offset: u32 = undefined
-            p := fetch_address(e, a, SCRATCH, &offset)
+            p := fetch_address(e, a, &offset)
             for k in 0..words[0] {
                 store_part(e, words[1 + 2 * k], p, offset + words[2 + 2 * k])
             }
