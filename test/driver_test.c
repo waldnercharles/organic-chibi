@@ -6194,6 +6194,79 @@ TEST_CASE(shows_any_value)
     return true;
 }
 
+static const char LEAVES_WITH_ERRORS[] =
+    "import \"std/os\"\n"
+    "\n"
+    "extern fn printf(format: [*]u8, ..) -> i32\n"
+    "\n"
+    "const LoadError := error.{ missing, broken }\n"
+    "\n"
+    "fn load(n: int) -> LoadError!int {\n"
+    "    if n == 1 {\n"
+    "        return error.missing\n"
+    "    }\n"
+    "    return if n == 2 then error.broken else n\n"
+    "}\n"
+    "\n"
+    "defer catch e => {\n"
+    "    _ = printf(\"failed: %d\\n\", i32(e == error.broken))\n"
+    "}\n"
+    "defer _ = printf(\"done\\n\")\n"
+    "\n"
+    "n := try load(os.args.len - 1)\n"
+    "_ = printf(\"loaded %d\\n\", i32(n))\n"
+    "for i in 0..2 {\n"
+    "    defer _ = printf(\"round %d\\n\", i32(i))\n"
+    "    if n + i == 4 {\n"
+    "        return error.too_far\n"
+    "    }\n"
+    "}\n"
+    "if n == 5 {\n"
+    "    return 7\n"
+    "}\n"
+    "_ = try load(n - 4)\n"
+    "_ = printf(\"end\\n\")\n";
+
+TEST_CASE(leaves_with_an_error)
+{
+    static const struct {
+        const char *want;
+        int code;
+    } RUNS[] = {
+        { "loaded 0\nround 0\nround 1\nend\ndone\n", 0 },
+        { "done\nfailed: 0\n%s:19: error: missing\n", 1 },
+        { "done\nfailed: 1\n%s:19: error: broken\n", 1 },
+        { "loaded 3\nround 0\nround 1\ndone\nfailed: 0\n%s:24: error: too_far\n", 1 },
+        { "loaded 4\nround 0\ndone\nfailed: 0\n%s:24: error: too_far\n", 1 },
+        { "loaded 5\nround 0\nround 1\ndone\n", 7 },
+        { "loaded 6\nround 0\nround 1\ndone\nfailed: 1\n%s:30: error: broken\n", 1 },
+    };
+    enum { NRUNS = sizeof RUNS / sizeof RUNS[0] };
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], checked[64], fast[64], want[256];
+    snprintf(source, sizeof source, "%s/leave.chibi", dir);
+    snprintf(checked, sizeof checked, "%s/checked", dir);
+    snprintf(fast, sizeof fast, "%s/fast", dir);
+    bool ok = write_file(dir, "leave.chibi", LEAVES_WITH_ERRORS);
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", checked, NULL }, 0, "", "");
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", source, "-o", fast, NULL }, 0, "", "");
+
+    char *run_args[NRUNS + 3] = { "chibi", "run", source }, *checked_args[NRUNS + 1] = { checked }, *fast_args[NRUNS + 1] = { fast };
+    for (u32 k = 0; ok && k < NRUNS; k++) {
+        snprintf(want, sizeof want, RUNS[k].want, source);
+        ok = finishes_as(run_args, true, want, RUNS[k].code, 0) && runs_to(checked_args, want, RUNS[k].code, 0) && runs_to(fast_args, want, RUNS[k].code, 0);
+        run_args[k + 3] = checked_args[k + 1] = fast_args[k + 1] = "x";
+    }
+
+    static const char *const files[] = { "leave.chibi", "checked", "fast" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(imports_c_bodies)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -6518,6 +6591,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(imports_c_headers);
     RUN_TEST_CASE(inspects_types);
     RUN_TEST_CASE(shows_any_value);
+    RUN_TEST_CASE(leaves_with_an_error);
     RUN_TEST_CASE(imports_c_bodies);
     RUN_TEST_CASE(passes_c_chars);
     RUN_TEST_CASE(passes_nil_to_c);

@@ -1273,6 +1273,8 @@ typedef struct
     u32 reader;
     GROWABLE(AskedOfC) asked_of_c;
     GROWABLE(u64) dead_imports;
+    u32 entry_ret;
+    u32 report_failure;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

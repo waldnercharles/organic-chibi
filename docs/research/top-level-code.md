@@ -58,7 +58,7 @@ Since the code is `main`'s body, the recommendation is that each means what it m
 
 Exit codes and `main`'s full signature belong with question 2: if `fn main` may return an integer, top-level code would use the same rule.
 
-Built: `return n` takes an `i32`, as `export fn main` returns, and becomes the exit status; a bare `return` and the end of the code exit with 0. Step 3c built `defer`, which runs at the code's end and at each `return`, after the exit status is read. `try` isn't built anywhere yet.
+Built: `return n` takes an `i32`, as `export fn main` returns, and becomes the exit status; a bare `return` and the end of the code exit with 0. Step 3c built `defer`, which runs at the code's end and at each `return`, after the exit status is read. Since 2026-12-31 `try` works too, and so does `return error.missing`: the `defer`s run, stderr gets `main.chibi:12: error: missing`, and the exit status is 1. `return run()` takes an `!i32`. The error return trace isn't built yet.
 
 ## 5. Whether a library's global may run code at startup
 

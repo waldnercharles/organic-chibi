@@ -1042,6 +1042,8 @@ struct Checker {
     reader: u32,
     asked_of_c: [..]AskedOfC,
     dead_imports: [..]u64,
+    entry_ret: TypeId,
+    report_failure: u32,
 }
 
 struct LineBlock {
@@ -18943,6 +18945,10 @@ fn opened_type(c: *Checker, type: TypeId, v: Operand) -> TypeId {
     v = check_convert(c, file, token, v, ret)
     if check_is_pair(c, v) {
         p := pair_of(c, v)
+        if c.body.decl == c.entry {
+            leave_entry(c, file, token, p)
+            return
+        }
         emit(c, .ret, ret, p.first, p.second)
     } else if is_place(v) {
         emit(c, .ret, ret, place_address(c, v))
@@ -21858,6 +21864,8 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
             })
         } else if TypeId(c.types[ret].arg0) == .void or check_fails_apart(c, ret) {
             emit(c, .ret, ret, again)
+        } else if c.body.decl == c.entry {
+            leave_failed(c, file, token, again)
         } else {
             emit(c, .ret, ret, ir_const(c, TypeId(c.types[ret].arg0), 0), again)
         }
@@ -27022,6 +27030,8 @@ fn enter_file(c: *Checker, file: u32) {
     ndiags := c.diags.len
 
     outer := open_body(c, decl, d[decl].type, f.nodes.kinds)
+    c.entry_ret = intern_type(c, TYPE_ERROR_UNION, u32(TypeId.i32), u64(add_set_var(c, decl)))
+    c.body.ret = c.entry_ret
     params := c.members.ptr + d[decl].members
     argc := add_slot(c, params[0].type, node, .name = params[0].name)
     argv := add_slot(c, params[1].type, node, .name = params[1].name)
@@ -27060,6 +27070,9 @@ fn enter_file(c: *Checker, file: u32) {
         emit_return(c, file, last, zero, .i32)
     }
     mark_line(c, last)
+    if c.report_failure != 0 {
+        place_failures(c, file)
+    }
     close_body(c, decl, &outer, 2)
     c.ir.funcs[d[decl].func - 1].failed = c.diags.len != ndiags
 }
@@ -28070,13 +28083,15 @@ fn holds_inputs(c: *Checker, g: *SetGraph, members: [*]u32, n: u32, components: 
 }
 
 @noinline fn check_catch_runs(c: *Checker, file: u32, token: u32, decl: u32) {
-    ret := return_type(c, c.decls[decl].type)
+    entry := decl == c.entry
+    ret := if entry then c.entry_ret else return_type(c, c.decls[decl].type)
     if c.types[ret].kind != TYPE_ERROR_UNION {
         return
     }
     set := resolved_type(c, error_set_of(c, ret))
     if is_set(c, set) and set_size(c, set) == 0 {
-        report_follow_up(c, file, token, .catch_never, 0, u32(intern_type(c, TYPE_ERROR_UNION, c.types[ret].arg0, u64(set))), .follows = true)
+        kind := if entry then DiagnosticKind.catch_top else .catch_never
+        report_follow_up(c, file, token, kind, 0, u32(intern_type(c, TYPE_ERROR_UNION, c.types[ret].arg0, u64(set))), .follows = true)
     }
 }
 

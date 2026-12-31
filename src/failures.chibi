@@ -1,0 +1,94 @@
+const FAILURES_PATH := "<failure>"
+const FAILURES_PREFIX := "failure."
+
+const REPORT_WORDS := 3
+
+const FAILURES_SOURCE := string.[
+    "extern \"stdout\" c_stdout: ?*void",
+    "extern \"fflush\" fn c_fflush(stream: ?*void) -> i32",
+    "extern \"dprintf\" fn c_dprintf(file: i32, format: [*]u8, ..) -> i32",
+    "",
+    "const PATH := \"\"",
+    "",
+    "fn report(failure: error, names: type, line: i32) -> i32 {",
+    "    kept := failure",
+    "    code := i64(bitcast(*u16, &kept).*)",
+    "    name := \"\"",
+    "    for f in meta.fields(names) {",
+    "        if f.value == code {",
+    "            name = f.name",
+    "        }",
+    "    }",
+    "    _ = c_fflush(c_stdout)",
+    "    _ = c_dprintf(2, \"%.*s:%d: error: %.*s\\n\", i32(PATH.len), PATH.ptr, line, i32(name.len), name.ptr)",
+    "    return 1",
+    "}",
+]
+
+@cold fn add_failures(c: *Checker, file: u32, token: u32) {
+    lines := FAILURES_SOURCE
+    if c.target[TARGET_OS] == .macos {
+        lines[0] = "extern \"__stdoutp\" c_stdout: ?*void"
+    }
+    _ = declare_own_file(c, FAILURES_PATH, FAILURES_PREFIX, lines[0..])
+    path := c.files[c.decls[c.entry].file].path
+    text := text_constant(c, file, token, path, strlen(path))
+
+    shown := own_decl(c, FAILURES_PREFIX, "PATH")
+    set_const(c, shown, text)
+    c.decls[shown].phase = PHASE_CHECKED
+
+    c.report_failure = own_decl(c, FAILURES_PREFIX, "report")
+    need(c, c.report_failure, file, token)
+}
+
+@cold fn leave_failed(c: *Checker, file: u32, token: u32, code: u32) {
+    if c.report_failure == 0 {
+        add_failures(c, file, token)
+    }
+
+    set := error_set_of(c, c.entry_ret)
+    names := convert_type(c, file, token, Operand.{ .type = .type, .ref = u32(set) }, .type_value)
+    words := u32.[REPORT_WORDS, code, operand_ir(c, names), ir_const(c, .i32, 0)]
+    status := emit_extra(c, .call, .i32, c.report_failure, words[0..].ptr, u32(words.len))
+    c.body.calls += 1
+    c.body.most_words = max(c.body.most_words, REPORT_WORDS)
+    emit(c, .ret, .i32, status)
+}
+
+@cold fn leave_entry(c: *Checker, file: u32, token: u32, p: Pair) {
+    if p.second & IR_CONST != 0 and const_bits(c, p.second) != 0 {
+        leave_failed(c, file, token, p.second)
+        return
+    }
+
+    if p.second & IR_CONST == 0 {
+        slot := code_slot(c)
+        code := hold_code(c, slot, p.second)
+        test := check_emit(c, .ne, .error, code, ir_const(c, .error, 0))
+        emit(c, .if, .a = test)
+        leave_failed(c, file, token, value_of(load_local(c, slot)))
+        emit(c, .end)
+    }
+    emit(c, .ret, .i32, p.first)
+}
+
+@cold fn place_failures(c: *Checker, file: u32) {
+    b := &c.body
+    code := b.code
+    lines: [..]LineStarts = .[]
+    lines.resize(c.files.len)
+
+    k := b.first_line
+    for op, at in code.ops[b.first..] {
+        if op.kind != .call or op.a != c.report_failure {
+            continue
+        }
+        while code.lines[k].end <= u32(at) {
+            k += 1
+        }
+        line := code.extra[b.first_extra + op.b + REPORT_WORDS]
+        code.consts[b.first_const + (line & ~u32(IR_CONST))].bits = u64(check_line(c, lines, file, code.lines[k].token))
+    }
+    free_lines(&lines)
+}

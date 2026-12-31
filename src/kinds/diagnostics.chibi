@@ -328,6 +328,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "defer_exit", "`%t` can't leave a `defer`" },
     .{ "defer_declaration", "a `defer` runs its statement later, so the statement can't declare a name" },
     .{ "catch_never", "the function returns `%U`, which can't fail, so `defer catch` never runs" },
+    .{ "catch_top", "no error leaves the code at the top level, so this `defer catch` never runs" },
     .{ "catch_in_defer", "no error can leave a `defer`, so a `defer catch` in it never runs" },
     .{ "value_return", "`%t` can't leave a compile-time value; `break` gives a block its value" },
     .{ "value_try", "`%t` can't leave a compile-time value; handle the error with `catch`" },
