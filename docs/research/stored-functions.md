@@ -2,7 +2,7 @@
 
 Written 2026-12-29 for the owner's decision. A literal passed to a `$` parameter uses its caller's locals and ends with the call ([function-values.md](function-values.md) section 11). A timer, a tween or an event handler runs after the function that set it up has returned, so what it needs must be stored with it. The owner called that option "tempting" on 2026-12-29 and asked whether it is more powerful than the one now built. Neither contains the other: the built one changes the caller's own locals, and this one keeps copies for later.
 
-**Decided 2026-12-29 (owner): option 1,** and later perhaps option 2, but not option 3: "1 makes sense for now. I wouldn't mind 2, but, would prefer to avoid 3 if possible. (Mostly because I don't like the necessity of specifying [grenade].)" The text below is the sheet as the owner read it.
+**Decided 2026-12-29 (owner): option 1,** and later perhaps option 2 (built 2026-12-31), but not option 3: "1 makes sense for now. I wouldn't mind 2, but, would prefer to avoid 3 if possible. (Mostly because I don't like the necessity of specifying [grenade].)" The text below is the sheet as the owner read it.
 
 **Recommendation: option 1, a library of 20 lines that works today.** Add option 3, `fn[32](…)`, once the game holds enough stored functions to show what they need. No program written with option 1 breaks then.
 
@@ -67,7 +67,7 @@ A constant can hold a stored function too, as in a table of what each item does.
 
 A function that already takes the value goes by its name: `after(0.5, grenade, explode)`. Two or more values need a struct with a name, and the literal's parameter can't have the name of the local it stands for (`g`, not `grenade`).
 
-**Option 2: structs without a name.** `.{ … }` for a `$T` makes a struct type from its fields, as Zig does for `anytype`: "the result location does not include a type, and so Zig infers the type" ([manual](https://ziglang.org/documentation/0.14.0/#Anonymous-Struct-Literals)). Today it is an error, "the type of this literal isn't known here".
+**Option 2: structs without a name** (built 2026-12-31, with the rules of that date in [decisions.md](../decisions.md)). `.{ … }` for a `$T` makes a struct type from its fields, as Zig does for `anytype`: "the result location does not include a type, and so Zig infers the type" ([manual](https://ziglang.org/documentation/0.14.0/#Anonymous-Struct-Literals)). When this was written it was an error, "the type of this literal isn't known here".
 
 ```chibi
 tween(0.5, .{ .door = door, .from = doors[door], .to = 3.0 }, fn(s, t) { doors[s.door] = lerp(s.from, s.to, t) })
@@ -124,4 +124,4 @@ If you'd rather have option 3 now, these are the rules I'd build:
 
 ## 5. Checked
 
-The code of option 1, with a scene that runs the three cases, gives the same output in `chibi run` and in GCC's and clang's `--release-fast` builds on 2026-12-29. Data over 32 bytes is an error ("its `where` clause is false"), and so is a stored literal that uses a local. Options 2 to 4 are designs; nothing of them was built.
+The code of option 1, with a scene that runs the three cases, gives the same output in `chibi run` and in GCC's and clang's `--release-fast` builds on 2026-12-29. Data over 32 bytes is an error ("its `where` clause is false"), and so is a stored literal that uses a local. Options 2 to 4 were designs then. Option 2 gives the same output since 2026-12-31.

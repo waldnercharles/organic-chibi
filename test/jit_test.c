@@ -11206,6 +11206,98 @@ TEST_CASE(named_arguments)
     return true;
 }
 
+static const char *const UNNAMED_STRUCT_FUNCTIONS[] = {
+    "un_fields", "un_tuples", "un_nested", "un_order", "un_places", "un_stored", "un_checked", "un_calls", "un_results", "un_many", "un_compiled",
+};
+
+static const CallCase UNNAMED_STRUCT_CASES[] = {
+    { "un_fields", 1, 2, 66854, 0 },
+    { "un_fields", 6, 4, 278450, 0 },
+    { "un_fields", 3, 3, 136182, 0 },
+    { "un_fields", -5, 12, -208386, 0 },
+    { "un_fields", 500, 77, 24148282, 0 },
+    { "un_fields", 1099511627776, -1, 40083795902244714, 0 },
+    { "un_tuples", 1, 2, 583, 0 },
+    { "un_tuples", 6, 4, 3456, 0 },
+    { "un_tuples", 3, 3, 1714, 0 },
+    { "un_tuples", -5, 12, 15281, 0 },
+    { "un_tuples", 500, 77, 263363, 0 },
+    { "un_tuples", 1099511627776, -1, 539860209238649, 0 },
+    { "un_nested", 1, 2, 289, 0 },
+    { "un_nested", 6, 4, 825, 0 },
+    { "un_nested", 3, 3, 516, 0 },
+    { "un_nested", -5, 12, 427, 0 },
+    { "un_nested", 500, 77, 45932, 0 },
+    { "un_nested", 1099511627776, -1, 90159953477650, 0 },
+    { "un_order", 1, 2, 348450123456, 0 },
+    { "un_order", 6, 4, 688810123456, 0 },
+    { "un_order", 3, 3, 516090123456, 0 },
+    { "un_order", -5, 12, 1892770123456, 0 },
+    { "un_order", 500, 77, 14694370123456, 0 },
+    { "un_order", 1099511627776, -1, -3844385360984016192, 0 },
+    { "un_places", 1, 2, 7759627, 0 },
+    { "un_places", 6, 4, 36474586, 0 },
+    { "un_places", 3, 3, 19485078, 0 },
+    { "un_places", -5, 12, 149908183, 0 },
+    { "un_places", 500, 77, 2558517809, 0 },
+    { "un_places", 1099511627776, -1, 5077110390060249999, 0 },
+    { "un_stored", 1, 2, 595, 0 },
+    { "un_stored", 6, 4, 1229, 0 },
+    { "un_stored", 3, 3, 859, 0 },
+    { "un_stored", -5, 12, 661, 0 },
+    { "un_stored", 500, 77, 54953, 0 },
+    { "un_stored", 1099511627776, -1, 108851651162673, 0 },
+    { "un_checked", 1, 2, 550, 0 },
+    { "un_checked", 6, 4, 2599, 0 },
+    { "un_checked", 3, 3, 1106, 0 },
+    { "un_checked", -5, 12, 19582, 0 },
+    { "un_checked", 500, 77, 1176, 0 },
+    { "un_checked", 1099511627776, -1, 200, 0 },
+    { "un_calls", 1, 2, 570, 0 },
+    { "un_calls", 6, 4, 1386, 0 },
+    { "un_calls", 3, 3, 918, 0 },
+    { "un_calls", -5, 12, 930, 0 },
+    { "un_calls", 500, 77, 68550, 0 },
+    { "un_calls", 1099511627776, -1, 131941395333246, 0 },
+    { "un_results", 1, 2, 61, 0 },
+    { "un_results", 6, 4, 153, 0 },
+    { "un_results", 3, 3, 104, 0 },
+    { "un_results", -5, 12, 119, 0 },
+    { "un_results", 500, 77, 6960, 0 },
+    { "un_results", 1099511627776, -1, 13194139533338, 0 },
+    { "un_many", 1, 2, 1911, 0 },
+    { "un_many", 6, 4, 4629, 0 },
+    { "un_many", 3, 3, 3114, 0 },
+    { "un_many", -5, 12, 6561737, 0 },
+    { "un_many", 500, 77, 197544, 0 },
+    { "un_many", 1099511627776, -1, 219902325554766, 0 },
+    { "un_compiled", 1, 2, 1806, 0 },
+    { "un_compiled", 6, 4, 7662, 0 },
+    { "un_compiled", 3, 3, 4149, 0 },
+    { "un_compiled", -5, 12, -5184, 0 },
+    { "un_compiled", 500, 77, 585861, 0 },
+    { "un_compiled", 1099511627776, -1, 1286428604498547, 0 },
+};
+
+TEST_CASE(unnamed_structs)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, UNNAMED_STRUCTS));
+    for (size_t k = 0; k < sizeof UNNAMED_STRUCT_CASES / sizeof UNNAMED_STRUCT_CASES[0]; k++) {
+        CallCase t = UNNAMED_STRUCT_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, UNNAMED_STRUCT_FUNCTIONS, sizeof UNNAMED_STRUCT_FUNCTIONS / sizeof UNNAMED_STRUCT_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -11308,6 +11400,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(stored_failures);
     RUN_TEST_CASE(tagged_unions);
     RUN_TEST_CASE(named_arguments);
+    RUN_TEST_CASE(unnamed_structs);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);
     RUN_TEST_CASE(constant_division);
