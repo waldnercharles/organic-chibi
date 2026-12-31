@@ -764,6 +764,8 @@ struct Body {
     rewritten: bool,
     passed: u32,
     casts: u32,
+    places: u32,
+    handlers: u32,
 }
 
 struct HoleName {
@@ -1048,7 +1050,7 @@ struct Checker {
     asked_of_c: [..]AskedOfC,
     dead_imports: [..]u64,
     entry_ret: TypeId,
-    report_failure: u32,
+    failures: Failures,
     writable: [..]WritableObject,
 }
 
@@ -4759,6 +4761,9 @@ fn opened_copy(c: *Checker, o: Operand) -> Operand {
     if !in_body(c) {
         return constant_outcome(c, file, token, o, to)
     }
+    if c.failures.traced and is_value_type(o.type) and c.types[o.type].kind == TYPE_ERROR_UNION {
+        end_chain(c)
+    }
     type := c.types[to].outcome
     value := TypeId(c.types[type].arg0)
     apart := check_fails_apart(c, type)
@@ -4920,6 +4925,9 @@ fn takes_inside(c: *Checker, type: TypeId, v: Operand) -> bool {
 @noinline fn store_outcome(c: *Checker, whole: Operand, v: Operand) {
     kept := keep_address(c, whole)
     fails := is_value_type(v.type) and c.types[v.type].kind == TYPE_ERROR_UNION
+    if fails and c.failures.traced {
+        end_chain(c)
+    }
     code := if is_error(c, v) then operand_ir(c, v) else if fails then error_code_of(c, v) else ir_const(c, .error, 0)
     type := place_type(c, whole)
     if is_error(c, v) and fits_registers(c, type) {
@@ -14378,6 +14386,9 @@ fn take_optional(c: *Checker, to: Operand, o: Operand) -> u32 {
     if opened or !reaches and c.body.reachable {
         join_or_else(c, key, opened, reaches)
     }
+    if c.failures.traced and in_body(c) and is_value_type(r.type) and holds_error(c, r) {
+        end_chain(c)
+    }
     return r
 }
 
@@ -19042,7 +19053,7 @@ fn opened_type(c: *Checker, type: TypeId, v: Operand) -> TypeId {
     emit(c, .ret, ret, ir_const(c, .error, 0))
 }
 
-@inline fn emit_return(c: *Checker, file: u32, token: u32, v_in: Operand, ret: TypeId) {
+@inline fn emit_return(c: *Checker, file: u32, token: u32, v_in: Operand, ret: TypeId, chain: u32 = NO_SLOT) {
     if check_fails_apart(c, ret) {
         return_apart(c, file, token, v_in, ret)
         return
@@ -19052,7 +19063,7 @@ fn opened_type(c: *Checker, type: TypeId, v: Operand) -> TypeId {
     if check_is_pair(c, v) {
         p := pair_of(c, v)
         if c.body.decl == c.entry {
-            leave_entry(c, file, token, p)
+            leave_entry(c, file, token, p, chain)
             return
         }
         emit(c, .ret, ret, p.first, p.second)
@@ -19067,8 +19078,10 @@ fn opened_type(c: *Checker, type: TypeId, v: Operand) -> TypeId {
     emit_return(c, file, token, named_results(c, file, token, ret), ret)
 }
 
-@inline fn finish_return(c: *Checker, file: u32, token: u32, v_token: u32, v: Operand, has_value: bool) {
+@inline fn finish_return(c: *Checker, file: u32, token: u32, v_token: u32, v_in: Operand, has_value: bool, chain: u32) {
     ret := c.body.ret
+    traced := c.failures.traced and has_value and c.body.decl != c.entry
+    v := if traced then trace_return(c, file, v_token, v_in, chain) else v_in
     if ret == .inferred and has_value {
         c.body.returns_value = c.body.returns_value or v.type != OPERAND_NEVER
         exit_to_peers(c, file, v_token, &c.body.returns, .ret, 0, v)
@@ -19099,7 +19112,7 @@ fn opened_type(c: *Checker, type: TypeId, v: Operand) -> TypeId {
         return
     }
 
-    emit_return(c, file, v_token, v, ret)
+    emit_return(c, file, v_token, v, ret, chain)
 }
 
 fn append_code(to: *IrCode, from: *IrCode, first: u32, first_extra: u32, first_slot: u32, first_const: u32, first_line: u32) {
@@ -19375,6 +19388,9 @@ fn unweigh(c: *Checker, slot: u32, depth: u32) {
 fn code_slot(c: *Checker) -> u32 {
     if c.body.code_slot == NO_SLOT {
         c.body.code_slot = temp_slot(c, .error)
+        if c.failures.traced {
+            _ = temp_slot(c, .i64)
+        }
     }
     return c.body.code_slot
 }
@@ -19499,10 +19515,11 @@ fn reload_failure(c: *Checker, v: Operand) -> Operand {
     return Operand.{ .type = v.type, .ref = REF_VALUE | again }
 }
 
-@cold fn leave_body(c: *Checker, file: u32, token: u32, v_token_in: u32, v_in: Operand, has_value_in: bool) {
+@cold fn leave_body(c: *Checker, file: u32, token: u32, v_token_in: u32, v_in: Operand, has_value_in: bool, chain_in: u32) {
     v_token := v_token_in
     v := v_in
     has_value := has_value_in
+    chain := chain_in
     if in_defer(c, c.body.defers) {
         report(c, file, token, .defer_exit)
         return
@@ -19524,15 +19541,19 @@ fn reload_failure(c: *Checker, v: Operand) -> Operand {
     if v.type == .none {
         leave = LEAVE_OK
     }
-    held := leave != LEAVE_OK and code == NO_SLOT
+    rises := c.failures.traced and chain == NO_SLOT and may_rise(c, v)
+    held := leave != LEAVE_OK and code == NO_SLOT or rises
     if held {
         hold_failure(c, v)
+    }
+    if rises {
+        chain = take_failed_chain(c)
     }
     run_defers(c, c.body.defers, token, leave, code)
     if held {
         v = reload_failure(c, v)
     }
-    finish_return(c, file, token, v_token, v, has_value)
+    finish_return(c, file, token, v_token, v, has_value, chain)
 }
 
 fn returns_opened(c: *Checker, v: Operand) -> bool {
@@ -19547,6 +19568,7 @@ fn check_return_value(c: *Checker, file: u32, token: u32, valued: bool) {
         _ = pop(c)
     }
     has_value := valued and !(v.type == .void and c.files[file].tokens.kinds[token] == .fat_arrow)
+    chain := if c.failures.traced and has_value then chain_of(c, v) else NO_SLOT
     if is_place(v) and is_outcome(c, place_type(c, v)) and returns_opened(c, v) {
         v = if c.defers.len != c.body.defers then opened_copy(c, v) else open_outcome(c, v)
     }
@@ -19557,10 +19579,10 @@ fn check_return_value(c: *Checker, file: u32, token: u32, valued: bool) {
         return
     }
     if c.defers.len != c.body.defers and defers_code(c, c.body.defers) {
-        leave_body(c, file, token, v_token, v, has_value)
+        leave_body(c, file, token, v_token, v, has_value, chain)
         return
     }
-    finish_return(c, file, token, v_token, v, has_value)
+    finish_return(c, file, token, v_token, v, has_value, chain)
 }
 
 @cold fn store_lanes(c: *Checker, slot: u32, exit: u32, v: Operand) {
@@ -19765,7 +19787,8 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v_in: Operand, reache
         return
     }
     target.broken = target.broken or reaches
-    v := fitted(c, file, token, v_in, if target.peer and !target.lent then target.type else .none)
+    given := if c.failures.traced then trace_arm(c, v_in) else v_in
+    v := fitted(c, file, token, given, if target.peer and !target.lent then target.type else .none)
     if target.peer and can_fail(c, v) {
         v = if target.slot == NO_SLOT then opened_copy(c, v) else opened(c, v)
     }
@@ -21306,7 +21329,7 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
         report(c, file, token, .not_value)
         return poison
     }
-    return v
+    return if c.failures.traced and in_body(c) then trace_arm(c, v) else v
 }
 
 @noinline fn hold_value_if(c: *Checker, file: u32, node: u32, token: u32, a_in: Operand, expected: TypeId, mode: u32, shared: u32) -> Operand {
@@ -21954,10 +21977,18 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
     emit(c, .if, .a = test)
     mark := u32(c.facts.len)
     reachable := c.body.reachable
+    chain: u32 = if is_value_type(o_in.type) then NO_SLOT else NEW_CHAIN
     if c.defers.len != c.body.defers and defers_code(c, c.body.defers) {
+        if c.failures.traced and chain == NO_SLOT {
+            chain = slot + 1
+            take_chain(c, chain)
+        }
         run_defers(c, c.body.defers, token, LEAVE_FAILED, NO_SLOT)
     }
     if c.body.reachable {
+        if c.failures.traced and c.body.decl != c.entry {
+            trace_pass(c, file, token, value_of(load_local(c, slot)), chain)
+        }
         again := value_of(load_local(c, slot))
         if inferred {
             at := check_emit(c, .ret, .a = again)
@@ -21971,7 +22002,7 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
         } else if TypeId(c.types[ret].arg0) == .void or check_fails_apart(c, ret) {
             emit(c, .ret, ret, again)
         } else if c.body.decl == c.entry {
-            leave_failed(c, file, token, again)
+            leave_failed(c, file, token, again, chain)
         } else {
             emit(c, .ret, ret, ir_const(c, TypeId(c.types[ret].arg0), 0), again)
         }
@@ -21985,7 +22016,8 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
 }
 
 @noinline fn catch_left(c: *Checker, file: u32, node: u32, token: u32) {
-    a := opened(c, c.stack[c.stack.len - 1].operand)
+    caught := c.stack[c.stack.len - 1].operand
+    a := opened(c, caught)
     c.stack[c.stack.len - 1].operand = a
     kinds := c.files[file].nodes.kinds
     first := node + 1 + u32(kinds[node + 1] == .catch_name)
@@ -21999,6 +22031,9 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
         code := error_code_of(c, a)
         if kinds[node + 1] == .catch_name {
             held = add_slot(c, error_set_of(c, a.type), node + 1)
+            if c.failures.traced {
+                _ = add_slot(c, .i64, node + 1)
+            }
             code = hold_code(c, held, code)
         }
         typed := !block and value != .void and !check_fails_apart(c, a.type)
@@ -22007,6 +22042,12 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
         if typed {
             emit(c, .else, value, pair_of(c, a).first)
         }
+        if c.failures.traced {
+            open_handler(c, first, held, !is_value_type(caught.type) or is_constant(caught))
+        }
+    }
+    if c.failures.traced and mode == SHORT_SKIP {
+        c.failures.handlers.push(NO_SLOT)
     }
     push(c, token, OPERAND_STMT, u32(c.facts.len))
     push(c, token, OPERAND_STMT, u32(c.body.reachable))
@@ -22253,6 +22294,9 @@ fn handled_value(c: *Checker, file: u32, token: u32, a: Operand, h_token: u32, h
     reaches := c.body.reachable
     c.body.reachable = reachable
 
+    if c.failures.traced {
+        h = close_handler(c, h, reaches)
+    }
     r := if mode == SHORT_SKIP then poison else handled_value(c, file, token, a, h_token, h, block, reaches, mode)
     if c.facts.len != mark and reaches {
         undo_facts(c, mark)
@@ -25409,6 +25453,7 @@ fn code_init(code: *IrCode) {
         .lent = u32(c.lent.len),
         .marks = u32(c.marks.len),
         .casts = u32(c.casts.len),
+        .handlers = u32(c.failures.handlers.len),
     }
     outer.scope = u32(c.scope.len)
     outer.pairs = u32(c.pairs.len)
@@ -25614,6 +25659,7 @@ fn store_peer(c: *Checker, file: u32, b: Break, type: TypeId) {
     assert(c.paths.len == c.body.paths)
     c.marks.resize(c.body.marks)
     c.casts.resize(c.body.casts)
+    c.failures.handlers.resize(c.body.handlers)
     if c.body.ncells != 0 {
         close_cells(c)
     }
@@ -25643,6 +25689,9 @@ fn store_peer(c: *Checker, file: u32, b: Break, type: TypeId) {
     }
     if u32(c.casts.len) != c.body.casts {
         keep_erased(c, decl)
+    }
+    if c.body.places != 0 {
+        number_places(c)
     }
     restore_outer(c, outer)
     c.slot_points.resize(c.body.points)
@@ -27189,6 +27238,10 @@ fn enter_file(c: *Checker, file: u32) {
         check_store_args(c, file, token, argc, argv)
     }
 
+    if c.failures.traced {
+        start_trace(c)
+    }
+
     c.stack.reserve(1)
     push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.block_start)), u32(c.scope.len))
     set_up_entry_vars(c, node)
@@ -27220,9 +27273,6 @@ fn enter_file(c: *Checker, file: u32) {
         emit_return(c, file, last, zero, .i32)
     }
     mark_line(c, last)
-    if c.report_failure != 0 {
-        place_failures(c, file)
-    }
     close_body(c, decl, &outer, 2)
     c.ir.funcs[d[decl].func - 1].failed = c.diags.len != ndiags
 }
@@ -28722,6 +28772,9 @@ export fn check_as_written(c: *Checker) {
 
     d := &c.decls
     declare(c)
+    if c.nentry_code != 0 and !c.release_fast and may_leave_failed(c) {
+        add_failures(c, true)
+    }
     if c.types.cap < 2 * d.len {
         c.types.reserve(2 * d.len - c.types.len)
     }
@@ -30300,4 +30353,7 @@ export fn check_free(c: *Checker) {
     c.strings.free()
     free(bitcast(?[*]u8, c.claims))
     c.error_names.free()
+    c.failures.handlers.free()
+    c.failures.paths.free()
+    free_lines(&c.failures.lines)
 }

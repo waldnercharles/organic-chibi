@@ -94,6 +94,37 @@ typedef struct
     u32 decl;
 } WritableObject;
 
+typedef struct
+{
+    u64 newlines;
+    u32 before;
+} LineBlock;
+
+typedef struct
+{
+    GROWABLE(LineBlock) blocks;
+    u32 total;
+} LineStarts;
+
+typedef struct
+{
+    bool traced;
+    u32 file;
+    u32 place;
+    u32 report;
+    u32 pass;
+    u32 skip;
+    u32 turn;
+    u32 take;
+    u32 leave;
+    u32 end;
+    u32 named;
+    u32 name;
+    GROWABLE(u32) paths;
+    GROWABLE(LineStarts) lines;
+    GROWABLE(u32) handlers;
+} Failures;
+
 typedef enum
 {
     TYPE_NONE,
@@ -838,6 +869,8 @@ typedef struct
     bool rewritten;
     u32 passed;
     u32 casts;
+    u32 places;
+    u32 handlers;
 } Body;
 
 #define CELL_HEADS 1024
@@ -1280,7 +1313,7 @@ typedef struct
     GROWABLE(AskedOfC) asked_of_c;
     GROWABLE(u64) dead_imports;
     u32 entry_ret;
-    u32 report_failure;
+    Failures failures;
     GROWABLE(WritableObject) writable;
 } Checker;
 

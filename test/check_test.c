@@ -26016,6 +26016,7 @@ TEST_CASE(top_level_errors)
         "export fn main() -> i32\n"
         "export fn main(argc: i32, argv: [*]cstring) -> i32\n"
         "args: []cstring\n"
+        "struct Field { name: string, type: type, offset: int, value: int }\n"
     ));
 
     const char *library[] = {
@@ -52101,7 +52102,8 @@ static const Case ENTRY_STARTS[] = {
       "fn check(n: i32) -> error.{ empty }!void\n"
       "n: i32\n"
       "m: int\n"
-      "export fn main(argc: i32, argv: [*]cstring) -> i32\n" },
+      "export fn main(argc: i32, argv: [*]cstring) -> i32\n"
+      "struct Field { name: string, type: type, offset: int, value: int }\n" },
     { "extern fn say(text: [*]u8) -> i32\n"
       "fn load(n: i32) -> !i32 {\n"
       "    return if n == 0 then error.missing else n\n"
@@ -52113,7 +52115,8 @@ static const Case ENTRY_STARTS[] = {
       "a:5:1: no error leaves the code at the top level, so this `defer catch` never runs\n"
       "extern fn say(text: [*]u8) -> i32\n"
       "fn load(n: i32) -> error.{ missing }!i32\n"
-      "export fn main(argc: i32, argv: [*]cstring) -> i32\n" },
+      "export fn main(argc: i32, argv: [*]cstring) -> i32\n"
+      "struct Field { name: string, type: type, offset: int, value: int }\n" },
 };
 
 TEST_CASE(entry_starts)

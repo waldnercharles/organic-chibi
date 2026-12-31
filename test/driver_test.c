@@ -6301,22 +6301,23 @@ TEST_CASE(leaves_with_an_error)
 {
     static const struct {
         const char *want;
+        const char *trace;
         int code;
     } RUNS[] = {
-        { "loaded 0\nround 0\nround 1\nend\ndone\n", 0 },
-        { "done\nfailed: 0\n%s:19: error: missing\n", 1 },
-        { "done\nfailed: 1\n%s:19: error: broken\n", 1 },
-        { "loaded 3\nround 0\nround 1\ndone\nfailed: 0\n%s:24: error: too_far\n", 1 },
-        { "loaded 4\nround 0\ndone\nfailed: 0\n%s:24: error: too_far\n", 1 },
-        { "loaded 5\nround 0\nround 1\ndone\n", 7 },
-        { "loaded 6\nround 0\nround 1\ndone\nfailed: 1\n%s:30: error: broken\n", 1 },
+        { "loaded 0\nround 0\nround 1\nend\ndone\n", "", 0 },
+        { "done\nfailed: 0\n%s:19: error: missing\n", "    %s:9 in load\n", 1 },
+        { "done\nfailed: 1\n%s:19: error: broken\n", "    %s:11 in load\n", 1 },
+        { "loaded 3\nround 0\nround 1\ndone\nfailed: 0\n%s:24: error: too_far\n", "", 1 },
+        { "loaded 4\nround 0\ndone\nfailed: 0\n%s:24: error: too_far\n", "", 1 },
+        { "loaded 5\nround 0\nround 1\ndone\n", "", 7 },
+        { "loaded 6\nround 0\nround 1\ndone\nfailed: 1\n%s:30: error: broken\n", "    %s:11 in load\n", 1 },
     };
     enum { NRUNS = sizeof RUNS / sizeof RUNS[0] };
     char dir[] = "/tmp/chibi-d-XXXXXX";
     REQUIRE(mkdtemp(dir));
     setenv("CC", CHIBI_TEST_CC, 1);
 
-    char source[64], checked[64], fast[64], want[256];
+    char source[64], checked[64], fast[64], want[256], traced[256];
     snprintf(source, sizeof source, "%s/leave.chibi", dir);
     snprintf(checked, sizeof checked, "%s/checked", dir);
     snprintf(fast, sizeof fast, "%s/fast", dir);
@@ -6326,12 +6327,199 @@ TEST_CASE(leaves_with_an_error)
 
     char *run_args[NRUNS + 3] = { "chibi", "run", source }, *checked_args[NRUNS + 1] = { checked }, *fast_args[NRUNS + 1] = { fast };
     for (u32 k = 0; ok && k < NRUNS; k++) {
-        snprintf(want, sizeof want, RUNS[k].want, source);
-        ok = finishes_as(run_args, true, want, RUNS[k].code, 0) && runs_to(checked_args, want, RUNS[k].code, 0) && runs_to(fast_args, want, RUNS[k].code, 0);
+        int n = snprintf(want, sizeof want, RUNS[k].want, source);
+        memcpy(traced, want, (size_t)n);
+        snprintf(traced + n, sizeof traced - (size_t)n, RUNS[k].trace, source);
+        ok = finishes_as(run_args, true, traced, RUNS[k].code, 0) && runs_to(checked_args, traced, RUNS[k].code, 0) && runs_to(fast_args, want, RUNS[k].code, 0);
         run_args[k + 3] = checked_args[k + 1] = fast_args[k + 1] = "x";
     }
 
     static const char *const files[] = { "leave.chibi", "checked", "fast" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
+static const char RISING_ERRORS[] =
+    "import \"std/os\"\n"
+    "\n"
+    "extern fn printf(format: [*]u8, ..) -> i32\n"
+    "\n"
+    "fn open(n: int) -> !int {\n"
+    "    if n < 0 {\n"
+    "        return error.missing\n"
+    "    }\n"
+    "    return n\n"
+    "}\n"
+    "\n"
+    "fn retry(n: int) -> !int {\n"
+    "    return open(n) catch e => again: {\n"
+    "        for k in 1..300 {\n"
+    "            _ = open(-k) catch 0\n"
+    "        }\n"
+    "        x := open(n + 2) catch {\n"
+    "            return e\n"
+    "        }\n"
+    "        break again x\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "fn clean() {\n"
+    "    _ = printf(\"clean %d\\n\", i32(open(-1) catch 5))\n"
+    "}\n"
+    "\n"
+    "fn load(n: int) -> !string {\n"
+    "    defer clean()\n"
+    "    if try retry(n) > 3 {\n"
+    "        return error.too_big\n"
+    "    }\n"
+    "    return \"level\"\n"
+    "}\n"
+    "\n"
+    "fn count(n: int) -> !int {\n"
+    "    if n == 0 {\n"
+    "        level := try load(-4)\n"
+    "        return level.len\n"
+    "    }\n"
+    "    return count(n - 1)\n"
+    "}\n"
+    "\n"
+    "fn find(n: int) -> !int {\n"
+    "    return open(n) catch error.denied\n"
+    "}\n"
+    "\n"
+    "fn store(n: int) -> !void {\n"
+    "    kept: error!int = count(n)\n"
+    "    _ = try kept\n"
+    "}\n"
+    "\n"
+    "fn each(xs: []int, visit: fn(x: int) -> error!int) -> !int {\n"
+    "    total := 0\n"
+    "    for x in xs {\n"
+    "        total += try visit(x)\n"
+    "    }\n"
+    "    return total\n"
+    "}\n"
+    "\n"
+    "defer _ = printf(\"done\\n\")\n"
+    "\n"
+    "name := load(-3) catch \"none\"\n"
+    "_ = printf(\"%s\\n\", name.ptr)\n"
+    "\n"
+    "switch os.args.len {\n"
+    "    1 => {\n"
+    "        _ = try count(20)\n"
+    "    }\n"
+    "    2 => {\n"
+    "        try store(0)\n"
+    "    }\n"
+    "    3 => {\n"
+    "        xs := int.[1, 2, 9]\n"
+    "        _ = try each(xs[0..], fn(x: int) -> error!int {\n"
+    "            text := try load(x)\n"
+    "            return text.len\n"
+    "        })\n"
+    "    }\n"
+    "    4 => {\n"
+    "        return error.missing\n"
+    "    }\n"
+    "    5 => {\n"
+    "        _ = count(0) catch try find(-1)\n"
+    "    }\n"
+    "    _ => {\n"
+    "        n := count(1) catch e => {\n"
+    "            _ = open(-5) catch 1\n"
+    "            return e\n"
+    "        }\n"
+    "        _ = printf(\"%d\\n\", i32(n))\n"
+    "    }\n"
+    "}\n";
+
+static char *
+put_with_path(char *to, const char *text, const char *path)
+{
+    for (; *text; text++) {
+        if (*text == '@') {
+            to = stpcpy(to, path);
+        } else {
+            *to++ = *text;
+        }
+    }
+    *to = 0;
+    return to;
+}
+
+TEST_CASE(traces_an_error)
+{
+    static const struct {
+        const char *out;
+        const char *trace;
+    } RUNS[] = {
+        { "clean 5\nnone\nclean 5\ndone\n@:68: error: missing\n",
+          "    @:7 in open\n"
+          "    @:18 in retry\n"
+          "    @:30 in load\n"
+          "    @:38 in count\n"
+          "    @:41 in count\n"
+          "    @:41 in count\n"
+          "    @:41 in count\n"
+          "    @:41 in count\n"
+          "    (8 more)\n"
+          "    @:41 in count\n"
+          "    @:41 in count\n"
+          "    @:41 in count\n"
+          "    @:41 in count\n"
+          "    @:41 in count\n"
+          "    @:41 in count\n"
+          "    @:41 in count\n"
+          "    @:41 in count\n" },
+        { "clean 5\nnone\nclean 5\ndone\n@:71: error: missing\n",
+          "    @:50 in store\n" },
+        { "clean 5\nnone\nclean 5\nclean 5\nclean 5\ndone\n@:75: error: too_big\n",
+          "    @:31 in load\n"
+          "    @:76 in main.fn1\n"
+          "    @:56 in each\n" },
+        { "clean 5\nnone\ndone\n@:81: error: missing\n", "" },
+        { "clean 5\nnone\nclean 5\ndone\n@:84: error: denied\n",
+          "    @:45 in find\n"
+          "  while handling error: missing\n"
+          "    @:7 in open\n"
+          "  while handling error: missing\n"
+          "    @:7 in open\n"
+          "    @:18 in retry\n"
+          "    @:30 in load\n"
+          "    @:38 in count\n" },
+        { "clean 5\nnone\nclean 5\ndone\n@:89: error: missing\n",
+          "    @:7 in open\n"
+          "    @:18 in retry\n"
+          "    @:30 in load\n"
+          "    @:38 in count\n"
+          "    @:41 in count\n" },
+    };
+    enum { NRUNS = sizeof RUNS / sizeof RUNS[0] };
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], checked[64], fast[64], want[4096];
+    snprintf(source, sizeof source, "%s/rise.chibi", dir);
+    snprintf(checked, sizeof checked, "%s/checked", dir);
+    snprintf(fast, sizeof fast, "%s/fast", dir);
+    bool ok = write_file(dir, "rise.chibi", RISING_ERRORS);
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", checked, NULL }, 0, "", "");
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", source, "-o", fast, NULL }, 0, "", "");
+
+    char *run_args[NRUNS + 3] = { "chibi", "run", source }, *checked_args[NRUNS + 1] = { checked }, *fast_args[NRUNS + 1] = { fast };
+    for (u32 k = 0; ok && k < NRUNS; k++) {
+        char *end = put_with_path(want, RUNS[k].out, source);
+        ok = runs_to(fast_args, want, 1, 0);
+
+        put_with_path(end, RUNS[k].trace, source);
+        ok = ok && finishes_as(run_args, true, want, 1, 0) && runs_to(checked_args, want, 1, 0);
+        run_args[k + 3] = checked_args[k + 1] = fast_args[k + 1] = "x";
+    }
+
+    static const char *const files[] = { "rise.chibi", "checked", "fast" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;
@@ -6663,6 +6851,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(inspects_types);
     RUN_TEST_CASE(shows_any_value);
     RUN_TEST_CASE(leaves_with_an_error);
+    RUN_TEST_CASE(traces_an_error);
     RUN_TEST_CASE(imports_c_bodies);
     RUN_TEST_CASE(passes_c_chars);
     RUN_TEST_CASE(passes_nil_to_c);

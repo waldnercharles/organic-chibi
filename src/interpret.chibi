@@ -2661,6 +2661,10 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
     if called == 0 {
         return eval_call_value(e, f, vals, op.a, op.b, value)
     }
+    if c.failures.traced and c.decls[called].file == c.failures.file {
+        value.* = 0
+        return 0
+    }
     if c.decls[called].func == 0 {
         need_body(c, called, c.decls[called].file, c.files[c.decls[called].file].nodes.tokens[c.decls[called].root])
     }
