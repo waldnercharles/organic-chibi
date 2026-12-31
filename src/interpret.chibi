@@ -1985,6 +1985,12 @@ fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
             return h
         }
         first := c.decls[decl].members
+        if c.decls[decl].kind == DECL_TAGGED {
+            live := stored_member(c, decl, p)
+            h = (h ^ content_hash(e, c.members[first].type, p)) *% 0xFF51AFD7ED558CCD
+            at := check_member_offset(c, decl, first + 1)
+            return if live != .void then (h ^ content_hash(e, live, p + at)) *% 0xFF51AFD7ED558CCD else h
+        }
         end := first + c.decls[decl].member_count
         if is_hidden(c, type) and eval_lacks_value(c, type, bitcast(u64, p)) {
             first = end - 1
@@ -2012,9 +2018,9 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     inst := u32(d.len)
     root := site.end - 1
     kinds := c.files[site.file].nodes.kinds
-    type := add_type(c, decl_type_kind(kinds, site.node + 1, root), inst, 0)
+    type := add_type(c, decl_type_kind(kinds[root]), inst, 0)
     d.push(Decl.{
-        .kind = decl_kinds[kinds[root]],
+        .kind = declared_kind(kinds, site.node + 1, root),
         .flags = DeclFlags.{ .instance = true },
         .phase = PHASE_CHECKED,
         .file = site.file,
@@ -3451,6 +3457,16 @@ fn eval_mark_target(e: *Evaluator, pointer: TypeId, p: u64) {
     eval_mark_items(e, first, type, (block.at + block.size - first) / size, true)
 }
 
+fn eval_mark_tagged(e: *Evaluator, decl: u32, at: u64) -> bool {
+    c := e.c
+    payload := c.decls[decl].members + 1
+    from := at + check_member_offset(c, decl, payload)
+    live := stored_member(c, decl, bitcast([*]u8, at))
+    size := if live != .void then check_type_size(c, live) else 0
+    eval_clear(e, from + size, check_type_size(c, c.members[payload].type) - size)
+    return live == .void or eval_mark_value(e, live, from)
+}
+
 fn eval_mark_value(e: *Evaluator, type: TypeId, at: u64) -> bool {
     c := e.c
     t := &c.types
@@ -3479,6 +3495,9 @@ fn eval_mark_value(e: *Evaluator, type: TypeId, at: u64) -> bool {
     }
     if is_growable(c, type) {
         return eval_mark_growable(e, type, at)
+    }
+    if is_tagged_union(c, type) and !e.cast {
+        return eval_mark_tagged(e, t[type].arg0, at)
     }
     if is_struct(c, type) {
         decl := t[type].arg0

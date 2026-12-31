@@ -97,7 +97,7 @@ struct Target {
 }
 
 struct Watch {
-    type: TypeId,
+    shown: u32,
     first: u32,
     count: u32,
     from: u32,
@@ -336,7 +336,7 @@ fn watch_cell(c: *Checker, x: u32, first: u32, params: u32) {
         watch_place(c, x, .nil_write, params)
         watch_path(c, x, params)
     }
-    w.places.push(Watch.{ .type = pointee(c, x), .first = part, .count = u32(w.parts.len) - part, .from = NO_SLOT })
+    w.places.push(Watch.{ .shown = shown_cell(c, x), .first = part, .count = u32(w.parts.len) - part, .from = NO_SLOT })
     cell.watch = u32(w.places.len) - first
 }
 
@@ -671,13 +671,13 @@ fn scan_store(e: *Effects, i: u32) {
     c := e.c
     ops := c.body.code.ops[c.body.first..]
     op := ops[i]
-    if op.type != .bool and !is_wanted(e, op.a) or is_own_store(c, op.a) {
+    whole := whole_around(c, op)
+    if whole == NO_SLOT and !is_wanted(e, op.a) or is_own_store(c, op.a) {
         return
     }
 
-    whole := if op.type == .bool then optional_around(c, op.a) else NO_SLOT
     if whole != NO_SLOT {
-        note_store(e, TypeId(c.types[ops[whole].type].arg0), address_step(c, whole), op.b & IR_CONST != 0 and const_bits(c, op.b) != 0)
+        note_store(e, TypeId(c.types[ops[whole].type].arg0), address_step(c, whole), op.type == .bool and op.b & IR_CONST != 0 and const_bits(c, op.b) != 0)
         return
     }
     type := pointed_elem(c, ir_type(c, op.a))
@@ -1391,7 +1391,8 @@ fn makes_list(c: *Checker, op: IrOp) -> bool {
         return
     }
 
-    report(c, m.file, m.token, .maybe_nil, u32(c.watched.places[body.first + m.cell].type))
+    shown := c.watched.places[body.first + m.cell].shown
+    report(c, m.file, m.token, if shown & SHOWN_MEMBER != 0 then DiagnosticKind.dead_member else .maybe_nil, shown)
     c.diags[c.diags.len - 1].copy = m.copy
     e.reported.add_id(hash, u32(c.diags.len))
     e.failed.push(f)

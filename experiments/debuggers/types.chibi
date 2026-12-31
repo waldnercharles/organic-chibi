@@ -106,3 +106,22 @@ fn guards() -> int {
     guard := Guard.{ .hp = 3, .name = "bob", .level = error.broken }
     return hurt(&guard, 7)
 }
+
+enum Kind: u8 { wait, hit, walk }
+
+struct Blow { damage: int, crit: bool }
+
+union Action: Kind { wait, hit: Blow, walk: f32 }
+
+@noinline fn decide(next: *Action, plan: Action) -> int {
+    kept := plan
+    if next.* is .hit and kept is .walk {
+        kept = .{ .hit = .{ .damage = next.hit.damage + 1, .crit = true } }
+    }
+    return if kept is .hit then kept.hit.damage else 0
+}
+
+fn decides() -> int {
+    a := Action.{ .hit = .{ .damage = 41, .crit = false } }
+    return decide(&a, .{ .walk = 1.5 })
+}

@@ -73,19 +73,6 @@ fn text_constant(c: *Checker, file: u32, token: u32, text: [*]u8, n: u64) -> Ope
     return add_string(c, at, u32(n))
 }
 
-fn payload_offset(c: *Checker, file: u32, token: u32, decl: u32, tag: TypeId) -> u64 {
-    first := c.decls[decl].members
-    align: u64 = 1
-    for i in first..first + c.decls[decl].member_count {
-        type := c.members[i].type
-        if type != .none {
-            claim_contained(c, type, file, token)
-            align = max(align, u64(check_type_align(c, type)))
-        }
-    }
-    return (check_type_size(c, tag) + align - 1) & ~(align - 1)
-}
-
 fn known_value(c: *Checker, v: u32) -> u64 {
     return if v < MEMBER_NONE then exact_bits(&c.exacts, v) else 0
 }
@@ -100,7 +87,7 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
         return true
     }
     if c.types[t].kind in .{TYPE_STRUCT, TYPE_PACKED} {
-        d := c.decls[c.types[t].arg0]
+        d := c.decls[listed_decl(c, c.types[t].arg0)]
         for m in c.members[d.members..d.members + d.member_count] {
             if m.type == .none {
                 return true
@@ -112,7 +99,7 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
 
 @noinline fn meta_fields(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
     k := c.types[t].kind
-    if !(k in .{TYPE_STRUCT, TYPE_PACKED, TYPE_UNION, TYPE_ENUM}) or is_hidden(c, t) {
+    if !(k in .{TYPE_STRUCT, TYPE_PACKED, TYPE_ENUM}) or is_hidden(c, t) {
         report(c, file, token, .meta_no_fields, 0, u32(t))
         return poison
     }
@@ -124,18 +111,14 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
     }
 
     record := meta_type(c, 1)
-    n := d[decl].member_count
+    list := listed_decl(c, decl)
+    n := d[list].member_count
     array := intern_type(c, TYPE_ARRAY, u32(record), u64(n))
     if d[decl].extra != 0 {
         return Operand.{ .type = array, .ref = d[decl].extra - 1 }
     }
 
-    tag := if k == TYPE_UNION then TypeId(c.types[t].arg1) else .none
-    tag_decl := if c.types[tag].kind == TYPE_ENUM then c.types[tag].arg0 else 0
-    if tag_decl != 0 {
-        need(c, tag_decl, file, token)
-    }
-    payload := if tag != .none then payload_offset(c, file, token, decl, tag) else 0
+    payload := if list != decl then check_member_offset(c, decl, d[decl].members + 1) else 0
 
     record_decl := c.types[record].arg0
     record_first := d[record_decl].members
@@ -148,14 +131,14 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
         return poison
     }
     for i in 0..n {
-        m := c.members[d[decl].members + i]
+        m := c.members[d[list].members + i]
         name := names_get(c.names, m.name)
         s := text_constant(c, file, token, name.text, u64(name.len))
         if s.type == .none {
             return poison
         }
-        offset := if k in .{TYPE_STRUCT, TYPE_PACKED} then check_member_offset(c, decl, d[decl].members + i) else payload
-        value := if k == TYPE_ENUM then known_value(c, m.value) else if tag_decl != 0 then tag_value(c, tag_decl, m.name) else if tag != .none then u64(i) else 0
+        offset := if k == TYPE_ENUM then 0 else payload + check_member_offset(c, list, d[list].members + i)
+        value := if k == TYPE_ENUM then known_value(c, m.value) else if list != decl then tag_value(c, c.types[tag_type(c, decl)].arg0, m.name) else 0
 
         rec := at + stride * i
         put_data(c, false, rec, .string, s)
@@ -169,7 +152,7 @@ fn lacks_field(c: *Checker, t: TypeId) -> bool {
 }
 
 fn meta_kind_of(c: *Checker, t: TypeId) -> u8 {
-    return META_KIND_OF[if is_outcome(c, t) then TYPE_ERROR_UNION else if is_memory_optional(c, t) then TYPE_OPTIONAL else if is_untagged_union(c, t) then TYPE_UNION else c.types[t].kind]
+    return META_KIND_OF[if is_outcome(c, t) then TYPE_ERROR_UNION else if is_memory_optional(c, t) then TYPE_OPTIONAL else if is_untagged_union(c, t) or is_tagged_union(c, t) then TYPE_UNION else c.types[t].kind]
 }
 
 fn meta_kind(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
@@ -218,13 +201,15 @@ fn type_naming(c: *Checker, file: u32, node: u32) -> u32 {
     size: u64 = 0
     stream := open_memstream(bitcast(?*?*u8, &text), &size)
     w := Writer.{ .file = stream!! }
-    write(&w, if d[decl].kind == DECL_ENUM then "enum" else if d[decl].kind == DECL_UNION then "union" else "struct")
-    if c.types[type].kind != TYPE_STRUCT and c.types[type].arg1 != 0 {
+    write(&w, if d[decl].kind == DECL_ENUM then "enum" else if d[decl].kind in DECL_UNION..=DECL_TAGGED then "union" else "struct")
+    before := if d[decl].kind == DECL_TAGGED then written_tag(c, decl) else if is_struct(c, type) then .none else TypeId(c.types[type].arg1)
+    if before != .none {
         write(&w, ": ")
-        print_type(&w, c, TypeId(c.types[type].arg1))
+        print_type(&w, c, before)
     }
-    write(&w, if d[decl].member_count != 0 then "" else " {}")
-    print_members(&w, c, decl, " { ", " }")
+    list := listed_decl(c, decl)
+    write(&w, if d[list].member_count != 0 then "" else " {}")
+    print_members(&w, c, list, " { ", " }")
     flush(&w)
     _ = fclose(stream)
     name := kept_text(c, bitcast([*]u8, text!!), size)

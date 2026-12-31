@@ -71,6 +71,7 @@ typedef enum
     DECL_STRUCT,
     DECL_ENUM,
     DECL_UNION,
+    DECL_TAGGED,
     DECL_FN,
     DECL_VAR,
 } DeclKind;
@@ -647,6 +648,17 @@ typedef struct
     bool reaches;
     bool skipped;
     u32 paths;
+    u32 tagged;
+    Operand whole;
+    u32 kept;
+    u32 cell;
+    u32 binding;
+    u32 valueless;
+    bool by_pointer;
+    u32 bound;
+    u32 bound_weight;
+    u32 bound_from;
+    u32 bound_to;
 } Switch;
 
 typedef struct
@@ -773,6 +785,7 @@ typedef struct
     u32 watch;
     bool lasting;
     u32 route;
+    u32 member;
 } Cell;
 
 typedef struct
@@ -796,7 +809,7 @@ typedef struct
 
 typedef struct
 {
-    u32 type;
+    u32 shown;
     u32 first;
     u32 count;
     u32 from;
@@ -1156,6 +1169,7 @@ typedef struct
     u32 temp_block;
     u32 kept_temp;
     GROWABLE(u32) thread_entries;
+    HashIndex member_tags;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

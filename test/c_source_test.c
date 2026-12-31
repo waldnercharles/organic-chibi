@@ -995,6 +995,35 @@ static const char LAYOUT_TUPLE_C[] =
     "_Static_assert(offsetof(Holder, n) == 24, \"Holder.n\");\n"
     "_Static_assert(offsetof(Holder, next) == 32, \"Holder.next\");\n";
 
+static const char LAYOUT_UNION[] =
+    "enum Kind: u8 { wait, hit, walk }\n"
+    "struct Hit { damage: int, crit: bool }\n"
+    "union Action: Kind { wait, hit: Hit, walk: i16 }\n"
+    "union Size: u32 { none, wide: u8, all }\n"
+    "struct Foe { next: Action, size: Size, then: ?Action }\n"
+    "extern fn take(f: *Foe) -> int\n";
+
+static const char LAYOUT_UNION_C[] =
+    "#include <stddef.h>\n"
+    "\n"
+    "_Static_assert(sizeof(Hit) == 16 && _Alignof(Hit) == 8, \"Hit\");\n"
+    "_Static_assert(offsetof(Hit, damage) == 0, \"Hit.damage\");\n"
+    "_Static_assert(offsetof(Hit, crit) == 8, \"Hit.crit\");\n"
+    "\n"
+    "_Static_assert(sizeof(Action) == 24 && _Alignof(Action) == 8, \"Action\");\n"
+    "_Static_assert(offsetof(Action, tag) == 0, \"Action.tag\");\n"
+    "_Static_assert(offsetof(Action, hit) == 8, \"Action.hit\");\n"
+    "_Static_assert(offsetof(Action, walk) == 8, \"Action.walk\");\n"
+    "\n"
+    "_Static_assert(sizeof(Size) == 8 && _Alignof(Size) == 4, \"Size\");\n"
+    "_Static_assert(offsetof(Size, tag) == 0, \"Size.tag\");\n"
+    "_Static_assert(offsetof(Size, wide) == 4, \"Size.wide\");\n"
+    "\n"
+    "_Static_assert(sizeof(Foe) == 64 && _Alignof(Foe) == 8, \"Foe\");\n"
+    "_Static_assert(offsetof(Foe, next) == 0, \"Foe.next\");\n"
+    "_Static_assert(offsetof(Foe, size) == 24, \"Foe.size\");\n"
+    "_Static_assert(offsetof(Foe, then) == 32, \"Foe.then\");\n";
+
 static char *
 layouts_of(const char *text)
 {
@@ -1031,7 +1060,14 @@ TEST_CASE(writes_layouts)
         fprintf(stderr, "c_source test: layouts with tuples\n%s", got ? got : "the program failed to check\n");
     }
     free(got);
-    REQUIRE(ok && tuples);
+
+    got = layouts_of(LAYOUT_UNION);
+    bool unions = got && strcmp(got, LAYOUT_UNION_C) == 0;
+    if (!unions) {
+        fprintf(stderr, "c_source test: layouts with tagged unions\n%s", got ? got : "the program failed to check\n");
+    }
+    free(got);
+    REQUIRE(ok && tuples && unions);
     return true;
 }
 
@@ -1058,7 +1094,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 1150,
+    GRID_FUNCTIONS = 1165,
 };
 
 typedef struct

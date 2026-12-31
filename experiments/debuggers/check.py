@@ -87,6 +87,10 @@ if debugger == "gdb":
         ("optionals show their value and whether it is present", rf"\$1 = \{{hp = \{{value = 2, present = true\}}, name = \{{value = \{{ptr = {ADDR} \"bob\", len = 3\}}, present = true\}}, .*\n\$2 = \{{value = 7, present = true\}}\n(.*\n)*\$4 = true\n", out),
         ("a value that can fail shows its error by name", r"level = \{value = 0, error = broken\}\}\n(.*\n)*\$3 = \{value = 0, error = broken\}\n", out),
     ]
+    out = gdb("decides", ["break types.chibi:121", "run", "print *next", "print next->tag", "print next->hit", "print kept.hit.damage"], "types.chibi")
+    checks += [
+        ("a tagged union shows its live member by name", r"\$1 = \{tag = hit, \{hit = \{damage = 41, crit = false\}, walk = [^}]*\}\}\n\$2 = hit\n\$3 = \{damage = 41, crit = false\}\n\$4 = 42\n", out),
+    ]
 else:
     out = lldb("run", ["breakpoint set --file debug.chibi --line 5", "run", "bt", "next", "next", "finish", "breakpoint delete -f", "continue"], [])
     checks += [
@@ -121,6 +125,10 @@ else:
     out = lldb("guards", ["breakpoint set --file types.chibi --line 102", "run", "frame variable left.value left.present guard->hp.value kept.error"], [], "types.chibi")
     checks += [
         ("optionals and values that can fail show their parts", r"\(i32\) left\.value = 7\n\(bool\) left\.present = true\n\(int\) guard->hp\.value = 2\n\(error\) kept\.error = broken\n", out),
+    ]
+    out = lldb("decides", ["breakpoint set --file types.chibi --line 121", "run", "frame variable next->tag kept.tag"], [], "types.chibi")
+    checks += [
+        ("a tagged union shows its live member by name", r"\(Kind\) next->tag = hit\n\(Kind\) kept\.tag = hit\n", out),
     ]
     out = lldb("changes", ["breakpoint set --file types.chibi --line 87", "run", "frame variable context.depth context.pace context.name"], [], "types.chibi")
     checks += [

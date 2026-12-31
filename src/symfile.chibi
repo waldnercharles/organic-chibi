@@ -635,10 +635,15 @@ fn write_struct(b: *Bytes, c: *Checker, d: *TypeDies, decl: u32, size: u64) {
             bytes_uleb(b, check_member_offset(c, decl, first + i))
             continue
         }
+        if m.type == .void {
+            continue
+        }
         digits: [12]u8 = undefined
         field := names_get(c.names, m.name)
         if flags.hidden {
             field = hidden_name(c, decl, i)
+        } else if c.decls[decl].kind == DECL_TAGGED {
+            field = part_name("tag")
         } else if tuple or m.name == .none {
             field = Name.{
                 .text = digits[0..].ptr,

@@ -549,40 +549,6 @@ TEST_CASE(control_flow)
     return true;
 }
 
-static bool
-rejects(const char *text)
-{
-    Program p = { 0 };
-    size_t len = strlen(text);
-    lexer_init(&p.lx, &p.arena, len);
-    char *src = arena_alloc(&p.arena, len + LEXER_SOURCE_PADDING, 16);
-    memset(src, 0, len + LEXER_SOURCE_PADDING);
-    memcpy(src, text, len);
-    Tokens tokens = lexer_alloc_tokens(&p.arena, len);
-    int ntokens = lexer_tokenize(&p.lx, src, tokens);
-    Nodes nodes = parser_alloc_nodes(&p.arena, ntokens);
-    Parser parser;
-    int count = parser_parse(&parser, tokens, ntokens, nodes);
-    p.file = (ParsedFile){ "a",   src,        tokens,
-                           nodes, (u32)count, (u32)parser.top_count,
-                           true,  !parser.dollar_params, parser.growable, parser.temp };
-    check_init(&p.c, &p.lx.names, &p.file, 1);
-    check_package(&p.c);
-    bool ok = count >= 0 && p.c.diags.len == 0 && !jit_compile(&p.n, &p.c, CONVENTION_HOST, 0) &&
-              p.n.error && strstr(p.n.error, "supports only") != NULL;
-    if (!ok) {
-        fprintf(stderr, "jit test: expected the backend to reject\n%s", text);
-    }
-    release_program(&p);
-    return ok;
-}
-
-TEST_CASE(unsupported_types)
-{
-    REQUIRE(rejects("enum Kind: u8 { circle, none }\nunion Shape: Kind { circle: f32, none }\nfn c(s: Shape) -> int {\n    return 0\n}\n"));
-    return true;
-}
-
 static const char *
 large_frame(char *text, size_t cap)
 {
@@ -9518,7 +9484,7 @@ TEST_CASE(loop_vectors)
 }
 
 static const char *const CONTEXT_CHANGES_NAMES[] = {
-    "cx0", "cx1", "cx2", "cx3", "cx4", "cx5", "cx6", "cx7", "cx8", "cx9", "cx10", "cx11", "cx12", "cx13", "cx14", "cx15",
+    "cx0", "cx1", "cx2", "cx3", "cx4", "cx5", "cx6", "cx7", "cx8", "cx9", "cx10", "cx11", "cx12", "cx13", "cx14", "cx15", "cx16", "cx17",
 };
 
 static const CallCase CONTEXT_CHANGES_CASES[] = {
@@ -9538,6 +9504,8 @@ static const CallCase CONTEXT_CHANGES_CASES[] = {
     { "cx13", 3, 2, -2011955833411978332, 0 },
     { "cx14", 3, 2, -4225562579741699805, 0 },
     { "cx15", 3, 2, -6009783677332476258, 0 },
+    { "cx16", 3, 2, 125284128, 0 },
+    { "cx17", 3, 2, 102, 0 },
     { "cx0", 6, 3, 2919027065450462567, 0 },
     { "cx1", 6, 3, 5368142365470282290, 0 },
     { "cx2", 6, 3, -3938396080866529676, 0 },
@@ -9554,6 +9522,8 @@ static const CallCase CONTEXT_CHANGES_CASES[] = {
     { "cx13", 6, 3, -4348014341596898094, 0 },
     { "cx14", 6, 3, -6556934436539434279, 0 },
     { "cx15", 6, 3, 1219287923062732213, 0 },
+    { "cx16", 6, 3, 167303344, 0 },
+    { "cx17", 6, 3, 195, 0 },
     { "cx0", 5, 1, 5799561406283282643, 0 },
     { "cx1", 5, 1, -8120332811641501730, 0 },
     { "cx2", 5, 1, 6483229843466981486, 0 },
@@ -9570,6 +9540,8 @@ static const CallCase CONTEXT_CHANGES_CASES[] = {
     { "cx13", 5, 1, 7482177844427378303, 0 },
     { "cx14", 5, 1, -7862776457337842435, 0 },
     { "cx15", 5, 1, -5948225020074885147, 0 },
+    { "cx16", 5, 1, 97579497, 0 },
+    { "cx17", 5, 1, 164, 0 },
     { "cx0", 8, 0, 3688416668349263126, 0 },
     { "cx1", 8, 0, 2192718448904511, 0 },
     { "cx2", 8, 0, 7737267846683945841, 0 },
@@ -9586,6 +9558,8 @@ static const CallCase CONTEXT_CHANGES_CASES[] = {
     { "cx13", 8, 0, -3995303700740752508, 0 },
     { "cx14", 8, 0, 1625518720771593254, 0 },
     { "cx15", 8, 0, 1441420229633414406, 0 },
+    { "cx16", 8, 0, 72737783, 0 },
+    { "cx17", 8, 0, 257, 0 },
 };
 
 TEST_CASE(context_changes)
@@ -11043,6 +11017,85 @@ TEST_CASE(stored_failures)
     return true;
 }
 
+static const char *const TAGGED_UNION_FUNCTIONS[] = {
+    "tu_shown", "tu_writes", "tu_tests", "tu_pointers", "tu_places", "tu_overlap", "tu_steps",
+    "tu_defers", "tu_inside", "tu_generics", "tu_tags", "tu_constants", "tu_fields",
+};
+
+static const CallCase TAGGED_UNION_CASES[] = {
+    { "tu_shown", 1, 5, 1129, 0 },
+    { "tu_shown", -1, 64, 32, 0 },
+    { "tu_shown", 8, 8, 32256, 0 },
+    { "tu_shown", 12, 10, 247, 0 },
+    { "tu_writes", 13, 1, 14256644, 0 },
+    { "tu_writes", 6, 9, 10387824, 0 },
+    { "tu_writes", 9, 1, 11903664, 0 },
+    { "tu_writes", 10, 4, 12584631, 0 },
+    { "tu_tests", 7, -3, 34, 0 },
+    { "tu_tests", -6, 11, 745, 0 },
+    { "tu_tests", 1, 5, 123, 0 },
+    { "tu_tests", -1, 64, 48, 0 },
+    { "tu_pointers", 2, 7, 4607, 0 },
+    { "tu_pointers", 5, 5, 71560, 0 },
+    { "tu_pointers", 13, 1, 10427, 0 },
+    { "tu_pointers", 6, 9, 4161, 0 },
+    { "tu_places", 4, 5, 916100611, 0 },
+    { "tu_places", 5, 3, 3033086938, 0 },
+    { "tu_places", 7, -3, 5715391403, 0 },
+    { "tu_places", -6, 11, 1108534967, 0 },
+    { "tu_overlap", 12, 10, 96029, 0 },
+    { "tu_overlap", 3, 2, 23396, 0 },
+    { "tu_overlap", 2, 7, 32109, 0 },
+    { "tu_overlap", 5, 5, 43020, 0 },
+    { "tu_steps", 10, 4, 350850129, 0 },
+    { "tu_steps", 0, 6, 47334502, 0 },
+    { "tu_steps", 4, 5, 7176376, 0 },
+    { "tu_steps", 5, 3, 16744502, 0 },
+    { "tu_defers", -1, 64, 261, 0 },
+    { "tu_defers", 8, 8, 64003, 0 },
+    { "tu_defers", 12, 10, 134, 0 },
+    { "tu_defers", 3, 2, 134, 0 },
+    { "tu_inside", 6, 9, 1681507, 0 },
+    { "tu_inside", 9, 1, 1681745, 0 },
+    { "tu_inside", 10, 4, 11766064, 0 },
+    { "tu_inside", 0, 6, 11765098, 0 },
+    { "tu_generics", -6, 11, 21, 0 },
+    { "tu_generics", 1, 5, 2290, 0 },
+    { "tu_generics", -1, 64, 350, 0 },
+    { "tu_generics", 8, 8, 1121, 0 },
+    { "tu_tags", 5, 5, 36041, 0 },
+    { "tu_tags", 13, 1, 34320, 0 },
+    { "tu_tags", 6, 9, 36385, 0 },
+    { "tu_tags", 9, 1, 37081, 0 },
+    { "tu_constants", 5, 3, 22909140, 0 },
+    { "tu_constants", 7, -3, 23189371, 0 },
+    { "tu_constants", -6, 11, 22944812, 0 },
+    { "tu_constants", 1, 5, 22862149, 0 },
+    { "tu_fields", 1, 5, 54177, 0 },
+    { "tu_fields", 5, 6, 48436, 0 },
+    { "tu_fields", 7, 700, 63528, 0 },
+    { "tu_fields", 9, 2, 49101, 0 },
+};
+
+TEST_CASE(tagged_unions)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, TAGGED_UNIONS));
+    for (size_t k = 0; k < sizeof TAGGED_UNION_CASES / sizeof TAGGED_UNION_CASES[0]; k++) {
+        CallCase t = TAGGED_UNION_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, TAGGED_UNION_FUNCTIONS, sizeof TAGGED_UNION_FUNCTIONS / sizeof TAGGED_UNION_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -11143,12 +11196,12 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(wide_optionals);
     RUN_TEST_CASE(addressed_optionals);
     RUN_TEST_CASE(stored_failures);
+    RUN_TEST_CASE(tagged_unions);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);
     RUN_TEST_CASE(constant_division);
     RUN_TEST_CASE(differential);
     RUN_TEST_CASE(store_while_loaded);
-    RUN_TEST_CASE(unsupported_types);
     RUN_TEST_CASE(pointers);
     RUN_TEST_CASE(arrays);
     RUN_TEST_CASE(structs);

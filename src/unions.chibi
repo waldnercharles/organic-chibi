@@ -1,0 +1,675 @@
+const MOST_REPEATED := 8
+
+fn tag_type(c: *Checker, decl: u32) -> TypeId {
+    return c.members[c.decls[decl].members].type
+}
+
+fn payload_decl(c: *Checker, decl: u32) -> u32 {
+    return c.types[c.members[c.decls[decl].members + 1].type].arg0
+}
+
+fn listed_decl(c: *Checker, decl: u32) -> u32 {
+    return if c.decls[decl].kind == DECL_TAGGED and c.decls[decl].member_count != 0 then payload_decl(c, decl) else decl
+}
+
+fn is_tag(c: *Checker, type: TypeId) -> bool {
+    if c.types[type].kind != TYPE_ENUM {
+        return false
+    }
+    d := &c.decls[c.types[type].arg0]
+    return d.name == .none and c.decls[d.link].kind == DECL_TAGGED
+}
+
+fn written_tag(c: *Checker, decl: u32) -> TypeId {
+    kind := c.decls[decl].kind
+    if kind == DECL_UNION or kind == DECL_TAGGED and c.decls[decl].member_count == 0 {
+        return .none
+    }
+    type := if kind == DECL_TAGGED then tag_type(c, decl) else c.decls[decl].type
+    return if kind == DECL_ENUM or is_tag(c, type) then TypeId(c.types[type].arg1) else type
+}
+
+fn member_tag(c: *Checker, decl: u32, name: NameId) -> Operand {
+    tag := tag_type(c, decl)
+    m := find_member(c, c.types[tag].arg0, name)
+    value := if m != NO_SLOT then c.members[m].value else MEMBER_NONE
+    return if value < MEMBER_NONE then Operand.{ .type = tag, .ref = value } else poison
+}
+
+fn tag_number(c: *Checker, decl: u32, bits: u64) -> u64 {
+    return bits & field_mask(8 * u32(check_type_size(c, tag_type(c, decl))))
+}
+
+fn tag_hash(decl: u32, number: u64) -> u64 {
+    return member_hash(u64(decl) << 32 ^ number)
+}
+
+fn has_tag(c: *Checker, decl: u32, member: u32, number: u64) -> bool {
+    entries := c.decls[decl].members + 2
+    if member < entries or member >= entries + c.decls[payload_decl(c, decl)].member_count {
+        return false
+    }
+    return tag_number(c, decl, exact_bits(&c.exacts, member_tag(c, decl, c.members[member].name).ref)) == number
+}
+
+fn tagged_member(c: *Checker, decl: u32, bits: u64) -> u32 {
+    number := tag_number(c, decl, bits)
+    member := c.member_tags.find_id(tag_hash(decl, number), fn(id) => has_tag(c, decl, id, number))
+    return if member != 0 then member else NO_SLOT
+}
+
+@noinline fn bare_tag(c: *Checker, file: u32, token: u32, type: TypeId, name: NameId) -> Operand {
+    decl := c.types[type].arg0
+    need(c, decl, file, token)
+    member := find_member(c, decl, name)
+    if member == NO_SLOT {
+        report(c, file, token, .no_member, u32(name), u32(type))
+        return poison
+    }
+    held := c.members[member].type
+    if held == .none {
+        return poison
+    }
+    if held != .void {
+        report(c, file, token, .member_value, u32(name), u32(held))
+        return poison
+    }
+    return member_tag(c, decl, name)
+}
+
+fn tag_address(c: *Checker, whole: Operand) -> u32 {
+    decl := c.types[place_type(c, whole)].arg0
+    return check_emit(c, .field, pointer_type(c, tag_type(c, decl)), place_address(c, whole), field_layout(c, decl, c.decls[decl].members))
+}
+
+fn read_tag(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
+    decl := c.types[type_of(c, o)].arg0
+    tag := tag_type(c, decl)
+    if !is_place(o) {
+        return data_constant(c, file, token, tag, u64(o.ref) + check_member_offset(c, decl, c.decls[decl].members))
+    }
+    c.body.narrows = true
+    return emit_value(c, .load_at, tag, tag_address(c, o))
+}
+
+fn gives_tag(c: *Checker, o: Operand, to: TypeId) -> bool {
+    from := type_of(c, o)
+    if !is_value_type(from) or !is_tagged_union(c, from) {
+        return false
+    }
+    return c.types[to].kind in .{TYPE_INT, TYPE_UINTPTR} or to == tag_type(c, c.types[from].arg0)
+}
+
+fn store_tag(c: *Checker, whole: Operand, tag: Operand) {
+    if tag.type != .none {
+        emit(c, .store_at, tag.type, tag_address(c, whole), operand_ir(c, tag))
+    }
+}
+
+@noinline fn bare_value(c: *Checker, file: u32, token: u32, type: TypeId, name: NameId) -> Operand {
+    tag := bare_tag(c, file, token, type, name)
+    if tag.type == .none {
+        return poison
+    }
+    if in_body(c) {
+        whole := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, type) }
+        store_tag(c, whole, tag)
+        return whole
+    }
+
+    at := reserve_data(c, file, token, type)
+    if at == NO_SLOT {
+        return poison
+    }
+    decl := c.types[type].arg0
+    put_data(c, false, at + u32(check_member_offset(c, decl, c.decls[decl].members)), tag.type, tag)
+    return Operand.{ .type = type, .ref = at }
+}
+
+fn takes_bare(c: *Checker, type: TypeId, v: Operand) -> bool {
+    return v.type == .enum_literal and is_tagged_union(c, type)
+}
+
+fn assign_bare(c: *Checker, target: Operand, tag: Operand) {
+    if tag.type != .none {
+        note_lanes(c, target, place_type(c, target))
+        store_tag(c, target, tag)
+    }
+}
+
+@noinline fn names_member(c: *Checker, file: u32, token: u32, m: int, type: TypeId) -> bool {
+    item := c.stack[m + 1]
+    named := item.operand.type == OPERAND_FIELD
+    if c.stack.len != m + (if named then 3 else 2) or !named and item.operand.type != .enum_literal {
+        report(c, file, token, .union_literal, u32(type))
+        return false
+    }
+    member := find_member(c, c.types[type].arg0, NameId(item.operand.ref))
+    bare := member != NO_SLOT and c.members[member].type == .void
+    if !named or bare {
+        report(c, file, item.token, if bare then DiagnosticKind.valueless_member else .union_literal, if bare then item.operand.ref else u32(type))
+        return false
+    }
+    return member == NO_SLOT or member_tag(c, c.types[type].arg0, NameId(item.operand.ref)).type != .none
+}
+
+fn names_tag(c: *Checker, part: u32) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    decl := c.types[c.types[ops[ops[part].a].type].arg0].arg0
+    return ops[part].b == field_layout(c, decl, c.decls[decl].members)
+}
+
+fn tag_load(c: *Checker, at: u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    op := ops[at]
+    if !(op.kind in .{.eq, .ne}) or c.types[op.type].kind != TYPE_ENUM or (op.a ^ op.b) & IR_CONST == 0 {
+        return NO_SLOT
+    }
+    load := if op.a & IR_CONST != 0 then op.b else op.a
+    names := ops[load].kind == .load_at and union_around(c, ops[load].a) != NO_SLOT and names_tag(c, ops[load].a)
+    return if names then load else NO_SLOT
+}
+
+fn tests_tag(c: *Checker, at: u32) -> bool {
+    return tag_load(c, at) != NO_SLOT
+}
+
+fn push_live(c: *Checker, whole: Operand, member: u32, when: u32, flip: u32) -> u32 {
+    if c.members[member].type == .void {
+        return 0
+    }
+    layout := field_layout(c, c.types[place_type(c, whole)].arg0, member)
+    return push_leaf(c, key_test(live_key(c, whole, layout), when), flip)
+}
+
+@noinline fn push_tag_tests(c: *Checker, at: u32, flip: u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    op := ops[at]
+    load := tag_load(c, at)
+    if !stays(c, load, NO_SLOT, SHARED) {
+        return 0
+    }
+
+    whole := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | union_around(c, ops[load].a) }
+    decl := c.types[place_type(c, whole)].arg0
+    tested := tagged_member(c, decl, const_bits(c, if op.a & IR_CONST != 0 then op.a else op.b))
+    if tested == NO_SLOT {
+        return 0
+    }
+    when := u32(op.kind == .eq)
+    count := push_live(c, whole, tested, when, flip)
+    if c.decls[payload_decl(c, decl)].member_count == 2 and !c.decls[c.types[tag_type(c, decl)].arg0].flags.open {
+        first := c.decls[decl].members + 2
+        count += push_live(c, whole, first + u32(tested == first), when ^ 1, flip)
+    }
+    return count
+}
+
+fn opened_union(c: *Checker, file: u32, token: u32, o_in: Operand) -> Operand {
+    o := o_in
+    if is_unopened(c, o) and is_tagged_union(c, bare_type(c, place_type(c, o))) {
+        o = unflag(c, file, token, o)
+    } else if is_value_type(o.type) and is_optional_pointer(c, o.type) and is_tagged_union(c, TypeId(c.types[c.types[o.type].arg0].arg0)) {
+        o = if is_nonnil(o) then narrowed_value(c, o) else unflag(c, file, token, o)
+    }
+    if is_value_type(o.type) and c.types[o.type].kind == TYPE_POINTER and is_tagged_union(c, TypeId(c.types[o.type].arg0)) {
+        o = constant_place(c, o)
+        return Operand.{ .type = OPERAND_ADDRESS, .ref = o.ref }
+    }
+    return o
+}
+
+@noinline fn member_label(c: *Checker, file: u32, token: u32, decl: u32, label: Operand) -> Operand {
+    if label.type != .enum_literal {
+        return check_convert(c, file, token, label, tag_type(c, decl))
+    }
+    if find_member(c, decl, NameId(label.ref)) == NO_SLOT {
+        report(c, file, token, .no_member, label.ref, u32(c.decls[decl].type))
+        return poison
+    }
+    return member_tag(c, decl, NameId(label.ref))
+}
+
+@noinline fn test_member(c: *Checker, file: u32, token: u32) -> Operand {
+    given_token := c.stack[c.stack.len - 1].token
+    given := pop(c)
+    o_token := c.stack[c.stack.len - 1].token
+    o := opened_union(c, file, o_token, pop(c))
+    if o.type == .none or given.type == .none {
+        return poison
+    }
+    type := type_of(c, o)
+    if !is_value_type(type) {
+        refuse_non_value(c, file, o_token, o)
+        return poison
+    }
+    if can_fail(c, o) {
+        refuse_failure(c, file, o_token, o)
+        return poison
+    }
+    if !is_tagged_union(c, type) {
+        report(c, file, token, .is_union, u32(type))
+        return poison
+    }
+
+    tag := member_label(c, file, given_token, c.types[type].arg0, given)
+    return if tag.type != .none then check_binary(c, file, token, .eq, read_tag(c, file, token, o), tag) else poison
+}
+
+fn is_assigned(c: *Checker, file: u32, token: u32) -> bool {
+    next := c.files[file].tokens.kinds[token + 1]
+    if next != .comma {
+        return next == .eq
+    }
+    m := c.stack.len
+    while m > 0 and u32(c.stack[m - 1].operand.type) < OPERAND_MARKER {
+        m -= 1
+    }
+    return m > 0 and c.stack[m - 1].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.targets_start))
+}
+
+fn is_live(c: *Checker, file: u32, token: u32, whole: Operand, key: u32) -> bool {
+    if key == NO_SLOT or holds(c, key) {
+        return key != NO_SLOT
+    }
+    if c.body.lasting == 0 or drops_errors(c) {
+        return false
+    }
+    x := key & FACT_INDEX
+    if !is_narrowed(c, key | FACT_LASTING) {
+        member := cell_member(c, x)
+        x = if whole.type == OPERAND_LOCAL then late_local(c, whole.ref) else NO_CELL
+        if x == NO_CELL or c.cells[x].member != member {
+            return false
+        }
+    }
+    note_late(c, x)
+    use_read(c, file, token, before_op(next_op(c)))
+    return true
+}
+
+@cold fn refuse_member_read(c: *Checker, file: u32, token: u32, o: Operand, name: NameId, key: u32, kind: DiagnosticKind) -> Operand {
+    if o.type == OPERAND_ADDRESS {
+        emit(c, .drop, .none, value_of(o))
+    }
+    shown := if kind == .dead_member then SHOWN_MEMBER | u32(name) else u32(name)
+    report_follow_up(c, file, token, kind, shown, 0, has_failed_part(c, place_type(c, o)))
+    if key != NO_SLOT and c.diags[c.diags.len - 1].kind == .dead_member {
+        explain_ended(c, key)
+    }
+    return poison
+}
+
+@noinline fn union_member(c: *Checker, file: u32, token: u32, o: Operand, place: bool, chained: bool, member: u32) -> Operand {
+    type := place_type(c, o)
+    decl := c.types[type].arg0
+    layout := field_layout(c, decl, member)
+    m := c.members[member]
+    starts := place and is_assigned(c, file, token)
+    if m.type == .void {
+        return refuse_member_read(c, file, token, o, m.name, NO_SLOT, if starts then DiagnosticKind.valueless_member else .valueless_read)
+    }
+    laid_out := is_storable(c, type) or lays_out(c, file, token, type)
+    if !laid_out or m.type == .none or !is_storable(c, m.type) and !lays_out(c, file, token, m.type) {
+        if o.type == OPERAND_ADDRESS {
+            emit(c, .drop, .none, value_of(o))
+        }
+        return poison
+    }
+
+    if starts {
+        return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | check_emit(c, .field, pointer_type(c, m.type), place_address(c, o), layout) }
+    }
+
+    at := constant_offset(c, o)
+    if at != NO_DATA and data_member(c, decl, at) != member {
+        return refuse_member_read(c, file, token, o, m.name, NO_SLOT, .dead_constant)
+    }
+    key := if at == NO_DATA then live_key(c, o, layout) else NO_SLOT
+    if at == NO_DATA and !is_live(c, file, token, o, key) {
+        return refuse_member_read(c, file, token, o, m.name, key, .dead_member)
+    }
+    address := check_emit(c, .field, pointer_type(c, m.type), place_address(c, o), layout)
+    if key != NO_SLOT and is_narrowed(c, key) {
+        rely(c, key, address, token)
+    }
+    return field_at(c, file, token, m.type, address, place, chained)
+}
+
+fn is_repeatable(c: *Checker, address: u32) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    x := address
+    for _ in 0..MOST_REPEATED {
+        if x & IR_CONST != 0 or ops[x].kind != .field {
+            break
+        }
+        x = ops[x].a
+    }
+    return x & IR_CONST == 0 and ops[x].kind in .{.addr, .global, .data}
+}
+
+fn keep_union(c: *Checker, whole: Operand) -> u32 {
+    return if whole.type != OPERAND_ADDRESS or is_repeatable(c, value_of(whole)) then NO_SLOT else keep_address(c, whole)
+}
+
+fn repeat_address(c: *Checker, address: u32) -> u32 {
+    op := c.body.code.ops[c.body.first + address]
+    if op.kind == .addr {
+        return place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = op.a })
+    }
+    a := if op.kind == .field then repeat_address(c, op.a) else op.a
+    return check_emit(c, op.kind, op.type, a, op.b)
+}
+
+fn kept_union(c: *Checker, kept: u32, whole: Operand) -> Operand {
+    if kept != NO_SLOT or whole.type != OPERAND_ADDRESS {
+        return kept_place(c, kept, whole)
+    }
+    return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | repeat_address(c, value_of(whole)) }
+}
+
+@noinline fn assign_member(c: *Checker, file: u32, node: u32, token: u32, target: Operand, target_token: u32, v: Operand, v_token: u32) {
+    part := value_of(target)
+    field := c.body.code.ops[c.body.first + part]
+    whole := written_place(c, file, node, target_token, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | field.a })
+    if whole.type == .none {
+        return
+    }
+
+    type := place_type(c, whole)
+    decl := c.types[type].arg0
+    name := c.members[field_member(c, decl, field.b)].name
+    key := filled_key(c, whole, field.b)
+    note_write(c, value_of(whole), type, false)
+
+    kept := keep_union(c, whole)
+    if kept != NO_SLOT or value_of(whole) != field.a {
+        c.body.code.ops[c.body.first + part] = IrOp.{ .kind = .nop }
+        part = check_emit(c, .field, field.type, value_of(kept_place(c, kept, whole)), field.b)
+    }
+    assign_place(c, file, node, token, .assign, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | part }, target_token, v, v_token)
+    store_tag(c, kept_union(c, kept, whole), member_tag(c, decl, name))
+    learn_written(c, key)
+}
+
+fn stored_member(c: *Checker, decl: u32, p: [*]u8) -> TypeId {
+    live := tagged_member(c, decl, load_bits(p, check_type_size(c, tag_type(c, decl))))
+    return if live != NO_SLOT then c.members[live].type else .void
+}
+
+fn data_member(c: *Checker, decl: u32, at: u64) -> u32 {
+    tag := data_constant(c, 0, 0, tag_type(c, decl), at + check_member_offset(c, decl, c.decls[decl].members))
+    return tagged_member(c, decl, exact_bits(&c.exacts, tag.ref))
+}
+
+fn constant_offset(c: *Checker, o: Operand) -> u64 {
+    at := if o.type == OPERAND_ADDRESS then named_place(c, value_of(o)) else NO_DATA
+    return if is_global_word(at) then NO_DATA else at
+}
+
+fn held_layout(c: *Checker, decl: u32, member: u32) -> u32 {
+    return if member != NO_SLOT and c.members[member].type != .void then field_layout(c, decl, member) else NO_SLOT
+}
+
+fn holds_union(c: *Checker, type: TypeId) -> bool {
+    return is_struct(c, type) and is_tagged_union(c, bare_type(c, type))
+}
+
+fn known_member(c: *Checker, o: Operand) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    decl := c.types[bare_type(c, place_type(c, o))].arg0
+    at := if is_tagged_union(c, place_type(c, o)) then constant_offset(c, o) else NO_DATA
+    if at != NO_DATA {
+        return held_layout(c, decl, data_member(c, decl, at))
+    }
+
+    n := ops.len
+    while n > 0 and ops[n - 1].kind in .{.addr, .global, .field, .load, .store} {
+        n -= 1
+    }
+    last := if n != 0 then ops[n - 1] else IrOp.{}
+    tags := last.kind == .store_at and last.b & IR_CONST != 0 and c.types[last.type].kind == TYPE_ENUM
+    whole := if tags then whole_around(c, last) else NO_SLOT
+    if o.type == OPERAND_LOCAL and whole != NO_SLOT and ops[whole].kind == .addr and ops[whole].a == o.ref {
+        return held_layout(c, decl, tagged_member(c, decl, const_bits(c, last.b)))
+    }
+    if !any_known(c) {
+        return NO_SLOT
+    }
+    base := union_cell(c, o)
+    for x in c.live[first_known(c)..] {
+        if c.cells[x].kind == .field and c.cells[x].a == base and is_live_cell(c, x) and is_certain(c, x) {
+            return c.cells[x].b
+        }
+    }
+    return NO_SLOT
+}
+
+@noinline fn copied_live(c: *Checker, target: Operand, from: Operand) -> u32 {
+    layout := if is_place(from) then known_member(c, from) else NO_SLOT
+    return if layout != NO_SLOT then filled_key(c, target, layout) else NO_SLOT
+}
+
+fn name_payload(c: *Checker, node: u32, by_pointer: bool) {
+    s := &c.switches[c.switches.len - 1]
+    s.binding = node
+    s.by_pointer = by_pointer
+}
+
+fn switches_union(c: *Checker, v: Operand) -> bool {
+    if is_place(v) {
+        return is_tagged_union(c, bare_type(c, place_type(c, v)))
+    }
+    if !is_value_type(v.type) {
+        return false
+    }
+    inner := if is_optional_pointer(c, v.type) then TypeId(c.types[v.type].arg0) else v.type
+    return is_tagged_union(c, if c.types[inner].kind == TYPE_POINTER then TypeId(c.types[inner].arg0) else inner)
+}
+
+@noinline fn union_subject(c: *Checker, file: u32, token: u32, v: Operand) -> Operand {
+    o := constant_place(c, opened_union(c, file, token, v))
+    if o.type == .none {
+        return poison
+    }
+    s := &c.switches[c.switches.len - 1]
+    type := type_of(c, o)
+    if !is_value_type(type) or !is_tagged_union(c, type) {
+        report(c, file, token, .names_payload, c.files[file].tokens.ids[c.files[file].nodes.tokens[s.binding]], u32(type))
+        return poison
+    }
+
+    s.cell = if o.type == OPERAND_LOCAL then slot_cell(c, o.ref) else address_cell(c, value_of(o))
+    if s.by_pointer {
+        p := address_of(c, file, token, o)
+        if p.type == .none {
+            return poison
+        }
+        o = Operand.{ .type = OPERAND_ADDRESS, .ref = p.ref }
+    }
+    s.tagged = c.types[type].arg0
+    s.kept = if s.binding != 0 then keep_union(c, o) else NO_SLOT
+    s.whole = kept_place(c, s.kept, o)
+    return read_tag(c, file, token, s.whole)
+}
+
+fn arm_member(c: *Checker, s: *Switch) -> u32 {
+    arm := s.arms - 1
+    last := c.cases.len - 1
+    if s.default_arm == arm or last < s.first_case or c.cases[last].arm != arm {
+        return NO_SLOT
+    }
+    if last > s.first_case and c.cases[last - 1].arm == arm or c.cases[last].lo != c.cases[last].hi {
+        return NO_SLOT
+    }
+    return tagged_member(c, s.tagged, c.cases[last].lo ^ order_key(c, s.type, 0))
+}
+
+fn pointer_to(c: *Checker, place: Operand) -> Operand {
+    return Operand.{ .type = pointer_type(c, place_type(c, place)), .ref = place.ref }
+}
+
+fn payload_operand(c: *Checker, file: u32, token: u32, s: *Switch, member: u32) -> Operand {
+    whole := kept_union(c, s.kept, s.whole)
+    if member == NO_SLOT {
+        return if s.by_pointer then pointer_to(c, whole) else whole
+    }
+    type := c.members[member].type
+    if type == .none or !is_storable(c, type) and !lays_out(c, file, token, type) {
+        return poison
+    }
+    address := check_emit(c, .field, pointer_type(c, type), place_address(c, whole), field_layout(c, s.tagged, member))
+    if s.by_pointer {
+        return pointer_to(c, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address })
+    }
+    return field_at(c, file, token, type, address, false, false)
+}
+
+@noinline fn open_arm(c: *Checker, file: u32, token: u32) {
+    s := top_switch(c)
+    member := if s.tagged != 0 then arm_member(c, s) else NO_SLOT
+    s.valueless = .none
+    if member != NO_SLOT and c.members[member].type == .void {
+        s.valueless = c.members[member].name
+        return
+    }
+    if member != NO_SLOT and !c.cells[s.cell].loose {
+        payload := pointer_type(c, c.members[c.decls[s.tagged].members + 1].type)
+        learn_known(c, FACT_CELL | add_cell(c, .field, payload, s.cell, field_layout(c, s.tagged, member)))
+    }
+    if s.binding == 0 {
+        return
+    }
+
+    s.bound_from = next_op(c)
+    v := if s.tagged != 0 and !s.skipped then payload_operand(c, file, c.files[file].nodes.tokens[s.binding], s, member) else poison
+    s.bound = declare_local(c, file, s.binding, type_of(c, v), v)
+    s.bound_to = next_op(c)
+    s.bound_weight = slot_at(c, s.bound).weight
+}
+
+@noinline fn drop_unread(c: *Checker, s: *Switch) {
+    slot := slot_at(c, s.bound)
+    if s.valueless != .none or s.bound_from == s.bound_to or slot.weight != s.bound_weight or slot.weight >= WEIGHT_ADDRESSED - 1 {
+        return
+    }
+    ops := c.body.code.ops[c.body.first..]
+    for &op in ops[s.bound_from : s.bound_to - s.bound_from] {
+        if op.kind in .{.load, .addr, .store} {
+            unweigh(c, op.a, c.body.depth)
+        }
+        op.* = IrOp.{ .kind = .nop }
+    }
+}
+
+@cold fn names_nothing(c: *Checker, file: u32, token: u32, name: NameId) -> bool {
+    for &s in c.switches {
+        if s.binding != 0 and s.valueless != .none and node_name(c, file, s.binding) == name {
+            report(c, file, token, .names_nothing, u32(s.valueless))
+            return true
+        }
+    }
+    return false
+}
+
+fn make_tag(c: *Checker, decl: u32, payload: u32, backing: TypeId) -> TypeId {
+    file := c.decls[decl].file
+    tag := u32(c.decls.len)
+    type := add_type(c, TYPE_ENUM, tag, u64(backing))
+    from := c.decls[payload].members
+    count := c.decls[payload].member_count
+    first := u32(c.members.len)
+    c.decls.push(Decl.{
+        .kind = DECL_ENUM,
+        .phase = PHASE_CHECKED,
+        .file = file,
+        .root = c.decls[decl].root,
+        .type = type,
+        .members = first,
+        .member_count = count,
+        .link = decl,
+    })
+    mark_plain(c, type)
+
+    fits := true
+    c.members.reserve(count)
+    for i in 0..count {
+        m := c.members[from + i]
+        value := exact_int(&c.exacts, int(i))
+        if fits and !int_fits(c, backing, value) {
+            report(c, file, c.files[file].nodes.tokens[m.node], .does_not_fit, value, u32(backing))
+            fits = false
+        }
+        c.members.push(Member.{ .name = m.name, .node = m.node, .value = if fits then value else MEMBER_NONE })
+    }
+    index_members(c, tag, first)
+    enum_runs(c, tag)
+    return type
+}
+
+fn index_tags(c: *Checker, decl: u32, file: u32) {
+    entries := c.decls[decl].members + 2
+    n := c.decls[payload_decl(c, decl)].member_count
+    c.member_tags.reserve_ids(c.member_tags.count + n)
+    for k in entries..entries + n {
+        m := c.members[k]
+        tag := member_tag(c, decl, m.name)
+        if tag.type == .none {
+            continue
+        }
+        number := tag_number(c, decl, exact_bits(&c.exacts, tag.ref))
+        other := tagged_member(c, decl, number)
+        if other != NO_SLOT {
+            report_name(c, file, c.files[file].nodes.tokens[m.node], .tag_shared, m.name, c.members[other].node)
+        } else {
+            c.member_tags.add_id(tag_hash(decl, number), k)
+        }
+    }
+}
+
+@noinline fn close_tagged_union(c: *Checker, decl: u32, file: u32, m: int) {
+    given := TypeId(c.stack[m + 1].operand.ref)
+    root := c.decls[decl].root
+    payload := u32(c.decls.len)
+    type := add_type(c, TYPE_STRUCT, payload, 0)
+    incomplete := c.decls[decl].flags.incomplete or given == .none
+    c.decls.push(Decl.{
+        .kind = DECL_UNION,
+        .flags = DeclFlags.{ .incomplete = incomplete },
+        .phase = PHASE_CHECKED,
+        .file = file,
+        .root = root,
+        .type = type,
+        .link = decl,
+    })
+    take_members(c, payload, file, m)
+    index_members(c, payload, c.decls[payload].members)
+    _ = layout_list(c, payload)
+
+    tag := given
+    if c.types[given].kind == TYPE_ENUM {
+        incomplete = !match_tag(c, payload, file, given)
+    } else if given != .none {
+        tag = make_tag(c, decl, payload, given)
+    }
+
+    first := u32(c.members.len)
+    c.members.push(Member.{ .type = tag, .node = root, .value = MEMBER_NONE })
+    c.members.push(Member.{ .type = type, .node = root, .value = MEMBER_NONE })
+    c.decls[decl].members = first
+    c.decls[decl].member_count = 2
+    c.decls[decl].flags.incomplete = incomplete
+    c.nunnamed += 1
+    promote_members(c, decl, file)
+    index_members(c, decl, first)
+    index_tags(c, decl, file)
+    start := tagged_member(c, decl, 0)
+    listed := c.decls[payload].members
+    for k in 0..c.decls[payload].member_count {
+        c.members[listed + k].value = if first + 2 + k == start then MEMBER_NONE else MEMBER_UNDEFINED
+    }
+    lay_out_struct(c, decl)
+    if !c.decls[decl].flags.stored {
+        refuse_fields(c, decl, file)
+    }
+}

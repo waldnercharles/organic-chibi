@@ -16,11 +16,12 @@ const DECL_CONST := 1
 const DECL_STRUCT := 2
 const DECL_ENUM := 3
 const DECL_UNION := 4
-const DECL_FN := 5
-const DECL_VAR := 6
-const DECL_CHOICE := 7
-const DECL_RUN := 8
-const DECL_FOR := 9
+const DECL_TAGGED := 5
+const DECL_FN := 6
+const DECL_VAR := 7
+const DECL_CHOICE := 8
+const DECL_RUN := 9
+const DECL_FOR := 10
 
 const OP_ARITH := 1
 const OP_INT := 2

@@ -2,6 +2,8 @@
 
 Written 2026-12-30 for the owner's decision. The row of 2026-11-11 in [../decisions.md](../decisions.md) settled how a tagged union is declared, built, matched and laid out ([syntax-options-data.md](syntax-options-data.md), sheet 1). It left one question open: what `foe.next.hit` means where nothing says that `hit` is the live member. This sheet asks that question and lists the small rules that go with it.
 
+Tagged unions were built on 2026-12-31 without waiting for the answer. Until it comes, a member reads only where something shows that it is live, and any other read is an error. A program that compiles this way keeps its meaning under each option below. Section 4 describes what was built.
+
 **Recommendation: option A.** Until it is checked, a member reads as an optional.
 
 ## 1. What is settled
@@ -64,7 +66,7 @@ The first line tests, the second takes a default, and the third traps in every b
 
 **Option B: a check at run time.** `foe.next.hit` is always a `Hit`, and the function compiles. Debug and release builds trap when another member is live, as for an index out of range. A release-fast build reads the bytes of `walk` as a damage.
 
-**Option C: only a test gives access.** The function is an error, and only `is` and `switch` fix it. There is no default and no `!!`.
+**Option C: only a test gives access.** The function is an error, and only `is` and `switch` fix it. There is no default and no `!!`. This is what the compiler does today.
 
 | | A: optional until checked | B: checked at run time | C: only after a test |
 |---|---|---|---|
@@ -79,7 +81,7 @@ I recommend A. The mistake shows up while compiling, a game needs the default an
 
 ## 3. Small rules
 
-These follow from A and from what chibi does elsewhere. I would build them this way unless the owner objects.
+These follow from A and from what chibi does elsewhere. All of them are built; the row of 2026-12-31 in [../decisions.md](../decisions.md) has the rest.
 
 | Case | Rule |
 |---|---|
@@ -94,7 +96,72 @@ These follow from A and from what chibi does elsewhere. I would build them this 
 | A member of optional type, `target: ?*Foe` | reads only after a test or in a `switch`, since `nil` would mean two things |
 | `union Result($T: type): u8 { ok: T, failed: string }` | works like generic structs |
 
-## 4. What comes later
+## 4. As built
 
-- `@soa [N]Action` could keep the tags in one array and the members in another, as Zig's `MultiArrayList` does.
-- `meta.fields(Action)` lists the members, their offsets and tags (2026-12-07). It is built for the declaration and gets values with this step.
+### What shows that a member is live
+
+```chibi
+if foe.next is .hit and foe.next.hit.damage > 10 { … }
+
+if !(foe.next is .walk) { return }
+foe.at += foe.next.walk
+
+foe.next.hit = h
+foe.next.hit.damage *= 2
+
+if foe.next is .hit {
+    kept := foe.next
+    foe.next = .wait
+    show(kept.hit.damage)
+}
+```
+
+A test shows it, and so do a store and a copy of a tested union. In an arm with one label, `switch foe.next { .hit => … }` shows it also without a name for the member. In a union with two members, ruling one out proves the other.
+
+A write to `foe.next` ends it, and so does a call that may write there. The error says which:
+
+```
+another member than `hit` may be live again, because the call to `hurt` at 17:9 may
+change it at 13:26; check it again, or copy the value to a local before the call
+```
+
+These are the rules of a checked optional field, and the same code applies them. A check of `foes[i].next`, of a global, of the context or of a union behind a pointer lasts as long as one of an optional there.
+
+### In memory and in machine code
+
+- The tag comes first, then a C union of the members. The C that chibi writes, and a debugger, call the tag `tag`.
+- With release-fast, `foe.next is .hit and foe.next.hit.damage > 10` is two compares. `foe.next = .wait` writes one byte, and `foe.next = .{ .hit = h }` the tag and the `Hit`. The other bytes keep what they held, and nothing reads them; only a constant has zeros there.
+- `switch a in foe.next` copies a member only in an arm that uses `a`.
+
+### In compile-time code
+
+`meta.fields(Action)` lists the members, with the tag's number in `value`. So one function can print or save any union:
+
+```chibi
+fn show_any(a: *$T) {
+    $for m in meta.fields(T) {
+        if a.* is .$(m.name) {
+            show(m.name)
+            $if m.type != void {
+                show(a.$(m.name))
+            }
+        }
+    }
+}
+```
+
+### In the compiler
+
+src/unions.chibi holds the rules. A tagged union is a struct of two fields, the tag and an unnamed C union, so layouts, calls, copies and both back ends needed nothing new. The live member of a place is one more fact about it, beside "not `nil`" (src/cells.chibi).
+
+### How it was tested
+
+- 24,000 random programs with 1.4 million reads that the checker accepts, each compared with the tag at run time: none read a member that wasn't live.
+- 5,000 random programs against a model in Python, in `chibi run`; hundreds of them also in both kinds of builds and at compile time.
+- 78,000 programs with damaged tokens: an error or a program each time, never a trap in the compiler.
+- Seven planted mistakes, for example a call that no longer ends a check: the two generators found each.
+
+## 5. What comes later
+
+- `@soa [N]Action` could keep the tags in one array and the members in another, as Zig's `MultiArrayList` does. It is an error today.
+- An arm could read a large member in place instead of from a copy, where nothing in the arm writes the union.

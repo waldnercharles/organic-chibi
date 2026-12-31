@@ -80,6 +80,7 @@ struct Cell {
     watch: u32,
     lasting: bool,
     route: u32,
+    member: NameId,
 }
 
 struct Mark {
@@ -326,7 +327,7 @@ fn overlays(c: *Checker, decl_in: u32, member_in: u32) -> bool {
     decl := decl_in
     member := member_in
     while c.decls[decl].kind != DECL_UNION {
-        if !is_promoted(c, decl, member) {
+        if c.decls[decl].kind == DECL_TAGGED or !is_promoted(c, decl, member) {
             return false
         }
         name := c.members[member].name
@@ -524,6 +525,38 @@ fn address_cell(c: *Checker, address: u32) -> u32 {
         return local_key(c, c.cells[x].a)
     }
     return if c.cells[x].loose then NO_SLOT else FACT_CELL | x
+}
+
+fn union_cell(c: *Checker, o: Operand) -> u32 {
+    x := if o.type == OPERAND_LOCAL then slot_cell(c, o.ref) else address_cell(c, value_of(o))
+    type := place_type(c, o)
+    while is_memory_optional(c, type) {
+        decl := c.types[type].arg0
+        type = optional_elem(c, type)
+        x = add_cell(c, .field, pointer_type(c, type), x, field_layout(c, decl, c.decls[decl].members))
+    }
+    return x
+}
+
+fn live_key(c: *Checker, whole: Operand, layout: u32) -> u32 {
+    decl := c.types[bare_type(c, place_type(c, whole))].arg0
+    x := add_cell(c, .field, pointer_type(c, c.members[c.decls[decl].members + 1].type), union_cell(c, whole), layout)
+    return if c.cells[x].loose then NO_SLOT else FACT_CELL | x
+}
+
+fn is_live_cell(c: *Checker, x: u32) -> bool {
+    type := pointee(c, x)
+    return c.cells[x].kind == .field and is_struct(c, type) and is_payload(c, c.types[type].arg0)
+}
+
+fn cell_member(c: *Checker, x: u32) -> NameId {
+    cell := &c.cells[x]
+    return c.members[field_member(c, c.types[pointee(c, cell.a)].arg0, cell.b)].name
+}
+
+fn shown_cell(c: *Checker, x: u32) -> u32 {
+    member := if is_live_cell(c, x) then cell_member(c, x) else c.cells[x].member
+    return if member != .none then SHOWN_MEMBER | u32(member) else u32(pointee(c, x))
 }
 
 fn is_sequence(c: *Checker, x: u32) -> bool {
@@ -1028,7 +1061,7 @@ fn note_local(c: *Checker, slot: u32) {
         } else if op.kind in .{.call, .call_c, .call_value} {
             end_called(c, c.writing, .deferred)
         } else if op.kind in .{.store_at, .store_pair, .copy, .zero} {
-            whole := if op.type == .bool then optional_around(c, op.a) else NO_SLOT
+            whole := whole_around(c, op)
             end_written(c, address_cell(c, if whole != NO_SLOT then whole else op.a), false, .deferred)
         } else if op.kind == .store {
             end_written(c, slot_cell(c, op.a), false, .deferred)
@@ -1044,7 +1077,7 @@ fn makes_call(c: *Checker, file: u32, callee: u32) -> bool {
             return false
         }
         d := &c.decls[c.named[name].decl]
-        return !is_builtin_type_name(name) and !(name in .{.assert, .parse}) and !(d.kind in .{DECL_STRUCT, DECL_ENUM, DECL_UNION}) and d.type != .type
+        return !is_builtin_type_name(name) and !(name in .{.assert, .parse}) and !(d.kind in DECL_STRUCT..=DECL_TAGGED) and d.type != .type
     }
     if kinds[callee] == .field and kinds[callee - 1] == .name {
         holder := u32(node_name(c, file, callee - 1))
@@ -1097,12 +1130,17 @@ fn never_written(c: *Checker, x_in: u32) -> bool {
     return c.cells[x].kind == .data or c.cells[x].kind == .slot and binding_kind(c, c.cells[x].a) == .context
 }
 
+fn is_beside(c: *Checker, x: u32, name: NameId) -> bool {
+    holder := c.types[pointee(c, c.cells[x].a)].arg0
+    return c.decls[holder].kind == DECL_TAGGED and cell_member(c, x) != name and find_member(c, holder, name) != NO_SLOT
+}
+
 fn has_field(c: *Checker, x: u32, name: NameId) -> bool {
     cell := &c.cells[x]
     if cell.kind < .field {
         return false
     }
-    if cell.kind == .field and c.members[field_member(c, c.types[pointee(c, cell.a)].arg0, cell.b)].name == name and !never_written(c, x) {
+    if cell.kind == .field and (cell_member(c, x) == name or is_beside(c, x, name)) and !never_written(c, x) {
         return true
     }
     return has_field(c, cell.a, name) or has_index(cell) and has_field(c, cell.b, name)
@@ -1133,8 +1171,9 @@ fn end_before_write(c: *Checker, file: u32, node: u32, whole: bool) {
             continue
         }
         kind := if local then CellKind.slot else CellKind.global
-        from := if whole then x else cell.a
-        found := if field then has_field(c, from, name) else has_root(c, from, kind, root)
+        live := is_live_cell(c, x)
+        from := if whole and !live then x else cell.a
+        found := if field then has_field(c, from, name) or live and is_beside(c, x, name) else has_root(c, from, kind, root)
         if !found and !whole and has_index(cell) {
             found = if field then has_field(c, cell.b, name) else has_root(c, cell.b, kind, root)
         }
@@ -1222,11 +1261,15 @@ fn relies_on(c: *Checker, v: u32) -> bool {
     add_mark(c, .checked, route, before_op(c.body.passed))
 }
 
-@cold fn passed_key(c: *Checker, address: u32) -> u32 {
+fn written_key(c: *Checker, target: Operand, layout: u32) -> u32 {
+    return if layout == NO_SLOT then read_from(c, target) else live_key(c, target, layout)
+}
+
+@cold fn passed_key(c: *Checker, target: Operand, layout: u32) -> u32 {
     c.body.passes = true
     c.body.passed = NO_SLOT
     c.body.rewritten = false
-    key := cell_key(c, address)
+    key := written_key(c, target, layout)
     c.body.passes = false
     if key == NO_SLOT or is_narrowed(c, key) {
         return NO_SLOT
@@ -1242,11 +1285,11 @@ fn relies_on(c: *Checker, v: u32) -> bool {
     return key | FACT_LASTING
 }
 
-fn filled_key(c: *Checker, target: Operand) -> u32 {
+fn filled_key(c: *Checker, target: Operand, layout: u32 = NO_SLOT) -> u32 {
     c.body.passed = NO_SLOT
-    key := read_from(c, target)
+    key := written_key(c, target, layout)
     if key == NO_SLOT {
-        return passed_key(c, value_of(target))
+        return passed_key(c, target, layout)
     }
     if key < FACT_CELL or c.body.passed == NO_SLOT {
         return key
@@ -1508,12 +1551,23 @@ fn find_read(c: *Checker, at: u32) -> u32 {
     return NO_CELL
 }
 
+fn late_member(c: *Checker, o: Operand) -> u32 {
+    base := if o.type == OPERAND_LOCAL then slot_cell(c, o.ref) else address_cell(c, value_of(o))
+    for x in c.lasting[first_lasting(c)..] {
+        if c.cells[x].a == base and is_live_cell(c, x) {
+            return x
+        }
+    }
+    return if o.type == OPERAND_LOCAL then late_local(c, o.ref) else NO_CELL
+}
+
 @noinline fn late_read(c: *Checker, o: Operand) -> u32 {
     if c.body.lasting | c.body.late == 0 {
         return NO_CELL
     }
     if is_place(o) {
-        x := if is_memory_optional(c, place_type(c, o)) then late_place(c, o) else NO_CELL
+        type := place_type(c, o)
+        x := if is_memory_optional(c, type) then late_place(c, o) else if is_tagged_union(c, type) then late_member(c, o) else NO_CELL
         note_late(c, x)
         return if x != NO_CELL then before_op(next_op(c)) else NO_CELL
     }
@@ -1626,7 +1680,9 @@ fn copy_late(c: *Checker, slot: u32, at: u32) {
     if at == NO_CELL or local_key(c, slot) >= FACT_CELL {
         return
     }
+    from := c.marks[find_read(c, at)].cell
     x := add_cell(c, .copied, pointer_type(c, slot_at(c, slot).type), slot, at)
+    c.cells[x].member = if is_live_cell(c, from) then cell_member(c, from) else c.cells[from].member
     check_narrow(c, FACT_CELL | FACT_LASTING | x)
     add_mark(c, .checked, x, before_op(next_op(c)))
 }
@@ -1664,7 +1720,9 @@ fn origin_key(c: *Checker, o: Operand) -> u32 {
             continue
         }
         d := &c.diags[c.diags.len - 1]
-        if pointee(c, part) != o.type {
+        if is_live_cell(c, part) {
+            d.kind = .member_outside
+        } else if pointee(c, part) != o.type {
             d.kind = .nil_field_outside
         } else if o.pointer and (o.mode == .address or c.carried[i] & OUTER_ASSIGNS != 0) {
             d.kind = .nil_outside
@@ -1674,11 +1732,7 @@ fn origin_key(c: *Checker, o: Operand) -> u32 {
     }
 }
 
-@cold fn explain_nil(c: *Checker, file: u32, o: Operand) {
-    key := origin_key(c, o)
-    if key == NO_SLOT or c.diags[c.diags.len - 1].kind != .maybe_nil {
-        return
-    }
+@cold fn explain_ended(c: *Checker, key: u32) {
     k := u32(c.facts.len)
     while k > c.body.facts and c.facts[k - 1] & ~u32(FACT_PENDING) != key | FACT_DROPPED {
         k -= 1
@@ -1694,4 +1748,11 @@ fn origin_key(c: *Checker, o: Operand) -> u32 {
         ahead = ahead or c.loops[i].start == c.cells[x].ended
     }
     blame(c, x, if ahead then DiagnosticKind.nil_call_loop else DiagnosticKind.nil_call)
+}
+
+@cold fn explain_nil(c: *Checker, file: u32, o: Operand) {
+    key := origin_key(c, o)
+    if key != NO_SLOT and c.diags[c.diags.len - 1].kind == .maybe_nil {
+        explain_ended(c, key)
+    }
 }

@@ -1269,6 +1269,9 @@ fn selected_type(c: *Checker, file: u32, token: u32, first_arg: int, mask: Lanes
     if is_struct(c, to) and !is_storable(c, to) and !lays_out(c, file, token, to) {
         return poison
     }
+    if gives_tag(c, o, to) {
+        return cast(c, file, token, read_tag(c, file, token, o), to)
+    }
     lanes := lanes_of(c, to)
     if is_value_type(o.type) and is_number(c, o.type) and vector_lanes(c, to).elem != .none {
         v := cast(c, file, token, o, lanes.elem)

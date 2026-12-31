@@ -652,6 +652,9 @@ fn put_struct(s: *Source, decl: u32, done: [*]u8) -> void {
         put_line(s, "    union\n    {")
     }
     for i in first..end {
+        if c.members[i].type == .void {
+            continue
+        }
         write(s.out, if overlaid then "        " else "    ")
         put_declaration(s, c.members[i].type, 'f', i - first)
         write(s.out, ";\n")
@@ -2386,7 +2389,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u
         mark_reached_structs(&s, needed)
     }
     for d in 1..u32(c.decls.len) {
-        if c.decls[d].kind in .{DECL_STRUCT, DECL_UNION} and c.decls[d].flags.stored and done[d] == 0 and (needed[d] != 0 or !c.decls[d].flags.imported) {
+        if c.decls[d].kind in .{DECL_STRUCT, DECL_UNION, DECL_TAGGED} and c.decls[d].flags.stored and done[d] == 0 and (needed[d] != 0 or !c.decls[d].flags.imported) {
             put_struct(&s, d, done)
         }
     }
@@ -2614,7 +2617,10 @@ fn write_c_layouts(out: *Writer, c: *Checker) {
 
         for i in d[decl].members..d[decl].members + entry_count(c, decl) {
             f := names_get(c.names, c.members[i].name)
-            if f.len == 0 or is_promoted_bits(c, decl, i) or flags.imported and (packed or c_names_no_member(f)) {
+            if d[decl].kind == DECL_TAGGED and i == d[decl].members {
+                f = part_name("tag")
+            }
+            if f.len == 0 or c.members[i].type == .void or is_promoted_bits(c, decl, i) or flags.imported and (packed or c_names_no_member(f)) {
                 continue
             }
             if flags.imported {
