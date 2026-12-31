@@ -1196,6 +1196,7 @@ typedef struct
     u32 any;
     u32 any_type;
     GROWABLE(u32) given;
+    GROWABLE(uint64_t) passed;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

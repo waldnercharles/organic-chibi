@@ -296,6 +296,11 @@ fn fixed_count(c: *Checker, type: TypeId) -> int {
     return if is_slice(c, holder) or is_growable(c, holder) then COUNT_STORED else COUNT_NONE
 }
 
+@cold fn any_name(c: *Checker, k: u32) -> NameId {
+    name := ANY_FUNCTIONS[k].name
+    return kept_text(c, name.ptr, u64(name.len))
+}
+
 @cold fn any_member(c: *Checker, id: NameId) -> bool {
     text := names_get(c.names, id)
     for f, k in ANY_FUNCTIONS {

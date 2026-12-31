@@ -121,6 +121,7 @@ const OPERAND_NAMED := TypeId(0xFFFFFE1B)
 const OPERAND_NAMED_METHOD := TypeId(0xFFFFFE1C)
 const OPERAND_GAP := TypeId(0xFFFFFE1D)
 const OPERAND_ANY_CALL := TypeId(0xFFFFFE1E)
+const OPERAND_LIST := TypeId(0xFFFFFE1F)
 const OPERAND_MARKER := 0xFFFFFF00
 const OPERAND_FENCE := TypeId(OPERAND_MARKER)
 const TARGET_FAILED := 0xFFFFFFFF
@@ -1004,6 +1005,7 @@ struct Checker {
     any: u32,
     any_type: TypeId,
     given: [..]TypeId,
+    passed: [..]Operand,
 }
 
 struct LineBlock {
@@ -1035,6 +1037,7 @@ struct ParamCount {
     required: u32,
     total: u32,
     open: bool,
+    rest: bool,
 }
 
 struct ScopeMark {
@@ -10679,6 +10682,7 @@ fn count_params(c: *Checker, decl: u32) -> ParamCount {
     while i != end {
         if is_rest_param(kinds, i) {
             n.open = true
+            n.rest = true
         } else {
             n.total += 1
             n.required += u32(kinds[i] in .{.param, .param_type})
@@ -10785,7 +10789,7 @@ fn deduce(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nargs: i
         v := c.stack[a].operand
         v_token := c.stack[a].token
         takes := kinds[pattern] in .{.error_union, .error_union_inferred} and unhandled_mark(c, v) != 0
-        type := if takes then outcome_type(c, v.type) else argument_type(c, file, v_token, v)
+        type := if takes then outcome_type(c, v.type) else if v.type == OPERAND_LIST then list_elem(c, trusted_type(c, passed_list(c, v))) else argument_type(c, file, v_token, v)
         if is_late(c, v) and kinds[pattern] != .optional_type and !points_to_optional(kinds, pattern) {
             type = without_nil(c, type)
         }
@@ -11262,6 +11266,9 @@ fn match_key(c: *Checker, decl: u32, gen: u32, first_arg: int, nargs: int, recei
             if r == RANK_NONE and is_any(c, type) and becomes_any(c, v) {
                 r = RANK_ANY
             }
+            if v.type == OPERAND_LIST {
+                r = match_rank(c, passed_list(c, v), TypeId(c.lists[list + n]), .receiver = false)
+            }
             if r == RANK_NONE and (fit.prefix and type == .none or fit.widening and converts(c, v, type)) {
                 r = RANK_OPTIONAL
             }
@@ -11297,6 +11304,9 @@ fn generic_key(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nar
 
 fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, nargs: int, inst: *u32, receiver: bool, fit: Fit = Fit.{}) -> u32 {
     inst.* = 0
+    if passes_list(c, first_arg, nargs) and !takes_list(c, m, nargs) {
+        return 0
+    }
     if fit.named {
         return arranged_key(c, file, token, m, first_arg, nargs, inst, receiver, fit)
     }
@@ -11409,6 +11419,7 @@ fn builds(c: *Checker, m: int, type_in: TypeId) -> bool {
 
 const CALL_DECIDED: u32 = 0x80000000
 const CALL_COUNTED: u32 = 0x40000000
+const CALL_LISTED: u32 = 0x20000000
 const PASSED_EXACTLY: u32 = 0xFFFFFFFF
 const MOST_COMPARED := 64
 
@@ -11424,6 +11435,7 @@ struct OpenCall {
     fallback: bool,
     function: bool,
     named: bool,
+    listed: bool,
     name: NameId,
 }
 
@@ -11517,19 +11529,20 @@ fn type_after(c: *Checker, decl: u32, call: *OpenCall) -> TypeId {
     return if call.function and has_open_param(c, type) then .none else type
 }
 
-fn written_args(c: *Checker, m: int) -> u32 {
+fn written_args(c: *Checker, m: int) -> (count: u32, listed: bool) {
     kinds := c.files[c.body.file].tokens.kinds
     t := c.stack[m].token + 1
     depth: u32 = 0
-    n: u32 = 0
     while depth != 0 or kinds[t] != .rparen {
         k := kinds[t]
+        listed = listed or depth == 0 and k == .range and kinds[t - 1] in .{.lparen, .comma}
         depth += u32(k in .{.lparen, .lbrack, .lbrace})
         depth -= u32(k in .{.rparen, .rbrack, .rbrace})
-        n += u32(depth == 0 and k == .comma)
+        count += u32(depth == 0 and k == .comma)
         t += 1
     }
-    return n + u32(!(kinds[t - 1] in .{.lparen, .comma}))
+    count += u32(!(kinds[t - 1] in .{.lparen, .comma}))
+    return
 }
 
 fn has_failed_arg(c: *Checker, first_arg: int, end: int) -> bool {
@@ -11632,7 +11645,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
     while m != 0 {
         member := m
         m = d[m].next
-        if !takes_count(c, member, call.total) or call.name != .none and find_param(c, member, call.name) == NO_SLOT {
+        if !takes_count(c, member, call.total) or call.listed and !takes_list(c, member, int(call.total)) or call.name != .none and find_param(c, member, call.name) == NO_SLOT {
             continue
         }
         inst: u32 = 0
@@ -11700,7 +11713,8 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
         return .none
     }
     if ref == 0 and (d[chosen].flags.overloaded or is_fallback_fn(d[chosen].name)) {
-        ref = CALL_COUNTED | written_args(c, m)
+        count, listed := written_args(c, m)
+        ref = CALL_COUNTED | count | (if listed then CALL_LISTED else 0)
         c.stack[m].operand.ref = ref
     }
 
@@ -11713,12 +11727,13 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
         .first_arg = first_arg,
         .given = top - first_arg - (if name == .none then 0 else 2),
         .top = top,
-        .total = (ref & (CALL_COUNTED - 1)) + u32(receiver),
+        .total = (ref & (CALL_LISTED - 1)) + u32(receiver),
         .receiver = receiver,
         .literal = starts_literal(c, top) or starts_fn(c, top) and c.stack[top].operand.ref != OWN_COUNT,
         .fallback = decl_in != c.sort and name == .none and may_fall_back(c, m),
         .function = starts_fn(c, top),
         .named = is_named_call(callee),
+        .listed = ref & (CALL_DECIDED | CALL_LISTED) == CALL_LISTED,
         .name = name,
     }
     if receiver {
@@ -11743,7 +11758,8 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
 
     c.stack[m] = marker
     if type == .void and call.literal and !call.fallback {
-        refuse_count(c, call.file, call.token, chosen, written_args(c, m) + u32(receiver))
+        count, _ := written_args(c, m)
+        refuse_count(c, call.file, call.token, chosen, count + u32(receiver))
         chosen = 0
     }
     c.stack[m].operand.ref = if chosen == 0 or chosen != decl and !call.fallback then CALL_DECIDED | chosen else ref
@@ -11932,8 +11948,8 @@ fn can_call(c: *Checker, file: u32, token: u32, decl: u32, given: int) -> bool {
     return false
 }
 
-fn gather_rest(c: *Checker, file: u32, node: u32, token: u32, fn_: TypeId, first_arg: int, nargs: int) -> bool {
-    list := c.types[fn_].arg0
+fn gather_rest(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first_arg: int, nargs: int) -> bool {
+    list := c.types[c.decls[decl].type].arg0
     n := c.lists[list]
     type := TypeId(c.lists[list + n])
     if nargs + 1 < n {
@@ -11946,6 +11962,12 @@ fn gather_rest(c: *Checker, file: u32, node: u32, token: u32, fn_: TypeId, first
 
     rest := first_arg + n - 1
     elem := TypeId(c.types[type].arg0)
+    if passes_list(c, first_arg, nargs) {
+        return open_passed(c, file, decl, &c.stack[rest], elem)
+    }
+    if nargs == n and refuses_whole(c, file, decl, c.stack[rest], type) {
+        return false
+    }
     slot := add_slot(c, intern_type(c, TYPE_ARRAY, u32(elem), u64(nargs + 1 - n)), node)
     filled := if is_any(c, elem) then fill_anys(c, file, rest, nargs + 1 - n, slot) else fill_array(c, file, rest, nargs + 1 - n, slot, elem)
     if !filled {
@@ -12249,7 +12271,7 @@ fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
         pass_nil(c, file, node, decl, first_arg, nargs)
     }
     rest := c.types[fn_].arg1 & FN_REST != 0
-    if rest and !gather_rest(c, file, node, token, fn_, first_arg, nargs) {
+    if rest and !gather_rest(c, file, node, token, decl, first_arg, nargs) {
         return poison
     }
     given := if rest then int(c.lists[c.types[fn_].arg0]) else nargs
@@ -21811,6 +21833,14 @@ fn follows_poison(c: *Checker, first: int) -> bool {
     }
 }
 
+@cold fn check_rare(c: *Checker, file: u32, node: u32) {
+    if c.body.kinds[node] == .spread {
+        pass_list(c, file, node)
+    } else {
+        check_unsupported(c, file, node)
+    }
+}
+
 @cold fn defer_name(c: *Checker, file: u32, node: u32) {
     if !in_body(c) or c.stack[c.stack.len - 1].operand.type != TypeId(OPERAND_MARKER + u32(NodeKind.defer_start)) {
         check_unsupported(c, file, node)
@@ -24691,7 +24721,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     }
                 }
                 _ => {
-                    check_unsupported(c, file, i)
+                    check_rare(c, file, i)
                 }
             }
         }
@@ -29658,6 +29688,7 @@ export fn check_free(c: *Checker) {
     c.member_tags.free_ids()
     c.type_ids.free()
     c.given.free()
+    c.passed.free()
     c.typed_ids.free_ids()
     c.type_sites.free()
     c.captures.free()

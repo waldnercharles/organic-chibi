@@ -485,6 +485,23 @@ fn parse_type_expr(p: *Parser) {
     parser_emit(p, .type_expr, p.pos - 1)
 }
 
+@cold fn starts_spread(p: *Parser, at: i32) -> bool {
+    kinds := p.tokens.kinds
+    if kinds[at] != .range or at < 2 {
+        return false
+    }
+    before := kinds[at - 1]
+    return before in .{.lparen, .comma, .lbrack, .eq, .dassign, .return, .fat_arrow} or before == .lbrace and kinds[at - 2] == .period
+}
+
+@cold fn parse_spread(p: *Parser) {
+    at := p.pos
+    p.pos += 1
+    parser_emit(p, .spread_start, at)
+    parse_binary(p, PREC_OR)
+    parser_emit(p, .spread, at)
+}
+
 @noinline fn parse_operand_type(p: *Parser) -> void {
     outer := p.operand_types
     p.operand_types = p.brackets + 1
@@ -667,6 +684,10 @@ fn parse_operand(p: *Parser) -> void {
         if kind == .at or kind == .extern and p.tokens.kinds[at + 1] == .fn {
             parse_operand_type(p)
             parse_postfix(p)
+            return
+        }
+        if starts_spread(p, at) {
+            parse_spread(p)
             return
         }
 

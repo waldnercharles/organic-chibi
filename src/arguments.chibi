@@ -307,6 +307,16 @@ fn unknown_name(c: *Checker, set: u32, first_arg: int, nargs: int) -> int {
     }
 }
 
+fn builtin_name(c: *Checker, callee: Operand) -> NameId {
+    return switch callee.type {
+        OPERAND_BUILTIN => NameId(callee.ref)
+        OPERAND_FN => c.decls[callee.ref].name
+        OPERAND_METHOD => c.receivers[callee.ref].name
+        OPERAND_ANY_CALL => any_name(c, callee.ref)
+        _ => .none
+    }
+}
+
 @cold fn name_callee(c: *Checker, file: u32, m: int, item: StackItem) {
     callee := c.stack[m - 1].operand
     if callee.type == .none or is_named_call(callee) {
@@ -317,13 +327,10 @@ fn unknown_name(c: *Checker, set: u32, first_arg: int, nargs: int) -> int {
         return
     }
 
+    name := builtin_name(c, callee)
     type := type_of(c, callee)
-    if callee.type == OPERAND_BUILTIN {
-        report(c, file, item.token, .builtin_names, callee.ref)
-    } else if callee.type == OPERAND_FN {
-        report(c, file, item.token, .builtin_names, u32(c.decls[callee.ref].name))
-    } else if callee.type == OPERAND_METHOD {
-        report(c, file, item.token, .builtin_names, u32(c.receivers[callee.ref].name))
+    if name != .none {
+        report(c, file, item.token, .builtin_names, u32(name))
     } else if callee.type == .type {
         fields := is_struct(c, TypeId(callee.ref)) or is_tagged_union(c, TypeId(callee.ref))
         report(c, file, item.token, if fields then DiagnosticKind.cast_fields else .cast_names, callee.ref)
@@ -470,4 +477,148 @@ fn print_param_names(out: *Writer, c: *Checker, decl: u32) {
     write(out, if before[0] == ',' then before else "` and `")
     print_name(out, c, last)
     write(out, "`")
+}
+
+fn passes_list(c: *Checker, first_arg: int, nargs: int) -> bool {
+    return nargs != 0 and c.stack[first_arg + nargs - 1].operand.type == OPERAND_LIST
+}
+
+fn passed_list(c: *Checker, o: Operand) -> Operand {
+    return c.passed[o.ref]
+}
+
+fn takes_list(c: *Checker, decl: u32, nargs: int) -> bool {
+    n := count_params(c, decl)
+    return n.rest and u32(nargs) == n.total + 1
+}
+
+fn list_elem(c: *Checker, type: TypeId) -> TypeId {
+    if !is_value_type(type) {
+        return .none
+    }
+    list := if check_is_vector(c, type) then lane_array(c, type) else type
+    listed := is_slice(c, list) or is_array(c, list) or is_growable(c, list)
+    return if listed and !is_soa(c, list) then check_element_of(c, list, 1) else .none
+}
+
+@cold fn refuses_whole(c: *Checker, file: u32, decl: u32, item: StackItem, type: TypeId) -> bool {
+    own := trusted_type(c, item.operand)
+    elem := TypeId(c.types[type].arg0)
+    if !is_value_type(own) or own == elem or is_any(c, elem) or own != type and !views(c, own, type) {
+        return false
+    }
+    report(c, file, item.token, .list_unmarked, u32(c.decls[decl].name))
+    return true
+}
+
+@cold fn open_passed(c: *Checker, file: u32, decl: u32, item: *StackItem, elem: TypeId) -> bool {
+    item.operand = passed_list(c, item.operand)
+    if is_any(c, elem) and list_elem(c, trusted_type(c, item.operand)) != elem {
+        report(c, file, item.token, .list_any, u32(c.decls[decl].name))
+        return false
+    }
+    return true
+}
+
+@cold fn refuses_list_count(c: *Checker, file: u32, decl: u32, m: int, given: int, receiver: int) -> bool {
+    named := int(count_params(c, decl).total) - receiver
+    if given > named {
+        report(c, file, c.stack[m + 1 + named].token, .list_alone, u32(c.decls[decl].name))
+        return true
+    }
+
+    gfile := c.decls[decl].file
+    kinds := c.files[gfile].nodes.kinds
+    first := params_first(c, decl)
+    end := params_end(c, decl, first)
+    index: int = 0
+    refused := false
+    p := next_param(kinds, first + 1, end)
+    while !is_rest_param(kinds, p) {
+        if index >= given + receiver {
+            name := node_name(c, gfile, p)
+            report(c, file, c.stack[m - 1].token, if name == .discard then DiagnosticKind.missing_first else .missing_arg, u32(name))
+            refused = true
+        }
+        index += 1
+        p = next_param(kinds, p + 1, end)
+    }
+    return refused
+}
+
+@cold fn refuses_list(c: *Checker, file: u32, token: u32, m: int, given: int) -> bool {
+    d := &c.decls
+    callee := c.stack[m - 1].operand
+    set := called_set(c, callee)
+    if set == 0 {
+        name := builtin_name(c, callee)
+        type := type_of(c, callee)
+        if name != .none {
+            report(c, file, token, .list_param, u32(name))
+        } else if callee.type == .type {
+            report(c, file, token, .list_cast, callee.ref)
+        } else if is_value_type(type) and fn_part(c, type) != .none {
+            report(c, file, token, .list_value)
+        } else {
+            return false
+        }
+        return true
+    }
+
+    overloaded := d[set].flags.overloaded
+    member := if overloaded then d[set].value else set
+    rest := false
+    variadic := false
+    while member != 0 {
+        n := count_params(c, member)
+        rest = rest or n.rest
+        variadic = variadic or n.open and !n.rest
+        member = if overloaded then d[member].next else 0
+    }
+    if !rest {
+        report(c, file, token, if variadic then DiagnosticKind.list_c else .list_param, u32(d[set].name))
+        return true
+    }
+    if overloaded or is_named_call(callee) {
+        return false
+    }
+    return refuses_list_count(c, file, set, m, given, .receiver = int(callee.type == OPERAND_METHOD))
+}
+
+@cold fn is_list(c: *Checker, file: u32, item: StackItem) -> bool {
+    if list_elem(c, trusted_type(c, item.operand)) != .none {
+        return true
+    }
+    found := argument_type(c, file, item.token, item.operand)
+    if found == .none {
+        return false
+    }
+    if is_optional(c, found) and list_elem(c, without_nil(c, found)) != .none {
+        report(c, file, item.token, .maybe_nil, u32(found))
+        explain_nil(c, file, item.operand)
+    } else {
+        report(c, file, item.token, .list_type, .arg2 = u32(found))
+    }
+    return false
+}
+
+@cold fn pass_list(c: *Checker, file: u32, node: u32) {
+    token := c.files[file].nodes.tokens[node]
+    start := list_start(c, .spread_start)
+    item := c.stack.pop()
+    pop_to(c, start)
+
+    if c.body.kinds[node + 1] != .call {
+        report(c, file, token, .list_place)
+        push_operand(c, item.token, poison)
+        return
+    }
+
+    m := marker_below(c, start)
+    if has_failed_arg(c, m - 1, start) or refuses_list(c, file, token, m, .given = start - m - 1) or !is_list(c, file, item) {
+        push_operand(c, item.token, poison)
+        return
+    }
+    c.passed.push(item.operand)
+    push_operand(c, item.token, Operand.{ .type = OPERAND_LIST, .ref = u32(c.passed.len - 1) })
 }

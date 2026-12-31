@@ -785,7 +785,8 @@ fn scan_function(e: *Effects, f: u32) {
 fn fn_shape(c: *Checker, type: TypeId) -> u64 {
     ret := return_type(c, type)
     value := if c.types[ret].kind == TYPE_ERROR_UNION then TypeId(c.types[ret].arg0) else ret
-    return type_key(c, TYPE_FN, c.types[type].arg0, c.types[type].arg1 & ~u64(0xFFFFFFFF) | u64(value), 0)
+    flags := c.types[type].arg1 & ~u64(FN_REST | 0xFFFFFFFF)
+    return type_key(c, TYPE_FN, c.types[type].arg0, flags | u64(value), 0)
 }
 
 fn take_function(c: *Checker, taken: *[..]Taken, decl: u32) {

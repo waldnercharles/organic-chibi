@@ -278,6 +278,14 @@ static const struct
     { "f(x, .b = 2, .c = y + 1)", "(call f x (arg b 2) (arg c (+ y 1)))" },
     { "f(\n  .a = 1,\n  .b = 2,\n)", "(call f (arg a 1) (arg b 2))" },
     { "f(.a = fn(x) => x)", "(call f (arg a (fn-literal x (return x))))" },
+    { "f(..xs)", "(call f (.. xs))" },
+    { "f(1, ..a.b[1..])", "(call f 1 (.. (slice-from (field a b) 1)))" },
+    { "f(.a = 1, ..x ?? y)", "(call f (arg a 1) (.. (?? x y)))" },
+    { "f(..if c then a else b)", "(call f (.. (if c a b)))" },
+    { "x := ..xs", "(:= x (.. xs))" },
+    { "fn f() { return ..xs }", "(fn f (block (return (.. xs))))" },
+    { "f(fn() => ..xs)", "(call f (fn-literal (return (.. xs))))" },
+    { "P.{ ..xs }", "(literal P (.. xs))" },
     { "x: *int", "(: x (ptr int))" },
     { "x: []*Node", "(: x (slice (ptr Node)))" },
     { "x: [*]u8", "(: x (many u8))" },
@@ -712,6 +720,12 @@ static const struct
     { "f(,)", "expected an expression", 2 },
     { "f(a,,)", "expected an expression", 4 },
     { "f(a))", "expected `;` or a new line", 4 },
+    { "f(..)", "expected an expression", 4 },
+    { "f(.. ..xs)", "expected an expression", 5 },
+    { "f(1 + ..xs)", "expected an expression", 6 },
+    { "..xs", "expected an expression", 0 },
+    { "{ ..xs }", "expected an expression", 2 },
+    { "f(..a b)", "expected `,` or `)`", 6 },
     { "a[", "expected an expression", 2 },
     { "a[]", "expected an expression", 2 },
     { "a[i", "expected `]`", 3 },
@@ -1059,6 +1073,7 @@ static const struct
       "FN_START PARAM NAME VALUE INT PARAM_TYPE_INIT NAME FN_RETURN FN_BODY BLOCK_START BLOCK FN" },
     { "fn(x) => x", "FN_START PARAM FN_BODY RETURN_START NAME RETURN_VALUE FN_LITERAL EXPR_STMT" },
     { "f(.a = 1)", "NAME CALL_ARGS ARG_NAME VALUE INT NAMED_ARG CALL EXPR_STMT" },
+    { "f(1, ..xs)", "NAME CALL_ARGS INT SPREAD_START NAME SPREAD CALL EXPR_STMT" },
     { "const X := 1", "INT CONST_INIT" },
     { "const X: T = 1", "NAME VALUE INT CONST_TYPE_INIT" },
     { "return a", "RETURN_START NAME RETURN_VALUE" },
@@ -1382,6 +1397,8 @@ TEST_CASE(depth_limit)
     REQUIRE(depth_ok("-", "", 0, ""));
     REQUIRE(depth_ok("! ", "", 0, ""));
     REQUIRE(depth_ok("f(", ")", 1, ""));
+    REQUIRE(depth_ok("f(..", ")", 1, ""));
+    REQUIRE(depth_ok("(..", ")", 0, "f"));
     REQUIRE(depth_ok("a[", "]", 1, ""));
     REQUIRE(depth_ok("a[..", "]", 1, ""));
     REQUIRE(depth_ok("a[", "..]", 1, ""));

@@ -12035,6 +12035,123 @@ TEST_CASE(any_values)
     return true;
 }
 
+static const char *const PASSED_LIST_FUNCTIONS[] = {
+    "pl_slice", "pl_wrap", "pl_call", "pl_large", "pl_write", "pl_generic", "pl_choose", "pl_branch", "pl_anys", "pl_method", "pl_recursive",
+    "pl_checked", "pl_order", "pl_list", "pl_range",
+};
+
+static const CallCase PASSED_LIST_CASES[] = {
+    { "pl_slice", 0, 0, 29791, 0 },
+    { "pl_slice", 1, 2, 1890114, 0 },
+    { "pl_slice", 4, 8, 90975, 0 },
+    { "pl_slice", -8, -6, 1584097, 0 },
+    { "pl_slice", 4611686018427387907, 4, 125191, 0 },
+    { "pl_slice", INT64_MIN, 6, 1887697, 0 },
+    { "pl_wrap", 0, 0, 30563, 0 },
+    { "pl_wrap", 1, 2, 63431, 0 },
+    { "pl_wrap", 4, 8, 161507, 0 },
+    { "pl_wrap", -8, -6, 7520041, 0 },
+    { "pl_wrap", 4611686018427387907, 4, 126861, 0 },
+    { "pl_wrap", INT64_MIN, 6, 35045, 0 },
+    { "pl_call", 0, 0, 88719490, 0 },
+    { "pl_call", 1, 2, 88681573, 0 },
+    { "pl_call", 4, 8, 88655886, 0 },
+    { "pl_call", -8, -6, 88725892, 0 },
+    { "pl_call", 4611686018427387907, 4, 88726531, 0 },
+    { "pl_call", INT64_MIN, 6, 88725232, 0 },
+    { "pl_large", 0, 0, 1595555778, 0 },
+    { "pl_large", 1, 2, 922225088, 0 },
+    { "pl_large", 4, 8, 1261059266, 0 },
+    { "pl_large", -8, -6, 2064310053, 0 },
+    { "pl_large", 4611686018427387907, 4, 977199973, 0 },
+    { "pl_large", INT64_MIN, 6, 1597429541, 0 },
+    { "pl_write", 0, 0, 10, 0 },
+    { "pl_write", 1, 2, 2056, 0 },
+    { "pl_write", 4, 8, 8194, 0 },
+    { "pl_write", -8, -6, 4294951558, 0 },
+    { "pl_write", 4611686018427387907, 4, 6024, 0 },
+    { "pl_write", INT64_MIN, 6, 382, 0 },
+    { "pl_generic", 0, 0, 2920, 0 },
+    { "pl_generic", 1, 2, 5865, 0 },
+    { "pl_generic", 4, 8, 14702, 0 },
+    { "pl_generic", -8, -6, 50970, 0 },
+    { "pl_generic", 4611686018427387907, 4, 9830, 0 },
+    { "pl_generic", INT64_MIN, 6, 8686, 0 },
+    { "pl_choose", 0, 0, 947656702, 0 },
+    { "pl_choose", 1, 2, 947656702, 0 },
+    { "pl_choose", 4, 8, 947656702, 0 },
+    { "pl_choose", -8, -6, 947656702, 0 },
+    { "pl_choose", 4611686018427387907, 4, 947656702, 0 },
+    { "pl_choose", INT64_MIN, 6, 947656702, 0 },
+    { "pl_branch", 0, 0, 30057, 0 },
+    { "pl_branch", 1, 2, 992, 0 },
+    { "pl_branch", 4, 8, 1027, 0 },
+    { "pl_branch", -8, -6, 705, 0 },
+    { "pl_branch", 4611686018427387907, 4, 33820, 0 },
+    { "pl_branch", INT64_MIN, 6, 965, 0 },
+    { "pl_anys", 0, 0, 2105453607, 0 },
+    { "pl_anys", 1, 2, 1296138726, 0 },
+    { "pl_anys", 4, 8, 3163161283, 0 },
+    { "pl_anys", -8, -6, 246152717, 0 },
+    { "pl_anys", 4611686018427387907, 4, 486855494, 0 },
+    { "pl_anys", INT64_MIN, 6, 3972381057, 0 },
+    { "pl_method", 0, 0, 1622046214, 0 },
+    { "pl_method", 1, 2, 2917688515, 0 },
+    { "pl_method", 4, 8, 2509648122, 0 },
+    { "pl_method", -8, -6, 2424908810, 0 },
+    { "pl_method", 4611686018427387907, 4, 2416379457, 0 },
+    { "pl_method", INT64_MIN, 6, 2309892602, 0 },
+    { "pl_recursive", 0, 0, 1, 0 },
+    { "pl_recursive", 1, 2, 2947, 0 },
+    { "pl_recursive", 4, 8, 1, 0 },
+    { "pl_recursive", -8, -6, 2660, 0 },
+    { "pl_recursive", 4611686018427387907, 4, 98242, 0 },
+    { "pl_recursive", INT64_MIN, 6, 193384, 0 },
+    { "pl_checked", 0, 0, 961, 0 },
+    { "pl_checked", 1, 2, 64, 0 },
+    { "pl_checked", 4, 8, 1097, 0 },
+    { "pl_checked", -8, -6, -719, 0 },
+    { "pl_checked", 4611686018427387907, 4, 66, 0 },
+    { "pl_checked", INT64_MIN, 6, -9223372036854774847, 0 },
+    { "pl_order", 0, 0, 28615, 0 },
+    { "pl_order", 1, 2, 58342, 0 },
+    { "pl_order", 4, 8, 163395, 0 },
+    { "pl_order", -8, -6, -2078035515, 0 },
+    { "pl_order", 4611686018427387907, 4, 129582, 0 },
+    { "pl_order", INT64_MIN, 6, 28609, 0 },
+    { "pl_list", 0, 0, 1, 0 },
+    { "pl_list", 1, 2, 1023, 0 },
+    { "pl_list", 4, 8, 1, 0 },
+    { "pl_list", -8, -6, 451, 0 },
+    { "pl_list", 4611686018427387907, 4, 1106173, 0 },
+    { "pl_list", INT64_MIN, 6, 889475911, 0 },
+    { "pl_range", 0, 0, 29955, 0 },
+    { "pl_range", 1, 2, 40, 0 },
+    { "pl_range", 4, 8, 0, TRAP_BOUNDS },
+    { "pl_range", -8, -6, 0, TRAP_BOUNDS },
+    { "pl_range", 4611686018427387907, 4, 0, TRAP_BOUNDS },
+    { "pl_range", INT64_MIN, 6, 0, TRAP_BOUNDS },
+};
+
+TEST_CASE(passed_lists)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, PASSED_LISTS));
+    for (size_t k = 0; k < sizeof PASSED_LIST_CASES / sizeof PASSED_LIST_CASES[0]; k++) {
+        CallCase t = PASSED_LIST_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, PASSED_LIST_FUNCTIONS, sizeof PASSED_LIST_FUNCTIONS / sizeof PASSED_LIST_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const STRING_ORDER_FUNCTIONS[] = { "so1", "so2", "so3", "so4", "so5", "so6", "so7" };
 
 static const CallCase STRING_ORDER_CASES[] = {
@@ -12220,6 +12337,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(unnamed_structs);
     RUN_TEST_CASE(run_time_types);
     RUN_TEST_CASE(any_values);
+    RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(string_orders);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);

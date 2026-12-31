@@ -277,6 +277,7 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "extern_block", .shape = .list, .start = "extern_start", .label = "extern-block" },
     .{ .name = "extern_start", .shape = .node },
     .{ .name = "context", .shape = .list, .start = "struct_start", .label = "context" },
+    .{ .name = "spread", .shape = .list, .start = "spread_start", .label = ".." },
     .{ .name = "call_args", .shape = .marker },
     .{ .name = "and_left", .shape = .marker },
     .{ .name = "or_left", .shape = .marker },
@@ -319,6 +320,7 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "error_set_start", .shape = .marker },
     .{ .name = "hole_part", .shape = .marker },
     .{ .name = "member_code", .shape = .marker },
+    .{ .name = "spread_start", .shape = .marker },
 ]
 
 enum NodeKind: u8 {
