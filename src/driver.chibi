@@ -552,11 +552,12 @@ fn on_trap(sig: i32, info: [*]u8, context: [*]u8) {
         return
     }
 
-    _ = fflush(nil)
+    _ = fflush(c_stdout())
     put_trap_line(pc)
     _ = fputs("trap: ", c_stderr())
     _ = fputs(c_source_runtime_texts[kind], c_stderr())
     _ = fputs("\n", c_stderr())
+    _ = fflush(nil)
     abort()
 }
 
@@ -617,9 +618,10 @@ fn on_fault(sig: i32, info: [*]u8, context: [*]u8) {
     if !holds_code(n, pc) {
         pc = if full then call_on_stack(n, context) else return_address(context) - 1
     }
-    _ = fflush(nil)
+    _ = fflush(c_stdout())
     put_trap_line(pc)
     _ = fputs(if full then "trap: the stack is full\n" else "trap: a write to constant data, which is read-only\n", c_stderr())
+    _ = fflush(nil)
     abort()
 }
 

@@ -2538,7 +2538,7 @@ fn write_c_runtime(out: *Writer) {
         write_cstring(out, c_source_runtime_texts[k]!!)
         write(out, "\",\n")
     }
-    write(out, "    };\n    fflush(NULL);\n    fprintf(stderr, \"%s:%d: trap: %s\\n\", file, line, texts[kind]);\n    abort();\n}\n")
+    write(out, "    };\n    fflush(stdout);\n    fprintf(stderr, \"%s:%d: trap: %s\\n\", file, line, texts[kind]);\n    fflush(NULL);\n    abort();\n}\n")
 }
 
 export fn c_source_runtime(file: *u8) {
