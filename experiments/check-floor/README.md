@@ -1,10 +1,6 @@
 # The bookkeeping of a one-pass checker
 
-This experiment estimates what a checker that reads the parser's postorder nodes once costs before any type rule runs (section 1 of [docs/research/checker-and-ir.md](../../docs/research/checker-and-ir.md)). It is a throwaway program for measurement, not compiler code.
-
-```bash
-make run   # -O2, 400 generated files
-```
+This experiment estimates what a checker that reads the parser's postorder nodes once costs before any type rule runs (section 1 of [docs/research/checker-and-ir.md](../../docs/research/checker-and-ir.md)). It was a throwaway program for measurement, not compiler code, and was removed on 2026-12-31: it was built on `src/lexer.c` and `src/parser.c`, which the switch to chibi's own source had already removed. `git show bb8e72f:experiments/check-floor/floor.c` still prints it. It ran with `-O2` on 400 generated files.
 
 ## What it does
 

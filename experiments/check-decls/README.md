@@ -2,13 +2,11 @@
 
 This experiment measures step 1 of the checker ([docs/research/checker-and-ir.md](../../docs/research/checker-and-ir.md) section 8): `src/check.c` declares every top-level declaration, then resolves constants, struct, enum and union members, and function signatures, on one thread. Function bodies are step 2.
 
-```bash
-make run   # generates 200 files into /tmp/check-decls-corpus, then -O3 -flto -DNDEBUG
-```
+The program that measured this, its Makefile and the generator `scripts/generate-decls.chibi` were removed on 2026-12-31: they timed `src/check.c`, which the switch to chibi's own source had already removed. `git show bb8e72f:experiments/check-decls/bench.c` still prints it. It ran with `-O3 -flto -DNDEBUG`.
 
 ## The corpus
 
-`scripts/generate-decls.chibi` writes 200 files of 500 declarations each: 25% structs with 2–7 fields, 10% enums with a `u8` backing and 3–9 members, 20% constants with integer arithmetic, and 45% functions with 0–4 parameters and empty bodies. Types refer to other declarations uniformly at random, in any file, before or after their use. That is a worst case for caches: real code mostly refers to nearby declarations and a few common types.
+The generator wrote 200 files of 500 declarations each: 25% structs with 2–7 fields, 10% enums with a `u8` backing and 3–9 members, 20% constants with integer arithmetic, and 45% functions with 0–4 parameters and empty bodies. Types refer to other declarations uniformly at random, in any file, before or after their use. That is a worst case for caches: real code mostly refers to nearby declarations and a few common types.
 
 | Measure | Value |
 |---|---|
