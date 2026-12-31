@@ -841,6 +841,11 @@ struct AskedOfC {
     not_c: DiagnosticKind,
 }
 
+struct WritableObject {
+    object: u32,
+    decl: u32,
+}
+
 struct FinishedItems {
     file: u32,
     marker: u32,
@@ -1044,6 +1049,7 @@ struct Checker {
     dead_imports: [..]u64,
     entry_ret: TypeId,
     report_failure: u32,
+    writable: [..]WritableObject,
 }
 
 struct LineBlock {
@@ -4528,7 +4534,7 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
             }
         }
     }
-    report(c, file, token, if is_soa(c, to) and is_aggregate(c, from) then DiagnosticKind.unsupported else DiagnosticKind.mismatch, u32(from), u32(to))
+    report(c, file, token, .mismatch, u32(from), u32(to))
 }
 
 fn void_pointer(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
@@ -5237,6 +5243,13 @@ fn soa_view(c: *Checker, o: Operand, form: u8, type: TypeId) -> Operand {
     from := from_in
     plain := c.types[to].soa
     row := soa_row(c, to)
+    if o.type == OPERAND_ADDRESS and views_rows(c, to, from) and value_of(o) & IR_CONST == 0 {
+        op := c.body.code.ops[c.body.first + value_of(o)]
+        if op.kind == .data {
+            drop_address(c, value_of(o))
+            return constant_place(c, constant_rows(c, file, token, Operand.{ .type = from, .ref = op.a }, to))
+        }
+    }
     temporary := o.type == OPERAND_LOCAL and slot_at(c, o.ref).name == .none
     if is_array(c, from) and TypeId(c.types[from].arg0) == row and c.types[from].index == 0 and (plain == from or is_slice(c, plain) and temporary) {
         from = soa_type(c, file, token, from)
@@ -5299,7 +5312,7 @@ fn wraps(c: *Checker, from: TypeId, to: TypeId) -> bool {
     if is_outcome(c, from) or is_outcome(c, to) {
         return convert_outcome(c, file, token, o, to)
     }
-    if wraps(c, from, to) or elem != .none and !is_memory_optional(c, from) and (is_slice(c, elem) or is_memory_optional(c, elem)) {
+    if wraps(c, from, to) or elem != .none and !is_memory_optional(c, from) and (is_slice(c, elem) or is_soa(c, elem) or is_memory_optional(c, elem)) {
         return wrap_memory(c, file, token, o, to)
     }
     if is_soa(c, to) and (is_array(c, from) or is_soa(c, from)) {
@@ -5421,8 +5434,20 @@ fn slices_array(c: *Checker, o: Operand, to: TypeId) -> bool {
     return is_constant(o) and is_slice(c, to) and is_value_type(o.type) and is_array(c, o.type) and c.types[o.type].arg0 == c.types[to].arg0
 }
 
-fn refuses_slice(c: *Checker, file: u32, token: u32, array: TypeId) -> bool {
-    held := if c.types[array].arg1 != 0 then growable_in(c, TypeId(c.types[array].arg0)) else .none
+fn writable_at(c: *Checker, at: u32) -> ?*WritableObject {
+    if c.writable.len == 0 {
+        return nil
+    }
+    object := object_of(&c.ir, at)
+    k := lower_bound(c.writable, u64(object), fn(x) => u64(x.object))
+    return if k < c.writable.len and c.writable[k].object == object then &c.writable[k] else nil
+}
+
+fn refuses_slice(c: *Checker, file: u32, token: u32, o: Operand) -> bool {
+    held := if c.types[o.type].arg1 != 0 then growable_in(c, TypeId(c.types[o.type].arg0)) else .none
+    if held != .none and writable_at(c, value_of(o)) {
+        return false
+    }
     if held != .none {
         report(c, file, token, .data_held, .arg2 = u32(held))
     }
@@ -5430,7 +5455,7 @@ fn refuses_slice(c: *Checker, file: u32, token: u32, array: TypeId) -> bool {
 }
 
 @noinline fn sliced_constant(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
-    if refuses_slice(c, file, token, o.type) {
+    if refuses_slice(c, file, token, o) {
         return poison
     }
     at := reserve_data(c, file, token, to)
@@ -5439,6 +5464,67 @@ fn refuses_slice(c: *Checker, file: u32, token: u32, array: TypeId) -> bool {
     }
     put_data(c, false, at, to, o)
     return Operand.{ .type = to, .ref = at }
+}
+
+@cold fn constant_columns(c: *Checker, file: u32, token: u32, rows: Operand, to: TypeId) -> Operand {
+    at := reserve_data(c, file, token, to)
+    if at == NO_SLOT {
+        return poison
+    }
+
+    row := soa_row(c, to)
+    from := c.types[row].arg0
+    decl := c.types[to].arg0
+    stride := check_type_size(c, row)
+    for k in 0..c.decls[decl].member_count {
+        member := c.decls[from].members + k
+        size := check_type_size(c, c.members[member].type)
+        source := u64(value_of(rows)) + check_field_offset(c, field_layout(c, from, member))
+        column := u64(at) + check_field_offset(c, field_layout(c, decl, c.decls[decl].members + k))
+        for i in 0..c.types[rows.type].arg1 {
+            c.ir.data[column + i * size:size] = c.ir.data[source + i * stride:size]
+            copy_relocs(c, false, u32(column + i * size), u32(source + i * stride), size)
+        }
+    }
+    return Operand.{ .type = to, .ref = at }
+}
+
+@cold fn constant_view(c: *Checker, file: u32, token: u32, items: Operand, to: TypeId) -> Operand {
+    at := reserve_data(c, file, token, to)
+    if at == NO_SLOT {
+        return poison
+    }
+
+    soa := is_soa(c, to)
+    n := c.types[if soa then c.types[items.type].soa else items.type].arg1
+    decl := c.types[to].arg0
+    from := c.types[items.type].arg0
+    columns := if soa then c.decls[from].member_count else 1
+    for k in 0..(if n != 0 then columns else 0) {
+        slot := at + u32(check_field_offset(c, field_layout(c, decl, c.decls[decl].members + k)))
+        start := if soa then check_field_offset(c, field_layout(c, from, c.decls[from].members + k)) else 0
+        mem.unaligned_store(c.ir.data.ptr + slot, u64(value_of(items)) + start)
+        add_reloc(&c.ir.data_relocs, slot)
+    }
+    for k in columns..columns + 1 + u32(is_growable(c, to)) {
+        mem.unaligned_store(c.ir.data.ptr + at + check_field_offset(c, field_layout(c, decl, c.decls[decl].members + k)), n)
+    }
+    return Operand.{ .type = to, .ref = at }
+}
+
+fn views_rows(c: *Checker, to: TypeId, rows: TypeId) -> bool {
+    plain := c.types[to].soa
+    own := if is_soa(c, rows) then c.types[rows].soa else rows
+    return is_soa(c, to) and is_array(c, own) and (plain == own or is_slice(c, plain) and c.types[plain].arg0 == c.types[own].arg0)
+}
+
+@cold fn constant_rows(c: *Checker, file: u32, token: u32, rows: Operand, to: TypeId) -> Operand {
+    items := rows
+    if is_soa(c, to) and !is_soa(c, rows.type) {
+        columns := soa_type(c, file, token, rows.type)
+        items = if columns != .none then constant_columns(c, file, token, rows, columns) else poison
+    }
+    return if items.type == .none or items.type == to then items else constant_view(c, file, token, items, to)
 }
 
 @noinline fn reshape(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
@@ -5512,6 +5598,12 @@ fn refuses_slice(c: *Checker, file: u32, token: u32, array: TypeId) -> bool {
     }
     if points_inside(c, from, to) {
         return inside_address(c, file, token, o)
+    }
+    if is_constant(o) and views_rows(c, to, from) {
+        return constant_rows(c, file, token, o, to)
+    }
+    if is_constant(o) and is_growable(c, from) and views(c, from, to) {
+        return Operand.{ .type = to, .ref = o.ref }
     }
     if !refuse_uncalled(c, file, token, o, to) {
         report_mismatch(c, file, token, from, to)
@@ -12681,11 +12773,22 @@ fn reserve_bytes(c: *Checker, file: u32, token: u32, size: u64, align: u32 = 1) 
     return at
 }
 
+fn starts_variable(c: *Checker) -> bool {
+    return c.nclaims != 0 and c.decls[c.claims[c.nclaims - 1]].kind == DECL_VAR
+}
+
+fn note_writable(c: *Checker) {
+    if starts_variable(c) {
+        c.writable.push(WritableObject.{ .object = u32(c.ir.objects.len) - 1 })
+    }
+}
+
 fn reserve_data(c: *Checker, file: u32, token: u32, type: TypeId) -> u32 {
     from := c.ir.data.len
     at := reserve_bytes(c, file, token, check_type_size(c, type), .align = check_type_align(c, type))
     if at != NO_SLOT {
         c.ir.data[from..] = 0
+        note_writable(c)
     }
     return at
 }
@@ -18499,7 +18602,7 @@ fn put_defaults(c: *Checker, at: u64, type: TypeId, global: bool = false) -> voi
         return v
     }
     if slices_array(c, v, type) {
-        return if refuses_slice(c, file, token, v.type) then poison else v
+        return if refuses_slice(c, file, token, v) then poison else v
     }
     x := check_convert(c, file, token, v, type)
     if x.type != .none and !is_constant(x) {
@@ -18512,8 +18615,7 @@ fn put_defaults(c: *Checker, at: u64, type: TypeId, global: bool = false) -> voi
 @cold fn constant_growable(c: *Checker, file: u32, token: u32, base: int, n: int, target: TypeId) {
     pop_to(c, base)
     if n != 0 {
-        global := c.decls[c.claims[c.nclaims - 1]].kind == DECL_VAR
-        report(c, file, token, if global then DiagnosticKind.global_growable else DiagnosticKind.constant_growable, .arg2 = u32(target))
+        report(c, file, token, .constant_growable, .arg2 = u32(target))
         push_operand(c, token, poison)
         return
     }
@@ -18529,7 +18631,7 @@ fn put_defaults(c: *Checker, at: u64, type: TypeId, global: bool = false) -> voi
     token := c.stack[base].token
     target: TypeId = .none
     type := array_literal_type(c, file, m, base, typed, &target)
-    if target != .none {
+    if target != .none and (n == 0 or !starts_variable(c)) {
         constant_growable(c, file, token, base, n, target)
         return
     }
@@ -18556,6 +18658,9 @@ fn put_defaults(c: *Checker, at: u64, type: TypeId, global: bool = false) -> voi
     while adopt and c.ir.objects[c.ir.objects.len - 1] > first {
         _ = c.ir.objects.pop()
     }
+    while c.writable.len != 0 and c.writable[c.writable.len - 1].object >= u32(c.ir.objects.len) {
+        _ = c.writable.pop()
+    }
     at := if !ok then NO_SLOT else if adopt then first else reserve_data(c, file, token, type)
     k = 0
     while at != NO_SLOT and !adopt and k < n {
@@ -18563,8 +18668,9 @@ fn put_defaults(c: *Checker, at: u64, type: TypeId, global: bool = false) -> voi
         k += 1
     }
 
+    items := if at != NO_SLOT then Operand.{ .type = type, .ref = at } else poison
     pop_to(c, base)
-    push_operand(c, token, if at != NO_SLOT then Operand.{ .type = type, .ref = at } else poison)
+    push_operand(c, token, if target != .none and at != NO_SLOT then constant_rows(c, file, token, items, target) else items)
 }
 
 @cold fn put_unnamed(c: *Checker, at: u64, decl: u32) {
@@ -25055,6 +25161,46 @@ fn finish_signature(c: *Checker, decl: u32) -> bool {
     return unsettled
 }
 
+@cold fn copy_writable(c: *Checker, decl: u32, token: u32, object: u32) -> u32 {
+    d := c.decls[decl]
+    from := c.ir.objects[object]
+    size := u64(object_end(&c.ir, object) - from)
+    type := intern_type(c, TYPE_ARRAY, u32(TypeId.u64), (size + 7) / 8)
+    at := reserve_global(c, d.file, token, type)
+    if at == NO_SLOT {
+        return 0
+    }
+
+    c.ir.globals[at:size] = c.ir.data[from:size]
+    copy_relocs(c, true, at, from, size)
+    c.decls.push(Decl.{ .name = d.name, .phase = PHASE_CHECKED, .file = d.file, .first = d.first, .root = d.root, .type = type, .value = at })
+    return u32(c.decls.len) - 1
+}
+
+@cold fn move_writable(c: *Checker, decl: u32, token: u32, first: int) -> bool {
+    relocs := &c.ir.global_relocs
+    k := first
+    while k < relocs.len {
+        slot := relocs[k]
+        k += 1
+        word := mem.unaligned_load(u64, c.ir.globals.ptr + slot)
+        x := if slot_fn(word) != 0 or is_global_word(word) then nil else writable_at(c, u32(word))
+        if !x {
+            continue
+        }
+
+        if x.decl == 0 {
+            x.decl = copy_writable(c, decl, token, x.object)
+        }
+        if x.decl == 0 {
+            return false
+        }
+        mem.unaligned_store(c.ir.globals.ptr + slot, global_word(x.decl, word - u64(c.ir.objects[x.object])))
+        c.names_globals = true
+    }
+    return true
+}
+
 @noinline fn set_global(c: *Checker, decl: u32, node: u32) {
     d := &c.decls
     file := d[decl].file
@@ -25117,7 +25263,11 @@ fn finish_signature(c: *Checker, decl: u32) -> bool {
     if given or kind == .var_type and has_defaults(c, t) {
         at = reserve_global(c, file, token, t)
         if at != NO_SLOT and given {
+            first := c.ir.global_relocs.len
             put_data(c, true, at, t, x)
+            if c.writable.len != 0 and !move_writable(c, decl, token, first) {
+                return
+            }
         } else if at != NO_SLOT {
             put_defaults(c, u64(at), t, .global = true)
         }
@@ -30027,6 +30177,7 @@ export fn check_free(c: *Checker) {
     c.method_sets.free()
     c.asked_of_c.free()
     c.dead_imports.free()
+    c.writable.free()
     c.first_sets.free()
     c.type_sites.free()
     c.captures.free()

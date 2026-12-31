@@ -1,6 +1,6 @@
 # Allocators and the context
 
-Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, section 9 the addresses in constants that allocators need, section 10 the allocators, section 11 the arenas, section 12 variables in constants and what the context starts with, and section 13 the temporary arena.
+Written 2026-12-29 for the owner's decisions. Two of them came earlier: every chibi function receives a hidden context (2026-11-18), and `[..]T` takes its memory from an allocator in it once function values exist (2026-12-09). Function values are built. When this was written, the context was an empty pointer that no code could read, and every `[..]T` grew with C's `realloc`. Section 8 describes the context as built on 2026-12-30, section 9 the addresses in constants that allocators need, section 10 the allocators, section 11 the arenas, section 12 variables in constants and what the context starts with, section 13 the temporary arena, section 14 the compiler on chibi's arena, and section 15 lists that start filled in a library.
 
 **Decided 2026-12-29 (owner): A, A and C.** "Agreed on all counts, except, I'd want 2c to be C. The user should have full control over what is in the context." So an array keeps a pointer to its allocator, an assignment to `context.allocator` lasts to the end of its block, and a program adds fields of its own to the context. The text below is the sheet as the owner read it, with Claude's recommendation of A for the third question.
 
@@ -332,7 +332,6 @@ My first version looked at the numbers in memory instead and took each one that 
 **What stays open.**
 
 - Two constants can't point at each other: "`IDLE` depends on itself through `WALK`". One compile-time function can build both and return them in one struct.
-- In an imported file, `xs: []int = .[ 1, 2, 3 ]` points at constant data, so `xs[0] = 5` stops the program. In the file you run, the same line makes elements that can be changed.
 - When a function's local has ended, its address kept as a number isn't recognized.
 - Compile-time code that frees C's memory twice can crash the compiler, as it would crash a program.
 
@@ -441,7 +440,7 @@ A loop that pushes to a list still reads number fields once ([vector-math.md](ve
 
 - An empty list takes the allocator of whoever pushes first (section 6).
 - `p.* = .{ .hp = 3 }` and `a.new(World.{ .hp = 3 })` still build the value on the stack. For a very large struct write `w := a.new(World)` and then `w.hp = 3`.
-- When an allocator has no memory for a list, the message names the line in chibi's own list code, `<[..]T>:20`, and not the push that needed it. A debugger shows the caller.
+- When an allocator has no memory for a list, the message names the line in chibi's own list code, `<[..]T>:23`, and not the push that needed it. A debugger shows the caller.
 - `allocator` must be the first field of an allocator of your own, and nothing checks that. Copying the `Allocator` out of its struct breaks it, because its function then casts the wrong address.
 - If a program has a function named `run` that takes a `*Allocator`, `c_heap.run(…)` could mean either, and is an error. `(c_heap.run)(…)` calls the field.
 
@@ -775,3 +774,52 @@ Only a new block goes through it, so this costs nothing. A list of the compiler 
 **What it costs.** Nothing: compiling the compiler takes as many instructions (+0.004%), and the most memory it holds went from 32.9 to 32.6 MB.
 
 **Lists stay on the C heap.** Compiling the compiler makes 4,300 calls that take memory for lists and tables, and 3,400 that free it. Together they are 0.2% of its instructions, so `context.temp` could save no more than that. In return every function of the compiler would get the address of its context as an argument, because C calls some of them (section 13).
+
+## 15. Lists that start filled in a library
+
+Built 2026-12-31. A variable of a library file, or of a package, may start with a filled `[..]T`:
+
+```chibi
+package waves
+
+pub struct Foe { name: string, hp: int }
+pub struct Wave { delay: f32, foes: [..]Foe }
+
+pub all: [..]Wave = .[
+    .{ 0, .[ .{ "bat", 3 }, .{ "ox", 20 } ] },
+    .{ 8, .[ .{ "wolf", 9 } ] },
+]
+```
+
+A program uses it like any other list: `waves.all[1].foes.push(.{ "rat", 1 })`. Until now only the file you run could have such a line. Elsewhere it was an error, because no code runs there that could copy the elements to the heap.
+
+**How it works.** No such code runs now either. The compiler puts the elements into the program's own memory, where they can be changed. The list has a pointer, a length and a capacity as usual, but no allocator. When it first needs more room, it takes new memory from `context.allocator` and copies its elements there. From then on it is a list like any other. `free()` on a list that never grew only empties it.
+
+| | A copy when the program starts (planned 2026-12-15) | Memory of the program (built) |
+|---|---|---|
+| A list that the program never uses | is copied all the same | costs nothing |
+| A library that C code calls, without a file that runs | needs a call that starts it | works |
+| Order of the imports | decides which list is filled first | doesn't matter |
+| Changing an element | the same | the same |
+| The first `push` | grows the list | grows the list and copies its elements once |
+
+**What may be in it.** Everything a starting value can hold: lists in structs, arrays, slices, optionals, unions and other lists, `@soa [..]T`, and what a function computes, as in `pub squares := first_squares(100)` or a tree that `build()` returns. Items may point at each other, also in circles.
+
+**Slices too.** The same now holds for all memory that a starting value leads to. In a library `sizes: []int = .[ 1, 2, 3 ]` pointed at constant data, so `sizes[0] = 5` stopped the program, though the same line in the file you run worked. Now both work. Memory of a named constant, a default or a string still can't be changed, in either file.
+
+**Rules.**
+
+- A constant, a default and a `$` value still take only an empty list (decided 2026-12-16).
+- While a list has memory, its `allocator` can't be set. That holds for every list, so also for one that starts filled. Call `free()` first, or fill a second list with `push_all`.
+- A function that fills such a list while compiling must leave it on the C heap, as it does if nothing sets its `allocator`. Memory of an arena would be gone when the program starts: "a variable can't start with a `[..]int` that compile-time code filled through an allocator of its own".
+- Copying the list, as in `mine := waves.all`, shares the elements, as it does for any list.
+
+**`@soa` constants.** On the way, constants got them as well. `const FOES: @soa [2]Foe = .[ .{ 3, 1.5 }, .{ 20, 0.5 } ]` said "the checker doesn't support this yet". Now the compiler sorts the rows into columns while compiling, also for `@soa []Foe`, inside structs, and where a function takes a constant array as an `@soa []Foe`.
+
+**What it costs.** Compiling the compiler takes 0.07% more instructions, all of it for the longer list functions. Pushing to a list takes as long as before. A new `@soa` list with eight items takes 11% less time with GCC and 18% less in `chibi run`, and as much as before with clang. One million numbers in a list compile and run in 0.4 s, 40,000 lists in a list in 0.1 s, with a compiler built for debugging.
+
+**What stays open.** Computing 10,000 constants that each push to a different list of the same variable takes seconds, because the variable goes back to its starting value after each.
+
+**How it was tested.** 9,000 random programs, each in three forms: with the variables in the file that runs, in a library file and in a package. All three print what a model in Python says, also through GCC, clang and the address sanitizer where I tried it. Graphs whose nodes point at each other hash the same as the same graph built when the program runs.
+
+**Prior art.** Go does the same for a slice literal of a package's variable. The elements become a static array that the variable points at ([sched.go](https://github.com/golang/go/blob/go1.25.0/src/cmd/compile/internal/staticinit/sched.go#L382-L397)), and an `append` that needs more room copies them ([slice.go](https://github.com/golang/go/blob/go1.25.0/src/runtime/slice.go#L152-L154)). Go's garbage collector tells which memory isn't its own; here the missing allocator says so. Swift turns an array literal of constants into a variable "statically initialized and allocated in the data section" ([ObjectOutliner.swift](https://github.com/swiftlang/swift/blob/775f921729e68913f6caa56f24a78d8a3ac7711c/SwiftCompilerSources/Sources/Optimizer/FunctionPasses/ObjectOutliner.swift#L16-L36)). C++ fills a `std::vector` like this by code that runs before `main`, and leaves the order across files open. Rust refuses it.

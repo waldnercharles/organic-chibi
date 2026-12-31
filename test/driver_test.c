@@ -3614,7 +3614,7 @@ TEST_CASE(runs_own_allocators)
         "0 0\n"
         "4224 544 19 2 5\n"
         "288 107 1\n"
-        "<[..]T>:21: trap: out of memory: an allocator returned nil\n",
+        "<[..]T>:23: trap: out of memory: an allocator returned nil\n",
         "0 2 100 imp 0\n"
         "0 0\n"
         "4224 544 19 2 5\n"
@@ -4293,9 +4293,79 @@ TEST_CASE(starts_contexts)
         "1 1 8\n"
         "16 9\n"
         "8 108 7\n",
-        "<[..]T>:21: trap: an allocator was used before it was set up\n",
+        "<[..]T>:23: trap: an allocator was used before it was set up\n",
     };
     REQUIRE(runs_alike(STARTED_CONTEXTS, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
+static const char COLUMN_CONSTANTS[] =
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "struct Row { x: f32, on: bool, tag: string, n: u16 }\n"
+    "struct Level { rows: @soa [2]Row, view: ?@soa []Row }\n"
+    "\n"
+    "const PLAIN := Row.[ .{ 1, true, \"a\", 1 }, .{ 2, false, \"bc\", 2 }, .{ 3, true, \"d\", 3 } ]\n"
+    "const FIXED: @soa [2]Row = .[ .{ 1.5, true, \"x\", 7 }, .{ 2.5, false, \"yy\", 8 } ]\n"
+    "const LEVELS := Level.[ .{ .rows = FIXED, .view = nil }, .{ .rows = .[ .{ 5, true, \"l\", 1 }, .{ 6, true, \"m\", 2 } ], .view = .[ .{ 7, false, \"v\", 3 } ] } ]\n"
+    "const EMPTY: @soa []Row = .[]\n"
+    "const SUM := total(FIXED[0..]) * 10 + total(LEVELS[1].view!!)\n"
+    "const LAST := FIXED.tag[1]\n"
+    "\n"
+    "fn total(rows: @soa []Row) -> int {\n"
+    "    n := 0\n"
+    "    for row in rows {\n"
+    "        n += int(row.n) + row.tag.len\n"
+    "    }\n"
+    "    return n\n"
+    "}\n"
+    "\n"
+    "fn show(rows: @soa []Row) {\n"
+    "    for row in rows {\n"
+    "        _ = say(\"%g%s%.*s%d \", f64(row.x), (if row.on then \"+\" else \"-\").ptr, i32(row.tag.len), row.tag.ptr, i32(row.n))\n"
+    "    }\n"
+    "    _ = say(\"%d\\n\", i32(rows.len))\n"
+    "}\n"
+    "\n"
+    "fn copy() {\n"
+    "    rows: @soa [3]Row = PLAIN\n"
+    "    rows.n[1] = 50\n"
+    "    show(rows[0..])\n"
+    "    pair := FIXED\n"
+    "    pair[0] = .{ 9, false, \"nine\", 9 }\n"
+    "    show(pair[0..])\n"
+    "    part: ?@soa []Row = PLAIN\n"
+    "    if part {\n"
+    "        show(part[1..])\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "show(PLAIN)\n"
+    "show(FIXED[0..])\n"
+    "show(EMPTY)\n"
+    "for &level in LEVELS {\n"
+    "    show(level.rows[0..])\n"
+    "    show(level.view ?\? EMPTY)\n"
+    "}\n"
+    "copy()\n"
+    "_ = say(\"%d %.*s\\n\", i32(SUM), i32(LAST.len), LAST.ptr)\n";
+
+TEST_CASE(keeps_columns_in_constants)
+{
+    static const char *const RUNS[] = {
+        "1+a1 2-bc2 3+d3 3\n"
+        "1.5+x7 2.5-yy8 2\n"
+        "0\n"
+        "1.5+x7 2.5-yy8 2\n"
+        "0\n"
+        "5+l1 6+m2 2\n"
+        "7-v3 1\n"
+        "1+a1 2-bc50 3+d3 3\n"
+        "9-nine9 2.5-yy8 2\n"
+        "2-bc2 3+d3 2\n"
+        "184 yy\n",
+    };
+    REQUIRE(runs_alike(COLUMN_CONSTANTS, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;
 }
 
@@ -6561,6 +6631,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(points_constants_at_variables);
     RUN_TEST_CASE(points_constants_across_files);
     RUN_TEST_CASE(starts_contexts);
+    RUN_TEST_CASE(keeps_columns_in_constants);
     RUN_TEST_CASE(gives_threads_arenas);
     RUN_TEST_CASE(starts_contexts_of_threads);
     RUN_TEST_CASE(moves_arguments_from_c);

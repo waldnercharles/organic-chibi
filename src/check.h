@@ -88,6 +88,12 @@ typedef struct
     u16 not_c;
 } AskedOfC;
 
+typedef struct
+{
+    u32 object;
+    u32 decl;
+} WritableObject;
+
 typedef enum
 {
     TYPE_NONE,
@@ -1275,6 +1281,7 @@ typedef struct
     GROWABLE(u64) dead_imports;
     u32 entry_ret;
     u32 report_failure;
+    GROWABLE(WritableObject) writable;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

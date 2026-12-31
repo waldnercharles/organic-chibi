@@ -3356,6 +3356,17 @@ fn eval_is_c_heap(e: *Evaluator, word: u64) -> bool {
     return heap.phase >= PHASE_RESOLVED and word == bitcast(u64, e.memory) + (exact_bits(&c.exacts, heap.value) & 0xFFFFFFFF)
 }
 
+fn eval_mark_elements(e: *Evaluator, elem: TypeId, at: u64, n: u64) -> bool {
+    p := bitcast(*u64, at).*
+    size := check_type_size(e.c, elem)
+    if size != 0 and n > EVAL_SIZE / size or !eval_mark(e, p, n * size) {
+        return false
+    }
+    eval_mark_word(e, at)
+    eval_mark_items(e, p, elem, n, e.cast)
+    return true
+}
+
 @cold fn eval_mark_growable(e: *Evaluator, type: TypeId, at: u64) -> bool {
     c := e.c
     decl := c.types[type].arg0
@@ -3364,15 +3375,28 @@ fn eval_is_c_heap(e: *Evaluator, word: u64) -> bool {
     if e.cast and eval_owned(e, bitcast(*u64, at).*, 0) == EVAL_NONE {
         return true
     }
-    if bitcast(*u64, at + check_field_offset(c, field_layout(c, decl, end - 3))).* != 0 {
-        report(c, e.keep_file, e.keep_token, .eval_growable, .arg2 = u32(type))
-        return false
+    kept := at + check_field_offset(c, field_layout(c, decl, end - 1))
+    allocator := bitcast(*u64, kept).*
+    n := bitcast(*u64, at + check_field_offset(c, field_layout(c, decl, end - 3))).*
+    if n != 0 {
+        writable := starts_variable(c)
+        if !writable or allocator != 0 and !eval_is_c_heap(e, allocator) {
+            report(c, e.keep_file, e.keep_token, if writable then DiagnosticKind.eval_growable_allocator else .eval_growable, .arg2 = u32(type))
+            return false
+        }
+        for k in first..end - 3 {
+            elem := TypeId(c.types[c.members[k].type].arg0)
+            if !eval_mark_elements(e, elem, at + check_field_offset(c, field_layout(c, decl, k)), n) {
+                return false
+            }
+        }
+        eval_clear(e, kept, 8)
+        return true
     }
     for k in first..end - 1 {
         eval_clear(e, at + check_field_offset(c, field_layout(c, decl, k)), 8)
     }
-    kept := at + check_field_offset(c, field_layout(c, decl, end - 1))
-    if eval_is_c_heap(e, bitcast(*u64, kept).*) {
+    if eval_is_c_heap(e, allocator) {
         eval_clear(e, kept, 8)
         return true
     }
@@ -3443,15 +3467,8 @@ fn eval_mark_string(e: *Evaluator, at: u64) -> bool {
 
 fn eval_mark_slice(e: *Evaluator, elem: TypeId, at: u64) -> bool {
     words := bitcast([*]u64, at)
-    p := words[0]
     n := words[1]
-    if p == 0 and n == 0 {
-        return true
-    }
-    size := check_type_size(e.c, elem)
-    if (size == 0 or n <= EVAL_SIZE / size) and eval_mark(e, p, n * size) {
-        eval_mark_word(e, at)
-        eval_mark_items(e, p, elem, n, e.cast)
+    if words[0] == 0 and n == 0 or eval_mark_elements(e, elem, at, n) {
         return true
     }
     if n == 0 and !e.cast {
@@ -3599,6 +3616,7 @@ fn eval_copy(e: *Evaluator, from: u64, size: u64, align: u32) -> u32 {
     if at != NO_SLOT {
         data[start..at] = 0
         data[at:size] = bitcast([*]u8, from)[0:size]
+        note_writable(e.c)
     }
     return at
 }

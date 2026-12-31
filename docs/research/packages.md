@@ -719,7 +719,6 @@ A line of an imported package costs 126 instructions more than a line of the pro
 
 ### Limits
 
-- A package's variable can't start with a filled `[..]T` yet. The owner decided on 2026-12-15 that it may. It comes next.
 - `foes.$(…)`, a name made at compile time after a package's name, isn't supported.
 - `pub import` hands on only folders, not chibi's own packages or C headers.
 - The function that renames the members of a C header must stand in the package that imports the header.
