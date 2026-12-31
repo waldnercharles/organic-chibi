@@ -4210,6 +4210,61 @@ fn holds_inside(c: *Checker, whole: TypeId, type: TypeId) -> bool {
     return false
 }
 
+fn load_words(c: *Checker, at: u32, address: u32, type: TypeId) -> Operand {
+    ops := c.body.code.ops[c.body.first + at..]
+    ops[0] = IrOp.{ .kind = .load_at, .type = type, .a = address }
+    if !is_pair_type(c, type) {
+        return Operand.{ .type = type, .ref = REF_VALUE | at }
+    }
+    ops[1] = IrOp.{ .kind = .second, .type = second_type(c, type) }
+    return make_pair(c, type, at, at + 1)
+}
+
+fn early_load(c: *Checker, block: u32, place: Operand) -> Operand {
+    type := place_type(c, place)
+    if place.type != OPERAND_LOCAL {
+        return load_words(c, block, value_of(place), type)
+    }
+
+    ops := c.body.code.ops[c.body.first + block..]
+    weigh(c, place.ref)
+    ops[0] = IrOp.{ .kind = .load, .type = slot_at(c, place.ref).type, .a = place.ref }
+    if !is_pair_type(c, type) {
+        return Operand.{ .type = type, .ref = REF_VALUE | block }
+    }
+
+    weigh(c, place.ref + 1)
+    ops[1] = IrOp.{ .kind = .load, .type = slot_at(c, place.ref + 1).type, .a = place.ref + 1 }
+    return make_pair(c, type, block, block + 1)
+}
+
+@cold fn open_early(c: *Checker, at: int, block: u32) {
+    o := c.stack[at].operand
+    from := place_type(c, o)
+    value := optional_elem(c, from)
+    read := before_op(block + 1)
+    trusted := !drops_errors(c) and find_read(c, read) != NO_CELL
+    if trusted {
+        use_read(c, c.body.file, c.stack[at].token, read)
+    }
+
+    if !trusted or is_aggregate(c, value) {
+        type := if trusted then value else from
+        copy := temp_slot(c, type)
+        fill_block(c, block, copy, .nop, 0, type, o)
+        c.stack[at].operand = Operand.{ .type = OPERAND_LOCAL, .ref = copy }
+        return
+    }
+
+    address := value_of(o)
+    if o.type == OPERAND_LOCAL {
+        weigh(c, o.ref)
+        c.body.code.ops[c.body.first + block] = IrOp.{ .kind = .addr, .type = pointer_type(c, value), .a = o.ref }
+        address = block
+    }
+    c.stack[at].operand = load_words(c, block + 1, address, value)
+}
+
 @noinline fn settle_item(c: *Checker, at: int, to: TypeId) -> u32 {
     o := c.stack[at].operand
     block := early_block(c, at, o)
@@ -4221,35 +4276,14 @@ fn holds_inside(c: *Checker, whole: TypeId, type: TypeId) -> bool {
     if from == to or wraps and is_checked(c, o) {
         return block
     }
-    if holds_inside(c, to, from) or is_soa(c, to) and c.types[to].soa == from {
+    if is_memory_optional(c, from) and optional_elem(c, from) == to {
+        open_early(c, at, block)
+    } else if holds_inside(c, to, from) or is_soa(c, to) and c.types[to].soa == from {
         copy := temp_slot(c, from)
         fill_block(c, block, copy, .nop, 0, from, o)
         c.stack[at].operand = Operand.{ .type = OPERAND_LOCAL, .ref = copy }
     }
     return NO_SLOT
-}
-
-fn early_load(c: *Checker, block: u32, place: Operand) -> Operand {
-    type := place_type(c, place)
-    ops := c.body.code.ops[c.body.first + block..]
-    local := place.type == OPERAND_LOCAL
-    if local {
-        weigh(c, place.ref)
-        ops[0] = IrOp.{ .kind = .load, .type = slot_at(c, place.ref).type, .a = place.ref }
-    } else {
-        ops[0] = IrOp.{ .kind = .load_at, .type = type, .a = value_of(place) }
-    }
-    if !is_pair_type(c, type) {
-        return Operand.{ .type = type, .ref = REF_VALUE | block }
-    }
-
-    if local {
-        weigh(c, place.ref + 1)
-        ops[1] = IrOp.{ .kind = .load, .type = slot_at(c, place.ref + 1).type, .a = place.ref + 1 }
-    } else {
-        ops[1] = IrOp.{ .kind = .second, .type = second_type(c, type) }
-    }
-    return make_pair(c, type, block, block + 1)
 }
 
 @noinline fn load_lanes(c: *Checker, at: int, place: Operand, vector: TypeId) -> Operand {
@@ -9193,6 +9227,21 @@ fn condition(c: *Checker, file: u32, token: u32, cond_in: Operand) -> u32 {
     return operand_ir(c, cond)
 }
 
+fn first_unread(c: *Checker, at: int) -> u32 {
+    k := u32(c.unread.len)
+    while k > 0 and c.unread[k - 1].at >= at {
+        k -= 1
+    }
+    return k
+}
+
+fn keep_unread(c: *Checker, from: u32, to: u32, at: u32, done: u32) -> u32 {
+    c.unread[to] = c.unread[from]
+    c.unread[to].at = at
+    c.unread_done = if from < done then to + 1 else c.unread_done
+    return to + 1
+}
+
 fn drop_unread(c: *Checker, at: int) {
     while c.unread.len > 0 and c.unread[c.unread.len - 1].at >= at {
         _ = c.unread.pop()
@@ -9234,7 +9283,9 @@ fn may_change(c: *Checker, o: Operand) -> bool {
         if o.type != u.place.type or o.ref != u.place.ref or !may_change(c, o) {
             continue
         }
+        opens := c.body.lasting | c.body.late != 0 and is_memory_optional(c, place_type(c, o))
         u.block = check_emit(c, .nop)
+        note_late(c, if opens then late_place(c, o) else NO_CELL)
         emit(c, .nop)
         emit(c, .nop)
         emit(c, .nop)
@@ -10659,26 +10710,31 @@ fn compact_args(c: *Checker, gen: u32, first_arg: int, nargs: int) -> int {
     kinds := c.files[gfile].nodes.kinds
     node := params_first(c, gen)
     end := params_end(c, gen, node)
-    waiting := c.unread.len
-    while waiting > 0 and c.unread[waiting - 1].at >= first_arg {
-        waiting -= 1
-    }
+    from := first_unread(c, first_arg)
+    done := c.unread_done
+    to := from
+    c.unread_done = min(done, to)
 
     kept: u32 = 0
     for i in 0..nargs {
         if node != end {
             node = next_param(kinds, node + 1, end)
         }
-        if node != end and is_dollar_param(kinds, node) {
-            continue
+        drops := node != end and is_dollar_param(kinds, node)
+        item := c.stack[first_arg + i]
+        while from < c.unread.len and c.unread[from].at <= first_arg + i {
+            u := c.unread[from]
+            if !drops and u.at == first_arg + i and u.place.type == item.operand.type and u.place.ref == item.operand.ref {
+                to = keep_unread(c, from, to, u32(first_arg) + kept, done)
+            }
+            from += 1
         }
-        c.stack[first_arg + kept] = c.stack[first_arg + i]
-        if waiting < c.unread.len and c.unread[waiting].at == first_arg + i {
-            c.unread[waiting].at = u32(first_arg) + kept
-            waiting += 1
+        if !drops {
+            c.stack[first_arg + kept] = item
+            kept += 1
         }
-        kept += 1
     }
+    c.unread.resize(to)
     return kept
 }
 
@@ -10766,7 +10822,13 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_ar
         type := if k >= n - 1 and c.types[fn_].arg1 & FN_REST != 0 then TypeId(c.types[param].arg0) else param
         target := bare_type(c, type)
         whole := c.types[target].kind == TYPE_POINTER and TypeId(c.types[target].arg0) == type_of(c, item.operand)
-        if !whole and !is_optional(c, type) {
+        if whole or is_optional(c, type) {
+            continue
+        }
+        block := if is_place(item.operand) then early_block(c, first_arg + k, item.operand) else NO_SLOT
+        if block != NO_SLOT {
+            open_early(c, first_arg + k, block)
+        } else {
             item.operand = late_value(c, file, item.token, item.operand)
         }
     }
@@ -12724,12 +12786,17 @@ fn code_at(c: *Checker, placing: u32, node: u32) -> u32 {
 }
 
 fn move_unread(c: *Checker, first_arg: int) {
-    k := c.unread.len
-    while k > 0 and c.unread[k - 1].at >= first_arg - 2 {
-        k -= 1
-        u := &c.unread[k]
-        u.at = if u.at == first_arg - 2 then u32(first_arg) else u.at + 1
+    from := first_unread(c, first_arg - 2)
+    done := c.unread_done
+    to := from
+    c.unread_done = min(done, to)
+    for k in from..u32(c.unread.len) {
+        at := c.unread[k].at
+        if at != first_arg - 1 {
+            to = keep_unread(c, k, to, if at == first_arg - 2 then u32(first_arg) else at + 1, done)
+        }
     }
+    c.unread.resize(to)
 }
 
 fn adjust_receiver(c: *Checker, file: u32, first_arg: int, fn_: TypeId) {
