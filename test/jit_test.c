@@ -10700,6 +10700,85 @@ TEST_CASE(wide_optionals)
     return true;
 }
 
+static const char *const ADDRESSED_OPTIONAL_FUNCTIONS[] = {
+    "ad_filled", "ad_best", "ad_fields", "ad_inside", "ad_lates", "ad_captured", "ad_deferred",
+    "ad_named", "ad_placed", "ad_shared", "ad_indexed", "ad_counted", "ad_trusted",
+};
+
+static const CallCase ADDRESSED_OPTIONAL_CASES[] = {
+    { "ad_filled", 1, 5, 937, 0 },
+    { "ad_filled", 5, 3, 1431, 0 },
+    { "ad_filled", 10, 4, 2133, 0 },
+    { "ad_filled", 13, 1, 2453, 0 },
+    { "ad_best", 3, 2, 128, 0 },
+    { "ad_best", -1, 64, -11, 0 },
+    { "ad_best", 7, -3, 589613, 0 },
+    { "ad_best", 0, 6, 60, 0 },
+    { "ad_fields", 6, 9, 1198819, 0 },
+    { "ad_fields", 2, 7, 1336103, 0 },
+    { "ad_fields", 8, 8, 632526, 0 },
+    { "ad_fields", -6, 11, 1378551, 0 },
+    { "ad_inside", 5, 3, 2883621, 0 },
+    { "ad_inside", 10, 4, 5858224, 0 },
+    { "ad_inside", 13, 1, 6381477, 0 },
+    { "ad_inside", 1, 5, 1271715, 0 },
+    { "ad_lates", -1, 64, -76167, 0 },
+    { "ad_lates", 7, -3, 4166699, 0 },
+    { "ad_lates", 0, 6, 629498, 0 },
+    { "ad_lates", 3, 2, 390364, 0 },
+    { "ad_captured", 2, 7, 165, 0 },
+    { "ad_captured", 8, 8, 394, 0 },
+    { "ad_captured", -6, 11, -71, 0 },
+    { "ad_captured", 6, 9, 335, 0 },
+    { "ad_deferred", 10, 4, 82, 0 },
+    { "ad_deferred", 13, 1, 45, 0 },
+    { "ad_deferred", 1, 5, 45, 0 },
+    { "ad_deferred", 5, 3, 45, 0 },
+    { "ad_named", 7, -3, 1295, 0 },
+    { "ad_named", 0, 6, 239, 0 },
+    { "ad_named", 3, 2, 112, 0 },
+    { "ad_named", -1, 64, -267, 0 },
+    { "ad_placed", 8, 8, 379, 0 },
+    { "ad_placed", -6, 11, 34, 0 },
+    { "ad_placed", 6, 9, 250, 0 },
+    { "ad_placed", 2, 7, 145, 0 },
+    { "ad_shared", 13, 1, 206, 0 },
+    { "ad_shared", 1, 5, 263, 0 },
+    { "ad_shared", 5, 3, 194, 0 },
+    { "ad_shared", 10, 4, 652, 0 },
+    { "ad_indexed", 0, 6, 11579, 0 },
+    { "ad_indexed", 3, 2, 6944, 0 },
+    { "ad_indexed", -1, 64, -2981, 0 },
+    { "ad_indexed", 7, -3, 2639, 0 },
+    { "ad_counted", -6, 11, -398580, 0 },
+    { "ad_counted", 6, 9, 605253, 0 },
+    { "ad_counted", 2, 7, 34446, 0 },
+    { "ad_counted", 8, 8, 231276, 0 },
+    { "ad_trusted", 1, 5, 3, 0 },
+    { "ad_trusted", 5, 3, 7, 0 },
+    { "ad_trusted", 10, 4, 5, 0 },
+    { "ad_trusted", 13, 1, 15, 0 },
+};
+
+TEST_CASE(addressed_optionals)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, ADDRESSED_OPTIONALS));
+    for (size_t k = 0; k < sizeof ADDRESSED_OPTIONAL_CASES / sizeof ADDRESSED_OPTIONAL_CASES[0]; k++) {
+        CallCase t = ADDRESSED_OPTIONAL_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, ADDRESSED_OPTIONAL_FUNCTIONS, sizeof ADDRESSED_OPTIONAL_FUNCTIONS / sizeof ADDRESSED_OPTIONAL_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -10797,6 +10876,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(error_unions);
     RUN_TEST_CASE(large_failures);
     RUN_TEST_CASE(wide_optionals);
+    RUN_TEST_CASE(addressed_optionals);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);
     RUN_TEST_CASE(constant_division);

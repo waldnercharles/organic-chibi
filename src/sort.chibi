@@ -192,7 +192,7 @@ fn open_sort(c: *Checker, m: int, top: int) -> u32 {
     if !method and top == m + 1 {
         return c.sort
     }
-    type := type_of(c, if method then c.receivers[callee.ref].value else c.stack[m + 1].operand)
+    type := trusted_type(c, if method then c.receivers[callee.ref].value else c.stack[m + 1].operand)
     while method and is_value_type(type) and c.types[type].kind == TYPE_POINTER {
         type = TypeId(c.types[type].arg0)
     }
@@ -211,7 +211,7 @@ fn sorted_item(c: *Checker, type: TypeId) -> TypeId {
 }
 
 fn sort_fits(c: *Checker, file: u32, token: u32, first_arg: int, nargs: int, receiver: bool) -> bool {
-    type := if nargs != 0 then type_of(c, c.stack[first_arg].operand) else TypeId.none
+    type := if nargs != 0 then trusted_type(c, c.stack[first_arg].operand) else TypeId.none
     item := sorted_item(c, type)
     if item == .none or nargs == 1 and !is_ordered(c, item) {
         return false
@@ -250,7 +250,7 @@ fn is_read_only(c: *Checker, o: Operand) -> bool {
         return c.sort
     }
     first := c.stack[first_arg]
-    type := argument_type(c, file, first.token, first.operand)
+    type := if is_late(c, first.operand) then trusted_type(c, first.operand) else argument_type(c, file, first.token, first.operand)
     if type == .none {
         return 0
     }

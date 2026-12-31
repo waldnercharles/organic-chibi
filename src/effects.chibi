@@ -6,6 +6,7 @@ const STEP_GLOBAL := 0x40000000
 const STEP_ELEMENT := 0x80000000
 const STEP_LOCAL := 0x80000001
 const STEP_ANY := 0x80000002
+const STEP_INSIDE := 0x80000003
 
 const KEPT_OPS := 64
 const BATCH_BITS := 6
@@ -216,7 +217,11 @@ fn loses_type(c: *Checker, from: TypeId, to: TypeId) -> bool {
     if a == .none or b == .none or is_soa(c, a) and is_soa(c, b) and soa_row(c, a) == soa_row(c, b) {
         return false
     }
-    return a != b or c.types[pointer_part(c, from)].kind == TYPE_POINTER and c.types[pointer_part(c, to)].kind != TYPE_POINTER
+    single := c.types[pointer_part(c, to)].kind == TYPE_POINTER
+    if b == number_inside(c, a) {
+        return !single
+    }
+    return a != b or !single and c.types[pointer_part(c, from)].kind == TYPE_POINTER
 }
 
 @noinline fn note_cast(c: *Checker, file: u32, token: u32, v: u32, from: TypeId, to: TypeId) {
@@ -310,6 +315,10 @@ fn watch_path(c: *Checker, x: u32, params: u32) -> void {
     }
     if cell.kind == .load {
         watch_place(c, cell.a, .any_write, params)
+        inside := number_inside(c, pointee(c, cell.a))
+        if inside != .none and !is_private(c, cell.a, params) {
+            add_target(c, inside, STEP_INSIDE, .any_write)
+        }
     }
     watch_path(c, cell.a, params)
     if has_index(cell) {

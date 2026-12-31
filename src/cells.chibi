@@ -135,6 +135,15 @@ fn type_bit(type: TypeId) -> u32 {
     return 1 << (u32(type) & 31)
 }
 
+fn number_inside(c: *Checker, type: TypeId) -> TypeId {
+    return if check_is_flag_optional(c, type) then TypeId(c.types[type].arg0) else .none
+}
+
+fn loaded_bits(c: *Checker, type: TypeId) -> u32 {
+    inside := number_inside(c, type)
+    return type_bit(type) | (if inside != .none then type_bit(inside) else 0)
+}
+
 fn add_cell(c: *Checker, kind: CellKind, type: TypeId, a: u32, b: u32 = NO_CELL, op: IrKind = .nop) -> u32 {
     key := (u64(a) << 32 | u64(b)) +% u64(type) *% 0x9E3779B97F4A7C15 +% u64(kind)
     head := u32(key *% 0xBF58476D1CE4E5B9 >> 54)
@@ -156,7 +165,7 @@ fn add_cell(c: *Checker, kind: CellKind, type: TypeId, a: u32, b: u32 = NO_CELL,
         cell.loose = base.loose
         cell.outside = cell.outside or base.outside
         cell.reads_outside = base.reads_outside or kind == .load and base.outside
-        cell.loads = base.loads | (if kind == .load then type_bit(TypeId(c.types[base.type].arg0)) else 0)
+        cell.loads = base.loads | (if kind == .load then loaded_bits(c, TypeId(c.types[base.type].arg0)) else 0)
     }
     if kind in .{.element, .value} and b != NO_CELL {
         other := &c.cells[b]
@@ -622,12 +631,19 @@ fn has_index(cell: *Cell) -> bool {
     return cell.kind in .{.element, .value} and cell.b != NO_CELL
 }
 
+fn read_touch(c: *Checker, written: u32, x: u32) -> u8 {
+    if pointee(c, written) != number_inside(c, pointee(c, x)) {
+        return object_touch(c, written, x)
+    }
+    return if c.cells[written].kind in CellKind.slot..=CellKind.element then APART else either_reach(c, written, x)
+}
+
 fn path_touch(c: *Checker, written: u32, x: u32) -> u8 {
     cell := &c.cells[x]
     if cell.kind < .field {
         return APART
     }
-    reach := if cell.kind == .load then object_touch(c, written, cell.a) else APART
+    reach := if cell.kind == .load then read_touch(c, written, cell.a) else APART
     if reach < SHARED {
         reach = max(reach, path_touch(c, written, cell.a))
     }
@@ -1504,6 +1520,45 @@ fn find_read(c: *Checker, at: u32) -> u32 {
     return if v & IR_CONST == 0 and find_read(c, before_op(v)) != NO_CELL then before_op(v) else NO_CELL
 }
 
+fn is_unchecked(c: *Checker, o: Operand) -> bool {
+    if is_place(o) {
+        return is_memory_optional(c, place_type(c, o))
+    }
+    return is_value_type(o.type) and c.types[o.type].kind == TYPE_OPTIONAL and !is_nonnil(o)
+}
+
+fn is_late(c: *Checker, o: Operand) -> bool {
+    if c.body.lasting | c.body.late == 0 or !is_unchecked(c, o) {
+        return false
+    }
+    if is_place(o) {
+        return late_place(c, o) != NO_CELL
+    }
+    v := if is_constant(o) then u32(IR_CONST) else read_op(c, o)
+    return v & IR_CONST == 0 and find_read(c, before_op(v)) != NO_CELL
+}
+
+fn points_inside(c: *Checker, from: TypeId, to: TypeId) -> bool {
+    if c.types[from].kind != TYPE_POINTER or c.types[to].kind != TYPE_POINTER {
+        return false
+    }
+    whole := TypeId(c.types[from].arg0)
+    return (is_memory_optional(c, whole) or check_is_flag_optional(c, whole)) and without_nil(c, whole) == TypeId(c.types[to].arg0)
+}
+
+@cold fn points_to_checked(c: *Checker, o: Operand) -> bool {
+    if is_constant(o) or !any_known(c) {
+        return false
+    }
+    key := cell_key(c, value_of(o))
+    return key != NO_SLOT and (holds(c, key) or is_narrowed(c, key | FACT_LASTING))
+}
+
+fn trusted_type(c: *Checker, o: Operand) -> TypeId {
+    type := type_of(c, o)
+    return if is_late(c, o) then without_nil(c, type) else type
+}
+
 fn use_read(c: *Checker, file: u32, token: u32, at: u32) {
     k := find_read(c, at)
     while k != NO_CELL and c.marks[k].kind != .used {
@@ -1545,7 +1600,8 @@ fn use_read(c: *Checker, file: u32, token: u32, at: u32) {
     } else if pair_of(c, o).second & IR_CONST == 0 {
         emit(c, .drop, .none, pair_of(c, o).second)
     }
-    return narrowed_value(c, o)
+    v := narrowed_value(c, o)
+    return Operand.{ .type = v.type, .ref = v.ref | REF_NONNIL }
 }
 
 @cold fn written_inside(c: *Checker, file: u32, token: u32, target: Operand) -> Operand {

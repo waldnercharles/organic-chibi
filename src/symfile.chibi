@@ -460,7 +460,7 @@ fn write_var(b: *Bytes, c: *Checker, d: *TypeDies, st: *Strings, slots: [*]IrSlo
     abbrev: u32 = if flags & VAR_PARAM then ABBREV_PARAM else ABBREV_VARIABLE
     bytes_u8(b, if placed then abbrev else abbrev + 2)
     put_string(b, c, st, slots[k].name)
-    put_type_ref(b, d, u32(slots[k].type))
+    put_type_ref(b, d, if c.types[slots[k].type].index == u32(TypeId.void) then c.types[slots[k].type].arg0 else u32(slots[k].type))
     if homes[k] & HOME_KIND == HOME_PARTS {
         put_parts(b, c, slots, homes, k, sp)
     } else if placed {

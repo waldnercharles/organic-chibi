@@ -471,11 +471,24 @@ fn is_hidden(c: *Checker, slot: u32) -> bool {
             continue
         }
         slot := u32(binding & 0xFFFFFFFF)
+        if next == .addr and check_is_flag_optional(c, slot_at(c, slot).type) {
+            continue
+        }
         known := is_narrowed(c, slot)
         if next == .addr and known or c.body.depth != 0 and (known or is_hidden(c, slot)) {
             report_name(c, file, f.nodes.tokens[i - 1], .code_narrowed, slot_at(c, slot).name, 0)
         } else if next == .addr {
             narrow_state(c, slot).* = NARROW_NEVER
+        }
+    }
+}
+
+fn scan_placed(c: *Checker, file: u32, begin: u32, end: u32) {
+    f := c.files[file]
+    kinds := f.nodes.kinds
+    for i in begin..end {
+        if kinds[i] == .name and u32(c.named[f.tokens.ids[f.nodes.tokens[i]]].binding >> 32) != c.body.owner {
+            note_addressed(c, f, kinds, i)
         }
     }
 }
@@ -508,6 +521,7 @@ fn placed_kinds(c: *Checker, v: CodeValue, parent: NodeKind) -> [*]NodeKind {
     after := if v.kind == .expr and parent != 0 then kinds[parent] else NodeKind.none
     if in_body(c) {
         check_placed_writes(c, v.file, v.begin, v.end, after)
+        scan_placed(c, v.file, v.begin, v.end)
     }
 
     foreign := v.file != file and in_body(c)
