@@ -1190,6 +1190,9 @@ typedef struct
     u32 kept_temp;
     GROWABLE(u32) thread_entries;
     HashIndex member_tags;
+    GROWABLE(uint64_t) type_ids;
+    HashIndex typed_ids;
+    u32 twins[2];
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

@@ -6251,6 +6251,13 @@ fn c_item_alias_end(src: [*]u8, tokens: Tokens, places: [*]u32, name: u32) -> u3
     return end
 }
 
+fn c_own_prefix(buf: []u8, k: u32) -> string {
+    buf[0:2] = C_HIDDEN[0..]
+    n := c_digits(buf[2..].ptr, k) + 2
+    buf[n] = ':'
+    return buf[0:n + 1]
+}
+
 fn c_share_names(c: *Checker, index: u32, items: []CItem, src: [*]u8, tokens: Tokens, hidden: [*]u32, starts: []u32, mentions: []CMention) {
     count := u64(c.names.count)
     sharing := bitcast([*]CSharing, calloc(count, sizeof(CSharing))!!)
@@ -6311,10 +6318,7 @@ fn c_share_names(c: *Checker, index: u32, items: []CItem, src: [*]u8, tokens: To
     }
 
     buf: [16]u8 = undefined
-    buf[0:2] = C_HIDDEN[0..]
-    n := c_digits(buf[2..].ptr, index) + 2
-    buf[n] = ':'
-    own: string = buf[0:n + 1]
+    own := c_own_prefix(buf[0..], index)
     for s in 0..nitems {
         name := texts[s]
         if sharing[name] == .none {

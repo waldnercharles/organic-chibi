@@ -2432,6 +2432,28 @@ static const char HANDLES[] =
     "    return if h.b then h.b!!.mass else b.next_of(41)\n"
     "}\n";
 
+#define TWIN_IDS \
+    "extern fn printf(format: [*]u8, ..) -> i32\n" \
+    "\n" \
+    "fn show(t: type) {\n" \
+    "    _ = printf(\"%016llx\\n\", bitcast(u64, t))\n" \
+    "}\n" \
+    "\n" \
+    "show(a.font)\n" \
+    "show(b.font)\n" \
+    "show(a.held)\n" \
+    "show(b.held)\n" \
+    "show(a.point)\n" \
+    "show(b.point)\n"
+
+static const char TWINS_FIRST[] =
+    "const a := import \"first.h\"\n"
+    "const b := import \"second.h\"\n" TWIN_IDS;
+
+static const char TWINS_SECOND[] =
+    "const b := import \"second.h\"\n"
+    "const a := import \"first.h\"\n" TWIN_IDS;
+
 static const char PACKAGES_H[] =
     "typedef struct c { int n; } c;\n"
     "typedef struct bits { int n; } bits;\n"
@@ -2624,6 +2646,8 @@ static const char C_ARITHMETIC[] =
 static const char C_ARITHMETIC_OUT[] = "0 400 -600 4294967293 16\n1 0 1 0\n4030201 201 807060504030201 ffffff37 4294967295\n200.25 -3 1\n44 5 5\n";
 
 static const char CLASHING_OUT[] = "3 0.5 1 101\n1 102 7 3.0\n12 9 1 1 5\n10 20 2 3\n7 2.0\n";
+
+static const char TWINS_OUT[] = "6a369a4c5acff6cf\n4fe850598fac770d\n53130b4fbae00553\n5b489ea29848a8b9\n746c1c7009af4e2e\n746c1c7009af4e2e\n";
 
 static const char SYSTEM_H[] =
     "#include <ctype.h>\n"
@@ -5967,10 +5991,12 @@ TEST_CASE(imports_c_bodies)
     REQUIRE(mkdtemp(dir));
     setenv("CC", CHIBI_TEST_CC, 1);
 
-    char bodies[64], bad_bodies[64], clashing[64], handles[64], packages[64], arithmetic[64], program[64], want[4096];
+    char bodies[64], bad_bodies[64], clashing[64], twins_first[64], twins_second[64], handles[64], packages[64], arithmetic[64], program[64], want[4096];
     snprintf(bodies, sizeof bodies, "%s/bodies.chibi", dir);
     snprintf(bad_bodies, sizeof bad_bodies, "%s/bad_bodies.chibi", dir);
     snprintf(clashing, sizeof clashing, "%s/clashing.chibi", dir);
+    snprintf(twins_first, sizeof twins_first, "%s/twins_first.chibi", dir);
+    snprintf(twins_second, sizeof twins_second, "%s/twins_second.chibi", dir);
     snprintf(handles, sizeof handles, "%s/handles.chibi", dir);
     snprintf(packages, sizeof packages, "%s/packages.chibi", dir);
     snprintf(arithmetic, sizeof arithmetic, "%s/arithmetic.chibi", dir);
@@ -5978,6 +6004,7 @@ TEST_CASE(imports_c_bodies)
     snprintf(want, sizeof want, BAD_BODIES_ERRORS, dir);
     bool ok = write_file(dir, "bodies.h", BODIES_H) && write_file(dir, "bodies.chibi", BODIES) && write_file(dir, "bad_bodies.chibi", BAD_BODIES) &&
               write_file(dir, "first.h", FIRST_H) && write_file(dir, "second.h", SECOND_H) && write_file(dir, "clashing.chibi", CLASHING) &&
+              write_file(dir, "twins_first.chibi", TWINS_FIRST) && write_file(dir, "twins_second.chibi", TWINS_SECOND) &&
               write_file(dir, "handles.chibi", HANDLES) && write_file(dir, "packages.h", PACKAGES_H) && write_file(dir, "packages.chibi", PACKAGES) &&
               write_file(dir, "arithmetic.chibi", C_ARITHMETIC);
 
@@ -5985,12 +6012,14 @@ TEST_CASE(imports_c_bodies)
     ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", "-o", program, bodies, NULL }, 0, "", "");
     ok = ok && runs_to((char *[]){ program, NULL }, BODIES_OUT, 0, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", clashing, NULL }, true, CLASHING_OUT, 0, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", twins_first, NULL }, true, TWINS_OUT, 0, 0);
+    ok = ok && finishes_as((char *[]){ "chibi", "run", twins_second, NULL }, true, TWINS_OUT, 0, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", handles, NULL }, true, "", 42, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", packages, NULL }, true, "", 84, 0);
     ok = ok && finishes_as((char *[]){ "chibi", "run", arithmetic, NULL }, true, C_ARITHMETIC_OUT, 0, 0);
     ok = ok && drives_to((char *[]){ "chibi", "c", bad_bodies, NULL }, 1, "", want);
 
-    static const char *const files[] = { "bodies.h", "bodies.chibi", "bodies", "bad_bodies.chibi", "first.h", "second.h", "clashing.chibi", "handles.chibi", "packages.h", "packages.chibi", "arithmetic.chibi" };
+    static const char *const files[] = { "bodies.h", "bodies.chibi", "bodies", "bad_bodies.chibi", "first.h", "second.h", "clashing.chibi", "twins_first.chibi", "twins_second.chibi", "handles.chibi", "packages.h", "packages.chibi", "arithmetic.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;

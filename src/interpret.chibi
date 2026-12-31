@@ -1618,7 +1618,7 @@ fn eval_site_file(c: *Checker) -> u32 {
         return eval_push_entry(c, x[0], Operand.{ .type = .code, .ref = exact_int(&c.exacts, bitcast(int, bits)) })
     }
     if type == .type_value {
-        return if holds_type(c, bits) then eval_push_entry(c, x[0], Operand.{ .type = .type, .ref = u32(bits) }) else EVAL_TYPE
+        return if holds_type(c, bits) then eval_push_entry(c, x[0], Operand.{ .type = .type, .ref = u32(type_of_id(c, bits)) }) else EVAL_TYPE
     }
     if type == .string {
         n := eval_operand(f, vals, x[2])
@@ -1864,7 +1864,7 @@ fn eval_write_value(e: *Evaluator, w: *Writer, type: TypeId, p: [*]u8) {
     } else if bits == 0 and is_nilable(c, type) {
         write(w, "nil")
     } else if type == .type_value and holds_type(c, bits) {
-        print_type(w, c, TypeId(u32(bits)))
+        print_type(w, c, type_of_id(c, bits))
     } else if type == .string or present_type(c, type) == .cstring {
         n := if type == .string then mem.unaligned_load(u64, p + 8) else eval_strlen(e, bits)
         if n == 0 or n != EVAL_NONE and eval_valid(e, bits, n) {
@@ -2052,6 +2052,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     }
 
     d[inst].copy = copy
+    d[inst].link = f.decl
     d[inst].name = if site.naming == NAME_BY_CALL then eval_call_name(e, f, m, frame) else if site.naming != 0 then d[site.naming].name else .none
     d[inst].phase = PHASE_DECLARED
     need(c, inst, site.file, token)
@@ -2091,7 +2092,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
             return EVAL_REPORTED
         }
     }
-    out.* = u64(c.decls[inst].type)
+    out.* = type_id(c, site.file, token, c.decls[inst].type)
     return 0
 }
 
@@ -2110,7 +2111,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
         return EVAL_TYPE
     }
 
-    t := TypeId(u32(bits))
+    t := type_of_id(c, bits)
     file := c.decls[f.decl].file
     if name == .kind {
         out.* = u64(meta_kind_of(c, t))
@@ -2121,7 +2122,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
         return EVAL_REPORTED
     }
     if name == .elem {
-        out.* = u64(r.ref)
+        out.* = type_id(c, file, x[1], TypeId(r.ref))
         return 0
     }
     if !eval_sync_data(e) {

@@ -397,6 +397,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "meta_no_elem", "`%U` has no element type" },
     .{ "type_unknown", "this type is a value the code computes while it runs, so it can't stand where a type goes; a quote can place it, as `$T`" },
     .{ "no_type", "this `type` value holds no type" },
+    .{ "type_twins", "`%T` and `%U` have the same ID as values of type `type`, so a stored type can't tell them apart; rename one of them" },
     .{ "meta_run_time", "`meta.%n` runs only while compiling, but the program can reach it while it runs" },
     .{ "type_run_time", "a `struct`, `union` or `enum` expression makes a type while compiling, but the program can reach it while it runs" },
     .{ "code_narrowed", "placed code changes `%t`, which the code around it narrows; check it again after the `$`" },

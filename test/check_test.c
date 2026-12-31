@@ -2580,7 +2580,7 @@ static const Case ERRORS[] = {
         "a:13:23: address 2 isn't aligned for `*u32`\n"
         "a:14:23: `*u32` is never nil, so this needs a value\n"
         "a:15:25: `[*]u32` is never nil, so this needs a value\n"
-        "a:17:22: expected a value\n"
+        "a:17:9: `type` and `u32` differ in size, so `bitcast` can't change one into the other\n"
         "a:19:17: `bitcast` changes numbers, pointers and 16-byte and 64-byte arrays of integers, not `Color`\n"
         "a:20:22: the checker doesn't support this yet\n"
         "a:21:27: `bitcast` changes numbers, pointers and 16-byte and 64-byte arrays of integers, not `Color`\n"
@@ -6727,7 +6727,7 @@ static const Case ERRORS[] = {
       "a:6:8: `PT` is a constant, so it can't be assigned\n"
       "a:8:7: expected a type\n"
       "struct P { x: int, T: type }\n"
-      "const PT: P = .{ 3, 9 }\n"
+      "const PT: P = .{ 3, u16 }\n"
       "fn f() -> void\n"
       "const K = ?\n" },
     { "$for T in type.[i8, u8, Pair] {\n"
@@ -38605,6 +38605,158 @@ TEST_CASE(sorts)
     return true;
 }
 
+static const Case STORED_TYPES[] = {
+    { "struct Foe { hp: int }\n"
+      "enum Side { left, right }\n"
+      "union Act: u8 { wait, hit: int }\n"
+      "struct Bits: u8 { a: u4, b: u4 }\n"
+      "struct Pool($T: type, $N: int) { items: [N]T }\n"
+      "const LoadError := error.{ missing, broken }\n"
+      "fn make(n: int) -> type { return struct { items: [n]int } }\n"
+      "$assert(bitcast(u64, int) == 0x6B9FFF192BD4C83E)\n"
+      "$assert(bitcast(u64, u8) == 0x48C48207B56753D8)\n"
+      "$assert(bitcast(u64, f32) == 0x5D635018FF703544)\n"
+      "$assert(bitcast(u64, bool) == 0x4D2FD49BC6B014BD)\n"
+      "$assert(bitcast(u64, string) == 0x704BE0D8FAAFFC58)\n"
+      "$assert(bitcast(u64, cstring) == 0x6BAB61606024B08B)\n"
+      "$assert(bitcast(u64, type) == 0x679439EF7BFA9C2D)\n"
+      "$assert(bitcast(u64, error) == 0x5F7452DD75D54D31)\n"
+      "$assert(bitcast(u64, Foe) == 0x72BB8F199C92D7A5)\n"
+      "$assert(bitcast(u64, Side) == 0x789A8B24E7A5F41E)\n"
+      "$assert(bitcast(u64, Act) == 0x79C5D519A01990CB)\n"
+      "$assert(bitcast(u64, Bits) == 0x496528A7D237B0F9)\n"
+      "$assert(bitcast(u64, *Foe) == 0x4DBF7CDBFEDB0F1E)\n"
+      "$assert(bitcast(u64, ?*Foe) == 0x5ADEB6F51B49808B)\n"
+      "$assert(bitcast(u64, ?Foe) == 0x65B93768232C6821)\n"
+      "$assert(bitcast(u64, ?int) == 0x48266CAD5D52501B)\n"
+      "$assert(bitcast(u64, []Foe) == 0x463A633F13EAD6A6)\n"
+      "$assert(bitcast(u64, [*]u8) == 0x605D8CE0C7289077)\n"
+      "$assert(bitcast(u64, [4]f32) == 0x681C9A9D9963FC70)\n"
+      "$assert(bitcast(u64, [Side]int) == 0x42BF2A22B32F0B42)\n"
+      "$assert(bitcast(u64, [..]Foe) == 0x720C43C7ED422A92)\n"
+      "$assert(bitcast(u64, @soa []Foe) == 0x5F5133E54FD1EEE1)\n"
+      "$assert(bitcast(u64, u7) == 0x41BC4A31672285D7)\n"
+      "$assert(bitcast(u64, fn(int, f32) -> bool) == 0x6ED39513FBA17BCC)\n"
+      "$assert(bitcast(u64, fn()) == 0x55022FD2E0453AA1)\n"
+      "$assert(bitcast(u64, extern fn([*]u8, ..) -> int) == 0x69FF97ED2B1731AD)\n"
+      "$assert(bitcast(u64, LoadError) == 0x435E01F1E3733752)\n"
+      "$assert(bitcast(u64, error!int) == 0x7E8ABEE271A517AB)\n"
+      "$assert(bitcast(u64, LoadError!Foe) == 0x43E69305A754773F)\n"
+      "$assert(bitcast(u64, Pool(int, 8)) == 0x7EB00E4DAEA9E940)\n"
+      "$assert(bitcast(u64, Pool(Foe, 9)) == 0x5F7E8CE8AD4B4F25)\n"
+      "$assert(bitcast(u64, $make(3)) == 0x5180162460214C51)\n"
+      "$assert(bitcast(u64, $make(4)) == 0x5175942460181AE6)\n",
+      "struct Foe { hp: int }\n"
+      "enum Side: u8 { left = 0, right = 1 }\n"
+      "union Act: u8 { wait, hit: int }\n"
+      "struct Bits: u8 { a: u4, b: u4 }\n"
+      "struct Pool is generic\n"
+      "const LoadError = error.{ missing, broken }\n"
+      "fn make(n: int) -> type\n"
+      "struct Pool(int, 8) { items: [8]int }\n"
+      "struct Pool(Foe, 9) { items: [9]Foe }\n"
+      "struct make(3) { items: [3]int }\n"
+      "struct make(4) { items: [4]int }\n" },
+    { "struct TFsCysqAljhAod { a: int }\n"
+      "struct TyeBFeaFtqxdna { b: int }\n"
+      "fn same(a: type, b: type) -> bool => a == b\n"
+      "fn f() -> bool => same(TFsCysqAljhAod, TyeBFeaFtqxdna)\n",
+      "a:4:40: `TFsCysqAljhAod` and `TyeBFeaFtqxdna` have the same ID as values of type `type`, so a stored type can't tell them apart; rename one of them\n"
+      "struct TFsCysqAljhAod { a: int }\n"
+      "struct TyeBFeaFtqxdna { b: int }\n"
+      "fn same(a: type, b: type) -> bool\n"
+      "fn f() -> bool\n" },
+    { "struct TFsCysqAljhAod { a: int }\n"
+      "struct TyeBFeaFtqxdna { b: int }\n"
+      "const KEPT := type.[[]TFsCysqAljhAod, int, []TyeBFeaFtqxdna]\n",
+      "a:3:44: `TFsCysqAljhAod` and `TyeBFeaFtqxdna` have the same ID as values of type `type`, so a stored type can't tell them apart; rename one of them\n"
+      "struct TFsCysqAljhAod { a: int }\n"
+      "struct TyeBFeaFtqxdna { b: int }\n"
+      "const KEPT: [3]type = .[[]TFsCysqAljhAod, int, []TFsCysqAljhAod]\n" },
+    { "struct TFsCysqAljhAod { a: int }\n"
+      "struct TyeBFeaFtqxdna { b: int }\n"
+      "fn f(x: TFsCysqAljhAod, y: TyeBFeaFtqxdna) -> int => x.a + y.b\n"
+      "const ONE := bitcast(u64, TFsCysqAljhAod)\n",
+      "struct TFsCysqAljhAod { a: int }\n"
+      "struct TyeBFeaFtqxdna { b: int }\n"
+      "fn f(x: TFsCysqAljhAod, y: TyeBFeaFtqxdna) -> int\n"
+      "const ONE: u64 = 7798525346061892133\n" },
+    { "enum Kind { a, b }\n"
+      "struct Spec { count: int, name: string, item: type }\n"
+      "fn double(n: int) -> int => 2 * n\n"
+      "fn triple(n: int) -> int => 3 * n\n"
+      "fn Apply($F: fn(int) -> int, n: int) -> type { return struct { x: int = $F(n) } }\n"
+      "fn Spread(spec: Spec) -> type { return struct { n: int = spec.count, name: string = spec.name } }\n"
+      "fn Maybe(n: ?int, k: ?Kind) -> type { return struct { n: int = n ?? 7, k: Kind = k ?? .a } }\n"
+      "fn Pick(n: int) -> type {\n"
+      "    if n > 1 {\n"
+      "        return struct { a: int = n }\n"
+      "    }\n"
+      "    return struct { a: int = n }\n"
+      "}\n"
+      "fn Sum(a: int, b: int) -> type { return struct { a: int = a, b: int = b } }\n"
+      "fn With(extra: code) -> type { return struct { a: int, $extra } }\n"
+      "const MADE := type.[\n"
+      "    $Apply(double, 1), $Apply(triple, 1), $Apply(double, 2),\n"
+      "    $Spread(.{ 1, \"a\", int }), $Spread(.{ 1, \"b\", int }), $Spread(.{ 2, \"a\", int }), $Spread(.{ 1, \"a\", u8 }),\n"
+      "    $Maybe(0, nil), $Maybe(nil, nil), $Maybe(nil, .a), $Maybe(nil, .b),\n"
+      "    $Pick(1), $Pick(2), $Pick(3), $Sum(1, 23), $Sum(12, 3),\n"
+      "    $With($code struct { b: int }), $With($code struct { c: int }), $With($code struct { b: int, c: int }),\n"
+      "]\n"
+      "fn twins(list: []type) -> int {\n"
+      "    n := 0\n"
+      "    for a, i in list {\n"
+      "        for b, k in list {\n"
+      "            n += int(i != k and a == b)\n"
+      "        }\n"
+      "    }\n"
+      "    return n\n"
+      "}\n"
+      "$assert(twins(MADE) == 0)\n"
+      "$assert($Spread(.{ 1, \"a\", int }) == MADE[3])\n",
+      "enum Kind: u8 { a = 0, b = 1 }\n"
+      "struct Spec { count: int, name: string, item: type }\n"
+      "fn double(n: int) -> int\n"
+      "fn triple(n: int) -> int\n"
+      "fn Apply is generic\n"
+      "fn Spread(spec: Spec) -> type\n"
+      "fn Maybe(n: ?int, k: ?Kind) -> type\n"
+      "fn Pick(n: int) -> type\n"
+      "fn Sum(a: int, b: int) -> type\n"
+      "fn With(extra: code) -> type\n"
+      "const MADE: [19]type = .[Apply(3, 1), Apply(4, 1), Apply(3, 2), Spread(…), Spread(…), Spread(…), Spread(…), Maybe(0, nil), Maybe(nil, nil), Maybe(nil, .a), Maybe(nil, .b), Pick(1), Pick(2), Pick(3), Sum(1, 23), Sum(12, 3), With(…), With(…), With(…)]\n"
+      "fn twins(list: []type) -> int\n"
+      "fn Apply($F = double)(n: int) -> type\n"
+      "struct Apply(3, 1) { x: int = 2 }\n"
+      "fn Apply($F = triple)(n: int) -> type\n"
+      "struct Apply(4, 1) { x: int = 3 }\n"
+      "struct Apply(3, 2) { x: int = 4 }\n"
+      "struct Spread(…) { n: int = 1, name: string = \"a\" }\n"
+      "struct Spread(…) { n: int = 1, name: string = \"b\" }\n"
+      "struct Spread(…) { n: int = 2, name: string = \"a\" }\n"
+      "struct Spread(…) { n: int = 1, name: string = \"a\" }\n"
+      "struct Maybe(0, nil) { n: int = 0, k: Kind = 0 }\n"
+      "struct Maybe(nil, nil) { n: int = 7, k: Kind = 0 }\n"
+      "struct Maybe(nil, .a) { n: int = 7, k: Kind = 0 }\n"
+      "struct Maybe(nil, .b) { n: int = 7, k: Kind = 1 }\n"
+      "struct Pick(1) { a: int = 1 }\n"
+      "struct Pick(2) { a: int = 2 }\n"
+      "struct Pick(3) { a: int = 3 }\n"
+      "struct Sum(1, 23) { a: int = 1, b: int = 23 }\n"
+      "struct Sum(12, 3) { a: int = 12, b: int = 3 }\n"
+      "struct With(…) { a: int, b: int }\n"
+      "struct With(…) { a: int, c: int }\n"
+      "struct With(…) { a: int, b: int, c: int }\n" },
+};
+
+TEST_CASE(stored_types)
+{
+    for (size_t i = 0; i < sizeof STORED_TYPES / sizeof STORED_TYPES[0]; i++) {
+        REQUIRE(checks_to(&STORED_TYPES[i].src, 1, 1, STORED_TYPES[i].want));
+    }
+    return true;
+}
+
 static const Case STRING_COMPARISONS[] = {
     { "struct Foe { name: string, title: ?string, hp: int }\n"
       "text: [4]u8\n"
@@ -55206,7 +55358,7 @@ static const Case COMPILE_TIME[] = {
       "$assert(g() == 12312312)\n",
       "struct Q { n: u8, list: [3]int }\n"
       "struct P { x: int, q: Q, name: string, T: type }\n"
-      "const PT: P = .{ 3, .{ 9, .[1, 2, 3] }, \"abc\", 9 }\n"
+      "const PT: P = .{ 3, .{ 9, .[1, 2, 3] }, \"abc\", u16 }\n"
       "fn twice is generic\n"
       "fn f(n: int) -> int\n"
       "fn g() -> int\n"
@@ -55235,9 +55387,9 @@ static const Case COMPILE_TIME[] = {
       "    return n + int(LIMIT)\n"
       "}\n",
       "struct Row { n: int, T: type }\n"
-      "const ROWS: [2]Row = .[.{ 1, 9 }, .{ 2, 8 }]\n"
+      "const ROWS: [2]Row = .[.{ 1, u16 }, .{ 2, u8 }]\n"
       "struct Pair { a: u32 = 5, b: int }\n"
-      "const ROWS_FIRST: Row = .{ 3, 10 }\n"
+      "const ROWS_FIRST: Row = .{ 3, u32 }\n"
       "const LIMIT: u32 = 70000\n"
       "total: u32 = 7\n"
       "fn f() -> int\n"
@@ -59394,6 +59546,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(unnamed_structs);
     RUN_TEST_CASE(unnamed_struct_bodies);
     RUN_TEST_CASE(sorts);
+    RUN_TEST_CASE(stored_types);
     RUN_TEST_CASE(string_comparisons);
     RUN_TEST_CASE(loop_bodies);
     RUN_TEST_CASE(loop_loads);

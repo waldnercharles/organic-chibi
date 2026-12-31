@@ -997,6 +997,9 @@ struct Checker {
     kept_temp: u32,
     thread_entries: [..]u32,
     member_tags: HashIndex,
+    type_ids: [..]u64,
+    typed_ids: HashIndex,
+    twins: [2]TypeId,
 }
 
 struct LineBlock {
@@ -5476,7 +5479,7 @@ fn check_convert(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> 
     }
     if !is_value_type(o.type) {
         if o.type == .type and to == .type_value {
-            return Operand.{ .type = .type_value, .ref = exact_int(&c.exacts, int(o.ref)) }
+            return Operand.{ .type = .type_value, .ref = exact_int(&c.exacts, int(type_id(c, file, token, TypeId(o.ref)))) }
         }
         if is_place(o) {
             from := place_type(c, o)
@@ -6061,12 +6064,17 @@ fn global_align(c: *Checker, type: TypeId) -> u32 {
     if from == OPERAND_NEVER {
         return never_value(c, to)
     }
+    if from == .type {
+        o = check_convert(c, file, value_token, o, .type_value)
+        from = .type_value
+    }
     if !is_value_type(from) {
         report(c, file, value_token, .not_value)
         return poison
     }
     claim_contained(c, to, file, type_token)
-    if refuse_bitcast(c, file, value_token, from) or refuse_bitcast(c, file, type_token, to) {
+    from_id := from == .type_value and is_int(c, to)
+    if !from_id and refuse_bitcast(c, file, value_token, from) or refuse_bitcast(c, file, type_token, to) {
         return poison
     }
     if bit_width(c, from) != bit_width(c, to) {
@@ -7662,7 +7670,7 @@ fn is_type_value(c: *Checker, o: Operand) -> bool {
 
 @cold fn not_type_operand(c: *Checker, file: u32, token: u32, o: Operand) -> TypeId {
     if o.type == .type_value and is_constant(o) {
-        return TypeId(u32(exact_bits(&c.exacts, value_of(o))))
+        return type_of_id(c, exact_bits(&c.exacts, value_of(o)))
     }
     if o.type != .none and !(is_place(o) and place_type(c, o) == .none) {
         report(c, file, token, if is_type_value(c, o) then DiagnosticKind.type_unknown else DiagnosticKind.not_type)
@@ -16124,7 +16132,8 @@ fn declares_type(c: *Checker, file: u32, token: u32) -> bool {
 }
 
 fn holds_type(c: *Checker, bits: u64) -> bool {
-    return bits != 0 and bits < u64(c.types.len) and META_KIND_OF[c.types[bits].kind] != 0xFF
+    type := type_of_id(c, bits)
+    return type != .none and META_KIND_OF[c.types[type].kind] != 0xFF
 }
 
 fn type_constant(c: *Checker, file: u32, token: u32, bits: u64) -> Operand {
@@ -16132,7 +16141,7 @@ fn type_constant(c: *Checker, file: u32, token: u32, bits: u64) -> Operand {
         report(c, file, token, .no_type)
         return poison
     }
-    return Operand.{ .type = .type, .ref = u32(bits) }
+    return Operand.{ .type = .type, .ref = u32(type_of_id(c, bits)) }
 }
 
 fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> Operand {
@@ -28720,6 +28729,10 @@ fn print_data(out: *Writer, c: *Checker, at: u64, type: TypeId, global: bool = f
         return
     }
     bitcast([*]u8, &bits)[0:size] = image_bytes(c, global)[at:size]
+    if type == .type_value {
+        print_type(out, c, type_of_id(c, bits))
+        return
+    }
     k := lower_bound(relocs.*, at)
     if k < relocs.len and u64(relocs[k]) == at {
         if slot_fn(bits) != 0 {
@@ -28755,7 +28768,7 @@ fn print_constant(out: *Writer, c: *Checker, type: TypeId, value: u32) -> void {
     } else if kind == TYPE_CODE {
         write(out, "$code")
     } else if type == .type_value {
-        print_type(out, c, TypeId(u32(exact_bits(&c.exacts, value))))
+        print_type(out, c, type_of_id(c, exact_bits(&c.exacts, value)))
     } else if kind == TYPE_FLOAT {
         status: u32 = undefined
         width := c.types[type].arg0
@@ -29128,7 +29141,7 @@ fn print_operand(out: *Writer, c: *Checker, fn_: *IrFunc, operand: u32) {
     if c.types[type].kind == TYPE_FLOAT {
         print_float(out, k.bits, c.types[type].arg0)
     } else if type == .type_value {
-        print_type(out, c, TypeId(u32(k.bits)))
+        print_type(out, c, type_of_id(c, k.bits))
     } else {
         print_bits(out, c, type, k.bits)
     }
@@ -29555,6 +29568,8 @@ export fn check_free(c: *Checker) {
     c.instances.free()
     c.instance_index.free_ids()
     c.member_tags.free_ids()
+    c.type_ids.free()
+    c.typed_ids.free_ids()
     c.type_sites.free()
     c.captures.free()
     c.context_blocks.free()
