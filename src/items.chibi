@@ -39,9 +39,9 @@ fn items_in(c: *Checker, form: ItemForm, place: Operand, type: TypeId, elem: Typ
     type := if is_place(range) then place_type(c, range) else if is_value_type(range.type) then range.type else .none
     if c.types[type].kind == TYPE_POINTER {
         f := final_pointee(c, type)
-        if is_indexable(c, f) or is_growable(c, f) or is_soa(c, f) and c.types[c.types[f].soa].kind in .{TYPE_ARRAY, TYPE_SLICE} {
+        if is_indexable(c, f) or is_growable(c, f) or is_soa(c, f) and c.types[c.types[f].soa].kind in .{TYPE_ARRAY, TYPE_SLICE} or indexes_inside(c, f) {
             lost := is_indexable(c, f) and !lets_hold(c, file, token, TypeId(c.types[f].arg0))
-            return if lost then LoopItems.{} else find_items(c, file, node, through_pointers(c, range, 0))
+            return if lost then LoopItems.{} else find_items(c, file, node, through_pointers(c, range, 0, token))
         }
     } else if is_soa(c, type) and is_place(range) {
         if is_growable(c, type) {

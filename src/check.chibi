@@ -12000,7 +12000,7 @@ fn is_string(c: *Checker, o: Operand) -> bool {
         return false
     }
     if is_value_type(r.value.type) and c.types[r.value.type].kind == TYPE_POINTER {
-        c.stack[first_arg].operand = through_pointers(c, r.value, 0)
+        c.stack[first_arg].operand = through_pointers(c, r.value, 0, r.token)
     }
     fits := decl == 0 or fallback_fits(c, file, r.token, r.name, first_arg, nargs, true)
     if !fits {
@@ -13933,7 +13933,12 @@ fn indexes_through(c: *Checker, type: TypeId) -> bool {
     return is_indexable(c, f) or c.types[f].kind == TYPE_MANY and f != .cstring or is_soa(c, f) or is_growable(c, f)
 }
 
-@cold fn through_pointers(c: *Checker, o_in: Operand, depth: u32) -> Operand {
+fn indexes_inside(c: *Checker, type: TypeId) -> bool {
+    elem := bare_type(c, type)
+    return elem != type and indexes_through(c, elem)
+}
+
+@cold fn through_pointers(c: *Checker, o_in: Operand, depth: u32, token: u32) -> Operand {
     o := if o_in.type == OPERAND_LOCAL then load_local(c, o_in.ref) else if o_in.type == OPERAND_ADDRESS then check_load_at(c, place_type(c, o_in), value_of(o_in)) else o_in
     for _ in 0..pointer_levels(c, o.type) - (if depth != 0 then depth else 1) {
         o = check_load_at(c, TypeId(c.types[o.type].arg0), value_of(o))
@@ -13943,12 +13948,10 @@ fn indexes_through(c: *Checker, type: TypeId) -> bool {
     }
 
     elem := TypeId(c.types[o.type].arg0)
-    return if is_compound(c, elem) or is_packed(c, elem) then Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(o) } else check_load_at(c, elem, value_of(o))
-}
-
-fn indexes_inside(c: *Checker, type: TypeId) -> bool {
-    elem := bare_type(c, type)
-    return elem != type and indexes_through(c, elem)
+    if is_compound(c, elem) or is_packed(c, elem) {
+        return read_place(c, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(o) }, token, true)
+    }
+    return read_at(c, elem, value_of(o), token)
 }
 
 @noinline fn refuse_index(c: *Checker, file: u32, token: u32, type: TypeId, base: Operand) {
@@ -14048,12 +14051,12 @@ fn is_open_enum(c: *Checker, type: TypeId) -> bool {
         if c.types[type].kind == TYPE_OPTIONAL and is_nonnil(base) {
             return index_place(c, file, token, narrowed_value(c, base), index, index_token, next)
         }
-        if c.types[type].kind == TYPE_POINTER and indexes_through(c, type) {
-            f := final_pointee(c, type)
+        f := final_pointee(c, type)
+        if f != type and (indexes_through(c, f) or indexes_inside(c, f)) {
             if is_indexable(c, f) and !lets_hold(c, file, token, TypeId(c.types[f].arg0)) {
                 return poison
             }
-            return index_place(c, file, token, through_pointers(c, base, 0), index, index_token, next)
+            return index_place(c, file, token, through_pointers(c, base, 0, token), index, index_token, next)
         }
         if check_is_vector(c, type) {
             return index_place(c, file, token, lane_place(c, base), index, index_token, next)
@@ -14189,6 +14192,11 @@ fn inclusive_end(c: *Checker, hi: Operand) -> u32 {
         return poison
     }
     many := c.types[type].kind == TYPE_MANY and type != .cstring
+    if !many and !is_indexable(c, type) and c.types[type].kind == TYPE_POINTER and indexes_inside(c, final_pointee(c, type)) {
+        base = through_pointers(c, base, 0, token)
+        type = type_of(c, base)
+        many = c.types[type].kind == TYPE_MANY and type != .cstring
+    }
     if !many and !is_indexable(c, type) and is_optional(c, type) {
         narrow := !is_place(base) and is_nonnil(base)
         present := if narrow then narrowed_value(c, base) else late_value(c, file, token, base)
@@ -14197,7 +14205,7 @@ fn inclusive_end(c: *Checker, hi: Operand) -> u32 {
         many = c.types[type].kind == TYPE_MANY and type != .cstring
     }
     if !many and !is_indexable(c, type) and c.types[type].kind == TYPE_POINTER and indexes_through(c, type) {
-        base = through_pointers(c, base, 0)
+        base = through_pointers(c, base, 0, token)
         type = type_of(c, base)
         many = c.types[type].kind == TYPE_MANY and type != .cstring
     }
@@ -14481,11 +14489,20 @@ fn receives_at(c: *Checker, by: Receives, decl: u32, type: TypeId) -> bool {
     name := NameId(c.files[file].tokens.ids[token])
     depth: u32 = 0
     if dot_call_follows(c, file, token) and !(is_growable(c, f) and name >= .push and name <= .free) {
-        depth = receiver_depth(c, file, token)
-    } else if !(is_compound(c, f) or is_packed(c, f)) {
+        opens := is_optional_pointer(c, f) and !wants_optional(c, file, token, o, f)
+        depth = if opens then 0 else receiver_depth(c, file, token)
+    } else if !(is_compound(c, f) or is_packed(c, f) or is_optional_pointer(c, f)) {
         return o
     }
-    return if pointer_levels(c, o.type) <= depth then o else through_pointers(c, o, depth)
+    if pointer_levels(c, o.type) <= depth {
+        return o
+    }
+
+    x := through_pointers(c, o, depth, token)
+    pointer := if !is_place(x) and c.types[x.type].kind == TYPE_POINTER then x.type else .none
+    elem := if pointer != .none then TypeId(c.types[pointer].arg0) else .none
+    checked := is_nonnil(x) and (is_compound(c, elem) or is_packed(c, elem))
+    return if checked then Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | value_of(x) } else x
 }
 
 fn add_receiver(c: *Checker, o: Operand, token: u32, name: NameId) -> Operand {
@@ -14816,9 +14833,15 @@ fn soa_field_at(c: *Checker, file: u32, token: u32, x: *SoaElem, member_in: u32,
     if member == NO_SLOT and c.decls[decl].flags.soa {
         return soa_member(c, file, token, o, place, chained)
     }
-    late := if member == NO_SLOT and is_memory_optional(c, type) and !(dot_call_follows(c, file, token) and takes_optional(c, file, token, type)) then late_value(c, file, token, o, true) else poison
-    if late.type != .none {
-        return member_access(c, file, token, late, place, chained)
+    if member == NO_SLOT and is_memory_optional(c, type) {
+        inside := read_place(c, o, token, true)
+        if inside.ref == o.ref {
+            whole := dot_call_follows(c, file, token) and takes_optional(c, file, token, type)
+            inside = if whole then poison else late_value(c, file, token, o, true)
+        }
+        if inside.type != .none {
+            return member_access(c, file, token, inside, place, chained)
+        }
     }
     if member == NO_SLOT and dot_call_follows(c, file, token) {
         return dot_call(c, file, token, o)
