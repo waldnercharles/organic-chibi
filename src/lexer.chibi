@@ -144,7 +144,7 @@ fn advance_line_col(src: [*]u8, lc_in: LineCol, from: u32, to: u32) -> LineCol {
     return lc
 }
 
-fn lexer_fail(lx: *Lexer, pos: u32, msg: ?[*]u8) {
+@cold fn lexer_fail(lx: *Lexer, pos: u32, msg: ?[*]u8) {
     lx.error = msg
     lx.error_pos = pos
 }

@@ -838,7 +838,7 @@ fn eval_token(f: *EvalFunc, i: u32) -> u32 {
     return EVAL_NONE
 }
 
-fn eval_fail(e: *Evaluator, f: *EvalFunc, i: u32, failure: u32) -> u32 {
+@cold fn eval_fail(e: *Evaluator, f: *EvalFunc, i: u32, failure: u32) -> u32 {
     if e.failure == 0 {
         nil_checked := failure == TRAP_NIL and f.code.ops[f.first + i].kind == .check_nil
         e.failure = if nil_checked then f.code.ops[f.first + i].b else failure

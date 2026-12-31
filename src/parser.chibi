@@ -35,6 +35,7 @@ struct Parser {
     unnamed_param: i32,
     in_pattern: bool,
     arrow: i32,
+    type_end: i32,
 }
 
 struct BinaryOp {
@@ -87,10 +88,11 @@ const member_nodes := BindingNodes.{
     .allows_undefined = true,
 }
 
-fn parser_fail(p: *Parser, msg: [*]u8) {
+@cold fn parser_fail(p: *Parser, msg: [*]u8) {
     if !p.error {
         kind := p.tokens.kinds[p.pos]
-        p.error = if kind == .andand then "use `and` instead of `&&`" else if kind == .oror then "use `or` instead of `||`" else msg
+        after_type := kind == .lbrace and p.pos == p.type_end
+        p.error = if kind == .andand then "use `and` instead of `&&`" else if kind == .oror then "use `or` instead of `||`" else if after_type then "expected `.{` or `.[` after a type" else msg
         p.error_pos = p.tokens.starts[p.pos]
     }
     p.pos = p.end
@@ -512,6 +514,7 @@ fn parse_type_expr(p: *Parser) {
     p.operand_types = p.brackets + 1
     parse_composite_type(p)
     p.operand_types = outer
+    p.type_end = p.pos
 }
 
 fn parse_operand(p: *Parser) -> void {
@@ -570,17 +573,7 @@ fn parse_operand(p: *Parser) -> void {
         return
     }
 
-    if kind == .lbrack {
-        parse_operand_type(p)
-        if p.tokens.kinds[p.pos] == .lbrace {
-            parser_fail(p, "expected `.{` or `.[` after a type")
-            return
-        }
-        parse_postfix(p)
-        return
-    }
-
-    if kind in .{.question, .or_else} {
+    if kind in .{.lbrack, .question, .or_else} {
         parse_operand_type(p)
         parse_postfix(p)
         return
@@ -1418,7 +1411,7 @@ fn parse_return(p: *Parser) {
     parser_emit(p, .return_value, at)
 }
 
-fn fail_statement_end(p: *Parser) {
+@cold fn fail_statement_end(p: *Parser) {
     next := p.tokens.kinds[p.pos]
     msg: [*]u8 = if next == .dcolon then "use `const name := value` instead of `::`" else if next == .question_eq then "use `??=` instead of `?=`" else "expected `;` or a new line"
     parser_fail(p, msg)

@@ -58,6 +58,7 @@ typedef struct
     int unnamed_param;
     bool in_pattern;
     int arrow;
+    int type_end;
 } Parser;
 
 int parser_parse(Parser *p, Tokens tokens, int ntokens, Nodes out);
