@@ -16,12 +16,13 @@ fn cat(parts: ..string) -> string {
     return heap[start..used]
 }
 
-fn print(fd: i32, text: string) {
+fn print(fd: i32, parts: ..string) {
+    text := cat(..parts)
     _ = c.write(fd, text.ptr, u64(text.len))
 }
 
-fn fail(text: string) {
-    print(2, text)
+fn fail(parts: ..string) {
+    print(2, ..parts)
     c.exit(1)
 }
 
@@ -47,7 +48,7 @@ fn find_last(text: string, part: string) -> int {
 fn real(path: string) -> string {
     resolved := bitcast([*]u8, c.malloc(c.PATH_MAX)!!)
     if !c.realpath(c_text(path), resolved) {
-        fail(cat("nightly-speed: can't find ", path, "\n"))
+        fail("nightly-speed: can't find ", path, "\n")
     }
     return text_of(resolved)
 }
@@ -71,7 +72,7 @@ fn read_file(path: string) -> string {
     }
     end := c.lseek(fd, 0, c.SEEK_END)
     if end < 0 or c.lseek(fd, 0, c.SEEK_SET) != 0 {
-        fail(cat("nightly-speed: can't read ", path, "\n"))
+        fail("nightly-speed: can't read ", path, "\n")
     }
 
     buf := bitcast([*]u8, c.malloc(u64(end) + 1)!!)
@@ -79,7 +80,7 @@ fn read_file(path: string) -> string {
     while got < end {
         n := c.read(fd, buf + got, u64(end - got))
         if n <= 0 {
-            fail(cat("nightly-speed: can't read ", path, "\n"))
+            fail("nightly-speed: can't read ", path, "\n")
         }
         got += n
     }
@@ -90,7 +91,7 @@ fn read_file(path: string) -> string {
 fn write_file(path: string, text: string) {
     fd := c.creat(c_text(path), 0o644)
     if fd < 0 or c.write(fd, text.ptr, u64(text.len)) != text.len or c.close(fd) != 0 {
-        fail(cat("nightly-speed: can't write ", path, "\n"))
+        fail("nightly-speed: can't write ", path, "\n")
     }
 }
 
@@ -102,19 +103,11 @@ fn trimmed(text: string) -> string {
     return text[0..end]
 }
 
-fn add(list: *Args, s: string) {
-    list.push(cat(s, "\x00").ptr)
-}
-
-fn command(words: ..string) -> Args {
-    list: Args
+fn run(out: i32, words: ..string) {
+    argv: Args
     for w in words {
-        add(&list, w)
+        argv.push(cat(w, "\x00").ptr)
     }
-    return list
-}
-
-fn run(argv: *Args, out: i32) {
     argv.push(nil)
     program := argv[0]!!
     pid := c.fork()
@@ -123,37 +116,37 @@ fn run(argv: *Args, out: i32) {
             _ = c.dup2(out, 1)
         }
         _ = execvp(cstring(program), argv.ptr)
-        print(2, cat("nightly-speed: can't run ", text_of(program), "\n"))
+        print(2, "nightly-speed: can't run ", text_of(program), "\n")
         c._exit(127)
     }
     status: i32 = 0
     if pid < 0 or c.waitpid(pid, &status, 0) != pid or status != 0 {
-        fail(cat("nightly-speed: ", text_of(program), " failed\n"))
+        fail("nightly-speed: ", text_of(program), " failed\n")
     }
 }
 
-fn captured(argv: *Args) -> string {
+fn captured(words: ..string) -> string {
     path := cat(state, "/output.txt")
     fd := c.creat(c_text(path), 0o644)
     if fd < 0 {
-        fail(cat("nightly-speed: can't write ", path, "\n"))
+        fail("nightly-speed: can't write ", path, "\n")
     }
-    run(argv, fd)
+    run(fd, ..words)
     _ = c.close(fd)
     return trimmed(read_file(path))
 }
 
 fn unpack(commit: string, to: string) {
     make_dirs(to)
-    archive := command("sh", "-c", cat("git -C '", root, "' archive ", commit, " | tar -x -C '", to, "'"))
-    run(&archive, -1)
+    run(-1, "sh", "-c", cat("git -C '", root, "' archive ", commit, " | tar -x -C '", to, "'"))
 }
+
+heap := bitcast([*]u8, c.malloc(1 << 26)!!)
+used := 0
 
 if os.args.len > 3 {
     fail("usage: nightly-speed.chibi [pairs] [state-directory]\n")
 }
-heap := bitcast([*]u8, c.malloc(1 << 26)!!)
-used := 0
 
 root := parent(parent(real(text_of(os.args[0]))))
 pairs := if os.args.len > 1 then text_of(os.args[1]) else "287"
@@ -162,16 +155,13 @@ state := if os.args.len > 2 then text_of(os.args[2]) else cat(home, "/.local/sta
 make_dirs(state)
 devnull := c.open("/dev/null", c.O_WRONLY)
 
-head_command := command("git", "-C", root, "rev-parse", "claude-research")
-head := captured(&head_command)
+head := captured("git", "-C", root, "rev-parse", "claude-research")
 last_path := cat(state, "/last")
 last := trimmed(read_file(last_path))
 if last.len == 0 {
-    parent_command := command("git", "-C", root, "rev-parse", cat(head, "^"))
-    last = captured(&parent_command)
+    last = captured("git", "-C", root, "rev-parse", cat(head, "^"))
 }
-date_command := command("date", "+%Y-%m-%d %H:%M")
-date := captured(&date_command)
+date := captured("date", "+%Y-%m-%d %H:%M")
 log_path := cat(state, "/log.md")
 log := read_file(log_path)
 if last == head {
@@ -182,16 +172,12 @@ if last == head {
 before := cat(state, "/before")
 after := cat(state, "/after")
 work := cat(state, "/work")
-clean := command("rm", "-rf", before, after, work)
-run(&clean, -1)
+run(-1, "rm", "-rf", before, after, work)
 unpack(last, before)
 unpack(head, after)
-build := command("make", "-s", "-C", after, "build/chibi")
-run(&build, devnull)
+run(devnull, "make", "-s", "-C", after, "build/chibi")
 
-commits_command := command("git", "-C", root, "log", "--oneline", cat(last, "..", head))
-commits := captured(&commits_command)
-timing_command := command(cat(after, "/build/chibi"), "run", cat(after, "/scripts/time-trees.chibi"), before, after, work, pairs)
-timing := captured(&timing_command)
+commits := captured("git", "-C", root, "log", "--oneline", cat(last, "..", head))
+timing := captured(cat(after, "/build/chibi"), "run", cat(after, "/scripts/time-trees.chibi"), before, after, work, pairs)
 write_file(log_path, cat(log, "## ", date, ": ", last[0..7], " to ", head[0..7], ", ", pairs, " pairs\n\n```\n", commits, "\n\n", timing, "\n```\n\n"))
 write_file(last_path, cat(head, "\n"))

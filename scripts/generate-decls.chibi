@@ -13,11 +13,6 @@ const CONST := 2
 const FN := 3
 const SCALARS := string.["int", "u8", "u16", "u32", "i32", "f32", "f64", "bool", "uintptr"]
 
-fn fail(text: string) {
-    _ = c.write(2, text.ptr, u64(text.len))
-    c.exit(1)
-}
-
 fn seed(key: u32) {
     mt[0] = 19650218
     for i in 1..N {
@@ -124,8 +119,14 @@ fn cat(parts: ..any) -> string {
     return heap[start..used]
 }
 
-fn line(text: string) {
-    out.push_all(text)
+fn fail(parts: ..any) {
+    text := cat(..parts)
+    _ = c.write(2, text.ptr, u64(text.len))
+    c.exit(1)
+}
+
+fn line(parts: ..any) {
+    out.push_all(cat(..parts))
     out.push('\n')
 }
 
@@ -158,6 +159,9 @@ fn type_expr() -> string {
     return cat("[", n, "]", SCALARS[below(9)])
 }
 
+heap := bitcast([*]u8, c.malloc(1 << 30)!!)
+used := 0
+
 if os.args.len != 4 {
     fail("usage: generate-decls.chibi files declarations-per-file directory\n")
 }
@@ -167,8 +171,6 @@ dir: string = bitcast([*]u8, os.args[3])[0..int(c.strlen(os.args[3]))]
 
 mt: [624]u32
 mti := 0
-heap := bitcast([*]u8, c.malloc(1 << 30)!!)
-used := 0
 out: [..]u8
 
 kinds: [..]int
@@ -201,27 +203,27 @@ consts_before := 0
 for f in 0..files {
     used = 0
     out.clear()
-    line(cat("package bench", f))
+    line("package bench", f)
     line("")
     for i in f * per_file..(f + 1) * per_file {
         pub_ := random() < 0.3
         prefix := if pub_ then "pub " else ""
         name := name_of(i)
         if kinds[i] == STRUCT {
-            line(cat(prefix, "struct ", name, " {"))
+            line(prefix, "struct ", name, " {")
             for m in 0..range(2, 8) {
-                line(cat("    field", m, ": ", type_expr(), ","))
+                line("    field", m, ": ", type_expr(), ",")
             }
             line("}")
         } else if kinds[i] == ENUM {
-            line(cat(prefix, "enum ", name, ": u8 {"))
+            line(prefix, "enum ", name, ": u8 {")
             v := 0
             for m in 0..range(3, 10) {
                 if random() < 0.2 {
                     v += range(1, 5)
-                    line(cat("    member", m, " = ", v, ","))
+                    line("    member", m, " = ", v, ",")
                 } else {
-                    line(cat("    member", m, ","))
+                    line("    member", m, ",")
                 }
                 v += 1
             }
@@ -230,10 +232,10 @@ for f in 0..files {
             if consts_before != 0 and random() < 0.6 {
                 a := pick(nstructs + nenums, consts_before)
                 scale := range(1, 8)
-                line(cat(prefix, "const ", name, " := ", a, " % 1000 * ", scale, " + ", range(0, 100), " % 7"))
+                line(prefix, "const ", name, " := ", a, " % 1000 * ", scale, " + ", range(0, 100), " % 7")
             } else {
                 value := range(0, 1 << 20)
-                line(cat(prefix, "const ", name, ": u32 = ", value, " >> ", range(0, 8)))
+                line(prefix, "const ", name, ": u32 = ", value, " >> ", range(0, 8))
             }
             consts_before += 1
         } else {
@@ -244,7 +246,7 @@ for f in 0..files {
             }
             returns := random() < 0.7 or pub_
             result := if returns then cat(" -> ", type_expr()) else ""
-            line(cat(prefix, "fn ", name, "(", params, ")", result, " {"))
+            line(prefix, "fn ", name, "(", params, ")", result, " {")
             if returns {
                 line("    while true {}")
             }
@@ -258,7 +260,7 @@ for f in 0..files {
     path := cat(dir, "/bench", f, ".chibi\x00")
     file := c.fopen(cstring(path.ptr), "w")
     if !file {
-        fail(cat("generate-decls: can't write ", path[0..path.len - 1], "\n"))
+        fail("generate-decls: can't write ", path[0..path.len - 1], "\n")
     }
     _ = c.fwrite(out.ptr, 1, u64(out.len), file!!)
     _ = c.fclose(file!!)

@@ -24,11 +24,6 @@ const OPS := string.["+", "-", "*", "&", "|", "^", "%"]
 const FLOAT_OPS := string.["+", "-", "*", "/"]
 const ASSIGNS := string.["=", "+=", "-=", "*=", "|=", "^="]
 
-fn fail(text: string) {
-    _ = c.write(2, text.ptr, u64(text.len))
-    c.exit(1)
-}
-
 fn seed(key: u32) {
     mt[0] = 19650218
     for i in 1..N {
@@ -135,9 +130,15 @@ fn cat(parts: ..any) -> string {
     return heap[start..used]
 }
 
-fn emit(indent: int, text: string) {
+fn fail(parts: ..any) {
+    text := cat(..parts)
+    _ = c.write(2, text.ptr, u64(text.len))
+    c.exit(1)
+}
+
+fn emit(indent: int, parts: ..any) {
     out.extend(4 * indent)[0..] = ' '
-    out.push_all(text)
+    out.push_all(cat(..parts))
     out.push('\n')
 }
 
@@ -293,7 +294,7 @@ fn statement(indent: int, loop_depth: int) -> void {
         type := below(8)
         name := new_name("v")
         if random() < 0.5 {
-            emit(indent, cat(name, ": ", TYPES[type], " = ", expr(type, 0)))
+            emit(indent, name, ": ", TYPES[type], " = ", expr(type, 0))
         } else {
             e := expr(type, 0)
             emit(indent, if spelled_typed(type, e) then cat(name, ": ", TYPES[type], " = ", e) else cat(name, " := ", e))
@@ -303,20 +304,20 @@ fn statement(indent: int, loop_depth: int) -> void {
         v := vars[below(vars.len)]
         if v.type == BOOL {
             e := expr(BOOL, 0)
-            emit(indent, if v.fixed then cat("_ = ", e) else cat(v.name, " = ", e))
+            emit(indent, if v.fixed then "_" else v.name, " = ", e)
         } else {
             op := ASSIGNS[below(if v.type <= U64 then 6 else 4)]
             e := expr(v.type, 0)
             if !v.fixed {
-                emit(indent, cat(v.name, " ", op, " ", e))
+                emit(indent, v.name, " ", op, " ", e)
             } else if op == "=" {
-                emit(indent, cat("_ = ", e))
+                emit(indent, "_ = ", e)
             } else {
-                emit(indent, cat("_ = ", v.name, " ", op[0..1], " (", e, ")"))
+                emit(indent, "_ = ", v.name, " ", op[0..1], " (", e, ")")
             }
         }
     } else if r < 0.75 and indent < 4 {
-        emit(indent, cat("if ", expr(BOOL, 0), " {"))
+        emit(indent, "if ", expr(BOOL, 0), " {")
         block(indent + 1, range(1, 4), loop_depth)
         if random() < 0.4 {
             emit(indent, "} else {")
@@ -329,27 +330,27 @@ fn statement(indent: int, loop_depth: int) -> void {
         if bound.len == 0 {
             bound = cat(range(2, 20))
         }
-        emit(indent, cat("for ", i, " in 0..", bound, " {"))
+        emit(indent, "for ", i, " in 0..", bound, " {")
         vars.push(.{ .name = i, .type = INT, .fixed = true })
         block(indent + 1, range(1, 4), loop_depth + 1)
         _ = vars.pop()
         emit(indent, "}")
     } else if r < 0.88 and indent < 4 {
         k := new_name("k")
-        emit(indent, cat(k, ": i32 = 0"))
-        emit(indent, cat("while ", k, " < ", range(2, 50), " {"))
-        emit(indent + 1, cat(k, " += 1"))
+        emit(indent, k, ": i32 = 0")
+        emit(indent, "while ", k, " < ", range(2, 50), " {")
+        emit(indent + 1, k, " += 1")
         vars.push(.{ .name = k, .type = I32, .fixed = false })
         block(indent + 1, range(1, 3), loop_depth + 1)
         emit(indent, "}")
     } else if r < 0.92 and loop_depth != 0 {
-        emit(indent, cat("if ", expr(BOOL, 0), " {"))
+        emit(indent, "if ", expr(BOOL, 0), " {")
         emit(indent + 1, if below(2) == 0 then "break" else "continue")
         emit(indent, "}")
     } else {
         called := call(below(8), 0)
         if called.len != 0 {
-            emit(indent, cat("_ = ", called))
+            emit(indent, "_ = ", called)
         }
     }
 }
@@ -362,6 +363,9 @@ fn block(indent: int, n: int, loop_depth: int) -> void {
     vars.resize(saved)
 }
 
+heap := bitcast([*]u8, c.malloc(1 << 30)!!)
+used := 0
+
 if os.args.len != 4 {
     fail("usage: generate-bodies.chibi files functions-per-file directory\n")
 }
@@ -371,8 +375,6 @@ dir: string = bitcast([*]u8, os.args[3])[0..int(c.strlen(os.args[3]))]
 
 mt: [624]u32
 mti := 0
-heap := bitcast([*]u8, c.malloc(1 << 30)!!)
-used := 0
 out: [..]u8
 vars: [..]Var
 counter := 0
@@ -415,7 +417,7 @@ kept := used
 for f in 0..files {
     used = kept
     out.clear()
-    emit(0, cat("package bench", f, "\n"))
+    emit(0, "package bench", f, "\n")
     for i in 0..per_file {
         k := f * per_file + i
         counter = 0
@@ -426,9 +428,9 @@ for f in 0..files {
             list = if p == fn_first[k] then cat(name, ": ", TYPES[params[p]]) else cat(list, ", ", name, ": ", TYPES[params[p]])
             vars.push(.{ .name = name, .type = params[p], .fixed = true })
         }
-        emit(0, cat("fn ", fn_names[k], "(", list, ") -> ", TYPES[fn_returns[k]], " {"))
+        emit(0, "fn ", fn_names[k], "(", list, ") -> ", TYPES[fn_returns[k]], " {")
         block(1, range(4, 16), 0)
-        emit(1, cat("return ", expr(fn_returns[k], 0)))
+        emit(1, "return ", expr(fn_returns[k], 0))
         emit(0, "}")
         if i + 1 < per_file {
             emit(0, "")
@@ -438,7 +440,7 @@ for f in 0..files {
     path := cat(dir, "/bench", f, ".chibi\x00")
     file := c.fopen(cstring(path.ptr), "w")
     if !file {
-        fail(cat("generate-bodies: can't write ", path[0..path.len - 1], "\n"))
+        fail("generate-bodies: can't write ", path[0..path.len - 1], "\n")
     }
     _ = c.fwrite(out.ptr, 1, u64(out.len), file!!)
     _ = c.fclose(file!!)

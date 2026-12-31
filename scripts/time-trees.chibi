@@ -53,12 +53,13 @@ fn cat(parts: ..any) -> string {
     return heap[start..used]
 }
 
-fn print(fd: i32, text: string) {
+fn print(fd: i32, parts: ..any) {
+    text := cat(..parts)
     _ = c.write(fd, text.ptr, u64(text.len))
 }
 
-fn fail(text: string) {
-    print(2, text)
+fn fail(parts: ..any) {
+    print(2, ..parts)
     c.exit(1)
 }
 
@@ -93,7 +94,7 @@ fn find_last(text: string, part: string) -> int {
 fn real(path: string) -> string {
     resolved := bitcast([*]u8, c.malloc(c.PATH_MAX)!!)
     if !c.realpath(c_text(path), resolved) {
-        fail(cat("time-trees: can't find ", path, "\n"))
+        fail("time-trees: can't find ", path, "\n")
     }
     return text_of(resolved)
 }
@@ -114,7 +115,7 @@ fn read_file(path: string) -> string {
     fd := c.open(c_text(path), c.O_RDONLY)
     end := if fd < 0 then -1 else c.lseek(fd, 0, c.SEEK_END)
     if end < 0 or c.lseek(fd, 0, c.SEEK_SET) != 0 {
-        fail(cat("time-trees: can't read ", path, "\n"))
+        fail("time-trees: can't read ", path, "\n")
     }
 
     buf := bitcast([*]u8, c.malloc(u64(end) + 1)!!)
@@ -122,7 +123,7 @@ fn read_file(path: string) -> string {
     while got < end {
         n := c.read(fd, buf + got, u64(end - got))
         if n <= 0 {
-            fail(cat("time-trees: can't read ", path, "\n"))
+            fail("time-trees: can't read ", path, "\n")
         }
         got += n
     }
@@ -133,12 +134,14 @@ fn read_file(path: string) -> string {
 fn write_file(path: string, text: string, mode: c.mode_t = 0o644) {
     fd := c.creat(c_text(path), mode)
     if fd < 0 or c.write(fd, text.ptr, u64(text.len)) != text.len or c.close(fd) != 0 {
-        fail(cat("time-trees: can't write ", path, "\n"))
+        fail("time-trees: can't write ", path, "\n")
     }
 }
 
-fn add(list: *Args, s: string) {
-    list.push(cat(s, "\x00").ptr)
+fn add(list: *Args, words: ..string) {
+    for w in words {
+        list.push(cat(w, "\x00").ptr)
+    }
 }
 
 fn skip_unreadable(path: ?cstring, code: i32) -> i32 {
@@ -174,7 +177,7 @@ fn spawn(argv: *Args, out: i32, closes: []i32, lockstep: string) -> i32 {
             _ = c.setenv("CHIBI_BENCH_LOCKSTEP", turns, 1)
         }
         _ = execvp(cstring(program), argv.ptr)
-        print(2, cat("time-trees: can't run ", text_of(program), "\n"))
+        print(2, "time-trees: can't run ", text_of(program), "\n")
         c._exit(127)
     }
     if pid < 0 {
@@ -190,31 +193,29 @@ fn finished(pid: i32) -> bool {
 
 fn run(argv: *Args, out: i32) {
     if !finished(spawn(argv, out, .[], "")) {
-        fail(cat("time-trees: ", text_of(argv[0]!!), " failed\n"))
+        fail("time-trees: ", text_of(argv[0]!!), " failed\n")
     }
 }
 
 fn command(words: ..string) -> Args {
     list: Args
-    for w in words {
-        add(&list, w)
-    }
+    add(&list, ..words)
     return list
 }
 
+fn run_quietly(words: ..string) {
+    argv := command(..words)
+    run(&argv, devnull)
+}
+
 fn add_flags(list: *Args) {
-    for flag in string.["-std=c23", "-O3", "-flto", "-falign-functions=64"] {
-        add(list, flag)
-    }
+    add(list, "-std=c23", "-O3", "-flto", "-falign-functions=64")
     if target_os == .macos {
-        add(list, "-arch")
-        add(list, if target_arch == .arm64 then "arm64" else "x86_64")
-        add(list, "-mmacosx-version-min=11.0")
+        add(list, "-arch", if target_arch == .arm64 then "arm64" else "x86_64", "-mmacosx-version-min=11.0")
     } else if target_arch == .x86_64 {
         add(list, "-march=x86-64-v2")
     }
-    add(list, "-DNDEBUG")
-    add(list, "-pthread")
+    add(list, "-DNDEBUG", "-pthread")
 }
 
 fn build_bench(tree: string, side: string) {
@@ -226,8 +227,7 @@ fn build_bench(tree: string, side: string) {
     run(&makes, devnull)
     kinds := ""
     if find(makefile, "\nbuild/kinds.chibi:") >= 0 {
-        kinds_make := command("make", "-s", "-C", tree, "build/kinds.chibi")
-        run(&kinds_make, devnull)
+        run_quietly("make", "-s", "-C", tree, "build/kinds.chibi")
         kinds = cat(tree, "/build/kinds.chibi")
     }
 
@@ -247,17 +247,13 @@ fn build_bench(tree: string, side: string) {
     source := read_file(cat(tree, "/experiments/arm64-backend/bench.c"))
     at := find(source, "\n#define RUNS 11\n")
     if at < 0 {
-        fail(cat("time-trees: ", tree, "/experiments/arm64-backend/bench.c has no `#define RUNS 11`\n"))
+        fail("time-trees: ", tree, "/experiments/arm64-backend/bench.c has no `#define RUNS 11`\n")
     }
     write_file(bench_c, cat(source[0..at], "\n#define RUNS ", runs, "\n", source[at + 17..]))
 
     object := command("clang")
     add_flags(&object)
-    for word in string.["-fno-lto", "-w", "-Dchibi_trap=chibi_trap_lib", "-Dchibi_context=chibi_context_lib", "-c", "-o"] {
-        add(&object, word)
-    }
-    add(&object, lib_o)
-    add(&object, lib_c)
+    add(&object, "-fno-lto", "-w", "-Dchibi_trap=chibi_trap_lib", "-Dchibi_context=chibi_context_lib", "-c", "-o", lib_o, lib_c)
     run(&object, -1)
 
     link := command("clang")
@@ -265,13 +261,7 @@ fn build_bench(tree: string, side: string) {
     if backend != host_backend {
         add(&link, if backend == "arm64" then "-DCHIBI_JIT_ARM64" else "-DCHIBI_JIT_X64")
     }
-    for word in string.["-Wall", "-Wextra", "-Werror", "-o"] {
-        add(&link, word)
-    }
-    add(&link, cat(work, "/bench-", side))
-    add(&link, bench_c)
-    add(&link, lib_o)
-    add(&link, cat(tree, "/src/gdb_jit.c"))
+    add(&link, "-Wall", "-Wextra", "-Werror", "-o", cat(work, "/bench-", side), bench_c, lib_o, cat(tree, "/src/gdb_jit.c"))
     add_matches(&link, cat(tree, "/vendor/*/*.c"), "")
     add(&link, "-lm")
     run(&link, -1)
@@ -434,11 +424,12 @@ fn formatted(pattern: cstring, first: f64, second: f64) -> string {
     return heap[start..used]
 }
 
+heap := bitcast([*]u8, c.malloc(1 << 30)!!)
+used := 0
+
 if os.args.len < 4 or os.args.len > 6 {
     fail("usage: time-trees.chibi before-tree after-tree work-directory [pairs] [runs]\n")
 }
-heap := bitcast([*]u8, c.malloc(1 << 30)!!)
-used := 0
 
 root := parent(parent(real(text_of(os.args[0]))))
 before := real(text_of(os.args[1]))
@@ -464,10 +455,8 @@ bench_b := read_file(cat(work, "/bench-b"))
         _ = c.unlink(cstring(path!!))
     }
     make_dirs(cat(work, "/corpus"))
-    chibi := command("make", "-s", "-C", root, "build/chibi")
-    run(&chibi, devnull)
-    corpus_command := command(cat(root, "/build/chibi"), "run", cat(root, "/scripts/generate-bodies.chibi"), "200", "100", cat(work, "/corpus"))
-    run(&corpus_command, devnull)
+    run_quietly("make", "-s", "-C", root, "build/chibi")
+    run_quietly(cat(root, "/build/chibi"), "run", cat(root, "/scripts/generate-bodies.chibi"), "200", "100", cat(work, "/corpus"))
 }
 corpus: Args
 add_matches(&corpus, cat(work, "/corpus/*.chibi"), "")
@@ -475,7 +464,7 @@ add_matches(&corpus, cat(work, "/corpus/*.chibi"), "")
 a_out := c.creat(c_text(cat(work, "/a.txt")), 0o644)
 b_out := c.creat(c_text(cat(work, "/b.txt")), 0o644)
 if a_out < 0 or b_out < 0 {
-    fail(cat("time-trees: can't write in ", work, "\n"))
+    fail("time-trees: can't write in ", work, "\n")
 }
 for i in 0..pairs {
     run_pair(i)
@@ -488,7 +477,7 @@ b := load(cat(work, "/b.txt"))
 a_runs := a.runs.len / RUN_FIELDS
 b_runs := b.runs.len / RUN_FIELDS
 n := min(a_runs, b_runs)
-print(1, cat("phase          before    after  ratio ins before  ins after  paired cyc ratio, quartiles (", a_runs, " pairs)\n"))
+print(1, "phase          before    after  ratio ins before  ins after  paired cyc ratio, quartiles (", a_runs, " pairs)\n")
 ratios: [..]f64
 for &pa, k in a.phases {
     pb := phase_named(&b, pa.name)
@@ -505,8 +494,8 @@ for &pa, k in a.phases {
     for pad in name.len..12 {
         name = cat(name, " ")
     }
-    print(1, cat(name, " ", formatted("%8.1f %8.1f", ma, mb)))
-    print(1, cat(" ", formatted("%6.3f %10.1f", mb / ma, ia)))
-    print(1, cat(" ", formatted("%10.1f  %.4f", ib, median(ratios))))
-    print(1, cat(" ", formatted("%.4f-%.4f", quartile(ratios, 1), quartile(ratios, 3)), "\n"))
+    print(1, name, " ", formatted("%8.1f %8.1f", ma, mb))
+    print(1, " ", formatted("%6.3f %10.1f", mb / ma, ia))
+    print(1, " ", formatted("%10.1f  %.4f", ib, median(ratios)))
+    print(1, " ", formatted("%.4f-%.4f", quartile(ratios, 1), quartile(ratios, 3)), "\n")
 }
