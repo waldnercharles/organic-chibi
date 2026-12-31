@@ -1,183 +1,47 @@
 #!/usr/bin/env -S chibi run
-import "std/os"
-
-const c := import "posix.h"
-
-extern fn execvp(file: cstring, argv: [*]?[*]u8) -> i32
-
-const Args := [..]?[*]u8
-
-fn cat(parts: ..string) -> string {
-    start := used
-    for p in parts {
-        heap[used:p.len] = p[0..]
-        used += p.len
-    }
-    return heap[start..used]
-}
-
-fn print(fd: i32, parts: ..string) {
-    text := cat(..parts)
-    _ = c.write(fd, text.ptr, u64(text.len))
-}
-
-fn fail(parts: ..string) {
-    print(2, ..parts)
-    c.exit(1)
-}
-
-fn text_of(s: [*]u8) -> string {
-    return s[0..int(c.strlen(cstring(s)))]
-}
-
-fn c_text(s: string) -> cstring {
-    return cstring(cat(s, "\x00").ptr)
-}
-
-fn find_last(text: string, part: string) -> int {
-    k := text.len - part.len
-    while k >= 0 {
-        if text[k:part.len] == part {
-            return k
-        }
-        k -= 1
-    }
-    return -1
-}
-
-fn real(path: string) -> string {
-    resolved := bitcast([*]u8, c.malloc(c.PATH_MAX)!!)
-    if !c.realpath(c_text(path), resolved) {
-        fail("nightly-speed: can't find ", path, "\n")
-    }
-    return text_of(resolved)
-}
-
-fn parent(path: string) -> string {
-    return path[0..find_last(path, "/")]
-}
-
-fn make_dirs(path: string) {
-    for k in 1..path.len + 1 {
-        if k == path.len or path[k] == '/' {
-            _ = c.mkdir(c_text(path[0..k]), 0o755)
-        }
-    }
-}
-
-fn read_file(path: string) -> string {
-    fd := c.open(c_text(path), c.O_RDONLY)
-    if fd < 0 {
-        return ""
-    }
-    end := c.lseek(fd, 0, c.SEEK_END)
-    if end < 0 or c.lseek(fd, 0, c.SEEK_SET) != 0 {
-        fail("nightly-speed: can't read ", path, "\n")
-    }
-
-    buf := bitcast([*]u8, c.malloc(u64(end) + 1)!!)
-    got := 0
-    while got < end {
-        n := c.read(fd, buf + got, u64(end - got))
-        if n <= 0 {
-            fail("nightly-speed: can't read ", path, "\n")
-        }
-        got += n
-    }
-    _ = c.close(fd)
-    return buf[0..end]
-}
-
-fn write_file(path: string, text: string) {
-    fd := c.creat(c_text(path), 0o644)
-    if fd < 0 or c.write(fd, text.ptr, u64(text.len)) != text.len or c.close(fd) != 0 {
-        fail("nightly-speed: can't write ", path, "\n")
-    }
-}
-
-fn trimmed(text: string) -> string {
-    end := text.len
-    while end > 0 and text[end - 1] == '\n' {
-        end -= 1
-    }
-    return text[0..end]
-}
-
-fn run(out: i32, words: ..string) {
-    argv: Args
-    for w in words {
-        argv.push(cat(w, "\x00").ptr)
-    }
-    argv.push(nil)
-    program := argv[0]!!
-    pid := c.fork()
-    if pid == 0 {
-        if out >= 0 {
-            _ = c.dup2(out, 1)
-        }
-        _ = execvp(cstring(program), argv.ptr)
-        print(2, "nightly-speed: can't run ", text_of(program), "\n")
-        c._exit(127)
-    }
-    status: i32 = 0
-    if pid < 0 or c.waitpid(pid, &status, 0) != pid or status != 0 {
-        fail("nightly-speed: ", text_of(program), " failed\n")
-    }
-}
-
-fn captured(words: ..string) -> string {
-    path := cat(state, "/output.txt")
-    fd := c.creat(c_text(path), 0o644)
-    if fd < 0 {
-        fail("nightly-speed: can't write ", path, "\n")
-    }
-    run(fd, ..words)
-    _ = c.close(fd)
-    return trimmed(read_file(path))
-}
+import "shell"
+import "text"
 
 fn unpack(commit: string, to: string) {
-    make_dirs(to)
-    run(-1, "sh", "-c", cat("git -C '", root, "' archive ", commit, " | tar -x -C '", to, "'"))
+    shell.make_dirs(to)
+    unpacks := shell.command("sh", "-c", text.cat("git -C '", root, "' archive ", commit, " | tar -x -C '", to, "'"))
+    unpacks.run()
 }
 
-heap := bitcast([*]u8, c.malloc(1 << 26)!!)
-used := 0
-
-if os.args.len > 3 {
-    fail("usage: nightly-speed.chibi [pairs] [state-directory]\n")
+fn first_line(path: string) -> string {
+    at := 0
+    return text.next_line(shell.read_if_any(path) ?? "", &at)
 }
 
-root := parent(parent(real(text_of(os.args[0]))))
-pairs := if os.args.len > 1 then text_of(os.args[1]) else "287"
-home := text_of(c.getenv("HOME") ?? "/tmp")
-state := if os.args.len > 2 then text_of(os.args[2]) else cat(home, "/.local/state/chibi-nightly")
-make_dirs(state)
-devnull := c.open("/dev/null", c.O_WRONLY)
+args := shell.arguments(0, 2, "[pairs] [state-directory]")
+root := shell.root()
+pairs := if args.len > 0 then args[0] else "287"
+state := if args.len > 1 then args[1] else text.cat(shell.setting("HOME", "/tmp"), "/.local/state/chibi-nightly")
+shell.make_dirs(state)
 
-head := captured("git", "-C", root, "rev-parse", "claude-research")
-last_path := cat(state, "/last")
-last := trimmed(read_file(last_path))
+head := shell.output("git", "-C", root, "rev-parse", "claude-research")
+last_path := text.cat(state, "/last")
+last := first_line(last_path)
 if last.len == 0 {
-    last = captured("git", "-C", root, "rev-parse", cat(head, "^"))
+    last = shell.output("git", "-C", root, "rev-parse", text.cat(head, "^"))
 }
-date := captured("date", "+%Y-%m-%d %H:%M")
-log_path := cat(state, "/log.md")
-log := read_file(log_path)
+date := shell.output("date", "+%Y-%m-%d %H:%M")
+log_path := text.cat(state, "/log.md")
+log := shell.read_if_any(log_path) ?? ""
 if last == head {
-    write_file(log_path, cat(log, "## ", date, ": no commits since ", head[0..7], "\n\n"))
-    c.exit(0)
+    shell.write(log_path, text.cat(log, "## ", date, ": no commits since ", head[0..7], "\n\n"))
+    return
 }
 
-before := cat(state, "/before")
-after := cat(state, "/after")
-work := cat(state, "/work")
-run(-1, "rm", "-rf", before, after, work)
+before := text.cat(state, "/before")
+after := text.cat(state, "/after")
+work := text.cat(state, "/work")
+shell.run_quietly("rm", "-rf", before, after, work)
 unpack(last, before)
 unpack(head, after)
-run(devnull, "make", "-s", "-C", after, "build/chibi")
+shell.run_quietly("make", "-s", "-C", after, "build/chibi")
 
-commits := captured("git", "-C", root, "log", "--oneline", cat(last, "..", head))
-timing := captured(cat(after, "/build/chibi"), "run", cat(after, "/scripts/time-trees.chibi"), before, after, work, pairs)
-write_file(log_path, cat(log, "## ", date, ": ", last[0..7], " to ", head[0..7], ", ", pairs, " pairs\n\n```\n", commits, "\n\n", timing, "\n```\n\n"))
-write_file(last_path, cat(head, "\n"))
+commits := shell.output("git", "-C", root, "log", "--oneline", text.cat(last, "..", head))
+timing := shell.output(text.cat(after, "/build/chibi"), "run", text.cat(after, "/scripts/time-trees.chibi"), before, after, work, pairs)
+shell.write(log_path, text.cat(log, "## ", date, ": ", last[0..7], " to ", head[0..7], ", ", pairs, " pairs\n\n```\n", commits, "\n\n", timing, "\n```\n\n"))
+shell.write(last_path, text.cat(head, "\n"))

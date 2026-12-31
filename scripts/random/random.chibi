@@ -1,0 +1,83 @@
+package random
+
+import "std/bits"
+
+const N := 624
+const M := 397
+
+mt: [N]u32
+mti := 0
+
+pub fn seed(key: u32) {
+    mt[0] = 19650218
+    for i in 1..N {
+        prev := mt[i - 1]
+        mt[i] = 1812433253 *% (prev ^ prev >> 30) +% u32(i)
+    }
+
+    i := 1
+    for k in 0..N {
+        prev := mt[i - 1]
+        mt[i] = (mt[i] ^ (prev ^ prev >> 30) *% 1664525) +% key
+        i += 1
+        if i >= N {
+            mt[0] = mt[N - 1]
+            i = 1
+        }
+    }
+    for k in 0..N - 1 {
+        prev := mt[i - 1]
+        mt[i] = (mt[i] ^ (prev ^ prev >> 30) *% 1566083941) -% u32(i)
+        i += 1
+        if i >= N {
+            mt[0] = mt[N - 1]
+            i = 1
+        }
+    }
+    mt[0] = 0x80000000
+    mti = N
+}
+
+fn twist(high: u32, low: u32, far: u32) -> u32 {
+    y := high & 0x80000000 | low & 0x7FFFFFFF
+    return far ^ y >> 1 ^ (if y & 1 != 0 then u32(0x9908B0DF) else 0)
+}
+
+fn next_word() -> u32 {
+    if mti >= N {
+        for k in 0..N - M {
+            mt[k] = twist(mt[k], mt[k + 1], mt[k + M])
+        }
+        for k in N - M..N - 1 {
+            mt[k] = twist(mt[k], mt[k + 1], mt[k + M - N])
+        }
+        mt[N - 1] = twist(mt[N - 1], mt[0], mt[M - 1])
+        mti = 0
+    }
+
+    y := mt[mti]
+    mti += 1
+    y ^= y >> 11
+    y ^= y << 7 & 0x9D2C5680
+    y ^= y << 15 & 0xEFC60000
+    return y ^ y >> 18
+}
+
+pub fn fraction() -> f64 {
+    a := next_word() >> 5
+    b := next_word() >> 6
+    return (f64(a) * 67108864.0 + f64(b)) * (1.0 / 9007199254740992.0)
+}
+
+pub fn below(n: int) -> int {
+    shift := u32(bits.leading_zeros(u64(n))) - 32
+    r := int(next_word() >> shift)
+    while r >= n {
+        r = int(next_word() >> shift)
+    }
+    return r
+}
+
+pub fn range(lo: int, hi: int) -> int {
+    return lo + below(hi - lo)
+}

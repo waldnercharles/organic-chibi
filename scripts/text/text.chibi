@@ -1,0 +1,85 @@
+package text
+
+import "std/meta"
+
+const c := import "../shell/posix.h"
+
+fn add_number(out: *[..]u8, n: int) {
+    digits: [20]u8
+    k := 20
+    m := n
+    while true {
+        k -= 1
+        digits[k] = u8('0' + m % 10)
+        m /= 10
+        if m == 0 {
+            break
+        }
+    }
+    out.push_all(digits[k..])
+}
+
+pub fn add(out: *[..]u8, parts: ..any) {
+    for p in parts {
+        if p.type == string {
+            out.push_all(meta.pointer(string, p).*)
+        } else {
+            add_number(out, meta.number(p))
+        }
+    }
+}
+
+pub fn cat(parts: ..any) -> string {
+    out := context.temp.array(u8)
+    add(&out, ..parts)
+    return out[0..]
+}
+
+pub fn from_c(s: [*]u8) -> string {
+    return s[0..int(c.strlen(cstring(s)))]
+}
+
+pub fn for_c(s: string) -> cstring {
+    return cstring(cat(s, "\x00").ptr)
+}
+
+pub fn find(text: string, part: string) -> int {
+    for k in 0..text.len - part.len + 1 {
+        if text[k:part.len] == part {
+            return k
+        }
+    }
+    return -1
+}
+
+pub fn find_last(text: string, part: string) -> int {
+    k := text.len - part.len
+    while k >= 0 {
+        if text[k:part.len] == part {
+            return k
+        }
+        k -= 1
+    }
+    return -1
+}
+
+pub fn next_line(text: string, at: *int) -> string {
+    start := at.*
+    end := start
+    while end < text.len and text[end] != '\n' {
+        end += 1
+    }
+    at.* = end + 1
+    return text[start..end]
+}
+
+pub fn number(s: string) -> int {
+    n := 0
+    for ch in s {
+        if !(ch in '0'..='9') {
+            break
+        }
+        n = n * 10 + ch - '0'
+    }
+    return n
+}

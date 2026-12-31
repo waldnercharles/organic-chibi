@@ -1,0 +1,215 @@
+package shell
+
+import "std/os"
+import "../text"
+
+const c := import "posix.h"
+
+extern fn execvp(file: cstring, argv: [*]?[*]u8) -> i32
+
+pub struct Command {
+    words: [..]?[*]u8,
+}
+
+fn script_name() -> string {
+    path := text.from_c(os.args[0])
+    return path[text.find_last(path, "/") + 1..]
+}
+
+pub fn print(parts: ..any) {
+    line := text.cat(..parts)
+    _ = c.write(1, line.ptr, u64(line.len))
+}
+
+fn complain(parts: ..any) {
+    name := script_name()
+    dot := text.find_last(name, ".")
+    line := text.cat(name[0..dot], ": ", text.cat(..parts), "\n")
+    _ = c.write(2, line.ptr, u64(line.len))
+}
+
+pub fn fail(parts: ..any) {
+    complain(..parts)
+    c.exit(1)
+}
+
+pub fn arguments(least: int, most: int, usage: string) -> []string {
+    n := os.args.len - 1
+    if n < least or n > most {
+        line := text.cat("usage: ", script_name(), " ", usage, "\n")
+        _ = c.write(2, line.ptr, u64(line.len))
+        c.exit(1)
+    }
+
+    args := context.temp.alloc(string, n)
+    for &arg, k in args {
+        arg.* = text.from_c(os.args[k + 1])
+    }
+    return args
+}
+
+pub fn setting(name: string, otherwise: string) -> string {
+    value := c.getenv(text.for_c(name))
+    return if value then text.from_c(value) else otherwise
+}
+
+pub fn real(path: string) -> string {
+    resolved := context.temp.alloc_undefined(u8, c.PATH_MAX)
+    if !c.realpath(text.for_c(path), resolved.ptr) {
+        fail("can't find ", path)
+    }
+    return text.from_c(resolved.ptr)
+}
+
+pub fn parent(path: string) -> string {
+    return path[0..text.find_last(path, "/")]
+}
+
+pub fn root() -> string {
+    return parent(parent(real(text.from_c(os.args[0]))))
+}
+
+pub fn make_dirs(path: string) {
+    for k in 1..path.len + 1 {
+        if k == path.len or path[k] == '/' {
+            _ = c.mkdir(text.for_c(path[0..k]), 0o755)
+        }
+    }
+}
+
+fn read_all(fd: i32, path: string) -> string {
+    out := context.temp.array(u8)
+    while true {
+        room := out.extend(1 << 16)
+        n := c.read(fd, room.ptr, u64(room.len))
+        if n < 0 {
+            fail("can't read ", path)
+        }
+        out.resize(out.len - room.len + n)
+        if n == 0 {
+            break
+        }
+    }
+    _ = c.close(fd)
+    return out[0..]
+}
+
+pub fn read_if_any(path: string) -> ?string {
+    fd := c.open(text.for_c(path), c.O_RDONLY)
+    return if fd < 0 then nil else read_all(fd, path)
+}
+
+pub fn read(path: string) -> string {
+    found := read_if_any(path)
+    if found == nil {
+        fail("can't read ", path)
+    }
+    return found!!
+}
+
+pub fn create(path: string, mode: c.mode_t = 0o644) -> i32 {
+    fd := c.creat(text.for_c(path), mode)
+    if fd < 0 {
+        fail("can't write ", path)
+    }
+    return fd
+}
+
+pub fn write(path: string, bytes: string, mode: c.mode_t = 0o644) {
+    fd := create(path, mode)
+    if c.write(fd, bytes.ptr, u64(bytes.len)) != bytes.len or c.close(fd) != 0 {
+        fail("can't write ", path)
+    }
+}
+
+pub fn remove(path: string) {
+    _ = c.unlink(text.for_c(path))
+}
+
+pub fn add(cmd: *Command, words: ..string) {
+    for word in words {
+        cmd.words.push(text.for_c(word))
+    }
+}
+
+pub fn command(words: ..string) -> Command {
+    cmd: Command
+    add(&cmd, ..words)
+    return cmd
+}
+
+fn skip_unreadable(path: ?cstring, code: i32) -> i32 {
+    return 0
+}
+
+pub fn matches(pattern: string) -> []string {
+    found: c.glob_t
+    if c.glob(text.for_c(pattern), 0, skip_unreadable, &found) != 0 {
+        return .[]
+    }
+    paths := context.temp.alloc(string, int(found.gl_pathc))
+    for match, k in bitcast([*]?[*]u8, found.gl_pathv!!)[0..paths.len] {
+        paths[k] = text.from_c(match!!)
+    }
+    return paths
+}
+
+pub fn start(cmd: *Command, out: i32 = 1, err: i32 = 2, closes: []i32 = .[]) -> i32 {
+    program := cmd.words[0]!!
+    argv := context.temp.alloc(?[*]u8, cmd.words.len + 1)
+    argv[0:cmd.words.len] = cmd.words[0..]
+
+    pid := c.fork()
+    if pid == 0 {
+        _ = c.dup2(out, 1)
+        _ = c.dup2(err, 2)
+        for fd in closes {
+            _ = c.close(fd)
+        }
+        _ = execvp(cstring(program), argv.ptr)
+        complain("can't run ", text.from_c(program))
+        c._exit(127)
+    }
+    if pid < 0 {
+        fail("can't start ", text.from_c(program))
+    }
+    return pid
+}
+
+pub fn finished(pid: i32) -> bool {
+    status: i32 = 0
+    return c.waitpid(pid, &status, 0) == pid and status == 0
+}
+
+pub fn run(cmd: *Command, out: i32 = 1) {
+    if !finished(start(cmd, out)) {
+        fail(text.from_c(cmd.words[0]!!), " failed")
+    }
+}
+
+pub fn run_quietly(words: ..string) {
+    nothing := c.open("/dev/null", c.O_WRONLY)
+    cmd := command(..words)
+    run(&cmd, nothing)
+    _ = c.close(nothing)
+}
+
+pub fn output(words: ..string) -> string {
+    ends: [2]i32
+    if c.pipe(ends[0..].ptr) != 0 {
+        fail("can't make a pipe")
+    }
+    cmd := command(..words)
+    pid := start(&cmd, ends[1], .closes = ends[0..])
+    _ = c.close(ends[1])
+    printed := read_all(ends[0], words[0])
+    if !finished(pid) {
+        fail(words[0], " failed")
+    }
+
+    end := printed.len
+    while end > 0 and printed[end - 1] == '\n' {
+        end -= 1
+    }
+    return printed[0..end]
+}
