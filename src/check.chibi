@@ -120,6 +120,7 @@ const OPERAND_HELD := TypeId(0xFFFFFE1A)
 const OPERAND_NAMED := TypeId(0xFFFFFE1B)
 const OPERAND_NAMED_METHOD := TypeId(0xFFFFFE1C)
 const OPERAND_GAP := TypeId(0xFFFFFE1D)
+const OPERAND_ANY_CALL := TypeId(0xFFFFFE1E)
 const OPERAND_MARKER := 0xFFFFFF00
 const OPERAND_FENCE := TypeId(OPERAND_MARKER)
 const TARGET_FAILED := 0xFFFFFFFF
@@ -1000,6 +1001,9 @@ struct Checker {
     type_ids: [..]u64,
     typed_ids: HashIndex,
     twins: [2]TypeId,
+    any: u32,
+    any_type: TypeId,
+    given: [..]TypeId,
 }
 
 struct LineBlock {
@@ -4126,6 +4130,14 @@ fn growable_items(c: *Checker, o: Operand, to: TypeId) -> Operand {
     return growable_items(c, o, slice_type(c, growable_elem(c, type)))
 }
 
+@cold fn refuse_text(c: *Checker, file: u32, token: u32, from: TypeId, to: TypeId) {
+    if from in .{.string, .untyped_string} and is_byte_slice(c, to) {
+        report(c, file, token, .string_read_only, u32(from), u32(to))
+    } else {
+        report_mismatch(c, file, token, from, to)
+    }
+}
+
 @cold fn unsliced(c: *Checker, file: u32, token: u32, o: Operand, from: TypeId, to: TypeId) -> Operand {
     if is_growable(c, from) and !is_soa(c, from) and u32(growable_elem(c, from)) == c.types[to].arg0 {
         return growable_items(c, o, to)
@@ -4133,7 +4145,7 @@ fn growable_items(c: *Checker, o: Operand, to: TypeId) -> Operand {
     if is_memory_optional(c, from) {
         return place_mismatch(c, file, token, o, from, to)
     }
-    report(c, file, token, if from == .string and is_byte_slice(c, to) then DiagnosticKind.string_read_only else DiagnosticKind.mismatch, u32(from), u32(to))
+    refuse_text(c, file, token, from, to)
     return poison
 }
 
@@ -4358,7 +4370,7 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
 
 @noinline fn string_pointer(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     if !points_to_bytes(c, to) and to != .string and !is_void_pointer(c, if c.types[to].kind == TYPE_OPTIONAL then TypeId(c.types[to].arg0) else to) {
-        report(c, file, token, if is_byte_slice(c, to) then DiagnosticKind.string_read_only else DiagnosticKind.mismatch, u32(o.type), u32(to))
+        refuse_text(c, file, token, o.type, to)
         return poison
     }
     if !in_body(c) {
@@ -4445,6 +4457,14 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
 
 @cold fn report_mismatch(c: *Checker, file: u32, token: u32, from: TypeId, to: TypeId) {
     t := &c.types
+    if is_any(c, to) {
+        report(c, file, token, .any_argument)
+        return
+    }
+    if is_any(c, from) {
+        report(c, file, token, .any_read, .arg2 = u32(to))
+        return
+    }
     pointer := if t[to].kind == TYPE_OPTIONAL then TypeId(t[to].arg0) else to
     outer := if t[from].kind == TYPE_POINTER then TypeId(t[from].arg0) else from
     if t[pointer].kind == TYPE_POINTER and is_struct(c, outer) {
@@ -5684,6 +5704,10 @@ fn wrap_to(c: *Checker, v_in: u32, from: TypeId, to: TypeId, width: u32) -> Oper
     diag := DiagnosticKind.no_conversion
     if !is_value_type(from) {
         diag = .not_value
+    } else if is_any(c, from) {
+        diag = .any_read
+    } else if is_any(c, to) {
+        diag = .any_argument
     } else if from == .bool and check_is_float(c, to) {
         diag = .bool_to_float
     } else if to == .bool and is_number(c, from) {
@@ -6483,6 +6507,9 @@ fn whole_type(c: *Checker, o: Operand) -> TypeId {
             type = arg_expected(c, NameId(below.ref), 0, m, top)
         } else if kind == .call_args {
             type = value_expected(c, below, m, top)
+        }
+        if kind == .call_args and type == c.any_type {
+            return .none
         }
         return if depth != 0 then check_element_of(c, type, depth) else type
     }
@@ -7686,7 +7713,7 @@ fn is_type_value(c: *Checker, o: Operand) -> bool {
         return type_of_id(c, exact_bits(&c.exacts, value_of(o)))
     }
     if o.type != .none and !(is_place(o) and place_type(c, o) == .none) {
-        report(c, file, token, if is_type_value(c, o) then DiagnosticKind.type_unknown else DiagnosticKind.not_type)
+        report(c, file, token, if is_type_value(c, o) then DiagnosticKind.type_unknown else if is_any(c, type_of(c, o)) then .any_not_type else .not_type)
     }
     return .none
 }
@@ -9556,6 +9583,9 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
     _ = code.extra.extend(int(2 * total + 2))
     relative := extra - c.body.first_extra
 
+    if c.any != 0 {
+        give_anys(c, file, list, first_arg, nargs)
+    }
     ok := true
     w := extra + 1
     copies: u32 = 0
@@ -11038,12 +11068,13 @@ fn report_same_params(c: *Checker, set: u32) {
 }
 
 const RANK_NONE: u32 = 0
-const RANK_OPTIONAL_VIEW: u32 = 1
-const RANK_VIEW: u32 = 2
-const RANK_OPTIONAL: u32 = 3
-const RANK_LITERAL: u32 = 4
-const RANK_NAME: u32 = 5
-const RANK_EXACT: u32 = 6
+const RANK_ANY: u32 = 1
+const RANK_OPTIONAL_VIEW: u32 = 2
+const RANK_VIEW: u32 = 3
+const RANK_OPTIONAL: u32 = 4
+const RANK_LITERAL: u32 = 5
+const RANK_NAME: u32 = 6
+const RANK_EXACT: u32 = 7
 
 fn trailing_defaults(c: *Checker, decl: u32, params: u32) -> u32 {
     n: u32 = 0
@@ -11228,6 +11259,9 @@ fn match_key(c: *Checker, decl: u32, gen: u32, first_arg: int, nargs: int, recei
             v := c.stack[first_arg + i].operand
             type := if given < named then TypeId(c.lists[list + 1 + given]) else rest
             r := match_rank(c, v, type, receiver and i == 0)
+            if r == RANK_NONE and is_any(c, type) and becomes_any(c, v) {
+                r = RANK_ANY
+            }
             if r == RANK_NONE and (fit.prefix and type == .none or fit.widening and converts(c, v, type)) {
                 r = RANK_OPTIONAL
             }
@@ -11913,7 +11947,8 @@ fn gather_rest(c: *Checker, file: u32, node: u32, token: u32, fn_: TypeId, first
     rest := first_arg + n - 1
     elem := TypeId(c.types[type].arg0)
     slot := add_slot(c, intern_type(c, TYPE_ARRAY, u32(elem), u64(nargs + 1 - n)), node)
-    if !fill_array(c, file, rest, nargs + 1 - n, slot, elem) {
+    filled := if is_any(c, elem) then fill_anys(c, file, rest, nargs + 1 - n, slot) else fill_array(c, file, rest, nargs + 1 - n, slot, elem)
+    if !filled {
         return false
     }
     item := StackItem.{
@@ -13196,6 +13231,9 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
         if callee.type == OPERAND_METHOD {
             return call_method(c, file, node, token, callee, first_arg, nargs)
         }
+        if callee.type == OPERAND_ANY_CALL {
+            return call_any(c, file, node, token, callee.ref, first_arg, nargs)
+        }
         if is_named_call(callee) {
             return call_named(c, file, node, callee, first_arg, nargs)
         }
@@ -13244,7 +13282,7 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
         .parse => {
             return call_parse(c, file, token, first_arg, nargs)
         }
-        .fields, .kind, .type_name, .elem, .find, .ident => {
+        .fields, .kind, .type_name, .elem, .find, .ident, .number_form, .fixed_count => {
             return call_meta(c, file, node, token, name, first_arg, nargs)
         }
         _ => {}
@@ -16447,14 +16485,18 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
 }
 
 fn takes_any(c: *Checker, decl: u32, index: int, name: NameId) -> bool {
-    if !c.decls[decl].flags.generic {
-        return false
-    }
     call := OpenCall.{ .given = index, .name = name }
+    if !c.decls[decl].flags.generic {
+        return is_any(c, type_after(c, decl, &call))
+    }
     param := open_param(c, decl, &call).node
     file := c.decls[decl].file
-    type_end := param_type_end(c.files[file].nodes.kinds, param)
-    return type_end != NO_SLOT and is_bare_dollar(c, file, type_end)
+    kinds := c.files[file].nodes.kinds
+    type_end := param_type_end(kinds, param)
+    if type_end == NO_SLOT {
+        return false
+    }
+    return is_bare_dollar(c, file, type_end) or names_any(c, file, type_end - u32(kinds[type_end] == .rest_type))
 }
 
 fn starts_item(c: *Checker, brace: u32) -> bool {
@@ -22894,9 +22936,17 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
     if package_ == C_PACKAGE {
         return c_package_member(c, file, node, token, id)
     }
+    if package_ == META_PACKAGE and any_member(c, id) {
+        if c.body.kinds[node + 2] != .call_args {
+            report(c, file, token, .fn_value)
+            return poison
+        }
+        return Operand.{ .type = OPERAND_C_MEMBER }
+    }
     first := package_members[package_]
-    if id < first or id >= package_members[package_ + 1] {
-        if id in NameId.trailing_zeros..NameId.assert {
+    hidden := id in .{.number_form, .fixed_count} and !is_any_file(c, file)
+    if id < first or id >= package_members[package_ + 1] or hidden {
+        if id in NameId.trailing_zeros..NameId.assert and !hidden {
             report(c, file, token, .in_package, u32(NameId.bits) + builtin_package(id))
         } else {
             report(c, file, token, .no_package_member, u32(NameId.bits) + package_)
@@ -25316,7 +25366,7 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
         at_file = if e.fail_depth <= 1 then file else c.decls[e.fail_decl].file
         at = e.fail_at
     }
-    kind := if failure < EVAL_ACCESS then u32(DiagnosticKind.eval_overflow) + failure - 1 else u32(DiagnosticKind.eval_access) + failure - EVAL_ACCESS
+    kind := if failure < TRAP_POINTER then u32(DiagnosticKind.eval_overflow) + failure - 1 else if failure < EVAL_ACCESS then u32(DiagnosticKind.eval_any_type) + failure - TRAP_POINTER else u32(DiagnosticKind.eval_access) + failure - EVAL_ACCESS
     limit := switch failure {
         EVAL_STEPS_OUT => u32(EVAL_STEPS)
         EVAL_LESS_ALIGNED => u32(e.fail_type)
@@ -29607,6 +29657,7 @@ export fn check_free(c: *Checker) {
     c.instance_index.free_ids()
     c.member_tags.free_ids()
     c.type_ids.free()
+    c.given.free()
     c.typed_ids.free_ids()
     c.type_sites.free()
     c.captures.free()

@@ -36,6 +36,12 @@ typedef enum
     TRAP_FIELDS,
     TRAP_ELEM,
     TRAP_SIZE,
+    TRAP_POINTER,
+    TRAP_FIELD,
+    TRAP_ITEM,
+    TRAP_COUNT,
+    TRAP_NUMBER,
+    TRAP_SET_NUMBER,
     NTRAPS,
 } TrapKind;
 

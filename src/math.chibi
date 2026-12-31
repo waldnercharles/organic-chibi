@@ -80,6 +80,12 @@ fn is_c_reader(c: *Checker, decl: u32) -> bool {
         }
         return resolve_decl(c, file, node, token, c.named[own].decl)
     }
+    if name == .any_type {
+        if c.any == 0 {
+            add_any(c)
+        }
+        return resolve_decl(c, file, node, token, c.any)
+    }
     if !is_math(name) {
         status: u32 = undefined
         digits := if name == .PI then PI_DIGITS else TAU_DIGITS

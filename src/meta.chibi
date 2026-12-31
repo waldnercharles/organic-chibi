@@ -349,7 +349,7 @@ fn wrong_question(question: NameId) -> u32 {
 
 @noinline fn ask_about(c: *Checker, token: u32, question: NameId, t_in: Operand) -> Operand {
     t := t_in
-    if !c.release_fast {
+    if !c.release_fast and !is_any_file(c, c.body.file) {
         slot := temp_slot(c, .type_value)
         check_store_local(c, slot, t)
         answers := ask(c, token, .own_answers, .bool, .[value_of(load_local(c, slot)), ir_const(c, .u32, u64(trait_asked(question)))])
@@ -418,6 +418,8 @@ fn wrong_question(question: NameId) -> u32 {
         .fields => constant_place(c, meta_fields(c, file, a_token, t))
         .kind => meta_kind(c, file, a_token, t)
         .type_name => meta_type_name(c, file, a_token, t)
+        .number_form => Operand.{ .type = .i64, .ref = exact_int(&c.exacts, int(number_form(c, t))) }
+        .fixed_count => Operand.{ .type = .i64, .ref = exact_int(&c.exacts, fixed_count(c, t)) }
         _ => meta_elem(c, file, a_token, t)
     }
 }

@@ -1,0 +1,458 @@
+const ANY_PATH := "<any>"
+const ANY_PREFIX := "any."
+
+const FORM_BITS := 0xFF
+const FORM_SIGNED := 0x100
+const FORM_CLOSED := 0x200
+const FORM_TAG := 0x400
+
+const META_PACKAGE := u32(NameId.meta) - u32(NameId.bits)
+
+const COUNT_STORED := -1
+const COUNT_NONE := -2
+
+const ANY_SOURCE := string.[
+    "const CHECKS := true",
+    "",
+    "const BITS := 0xFF",
+    "const SIGNED := 0x100",
+    "const CLOSED := 0x200",
+    "const TAG := 0x400",
+    "",
+    "struct any {",
+    "    ptr: *void,",
+    "    type: type,",
+    "}",
+    "",
+    "fn bytes(p: *void) -> [*]u8 {",
+    "    return bitcast([*]u8, p)",
+    "}",
+    "",
+    "fn extended(raw: u64, form: i64) -> i64 {",
+    "    bits := form & BITS",
+    "    if bits >= 64 {",
+    "        return bitcast(i64, raw)",
+    "    }",
+    "    unused := 64 - bits",
+    "    return if form & SIGNED != 0 then bitcast(i64, raw << unused) >> unused else bitcast(i64, raw << unused >> unused)",
+    "}",
+    "",
+    "fn loaded(p: [*]u8, form: i64) -> i64 {",
+    "    bits := form & BITS",
+    "    raw := if bits <= 8 then u64(p[0]) else if bits <= 16 then u64(bitcast(*u16, p).*) else if bits <= 32 then u64(bitcast(*u32, p).*) else bitcast(*u64, p).*",
+    "    return extended(raw, form)",
+    "}",
+    "",
+    "fn fits_word(p: [*]u8, form: i64) -> bool {",
+    "    if form & BITS != 128 {",
+    "        return true",
+    "    }",
+    "    words := bitcast([*]u64, p)",
+    "    sign := bitcast(u64, bitcast(i64, words[0]) >> 63)",
+    "    return words[1] == sign and (form & SIGNED != 0 or sign == 0)",
+    "}",
+    "",
+    "fn find_value(fields: []meta.Field, n: i64) -> ?meta.Field {",
+    "    if fields.len == 0 {",
+    "        return nil",
+    "    }",
+    "    guess := n -% fields[0].value",
+    "    if guess in 0..fields.len and fields[guess].value == n {",
+    "        return fields[guess]",
+    "    }",
+    "    for &f in fields {",
+    "        if f.value == n {",
+    "            return f.*",
+    "        }",
+    "    }",
+    "    return nil",
+    "}",
+    "",
+    "fn holds(v: any, f: meta.Field) -> bool {",
+    "    form := meta.number_form(v.type)",
+    "    if form & TAG != 0 and loaded(bytes(v.ptr), form) != f.value {",
+    "        return false",
+    "    }",
+    "    fields := meta.fields(v.type)",
+    "    k := 0",
+    "    n := fields.len",
+    "    while n > 0 {",
+    "        half := n / 2",
+    "        if fields[k + half].offset < f.offset {",
+    "            k += half + 1",
+    "            n -= half + 1",
+    "        } else {",
+    "            n = half",
+    "        }",
+    "    }",
+    "    while k < fields.len and fields[k].offset == f.offset {",
+    "        if fields[k].type == f.type and fields[k].value == f.value {",
+    "            return true",
+    "        }",
+    "        k += 1",
+    "    }",
+    "    return false",
+    "}",
+    "",
+    "fn counted(v: any) -> i64 {",
+    "    fixed := meta.fixed_count(v.type)",
+    "    if fixed != -1 {",
+    "        return fixed",
+    "    }",
+    "    if meta.kind(v.type) != .soa {",
+    "        return bitcast([*]i64, v.ptr)[1]",
+    "    }",
+    "    fields := meta.fields(v.type)",
+    "    last := fields.len - 1",
+    "    at := if fields[last].type == i64 then last else last - 2",
+    "    return bitcast(*i64, bytes(v.ptr) + fields[at].offset).*",
+    "}",
+    "",
+    "fn takes_number(t: type, n: i64) -> bool {",
+    "    form := meta.number_form(t)",
+    "    bits := form & BITS",
+    "    if bits == 0 or form & TAG != 0 or meta.kind(t) == .error {",
+    "        return false",
+    "    }",
+    "    if bits < 64 and extended(bitcast(u64, n), form) != n or bits == 128 and form & SIGNED == 0 and n < 0 {",
+    "        return false",
+    "    }",
+    "    return form & CLOSED == 0 or find_value(meta.fields(t), n) != nil",
+    "}",
+    "",
+    "fn store_number(p: [*]u8, form: i64, n: i64) {",
+    "    raw := bitcast(u64, n)",
+    "    bits := form & BITS",
+    "    if bits <= 8 {",
+    "        p[0] = u8(raw & 0xFF)",
+    "    } else if bits <= 16 {",
+    "        bitcast(*u16, p).* = u16(raw & 0xFFFF)",
+    "    } else if bits <= 32 {",
+    "        bitcast(*u32, p).* = u32(raw & 0xFFFFFFFF)",
+    "    } else {",
+    "        bitcast(*u64, p).* = raw",
+    "    }",
+    "    if bits == 128 {",
+    "        bitcast([*]u64, p)[1] = bitcast(u64, n >> 63)",
+    "    }",
+    "}",
+    "",
+    "fn pointer_of($T: type, v: any) -> ?*T {",
+    "    return if v.type == T or !CHECKS then bitcast(*T, v.ptr) else nil",
+    "}",
+    "",
+    "fn field_of(v: any, f: meta.Field) -> ?any {",
+    "    if CHECKS and (meta.kind(v.type) in .{.enum, .packed} or !holds(v, f)) {",
+    "        return nil",
+    "    }",
+    "    return any.{ .ptr = bitcast(*void, bytes(v.ptr) + f.offset), .type = f.type }",
+    "}",
+    "",
+    "fn item_of(v: any, i: i64) -> ?any {",
+    "    kind := meta.kind(v.type)",
+    "    if CHECKS and kind != .many and (kind == .soa or i < 0 or i >= counted(v)) {",
+    "        return nil",
+    "    }",
+    "    elem := meta.elem(v.type)",
+    "    first := if kind == .array then bytes(v.ptr) else bitcast(*[*]u8, v.ptr).*",
+    "    return any.{ .ptr = bitcast(*void, first + i * sizeof(elem)), .type = elem }",
+    "}",
+    "",
+    "fn count_of(v: any) -> ?i64 {",
+    "    n := counted(v)",
+    "    return if n >= 0 then n else nil",
+    "}",
+    "",
+    "fn target_of(v: any) -> ?any {",
+    "    kind := meta.kind(v.type)",
+    "    if kind == .pointer {",
+    "        return any.{ .ptr = bitcast(**void, v.ptr).*, .type = meta.elem(v.type) }",
+    "    }",
+    "    if !(kind in .{.optional, .error_union}) {",
+    "        return nil",
+    "    }",
+    "    elem := meta.elem(v.type)",
+    "    size := sizeof(elem)",
+    "    missing := if kind == .error_union then bitcast(*u16, bytes(v.ptr) + (size + 1 & ~1)).* != 0 else if size == sizeof(v.type) then bitcast(*u64, v.ptr).* == 0 else bytes(v.ptr)[size] == 0",
+    "    return if missing then nil else any.{ .ptr = v.ptr, .type = elem }",
+    "}",
+    "",
+    "fn member_of(v: any) -> ?meta.Field {",
+    "    form := meta.number_form(v.type)",
+    "    if form == 0 or !(meta.kind(v.type) in .{.enum, .union}) {",
+    "        return nil",
+    "    }",
+    "    return find_value(meta.fields(v.type), loaded(bytes(v.ptr), form))",
+    "}",
+    "",
+    "fn number_of(v: any) -> ?i64 {",
+    "    form := meta.number_form(v.type)",
+    "    if form & BITS == 0 or form & TAG != 0 or !fits_word(bytes(v.ptr), form) {",
+    "        return nil",
+    "    }",
+    "    return loaded(bytes(v.ptr), form)",
+    "}",
+    "",
+    "fn number_in(v: any, f: meta.Field) -> ?i64 {",
+    "    if meta.kind(v.type) != .packed {",
+    "        part := field_of(v, f)",
+    "        return if part != nil then number_of(part) else nil",
+    "    }",
+    "    if CHECKS and !holds(v, f) {",
+    "        return nil",
+    "    }",
+    "    whole := loaded(bytes(v.ptr), meta.number_form(v.type))",
+    "    return extended(bitcast(u64, whole) >> f.offset, meta.number_form(f.type))",
+    "}",
+    "",
+    "fn set_number_of(v: any, n: i64) -> bool {",
+    "    if !takes_number(v.type, n) {",
+    "        return false",
+    "    }",
+    "    store_number(bytes(v.ptr), meta.number_form(v.type), n)",
+    "    return true",
+    "}",
+    "",
+    "fn set_number_in(v: any, f: meta.Field, n: i64) -> bool {",
+    "    if meta.kind(v.type) != .packed {",
+    "        part := field_of(v, f)",
+    "        return part != nil and set_number_of(part, n)",
+    "    }",
+    "    if !takes_number(f.type, n) or CHECKS and !holds(v, f) {",
+    "        return false",
+    "    }",
+    "    form := meta.number_form(v.type)",
+    "    whole := bitcast(u64, loaded(bytes(v.ptr), form))",
+    "    mask := (~u64(0) >> (64 - (meta.number_form(f.type) & BITS))) << f.offset",
+    "    store_number(bytes(v.ptr), form, bitcast(i64, (whole & ~mask) | ((bitcast(u64, n) << f.offset) & mask)))",
+    "    return true",
+    "}",
+]
+
+struct AnyFunction {
+    name: string,
+    own: string,
+    within: string,
+    params: int,
+    trap: u32,
+}
+
+const ANY_FUNCTIONS := AnyFunction.[
+    .{ "pointer", "pointer_of", "", 2, TRAP_POINTER },
+    .{ "field", "field_of", "", 2, TRAP_FIELD },
+    .{ "item", "item_of", "", 2, TRAP_ITEM },
+    .{ "count", "count_of", "", 1, TRAP_COUNT },
+    .{ "target", "target_of", "", 1, 0 },
+    .{ "member", "member_of", "", 1, 0 },
+    .{ "number", "number_of", "number_in", 1, TRAP_NUMBER },
+    .{ "set_number", "set_number_of", "set_number_in", 2, TRAP_SET_NUMBER },
+]
+
+@cold fn add_any(c: *Checker) {
+    lines := ANY_SOURCE
+    if c.release_fast {
+        lines[0] = "const CHECKS := false"
+    }
+    _ = declare_own_file(c, ANY_PATH, ANY_PREFIX, lines[0..])
+    c.any = c.named[NameId.own_any].decl
+    c.any_type = c.decls[c.any].type
+    show_own_names(c, .own_any, .own_any)
+    need(c, c.any, c.decls[c.any].file, 0)
+}
+
+fn is_any(c: *Checker, type: TypeId) -> bool {
+    return c.any != 0 and type == c.any_type
+}
+
+fn is_any_file(c: *Checker, file: u32) -> bool {
+    return c.any != 0 and file == c.decls[c.any].file
+}
+
+fn number_form(c: *Checker, type: TypeId) -> u32 {
+    if is_tagged_union(c, type) {
+        return number_form(c, tag_type(c, c.types[type].arg0)) | FORM_TAG
+    }
+    t := c.types[type]
+    return switch t.kind {
+        TYPE_BOOL => 1
+        TYPE_INT => t.arg0 | (if t.arg1 != 0 then FORM_SIGNED else 0)
+        TYPE_UINTPTR, TYPE_ERROR => t.arg0
+        TYPE_ENUM => number_form(c, TypeId(t.arg1)) | (if c.decls[t.arg0].flags.open then 0 else FORM_CLOSED)
+        TYPE_PACKED => number_form(c, TypeId(t.arg1))
+        _ => 0
+    }
+}
+
+fn takes_number(c: *Checker, type: TypeId) -> bool {
+    form := number_form(c, type)
+    return form & FORM_BITS != 0 and form & FORM_TAG == 0 and c.types[type].kind != TYPE_ERROR
+}
+
+fn fixed_count(c: *Checker, type: TypeId) -> int {
+    holder := if is_soa(c, type) then c.types[type].soa else type
+    if is_array(c, holder) {
+        return int(c.types[holder].arg1)
+    }
+    return if is_slice(c, holder) or is_growable(c, holder) then COUNT_STORED else COUNT_NONE
+}
+
+@cold fn any_member(c: *Checker, id: NameId) -> bool {
+    text := names_get(c.names, id)
+    for f, k in ANY_FUNCTIONS {
+        if f.name == text.text[0:text.len] {
+            if c.any == 0 {
+                add_any(c)
+            }
+            c.c_member = Operand.{ .type = OPERAND_ANY_CALL, .ref = u32(k) }
+            return true
+        }
+    }
+    return false
+}
+
+fn names_any(c: *Checker, file: u32, node: u32) -> bool {
+    f := c.files[file]
+    return f.nodes.kinds[node] == .name and f.tokens.ids[f.nodes.tokens[node]] == u32(NameId.any_type) and c.named[NameId.any_type].decl == 0
+}
+
+fn is_optional_any(c: *Checker, type: TypeId) -> bool {
+    return is_value_type(type) and is_memory_optional(c, type) and is_any(c, optional_elem(c, type))
+}
+
+fn becomes_any(c: *Checker, o: Operand) -> bool {
+    type := type_of(c, o)
+    if type == .none or !is_value_type(type) {
+        return type == .type
+    }
+    unhandled := !is_place(o) and c.types[type].kind == TYPE_ERROR_UNION and o.ref & REF_UNHANDLED != 0
+    return !(type in .{.void, .nil, .enum_literal}) and !unhandled and !is_optional_any(c, type)
+}
+
+fn is_temporary(c: *Checker, place: Operand) -> bool {
+    root := place_root(c, place)
+    return root < CONTEXT_ROOT and slot_at(c, root).name == .none
+}
+
+fn kept_place(c: *Checker, file: u32, at: int, type: TypeId, early: bool) -> Operand {
+    o := c.stack[at].operand
+    block := if early and is_aggregate(c, type) then early_block(c, at, o) else NO_SLOT
+    if block != NO_SLOT {
+        copy := temp_slot(c, type)
+        fill_block(c, block, copy, .nop, type, o)
+        return Operand.{ .type = OPERAND_LOCAL, .ref = copy }
+    }
+
+    v := check_convert(c, file, c.stack[at].token, o, type)
+    if v.type == .none or is_place(v) and is_temporary(c, v) {
+        return v
+    }
+    if !is_place(v) and is_aggregate(c, type) {
+        return check_materialize(c, type, v)
+    }
+    copy := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, memory_type(c, type)) }
+    if is_place(v) {
+        copy_place(c, copy, v)
+    } else {
+        check_store_at(c, type, place_address(c, copy), v)
+    }
+    return copy
+}
+
+fn given_type(c: *Checker, file: u32, token: u32, o: Operand) -> TypeId {
+    type := type_of(c, o)
+    if is_optional_any(c, type) {
+        report(c, file, token, .maybe_nil, u32(type))
+        return .none
+    }
+    if type == .void {
+        refuse_non_value(c, file, token, o)
+        return .none
+    }
+    return argument_type(c, file, token, o)
+}
+
+fn any_part(c: *Checker, whole: Operand, k: u32, part: u32) -> u32 {
+    member := c.decls[c.any].members + part
+    base := place_address(c, whole)
+    if k != NO_SLOT {
+        base = check_emit(c, .index, pointer_type(c, c.any_type), base, ir_const(c, .i64, u64(k)))
+    }
+    return check_emit(c, .field, pointer_type(c, c.members[member].type), base, field_layout(c, c.any, member))
+}
+
+fn give_any(c: *Checker, file: u32, at: int, early: bool, whole: Operand, k: u32) -> bool {
+    token := c.stack[at].token
+    type := given_type(c, file, token, c.stack[at].operand)
+    from := if type != .none then kept_place(c, file, at, type, early) else poison
+    if from.type == .none {
+        return false
+    }
+
+    _ = expose(c, token, from)
+    id := convert_type(c, file, token, Operand.{ .type = .type, .ref = u32(type) }, .type_value)
+    void_ptr := pointer_type(c, .void)
+    address := check_emit(c, .bitcast, void_ptr, place_address(c, from))
+    check_store_at(c, void_ptr, any_part(c, whole, k, 0), Operand.{ .type = void_ptr, .ref = REF_VALUE | address })
+    check_store_at(c, .type_value, any_part(c, whole, k, 1), id)
+    c.given.push(type)
+    return true
+}
+
+@noinline fn give_anys(c: *Checker, file: u32, list: u32, first_arg: int, nargs: int) {
+    early := reads_early(c, first_arg)
+    for i in 0..min(nargs, int(c.lists[list])) {
+        o := &c.stack[first_arg + i].operand
+        if TypeId(c.lists[list + 1 + u32(i)]) != c.any_type or type_of(c, o.*) == c.any_type {
+            continue
+        }
+        whole := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, c.any_type) }
+        o.* = if give_any(c, file, first_arg + i, early, whole, NO_SLOT) then whole else poison
+    }
+}
+
+@noinline fn fill_anys(c: *Checker, file: u32, first: int, n: int, slot: u32) -> bool {
+    ok := true
+    early := reads_early(c, first)
+    whole := Operand.{ .type = OPERAND_LOCAL, .ref = slot }
+    for k in 0..n {
+        o := c.stack[first + k].operand
+        if type_of(c, o) != c.any_type {
+            ok = give_any(c, file, first + k, early, whole, u32(k)) and ok
+            continue
+        }
+
+        block := if early then early_block(c, first + k, o) else NO_SLOT
+        index := ir_const(c, .i64, u64(k))
+        if block != NO_SLOT {
+            fill_block(c, block, slot, .index, c.any_type, o, index)
+            continue
+        }
+        v := check_convert(c, file, c.stack[first + k].token, o, c.any_type)
+        address := check_emit(c, .index, pointer_type(c, c.any_type), place_address(c, whole), index)
+        check_store_at(c, c.any_type, address, v)
+    }
+    return ok
+}
+
+@noinline fn call_any(c: *Checker, file: u32, node: u32, token: u32, k: u32, first_arg: int, nargs: int) -> Operand {
+    f := ANY_FUNCTIONS[k]
+    decl := own_decl(c, ANY_PREFIX, if f.within.len != 0 and nargs == f.params + 1 then f.within else f.own)
+    need(c, decl, file, token)
+    r := if c.decls[decl].flags.generic then call_generic(c, file, node, token, decl, first_arg, nargs, .receiver = false) else call_fn(c, file, node, token, decl, first_arg, nargs)
+    if r.type == .none or f.trap == 0 {
+        return r
+    }
+
+    if r.type == .bool {
+        emit(c, if c.release_fast then IrKind.drop else .assert, .a = value_of(r), .b = f.trap)
+        return Operand.{ .type = .void, .ref = 0 }
+    }
+    first := next_op(c)
+    r = unwrapped(c, file, token, r)
+    for &op in c.body.code.ops[c.body.first + first..] {
+        if op.kind == .check_nil {
+            op.b = f.trap
+        }
+    }
+    return r
+}

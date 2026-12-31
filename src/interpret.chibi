@@ -2124,6 +2124,10 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
         out.* = u64(meta_kind_of(c, t))
         return 0
     }
+    if name in .{.number_form, .fixed_count} {
+        out.* = if name == .number_form then u64(number_form(c, t)) else bitcast(u64, fixed_count(c, t))
+        return 0
+    }
     if name in .{.own_size, .own_align} {
         n := layout_value(c, file, token, t, name == .own_size)
         out.* = if n.type != .none then exact_bits(&c.exacts, value_of(n)) else 0

@@ -126,6 +126,12 @@ const c_source_runtime_texts: [NTRAPS]?[*]u8 = .[
     "this type has no fields, or the program keeps no record of it",
     "this type has no element type, or the program keeps no record of it",
     "this type has no size, or the program keeps no record of it",
+    "this value has another type",
+    "this value doesn't hold that field, or the field is packed and has no address",
+    "this value has no element at that index",
+    "this value has no number of elements",
+    "this value isn't a whole number of at most 64 bits",
+    "this value can't hold that number",
 ]
 
 fn write_c_prelude(out: *Writer) {

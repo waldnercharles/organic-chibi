@@ -6095,6 +6095,174 @@ TEST_CASE(inspects_types)
     return true;
 }
 
+static const char SHOWS_VALUES[] =
+    "import \"std/meta\"\n"
+    "import \"std/os\"\n"
+    "const h := import \"inspect.h\"\n"
+    "extern fn printf(format: [*]u8, ..) -> i32\n"
+    "\n"
+    "enum Mood: u8 { calm, angry = 4 }\n"
+    "union Act: u8 { wait, hit: int, follow: *Boss }\n"
+    "struct Flags: u8 { alive: bool, level: u4, lean: i3 }\n"
+    "struct Boss {\n"
+    "    name: string,\n"
+    "    foe: h.Foe,\n"
+    "    mood: Mood,\n"
+    "    flags: Flags,\n"
+    "    act: Act,\n"
+    "    seen: [..]int,\n"
+    "    next: ?*Boss,\n"
+    "}\n"
+    "\n"
+    "fn text(s: string) {\n"
+    "    _ = printf(\"%.*s\", i32(s.len), s.ptr)\n"
+    "}\n"
+    "\n"
+    "fn show_fields(v: any) {\n"
+    "    text(\"{\")\n"
+    "    for f in meta.fields(v.type) {\n"
+    "        text(\" \")\n"
+    "        text(f.name)\n"
+    "        text(\":\")\n"
+    "        if meta.kind(v.type) == .packed {\n"
+    "            show(meta.number(v, f))\n"
+    "        } else {\n"
+    "            show(meta.field(v, f))\n"
+    "        }\n"
+    "    }\n"
+    "    text(\" }\")\n"
+    "}\n"
+    "\n"
+    "fn show(v: any) {\n"
+    "    kind := meta.kind(v.type)\n"
+    "    m := meta.member(v)\n"
+    "    if v.type == string {\n"
+    "        text(meta.pointer(string, v).*)\n"
+    "    } else if v.type == cstring {\n"
+    "        _ = printf(\"%s\", meta.pointer(cstring, v).*)\n"
+    "    } else if v.type == f32 {\n"
+    "        _ = printf(\"%g\", f64(meta.pointer(f32, v).*))\n"
+    "    } else if m != nil {\n"
+    "        text(m.name)\n"
+    "        if m.type != void {\n"
+    "            text(\" \")\n"
+    "            show(meta.field(v, m))\n"
+    "        }\n"
+    "    } else if kind in .{.bool, .int, .enum} {\n"
+    "        _ = printf(\"%lld\", meta.number(v))\n"
+    "    } else if kind in .{.array, .slice, .growable} {\n"
+    "        text(\"[\")\n"
+    "        for i in 0..meta.count(v) {\n"
+    "            text(if i > 0 then \" \" else \"\")\n"
+    "            show(meta.item(v, i))\n"
+    "        }\n"
+    "        text(\"]\")\n"
+    "    } else if kind in .{.pointer, .optional} {\n"
+    "        t := meta.target(v)\n"
+    "        if t == nil {\n"
+    "            text(\"nil\")\n"
+    "        } else if meta.kind(t.type) == .struct and kind == .pointer {\n"
+    "            text(\"&\")\n"
+    "            text(meta.type_name(t.type))\n"
+    "        } else {\n"
+    "            show(t)\n"
+    "        }\n"
+    "    } else if kind in .{.struct, .packed} {\n"
+    "        show_fields(v)\n"
+    "    } else {\n"
+    "        text(\"?\")\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "fn show_all(vs: ..any) {\n"
+    "    for v in vs {\n"
+    "        show(v)\n"
+    "        text(\" \")\n"
+    "    }\n"
+    "    text(\"\\n\")\n"
+    "}\n"
+    "\n"
+    "fn set(target: any, name: string, n: int) -> bool {\n"
+    "    v := meta.target(target)!!\n"
+    "    for f in meta.fields(v.type) {\n"
+    "        if f.name == name {\n"
+    "            meta.set_number(v, f, n)\n"
+    "            return true\n"
+    "        }\n"
+    "    }\n"
+    "    return false\n"
+    "}\n"
+    "\n"
+    "fn wrong(how: int, v: any) {\n"
+    "    if how == 2 {\n"
+    "        _ = meta.pointer(f32, v)\n"
+    "    }\n"
+    "    if how == 3 {\n"
+    "        _ = set(v, \"mood\", 3)\n"
+    "    }\n"
+    "    if how == 4 {\n"
+    "        _ = meta.count(v)\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "boss: Boss = .{\n"
+    "    .name = \"Ada\", .foe = .{ .hp = 3, .speed = .[ 0.5, 2.0 ], .name = \"bob\", .window = nil, .color = 4, .act = nil }, .mood = .calm,\n"
+    "    .flags = .{ .alive = true, .level = 9, .lean = -2 }, .act = .{ .hit = 7 }, .seen = .[], .next = nil,\n"
+    "}\n"
+    "other := boss\n"
+    "boss.seen.push(5)\n"
+    "boss.seen.push(6)\n"
+    "boss.next = &other\n"
+    "other.act = .{ .follow = &boss }\n"
+    "show_all(boss, \"and\", other.act, 5, 2.5, .{ .at = 1, .on = true })\n"
+    "show_all(set(&boss.foe, \"hp\", -8), set(&boss, \"mood\", 4), set(&boss.flags, \"lean\", 3), set(&boss, \"luck\", 1))\n"
+    "show_all(boss.foe.hp, boss.mood, boss.flags, &boss, Mood.angry)\n"
+    "wrong(os.args.len, &boss)\n"
+    "show_all(boss.mood)\n";
+
+#define SHOWN \
+    "{ name:Ada foe:{ hp:3 speed:[0.5 2] name:bob window:nil color:4 act:nil } mood:calm flags:{ alive:1 level:9 lean:-2 } act:hit 7 seen:[5 6] " \
+    "next:&Boss } and follow &Boss 5 2.5 { at:1 on:1 } \n" \
+    "1 1 1 0 \n" \
+    "-8 angry { alive:1 level:9 lean:3 } &Boss angry \n"
+
+TEST_CASE(shows_any_value)
+{
+    static const char *const RUNS[] = {
+        SHOWN "angry \n",
+        SHOWN "%s:100: trap: this value has another type\n",
+        SHOWN "%s:91: trap: this value can't hold that number\n",
+        SHOWN "%s:106: trap: this value has no number of elements\n",
+    };
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char source[64], checked[64], fast[64], want[1024];
+    snprintf(source, sizeof source, "%s/show.chibi", dir);
+    snprintf(checked, sizeof checked, "%s/checked", dir);
+    snprintf(fast, sizeof fast, "%s/fast", dir);
+    bool ok = write_file(dir, "inspect.h", INSPECTED_H) && write_file(dir, "show.chibi", SHOWS_VALUES);
+    ok = ok && drives_to((char *[]){ "chibi", "build", source, "-o", checked, NULL }, 0, "", "");
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", source, "-o", fast, NULL }, 0, "", "");
+
+    static char *const ARGS[] = { "x", "x", "x" };
+    for (u32 k = 0; ok && k < sizeof RUNS / sizeof RUNS[0]; k++) {
+        char *run_args[7] = { "chibi", "run", source }, *checked_args[5] = { checked }, *fast_args[5] = { fast };
+        memcpy(&run_args[3], ARGS, k * sizeof ARGS[0]);
+        memcpy(&checked_args[1], ARGS, k * sizeof ARGS[0]);
+        memcpy(&fast_args[1], ARGS, k * sizeof ARGS[0]);
+        int signal = strstr(RUNS[k], "trap") ? SIGABRT : 0;
+        snprintf(want, sizeof want, RUNS[k], source);
+        ok = finishes_as(run_args, true, want, 0, signal) && runs_to(checked_args, want, 0, signal) && runs_to(fast_args, RUNS[0], 0, 0);
+    }
+
+    static const char *const files[] = { "inspect.h", "show.chibi", "checked", "fast" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(imports_c_bodies)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -6418,6 +6586,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(writes_c);
     RUN_TEST_CASE(imports_c_headers);
     RUN_TEST_CASE(inspects_types);
+    RUN_TEST_CASE(shows_any_value);
     RUN_TEST_CASE(imports_c_bodies);
     RUN_TEST_CASE(passes_c_chars);
     RUN_TEST_CASE(passes_nil_to_c);

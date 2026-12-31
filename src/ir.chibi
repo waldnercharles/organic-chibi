@@ -19,7 +19,13 @@ const TRAP_TYPE := 14
 const TRAP_FIELDS := 15
 const TRAP_ELEM := 16
 const TRAP_SIZE := 17
-const NTRAPS := 18
+const TRAP_POINTER := 18
+const TRAP_FIELD := 19
+const TRAP_ITEM := 20
+const TRAP_COUNT := 21
+const TRAP_NUMBER := 22
+const TRAP_SET_NUMBER := 23
+const NTRAPS := 24
 
 const QUOTE_OPEN := 0
 const QUOTE_CONST := 1

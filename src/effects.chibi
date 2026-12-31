@@ -485,6 +485,10 @@ fn add_object(e: *Effects, type: TypeId) {
 
 fn add_reached(e: *Effects, type: TypeId) -> void {
     c := e.c
+    if is_any(c, type) {
+        add_object(e, type)
+        return
+    }
     add_object(e, pointed_elem(c, type))
     if is_array(c, type) {
         add_reached(e, TypeId(c.types[type].arg0))
@@ -686,6 +690,12 @@ fn scan_store(e: *Effects, i: u32) {
     note_store(e, type, step, e.first_target[type] != 0 and is_optional(c, type) and stores_value(c, i))
 }
 
+fn opens_any(c: *Checker, i: u32) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    fills := ops[i + 1].kind == .store_at and ops[i + 1].a == i
+    return !fills and ops[i].b == field_layout(c, c.any, c.decls[c.any].members)
+}
+
 fn scan_op(e: *Effects, i: u32) {
     c := e.c
     op := c.body.code.ops[c.body.first + i]
@@ -694,6 +704,10 @@ fn scan_op(e: *Effects, i: u32) {
     } else if op.kind == .bitcast {
         if pointed_elem(c, op.type) != .void and is_wanted(e, op.a) and !is_own_place(c.body.code.ops[c.body.first..], op.a) {
             scan_cast(e, op)
+        }
+    } else if op.kind == .field {
+        if opens_any(c, i) {
+            add_object(e, c.any_type)
         }
     } else if op.kind == .call {
         add_function(e, op.a)
@@ -713,25 +727,50 @@ fn call_ops(kinds: [*]u8, count: u32) -> u32 {
     return find_kinds(kinds, count, .call, .call_value)
 }
 
-fn effect_ops(kinds: [*]u8, count: u32) -> u32 {
-    return call_ops(kinds, count) | find_kinds(kinds, count, .bitcast, .bitcast) | find_kinds(kinds, count, .store_at, .zero)
+fn effect_ops(c: *Checker, kinds: [*]u8, count: u32) -> u32 {
+    fields := if c.any != 0 then find_kinds(kinds, count, .field, .field) else 0
+    return call_ops(kinds, count) | find_kinds(kinds, count, .bitcast, .bitcast) | find_kinds(kinds, count, .store_at, .zero) | fields
 }
 
 fn function_kinds(c: *Checker) -> [*]u8 {
     return bitcast([*]u8, c.ir.code.ops[0..].kind) + c.body.first
 }
 
+fn scan_any(e: *Effects, f: u32) {
+    c := e.c
+    decl := c.ir.funcs[f].decl
+    if c.decls[decl].flags.instance {
+        type := pointed_elem(c, return_type(c, c.decls[decl].type))
+        if type == .void or pointed_elem(c, type) == .void {
+            add_object(e, c.any_type)
+        }
+        return
+    }
+    if decl != own_decl(c, ANY_PREFIX, "store_number") {
+        return
+    }
+    for t, k in c.watched.targets {
+        if takes_number(c, t.type) {
+            e.new_hits.push(u32(k))
+        }
+    }
+}
+
 fn scan_function(e: *Effects, f: u32) {
     c := e.c
     count := c.ir.funcs[f].count
     decl := &c.decls[c.ir.funcs[f].decl]
-    fresh := decl.flags.instance and is_allocators_file(c, decl.file)
+    any := is_any_file(c, decl.file)
+    if any {
+        scan_any(e, f)
+    }
+    fresh := any or decl.flags.instance and is_allocators_file(c, decl.file)
     enter_code(c, f)
 
     kinds := function_kinds(c)
     i: u32 = 0
     while i < count {
-        found := if fresh then call_ops(kinds + i, count - i) else effect_ops(kinds + i, count - i)
+        found := if fresh then call_ops(kinds + i, count - i) else effect_ops(c, kinds + i, count - i)
         while found != 0 {
             scan_op(e, i + u32(bits.trailing_zeros(found)))
             found &= found - 1
@@ -835,6 +874,11 @@ fn scan_type(e: *Effects, type: TypeId, part: TypePart) {
 
     if part == .object {
         add_object(e, pointed_elem(c, type))
+    }
+    if part == .object and is_any(c, type) {
+        for given in c.given {
+            add_reached(e, given)
+        }
     }
     if part == .object and e.first_target[type] != 0 {
         add_call(e, part_key(e, type, .stored_nil))
@@ -1245,7 +1289,7 @@ fn blame_write(e: *Effects, f: u32, bits: u64, through: bool, d: *Diagnostic) {
     enter_code(c, f)
     fn_ := &c.ir.funcs[f]
     for i in 0..fn_.count {
-        if effect_ops(function_kinds(c) + i, 1) == 0 {
+        if effect_ops(c, function_kinds(c) + i, 1) == 0 {
             continue
         }
         start_scan(e)
@@ -1305,7 +1349,7 @@ fn written_by_user(e: *Effects, key: u32) -> bool {
         return false
     }
     file := c.decls[c.ir.funcs[key].decl].file
-    return !is_own_file(c, file) and (c.sort == 0 or file != c.decls[c.sort].file)
+    return !is_own_file(c, file) and !is_any_file(c, file) and (c.sort == 0 or file != c.decls[c.sort].file)
 }
 
 fn find_write(e: *Effects, f: u32, i: u32, bits: u64, d: *Diagnostic) -> bool {
