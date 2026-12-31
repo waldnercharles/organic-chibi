@@ -86,6 +86,7 @@ const REF_INDEX := 0x1FFFFFFF
 const DATA_ADDRESS := 0x100000000
 const PEER_FAILED := REF_VALUE
 const PEER_NIL := REF_NONNIL
+const PEER_MAYBE := 1
 
 const OPERAND_MEMBER := TypeId(0xFFFFFE00)
 const OPERAND_RETURN := TypeId(0xFFFFFE01)
@@ -8332,9 +8333,11 @@ fn declare_local(c: *Checker, file: u32, node: u32, type: TypeId, v: Operand) ->
     slot: u32 = undefined
     if v.type == OPERAND_LOCAL and slot_at(c, v.ref).name == .none {
         slot = v.ref
+        known := holds_value(c, v)
+        drop_narrow(c, slot)
         slot_at(c, slot).name = name
         slot_at(c, slot).node = node
-        if holds_value(c, v) {
+        if known {
             learn_known(c, local_key(c, slot))
         }
     } else {
@@ -17748,6 +17751,9 @@ fn holds_optional(c: *Checker, v: Operand, elem: TypeId) -> bool {
             target.refused = true
             return
         }
+        if !holds_value(c, x) {
+            target.peers.result |= PEER_MAYBE
+        }
         if x.type != OPERAND_LOCAL or x.ref != target.slot {
             check_store_at(c, to, place_address(c, held), x)
         }
@@ -17897,6 +17903,9 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v_in: Operand, reache
         return
     }
     x := check_convert(c, file, token, v, target.type)
+    if x.type != .none and !is_nonnil(x) {
+        target.peers.result |= PEER_MAYBE
+    }
     if check_is_pair(c, x) {
         _ = exit_pair(c, x.type, target.loop, pair_of(c, x))
     } else if x.type != .none {
@@ -17909,8 +17918,12 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v_in: Operand, reache
     if target.value and !target.peer and v.type != OPERAND_NEVER {
         v = check_convert(c, file, v_token, v, target.type)
     }
+    known := holds_value(c, v)
     v = pin(c, v)
     run_defers(c, target.defers, token, LEAVE_OK, 0)
+    if known and v.type == OPERAND_LOCAL and slot_at(c, v.ref).name == .none {
+        learn_known(c, local_key(c, v.ref))
+    }
     return v
 }
 
@@ -18491,7 +18504,8 @@ fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
     if check_fails_apart(c, if target.peer then target.peers.type else target.type) {
         return close_apart(c, file, target)
     }
-    if c.types[target.peers.type].kind == TYPE_ERROR {
+    unused := target.peer and target.slot != NO_SLOT and target.peers.result & PEER_NIL == 0 and opens_inside(c, slot_at(c, target.slot).type)
+    if unused or c.types[target.peers.type].kind == TYPE_ERROR {
         target.slot = NO_SLOT
     }
     if target.peers.result & (PEER_NIL | PEER_FAILED) == PEER_NIL and !target.refused {
@@ -18516,14 +18530,23 @@ fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
         emit(c, .end)
         return if target.broken then poison else Operand.{ .type = OPERAND_NEVER, .ref = 0 }
     }
-    i := check_emit(c, .end, target.type)
+    present := !target.peer and c.types[target.type].kind == TYPE_OPTIONAL and target.peers.result & PEER_MAYBE == 0
+    known := if present then u32(REF_NONNIL) else 0
+    i := check_emit(c, .end, if present and is_nilable(c, target.type) then TypeId(c.types[target.type].arg0) else target.type)
     if is_pair_type(c, target.type) {
-        return make_pair(c, target.type, i, check_emit(c, .second, second_type(c, target.type)))
+        pair := make_pair(c, target.type, i, check_emit(c, .second, second_type(c, target.type)))
+        return Operand.{ .type = target.type, .ref = pair.ref | known }
     }
     if untyped {
         note_untyped_peers(c, target.peers, i)
     }
-    return Operand.{ .type = target.type, .ref = REF_VALUE | target.peers.result | i }
+    return Operand.{ .type = target.type, .ref = REF_VALUE | target.peers.result & REF_RESULT | known | i }
+}
+
+fn keep_value(c: *Checker, target: *Loop, r: Operand) {
+    if !target.peer and r.type == OPERAND_LOCAL and target.peers.result & PEER_MAYBE == 0 and is_memory_optional(c, place_type(c, r)) {
+        learn_known(c, local_key(c, r.ref))
+    }
 }
 
 @noinline fn leave_block(c: *Checker, target: *Loop, reaches: bool) {
@@ -18556,6 +18579,7 @@ fn close_labeled_block(c: *Checker, file: u32, token: u32) -> Operand {
     if joins {
         leave_block(c, &target, reaches)
     }
+    keep_value(c, &target, r)
     return r
 }
 
@@ -19030,6 +19054,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64, missing
     if c.paths.len != c.body.paths {
         settle_value(c, s.at, s.facts, s.paths, c.stack.len)
     }
+    keep_value(c, &target, r)
     return r
 }
 
@@ -19390,8 +19415,12 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     } else if a.type != OPERAND_LOCAL or slot_at(c, a.ref).name != .none {
         held = Operand.{ .type = OPERAND_LOCAL, .ref = add_slot(c, .none, type, node) }
     }
+    known := holds_value(c, a)
     if a.type != OPERAND_LOCAL or a.ref != held.ref {
         copy_place(c, held, a)
+    }
+    if known {
+        learn_known(c, local_key(c, held.ref))
     }
     return held
 }
@@ -19739,12 +19768,16 @@ fn elem_beside(c: *Checker, v: Operand, other: Operand) -> TypeId {
         type := place_type(c, a)
         to := stored_type(c, type, b)
         x := check_convert(c, file, b_token, b, to)
+        known := holds_value(c, x)
         if x.type != .none and to != type {
             emit(c, .store_at, to, place_address(c, a), operand_ir(c, x))
         } else if x.type != .none and (x.type != OPERAND_LOCAL or x.ref != a.ref) {
             copy_place(c, a, x)
         }
         emit(c, .end)
+        if known {
+            learn_known(c, local_key(c, a.ref))
+        }
         return if x.type == .none then poison else a
     }
     if is_place(b) and a.type != .none and expected == .none {
@@ -19768,11 +19801,14 @@ fn elem_beside(c: *Checker, v: Operand, other: Operand) -> TypeId {
         emit(c, .end)
         return poison
     }
-    if check_is_pair(c, v) {
-        return check_end_pair(c, type, v)
+    result := if check_is_pair(c, v) then check_end_pair(c, type, v) else emit_value(c, .end, type, operand_ir(c, v))
+    if expected != .none and c.types[type].kind == TYPE_OPTIONAL and is_nonnil(a) and is_nonnil(v) {
+        if is_nilable(c, type) {
+            c.body.code.ops[c.body.first + value_of(result)].type = TypeId(c.types[type].arg0)
+        }
+        return Operand.{ .type = type, .ref = result.ref | REF_NONNIL }
     }
-    result := emit_value(c, .end, type, operand_ir(c, v))
-    if expected == .none and (is_untyped(a.type) or is_untyped(b.type) or c.untyped.len != c.body.untyped) {
+    if expected == .none and !check_is_pair(c, v) and (is_untyped(a.type) or is_untyped(b.type) or c.untyped.len != c.body.untyped) {
         note_untyped_if(c, mode, at, value_of(result), a, b)
     }
     return result
