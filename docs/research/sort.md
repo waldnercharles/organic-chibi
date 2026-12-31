@@ -11,7 +11,7 @@ near := player.at
 sort(foes, fn(a, b) => distance(a.at, near) < distance(b.at, near))
 ```
 
-It takes arrays, slices, `[..]T`, float vectors, and their `@soa` forms. Numbers and enums need no second argument. Everything else does: `sort(foes)` is an error that shows how, as in `sort(xs, fn(a, b) => a.hp < b.hp)`. Items that compare as equal keep their order, so sorting by name and then by team gives teams sorted by name. It works at compile time too.
+It takes arrays, slices, `[..]T`, float vectors, and their `@soa` forms. Numbers, enums and strings need no second argument. Everything else does: `sort(foes)` is an error that shows how, as in `sort(xs, fn(a, b) => a.hp < b.hp)`. Items that compare as equal keep their order, so sorting by name and then by team gives teams sorted by name. It works at compile time too.
 
 ## 2. What others have
 
@@ -64,9 +64,27 @@ For structs of 64 bytes, clang's build took 43.8 ns an item at first, slower tha
 
 `__builtin_unpredictable` on the condition does help, and the time fell to 21.5. The C backend now writes it wherever a program multiplies a whole number by a converted `bool`. The multiplication can't overflow either, so builds with checks no longer test it. GCC still gets the multiplication, which it leaves alone.
 
-## 6. Open
+## 6. Sorting names
 
-- `string` has no `<`, so `sort(names)` needs a comparison written by hand.
+Since 2026-12-31 `<`, `<=`, `>` and `>=` compare strings, so `sort(names)` works. The first byte that differs decides, and where one string ends first, the shorter one comes first. UTF-8 is made so that its bytes sort as its code points do. It isn't the order of a dictionary: `"Zoe"` comes before `"anna"`, because `Z` is 90 and `a` is 97.
+
+`a < b` calls C's `memcmp` over the shorter length and then compares the lengths, as [Rust](https://github.com/rust-lang/rust/blob/1.90.0/library/core/src/slice/cmp.rs#L296-L318) does. Go has [assembly](https://github.com/golang/go/blob/go1.25.0/src/internal/bytealg/compare_amd64.s) of its own for it, Odin compares [8 bytes at a time](https://github.com/odin-lang/Odin/blob/74db646d3732928a0c15389a53e55ae153494d79/base/runtime/internal.odin#L331-L372), and Zig one byte at a time.
+
+In ns per name, least of 5 runs over 32,000 paths and file names and 60,000 words and names, all shuffled first (Ryzen 9900X, 2026-12-31). They are sorted 1,000 at a time. `byte loop` is `sort(names, fn(a, b) => …)` with a loop over the bytes, which one had to write before.
+
+| Names | GCC | byte loop | clang | byte loop | `chibi run` | byte loop | `std::sort` | `std::stable_sort` |
+|---|---|---|---|---|---|---|---|---|
+| File paths, 60 bytes long on average | 51.6 | 122.8 | 52.4 | 95.1 | 74.0 | 164.4 | 79.7 | 63.8 |
+| File names, 17 bytes | 36.4 | 49.0 | 37.7 | 40.8 | 57.7 | 71.2 | 53.6 | 53.9 |
+| English words, 4 bytes | 41.8 | 47.2 | 43.2 | 39.5 | 64.8 | 67.9 | 58.4 | 70.1 |
+| Names in the compiler's source, 4 bytes | 44.7 | 45.4 | 45.8 | 38.4 | 67.3 | 65.8 | 58.4 | 57.9 |
+
+I also tried 8 bytes at a time in chibi, with and without a look at the first byte alone. On these names it was slower than `memcmp` or as fast.
+
+**`==` changed with it.** It was a loop over the elements. Now the lengths are compared first and then the bytes, with `memcmp`. Two equal strings of 3 to 12 letters take 1.7 ns with GCC (7.4 before), 1.9 with clang (5.9) and 3.5 in `chibi run` (10.1). A search through strings that mostly differ takes as long as before with GCC and clang, and 0.5 to 1 ns longer per comparison in `chibi run` (3.1 ns, 2.5 before). Against a literal of up to 16 bytes, one or two loads of up to 8 bytes do it, as in Go: a function that compares a name with eight literals takes 8.6 ns in `chibi run` (12.8 before), 4.2 with GCC (5.0) and 6.1 with clang (6.6).
+
+## 7. Open
+
 - A constant reached through a pointer, as in `p := &TABLE` and `p.sort()`, stops the program with "a write to constant data", at a line of `<sort>` and not the caller's. `sort(TABLE)` is an error.
 - `sort(v * 2.0)` sorts a temporary and is accepted, though nobody sees the result.
 - Input that is nearly sorted runs the whole algorithm unless it is short.

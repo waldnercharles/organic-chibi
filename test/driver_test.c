@@ -3658,7 +3658,7 @@ TEST_CASE(runs_own_allocators)
         "0 0\n"
         "4224 544 19 2 5\n"
         "288 107 1\n"
-        "<[..]T>:20: trap: out of memory: an allocator returned nil\n",
+        "<[..]T>:21: trap: out of memory: an allocator returned nil\n",
         "0 2 100 imp 0\n"
         "0 0\n"
         "4224 544 19 2 5\n"
@@ -4337,7 +4337,7 @@ TEST_CASE(starts_contexts)
         "1 1 8\n"
         "16 9\n"
         "8 108 7\n",
-        "<[..]T>:20: trap: an allocator was used before it was set up\n",
+        "<[..]T>:21: trap: an allocator was used before it was set up\n",
     };
     REQUIRE(runs_alike(STARTED_CONTEXTS, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;

@@ -704,7 +704,7 @@ fn scan_op(e: *Effects, i: u32) {
         } else {
             add_call(e, part_key(e, called, .object))
         }
-    } else if !is_c_math(c, op.a) {
+    } else if !is_c_reader(c, op.a) {
         scan_c_call(e, op.a, op.b)
     }
 }
@@ -1083,7 +1083,7 @@ fn scan_step(e: *Effects, x: Chunk, f: u32, s: *FlowStep) {
         s.bits |= u64(e.wants[k] & mask != 0) << k
     }
     op := e.c.body.code.ops[e.c.body.first + s.source]
-    s.bits |= if op.kind == .call_c and is_c_math(e.c, op.a) then 0 else e.covered
+    s.bits |= if op.kind == .call_c and is_c_reader(e.c, op.a) then 0 else e.covered
     s.scanned = true
 }
 

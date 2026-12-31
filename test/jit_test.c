@@ -11298,6 +11298,86 @@ TEST_CASE(unnamed_structs)
     return true;
 }
 
+static const char *const STRING_ORDER_FUNCTIONS[] = { "so1", "so2", "so3", "so4", "so5", "so6", "so7" };
+
+static const CallCase STRING_ORDER_CASES[] = {
+    { "so1", 1, 2, 145626, 0 },
+    { "so1", 6, 4, 182490, 0 },
+    { "so1", 3, 3, 108762, 0 },
+    { "so1", -5, 12, 183066, 0 },
+    { "so1", 500, 77, 146202, 0 },
+    { "so1", 1099511627776, -1, 145050, 0 },
+    { "so1", 9, 26, 146202, 0 },
+    { "so1", 14, 1, 182490, 0 },
+    { "so2", 1, 2, 1225926930, 0 },
+    { "so2", 6, 4, 185729298, 0 },
+    { "so2", 3, 3, 420616466, 0 },
+    { "so2", -5, 12, 151914763, 0 },
+    { "so2", 500, 77, 17959183, 0 },
+    { "so2", 1099511627776, -1, 2299595026, 0 },
+    { "so2", 9, 26, 155322658, 0 },
+    { "so2", 14, 1, 152193298, 0 },
+    { "so3", 1, 2, 251205117, 0 },
+    { "so3", 6, 4, 87310592, 0 },
+    { "so3", 3, 3, 101288120, 0 },
+    { "so3", -5, 12, 43194168, 0 },
+    { "so3", 500, 77, 37217275, 0 },
+    { "so3", 1099511627776, -1, 284382898, 0 },
+    { "so3", 9, 26, 100433016, 0 },
+    { "so3", 14, 1, 84000305, 0 },
+    { "so4", 1, 2, 3240, 0 },
+    { "so4", 6, 4, 3261, 0 },
+    { "so4", 3, 3, 2927, 0 },
+    { "so4", -5, 12, 3176, 0 },
+    { "so4", 500, 77, 3240, 0 },
+    { "so4", 1099511627776, -1, 3560, 0 },
+    { "so4", 9, 26, 3240, 0 },
+    { "so4", 14, 1, 3240, 0 },
+    { "so5", 1, 2, 151, 0 },
+    { "so5", 6, 4, 162, 0 },
+    { "so5", 3, 3, 207, 0 },
+    { "so5", -5, 12, 39, 0 },
+    { "so5", 500, 77, 151, 0 },
+    { "so5", 1099511627776, -1, 151, 0 },
+    { "so5", 9, 26, 146, 0 },
+    { "so5", 14, 1, 167, 0 },
+    { "so6", 1, 2, 13304, 0 },
+    { "so6", 6, 4, 11984, 0 },
+    { "so6", 3, 3, 224, 0 },
+    { "so6", -5, 12, 23384, 0 },
+    { "so6", 500, 77, 1304, 0 },
+    { "so6", 1099511627776, -1, 1304, 0 },
+    { "so6", 9, 26, 1304, 0 },
+    { "so6", 14, 1, 11984, 0 },
+    { "so7", 1, 2, 1, 0 },
+    { "so7", 6, 4, 6, 0 },
+    { "so7", 3, 3, 303, 0 },
+    { "so7", -5, 12, 11, 0 },
+    { "so7", 500, 77, 4, 0 },
+    { "so7", 1099511627776, -1, 0, 0 },
+    { "so7", 9, 26, 9, 0 },
+    { "so7", 14, 1, 2, 0 },
+};
+
+TEST_CASE(string_orders)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, STRING_ORDERS));
+    for (size_t k = 0; k < sizeof STRING_ORDER_CASES / sizeof STRING_ORDER_CASES[0]; k++) {
+        CallCase t = STRING_ORDER_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, STRING_ORDER_FUNCTIONS, sizeof STRING_ORDER_FUNCTIONS / sizeof STRING_ORDER_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -11401,6 +11481,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(tagged_unions);
     RUN_TEST_CASE(named_arguments);
     RUN_TEST_CASE(unnamed_structs);
+    RUN_TEST_CASE(string_orders);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);
     RUN_TEST_CASE(constant_division);

@@ -1058,7 +1058,7 @@ fn note_local(c: *Checker, slot: u32) {
         if op.kind == .call_c and op.a == memmove {
             target := c.body.code.extra[c.body.first_extra + op.b + 1]
             end_written(c, address_cell(c, ops[target].a), .by = .deferred)
-        } else if op.kind in .{.call, .call_c, .call_value} {
+        } else if op.kind in .{.call, .call_c, .call_value} and !(op.kind == .call_c and is_c_reader(c, op.a)) {
             end_called(c, c.writing, .deferred)
         } else if op.kind in .{.store_at, .store_pair, .copy, .zero} {
             whole := whole_around(c, op)

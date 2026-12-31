@@ -847,7 +847,7 @@ fn is_safe_call(h: *Hoist, fn_: *IrFunc, i: u32, depth: u32) -> bool {
         runs := c.allocator != 0 and callee & IR_CONST == 0 and h.code.ops[fn_.first + callee].type == c.members[c.decls[c.allocator].members].type
         return runs and may_allocate(h, depth)
     }
-    return kind == .call_c and (is_c_math(c, callee) or is_allocators_file(c, c.decls[callee].file))
+    return kind == .call_c and (is_c_reader(c, callee) or is_allocators_file(c, c.decls[callee].file))
 }
 
 fn written_by(h: *Hoist, decl: u32, depth: u32) -> PlaceList {

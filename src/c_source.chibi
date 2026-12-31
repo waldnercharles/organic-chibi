@@ -2424,6 +2424,7 @@ fn write_c_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool = false) 
             continue
         }
         if c.decls[d].kind == DECL_FN and c.decls[d].body == NO_BODY and !is_c_math(c, d) {
+            write(out, if is_c_reader(c, d) then "__attribute__((pure)) " else "")
             put_c_signature(&s, d)
             put_symbol(&s, d)
         } else if c.decls[d].kind == DECL_VAR and c.decls[d].body == NO_BODY and c.decls[d].type != .none {

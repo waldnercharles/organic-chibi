@@ -489,7 +489,9 @@ Edit and Continue needs a resident process anyway. So the question for chibi-v2 
 
 ## Importing a folder of your own
 
-Written 2026-12-31. This is a plan; nothing of it is built. The owner decided the main rules in the Modules row of [decisions.md](../decisions.md): a package is a directory, every file starts with `package name`, names are private unless marked `pub`, and `import "x"` binds the package's name in that file. Four questions are left.
+Written 2026-12-31. This is a plan; nothing of it is built. The owner decided the main rules in the Modules row of [decisions.md](../decisions.md): a package is a directory, every file starts with `package name`, names are private unless marked `pub`, and `import "x"` binds the package's name in that file.
+
+**The four questions below are answered (owner, 2026-12-31): "Agreed." to each recommendation.** A path starts at the folder of the file that imports. Packages may import each other. `foe.hurt(3)` calls the calling package's `hurt` if one takes the value, and otherwise the one of the package that declares the type. A folder can be run.
 
 ```
 shooter/
@@ -544,7 +546,7 @@ waves.chibi wants a warning on the screen, so it needs `ui`.
 | You move `enemies` to `game/enemies` | its own `"../ui"` changes, and so do the imports of `enemies` | only the imports of `enemies` change |
 | You run a small test program in `enemies` | works | the root is now `enemies`, so `import "ui"` in waves.chibi fails |
 
-**I recommend A.** A chibi program starts at whichever file you run, so B would give the same line another meaning in each program. Shipped and downloaded libraries get names of their own later, as `std/…` has now.
+**Decided: A** (owner, 2026-12-31). A chibi program starts at whichever file you run, so B would give the same line another meaning in each program. Shipped and downloaded libraries get names of their own later, as `std/…` has now.
 
 ### Question 2: may two packages import each other?
 
@@ -555,7 +557,7 @@ waves.chibi wants a warning on the screen, so it needs `ui`.
 
 Go needs the rule because it compiles one package after another and runs their initializers in that order. chibi checks the whole program at once and resolves each declaration when something needs it, and a library's variables get their values while compiling. So a circle costs nothing. A cache of checked packages could later treat a circle as one package.
 
-**I recommend B.** The report of 2026-11-09 recommended A, because a graph without circles is easier to schedule and to cache. The checker built since then gets by without one.
+**Decided: B** (owner, 2026-12-31). The report of 2026-11-09 recommended A, because a graph without circles is easier to schedule and to cache. The checker built since then gets by without one.
 
 ### Question 3: which function does `foe.hurt(3)` call?
 
@@ -582,13 +584,13 @@ foe.hurt(3)
 - **A. The calling package wins as soon as it has the name.** `foe.hurt(3)` is an error, because main's `hurt` takes a `*Door`. You write `enemies.hurt(&foe, 3)`.
 - **B. The calling package wins if one of its functions takes the value.** `foe.hurt(3)` calls the one in `enemies`.
 
-**I recommend B.** Under A, adding a `hurt` for doors breaks calls elsewhere that have nothing to do with doors. B is also the rule for chibi's own functions today: `v.length()` calls yours if one takes `v`, and the built-in one otherwise. For a `*Foe`, a `[]Foe` or a `?Foe`, the package of `Foe` counts.
+**Decided: B** (owner, 2026-12-31). Under A, adding a `hurt` for doors breaks calls elsewhere that have nothing to do with doors. B is also the rule for chibi's own functions today: `v.length()` calls yours if one takes `v`, and the built-in one otherwise. For a `*Foe`, a `[]Foe` or a `?Foe`, the package of `Foe` counts.
 
 ### Question 4: may you run a folder?
 
 `chibi run` takes one file, so a program of several files in one folder needs `chibi build a.chibi b.chibi` today. With packages, `chibi run shooter` could take all `.chibi` files of the folder, and start with the one that has code at its top level. `odin run .` works like that.
 
-**I recommend it.** It is a small addition, and a program can then start as one folder and split into packages later.
+**Decided: yes** (owner, 2026-12-31). It is a small addition, and a program can then start as one folder and split into packages later.
 
 ### The other rules, which I'd choose as follows
 
@@ -607,7 +609,7 @@ A program that imports no folder pays nothing. I expect about 50 instructions fo
 
 ## Questions the owner must answer
 
-The list of 2026-11-09. The Modules row of [decisions.md](../decisions.md) has settled 1 and 13 since, and the section above comes back to 2 and 3.
+The list of 2026-11-09. Of these, 1, 2 and 13 are settled: by the Modules row of [decisions.md](../decisions.md), and by the section above, which allows circles. It also says how much of a package is checked (3).
 
 1. **Package on disk.** Is a package exactly one directory, as in Go and Odin? Can one directory hold a package plus its tests?
 2. **Cycles.** Are import cycles between packages forbidden? This report recommends yes.

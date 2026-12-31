@@ -5834,13 +5834,17 @@ fn arm_type(c: *Checker, a: TypeId, b: TypeId) -> TypeId {
     return from.type
 }
 
-@noinline fn unify_string(c: *Checker, file: u32, token: u32, a: *Operand, b: *Operand) -> TypeId {
-    from := if a.type == .string then b else a
-    if from.type != .untyped_string {
+fn is_text(c: *Checker, type: TypeId) -> bool {
+    return type == .untyped_string or is_slice(c, type) and TypeId(c.types[type].arg0) == .u8
+}
+
+@noinline fn unify_text(c: *Checker, file: u32, token: u32, a: *Operand, b: *Operand) -> TypeId {
+    if !is_text(c, a.type) or !is_text(c, b.type) {
         return unify_vector(c, file, token, a, b)
     }
-    from.* = check_convert(c, file, token, from.*, .string)
-    return from.type
+    a.* = check_convert(c, file, token, a.*, .string)
+    b.* = check_convert(c, file, token, b.*, .string)
+    return if a.type == .none then a.type else b.type
 }
 
 @cold fn settle_beside(c: *Checker, a: *Operand, b: *Operand) {
@@ -5896,8 +5900,8 @@ fn unify(c: *Checker, file: u32, token: u32, a: *Operand, b: *Operand) -> TypeId
         from.* = check_convert(c, file, token, from.*, type)
         return from.type
     }
-    if a.type == .string or b.type == .string {
-        return unify_string(c, file, token, a, b)
+    if a.type in .{.string, .untyped_string} or b.type in .{.string, .untyped_string} {
+        return unify_text(c, file, token, a, b)
     }
     return unify_vector(c, file, token, a, b)
 }
@@ -5948,6 +5952,17 @@ fn constant_result(c: *Checker, file: u32, token: u32, type: TypeId, v: u32) -> 
     return Operand.{ .type = type, .ref = REF_RESULT | v }
 }
 
+fn order_holds(kind: NodeKind, order: i64) -> bool {
+    return switch kind {
+        .eq => order == 0
+        .ne => order != 0
+        .lt => order < 0
+        .le => order <= 0
+        .gt => order > 0
+        _ => order >= 0
+    }
+}
+
 fn fold(c: *Checker, file: u32, token: u32, kind: NodeKind, type: TypeId, a: Operand, b: Operand) -> Operand {
     e := &c.exacts
     cls := operator_classes[kind]
@@ -5956,15 +5971,7 @@ fn fold(c: *Checker, file: u32, token: u32, kind: NodeKind, type: TypeId, a: Ope
         if cmp != 0 and names_fn(c, a) and names_fn(c, b) and in_body(c) and is_c_fn(c, fn_part(c, type)) {
             return Operand.{ .type = .bool, .ref = REF_VALUE | REF_RESULT | check_emit(c, binary_irs[kind], type, emit_fn(c, a), emit_fn(c, b)) }
         }
-        r := switch kind {
-            .eq => cmp == 0
-            .ne => cmp != 0
-            .lt => cmp < 0
-            .le => cmp <= 0
-            .gt => cmp > 0
-            _ => cmp >= 0
-        }
-        return Operand.{ .type = .bool, .ref = if r then EXACT_ONE else EXACT_ZERO }
+        return Operand.{ .type = .bool, .ref = if order_holds(kind, cmp) then EXACT_ONE else EXACT_ZERO }
     }
 
     floating := check_is_float(c, type)
@@ -6943,8 +6950,8 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
     }
     if !is_struct(c, type) or c.decls[c.types[type].arg0].kind != DECL_STRUCT or c.decls[c.types[type].arg0].member_count == 0 or kind == .not or cls == OP_COMPARE {
         whole := type == .string or is_array(c, type)
-        number := is_memory_optional(c, type) and is_number(c, optional_elem(c, type))
-        diag: DiagnosticKind = if type == .nil then .nil_type else if number then .maybe_nil else if whole and cls == OP_EQUALITY then .unsupported else .bad_operator
+        ordered := is_memory_optional(c, type) and (is_number(c, optional_elem(c, type)) or cls == OP_COMPARE and optional_elem(c, type) == .string)
+        diag: DiagnosticKind = if type == .nil then .nil_type else if ordered then .maybe_nil else if whole and cls == OP_EQUALITY then .unsupported else .bad_operator
         report(c, file, token, diag, u32(type))
         return
     }
@@ -6973,6 +6980,9 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
         }
         x := operand_ir(c, a)
         return Operand.{ .type = .bool, .ref = REF_VALUE | REF_RESULT | check_emit(c, binary_irs[kind], type, x, operand_ir(c, b)) }
+    }
+    if operator_classes[kind] == OP_COMPARE and type in .{.string, .untyped_string} {
+        return order_strings(c, file, token, kind, a, b)
     }
     if !check_is_vector(c, type) {
         refuse_operator(c, file, token, kind, type)
@@ -7099,6 +7109,9 @@ fn is_unopened(c: *Checker, o: Operand) -> bool {
     }
     if takes_lanes(c, kind, a, b) {
         return lane_binary(c, file, token, kind, a, b)
+    }
+    if operator_classes[kind] == OP_COMPARE and is_ordered_text(c, a, b) {
+        return order_strings(c, file, token, kind, a, b)
     }
     ops: [2]Operand = .[
         a,
@@ -7283,6 +7296,19 @@ fn slice_slot(c: *Checker, node: u32, v: Operand) -> u32 {
     return slot
 }
 
+fn byte_count(c: *Checker, slice: u32, elem: TypeId) -> u32 {
+    n := check_emit(c, .bitcast, .u64, value_of(load_local(c, slice + 1)))
+    size := check_type_size(c, elem)
+    return if size == 1 then n else check_emit(c, .mul_wrap, .u64, n, ir_const(c, .u64, size))
+}
+
+fn slice_home(c: *Checker, file: u32, token: u32, o: Operand) -> u32 {
+    if o.type == OPERAND_LOCAL and is_slice(c, slot_at(c, o.ref).type) {
+        return o.ref
+    }
+    return slice_slot(c, 0, slice_value(c, file, token, o))
+}
+
 fn element_at(c: *Checker, slice: u32, elem: TypeId, index: u32) -> u32 {
     return check_emit(c, .index, pointer_type(c, elem), value_of(load_local(c, slice)), value_of(load_local(c, index)))
 }
@@ -7331,44 +7357,10 @@ fn constant_bytes(c: *Checker, o: Operand) -> []u8 {
         report(c, file, token, .bad_operator, u32(x))
         return poison
     }
-    variable := if viewed_global(c, a) != 0 then viewed_global(c, a) else viewed_global(c, b)
-    if variable != 0 {
-        report_name(c, file, token, .variable, c.decls[variable].name)
-        return poison
-    }
-    same := constant_bytes(c, a) == constant_bytes(c, b)
-    return Operand.{ .type = .bool, .ref = if same == (kind == .eq) then EXACT_ONE else EXACT_ZERO }
+    return compare_constants(c, file, token, kind, a, b)
 }
 
-@noinline fn equal_slices(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
-    if !in_body(c) {
-        return equal_constants(c, file, token, kind, a, b)
-    }
-    x := slice_value(c, file, token, a)
-    y := slice_value(c, file, token, b)
-    if x.type == .none or y.type == .none {
-        return poison
-    }
-    elem := TypeId(c.types[x.type].arg0)
-    if TypeId(c.types[y.type].arg0) != elem {
-        drop_pair(c, x)
-        drop_pair(c, y)
-        report(c, file, token, .mismatch, u32(x.type), u32(y.type))
-        return poison
-    }
-    if !bitwise_comparable(c, elem) {
-        drop_pair(c, x)
-        drop_pair(c, y)
-        report(c, file, token, .bad_operator, u32(x.type))
-        return poison
-    }
-
-    p := slice_slot(c, 0, x)
-    q := slice_slot(c, 0, y)
-    same := add_slot(c, .bool, 0)
-    lengths := check_emit(c, .eq, .i64, value_of(load_local(c, p + 1)), value_of(load_local(c, q + 1)))
-    check_store_local(c, same, Operand.{ .type = .bool, .ref = REF_VALUE | lengths })
-    emit(c, .if, .a = value_of(load_local(c, same)))
+fn compare_items(c: *Checker, p: u32, q: u32, elem: TypeId, same: u32) {
     loop := open_count(c, Operand.{ .type = OPERAND_LOCAL, .ref = p + 1 })
     left := check_load_at(c, elem, element_at(c, p, elem, loop.index))
     right := check_load_at(c, elem, element_at(c, q, elem, loop.index))
@@ -7377,10 +7369,47 @@ fn constant_bytes(c: *Checker, o: Operand) -> []u8 {
     emit(c, .exit, .a = loop.start)
     emit(c, .end)
     close_count(c, loop)
-    emit(c, .end)
+}
 
-    r := value_of(load_local(c, same))
-    return Operand.{ .type = .bool, .ref = REF_VALUE | (if kind == .ne then check_emit(c, .not, .bool, r) else r) }
+@noinline fn equal_slices(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    constant := if a.type == .untyped_string then a else b
+    other := if a.type == .untyped_string then b else a
+    if !in_body(c) or other.type == .untyped_string {
+        return equal_constants(c, file, token, kind, a, b)
+    }
+    if constant.type == .untyped_string and TypeId(c.types[type_of(c, other)].arg0) == .u8 {
+        text := constant_bytes(c, constant)
+        if text.len <= MOST_SPELLED_BYTES {
+            return equals_text(c, kind, slice_home(c, file, token, other), text)
+        }
+    }
+
+    x := if a.type == .untyped_string then .string else type_of(c, a)
+    y := if b.type == .untyped_string then .string else type_of(c, b)
+    elem := TypeId(c.types[x].arg0)
+    if TypeId(c.types[y].arg0) != elem {
+        report(c, file, token, .mismatch, u32(x), u32(y))
+        return poison
+    }
+    if !bitwise_comparable(c, elem) {
+        report(c, file, token, .bad_operator, u32(x))
+        return poison
+    }
+
+    p := slice_home(c, file, token, a)
+    q := slice_home(c, file, token, b)
+    same := add_slot(c, .bool, 0)
+    lengths := check_emit(c, .eq, .i64, value_of(load_local(c, p + 1)), value_of(load_local(c, q + 1)))
+    check_store_local(c, same, Operand.{ .type = .bool, .ref = REF_VALUE | lengths })
+    emit(c, .if, .a = value_of(load_local(c, same)))
+    if is_odd_int(c, elem) {
+        compare_items(c, p, q, elem, same)
+    } else {
+        order := compare_memory(c, file, token, p, q, byte_count(c, p, elem))
+        check_store_local(c, same, Operand.{ .type = .bool, .ref = REF_VALUE | check_emit(c, .eq, .i32, order, ir_const(c, .i32, 0)) })
+    }
+    emit(c, .end)
+    return equality(c, kind, same)
 }
 
 fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operand, b_in: Operand) -> Operand {
@@ -14340,11 +14369,7 @@ fn range_len(c: *Checker, slot: u32) -> u32 {
     if !c.release_fast {
         match_lengths(c, value_of(load_local(c, to + 1)), value_of(load_local(c, from + 1)))
     }
-    bytes := check_emit(c, .bitcast, .u64, value_of(load_local(c, to + 1)))
-    size := check_type_size(c, elem)
-    if size != 1 {
-        bytes = check_emit(c, .mul_wrap, .u64, bytes, ir_const(c, .u64, size))
-    }
+    bytes := byte_count(c, to, elem)
     target := value_of(load_local(c, to))
     note_write(c, target, elem)
     words: [4]u32 = .[3, check_emit(c, .bitcast, pointer, target), check_emit(c, .bitcast, pointer, value_of(load_local(c, from))), bytes]

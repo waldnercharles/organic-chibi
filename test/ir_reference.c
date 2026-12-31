@@ -1415,6 +1415,10 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                     const void *from = (const void *)(uintptr_t)OPERAND(list[2]);
                     size_t bytes = (size_t)OPERAND(list[3]);
                     v = (u64)(uintptr_t)(bytes ? memmove(p, from, bytes) : p);
+                } else if (name.len == 13 && memcmp(name.text, "[..].c_memcmp", 13) == 0) {
+                    const void *other = (const void *)(uintptr_t)OPERAND(list[2]);
+                    size_t bytes = (size_t)OPERAND(list[3]);
+                    v = (u64)(bytes ? memcmp(p, other, bytes) : 0);
                 } else if (name.len == 14 && memcmp(name.text, "Arena.c_memset", 14) == 0) {
                     v = (u64)(uintptr_t)memset(p, (int)OPERAND(list[2]), (size_t)OPERAND(list[3]));
                 } else {

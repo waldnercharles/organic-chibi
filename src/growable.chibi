@@ -15,10 +15,12 @@ enum ArrayHelper: u8 {
     push_columns,
     soa_push_columns,
     c_memmove,
+    c_memcmp,
 }
 
 const GROWABLE_SOURCE := string.[
     "extern \"memmove\" fn c_memmove(to: ?[*]u8, from: ?[*]u8, n: u64) -> ?[*]u8",
+    "extern \"memcmp\" fn c_memcmp(a: ?[*]u8, b: ?[*]u8, n: u64) -> i32",
     "",
     "struct Raw {",
     "    ptr: ?[*]u8,",
