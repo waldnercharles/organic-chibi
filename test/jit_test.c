@@ -10484,6 +10484,7 @@ static const char *const ERROR_UNION_FUNCTIONS[] = {
     "er_wide", "er_sets", "er_union", "er_store", "er_run", "er_any", "er_fwd",
     "er_inferred", "er_optional", "er_handled", "er_arms", "er_rally",
     "er_tried", "er_hopped", "er_widened", "er_undone", "er_tidied", "er_rounded",
+    "er_sure",
 };
 
 static const CallCase ERROR_UNION_CASES[] = {
@@ -10642,6 +10643,11 @@ static const CallCase ERROR_UNION_CASES[] = {
     { "er_rounded", 1, 2, 3, 0 },
     { "er_rounded", -3, 2, -10133, 0 },
     { "er_rounded", 2, 6, 104, 0 },
+    { "er_sure", 5, 2, 5010, 0 },
+    { "er_sure", -1, 7, 7280, 0 },
+    { "er_sure", 12, 4, 12082, 0 },
+    { "er_sure", 4, 2, 4049, 0 },
+    { "er_sure", 3, 0, 3001, 0 },
     { "er_basic", INT64_MAX, 1, 0, TRAP_OVERFLOW },
     { "er_void", INT64_MAX, 1, 0, TRAP_OVERFLOW },
     { "er_floats", INT64_MAX, 1, 0, TRAP_RANGE },

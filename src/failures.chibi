@@ -224,12 +224,44 @@ struct Failures {
     handlers: [..]u32,
 }
 
-fn may_fail(kinds: [*]NodeKind, i: u32) -> bool {
-    if kinds[i] != .return_value {
-        return kinds[i] == .try
+fn call_may_fail(c: *Checker, file: u32, call: u32) -> bool {
+    kinds := c.files[file].nodes.kinds
+    callee := subtree_first(kinds, call)
+    if kinds[callee] != .name or kinds[callee + 1] != .call_args {
+        return true
     }
-    value := kinds[i - 1]
-    return !(value in NodeKind.int..=NodeKind.bit_xor or value in NodeKind.eq..=NodeKind.or)
+    name := node_name(c, file, callee)
+    if is_builtin_type_name(name) {
+        return false
+    }
+    d := c.decls[c.named[if is_outside(c.names, name) then inside_name(c, name) else name].decl]
+    if d.kind != DECL_FN or d.flags.overloaded {
+        return true
+    }
+
+    called := c.files[d.file].nodes.kinds
+    body := body_start(called, d.first, d.root)
+    return called[body - 1] != .fn_return or called[body - 2] != .name or !is_builtin_type_name(node_name(c, d.file, body - 2))
+}
+
+fn value_may_fail(c: *Checker, file: u32, root: u32) -> bool {
+    kinds := c.files[file].nodes.kinds
+    value := root
+    while kinds[value] in .{.value_if, .catch, .catch_named} {
+        value -= 1
+        if kinds[value + 1] == .value_if and value_may_fail(c, file, subtree_first(kinds, value) - 2) {
+            return true
+        }
+    }
+    if kinds[value] == .call {
+        return call_may_fail(c, file, value)
+    }
+    return !(kinds[value] == .block or kinds[value] in NodeKind.int..=NodeKind.bit_xor or kinds[value] in NodeKind.eq..=NodeKind.or)
+}
+
+fn may_fail(c: *Checker, file: u32, i: u32) -> bool {
+    kind := c.files[file].nodes.kinds[i]
+    return kind == .try or kind == .return_value and value_may_fail(c, file, i - 1)
 }
 
 fn quotes_may_fail(c: *Checker) -> bool {
@@ -238,7 +270,7 @@ fn quotes_may_fail(c: *Checker) -> bool {
         depth := 0
         for i in 0..c.files[f].count {
             depth += int(kinds[i] == .quote_start) - int(kinds[i] in .{.quote, .quote_expr})
-            if depth != 0 and may_fail(kinds, i) {
+            if depth != 0 and may_fail(c, u32(f), i) {
                 return true
             }
         }
@@ -257,7 +289,7 @@ fn may_leave_failed(c: *Checker) -> bool {
         depth := 0
         for i in n.begin..n.end {
             depth += int(kinds[i] == .fn_start) - int(kinds[i] in .{.fn_type, .fn_literal})
-            if depth == 0 and may_fail(kinds, i) {
+            if depth == 0 and may_fail(c, n.file, i) {
                 return true
             }
             expands = expands or kinds[i] == .comptime

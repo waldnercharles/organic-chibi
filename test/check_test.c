@@ -32138,6 +32138,115 @@ static const Case FAILURE_BODIES[] = {
       "    %50 = load int name.len\n"
       "    %51 = add int %49, %50\n"
       "    ret int %51\n" },
+    { "fn pick(b: bool) -> !int {\n"
+      "    return if b then 1 else 2\n"
+      "}\n"
+      "\n"
+      "fn width(n: int) -> !int {\n"
+      "    return switch n {\n"
+      "        1 => 10\n"
+      "        2, 3 => 20\n"
+      "        _ => 30\n"
+      "    }\n"
+      "}\n"
+      "\n"
+      "fn first(xs: []int) -> !int {\n"
+      "    return blk: {\n"
+      "        for x in xs {\n"
+      "            if x > 3 {\n"
+      "                break blk x\n"
+      "            }\n"
+      "        }\n"
+      "        break blk -1\n"
+      "    }\n"
+      "}\n"
+      "\n"
+      "fn mixed(b: bool, n: int) -> !int {\n"
+      "    return if b then n else error.none\n"
+      "}\n"
+      "\n"
+      "fn some(n: int) -> !int {\n"
+      "    return switch n {\n"
+      "        1 => 10\n"
+      "        _ => error.none\n"
+      "    }\n"
+      "}\n",
+      "fn pick(b: bool) -> error.{}!int\n"
+      "    slots: b: bool\n"
+      "    %0 = load bool b\n"
+      "    if @1 int %0\n"
+      "    else int 1\n"
+      "    %3 = end int 2\n"
+      "    ret !int %3, 0\n"
+      "fn width(n: int) -> error.{}!int\n"
+      "    slots: n: int\n"
+      "    block @0\n"
+      "        %1 = load int n\n"
+      "        switch @2 int %1 [1 => 0, 2 => 1, 3 => 1, _ => 2]\n"
+      "            exit @0 !int 10, 0\n"
+      "        case 1\n"
+      "            exit @0 !int 20, 0\n"
+      "        case 2\n"
+      "            exit @0 !int 30, 0\n"
+      "        end\n"
+      "    %9 = end !int\n"
+      "    %10 = second error\n"
+      "    drop %10\n"
+      "    ret !int %9, 0\n"
+      "fn first(xs: []int) -> error.{}!int\n"
+      "    slots: xs: []int, xs.len: int, $2: int, x: int\n"
+      "    block @0\n"
+      "        store int $2, 0\n"
+      "        loop @2\n"
+      "            %3 = load int $2\n"
+      "            %4 = load int xs.len\n"
+      "            %5 = lt int %3, %4\n"
+      "            if @6 %5\n"
+      "                block @7\n"
+      "                    %8 = load []int xs\n"
+      "                    %9 = load int $2\n"
+      "                    %10 = index *int %8, %9\n"
+      "                    %11 = load-at int %10\n"
+      "                    store int x, %11\n"
+      "                    %13 = load int x\n"
+      "                    %14 = gt int %13, 3\n"
+      "                    if @15 %14\n"
+      "                        %16 = load int x\n"
+      "                        exit @0 !int %16, 0\n"
+      "                    end\n"
+      "                end\n"
+      "                %20 = load int $2\n"
+      "                %21 = add-wrap int %20, 1\n"
+      "                store int $2, %21\n"
+      "                repeat @2\n"
+      "            end\n"
+      "        end\n"
+      "        exit @0 !int -1, 0\n"
+      "    %27 = end !int\n"
+      "    %28 = second error\n"
+      "    drop %28\n"
+      "    ret !int %27, 0\n"
+      "fn mixed(b: bool, n: int) -> error.{ none }!int\n"
+      "    slots: b: bool, n: int\n"
+      "    %0 = load bool b\n"
+      "    if @1 !int %0\n"
+      "        %2 = load int n\n"
+      "    else !int %2, 0\n"
+      "    %4 = end !int 0, error.none\n"
+      "    %5 = second error\n"
+      "    ret !int %4, %5\n"
+      "fn some(n: int) -> error.{ none }!int\n"
+      "    slots: n: int\n"
+      "    block @0\n"
+      "        %1 = load int n\n"
+      "        switch @2 int %1 [1 => 0, _ => 1]\n"
+      "            exit @0 !int 10, 0\n"
+      "        case 1\n"
+      "            exit @0 !int 0, error.none\n"
+      "        end\n"
+      "    %7 = end !int\n"
+      "    %8 = second error\n"
+      "    ret !int %7, %8\n" },
 };
 
 TEST_CASE(failure_bodies)
@@ -52115,14 +52224,83 @@ static const Case ENTRY_STARTS[] = {
       "a:5:1: no error leaves the code at the top level, so this `defer catch` never runs\n"
       "extern fn say(text: [*]u8) -> i32\n"
       "fn load(n: i32) -> error.{ missing }!i32\n"
-      "export fn main(argc: i32, argv: [*]cstring) -> i32\n"
-      "struct Field { name: string, type: type, offset: int, value: int }\n" },
+      "export fn main(argc: i32, argv: [*]cstring) -> i32\n" },
 };
 
 TEST_CASE(entry_starts)
 {
     for (size_t i = 0; i < sizeof ENTRY_STARTS / sizeof ENTRY_STARTS[0]; i++) {
         REQUIRE(checks_to(&ENTRY_STARTS[i].src, 1, 0, ENTRY_STARTS[i].want));
+    }
+    return true;
+}
+
+static const char TOP_LEVEL_FUNCTIONS[] =
+    "fn load(n: int) -> !i32 {\n"
+    "    if n > 3 {\n"
+    "        return error.missing\n"
+    "    }\n"
+    "    return i32(n * 2)\n"
+    "}\n"
+    "fn play(n: int) -> i32 {\n"
+    "    return load(n) catch 7\n"
+    "}\n"
+    "fn guess(n: int) => load(n) catch 7\n";
+
+static const struct {
+    const char *end;
+    bool traced;
+    bool reported;
+} TOP_LEVEL_RESULTS[] = {
+    { "return play(9)\n", false, false },
+    { "return i32(play(9) + 1)\n", false, false },
+    { "return if play(9) == 7 then 1 else 0\n", false, false },
+    { "return if play(9) == 7 then (if play(1) == 2 then play(3) else 4) else i32(play(9))\n", false, false },
+    { "return load(9) catch 5\n", false, false },
+    { "return load(9) catch load(8) catch play(9)\n", false, false },
+    { "return load(9) catch {\n    return 4\n}\n", false, false },
+    { "return load(9) catch e => {\n    return if e == error.missing then 3 else 2\n}\n", false, false },
+    { "return switch play(9) {\n    7 => 3\n    _ => play(1)\n}\n", true, false },
+    { "return end: {\n    if play(9) == 7 {\n        break end 3\n    }\n    break end play(1)\n}\n", true, false },
+    { "small: ?i32 = 3\nn := play(9)\nreturn if n == 7 then small else n\n", true, false },
+    { "return guess(9)\n", true, false },
+    { "return load(9)\n", true, true },
+    { "return if play(9) == 7 then load(9) else 1\n", true, true },
+    { "return if play(9) == 7 then 1 else load(9)\n", true, true },
+    { "return if play(9) == 7 then (if play(1) == 2 then load(3) else 4) else 0\n", true, true },
+    { "return switch play(9) {\n    7 => 3\n    _ => load(1)\n}\n", true, true },
+    { "return end: {\n    if play(9) == 7 {\n        break end 3\n    }\n    break end error.low\n}\n", true, true },
+    { "return load(9) catch load(8)\n", true, true },
+    { "return load(9) catch {\n    return load(8)\n}\n", true, true },
+    { "_ = try load(1)\nreturn play(9)\n", true, true },
+};
+
+TEST_CASE(reports_what_may_fail)
+{
+    for (size_t i = 0; i < sizeof TOP_LEVEL_RESULTS / sizeof TOP_LEVEL_RESULTS[0]; i++) {
+        char program[1024];
+        int len = snprintf(program, sizeof program, "%s%s", TOP_LEVEL_FUNCTIONS, TOP_LEVEL_RESULTS[i].end);
+        assert(len > 0 && (size_t)len < sizeof program);
+        const char *text = program;
+
+        Arena arena;
+        Lexer lx;
+        Checker c;
+        ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 0, false, NULL, false);
+        check_print_diagnostics(stderr, &c);
+        bool traced = c.failures.traced, reported = false;
+        for (u32 k = 0; k < c.ir.code.ops.len; k++) {
+            reported = reported || (c.ir.code.ops.kind[k] == IR_CALL && c.ir.code.ops.a[k] == c.failures.report);
+        }
+        bool ok = c.diags.len == 0 && traced == TOP_LEVEL_RESULTS[i].traced && reported == TOP_LEVEL_RESULTS[i].reported;
+        if (!ok) {
+            fprintf(stderr, "traced %d, reported %d in\n%s", traced, reported, TOP_LEVEL_RESULTS[i].end);
+        }
+
+        check_free(&c);
+        free(files);
+        arena_free(&arena);
+        REQUIRE(ok);
     }
     return true;
 }
@@ -61397,6 +61575,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(context_starts);
     RUN_TEST_CASE(thread_entries);
     RUN_TEST_CASE(entry_starts);
+    RUN_TEST_CASE(reports_what_may_fail);
     RUN_TEST_CASE(allocators);
     RUN_TEST_CASE(allocator_bodies);
     RUN_TEST_CASE(arenas);

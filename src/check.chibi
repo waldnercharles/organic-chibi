@@ -89,6 +89,7 @@ const PEER_FAILED := REF_VALUE
 const PEER_NIL := REF_NONNIL
 const PEER_MAYBE := 1
 const PEER_UNHANDLED := 2
+const PEER_FAILS := 4
 
 const OPERAND_MEMBER := TypeId(0xFFFFFE00)
 const OPERAND_RETURN := TypeId(0xFFFFFE01)
@@ -3623,6 +3624,24 @@ fn branch_value(c: *Checker, kind: IrKind, type: TypeId, v: Operand) -> u32 {
 fn check_end_pair(c: *Checker, type: TypeId, v: Operand) -> Operand {
     end := branch_value(c, .end, type, v)
     return make_pair(c, type, end, check_emit(c, .second, second_type(c, type)))
+}
+
+fn is_success_code(c: *Checker, code: u32) -> bool {
+    return code & IR_CONST != 0 and const_bits(c, code) == 0
+}
+
+fn join_pairs(c: *Checker, type: TypeId, mode: u32, at: u32, v: Operand) -> Operand {
+    ops := c.body.code.ops[c.body.first..]
+    p := pair_of(c, v)
+    if !check_is_error_pair(c, type) or !is_success_code(c, ops[at].b) or !is_success_code(c, p.second) {
+        return check_end_pair(c, type, v)
+    }
+
+    value := TypeId(c.types[type].arg0)
+    ops[mode].type = value
+    ops[at].type = value
+    ops[at].b = 0
+    return make_pair(c, type, check_emit(c, .end, value, p.first), p.second)
 }
 
 fn drop_branch(c: *Checker, v: Operand) {
@@ -19820,7 +19839,9 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v_in: Operand, reache
         target.peers.result |= PEER_MAYBE
     }
     if check_is_pair(c, x) {
-        _ = exit_pair(c, x.type, target.loop, pair_of(c, x))
+        p := pair_of(c, x)
+        target.peers.result |= if is_success_code(c, p.second) then 0 else PEER_FAILS
+        _ = exit_pair(c, x.type, target.loop, p)
     } else if x.type != .none {
         emit(c, .exit, x.type, target.loop, operand_ir(c, x))
     }
@@ -20476,7 +20497,12 @@ fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
     known := if present then u32(REF_NONNIL) else 0
     i := check_emit(c, .end, if present and is_nilable(c, target.type) then TypeId(c.types[target.type].arg0) else target.type)
     if is_pair_type(c, target.type) {
-        pair := make_pair(c, target.type, i, check_emit(c, .second, second_type(c, target.type)))
+        second := check_emit(c, .second, second_type(c, target.type))
+        if !target.peer and target.peers.result & PEER_FAILS == 0 and check_is_error_pair(c, target.type) {
+            emit(c, .drop, .a = second)
+            second = ir_const(c, .error, 0)
+        }
+        pair := make_pair(c, target.type, i, second)
         return Operand.{ .type = target.type, .ref = pair.ref | known | peers_mark(target.peers) }
     }
     if untyped {
@@ -21753,7 +21779,7 @@ fn elem_beside(c: *Checker, v: Operand, other: Operand) -> TypeId {
         emit(c, .end)
         return poison
     }
-    result := if check_is_pair(c, v) then check_end_pair(c, type, v) else emit_value(c, .end, type, operand_ir(c, v))
+    result := if check_is_pair(c, v) then join_pairs(c, type, mode, at, v) else emit_value(c, .end, type, operand_ir(c, v))
     if c.types[type].kind == TYPE_ERROR_UNION {
         return Operand.{ .type = type, .ref = result.ref | unhandled_mark(c, a) | unhandled_mark(c, b) }
     }
