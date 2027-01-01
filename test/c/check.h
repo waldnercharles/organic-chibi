@@ -1366,6 +1366,7 @@ typedef struct
     GROWABLE(WritableObject) writable;
     Printing printing;
     u32 any_functions;
+    u32 deep_tries;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

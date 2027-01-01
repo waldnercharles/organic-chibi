@@ -27131,6 +27131,14 @@ static const Case ENDLESS[] = {
       "fn go.fn1(x: int; sum: *int) -> void\n"
       "fn down($n = 1500, $f = go.fn1)(; sum: *int) -> void\n"
       "fn down($n = 1499, $f = go.fn1)(; sum: *int) -> void\n" },
+    { "fn t($T: type, $U: type = t(T)) -> type { return T }\n"
+      "fn t($T: type, $N: int = sizeof(t(*T))) -> type { return T }\n"
+      "const W := sizeof(t(int))\n"
+      "fn deep($T: type, $U: type = deep(*T)) -> type { return T }\n"
+      "fn deep($T: type, $N: int = 3) -> type { return T }\n"
+      "const X := sizeof(deep(int))\n",
+      "a:1:27: copies of `t` make one another at least 999 deep; a `$if` can end them, an `if` can't\n"
+      "a:3:19: this call makes `t($T = int)`, which has errors\n" },
 };
 
 static void *

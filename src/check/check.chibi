@@ -1084,6 +1084,7 @@ pub struct Checker {
     writable: [..]WritableObject,
     printing: Printing,
     any_functions: u32,
+    deep_tries: u32,
 }
 
 struct LineBlock {
@@ -1146,6 +1147,7 @@ const WAITS_FOR_DECL := u32(1) << 31
 
 const MAX_CLAIMS := 1000
 const MAX_COPY_DEPTH: u32 = 10000
+const MAX_DEEP_TRIES := 100
 const MAX_CARRY_DEPTH: u32 = 1000
 const MAX_SHOWN_COPIES := 3
 const IN_ROUND := u32(1) << 31
@@ -11506,7 +11508,7 @@ fn generic_key(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nar
 
 fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, nargs: int, inst: *u32, receiver: bool, fit: Fit = Fit.{}) -> u32 {
     inst.* = 0
-    if passes_list(c, first_arg, nargs) and !takes_list(c, m, nargs) {
+    if c.deep_tries > MAX_DEEP_TRIES or passes_list(c, first_arg, nargs) and !takes_list(c, m, nargs) {
         return 0
     }
     if fit.named {
@@ -11525,6 +11527,7 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
     key := generic_key(c, file, token, m, first_arg, nargs, inst, receiver, fit)
     c.quiet_depth = quiet_depth
     if c.diags.len != ndiags {
+        c.deep_tries += u32(c.endless)
         drop_errors(c, ndiags)
     }
     return key
@@ -11569,6 +11572,12 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
 
 @cold fn refuse_overloads(c: *Checker, file: u32, token: u32, set: u32, first_arg: int, nargs: int, receiver: bool, best: u32, failed: bool, fit: Fit = Fit.{}, to: TypeId = .none) {
     d := &c.decls
+    if c.deep_tries > MAX_DEEP_TRIES and !drops_errors(c) {
+        report(c, file, token, .copy_depth, u32(d[set].name), MAX_CLAIMS - 1)
+        c.deep_tries = 0
+        c.endless = true
+        return
+    }
     if best == 0 and to == .none and refuses_unchecked(c, file, token, set, first_arg, nargs, receiver, fit) {
         return
     }
