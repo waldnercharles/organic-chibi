@@ -229,6 +229,7 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "nil_limit", "%q here, because the checker keeps at most 4096 checks at a time and dropped the one on it; check it again here, or copy the value to a local after the check" },
     .{ "not_optional", "`%T` is never nil, so `%t` does nothing" },
     .{ "always_nil", "this is always `nil`, so `!!` always traps" },
+    .{ "nil_constant", "this constant is `nil`, so it needs `??` or a `$if` around the code that uses it" },
     .{ "can_fail", "`%T` can fail, so it needs `try` or `catch` first" },
     .{ "failure_untyped", "`%U` can fail, so it needs `try` or `catch` first; to keep an error in `%n`, write its type: `%n: %U = …`" },
     .{ "cant_fail", "`%T` can't fail, so `%t` does nothing" },

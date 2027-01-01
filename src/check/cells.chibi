@@ -1645,7 +1645,34 @@ fn use_read(c: *Checker, file: u32, token: u32, at: u32) {
     return true
 }
 
+@cold fn constant_optional(c: *Checker, o: Operand) -> Operand {
+    kept := o
+    if o.type == OPERAND_ADDRESS and value_of(o) & IR_CONST == 0 {
+        op := c.body.code.ops[c.body.first + value_of(o)]
+        kept = if op.kind == .data then Operand.{ .type = place_type(c, o), .ref = op.a } else poison
+    }
+    return if is_value_type(kept.type) and is_constant(kept) and is_optional(c, kept.type) then kept else poison
+}
+
+@cold fn constant_inside(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
+    kept := constant_optional(c, o)
+    if kept.type == .none or !is_memory_optional(c, kept.type) or !holds_present(c, kept) {
+        return poison
+    }
+
+    if is_place(o) {
+        drop_address(c, value_of(o))
+    }
+    v := unwrap_constant(c, file, token, kept)
+    return if v.type == .untyped_string then string_pointer(c, file, token, v, .string) else constant_place(c, v)
+}
+
 @cold fn late_value(c: *Checker, file: u32, token: u32, o: Operand, chained: bool = false) -> Operand {
+    inside := constant_inside(c, file, token, o)
+    if inside.type != .none {
+        return inside
+    }
+
     at := if drops_errors(c) then NO_CELL else late_read(c, o)
     if at == NO_CELL {
         return poison
@@ -1756,8 +1783,17 @@ fn origin_key(c: *Checker, o: Operand) -> u32 {
 }
 
 @cold fn explain_nil(c: *Checker, file: u32, o: Operand) {
+    if c.diags[c.diags.len - 1].kind != .maybe_nil {
+        return
+    }
+    present := if is_value_type(o.type) and is_flagged(c, o) and !is_constant(o) then pair_of(c, o).second else u32(0)
+    if present & IR_CONST != 0 or constant_optional(c, o).type != .none {
+        c.diags[c.diags.len - 1].kind = .nil_constant
+        return
+    }
+
     key := origin_key(c, o)
-    if key != NO_SLOT and c.diags[c.diags.len - 1].kind == .maybe_nil {
+    if key != NO_SLOT {
         explain_ended(c, key)
     }
 }

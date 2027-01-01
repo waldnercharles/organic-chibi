@@ -7351,7 +7351,7 @@ fn is_unopened(c: *Checker, o: Operand) -> bool {
             return equal_optionals(c, file, token, kind, x, y)
         }
     }
-    if c.body.lasting != 0 {
+    if c.body.lasting != 0 or is_unopened(c, a) or is_unopened(c, b) {
         x := late_part(c, file, token, a)
         y := late_part(c, file, token, b)
         if x.type != a.type or x.ref != a.ref or y.type != b.type or y.ref != b.ref {
@@ -23128,6 +23128,18 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) ->
     return node
 }
 
+fn memory_place(c: *Checker, file: u32, token: u32, type: TypeId, at: u32, next: NodeKind) -> Operand {
+    r := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | at }
+    if takes_place[next] or next == .field and is_packed(c, type) {
+        return r
+    }
+    if !is_aggregate(c, type) {
+        return read_at(c, type, at, token)
+    }
+    after := c.files[file].tokens.kinds[token + 1]
+    return read_place(c, r, token, after == .lbrack or after == .period)
+}
+
 fn reads_constant(c: *Checker, file: u32, node: u32, type_in: TypeId) -> bool {
     f := c.files[file]
     kinds := f.nodes.kinds
@@ -23154,6 +23166,9 @@ fn reads_constant(c: *Checker, file: u32, node: u32, type_in: TypeId) -> bool {
         return Operand.{ .type = type, .ref = c.decls[decl].value }
     }
     at := check_emit(c, .data, pointer_type(c, type), c.decls[decl].value, decl)
+    if is_memory_optional(c, type) {
+        return memory_place(c, file, c.files[file].nodes.tokens[node], type, at, c.body.kinds[node + 1])
+    }
     return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | at }
 }
 
@@ -23185,18 +23200,6 @@ fn constant_place(c: *Checker, v: Operand) -> Operand {
 @cold fn refuse_outer(c: *Checker, token: u32, decl: u32) -> Operand {
     report(c, c.body.file, token, if decl != 0 then DiagnosticKind.literal_signature else DiagnosticKind.eval_local, u32(c.decls[decl].name))
     return poison
-}
-
-fn memory_place(c: *Checker, file: u32, token: u32, type: TypeId, at: u32, next: NodeKind) -> Operand {
-    r := Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | at }
-    if takes_place[next] or next == .field and is_packed(c, type) {
-        return r
-    }
-    if !is_aggregate(c, type) {
-        return read_at(c, type, at, token)
-    }
-    after := c.files[file].tokens.kinds[token + 1]
-    return read_place(c, r, token, after == .lbrack or after == .period)
 }
 
 fn named_place(c: *Checker, k: u32, token: u32, next: NodeKind) -> Operand {
