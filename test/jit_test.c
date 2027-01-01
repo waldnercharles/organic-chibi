@@ -14079,6 +14079,48 @@ TEST_CASE(empty_arms)
     return true;
 }
 
+static const char *const LOGGED_ERROR_FUNCTIONS[] = { "logged", "logged_larger", "logged_in_loops" };
+
+static const CallCase LOGGED_ERROR_CASES[] = {
+    { "logged", 0, 0, 0, 0 },
+    { "logged", 1, 2, 2083, 0 },
+    { "logged", 5, 7, 65, 0 },
+    { "logged", 6, -3, 3044, 0 },
+    { "logged", 15, 14, 2083, 0 },
+    { "logged", INT64_MAX, INT64_MIN, 2083, 0 },
+    { "logged_larger", 0, 0, 1, 0 },
+    { "logged_larger", 1, 2, 7968, 0 },
+    { "logged_larger", 5, 7, 7977, 0 },
+    { "logged_larger", 6, -3, 227, 0 },
+    { "logged_larger", 15, 14, 208069996, 0 },
+    { "logged_larger", INT64_MAX, INT64_MIN, 218189, 0 },
+    { "logged_in_loops", 0, 0, 358837, 0 },
+    { "logged_in_loops", 1, 2, 368699495701, 0 },
+    { "logged_in_loops", 5, 7, 11511308210656, 0 },
+    { "logged_in_loops", 6, -3, 11881665338019695, 0 },
+    { "logged_in_loops", 15, 14, 342113691030447925, 0 },
+    { "logged_in_loops", INT64_MAX, INT64_MIN, 396172410003, 0 },
+};
+
+TEST_CASE(logged_errors)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, LOGGED_ERRORS));
+    for (size_t k = 0; k < sizeof LOGGED_ERROR_CASES / sizeof LOGGED_ERROR_CASES[0]; k++) {
+        CallCase t = LOGGED_ERROR_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, LOGGED_ERROR_FUNCTIONS, sizeof LOGGED_ERROR_FUNCTIONS / sizeof LOGGED_ERROR_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -14214,6 +14256,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(logged_errors);
     RUN_TEST_CASE(empty_arms);
     RUN_TEST_CASE(void_values);
     RUN_TEST_CASE(runs_converted);
