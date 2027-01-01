@@ -435,6 +435,8 @@ Reading another binding as evidence is fine. Copying its data into chibi's repos
 
 **Failures.** C reports failure through a result: SDL3's 161 pointer results are NULL on failure, and its 365 `bool` results are `false`. chibi has errors (`-> !T`, `try`, `catch`), so a curated binding can return one instead, `error.sdl`, with the message from `sdl.GetError()` as in C. Here is the same start and frame under each option.
 
+(Found on 2026-12-31: `sdl.RenderClear(renderer)` on a line of its own, as in E-A, E-B and E-D below, doesn't compile, because chibi doesn't drop a `bool` silently. [sdl3.md](sdl3.md) section 3 has the ways out.)
+
 E-A returns C's results, so each create needs a check:
 
 ```chibi
