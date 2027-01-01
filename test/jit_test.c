@@ -13938,6 +13938,81 @@ TEST_CASE(runs_converted)
     return true;
 }
 
+static const char *const VOID_VALUE_FUNCTIONS[] = { "set_counts", "passed_empty", "passed_between", "called_without_result", "attempted", "replied", "kept_without_memory", "marked_columns", "jumped", "built" };
+
+static const CallCase VOID_VALUE_CASES[] = {
+    { "set_counts", 0, 0, 1001, 0 },
+    { "set_counts", 1, 2, 4170, 0 },
+    { "set_counts", 2, 6, 4085, 0 },
+    { "set_counts", -6, 15, 8255, 0 },
+    { "set_counts", INT64_MAX, INT64_MIN, 1128, 0 },
+    { "passed_empty", 0, 0, 55412, 0 },
+    { "passed_empty", 1, 2, 108136, 0 },
+    { "passed_empty", 2, 6, 199936, 0 },
+    { "passed_empty", -6, 15, 266594, 0 },
+    { "passed_empty", INT64_MAX, INT64_MIN, 41764, 0 },
+    { "passed_between", 0, 0, 10001, 0 },
+    { "passed_between", 1, 2, 90011, 0 },
+    { "passed_between", 2, 6, 210029, 0 },
+    { "passed_between", -6, 15, 10310561, 0 },
+    { "passed_between", INT64_MAX, INT64_MIN, 10210511, 0 },
+    { "called_without_result", 0, 0, 2009611, 0 },
+    { "called_without_result", 1, 2, 2826343, 0 },
+    { "called_without_result", 2, 6, 3824571, 0 },
+    { "called_without_result", -6, 15, -440585, 0 },
+    { "called_without_result", INT64_MAX, INT64_MIN, 1374375, 0 },
+    { "attempted", 0, 0, 0, 0 },
+    { "attempted", 1, 2, -1, 0 },
+    { "attempted", 2, 6, 3, 0 },
+    { "attempted", -6, 15, -2, 0 },
+    { "attempted", INT64_MAX, INT64_MIN, -1, 0 },
+    { "replied", 0, 0, -1001000, 0 },
+    { "replied", 1, 2, 5002008, 0 },
+    { "replied", 2, 6, 5008032, 0 },
+    { "replied", -6, 15, 5009036, 0 },
+    { "replied", INT64_MAX, INT64_MIN, -9223372036849776809, 0 },
+    { "kept_without_memory", 5, 0, 937, 0 },
+    { "kept_without_memory", 8, 2, 724, 0 },
+    { "kept_without_memory", 21, 15, 2808, 0 },
+    { "kept_without_memory", 31, -4, 4371, 0 },
+    { "kept_without_memory", 0, 0, 0, TRAP_BOUNDS },
+    { "kept_without_memory", 1, 2, 0, TRAP_BOUNDS },
+    { "kept_without_memory", 3, 6, 0, TRAP_BOUNDS },
+    { "marked_columns", 0, 0, 486, 0 },
+    { "marked_columns", 1, 2, 509, 0 },
+    { "marked_columns", 2, 6, 542, 0 },
+    { "marked_columns", -6, 15, 483, 0 },
+    { "marked_columns", INT64_MAX, INT64_MIN, 473, 0 },
+    { "jumped", 0, 0, 0, 0 },
+    { "jumped", 1, 2, 23, 0 },
+    { "jumped", 2, 6, 3524, 0 },
+    { "jumped", -6, 15, -2747436721190725608, 0 },
+    { "jumped", INT64_MAX, INT64_MIN, 4098586502471555199, 0 },
+    { "built", 0, 0, 407, 0 },
+    { "built", 2, -9, 317, 0 },
+    { "built", 4, INT64_MIN, 407, 0 },
+    { "built", 3, 1, 0, TRAP_BOUNDS },
+};
+
+TEST_CASE(void_values)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, VOID_VALUES));
+    for (size_t k = 0; k < sizeof VOID_VALUE_CASES / sizeof VOID_VALUE_CASES[0]; k++) {
+        CallCase t = VOID_VALUE_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, VOID_VALUE_FUNCTIONS, sizeof VOID_VALUE_FUNCTIONS / sizeof VOID_VALUE_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -14073,6 +14148,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(void_values);
     RUN_TEST_CASE(runs_converted);
     RUN_TEST_CASE(runs_commas);
     RUN_TEST_CASE(followed_checks);

@@ -1435,6 +1435,7 @@ typedef struct
     GROWABLE(Site) sites;
     GROWABLE(Place) places;
     GROWABLE(u32) part_twins;
+    u32 void_struct;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

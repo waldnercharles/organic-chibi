@@ -402,10 +402,6 @@ fn given_type(c: *Checker, file: u32, token: u32, o: Operand) -> TypeId {
         report(c, file, token, .maybe_nil, u32(type))
         return .none
     }
-    if type == .void {
-        refuse_non_value(c, file, token, o)
-        return .none
-    }
     return argument_type(c, file, token, o)
 }
 

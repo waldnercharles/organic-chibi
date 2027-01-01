@@ -857,6 +857,7 @@ const VALUES_SOURCE := string.[
     "        .int, .uintptr => put_whole(out, v, shape.kind)",
     "        .float => put_float(out, v, shape.digits)",
     "        .bool => put_text(out, if meta.number(v) != 0 then \"true\" else \"false\")",
+    "        .void => put_text(out, \"{}\")",
     "        .enum, .error => put_name(out, v, level)",
     "        .type => put_text(out, meta.type_name(meta.pointer(type, v).*))",
     "        .array, .vector, .slice, .growable => put_items(out, v, shape, level)",

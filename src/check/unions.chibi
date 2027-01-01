@@ -141,6 +141,15 @@ fn assign_bare(c: *Checker, target: Operand, tag: Operand) {
     }
 }
 
+@cold fn give_nothing(c: *Checker, file: u32, m: int, name: NameId) -> bool {
+    v := convert(c, file, c.stack[m + 2].token, c.stack[m + 2].operand, void_struct(c))
+    drop_place(c, v)
+    c.named[name].bound = 0
+    c.stack[m + 1].operand = Operand.{ .type = .enum_literal, .ref = u32(name) }
+    pop_to(c, m + 2)
+    return v.type != .none
+}
+
 @noinline fn names_member(c: *Checker, file: u32, token: u32, m: int, type: TypeId) -> bool {
     item := c.stack[m + 1]
     named := item.operand.type == OPERAND_FIELD
@@ -150,6 +159,9 @@ fn assign_bare(c: *Checker, target: Operand, tag: Operand) {
     }
     member := find_member(c, c.types[type].arg0, NameId(item.operand.ref))
     bare := member != NO_SLOT and c.members[member].type == .void
+    if named and bare and current_copy(c) != 0 {
+        return give_nothing(c, file, m, NameId(item.operand.ref))
+    }
     if !named or bare {
         report(c, file, item.token, if bare then DiagnosticKind.valueless_member else .union_literal, if bare then item.operand.ref else u32(type))
         return false
@@ -299,9 +311,7 @@ fn is_live(c: *Checker, file: u32, token: u32, whole: Operand, key: u32) -> bool
 }
 
 @cold fn refuse_member_read(c: *Checker, file: u32, token: u32, o: Operand, name: NameId, key: u32, kind: DiagnosticKind) -> Operand {
-    if o.type == OPERAND_ADDRESS {
-        emit(c, .drop, .a = value_of(o))
-    }
+    drop_place(c, o)
     shown := if kind == .dead_member then SHOWN_MEMBER | u32(name) else u32(name)
     report_follow_up(c, file, token, kind, shown, 0, has_failed_part(c, place_type(c, o)))
     if key != NO_SLOT and c.diags[c.diags.len - 1].kind == .dead_member {
@@ -316,19 +326,24 @@ fn is_live(c: *Checker, file: u32, token: u32, whole: Operand, key: u32) -> bool
     layout := field_layout(c, decl, member)
     m := c.members[member]
     starts := place and is_assigned(c, file, token)
+    if m.type == .void and current_copy(c) != 0 {
+        m.type = void_struct(c)
+    }
     if m.type == .void {
         return refuse_member_read(c, file, token, o, m.name, NO_SLOT, if starts then DiagnosticKind.valueless_member else .valueless_read)
     }
     laid_out := is_storable(c, type) or lays_out(c, file, token, type)
     if !laid_out or m.type == .none or !is_storable(c, m.type) and !lays_out(c, file, token, m.type) {
-        if o.type == OPERAND_ADDRESS {
-            emit(c, .drop, .a = value_of(o))
-        }
+        drop_place(c, o)
         return poison
     }
 
     if starts {
         return Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | check_emit(c, .field, pointer_type(c, m.type), place_address(c, o), layout) }
+    }
+    if m.type == c.void_struct {
+        drop_place(c, o)
+        return void_value(c, file, token)
     }
 
     at := constant_offset(c, o)
@@ -547,7 +562,7 @@ fn payload_operand(c: *Checker, file: u32, token: u32, s: *Switch, member: u32) 
     if member == NO_SLOT {
         return if s.by_pointer then pointer_to(c, whole) else whole
     }
-    type := c.members[member].type
+    type := as_stored(c, c.members[member].type)
     if type == .none or !is_storable(c, type) and !lays_out(c, file, token, type) {
         return poison
     }
@@ -562,7 +577,7 @@ fn payload_operand(c: *Checker, file: u32, token: u32, s: *Switch, member: u32) 
     s := top_switch(c)
     member := if s.tagged != 0 then arm_member(c, s) else NO_SLOT
     s.valueless = .none
-    if member != NO_SLOT and c.members[member].type == .void {
+    if member != NO_SLOT and c.members[member].type == .void and current_copy(c) == 0 {
         s.valueless = c.members[member].name
         return
     }

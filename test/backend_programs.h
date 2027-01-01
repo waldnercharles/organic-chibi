@@ -123,6 +123,7 @@ extern const char GENERATED_BODIES[];
 extern const char FOLLOWED_CHECKS[];
 extern const char COMMA_PROGRAM[];
 extern const char CONVERTED_PROGRAM[];
+extern const char VOID_VALUES[];
 extern const u32 NBACKEND_PROGRAMS;
 
 #endif

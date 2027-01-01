@@ -339,7 +339,7 @@ fn meta_elem(c: *Checker, file: u32, token: u32, t: TypeId) -> Operand {
         report(c, file, token, .meta_no_elem, .arg2 = u32(t))
         return poison
     }
-    return Operand.{ .type = .type, .ref = u32(elem) }
+    return Operand.{ .type = .type, .ref = u32(as_written(c, elem)) }
 }
 
 @noinline fn meta_ident_run_time(c: *Checker, file: u32, token: u32, first_arg: int, nargs: int) -> Operand {

@@ -645,7 +645,7 @@ fn eval_find(e: *Evaluator, p: u64) -> u32 {
 }
 
 fn eval_reaches(e: *Evaluator, p: u64, n: u64, writes: bool = false) -> bool {
-    return eval_in_frames(e, p, n) or eval_outside_frames(e, p, n, writes)
+    return eval_in_frames(e, p, n) or n == 0 or eval_outside_frames(e, p, n, writes)
 }
 
 fn eval_writable(e: *Evaluator, p: u64, n: u64) -> bool {
@@ -660,6 +660,10 @@ fn eval_in_data(e: *Evaluator, p: u64, n: u64) -> bool {
     data := bitcast(u64, e.memory)
     copied := u64(e.c.eval_copied)
     return p >= data and p - data <= copied and n <= copied - (p - data)
+}
+
+fn eval_names_memory(e: *Evaluator, p: u64) -> bool {
+    return eval_in_data(e, p, 0) or eval_in_frames(e, p, 0) or eval_outside_frames(e, p, 0, .writes = false)
 }
 
 pub fn eval_valid(e: *Evaluator, p: u64, n: u64) -> bool {
@@ -1357,7 +1361,7 @@ fn on_c_exit() {
         if nx == EVAL_C_INTS {
             return EVAL_C_SIGNATURE
         }
-        if v == 0 and is_pointer(c, type) or v != 0 and (is_pointer(c, type) or is_nilable(c, type)) and !eval_foreign(e, v, 0) and !eval_valid(e, v, 0) {
+        if v == 0 and is_pointer(c, type) or v != 0 and (is_pointer(c, type) or is_nilable(c, type)) and !eval_foreign(e, v, 0) and !eval_names_memory(e, v) {
             return EVAL_ACCESS
         }
         points = points or v != 0 and (is_pointer(c, type) or is_nilable(c, type))

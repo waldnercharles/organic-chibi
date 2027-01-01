@@ -1272,6 +1272,9 @@ fn selected_type(c: *Checker, file: u32, token: u32, first_arg: int, mask: Lanes
 }
 
 @noinline fn cast_lanes(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
+    if to == .void and (o.type == .void or is_void(c, o)) {
+        return convert(c, file, token, o, void_struct(c))
+    }
     if is_aggregate(c, to) and !is_storable(c, to) and !lays_out(c, file, token, to) {
         return poison
     }
