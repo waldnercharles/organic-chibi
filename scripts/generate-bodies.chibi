@@ -20,15 +20,14 @@ const OPS := string.["+", "-", "*", "&", "|", "^", "%"]
 const FLOAT_OPS := string.["+", "-", "*", "/"]
 const ASSIGNS := string.["=", "+=", "-=", "*=", "|=", "^="]
 
-fn emit(indent: int, parts: ..any) {
+fn emit(indent: int, line: string, values: ..any) {
     out.extend(4 * indent)[0..] = ' '
-    text.add(&out, ..parts)
-    out.push('\n')
+    out.println(line, ..values)
 }
 
 fn new_name(prefix: string) -> string {
     counter += 1
-    return text.cat(prefix, counter)
+    return format("{}{}", prefix, counter)
 }
 
 fn pick_var(type: int) -> string {
@@ -56,9 +55,9 @@ fn literal(type: int) -> string {
     }
     if type >= F32 {
         whole := random.range(1, 100)
-        return text.cat(whole, ".", random.range(0, 100))
+        return format("{}.{}", whole, random.range(0, 100))
     }
-    return text.cat(random.range(1, 10))
+    return format("{}", random.range(1, 10))
 }
 
 fn call(type: int, depth: int) -> string {
@@ -71,9 +70,9 @@ fn call(type: int, depth: int) -> string {
     args := ""
     for k in fn_first[f]..fn_first[f + 1] {
         e := expr(params[k], depth + 1)
-        args = if k == fn_first[f] then e else text.cat(args, ", ", e)
+        args = if k == fn_first[f] then e else format("{}, {}", args, e)
     }
-    return text.cat(fn_names[f], "(", args, ")")
+    return format("{}({})", fn_names[f], args)
 }
 
 fn atom(type: int, depth: int) -> string {
@@ -92,7 +91,7 @@ fn atom(type: int, depth: int) -> string {
         k := random.below(6)
         other := pick_var(k + int(k >= type))
         if other.len != 0 {
-            return text.cat(TYPES[type], "(", other, ")")
+            return format("{}({})", TYPES[type], other)
         }
     }
     return if v.len != 0 then v else literal(type)
@@ -118,16 +117,16 @@ fn expr(type: int, depth: int) -> string {
             a := pick_var(compared)
             if a.len != 0 {
                 op := COMPARES[random.below(6)]
-                return text.cat(a, " ", op, " ", atom(compared, depth + 1))
+                return format("{} {} {}", a, op, atom(compared, depth + 1))
             }
             return atom(BOOL, depth)
         }
         if r < 0.8 {
             op := if random.below(2) == 0 then "and" else "or"
             left := expr(BOOL, depth + 1)
-            return text.cat(left, " ", op, " ", expr(BOOL, depth + 1))
+            return format("{} {} {}", left, op, expr(BOOL, depth + 1))
         }
-        return text.cat("!", atom(BOOL, depth))
+        return format("!{}", atom(BOOL, depth))
     }
 
     v := pick_var(type)
@@ -142,10 +141,10 @@ fn expr(type: int, depth: int) -> string {
     if op == "%" and right == "0" {
         right = "7"
     }
-    result := text.cat(v, " ", op, " ", right)
+    result := format("{} {} {}", v, op, right)
     if random.fraction() < 0.3 and depth < 2 {
         sign := if random.below(2) == 0 then "+" else "-"
-        result = text.cat("(", result, ") ", sign, " ", atom(type, depth + 1))
+        result = format("({}) {} {}", result, sign, atom(type, depth + 1))
     }
     return result
 }
@@ -178,63 +177,67 @@ fn statement(indent: int, loop_depth: int) -> void {
         type := random.below(8)
         name := new_name("v")
         if random.fraction() < 0.5 {
-            emit(indent, name, ": ", TYPES[type], " = ", expr(type, 0))
+            emit(indent, "{}: {} = {}", name, TYPES[type], expr(type, 0))
         } else {
             e := expr(type, 0)
-            emit(indent, if spelled_typed(type, e) then text.cat(name, ": ", TYPES[type], " = ", e) else text.cat(name, " := ", e))
+            if spelled_typed(type, e) {
+                emit(indent, "{}: {} = {}", name, TYPES[type], e)
+            } else {
+                emit(indent, "{} := {}", name, e)
+            }
         }
         vars.push(.{ .name = name, .type = type, .fixed = false })
     } else if r < 0.6 {
         v := vars[random.below(vars.len)]
         if v.type == BOOL {
             e := expr(BOOL, 0)
-            emit(indent, if v.fixed then "_" else v.name, " = ", e)
+            emit(indent, "{} = {}", if v.fixed then "_" else v.name, e)
         } else {
             op := ASSIGNS[random.below(if v.type <= U64 then 6 else 4)]
             e := expr(v.type, 0)
             if !v.fixed {
-                emit(indent, v.name, " ", op, " ", e)
+                emit(indent, "{} {} {}", v.name, op, e)
             } else if op == "=" {
-                emit(indent, "_ = ", e)
+                emit(indent, "_ = {}", e)
             } else {
-                emit(indent, "_ = ", v.name, " ", op[0..1], " (", e, ")")
+                emit(indent, "_ = {} {} ({})", v.name, op[0..1], e)
             }
         }
     } else if r < 0.75 and indent < 4 {
-        emit(indent, "if ", expr(BOOL, 0), " {")
+        emit(indent, "if {} {{", expr(BOOL, 0))
         block(indent + 1, random.range(1, 4), loop_depth)
         if random.fraction() < 0.4 {
-            emit(indent, "} else {")
+            emit(indent, "}} else {{")
             block(indent + 1, random.range(1, 3), loop_depth)
         }
-        emit(indent, "}")
+        emit(indent, "}}")
     } else if r < 0.83 and indent < 4 {
         i := new_name("x")
         bound := pick_var(INT)
         if bound.len == 0 {
-            bound = text.cat(random.range(2, 20))
+            bound = format("{}", random.range(2, 20))
         }
-        emit(indent, "for ", i, " in 0..", bound, " {")
+        emit(indent, "for {} in 0..{} {{", i, bound)
         vars.push(.{ .name = i, .type = INT, .fixed = true })
         block(indent + 1, random.range(1, 4), loop_depth + 1)
         _ = vars.pop()
-        emit(indent, "}")
+        emit(indent, "}}")
     } else if r < 0.88 and indent < 4 {
         k := new_name("k")
-        emit(indent, k, ": i32 = 0")
-        emit(indent, "while ", k, " < ", random.range(2, 50), " {")
-        emit(indent + 1, k, " += 1")
+        emit(indent, "{}: i32 = 0", k)
+        emit(indent, "while {} < {} {{", k, random.range(2, 50))
+        emit(indent + 1, "{} += 1", k)
         vars.push(.{ .name = k, .type = I32, .fixed = false })
         block(indent + 1, random.range(1, 3), loop_depth + 1)
-        emit(indent, "}")
+        emit(indent, "}}")
     } else if r < 0.92 and loop_depth != 0 {
-        emit(indent, "if ", expr(BOOL, 0), " {")
+        emit(indent, "if {} {{", expr(BOOL, 0))
         emit(indent + 1, if random.below(2) == 0 then "break" else "continue")
-        emit(indent, "}")
+        emit(indent, "}}")
     } else {
         called := call(random.below(8), 0)
         if called.len != 0 {
-            emit(indent, "_ = ", called)
+            emit(indent, "_ = {}", called)
         }
     }
 }
@@ -271,7 +274,7 @@ for f in 0..files {
         }
         fn_first.push(params.len)
         fn_returns.push(random.below(8))
-        fn_names.push(text.cat("f", f, "_", i))
+        fn_names.push(format("f{}_{}", f, i))
     }
 }
 for t in fn_returns {
@@ -293,25 +296,25 @@ kept := context.temp.mark()
 for f in 0..files {
     context.temp.restore(kept)
     out.clear()
-    emit(0, "package bench", f, "\n")
+    emit(0, "package bench{}\n", f)
     for i in 0..per_file {
         k := f * per_file + i
         counter = 0
         vars.clear()
         list := ""
         for p in fn_first[k]..fn_first[k + 1] {
-            name := text.cat("p", p - fn_first[k])
-            list = if p == fn_first[k] then text.cat(name, ": ", TYPES[params[p]]) else text.cat(list, ", ", name, ": ", TYPES[params[p]])
+            name := format("p{}", p - fn_first[k])
+            list = format("{}{}{}: {}", list, if list.len == 0 then "" else ", ", name, TYPES[params[p]])
             vars.push(.{ .name = name, .type = params[p], .fixed = true })
         }
-        emit(0, "fn ", fn_names[k], "(", list, ") -> ", TYPES[fn_returns[k]], " {")
+        emit(0, "fn {}({}) -> {} {{", fn_names[k], list, TYPES[fn_returns[k]])
         block(1, random.range(4, 16), 0)
-        emit(1, "return ", expr(fn_returns[k], 0))
-        emit(0, "}")
+        emit(1, "return {}", expr(fn_returns[k], 0))
+        emit(0, "}}")
         if i + 1 < per_file {
             emit(0, "")
         }
     }
 
-    shell.write(text.cat(args[2], "/bench", f, ".chibi"), out[0..])
+    shell.write(format("{}/bench{}.chibi", args[2], f), out[0..])
 }

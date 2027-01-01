@@ -15,32 +15,32 @@ fn first_line(path: string) -> string {
 args := shell.arguments(0, 2, "[pairs] [state-directory]")
 root := shell.root()
 pairs := if args.len > 0 then args[0] else "287"
-state := if args.len > 1 then args[1] else text.cat(shell.setting("HOME", "/tmp"), "/.local/state/chibi-nightly")
+state := if args.len > 1 then args[1] else format("{}/.local/state/chibi-nightly", shell.setting("HOME", "/tmp"))
 shell.make_dirs(state)
 
 head := shell.output("git", "-C", root, "rev-parse", "claude-research")
-last_path := text.cat(state, "/last")
+last_path := format("{}/last", state)
 last := first_line(last_path)
 if last.len == 0 {
-    last = shell.output("git", "-C", root, "rev-parse", text.cat(head, "^"))
+    last = shell.output("git", "-C", root, "rev-parse", format("{}^", head))
 }
 date := shell.output("date", "+%Y-%m-%d %H:%M")
-log_path := text.cat(state, "/log.md")
+log_path := format("{}/log.md", state)
 log := shell.read_if_any(log_path) ?? ""
 if last == head {
-    shell.write(log_path, text.cat(log, "## ", date, ": no commits since ", head[0..7], "\n\n"))
+    shell.write(log_path, format("{}## {}: no commits since {}\n\n", log, date, head[0..7]))
     return
 }
 
-before := text.cat(state, "/before")
-after := text.cat(state, "/after")
-work := text.cat(state, "/work")
+before := format("{}/before", state)
+after := format("{}/after", state)
+work := format("{}/work", state)
 shell.run_quietly("rm", "-rf", before, after, work)
 unpack(last, before)
 unpack(head, after)
 shell.run_quietly("make", "-s", "-C", after, "build/chibi")
 
-commits := shell.output("git", "-C", root, "log", "--oneline", text.cat(last, "..", head))
-timing := shell.output(text.cat(after, "/build/chibi"), "run", text.cat(after, "/scripts/time-trees.chibi"), before, after, work, pairs)
-shell.write(log_path, text.cat(log, "## ", date, ": ", last[0..7], " to ", head[0..7], ", ", pairs, " pairs\n\n```\n", commits, "\n\n", timing, "\n```\n\n"))
-shell.write(last_path, text.cat(head, "\n"))
+commits := shell.output("git", "-C", root, "log", "--oneline", format("{}..{}", last, head))
+timing := shell.output(format("{}/build/chibi", after), "run", format("{}/scripts/time-trees.chibi", after), before, after, work, pairs)
+shell.write(log_path, format("{}## {}: {} to {}, {} pairs\n\n```\n{}\n\n{}\n```\n\n", log, date, last[0..7], head[0..7], pairs, commits, timing))
+shell.write(last_path, format("{}\n", head))

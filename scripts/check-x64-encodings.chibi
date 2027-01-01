@@ -14,7 +14,7 @@ fn encoding_of(line: string) -> string {
         comma := text.find(body, ",")
         byte := if comma < 0 then body else body[0..comma]
         digits := if byte.len > 2 then byte[2..] else byte[0..0]
-        hex = text.cat(hex, if digits.len == 1 then "0" else "", if digits.len == 0 then "00" else digits)
+        hex = format("{}{}{}", hex, if digits.len == 1 then "0" else "", if digits.len == 0 then "00" else digits)
         if comma < 0 {
             break
         }
@@ -28,7 +28,7 @@ pairs := shell.read(args[0])
 codes: [..]string
 instructions: [..]string
 source: [..]u8
-text.add(&source, ".intel_syntax noprefix\n")
+source.println(".intel_syntax noprefix")
 {
     at := 0
     while at < pairs.len {
@@ -36,18 +36,18 @@ text.add(&source, ".intel_syntax noprefix\n")
         tab := text.find(line, "\t")
         codes.push(line[0..tab])
         instructions.push(line[tab + 1..])
-        text.add(&source, line[tab + 1..], "\n")
+        source.println("{}", line[tab + 1..])
     }
 }
 
-assembly := text.cat(args[0], ".s")
-listing := text.cat(args[0], ".out")
-errors := text.cat(args[0], ".err")
+assembly := format("{}.s", args[0])
+listing := format("{}.out", args[0])
+errors := format("{}.err", args[0])
 shell.write(assembly, source[0..])
 assembler := shell.command(shell.setting("LLVM_MC", "llvm-mc"), "-triple=x86_64", "-show-encoding", assembly)
 if !shell.finished(assembler.start(shell.create(listing), shell.create(errors))) {
     message := shell.read(errors)
-    shell.print(if message.len > 2000 then message[0..2000] else message, "\n")
+    println(if message.len > 2000 then message[0..2000] else message)
     return 1
 }
 
@@ -65,7 +65,7 @@ bad := 0
             want := encoding_of(line)
             if codes[nencodings] != want {
                 if bad < 40 {
-                    shell.print(instructions[nencodings], ": encoder ", codes[nencodings], ", llvm-mc ", want, "\n")
+                    println("{}: encoder {}, llvm-mc {}", instructions[nencodings], codes[nencodings], want)
                 }
                 bad += 1
             }
@@ -74,7 +74,7 @@ bad := 0
     }
 }
 if nencodings != instructions.len {
-    shell.fail("llvm-mc wrote ", nencodings, " encodings for ", instructions.len, " instructions")
+    shell.fail("llvm-mc wrote {} encodings for {} instructions", nencodings, instructions.len)
 }
-shell.print("x64 encode: ", instructions.len - bad, " of ", instructions.len, " instructions match llvm-mc\n")
+println("x64 encode: {} of {} instructions match llvm-mc", instructions.len - bad, instructions.len)
 return if bad != 0 then 1 else 0

@@ -36,7 +36,7 @@ fn add_flags(cmd: *shell.Command) {
 }
 
 fn build_bench(tree: string, side: string) {
-    makefile := shell.read(text.cat(tree, "/Makefile"))
+    makefile := shell.read(format("{}/Makefile", tree))
     shell.run_quietly("make", "-s", "-C", tree, "build/chibi", "build/entry.chibi")
     if text.find(makefile, "\nbuild/kinds.h:") >= 0 {
         shell.run_quietly("make", "-s", "-C", tree, "build/kinds.h")
@@ -44,28 +44,28 @@ fn build_bench(tree: string, side: string) {
     kinds := ""
     if text.find(makefile, "\nbuild/kinds.chibi:") >= 0 {
         shell.run_quietly("make", "-s", "-C", tree, "build/kinds.chibi")
-        kinds = text.cat(tree, "/build/kinds.chibi")
+        kinds = format("{}/build/kinds.chibi", tree)
     }
 
-    lib_c := text.cat(work, "/lib-", side, ".c")
-    lib_o := text.cat(work, "/lib-", side, ".o")
-    compile := shell.command(text.cat(tree, "/build/chibi"), "c", "--release-fast", "-o", lib_c, text.cat(tree, "/build/entry.chibi"))
-    add_matches(&compile, text.cat(tree, "/src/*.chibi"), "/main.chibi")
+    lib_c := format("{}/lib-{}.c", work, side)
+    lib_o := format("{}/lib-{}.o", work, side)
+    compile := shell.command(format("{}/build/chibi", tree), "c", "--release-fast", "-o", lib_c, format("{}/build/entry.chibi", tree))
+    add_matches(&compile, format("{}/src/*.chibi", tree), "/main.chibi")
     if kinds.len != 0 {
         compile.add(kinds)
     } else if text.find(makefile, "\nKINDS") >= 0 {
-        add_matches(&compile, text.cat(tree, "/src/kinds/*.chibi"), "/generate.chibi")
+        add_matches(&compile, format("{}/src/kinds/*.chibi", tree), "/generate.chibi")
     }
-    add_matches(&compile, text.cat(tree, "/src/jit/", backend, "_*.chibi"))
+    add_matches(&compile, format("{}/src/jit/{}_*.chibi", tree, backend))
     compile.run()
 
-    bench_c := text.cat(tree, "/experiments/arm64-backend/bench-trees.c")
-    source := shell.read(text.cat(tree, "/experiments/arm64-backend/bench.c"))
+    bench_c := format("{}/experiments/arm64-backend/bench-trees.c", tree)
+    source := shell.read(format("{}/experiments/arm64-backend/bench.c", tree))
     at := text.find(source, "\n#define RUNS 11\n")
     if at < 0 {
-        shell.fail(tree, "/experiments/arm64-backend/bench.c has no `#define RUNS 11`")
+        shell.fail("{}/experiments/arm64-backend/bench.c has no `#define RUNS 11`", tree)
     }
-    shell.write(bench_c, text.cat(source[0..at], "\n#define RUNS ", runs, "\n", source[at + 17..]))
+    shell.write(bench_c, format("{}\n#define RUNS {}\n{}", source[0..at], runs, source[at + 17..]))
 
     object := shell.command("clang")
     add_flags(&object)
@@ -77,8 +77,8 @@ fn build_bench(tree: string, side: string) {
     if backend != host_backend {
         link.add(if backend == "arm64" then "-DCHIBI_JIT_ARM64" else "-DCHIBI_JIT_X64")
     }
-    link.add("-Wall", "-Wextra", "-Werror", "-o", text.cat(work, "/bench-", side), bench_c, lib_o, text.cat(tree, "/src/gdb_jit.c"))
-    add_matches(&link, text.cat(tree, "/vendor/*/*.c"))
+    link.add("-Wall", "-Wextra", "-Werror", "-o", format("{}/bench-{}", work, side), bench_c, lib_o, format("{}/src/gdb_jit.c", tree))
+    add_matches(&link, format("{}/vendor/*/*.c", tree))
     link.add("-lm")
     link.run()
     shell.remove(bench_c)
@@ -90,7 +90,7 @@ fn fresh_copy(path: string, bytes: string) {
 }
 
 fn bench_command(program: string, wakes: i32, waits: i32) -> shell.Command {
-    cmd := shell.command("env", text.cat("CHIBI_BENCH_LOCKSTEP=", waits, " ", wakes))
+    cmd := shell.command("env", format("CHIBI_BENCH_LOCKSTEP={} {}", waits, wakes))
     if target_os == .linux {
         cmd.add("taskset", "-c", core)
     }
@@ -100,8 +100,10 @@ fn bench_command(program: string, wakes: i32, waits: i32) -> shell.Command {
 }
 
 fn run_pair(i: int) {
-    fresh_copy(text.cat(work, "/run-a"), bench_a)
-    fresh_copy(text.cat(work, "/run-b"), bench_b)
+    program_a := format("{}/run-a", work)
+    program_b := format("{}/run-b", work)
+    fresh_copy(program_a, bench_a)
+    fresh_copy(program_b, bench_b)
 
     to_a: [2]i32
     to_b: [2]i32
@@ -109,8 +111,8 @@ fn run_pair(i: int) {
         shell.fail("can't make a pipe")
     }
 
-    a_command := bench_command(text.cat(work, "/run-a"), to_b[1], to_a[0])
-    b_command := bench_command(text.cat(work, "/run-b"), to_a[1], to_b[0])
+    a_command := bench_command(program_a, to_b[1], to_a[0])
+    b_command := bench_command(program_b, to_a[1], to_b[0])
     a_pid := a_command.start(a_out, .closes = .[to_a[1], to_b[0], b_out])
     b_pid := b_command.start(b_out, .closes = .[to_b[1], to_a[0], a_out])
     token: string = "t"
@@ -217,11 +219,6 @@ fn quartile(values: []f64, i: int) -> f64 {
     return (s[j - 1] * (4.0 - delta) + s[j] * delta) / 4.0
 }
 
-fn formatted(pattern: cstring, first: f64, second: f64) -> string {
-    line := context.temp.alloc(u8, 256)
-    return line[0:int(c.snprintf(line.ptr, 256, pattern, first, second))]
-}
-
 args := shell.arguments(3, 5, "before-tree after-tree work-directory [pairs] [runs]")
 root := shell.root()
 before := shell.real(args[0])
@@ -236,19 +233,23 @@ backend := shell.setting("BACKEND", host_backend)
 
 build_bench(before, "a")
 build_bench(after, "b")
-bench_a := shell.read(text.cat(work, "/bench-a"))
-bench_b := shell.read(text.cat(work, "/bench-b"))
+bench_a := shell.read(format("{}/bench-a", work))
+bench_b := shell.read(format("{}/bench-b", work))
 
-for path in shell.matches(text.cat(work, "/corpus/*.chibi")) {
+corpus_directory := format("{}/corpus", work)
+corpus_files := format("{}/*.chibi", corpus_directory)
+for path in shell.matches(corpus_files) {
     shell.remove(path)
 }
-shell.make_dirs(text.cat(work, "/corpus"))
+shell.make_dirs(corpus_directory)
 shell.run_quietly("make", "-s", "-C", root, "build/chibi")
-shell.run_quietly(text.cat(root, "/build/chibi"), "run", text.cat(root, "/scripts/generate-bodies.chibi"), "200", "100", text.cat(work, "/corpus"))
-corpus := shell.matches(text.cat(work, "/corpus/*.chibi"))
+shell.run_quietly(format("{}/build/chibi", root), "run", format("{}/scripts/generate-bodies.chibi", root), "200", "100", corpus_directory)
+corpus := shell.matches(corpus_files)
 
-a_out := shell.create(text.cat(work, "/a.txt"))
-b_out := shell.create(text.cat(work, "/b.txt"))
+a_path := format("{}/a.txt", work)
+b_path := format("{}/b.txt", work)
+a_out := shell.create(a_path)
+b_out := shell.create(b_path)
 kept := context.temp.mark()
 for i in 0..pairs {
     context.temp.restore(kept)
@@ -257,12 +258,12 @@ for i in 0..pairs {
 _ = c.close(a_out)
 _ = c.close(b_out)
 
-a := load(text.cat(work, "/a.txt"))
-b := load(text.cat(work, "/b.txt"))
+a := load(a_path)
+b := load(b_path)
 a_runs := a.runs.len / RUN_FIELDS
 b_runs := b.runs.len / RUN_FIELDS
 n := min(a_runs, b_runs)
-shell.print("phase          before    after  ratio ins before  ins after  paired cyc ratio, quartiles (", a_runs, " pairs)\n")
+println("phase          before    after  ratio ins before  ins after  paired cyc ratio, quartiles ({} pairs)", a_runs)
 ratios: [..]f64
 for &pa, k in a.phases {
     pb := phase_named(&b, pa.name)
@@ -275,12 +276,6 @@ for &pa, k in a.phases {
         ratios.push(b.runs[r * RUN_FIELDS + 2 * k + 1] / a.runs[r * RUN_FIELDS + 2 * k + 1])
     }
 
-    name := pa.name
-    for pad in name.len..12 {
-        name = text.cat(name, " ")
-    }
-    shell.print(name, " ", formatted("%8.1f %8.1f", ma, mb))
-    shell.print(" ", formatted("%6.3f %10.1f", mb / ma, ia))
-    shell.print(" ", formatted("%10.1f  %.4f", ib, median(ratios)))
-    shell.print(" ", formatted("%.4f-%.4f", quartile(ratios, 1), quartile(ratios, 3)), "\n")
+    print("{:<12} {:8.1} {:8.1} {:6.3} {:10.1} {:10.1}", pa.name, ma, mb, mb / ma, ia, ib)
+    println("  {:.4} {:.4}-{:.4}", median(ratios), quartile(ratios, 1), quartile(ratios, 3))
 }
