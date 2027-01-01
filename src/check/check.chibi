@@ -12264,6 +12264,23 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
     return true
 }
 
+@cold fn fit_alike(c: *Checker, file: u32, token: u32, set: u32, first_arg: int, nargs: int, receiver: bool, best: u32, fit: Fit) -> bool {
+    d := &c.decls
+    first: u32 = 0
+    m := d[set].value
+    while m != 0 {
+        inst: u32 = 0
+        if overload_key(c, file, token, m, first_arg, nargs, &inst, receiver, fit) == best {
+            if inst != 0 or first != 0 and !same_params(c, d[first].type, d[m].type) {
+                return false
+            }
+            first = m
+        }
+        m = d[m].next
+    }
+    return true
+}
+
 @cold fn refuse_overloads(c: *Checker, file: u32, token: u32, set: u32, first_arg: int, nargs: int, receiver: bool, best: u32, failed: bool, fit: Fit = Fit.{}, to: TypeId = .none) {
     d := &c.decls
     if c.failed_tries > MAX_FAILED_TRIES and !drops_errors(c) {
@@ -12284,13 +12301,14 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
         refuse_name(c, file, set, c.stack[unknown])
         return
     }
-    report_follow_up(c, file, token, kind, u32(d[set].name), u32(to), failed)
+    follows := failed or kind == .ambiguous_overload and !drops_errors(c) and fit_alike(c, file, token, set, first_arg, nargs, receiver, best, fit)
+    report_follow_up(c, file, token, kind, u32(d[set].name), u32(to), follows)
     if drops_errors(c) {
         return
     }
     m := if d[set].flags.overloaded then d[set].value else set
     while m != 0 {
-        report_follow_up(c, file, token, if d[m].flags.runtime then DiagnosticKind.own_candidate else .overload_candidate, u32(d[set].name), m, failed)
+        report_follow_up(c, file, token, if d[m].flags.runtime then DiagnosticKind.own_candidate else .overload_candidate, u32(d[set].name), m, follows)
         inst: u32 = 0
         if best == KEY_BROKEN and overload_key(c, file, token, m, first_arg, nargs, &inst, receiver, fit) == best {
             loud := fit

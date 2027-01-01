@@ -486,7 +486,7 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "eval_number", "this value holds an address as a number, and addresses aren't known until the program runs; keep the pointer or the function itself" },
     .{ "eval_result", "compile-time code can't give a `%U` for now" },
     .{ "wild_constant", "no `%U` stands where this pointer leads, so compile-time code can't read `%t`" },
-    .{ "eval_local", "a `const` and a `$` expression run while compiling, so they can't use the local `%t`" },
+    .{ "eval_local", "a `const` and a `$` expression run while compiling, so they can't use the local `%t`%h" },
     .{ "eval_outer", "a `const` and a `$` expression run while compiling, so they can't call `%t`, which uses the local `%n`" },
     .{ "untaken_name", "`%t` is declared only at %d, in a branch that isn't compiled" },
     .{ "choice_cycle", "choosing the branch at %d needs `%t`, which only its branches declare" },

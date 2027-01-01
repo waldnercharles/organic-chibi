@@ -525,6 +525,13 @@ fn write_advice(out: *Writer, c: *Checker, d: *Diagnostic) {
             }
         }
         .address_param, .address_loop_variable, .address_element, .address_member => write_hindrance(out, c, f, token)
+        .eval_local => {
+            if kind_before(f, token) == .dollar and kind_before(f, token - 1) in .{.lparen, .comma} {
+                out.write("; a parameter of type `code` takes `")
+                print_token(out, c, f, token)
+                out.write("` without a `$`")
+            }
+        }
         .no_value => {
             if kinds[token] == .star {
                 out.write("; a line that starts with `*` goes on with the line before, and `p.*` dereferences")
