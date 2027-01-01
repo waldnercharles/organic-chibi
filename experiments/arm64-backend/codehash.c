@@ -76,7 +76,7 @@ run_files(const char *label, u32 index, char **texts, u32 n, bool release_fast, 
             arena_free(&u.arena);
             return;
         }
-        u.files[i] = (ParsedFile){ "a", src, tokens, nodes, (u32)count, (u32)parser.top_count, entry, !parser.dollar_params, parser.growable, parser.names, false, false, parser.imports, 0, 0, 0, NULL, 0 };
+        u.files[i] = (ParsedFile){ "a", src, tokens, nodes, (u32)count, (u32)parser.top_count, entry, !parser.dollar_params, parser.growable, parser.names, false, false, parser.imports, 0, 0, 0, NULL, 0, 0 };
     }
     check_init(&u.c, &u.lx.names, u.files, n);
     u.c.release_fast = release_fast;
