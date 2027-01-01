@@ -68,7 +68,7 @@ check_text_for(Program *p, Passes passes, const char *text, bool release_fast, b
 
     p->file = (ParsedFile){ "a",   src,        tokens,
                             nodes, (u32)count, (u32)parser.top_count,
-                            entry, !parser.dollar_params, parser.growable, parser.names, false, false, parser.imports, 0, 0, 0, NULL, 0 };
+                            entry, !parser.dollar_params, parser.growable, parser.names, false, false, parser.imports, 0, 0, 0, NULL, 0, 0 };
     check_init(&p->c, &p->lx.names, &p->file, 1);
     p->c.release_fast = release_fast;
     p->c.splits_all = passes == SPLIT_ALL;

@@ -60,7 +60,7 @@ check_files_for(Translated *p, bool as_written, const char *const *texts, const 
         }
         p->files[i] = (ParsedFile){ paths[i], src,        tokens,
                                     nodes,    (u32)count, (u32)parser.top_count,
-                                    false,    !parser.dollar_params, parser.growable, parser.names, false, false, parser.imports, 0, 0, 0, NULL, 0 };
+                                    false,    !parser.dollar_params, parser.growable, parser.names, false, false, parser.imports, 0, 0, 0, NULL, 0, 0 };
     }
 
     check_init(&p->c, &p->lx.names, p->files, n);

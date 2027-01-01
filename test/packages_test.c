@@ -420,6 +420,14 @@ static const Project REFUSED[] = {
       "main.chibi:2:37: code made at compile time can't import anything, because imports are read before it runs; write the import in the file itself\n"
       "main.chibi:3:38: code made at compile time can't import anything, because imports are read before it runs; write the import in the file itself\n"
       "main.chibi:4:41: code made at compile time can't import anything, because imports are read before it runs; write the import in the file itself\n"
+      "main.chibi:5:1: the code that this `$` places has an error at 1:39\n"
+      "main.chibi:6:1: the code that this `$` places has an error at 2:37\n"
+      "main.chibi:7:1: the code that this `$` places has an error at 3:38\n"
+      "main.chibi:8:1: the code that this `$` places has an error at 4:41\n"
+      "main.chibi:9:1: the code that this `$` places has an error at main.chibi-parse-9:1:8\n"
+      "main.chibi:10:1: the code that this `$` places has an error at main.chibi-parse-10:1:7\n"
+      "main.chibi:11:1: the code that this `$` places has an error at main.chibi-parse-11:1:7\n"
+      "main.chibi:12:1: the code that this `$` places has an error at main.chibi-parse-12:1:8\n"
       "main.chibi:13:33: code made at compile time can't import anything, because imports are read before it runs; write the import in the file itself\n"
       "main.chibi-parse-12:1:8: code made at compile time can't import anything, because imports are read before it runs; write the import in the file itself\n"
       "main.chibi-parse-11:1:7: code made at compile time can't import anything, because imports are read before it runs; write the import in the file itself\n"
@@ -1721,7 +1729,30 @@ static const Project MACROS[] = {
       "pub fn add() -> code => $code {\n"
       "    total += 1\n"
       "}\n",
+      "main.chibi:4:5: the code that this `$` places has an error at lib/a.chibi:3:5\n"
       "lib/a.chibi:3:5: a macro of another package can't see the local `total` where it is used; take it as a parameter, as in `total: code`, and write `$total`\n" },
+    { "errors in macros of another package", "run main.chibi", 1, false,
+      "-- main.chibi\n"
+      "import \"lib\"\n"
+      "struct Foe { hp: int, armor: f32 }\n"
+      "fn go(foe: *Foe) {\n"
+      "    $lib.halve(foe.hp)\n"
+      "    $lib.halve(foe.armor)\n"
+      "    $lib.shift(foe.armor)\n"
+      "    $lib.halve(foe.nothing)\n"
+      "}\n"
+      "foe := Foe.{ 3, 1.0 }\n"
+      "go(&foe)\n"
+      "-- lib/a.chibi\n"
+      "package lib\n"
+      "pub fn halve(x: code) -> code => $code { $x = $x >> 1 }\n"
+      "pub fn shift(x: code) -> code => $code { $x = $x << 1; $x = $x & 3 }\n",
+      "main.chibi:5:5: the code that this `$` places has an error at lib/a.chibi:2:50\n"
+      "main.chibi:6:5: the code that this `$` places has 2 errors, the first at lib/a.chibi:3:50\n"
+      "main.chibi:7:20: `Foe` has no member `nothing`\n"
+      "lib/a.chibi:2:50: `f32` doesn't support `>>`\n"
+      "lib/a.chibi:3:50: `f32` doesn't support `<<`\n"
+      "lib/a.chibi:3:64: `f32` doesn't support `&`\n" },
     { "a macro in a macro of another package", "run main.chibi", 0, false,
       "-- main.chibi\n"
       "import \"one\"\n"
@@ -3616,6 +3647,7 @@ static const Project BUILT_NAMES[] = {
       "-- main.chibi\n"
       "const limits := import(\"limits.h\")\n"
       "println(\"{}\", $parse(\"limits.INT_MUST\"))\n",
+      "main.chibi:2:15: the code that this `$` places has an error at main.chibi-parse-2:1:8\n"
       "main.chibi-parse-2:1:8: the package `limits` has no member `INT_MUST`\n" },
     { "types whose name is built, in every place for a type", "run main.chibi", 0, true,
       "-- main.chibi\n"

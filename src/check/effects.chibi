@@ -206,6 +206,7 @@ struct Effects {
     explained: u32,
     reported: HashIndex,
     failed: [..]u32,
+    first_report: int,
 }
 
 pub fn pointer_part(c: *Checker, type: TypeId) -> TypeId {
@@ -1405,6 +1406,23 @@ fn makes_list(c: *Checker, op: IrOp) -> bool {
     return c.decls[op.a].root in .{helper_root(c, .literal), helper_root(c, .soa_literal)}
 }
 
+fn is_read_of(d: Diagnostic, m: Mark) -> bool {
+    return d.file == m.file and d.token == m.token and d.copy == m.copy and d.placed == m.place
+}
+
+@cold fn repeat_reason(e: *Effects) {
+    c := e.c
+    d := &c.diags[c.diags.len - 1]
+    for x in c.diags[e.first_report:e.explained] {
+        if x.file == d.file and x.token == d.token and x.copy == d.copy {
+            placed := d.placed
+            d.* = x
+            d.placed = placed
+            return
+        }
+    }
+}
+
 @noinline fn explain_changed(e: *Effects, x: Chunk, f: u32, read: Mark) {
     c := e.c
     d := &c.diags[c.diags.len - 1]
@@ -1454,17 +1472,19 @@ fn makes_list(c: *Checker, op: IrOp) -> bool {
     body := c.watched.bodies[x.body]
     s := e.steps[at]
     m := c.watched.marks[body.marks + s.source]
-    hash := target_hash(TypeId(m.file), m.token, .nil_write) +% u64(m.copy) *% 0x9E3779B97F4A7C15
-    if e.reported.find_id(hash, fn(id) => c.diags[id - 1].file == m.file and c.diags[id - 1].token == m.token and c.diags[id - 1].copy == m.copy) != 0 {
+    hash := target_hash(TypeId(m.file), m.token, .nil_write) ^ (u64(m.place) << 32 | u64(m.copy)) *% 0x9E3779B97F4A7C15 >> 32
+    if e.reported.find_id(hash, fn(id) => is_read_of(c.diags[id - 1], m)) != 0 {
         return
     }
 
     shown := c.watched.places[body.first + m.cell].shown
     report(c, m.file, m.token, if shown & SHOWN_MEMBER != 0 then DiagnosticKind.dead_member else .maybe_nil, shown)
     c.diags[c.diags.len - 1].copy = m.copy
+    c.diags[c.diags.len - 1].placed = m.place
     e.reported.add_id(hash, u32(c.diags.len))
     e.failed.push(f)
     if e.explained == MOST_EXPLAINED {
+        repeat_reason(e)
         return
     }
 
@@ -1564,6 +1584,7 @@ fn free_effects(e: *Effects) {
         .nfuncs = nfuncs,
         .first_c = first_c,
         .body = NO_SLOT,
+        .first_report = c.diags.len,
     }
     for &t, k in w.targets {
         t.next = e.first_target[t.type]

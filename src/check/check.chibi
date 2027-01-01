@@ -262,6 +262,7 @@ pub struct ParsedFile {
     first_import: u32,
     nimports: u32,
     quote_ends: []u32,
+    place: u32,
 }
 
 pub fn take_parsed(f: *ParsedFile, p: *parser.Parser) {
@@ -306,6 +307,7 @@ struct Diagnostic {
     cause: Cause,
     copy: u32,
     guess: NameId,
+    placed: u32,
 }
 
 pub struct Member {
@@ -328,6 +330,7 @@ struct Instance {
     nargs: u32,
     file: u32,
     token: u32,
+    place: u32,
 }
 
 struct Waiting {
@@ -529,6 +532,7 @@ struct ForCopy {
     code: u32,
     depth: u32,
     name: NameId,
+    place: u32,
 }
 
 struct HeldImport {
@@ -583,6 +587,30 @@ struct CodeValue {
     parsed: bool,
     noted: u32,
     outer: u32,
+    low: u32,
+    high: u32,
+}
+
+struct Site {
+    file: u32,
+    token: u32,
+    last: u32,
+    code: u32,
+    place: u32,
+    owner: u32,
+}
+
+struct Place {
+    file: u32,
+    token: u32,
+    high: u32,
+    outer: u32,
+    next: u32,
+}
+
+struct PlacedError {
+    place: u64,
+    diag: u32,
 }
 
 struct CodeEntry {
@@ -710,6 +738,7 @@ struct SetCheck {
     file: u32,
     token: u32,
     rule: SetRule,
+    place: u32,
 }
 
 struct Switch {
@@ -1124,6 +1153,8 @@ pub struct Checker {
     struct_bits: [..]u8,
     dead_parts: [..]u32,
     guesses: u32,
+    sites: [..]Site,
+    places: [..]Place,
 }
 
 struct LineBlock {
@@ -1283,6 +1314,75 @@ fn refuses_operand(kind: DiagnosticKind) -> bool {
     return kind in .{.no_conversion, .not_bool, .bad_operator, .struct_operator, .not_pointer, .not_indexable, .not_iterable, .not_index, .not_tuple, .not_optional, .switch_type}
 }
 
+fn holds_token(c: *Checker, code: u32, file: u32, token: u32) -> bool {
+    v := &c.codes[code - 1]
+    if v.file != file {
+        return false
+    }
+    if v.high == 0 {
+        v.low = 0xFFFFFFFF
+        for t in c.files[file].nodes.tokens[v.begin..v.end] {
+            v.low = min(v.low, t)
+            v.high = max(v.high, t)
+        }
+    }
+    return token >= v.low and token <= v.high
+}
+
+fn add_place(c: *Checker, file: u32, token: u32, high: u32, outer: u32) -> u32 {
+    c.places.push(Place.{ .file = file, .token = token, .high = high, .outer = outer, .next = NO_SLOT })
+    return u32(c.places.len)
+}
+
+fn item_place(c: *Checker, file: u32, token: u32, copy: u32) -> u32 {
+    at := copy
+    while at != 0 and (c.copies[at].code == 0 or !holds_token(c, c.copies[at].code, file, token)) {
+        at = c.copies[at].parent
+    }
+    return if at != 0 then c.copies[at].place else c.files[file].place
+}
+
+fn open_place(c: *Checker, file: u32, token: u32) -> u32 {
+    return item_place(c, file, token, if c.nclaims != 0 then c.decls[c.claims[c.nclaims - 1]].copy else 0)
+}
+
+fn site_place(c: *Checker, k: int) -> u32 {
+    s := c.sites[k]
+    if s.place != 0 {
+        return s.place
+    }
+    nested := k > 0 and c.sites[k - 1].owner == s.owner
+    outer := if nested then site_place(c, k - 1) else open_place(c, s.file, s.token)
+
+    tokens := c.files[s.file].nodes.tokens
+    high := s.token
+    node := s.last + 1
+    while node > 0 and tokens[node - 1] >= s.token {
+        node -= 1
+        high = max(high, tokens[node])
+    }
+    place := add_place(c, s.file, s.token, high, outer)
+    c.sites[k].place = place
+    return place
+}
+
+fn root_owner(b: *Body) -> u32 {
+    return if b.dollar != 0 then b.dollar else b.owner
+}
+
+fn place_of(c: *Checker, file: u32, token: u32) -> u32 {
+    owner := root_owner(&c.body)
+    k := c.sites.len
+    while k > 0 and c.sites[k - 1].owner == owner {
+        k -= 1
+        if holds_token(c, c.sites[k].code, file, token) {
+            return site_place(c, k)
+        }
+    }
+
+    return open_place(c, file, token)
+}
+
 @cold pub fn report(c: *Checker, file: u32, token: u32, kind: DiagnosticKind, arg: u32 = 0, arg2: u32 = 0) {
     tokens := &c.files[file].tokens
     fails := refuses_operand(kind) and is_failing_type(c, TypeId(arg))
@@ -1296,7 +1396,14 @@ fn refuses_operand(kind: DiagnosticKind) -> bool {
         .depth = u16(fixed_depth(c)),
         .copy = current_copy(c),
         .cause = if c.body.narrowing_lost and shows_wide_type(c, kind, arg, arg2) then Cause.other else Cause.own,
+        .placed = place_of(c, file, token),
     })
+}
+
+@cold fn report_item(c: *Checker, decl: u32, token: u32, kind: DiagnosticKind, arg2: u32 = 0) {
+    file := c.decls[decl].file
+    report(c, file, token, kind, .arg2 = arg2)
+    c.diags[c.diags.len - 1].placed = item_place(c, file, token, c.decls[decl].copy)
 }
 
 @cold fn note_poison(c: *Checker, file: u32, token: u32) {
@@ -1576,7 +1683,7 @@ fn report_duplicate(c: *Checker, decl: u32, other: u32) {
     d := &c.decls
     file := d[decl].file
     copies := d[decl].root == d[other].root and file == d[other].file
-    report(c, file, c.files[file].nodes.tokens[d[decl].root], if copies then DiagnosticKind.duplicate_copy else DiagnosticKind.duplicate, .arg2 = other)
+    report_item(c, decl, c.files[file].nodes.tokens[d[decl].root], if copies then DiagnosticKind.duplicate_copy else DiagnosticKind.duplicate, .arg2 = other)
 }
 
 fn claim_index(c: *Checker, decl: u32) -> u32 {
@@ -4241,7 +4348,7 @@ fn code_of(c: *Checker, o: Operand) -> u32 {
 }
 
 @noinline fn add_check(c: *Checker, file: u32, token: u32, rule: SetRule) {
-    c.set_checks.push(SetCheck.{ .file = file, .token = token, .rule = rule })
+    c.set_checks.push(SetCheck.{ .file = file, .token = token, .rule = rule, .place = place_of(c, file, token) })
 }
 
 @noinline fn set_fits(c: *Checker, file: u32, token: u32, from: TypeId, to: TypeId, code: u32) -> bool {
@@ -11616,7 +11723,7 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_ar
 
     depth := c.copies[maker_copy(c)].depth + 1
     inst := open_instance(c, gen)
-    s := Instance.{ .decl = inst, .generic = gen, .args = base, .nargs = n, .file = file, .token = token }
+    s := Instance.{ .decl = inst, .generic = gen, .args = base, .nargs = n, .file = file, .token = token, .place = place_of(c, file, token) }
     given := add_instance(c, hash, s)
     open := n != 0 and c.generic_args[base + n - 1].kind == GENERIC_OPEN
     if !open and needs_settling(c, gen, first_arg, nargs) {
@@ -11828,7 +11935,7 @@ fn report_same_params(c: *Checker, set: u32) {
             hash := type_key(c, .fn, c.types[type].arg0, c.types[type].arg1 & FN_REST, 0)
             first := firsts.find_id(hash, fn(id) => same_params(c, type, d[id].type))
             if first != 0 {
-                report(c, d[m].file, c.files[d[m].file].nodes.tokens[d[m].root], .duplicate_overload, .arg2 = first)
+                report_item(c, m, c.files[d[m].file].nodes.tokens[d[m].root], .duplicate_overload, .arg2 = first)
             } else {
                 firsts.add_id(hash, m)
             }
@@ -23652,7 +23759,9 @@ fn uses_locals(c: *Checker) -> bool {
     first := c.decls[lit].first
     placing := if c.placing != 0 and placed(c, first) then c.placing else 0
     if placing != 0 {
-        c.decls[lit].copy = add_copy(c, ForCopy.{ .node = NO_SLOT, .parent = c.decls[lit].copy, .code = placing })
+        file := c.decls[lit].file
+        place := place_of(c, file, c.files[file].nodes.tokens[first])
+        c.decls[lit].copy = add_copy(c, ForCopy.{ .node = NO_SLOT, .parent = c.decls[lit].copy, .code = placing, .place = place })
     }
 
     c.name_uses.clear()
@@ -25331,7 +25440,7 @@ pub fn is_name_text(text: [*]u8, len: u64) -> bool {
         push_operand(c, tokens[begin], v)
         if kinds[end] == .hole and c.stack.len == first + 1 and v.type == .code and kinds[end + 1] in .{.enum_member, .empty_member} {
             pop_to(c, first)
-            _ = place_members(c, decl, node, token, v)
+            _ = place_members(c, decl, node, token, end, v)
             return end + 1
         }
         if kinds[end] == .hole {
@@ -27229,7 +27338,7 @@ fn declared_value(c: *Checker, file: u32, root: u32, v: Operand) -> Operand {
 @inline fn begin_dollar(c: *Checker, decl: u32) -> Outer {
     assert(c.nclaims != 0)
     outer := begin_body(c, decl, .none, c.body.kinds)
-    around := if outer.body.dollar != 0 then outer.body.dollar else outer.body.owner
+    around := root_owner(&outer.body)
     c.body.dollar = if around != 0 then around else NO_OWNER
     c.body.nliterals = outer.body.nliterals
     c.body.evaluated = true
@@ -29045,12 +29154,13 @@ pub fn write_symbol(out: *Writer, s: SymbolParts) {
         return
     }
 
-    second := c.decls[if decl == c.entry then first else decl]
+    at := if decl == c.entry then first else decl
+    second := c.decls[at]
     token := c.files[second.file].nodes.tokens[second.root]
     if c.entry != 0 and c.entry in .{first, decl} {
         report_name(c, second.file, token, .main_beside_code, entry_path(c))
     } else if second.kind == .fn or second.name != c.decls[first].name {
-        report(c, second.file, token, .symbol_twice, .arg2 = first)
+        report_item(c, at, token, .symbol_twice, .arg2 = first)
     }
 }
 
@@ -29699,10 +29809,14 @@ fn next_input(c: *Checker, g: *SetGraph, next: [*]u32, v: u32) -> u32 {
     free_components(&walk)
 
     for k in c.set_checks {
+        ndiags := c.diags.len
         switch rule in k.rule {
             .fit => check_set_fit(c, k.file, k.token, &g, rule)
             .lists_all => check_lists_all(c, k.file, k.token, &g, rule)
             .catch_runs => check_catch_runs(c, k.file, k.token, rule)
+        }
+        if c.diags.len != ndiags {
+            c.diags[c.diags.len - 1].placed = k.place
         }
     }
 
@@ -29759,6 +29873,27 @@ fn reported_before(a: Diagnostic, b: Diagnostic) -> bool {
         }
     }
     return false
+}
+
+fn shows_number(kind: DiagnosticKind) -> bool {
+    p := kinds.diagnostic_texts[kind]
+    while p[0] != 0 {
+        if p[0] == '%' and p[1] == 'v' {
+            return true
+        }
+        p += 1
+    }
+    return false
+}
+
+fn is_repeat(c: *Checker, a: Diagnostic, b: Diagnostic) -> bool {
+    x := diagnostic_key(a)
+    y := diagnostic_key(b)
+    if x == y {
+        return true
+    }
+    alike := a.kind == b.kind and x[0] == y[0] and x[2] == y[2] and x[3] == y[3]
+    return alike and shows_number(a.kind) and exact.compare(&c.exacts, a.arg, b.arg) == 0
 }
 
 fn lost_parts(c: *Checker) -> bool {
@@ -29900,7 +30035,7 @@ fn keep_notes(kept: *[..]bool, open: *[..]u32, copy: u32) {
     for k in 0..c.diags.len {
         cause := c.diags[k].cause
         least = if cause < least then cause else least
-        if n != 0 and diagnostic_key(c.diags[k]) == diagnostic_key(c.diags[n - 1]) {
+        if n != 0 and is_repeat(c, c.diags[k], c.diags[n - 1]) {
             if cause < c.diags[n - 1].cause {
                 c.diags[n - 1].cause = cause
             }
@@ -29971,9 +30106,129 @@ fn is_among(copies: []u32, copy: u32) -> bool {
     c.diags.resize(kept)
 }
 
+fn is_placed_before(a: PlacedError, b: PlacedError) -> bool {
+    return a.place < b.place or a.place == b.place and a.diag < b.diag
+}
+
+fn shown_place(c: *Checker, place: u32, file_in: u32, token_in: u32) -> u32 {
+    first := place
+    file := file_in
+    token := token_in
+    at := place
+    while at != 0 {
+        p := c.places[at - 1]
+        at = p.outer
+        if p.file == file and token >= p.token and token <= p.high {
+            first = at
+            file = p.file
+            token = p.token
+        }
+    }
+    return first
+}
+
+fn place_after(c: *Checker, place: u32) -> u32 {
+    p := &c.places[place - 1]
+    if p.next == NO_SLOT {
+        p.next = shown_place(c, p.outer, p.file, p.token)
+    }
+    return p.next
+}
+
+fn outermost_place(c: *Checker, place: u32) -> u64 {
+    at := place
+    while place_after(c, at) != 0 {
+        at = place_after(c, at)
+    }
+    return u64(c.places[at - 1].file) << 32 | u64(c.places[at - 1].token)
+}
+
+fn show_places(c: *Checker, shown: *[..]PlacedError, diag: u32, near: *[..]PlacedError) -> u32 {
+    sort(near.*, is_placed_before)
+    n := 0
+    for x in near.* {
+        if n == 0 or x.place != near[n - 1].place {
+            near[n] = x
+            n += 1
+        }
+    }
+
+    count := if n > MAX_SHOWN_COPIES + 1 then MAX_SHOWN_COPIES else n
+    for x in near[0..count] {
+        at := x.diag
+        while at != 0 {
+            place := c.places[at - 1]
+            shown.push(PlacedError.{ .place = u64(place.file) << 32 | u64(place.token), .diag = diag })
+            at = place_after(c, at)
+        }
+    }
+    near.clear()
+    return u32(n - count)
+}
+
+@cold fn note_places(c: *Checker) {
+    if c.places.len == 0 {
+        return
+    }
+    sort(c.diags, reported_before)
+    least := Cause.other
+    for d in c.diags {
+        least = if d.cause < least then d.cause else least
+    }
+
+    near: [..]PlacedError
+    shown: [..]PlacedError
+    defer {
+        near.free()
+        shown.free()
+    }
+    count := c.diags.len
+    for k in 0..count {
+        d := c.diags[k]
+        place := shown_place(c, d.placed, d.file, d.token)
+        if place != 0 and d.cause == least {
+            near.push(PlacedError.{ .place = outermost_place(c, place), .diag = place })
+        }
+        if near.len == 0 or k + 1 < count and is_repeat(c, c.diags[k + 1], d) {
+            continue
+        }
+        hidden := show_places(c, &shown, u32(k), &near)
+        if hidden != 0 {
+            c.diags.push(Diagnostic.{ .file = d.file, .token = d.token, .arg = hidden, .kind = .placed_often, .cause = least })
+        }
+    }
+
+    sort(shown, is_placed_before)
+    k := 0
+    while k < shown.len {
+        end := k
+        nerrors: u32 = 0
+        while end < shown.len and shown[end].place == shown[k].place {
+            nerrors += u32(end == k or shown[end].diag != shown[end - 1].diag)
+            end += 1
+        }
+        e := c.diags[shown[k].diag]
+        file := u32(shown[k].place >> 32)
+        near_kind := if nerrors == 1 then DiagnosticKind.placed_error else .placed_errors
+        far_kind := if nerrors == 1 then DiagnosticKind.placed_error_far else .placed_errors_far
+        c.diags.push(Diagnostic.{
+            .file = file,
+            .token = u32(shown[k].place & 0xFFFFFFFF),
+            .arg = nerrors,
+            .arg2 = e.token,
+            .origin_file = e.file,
+            .origin_token = e.token,
+            .kind = if e.file == file then near_kind else far_kind,
+            .cause = least,
+        })
+        k = end
+    }
+}
+
 @cold fn settle_diagnostics(c: *Checker) {
     settle_causes(c)
     drop_idle_notes(c)
+    note_places(c)
     sort_diagnostics(c)
     shorten_repeats(c)
 }
@@ -30119,6 +30374,7 @@ fn has_failed(c: *Checker, decl: u32) -> bool {
     for s in c.instances {
         if s.decl != 0 and has_failed(c, s.decl) {
             report(c, s.file, s.token, .instance_errors, u32(d[s.decl].name), d[s.decl].copy)
+            c.diags[c.diags.len - 1].placed = s.place
         }
     }
 }
@@ -30177,7 +30433,8 @@ fn keeps_slot(code: *ir.IrCode, fn_: *ir.IrFunc, slot: u32, type: TypeId) -> boo
             }
             slot := param_slot(&ir.code, fn_, m.node)
             if slot != NO_SLOT and !keeps_slot(&ir.code, fn_, slot, m.type) {
-                report_follow_up(c, file, tokens[m.node], .growable_read, 0, 0, .follows = true)
+                report_item(c, decl, tokens[m.node], .growable_read)
+                c.diags[c.diags.len - 1].cause = .other
             }
         }
     }
@@ -30323,7 +30580,7 @@ pub fn check_as_written(c: *Checker) {
         eval_unwatch()
     }
 
-    if c.diags.len > 1 {
+    if c.diags.len > 1 or c.diags.len == 1 and c.diags[0].placed != 0 {
         settle_diagnostics(c)
     } else if c.diags.len == 0 and c.unexplained != 0 {
         report(c, u32(c.unexplained >> 32), u32(c.unexplained & 0xFFFFFFFF) - 1, .lost_error)
@@ -31707,6 +31964,8 @@ pub fn free(c: *Checker) {
     free_eval_maps(c)
     c.struct_bits.free()
     c.dead_parts.free()
+    c.sites.free()
+    c.places.free()
     c.captures.free()
     c.context_blocks.free()
     c.context_starts.free()

@@ -550,6 +550,11 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "context_outside", "`context` is known only when code runs, and this value is fixed while compiling; read it in the code of a function instead" },
     .{ "context_unused", "this change has no effect: it ends with its block, and nothing after it in the block calls a chibi function or reads the context" },
     .{ "lost_error", "the compiler found an error here but failed to report it, which is a bug in the compiler" },
+    .{ "placed_error", "the code that this `$` places has an error at %l" },
+    .{ "placed_errors", "the code that this `$` places has %c errors, the first at %l" },
+    .{ "placed_error_far", "the code that this `$` places has an error at %o" },
+    .{ "placed_errors_far", "the code that this `$` places has %c errors, the first at %o" },
+    .{ "placed_often", "other `$`s place this code with the same error: %c" },
 ]
 
 pub enum DiagnosticKind: u16 {

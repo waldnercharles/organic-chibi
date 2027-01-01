@@ -568,7 +568,7 @@ fn is_parsed(c: *Checker) -> bool {
     push(c, token, OPERAND_STMT, 0)
 }
 
-@noinline fn place_walk(c: *Checker, decl: u32, handle: u32, token: u32, parent: u32) {
+@noinline fn place_walk(c: *Checker, decl: u32, handle: u32, token: u32, last: u32, parent: u32) {
     v := c.codes[handle - 1]
     file := c.body.file
     code := c.body.code
@@ -593,6 +593,7 @@ fn is_parsed(c: *Checker) -> bool {
     }
     c.placing = handle
     c.codes[handle - 1].outer = placing
+    c.sites.push(Site.{ .file = file, .token = token, .last = last, .code = handle, .owner = root_owner(&c.body) })
     c.place_depth += 1
     enter_file(c, v.file)
     if v.kind == .expr {
@@ -610,6 +611,7 @@ fn is_parsed(c: *Checker) -> bool {
     c.body.placed_label = label
     c.place_depth -= 1
     c.placing = placing
+    _ = c.sites.pop()
     if foreign {
         mark_slot_file(c, file)
     }
@@ -624,7 +626,7 @@ fn is_parsed(c: *Checker) -> bool {
     }
 }
 
-@noinline fn place_code(c: *Checker, decl: u32, handle: u32, token: u32, parent: u32, statement: bool = false) -> Operand {
+@noinline fn place_code(c: *Checker, decl: u32, handle: u32, token: u32, last: u32, parent: u32, statement: bool = false) -> Operand {
     file := c.body.file
     if handle == 0 {
         if !statement {
@@ -647,11 +649,11 @@ fn is_parsed(c: *Checker) -> bool {
     if v.kind == .list {
         c.place_depth += 1
         for k in v.first..v.first + v.count {
-            _ = place_code(c, decl, code_handle(c, c.code_entries[k].value), token, parent, .statement = true)
+            _ = place_code(c, decl, code_handle(c, c.code_entries[k].value), token, last, parent, .statement = true)
         }
         c.place_depth -= 1
     } else {
-        place_walk(c, decl, handle, token, parent)
+        place_walk(c, decl, handle, token, last, parent)
     }
     if v.kind == .expr {
         return pop(c)
@@ -706,7 +708,7 @@ fn open_members(c: *Checker) -> CodeKind {
     return fits
 }
 
-@noinline fn place_members(c: *Checker, decl: u32, site: u32, token: u32, o: Operand) -> Operand {
+@noinline fn place_members(c: *Checker, decl: u32, site: u32, token: u32, last: u32, o: Operand) -> Operand {
     file := c.body.file
     if o.type != .code {
         if o.type != .void and o.type != .none {
@@ -737,7 +739,7 @@ fn open_members(c: *Checker) -> CodeKind {
     }
 
     first := u32(c.scratch.len)
-    place_walk(c, decl, h, token, 0)
+    place_walk(c, decl, h, token, last, 0)
     if v.file != c.body.home {
         for k in first..c.scratch.len {
             c.scratch[k].node = site
@@ -749,11 +751,11 @@ fn open_members(c: *Checker) -> CodeKind {
 @noinline fn place_operand(c: *Checker, decl: u32, last: u32, token: u32, v: Operand) -> Operand {
     parent := c.body.kinds[last + 1]
     if parent == .member_code {
-        return place_members(c, decl, last, token, v)
+        return place_members(c, decl, last, token, last, v)
     }
     h := code_handle(c, v)
     statement := parent == .expr_stmt and (h == 0 or c.codes[h - 1].kind != .expr)
-    return place_code(c, decl, h, token, last + 1, statement)
+    return place_code(c, decl, h, token, last, last + 1, statement)
 }
 
 @noinline fn site_value(c: *Checker, decl: u32, node: u32, last: u32) -> Operand {
@@ -772,7 +774,7 @@ fn open_members(c: *Checker) -> CodeKind {
     end := closing_node(f.nodes.kinds, node, .hole_start, .hole)
     k := code_entry(c, c.placing, node)
     if k != NO_SLOT and c.code_entries[k].value.type == .code {
-        _ = place_members(c, decl, node, f.nodes.tokens[node], c.code_entries[k].value)
+        _ = place_members(c, decl, node, f.nodes.tokens[node], end, c.code_entries[k].value)
         return end + 1
     }
     name := if k != NO_SLOT then c.code_entries[k].value.ref else 0
@@ -788,9 +790,9 @@ fn open_members(c: *Checker) -> CodeKind {
     k := code_entry(c, c.placing, node)
     h := if k != NO_SLOT then code_handle(c, c.code_entries[k].value) else 0
     if h != 0 and in_body(c) and kinds[node] == .comptime_for_start and quote_jumps(kinds, c.codes[h - 1].begin, end) {
-        place_copies(c, decl, h, token)
+        place_copies(c, decl, h, token, end)
     } else {
-        _ = place_code(c, decl, h, token, 0, .statement = true)
+        _ = place_code(c, decl, h, token, end, 0, .statement = true)
     }
     if in_body(c) {
         push(c, token, OPERAND_STMT, 0)
@@ -798,14 +800,14 @@ fn open_members(c: *Checker) -> CodeKind {
     return end
 }
 
-@noinline fn place_copies(c: *Checker, decl: u32, list: u32, token: u32) {
+@noinline fn place_copies(c: *Checker, decl: u32, list: u32, token: u32, last: u32) {
     loop := u32(c.loops.len)
     open_copies(c)
     reachable := c.body.reachable
     v := c.codes[list - 1]
     for k in v.first..v.first + v.count {
         open_copy(c, loop, reachable)
-        _ = place_code(c, decl, code_handle(c, c.code_entries[k].value), token, 0, .statement = true)
+        _ = place_code(c, decl, code_handle(c, c.code_entries[k].value), token, last, 0, .statement = true)
         emit(c, .end)
         reachable = c.body.reachable
     }
@@ -834,13 +836,18 @@ fn open_members(c: *Checker) -> CodeKind {
         for k in v.first..v.first + v.count {
             place_top(c, gen, code_handle(c, c.code_entries[k].value), parent)
         }
-    } else if v.parsed {
-        c.decls.reserve(v.nitems)
-        declare_items(c, v.file, 0, v.nitems, .copy = parent, .owner = gen)
     } else {
-        copy := add_copy(c, ForCopy.{ .gen = gen, .node = NO_SLOT, .parent = parent, .code = handle })
+        c.sites.push(Site.{ .file = file, .token = token, .last = d[gen].root, .code = handle, .owner = root_owner(&c.body) })
+        place := site_place(c, c.sites.len - 1)
         c.decls.reserve(v.nitems)
-        declare_items(c, v.file, v.first_item, v.first_item + v.nitems, copy, .first_node = v.begin, .owner = gen)
+        if v.parsed {
+            c.files[v.file].place = place
+            declare_items(c, v.file, 0, v.nitems, .copy = parent, .owner = gen)
+        } else {
+            copy := add_copy(c, ForCopy.{ .gen = gen, .node = NO_SLOT, .parent = parent, .code = handle, .place = place })
+            declare_items(c, v.file, v.first_item, v.first_item + v.nitems, copy, .first_node = v.begin, .owner = gen)
+        }
+        _ = c.sites.pop()
     }
     c.place_depth -= 1
 }

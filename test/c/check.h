@@ -29,6 +29,7 @@ typedef struct
     u32 nimports;
     const u32 *quote_ends;
     int64_t quote_ends_len;
+    u32 place;
 } ParsedFile;
 
 typedef struct
@@ -297,6 +298,7 @@ typedef struct
     u32 cause;
     u32 copy;
     u32 guess;
+    u32 placed;
 } Diagnostic;
 
 enum
@@ -328,6 +330,7 @@ typedef struct
     u32 nargs;
     u32 file;
     u32 token;
+    u32 place;
 } Instance;
 
 typedef struct
@@ -605,6 +608,7 @@ typedef struct
     u32 code;
     u32 depth;
     u32 name;
+    u32 place;
 } ForCopy;
 
 typedef struct
@@ -655,7 +659,28 @@ typedef struct
     bool parsed;
     u32 noted;
     u32 outer;
+    u32 low;
+    u32 high;
 } CodeValue;
+
+typedef struct
+{
+    u32 file;
+    u32 token;
+    u32 last;
+    u32 code;
+    u32 place;
+    u32 owner;
+} Site;
+
+typedef struct
+{
+    u32 file;
+    u32 token;
+    u32 high;
+    u32 outer;
+    u32 next;
+} Place;
 
 typedef struct
 {
@@ -820,6 +845,7 @@ typedef struct
     u32 file;
     u32 token;
     SetRule rule;
+    u32 place;
 } SetCheck;
 
 typedef struct
@@ -998,6 +1024,7 @@ typedef struct
     u32 copy;
     u8 kind;
     u8 by;
+    u32 place;
 } Mark;
 
 typedef struct
@@ -1405,6 +1432,8 @@ typedef struct
     GROWABLE(u8) struct_bits;
     GROWABLE(u32) dead_parts;
     u32 guesses;
+    GROWABLE(Site) sites;
+    GROWABLE(Place) places;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

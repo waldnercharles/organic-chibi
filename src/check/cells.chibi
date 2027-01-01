@@ -96,6 +96,7 @@ struct Mark {
     copy: u32,
     kind: MarkKind,
     by: EndedBy,
+    place: u32,
 }
 
 struct Trust {
@@ -1269,7 +1270,15 @@ fn rely(c: *Checker, key: u32, op: u32, token: u32) {
         return
     }
     commit_read(c)
-    k := place_mark(c, Mark.{ .at = before_op(op), .cell = key & FACT_INDEX, .file = c.body.file, .token = token, .copy = current_copy(c), .kind = .read })
+    k := place_mark(c, Mark.{
+        .at = before_op(op),
+        .cell = key & FACT_INDEX,
+        .file = c.body.file,
+        .token = token,
+        .copy = current_copy(c),
+        .kind = .read,
+        .place = place_of(c, c.body.file, token),
+    })
     c.unsure = Unsure.{ .op = op, .owner = c.body.owner, .mark = k }
 }
 
@@ -1685,6 +1694,7 @@ fn use_read(c: *Checker, file: u32, token: u32, at: u32) {
         mark.file = file
         mark.token = token
         mark.copy = current_copy(c)
+        mark.place = place_of(c, file, token)
         c.body.trusted += 1
         if c.cells[mark.cell].kind != .copied {
             break
