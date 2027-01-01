@@ -12,7 +12,7 @@ run:
 	@$(MAKE) -s -C ../.. build/chibi0 build/kinds.h
 	@$(CHIBI0) c --release-fast -o $(BUILD)/lib-fast.c $(EXPORTS)
 	@$(CC) -std=c23 -O3 -DNDEBUG $(LIB) -c -o $(BUILD)/lib-check-fast.o $(BUILD)/lib-fast.c
-	@$(CC) -std=c23 -Wall -Wextra -Werror -O3 -flto -DNDEBUG -o $(BUILD)/check-bodies bench.c $(BUILD)/lib-check-fast.o $(C_ONLY) -lm
+	@$(CC) -std=c23 -Wall -Wextra -Werror -O3 -flto -DNDEBUG -o $(BUILD)/check-bodies bench.c $(BUILD)/lib-check-fast.o -lm
 	@$(BUILD)/check-bodies $(CORPUS)/*.chibi
 
 .PHONY: run

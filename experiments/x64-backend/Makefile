@@ -9,7 +9,7 @@ check:
 	@$(MAKE) -s -C ../.. build/chibi0 build/kinds.h
 	@$(CHIBI0) c -o $(BUILD)/lib-x64.c $(EXPORTS)
 	@$(CC) -std=c23 -g -O1 $(LIB) -c -o $(BUILD)/lib-x64.o $(BUILD)/lib-x64.c
-	@$(CC) $(FLAGS) -o $(BUILD)/x64-check check.c $(BUILD)/lib-x64.o $(C_ONLY) $(TEST) -lm
+	@$(CC) $(FLAGS) -o $(BUILD)/x64-check check.c $(BUILD)/lib-x64.o $(TEST) -lm
 	@$(BUILD)/x64-check $(ARGS)
 
 output:
@@ -21,7 +21,7 @@ output:
 	@$(MAKE) -s -C ../.. build/chibi0 build/kinds.h
 	@$(CHIBI0) c -o $(BUILD)/lib-x64.c $(EXPORTS)
 	@$(CC) -std=c23 -O2 -march=x86-64-v2 $(LIB) -c -o $(BUILD)/lib-x64-o2.o $(BUILD)/lib-x64.c
-	@$(CC) -std=c23 -O2 -DNDEBUG -DCHIBI_JIT_X64 -march=x86-64-v2 -o $(BUILD)/x64-output ../arm64-backend/output.c $(BUILD)/x64_reference_o0.o $(BUILD)/x64_reference_o2.o $(BUILD)/lib-x64-o2.o $(C_ONLY) -lm
+	@$(CC) -std=c23 -O2 -DNDEBUG -DCHIBI_JIT_X64 -march=x86-64-v2 -o $(BUILD)/x64-output ../arm64-backend/output.c $(BUILD)/x64_reference_o0.o $(BUILD)/x64_reference_o2.o $(BUILD)/lib-x64-o2.o -lm
 	@$(BUILD)/x64-output
 
 encode:

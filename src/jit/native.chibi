@@ -17,7 +17,7 @@ pub struct Native {
     symfile: ?[*]u8,
     symfile_size: u64,
     debugger: ?*JitCodeEntry,
-    writer: ?*u8,
+    writer: u64,
     error: ?[*]u8,
     unloaded: u32,
     symbols: [..]Symbol,
@@ -119,9 +119,9 @@ fn native_describe(n: *Native, symfile: [*]u8, size: u64) {
 }
 
 pub fn native_wait(n: *Native) {
-    if n.writer {
-        job_wait(n.writer)
-        n.writer = nil
+    if n.writer != 0 {
+        _ = libc.pthread_join(n.writer, nil)
+        n.writer = 0
     }
 }
 

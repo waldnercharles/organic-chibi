@@ -6,6 +6,7 @@ import "../src/ir"
 import "../src/jit"
 import "../src/kinds"
 import "../src/lexer"
+import "../src/libc"
 import "../src/names"
 import "../src/parser"
 import "../src/text"
@@ -239,6 +240,21 @@ export fn c_source_layouts(file: *u8, c: *Checker) {
     out := Writer.{ .file = file }
     c_source.write_layouts(&out, c)
     out.flush()
+}
+
+export fn debugger_attached() -> bool {
+    return libc.debugger_attached()
+}
+
+export fn new_mutex() -> libc.Mutex {
+    return .{}
+}
+
+export fn cpu_features() -> u32 {
+    code := bitcast([*]u8, libc.mmap(nil, 4096, 1 | 2 | 4, 2 | libc.MAP_ANON, -1, 0)!!)
+    features := jit.target.cpu_features(code)
+    _ = libc.munmap(code, 4096)
+    return features
 }
 
 export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {

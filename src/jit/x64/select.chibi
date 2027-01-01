@@ -177,7 +177,7 @@ fn float_arith(e: *Emit, i: u32, op: u32, t: Info, a: u32, b: u32) {
     e.release(a)
     e.release(b)
     d := e.result(i, t)
-    if e.features & jit.CPU_AVX {
+    if e.features & CPU_AVX {
         float_op3(&e.as, op, dbl, d, ra, rb)
         return
     }
@@ -678,7 +678,7 @@ fn wide_count(e: *Emit, b: u32, bits: u32, scratch: u5) -> u32 {
         return
     }
 
-    bmi2 := e.features & jit.CPU_BMI2 != 0
+    bmi2 := e.features & CPU_BMI2 != 0
     if !bmi2 {
         free_reg(e, RCX, 1 << RCX)
     }
@@ -786,7 +786,7 @@ pub fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
         load_immediate(&e.as, XMM15, if dbl then 0x8000000000000000 else 0x80000000, t)
         e.release(a)
         d := e.result(i, t)
-        if e.features & jit.CPU_AVX {
+        if e.features & CPU_AVX {
             float_logic(&e.as, OP_XORPS, d, ra, XMM15)
             return
         }
@@ -842,7 +842,7 @@ pub fn select_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
 pub fn select_float_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) {
     t := e.info[type]
     dbl := t.bits_of() == 64
-    avx := e.features & jit.CPU_AVX != 0
+    avx := e.features & CPU_AVX != 0
     ra := e.fetch(a, XMM14)
     if kind == .abs {
         load_immediate(&e.as, XMM15, if dbl then 0x7FFFFFFFFFFFFFFF else 0x7FFFFFFF, t)
@@ -923,8 +923,8 @@ pub fn select_float_unary(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32) 
         extend(&e.as, bits, false, SCRATCH, x)
         x = SCRATCH
     }
-    tzcnt := kind == .trailing_zeros and bits >= 32 and e.features & jit.CPU_BMI1
-    lzcnt := kind == .leading_zeros and e.features & jit.CPU_LZCNT
+    tzcnt := kind == .trailing_zeros and bits >= 32 and e.features & CPU_BMI1
+    lzcnt := kind == .leading_zeros and e.features & CPU_LZCNT
     if tzcnt or lzcnt {
         e.release(a)
         d := e.result(i, e.info[type])
@@ -1066,7 +1066,7 @@ fn negate_if(e: *Emit, lo: u32, hi: u32, mask: u32) {
         d := e.result(i, tt)
         if from.bits_of() == tt.bits_of() {
             move_reg(&e.as, d, ra, true)
-        } else if e.features & jit.CPU_AVX {
+        } else if e.features & CPU_AVX {
             change_precision3(&e.as, dbl, d, ra)
         } else {
             change_precision(&e.as, dbl, d, ra)
@@ -1313,7 +1313,7 @@ fn check_float_range(e: *Emit, ra: u32, from: Info, to_bits: u32, to_signed: boo
     float_to_int(&e.as, dbl, 1, d, ra)
     jump_later(&e.as, &done)
     jit.patch(&e.as, big, here(&e.as))
-    if e.features & jit.CPU_AVX {
+    if e.features & CPU_AVX {
         float_op3(&e.as, OP_SUBS, dbl, XMM14, ra, XMM15)
     } else {
         move_reg(&e.as, XMM14, ra, true)
@@ -2729,7 +2729,7 @@ fn keep_slot(e: *Emit, s: u32, at: u32, fixed: u32, kept: *u32, room: *u32) {
 fn keep_params(e: *Emit) -> u32 {
     fn_ := e.fn
     slots := e.slots
-    fixed := (if fn_.fixed_ops & (kinds.FIXED_DIVIDE | kinds.FIXED_PRODUCT) then u32(4) else 0) | (if fn_.fixed_ops & kinds.FIXED_SHIFT and !(e.features & jit.CPU_BMI2) then 2 else 0)
+    fixed := (if fn_.fixed_ops & (kinds.FIXED_DIVIDE | kinds.FIXED_PRODUCT) then u32(4) else 0) | (if fn_.fixed_ops & kinds.FIXED_SHIFT and !(e.features & CPU_BMI2) then 2 else 0)
     kept: u32 = 0
     room: u32 = KEPT_PARAMS
     used: [3]u32 = .[
@@ -3835,7 +3835,7 @@ pub fn join_packs(e: *Emit, type: TypeId, d: u32, a: u32, b: u32) {
     as := &e.as
     single := type in .{.f32x2, .f32x3}
     lanes: u32 = if type == .f32x2 then INSERT_SECOND else INSERT_THIRD
-    if e.features & jit.CPU_AVX {
+    if e.features & CPU_AVX {
         if single {
             sse_imm3(as, OP_INSERTPS, d, a, b, lanes)
         } else {
@@ -3879,7 +3879,7 @@ pub fn pack_binary(e: *Emit, kind: IrKind, type: TypeId, d: u32, a: u32, b: u32)
     turned := kind in .{.min, .max, .gt, .ge}
     x := if turned then b else a
     y := if turned then a else b
-    avx := e.features & jit.CPU_AVX != 0
+    avx := e.features & CPU_AVX != 0
     to: u32 = if !avx and d == y and d != x then XMM14 else d
     if avx {
         pack_op3(&e.as, op, type == .f64x2, d, x, y)
@@ -3896,7 +3896,7 @@ pub fn pack_binary(e: *Emit, kind: IrKind, type: TypeId, d: u32, a: u32, b: u32)
 pub fn pack_unary(e: *Emit, kind: IrKind, type: TypeId, d: u32, r: u32) {
     as := &e.as
     dbl := type == .f64x2
-    avx := e.features & jit.CPU_AVX != 0
+    avx := e.features & CPU_AVX != 0
     if kind in .{.neg, .abs} {
         sign := if dbl then u64(0x8000000000000000) else 0x80000000
         op: u32 = if kind == .neg then OP_XORPS else OP_ANDPS
@@ -3935,7 +3935,7 @@ pub fn pack_unary(e: *Emit, kind: IrKind, type: TypeId, d: u32, r: u32) {
 pub fn sum_pack(e: *Emit, t: Info, d: u32, r_in: u32, count: u32) {
     as := &e.as
     dbl := t.scale == 3
-    avx := e.features & jit.CPU_AVX != 0
+    avx := e.features & CPU_AVX != 0
     r := r_in
     if !avx {
         move_reg(as, XMM14, r, true)

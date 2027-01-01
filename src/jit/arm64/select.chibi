@@ -3911,3 +3911,7 @@ fn place_param(e: *Emit, at: *check.ArgCursor, type: TypeId, regs: *check.Regs) 
 pub fn code_start(n: *jit.Native) -> [*]u32 {
     return bitcast([*]u32, n.code)
 }
+
+pub fn cpu_features(code: [*]u8) -> u32 {
+    return 0
+}

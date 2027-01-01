@@ -26,6 +26,11 @@ const SA_SIGINFO := if target_os == .macos then 0x40 else 4
 const SA_ONSTACK := if target_os == .macos then 1 else 0x08000000
 const SIG_UNBLOCK := if target_os == .macos then 2 else 1
 
+pub struct Mutex {
+    signature: u64 = if target_os == .macos then 0x32AAABA7 else 0,
+    state: [7]u64,
+}
+
 pub extern {
     fn fclose(stream: ?*u8) -> i32
     fn fopen(path: ?[*]u8, mode: ?[*]u8) -> ?*u8
@@ -67,6 +72,7 @@ pub extern {
     fn strncmp(a: ?[*]u8, b: ?[*]u8, size: u64) -> i32
     fn strchr(text: ?[*]u8, byte: i32) -> ?[*]u8
     fn strrchr(text: ?[*]u8, byte: i32) -> ?[*]u8
+    fn strstr(text: ?[*]u8, part: ?[*]u8) -> ?[*]u8
     fn strlen(text: ?[*]u8) -> u64
     fn strtod(text: ?[*]u8, end: ?*?*u8) -> f64
     fn strtof(text: ?[*]u8, end: ?*?*u8) -> f32
@@ -86,6 +92,10 @@ pub extern {
     fn raise(sig: i32) -> i32
     fn alarm(seconds: u32) -> u32
     fn pthread_self() -> u64
+    fn pthread_create(thread: ?*u64, options: ?*u8, run: ?extern fn(?*u8) -> ?*u8, arg: ?*u8) -> i32
+    fn pthread_join(thread: u64, result: ?*?*u8) -> i32
+    fn pthread_mutex_lock(mutex: ?*Mutex) -> i32
+    fn pthread_mutex_unlock(mutex: ?*Mutex) -> i32
     fn pthread_sigmask(how: i32, set: ?*[16]u64, old: ?*[16]u64) -> i32
     fn dlopen(path: ?[*]u8, mode: i32) -> ?*u8
     fn dlsym(library: ?*u8, name: ?[*]u8) -> ?*u8
@@ -189,9 +199,23 @@ $if target_os == .macos {
         st_qspare: [2]i64,
     }
 
+    const CTL_KERN := 1
+    const KERN_PROC := 14
+    const KERN_PROC_PID := 1
+    const P_TRACED := 0x800
+
+    struct ProcessStatus {
+        p_starttime: [2]i64,
+        p_vmspace: ?*u8,
+        p_sigacts: ?*u8,
+        p_flag: i32,
+        rest: [153]i32,
+    }
+
     pub extern fn pthread_jit_write_protect_np(enabled: i32)
     pub extern fn sys_icache_invalidate(start: ?[*]u8, len: u64)
     extern fn _NSGetExecutablePath(path: [*]u8, size: *u32) -> i32
+    extern fn sysctl(name: *[4]i32, count: u32, old: *ProcessStatus, old_size: *u64, new: ?*u8, new_size: u64) -> i32
     extern __stdoutp: *u8
     extern __stderrp: *u8
 
@@ -233,6 +257,14 @@ $if target_os == .macos {
     pub fn own_stamp(path: [*]u8) -> FileStamp {
         size: u32 = PATH_BYTES
         return if _NSGetExecutablePath(path, &size) == 0 then file_stamp(path) else FileStamp.{}
+    }
+
+    pub fn debugger_attached() -> bool {
+        name: [4]i32 = .[CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        status: ProcessStatus
+        size: u64 = sizeof(ProcessStatus)
+        _ = sysctl(&name, 4, &status, &size, nil, 0)
+        return status.p_flag & P_TRACED != 0
     }
 
     pub fn c_stdout() -> *u8 {
@@ -312,6 +344,16 @@ $if target_os == .macos {
         n := readlink("/proc/self/exe", path, PATH_BYTES - 1)
         path[max(n, 0)] = 0
         return file_stamp("/proc/self/exe")
+    }
+
+    pub fn debugger_attached() -> bool {
+        status: [1024]u8
+        file := open("/proc/self/status", 0)
+        _ = read(file, status[0..].ptr, 1023)
+        _ = close(file)
+
+        tracer := strstr(status[0..].ptr, "\nTracerPid:\t")
+        return tracer and tracer[12] != '0'
     }
 
     pub fn c_stdout() -> *u8 {

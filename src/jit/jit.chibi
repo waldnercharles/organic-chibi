@@ -9,9 +9,9 @@ import "../kinds"
 import "../libc"
 
 $if target_arch == .arm64 {
-    const target := import "arm64"
+    pub const target := import "arm64"
 } else {
-    const target := import "x64"
+    pub const target := import "x64"
 }
 
 const Checker := check.Checker
@@ -2072,14 +2072,15 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
     }
 }
 
-fn write_symfile(arg: *u8) {
-    job := bitcast(*SymfileJob, arg)
+fn write_symfile(arg: ?*u8) -> ?*u8 {
+    job := bitcast(*SymfileJob, arg!!)
     n := job.n
     size: u64 = 0
     bytes := symfile_write(&job.symfile, job.c, &job.target, n.code, n.code_size, &size)
     native_describe(n, bytes, size)
     symfile_free(&job.symfile)
     libc.free(bitcast(?[*]u8, job))
+    return nil
 }
 
 fn place_functions(e: *Emit, n: *Native, image: [*]u8, relocs: []u32) {
@@ -2137,7 +2138,7 @@ pub fn compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
         .globals = n.globals,
         .slots = ir.code.slots.ptr,
         .place = if convention == CONVENTION_APPLE then check.PLACE_APPLE else 0,
-        .features = if flags & BASELINE then 0 else cpu_features(),
+        .features = if flags & BASELINE then 0 else target.cpu_features(n.code),
     }
     e.plan_at[0:c.types.len] = 0xFFFFFFFF
     symfile := Symfile.{}
@@ -2227,10 +2228,11 @@ pub fn compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
                 .n = n,
             }
             symfile = Symfile.{}
-            if debugger_attached() {
-                write_symfile(bitcast(*u8, job))
-            } else {
-                n.writer = job_start(write_symfile, bitcast(?*u8, job))
+
+            arg := bitcast(?*u8, job)
+            if libc.debugger_attached() or libc.pthread_create(&n.writer, nil, write_symfile, arg) != 0 {
+                n.writer = 0
+                _ = write_symfile(arg)
             }
         }
     }

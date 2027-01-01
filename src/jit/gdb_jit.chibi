@@ -1,9 +1,12 @@
 package jit
 
-pub const CPU_BMI1 := 1
-pub const CPU_BMI2 := 2
-pub const CPU_LZCNT := 4
-pub const CPU_AVX := 8
+import "../libc"
+
+enum JitAction: u32 {
+    none,
+    register,
+    unregister,
+}
 
 struct JitCodeEntry {
     next_entry: ?*JitCodeEntry,
@@ -12,11 +15,56 @@ struct JitCodeEntry {
     symfile_size: u64,
 }
 
-extern {
-    fn jit_register(entry: ?*JitCodeEntry)
-    fn jit_unregister(entry: ?*JitCodeEntry)
-    fn debugger_attached() -> bool
-    fn cpu_features() -> u32
-    fn job_start(run: ?extern fn(*u8), arg: ?*u8) -> ?*u8
-    fn job_wait(job: ?*u8)
+struct JitDescriptor {
+    version: u32,
+    action_flag: JitAction,
+    relevant_entry: ?*JitCodeEntry,
+    first_entry: ?*JitCodeEntry,
+}
+
+export "__jit_debug_descriptor" descriptor: JitDescriptor = .{ .version = 1 }
+
+descriptor_lock := libc.Mutex.{}
+
+@noinline export "__jit_debug_register_code" fn finish_change() {
+    _ = libc.pthread_mutex_unlock(&descriptor_lock)
+}
+
+fn tell_debugger(entry: *JitCodeEntry, action: JitAction) {
+    descriptor.relevant_entry = entry
+    descriptor.action_flag = action
+
+    finish: extern fn() = finish_change
+    finish()
+}
+
+fn jit_register(entry: *JitCodeEntry) {
+    _ = libc.pthread_mutex_lock(&descriptor_lock)
+
+    first := descriptor.first_entry
+    entry.next_entry = first
+    entry.prev_entry = nil
+    if first {
+        first.prev_entry = entry
+    }
+    descriptor.first_entry = entry
+
+    tell_debugger(entry, .register)
+}
+
+fn jit_unregister(entry: *JitCodeEntry) {
+    _ = libc.pthread_mutex_lock(&descriptor_lock)
+
+    prev := entry.prev_entry
+    next := entry.next_entry
+    if prev {
+        prev.next_entry = next
+    } else {
+        descriptor.first_entry = next
+    }
+    if next {
+        next.prev_entry = prev
+    }
+
+    tell_debugger(entry, .unregister)
 }

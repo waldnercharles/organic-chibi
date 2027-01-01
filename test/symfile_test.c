@@ -5,9 +5,13 @@
 #include "backend_programs.h"
 
 #include <assert.h>
+#include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ptrace.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 typedef struct
@@ -519,11 +523,59 @@ TEST_CASE(perf_map_names_functions)
     return true;
 }
 
+static bool
+ask_for_tracing(void)
+{
+#ifdef __APPLE__
+    return ptrace(PT_TRACE_ME, 0, NULL, 0) == 0;
+#else
+    return ptrace(PTRACE_TRACEME, 0, NULL, NULL) == 0;
+#endif
+}
+
+static int
+debugger_in_child(bool traced)
+{
+    pid_t child = fork();
+    if (child == 0) {
+        bool refused = traced && !ask_for_tracing();
+        _exit(refused ? 2 : debugger_attached());
+    }
+
+    int status = 0;
+    waitpid(child, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+TEST_CASE(notices_a_debugger)
+{
+    REQUIRE(debugger_in_child(false) == 0);
+
+    int traced = debugger_in_child(true);
+    REQUIRE(traced == 1 || traced == 2);
+    return true;
+}
+
+TEST_CASE(locks_a_mutex)
+{
+    static_assert(sizeof(pthread_mutex_t) <= sizeof(Mutex) && alignof(pthread_mutex_t) <= alignof(Mutex));
+    Mutex mutex = new_mutex();
+    pthread_mutex_t *lock = (pthread_mutex_t *)&mutex;
+    REQUIRE(pthread_mutex_lock(lock) == 0);
+    REQUIRE(pthread_mutex_trylock(lock) == EBUSY);
+    REQUIRE(pthread_mutex_unlock(lock) == 0);
+    REQUIRE(pthread_mutex_trylock(lock) == 0);
+    REQUIRE(pthread_mutex_unlock(lock) == 0);
+    return true;
+}
+
 TEST_SUITE(symfile_tests)
 {
     RUN_TEST_CASE(debugger_sees_functions_and_lines);
     RUN_TEST_CASE(debugger_sees_locals);
     RUN_TEST_CASE(debugger_sees_parts);
+    RUN_TEST_CASE(notices_a_debugger);
+    RUN_TEST_CASE(locks_a_mutex);
     RUN_TEST_CASE(frames_follow_the_prologue);
     RUN_TEST_CASE(failed_checks_stop_at_their_lines);
     RUN_TEST_CASE(line_tables_leave_code_unchanged);

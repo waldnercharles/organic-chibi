@@ -17,6 +17,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__x86_64__)
+#include <cpuid.h>
+#endif
 
 #if defined(__aarch64__) || (defined(__x86_64__) && defined(CHIBI_JIT_X64))
 
@@ -12418,6 +12421,33 @@ TEST_CASE(top_level_code)
     return true;
 }
 
+#if defined(__x86_64__)
+static u32
+features_by_intrinsics(void)
+{
+    u32 a, b, c, d;
+    u32 features = 0;
+    if (__get_cpuid_count(7, 0, &a, &b, &c, &d)) {
+        features |= (b >> 3 & 1) * CPU_BMI1 | (b >> 8 & 1) * CPU_BMI2;
+    }
+    if (__get_cpuid(0x80000001, &a, &b, &c, &d)) {
+        features |= (c >> 5 & 1) * CPU_LZCNT;
+    }
+    if (__get_cpuid(1, &a, &b, &c, &d) && (c >> 27 & 1) && (c >> 28 & 1)) {
+        u32 lo, hi;
+        __asm__("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+        features |= (lo & 6) == 6 ? CPU_AVX : 0;
+    }
+    return features;
+}
+
+TEST_CASE(features_of_the_cpu)
+{
+    REQUIRE(cpu_features() == features_by_intrinsics());
+    return true;
+}
+#endif
+
 TEST_SUITE(jit_tests)
 {
     catch_traps();
@@ -12541,6 +12571,9 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(constant_addresses);
     RUN_TEST_CASE(context_changes);
     RUN_TEST_CASE(loop_vectors);
+#if defined(__x86_64__)
+    RUN_TEST_CASE(features_of_the_cpu);
+#endif
 }
 
 #else

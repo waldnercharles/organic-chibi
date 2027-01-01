@@ -16,6 +16,6 @@ host:
 	@$(MAKE) -s -C ../.. build/chibi0 build/kinds.h
 	@$(CHIBI0) c -o $(BUILD)/lib-host.c $(EXPORTS)
 	@$(CC) -std=c23 -g -O1 $(LIB) -c -o $(BUILD)/lib-host.o $(BUILD)/lib-host.c
-	@$(CC) $(FLAGS) -o $(BUILD)/debugger-host host.c $(BUILD)/lib-host.o $(C_ONLY) -lm
+	@$(CC) $(FLAGS) -o $(BUILD)/debugger-host host.c $(BUILD)/lib-host.o -lm
 
 .PHONY: gdb lldb host

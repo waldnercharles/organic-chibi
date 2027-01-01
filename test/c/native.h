@@ -2,8 +2,44 @@
 #define CHIBI_NATIVE_H
 
 #include "check.h"
-#include "../../src/jit/gdb_jit.h"
 #include "symfile.h"
+
+enum
+{
+    JIT_NOACTION = 0,
+    JIT_REGISTER_FN = 1,
+    JIT_UNREGISTER_FN = 2,
+};
+
+typedef struct JitCodeEntry
+{
+    struct JitCodeEntry *next_entry;
+    struct JitCodeEntry *prev_entry;
+    const u8 *symfile_addr;
+    u64 symfile_size;
+} JitCodeEntry;
+
+typedef struct
+{
+    u32 version;
+    u32 action_flag;
+    JitCodeEntry *relevant_entry;
+    JitCodeEntry *first_entry;
+} JitDescriptor;
+
+enum
+{
+    CPU_BMI1 = 1,
+    CPU_BMI2 = 2,
+    CPU_LZCNT = 4,
+    CPU_AVX = 8,
+};
+
+typedef struct
+{
+    u64 signature;
+    u64 state[7];
+} Mutex;
 
 typedef struct
 {
@@ -20,12 +56,18 @@ typedef struct
     u8 *symfile;
     size_t symfile_size;
     JitCodeEntry *debugger;
-    void *writer;
+    u64 writer;
     const char *error;
     u32 unloaded;
     GROWABLE(Symbol) symbols;
     GROWABLE(SymbolRow) rows;
 } Native;
+
+extern JitDescriptor __jit_debug_descriptor;
+
+bool debugger_attached(void);
+Mutex new_mutex(void);
+u32 cpu_features(void);
 
 bool native_begin(Native *n, const Checker *c, size_t code_size, bool executable);
 void native_end(Native *n, size_t code_size);

@@ -1,0 +1,58 @@
+package x64
+
+pub const CPU_BMI1 := 1
+pub const CPU_BMI2 := 2
+pub const CPU_LZCNT := 4
+pub const CPU_AVX := 8
+
+const OP_CPUID := 0x0FA2
+const OP_XGETBV := 0x0F01
+
+struct CpuId {
+    eax: u32,
+    ebx: u32,
+    ecx: u32,
+    edx: u32,
+}
+
+pub fn cpu_features(code: [*]u8) -> u32 {
+    if !HOST_RUNS_CODE {
+        return 0
+    }
+
+    as := Assembler.{ .code = code, .at = code }
+    push_reg(&as, RBX)
+    mov_rr(&as, 0, RAX, RDI)
+    alu_rr(&as, ALU_XOR, 0, RCX, RCX)
+    as.at = put_head(as.at, 0, 0, OP_CPUID, 0, 0)
+    rm(&as, OP_MOV_RM_R, 0, RAX, RSI, 0)
+    rm(&as, OP_MOV_RM_R, 0, RBX, RSI, 4)
+    rm(&as, OP_MOV_RM_R, 0, RCX, RSI, 8)
+    rm(&as, OP_MOV_RM_R, 0, RDX, RSI, 12)
+    pop_reg(&as, RBX)
+    put(&as, OP_RET)
+    read_id := bitcast(extern fn(u32, *CpuId), code)
+
+    read_saved_state := bitcast(extern fn() -> u32, as.at)
+    alu_rr(&as, ALU_XOR, 0, RCX, RCX)
+    rr(&as, OP_XGETBV, 0, 2, 0)
+    put(&as, OP_RET)
+
+    id: CpuId
+    features: u32 = 0
+
+    read_id(0, &id)
+    if id.eax >= 7 {
+        read_id(7, &id)
+        features |= (id.ebx >> 3 & 1) * CPU_BMI1 | (id.ebx >> 8 & 1) * CPU_BMI2
+    }
+
+    read_id(0x80000001, &id)
+    features |= (id.ecx >> 5 & 1) * CPU_LZCNT
+
+    read_id(1, &id)
+    if id.ecx >> 27 & 3 == 3 and read_saved_state() & 6 == 6 {
+        features |= CPU_AVX
+    }
+    return features
+}

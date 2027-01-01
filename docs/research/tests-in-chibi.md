@@ -25,7 +25,7 @@ All three run in today's chibi.
 2. **31 of the backends' programs with their calls written as `assert`s.** 1,981 calls take 24 ms in `chibi run` and 3.5 s as C with GCC. 216 more must end in a trap. A function of 30 lines runs each in a child process and returns the trap's message; that takes 66 ms.
 3. **All 1,123 cases read and turned into functions by compile-time code,** in 0.09 s.
 
-For the prototypes I replaced the 7 functions that the compiler still takes from C (xxHash and `src/gdb_jit.c`) with small chibi ones.
+For the prototypes I replaced the 7 functions that the compiler then took from C (xxHash and `src/gdb_jit.c`) with small chibi ones.
 
 ## 3. How a program marks a test
 
