@@ -456,7 +456,7 @@ typedef struct
 {
     u32 name;
     u32 previous;
-} Addressed;
+} LocalUses;
 
 typedef struct
 {
@@ -900,7 +900,7 @@ typedef struct
     u32 fixed_ops;
     u32 facts;
     u32 tests;
-    u32 addressed;
+    u32 local_uses;
     u32 code_slot;
     u32 narrowed;
     bool reachable;
@@ -926,7 +926,7 @@ typedef struct
     u32 outer_slots;
     u32 loop;
     bool exposes;
-    bool filling;
+    u8 filling;
     bool passes;
     u32 nliterals;
     u32 placing;
@@ -986,6 +986,7 @@ typedef struct
     bool lasting;
     u32 route;
     u32 member;
+    u32 relied;
 } Cell;
 
 typedef struct
@@ -1193,7 +1194,7 @@ typedef struct
         u32 *guarded;
         u32 *bound;
         u32 *error;
-        u32 *addressed;
+        u32 *local_uses;
         u32 *outer;
         int64_t len;
         int64_t cap;
@@ -1241,7 +1242,7 @@ typedef struct
     GROWABLE(Switch) switches;
     GROWABLE(u32) facts;
     GROWABLE(u32) tests;
-    GROWABLE(Addressed) addressed;
+    GROWABLE(LocalUses) local_uses;
     u64 *member_keys;
     u32 *member_slots;
     u32 member_mask;

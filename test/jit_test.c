@@ -13746,6 +13746,69 @@ TEST_CASE(generated_bodies)
     return true;
 }
 
+static const char *const FOLLOWED_CHECK_FUNCTIONS[] = { "followed_chase", "followed_strike", "followed_lowest", "followed_spot", "followed_defaults" };
+
+static const CallCase FOLLOWED_CHECK_CASES[] = {
+    { "followed_chase", 0, 0, 7, 0 },
+    { "followed_chase", 0, 2, 9, 0 },
+    { "followed_chase", 0, 3, 10, 0 },
+    { "followed_chase", 0, -5, 2, 0 },
+    { "followed_chase", 1, 2, 12, 0 },
+    { "followed_chase", 1, 3, 13, 0 },
+    { "followed_chase", 1, -5, 5, 0 },
+    { "followed_chase", 2, 0, 14, 0 },
+    { "followed_strike", 0, 0, -1, 0 },
+    { "followed_strike", 1, 0, 1, 0 },
+    { "followed_strike", 2, 0, 2, 0 },
+    { "followed_strike", 3, 0, 3, 0 },
+    { "followed_strike", 5, 0, 5, 0 },
+    { "followed_strike", 6, 0, 6, 0 },
+    { "followed_strike", 7, 0, 7, 0 },
+    { "followed_lowest", 0, 0, 0, 0 },
+    { "followed_lowest", 0, -5, -5, 0 },
+    { "followed_lowest", 1, 2, 1, 0 },
+    { "followed_lowest", 1, -5, -6, 0 },
+    { "followed_lowest", 2, -5, -7, 0 },
+    { "followed_lowest", 3, -5, -8, 0 },
+    { "followed_lowest", 5, 2, 2, 0 },
+    { "followed_lowest", 5, 3, 3, 0 },
+    { "followed_spot", 0, 0, 4, 0 },
+    { "followed_spot", 0, 2, 16, 0 },
+    { "followed_spot", 0, 3, 13, 0 },
+    { "followed_spot", 0, -5, -19, 0 },
+    { "followed_spot", 1, 2, 5, 0 },
+    { "followed_spot", 1, 3, 31, 0 },
+    { "followed_spot", 1, -5, -17, 0 },
+    { "followed_spot", 2, 0, 22, 0 },
+    { "followed_defaults", 0, 0, 6, 0 },
+    { "followed_defaults", 0, 2, 48, 0 },
+    { "followed_defaults", 0, 3, 69, 0 },
+    { "followed_defaults", 0, -5, -99, 0 },
+    { "followed_defaults", 1, 2, 176, 0 },
+    { "followed_defaults", 1, 3, 261, 0 },
+    { "followed_defaults", 1, -5, -419, 0 },
+    { "followed_defaults", 2, 0, 134, 0 },
+};
+
+TEST_CASE(followed_checks)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, FOLLOWED_CHECKS));
+    for (size_t k = 0; k < sizeof FOLLOWED_CHECK_CASES / sizeof FOLLOWED_CHECK_CASES[0]; k++) {
+        CallCase t = FOLLOWED_CHECK_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, FOLLOWED_CHECK_FUNCTIONS, sizeof FOLLOWED_CHECK_FUNCTIONS / sizeof FOLLOWED_CHECK_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -13881,6 +13944,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(followed_checks);
     RUN_TEST_CASE(generated_bodies);
     RUN_TEST_CASE(brief_locals);
     RUN_TEST_CASE(jumping_arguments);

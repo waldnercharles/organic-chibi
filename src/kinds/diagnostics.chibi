@@ -519,7 +519,7 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "type_twins", "`%T` and `%U` have the same ID as values of type `type`, so a stored type can't tell them apart; rename one of them" },
     .{ "meta_run_time", "`meta.%n` runs only while compiling, but the program can reach it while it runs" },
     .{ "type_run_time", "a `struct`, `union` or `enum` expression makes a type while compiling, but the program can reach it while it runs" },
-    .{ "code_narrowed", "placed code changes `%t`, which the code around it narrows; check it again after the `$`" },
+    .{ "code_narrowed", "placed code changes `%t` in a loop that relies on a check of `%t`; pass it to the macro as `$code(%t)`, or assign it outside of the `$`" },
     .{ "code_run_time", "code exists only while compiling, but the program can reach this `$code` while it runs" },
     .{ "shadow_placed", "`%t` is already a local, declared in another file" },
     .{ "parse_text", "the text given to `parse` doesn't parse, at %c:%C of it: %t" },

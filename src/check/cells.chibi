@@ -85,6 +85,7 @@ struct Cell {
     lasting: bool,
     route: u32,
     member: NameId,
+    relied: u32,
 }
 
 struct Mark {
@@ -108,8 +109,15 @@ struct Entered {
     lost: bool,
 }
 
+enum Filling: u8 {
+    none,
+    fresh,
+    missing,
+}
+
 struct Written {
     cell: u32,
+    apart: u32,
     field: u32,
     loads: u32,
     holds: bool,
@@ -223,11 +231,12 @@ fn precedes_loop(c: *Checker, slot: u32) -> bool {
 }
 
 fn slot_reach(c: *Checker, slot: u32, whole: bool = false) -> u8 {
-    part := whole and is_memory_optional(c, slot_at(c, slot).type) and narrow_state(c, slot).* != NARROW_SHARED
+    state := narrow_state(c, slot).*
+    part := whole and is_memory_optional(c, slot_at(c, slot).type) and state != NARROW_SHARED
     if slot_at(c, slot).weight == ir.WEIGHT_ADDRESSED and !part {
         return SHARED
     }
-    if binding_kind(c, slot) != .none {
+    if binding_kind(c, slot) != .none or whole and state == NARROW_FOLLOWED {
         return APART
     }
     return if slot < c.body.outer_slots then SHARED else if precedes_loop(c, slot) then IF_EXPOSED else APART
@@ -648,7 +657,7 @@ fn object_touch(c: *Checker, written: u32, x_in: u32, keeps: bool = false) -> u8
     left: u32 = MOST_MEMBERS
     reach: u8 = APART
     while true {
-        if pointee(c, x) == type and !(keeps and x == x_in) {
+        if pointee(c, x) == type and c.body.filling != .missing and !(keeps and x == x_in) {
             reach = max(reach, same_memory(c, x, written))
         }
         if is_array(c, type) and column_owner(c, x) != NO_CELL and contains(c, type, pointee(c, x), &left) {
@@ -918,7 +927,7 @@ fn keep_certain(c: *Checker, x: u32, at: u32) {
 }
 
 @cold fn record_call(c: *Checker, token: u32) {
-    if any_known(c) and !c.body.filling {
+    if any_known(c) and c.body.filling != .fresh {
         end_called(c, token, .call)
     } else if c.body.outer_slots != 0 {
         add_mark(c, .called, NO_CELL, before_op(next_op(c) - 1), token)
@@ -988,7 +997,7 @@ fn misses(c: *Checker, w: *Written, x: u32) -> bool {
         x := c.lasting[k]
         cell := &c.cells[x]
         hit := cell.kind == .copied and c.cells[w.cell].kind == .slot and c.cells[w.cell].a == cell.a
-        if cell.kind != .copied and !misses(c, w, x) {
+        if cell.kind != .copied and x != w.apart and !misses(c, w, x) {
             hit = max(path_touch(c, w.cell, x), object_touch(c, w.cell, x, w.keeps)) != APART
         }
         if hit {
@@ -1001,6 +1010,7 @@ fn misses(c: *Checker, w: *Written, x: u32) -> bool {
     type := pointee(c, written)
     w := Written.{
         .cell = written,
+        .apart = if by == .deferred and c.cells[written].kind == .slot then written else NO_CELL,
         .field = if c.cells[written].kind == .field and !is_aggregate(c, type) then c.cells[written].b else NO_CELL,
         .loads = type_bit(type),
         .holds = holds_places(c, type),
@@ -1013,7 +1023,7 @@ fn misses(c: *Checker, w: *Written, x: u32) -> bool {
     while k > first {
         k -= 1
         x := c.live[k]
-        if misses(c, &w, x) {
+        if x == w.apart or misses(c, &w, x) {
             continue
         }
         reach := path_touch(c, written, x)
@@ -1033,7 +1043,7 @@ fn misses(c: *Checker, w: *Written, x: u32) -> bool {
 }
 
 fn may_end(c: *Checker, type: TypeId) -> bool {
-    return any_known(c) and !c.body.filling and (c.body.loads & type_bit(type) != 0 or holds_places(c, type))
+    return any_known(c) and c.body.filling != .fresh and (c.body.loads & type_bit(type) != 0 or holds_places(c, type))
 }
 
 fn note_write(c: *Checker, address: u32, type: TypeId, keeps: bool = false) {
@@ -1201,6 +1211,20 @@ fn end_before_literal(c: *Checker, file: u32, first: u32, last: u32) {
     }
 }
 
+fn keep_before_leaving(c: *Checker, file: u32, first: u32, last: u32) {
+    f := c.files[file]
+    kinds := f.nodes.kinds
+    for i in first..last {
+        if kinds[i] != .name or !takes_place[kinds[i + 1]] or never_stores_nil(f, i + 1) {
+            continue
+        }
+        slot := local_slot(c, u32(node_name(c, file, i)))
+        if slot != NO_SLOT and narrow_state(c, slot).* == NARROW_FOLLOWED {
+            keep_cell(c, slot_cell(c, slot))
+        }
+    }
+}
+
 @noinline fn end_ahead(c: *Checker, file: u32, node: u32, last: u32) {
     f := c.files[file]
     kinds := f.nodes.kinds
@@ -1217,6 +1241,8 @@ fn end_before_literal(c: *Checker, file: u32, first: u32, last: u32) {
             first := opening_node(kinds, i)
             if kind == .fn_literal {
                 end_before_literal(c, file, first, i)
+            } else {
+                keep_before_leaving(c, file, first, i)
             }
             i = first
         } else if kind == .call_args and makes_call(c, file, i - 1) {
@@ -1326,6 +1352,14 @@ fn learn_written(c: *Checker, key: u32) {
     add_mark(c, .stored, x, before_op(next_op(c)), c.writing, .moved)
 }
 
+fn loop_relies(c: *Checker, x: u32) -> bool {
+    k := c.body.loop
+    while k != 0 and c.loops[k - 1].start + 1 != c.cells[x].relied {
+        k = c.loops[k - 1].outer
+    }
+    return k != 0
+}
+
 @noinline fn enter_loop(c: *Checker) {
     commit_read(c)
     first := first_known(c)
@@ -1336,16 +1370,23 @@ fn learn_written(c: *Checker, key: u32) {
     }
 
     loop := &c.loops[c.loops.len - 1]
-    loop.nentered = c.body.known
     for k in first..u32(c.live.len) {
         x := c.live[k]
         certain := is_certain(c, x)
+        if is_followed(c, x) and c.cells[x].kept != c.moment and (certain or c.body.depth == 1) {
+            if !loop_relies(c, x) {
+                c.cells[x].relied = c.moment + 1
+            }
+            narrow(c, FACT_CELL | FACT_SURE | x)
+            continue
+        }
         c.entered.push(Entered.{ .cell = x, .sure = certain })
         if certain {
             narrow(c, FACT_CELL | FACT_LASTING | x)
         }
         drop_narrow(c, FACT_CELL | FACT_SURE | x)
     }
+    loop.nentered = u32(c.entered.len) - loop.entered
 }
 
 @noinline fn note_repeat(c: *Checker, first: u32, n: u32) {
@@ -1488,7 +1529,7 @@ fn expose_slot(c: *Checker, slot: u32, token: u32, whole: bool = false) {
     slot_at(c, slot).weight = ir.WEIGHT_ADDRESSED
     if whole and (inside or c.types[type].kind == .optional) {
         state := narrow_state(c, slot)
-        if state.* == NARROW_ON or state.* == NARROW_OFF and c.body.depth != 0 and is_hidden(c, slot) {
+        if state.* == NARROW_ON or state.* < NARROW_FOLLOWED and c.body.depth != 0 and is_hidden(c, slot) {
             report_name(c, c.body.file, token, .code_narrowed, slot_at(c, slot).name)
         }
         first = state.* != NARROW_SHARED
@@ -1510,8 +1551,11 @@ fn expose_slot(c: *Checker, slot: u32, token: u32, whole: bool = false) {
 
 fn late_local(c: *Checker, slot: u32) -> u32 {
     key := local_key(c, slot)
-    if key >= FACT_CELL {
-        return if is_narrowed(c, key | FACT_LASTING) then key & FACT_INDEX else NO_CELL
+    if key >= FACT_CELL and is_narrowed(c, key | FACT_LASTING) {
+        return key & FACT_INDEX
+    }
+    if narrow_state(c, slot).* >= NARROW_NEVER {
+        return NO_CELL
     }
     for x in c.lasting[first_lasting(c)..] {
         if c.cells[x].kind == .copied and c.cells[x].a == slot {
@@ -1587,15 +1631,29 @@ fn is_unchecked(c: *Checker, o: Operand) -> bool {
     return is_value_type(o.type) and c.types[o.type].kind == .optional and !is_nonnil(o)
 }
 
+fn late_cell(c: *Checker, o: Operand) -> u32 {
+    if is_place(o) {
+        return late_place(c, o)
+    }
+    v := if is_constant(o) then u32(IR_CONST) else read_op(c, o)
+    k := if v & IR_CONST == 0 then find_read(c, before_op(v)) else NO_CELL
+    return if k != NO_CELL then c.marks[k].cell else NO_CELL
+}
+
+fn is_followed(c: *Checker, x_in: u32) -> bool {
+    x := x_in
+    while c.cells[x].kind == .copied {
+        x = c.marks[find_read(c, c.cells[x].b)].cell
+    }
+    return c.cells[x].kind == .slot and narrow_state(c, c.cells[x].a).* == NARROW_FOLLOWED
+}
+
 fn is_late(c: *Checker, o: Operand) -> bool {
     if c.body.lasting | c.body.late == 0 or !is_unchecked(c, o) {
         return false
     }
-    if is_place(o) {
-        return late_place(c, o) != NO_CELL
-    }
-    v := if is_constant(o) then u32(IR_CONST) else read_op(c, o)
-    return v & IR_CONST == 0 and find_read(c, before_op(v)) != NO_CELL
+    x := late_cell(c, o)
+    return x != NO_CELL and !is_followed(c, x)
 }
 
 fn points_inside(c: *Checker, from: TypeId, to: TypeId) -> bool {
@@ -1709,7 +1767,7 @@ fn use_read(c: *Checker, file: u32, token: u32, at: u32) {
 }
 
 fn copy_late(c: *Checker, slot: u32, at: u32) {
-    if at == NO_CELL or local_key(c, slot) >= FACT_CELL {
+    if at == NO_CELL or local_key(c, slot) >= FACT_CELL and narrow_state(c, slot).* >= NARROW_NEVER {
         return
     }
     from := c.marks[find_read(c, at)].cell

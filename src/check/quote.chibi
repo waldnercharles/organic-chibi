@@ -480,11 +480,18 @@ fn is_hidden(c: *Checker, slot: u32) -> bool {
         if next == .addr and is_flag_optional(c, slot_at(c, slot).type) {
             continue
         }
-        known := is_narrowed(c, slot)
-        if next == .addr and known or c.body.depth != 0 and (known or is_hidden(c, slot)) {
-            report_name(c, file, f.nodes.tokens[i - 1], .code_narrowed, slot_at(c, slot).name)
-        } else if next == .addr {
-            narrow_state(c, slot).* = NARROW_NEVER
+        state := narrow_state(c, slot)
+        if next == .addr {
+            if state.* == NARROW_ON or c.body.depth != 0 and state.* in .{NARROW_WAS, NARROW_FOLLOWED} {
+                report(c, file, f.nodes.tokens[i - 1], .code_address, u32(slot_at(c, slot).name))
+            } else {
+                state.* = NARROW_NEVER
+            }
+        } else if c.body.depth != 0 {
+            relied := if state.* == NARROW_FOLLOWED then loop_relies(c, slot_cell(c, slot)) else state.* == NARROW_ON or is_hidden(c, slot)
+            if relied {
+                report_name(c, file, f.nodes.tokens[i - 1], .code_narrowed, slot_at(c, slot).name)
+            }
         }
     }
 }
@@ -494,7 +501,7 @@ fn scan_placed(c: *Checker, file: u32, begin: u32, end: u32) {
     kinds := f.nodes.kinds
     for i in begin..end {
         if kinds[i] == .name and u32(c.named[f.tokens.ids[f.nodes.tokens[i]]].binding >> 32) != c.body.owner {
-            note_addressed(c, f, kinds, i)
+            note_local_use(c, f, kinds, i, 0, 0)
         }
     }
 }
