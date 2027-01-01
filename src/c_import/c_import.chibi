@@ -7015,14 +7015,14 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     parts.free()
 }
 
-@cold pub fn add_import(c: *Checker, file: u32, root: u32, refused: bool) -> bool {
+@cold pub fn add_import(c: *Checker, file: u32, root: u32, public: bool) {
     f := c.files[file]
     tokens := f.nodes.tokens
     path := tokens[root - 1]
     start := f.tokens.starts[path]
     n := lexer.token_length(f.src, .string, start)
     if n < 4 {
-        return false
+        return
     }
     ending := f.src[start + n - 3:2]
     if ending == ".c" {
@@ -7030,14 +7030,13 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         message := c.names.intern(reason.ptr, u32(reason.len))
         c.grow_named()
         c.report(file, path, .c_import, u32(message))
-        return true
+        return
     }
     if ending != ".h" {
-        return false
+        return
     }
-    if refused {
-        c.report(file, tokens[root], .unsupported)
-        return true
+    if public {
+        c.report(file, tokens[root], .import_private)
     }
     prefix: u32 = 0
     nprefixes: u32 = 0
@@ -7048,7 +7047,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         named := f.tokens.kinds[path + 5] == .ident
         if option.text[0:option.len] != (if named then "name" else "prefix") {
             c.report(file, path + 3, .c_option)
-            return true
+            return
         }
         if named {
             rename = path + 5
@@ -7067,10 +7066,9 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     name := c.node_name(file, root)
     if check.is_builtin_type_name(name) {
         c.report(file, tokens[root], .reserved)
-        return true
+        return
     }
     c.c_imports.push(CImport.{ .file = file, .token = tokens[root], .path = path, .prefix = prefix, .nprefixes = nprefixes, .rename = rename, .name = name, .function = function })
-    return true
 }
 
 @cold fn c_naming_decl(c: *Checker, imp: *CImport) -> u32 {

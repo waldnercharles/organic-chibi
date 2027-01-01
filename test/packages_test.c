@@ -413,7 +413,7 @@ static const Project REFUSED[] = {
       "const e := import \"std/simd\"\n",
       "main.chibi:1:19: no built-in package has the path \"std/none\"\n"
       "main.chibi:2:7: `int` is a builtin type name\n"
-      "main.chibi:3:11: only the import of a folder can be public; a file that needs a package of `std/` imports it itself\n"
+      "main.chibi:3:11: only the import of a folder can be public; a file that needs a C header or a package of `std/` imports it itself\n"
       "main.chibi:5:7: `e` already names an import at main.chibi:4:7\n" },
     { "uses of a named built-in package", "run main.chibi", 1, false,
       "-- main.chibi\n"
@@ -2377,7 +2377,7 @@ static const Project MESSAGES[] = {
       "main.chibi:2:13: `audio` is a package, so it can't be used here\n"
       "main.chibi:3:13: the package `engine` imports `hidden` for itself only; import it here too, or write `pub` before that import\n"
       "main.chibi:4:19: the package `audio` has no member `nothing`\n"
-      "engine/a.chibi:4:12: only the import of a folder can be public; a file that needs a package of `std/` imports it itself\n" },
+      "engine/a.chibi:4:12: only the import of a folder can be public; a file that needs a C header or a package of `std/` imports it itself\n" },
     { "a folder and a built-in package with one name", "run main.chibi", 1, false,
       "-- main.chibi\n"
       "import \"std/bits\"\n"

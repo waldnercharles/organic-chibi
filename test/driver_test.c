@@ -2724,7 +2724,7 @@ static const BadImport BAD_IMPORTS[] = {
     { "options.chibi",
       "const c := import(\"stdio.h\", .other = \"x\")\npub const d := import \"stdio.h\"\nconst u8 := import \"stdio.h\"\nconst e := import(\"stdio.h\", .prefix = d)\n",
       "%1$s/options.chibi:1:31: a C header's import takes `.prefix`, with a string or a list of strings, or `.name`, with a function\n"
-      "%1$s/options.chibi:2:11: the checker doesn't support this yet\n"
+      "%1$s/options.chibi:2:11: only the import of a folder can be public; a file that needs a C header or a package of `std/` imports it itself\n"
       "%1$s/options.chibi:3:7: `u8` is a builtin type name\n"
       "%1$s/options.chibi:4:31: a C header's import takes `.prefix`, with a string or a list of strings, or `.name`, with a function\n" },
     { "absent.chibi",

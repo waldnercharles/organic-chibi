@@ -234,7 +234,7 @@ fn start_value(c: *Checker, start: ContextStart, type: TypeId) -> u32 {
 fn give_start(c: *Checker, decl: u32, k: u32, start: ContextStart) {
     if c.decls[decl].kind == .union {
         at := start_token(c, start)
-        report(c, at.file, at.token, .unsupported)
+        report(c, at.file, at.token, .start_shared)
         return
     }
     if is_promoted(c, decl, k) {
