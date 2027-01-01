@@ -768,7 +768,7 @@ The fifth is a message. `pub fn twice(x: int) { return x * 2 }` stays an error, 
 
 ### Limits
 
-- The variables of a package get their values while compiling. `pub began := time(nil)` holds the time of the build, and `pub home := getenv("HOME")` is an error, because that pointer means nothing later.
+- The variables of a package get their values while compiling. `pub began := time(nil)` holds the time of the build, and `pub home := getenv("HOME")` is an error, because that pointer means nothing later. A value that changes another variable is an error too, because the program would start without the change: `pub laser := add("laser.wav")`, where `add` pushes onto a list. Set `laser` in a function that the program calls.
 - The condition around an import can't call a function.
 - An import holds for its file, not for the whole folder.
 - A folder with code at its top level can't be imported.

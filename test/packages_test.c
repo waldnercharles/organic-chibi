@@ -3037,6 +3037,56 @@ static const Project LISTS[] = {
       "lib/lib.chibi:19:1: a variable can't start with a `[..]int` that compile-time code filled through an allocator of its own; let the list use the C heap, as it does if nothing sets its `allocator`\n"
       "lib/lib.chibi:20:20: `untyped string` and `int` don't mix without a conversion\n"
       "lib/lib.chibi:22:21: a constant or a default can hold only an empty `[..]int`, since its elements would sit in read-only memory, which can't grow or be freed; make it a variable, or declare an array and copy that in with `push_all`\n" },
+    { "starting values that change other variables", "run main.chibi", 1, false,
+      "-- main.chibi\n"
+      "import \"sounds\"\n"
+      "println(\"{} {}\", sounds.all.len, sounds.roll)\n"
+      "-- sounds/sounds.chibi\n"
+      "package sounds\n"
+      "import \"../dice\"\n"
+      "pub all: [..]string\n"
+      "fn add(path: string) -> int {\n"
+      "    all.push(path)\n"
+      "    return all.len - 1\n"
+      "}\n"
+      "pub laser := add(\"laser.wav\")\n"
+      "pub jump := add(\"jump.wav\")\n"
+      "pub roll := dice.next() % 6\n"
+      "-- dice/dice.chibi\n"
+      "package dice\n"
+      "seed: u64 = 7\n"
+      "pub fn next() -> u64 {\n"
+      "    seed = seed *% 6364136223846793005 +% 1\n"
+      "    return seed >> 33\n"
+      "}\n",
+      "sounds/sounds.chibi:8:5: `laser` gets its value while compiling, so the change this makes to `all` would be lost; make it in a function that the program calls, or write `$` before the value if the change doesn't matter\n"
+      "sounds/sounds.chibi:9:5: `jump` gets its value while compiling, so the change this makes to `all` would be lost; make it in a function that the program calls, or write `$` before the value if the change doesn't matter\n"
+      "sounds/sounds.chibi:10:5: `roll` gets its value while compiling, so the change this makes to `seed` would be lost; make it in a function that the program calls, or write `$` before the value if the change doesn't matter\n" },
+    { "changes that a program makes when it starts", "run main.chibi", 0, true,
+      "-- main.chibi\n"
+      "import \"sounds\"\n"
+      "sounds.load()\n"
+      "println(\"{} sounds, laser is {}, jump is {}, {} letters\", sounds.all.len, sounds.laser, sounds.jump, sounds.letters)\n"
+      "-- sounds/sounds.chibi\n"
+      "package sounds\n"
+      "pub all: [..]string\n"
+      "pub laser: int\n"
+      "pub jump: int\n"
+      "counted: int\n"
+      "fn add(path: string) -> int {\n"
+      "    all.push(path)\n"
+      "    return all.len - 1\n"
+      "}\n"
+      "fn count(text: string) -> int {\n"
+      "    counted += text.len\n"
+      "    return counted\n"
+      "}\n"
+      "pub letters := $count(\"laser\")\n"
+      "pub fn load() {\n"
+      "    laser = add(\"laser.wav\")\n"
+      "    jump = add(\"jump.wav\")\n"
+      "}\n",
+      "2 sounds, laser is 0, jump is 1, 5 letters\n" },
 };
 
 TEST_CASE(starts_variables_with_lists)

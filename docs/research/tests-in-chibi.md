@@ -15,13 +15,13 @@ Written 2026-12-31 for the owner's decision. The compiler's tests move from C to
 
 So 99,769 of 117,763 lines are chibi programs and the text that the compiler must answer with, in C strings. Another 2,211 lines of headers describe the compiler's structs to C.
 
-After a change in `src/check.chibi`, 46.6 s pass until the checker's tests have run. Nearly all of it is clang, which compiles the compiler's C with the address and undefined-behavior sanitizers.
+After a change in the checker, 47 s pass until its tests have run. Nearly all of it is clang, which compiles the compiler's C with the address and undefined-behavior sanitizers.
 
 ## 2. What three prototypes show
 
 All three run in today's chibi.
 
-1. **The checker's tables as text files,** and a program of 128 lines that runs them by calling the compiler's functions. 1,074 cases pass, and 0.21 s pass from the source to the result under `chibi run`, the compiler's own 88,000 lines included. The other 49 cases need a second way in, which the prototype leaves out.
+1. **The checker's tables as text files,** and a program of 129 lines that imports the compiler's packages and runs them. All 1,166 cases of today pass, and 1.6 s pass from the source to the result under `chibi run`, the compiler's own 95,000 lines included. 21 programs that never end, such as functions that need copies of themselves without end, take 1.4 s of it, and the other 1,145 take 0.2 s.
 2. **31 of the backends' programs with their calls written as `assert`s.** 1,981 calls take 24 ms in `chibi run` and 3.5 s as C with GCC. 216 more must end in a trap. A function of 30 lines runs each in a child process and returns the trap's message; that takes 66 ms.
 3. **All 1,123 cases read and turned into functions by compile-time code,** in 0.09 s.
 

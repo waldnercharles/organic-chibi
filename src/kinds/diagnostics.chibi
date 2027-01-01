@@ -441,6 +441,7 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "eval_pointer_stop", "the C function behind this pointer hadn't returned yet while computing `%O` at %o" },
     .{ "eval_growable", "a constant can't hold a `%U` that compile-time code filled, since its elements would sit in read-only memory, which can't grow or be freed; make it a variable, or return its elements as a slice, as in `xs[0..]`" },
     .{ "eval_growable_allocator", "a variable can't start with a `%U` that compile-time code filled through an allocator of its own; let the list use the C heap, as it does if nothing sets its `allocator`" },
+    .{ "eval_lost", "`%t` gets its value while compiling, so the change this makes to `%n` would be lost; make it in a function that the program calls, or write `$` before the value if the change doesn't matter" },
     .{ "eval_string", "a constant `string` can't point into the variable `%n`, because its text is fixed; use a `[]u8`" },
     .{ "eval_escape", "this value points at memory that compile-time code doesn't keep, such as a local of a function that has returned; allocate that memory, or return the value itself" },
     .{ "eval_number", "this value holds an address as a number, and addresses aren't known until the program runs; keep the pointer or the function itself" },

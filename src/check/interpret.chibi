@@ -1597,6 +1597,25 @@ fn eval_c_callable(c: *Checker, fn_: TypeId) -> bool {
     return 0
 }
 
+fn eval_lost_change(e: *Evaluator) -> u32 {
+    c := e.c
+    for change in e.changes {
+        place := eval_place_at(e, change.at)!!
+        if c.files[c.decls[place.decl].file].own {
+            continue
+        }
+
+        bytes := bitcast([*]u8, place.at)[0:place.size]
+        from := e.outer_bytes.len
+        e.outer_bytes.push_all(bytes)
+        eval_reset(c, place.*)
+        if e.outer_bytes[from..] != bytes {
+            return place.decl
+        }
+    }
+    return 0
+}
+
 pub fn eval_release(e: *Evaluator) {
     while e.changes.len != 0 {
         old := e.changes.pop()

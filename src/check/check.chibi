@@ -26752,6 +26752,13 @@ fn evaluate_value(c: *Checker, token: u32, v_in: Operand, ndiags: u32, effects: 
     if aggregate {
         libc.free(bitcast(?[*]u8, result))
     }
+    if e.changes.len != 0 and k.type != .none and c.body.dollar == 0 and c.decls[c.body.decl].kind == .var {
+        lost := eval_lost_change(&e)
+        if lost != 0 {
+            report(c, file, token, .eval_lost, u32(c.decls[lost].name))
+            k = poison
+        }
+    }
     eval_release(&e)
     return k
 }
