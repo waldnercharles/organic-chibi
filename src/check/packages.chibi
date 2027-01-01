@@ -10,6 +10,7 @@ import "../lexer"
 import "../libc"
 import "../names"
 import "../parser"
+import "../text"
 
 pub const SOURCE_ENDING := ".chibi"
 const FIXED_WORDS := kinds.NFIXED_NAMES / 64 + 1
@@ -419,15 +420,15 @@ fn names_package_line(f: *ParsedFile) -> bool {
     token := f.nodes.tokens[if named then root - 1 else root]
     arena := c.names.arena
 
-    text := quoted_text(c, file, token)
-    if ends_with(text, ".h") {
+    written := quoted_text(c, file, token)
+    if ends_with(written, ".h") {
         report(c, file, token, .import_header)
         return
     }
     folder := folder_of(f.path[0:libc.strlen(f.path)])
-    raw := join_texts(arena, if text.len != 0 and text[0] == '/' then "" else folder, text)
+    raw := join_texts(arena, if written.len != 0 and written[0] == '/' then "" else folder, written)
     shown := short_path(arena, raw)
-    path := if text.len != 0 then real_path(c, raw) else .none
+    path := if written.len != 0 then real_path(c, raw) else .none
     if path == .none {
         report_path(c, file, token, .import_missing, shown)
         return
@@ -436,7 +437,7 @@ fn names_package_line(f: *ParsedFile) -> bool {
         shown = join_texts(arena, name_text(c, path), "")
     }
 
-    hash := names.hash_short(u64(path), 0)
+    hash := text.hash_pair(u64(path), 0)
     package_ := l.index.find_id(hash, fn(id) => c.packages[id - 1].path == path)
     if package_ == 0 {
         if l.run_folders.len == 0 {
@@ -486,7 +487,7 @@ fn note_constants(l: *Loader, package_: u32) {
             if kinds[root] in .{.const_init, .const_type_init} {
                 name := NameId(f.tokens.ids[f.nodes.tokens[root]])
                 l.constants.push(KnownConstant.{ .name = name, .file = file, .first = value, .root = root, .value = if guards == 0 then UNREAD else UNKNOWN })
-                l.by_name.add_id(names.hash_short(u64(name), 0), u32(l.constants.len))
+                l.by_name.add_id(text.hash_pair(u64(name), 0), u32(l.constants.len))
             }
         }
     }
@@ -496,7 +497,7 @@ fn constant_value(l: *Loader, package_: u32, name: NameId, depth: u32) -> u32 {
     if l.constants_of != package_ + 1 {
         note_constants(l, package_)
     }
-    k := l.by_name.find_id(names.hash_short(u64(name), 0), fn(id) => l.constants[id - 1].name == name)
+    k := l.by_name.find_id(text.hash_pair(u64(name), 0), fn(id) => l.constants[id - 1].name == name)
     if k == 0 or depth == CONSTANT_DEPTH {
         return UNKNOWN
     }

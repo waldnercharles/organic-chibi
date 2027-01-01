@@ -6726,7 +6726,7 @@ fn c_import_hash(c: *Checker, imp: *CImport) -> u64 {
     h := u64(imp.dir) << 32 | u64(if imp.rename != 0 then f.tokens.ids[imp.rename] else 0)
     for p in 0..imp.nprefixes + 1 {
         start := f.tokens.starts[if p == 0 then imp.path else imp.prefix + 2 * (p - 1)]
-        h = (h ^ libc.xxh3(f.src + start, u64(lexer.token_length(f.src, .string, start)))) *% 0x9E3779B97F4A7C15
+        h = (h ^ text.hash(f.src + start, lexer.token_length(f.src, .string, start))) *% 0x9E3779B97F4A7C15
     }
     return h >> 32
 }

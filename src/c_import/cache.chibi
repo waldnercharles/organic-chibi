@@ -7,6 +7,7 @@ import "../kinds"
 import "../lexer"
 import "../libc"
 import "../names"
+import "../text"
 
 const C_DAY: u64 = 86400
 const C_MISSING_FOLDER := "ignoring nonexistent directory \""
@@ -185,7 +186,7 @@ fn c_open_entry(c: *Checker, k: u32, cache: *CCache, e: *CEntry) {
         c_put_key_literal(&e.key, f, imp.prefix + 2 * p)
     }
 
-    n := libc.snprintf(e.file[0..].ptr, libc.PATH_BYTES, "%s/%016lx", &cache.dir[0], libc.xxh3(e.key.ptr, u64(e.key.len)))
+    n := libc.snprintf(e.file[0..].ptr, libc.PATH_BYTES, "%s/%016lx", &cache.dir[0], text.hash(e.key.ptr, u64(e.key.len)))
     if n >= libc.PATH_BYTES - 16 {
         e.file[0] = 0
     }
@@ -247,7 +248,7 @@ fn c_map_entry(e: *CEntry) -> ?[]u8 {
 
 fn c_is_current(bytes: []u8, cache: *CCache, e: *CEntry) -> bool {
     head := bitcast(*CPackedHead, bytes.ptr)
-    if !same_stamp(head.compiler, cache.compiler) or head.checksum != libc.xxh3(bytes.ptr + 8, u64(bytes.len) - 8) {
+    if !same_stamp(head.compiler, cache.compiler) or head.checksum != text.hash(bytes.ptr + 8, u64(bytes.len) - 8) {
         return false
     }
     p := c_packed_at(bytes.ptr)
@@ -432,13 +433,13 @@ fn c_keep_name(names: *names.Names, kept: *CKept, id: NameId) -> NameId {
     return NameId(kept.places[id])
 }
 
-fn c_text_slot(p: *CPacked, text: [*]u8, n: u32) -> u32 {
+fn c_text_slot(p: *CPacked, name: [*]u8, n: u32) -> u32 {
     mask := p.head.slots - 1
-    h := u32(libc.xxh3(text, u64(n)) & u64(mask))
+    h := u32(text.hash(name, n) & u64(mask))
     while p.slots[h] != 0 {
         s := p.slots[h]
         start := p.ends[s - 1]
-        if p.ends[s] - start == n and p.bytes[start:n] == text[0:n] {
+        if p.ends[s] - start == n and p.bytes[start:n] == name[0:n] {
             break
         }
         h = (h + 1) & mask
@@ -587,7 +588,7 @@ fn c_save(cache: *CCache, e: *CEntry, p: *CPacked) {
         return
     }
     bytes := bitcast([*]u8, p.head)
-    p.head.checksum = libc.xxh3(bytes + 8, p.size - 8)
+    p.head.checksum = text.hash(bytes + 8, p.size - 8)
     path: [libc.PATH_BYTES]u8 = undefined
     c_new_path(e, path[0..].ptr)
     f := libc.fopen(path[0..].ptr, "w")

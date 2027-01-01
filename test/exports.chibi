@@ -44,6 +44,10 @@ export fn arena_free(a: *Arena) {
     a.free()
 }
 
+export fn text_hash(p: [*]u8, n: u64) -> u64 {
+    return text.hash(p, n)
+}
+
 export fn names_get(t: *Names, id: NameId) -> names.Name {
     return names.get(t, id)
 }

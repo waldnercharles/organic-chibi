@@ -406,6 +406,33 @@ TEST_CASE(builtin_names)
     return true;
 }
 
+TEST_CASE(text_hashes)
+{
+    enum { MAX = 150 };
+    u64 rng = 0x5EED;
+    u64 lengths[MAX + 1] = { 0 };
+
+    bool differs = true;
+    for (size_t n = 0; n <= MAX; n++) {
+        char *text = calloc(n, 1);
+        lengths[n] = text_hash(text, n);
+        for (size_t k = 0; k < n; k++) {
+            differs &= lengths[k] != lengths[n];
+            text[k] = (char)random_below(&rng, 256);
+        }
+
+        u64 hash = text_hash(text, n);
+        for (size_t bit = 0; bit < 8 * n; bit++) {
+            text[bit / 8] ^= (char)(1 << bit % 8);
+            differs &= text_hash(text, n) != hash;
+            text[bit / 8] ^= (char)(1 << bit % 8);
+        }
+        free(text);
+    }
+    REQUIRE(differs);
+    return true;
+}
+
 TEST_CASE(name_hashes)
 {
     const char *text = "x Name_2 abcdefghijklmnop abcdefghijklmnopxy "
@@ -615,6 +642,7 @@ TEST_SUITE(lexer_tests)
     RUN_TEST_CASE(number_errors);
     RUN_TEST_CASE(literal_errors);
     RUN_TEST_CASE(builtin_names);
+    RUN_TEST_CASE(text_hashes);
     RUN_TEST_CASE(name_hashes);
     RUN_TEST_CASE(random_programs);
     RUN_TEST_CASE(golden_output);

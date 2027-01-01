@@ -5,7 +5,6 @@
 #include "../../test/c/parser.h"
 #include "../../test/backend_programs.h"
 #include "../../test/random/program.h"
-#include "../../vendor/xxhash/xxhash.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,8 +34,8 @@ emit_hash(const char *label, u32 index, const Checker *c)
             native_free(&n);
             continue;
         }
-        u64 h = XXH3_64bits(n.code, n.code_size);
-        u64 d = XXH3_64bits(n.data, c->ir.data.len);
+        u64 h = text_hash(n.code, n.code_size);
+        u64 d = text_hash(n.data, c->ir.data.len);
         fprintf(out, "%s %u %d %zu %016llx %016llx\n", label, index, convention, n.code_size,
                 (unsigned long long)h, (unsigned long long)d);
         native_free(&n);

@@ -1,0 +1,59 @@
+package text
+
+import "std/mem"
+
+const LANE_BYTES := 16
+const ROUND_BYTES := 4 * LANE_BYTES
+const SALTS := u64.[0x2D358DCCAA6C78A5, 0x8BB84B93962EACC9, 0x4B33A62ED433D4A3, 0x4D5A2DA51DE1AA47]
+
+pub fn fold(a: u64, b: u64) -> u64 {
+    m := u128(a) * u128(b)
+    return u64(m & 0xFFFFFFFFFFFFFFFF) ^ u64(m >> 64)
+}
+
+pub fn hash_pair(a: u64, b: u64) -> u64 {
+    return fold(a ^ SALTS[0], b ^ SALTS[1])
+}
+
+fn mix_lane(p: [*]u8, salt: u64, h: u64) -> u64 {
+    return fold(mem.unaligned_load(u64, p) ^ salt, mem.unaligned_load(u64, p + 8) ^ h)
+}
+
+fn hash_short(p: [*]u8, n: u64) -> u64 {
+    if n >= 8 {
+        return hash_pair(mem.unaligned_load(u64, p) ^ n, mem.unaligned_load(u64, p + n - 8))
+    }
+    if n >= 4 {
+        return hash_pair(mem.unaligned_load(u32, p) ^ n << 32, mem.unaligned_load(u32, p + n - 4))
+    }
+    return hash_pair(n, if n == 0 then 0 else u64(p[0]) << 16 | u64(p[n / 2]) << 8 | p[n - 1])
+}
+
+pub fn hash(p: [*]u8, n: u64) -> u64 {
+    if n <= LANE_BYTES {
+        return fold(hash_short(p, n), SALTS[2])
+    }
+
+    at := p
+    last := p + n - LANE_BYTES
+    h := n
+    if n > ROUND_BYTES {
+        a := h
+        b := h
+        c := h
+        d := h
+        while last - at > ROUND_BYTES - LANE_BYTES {
+            a = mix_lane(at, SALTS[0], a)
+            b = mix_lane(at + LANE_BYTES, SALTS[1], b)
+            c = mix_lane(at + 2 * LANE_BYTES, SALTS[2], c)
+            d = mix_lane(at + 3 * LANE_BYTES, SALTS[3], d)
+            at += ROUND_BYTES
+        }
+        h = a ^ b ^ c ^ d
+    }
+    while last - at > 0 {
+        h = mix_lane(at, SALTS[1], h)
+        at += LANE_BYTES
+    }
+    return hash_pair(mix_lane(last, SALTS[2], n), h)
+}

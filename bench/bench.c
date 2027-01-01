@@ -16,9 +16,6 @@
 #include <sys/resource.h>
 #endif
 
-#define XXH_STATIC_LINKING_ONLY
-#include "../vendor/xxhash/xxhash.h"
-
 #define MAX_THREADS 64
 #define NPROGRAMS 1600
 #define PROGRAM_MIN_SIZE 1024
@@ -79,8 +76,7 @@ fingerprint(const Programs *s, Tokens tokens, Nodes nodes, Arena *arena)
     Lexer lx;
     lexer_init(&lx, arena, s->total_len);
 
-    XXH64_state_t fs;
-    XXH64_reset(&fs, 0);
+    u64 all = 0;
     for (u32 i = 0; i < s->count; i++) {
         int n = lexer_tokenize(&lx, s->files[i].text, tokens);
 
@@ -94,10 +90,11 @@ fingerprint(const Programs *s, Tokens tokens, Nodes nodes, Arena *arena)
 
         u64 sum = checksum(tokens, n) + line_checksum(tokens, n) +
                   node_checksum(nodes, count);
-        XXH64_update(&fs, &sum, sizeof sum);
+        u64 pair[2] = { all, sum };
+        all = text_hash(pair, sizeof pair);
     }
 
-    return XXH64_digest(&fs);
+    return all;
 }
 
 static double

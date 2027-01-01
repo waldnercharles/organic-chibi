@@ -4,6 +4,7 @@ import "std/mem"
 
 import "../kinds"
 import "../libc"
+import "../text"
 
 const NameId := kinds.NameId
 
@@ -38,22 +39,11 @@ pub fn get(t: *Names, id: NameId) -> Name {
     return t.names[id]
 }
 
-fn folded_multiply(a: u64, b: u64) -> u64 {
-    m := u128(a) * u128(b)
-    return u64(m & 0xFFFFFFFFFFFFFFFF) ^ u64(m >> 64 & 0xFFFFFFFFFFFFFFFF)
-}
-
-pub fn hash_short(k0: u64, k1: u64) -> u64 {
-    a := k0 ^ 0x2D358DCCAA6C78A5
-    b := k1 ^ 0x8BB84B93962EACC9
-    return folded_multiply(a, b)
-}
-
 pub fn hash(s: [*]u8, len: u32, k0: u64, k1: u64) -> u64 {
     if len > 16 {
-        return libc.xxh3(bitcast(?[*]u8, s), u64(len))
+        return text.hash(s, len)
     }
-    return hash_short(k0, k1)
+    return text.hash_pair(k0, k1)
 }
 
 pub fn intern_hashed(t: *Names, s: [*]u8, len: u32, k0: u64, k1: u64, h: u64) -> NameId {
@@ -222,12 +212,12 @@ fn scoped_slot(t: *Names, k0: u64, hash: u64) -> u32 {
 
 pub fn find_scoped(t: *Names, plain: NameId, scope: u32) -> NameId {
     k0 := u64(plain) | u64(scope) << 32
-    return t.slots[scoped_slot(t, k0, hash_short(k0, 0))].id
+    return t.slots[scoped_slot(t, k0, text.hash_pair(k0, 0))].id
 }
 
 pub fn scoped(t: *Names, plain: NameId, scope: u32) -> NameId {
     k0 := u64(plain) | u64(scope) << 32
-    h := hash_short(k0, 0)
+    h := text.hash_pair(k0, 0)
     i := scoped_slot(t, k0, h)
     if t.slots[i].id != .none {
         return t.slots[i].id

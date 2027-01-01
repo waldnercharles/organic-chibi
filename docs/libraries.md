@@ -2,12 +2,13 @@
 
 This file lists the third-party code in chibi: what the compiler vendors, which programs it runs, and what chibi ships or plans to ship. Agents tell the owner before they vendor a library, and add it here (the Process row of 2026-11-26 in [decisions.md](decisions.md)).
 
-## Vendored in the compiler
+## Vendored
 
 | Library | Version | License | Size | Used for |
 |---|---|---|---|---|
-| [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | BSD-2-Clause | 7,280 lines | `XXH3_64bits` in the name table (`src/names/names.chibi`) and for the keys and checksums of the C import cache (`src/c_import/cache.chibi`) |
 | pico_unit, from [pico_headers](https://github.com/empyreanx/pico_headers) | not stated in the file | zlib or public domain | 509 lines | the C tests in `test/` |
+
+The compiler links none of it. Its hash, `src/text/hash.chibi`, replaced xxHash on 2026-12-31. It follows the scheme of [wyhash](https://github.com/wangyi-fudan/wyhash), which is in the public domain, and uses its four constants.
 
 ## Programs the compiler runs
 

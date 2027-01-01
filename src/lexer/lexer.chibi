@@ -732,7 +732,7 @@ fn past_runs(run: u64, first: u64) -> u64 {
         k0 := w0 & km[0]
         k1 := w1 & km[1]
 
-        slot := &slots[u32(names.hash_short(k0, k1) & 0xFFFFFFFF) & mask]
+        slot := &slots[u32(text.hash_pair(k0, k1) & 0xFFFFFFFF) & mask]
         id: u32 = undefined
         if slot.k0 ^ k0 | (slot.k1 ^ k1) | u64(slot.len ^ len) == 0 and len <= 16 {
             id = u32(slot.id)
