@@ -66,6 +66,13 @@ fn trap_if(e: *Emit, cond: u8, kind: u8) {
     jump_if(&e.as, &e.traps[kind], cond)
 }
 
+fn trap_apart(e: *Emit, cond: u8, kind: u8) {
+    trap_if(e, cond, kind)
+    if e.lines {
+        e.add_trap_sites(u32(1) << kind)
+    }
+}
+
 fn trap_if_zero(e: *Emit, reg: u32, w: u32, kind: u8) {
     test_rr(&e.as, w, reg, reg)
     trap_if(e, CC_E, kind)
@@ -713,7 +720,7 @@ fn compare_cond(e: *Emit, kind: IrKind, type: TypeId) -> u8 {
 
 fn flag_result(e: *Emit, i: u32, cond: u8) {
     next := e.fn.first + i + 1
-    if i + 1 < e.fn.count and e.ir.ops[next].kind == .if and e.ir.ops[next].a == i {
+    if i + 1 < e.fn.count and (e.ir.ops[next].kind == .if or e.ir.ops[next].kind == .assert and cond < CC_FEQ) and e.ir.ops[next].a == i {
         e.fused = i
         e.fused_cond = cond
         return
@@ -1503,6 +1510,11 @@ fn keep_or_copy(e: *Emit, i: u32, type: TypeId, a: u32, ra: u32) {
 }
 
 @noinline pub fn check_assert(e: *Emit, a: u32, kind: u8) {
+    if e.fused == a {
+        e.fused = NO_VALUE
+        trap_apart(e, e.fused_cond ^ 1, kind)
+        return
+    }
     ra := e.fetch(a, SCRATCH)
     trap_if_zero(e, ra, 0, kind)
     e.release(a)
@@ -1518,14 +1530,14 @@ fn fetch_index(e: *Emit, x: u32, scratch: u5) -> u32 {
     return r
 }
 
-fn check_bound(e: *Emit, r: u32, len: u64, cond: u8) {
+fn check_bound(e: *Emit, r: u32, len: u64, cond: u8, kind: u8 = ir.TRAP_BOUNDS) {
     if fits32(bitcast(int, len)) {
         alu_imm(&e.as, ALU_CMP, 1, r, bitcast(i32, u32(len & 0xFFFFFFFF)))
     } else {
         mov_imm(&e.as, SCRATCH, len, 1)
         alu_rr(&e.as, ALU_CMP, 1, r, SCRATCH)
     }
-    trap_if(e, cond, ir.TRAP_BOUNDS)
+    trap_apart(e, cond, kind)
 }
 
 fn scale_of(size: u64) -> u32 {
@@ -1602,7 +1614,7 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
     } else {
         n := e.fetch(len, SCRATCH)
         alu_rr(&e.as, ALU_CMP, 1, r, n)
-        trap_if(e, CC_AE, ir.TRAP_BOUNDS)
+        trap_apart(e, CC_AE, ir.TRAP_BOUNDS)
         e.release(len)
     }
     r = scale_index(e, r, size)
@@ -1614,21 +1626,29 @@ fn scaled_address(e: *Emit, d: u32, p: u32, r: u32, size: u64) {
     e.keep_offset(i, offset)
 }
 
-fn check_order(e: *Emit, x: u32, y: u32) {
+fn check_order(e: *Emit, x: u32, y: u32, kind: u8) {
     if e.c.release_fast or x & IR_CONST and (y & IR_CONST != 0 or e.constant_bits(x) == 0) {
         return
     }
     if x & IR_CONST {
-        check_bound(e, fetch_index(e, y, SCRATCH2), e.constant_bits(x), CC_B)
+        check_bound(e, fetch_index(e, y, SCRATCH2), e.constant_bits(x), CC_B, kind)
         return
     }
     r := fetch_index(e, x, SCRATCH2)
     if y & IR_CONST {
-        check_bound(e, r, e.constant_bits(y), CC_A)
+        check_bound(e, r, e.constant_bits(y), CC_A, kind)
         return
     }
     alu_rr(&e.as, ALU_CMP, 1, r, fetch_index(e, y, SCRATCH))
-    trap_if(e, CC_A, ir.TRAP_BOUNDS)
+    trap_apart(e, CC_A, kind)
+}
+
+fn check_end(e: *Emit, hi: u32, len: u32) {
+    if !(len & IR_CONST) or e.constant_bits(len) != ir.NO_LENGTH {
+        check_order(e, hi, len, ir.TRAP_END)
+    } else if !(e.c.release_fast or hi & IR_CONST != 0) {
+        check_bound(e, fetch_index(e, hi, SCRATCH2), 0, CC_L, ir.TRAP_NEGATIVE_END)
+    }
 }
 
 pub fn add_offset(e: *Emit, d: u32, p: u32, offset: u64) {
@@ -1661,10 +1681,10 @@ fn subtract_from(e: *Emit, d: u32, r: u32, k: u64) {
     t := e.info[type]
     n := e.info[TypeId.i64]
     if kind == .slice {
-        check_order(e, hi, len)
+        check_end(e, hi, len)
         e.release(len)
     }
-    check_order(e, lo, hi)
+    check_order(e, lo, hi, if kind == .slice then ir.TRAP_ORDER else ir.TRAP_BOUNDS)
 
     if lo & IR_CONST {
         k := e.constant_bits(lo)

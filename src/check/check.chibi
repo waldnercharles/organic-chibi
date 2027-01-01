@@ -5394,7 +5394,7 @@ fn soa_view(c: *Checker, o: Operand, form: kinds.TypeKind, type: TypeId) -> Oper
         lo_ir = value_of(load_local(c, lo_slot))
     }
 
-    len := if form == .many then ir_const(c, .i64, 0x7FFFFFFFFFFFFFFF) else soa_len(c, &x)
+    len := if form == .many then ir_const(c, .i64, ir.NO_LENGTH) else soa_len(c, &x)
     decl := c.types[type].arg0
     field := TypeId(c.types[c.members[c.decls[decl].members].type].arg0)
     first := column_start(c, &x, 0)
@@ -13908,7 +13908,7 @@ fn count_word(c: *Checker, k: int) -> u32 {
     hi := if method == .remove_range then c.stack[first_arg + 2].operand else poison
     if count {
         if lo.type == OPERAND_LOCAL {
-            emit(c, .assert, .a = check_emit(c, .ge, .i64, count_value(c, first_arg + 1), ir_const(c, .i64, 0)), .b = ir.TRAP_RANGE)
+            emit(c, .assert, .a = check_emit(c, .ge, .i64, count_value(c, first_arg + 1), ir_const(c, .i64, 0)), .b = ir.TRAP_NEGATIVE)
         }
         reload_count(c, first_arg + 1)
         return
@@ -13927,13 +13927,13 @@ fn count_word(c: *Checker, k: int) -> u32 {
     if method == .push_reserved {
         len := growable_count(c, receiver_address(c, r, slot), type, 0)
         cap := growable_count(c, receiver_address(c, r, slot), type, 1)
-        emit(c, .assert, .a = check_emit(c, .lt, .i64, len, cap), .b = ir.TRAP_BOUNDS)
+        emit(c, .assert, .a = check_emit(c, .lt, .i64, len, cap), .b = ir.TRAP_ROOM)
     } else if method == .pop {
-        emit(c, .assert, .a = check_emit(c, .ne, .u64, growable_len(c, r, slot, type), ir_const(c, .u64, 0)), .b = ir.TRAP_BOUNDS)
+        emit(c, .assert, .a = check_emit(c, .ne, .u64, growable_len(c, r, slot, type), ir_const(c, .u64, 0)), .b = ir.TRAP_EMPTY)
     } else if method == .remove_range {
-        emit(c, .assert, .a = check_emit(c, .le, .u64, count_word(c, first_arg + 2), growable_len(c, r, slot, type)), .b = ir.TRAP_BOUNDS)
+        emit(c, .assert, .a = check_emit(c, .le, .u64, count_word(c, first_arg + 2), growable_len(c, r, slot, type)), .b = ir.TRAP_END)
         if !ordered {
-            emit(c, .assert, .a = check_emit(c, .le, .u64, count_word(c, first_arg + 1), count_word(c, first_arg + 2)), .b = ir.TRAP_BOUNDS)
+            emit(c, .assert, .a = check_emit(c, .le, .u64, count_word(c, first_arg + 1), count_word(c, first_arg + 2)), .b = ir.TRAP_ORDER)
         }
     } else if method == .insert {
         if lo.type == OPERAND_LOCAL or c.exacts.low_bits(value_of(lo)) != 0 {
@@ -15216,7 +15216,8 @@ fn call_array_helper(c: *Checker, file: u32, node: u32, token: u32, helper: Arra
 }
 
 fn match_lengths(c: *Checker, to: u32, from: u32) {
-    emit(c, .assert, .a = check_emit(c, .eq, .i64, to, from), .b = ir.TRAP_BOUNDS)
+    fixed := to & IR_CONST != 0
+    emit(c, .assert, .a = check_emit(c, .eq, .i64, if fixed then from else to, if fixed then to else from), .b = ir.TRAP_LENGTHS)
 }
 
 fn range_operand(c: *Checker, slot: u32) -> Operand {
@@ -16351,7 +16352,7 @@ fn inclusive_end(c: *Checker, hi: Operand) -> u32 {
     } else if many {
         assert(!is_place(base))
         first = value_of(base)
-        len = ir_const(c, .i64, 0x7FFFFFFFFFFFFFFF)
+        len = ir_const(c, .i64, ir.NO_LENGTH)
     } else {
         p := slice_pair(c, base)
         first = p.first
@@ -26917,13 +26918,14 @@ fn evaluates_to(c: *Checker, type: TypeId) -> bool {
         EVAL_C_CALLBACKS => u32(EVAL_CALLBACKS)
         _ => u32(EVAL_DEPTH)
     }
+    args: [2]u32 = if ir.shows_numbers(failure) then e.numbers else .[e.aligned, limit]
     origin := e.token
     named := c.files[file].tokens.kinds[origin]
     if named != .dollar and !lexer.kind_has_id(named) {
         file = c.decls[c.body.decl].file
         origin = c.files[file].nodes.tokens[c.decls[c.body.decl].root]
     }
-    report_from(c, at_file, at, DiagnosticKind(kind), SetInput.{ .file = file, .token = origin }, e.aligned, limit)
+    report_from(c, at_file, at, DiagnosticKind(kind), SetInput.{ .file = file, .token = origin }, args[0], args[1])
     d := &c.diags[c.diags.len - 1]
     d.cause = if failure in EVAL_C_ENDS..EVAL_REPORTED then .own else .computed
     if e.fail_name != .none {
@@ -30994,6 +30996,9 @@ pub fn write_diagnostics(out: *Writer, c: *Checker) {
                 }
                 'v' => {
                     exact.write_number(out, &c.exacts, d.arg)
+                }
+                'V' => {
+                    exact.write_number(out, &c.exacts, d.arg2)
                 }
                 'c' => {
                     out.write_u64(d.arg)

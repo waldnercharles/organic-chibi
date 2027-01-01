@@ -1101,7 +1101,9 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                                 ? wide(OPERAND(x[2]), types[OPERAND_TYPE(x[2])].number)
                                 : n;
                 if (lo < 0 || lo > hi || hi > n) {
-                    fail = TRAP_BOUNDS;
+                    bool ends = hi >= 0 && hi <= n;
+                    int past = n == INT64_MAX ? TRAP_NEGATIVE_END : TRAP_END;
+                    fail = kind == IR_SLICE_FROM ? TRAP_BOUNDS : ends ? TRAP_ORDER : past;
                     break;
                 }
                 v = OPERAND(a) + (u64)lo * r->strides[g];

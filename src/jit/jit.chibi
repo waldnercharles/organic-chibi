@@ -224,6 +224,10 @@ fn opens_record(code: [*]u8) -> bool {
     return target.opens_record(code)
 }
 
+fn compared_numbers(code: [*]u8, trap: u32, context: [*]u8) -> [2]int {
+    return target.compared_numbers(code, trap, context)
+}
+
 pub fn mark_row(e: *Emit, token: u32) {
     s := e.symfile!!
     offset := (e.base + e.as.here()) * target.CODE_BYTES
@@ -234,7 +238,7 @@ pub fn mark_row(e: *Emit, token: u32) {
     e.row_offset = offset
 }
 
-@noinline fn add_trap_sites(e: *Emit, kinds_in: u32) {
+@noinline pub fn add_trap_sites(e: *Emit, kinds_in: u32) {
     kinds := kinds_in
     s := e.symfile!!
     first := s.symbols[s.symbols.len - 1].first_row

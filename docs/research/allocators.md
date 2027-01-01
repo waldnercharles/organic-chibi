@@ -416,7 +416,7 @@ A program may declare functions with these names too. `fn new(a: *Allocator, nam
 **Errors.**
 
 - `a.new(Node)`, where `Node` has a field `next: *Node`: "`Node` has no zero value because of its field `next`, so this needs a value".
-- `a.alloc(f32, -3)`: "`alloc` and `alloc_undefined` take a count of zero or more, not -3". A count that is negative when the program runs stops it there with "value out of range".
+- `a.alloc(f32, -3)`: "`alloc` and `alloc_undefined` take a count of zero or more, not -3". A count that is negative when the program runs stops it there with "a count can't be negative".
 - `a.free(xs)` with a list: "a `[..]int` gives its memory back itself, as in `xs.free()`".
 - `&xs.allocator`: "`&` can't point to a list's allocator, because a list may get another one only while it has no memory; copy it, or assign it to the list".
 - `context { allocator: int }`: "the context already has a field `allocator`, which says where new lists take their memory; give this one another name".

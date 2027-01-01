@@ -204,6 +204,7 @@ pub struct Evaluator {
     ended: EvalFunc = undefined,
     sees_locals: bool,
     jump: EvalJump,
+    numbers: [2]u32,
 }
 
 const EVAL_SIGNALS := i32.[libc.SIGINT, libc.SIGILL, libc.SIGTRAP, libc.SIGABRT, libc.SIGBUS, libc.SIGFPE, libc.SIGSEGV, libc.SIGTERM]
@@ -853,7 +854,49 @@ fn eval_token(f: *EvalFunc, i: u32) -> u32 {
     return EVAL_NONE
 }
 
-@cold fn eval_fail(e: *Evaluator, f: *EvalFunc, i: u32, failure: u32) -> u32 {
+fn eval_operand(f: *EvalFunc, vals: [*]u64, x: u32) -> u64 {
+    return if x & IR_CONST != 0 then f.code.consts[f.first_const + (x & ~u32(IR_CONST))].bits else vals[x]
+}
+
+fn eval_integer(e: *Evaluator, f: *EvalFunc, vals: [*]u64, x: u32) -> int {
+    return bitcast(int, eval_low(eval_wide(eval_operand(f, vals, x), eval_ty(e.c, eval_operand_type(f, x)))))
+}
+
+fn eval_keep_numbers(e: *Evaluator, f: *EvalFunc, vals: [*]u64, i: u32) {
+    c := e.c
+    x := f.code.ops[f.first + i]
+    list := f.code.extra.ptr + f.first_extra + x.b
+    left := 0
+    right := 0
+    switch x.kind {
+        .index => {
+            left = eval_integer(e, f, vals, x.b)
+            right = int(c.types[c.types[eval_operand_type(f, x.a)].arg0].arg1)
+        }
+        .index_len, .slice_from => {
+            left = eval_integer(e, f, vals, list[1])
+            right = eval_integer(e, f, vals, list[0])
+        }
+        .slice => {
+            left = eval_integer(e, f, vals, list[2])
+            right = eval_integer(e, f, vals, list[0])
+            e.failure = if right == ir.NO_LENGTH then ir.TRAP_NEGATIVE_END else ir.TRAP_END
+            if bitcast(u64, left) <= bitcast(u64, right) {
+                right = left
+                left = eval_integer(e, f, vals, list[1])
+                e.failure = ir.TRAP_ORDER
+            }
+        }
+        _ => {
+            test := f.code.ops[f.first + x.a]
+            left = eval_integer(e, f, vals, test.a)
+            right = eval_integer(e, f, vals, test.b)
+        }
+    }
+    e.numbers = .[c.exacts.from_int(left), c.exacts.from_int(right)]
+}
+
+@cold fn eval_fail(e: *Evaluator, f: *EvalFunc, i: u32, failure: u32, vals: ?[*]u64 = nil) -> u32 {
     if e.failure == 0 {
         nil_checked := failure == ir.TRAP_NIL and f.code.ops[f.first + i].kind == .check_nil
         e.failure = if nil_checked then f.code.ops[f.first + i].b else failure
@@ -865,15 +908,14 @@ fn eval_token(f: *EvalFunc, i: u32) -> u32 {
             e.failure = EVAL_RUN_TIME
             e.fail_name = e.c.decls[e.hidden].name
         }
+        if vals != nil and ir.shows_numbers(e.failure) {
+            eval_keep_numbers(e, f, vals, i)
+        }
         e.fail_decl = f.decl
         e.fail_at = eval_token(f, i)
         e.fail_depth = e.depth
     }
     return failure
-}
-
-fn eval_operand(f: *EvalFunc, vals: [*]u64, x: u32) -> u64 {
-    return if x & IR_CONST != 0 then f.code.consts[f.first_const + (x & ~u32(IR_CONST))].bits else vals[x]
 }
 
 fn eval_convert(e: *Evaluator, f: *EvalFunc, kind: IrKind, type: TypeId, s: u64, from: EvalTy, t: EvalTy, b: u32, out: *u64) -> u32 {
@@ -3354,7 +3396,7 @@ fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]
                 }
             }
             if fail != 0 {
-                return eval_fail(e, f, i, fail)
+                return eval_fail(e, f, i, fail, vals)
             }
             vals[i] = v
             i += 1

@@ -31,6 +31,8 @@ const PROGRAM_COUNTER := if target_arch == .arm64 then (if target_os == .macos t
 const STACK_POINTER := if target_arch == .arm64 then (if target_os == .macos then 264 else 432) else (if target_os == .macos then 72 else 160)
 const FRAME_POINTER := if target_arch == .arm64 then (if target_os == .macos then 248 else 416) else (if target_os == .macos then 64 else 120)
 const LINK_REGISTER := if target_os == .macos then 256 else 424
+const GENERAL_REGISTERS := if target_os == .macos then 16 else if target_arch == .arm64 then 184 else 40
+const REGISTER_ORDER: [16]u8 = if target_os == .macos then .[0, 2, 3, 1, 7, 6, 5, 4, 8, 9, 10, 11, 12, 13, 14, 15] else .[13, 14, 12, 11, 15, 10, 9, 8, 0, 1, 2, 3, 4, 5, 6, 7]
 
 pub struct Mutex {
     signature: u64 = if target_os == .macos then 0x32AAABA7 else 0,
@@ -157,6 +159,11 @@ pub fn frame_pointer(context: [*]u8) -> u64 {
 
 pub fn return_address(context: [*]u8) -> u64 {
     return if target_arch == .arm64 then register_at(context, LINK_REGISTER).* else bitcast(*u64, stack_pointer(context)).*
+}
+
+pub fn general_register(context: [*]u8, number: u32) -> u64 {
+    at := if target_arch == .arm64 then int(number) else int(REGISTER_ORDER[number])
+    return register_at(context, GENERAL_REGISTERS + 8 * at).*
 }
 
 pub fn undo_call(context: [*]u8) {

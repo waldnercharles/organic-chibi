@@ -22,6 +22,13 @@ fn trap_if(e: *Emit, cond: Cond, kind: u8) {
     put(&e.as, BranchIf.{ .cond = cond })
 }
 
+fn trap_apart(e: *Emit, cond: Cond, kind: u8) {
+    trap_if(e, cond, kind)
+    if e.lines {
+        e.add_trap_sites(u32(1) << kind)
+    }
+}
+
 fn trap_unless_zero(e: *Emit, reg: u5, sf: bool, kind: u8) {
     jit.add_fixup(&e.as, &e.traps[kind])
     put(&e.as, BranchZero.{ .nonzero = true, .sf = sf, .rt = reg })
@@ -613,7 +620,7 @@ fn compare_cond(e: *Emit, kind: IrKind, type: TypeId) -> Cond {
 
 fn flag_result(e: *Emit, i: u32, cond: Cond) {
     next := e.fn.first + i + 1
-    if i + 1 < e.fn.count and e.ir.ops[next].kind == .if and e.ir.ops[next].a == i {
+    if i + 1 < e.fn.count and e.ir.ops[next].kind in .{.if, .assert} and e.ir.ops[next].a == i {
         e.fused = i
         e.fused_cond = u8(cond)
         return
@@ -1236,6 +1243,11 @@ fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
 }
 
 @noinline pub fn check_assert(e: *Emit, a: u32, kind: u8) {
+    if e.fused == a {
+        e.fused = NO_VALUE
+        trap_apart(e, Cond(e.fused_cond ^ 1), kind)
+        return
+    }
     ra := e.fetch(a, X16)
     trap_if_zero(e, ra, false, kind)
     e.release(a)
@@ -1301,7 +1313,7 @@ pub fn index_address(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
     r := fetch_index(e, b, X17)
     if e.c.index_checked(base) {
         compare_imm(e, r, t[t[base].arg0].arg1, .sf = true)
-        trap_if(e, .hs, ir.TRAP_BOUNDS)
+        trap_apart(e, .hs, ir.TRAP_BOUNDS)
     }
     e.release(a)
     e.release(b)
@@ -1319,7 +1331,7 @@ pub fn index_len(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
         k := e.constant_bits(at)
         if !e.c.release_fast {
             compare_imm(e, e.fetch(len, X17), k, .sf = true)
-            trap_if(e, .ls, ir.TRAP_BOUNDS)
+            trap_apart(e, .ls, ir.TRAP_BOUNDS)
         }
         e.release(len)
         e.offset_address(i, e.info[type], a, k *% size)
@@ -1333,12 +1345,12 @@ pub fn index_len(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
         }
     } else if len & IR_CONST {
         compare_imm(e, r, e.constant_bits(len), .sf = true)
-        trap_if(e, .hs, ir.TRAP_BOUNDS)
+        trap_apart(e, .hs, ir.TRAP_BOUNDS)
     } else {
         n := e.fetch(len, X16)
         put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = r, .rm = n })
         e.release(len)
-        trap_if(e, .hs, ir.TRAP_BOUNDS)
+        trap_apart(e, .hs, ir.TRAP_BOUNDS)
     }
 
     offset: u32 = undefined
@@ -1410,14 +1422,14 @@ fn move_half(e: *Emit, i: u32, half: u32, info: Info, x: u32) {
     mov(&e.as, true, d, r)
 }
 
-fn check_order(e: *Emit, x: u32, y: u32) {
+fn check_order(e: *Emit, x: u32, y: u32, kind: u8) {
     if e.c.release_fast or x & IR_CONST and (y & IR_CONST != 0 or e.constant_bits(x) == 0) {
         return
     }
     if x & IR_CONST {
         r := fetch_index(e, y, X16)
         compare_imm(e, r, e.constant_bits(x), .sf = true)
-        trap_if(e, .lo, ir.TRAP_BOUNDS)
+        trap_apart(e, .lo, kind)
         return
     }
     r := fetch_index(e, x, X16)
@@ -1427,7 +1439,16 @@ fn check_order(e: *Emit, x: u32, y: u32) {
         q := fetch_index(e, y, X17)
         put(&e.as, AddReg.{ .op = .subs, .sf = true, .rd = ZR, .rn = r, .rm = q })
     }
-    trap_if(e, .hi, ir.TRAP_BOUNDS)
+    trap_apart(e, .hi, kind)
+}
+
+fn check_end(e: *Emit, hi: u32, len: u32) {
+    if !(len & IR_CONST) or e.constant_bits(len) != ir.NO_LENGTH {
+        check_order(e, hi, len, ir.TRAP_END)
+    } else if !(e.c.release_fast or hi & IR_CONST != 0) {
+        compare_imm(e, fetch_index(e, hi, X16), 0, .sf = true)
+        trap_apart(e, .lt, ir.TRAP_NEGATIVE_END)
+    }
 }
 
 pub fn slice(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
@@ -1439,10 +1460,10 @@ pub fn slice(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
     t := e.info[type]
     n := e.info[TypeId.i64]
     if kind == .slice {
-        check_order(e, hi, len)
+        check_end(e, hi, len)
         e.release(len)
     }
-    check_order(e, lo, hi)
+    check_order(e, lo, hi, if kind == .slice then ir.TRAP_ORDER else ir.TRAP_BOUNDS)
 
     if lo & IR_CONST {
         k := e.constant_bits(lo)

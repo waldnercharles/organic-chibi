@@ -934,19 +934,19 @@ TEST_CASE(slices)
     REQUIRE(call_i2((I2 *)fn(&p, "window"), 2, 5, &r) == 0 && r == 2903);
     REQUIRE(call_i2((I2 *)fn(&p, "window"), 0, 10, &r) == 0 && r == 28510);
     REQUIRE(call_i2((I2 *)fn(&p, "window"), 10, 10, &r) == 0 && r == 0);
-    REQUIRE(call_i2((I2 *)fn(&p, "window"), 4, 3, &r) == TRAP_BOUNDS);
-    REQUIRE(call_i2((I2 *)fn(&p, "window"), 0, 11, &r) == TRAP_BOUNDS);
-    REQUIRE(call_i2((I2 *)fn(&p, "window"), -1, 2, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "window"), 4, 3, &r) == TRAP_ORDER);
+    REQUIRE(call_i2((I2 *)fn(&p, "window"), 0, 11, &r) == TRAP_END);
+    REQUIRE(call_i2((I2 *)fn(&p, "window"), -1, 2, &r) == TRAP_ORDER);
     REQUIRE(call_i2((I2 *)fn(&p, "ends"), 2, 5, &r) == 0 && r == 4080524);
     REQUIRE(call_i2((I2 *)fn(&p, "ends"), 0, 9, &r) == 0 && r == 10100965);
     REQUIRE(call_i2((I2 *)fn(&p, "ends"), 3, 2, &r) == 0 && r == 70203);
-    REQUIRE(call_i2((I2 *)fn(&p, "ends"), 0, 10, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "ends"), 0, 10, &r) == TRAP_END);
     REQUIRE(call_i2((I2 *)fn(&p, "ends"), 1, INT64_MAX, &r) == TRAP_OVERFLOW);
     REQUIRE(call_i2((I2 *)fn(&p, "nested"), 2, 3, &r) == 0 && r == 3036);
     REQUIRE(call_i2((I2 *)fn(&p, "nested"), 0, 8, &r) == 0 && r == 8108);
     REQUIRE(call_i2((I2 *)fn(&p, "nested"), 8, 0, &r) == 0 && r == 0);
     REQUIRE(call_i2((I2 *)fn(&p, "nested"), 9, 0, &r) == TRAP_BOUNDS);
-    REQUIRE(call_i2((I2 *)fn(&p, "nested"), 2, 7, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "nested"), 2, 7, &r) == TRAP_END);
     REQUIRE(call_i2((I2 *)fn(&p, "known"), 0, 1, &r) == 0 && r == 4100);
     REQUIRE(call_i2((I2 *)fn(&p, "known"), 1, 2, &r) == 0 && r == 4150);
     REQUIRE(call_i2((I2 *)fn(&p, "known"), 2, 1, &r) == TRAP_BOUNDS);
@@ -978,10 +978,10 @@ TEST_CASE(slices)
     REQUIRE(call_i2((I2 *)fn(&p, "tails"), 4, 0, &r) == 0 && r == 93);
     REQUIRE(call_i2((I2 *)fn(&p, "tails"), 0, 0, &r) == TRAP_BOUNDS);
     REQUIRE(call_i2((I2 *)fn(&p, "floats"), 0, 4, &r) == 0 && r == 15);
-    REQUIRE(call_i2((I2 *)fn(&p, "floats"), 2, 1, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "floats"), 2, 1, &r) == TRAP_ORDER);
     REQUIRE(call_i2((I2 *)fn(&p, "many"), 0, 1, &r) == 0 && r == 409348);
     REQUIRE(call_i2((I2 *)fn(&p, "many"), 5, 1, &r) == 0 && r == 404708);
-    REQUIRE(call_i2((I2 *)fn(&p, "many"), 6, 1, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "many"), 6, 1, &r) == TRAP_END);
     REQUIRE(call_i2((I2 *)fn(&p, "chain"), 1, 2, &r) == 0 && r == 355);
     REQUIRE(call_i2((I2 *)fn(&p, "chain"), 5, -1, &r) == 0 && r == 452);
     REQUIRE(call_i2((I2 *)fn(&p, "rebase"), 2, 0, &r) == 0 && r == 304);
@@ -1052,15 +1052,15 @@ TEST_CASE(stored_slices)
     REQUIRE(call_i2((I2 *)fn(&p, "spans"), 1, 2, &r) == 0 && r == 522207);
     REQUIRE(call_i2((I2 *)fn(&p, "spans"), 6, 0, &r) == 0 && r == 7);
     REQUIRE(call_i2((I2 *)fn(&p, "spans"), 7, 0, &r) == TRAP_BOUNDS);
-    REQUIRE(call_i2((I2 *)fn(&p, "spans"), 1, 6, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "spans"), 1, 6, &r) == TRAP_END);
     REQUIRE(call_i2((I2 *)fn(&p, "table"), 1, 2, &r) == 0 && r == 10402);
     REQUIRE(call_i2((I2 *)fn(&p, "table"), 4, 3, &r) == 0 && r == 10310);
-    REQUIRE(call_i2((I2 *)fn(&p, "table"), 1, 4, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "table"), 1, 4, &r) == TRAP_END);
     REQUIRE(call_i2((I2 *)fn(&p, "table"), 0, -1, &r) == TRAP_BOUNDS);
     REQUIRE(call_i2((I2 *)fn(&p, "deep"), 1, 2, &r) == 0 && r == 314);
     REQUIRE(call_i2((I2 *)fn(&p, "deep"), 0, 0, &r) == 0 && r == 401);
     REQUIRE(call_i2((I2 *)fn(&p, "deep"), 4, 0, &r) == TRAP_BOUNDS);
-    REQUIRE(call_i2((I2 *)fn(&p, "deep"), 5, 0, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "deep"), 5, 0, &r) == TRAP_END);
     REQUIRE(call_i2((I2 *)fn(&p, "walk"), 2, 7, &r) == 0 && r == 430);
     REQUIRE(call_i2((I2 *)fn(&p, "walk"), 0, 0, &r) == 0 && r == 505);
     REQUIRE(call_i2((I2 *)fn(&p, "walk"), 5, 1, &r) == 0 && r == 123451);
@@ -5310,13 +5310,13 @@ TEST_CASE(many_pointers)
     int64_t r = 0;
     REQUIRE(call_i2((I2 *)fn(&p, "view"), 2, 5, &r) == 0 && r == 3051);
     REQUIRE(call_i2((I2 *)fn(&p, "view"), 0, 2, &r) == 0 && r == 2049);
-    REQUIRE(call_i2((I2 *)fn(&p, "view"), 4, 3, &r) == TRAP_BOUNDS);
-    REQUIRE(call_i2((I2 *)fn(&p, "view"), 0, -1, &r) == TRAP_BOUNDS);
-    REQUIRE(call_i2((I2 *)fn(&p, "view"), -1, 2, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "view"), 4, 3, &r) == TRAP_ORDER);
+    REQUIRE(call_i2((I2 *)fn(&p, "view"), 0, -1, &r) == TRAP_NEGATIVE_END);
+    REQUIRE(call_i2((I2 *)fn(&p, "view"), -1, 2, &r) == TRAP_ORDER);
     REQUIRE(call_i2((I2 *)fn(&p, "view"), 3, 4, &r) == TRAP_BOUNDS);
     REQUIRE(call_i2((I2 *)fn(&p, "ends"), 5, 0, &r) == 0 && r == 554);
     REQUIRE(call_i2((I2 *)fn(&p, "ends"), 9, 8, &r) == 0 && r == 966);
-    REQUIRE(call_i2((I2 *)fn(&p, "ends"), -1, 0, &r) == TRAP_BOUNDS);
+    REQUIRE(call_i2((I2 *)fn(&p, "ends"), -1, 0, &r) == TRAP_NEGATIVE_END);
     REQUIRE(call_i2((I2 *)fn(&p, "ends"), 3, 3, &r) == TRAP_BOUNDS);
     REQUIRE(call_i2((I2 *)fn(&p, "ends"), INT64_MAX, 0, &r) == TRAP_OVERFLOW);
 
@@ -7541,8 +7541,8 @@ static const CallCase COMPILE_TIME_CASES[] = {
     { "ct42", 1, 0, 1229, 0 },
     { "ct42", -2, 3, 1329, 0 },
     { "ct42", 7, 8, 1429, 0 },
-    { "ct42", 7, -1, 0, TRAP_BOUNDS },
-    { "ct42", 7, 9, 0, TRAP_BOUNDS },
+    { "ct42", 7, -1, 0, TRAP_EMPTY },
+    { "ct42", 7, 9, 0, TRAP_END },
     { "ct42", 7, 10, 0, TRAP_BOUNDS },
     { "ct43", 1, 0, 70205714, 0 },
     { "ct43", 2, 5, 80206671, 0 },
@@ -7558,20 +7558,20 @@ static const CallCase COMPILE_TIME_CASES[] = {
     { "ct45", 4, 2, 0, TRAP_BOUNDS },
     { "ct45", -1, 2, 0, TRAP_BOUNDS },
     { "ct45", 0, 3, 1, 0 },
-    { "ct45", 3, 3, 0, TRAP_BOUNDS },
-    { "ct45", 4, 4, 0, TRAP_BOUNDS },
-    { "ct45", 0, 5, 0, TRAP_BOUNDS },
+    { "ct45", 3, 3, 0, TRAP_ORDER },
+    { "ct45", 4, 4, 0, TRAP_END },
+    { "ct45", 0, 5, 0, TRAP_ROOM },
     { "ct45", 1, 5, 805, 0 },
     { "ct45", 13, 5, 1705, 0 },
     { "ct45", 0, 12, 0, 0 },
-    { "ct45", -1, 6, 0, TRAP_RANGE },
+    { "ct45", -1, 6, 0, TRAP_NEGATIVE },
     { "ct45", 5, 6, 5, 0 },
-    { "ct45", -1, 7, 0, TRAP_RANGE },
+    { "ct45", -1, 7, 0, TRAP_NEGATIVE },
     { "ct45", 2, 7, 205, 0 },
     { "ct45", 0, 8, 103, 0 },
     { "ct45", 1, 8, 0, TRAP_BOUNDS },
     { "ct45", 3, 9, 0, 0 },
-    { "ct45", 4, 9, 0, TRAP_BOUNDS },
+    { "ct45", 4, 9, 0, TRAP_EMPTY },
     { "ct46", 1, 2, 1244617, 0 },
     { "ct46", 5, -3, 1352961, 0 },
     { "ct46", -7, 4, 1027901, 0 },
@@ -7589,7 +7589,7 @@ static const CallCase COMPILE_TIME_CASES[] = {
     { "ct50", -7, -52, 3555, 0 },
     { "ct51", 1, 3, 604994277170829332, 0 },
     { "ct51", -7, 9, 580591958794835764, 0 },
-    { "ct51", 1, 2, 0, TRAP_BOUNDS },
+    { "ct51", 1, 2, 0, TRAP_LENGTHS },
     { "ct52", 1, 3, 3147670, 0 },
     { "ct52", 999, -5, 3750462, 0 },
     { "ct53", 1, 3, 800189, 0 },
@@ -9719,8 +9719,8 @@ static const CallCase OWN_ALLOCATORS_CASES[] = {
     { "al12", 4, 1, 118394366, 0 },
     { "al13", 4, 1, 138510722273, 0 },
     { "al1", 14, 0, 0, TRAP_MEMORY },
-    { "al1", -1, 0, 0, TRAP_RANGE },
-    { "al2", 1, -1, 0, TRAP_RANGE },
+    { "al1", -1, 0, 0, TRAP_NEGATIVE },
+    { "al2", 1, -1, 0, TRAP_NEGATIVE },
     { "al3", 1, 2, 0, TRAP_ALLOCATOR },
 };
 
@@ -9994,15 +9994,15 @@ static const CallCase STRING_VIEW_CASES[] = {
     { "sv_fill", 1, 2, 199456, 0 },
     { "sv_fill", 0, 6, 999999, 0 },
     { "sv_fill", 6, 0, 123456, 0 },
-    { "sv_fill", 4, 3, 0, TRAP_BOUNDS },
+    { "sv_fill", 4, 3, 0, TRAP_END },
     { "sv_copy", 0, 3, 456456, 0 },
     { "sv_copy", 2, 0, 121236, 0 },
     { "sv_copy", 0, 2, 345456, 0 },
-    { "sv_copy", 4, 0, 0, TRAP_BOUNDS },
+    { "sv_copy", 4, 0, 0, TRAP_END },
     { "sv_mismatch", 2, 2, 453456, 0 },
     { "sv_mismatch", 3, 3, 456456, 0 },
-    { "sv_mismatch", 2, 3, 0, TRAP_BOUNDS },
-    { "sv_mismatch", 3, 2, 0, TRAP_BOUNDS },
+    { "sv_mismatch", 2, 3, 0, TRAP_LENGTHS },
+    { "sv_mismatch", 3, 2, 0, TRAP_LENGTHS },
     { "sv_equal", 0, 3, 0, 0 },
     { "sv_equal", 0, 0, 10, 0 },
     { "sv_equal", 3, 3, 11, 0 },
@@ -10010,11 +10010,11 @@ static const CallCase STRING_VIEW_CASES[] = {
     { "sv_count", 2, 3, 399, 0 },
     { "sv_count", 0, 8, 897, 0 },
     { "sv_count", 8, 0, 0, 0 },
-    { "sv_count", 7, 2, 0, TRAP_BOUNDS },
-    { "sv_count", -1, 2, 0, TRAP_BOUNDS },
+    { "sv_count", 7, 2, 0, TRAP_END },
+    { "sv_count", -1, 2, 0, TRAP_ORDER },
     { "sv_slice", 2, 3, 6399, 0 },
     { "sv_slice", 7, 1, 1204, 0 },
-    { "sv_slice", 6, 3, 0, TRAP_BOUNDS },
+    { "sv_slice", 6, 3, 0, TRAP_END },
     { "sv_slice", 3, 4, 0, TRAP_BOUNDS },
     { "sv_bytes", 65, 0, 65148, 0 },
     { "sv_bytes", 200, 1, 72149, 0 },

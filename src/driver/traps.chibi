@@ -98,17 +98,35 @@ fn put_callers(c: *check.Checker, n: *jit.Native, trapped: jit.Frame) {
     }
 }
 
+fn put_trap(p: *Program, n: *jit.Native, context: [*]u8, reason: [*]u8) {
+    frame := begin_trap(&p.c, n, context)
+    _ = libc.fputs(reason, libc.c_stderr())
+    put_callers(&p.c, n, frame)
+}
+
 fn on_trap(sig: i32, info: [*]u8, context: [*]u8) {
     p := trap_program
     n := trap_native
-    kind := decode_trap(bitcast([*]u8, libc.program_counter(context)))
-    if p == nil or n == nil or !(kind in u32(ir.TRAP_OVERFLOW)..ir.NTRAPS) {
+    if p == nil or n == nil {
         _ = libc.signal(sig, nil)
         return
     }
 
+    pc := libc.program_counter(context)
+    in_chibi := jit.holds_code(n, pc)
+    kind := if in_chibi then decode_trap(bitcast([*]u8, pc)) else 0
+    if !(kind in u32(ir.TRAP_OVERFLOW)..ir.NTRAPS) {
+        put_trap(p, n, context, if in_chibi then "the processor doesn't know the instruction here\n" else "C code stopped the program here\n")
+        _ = libc.raise(sig)
+        return
+    }
+
+    numbers: [2]int
+    if ir.shows_numbers(kind) {
+        numbers = jit.trapped_numbers(n, context)
+    }
     frame := begin_trap(&p.c, n, context)
-    _ = libc.fputs(c_source.runtime_texts[kind], libc.c_stderr())
+    _ = libc.fprintf(libc.c_stderr(), c_source.runtime_texts[kind], numbers[0], numbers[1])
     _ = libc.fputs("\n", libc.c_stderr())
     put_callers(&p.c, n, frame)
     _ = libc.fflush(nil)
@@ -161,9 +179,7 @@ fn on_abort(sig: i32, info: [*]u8, context: [*]u8) {
     p := trap_program
     n := trap_native
     if p != nil and n != nil {
-        frame := begin_trap(&p.c, n, context)
-        _ = libc.fputs("C's `abort` was called here\n", libc.c_stderr())
-        put_callers(&p.c, n, frame)
+        put_trap(p, n, context, "C's `abort` was called here\n")
     }
     _ = libc.signal(sig, nil)
     libc.abort()

@@ -1,0 +1,35 @@
+package x64
+
+import "../../libc"
+import "std/mem"
+
+fn register(context: [*]u8, number: u32) -> int {
+    return bitcast(int, libc.general_register(context, number))
+}
+
+fn compared_before(code: [*]u8, at: u32, context: [*]u8) -> [2]int {
+    last := code[at - 1]
+    if code[at - 3] & 0xF8 == 0x48 and code[at - 2] == 0x39 and last >= 0xC0 {
+        prefix := code[at - 3]
+        return .[register(context, u32(last & 7 | (prefix & 1) << 3)), register(context, u32(last >> 3 & 7 | (prefix & 4) << 1))]
+    }
+    if at >= 7 and code[at - 7] & 0xFE == 0x48 and code[at - 6] == 0x81 and code[at - 5] >= 0xF8 {
+        return .[register(context, u32(code[at - 5] & 7 | (code[at - 7] & 1) << 3)), int(mem.unaligned_load(i32, code + at - 4))]
+    }
+    if at >= 6 and code[at - 6] == 0x48 and code[at - 5] == 0x3D {
+        return .[register(context, RAX), int(mem.unaligned_load(i32, code + at - 4))]
+    }
+
+    assert(code[at - 4] & 0xFE == 0x48 and code[at - 3] == 0x83 and code[at - 2] >= 0xF8)
+    return .[register(context, u32(code[at - 2] & 7 | (code[at - 4] & 1) << 3)), int(bitcast(i8, last))]
+}
+
+pub fn compared_numbers(code: [*]u8, trap: u32, context: [*]u8) -> [2]int {
+    at: u32 = 3
+    while code[at] != 0x0F or code[at + 1] & 0xF0 != 0x80 or at + 6 +% mem.unaligned_load(u32, code + at + 2) != trap {
+        at += 1
+    }
+
+    numbers := compared_before(code, at, context)
+    return if code[at + 1] & 15 in .{CC_B, CC_BE} then .[numbers[1], numbers[0]] else numbers
+}

@@ -46,7 +46,13 @@ pub fn place_at(n: *Native, pc: u64) -> ?CodePlace {
     return CodePlace.{ sym.decl, token }
 }
 
-fn holds_code(n: *Native, pc: u64) -> bool {
+pub fn trapped_numbers(n: *Native, context: [*]u8) -> [2]int {
+    pc := libc.program_counter(context)
+    start := n.code + symbol_at(n, pc)!!.low
+    return compared_numbers(start, u32(pc - bitcast(u64, start)), context)
+}
+
+pub fn holds_code(n: *Native, pc: u64) -> bool {
     return pc -% bitcast(u64, n.code) < n.code_size
 }
 

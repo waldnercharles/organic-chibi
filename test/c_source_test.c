@@ -728,9 +728,14 @@ count_in_c(const char *source, bool release_fast, const char *sought)
 static u32
 bounds_checks(const char *source, bool release_fast)
 {
-    char trap[32];
-    snprintf(trap, sizeof trap, "chibi_trap(%d, ", TRAP_BOUNDS);
-    return count_in_c(source, release_fast, trap);
+    static const int KINDS[] = { TRAP_BOUNDS, TRAP_ORDER, TRAP_END, TRAP_NEGATIVE_END };
+    u32 n = 0;
+    for (size_t k = 0; k < sizeof KINDS / sizeof KINDS[0]; k++) {
+        char trap[32];
+        snprintf(trap, sizeof trap, "chibi_trap(%d, ", KINDS[k]);
+        n += count_in_c(source, release_fast, trap);
+    }
+    return n;
 }
 
 static u32
@@ -940,7 +945,7 @@ TEST_CASE(drops_bounds_in_release_fast)
                          "export fn both(p: [*]int, n: int, i: int) -> int {\n"
                          "    return at(p[0..n], i) + part(p[0..n], i, n - 1)\n"
                          "}\n";
-    REQUIRE(bounds_checks(source, false) == 6);
+    REQUIRE(bounds_checks(source, false) == 7);
     REQUIRE(bounds_checks(source, true) == 0);
     return true;
 }
@@ -1816,7 +1821,7 @@ static const char *volatile trap_file;
 static volatile int trap_line;
 
 NORETURN void
-chibi_trap(int kind, const char *file, int line)
+chibi_trap(int kind, const char *file, int line, ...)
 {
     trap_file = file;
     trap_line = line;

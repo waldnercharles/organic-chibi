@@ -2771,7 +2771,7 @@ static const BadImport BAD_IMPORTS[] = {
       "const b := import(\"count.h\", .name = traps)\n"
       "const d := import(\"one.h\", .name = local)\n"
       "const g := import(\"count.h\", .name = own)\n",
-      "%1$s/renames.chibi:3:48: index out of bounds while computing `traps` at %1$s/renames.chibi:14:38\n"
+      "%1$s/renames.chibi:3:48: index 9 is out of bounds for a length of 8 while computing `traps` at %1$s/renames.chibi:14:38\n"
       "%1$s/renames.chibi:10:9: `g` depends on itself through `own`\n"
       "%1$s/renames.chibi:13:38: `SH_COUNT` can't be named `a count`: a name starts with a letter or `_` and holds only letters, digits and `_`\n"
       "%1$s/renames.chibi:14:38: `traps` was naming `SH_COUNT`\n"
@@ -3163,7 +3163,7 @@ static const char MOVED_LISTS[] =
 
 enum
 {
-    MAX_RUNS = 8,
+    MAX_RUNS = 16,
 };
 
 static void
@@ -3218,15 +3218,95 @@ runs_alike(const char *text, const char *const *runs, u32 nruns)
 TEST_CASE(finds_lists_again)
 {
     static const char *const RUNS[] = {
-        "21 %s:21: trap: index out of bounds\n",
-        "1 %s:26: trap: index out of bounds\n",
-        "21 %s:31: trap: index out of bounds\n",
-        "1 %s:36: trap: index out of bounds\n",
-        "11 %s:41: trap: index out of bounds\n",
+        "21 %s:21: trap: index 1 is out of bounds for a length of 1\n",
+        "1 %s:26: trap: index 1 is out of bounds for a length of 1\n",
+        "21 %s:31: trap: index 1 is out of bounds for a length of 1\n",
+        "1 %s:36: trap: index 1 is out of bounds for a length of 0\n",
+        "11 %s:41: trap: index 1 is out of bounds for a length of 0\n",
         "10 done\n",
         "10 done\n",
     };
     REQUIRE(runs_alike(MOVED_LISTS, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
+static const char SHOWN_NUMBERS[] =
+    "import \"std/os\"\n"
+    "\n"
+    "struct Item { weight: int, kind: u8 }\n"
+    "struct Bag { gold: int, items: [..]Item }\n"
+    "\n"
+    "fn nth(xs: []i32, i: i32) -> i32 {\n"
+    "    return xs[i]\n"
+    "}\n"
+    "\n"
+    "fn cell(grid: *[3][4]u8, y: int, x: u8) -> u8 {\n"
+    "    return grid[y][x]\n"
+    "}\n"
+    "\n"
+    "fn part(xs: []i32, from: int, to: int) -> int {\n"
+    "    return xs[from..to].len\n"
+    "}\n"
+    "\n"
+    "fn mixed(xs: []i32, a: int, b: int, c: int, d: int) -> int {\n"
+    "    e := a ^ b\n"
+    "    f := b ^ c\n"
+    "    g := c ^ d\n"
+    "    h := a + d\n"
+    "    return int(xs[e + f]) ^ int(xs[g + h]) ^ a ^ b ^ c ^ d ^ e ^ f ^ g ^ h\n"
+    "}\n"
+    "\n"
+    "fn changed(bag: *Bag, n: int) {\n"
+    "    switch n {\n"
+    "        10 => _ = bag.items.remove(n)\n"
+    "        11 => bag.items.insert(n, Item.{ 1, 2 })\n"
+    "        12 => bag.items.remove_range(n / 4, 2)\n"
+    "        13 => bag.items.resize(-n)\n"
+    "        14 => while true { _ = bag.items.pop() }\n"
+    "        _ => while true { bag.items.push_reserved(Item.{ 3, 4 }) }\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "xs := i32.[1, 2, 3, 4, 5]\n"
+    "grid: [3][4]u8\n"
+    "bag: Bag\n"
+    "bag.items.resize(4)\n"
+    "n := os.args.len\n"
+    "switch n {\n"
+    "    1 => _ = nth(xs[0..], -2)\n"
+    "    2 => _ = cell(&grid, n, 200)\n"
+    "    3 => _ = cell(&grid, n, 1)\n"
+    "    4 => _ = part(xs[0..], n, 2)\n"
+    "    5 => _ = part(xs[0..], 1, n + 4)\n"
+    "    6 => println(\"{}\", xs[n..].len)\n"
+    "    7 => xs[1..n - 2] = xs[0..n - 4]\n"
+    "    8 => _ = mixed(xs[0..], 1, 1, 3, n - 2)\n"
+    "    9 => println(\"{}\", \"slime\"[n])\n"
+    "    16 => println(\"{}\", xs[0..].ptr[0..9 - n].len)\n"
+    "    _ => changed(&bag, n)\n"
+    "}\n";
+
+TEST_CASE(shows_numbers_in_traps)
+{
+    static const char *const RUNS[] = {
+        "%s:7: trap: index -2 is out of bounds for a length of 5\n",
+        "%s:11: trap: index 200 is out of bounds for a length of 4\n",
+        "%s:11: trap: index 3 is out of bounds for a length of 3\n",
+        "%s:15: trap: a range can't start at 4 and end at 2\n",
+        "%s:15: trap: a range can't end at 9 with a length of 5\n",
+        "%s:48: trap: index 6 is out of bounds for a length of 5\n",
+        "%s:49: trap: a copy needs equal lengths, found 4 and 3\n",
+        "%s:23: trap: index 12 is out of bounds for a length of 5\n",
+        "%s:51: trap: index 9 is out of bounds for a length of 5\n",
+        "%s:28: trap: index 10 is out of bounds for a length of 4\n",
+        "%s:29: trap: index 11 is out of bounds for a length of 4\n",
+        "%s:30: trap: a range can't start at 3 and end at 2\n",
+        "%s:31: trap: a count can't be negative\n",
+        "%s:32: trap: the list is empty\n",
+        "%s:33: trap: the list has no reserved room left\n",
+        "%s:52: trap: a range can't end at -7\n",
+    };
+    REQUIRE(runs_alike(SHOWN_NUMBERS, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;
 }
 
@@ -3646,7 +3726,7 @@ TEST_CASE(runs_own_allocators)
         "0 0\n"
         "4224 544 19 2 5\n"
         "288 107 1\n"
-        "%s:141: trap: value out of range\n",
+        "%s:141: trap: a count can't be negative\n",
         "0 2 100 imp 0\n"
         "0 0\n"
         "4224 544 19 2 5\n"
@@ -3784,7 +3864,7 @@ TEST_CASE(runs_arenas)
         "1038123 149999 7 658080\n"
         "dddddddddddddddd 1 10\n"
         "748 bat 1\n"
-        "%s:90: trap: value out of range\n",
+        "%s:90: trap: a count can't be negative\n",
         "123 1 4096\n"
         "1038123 149999 7 658080\n"
         "dddddddddddddddd 1 10\n"
@@ -4157,7 +4237,7 @@ TEST_CASE(points_constants_at_variables)
         "1 speed 10\n"
         "2 path 6\n"
         "6 1\n"
-        "%s:60: trap: index out of bounds\n",
+        "%s:60: trap: index 3 is out of bounds for a length of 3\n",
         "4 4.75 2 9 7 0\n"
         "80706050403ff01 1 12 changed 8\n"
         "1 speed 10\n"
@@ -5008,9 +5088,9 @@ static const char MOVED_CHECKS[] =
 TEST_CASE(moved_checks_keep_lines)
 {
     static const char *const RUNS[] = {
-        "%s:20: trap: index out of bounds\n",
+        "%s:20: trap: index 2 is out of bounds for a length of 2\n",
         "%s:25: trap: division by zero\n",
-        "%s:30: trap: index out of bounds\n",
+        "%s:30: trap: a range can't end at 9 with a length of 2\n",
         "%s:35: trap: unexpected nil\n",
         "%s:40: trap: division by zero\n",
     };
@@ -5321,7 +5401,28 @@ static const char CALLED_TRAPS[] =
     "if n == 8 { _ = same(\"slime\", bitcast([*]u8, u64(0x12340))[0:5]) }\n"
     "if n == 9 { _ = measure(bitcast([*]u8, u64(n - 1))) }\n"
     "if n == 10 { _ = digits(60); _ = greet(bitcast([*]u8, u64(0x12340))) }\n"
-    "if n == 11 { _ = digits(60); sort_by(xs[0..], bitcast(extern fn(a: *int, b: *int) -> i32, u64(0x12340))) }\n";
+    "if n == 11 { _ = digits(60); sort_by(xs[0..], bitcast(extern fn(a: *int, b: *int) -> i32, u64(0x12340))) }\n"
+    "if n == 12 { halt() }\n"
+    "\n"
+    "extern fn chibi_test_stops()\n"
+    "\n"
+    "fn halt() {\n"
+    "    chibi_test_stops()\n"
+    "}\n";
+
+void chibi_test_stops(void);
+
+void
+chibi_test_stops(void)
+{
+    __builtin_trap();
+}
+
+#ifdef __x86_64__
+#define TRAP_SIGNAL SIGILL
+#else
+#define TRAP_SIGNAL SIGTRAP
+#endif
 
 typedef struct TracedRun {
     int signal;
@@ -5329,16 +5430,16 @@ typedef struct TracedRun {
 } TracedRun;
 
 static const TracedRun TRACED_RUNS[] = {
-    { SIGABRT, "@:11: trap: index out of bounds\n"
+    { SIGABRT, "@:11: trap: index 36 is out of bounds for a length of 3\n"
                "    @:16 in wide\n"
                "    @:78\n" },
-    { SIGABRT, "@:11: trap: index out of bounds\n"
+    { SIGABRT, "@:11: trap: index 7 is out of bounds for a length of 3\n"
                "    @:21 in ordered.fn1\n"
                "    @:21 in ordered\n"
                "    @:79\n" },
-    { SIGABRT, "@:11: trap: index out of bounds\n"
+    { SIGABRT, "@:11: trap: index 5 is out of bounds for a length of 3\n"
                "    @:25 in by_limit\n" },
-    { SIGABRT, "@:11: trap: index out of bounds\n"
+    { SIGABRT, "@:11: trap: index 7 is out of bounds for a length of 3\n"
                "    @:33 in down\n"
                "    @:33 in down\n"
                "    @:33 in down\n"
@@ -5371,6 +5472,8 @@ static const TracedRun TRACED_RUNS[] = {
                "    @:87\n" },
     { SIGSEGV, "@:73: trap: no access to 0x12340; " WILD_POINTER
                "    @:88\n" },
+    { TRAP_SIGNAL, "@:94: trap: C code stopped the program here\n"
+                   "    @:89\n" },
 };
 
 static void
@@ -5773,7 +5876,7 @@ TEST_CASE(traps_on_caller_lines)
     char source[64], program[64], want[128];
     snprintf(source, sizeof source, "%s/grow.chibi", dir);
     snprintf(program, sizeof program, "%s/grow", dir);
-    snprintf(want, sizeof want, "%s:4: trap: index out of bounds\n", source);
+    snprintf(want, sizeof want, "%s:4: trap: the list is empty\n", source);
     bool ok = write_file(dir, "grow.chibi", RUN_GROWABLE);
 
     ok = ok && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, "", 3, 0);
@@ -6136,7 +6239,7 @@ TEST_CASE(writes_c)
               write_file(dir, "pair.chibi", PAIR);
 
     Drive d = drive((char *[]){ "chibi", "c", a, b, NULL });
-    const char *runtime = strstr(d.out, "\nchibi_trap(int kind, const char *file, int line)\n");
+    const char *runtime = strstr(d.out, "\nchibi_trap(int kind, const char *file, int line, ...)\n");
     const char *lines = strstr(d.out, "\n#line ");
     char adapter[160];
     snprintf(
@@ -7353,6 +7456,7 @@ TEST_SUITE(driver_tests)
     setenv("XDG_CACHE_HOME", "/dev/null", 1);
     RUN_TEST_CASE(builds_programs);
     RUN_TEST_CASE(finds_lists_again);
+    RUN_TEST_CASE(shows_numbers_in_traps);
     RUN_TEST_CASE(passes_context);
     RUN_TEST_CASE(keeps_linked_constants);
     RUN_TEST_CASE(runs_own_allocators);

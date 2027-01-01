@@ -34,7 +34,20 @@ pub const TRAP_ITEM := 20
 pub const TRAP_COUNT := 21
 pub const TRAP_NUMBER := 22
 pub const TRAP_SET_NUMBER := 23
-pub const NTRAPS := 24
+pub const TRAP_ORDER := 24
+pub const TRAP_END := 25
+pub const TRAP_NEGATIVE_END := 26
+pub const TRAP_LENGTHS := 27
+pub const TRAP_EMPTY := 28
+pub const TRAP_ROOM := 29
+pub const TRAP_NEGATIVE := 30
+pub const NTRAPS := 31
+
+pub const NO_LENGTH := 0x7FFFFFFFFFFFFFFF
+
+pub fn shows_numbers(trap: u32) -> bool {
+    return trap in .{TRAP_BOUNDS, TRAP_ORDER, TRAP_END, TRAP_NEGATIVE_END, TRAP_LENGTHS}
+}
 
 pub const QUOTE_OPEN := 0
 pub const QUOTE_CONST := 1

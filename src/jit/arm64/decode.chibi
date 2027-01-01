@@ -1,0 +1,28 @@
+package arm64
+
+import "../../libc"
+
+fn register(context: [*]u8, number: u32) -> int {
+    return if number == ZR then 0 else bitcast(int, libc.general_register(context, number))
+}
+
+fn compared_by(word: u32, context: [*]u8) -> [2]int {
+    left := register(context, word >> 5 & 31)
+    if word & 0xFFE0FC1F == 0xEB00001F {
+        return .[left, register(context, word >> 16 & 31)]
+    }
+
+    assert(word & 0xFF80001F == 0xF100001F)
+    return .[left, int((word >> 10 & 0xFFF) << (word >> 22 & 1) * 12)]
+}
+
+pub fn compared_numbers(code: [*]u8, trap: u32, context: [*]u8) -> [2]int {
+    words := bitcast([*]u32, code)
+    at: u32 = 1
+    while words[at] & 0xFF000010 != 0x54000000 or at + (words[at] >> 5 & 0x7FFFF) != trap / 4 {
+        at += 1
+    }
+
+    numbers := compared_by(words[at - 1], context)
+    return if words[at] & 15 in .{u32(Cond.lo), u32(Cond.ls)} then .[numbers[1], numbers[0]] else numbers
+}

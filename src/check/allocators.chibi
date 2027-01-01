@@ -433,7 +433,7 @@ fn own_method(c: *Checker, type: TypeId, name: NameId) -> NameId {
         return false
     }
     if c.stack[first_arg + 2].operand.type == OPERAND_LOCAL and !c.release_fast and !is_own_file(c, file) {
-        emit(c, .assert, .a = check_emit(c, .ge, .i64, count_value(c, first_arg + 2), ir_const(c, .i64, 0)), .b = ir.TRAP_RANGE)
+        emit(c, .assert, .a = check_emit(c, .ge, .i64, count_value(c, first_arg + 2), ir_const(c, .i64, 0)), .b = ir.TRAP_NEGATIVE)
     }
     reload_count(c, first_arg + 2)
     return true

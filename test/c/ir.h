@@ -42,6 +42,13 @@ typedef enum
     TRAP_COUNT,
     TRAP_NUMBER,
     TRAP_SET_NUMBER,
+    TRAP_ORDER,
+    TRAP_END,
+    TRAP_NEGATIVE_END,
+    TRAP_LENGTHS,
+    TRAP_EMPTY,
+    TRAP_ROOM,
+    TRAP_NEGATIVE,
     NTRAPS,
 } TrapKind;
 
