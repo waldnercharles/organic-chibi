@@ -2575,9 +2575,7 @@ fn parse_enum(p: *Parser, named: bool = false) {
         return
     }
 
-    if bare == .break {
-        emit(p, .break_start, label)
-    }
+    emit(p, .break_start, label)
     parse_binary(p, PREC_OR)
     emit(p, NodeKind(u8(bare) + 2), label)
 }

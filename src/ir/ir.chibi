@@ -56,6 +56,8 @@ pub const CONTEXT_ROOT := 0xFFFFFFFD
 pub const COLUMN_VIEW: u32 = 1
 pub const ZERO_PARTS := IR_CONST
 pub const UNSET_PARTS := IR_CONST | 1
+pub const REPEAT_SWITCH: u32 = 1
+pub const NO_SWITCH := 0xFFFFFFFF
 
 pub struct IrSlot {
     name: kinds.NameId,
@@ -147,6 +149,16 @@ pub fn is_own_place(ops: @soa []IrOp, address: u32) -> bool {
         x = ops[x].a
     }
     return x & IR_CONST == 0 and ops[x].kind in .{.addr, .result}
+}
+
+pub fn repeated_switch(ops: @soa []IrOp, loop: u32) -> u32 {
+    at := loop + 2
+    return if ops[loop + 1].kind == .load and ops[at].kind == .switch and ops[at].a == loop + 1 then at else NO_SWITCH
+}
+
+pub fn repeats_constant(ops: @soa []IrOp, i: u32) -> bool {
+    slot := ops[ops[i].a + 1].a
+    return ops[i - 1].kind == .store and ops[i - 1].a == slot and ops[i - 1].b & IR_CONST != 0
 }
 
 fn only_reads(c: *Checker, decl: u32, depth: u32) -> bool {

@@ -115,6 +115,7 @@ extern const char LOCAL_CONSTANTS[];
 extern const char EQUAL_ARRAYS[];
 extern const char WHOLE_BITCASTS[];
 extern const char UNDEFINED_MARKS[];
+extern const char REPEATED_ARMS[];
 extern const u32 NBACKEND_PROGRAMS;
 
 #endif

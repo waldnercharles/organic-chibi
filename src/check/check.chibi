@@ -3864,6 +3864,41 @@ fn order_key(c: *Checker, type: TypeId, bits: u64 = 0) -> u64 {
     return if signed_type(c, type) then bits ^ 1 << 63 else bits
 }
 
+pub fn case_span(list: [*]u32, values: *u64) -> u64 {
+    n := list[0]
+    if n < 4 {
+        return 0
+    }
+
+    for k in 0..n {
+        w := list + 2 + 5 * k
+        values.* +%= (u64(w[2]) | u64(w[3]) << 32) -% (u64(w[0]) | u64(w[1]) << 32) +% 1
+    }
+
+    last := list + 2 + 5 * (n - 1)
+    span := (u64(last[2]) | u64(last[3]) << 32) -% (u64(list[2]) | u64(list[3]) << 32) +% 1
+    return if span <= 8 * u64(n) and 10 * values.* >= 4 * span then span else 0
+}
+
+pub fn arm_for(c: *Checker, type: TypeId, list: [*]u32, bits: u64) -> u32 {
+    flip := order_key(c, type)
+    first: u32 = 0
+    last := list[0]
+    while first < last {
+        middle := (first + last) / 2
+        w := list + 2 + 5 * middle
+        if (u64(w[2]) | u64(w[3]) << 32) ^ flip < bits ^ flip {
+            first = middle + 1
+        } else {
+            last = middle
+        }
+    }
+
+    w := list + 2 + 5 * first
+    found := first < list[0] and (u64(w[0]) | u64(w[1]) << 32) ^ flip <= bits ^ flip
+    return if found then w[4] else list[1]
+}
+
 fn bits_exact(c: *Checker, type: TypeId, bits: u64) -> u32 {
     kind := c.types[type].kind
     if kind == .float {
@@ -6511,6 +6546,9 @@ fn labeled_loop(c: *Checker, label: u32) -> ?*Loop {
 }
 
 fn given_type(c: *Checker, target: ?*Loop) -> TypeId {
+    if target and target.dispatch {
+        return target.type
+    }
     if !target or !target.value or fails_apart(c, target.peers.type) {
         return .none
     }
@@ -9753,7 +9791,7 @@ fn innermost_loop(c: *Checker) -> ?*Loop {
     k := u32(c.loops.len)
     while k > c.body.loops {
         k -= 1
-        if !c.loops[k].block {
+        if !c.loops[k].block and !c.loops[k].dispatch {
             return &c.loops[k]
         }
     }
@@ -17306,6 +17344,9 @@ fn ends_item(c: *Checker, brace: u32) -> bool {
             }
             .case_body, .break_start => {
                 block := value_block(c, m)
+                if block and block.dispatch {
+                    return block.type == .none
+                }
                 if !block or !block.value {
                     return NodeKind(marker - OPERAND_MARKER) == .break_start
                 }
@@ -20328,6 +20369,11 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v_in: Operand, reache
 
 @cold fn leave_loops(c: *Checker, file: u32, token: u32, target: *Loop, v_token: u32, v_in: Operand) -> Operand {
     v := v_in
+    if target.dispatch and is_place(v) and switches_union(c, v) {
+        kept := keep_address(c, v)
+        run_defers(c, target.defers, token, LEAVE_OK, 0)
+        return kept_place(c, kept, v)
+    }
     if target.value and !target.peer and v.type != OPERAND_NEVER {
         v = convert(c, file, v_token, v, target.type)
     }
@@ -20348,23 +20394,44 @@ fn switch_at(c: *Checker, at: u32) -> *Switch {
     return &c.switches[k]
 }
 
+fn exit_join(target: *Loop) -> u32 {
+    return if target.dispatch then target.next else target.loop
+}
+
 @noinline fn reach_target(c: *Checker, target: *Loop, is_break: bool) {
     copies := target.marker == NO_SLOT and !target.dispatch
     if is_break {
-        may_skip := !target.block and !copies and target.next != target.loop
-        seen := target.broken or may_skip or target.dispatch and switch_at(c, target.loop).reaches
-        reach_join(c, target.loop, target.facts, target.paths, seen)
+        may_skip := if target.dispatch then switch_at(c, target.next).reaches else !target.block and !copies and target.next != target.loop
+        reach_join(c, exit_join(target), target.facts, target.paths, target.broken or may_skip)
     } else if copies {
         reach_join(c, target.next, target.facts, target.paths, target.continued)
     }
 }
 
-fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
+@noinline fn next_subject(c: *Checker, file: u32, token: u32, target: *Loop, v: Operand) -> Operand {
+    s := switch_at(c, target.next)
+    if s.type == .none or v.type in .{.none, OPERAND_NEVER} {
+        return poison
+    }
+    assert(target.slot != NO_SLOT)
+    return if s.tagged != 0 then same_union(c, file, token, s, v) else convert(c, file, token, v, target.type)
+}
+
+@noinline fn repeat_switch(c: *Checker, file: u32, token: u32, target: *Loop, v: Operand) {
+    if v.type == .none {
+        return
+    }
+    s := switch_at(c, target.next)
+    store_local(c, target.slot, if s.tagged != 0 then read_again(c, file, token, s, v) else v)
+    emit(c, .repeat, .a = target.loop, .b = ir.REPEAT_SWITCH)
+}
+
+@noinline fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
     is_break := kind <= .break_value
     form := u32(kind) - u32(if is_break then NodeKind.break else NodeKind.continue)
     v_token := if form == 2 then c.stack[c.stack.len - 1].token else token
     v := if form == 2 then pop(c) else poison
-    if kind == .break_value {
+    if form == 2 {
         _ = pop(c)
     }
     push(c, token, OPERAND_STMT, 0)
@@ -20376,6 +20443,9 @@ fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
             report(c, file, token, .outside_loop)
         }
         return
+    }
+    if target.dispatch and !is_break {
+        v = next_subject(c, file, v_token, target, v)
     }
     if c.defers.len != target.defers and defers_code(c, target.defers) {
         if in_defer(c, target.defers) {
@@ -20396,10 +20466,14 @@ fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
         }
     }
     if !is_break {
-        if form == 2 or target.dispatch {
-            report(c, file, token, .continue_arm)
+        if target.dispatch and form == 2 {
+            repeat_switch(c, file, v_token, target, v)
+        } else if target.dispatch {
+            report(c, file, token, .continue_switch)
         } else if target.block {
             report(c, file, token, .continue_block)
+        } else if form == 2 {
+            report(c, file, token, .continue_value)
         } else if target.next == target.loop {
             emit(c, .repeat, .a = target.loop)
         } else {
@@ -20455,7 +20529,7 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int) -> TypeId {
     if next == .return_value {
         return if c.body.ret == .inferred then .none else c.body.ret
     }
-    if next == .break_value {
+    if next in .{.break_value, .continue_value} {
         return given_type(c, break_target(c, file, end + 1))
     }
     if next == .case {
@@ -21093,6 +21167,38 @@ fn top_switch(c: *Checker) -> *Switch {
     s.declared = slot_at(c, slot).type
 }
 
+fn repeats(c: *Checker, file: u32, s: *Switch) -> bool {
+    f := c.files[file]
+    kinds := f.nodes.kinds
+    last := closing_node(kinds, s.node, .switch_start, .switch)
+    for i in s.node + 1..last {
+        if kinds[i] in .{.comptime_start, .hole_start} or kinds[i] == .continue_value and f.tokens.ids[f.nodes.tokens[i]] == s.label {
+            return true
+        }
+    }
+    return false
+}
+
+@noinline fn open_repeated(c: *Checker, file: u32, s: *Switch, v: Operand) -> Operand {
+    slot := add_slot(c, v.type, s.node)
+    store_local(c, slot, v)
+    if c.facts.len != c.body.facts {
+        drop_assigned(c, file, s.node, .switch_start, .switch)
+    }
+
+    loop := check_emit(c, .loop)
+    c.body.depth += 1
+    push_loop(c, Loop.{
+        .loop = loop,
+        .slot = slot,
+        .dispatch = true,
+        .label = s.label,
+        .type = v.type,
+    })
+    begin_loop(c)
+    return load_local(c, slot)
+}
+
 @noinline fn check_open_switch(c: *Checker, file: u32) {
     s := top_switch(c)
     token := c.stack[c.stack.len - 1].token
@@ -21114,11 +21220,15 @@ fn top_switch(c: *Checker) -> *Switch {
     }
     v = if type != .none then convert(c, file, token, v, type) else poison
     s.type = v.type
+    repeated := s.label != 0 and s.type != .none and repeats(c, file, s)
+    if repeated {
+        v = open_repeated(c, file, s, v)
+    }
     s.facts = u32(c.facts.len)
     s.paths = u32(c.paths.len)
     s.before = c.body.reachable
     if s.type != .none {
-        if k == .error {
+        if k == .error and !repeated {
             find_subject(c, file, s)
         }
         s.at = check_emit(c, .switch, s.type, operand_ir(c, v))
@@ -21127,10 +21237,12 @@ fn top_switch(c: *Checker) -> *Switch {
         s.at = check_emit(c, .switch, .bool, ir_const(c, .bool, 0))
     }
     mark_line(c, token)
-    if s.label != 0 {
+    if repeated {
+        c.loops[c.loops.len - 1].next = s.at
+    } else if s.label != 0 {
         push_loop(c, Loop.{
             .loop = s.at,
-            .next = NO_SLOT,
+            .next = s.at,
             .slot = NO_SLOT,
             .block = true,
             .dispatch = true,
@@ -21266,9 +21378,11 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand) -> ?u64 {
 }
 
 @noinline fn leave_arm(c: *Checker, s: *Switch) {
-    if c.body.reachable {
-        broken := s.label != 0 and c.loops[c.loops.len - 1].broken
-        reach_join(c, s.at, s.facts, s.paths, s.reaches or broken)
+    if c.body.reachable and s.label != 0 {
+        target := &c.loops[c.loops.len - 1]
+        reach_join(c, s.at, target.facts, target.paths, s.reaches or target.broken)
+    } else if c.body.reachable {
+        reach_join(c, s.at, s.facts, s.paths, s.reaches)
     }
     rewind_facts(c, s.facts)
 }
@@ -21474,13 +21588,18 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64) -> ?u64
     s := c.switches.pop()
     c.cases.resize(s.first_case)
     if !s.value {
-        reaches := s.reaches
-        if s.label != 0 {
-            reaches = c.loops.pop().broken or reaches
+        loop := if s.label != 0 then c.loops.pop() else Loop.{ .loop = s.at, .facts = s.facts, .paths = s.paths }
+        c.body.reachable = s.before and (s.reaches or loop.broken)
+        if loop.loop != s.at {
+            emit(c, .exit, .a = loop.loop)
+            end_loop(c, loop.loop)
+            c.body.loop = loop.outer
         }
-        c.body.reachable = s.before and reaches
         if c.paths.len != c.body.paths {
-            settle_join(c, s.at, s.facts, s.paths)
+            settle_join(c, s.at, loop.facts, loop.paths)
+        }
+        if loop.loop != s.at and (loop.nentered != 0 or c.body.exposes) {
+            leave_entered(c, &loop, .exact = true)
         }
         return Operand.{ .type = OPERAND_STMT, .ref = 0 }
     }

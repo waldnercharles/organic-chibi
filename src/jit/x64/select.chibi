@@ -1172,7 +1172,7 @@ fn branch_to(e: *Emit, cond: u8, target: u32, trap: u8) {
     if target == NO_VALUE {
         jit.add_fixup(&e.as, &e.traps[trap])
     } else {
-        e.branches.push(.{ .at = here(&e.as), .target = target })
+        e.branches.push(.{ .at = here(&e.as), .target = target, .owner = e.choosing })
     }
     e.as.at = e.as.at + 4
 }
@@ -2618,12 +2618,36 @@ pub fn prefetch_at(e: *Emit, a: u32) {
     e.release(a)
 }
 
-@noinline pub fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
-    t := e.info[type]
-    w := width(t)
+fn jump_through(e: *Emit, w: u32, r: u32, x: [*]u32) -> u32 {
     mask: u64 = if w != 0 then 0xFFFFFFFFFFFFFFFF else 0xFFFFFFFF
+    last := x + 2 + 5 * (x[0] - 1)
+    lo := u64(x[2]) | u64(x[3]) << 32
+    hi := u64(last[2]) | u64(last[3]) << 32
+    subtract_value(e, SCRATCH2, r, lo, w)
+    if x[1] != NO_VALUE or !e.c.release_fast {
+        compare_value(e, SCRATCH2, (hi -% lo) & mask, w)
+        branch_to(e, CC_A, x[1], ir.TRAP_UNREACHABLE)
+    }
+    disp := lea_rip(&e.as, SCRATCH)
+    load_entry(&e.as, SCRATCH2, SCRATCH, SCRATCH2)
+    alu_rr(&e.as, ALU_ADD, 1, SCRATCH, SCRATCH2)
+    jump_reg(&e.as, SCRATCH)
+    return disp
+}
+
+@noinline pub fn repeat_table(e: *Emit, type: TypeId, slot: u32, x: [*]u32, table: u32) {
+    disp := jump_through(e, width(e.info[type]), e.slot_value(slot, SCRATCH), x)
+    patch_one(&e.as, disp, table)
+}
+
+@noinline pub fn jump_to_arm(e: *Emit, arm: u32) {
+    branch_to(e, JUMP, arm, ir.TRAP_UNREACHABLE)
+}
+
+@noinline pub fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
+    e.choosing = i
+    t := e.info[type]
     x := e.ir.extra.ptr + e.fn.first_extra + b
-    n := x[0]
     fallback := x[1]
     r := e.fetch(a, SCRATCH)
     e.release(a)
@@ -2636,41 +2660,21 @@ pub fn prefetch_at(e: *Emit, a: u32) {
         .table = NO_VALUE,
         .stub = NO_VALUE,
     }
-    e.ranges.clear()
-    count: u64 = 0
-    for k in 0..n {
-        v := x + 2 + 5 * k
-        range := jit.Range.{
-            .lo = u64(v[0]) | u64(v[1]) << 32,
-            .hi = u64(v[2]) | u64(v[3]) << 32,
-            .target = v[4],
-        }
-        e.ranges.push(range)
-        count +%= ((range.hi -% range.lo) & mask) +% 1
-    }
-
-    span := if n != 0 then ((e.ranges[n -% 1].hi -% e.ranges[0].lo) & mask) +% 1 else 0
-    if n >= 4 and span != 0 and span <= 8 * u64(n) and 10 * count >= 4 * span {
-        subtract_value(e, SCRATCH2, SCRATCH, e.ranges[0].lo, w)
-        if fallback != NO_VALUE or !e.c.release_fast {
-            compare_value(e, SCRATCH2, span - 1, w)
-            branch_to(e, CC_A, fallback, ir.TRAP_UNREACHABLE)
-        }
-        disp := lea_rip(&e.as, SCRATCH)
-        load_entry(&e.as, SCRATCH2, SCRATCH, SCRATCH2)
-        alu_rr(&e.as, ALU_ADD, 1, SCRATCH, SCRATCH2)
-        jump_reg(&e.as, SCRATCH)
+    values: u64 = 0
+    span := check.case_span(x, &values)
+    if span != 0 {
+        disp := jump_through(e, width(t), SCRATCH, x)
         s.table = here(&e.as)
-        rel := s.table - (disp + 4)
-        mem.unaligned_store(e.as.code + disp, rel)
+        patch_one(&e.as, disp, s.table)
         e.as.at = e.as.at + 4 * span
-        if count < span and fallback == NO_VALUE {
+        if values < span and fallback == NO_VALUE {
             s.stub = here(&e.as)
             if !e.c.release_fast {
                 branch_to(e, JUMP, NO_VALUE, ir.TRAP_UNREACHABLE)
             }
         }
     } else {
+        e.read_ranges(x)
         search(e, SCRATCH, t, e.ranges, fallback, ir.TRAP_UNREACHABLE)
     }
 
@@ -2680,9 +2684,7 @@ pub fn prefetch_at(e: *Emit, a: u32) {
 
 @noinline pub fn finish_switch(e: *Emit, target: u32, s: *jit.OpenSwitch) {
     arms := e.arm_at[s.first_arm..]
-    for branch in e.branches[s.first_branch..] {
-        patch_one(&e.as, branch.at, arms[branch.target])
-    }
+    e.patch_arms(target, s.first_branch, arms)
     if s.table != NO_VALUE {
         x := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[e.fn.first + target].b
         fallback := if x[1] == NO_VALUE then s.stub else arms[x[1]]
@@ -2700,7 +2702,6 @@ pub fn prefetch_at(e: *Emit, a: u32) {
             next = hi + 1
         }
     }
-    e.branches.resize(s.first_branch)
     e.arm_at.resize(s.first_arm)
 }
 

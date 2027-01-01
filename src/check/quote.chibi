@@ -563,7 +563,7 @@ fn walk_items(c: *Checker, decl: u32, v: CodeValue) {
     if foreign {
         mark_slot_file(c, v.file)
     }
-    if after == .break_value {
+    if after in .{.break_value, .continue_value} {
         c.body.placed_label = break_label(c, file, parent)
     }
     c.placing = handle

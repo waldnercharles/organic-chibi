@@ -497,6 +497,33 @@ fn switches_union(c: *Checker, v: Operand) -> bool {
     return read_tag(c, file, token, s.whole)
 }
 
+fn pointer_to(c: *Checker, place: Operand) -> Operand {
+    return Operand.{ .type = pointer_type(c, place_type(c, place)), .ref = place.ref }
+}
+
+@noinline fn same_union(c: *Checker, file: u32, token: u32, s: *Switch, v: Operand) -> Operand {
+    o := constant_place(c, opened_union(c, file, token, v))
+    if o.type == .none {
+        return poison
+    }
+    if is_place(o) and is_tagged_union(c, place_type(c, o)) {
+        cell := if o.type == OPERAND_LOCAL then slot_cell(c, o.ref) else address_cell(c, value_of(o))
+        if cell == s.cell {
+            return o
+        }
+    }
+    report(c, file, token, .continue_union)
+    return poison
+}
+
+fn read_again(c: *Checker, file: u32, token: u32, s: *Switch, v: Operand) -> Operand {
+    if s.kept == NO_SLOT {
+        return read_tag(c, file, token, v)
+    }
+    store_local(c, s.kept, pointer_to(c, v))
+    return read_tag(c, file, token, kept_place(c, s.kept, v))
+}
+
 fn arm_member(c: *Checker, s: *Switch) -> u32 {
     arm := s.arms - 1
     last := c.cases.len - 1
@@ -507,10 +534,6 @@ fn arm_member(c: *Checker, s: *Switch) -> u32 {
         return NO_SLOT
     }
     return tagged_member(c, s.tagged, c.cases[last].lo ^ order_key(c, s.type))
-}
-
-fn pointer_to(c: *Checker, place: Operand) -> Operand {
-    return Operand.{ .type = pointer_type(c, place_type(c, place)), .ref = place.ref }
 }
 
 fn payload_operand(c: *Checker, file: u32, token: u32, s: *Switch, member: u32) -> Operand {

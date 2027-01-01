@@ -1026,7 +1026,7 @@ fn mark_branch(e: *Emit, target: u32, trap: u8) {
     if target == NO_VALUE {
         jit.add_fixup(&e.as, &e.traps[trap])
     } else {
-        e.branches.push(.{ .at = here(&e.as), .target = target })
+        e.branches.push(.{ .at = here(&e.as), .target = target, .owner = e.choosing })
     }
 }
 
@@ -2135,12 +2135,37 @@ fn move_pair(e: *Emit, d0: u5, d1: u5, a: u32, b: u32) {
     e.move_into(d1, b)
 }
 
-pub fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
-    t := e.info[type]
-    sf := wide(t)
+fn jump_through(e: *Emit, sf: bool, r: u5, x: [*]u32, to: u32) {
     mask: u64 = if sf then 0xFFFFFFFFFFFFFFFF else 0xFFFFFFFF
+    last := x + 2 + 5 * (x[0] - 1)
+    lo := u64(x[2]) | u64(x[3]) << 32
+    hi := u64(last[2]) | u64(last[3]) << 32
+    subtract_imm(e, X17, r, lo, sf)
+    if x[1] != NO_VALUE or !e.c.release_fast {
+        compare_imm(e, X17, (hi -% lo) & mask, sf)
+        mark_branch(e, x[1], ir.TRAP_UNREACHABLE)
+        put(&e.as, BranchIf.{ .cond = .hi })
+    }
+    delta := if to == NO_VALUE then i32(4) else bitcast(i32, to -% here(&e.as))
+    put(&e.as, PcRel.{ .rd = X16, .high = i19(delta) })
+    put(&e.as, LoadIndexed.{ .scaled = true, .extend = .uxtx, .rt = X17, .rn = X16, .rm = X17 })
+    put(&e.as, AddReg.{ .op = .add, .sf = true, .rd = X16, .rn = X16, .rm = X17 })
+    put(&e.as, Jump.{ .op = .br, .rn = X16 })
+}
+
+pub fn repeat_table(e: *Emit, type: TypeId, slot: u32, x: [*]u32, table: u32) {
+    jump_through(e, wide(e.info[type]), e.slot_value(slot, X16), x, table)
+}
+
+pub fn jump_to_arm(e: *Emit, arm: u32) {
+    mark_branch(e, arm, ir.TRAP_UNREACHABLE)
+    put(&e.as, BranchAlways.{})
+}
+
+pub fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
+    e.choosing = i
+    t := e.info[type]
     x := e.ir.extra.ptr + e.fn.first_extra + b
-    n := x[0]
     fallback := x[1]
     r := e.fetch(a, X16)
     e.release(a)
@@ -2152,34 +2177,13 @@ pub fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
         .table = NO_VALUE,
         .stub = NO_VALUE,
     }
-    e.ranges.clear()
-    count: u64 = 0
-    for k in 0..n {
-        w := x + 2 + 5 * k
-        range := jit.Range.{
-            .lo = u64(w[0]) | u64(w[1]) << 32,
-            .hi = u64(w[2]) | u64(w[3]) << 32,
-            .target = w[4],
-        }
-        e.ranges.push(range)
-        count +%= ((range.hi -% range.lo) & mask) +% 1
-    }
-
-    span := if n != 0 then ((e.ranges[n -% 1].hi -% e.ranges[0].lo) & mask) +% 1 else 0
-    if n >= 4 and span != 0 and span <= 8 * u64(n) and 10 * count >= 4 * span {
-        subtract_imm(e, X17, r, e.ranges[0].lo, sf)
-        if fallback != NO_VALUE or !e.c.release_fast {
-            compare_imm(e, X17, span - 1, sf)
-            mark_branch(e, fallback, ir.TRAP_UNREACHABLE)
-            put(&e.as, BranchIf.{ .cond = .hi })
-        }
-        put(&e.as, PcRel.{ .rd = X16, .high = 4 })
-        put(&e.as, LoadIndexed.{ .scaled = true, .extend = .uxtx, .rt = X17, .rn = X16, .rm = X17 })
-        put(&e.as, AddReg.{ .op = .add, .sf = true, .rd = X16, .rn = X16, .rm = X17 })
-        put(&e.as, Jump.{ .op = .br, .rn = X16 })
+    values: u64 = 0
+    span := check.case_span(x, &values)
+    if span != 0 {
+        jump_through(e, wide(t), r, x, NO_VALUE)
         s.table = here(&e.as)
         e.as.at = e.as.at + span
-        if count < span and fallback == NO_VALUE {
+        if values < span and fallback == NO_VALUE {
             s.stub = here(&e.as)
             if !e.c.release_fast {
                 mark_branch(e, NO_VALUE, ir.TRAP_UNREACHABLE)
@@ -2187,6 +2191,7 @@ pub fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
             }
         }
     } else {
+        e.read_ranges(x)
         search(e, r, t, e.ranges, fallback, ir.TRAP_UNREACHABLE)
     }
 
@@ -2196,9 +2201,7 @@ pub fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
 
 pub fn finish_switch(e: *Emit, target: u32, s: *jit.OpenSwitch) {
     arms := e.arm_at[s.first_arm..]
-    for branch in e.branches[s.first_branch..] {
-        patch_one(&e.as, branch.at, arms[branch.target])
-    }
+    e.patch_arms(target, s.first_branch, arms)
     if s.table != NO_VALUE {
         x := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[e.fn.first + target].b
         fallback := if x[1] == NO_VALUE then s.stub else arms[x[1]]
@@ -2216,7 +2219,6 @@ pub fn finish_switch(e: *Emit, target: u32, s: *jit.OpenSwitch) {
             next = hi + 1
         }
     }
-    e.branches.resize(s.first_branch)
     e.arm_at.resize(s.first_arm)
 }
 

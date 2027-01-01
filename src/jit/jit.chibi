@@ -60,6 +60,7 @@ pub struct Literal {
 struct Branch {
     at: u32,
     target: u32,
+    owner: u32,
 }
 
 pub struct Range {
@@ -174,6 +175,7 @@ pub struct Emit {
     features: u32,
     callee: u32,
     context_slot: u32,
+    choosing: u32,
 }
 
 struct Cfa {
@@ -489,6 +491,15 @@ pub fn share_literal(as: *target.Assembler, bits: u64, dbl: bool) -> *Literal {
 
 fn slot_type(e: *Emit, slot: u32) -> TypeId {
     return e.ir.slots[e.fn.first_slot + slot].type
+}
+
+pub fn slot_value(e: *Emit, slot: u32, scratch: u5) -> u5 {
+    h := e.slot_regs[slot]
+    if h != NO_REG {
+        return u5(h & 31)
+    }
+    target.load_part_value(e, e.info[slot_type(e, slot)], scratch, target.STACK, e.slot_offsets[slot])
+    return scratch
 }
 
 pub fn patch(as: *target.Assembler, list: u32, to: u32) {
@@ -931,6 +942,57 @@ pub fn leave_open(e: *Emit, i: u32, o: *Open) {
     falls := i + 1 < e.fn.count and e.ir.ops[e.fn.first + i + 1].kind == .end and o == innermost(e)
     if !falls {
         e.as.jump_later(&o.ends)
+    }
+}
+
+pub fn read_ranges(e: *Emit, list: [*]u32) {
+    e.ranges.clear()
+    for k in 0..list[0] {
+        w := list + 2 + 5 * k
+        e.ranges.push(Range.{
+            .lo = u64(w[0]) | u64(w[1]) << 32,
+            .hi = u64(w[2]) | u64(w[3]) << 32,
+            .target = w[4],
+        })
+    }
+}
+
+pub fn patch_arms(e: *Emit, owner: u32, first: u32, arms: []u32) {
+    kept := first
+    for k in first..u32(e.branches.len) {
+        branch := e.branches[k]
+        if branch.owner == owner {
+            e.as.patch_one(branch.at, arms[branch.target])
+        } else {
+            e.branches[kept] = branch
+            kept += 1
+        }
+    }
+    e.branches.resize(kept)
+}
+
+@noinline fn repeat_switch(e: *Emit, i: u32, loop: u32) {
+    ops := e.ir.ops[e.fn.first..]
+    o := find_open(e, loop)
+    assert(o.form is .loop)
+    start := o.form.loop
+    at := ir.repeated_switch(ops, loop)
+    if at == ir.NO_SWITCH {
+        e.as.jump_back(start)
+        return
+    }
+
+    inner := find_open(e, at)
+    assert(inner.form is .switch)
+    table := inner.form.switch.table
+    x := e.ir.extra.ptr + e.fn.first_extra + ops[at].b
+    e.choosing = at
+    if ir.repeats_constant(ops, i) {
+        target.jump_to_arm(e, e.c.arm_for(ops[at].type, x, constant_bits(e, ops[i - 1].b)))
+    } else if table != NO_VALUE and e.as.here() - table < target.TABLE_REACH {
+        target.repeat_table(e, ops[at].type, ops[loop + 1].a, x, table)
+    } else {
+        e.as.jump_back(start)
     }
 }
 
@@ -2040,6 +2102,10 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
                     leave_open(e, i, o)
                 }
                 .repeat => {
+                    if b == ir.REPEAT_SWITCH {
+                        repeat_switch(e, i, a)
+                        break op
+                    }
                     o := find_open(e, a)
                     assert(o.form is .loop)
                     e.as.jump_back(o.form.loop)

@@ -29,6 +29,8 @@ const SHORT_TEXT := 16
 const RARELY := 1
 const USUALLY := 2
 
+const MOST_COPIED_CASES := 256
+
 const CALLS_UNREAD := 0
 const CALLS_OPEN := 1
 const CALLS_READ := 2
@@ -81,6 +83,7 @@ struct Source {
     context: u32,
     start: u32,
     package_prefixes: [..]string,
+    narms: u32,
 }
 
 struct InlineVisit {
@@ -1186,6 +1189,18 @@ fn mark_cold_call(s: *Source, open: u32, last: u32) {
     }
 }
 
+fn note_repeat(s: *Source, i: u32) {
+    ops := s.code.ops[s.fn.first..]
+    loop := ops[i].a
+    at := if ops[i].b == ir.REPEAT_SWITCH then ir.repeated_switch(ops, loop) else ir.NO_SWITCH
+    if at == ir.NO_SWITCH {
+        s.labels[loop] = 1
+    } else if s.labels[loop] == 0 and !ir.repeats_constant(ops, i) {
+        s.opens[loop] += extra(s, ops[at].b)[0]
+        s.labels[loop] = u8(s.opens[loop] > MOST_COPIED_CASES)
+    }
+}
+
 @noinline fn find_ends(s: *Source) {
     fn_ := s.fn
     ops := s.code.ops[fn_.first..fn_.first + fn_.count]
@@ -1194,6 +1209,7 @@ fn mark_cold_call(s: *Source, open: u32, last: u32) {
     s.links[0..ops.len] = NONE
     s.labels[0..ops.len] = 0
     s.folded[0..ops.len] = 0
+    s.narms = 0
 
     depth: u32 = 0
     npending: u32 = 0
@@ -1234,11 +1250,13 @@ fn mark_cold_call(s: *Source, open: u32, last: u32) {
                 }
             }
             .block, .loop, .if, .switch => {
-                s.labels[i] = u8(kind == .loop)
                 s.opens[i] = 0
                 s.stack[depth] = i
                 s.last[depth] = i
                 depth += 1
+            }
+            .repeat => {
+                note_repeat(s, i)
             }
             .else, .case => {
                 s.links[s.last[depth - 1]] = i
@@ -1785,25 +1803,15 @@ fn put_return(s: *Source, type: TypeId, a: u32, b: u32) {
     }
 }
 
-fn put_switch(s: *Source, i: u32, type: TypeId, a: u32, x: [*]u32) {
-    narms: u32 = 0
-    m := i
-    while m != NONE {
-        s.arms[narms] = m
-        narms += 1
-        m = s.links[m]
-    }
-
-    put_line(s, "switch (%o) {", u64(a))
+fn put_cases(s: *Source, type: TypeId, x: [*]u32, arms: [*]u32) {
     for k in 0..x[0] {
         w := x + 2 + 5 * k
         lo := u64(w[0]) | u64(w[1]) << 32
         hi := u64(w[2]) | u64(w[3]) << 32
-        assert(w[4] < narms)
         if lo == hi {
-            put_line(s, "case %k: goto %L;", lo, u64(type), u64(s.arms[w[4]]))
+            put_line(s, "case %k: goto %L;", lo, u64(type), u64(arms[w[4]]))
         } else {
-            put_line(s, "case %k ... %k: goto %L;", lo, u64(type), hi, u64(type), u64(s.arms[w[4]]))
+            put_line(s, "case %k ... %k: goto %L;", lo, u64(type), hi, u64(type), u64(arms[w[4]]))
         }
     }
     if x[1] == NONE and s.c.release_fast {
@@ -1811,9 +1819,51 @@ fn put_switch(s: *Source, i: u32, type: TypeId, a: u32, x: [*]u32) {
     } else if x[1] == NONE {
         put_line(s, "default: %T;", ir.TRAP_UNREACHABLE)
     } else {
-        put_line(s, "default: goto %L;", u64(s.arms[x[1]]))
+        put_line(s, "default: goto %L;", u64(arms[x[1]]))
     }
     put_line(s, "}")
+}
+
+fn put_repeat(s: *Source, i: u32, loop: u32, b: u32) {
+    ops := s.code.ops[s.fn.first..]
+    at := if b == ir.REPEAT_SWITCH then ir.repeated_switch(ops, loop) else ir.NO_SWITCH
+    known := at != ir.NO_SWITCH and ir.repeats_constant(ops, i)
+    if !known and s.labels[loop] != 0 {
+        put_line(s, "goto %L;", u64(loop))
+        return
+    }
+
+    x := extra(s, ops[at].b)
+    arms := s.arms + s.opens[at]
+    if !known {
+        put_line(s, "switch (%s) {", u64(ops[loop + 1].a))
+        put_cases(s, ops[at].type, x, arms)
+        return
+    }
+
+    arm := s.c.arm_for(ops[at].type, x, s.code.consts[s.fn.first_const + (ops[i - 1].b & ~u32(IR_CONST))].bits)
+    if arm != NONE {
+        put_line(s, "goto %L;", u64(arms[arm]))
+    } else if s.c.release_fast {
+        put_line(s, "__builtin_unreachable();")
+    } else {
+        put_line(s, "%T;", ir.TRAP_UNREACHABLE)
+    }
+}
+
+fn put_switch(s: *Source, i: u32, type: TypeId, a: u32, x: [*]u32) {
+    arms := s.arms + s.narms
+    s.opens[i] = s.narms
+
+    m := i
+    while m != NONE {
+        s.arms[s.narms] = m
+        s.narms += 1
+        m = s.links[m]
+    }
+
+    put_line(s, "switch (%o) {", u64(a))
+    put_cases(s, type, x, arms)
 }
 
 fn is_true(s: *Source, x: u32) -> bool {
@@ -2108,7 +2158,7 @@ fn put_instruction(s: *Source, i: u32) {
             put_line(s, "goto %L;", u64(s.ends[a]))
         }
         .repeat => {
-            put_line(s, "goto %L;", u64(a))
+            put_repeat(s, i, a, b)
         }
         .switch => {
             put_switch(s, i, type, a, extra(s, b))

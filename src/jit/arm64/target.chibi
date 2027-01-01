@@ -47,6 +47,7 @@ pub const CODE_PER_INSTRUCTION := 32
 pub const LITERAL_SEARCH := 8
 pub const WIDE_LITERAL := 0x80000000
 pub const CODE_PER_ARGUMENT := 8
+pub const TABLE_REACH: u32 = 0x3FF00
 pub const CODE_PER_ADAPTER := 24
 pub const CODE_PER_ADAPTER_PARAM := 8
 pub const FUNCTION_ALIGN := 4

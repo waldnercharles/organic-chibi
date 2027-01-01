@@ -1387,7 +1387,7 @@ fn lose_outside(c: *Checker, start: u32, first: u32, n: u32) {
         for &e in c.entered[first:n] {
             fact := FACT_CELL | FACT_DROPPED | e.cell
             if e.lost and target.broken_at > start {
-                c.paths.push(PathFact.{ .fact = fact, .join = target.loop })
+                c.paths.push(PathFact.{ .fact = fact, .join = exit_join(target) })
             }
             if e.lost and continued and copies {
                 c.paths.push(PathFact.{ .fact = fact, .join = target.next })

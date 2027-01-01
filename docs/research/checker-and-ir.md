@@ -839,6 +839,7 @@ Both aim at the same machine code: each instruction ends with its own indirect j
   - A `continue name value` whose value is known at compile time becomes a direct jump, as in Zig and Rust.
   - Any other `continue` becomes a bounds check plus its own indirect jump through the switch's one table. That is the code Zig's x86_64 backend emits.
   - The C backend asks for the same with computed `goto`, which works on clang, the release compiler. WebAssembly gets `br_table`, and GPU code gets `loop` and `switch`.
+  - **Built 2027-01-01** ([../decisions.md](../decisions.md)), with a copy of the `switch` at each `continue` in C instead of computed `goto`, on which clang 22.1.8 crashes and GCC 16.2.1 writes broken assembly in rare programs.
   - Pros: a guarantee no C compiler gives, nothing new to learn, no label addresses in data, and a structured IR.
   - Cons: code that relies on labels as values, such as some C interpreters, must be rewritten for the C translator.
 - **C. Keep the labeled switch with no guarantee,** as Zig does. Nothing to promise, but a backend change can quietly merge the jumps again.
@@ -848,7 +849,7 @@ Both aim at the same machine code: each instruction ends with its own indirect j
 ### 6.4 What the IR keeps
 
 - **A call marked as a tail call.** The checker has already enforced section 6.2's rules. Every backend must honour the mark or reject the target before code generation, so LLVM's "failed to perform tail call elimination" never reaches a user, as it does in Clang, Zig and Odin.
-- **A labeled switch as its own structure,** with `continue name value` as a dispatch instruction that names it. Lowering it to "assign and jump back to the top" would lose the per-site jumps that section 6.3 promises. Zig's AIR has the same pair, `loop_switch_br` and `switch_dispatch` (0.14). Its SPIR-V backend lowers them to a loop around a switch on a variable, and its C backend to one shared `switch`. Per-site dispatch survives only in backends that keep the instruction until they emit code.
+- **A labeled switch as its own structure,** with `continue name value` as a dispatch instruction that names it. Lowering it to "assign and jump back to the top" would lose the per-site jumps that section 6.3 promises. (Built 2027-01-01 as a loop whose `repeat` carries a mark. Every pass reads an ordinary loop, and the backends see `loop`, `load`, `switch` at its top and give each marked `repeat` its own jump.) Zig's AIR has the same pair, `loop_switch_br` and `switch_dispatch` (0.14). Its SPIR-V backend lowers them to a loop around a switch on a variable, and its C backend to one shared `switch`. Per-site dispatch survives only in backends that keep the instruction until they emit code.
 - **Each function's calling convention,** in the function's record, so the handler convention can be added without changing the IR.
 
 ## 7. What the IR must leave room for

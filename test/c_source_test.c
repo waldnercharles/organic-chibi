@@ -829,6 +829,49 @@ TEST_CASE(marks_undefined_memory_with_checks)
     return true;
 }
 
+TEST_CASE(jumps_from_arm_to_arm)
+{
+    const char *known = "enum Op: u8 { add, sub, twice, stop }\n"
+                        "export fn run(first: Op) -> int {\n"
+                        "    n := 0\n"
+                        "    next: switch first {\n"
+                        "        .add => { n += 1; continue next .twice }\n"
+                        "        .sub => { n -= 1; continue next .add }\n"
+                        "        .twice => { n *= 2; continue next .stop }\n"
+                        "        .stop => {}\n"
+                        "    }\n"
+                        "    return n\n"
+                        "}\n";
+    for (int release_fast = 0; release_fast < 2; release_fast++) {
+        REQUIRE(count_in_c(known, release_fast, "switch (") == 1);
+    }
+
+    for (int cases = 64; cases < 66; cases++) {
+        char source[1024];
+        int length = snprintf(source, sizeof source,
+                              "export fn run(ops: [*]u8) -> int {\n"
+                              "    n := 0\n"
+                              "    next: switch ops[0] {\n"
+                              "        1 => { n += 1; continue next ops[n] }\n"
+                              "        3 => { n -= 1; continue next ops[n] }\n"
+                              "        5 => { n *= 2; continue next ops[n] }\n"
+                              "        7");
+        for (int value = 9; value < 2 * cases; value += 2) {
+            length += snprintf(source + length, sizeof source - (size_t)length, ", %d", value);
+        }
+        snprintf(source + length, sizeof source - (size_t)length,
+                 " => { n += 3; continue next ops[n] }\n"
+                 "        _ => {}\n"
+                 "    }\n"
+                 "    return n\n"
+                 "}\n");
+        for (int release_fast = 0; release_fast < 2; release_fast++) {
+            REQUIRE(count_in_c(source, release_fast, "switch (") == (cases == 64 ? 5 : 1));
+        }
+    }
+    return true;
+}
+
 TEST_CASE(drops_bounds_in_release_fast)
 {
     const char *source = "enum Suit: u8 { clubs, hearts }\n"
@@ -1125,7 +1168,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 1304,
+    GRID_FUNCTIONS = 1319,
 };
 
 static const char *
@@ -3176,6 +3219,7 @@ TEST_SUITE(c_source_tests)
     RUN_TEST_CASE(writes_enum_constants);
     RUN_TEST_CASE(writes_zero_padding);
     RUN_TEST_CASE(marks_undefined_memory_with_checks);
+    RUN_TEST_CASE(jumps_from_arm_to_arm);
     RUN_TEST_CASE(drops_bounds_in_release_fast);
     RUN_TEST_CASE(drops_checks_in_release_fast);
     RUN_TEST_CASE(writes_128_bit_forms);
