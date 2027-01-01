@@ -1106,6 +1106,7 @@ pub struct Checker {
     waiting: [..]Waiting,
     tried: [..]u32,
     eval_maps: [..]?*void,
+    struct_bits: [..]u8,
 }
 
 struct LineBlock {
@@ -6284,8 +6285,6 @@ fn refuse_bitcast(c: *Checker, file: u32, token: u32, type: TypeId) -> bool {
     k := c.types[type].kind
     if k == .slice {
         report(c, file, token, .bitcast_slice)
-    } else if k in .{.array, .struct} or k == .optional and !is_nilable(c, type) {
-        report(c, file, token, .bitcast_whole, .arg2 = u32(type))
     } else if !keeps_bits(c, type) {
         report(c, file, token, .bitcast_type, .arg2 = u32(type))
     } else {
@@ -6333,7 +6332,7 @@ pub fn global_align(c: *Checker, type: TypeId) -> u32 {
     }
     to = if lane_vector(c, to) != .none then lane_vector(c, to) else to
     from := type_of(c, o)
-    if is_place(o) and lane_vector(c, from) != .none {
+    if is_place(o) and lane_vector(c, from) != .none and !is_aggregate(c, to) {
         o = load_lanes(c, o, lane_vector(c, from))
         from = o.type
     }
@@ -6352,7 +6351,14 @@ pub fn global_align(c: *Checker, type: TypeId) -> u32 {
         report(c, file, value_token, .not_value)
         return poison
     }
+    if is_failing_type(c, from) {
+        report(c, file, value_token, .can_fail, u32(from))
+        return poison
+    }
     claim_contained(c, to, file, type_token)
+    if is_aggregate(c, to) or is_aggregate(c, from) {
+        return bitcast_whole(c, file, token, type_token, to_in, value_token, o)
+    }
     from_id := from == .type_value and is_int(c, to)
     if !from_id and refuse_bitcast(c, file, value_token, from) or refuse_bitcast(c, file, type_token, to) {
         return poison
@@ -6418,7 +6424,7 @@ pub fn global_align(c: *Checker, type: TypeId) -> u32 {
         } else if bits == 0 and is_nilable(c, to) {
             return Operand.{ .type = to, .ref = exact.ZERO }
         }
-        if !in_body(c) {
+        if !in_body(c) or c.body.evaluated and is_float(c, to) {
             report(c, file, token, .bitcast_constant)
             return poison
         }
@@ -25382,6 +25388,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                 .bitcast => {
                     value_token := c.stack[c.stack.len - 1].token
                     v := pop(c)
+                    _ = pop(c)
                     type_token := c.stack[c.stack.len - 1].token
                     t := type_operand(c, file, type_token, pop(c))
                     push_operand(c, token, bitcast_(c, file, token, type_token, t, value_token, v))
@@ -26426,6 +26433,35 @@ pub fn abandon_body(c: *Checker, outer: *Outer) {
     }
 }
 
+fn mentions_aggregate(c: *Checker, file: u32, first: u32, root: u32) -> bool {
+    f := c.files[file]
+    kinds := f.nodes.kinds
+    for node in first..root {
+        if kinds[node] in .{.array_type, .array2_type, .array3_type, .array4_type, .literal, .array_literal, .field} {
+            return true
+        }
+        if kinds[node] != .name or kinds[node + 1] in .{.pointer_type, .many_type} {
+            continue
+        }
+
+        token := f.nodes.tokens[node]
+        decl := c.named[f.tokens.ids[token]].decl
+        kind := c.decls[decl].kind
+        if kind in .{.struct, .enum, .union, .tagged} {
+            return true
+        }
+        if kind != .const {
+            continue
+        }
+        need(c, decl, file, token)
+        type := c.decls[decl].type
+        if type == .type or is_value_type(type) and is_aggregate(c, type) {
+            return true
+        }
+    }
+    return false
+}
+
 fn calls_constant(c: *Checker, file: u32, callee: u32) -> bool {
     f := c.files[file]
     kinds := f.nodes.kinds
@@ -26450,6 +26486,7 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
     if kinds[root] == .const_type_init and kinds[first] == .name and NameId(f.tokens.ids[f.nodes.tokens[first]]) == .string {
         return true
     }
+    scalars := false
     i := first
     while i < root {
         kind := kinds[i]
@@ -26461,6 +26498,12 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
         }
         if kind in .{.quote_start, .index, .addr, .deref, .type_expr_start, .eq, .ne, .value_label_start, .value_switch_start} or kind in NodeKind.slice..=NodeKind.slice_count {
             return true
+        }
+        if kind == .bitcast and !scalars {
+            if mentions_aggregate(c, file, first, root) {
+                return true
+            }
+            scalars = true
         }
         if kind != .call_args {
             continue
@@ -26689,6 +26732,10 @@ fn evaluate_value(c: *Checker, token: u32, v_in: Operand, ndiags: u32, effects: 
     }
     if v.type == .none or !place and v.type != .void and is_constant(v) {
         return v
+    }
+    if !place and is_value_type(v.type) and is_vector(c, v.type) {
+        v = lane_place(c, v)
+        place = true
     }
 
     type := if place then place_type(c, v) else v.type
@@ -31216,6 +31263,7 @@ pub fn free(c: *Checker) {
     c.waiting.free()
     c.tried.free()
     free_eval_maps(c)
+    c.struct_bits.free()
     c.captures.free()
     c.context_blocks.free()
     c.context_starts.free()

@@ -1390,6 +1390,7 @@ typedef struct
     GROWABLE(Waiting) waiting;
     GROWABLE(u32) tried;
     GROWABLE(void *) eval_maps;
+    GROWABLE(u8) struct_bits;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

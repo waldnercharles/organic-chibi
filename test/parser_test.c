@@ -1153,7 +1153,7 @@ static const struct
     { "x ?\?= y", "NAME OR_ELSE_TARGET NAME OR_ELSE_ASSIGN" },
     { "x: ?T", "NAME OPTIONAL_TYPE VAR_TYPE" },
     { "x: ??T", "NAME OPTIONAL_TYPE OPTIONAL_TYPE VAR_TYPE" },
-    { "bitcast(u32, f)", "NAME NAME BITCAST EXPR_STMT" },
+    { "bitcast(u32, f)", "NAME BITCAST_VALUE NAME BITCAST EXPR_STMT" },
     { "sizeof(u32)", "NAME SIZEOF EXPR_STMT" },
     { "union U: u8 { a: int, b }", "UNION_START NAME UNION_TAG NAME MEMBER_TYPE EMPTY_MEMBER UNION" },
     { "struct S { union { a: int } }", "STRUCT_START UNION_START NAME MEMBER_TYPE ANON_UNION STRUCT" },

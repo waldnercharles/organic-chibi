@@ -476,7 +476,9 @@ fn parse_postfix(p: *Parser) -> void {
         parse_type(p)
     }
     if node == .bitcast {
+        comma := p.pos
         expect(p, .comma, "expected `,`")
+        emit(p, .bitcast_value, comma)
         parse_binary(p, PREC_OR)
     }
     expect(p, .rparen, "expected `)`")

@@ -1,0 +1,153 @@
+package check
+
+const BITS_SET: u8 = 1
+const BITS_FREE: u8 = 2
+const BITS_JUDGED: u8 = 4
+
+struct Gap {
+    after: NameId,
+    bytes: u64,
+}
+
+fn holds_fields(c: *Checker, type: TypeId) -> bool {
+    if !is_struct(c, type) {
+        return false
+    }
+    d := &c.decls[c.types[type].arg0]
+    return d.kind in .{.struct, .union} and !d.flags.hidden and !d.flags.growable and !d.flags.soa
+}
+
+fn judge_bits(c: *Checker, type_in: TypeId) -> u8 {
+    type := innermost_elem(c, type_in)
+    t := c.types[type]
+    if t.kind == .bool {
+        return BITS_SET
+    }
+    if t.kind in .{.uintptr, .float, .vector} {
+        return BITS_SET | BITS_FREE
+    }
+    if t.kind == .int {
+        return if is_odd_int(c, type) then BITS_SET else BITS_SET | BITS_FREE
+    }
+    if t.kind in .{.enum, .packed} {
+        free := !is_odd_int(c, TypeId(t.arg1)) and (t.kind == .packed or c.decls[t.arg0].flags.open)
+        return if free then BITS_SET | BITS_FREE else BITS_SET
+    }
+    if !holds_fields(c, type) {
+        return 0
+    }
+
+    decl := t.arg0
+    if c.struct_bits.len <= int(decl) {
+        c.struct_bits.resize(c.decls.len)
+    }
+    if c.struct_bits[decl] != 0 {
+        return c.struct_bits[decl]
+    }
+
+    d := &c.decls[decl]
+    bits := BITS_SET | BITS_FREE | BITS_JUDGED
+    filled: u64 = 0
+    for m in c.members[d.members..d.members + d.member_count] {
+        bits &= judge_bits(c, m.type) | BITS_JUDGED
+        size := type_size(c, m.type)
+        filled += size
+        if d.kind == .union and size != t.arg1 {
+            bits &= ~BITS_SET
+        }
+    }
+    if d.kind == .struct and filled != t.arg1 {
+        bits &= ~BITS_SET
+    }
+    c.struct_bits[decl] = bits
+    return bits
+}
+
+fn part_without(c: *Checker, type_in: TypeId, bits: u8) -> TypeId {
+    type := innermost_elem(c, type_in)
+    while holds_fields(c, type) {
+        d := &c.decls[c.types[type].arg0]
+        i := d.members
+        end := i + d.member_count
+        while i < end and judge_bits(c, c.members[i].type) & bits != 0 {
+            i += 1
+        }
+        if i == end {
+            return type
+        }
+        type = innermost_elem(c, c.members[i].type)
+    }
+    return type
+}
+
+fn find_gap(c: *Checker, type: TypeId) -> Gap {
+    decl := c.types[type].arg0
+    d := &c.decls[decl]
+    size := c.types[type].arg1
+    i := d.members
+    end := i + d.member_count
+    while true {
+        last := d.kind == .union or i + 1 == end
+        next := if last then size else field_offset(c, field_layout(c, decl, i + 1))
+        filled := field_offset(c, field_layout(c, decl, i)) + type_size(c, c.members[i].type)
+        if filled != next {
+            m := c.members[i]
+            while m.name == .none and (holds_fields(c, m.type) or is_packed(c, m.type)) {
+                inner := &c.decls[c.types[m.type].arg0]
+                m = c.members[inner.members + inner.member_count - 1]
+            }
+            return Gap.{ m.name, next - filled }
+        }
+        i += 1
+    }
+}
+
+fn refuse_bits(c: *Checker, file: u32, token: u32, type: TypeId, bits: u8) -> bool {
+    if judge_bits(c, type) & bits != 0 {
+        return false
+    }
+    part := part_without(c, type, bits)
+    if part == .none {
+        note_poison(c, file, token)
+    } else if is_slice(c, type) {
+        report(c, file, token, .bitcast_slice)
+    } else if is_memory_optional(c, type) and bits == BITS_SET {
+        report(c, file, token, .maybe_nil, u32(type))
+    } else if holds_fields(c, part) and !is_tuple(c, part) {
+        gap := find_gap(c, part)
+        report(c, file, token, .bitcast_gap, u32(part), u32(min(gap.bytes, 0xFFFFFFFF)))
+        c.diags[c.diags.len - 1].name = gap.after
+    } else if part == type {
+        report(c, file, token, .bitcast_type, .arg2 = u32(type))
+    } else {
+        report(c, file, token, if bits == BITS_SET then DiagnosticKind.bitcast_part else .bitcast_pattern, u32(part), u32(type))
+    }
+    return true
+}
+
+@cold fn bitcast_whole(c: *Checker, file: u32, token: u32, type_token: u32, to: TypeId, value_token: u32, source: Operand) -> Operand {
+    from := type_of(c, source)
+    if is_aggregate(c, to) and !is_storable(c, to) and !lays_out(c, file, type_token, to) {
+        return poison
+    }
+    if refuse_bits(c, file, value_token, from, BITS_SET) or refuse_bits(c, file, type_token, to, BITS_FREE) {
+        return poison
+    }
+    if type_size(c, from) != type_size(c, to) {
+        report(c, file, token, .bitcast_size, u32(from), u32(to))
+        return poison
+    }
+    if !in_body(c) {
+        report(c, file, token, .needs_dollar)
+        return poison
+    }
+
+    o := if is_place(source) or !is_aggregate(c, from) then source else constant_place(c, source)
+    if !is_aggregate(c, to) {
+        return emit_value(c, .load_at, to, check_emit(c, .bitcast, pointer_type(c, to), place_address(c, o)))
+    }
+
+    made := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, to) }
+    store_at(c, from, check_emit(c, .bitcast, pointer_type(c, from), place_address(c, made)), o)
+    return made
+}

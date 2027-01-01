@@ -12561,6 +12561,112 @@ TEST_CASE(equal_arrays)
     return true;
 }
 
+static const char *const WHOLE_BITCAST_FUNCTIONS[] = { "wb_of_struct", "wb_to_struct", "wb_bytes", "wb_header", "wb_gap", "wb_packed", "wb_flags", "wb_union", "wb_floats", "wb_wide", "wb_block", "wb_order", "wb_places", "wb_maybe", "wb_generic", "wb_literal", "wb_constants" };
+
+static const CallCase WHOLE_BITCAST_CASES[] = {
+    { "wb_of_struct", 0, 0, 0, 0 },
+    { "wb_of_struct", 1, 2, 8589934593, 0 },
+    { "wb_of_struct", -1, -2, -4294967297, 0 },
+    { "wb_of_struct", 72623859790382856, 1230066625199609624, 1519427316215056136, 0 },
+    { "wb_of_struct", -8070450532247928833, 4575657222473777152, 4575657225703391231, 0 },
+    { "wb_to_struct", 0, 0, 0, 0 },
+    { "wb_to_struct", 1, 2, 3, 0 },
+    { "wb_to_struct", -1, -2, 21474836474, 0 },
+    { "wb_to_struct", 72623859790382856, 1230066625199609624, 488777516, 0 },
+    { "wb_to_struct", -8070450532247928833, 4575657222473777152, 12608077820, 0 },
+    { "wb_bytes", 0, 0, 0, 0 },
+    { "wb_bytes", 1, 2, 0, 0 },
+    { "wb_bytes", -1, -2, 255, 0 },
+    { "wb_bytes", 72623859790382856, 1230066625199609624, 8, 0 },
+    { "wb_bytes", -8070450532247928833, 4575657222473777152, 255, 0 },
+    { "wb_header", 0, 0, 0, 0 },
+    { "wb_header", 1, 2, 2, 0 },
+    { "wb_header", -1, -2, 393464, 0 },
+    { "wb_header", 72623859790382856, 1230066625199609624, 8235, 0 },
+    { "wb_header", -8070450532247928833, 4575657222473777152, 241914, 0 },
+    { "wb_gap", 0, 0, 0, 0 },
+    { "wb_gap", 1, 2, 4, 0 },
+    { "wb_gap", -1, -2, 8589935608, 0 },
+    { "wb_gap", 72623859790382856, 1230066625199609624, 707538544, 0 },
+    { "wb_gap", -8070450532247928833, 4575657222473777152, 2130706687, 0 },
+    { "wb_packed", 0, 0, 0, 0 },
+    { "wb_packed", 1, 2, 4194305, 0 },
+    { "wb_packed", -1, -2, 4292870174, 0 },
+    { "wb_packed", 72623859790382856, 1230066625199609624, 50726664, 0 },
+    { "wb_packed", -8070450532247928833, 4575657222473777152, 4162846750, 0 },
+    { "wb_flags", 0, 0, 0, 0 },
+    { "wb_flags", 1, 2, 131329, 0 },
+    { "wb_flags", -1, -2, 4294836224, 0 },
+    { "wb_flags", 72623859790382856, 1230066625199609624, 387449089, 0 },
+    { "wb_flags", -8070450532247928833, 4575657222473777152, 256, 0 },
+    { "wb_union", 0, 0, 0, 0 },
+    { "wb_union", 1, 2, 1048576000, 0 },
+    { "wb_union", -1, -2, 1149235455, 0 },
+    { "wb_union", 72623859790382856, 1230066625199609624, 1138819094, 0 },
+    { "wb_union", -8070450532247928833, 4575657222473777152, 1149235328, 0 },
+    { "wb_floats", 0, 0, 0, 0 },
+    { "wb_floats", 1, 2, 4001, 0 },
+    { "wb_floats", -1, -2, 2045023, 0 },
+    { "wb_floats", 72623859790382856, 1230066625199609624, 1584776, 0 },
+    { "wb_floats", -8070450532247928833, 4575657222473777152, 1023, 0 },
+    { "wb_wide", 0, 0, 1, 0 },
+    { "wb_wide", 1, 2, 4, 0 },
+    { "wb_wide", -1, -2, 4295032829, 0 },
+    { "wb_wide", 72623859790382856, 1230066625199609624, 370684213, 0 },
+    { "wb_wide", -8070450532247928833, 4575657222473777152, 1065353216, 0 },
+    { "wb_block", 0, 0, 0, 0 },
+    { "wb_block", 1, 2, 2466462, 0 },
+    { "wb_block", -1, -2, 14376802, 0 },
+    { "wb_block", 72623859790382856, 1230066625199609624, 12095840, 0 },
+    { "wb_block", -8070450532247928833, 4575657222473777152, 16777214, 0 },
+    { "wb_order", 0, 0, 1, 0 },
+    { "wb_order", 1, 2, 1, 0 },
+    { "wb_order", -1, -2, 67108861, 0 },
+    { "wb_order", 72623859790382856, 1230066625199609624, 5527645, 0 },
+    { "wb_order", -8070450532247928833, 4575657222473777152, 16646145, 0 },
+    { "wb_places", 0, 0, 2, 0 },
+    { "wb_places", 1, 2, 10, 0 },
+    { "wb_places", -1, -2, 1073741822, 0 },
+    { "wb_places", 72623859790382856, 1230066625199609624, 88442310, 0 },
+    { "wb_places", -8070450532247928833, 4575657222473777152, 266338306, 0 },
+    { "wb_maybe", 0, 0, 8589934593, 0 },
+    { "wb_maybe", 1, 2, 8589934593, 0 },
+    { "wb_maybe", -1, -2, -1, 0 },
+    { "wb_maybe", 72623859790382856, 1230066625199609624, 8589934593, 0 },
+    { "wb_maybe", -8070450532247928833, 4575657222473777152, 8589934593, 0 },
+    { "wb_generic", 0, 0, 0, 0 },
+    { "wb_generic", 1, 2, 2654435769, 0 },
+    { "wb_generic", -1, -2, 1640531526, 0 },
+    { "wb_generic", 72623859790382856, 1230066625199609624, 3652026310, 0 },
+    { "wb_generic", -8070450532247928833, 4575657222473777152, 835225158, 0 },
+    { "wb_literal", 0, 0, 0, 0 },
+    { "wb_literal", 1, 2, 4294967298, 0 },
+    { "wb_literal", -1, -2, -2, 0 },
+    { "wb_literal", 72623859790382856, 1230066625199609624, 361984551344805656, 0 },
+    { "wb_literal", -8070450532247928833, 4575657222473777152, -3229614080, 0 },
+    { "wb_constants", 1, 2, 127, 0 },
+    { "wb_constants", -1, -2, 203, 0 },
+};
+
+TEST_CASE(whole_bitcasts)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, WHOLE_BITCASTS));
+    for (size_t k = 0; k < sizeof WHOLE_BITCAST_CASES / sizeof WHOLE_BITCAST_CASES[0]; k++) {
+        CallCase t = WHOLE_BITCAST_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, WHOLE_BITCAST_FUNCTIONS, sizeof WHOLE_BITCAST_FUNCTIONS / sizeof WHOLE_BITCAST_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -12696,6 +12802,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(whole_bitcasts);
     RUN_TEST_CASE(equal_arrays);
     RUN_TEST_CASE(local_constants);
     RUN_TEST_CASE(wide_error_codes);

@@ -148,7 +148,7 @@ pub const NODE_ROWS := NodeRow.[
     .{ .name = "slice_count", .shape = .node, .arity = 3, .label = "slice-count" },
     .{ .name = "deref", .shape = .node, .arity = 1, .label = "deref" },
     .{ .name = "unwrap", .shape = .node, .arity = 1, .label = "unwrap" },
-    .{ .name = "bitcast", .shape = .node, .arity = 2, .label = "bitcast" },
+    .{ .name = "bitcast", .shape = .node, .arity = 3, .label = "bitcast" },
     .{ .name = "sizeof", .shape = .node, .arity = 1, .label = "sizeof" },
     .{ .name = "alignof", .shape = .node, .arity = 1, .label = "alignof" },
     .{ .name = "catch_name", .shape = .node, .scoped = true },
@@ -333,6 +333,7 @@ pub const NODE_ROWS := NodeRow.[
     .{ .name = "member_code", .shape = .marker },
     .{ .name = "spread_start", .shape = .marker },
     .{ .name = "local_const_start", .shape = .marker },
+    .{ .name = "bitcast_value", .shape = .marker },
 ]
 
 pub enum NodeKind: u8 {
