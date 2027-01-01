@@ -1,0 +1,1092 @@
+package random
+
+import "../../src/kinds"
+
+const LONGEST_NAME := 20
+const NTYPES := 200
+const NNAMES := 800
+const NWORDS := NTYPES + NNAMES + 26
+const TYPE_NAMES := 0
+const LARGEST_WEIGHT := 1 << 20
+const MOST_LOCALS := 64
+const OPERANDS := 12
+const DEEPEST_EXPR := 3
+const DEEPEST_BLOCK := 6
+
+const TYPES: [8]string = .["int", "u8", "u32", "u64", "bool", "f64", "i64", "u16"]
+const LENGTHS: [LONGEST_NAME + 1]u8 = .[0, 10, 6, 14, 10, 11, 11, 7, 7, 6, 5, 4, 3, 2, 1, 1, 1, 1, 1, 1, 1]
+
+const BINARY: [20]string = .[
+    " + ", " - ", " * ", " / ", " % ", " << ", " >> ", " & ", " | ", " ^ ", " ?? ",
+    " and ", " or ",
+    " == ", " != ", " < ", " <= ", " > ", " >= ", " is ",
+]
+const BINARY_WEIGHTS: [20]u8 = .[14, 6, 4, 3, 1, 1, 1, 3, 2, 1, 1, 9, 7, 10, 5, 6, 2, 3, 2, 1]
+const FIRST_LOGICAL := 11
+const FIRST_COMPARE := 13
+
+enum Statement: u8 {
+    decl,
+    call,
+    assign,
+    update,
+    return_,
+    jump,
+    defer_,
+    comment,
+    if_,
+    while_,
+    const_,
+    for_,
+    switch_,
+}
+
+const STATEMENTS: [13]u8 = .[19, 13, 10, 4, 8, 2, 1, 3, 8, 2, 2, 5, 2]
+const NESTING_PERCENT: [DEEPEST_BLOCK + 1]u8 = .[0, 70, 45, 30, 20, 10, 0]
+
+struct Word {
+    text: [LONGEST_NAME]u8,
+    len: u8,
+}
+
+pub struct Vocabulary {
+    names: [NWORDS]Word,
+    weights: [NWORDS]u32,
+    pools: [LONGEST_NAME + 2]u32,
+}
+
+struct Code {
+    rng: *u64,
+    words: *Vocabulary,
+    out: [..]u8,
+    size: int,
+    indent: int,
+    loops: int,
+    operands: int,
+    locals: [..]Word,
+}
+
+fn spelling(name: *Word) -> string {
+    return name.text[0..name.len]
+}
+
+fn is_keyword(name: *Word) -> bool {
+    for &row in kinds.TOKEN_ROWS {
+        if row.shape == .keyword and row.text == name.spelling() {
+            return true
+        }
+    }
+    return false
+}
+
+fn spell(rng: *u64, len: int, first: u8) -> Word {
+    letters := "abcdefghijklmnopqrstuvwxyz_"
+    name := Word.{ .len = u8(len) }
+    name.text[0] = first + u8(below(rng, 26))
+    for i in 1..len {
+        name.text[i] = letters[below(rng, letters.len)]
+    }
+    return name
+}
+
+fn add_random_name(v: *Vocabulary, rng: *u64, n: *int, len: int, first: u8, start: int) {
+    name := spell(rng, len, first)
+    if name.is_keyword() {
+        return
+    }
+    for &other in v.names[start..n.*] {
+        if other.spelling() == name.spelling() {
+            return
+        }
+    }
+    v.names[n.*] = name
+    n.* += 1
+}
+
+pub fn fill(v: *Vocabulary, rng: *u64) {
+    n: int = 0
+    for type in TYPES {
+        v.names[n].text[0:type.len] = type[0..]
+        v.names[n].len = u8(type.len)
+        n += 1
+    }
+    while n < NTYPES {
+        add_random_name(v, rng, &n, 3 + below(rng, 10), 'A', 0)
+    }
+
+    weights: int = 0
+    for weight in LENGTHS {
+        weights += weight
+    }
+    for len in 1..=LONGEST_NAME {
+        space: int = 26
+        for _ in 1..len {
+            if space < NNAMES {
+                space *= 27
+            }
+        }
+        want := min(NNAMES * int(LENGTHS[len]) / weights, if len == 1 then space else space / 2)
+
+        start := n
+        v.pools[len] = u32(start)
+        while n - start < want {
+            add_random_name(v, rng, &n, len, 'a', start)
+        }
+    }
+    v.pools[LONGEST_NAME + 1] = u32(n)
+
+    for pool in 0..=LONGEST_NAME {
+        sum: u32 = 0
+        for i in v.pools[pool]..v.pools[pool + 1] {
+            sum += LARGEST_WEIGHT / (i - v.pools[pool] + 1)
+            v.weights[i] = sum
+        }
+    }
+}
+
+fn pick(v: *Vocabulary, rng: *u64, pool: int) -> int {
+    lo := v.pools[pool]
+    hi := v.pools[pool + 1] - 1
+    r := below(rng, int(v.weights[hi]))
+    while lo < hi {
+        mid := lo + (hi - lo) / 2
+        if v.weights[mid] > r {
+            hi = mid
+        } else {
+            lo = mid + 1
+        }
+    }
+    return int(lo)
+}
+
+fn below(w: *Code, n: int) -> int {
+    return below(w.rng, n)
+}
+
+fn chance(w: *Code, percent: int) -> bool {
+    return chance(w.rng, percent)
+}
+
+fn put(w: *Code, s: string) {
+    w.out.push_all(s)
+}
+
+fn put_weighted(w: *Code, items: []string, weights: []u8) {
+    w.put(items[pick_weighted(w.rng, weights)])
+}
+
+fn put_word(w: *Code, pool: int) {
+    w.put(w.words.names[w.words.pick(w.rng, pool)].spelling())
+}
+
+fn put_name(w: *Code) {
+    if w.chance(45) {
+        w.put(w.locals[w.below(1 + w.below(w.locals.len))].spelling())
+        return
+    }
+    w.put_word(pick_weighted(w.rng, LENGTHS[0..]))
+}
+
+fn make_locals(w: *Code, n: int) {
+    while w.locals.len < n {
+        name := spell(w.rng, pick_weighted(w.rng, LENGTHS[0..]), 'a')
+        if !name.is_keyword() {
+            w.locals.push(name)
+        }
+    }
+}
+
+fn put_digits(w: *Code, prefix: string, digits: string, count: int, group: int) {
+    w.put(prefix)
+    for i in 0..count {
+        if group != 0 and i > 0 and (count - i) % group == 0 {
+            w.put("_")
+        }
+        w.out.push(digits[w.below(digits.len)])
+    }
+}
+
+fn put_int(w: *Code) {
+    common: [9]string = .["0", "1", "2", "3", "4", "8", "16", "64", "256"]
+    weights: [9]u8 = .[41, 24, 8, 3, 3, 3, 3, 2, 1]
+
+    r := w.below(100)
+    if r < 85 {
+        w.put_weighted(common[0..], weights[0..])
+    } else if r < 88 {
+        count := 1 + w.below(8)
+        w.put_digits("0x", "0123456789ABCDEF", count, if count > 4 and w.chance(30) then 4 else 0)
+    } else if r < 89 {
+        count := 4 + w.below(5)
+        w.put_digits("0b", "01", count, if count == 8 and w.chance(50) then 4 else 0)
+    } else if r < 91 {
+        value := 1000 + w.below(999000)
+        w.out.print("{}_{:03}", value / 1000, value % 1000)
+    } else {
+        w.out.print("{}", w.below(10000))
+    }
+}
+
+fn put_float(w: *Code) {
+    w.out.print("{}.{}", w.below(100), w.below(100))
+}
+
+fn put_fn_type(w: *Code) {
+    w.put("fn(")
+    for i in 0..w.below(3) {
+        if i > 0 {
+            w.put(", ")
+        }
+        if w.chance(30) {
+            w.put_name()
+            w.put(": ")
+        }
+        w.put_type()
+    }
+    w.put(")")
+
+    if w.chance(60) {
+        w.put(" -> ")
+        w.put_type()
+    }
+}
+
+fn put_type(w: *Code) {
+    r := w.below(100)
+    if r < 3 {
+        w.put("?")
+        w.put_type()
+    } else if r < 4 {
+        if w.chance(50) {
+            w.put_name()
+        }
+        w.put("!")
+        w.put_name()
+    } else if r < 15 {
+        w.put("*")
+        w.put_type()
+    } else if r < 20 {
+        w.put("[]")
+        w.put_type()
+    } else if r < 24 {
+        w.put("[")
+        w.put_int()
+        if w.chance(20) {
+            w.put(", ")
+            w.put_int()
+        }
+        w.put("]")
+        w.put_type()
+    } else if r < 25 {
+        w.put_fn_type()
+    } else {
+        if r < 33 {
+            w.put_name()
+            w.put(".")
+        }
+        w.put_word(TYPE_NAMES)
+    }
+}
+
+fn put_string(w: *Code) {
+    escapes: [4]string = .["\\n", "\\t", "\\\"", "\\\\"]
+    weights: [4]u8 = .[10, 2, 2, 1]
+
+    w.put("\"")
+    words := if w.chance(8) then 8 + w.below(16) else 1 + w.below(4)
+    for i in 0..words {
+        if i > 0 {
+            w.put(if w.chance(10) then "\\n" else " ")
+        }
+        w.put_name()
+    }
+    if w.chance(16) {
+        w.put_weighted(escapes[0..], weights[0..])
+    }
+    w.put("\"")
+}
+
+fn put_indent(w: *Code, extra: int = 0) {
+    for _ in 0..w.indent + extra {
+        w.put("    ")
+    }
+}
+
+fn put_line_break(w: *Code, extra: int = 0) {
+    w.put("\n")
+    w.put_indent(extra)
+}
+
+fn put_space_or_break(w: *Code, extra: int = 0) {
+    if w.chance(10) {
+        w.put_line_break(extra)
+    } else {
+        w.put(" ")
+    }
+}
+
+fn put_fn_literal(w: *Code, depth: int) {
+    w.put("fn(")
+    w.put_name()
+    if w.chance(40) {
+        w.put(": ")
+        w.put_type()
+    }
+    w.put(") => ")
+    w.put_expr(depth + 1)
+}
+
+fn put_items(w: *Code, depth: int, open: string, close: string, named: int) {
+    counts: [7]u8 = .[2, 40, 25, 23, 6, 3, 1]
+
+    w.put(open)
+    n := pick_weighted(w.rng, counts[0..])
+    split := depth == 0 and n >= 2 and w.chance(4)
+    for i in 0..n {
+        if split {
+            w.put_line_break(1)
+        } else if i > 0 {
+            w.put(", ")
+        }
+
+        if w.chance(named) {
+            w.put(".")
+            w.put_name()
+            w.put(" = ")
+        }
+
+        if depth < DEEPEST_EXPR and w.chance(3) {
+            w.put_fn_literal(depth)
+        } else {
+            w.put_expr(depth + 1)
+        }
+
+        if split {
+            w.put(",")
+        }
+    }
+
+    if split {
+        w.put_line_break()
+    }
+    w.put(close)
+}
+
+fn put_literal(w: *Code, depth: int) {
+    r := w.below(100)
+    if r < 60 {
+        if r < 35 {
+            w.put_word(TYPE_NAMES)
+        }
+        w.put_items(depth, ".{", "}", 40)
+        return
+    }
+    if r >= 85 {
+        if w.chance(20) {
+            w.put("*")
+        }
+        w.put_word(TYPE_NAMES)
+    }
+    w.put_items(depth, ".[", "]", 0)
+}
+
+fn put_index(w: *Code, depth: int) {
+    w.put("[")
+    r := w.below(100)
+    if r < 4 {
+        w.put(if r < 1 then "..=" else "..")
+        w.put_expr(depth + 1)
+    } else {
+        w.put_expr(depth + 1)
+        if r < 12 {
+            w.put(if r < 6 then "..=" else "..")
+            w.put_expr(depth + 1)
+        } else if r < 16 {
+            w.put("..")
+        } else if r < 25 {
+            w.put(", ")
+            w.put_expr(depth + 1)
+        }
+    }
+    w.put("]")
+}
+
+fn put_postfix(w: *Code, depth: int) {
+    w.put_name()
+    while w.operands > 0 {
+        r := w.below(100)
+        if r < 1 {
+            w.put("!!")
+        } else if r < 18 {
+            w.put(".")
+            w.put_name()
+        } else if r < 24 and depth < DEEPEST_EXPR {
+            w.put_index(depth)
+        } else if r < 36 and depth < DEEPEST_EXPR {
+            w.put_items(depth, "(", ")", 6)
+        } else if r < 37 {
+            w.put(".*")
+        } else {
+            return
+        }
+        w.operands -= 1
+    }
+}
+
+fn put_operand(w: *Code, depth: int) {
+    unary := "-!!!&&"
+    atoms: [3]string = .["true", "false", "nil"]
+
+    w.operands -= 1
+    if w.operands <= 0 {
+        w.put_name()
+        return
+    }
+
+    r := w.below(100)
+    if r < 6 {
+        if r == 0 and w.chance(5) {
+            w.put("-%")
+        } else {
+            w.put(unary[r:1])
+        }
+        w.put_postfix(depth)
+    } else if r < 9 and depth < DEEPEST_EXPR {
+        if w.chance(10) {
+            w.put("bitcast(")
+            w.put_type()
+            w.put(", ")
+        } else {
+            w.put("(")
+        }
+        w.put_expr(depth + 1)
+        w.put(")")
+    } else if r < 21 {
+        w.put_int()
+    } else if r < 22 {
+        if w.chance(40) {
+            w.put_float()
+        } else {
+            w.put_int()
+        }
+    } else if r < 31 {
+        w.put_string()
+    } else if r < 33 {
+        w.put(atoms[w.below(3)])
+    } else if r < 35 and depth < DEEPEST_EXPR {
+        w.put_literal(depth)
+    } else if r < 37 {
+        w.put(".")
+        w.put_name()
+    } else {
+        w.put_postfix(depth)
+    }
+}
+
+fn put_expr(w: *Code, depth: int = 0) {
+    outer: [5]u8 = .[0, 68, 22, 7, 3]
+    inner: [5]u8 = .[0, 88, 10, 2, 0]
+    wrapping: [3]string = .[" +% ", " -% ", " *% "]
+
+    n := pick_weighted(w.rng, if depth > 0 then inner[0..] else outer[0..])
+    compared := false
+    w.put_operand(depth)
+    for _ in 1..n {
+        op := pick_weighted(w.rng, BINARY_WEIGHTS[0..])
+        if op >= FIRST_COMPARE and compared {
+            op = 0
+        }
+        compared = op >= FIRST_COMPARE or compared and op < FIRST_LOGICAL
+
+        w.put(if op < 3 and w.chance(3) then wrapping[op] else BINARY[op])
+        w.put_operand(depth)
+    }
+}
+
+fn put_comparison(w: *Code) {
+    w.put_operand(1)
+    if w.chance(20) {
+        w.put_weighted(BINARY[0..FIRST_LOGICAL], BINARY_WEIGHTS[0..FIRST_LOGICAL])
+        w.put_operand(1)
+    }
+    w.put_weighted(BINARY[FIRST_COMPARE..], BINARY_WEIGHTS[FIRST_COMPARE..])
+    w.put_operand(1)
+}
+
+fn put_condition(w: *Code) {
+    w.operands = OPERANDS
+
+    r := w.below(100)
+    if r < 23 {
+        if r >= 15 {
+            w.put("!")
+        }
+        w.put_postfix(1)
+        return
+    }
+
+    w.put_comparison()
+    if w.chance(20) {
+        op := if w.chance(70) then "and " else "or "
+        w.put_space_or_break(1)
+        w.put(op)
+        w.put_comparison()
+    }
+}
+
+fn put_target(w: *Code) {
+    w.put_name()
+
+    r := w.below(100)
+    if r < 30 {
+        w.put(".")
+        w.put_name()
+    } else if r < 45 {
+        w.put("[")
+        w.put_expr(1)
+        w.put("]")
+    } else if r < 48 {
+        w.put(".*")
+    }
+}
+
+fn put_call(w: *Code) {
+    w.put_name()
+    if w.chance(30) {
+        w.put(".")
+        w.put_name()
+    }
+    w.put_items(0, "(", ")", 6)
+}
+
+fn put_value(w: *Code) {
+    r := w.below(100)
+    if r < 2 {
+        w.put_switch(true)
+    } else if r < 4 {
+        w.put_name()
+        w.put(":")
+        w.put_block(1 + w.below(3))
+    } else if r < 7 {
+        w.put("try ")
+        w.put_call()
+    } else if r < 10 {
+        w.put_call()
+        w.put(" catch ")
+        if w.chance(40) {
+            w.put_name()
+            w.put(" => ")
+        }
+        w.put_expr()
+    } else {
+        w.put_expr()
+    }
+}
+
+fn put_decl(w: *Code) {
+    w.put_name()
+
+    r := w.below(100)
+    if r < 60 {
+        w.put(" := ")
+        w.put_value()
+        return
+    }
+
+    w.put(": ")
+    w.put_type()
+    if r < 85 {
+        w.put(" = ")
+        if w.chance(2) {
+            w.put("undefined")
+        } else {
+            w.put_expr()
+        }
+    }
+}
+
+fn put_assign(w: *Code) {
+    w.put_target()
+    w.put(" = ")
+    w.put_expr()
+}
+
+fn put_update(w: *Code) {
+    ops: [8]string = .[" += ", " -= ", " *= ", " |= ", " &= ", " <<= ", " >>= ", " ??= "]
+    weights: [8]u8 = .[10, 4, 1, 3, 2, 1, 1, 1]
+    wrapping: [3]string = .[" +%= ", " -%= ", " *%= "]
+
+    w.put_target()
+    op := pick_weighted(w.rng, weights[0..])
+    w.put(if op < 3 and w.chance(3) then wrapping[op] else ops[op])
+    if w.chance(50) {
+        w.put("1")
+    } else {
+        w.put_expr()
+    }
+}
+
+fn put_return(w: *Code) {
+    w.put("return")
+    if w.chance(88) {
+        w.put(" ")
+        w.put_expr()
+    }
+}
+
+fn put_comment(w: *Code) {
+    w.put("//")
+    for _ in 0..3 + w.below(9) {
+        w.put(" ")
+        w.put_name()
+    }
+}
+
+fn put_const(w: *Code) {
+    w.put("const ")
+    w.put_name()
+    if w.chance(70) {
+        w.put(" := ")
+    } else {
+        w.put(": ")
+        w.put_type()
+        w.put(" = ")
+    }
+    w.put_expr()
+}
+
+fn put_block(w: *Code, count: int) {
+    w.put(" {\n")
+
+    w.indent += 1
+    for i in 0..count {
+        if w.out.len >= w.size {
+            break
+        }
+        if i > 0 and w.chance(if w.indent == 1 then 2 else 0) {
+            w.put("\n")
+        }
+        w.put_statement()
+    }
+    w.indent -= 1
+
+    w.put_indent()
+    w.put("}")
+}
+
+fn put_if(w: *Code) {
+    w.put("if ")
+    w.put_condition()
+    w.put_block(1 + w.below(4))
+
+    if !w.chance(12) {
+        return
+    }
+
+    while w.out.len < w.size and w.chance(30) {
+        w.put_space_or_break()
+        w.put("else if ")
+        w.put_condition()
+        w.put_block(1 + w.below(4))
+    }
+    w.put_space_or_break()
+    w.put("else")
+    w.put_block(1 + w.below(4))
+}
+
+fn put_label(w: *Code) {
+    if w.chance(8) {
+        w.put_name()
+        w.put(": ")
+    }
+}
+
+fn put_loop_body(w: *Code) {
+    w.loops += 1
+    w.put_block(1 + w.below(5))
+    w.loops -= 1
+}
+
+fn put_while(w: *Code) {
+    w.put_label()
+    w.put("while ")
+    w.put_condition()
+    w.put_loop_body()
+}
+
+fn put_range(w: *Code) {
+    w.put_operand(1)
+    w.put(if w.chance(80) then ".." else "..=")
+    w.put_operand(1)
+}
+
+fn put_for(w: *Code) {
+    w.put_label()
+    w.put("for ")
+    if w.chance(40) {
+        w.put_name()
+        w.put(" in ")
+        w.put_range()
+    } else {
+        if w.chance(25) {
+            if w.chance(20) {
+                w.put("_")
+            } else {
+                w.put_name()
+            }
+            w.put(", ")
+        }
+        w.put_name()
+        w.put(" in ")
+        w.put_postfix(1)
+    }
+    w.put_loop_body()
+}
+
+fn put_arm_value(w: *Code) {
+    r := w.below(100)
+    if r < 45 {
+        w.put(".")
+        w.put_name()
+    } else if r < 90 {
+        w.put_int()
+        if r >= 80 {
+            w.put(if w.chance(80) then ".." else "..=")
+            w.put_int()
+        }
+    } else {
+        w.put_string()
+    }
+}
+
+fn put_arm_body(w: *Code, value: bool) {
+    w.operands = OPERANDS
+    r := w.below(100)
+    if r < 30 {
+        w.put_block(1 + w.below(3))
+        return
+    }
+
+    w.put(" ")
+    if r < 60 or value and r < 80 {
+        w.put_call()
+    } else if r < 80 {
+        w.put_assign()
+    } else if r < 90 or w.loops == 0 {
+        w.put_return()
+    } else {
+        w.put("break")
+    }
+}
+
+fn put_switch(w: *Code, value: bool) {
+    w.put("switch ")
+    if w.chance(20) {
+        if w.chance(25) {
+            w.put("&")
+        }
+        w.put_name()
+        w.put(" in ")
+    }
+    w.put_postfix(1)
+    w.put(" {")
+
+    w.indent += 1
+    for _ in 0..1 + w.below(5) {
+        if w.out.len >= w.size {
+            break
+        }
+        w.put_line_break()
+        for k in 0..(if w.chance(25) then 2 + w.below(2) else 1) {
+            if k > 0 {
+                w.put(", ")
+            }
+            w.put_arm_value()
+        }
+        w.put(" =>")
+        w.put_arm_body(value)
+        if w.chance(20) {
+            w.put(",")
+        }
+    }
+    if w.chance(60) {
+        w.put_line_break()
+        w.put("_ =>")
+        w.put_arm_body(value)
+    }
+    w.indent -= 1
+
+    w.put_line_break()
+    w.put("}")
+}
+
+fn put_jump(w: *Code) {
+    w.put(if w.chance(60) then "break" else "continue")
+    if w.chance(15) {
+        w.put(" ")
+        w.put_name()
+        if w.chance(20) {
+            w.put(" ")
+            w.put_expr()
+        }
+    }
+}
+
+fn put_defer(w: *Code) {
+    w.put("defer ")
+    if w.chance(15) {
+        w.put("catch ")
+        if w.chance(30) {
+            w.put_name()
+            w.put(" => ")
+        }
+    }
+    w.put_call()
+}
+
+fn put_statement(w: *Code) {
+    weights := STATEMENTS
+    if w.loops == 0 {
+        weights[int(Statement.jump)] = 0
+    }
+    nesting := int(NESTING_PERCENT[min(w.indent, DEEPEST_BLOCK)])
+    for kind in Statement.[.if_, .while_, .for_, .switch_] {
+        weights[int(kind)] = u8(weights[int(kind)] * nesting / 100)
+    }
+
+    w.operands = OPERANDS
+    w.put_indent()
+    switch Statement(pick_weighted(w.rng, weights[0..])) {
+        .decl => w.put_decl()
+        .call => w.put_call()
+        .assign => {
+            if w.chance(3) {
+                w.put("_ = ")
+                w.put_call()
+            } else {
+                w.put_assign()
+            }
+        }
+        .update => w.put_update()
+        .return_ => w.put_return()
+        .jump => w.put_jump()
+        .defer_ => w.put_defer()
+        .comment => w.put_comment()
+        .if_ => w.put_if()
+        .while_ => w.put_while()
+        .const_ => w.put_const()
+        .for_ => w.put_for()
+        .switch_ => w.put_switch(false)
+    }
+
+    if w.chance(4) {
+        w.put(" ")
+        w.put_comment()
+    }
+    w.put("\n")
+}
+
+fn put_union_members(w: *Code, n: int, tagged: bool) {
+    w.put(" {")
+    for i in 0..n {
+        w.put(if i > 0 then ", " else " ")
+        w.put_name()
+        if !tagged or !w.chance(25) {
+            w.put(": ")
+            w.put_type()
+        }
+    }
+    w.put(" }")
+}
+
+fn put_members(w: *Code, n: int, typed: bool) {
+    one_line := n <= 3 and w.chance(30)
+    w.put(" {")
+    for i in 0..n {
+        if one_line {
+            w.put(if i > 0 then ", " else " ")
+        } else {
+            w.put_line_break(1)
+        }
+
+        if typed and w.chance(3) {
+            w.put("union")
+            w.put_union_members(1 + w.below(3), false)
+            continue
+        }
+
+        w.put_name()
+        if typed {
+            w.put(": ")
+            w.put_type()
+        }
+        if w.chance(if typed then 10 else 15) {
+            w.put(" = ")
+            if typed and w.chance(5) {
+                w.put("undefined")
+            } else {
+                w.put_int()
+            }
+        }
+        if !one_line and w.chance(10) {
+            w.put(";")
+        }
+    }
+    w.put(if one_line then " }" else "\n}")
+}
+
+fn put_struct(w: *Code) {
+    w.put("struct ")
+    w.put_word(TYPE_NAMES)
+    w.put_members(1 + w.below(7), true)
+}
+
+fn put_enum(w: *Code) {
+    w.put("enum ")
+    w.put_word(TYPE_NAMES)
+    if w.chance(30) {
+        w.put(": u8")
+    }
+    w.put_members(2 + w.below(7), false)
+}
+
+fn put_union(w: *Code) {
+    w.put("union ")
+    w.put_word(TYPE_NAMES)
+    tagged := w.chance(60)
+    if tagged {
+        w.put(": u8")
+    }
+    w.put_union_members(1 + w.below(5), tagged)
+}
+
+fn put_globals(w: *Code) {
+    for _ in 0..1 + w.below(4) {
+        if w.out.len >= w.size {
+            break
+        }
+        w.operands = OPERANDS
+        if w.chance(30) {
+            w.put("pub ")
+        }
+
+        r := w.below(100)
+        if r < 25 {
+            w.put_const()
+        } else if r < 70 {
+            w.put_decl()
+        } else if r < 85 {
+            w.put_struct()
+        } else if r < 95 {
+            w.put_enum()
+        } else {
+            w.put_union()
+        }
+        w.put("\n")
+    }
+}
+
+fn put_params(w: *Code) {
+    counts: [6]u8 = .[15, 35, 28, 14, 6, 2]
+
+    w.put("(")
+    for i in 0..pick_weighted(w.rng, counts[0..]) {
+        if i > 0 {
+            w.put(", ")
+        }
+        if w.chance(3) {
+            w.put("_")
+        } else {
+            w.put_name()
+        }
+
+        r := w.below(100)
+        if r < 85 {
+            w.put(": ")
+            w.put_type()
+            if w.chance(5) {
+                w.put(" = ")
+                w.put_int()
+            }
+        } else if r < 90 {
+            w.put(" := ")
+            w.put_int()
+        }
+    }
+    w.put(")")
+}
+
+fn put_function(w: *Code) {
+    if w.chance(25) {
+        w.put_comment()
+        w.put("\n")
+    }
+
+    if w.chance(35) {
+        w.put("pub ")
+    }
+    if w.chance(2) {
+        w.put("export ")
+    }
+    w.put("fn ")
+    w.put_name()
+    w.put_params()
+    if w.chance(70) {
+        w.put(" -> ")
+        w.put_type()
+    }
+
+    if w.chance(4) {
+        w.operands = OPERANDS
+        w.put(" => ")
+        w.put_expr()
+    } else {
+        w.put_block(6 + w.below(20))
+    }
+    w.put("\n")
+}
+
+fn put_imports(w: *Code) {
+    for _ in 0..w.below(6) {
+        if w.chance(25) {
+            w.put("const ")
+            w.put_word(TYPE_NAMES)
+            w.put(" := ")
+        }
+
+        w.put("import \"")
+        for k in 0..1 + w.below(3) {
+            if k > 0 {
+                w.put("/")
+            }
+            w.put_name()
+        }
+        if w.chance(10) {
+            w.put(".h")
+        }
+        w.put("\"\n")
+    }
+    w.put("\n")
+}
+
+pub fn code(rng: *u64, words: *Vocabulary, size: int) -> [..]u8 {
+    w := Code.{ .rng = rng, .words = words, .size = size }
+    w.make_locals(min(4 + size / 1000, MOST_LOCALS))
+
+    w.put("package ")
+    w.put_name()
+    w.put("\n\n")
+    w.put_imports()
+
+    while w.out.len < size {
+        if w.chance(15) {
+            w.put_globals()
+        } else {
+            w.put_function()
+        }
+        w.put("\n")
+    }
+
+    w.locals.free()
+    return w.out
+}

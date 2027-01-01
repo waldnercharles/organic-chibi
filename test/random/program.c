@@ -1,6 +1,6 @@
 #include "program.h"
 
-#include "code.h"
+#include "../c/random.h"
 
 #include <assert.h>
 #include <math.h>

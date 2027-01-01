@@ -1,0 +1,273 @@
+import "std/os"
+
+import "../src/kinds"
+import "../src/lexer"
+import "../src/libc"
+import "../src/parser"
+import "../src/text"
+import "../test/random"
+
+const MOST_THREADS := 64
+const NPROGRAMS := 1600
+const SMALLEST_PROGRAM := 1024
+const PROGRAM_SIZES := 8192
+
+struct Programs {
+    texts: [..][]u8,
+    size: int,
+    largest: int,
+    lines: int,
+}
+
+struct Worker {
+    programs: *Programs,
+    tokens: lexer.Tokens,
+    nodes: parser.Nodes,
+    parses: bool,
+    arena: Arena,
+    passes: int,
+    sum: int,
+    seconds: f64,
+    used: Counters,
+}
+
+struct Counters {
+    instructions: u64,
+    cycles: u64,
+}
+
+struct Speed {
+    bytes_per_second: f64,
+    lines_per_second: f64,
+    cycles_per_byte: f64,
+    cycles_per_line: f64,
+    instructions_per_byte: f64,
+}
+
+struct Time {
+    seconds: i64,
+    nanoseconds: i64,
+}
+
+extern fn aligned_alloc(alignment: u64, size: u64) -> ?*u8
+extern fn clock_gettime(clock: i32, time: *Time) -> i32
+
+const CLOCK_MONOTONIC := if target_os == .macos then 6 else 1
+const _SC_NPROCESSORS_ONLN := if target_os == .macos then 58 else 84
+
+fn seconds_now() -> f64 {
+    time: Time
+    _ = clock_gettime(CLOCK_MONOTONIC, &time)
+    return f64(time.seconds) + f64(time.nanoseconds) * 1e-9
+}
+
+$if target_os == .macos {
+    const RUSAGE_INFO_V4 := 4
+
+    struct ResourceUsage {
+        before: [31]u64,
+        instructions: u64,
+        cycles: u64,
+        after: [4]u64,
+    }
+
+    extern fn proc_pid_rusage(process: i32, version: i32, usage: *ResourceUsage) -> i32
+
+    fn counters_now() -> Counters {
+        usage: ResourceUsage
+        _ = proc_pid_rusage(libc.getpid(), RUSAGE_INFO_V4, &usage)
+        return .{ usage.instructions, usage.cycles }
+    }
+} else {
+    fn counters_now() -> Counters {
+        return .{}
+    }
+}
+
+fn token_sum(tokens: lexer.Tokens, n: i32) -> u64 {
+    sum: u64 = 0
+    for k in 0..n - 1 {
+        kind := tokens.kinds[k]
+        named := kind == .ident or kinds.TOKEN_ROWS[int(kind)].shape == .keyword
+        sum +%= u64(kind) *% 0x9E3779B97F4A7C15 +% tokens.starts[k] +% (if named then tokens.ids[k] *% u64(0x165667B19E3779F9) else 0)
+    }
+    return sum
+}
+
+fn line_sum(tokens: lexer.Tokens, n: i32) -> u64 {
+    sum: u64 = 0
+    for k in 0..n {
+        sum = sum *% 3 +% u64(lexer.token_starts_line(tokens, k))
+    }
+    return sum
+}
+
+fn node_sum(nodes: parser.Nodes, n: i32) -> u64 {
+    sum: u64 = 0
+    for k in 0..n {
+        sum = sum *% 31 +% u64(nodes.kinds[k]) *% 0x9E3779B97F4A7C15 +% nodes.tokens[k]
+    }
+    return sum
+}
+
+fn fingerprint(programs: *Programs, tokens: lexer.Tokens, nodes: parser.Nodes, arena: *Arena) -> u64 {
+    lx: lexer.Lexer = undefined
+    lx.init(arena, u64(programs.size))
+
+    all: u64 = 0
+    for program, i in programs.texts {
+        n := lx.tokenize(program.ptr, tokens)
+        p: parser.Parser = undefined
+        count := p.parse(tokens, n, nodes)
+        if count < 0 {
+            eprintln("bench: program {} does not parse", i)
+            err := text.Writer.{ .file = libc.c_stderr() }
+            parser.write_error(&err, &p, "chibi", program.ptr)
+            err.flush()
+            libc.exit(1)
+        }
+
+        pair: [2]u64 = .[all, token_sum(tokens, n) +% line_sum(tokens, n) +% node_sum(nodes, count)]
+        all = text.hash(bitcast([*]u8, &pair), sizeof([2]u64))
+    }
+    return all
+}
+
+fn run_pass(w: *Worker) -> int {
+    w.arena.reset()
+    lx: lexer.Lexer = undefined
+    lx.init(&w.arena, u64(w.programs.size))
+
+    sum: int = 0
+    for program in w.programs.texts {
+        n := lx.tokenize(program.ptr, w.tokens)
+        sum += n
+        if w.parses {
+            p: parser.Parser = undefined
+            sum += p.parse(w.tokens, n, w.nodes)
+        }
+    }
+    return sum
+}
+
+fn work(arg: ?*u8) -> ?*u8 {
+    w := bitcast(*Worker, arg!!)
+    _ = run_pass(w)
+
+    before := counters_now()
+    start := seconds_now()
+    while w.passes < 3 or seconds_now() - start < 0.25 {
+        w.sum += run_pass(w)
+        w.passes += 1
+    }
+    w.seconds = seconds_now() - start
+    after := counters_now()
+
+    w.used = .{ after.instructions - before.instructions, after.cycles - before.cycles }
+    return nil
+}
+
+fn measure(sets: []Programs, arena: *Arena, parses: bool) -> Speed {
+    workers := arena.alloc_undefined(Worker, sets.len)
+    threads: [MOST_THREADS]u64
+    for &w, t in workers {
+        w.* = .{
+            .programs = &sets[t],
+            .tokens = lexer.alloc_tokens(arena, u64(sets[t].largest)),
+            .nodes = parser.alloc_nodes(arena, i32(lexer.max_tokens(u64(sets[t].largest)))),
+            .parses = parses,
+        }
+        if libc.pthread_create(&threads[t], nil, work, bitcast(?*u8, w)) != 0 {
+            eprintln("bench: can't start thread {}", t)
+            libc.exit(1)
+        }
+    }
+
+    bytes: f64 = 0
+    lines: f64 = 0
+    seconds: f64 = 0
+    for &w, t in workers {
+        _ = libc.pthread_join(threads[t], nil)
+        bytes += f64(w.programs.size) * f64(w.passes)
+        lines += f64(w.programs.lines) * f64(w.passes)
+        seconds = max(seconds, w.seconds)
+        checked += w.sum
+        w.arena.free()
+    }
+
+    used := workers[0].used
+    return .{
+        .bytes_per_second = bytes / seconds,
+        .lines_per_second = lines / seconds,
+        .cycles_per_byte = f64(used.cycles) / bytes,
+        .cycles_per_line = f64(used.cycles) / lines,
+        .instructions_per_byte = f64(used.instructions) / bytes,
+    }
+}
+
+fn print_speed(what: string, threads: int, speed: Speed) {
+    print("{:<14} {:3} {:<8} {:6.0} MB/s, {:6.1} M lines/s", what, threads, if threads == 1 then "thread:" else "threads:", speed.bytes_per_second / 1e6, speed.lines_per_second / 1e6)
+    if threads == 1 and speed.cycles_per_byte > 0 {
+        print(", {:.3} cycles/B, {:.1} cycles/line, {:.3} instr/B", speed.cycles_per_byte, speed.cycles_per_line, speed.instructions_per_byte)
+    }
+    println("")
+}
+
+fn make_programs(seed: u64) -> Programs {
+    rng := seed
+    words: random.Vocabulary
+    words.fill(&rng)
+
+    page := u64(libc.sysconf(libc._SC_PAGESIZE))
+    programs: Programs
+    for _ in 0..NPROGRAMS {
+        code := random.code(&rng, &words, SMALLEST_PROGRAM + random.below(&rng, PROGRAM_SIZES))
+        size := (u64(code.len) + lexer.SOURCE_PADDING + page - 1) & ~(page - 1)
+        place := bitcast([*]u8, aligned_alloc(page, size)!!)
+        place[0:size] = 0
+        place[0:code.len] = code[0..]
+
+        programs.texts.push(place[0:code.len])
+        programs.size += code.len
+        programs.largest = max(programs.largest, code.len)
+        for byte in code {
+            programs.lines += int(byte == '\n')
+        }
+        code.free()
+    }
+    return programs
+}
+
+trains := os.args.len > 1 and libc.strcmp(os.args[1], "train") == 0
+checked: int = 0
+
+arena: Arena
+sets: [..]Programs
+sets.push(make_programs(if trains then 2 else 1))
+
+first := &sets[0]
+tokens := lexer.alloc_tokens(&arena, u64(first.largest))
+nodes := parser.alloc_nodes(&arena, i32(lexer.max_tokens(u64(first.largest))))
+known := fingerprint(first, tokens, nodes, &arena)
+if trains {
+    return
+}
+
+println("bench: {} programs, {:.2} MB, {} lines ({:.1} B/line), fingerprint 0x{:016x}", NPROGRAMS, f64(first.size) / 1e6, first.lines, f64(first.size) / f64(first.lines), known)
+
+threads := min(libc.sysconf(_SC_NPROCESSORS_ONLN), MOST_THREADS)
+for t in 1..threads {
+    sets.push(make_programs(u64(1 + 2 * t)))
+}
+println("each of the {} threads lexes its own set of {} programs", threads, NPROGRAMS)
+
+lexed := measure(sets[0:1], &arena, false)
+print_speed("lexer", 1, lexed)
+print_speed("lexer", threads, measure(sets[0..], &arena, false))
+
+parsed := measure(sets[0:1], &arena, true)
+print_speed("lexer + parser", 1, parsed)
+print_speed("lexer + parser", threads, measure(sets[0..], &arena, true))
+
+println("parser alone:  {:.3} cycles/B, {:.1} cycles/line, {:.3} instr/B", parsed.cycles_per_byte - lexed.cycles_per_byte, parsed.cycles_per_line - lexed.cycles_per_line, parsed.instructions_per_byte - lexed.instructions_per_byte)
+assert(checked != 0)

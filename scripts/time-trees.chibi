@@ -41,7 +41,7 @@ fn other_backend(tree: string) -> string {
     shell.run_quietly("rm", "-rf", sources)
     shell.make_dirs(format("{}/test", sources))
     shell.run_quietly("cp", "-R", format("{}/src", tree), sources)
-    shell.run_quietly("cp", format("{}/test/exports.chibi", tree), exports)
+    shell.run_quietly("cp", "-R", format("{}/test/exports.chibi", tree), format("{}/test/random", tree), format("{}/test", sources))
 
     jit := format("{}/src/jit/jit.chibi", sources)
     source := shell.read(jit)

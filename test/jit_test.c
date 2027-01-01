@@ -1,10 +1,10 @@
 #define _GNU_SOURCE
 
 #include "c/jit.h"
+#include "c/random.h"
 #include "../vendor/pico_unit/pico_unit.h"
 #include "backend_programs.h"
 #include "ir_reference.h"
-#include "random/code.h"
 #include "random/program.h"
 #include "vectors.h"
 

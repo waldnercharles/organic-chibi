@@ -10,7 +10,7 @@ include ../compiler.mk
 sources:
 	@rm -rf $(BUILD)/arm64-sources && mkdir -p $(BUILD)/arm64-sources/test
 	@cp -R ../../src $(BUILD)/arm64-sources/
-	@cp $(EXPORTS) $(BUILD)/arm64-sources/test/
+	@cp -R $(EXPORTS) ../../test/random $(BUILD)/arm64-sources/test/
 	@sed '1,/^}/s/target_arch == .arm64/true/' ../../src/jit/jit.chibi > $(BUILD)/arm64-sources/src/jit/jit.chibi
 
 run: sources
@@ -51,7 +51,7 @@ codehash: sources
 	@$(MAKE) -s -C ../.. build/chibi0 build/kinds.h
 	@$(CHIBI0) c -o $(BUILD)/lib-arm64.c $(BUILD)/arm64-sources/test/exports.chibi
 	@clang -std=c23 -O2 $(LIB) -c -o $(BUILD)/lib-arm64.o $(BUILD)/lib-arm64.c
-	@clang -std=c23 -w -O2 -DCHIBI_JIT_ARM64 -o $(BUILD)/codehash codehash.c $(BUILD)/lib-arm64.o ../../test/backend_programs.c ../../test/random/program.c ../../test/random/code.c -lm
+	@clang -std=c23 -w -O2 -DCHIBI_JIT_ARM64 -o $(BUILD)/codehash codehash.c $(BUILD)/lib-arm64.o ../../test/backend_programs.c ../../test/random/program.c -lm
 	@setarch -R $(BUILD)/codehash 3000 $(BUILD)/extracted.bin $(CORPUS)/*.chibi > $(BUILD)/codehash.txt
 	@echo "codehash: $(BUILD)/codehash.txt"
 

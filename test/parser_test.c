@@ -1,8 +1,8 @@
 #define _DEFAULT_SOURCE
 
 #include "c/parser.h"
+#include "c/random.h"
 #include "../vendor/pico_unit/pico_unit.h"
-#include "random/code.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -1525,14 +1525,11 @@ TEST_CASE(generated_code)
     Arena arena;
     arena_init(&arena);
     u64 rng = 1;
-    Vocabulary v;
-    vocabulary_init(&rng, &v, &arena);
-    char *text = arena_alloc(&arena, PROGRAM_SIZE + CODE_SLACK + 1);
+    Vocabulary *words = random_vocabulary(&rng);
 
     bool ok = true;
     for (int i = 0; i < NPROGRAMS && ok; i++) {
-        size_t len = random_code(&rng, text, &v, PROGRAM_SIZE);
-        text[len] = '\0';
+        char *text = random_code(&rng, words, PROGRAM_SIZE);
 
         ArenaMark mark = arena_mark(&arena);
         Parse r = parse(&arena, text);
@@ -1546,8 +1543,10 @@ TEST_CASE(generated_code)
             ok = false;
         }
         arena_restore(&arena, mark);
+        free(text);
     }
 
+    free(words);
     arena_free(&arena);
     REQUIRE(ok);
     return true;

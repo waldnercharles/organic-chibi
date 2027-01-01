@@ -26,8 +26,8 @@ endif
 TARGET := $(CHIBI_ARCH)-$(CHIBI_OS)
 
 WARN   := -std=c23 -Wall -Wextra -Werror
-FAST   := $(WARN) -O3 -flto -falign-functions=64 $(HOST)
-BENCH  := $(FAST) -DNDEBUG -pthread
+FAST   := $(WARN) -O3 -falign-functions=64 $(HOST)
+BENCH  := -O3 -falign-functions=64 -pthread
 CHECKS := -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -rdynamic
 SAFE   := $(WARN) $(CHECKS) $(HOST)
 ARM64  := $(WARN) -g -O1 -fsanitize=undefined -fsanitize-trap=all -fno-omit-frame-pointer -rdynamic --target=aarch64-linux-gnu
@@ -70,12 +70,12 @@ build/chibi.c: build/chibi0 $(SOURCES)
 	@build/chibi0 c --release-fast -o $@ src
 
 build/chibi: build/chibi.c
-	@$(CC) $(FAST) -fno-lto -w -g -o $@ build/chibi.c -lm
+	@$(CC) $(FAST) -w -g -o $@ build/chibi.c -lm
 
 build/chibi-O0: build/chibi.c
 	@$(CC) $(QUICK) -o $@ build/chibi.c -lm
 
-build/lib.c: build/chibi0 test/exports.chibi $(SOURCES)
+build/lib.c: build/chibi0 test/exports.chibi $(wildcard test/random/*.chibi) $(SOURCES)
 	@build/chibi0 c -o $@ test/exports.chibi
 
 test: build/lib.c build/kinds.h
@@ -133,16 +133,12 @@ translator:
 	@mkdir -p build
 	@$(CC) $(WARN) -g -O2 -o build/translate translate/*.c
 
-bench: build/chibi0 build/kinds.h
-	@build/chibi0 c --release-fast -o build/lib-fast.c test/exports.chibi
-	@$(CC) $(BENCH) -fno-lto $(LIB) -c -o build/lib-fast.o build/lib-fast.c
-	@$(CC) $(BENCH) -o build/bench bench/*.c test/random/*.c build/lib-fast.o -lm
-	@$(CC) $(BENCH) -fno-lto -fprofile-instr-generate $(LIB) -c -o build/lib-train.o build/lib-fast.c
-	@$(CC) $(BENCH) -fprofile-instr-generate -o build/bench-train bench/*.c test/random/*.c build/lib-train.o -lm
+bench: build/chibi0
+	@CC=$(CC) build/chibi0 build --release-fast -o build/bench bench/bench.chibi -- $(BENCH)
+	@CC=$(CC) build/chibi0 build --release-fast -o build/bench-train bench/bench.chibi -- $(BENCH) -fprofile-instr-generate
 	@LLVM_PROFILE_FILE=build/bench.profraw build/bench-train train
 	@$(PROFDATA) merge -o build/bench.profdata build/bench.profraw
-	@$(CC) $(BENCH) -fno-lto -fprofile-instr-use=build/bench.profdata $(LIB) -c -o build/lib-pgo.o build/lib-fast.c
-	@$(CC) $(BENCH) -fprofile-instr-use=build/bench.profdata -Wno-profile-instr-unprofiled -o build/bench-pgo bench/*.c test/random/*.c build/lib-pgo.o -lm
+	@CC=$(CC) build/chibi0 build --release-fast -o build/bench-pgo bench/bench.chibi -- $(BENCH) -fprofile-instr-use=build/bench.profdata
 	@echo "plain build"
 	@build/bench
 	@echo
