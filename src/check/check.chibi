@@ -1105,6 +1105,7 @@ pub struct Checker {
     unstarted: bool,
     waiting: [..]Waiting,
     tried: [..]u32,
+    eval_maps: [..]?*void,
 }
 
 struct LineBlock {
@@ -31108,6 +31109,7 @@ pub fn free(c: *Checker) {
     c.type_sites.free()
     c.waiting.free()
     c.tried.free()
+    free_eval_maps(c)
     c.captures.free()
     c.context_blocks.free()
     c.context_starts.free()

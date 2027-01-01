@@ -7162,7 +7162,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
 
     index := c.decls[decl].func - 1
     f := c.eval_func(index)
-    maps := e.eval_maps_of(index, &f)
+    maps := c.eval_maps_of(index, &f)
     named := true
     for &item in imp.items {
         if named and item.name != .none {

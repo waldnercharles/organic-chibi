@@ -1389,6 +1389,7 @@ typedef struct
     bool unstarted;
     GROWABLE(Waiting) waiting;
     GROWABLE(u32) tried;
+    GROWABLE(void *) eval_maps;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

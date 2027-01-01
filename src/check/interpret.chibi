@@ -162,8 +162,6 @@ pub struct Evaluator {
     fail_depth: u32,
     fail_name: NameId,
     second: u64,
-    maps: [*]?*EvalMaps = undefined,
-    nmaps: u32,
     opens_base: u32,
     stack_base: u32,
     text_base: u32,
@@ -814,22 +812,23 @@ fn eval_free_maps(m: *EvalMaps) {
     libc.free(bitcast(?[*]u8, m))
 }
 
-pub fn eval_maps_of(e: *Evaluator, index: u32, f: *EvalFunc) -> *EvalMaps {
-    if index >= e.nmaps {
-        cap := max(index + 1, e.nmaps * 2)
-        maps := bitcast([*]?*EvalMaps, libc.malloc(u64(cap) * sizeof(?*EvalMaps))!!)
-        maps[0:cap] = nil
-        if e.nmaps != 0 {
-            maps[0:e.nmaps] = e.maps[0:e.nmaps]
-            libc.free(bitcast(?[*]u8, e.maps))
+pub fn eval_maps_of(c: *Checker, index: u32, f: *EvalFunc) -> *EvalMaps {
+    if int(index) >= c.eval_maps.len {
+        c.eval_maps.resize(c.ir.funcs.len)
+    }
+    if !c.eval_maps[index] {
+        c.eval_maps[index] = bitcast(*void, eval_maps(c, f))
+    }
+    return bitcast(*EvalMaps, c.eval_maps[index]!!)
+}
+
+fn free_eval_maps(c: *Checker) {
+    for m in c.eval_maps {
+        if m != nil {
+            eval_free_maps(bitcast(*EvalMaps, m))
         }
-        e.maps = maps
-        e.nmaps = cap
     }
-    if !e.maps[index] {
-        e.maps[index] = eval_maps(e.c, f)
-    }
-    return e.maps[index]!!
+    c.eval_maps.free()
 }
 
 fn eval_token(f: *EvalFunc, i: u32) -> u32 {
@@ -1488,7 +1487,7 @@ fn eval_called(c: *Checker, word: u64) -> u32 {
     c := e.c
     index := c.decls[c.callbacks[k]].func - 1
     f := eval_func(c, index)
-    maps := eval_maps_of(e, index, &f)
+    maps := eval_maps_of(c, index, &f)
 
     args: [EVAL_C_INTS + EVAL_C_FLOATS]u64 = undefined
     nx: u32 = 0
@@ -2719,7 +2718,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
     list := f.code.extra.ptr + f.first_extra + op.b
     index := c.decls[called].func - 1
     callee := eval_func(c, index)
-    callee_maps := eval_maps_of(e, index, &callee)
+    callee_maps := eval_maps_of(c, index, &callee)
     nargs := list[0]
     below := e.top
     args_at := eval_alloc(e, u64(nargs) * 8)
@@ -3271,14 +3270,6 @@ pub fn eval_stop(e: *Evaluator) {
     c.code_opens.resize(e.opens_base)
     c.code_stack.resize(e.stack_base)
     c.code_text.resize(e.text_base)
-    for k in 0..e.nmaps {
-        if e.maps[k] {
-            eval_free_maps(e.maps[k])
-        }
-    }
-    if e.nmaps != 0 {
-        libc.free(bitcast(?[*]u8, e.maps))
-    }
 }
 
 fn eval_open_body(c: *Checker, e: *Evaluator, token: u32, result: [*]u64) -> u32 {
