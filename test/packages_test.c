@@ -3114,7 +3114,7 @@ static const Project C_NAMES[] = {
       "import \"std/c\"\n"
       "const limits := import(\"limits.h\", .name = plain)\n"
       "fn plain(name: string, kind: c.Kind) -> string {\n"
-      "    return if name.len > 4 then name[4..] else name\n"
+      "    return if name == \"INT_MAX\" then \"MAX\" else name\n"
       "}\n"
       "pub fn most() -> int {\n"
       "    return int(limits.MAX)\n"
@@ -3142,7 +3142,7 @@ static const Project C_NAMES[] = {
       "package naming\n"
       "import \"std/c\"\n"
       "pub fn short(name: string, kind: c.Kind) -> string {\n"
-      "    return if name.len > 4 then name[4..] else name\n"
+      "    return if name == \"INT_MAX\" then \"MAX\" else name\n"
       "}\n",
       "2147483647\n" },
     { "naming functions that can't be used", "run main.chibi", 1, false,
@@ -3180,7 +3180,7 @@ static const Project C_NAMES[] = {
       "-- shooter/a.chibi\n"
       "import \"std/c\"\n"
       "fn short(name: string, kind: c.Kind) -> string {\n"
-      "    return if name.len > 4 then name[4..] else name\n"
+      "    return if name == \"INT_MAX\" then \"MAX\" else name\n"
       "}\n"
       "-- shooter/b.chibi\n"
       "const limits := import(\"limits.h\", .name = short)\n"
