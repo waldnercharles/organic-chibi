@@ -900,6 +900,9 @@ fn public_part(c: *Checker, decl: u32, seen: u32) -> u32 {
     while !d[m].flags.public {
         m = d[m].next
     }
+    if d[m].next == 0 {
+        return m
+    }
     view := d[decl]
     view.value = m
     d.push(view)
