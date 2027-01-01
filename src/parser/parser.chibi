@@ -2191,6 +2191,13 @@ fn parse_const(p: *Parser) {
     parse_binding_after(p, const_nodes, name)
 }
 
+@noinline fn parse_local_const(p: *Parser) {
+    at := p.pos
+    emit(p, .local_const_start, at)
+    parse_const(p)
+    emit(p, .local_const, at)
+}
+
 fn parse_decl_name(p: *Parser) -> i32 {
     name := p.pos
     if p.tokens.kinds[name] == .dollar {
@@ -2822,7 +2829,11 @@ fn parse_statement(p: *Parser, top: bool = false) {
             return
         }
         .const => {
-            parse_const(p)
+            if top {
+                parse_const(p)
+            } else {
+                parse_local_const(p)
+            }
             return
         }
         .struct => {

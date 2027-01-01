@@ -519,6 +519,30 @@ fn placed_kinds(c: *Checker, v: CodeValue, parent: NodeKind) -> [*]NodeKind {
     return kinds.ptr - int(v.begin)
 }
 
+fn walk_items(c: *Checker, decl: u32, v: CodeValue) {
+    nodes := c.files[v.file].nodes
+    from := v.begin
+    first := v.begin
+    past := v.begin
+    for end in nodes.top_ends[v.first_item:v.nitems] {
+        if past == first {
+            past = site_end(nodes.kinds, first) + 1
+        }
+        if end < past {
+            continue
+        }
+
+        if nodes.kinds[end - 1] in .{.const_init, .const_type_init} {
+            walk(c, decl, from, first)
+            local_const(c, v.file, first, end - 1)
+            from = end
+        }
+        first = end
+        past = end
+    }
+    walk(c, decl, from, v.end)
+}
+
 @noinline fn place_walk(c: *Checker, decl: u32, handle: u32, token: u32, parent: u32) {
     v := c.codes[handle - 1]
     file := c.body.file
@@ -550,7 +574,11 @@ fn placed_kinds(c: *Checker, v: CodeValue, parent: NodeKind) -> [*]NodeKind {
         c.body.kinds = placed_kinds(c, v, after)
     }
     c.stack.reserve(int(v.end - v.begin + 1))
-    walk(c, decl, v.begin, v.end)
+    if in_body(c) and v.kind != .expr {
+        walk_items(c, decl, v)
+    } else {
+        walk(c, decl, v.begin, v.end)
+    }
     restore_holes(c, holes)
     c.body.file = file
     c.body.kinds = kinds

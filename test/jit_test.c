@@ -12367,6 +12367,86 @@ TEST_CASE(string_orders)
     return true;
 }
 
+static const char *const LOCAL_CONSTANT_FUNCTIONS[] = { "lc1", "lc2", "lc3", "lc4", "lc5", "lc6", "lc7", "lc8" };
+
+static const CallCase LOCAL_CONSTANT_CASES[] = {
+    { "lc1", 0, 0, 53, 0 },
+    { "lc1", 5, 1, 89, 0 },
+    { "lc1", 77, 3, 533, 0 },
+    { "lc1", 12, -6, 1625, 0 },
+    { "lc1", 3, 9, 125, 0 },
+    { "lc1", -4, 5, 1595, 0 },
+    { "lc1", 1000000, 2, 449, 0 },
+    { "lc2", 0, 0, 2249, 0 },
+    { "lc2", 5, 1, 2254, 0 },
+    { "lc2", 77, 3, 2286, 0 },
+    { "lc2", 12, -6, 2265, 0 },
+    { "lc2", 3, 9, 2262, 0 },
+    { "lc2", -4, 5, 2277, 0 },
+    { "lc2", 1000000, 2, 2265, 0 },
+    { "lc3", 0, 0, 20, 0 },
+    { "lc3", 5, 1, 170, 0 },
+    { "lc3", 77, 3, 200, 0 },
+    { "lc3", 12, -6, 158, 0 },
+    { "lc3", 3, 9, 116, 0 },
+    { "lc3", -4, 5, 203, 0 },
+    { "lc3", 1000000, 2, 50, 0 },
+    { "lc4", 0, 0, 20, 0 },
+    { "lc4", 5, 1, 62, 0 },
+    { "lc4", 77, 3, 194, 0 },
+    { "lc4", 12, -6, 2152, 0 },
+    { "lc4", 3, 9, 62, 0 },
+    { "lc4", -4, 5, 1134, 0 },
+    { "lc4", 1000000, 2, 600, 0 },
+    { "lc5", 0, 0, 3201, 0 },
+    { "lc5", 5, 1, 30104, 0 },
+    { "lc5", 77, 3, 30204, 0 },
+    { "lc5", 12, -6, 30203, 0 },
+    { "lc5", 3, 9, 3102, 0 },
+    { "lc5", -4, 5, 3103, 0 },
+    { "lc5", 1000000, 2, 30201, 0 },
+    { "lc6", 0, 0, 163, 0 },
+    { "lc6", 5, 1, 194, 0 },
+    { "lc6", 77, 3, 212, 0 },
+    { "lc6", 12, -6, 185, 0 },
+    { "lc6", 3, 9, 192, 0 },
+    { "lc6", -4, 5, 249, 0 },
+    { "lc6", 1000000, 2, 194, 0 },
+    { "lc7", 0, 0, 40014, 0 },
+    { "lc7", 5, 1, 78019, 0 },
+    { "lc7", 77, 3, 78091, 0 },
+    { "lc7", 12, -6, 40026, 0 },
+    { "lc7", 3, 9, 46017, 0 },
+    { "lc7", -4, 5, 47034, 0 },
+    { "lc7", 1000000, 2, 42590, 0 },
+    { "lc8", 0, 0, 0, 0 },
+    { "lc8", 5, 1, 689, 0 },
+    { "lc8", 77, 3, 677, 0 },
+    { "lc8", 12, -6, 652, 0 },
+    { "lc8", 3, 9, 633, 0 },
+    { "lc8", -4, 5, 64, 0 },
+    { "lc8", 1000000, 2, 0, 0 },
+};
+
+TEST_CASE(local_constants)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, LOCAL_CONSTANTS));
+    for (size_t k = 0; k < sizeof LOCAL_CONSTANT_CASES / sizeof LOCAL_CONSTANT_CASES[0]; k++) {
+        CallCase t = LOCAL_CONSTANT_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, LOCAL_CONSTANT_FUNCTIONS, sizeof LOCAL_CONSTANT_FUNCTIONS / sizeof LOCAL_CONSTANT_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -12502,6 +12582,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(local_constants);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);
     RUN_TEST_CASE(constant_division);

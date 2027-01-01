@@ -22298,6 +22298,20 @@ fn follows_poison(c: *Checker, first: int) -> bool {
     }
 }
 
+@cold fn refuse_named(c: *Checker, file: u32, first: u32, root: u32) {
+    nodes := &c.files[file].nodes
+    kind := nodes.kinds[root]
+    token := nodes.tokens[root]
+    if nodes.kinds[root + 1] in .{.pub, .export, .extern} {
+        push(c, token, OPERAND_STMT, 0)
+    } else {
+        generic := if kind == .fn then takes_dollar(c, file, first, root) else nodes.kinds[first + 1] == .type_params_start
+        report(c, file, token - 1, if generic or kind == .opaque then DiagnosticKind.mark_inside else .named_inside, u32(node_name(c, file, root)))
+        push(c, token, .none, 0)
+    }
+    _ = declare_local(c, file, root, .none, poison)
+}
+
 @cold fn check_rare(c: *Checker, file: u32, node: u32) {
     if c.body.kinds[node] == .spread {
         pass_list(c, file, node)
@@ -22642,8 +22656,10 @@ fn scan_names(c: *Checker, r: NodeRange) {
         if !is_outer(c, id) {
             continue
         }
-        if declares and c.named[id].bound == 0 and shadows(c, r.file, at, c.named[id].binding) {
-            c.named[id].bound = 1
+        if declares and c.named[id].bound == 0 {
+            previous := c.named[id].binding
+            hidden := u32(previous >> 32) == c.body.dollar or shadows(c, r.file, at, previous)
+            c.named[id].bound = u32(hidden)
         }
         c.name_uses.push(NameUse.{ .file = r.file, .node = at })
     }
@@ -23032,13 +23048,21 @@ fn uses_locals(c: *Checker) -> bool {
     return true
 }
 
-fn literal_name(c: *Checker) -> NameId {
-    c.body.nliterals += 1
+fn literal_name(c: *Checker, file: u32, end: u32) -> NameId {
     around := c.names.get(c.decls[c.body.decl].name)
     w := Writer.{ .len = 0 }
     w.write_bytes(around.text, u64(min(around.len, MAX_TYPE_TEXT)))
-    w.write(".fn")
-    w.write_u64(c.body.nliterals)
+
+    after := c.files[file].nodes.kinds[end + 1]
+    if after in .{.const_init, .const_type_init} and c.decls[c.body.decl].kind != .const {
+        own := c.names.get(node_name(c, file, end + 1))
+        w.write(".")
+        w.write_bytes(own.text, u64(min(own.len, MAX_TYPE_TEXT)))
+    } else {
+        c.body.nliterals += 1
+        w.write(".fn")
+        w.write_u64(c.body.nliterals)
+    }
     return kept_text(c, w.bytes[0..].ptr, u64(w.len))
 }
 
@@ -23053,7 +23077,7 @@ fn literal_name(c: *Checker) -> NameId {
     default := !in_body(c) and c.decls[c.body.decl].flags.instance
     c.literals.push(FnLiteral.{ .place = place, .decl = lit, .around = c.body.decl })
     c.decls.push(Decl.{
-        .name = literal_name(c),
+        .name = literal_name(c, file, end),
         .kind = .fn,
         .flags = DeclFlags.{ .member = true, .candidate = default },
         .phase = PHASE_DECLARED,
@@ -23073,6 +23097,13 @@ fn literal_name(c: *Checker) -> NameId {
 fn is_fn_literal(c: *Checker, decl: u32, node: u32) -> bool {
     kinds := c.files[c.body.file].nodes.kinds
     return (c.decls[decl].kind != .fn or node != c.decls[decl].first) and kinds[list_end(kinds, node)] == .fn_literal
+}
+
+@noinline fn inner_const(c: *Checker, file: u32, node: u32, token: u32) -> u32 {
+    end := list_end(c.files[file].nodes.kinds, node)
+    local_const(c, file, node + 1, end - 1)
+    push(c, token, OPERAND_STMT, 0)
+    return end
 }
 
 fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) -> u32 {
@@ -23240,10 +23271,12 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) ->
                 return end
             }
             if decl_kinds[kinds[end]] != .none {
-                push(c, token, TypeId(OPERAND_MARKER + u32(kind)), u32(c.scratch.len))
-                unsupported(c, file, end)
+                refuse_named(c, file, node, end)
                 return end
             }
+        }
+        .local_const_start => {
+            return inner_const(c, file, node, token)
         }
         _ => {}
     }
@@ -26039,6 +26072,7 @@ fn store_peer(c: *Checker, file: u32, b: Break, type: TypeId) {
 }
 
 pub fn abandon_body(c: *Checker, outer: *Outer) {
+    nliterals := if c.body.dollar != 0 then c.body.nliterals else outer.body.nliterals
     restore_outer(c, outer)
     c.slot_points.resize(c.body.points)
     b := &c.body
@@ -26051,6 +26085,7 @@ pub fn abandon_body(c: *Checker, outer: *Outer) {
     c.nbodies -= 1
     if c.nclaims != 0 {
         c.body = outer.body
+        c.body.nliterals = nliterals
     }
 }
 
@@ -26384,6 +26419,20 @@ fn evaluate_value(c: *Checker, token: u32, v_in: Operand, ndiags: u32, effects: 
     return k
 }
 
+fn declared_value(c: *Checker, file: u32, root: u32, v: Operand) -> Operand {
+    kind := c.files[file].nodes.kinds[root]
+    token := c.files[file].nodes.tokens[root]
+    if kind in .{.const_type_init, .param_type_init} {
+        t := constant_type(c, file, token)
+        return if v.type == .untyped_string and t == .string then v else convert(c, file, token, v, t)
+    }
+    if kind == .const_init and unhandled_mark(c, v) != 0 {
+        report(c, file, token, .failure_untyped, u32(node_name(c, file, root)), u32(v.type))
+        return poison
+    }
+    return v
+}
+
 @noinline fn initial_value(c: *Checker, decl: u32, first: u32, root: u32) {
     file := c.decls[decl].file
     nodes := &c.files[file].nodes
@@ -26394,18 +26443,7 @@ fn evaluate_value(c: *Checker, token: u32, v_in: Operand, ndiags: u32, effects: 
     c.body.evaluated = true
     walk(c, decl, first, root)
     v_token := c.stack[c.stack.len - 1].token
-    v := pop(c)
-    if nodes.kinds[root] in .{.const_type_init, .param_type_init} {
-        t := constant_type(c, file, token)
-        if v.type != .untyped_string or t != .string {
-            v = convert(c, file, token, v, t)
-        }
-    }
-    if nodes.kinds[root] == .const_init and unhandled_mark(c, v) != 0 {
-        report(c, file, token, .failure_untyped, u32(node_name(c, file, root)), u32(v.type))
-        v = poison
-    }
-    v = evaluate_value(c, token, v, ndiags)
+    v := evaluate_value(c, token, declared_value(c, file, root, pop(c)), ndiags)
     abandon_body(c, &outer)
     push(c, v_token, v.type, v.ref)
 }
@@ -26415,6 +26453,7 @@ fn evaluate_value(c: *Checker, token: u32, v_in: Operand, ndiags: u32, effects: 
     outer := begin_body(c, decl, .none, c.body.kinds)
     around := if outer.body.dollar != 0 then outer.body.dollar else outer.body.owner
     c.body.dollar = if around != 0 then around else NO_OWNER
+    c.body.nliterals = outer.body.nliterals
     c.body.evaluated = true
     c.body.file = outer.body.file
     c.body.home = outer.body.file
@@ -26439,6 +26478,21 @@ fn evaluate_value(c: *Checker, token: u32, v_in: Operand, ndiags: u32, effects: 
         v.ref |= mark
     }
     return v
+}
+
+@noinline fn local_const(c: *Checker, file: u32, first: u32, root: u32) {
+    token := c.files[file].nodes.tokens[root]
+    v := poison
+    if !nests_too_deep(c, file, token) {
+        ndiags := u32(c.diags.len)
+        outer := begin_dollar(c, c.body.decl)
+        fence_stack(c, root - first)
+        walk(c, c.body.decl, first, root)
+        v = evaluate_value(c, token, declared_value(c, file, root, pop(c)), ndiags)
+        unfence_stack(c)
+        abandon_body(c, &outer)
+    }
+    bind_const(c, file, root, v)
 }
 
 @cold fn outside_value(c: *Checker, decl: u32, file: u32, node: u32) {
@@ -27183,20 +27237,22 @@ fn live(c: *Checker, decl: u32) -> bool {
     }
 }
 
-fn generic_signature(c: *Checker, decl: u32) -> bool {
-    d := &c.decls
-    if d[decl].body == NO_BODY or d[decl].copy != 0 and c.copies[d[decl].copy].code != 0 {
-        return false
-    }
-    file := d[decl].file
+fn takes_dollar(c: *Checker, file: u32, first: u32, root: u32) -> bool {
     kinds := c.files[file].nodes.kinds
-    first := d[decl].first
-    for i in first + 1..signature_end(c.files[file], first, d[decl].root) {
+    for i in first + 1..signature_end(c.files[file], first, root) {
         if kinds[i] == .comptime_param or kinds[i] == .comptime and is_bare_dollar(c, file, i) {
             return true
         }
     }
     return false
+}
+
+fn generic_signature(c: *Checker, decl: u32) -> bool {
+    d := &c.decls
+    if d[decl].body == NO_BODY or d[decl].copy != 0 and c.copies[d[decl].copy].code != 0 {
+        return false
+    }
+    return takes_dollar(c, d[decl].file, d[decl].first, d[decl].root)
 }
 
 fn mark_generic(c: *Checker, decl: u32) {

@@ -288,6 +288,7 @@ pub const NODE_ROWS := NodeRow.[
     .{ .name = "extern_start", .shape = .node },
     .{ .name = "context", .shape = .list, .start = "struct_start", .label = "context" },
     .{ .name = "spread", .shape = .list, .start = "spread_start", .label = ".." },
+    .{ .name = "local_const", .shape = .list, .start = "local_const_start", .label = "local" },
     .{ .name = "call_args", .shape = .marker },
     .{ .name = "and_left", .shape = .marker },
     .{ .name = "or_left", .shape = .marker },
@@ -331,6 +332,7 @@ pub const NODE_ROWS := NodeRow.[
     .{ .name = "hole_part", .shape = .marker },
     .{ .name = "member_code", .shape = .marker },
     .{ .name = "spread_start", .shape = .marker },
+    .{ .name = "local_const_start", .shape = .marker },
 ]
 
 pub enum NodeKind: u8 {

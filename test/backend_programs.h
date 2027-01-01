@@ -111,6 +111,7 @@ extern const char OWN_ALLOCATORS[];
 extern const char ARENAS[];
 extern const char VARIABLE_ADDRESSES[];
 extern const char STRING_ORDERS[];
+extern const char LOCAL_CONSTANTS[];
 extern const u32 NBACKEND_PROGRAMS;
 
 #endif
