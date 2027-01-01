@@ -300,6 +300,7 @@ struct Diagnostic {
     depth: u16,
     cause: Cause,
     copy: u32,
+    guess: NameId,
 }
 
 pub struct Member {
@@ -1111,6 +1112,7 @@ pub struct Checker {
     eval_maps: [..]?*void,
     struct_bits: [..]u8,
     dead_parts: [..]u32,
+    guesses: u32,
 }
 
 struct LineBlock {
@@ -13104,7 +13106,7 @@ fn call_gathered(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first
 @cold fn called_field(c: *Checker, callee: Operand) -> TypeId {
     ops := c.body.code.ops[c.body.first..]
     v := value_of(callee)
-    if is_constant(callee) or ops[v].kind != .load_at or ops[v].a & IR_CONST != 0 or ops[ops[v].a].kind != .field {
+    if is_constant(callee) or is_pair(c, callee) or ops[v].kind != .load_at or ops[v].a & IR_CONST != 0 or ops[ops[v].a].kind != .field {
         return .none
     }
     base := ops[ops[v].a].a
@@ -14017,7 +14019,8 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
             refuse_failure(c, file, token, callee)
         } else {
             holder := if is_value_type(callee.type) then called_field(c, callee) else .none
-            report(c, file, token, if is_dot_call(c, file, token, holder) then DiagnosticKind.field_called else DiagnosticKind.not_callable)
+            kind := if is_dot_call(c, file, token, holder) then DiagnosticKind.field_called else if is_value_type(type) then DiagnosticKind.value_called else .not_callable
+            report(c, file, token, kind, 0, u32(type))
         }
         return poison
     }
@@ -16208,6 +16211,9 @@ fn inclusive_end(c: *Checker, hi: Operand) -> u32 {
         }
     }
     if kind == .slice_count {
+        if !check_index(c, file, lo_token, lo) or !check_index(c, file, hi_token, hi) {
+            return poison
+        }
         kept := hold(c, node, lo)
         lo = held(c, kept)
         hi = check_binary(c, file, hi_token, .add, held(c, kept), hi)
@@ -16413,6 +16419,7 @@ fn dot_call_follows(c: *Checker, file: u32, token: u32, type: TypeId) -> bool {
     }
     if !call or !in_body(c) or decl != 0 {
         called := is_fallback_fn(NameId(id)) or overloads(c, held_fn(c, decl)) or has_own_method(c, TypeId(type), NameId(id))
+        called = called and (c.types[type].kind == .array or meant_member(c, receiver_base(c, TypeId(type)), name_text(c, NameId(id))) == .none)
         kind := if !called or call == in_body(c) then DiagnosticKind.no_member else if call then DiagnosticKind.fn_called else DiagnosticKind.member_uncalled
         report(c, file, token, kind, id, type)
     } else if c.named[name].guarded == 0 and (c.packages.len == 0 or !report_third(c, file, token, TypeId(type))) {
@@ -17190,17 +17197,30 @@ fn data_constant(c: *Checker, file: u32, token: u32, type: TypeId, at: u64) -> O
         report_name(c, file, token, .variable, c.decls[ir.global_decl(address_word(c, o))].name)
         return poison
     }
-    if !names_data(c, o) and is_never_nil(c, o.type) and !in_body(c) {
-        report(c, file, token, .not_constant)
-        return poison
-    }
-    if !names_data(c, o) {
-        return constant_place(c, o)
-    }
+
     pointer := present_type(c, o.type)
     elem := TypeId(c.types[pointer].arg0)
-    folds := c.types[pointer].kind == .pointer and is_aggregate(c, elem) and (!in_body(c) or !place and member_folds(c, elem, name))
-    return if folds then Operand.{ .type = elem, .ref = named_data(c, o) } else constant_place(c, o)
+    single := c.types[pointer].kind == .pointer
+    if !names_data(c, o) and is_never_nil(c, o.type) and !in_body(c) {
+        report(c, file, token, if single then DiagnosticKind.wild_constant else .not_constant, .arg2 = if single then u32(elem) else 0)
+        return poison
+    }
+
+    leads_on := !in_body(c) and single and c.types[present_type(c, elem)].kind == .pointer
+    folds := single and is_aggregate(c, elem) and (!in_body(c) or !place and member_folds(c, elem, name))
+    if !names_data(c, o) or !leads_on and !folds {
+        return constant_place(c, o)
+    }
+
+    if !lets_hold(c, file, token, elem) {
+        return poison
+    }
+    at := u64(named_data(c, o))
+    if at + type_size(c, elem) > u64(c.ir.data.len) {
+        report(c, file, token, .wild_constant, .arg2 = u32(elem))
+        return poison
+    }
+    return if leads_on then pointed_constant(c, file, token, data_constant(c, file, token, elem, at), place) else Operand.{ .type = elem, .ref = u32(at) }
 }
 
 @cold fn waiting_member(c: *Checker, file: u32, token: u32, node: u32, place: bool, chained: bool) -> Operand {
@@ -24070,6 +24090,7 @@ fn package_member(c: *Checker, file: u32, node: u32, package_: u32) -> Operand {
             report(c, file, token, .in_package, u32(NameId.bits) + builtin_package(id))
         } else {
             report(c, file, token, .no_package_member, u32(NameId.bits) + package_)
+            c.diags[c.diags.len - 1].guess = guess_between(c, id, first, package_members[package_ + 1])
         }
         return poison
     }
@@ -24982,7 +25003,14 @@ fn unknown_cause(c: *Checker, file: u32, id: u32) -> Cause {
         return poison
     }
     local := c.body.dollar != 0 and u32(c.named[id].binding >> 32) == c.body.dollar
-    report_unknown(c, file, token, if local then DiagnosticKind.eval_local else DiagnosticKind.unknown_name, id, 0, 0)
+    if local {
+        report_unknown(c, file, token, .eval_local, id, 0, 0)
+    } else if imported != NO_COUNT and c.files[file].tokens.kinds[token + 1] == .period {
+        report_unknown(c, file, token, .std_missing, id, 0, 0)
+    } else {
+        report_unknown(c, file, token, .unknown_name, id, 0, 0)
+        c.diags[c.diags.len - 1].guess = guess_name(c, file, NameId(id))
+    }
     return poison
 }
 
@@ -27369,6 +27397,11 @@ fn string_constant(c: *Checker, file: u32, token: u32, p: u64, n: u64) -> Operan
         report(c, file, token, .eval_string, u32(c.decls[ir.global_decl(p)].name))
         return poison
     }
+    size := u64(c.ir.data.len)
+    if n > size or p > size - n {
+        report(c, file, token, .wild_constant, .arg2 = u32(TypeId.string))
+        return poison
+    }
     k := find_string(c, u32(p))
     if k < c.strings.len and u64(c.strings[k].offset) == p and u64(c.strings[k].length) == n {
         return Operand.{ .type = .untyped_string, .ref = k }
@@ -28364,7 +28397,7 @@ fn enter_file(c: *Checker, file: u32) {
         n := c.entry_items[k]
         k = n.next
         nodes := c.files[n.file].nodes
-        if nodes.kinds[n.end - 1] != .var_type or n.gen != 0 or n.guard != 0 and !holds(c, n.guard, n.file, nodes.tokens[n.begin]) {
+        if nodes.kinds[n.end - 1] != .var_type or n.decl == 0 or n.gen != 0 or n.guard != 0 and !holds(c, n.guard, n.file, nodes.tokens[n.begin]) {
             continue
         }
 
@@ -29724,6 +29757,7 @@ fn keep_notes(kept: *[..]bool, open: *[..]u32, copy: u32) {
             if cause < c.diags[n - 1].cause {
                 c.diags[n - 1].cause = cause
             }
+            c.diags[n - 1].guess = NameId(max(u32(c.diags[n - 1].guess), u32(c.diags[k].guess)))
             continue
         }
         c.diags[n] = c.diags[k]
@@ -30862,6 +30896,14 @@ pub fn write_diagnostics(out: *Writer, c: *Checker) {
                 }
                 'U' => {
                     print_user_type(out, c, TypeId(d.arg2))
+                }
+                'g' => {
+                    guess := if d.kind == .no_member then guess_member(c, &d) else d.guess
+                    if guess != .none {
+                        out.write("; did you mean `")
+                        print_name(out, c, guess)
+                        out.write("`?")
+                    }
                 }
                 '%' => {
                     out.write_byte('%')

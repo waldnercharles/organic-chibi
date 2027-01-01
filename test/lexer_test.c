@@ -300,8 +300,8 @@ static const struct
     { "x := 007", "leading zeros are not allowed; use `0o` for octal", 5 },
     { "0_1", "leading zeros are not allowed; use `0o` for octal", 0 },
     { "0X1F", "use a lowercase prefix like `0x`", 1 },
-    { "12ab", "a name cannot follow a number", 2 },
-    { "1e5x", "a name cannot follow a number", 3 },
+    { "12ab", "a number has no suffix; `f32(3)` gives it a type", 2 },
+    { "1e5x", "a number has no suffix; `f32(3)` gives it a type", 3 },
 };
 
 static bool

@@ -286,7 +286,7 @@ pub fn list_sources(arena: *Arena, folder: string, sources: *[..]string) -> bool
     report(c, file, token, kind, u32(name))
 }
 
-@cold fn report_syntax(c: *Checker, f: ParsedFile, message: [*]u8, at: u32) {
+@cold fn report_syntax(c: *Checker, f: ParsedFile, message: string, at: u32) {
     broken := f
     broken.tokens.kinds[0] = .eof
     broken.tokens.starts[0] = at
@@ -295,7 +295,7 @@ pub fn list_sources(arena: *Arena, folder: string, sources: *[..]string) -> bool
     broken.top_count = 0
     broken.broken = true
     file := add_file(c, broken, 0)
-    report_name(c, file, 0, .syntax, kept_name(c, message, u32(libc.strlen(message))))
+    report_name(c, file, 0, .syntax, kept_name(c, message.ptr, u32(message.len)))
 }
 
 @cold fn add_source(c: *Checker, path: string, src: []u8, package_: u32) {
@@ -309,14 +309,15 @@ pub fn list_sources(arena: *Arena, folder: string, sources: *[..]string) -> bool
     nodes := parser.alloc_nodes(arena, max(ntokens, 1))
     f := ParsedFile.{ .path = path.ptr, .src = src.ptr, .tokens = tokens, .nodes = nodes, .package = package_ }
     if ntokens == 0 {
-        report_syntax(c, f, lx.error!!, lx.error_pos)
+        message := lx.error!!
+        report_syntax(c, f, message[0:libc.strlen(message)], lx.error_pos)
         return
     }
 
     p: parser.Parser = undefined
     count := p.parse(f.tokens, ntokens, f.nodes)
     if count < 0 {
-        report_syntax(c, f, p.error!!, p.error_pos)
+        report_syntax(c, f, p.explain(f.src), p.error_pos)
         return
     }
     take_parsed(&f, &p)
@@ -1156,6 +1157,7 @@ fn imports_name(c: *Checker, package_: u32, inside: NameId) -> bool {
     inside := inside_name(c, id)
     if package_ != 0 and !c.names.is_scoped(inside) {
         report(c, file, token, .no_package_member, called)
+        c.diags[c.diags.len - 1].guess = guess_part(c, package_, id)
         return 0
     }
 
@@ -1179,6 +1181,7 @@ fn imports_name(c: *Checker, package_: u32, inside: NameId) -> bool {
     }
     if found == 0 {
         report_unknown(c, file, token, .no_package_member, u32(inside), called, 0)
+        c.diags[c.diags.len - 1].guess = guess_part(c, package_, id)
         return 0
     }
 

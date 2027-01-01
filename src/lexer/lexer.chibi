@@ -244,7 +244,7 @@ fn byte_is_hex(c: u8) -> bool {
     return byte_is_digit(c) or u8(bitcast(u32, (i32(c) | 32) - 'a') & 255) < 6
 }
 
-fn byte_is_ident(c: u8) -> bool {
+pub fn byte_is_ident(c: u8) -> bool {
     return byte_is_digit(c) or u8(bitcast(u32, (i32(c) | 32) - 'a') & 255) < 26 or c == '_'
 }
 
@@ -519,7 +519,7 @@ fn scan_number(p_in: [*]u8) -> Number {
         error_ = switch base {
             2 => "invalid digit in binary number"
             8 => "invalid digit in octal number"
-            10 => "a name cannot follow a number"
+            10 => "a number has no suffix; `f32(3)` gives it a type"
             _ => "invalid digit in hex number"
         }
     }

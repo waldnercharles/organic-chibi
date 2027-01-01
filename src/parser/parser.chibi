@@ -2956,7 +2956,9 @@ pub fn parse(p: *Parser, tokens: lexer.Tokens, ntokens: i32, out: Nodes) -> i32 
 }
 
 pub fn write_error(out: *Writer, p: *Parser, path: [*]u8, src: [*]u8) -> void {
-    lexer.write_error_at(out, path, src, p.error_pos, p.error)
+    lexer.write_position(out, path, src, p.error_pos)
+    out.write(explain(p, src))
+    out.write("\n")
 }
 
 pub fn alloc_nodes(arena: *Arena, ntokens: i32) -> Nodes {

@@ -231,6 +231,43 @@ static const Project REFUSED[] = {
       "package foes\n"
       "pub fn a() { }\n",
       "main.chibi:1:8: `foes` is already declared at main.chibi:2:4\n" },
+    { "misspelled names", "run main.chibi", 1, false,
+      "-- main.chibi\n"
+      "import \"std/os\"\n"
+      "import \"foes\"\n"
+      "const lib := import(\"lib.h\")\n"
+      "foe := foes.make()\n"
+      "foe.hael(3)\n"
+      "foe.amor = 3\n"
+      "_ = foes.mke()\n"
+      "_ = foes.hidde()\n"
+      "_ = sped\n"
+      "_ = os.arg()\n"
+      "_ = mem.copy\n"
+      "_ = lib.twce(SIZ) + lib.SIZ\n"
+      "-- lib.h\n"
+      "#define SIZE 3\n"
+      "static int twice(int n) { return 2 * n; }\n"
+      "-- foes/a.chibi\n"
+      "package foes\n"
+      "pub struct Foe { hp: int, armor: int }\n"
+      "speed := 3\n"
+      "pub fn make() -> Foe { return Foe.{ sped, 3 } }\n"
+      "fn hidden() -> int { return hiden() }\n"
+      "pub fn heal(foe: *Foe, hp: int) { foe.hael(hp) }\n",
+      "main.chibi:5:5: `foes.Foe` has no member `hael`; did you mean `heal`?\n"
+      "main.chibi:6:5: `foes.Foe` has no member `amor`; did you mean `armor`?\n"
+      "main.chibi:7:10: the package `foes` has no member `mke`; did you mean `make`?\n"
+      "main.chibi:8:10: the package `foes` has no member `hidde`\n"
+      "main.chibi:9:5: unknown name `sped`\n"
+      "main.chibi:10:8: the package `os` has no member `arg`; did you mean `args`?\n"
+      "main.chibi:11:5: unknown name `mem`; `import \"std/mem\"` brings it\n"
+      "main.chibi:12:9: the package `lib` has no member `twce`; did you mean `twice`?\n"
+      "main.chibi:12:14: unknown name `SIZ`\n"
+      "main.chibi:12:25: the package `lib` has no member `SIZ`; did you mean `SIZE`?\n"
+      "foes/a.chibi:4:37: unknown name `sped`; did you mean `speed`?\n"
+      "foes/a.chibi:5:29: unknown name `hiden`; did you mean `hidden`?\n"
+      "foes/a.chibi:6:39: `Foe` has no member `hael`; did you mean `heal`?\n" },
     { "syntax errors in two files", "run main.chibi", 1, false,
       "-- main.chibi\n"
       "import \"foes\"\n"
@@ -274,7 +311,7 @@ static const Project REFUSED[] = {
       "-- bits/b.chibi\n"
       "package bits\n"
       "pub fn b() { }\n",
-      "foes/a.chibi:2:14: unknown name `bits`\n" },
+      "foes/a.chibi:2:14: unknown name `bits`; `import \"std/bits\"` brings it\n" },
     { "private struct", "run main.chibi", 1, false,
       "-- main.chibi\n"
       "import \"foes\"\n"
@@ -2202,7 +2239,7 @@ static const Project CONTEXTS[] = {
       "    c := Context.{}\n"
       "}\n",
       "main.chibi:5:33: the context's field `style` belongs to the package `ui`; write `context.ui.style`\n"
-      "main.chibi:6:36: `ui.Context` has no member `styl`\n"
+      "main.chibi:6:36: `ui.Context` has no member `styl`; did you mean `style`?\n"
       "main.chibi:7:33: `Context` has no member `other`\n"
       "main.chibi:8:16: `ui.Context` has no member `mine`\n"
       "main.chibi:9:25: `ui.Context` and `string` don't mix without a conversion\n"
@@ -3823,7 +3860,7 @@ static const Project BUILT_NAMES[] = {
       "pub struct Crate($T: type) { v: T }\n"
       "struct Secret($T: type) { v: T }\n"
       "pub enum Color { red }\n",
-      "main.chibi:4:19: the package `kit` has no member `Bax`\n"
+      "main.chibi:4:19: the package `kit` has no member `Bax`; did you mean `Box`?\n"
       "main.chibi:5:18: `Secret` is private to the package `kit`; write `pub` before it at kit/kit.chibi:4:8 to use it here\n"
       "main.chibi:10:15: nothing in this call sets `$T`\n"
       "main.chibi:11:15: nothing in this call sets `$T`\n"

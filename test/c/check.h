@@ -296,6 +296,7 @@ typedef struct
     u16 depth;
     u32 cause;
     u32 copy;
+    u32 guess;
 } Diagnostic;
 
 enum
@@ -1395,6 +1396,7 @@ typedef struct
     GROWABLE(void *) eval_maps;
     GROWABLE(u8) struct_bits;
     GROWABLE(u32) dead_parts;
+    u32 guesses;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

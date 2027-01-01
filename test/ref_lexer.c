@@ -300,7 +300,7 @@ ref_token(RefLexer *rl, const char *src, int start)
         }
 
         if (is_ident(src[i])) {
-            const char *msg = base == 10 ? "a name cannot follow a number"
+            const char *msg = base == 10 ? "a number has no suffix; `f32(3)` gives it a type"
                             : base == 16 ? "invalid digit in hex number"
                             : base == 2  ? "invalid digit in binary number"
                                          : "invalid digit in octal number";

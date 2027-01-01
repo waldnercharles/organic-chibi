@@ -89,6 +89,32 @@ parses_to(const char *text, const char *want)
 }
 
 static bool
+explained_as(const char *text, const char *want)
+{
+    Arena arena;
+    arena_init(&arena);
+    Parse r = parse(&arena, text);
+
+    char *got = NULL;
+    size_t got_len = 0;
+    FILE *out = open_memstream(&got, &got_len);
+    if (r.count < 0) {
+        parser_print_error(out, &r.parser, "a", r.src);
+    }
+    fclose(out);
+
+    size_t want_len = strlen(want);
+    bool same = got_len == want_len + 1 && memcmp(got, want, want_len) == 0;
+    if (!same) {
+        fprintf(stderr, "parse \"%s\"\n  got:  %.*s\n  want: %s\n", text, (int)got_len, got, want);
+    }
+
+    free(got);
+    arena_free(&arena);
+    return same;
+}
+
+static bool
 fails_with(const char *text, const char *error, u32 pos)
 {
     Arena arena;
@@ -1066,6 +1092,160 @@ static const struct
     { "x := $code struct a", "expected `{`", 18 },
     { "x := $code enum { a b }", "expected `,`, `;` or a new line", 20 },
 };
+
+static const struct
+{
+    const char *src;
+    const char *printed;
+} HABITS[] = {
+    { "n++", "a:1:3: use `+= 1` instead of `++`" },
+    { "foe.hp--", "a:1:9: use `-= 1` instead of `--`" },
+    { "y := \"a\" ++ \"b\"", "a:1:11: `format(\"{}{}\", a, b)` joins two texts" },
+    { "y := n ** 2", "a:1:11: use `pow(x, y)` instead of `**`" },
+    { "y := n === 3", "a:1:10: use `==` instead of `===`" },
+    { "y := n !== 3", "a:1:10: use `!=` instead of `!==`" },
+    { "if n = 3 { }", "a:1:6: use `==` to compare; `=` assigns" },
+    { "y := if n = 3 then 1 else 2", "a:1:11: use `==` to compare; `=` assigns" },
+    { "n := 3\n*p = n", "a:2:4: use `.*` to dereference, as in `p.* = 3`" },
+    { "n = 4\n*p = n", "a:2:4: use `.*` to dereference, as in `p.* = 3`" },
+    { "y := foe->hp", "a:1:9: use `.` instead of `->`; it reaches through a pointer as well" },
+    { "y := foes[i]->hp", "a:1:13: use `.` instead of `->`; it reaches through a pointer as well" },
+    { "for i in 0...3 { }", "a:1:13: use `..` to leave out the end, or `..=` to include it" },
+    { "y := find(3)!.hp", "a:1:13: use `!!` to take the value out of an optional, as in `find(3)!!`" },
+    { "y: int? = nil", "a:1:7: an optional type starts with `?`, as in `?int`" },
+    { "foe?.hp = 3", "a:1:4: test for `nil` first, as in `if foe { foe.hp -= 1 }`" },
+    { "y := p ?: 3", "a:1:8: use `?\?` to replace `nil`, as in `find(3) ?\? 0`" },
+    { "y := n == 3 ? 1 : 2", "a:1:13: a choice between two values is `if c then a else b`" },
+    { "f(n == 3 ? 1 : 2)", "a:1:10: a choice between two values is `if c then a else b`" },
+    { "/* a comment */ n := 3", "a:1:1: a comment starts with `//` and goes to the end of the line" },
+    { "#include \"a.h\"", "a:1:1: there is no preprocessor: `const lib := import(\"lib.h\")` reads a C header, `const SIZE := 3` names a value, and `$if` chooses code" },
+    { "y := `abc`", "a:1:6: a text stands in double quotes, and `format(\"{} hp\", hp)` puts values into it" },
+    { "y := f\"abc\"", "a:1:7: a text stands in double quotes, and `format(\"{} hp\", hp)` puts values into it" },
+    { "y := .5", "a:1:6: a fraction has digits on both sides of the point, as in `0.5`" },
+    { "y := 5.", "a:1:8: a fraction has digits on both sides of the point, as in `0.5`" },
+    { "let y = 3", "a:1:5: declare a variable as `name := value` or `name: Type = value`" },
+    { "var y = 3", "a:1:5: declare a variable as `name := value` or `name: Type = value`" },
+    { "auto y = 3", "a:1:6: declare a variable as `name := value` or `name: Type = value`" },
+    { "static n := 3", "a:1:8: declare a variable as `name := value` or `name: Type = value`" },
+    { "mut n := 3", "a:1:5: a variable can change without `mut`; `&foe` and `*Foe` are enough" },
+    { "func f() { }", "a:1:6: a function starts with `fn`, as in `fn heal(foe: *Foe, hp: int) -> int`" },
+    { "function f() { }", "a:1:10: a function starts with `fn`, as in `fn heal(foe: *Foe, hp: int) -> int`" },
+    { "def f(): n = 3", "a:1:5: a function starts with `fn`, as in `fn heal(foe: *Foe, hp: int) -> int`" },
+    { "proc f() { }", "a:1:6: a function starts with `fn`, as in `fn heal(foe: *Foe, hp: int) -> int`" },
+    { "f := lambda x: x", "a:1:13: a function without a name starts with `fn`, as in `fn(x: int) => x * 2`" },
+    { "impl Foe { }", "a:1:6: a function stands outside of the struct and takes it as a parameter; `fn heal(foe: *Foe)` is called as `foe.heal()`" },
+    { "class Foe { }", "a:1:7: a type starts with `struct`, `enum` or `union`, as in `struct Foe { hp: int }`" },
+    { "interface Foe { }", "a:1:11: a type starts with `struct`, `enum` or `union`, as in `struct Foe { hp: int }`" },
+    { "record Foe { }", "a:1:8: a type starts with `struct`, `enum` or `union`, as in `struct Foe { hp: int }`" },
+    { "type Foe struct { hp: int }", "a:1:6: a type starts with `struct`, `enum` or `union`, as in `struct Foe { hp: int }`" },
+    { "typedef struct Foe Foe;", "a:1:9: a type starts with `struct`, `enum` or `union`, as in `struct Foe { hp: int }`" },
+    { "unsigned int n = 3;", "a:1:10: the types without a sign are `u8`, `u16`, `u32` and `u64`" },
+    { "use foes", "a:1:5: `import \"foes\"` brings a package, and `const lib := import(\"lib.h\")` a C header" },
+    { "using foes", "a:1:7: `import \"foes\"` brings a package, and `const lib := import(\"lib.h\")` a C header" },
+    { "from foes import heal", "a:1:6: `import \"foes\"` brings a package, and `const lib := import(\"lib.h\")` a C header" },
+    { "switch n { case 3: n = 4 }", "a:1:17: an arm of a `switch` is `3 => …` or `.left => …`, and `_ => …` takes the rest" },
+    { "match n { 3 => { } }", "a:1:7: use `switch` instead of `match`" },
+    { "if n == 3 { } elif n == 4 { }", "a:1:15: use `else if`" },
+    { "if n == 3 { } elsif n == 4 { }", "a:1:15: use `else if`" },
+    { "if n == 3 {\n} elseif n == 4 {\n}", "a:2:3: use `else if`" },
+    { "do { n += 1 } while n < 3", "a:1:4: a loop that tests at its end is `while true { … if n == 3 { break } }`" },
+    { "loop { }", "a:1:6: a loop without an end is `while true { … }`" },
+    { "foreach x in xs { }", "a:1:9: use `for x in xs`" },
+    { "throw late", "a:1:7: an error is a result, as in `return error.too_late`" },
+    { "raise late", "a:1:7: an error is a result, as in `return error.too_late`" },
+    { "print n", "a:1:7: a call has parentheses, as in `println(\"{} hp\", hp)`" },
+    { "println \"a\"", "a:1:9: a call has parentheses, as in `println(\"{} hp\", hp)`" },
+    { "assert n == 3", "a:1:8: a call has parentheses, as in `println(\"{} hp\", hp)`" },
+    { "y := new Foe()", "a:1:10: a struct's value needs no `new`, as in `Foe.{ .hp = 3 }`" },
+    { "y := not n", "a:1:10: use `!` instead of `not`" },
+    { "public fn f() { }", "a:1:8: use `pub` instead of `public`" },
+    { "y := n as f32", "a:1:8: a conversion starts with the type, as in `f32(x)`" },
+    { "xs: int[3]", "a:1:8: the brackets of a type come first, as in `[3]int`, `[]int` or `[..]int`" },
+    { "int[] xs = ys", "a:1:5: the brackets of a type come first, as in `[3]int`, `[]int` or `[..]int`" },
+    { "xs: [int] = ys", "a:1:11: the brackets of a type come first, as in `[3]int`, `[]int` or `[..]int`" },
+    { "y := n in [1, 2]", "a:1:17: `in` takes a range such as `1..=3` or a list such as `.{1, 3}`" },
+    { "y := [1, 2, 3]", "a:1:15: a list of values is `.[1, 2, 3]` where its type is known, and `int.[1, 2, 3]` elsewhere" },
+    { "y := vec![1, 2, 3]", "a:1:19: a list of values is `.[1, 2, 3]` where its type is known, and `int.[1, 2, 3]` elsewhere" },
+    { "f([1, 2, 3])", "a:1:12: a list of values is `.[1, 2, 3]` where its type is known, and `int.[1, 2, 3]` elsewhere" },
+    { "xs: list<int>", "a:1:9: a generic type takes its types in parentheses, as in `Table(int)`; a list is `[..]int`" },
+    { "struct Foe<T> { x: T }", "a:1:11: a generic struct names its types in parentheses, as in `struct Table($T: type) { … }`" },
+    { "fn f<T>(a: T) { }", "a:1:5: a generic function names a type with `$` where it first uses it, as in `fn largest(xs: []$T) -> T`" },
+    { "fn f[T](a: T) { }", "a:1:5: a generic function names a type with `$` where it first uses it, as in `fn largest(xs: []$T) -> T`" },
+    { "fn f() -> int, int { return 1, 2 }", "a:1:14: several results stand in parentheses, as in `-> (int, int)`" },
+    { "fn f(a: int): int { return a }", "a:1:13: the type of the result comes after `->`, as in `fn heal(foe: *Foe, hp: int) -> int`" },
+    { "fn f(a: int) int => a", "a:1:14: the type of the result comes after `->`, as in `fn heal(foe: *Foe, hp: int) -> int`" },
+    { "fn f(&self) { }", "a:1:6: a parameter is `name: Type`, as in `foe: *Foe` or `hp: int`" },
+    { "fn f(int a) { }", "a:1:10: a parameter is `name: Type`, as in `foe: *Foe` or `hp: int`" },
+    { "fn f(Foe *foe) { }", "a:1:10: a parameter is `name: Type`, as in `foe: *Foe` or `hp: int`" },
+    { "fn f(xs []int) { }", "a:1:9: a parameter is `name: Type`, as in `foe: *Foe` or `hp: int`" },
+    { "heal(foe: *Foe) {\n}", "a:1:9: a function starts with `fn`, as in `fn heal(foe: *Foe, hp: int) -> int`" },
+    { "see() -> int {\n  return 3\n}", "a:1:7: a function starts with `fn`, as in `fn heal(foe: *Foe, hp: int) -> int`" },
+    { "see() => 3", "a:1:7: a function starts with `fn`, as in `fn heal(foe: *Foe, hp: int) -> int`" },
+    { "int f(int a) { return a }", "a:1:5: a function starts with `fn`, as in `fn heal(foe: *Foe, hp: int) -> int`" },
+    { "int n = 3", "a:1:5: the type comes after the name, as in `name: Type = value`" },
+    { "int n;", "a:1:5: the type comes after the name, as in `name: Type = value`" },
+    { "int xs[3] = ys", "a:1:5: the type comes after the name, as in `name: Type = value`" },
+    { "struct Foe { int hp; }", "a:1:18: the type comes after the name, as in `name: Type = value`" },
+    { "struct Foe { hp int }", "a:1:17: the type comes after the name, as in `name: Type = value`" },
+    { "try { }", "a:1:5: an error is a value: `try read(path)` hands it on, and `read(path) catch 0` replaces it" },
+    { "f := x => x * 2", "a:1:8: a function without a name starts with `fn`, as in `fn(x: int) => x * 2`" },
+    { "f := (x) => x * 2", "a:1:10: a function without a name starts with `fn`, as in `fn(x: int) => x * 2`" },
+    { "xs.sort((a, b) => a < b)", "a:1:11: a function without a name starts with `fn`, as in `fn(x: int) => x * 2`" },
+    { "f := |x| x * 2", "a:1:6: a function without a name starts with `fn`, as in `fn(x: int) => x * 2`" },
+    { "f := func(x: int) { }", "a:1:12: a function without a name starts with `fn`, as in `fn(x: int) => x * 2`" },
+    { "return (1, 2)", "a:1:10: several values stand without parentheses, as in `return a, b` and `a, b := find()`" },
+    { "(a, b) := f()", "a:1:3: several values stand without parentheses, as in `return a, b` and `a, b := find()`" },
+    { "y := (float)n", "a:1:13: a conversion starts with the type, as in `f32(x)`" },
+    { "y := n.(f32)", "a:1:8: a conversion starts with the type, as in `f32(x)`" },
+    { "y := xs[:]", "a:1:9: a slice is `xs[1..3]`, `xs[..3]` or `xs[1..]`, and `xs[0..]` takes everything; `xs[1:3]` takes 3 elements from index 1 on" },
+    { "y := xs[1:]", "a:1:11: a slice is `xs[1..3]`, `xs[..3]` or `xs[1..]`, and `xs[0..]` takes everything; `xs[1:3]` takes 3 elements from index 1 on" },
+    { "y := xs[..]", "a:1:11: a slice is `xs[1..3]`, `xs[..3]` or `xs[1..]`, and `xs[0..]` takes everything; `xs[1:3]` takes 3 elements from index 1 on" },
+    { "y := n in {1, 2}", "a:1:11: `in` takes a range such as `1..=3` or a list such as `.{1, 3}`" },
+    { "foe: Foe = { 3 }", "a:1:12: a value in braces starts with a dot: `.{ .hp = 3 }` for a struct, `.[1, 2, 3]` for a list" },
+    { "foe := Foe{ 3 }", "a:1:11: a struct's value is `Foe.{ .hp = 3 }`, or `.{ .hp = 3 }` where its type is known" },
+    { "hurt(Foe{ 3 })", "a:1:9: a struct's value is `Foe.{ .hp = 3 }`, or `.{ .hp = 3 }` where its type is known" },
+    { "foe := Foe.{ hp: 3 }", "a:1:16: a field or an argument is named with a dot, as in `.hp = 3`" },
+    { "foe := Foe.{ hp = 3 }", "a:1:17: a field or an argument is named with a dot, as in `.hp = 3`" },
+    { "f(hp: 3)", "a:1:5: a field or an argument is named with a dot, as in `.hp = 3`" },
+    { "y := if n == 3 { 1 } else { 2 }", "a:1:16: a choice between two values is `if c then a else b`" },
+    { "y := 1 if n == 3 else 2", "a:1:8: a choice between two values is `if c then a else b`" },
+    { "for (i := 0; i < 3; i += 1) { }", "a:1:5: a loop is `for i in 0..n { … }`, or `while n < 3 { … }` for any other condition" },
+    { "for i := 0; i < 3; i += 1 { }", "a:1:7: a loop is `for i in 0..n { … }`, or `while n < 3 { … }` for any other condition" },
+    { "for n < 3 { }", "a:1:7: a loop is `for i in 0..n { … }`, or `while n < 3 { … }` for any other condition" },
+    { "switch n {\n  3 => { }\n  else => { }\n}", "a:3:3: an arm of a `switch` is `3 => …` or `.left => …`, and `_ => …` takes the rest" },
+    { "switch n { 3: n = 4 }", "a:1:13: an arm of a `switch` is `3 => …` or `.left => …`, and `_ => …` takes the rest" },
+    { "if x := find(3) { }", "a:1:6: declare the variable before the `if`; inside of `if foe { … }` it holds no `nil`" },
+    { "if (x := find(3)) { }", "a:1:7: declare the variable before the `if`; inside of `if foe { … }` it holds no `nil`" },
+    { "if let x = find(3) { }", "a:1:8: declare the variable before the `if`; inside of `if foe { … }` it holds no `nil`" },
+    { "if n == 3: { }", "a:1:10: what belongs to an `if`, `for` or `while` stands in braces, as in `if n == 3 { … }`" },
+    { "if (n == 3) n = 4", "a:1:13: what belongs to an `if`, `for` or `while` stands in braces, as in `if n == 3 { … }`" },
+    { "struct Foe { pub hp: int }", "a:1:18: a struct's fields are always visible, so a field takes no `pub`" },
+    { "struct Foe { hp: int fn heal() { } }", "a:1:22: a function stands outside of the struct and takes it as a parameter; `fn heal(foe: *Foe)` is called as `foe.heal()`" },
+    { "struct Foe {\n  fn heal() { }\n}", "a:2:6: a function stands outside of the struct and takes it as a parameter; `fn heal(foe: *Foe)` is called as `foe.heal()`" },
+    { "fn Foe.heal() { }", "a:1:7: a function stands outside of the struct and takes it as a parameter; `fn heal(foe: *Foe)` is called as `foe.heal()`" },
+    { "x y", "a:1:3: expected `;` or a new line" },
+    { "return 3 4", "a:1:10: expected `;` or a new line" },
+    { "n := 3 n = 4", "a:1:8: expected `;` or a new line" },
+    { "f(a b)", "a:1:5: expected `,` or `)`" },
+    { "println(\"{}\" n)", "a:1:14: expected `,` or `)`" },
+    { "fn f( { }", "a:1:7: expected a parameter name" },
+    { "fn f(a: int b: int) { }", "a:1:13: expected `,` or `)`" },
+    { "fn f(n: ?int -> int { return 3 }", "a:1:14: expected `,` or `)`" },
+    { "fn f(foe: *Foe { }", "a:1:16: expected `,` or `)`" },
+    { "fn f(k: ?int, ?: int) { }", "a:1:15: expected a parameter name" },
+    { "fn f() n = 3 }", "a:1:8: expected `{` or `=>`" },
+    { "fn f(x => x", "a:1:8: expected `,` or `)`" },
+    { "foe ?*Foe = nil", "a:1:5: expected `;` or a new line" },
+    { "if foe.target == { }", "a:1:18: expected an expression" },
+    { "foe :=\n{ n = 3 }", "a:2:1: expected an expression" },
+    { "foes[].hp = 3", "a:1:6: expected an expression" },
+    { "foe.(3)", "a:1:5: expected a field name after `.`" },
+    { "x x = 5", "a:1:3: expected `;` or a new line" },
+    { "struct Foe { hp hp: int }", "a:1:17: expected `:` or `:=`" },
+    { "y if c then 1 else 3", "a:1:3: expected `;` or a new line" },
+    { "[i].hp = 3", "a:1:4: expected a type" },
+    { ".left => 3", "a:1:7: expected `;` or a new line" },
+};
 // clang-format on
 
 #define NODE_KIND_NAME(name, ...) [name] = #name,
@@ -1403,6 +1583,14 @@ TEST_CASE(errors)
     return true;
 }
 
+TEST_CASE(habits)
+{
+    for (size_t i = 0; i < sizeof HABITS / sizeof HABITS[0]; i++) {
+        REQUIRE(explained_as(HABITS[i].src, HABITS[i].printed));
+    }
+    return true;
+}
+
 static char *
 nested(const char *open, int depth, const char *close, const char *prefix)
 {
@@ -1574,6 +1762,7 @@ TEST_SUITE(parser_tests)
     RUN_TEST_CASE(top_level);
     RUN_TEST_CASE(quote_items);
     RUN_TEST_CASE(errors);
+    RUN_TEST_CASE(habits);
     RUN_TEST_CASE(depth_limit);
     RUN_TEST_CASE(long_chains);
     RUN_TEST_CASE(long_else_if);

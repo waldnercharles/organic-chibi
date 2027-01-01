@@ -7203,6 +7203,30 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     }
 }
 
+fn c_guess_member(c: *Checker, p: *CPacked, id: NameId) -> NameId {
+    if !c.may_guess() {
+        return .none
+    }
+
+    typed := c.names.get(id)
+    nearest := NameId.none
+    least := text.UNLIKE
+    for item in p.items[0..p.head.items] {
+        if item.visible == .none {
+            continue
+        }
+        start := p.ends[u32(item.visible) - 1]
+        n := text.unlikeness(typed.text[0:typed.len], p.bytes[start..p.ends[item.visible]])
+        if n < least {
+            nearest = item.visible
+            least = n
+        }
+    }
+    name := c_kept_name(c, p, nearest)
+    c.grow_named()
+    return name
+}
+
 @cold fn c_report_absent(c: *Checker, file: u32, token: u32, imp: *CImport) {
     owner := &c.c_imports[imp.key]
     id := NameId(c.files[file].tokens.ids[token])
@@ -7229,6 +7253,9 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
                 return
             }
         }
+        c.report(file, token, .no_package_member, u32(imp.name))
+        c.diags[c.diags.len - 1].guess = c_guess_member(c, &p, id)
+        return
     }
     c.report(file, token, .no_package_member, u32(imp.name))
 }

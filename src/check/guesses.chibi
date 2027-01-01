@@ -1,0 +1,192 @@
+package check
+
+import "../kinds"
+import "../text"
+
+const MAX_GUESSES: u32 = 32
+const RECENT: int = 16
+
+struct Meant {
+    word: string,
+    name: string,
+}
+
+const MEANT_NAMES := Meant.[
+    .{ "null", "nil" },
+    .{ "NULL", "nil" },
+    .{ "nullptr", "nil" },
+    .{ "None", "nil" },
+    .{ "True", "true" },
+    .{ "False", "false" },
+    .{ "default", "_" },
+    .{ "boolean", "bool" },
+    .{ "str", "string" },
+    .{ "char", "u8" },
+    .{ "byte", "u8" },
+    .{ "sbyte", "i8" },
+    .{ "short", "i16" },
+    .{ "long", "i64" },
+    .{ "ushort", "u16" },
+    .{ "uint", "u32" },
+    .{ "unsigned", "u32" },
+    .{ "ulong", "u64" },
+    .{ "size_t", "int" },
+    .{ "usize", "int" },
+    .{ "isize", "int" },
+    .{ "int8", "i8" },
+    .{ "int16", "i16" },
+    .{ "int32", "i32" },
+    .{ "int64", "i64" },
+    .{ "int8_t", "i8" },
+    .{ "int16_t", "i16" },
+    .{ "int32_t", "i32" },
+    .{ "int64_t", "i64" },
+    .{ "uint8", "u8" },
+    .{ "uint16", "u16" },
+    .{ "uint32", "u32" },
+    .{ "uint64", "u64" },
+    .{ "uint8_t", "u8" },
+    .{ "uint16_t", "u16" },
+    .{ "uint32_t", "u32" },
+    .{ "uint64_t", "u64" },
+    .{ "float", "f32" },
+    .{ "float32", "f32" },
+    .{ "double", "f64" },
+    .{ "float64", "f64" },
+    .{ "printf", "print" },
+]
+
+const MEANT_MEMBERS := Meant.[
+    .{ "length", "len" },
+    .{ "Length", "len" },
+    .{ "lenght", "len" },
+    .{ "size", "len" },
+    .{ "count", "len" },
+    .{ "Count", "len" },
+    .{ "data", "ptr" },
+    .{ "append", "push" },
+    .{ "add", "push" },
+    .{ "Add", "push" },
+    .{ "push_back", "push" },
+    .{ "capacity", "cap" },
+]
+
+fn meant_name(c: *Checker, rows: []Meant, word: string) -> NameId {
+    for row in rows {
+        if row.word == word {
+            return c.names.find(row.name.ptr, u32(row.name.len))
+        }
+    }
+    return .none
+}
+
+fn repeats_mistake(c: *Checker) -> bool {
+    last := c.diags.len - 1
+    d := &c.diags[last]
+    for &earlier in c.diags[max(last - RECENT, 0)..last] {
+        if earlier.token == d.token and earlier.file == d.file and earlier.kind == d.kind {
+            return true
+        }
+    }
+    return false
+}
+
+fn may_search(c: *Checker) -> bool {
+    if c.guesses == MAX_GUESSES {
+        return false
+    }
+    c.guesses += 1
+    return true
+}
+
+pub fn may_guess(c: *Checker) -> bool {
+    return !repeats_mistake(c) and may_search(c)
+}
+
+fn nearest_name(c: *Checker, word: string, $fits: fn(NameId) -> bool) -> NameId {
+    nearest := NameId.none
+    least := text.UNLIKE
+    for i in 1..min(c.names.count, u32(c.named.len)) {
+        id := NameId(i)
+        other := name_text(c, id)
+        n := text.unlikeness(word, other)
+        if n < least and other != word and fits(id) {
+            nearest = id
+            least = n
+        }
+    }
+    return nearest
+}
+
+fn stands_alone(c: *Checker, file: u32, id: NameId) -> bool {
+    if is_fixed_type_name(id) or is_fallback_name(id) or id == .assert or name_text(c, id) in .{"true", "false", "nil"} {
+        return true
+    }
+    if c.named[id].binding != 0 and u32(c.named[id].binding >> 32) == c.body.owner {
+        return true
+    }
+    return is_named(c, file, u32(id)) and c.names.scope_of(id) == inside_scope(c.files[file].package)
+}
+
+@cold fn guess_name(c: *Checker, file: u32, id: NameId) -> NameId {
+    word := name_text(c, id)
+    meant := meant_name(c, MEANT_NAMES[0..], word)
+    if meant != .none or !may_guess(c) {
+        return meant
+    }
+    return nearest_name(c, word, fn(other) => stands_alone(c, file, other))
+}
+
+@cold fn guess_part(c: *Checker, package_: u32, id: NameId) -> NameId {
+    if !may_guess(c) {
+        return .none
+    }
+    scope := inside_scope(package_)
+    return nearest_name(c, name_text(c, id), fn(other) => c.names.scope_of(other) == scope and c.named[other].decl != 0 and public_part(c, c.named[other].decl, 0) != 0)
+}
+
+@cold fn guess_between(c: *Checker, id: NameId, first: NameId, last: NameId) -> NameId {
+    if !may_guess(c) {
+        return .none
+    }
+    return nearest_name(c, name_text(c, id), fn(other) => other in first..last)
+}
+
+fn is_member_name(c: *Checker, type: TypeId, name: NameId) -> bool {
+    if c.types[type].kind in .{.slice, .array} or type == .string {
+        return name in .{.len, .ptr}
+    }
+    if is_growable(c, type) and name in .{.len, .ptr, .cap, .allocator} {
+        return true
+    }
+    named := c.types[type].kind in .{.struct, .packed, .enum, .union}
+    return named and find_member(c, c.types[type].arg0, name) != NO_SLOT or has_own_method(c, type, name)
+}
+
+fn calls_fn(c: *Checker, file: u32, home: u32, name: NameId) -> bool {
+    decl := c.named[name].decl
+    if decl == 0 or !overloads(c, held_fn(c, decl)) {
+        return false
+    }
+    scope := c.names.scope_of(name)
+    return scope == inside_scope(c.files[file].package) or home != NO_COUNT and scope == inside_scope(home) and public_part(c, decl, 0) != 0
+}
+
+fn meant_member(c: *Checker, type: TypeId, word: string) -> NameId {
+    meant := meant_name(c, MEANT_MEMBERS[0..], word)
+    return if meant != .none and is_member_name(c, type, meant) then meant else .none
+}
+
+@cold fn guess_member(c: *Checker, d: *Diagnostic) -> NameId {
+    type := receiver_base(c, TypeId(d.arg2))
+    word := name_text(c, NameId(d.arg))
+    meant := meant_member(c, type, word)
+    if meant != .none or !may_search(c) {
+        return meant
+    }
+
+    file := d.file
+    called := c.files[file].tokens.kinds[d.token + 1] == .lparen
+    home := if c.packages.len != 0 then home_package(c, type) else NO_COUNT
+    return nearest_name(c, word, fn(other) => is_member_name(c, type, other) or called and calls_fn(c, file, home, other))
+}
