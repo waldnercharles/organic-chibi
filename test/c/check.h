@@ -1369,7 +1369,7 @@ typedef struct
     GROWABLE(WritableObject) writable;
     Printing printing;
     u32 any_functions;
-    u32 deep_tries;
+    u32 failed_tries;
     GROWABLE(u32) c_variables;
     HashIndex c_variable_index;
     bool unstarted;

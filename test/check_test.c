@@ -10222,6 +10222,65 @@ static const Case ERRORS[] = {
       "size = ?\n"
       "names = ?\n"
       "given = ?\n" },
+    { "fn size($T: type, $A: int = size(int)) -> int => sizeof(T)\n"
+      "fn size($T: type, $B: int = size(u8)) -> int => sizeof(T)\n"
+      "fn size($T: type, $C: int = size(f64)) -> int => sizeof(T)\n"
+      "fn size($T: type, $D: int = size(T)) -> int => sizeof(T)\n"
+      "\n"
+      "fn pick($T: type, $N: int = pick(int)) -> int => N\n"
+      "fn pick($T: type) -> int => sizeof(T)\n"
+      "\n"
+      "const WIDTH := size(u16)\n"
+      "const SMALL := pick(u8)\n",
+      "a:9:16: choosing among the `size` functions found no end in 10000 tries, because defaults or types in their signatures call one another; write one without such a call, or pass that argument here\n"
+      "fn size is generic\n"
+      "fn size is generic\n"
+      "fn size is overloaded\n"
+      "fn size is generic\n"
+      "fn size is generic\n"
+      "fn pick is generic\n"
+      "fn pick is generic\n"
+      "fn pick is overloaded\n"
+      "const WIDTH = ?\n"
+      "const SMALL: int = 1\n"
+      "fn pick($T = u8)() -> int\n" },
+    { "struct Bad($T: type) { a: T, b: Missing }\n"
+      "struct Ring($T: type) { next: Ring(T), n: int }\n"
+      "\n"
+      "fn make($T: type, $U: type = Bad(int)) -> int { u: U; return u.a }\n"
+      "fn make(a: int) -> int => 3\n"
+      "fn size($T: type, $U: type = Ring(T)) -> int => sizeof(U)\n"
+      "fn size(a: int) -> int => 3\n"
+      "fn pick($T: type, $U: type = Ring(T)) -> int => 1\n"
+      "fn pick($T: type) -> int => 2\n"
+      "\n"
+      "const MADE := make(u8)\n"
+      "const SIZE := size(u8)\n"
+      "const PICKED := pick(u16)\n",
+      "a:1:33: unknown name `Missing`\n"
+      "a:2:8: `Ring` depends on itself\n"
+      "a:4:30: this call makes `Bad(int)`, which has errors\n"
+      "a:6:30: this call makes `Ring(u8)`, which has errors\n"
+      "struct Bad is generic\n"
+      "struct Ring is generic\n"
+      "fn make is generic\n"
+      "fn make(a: int) -> int\n"
+      "fn make is overloaded\n"
+      "fn size is generic\n"
+      "fn size(a: int) -> int\n"
+      "fn size is overloaded\n"
+      "fn pick is generic\n"
+      "fn pick is generic\n"
+      "fn pick is overloaded\n"
+      "const MADE = ?\n"
+      "const SIZE = ?\n"
+      "const PICKED: int = 2\n"
+      "struct Bad(int) { a: int, b: ? }\n"
+      "fn make($T = u8, $U = Bad(int))() -> int\n"
+      "struct Ring(u8) { next: Ring(u8), n: int }\n"
+      "fn size($T = u8, $U = Ring(u8))() -> int\n"
+      "struct Ring(u16) { next: ?, n: int }\n"
+      "fn pick($T = u16)() -> int\n" },
 };
 
 static const Case BODIES[] = {
@@ -28123,8 +28182,7 @@ static const Case ENDLESS[] = {
       "fn deep($T: type, $U: type = deep(*T)) -> type { return T }\n"
       "fn deep($T: type, $N: int = 3) -> type { return T }\n"
       "const X := sizeof(deep(int))\n",
-      "a:1:27: copies of `t` make one another at least 999 deep; a `$if` can end them, an `if` can't\n"
-      "a:3:19: this call makes `t($T = int)`, which has errors\n" },
+      "a:3:19: choosing among the `t` functions found no end in 10000 tries, because defaults or types in their signatures call one another; write one without such a call, or pass that argument here\n" },
 };
 
 static void *

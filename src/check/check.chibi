@@ -1086,7 +1086,7 @@ pub struct Checker {
     writable: [..]WritableObject,
     printing: Printing,
     any_functions: u32,
-    deep_tries: u32,
+    failed_tries: u32,
     c_variables: [..]u32,
     c_variable_index: HashIndex,
     unstarted: bool,
@@ -1152,7 +1152,8 @@ const WAITS_FOR_DECL := u32(1) << 31
 
 const MAX_CLAIMS := 1000
 const MAX_COPY_DEPTH: u32 = 10000
-const MAX_DEEP_TRIES := 100
+const MAX_FAILED_TRIES: u32 = 10000
+const DEEP_TRY: u32 = 100
 const MAX_CARRY_DEPTH: u32 = 1000
 const MAX_SHOWN_COPIES := 3
 const IN_ROUND := u32(1) << 31
@@ -2145,6 +2146,10 @@ fn contained_decl(c: *Checker, type_in: TypeId) -> u32 {
     return 0
 }
 
+fn in_progress(c: *Checker, decl: u32) -> bool {
+    return c.decls[decl].busy != 0 and c.decls[decl].phase < PHASE_RESOLVED
+}
+
 @cold fn part_without_layout(c: *Checker, type_in: TypeId) -> TypeId {
     d := &c.decls
     type := type_in
@@ -2161,7 +2166,7 @@ fn contained_decl(c: *Checker, type_in: TypeId) -> u32 {
         if decl != 0 and d[decl].flags.cycle {
             return .none
         }
-        if !is_struct(c, type) or is_opaque(c, type) {
+        if !is_struct(c, type) or is_opaque(c, type) or in_progress(c, decl) {
             return type
         }
         i := d[decl].members
@@ -2175,10 +2180,6 @@ fn contained_decl(c: *Checker, type_in: TypeId) -> u32 {
         type = c.members[i].type
     }
     return type
-}
-
-fn in_progress(c: *Checker, decl: u32) -> bool {
-    return c.decls[decl].busy != 0 and c.decls[decl].phase < PHASE_RESOLVED
 }
 
 @cold fn refuse_type(c: *Checker, file: u32, token: u32, type: TypeId) {
@@ -10961,9 +10962,10 @@ fn bind_param(c: *Checker, inst: u32, gen: u32, a: GenericArg, depth: u32) {
             continue
         }
 
+        ndiags := c.diags.len
         passed := a < last and c.stack[a].operand.type != OPERAND_GAP
         v := if passed then c.stack[a].operand else param_default(c, inst, p)
-        broken = v.type == .none
+        broken = v.type == .none or c.diags.len != ndiags and drops_errors(c)
         if passed and kinds[p] != .param and !takes_type(c, gfile, p) {
             type := param_type(c, inst, p)
             broken = type == .none
@@ -11104,7 +11106,7 @@ fn has_reported(c: *Checker, kind: DiagnosticKind) -> bool {
         }
     }
     c.diags.resize(n)
-    c.endless = c.endless and (has_reported(c, .too_deep) or has_reported(c, .copy_depth))
+    c.endless = c.endless and (has_reported(c, .too_deep) or has_reported(c, .copy_depth) or has_reported(c, .overload_tries))
 }
 
 fn is_rest_param(kinds: [*]NodeKind, p: u32) -> bool {
@@ -11743,7 +11745,7 @@ fn generic_key(c: *Checker, file: u32, token: u32, gen: u32, first_arg: int, nar
 
 fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, nargs: int, inst: *u32, receiver: bool, fit: Fit = Fit.{}) -> u32 {
     inst.* = 0
-    if c.deep_tries > MAX_DEEP_TRIES or passes_list(c, first_arg, nargs) and !takes_list(c, m, nargs) {
+    if c.failed_tries > MAX_FAILED_TRIES or passes_list(c, first_arg, nargs) and !takes_list(c, m, nargs) {
         return 0
     }
     if fit.named {
@@ -11762,8 +11764,11 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
     key := generic_key(c, file, token, m, first_arg, nargs, inst, receiver, fit)
     c.quiet_depth = quiet_depth
     if c.diags.len != ndiags {
-        c.deep_tries += u32(c.endless)
+        c.failed_tries += if c.endless then DEEP_TRY else 1
         drop_errors(c, ndiags)
+    }
+    if quiet_depth == 0 and c.failed_tries <= MAX_FAILED_TRIES {
+        c.failed_tries = 0
     }
     return key
 }
@@ -11807,9 +11812,9 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
 
 @cold fn refuse_overloads(c: *Checker, file: u32, token: u32, set: u32, first_arg: int, nargs: int, receiver: bool, best: u32, failed: bool, fit: Fit = Fit.{}, to: TypeId = .none) {
     d := &c.decls
-    if c.deep_tries > MAX_DEEP_TRIES and !drops_errors(c) {
-        report(c, file, token, .copy_depth, u32(d[set].name), MAX_CLAIMS - 1)
-        c.deep_tries = 0
+    if c.failed_tries > MAX_FAILED_TRIES and !drops_errors(c) {
+        report(c, file, token, .overload_tries, u32(d[set].name), MAX_FAILED_TRIES)
+        c.failed_tries = 0
         c.endless = true
         return
     }
@@ -11826,6 +11831,9 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
         return
     }
     report_follow_up(c, file, token, kind, u32(d[set].name), u32(to), failed)
+    if drops_errors(c) {
+        return
+    }
     m := if d[set].flags.overloaded then d[set].value else set
     while m != 0 {
         report_follow_up(c, file, token, if d[m].flags.runtime then DiagnosticKind.own_candidate else .overload_candidate, u32(d[set].name), m, failed)
@@ -12240,7 +12248,7 @@ fn agreed_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
         }
         m = d[m].next
     }
-    if best == 0 or ties > 1 {
+    if best == 0 or ties > 1 or c.failed_tries > MAX_FAILED_TRIES {
         refuse_overloads(c, file, token, set, first_arg, nargs, receiver, best, c.diags.len != ndiags, fit)
         return poison
     }
@@ -23771,7 +23779,7 @@ fn same_param_types(c: *Checker, a: TypeId, b: TypeId) -> bool {
         }
         m = d[m].next
     }
-    if best <= KEY_BROKEN or ties > 1 {
+    if best <= KEY_BROKEN or ties > 1 or c.failed_tries > MAX_FAILED_TRIES {
         refuse_overloads(c, file, token, decl, first, n, false, best, c.diags.len != ndiags, .to = to)
         pop_to(c, first)
         return poison
