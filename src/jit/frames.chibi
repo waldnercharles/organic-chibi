@@ -1,0 +1,136 @@
+package jit
+
+import "../libc"
+
+pub struct Frame {
+    pc: u64,
+    back: u64,
+    record: u64,
+}
+
+pub struct CodePlace {
+    decl: u32,
+    token: u32,
+}
+
+fn word_at(address: u64) -> u64 {
+    return bitcast(*u64, address).*
+}
+
+fn symbol_at(n: *Native, pc: u64) -> ?*Symbol {
+    offset := pc -% bitcast(u64, n.code)
+    if offset < n.code_size {
+        for &sym in n.symbols {
+            if offset >= sym.low and offset < sym.high {
+                return sym
+            }
+        }
+    }
+    return nil
+}
+
+pub fn place_at(n: *Native, pc: u64) -> ?CodePlace {
+    sym := symbol_at(n, pc)
+    if sym == nil or sym.decl == 0 or sym.flags & SYMBOL_ADAPTER != 0 {
+        return nil
+    }
+
+    offset := pc - bitcast(u64, n.code)
+    token: u32 = NO_LINE
+    for row in n.rows[sym.first_row:sym.nrows] {
+        if row.offset > offset {
+            break
+        }
+        token = row.token
+    }
+    return CodePlace.{ sym.decl, token }
+}
+
+fn holds_code(n: *Native, pc: u64) -> bool {
+    return pc -% bitcast(u64, n.code) < n.code_size
+}
+
+fn is_mapped(address: u64) -> bool {
+    page := bitcast(u64, libc.sysconf(libc._SC_PAGESIZE))
+    return libc.madvise(bitcast([*]u8, address & ~(page - 1)), page, 0) == 0
+}
+
+fn frame_from(pc: u64, record: u64) -> Frame {
+    return Frame.{ pc, word_at(record + 8), word_at(record) }
+}
+
+$if target_os == .macos {
+    const ADDRESS_BITS := 0x7FFFFFFFFFFF
+
+    fn frame_below_c(n: *Native, context: [*]u8) -> Frame {
+        back := libc.return_address(context) & ADDRESS_BITS
+        record := libc.frame_pointer(context)
+        while is_mapped(record) {
+            saved := word_at(record + 8) & ADDRESS_BITS
+            if holds_code(n, back) and back != saved {
+                return frame_from(back - 1, record)
+            }
+
+            next := word_at(record)
+            if next <= record {
+                break
+            }
+            back = saved
+            record = next
+        }
+        return Frame.{}
+    }
+} else {
+    const FRAME_REGISTER := if target_arch == .arm64 then 29 else 6
+
+    struct Search {
+        n: *Native,
+        frame: Frame,
+    }
+
+    fn visit_frame(frame: [*]u8, data: [*]u8) -> i32 {
+        s := bitcast(*Search, data)
+        pc := libc._Unwind_GetIP(frame)
+        if !holds_code(s.n, pc) {
+            return 0
+        }
+
+        s.frame = frame_from(pc - 1, libc._Unwind_GetGR(frame, FRAME_REGISTER))
+        return 1
+    }
+
+    fn frame_below_c(n: *Native, context: [*]u8) -> Frame {
+        s := Search.{ n, Frame.{} }
+        if is_mapped(libc.program_counter(context)) {
+            _ = libc._Unwind_Backtrace(visit_frame, bitcast([*]u8, &s))
+        }
+        return s.frame
+    }
+}
+
+pub fn innermost_frame(n: *Native, context: [*]u8) -> Frame {
+    pc := libc.program_counter(context)
+    sym := symbol_at(n, pc)
+    if sym == nil {
+        return frame_below_c(n, context)
+    }
+
+    record := libc.frame_pointer(context)
+    start := n.code + sym.low
+    if pc != bitcast(u64, start) and opens_record(start) {
+        return frame_from(pc, record)
+    }
+    return Frame.{ pc, libc.return_address(context), record }
+}
+
+pub fn has_caller(n: *Native, f: Frame) -> bool {
+    return holds_code(n, f.back)
+}
+
+pub fn caller_of(f: Frame) -> Frame {
+    caller := frame_from(f.back - 1, f.record)
+    if caller.record <= f.record {
+        caller.back = 0
+    }
+    return caller
+}

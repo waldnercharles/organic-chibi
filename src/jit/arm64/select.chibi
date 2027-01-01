@@ -3771,6 +3771,10 @@ pub fn select_return_value(e: *Emit, type: TypeId, a: u32, b: u32) {
     as.at = as.code + singles + (as.literals.len - wide)
 }
 
+pub fn opens_record(code: [*]u8) -> bool {
+    return bitcast(*u32, code).* in .{bitcast(u32, PUSH_FRAME), bitcast(u32, PUSH_CONTEXT_FRAME)}
+}
+
 @inline fn leave_frame(e: *Emit, frame: u32, record: bool, wide: bool) {
     e.as.at = e.as.at + callee_words(e.as.at, true, e.saved_int, e.saved_float)
     if record {

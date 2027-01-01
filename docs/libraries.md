@@ -10,6 +10,8 @@ This file lists the third-party code in chibi: what the compiler vendors, which 
 
 The compiler links none of it. Its hash, `src/text/hash.chibi`, replaced xxHash on 2026-12-31. It follows the scheme of [wyhash](https://github.com/wangyi-fudan/wyhash), which is in the public domain, and uses its four constants.
 
+On Linux the compiler loads `libgcc_s`, the C compiler's own runtime library, beside libc and libm since 2027-01-01. `chibi run` reads C's unwind tables with it when a program crashes inside of C. It belongs to the base install of the usual distributions.
+
 ## Programs the compiler runs
 
 These are not vendored. The user installs them.

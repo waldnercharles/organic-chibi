@@ -1,0 +1,179 @@
+package driver
+
+import "../c_source"
+import "../check"
+import "../ir"
+import "../jit"
+import "../libc"
+
+const FIRST_PAGE := 4096
+const TRACE_ENDS := 8
+
+trap_program: ?*Program = nil
+trap_native: ?*jit.Native = nil
+
+fn decode_trap(at: [*]u8) -> u32 {
+    if target_arch == .x86_64 {
+        return if at[0] == 0x0F and at[1] == 0xB9 and at[2] == 0x40 then u32(at[3]) else 0
+    }
+    return bitcast(*u32, at).* >> 5 & 0xFFFF
+}
+
+fn program_place(c: *check.Checker, n: *jit.Native, pc: u64) -> ?jit.CodePlace {
+    place := jit.place_at(n, pc)
+    if place == nil or c.files[c.decls[place.decl].file].path[0] == '<' {
+        return nil
+    }
+    return place
+}
+
+fn put_place(c: *check.Checker, place: jit.CodePlace) {
+    f := c.files[c.decls[place.decl].file]
+    token := if place.token != jit.NO_LINE then place.token else f.nodes.tokens[c.decls[place.decl].root]
+    line: u32 = 1
+    for i in 0..f.tokens.starts[token] {
+        line += u32(f.src[i] == '\n')
+    }
+    _ = libc.fprintf(libc.c_stderr(), "%s:%u", f.path, line)
+}
+
+fn begin_trap(c: *check.Checker, n: *jit.Native, context: [*]u8) -> jit.Frame {
+    for sig in i32.[libc.SIGILL, libc.SIGTRAP, libc.SIGABRT, libc.SIGBUS, libc.SIGSEGV] {
+        _ = libc.signal(sig, nil)
+    }
+    _ = libc.fflush(libc.c_stdout())
+
+    first := jit.innermost_frame(n, context)
+    frame := first
+    while program_place(c, n, frame.pc) == nil and jit.has_caller(n, frame) {
+        frame = jit.caller_of(frame)
+    }
+    if program_place(c, n, frame.pc) == nil {
+        frame = first
+    }
+
+    place := jit.place_at(n, frame.pc)
+    if place != nil {
+        put_place(c, place)
+        _ = libc.fputs(": ", libc.c_stderr())
+    }
+    _ = libc.fputs("trap: ", libc.c_stderr())
+    return frame
+}
+
+fn put_caller(c: *check.Checker, n: *jit.Native, pc: u64) {
+    place := program_place(c, n, pc)
+    if place == nil {
+        return
+    }
+
+    _ = libc.fputs("    ", libc.c_stderr())
+    put_place(c, place)
+    if place.decl != c.entry and c.decls[place.decl].name != .none {
+        name := c.names.get(c.names.plain_name(c.decls[place.decl].name))
+        _ = libc.fprintf(libc.c_stderr(), " in %.*s", i32(name.len), name.text)
+    }
+    _ = libc.fputs("\n", libc.c_stderr())
+}
+
+fn put_callers(c: *check.Checker, n: *jit.Native, trapped: jit.Frame) {
+    last: [TRACE_ENDS]u64 = undefined
+    count := 0
+    frame := trapped
+    while jit.has_caller(n, frame) {
+        frame = jit.caller_of(frame)
+        if count < TRACE_ENDS {
+            put_caller(c, n, frame.pc)
+        } else {
+            last[count % TRACE_ENDS] = frame.pc
+        }
+        count += 1
+    }
+
+    if count > 2 * TRACE_ENDS {
+        _ = libc.fprintf(libc.c_stderr(), "    (%ld more)\n", count - 2 * TRACE_ENDS)
+    }
+    for k in max(TRACE_ENDS, count - TRACE_ENDS)..count {
+        put_caller(c, n, last[k % TRACE_ENDS])
+    }
+}
+
+fn on_trap(sig: i32, info: [*]u8, context: [*]u8) {
+    p := trap_program
+    n := trap_native
+    kind := decode_trap(bitcast([*]u8, libc.program_counter(context)))
+    if p == nil or n == nil or !(kind in u32(ir.TRAP_OVERFLOW)..ir.NTRAPS) {
+        _ = libc.signal(sig, nil)
+        return
+    }
+
+    frame := begin_trap(&p.c, n, context)
+    _ = libc.fputs(c_source.runtime_texts[kind], libc.c_stderr())
+    _ = libc.fputs("\n", libc.c_stderr())
+    put_callers(&p.c, n, frame)
+    _ = libc.fflush(nil)
+    libc.abort()
+}
+
+fn put_wild_access(info: [*]u8, at: u64) {
+    err := libc.c_stderr()
+    if !libc.has_address(info) or at >> 48 & 0xFF == 0x7E {
+        _ = libc.fputs("this pointer holds no address; it was never set, or something wrote over it\n", err)
+    } else if at < FIRST_PAGE {
+        _ = libc.fputs("unexpected nil\n", err)
+    } else {
+        _ = libc.fprintf(err, "no access to 0x%lx; the pointer was never set, reaches too far, or leads to something that was freed or moved\n", at)
+    }
+}
+
+fn on_fault(sig: i32, info: [*]u8, context: [*]u8) {
+    p := trap_program
+    n := trap_native
+    if p == nil or n == nil {
+        _ = libc.signal(sig, nil)
+        return
+    }
+
+    at := libc.fault_address(info)
+    full := libc.fills_stack(sig, info, context, jit.LARGEST_FRAME)
+    constant := at >= bitcast(u64, n.data) and at < bitcast(u64, n.code)
+    if at == libc.program_counter(context) {
+        libc.undo_call(context)
+    }
+    frame := begin_trap(&p.c, n, context)
+    if full {
+        _ = libc.fputs("the stack is full\n", libc.c_stderr())
+    } else if constant {
+        _ = libc.fputs("a write to constant data, which is read-only\n", libc.c_stderr())
+    } else {
+        put_wild_access(info, at)
+    }
+    put_callers(&p.c, n, frame)
+
+    _ = libc.fflush(nil)
+    if full or constant {
+        libc.abort()
+    }
+    _ = libc.raise(sig)
+}
+
+fn on_abort(sig: i32, info: [*]u8, context: [*]u8) {
+    p := trap_program
+    n := trap_native
+    if p != nil and n != nil {
+        frame := begin_trap(&p.c, n, context)
+        _ = libc.fputs("C's `abort` was called here\n", libc.c_stderr())
+        put_callers(&p.c, n, frame)
+    }
+    _ = libc.signal(sig, nil)
+    libc.abort()
+}
+
+fn catch_traps() {
+    libc.use_signal_stack()
+    libc.catch_signal(libc.SIGILL, on_trap)
+    libc.catch_signal(libc.SIGTRAP, on_trap)
+    libc.catch_signal(libc.SIGSEGV, on_fault)
+    libc.catch_signal(libc.SIGBUS, on_fault)
+    libc.catch_signal(libc.SIGABRT, on_abort)
+}

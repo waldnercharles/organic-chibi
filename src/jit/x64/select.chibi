@@ -4406,6 +4406,10 @@ fn take_signs(e: *Emit) {
     leave_routine(as, R8, R9, RDX)
 }
 
+pub fn opens_record(code: [*]u8) -> bool {
+    return code[0] == OP_PUSH + RBP
+}
+
 @inline fn leave_frame(e: *Emit, frame: u32, pushes: u32, record: bool) {
     if e.saved_int != 0 and frame != 0 {
         lea(&e.as, RSP, RBP, -bitcast(i32, 8 * pushes))

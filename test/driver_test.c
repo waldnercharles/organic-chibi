@@ -3040,11 +3040,27 @@ run(char **argv, bool driver, char *out, size_t cap)
     return child_run(NULL, argv, kind, out, cap);
 }
 
+static void
+drop_callers(char *out, const char *want)
+{
+    char *line = strstr(out, "trap: ");
+    if (!line || strstr(want, "\n    ")) {
+        return;
+    }
+
+    char *end = strchr(line, '\n') + 1, *rest = end;
+    while (strncmp(rest, "    ", 4) == 0) {
+        rest = strchr(rest, '\n') + 1;
+    }
+    memmove(end, rest, strlen(rest) + 1);
+}
+
 static bool
 finishes_as(char **argv, bool driver, const char *want, int code, int signal)
 {
     char out[4096];
     int status = run(argv, driver, out, sizeof out);
+    drop_callers(out, want);
     bool ok = strcmp(out, want) == 0 &&
               (signal ? WIFSIGNALED(status) && WTERMSIG(status) == signal
                       : WIFEXITED(status) && WEXITSTATUS(status) == code);
@@ -3069,6 +3085,7 @@ aborts_with(char **argv, const char *want)
 {
     char out[4096];
     int status = run(argv, true, out, sizeof out);
+    drop_callers(out, want);
     size_t len = strlen(out), n = strlen(want);
     bool ok = WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && len >= n && strcmp(out + len - n, want) == 0;
     if (!ok) {
@@ -3149,6 +3166,25 @@ enum
     MAX_RUNS = 8,
 };
 
+static void
+split_places(char *run_text, char *built_text)
+{
+    strcpy(built_text, run_text);
+    char *library = strstr(run_text, "=<");
+    if (!library) {
+        return;
+    }
+
+    char *place = library;
+    while (place != run_text && place[-1] != '\n') {
+        place--;
+    }
+    strcpy(built_text + (place - run_text), library + 1);
+
+    char *rest = strstr(library, ": trap");
+    memmove(library, rest, strlen(rest) + 1);
+}
+
 static bool
 runs_alike(const char *text, const char *const *runs, u32 nruns)
 {
@@ -3156,7 +3192,7 @@ runs_alike(const char *text, const char *const *runs, u32 nruns)
     REQUIRE(mkdtemp(dir));
     setenv("CC", CHIBI_TEST_CC, 1);
 
-    char source[64], program[64], want[256];
+    char source[64], program[64], want[256], built[256];
     snprintf(source, sizeof source, "%s/main.chibi", dir);
     snprintf(program, sizeof program, "%s/main", dir);
     bool ok = write_file(dir, "main.chibi", text);
@@ -3170,7 +3206,8 @@ runs_alike(const char *text, const char *const *runs, u32 nruns)
         }
         int signal = strstr(runs[k], "trap") ? SIGABRT : 0;
         snprintf(want, sizeof want, runs[k], source);
-        ok = finishes_as(run_args, true, want, 0, signal) && runs_to(program_args, want, 0, signal);
+        split_places(want, built);
+        ok = finishes_as(run_args, true, want, 0, signal) && runs_to(program_args, built, 0, signal);
     }
 
     static const char *const files[] = { "main.chibi", "main" };
@@ -3614,12 +3651,12 @@ TEST_CASE(runs_own_allocators)
         "0 0\n"
         "4224 544 19 2 5\n"
         "288 107 1\n"
-        "<[..]T>:23: trap: out of memory: an allocator returned nil\n",
+        "%s:143=<[..]T>:23: trap: out of memory: an allocator returned nil\n",
         "0 2 100 imp 0\n"
         "0 0\n"
         "4224 544 19 2 5\n"
         "288 107 1\n"
-        "<allocators>:28: trap: out of memory: an allocator returned nil\n",
+        "%s:145=<allocators>:28: trap: out of memory: an allocator returned nil\n",
     };
     REQUIRE(runs_alike(ALLOCATED, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;
@@ -3752,7 +3789,7 @@ TEST_CASE(runs_arenas)
         "1038123 149999 7 658080\n"
         "dddddddddddddddd 1 10\n"
         "748 bat 1\n"
-        "<arena>:70: trap: out of memory: an allocator returned nil\n",
+        "%s:93=<arena>:70: trap: out of memory: an allocator returned nil\n",
     };
     REQUIRE(runs_alike(LEVEL_MEMORY, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;
@@ -4293,7 +4330,7 @@ TEST_CASE(starts_contexts)
         "1 1 8\n"
         "16 9\n"
         "8 108 7\n",
-        "<[..]T>:23: trap: an allocator was used before it was set up\n",
+        "%s:37=<[..]T>:23: trap: an allocator was used before it was set up\n",
     };
     REQUIRE(runs_alike(STARTED_CONTEXTS, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;
@@ -5136,6 +5173,8 @@ TEST_CASE(runs_exit_handlers)
     return true;
 }
 
+#define WILD_POINTER "the pointer was never set, reaches too far, or leads to something that was freed or moved\n"
+
 static const char DEEP_CALLS[] =
     "import \"std/os\"\n"
     "extern fn chibi_test_calls_deep(f: extern fn(i32) -> i32)\n"
@@ -5178,16 +5217,192 @@ TEST_CASE(names_full_stacks)
     char dir[] = "/tmp/chibi-d-XXXXXX";
     REQUIRE(mkdtemp(dir));
 
-    char source[64], want[128];
+    char source[64], want[256];
     snprintf(source, sizeof source, "%s/deep.chibi", dir);
     bool ok = write_file(dir, "deep.chibi", DEEP_CALLS);
     for (int k = 0; k < 3 && !runs_under_rosetta(); k++) {
         snprintf(want, sizeof want, "%s:%d: trap: the stack is full\n", source, 3 + k);
         ok = finishes_as((char *[]){ "chibi", "run", source, k > 0 ? "x" : NULL, k > 1 ? "x" : NULL, NULL }, true, want, 0, SIGABRT) && ok;
     }
-    ok = finishes_as((char *[]){ "chibi", "run", source, "x", "x", "x", NULL }, true, "", 0, SIGSEGV) && ok;
+    snprintf(want, sizeof want, "%s:12: trap: no access to 0x1000; " WILD_POINTER, source);
+    ok = finishes_as((char *[]){ "chibi", "run", source, "x", "x", "x", NULL }, true, want, 0, SIGSEGV) && ok;
 
     static const char *const files[] = { "deep.chibi" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
+static const char CALLED_TRAPS[] =
+    "import \"std/os\"\n"
+    "\n"
+    "extern fn qsort(base: [*]int, n: u64, size: u64, order: extern fn(a: *int, b: *int) -> i32)\n"
+    "extern fn strlen(text: [*]u8) -> u64\n"
+    "extern fn abort()\n"
+    "extern \"snprintf\" fn put(out: [*]u8, size: u64, format: cstring, ..) -> i32\n"
+    "\n"
+    "limits := int.[1, 2, 3]\n"
+    "\n"
+    "fn limit(n: int) -> int {\n"
+    "    return limits[n]\n"
+    "}\n"
+    "\n"
+    "fn wide(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: f32) -> int {\n"
+    "    room: [2000]int\n"
+    "    room[a] = limit(a + b + c + d + e + f + g + int(h))\n"
+    "    return room[a]\n"
+    "}\n"
+    "\n"
+    "fn ordered(xs: []int) {\n"
+    "    sort(xs, fn(a: int, b: int) -> bool { return limit(a) < limit(b) })\n"
+    "}\n"
+    "\n"
+    "export fn by_limit(a: *int, b: *int) -> i32 {\n"
+    "    return i32(limit(a.*) - limit(b.*))\n"
+    "}\n"
+    "\n"
+    "fn c_ordered(xs: []int) {\n"
+    "    qsort(xs.ptr, u64(xs.len), 8, by_limit)\n"
+    "}\n"
+    "\n"
+    "fn down(n: int) -> int {\n"
+    "    return if n == 0 then limit(7) else down(n - 1) + 1\n"
+    "}\n"
+    "\n"
+    "fn measure(text: [*]u8) -> int {\n"
+    "    return int(strlen(text)) + 1\n"
+    "}\n"
+    "\n"
+    "fn stop(n: int) -> int {\n"
+    "    abort()\n"
+    "    return n\n"
+    "}\n"
+    "\n"
+    "fn read(p: *int) -> int {\n"
+    "    return p.*\n"
+    "}\n"
+    "\n"
+    "fn total(n: int) -> int {\n"
+    "    sum := 0\n"
+    "    for i in 0..n {\n"
+    "        sum += read(bitcast(*int, u64(0x12000) * u64(i + 1)))\n"
+    "    }\n"
+    "    return sum\n"
+    "}\n"
+    "\n"
+    "fn same(a: string, b: string) -> bool {\n"
+    "    return a == b\n"
+    "}\n"
+    "\n"
+    "fn digits(n: int) -> int {\n"
+    "    text: [16]u8\n"
+    "    _ = put(text[0..].ptr, 16, \"%d\", i32(n))\n"
+    "    return if n == 0 then int(text[0]) else digits(n - 1) + int(text[0])\n"
+    "}\n"
+    "\n"
+    "fn greet(name: [*]u8) -> i32 {\n"
+    "    text: [16]u8\n"
+    "    return put(text[0..].ptr, 16, \"hello %s\", name)\n"
+    "}\n"
+    "\n"
+    "fn sort_by(xs: []int, order: extern fn(a: *int, b: *int) -> i32) {\n"
+    "    qsort(xs.ptr, u64(xs.len), 8, order)\n"
+    "}\n"
+    "\n"
+    "xs := int.[5, 7, 1, 3]\n"
+    "n := os.args.len\n"
+    "if n == 1 { _ = wide(1, 2, 3, 4, 5, 6, 7, 8.0) }\n"
+    "if n == 2 { ordered(xs[0..]) }\n"
+    "if n == 3 { c_ordered(xs[0..]) }\n"
+    "if n == 4 { _ = down(30) }\n"
+    "if n == 5 { _ = measure(bitcast([*]u8, u64(0x12340))) }\n"
+    "if n == 6 { _ = stop(n) }\n"
+    "if n == 7 { _ = total(n) }\n"
+    "if n == 8 { _ = same(\"slime\", bitcast([*]u8, u64(0x12340))[0:5]) }\n"
+    "if n == 9 { _ = measure(bitcast([*]u8, u64(n - 1))) }\n"
+    "if n == 10 { _ = digits(60); _ = greet(bitcast([*]u8, u64(0x12340))) }\n"
+    "if n == 11 { _ = digits(60); sort_by(xs[0..], bitcast(extern fn(a: *int, b: *int) -> i32, u64(0x12340))) }\n";
+
+typedef struct TracedRun {
+    int signal;
+    const char *want;
+} TracedRun;
+
+static const TracedRun TRACED_RUNS[] = {
+    { SIGABRT, "@:11: trap: index out of bounds\n"
+               "    @:16 in wide\n"
+               "    @:78\n" },
+    { SIGABRT, "@:11: trap: index out of bounds\n"
+               "    @:21 in ordered.fn1\n"
+               "    @:21 in ordered\n"
+               "    @:79\n" },
+    { SIGABRT, "@:11: trap: index out of bounds\n"
+               "    @:25 in by_limit\n" },
+    { SIGABRT, "@:11: trap: index out of bounds\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    (16 more)\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:33 in down\n"
+               "    @:81\n" },
+    { SIGSEGV, "@:37: trap: no access to 0x12340; " WILD_POINTER
+               "    @:82\n" },
+    { SIGABRT, "@:41: trap: C's `abort` was called here\n"
+               "    @:83\n" },
+    { SIGSEGV, "@:46: trap: no access to 0x12000; " WILD_POINTER
+               "    @:52 in total\n"
+               "    @:84\n" },
+    { SIGSEGV, "@:58: trap: no access to 0x12340; " WILD_POINTER
+               "    @:85\n" },
+    { SIGSEGV, "@:37: trap: unexpected nil\n"
+               "    @:86\n" },
+    { SIGSEGV, "@:69: trap: no access to 0x12340; " WILD_POINTER
+               "    @:87\n" },
+    { SIGSEGV, "@:73: trap: no access to 0x12340; " WILD_POINTER
+               "    @:88\n" },
+};
+
+static void
+put_paths(char *out, const char *text, const char *path)
+{
+    for (; *text; text++) {
+        if (*text == '@') {
+            out += sprintf(out, "%s", path);
+        } else {
+            *out++ = *text;
+        }
+    }
+    *out = 0;
+}
+
+TEST_CASE(names_callers)
+{
+    enum { NRUNS = sizeof TRACED_RUNS / sizeof TRACED_RUNS[0] };
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+
+    char source[64], want[2048];
+    snprintf(source, sizeof source, "%s/callers.chibi", dir);
+    bool ok = write_file(dir, "callers.chibi", CALLED_TRAPS);
+    char *args[3 + NRUNS] = { "chibi", "run", source };
+    for (u32 k = 0; k < NRUNS; k++) {
+        put_paths(want, TRACED_RUNS[k].want, source);
+        ok = finishes_as(args, true, want, 0, TRACED_RUNS[k].signal) && ok;
+        args[3 + k] = "x";
+    }
+
+    static const char *const files[] = { "callers.chibi" };
     remove_files(dir, files, sizeof files / sizeof files[0]);
     REQUIRE(ok);
     return true;
@@ -5421,13 +5636,13 @@ TEST_CASE(names_c_calls_that_end_the_compiler)
           "    abort()\n"
           "}\n"
           "_ = puts(\"ran\")\n",
-          "", 0, SIGABRT },
+          "%s:6: trap: C's `abort` was called here\n", 0, SIGABRT },
         { "extern fn abs(x: i32) -> i32\n"
           "extern fn exit(status: i32)\n"
           "extern fn puts(text: cstring) -> i32\n"
           "extern fn signal(sig: i32, handler: ?extern fn(i32)) -> ?extern fn(i32)\n"
           "const THREE := abs(-3)\n"
-          "_ = puts(if signal(6, nil) == nil then \"leaving\" else \"handled\")\n"
+          "_ = puts(if signal(15, nil) == nil then \"leaving\" else \"handled\")\n"
           "exit(THREE)\n",
           "leaving\n", 3, 0 },
     };
@@ -5600,11 +5815,7 @@ TEST_CASE(traps_on_constant_writes)
     snprintf(source, sizeof source, "%s/poke.chibi", dir);
     snprintf(copy, sizeof copy, "%s/copy.chibi", dir);
     snprintf(want, sizeof want, "before\n%s:6: trap: a write to constant data, which is read-only\n", source);
-#if __has_feature(address_sanitizer)
-    snprintf(copied, sizeof copied, "trap: a write to constant data, which is read-only\n");
-#else
     snprintf(copied, sizeof copied, "%s:5: trap: a write to constant data, which is read-only\n", copy);
-#endif
     bool ok = write_file(dir, "poke.chibi", RUN_CONSTANT_WRITE) && write_file(dir, "copy.chibi", RUN_CONSTANT_COPY);
 
     ok = ok && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, want, 0, SIGABRT);
@@ -7163,6 +7374,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(runs_programs);
     RUN_TEST_CASE(runs_exit_handlers);
     RUN_TEST_CASE(names_full_stacks);
+    RUN_TEST_CASE(names_callers);
     RUN_TEST_CASE(names_c_calls_that_end_the_compiler);
     RUN_TEST_CASE(calls_math_functions);
     RUN_TEST_CASE(passes_literals);

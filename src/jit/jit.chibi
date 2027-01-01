@@ -220,6 +220,10 @@ struct SymfileJob {
     sym.nframe = u32(s.frames.len) - sym.first_frame
 }
 
+fn opens_record(code: [*]u8) -> bool {
+    return target.opens_record(code)
+}
+
 pub fn mark_row(e: *Emit, token: u32) {
     s := e.symfile!!
     offset := (e.base + e.as.here()) * target.CODE_BYTES

@@ -20,11 +20,17 @@ pub const SIGABRT := 6
 pub const SIGBUS := if target_os == .macos then 10 else 7
 pub const SIGFPE := 8
 pub const SIGSEGV := 11
+const SI_KERNEL := 128
 const SIGALRM := 14
 pub const SIGTERM := 15
 const SA_SIGINFO := if target_os == .macos then 0x40 else 4
 const SA_ONSTACK := if target_os == .macos then 1 else 0x08000000
 const SIG_UNBLOCK := if target_os == .macos then 2 else 1
+
+const PROGRAM_COUNTER := if target_arch == .arm64 then (if target_os == .macos then 272 else 440) else (if target_os == .macos then 144 else 168)
+const STACK_POINTER := if target_arch == .arm64 then (if target_os == .macos then 264 else 432) else (if target_os == .macos then 72 else 160)
+const FRAME_POINTER := if target_arch == .arm64 then (if target_os == .macos then 248 else 416) else (if target_os == .macos then 64 else 120)
+const LINK_REGISTER := if target_os == .macos then 256 else 424
 
 pub struct Mutex {
     signature: u64 = if target_os == .macos then 0x32AAABA7 else 0,
@@ -99,6 +105,9 @@ pub extern {
     fn pthread_sigmask(how: i32, set: ?*[16]u64, old: ?*[16]u64) -> i32
     fn dlopen(path: ?[*]u8, mode: i32) -> ?*u8
     fn dlsym(library: ?*u8, name: ?[*]u8) -> ?*u8
+    fn _Unwind_Backtrace(visit: extern fn([*]u8, [*]u8) -> i32, data: [*]u8) -> i32
+    fn _Unwind_GetIP(frame: [*]u8) -> u64
+    fn _Unwind_GetGR(frame: [*]u8, register: i32) -> u64
 }
 
 pub extern "__clear_cache" fn clear_cache(begin: ?[*]u8, end: ?[*]u8)
@@ -129,22 +138,47 @@ pub fn use_signal_stack() {
     _ = sigaltstack(&stack, nil)
 }
 
-pub fn signal_registers(context: [*]u8) -> [*]u8 {
-    return if target_os == .macos then bitcast(*[*]u8, context + 48).* else context
+fn register_at(context: [*]u8, offset: int) -> *u64 {
+    registers := if target_os == .macos then bitcast(*[*]u8, context + 48).* else context
+    return bitcast(*u64, registers + offset)
+}
+
+pub fn program_counter(context: [*]u8) -> u64 {
+    return register_at(context, PROGRAM_COUNTER).*
 }
 
 pub fn stack_pointer(context: [*]u8) -> u64 {
-    at := if target_arch == .arm64 then (if target_os == .macos then 264 else 432) else (if target_os == .macos then 72 else 160)
-    return bitcast(*u64, signal_registers(context) + at).*
+    return register_at(context, STACK_POINTER).*
+}
+
+pub fn frame_pointer(context: [*]u8) -> u64 {
+    return register_at(context, FRAME_POINTER).*
+}
+
+pub fn return_address(context: [*]u8) -> u64 {
+    return if target_arch == .arm64 then register_at(context, LINK_REGISTER).* else bitcast(*u64, stack_pointer(context)).*
+}
+
+pub fn undo_call(context: [*]u8) {
+    register_at(context, PROGRAM_COUNTER).* = return_address(context) - 1
+    if target_arch == .x86_64 {
+        register_at(context, STACK_POINTER).* += 8
+    }
 }
 
 pub fn fault_address(info: [*]u8) -> u64 {
     return bitcast(*u64, info + (if target_os == .macos then 24 else 16)).*
 }
 
+pub fn has_address(info: [*]u8) -> bool {
+    return bitcast(*i32, info + 8).* in 1..SI_KERNEL
+}
+
 pub fn fills_stack(sig: i32, info: [*]u8, context: [*]u8, frame: u64) -> bool {
+    here: u64 = 0
+    shared := stack_pointer(context) -% bitcast(u64, &here) < frame
     below := stack_pointer(context) -% 65536
-    return sig in .{SIGSEGV, SIGBUS} and fault_address(info) -% below < frame
+    return sig in .{SIGSEGV, SIGBUS} and !shared and fault_address(info) -% below < frame
 }
 
 fn nanoseconds(t: FileTime) -> u64 {
