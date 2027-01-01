@@ -11435,7 +11435,7 @@ fn reopen(c: *Checker, inst: u32) {
     d := &c.decls
     quiet := drops_errors(c)
     if d[inst].flags.broken and quiet {
-        report(c, file, token, .instance_errors, u32(d[inst].name))
+        report(c, file, token, .instance_errors, u32(d[inst].name), d[inst].copy)
         return false
     }
     if d[inst].flags.broken or d[inst].phase == PHASE_TRIED and !quiet {
@@ -11468,7 +11468,7 @@ fn open_type(c: *Checker, file: u32, token: u32, inst: u32, called: bool) {
         ndiags := c.diags.len
         _ = settle_instance(c, file, token, inst)
         if called and c.diags.len > ndiags and d[inst].phase >= PHASE_RESOLVED {
-            report(c, file, token, .instance_errors, u32(d[inst].name))
+            report(c, file, token, .instance_errors, u32(d[inst].name), d[inst].copy)
         }
         return
     }
@@ -11531,7 +11531,7 @@ fn call_instance(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first
         need_result(c, inst, file, token)
     }
     if c.diags.len > ndiags {
-        report(c, file, token, .instance_errors, u32(d[inst].name))
+        report(c, file, token, .instance_errors, u32(d[inst].name), d[inst].copy)
     }
     if is_named_call(c.stack[first_arg - 2].operand) and return_type(c, d[inst].type) != .none {
         fill_gaps(c, inst, first_arg, kept)
@@ -12186,7 +12186,7 @@ fn generic_param(c: *Checker, call: *OpenCall, chosen: *u32) -> TypeId {
             _ = overload_key(c, call.file, call.token, gen, call.first_arg, call.given, &inst, call.receiver, loud)
         }
         if broken and c.diags.len != ndiags {
-            report(c, call.file, call.token, .instance_errors, u32(d[inst].name))
+            report(c, call.file, call.token, .instance_errors, u32(d[inst].name), d[inst].copy)
         }
         chosen.* = if failed or c.diags.len != ndiags then 0 else gen
     }
@@ -27643,7 +27643,7 @@ fn link_waiting(c: *Checker, first: int, after: u32) -> u32 {
         d[w.decl].flags.rejected = false
         d[w.maker].flags.rejected = true
         if w.called {
-            report(c, w.file, w.token, .instance_errors, u32(d[w.decl].name))
+            report(c, w.file, w.token, .instance_errors, u32(d[w.decl].name), d[w.decl].copy)
             note := &c.diags[c.diags.len - 1]
             note.copy = w.copy
             note.depth = if w.loud then u16(c.nclaims) else note.depth
@@ -29311,6 +29311,104 @@ fn has_unwritten_result(c: *Checker) -> bool {
     }
 }
 
+fn same_in_copies(d: Diagnostic) -> bool {
+    return d.name == .none and d.kind in .{.unknown_name, .no_package_member, .shadow, .outside_loop, .unknown_label, .continue_block}
+}
+
+fn keep_notes(kept: *[..]bool, open: *[..]u32, copy: u32) {
+    if !kept[copy] {
+        kept[copy] = true
+        open.push(copy)
+    }
+}
+
+@cold fn find_kept_notes(c: *Checker, kept: *[..]bool) -> bool {
+    least := Cause.other
+    for d in c.diags {
+        least = if d.cause < least then d.cause else least
+    }
+
+    holds: [..]bool
+    notes: [..]u32
+    next: [..]u32
+    open: [..]u32
+    defer {
+        holds.free()
+        notes.free()
+        next.free()
+        open.free()
+    }
+    holds.resize(c.copies.len)
+    notes.resize(c.copies.len)
+    next.resize(c.diags.len)
+
+    errors := 0
+    for d, k in c.diags {
+        if d.cause != least {
+            continue
+        }
+        note := d.kind == .instance_errors and d.arg2 != 0
+        varies := !note and !same_in_copies(d)
+        errors += int(!note)
+        if d.copy & IN_ROUND != 0 {
+            if note or varies {
+                return false
+            }
+            continue
+        }
+
+        at := d.copy
+        while !holds[at] {
+            holds[at] = true
+            at = c.copies[at].parent
+        }
+        if note {
+            next[k] = notes[d.arg2]
+            notes[d.arg2] = u32(k) + 1
+        } else if varies {
+            keep_notes(kept, &open, d.copy)
+        }
+    }
+
+    for first, copy in notes {
+        if first != 0 and !holds[copy] {
+            keep_notes(kept, &open, u32(copy))
+        }
+    }
+    while open.len != 0 {
+        copy := open.pop()
+        keep_notes(kept, &open, c.copies[copy].parent)
+        k := notes[copy]
+        while k != 0 {
+            keep_notes(kept, &open, c.diags[k - 1].copy)
+            k = next[k - 1]
+        }
+    }
+    return errors != 0
+}
+
+@cold fn drop_idle_notes(c: *Checker) {
+    kept: [..]bool
+    defer kept.free()
+    kept.resize(c.copies.len)
+    if !find_kept_notes(c, &kept) {
+        kept[0..] = true
+    }
+    kept[0] = true
+
+    n := 0
+    for d in c.diags {
+        note := d.kind == .instance_errors
+        if note and !kept[d.arg2] {
+            continue
+        }
+        c.diags[n] = d
+        c.diags[n].arg2 = if note then 0 else d.arg2
+        n += 1
+    }
+    c.diags.resize(n)
+}
+
 @cold fn sort_diagnostics(c: *Checker) {
     sort(c.diags, reported_before)
 
@@ -29391,6 +29489,7 @@ fn is_among(copies: []u32, copy: u32) -> bool {
 
 @cold fn settle_diagnostics(c: *Checker) {
     settle_causes(c)
+    drop_idle_notes(c)
     sort_diagnostics(c)
     shorten_repeats(c)
 }
@@ -29535,7 +29634,7 @@ fn has_failed(c: *Checker, decl: u32) -> bool {
 
     for s in c.instances {
         if s.decl != 0 and has_failed(c, s.decl) {
-            report(c, s.file, s.token, .instance_errors, u32(d[s.decl].name))
+            report(c, s.file, s.token, .instance_errors, u32(d[s.decl].name), d[s.decl].copy)
         }
     }
 }
