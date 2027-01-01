@@ -3,6 +3,7 @@ package check
 const BITS_SET: u8 = 1
 const BITS_FREE: u8 = 2
 const BITS_JUDGED: u8 = 4
+const NO_PARTS: u64 = 0xFFFFFFFFFFFFFFFF
 
 struct Gap {
     after: NameId,
@@ -156,6 +157,84 @@ fn refuse_bits(c: *Checker, file: u32, token: u32, type: TypeId, bits: u8) -> bo
     return true
 }
 
+fn part_count(c: *Checker, type: TypeId) -> u64 {
+    t := c.types[type]
+    if t.kind == .array {
+        return t.arg1
+    }
+    fields := t.kind == .packed or holds_fields(c, type) and c.decls[t.arg0].kind == .struct
+    return if fields then u64(c.decls[t.arg0].member_count) else NO_PARTS
+}
+
+fn part_type(c: *Checker, type: TypeId, i: u32) -> TypeId {
+    t := c.types[type]
+    return if t.kind == .array then TypeId(t.arg0) else c.members[c.decls[t.arg0].members + i].type
+}
+
+fn first_twin(c: *Checker, type: TypeId) -> TypeId {
+    twins := c.part_twins[0..]
+    first := type
+    while int(first) < twins.len and twins[u32(first)] != .none {
+        next := twins[u32(first)]
+        twins[u32(first)] = if twins[u32(next)] != .none then twins[u32(next)] else next
+        first = next
+    }
+    return first
+}
+
+fn same_parts(c: *Checker, a: TypeId, b: TypeId) -> bool {
+    if a == b or a == .none or b == .none {
+        return true
+    }
+    count := part_count(c, a)
+    if count == NO_PARTS or count != part_count(c, b) or is_packed(c, a) != is_packed(c, b) {
+        return false
+    }
+    if is_array(c, a) and is_array(c, b) {
+        return same_parts(c, TypeId(c.types[a].arg0), TypeId(c.types[b].arg0))
+    }
+    if first_twin(c, a) == first_twin(c, b) {
+        return true
+    }
+
+    for i in 0..u32(count) {
+        if !same_parts(c, part_type(c, a, i), part_type(c, b, i)) {
+            return false
+        }
+    }
+    if c.part_twins.len < c.types.len {
+        c.part_twins.resize(c.types.len)
+    }
+    c.part_twins[u32(first_twin(c, a))] = first_twin(c, b)
+    return true
+}
+
+fn copy_as(c: *Checker, o: Operand, from: TypeId, to: TypeId) -> Operand {
+    made := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, to) }
+    if from == to {
+        store_at(c, to, place_address(c, made), o)
+    } else if is_place(o) {
+        source := check_emit(c, .bitcast, pointer_type(c, to), place_address(c, o))
+        store_at(c, to, place_address(c, made), Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | source })
+    } else {
+        store_at(c, from, check_emit(c, .bitcast, pointer_type(c, from), place_address(c, made)), o)
+    }
+    return made
+}
+
+@noinline fn cast_parts(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
+    from := type_of(c, o)
+    if !is_value_type(from) or !same_parts(c, from, to) {
+        refuse_cast(c, file, token, o, to)
+        return poison
+    }
+    assert(type_size(c, from) == type_size(c, to) and type_align(c, from) == type_align(c, to))
+    if !is_place(o) and is_constant(o) {
+        return Operand.{ .type = to, .ref = o.ref }
+    }
+    return if is_aggregate(c, to) then copy_as(c, o, from, to) else emit_value(c, .bitcast, to, operand_ir(c, o))
+}
+
 @cold fn bitcast_whole(c: *Checker, file: u32, token: u32, type_token: u32, to: TypeId, value_token: u32, source: Operand) -> Operand {
     from := type_of(c, source)
     if is_aggregate(c, to) and !is_storable(c, to) and !lays_out(c, file, type_token, to) {
@@ -177,8 +256,5 @@ fn refuse_bits(c: *Checker, file: u32, token: u32, type: TypeId, bits: u8) -> bo
     if !is_aggregate(c, to) {
         return emit_value(c, .load_at, to, check_emit(c, .bitcast, pointer_type(c, to), place_address(c, o)))
     }
-
-    made := Operand.{ .type = OPERAND_LOCAL, .ref = temp_slot(c, to) }
-    store_at(c, from, check_emit(c, .bitcast, pointer_type(c, from), place_address(c, made)), o)
-    return made
+    return copy_as(c, o, from, to)
 }

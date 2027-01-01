@@ -73,8 +73,18 @@ fn is_typed_number(c: *Checker, type: TypeId) -> bool {
     return is_number(c, type) and !(type in .{.untyped_int, .untyped_float})
 }
 
+fn has_name(c: *Checker, type_in: TypeId) -> bool {
+    type := innermost_elem(c, type_in)
+    return !(c.types[type].kind in .{.struct, .packed}) or c.decls[c.types[type].arg0].name != .none
+}
+
 fn kind_before(f: *ParsedFile, token: u32) -> TokenKind {
     return if token == 0 then .semi else f.tokens.kinds[token - 1]
+}
+
+fn is_result(f: *ParsedFile, token: u32) -> bool {
+    member := kind_before(f, token) == .period and kind_before(f, token - 1) == .ident
+    return kind_before(f, if member then token - 2 else token) in .{.return, .fat_arrow}
 }
 
 fn names_value(f: *ParsedFile, token: u32) -> bool {
@@ -223,6 +233,10 @@ fn advise_pointer(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: T
         out.write("; a pointer leads to a place such as a variable `n`, as in `&n`")
     } else if is_number(c, from) and is_number(c, leads_to) or is_number(c, to) and is_number(c, comes_from) {
         out.write("; `p.*` is the value that a pointer `p` leads to")
+    } else if leads_to != .none and !is_soa(c, from) and element_of(c, from, 1) == leads_to {
+        out.write("; `&")
+        write_value(out, c, f, token)
+        out.write("[0]` points to the first element")
     }
 }
 
@@ -261,8 +275,9 @@ fn advise_condition(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, type:
     }
 }
 
-fn advise_mix(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to: TypeId) {
+fn advise_mix(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to_in: TypeId) {
     kind := f.tokens.kinds[token]
+    to := if joins(kind) then to_in else without_nil(c, to_in)
     if is_text(from) != is_text(to) and (is_number(c, from) or is_number(c, to)) {
         advise_text(out, c, f, token, from, to)
     } else if to == .cstring and from == .string {
@@ -287,12 +302,19 @@ fn advise_mix(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeI
         out.write("; only an optional such as `?")
         print_user_type(out, c, if to == .nil then from else to)
         out.write("` can be `nil`")
+    } else if c.types[from].kind == .error and is_text(to) and !is_result(f, token) {
+        out.write(MAKES_TEXT)
     } else if c.types[from].kind == .error and to != .type and !joins(kind) {
         out.write("; the result of a function that can fail starts with `!`, as in `-> !")
-        print_user_type(out, c, to)
+        print_user_type(out, c, to_in)
         out.write("`")
     } else if is_tuple(c, to) {
         out.write("; several values stand side by side, as in `return a, b`")
+    } else if is_storable(c, from) and is_storable(c, to) and same_parts(c, from, to) and (!joins(kind) or vector_lanes(c, from).elem != .none) {
+        wanted := if joins(kind) then from else to
+        if has_name(c, wanted) {
+            write_cast(out, c, f, token, wanted)
+        }
     } else if .pointer in .{c.types[from].kind, c.types[present_type(c, to)].kind} {
         advise_pointer(out, c, f, token, from, to)
     } else {
@@ -422,6 +444,97 @@ fn advise_number(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, value: u
     out.write(if beside then "; convert the other side first, as in `f32(x)`" else "; a type such as `f32` takes fractions")
 }
 
+fn part_name(c: *Checker, type: TypeId, i: u32) -> NameId {
+    return c.members[c.decls[c.types[type].arg0].members + i].name
+}
+
+fn write_field(out: *Writer, c: *Checker, type: TypeId, i: u32, held: TypeId) {
+    print_user_type(out, c, type)
+    out.write(".")
+    print_name(out, c, part_name(c, type, i))
+    out.write("` has the type `")
+    print_user_type(out, c, held)
+    out.write("`")
+}
+
+fn explain_parts(out: *Writer, c: *Checker, from_in: TypeId, to_in: TypeId) -> bool {
+    from := from_in
+    to := to_in
+    while is_array(c, from) and is_array(c, to) and c.types[from].arg1 == c.types[to].arg1 {
+        from = TypeId(c.types[from].arg0)
+        to = TypeId(c.types[to].arg0)
+    }
+    count := part_count(c, from)
+    if is_array(c, from) or is_array(c, to) or count == NO_PARTS or part_count(c, to) == NO_PARTS {
+        return false
+    }
+
+    if is_packed(c, from) != is_packed(c, to) {
+        out.write(", because `")
+        print_user_type(out, c, if is_packed(c, from) then from else to)
+        out.write("` is packed and `")
+        print_user_type(out, c, if is_packed(c, from) then to else from)
+        out.write("` isn't")
+        return true
+    }
+    if count != part_count(c, to) {
+        out.write(", because `")
+        print_user_type(out, c, from)
+        out.write("` has ")
+        out.write_u64(count)
+        out.write(if count == 1 then " field and `" else " fields and `")
+        print_user_type(out, c, to)
+        out.write("` ")
+        out.write_u64(part_count(c, to))
+        return true
+    }
+    i: u32 = 0
+    while same_parts(c, part_type(c, from, i), part_type(c, to, i)) {
+        i += 1
+    }
+    x := part_type(c, from, i)
+    y := part_type(c, to, i)
+    if explain_parts(out, c, x, y) {
+        return true
+    }
+    if part_name(c, from, i) == .none or part_name(c, to, i) == .none {
+        return false
+    }
+    out.write(", because `")
+    write_field(out, c, from, i, x)
+    out.write(" and `")
+    write_field(out, c, to, i, y)
+    return true
+}
+
+fn advise_conversion(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to: TypeId) {
+    points_to := if c.types[from].kind == .pointer then TypeId(c.types[from].arg0) else .none
+    if points_to != .none and names_value(f, token) and is_storable(c, points_to) and same_parts(c, points_to, to) {
+        out.write("; `")
+        print_token(out, c, f, token)
+        out.write(".*` is what it points to")
+    } else if c.types[from].kind == .enum and c.types[to].kind == .enum {
+        out.write("; `")
+        print_user_type(out, c, to)
+        out.write("(int(")
+        write_value(out, c, f, token)
+        out.write("))` goes by the number")
+    } else if keeps_bits(c, from) and keeps_bits(c, to) and !(.fn in .{c.types[from].kind, c.types[to].kind}) and bit_width(c, from) == bit_width(c, to) and closed_part(c, to) == .none {
+        out.write("; `bitcast(")
+        print_user_type(out, c, to)
+        out.write(", ")
+        write_value(out, c, f, token)
+        out.write(")` keeps the bits")
+    } else {
+        _ = explain_parts(out, c, from, to)
+        if (is_struct(c, to) or is_packed(c, to)) and has_name(c, to) {
+            out.write("; `")
+            print_user_type(out, c, to)
+            out.write(".{ … }` makes one")
+        }
+    }
+}
+
 fn is_variable(c: *Checker, d: *Diagnostic) -> bool {
     if d.kind == .duplicate {
         return c.decls[d.arg2].kind == .var
@@ -457,13 +570,7 @@ fn write_advice(out: *Writer, c: *Checker, d: *Diagnostic) {
         .no_member => advise_member(out, c, d)
         .not_struct => advise_literal(out, c, f, token, as_array(c, TypeId(d.arg2)))
         .does_not_fit => advise_number(out, c, f, token, d.arg, TypeId(d.arg2))
-        .no_conversion => {
-            if is_struct(c, TypeId(d.arg2)) {
-                out.write("; `")
-                print_user_type(out, c, TypeId(d.arg2))
-                out.write(".{ … }` makes one")
-            }
-        }
+        .no_conversion => advise_conversion(out, c, f, token, TypeId(d.arg), TypeId(d.arg2))
         .no_text => {
             if name_text(c, NameId(f.tokens.ids[token])) in .{"println", "eprintln"} {
                 out.write("; `")

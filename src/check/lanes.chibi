@@ -1272,14 +1272,14 @@ fn selected_type(c: *Checker, file: u32, token: u32, first_arg: int, mask: Lanes
 }
 
 @noinline fn cast_lanes(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
+    if is_aggregate(c, to) and !is_storable(c, to) and !lays_out(c, file, token, to) {
+        return poison
+    }
     if is_unopened(c, o) {
         elem := bare_type(c, place_type(c, o))
-        if is_number(c, elem) or vector_lanes(c, elem).elem != .none {
+        if is_number(c, elem) or vector_lanes(c, elem).elem != .none or same_parts(c, elem, to) {
             return cast(c, file, token, unflag(c, file, token, o), to)
         }
-    }
-    if is_struct(c, to) and !is_storable(c, to) and !lays_out(c, file, token, to) {
-        return poison
     }
     if gives_tag(c, o, to) {
         return cast(c, file, token, read_tag(c, file, token, o), to)
@@ -1294,8 +1294,7 @@ fn selected_type(c: *Checker, file: u32, token: u32, first_arg: int, mask: Lanes
     given := if from != .none then lanes_of(c, from) else Lanes.{}
     same := given.elem == lanes.elem
     if lanes.elem == .none or given.elem == .none or given.count != lanes.count or !same and !(is_array(c, from) and is_array(c, to)) {
-        refuse_cast(c, file, token, o, to)
-        return poison
+        return cast_parts(c, file, token, o, to)
     }
     w := LaneWork.{ .file = file, .token = token, .step = if same then LaneStep.copy else .convert, .elem = lanes.elem, .count = lanes.count, .width = if same then pack_width(c, lanes) else 1 }
     w.x = lane_side(c, &w, NO_SLOT, o, from, given.elem)

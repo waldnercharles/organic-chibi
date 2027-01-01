@@ -13856,6 +13856,88 @@ TEST_CASE(runs_commas)
     return true;
 }
 
+static const char *const CONVERTED_PROGRAM_FUNCTIONS[] = { "renamed", "apart", "nested", "elements", "constants", "listed", "packed", "own", "checked", "overlapped", "taken" };
+
+static const CallCase CONVERTED_PROGRAM_CASES[] = {
+    { "renamed", 3, 4, 77, 0 },
+    { "renamed", 4, 3, 77, 0 },
+    { "renamed", -7, 2, -43, 0 },
+    { "renamed", 2, -5, -23, 0 },
+    { "renamed", INT64_MAX, 1, 6, 0 },
+    { "apart", 3, 4, 317, 0 },
+    { "apart", 4, 3, 417, 0 },
+    { "apart", -7, 2, -685, 0 },
+    { "apart", 2, -5, 209, 0 },
+    { "apart", INT64_MAX, 1, -86, 0 },
+    { "nested", 3, 4, 169, 0 },
+    { "nested", 4, 3, 146, 0 },
+    { "nested", -7, 2, -233, 0 },
+    { "nested", 2, -5, 134, 0 },
+    { "nested", INT64_MAX, 1, 6, 0 },
+    { "elements", 3, 4, 0, TRAP_BOUNDS },
+    { "elements", 4, 3, 0, TRAP_BOUNDS },
+    { "elements", -7, 2, 78, 0 },
+    { "elements", 2, -5, 0, TRAP_BOUNDS },
+    { "elements", INT64_MAX, 1, 0, TRAP_BOUNDS },
+    { "elements", 0, 0, 8, 0 },
+    { "elements", 5, 3, 0, TRAP_BOUNDS },
+    { "elements", 2, 7, 0, TRAP_BOUNDS },
+    { "constants", 3, 4, 126092511, 0 },
+    { "constants", 4, 3, 126073507, 0 },
+    { "constants", -7, 2, 126092514, 0 },
+    { "constants", 2, -5, 126073507, 0 },
+    { "constants", INT64_MAX, 1, 126092509, 0 },
+    { "listed", 3, 4, 24, 0 },
+    { "listed", 4, 3, 55, 0 },
+    { "listed", -7, 2, 24, 0 },
+    { "listed", 2, -5, 55, 0 },
+    { "listed", INT64_MAX, 1, 55, 0 },
+    { "packed", 3, 4, 30403, 0 },
+    { "packed", 4, 3, 40309, 0 },
+    { "packed", -7, 2, 250203, 0 },
+    { "packed", 2, -5, 25909, 0 },
+    { "packed", INT64_MAX, 1, 310103, 0 },
+    { "own", 3, 4, 47, 0 },
+    { "own", 4, 3, 37, 0 },
+    { "own", -7, 2, 27, 0 },
+    { "own", 2, -5, -45, 0 },
+    { "own", INT64_MAX, 1, -9223372036854775796, 0 },
+    { "checked", 3, 4, 33, 0 },
+    { "checked", 4, 3, 3, 0 },
+    { "checked", -7, 2, -67, 0 },
+    { "checked", 2, -5, -5, 0 },
+    { "checked", INT64_MAX, 1, -7, 0 },
+    { "overlapped", 3, 4, 73, 0 },
+    { "overlapped", 4, 3, 74, 0 },
+    { "overlapped", -7, 2, -47, 0 },
+    { "overlapped", 2, -5, -26, 0 },
+    { "overlapped", INT64_MAX, 1, 3, 0 },
+    { "taken", 3, 4, 365, 0 },
+    { "taken", 4, 3, 470, 0 },
+    { "taken", -7, 2, -745, 0 },
+    { "taken", 2, -5, 210, 0 },
+    { "taken", INT64_MAX, 1, -90, 0 },
+};
+
+TEST_CASE(runs_converted)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, CONVERTED_PROGRAM));
+    for (size_t k = 0; k < sizeof CONVERTED_PROGRAM_CASES / sizeof CONVERTED_PROGRAM_CASES[0]; k++) {
+        CallCase t = CONVERTED_PROGRAM_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, CONVERTED_PROGRAM_FUNCTIONS, sizeof CONVERTED_PROGRAM_FUNCTIONS / sizeof CONVERTED_PROGRAM_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -13991,6 +14073,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(runs_converted);
     RUN_TEST_CASE(runs_commas);
     RUN_TEST_CASE(followed_checks);
     RUN_TEST_CASE(generated_bodies);

@@ -1155,6 +1155,7 @@ pub struct Checker {
     guesses: u32,
     sites: [..]Site,
     places: [..]Place,
+    part_twins: [..]TypeId,
 }
 
 struct LineBlock {
@@ -4867,7 +4868,7 @@ fn points_to_bytes(c: *Checker, type: TypeId) -> bool {
     }
     pointer := if t[to].kind == .optional then TypeId(t[to].arg0) else to
     outer := if t[from].kind == .pointer then TypeId(t[from].arg0) else from
-    if t[pointer].kind == .pointer and is_struct(c, outer) {
+    if t[pointer].kind == .pointer and holds_fields(c, outer) {
         d := &c.decls[t[outer].arg0]
         for m in d.members..d.members + d.member_count {
             if u32(c.members[m].type) == t[pointer].arg0 and c.members[m].name != .none {
@@ -31968,6 +31969,7 @@ pub fn free(c: *Checker) {
     c.tried.free()
     free_eval_maps(c)
     c.struct_bits.free()
+    c.part_twins.free()
     c.dead_parts.free()
     c.sites.free()
     c.places.free()

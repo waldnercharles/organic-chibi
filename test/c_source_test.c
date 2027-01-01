@@ -1221,7 +1221,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 1375,
+    GRID_FUNCTIONS = 1386,
 };
 
 static const char *

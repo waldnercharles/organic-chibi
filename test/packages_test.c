@@ -2401,7 +2401,7 @@ static const Project MESSAGES[] = {
       "pub struct Stack($T: type) { items: [4]T }\n"
       "pub fn hurt(foe: *Foe, n: int) { foe.hp -= n; x: string = foe.* }\n",
       "main.chibi:5:5: `*Foe` and `*foes.Foe` don't mix without a conversion\n"
-      "main.chibi:6:20: `Foe` and `foes.Foe` don't mix without a conversion\n"
+      "main.chibi:6:20: `Foe` and `foes.Foe` don't mix without a conversion, as in `foes.Foe(mine)`\n"
       "main.chibi:7:10: `foes.Foe` and `int` don't mix without a conversion\n"
       "main.chibi:9:13: `[..]foes.Foe` and `string` don't mix without a conversion\n"
       "main.chibi:10:11: `*Foe` and `*foes.Foe` don't mix without a conversion\n"
