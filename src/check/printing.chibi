@@ -1666,6 +1666,7 @@ fn known_text(c: *Checker, file: u32, token: u32, o: Operand, line: bool) -> Ope
         n += 1
     }
     data[at + n] = 0
+    c.ir.data.resize(int(at + n + 1))
     return add_string(c, at, n)
 }
 
@@ -1732,6 +1733,8 @@ fn piece_table(c: *Checker, file: u32, token: u32, o: Operand, line: bool, value
             add_reloc(&c.ir.data_relocs, here + PIECE_PUT)
         }
     }
+    data[letters] = 0
+    c.ir.data.resize(int(letters + 1))
     pieces.free()
     many := many_type(c, file, token, type)
     return Operand.{ .type = many, .ref = REF_VALUE | check_emit(c, .data, many, at) }

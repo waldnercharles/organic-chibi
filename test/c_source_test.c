@@ -679,31 +679,50 @@ TEST_CASE(writes_enum_constants)
     return true;
 }
 
+static const struct { const char *source, *data; } ZERO_PADDING[] = {
+    { "struct Squares { items: []int }\n"
+      "fn squares(n: int) -> Squares {\n"
+      "    all: [..]int = .[]\n"
+      "    for i in 0..n { all.push(i * i) }\n"
+      "    return Squares.{ .items = all[0..n] }\n"
+      "}\n"
+      "const NAME := \"abc\"\n"
+      "const TABLE := squares(4)\n"
+      "fn read(t: *Squares, i: int) -> int { return t.items[i] }\n"
+      "export fn f(i: int) -> int { return read(&TABLE, i) + int(NAME[i]) }\n",
+      "\"\\004\\000\\000\\000\\000\\000\\000\\000"
+      "\\000\\000\\000\\000\\000\\000\\000\\000"
+      "\\000\\000\\000\\000\\000\\000\\000\\000\\001" },
+    { "export fn f(i: int) -> int {\n"
+      "    print(\"a{{{{{{{{b\")\n"
+      "    s := \"end\"\n"
+      "    return int(s[i])\n"
+      "}\n",
+      "a{{{{b\\000end\\000" },
+    { "export fn f(i: int) -> int {\n"
+      "    print(\"{}{}{}a\", i, i, i)\n"
+      "    s := \"end\"\n"
+      "    return int(s[i])\n"
+      "}\n",
+      "\"a\\000end\\000" },
+};
+
 TEST_CASE(writes_zero_padding)
 {
-    char *text = NULL;
-    size_t len = 0;
-    FILE *out = open_memstream(&text, &len);
-    assert(out);
-    Translated p;
-    bool ok = check_source(&p, "struct Squares { items: []int }\n"
-                               "fn squares(n: int) -> Squares {\n"
-                               "    all: [..]int = .[]\n"
-                               "    for i in 0..n { all.push(i * i) }\n"
-                               "    return Squares.{ .items = all[0..n] }\n"
-                               "}\n"
-                               "const NAME := \"abc\"\n"
-                               "const TABLE := squares(4)\n"
-                               "fn f(i: int) -> int { return TABLE.items[i] + NAME.len }\n") &&
-              c_source_package(out, &p.c, "z_", true) == NULL;
-    release(&p);
-    fclose(out);
+    for (size_t k = 0; k < sizeof ZERO_PADDING / sizeof ZERO_PADDING[0]; k++) {
+        char *text = NULL;
+        size_t len = 0;
+        FILE *out = open_memstream(&text, &len);
+        assert(out);
+        Translated p;
+        bool ok = check_source(&p, ZERO_PADDING[k].source) && c_source_package(out, &p.c, "z_", false) == NULL;
+        release(&p);
+        fclose(out);
 
-    ok = ok && count_text(text, "\"\\004\\000\\000\\000\\000\\000\\000\\000"
-                                "\\000\\000\\000\\000\\000\\000\\000\\000"
-                                "\\000\\000\\000\\000\\000\\000\\000\\000\\001") == 1;
-    free(text);
-    REQUIRE(ok);
+        ok = ok && count_text(text, ZERO_PADDING[k].data) == 1;
+        free(text);
+        REQUIRE(ok);
+    }
     return true;
 }
 
