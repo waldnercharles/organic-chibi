@@ -282,6 +282,20 @@ fn quotes_may_fail(c: *Checker) -> bool {
     return false
 }
 
+fn starts_by_macro(c: *Checker) -> bool {
+    if c.entry_items.len == 1 {
+        return false
+    }
+    places := false
+    for d in c.decls[1..] {
+        if d.kind == .fn and d.flags.exported {
+            return false
+        }
+        places = places or d.kind >= .choice and d.value != 0
+    }
+    return places
+}
+
 fn may_leave_failed(c: *Checker) -> bool {
     expands := false
     k := c.entry_items[0].next

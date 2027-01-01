@@ -253,7 +253,8 @@ fn fallback_fits(c: *Checker, file: u32, token: u32, name: NameId, first_arg: in
 
 fn is_qualified(c: *Checker, file: u32, token: u32) -> bool {
     tokens := &c.files[file].tokens
-    return c.packages.len != 0 and lexer.kind_has_id(tokens.kinds[token]) and c.names.is_outside(NameId(tokens.ids[token]))
+    named := lexer.kind_has_id(tokens.kinds[token]) or tokens.kinds[token] == .dollar
+    return c.packages.len != 0 and named and c.names.is_outside(NameId(tokens.ids[token]))
 }
 
 @cold fn falls_back(c: *Checker, file: u32, token: u32, decl: u32, first_arg: int, nargs: int, receiver: bool) -> bool {

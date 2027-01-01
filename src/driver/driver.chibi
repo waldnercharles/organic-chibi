@@ -197,47 +197,42 @@ fn set_target(err: *Writer, c: *check.Checker, text: [*]u8) -> !void {
     return error.reported
 }
 
-fn code_rank(f: *check.ParsedFile) -> int {
+fn has_code(f: *check.ParsedFile) -> bool {
     kinds := f.nodes.kinds
-    rank := 0
     first: u32 = 0
     for end in f.nodes.top_ends[0..f.top_count] {
         root := end - 1
         from := first
         first = end
-        if decl_kinds[kinds[root]] != .none {
-            continue
-        }
-        if kinds[from] == .comptime_start and kinds[root] == .expr_stmt {
-            for kind in kinds[from..root] {
-                rank = if kind in .{.block, .quote} then 1 else rank
-            }
-        } else if check.is_statement(kinds, from, root) {
-            return 2
+        placed := kinds[from] == .comptime_start and kinds[root] == .expr_stmt
+        if decl_kinds[kinds[root]] == .none and !placed and check.is_statement(kinds, from, root) {
+            return true
         }
     }
-    return rank
+    return false
+}
+
+fn has_export(f: *check.ParsedFile) -> bool {
+    for end in f.nodes.top_ends[0..f.top_count] {
+        root := end - 1
+        while f.nodes.kinds[root] in .{.pub, .inline, .noinline, .cold, .symbol} {
+            root -= 1
+        }
+        if f.nodes.kinds[root] == .export {
+            return true
+        }
+    }
+    return false
 }
 
 fn choose_entry(files: []check.ParsedFile) {
-    if files.len == 1 {
-        files[0].entry = true
-        return
-    }
-
-    entry := 0
-    most := 0
-    for &f, i in files {
-        rank := code_rank(f)
-        if rank > most {
-            most = rank
-            entry = i
-        }
-        if rank == 2 {
-            break
+    for &f in files {
+        if has_code(f) {
+            f.entry = true
+            return
         }
     }
-    files[entry].entry = most != 0
+    files[0].entry = files.len == 1 and !has_export(&files[0])
 }
 
 fn parse_program(err: *Writer, p: *Program, paths: []string, srcs: [][]u8) -> !void {

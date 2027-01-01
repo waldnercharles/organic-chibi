@@ -916,7 +916,7 @@ fn public_part(c: *Checker, decl: u32, seen: u32) -> u32 {
     c.named[outside].guarded = c.named[name].guarded
 }
 
-fn inside_name(c: *Checker, id: NameId) -> NameId {
+pub fn inside_name(c: *Checker, id: NameId) -> NameId {
     return name_inside(c, c.names.scope_of(id) / 2, c.names.plain_name(id))
 }
 
@@ -930,11 +930,11 @@ fn inside_name(c: *Checker, id: NameId) -> NameId {
         }
         return u32(imp.inside)
     }
-    if node >= imp.hidden_from and node < imp.hidden_to or node + 1 == f.count or kinds[node + 1] != .field {
+    if node >= imp.hidden_from and node < imp.hidden_to or node + 1 == f.count or !(kinds[node + 1] in .{.field, .hole_start}) {
         return u32(imp.inside)
     }
-    if imp.std != .none {
-        return u32(imp.std)
+    if imp.std != .none or kinds[node + 1] == .hole_start {
+        return u32(if imp.std != .none and (kinds[node + 1] == .field or has_built_member(kinds, node)) then imp.std else imp.inside)
     }
 
     package_ := imp.package
@@ -950,10 +950,6 @@ fn inside_name(c: *Checker, id: NameId) -> NameId {
     }
 
     member := f.nodes.tokens[at]
-    if f.tokens.kinds[member] == .dollar {
-        report(c, imp.file, member, .unsupported)
-        return u32(imp.inside)
-    }
     outside := c.names.scoped(NameId(f.tokens.ids[member]), outside_scope(package_))
     if c.decls.len > 1 {
         link_outside(c, inside_name(c, outside))
@@ -1203,6 +1199,17 @@ fn has_method_set(c: *Checker, name: NameId) -> bool {
     return plain < u32(c.first_sets.len) and c.first_sets[plain] != 0
 }
 
+@cold fn has_method(c: *Checker, name: NameId) -> bool {
+    k := if u32(name) < u32(c.first_sets.len) then c.first_sets[name] else 0
+    while k != 0 {
+        if called_decl(c, c.method_sets[k - 1].name) != 0 {
+            return true
+        }
+        k = c.method_sets[k - 1].next
+    }
+    return called_decl(c, name) != 0
+}
+
 @cold fn any_method_uses(c: *Checker, name: NameId) -> u32 {
     uses := method_uses(c, name)
     k := if u32(name) < u32(c.first_sets.len) then c.first_sets[name] else 0
@@ -1246,15 +1253,47 @@ fn takes_dot_call(c: *Checker, file: u32, token: u32, decl: u32, base: TypeId) -
     return decl != 0 and overloads(c, decl) and takes_receiver(c, file, token, decl, base)
 }
 
-fn seen_name(c: *Checker, package_: u32, plain: NameId) -> NameId {
-    inside := name_inside(c, package_, plain)
-    if package_ == 0 {
-        return inside
-    }
+fn outside_name(c: *Checker, package_: u32, plain: NameId) -> NameId {
     outside := c.names.scoped(plain, outside_scope(package_))
     grow_named(c)
-    link_outside(c, inside)
+    link_outside(c, name_inside(c, package_, plain))
     return outside
+}
+
+fn seen_name(c: *Checker, package_: u32, plain: NameId) -> NameId {
+    return if package_ == 0 then name_inside(c, package_, plain) else outside_name(c, package_, plain)
+}
+
+@cold pub fn qualified_name(c: *Checker, file: u32, token: u32) -> NameId {
+    f := c.files[file]
+    plain := NameId(f.tokens.ids[token])
+    first := token
+    while f.tokens.kinds[first - 1] == .period {
+        first -= 2
+    }
+    if first == token {
+        return name_inside(c, f.package, plain)
+    }
+
+    name := NameId(f.tokens.ids[first])
+    package_ := imported_package(c, file, name)
+    if package_ == NO_COUNT {
+        known := is_named(c, file, u32(name_inside(c, f.package, name)))
+        report(c, file, first, if known then DiagnosticKind.c_name_fn else DiagnosticKind.unknown_name)
+        return .none
+    }
+
+    at := first + 2
+    while at != token {
+        next := find_member(c, PUBLIC_KEY | package_, NameId(f.tokens.ids[at]))
+        if next == NO_SLOT {
+            report(c, file, at, .no_package_member, u32(c.packages[package_].name))
+            return .none
+        }
+        package_ = next
+        at += 2
+    }
+    return seen_name(c, package_, plain)
 }
 
 fn find_dot_name(c: *Checker, file: u32, token: u32, base: TypeId) -> NameId {
@@ -1268,16 +1307,16 @@ fn find_dot_name(c: *Checker, file: u32, token: u32, base: TypeId) -> NameId {
         return own
     }
 
-    mine := find_called(c, file, token, own)
+    mine := find_dot_fn(c, file, token, own)
     if takes_dot_call(c, file, token, mine, base) {
         return own
     }
     found: u32 = 0
     theirs := own
     if foreign {
-        found = find_called(c, file, token, name_inside(c, home, plain))
+        found = find_dot_fn(c, file, token, name_inside(c, home, plain))
         theirs = seen_name(c, home, plain)
-        if c.named[theirs].decl != 0 {
+        if found != 0 and c.named[theirs].decl != 0 {
             return theirs
         }
     }
@@ -1285,7 +1324,7 @@ fn find_dot_name(c: *Checker, file: u32, token: u32, base: TypeId) -> NameId {
     places := Places.{ .c = c, .code = c.placing, .done = !placed }
     while !places.done {
         id := name_inside(c, next_place(&places), plain)
-        if id != own and takes_dot_call(c, file, token, find_called(c, file, token, id), base) {
+        if id != own and takes_dot_call(c, file, token, find_dot_fn(c, file, token, id), base) {
             return id
         }
     }
@@ -1317,8 +1356,8 @@ fn called_member(c: *Checker, file: u32, token: u32, type: TypeId) -> NameId {
         if imp.std != .none {
             continue
         }
-        _ = find_called(c, file, token, name_inside(c, imp.package, plain))
-        if takes_dot_call(c, file, token, c.named[seen_name(c, imp.package, plain)].decl, base) {
+        _ = find_dot_fn(c, file, token, name_inside(c, imp.package, plain))
+        if takes_dot_call(c, file, token, held_fn(c, c.named[seen_name(c, imp.package, plain)].decl), base) {
             report(c, file, token, .member_elsewhere, u32(imp.name), u32(type))
             return true
         }
@@ -1338,6 +1377,38 @@ fn called_member(c: *Checker, file: u32, token: u32, type: TypeId) -> NameId {
         }
     }
     return false
+}
+
+@cold fn handed_package(c: *Checker, id: NameId) -> u32 {
+    return find_member(c, PUBLIC_KEY | c.names.scope_of(id) / 2, c.names.plain_name(id))
+}
+
+fn named_package(c: *Checker, file: u32, id: NameId) -> u32 {
+    f := c.files[file]
+    for imp in c.imported[f.first_import:f.nimports] {
+        if imp.inside == id and imp.std == .none {
+            return imp.package
+        }
+    }
+    return NO_COUNT
+}
+
+@cold fn package_part(c: *Checker, file: u32, node: u32, token: u32, package_: u32) -> Operand {
+    f := c.files[file]
+    if f.nodes.kinds[node] != .hole {
+        report(c, file, token, .package_value)
+        return poison
+    }
+
+    member := f.nodes.tokens[node + 1]
+    name := outside_name(c, package_, c.names.plain_name(NameId(f.tokens.ids[member])))
+    f.tokens.ids[member] = u32(name)
+    decl := outside_decl(c, file, member, name)
+    if decl == 0 {
+        return poison
+    }
+    c.c_member = resolve_decl(c, file, node + 1, member, decl)
+    return Operand.{ .type = OPERAND_C_MEMBER }
 }
 
 fn names_import(c: *Checker, file: u32, id: NameId) -> bool {

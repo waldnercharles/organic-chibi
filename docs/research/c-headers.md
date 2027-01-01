@@ -285,7 +285,7 @@ A 24-line SDL3 program that uses 18 of its names takes 0.23 ms more than an empt
 
 - A header that comes to exist earlier on the include path is noticed only for the header the import names, not for one that it includes.
 - `__has_include` of a file that appears later, clang's configuration files, and `__DATE__` aren't noticed.
-- A computed name can't reach an import today. If one ever can, the search for `name.member` has to learn about it.
+- A name made while compiling, as in `sdl.$("Get", name)`, isn't in the source, so such an import takes the whole header (built 2026-12-31). So does each import of a file that calls `parse`. A one-line program with SDL3 then compiles in 3.6 ms in place of 0.8.
 - With three imports that hold two versions of a type, a new use can change which two share it (section 13), because an import shares only with the parts of the others that the program uses.
 
 ## 6. How C's declarations appear in chibi
@@ -593,7 +593,7 @@ const lua := import("lauxlib.h", .name = lua_name)
 
 **Rules settled while building it:**
 
-- `.name` takes the name of a function declared in the program: `fn(string, c.Kind) -> string`, exactly. An inline function isn't accepted, and an import takes one option.
+- `.name` takes the name of a function: `fn(string, c.Kind) -> string`, exactly. Since 2026-12-31 the function may come from another package, as in `.name = naming.plain`, and a constant that holds one works too. An inline function isn't accepted, and an import takes one option.
 - The function gets every name the import has, stubs included. A macro that is another name for a declaration has that declaration's kind.
 - A result that is a chibi keyword gets a `_` after it, as with `.prefix`. Any other result that isn't a name is an error, "`SH_COUNT` can't be named `a count`: a name starts with a letter or `_` and holds only letters, digits and `_`".
 - The function runs even if the program uses no member, so its errors don't depend on what the program uses. It stops at the first error, which names the C name it was given: "`traps` was naming `SH_COUNT`". Each call has the interpreter's limit of 100 million steps.

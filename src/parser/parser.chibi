@@ -320,6 +320,14 @@ fn parse_hole(p: *Parser, declares: bool = false) -> i32 {
     return at
 }
 
+@cold fn parse_built_member(p: *Parser) {
+    hole := parse_hole(p)
+    if hole >= 0 {
+        p.names |= MAKES_NAMES
+        emit(p, .field, hole)
+    }
+}
+
 fn parse_postfix(p: *Parser) -> void {
     while true {
         at := p.pos
@@ -347,12 +355,7 @@ fn parse_postfix(p: *Parser) -> void {
                 }
                 p.pos += 1
                 if p.tokens.kinds[p.pos] == .dollar {
-                    hole := parse_hole(p)
-                    if hole < 0 {
-                        return
-                    }
-                    p.names |= MAKES_NAMES
-                    emit(p, .field, hole)
+                    parse_built_member(p)
                     continue
                 }
                 if !lexer.kind_has_id(p.tokens.kinds[p.pos]) {
@@ -641,6 +644,9 @@ fn parse_operand(p: *Parser) -> void {
                 return
             }
             end += 5
+            while value == .ident and kinds[end] == .period and kinds[end + 1] == .ident {
+                end += 2
+            }
             if list {
                 end += 2
                 while kinds[end] == .comma and kinds[end + 1] == .string {
@@ -1139,7 +1145,15 @@ fn parse_composite_type(p: *Parser) -> void {
         if p.tokens.kinds[p.pos] == .period and p.tokens.kinds[p.pos + 1] == .lbrace and names_error_set(p, p.pos) {
             parse_error_set(p)
         }
-        while p.tokens.kinds[p.pos] == .period and lexer.kind_has_id(p.tokens.kinds[p.pos + 1]) {
+        while p.tokens.kinds[p.pos] == .period {
+            if p.tokens.kinds[p.pos + 1] == .dollar {
+                p.pos += 1
+                parse_built_member(p)
+                continue
+            }
+            if !lexer.kind_has_id(p.tokens.kinds[p.pos + 1]) {
+                break
+            }
             emit(p, .field, p.pos + 1)
             p.pos += 2
         }

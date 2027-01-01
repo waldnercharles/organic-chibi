@@ -413,7 +413,9 @@ typedef struct
     u32 dir;
     u32 source;
     u32 key;
+    u32 function;
     u8 naming;
+    bool whole;
     GROWABLE(CItem) items;
     u8 *packed;
     u64 mapped;
@@ -615,6 +617,7 @@ typedef struct
     u32 gen;
     u32 next;
     u32 decl;
+    u32 home;
 } EntryItem;
 
 typedef struct
@@ -1369,6 +1372,7 @@ typedef struct
     u32 deep_tries;
     GROWABLE(u32) c_variables;
     HashIndex c_variable_index;
+    bool unstarted;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

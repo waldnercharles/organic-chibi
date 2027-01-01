@@ -1,5 +1,6 @@
 package check
 
+import "../c_import"
 import "../ir"
 import "../lexer"
 import "../libc"
@@ -65,7 +66,7 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
     _ = emit_extra(c, .quote, .code, ir.QUOTE_VALUE, words[0..].ptr, 3)
 }
 
-@noinline fn quote_locals(c: *Checker, file: u32, begin: u32, end: u32) {
+@noinline fn quote_locals(c: *Checker, file: u32, begin: u32, end: u32, first_slot: u32 = 0) {
     f := c.files[file]
     kinds := f.nodes.kinds
     tokens := f.nodes.tokens
@@ -90,7 +91,8 @@ fn quote_add(c: *Checker, node: u32, h: u32) {
             at = choice_then(kinds, at)
         } else if k == .name {
             id := f.tokens.ids[tokens[at]]
-            if local_slot(c, id) != NO_SLOT and c.named[id].bound == 0 {
+            slot := local_slot(c, id)
+            if slot != NO_SLOT and slot >= first_slot and c.named[id].bound == 0 {
                 report(c, file, tokens[at], .quote_local)
             }
         }
@@ -253,6 +255,7 @@ fn emit_name_part(c: *Checker, o: Operand) {
     lo := item_after(f.nodes.top_ends, first, n, body)
     hi := item_after(f.nodes.top_ends, first, n, end)
     list := quote_open(c, file, body, end, lo, hi - lo, .list)
+    first_slot := u32(c.body.code.slots.len) - c.body.first_slot
     c.stack.reserve(int(value - node + 2))
     push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.for_start)), u32(c.scope.len))
     walk(c, decl, node + 1, value)
@@ -261,6 +264,7 @@ fn emit_name_part(c: *Checker, o: Operand) {
     }
     open_for(c, file, value, tokens[value], kinds[value - 1] == .range_inclusive)
     mark_line(c, token)
+    quote_locals(c, file, body, end, first_slot)
     open := quote_open(c, file, body, end, lo, hi - lo, .block)
     quote_sites(c, decl, file, body, end, lo, hi - lo)
     quote_add(c, node, check_emit(c, .quote, .code, ir.QUOTE_CLOSE, open))
@@ -887,6 +891,7 @@ pub fn add_file(c: *Checker, f: ParsedFile, from: u32) -> u32 {
     if c.packages.len != 0 or c.imported.len != 0 {
         scope_text(c, k, file, made)
     }
+    c_import.hand_on(c, file, k)
     if p.growable and c.runtime_file == 0 {
         add_runtime(c)
     }

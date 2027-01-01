@@ -11,7 +11,7 @@ fn called_set(c: *Checker, callee: Operand) -> u32 {
     if !(callee.type in .{OPERAND_METHOD, OPERAND_NAMED_METHOD}) {
         return 0
     }
-    decl := c.named[c.receivers[callee.ref].name].decl
+    decl := held_fn(c, c.named[c.receivers[callee.ref].name].decl)
     known := !c.decls[decl].flags.runtime or print_index(c, decl) != NO_SLOT
     return if decl != 0 and c.decls[decl].kind == .fn and known then decl else 0
 }

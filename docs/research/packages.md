@@ -626,7 +626,7 @@ A function of a third package needs that package's name. Where `combat` has the 
 
 **Decided: yes** (owner, 2026-12-31). `chibi run shooter` takes all `.chibi` files of the folder and starts with the one that has code at its top level. `odin run .` works like that. A program can then start as one folder and split into packages later.
 
-`chibi build` and `chibi c` take folders too, also mixed with files. **The order of the files no longer matters:** `chibi build lib.chibi main.chibi` starts with main.chibi. Until now the first file was the one that runs. Without any top-level code the program needs an `export fn main`. `chibi build shooter` names the program `shooter`, or asks for `-o` where the folder itself is in the way.
+`chibi build` and `chibi c` take folders too, also mixed with files. **The order of the files no longer matters:** `chibi build lib.chibi main.chibi` starts with main.chibi. Until now the first file was the one that runs. If no file has code of its own, a macro that places code picks the file ([below](#five-limits-less)). Without any code the program needs an `export fn main`. `chibi build shooter` names the program `shooter`, or asks for `-o` where the folder itself is in the way.
 
 ### The other rules
 
@@ -717,13 +717,66 @@ All lookups go through one table with an entry for each name. When a package is 
 
 A line of an imported package costs 126 instructions more than a line of the program itself. I had expected 50. The pass over the tree takes 44 of them; it finds the names by looking at 64 nodes at a time. Writing longer names into the C code takes 24, and searching the generators for names they may make takes 16. The rest is reading the files and entering the names. Time grows with the size of the program and no faster: 40,000 packages compile in 0.3 s, and 40,000 files in one package in 0.1 s.
 
+### Five limits less
+
+**Built 2026-12-31,** after the owner wrote: "I'd like to go through the rest of the limitations if we can." This program uses four of the five changes:
+
+```chibi
+// shooter/main.chibi
+import "app"
+import "combat"
+import "enemies"
+import "naming"
+
+const limits := import("limits.h", .name = naming.plain)
+const hit := combat.hit
+
+$app.run($code {
+    $for name in string.[ "orc", "imp" ] {
+        {
+            foe := enemies.$("spawn_", name)()
+            foe.hit(3)
+            println("{} {}", $name, foe.hp)
+        }
+    }
+    println("{}", limits.MAX)
+})
+```
+
+| What stands there | Before | Now |
+|---|---|---|
+| `enemies.$("spawn_", name)()` | "the checker doesn't support this yet" | A name made while compiling works after the name of a package, whether yours, chibi's own or a C header. It works in types too, as in `foe: enemies.$(kind)`, and `fn open(box: kit.$("Box")($T))` takes `$T` from the argument. A name that is missing or not `pub` gets the same error as a written one. |
+| `.name = naming.plain` | a syntax error | The function that names a C header's members may come from another package, also from one that is handed on (`tools.naming.plain`). It may be a constant that holds a function. |
+| `$app.run(…)` and nothing else | "no file of the program has code at its top level" in a folder | The macro's code counts. If no file has a statement of its own, the first macro call that places one picks the file that runs. |
+| `foe.hit(3)` with `const hit := combat.hit` | "`enemies.Foe` has no member `hit`" | A constant that holds a function is another name for it, after a dot and in a plain call. Both take default values and the names of parameters, so `hit(&foe)` and `hit(&foe, .damage = 3)` work. A plain call took neither before. |
+
+The fifth is a message. `pub fn twice(x: int) { return x * 2 }` stays an error, so that a function's `pub` line tells other packages everything about it. It now says what is missing: "`twice` has no `->`, so it returns nothing; with `-> int` it returns this value".
+
+**The file that a macro starts.** Its variables get their values in order with the macro's code, like those of any file that runs. Code that a macro places in a second file is an error: "the program starts in `shooter/a.chibi`, so this file can't have code at its top level". The files of an imported folder can't have code at their top level, from a macro or not.
+
+**One file.** `chibi run` takes a single file as the program even if it holds only variables. If it also exports a function or a variable, it is a library, as several files without code are. So `chibi c` writes no `main` for it, and a file with variables and an `export fn main` runs.
+
+**What a made name costs.** The compiler takes from a C header only the names that the program writes. It can't know a made name in advance, so `sdl.$(…)` takes them all. A one-line program with SDL3 then compiles in 3.6 ms in place of 0.8. A file that calls `parse` takes its headers whole as well, and the text it parses may now name them: `$parse("limits.INT_MAX")`.
+
+**Bugs fixed on the way:**
+
+- Two packages that imported the same header, each with its own private function `plain` for the names, got the names of whichever came first.
+- `foe.hurt(3)` in a function literal was refused when `hurt` stood under a `$if`.
+- `fn pick($N: int = ORIGIN.$("y"))` said "expected a type".
+- `for i in 0..f()`, where `f` returns nothing, said that `untyped integer` and `void` don't mix. It says "expected a value" now.
+- In `$code`, the name of a `$for` needs a `$`, as a macro's parameters do. Without it the error was "unknown name `name`". It now says to write `$name`.
+
 ### Limits
 
-- `foes.$(…)`, a name made at compile time after a package's name, isn't supported.
-- `pub import` hands on only folders, not chibi's own packages or C headers.
-- The function that renames the members of a C header must stand in the package that imports the header.
-- A macro that brings its own top-level code doesn't make a file the one that runs.
-- A `pub fn` without `->` returns nothing, while a private one gets its result from its body. This older rule shows more often now.
+- The variables of a package get their values while compiling. `pub began := time(nil)` holds the time of the build, and `pub home := getenv("HOME")` is an error, because that pointer means nothing later.
+- The condition around an import can't call a function.
+- An import holds for its file, not for the whole folder.
+- A folder with code at its top level can't be imported.
+- Every field of a `pub struct` is visible, and nothing is private to one file.
+- A package doesn't see the fields that the program itself adds to the context.
+- `pub import` hands on only folders, not chibi's own packages or C headers. The owner on 2026-12-31: "This limit is fine".
+
+Claude told the owner on 2026-12-31 why each of the first six exists and recommended to keep them. The answer is open.
 
 ### How it was tested
 

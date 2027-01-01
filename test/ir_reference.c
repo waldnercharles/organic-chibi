@@ -1400,6 +1400,10 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                     v = c_math(name, OPERAND(list[1]), list[0] > 1 ? OPERAND(list[2]) : 0, t);
                     break;
                 }
+                if (name.len == 14 && memcmp(name.text, "failure.c_self", 14) == 0) {
+                    v = 1;
+                    break;
+                }
 
                 void *p = (void *)(uintptr_t)OPERAND(list[1]);
                 if (name.len == 19 && memcmp(name.text, "Allocator.c_realloc", 19) == 0) {

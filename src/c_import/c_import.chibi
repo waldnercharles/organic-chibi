@@ -799,7 +799,9 @@ pub struct CImport {
     dir: NameId,
     source: u32,
     key: u32,
+    function: NameId,
     naming: CNaming,
+    whole: bool,
     items: [..]CItem,
     packed: ?[*]u8,
     mapped: u64,
@@ -6705,7 +6707,7 @@ fn c_same_header(c: *Checker, a: *CImport, b: *CImport) -> bool {
     if a.dir != b.dir or a.nprefixes != b.nprefixes or (a.rename != 0) != (b.rename != 0) or !c_same_text(c, a.file, a.path, b.file, b.path) {
         return false
     }
-    if a.rename != 0 and c.files[a.file].tokens.ids[a.rename] != c.files[b.file].tokens.ids[b.rename] {
+    if a.rename != 0 and c.inside_name(a.function) != c.inside_name(b.function) {
         return false
     }
     for p in 0..a.nprefixes {
@@ -6721,9 +6723,19 @@ pub fn named(c: *Checker, file: u32, id: u32) -> u32 {
     return if slot != ir.NO_SLOT then c.members[slot].value else NO_COUNT
 }
 
+@cold pub fn hand_on(c: *Checker, from: u32, to: u32) {
+    for &imp, k in c.c_imports {
+        slot := c.find_member(C_FILE_KEY | from, imp.name)
+        if slot != ir.NO_SLOT and c.members[slot].value == u32(k) {
+            c.reserve_members(1)
+            c.map_member(C_FILE_KEY | to, imp.name, slot)
+        }
+    }
+}
+
 fn c_import_hash(c: *Checker, imp: *CImport) -> u64 {
     f := c.files[imp.file]
-    h := u64(imp.dir) << 32 | u64(if imp.rename != 0 then f.tokens.ids[imp.rename] else 0)
+    h := u64(imp.dir) << 32 | u64(if imp.rename != 0 then c.inside_name(imp.function) else NameId.none)
     for p in 0..imp.nprefixes + 1 {
         start := f.tokens.starts[if p == 0 then imp.path else imp.prefix + 2 * (p - 1)]
         h = (h ^ text.hash(f.src + start, lexer.token_length(f.src, .string, start))) *% 0x9E3779B97F4A7C15
@@ -6772,10 +6784,13 @@ fn c_find_uses(c: *Checker, heads: [*]u32) -> [..]CNameUse {
     first: int = 0
     while first < imports.len {
         file := imports[first].file
+        parses := c.files[file].names & parser.PARSES != 0
         end := first
         while end < imports.len and imports[end].file == file {
-            if imports[end].key != NO_COUNT {
-                keys[imports[end].name] = imports[end].key + 1
+            key := imports[end].key
+            if key != NO_COUNT {
+                keys[imports[end].name] = key + 1
+                imports[key].whole = imports[key].whole or parses
             }
             end += 1
         }
@@ -6783,9 +6798,11 @@ fn c_find_uses(c: *Checker, heads: [*]u32) -> [..]CNameUse {
         tokens := c.files[file].tokens
         t: u32 = 0
         while tokens.kinds[t] != .eof {
-            if tokens.kinds[t + 1] == .period and tokens.kinds[t] == .ident and lexer.kind_has_id(tokens.kinds[t + 2]) {
+            if tokens.kinds[t + 1] == .period and tokens.kinds[t] == .ident and (lexer.kind_has_id(tokens.kinds[t + 2]) or tokens.kinds[t + 2] == .dollar) {
                 key := keys[tokens.ids[t]]
-                if key != 0 {
+                if key != 0 and tokens.kinds[t + 2] == .dollar {
+                    c.c_imports[key - 1].whole = true
+                } else if key != 0 {
                     uses.push(CNameUse.{ .name = NameId(tokens.ids[t + 2]), .next = heads[key - 1] })
                     heads[key - 1] = u32(uses.len)
                 }
@@ -6810,6 +6827,19 @@ fn c_pick(parts: []?CPart, picks: *[..]CPick, part: u32, item: u32) {
     }
 }
 
+@cold fn c_pick_whole(c: *Checker, parts: []?CPart, picks: *[..]CPick, k: u32) {
+    part := &parts[k]!!
+    for text in 1..part.packed.head.names {
+        m := part.packed.meanings[text]
+        if m.item != 0 {
+            c_pick(parts, picks, k, m.item - 1)
+        }
+        if m.item != 0 or m.claims != .none {
+            part.bound.push(CBound.{ .name = c_kept_name(c, &part.packed, NameId(text)), .item = m.item, .claims = m.claims })
+        }
+    }
+}
+
 fn c_pick_used(c: *Checker, parts: []?CPart, picks: *[..]CPick) {
     heads := bitcast([*]u32, libc.calloc(u64(parts.len), sizeof(u32))!!)
     uses := c_find_uses(c, heads)
@@ -6823,6 +6853,10 @@ fn c_pick_used(c: *Checker, parts: []?CPart, picks: *[..]CPick) {
             for i in 0..part.packed.head.items {
                 c_pick(parts, picks, k, i)
             }
+        }
+        if c.c_imports[k].whole {
+            c_pick_whole(c, parts, picks, k)
+            continue
         }
         u := heads[k]
         while u != 0 {
@@ -7008,6 +7042,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
     prefix: u32 = 0
     nprefixes: u32 = 0
     rename: u32 = 0
+    function: NameId = .none
     if f.tokens.kinds[path - 1] == .lparen and f.tokens.kinds[path + 1] == .comma {
         option := c.names.get(NameId(f.tokens.ids[path + 3]))
         named := f.tokens.kinds[path + 5] == .ident
@@ -7017,6 +7052,10 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         }
         if named {
             rename = path + 5
+            while f.tokens.kinds[rename + 1] == .period {
+                rename += 2
+            }
+            function = c.qualified_name(file, rename)
         } else {
             prefix = if f.tokens.kinds[path + 5] == .string then path + 5 else path + 7
             nprefixes = 1
@@ -7030,17 +7069,25 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         c.report(file, tokens[root], .reserved)
         return true
     }
-    c.c_imports.push(CImport.{ .file = file, .token = tokens[root], .path = path, .prefix = prefix, .nprefixes = nprefixes, .rename = rename, .name = name })
+    c.c_imports.push(CImport.{ .file = file, .token = tokens[root], .path = path, .prefix = prefix, .nprefixes = nprefixes, .rename = rename, .name = name, .function = function })
     return true
 }
 
-@cold fn c_naming_decl(c: *Checker, file: u32, token: u32) -> u32 {
-    name := c.name_inside(c.files[file].package, NameId(c.files[file].tokens.ids[token]))
-    decl := c.find_called(file, token, name)
-    if decl == 0 and c.named[name].guarded == 0 {
-        c.report_unknown(file, token, .unknown_name, u32(name), 0, 0)
+@cold fn c_naming_decl(c: *Checker, imp: *CImport) -> u32 {
+    if imp.function == .none {
+        return 0
     }
-    return decl
+    decl := c.find_called(imp.file, imp.rename, imp.function)
+    if decl == 0 and c.named[imp.function].guarded == 0 and !c.names.is_outside(imp.function) {
+        c.report_unknown(imp.file, imp.rename, .unknown_name, u32(imp.function), 0, 0)
+    }
+    if c.decls[decl].kind != .const {
+        return decl
+    }
+
+    c.need(decl, imp.file, imp.rename)
+    held := c.held_fn(decl)
+    return if held != 0 or c.decls[decl].type == .none then held else decl
 }
 
 @cold fn c_checks_naming(c: *Checker, file: u32, token: u32, decl: u32) -> bool {
@@ -7132,7 +7179,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
 @cold fn c_name_members(c: *Checker, k: u32) {
     imp := &c.c_imports[k]
     imp.naming = .running
-    decl := c_naming_decl(c, imp.file, imp.rename)
+    decl := c_naming_decl(c, imp)
     named := false
     if decl != 0 {
         outer := c.begin_body(decl, .none, c.files[imp.file].nodes.kinds)
