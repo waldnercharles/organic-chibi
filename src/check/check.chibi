@@ -2745,6 +2745,7 @@ fn binding_kind(c: *Checker, slot: u32) -> NodeKind {
     return switch c.files[slot_file(c, slot)].nodes.kinds[slot_at(c, slot).node] {
         .param, .param_init, .param_type, .param_type_init => .param
         .for_value, .for_ref, .for_index => .for_value
+        .switch_value => .switch_value
         .fn_body => .fn_body
         .assign, .add_assign, .sub_assign, .mul_assign, .add_wrap_assign, .sub_wrap_assign, .mul_wrap_assign, .div_assign, .mod_assign, .bit_and_assign, .bit_or_assign, .bit_xor_assign, .shl_assign, .shr_assign, .or_else_target, .destructure_assign => if slot_at(c, slot).name != .none then .context else .none
         _ => .none
@@ -2887,7 +2888,12 @@ fn copies_element(c: *Checker, slot: u32) -> bool {
         report(c, file, token, .assign_data)
         return
     }
-    offset: u8 = if binding == .param then 0 else if binding != .for_value then 2 else if copies_element(c, slot) then 3 else 1
+    offset: u8 = switch binding {
+        .param => 0
+        .for_value => if copies_element(c, slot) then 3 else 1
+        .switch_value => 4
+        _ => 2
+    }
     report(c, file, token, DiagnosticKind(u16(diag) + offset), u32(name))
 }
 
