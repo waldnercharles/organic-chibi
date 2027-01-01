@@ -1,0 +1,2262 @@
+package jit
+
+import "std/bits"
+import "std/mem"
+
+import "../check"
+import "../ir"
+import "../kinds"
+import "../libc"
+
+$if target_arch == .arm64 {
+    const target := import "arm64"
+} else {
+    const target := import "x64"
+}
+
+const Checker := check.Checker
+const IR_CONST := ir.IR_CONST
+const IrKind := kinds.IrKind
+const TypeId := kinds.TypeId
+
+pub const CONVENTION_APPLE := 1
+
+const DEBUGGER := 1
+const PERF_MAP := 2
+const BASELINE := 4
+pub const LINES := 8
+
+pub const LARGEST_FRAME := target.FRAME_LIMIT
+
+pub const NO_REG := 255
+pub const NO_CLASS := 255
+pub const NO_VALUE := 0xFFFFFFFF
+const ALIAS := 64
+pub const MOVED := 128
+const FRAMED := MOVED | ALIAS | target.STACK
+const MOST_MOVED := 0xFF0000
+
+pub struct Info: u8 {
+    scale: u2,
+    float: bool,
+    signed: bool,
+    small: bool,
+    unsupported: bool,
+    memory: bool,
+    pair: bool,
+}
+
+pub struct Fixup {
+    at: u32,
+    next: u32,
+}
+
+pub struct Literal {
+    bits: u64,
+    fixups: u32,
+    slot: u32,
+}
+
+struct Branch {
+    at: u32,
+    target: u32,
+}
+
+pub struct Range {
+    lo: u64,
+    hi: u64,
+    target: u32,
+}
+
+struct TrapSite {
+    fixups: u32,
+    token: u32,
+    kind: u8,
+}
+
+struct OpenIf {
+    skip: u32,
+    dead_else: bool,
+}
+
+pub struct OpenSwitch {
+    first_branch: u32,
+    first_arm: u32,
+    table: u32,
+    stub: u32,
+}
+
+union OpenForm: u8 {
+    block,
+    if: OpenIf,
+    loop: u32,
+    switch: OpenSwitch,
+}
+
+struct Open {
+    target: u32,
+    ends: u32,
+    result: u8,
+    result2: u8,
+    form: OpenForm,
+}
+
+struct Value {
+    reg: u8,
+    info: Info,
+    spill: u32,
+    alias: u32,
+}
+
+pub struct Emit {
+    as: target.Assembler,
+    c: *Checker,
+    ir: *ir.IrCode,
+    fn: *ir.IrFunc,
+    info: [*]Info,
+    classes: [*]u8,
+    plan_at: [*]u32,
+    plans: [..]u32,
+    data: [*]u8,
+    globals: ?[*]u8,
+    values: @soa [..]Value,
+    holders: [64]u32,
+    free_int: u32,
+    free_float: u32,
+    free_callee_int: u32,
+    free_callee_float: u32,
+    saved_int: u32,
+    saved_float: u32,
+    pinned_int: u32,
+    pinned_float: u32,
+    slot_regs: [..]u8,
+    aliases: [..]u32,
+    epilogue: u32,
+    spill_free: [..]u32,
+    spill_top: u32,
+    spill_max: u32,
+    locals: u32,
+    slot_offsets: [..]u32,
+    pins: [..]u32,
+    slots: [*]ir.IrSlot,
+    retyped: [..]ir.IrSlot,
+    by_ref: u32,
+    copies_at: u32,
+    copied: u32,
+    result_at: u32,
+    place: u32,
+    called: bool,
+    context_saved: bool,
+    wide_record: bool,
+    open: [..]Open,
+    branches: [..]Branch,
+    arm_at: [..]u32,
+    ranges: [..]Range,
+    traps: [ir.NTRAPS]u32,
+    sites: [..]TrapSite,
+    divisions: u32,
+    products: u32,
+    fused: u32,
+    fused_cond: u8,
+    tested: u32,
+    adapters: ?[*]u64,
+    homes: [..]u32,
+    homes64: [..]u32,
+    transfer64: u32,
+    symfile: ?*Symfile,
+    base: u32,
+    popped: u32,
+    stubs: u32,
+    debugger: bool,
+    lines: bool,
+    line: u32,
+    row_offset: u32,
+    features: u32,
+    callee: u32,
+    context_slot: u32,
+}
+
+struct Cfa {
+    bytes: *[..]u8,
+    code: u32,
+}
+
+struct SymfileJob {
+    symfile: Symfile,
+    target: SymfileTarget,
+    c: *Checker,
+    n: *Native,
+}
+
+@noinline fn open_symbol(e: *Emit, decl: u32, flags: u32) {
+    s := e.symfile!!
+    e.row_offset = 0xFFFFFFFF
+    e.sites.clear()
+    s.symbols.push(.{
+        .decl = decl,
+        .flags = flags,
+        .first_row = u32(s.rows.len),
+        .first_frame = u32(s.frames.len),
+    })
+}
+
+@noinline fn close_symbol(e: *Emit, low: u32, high: u32) {
+    s := e.symfile!!
+    sym := &s.symbols[s.symbols.len - 1]
+    sym.low = (e.base + low) * target.CODE_BYTES
+    sym.high = (e.base + high) * target.CODE_BYTES
+    sym.nrows = u32(s.rows.len) - sym.first_row
+    sym.nframe = u32(s.frames.len) - sym.first_frame
+}
+
+pub fn mark_row(e: *Emit, token: u32) {
+    s := e.symfile!!
+    offset := (e.base + e.as.here()) * target.CODE_BYTES
+    if offset == e.row_offset {
+        _ = s.rows.pop()
+    }
+    s.rows.push(.{ offset, token })
+    e.row_offset = offset
+}
+
+@noinline fn add_trap_sites(e: *Emit, kinds_in: u32) {
+    kinds := kinds_in
+    s := e.symfile!!
+    first := s.symbols[s.symbols.len - 1].first_row
+    token := if s.rows.len > first then s.rows[s.rows.len - 1].token else NO_LINE
+
+    while kinds != 0 {
+        k := u32(bits.trailing_zeros(kinds))
+        e.sites.push(.{ .fixups = e.traps[k], .token = token, .kind = u8(k & 255) })
+        e.traps[k] = 0
+        kinds &= kinds - 1
+    }
+}
+
+@inline fn close_traps(e: *Emit) {
+    kinds: u32 = 0
+    for k in u32(1)..ir.NTRAPS {
+        kinds |= u32(e.traps[k] != 0) << k
+    }
+    if kinds != 0 {
+        add_trap_sites(e, kinds)
+    }
+}
+
+@noinline pub fn open_stubs(e: *Emit) {
+    if e.lines {
+        close_traps(e)
+    }
+    mark_row(e, NO_LINE)
+}
+
+@noinline fn next_line(e: *Emit, i: u32) -> u32 {
+    fn_ := e.fn
+    lines := e.ir.lines.ptr + fn_.first_line
+    j := e.line
+    while j < fn_.nlines and lines[j].end <= i {
+        j += 1
+    }
+    e.line = j
+    if j == fn_.nlines {
+        return fn_.count
+    }
+    if e.lines {
+        close_traps(e)
+    }
+    mark_row(e, lines[j].token)
+    return min(lines[j].end, fn_.count)
+}
+
+pub fn start_frame(e: *Emit, code: u32) -> Cfa {
+    return .{ .bytes = &e.symfile!!.frames, .code = code }
+}
+
+fn frame_byte(f: *Cfa, b: u32) {
+    f.bytes.push(u8(b & 255))
+}
+
+fn frame_uleb(f: *Cfa, v_in: u32) {
+    v := v_in
+    while v >= 128 {
+        frame_byte(f, v & 127 | 128)
+        v >>= 7
+    }
+    frame_byte(f, v)
+}
+
+pub fn frame_advance(f: *Cfa, to: u32) {
+    delta := to - f.code
+    f.code = to
+    if delta == 0 {
+        return
+    }
+    if delta < 64 {
+        frame_byte(f, DW_CFA_advance_loc | delta)
+    } else if delta <= 255 {
+        frame_byte(f, DW_CFA_advance_loc1)
+        frame_byte(f, delta)
+    } else if delta <= 65535 {
+        frame_byte(f, DW_CFA_advance_loc2)
+        frame_byte(f, delta & 255)
+        frame_byte(f, delta >> 8)
+    } else {
+        frame_byte(f, DW_CFA_advance_loc4)
+        for k in u32(0)..4 {
+            frame_byte(f, delta >> 8 * k & 255)
+        }
+    }
+}
+
+pub fn frame_cfa(f: *Cfa, reg: u32, offset: u32) {
+    frame_byte(f, DW_CFA_def_cfa)
+    frame_uleb(f, reg)
+    frame_uleb(f, offset)
+}
+
+pub fn frame_cfa_offset(f: *Cfa, offset: u32) {
+    frame_byte(f, DW_CFA_def_cfa_offset)
+    frame_uleb(f, offset)
+}
+
+pub fn frame_cfa_register(f: *Cfa, reg: u32) {
+    frame_byte(f, DW_CFA_def_cfa_register)
+    frame_uleb(f, reg)
+}
+
+pub fn frame_saved(f: *Cfa, reg: u32, below_cfa: u32) {
+    if reg < 64 {
+        frame_byte(f, DW_CFA_offset | reg)
+    } else {
+        frame_byte(f, DW_CFA_offset_extended)
+        frame_uleb(f, reg)
+    }
+    frame_uleb(f, below_cfa / 8)
+}
+
+pub fn frame_restore(f: *Cfa, reg: u32) {
+    if reg < 64 {
+        frame_byte(f, DW_CFA_restore | reg)
+        return
+    }
+    frame_byte(f, DW_CFA_restore_extended)
+    frame_uleb(f, reg)
+}
+
+pub fn frame_remember(f: *Cfa) {
+    frame_byte(f, DW_CFA_remember_state)
+}
+
+pub fn frame_recall(f: *Cfa) {
+    frame_byte(f, DW_CFA_restore_state)
+}
+
+pub fn is_float(info: Info) -> bool {
+    return info.float
+}
+
+pub fn bits_of(info: Info) -> u32 {
+    return 8 << u32(info.scale)
+}
+
+pub fn is_signed(info: Info) -> bool {
+    return info.signed
+}
+
+pub fn is_small(info: Info) -> bool {
+    return info.small
+}
+
+pub fn is_vector(info: Info) -> bool {
+    return info.memory and info.unsupported
+}
+
+fn is_pack(info: Info) -> bool {
+    return info.memory and info.float
+}
+
+pub fn is_wide(info: Info) -> bool {
+    return info.memory and info.unsupported and info.pair
+}
+
+pub fn is_vector64(info: Info) -> bool {
+    return info.memory and info.unsupported and info.small
+}
+
+fn type_info(c: *Checker, type: TypeId) -> Info {
+    kind := c.types[type].kind
+    if kind in .{.enum, .packed} {
+        backing := TypeId(c.types[type].arg1)
+        return if backing != .none then type_info(c, backing) else Info.{ .unsupported = true }
+    }
+    if c.is_flag_optional(type) {
+        return type_info(c, TypeId(c.types[type].arg0))
+    }
+    if kind == .error_union {
+        return type_info(c, c.error_union_first(type))
+    }
+    if kind in .{.pointer, .many, .fn, .optional} {
+        return Info.{ .scale = 3 }
+    }
+    if kind == .slice {
+        return Info.{ .scale = 3, .pair = true }
+    }
+    if kind in .{.array, .struct} {
+        return Info.{ .memory = true }
+    }
+    if kind == .vector {
+        lane := type_info(c, TypeId(c.types[type].arg0))
+        return Info.{ .scale = lane.scale, .float = lane.float, .signed = lane.signed, .small = c.type_size(type) == 64, .unsupported = true, .memory = true }
+    }
+    bits := c.types[type].arg0
+    integer := kind in .{.int, .error, .code, .type}
+    if integer and bits == 128 {
+        return Info.{ .scale = 3, .signed = c.types[type].arg1 != 0, .unsupported = true, .memory = true, .pair = true }
+    }
+    width := if integer then u32(check.int_size(bits)) * 8 else bits
+    scale: u2 = switch width { 64 => 3, 32 => 2, 16 => 1, _ => 0 }
+    supported := kind in .{.none, .void, .bool} or integer and bits <= 64 or kind in .{.uintptr, .float}
+    return Info.{
+        .scale = scale,
+        .float = kind == .float,
+        .signed = kind == .int and c.types[type].arg1 != 0,
+        .small = integer and width < 32,
+        .unsupported = !supported,
+    }
+}
+
+pub fn exact_width(c: *Checker, type_in: TypeId) -> u32 {
+    type := type_in
+    if c.types[type].kind in .{.enum, .packed} and c.types[type].arg1 != 0 {
+        type = TypeId(c.types[type].arg1)
+    }
+    return if c.types[type].kind == .int then c.types[type].arg0 else u32(c.type_size(type)) * 8
+}
+
+pub fn callee_type(e: *Emit, i: u32) -> TypeId {
+    g := e.fn.first + i
+    a := e.ir.ops[g].a
+    if e.ir.ops[g].kind != .call_value {
+        return e.c.decls[a].type
+    }
+    return if a & IR_CONST then e.ir.consts[e.fn.first_const + (a & ~u32(IR_CONST))].type else e.ir.ops[e.fn.first + a].type
+}
+
+pub fn context_args(e: *Emit, i: u32) -> u32 {
+    kind := e.ir.ops[e.fn.first + i].kind
+    return if kind == .call or kind == .call_value and e.c.types[callee_type(e, i)].arg1 & check.FN_C_CALL == 0 then check.FIRST_INT_ARG else 0
+}
+
+pub fn start_address(e: *Emit) -> u64 {
+    return bitcast(u64, e.data + e.c.decls[e.c.context + 1].value)
+}
+
+pub fn operand_info(e: *Emit, x: u32) -> Info {
+    if x & IR_CONST {
+        return e.info[e.ir.consts[e.fn.first_const + (x & ~u32(IR_CONST))].type]
+    }
+    return e.values[x].info
+}
+
+pub fn constant_bits(e: *Emit, x: u32) -> u64 {
+    return e.ir.consts[e.fn.first_const + (x & ~u32(IR_CONST))].bits
+}
+
+pub fn constant_high(e: *Emit, x: u32) -> u64 {
+    return e.ir.consts[e.fn.first_const + (x & ~u32(IR_CONST)) + 1].bits
+}
+
+pub fn add_fixup(as: *target.Assembler, list: *u32) {
+    next := list.*
+    list.* = u32(as.fixups.len)
+    as.fixups.push(.{ .at = as.here(), .next = next })
+}
+
+pub fn share_literal(as: *target.Assembler, bits: u64, dbl: bool) -> *Literal {
+    size: u32 = if dbl then target.WIDE_LITERAL else 0
+    n := as.literals.len
+    for l, k in as.literals[..min(n, target.LITERAL_SEARCH)] {
+        if l.bits == bits and l.slot & target.WIDE_LITERAL == size {
+            return &as.literals[k]
+        }
+    }
+
+    wide := as.wide_literals
+    as.literals.push(.{ .bits = bits, .slot = size | (if dbl then wide else u32(n) - wide) })
+    as.wide_literals = wide + u32(dbl)
+    return &as.literals[n]
+}
+
+fn slot_type(e: *Emit, slot: u32) -> TypeId {
+    return e.ir.slots[e.fn.first_slot + slot].type
+}
+
+pub fn patch(as: *target.Assembler, list: u32, to: u32) {
+    f := list
+    while f != 0 {
+        as.patch_one(as.fixups[f].at, to)
+        f = as.fixups[f].next
+    }
+}
+
+fn new_spill(e: *Emit) -> u32 {
+    if e.spill_free.len != 0 {
+        return e.spill_free.pop()
+    }
+    offset := e.locals + e.spill_top
+    e.spill_top += 8
+    e.spill_max = max(e.spill_max, e.spill_top)
+    return offset
+}
+
+fn free_holder(e: *Emit, h: u32) {
+    e.holders[h] = NO_VALUE
+    if h >= 32 {
+        bit := u32(1) << (h - 32)
+        (if bit & target.CALLEE_FLOAT then &e.free_callee_float else &e.free_float).* |= bit
+    } else {
+        bit := u32(1) << h
+        (if bit & target.CALLEE_INT then &e.free_callee_int else &e.free_int).* |= bit
+    }
+}
+
+@noinline fn spill_pack(e: *Emit, h: u32) -> u32 {
+    home := new_home(e)
+    e.as.store_home(u5(h & 31), home)
+    return home
+}
+
+fn store_apart(e: *Emit, h: u32, v: u32) -> u32 {
+    if h >= 32 and is_pack(e.values[v].info) {
+        return spill_pack(e, h)
+    }
+    offset := new_spill(e)
+    e.as.store_spill(h, offset)
+    return offset
+}
+
+fn is_moved(h: u8) -> bool {
+    return h >= MOVED and h != NO_REG
+}
+
+@noinline fn settle_address(e: *Emit, h: u32, v: u32) {
+    e.as.address_at(u5(h & 31), u5(h & 31), e.values[v].spill)
+}
+
+pub fn spill_reg(e: *Emit, h: u32) {
+    v := e.holders[h]
+    if is_moved(e.values[v].reg) {
+        settle_address(e, h, v)
+    }
+    offset := store_apart(e, h, v)
+    free_holder(e, h)
+    e.values[v].reg = NO_REG
+    e.values[v].spill = offset
+}
+
+fn spill_holders(e: *Emit, used_in: u32, base: u32) {
+    used := used_in
+    while used != 0 {
+        h := base + u32(bits.trailing_zeros(used))
+        if e.holders[h] != NO_VALUE {
+            spill_reg(e, h)
+        }
+        used &= used - 1
+    }
+}
+
+@noinline fn spill_live(e: *Emit, ints: u32, floats: u32) {
+    spill_holders(e, ints, 0)
+    spill_holders(e, floats, 32)
+    for v in e.aliases {
+        h := u32(e.values[v].reg) & ~u32(MOVED | ALIAS)
+        if is_moved(e.values[v].reg) {
+            e.as.address_at(target.SCRATCH2, u5(h & 31), e.values[v].spill)
+            h = target.SCRATCH2
+        }
+        offset := store_apart(e, h, v)
+        e.values[v].reg = NO_REG
+        e.values[v].spill = offset
+    }
+    e.aliases.clear()
+}
+
+pub fn spill_all(e: *Emit) {
+    ints := ~e.free_int & target.INT_POOL | target.CALLEE_INT & ~e.free_callee_int & ~e.pinned_int
+    floats := ~e.free_float & target.FLOAT_POOL | target.CALLEE_FLOAT & ~e.free_callee_float & ~e.pinned_float
+    if ints | floats | u32(e.aliases.len) != 0 {
+        spill_live(e, ints, floats)
+    }
+}
+
+@noinline fn spill_oldest(e: *Emit, fl: bool) {
+    oldest: u32 = NO_VALUE
+    at: u32 = 0
+    base: u32 = if fl then 32 else 0
+    used: u32 = if fl then target.FLOAT_POOL else target.INT_POOL
+    while used != 0 {
+        h := base + u32(bits.trailing_zeros(used))
+        if e.holders[h] < oldest {
+            oldest = e.holders[h]
+            at = h
+        }
+        used &= used - 1
+    }
+    assert(oldest != NO_VALUE)
+    spill_reg(e, at)
+}
+
+@inline pub fn take_reg(e: *Emit, fl: bool = false) -> u32 {
+    free_mask := if fl then &e.free_float else &e.free_int
+    if free_mask.* == 0 {
+        spill_oldest(e, fl)
+    }
+    reg := u32(bits.trailing_zeros(free_mask.*))
+    free_mask.* &= free_mask.* - 1
+    return reg
+}
+
+pub fn alloc(e: *Emit, v: u32, info: Info) -> u5 {
+    fl := is_float(info)
+    reg := take_reg(e, fl)
+    h := (if fl then 32 else 0) + reg
+    e.holders[h] = v
+    e.values[v].reg = u8(h & 255)
+    e.values[v].info = info
+    return u5(reg)
+}
+
+pub fn add_alias(e: *Emit, v: u32, h: u32, info: Info) {
+    e.values[v].alias = u32(e.aliases.len)
+    e.aliases.push_reserved(v)
+    e.values[v].reg = u8((ALIAS + h) & 255)
+    e.values[v].info = info
+}
+
+fn drop_alias(e: *Emit, k: u32) {
+    last := e.aliases[e.aliases.len - 1]
+    _ = e.aliases.swap_remove(k)
+    e.values[last].alias = k
+}
+
+pub fn aliased(e: *Emit, h: u32) -> bool {
+    for v in e.aliases {
+        if u32(e.values[v].reg) & ~u32(MOVED) == ALIAS + h {
+            return true
+        }
+    }
+    return false
+}
+
+@noinline fn late_arg(e: *Emit, args: [*]u32, v: u32, info: Info, ints: u32) -> u5 {
+    fl := is_float(info)
+    same := if fl then 0 else ints
+    j: u32 = 1
+    while j <= args[0] and same < 8 {
+        if args[j] == v {
+            add_alias(e, v, (if fl then 32 else 0) + same, info)
+            return u5(same)
+        }
+        t := operand_info(e, args[j])
+        if is_vector(t) {
+            same += u32(fl)
+        } else if t.memory {
+            regs := e.c.struct_regs(e.ir.ops[e.fn.first + args[j]].type)
+            same += if regs.float == fl then u32(regs.count) else 0
+        } else {
+            same += u32(is_float(t) == fl)
+        }
+        j += 1
+    }
+    return alloc(e, v, info)
+}
+
+pub fn result(e: *Emit, v: u32, info: Info) -> u5 {
+    if v + 1 < e.fn.count {
+        at := e.fn.first + v + 1
+        kind := e.ir.ops[at].kind
+        if kind == .store and e.ir.ops[at].b == v {
+            h := e.slot_regs[e.ir.ops[at].a]
+            if h != NO_REG and !aliased(e, u32(h)) {
+                add_alias(e, v, u32(h), info)
+                return u5(h & 31)
+            }
+        } else if target.ALIAS_ARGUMENTS != 0 and kind == .ret and e.ir.ops[at].a == v and e.ir.ops[at].type != .void {
+            add_alias(e, v, if is_float(info) then 32 else 0, info)
+            return 0
+        } else if target.ALIAS_ARGUMENTS != 0 and kind in .call..=.call_value {
+            args := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[at].b
+            ints := context_args(e, v + 1)
+            fl := is_float(info)
+            same := if fl then 0 else ints
+            j: u32 = 1
+            while j <= args[0] and same < 8 {
+                if args[j] == v {
+                    add_alias(e, v, (if fl then 32 else 0) + same, info)
+                    return u5(same)
+                }
+                t := operand_info(e, args[j])
+                if t.memory {
+                    return late_arg(e, args, v, info, ints)
+                }
+                same += u32(is_float(t) == fl)
+                j += 1
+            }
+        }
+    }
+    return alloc(e, v, info)
+}
+
+@noinline fn load_into(e: *Emit, x: u32, d: u5) {
+    if x & IR_CONST {
+        e.as.load_immediate(d, constant_bits(e, x), operand_info(e, x))
+        return
+    }
+    h := e.values[x].reg
+    if h != NO_REG {
+        e.as.address_at(d, u5(h & 31), e.values[x].spill)
+        return
+    }
+    e.as.load_spill(d, e.values[x].spill, is_float(e.values[x].info))
+}
+
+pub fn fetch(e: *Emit, x: u32, scratch: u5) -> u5 {
+    if x & IR_CONST == 0 and e.values[x].reg < MOVED {
+        return u5(e.values[x].reg & 31)
+    }
+    load_into(e, x, scratch)
+    return scratch
+}
+
+pub fn fetch_address(e: *Emit, x: u32, offset: *u32, scratch: u5 = target.SCRATCH) -> u5 {
+    if x & IR_CONST == 0 and is_moved(e.values[x].reg) {
+        offset.* = e.values[x].spill
+        return u5(e.values[x].reg & 31)
+    }
+    offset.* = 0
+    return fetch(e, x, scratch)
+}
+
+pub fn next_piece(left: u32) -> u32 {
+    return if left >= 16 then 16 else u32(1) << (31 - u32(bits.leading_zeros(left)))
+}
+
+pub fn pieces_in(size: u64) -> u64 {
+    return size / 16 + u64(bits.count_ones(size & 15))
+}
+
+pub fn copies_at_once(size: u64) -> bool {
+    return size < 48 and pieces_in(size) <= 3
+}
+
+fn root_op(e: *Emit, address: u32) -> ir.IrOp {
+    ops := e.ir.ops
+    x := e.fn.first + address
+    while ops[x].kind in .{.field, .index, .bitcast} {
+        x = e.fn.first + ops[x].a
+    }
+    return ops[x]
+}
+
+fn is_own_local(e: *Emit, root: ir.IrOp) -> bool {
+    return root.kind == .addr and e.slots[root.a].weight != ir.WEIGHT_ADDRESSED
+}
+
+fn is_held(e: *Emit, root: ir.IrOp) -> bool {
+    return root.kind == .load and e.slots[root.a].name == .none
+}
+
+pub fn stays_apart(e: *Emit, a: u32, b: u32) -> bool {
+    to := root_op(e, a)
+    from := root_op(e, b)
+    if to.kind == .addr and from.kind == .addr {
+        return to.a != from.a
+    }
+    return is_own_local(e, to) and !is_held(e, from) or is_own_local(e, from) and !is_held(e, to)
+}
+
+pub fn take_over(e: *Emit, from: u32, v: u32, info: Info) {
+    h := e.values[from].reg
+    e.values[from].reg = NO_REG
+    e.values[v].reg = h
+    e.values[v].info = info
+    e.values[v].spill = e.values[from].spill
+    if h in .{FRAMED, NO_REG} {
+        return
+    }
+    if h & ALIAS != 0 {
+        k := e.values[from].alias
+        e.aliases[k] = v
+        e.values[v].alias = k
+        return
+    }
+    e.holders[h & ~u8(MOVED)] = v
+}
+
+pub fn keep_offset(e: *Emit, v: u32, offset: u32) {
+    if offset != 0 {
+        e.values[v].reg |= MOVED
+        e.values[v].spill = offset
+    }
+}
+
+pub fn offset_address(e: *Emit, i: u32, info: Info, a: u32, offset: u64) {
+    if a & IR_CONST == 0 {
+        h := e.values[a].reg
+        at := if is_moved(h) then u64(e.values[a].spill) else 0
+        if offset == 0 or h != NO_REG and offset < MOST_MOVED - at {
+            take_over(e, a, i, info)
+            keep_offset(e, i, u32(at + offset))
+            return
+        }
+    }
+    p := fetch(e, a, target.SCRATCH)
+    release(e, a)
+    target.add_offset(e, result(e, i, info), p, offset)
+}
+
+pub fn in_register(e: *Emit, x: u32, r: u32) -> bool {
+    if x & IR_CONST {
+        return false
+    }
+    h := e.values[x].reg
+    return h != NO_REG and u32(h) & ~u32(MOVED | ALIAS) == r
+}
+
+pub fn release(e: *Emit, x: u32) {
+    if x & IR_CONST {
+        return
+    }
+    h := e.values[x].reg
+    e.values[x].reg = NO_REG
+    if h & ALIAS == 0 {
+        free_holder(e, u32(h) & ~u32(MOVED))
+    } else if h == NO_REG {
+        e.spill_free.push(e.values[x].spill)
+    } else if h != FRAMED {
+        drop_alias(e, e.values[x].alias)
+    }
+}
+
+pub fn move_into(e: *Emit, d: u32, x: u32, fl: bool = false) {
+    if x & IR_CONST == 0 and e.values[x].reg < MOVED {
+        e.as.move_reg(u5(d), u5(e.values[x].reg & 31), fl)
+    } else {
+        load_into(e, x, u5(d))
+    }
+    release(e, x)
+}
+
+@inline pub fn save_for_call(e: *Emit, used_in: u32, fl: bool = false) {
+    used := used_in
+    base: u32 = if fl then 32 else 0
+    callee := if fl then &e.free_callee_float else &e.free_callee_int
+    while used != 0 {
+        reg := u5(bits.trailing_zeros(used))
+        used &= used - 1
+        v := e.holders[base + reg]
+        if v == NO_VALUE {
+            continue
+        }
+        if callee.* == 0 or fl and is_pack(e.values[v].info) {
+            spill_reg(e, base + reg)
+            continue
+        }
+        to := u5(bits.trailing_zeros(callee.*))
+        callee.* &= callee.* - 1
+        (if fl then &e.saved_float else &e.saved_int).* |= 1 << to
+        e.as.move_reg(to, reg, fl)
+        free_holder(e, base + reg)
+        e.holders[base + to] = v
+        e.values[v].reg = u8(base + to) | e.values[v].reg & MOVED
+    }
+}
+
+fn materialize(e: *Emit, k: u32) {
+    v := e.aliases[k]
+    h := e.values[v].reg
+    drop_alias(e, k)
+    r := alloc(e, v, e.values[v].info)
+    if is_moved(h) {
+        e.as.address_at(r, u5(h & 31), e.values[v].spill)
+    } else {
+        e.as.move_reg(r, u5(h & 31), h >= ALIAS + 32)
+    }
+}
+
+pub fn innermost(e: *Emit) -> *Open {
+    return &e.open[e.open.len - 1]
+}
+
+pub fn find_open(e: *Emit, target: u32) -> *Open {
+    k := e.open.len - 1
+    while e.open[k].target != target {
+        k -= 1
+    }
+    return &e.open[k]
+}
+
+pub fn inside_loop(e: *Emit) -> bool {
+    for &o in e.open {
+        if o.form is .loop {
+            return true
+        }
+    }
+    return false
+}
+
+pub fn open_if(e: *Emit, i: u32, a: u32) {
+    skip: u32 = 0
+    if e.fused == a {
+        spill_all(e)
+        e.as.skip_unless_flags(&skip, e.fused_cond)
+        e.fused = NO_VALUE
+    } else {
+        r := fetch(e, a, target.SCRATCH)
+        release(e, a)
+        spill_all(e)
+        e.as.skip_if_zero(&skip, r)
+    }
+    e.open.push(.{ .target = i, .result = NO_REG, .form = .{ .if = .{ .skip = skip } } })
+}
+
+pub fn start_else(e: *Emit, o: *Open) {
+    assert(o.form is .if)
+    e.as.jump_later(&o.ends)
+    patch(&e.as, o.form.if.skip, e.as.here())
+    o.form.if.skip = 0
+}
+
+pub fn leave_open(e: *Emit, i: u32, o: *Open) {
+    falls := i + 1 < e.fn.count and e.ir.ops[e.fn.first + i + 1].kind == .end and o == innermost(e)
+    if !falls {
+        e.as.jump_later(&o.ends)
+    }
+}
+
+fn arm_end(e: *Emit, i: u32) -> u32 {
+    ops := e.ir.ops[e.fn.first..]
+    depth: u32 = 0
+    k := i + 1
+    while true {
+        kind := ops[k].kind
+        if kind in .{.block, .loop, .if, .switch} {
+            depth += 1
+        } else if kind == .end {
+            if depth == 0 {
+                return k
+            }
+            depth -= 1
+        } else if kind == .else and depth == 0 {
+            return k
+        }
+        k += 1
+    }
+}
+
+fn in_pool(h: u8) -> bool {
+    return if i32(h) < 32 then u32(target.INT_POOL) >> i32(h) & 1 != 0 else i32(h) < 64 and u32(target.FLOAT_POOL) >> (i32(h) - 32) & 1 != 0
+}
+
+@noinline fn quote_op(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
+    if a == ir.QUOTE_OPEN {
+        e.as.jump_later(&e.traps[ir.TRAP_UNREACHABLE])
+    } else if a == ir.QUOTE_PARSE {
+        x := e.ir.extra.ptr + e.fn.first_extra + b
+        release(e, x[0])
+        release(e, x[1])
+        e.as.jump_later(&e.traps[ir.TRAP_UNREACHABLE])
+        e.as.load_immediate(result(e, i, e.info[type]), 0, e.info[type])
+    } else if a in .{ir.QUOTE_VALUE, ir.QUOTE_PART} {
+        x := e.ir.extra.ptr + e.fn.first_extra + b
+        release(e, x[1])
+        if is_pair(e, type) {
+            release(e, x[2])
+        }
+    } else if a == ir.QUOTE_CLOSE {
+        e.as.load_immediate(result(e, i, e.info[type]), 0, e.info[type])
+    }
+}
+
+fn is_pair(e: *Emit, type: TypeId) -> bool {
+    return e.info[type].pair or e.c.is_flag_optional(type) or e.c.is_error_pair(type)
+}
+
+@noinline fn meta_op(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
+    for operand in check.meta_operands(e.ir.extra.ptr + e.fn.first_extra + b, kinds.NameId(a)) {
+        release(e, operand)
+    }
+    e.as.jump_later(&e.traps[ir.TRAP_UNREACHABLE])
+    if is_pair(e, type) {
+        e.as.load_immediate(target.half_result(e, i, 0, e.info[type]), 0, e.info[type])
+        e.as.load_immediate(target.half_result(e, i, 1, e.info[TypeId.i64]), 0, e.info[TypeId.i64])
+    } else {
+        e.as.load_immediate(result(e, i, e.info[type]), 0, e.info[type])
+    }
+}
+
+fn result_reg(e: *Emit, v: u32, fl: bool = false) -> u8 {
+    if !(v & IR_CONST) and in_pool(e.values[v].reg) {
+        return u8(u32(e.values[v].reg) & 31 & 255)
+    }
+    return u8(take_reg(e, fl) & 255)
+}
+
+@noinline fn point_params(e: *Emit, slots: [*]ir.IrSlot) -> [*]ir.IrSlot {
+    own := slots
+    for p in 0..e.fn.nparams {
+        type := slots[p].type
+        if !e.info[type].memory or target.by_pointer(e, type) == 0 {
+            continue
+        }
+        if own == slots {
+            e.retyped.clear()
+            e.retyped.push_all(slots[0:e.fn.nslots])
+            own = e.retyped.ptr
+        }
+        own[p].type = .i64
+        if p < 32 {
+            e.by_ref |= 1 << p
+        }
+    }
+    return own
+}
+
+pub fn function_slots(e: *Emit) -> [*]ir.IrSlot {
+    slots := e.ir.slots.ptr + e.fn.first_slot
+    e.by_ref = 0
+    if e.c.decls[e.fn.decl].flags.general_call {
+        return point_params(e, slots)
+    }
+    assert(point_params(e, slots) == slots)
+    return slots
+}
+
+fn slot_lists(e: *Emit) -> [2][]u32 {
+    n := int(e.fn.nslots)
+    e.pins.clear()
+    both := e.pins.extend(2 * n)
+    return .[both[..n], both[n..]]
+}
+
+pub fn collect_pins(e: *Emit, first: u32, lists: *[2][]u32, counted: *[2]u32) {
+    slots := e.slots
+    lists.* = slot_lists(e)
+    assignable: [2]u32 = .[0, 0]
+    quiet := u32(e.fn.calls == 0)
+    for s in first..e.fn.nslots {
+        info := e.info[slots[s].type]
+        w := slots[s].weight
+        fl := u32(is_float(info))
+        fits := u32(!info.memory) | fl & quiet
+        counts := u32(w != 0) & u32(w != ir.WEIGHT_ADDRESSED) & fits & u32(e.slot_regs[s] == NO_REG)
+        lists[fl][assignable[fl]] = s
+        assignable[fl] += counts & (u32(!info.unsupported) | fl)
+        counted[fl] += counts
+    }
+    lists[0] = lists[0][..assignable[0]]
+    lists[1] = lists[1][..assignable[1]]
+}
+
+pub fn pin_in_order(e: *Emit, fl: bool, list: []u32, cheap_in: u32, callee_in: u32) {
+    cheap := cheap_in
+    callee := callee_in
+    base: u32 = if fl then 32 else 0
+    for s in list {
+        if cheap != 0 {
+            e.slot_regs[s] = u8((base + u32(bits.trailing_zeros(cheap))) & 255)
+            cheap &= cheap - 1
+        } else if e.slots[s].weight >= 2 {
+            r := u32(bits.trailing_zeros(callee))
+            callee &= callee - 1
+            e.slot_regs[s] = u8((base + r) & 255)
+            (if fl then &e.saved_float else &e.saved_int).* |= 1 << r
+        }
+    }
+}
+
+pub fn pin_by_weight(e: *Emit, fl: bool, list: []u32, cheap: u32, callee: u32) {
+    slots := e.slots
+    top: [32]u32 = undefined
+    ntop: u32 = 0
+    room := u32(bits.count_ones(cheap | callee))
+    for s in list {
+        w := slots[s].weight
+        if ntop == room and w <= slots[top[room - 1]].weight {
+            continue
+        }
+        at: u32 = undefined
+        if ntop < room {
+            at = ntop
+            ntop += 1
+        } else {
+            at = room - 1
+        }
+        while at > 0 and slots[top[at - 1]].weight < w {
+            top[at] = top[at - 1]
+            at -= 1
+        }
+        top[at] = s
+    }
+    pin_in_order(e, fl, top[..ntop], cheap, callee)
+}
+
+@inline fn end_aliases(e: *Emit, h: u8, b: u32) {
+    k := u32(e.aliases.len)
+    while k > 0 {
+        k -= 1
+        v := e.aliases[k]
+        if v != b and e.values[v].reg & ~u8(MOVED) == ALIAS + h {
+            materialize(e, k)
+        }
+    }
+}
+
+fn fetch_part(e: *Emit, x: u32, scratch: u5) -> u5 {
+    return if is_pack(operand_info(e, x)) then fetch_pack(e, x, scratch) else fetch(e, x, scratch)
+}
+
+@noinline pub fn packs(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
+    t := e.info[type]
+    as := &e.as
+    switch kind {
+        .load => {
+            h := e.slot_regs[a]
+            if h != NO_REG {
+                add_alias(e, i, u32(h), t)
+                return
+            }
+            as.load_home(result(e, i, t), e.slot_offsets[a])
+        }
+        .store => {
+            h := e.slot_regs[a]
+            if h != NO_REG {
+                end_aliases(e, h, b)
+                as.move_reg(u5(h & 31), fetch_pack(e, b, u5(h & 31)), true)
+            } else {
+                as.store_home(fetch_pack(e, b, target.FLOAT_SCRATCH), e.slot_offsets[a])
+            }
+            release_pack(e, b)
+        }
+        .load_at => {
+            offset: u32 = undefined
+            p := fetch_address(e, a, &offset)
+            release(e, a)
+            target.load_pack(e, type, result(e, i, t), p, offset, b != 0)
+        }
+        .store_at => {
+            r := fetch_pack(e, b, target.FLOAT_SCRATCH)
+            offset: u32 = undefined
+            p := fetch_address(e, a, &offset)
+            target.store_pack(e, type, r, p, offset)
+            release(e, a)
+            release_pack(e, b)
+        }
+        .splat => {
+            if a & IR_CONST {
+                target.lane_constant(e, result(e, i, t), t, constant_bits(e, a))
+                return
+            }
+            r := fetch(e, a, target.FLOAT_SCRATCH)
+            release(e, a)
+            target.splat_pack(e, t, result(e, i, t), r)
+        }
+        .pack => {
+            if type == .f32x2 and a & b & IR_CONST != 0 {
+                as.load_literal(result(e, i, t), constant_bits(e, a) | constant_bits(e, b) << 32, true)
+                return
+            }
+            ra := fetch_part(e, a, target.FLOAT_SCRATCH)
+            rb := fetch_part(e, b, target.FLOAT_SCRATCH2)
+            release_pack(e, a)
+            release_pack(e, b)
+            target.join_packs(e, type, result(e, i, t), ra, rb)
+        }
+        .shuffle => {
+            r := fetch_pack(e, a, target.FLOAT_SCRATCH)
+            release_pack(e, a)
+            target.shuffle_pack(e, type, result(e, i, t), r, b)
+        }
+        .top_bits => {
+            r := fetch_pack(e, a, target.FLOAT_SCRATCH)
+            release_pack(e, a)
+            target.top_bits_kernel(e, u32(t.scale), r, result(e, i, e.info[e.c.top_bits_type(type)]))
+        }
+        .add, .sub, .mul, .div, .min, .max, .and, .or, .xor, .eq, .ne, .lt, .le, .gt, .ge => {
+            ra := fetch_pack(e, a, target.FLOAT_SCRATCH)
+            rb := fetch_pack(e, b, target.FLOAT_SCRATCH2)
+            release_pack(e, a)
+            release_pack(e, b)
+            target.pack_binary(e, kind, type, result(e, i, t), ra, rb)
+        }
+        _ => {
+            r := fetch_pack(e, a, target.FLOAT_SCRATCH)
+            release_pack(e, a)
+            target.pack_unary(e, kind, type, result(e, i, t), r)
+        }
+    }
+}
+
+@noinline fn sum_lanes(e: *Emit, i: u32, type: TypeId, a: u32, count: u32) {
+    t := e.info[type]
+    r := fetch_pack(e, a, target.FLOAT_SCRATCH)
+    release_pack(e, a)
+    target.sum_pack(e, t, result(e, i, t), r, count)
+}
+
+fn frame_align(c: *Checker, type: TypeId) -> u32 {
+    size := c.type_size(type)
+    lanes := size == 64 and c.types[type].kind == .array and c.types[c.types[type].arg0].kind == .int
+    return if size == 16 or lanes or c.is_vector(type) then 16 else c.type_align(type)
+}
+
+pub fn signed_magic(d: int, w: u32, magic: *int, shift: *u32) {
+    two := u64(1) << (w -% 1)
+    ad := if d < 0 then 0 -% bitcast(u64, d) else bitcast(u64, d)
+    t := two +% u64(d < 0)
+    anc := t -% 1 -% t % ad
+    p := w -% 1
+    q1 := two / anc
+    r1 := two -% q1 *% anc
+    q2 := two / ad
+    r2 := two -% q2 *% ad
+    delta: u64 = undefined
+    while true {
+        p +%= 1
+        q1 *%= 2
+        r1 *%= 2
+        if r1 >= anc {
+            q1 +%= 1
+            r1 -%= anc
+        }
+        q2 *%= 2
+        r2 *%= 2
+        if r2 >= ad {
+            q2 +%= 1
+            r2 -%= ad
+        }
+        delta = ad -% r2
+        if !(q1 < delta or q1 == delta and r1 == 0) {
+            break
+        }
+    }
+    m := q2 +% 1
+    if d < 0 {
+        m = 0 -% m
+    }
+    if w == 32 {
+        m = bitcast(u64, int(bitcast(i32, u32(m & 0xFFFFFFFF))))
+    }
+    magic.* = bitcast(int, m)
+    shift.* = p -% w
+}
+
+pub fn unsigned_magic(d: u64, magic: *u64, add: *bool, shift: *u32) {
+    high: u64 = 0x8000000000000000
+    add.* = false
+    nc := ~u64(0) -% (0 -% d) % d
+    p: u32 = 63
+    q1 := high / nc
+    r1 := high -% q1 *% nc
+    q2 := (high -% 1) / d
+    r2 := high -% 1 -% q2 *% d
+    delta: u64 = undefined
+    while true {
+        p +%= 1
+        if r1 >= nc -% r1 {
+            q1 = 2 *% q1 +% 1
+            r1 = 2 *% r1 -% nc
+        } else {
+            q1 = 2 *% q1
+            r1 = 2 *% r1
+        }
+        if r2 +% 1 >= d -% r2 {
+            add.* = q2 >= high -% 1 or add.*
+            q2 = 2 *% q2 +% 1
+            r2 = 2 *% r2 +% 1 -% d
+        } else {
+            add.* = q2 >= high or add.*
+            q2 = 2 *% q2
+            r2 = 2 *% r2 +% 1
+        }
+        delta = d -% 1 -% r2
+        if !(p < 128 and (q1 < delta or q1 == delta and r1 == 0)) {
+            break
+        }
+    }
+    magic.* = q2 +% 1
+    shift.* = p -% 64
+}
+
+@noinline pub fn bind_c(e: *Emit, n: *Native, decl: u32) -> bool {
+    global := e.c.decls[decl].kind == .var
+    if e.c.symbol_of(decl).symbol_length() > check.LONGEST_SYMBOL {
+        e.as.error = if global then "the name of an `extern` global is longer than 255 bytes" else "the name of an `extern fn` is longer than 255 bytes"
+        return false
+    }
+    address := e.c.c_symbol(decl)
+    if !address {
+        n.unloaded = decl
+        e.as.error = if global then "an `extern` global names a C variable that isn't loaded" else "an `extern fn` names a C function that is not loaded"
+        return false
+    }
+    n.entries[decl] = bitcast(u64, address)
+    return true
+}
+
+
+
+pub fn reads_lanes_next(e: *Emit, v: u32) -> bool {
+    at := e.fn.first + v + 1
+    end := e.fn.first + e.fn.count
+    while at < end and e.ir.ops[at].kind in .{.addr, .field, .index, .nop} {
+        at += 1
+    }
+    if at >= end {
+        return false
+    }
+    if e.ir.ops[at].kind == .call {
+        args := e.ir.extra.ptr + e.fn.first_extra + e.ir.ops[at].b
+        for k in 1..=args[0] {
+            if args[k] == v {
+                return true
+            }
+        }
+        return false
+    }
+    if !is_vector(e.info[e.ir.ops[at].type]) {
+        return false
+    }
+    switch e.ir.ops[at].kind {
+        .store, .exit => {
+            return e.ir.ops[at].b == v
+        }
+        .load, .load_at, .splat, .end => {
+            return false
+        }
+        _ => {
+            return e.ir.ops[at].a == v or e.ir.ops[at].b == v
+        }
+    }
+}
+
+fn carve_home(e: *Emit, bytes: u32) -> u32 {
+    offset := (e.locals + e.spill_top + 15) & ~u32(15)
+    e.spill_top = offset + bytes - e.locals
+    e.spill_max = max(e.spill_max, e.spill_top)
+    return offset
+}
+
+pub fn new_home(e: *Emit) -> u32 {
+    if e.homes.len != 0 {
+        return e.homes.pop()
+    }
+    return carve_home(e, 16)
+}
+
+pub fn new_home64(e: *Emit) -> u32 {
+    if e.homes64.len != 0 {
+        return e.homes64.pop()
+    }
+    return carve_home(e, 64)
+}
+
+pub fn release_quarters(e: *Emit, x: u32) {
+    if !(x & IR_CONST) {
+        e.homes64.push(e.values[x].spill)
+    }
+}
+
+pub fn transfer_home(e: *Emit) -> u32 {
+    if e.transfer64 == NO_VALUE {
+        e.transfer64 = carve_home(e, 64)
+    }
+    return e.transfer64
+}
+
+@noinline fn call_c(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32, n: *Native) {
+    target.select_call(e, i, kind, type, a, b, n)
+}
+
+fn start_arm(e: *Emit, i: u32) {
+    before := e.ir.ops[e.fn.first + i - 1].kind
+    if !(before in .{.ret, .exit, .repeat}) {
+        e.as.jump_later(&innermost(e).ends)
+    }
+    e.arm_at.push(e.as.here())
+}
+
+fn hand_over(e: *Emit, o: *Open, type: TypeId, v: u32) {
+    fl := is_float(e.info[type])
+    if o.result == NO_REG {
+        if !(v & IR_CONST) and in_pool(e.values[v].reg) {
+            o.result = u8(u32(e.values[v].reg) & 31 & 255)
+        } else {
+            o.result = u8(take_reg(e, fl) & 255)
+            (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
+        }
+    }
+    move_into(e, u5(o.result), v, fl)
+}
+
+@noinline fn hand_over_pair(e: *Emit, o: *Open, type: TypeId, a: u32, b: u32) {
+    if o.result != NO_REG {
+        target.move_halves(e, type, u5(o.result), u5(o.result2), a, b)
+        return
+    }
+
+    fl := is_float(e.info[type])
+    o.result = result_reg(e, a, fl)
+    o.result2 = result_reg(e, b)
+    assert(fl or i32(o.result) != i32(o.result2))
+    target.move_halves(e, type, u5(o.result), u5(o.result2), a, b)
+    (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
+    e.free_int |= 1 << i32(o.result2)
+}
+
+@noinline fn end_pair(e: *Emit, o: *Open, i: u32, type: TypeId, a: u32, b: u32) {
+    if o.form is .if {
+        target.move_halves(e, type, u5(o.result), u5(o.result2), a, b)
+    } else if o.result == NO_REG {
+        fl := is_float(e.info[type])
+        o.result = u8(take_reg(e, fl) & 255)
+        o.result2 = u8(take_reg(e) & 255)
+        (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
+        e.free_int |= 1 << i32(o.result2)
+    }
+
+    r := u32(o.result2)
+    assert(e.free_int & 1 << r != 0)
+    e.free_int &= ~(1 << r)
+    e.holders[r] = i + 1
+    e.values[i + 1].reg = u8(r & 255)
+    e.values[i + 1].info = e.info[e.ir.ops[e.fn.first + i + 1].type]
+}
+
+fn fetch_pack(e: *Emit, x: u32, scratch: u5) -> u5 {
+    if x & IR_CONST {
+        target.lane_constant(e, scratch, operand_info(e, x), constant_bits(e, x))
+        return scratch
+    }
+    h := e.values[x].reg
+    if h != NO_REG {
+        return u5(h & 31)
+    }
+    e.as.load_home(scratch, e.values[x].spill)
+    return scratch
+}
+
+fn release_pack(e: *Emit, x: u32) {
+    if x & IR_CONST == 0 and e.values[x].reg == NO_REG and is_pack(e.values[x].info) {
+        e.homes.push(e.values[x].spill)
+    } else {
+        release(e, x)
+    }
+}
+
+@inline fn store_pinned(e: *Emit, h: u8, type: TypeId, b: u32) {
+    end_aliases(e, h, b)
+    fl := h >= 32
+    r := u5(h & 31)
+    if b & IR_CONST {
+        e.as.load_immediate(r, constant_bits(e, b), e.info[type])
+    } else if e.values[b].reg == ALIAS + u32(h) {
+        release(e, b)
+    } else {
+        move_into(e, r, b, fl)
+    }
+}
+
+fn lay_out_frame(e: *Emit) {
+    fn_ := e.fn
+    slots := e.slots
+    e.slot_offsets.clear()
+    offsets := e.slot_offsets.extend(fn_.nslots)
+    lists := slot_lists(e)
+    memory := lists[0]
+    aligns := lists[1]
+    counts: [5]u32 = .[0, 0, 0, 0, 0]
+    nmemory: u32 = 0
+    for s in 0..fn_.nslots {
+        info := e.info[slots[s].type]
+        stack := u32(e.slot_regs[s] == NO_REG) & u32(slots[s].weight != 0)
+        in_memory := u32(info.memory)
+        memory[nmemory] = s
+        nmemory += stack & in_memory
+        counts[if stack != 0 and in_memory == 0 then u32(info.scale) else 4] += 1
+    }
+    bases: [5]u32 = undefined
+    offset := target.outgoing_bytes(e)
+    for k in u32(0)..4 {
+        offset = (offset + (1 << k) - 1) & ~((1 << k) - 1)
+        bases[k] = offset
+        offset += counts[k] << k
+    }
+    bases[4] = 0
+    for s in u32(0)..fn_.nslots {
+        info := e.info[slots[s].type]
+        stack := u32(e.slot_regs[s] == NO_REG) & u32(slots[s].weight != 0) & u32(!info.memory)
+        k: u32 = if stack != 0 then u32(info.scale) else 4
+        offsets[s] = bases[k]
+        bases[k] += if k < 4 then u32(1) << k else 0
+    }
+
+    for m in 0..nmemory {
+        aligns[m] = frame_align(e.c, slots[memory[m]].type)
+    }
+    align: u32 = 16
+    while nmemory != 0 and align > 0 {
+        for m in 0..nmemory {
+            if aligns[m] != align {
+                continue
+            }
+            type := slots[memory[m]].type
+            offset = (offset + align - 1) & ~(align - 1)
+            size := if is_pack(e.info[type]) then 16 else e.c.type_size(type)
+            if offset >= target.FRAME_LIMIT or size >= u64(target.FRAME_LIMIT - offset) {
+                e.as.error = "a function's frame is larger than 16 MB"
+                return
+            }
+            offsets[memory[m]] = offset
+            offset += u32(size)
+        }
+        align /= 2
+    }
+
+    offset = (offset + 7) & ~u32(7)
+    if offset >= target.FRAME_LIMIT or fn_.copies >= target.FRAME_LIMIT - offset {
+        e.as.error = "a function's frame is larger than 16 MB"
+        return
+    }
+    e.copies_at = offset
+    offset += fn_.copies
+
+    ret := e.c.return_type(e.c.decls[fn_.decl].type)
+    e.result_at = NO_VALUE
+    if e.c.fails_apart(ret) or e.info[ret].memory and target.by_pointer(e, ret) != 0 {
+        e.result_at = offset
+        offset += 8
+    }
+    e.locals = offset
+}
+
+fn store_slot(e: *Emit, type: TypeId, slot: u32, b: u32) {
+    h := e.slot_regs[slot]
+    if h != NO_REG {
+        store_pinned(e, h, type, b)
+    } else {
+        target.select_store_local(e, type, slot, b)
+    }
+}
+
+fn part_register(e: *Emit, slot: u32) -> u5 {
+    h := e.slot_regs[slot]
+    if h != NO_REG {
+        return u5(h & 31)
+    }
+    return if is_float(e.info[e.slots[slot].type]) then target.FLOAT_SCRATCH else target.SCRATCH2
+}
+
+fn load_home_part(e: *Emit, slot: u32, r: u5) {
+    t := e.info[e.slots[slot].type]
+    if e.slot_regs[slot] != NO_REG {
+        return
+    }
+    if is_pack(t) {
+        e.as.load_home(r, e.slot_offsets[slot])
+    } else {
+        target.load_part_value(e, t, r, target.STACK, e.slot_offsets[slot])
+    }
+}
+
+fn store_home_part(e: *Emit, slot: u32, r: u5) {
+    t := e.info[e.slots[slot].type]
+    if e.slot_regs[slot] != NO_REG {
+        return
+    }
+    if is_pack(t) {
+        e.as.store_home(r, e.slot_offsets[slot])
+    } else {
+        target.store_part_value(e, t, r, target.STACK, e.slot_offsets[slot])
+    }
+}
+
+fn load_part(e: *Emit, slot: u32, p: u5, offset: u32) {
+    type := e.slots[slot].type
+    t := e.info[type]
+    r := part_register(e, slot)
+    if is_pack(t) {
+        target.load_pack(e, type, r, p, offset, false)
+    } else {
+        target.load_part_value(e, t, r, p, offset)
+    }
+    store_home_part(e, slot, r)
+}
+
+fn store_part(e: *Emit, slot: u32, p: u5, offset: u32) {
+    type := e.slots[slot].type
+    t := e.info[type]
+    r := part_register(e, slot)
+    load_home_part(e, slot, r)
+    if is_pack(t) {
+        target.store_pack(e, type, r, p, offset)
+    } else {
+        target.store_part_value(e, t, r, p, offset)
+    }
+}
+
+fn move_part(e: *Emit, to: u32, from: u32) {
+    r := part_register(e, if e.slot_regs[from] != NO_REG then from else to)
+    load_home_part(e, from, r)
+    if e.slot_regs[to] == NO_REG {
+        store_home_part(e, to, r)
+    } else if e.slot_regs[from] != NO_REG {
+        e.as.move_reg(part_register(e, to), r, e.slot_regs[to] >= 32)
+    }
+}
+
+fn clear_part(e: *Emit, slot: u32) {
+    t := e.info[e.slots[slot].type]
+    if is_pack(t) {
+        r := part_register(e, slot)
+        target.lane_constant(e, r, t, 0)
+        store_home_part(e, slot, r)
+    } else if e.slot_regs[slot] != NO_REG {
+        e.as.load_immediate(part_register(e, slot), 0, t)
+    } else {
+        target.clear_home(e, t, e.slot_offsets[slot])
+    }
+}
+
+fn end_part_aliases(e: *Emit, parts: [*]u32) {
+    for k in 0..parts[0] {
+        h := e.slot_regs[parts[1 + 2 * k]]
+        if h != NO_REG {
+            end_aliases(e, h, NO_VALUE)
+        }
+    }
+}
+
+fn load_parts(e: *Emit, a: u32, parts: [*]u32) {
+    n := parts[0]
+    end_part_aliases(e, parts)
+    if a == IR_CONST {
+        for k in 0..n {
+            clear_part(e, parts[1 + 2 * k])
+        }
+        return
+    }
+
+    offset: u32 = undefined
+    p := fetch_address(e, a, &offset)
+    release(e, a)
+    for k in 0..n {
+        load_part(e, parts[1 + 2 * k], p, offset + parts[2 + 2 * k])
+    }
+}
+
+@noinline fn move_parts(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
+    words := e.ir.extra.ptr + e.fn.first_extra + b
+    t := e.info[type]
+    switch kind {
+        .load_lane => {
+            slot := a >> 2
+            lane := a & 3
+            h := e.slot_regs[slot]
+            if h == NO_REG {
+                target.load_part_value(e, t, result(e, i, t), target.STACK, e.slot_offsets[slot] + (lane << u32(t.scale)))
+            } else if lane == 0 {
+                add_alias(e, i, u32(h), t)
+            } else {
+                target.broadcast_lane(e, t, result(e, i, t), u5(h & 31), lane)
+            }
+        }
+        .store_lane => {
+            slot := a >> 2
+            h := e.slot_regs[slot]
+            if h != NO_REG {
+                end_aliases(e, h, b)
+            }
+            r := fetch(e, b, target.FLOAT_SCRATCH)
+            d := if h != NO_REG then u5(h & 31) else target.FLOAT_SCRATCH2
+            if h == NO_REG {
+                e.as.load_home(d, e.slot_offsets[slot])
+            }
+            target.put_lane(e, t, d, r, a & 3)
+            store_home_part(e, slot, d)
+            release(e, b)
+        }
+        .home => {
+            for k in 0..words[0] {
+                store_part(e, words[1 + 2 * k], target.STACK, e.slot_offsets[a] + words[2 + 2 * k])
+            }
+            e.values[i].reg = FRAMED
+            e.values[i].spill = e.slot_offsets[a]
+            e.values[i].info = t
+        }
+        .set_pair => {
+            store_slot(e, type, a, words[0])
+            store_slot(e, e.slots[a + 1].type, a + 1, words[1])
+        }
+        .move => {
+            end_part_aliases(e, words)
+            for k in 0..words[0] {
+                move_part(e, words[1 + 2 * k], words[2 + 2 * k])
+            }
+        }
+        .take => {
+            load_parts(e, a, words)
+        }
+        .put => {
+            offset: u32 = undefined
+            p := fetch_address(e, a, &offset)
+            for k in 0..words[0] {
+                store_part(e, words[1 + 2 * k], p, offset + words[2 + 2 * k])
+            }
+            release(e, a)
+        }
+        _ => {
+            assert(false)
+        }
+    }
+}
+
+fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
+    body := e.ir
+    e.fn = fn_
+    code := e.as.code
+    e.open.clear()
+    e.as.fixups.resize(1)
+    e.as.literals.clear()
+    e.as.wide_literals = 0
+    e.spill_free.clear()
+    e.homes.clear()
+    e.homes64.clear()
+    e.transfer64 = NO_VALUE
+    e.spill_top = 0
+    e.spill_max = 0
+    e.epilogue = 0
+    e.called = false
+    e.context_saved = false
+    e.context_slot = 0
+    e.wide_record = false
+    e.free_int = target.INT_POOL
+    e.free_float = target.FLOAT_POOL
+    e.fused = NO_VALUE
+    e.tested = NO_VALUE
+    e.divisions = 0
+    e.products = 0
+    e.traps[0..] = 0
+    e.holders[0..] = 0xFFFFFFFF
+    e.values.clear()
+    e.values.extend(fn_.count).reg[0:fn_.count] = NO_REG
+    e.aliases.clear()
+    e.aliases.reserve(fn_.count)
+    if e.symfile {
+        open_symbol(e, fn_.decl, 0)
+    }
+    target.pin_locals(e)
+    lay_out_frame(e)
+    target.begin_function(e, code)
+    ints := e.free_int
+    floats := e.free_float
+
+    i: u32 = 0
+    first := fn_.first
+    stop := fn_.count
+    if e.symfile {
+        e.line = 0
+        stop = next_line(e, 0)
+    }
+    while i < fn_.count and !e.as.error {
+        while i < stop and !e.as.error {
+            at := first + i
+            kind := body.ops[at].kind
+            type := body.ops[at].type
+            a := body.ops[at].a
+            b := body.ops[at].b
+            if e.info[type].unsupported {
+                break
+            }
+            op: switch kind {
+                .load => {
+                    st := slot_type(e, a)
+                    if e.slot_regs[a] != NO_REG {
+                        add_alias(e, i, u32(e.slot_regs[a]), e.info[st])
+                        break op
+                    }
+                    d := result(e, i, e.info[st])
+                    e.as.load_typed(e.info[st], d, e.slot_offsets[a])
+                }
+                .store => {
+                    h := e.slot_regs[a]
+                    if h != NO_REG {
+                        store_pinned(e, h, type, b)
+                        break op
+                    }
+                    target.select_store_local(e, type, a, b)
+                }
+                .addr => {
+                    if (if a < 32 then e.by_ref >> a & 1 != 0 else a < fn_.nparams and e.slots[a].type != slot_type(e, a)) {
+                        target.param_address(e, i, a, e.info[type])
+                        break op
+                    }
+                    e.values[i].reg = FRAMED
+                    e.values[i].spill = e.slot_offsets[a]
+                    e.values[i].info = e.info[type]
+                }
+                .load_lane, .home, .store_lane, .set_pair, .move, .take, .put => {
+                    move_parts(e, i, kind, type, a, b)
+                }
+                .data => {
+                    target.data_address(e, i, type, a)
+                }
+                .context => {
+                    if e.c.changes_context {
+                        target.own_context(e, i, type)
+                    } else {
+                        target.data_address(e, i, type, a)
+                    }
+                }
+                .result => {
+                    target.result_address(e, i, e.info[type])
+                }
+                .set_context => {
+                    e.context_slot = a
+                }
+                .global => {
+                    target.global_address(e, i, type, a)
+                }
+                .c_global => {
+                    target.c_global_address(e, i, type, b, n)
+                }
+                .callback => {
+                    target.callback_address(e, i, type, a, b, n)
+                }
+                .function => {
+                    target.entry_address(e, i, type, b, n)
+                }
+                .load_at => {
+                    target.select_load_at(e, i, type, a)
+                }
+                .index => {
+                    target.index_address(e, i, type, a, b)
+                }
+                .field => {
+                    offset_address(e, i, e.info[type], a, e.c.field_offset(b))
+                }
+                .index_len => {
+                    target.index_len(e, i, type, a, b)
+                }
+                .slice, .slice_from => {
+                    target.slice(e, i, kind, type, a, b)
+                }
+                .second => {}
+                .copy => {
+                    target.copy_memory(e, type, a, b)
+                }
+                .zero => {
+                    target.zero_memory(e, type, a)
+                }
+                .store_at => {
+                    target.select_store_at(e, type, a, b)
+                }
+                .store_pair => {
+                    target.select_store_pair(e, type, a, b)
+                }
+                .add, .sub, .add_wrap, .sub_wrap => {
+                    target.add_sub(e, i, kind, type, a, b)
+                }
+                .mul, .mul_wrap => {
+                    target.multiply(e, i, kind, type, a, b)
+                }
+                .div, .rem => {
+                    target.divide(e, i, kind, type, a, b)
+                }
+                .and, .or, .xor => {
+                    target.select_bitwise(e, i, kind, type, a, b)
+                }
+                .min, .max => {
+                    target.select_least(e, i, kind, type, a, b)
+                }
+                .shl, .shr => {
+                    target.select_shift(e, i, kind, type, a, b)
+                }
+                .neg, .neg_wrap, .not, .bit_not => {
+                    target.select_unary(e, i, kind, type, a)
+                }
+                .trailing_zeros, .leading_zeros, .count_ones => {
+                    target.count_bits(e, i, kind, type, a)
+                }
+                .abs, .sqrt, .floor, .ceil, .trunc, .round => {
+                    target.select_float_unary(e, i, kind, type, a)
+                }
+                .eq, .ne, .lt, .le, .gt, .ge => {
+                    target.compare(e, i, kind, type, a, b)
+                }
+                .add_overflows, .sub_overflows, .mul_overflows => {
+                    target.test_overflow(e, i, kind, type, a, b)
+                }
+                .convert => {
+                    target.select_convert(e, i, type, a)
+                }
+                .narrow => {
+                    target.select_narrow(e, i, type, a)
+                }
+                .truncate => {
+                    target.truncate_to(e, i, type, a)
+                }
+                .bitcast => {
+                    target.bitcast_to(e, i, type, a)
+                }
+                .check_align => {
+                    target.check_align(e, i, type, a, b)
+                }
+                .check_nil => {
+                    target.check_nil(e, i, type, a, u8(b))
+                }
+                .call => {
+                    target.select_call(e, i, .call, type, a, b, n)
+                }
+                .call_c, .call_value => {
+                    call_c(e, i, kind, type, a, b, n)
+                }
+                .drop => {
+                    release(e, a)
+                }
+                .prefetch => {
+                    target.prefetch_at(e, a)
+                }
+                .assert => {
+                    target.check_assert(e, a, u8(b))
+                }
+                .quote => {
+                    quote_op(e, i, type, a, b)
+                }
+                .meta => {
+                    meta_op(e, i, type, a, b)
+                }
+                .assume => {
+                    release(e, a)
+                }
+                .ret => {
+                    target.select_return_value(e, type, a, b)
+                    if i + 1 < fn_.count {
+                        e.as.jump_later(&e.epilogue)
+                    }
+                }
+                .block, .loop, .if => {
+                    if kind == .if and a & IR_CONST {
+                        assert(type == .none)
+                        if constant_bits(e, a) != 0 {
+                            e.open.push(.{ .target = i, .form = .{ .if = .{ .dead_else = true } } })
+                            break op
+                        }
+                        i = arm_end(e, i)
+                        if body.ops[first + i].kind == .else {
+                            e.open.push(.{ .target = i, .form = .block })
+                        }
+                    } else if kind == .if {
+                        open_if(e, i, a)
+                    } else {
+                        spill_all(e)
+                        o := Open.{ .target = i, .result = NO_REG, .form = .block }
+                        if kind == .loop {
+                            e.as.align_loop()
+                            o.form.loop = e.as.here()
+                        }
+                        e.open.push(o)
+                    }
+                }
+                .else => {
+                    o := innermost(e)
+                    if o.form is .if and o.form.if.dead_else {
+                        _ = e.open.pop()
+                        i = arm_end(e, i)
+                        break op
+                    }
+                    if type != .none and is_pair(e, type) {
+                        hand_over_pair(e, o, type, a, b)
+                    } else if type != .none {
+                        hand_over(e, o, type, a)
+                    }
+                    start_else(e, o)
+                }
+                .end => {
+                    o := e.open.pop()
+                    if type != .none {
+                        fl := is_float(e.info[type])
+                        if is_pair(e, type) {
+                            end_pair(e, &o, i, type, a, b)
+                        } else if o.form is .if {
+                            move_into(e, u5(o.result), a, fl)
+                        } else if o.result == NO_REG {
+                            o.result = u8(take_reg(e, fl) & 255)
+                            (if fl then &e.free_float else &e.free_int).* |= 1 << i32(o.result)
+                        }
+                        free_mask := if fl then &e.free_float else &e.free_int
+                        assert(free_mask.* & 1 << i32(o.result) != 0)
+                        free_mask.* &= ~(1 << i32(o.result))
+                        h := bitcast(u32, (if fl then 32 else 0) + i32(o.result))
+                        e.holders[h] = i
+                        e.values[i].reg = u8(h & 255)
+                        e.values[i].info = e.info[type]
+                    }
+                    if o.form is .if {
+                        patch(&e.as, o.form.if.skip, e.as.here())
+                    }
+                    patch(&e.as, o.ends, e.as.here())
+                    if o.form is .switch {
+                        target.finish_switch(e, o.target, &o.form.switch)
+                    }
+                }
+                .exit => {
+                    o := find_open(e, a)
+                    if type != .none and is_pair(e, type) {
+                        x := body.extra.ptr + fn_.first_extra + b
+                        hand_over_pair(e, o, type, x[0], x[1])
+                    } else if type != .none {
+                        hand_over(e, o, type, b)
+                    }
+                    leave_open(e, i, o)
+                }
+                .repeat => {
+                    o := find_open(e, a)
+                    assert(o.form is .loop)
+                    e.as.jump_back(o.form.loop)
+                }
+                .nop => {}
+                .switch => {
+                    target.select_open_switch(e, i, type, a, b)
+                }
+                .case => {
+                    start_arm(e, i)
+                }
+                .sum => {
+                    sum_lanes(e, i, type, a, b)
+                }
+                .splat, .lookup, .top_bits, .pack, .shuffle => {
+                    assert(false)
+                }
+            }
+            i += 1
+        }
+        if i >= fn_.count or e.as.error {
+            break
+        }
+        if i >= stop {
+            stop = next_line(e, i)
+            continue
+        }
+        at := first + i
+        target.lanes(e, i, body.ops[at].kind, body.ops[at].type, body.ops[at].a, body.ops[at].b, n)
+        i += 1
+    }
+
+    assert(e.as.error or e.free_int == ints and e.free_float == floats and e.aliases.len == 0)
+    if !e.c.release_fast and (fn_.count == 0 or body.ops[fn_.first + fn_.count - 1].kind != .ret) {
+        e.as.jump_later(&e.traps[ir.TRAP_UNREACHABLE])
+    }
+    return target.finish_function(e, code)
+}
+
+@noinline fn describe_locals(e: *Emit) {
+    fn_ := e.fn
+    homes := e.symfile!!.homes[fn_.first_slot..]
+    for k in 0..fn_.nslots {
+        r := e.slot_regs[k]
+        by_ref := if k < 32 then e.by_ref >> k & 1 != 0 else k < fn_.nparams and e.slots[k].type != slot_type(e, k)
+        split := e.slots[k].name != .none and e.slots[k].node & ir.PART_NODE != 0
+        home := if r != NO_REG then HOME_REGISTER | target.dwarf_register(u32(r)) else if split then HOME_PARTS | e.slots[k].node & ir.PART_OFFSET else if e.slots[k].weight != 0 then HOME_STACK | e.slot_offsets[k] else HOME_NONE
+        homes[k] = home | (if by_ref then u32(HOME_BY_POINTER) else 0)
+    }
+}
+
+fn write_symfile(arg: *u8) {
+    job := bitcast(*SymfileJob, arg)
+    n := job.n
+    size: u64 = 0
+    bytes := symfile_write(&job.symfile, job.c, &job.target, n.code, n.code_size, &size)
+    native_describe(n, bytes, size)
+    symfile_free(&job.symfile)
+    libc.free(bitcast(?[*]u8, job))
+}
+
+fn place_functions(e: *Emit, n: *Native, image: [*]u8, relocs: []u32) {
+    for slot in relocs {
+        word := mem.unaligned_load(u64, image + slot)
+        decl := ir.slot_fn(word)
+        if decl == 0 {
+            continue
+        }
+        d := e.c.decls[decl]
+        if d.body == check.NO_BODY and n.entries[decl] == 0 and !bind_c(e, n, decl) {
+            return
+        }
+        adapted := word & ir.SLOT_C != 0 and d.body != check.NO_BODY
+        mem.unaligned_store(image + slot, if adapted then e.adapters!![d.value - 1] else n.entries[decl])
+    }
+}
+
+pub fn compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
+    ir := &c.ir
+    units: u64 = 0
+    for &fn_ in ir.funcs {
+        units += target.CODE_PER_FUNCTION + u64(target.CODE_PER_INSTRUCTION) * u64(fn_.count) + u64(target.CODE_PER_ARGUMENT) * u64(fn_.nextra)
+    }
+    for decl in ir.callbacks {
+        type := c.decls[decl].type
+        nparams := c.lists[c.types[type].arg0]
+        units += target.CODE_PER_ADAPTER + u64(target.CODE_PER_ADAPTER_PARAM) * u64(nparams)
+    }
+    if !native_begin(n, c, units * target.CODE_BYTES, target.HOST_RUNS_CODE) {
+        return false
+    }
+    start := target.code_start(n)
+    used: u64 = 0
+
+    info := bitcast([*]Info, libc.malloc(2 * u64(c.types.len))!!)
+    for t in 0..c.types.len {
+        info[t] = type_info(c, TypeId(t))
+    }
+    classes := bitcast([*]u8, info + c.types.len)
+    classes[0:c.types.len] = NO_CLASS
+
+    e := Emit.{
+        .as = target.Assembler.{
+            .code = start,
+            .at = start,
+        },
+        .c = c,
+        .ir = &ir.code,
+        .fn = &ir.funcs.ptr[0],
+        .info = info,
+        .classes = classes,
+        .plan_at = bitcast([*]u32, libc.malloc(u64(c.types.len) * sizeof(u32))!!),
+        .data = n.data,
+        .globals = n.globals,
+        .slots = ir.code.slots.ptr,
+        .place = if convention == CONVENTION_APPLE then check.PLACE_APPLE else 0,
+        .features = if flags & BASELINE then 0 else cpu_features(),
+    }
+    e.plan_at[0:c.types.len] = 0xFFFFFFFF
+    symfile := Symfile.{}
+    e.symfile = if flags & (DEBUGGER | PERF_MAP | LINES) then &symfile else nil
+    e.debugger = flags & DEBUGGER != 0
+    e.lines = flags & (DEBUGGER | LINES) != 0
+    if e.debugger {
+        _ = symfile.homes.extend(ir.code.slots.len)
+    }
+    adapters := bitcast([*]u64, libc.malloc(u64(ir.callbacks.len) * sizeof(u64))!!)
+    for decl, k in ir.callbacks {
+        if e.as.error {
+            break
+        }
+        if c.decls[decl].body == check.NO_BODY {
+            continue
+        }
+        aligned := (used + target.FUNCTION_ALIGN - 1) & ~u64(target.FUNCTION_ALIGN - 1)
+        start[used:aligned - used] = target.CODE_PAD
+        used = aligned
+        e.as.at = start + used
+        e.as.code = e.as.at
+        e.base = u32(used & 0xFFFFFFFF)
+        if e.symfile {
+            open_symbol(&e, decl, SYMBOL_ADAPTER)
+        }
+        target.emit_adapter(&e, decl, n)
+        if e.symfile {
+            close_symbol(&e, 0, e.as.here())
+        }
+        adapters[k] = bitcast(u64, e.as.code)
+        used += u64(e.as.here())
+        assert(used <= units)
+    }
+    e.adapters = adapters
+    f: u32 = 0
+    while f < ir.funcs.len and !e.as.error {
+        fn_ := &ir.funcs[f]
+        aligned := (used + target.FUNCTION_ALIGN - 1) & ~u64(target.FUNCTION_ALIGN - 1)
+        start[used:aligned - used] = target.CODE_PAD
+        used = aligned
+        at := start + used
+        e.base = u32(used & 0xFFFFFFFF)
+        e.as.code = at
+        entry := emit_function(&e, fn_, n)
+        if e.symfile {
+            target.describe_frame(&e, entry)
+            if e.debugger {
+                describe_locals(&e)
+            }
+            close_symbol(&e, entry, e.as.here())
+        }
+        n.entries[fn_.decl] = bitcast(u64, at + entry)
+        used += u64(e.as.here())
+        assert(used <= units)
+        f += 1
+    }
+    if !e.as.error {
+        place_functions(&e, n, n.data, ir.data_relocs)
+    }
+    if !e.as.error and ir.global_relocs.len != 0 {
+        place_functions(&e, n, n.globals!!, ir.global_relocs)
+    }
+    native_end(n, used * target.CODE_BYTES)
+    if flags & LINES and !(flags & DEBUGGER) and !e.as.error {
+        n.symbols = symfile.symbols
+        n.rows = symfile.rows
+        symfile.symbols = .[]
+        symfile.rows = .[]
+    }
+    if e.symfile and !e.as.error {
+        if flags & PERF_MAP {
+            _ = symfile_write_perf_map(&symfile, c, n.code)
+        }
+        if flags & DEBUGGER {
+            job := bitcast(*SymfileJob, libc.malloc(sizeof(SymfileJob))!!)
+            job.* = SymfileJob.{
+                .symfile = symfile,
+                .target = SymfileTarget.{
+                    .machine = target.ELF_MACHINE,
+                    .code_align = target.CODE_BYTES,
+                    .return_column = target.DWARF_RETURN,
+                    .stack_column = target.DWARF_SP,
+                    .entry_cfa = target.ENTRY_CFA,
+                },
+                .c = c,
+                .n = n,
+            }
+            symfile = Symfile.{}
+            if debugger_attached() {
+                write_symfile(bitcast(*u8, job))
+            } else {
+                n.writer = job_start(write_symfile, bitcast(?*u8, job))
+            }
+        }
+    }
+    symfile_free(&symfile)
+
+    libc.free(bitcast(?[*]u8, info))
+    libc.free(bitcast(?[*]u8, e.plan_at))
+    e.plans.free()
+    e.values.free()
+    e.sites.free()
+    e.spill_free.free()
+    e.homes.free()
+    e.homes64.free()
+    e.slot_offsets.free()
+    e.slot_regs.free()
+    e.pins.free()
+    e.retyped.free()
+    e.aliases.free()
+    e.open.free()
+    e.as.fixups.free()
+    e.as.literals.free()
+    e.branches.free()
+    e.arm_at.free()
+    e.ranges.free()
+    n.adapters = adapters
+    n.nadapters = u32(ir.callbacks.len)
+    n.error = e.as.error
+    return e.as.error == nil
+}

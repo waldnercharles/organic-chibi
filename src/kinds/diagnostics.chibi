@@ -1,9 +1,11 @@
+package kinds
+
 struct DiagnosticRow {
     name: string,
     text: string,
 }
 
-const DIAGNOSTIC_ROWS := DiagnosticRow.[
+pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "unknown_name", "unknown name `%t`" },
     .{ "duplicate", "`%t` is already declared at %d" },
     .{ "duplicate_copy", "each copy of this code declares `%t`; a hole such as `$(\"%t\", i)` gives each copy its own name" },
@@ -486,7 +488,7 @@ const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "lost_error", "the compiler found an error here but failed to report it, which is a bug in the compiler" },
 ]
 
-enum DiagnosticKind: u16 {
+pub enum DiagnosticKind: u16 {
     $for row in DIAGNOSTIC_ROWS {
         $(row.name)
     }

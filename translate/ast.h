@@ -1,7 +1,7 @@
 #ifndef CHIBI_TRANSLATE_AST_H
 #define CHIBI_TRANSLATE_AST_H
 
-#include "../src/common.h"
+#include "../test/c/common.h"
 
 #include <stdio.h>
 

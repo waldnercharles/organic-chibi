@@ -1,6 +1,6 @@
 #define _DEFAULT_SOURCE
 
-#include "../src/c_source.h"
+#include "c/c_source.h"
 #include "../vendor/pico_unit/pico_unit.h"
 #include "backend_programs.h"
 #include "ir_reference.h"

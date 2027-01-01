@@ -1,0 +1,3744 @@
+package check
+
+import "std/bits"
+import "std/mem"
+import "std/meta"
+
+import "../exact"
+import "../ir"
+import "../libc"
+
+pub const LONGEST_SYMBOL := 255
+pub const EVAL_NONE := 0xFFFFFFFF
+const EVAL_STEPS := 100000000
+const EVAL_DEPTH := 1000
+const EVAL_BASE := 0x35A71C4B0000
+pub const EVAL_DATA := 1 << 28
+const EVAL_SIZE := 1 << 32
+const EVAL_MOST_FRAME: u64 = 0xFFFFFFF8
+const EVAL_PLACES := 2 * EVAL_SIZE
+const EVAL_PAGE := 1 << 16
+pub const EVAL_ACCESS := 100
+const EVAL_STEPS_OUT := 101
+const EVAL_DEPTH_OUT := 102
+const EVAL_UNSUPPORTED := 103
+pub const EVAL_MEMORY := 104
+const EVAL_C_TARGET := 105
+const EVAL_C_MISSING := 106
+const EVAL_C_SIGNATURE := 107
+const EVAL_C_VARIADIC := 108
+const EVAL_C_GLOBAL := 109
+const EVAL_C_CALLBACKS := 110
+const EVAL_TYPE := 111
+const EVAL_NO_MEMBER := 112
+const EVAL_CONSTANT := 113
+const EVAL_RUN_TIME := 114
+const EVAL_LESS_ALIGNED := 115
+const EVAL_C_ENDS := 116
+const EVAL_C_CRASH := 117
+const EVAL_C_STACK := 118
+const EVAL_C_EXIT := 119
+const EVAL_C_STOP := 120
+const EVAL_POINTER_CRASH := 121
+const EVAL_POINTER_STACK := 122
+const EVAL_POINTER_EXIT := 123
+const EVAL_POINTER_STOP := 124
+pub const EVAL_REPORTED := 125
+const EVAL_C_INTS := 6
+const LARGEST_C_FRAME := 16777216
+const EVAL_C_FLOATS := 8
+const EVAL_CALLBACKS := 16
+
+const eval_c_functions := string.["malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp", "strlen"]
+const eval_c_arity := u32.[1, 2, 2, 1, 3, 3, 3, 3, 1]
+const eval_c_exits := string.[
+    "exit", "_exit", "_Exit", "quick_exit", "abort", "daemon", "pthread_exit", "thrd_exit",
+    "execl", "execle", "execlp", "execv", "execve", "execveat", "execvp", "execvpe", "execvP", "fexecve",
+]
+
+struct EvalTy {
+    float: bool,
+    signed: bool,
+    wide: bool,
+    bits: u32,
+}
+
+pub struct EvalFunc {
+    decl: u32,
+    code: *ir.IrCode,
+    first: u32,
+    count: u32,
+    first_extra: u32,
+    first_slot: u32,
+    nslots: u32,
+    first_const: u32,
+    nparams: u32,
+    first_line: u32,
+    nlines: u32,
+    at: u64,
+    outer: ?*EvalFunc = nil,
+}
+
+pub struct EvalMaps {
+    ends: [*]u32,
+    elses: [*]u32,
+    offsets: [*]u32,
+    wide: [*]u32,
+    types: [*]EvalTy,
+    frame: u32,
+    nwide: u32,
+}
+
+struct EvalAlloc {
+    at: u64,
+    size: u64,
+    kept: u64,
+    live: bool,
+    casts: u32,
+}
+
+struct EvalPlace {
+    at: u64,
+    size: u64,
+    decl: u32,
+    run: u32,
+}
+
+struct EvalChange {
+    at: u64,
+    bytes: u64,
+    run: u32,
+}
+
+struct EvalCast {
+    at: u64,
+    type: TypeId,
+    many: bool,
+    next: u32,
+}
+
+struct EvalItems {
+    at: u64,
+    count: u64,
+    type: TypeId,
+    cast: bool,
+}
+
+struct EvalBlock {
+    alloc: u32,
+    marks: u32,
+}
+
+struct EvalClear {
+    block: u32,
+    at: u32,
+    size: u32,
+}
+
+struct EvalSymbol {
+    decl: u32,
+    exits: bool,
+    address: u64,
+}
+
+struct EvalRange {
+    at: u64,
+    size: u64,
+}
+
+struct EvalCall {
+    e: *Evaluator,
+    f: *EvalFunc,
+    decl: u32,
+    list: u32,
+}
+
+pub struct Evaluator {
+    c: *Checker,
+    memory: [*]u8 = undefined,
+    base: u64,
+    top: u64,
+    steps: u64,
+    depth: u32,
+    failure: u32,
+    fail_decl: u32,
+    fail_at: u32,
+    fail_depth: u32,
+    fail_name: NameId,
+    second: u64,
+    maps: [*]?*EvalMaps = undefined,
+    nmaps: u32,
+    opens_base: u32,
+    stack_base: u32,
+    text_base: u32,
+    heap: u64,
+    allocs: [..]EvalAlloc,
+    symbols: [..]EvalSymbol,
+    symbol_index: HashIndex,
+    c_globals: [..]EvalRange,
+    keep_file: u32,
+    keep_token: u32,
+    token: u32,
+    context: u64,
+    running: ?*EvalFunc = nil,
+    casts: [..]EvalCast,
+    cast_index: HashIndex,
+    marked_at: u64,
+    marked: u32,
+    marks_at: u32,
+    cast: bool,
+    refused: bool,
+    items: [..]EvalItems,
+    item_index: HashIndex,
+    blocks: [..]EvalBlock,
+    marks: [..]u64,
+    clears: [..]EvalClear,
+    run: u32,
+    hidden: u32,
+    changes: [..]EvalChange,
+    outer_bytes: [..]u8,
+    lent: int,
+    aligned: u32,
+    fail_type: TypeId,
+    ended: EvalFunc = undefined,
+    sees_locals: bool,
+}
+
+const EVAL_SIGNALS := i32.[libc.SIGINT, libc.SIGILL, libc.SIGTRAP, libc.SIGABRT, libc.SIGBUS, libc.SIGFPE, libc.SIGSEGV, libc.SIGTERM]
+
+eval_memory: ?[*]u8 = nil
+eval_places: ?[*]u8 = nil
+eval_c_running: ?*EvalCall = nil
+eval_thread: u64 = 0
+eval_process: i32 = 0
+eval_watches := false
+eval_sees_exit := false
+eval_outer_actions: [EVAL_SIGNALS.len]libc.SignalAction
+eval_entries: [2 * EVAL_CALLBACKS]u64
+
+fn eval_ty(c: *Checker, type: TypeId) -> EvalTy {
+    kind := c.types[type].kind
+    if kind in .{.enum, .packed} {
+        return eval_ty(c, TypeId(c.types[type].arg1))
+    }
+    if is_flag_optional(c, type) {
+        return eval_ty(c, TypeId(c.types[type].arg0))
+    }
+    if kind == .error_union {
+        return eval_ty(c, error_union_first(c, type))
+    }
+    if kind == .bool {
+        return EvalTy.{ .bits = 8 }
+    }
+    if kind in .{.pointer, .many, .slice, .optional, .fn} {
+        return EvalTy.{ .bits = 64 }
+    }
+    return EvalTy.{ .float = kind == .float, .signed = kind == .int and c.types[type].arg1 != 0, .bits = c.types[type].arg0 }
+}
+
+fn eval_bytes(t: EvalTy) -> u32 {
+    n := (t.bits + 7) / 8
+    return if n <= 1 then 1 else if n <= 2 then 2 else if n <= 4 then 4 else if n <= 8 then 8 else 16
+}
+
+fn eval_canon(v: u64, t: EvalTy) -> u64 {
+    if t.bits >= 64 {
+        return v
+    }
+    mask := (u64(1) << t.bits) - 1
+    w := v & mask
+    if t.signed and w >> (t.bits - 1) & 1 != 0 {
+        w |= ~mask
+    }
+    return w
+}
+
+fn eval_wide(v: u64, t: EvalTy) -> i128 {
+    return if t.signed then i128(bitcast(i64, v)) else i128(v)
+}
+
+fn eval_fits(v: i128, t: EvalTy) -> bool {
+    if t.signed {
+        hi := (i128(1) << (t.bits - 1)) - 1
+        return v >= -hi - 1 and v <= hi
+    }
+    return v >= 0 and v <= (i128(1) << t.bits) - 1
+}
+
+fn eval_double(v: u64, t: EvalTy) -> f64 {
+    return if t.bits == 32 then f64(bitcast(f32, u32(v & 0xFFFFFFFF))) else bitcast(f64, v)
+}
+
+fn eval_from_double(d: f64, t: EvalTy) -> u64 {
+    return if t.bits == 32 then u64(bitcast(u32, f32(d))) else bitcast(u64, d)
+}
+
+fn eval_float_op(kind: IrKind, a: u64, b: u64, t: EvalTy) -> u64 {
+    if t.bits == 32 {
+        x := bitcast(f32, u32(a & 0xFFFFFFFF))
+        y := bitcast(f32, u32(b & 0xFFFFFFFF))
+        r := switch kind {
+            .add => x + y
+            .sub => x - y
+            .mul => x * y
+            _ => x / y
+        }
+        return u64(bitcast(u32, r))
+    }
+    x := bitcast(f64, a)
+    y := bitcast(f64, b)
+    r := switch kind {
+        .add => x + y
+        .sub => x - y
+        .mul => x * y
+        _ => x / y
+    }
+    return bitcast(u64, r)
+}
+
+fn eval_compare(kind: IrKind, a: u64, b: u64, t: EvalTy) -> bool {
+    if t.float {
+        x := eval_double(a, t)
+        y := eval_double(b, t)
+        return switch kind {
+            .eq => x == y
+            .ne => x != y
+            .lt => x < y
+            .le => x <= y
+            .gt => x > y
+            _ => x >= y
+        }
+    }
+    x := eval_wide(a, t)
+    y := eval_wide(b, t)
+    return switch kind {
+        .eq => x == y
+        .ne => x != y
+        .lt => x < y
+        .le => x <= y
+        .gt => x > y
+        _ => x >= y
+    }
+}
+
+fn eval_float_math(kind: IrKind, x: $T) -> T {
+    return switch kind {
+        .abs => abs(x)
+        .sqrt => sqrt(x)
+        .floor => floor(x)
+        .ceil => ceil(x)
+        .trunc => trunc(x)
+        _ => round(x)
+    }
+}
+
+@noinline fn eval_math(kind: IrKind, a: u64, b: u64, t: EvalTy) -> u64 {
+    if kind == .min {
+        return if eval_compare(.lt, b, a, t) then b else a
+    }
+    if kind == .max {
+        return if eval_compare(.lt, a, b, t) then b else a
+    }
+    if t.bits == 32 {
+        return u64(bitcast(u32, eval_float_math(kind, bitcast(f32, u32(a & 0xFFFFFFFF)))))
+    }
+    return bitcast(u64, eval_float_math(kind, bitcast(f64, a)))
+}
+
+fn eval_within(x: u64, range: [*]u32, t: EvalTy) -> bool {
+    lo := u64(range[0]) | u64(range[1]) << 32
+    hi := u64(range[2]) | u64(range[3]) << 32
+    w := eval_wide(x, t)
+    return w >= eval_wide(lo, t) and w <= eval_wide(hi, t)
+}
+
+fn eval_member(runs: [*]u32, t: EvalTy, x: u64) -> bool {
+    k: u32 = 0
+    while k < runs[0] {
+        if eval_within(x, runs + 1 + k, t) {
+            return true
+        }
+        k += 4
+    }
+    return false
+}
+
+fn eval_finite(bits: u64, width: u32) -> bool {
+    return if width == 32 then bits >> 23 & 0xFF != 0xFF else bits >> 52 & 0x7FF != 0x7FF
+}
+
+fn eval_low(w: i128) -> u64 {
+    return u64(bitcast(u128, w) & 0xFFFFFFFFFFFFFFFF)
+}
+
+fn eval_load(p: u64, n: u32) -> u64 {
+    q := bitcast([*]u8, p)
+    return switch n {
+        1 => u64(q[0])
+        2 => u64(mem.unaligned_load(u16, q))
+        4 => u64(mem.unaligned_load(u32, q))
+        _ => mem.unaligned_load(u64, q)
+    }
+}
+
+fn eval_store(p: u64, n: u32, v: u64) {
+    q := bitcast([*]u8, p)
+    if n == 1 {
+        q[0] = u8(v & 0xFF)
+    } else if n == 2 {
+        mem.unaligned_store(q, u16(v & 0xFFFF))
+    } else if n == 4 {
+        mem.unaligned_store(q, u32(v & 0xFFFFFFFF))
+    } else {
+        mem.unaligned_store(q, v)
+    }
+}
+
+fn eval_map(base: int, size: u64, access: i32) -> ?[*]u8 {
+    memory := bitcast(?[*]u8, libc.mmap(bitcast(?*u8, base), size, access, 2 | libc.MAP_ANON | libc.MAP_NORESERVE, -1, 0))
+    if memory == bitcast(?[*]u8, bitcast(?*u8, int(-1))) {
+        return nil
+    }
+    if target_os == .linux {
+        _ = libc.madvise(memory, size, libc.MADV_DONTDUMP)
+    }
+    return memory
+}
+
+@cold fn eval_map_places() -> bool {
+    places := eval_map(EVAL_BASE + EVAL_SIZE, EVAL_PLACES, 0)
+    if !places or libc.mprotect(places, EVAL_SIZE, 1 | 2) != 0 {
+        return false
+    }
+    eval_places = places
+    return true
+}
+
+@noinline fn eval_place(c: *Checker, decl: u32) -> u64 {
+    d := &c.decls[decl]
+    hidden := d.flags.entry or decl == c.args
+    places := if hidden then &c.eval_hidden else &c.eval_shown
+    hash := member_hash(u64(decl))
+    found := c.eval_place_index.find_id(hash, fn(id) => id <= places.len and places[id - 1].decl == decl)
+    if found != 0 {
+        return places[found - 1].at
+    }
+    if !eval_places and !eval_map_places() {
+        return 0
+    }
+
+    at := bitcast(u64, eval_places) + (if hidden then u64(EVAL_SIZE) else 0)
+    if places.len != 0 {
+        last := places[places.len - 1]
+        at = (last.at + last.size + 16) & ~u64(15)
+    }
+    places.push(EvalPlace.{ .at = at, .size = type_size(c, d.type), .decl = decl })
+    c.eval_place_index.add_id(hash, u32(places.len))
+    return at
+}
+
+fn eval_place_at(e: *Evaluator, p: u64, n: u64 = 0) -> ?*EvalPlace {
+    at := p -% bitcast(u64, eval_places)
+    if at >= EVAL_PLACES {
+        return nil
+    }
+    places := if at < EVAL_SIZE then &e.c.eval_shown else &e.c.eval_hidden
+    k := lower_bound(places.*, p + 1, fn(place) => place.at)
+    if k == 0 {
+        return nil
+    }
+    place := &places[k - 1]
+    return if n <= place.size and p - place.at <= place.size - n then place else nil
+}
+
+@noinline fn eval_aligned(e: *Evaluator, p: u64, need: u32) -> bool {
+    c := e.c
+    place := eval_place_at(e, p)
+    known := if place then p - place.at | u64(global_align(c, c.decls[place.decl].type)) else p
+    if known & u64(need - 1) == 0 {
+        return true
+    }
+    e.aligned = if place then u32(known & (0 -% known)) else 0
+    return false
+}
+
+fn eval_word(c: *Checker, word: u64) -> u64 {
+    if ir.slot_fn(word) != 0 {
+        return word
+    }
+    if !ir.is_global_word(word) {
+        return bitcast(u64, eval_memory) + word
+    }
+    place := eval_place(c, ir.global_decl(word))
+    return if place != 0 then place + ir.global_offset(word) else 0
+}
+
+fn eval_zero(p: [*]u8, size: u64) {
+    if size < 1 << 21 {
+        p[0:size] = 0
+        return
+    }
+    from := u64(EVAL_PAGE) - (bitcast(u64, p) & u64(EVAL_PAGE - 1))
+    to := size - (bitcast(u64, p) + size & u64(EVAL_PAGE - 1))
+    p[0:from] = 0
+    p[to..size] = 0
+    if target_os == .linux {
+        assert(libc.madvise(p + from, to - from, libc.MADV_DONTNEED) == 0)
+    } else {
+        fresh := libc.mmap(bitcast(?*u8, p + from), to - from, 1 | 2, 2 | libc.MAP_ANON | libc.MAP_FIXED, -1, 0)
+        assert(bitcast(u64, fresh) == bitcast(u64, p + from))
+    }
+}
+
+@noinline fn eval_reset(c: *Checker, place: EvalPlace) {
+    d := &c.decls[place.decl]
+    to := bitcast([*]u8, place.at)
+    if d.flags.zeroed {
+        eval_zero(to, place.size)
+        return
+    }
+
+    at := d.value
+    to[0:place.size] = c.ir.globals[at:place.size]
+    relocs := c.ir.global_relocs
+    for slot in relocs[lower_bound(relocs, u64(at))..lower_bound(relocs, u64(at) + place.size)] {
+        word := to + (slot - at)
+        mem.unaligned_store(word, eval_word(c, mem.unaligned_load(u64, word)))
+    }
+}
+
+fn eval_forget_places(c: *Checker) {
+    if c.eval_shown.len != 0 {
+        last := c.eval_shown[c.eval_shown.len - 1]
+        places := eval_places!!
+        eval_zero(places, last.at + last.size - bitcast(u64, places))
+    }
+    c.eval_shown.free()
+    c.eval_hidden.free()
+    c.eval_place_index.free_ids()
+}
+
+@cold fn eval_start_on_heap(e: *Evaluator) {
+    c := e.c
+    start := c.decls[c.context + 1]
+    if start.phase < PHASE_RESOLVED or start.type == .none {
+        return
+    }
+    heap := c.decls[c.named[NameId.own_c_heap].decl]
+    at := u64(start.value) + field_offset(c, context_field(c, .allocator))
+    mem.unaligned_store(e.memory + at, bitcast(u64, e.memory) + (c.exacts.low_bits(heap.value) & 0xFFFFFFFF))
+}
+
+fn eval_sync_data(e: *Evaluator) -> bool {
+    c := e.c
+    ir := &c.ir
+    size := u32(ir.data.len)
+    if size > EVAL_DATA {
+        return false
+    }
+    if size > c.eval_copied {
+        e.memory[c.eval_copied..size] = ir.data[c.eval_copied..]
+        c.eval_copied = size
+    }
+    for slot in ir.data_relocs[c.eval_relocated..] {
+        at := e.memory + slot
+        word := eval_word(c, mem.unaligned_load(u64, at))
+        if word == 0 {
+            return false
+        }
+        mem.unaligned_store(at, word)
+    }
+    c.eval_relocated = u32(ir.data_relocs.len)
+    if c.context_starts.len != 0 {
+        eval_start_on_heap(e)
+    }
+    while c.eval_made < c.eval_shown.len {
+        place := c.eval_shown[c.eval_made]
+        c.eval_made += 1
+        if !c.decls[place.decl].flags.zeroed {
+            eval_reset(c, place)
+        }
+    }
+    return true
+}
+
+@noinline fn eval_global(e: *Evaluator, decl: u32) -> u64 {
+    at := eval_place(e.c, decl)
+    return if at != 0 and eval_sync_data(e) then at else 0
+}
+
+@noinline fn eval_change(e: *Evaluator, place: *EvalPlace) {
+    outer := place.run
+    e.changes.push(EvalChange.{ .at = place.at, .bytes = u64(e.outer_bytes.len), .run = outer })
+    place.run = e.run
+    if outer != 0 {
+        e.outer_bytes.push_all(bitcast([*]u8, place.at)[0:place.size])
+        eval_reset(e.c, place.*)
+    }
+}
+
+@noinline fn eval_lend(e: *Evaluator) {
+    places := &e.c.eval_shown
+    while e.lent < places.len {
+        place := &places[e.lent]
+        e.lent += 1
+        if place.run != e.run {
+            eval_change(e, place)
+        }
+    }
+}
+
+fn eval_find(e: *Evaluator, p: u64) -> u32 {
+    lo: u32 = 0
+    hi := u32(e.allocs.len)
+    while lo < hi {
+        mid := lo + (hi - lo) / 2
+        if e.allocs[mid].at > p {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return if lo < e.allocs.len and p - e.allocs[lo].at <= e.allocs[lo].size then lo else EVAL_NONE
+}
+
+@noinline fn eval_heap_block(e: *Evaluator, p: u64, n: u64) -> u32 {
+    k := eval_find(e, p)
+    return if k != EVAL_NONE and e.allocs[k].live and p - e.allocs[k].at <= e.allocs[k].size and n <= e.allocs[k].size - (p - e.allocs[k].at) then k else EVAL_NONE
+}
+
+@noinline fn eval_in_c_global(e: *Evaluator, p: u64, n: u64) -> bool {
+    for r in e.c_globals {
+        if p >= r.at and p - r.at <= r.size and n <= r.size - (p - r.at) {
+            return true
+        }
+    }
+    return false
+}
+
+@noinline fn eval_in_global(e: *Evaluator, p: u64, n: u64, writes: bool = false) -> bool {
+    e.hidden = 0
+    place := eval_place_at(e, p, n)
+    if !place {
+        return false
+    }
+    if p - bitcast(u64, eval_places) >= EVAL_SIZE {
+        e.hidden = place.decl
+        return false
+    }
+    if place.run != e.run and (writes or place.run != 0) {
+        eval_change(e, place)
+    }
+    return true
+}
+
+@noinline fn eval_outside_frames(e: *Evaluator, p: u64, n: u64, writes: bool) -> bool {
+    return e.allocs.len != 0 and eval_heap_block(e, p, n) != EVAL_NONE or e.c_globals.len != 0 and eval_in_c_global(e, p, n) or eval_in_global(e, p, n, writes)
+}
+
+@inline fn eval_in_frames(e: *Evaluator, p: u64, n: u64) -> bool {
+    frames := bitcast(u64, e.memory) + EVAL_DATA
+    return p >= frames and p - frames <= e.top and n <= e.top - (p - frames)
+}
+
+fn eval_reaches(e: *Evaluator, p: u64, n: u64, writes: bool = false) -> bool {
+    return eval_in_frames(e, p, n) or eval_outside_frames(e, p, n, writes)
+}
+
+fn eval_writable(e: *Evaluator, p: u64, n: u64) -> bool {
+    return eval_reaches(e, p, n, .writes = true)
+}
+
+fn eval_owned(e: *Evaluator, p: u64, n: u64) -> u32 {
+    return if e.allocs.len != 0 then eval_heap_block(e, p, n) else EVAL_NONE
+}
+
+fn eval_in_data(e: *Evaluator, p: u64, n: u64) -> bool {
+    data := bitcast(u64, e.memory)
+    copied := u64(e.c.eval_copied)
+    return p >= data and p - data <= copied and n <= copied - (p - data)
+}
+
+pub fn eval_valid(e: *Evaluator, p: u64, n: u64) -> bool {
+    return eval_in_data(e, p, n) or eval_reaches(e, p, n)
+}
+
+@cold fn eval_unwritable(e: *Evaluator, p: u64, n: u64) -> u32 {
+    return if eval_in_data(e, p, n) then EVAL_CONSTANT else EVAL_ACCESS
+}
+
+fn eval_foreign(e: *Evaluator, p: u64, n: u64) -> bool {
+    base := bitcast(u64, e.memory)
+    places := bitcast(u64, eval_places)
+    end := p +% n
+    return p != 0 and end >= p and (end <= base or p >= base + EVAL_SIZE) and (places == 0 or end <= places or p >= places + EVAL_PLACES)
+}
+
+pub fn eval_alloc(e: *Evaluator, n: u64) -> u64 {
+    at := (e.top + 15) & ~u64(15)
+    if at + n > e.c.eval_heap {
+        return EVAL_NONE
+    }
+    e.top = at + n
+    e.c.eval_used = e.top
+    return at
+}
+
+pub fn eval_func(c: *Checker, index: u32) -> EvalFunc {
+    f := c.ir.funcs[index]
+    return EvalFunc.{
+        .decl = f.decl,
+        .code = if index >= c.flushed then &c.deferred else &c.ir.code,
+        .first = f.first,
+        .count = f.count,
+        .first_extra = f.first_extra,
+        .first_slot = f.first_slot,
+        .nslots = f.nslots,
+        .first_const = f.first_const,
+        .nparams = f.nparams,
+        .first_line = f.first_line,
+        .nlines = f.nlines,
+    }
+}
+
+fn eval_is_wide(c: *Checker, kind: IrKind, type: TypeId) -> bool {
+    if c.types[type].kind == .vector {
+        return kind != .top_bits
+    }
+    return is_int128(type) and !(kind in .eq..=.mul_overflows)
+}
+
+fn eval_operand_type(f: *EvalFunc, x: u32) -> TypeId {
+    if x & IR_CONST != 0 {
+        return f.code.consts[f.first_const + (x & ~u32(IR_CONST))].type
+    }
+    g := f.first + x
+    kind := f.code.ops[g].kind
+    return if kind in .eq..=.mul_overflows then .bool else f.code.ops[g].type
+}
+
+fn eval_wide_operand(c: *Checker, f: *EvalFunc, x: u32) -> bool {
+    type := eval_operand_type(f, x)
+    return c.types[type].kind == .vector or is_int128(type)
+}
+
+fn eval_wide_step(c: *Checker, f: *EvalFunc, op: IrOp) -> bool {
+    if c.types[op.type].kind == .vector or is_int128(op.type) {
+        return !(op.kind in .{.call, .ret, .if, .drop, .block, .loop, .nop, .repeat})
+    }
+    if op.kind == .sum {
+        return true
+    }
+    return op.kind in .add..=.bitcast and (eval_wide_operand(c, f, op.a) or op.kind in .{.shl, .shr} and eval_wide_operand(c, f, op.b))
+}
+
+fn eval_slot_size(c: *Checker, type: TypeId) -> u64 {
+    if is_aggregate(c, type) {
+        return (min(type_size(c, type), EVAL_MOST_FRAME) + 8) & ~u64(7)
+    }
+    return if c.types[type].kind == .vector or is_int128(type) then (type_size(c, type) + 7) & ~u64(7) else 8
+}
+
+fn eval_notes_cast(c: *Checker, f: *EvalFunc, type: TypeId) -> bool {
+    pointer := present_type(c, type)
+    if !is_pointer(c, pointer) or c.decls[f.decl].flags.runtime and c.decls[f.decl].file == c.runtime_file {
+        return false
+    }
+    return c.types[c.types[pointer].arg0].kind in .{.pointer, .many, .optional, .slice, .array, .struct, .fn}
+}
+
+fn eval_maps(c: *Checker, f: *EvalFunc) -> *EvalMaps {
+    code := f.code
+    n := f.count + 1
+    ends := bitcast([*]u32, libc.malloc(u64(n) * sizeof(u32))!!)
+    elses := bitcast([*]u32, libc.malloc(u64(n) * sizeof(u32))!!)
+    opens := bitcast([*]u32, libc.malloc(u64(n) * sizeof(u32))!!)
+    last := bitcast([*]u32, libc.malloc(u64(n) * sizeof(u32))!!)
+    wide := bitcast([*]u32, libc.malloc(u64(n) * sizeof(u32))!!)
+    types := bitcast([*]EvalTy, libc.malloc(u64(n) * sizeof(EvalTy))!!)
+    nwide: u32 = 0
+    depth: u32 = 0
+    context: u32 = 0
+    for i in 0..f.count {
+        ends[i] = EVAL_NONE
+        elses[i] = EVAL_NONE
+        op := code.ops[f.first + i]
+        kind := op.kind
+        types[i] = if eval_wide_step(c, f, op) then EvalTy.{ .wide = true } else eval_ty(c, op.type)
+        wide[i] = EVAL_NONE
+        if eval_is_wide(c, kind, op.type) {
+            wide[i] = nwide * 64
+            nwide += 1
+        }
+        if kind in .{.block, .loop, .if, .switch} {
+            last[depth] = i
+            opens[depth] = i
+            depth += 1
+        } else if kind in .{.else, .case} {
+            elses[last[depth - 1]] = i
+            last[depth - 1] = i
+        } else if kind == .set_context {
+            context = op.a
+        } else if kind in .{.call, .call_value} {
+            ends[i] = context
+        } else if kind == .bitcast and eval_notes_cast(c, f, op.type) {
+            ends[i] = u32(present_type(c, op.type))
+        } else if kind == .end {
+            depth -= 1
+            open := opens[depth]
+            ends[open] = i
+            arm := elses[open]
+            while arm != EVAL_NONE {
+                ends[arm] = i
+                arm = elses[arm]
+            }
+        }
+    }
+    assert(depth == 0)
+    libc.free(bitcast(?[*]u8, opens))
+    libc.free(bitcast(?[*]u8, last))
+
+    offsets := bitcast([*]u32, libc.malloc(u64(f.nslots + 1) * sizeof(u32))!!)
+    size: u64 = 0
+    for s in 0..f.nslots {
+        offsets[s] = u32(size)
+        size = min(size + eval_slot_size(c, code.slots[f.first_slot + s].type), EVAL_MOST_FRAME)
+    }
+    m := bitcast(*EvalMaps, libc.malloc(sizeof(EvalMaps))!!)
+    m.* = EvalMaps.{ .ends = ends, .elses = elses, .offsets = offsets, .wide = wide, .types = types, .frame = u32(size), .nwide = nwide }
+    return m
+}
+
+fn eval_free_maps(m: *EvalMaps) {
+    libc.free(bitcast(?[*]u8, m.ends))
+    libc.free(bitcast(?[*]u8, m.elses))
+    libc.free(bitcast(?[*]u8, m.offsets))
+    libc.free(bitcast(?[*]u8, m.wide))
+    libc.free(bitcast(?[*]u8, m.types))
+    libc.free(bitcast(?[*]u8, m))
+}
+
+pub fn eval_maps_of(e: *Evaluator, index: u32, f: *EvalFunc) -> *EvalMaps {
+    if index >= e.nmaps {
+        cap := max(index + 1, e.nmaps * 2)
+        maps := bitcast([*]?*EvalMaps, libc.malloc(u64(cap) * sizeof(?*EvalMaps))!!)
+        maps[0:cap] = nil
+        if e.nmaps != 0 {
+            maps[0:e.nmaps] = e.maps[0:e.nmaps]
+            libc.free(bitcast(?[*]u8, e.maps))
+        }
+        e.maps = maps
+        e.nmaps = cap
+    }
+    if !e.maps[index] {
+        e.maps[index] = eval_maps(e.c, f)
+    }
+    return e.maps[index]!!
+}
+
+fn eval_token(f: *EvalFunc, i: u32) -> u32 {
+    for k in 0..f.nlines {
+        line := f.code.lines[f.first_line + k]
+        if i < line.end {
+            return line.token
+        }
+    }
+    return EVAL_NONE
+}
+
+@cold fn eval_fail(e: *Evaluator, f: *EvalFunc, i: u32, failure: u32) -> u32 {
+    if e.failure == 0 {
+        nil_checked := failure == ir.TRAP_NIL and f.code.ops[f.first + i].kind == .check_nil
+        e.failure = if nil_checked then f.code.ops[f.first + i].b else failure
+        if failure == ir.TRAP_ALIGN and e.aligned != 0 {
+            e.failure = EVAL_LESS_ALIGNED
+            e.fail_type = f.code.ops[f.first + i].type
+        }
+        if e.hidden != 0 {
+            e.failure = EVAL_RUN_TIME
+            e.fail_name = e.c.decls[e.hidden].name
+        }
+        e.fail_decl = f.decl
+        e.fail_at = eval_token(f, i)
+        e.fail_depth = e.depth
+    }
+    return failure
+}
+
+fn eval_operand(f: *EvalFunc, vals: [*]u64, x: u32) -> u64 {
+    return if x & IR_CONST != 0 then f.code.consts[f.first_const + (x & ~u32(IR_CONST))].bits else vals[x]
+}
+
+fn eval_convert(e: *Evaluator, f: *EvalFunc, kind: IrKind, type: TypeId, s: u64, from: EvalTy, t: EvalTy, b: u32, out: *u64) -> u32 {
+    c := e.c
+    if kind == .truncate {
+        out.* = eval_canon(s, t)
+        return 0
+    }
+    if from.float and t.float {
+        out.* = eval_from_double(eval_double(s, from), t)
+        return 0
+    }
+    if t.float {
+        if t.bits == 32 {
+            out.* = u64(bitcast(u32, if from.signed then f32(bitcast(i64, s)) else f32(s)))
+        } else {
+            out.* = bitcast(u64, if from.signed then f64(bitcast(i64, s)) else f64(s))
+        }
+        return 0
+    }
+    if from.float {
+        d := trunc(eval_double(s, from))
+        lo := if t.signed then -libc.ldexp(1.0, i32(t.bits) - 1) else 0.0
+        hi := libc.ldexp(1.0, i32(if t.signed then t.bits - 1 else t.bits))
+        if !(d >= lo and d < hi) {
+            return ir.TRAP_RANGE
+        }
+        if t.signed {
+            out.* = eval_canon(bitcast(u64, i64(d)), t)
+        } else if d >= 9223372036854775808.0 {
+            out.* = u64(d - 9223372036854775808.0) | u64(1) << 63
+        } else {
+            out.* = eval_canon(u64(d), t)
+        }
+        return 0
+    }
+    w := eval_canon(s, t)
+    enum_ := c.types[type].kind == .enum
+    if !eval_fits(eval_wide(s, from), t) or kind == .narrow and enum_ and !eval_member(f.code.extra.ptr + f.first_extra + b, t, w) {
+        return if enum_ then u32(ir.TRAP_RANGE) else b
+    }
+    out.* = w
+    return 0
+}
+
+fn eval_count(kind: IrKind, x: u64, bits_: u32) -> u64 {
+    s := if bits_ >= 64 then x else x & (u64(1) << bits_) - 1
+    if kind == .count_ones {
+        return u64(bits.count_ones(s))
+    }
+    if s == 0 {
+        return u64(bits_)
+    }
+    if kind == .trailing_zeros {
+        return u64(bits.trailing_zeros(s))
+    }
+    return u64(bits.leading_zeros(s)) - u64(64 - bits_)
+}
+
+fn eval_overflows(kind: IrKind, x: u64, y: u64, t: EvalTy) -> bool {
+    p := eval_wide(x, t)
+    q := eval_wide(y, t)
+    if kind == .mul_overflows {
+        exact := bitcast(u128, p) *% bitcast(u128, q)
+        r := eval_canon(x *% y, t)
+        return exact != bitcast(u128, eval_wide(r, t))
+    }
+    exact := if kind == .add_overflows then p + q else p - q
+    r := eval_canon(if kind == .add_overflows then x +% y else x -% y, t)
+    return exact != eval_wide(r, t)
+}
+
+fn eval_arith(kind: IrKind, x: u64, y: u64, t: EvalTy, out: *u64) -> u32 {
+    if t.float and kind in .{.add, .sub, .mul, .div} {
+        out.* = eval_float_op(kind, x, y, t)
+        return 0
+    }
+    if kind == .mul and !t.signed {
+        p := u128(x) * u128(y)
+        out.* = u64(p & 0xFFFFFFFFFFFFFFFF)
+        return if p >> t.bits != 0 then u32(ir.TRAP_OVERFLOW) else 0
+    }
+    if kind in .{.div, .rem} and y == 0 {
+        return ir.TRAP_DIVIDE
+    }
+    p := eval_wide(x, t)
+    q := eval_wide(y, t)
+    w := switch kind {
+        .add => p + q
+        .sub => p - q
+        .mul => p * q
+        .div => p / q
+        _ => p % q
+    }
+    out.* = eval_canon(eval_low(w), t)
+    return if eval_fits(w, t) then 0 else u32(ir.TRAP_OVERFLOW)
+}
+
+@noinline fn eval_note_cast(e: *Evaluator, at: u64, pointer: TypeId) {
+    c := e.c
+    if at -% (bitcast(u64, e.memory) + EVAL_DATA + c.eval_heap) >= EVAL_SIZE {
+        return
+    }
+    type := TypeId(c.types[pointer].arg0)
+    many := c.types[pointer].kind == .many
+    hash := member_hash(at) ^ member_hash(u64(pointer))
+    if e.cast_index.find_id(hash, fn(id) => e.casts[id - 1].at == at and e.casts[id - 1].type == type and e.casts[id - 1].many == many) != 0 {
+        return
+    }
+
+    k := eval_heap_block(e, at, 0)
+    if k != EVAL_NONE {
+        e.casts.push(EvalCast.{ .at = at, .type = type, .many = many, .next = e.allocs[k].casts })
+        e.allocs[k].casts = u32(e.casts.len)
+        e.cast_index.add_id(hash, e.allocs[k].casts)
+    }
+}
+
+fn eval_malloc(e: *Evaluator, n: u64) -> u64 {
+    c := e.c
+    size := (n + 16) & ~u64(15)
+    if size < n or size > c.eval_heap or c.eval_heap - size < e.top {
+        return 0
+    }
+    c.eval_heap -= size
+    p := bitcast(u64, e.memory) + EVAL_DATA + c.eval_heap
+    bitcast([*]u8, p)[0:size] = 0
+    e.allocs.push(EvalAlloc.{ .at = p, .size = n, .live = true })
+    return p
+}
+
+fn eval_block(e: *Evaluator, p: u64) -> u32 {
+    k := eval_find(e, p)
+    return if k != EVAL_NONE and e.allocs[k].at == p and e.allocs[k].live then k else EVAL_NONE
+}
+
+fn eval_extent(e: *Evaluator, p: u64) -> u64 {
+    data := bitcast(u64, e.memory)
+    if p >= data and p - data < u64(e.c.eval_copied) {
+        return u64(e.c.eval_copied) - (p - data)
+    }
+    frames := data + EVAL_DATA
+    if p >= frames and p - frames < e.top {
+        return e.top - (p - frames)
+    }
+    k := eval_find(e, p)
+    if k != EVAL_NONE and e.allocs[k].live and p - e.allocs[k].at < e.allocs[k].size {
+        return e.allocs[k].size - (p - e.allocs[k].at)
+    }
+    place := if eval_in_global(e, p, 0) then eval_place_at(e, p) else nil
+    return if place then place.size - (p - place.at) else 0
+}
+
+fn eval_strlen(e: *Evaluator, p: u64) -> u64 {
+    for n in 0..eval_extent(e, p) {
+        if bitcast([*]u8, p)[n] == 0 {
+            return n
+        }
+    }
+    return EVAL_NONE
+}
+
+fn eval_move(to: u64, from: u64, n: u64) {
+    if n == 0 {
+        return
+    }
+    d := bitcast([*]u8, to)
+    s := bitcast([*]u8, from)
+    if to <= from {
+        for k in 0..n {
+            d[k] = s[k]
+        }
+    } else {
+        k := n
+        while k > 0 {
+            k -= 1
+            d[k] = s[k]
+        }
+    }
+}
+
+fn eval_c_name(c: *Checker, decl: u32) -> u32 {
+    symbol := symbol_of(c, decl)
+    for k in 0..eval_c_functions.len {
+        if is_symbol(symbol, eval_c_functions[k]) {
+            return u32(k)
+        }
+    }
+    return EVAL_NONE
+}
+
+pub fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
+    symbol := symbol_of(c, decl)
+    length := symbol_length(symbol)
+    if length > LONGEST_SYMBOL {
+        return nil
+    }
+    text: [LONGEST_SYMBOL + 1]u8 = undefined
+    copy_symbol(symbol, text[0..].ptr)
+    text[length] = 0
+
+    if !c_process {
+        c_process = libc.dlopen(nil, 1)
+    }
+    address := libc.dlsym(c_process, text[0..].ptr)
+    if address or target_os != .linux {
+        return address
+    }
+    if !c_math {
+        c_math = libc.dlopen("libm.so.6", 1)
+    }
+    if c_math {
+        address = libc.dlsym(c_math, text[0..].ptr)
+    }
+    if !address and text[0:length] == "atexit" {
+        return bitcast(*u8, libc.atexit)
+    }
+    return address
+}
+
+@noinline fn eval_symbol(e: *Evaluator, decl: u32) -> EvalSymbol {
+    hash := member_hash(u64(decl))
+    found := e.symbol_index.find_id(hash, fn(id) => e.symbols[id - 1].decl == decl)
+    if found != 0 {
+        return e.symbols[found - 1]
+    }
+
+    symbol := EvalSymbol.{ .decl = decl, .address = bitcast(u64, c_symbol(e.c, decl)) }
+    name := symbol_of(e.c, decl)
+    for text in eval_c_exits {
+        symbol.exits = symbol.exits or is_symbol(name, text)
+    }
+    if symbol.address != 0 {
+        e.symbols.push(symbol)
+        e.symbol_index.add_id(hash, u32(e.symbols.len))
+    }
+    return symbol
+}
+
+@noinline fn eval_c_global(e: *Evaluator, decl: u32) -> u64 {
+    address := eval_symbol(e, decl).address
+    if address == 0 {
+        return 0
+    }
+    for r in e.c_globals {
+        if r.at == address {
+            return address
+        }
+    }
+    e.c_globals.push(EvalRange.{ .at = address, .size = type_size(e.c, e.c.decls[decl].type) })
+    return address
+}
+
+fn eval_c_invoke(address: u64, x: [*]u64, d: [*]f64, float: bool, variadic: bool) -> u64 {
+    $if !(target_os == .macos and target_arch == .arm64) {
+        if variadic and float {
+            g := bitcast(extern fn(u64, u64, u64, u64, u64, u64, ..) -> f64, address)
+            return bitcast(u64, g(x[0], x[1], x[2], x[3], x[4], x[5], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]))
+        }
+        if variadic {
+            h := bitcast(extern fn(u64, u64, u64, u64, u64, u64, ..) -> u64, address)
+            return h(x[0], x[1], x[2], x[3], x[4], x[5], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7])
+        }
+    }
+    if float {
+        g := bitcast(extern fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> f64, address)
+        return bitcast(u64, g(x[0], x[1], x[2], x[3], x[4], x[5], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]))
+    }
+    h := bitcast(extern fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> u64, address)
+    return h(x[0], x[1], x[2], x[3], x[4], x[5], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7])
+}
+
+fn eval_c_scalar(c: *Checker, type: TypeId) -> bool {
+    return c.types[type].kind in .{.int, .float, .bool, .enum, .packed, .pointer, .many, .fn} and !is_int128(type) or is_nilable(c, type)
+}
+
+enum EvalHeld: u8 {
+    c_fns,
+    addresses,
+    words,
+}
+
+fn eval_stores_words(c: *Checker, type: TypeId) -> bool {
+    item := if is_array(c, type) then TypeId(c.types[type].arg0) else type
+    return is_int(c, item) and type_size(c, item) in .{1, 8} and type_size(c, type) >= 8
+}
+
+fn eval_holds(c: *Checker, type_in: TypeId, held: EvalHeld) -> bool {
+    type := type_in
+    while is_array(c, type) {
+        if held == .words and eval_stores_words(c, type) {
+            return true
+        }
+        type = TypeId(c.types[type].arg0)
+    }
+    if !is_struct(c, type) {
+        if held == .c_fns {
+            return is_c_fn(c, fn_part(c, type))
+        }
+        return c.types[type].kind in .{.pointer, .many, .slice, .fn} or is_nilable(c, type) or held == .words and eval_stores_words(c, type)
+    }
+
+    decl := c.types[type].arg0
+    if held == .words and c.decls[decl].flags.hidden {
+        return true
+    }
+    first := c.decls[decl].members
+    for k in first..first + c.decls[decl].member_count {
+        if eval_holds(c, c.members[k].type, held) {
+            return true
+        }
+    }
+    return false
+}
+
+@cold fn eval_end_c(call: *EvalCall, failure: u32) {
+    eval_c_running = nil
+    libc.end_after(2)
+    e := call.e
+    c := e.c
+    if e.failure == 0 {
+        f := call.f
+        ops := f.code.ops[f.first:f.count]
+        i: u32 = 0
+        while !(ops[i].kind in .{.call_c, .call_value}) or ops[i].b != call.list {
+            i += 1
+        }
+        _ = eval_fail(e, f, i, if call.decl != 0 then failure else failure + EVAL_POINTER_CRASH - EVAL_C_CRASH)
+        e.fail_name = c.decls[call.decl].name
+    }
+
+    report_eval(c, e)
+    settle_diagnostics(c)
+    _ = libc.fflush(nil)
+    _ = libc.alarm(0)
+    out := Writer.{ .file = libc.c_stderr() }
+    write_diagnostics(&out, c)
+    out.flush()
+}
+
+@cold fn eval_unwatch() {
+    for sig, k in EVAL_SIGNALS {
+        _ = libc.sigaction(sig, &eval_outer_actions[k], nil)
+    }
+    eval_watches = false
+}
+
+fn on_c_signal(sig: i32, info: [*]u8, context: [*]u8) {
+    stops := sig in .{libc.SIGINT, libc.SIGTERM}
+    call := eval_c_running
+    if call and libc.getpid() == eval_process {
+        eval_end_c(call, if stops then EVAL_C_STOP else if libc.fills_stack(sig, info, context, LARGEST_C_FRAME) then EVAL_C_STACK else EVAL_C_CRASH)
+        if !stops {
+            libc._exit(1)
+        }
+    }
+    eval_unwatch()
+    if stops {
+        _ = libc.raise(sig)
+    }
+}
+
+fn on_c_exit() {
+    call := eval_c_running
+    if call and libc.getpid() == eval_process {
+        eval_end_c(call, EVAL_C_EXIT)
+        libc._exit(1)
+    }
+}
+
+@cold fn eval_watch() {
+    libc.use_signal_stack()
+    for sig, k in EVAL_SIGNALS {
+        outer := &eval_outer_actions[k]
+        libc.catch_signal(sig, on_c_signal, outer)
+        if sig in .{libc.SIGINT, libc.SIGTERM} and outer.is_ignored() {
+            _ = libc.sigaction(sig, outer, nil)
+        }
+    }
+    eval_process = libc.getpid()
+    eval_watches = true
+    if !eval_sees_exit {
+        _ = libc.atexit(on_c_exit)
+        eval_sees_exit = true
+    }
+}
+
+@noinline fn eval_call_real(e: *Evaluator, f: *EvalFunc, vals: [*]u64, fn_: TypeId, decl: u32, address_in: u64, b: u32, out: *u64) -> u32 {
+    c := e.c
+    list := f.code.extra.ptr + f.first_extra + b
+    if (c.target[0] != TARGET_OS_HOST or c.target[1] != TARGET_ARCH_HOST) and !is_c_math(c, decl) {
+        return EVAL_C_TARGET
+    }
+    params := c.lists.ptr + c.types[fn_].arg0
+    variadic := c.types[fn_].arg1 & FN_VARIADIC != 0
+    n := list[0]
+    if target_os == .macos and target_arch == .arm64 and n > params[0] {
+        return EVAL_C_VARIADIC
+    }
+    ret := return_type(c, fn_)
+    if ret != .void and !eval_c_scalar(c, ret) {
+        return EVAL_C_SIGNATURE
+    }
+
+    x: [EVAL_C_INTS]u64 = undefined
+    x[0..EVAL_C_INTS] = 0
+    d: [EVAL_C_FLOATS]f64 = undefined
+    d[0..EVAL_C_FLOATS] = 0.0
+    nx: u32 = 0
+    nd: u32 = 0
+    points := false
+    for k in 0..n {
+        at := list[1 + k]
+        type := if k < params[0] then TypeId(params[1 + k]) else eval_operand_type(f, at)
+        if !eval_c_scalar(c, type) or is_pointer(c, type) and eval_holds(c, TypeId(c.types[type].arg0), .c_fns) {
+            return EVAL_C_SIGNATURE
+        }
+        v := eval_operand(f, vals, at)
+        if ir.slot_fn(v) != 0 and fn_part(c, type) != .none {
+            failure := eval_callback(e, ir.slot_fn(v), &v)
+            if failure != 0 {
+                return failure
+            }
+        }
+        if eval_ty(c, type).float {
+            if nd == EVAL_C_FLOATS {
+                return EVAL_C_SIGNATURE
+            }
+            d[nd] = bitcast(f64, v)
+            nd += 1
+            continue
+        }
+        if nx == EVAL_C_INTS {
+            return EVAL_C_SIGNATURE
+        }
+        if v == 0 and is_pointer(c, type) or v != 0 and (is_pointer(c, type) or is_nilable(c, type)) and !eval_foreign(e, v, 0) and !eval_valid(e, v, 0) {
+            return EVAL_ACCESS
+        }
+        points = points or v != 0 and (is_pointer(c, type) or is_nilable(c, type))
+        x[nx] = v
+        nx += 1
+    }
+    if points {
+        eval_lend(e)
+    }
+
+    symbol := if address_in != 0 then EvalSymbol.{ .address = address_in } else eval_symbol(e, decl)
+    if symbol.address == 0 {
+        return EVAL_C_MISSING
+    }
+    if !eval_watches {
+        eval_watch()
+    }
+    if symbol.exits and libc.getpid() == eval_process {
+        e.fail_name = c.decls[decl].name
+        return EVAL_C_ENDS
+    }
+
+    t := eval_ty(c, ret)
+    call := EvalCall.{ .e = e, .f = f, .decl = decl, .list = b }
+    eval_c_running = &call
+    eval_thread = libc.pthread_self()
+    r := eval_c_invoke(symbol.address, x[0..].ptr, d[0..].ptr, t.float, variadic)
+    eval_c_running = nil
+    if e.failure != 0 {
+        return e.failure
+    }
+    out.* = if ret == .void then 0 else if t.float then eval_canon(r, EvalTy.{ .bits = t.bits }) else eval_canon(r, t)
+    return 0
+}
+
+@cold fn eval_foreign_failure(e: *Evaluator, decl: u32, k: u32, x: [3]u64) -> u32 {
+    if !(k in 4..=7) or x[2] == 0 {
+        return 0
+    }
+    n := x[2]
+    owned := e.c.decls[decl].flags.runtime
+    to := eval_foreign(e, x[0], n) or (if k == 7 then eval_valid(e, x[0], n) else eval_writable(e, x[0], n))
+    from := k == 6 or eval_foreign(e, x[1], n) or eval_valid(e, x[1], n)
+    return if to and from and !owned then 0 else if k == 7 then EVAL_ACCESS else eval_unwritable(e, x[0], n)
+}
+
+@noinline fn eval_call_c(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, a: u32, b: u32, out: *u64) -> u32 {
+    c := e.c
+    k := eval_c_name(c, a)
+    list := f.code.extra.ptr + f.first_extra + b
+    n := list[0]
+    if k == EVAL_NONE {
+        return eval_call_real(e, f, vals, c.decls[a].type, a, 0, b, out)
+    }
+    if n != eval_c_arity[k] {
+        return EVAL_UNSUPPORTED
+    }
+    x: [3]u64 = .[0, 0, 0]
+    for j in 0..n {
+        x[j] = eval_operand(f, vals, list[1 + j])
+    }
+    if k > 1 and (eval_foreign(e, x[0], 1) or k in .{4, 5, 7} and eval_foreign(e, x[1], 1)) {
+        fail := eval_foreign_failure(e, a, k, x)
+        return if fail != 0 then fail else eval_call_real(e, f, vals, c.decls[a].type, a, 0, b, out)
+    }
+
+    v: u64 = 0
+    switch k {
+        0 => {
+            v = eval_malloc(e, x[0])
+            if v == 0 {
+                return EVAL_MEMORY
+            }
+        }
+        1 => {
+            size := x[0] *% x[1]
+            if x[0] != 0 and size / x[0] != x[1] {
+                return EVAL_MEMORY
+            }
+            v = eval_malloc(e, size)
+            if v == 0 {
+                return EVAL_MEMORY
+            }
+        }
+        2 => {
+            if x[0] == 0 {
+                v = eval_malloc(e, x[1])
+                if v == 0 {
+                    return EVAL_MEMORY
+                }
+            } else {
+                old := eval_block(e, x[0])
+                if old == EVAL_NONE {
+                    return EVAL_ACCESS
+                }
+                v = eval_malloc(e, x[1])
+                if v == 0 {
+                    return EVAL_MEMORY
+                }
+                eval_move(v, x[0], min(e.allocs[old].size, x[1]))
+                e.allocs[old].live = false
+            }
+        }
+        3 => {
+            if x[0] != 0 {
+                old := eval_block(e, x[0])
+                if old == EVAL_NONE {
+                    return EVAL_ACCESS
+                }
+                e.allocs[old].live = false
+            }
+        }
+        4, 5 => {
+            if x[2] != 0 and (!eval_writable(e, x[0], x[2]) or !eval_valid(e, x[1], x[2])) {
+                return eval_unwritable(e, x[0], x[2])
+            }
+            eval_move(x[0], x[1], x[2])
+            v = x[0]
+        }
+        6 => {
+            if x[2] != 0 and !eval_writable(e, x[0], x[2]) {
+                return eval_unwritable(e, x[0], x[2])
+            }
+            if x[2] != 0 {
+                bitcast([*]u8, x[0])[0:x[2]] = u8(x[1] & 255)
+            }
+            v = x[0]
+        }
+        7 => {
+            if x[2] != 0 and (!eval_valid(e, x[0], x[2]) or !eval_valid(e, x[1], x[2])) {
+                return EVAL_ACCESS
+            }
+            r: i64 = 0
+            for j in 0..x[2] {
+                p := bitcast([*]u8, x[0])[j]
+                q := bitcast([*]u8, x[1])[j]
+                if p != q {
+                    r = if p < q then -1 else 1
+                    break
+                }
+            }
+            v = eval_canon(bitcast(u64, r), eval_ty(c, type))
+        }
+        _ => {
+            v = eval_strlen(e, x[0])
+            if v == EVAL_NONE {
+                return EVAL_ACCESS
+            }
+        }
+    }
+    out.* = v
+    return 0
+}
+
+fn eval_called(c: *Checker, word: u64) -> u32 {
+    decl := ir.slot_fn(word)
+    return if c.decls[decl].body != NO_BODY then decl else 0
+}
+
+@noinline fn eval_call_value(e: *Evaluator, f: *EvalFunc, vals: [*]u64, a: u32, b: u32, out: *u64) -> u32 {
+    address := eval_operand(f, vals, a)
+    if address == 0 {
+        return ir.TRAP_NIL
+    }
+    type := eval_operand_type(f, a)
+    if ir.slot_fn(address) != 0 {
+        return eval_call_c(e, f, vals, return_type(e.c, type), ir.slot_fn(address), b, out)
+    }
+    return eval_call_real(e, f, vals, type, 0, address, b, out)
+}
+
+@noinline fn eval_enter(k: u32, x: [*]u64, d: [*]f64) -> u64 {
+    call := eval_c_running
+    if !call or call.e.failure != 0 or libc.pthread_self() != eval_thread {
+        return 0
+    }
+    eval_c_running = nil
+    defer eval_c_running = call
+
+    e := call.e
+    c := e.c
+    index := c.decls[c.callbacks[k]].func - 1
+    f := eval_func(c, index)
+    maps := eval_maps_of(e, index, &f)
+
+    args: [EVAL_C_INTS + EVAL_C_FLOATS]u64 = undefined
+    nx: u32 = 0
+    nd: u32 = 0
+    for p in 0..f.nparams {
+        t := eval_ty(c, f.code.slots[f.first_slot + p].type)
+        if t.float {
+            args[p] = eval_canon(bitcast(u64, d[nd]), EvalTy.{ .bits = t.bits })
+            nd += 1
+        } else {
+            args[p] = eval_canon(x[nx], t)
+            nx += 1
+        }
+    }
+
+    context := e.context
+    e.context = 0
+    out: [8]u64 = undefined
+    out[0..8] = 0
+    failure := eval_run(e, &f, maps, args[0..].ptr, out[0..].ptr)
+    e.context = context
+    return if failure == 0 then out[0] else 0
+}
+
+$for k in 0..EVAL_CALLBACKS {
+    fn $("eval_entry_", k)(x0: u64, x1: u64, x2: u64, x3: u64, x4: u64, x5: u64, d0: f64, d1: f64, d2: f64, d3: f64, d4: f64, d5: f64, d6: f64, d7: f64) -> u64 {
+        x: [EVAL_C_INTS]u64 = .[x0, x1, x2, x3, x4, x5]
+        d: [EVAL_C_FLOATS]f64 = .[d0, d1, d2, d3, d4, d5, d6, d7]
+        return eval_enter(k, x[0..].ptr, d[0..].ptr)
+    }
+
+    fn $("eval_float_entry_", k)(x0: u64, x1: u64, x2: u64, x3: u64, x4: u64, x5: u64, d0: f64, d1: f64, d2: f64, d3: f64, d4: f64, d5: f64, d6: f64, d7: f64) -> f64 {
+        x: [EVAL_C_INTS]u64 = .[x0, x1, x2, x3, x4, x5]
+        d: [EVAL_C_FLOATS]f64 = .[d0, d1, d2, d3, d4, d5, d6, d7]
+        return bitcast(f64, eval_enter(k, x[0..].ptr, d[0..].ptr))
+    }
+}
+
+fn eval_fill_entries() {
+    $for k in 0..EVAL_CALLBACKS {
+        g: extern fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> u64 = $meta.ident("eval_entry_", k)
+        h: extern fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> f64 = $meta.ident("eval_float_entry_", k)
+        eval_entries[2 * k] = bitcast(u64, g)
+        eval_entries[2 * k + 1] = bitcast(u64, h)
+    }
+}
+
+fn eval_c_callable(c: *Checker, fn_: TypeId) -> bool {
+    params := c.lists.ptr + c.types[fn_].arg0
+    ret := return_type(c, fn_)
+    if c.types[fn_].arg1 & FN_REST or ret != .void and !eval_c_scalar(c, ret) {
+        return false
+    }
+    nx: u32 = 0
+    nd: u32 = 0
+    for k in 0..params[0] {
+        type := TypeId(params[1 + k])
+        if !eval_c_scalar(c, type) {
+            return false
+        }
+        if eval_ty(c, type).float {
+            nd += 1
+        } else {
+            nx += 1
+        }
+    }
+    return nx <= EVAL_C_INTS and nd <= EVAL_C_FLOATS
+}
+
+@noinline fn eval_callback(e: *Evaluator, decl: u32, out: *u64) -> u32 {
+    c := e.c
+    d := &c.decls
+    if d[decl].body == NO_BODY {
+        out.* = eval_symbol(e, decl).address
+        return if out.* != 0 then 0 else EVAL_C_MISSING
+    }
+    fn_ := d[decl].type
+    ret := return_type(c, fn_)
+    if !eval_c_callable(c, fn_) {
+        return EVAL_C_SIGNATURE
+    }
+    if d[decl].func == 0 {
+        need_body(c, decl, d[decl].file, c.files[d[decl].file].nodes.tokens[d[decl].root])
+    }
+    if d[decl].func == 0 or c.ir.funcs[d[decl].func - 1].failed {
+        return EVAL_REPORTED
+    }
+
+    slot := EVAL_NONE
+    for k in 0..EVAL_CALLBACKS {
+        if c.callbacks[k] == decl {
+            slot = k
+            break
+        }
+        if c.callbacks[k] == 0 and slot == EVAL_NONE {
+            slot = k
+        }
+    }
+    if slot == EVAL_NONE {
+        return EVAL_C_CALLBACKS
+    }
+    if eval_entries[0] == 0 {
+        eval_fill_entries()
+    }
+    c.callbacks[slot] = decl
+    out.* = eval_entries[2 * slot + u32(eval_ty(c, ret).float)]
+    return 0
+}
+
+pub fn eval_release(e: *Evaluator) {
+    while e.changes.len != 0 {
+        old := e.changes.pop()
+        place := eval_place_at(e, old.at)!!
+        place.run = old.run
+        if old.run == 0 {
+            eval_reset(e.c, place.*)
+        } else {
+            bitcast([*]u8, old.at)[0:place.size] = e.outer_bytes[old.bytes:place.size]
+        }
+    }
+    e.changes.free()
+    e.outer_bytes.free()
+    e.c.eval_heap = e.heap
+    e.c.eval_used = e.base
+    e.allocs.free()
+    e.c_globals.free()
+    e.symbols.free()
+    e.symbol_index.free_ids()
+    e.casts.free()
+    e.cast_index.free_ids()
+    e.items.free()
+    e.item_index.free_ids()
+    e.blocks.free()
+    e.marks.free()
+    e.clears.free()
+}
+
+fn eval_push_entry(c: *Checker, node: u32, value: Operand) -> u32 {
+    if c.code_entries.len + c.code_stack.len >= CODE_LIMIT {
+        return EVAL_MEMORY
+    }
+    c.code_stack.push(CodeEntry.{ node, value })
+    return 0
+}
+
+fn eval_text(c: *Checker, n: u64) -> u32 {
+    if u64(c.code_text.len) + n > u64(DATA_LIMIT) {
+        return EVAL_MEMORY
+    }
+    c.code_text.reserve(int(n))
+    return 0
+}
+
+fn eval_site_token(c: *Checker, node: u32) -> u32 {
+    file := c.code_opens[c.code_opens.len - 1].value.file
+    return c.files[file].nodes.tokens[node]
+}
+
+fn eval_site_file(c: *Checker) -> u32 {
+    return c.code_opens[c.code_opens.len - 1].value.file
+}
+
+@noinline fn eval_site_value(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, x: [*]u32) -> u32 {
+    c := e.c
+    bits := eval_operand(f, vals, x[1])
+    if type == .code {
+        return eval_push_entry(c, x[0], Operand.{ .type = .code, .ref = c.exacts.from_int(bitcast(int, bits)) })
+    }
+    if type == .type_value {
+        return if holds_type(c, bits) then eval_push_entry(c, x[0], Operand.{ .type = .type, .ref = u32(type_of_id(c, bits)) }) else EVAL_TYPE
+    }
+    if type == .string {
+        n := eval_operand(f, vals, x[2])
+        if n != 0 and !eval_valid(e, bits, n) {
+            return EVAL_ACCESS
+        }
+        at := reserve_bytes(c, eval_site_file(c), eval_site_token(c, x[0]), n + 1)
+        if at == NO_SLOT {
+            return EVAL_REPORTED
+        }
+        data := c.ir.data.ptr
+        if n != 0 {
+            data[at:n] = bitcast([*]u8, bits)[0:n]
+        }
+        data[u64(at) + n] = 0
+        return eval_push_entry(c, x[0], add_string(c, at, u32(n)))
+    }
+    t := eval_ty(c, type)
+    if t.float and !eval_finite(bits, t.bits) {
+        report(c, eval_site_file(c), eval_site_token(c, x[0]), .eval_float)
+        return EVAL_REPORTED
+    }
+    return eval_push_entry(c, x[0], Operand.{ .type = type, .ref = bits_exact(c, type, eval_canon(bits, t)) })
+}
+
+@noinline fn eval_part(e: *Evaluator, f: *EvalFunc, vals: [*]u64, type: TypeId, x: [*]u32, constant: bool = false) -> u32 {
+    c := e.c
+    if !constant and type == .string {
+        p := eval_operand(f, vals, x[1])
+        n := eval_operand(f, vals, x[2])
+        if n != 0 and !eval_valid(e, p, n) {
+            return EVAL_ACCESS
+        }
+        if eval_text(c, n) != 0 {
+            return EVAL_MEMORY
+        }
+        if n != 0 {
+            c.code_text.push_all(bitcast([*]u8, p)[0:n])
+        }
+        return 0
+    }
+
+    o := Operand.{ .type = type, .ref = x[1] }
+    if !constant {
+        o.ref = bits_exact(c, type, eval_canon(eval_operand(f, vals, x[1]), eval_ty(c, type)))
+    }
+    n := write_hole_part(c, o)
+    if n == HOLE_INVALID {
+        return EVAL_NO_MEMBER
+    }
+    if eval_text(c, n) != 0 {
+        return EVAL_MEMORY
+    }
+    _ = write_hole_part(c, o, c.code_text.extend(int(n)).ptr)
+    return 0
+}
+
+fn eval_take_name(e: *Evaluator) -> NameId {
+    c := e.c
+    text := c.code_text.ptr + e.text_base
+    len := u32(c.code_text.len) - e.text_base
+    c.code_text.resize(e.text_base)
+    return kept_name(c, text, len)
+}
+
+@noinline fn eval_name(e: *Evaluator, node: u32) -> u32 {
+    c := e.c
+    name := eval_take_name(e)
+    text := c.names.get(name)
+    if !is_name_text(text.text, u64(text.len)) {
+        refuse_name(c, eval_site_file(c), eval_site_token(c, node), name)
+        return EVAL_REPORTED
+    }
+    return eval_push_entry(c, node, Operand.{ .ref = u32(name) })
+}
+
+@noinline fn eval_drop_opens(e: *Evaluator) {
+    c := e.c
+    while c.code_opens.len > e.opens_base and c.code_opens[c.code_opens.len - 1].depth >= e.depth {
+        c.code_stack.resize(c.code_opens.pop().mark)
+    }
+}
+
+@noinline fn eval_close(e: *Evaluator, open: u32, out: *u64) -> u32 {
+    c := e.c
+    while c.code_opens.len > e.opens_base {
+        top := &c.code_opens[c.code_opens.len - 1]
+        if top.depth == e.depth and top.open == open {
+            break
+        }
+        c.code_stack.resize(top.mark)
+        _ = c.code_opens.pop()
+    }
+    if c.code_opens.len == e.opens_base {
+        return EVAL_UNSUPPORTED
+    }
+
+    r := c.code_opens.pop()
+    n := u32(c.code_stack.len) - r.mark
+    v := r.value
+    v.first = u32(c.code_entries.len)
+    v.count = n
+    c.code_entries.push_all(c.code_stack[r.mark:n])
+    c.codes.push(v)
+    c.code_stack.resize(r.mark)
+    out.* = u64(c.codes.len)
+    return 0
+}
+
+@noinline fn eval_parse(e: *Evaluator, f: *EvalFunc, vals: [*]u64, i: u32, x: [*]u32, out: *u64) -> u32 {
+    c := e.c
+    p := eval_operand(f, vals, x[0])
+    n := eval_operand(f, vals, x[1])
+    if n > u64(DATA_LIMIT) {
+        return EVAL_MEMORY
+    }
+    if n != 0 and !eval_valid(e, p, n) {
+        return EVAL_ACCESS
+    }
+    file := c.decls[f.decl].file
+    token := eval_token(f, i)
+    if token == EVAL_NONE {
+        token = c.files[file].nodes.tokens[c.decls[f.decl].root]
+    }
+    handle := parse_text(c, file, token, if n != 0 then bitcast([*]u8, p) else e.memory, n)
+    if handle == 0 {
+        return EVAL_REPORTED
+    }
+    out.* = u64(handle)
+    return 0
+}
+
+@noinline fn eval_quote(e: *Evaluator, f: *EvalFunc, vals: [*]u64, i: u32, type: TypeId, a: u32, b: u32, out: *u64) -> u32 {
+    c := e.c
+    if a == ir.QUOTE_CLOSE {
+        return eval_close(e, b, out)
+    }
+    if a == ir.QUOTE_NAME {
+        return eval_name(e, b)
+    }
+
+    x := f.code.extra.ptr + f.first_extra + b
+    if a == ir.QUOTE_PARSE {
+        return eval_parse(e, f, vals, i, x, out)
+    }
+    if a == ir.QUOTE_OPEN {
+        if c.codes.len >= CODE_LIMIT {
+            return EVAL_MEMORY
+        }
+        c.code_opens.push(CodeOpen.{
+            .open = i,
+            .depth = e.depth,
+            .mark = u32(c.code_stack.len),
+            .value = CodeValue.{ .file = x[0], .begin = x[1], .end = x[2], .first_item = x[3], .nitems = x[4], .kind = CodeKind(u8(x[5])) },
+        })
+        return 0
+    }
+    if a == ir.QUOTE_CONST {
+        return eval_push_entry(c, x[0], Operand.{ .type = TypeId(x[2]), .ref = x[1] })
+    }
+    if a == ir.QUOTE_VALUE {
+        return eval_site_value(e, f, vals, type, x)
+    }
+    if a == ir.QUOTE_PART_CONST {
+        return eval_part(e, f, vals, TypeId(x[2]), x, .constant = true)
+    }
+    return eval_part(e, f, vals, type, x)
+}
+
+@noinline fn eval_ident(e: *Evaluator, f: *EvalFunc, token: u32, out: *u64) -> u32 {
+    c := e.c
+    file := c.decls[f.decl].file
+    name := eval_take_name(e)
+    text := c.names.get(name)
+    if !is_name_text(text.text, u64(text.len)) {
+        refuse_name(c, file, token, name)
+        return EVAL_REPORTED
+    }
+    h := parse_text(c, file, token, text.text, u64(text.len), .made = true)
+    if h == 0 {
+        return EVAL_REPORTED
+    }
+    out.* = u64(h)
+    return 0
+}
+
+fn print_bindings(w: *Writer, c: *Checker, copy: u32, gen: u32) -> bool {
+    if copy == 0 or c.copies[copy].gen != gen {
+        return false
+    }
+    earlier := print_bindings(w, c, c.copies[copy].parent, gen)
+    w.write(if earlier then ", " else "")
+    v := c.copies[copy].value
+    if v.type == .type {
+        print_type(w, c, TypeId(v.ref))
+    } else {
+        exact.write_number(w, &c.exacts, v.ref)
+    }
+    return true
+}
+
+fn has_flag(c: *Checker, type: TypeId) -> bool {
+    return is_flag_optional(c, type) or is_memory_optional(c, type)
+}
+
+fn slot_value(c: *Checker, m: *EvalMaps, frame: [*]u8, slot: u32, type: TypeId, room: [*]u8) -> [*]u8 {
+    at := frame + m.offsets[slot]
+    if !is_flag_optional(c, type) {
+        return at
+    }
+
+    size := type_size(c, without_nil(c, type))
+    room[0:size] = at[0:size]
+    room[size] = at[8]
+    return room
+}
+
+fn eval_mark_place(c: *Checker, type: TypeId, at: u64) -> u64 {
+    decl := c.types[type].arg0
+    last := c.decls[decl].members + c.decls[decl].member_count - 1
+    return at + field_offset(c, field_layout(c, decl, last))
+}
+
+fn eval_lacks_value(c: *Checker, type: TypeId, at: u64) -> bool {
+    mark := eval_mark_place(c, type, at)
+    if is_outcome(c, type) {
+        return outcome_value(c, type) != .void and bitcast(*u16, mark).* != 0
+    }
+    return !bitcast(*bool, mark).*
+}
+
+fn eval_write_value(e: *Evaluator, w: *Writer, type: TypeId, p: [*]u8) {
+    c := e.c
+    size := type_size(c, type)
+    bits := load_bits(p, size)
+    if has_flag(c, type) {
+        inner := without_nil(c, type)
+        if p[type_size(c, inner)] != 0 {
+            eval_write_value(e, w, inner, p)
+        } else {
+            w.write("nil")
+        }
+    } else if bits == 0 and is_nilable(c, type) {
+        w.write("nil")
+    } else if type == .type_value and holds_type(c, bits) {
+        print_type(w, c, type_of_id(c, bits))
+    } else if type == .string or present_type(c, type) == .cstring {
+        n := if type == .string then mem.unaligned_load(u64, p + 8) else eval_strlen(e, bits)
+        if n == 0 or n != EVAL_NONE and eval_valid(e, bits, n) {
+            print_bytes(w, if n != 0 then bitcast([*]u8, bits) else e.memory, n)
+        } else {
+            w.write("…")
+            e.hidden = 0
+        }
+    } else if c.types[type].kind == .float {
+        print_float(w, bits, c.types[type].arg0)
+    } else if is_int128(type) {
+        exact.write_number(w, &c.exacts, wide_exact(c, type, bits, mem.unaligned_load(u64, p + 8)))
+    } else if c.types[type].kind in .{.int, .bool, .enum, .uintptr, .error} {
+        print_bits(w, c, type, eval_canon(bits, eval_ty(c, type)))
+    } else if is_outcome(c, type) {
+        code := bitcast(*u16, eval_mark_place(c, type, bitcast(u64, p))).*
+        if code != 0 {
+            print_bits(w, c, .error, u64(code))
+        } else {
+            eval_write_value(e, w, outcome_value(c, type), p)
+        }
+    } else {
+        w.write("…")
+    }
+}
+
+@noinline fn eval_call_name(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8) -> NameId {
+    c := e.c
+    d := &c.decls
+    text: ?*u8 = nil
+    size: u64 = 0
+    stream := libc.open_memstream(bitcast(?*?*u8, &text), &size)
+    w := Writer.{ .file = stream!! }
+    gen := if d[f.decl].flags.instance then c.copies[d[f.decl].copy].gen else f.decl
+    print_name(&w, c, d[gen].name)
+    w.write_byte('(')
+    shown := print_bindings(&w, c, d[f.decl].copy, gen)
+    slot: u32 = 0
+    first := d[f.decl].members
+    room: [16]u8 = undefined
+    for i in 0..d[f.decl].member_count {
+        type := c.members[first + i].type
+        w.write(if i != 0 or shown then ", " else "")
+        eval_write_value(e, &w, type, slot_value(c, m, frame, slot, type, room[0..].ptr))
+        slot += u32(is_pair_type(c, type)) + 1
+    }
+    w.write_byte(')')
+    w.flush()
+    _ = libc.fclose(stream)
+    name := kept_text(c, bitcast([*]u8, text!!), size)
+    libc.free(bitcast(?[*]u8, text))
+    return name
+}
+
+fn bytes_hash(p: [*]u8, n: u64) -> u64 {
+    h := n *% 0x9E3779B97F4A7C15
+    for i in u64(0)..n {
+        h = (h ^ u64(p[i])) *% 0xFF51AFD7ED558CCD
+    }
+    return h
+}
+
+fn address_hash(e: *Evaluator, word: u64) -> u64 {
+    base := bitcast(u64, e.memory) + EVAL_DATA
+    return if word -% base < EVAL_SIZE - EVAL_DATA then base + u64(e.c.decls.len) else word
+}
+
+fn content_hash(e: *Evaluator, type: TypeId, p: [*]u8) -> u64 {
+    c := e.c
+    k := c.types[type].kind
+    size := type_size(c, type)
+    if has_flag(c, type) {
+        inner := without_nil(c, type)
+        present := p[type_size(c, inner)] != 0
+        return if present then (content_hash(e, inner, p) ^ 0x9E3779B97F4A7C15) *% 0xFF51AFD7ED558CCD else 1
+    }
+    if type == .string or is_slice(c, type) {
+        q := mem.unaligned_load(u64, p)
+        n := mem.unaligned_load(u64, p + 8)
+        h := n *% 0x9E3779B97F4A7C15
+        elem := TypeId(c.types[type].arg0)
+        each := type_size(c, elem)
+        if n == 0 or each == 0 {
+            return h
+        }
+        if eval_place_at(e, q) != nil or !eval_valid(e, q, n * each) {
+            return (h ^ q) *% 0xFF51AFD7ED558CCD
+        }
+        if type == .string {
+            return bytes_hash(bitcast([*]u8, q), n)
+        }
+        for i in u64(0)..n {
+            h = (h ^ content_hash(e, elem, bitcast([*]u8, q) + i * each)) *% 0xFF51AFD7ED558CCD
+        }
+        return h
+    }
+    if present_type(c, type) == .cstring {
+        q := mem.unaligned_load(u64, p)
+        n := if eval_place_at(e, q) == nil then eval_strlen(e, q) else EVAL_NONE
+        return if n != EVAL_NONE then bytes_hash(bitcast([*]u8, q), n) else address_hash(e, q)
+    }
+    if k == .array {
+        elem := TypeId(c.types[type].arg0)
+        each := type_size(c, elem)
+        h := c.types[type].arg1
+        for i in u64(0)..c.types[type].arg1 {
+            h = (h ^ content_hash(e, elem, p + i * each)) *% 0xFF51AFD7ED558CCD
+        }
+        return h
+    }
+    if k == .struct {
+        decl := c.types[type].arg0
+        h: u64 = 0x9E3779B97F4A7C15
+        if c.decls[decl].kind == .union and eval_holds(c, type, .addresses) {
+            for i in 0..size / 8 {
+                h = (h ^ address_hash(e, mem.unaligned_load(u64, p + i * 8))) *% 0xFF51AFD7ED558CCD
+            }
+            return h
+        }
+        first := c.decls[decl].members
+        if c.decls[decl].kind == .tagged {
+            live := stored_member(c, decl, p)
+            h = (h ^ content_hash(e, c.members[first].type, p)) *% 0xFF51AFD7ED558CCD
+            at := member_offset(c, decl, first + 1)
+            return if live != .void then (h ^ content_hash(e, live, p + at)) *% 0xFF51AFD7ED558CCD else h
+        }
+        end := first + c.decls[decl].member_count
+        if is_hidden(c, type) and eval_lacks_value(c, type, bitcast(u64, p)) {
+            first = end - 1
+        }
+        for i in first..end {
+            h = (h ^ content_hash(e, c.members[i].type, p + member_offset(c, decl, i))) *% 0xFF51AFD7ED558CCD
+        }
+        return h
+    }
+    if size > 8 {
+        return bytes_hash(p, size)
+    }
+    bits := load_bits(p, size)
+    return if holds_address(c, type) then address_hash(e, bits) else bits
+}
+
+fn captured(c: *Checker, m: *EvalMaps, frame: [*]u8, cap: Capture, room: [*]u8) -> [*]u8 {
+    at := frame + m.offsets[cap.slot]
+    return if cap.lent then bitcast(*[*]u8, at).* else if cap.anchored then at else slot_value(c, m, frame, cap.slot, cap.type, room)
+}
+
+fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site: TypeSite, token: u32) -> u32 {
+    c := e.c
+    d := &c.decls
+    inst := u32(d.len)
+    root := site.end - 1
+    kinds := c.files[site.file].nodes.kinds
+    type := add_type(c, decl_type_kind(kinds[root]), inst)
+    d.push(Decl.{
+        .kind = declared_kind(kinds, site.node + 1, root),
+        .flags = DeclFlags.{ .instance = true },
+        .phase = PHASE_CHECKED,
+        .file = site.file,
+        .first = site.node + 1,
+        .root = root,
+        .type = type,
+    })
+    nallocs := e.allocs.len
+    ncasts := e.casts.len
+    copy := d[f.decl].copy
+    kept := true
+    room: [16]u8 = undefined
+    for k in site.first..site.first + site.count {
+        cap := c.captures[k]
+        e.keep_file = site.file
+        e.keep_token = c.files[site.file].nodes.tokens[cap.node]
+        v := if cap.slot == NO_SLOT then cap.value else keep_capture(e, cap.type, captured(c, m, frame, cap, room[0..].ptr))
+        if v.type == .none {
+            kept = false
+            break
+        }
+        copy = add_copy(c, ForCopy.{ .gen = inst, .node = cap.node, .value = v, .parent = copy, .name = node_name(c, site.file, cap.node) })
+    }
+    e.allocs.resize(nallocs)
+    e.casts.resize(ncasts)
+    e.sees_locals = false
+    if !kept {
+        return 0
+    }
+
+    d[inst].copy = copy
+    d[inst].link = f.decl
+    d[inst].name = if site.naming == NAME_BY_CALL then eval_call_name(e, f, m, frame) else if site.naming != 0 then d[site.naming].name else .none
+    d[inst].phase = PHASE_DECLARED
+    need(c, inst, site.file, token)
+    if d[inst].name == .none {
+        d[inst].name = shape_name(c, inst)
+    }
+    return inst
+}
+
+@noinline fn eval_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, x: [*]u32, out: *u64) -> u32 {
+    c := e.c
+    token := x[0]
+    site := c.type_sites[x[1]]
+    base := u32(c.generic_args.len)
+    add_generic_arg(c, GenericArg.{ .value = u64(f.decl), .kind = GENERIC_CAPTURE })
+    room: [16]u8 = undefined
+    for k in site.first..site.first + site.count {
+        cap := c.captures[k]
+        value := if cap.slot == NO_SLOT then u64(cap.value.type) << 32 | u64(cap.value.ref) else content_hash(e, cap.type, captured(c, m, frame, cap, room[0..].ptr))
+        add_generic_arg(c, GenericArg.{ .value = value, .node = cap.node, .kind = GENERIC_CAPTURE })
+    }
+    n := u32(c.generic_args.len) - base
+    gen := 0x80000000 | x[1]
+    hash := instance_hash(c, gen, base, n)
+    inst := find_instance(c, gen, base, n, hash)
+    if inst != 0 {
+        c.generic_args.resize(base)
+    } else {
+        ndiags := c.diags.len
+        inst = make_type_expr(e, f, m, frame, site, token)
+        if inst != 0 and (c.diags.len == ndiags or !drops_errors(c)) {
+            _ = add_instance(c, hash, Instance.{ .decl = inst, .generic = gen, .args = base, .nargs = n, .file = site.file, .token = token })
+        } else {
+            c.generic_args.resize(base)
+        }
+        if inst == 0 {
+            return EVAL_REPORTED
+        }
+    }
+    out.* = type_id(c, site.file, token, c.decls[inst].type)
+    return 0
+}
+
+@noinline fn eval_meta(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, vals: [*]u64, a: u32, b: u32, out: *u64) -> u32 {
+    c := e.c
+    name := NameId(a)
+    if name == .ident {
+        return eval_ident(e, f, b, out)
+    }
+    x := f.code.extra.ptr + f.first_extra + b
+    if name == .type {
+        return eval_type_expr(e, f, m, frame, x, out)
+    }
+    bits := eval_operand(f, vals, x[1])
+    if name in .{.own_answers, .find} {
+        found := name == .own_answers or type_of_id(c, bits) != .none
+        out.* = if name == .own_answers or !found then u64(found) else bits
+        e.second = u64(found)
+        return 0
+    }
+    if !holds_type(c, bits) {
+        return EVAL_TYPE
+    }
+
+    t := type_of_id(c, bits)
+    file := c.decls[f.decl].file
+    token := x[1 + x[0]]
+    if name == .kind {
+        out.* = u64(meta_kind_of(c, t))
+        return 0
+    }
+    if name in .{.number_form, .fixed_count} {
+        out.* = if name == .number_form then u64(number_form(c, t)) else bitcast(u64, fixed_count(c, t))
+        return 0
+    }
+    if name in .{.own_size, .own_align} {
+        n := layout_value(c, file, token, t, name == .own_size)
+        out.* = if n.type != .none then c.exacts.low_bits(value_of(n)) else 0
+        return if n.type != .none then 0 else EVAL_REPORTED
+    }
+    if asks_late(c, name, t) and !looks_inside(c, file) {
+        report(c, file, token, .meta_late)
+        return EVAL_REPORTED
+    }
+    r := if name == .elem then meta_elem(c, file, token, t) else if name == .fields then meta_fields(c, file, token, t) else meta_type_name(c, file, token, t)
+    if r.type == .none {
+        return EVAL_REPORTED
+    }
+    if name == .elem {
+        out.* = type_id(c, file, token, TypeId(r.ref))
+        return 0
+    }
+    if !eval_sync_data(e) {
+        return EVAL_MEMORY
+    }
+    at := if name == .fields then r.ref else c.strings[r.ref].offset
+    out.* = bitcast(u64, e.memory) + u64(at)
+    e.second = if name == .fields then c.types[r.type].arg1 else u64(c.strings[r.ref].length)
+    return 0
+}
+
+fn eval_replicate(v: u64, bits_: u32) -> u64 {
+    if bits_ >= 64 {
+        return v
+    }
+    lane := v & (u64(1) << bits_) - 1
+    r: u64 = 0
+    s: u32 = 0
+    while s < 64 {
+        r |= lane << s
+        s += bits_
+    }
+    return r
+}
+
+fn eval_lanes(c: *Checker, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8, x: u32, out: [*]u64) {
+    out[0:8] = 0
+    if x & IR_CONST == 0 {
+        if m.wide[x] == EVAL_NONE {
+            out[0] = vals[x]
+        } else {
+            out[0:8] = bitcast([*]u64, wide + m.wide[x])[0:8]
+        }
+        return
+    }
+
+    k := f.code.consts.ptr + f.first_const + (x & ~u32(IR_CONST))
+    if is_int128(k[0].type) {
+        out[0] = k[0].bits
+        out[1] = k[1].bits
+    } else if c.types[k[0].type].kind == .vector {
+        r := eval_replicate(k[0].bits, eval_ty(c, TypeId(c.types[k[0].type].arg0)).bits)
+        out[0:8] = r
+    } else {
+        out[0] = k[0].bits
+    }
+}
+
+fn eval_shift_count(f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8, x: u32) -> u64 {
+    if x & IR_CONST != 0 {
+        k := f.code.consts.ptr + f.first_const + (x & ~u32(IR_CONST))
+        return if is_int128(k[0].type) and k[1].bits != 0 then ~u64(0) else k[0].bits
+    }
+    if m.wide[x] == EVAL_NONE {
+        return vals[x]
+    }
+    w := bitcast([*]u64, wide + m.wide[x])
+    return if is_int128(eval_operand_type(f, x)) and w[1] != 0 then ~u64(0) else w[0]
+}
+
+fn eval_set_lanes(m: *EvalMaps, vals: [*]u64, wide: [*]u8, i: u32, w: [*]u64) {
+    if m.wide[i] == EVAL_NONE {
+        vals[i] = w[0]
+        return
+    }
+    bitcast([*]u64, wide + m.wide[i])[0:8] = w[0:8]
+}
+
+fn eval_get_lane(w: [*]u64, k: u32, t: EvalTy) -> u64 {
+    bit := k * t.bits
+    return eval_canon(w[bit / 64] >> (bit % 64), t)
+}
+
+fn eval_put_lane(w: [*]u64, k: u32, bits_: u32, v: u64) {
+    bit := k * bits_
+    mask := if bits_ >= 64 then ~u64(0) else ((u64(1) << bits_) - 1) << (bit % 64)
+    w[bit / 64] = w[bit / 64] & ~mask | v << (bit % 64) & mask
+}
+
+fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, shift: u64, r: [*]u64) -> u32 {
+    t := eval_ty(c, TypeId(c.types[type].arg0))
+    if kind in .{.shl, .shr} and shift >= u64(t.bits) {
+        return ir.TRAP_SHIFT
+    }
+    for k in u32(0)..u32(c.types[type].arg1) {
+        p := eval_get_lane(x, k, t)
+        q := eval_get_lane(y, k, t)
+        v: u64 = 0
+        switch kind {
+            .add_wrap => v = p +% q
+            .sub_wrap => v = p -% q
+            .mul_wrap => v = p *% q
+            .and => v = p & q
+            .or => v = p | q
+            .xor => v = p ^ q
+            .shl => v = p << shift
+            .shr => v = if t.signed then bitcast(u64, bitcast(i64, p) >> shift) else p >> shift
+            .neg_wrap => v = 0 -% p
+            .bit_not => v = ~p
+            .add, .sub, .mul, .div => v = eval_float_op(kind, p, q, t)
+            .neg => v = p ^ (if t.bits == 32 then u64(MINUS_ZERO_32) else MINUS_ZERO_64)
+            .min, .max, .abs, .sqrt, .floor, .ceil, .trunc, .round => v = eval_math(kind, p, q, t)
+            _ => v = if eval_compare(kind, p, q, t) then ~u64(0) else 0
+        }
+        eval_put_lane(r, k, t.bits, v)
+    }
+    return 0
+}
+
+@noinline fn eval_vector(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, frame: [*]u8, wide: [*]u8, at: *u32) -> u32 {
+    c := e.c
+    code := f.code
+    i := at.*
+    g := f.first + i
+    kind := code.ops[g].kind
+    type := code.ops[g].type
+    a := code.ops[g].a
+    b := code.ops[g].b
+    size := type_size(c, type)
+    x: [8]u64 = undefined
+    y: [8]u64 = undefined
+    out: [8]u64 = undefined
+    out[0..8] = 0
+    xs := x[0..].ptr
+    ys := y[0..].ptr
+    outs := out[0..].ptr
+
+    fail: u32 = 0
+    switch kind {
+        .load => {
+            bitcast([*]u8, outs)[0:size] = frame[m.offsets[a]:size]
+        }
+        .store => {
+            eval_lanes(c, f, m, vals, wide, b, xs)
+            frame[m.offsets[a]:size] = bitcast([*]u8, xs)[0:size]
+            at.* = i + 1
+            return 0
+        }
+        .load_at => {
+            p := eval_operand(f, vals, a)
+            if !eval_valid(e, p, size) {
+                return EVAL_ACCESS
+            }
+            bitcast([*]u8, outs)[0:size] = bitcast([*]u8, p)[0:size]
+        }
+        .store_at => {
+            p := eval_operand(f, vals, a)
+            if !eval_writable(e, p, size) {
+                return eval_unwritable(e, p, size)
+            }
+            eval_lanes(c, f, m, vals, wide, b, xs)
+            bitcast([*]u8, p)[0:size] = bitcast([*]u8, xs)[0:size]
+            at.* = i + 1
+            return 0
+        }
+        .splat => {
+            out[0..8] = eval_replicate(eval_operand(f, vals, a), eval_ty(c, TypeId(c.types[type].arg0)).bits)
+        }
+        .shl, .shr => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            fail = eval_lanewise(c, kind, type, xs, xs, eval_shift_count(f, m, vals, wide, b), outs)
+        }
+        .neg_wrap, .bit_not, .neg, .abs, .sqrt, .floor, .ceil, .trunc, .round => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            fail = eval_lanewise(c, kind, type, xs, xs, 0, outs)
+        }
+        .add_wrap, .sub_wrap, .mul_wrap, .and, .or, .xor, .eq, .ne, .lt, .le, .gt, .ge, .add, .sub, .mul, .div, .min, .max => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            fail = eval_lanewise(c, kind, type, xs, ys, 0, outs)
+        }
+        .lookup => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            byte := EvalTy.{ .bits = 8 }
+            for k in u32(0)..u32(c.types[type].arg1) {
+                index := eval_get_lane(ys, k, byte)
+                eval_put_lane(outs, k, 8, if index < 16 then eval_get_lane(xs, u32(index), byte) else 0)
+            }
+        }
+        .bitcast, .end => {
+            eval_lanes(c, f, m, vals, wide, a, outs)
+        }
+        .pack => {
+            eval_lanes(c, f, m, vals, wide, a, outs)
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            lane := eval_ty(c, TypeId(c.types[type].arg0))
+            first := u32(lanes_in(c, eval_operand_type(f, a)))
+            for k in first..u32(c.types[type].arg1) {
+                eval_put_lane(outs, k, lane.bits, eval_get_lane(ys, k - first, lane))
+            }
+        }
+        .shuffle => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            lane := eval_ty(c, TypeId(c.types[type].arg0))
+            for k in u32(0)..u32(c.types[type].arg1) {
+                eval_put_lane(outs, k, lane.bits, eval_get_lane(xs, b >> 2 * k & 3, lane))
+            }
+        }
+        .top_bits => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            lane := eval_ty(c, TypeId(c.types[type].arg0)).bits
+            for k in u32(0)..u32(c.types[type].arg1) {
+                top := k * lane + lane - 1
+                out[0] |= (x[top / 64] >> (top % 64) & 1) << k
+            }
+        }
+        .else => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            eval_set_lanes(m, vals, wide, m.ends[i], xs)
+            at.* = m.ends[i] + 1
+            return 0
+        }
+        .exit => {
+            eval_lanes(c, f, m, vals, wide, b, xs)
+            eval_set_lanes(m, vals, wide, m.ends[a], xs)
+            at.* = m.ends[a] + 1
+            return 0
+        }
+        _ => {
+            fail = EVAL_UNSUPPORTED
+        }
+    }
+    if fail != 0 {
+        return fail
+    }
+    eval_set_lanes(m, vals, wide, i, outs)
+    at.* = i + 1
+    return 0
+}
+
+fn eval_wide128(w: [*]u64) -> u128 {
+    return u128(w[1]) << 64 | u128(w[0])
+}
+
+fn eval_mul_overflows_128(x: u128, y: u128) -> bool {
+    low_bits := u128(0xFFFFFFFFFFFFFFFF)
+    p00 := (x & low_bits) * (y & low_bits)
+    p01 := (x & low_bits) * (y >> 64)
+    p10 := (x >> 64) * (y & low_bits)
+    p11 := (x >> 64) * (y >> 64)
+    mid := (p00 >> 64) + (p01 & low_bits) + (p10 & low_bits)
+    high := p11 + (p01 >> 64) + (p10 >> 64) + (mid >> 64)
+    if x >> 127 != 0 {
+        high = high -% y
+    }
+    if y >> 127 != 0 {
+        high = high -% x
+    }
+
+    low := mid << 64 | p00 & low_bits
+    return high != (if low >> 127 != 0 then ~u128(0) else 0)
+}
+
+fn eval_overflows_128(kind: IrKind, p: u128, q: u128, signed: bool, r: *u128) -> bool {
+    if kind == .add {
+        r.* = p +% q
+        return if signed then (~(p ^ q) & (p ^ r.*)) >> 127 != 0 else r.* < p
+    }
+    if kind == .sub {
+        r.* = p -% q
+        return if signed then ((p ^ q) & (p ^ r.*)) >> 127 != 0 else q > p
+    }
+    r.* = p *% q
+    if signed {
+        return eval_mul_overflows_128(p, q)
+    }
+    return p != 0 and r.* / p != q
+}
+
+fn eval_compare_128(kind: IrKind, p_in: u128, q_in: u128, signed: bool) -> bool {
+    top := if signed then u128(1) << 127 else 0
+    p := p_in ^ top
+    q := q_in ^ top
+    return switch kind {
+        .eq => p == q
+        .ne => p != q
+        .lt => p < q
+        .le => p <= q
+        .gt => p > q
+        _ => p >= q
+    }
+}
+
+fn eval_fits_128(v: u128, from_signed: bool, t: EvalTy) -> bool {
+    if from_signed and v >> 127 != 0 {
+        return t.signed and (t.bits == 128 or bitcast(i128, v) >= -(i128(1) << (t.bits - 1)))
+    }
+    max := if t.bits == 128 then ~u128(0) >> u32(t.signed) else (u128(1) << (t.bits - u32(t.signed))) - 1
+    return v <= max
+}
+
+fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
+    if kind == .count_ones {
+        return u64(bits.count_ones(w[0])) + u64(bits.count_ones(w[1]))
+    }
+    if kind == .trailing_zeros {
+        return if w[0] != 0 then u64(bits.trailing_zeros(w[0])) else if w[1] != 0 then 64 + u64(bits.trailing_zeros(w[1])) else 128
+    }
+    return if w[1] != 0 then u64(bits.leading_zeros(w[1])) else if w[0] != 0 then 64 + u64(bits.leading_zeros(w[0])) else 128
+}
+
+@noinline fn eval_int128(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, frame: [*]u8, wide: [*]u8, at: *u32) -> u32 {
+    c := e.c
+    code := f.code
+    i := at.*
+    g := f.first + i
+    kind := code.ops[g].kind
+    type := code.ops[g].type
+    a := code.ops[g].a
+    b := code.ops[g].b
+    t := eval_ty(c, type)
+    x: [8]u64 = undefined
+    y: [8]u64 = undefined
+    xs := x[0..].ptr
+    ys := y[0..].ptr
+    p: u128 = 0
+    q: u128 = 0
+    if kind in .add..=.mul_overflows {
+        eval_lanes(c, f, m, vals, wide, a, xs)
+        p = eval_wide128(xs)
+        if !(kind in .neg..=.round) and !(kind in .{.shl, .shr}) {
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            q = eval_wide128(ys)
+        }
+    }
+
+    r: u128 = 0
+    switch kind {
+        .load => {
+            r = mem.unaligned_load(u128, frame + m.offsets[a])
+        }
+        .store => {
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            mem.unaligned_store(frame + m.offsets[a], eval_wide128(ys))
+            at.* = i + 1
+            return 0
+        }
+        .load_at => {
+            ptr := eval_operand(f, vals, a)
+            if !eval_valid(e, ptr, 16) {
+                return EVAL_ACCESS
+            }
+            r = mem.unaligned_load(u128, bitcast([*]u8, ptr))
+        }
+        .store_at => {
+            ptr := eval_operand(f, vals, a)
+            if !eval_writable(e, ptr, 16) {
+                return eval_unwritable(e, ptr, 16)
+            }
+            eval_lanes(c, f, m, vals, wide, b, ys)
+            mem.unaligned_store(bitcast([*]u8, ptr), eval_wide128(ys))
+            at.* = i + 1
+            return 0
+        }
+        .add, .sub, .mul => {
+            if eval_overflows_128(kind, p, q, t.signed, &r) {
+                return ir.TRAP_OVERFLOW
+            }
+        }
+        .add_wrap => r = p +% q
+        .sub_wrap => r = p -% q
+        .mul_wrap => r = p *% q
+        .div, .rem => {
+            if q == 0 {
+                return ir.TRAP_DIVIDE
+            }
+            if !t.signed {
+                r = if kind == .div then p / q else p % q
+            } else if q == ~u128(0) {
+                if kind == .div and p == u128(1) << 127 {
+                    return ir.TRAP_OVERFLOW
+                }
+                r = if kind == .div then 0 -% p else 0
+            } else {
+                r = bitcast(u128, if kind == .div then bitcast(i128, p) / bitcast(i128, q) else bitcast(i128, p) % bitcast(i128, q))
+            }
+        }
+        .shl, .shr => {
+            count := eval_shift_count(f, m, vals, wide, b)
+            if count >= 128 {
+                return ir.TRAP_SHIFT
+            }
+            n := u32(count)
+            r = if kind == .shl then p << n else if t.signed then bitcast(u128, bitcast(i128, p) >> n) else p >> n
+        }
+        .and => r = p & q
+        .or => r = p | q
+        .xor => r = p ^ q
+        .neg => {
+            if (if t.signed then p == u128(1) << 127 else p != 0) {
+                return ir.TRAP_OVERFLOW
+            }
+            r = 0 -% p
+        }
+        .neg_wrap => r = 0 -% p
+        .bit_not => r = ~p
+        .trailing_zeros, .leading_zeros, .count_ones => r = u128(eval_count_128(kind, xs))
+        .eq, .ne, .lt, .le, .gt, .ge => {
+            vals[i] = u64(eval_compare_128(kind, p, q, t.signed))
+            at.* = i + 1
+            return 0
+        }
+        .add_overflows, .sub_overflows, .mul_overflows => {
+            op := if kind == .add_overflows then IrKind.add else if kind == .sub_overflows then IrKind.sub else IrKind.mul
+            vals[i] = u64(eval_overflows_128(op, p, q, t.signed, &r))
+            at.* = i + 1
+            return 0
+        }
+        .convert, .narrow, .truncate => {
+            from := eval_ty(c, eval_operand_type(f, a))
+            if from.float {
+                d := trunc(eval_double(eval_operand(f, vals, a), from))
+                lo := if t.signed then -libc.ldexp(1.0, 127) else 0.0
+                hi := libc.ldexp(1.0, if t.signed then 127 else 128)
+                if !(d >= lo and d < hi) {
+                    return ir.TRAP_RANGE
+                }
+                r = if t.signed then bitcast(u128, i128(d)) else u128(d)
+            } else {
+                eval_lanes(c, f, m, vals, wide, a, xs)
+                r = if from.bits > 64 then eval_wide128(xs) else if from.signed then bitcast(u128, i128(bitcast(i64, x[0]))) else u128(x[0])
+                if kind == .narrow and !eval_fits_128(r, from.signed, t) {
+                    return if c.types[type].kind == .enum then u32(ir.TRAP_RANGE) else b
+                }
+            }
+        }
+        .bitcast, .end => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            r = eval_wide128(xs)
+        }
+        .else => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            eval_set_lanes(m, vals, wide, m.ends[i], xs)
+            at.* = m.ends[i] + 1
+            return 0
+        }
+        .exit => {
+            eval_lanes(c, f, m, vals, wide, b, xs)
+            eval_set_lanes(m, vals, wide, m.ends[a], xs)
+            at.* = m.ends[a] + 1
+            return 0
+        }
+        _ => {
+            return EVAL_UNSUPPORTED
+        }
+    }
+
+    x[0..8] = 0
+    x[0] = u64(r & 0xFFFFFFFFFFFFFFFF)
+    x[1] = u64(r >> 64)
+    eval_set_lanes(m, vals, wide, i, xs)
+    at.* = i + 1
+    return 0
+}
+
+@noinline fn eval_from_wide(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8, i: u32) -> u32 {
+    c := e.c
+    code := f.code
+    g := f.first + i
+    kind := code.ops[g].kind
+    type := code.ops[g].type
+    a := code.ops[g].a
+    b := code.ops[g].b
+    t := eval_ty(c, type)
+    x: [8]u64 = undefined
+    xs := x[0..].ptr
+
+    switch kind {
+        .convert, .narrow, .truncate => {
+            from := eval_ty(c, eval_operand_type(f, a))
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            w := eval_wide128(xs)
+            enum_ := c.types[type].kind == .enum
+            if kind == .truncate {
+                vals[i] = eval_canon(x[0], t)
+            } else if t.float and t.bits == 32 {
+                vals[i] = u64(bitcast(u32, if from.signed then f32(bitcast(i128, w)) else f32(w)))
+            } else if t.float {
+                vals[i] = bitcast(u64, if from.signed then f64(bitcast(i128, w)) else f64(w))
+            } else if !eval_fits_128(w, from.signed, t) or kind == .narrow and enum_ and !eval_member(code.extra.ptr + f.first_extra + b, t, eval_canon(x[0], t)) {
+                return if enum_ then u32(ir.TRAP_RANGE) else b
+            } else {
+                vals[i] = eval_canon(x[0], t)
+            }
+        }
+        .shl, .shr => {
+            count := eval_shift_count(f, m, vals, wide, b)
+            if count >= u64(t.bits) {
+                return ir.TRAP_SHIFT
+            }
+            s := eval_operand(f, vals, a)
+            vals[i] = if kind == .shl then eval_canon(s << count, t) else if t.signed then bitcast(u64, bitcast(i64, s) >> count) else s >> count
+        }
+        .trailing_zeros, .leading_zeros, .count_ones => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            vals[i] = eval_count_128(kind, xs)
+        }
+        .sum => {
+            eval_lanes(c, f, m, vals, wide, a, xs)
+            vals[i] = eval_get_lane(xs, 0, t)
+            for k in 1..b {
+                vals[i] = eval_float_op(.add, vals[i], eval_get_lane(xs, k, t), t)
+            }
+        }
+        _ => {
+            return EVAL_UNSUPPORTED
+        }
+    }
+    return 0
+}
+
+@noinline fn eval_call(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8, i: u32, value: *u64) -> u32 {
+    c := e.c
+    op := f.code.ops[f.first + i]
+    called := if op.kind == .call then op.a else eval_called(c, eval_operand(f, vals, op.a))
+    if called == 0 {
+        return eval_call_value(e, f, vals, op.a, op.b, value)
+    }
+    if c.failures.traced and c.decls[called].file == c.failures.file {
+        value.* = 0
+        return 0
+    }
+    if c.decls[called].func == 0 {
+        need_body(c, called, c.decls[called].file, c.files[c.decls[called].file].nodes.tokens[c.decls[called].root])
+    }
+    if c.decls[called].func == 0 or c.ir.funcs[c.decls[called].func - 1].failed {
+        return EVAL_REPORTED
+    }
+
+    list := f.code.extra.ptr + f.first_extra + op.b
+    index := c.decls[called].func - 1
+    callee := eval_func(c, index)
+    callee_maps := eval_maps_of(e, index, &callee)
+    nargs := list[0]
+    below := e.top
+    args_at := eval_alloc(e, u64(nargs) * 8)
+    if args_at == EVAL_NONE {
+        return EVAL_MEMORY
+    }
+
+    frames := e.memory + EVAL_DATA
+    call_args := bitcast([*]u64, frames + args_at)
+    for k in 0..nargs {
+        call_args[k] = eval_operand(f, vals, list[1 + k])
+        if is_int128(callee.code.slots[callee.first_slot + k].type) {
+            lanes_at := eval_alloc(e, 64)
+            if lanes_at == EVAL_NONE {
+                return EVAL_MEMORY
+            }
+            eval_lanes(c, f, m, vals, wide, list[1 + k], bitcast([*]u64, frames + lanes_at))
+            call_args[k] = bitcast(u64, frames + lanes_at)
+        }
+    }
+
+    out: [8]u64 = undefined
+    out[0..8] = 0
+    to: [*]u64 = out[0..].ptr
+    if is_aggregate(c, op.type) {
+        to = bitcast([*]u64, f.at + m.offsets[list[nargs + 1]])
+    } else if fails_apart(c, op.type) {
+        out[1] = f.at + m.offsets[list[nargs + 1]]
+    }
+
+    context := e.context
+    if m.ends[i] != 0 {
+        e.context = f.at + m.offsets[m.ends[i] - 1]
+    }
+    failure := eval_run(e, &callee, callee_maps, call_args, to)
+    e.context = context
+    e.top = below
+    c.eval_used = below
+
+    value.* = out[0]
+    e.second = out[1]
+    if m.wide[i] != EVAL_NONE {
+        eval_set_lanes(m, vals, wide, i, out[0..].ptr)
+    }
+    return failure
+}
+
+@noinline fn eval_return(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8, i: u32, result: [*]u64) -> u32 {
+    c := e.c
+    op := f.code.ops[f.first + i]
+    type := op.type
+    a := op.a
+    b := op.b
+    if c.code_opens.len > e.opens_base {
+        eval_drop_opens(e)
+    }
+    if is_aggregate(c, type) {
+        size := type_size(c, type)
+        from := eval_operand(f, vals, a)
+        if !eval_valid(e, from, size) {
+            return EVAL_ACCESS
+        }
+        bitcast([*]u8, result)[0:size] = bitcast([*]u8, from)[0:size]
+        return 0
+    }
+    if is_int128(type) {
+        lanes: [8]u64 = undefined
+        eval_lanes(c, f, m, vals, wide, a, lanes[0..].ptr)
+        result[0] = lanes[0]
+        result[1] = lanes[1]
+        return 0
+    }
+    if b != 0 and fails_apart(c, type) {
+        value := TypeId(c.types[type].arg0)
+        lanes: [8]u64 = undefined
+        if is_int128(value) {
+            eval_lanes(c, f, m, vals, wide, a, lanes[0..].ptr)
+        } else {
+            lanes[0] = eval_operand(f, vals, a)
+            lanes[1] = eval_operand(f, vals, b)
+        }
+        flagged := is_flag_optional(c, value)
+        size := if flagged then u32(type_size(c, TypeId(c.types[value].arg0))) else 8
+        eval_store(result[1], size, lanes[0])
+        eval_store(result[1] + size, if flagged then 1 else 8, lanes[1])
+        result[0] = 0
+        return 0
+    }
+    result[0] = if type == .void then 0 else eval_operand(f, vals, a)
+    result[1] = if is_pair_type(c, type) then eval_operand(f, vals, b) else 0
+    return 0
+}
+
+@inline fn eval_number(c: *Checker, f: *EvalFunc, vals: [*]u64, kind: IrKind, a: u32, b: u32, t: EvalTy, to: *u64) -> u32 {
+    x := eval_operand(f, vals, a)
+    y := if kind in .neg..=.round then u64(0) else eval_operand(f, vals, b)
+    v: u64 = 0
+    switch kind {
+        .add, .sub, .mul, .div, .rem => {
+            return eval_arith(kind, x, y, t, to)
+        }
+        .add_wrap => {
+            v = eval_canon(x +% y, t)
+        }
+        .sub_wrap => {
+            v = eval_canon(x -% y, t)
+        }
+        .mul_wrap => {
+            v = eval_canon(x *% y, t)
+        }
+        .shl, .shr => {
+            if y >= u64(t.bits) {
+                return ir.TRAP_SHIFT
+            }
+            v = if kind == .shl then eval_canon(x << y, t) else if t.signed then bitcast(u64, bitcast(i64, x) >> y) else x >> y
+        }
+        .and => {
+            v = x & y
+        }
+        .or => {
+            v = x | y
+        }
+        .xor => {
+            v = eval_canon(x ^ y, t)
+        }
+        .neg => {
+            if t.float {
+                v = x ^ (if t.bits == 32 then u64(0x80000000) else 0x8000000000000000)
+            } else if !eval_fits(-eval_wide(x, t), t) {
+                return ir.TRAP_OVERFLOW
+            } else {
+                v = eval_canon(0 -% x, t)
+            }
+        }
+        .neg_wrap => {
+            v = eval_canon(0 -% x, t)
+        }
+        .not => {
+            v = u64(x == 0)
+        }
+        .bit_not => {
+            v = eval_canon(~x, t)
+        }
+        .trailing_zeros, .leading_zeros, .count_ones => {
+            v = eval_count(kind, x, eval_ty(c, eval_operand_type(f, a)).bits)
+        }
+        .min, .max, .abs, .sqrt, .floor, .ceil, .trunc, .round => {
+            v = eval_math(kind, x, y, t)
+        }
+        .eq, .ne, .lt, .le, .gt, .ge => {
+            v = u64(eval_compare(kind, x, y, t))
+        }
+        .add_overflows, .sub_overflows, .mul_overflows => {
+            v = u64(eval_overflows(kind, x, y, t))
+        }
+        _ => {}
+    }
+    to.* = v
+    return 0
+}
+
+pub fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]u64) -> u32 {
+    c := e.c
+    if e.depth == EVAL_DEPTH {
+        return eval_fail(e, f, 0, EVAL_DEPTH_OUT)
+    }
+    mark := e.top
+    frame_at := eval_alloc(e, u64(m.frame) + 8 + u64(m.nwide) * 64)
+    vals_at := if frame_at == EVAL_NONE then EVAL_NONE else eval_alloc(e, u64(f.count + 1) * 8)
+    if vals_at == EVAL_NONE {
+        e.top = mark
+        return eval_fail(e, f, 0, EVAL_MEMORY)
+    }
+    e.depth += 1
+    defer e.depth -= 1
+    defer e.top = mark
+    defer c.eval_used = mark
+
+    frames := e.memory + EVAL_DATA
+    frame := frames + frame_at
+    wide := frame + m.frame + 8
+    vals := bitcast([*]u64, frames + vals_at)
+    frame[0:m.frame + 8] = 0
+    vals[0:f.count + 1] = 0
+    code := f.code
+    f.at = bitcast(u64, frame)
+    f.outer = e.running
+    e.running = f
+    defer e.running = f.outer
+    for p in 0..f.nparams {
+        type := code.slots[f.first_slot + p].type
+        if is_aggregate(c, type) or is_int128(type) {
+            size := type_size(c, type)
+            if !eval_valid(e, args[p], size) {
+                return eval_fail(e, f, 0, EVAL_ACCESS)
+            }
+            frame[m.offsets[p]:size] = bitcast([*]u8, args[p])[0:size]
+        } else {
+            mem.unaligned_store(frame + m.offsets[p], args[p])
+        }
+    }
+
+    next: u32 = 0
+    while next < f.count {
+        if e.steps > EVAL_STEPS {
+            return eval_fail(e, f, next, EVAL_STEPS_OUT)
+        }
+        start := next
+        i := start
+        next = f.count
+
+        run: while i < f.count {
+            g := f.first + i
+            kind := code.ops[g].kind
+            type := code.ops[g].type
+            a := code.ops[g].a
+            b := code.ops[g].b
+            t := m.types[i]
+            if t.wide {
+                at := i
+                failed: u32 = 0
+                if c.types[type].kind == .vector {
+                    failed = eval_vector(e, f, m, vals, frame, wide, &at)
+                } else if is_int128(type) {
+                    failed = eval_int128(e, f, m, vals, frame, wide, &at)
+                } else {
+                    failed = eval_from_wide(e, f, m, vals, wide, i)
+                    at = i + 1
+                }
+                if failed != 0 {
+                    return eval_fail(e, f, i, failed)
+                }
+                next = at
+                break run
+            }
+            fail: u32 = 0
+            v: u64 = 0
+            sw: switch kind {
+                .load => {
+                    v = eval_canon(mem.unaligned_load(u64, frame + m.offsets[a]), t)
+                }
+                .store => {
+                    mem.unaligned_store(frame + m.offsets[a], eval_operand(f, vals, b))
+                }
+                .addr => {
+                    v = bitcast(u64, frame + m.offsets[a])
+                }
+                .data => {
+                    if !eval_sync_data(e) {
+                        fail = EVAL_MEMORY
+                        break sw
+                    }
+                    v = bitcast(u64, e.memory) + u64(a)
+                }
+                .context => {
+                    v = e.context
+                    if v == 0 and !eval_sync_data(e) {
+                        fail = EVAL_MEMORY
+                        break sw
+                    }
+                    v = if v != 0 then v else bitcast(u64, e.memory) + u64(a)
+                }
+                .result => {
+                    v = result[1]
+                }
+                .global => {
+                    v = eval_global(e, b)
+                    if v == 0 {
+                        fail = EVAL_MEMORY
+                    }
+                }
+                .c_global => {
+                    if c.target[0] != TARGET_OS_HOST or c.target[1] != TARGET_ARCH_HOST {
+                        fail = EVAL_C_TARGET
+                        break sw
+                    }
+                    v = eval_c_global(e, b)
+                    if v == 0 {
+                        fail = EVAL_C_GLOBAL
+                    }
+                }
+                .index => {
+                    pointer := eval_operand_type(f, a)
+                    k := eval_wide(eval_operand(f, vals, b), eval_ty(c, eval_operand_type(f, b)))
+                    checked := b & IR_CONST == 0 and c.types[pointer].kind == .pointer
+                    if checked and (k < 0 or k >= i128(c.types[c.types[pointer].arg0].arg1)) {
+                        fail = ir.TRAP_BOUNDS
+                        break sw
+                    }
+                    v = eval_operand(f, vals, a) +% eval_low(k) *% type_size(c, TypeId(c.types[type].arg0))
+                }
+                .index_len => {
+                    list := code.extra.ptr + f.first_extra + b
+                    n := i128(bitcast(i64, eval_operand(f, vals, list[0])))
+                    k := eval_wide(eval_operand(f, vals, list[1]), eval_ty(c, eval_operand_type(f, list[1])))
+                    if k < 0 or k >= n {
+                        fail = ir.TRAP_BOUNDS
+                        break sw
+                    }
+                    v = eval_operand(f, vals, a) +% eval_low(k) *% type_size(c, TypeId(c.types[type].arg0))
+                }
+                .slice, .slice_from => {
+                    list := code.extra.ptr + f.first_extra + b
+                    n := i128(bitcast(i64, eval_operand(f, vals, list[0])))
+                    lo := eval_wide(eval_operand(f, vals, list[1]), eval_ty(c, eval_operand_type(f, list[1])))
+                    hi := if kind == .slice then eval_wide(eval_operand(f, vals, list[2]), eval_ty(c, eval_operand_type(f, list[2]))) else n
+                    if lo < 0 or lo > hi or hi > n {
+                        fail = ir.TRAP_BOUNDS
+                        break sw
+                    }
+                    v = eval_operand(f, vals, a) +% eval_low(lo) *% type_size(c, TypeId(c.types[type].arg0))
+                    e.second = eval_low(hi - lo)
+                }
+                .field => {
+                    v = eval_operand(f, vals, a) +% field_offset(c, b)
+                }
+                .second => {
+                    v = e.second
+                }
+                .copy, .zero => {
+                    to := eval_operand(f, vals, a)
+                    size := type_size(c, type)
+                    from := if kind == .copy then eval_operand(f, vals, b) else 0
+                    if !eval_writable(e, to, size) or kind == .copy and !eval_valid(e, from, size) {
+                        fail = eval_unwritable(e, to, size)
+                        break sw
+                    }
+                    if kind == .copy {
+                        bitcast([*]u8, to)[0:size] = bitcast([*]u8, from)[0:size]
+                    } else {
+                        bitcast([*]u8, to)[0:size] = 0
+                    }
+                }
+                .load_at => {
+                    p := eval_operand(f, vals, a)
+                    if is_aggregate(c, type) {
+                        v = p
+                        break sw
+                    }
+                    n := eval_bytes(t)
+                    pair := c.types[type].kind == .slice
+                    flagged := is_flag_optional(c, type)
+                    size := u64(n) + (if pair then u64(8) else if flagged then u64(1) else 0)
+                    if !eval_valid(e, p, if pair then 16 else size) {
+                        fail = EVAL_ACCESS
+                        break sw
+                    }
+                    v = eval_canon(eval_load(p, n), t)
+                    if pair {
+                        e.second = eval_load(p + 8, 8)
+                    } else if flagged {
+                        e.second = eval_load(p + u64(n), 1)
+                    }
+                }
+                .store_at => {
+                    p := eval_operand(f, vals, a)
+                    n := eval_bytes(t)
+                    if !eval_writable(e, p, u64(n)) {
+                        fail = eval_unwritable(e, p, u64(n))
+                        break sw
+                    }
+                    eval_store(p, n, eval_operand(f, vals, b))
+                }
+                .store_pair => {
+                    list := code.extra.ptr + f.first_extra + b
+                    p := eval_operand(f, vals, a)
+                    first := eval_operand(f, vals, list[0])
+                    second := eval_operand(f, vals, list[1])
+                    if is_flag_optional(c, type) {
+                        n := eval_bytes(t)
+                        if !eval_writable(e, p, u64(n) + 1) {
+                            fail = eval_unwritable(e, p, u64(n) + 1)
+                            break sw
+                        }
+                        eval_store(p, n, first)
+                        eval_store(p + u64(n), 1, second)
+                        break sw
+                    }
+                    if !eval_writable(e, p, 16) {
+                        fail = eval_unwritable(e, p, 16)
+                        break sw
+                    }
+                    eval_store(p, 8, first)
+                    eval_store(p + 8, 8, second)
+                }
+                .convert, .narrow, .truncate => {
+                    s := eval_operand(f, vals, a)
+                    from := eval_ty(c, eval_operand_type(f, a))
+                    fail = eval_convert(e, f, kind, type, s, from, t, b, &v)
+                }
+                .bitcast => {
+                    s := eval_operand(f, vals, a)
+                    v = eval_canon(if t.bits >= 64 then s else s & (u64(1) << t.bits) - 1, t)
+                    if m.ends[i] != EVAL_NONE {
+                        eval_note_cast(e, v, TypeId(m.ends[i]))
+                    }
+                }
+                .check_align => {
+                    v = eval_operand(f, vals, a)
+                    if !eval_aligned(e, v, b) {
+                        fail = ir.TRAP_ALIGN
+                    }
+                }
+                .check_nil => {
+                    v = eval_operand(f, vals, a)
+                    if v == 0 {
+                        fail = ir.TRAP_NIL
+                    }
+                }
+                .assert, .assume => {
+                    if eval_operand(f, vals, a) == 0 {
+                        fail = b
+                    }
+                }
+                .call, .call_value => {
+                    fail = eval_call(e, f, m, vals, wide, i, &v)
+                }
+                .call_c => {
+                    fail = eval_call_c(e, f, vals, type, a, b, &v)
+                }
+                .callback => {
+                    v = ir.SLOT_FN | ir.SLOT_C | u64(b)
+                }
+                .function => {
+                    v = ir.SLOT_FN | u64(b)
+                }
+                .drop, .prefetch, .block, .loop, .nop, .set_context => {}
+                .ret => {
+                    e.steps += u64(i - start) + 1
+                    fail = eval_return(e, f, m, vals, wide, i, result)
+                    if fail == 0 {
+                        return 0
+                    }
+                }
+                .if => {
+                    if eval_operand(f, vals, a) == 0 {
+                        next = (if m.elses[i] != EVAL_NONE then m.elses[i] else m.ends[i]) + 1
+                        break run
+                    }
+                }
+                .else => {
+                    if type != .none {
+                        vals[m.ends[i]] = eval_operand(f, vals, a)
+                        if is_pair_type(c, type) {
+                            e.second = eval_operand(f, vals, b)
+                        }
+                    }
+                    next = m.ends[i] + 1
+                    break run
+                }
+                .end => {
+                    if type != .none {
+                        v = eval_operand(f, vals, a)
+                        if is_pair_type(c, type) {
+                            e.second = eval_operand(f, vals, b)
+                        }
+                    }
+                }
+                .exit => {
+                    if type != .none and is_pair_type(c, type) {
+                        pair := code.extra.ptr + f.first_extra + b
+                        vals[m.ends[a]] = eval_operand(f, vals, pair[0])
+                        e.second = eval_operand(f, vals, pair[1])
+                    } else if type != .none {
+                        vals[m.ends[a]] = eval_operand(f, vals, b)
+                    }
+                    next = m.ends[a] + 1
+                    break run
+                }
+                .repeat => {
+                    next = a + 1
+                    break run
+                }
+                .switch => {
+                    list := code.extra.ptr + f.first_extra + b
+                    s := eval_operand(f, vals, a)
+                    arm := list[1]
+                    for k in 0..list[0] {
+                        if eval_within(s, list + 2 + 5 * k, t) {
+                            arm = list[2 + 5 * k + 4]
+                            break
+                        }
+                    }
+                    if arm == EVAL_NONE {
+                        fail = ir.TRAP_UNREACHABLE
+                        break sw
+                    }
+                    n := i
+                    for k in 0..arm {
+                        n = m.elses[n]
+                    }
+                    next = n + 1
+                    break run
+                }
+                .case => {
+                    next = m.ends[i] + 1
+                    break run
+                }
+                .quote => {
+                    fail = eval_quote(e, f, vals, i, type, a, b, &v)
+                }
+                .meta => {
+                    fail = eval_meta(e, f, m, frame, vals, a, b, &v)
+                }
+                _ => {
+                    fail = if kind in .add..=.mul_overflows then eval_number(c, f, vals, kind, a, b, t, &v) else EVAL_UNSUPPORTED
+                }
+            }
+            if fail != 0 {
+                return eval_fail(e, f, i, fail)
+            }
+            vals[i] = v
+            i += 1
+        }
+
+        e.steps += u64(i - start) + 1
+    }
+    return eval_fail(e, f, if f.count != 0 then f.count - 1 else 0, if e.c.diags.len != 0 then EVAL_REPORTED else ir.TRAP_UNREACHABLE)
+}
+
+pub fn eval_start(e: *Evaluator, c: *Checker, token: u32) -> bool {
+    if !eval_memory {
+        eval_memory = eval_map(EVAL_BASE, EVAL_SIZE, 1 | 2)
+    }
+    memory := eval_memory
+    if !memory {
+        e.* = Evaluator.{ .c = c, .base = c.eval_used, .failure = EVAL_MEMORY, .fail_at = EVAL_NONE, .heap = c.eval_heap, .token = token }
+        return false
+    }
+
+    e.* = Evaluator.{
+        .c = c,
+        .memory = memory,
+        .base = c.eval_used,
+        .top = c.eval_used,
+        .opens_base = u32(c.code_opens.len),
+        .stack_base = u32(c.code_stack.len),
+        .text_base = u32(c.code_text.len),
+        .heap = c.eval_heap,
+        .token = token,
+        .run = c.eval_runs + 1,
+    }
+    c.eval_runs += 1
+    return true
+}
+
+pub fn eval_stop(e: *Evaluator) {
+    c := e.c
+    c.code_opens.resize(e.opens_base)
+    c.code_stack.resize(e.stack_base)
+    c.code_text.resize(e.text_base)
+    for k in 0..e.nmaps {
+        if e.maps[k] {
+            eval_free_maps(e.maps[k])
+        }
+    }
+    if e.nmaps != 0 {
+        libc.free(bitcast(?[*]u8, e.maps))
+    }
+}
+
+fn eval_open_body(c: *Checker, e: *Evaluator, token: u32, result: [*]u64) -> u32 {
+    b := &c.body
+    code := b.code
+    f := EvalFunc.{
+        .decl = b.decl,
+        .code = code,
+        .first = b.first,
+        .count = u32(code.ops.len) - b.first,
+        .first_extra = b.first_extra,
+        .first_slot = b.first_slot,
+        .nslots = u32(code.slots.len) - b.first_slot,
+        .first_const = b.first_const,
+        .first_line = b.first_line,
+        .nlines = u32(code.lines.len) - b.first_line,
+    }
+    if !eval_start(e, c, token) {
+        return EVAL_MEMORY
+    }
+    m := eval_maps(c, &f)
+    none: [1]u64 = .[0]
+    failure := eval_run(e, &f, m, none[0..].ptr, result)
+    if failure == 0 {
+        e.ended = f
+        e.running = &e.ended
+        c.eval_used = f.at - bitcast(u64, e.memory) - EVAL_DATA + u64(m.frame)
+    }
+    eval_free_maps(m)
+    eval_stop(e)
+    return failure
+}
+
+@cold fn eval_add_locals(e: *Evaluator) {
+    c := e.c
+    e.sees_locals = true
+    frame := e.running
+    while frame {
+        slots := frame.code.slots[frame.first_slot:frame.nslots]
+        at := frame.at
+        for s in slots {
+            at += eval_slot_size(c, s.type)
+        }
+        for k in 1..=slots.len {
+            s := slots[slots.len - k]
+            at -= eval_slot_size(c, s.type)
+            e.casts.push(EvalCast.{ .at = at, .type = s.type })
+            e.allocs.push(EvalAlloc.{ .at = at, .size = type_size(c, s.type), .live = true, .casts = u32(e.casts.len) })
+        }
+        frame = frame.outer
+    }
+}
+
+fn eval_mark_items(e: *Evaluator, at: u64, type: TypeId, count: u64, cast: bool = false) {
+    if count == 0 or eval_in_data(e, at, 0) or eval_place_at(e, at) != nil or !eval_holds(e.c, type, .words) or at & u64(type_align(e.c, type) - 1) != 0 {
+        return
+    }
+    hash := member_hash(at) ^ member_hash(count << 32 | u64(type)) ^ u64(cast)
+    same := EvalItems.{ at, count, type, cast }
+    if e.item_index.find_id(hash, fn(id) {
+        x := e.items[id - 1]
+        return x.at == same.at and x.count == same.count and x.type == same.type and x.cast == same.cast
+    }) == 0 {
+        e.items.push(same)
+        e.item_index.add_id(hash, u32(e.items.len))
+    }
+}
+
+fn eval_mark_casts(e: *Evaluator, block: EvalAlloc) {
+    c := e.c
+    id := block.casts
+    while id != 0 {
+        x := e.casts[id - 1]
+        size := if has_layout(c, x.type) then type_size(c, x.type) else 0
+        count := if size != 0 then (block.size - (x.at - block.at)) / size else 0
+        eval_mark_items(e, x.at, x.type, if x.many then count else min(count, 1), .cast = true)
+        id = x.next
+    }
+}
+
+fn eval_mark_count(size: u64) -> int {
+    return int((size + 511) / 512)
+}
+
+fn eval_kept_block(e: *Evaluator, p: u64, n: u64) -> u32 {
+    if e.running != nil and !e.sees_locals {
+        eval_add_locals(e)
+    }
+    return eval_owned(e, p, n)
+}
+
+fn eval_mark(e: *Evaluator, p: u64, n: u64) -> bool {
+    if eval_in_data(e, p, n) or eval_place_at(e, p, n) != nil {
+        return true
+    }
+    k := eval_kept_block(e, p, n)
+    if k == EVAL_NONE {
+        return false
+    }
+
+    block := e.allocs[k]
+    if block.kept == 0 {
+        e.allocs[k].kept = u64(e.marks.len) + 1
+        e.marks.resize(e.marks.len + eval_mark_count(block.size))
+        e.blocks.push(EvalBlock.{ .alloc = k })
+        eval_mark_casts(e, block)
+    }
+    return true
+}
+
+fn eval_mark_word(e: *Evaluator, at: u64) {
+    word := (at - e.marked_at) / 8
+    e.marks[u64(e.marks_at) + word / 64] |= u64(1) << u32(word & 63)
+}
+
+fn eval_clear(e: *Evaluator, at: u64, size: u64) {
+    e.clears.push(EvalClear.{ e.marked, u32(at - e.marked_at), u32(size) })
+}
+
+fn eval_is_c_heap(e: *Evaluator, word: u64) -> bool {
+    c := e.c
+    heap := c.decls[c.named[NameId.own_c_heap].decl]
+    return heap.phase >= PHASE_RESOLVED and word == bitcast(u64, e.memory) + (c.exacts.low_bits(heap.value) & 0xFFFFFFFF)
+}
+
+fn eval_mark_elements(e: *Evaluator, elem: TypeId, at: u64, n: u64) -> bool {
+    p := bitcast(*u64, at).*
+    size := type_size(e.c, elem)
+    if size != 0 and n > EVAL_SIZE / size or !eval_mark(e, p, n * size) {
+        return false
+    }
+    eval_mark_word(e, at)
+    eval_mark_items(e, p, elem, n, e.cast)
+    return true
+}
+
+@cold fn eval_mark_growable(e: *Evaluator, type: TypeId, at: u64) -> bool {
+    c := e.c
+    decl := c.types[type].arg0
+    first := c.decls[decl].members
+    end := first + c.decls[decl].member_count
+    if e.cast and eval_owned(e, bitcast(*u64, at).*, 0) == EVAL_NONE {
+        return true
+    }
+    kept := at + field_offset(c, field_layout(c, decl, end - 1))
+    allocator := bitcast(*u64, kept).*
+    n := bitcast(*u64, at + field_offset(c, field_layout(c, decl, end - 3))).*
+    if n != 0 {
+        writable := starts_variable(c)
+        if !writable or allocator != 0 and !eval_is_c_heap(e, allocator) {
+            report(c, e.keep_file, e.keep_token, if writable then DiagnosticKind.eval_growable_allocator else .eval_growable, .arg2 = u32(type))
+            return false
+        }
+        for k in first..end - 3 {
+            elem := TypeId(c.types[c.members[k].type].arg0)
+            if !eval_mark_elements(e, elem, at + field_offset(c, field_layout(c, decl, k)), n) {
+                return false
+            }
+        }
+        eval_clear(e, kept, 8)
+        return true
+    }
+    for k in first..end - 1 {
+        eval_clear(e, at + field_offset(c, field_layout(c, decl, k)), 8)
+    }
+    if eval_is_c_heap(e, allocator) {
+        eval_clear(e, kept, 8)
+        return true
+    }
+    return eval_mark_value(e, c.kept_allocator, kept)
+}
+
+fn eval_names_fn(c: *Checker, word: u64) -> bool {
+    decl := ir.slot_fn(word)
+    return decl != 0 and decl < u32(c.decls.len) and c.decls[decl].kind == .fn
+}
+
+fn eval_is_address(e: *Evaluator, word: u64) -> bool {
+    c := e.c
+    at := word -% bitcast(u64, e.memory)
+    if at >= EVAL_SIZE {
+        return eval_names_fn(c, word) or eval_place_at(e, word) != nil
+    }
+    return at <= c.eval_copied or at >= EVAL_DATA and (at - EVAL_DATA < c.eval_used or at - EVAL_DATA >= c.eval_heap)
+}
+
+fn eval_check_numbers(e: *Evaluator, at: u64, size: u64) {
+    if e.cast or e.refused or at & 7 != 0 {
+        return
+    }
+    words := bitcast([*]u64, at)[0:size / 8]
+    base := bitcast(u64, e.memory)
+    places := bitcast(u64, eval_places)
+    span := if places != 0 then u64(EVAL_PLACES) else 0
+    near: u64 = 0
+    for word in words {
+        near |= u64(word -% base < EVAL_SIZE) | u64(word -% places < span) | u64(word >> 48 == ir.SLOT_FN >> 48)
+    }
+    if near == 0 {
+        return
+    }
+
+    for word in words {
+        if eval_is_address(e, word) {
+            report(e.c, e.keep_file, e.keep_token, .eval_number)
+            e.refused = true
+            return
+        }
+    }
+}
+
+@cold fn eval_mark_union(e: *Evaluator, at: u64, size: u64) {
+    for k in 0..size / 8 {
+        word := bitcast(*u64, at + k * 8).*
+        if eval_names_fn(e.c, word) or (word -% bitcast(u64, e.memory) < EVAL_SIZE or eval_place_at(e, word) != nil) and eval_mark(e, word, 0) {
+            eval_mark_word(e, at + k * 8)
+        }
+    }
+}
+
+fn eval_mark_string(e: *Evaluator, at: u64) -> bool {
+    words := bitcast([*]u64, at)
+    place := if e.cast then nil else eval_place_at(e, words[0])
+    if place and words[1] != 0 {
+        report(e.c, e.keep_file, e.keep_token, .eval_string, u32(e.c.decls[place.decl].name))
+        return false
+    }
+    if place {
+        eval_clear(e, at, 8)
+        return true
+    }
+    return eval_mark_slice(e, .u8, at)
+}
+
+fn eval_mark_slice(e: *Evaluator, elem: TypeId, at: u64) -> bool {
+    words := bitcast([*]u64, at)
+    n := words[1]
+    if words[0] == 0 and n == 0 or eval_mark_elements(e, elem, at, n) {
+        return true
+    }
+    if n == 0 and !e.cast {
+        eval_clear(e, at, 8)
+    }
+    return n == 0 or e.cast
+}
+
+fn eval_mark_target(e: *Evaluator, pointer: TypeId, p: u64) {
+    c := e.c
+    type := TypeId(c.types[pointer].arg0)
+    size := if has_layout(c, type) then type_size(c, type) else 0
+    k := if size != 0 then eval_owned(e, p, size) else EVAL_NONE
+    if k == EVAL_NONE {
+        return
+    }
+    if c.types[pointer].kind == .pointer {
+        eval_mark_items(e, p, type, 1, e.cast)
+        return
+    }
+    block := e.allocs[k]
+    first := block.at + (p - block.at) % size
+    eval_mark_items(e, first, type, (block.at + block.size - first) / size, .cast = true)
+}
+
+fn eval_mark_tagged(e: *Evaluator, decl: u32, at: u64) -> bool {
+    c := e.c
+    payload := c.decls[decl].members + 1
+    from := at + member_offset(c, decl, payload)
+    live := stored_member(c, decl, bitcast([*]u8, at))
+    size := if live != .void then type_size(c, live) else 0
+    eval_clear(e, from + size, type_size(c, c.members[payload].type) - size)
+    return live == .void or eval_mark_value(e, live, from)
+}
+
+fn eval_mark_value(e: *Evaluator, type: TypeId, at: u64) -> bool {
+    c := e.c
+    t := &c.types
+    if is_array(c, type) {
+        elem := TypeId(t[type].arg0)
+        if eval_stores_words(c, type) {
+            eval_check_numbers(e, at, type_size(c, type))
+            return true
+        }
+        if !eval_holds(c, elem, .words) {
+            return true
+        }
+        size := type_size(c, elem)
+        for k in 0..t[type].arg1 {
+            if !eval_mark_value(e, elem, at + k * size) {
+                return false
+            }
+        }
+        return true
+    }
+    if is_struct(c, type) and c.decls[t[type].arg0].kind == .union {
+        if eval_holds(c, type, .addresses) {
+            eval_mark_union(e, at, type_size(c, type))
+        }
+        return true
+    }
+    if is_growable(c, type) {
+        return eval_mark_growable(e, type, at)
+    }
+    if is_tagged_union(c, type) and !e.cast {
+        return eval_mark_tagged(e, t[type].arg0, at)
+    }
+    if is_struct(c, type) {
+        decl := t[type].arg0
+        first := c.decls[decl].members
+        if c.decls[decl].flags.hidden and !e.cast and eval_lacks_value(c, type, at) {
+            eval_clear(e, at, type_size(c, c.members[first].type))
+            return true
+        }
+        for k in first..first + c.decls[decl].member_count {
+            if !eval_mark_value(e, c.members[k].type, at + field_offset(c, field_layout(c, decl, k))) {
+                return false
+            }
+        }
+        return true
+    }
+    if is_slice(c, type) {
+        return if type == .string then eval_mark_string(e, at) else eval_mark_slice(e, TypeId(t[type].arg0), at)
+    }
+    if eval_stores_words(c, type) {
+        eval_check_numbers(e, at, 8)
+        return true
+    }
+
+    inner := if is_nilable(c, type) then TypeId(t[type].arg0) else type
+    points := is_pointer(c, inner)
+    word := if points or t[inner].kind == .fn then bitcast(*u64, at).* else 0
+    if word == 0 {
+        return true
+    }
+    if !(if points then eval_mark(e, word, 0) else eval_names_fn(c, word)) {
+        return e.cast
+    }
+    eval_mark_word(e, at)
+    if points {
+        eval_mark_target(e, inner, word)
+    }
+    return true
+}
+
+fn eval_mark_all(e: *Evaluator, type: TypeId, root: u64) -> bool {
+    c := e.c
+    e.marked = EVAL_NONE
+    e.marked_at = root
+    e.marks_at = 0
+    e.cast = false
+    e.refused = false
+    e.marks.resize(eval_mark_count(type_size(c, type)))
+    if !eval_mark_value(e, type, root) {
+        return false
+    }
+
+    k := 0
+    while k < e.items.len {
+        items := e.items[k]
+        size := type_size(c, items.type)
+        e.marked = eval_find(e, items.at)
+        block := e.allocs[e.marked]
+        e.marked_at = block.at
+        e.marks_at = u32(block.kept - 1)
+        e.cast = items.cast
+        k += 1
+        if is_int(c, items.type) {
+            eval_check_numbers(e, items.at, items.count * size)
+            continue
+        }
+        for j in 0..items.count {
+            if !eval_mark_value(e, items.type, items.at + j * size) {
+                return false
+            }
+        }
+    }
+    return !e.refused
+}
+
+fn eval_copy(e: *Evaluator, from: u64, size: u64, align: u32) -> u32 {
+    data := &e.c.ir.data
+    start := data.len
+    at := reserve_bytes(e.c, e.keep_file, e.keep_token, size, align)
+    if at != NO_SLOT {
+        data[start..at] = 0
+        data[at:size] = bitcast([*]u8, from)[0:size]
+        note_writable(e.c)
+    }
+    return at
+}
+
+fn eval_moved(e: *Evaluator, word: u64) -> u64 {
+    if ir.slot_fn(word) != 0 {
+        return word
+    }
+    if eval_in_data(e, word, 0) {
+        return word - bitcast(u64, e.memory)
+    }
+    place := eval_place_at(e, word)
+    if place {
+        e.c.names_globals = true
+        return ir.global_word(place.decl, word - place.at)
+    }
+    block := e.allocs[eval_find(e, word)]
+    return block.kept - 1 + (word - block.at)
+}
+
+fn eval_move_words(e: *Evaluator, to: u32, size: u64, marks: u32) {
+    data := e.c.ir.data.ptr
+    for set, k in e.marks[marks:eval_mark_count(size)] {
+        left := set
+        while left != 0 {
+            at := to + u32(k) * 512 + u32(bits.trailing_zeros(left)) * 8
+            left &= left - 1
+            word := mem.unaligned_load(u64, data + at)
+            if word != 0 {
+                mem.unaligned_store(data + at, eval_moved(e, word))
+                add_reloc(&e.c.ir.data_relocs, at)
+            }
+        }
+    }
+}
+
+fn eval_copy_all(e: *Evaluator, root: u64, size: u64, align: u32) -> u32 {
+    c := e.c
+    at := eval_copy(e, root, size, align)
+    for &b in e.blocks {
+        block := &e.allocs[b.alloc]
+        b.marks = u32(block.kept - 1)
+        to := if at != NO_SLOT then eval_copy(e, block.at, block.size, 16) else NO_SLOT
+        at = if to != NO_SLOT then at else NO_SLOT
+        block.kept = u64(to) + 1
+    }
+    if at == NO_SLOT {
+        return NO_SLOT
+    }
+
+    for w in e.clears {
+        to := if w.block == EVAL_NONE then u64(at) else e.allocs[w.block].kept - 1
+        c.ir.data[to + w.at:w.size] = 0
+    }
+    eval_move_words(e, at, size, 0)
+    for b in e.blocks {
+        block := e.allocs[b.alloc]
+        eval_move_words(e, u32(block.kept - 1), block.size, b.marks)
+    }
+    return at
+}
+
+fn eval_keep(e: *Evaluator, type: TypeId, from: [*]u8) -> u32 {
+    c := e.c
+    root := bitcast(u64, from)
+    marked := eval_mark_all(e, type, root)
+    at := if marked then eval_copy_all(e, root, type_size(c, type), type_align(c, type)) else NO_SLOT
+
+    for b in e.blocks {
+        e.allocs[b.alloc].kept = 0
+    }
+    e.items.resize(0)
+    e.blocks.resize(0)
+    e.marks.resize(0)
+    e.clears.resize(0)
+    e.item_index.free_ids()
+    e.item_index = .{}
+    return at
+}
+
+c_process: ?*u8 = nil
+c_math: ?*u8 = nil

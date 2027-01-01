@@ -1,0 +1,949 @@
+package lexer
+
+import "std/bits"
+import "std/mem"
+import "std/simd"
+
+import "../kinds"
+import "../libc"
+import "../names"
+import "../text"
+
+const TokenKind := kinds.TokenKind
+const Writer := text.Writer
+
+const BEFORE_EQ := 15
+const BEFORE_STAR := 16
+const BEFORE_GT := 32
+const BEFORE_SAME := 74
+const BEFORE_PERCENT := 128
+
+const ESCAPE_BYTE := 1
+const ESCAPE_ZERO := 2
+const ESCAPE_HEX2 := 3
+const ESCAPE_HEX4 := 4
+
+const NO_TOKEN := 0
+const ONE_TOKEN := 1
+const STOP := 2
+
+pub const SOURCE_PADDING := 256
+
+pub struct Tokens {
+    kinds: [*]TokenKind,
+    starts: [*]u32,
+    ids: [*]u32,
+    line_starts: [*]u64,
+}
+
+pub struct Lexer {
+    names: names.Names,
+    error: ?[*]u8,
+    error_pos: u32,
+}
+
+struct LineCol {
+    line: i32,
+    col: i32,
+}
+
+struct BlockMasks {
+    ident: u64,
+    ws: u64,
+    pairs: u64,
+    digit: u64,
+    dot: u64,
+    quote: u64,
+    rare: u64,
+    comment: u64,
+    line_end: u64,
+}
+
+struct LiteralState {
+    in_string: u64,
+    in_comment: u64,
+    escaped: u64,
+}
+
+struct Literals {
+    quiet: u64,
+    fallback: bool,
+    in: LiteralState,
+    out: LiteralState,
+}
+
+struct Carry {
+    in_name: u64,
+    pair_second: u64,
+    line_break: u64,
+}
+
+struct Number {
+    end: [*]u8,
+    error: ?[*]u8,
+    kind: TokenKind,
+}
+
+fn escape_codes() -> [256]u8 {
+    codes: [256]u8
+    escapes: string = "\"'/\\bfnrt"
+    for ch in escapes {
+        codes[ch] = ESCAPE_BYTE
+    }
+    codes['0'] = ESCAPE_ZERO
+    codes['u'] = ESCAPE_HEX4
+    codes['x'] = ESCAPE_HEX2
+    return codes
+}
+
+const escape_code := escape_codes()
+
+const scan_number_expected: [17]?[*]u8 = .[
+    nil, nil, "expected a binary digit", nil, nil, nil, nil, nil, "expected an octal digit", nil,
+    nil, nil, nil, nil, nil, nil, "expected a hex digit",
+]
+
+const scan_number_invalid: [17]?[*]u8 = .[
+    nil, nil, "invalid digit in binary number", nil, nil, nil, nil, nil,
+    "invalid digit in octal number", nil, "a name cannot follow a number", nil, nil, nil, nil, nil,
+    "invalid digit in hex number",
+]
+
+fn key_masks() -> [17][2]u64 {
+    masks: [17][2]u64
+    for n in 1..17 {
+        low := min(n, 8)
+        masks[n][0] = ~u64(0) >> (64 - 8 * low)
+        if n > 8 {
+            masks[n][1] = ~u64(0) >> (128 - 8 * n)
+        }
+    }
+    return masks
+}
+
+key_mask := key_masks()
+
+pub fn kind_has_id(kind: TokenKind) -> bool {
+    return kind == .ident or kind in kinds.FIRST_KEYWORD..=kinds.LAST_KEYWORD
+}
+
+pub fn max_tokens(len: u64) -> u64 {
+    return len + 1 + 8
+}
+
+pub fn line_words(len: u64) -> u64 {
+    return len / 64 + 1
+}
+
+pub fn token_starts_line(t: Tokens, i: i32) -> bool {
+    at := t.starts[i]
+    return t.line_starts[at / 64] >> at % 64 & 1 != 0
+}
+
+fn advance_line_col(src: [*]u8, lc_in: LineCol, from: u32, to: u32) -> LineCol {
+    lc := lc_in
+    for i in from..to {
+        if src[i] == '\n' {
+            lc.line += 1
+            lc.col = 1
+        } else {
+            lc.col += 1
+        }
+    }
+
+    return lc
+}
+
+@cold fn fail(lx: *Lexer, pos: u32, msg: ?[*]u8) {
+    lx.error = msg
+    lx.error_pos = pos
+}
+
+pub fn init(lx: *Lexer, arena: *Arena, total_source_bytes: u64) {
+    table: names.Names = undefined
+    table.init(arena, u32(min(total_source_bytes / 256, 0xFFFFFFFF / 4)))
+    lx.* = Lexer.{ .names = table }
+    for i in u32(0)..kinds.NFIXED_NAMES {
+        name := kinds.lexer_fixed_names[i]
+        id := lx.names.intern(name.ptr, u32(name.len))
+        assert(u32(id) == i + 1)
+    }
+}
+
+fn is_ident(v: [64]u8) -> [64]u8 {
+    letter := simd_in_range(v | 32, 'a', 'z')
+    digit := simd_in_range(v, '0', '9')
+
+    return letter | simd.eq(v, '_') | digit
+}
+
+fn is_ws(v: [64]u8) -> [64]u8 {
+    ws_char := u8.[' ', 0, 0, 0, 0, 0, 0, 0, 0, '\t', '\n', 0, 0, '\r', 0, 0]
+    return simd.eq(simd.lookup(ws_char, v & 15), v)
+}
+
+fn pair_firsts(v: [64]u8, next: [64]u8) -> [64]u8 {
+    lo_sets := u8.[0, 65, 0, 0, 0, 1, 65, 0, 0, 0, 131, 129, 10, 163, 86, 3]
+    hi_sets := u8.[0, 0, 241, 34, 0, 4, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0]
+    sets_of_v := simd.lookup(lo_sets, v & 15) & simd.lookup(hi_sets, v >> 4)
+
+    lo_allowed := u8.[0, 0, 0, 0, 0, BEFORE_PERCENT, 0, 0, 0, 0, BEFORE_STAR, 0, 0, BEFORE_EQ, BEFORE_GT, 0]
+    hi_allowed := u8.[0, 0, BEFORE_STAR | BEFORE_PERCENT, BEFORE_EQ | BEFORE_GT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+    sets_allowed := simd.lookup(lo_allowed, next & 15) & simd.lookup(hi_allowed, next >> 4) | simd.eq(next, v) & BEFORE_SAME
+
+    return simd_any_bits(sets_of_v, sets_allowed)
+}
+
+fn is_rare(v: [64]u8) -> [64]u8 {
+    rare_char := u8.[0, 0, 0, 0, 0, 0, 0, '\'', 0, 0, 0, 0, '\\', 0, 0, 0]
+    return simd.eq(simd.lookup(rare_char, v & 15), v)
+}
+
+fn is_comment_start(v: [64]u8, next: [64]u8) -> [64]u8 {
+    return simd.eq(v, '/') & simd.eq(next, '/')
+}
+
+fn is_line_end(v: [64]u8) -> [64]u8 {
+    return simd.eq(v, '\n') | simd.eq(v, 0)
+}
+
+@inline fn block_masks(p: [*]u8) -> BlockMasks {
+    v := simd_load64(p)
+    next := simd_next64(v, p)
+
+    return BlockMasks.{
+        .ident = u64(simd.top_bits(is_ident(v))),
+        .ws = u64(simd.top_bits(is_ws(v))),
+        .pairs = u64(simd.top_bits(pair_firsts(v, next))),
+        .digit = u64(simd.top_bits(simd_in_range(v, '0', '9'))),
+        .dot = u64(simd.top_bits(simd.eq(v, '.'))),
+        .quote = u64(simd.top_bits(simd.eq(v, '"'))),
+        .rare = u64(simd.top_bits(is_rare(v))),
+        .comment = u64(simd.top_bits(is_comment_start(v, next))),
+        .line_end = u64(simd.top_bits(is_line_end(v))),
+    }
+}
+
+fn prefix_xor(x_in: u64) -> u64 {
+    x := x_in
+    x ^= x << 1
+    x ^= x << 2
+    x ^= x << 4
+    x ^= x << 8
+    x ^= x << 16
+    x ^= x << 32
+    return x
+}
+
+fn escaped_bytes(backslash: u64, carry: *u64) -> u64 {
+    odd: u64 = 0xAAAAAAAAAAAAAAAA
+
+    potential := backslash & ~carry.*
+    code := (potential << 1 | odd) -% potential ^ odd
+    escaped := code ^ (backslash | carry.*)
+    carry.* = (code & backslash) >> 63
+
+    return escaped
+}
+
+fn byte_is_digit(c: u8) -> bool {
+    return u8(bitcast(u32, i32(c) - '0') & 255) <= 9
+}
+
+fn byte_is_hex(c: u8) -> bool {
+    return byte_is_digit(c) or u8(bitcast(u32, (i32(c) | 32) - 'a') & 255) < 6
+}
+
+fn byte_is_ident(c: u8) -> bool {
+    return byte_is_digit(c) or u8(bitcast(u32, (i32(c) | 32) - 'a') & 255) < 26 or c == '_'
+}
+
+fn escapes_valid(p: [*]u8, escaped_in: u64) -> bool {
+    escaped := escaped_in
+    while escaped != 0 {
+        e := p + i32(bits.trailing_zeros(escaped))
+        hex2 := byte_is_hex(e[1]) and byte_is_hex(e[2])
+        hex4 := hex2 and byte_is_hex(e[3]) and byte_is_hex(e[4])
+
+        code := escape_code[e[0]]
+        valid := code == ESCAPE_BYTE or code == ESCAPE_ZERO and !byte_is_digit(e[1]) or code == ESCAPE_HEX2 and hex2 or code == ESCAPE_HEX4 and hex4
+        if !valid {
+            return false
+        }
+        escaped &= escaped - 1
+    }
+
+    return true
+}
+
+@inline fn literals_in(m: BlockMasks, in_: LiteralState, p: [*]u8, active: u64, backslash: u64, squote_in: u64) -> Literals {
+    squote := squote_in
+    quote := m.quote & active
+    comment_starts := m.comment & active
+
+    escaped: u64 = 0
+    escape_carry := in_.escaped
+    if backslash | escape_carry != 0 {
+        escaped = escaped_bytes(backslash, &escape_carry)
+        quote &= ~escaped
+        squote &= ~escaped
+    }
+
+    comment: u64 = 0
+    if in_.in_comment != 0 {
+        ends := m.line_end & active
+        comment = ((ends & -%ends) -% 1) & active
+        quote &= ~comment
+        squote &= ~comment
+        comment_starts &= ~comment
+    }
+
+    inside: u64 = undefined
+    chars: u64 = 0
+    unclosed: u64 = 0
+    while true {
+        inside = prefix_xor(quote) ^ -%in_.in_string
+        c := (comment_starts | squote) & ~inside
+        if c == 0 {
+            break
+        }
+        c &= -%c
+
+        span: u64 = undefined
+        if c & squote {
+            later := squote & -%(c << 1)
+            close := later & -%later
+            span = (close << 1) -% c
+            chars |= span & ~c
+            unclosed |= if close == 0 then c else 0
+        } else {
+            ends := m.line_end & -%c
+            span = (ends & -%ends) -% c
+            comment |= span
+        }
+        quote &= ~span
+        squote &= ~span
+        comment_starts &= ~span
+    }
+
+    body := inside << 1 | in_.in_string | chars
+    fallback := unclosed | backslash & ~comment & ~body | m.line_end & body != 0 or escaped & body and !escapes_valid(p, escaped & body)
+    keep := -%u64(!fallback)
+    return Literals.{
+        .quiet = (body | comment) & keep,
+        .fallback = fallback,
+        .in = in_,
+        .out = LiteralState.{
+            .in_string = inside >> 63 & keep,
+            .in_comment = comment >> 63 & keep,
+            .escaped = escape_carry & keep,
+        },
+    }
+}
+
+@noinline fn rare_literals(m: BlockMasks, in_: LiteralState, p: [*]u8, active: u64) -> Literals {
+    v := simd_load64(p)
+    backslash := u64(simd.top_bits(simd.eq(v, '\\'))) & active
+    squote := u64(simd.top_bits(simd.eq(v, '\''))) & active
+    return literals_in(m, in_, p, active, backslash, squote)
+}
+
+@inline fn resolve_literals(m: BlockMasks, in_: LiteralState, p: [*]u8, from: u32) -> Literals {
+    active := ~u64(0) << from
+    if m.rare & active | in_.escaped != 0 {
+        return rare_literals(m, in_, p, active)
+    }
+
+    return literals_in(m, LiteralState.{
+        .in_string = in_.in_string,
+        .in_comment = in_.in_comment,
+        .escaped = 0,
+    }, p, active, 0, 0)
+}
+
+fn literals_after(m: BlockMasks, p: [*]u8, r: u64) -> Literals {
+    if r >= 64 {
+        return Literals.{}
+    }
+
+    return resolve_literals(m, LiteralState.{}, p, u32(r))
+}
+
+fn is_triple(p: [*]u8) -> bool {
+    shift_assign := p[0] in .{'<', '>'} and i32(p[1]) == i32(p[0]) and p[2] == '='
+    range := p[0] == '.' and p[1] == '.' and p[2] == '='
+    wrap_assign := p[0] in .{'+', '-', '*'} and p[1] == '%' and p[2] == '='
+    or_else_assign := p[0] == '?' and p[1] == '?' and p[2] == '='
+    return shift_assign or range or wrap_assign or or_else_assign
+}
+
+@noinline fn operators_from_left(p: [*]u8, candidates_in: u64, triples: *u64) -> u64 {
+    candidates := candidates_in
+    taken: u64 = 0
+    while candidates != 0 {
+        b := candidates & -%candidates
+        taken |= b
+        if is_triple(p + i32(bits.trailing_zeros(b))) {
+            triples.* |= b
+            candidates &= ~(b | b << 1 | b << 2)
+        } else {
+            candidates &= ~(b | b << 1)
+        }
+    }
+
+    return taken
+}
+
+fn token_starts(carry: *Carry, m: BlockMasks, quiet: u64, p: [*]u8, triples: *u64) -> u64 {
+    continues_name := m.ident & (m.ident << 1 | carry.in_name)
+    carry.in_name = m.ident >> 63
+    starts := ~m.ws & ~continues_name & ~carry.pair_second & ~quiet
+
+    firsts := m.pairs & starts
+    triples.* = 0
+    if firsts & (firsts >> 1 | m.dot & m.dot >> 1) {
+        firsts = operators_from_left(p, firsts, triples)
+    } else if firsts >> 63 != 0 and is_triple(p + 63) {
+        triples.* = 1 << 63
+    }
+    carry.pair_second = firsts >> 63 | triples.* >> 62
+
+    return starts & ~(firsts << 1)
+}
+
+fn first_on_line(carry: *Carry, line_end: u64, starts: u64) -> u64 {
+    sum: u64 = undefined
+    over: bool = undefined
+    sum, over = bits.add_overflow(~starts, line_end)
+    overflowed: bool = undefined
+    sum, overflowed = bits.add_overflow(sum, carry.line_break)
+    over = overflowed or over
+    carry.line_break = u64(over)
+
+    return sum & starts
+}
+
+fn has_unusual_number(m: BlockMasks, starts: u64) -> bool {
+    sum: u64 = undefined
+    crosses: bool = undefined
+    sum, crosses = bits.add_overflow(m.digit, starts & m.digit)
+    return crosses or sum & ~m.digit & (m.ident | m.dot)
+}
+
+fn byte_is_ws(c: u8) -> bool {
+    return c in .{' ', '\t', '\n', '\r'}
+}
+
+fn restart_at(starts_in: u64, r: u32, byte: u8) -> u64 {
+    starts := starts_in
+    starts &= ~u64(0) << r
+    if !byte_is_ws(byte) {
+        starts |= 1 << r
+    }
+    return starts
+}
+
+fn starts_from(src: [*]u8, starts: u64, base: u64, end: u32) -> u64 {
+    r := u64(end) - base
+    if r >= 64 {
+        return 0
+    }
+    return restart_at(starts, u32(r), src[end])
+}
+
+fn kind2_index(p: [*]u8) -> u32 {
+    two: u16 = undefined
+    two = mem.unaligned_load(u16, p)
+    return u32(two)
+}
+
+fn byte_in_base(c: u8, base: u32) -> bool {
+    return if base == 16 then byte_is_hex(c) else u32(u8(bitcast(u32, i32(c) - '0') & 255)) < base
+}
+
+fn digits_end(p_in: [*]u8, base: u32, error_: *[*]u8) -> [*]u8 {
+    p := p_in
+    while true {
+        while byte_in_base(p[0], base) {
+            p += 1
+        }
+        if p[0] != '_' {
+            return p
+        }
+        if !byte_in_base(p[1], base) {
+            error_.* = "`_` must sit between two digits"
+            return p
+        }
+        p += 1
+    }
+}
+
+fn scan_number(p_in: [*]u8) -> Number {
+    p := p_in
+    if p[0] == '0' and p[1] in .{'X', 'B', 'O'} {
+        return Number.{ .end = p + 1, .error = "use a lowercase prefix like `0x`", .kind = .int }
+    }
+
+    error_: ?[*]u8 = nil
+    kind: TokenKind = .int
+    base: u32 = 10
+    if p[0] == '0' and p[1] in .{'x', 'b', 'o'} {
+        base = if p[1] == 'x' then 16 else if p[1] == 'b' then 2 else 8
+        p += 2
+        if !byte_in_base(p[0], base) {
+            return Number.{
+                .end = p,
+                .error = if p[0] == '_' then "`_` must sit between two digits" else scan_number_expected[base],
+                .kind = kind,
+            }
+        }
+        p = digits_end(p, base, bitcast(*[*]u8, &error_))
+    } else {
+        if p[0] == '0' and (byte_is_digit(p[1]) or p[1] == '_' and byte_is_digit(p[2])) {
+            return Number.{
+                .end = p,
+                .error = "leading zeros are not allowed; use `0o` for octal",
+                .kind = kind,
+            }
+        }
+
+        p = digits_end(p, 10, bitcast(*[*]u8, &error_))
+        if !error_ and p[0] == '.' and byte_is_digit(p[1]) {
+            kind = .float
+            p = digits_end(p + 1, 10, bitcast(*[*]u8, &error_))
+        }
+        if !error_ and p[0] in .{'e', 'E'} {
+            digits := p + 1 + int(p[1] in .{'+', '-'})
+            if byte_is_digit(digits[0]) {
+                kind = .float
+                p = digits_end(digits, 10, bitcast(*[*]u8, &error_))
+            }
+        }
+    }
+
+    if !error_ and byte_is_ident(p[0]) {
+        error_ = scan_number_invalid[base]
+    }
+    return Number.{ .end = p, .error = error_, .kind = kind }
+}
+
+fn escape_len(lx: *Lexer, src: [*]u8, q: [*]u8) -> i32 {
+    esc := q[1]
+    if esc in .{'"', '\'', '\\', '/', 'b', 'f', 'n', 'r', 't'} {
+        return 2
+    }
+
+    if esc == '0' {
+        if byte_is_digit(q[2]) {
+            fail(lx, u32(q - src), "a digit can't follow `\\0`; use `\\x00`")
+            return 0
+        }
+        return 2
+    }
+
+    if esc == 'x' {
+        if !byte_is_hex(q[2]) or !byte_is_hex(q[3]) {
+            fail(lx, u32(q - src), "invalid hex escape")
+            return 0
+        }
+        return 4
+    }
+
+    if esc == 'u' {
+        for i in i32(2)..6 {
+            if !byte_is_hex(q[i]) {
+                fail(lx, u32(q - src), "invalid unicode hex escape")
+                return 0
+            }
+        }
+        return 6
+    }
+
+    fail(lx, u32(q - src), "unknown escape sequence")
+    return 0
+}
+
+fn closing_quote(lx: *Lexer, src: [*]u8, open: [*]u8, quote: u8) -> ?[*]u8 {
+    q := open + 1
+    while true {
+        v := simd_load(q)
+        special := simd.eq(v, quote) | simd.eq(v, '\\') | simd.eq(v, '\n') | simd.eq(v, 0)
+        hit := u64(simd.top_bits(special))
+        if hit == 0 {
+            q += 16
+            continue
+        }
+        q += simd_first16(hit)
+
+        ch := q[0]
+        if ch in .{'\0', '\n'} {
+            fail(lx, u32(q - src), if quote == '"' then "unterminated string" else "unterminated character literal")
+            return nil
+        }
+        if i32(ch) == i32(quote) {
+            return q
+        }
+
+        n := escape_len(lx, src, q)
+        if n == 0 {
+            return nil
+        }
+        q += n
+    }
+}
+
+fn line_end(p_in: [*]u8) -> [*]u8 {
+    p := p_in
+    while true {
+        v := simd_load(p)
+        end := u64(simd.top_bits(simd.eq(v, '\n') | simd.eq(v, 0)))
+        if end != 0 {
+            return p + simd_first16(end)
+        }
+        p += 16
+    }
+}
+
+@inline fn slow_token(lx: *Lexer, src: [*]u8, at: u32, out: Tokens, ntok: i32, emitted: *i32) -> u32 {
+    p := src + at
+    c := p[0]
+
+    if byte_is_digit(c) {
+        n := scan_number(p)
+        if n.error {
+            fail(lx, u32(n.end - src), n.error)
+            emitted.* = STOP
+            return at
+        }
+        out.kinds[ntok] = n.kind
+        out.starts[ntok] = at
+        emitted.* = ONE_TOKEN
+        return u32(n.end - src)
+    }
+
+    if c in .{'"', '\''} {
+        close := closing_quote(lx, src, p, c)
+        if !close {
+            emitted.* = STOP
+            return at
+        }
+        out.kinds[ntok] = if c == '"' then TokenKind.string else TokenKind.char
+        out.starts[ntok] = at
+        emitted.* = ONE_TOKEN
+        return u32(close + 1 - src)
+    }
+
+    if c in .{'<', '>'} {
+        assign := p[2] == '='
+        shift: TokenKind = if c == '<' then TokenKind.shl else TokenKind.shr
+        out.kinds[ntok] = if assign then if c == '<' then TokenKind.shleq else TokenKind.shreq else shift
+        out.starts[ntok] = at
+        emitted.* = ONE_TOKEN
+        return at + 2 + u32(assign)
+    }
+
+    if c == '.' {
+        inclusive := p[2] == '='
+        out.kinds[ntok] = if inclusive then TokenKind.range_inclusive else TokenKind.range
+        out.starts[ntok] = at
+        emitted.* = ONE_TOKEN
+        return at + 2 + u32(inclusive)
+    }
+
+    if c in .{'+', '-', '*'} and p[1] == '%' {
+        assign := p[2] == '='
+        wrap: TokenKind = if c == '+' then TokenKind.add_wrap else if c == '-' then TokenKind.sub_wrap else TokenKind.mul_wrap
+        wrap_assign: TokenKind = if c == '+' then TokenKind.add_wrap_eq else if c == '-' then TokenKind.sub_wrap_eq else TokenKind.mul_wrap_eq
+        out.kinds[ntok] = if assign then wrap_assign else wrap
+        out.starts[ntok] = at
+        emitted.* = ONE_TOKEN
+        return at + 2 + u32(assign)
+    }
+
+    if c == '?' {
+        assign := p[2] == '='
+        out.kinds[ntok] = if assign then TokenKind.or_else_eq else TokenKind.or_else
+        out.starts[ntok] = at
+        emitted.* = ONE_TOKEN
+        return at + 2 + u32(assign)
+    }
+
+    if c == '/' {
+        emitted.* = NO_TOKEN
+        return u32(line_end(p + 2) - src)
+    }
+
+    if c != 0 {
+        fail(lx, at, "unexpected character")
+    }
+    emitted.* = STOP
+    return at
+}
+
+@noinline fn finish_literal(lx: *Lexer, src: [*]u8, base: u64, in_: LiteralState) -> u32 {
+    if in_.in_comment != 0 {
+        return u32(line_end(src + base) - src)
+    }
+
+    close := closing_quote(lx, src, src + base - 1 - in_.escaped, '"')
+    if !close {
+        return 0xFFFFFFFF
+    }
+
+    return u32(close + 1 - src)
+}
+
+@noinline fn intern_cold(t: *names.Names, s: [*]u8, len: u32, k0: u64, k1: u64) -> kinds.NameId {
+    return t.intern_hashed(s, len, k0, k1, names.hash(s, len, k0, k1))
+}
+
+@noinline fn ident_run_len(p_in: [*]u8) -> u32 {
+    p := p_in
+    s := p
+    while true {
+        stop := u64(simd.top_bits(~is_ident(simd_load64(p))))
+        if stop != 0 {
+            return u32(p - s) + u32(bits.trailing_zeros(stop))
+        }
+        p += 64
+    }
+}
+
+fn past_runs(run: u64, first: u64) -> u64 {
+    return (run +% (first & run)) & ~run
+}
+
+@noinline fn intern_names(table: *names.Names, src: [*]u8, out: Tokens, name_tokens: [*]u32, n: i32) {
+    t := out
+    slots := table.slots
+    mask := table.mask
+
+    for i in 0..n {
+        k := name_tokens[i]
+        s := src + t.starts[k]
+        len := t.ids[k]
+
+        w0: u64 = undefined
+        w1: u64 = undefined
+        w0 = mem.unaligned_load(u64, s)
+        w1 = mem.unaligned_load(u64, s + 8)
+        km := key_mask[min(len, 16)][0..].ptr
+        k0 := w0 & km[0]
+        k1 := w1 & km[1]
+
+        slot := &slots[u32(names.hash_short(k0, k1) & 0xFFFFFFFF) & mask]
+        id: u32 = undefined
+        if slot.k0 ^ k0 | (slot.k1 ^ k1) | u64(slot.len ^ len) == 0 and len <= 16 {
+            id = u32(slot.id)
+        } else {
+            id = u32(intern_cold(table, s, len, k0, k1))
+            slots = table.slots
+            mask = table.mask
+        }
+
+        t.kinds[k] = if id <= kinds.NKEYWORDS then TokenKind(u32(TokenKind.if) + id - 1) else .ident
+        t.ids[k] = id
+    }
+}
+
+fn trailing_zeros(x: u64, if_zero: u32) -> u32 {
+    return if x != 0 then u32(bits.trailing_zeros(x)) else if_zero
+}
+
+fn extend_last_name(src: [*]u8, out: Tokens, last: i32, next_ident: u64, block_end: u64) {
+    if out.kinds[last] != .ident {
+        return
+    }
+
+    rest := trailing_zeros(~next_ident, 64)
+    if rest == 64 {
+        rest = ident_run_len(src + block_end)
+    }
+
+    length := out.ids[last]
+    continues := u32(u64(out.starts[last] +% length) == block_end)
+    out.ids[last] = length + rest * continues
+}
+
+pub fn tokenize(lx: *Lexer, src: [*]u8, out: Tokens) -> i32 {
+    lx.error = nil
+
+    t := out
+
+    names_buffer: [2049]u32 = undefined
+    name_tokens := names_buffer[0..].ptr
+    nnames: i32 = 0
+    ntok: i32 = 0
+    carry := Carry.{ .line_break = 1 }
+    resume: u32 = 0
+
+    cur := block_masks(src)
+    lit := resolve_literals(cur, LiteralState.{}, src, 0)
+    base: u64 = 0
+    while true {
+        if u64(resume) >= base {
+            lit = literals_after(cur, src + base, u64(resume) - base)
+        } else if lit.fallback and lit.in.in_string | lit.in.in_comment != 0 {
+            resume = finish_literal(lx, src, base, lit.in)
+            if resume == 0xFFFFFFFF {
+                return 0
+            }
+            lit = literals_after(cur, src + base, u64(resume) - base)
+        }
+
+        triples: u64 = undefined
+        starts := token_starts(&carry, cur, lit.quiet, src + base, &triples)
+        if u64(resume) >= base {
+            starts = starts_from(src, starts, base, resume) & ~lit.quiet
+        }
+
+        next := block_masks(src + base + 64)
+        next_lit := resolve_literals(next, lit.out, src + base + 64, 0)
+        slow := u8(lit.fallback) | u8(has_unusual_number(cur, starts)) | u8(triples != 0) != 0
+        pairs := bitcast([*]u8, kinds.kind2[int(slow)][0..].ptr)
+
+        name_last := past_runs(cur.ident, starts) >> 1 | 1 << 63
+        t.line_starts[base / 64] = first_on_line(&carry, cur.line_end, starts)
+
+        while starts != 0 {
+            pos := u32(bits.trailing_zeros(starts))
+            starts &= starts - 1
+            at := u32((base + u64(pos)) & 0xFFFFFFFF)
+
+            kind := pairs[kind2_index(src + at)]
+            if kind & 128 {
+                emitted: i32 = undefined
+                after := slow_token(lx, src, at, t, ntok, &emitted)
+                if emitted == STOP {
+                    if lx.error {
+                        return 0
+                    }
+
+                    intern_names(&lx.names, src, t, name_tokens, nnames)
+
+                    t.kinds[ntok] = .eof
+                    t.starts[ntok] = at
+                    t.ids[ntok] = 0
+                    t.line_starts[at / 64] |= 1 << at % 64
+                    return ntok + 1
+                }
+                ntok += emitted
+                resume = after
+                starts = starts_from(src, starts, base, resume)
+                continue
+            }
+
+            name_tokens[nnames] = bitcast(u32, ntok)
+            nnames += i32(kind == u8(TokenKind.ident))
+            t.kinds[ntok] = TokenKind(kind)
+            t.starts[ntok] = at
+            t.ids[ntok] = u32(bits.trailing_zeros(name_last >> pos)) + 1
+            ntok += 1
+        }
+
+        if ntok > 0 {
+            extend_last_name(src, t, ntok - 1, next.ident, base + 64)
+        }
+
+        if base / 64 % 64 == 64 - 1 {
+            intern_names(&lx.names, src, t, name_tokens, nnames)
+            nnames = 0
+        }
+
+        cur = next
+        lit = next_lit
+        base += 64
+    }
+}
+
+pub fn kind_name(k: TokenKind) -> [*]u8 {
+    return kinds.kind_names[k]
+}
+
+pub fn write_position(out: *Writer, path: [*]u8, src: [*]u8, pos: u32) {
+    lc := advance_line_col(src, LineCol.{ .line = 1, .col = 1 }, 0, pos)
+    out.write_cstring(path)
+    out.write(":")
+    out.write_int(lc.line)
+    out.write(":")
+    out.write_int(lc.col)
+    out.write(": ")
+}
+
+pub fn write_error_at(out: *Writer, path: [*]u8, src: [*]u8, pos: u32, msg: ?[*]u8) {
+    write_position(out, path, src, pos)
+    out.write_cstring(msg!!)
+    out.write("\n")
+}
+
+pub fn write_error(out: *Writer, lx: *Lexer, path: [*]u8, src: [*]u8) {
+    write_error_at(out, path, src, lx.error_pos, lx.error)
+}
+
+pub fn alloc_tokens(arena: *Arena, len: u64) -> Tokens {
+    n := int(max_tokens(len))
+    return Tokens.{
+        .kinds = arena.alloc_undefined(TokenKind, n).ptr,
+        .starts = arena.alloc_undefined(u32, n).ptr,
+        .ids = arena.alloc_undefined(u32, n).ptr,
+        .line_starts = arena.alloc_undefined(u64, int(line_words(len))).ptr,
+    }
+}
+
+fn quoted_end(p: [*]u8) -> [*]u8 {
+    q := p + 1
+    while i32(q[0]) != i32(p[0]) {
+        q += if q[0] == '\\' then if q[1] == 'u' then i32(6) else 2 else 1
+    }
+    return q + 1
+}
+
+pub fn token_length(src: [*]u8, kind: TokenKind, start: u32) -> u32 {
+    p := src + start
+
+    if kind_has_id(kind) {
+        return ident_run_len(p)
+    }
+
+    if kind in .{.int, .float} {
+        return u32(scan_number(p).end - p)
+    }
+
+    if kind in .{.string, .char} {
+        return u32(quoted_end(p) - p)
+    }
+
+    return u32(kinds.kind_len[u8(kind)])
+}
+
+pub fn write_tokens(out: *Writer, src: [*]u8, tokens: Tokens, n: i32) {
+    lc := LineCol.{ .line = 1, .col = 1 }
+    at: u32 = 0
+    for i in 0..n {
+        kind := tokens.kinds[i]
+        start := tokens.starts[i]
+
+        lc = advance_line_col(src, lc, at, start)
+        at = start
+
+        name := kind_name(kind)
+        length := libc.strlen(name)
+        out.write_bytes(name, length)
+        if length < 10 {
+            out.write_spaces(10 - length)
+        }
+        out.write(" @ ")
+        out.write_int(lc.line)
+        out.write_byte(':')
+        out.write_int(lc.col)
+        out.write(" \"")
+        out.write_bytes(src + start, u64(token_length(src, kind, start)))
+        out.write_byte('"')
+        if kind_has_id(kind) {
+            out.write(" id=")
+            out.write_u64(tokens.ids[i])
+        }
+        out.write_byte('\n')
+    }
+}

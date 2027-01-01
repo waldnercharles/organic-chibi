@@ -1,6 +1,6 @@
 #include "vectors.h"
 
-#include "../src/jit.h"
+#include "c/jit.h"
 
 const char VECTOR_BODY[] =
     "import \"std/simd\"\n"

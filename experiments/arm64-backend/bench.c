@@ -1,6 +1,6 @@
 #define _DEFAULT_SOURCE
 
-#include "../../src/jit.h"
+#include "../../test/c/jit.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -224,6 +224,18 @@ main(int argc, char **argv)
         double t2 = now();
         u64 c2 = cpu_cycles(&i2);
         u64 a2 = all_cycles();
+        for (u32 i = (u32)n; i < c.files.len; i++) {
+            const ParsedFile *f = c.files.ptr[i];
+            if (f->path[0] == '<') {
+                continue;
+            }
+
+            nodes += f->count;
+            for (const char *s = f->src; r == 0 && *s; s++) {
+                lines += *s == '\n';
+            }
+        }
+
         diags = c.diags.len;
         if (diags) {
             check_print_diagnostics(stderr, &c);

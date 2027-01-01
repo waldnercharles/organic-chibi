@@ -1,0 +1,75 @@
+package check
+
+import "../libc"
+
+struct IndexSlot {
+    hash: u32,
+    id: u32,
+}
+
+pub struct HashIndex {
+    slots: ?[*]IndexSlot = nil,
+    mask: u32,
+    count: u32,
+}
+
+pub fn find_id(x: *HashIndex, hash: u64, $same: fn(id: u32) -> bool) -> u32 {
+    if x.count == 0 {
+        return 0
+    }
+
+    slots := x.slots!!
+    mask := x.mask
+    key := u32(hash & 0xFFFFFFFF)
+    at := key & mask
+    while slots[at].id != 0 {
+        if slots[at].hash == key and same(slots[at].id) {
+            return slots[at].id
+        }
+        at = (at + 1) & mask
+    }
+    return 0
+}
+
+fn place_id(slots: [*]IndexSlot, mask: u32, key: u32, id: u32) {
+    at := key & mask
+    while slots[at].id != 0 {
+        at = (at + 1) & mask
+    }
+    slots[at] = .{ .hash = key, .id = id }
+}
+
+@noinline fn reserve_ids(x: *HashIndex, count: u32) {
+    cap: u32 = 16
+    while cap < 2 * count {
+        cap *= 2
+    }
+    if cap <= x.mask + 1 {
+        return
+    }
+
+    slots := bitcast([*]IndexSlot, libc.calloc(u64(cap), sizeof(IndexSlot))!!)
+    old := x.slots
+    if old {
+        for s in old[0..x.mask + 1] {
+            if s.id != 0 {
+                place_id(slots, cap - 1, s.hash, s.id)
+            }
+        }
+        libc.free(bitcast(?[*]u8, old))
+    }
+    x.slots = slots
+    x.mask = cap - 1
+}
+
+pub fn add_id(x: *HashIndex, hash: u64, id: u32) {
+    if 2 * (x.count + 1) > x.mask + 1 {
+        reserve_ids(x, x.count + 1)
+    }
+    place_id(x.slots!!, x.mask, u32(hash & 0xFFFFFFFF), id)
+    x.count += 1
+}
+
+pub fn free_ids(x: *HashIndex) {
+    libc.free(bitcast(?[*]u8, x.slots))
+}

@@ -1,0 +1,268 @@
+import "../src/c_source"
+import "../src/check"
+import "../src/driver"
+import "../src/exact"
+import "../src/ir"
+import "../src/jit"
+import "../src/kinds"
+import "../src/lexer"
+import "../src/names"
+import "../src/parser"
+import "../src/text"
+
+const Checker := check.Checker
+const Exacts := exact.Exacts
+const Lexer := lexer.Lexer
+const Names := names.Names
+const Native := jit.Native
+const NameId := kinds.NameId
+const Parser := parser.Parser
+const TypeId := kinds.TypeId
+const Writer := text.Writer
+
+export fn arena_init(a: *Arena) {
+    a.* = .{ .from = &driver.HEAP }
+}
+
+export fn arena_alloc(a: *Arena, n: u64) -> [*]u8 {
+    return a.alloc_undefined(u8, int(n)).ptr
+}
+
+export fn arena_mark(a: *Arena) -> ArenaMark {
+    return a.mark()
+}
+
+export fn arena_restore(a: *Arena, m: ArenaMark) {
+    a.restore(m)
+}
+
+export fn arena_reset(a: *Arena) {
+    a.reset()
+}
+
+export fn arena_free(a: *Arena) {
+    a.free()
+}
+
+export fn names_get(t: *Names, id: NameId) -> names.Name {
+    return names.get(t, id)
+}
+
+export fn names_hash(s: [*]u8, len: u32, k0: u64, k1: u64) -> u64 {
+    return names.hash(s, len, k0, k1)
+}
+
+export fn names_intern(t: *Names, s: [*]u8, len: u32) -> NameId {
+    return names.intern(t, s, len)
+}
+
+export fn lexer_max_tokens(len: u64) -> u64 {
+    return lexer.max_tokens(len)
+}
+
+export fn lexer_line_words(len: u64) -> u64 {
+    return lexer.line_words(len)
+}
+
+export fn lexer_token_starts_line(t: lexer.Tokens, i: i32) -> bool {
+    return lexer.token_starts_line(t, i)
+}
+
+export fn lexer_init(lx: *Lexer, arena: *Arena, total_source_bytes: u64) {
+    lexer.init(lx, arena, total_source_bytes)
+}
+
+export fn lexer_tokenize(lx: *Lexer, src: [*]u8, out: lexer.Tokens) -> i32 {
+    return lexer.tokenize(lx, src, out)
+}
+
+export fn lexer_kind_name(k: kinds.TokenKind) -> [*]u8 {
+    return lexer.kind_name(k)
+}
+
+export fn lexer_alloc_tokens(arena: *Arena, len: u64) -> lexer.Tokens {
+    return lexer.alloc_tokens(arena, len)
+}
+
+export fn lexer_token_length(src: [*]u8, kind: kinds.TokenKind, start: u32) -> u32 {
+    return lexer.token_length(src, kind, start)
+}
+
+export fn lexer_dump(file: *u8, src: [*]u8, tokens: lexer.Tokens, n: i32) {
+    out := Writer.{ .file = file }
+    lexer.write_tokens(&out, src, tokens, n)
+    out.flush()
+}
+
+export fn parser_parse(p: *Parser, tokens: lexer.Tokens, ntokens: i32, out: parser.Nodes) -> i32 {
+    return parser.parse(p, tokens, ntokens, out)
+}
+
+export fn parser_print_error(file: *u8, p: *Parser, path: [*]u8, src: [*]u8) {
+    out := Writer.{ .file = file }
+    parser.write_error(&out, p, path, src)
+    out.flush()
+}
+
+export fn parser_alloc_nodes(arena: *Arena, ntokens: i32) -> parser.Nodes {
+    return parser.alloc_nodes(arena, ntokens)
+}
+
+export fn parser_dump(file: *u8, scratch: *Arena, src: [*]u8, tokens: lexer.Tokens, nodes: parser.Nodes, n: i32) {
+    out := Writer.{ .file = file }
+    parser.write_nodes(&out, scratch, src, tokens, nodes, n)
+    out.flush()
+}
+
+export fn exacts_init(e: *Exacts) {
+    exact.init(e)
+}
+
+export fn exacts_free(e: *Exacts) {
+    exact.free(e)
+}
+
+export fn exact_parse(e: *Exacts, digits: [*]u8, limit: u32, status: *u32) -> u32 {
+    return exact.parse(e, digits, limit, status)
+}
+
+export fn exact_binary(e: *Exacts, op: kinds.ExactOp, a: u32, b: u32, limit: u32, status: *u32) -> u32 {
+    return exact.binary(e, op, a, b, limit, status)
+}
+
+export fn exact_float(e: *Exacts, a: u32, width: u32, status: *u32) -> u64 {
+    return exact.to_float(e, a, width, status)
+}
+
+export fn exact_from_float(e: *Exacts, bits: u64, width: u32) -> u32 {
+    return exact.from_float(e, bits, width)
+}
+
+export fn exact_print(file: *u8, e: *Exacts, a: u32) {
+    out := Writer.{ .file = file }
+    exact.write_number(&out, e, a)
+    out.flush()
+}
+
+export fn ir_relocate(image: [*]u8, relocs: [*]u32, count: u32, data: [*]u8, globals: ?[*]u8) {
+    ir.relocate(image, relocs, count, data, globals)
+}
+
+export fn check_is_int128(type: TypeId) -> bool {
+    return check.is_int128(type)
+}
+
+export fn check_is_flag_optional(c: *Checker, type: TypeId) -> bool {
+    return check.is_flag_optional(c, type)
+}
+
+export fn check_fails_apart(c: *Checker, type: TypeId) -> bool {
+    return check.fails_apart(c, type)
+}
+
+export fn check_is_error_pair(c: *Checker, type: TypeId) -> bool {
+    return check.is_error_pair(c, type)
+}
+
+export fn check_error_union_first(c: *Checker, type: TypeId) -> TypeId {
+    return check.error_union_first(c, type)
+}
+
+export fn check_top_bits_type(c: *Checker, vector: TypeId) -> TypeId {
+    return check.top_bits_type(c, vector)
+}
+
+export fn check_type_size(c: *Checker, type: TypeId) -> u64 {
+    return check.type_size(c, type)
+}
+
+export fn check_type_align(c: *Checker, type: TypeId) -> u32 {
+    return check.type_align(c, type)
+}
+
+export fn check_field_offset(c: *Checker, field: u32) -> u64 {
+    return check.field_offset(c, field)
+}
+
+export fn check_init(c: *Checker, t: *Names, files: [*]check.ParsedFile, nfiles: u32) {
+    check.init(c, t, files, nfiles)
+}
+
+export fn check_as_written(c: *Checker) {
+    check.check_as_written(c)
+}
+
+export fn check_package(c: *Checker) {
+    check.check_package(c)
+}
+
+export fn check_print_diagnostics(file: *u8, c: *Checker) {
+    out := Writer.{ .file = file }
+    check.write_diagnostics(&out, c)
+    out.flush()
+}
+
+export fn check_dump(file: *u8, c: *Checker) {
+    out := Writer.{ .file = file }
+    check.write_declarations(&out, c)
+    out.flush()
+}
+
+export fn check_dump_ir(file: *u8, c: *Checker) {
+    out := Writer.{ .file = file }
+    check.write_ir(&out, c)
+    out.flush()
+}
+
+export fn check_free(c: *Checker) {
+    check.free(c)
+}
+
+export fn c_source_prelude(file: *u8) {
+    out := Writer.{ .file = file }
+    c_source.write_prelude(&out)
+    out.flush()
+}
+
+export fn c_source_package(file: *u8, c: *Checker, prefix: [*]u8, all: bool) -> ?[*]u8 {
+    out := Writer.{ .file = file }
+    unsupported := c_source.write_package(&out, c, prefix, all)
+    out.flush()
+    return unsupported
+}
+
+export fn c_source_layouts(file: *u8, c: *Checker) {
+    out := Writer.{ .file = file }
+    c_source.write_layouts(&out, c)
+    out.flush()
+}
+
+export fn jit_compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
+    return jit.compile(n, c, convention, flags)
+}
+
+export fn native_entry(n: *Native, decl: u32) -> ?*u8 {
+    return bitcast(?*u8, n.entries[decl])
+}
+
+export fn native_export(n: *Native, i: u32) -> ?*u8 {
+    return jit.exported(n, i)
+}
+
+export fn native_replace(n: *Native, decl: u32, entry: *u8) {
+    jit.allow_writes(.enable = true)
+    n.entries[decl] = bitcast(u64, entry)
+    jit.allow_writes(.enable = false)
+}
+
+export fn native_wait(n: *Native) {
+    jit.native_wait(n)
+}
+
+export fn native_free(n: *Native) {
+    jit.free(n)
+}
+
+export fn driver_run(out_file: *u8, err_file: *u8, argc: i32, argv: [*][*]u8, ends: bool) -> i32 {
+    return driver.run(out_file, err_file, argc, argv, ends)
+}

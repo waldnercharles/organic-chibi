@@ -1,7 +1,7 @@
 #ifndef CHIBI_RANDOM_CODE_H
 #define CHIBI_RANDOM_CODE_H
 
-#include "../../src/arena.h"
+#include "../c/arena.h"
 
 #define CODE_NAME_MAX_LEN 20
 #define CODE_SLACK 4096

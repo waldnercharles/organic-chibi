@@ -1,6 +1,6 @@
 #define _DEFAULT_SOURCE
 
-#include "../../src/common.h"
+#include "../../test/c/common.h"
 
 #include <assert.h>
 #include <stddef.h>

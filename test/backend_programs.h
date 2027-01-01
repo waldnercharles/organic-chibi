@@ -1,7 +1,7 @@
 #ifndef CHIBI_BACKEND_PROGRAMS_H
 #define CHIBI_BACKEND_PROGRAMS_H
 
-#include "../src/common.h"
+#include "c/common.h"
 
 extern const char ARITHMETIC[];
 extern const char CONTROL[];

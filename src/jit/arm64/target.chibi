@@ -1,0 +1,80 @@
+package arm64
+
+import ".."
+import "../../ir"
+import "../../kinds"
+
+const IR_CONST := ir.IR_CONST
+const Emit := jit.Emit
+const Info := jit.Info
+const NO_REG := jit.NO_REG
+const NO_VALUE := jit.NO_VALUE
+const IrKind := kinds.IrKind
+const TypeId := kinds.TypeId
+
+fn reg_span(first: u32, last: u32) -> u32 {
+    return (u32(2) << last) -% (u32(1) << first)
+}
+
+const X8 := 8
+const X16 := 16
+const X17 := 17
+pub const SCRATCH := 16
+pub const SCRATCH2 := 17
+const X29 := 29
+const X30 := 30
+const ZR := 31
+const SP := 31
+const V29 := 29
+const V30 := 30
+const V31 := 31
+pub const STACK := SP
+pub const FLOAT_SCRATCH := V30
+pub const FLOAT_SCRATCH2 := V31
+pub const INT_POOL := reg_span(9, 15)
+pub const FLOAT_POOL := reg_span(16, 28)
+pub const CALLEE_INT := reg_span(19, 28)
+pub const CALLEE_FLOAT := reg_span(8, 15)
+const ARGUMENTS := reg_span(0, 7)
+const PROLOGUE_WORDS := 13
+const PROBE_INTERVAL := 4096
+pub const FRAME_LIMIT := 16777216
+const UNROLLED_BYTES := 64
+const NEAR_COPY := 960
+const NEAR_ZERO := 448
+pub const CODE_PER_FUNCTION := 96
+pub const CODE_PER_INSTRUCTION := 32
+pub const LITERAL_SEARCH := 8
+pub const WIDE_LITERAL := 0x80000000
+pub const CODE_PER_ARGUMENT := 8
+pub const CODE_PER_ADAPTER := 24
+pub const CODE_PER_ADAPTER_PARAM := 8
+pub const FUNCTION_ALIGN := 4
+pub const CODE_PAD := 0
+const ADAPTER_STACK_LIMIT := 4064
+pub const ALIAS_ARGUMENTS := 1
+pub const ELF_MACHINE := 183
+pub const DWARF_RETURN := 30
+pub const DWARF_SP := 31
+const DWARF_D0 := 64
+pub const ENTRY_CFA := 0
+
+pub fn dwarf_register(r: u32) -> u32 {
+    return if r < 32 then r else DWARF_D0 + r - 32
+}
+
+pub const CODE_BYTES := 4
+pub const HOST_RUNS_CODE := target_arch == .arm64
+
+pub struct Assembler {
+    code: [*]u32,
+    at: [*]u32,
+    fixups: [..]jit.Fixup,
+    literals: [..]jit.Literal,
+    wide_literals: u32,
+    error: ?[*]u8,
+}
+
+pub fn here(as: *Assembler) -> u32 {
+    return u32(as.at - as.code)
+}

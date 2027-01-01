@@ -1,3 +1,5 @@
+package kinds
+
 enum TokenShape: u8 {
     other,
     keyword,
@@ -10,7 +12,7 @@ struct TokenRow {
     text: string,
 }
 
-const TOKEN_ROWS := TokenRow.[
+pub const TOKEN_ROWS := TokenRow.[
     .{ "eof", .other, "EOF" },
     .{ "int", .other, "INT" },
     .{ "float", .other, "FLOAT" },
@@ -114,7 +116,7 @@ const TOKEN_ROWS := TokenRow.[
     .{ "op", .other, "op" },
 ]
 
-enum TokenKind: u8 {
+pub enum TokenKind: u8 {
     $for row in TOKEN_ROWS {
         $(row.name)
     }
@@ -139,6 +141,6 @@ fn first_keyword() -> int {
     return 0
 }
 
-const NKEYWORDS: u32 = u32(keyword_count())
-const FIRST_KEYWORD := TokenKind(u8(first_keyword()))
-const LAST_KEYWORD := TokenKind(u8(first_keyword() + keyword_count() - 1))
+pub const NKEYWORDS: u32 = u32(keyword_count())
+pub const FIRST_KEYWORD := TokenKind(u8(first_keyword()))
+pub const LAST_KEYWORD := TokenKind(u8(first_keyword() + keyword_count() - 1))

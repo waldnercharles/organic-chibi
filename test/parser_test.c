@@ -1,6 +1,6 @@
 #define _DEFAULT_SOURCE
 
-#include "../src/parser.h"
+#include "c/parser.h"
 #include "../vendor/pico_unit/pico_unit.h"
 #include "random/code.h"
 

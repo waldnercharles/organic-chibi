@@ -1,0 +1,325 @@
+package libc
+
+pub const MADV_DONTDUMP := 16
+
+pub const MADV_DONTNEED := 4
+
+pub const MAP_NORESERVE := if target_os == .linux then 0x4000 else 0
+
+pub const MAP_FIXED := 0x10
+
+pub const MAP_JIT := 0x800
+
+pub const MAP_ANON := if target_os == .macos then 0x1000 else 0x20
+pub const _SC_PAGESIZE := if target_os == .macos then 29 else 30
+
+pub const SIGINT := 2
+pub const SIGILL := 4
+pub const SIGTRAP := 5
+pub const SIGABRT := 6
+pub const SIGBUS := if target_os == .macos then 10 else 7
+pub const SIGFPE := 8
+pub const SIGSEGV := 11
+const SIGALRM := 14
+pub const SIGTERM := 15
+const SA_SIGINFO := if target_os == .macos then 0x40 else 4
+const SA_ONSTACK := if target_os == .macos then 1 else 0x08000000
+const SIG_UNBLOCK := if target_os == .macos then 2 else 1
+
+pub extern {
+    fn fclose(stream: ?*u8) -> i32
+    fn fopen(path: ?[*]u8, mode: ?[*]u8) -> ?*u8
+    fn fprintf(stream: ?*u8, format: ?[*]u8, ..) -> i32
+    fn snprintf(out: ?[*]u8, size: u64, format: ?[*]u8, ..) -> i32
+    fn fputc(byte: i32, stream: ?*u8) -> i32
+    fn putc(byte: i32, stream: ?*u8) -> i32
+    fn fputs(text: ?[*]u8, stream: ?*u8) -> i32
+    fn fwrite(from: ?[*]u8, size: u64, count: u64, stream: ?*u8) -> u64
+    fn fread(to: ?[*]u8, size: u64, count: u64, stream: ?*u8) -> u64
+    fn fflush(stream: ?*u8) -> i32
+    fn open_memstream(text: ?*?*u8, size: ?*u64) -> ?*u8
+    fn popen(command: ?*u8, mode: ?[*]u8) -> ?*u8
+    fn pclose(stream: ?*u8) -> i32
+    fn remove(path: ?[*]u8) -> i32
+    fn rename(from: ?[*]u8, to: ?[*]u8) -> i32
+    fn access(path: ?[*]u8, mode: i32) -> i32
+    fn mkdir(path: ?[*]u8, mode: u32) -> i32
+    fn utimes(path: ?[*]u8, times: ?*u8) -> i32
+    fn getcwd(out: ?[*]u8, size: u64) -> ?*u8
+    fn open(path: ?[*]u8, flags: i32, ..) -> i32
+    fn close(file: i32) -> i32
+    fn read(file: i32, to: ?[*]u8, size: u64) -> int
+    fn closedir(folder: ?*u8) -> i32
+    fn realpath(path: ?[*]u8, to: ?[*]u8) -> ?[*]u8
+    fn lseek(file: i32, offset: int, whence: i32) -> int
+
+    fn malloc(size: u64) -> ?*u8
+    fn calloc(count: u64, size: u64) -> ?*u8
+    fn realloc(p: ?[*]u8, size: u64) -> ?[*]u8
+    fn free(p: ?[*]u8)
+    fn mmap(at: ?*u8, size: u64, access: i32, flags: i32, file: i32, offset: int) -> ?*u8
+    fn munmap(at: ?[*]u8, size: u64) -> i32
+    fn mprotect(at: ?[*]u8, size: u64, access: i32) -> i32
+    fn madvise(at: ?[*]u8, size: u64, advice: i32) -> i32
+
+    fn memchr(p: ?[*]u8, byte: i32, size: u64) -> ?*u8
+    fn strcmp(a: ?[*]u8, b: ?[*]u8) -> i32
+    fn strncmp(a: ?[*]u8, b: ?[*]u8, size: u64) -> i32
+    fn strchr(text: ?[*]u8, byte: i32) -> ?[*]u8
+    fn strrchr(text: ?[*]u8, byte: i32) -> ?[*]u8
+    fn strlen(text: ?[*]u8) -> u64
+    fn strtod(text: ?[*]u8, end: ?*?*u8) -> f64
+    fn strtof(text: ?[*]u8, end: ?*?*u8) -> f32
+    fn ldexp(x: f64, exponent: i32) -> f64
+
+    fn exit(status: i32)
+    fn _exit(status: i32)
+    fn atexit(run: ?extern fn()) -> i32
+    fn abort()
+    fn getenv(name: ?[*]u8) -> ?*u8
+    fn getpid() -> i32
+    fn sysconf(name: i32) -> int
+    fn time(out: ?*i64) -> i64
+    fn signal(sig: i32, handler: ?extern fn(i32)) -> ?extern fn(i32)
+    fn sigaction(sig: i32, action: ?*SignalAction, old: ?*SignalAction) -> i32
+    fn sigaltstack(stack: ?*SignalStack, old: ?*SignalStack) -> i32
+    fn raise(sig: i32) -> i32
+    fn alarm(seconds: u32) -> u32
+    fn pthread_self() -> u64
+    fn pthread_sigmask(how: i32, set: ?*[16]u64, old: ?*[16]u64) -> i32
+    fn dlopen(path: ?[*]u8, mode: i32) -> ?*u8
+    fn dlsym(library: ?*u8, name: ?[*]u8) -> ?*u8
+}
+
+pub extern "XXH3_64bits" fn xxh3(p: ?[*]u8, size: u64) -> u64
+pub extern "__clear_cache" fn clear_cache(begin: ?[*]u8, end: ?[*]u8)
+
+pub const DT_DIR := 4
+
+signal_stack: [1 << 18]u8
+
+pub fn catch_signal(sig: i32, handler: extern fn(i32, [*]u8, [*]u8), old: ?*SignalAction = nil) {
+    action := SignalAction.{ .sa_sigaction = handler, .sa_flags = SA_SIGINFO | SA_ONSTACK }
+    _ = sigaction(sig, &action, old)
+}
+
+pub fn is_ignored(action: *SignalAction) -> bool {
+    return bitcast(u64, action.sa_sigaction) == 1
+}
+
+@cold pub fn end_after(seconds: u32) {
+    set: [16]u64
+    set[0] = 1 << (SIGALRM - 1)
+    _ = signal(SIGALRM, nil)
+    _ = pthread_sigmask(SIG_UNBLOCK, &set, nil)
+    _ = alarm(seconds)
+}
+
+pub fn use_signal_stack() {
+    stack := SignalStack.{ .ss_sp = signal_stack[0..].ptr, .ss_size = u64(signal_stack.len) }
+    _ = sigaltstack(&stack, nil)
+}
+
+pub fn signal_registers(context: [*]u8) -> [*]u8 {
+    return if target_os == .macos then bitcast(*[*]u8, context + 48).* else context
+}
+
+pub fn stack_pointer(context: [*]u8) -> u64 {
+    at := if target_arch == .arm64 then (if target_os == .macos then 264 else 432) else (if target_os == .macos then 72 else 160)
+    return bitcast(*u64, signal_registers(context) + at).*
+}
+
+pub fn fault_address(info: [*]u8) -> u64 {
+    return bitcast(*u64, info + (if target_os == .macos then 24 else 16)).*
+}
+
+pub fn fills_stack(sig: i32, info: [*]u8, context: [*]u8, frame: u64) -> bool {
+    below := stack_pointer(context) -% 65536
+    return sig in .{SIGSEGV, SIGBUS} and fault_address(info) -% below < frame
+}
+
+fn nanoseconds(t: FileTime) -> u64 {
+    return bitcast(u64, t.tv_sec) *% 1000000000 +% u64(t.tv_nsec)
+}
+
+pub const PATH_BYTES := 4096
+
+pub struct FileStamp {
+    size: u64,
+    inode: u64,
+    modified: u64,
+    changed: u64,
+}
+
+$if target_os == .macos {
+    pub struct SignalAction {
+        sa_sigaction: ?extern fn(i32, [*]u8, [*]u8),
+        sa_mask: u32,
+        sa_flags: i32,
+    }
+
+    struct SignalStack {
+        ss_sp: ?[*]u8,
+        ss_size: u64,
+        ss_flags: i32,
+    }
+
+    struct FileTime {
+        tv_sec: i64,
+        tv_nsec: i64,
+    }
+
+    struct FileStatus {
+        st_dev: i32,
+        st_mode: u16,
+        st_nlink: u16,
+        st_ino: u64,
+        st_uid: u32,
+        st_gid: u32,
+        st_rdev: i32,
+        st_atimespec: FileTime,
+        st_mtimespec: FileTime,
+        st_ctimespec: FileTime,
+        st_birthtimespec: FileTime,
+        st_size: i64,
+        st_blocks: i64,
+        st_blksize: i32,
+        st_flags: u32,
+        st_gen: u32,
+        st_lspare: i32,
+        st_qspare: [2]i64,
+    }
+
+    pub extern fn pthread_jit_write_protect_np(enabled: i32)
+    pub extern fn sys_icache_invalidate(start: ?[*]u8, len: u64)
+    extern fn _NSGetExecutablePath(path: [*]u8, size: *u32) -> i32
+    extern __stdoutp: *u8
+    extern __stderrp: *u8
+
+    struct FolderEntry {
+        d_ino: u64,
+        d_seekoff: u64,
+        d_reclen: u16,
+        d_namlen: u16,
+        d_type: u8,
+        d_name: [1024]u8,
+    }
+
+    $if target_arch == .x86_64 {
+        pub extern "opendir$INODE64" fn opendir(path: ?[*]u8) -> ?*u8
+        pub extern "readdir$INODE64" fn readdir(folder: ?*u8) -> ?*FolderEntry
+        extern fn stat64(path: [*]u8, out: *FileStatus) -> i32
+
+        fn read_status(path: [*]u8, out: *FileStatus) -> bool {
+            return stat64(path, out) == 0
+        }
+    } else {
+        pub extern fn opendir(path: ?[*]u8) -> ?*u8
+        pub extern fn readdir(folder: ?*u8) -> ?*FolderEntry
+        extern fn stat(path: [*]u8, out: *FileStatus) -> i32
+
+        fn read_status(path: [*]u8, out: *FileStatus) -> bool {
+            return stat(path, out) == 0
+        }
+    }
+
+    pub fn file_stamp(path: [*]u8) -> FileStamp {
+        s: FileStatus = undefined
+        if !read_status(path, &s) {
+            return FileStamp.{}
+        }
+        return FileStamp.{ .size = u64(s.st_size), .inode = s.st_ino, .modified = nanoseconds(s.st_mtimespec), .changed = nanoseconds(s.st_ctimespec) }
+    }
+
+    pub fn own_stamp(path: [*]u8) -> FileStamp {
+        size: u32 = PATH_BYTES
+        return if _NSGetExecutablePath(path, &size) == 0 then file_stamp(path) else FileStamp.{}
+    }
+
+    pub fn c_stdout() -> *u8 {
+        return __stdoutp
+    }
+
+    pub fn c_stderr() -> *u8 {
+        return __stderrp
+    }
+} else {
+    pub struct SignalAction {
+        sa_sigaction: ?extern fn(i32, [*]u8, [*]u8),
+        sa_mask: [16]u64,
+        sa_flags: i32,
+        sa_restorer: ?*u8,
+    }
+
+    struct SignalStack {
+        ss_sp: ?[*]u8,
+        ss_flags: i32,
+        ss_size: u64,
+    }
+
+    struct FileTime {
+        tv_sec: i64,
+        tv_nsec: u32,
+        __reserved: i32,
+    }
+
+    struct FileStatus {
+        stx_mask: u32,
+        stx_blksize: u32,
+        stx_attributes: u64,
+        stx_nlink: u32,
+        stx_uid: u32,
+        stx_gid: u32,
+        stx_mode: u16,
+        stx_ino: u64,
+        stx_size: u64,
+        stx_blocks: u64,
+        stx_attributes_mask: u64,
+        stx_atime: FileTime,
+        stx_btime: FileTime,
+        stx_ctime: FileTime,
+        stx_mtime: FileTime,
+        stx_rdev_major: u32,
+        stx_rdev_minor: u32,
+        stx_dev_major: u32,
+        stx_dev_minor: u32,
+        stx_mnt_id: [14]u64,
+    }
+
+    struct FolderEntry {
+        d_ino: u64,
+        d_off: i64,
+        d_reclen: u16,
+        d_type: u8,
+        d_name: [256]u8,
+    }
+
+    pub extern fn opendir(path: ?[*]u8) -> ?*u8
+    pub extern fn readdir(folder: ?*u8) -> ?*FolderEntry
+    extern fn statx(dir: i32, path: [*]u8, flags: i32, mask: u32, out: *FileStatus) -> i32
+    extern fn readlink(path: ?[*]u8, to: [*]u8, size: u64) -> int
+    extern stdout: *u8
+    extern stderr: *u8
+
+    pub fn file_stamp(path: [*]u8) -> FileStamp {
+        s: FileStatus = undefined
+        if statx(-100, path, 0, 0x7FF, &s) != 0 {
+            return FileStamp.{}
+        }
+        return FileStamp.{ .size = s.stx_size, .inode = s.stx_ino, .modified = nanoseconds(s.stx_mtime), .changed = nanoseconds(s.stx_ctime) }
+    }
+
+    pub fn own_stamp(path: [*]u8) -> FileStamp {
+        n := readlink("/proc/self/exe", path, PATH_BYTES - 1)
+        path[max(n, 0)] = 0
+        return file_stamp("/proc/self/exe")
+    }
+
+    pub fn c_stdout() -> *u8 {
+        return stdout
+    }
+
+    pub fn c_stderr() -> *u8 {
+        return stderr
+    }
+}

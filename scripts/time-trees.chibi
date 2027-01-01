@@ -35,28 +35,43 @@ fn add_flags(cmd: *shell.Command) {
     cmd.add("-DNDEBUG", "-pthread")
 }
 
+fn other_backend(tree: string) -> string {
+    sources := format("{}/sources", work)
+    exports := format("{}/test/exports.chibi", sources)
+    shell.run_quietly("rm", "-rf", sources)
+    shell.make_dirs(format("{}/test", sources))
+    shell.run_quietly("cp", "-R", format("{}/src", tree), sources)
+    shell.run_quietly("cp", format("{}/test/exports.chibi", tree), exports)
+
+    jit := format("{}/src/jit/jit.chibi", sources)
+    source := shell.read(jit)
+    condition: string = "target_arch == .arm64"
+    at := text.find(source, condition)
+    shell.write(jit, format("{}{}{}", source[0..at], backend == "arm64", source[at + condition.len..]))
+    return exports
+}
+
+fn add_library(cmd: *shell.Command, tree: string) {
+    exports := shell.matches(format("{}/test/exports.chibi", tree))
+    if exports.len != 0 {
+        cmd.add(if backend == host_backend then exports[0] else other_backend(tree))
+        return
+    }
+
+    shell.run_quietly("make", "-s", "-C", tree, "build/entry.chibi")
+    cmd.add(format("{}/build/entry.chibi", tree))
+    add_matches(cmd, format("{}/src/*.chibi", tree), "/main.chibi")
+    add_matches(cmd, format("{}/src/kinds/*.chibi", tree), "/generate.chibi")
+    add_matches(cmd, format("{}/src/jit/{}_*.chibi", tree, backend))
+}
+
 fn build_bench(tree: string, side: string) {
-    makefile := shell.read(format("{}/Makefile", tree))
-    shell.run_quietly("make", "-s", "-C", tree, "build/chibi", "build/entry.chibi")
-    if text.find(makefile, "\nbuild/kinds.h:") >= 0 {
-        shell.run_quietly("make", "-s", "-C", tree, "build/kinds.h")
-    }
-    kinds := ""
-    if text.find(makefile, "\nbuild/kinds.chibi:") >= 0 {
-        shell.run_quietly("make", "-s", "-C", tree, "build/kinds.chibi")
-        kinds = format("{}/build/kinds.chibi", tree)
-    }
+    shell.run_quietly("make", "-s", "-C", tree, "build/chibi", "build/kinds.h")
 
     lib_c := format("{}/lib-{}.c", work, side)
     lib_o := format("{}/lib-{}.o", work, side)
-    compile := shell.command(format("{}/build/chibi", tree), "c", "--release-fast", "-o", lib_c, format("{}/build/entry.chibi", tree))
-    add_matches(&compile, format("{}/src/*.chibi", tree), "/main.chibi")
-    if kinds.len != 0 {
-        compile.add(kinds)
-    } else if text.find(makefile, "\nKINDS") >= 0 {
-        add_matches(&compile, format("{}/src/kinds/*.chibi", tree), "/generate.chibi")
-    }
-    add_matches(&compile, format("{}/src/jit/{}_*.chibi", tree, backend))
+    compile := shell.command(format("{}/build/chibi", tree), "c", "--release-fast", "-o", lib_c)
+    add_library(&compile, tree)
     compile.run()
 
     bench_c := format("{}/experiments/arm64-backend/bench-trees.c", tree)
@@ -77,7 +92,9 @@ fn build_bench(tree: string, side: string) {
     if backend != host_backend {
         link.add(if backend == "arm64" then "-DCHIBI_JIT_ARM64" else "-DCHIBI_JIT_X64")
     }
-    link.add("-Wall", "-Wextra", "-Werror", "-o", format("{}/bench-{}", work, side), bench_c, lib_o, format("{}/src/gdb_jit.c", tree))
+    link.add("-Wall", "-Wextra", "-Werror", "-o", format("{}/bench-{}", work, side), bench_c, lib_o)
+    add_matches(&link, format("{}/src/gdb_jit.c", tree))
+    add_matches(&link, format("{}/src/jit/gdb_jit.c", tree))
     add_matches(&link, format("{}/vendor/*/*.c", tree))
     link.add("-lm")
     link.run()

@@ -1,6 +1,6 @@
 #define _DEFAULT_SOURCE
 
-#include "../src/check.h"
+#include "c/check.h"
 #include "../vendor/pico_unit/pico_unit.h"
 #include "ir_reference.h"
 #include "vectors.h"

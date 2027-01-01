@@ -1,6 +1,6 @@
 #include "code.h"
 
-#include "../../src/lexer.h"
+#include "../c/lexer.h"
 
 #include <assert.h>
 #include <stdio.h>

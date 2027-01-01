@@ -1,7 +1,7 @@
 #ifndef CHIBI_IR_REFERENCE_H
 #define CHIBI_IR_REFERENCE_H
 
-#include "../src/jit.h"
+#include "c/jit.h"
 
 typedef struct
 {

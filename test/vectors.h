@@ -1,7 +1,7 @@
 #ifndef CHIBI_VECTORS_H
 #define CHIBI_VECTORS_H
 
-#include "../src/common.h"
+#include "c/common.h"
 
 typedef struct
 {

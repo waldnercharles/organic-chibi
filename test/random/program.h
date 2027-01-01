@@ -1,7 +1,7 @@
 #ifndef CHIBI_RANDOM_PROGRAM_H
 #define CHIBI_RANDOM_PROGRAM_H
 
-#include "../../src/common.h"
+#include "../c/common.h"
 
 #include <stddef.h>
 

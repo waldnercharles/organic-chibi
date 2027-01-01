@@ -1,4 +1,6 @@
-enum TypeKind: u8 {
+package kinds
+
+pub enum TypeKind: u8 {
     none,
     void,
     bool,
@@ -39,7 +41,7 @@ struct TypeRow {
     lanes: string,
 }
 
-const TYPE_ROWS := TypeRow.[
+pub const TYPE_ROWS := TypeRow.[
     .{ .name = "void", .kind = .void, .text = "void" },
     .{ .name = "bool", .kind = .bool, .arg0 = 8, .text = "bool" },
     .{ .name = "i8", .kind = .int, .arg0 = 8, .arg1 = 1, .text = "i8", .lanes = "i8x16" },
@@ -90,7 +92,7 @@ const TYPE_ROWS := TypeRow.[
     .{ .name = "type_value", .kind = .type, .arg0 = 64, .text = "type" },
 ]
 
-enum TypeId: u32 {
+pub enum TypeId: u32 {
     none
     $for row in TYPE_ROWS {
         $(row.name)
@@ -98,4 +100,4 @@ enum TypeId: u32 {
     _
 }
 
-const NFIXED_TYPES: u32 = u32(TYPE_ROWS.len) + 1
+pub const NFIXED_TYPES: u32 = u32(TYPE_ROWS.len) + 1

@@ -20,10 +20,8 @@ PROFDATA ?= llvm-profdata
 
 ifeq ($(ARCH),x86_64)
 CHIBI_ARCH := x86_64
-BACKEND    := x64
 else
 CHIBI_ARCH := arm64
-BACKEND    := arm64
 endif
 TARGET := $(CHIBI_ARCH)-$(CHIBI_OS)
 
@@ -36,12 +34,8 @@ ARM64  := $(WARN) -g -O1 -fsanitize=undefined -fsanitize-trap=all -fno-omit-fram
 QUICK  := -std=c23 -O0 -w $(HOST)
 LIB    := -w -Dchibi_trap=chibi_trap_lib
 
-KINDS   := src/kinds/generate.chibi $(filter-out src/kinds/generate.chibi src/kinds/tables.chibi, $(sort $(wildcard src/kinds/*.chibi)))
-LIBRARY := $(filter-out src/main.chibi, $(sort $(wildcard src/*.chibi))) $(filter-out src/kinds/generate.chibi, $(sort $(wildcard src/kinds/*.chibi)))
-CHIBI   := src/main.chibi $(LIBRARY)
-x64     := $(sort $(wildcard src/jit/x64_*.chibi))
-arm64   := $(sort $(wildcard src/jit/arm64_*.chibi))
-C_ONLY  := src/gdb_jit.c $(wildcard vendor/*/*.c)
+SOURCES := $(wildcard src/*.chibi src/*/*.chibi src/*/*/*.chibi)
+C_ONLY  := src/jit/gdb_jit.c $(wildcard vendor/*/*.c)
 TESTS   := test/*.c test/random/*.c
 
 COMPILER   := $(or $(shell grep -xE '[0-9a-f]{40}' compiler.txt),$(error compiler.txt names no commit))
@@ -67,14 +61,14 @@ build/chibi0: compiler.txt
 	@[ -f $(HOST_CHIBI) ] || $(MAKE) -s $(HOST_CHIBI)
 	@cp $(HOST_CHIBI) $@.new && mv $@.new $@
 
-build/generate: build/chibi0 $(KINDS)
-	@CC=$(CC) build/chibi0 build -o $@ $(KINDS)
+build/kinds-header: build/chibi0 test/kinds_header.chibi $(wildcard src/kinds/*.chibi)
+	@CC=$(CC) build/chibi0 build -o $@ test/kinds_header.chibi
 
-build/kinds.h: build/generate
-	@build/generate build/kinds.h
+build/kinds.h: build/kinds-header
+	@build/kinds-header $@
 
-build/chibi.c: build/chibi0 $(CHIBI) $($(BACKEND))
-	@build/chibi0 c --release-fast -o $@ $(CHIBI) $($(BACKEND))
+build/chibi.c: build/chibi0 $(SOURCES)
+	@build/chibi0 c --release-fast -o $@ src
 
 build/chibi: build/chibi.c $(C_ONLY)
 	@$(CC) $(FAST) -fno-lto -w -g -o $@ build/chibi.c $(C_ONLY) -lm
@@ -82,44 +76,40 @@ build/chibi: build/chibi.c $(C_ONLY)
 build/chibi-O0: build/chibi.c $(C_ONLY)
 	@$(CC) $(QUICK) -o $@ build/chibi.c $(C_ONLY) -lm
 
-build/entry.chibi:
-	@mkdir -p build
-	@: > $@
-
-build/lib.c: build/chibi0 build/entry.chibi $(LIBRARY) $($(BACKEND))
-	@build/chibi0 c -o $@ build/entry.chibi $(LIBRARY) $($(BACKEND))
+build/lib.c: build/chibi0 test/exports.chibi $(SOURCES)
+	@build/chibi0 c -o $@ test/exports.chibi
 
 test: build/lib.c build/kinds.h
-	@build/chibi0 c --layouts -o build/layouts.c build/entry.chibi $(LIBRARY) $($(BACKEND))
-	@$(CC) $(WARN) $(HOST) -D_DEFAULT_SOURCE -fsyntax-only $(foreach h,$(wildcard src/*.h),-include $(h)) build/layouts.c
+	@build/chibi0 c --layouts -o build/layouts.c test/exports.chibi
+	@$(CC) $(WARN) $(HOST) -D_DEFAULT_SOURCE -fsyntax-only $(foreach h,$(wildcard test/c/*.h),-include $(h)) build/layouts.c
 	@$(CC) $(SAFE) $(LIB) -c -o build/lib.o build/lib.c
 	@$(CC) $(SAFE) -DCHIBI_TEST_CC='"$(CC)"' -o build/test $(TESTS) build/lib.o $(C_ONLY) -lm
 	@build/test
 ifeq ($(OS) $(ARCH),Darwin arm64)
-	@build/chibi0 c --target x86_64-macos -o build/lib-x86_64.c build/entry.chibi $(LIBRARY) $(x64)
+	@build/chibi0 c --target x86_64-macos -o build/lib-x86_64.c test/exports.chibi
 	@$(CC) $(WARN) $(CHECKS) $(ROSETTA) $(LIB) -c -o build/lib-x86_64.o build/lib-x86_64.c
 	@$(CC) $(WARN) $(CHECKS) $(ROSETTA) -DCHIBI_TEST_CC='"$(CC)"' -o build/test-x86_64 $(TESTS) build/lib-x86_64.o $(C_ONLY) -lm
 	@CHIBI_TEST_SECONDS=180 arch -x86_64 build/test-x86_64
 endif
 ifneq ($(QEMU),)
-	@build/chibi0 c --target arm64-linux -o build/lib-arm64.c build/entry.chibi $(LIBRARY) $(arm64)
-	@build/chibi0 c --target arm64-linux --layouts -o build/layouts-arm64.c build/entry.chibi $(LIBRARY) $(arm64)
-	@$(CC) $(WARN) --target=aarch64-linux-gnu -D_DEFAULT_SOURCE -fsyntax-only $(foreach h,$(wildcard src/*.h),-include $(h)) build/layouts-arm64.c
+	@build/chibi0 c --target arm64-linux -o build/lib-arm64.c test/exports.chibi
+	@build/chibi0 c --target arm64-linux --layouts -o build/layouts-arm64.c test/exports.chibi
+	@$(CC) $(WARN) --target=aarch64-linux-gnu -D_DEFAULT_SOURCE -fsyntax-only $(foreach h,$(wildcard test/c/*.h),-include $(h)) build/layouts-arm64.c
 	@$(CC) $(ARM64) $(LIB) -c -o build/lib-arm64.o build/lib-arm64.c
 	@$(CC) $(ARM64) -o build/test-arm64 $(TESTS) build/lib-arm64.o $(C_ONLY) -lm
 	@CHIBI_TEST_SECONDS=180 QEMU_LD_PREFIX=/usr/aarch64-linux-gnu $(QEMU) build/test-arm64
 endif
 
 self-build: build/chibi
-	@build/chibi c -o build/chibi.2.c $(CHIBI) $($(BACKEND))
+	@build/chibi c -o build/chibi.2.c src
 	@$(CC) $(SAFE) -w -o build/chibi-2 build/chibi.2.c $(C_ONLY) -lm
-	@build/chibi-2 c -o build/chibi.3.c $(CHIBI) $($(BACKEND))
+	@build/chibi-2 c -o build/chibi.3.c src
 	@cmp build/chibi.2.c build/chibi.3.c
 	@echo "self-build: passed ($(TARGET))"
 ifneq ($(QEMU),)
-	@build/chibi c --target arm64-linux -o build/chibi-arm64.2.c $(CHIBI) $(arm64)
+	@build/chibi c --target arm64-linux -o build/chibi-arm64.2.c src
 	@$(CC) $(ARM64) -w -o build/chibi-arm64-2 build/chibi-arm64.2.c $(C_ONLY) -lm
-	@QEMU_LD_PREFIX=/usr/aarch64-linux-gnu $(QEMU) build/chibi-arm64-2 c -o build/chibi-arm64.3.c $(CHIBI) $(arm64)
+	@QEMU_LD_PREFIX=/usr/aarch64-linux-gnu $(QEMU) build/chibi-arm64-2 c -o build/chibi-arm64.3.c src
 	@cmp build/chibi-arm64.2.c build/chibi-arm64.3.c
 	@echo "self-build: passed (arm64-linux)"
 endif
@@ -141,8 +131,8 @@ translator:
 	@mkdir -p build
 	@$(CC) $(WARN) -g -O2 -o build/translate translate/*.c
 
-bench: build/chibi0 build/entry.chibi build/kinds.h
-	@build/chibi0 c --release-fast -o build/lib-fast.c build/entry.chibi $(LIBRARY) $($(BACKEND))
+bench: build/chibi0 build/kinds.h
+	@build/chibi0 c --release-fast -o build/lib-fast.c test/exports.chibi
 	@$(CC) $(BENCH) -fno-lto $(LIB) -c -o build/lib-fast.o build/lib-fast.c
 	@$(CC) $(BENCH) -o build/bench bench/*.c test/random/*.c build/lib-fast.o $(C_ONLY) -lm
 	@$(CC) $(BENCH) -fno-lto -fprofile-instr-generate $(LIB) -c -o build/lib-train.o build/lib-fast.c

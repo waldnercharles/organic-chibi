@@ -1,0 +1,296 @@
+package check
+
+import "../c_import"
+import "../kinds"
+import "../libc"
+
+const PATH_BASIS: u64 = 0xCBF29CE484222325
+const PATH_PRIME: u64 = 0x100000001B3
+const ID_HASH: u64 = 0x3FFFFFFFFFFFFFFF
+const ID_RANGE: u64 = 1 << 62
+
+fn path_text(h_in: u64, text: string) -> u64 {
+    h := h_in
+    for b in text {
+        h = (h ^ u64(b)) *% PATH_PRIME
+    }
+    return h
+}
+
+fn path_word(h_in: u64, word: u64) -> u64 {
+    h := h_in
+    for i in 0..8 {
+        h = (h ^ (word >> 8 * i & 0xFF)) *% PATH_PRIME
+    }
+    return h
+}
+
+fn path_name(c: *Checker, h: u64, name: NameId) -> u64 {
+    n := c.names.get(name)
+    return path_text(h, n.text[0:u64(n.len)])
+}
+
+fn path_package(c: *Checker, h: u64, package_: u32) -> u64 {
+    return if package_ == 0 then h else path_text(path_text(h, c.packages[package_].place), ".")
+}
+
+@cold fn has_c_twin(c: *Checker, name: NameId) -> bool {
+    prefix: [16]u8 = undefined
+    for k in 0..u32(c.c_imports.len) {
+        own := prefixed_name(c, c_import.own_prefix(prefix[0..], k), name)
+        grow_named(c)
+        if c.named[own].decl != 0 {
+            return true
+        }
+    }
+    return false
+}
+
+@cold fn path_c_name(c: *Checker, h: u64, decl: u32) -> u64 {
+    d := c.decls[decl]
+    name := node_name(c, d.file, d.root)
+    n := c.names.get(name)
+    if n.text[0:c_import.HIDDEN.len] != c_import.HIDDEN {
+        return path_name(c, h, name)
+    }
+
+    at := u32(c_import.HIDDEN.len)
+    while n.text[at] in '0'..='9' or n.text[at] == ':' {
+        at += 1
+    }
+    plain := c.names.intern(n.text + at, n.len - at)
+    if at == u32(c_import.HIDDEN.len) and !has_c_twin(c, plain) {
+        return path_name(c, h, name)
+    }
+    header := c.files[d.file].path
+    from := h
+    for imp in c.c_imports {
+        if imp.source == d.file {
+            from = path_package(c, h, c.files[imp.file].package)
+            break
+        }
+    }
+    return path_name(c, path_text(path_text(from, c_import.HIDDEN), header[0:libc.strlen(header)]), plain)
+}
+
+@cold fn path_value(c: *Checker, h: u64, v: Operand) -> u64 {
+    if v.type == .type {
+        return path_word(h, known_type_id(c, TypeId(v.ref)))
+    }
+    if v.type == .enum_literal {
+        return path_name(c, h, NameId(v.ref))
+    }
+    if v.type in .{.none, .nil} {
+        return path_word(h, 0)
+    }
+    if is_value_type(v.type) and names_fn(c, v) {
+        return path_decl(c, h, named_fn(c, v))
+    }
+    if v.type == .type_value {
+        return path_word(h, c.exacts.low_bits(value_of(v)))
+    }
+
+    text: ?*u8 = nil
+    size: u64 = 0
+    stream := libc.open_memstream(bitcast(?*?*u8, &text), &size)
+    w := Writer.{ .file = stream!! }
+    print_constant(&w, c, v.type, v.ref)
+    w.flush()
+    _ = libc.fclose(stream)
+
+    after := path_text(h, bitcast([*]u8, text!!)[0:size])
+    libc.free(bitcast(?[*]u8, text))
+    return after
+}
+
+@cold fn path_args(c: *Checker, h_in: u64, decl: u32) -> u64 {
+    d := c.decls[decl]
+    h := path_text(h_in, "(")
+    gen := c.copies[d.copy].gen
+    k := d.copy
+    while k != 0 and c.copies[k].gen == gen {
+        h = path_text(path_value(c, h, c.copies[k].value), ",")
+        if c.copies[k].value.type == .code {
+            for m in c.members[d.members..d.members + d.member_count] {
+                h = path_name(c, path_text(h, "."), m.name)
+            }
+        }
+        k = c.copies[k].parent
+    }
+    return h
+}
+
+fn types_before(c: *Checker, decl: u32, root: u32) -> u64 {
+    d := &c.decls[decl]
+    kinds := c.files[d.file].nodes.kinds
+    count: u64 = 0
+    for i in d.first..root {
+        count += u64(is_type_decl_node(kinds[i]))
+    }
+    return count
+}
+
+fn literal_home(c: *Checker, decl: u32) -> u32 {
+    around := c.literals[c.decls[decl].extra - 1].around
+    d := &c.decls[around]
+    return if d.flags.instance and d.link == 0 then c.copies[d.copy].gen else around
+}
+
+fn path_decl(c: *Checker, h_in: u64, decl: u32) -> u64 {
+    d := c.decls[decl]
+    made := d.flags.instance and d.link != 0
+    h := h_in
+    if made {
+        h = path_word(path_decl(c, h, d.link), types_before(c, d.link, d.root))
+    } else if d.flags.instance {
+        h = path_decl(c, h, c.copies[d.copy].gen)
+    } else if d.flags.imported {
+        h = path_c_name(c, h, decl)
+    } else if literal_of(c, decl) != 0 {
+        h = path_name(c, path_decl(c, h, literal_home(c, decl)), d.name)
+    } else if d.name == .none and c.files[d.file].package != 0 {
+        path := c.files[d.file].path
+        h = path_text(path_package(c, h, c.files[d.file].package), last_part(path[0:libc.strlen(path)]))
+        h = path_word(h, u64(d.first))
+    } else if d.name == .none {
+        h = path_word(h, u64(d.file) << 32 | u64(d.first))
+    } else if d.root == 0 {
+        h = path_name(c, path_text(h, "std/"), d.name)
+    } else if c.files[d.file].path[0] == '<' {
+        name := node_name(c, d.file, d.root)
+        h = path_name(c, path_text(h, "std/"), if is_own_name(name) then d.name else name)
+    } else {
+        h = path_name(c, path_package(c, h, package_of(c, decl)), d.name)
+    }
+    if made and c.copies[d.copy].gen == decl or d.flags.instance and !made {
+        h = path_args(c, h, decl)
+    }
+    if d.kind == .fn and u32(d.type) >= kinds.NFIXED_TYPES and c.types[d.type].kind == .fn {
+        list := c.types[d.type].arg0
+        for i in list + 1..=list + c.lists[list] {
+            h = path_word(h, known_type_id(c, TypeId(c.lists[i])))
+        }
+    }
+    return h
+}
+
+fn path_members(c: *Checker, h_in: u64, decl: u32) -> u64 {
+    d := c.decls[decl]
+    h := path_word(path_text(h_in, "("), u64(d.member_count))
+    for i in d.members..d.members + d.member_count {
+        m := c.members[i]
+        h = path_word(path_name(c, h, m.name), known_type_id(c, m.type))
+    }
+    return h
+}
+
+fn unnamed_place(c: *Checker, decl: u32) -> u64 {
+    owner := &c.decls[if c.decls[decl].link != 0 then c.decls[decl].link else c.context]
+    for m, i in c.members[owner.members..owner.members + owner.member_count] {
+        if m.type == c.decls[decl].type {
+            return u64(i)
+        }
+    }
+    return u64(owner.member_count)
+}
+
+fn path_declared(c: *Checker, h: u64, type: TypeId) -> u64 {
+    decl := c.types[type].arg0
+    d := c.decls[decl]
+    if is_outcome(c, type) {
+        union_ := c.types[type].outcome
+        set := path_word(path_text(h, "!"), known_type_id(c, error_set_of(c, union_)))
+        return path_word(set, known_type_id(c, TypeId(c.types[union_].arg0)))
+    }
+    if d.flags.hidden {
+        return path_word(path_text(h, "?"), known_type_id(c, optional_elem(c, type)))
+    }
+    if d.flags.soa {
+        return path_word(path_text(h, "@soa "), known_type_id(c, c.types[type].soa))
+    }
+    if d.flags.growable {
+        return path_word(path_text(h, "[..]"), known_type_id(c, growable_elem(c, type)))
+    }
+    if is_tag(c, type) {
+        return path_word(path_text(h, ".tag"), known_type_id(c, c.decls[d.link].type))
+    }
+    if is_unnamed_type(c, type) {
+        owner := c.decls[if d.link != 0 then d.link else c.context].type
+        return path_word(path_word(path_text(h, "."), unnamed_place(c, decl)), known_type_id(c, owner))
+    }
+    return if d.flags.tuple or d.name == .none then path_members(c, h, decl) else path_decl(c, h, decl)
+}
+
+fn path_set(c: *Checker, h: u64, set: TypeId) -> u64 {
+    if is_var(c, set) {
+        return path_word(path_text(h, "!"), u64(var_of(c, set)))
+    }
+    list := u32(c.types[set].arg1)
+    sum: u64 = 0
+    for code in c.lists[list + 1..list + 1 + c.lists[list]] {
+        sum +%= path_name(c, PATH_BASIS, c.error_names[code])
+    }
+    return path_word(path_text(h, "error."), sum)
+}
+
+fn path_fn(c: *Checker, h_in: u64, type: TypeId) -> u64 {
+    list := c.types[type].arg0
+    h := path_word(path_text(h_in, "fn"), c.types[type].arg1 >> 32 << 32 | u64(c.lists[list]))
+    for i in list + 1..=list + c.lists[list] {
+        h = path_word(h, known_type_id(c, TypeId(c.lists[i])))
+    }
+    return path_word(h, known_type_id(c, return_type(c, type)))
+}
+
+@noinline fn type_path(c: *Checker, type: TypeId) -> u64 {
+    h := PATH_BASIS
+    if u32(type) < kinds.NFIXED_TYPES {
+        return path_text(h, kinds.fixed_texts[u32(type)])
+    }
+    t := c.types[type]
+    elem := TypeId(t.arg0)
+    return switch t.kind {
+        .int => path_word(path_text(h, if t.arg1 != 0 then "i" else "u"), u64(t.arg0))
+        .pointer => path_word(path_text(h, "*"), known_type_id(c, elem))
+        .optional => path_word(path_text(h, "?"), known_type_id(c, elem))
+        .slice => path_word(path_text(h, "[]"), known_type_id(c, elem))
+        .many => path_word(path_text(h, "[*]"), known_type_id(c, elem))
+        .array => path_word(path_word(path_text(h, "["), if t.index != 0 then known_type_id(c, TypeId(t.index)) else t.arg1), known_type_id(c, elem))
+        .error => path_set(c, h, type)
+        .fn => path_fn(c, h, type)
+        _ => path_declared(c, h, type)
+    }
+}
+
+fn type_of_id(c: *Checker, id: u64) -> TypeId {
+    return TypeId(c.typed_ids.find_id(id, fn(t) => c.type_ids[t] == id))
+}
+
+fn known_type_id(c: *Checker, type_in: TypeId) -> u64 {
+    type := if c.types[type_in].kind == .error_union then outcome_type(c, type_in) else type_in
+    if int(u32(type)) < c.type_ids.len and c.type_ids[type] != 0 {
+        return c.type_ids[type]
+    }
+
+    id := type_path(c, type) & ID_HASH | ID_RANGE
+    if int(u32(type)) >= c.type_ids.len {
+        c.type_ids.resize(c.types.len)
+    }
+    c.type_ids[type] = id
+    other := type_of_id(c, id)
+    if other == .none {
+        c.typed_ids.add_id(id, u32(type))
+    } else if c.twins[0] == .none {
+        c.twins = .[other, type]
+    }
+    return id
+}
+
+fn type_id(c: *Checker, file: u32, token: u32, type: TypeId) -> u64 {
+    id := known_type_id(c, type)
+    if c.twins[0] != .none {
+        report_follow_up(c, file, token, .type_twins, u32(c.twins[0]), u32(c.twins[1]), .follows = c.diags.len != 0)
+        c.twins = .[.none, .none]
+    }
+    return id
+}

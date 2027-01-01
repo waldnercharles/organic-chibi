@@ -1,3 +1,7 @@
+package kinds
+
+import "../libc"
+
 const SLOW := 128
 
 enum NodeFlag: u8 {
@@ -116,7 +120,7 @@ fn token_texts() -> [TokenKind][*]u8 {
 }
 
 fn int_name(signed: bool, bits: int) -> string {
-    text := bitcast([*]u8, malloc(3)!!)
+    text := bitcast([*]u8, libc.malloc(3)!!)
     text[0] = if signed then 'i' else 'u'
     if bits < 10 {
         text[1] = u8('0' + bits)
@@ -415,7 +419,7 @@ fn diagnostic_text_table() -> [DiagnosticKind][*]u8 {
 fn ir_text_table() -> [IrKind]string {
     texts: [IrKind]string = undefined
     for row, i in IR_ROWS {
-        text := bitcast([*]u8, malloc(u64(row.name.len))!!)
+        text := bitcast([*]u8, libc.malloc(u64(row.name.len))!!)
         for c, j in row.name {
             text[j] = if c == '_' then '-' else c
         }
@@ -453,43 +457,43 @@ fn symfile_name_table() -> [NFIXED_TYPES][*]u8 {
     return names
 }
 
-kind2 := token_pairs()
-const kind_len := token_lengths()
-const kind_names := token_texts()
-const lexer_fixed_names := fixed_name_texts()
+pub kind2 := token_pairs()
+pub const kind_len := token_lengths()
+pub const kind_names := token_texts()
+pub const lexer_fixed_names := fixed_name_texts()
 
-const prefix_nodes := prefix_node_table()
-const binary_ops := binary_op_table()
-const assign_nodes := assign_node_table()
-const node_arity := node_arity_table()
-const list_starts := list_start_table()
-const opens_list := list_opener_table()
-const is_marker := node_flag_table(.marker)
-const shows_name := node_flag_table(.shows_name)
-const node_labels := node_label_table()
+pub const prefix_nodes := prefix_node_table()
+pub const binary_ops := binary_op_table()
+pub const assign_nodes := assign_node_table()
+pub const node_arity := node_arity_table()
+pub const list_starts := list_start_table()
+pub const opens_list := list_opener_table()
+pub const is_marker := node_flag_table(.marker)
+pub const shows_name := node_flag_table(.shows_name)
+pub const node_labels := node_label_table()
 
-const takes_place := node_flag_table(.takes_place)
-const marked_item := node_flag_table(.marked_item)
-const in_scope := node_flag_table(.scoped)
-const scope_sets := scope_set_table()
-const decl_kinds := decl_kind_table()
-const operator_classes := operator_class_table()
-const binary_irs := binary_ir_table()
-const exact_ops := exact_op_table()
-const assign_ops := assign_op_table()
-const ir_uses := ir_uses_table()
-const fixed_irs := fixed_ir_table()
-const wrapping_irs := wrapping_ir_table()
-const fixed_kinds := fixed_kind_table()
-const fixed_arg0 := fixed_arg0_table()
-const fixed_arg1 := fixed_arg1_table()
-const fixed_texts := fixed_text_table()
-const lane_vectors := lane_vector_table()
-const builtin_types := builtin_type_table()
-const int_names := int_name_table()
-const diagnostic_texts := diagnostic_text_table()
-const ir_texts := ir_text_table()
+pub const takes_place := node_flag_table(.takes_place)
+pub const marked_item := node_flag_table(.marked_item)
+pub const in_scope := node_flag_table(.scoped)
+pub const scope_sets := scope_set_table()
+pub const decl_kinds := decl_kind_table()
+pub const operator_classes := operator_class_table()
+pub const binary_irs := binary_ir_table()
+pub const exact_ops := exact_op_table()
+pub const assign_ops := assign_op_table()
+pub const ir_uses := ir_uses_table()
+pub const fixed_irs := fixed_ir_table()
+pub const wrapping_irs := wrapping_ir_table()
+pub const fixed_kinds := fixed_kind_table()
+pub const fixed_arg0 := fixed_arg0_table()
+pub const fixed_arg1 := fixed_arg1_table()
+pub const fixed_texts := fixed_text_table()
+pub const lane_vectors := lane_vector_table()
+pub const builtin_types := builtin_type_table()
+pub const int_names := int_name_table()
+pub const diagnostic_texts := diagnostic_text_table()
+pub const ir_texts := ir_text_table()
 
-const operators := c_operator_table()
-const builtins := c_builtin_table()
-const symfile_fixed_names := symfile_name_table()
+pub const operators := c_operator_table()
+pub const builtins := c_builtin_table()
+pub const symfile_fixed_names := symfile_name_table()

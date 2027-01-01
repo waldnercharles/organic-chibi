@@ -1,6 +1,6 @@
 # The first arm64 backend
 
-`src/jit.chibi`, with the arm64 parts in `src/jit/arm64_*.chibi` (the C `src/jit.c` and `src/jit/arm64_*.h` until the switch on 2026-11-30, and `src/arm64.c` until step 3x.1), compiles the step-2 IR to arm64 machine code in one pass, writing straight into executable memory. The owner moved this ahead of checker step 3 on 2026-11-14 ([decisions.md](../../docs/decisions.md), Compiler). This experiment measures what it costs, from source text to machine code, on the corpus from [check-bodies](../check-bodies/README.md).
+`src/jit/jit.chibi`, with the arm64 parts in `src/jit/arm64/` (the C `src/jit.c` and `src/jit/arm64_*.h` until the switch on 2026-11-30, and `src/arm64.c` until step 3x.1), compiles the step-2 IR to arm64 machine code in one pass, writing straight into executable memory. The owner moved this ahead of checker step 3 on 2026-11-14 ([decisions.md](../../docs/decisions.md), Compiler). This experiment measures what it costs, from source text to machine code, on the corpus from [check-bodies](../check-bodies/README.md).
 
 `make run` generates the corpus, then runs the four phases 11 times and reports the median of each:
 1. lexing and parsing;
@@ -193,7 +193,7 @@ The generated code and the debug object are byte-identical before and after. Aga
 | generated, debug info, cores 10–11 | 318.1 → 314.3 | 425.6 → 405.2 | 406.9 → 337.7, and 69.1 on the writer | 1,148.3 → 1,057.0 (−7.9%) |
 | the translated compiler (41,822 lines) | 410.2 → 404.5 | 547.0 → 524.8 | 216.5 → 218.6 | 1,174.1 → 1,149.0 (−2.1%) |
 
-`make real` runs the bench on the compiler's source, `src/main.chibi`, the other files of `src/` and the host's backend files (on the translation in `build/translated` until the switch); it links the bench with `-rdynamic`, so the translation's `extern fn`s find the C functions the bench defines. The translation changes with the compiler, so comparing two compilers needs one fixed copy of it, as the last row used 8c0dd13's.
+`make real` runs the bench on the compiler's source, `src/main.chibi` and the packages it imports (on the translation in `build/translated` until the switch), so its checking phase includes reading and parsing the packages; it links the bench with `-rdynamic`, so the translation's `extern fn`s find the C functions the bench defines. The translation changes with the compiler, so comparing two compilers needs one fixed copy of it, as the last row used 8c0dd13's.
 
 ### Mispredicted branches
 

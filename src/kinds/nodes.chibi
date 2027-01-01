@@ -1,17 +1,19 @@
-const PREC_NONE := 0
-const PREC_OR := 1
-const PREC_AND := 2
-const PREC_COMPARE := 3
+package kinds
+
+pub const PREC_NONE := 0
+pub const PREC_OR := 1
+pub const PREC_AND := 2
+pub const PREC_COMPARE := 3
 const PREC_OR_ELSE := 4
-const PREC_BIT_OR := 5
-const PREC_BIT_XOR := 6
-const PREC_BIT_AND := 7
-const PREC_SHIFT := 8
-const PREC_ADD := 9
-const PREC_MUL := 10
+pub const PREC_BIT_OR := 5
+pub const PREC_BIT_XOR := 6
+pub const PREC_BIT_AND := 7
+pub const PREC_SHIFT := 8
+pub const PREC_ADD := 9
+pub const PREC_MUL := 10
 const PREC_UNION := 11
 
-enum DeclKind: u8 {
+pub enum DeclKind: u8 {
     none,
     const,
     struct,
@@ -25,7 +27,7 @@ enum DeclKind: u8 {
     for,
 }
 
-enum OpClass: u8 {
+pub enum OpClass: u8 {
     none,
     arith,
     int,
@@ -34,7 +36,7 @@ enum OpClass: u8 {
     equality,
 }
 
-enum ExactOp: u8 {
+pub enum ExactOp: u8 {
     add,
     sub,
     mul,
@@ -78,7 +80,7 @@ struct NodeRow {
     op: string,
 }
 
-const NODE_ROWS := NodeRow.[
+pub const NODE_ROWS := NodeRow.[
     .{ .name = "name", .shape = .leaf, .token = "ident", .scoped = true },
     .{ .name = "int", .shape = .leaf, .token = "int" },
     .{ .name = "float", .shape = .leaf, .token = "float" },
@@ -331,9 +333,15 @@ const NODE_ROWS := NodeRow.[
     .{ .name = "spread_start", .shape = .marker },
 ]
 
-enum NodeKind: u8 {
+pub enum NodeKind: u8 {
     none
     $for row in NODE_ROWS {
         $(row.name)
     }
+}
+
+struct BinaryOp {
+    prec: u8,
+    node: NodeKind,
+    marker: NodeKind,
 }

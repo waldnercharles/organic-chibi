@@ -1,6 +1,6 @@
 #define _DEFAULT_SOURCE
 
-#include "../src/arena.h"
+#include "c/arena.h"
 #include "../vendor/pico_unit/pico_unit.h"
 #include "random/code.h"
 #include "ref_lexer.h"

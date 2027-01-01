@@ -2,7 +2,7 @@
 #define _DARWIN_C_SOURCE
 #define _DEFAULT_SOURCE
 
-#include "../src/common.h"
+#include "c/common.h"
 #include "../vendor/pico_unit/pico_unit.h"
 #include "child.h"
 

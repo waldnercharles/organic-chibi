@@ -1,11 +1,13 @@
-struct MathRow {
+package kinds
+
+pub struct MathRow {
     name: string,
     params: u32,
     floats: bool,
     whole: bool,
 }
 
-const MATH_ROWS := MathRow.[
+pub const MATH_ROWS := MathRow.[
     .{ .name = "abs", .params = 1 },
     .{ .name = "sign", .params = 1 },
     .{ .name = "min", .params = 2 },

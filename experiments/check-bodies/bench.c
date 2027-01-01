@@ -1,6 +1,6 @@
 #define _DEFAULT_SOURCE
 
-#include "../../src/check.h"
+#include "../../test/c/check.h"
 
 #include <stdio.h>
 #include <stdlib.h>

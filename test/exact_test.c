@@ -1,6 +1,6 @@
 #define _DEFAULT_SOURCE
 
-#include "../src/exact.h"
+#include "c/exact.h"
 #include "../vendor/pico_unit/pico_unit.h"
 
 #include <stdio.h>

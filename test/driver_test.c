@@ -1,8 +1,8 @@
 #define _DEFAULT_SOURCE
 
-#include "../src/check.h"
-#include "../src/common.h"
-#include "../src/driver.h"
+#include "c/check.h"
+#include "c/common.h"
+#include "c/driver.h"
 #include "../vendor/pico_unit/pico_unit.h"
 #include "backend_programs.h"
 #include "child.h"

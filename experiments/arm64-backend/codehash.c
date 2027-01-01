@@ -1,8 +1,8 @@
 #define _DEFAULT_SOURCE
 
-#include "../../src/jit.h"
-#include "../../src/lexer.h"
-#include "../../src/parser.h"
+#include "../../test/c/jit.h"
+#include "../../test/c/lexer.h"
+#include "../../test/c/parser.h"
 #include "../../test/backend_programs.h"
 #include "../../test/random/program.h"
 #include "../../vendor/xxhash/xxhash.h"

@@ -1,8 +1,8 @@
 #define _GNU_SOURCE
 
-#include "../../src/jit.h"
-#include "../../src/lexer.h"
-#include "../../src/parser.h"
+#include "../../test/c/jit.h"
+#include "../../test/c/lexer.h"
+#include "../../test/c/parser.h"
 
 #include <stdio.h>
 #include <stdlib.h>

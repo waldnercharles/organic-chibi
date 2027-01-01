@@ -1,0 +1,105 @@
+package check
+
+import "../exact"
+import "../kinds"
+
+const MOST_SPELLED_BYTES := 16
+
+fn order_bytes(a: []u8, b: []u8) -> i64 {
+    for i in 0..min(a.len, b.len) {
+        if a[i] != b[i] {
+            return i64(a[i]) - i64(b[i])
+        }
+    }
+    return a.len - b.len
+}
+
+fn compare_constants(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    variable := if viewed_global(c, a) != 0 then viewed_global(c, a) else viewed_global(c, b)
+    if variable != 0 {
+        report_name(c, file, token, .variable, c.decls[variable].name)
+        return poison
+    }
+    order := order_bytes(constant_bytes(c, a), constant_bytes(c, b))
+    return Operand.{ .type = .bool, .ref = if order_holds(kind, order) then exact.ONE else exact.ZERO }
+}
+
+fn compare_memory(c: *Checker, file: u32, token: u32, p: u32, q: u32, bytes: u32) -> u32 {
+    decl := array_helper(c, file, token, .c_memcmp)
+    pointer := TypeId(c.lists[c.types[c.decls[decl].type].arg0 + 1])
+    words: [4]u32 = .[
+        3,
+        check_emit(c, .bitcast, pointer, value_of(load_local(c, p))),
+        check_emit(c, .bitcast, pointer, value_of(load_local(c, q))),
+        bytes,
+    ]
+    c.body.calls += 1
+    c.body.most_words = max(c.body.most_words, 3)
+    return emit_extra(c, .call_c, .i32, decl, words[0..].ptr, 4)
+}
+
+fn is_ordered_text(c: *Checker, a: Operand, b: Operand) -> bool {
+    if !is_slice_like(c, a) or !is_slice_like(c, b) {
+        return false
+    }
+    x := type_of(c, a)
+    y := type_of(c, b)
+    return is_text(c, x) and is_text(c, y) and (x != y or x == .string)
+}
+
+@noinline fn order_strings(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    if !in_body(c) or a.type == .untyped_string and b.type == .untyped_string {
+        return compare_constants(c, file, token, kind, a, b)
+    }
+
+    p := slice_home(c, file, token, a)
+    q := slice_home(c, file, token, b)
+    least := check_emit(c, .min, .i64, value_of(load_local(c, p + 1)), value_of(load_local(c, q + 1)))
+    bytes := check_emit(c, .bitcast, .u64, least)
+    order := add_slot(c, .i64, 0)
+    store_local(c, order, emit_value(c, .convert, .i64, compare_memory(c, file, token, p, q, bytes)))
+
+    emit(c, .if, .a = check_emit(c, .eq, .i64, value_of(load_local(c, order)), ir_const(c, .i64, 0)))
+    store_local(c, order, emit_value(c, .sub_wrap, .i64, value_of(load_local(c, p + 1)), value_of(load_local(c, q + 1))))
+    emit(c, .end)
+    return Operand.{ .type = .bool, .ref = REF_VALUE | check_emit(c, kinds.binary_irs[kind], .i64, value_of(load_local(c, order)), ir_const(c, .i64, 0)) }
+}
+
+fn equality(c: *Checker, kind: NodeKind, same: u32) -> Operand {
+    r := value_of(load_local(c, same))
+    return Operand.{ .type = .bool, .ref = REF_VALUE | (if kind == .ne then check_emit(c, .not, .bool, r) else r) }
+}
+
+fn piece_equals(c: *Checker, p: u32, text: []u8, at: i64, size: i64) -> Operand {
+    bits: u64 = 0
+    for k in 0..size {
+        bits |= u64(text[at + k]) << 8 * k
+    }
+    from := value_of(load_local(c, p))
+    if at != 0 {
+        from = check_emit(c, .index, pointer_type(c, .u8), from, ir_const(c, .i64, u64(at)))
+    }
+    piece: TypeId = if size == 8 then .u64 else if size == 4 then .u32 else if size == 2 then .u16 else .u8
+    return Operand.{ .type = .bool, .ref = REF_VALUE | check_emit(c, .eq, piece, check_emit(c, .load_at, piece, from), ir_const(c, piece, bits)) }
+}
+
+fn equals_text(c: *Checker, kind: NodeKind, p: u32, text: []u8) -> Operand {
+    n := text.len
+    if n == 0 {
+        return Operand.{ .type = .bool, .ref = REF_VALUE | check_emit(c, kinds.binary_irs[kind], .i64, value_of(load_local(c, p + 1)), ir_const(c, .i64, 0)) }
+    }
+
+    same := add_slot(c, .bool, 0)
+    lengths := check_emit(c, .eq, .i64, value_of(load_local(c, p + 1)), ir_const(c, .i64, u64(n)))
+    store_local(c, same, Operand.{ .type = .bool, .ref = REF_VALUE | lengths })
+    emit(c, .if, .a = value_of(load_local(c, same)))
+    size := if n >= 8 then 8 else if n >= 4 then 4 else if n >= 2 then 2 else 1
+    r := piece_equals(c, p, text, 0, size)
+    if n != size {
+        rest := if n == 3 then 1 else size
+        r = join_bools(c, .and, r, piece_equals(c, p, text, n - rest, rest))
+    }
+    store_local(c, same, r)
+    emit(c, .end)
+    return equality(c, kind, same)
+}

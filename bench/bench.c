@@ -1,8 +1,8 @@
 #define _DEFAULT_SOURCE
 
-#include "../src/arena.h"
-#include "../src/lexer.h"
-#include "../src/parser.h"
+#include "../test/c/arena.h"
+#include "../test/c/lexer.h"
+#include "../test/c/parser.h"
 #include "../test/random/code.h"
 
 #include <pthread.h>

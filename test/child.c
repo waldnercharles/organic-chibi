@@ -2,7 +2,7 @@
 
 #include "child.h"
 
-#include "../src/driver.h"
+#include "c/driver.h"
 
 #include <fcntl.h>
 #include <poll.h>

@@ -1,7 +1,7 @@
 #ifndef CHIBI_REF_LEXER_H
 #define CHIBI_REF_LEXER_H
 
-#include "../src/lexer.h"
+#include "c/lexer.h"
 
 #define REF_BUCKETS 4096
 

@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 
-#include "../src/jit.h"
+#include "c/jit.h"
 #include "../vendor/pico_unit/pico_unit.h"
 #include "backend_programs.h"
 #include "ir_reference.h"

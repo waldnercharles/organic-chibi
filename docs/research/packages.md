@@ -731,6 +731,49 @@ A line of an imported package costs 126 instructions more than a line of the pro
 - A tool that cuts a program into random packages, adds the `pub`s it needs, and compares what the program prints. It ran 4,224 random programs and the 2,559 programs of the C tests, and found five bugs. Three of them were older and had nothing to do with packages.
 - The whole test suite with a compiler that treats every program as an imported package.
 
+## The compiler as packages
+
+Done on 2026-12-31. Each folder of `src/` is a package, and `src/main.chibi` only starts the driver.
+
+| Package | Lines | What it holds |
+|---|---|---|
+| `libc` | 325 | the C functions and system constants that the compiler uses |
+| `text` | 243 | the buffered writer |
+| `kinds` | 1,955 | the tables of tokens, syntax nodes, operations, types, messages and fixed names |
+| `names` | 265 | the table of names |
+| `lexer` | 983 | |
+| `parser` | 3,037 | |
+| `exact` | 1,218 | the exact numbers of constants |
+| `ir` | 3,382 | the operations and the passes over them |
+| `check` | 50,862 | types, macros, packages, and the interpreter for compile-time code |
+| `c_import` | 13,748 | C headers |
+| `c_source` | 2,687 | writes C |
+| `jit` | 3,516 | the development backend, as far as x86-64 and arm64 share it |
+| `jit/x64`, `jit/arm64` | 5,502, 4,933 | the part for each processor |
+| `driver` | 732 | the commands `run`, `build`, `c` and `c-header` |
+
+Most imports go one way. Three pairs import each other: `ir` and `check`, `c_import` and `check`, and `jit` and its two processors.
+
+A tool made the change and can repeat it on another branch. It moved the files, wrote 850 `pub`s, put a package in front of 2,049 names, and turned 3,075 calls into calls with a dot. So the source reads `out.write("…")` where it read `write(out, "…")`, and `c.names.get(id)` where it read `names_get(&c.names, id)`.
+
+| | Before | As packages |
+|---|---|---|
+| Instructions for the 200 generated programs | 512.71 million | 512.71 million |
+| Machine code of the compiler | 2,572 kB | 2,499 kB |
+| Instructions for the compiler's own source | 525.8 million | 542.1 million (+3.1%) |
+
+For each of 18,582 programs the compiler writes the same machine code as before, on x86-64 and on arm64. Its own machine code got smaller because the functions that used to be exported to the C tests are private now, and clang removes the copies it has inlined everywhere. Its own source costs 185 instructions a line more. That is above the 126 of [the section above](#how-it-works-in-the-compiler), where the whole compiler was one package: each of the 5,124 places that name another package needs a second lookup.
+
+One thing to watch for: a wrapper that has the same name as the function it calls must not call it with a dot.
+
+```
+export fn check_package(c: *check.Checker) {
+    c.check_package()
+}
+```
+
+This function calls itself without end, because a dot call looks in its own package first. `check.check_package(c)` calls the right one.
+
 ## Questions the owner must answer
 
 The list of 2026-11-09. Of these, 1, 2 and 13 are settled: by the Modules row of [decisions.md](../decisions.md), and by the section above, which allows circles. It also says how much of a package is checked (3).

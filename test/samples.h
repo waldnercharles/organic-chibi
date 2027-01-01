@@ -1,7 +1,7 @@
 #ifndef CHIBI_SAMPLES_H
 #define CHIBI_SAMPLES_H
 
-#include "../src/common.h"
+#include "c/common.h"
 
 typedef struct
 {

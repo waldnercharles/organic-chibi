@@ -1,0 +1,732 @@
+package driver
+
+import "../c_import"
+import "../c_source"
+import "../check"
+import "../ir"
+import "../jit"
+import "../kinds"
+import "../lexer"
+import "../libc"
+import "../parser"
+import "../text"
+
+const decl_kinds := kinds.decl_kinds
+const Writer := text.Writer
+
+fn run_heap(a: *Allocator, old: ?[*]u8, had: u64, want: u64) -> ?[*]u8 {
+    p := c_heap.run(c_heap, old, had, want)
+    if !p and want != 0 {
+        _ = libc.fputs("chibi: out of memory\n", libc.c_stderr())
+        libc.exit(1)
+    }
+    return p
+}
+
+pub const HEAP: Allocator = .{ run_heap }
+
+enum Command: u8 {
+    build
+    source
+    header
+}
+
+struct Options {
+    command: Command,
+    output: ?[*]u8,
+    named: ?[*]u8,
+    files: [*][*]u8,
+    nfiles: u32,
+    cc_args: ?[*][*]u8,
+    ncc_args: u32,
+    target: ?[*]u8,
+    release_fast: bool,
+    layouts: bool,
+}
+
+struct Program {
+    arena: Arena,
+    lx: lexer.Lexer,
+    files: [*]check.ParsedFile,
+    c: check.Checker,
+    target: ?[*]u8,
+    checked: bool,
+    release_fast: bool,
+    layouts: bool,
+    makes_c: bool,
+    header: c_import.CFile,
+}
+
+const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] source... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] source...\n       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n       chibi run source [arguments...]\n       chibi tokens file.chibi\nA source is a .chibi file or a folder of them.\n"
+
+fn refuse_file(err: *Writer, path: [*]u8, msg: string) -> error {
+    err.write("chibi: ")
+    err.write_cstring(path)
+    err.write(": ")
+    err.write(msg)
+    err.write("\n")
+    return error.reported
+}
+
+fn open_source(err: *Writer, arena: *Arena, path: [*]u8) -> ![]u8 {
+    src := check.read_source(arena, path) catch e => {
+        return refuse_file(err, path, check.read_failure(e))
+    }
+    return src
+}
+
+fn dump_tokens(out: *Writer, err: *Writer, path: [*]u8) -> !void {
+    arena: Arena = .{ .from = &HEAP }
+    defer arena.free()
+    src := try open_source(err, &arena, path)
+
+    tokens := lexer.alloc_tokens(&arena, u64(src.len))
+    lx: lexer.Lexer = undefined
+    lx.init(&arena, u64(src.len))
+    ntok := lx.tokenize(src.ptr, tokens)
+    if ntok == 0 {
+        lexer.write_error(err, &lx, path, src.ptr)
+        return error.reported
+    }
+    lexer.write_tokens(out, src.ptr, tokens, ntok - 1)
+}
+
+fn text_of(word: [*]u8) -> string {
+    return word[0..libc.strlen(word)]
+}
+
+fn is_folder(path: [*]u8) -> bool {
+    dir := libc.opendir(path)
+    if !dir {
+        return false
+    }
+    _ = libc.closedir(dir)
+    return true
+}
+
+fn copy_name(name: string) -> [*]u8 {
+    copy := bitcast([*]u8, libc.malloc(u64(name.len) + 1)!!)
+    copy[0:name.len] = name[0..]
+    copy[name.len] = 0
+    return copy
+}
+
+fn name_program(err: *Writer, o: *Options) -> !void {
+    word := o.files[0]
+    name := check.last_part(check.without_slashes(text_of(word)))
+    if check.ends_with(name, check.SOURCE_ENDING) and name.len > check.SOURCE_ENDING.len {
+        o.named = copy_name(name[0..name.len - check.SOURCE_ENDING.len])
+    } else if is_folder(word) {
+        path := libc.realpath(word, nil)!!
+        o.named = copy_name(check.last_part(text_of(path)))
+        libc.free(path)
+    }
+
+    output := o.named
+    if !output or output[0] == 0 {
+        err.write("chibi: name the program with -o\n")
+        return error.reported
+    }
+    if is_folder(output) {
+        return refuse_file(err, output, "a folder has this name, so name the program with -o")
+    }
+    o.output = output
+}
+
+fn parse_options(err: *Writer, argc: i32, argv: [*][*]u8, command: Command) -> !Options {
+    o := Options.{
+        .command = command,
+        .files = bitcast([*][*]u8, libc.malloc(bitcast(u64, int(argc)) * sizeof(*u8))!!),
+    }
+    defer catch libc.free(bitcast(?[*]u8, o.files))
+    i: i32 = 2
+    while i < argc {
+        if libc.strcmp(argv[i], "-o") == 0 {
+            if i + 1 == argc {
+                err.write("chibi: -o needs a file name\n")
+                return error.reported
+            }
+            i += 1
+            o.output = argv[i]
+        } else if command != .header and libc.strcmp(argv[i], "--release-fast") == 0 {
+            o.release_fast = true
+        } else if command == .source and libc.strcmp(argv[i], "--layouts") == 0 {
+            o.layouts = true
+        } else if libc.strcmp(argv[i], "--target") == 0 {
+            if i + 1 == argc {
+                err.write("chibi: --target needs a target, such as arm64-linux\n")
+                return error.reported
+            }
+            i += 1
+            o.target = argv[i]
+        } else if command == .build and libc.strcmp(argv[i], "--") == 0 {
+            o.cc_args = bitcast(?[*][*]u8, argv + i + 1)
+            o.ncc_args = bitcast(u32, argc - i - 1)
+            break
+        } else if argv[i][0] == '-' {
+            err.write("chibi: unknown option ")
+            err.write_cstring(argv[i])
+            err.write("\n")
+            err.write(USAGE)
+            return error.reported
+        } else {
+            o.files[o.nfiles] = argv[i]
+            o.nfiles += 1
+        }
+        i += 1
+    }
+    if o.nfiles == 0 {
+        err.write(USAGE)
+        return error.reported
+    }
+    defer catch libc.free(o.named)
+    if command == .build and !o.output {
+        try name_program(err, &o)
+    }
+    return o
+}
+
+fn set_target(err: *Writer, c: *check.Checker, text: [*]u8) -> !void {
+    dash := libc.strchr(text, '-')
+    if dash and c.check_target(check.TARGET_ARCH, text, u32(dash - text)) and c.check_target(check.TARGET_OS, dash + 1, u32(libc.strlen(dash + 1))) {
+        return
+    }
+    err.write("chibi: unknown target ")
+    err.write_cstring(text)
+    err.write("; a target is an arch and an OS, such as arm64-linux\n")
+    return error.reported
+}
+
+fn code_rank(f: *check.ParsedFile) -> int {
+    kinds := f.nodes.kinds
+    rank := 0
+    first: u32 = 0
+    for end in f.nodes.top_ends[0..f.top_count] {
+        root := end - 1
+        from := first
+        first = end
+        if decl_kinds[kinds[root]] != .none {
+            continue
+        }
+        if kinds[from] == .comptime_start and kinds[root] == .expr_stmt {
+            for kind in kinds[from..root] {
+                rank = if kind in .{.block, .quote} then 1 else rank
+            }
+        } else if check.is_statement(kinds, from, root) {
+            return 2
+        }
+    }
+    return rank
+}
+
+fn choose_entry(files: []check.ParsedFile) {
+    if files.len == 1 {
+        files[0].entry = true
+        return
+    }
+
+    entry := 0
+    most := 0
+    for &f, i in files {
+        rank := code_rank(f)
+        if rank > most {
+            most = rank
+            entry = i
+        }
+        if rank == 2 {
+            break
+        }
+    }
+    files[entry].entry = most != 0
+}
+
+fn parse_program(err: *Writer, p: *Program, paths: []string, srcs: [][]u8) -> !void {
+    total: u64 = 0
+    for src in srcs {
+        total += u64(src.len)
+    }
+    p.lx.init(&p.arena, total)
+    p.files = p.arena.alloc_undefined(check.ParsedFile, srcs.len).ptr
+    for src, i in srcs {
+        tokens := lexer.alloc_tokens(&p.arena, u64(src.len))
+        ntokens := p.lx.tokenize(src.ptr, tokens)
+        if ntokens == 0 {
+            lexer.write_error(err, &p.lx, paths[i].ptr, src.ptr)
+            return error.reported
+        }
+
+        nodes := parser.alloc_nodes(&p.arena, ntokens)
+        ps: parser.Parser = undefined
+        count := ps.parse(tokens, ntokens, nodes)
+        if count < 0 {
+            parser.write_error(err, &ps, paths[i].ptr, src.ptr)
+            return error.reported
+        }
+        p.files[i] = check.ParsedFile.{ .path = paths[i].ptr, .src = src.ptr, .tokens = tokens, .nodes = nodes }
+        p.files[i].take_parsed(&ps)
+    }
+    choose_entry(p.files[0:srcs.len])
+
+    p.c.init(&p.lx.names, p.files, u32(srcs.len))
+    p.checked = true
+    if p.target {
+        try set_target(err, &p.c, p.target)
+    }
+}
+
+fn check_program(err: *Writer, p: *Program, words: [][*]u8) -> !void {
+    paths: [..]string
+    defer paths.free()
+    for word in words {
+        n := paths.len
+        path := text_of(word)
+        if check.ends_with(path, check.SOURCE_ENDING) or !check.list_sources(&p.arena, path, &paths) {
+            paths.push(path)
+        } else if paths.len == n {
+            return refuse_file(err, word, "the folder holds no `.chibi` files")
+        }
+    }
+    srcs := p.arena.alloc_undefined([]u8, paths.len)
+    for path, i in paths {
+        srcs[i] = try open_source(err, &p.arena, path.ptr)
+    }
+
+    try parse_program(err, p, paths, srcs)
+    p.c.release_fast = p.release_fast
+    p.c.check_imports = p.layouts
+    p.c.makes_c = p.makes_c
+    p.c.check_package()
+    if p.c.diags.len != 0 {
+        _ = libc.fflush(libc.c_stdout())
+        check.write_diagnostics(err, &p.c)
+        return error.reported
+    }
+}
+
+fn main_of(err: *Writer, p: *Program) -> !u32 {
+    c := &p.c
+    for d in c.ir.callbacks {
+        if !c.decls[d].flags.exported or !c.symbol_of(d).is_symbol("main") {
+            continue
+        }
+        if c.types[c.decls[d].type].arg1 & 0xFFFFFFFF == u64(kinds.TypeId.i32) {
+            return d
+        }
+
+        f := c.files[c.decls[d].file]
+        pos := f.tokens.starts[f.nodes.tokens[c.decls[d].root]]
+        lexer.write_error_at(err, f.path, f.src, pos, "`export fn main` must return `i32`")
+        return error.reported
+    }
+    if p.files[0].entry {
+        err.write("chibi: the program has no code at the top level of ")
+        err.write_cstring(p.files[0].path)
+        err.write(" and no `export fn main`\n")
+    } else {
+        err.write("chibi: no file of the program has code at its top level, and none has an `export fn main`\n")
+    }
+    return error.reported
+}
+
+fn put_program(out: *Writer, c: *check.Checker) -> void {
+    c_source.write_prelude(out)
+    c_source.write_runtime(out)
+    _ = c_source.write_package(out, c, "p_")
+}
+
+fn build_program(err: *Writer, c: *check.Checker, o: *Options) -> !void {
+    command: ?*u8 = nil
+    size: u64 = 0
+    stream := libc.open_memstream(bitcast(?*?*u8, &command), &size)
+    m := Writer.{ .file = stream!! }
+    cc := libc.getenv("CC")
+    m.write_cstring(if cc and cc.* != 0 then bitcast([*]u8, cc) else "cc")
+    m.write(" -std=c11 -O2 -w --param=vect-max-version-for-alias-checks=100")
+    if c.target[check.TARGET_ARCH] == .x86_64 {
+        m.write(" -march=x86-64-v2")
+    }
+    m.write(" -o")
+    m.put_quoted(o.output!!, libc.strlen(o.output))
+    m.write(" -x c - -x none")
+    for i in 0..o.ncc_args {
+        m.put_quoted(o.cc_args!![i], libc.strlen(o.cc_args[i]))
+    }
+    if c.target[check.TARGET_OS] == .linux {
+        m.write(" -Wl,--as-needed -lm")
+    }
+    m.flush()
+    _ = libc.fclose(stream)
+    defer libc.free(bitcast(?[*]u8, command))
+
+    on_pipe := libc.signal(13, bitcast(?extern fn(i32), int(1)))
+    err.flush()
+    pipe := libc.popen(command, "w")
+    status: i32 = -1
+    if pipe {
+        p := Writer.{ .file = pipe }
+        put_program(&p, c)
+        p.flush()
+        status = libc.pclose(pipe)
+    }
+    _ = libc.signal(13, on_pipe)
+
+    if status != 0 {
+        err.write("chibi: the C compiler failed: ")
+        err.write_cstring(bitcast([*]u8, command!!))
+        err.write("\n")
+        return error.reported
+    }
+}
+
+fn put_output(w: *Writer, p: *Program, o: *Options) {
+    if o.command == .header {
+        c_import.write_headers(w, &p.c, &p.header)
+    } else if o.layouts {
+        c_source.write_layouts(w, &p.c)
+    } else {
+        put_program(w, &p.c)
+    }
+}
+
+fn write_output(out: *Writer, err: *Writer, p: *Program, o: *Options) -> !void {
+    path := o.output
+    if !path {
+        put_output(out, p, o)
+        return
+    }
+
+    f := libc.fopen(path, "w")
+    if !f {
+        return refuse_file(err, path, "cannot create")
+    }
+
+    file := Writer.{ .file = f }
+    put_output(&file, p, o)
+    file.flush()
+    if libc.fclose(f) != 0 {
+        return refuse_file(err, path, "cannot write")
+    }
+}
+
+fn names_header(word: string) -> bool {
+    return word.len > 2 and word[word.len - 2..] == ".h"
+}
+
+fn sort_asked(p: *Program, o: *Options) -> bool {
+    words := p.arena.alloc_undefined(string, int(o.nfiles))
+    headers := false
+    n: u32 = 0
+    for names in bool.[false, true] {
+        for i in 0..o.nfiles {
+            word := text_of(o.files[i])
+            header := names_header(word)
+            headers = headers or header
+            if (header or word.len != 0 and word[word.len - 1] == '/') != names {
+                words[n] = word
+                n += 1
+            }
+        }
+        if names {
+            p.header.names = words[p.header.headers.len..n]
+        } else {
+            p.header.headers = words[0..n]
+        }
+    }
+    return headers
+}
+
+fn read_headers(err: *Writer, p: *Program, o: *Options) -> !void {
+    if !sort_asked(p, o) {
+        err.write_cstring(USAGE)
+        return error.reported
+    }
+
+    empty := p.arena.alloc(u8, lexer.SOURCE_PADDING)
+    try parse_program(err, p, .[text_of(o.files[0])], []u8.[empty[0..0]])
+    try c_import.read_headers(err, &p.c, &p.header)
+}
+
+fn free_program(p: *Program) {
+    p.header.free_headers()
+    if p.checked {
+        p.c.free()
+    }
+    p.arena.free()
+}
+
+fn write_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, command: Command) -> !void {
+    o := try parse_options(err, argc, argv, command)
+    defer {
+        libc.free(o.named)
+        libc.free(bitcast(?[*]u8, o.files))
+    }
+
+    p: Program = undefined
+    p.arena = .{ .from = &HEAP }
+    p.checked = false
+    p.header = c_import.CFile.{}
+    p.target = o.target
+    p.release_fast = o.release_fast
+    p.layouts = o.layouts
+    p.makes_c = true
+    defer free_program(&p)
+
+    if command == .header {
+        try read_headers(err, &p, &o)
+        return write_output(out, err, &p, &o)
+    }
+
+    try check_program(err, &p, o.files[0:o.nfiles])
+    unsupported := c_source.unsupported(&p.c)
+    if unsupported {
+        err.write("chibi: ")
+        err.write_cstring(unsupported)
+        err.write("\n")
+        return error.reported
+    }
+    if command == .source {
+        return write_output(out, err, &p, &o)
+    }
+    _ = try main_of(err, &p)
+    return build_program(err, &p.c, &o)
+}
+
+fn decode_trap(at: [*]u8) -> u32 {
+    if target_arch == .x86_64 {
+        return if at[0] == 0x0F and at[1] == 0xB9 and at[2] == 0x40 then u32(at[3]) else 0
+    }
+    return bitcast(*u32, at).* >> 5 & 0xFFFF
+}
+
+fn trap_pc(info: [*]u8, context: [*]u8) -> [*]u8 {
+    if target_os == .macos {
+        mcontext := bitcast(*[*]u8, context + 48).*
+        return bitcast(*[*]u8, mcontext + (if target_arch == .arm64 then 272 else 144)).*
+    }
+    return bitcast(*[*]u8, info + 16).*
+}
+
+const STACK_WORDS := 8192
+
+trap_program: ?*Program = nil
+trap_native: ?*jit.Native = nil
+
+fn holds_code(n: *jit.Native, pc: [*]u8) -> bool {
+    return pc - n.code >= 0 and pc - n.code < int(n.code_size)
+}
+
+struct TrapPlace {
+    decl: u32,
+    token: u32,
+}
+
+fn trap_place(n: *jit.Native, offset: u32) -> ?TrapPlace {
+    for sym in n.symbols {
+        if offset >= sym.low and offset < sym.high {
+            token: u32 = jit.NO_LINE
+            for row in n.rows[sym.first_row:sym.nrows] {
+                if row.offset > offset {
+                    break
+                }
+                token = row.token
+            }
+            return TrapPlace.{ .decl = sym.decl, .token = token }
+        }
+    }
+    return nil
+}
+
+fn put_trap_line(pc: [*]u8) {
+    p := trap_program
+    n := trap_native
+    if !p or !n or !holds_code(n, pc) {
+        return
+    }
+
+    place := trap_place(n, u32(pc - n.code))
+    if !place or place.decl == 0 {
+        return
+    }
+
+    c := &p.c
+    f := c.files[c.decls[place.decl].file]
+    token := if place.token != jit.NO_LINE then place.token else f.nodes.tokens[c.decls[place.decl].root]
+    line: u32 = 1
+    for i in 0..f.tokens.starts[token] {
+        line += u32(f.src[i] == '\n')
+    }
+    _ = libc.fprintf(libc.c_stderr(), "%s:%u: ", f.path, line)
+}
+
+fn on_trap(sig: i32, info: [*]u8, context: [*]u8) {
+    pc := trap_pc(info, context)
+    kind := decode_trap(pc)
+    if !(kind in u32(ir.TRAP_OVERFLOW)..ir.NTRAPS) {
+        _ = libc.signal(sig, nil)
+        return
+    }
+
+    _ = libc.fflush(libc.c_stdout())
+    put_trap_line(pc)
+    _ = libc.fputs("trap: ", libc.c_stderr())
+    _ = libc.fputs(c_source.runtime_texts[kind], libc.c_stderr())
+    _ = libc.fputs("\n", libc.c_stderr())
+    _ = libc.fflush(nil)
+    libc.abort()
+}
+
+fn fault_pc(info: [*]u8, context: [*]u8) -> [*]u8 {
+    if target_os == .macos {
+        return trap_pc(info, context)
+    }
+    return bitcast(*[*]u8, context + (if target_arch == .arm64 then 440 else 168)).*
+}
+
+fn return_address(context: [*]u8) -> [*]u8 {
+    if target_arch == .arm64 {
+        return bitcast(*[*]u8, libc.signal_registers(context) + (if target_os == .macos then 256 else 424)).*
+    }
+    return bitcast(*[*]u8, libc.stack_pointer(context)).*
+}
+
+fn is_entry(n: *jit.Native, pc: [*]u8) -> bool {
+    for sym in n.symbols {
+        if n.code + sym.low == pc {
+            return true
+        }
+    }
+    return false
+}
+
+fn call_on_stack(n: *jit.Native, context: [*]u8) -> [*]u8 {
+    if target_arch == .arm64 and holds_code(n, return_address(context)) {
+        return return_address(context) - 1
+    }
+
+    page := bitcast(u64, libc.sysconf(libc._SC_PAGESIZE))
+    at := libc.stack_pointer(context)
+    end := at + jit.LARGEST_FRAME
+    while at < end and libc.madvise(bitcast([*]u8, at & ~(page - 1)), page, 0) != 0 {
+        at = (at | page - 1) + 1
+    }
+
+    words := bitcast([*][*]u8, at)
+    for k in 0..STACK_WORDS {
+        if holds_code(n, words[k]) and !is_entry(n, words[k]) {
+            return words[k] - 1
+        }
+    }
+    return n.code + n.code_size
+}
+
+fn on_fault(sig: i32, info: [*]u8, context: [*]u8) {
+    n := trap_native
+    at := libc.fault_address(info)
+    full := libc.fills_stack(sig, info, context, jit.LARGEST_FRAME)
+    if !n or !full and (at < bitcast(u64, n.data) or at >= bitcast(u64, n.code)) {
+        _ = libc.signal(sig, nil)
+        return
+    }
+
+    pc := fault_pc(info, context)
+    if !holds_code(n, pc) {
+        pc = if full then call_on_stack(n, context) else return_address(context) - 1
+    }
+    _ = libc.fflush(libc.c_stdout())
+    put_trap_line(pc)
+    _ = libc.fputs(if full then "trap: the stack is full\n" else "trap: a write to constant data, which is read-only\n", libc.c_stderr())
+    _ = libc.fflush(nil)
+    libc.abort()
+}
+
+fn catch_traps() {
+    libc.use_signal_stack()
+    libc.catch_signal(libc.SIGILL, on_trap)
+    libc.catch_signal(libc.SIGTRAP, on_trap)
+    libc.catch_signal(libc.SIGSEGV, on_fault)
+    libc.catch_signal(libc.SIGBUS, on_fault)
+}
+
+@cold fn write_unloaded(err: *Writer, c: *check.Checker, decl: u32) {
+    file := c.files[c.decls[decl].file]
+    if c.decls[decl].flags.imported {
+        err.write("chibi: ")
+    } else {
+        lexer.write_position(err, file.path, file.src, file.tokens.starts[file.nodes.tokens[c.decls[decl].root]])
+    }
+
+    err.write("`")
+    check.write_symbol(err, c.symbol_of(decl))
+    err.write("` isn't in libc or libm, the only libraries that `chibi run` loads; `chibi build` links others, as in `-- -lname`\n")
+}
+
+fn run_program(err: *Writer, argc: i32, argv: [*][*]u8, ends: bool) -> !i32 {
+    p: Program = undefined
+    p.arena = .{ .from = &HEAP }
+    p.checked = false
+    p.header = c_import.CFile.{}
+    p.target = nil
+    p.release_fast = false
+    p.layouts = false
+    p.makes_c = false
+    defer free_program(&p)
+    try check_program(err, &p, argv[2:1])
+    main := try main_of(err, &p)
+
+    n := jit.Native.{}
+    defer n.free()
+    if !n.compile(&p.c, if target_os == .macos and target_arch == .arm64 then jit.CONVENTION_APPLE else 0, jit.LINES) {
+        if n.unloaded != 0 {
+            write_unloaded(err, &p.c, n.unloaded)
+        } else {
+            err.write("chibi: ")
+            err.write_cstring(n.error!!)
+            err.write("\n")
+        }
+        return error.reported
+    }
+
+    entry := bitcast(extern fn(i32, [*][*]u8) -> i32, n.exported(p.c.decls[main].value - 1)!!)
+    trap_program = &p
+    trap_native = &n
+    defer {
+        trap_program = nil
+        trap_native = nil
+    }
+    catch_traps()
+    err.flush()
+    status := entry(argc - 2, argv + 2)
+    if ends {
+        libc.exit(status)
+    }
+    return status
+}
+
+fn run_command(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, ends: bool) -> !i32 {
+    command: [*]u8 = if argc > 1 then argv[1] else ""
+    if argc >= 3 and libc.strcmp(command, "run") == 0 {
+        return run_program(err, argc, argv, ends)
+    }
+    if argc == 3 and libc.strcmp(command, "tokens") == 0 {
+        try dump_tokens(out, err, argv[2])
+    } else if libc.strcmp(command, "build") == 0 {
+        try write_program(out, err, argc, argv, .build)
+    } else if libc.strcmp(command, "c") == 0 {
+        try write_program(out, err, argc, argv, .source)
+    } else if libc.strcmp(command, "c-header") == 0 {
+        try write_program(out, err, argc, argv, .header)
+    } else {
+        err.write(USAGE)
+        return error.reported
+    }
+    return 0
+}
+
+pub fn run(out_file: *u8, err_file: *u8, argc: i32, argv: [*][*]u8, ends: bool) -> i32 {
+    out := Writer.{ .file = out_file }
+    err := Writer.{ .file = err_file }
+    status := run_command(&out, &err, argc, argv, ends) catch 1
+    out.flush()
+    err.flush()
+    return status
+}

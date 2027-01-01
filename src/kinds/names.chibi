@@ -1,10 +1,12 @@
+package kinds
+
 struct NameRow {
     name: string,
     text: string,
     type: string,
 }
 
-const NAME_ROWS := NameRow.[
+pub const NAME_ROWS := NameRow.[
     .{ "void", "void", "void" },
     .{ "bool", "bool", "bool" },
     .{ "int", "int", "i64" },
@@ -142,7 +144,7 @@ const NAME_ROWS := NameRow.[
     .{ "sort", "sort", "" },
 ]
 
-fn builtin_type_count() -> int {
+pub fn builtin_type_count() -> int {
     n := 0
     for row in NAME_ROWS {
         if row.type.len != 0 {
@@ -152,7 +154,7 @@ fn builtin_type_count() -> int {
     return n
 }
 
-fn is_int_width(bits: int) -> bool {
+pub fn is_int_width(bits: int) -> bool {
     return !(bits in .{8, 16, 32})
 }
 
@@ -164,13 +166,13 @@ fn int_name_count() -> int {
     return 2 * n
 }
 
-const NAME_LAST_KEYWORD: u32 = NKEYWORDS
-const NBUILTIN_TYPES: u32 = u32(builtin_type_count())
-const NINT_NAMES: u32 = u32(int_name_count())
-const NAME_INTS: u32 = NKEYWORDS + 1 + NBUILTIN_TYPES
-const NFIXED_NAMES: u32 = NKEYWORDS + u32(NAME_ROWS.len) + NINT_NAMES + u32(MATH_ROWS.len)
+pub const NAME_LAST_KEYWORD: u32 = NKEYWORDS
+pub const NBUILTIN_TYPES: u32 = u32(builtin_type_count())
+pub const NINT_NAMES: u32 = u32(int_name_count())
+pub const NAME_INTS: u32 = NKEYWORDS + 1 + NBUILTIN_TYPES
+pub const NFIXED_NAMES: u32 = NKEYWORDS + u32(NAME_ROWS.len) + NINT_NAMES + u32(MATH_ROWS.len)
 
-enum NameId: u32 {
+pub enum NameId: u32 {
     none
     $for row, i in NAME_ROWS {
         $if i == 0 {

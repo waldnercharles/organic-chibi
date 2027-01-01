@@ -1,7 +1,7 @@
 #ifndef CHIBI_LOWIR_H
 #define CHIBI_LOWIR_H
 
-#include "../../src/check.h"
+#include "../../test/c/check.h"
 
 typedef struct CppgmLowir CppgmLowir;
 

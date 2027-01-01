@@ -2,7 +2,7 @@
 
 #include "samples.h"
 
-#include "../src/lexer.h"
+#include "c/lexer.h"
 
 #include <stdio.h>
 #include <stdlib.h>

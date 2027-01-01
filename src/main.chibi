@@ -1,3 +1,6 @@
 import "std/os"
 
-return driver_run(c_stdout(), c_stderr(), i32(os.args.len), bitcast([*][*]u8, os.args.ptr), .ends = true)
+import "driver"
+import "libc"
+
+return driver.run(libc.c_stdout(), libc.c_stderr(), i32(os.args.len), bitcast([*][*]u8, os.args.ptr), .ends = true)
