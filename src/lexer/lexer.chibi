@@ -12,12 +12,6 @@ import "../text"
 const TokenKind := kinds.TokenKind
 const Writer := text.Writer
 
-const BEFORE_EQ := 15
-const BEFORE_STAR := 16
-const BEFORE_GT := 32
-const BEFORE_SAME := 74
-const BEFORE_PERCENT := 128
-
 const ESCAPE_BYTE := 1
 const ESCAPE_ZERO := 2
 const ESCAPE_HEX2 := 3
@@ -98,17 +92,6 @@ fn escape_codes() -> [256]u8 {
 
 const escape_code := escape_codes()
 
-const scan_number_expected: [17]?[*]u8 = .[
-    nil, nil, "expected a binary digit", nil, nil, nil, nil, nil, "expected an octal digit", nil,
-    nil, nil, nil, nil, nil, nil, "expected a hex digit",
-]
-
-const scan_number_invalid: [17]?[*]u8 = .[
-    nil, nil, "invalid digit in binary number", nil, nil, nil, nil, nil,
-    "invalid digit in octal number", nil, "a name cannot follow a number", nil, nil, nil, nil, nil,
-    "invalid digit in hex number",
-]
-
 fn key_masks() -> [17][2]u64 {
     masks: [17][2]u64
     for n in 1..17 {
@@ -183,14 +166,20 @@ fn is_ws(v: [64]u8) -> [64]u8 {
 }
 
 fn pair_firsts(v: [64]u8, next: [64]u8) -> [64]u8 {
+    const EQ := 15
+    const STAR := 16
+    const GT := 32
+    const SAME := 74
+    const PERCENT := 128
+
     lo_sets := u8.[0, 65, 0, 0, 0, 1, 65, 0, 0, 0, 131, 129, 10, 163, 86, 3]
     hi_sets := u8.[0, 0, 241, 34, 0, 4, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0]
     sets_of_v := simd.lookup(lo_sets, v & 15) & simd.lookup(hi_sets, v >> 4)
 
-    lo_allowed := u8.[0, 0, 0, 0, 0, BEFORE_PERCENT, 0, 0, 0, 0, BEFORE_STAR, 0, 0, BEFORE_EQ, BEFORE_GT, 0]
-    hi_allowed := u8.[0, 0, BEFORE_STAR | BEFORE_PERCENT, BEFORE_EQ | BEFORE_GT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    lo_allowed := u8.[0, 0, 0, 0, 0, PERCENT, 0, 0, 0, 0, STAR, 0, 0, EQ, GT, 0]
+    hi_allowed := u8.[0, 0, STAR | PERCENT, EQ | GT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
-    sets_allowed := simd.lookup(lo_allowed, next & 15) & simd.lookup(hi_allowed, next >> 4) | simd.eq(next, v) & BEFORE_SAME
+    sets_allowed := simd.lookup(lo_allowed, next & 15) & simd.lookup(hi_allowed, next >> 4) | simd.eq(next, v) & SAME
 
     return simd_any_bits(sets_of_v, sets_allowed)
 }
@@ -492,11 +481,15 @@ fn scan_number(p_in: [*]u8) -> Number {
         base = if p[1] == 'x' then 16 else if p[1] == 'b' then 2 else 8
         p += 2
         if !byte_in_base(p[0], base) {
-            return Number.{
-                .end = p,
-                .error = if p[0] == '_' then "`_` must sit between two digits" else scan_number_expected[base],
-                .kind = kind,
+            error_ = switch base {
+                2 => "expected a binary digit"
+                8 => "expected an octal digit"
+                _ => "expected a hex digit"
             }
+            if p[0] == '_' {
+                error_ = "`_` must sit between two digits"
+            }
+            return Number.{ .end = p, .error = error_, .kind = kind }
         }
         p = digits_end(p, base, bitcast(*[*]u8, &error_))
     } else {
@@ -523,7 +516,12 @@ fn scan_number(p_in: [*]u8) -> Number {
     }
 
     if !error_ and byte_is_ident(p[0]) {
-        error_ = scan_number_invalid[base]
+        error_ = switch base {
+            2 => "invalid digit in binary number"
+            8 => "invalid digit in octal number"
+            10 => "a name cannot follow a number"
+            _ => "invalid digit in hex number"
+        }
     }
     return Number.{ .end = p, .error = error_, .kind = kind }
 }

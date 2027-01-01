@@ -1161,10 +1161,6 @@ const LOST := 0xFFFFFFFF
 const MAKES_NAME: u8 = 1
 const MAKES_PART: u8 = 2
 
-const call_overflow_ops: [3]kinds.ExactOp = .[.add, .sub, .mul]
-
-const quote_texts: [8]string = .["open", "const", "value", "part", "part", "name", "close", "parse"]
-
 const target_names: [3]NameId = .[.linux, .arm64, .bits]
 
 const package_members: [7]NameId = .[
@@ -13017,8 +13013,9 @@ fn flagged_type(c: *Checker, file: u32, node: u32, type: TypeId) -> TypeId {
     value := poison
     overflowed := poison
     if is_constant(a) and is_constant(b) {
+        const ops: [3]kinds.ExactOp = .[.add, .sub, .mul]
         status: u32 = undefined
-        r := c.exacts.binary(call_overflow_ops[k], value_of(a), value_of(b), 512, &status)
+        r := c.exacts.binary(ops[k], value_of(a), value_of(b), 512, &status)
         assert(status == exact.OK)
         fits := int_fits(c, type, r)
         value = Operand.{ .type = type, .ref = wrap(c, r, type) }
@@ -30504,8 +30501,9 @@ fn print_function(out: *Writer, c: *Checker, fn_: *ir.IrFunc) {
             }
             .nop => {}
             .quote => {
+                const texts: [8]string = .["open", "const", "value", "part", "part", "name", "close", "parse"]
                 out.write_byte(' ')
-                out.write(quote_texts[a])
+                out.write(texts[a])
                 x := code.extra.ptr + fn_.first_extra + b
                 if a in .{ir.QUOTE_VALUE, ir.QUOTE_PART} {
                     out.write_byte(' ')

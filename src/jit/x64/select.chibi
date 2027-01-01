@@ -40,16 +40,6 @@ const INSERT_SECOND := 28
 const INSERT_THIRD := 40
 const INSERT_FOURTH := 48
 
-const PACK_ORDERS: [6]u8 = .[0, 4, 1, 2, 1, 2]
-
-const compare_cond_conds: [6]u8 = .[CC_FEQ, CC_FNE, CC_A, CC_AE, CC_A, CC_AE]
-
-const compare_cond_conds2: [4]u8 = .[CC_L, CC_LE, CC_G, CC_GE]
-
-const compare_cond_conds3: [4]u8 = .[CC_B, CC_BE, CC_A, CC_AE]
-
-const compare_mirrored: [4]IrKind = .[.gt, .ge, .lt, .le]
-
 FLOAT_ARG_REGS: [8]u8 = .[0, 1, 2, 3, 4, 5, 6, 7]
 
 INT_RESULTS: [2]u8 = .[RAX, RDX]
@@ -63,8 +53,6 @@ const LANE_SUB: [4]u32 = .[4088, 4089, 4090, 4091]
 const LANE_EQ: [4]u32 = .[3956, 3957, 3958, 997417]
 
 const LANE_GT: [4]u32 = .[3940, 3941, 3942, 997431]
-
-const LANE_SHIFT_IMM: [4]u32 = .[3953, 3953, 3954, 3955]
 
 const LANE_SLL: [4]u32 = .[4081, 4081, 4082, 4083]
 
@@ -706,9 +694,13 @@ fn wide_count(e: *Emit, b: u32, bits: u32, scratch: u5) -> u32 {
 }
 
 fn compare_cond(e: *Emit, kind: IrKind, type: TypeId) -> u8 {
+    const float_conds: [6]u8 = .[CC_FEQ, CC_FNE, CC_A, CC_AE, CC_A, CC_AE]
+    const signed_conds: [4]u8 = .[CC_L, CC_LE, CC_G, CC_GE]
+    const unsigned_conds: [4]u8 = .[CC_B, CC_BE, CC_A, CC_AE]
+
     t := e.info[type]
     if t.is_float() {
-        return compare_cond_conds[u8(kind) - u8(IrKind.eq)]
+        return float_conds[u8(kind) - u8(IrKind.eq)]
     }
     if kind == .eq {
         return CC_E
@@ -717,10 +709,10 @@ fn compare_cond(e: *Emit, kind: IrKind, type: TypeId) -> u8 {
         return CC_NE
     }
     if t.is_signed() {
-        return compare_cond_conds2[u8(kind) - u8(IrKind.lt)]
+        return signed_conds[u8(kind) - u8(IrKind.lt)]
     }
 
-    return compare_cond_conds3[u8(kind) - u8(IrKind.lt)]
+    return unsigned_conds[u8(kind) - u8(IrKind.lt)]
 }
 
 fn flag_result(e: *Emit, i: u32, cond: u8) {
@@ -757,9 +749,10 @@ pub fn compare(e: *Emit, i: u32, kind_in: IrKind, type: TypeId, a_in: u32, b_in:
         float_compare(&e.as, t.bits_of() == 64, if swapped then rb else ra, if swapped then ra else rb)
     } else {
         if a & IR_CONST and !(b & IR_CONST) {
+            const mirrored: [4]IrKind = .[.gt, .ge, .lt, .le]
             swap(&a, &b)
 
-            kind = if kind >= .lt then compare_mirrored[u8(kind) - u8(IrKind.lt)] else kind
+            kind = if kind >= .lt then mirrored[u8(kind) - u8(IrKind.lt)] else kind
         }
         w := width(t)
         imm := imm_operand(e, b, w)
@@ -3099,7 +3092,8 @@ fn not_lanes(e: *Emit) {
 }
 
 fn shift_imm_lanes(e: *Emit, scale: u32, ext: u32, x: u32, count: u32) {
-    sse_imm(&e.as, PREFIX_16, LANE_SHIFT_IMM[scale], ext, x, count)
+    const ops: [4]u32 = .[3953, 3953, 3954, 3955]
+    sse_imm(&e.as, PREFIX_16, ops[scale], ext, x, count)
 }
 
 fn multiply_bytes(e: *Emit) {
@@ -3888,7 +3882,8 @@ pub fn pack_binary(e: *Emit, kind: IrKind, type: TypeId, d: u32, a: u32, b: u32)
         pack_op(&e.as, op, type == .f64x2, to, y)
     }
     if op == OP_CMPP {
-        e.as.at = put_imm(e.as.at, u32(PACK_ORDERS[u32(kind) - u32(IrKind.eq)]), 1)
+        const orders: [6]u8 = .[0, 4, 1, 2, 1, 2]
+        e.as.at = put_imm(e.as.at, u32(orders[u32(kind) - u32(IrKind.eq)]), 1)
     }
     move_reg(&e.as, d, to, true)
 }

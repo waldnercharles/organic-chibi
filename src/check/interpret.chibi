@@ -51,10 +51,6 @@ const EVAL_CALLBACKS := 16
 
 const eval_c_functions := string.["malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp", "strlen"]
 const eval_c_arity := u32.[1, 2, 2, 1, 3, 3, 3, 3, 1]
-const eval_c_exits := string.[
-    "exit", "_exit", "_Exit", "quick_exit", "abort", "daemon", "pthread_exit", "thrd_exit",
-    "execl", "execle", "execlp", "execv", "execve", "execveat", "execvp", "execvpe", "execvP", "fexecve",
-]
 
 struct EvalTy {
     float: bool,
@@ -1088,6 +1084,12 @@ pub fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
 }
 
 @noinline fn eval_symbol(e: *Evaluator, decl: u32) -> EvalSymbol {
+    const exits := string.[
+        "exit", "_exit", "_Exit", "quick_exit", "abort", "daemon", "pthread_exit", "thrd_exit",
+        "execl", "execle", "execlp", "execv", "execve", "execveat", "execvp", "execvpe", "execvP",
+        "fexecve",
+    ]
+
     hash := member_hash(u64(decl))
     found := e.symbol_index.find_id(hash, fn(id) => e.symbols[id - 1].decl == decl)
     if found != 0 {
@@ -1096,7 +1098,7 @@ pub fn c_symbol(c: *Checker, decl: u32) -> ?*u8 {
 
     symbol := EvalSymbol.{ .decl = decl, .address = bitcast(u64, c_symbol(e.c, decl)) }
     name := symbol_of(e.c, decl)
-    for text in eval_c_exits {
+    for text in exits {
         symbol.exits = symbol.exits or is_symbol(name, text)
     }
     if symbol.address != 0 {

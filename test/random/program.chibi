@@ -50,19 +50,6 @@ const FLOAT_OPS: [4]string = .["+", "-", "*", "/"]
 const SAFE_INT_OPS: [9]string = .["+", "-", "*", "+%", "-%", "*%", "&", "|", "^"]
 const INT_OPS: [16]string = .["+", "-", "*", "/", "%", "+%", "-%", "*%", "+%", "-%", "*%", "&", "|", "^", "&", "^"]
 const INT_UNARY: [3]string = .["-", "-%", "~"]
-const FLOAT_UPDATES: [4]string = .["+=", "-=", "*=", "/="]
-const INT_UPDATES: [13]string = .["+=", "-=", "*=", "+%=", "-%=", "*%=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]
-const FIRST_DIVISION := 6
-const FIRST_SHIFT := 11
-
-const MATH: [17]string = .[
-    "abs", "sign", "floor", "ceil", "round", "trunc", "fract", "saturate", "sqrt",
-    "min", "max", "step", "min", "max",
-    "clamp", "smoothstep", "lerp",
-]
-const MATH_OF_TWO := 9
-const MATH_OF_THREE := 14
-const INT_MATH: [7]u8 = .[0, 1, 9, 10, 12, 13, 14]
 
 struct Span {
     first: int,
@@ -675,11 +662,20 @@ fn put_bitcast(g: *Program, t: Type, depth: int) {
 }
 
 fn put_math(g: *Program, t: Type, depth: int) {
-    k := if is_float(t) then g.below(MATH.len) else int(INT_MATH[g.below(INT_MATH.len)])
-    params := 1 + int(k >= MATH_OF_TWO) + int(k >= MATH_OF_THREE)
+    const NAMES: [17]string = .[
+        "abs", "sign", "floor", "ceil", "round", "trunc", "fract", "saturate", "sqrt",
+        "min", "max", "step", "min", "max",
+        "clamp", "smoothstep", "lerp",
+    ]
+    const TAKE_TWO := 9
+    const TAKE_THREE := 14
+    const FOR_INTS: [7]u8 = .[0, 1, 9, 10, 12, 13, 14]
+
+    k := if is_float(t) then g.below(NAMES.len) else int(FOR_INTS[g.below(FOR_INTS.len)])
+    params := 1 + int(k >= TAKE_TWO) + int(k >= TAKE_THREE)
     inner := depth - (if params == 3 then 2 else 1)
 
-    g.out.print("{}(", MATH[k])
+    g.out.print("{}(", NAMES[k])
     constant := params > 1
     for p in 0..params {
         if p > 0 {
@@ -1672,13 +1668,18 @@ fn put_assignment(g: *Program, t: Type) {
         return
     }
     if is_float(t) {
-        g.out.print(" {} ", FLOAT_UPDATES[g.below(FLOAT_UPDATES.len)])
+        const UPDATES: [4]string = .["+=", "-=", "*=", "/="]
+        g.out.print(" {} ", UPDATES[g.below(UPDATES.len)])
         g.put_expr(t, 2)
         return
     }
 
-    op := g.below(INT_UPDATES.len)
-    g.out.print(" {} ", INT_UPDATES[op])
+    const UPDATES: [13]string = .["+=", "-=", "*=", "+%=", "-%=", "*%=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]
+    const FIRST_DIVISION := 6
+    const FIRST_SHIFT := 11
+
+    op := g.below(UPDATES.len)
+    g.out.print(" {} ", UPDATES[op])
     if op >= FIRST_SHIFT {
         g.put("(")
         g.put_nonliteral(g.pick_int_type(), 1)

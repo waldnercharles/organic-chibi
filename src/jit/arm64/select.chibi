@@ -7,21 +7,8 @@ import ".."
 import "../../check"
 import "../../ir"
 
-const compare_cond_conds: [4]Cond = .[.mi, .ls, .gt, .ge]
-
-const compare_cond_conds2: [4]Cond = .[.lt, .le, .gt, .ge]
-
-const compare_cond_conds3: [4]Cond = .[.lo, .ls, .hi, .hs]
-
-const compare_mirrored: [4]IrKind = .[.gt, .ge, .lt, .le]
-
-const load_chunk_ops: [4]LoadStoreOp = .[.ldrb, .ldrh, .ldrw, .ldrx]
-
-const store_chunk_ops: [4]LoadStoreOp = .[.strb, .strh, .strw, .strx]
-
-const lane_constant_modes: [3]u4 = .[0b1110, 0b1000, 0b0000]
-
-const lane_orders: [5]u8 = .[0b11_10_01_00, 0b00_11_10_01, 0b01_00_11_10, 0b10_01_00_11, 0b10_11_00_01]
+const load_ops: [4]LoadStoreOp = .[.ldrb, .ldrh, .ldrw, .ldrx]
+const store_ops: [4]LoadStoreOp = .[.strb, .strh, .strw, .strx]
 
 const routine_saves: [5]u8 = .[0, 2, 4, 6, 9]
 
@@ -29,10 +16,6 @@ struct ArithImm {
     field: Imm12,
     negated: bool,
 }
-
-const unit_loads: [4]LoadStoreOp = .[.ldrb, .ldrh, .ldrw, .ldrx]
-
-const unit_stores: [4]LoadStoreOp = .[.strb, .strh, .strw, .strx]
 
 fn trap_if(e: *Emit, cond: Cond, kind: u8) {
     jit.add_fixup(&e.as, &e.traps[kind])
@@ -607,6 +590,10 @@ pub fn select_shift(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32
 }
 
 fn compare_cond(e: *Emit, kind: IrKind, type: TypeId) -> Cond {
+    const float_conds: [4]Cond = .[.mi, .ls, .gt, .ge]
+    const signed_conds: [4]Cond = .[.lt, .le, .gt, .ge]
+    const unsigned_conds: [4]Cond = .[.lo, .ls, .hi, .hs]
+
     t := e.info[type]
     if kind == .eq {
         return .eq
@@ -615,13 +602,13 @@ fn compare_cond(e: *Emit, kind: IrKind, type: TypeId) -> Cond {
         return .ne
     }
     if t.is_float() {
-        return compare_cond_conds[u8(kind) - u8(IrKind.lt)]
+        return float_conds[u8(kind) - u8(IrKind.lt)]
     }
     if t.is_signed() {
-        return compare_cond_conds2[u8(kind) - u8(IrKind.lt)]
+        return signed_conds[u8(kind) - u8(IrKind.lt)]
     }
 
-    return compare_cond_conds3[u8(kind) - u8(IrKind.lt)]
+    return unsigned_conds[u8(kind) - u8(IrKind.lt)]
 }
 
 fn flag_result(e: *Emit, i: u32, cond: Cond) {
@@ -650,9 +637,10 @@ pub fn compare(e: *Emit, i: u32, kind_in: IrKind, type: TypeId, a_in: u32, b_in:
         put(&e.as, FloatCompare.{ .double = wide(t), .rn = ra, .rm = rb })
     } else {
         if a & IR_CONST and !(b & IR_CONST) {
+            const mirrored: [4]IrKind = .[.gt, .ge, .lt, .le]
             swap(&a, &b)
 
-            kind = if kind >= .lt then compare_mirrored[u8(kind) - u8(IrKind.lt)] else kind
+            kind = if kind >= .lt then mirrored[u8(kind) - u8(IrKind.lt)] else kind
         }
         imm := arith_imm(e, b, t, t.is_signed() or kind <= .ne)
         ra := e.fetch(a, X16)
@@ -1670,11 +1658,11 @@ fn pairs_at(offset: u32, scale: u32) -> bool {
 
 fn load_chunk(e: *Emit, d: u5, base: u5, offset: u32, n: u32) {
     s: u32 = if n >= 8 then 3 else if n >= 4 then 2 else if n >= 2 then 1 else 0
-    piece(e, load_chunk_ops[s], s, d, base, offset)
+    piece(e, load_ops[s], s, d, base, offset)
     done := u32(1) << s
     while done < n {
         s = if n - done >= 2 then 1 else 0
-        piece(e, load_chunk_ops[s], s, X17, base, offset + done)
+        piece(e, load_ops[s], s, X17, base, offset + done)
         put(&e.as, LogicReg.{ .op = .orr, .sf = true, .rd = d, .rn = d, .rm = X17, .amount = u6(done * 8) })
         done += 1 << s
     }
@@ -1682,12 +1670,12 @@ fn load_chunk(e: *Emit, d: u5, base: u5, offset: u32, n: u32) {
 
 fn store_chunk(e: *Emit, r: u5, base: u5, offset: u32, n: u32) {
     s: u32 = if n >= 8 then 3 else if n >= 4 then 2 else if n >= 2 then 1 else 0
-    piece(e, store_chunk_ops[s], s, r, base, offset)
+    piece(e, store_ops[s], s, r, base, offset)
     done := u32(1) << s
     while done < n {
         s = if n - done >= 2 then 1 else 0
         shift_imm(e, .ubfm, true, X17, r, done * 8)
-        piece(e, store_chunk_ops[s], s, X17, base, offset + done)
+        piece(e, store_ops[s], s, X17, base, offset + done)
         done += 1 << s
     }
 }
@@ -1811,7 +1799,8 @@ pub fn lane_constant(e: *Emit, d: u5, t: Info, bits: u64) {
         return
     }
     if lane < 256 and scale < 3 {
-        put(&e.as, VectorImm.{ .q = true, .mode = lane_constant_modes[scale], .rd = d, .high = u3(lane >> 5), .low = u5(lane & 31) })
+        const modes: [3]u4 = .[0b1110, 0b1000, 0b0000]
+        put(&e.as, VectorImm.{ .q = true, .mode = modes[scale], .rd = d, .high = u3(lane >> 5), .low = u5(lane & 31) })
         return
     }
     mov_imm(&e.as, X16, lane, scale == 3)
@@ -3176,13 +3165,14 @@ pub fn shuffle_pack(e: *Emit, type: TypeId, d: u5, r_in: u5, order: u32) {
         return
     }
 
+    const orders: [5]u8 = .[0b11_10_01_00, 0b00_11_10_01, 0b01_00_11_10, 0b10_01_00_11, 0b10_11_00_01]
     best: u32 = 0
     for k in u32(1)..5 {
-        if matching_lanes(order, u32(lane_orders[k]), count) > matching_lanes(order, u32(lane_orders[best]), count) {
+        if matching_lanes(order, u32(orders[k]), count) > matching_lanes(order, u32(orders[best]), count) {
             best = k
         }
     }
-    start := u32(lane_orders[best])
+    start := u32(orders[best])
     if d == r and matching_lanes(order, start, count) != count {
         fmov(&e.as, V31, r)
         r = V31
@@ -3837,12 +3827,12 @@ fn place_param(e: *Emit, at: *check.ArgCursor, type: TypeId, regs: *check.Regs) 
             r: u5 = X16
             if from & check.PLACE_STACK {
                 offset := 16 + (from & ~u32(check.PLACE_STACK)) + step
-                put(&e.as, LoadStore.{ .op = unit_loads[scale], .rt = X16, .rn = X29, .offset = u12(offset >> scale) })
+                put(&e.as, LoadStore.{ .op = load_ops[scale], .rt = X16, .rn = X29, .offset = u12(offset >> scale) })
             } else {
                 assert(!regs.float)
                 r = u5(from + u)
             }
-            put(&e.as, LoadStore.{ .op = unit_stores[scale], .rt = r, .rn = SP, .offset = u12((to + step) >> scale) })
+            put(&e.as, LoadStore.{ .op = store_ops[scale], .rt = r, .rn = SP, .offset = u12((to + step) >> scale) })
         }
     }
 }

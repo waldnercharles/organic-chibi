@@ -104,37 +104,6 @@ struct FormatPart {
     directive: u8,
 }
 
-const container_index := u8.[0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4]
-
-const scalar_name_ints: [2][5]string = .[
-    .["uint8_t", "uint16_t", "uint32_t", "uint64_t", "chibi_u128"],
-    .["int8_t", "int16_t", "int32_t", "int64_t", "chibi_i128"],
-]
-
-const vector_name_vectors: [2][2][4]string = .[
-    .[
-        .["chibi_u8x16", "chibi_u16x8", "chibi_u32x4", "chibi_u64x2"],
-        .["chibi_i8x16", "chibi_i16x8", "chibi_i32x4", "chibi_i64x2"],
-    ],
-    .[
-        .["chibi_u8x64", "chibi_u16x32", "chibi_u32x16", "chibi_u64x8"],
-        .["chibi_i8x64", "chibi_i16x32", "chibi_i32x16", "chibi_i64x8"],
-    ],
-]
-
-const is_c_reserved_words: [50]string = .[
-    "alignas", "alignof", "asm", "auto", "bool", "break", "case", "char", "const", "constexpr",
-    "continue", "ctx", "default", "do", "double", "else", "enum", "extern", "false", "float", "for",
-    "goto", "i386", "if", "inline", "int", "linux", "long", "nullptr", "register", "restrict",
-    "return", "short", "signed", "sizeof", "static", "static_assert", "struct", "switch",
-    "thread_local", "true", "typedef", "typeof", "typeof_unqual", "union", "unix", "unsigned",
-    "void", "volatile", "while",
-]
-
-const put_target_guards_macros: [5]string = .[
-    "__linux__", "__APPLE__", "_WIN32", "__aarch64__", "__x86_64__",
-]
-
 pub const runtime_texts: [ir.NTRAPS]?[*]u8 = .[
     nil, "integer overflow", "division by zero", "shift count out of range", "value out of range",
     "unreachable code reached", "index out of bounds", "misaligned pointer", "unexpected nil",
@@ -177,10 +146,16 @@ fn scalar_of(c: *Checker, type_in: TypeId) -> Scalar {
 }
 
 fn scalar_name(t: Scalar) -> string {
+    const index := u8.[0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4]
+    const ints: [2][5]string = .[
+        .["uint8_t", "uint16_t", "uint32_t", "uint64_t", "chibi_u128"],
+        .["int8_t", "int16_t", "int32_t", "int64_t", "chibi_i128"],
+    ]
+
     if t.fl {
         return if t.bits == 32 then "float" else "double"
     }
-    return scalar_name_ints[int(t.sign)][container_index[(t.bits - 1) >> 3]]
+    return ints[int(t.sign)][index[(t.bits - 1) >> 3]]
 }
 
 fn is_vector64(c: *Checker, type: TypeId) -> bool {
@@ -188,8 +163,19 @@ fn is_vector64(c: *Checker, type: TypeId) -> bool {
 }
 
 @noinline fn vector_name(c: *Checker, type: TypeId, wide: bool = false, part: bool = false) -> string {
+    const vectors: [2][2][4]string = .[
+        .[
+            .["chibi_u8x16", "chibi_u16x8", "chibi_u32x4", "chibi_u64x2"],
+            .["chibi_i8x16", "chibi_i16x8", "chibi_i32x4", "chibi_i64x2"],
+        ],
+        .[
+            .["chibi_u8x64", "chibi_u16x32", "chibi_u32x16", "chibi_u64x8"],
+            .["chibi_i8x64", "chibi_i16x32", "chibi_i32x16", "chibi_i64x8"],
+        ],
+    ]
+
     lane := scalar_of(c, TypeId(c.types[type].arg0))
-    return vector_name_vectors[int(!part and is_vector64(c, type))][int(lane.sign and !wide)][i32(bits.trailing_zeros(lane.bits)) - 3]
+    return vectors[int(!part and is_vector64(c, type))][int(lane.sign and !wide)][i32(bits.trailing_zeros(lane.bits)) - 3]
 }
 
 fn wide_name(c: *Checker, type: TypeId) -> string {
@@ -2176,7 +2162,16 @@ fn go_to_line(s: *Source, line: u32) {
 }
 
 fn is_c_reserved(n: names.Name) -> bool {
-    for word in is_c_reserved_words {
+    const words: [50]string = .[
+        "alignas", "alignof", "asm", "auto", "bool", "break", "case", "char", "const", "constexpr",
+        "continue", "ctx", "default", "do", "double", "else", "enum", "extern", "false", "float",
+        "for", "goto", "i386", "if", "inline", "int", "linux", "long", "nullptr", "register",
+        "restrict", "return", "short", "signed", "sizeof", "static", "static_assert", "struct",
+        "switch", "thread_local", "true", "typedef", "typeof", "typeof_unqual", "union", "unix",
+        "unsigned", "void", "volatile", "while",
+    ]
+
+    for word in words {
         if n.text[0:n.len] == word {
             return true
         }
@@ -2314,10 +2309,12 @@ fn put_function(s: *Source, fn_: *ir.IrFunc) {
 }
 
 fn put_target_guards(out: *Writer, c: *Checker) {
+    const macros: [5]string = .["__linux__", "__APPLE__", "_WIN32", "__aarch64__", "__x86_64__"]
+
     for k in u32(0)..check.NTARGETS {
         if c.target_read[k] {
             out.write("\n#ifndef ")
-            out.write(put_target_guards_macros[u32(c.target[k]) - u32(kinds.NameId.linux)])
+            out.write(macros[u32(c.target[k]) - u32(kinds.NameId.linux)])
             out.write("\n")
             out.write("#error \"chibi wrote this C for ")
             check.print_name(out, c, kinds.NameId(u32(kinds.NameId.target_os) + k))

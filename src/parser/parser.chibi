@@ -9,7 +9,6 @@ const PREC_OR := kinds.PREC_OR
 const TokenKind := kinds.TokenKind
 const Writer := text.Writer
 
-const MAX_DIMS := 4
 pub const KIND_BLOCK := 64
 
 pub const MAKES_NAMES: u8 = 1
@@ -56,15 +55,6 @@ struct BindingNodes {
     typed_value: NodeKind,
     allows_undefined: bool,
 }
-
-const array_nodes: [5]NodeKind = .[
-    NodeKind.none, .array_type, .array2_type, .array3_type, .array4_type,
-]
-
-const slice_nodes: [2][2]NodeKind = .[
-    .[.slice_to, .slice_to_inclusive],
-    .[.slice, .slice_inclusive],
-]
 
 const var_nodes := BindingNodes.{
     .inferred = .var_init,
@@ -192,6 +182,8 @@ fn parse_literal(p: *Parser, node: NodeKind, start: NodeKind, close: TokenKind) 
 }
 
 fn parse_indices(p: *Parser) -> i32 {
+    const MOST := 4
+
     n: i32 = 0
     while true {
         parse_binary(p, PREC_OR)
@@ -200,7 +192,7 @@ fn parse_indices(p: *Parser) -> i32 {
         if p.tokens.kinds[p.pos] != .comma {
             return n
         }
-        if n == MAX_DIMS {
+        if n == MOST {
             fail(p, "at most 4 dimensions")
             return n
         }
@@ -219,7 +211,12 @@ fn parse_indices(p: *Parser) -> i32 {
 
     parse_binary(p, PREC_OR)
     expect(p, .rbrack, "expected `]`")
-    emit(p, slice_nodes[int(has_start)][int(inclusive)], at)
+
+    const nodes: [2][2]NodeKind = .[
+        .[.slice_to, .slice_to_inclusive],
+        .[.slice, .slice_inclusive],
+    ]
+    emit(p, nodes[int(has_start)][int(inclusive)], at)
 }
 
 fn names_error_set(p: *Parser, period: i32) -> bool {
@@ -1250,7 +1247,9 @@ fn parse_composite_type(p: *Parser) -> void {
         }
         p.pos += 1
         parse_type(p)
-        emit(p, array_nodes[n], at)
+
+        const nodes: [5]NodeKind = .[.none, .array_type, .array2_type, .array3_type, .array4_type]
+        emit(p, nodes[n], at)
     }
     p.depth -= 1
 }
