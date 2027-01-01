@@ -22257,12 +22257,28 @@ fn follows_poison(c: *Checker, first: int) -> bool {
     return false
 }
 
+@cold fn refuse_indexes(c: *Checker, file: u32, first: u32) {
+    base := c.stack[first].operand
+    token := c.stack[first].token
+    type := if base.type == .untyped_string then TypeId.string else type_of(c, base)
+    if !is_value_type(type) {
+        refuse_non_value(c, file, token, base)
+    } else if indexes_through(c, bare_type(c, type)) or is_vector(c, type) {
+        report(c, file, c.stack[first + 2].token, .one_index, u32(type))
+    } else {
+        refuse_index(c, file, token, type, base)
+    }
+}
+
 @cold fn unsupported(c: *Checker, file: u32, node: u32) {
     f := c.files[file]
     kind := f.nodes.kinds[node]
     list := list_starts[kind] != .none
     m := if list then list_start(c, list_starts[kind]) else c.stack.len - int(node_arity[kind])
-    if !follows_poison(c, m) {
+    quiet := follows_poison(c, m)
+    if !quiet and kind in .{.index2, .index3, .index4} {
+        refuse_indexes(c, file, u32(m))
+    } else if !quiet {
         to_range := kind in .{.range, .range_inclusive} and f.nodes.kinds[node + 1] == .for_ref
         refused: DiagnosticKind = if kind in .{.import, .import_decl} then .import_inside else if kind in .{.pub, .export, .extern} then .mark_inside else .unsupported
         report(c, file, f.nodes.tokens[node + u32(to_range)], if to_range then DiagnosticKind.ref_range else refused, if to_range then f.tokens.ids[f.nodes.tokens[node + 1]] else 0)
