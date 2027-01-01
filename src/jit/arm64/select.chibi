@@ -1180,8 +1180,11 @@ fn consumed_next(e: *Emit, v: u32) -> bool {
     if v + 1 >= e.fn.count {
         return false
     }
-    kind := e.ir.ops[e.fn.first + v + 1].kind
-    return kind in .{.store, .ret, .call, .call_c, .call_value}
+    op := e.ir.ops[e.fn.first + v + 1]
+    if op.kind == .store {
+        return e.slot_regs[op.a] < jit.BRIEF
+    }
+    return op.kind in .{.ret, .call, .call_c, .call_value}
 }
 
 fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
@@ -1360,7 +1363,7 @@ fn half_target(e: *Emit, i: u32, half: u32) -> u8 {
                 return NO_REG
             }
             h := e.slot_regs[e.ir.ops[s].a]
-            return u8((if h != NO_REG and !e.aliased(u32(h)) then u32(h) else NO_REG) & 255)
+            return u8((if h < jit.BRIEF and !e.aliased(u32(h)) then u32(h) else NO_REG) & 255)
         }
         .ret => {
             return u8((if e.ir.ops[g].a == i and e.ir.ops[g].b == i + 1 and !e.aliased(half) then u32(u8(half & 255)) else NO_REG) & 255)
@@ -2333,13 +2336,20 @@ pub fn pin_locals(e: *Emit) {
     lists: [2][]u32 = undefined
     counted: [2]u32 = .[0, 0]
     e.collect_pins(first, &lists, &counted)
+    crowded := lists[0].len > int(bits.count_ones(cheap[0])) or lists[1].len > int(bits.count_ones(cheap[1]))
+    if fn_.calls == 0 and crowded and !e.debugger {
+        e.find_brief_locals(&lists, &counted)
+    }
     callee: [2]u32 = .[CALLEE_INT, CALLEE_FLOAT]
     for c in 0..2 {
         if counted[c] > u32(bits.count_ones(cheap[c] | callee[c])) {
-            e.pin_by_weight(c != 0, lists[c], cheap[c], callee[c])
+            cheap[c] = e.pin_by_weight(c != 0, lists[c], cheap[c], callee[c])
         } else {
-            e.pin_in_order(c != 0, lists[c], cheap[c], callee[c])
+            cheap[c] = e.pin_in_order(c != 0, lists[c], cheap[c], callee[c])
         }
+    }
+    if e.lends and cheap[0] != 0 {
+        e.pin_brief_locals(cheap[0])
     }
     e.pinned_int = e.saved_int
     e.pinned_float = e.saved_float

@@ -118,6 +118,7 @@ extern const char UNDEFINED_MARKS[];
 extern const char REPEATED_ARMS[];
 extern const char JUMPING_CALLS[];
 extern const char JUMPING_ARGUMENTS[];
+extern const char BRIEF_LOCALS[];
 extern const u32 NBACKEND_PROGRAMS;
 
 #endif

@@ -1,0 +1,256 @@
+package jit
+
+import "../kinds"
+
+pub const BRIEF := 254
+const MANY_RUNS := 0xFFFFFFFF
+
+struct SlotRun {
+    run: u32,
+    reads: u32,
+    since: u32,
+}
+
+fn note_read(u: *SlotRun, run: u32) {
+    u.run = if u.run == run then run else MANY_RUNS
+    u.reads += 1
+}
+
+fn note_write(u: *SlotRun, run: u32) {
+    u.run = if u.run == 0 then run else MANY_RUNS
+}
+
+fn note_parts(runs: [*]SlotRun, parts: [*]u32, use: kinds.SlotUse, run: u32) {
+    for k in 0..parts[0] {
+        slot := parts[1 + 2 * k]
+        if use == .read_parts {
+            note_read(&runs[slot], run)
+        } else if use == .write_parts {
+            note_write(&runs[slot], run)
+        } else {
+            runs[slot].run = MANY_RUNS
+            runs[parts[2 + 2 * k]].run = MANY_RUNS
+        }
+    }
+}
+
+fn is_scalar(info: Info) -> bool {
+    return !info.memory and !info.unsupported and !info.pair
+}
+
+@noinline pub fn find_brief_locals(e: *Emit, lists: *[2][]u32, counted: *[2]u32) {
+    fn_ := e.fn
+    ops := e.ir.ops[fn_.first:fn_.count]
+    extra := e.ir.extra.ptr + fn_.first_extra
+    e.runs.clear()
+    e.runs.resize(fn_.nslots)
+    runs := e.runs.ptr
+    run: u32 = 1
+    for i in 0..fn_.count {
+        a := ops[i].a
+        use := kinds.slot_uses[ops[i].kind]
+        switch use {
+            .none => {}
+            .end_run => {
+                run += 1
+            }
+            .read => {
+                note_read(&runs[a], run)
+            }
+            .write => {
+                note_write(&runs[a], run)
+            }
+            .write_pair => {
+                note_write(&runs[a], run)
+                note_write(&runs[a + 1], run)
+            }
+            .keep => {
+                runs[a].run = MANY_RUNS
+            }
+            .read_parts, .write_parts, .keep_parts => {
+                note_parts(runs, extra + ops[i].b, use, run)
+            }
+        }
+    }
+
+    found := false
+    for s in fn_.nparams..fn_.nslots {
+        once := runs[s].run != 0 and runs[s].run != MANY_RUNS
+        if once and is_scalar(e.info[e.slots[s].type]) {
+            e.slot_regs[s] = BRIEF
+            found = true
+        }
+    }
+    if !found {
+        return
+    }
+
+    e.lends = true
+    _ = e.values.extend(fn_.nslots)
+    e.aliases.reserve(int(fn_.count + fn_.nslots))
+    for fl in 0..2 {
+        list := lists[fl]
+        kept := 0
+        for s in list {
+            list[kept] = s
+            kept += int(e.slot_regs[s] != BRIEF)
+        }
+        counted[fl] -= u32(list.len - kept)
+        lists[fl] = list[..kept]
+    }
+}
+
+@noinline pub fn pin_brief_locals(e: *Emit, spare: u32) {
+    n := 0
+    for s in e.fn.nparams..e.fn.nslots {
+        if e.slot_regs[s] == BRIEF and !is_float(e.info[e.slots[s].type]) {
+            e.pins[n] = s
+            n += 1
+        }
+    }
+    _ = e.pin_by_weight(false, e.pins[..n], spare, 0)
+}
+
+@noinline fn store_brief(e: *Emit, type: TypeId, slot: u32, b: u32) {
+    if e.runs[slot].reads == 0 {
+        release(e, b)
+        return
+    }
+
+    x := e.fn.count + slot
+    info := e.info[type]
+    if b & IR_CONST {
+        e.runs[slot].since = 0
+        e.as.load_immediate(alloc(e, x, info), constant_bits(e, b), info)
+        return
+    }
+    e.runs[slot].since = b
+    take_over(e, b, x, info)
+}
+
+fn borrowed(e: *Emit, h: u32) -> bool {
+    return e.aliases.len != 0 and aliased(e, h)
+}
+
+@noinline fn move_borrowers(e: *Emit, h: u32, to: u32) {
+    for v in e.aliases {
+        reg := e.values[v].reg
+        if u32(reg) & ~u32(MOVED) == ALIAS + h {
+            e.values[v].reg = u8((ALIAS + to) & 255) | reg & MOVED
+        }
+    }
+}
+
+@noinline fn spill_borrowers(e: *Emit, h: u32, offset: u32) {
+    at := offset
+    k := u32(e.aliases.len)
+    while k > 0 {
+        k -= 1
+        v := e.aliases[k]
+        reg := e.values[v].reg
+        if u32(reg) & ~u32(MOVED) != ALIAS + h {
+            continue
+        }
+
+        drop_alias(e, k)
+        own := if is_moved(reg) then e.values[v].spill else 0
+        if own != at {
+            e.as.address_at(u5(h & 31), u5(h & 31), own -% at)
+            at = own
+        }
+        spill := store_apart(e, h, v)
+        e.values[v].reg = NO_REG
+        e.values[v].spill = spill
+    }
+    if at != 0 {
+        e.as.address_at(u5(h & 31), u5(h & 31), 0 -% at)
+    }
+}
+
+fn reads_both(e: *Emit, i: u32, h: u32) -> bool {
+    op := e.ir.ops[e.fn.first + i + 1]
+    if kinds.ir_uses[op.kind] != kinds.USES_BOTH or op.b != i or op.a & IR_CONST != 0 {
+        return false
+    }
+    others: u32 = 0
+    for v in e.aliases {
+        others += u32(u32(e.values[v].reg) == ALIAS + h and v != op.a)
+    }
+    return others == 0 and u32(e.values[op.a].reg) == ALIAS + h
+}
+
+@noinline fn end_loans(e: *Emit, h: u32) {
+    k := u32(e.aliases.len)
+    while k > 0 {
+        k -= 1
+        v := e.aliases[k]
+        if u32(e.values[v].reg) & ~u32(MOVED) != ALIAS + h {
+            continue
+        }
+        if (if h >= 32 then e.free_float else e.free_int) != 0 {
+            materialize(e, k)
+        } else {
+            drop_alias(e, k)
+            spill_alias(e, v)
+        }
+    }
+}
+
+@noinline fn read_brief(e: *Emit, i: u32, slot: u32, info: Info) {
+    x := e.fn.count + slot
+    h := e.values[x].reg
+    pooled := h & ALIAS == 0
+    e.runs[slot].reads -= 1
+    if e.runs[slot].reads == 0 {
+        at := u32(h) & ~u32(MOVED)
+        if pooled and borrowed(e, at) and !reads_both(e, i, at) {
+            end_loans(e, at)
+        }
+        take_over(e, x, i, info)
+        return
+    }
+
+    if h == NO_REG {
+        load_into(e, x, result(e, i, info))
+        return
+    }
+    if h == FRAMED {
+        e.values[i].reg = FRAMED
+        e.values[i].info = info
+    } else {
+        add_alias(e, i, u32(h) & ~u32(MOVED | ALIAS), info)
+        e.values[i].reg |= h & MOVED
+    }
+    e.values[i].spill = e.values[x].spill
+}
+
+fn end_read(e: *Emit, slot: u32) {
+    e.runs[slot].reads -= 1
+    if e.runs[slot].reads == 0 {
+        release(e, e.fn.count + slot)
+    }
+}
+
+fn is_unread(e: *Emit, slot: u32) -> bool {
+    return e.slot_regs[slot] == BRIEF and e.runs[slot].reads == 0
+}
+
+fn reserve_parts(e: *Emit, parts: [*]u32) {
+    for k in 0..parts[0] {
+        slot := parts[1 + 2 * k]
+        if e.slot_regs[slot] != BRIEF or e.runs[slot].reads == 0 {
+            continue
+        }
+
+        x := e.fn.count + slot
+        info := e.info[e.slots[slot].type]
+        e.runs[slot].since = 0
+        if (if is_float(info) then e.free_float else e.free_int) != 0 {
+            _ = alloc(e, x, info)
+        } else {
+            e.values[x].reg = NO_REG
+            e.values[x].spill = new_spill(e)
+            e.values[x].info = info
+        }
+    }
+}

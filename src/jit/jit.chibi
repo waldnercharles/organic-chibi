@@ -183,6 +183,8 @@ pub struct Emit {
     context_slot: u32,
     choosing: u32,
     jumps: [..]TailJump,
+    runs: [..]SlotRun,
+    lends: bool,
 }
 
 struct Cfa {
@@ -561,7 +563,7 @@ fn is_moved(h: u8) -> bool {
     e.as.address_at(u5(h & 31), u5(h & 31), e.values[v].spill)
 }
 
-pub fn spill_reg(e: *Emit, h: u32) {
+fn spill_reg(e: *Emit, h: u32) {
     v := e.holders[h]
     if is_moved(e.values[v].reg) {
         settle_address(e, h, v)
@@ -570,6 +572,26 @@ pub fn spill_reg(e: *Emit, h: u32) {
     free_holder(e, h)
     e.values[v].reg = NO_REG
     e.values[v].spill = offset
+}
+
+fn move_holder(e: *Emit, h: u32, to: u32) {
+    v := e.holders[h]
+    e.as.move_reg(u5(to & 31), u5(h & 31), h >= 32)
+    free_holder(e, h)
+    e.holders[to] = v
+    e.values[v].reg = u8(to & 255) | e.values[v].reg & MOVED
+}
+
+fn take_saved(e: *Emit, h: u32, fl: bool, barred: u32) -> u32 {
+    callee := if fl then &e.free_callee_float else &e.free_callee_int
+    spare := callee.* & ~barred
+    if spare == 0 or fl and is_pack(e.values[e.holders[h]].info) {
+        return NO_REG
+    }
+    to := u32(bits.trailing_zeros(spare))
+    callee.* &= ~(u32(1) << to)
+    (if fl then &e.saved_float else &e.saved_int).* |= u32(1) << to
+    return (if fl then 32 else 0) + to
 }
 
 fn spill_holders(e: *Emit, used_in: u32, base: u32) {
@@ -583,18 +605,22 @@ fn spill_holders(e: *Emit, used_in: u32, base: u32) {
     }
 }
 
+fn spill_alias(e: *Emit, v: u32) {
+    h := u32(e.values[v].reg) & ~u32(MOVED | ALIAS)
+    if is_moved(e.values[v].reg) {
+        e.as.address_at(target.SCRATCH2, u5(h & 31), e.values[v].spill)
+        h = target.SCRATCH2
+    }
+    offset := store_apart(e, h, v)
+    e.values[v].reg = NO_REG
+    e.values[v].spill = offset
+}
+
 @noinline fn spill_live(e: *Emit, ints: u32, floats: u32) {
     spill_holders(e, ints, 0)
     spill_holders(e, floats, 32)
     for v in e.aliases {
-        h := u32(e.values[v].reg) & ~u32(MOVED | ALIAS)
-        if is_moved(e.values[v].reg) {
-            e.as.address_at(target.SCRATCH2, u5(h & 31), e.values[v].spill)
-            h = target.SCRATCH2
-        }
-        offset := store_apart(e, h, v)
-        e.values[v].reg = NO_REG
-        e.values[v].spill = offset
+        spill_alias(e, v)
     }
     e.aliases.clear()
 }
@@ -607,6 +633,22 @@ pub fn spill_all(e: *Emit) {
     }
 }
 
+pub fn evict(e: *Emit, h: u32, to: u32) {
+    v := e.holders[h]
+    offset := if is_moved(e.values[v].reg) then e.values[v].spill else 0
+    if to != NO_REG {
+        move_holder(e, h, to)
+        if e.lends {
+            move_borrowers(e, h, to)
+        }
+        return
+    }
+    spill_reg(e, h)
+    if e.lends {
+        spill_borrowers(e, h, offset)
+    }
+}
+
 @noinline fn spill_oldest(e: *Emit, fl: bool) {
     oldest: u32 = NO_VALUE
     at: u32 = 0
@@ -614,14 +656,16 @@ pub fn spill_all(e: *Emit) {
     used: u32 = if fl then target.FLOAT_POOL else target.INT_POOL
     while used != 0 {
         h := base + u32(bits.trailing_zeros(used))
-        if e.holders[h] < oldest {
-            oldest = e.holders[h]
+        v := e.holders[h]
+        since := if v < e.fn.count or v == NO_VALUE then v else e.runs[v - e.fn.count].since
+        if since < oldest {
+            oldest = since
             at = h
         }
         used &= used - 1
     }
     assert(oldest != NO_VALUE)
-    spill_reg(e, at)
+    evict(e, at, take_saved(e, at, fl, .barred = if fl then e.saved_float else e.saved_int))
 }
 
 @inline pub fn take_reg(e: *Emit, fl: bool = false) -> u32 {
@@ -695,7 +739,7 @@ pub fn result(e: *Emit, v: u32, info: Info) -> u5 {
         kind := e.ir.ops[at].kind
         if kind == .store and e.ir.ops[at].b == v {
             h := e.slot_regs[e.ir.ops[at].a]
-            if h != NO_REG and !aliased(e, u32(h)) {
+            if h < BRIEF and !aliased(e, u32(h)) {
                 add_alias(e, v, u32(h), info)
                 return u5(h & 31)
             }
@@ -868,25 +912,18 @@ pub fn move_into(e: *Emit, d: u32, x: u32, fl: bool = false) {
 @inline pub fn save_for_call(e: *Emit, used_in: u32, fl: bool = false) {
     used := used_in
     base: u32 = if fl then 32 else 0
-    callee := if fl then &e.free_callee_float else &e.free_callee_int
     while used != 0 {
-        reg := u5(bits.trailing_zeros(used))
+        h := base + u32(bits.trailing_zeros(used))
         used &= used - 1
-        v := e.holders[base + reg]
-        if v == NO_VALUE {
+        if e.holders[h] == NO_VALUE {
             continue
         }
-        if callee.* == 0 or fl and is_pack(e.values[v].info) {
-            spill_reg(e, base + reg)
-            continue
+        to := take_saved(e, h, fl, .barred = 0)
+        if to == NO_REG {
+            spill_reg(e, h)
+        } else {
+            move_holder(e, h, to)
         }
-        to := u5(bits.trailing_zeros(callee.*))
-        callee.* &= callee.* - 1
-        (if fl then &e.saved_float else &e.saved_int).* |= 1 << to
-        e.as.move_reg(to, reg, fl)
-        free_holder(e, base + reg)
-        e.holders[base + to] = v
-        e.values[v].reg = u8(base + to) | e.values[v].reg & MOVED
     }
 }
 
@@ -1181,7 +1218,7 @@ pub fn collect_pins(e: *Emit, first: u32, lists: *[2][]u32, counted: *[2]u32) {
     lists[1] = lists[1][..assignable[1]]
 }
 
-pub fn pin_in_order(e: *Emit, fl: bool, list: []u32, cheap_in: u32, callee_in: u32) {
+pub fn pin_in_order(e: *Emit, fl: bool, list: []u32, cheap_in: u32, callee_in: u32) -> u32 {
     cheap := cheap_in
     callee := callee_in
     base: u32 = if fl then 32 else 0
@@ -1196,9 +1233,10 @@ pub fn pin_in_order(e: *Emit, fl: bool, list: []u32, cheap_in: u32, callee_in: u
             (if fl then &e.saved_float else &e.saved_int).* |= 1 << r
         }
     }
+    return cheap
 }
 
-pub fn pin_by_weight(e: *Emit, fl: bool, list: []u32, cheap: u32, callee: u32) {
+pub fn pin_by_weight(e: *Emit, fl: bool, list: []u32, cheap: u32, callee: u32) -> u32 {
     slots := e.slots
     top: [32]u32 = undefined
     ntop: u32 = 0
@@ -1221,7 +1259,7 @@ pub fn pin_by_weight(e: *Emit, fl: bool, list: []u32, cheap: u32, callee: u32) {
         }
         top[at] = s
     }
-    pin_in_order(e, fl, top[..ntop], cheap, callee)
+    return pin_in_order(e, fl, top[..ntop], cheap, callee)
 }
 
 @inline fn end_aliases(e: *Emit, h: u8, b: u32) {
@@ -1231,6 +1269,7 @@ pub fn pin_by_weight(e: *Emit, fl: bool, list: []u32, cheap: u32, callee: u32) {
         v := e.aliases[k]
         if v != b and e.values[v].reg & ~u8(MOVED) == ALIAS + h {
             materialize(e, k)
+            k = min(k, u32(e.aliases.len))
         }
     }
 }
@@ -1665,19 +1704,28 @@ fn lay_out_frame(e: *Emit) {
 
 fn store_slot(e: *Emit, type: TypeId, slot: u32, b: u32) {
     h := e.slot_regs[slot]
-    if h != NO_REG {
+    if h < BRIEF {
         store_pinned(e, h, type, b)
+    } else if h == BRIEF {
+        store_brief(e, type, slot, b)
     } else {
         target.select_store_local(e, type, slot, b)
     }
 }
 
+fn part_scratch(t: Info) -> u5 {
+    return if is_float(t) then target.FLOAT_SCRATCH else target.SCRATCH2
+}
+
 fn part_register(e: *Emit, slot: u32) -> u5 {
     h := e.slot_regs[slot]
+    if h == BRIEF {
+        h = e.values[e.fn.count + slot].reg
+    }
     if h != NO_REG {
         return u5(h & 31)
     }
-    return if is_float(e.info[e.slots[slot].type]) then target.FLOAT_SCRATCH else target.SCRATCH2
+    return part_scratch(e.info[e.slots[slot].type])
 }
 
 fn load_home_part(e: *Emit, slot: u32, r: u5) {
@@ -1695,6 +1743,10 @@ fn load_home_part(e: *Emit, slot: u32, r: u5) {
 fn store_home_part(e: *Emit, slot: u32, r: u5) {
     t := e.info[e.slots[slot].type]
     if e.slot_regs[slot] != NO_REG {
+        x := e.fn.count + slot
+        if e.slot_regs[slot] == BRIEF and e.values[x].reg == NO_REG {
+            e.as.store_spill((if is_float(t) then 32 else 0) + u32(r), e.values[x].spill)
+        }
         return
     }
     if is_pack(t) {
@@ -1719,6 +1771,12 @@ fn load_part(e: *Emit, slot: u32, p: u5, offset: u32) {
 fn store_part(e: *Emit, slot: u32, p: u5, offset: u32) {
     type := e.slots[slot].type
     t := e.info[type]
+    if e.slot_regs[slot] == BRIEF {
+        target.store_part_value(e, t, fetch(e, e.fn.count + slot, part_scratch(t)), p, offset)
+        end_read(e, slot)
+        return
+    }
+
     r := part_register(e, slot)
     load_home_part(e, slot, r)
     if is_pack(t) {
@@ -1757,7 +1815,9 @@ fn clear_part(e: *Emit, slot: u32) {
         target.lane_constant(e, r, t, 0)
         store_home_part(e, slot, r)
     } else if e.slot_regs[slot] != NO_REG {
-        e.as.load_immediate(part_register(e, slot), 0, t)
+        r := part_register(e, slot)
+        e.as.load_immediate(r, 0, t)
+        store_home_part(e, slot, r)
     } else {
         target.clear_home(e, t, e.slot_offsets[slot])
     }
@@ -1766,7 +1826,7 @@ fn clear_part(e: *Emit, slot: u32) {
 fn end_part_aliases(e: *Emit, parts: [*]u32) {
     for k in 0..parts[0] {
         h := e.slot_regs[parts[1 + 2 * k]]
-        if h != NO_REG {
+        if h < BRIEF {
             end_aliases(e, h, NO_VALUE)
         }
     }
@@ -1775,12 +1835,17 @@ fn end_part_aliases(e: *Emit, parts: [*]u32) {
 fn load_parts(e: *Emit, a: u32, parts: [*]u32) {
     n := parts[0]
     end_part_aliases(e, parts)
+    reserve_parts(e, parts)
     if a in .{ir.ZERO_PARTS, ir.UNSET_PARTS} {
         for k in 0..n {
+            slot := parts[1 + 2 * k]
+            if is_unread(e, slot) {
+                continue
+            }
             if a == ir.ZERO_PARTS {
-                clear_part(e, parts[1 + 2 * k])
+                clear_part(e, slot)
             } else {
-                unset_part(e, parts[1 + 2 * k])
+                unset_part(e, slot)
             }
         }
         return
@@ -1788,10 +1853,13 @@ fn load_parts(e: *Emit, a: u32, parts: [*]u32) {
 
     offset: u32 = undefined
     p := fetch_address(e, a, &offset)
-    release(e, a)
     for k in 0..n {
-        load_part(e, parts[1 + 2 * k], p, offset + parts[2 + 2 * k])
+        slot := parts[1 + 2 * k]
+        if !is_unread(e, slot) {
+            load_part(e, slot, p, offset + parts[2 + 2 * k])
+        }
     }
+    release(e, a)
 }
 
 @noinline fn move_parts(e: *Emit, i: u32, kind: IrKind, type: TypeId, a: u32, b: u32) {
@@ -1879,6 +1947,7 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
     e.context_saved = false
     e.context_slot = 0
     e.wide_record = false
+    e.lends = false
     e.free_int = target.INT_POOL
     e.free_float = target.FLOAT_POOL
     e.fused = NO_VALUE
@@ -1921,8 +1990,13 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
             op: switch kind {
                 .load => {
                     st := slot_type(e, a)
-                    if e.slot_regs[a] != NO_REG {
-                        add_alias(e, i, u32(e.slot_regs[a]), e.info[st])
+                    h := e.slot_regs[a]
+                    if h < BRIEF {
+                        add_alias(e, i, u32(h), e.info[st])
+                        break op
+                    }
+                    if h == BRIEF {
+                        read_brief(e, i, a, e.info[st])
                         break op
                     }
                     d := result(e, i, e.info[st])
@@ -1930,8 +2004,12 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
                 }
                 .store => {
                     h := e.slot_regs[a]
-                    if h != NO_REG {
+                    if h < BRIEF {
                         store_pinned(e, h, type, b)
+                        break op
+                    }
+                    if h == BRIEF {
+                        store_brief(e, type, a, b)
                         break op
                     }
                     target.select_store_local(e, type, a, b)
@@ -2408,6 +2486,7 @@ pub fn compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
     e.arm_at.free()
     e.ranges.free()
     e.jumps.free()
+    e.runs.free()
     n.adapters = adapters
     n.nadapters = u32(ir.callbacks.len)
     n.error = e.as.error

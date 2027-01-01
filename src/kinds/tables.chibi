@@ -319,6 +319,14 @@ fn ir_uses_table() -> [IrKind]u8 {
     return uses
 }
 
+fn slot_use_table() -> [IrKind]SlotUse {
+    uses: [IrKind]SlotUse
+    for row, i in IR_ROWS {
+        uses[IrKind(u8(i))] = row.slots
+    }
+    return uses
+}
+
 fn fixed_ir_table() -> [IrKind]u8 {
     fixed: [IrKind]u8
     for row, i in IR_ROWS {
@@ -482,6 +490,7 @@ pub const binary_irs := binary_ir_table()
 pub const exact_ops := exact_op_table()
 pub const assign_ops := assign_op_table()
 pub const ir_uses := ir_uses_table()
+pub const slot_uses := slot_use_table()
 pub const fixed_irs := fixed_ir_table()
 pub const wrapping_irs := wrapping_ir_table()
 pub const fixed_kinds := fixed_kind_table()

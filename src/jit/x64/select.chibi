@@ -241,21 +241,17 @@ fn product(e: *Emit, w: u32, d: u32, ra: u32, rb: u32, imm: ?i32) {
 }
 
 fn free_reg(e: *Emit, reg: u32, avoid: u32) {
-    v := e.holders[reg]
-    if v == NO_VALUE {
+    if e.holders[reg] == NO_VALUE {
         return
     }
     spare := e.free_int & ~avoid
     if spare == 0 {
-        e.spill_reg(reg)
+        e.evict(reg, NO_REG)
         return
     }
     to := u32(bits.trailing_zeros(spare))
-    mov_rr(&e.as, 1, to, reg)
-    e.free_int = e.free_int & ~(1 << to) | 1 << reg
-    e.holders[to] = v
-    e.holders[reg] = NO_VALUE
-    e.values[v].reg = u8(to) | e.values[v].reg & jit.MOVED
+    e.free_int &= ~(1 << to)
+    e.evict(reg, to)
 }
 
 fn free_rax_rdx(e: *Emit) {
@@ -1409,8 +1405,11 @@ fn consumed_next(e: *Emit, v: u32) -> bool {
     if v + 1 >= e.fn.count {
         return false
     }
-    kind := e.ir.ops[e.fn.first + v + 1].kind
-    return kind in .{.store, .ret, .call, .call_c, .call_value}
+    op := e.ir.ops[e.fn.first + v + 1]
+    if op.kind == .store {
+        return e.slot_regs[op.a] < jit.BRIEF
+    }
+    return op.kind in .{.ret, .call, .call_c, .call_value}
 }
 
 fn can_take_over(e: *Emit, i: u32, a: u32) -> bool {
@@ -1428,7 +1427,7 @@ fn half_target(e: *Emit, i: u32, half: u32) -> u8 {
         return NO_REG
     }
     h := e.slot_regs[e.ir.ops[s].a]
-    return u8((if h != NO_REG and !e.aliased(u32(h)) then u32(h) else NO_REG) & 255)
+    return u8((if h < jit.BRIEF and !e.aliased(u32(h)) then u32(h) else NO_REG) & 255)
 }
 
 pub fn half_result(e: *Emit, i: u32, half: u32, info: Info) -> u32 {
@@ -2866,12 +2865,12 @@ pub fn pin_locals(e: *Emit) {
     lists: [2][]u32 = undefined
     counted: [2]u32 = .[0, 0]
     e.collect_pins(0, &lists, &counted)
-    callee: u32 = CALLEE_INT
-    if lists[0].len > int(bits.count_ones(cheap | callee)) {
-        e.pin_by_weight(false, lists[0], cheap, callee)
-    } else {
-        e.pin_in_order(false, lists[0], cheap, callee)
+    crowded := lists[0].len > int(bits.count_ones(cheap)) or lists[1].len > int(bits.count_ones(FLOAT_PINS))
+    if fn_.calls == 0 and crowded and !e.debugger {
+        e.find_brief_locals(&lists, &counted)
     }
+    callee: u32 = CALLEE_INT
+    spare := if lists[0].len > int(bits.count_ones(cheap | callee)) then e.pin_by_weight(false, lists[0], cheap, callee) else e.pin_in_order(false, lists[0], cheap, callee)
     e.pinned_int = e.saved_int | kept
     e.free_int &= ~kept
     e.pinned_float = 0
@@ -2881,15 +2880,18 @@ pub fn pin_locals(e: *Emit) {
         return
     }
     if lists[1].len > int(bits.count_ones(FLOAT_PINS)) {
-        e.pin_by_weight(true, lists[1], FLOAT_PINS, 0)
+        _ = e.pin_by_weight(true, lists[1], FLOAT_PINS, 0)
     } else {
-        e.pin_in_order(true, lists[1], FLOAT_PINS, 0)
+        _ = e.pin_in_order(true, lists[1], FLOAT_PINS, 0)
     }
     for s in lists[1] {
         h := e.slot_regs[s]
         e.pinned_float |= if h != NO_REG then u32(1) << (i32(h) - 32) else 0
     }
     e.free_float &= ~e.pinned_float
+    if e.lends and spare != 0 {
+        e.pin_brief_locals(spare)
+    }
 }
 
 @noinline pub fn param_address(e: *Emit, i: u32, p: u32, info: Info) {
