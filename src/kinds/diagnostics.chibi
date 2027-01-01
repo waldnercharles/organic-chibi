@@ -41,7 +41,7 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "no_overload", "no `%n` takes these arguments" },
     .{ "no_param_any", "no `%n` has a parameter `%t`" },
     .{ "ambiguous_overload", "more than one `%n` takes these arguments" },
-    .{ "overload_tries", "choosing among the `%n` functions found no end in %C tries, because defaults or types in their signatures call one another; write one without such a call, or pass that argument here" },
+    .{ "overload_tries", "choosing among the `%n` functions finds no end, because defaults or types in their signatures call one another; write one without such a call, or pass that argument here" },
     .{ "overload_candidate", "a candidate: the `%n` at %d" },
     .{ "own_candidate", "a candidate: `%s`" },
     .{ "overloads_differ", "`%t` takes `%T` or `%U` here; write the type of this literal" },

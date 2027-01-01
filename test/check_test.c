@@ -960,6 +960,69 @@ static const Case DECLARATIONS[] = {
       "export left2: int = 0\n"
       "export \"wall_right\" right: i32 = 1\n"
       "export right2: int = 1\n" },
+    { "fn n(a: t(u16)) -> int { return 5 }\n"
+      "fn n(a: string) -> int { return 6 }\n"
+      "fn t($T: type) -> type where n(8) > 1 { return int }\n"
+      "fn t($T: type) -> type { return T }\n"
+      "const V := $n(u16(1))\n"
+      "const W := $n(\"a\")\n",
+      "fn n(a: u16) -> int\n"
+      "fn n(a: string) -> int\n"
+      "fn n is overloaded\n"
+      "fn t is generic\n"
+      "fn t is generic\n"
+      "fn t is overloaded\n"
+      "const V: int = 5\n"
+      "const W: int = 6\n"
+      "fn t($T = u16)() -> type\n"
+      "fn t($T = u16)() -> type\n" },
+    { "struct Small($T: type) { value: T }\n"
+      "struct Large($T: type) { values: [4]T }\n"
+      "\n"
+      "fn held($T: type) -> type where sizeof(T) > 4 { return Small(T) }\n"
+      "fn held($T: type) -> type where sizeof(T) <= 4 { return Large(T) }\n"
+      "fn held($T: type, $N: int) -> type { return [N]T }\n"
+      "fn held(n: int) -> int { return n }\n"
+      "\n"
+      "struct Foe { name: held(string), scores: held(u8), marks: ?*held(int, 3) }\n"
+      "const ROW := held(f32, 2)\n"
+      "\n"
+      "first: held(f32)\n"
+      "second: [2]held(f64)\n"
+      "\n"
+      "fn size(x: held(u16), y: held(int)) -> held(u8) { return .{ .[1, 2, 3, u8(y.value)] } }\n",
+      "struct Small is generic\n"
+      "struct Large is generic\n"
+      "fn held is generic\n"
+      "fn held is generic\n"
+      "fn held is overloaded\n"
+      "fn held is generic\n"
+      "fn held(n: int) -> int\n"
+      "struct Foe { name: Small(string), scores: Large(u8), marks: ?*[3]int }\n"
+      "const ROW = [2]f32\n"
+      "first: Large(f32)\n"
+      "second: [2]Small(f64)\n"
+      "fn size(x: Large(u16), y: Small(int)) -> Large(u8)\n"
+      "fn held($T = string)() -> type\n"
+      "fn held($T = string)() -> type\n"
+      "struct Small(string) { value: string }\n"
+      "fn held($T = u8)() -> type\n"
+      "fn held($T = u8)() -> type\n"
+      "struct Large(u8) { values: [4]u8 }\n"
+      "fn held($T = int, $N = 3)() -> type\n"
+      "fn held($T = f32, $N = 2)() -> type\n"
+      "fn held($T = f32)() -> type\n"
+      "fn held($T = f32)() -> type\n"
+      "struct Large(f32) { values: [4]f32 }\n"
+      "fn held($T = f64)() -> type\n"
+      "fn held($T = f64)() -> type\n"
+      "struct Small(f64) { value: f64 }\n"
+      "fn held($T = u16)() -> type\n"
+      "fn held($T = u16)() -> type\n"
+      "struct Large(u16) { values: [4]u16 }\n"
+      "fn held($T = int)() -> type\n"
+      "fn held($T = int)() -> type\n"
+      "struct Small(int) { value: int }\n" },
 };
 
 static const Case ERRORS[] = {
@@ -10232,7 +10295,7 @@ static const Case ERRORS[] = {
       "\n"
       "const WIDTH := size(u16)\n"
       "const SMALL := pick(u8)\n",
-      "a:9:16: choosing among the `size` functions found no end in 10000 tries, because defaults or types in their signatures call one another; write one without such a call, or pass that argument here\n"
+      "a:9:16: choosing among the `size` functions finds no end, because defaults or types in their signatures call one another; write one without such a call, or pass that argument here\n"
       "fn size is generic\n"
       "fn size is generic\n"
       "fn size is overloaded\n"
@@ -10281,6 +10344,54 @@ static const Case ERRORS[] = {
       "fn size($T = u8, $U = Ring(u8))() -> int\n"
       "struct Ring(u16) { next: ?, n: int }\n"
       "fn pick($T = u16)() -> int\n" },
+    { "fn n(a: T0) -> int { return 5 }\n"
+      "fn t($T: type) -> type where n(8) > 1 { return int }\n"
+      "fn t($T: type) -> type { return T }\n"
+      "fn n($T: type) -> u8 { return sizeof(T) }\n"
+      "const T0 := t(u16)\n"
+      "const V := n(u8)\n",
+      "a:1:4: `n` depends on itself through `T0`\n"
+      "fn n(a: u16) -> int\n"
+      "fn t is generic\n"
+      "fn t is generic\n"
+      "fn t is overloaded\n"
+      "fn n is generic\n"
+      "fn n is overloaded\n"
+      "const T0 = u16\n"
+      "const V: u8 = 1\n"
+      "fn t($T = u16)() -> type\n"
+      "fn t($T = u16)() -> type\n"
+      "fn n($T = u8)() -> u8\n" },
+    { "fn held($T: type) -> type where sizeof(T) > 4 { return [1]T }\n"
+      "fn held($T: type) -> type where sizeof(T) <= 4 { return [4]T }\n"
+      "fn held(n: int) -> int { return n }\n"
+      "\n"
+      "struct Foe { name: held(string), scores: held(5), marks: held(true) }\n"
+      "\n"
+      "first: held(f32)\n"
+      "second: held(2)\n"
+      "\n"
+      "fn size(x: held(3)) -> held(4) { return 1 }\n",
+      "a:5:42: this place needs a constant; put `$` before the call, which makes it at compile time\n"
+      "a:5:58: no `held` takes these arguments\n"
+      "a:5:58: a candidate: the `held` at a:1:4\n"
+      "a:5:58: a candidate: the `held` at a:2:4\n"
+      "a:5:58: a candidate: the `held` at a:3:4\n"
+      "a:8:9: expected a type\n"
+      "a:10:12: this place needs a constant; put `$` before the call, which makes it at compile time\n"
+      "a:10:24: this place needs a constant; put `$` before the call, which makes it at compile time\n"
+      "fn held is generic\n"
+      "fn held is generic\n"
+      "fn held is overloaded\n"
+      "fn held(n: int) -> int\n"
+      "struct Foe { name: [1]string, scores: ?, marks: ? }\n"
+      "first: [4]f32\n"
+      "second = ?\n"
+      "fn size(x: ?) -> ?\n"
+      "fn held($T = string)() -> type\n"
+      "fn held($T = string)() -> type\n"
+      "fn held($T = f32)() -> type\n"
+      "fn held($T = f32)() -> type\n" },
 };
 
 static const Case BODIES[] = {
@@ -28182,7 +28293,17 @@ static const Case ENDLESS[] = {
       "fn deep($T: type, $U: type = deep(*T)) -> type { return T }\n"
       "fn deep($T: type, $N: int = 3) -> type { return T }\n"
       "const X := sizeof(deep(int))\n",
-      "a:3:19: choosing among the `t` functions found no end in 10000 tries, because defaults or types in their signatures call one another; write one without such a call, or pass that argument here\n" },
+      "a:3:19: choosing among the `t` functions finds no end, because defaults or types in their signatures call one another; write one without such a call, or pass that argument here\n" },
+    { "const V := n(u8)\n"
+      "fn n($T: type, $U: type = t(T)) -> u8 { return 1 }\n"
+      "fn t($T: type) -> type { return struct { x: t(int) } }\n"
+      "fn t($T: type, $N: int = n(T)) -> type { return T }\n",
+      "a:3:45: choosing among the `t` functions finds no end, because defaults or types in their signatures call one another; write one without such a call, or pass that argument here\n" },
+    { "fn link($T: type) -> type where sizeof(T) <= 4 { return struct { next: link(T), value: T } }\n"
+      "fn link($T: type) -> type where sizeof(T) > 4 { return struct { value: T } }\n"
+      "const L := sizeof(link(u8))\n"
+      "const M := sizeof(link(u64))\n",
+      "a:1:72: this needs more than 1000 nested declarations\n" },
 };
 
 static void *
