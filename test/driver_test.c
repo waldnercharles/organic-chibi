@@ -5376,9 +5376,11 @@ static const TracedRun TRACED_RUNS[] = {
 static void
 put_paths(char *out, const char *text, const char *path)
 {
+    size_t length = strlen(path);
     for (; *text; text++) {
         if (*text == '@') {
-            out += sprintf(out, "%s", path);
+            memcpy(out, path, length);
+            out += length;
         } else {
             *out++ = *text;
         }
