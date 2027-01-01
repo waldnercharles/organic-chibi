@@ -5568,6 +5568,10 @@ chibi_test_aborts_under_lock(void)
     abort();
 }
 
+static const char FILLS_STACK[] =
+    "extern fn chibi_test_fills_stack(n: i32) -> i32\n"
+    "const FULL := chibi_test_fills_stack(0)\n";
+
 static const char RAISES[] =
     "extern fn raise(sig: i32) -> i32\n"
     "extern fn puts(text: cstring) -> i32\n"
@@ -5676,9 +5680,6 @@ TEST_CASE(names_c_calls_that_end_the_compiler)
           "const ENDED := i32.[ ended(0), ended(1), ended(2), ended(3) ]\n"
           "_ = puts(if ENDED == i32.[ 7 << 8, 8 << 8, 6, 6 ] then \"ended\" else \"wrong\")\n",
           "ended\n", 0, 0 },
-        { "extern fn chibi_test_fills_stack(n: i32) -> i32\n"
-          "const FULL := chibi_test_fills_stack(0)\n",
-          "%1$s:2:7: `chibi_test_fills_stack` filled the stack while computing `FULL` at %1$s:2:7\n", 1, 0 },
         { "extern fn chibi_test_aborts_under_lock() -> i32\n"
           "const LOCKED := chibi_test_aborts_under_lock()\n",
           "", 0, SIGALRM },
@@ -5761,6 +5762,11 @@ TEST_CASE(names_c_calls_that_end_the_compiler)
     for (size_t k = 0; k < sizeof PROGRAMS / sizeof PROGRAMS[0]; k++) {
         snprintf(want, sizeof want, PROGRAMS[k].want, source);
         ok = write_file(dir, "called.chibi", PROGRAMS[k].text) && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, want, PROGRAMS[k].code, PROGRAMS[k].signal) && ok;
+    }
+
+    if (!runs_under_rosetta()) {
+        snprintf(want, sizeof want, "%1$s:2:7: `chibi_test_fills_stack` filled the stack while computing `FULL` at %1$s:2:7\n", source);
+        ok = write_file(dir, "called.chibi", FILLS_STACK) && finishes_as((char *[]){ "chibi", "run", source, NULL }, true, want, 1, 0) && ok;
     }
 
     signal(SIGINT, SIG_IGN);
