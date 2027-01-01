@@ -62801,6 +62801,16 @@ static const Case C_CALLS[] = {
       "fn called() -> int\n"
       "const N = ?\n"
       "const C = ?\n" },
+    { "extern fn memchr(s: *u8, c: i32, n: u64) -> ?*u8\n"
+      "fn looked(handle: u64) -> bool {\n"
+      "    return memchr(bitcast(*u8, handle), 0, 0) == nil\n"
+      "}\n"
+      "const LAST := looked(0xFFFFFFFFFFFFFFFE)\n"
+      "const SIGNED := looked(0xB40012345678ABCD)\n",
+      "extern fn memchr(s: *u8, c: i32, n: u64) -> ?*u8\n"
+      "fn looked(handle: u64) -> bool\n"
+      "const LAST: bool = true\n"
+      "const SIGNED: bool = true\n" },
     { "extern fn abs(x: i32) -> i32\n"
       "extern fn sqrt(x: f64) -> f64\n"
       "extern fn sqrtf(x: f32) -> f32\n"
