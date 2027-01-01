@@ -5763,6 +5763,59 @@ TEST_CASE(links_c)
     return true;
 }
 
+static const char HUD_SCORE[] =
+    "package score\n"
+    "\n"
+    "pub export \"hud_*\" hits: i32 = 3\n"
+    "pub export \"hud_*\" best: [2]i32 = .[ 40, 50 ]\n"
+    "pub export \"hud_*\" shown: *i32 = &best[1]\n";
+
+static const char HUD[] =
+    "import \"score\"\n"
+    "extern \"printf\" fn say(format: cstring, ..) -> i32\n"
+    "\n"
+    "score.hits += 1\n"
+    "_ = say(\"%d %d %g\\n\", score.hits, score.shown.*, scale)\n"
+    "\n"
+    "export \"hud_scale\" scale: f64 = 1.5\n";
+
+static const char HUD_C[] =
+    "#include <stdint.h>\n"
+    "\n"
+    "extern int32_t hud_hits, hud_best[2], *hud_shown;\n"
+    "extern double hud_scale;\n"
+    "\n"
+    "__attribute__((constructor)) static void\n"
+    "set_up(void)\n"
+    "{\n"
+    "    hud_hits *= 10;\n"
+    "    hud_shown -= 1;\n"
+    "    hud_best[0] += 2;\n"
+    "    hud_scale *= 2;\n"
+    "}\n";
+
+TEST_CASE(shares_variables_with_c)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+
+    char folder[64], source[64], program[64], hud[64];
+    snprintf(folder, sizeof folder, "%s/score", dir);
+    snprintf(source, sizeof source, "%s/hud.c", dir);
+    snprintf(program, sizeof program, "%s/hud", dir);
+    snprintf(hud, sizeof hud, "%s/hud.chibi", dir);
+    bool ok = mkdir(folder, 0700) == 0 && write_file(dir, "score/score.chibi", HUD_SCORE) && write_file(dir, "hud.chibi", HUD) && write_file(dir, "hud.c", HUD_C);
+
+    ok = ok && finishes_as((char *[]){ "chibi", "run", hud, NULL }, true, "4 50 1.5\n", 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, hud, NULL }, 0, "", "") && runs_to((char *[]){ program, NULL }, "4 50 1.5\n", 0, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, hud, "--", source, NULL }, 0, "", "") && runs_to((char *[]){ program, NULL }, "31 42 3\n", 0, 0);
+
+    static const char *const files[] = { "score/score.chibi", "score", "hud.chibi", "hud.c", "hud" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 #ifdef __x86_64__
 #define BASELINE " -march=x86-64-v2"
 #else
@@ -6976,6 +7029,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(builds_for_target);
     RUN_TEST_CASE(writes_c_for_target);
     RUN_TEST_CASE(links_c);
+    RUN_TEST_CASE(shares_variables_with_c);
     RUN_TEST_CASE(reports_compiler_failure);
     RUN_TEST_CASE(reports_errors);
     RUN_TEST_CASE(writes_c);

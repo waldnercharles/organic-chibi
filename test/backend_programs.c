@@ -4665,6 +4665,8 @@ const char INLINE_MARKS[] =
     "\n"
     "@inline fn inl_odd(n: int) -> bool => if n <= 0 then false else inl_even(n - 1)\n"
     "\n"
+    "@noinline export fn inl_told(n: int) -> int => n + 1\n"
+    "\n"
     "@noinline\n"
     "fn inl_calls(a: int, b: int) -> int {\n"
     "    return inl_fact(a & 7) + inl_mix(a, b)\n"

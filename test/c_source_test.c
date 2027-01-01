@@ -166,6 +166,7 @@ TEST_CASE(writes_inline_marks)
         "\nCHIBI_FN int64_t m_inl_fact(void *ctx, int64_t n);\n",
         "\nCHIBI_FN uint8_t m_inl_even(void *ctx, int64_t n);\n",
         "\nCHIBI_FN __attribute__((always_inline)) uint8_t m_inl_odd(void *ctx, int64_t n);\n",
+        "\n__attribute__((noinline)) int64_t chibi_m_adapter_inl_told(int64_t s0) CHIBI_SYMBOL(\"inl_told\");\n",
     };
     for (size_t k = 0; ok && k < sizeof want / sizeof want[0]; k++) {
         if (!strstr(text, want[k])) {
@@ -1253,6 +1254,7 @@ static const char INTEROP[] =
     "extern fn chibi_cs_fire_hook(x: int) -> int\n"
     "\n"
     "extern \"chibi_cs_ticks\" nticks: int\n"
+    "extern \"chibi_cs_ticks\" same_ticks: int\n"
     "extern \"chibi_cs_*\" {\n"
     "    origin: P\n"
     "    codes: [3]u8\n"
@@ -1548,6 +1550,31 @@ static const char INTEROP[] =
     "\n"
     "fn get_step() -> extern fn(x: int) -> int {\n"
     "    return cs_step\n"
+    "}\n"
+    "\n"
+    "export \"cs_hits\" hits: i32 = 3\n"
+    "export cs_row: [4]i32 = .[ 10, 20, 30, 40 ]\n"
+    "export cs_places: [3]?*i32 = .[ nil, &hits, &cs_row[1] ]\n"
+    "export cs_zeros: [600]u8\n"
+    "export cs_hook: extern fn(x: int) -> int = cs_step\n"
+    "export \"cs_*\" corner := P.{ 7, -7 }\n"
+    "\n"
+    "fn two_names(x: int) -> int {\n"
+    "    old := nticks\n"
+    "    nticks = x\n"
+    "    same_ticks += nticks + 1\n"
+    "    sum := nticks\n"
+    "    nticks = old\n"
+    "    return sum * 1000 + same_ticks - old\n"
+    "}\n"
+    "\n"
+    "fn vary(x: int) -> int {\n"
+    "    hits += 1\n"
+    "    cs_row[x % 4] += i32(x)\n"
+    "    cs_zeros[599] = u8(x)\n"
+    "    cs_places[0] = &cs_row[x % 4]\n"
+    "    corner.x += 1\n"
+    "    return int(hits) * 1000 + cs_hook(x)\n"
     "}\n"
     "\n"
     "struct Hooks { abs: extern fn(x: i64) -> i64, point: extern fn(p: P, k: int) -> P }\n"
@@ -2502,6 +2529,37 @@ exports(const Build *b, int64_t x)
     return ok;
 }
 
+static bool
+shares_variables(const Build *b, int64_t x)
+{
+    int32_t *hits = symbol(b, "cs_hits");
+    int32_t *row = symbol(b, "cs_row");
+    int32_t **places = symbol(b, "cs_places");
+    uint8_t *zeros = symbol(b, "cs_zeros");
+    STEP **hook = symbol(b, "cs_hook");
+    struct i0_P *corner = symbol(b, "cs_corner");
+
+    bool first = *hits == 3 && row[0] == 10 && row[3] == 40 && places[0] == NULL && places[1] == hits && places[2] == row + 1;
+    first &= zeros[0] == 0 && zeros[599] == 0 && *hook == (STEP *)symbol(b, "cs_step") && corner->x == 7 && corner->y == -7;
+    if (x == 0 && !first) {
+        fprintf(stderr, "c_source test: the exported variables don't start with their values\n");
+        return false;
+    }
+
+    *hits = (int32_t)x;
+    row[x % 4] = 100;
+    *hook = x % 2 != 0 ? chibi_cs_twice : (STEP *)symbol(b, "cs_step");
+
+    bool ok = gives("vary", x, ((I1 *)symbol(b, "i0_vary"))(CONTEXT, x), (x + 1) * 1000 + (*hook)(x));
+    ok &= gives("two_names", x, ((I1 *)symbol(b, "i0_two_names"))(CONTEXT, x), (2 * x + 1) * 1000);
+    ok &= gives("cs_hits", x, *hits, x + 1);
+    ok &= gives("cs_places", x, *places[0], 100 + x);
+    ok &= gives("cs_row", x, row[x % 4], 100 + x);
+    ok &= gives("cs_zeros", x, zeros[599], x);
+    ok &= gives("cs_corner", x, corner->x * 100 - corner->y, (8 + x) * 100 + 7);
+    return ok;
+}
+
 TEST_CASE(passes_arrays)
 {
     Build b;
@@ -2557,6 +2615,7 @@ TEST_CASE(works_with_c)
         ok &= sorts(&b, x);
         ok &= calls_back(&b, x);
         ok &= exports(&b, x);
+        ok &= shares_variables(&b, x);
     }
 
     if (ok) {

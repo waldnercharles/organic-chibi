@@ -1367,6 +1367,8 @@ typedef struct
     Printing printing;
     u32 any_functions;
     u32 deep_tries;
+    GROWABLE(u32) c_variables;
+    HashIndex c_variable_index;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

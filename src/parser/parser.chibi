@@ -256,8 +256,8 @@ fn names_error_set(p: *Parser, period: i32) -> bool {
     emit(p, .error_set, pos_old)
 }
 
-fn hole_declares(p: *Parser) -> bool {
-    at := p.pos + 1
+fn hole_declares(p: *Parser, dollar: i32) -> bool {
+    at := dollar + 1
     if p.tokens.kinds[at] == .ident {
         return p.tokens.kinds[at + 1] in .{.dassign, .colon}
     }
@@ -1278,6 +1278,13 @@ fn parse_binding(p: *Parser, nodes: BindingNodes) {
     name := p.pos
     p.pos += 1
     parse_binding_after(p, nodes, name)
+}
+
+@noinline fn parse_computed_binding(p: *Parser) {
+    name := parse_hole(p, .declares = true)
+    if name >= 0 {
+        parse_binding_after(p, var_nodes, name)
+    }
 }
 
 @noinline fn parse_values(p: *Parser, op: i32, kind: NodeKind) {
@@ -2584,14 +2591,24 @@ fn parse_enum(p: *Parser, named: bool = false) {
 @noinline fn parse_export(p: *Parser) {
     at := p.pos
     named := p.tokens.kinds[at + 1] == .string
-    fn_ := at + 1 + i32(named)
-    if p.tokens.kinds[fn_] != .fn or !(p.tokens.kinds[fn_ + 1] in .{.ident, .dollar}) {
-        fail(p, "`export` must come before `fn`")
+    first := at + 1 + i32(named)
+    kind := p.tokens.kinds[first]
+    after := p.tokens.kinds[first + 1]
+    variable := kind == .ident and after in .{.dassign, .colon}
+    computed := kind == .dollar and hole_declares(p, first)
+    if !variable and !computed and !(kind == .fn and after in .{.ident, .dollar}) {
+        fail(p, "`export` must come before `fn` or a variable")
         return
     }
 
-    p.pos = fn_
-    parse_function(p, .named = true)
+    p.pos = first
+    if variable {
+        parse_binding(p, var_nodes)
+    } else if computed {
+        parse_computed_binding(p)
+    } else {
+        parse_function(p, .named = true)
+    }
     emit(p, .export, at)
     if named {
         emit(p, .symbol, at + 1)
@@ -2600,15 +2617,25 @@ fn parse_enum(p: *Parser, named: bool = false) {
 
 fn parse_external(p: *Parser, at: i32, expected: [*]u8) {
     name := p.pos
-    if p.tokens.kinds[name] == .ident and p.tokens.kinds[name + 1] == .colon {
-        p.pos += 2
+    computed := p.tokens.kinds[name] == .dollar and hole_declares(p, name)
+    if computed or p.tokens.kinds[name] == .ident and p.tokens.kinds[name + 1] == .colon {
+        if computed and parse_hole(p, .declares = true) < 0 {
+            return
+        }
+        p.pos += i32(!computed)
+        colon := p.pos
+        if p.tokens.kinds[colon] != .colon {
+            fail(p, expected)
+            return
+        }
+        p.pos += 1
         parse_type(p)
         if p.tokens.kinds[p.pos] == .eq {
             fail(p, "an `extern` global has no starting value")
             return
         }
         emit(p, .var_type, name)
-        emit(p, .extern, at)
+        emit(p, .extern, if at == name then colon else at)
         return
     }
     if p.tokens.kinds[name] != .fn or !(p.tokens.kinds[name + 1] in .{.ident, .dollar}) {
@@ -2682,7 +2709,7 @@ fn parse_extern_block(p: *Parser, at: i32) {
     at := p.pos
     kind := p.tokens.kinds[at + 1]
     after := p.tokens.kinds[at + 2]
-    declaration := kind in .{.struct, .enum, .union, .const, .export, .extern, .import} or kind == .fn and after in .{.ident, .dollar} or kind == .ident and after in .{.dassign, .colon}
+    declaration := kind in .{.struct, .enum, .union, .const, .export, .extern, .import} or kind == .fn and after in .{.ident, .dollar} or kind == .ident and after in .{.dassign, .colon} or kind == .dollar and hole_declares(p, at + 1)
     if !declaration {
         fail(p, "`pub` must come before a declaration")
         return
@@ -2841,11 +2868,8 @@ fn parse_statement(p: *Parser, top: bool = false) {
                 parse_comptime_for(p, .top = top)
                 return
             }
-            if hole_declares(p) {
-                name := parse_hole(p, .declares = true)
-                if name >= 0 {
-                    parse_binding_after(p, var_nodes, name)
-                }
+            if hole_declares(p, p.pos) {
+                parse_computed_binding(p)
                 return
             }
         }

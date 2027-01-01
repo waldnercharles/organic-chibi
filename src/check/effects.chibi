@@ -850,6 +850,22 @@ fn scan_member(e: *Effects, type: TypeId, part: TypePart) {
     }
 }
 
+fn is_seen_by_c(c: *Checker, decl: u32) -> bool {
+    return c.decls[decl].body == NO_BODY or c.decls[decl].flags.exported
+}
+
+@noinline fn scan_c_variables(e: *Effects) {
+    c := e.c
+    for target, t in c.watched.targets {
+        if target.step >> 30 == STEP_GLOBAL >> 30 and is_seen_by_c(c, target.step & ~u32(STEP_GLOBAL)) {
+            e.new_hits.push(u32(t))
+        }
+    }
+    for decl in c.c_variables {
+        add_reached(e, c.decls[decl].type)
+    }
+}
+
 fn scan_type(e: *Effects, type: TypeId, part: TypePart) {
     c := e.c
     if part >= .stored {
@@ -872,6 +888,7 @@ fn scan_type(e: *Effects, type: TypeId, part: TypePart) {
         for decl in e.callbacks {
             add_function(e, decl)
         }
+        scan_c_variables(e)
         return
     }
     if c.types[type].kind == .fn {

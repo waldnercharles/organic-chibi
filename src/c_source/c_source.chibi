@@ -437,7 +437,7 @@ fn put_c_name(s: *Source, decl: u32) {
     }
     s.out.write("chibi_")
     s.out.write(s.prefix)
-    s.out.write(if s.c.decls[decl].body == check.NO_BODY then "c_" else "adapter_")
+    s.out.write(if s.c.decls[decl].body == check.NO_BODY or s.c.decls[decl].kind == .var then "c_" else "adapter_")
     flags := s.c.decls[decl].flags
     if flags.runtime or flags.imported or flags.member or s.c.names.is_scoped(s.c.decls[decl].name) {
         s.out.write_u64(decl)
@@ -828,6 +828,42 @@ fn put_layout(s: *Source, size: u32, relocs: []u32) {
     out.write(" __attribute__((aligned(16)));\n")
 }
 
+fn put_words(s: *Source, bytes: []u8, size: u32, relocs: []u32) {
+    out := s.out
+    out.write(" = {")
+    at: u32 = 0
+    for slot in relocs {
+        if slot > at {
+            put_bytes(out, bytes[at..slot])
+            out.write_byte(',')
+        }
+
+        word := mem.unaligned_load(u64, bytes.ptr + slot)
+        out.write("\n    (const uint8_t *)")
+        if word & ir.SLOT_C != 0 and ir.slot_fn(word) != 0 {
+            put_c_name(s, ir.slot_fn(word))
+        } else if ir.slot_fn(word) != 0 {
+            put_name(s, ir.slot_fn(word))
+        } else {
+            global := ir.is_global_word(word)
+            out.write_byte('&')
+            if global and ir.global_decl(word) != 0 {
+                put_c_name(s, ir.global_decl(word))
+            } else {
+                put_memory_name(s, if global then "globals" else "data")
+            }
+            out.write(" + ")
+            out.write_u64(if global then ir.global_offset(word) else word)
+        }
+        out.write(",")
+        at = slot + 8
+    }
+    if size > at {
+        put_bytes(out, bytes[min(int(at), bytes.len)..])
+    }
+    out.write("\n};\n")
+}
+
 fn put_memory(s: *Source, qualifier: string, what: string, bytes: []u8, size: u32, relocs: []u32, declared: bool = false) {
     out := s.out
     if relocs.len == 0 {
@@ -851,34 +887,8 @@ fn put_memory(s: *Source, qualifier: string, what: string, bytes: []u8, size: u3
     }
     out.write_byte(' ')
     put_memory_name(s, what)
-    out.write(" __attribute__((aligned(16))) = {")
-    at: u32 = 0
-    for slot in relocs {
-        if slot > at {
-            put_bytes(out, bytes[at..slot])
-            out.write_byte(',')
-        }
-
-        word := mem.unaligned_load(u64, bytes.ptr + slot)
-        out.write("\n    (const uint8_t *)")
-        if word & ir.SLOT_C != 0 and ir.slot_fn(word) != 0 {
-            put_c_name(s, ir.slot_fn(word))
-        } else if ir.slot_fn(word) != 0 {
-            put_name(s, ir.slot_fn(word))
-        } else {
-            global := ir.is_global_word(word)
-            out.write_byte('&')
-            put_memory_name(s, if global then "globals" else "data")
-            out.write(" + ")
-            out.write_u64(if global then ir.global_offset(word) else word)
-        }
-        out.write(",")
-        at = slot + 8
-    }
-    if size > at {
-        put_bytes(out, bytes[min(int(at), bytes.len)..])
-    }
-    out.write("\n};\n")
+    out.write(" __attribute__((aligned(16)))")
+    put_words(s, bytes, size, relocs)
 }
 
 fn put_result(s: *Source, type: TypeId) {
@@ -981,6 +991,56 @@ fn put_c_global(s: *Source, decl: u32) {
         t = TypeId(c.types[t].arg0)
     }
     put_symbol(s, decl)
+}
+
+@cold fn put_exported(s: *Source, decl: u32, defined: bool = false) {
+    c := s.c
+    out := s.out
+    at := c.decls[decl].value
+    size := c.global_size(c.decls[decl].type)
+    all := c.ir.global_relocs[0..]
+    relocs: [..]u32
+    for slot in all[check.lower_bound(all, u64(at))..check.lower_bound(all, at + size)] {
+        relocs.push(slot - at)
+    }
+
+    if relocs.len != 0 and !defined {
+        out.write("\nstruct ")
+        put_c_name(s, decl)
+        out.write("_layout ")
+        put_layout(s, u32(size), relocs)
+        out.write(";")
+    }
+    out.write(if defined then "\n" else "\nextern ")
+    if relocs.len != 0 {
+        out.write("struct ")
+        put_c_name(s, decl)
+        out.write("_layout ")
+        put_c_name(s, decl)
+    } else {
+        out.write("uint8_t ")
+        put_c_name(s, decl)
+        out.write_byte('[')
+        out.write_u64(size)
+        out.write_byte(']')
+    }
+    if !defined {
+        put_symbol(s, decl)
+    } else {
+        out.write(if relocs.len == 0 then " CHIBI_NONSTRING __attribute__((aligned(" else " __attribute__((aligned(")
+        out.write_u64(u64(c.global_align(c.decls[decl].type)))
+        out.write(")))")
+        if c.decls[decl].flags.zeroed {
+            out.write(";\n")
+        } else if relocs.len == 0 {
+            out.write(" =")
+            put_bytes(out, s.reach.globals[at..int(at + size)])
+            out.write(";\n")
+        } else {
+            put_words(s, s.reach.globals[at..int(at + size)], u32(size), relocs)
+        }
+    }
+    relocs.free()
 }
 
 fn line_at(s: *Source, file: u32, token: u32) -> u32 {
@@ -1813,7 +1873,11 @@ fn put_instruction(s: *Source, i: u32) {
             s.context = a
         }
         .global => {
-            put_line(s, "v%u = (uint8_t *)&chibi_%cglobals + %u;", u64(i), bitcast(u64, s.prefix.ptr), u64(a))
+            if c.decls[b].flags.exported {
+                put_line(s, "v%u = (uint8_t *)&%e;", u64(i), u64(b))
+            } else {
+                put_line(s, "v%u = (uint8_t *)&chibi_%cglobals + %u;", u64(i), bitcast(u64, s.prefix.ptr), u64(a))
+            }
         }
         .c_global => {
             put_line(s, "v%u = (uint8_t *)&%e;", u64(i), u64(b))
@@ -2476,14 +2540,20 @@ pub fn write_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool = false
             out.write(if c.is_c_reader(d) then "__attribute__((pure)) " else "")
             put_c_signature(&s, d)
             put_symbol(&s, d)
-        } else if c.decls[d].kind == .var and c.decls[d].body == check.NO_BODY and c.decls[d].type != .none {
+        } else if c.decls[d].kind == .var and c.decls[d].body == check.NO_BODY and c.decls[d].value == d {
             put_c_global(&s, d)
         }
     }
     for decl in module.callbacks {
         if c.decls[decl].flags.exported {
+            out.write(if c.decls[decl].flags.inline_never then "__attribute__((noinline)) " else "")
             put_c_signature(&s, decl)
             put_symbol(&s, decl)
+        }
+    }
+    for decl in c.c_variables {
+        if c.decls[decl].flags.exported {
+            put_exported(&s, decl)
         }
     }
     if s.start != ir.NO_SLOT {
@@ -2505,6 +2575,11 @@ pub fn write_package(out: *Writer, c: *Checker, prefix: [*]u8, all: bool = false
     }
     if module.globals_size != 0 {
         put_memory(&s, "", "globals", reach.globals, module.globals_size, module.global_relocs, c.names_globals)
+    }
+    for decl in c.c_variables {
+        if c.decls[decl].flags.exported {
+            put_exported(&s, decl, .defined = true)
+        }
     }
     for &fn_, f in module.funcs {
         if reach.funcs[f] {
@@ -2586,8 +2661,8 @@ pub fn write_layouts(out: *Writer, c: *Checker) {
 
     depth: u32 = 0
     for decl in 1..u32(d.len) {
-        external := d[decl].body == check.NO_BODY and d[decl].kind in .{.fn, .var} and d[decl].phase == check.PHASE_CHECKED
-        if external {
+        external := d[decl].body == check.NO_BODY or d[decl].flags.exported
+        if external and d[decl].kind in .{.fn, .var} and d[decl].phase == check.PHASE_CHECKED {
             depth = push_type(stack, depth, seen, d[decl].type)
         }
     }
