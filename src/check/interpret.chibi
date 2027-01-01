@@ -2101,7 +2101,8 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
 
     d[inst].copy = copy
     d[inst].link = f.decl
-    d[inst].name = eval_type_name(e, f, m, frame, site.naming)
+    name := eval_type_name(e, f, m, frame, site.naming)
+    d[inst].name = if name != .none then name else short_name(c, inst)
     d[inst].phase = PHASE_DECLARED
     return inst
 }
@@ -2133,17 +2134,8 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
         _ = add_instance(c, hash, Instance.{ .decl = inst, .generic = gen, .args = base, .nargs = n, .file = site.file, .token = token })
     }
 
-    d := &c.decls
-    if d[inst].flags.broken or d[inst].phase < PHASE_RESOLVED and !in_progress(c, inst) {
-        if site.naming == .none {
-            d[inst].name = short_name(c, inst)
-        }
-        _ = settle_instance(c, site.file, token, inst)
-        if site.naming == .none {
-            d[inst].name = shape_name(c, inst)
-        }
-    }
-    out.* = type_id(c, site.file, token, d[inst].type)
+    open_type(c, site.file, token, inst, .called = false)
+    out.* = type_id(c, site.file, token, c.decls[inst].type)
     return 0
 }
 

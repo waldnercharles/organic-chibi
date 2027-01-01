@@ -1023,6 +1023,33 @@ static const Case DECLARATIONS[] = {
       "fn held($T = int)() -> type\n"
       "fn held($T = int)() -> type\n"
       "struct Small(int) { value: int }\n" },
+    { "struct Tree($T: type) { kids: []Branch(T), value: T }\n"
+      "struct Branch($T: type) { node: Tree(T), weight: f32 }\n"
+      "fn deck($T: type) -> type { return struct { cards: []card(T), owner: T } }\n"
+      "fn card($T: type) -> type { return struct { deck: ?deck(T), rank: int } }\n"
+      "const A := sizeof(Branch(int))\n"
+      "const B := sizeof(card(u8))\n",
+      "struct Tree is generic\n"
+      "struct Branch is generic\n"
+      "fn deck is generic\n"
+      "fn card is generic\n"
+      "const A = 32\n"
+      "const B = 40\n"
+      "struct Branch(int) { node: Tree(int), weight: f32 }\n"
+      "struct Tree(int) { kids: []Branch(int), value: int }\n"
+      "fn card($T = u8)() -> type\n"
+      "struct card(u8) { deck: ?deck(u8), rank: int }\n"
+      "fn deck($T = u8)() -> type\n"
+      "struct deck(u8) { cards: []card(u8), owner: u8 }\n" },
+    { "struct Grid { rows: [](Row, int), lights: []?Row, size: int }\n"
+      "struct Row { grid: Cells(Grid), width: int = sizeof(Grid) }\n"
+      "struct Cells($T: type) { all: []T, draw: ?fn(cells: Cells(T), last: Row) -> Grid }\n"
+      "const A := Row.{}.width\n",
+      "struct Grid { rows: [](Row, int), lights: []?Row, size: int }\n"
+      "struct Row { grid: Cells(Grid), width: int = 40 }\n"
+      "struct Cells is generic\n"
+      "const A: int = 40\n"
+      "struct Cells(Grid) { all: []Grid, draw: ?fn(Cells(Grid), Row) -> Grid }\n" },
 };
 
 static const Case ERRORS[] = {
@@ -10484,6 +10511,65 @@ static const Case ERRORS[] = {
       "a:4:42: a `$` can't stand inside this type, because the code is placed in a function; make the type before the `$code` and place it whole, as in `x: $T`\n"
       "fn boxed(T: type, value: code) -> code\n"
       "fn go() -> void\n" },
+    { "struct Ring($T: type) { next: (Link(T), int), value: T }\n"
+      "struct Link($T: type) { count: int = sizeof(Ring(T)), list: []Ring(T) }\n"
+      "fn find(x: $T, ring: ?*Ring(T) = nil) -> int { return 1 }\n"
+      "fn find(x: u8) -> int { return 2 }\n"
+      "fn f() -> int { return find(u8(1)) + sizeof(Link(u8)) }\n",
+      "a:1:8: `Ring` depends on itself through `Link(u8)`\n"
+      "a:2:45: this call makes `Ring(u8)`, which has errors\n"
+      "a:5:45: this call makes `Link(u8)`, which has errors\n"
+      "struct Ring is generic\n"
+      "struct Link is generic\n"
+      "fn find is generic\n"
+      "fn find(x: u8) -> int\n"
+      "fn find is overloaded\n"
+      "fn f() -> int\n"
+      "fn find($T = u8)(x: u8, ring: ?*Ring(u8) = nil) -> int\n"
+      "struct Ring(u8) { next: (Link(u8), int), value: u8 }\n"
+      "struct Link(u8) { count: int = 40, list: []Ring(u8) }\n" },
+    { "struct Ring($T: type) { next: ?Ring(T), value: T }\n"
+      "fn find(x: $T, size: int = sizeof(Ring(T))) -> int { return size }\n"
+      "fn find(x: string) -> int { return 2 }\n"
+      "fn f() -> int { return find(1) }\n",
+      "a:1:8: `Ring` depends on itself\n"
+      "a:2:35: this call makes `Ring(int)`, which has errors\n"
+      "a:4:24: this call makes `find($T = int)`, which has errors\n"
+      "struct Ring is generic\n"
+      "fn find is generic\n"
+      "fn find(x: string) -> int\n"
+      "fn find is overloaded\n"
+      "fn f() -> int\n"
+      "fn find($T = int)(x: int, size: int = undefined) -> ?\n"
+      "struct Ring(int) { next: ?Ring(int), value: int }\n" },
+    { "struct Tree($T: type) { kids: []Branch(T), value: T }\n"
+      "struct Branch($T: type) { node: Tree(T), seeds: [Missing]T }\n"
+      "fn f(tree: *Tree(int)) -> int { return tree.value }\n",
+      "a:1:33: this call makes `Branch(int)`, which has errors\n"
+      "a:2:50: unknown name `Missing`\n"
+      "a:3:13: this call makes `Tree(int)`, which has errors\n"
+      "struct Tree is generic\n"
+      "struct Branch is generic\n"
+      "fn f(tree: *Tree(int)) -> int\n"
+      "struct Tree(int) { kids: []Branch(int), value: int }\n"
+      "struct Branch(int) { node: Tree(int), seeds: ? }\n" },
+    { "struct Rows($T: type) { value: T, all: @soa [4]Row(T) }\n"
+      "struct Row($T: type) { size: int = sizeof(Rows(T)), list: []Rows(T) }\n"
+      "fn pick(x: int) -> int { return 2 }\n"
+      "fn pick(x: $T, size: int = sizeof(Rows(T))) -> int { return 1 }\n"
+      "fn f() -> int { return pick(1) + sizeof(Rows(int)) }\n",
+      "a:1:8: `Rows` depends on itself through `Row(int)`\n"
+      "a:1:48: this call makes `Row(int)`, which has errors\n"
+      "a:5:41: this call makes `Rows(int)`, which has errors\n"
+      "struct Rows is generic\n"
+      "struct Row is generic\n"
+      "fn pick(x: int) -> int\n"
+      "fn pick is generic\n"
+      "fn pick is overloaded\n"
+      "fn f() -> int\n"
+      "fn pick($T = int)(x: int, size: int = 104) -> int\n"
+      "struct Rows(int) { value: int, all: @soa [4]Row(int) }\n"
+      "struct Row(int) { size: int = 104, list: []Rows(int) }\n" },
 };
 
 static const Case BODIES[] = {
@@ -20184,6 +20270,56 @@ static const Case BODIES[] = {
       "    store int last, %32\n"
       "    %34 = load int last\n"
       "    ret int %34\n" },
+    { "struct Tree($T: type) { kids: []Branch(T), value: T }\n"
+      "struct Branch($T: type) { node: Tree(T), weight: f32 }\n"
+      "fn plant(value: $T) -> Tree(T) { return .{ .value = value } }\n"
+      "fn plant(name: string) -> int { return name.len }\n"
+      "fn f() -> int { return plant(7).value + plant(\"oak\") }\n",
+      "fn plant(name: string) -> int\n"
+      "    slots: name: string, name.len: int\n"
+      "    %0 = load int name.len\n"
+      "    ret int %0\n"
+      "fn f() -> int\n"
+      "    slots: $0: Tree(int)\n"
+      "    call Tree(int) plant($T = int)(7) -> $0\n"
+      "    %1 = addr *Tree(int) $0\n"
+      "    %2 = field *int %1, .value\n"
+      "    %3 = load-at int %2\n"
+      "    %4 = data [*]u8 \"oak\"\n"
+      "    %5 = call int plant(%4, 3)\n"
+      "    %6 = add int %3, %5\n"
+      "    ret int %6\n"
+      "fn plant($T = int)(value: int) -> Tree(int)\n"
+      "    slots: value: int, $1: Tree(int)\n"
+      "    %0 = load int value\n"
+      "    %1 = addr *Tree(int) $1\n"
+      "    zero Tree(int) %1\n"
+      "    %3 = addr *Tree(int) $1\n"
+      "    %4 = field *int %3, .value\n"
+      "    store-at int %4, %0\n"
+      "    %6 = addr *Tree(int) $1\n"
+      "    ret Tree(int) %6\n" },
+    { "struct Tree($T: type) { kids: []Branch(T), value: T }\n"
+      "struct Branch($T: type) { leaf: *Leaf(T), node: Tree(T), seeds: [1 - 2 * int(T == u8)]T }\n"
+      "struct Leaf($T: type) { size: T }\n"
+      "fn plant(value: $T, tree: ?*Tree(T) = nil) -> int { return 1 }\n"
+      "fn plant(value: u8) -> int { return 2 }\n"
+      "const N := plant(u8(1)) + plant(5)\n"
+      "fn f(leaf: *Leaf(u8)) -> int { return N + int(leaf.size) }\n",
+      "fn plant(value: u8) -> int\n"
+      "    slots: value: u8\n"
+      "    ret int 2\n"
+      "fn f(leaf: *Leaf(u8)) -> int\n"
+      "    slots: leaf: *Leaf(u8)\n"
+      "    %0 = load *Leaf(u8) leaf\n"
+      "    %1 = field *u8 %0, .size\n"
+      "    %2 = load-at u8 %1\n"
+      "    %3 = convert int %2\n"
+      "    %4 = add int 3, %3\n"
+      "    ret int %4\n"
+      "fn plant($T = int)(value: int, tree: ?*Tree(int) = nil) -> int\n"
+      "    slots: value: int, tree: ?*Tree(int)\n"
+      "    ret int 1\n" },
 };
 
 TEST_CASE(declarations)
@@ -28396,26 +28532,26 @@ static const Case ENDLESS[] = {
       "fn f is generic\n" },
     { "struct Link($N: int) { next: ?*Link(N + 1), v: int }\n"
       "fn g(x: *Link(0)) -> int { return x.v }\n",
-      "a:1:32: copies of `Link` make one another at least 999 deep; a `$if` can end them, an `if` can't\n"
+      "a:1:32: copies of `Link` make one another at least 10000 deep; a `$if` can end them, an `if` can't\n"
       "a:1:32: this call makes `Link(1)`, which has errors\n"
       "a:1:32: this call makes `Link(2)`, which has errors\n"
       "a:1:32: this call makes `Link(3)`, which has errors\n"
-      "a:1:32: other copies that this call makes have errors too: 995\n"
+      "a:1:32: other copies that this call makes have errors too: 9996\n"
       "a:2:10: this call makes `Link(0)`, which has errors\n"
       "struct Link is generic\n" },
     { "struct Pair($A: type, $B: type) { a: ?*A, b: ?*B }\n"
       "struct Tree($A: type, $B: type) { a: ?*Tree(B, *A), b: ?*Tree(Pair(A, B), A) }\n"
       "fn g(x: *Tree(int, u8)) {}\n",
-      "a:2:40: copies of `Tree` make one another at least 999 deep; a `$if` can end them, an `if` can't\n"
+      "a:2:40: copies of `Tree` make one another at least 10000 deep; a `$if` can end them, an `if` can't\n"
       "a:2:40: this call makes `Tree(u8, *int)`, which has errors\n"
       "a:2:40: this call makes `Tree(*int, *u8)`, which has errors\n"
       "a:2:40: this call makes `Tree(*u8, **int)`, which has errors\n"
-      "a:2:40: other copies that this call makes have errors too: 995\n"
+      "a:2:40: other copies that this call makes have errors too: 1981\n"
       "a:3:10: this call makes `Tree(int, u8)`, which has errors\n"
       "struct Pair is generic\n" },
     { "fn f($T: type) -> type { return struct { x: T, y: ?*f(*T) } }\n"
       "const S := sizeof(f(int))\n",
-      "a:1:53: copies of `f` make one another at least 999 deep; a `$if` can end them, an `if` can't\n"
+      "a:1:53: copies of `f` make one another at least 10000 deep; a `$if` can end them, an `if` can't\n"
       "fn f is generic\n" },
     { "fn put(x: int) -> int { return x }\n"
       "fn put(x: $T) -> int { return put(Box(T).{ x }) }\n"

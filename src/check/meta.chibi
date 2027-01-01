@@ -287,6 +287,12 @@ fn type_naming(c: *Checker, file: u32, node: u32) -> NameId {
     return if d[decl].kind == .fn and parent == .return_value then NAME_BY_CALL else .none
 }
 
+fn is_nameless(c: *Checker, decl: u32) -> bool {
+    kinds := c.files[c.decls[decl].file].nodes.kinds
+    root := c.decls[decl].root
+    return kinds[root + 1] == .type_expr and !(kinds[root + 2] in .{.return_value, .const_init, .const_type_init})
+}
+
 fn short_name(c: *Checker, decl: u32) -> NameId {
     kind := c.decls[decl].kind
     text := if kind == .enum then "enum { … }" else if kind in .union..=.tagged then "union { … }" else "struct { … }"

@@ -78,8 +78,10 @@ const FN_REST := 0x400000000
 const SET_VAR := 0x100000000
 
 const PHASE_DECLARED := 1
-const PHASE_RESOLVED := 2
-pub const PHASE_CHECKED := 3
+const PHASE_WAITING := 2
+const PHASE_RESOLVED := 3
+pub const PHASE_CHECKED := 4
+const PHASE_TRIED := 5
 
 pub const TARGET_OS := 0
 pub const TARGET_ARCH := 1
@@ -320,6 +322,17 @@ struct Instance {
     nargs: u32,
     file: u32,
     token: u32,
+}
+
+struct Waiting {
+    decl: u32,
+    maker: u32,
+    file: u32,
+    token: u32,
+    copy: u32,
+    next: u32,
+    called: bool,
+    loud: bool,
 }
 
 struct TypeSite {
@@ -1090,6 +1103,8 @@ pub struct Checker {
     c_variables: [..]u32,
     c_variable_index: HashIndex,
     unstarted: bool,
+    waiting: [..]Waiting,
+    tried: [..]u32,
 }
 
 struct LineBlock {
@@ -1193,8 +1208,16 @@ pub fn top_bits_type(c: *Checker, vector: TypeId) -> TypeId {
     return if lanes <= 8 then .u8 else if lanes <= 16 then .u16 else if lanes <= 32 then .u32 else .u64
 }
 
+fn is_type_decl(c: *Checker, decl: u32) -> bool {
+    return c.decls[decl].kind in .struct..=.tagged
+}
+
+fn inside_type(c: *Checker) -> bool {
+    return c.nclaims != 0 and is_type_decl(c, c.claims[c.nclaims - 1])
+}
+
 fn is_fixed(c: *Checker, decl: u32) -> bool {
-    return !c.decls[decl].flags.instance or c.decls[decl].phase >= PHASE_RESOLVED
+    return !c.decls[decl].flags.instance or c.decls[decl].phase in PHASE_RESOLVED..=PHASE_CHECKED
 }
 
 @cold fn fixed_depth(c: *Checker) -> u32 {
@@ -1205,8 +1228,8 @@ fn is_fixed(c: *Checker, decl: u32) -> bool {
     return n
 }
 
-@cold fn drops_errors(c: *Checker) -> bool {
-    return fixed_depth(c) < c.quiet_depth
+fn drops_errors(c: *Checker) -> bool {
+    return c.quiet_depth != 0 and fixed_depth(c) < c.quiet_depth
 }
 
 fn shows_wide_type(c: *Checker, kind: DiagnosticKind, arg: u32, arg2: u32) -> bool {
@@ -3758,10 +3781,10 @@ pub fn reserve_members(c: *Checker, count: u32) {
     }
 }
 
-pub fn map_member(c: *Checker, decl: u32, name: NameId, slot: u32) {
+pub fn map_member(c: *Checker, decl: u32, name: NameId, slot: u32, first: u32 = 0) {
     key := u64(decl) << 32 | u64(name)
     h := u32(member_hash(key) & 0xFFFFFFFF) & c.member_mask
-    while c.member_keys[h] != 0 {
+    while c.member_keys[h] != 0 and (c.member_keys[h] != key or c.member_slots[h] >= first) {
         h = (h + 1) & c.member_mask
     }
     c.member_keys[h] = key
@@ -3772,7 +3795,7 @@ pub fn index_members(c: *Checker, decl: u32, first: u32) {
     reserve_members(c, u32(c.members.len) - first)
     for i in first..u32(c.members.len) {
         if c.members[i].name != .none {
-            map_member(c, decl, c.members[i].name, i)
+            map_member(c, decl, c.members[i].name, i, first)
         }
     }
 }
@@ -8217,10 +8240,33 @@ fn claim_elem(c: *Checker, type_in: TypeId, file: u32, token: u32) {
     return is_passed_compound(c, type) or lets_pass(c, file, token, type)
 }
 
+fn push_waiting(c: *Checker, file: u32, token: u32, decl: u32, called: bool, loud: bool) {
+    if c.decls[decl].busy == 0 {
+        c.decls[decl].phase = PHASE_WAITING
+    }
+    c.waiting.push(Waiting.{
+        .decl = decl,
+        .maker = c.claims[c.nclaims - 1],
+        .file = file,
+        .token = token,
+        .copy = current_copy(c),
+        .called = called,
+        .loud = loud,
+    })
+}
+
+fn defer_layout(c: *Checker, file: u32, token: u32, decl: u32) {
+    if c.decls[decl].phase == PHASE_DECLARED {
+        push_waiting(c, file, token, decl, .called = false, .loud = !drops_errors(c))
+    }
+}
+
 @noinline fn claim_hidden(c: *Checker, type: TypeId, file: u32, token: u32) {
-    inner := contained_decl(c, optional_elem(c, type))
-    if inner == 0 or c.decls[inner].busy == 0 {
-        need(c, c.types[type].arg0, file, token)
+    decl := c.types[type].arg0
+    if inside_type(c) or c.decls[contained_decl(c, optional_elem(c, type))].busy != 0 {
+        defer_layout(c, file, token, decl)
+    } else {
+        need(c, decl, file, token)
     }
 }
 
@@ -9077,6 +9123,27 @@ fn tuple_type(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> TypeId {
     return type
 }
 
+fn has_open_type(c: *Checker, quiet: bool, nclaims: u32) -> bool {
+    first := if quiet then c.quiet_depth - 1 else 0
+    k := nclaims
+    while k > first {
+        k -= 1
+        if is_type_decl(c, c.claims[k]) {
+            return true
+        }
+    }
+    return false
+}
+
+fn finish_layout(c: *Checker, decl: u32) {
+    lay_out_struct(c, decl)
+    c.decls[decl].phase = PHASE_RESOLVED
+    if drops_errors(c) and has_open_type(c, true, c.nclaims) {
+        c.decls[decl].phase = PHASE_TRIED
+        c.tried.push(decl)
+    }
+}
+
 @noinline fn close_tuple_type(c: *Checker, file: u32, node: u32, token: u32) -> TypeId {
     m := list_start(c, .tuple_start)
     n := c.stack.len - m - 1
@@ -9092,7 +9159,7 @@ fn tuple_type(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> TypeId {
     if !ok {
         report(c, file, token, .tuple_size)
     }
-    deferred := false
+    deferred := inside_type(c)
     for i in m + 1..c.stack.len {
         t := type_operand(c, file, c.stack[i].token, c.stack[i].operand)
         decl := contained_decl(c, t)
@@ -9121,9 +9188,10 @@ fn tuple_type(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> TypeId {
 
     type := tuple_type(c, file, node, first, u32(n))
     decl := c.types[type].arg0
-    if !deferred and c.decls[decl].phase < PHASE_RESOLVED {
-        lay_out_struct(c, decl)
-        c.decls[decl].phase = PHASE_RESOLVED
+    if deferred {
+        defer_layout(c, file, token, decl)
+    } else if c.decls[decl].phase < PHASE_RESOLVED {
+        finish_layout(c, decl)
     }
     return type
 }
@@ -9132,13 +9200,17 @@ fn tuple_type(c: *Checker, file: u32, node: u32, first: u32, n: u32) -> TypeId {
     d := &c.decls
     file := d[decl].file
     token := c.files[file].nodes.tokens[d[decl].root]
+    cycle := d[decl].flags.cycle
     for i in 0..d[decl].member_count {
         type := c.members[d[decl].members + i].type
         claim_contained(c, type, file, token)
-        d[decl].flags.cycle = d[decl].flags.cycle or in_progress(c, contained_decl(c, type))
+        cycle = cycle or in_progress(c, contained_decl(c, type))
     }
-    lay_out_struct(c, decl)
-    d[decl].phase = PHASE_RESOLVED
+    if cycle and drops_errors(c) {
+        return
+    }
+    d[decl].flags.cycle = cycle
+    finish_layout(c, decl)
 }
 
 fn fill_soa(c: *Checker, type: TypeId) {
@@ -9203,11 +9275,14 @@ fn takes_soa_row(c: *Checker, list: u32) -> bool {
         report(c, file, token, .soa_elem, u32(plain))
         return .none
     }
+    decl := t[row].arg0
     if t[plain].soa != .none {
+        if form == .array or c.decls[decl].busy == 0 {
+            need(c, decl, file, token)
+        }
         return t[plain].soa
     }
 
-    decl := t[row].arg0
     pending := form != .array and c.decls[decl].busy != 0 and c.claims[c.nclaims - 1] == decl
     if !pending {
         need(c, decl, file, token)
@@ -11347,6 +11422,14 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_ar
     return inst
 }
 
+fn reopen(c: *Checker, inst: u32) {
+    d := &c.decls[inst]
+    d.flags.broken = false
+    d.flags.incomplete = false
+    d.flags.rejected = false
+    d.phase = PHASE_DECLARED
+}
+
 @noinline fn settle_instance(c: *Checker, file: u32, token: u32, inst: u32) -> bool {
     d := &c.decls
     quiet := drops_errors(c)
@@ -11354,10 +11437,8 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_ar
         report(c, file, token, .instance_errors, u32(d[inst].name))
         return false
     }
-    if d[inst].flags.broken {
-        d[inst].flags.broken = false
-        d[inst].flags.incomplete = false
-        d[inst].phase = PHASE_DECLARED
+    if d[inst].flags.broken or d[inst].phase == PHASE_TRIED and !quiet {
+        reopen(c, inst)
     }
 
     ndiags := c.diags.len
@@ -11368,6 +11449,33 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_ar
     d[inst].flags.broken = true
     d[inst].flags.candidate = true
     return false
+}
+
+fn open_type(c: *Checker, file: u32, token: u32, inst: u32, called: bool) {
+    d := &c.decls
+    broken := d[inst].flags.broken
+    if d[inst].phase in PHASE_RESOLVED..=PHASE_CHECKED and !broken {
+        return
+    }
+
+    quiet := drops_errors(c)
+    pending := !broken and (d[inst].phase != PHASE_DECLARED or d[inst].busy != 0)
+    if pending and (quiet or c.quiet_depth == 0) {
+        return
+    }
+    if broken and quiet or !pending and !inside_type(c) {
+        ndiags := c.diags.len
+        _ = settle_instance(c, file, token, inst)
+        if called and c.diags.len > ndiags and d[inst].phase >= PHASE_RESOLVED {
+            report(c, file, token, .instance_errors, u32(d[inst].name))
+        }
+        return
+    }
+
+    if broken or d[inst].phase == PHASE_TRIED {
+        reopen(c, inst)
+    }
+    push_waiting(c, file, token, inst, called, .loud = !quiet)
 }
 
 @noinline fn settle_late(c: *Checker, file: u32, fn_: TypeId, first_arg: int, nargs: int) {
@@ -11399,17 +11507,13 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_ar
 
 fn call_instance(c: *Checker, file: u32, node: u32, token: u32, inst: u32, first_arg: int, kept: int, receiver: bool) -> Operand {
     d := &c.decls
-    ndiags := u32(c.diags.len)
-    open := d[inst].phase < PHASE_RESOLVED or d[inst].flags.broken
     if d[inst].kind != .fn {
-        if open and d[inst].busy == 0 {
-            _ = settle_instance(c, file, token, inst)
-        }
-        if c.diags.len > ndiags and d[inst].phase >= PHASE_RESOLVED {
-            report(c, file, token, .instance_errors, u32(d[inst].name))
-        }
+        open_type(c, file, token, inst, .called = true)
         return Operand.{ .type = .type, .ref = u32(d[inst].type) }
     }
+
+    ndiags := u32(c.diags.len)
+    open := d[inst].phase < PHASE_RESOLVED or d[inst].flags.broken
     if open and (!settle_instance(c, file, token, inst) or d[inst].phase < PHASE_RESOLVED) {
         return poison
     }
@@ -27498,14 +27602,150 @@ fn mark_generic(c: *Checker, decl: u32) {
     d[decl].phase = PHASE_CHECKED
 }
 
-fn check_decl(c: *Checker, decl: u32) {
-    d := &c.decls
-    if d[decl].kind >= .choice {
-        run_generator(c, decl)
+fn link_waiting(c: *Checker, first: int, after: u32) -> u32 {
+    n := c.waiting.len
+    if n == first {
+        return after
+    }
+    for k in first..n {
+        c.waiting[k].next = u32(k + 1)
+    }
+    c.waiting[n - 1].next = after
+    return u32(first)
+}
+
+@cold fn settle_loudly(c: *Checker, w: Waiting) {
+    if c.decls[w.decl].busy != 0 {
         return
     }
+
+    ndiags := c.diags.len
+    quiet_depth := c.quiet_depth
+    c.quiet_depth = 0
+    _ = settle_instance(c, w.file, w.token, w.decl)
+    c.quiet_depth = quiet_depth
+    for k in ndiags..c.diags.len {
+        c.diags[k].depth = u16(c.nclaims)
+    }
+}
+
+@cold fn report_waiting(c: *Checker, first: int) {
+    d := &c.decls
+    k := c.waiting.len
+    while k > first {
+        k -= 1
+        w := c.waiting[k]
+        if !d[w.decl].flags.rejected {
+            continue
+        }
+
+        d[w.decl].flags.rejected = false
+        d[w.maker].flags.rejected = true
+        if w.called {
+            report(c, w.file, w.token, .instance_errors, u32(d[w.decl].name))
+            note := &c.diags[c.diags.len - 1]
+            note.copy = w.copy
+            note.depth = if w.loud then u16(c.nclaims) else note.depth
+        }
+    }
+}
+
+@noinline fn settle_waiting(c: *Checker, first: int, ndiags: int) {
+    at := link_waiting(c, first, NO_SLOT)
+    while at != NO_SLOT {
+        w := c.waiting[at]
+        from := c.waiting.len
+        if w.loud and drops_errors(c) {
+            settle_loudly(c, w)
+        } else {
+            _ = settle_instance(c, w.file, w.token, w.decl)
+        }
+        if c.decls[w.decl].phase == PHASE_WAITING {
+            c.decls[w.decl].phase = PHASE_DECLARED
+        }
+        at = link_waiting(c, from, w.next)
+    }
+    if c.diags.len != ndiags {
+        report_waiting(c, first)
+    }
+    c.waiting.resize(first)
+}
+
+@cold fn judge_tried(c: *Checker, decl: u32, first: int, failed: bool) {
+    d := &c.decls
+    for t in c.tried[first..] {
+        if d[t].phase == PHASE_TRIED {
+            d[t].phase = if failed then PHASE_DECLARED else PHASE_RESOLVED
+            d[t].flags.incomplete = d[t].flags.incomplete and !failed
+            d[t].flags.rejected = false
+        }
+    }
+    c.tried.resize(first)
+    d[decl].flags.broken = failed
+    d[decl].phase = PHASE_RESOLVED
+}
+
+@noinline fn finish_type(c: *Checker, decl: u32, waiting: int, tried: int, ndiags: int) {
+    d := &c.decls
+    quiet := drops_errors(c)
+    d[decl].phase = if quiet then PHASE_TRIED else PHASE_RESOLVED
+    d[decl].busy = 0
+    if c.diags.len != ndiags {
+        d[decl].flags.rejected = true
+    }
+    if !has_open_type(c, quiet, c.nclaims - 1) {
+        settle_waiting(c, waiting, ndiags)
+        if quiet {
+            judge_tried(c, decl, tried, c.diags.len != ndiags)
+        }
+    } else if quiet {
+        c.tried.push(decl)
+    }
+    if d[decl].flags.instance and is_nameless(c, decl) {
+        d[decl].name = short_name(c, decl)
+        d[decl].name = shape_name(c, decl)
+    }
+}
+
+fn check_type(c: *Checker, decl: u32) {
+    d := &c.decls
     if d[decl].flags.tuple or d[decl].flags.hidden {
         finish_tuple(c, decl)
+        return
+    }
+
+    first := d[decl].first
+    root := d[decl].root
+    base := c.stack.len
+    waiting := c.waiting.len
+    tried := c.tried.len
+    ndiags := c.diags.len
+    frame := open_frame(c, decl)
+    c.stack.reserve(int(root - first + 1))
+    if d[decl].copy != 0 {
+        restore_hole(c, decl)
+        bind_copy(c, d[decl].copy)
+    }
+    walk(c, decl, first, root + 1)
+    assert(c.stack.len == base)
+
+    if d[decl].flags.instance or c.waiting.len != waiting {
+        finish_type(c, decl, waiting, tried, ndiags)
+    }
+    close_frame(c, decl, &frame)
+    if d[decl].phase < PHASE_RESOLVED {
+        d[decl].phase = PHASE_RESOLVED
+    }
+}
+
+fn check_decl(c: *Checker, decl: u32) {
+    d := &c.decls
+    if is_type_decl(c, decl) {
+        check_type(c, decl)
+        return
+    }
+    if d[decl].kind >= .choice {
+        run_generator(c, decl)
         return
     }
     if d[decl].flags.overloaded {
@@ -29426,7 +29666,7 @@ pub fn check_as_written(c: *Checker) {
     }
     decl: u32 = 1
     while decl < u32(d.len) {
-        if d[decl].phase < PHASE_RESOLVED and !d[decl].flags.entry and !(d[decl].flags.runtime and d[decl].kind == .fn) and (d[decl].guard == 0 or d[decl].kind >= .choice or live(c, decl)) and (!d[decl].flags.imported or c.check_imports or d[decl].kind in .{.struct, .union} or d[decl].kind == .var and d[decl].body != NO_BODY) {
+        if d[decl].phase < PHASE_RESOLVED and !d[decl].flags.entry and !(d[decl].flags.instance and is_type_decl(c, decl)) and !(d[decl].flags.runtime and d[decl].kind == .fn) and (d[decl].guard == 0 or d[decl].kind >= .choice or live(c, decl)) and (!d[decl].flags.imported or c.check_imports or d[decl].kind in .{.struct, .union} or d[decl].kind == .var and d[decl].body != NO_BODY) {
             check_decl(c, decl)
         }
         decl += 1
@@ -30866,6 +31106,8 @@ pub fn free(c: *Checker) {
     c.printing.edges.free()
     c.first_sets.free()
     c.type_sites.free()
+    c.waiting.free()
+    c.tried.free()
     c.captures.free()
     c.context_blocks.free()
     c.context_starts.free()

@@ -6527,6 +6527,74 @@ TEST_CASE(names_made_types)
     return true;
 }
 
+static const char LINKED_TYPES[] =
+    "struct Tree($T: type) { kids: [..]Branch(T), value: T }\n"
+    "struct Branch($T: type) { node: Tree(T), weight: f32 }\n"
+    "\n"
+    "struct Scene { nodes: [..]Node(Scene), last: []?Light, hits: int }\n"
+    "struct Node($T: type) { scene: *T, name: string, on_hit: ?fn(hit: Hit(T)) -> bool }\n"
+    "struct Hit($T: type) { node: Node(T), at: f32 }\n"
+    "struct Light { scene: Scene, spot: (Hit(Scene), f32) }\n"
+    "\n"
+    "struct Row { cells: [](Cell(u8), int), width: int }\n"
+    "struct Cell($T: type) { value: T, row: (Row, T) }\n"
+    "\n"
+    "fn deck($T: type) -> type { return struct { cards: []card(T), owner: T } }\n"
+    "fn card($T: type) -> type { return struct { deck: ?deck(T), rank: int } }\n"
+    "\n"
+    "fn plant(value: $T) -> Tree(T) { return .{ .value = value } }\n"
+    "fn plant(name: string) -> int { return name.len }\n"
+    "\n"
+    "fn sum(tree: *Tree($T)) -> T {\n"
+    "    total := tree.value\n"
+    "    for &branch in tree.kids {\n"
+    "        total += sum(&branch.node)\n"
+    "    }\n"
+    "    return total\n"
+    "}\n"
+    "\n"
+    "root := plant(1)\n"
+    "root.kids.push(.{ plant(2), 0.5 })\n"
+    "root.kids.push(.{ plant(3), 0.25 })\n"
+    "root.kids[1].node.kids.push(.{ plant(4), 2 })\n"
+    "println(\"{} {} {}\", sum(&root), root.kids[1].node.kids[0].weight, plant(\"oak\"))\n"
+    "\n"
+    "scene := Scene.{}\n"
+    "scene.nodes.push(.{ &scene, \"door\", fn(hit) => hit.at > 0.5 })\n"
+    "hit := Hit(Scene).{ scene.nodes[0], 0.75 }\n"
+    "opens := hit.node.on_hit\n"
+    "if opens != nil {\n"
+    "    hit.node.scene.hits += int(opens(hit))\n"
+    "}\n"
+    "println(\"{} {} {}\", scene.hits, hit.node.name, sizeof(Light))\n"
+    "\n"
+    "hand := card(string).{ .deck = .{ .[], \"ada\" }, .rank = 3 }\n"
+    "hands := card(string).[hand, .{ .rank = 4 }]\n"
+    "all := deck(string).{ hands[0..], \"bob\" }\n"
+    "owned := all.cards[0].deck\n"
+    "if owned != nil {\n"
+    "    println(\"{} {}\", owned.owner, all.cards[1].rank)\n"
+    "}\n"
+    "\n"
+    "row := Row.{ .width = 3 }\n"
+    "cells: [1](Cell(u8), int) = .[.{ .{ 7, .{ row, 8 } }, 9 }]\n"
+    "row.cells = cells[0..]\n"
+    "cell, count := row.cells[0]\n"
+    "inner, last := cell.row\n"
+    "println(\"{} {} {}\", inner.width, last, count)\n";
+
+TEST_CASE(links_types)
+{
+    static const char *const RUNS[] = {
+        "10 2 3\n"
+        "1 door 104\n"
+        "ada 4\n"
+        "3 8 9\n",
+    };
+    REQUIRE(runs_alike(LINKED_TYPES, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
 static const char LEAVES_WITH_ERRORS[] =
     "import \"std/os\"\n"
     "\n"
@@ -7116,6 +7184,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(shows_any_value);
     RUN_TEST_CASE(prints_values);
     RUN_TEST_CASE(names_made_types);
+    RUN_TEST_CASE(links_types);
     RUN_TEST_CASE(leaves_with_an_error);
     RUN_TEST_CASE(traces_an_error);
     RUN_TEST_CASE(imports_c_bodies);

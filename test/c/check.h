@@ -248,8 +248,10 @@ enum
 {
     PHASE_NONE,
     PHASE_DECLARED,
+    PHASE_WAITING,
     PHASE_RESOLVED,
     PHASE_CHECKED,
+    PHASE_TRIED,
 };
 
 enum
@@ -336,6 +338,18 @@ typedef struct
     u32 count;
     u32 naming;
 } TypeSite;
+
+typedef struct
+{
+    u32 decl;
+    u32 maker;
+    u32 file;
+    u32 token;
+    u32 copy;
+    u32 next;
+    bool called;
+    bool loud;
+} Waiting;
 
 typedef struct
 {
@@ -1373,6 +1387,8 @@ typedef struct
     GROWABLE(u32) c_variables;
     HashIndex c_variable_index;
     bool unstarted;
+    GROWABLE(Waiting) waiting;
+    GROWABLE(u32) tried;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
