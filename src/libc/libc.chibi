@@ -205,11 +205,9 @@ $if target_os == .macos {
     const P_TRACED := 0x800
 
     struct ProcessStatus {
-        p_starttime: [2]i64,
-        p_vmspace: ?*u8,
-        p_sigacts: ?*u8,
+        before: [4]u64,
         p_flag: i32,
-        rest: [153]i32,
+        after: [153]i32,
     }
 
     pub extern fn pthread_jit_write_protect_np(enabled: i32)
