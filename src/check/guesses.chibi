@@ -91,6 +91,18 @@ fn repeats_mistake(c: *Checker) -> bool {
     return false
 }
 
+fn was_unknown(c: *Checker, file: u32, id: NameId) -> bool {
+    tokens := &c.files[file].tokens
+    last := c.diags.len - 1
+    for &earlier in c.diags[max(last - RECENT, 0)..last] {
+        alike := earlier.kind == .unknown_name and earlier.file == file and earlier.guess == .none
+        if alike and tokens.kinds[earlier.token] == .ident and tokens.ids[earlier.token] == u32(id) {
+            return true
+        }
+    }
+    return false
+}
+
 fn may_search(c: *Checker) -> bool {
     if c.guesses == MAX_GUESSES {
         return false
@@ -118,20 +130,33 @@ fn nearest_name(c: *Checker, word: string, $fits: fn(NameId) -> bool) -> NameId 
     return nearest
 }
 
+fn is_local(c: *Checker, id: NameId) -> bool {
+    return c.named[id].binding != 0 and u32(c.named[id].binding >> 32) == c.body.owner
+}
+
 fn stands_alone(c: *Checker, file: u32, id: NameId) -> bool {
     if is_fixed_type_name(id) or is_fallback_name(id) or id == .assert or name_text(c, id) in .{"true", "false", "nil"} {
         return true
     }
-    if c.named[id].binding != 0 and u32(c.named[id].binding >> 32) == c.body.owner {
+    if is_local(c, id) {
         return true
     }
     return is_named(c, file, u32(id)) and c.names.scope_of(id) == inside_scope(c.files[file].package)
 }
 
-@cold fn guess_name(c: *Checker, file: u32, id: NameId) -> NameId {
+fn holds_variable(c: *Checker, file: u32, id: NameId) -> bool {
+    decl := c.named[id].decl
+    return is_local(c, id) or decl != 0 and c.decls[decl].kind == .var and c.names.scope_of(id) == inside_scope(c.files[file].package)
+}
+
+@cold fn guess_name(c: *Checker, file: u32, token: u32, id: NameId) -> NameId {
     word := name_text(c, id)
+    if is_changed(c.files[file], token) {
+        return if may_guess(c) then nearest_name(c, word, fn(other) => holds_variable(c, file, other)) else .none
+    }
+
     meant := meant_name(c, MEANT_NAMES[0..], word)
-    if meant != .none or !may_guess(c) {
+    if meant != .none or was_unknown(c, file, id) or !may_guess(c) {
         return meant
     }
     return nearest_name(c, word, fn(other) => stands_alone(c, file, other))

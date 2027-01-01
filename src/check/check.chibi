@@ -14235,8 +14235,9 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
             refuse_failure(c, file, token, callee)
         } else {
             holder := if is_value_type(callee.type) then called_field(c, callee) else .none
-            kind := if is_dot_call(c, file, token, holder) then DiagnosticKind.field_called else if is_value_type(type) then DiagnosticKind.value_called else .not_callable
-            report(c, file, token, kind, 0, u32(type))
+            literal := type == .enum_literal
+            kind := if is_dot_call(c, file, token, holder) then DiagnosticKind.field_called else if literal then DiagnosticKind.literal_called else if is_value_type(type) then DiagnosticKind.value_called else .not_callable
+            report(c, file, token, kind, if literal then callee.ref else 0, u32(type))
         }
         return poison
     }
@@ -14348,7 +14349,7 @@ fn check_call(c: *Checker, file: u32, node: u32) {
                 r = explicit_optional(c, node, r)
             }
         } else {
-            made := is_struct(c, TypeId(callee.ref)) and !is_optional(c, TypeId(callee.ref))
+            made := is_struct(c, TypeId(callee.ref)) and !is_optional(c, TypeId(callee.ref)) or holds_list(c, TypeId(callee.ref)) and TypeId(callee.ref) != .string
             report(c, file, callee_token, if made then DiagnosticKind.struct_called else .arg_count, 1, if made then callee.ref else u32(nargs))
         }
     } else if callee.type != .none {
@@ -14646,6 +14647,28 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     return Operand.{ .type = .bool, .ref = if r then exact.ONE else exact.ZERO }
 }
 
+fn keeps_result(c: *Checker, file: u32, node: u32) -> bool {
+    return c.files[file].nodes.kinds[node + 1] in .{.var_init, .var_type_init, .const_init, .const_type_init, .assign, .return_value}
+}
+
+@inline fn close_logical(c: *Checker, kind: NodeKind, mode: u32, b: Operand, right: u32, reaches: bool) -> Operand {
+    v := right
+    if kind == .and {
+        emit(c, .else, .bool, v)
+        v = ir_const(c, .bool, 0)
+    }
+    r := emit_value(c, .end, .bool, v)
+    if c.body.narrows {
+        narrow_logical(c, kind, b, r, mode == SHORT_TESTED, reaches)
+    }
+    return r
+}
+
+@cold fn failed_logical(c: *Checker, file: u32, node: u32, kind: NodeKind, mode: u32, reaches: bool) -> Operand {
+    r := close_logical(c, kind, mode, poison, ir_const(c, .bool, 0), reaches)
+    return if keeps_result(c, file, node) then poison else r
+}
+
 @noinline fn logical(c: *Checker, file: u32, node: u32, kind: NodeKind) -> Operand {
     b_token := c.stack[c.stack.len - 1].token
     b := condition_of(c, file, node, b_token, pop(c))
@@ -14656,23 +14679,16 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
         b = if b.type != .none then not_bool(c, file, b_token, b) else b
         if b.type == .none {
             lose_narrowing(c, file, b_token)
+            if mode < SHORT_FOLD {
+                return failed_logical(c, file, node, kind, mode, reaches)
+            }
         }
     }
 
     if mode >= SHORT_FOLD {
         return decided_logical(c, kind, mode, a, b, reaches)
     }
-
-    v := if b.type == .bool then operand_ir(c, b) else ir_const(c, .bool, 0)
-    if kind == .and {
-        emit(c, .else, .bool, v)
-        v = ir_const(c, .bool, 0)
-    }
-    r := emit_value(c, .end, .bool, v)
-    if c.body.narrows {
-        narrow_logical(c, kind, b, r, mode == SHORT_TESTED, reaches)
-    }
-    return r
+    return close_logical(c, kind, mode, b, operand_ir(c, b), reaches)
 }
 
 fn join_bools(c: *Checker, kind: IrKind, a: Operand, b: Operand) -> Operand {
@@ -17747,6 +17763,26 @@ fn ends_item(c: *Checker, brace: u32) -> bool {
     return false
 }
 
+fn is_element(c: *Checker, type: TypeId, item: Operand) -> bool {
+    elem := element_of(c, type, 1)
+    bare := without_nil(c, elem)
+    from := type_of(c, item)
+    if from == .none or is_number(c, from) {
+        fills := is_array(c, type) and is_number(c, elem)
+        return from != .none and is_number(c, bare) and !fills
+    }
+    names := from == .enum_literal and (c.types[bare].kind == .enum or is_tagged_union(c, bare))
+    return from in .{elem, bare} or from == .nil and bare != elem or names or from == .untyped_string and is_text(bare)
+}
+
+fn repeats_element(c: *Checker, file: u32, type: TypeId) -> bool {
+    if c.diags.len == 0 {
+        return false
+    }
+    d := &c.diags[c.diags.len - 1]
+    return d.kind == .element_type and d.file == file and TypeId(d.arg) == type
+}
+
 fn array_literal_type(c: *Checker, file: u32, m: int, base: int, typed: bool, whole: *TypeId) -> TypeId {
     n := c.stack.len - m - 1
     token := c.stack[base].token
@@ -17754,6 +17790,10 @@ fn array_literal_type(c: *Checker, file: u32, m: int, base: int, typed: bool, wh
         elem := type_operand(c, file, token, c.stack[base].operand)
         if elem != .none and (is_storable(c, elem) or lays_out(c, file, token, elem)) {
             target := literal_target(c, base)
+            if n != 0 and (holds_list(c, elem) or is_soa(c, elem)) and (target == elem or is_element(c, elem, c.stack[m + 1].operand) or repeats_element(c, file, elem) and c.diags[c.diags.len - 1].token == token) {
+                report(c, file, token, .element_type, u32(elem))
+                return .none
+            }
             if target != .none and is_growable(c, target) and growable_row(c, target) == elem {
                 whole.* = target
             }
@@ -18320,6 +18360,25 @@ fn field_type(c: *Checker, file: u32, item: StackItem) -> TypeId {
     return type
 }
 
+@cold fn refuse_struct(c: *Checker, file: u32, token: u32, m: int, type: TypeId) {
+    list := m - 1
+    while list > 0 and m - list < MAX_PATTERN and u32(c.stack[list].operand.type) < OPERAND_MARKER {
+        list -= 1
+    }
+    if m - list == MAX_PATTERN and type_of(c, c.stack[m - 1].operand) == .none and repeats_element(c, file, type) {
+        return
+    }
+
+    elem := element_of(c, type, 1)
+    listed := list > 0 and c.stack[list].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.literal_start)) and array_marker(c, list)
+    if listed and (is_struct(c, elem) or is_packed(c, elem)) and c.stack[list - 1].operand.type == .type and TypeId(c.stack[list - 1].operand.ref) == type {
+        report(c, file, c.stack[list - 1].token, .element_type, u32(type))
+        return
+    }
+    several := c.files[file].tokens.kinds[token] == .comma
+    report(c, file, token, if several then DiagnosticKind.several_values else .not_struct, .arg2 = u32(type))
+}
+
 fn literal_struct(c: *Checker, file: u32, node: u32, token: u32, m: int, typed: bool) -> TypeId {
     type: TypeId = undefined
     if typed {
@@ -18335,8 +18394,7 @@ fn literal_struct(c: *Checker, file: u32, node: u32, token: u32, m: int, typed: 
         }
     }
     if type != .none and !is_packed(c, type) and (!is_struct(c, type) or is_hidden(c, type) or is_growable(c, type) or is_soa(c, type)) {
-        several := c.files[file].tokens.kinds[token] == .comma
-        report(c, file, token, if several then DiagnosticKind.several_values else .not_struct, .arg2 = u32(type))
+        refuse_struct(c, file, token, m, type)
         return .none
     }
     if type != .none and !is_storable(c, type) and !lays_out(c, file, token, type) {
@@ -25234,7 +25292,7 @@ fn unknown_cause(c: *Checker, file: u32, id: u32) -> Cause {
         report_unknown(c, file, token, .std_missing, id, 0, 0)
     } else {
         report_unknown(c, file, token, .unknown_name, id, 0, 0)
-        c.diags[c.diags.len - 1].guess = guess_name(c, file, NameId(id))
+        c.diags[c.diags.len - 1].guess = guess_name(c, file, token, NameId(id))
     }
     return poison
 }
@@ -29923,16 +29981,70 @@ fn has_unwritten_result(c: *Checker) -> bool {
     return false
 }
 
+fn repeats_operand(c: *Checker, d: Diagnostic, left: Diagnostic) -> bool {
+    if d.kind != .not_bool or !(left.kind in .{.not_bool, .number_condition, .bool_condition}) or left.file != d.file {
+        return false
+    }
+    f := c.files[d.file]
+    start := chain_start(f, d.token)
+    bare := f.tokens.kinds[d.token] in .{.int, .float, .char, .string} or kind_before(f, d.token) == .period and start == d.token - 1
+    return start > 1 and left.token + 2 == start and kind_before(f, start) in .{.or, .and} and (bare or replaces_nil(f, left.token))
+}
+
+fn scope_end(f: *ParsedFile, token: u32) -> u32 {
+    kinds := f.tokens.kinds
+    depth := 0
+    at := token
+    while kinds[at] != .eof and (depth != 0 or kinds[at] != .rbrace) {
+        depth += int(kinds[at] == .lbrace) - int(kinds[at] == .rbrace)
+        at += 1
+    }
+    return at
+}
+
+@cold fn settle_uses(c: *Checker) {
+    found: u32 = 0
+    for d in c.diags {
+        f := c.files[d.file]
+        missing := d.kind in .{.unknown_name, .fn_value, .package_value} and d.guess == .none and d.name == .none and declares(f, d.token)
+        late := d.kind == .before_declaration and member_around(f, d.token) != 0
+        if !missing and !late or d.cause == .other or found == MAX_GUESSES {
+            continue
+        }
+        found += 1
+
+        id := f.tokens.ids[d.token]
+        if names_rest(f, d.token) and is_choice(c, c.names.plain_name(NameId(id))) {
+            continue
+        }
+
+        end := scope_end(f, d.token)
+        start := if f.tokens.kinds[end] == .eof then 0 else d.token
+        reversed := is_reversed(f, d.token)
+        for &use in c.diags {
+            alike := use.kind == d.kind and use.file == d.file and use.name == .none and use.token != d.token
+            if alike and use.token in start..end and f.tokens.kinds[use.token] == .ident and f.tokens.ids[use.token] == id {
+                use.cause = .other
+            }
+            if reversed and use.kind == .shadow and use.file == d.file and use.token + 2 == d.token {
+                use.cause = .other
+            }
+        }
+    }
+}
+
 @cold fn settle_causes(c: *Checker) {
     lost := lost_parts(c)
     unwritten := has_unwritten_result(c)
-    for &d in c.diags {
-        if is_follow_up(c, d.*) or c.endless and d.kind == .no_data or unwritten and d.kind in .{.not_value, .no_value} {
+    for &d, k in c.diags {
+        repeats := k != 0 and repeats_operand(c, d.*, c.diags[k - 1])
+        if repeats or is_follow_up(c, d.*) or c.endless and d.kind == .no_data or unwritten and d.kind in .{.not_value, .no_value} {
             d.cause = .other
         } else if d.cause == .computed and !lost {
             d.cause = .own
         }
     }
+    settle_uses(c)
 }
 
 fn same_in_copies(d: Diagnostic) -> bool {

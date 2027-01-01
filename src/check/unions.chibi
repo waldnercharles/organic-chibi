@@ -224,6 +224,12 @@ fn opened_union(c: *Checker, file: u32, token: u32, o_in: Operand) -> Operand {
 }
 
 @noinline fn member_label(c: *Checker, file: u32, token: u32, decl: u32, label: Operand) -> Operand {
+    if label.type != .enum_literal and type_of(c, label) == c.decls[decl].type {
+        name := NameId(c.files[file].tokens.ids[token])
+        known := c.files[file].tokens.kinds[token] == .ident and find_member(c, decl, name) != NO_SLOT
+        report(c, file, token, .whole_union, u32(if known then name else c.members[c.decls[decl].members + 2].name), u32(type_of(c, label)))
+        return poison
+    }
     if label.type != .enum_literal {
         return convert(c, file, token, label, tag_type(c, decl))
     }

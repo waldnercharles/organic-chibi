@@ -19,13 +19,29 @@ const ELSE_IF := "use `else if`"
 const LOOP := "a loop is `for i in 0..n { … }`, or `while n < 3 { … }` for any other condition"
 const UNTIL := "a loop that tests at its end is `while true { … if n == 3 { break } }`"
 const BRACES := "what belongs to an `if`, `for` or `while` stands in braces, as in `if n == 3 { … }`"
-const TESTED := "declare the variable before the `if`; inside of `if foe { … }` it holds no `nil`"
+const TESTED := "declare the variable first; inside of `if foe { … }` or `while foe { … }` it holds no `nil`"
 const ARRAY_TYPE := "the brackets of a type come first, as in `[3]int`, `[]int` or `[..]int`"
 const IN := "`in` takes a range such as `1..=3` or a list such as `.{1, 3}`"
 const TEXT := "a text stands in double quotes, and `format(\"{} hp\", hp)` puts values into it"
 const RAISES := "an error is a result, as in `return error.too_late`"
 const CALL := "a call has parentheses, as in `println(\"{} hp\", hp)`"
 const DEREF := "use `.*` to dereference, as in `p.* = 3`"
+const UNWRAPS := "use `!!` to take the value out of an optional, as in `find(3)!!`"
+const REPLACES := "`find(3) ?? 0` replaces `nil`, and `read(path) catch 0` replaces an error"
+const LEAVES_NIL := "leave first, as in `if foe == nil { return }`; from there on `foe` holds no `nil`"
+const LEAVES := "a handler that leaves stands in braces, as in `read(path) catch { return }`"
+const NAMES_ERROR := "`catch e => { … }` names the error"
+const HANDS_ON := "`try read(path)` hands an error on"
+const EACH := "use `for x in xs`"
+const MATCH := "use `switch`, as in `switch n { 3 => … }`"
+const LISTED := "a list of values is `.[1, 2, 3]` where its type is known, and `int.[1, 2, 3]` elsewhere"
+const NAMES_MEMBER := "the live member's value gets its name in front, as in `switch n in act { .walk => … }`"
+const POINTS_TO_MEMBER := "`switch &n in act { … }` gives a pointer to the live member's value"
+const HOLDS_MEMBER := "a test gives no name; inside of `if act is .walk { … }` the value is `act.walk`"
+const MAKES_MEMBER := "a union's value names its member, as in `.{ .walk = 5 }`"
+const GUARD := "an arm takes no condition; write an `if` inside of it"
+const RANGES := "an arm takes values and ranges, as in `3 => …` and `4..=9 => …`"
+const EMPTY_ARM := "an arm that does nothing is `.rest => {}`, and `.rest, .walk => …` takes both"
 
 const STATEMENT := "expected `;` or a new line"
 const CHAINED := "assignments cannot be chained"
@@ -38,11 +54,22 @@ const BODY := "expected `{` or `=>`"
 const MEMBER := "expected `:` or `:=`"
 const PATTERN := "expected `,` or `=>`"
 const THEN := "expected `then` after the condition"
+const FIELD := "expected a field name after `.`"
+const SEPARATOR := "expected `,`, `;` or a new line"
 
 struct Habit {
     word: string,
     hint: string,
 }
+
+const HEADERS := Habit.[
+    .{ "match", MATCH },
+    .{ "when", MATCH },
+    .{ "elif", ELSE_IF },
+    .{ "elsif", ELSE_IF },
+    .{ "elseif", ELSE_IF },
+    .{ "foreach", EACH },
+]
 
 const HABITS := Habit.[
     .{ "let", DECLARES },
@@ -66,21 +93,23 @@ const HABITS := Habit.[
     .{ "using", IMPORTS },
     .{ "from", IMPORTS },
     .{ "case", ARM },
-    .{ "match", "use `switch` instead of `match`" },
-    .{ "elif", ELSE_IF },
-    .{ "elsif", ELSE_IF },
-    .{ "elseif", ELSE_IF },
     .{ "do", UNTIL },
     .{ "loop", "a loop without an end is `while true { … }`" },
-    .{ "foreach", "use `for x in xs`" },
     .{ "throw", RAISES },
     .{ "raise", RAISES },
     .{ "print", CALL },
     .{ "println", CALL },
     .{ "assert", CALL },
     .{ "new", "a struct's value needs no `new`, as in `Foe.{ .hp = 3 }`" },
-    .{ "not", "use `!` instead of `not`" },
     .{ "public", "use `pub` instead of `public`" },
+]
+
+const JOINTS := Habit.[
+    .{ "as", CONVERTS },
+    .{ "orelse", REPLACES },
+    .{ "or_else", REPLACES },
+    .{ "or_return", HANDS_ON },
+    .{ "instanceof", "`act is .walk` asks which member of a union is live" },
 ]
 
 struct Mistake {
@@ -147,6 +176,14 @@ fn ahead(m: *Mistake, kind: TokenKind) -> bool {
         by += 1
     }
     return false
+}
+
+fn header_at(m: *Mistake) -> int {
+    by := -1
+    while !(kind_at(m, by) in .{.if, .for, .while, .switch, .lbrace, .rbrace, .semi, .eof}) {
+        by -= 1
+    }
+    return by
 }
 
 fn ends_value(m: *Mistake, by: int) -> bool {
@@ -235,6 +272,75 @@ fn spelling_habit(m: *Mistake) -> string {
     return ""
 }
 
+fn member_habit(m: *Mistake) -> string {
+    next := kind_at(m, 0)
+    last := kind_at(m, -1)
+    at := header_at(m)
+    header := kind_at(m, at)
+    declares := word_at(m, -1) in .{"let", "var"}
+    renames := word_at(m, 0) == "as"
+
+    tests := kind_at(m, -2) == .is or kind_at(m, -2) == .period and .is in .{kind_at(m, -3), kind_at(m, -4)}
+    if tests and last == .ident and (renames or next == .in or next == .ident and kind_at(m, 1) in .{.lbrace, .rparen, .then, .and}) {
+        return HOLDS_MEMBER
+    }
+    if header == .if and (declares or word_at(m, -1) == "case") and (kind_at(m, 1) in .{.period, .dcolon} or kind_at(m, -2) == .lparen and kind_at(m, -4) == .period) {
+        return HOLDS_MEMBER
+    }
+    if header == .if and next == .eq and kind_at(m, at + 2) == .period and word_at(m, at + 1) in .{"let", "var", "case"} {
+        return HOLDS_MEMBER
+    }
+
+    named := header == .switch and (renames or next == .dassign or next == .lbrace and (last == .pipe or kind_at(m, -2) == .in))
+    bound := next == .fat_arrow and (last == .pipe or kind_at(m, -2) == .in) or next == .pipe and last == .fat_arrow
+    listed := declares and kind_at(m, -2) == .lparen or next == .colon and kind_at(m, -2) == .lparen
+    if next == .pipe and last == .fat_arrow and kind_at(m, 1) == .star or next == .fat_arrow and last == .pipe and kind_at(m, -3) == .star {
+        return POINTS_TO_MEMBER
+    }
+    if named or bound or listed and kind_at(m, -4) == .period and behind_parens(m, 0) == .fat_arrow {
+        return NAMES_MEMBER
+    }
+    if m.message == PATTERN and (next == .if or word_at(m, 0) in .{"when", "where"}) {
+        return GUARD
+    }
+    if m.message == PATTERN and word_at(m, 0) == "to" or m.message == EXPRESSION and next in .{.in, .lt, .gt, .lte, .gte} and header == .lbrace and ahead(m, .fat_arrow) {
+        return RANGES
+    }
+    behind := last == .ident and next in .{.ident, .lbrace} and kind_at(m, if next == .lbrace then 3 else 1) == .fat_arrow
+    if m.message == PATTERN and !(word_at(m, -1) in .{"case", "_"}) and (renames or behind or next == .dassign and ahead(m, .fat_arrow)) {
+        return NAMES_MEMBER
+    }
+    made := last == .ident and kind_at(m, -2) == .period and kind_at(m, -3) in .{.eq, .dassign, .lparen, .comma, .return}
+    if next == .lbrace and made and m.message != PATTERN and !(word_at(m, -1)[0] in 'A'..='Z') {
+        return MAKES_MEMBER
+    }
+    if m.message == SEPARATOR and next == .fat_arrow and .fat_arrow in .{kind_at(m, -2), if kind_at(m, -2) == .period then kind_at(m, -3) else .eof} {
+        return EMPTY_ARM
+    }
+    return if next == .lbrace and last == .pipe and header in .{.if, .while} then TESTED else ""
+}
+
+fn error_habit(m: *Mistake) -> string {
+    next := kind_at(m, 0)
+    last := kind_at(m, -1)
+    if last == .catch and next == .pipe or kind_at(m, -2) == .catch and last == .ident and next == .lbrace {
+        return NAMES_ERROR
+    }
+    if kind_at(m, -4) == .catch and kind_at(m, -3) == .lparen and last == .rparen and next in .{.lbrace, .fat_arrow} {
+        return NAMES_ERROR
+    }
+
+    joint := word_at(m, 0) in .{"orelse", "or_else"}
+    leaves := kind_at(m, if joint then 1 else 0) in .{.return, .break, .continue}
+    if leaves and (last == .catch or last == .fat_arrow and kind_at(m, -3) == .catch) {
+        return LEAVES
+    }
+    if leaves and (joint or last in .{.or, .or_else}) {
+        return LEAVES_NIL
+    }
+    return if next == .question and m.message == STATEMENT and (starts_line(m, 1) or kind_at(m, 1) in .{.semi, .eof}) then HANDS_ON else ""
+}
+
 fn operator_habit(m: *Mistake) -> string {
     next := kind_at(m, 0)
     last := kind_at(m, -1)
@@ -263,7 +369,13 @@ fn operator_habit(m: *Mistake) -> string {
         return "use `.` instead of `->`; it reaches through a pointer as well"
     }
     if next == .not and ends_value(m, -1) and joined(m) and !ends_type(m) {
-        return "use `!!` to take the value out of an optional, as in `find(3)!!`"
+        return UNWRAPS
+    }
+    if next == .question and m.message == FIELD {
+        return UNWRAPS
+    }
+    if next == .dcolon and joined(m) and byte_at(m, 2) > ' ' {
+        return "use `.` instead of `::`, as in `Side.left`"
     }
     if next != .question or m.message == "expected a parameter name" {
         return ""
@@ -280,21 +392,36 @@ fn operator_habit(m: *Mistake) -> string {
     return if m.message in .{STATEMENT, ITEMS, ARGUMENTS, CLOSING} and ahead(m, .colon) and !in_params(m) then CHOOSES else ""
 }
 
-fn word_habit(m: *Mistake) -> string {
-    if !(m.message in .{STATEMENT, PATTERN}) {
-        return ""
-    }
-    if word_at(m, 0) == "as" {
-        return CONVERTS
-    }
-
-    word := word_at(m, if kind_at(m, -1) == .rbrace then 0 else -1)
-    for habit in HABITS {
+fn hint_for(habits: []Habit, word: string) -> string {
+    for habit in habits {
         if habit.word == word {
             return habit.hint
         }
     }
     return ""
+}
+
+fn word_habit(m: *Mistake) -> string {
+    if word_at(m, 0) == "not" and kind_at(m, 1) == .in {
+        return "`!(…)` turns a whole test around, as in `!(n in 1..=3)`"
+    }
+    if word_at(m, -1) == "not" {
+        return if kind_at(m, -2) == .is then "use `!=` to compare, as in `foe != nil`" else "use `!` instead of `not`"
+    }
+
+    opener := line_opener(m)
+    opener += int(kind_at(m, opener) == .rbrace)
+    hint := hint_for(JOINTS, word_at(m, 0))
+    if hint.len == 0 and kind_at(m, opener + 1) == .lparen and behind_parens(m, opener + 2) == .lbrace {
+        hint = hint_for(HEADERS, word_at(m, opener))
+    }
+    if hint.len != 0 or !(m.message in .{STATEMENT, PATTERN}) {
+        return hint
+    }
+
+    word := word_at(m, if kind_at(m, -1) == .rbrace then 0 else -1)
+    hint = hint_for(HEADERS, word)
+    return if hint.len != 0 then hint else hint_for(HABITS, word)
 }
 
 fn type_habit(m: *Mistake) -> string {
@@ -309,8 +436,11 @@ fn type_habit(m: *Mistake) -> string {
             return ARRAY_TYPE
         }
         if before in .{.eq, .dassign, .lparen, .comma, .return, .in, .lbrack, .not} and (starts_line(m, 0) or next in .{.rparen, .rbrack, .rbrace, .comma, .semi, .eof}) {
-            return if before == .in then IN else "a list of values is `.[1, 2, 3]` where its type is known, and `int.[1, 2, 3]` elsewhere"
+            return if before == .in then IN else LISTED
         }
+    }
+    if next == .lbrace and m.message == "expected `.{` or `.[` after a type" {
+        return if kind_at(m, 1) == .rbrace then "an array starts with zeros, as in `hits: [3]int`" else LISTED
     }
     if next == .range and kind_at(m, 1) == .period and kind_at(m, 2) == .rparen {
         return "a C function with more arguments ends in `..`, as in `extern fn printf(format: cstring, ..) -> i32`"
@@ -371,8 +501,11 @@ fn value_habit(m: *Mistake) -> string {
     if m.message == STATEMENT and last == .rparen and kind_at(m, -2) == .ident and kind_at(m, -3) == .lparen and !ends_value(m, -4) and kind_at(m, -4) != .fn {
         return CONVERTS
     }
-    if next == .lparen and kind_at(m, 1) == .ident and kind_at(m, 2) == .rparen and m.message == "expected a field name after `.`" {
+    if next == .lparen and kind_at(m, 1) == .ident and kind_at(m, 2) == .rparen and m.message == FIELD {
         return CONVERTS
+    }
+    if next == .int and m.message == FIELD {
+        return "an element is `xs[0]`"
     }
     if m.message == EXPRESSION and (next == .colon and last == .lbrack or next == .rbrack and last in .{.colon, .range}) {
         return "a slice is `xs[1..3]`, `xs[..3]` or `xs[1..]`, and `xs[0..]` takes everything; `xs[1:3]` takes 3 elements from index 1 on"
@@ -401,25 +534,25 @@ fn value_habit(m: *Mistake) -> string {
 fn statement_habit(m: *Mistake) -> string {
     next := kind_at(m, 0)
     last := kind_at(m, -1)
-    if last == .for and m.message == "expected a name" {
-        return LOOP
+    if last == .for and m.message == "expected a name" or m.message == "expected `in`" and !(next in .{.ident, .colon}) {
+        return if next == .pipe or ahead(m, .pipe) then EACH else LOOP
     }
-    if m.message == "expected `in`" and !(next in .{.ident, .colon}) {
-        return LOOP
-    }
-    if next == .else and kind_at(m, 1) == .fat_arrow or next == .colon and m.message == PATTERN {
+    if next == .else and kind_at(m, 1) == .fat_arrow or next == .is and m.message == EXPRESSION or m.message == PATTERN {
         return ARM
     }
-    if next == .dassign and m.message in .{BRACE, CLOSING} or m.message == BRACE and word_at(m, -1) in .{"let", "var"} {
+    at := header_at(m)
+    header := kind_at(m, at)
+    declares := next == .dassign or word_at(m, -1) in .{"let", "var"} or last == .ident and next == .ident and kind_at(m, 1) == .eq and ahead(m, .lbrace)
+    if m.message in .{BRACE, CLOSING} and declares and header in .{.if, .while} and at >= line_opener(m) {
         return TESTED
     }
-    if m.message == BRACE and (next == .colon or last == .rparen and next != .lt and !ahead(m, .lbrace)) {
+    if m.message == BRACE and header != .switch and (next in .{.colon, .fat_arrow, .then} or last == .rparen and next != .lt and !ahead(m, .lbrace)) {
         return BRACES
     }
     if last == .pub and m.message == MEMBER {
         return "a struct's fields are always visible, so a field takes no `pub`"
     }
-    if last == .fn and m.message == MEMBER or next == .fn and m.message == "expected `,`, `;` or a new line" {
+    if last == .fn and m.message == MEMBER or next == .fn and m.message == SEPARATOR {
         return METHOD
     }
     return if next == .period and kind_at(m, -2) == .fn then METHOD else ""
@@ -435,6 +568,12 @@ pub fn explain(p: *Parser, src: [*]u8) -> string {
     m := Mistake.{ .src = src, .tokens = p.tokens, .at = at, .end = int(p.end) + 1, .message = message[0:libc.strlen(message)] }
 
     hint := spelling_habit(&m)
+    if hint.len == 0 {
+        hint = member_habit(&m)
+    }
+    if hint.len == 0 {
+        hint = error_habit(&m)
+    }
     if hint.len == 0 {
         hint = operator_habit(&m)
     }
