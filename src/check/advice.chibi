@@ -1,0 +1,535 @@
+package check
+
+import "../kinds"
+
+const TokenKind := kinds.TokenKind
+
+const MAX_STEPS := 4096
+
+enum Origin: u8 {
+    variable,
+    parameter,
+    element,
+    member,
+    counter,
+}
+
+struct Foreign {
+    word: string,
+    next: TokenKind,
+    advice: string,
+}
+
+const MAKES_TEXT := "; `format(\"{}\", x)` makes a text of a value"
+const MAKES_NEW := "; `c_heap.new(Foe)` makes one `Foe`, and `c_heap.alloc(int, 100)` a hundred `int`s"
+const GIVES_BACK := "; `c_heap.free(p)` gives back what `c_heap` made"
+const LENGTH := "; the length of `xs` is `xs.len`"
+const RECEIVER := "; a function names the struct that it works on, as in `fn heal(foe: *Foe)`"
+const COPIES := "; `a[0..] = b[0..]` copies the elements, and `a = b` a whole array or struct"
+const MATH := "; `sqrt`, `sin`, `min` and the other math functions need no package"
+const WRITES := "; `println(\"{} hp\", hp)` prints"
+
+const FOREIGN := Foreign.[
+    .{ "range", .lparen, "; a range is `0..n`, as in `for i in 0..n`" },
+    .{ "len", .lparen, LENGTH },
+    .{ "strlen", .lparen, LENGTH },
+    .{ "str", .lparen, MAKES_TEXT },
+    .{ "String", .lparen, MAKES_TEXT },
+    .{ "sprintf", .lparen, MAKES_TEXT },
+    .{ "snprintf", .lparen, MAKES_TEXT },
+    .{ "strcmp", .lparen, "; `a == b` compares two texts" },
+    .{ "new", .lparen, MAKES_NEW },
+    .{ "malloc", .lparen, MAKES_NEW },
+    .{ "calloc", .lparen, MAKES_NEW },
+    .{ "free", .lparen, GIVES_BACK },
+    .{ "delete", .lparen, GIVES_BACK },
+    .{ "memcpy", .lparen, COPIES },
+    .{ "memmove", .lparen, COPIES },
+    .{ "memset", .lparen, "; `xs[0..] = 0` sets every element" },
+    .{ "this", .period, RECEIVER },
+    .{ "self", .period, RECEIVER },
+    .{ "math", .period, MATH },
+    .{ "Math", .period, MATH },
+    .{ "fmt", .period, WRITES },
+    .{ "console", .period, WRITES },
+    .{ "Console", .period, WRITES },
+    .{ "System", .period, WRITES },
+    .{ "cout", .shl, WRITES },
+]
+
+fn changes_left(kind: TokenKind) -> bool {
+    return kind in .{.addeq, .subeq, .muleq, .diveq, .modeq, .andeq, .oreq, .xoreq}
+}
+
+fn joins(kind: TokenKind) -> bool {
+    return changes_left(kind) or kind in .{.plus, .minus, .star, .slash, .percent, .amp, .pipe, .xor, .eqeq, .neq, .lt, .gt, .lte, .gte}
+}
+
+fn is_text(type: TypeId) -> bool {
+    return type in .{.string, .cstring, .untyped_string}
+}
+
+fn is_typed_number(c: *Checker, type: TypeId) -> bool {
+    return is_number(c, type) and !(type in .{.untyped_int, .untyped_float})
+}
+
+fn kind_before(f: *ParsedFile, token: u32) -> TokenKind {
+    return if token == 0 then .semi else f.tokens.kinds[token - 1]
+}
+
+fn names_value(f: *ParsedFile, token: u32) -> bool {
+    kinds := f.tokens.kinds
+    return kinds[token] == .ident and kind_before(f, token) != .period and !(kinds[token + 1] in .{.period, .lparen, .lbrack, .deref, .unwrap})
+}
+
+fn counts(f: *ParsedFile, token: u32) -> bool {
+    kinds := f.tokens.kinds
+    depth := 0
+    at := token
+    while !(kinds[at] in .{.lbrace, .eof}) {
+        if kinds[at] in .{.range, .range_inclusive} and depth == 0 {
+            return true
+        }
+        depth += int(kinds[at] in .{.lparen, .lbrack}) - int(kinds[at] in .{.rparen, .rbrack})
+        at += 1
+    }
+    return false
+}
+
+fn declaration_of(f: *ParsedFile, token: u32, id: u32) -> u32 {
+    kinds := f.tokens.kinds
+    at := token
+    while at > 2 and token - at < MAX_STEPS {
+        at -= 1
+        if kinds[at] == .fn and kinds[at + 1] == .ident {
+            return 0
+        }
+        if kinds[at] == .ident and f.tokens.ids[at] == id {
+            points := kinds[at - 1] == .amp and kinds[at - 2] in .{.for, .switch}
+            loops := kinds[at - 1] == .for or kinds[at - 1] in .{.switch, .comma} and kinds[at + 1] == .in
+            if points or loops or kinds[at + 1] in .{.colon, .dassign} {
+                return at
+            }
+        }
+    }
+    return 0
+}
+
+fn origin_of(f: *ParsedFile, token: u32) -> Origin {
+    kinds := f.tokens.kinds
+    at := declaration_of(f, token, f.tokens.ids[token])
+    if at == 0 {
+        return .variable
+    }
+    if kinds[at - 1] == .for {
+        return if counts(f, at) then .counter else .element
+    }
+    if kinds[at - 1] == .amp {
+        return .counter
+    }
+    if kinds[at + 1] == .in {
+        return if kinds[at - 1] == .switch then .member else .counter
+    }
+    return if kinds[at + 1] == .colon and kinds[at - 1] in .{.lparen, .comma} then .parameter else .variable
+}
+
+fn write_value(out: *Writer, c: *Checker, f: *ParsedFile, token: u32) {
+    if names_value(f, token) {
+        print_token(out, c, f, token)
+    } else {
+        out.write("x")
+    }
+}
+
+fn write_cast(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, type: TypeId) {
+    out.write(", as in `")
+    print_type(out, c, type)
+    out.write("(")
+    write_value(out, c, f, token)
+    out.write(")`")
+}
+
+fn advise_text(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to: TypeId) {
+    kind := f.tokens.kinds[token]
+    other := if is_text(from) then to else from
+    if kind in .{.plus, .addeq} {
+        out.write("; `format(\"{}{}\", a, b)` joins texts")
+    } else if other == .u8 {
+        out.write("; a single character stands in single quotes, as in `'a'`")
+    } else if kind == .char {
+        out.write("; a text stands in double quotes")
+    } else if to == .cstring and !joins(kind) {
+        out.write("; `cstring(format(\"{}\\0\", x).ptr)` makes a text for C")
+    } else if is_text(to) and is_number(c, from) and !joins(kind) {
+        out.write(MAKES_TEXT)
+    }
+}
+
+fn advise_enum(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to: TypeId) {
+    named := if c.types[to].kind == .enum then to else from
+    other := if named == to then from else to
+    decl := c.types[named].arg0
+    if other == .untyped_int and c.decls[decl].member_count != 0 {
+        out.write("; write the name of the value, as in `.")
+        print_name(out, c, c.members[c.decls[decl].members].name)
+        out.write("`")
+    } else if is_typed_number(c, other) {
+        write_cast(out, c, f, token, if joins(f.tokens.kinds[token]) then other else to)
+    }
+}
+
+fn write_pointer(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, to: TypeId) {
+    origin := origin_of(f, token)
+    out.write(switch origin {
+        .variable => "; `&"
+        .parameter => "; a parameter `"
+        .element => "; `for &"
+        .member => "; `switch &"
+        .counter => "; only a variable has an address, so copy it into one first"
+    })
+    if origin == .counter {
+        return
+    }
+
+    print_token(out, c, f, token)
+    if origin == .parameter {
+        out.write(": ")
+        print_user_type(out, c, to)
+    }
+    out.write(switch origin {
+        .variable => "` points to it"
+        .parameter => "` points to the caller's value"
+        .element => " in …` gives pointers to the elements"
+        _ => " in …` gives a pointer to the member"
+    })
+}
+
+fn advise_pointer(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to: TypeId) {
+    leads_to := if c.types[present_type(c, to)].kind == .pointer then TypeId(c.types[present_type(c, to)].arg0) else .none
+    comes_from := if c.types[from].kind == .pointer then TypeId(c.types[from].arg0) else .none
+    kinds := f.tokens.kinds
+    named := names_value(f, token)
+    if leads_to == from and named {
+        write_pointer(out, c, f, token, to)
+    } else if leads_to == from and kinds[token] == .ident and kinds[token + 1] != .lparen and (kind_before(f, token) == .period or kinds[token + 1] == .lbrack) {
+        out.write("; `&` before it makes a pointer to it")
+    } else if leads_to == from and is_struct(c, from) {
+        out.write("; `c_heap.new(…)` makes a place for it and points there")
+    } else if comes_from == to and named {
+        out.write("; `")
+        print_token(out, c, f, token)
+        out.write(".*` is what it points to")
+    } else if is_number(c, from) and is_number(c, leads_to) and !joins(kinds[token]) and kind_before(f, token) != .eq {
+        out.write("; a pointer leads to a place such as a variable `n`, as in `&n`")
+    } else if is_number(c, from) and is_number(c, leads_to) or is_number(c, to) and is_number(c, comes_from) {
+        out.write("; `p.*` is the value that a pointer `p` leads to")
+    }
+}
+
+fn advise_list(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to: TypeId) {
+    points := is_growable(c, from) or is_slice(c, from)
+    wanted := if c.types[to].kind == .many then TypeId(c.types[to].arg0) else element_of(c, to, 1)
+    if is_soa(c, from) or is_soa(c, to) or !points and !is_array(c, from) or element_of(c, from, 1) != wanted {
+        return
+    }
+
+    if is_growable(c, to) {
+        out.write("; `xs.push_all(ys)` copies elements into a list, and a parameter `[]")
+        print_type(out, c, wanted)
+        out.write("` takes arrays and lists alike")
+    } else if c.types[to].kind == .many {
+        out.write(if points then "; `" else "; `&")
+        write_value(out, c, f, token)
+        out.write(if points then ".ptr` points to the first element" else "` points to the first element")
+    }
+}
+
+fn advise_condition(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, type: TypeId) {
+    kinds := f.tokens.kinds
+    if kinds[token] in .{.int, .char, .string} and kind_before(f, token) in .{.or, .and} {
+        out.write("; compare on both sides, as in `n == 1 or n == 2`")
+    } else if kinds[token] == .int {
+        out.write("; a `bool` is `true` or `false`")
+    } else if is_number(c, type) {
+        out.write("; compare it, as in `")
+        write_value(out, c, f, token)
+        out.write(" != 0`")
+    } else if is_text(type) or is_slice(c, type) or is_growable(c, type) {
+        out.write("; compare its length, as in `")
+        write_value(out, c, f, token)
+        out.write(".len != 0`")
+    }
+}
+
+fn advise_mix(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to: TypeId) {
+    kind := f.tokens.kinds[token]
+    if is_text(from) != is_text(to) and (is_number(c, from) or is_number(c, to)) {
+        advise_text(out, c, f, token, from, to)
+    } else if to == .cstring and from == .string {
+        out.write("; C looks for a zero at the end, as in `cstring(format(\"{}\\0\", ")
+        write_value(out, c, f, token)
+        out.write(").ptr)`")
+    } else if to == .string and from == .cstring {
+        out.write("; `[*]u8(")
+        write_value(out, c, f, token)
+        out.write(")[0:n]` is a text of its first `n` bytes")
+    } else if c.types[to].kind == .enum or c.types[from].kind == .enum {
+        advise_enum(out, c, f, token, from, to)
+    } else if to == .bool and is_number(c, from) and !joins(kind) {
+        advise_condition(out, c, f, token, from)
+    } else if .bool in .{from, to} and (is_float(c, to) or is_float(c, from) and joins(kind)) {
+        out.write("; `if b then 1.0 else 0.0` makes a number of it")
+    } else if from == .bool and is_typed_number(c, to) or joins(kind) and .bool in .{from, to} and is_number(c, if to == .bool then from else to) {
+        write_cast(out, c, f, token, if is_int(c, to) and is_typed_number(c, to) then to else .i64)
+    } else if is_typed_number(c, from) and is_typed_number(c, to) {
+        write_cast(out, c, f, token, if changes_left(kind) or joins(kind) and is_float(c, from) then from else to)
+    } else if .nil in .{from, to} {
+        out.write("; only an optional such as `?")
+        print_user_type(out, c, if to == .nil then from else to)
+        out.write("` can be `nil`")
+    } else if c.types[from].kind == .error and to != .type and !joins(kind) {
+        out.write("; the result of a function that can fail starts with `!`, as in `-> !")
+        print_user_type(out, c, to)
+        out.write("`")
+    } else if is_tuple(c, to) {
+        out.write("; several values stand side by side, as in `return a, b`")
+    } else if .pointer in .{c.types[from].kind, c.types[present_type(c, to)].kind} {
+        advise_pointer(out, c, f, token, from, to)
+    } else {
+        advise_list(out, c, f, token, from, to)
+    }
+}
+
+fn advise_operator(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, type: TypeId) {
+    kind := f.tokens.kinds[token]
+    if is_text(type) and kind in .{.plus, .addeq} {
+        out.write("; `format(\"{}{}\", a, b)` joins texts")
+    } else if is_growable(c, type) and kind in .{.plus, .addeq} {
+        out.write("; `xs.push(x)` adds an element")
+    } else if is_float(c, type) and kind in .{.percent, .modeq} {
+        out.write("; `x - floor(x / y) * y` is the rest")
+    }
+}
+
+fn write_guess(out: *Writer, c: *Checker, guess: NameId) {
+    if guess != .none {
+        out.write("; did you mean `")
+        print_name(out, c, guess)
+        out.write("`?")
+    }
+}
+
+fn starts_statement(f: *ParsedFile, token: u32) -> bool {
+    if kind_before(f, token) in .{.lbrace, .rbrace, .semi} {
+        return true
+    }
+
+    pos := f.tokens.starts[token]
+    while pos > 0 and f.src[pos - 1] in .{' ', '\t'} {
+        pos -= 1
+    }
+    return pos == 0 or f.src[pos - 1] == '\n'
+}
+
+fn is_choice(c: *Checker, name: NameId) -> bool {
+    if !may_search(c) {
+        return false
+    }
+    for decl in 1..u32(c.decls.len) {
+        if c.decls[decl].kind == .enum and c.decls[decl].phase >= PHASE_RESOLVED and find_member(c, decl, name) != NO_SLOT {
+            return true
+        }
+    }
+    return false
+}
+
+fn advise_name(out: *Writer, c: *Checker, d: *Diagnostic) {
+    f := c.files[d.file]
+    kinds := f.tokens.kinds
+    token := d.token
+    next := kinds[token + 1]
+    if kinds[token] != .ident {
+        write_guess(out, c, d.guess)
+        return
+    }
+
+    id := NameId(f.tokens.ids[token])
+    word := name_text(c, id)
+    for row in FOREIGN {
+        if row.next == next and row.word == word {
+            out.write(row.advice)
+            return
+        }
+    }
+    if token > 1 and kinds[token - 1] == .star and kinds[token - 2] == .ident and next == .eq {
+        out.write("; the type comes after the name, as in `")
+        print_token(out, c, f, token)
+        out.write(": *")
+        print_token(out, c, f, token - 2)
+        out.write(" = …`")
+        return
+    }
+    if !(next in .{.lparen, .period, .eq}) and is_choice(c, c.names.plain_name(id)) {
+        out.write("; did you mean `.")
+        print_token(out, c, f, token)
+        out.write("`?")
+        return
+    }
+    if d.guess == .none and next == .eq and starts_statement(f, token) {
+        out.write("; `")
+        print_token(out, c, f, token)
+        out.write(" := …` declares a variable")
+        return
+    }
+    write_guess(out, c, d.guess)
+}
+
+fn advise_member(out: *Writer, c: *Checker, d: *Diagnostic) {
+    word := name_text(c, NameId(d.arg))
+    guess := guess_member(c, d)
+    if guess != .none {
+        write_guess(out, c, guess)
+    } else if word in .{"to_string", "toString", "str", "String"} {
+        out.write(MAKES_TEXT)
+    } else if word == "new" and is_struct(c, TypeId(d.arg2)) {
+        out.write("; `")
+        print_user_type(out, c, TypeId(d.arg2))
+        out.write(".{ … }` makes a value, and `c_heap.new(…)` a place for one")
+    } else if word in .{"is_empty", "isEmpty", "empty"} {
+        out.write("; `xs.len == 0` is true for an empty list")
+    }
+}
+
+fn advise_literal(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, type: TypeId) {
+    if type != .string and (is_array(c, type) or is_slice(c, type) or is_growable(c, type)) {
+        empty := f.tokens.kinds[token + 1] == .rbrace
+        if empty and is_array(c, type) {
+            out.write("; without a value its elements start at zero")
+        } else {
+            out.write(if empty then "; an empty one is `.[]`" else "; its values stand in brackets, as in `.[1, 2, 3]`")
+        }
+    } else if c.types[type].kind == .pointer {
+        out.write("; `c_heap.new(…)` makes a place for a value and points there")
+    }
+}
+
+fn advise_number(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, value: u32, type: TypeId) {
+    if c.exacts.is_int(value) or !is_int(c, type) {
+        return
+    }
+
+    beside := joins(f.tokens.kinds[token])
+    out.write(if beside then "; convert the other side first, as in `f32(x)`" else "; a type such as `f32` takes fractions")
+}
+
+fn is_variable(c: *Checker, d: *Diagnostic) -> bool {
+    if d.kind == .duplicate {
+        return c.decls[d.arg2].kind == .var
+    }
+    f := c.files[d.file]
+    earlier := f.nodes.tokens[d.arg2]
+    return f.tokens.kinds[earlier + 1] == .dassign and kind_before(f, earlier) != .const
+}
+
+fn write_hindrance(out: *Writer, c: *Checker, f: *ParsedFile, token: u32) {
+    kinds := f.tokens.kinds
+    if kinds[token] != .ident or kinds[token + 1] != .lparen {
+        out.write("`&` can't take its address")
+        return
+    }
+
+    fills := NameId(f.tokens.ids[token]) in NameId.push..=NameId.extend
+    out.write("`")
+    print_token(out, c, f, token)
+    out.write(if fills then "` can't change it" else "` can't get a pointer to it")
+}
+
+fn write_advice(out: *Writer, c: *Checker, d: *Diagnostic) {
+    f := c.files[d.file]
+    kinds := f.tokens.kinds
+    token := d.token
+    switch d.kind {
+        .mismatch => advise_mix(out, c, f, token, as_array(c, TypeId(d.arg)), as_array(c, TypeId(d.arg2)))
+        .unused => out.write(if kinds[token] == .eqeq then "; `a = b` assigns" else "; discard it with `_ = ...`")
+        .bad_operator => advise_operator(out, c, f, token, TypeId(d.arg))
+        .not_bool => advise_condition(out, c, f, token, TypeId(d.arg))
+        .unknown_name => advise_name(out, c, d)
+        .no_member => advise_member(out, c, d)
+        .not_struct => advise_literal(out, c, f, token, as_array(c, TypeId(d.arg2)))
+        .does_not_fit => advise_number(out, c, f, token, d.arg, TypeId(d.arg2))
+        .no_conversion => {
+            if is_struct(c, TypeId(d.arg2)) {
+                out.write("; `")
+                print_user_type(out, c, TypeId(d.arg2))
+                out.write(".{ … }` makes one")
+            }
+        }
+        .no_text => {
+            if name_text(c, NameId(f.tokens.ids[token])) in .{"println", "eprintln"} {
+                out.write("; `")
+                print_token(out, c, f, token)
+                out.write("(\"\")` ends the line")
+            }
+        }
+        .field_count => {
+            if d.arg2 < d.arg {
+                out.write("; named fields, as in `.{ .hp = 3 }`, may leave out those with a default")
+            }
+        }
+        .index_range => {
+            if c.exacts.sign(d.arg) < 0 and c.types[d.arg2].kind != .many {
+                out.write("; `xs[xs.len - 1]` is the last element")
+            }
+        }
+        .duplicate, .shadow => {
+            if d.kind == .shadow and f.nodes.tokens[d.arg2] == token {
+                out.write("; this code is placed more than once, and braces around it keep the copies apart")
+            } else if kinds[token + 1] == .dassign and kind_before(f, token) != .const and is_variable(c, d) {
+                out.write("; `")
+                print_token(out, c, f, token)
+                out.write(" = …` assigns to it")
+            }
+        }
+        .variable => {
+            if token > 1 and kinds[token - 1] == .lbrack and kinds[token + 1] == .rbrack and !(kinds[token - 2] in .{.ident, .rparen, .rbrack, .period}) {
+                out.write("; `const ")
+                print_token(out, c, f, token)
+                out.write(" := …` makes a constant, and a list such as `[..]int` takes any number of elements")
+            }
+        }
+        .assign_loop_variable => {
+            at := declaration_of(f, token + 1, d.arg)
+            if at != 0 and kinds[at - 1] == .amp {
+                out.write("; `")
+                print_name(out, c, NameId(d.arg))
+                out.write(".* = …` changes what it points to")
+            } else {
+                out.write("; a `while` loop with its own variable can skip ahead")
+            }
+        }
+        .assign_param => {
+            at := declaration_of(f, token + 1, d.arg)
+            if at != 0 and kinds[at + 2] == .star and kinds[token + 1] == .eq {
+                out.write("; `")
+                print_name(out, c, NameId(d.arg))
+                out.write(".* = …` changes what it points to")
+            } else {
+                out.write("; copy it into a variable, or take a pointer to change the caller's value")
+            }
+        }
+        .assign_constant => {
+            if !c.decls[d.arg2].flags.imported and c.decls[d.arg2].type != .type {
+                out.write("; `")
+                print_name(out, c, NameId(d.arg))
+                out.write(" := …` makes a variable")
+            }
+        }
+        .address_param, .address_loop_variable, .address_element, .address_member => write_hindrance(out, c, f, token)
+        .no_value => {
+            if kinds[token] == .star {
+                out.write("; a line that starts with `*` goes on with the line before, and `p.*` dereferences")
+            }
+        }
+        _ => assert(false)
+    }
+}

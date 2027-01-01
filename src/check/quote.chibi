@@ -6,30 +6,25 @@ import "../lexer"
 import "../libc"
 import "../parser"
 
-fn mark_slot_file(c: *Checker, file: u32) {
-    at := u32(c.body.code.slots.len) - c.body.first_slot
-    if c.body.foreign_from == NO_SLOT {
-        c.body.foreign_from = at
-    }
-    c.slot_points.push(at)
-    c.slot_points.push(file)
+fn mark_slots(c: *Checker, first: u32, past: u32, file: u32) {
+    c.body.foreign_from = min(c.body.foreign_from, first)
+    c.slot_files.push(SlotFile.{ first, past, file })
 }
 
-@noinline fn foreign_temp(c: *Checker, type: TypeId) -> u32 {
-    mark_slot_file(c, c.body.home)
-    slot := add_slot(c, type, c.decls[c.body.decl].root)
-    mark_slot_file(c, c.body.file)
-    return slot
+fn mark_slot_file(c: *Checker, file: u32) {
+    mark_slots(c, u32(c.body.code.slots.len) - c.body.first_slot, NO_SLOT, file)
 }
 
 @noinline fn foreign_file(c: *Checker, slot: u32) -> u32 {
-    file := c.body.home
-    k := c.body.points
-    while k < c.slot_points.len and c.slot_points[k] <= slot {
-        file = c.slot_points[k + 1]
-        k += 2
+    k := u32(c.slot_files.len)
+    while k > c.body.points {
+        k -= 1
+        marked := c.slot_files[k]
+        if slot >= marked.first and slot < marked.past {
+            return marked.file
+        }
     }
-    return file
+    return c.body.home
 }
 
 fn code_handle(c: *Checker, o: Operand) -> u32 {
@@ -519,28 +514,51 @@ fn placed_kinds(c: *Checker, v: CodeValue, parent: NodeKind) -> [*]NodeKind {
     return kinds.ptr - int(v.begin)
 }
 
-fn walk_items(c: *Checker, decl: u32, v: CodeValue) {
-    nodes := c.files[v.file].nodes
-    from := v.begin
-    first := v.begin
-    past := v.begin
-    for end in nodes.top_ends[v.first_item:v.nitems] {
+fn walk_items(c: *Checker, decl: u32, begin: u32, end: u32, item_ends: []u32) {
+    kinds := c.files[c.body.file].nodes.kinds
+    from := begin
+    first := begin
+    past := begin
+    for item_end in item_ends {
         if past == first {
-            past = site_end(nodes.kinds, first) + 1
+            past = site_end(kinds, first) + 1
         }
-        if end < past {
+        if item_end < past {
             continue
         }
 
-        if nodes.kinds[end - 1] in .{.const_init, .const_type_init} {
+        if kinds[item_end - 1] in .{.const_init, .const_type_init} {
             walk(c, decl, from, first)
-            local_const(c, v.file, first, end - 1)
-            from = end
+            local_const(c, c.body.file, first, item_end - 1)
+            from = item_end
         }
-        first = end
-        past = end
+        first = item_end
+        past = item_end
     }
-    walk(c, decl, from, v.end)
+    walk(c, decl, from, end)
+}
+
+fn is_parsed(c: *Checker) -> bool {
+    return c.placing != 0 and in_body(c) and c.codes[c.placing - 1].parsed and c.codes[c.placing - 1].file == c.body.file
+}
+
+@noinline fn walk_parsed(c: *Checker, decl: u32, begin: u32, end: u32) {
+    f := c.files[c.body.file]
+    first := item_after(f.nodes.top_ends, 0, f.top_count, begin)
+    past := item_after(f.nodes.top_ends, 0, f.top_count, end)
+    walk_items(c, decl, begin, end, f.nodes.top_ends[first..past])
+}
+
+@noinline fn walk_parsed_copy(c: *Checker, decl: u32, begin: u32, end: u32, token: u32) {
+    m := c.stack.len
+    c.stack.reserve(int(end - begin + 2))
+    push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.block_start)), u32(c.scope.len))
+    walk_parsed(c, decl, begin, end)
+    if c.defers.len != c.body.defers {
+        end_defers(c, m, token)
+    }
+    pop_to(c, m)
+    push(c, token, OPERAND_STMT, 0)
 }
 
 @noinline fn place_walk(c: *Checker, decl: u32, handle: u32, token: u32, parent: u32) {
@@ -575,7 +593,7 @@ fn walk_items(c: *Checker, decl: u32, v: CodeValue) {
     }
     c.stack.reserve(int(v.end - v.begin + 1))
     if in_body(c) and v.kind != .expr {
-        walk_items(c, decl, v)
+        walk_items(c, decl, v.begin, v.end, c.files[v.file].nodes.top_ends[v.first_item:v.nitems])
     } else {
         walk(c, decl, v.begin, v.end)
     }

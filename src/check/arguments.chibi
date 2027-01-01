@@ -503,7 +503,7 @@ fn list_elem(c: *Checker, type: TypeId) -> TypeId {
     if !is_value_type(type) {
         return .none
     }
-    list := if is_vector(c, type) then lane_array(c, type) else type
+    list := as_array(c, type)
     listed := is_slice(c, list) or is_array(c, list) or is_growable(c, list)
     return if listed and !is_soa(c, list) then element_of(c, list, 1) else .none
 }

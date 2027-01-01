@@ -1783,7 +1783,7 @@ fn holds_letters(c: *Checker, type: TypeId) -> bool {
     at := first_arg + int(k >= LIST_PRINTS)
     count := first_arg + nargs - at - 1
     if count < 0 {
-        report(c, file, token, .arg_count_variadic, u32(at + 1 - first_arg), u32(nargs))
+        report(c, file, token, .no_text)
         return poison
     }
 

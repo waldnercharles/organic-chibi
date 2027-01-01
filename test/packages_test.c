@@ -358,7 +358,7 @@ static const Project REFUSED[] = {
       "package foes\n"
       "pub const MOST := 4\n"
       "pub fn a() { }\n",
-      "main.chibi:2:6: `MOST` is a constant, so it can't be assigned\n"
+      "main.chibi:2:6: `MOST` is a constant, so it can't be assigned; `MOST := …` makes a variable\n"
       "main.chibi:3:6: only a variable, a field, an element or `p.*` can be assigned to\n" },
     { "wrong argument to a function of a package", "run main.chibi", 1, false,
       "-- main.chibi\n"
@@ -375,7 +375,7 @@ static const Project REFUSED[] = {
       "pub fn b() { }\n"
       "pub struct Foe { hp: int }\n",
       "main.chibi:2:8: `untyped string` and `int` don't mix without a conversion\n"
-      "main.chibi:3:6: wrong number of arguments: expected 1, found 0\n"
+      "main.chibi:3:6: `a` needs a value for `n`, which has no default\n"
       "main.chibi:5:7: `untyped integer` and `foes.Foe` don't mix without a conversion\n"
       "main.chibi:6:12: `fn() -> void` and `foes.Foe` don't mix without a conversion\n"
       "main.chibi:7:10: `foes.Foe` and `int` don't mix without a conversion\n" },
@@ -1339,8 +1339,8 @@ static const Project DOT_CALLS[] = {
       "main.chibi:10:7: `loop_` depends on itself through `looped`\n"
       "main.chibi:17:5: `Foe` has no member `speed`\n"
       "main.chibi:18:12: `untyped string` and `int` don't mix without a conversion\n"
-      "main.chibi:19:5: wrong number of arguments: expected 2, found 1\n"
-      "main.chibi:20:5: wrong number of arguments: expected 1, found 2\n"
+      "main.chibi:19:5: `strike` needs a value for `n`, which has no default\n"
+      "main.chibi:20:5: `heal2` takes no argument after `n`\n"
       "main.chibi:22:5: `Foe` has no member `strike`; the function `strike` needs a call, as in `.strike()`\n"
       "main.chibi:23:10: `Foe` has no member `strike`; the function `strike` needs a call, as in `.strike()`\n"
       "main.chibi:24:5: `Foe` has no member `nothing`\n" },
@@ -1570,15 +1570,15 @@ static const Project DOT_CALLS[] = {
       "    run(&foe, .by = 1)\n"
       "}\n"
       "each(hit)\n",
-      "main.chibi:10:1: wrong number of arguments: expected 2, found 0\n"
-      "main.chibi:11:1: wrong number of arguments: expected 2, found 3\n"
+      "main.chibi:10:1: `strike` needs a value for `f`, which has no default\n"
+      "main.chibi:11:1: `strike` takes no argument after `by`\n"
       "main.chibi:12:15: `hit` has no parameter `down`, only `f` and `by`\n"
       "main.chibi:13:14: `untyped string` and `int` don't mix without a conversion\n"
       "main.chibi:14:1: `strike` needs a value for `f`, which has no default\n"
-      "main.chibi:15:1: wrong number of arguments: expected 2, found 1\n"
+      "main.chibi:15:1: `plus` needs a value for `y`, which has no default\n"
       "main.chibi:16:15: `x` is already set at 16:11\n"
-      "main.chibi:17:6: expected a value\n"
-      "main.chibi:18:1: wrong number of arguments: expected 0, found 1\n"
+      "main.chibi:17:6: this call has no value, because its function returns nothing\n"
+      "main.chibi:18:1: `none` takes no arguments\n"
       "main.chibi:19:1: this value is not used; discard it with `_ = ...`\n"
       "main.chibi:21:1: wrong number of arguments: expected 2, found 1\n"
       "main.chibi:22:13: a function value doesn't keep the names of its parameters; write these arguments without names\n"
@@ -1799,6 +1799,40 @@ static const Project MACROS[] = {
       "pub fn declare() -> code => parse(TEXT)\n"
       "const TEXT := \"fn one() -> int { return base() + hidden() }\\nfn one_more() -> int { return one() + 1 }\\n$for i in 0..1 { fn deeper() -> int { return base() } }\\n\"\n",
       "45 46\n" },
+    { "a macro that returns, copies structs and loops in a function of another file", "run main.chibi", 0, false,
+      "-- main.chibi\n"
+      "import \"lib\"\n"
+      "fn best_of(foes: []lib.Foe) -> lib.Foe {\n"
+      "    best: lib.Foe\n"
+      "    $lib.strongest(foes, best)\n"
+      "    return best\n"
+      "}\n"
+      "fn divide(a: int, b: int) -> (q: int, r: int) {\n"
+      "    q = a / b\n"
+      "    if q == 3 { $lib.leave() }\n"
+      "    r = a % b\n"
+      "    return\n"
+      "}\n"
+      "foes := lib.Foe.[.{ 3, .[1, 2, 3] }, .{ 7, .[4, 5, 6] }]\n"
+      "best := best_of(foes[0..])\n"
+      "println(\"{} {} {}\", best.hp, best.at[1], foes[1].hp)\n"
+      "q, r := divide(7, 2)\n"
+      "println(\"{} {}\", q, r)\n"
+      "q, r = divide(9, 2)\n"
+      "println(\"{} {}\", q, r)\n"
+      "-- lib/a.chibi\n"
+      "package lib\n"
+      "pub struct Foe { hp: int, at: [3]f32 }\n"
+      "pub fn strongest(foes: code, best: code) -> code => $code {\n"
+      "    for foe in $foes {\n"
+      "        copy := foe\n"
+      "        copy.hp += 1\n"
+      "        copy.at[1] *= 2\n"
+      "        if copy.hp > $(best).hp { $best = copy }\n"
+      "    }\n"
+      "}\n"
+      "pub fn leave() -> code => $code { return }\n",
+      "8 10 7\n3 0\n4 1\n" },
     { "a struct that a macro makes", "run main.chibi", 0, false,
       "-- main.chibi\n"
       "import \"lib\"\n"
@@ -2340,7 +2374,7 @@ static const Project MESSAGES[] = {
       "main.chibi:7:10: `foes.Foe` and `int` don't mix without a conversion\n"
       "main.chibi:9:13: `[..]foes.Foe` and `string` don't mix without a conversion\n"
       "main.chibi:10:11: `*Foe` and `*foes.Foe` don't mix without a conversion\n"
-      "main.chibi:11:6: wrong number of arguments: expected 2, found 0\n"
+      "main.chibi:11:6: `hurt` needs a value for `foe`, which has no default\n"
       "main.chibi:12:6: the package `foes` has no member `nothing`\n"
       "main.chibi:13:27: `untyped integer` and `foes.Stack(Foe)` don't mix without a conversion\n"
       "main.chibi:15:5: `foes.Foe` has no member `nothing`\n"
@@ -2596,7 +2630,7 @@ static const Project MESSAGES[] = {
       "main.chibi:2:5: this function returns nothing, so `return` takes no value\n"
       "main.chibi:5:5: this function returns nothing, so `return` takes no value\n"
       "main.chibi:7:23: this function returns nothing, so `=>` takes no value\n"
-      "main.chibi:11:15: expected a value\n" },
+      "main.chibi:11:15: this call has no value, because its function returns nothing\n" },
     { "what follows from a missing result", "run main.chibi", 1, false,
       "-- main.chibi\n"
       "import \"geo\"\n"

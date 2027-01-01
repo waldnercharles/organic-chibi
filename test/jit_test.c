@@ -13702,6 +13702,50 @@ TEST_CASE(brief_locals)
     return true;
 }
 
+static const char *const GENERATED_BODIE_FUNCTIONS[] = { "gb_rounds", "gb_branches", "gb_results", "gb_copies" };
+
+static const CallCase GENERATED_BODIE_CASES[] = {
+    { "gb_rounds", 0, 0, 4284, 0 },
+    { "gb_rounds", 1, 1, 4230, 0 },
+    { "gb_rounds", 2, 3, 570, 0 },
+    { "gb_rounds", 3, 2, 570, 0 },
+    { "gb_rounds", 4, 4, 4204, 0 },
+    { "gb_branches", 0, 0, 64, 0 },
+    { "gb_branches", 1, 1, 99, 0 },
+    { "gb_branches", 2, 3, 166, 0 },
+    { "gb_branches", 3, 2, 137, 0 },
+    { "gb_branches", 4, 4, 76, 0 },
+    { "gb_results", 0, 0, 500000, 0 },
+    { "gb_results", 1, 1, 510102, 0 },
+    { "gb_results", 2, 3, 520204, 0 },
+    { "gb_results", 3, 2, 530300, 0 },
+    { "gb_results", 4, 4, 40400, 0 },
+    { "gb_copies", 0, 0, 1211, 0 },
+    { "gb_copies", 1, 1, 4031, 0 },
+    { "gb_copies", 2, 3, 7231, 0 },
+    { "gb_copies", 3, 2, 7231, 0 },
+    { "gb_copies", 4, 4, 1211, 0 },
+};
+
+TEST_CASE(generated_bodies)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, GENERATED_BODIES));
+    for (size_t k = 0; k < sizeof GENERATED_BODIE_CASES / sizeof GENERATED_BODIE_CASES[0]; k++) {
+        CallCase t = GENERATED_BODIE_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, GENERATED_BODIE_FUNCTIONS, sizeof GENERATED_BODIE_FUNCTIONS / sizeof GENERATED_BODIE_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -13837,6 +13881,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(generated_bodies);
     RUN_TEST_CASE(brief_locals);
     RUN_TEST_CASE(jumping_arguments);
     RUN_TEST_CASE(jumping_calls);

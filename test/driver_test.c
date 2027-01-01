@@ -2296,16 +2296,16 @@ static const char BAD_NILS_ERRORS[] =
     "%1$s/bad_nils.chibi:7:30: `?cstring` and `?*struct nl_thing` don't mix without a conversion\n"
     "%1$s/bad_nils.chibi:8:25: `untyped integer` and `*struct nl_thing` don't mix without a conversion\n"
     "%1$s/bad_nils.chibi:9:99: `?*struct nl_thing` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
-    "%1$s/bad_nils.chibi:10:12: wrong number of arguments: expected 3, found 1\n"
-    "%1$s/bad_nils.chibi:11:12: wrong number of arguments: expected 3, found 4\n"
-    "%1$s/bad_nils.chibi:12:25: `i32` is never nil\n"
-    "%1$s/bad_nils.chibi:13:21: `cstring` is never nil\n"
+    "%1$s/bad_nils.chibi:10:12: `nl_draw` needs a value for `from`, which has no default\n"
+    "%1$s/bad_nils.chibi:11:12: `nl_draw` takes no argument after `name`\n"
+    "%1$s/bad_nils.chibi:12:25: `i32` is never nil; a `?i32` may be\n"
+    "%1$s/bad_nils.chibi:13:21: `cstring` is never nil; a `?cstring` may be\n"
     "%1$s/bad_nils.chibi:14:26: `?cstring` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
-    "%1$s/bad_nils.chibi:15:26: `cstring` is never nil\n"
-    "%1$s/bad_nils.chibi:16:49: `cstring` is never nil\n"
-    "%1$s/bad_nils.chibi:17:24: `cstring` is never nil\n"
-    "%1$s/bad_nils.chibi:18:21: `[*]f32` is never nil\n"
-    "%1$s/bad_nils.chibi:19:20: `*sh_point` is never nil\n"
+    "%1$s/bad_nils.chibi:15:26: `cstring` is never nil; a `?cstring` may be\n"
+    "%1$s/bad_nils.chibi:16:49: `cstring` is never nil; a `?cstring` may be\n"
+    "%1$s/bad_nils.chibi:17:24: `cstring` is never nil; a `?cstring` may be\n"
+    "%1$s/bad_nils.chibi:18:21: `[*]f32` is never nil; a `?[*]f32` may be\n"
+    "%1$s/bad_nils.chibi:19:20: `*sh_point` is never nil; a `?*sh_point` may be\n"
     "%1$s/bad_nils.chibi:20:19: `?cstring` may be nil, so it needs `!!`, `??` or a check against `nil` first; `?? nil` passes it as it is\n";
 
 static const char CACHED_H[] =
@@ -5332,7 +5332,7 @@ TEST_CASE(names_c_calls_that_end_the_compiler)
           "const SIX: i32 = small(6) + 1.5\n",
           "%1$s:4:17: `abort` would end the compiler, so compile-time code can't call it, needed for `FOUR` at %1$s:8:7\n"
           "%1$s:5:19: `execv` would end the compiler, so compile-time code can't call it, needed for `FIVE` at %1$s:9:7\n"
-          "%1$s:10:27: 1.5 does not fit in `i32`\n", 1, 0 },
+          "%1$s:10:27: 1.5 does not fit in `i32`; convert the other side first, as in `f32(x)`\n", 1, 0 },
         { "extern fn fork() -> i32\n"
           "extern fn abort()\n"
           "extern fn exit(status: i32)\n"

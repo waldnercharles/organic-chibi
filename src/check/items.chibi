@@ -325,8 +325,7 @@ fn bind_loop_variable(c: *Checker, file: u32, node: u32, name: NameId, slot: u32
 
 fn name_loop_variable(c: *Checker, file: u32, node: u32, slot: u32) {
     name := node_name(c, file, node)
-    slot_at(c, slot).name = name
-    slot_at(c, slot).node = node
+    name_slot(c, file, node, name, slot)
     bind_loop_variable(c, file, node, name, slot)
 }
 

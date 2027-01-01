@@ -1093,10 +1093,10 @@ static const Case ERRORS[] = {
         "fn cast(x: u8, k: int) -> u8 {\n"
         "    return x + int(if k == 0 then 1 else 2)\n"
         "}\n",
-        "a:5:14: `int` and `u8` don't mix without a conversion\n"
-        "a:11:14: `int` and `u8` don't mix without a conversion\n"
-        "a:14:14: `i32` and `f32` don't mix without a conversion\n"
-        "a:17:14: `int` and `u8` don't mix without a conversion\n"
+        "a:5:14: `int` and `u8` don't mix without a conversion, as in `u8(x)`\n"
+        "a:11:14: `int` and `u8` don't mix without a conversion, as in `u8(x)`\n"
+        "a:14:14: `i32` and `f32` don't mix without a conversion, as in `f32(x)`\n"
+        "a:17:14: `int` and `u8` don't mix without a conversion, as in `u8(x)`\n"
         "fn f(x: i32, k: int) -> i32\n"
         "fn g(x: u8, k: int) -> u8\n"
         "fn h(x: i32, k: int) -> i32\n"
@@ -1227,7 +1227,7 @@ static const Case ERRORS[] = {
       "a:10:5: `extern` belongs at the top level of a file, outside every function\n"
       "a:13:8: `count` is already declared at a:6:8\n"
       "a:14:12: unknown name `Missing`\n"
-      "a:15:12: expected a constant, but `count` is a variable\n"
+      "a:15:12: expected a constant, but `count` is a variable; `const count := …` makes a constant, and a list such as `[..]int` takes any number of elements\n"
       "extern s = ?\n"
       "extern f: extern fn(int) -> int\n"
       "extern v: [16]u8\n"
@@ -1397,7 +1397,7 @@ static const Case ERRORS[] = {
       "a:13:10: `*void` can't be indexed\n"
       "a:14:16: `*void` gives a generic parameter no type; `bitcast` it to a typed pointer first\n"
       "a:15:12: `*void` gives a generic parameter no type; `bitcast` it to a typed pointer first\n"
-      "a:16:16: `*void` is never nil\n"
+      "a:16:16: `*void` is never nil; a `?*void` may be\n"
       "a:22:13: `*void` becomes `*S` only through `bitcast`\n"
       "a:23:16: `*void` becomes `[*]u8` only through `bitcast`\n"
       "struct S { x: i32 }\n"
@@ -1440,8 +1440,8 @@ static const Case ERRORS[] = {
       "a:3:15: a number becomes a `bool` through a comparison, as in `x != 0`\n"
       "a:4:15: a number becomes a `bool` through a comparison, as in `x != 0`\n"
       "a:5:15: a number becomes a `bool` through a comparison, as in `x != 0`\n"
-      "a:6:13: `bool` and `u8` don't mix without a conversion\n"
-      "a:7:12: `bool` and `u8` don't mix without a conversion\n"
+      "a:6:13: `bool` and `u8` don't mix without a conversion, as in `u8(b)`\n"
+      "a:7:12: `bool` and `u8` don't mix without a conversion, as in `u8(b)`\n"
       "fn f(x: int, b: bool, y: f32) -> u8\n" },
     { "import \"std/bits\"\n"
       "struct S { a: int }\n"
@@ -1476,9 +1476,9 @@ static const Case ERRORS[] = {
       "a:13:26: `bits.count_ones` takes an integer, found `bool`\n"
       "a:14:15: `trailing_zeros` is a function, so it can't be used here\n"
       "a:15:26: 18446744073709551615 does not fit in `int`\n"
-      "a:16:30: expected a value\n"
+      "a:16:30: this call has no value, because its function returns nothing\n"
       "a:17:26: expected a value\n"
-      "a:18:18: `int` and `u8` don't mix without a conversion\n"
+      "a:18:18: `int` and `u8` don't mix without a conversion, as in `u8(x)`\n"
       "a:19:10: this value is not used; discard it with `_ = ...`\n"
       "a:20:35: `count_ones` is a function, so it can't be used here\n"
       "a:21:35: `bits.leading_zeros` takes an integer, found `Color`\n"
@@ -1511,7 +1511,7 @@ static const Case ERRORS[] = {
       "}\n",
       "a:4:15: wrong number of arguments: expected 2, found 1\n"
       "a:5:15: wrong number of arguments: expected 2, found 3\n"
-      "a:6:15: `u64` and `i32` don't mix without a conversion\n"
+      "a:6:15: `u64` and `i32` don't mix without a conversion, as in `i32(x)`\n"
       "a:7:28: `bits.add_overflow` takes an integer, found `f32`\n"
       "a:8:31: `bits.add_overflow` takes an integer, found `untyped float`\n"
       "a:9:28: `bits.mul_overflow` takes an integer, found `bool`\n"
@@ -1586,17 +1586,17 @@ static const Case ERRORS[] = {
       "a:2:12: expected a constant\n"
       "a:5:5: wrong number of arguments: expected 1, found 0\n"
       "a:6:5: wrong number of arguments: expected 1, found 2\n"
-      "a:7:12: expected `bool`, found `int`\n"
+      "a:7:12: expected `bool`, found `int`; compare it, as in `x != 0`\n"
       "a:8:12: expected `bool`, found `S`\n"
       "a:9:12: expected a value\n"
       "a:10:10: `assert` is a function, so it can't be used here\n"
       "a:11:12: unknown name `missing`\n"
-      "a:12:12: expected `bool`, found `untyped integer`\n"
-      "a:13:10: expected a value\n"
+      "a:12:12: expected `bool`, found `untyped integer`; a `bool` is `true` or `false`\n"
+      "a:13:10: this call has no value, because its function returns nothing\n"
       "a:14:12: expected a value\n"
       "a:15:12: `assert` is a function, so it can't be used here\n"
-      "a:16:18: expected `bool`, found `int`\n"
-      "a:17:9: expected a value\n"
+      "a:16:18: expected `bool`, found `int`; compare it, as in `x != 0`\n"
+      "a:17:9: this call has no value, because its function returns nothing\n"
       "a:18:12: expected a value\n"
       "struct S { a: int }\n"
       "const K = ?\n"
@@ -1638,7 +1638,7 @@ static const Case ERRORS[] = {
       "    _ = printf(p, .red)\n"
       "    _ = printf(p, P.{ 1 })\n"
       "}\n",
-      "a:4:9: wrong number of arguments: expected at least 1, found 0\n"
+      "a:4:9: `printf` needs a value for `fmt`, which has no default\n"
       "a:5:19: C's `..` takes numbers, `bool`, enums and pointers, not `P`\n"
       "a:6:19: C's `..` takes numbers, `bool`, enums and pointers, not `[]int`\n"
       "a:7:19: 18446744073709551616 does not fit in `u64`\n"
@@ -1693,12 +1693,17 @@ static const Case ERRORS[] = {
       "?\nconst F = ?\n" },
     { "const U: u8 = 1\nconst I: i8 = 1\nconst A := U + I\nconst B: i8 = "
       "U\nconst C: f32 = 16777217\nconst D: f32 = Big\nconst Big: i32 = 1\n",
-      "a:3:14: `u8` and `i8` don't mix without a conversion\n"
-      "a:4:7: `u8` and `i8` don't mix without a conversion\n"
+      "a:3:14: `u8` and `i8` don't mix without a conversion, as in `i8(x)`\n"
+      "a:4:7: `u8` and `i8` don't mix without a conversion, as in `i8(B)`\n"
       "a:5:7: 16777217 does not fit in `f32`\n"
-      "a:6:7: `i32` and `f32` don't mix without a conversion\n"
-      "const U: u8 = 1\nconst I: i8 = 1\nconst A = ?\nconst B = ?\nconst C = "
-      "?\nconst D = ?\nconst Big: i32 = 1\n" },
+      "a:6:7: `i32` and `f32` don't mix without a conversion, as in `f32(D)`\n"
+      "const U: u8 = 1\n"
+      "const I: i8 = 1\n"
+      "const A = ?\n"
+      "const B = ?\n"
+      "const C = ?\n"
+      "const D = ?\n"
+      "const Big: i32 = 1\n" },
     { "const M := -1\nstruct L { x: [M]u8, y: [P]u8, z: [Q]u8 }\nstruct P "
       "{}\nconst Q := P\n",
       "a:2:15: an array length can't be negative\n"
@@ -1781,7 +1786,7 @@ static const Case ERRORS[] = {
       "fn h(x: ?) -> void\n" },
     { "const A := b: {\n    x := c: { break c 1 }\n    break b x\n}\nconst B := switch 1 {\n    1 "
       "=> { y := 2 }\n}\nconst C: [1]int = .[b: { g() }]\nfn g() {}\n",
-      "a:5:12: the switch doesn't handle -9223372036854775808; add an arm for it or a `_` arm\n"
+      "a:5:12: the switch doesn't handle every `int`; add a `_` arm for the rest\n"
       "a:6:7: this arm can reach its end without a value\n"
       "a:8:30: the block can reach its end without a value; end it with `break` and a value\n"
       "const A: int = 1\n"
@@ -1846,7 +1851,7 @@ static const Case ERRORS[] = {
         "a:4:9: `int` can't be indexed\n"
         "a:5:11: an index must be an integer, found `f32`\n"
         "a:6:11: index 3 is out of range for `[3]int`\n"
-        "a:7:11: index -1 is out of range for `[3]int`\n"
+        "a:7:11: index -1 is out of range for `[3]int`; `xs[xs.len - 1]` is the last element\n"
         "a:8:18: expected the length of `[2]int`, found 3 elements\n"
         "a:9:11: the type of this literal isn't known here; write it, as in "
         "`u8.[1, 2]`\n"
@@ -1855,8 +1860,8 @@ static const Case ERRORS[] = {
         "a:15:11: `[3]int` has no member `foo`\n"
         "a:16:14: `[3]int` and `int` don't mix without a conversion\n"
         "a:18:9: `v` is a copy of the element, so it can't be assigned; write `for &v in …` to get a pointer to the element\n"
-        "a:21:9: `i` is a loop variable, so it can't be assigned\n"
-        "a:22:14: `i` is a loop variable, so `&` can't take its address\n"
+        "a:21:9: `i` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n"
+        "a:22:14: `i` is a loop variable, so `&` can't take its address; copy it into a variable first\n"
         "a:23:14: `v` is a copy of the element, so `&` can't take its address; write `for &v in …` to get a pointer to the element\n"
         "a:29:9: `row` is a copy of the element, so it can't be assigned; write `for &row in …` to get a pointer to the element\n"
         "a:30:9: `row` is a copy of the element, so it can't be assigned; write `for &row in …` to get a pointer to the element\n"
@@ -1912,7 +1917,7 @@ static const Case ERRORS[] = {
         "a:7:14: index 4 is out of range for `[3]int`\n"
         "a:8:11: index 4 is out of range for `[3]int`\n"
         "a:9:14: index 3 is out of range for `[3]int`\n"
-        "a:10:11: index -1 is out of range for `[3]int`\n"
+        "a:10:11: index -1 is out of range for `[3]int`; `xs[xs.len - 1]` is the last element\n"
         "a:11:11: this slice starts at 3, after its end\n"
         "a:12:17: index 2 is out of range for `[]int`\n"
         "a:13:17: index 9223372036854775808 is out of range for `[]int`\n"
@@ -1936,7 +1941,7 @@ static const Case ERRORS[] = {
         "    return 0\n"
         "}\n",
         "a:3:13: index 5 is out of range for `[4]int`\n"
-        "a:5:13: index -1 is out of range for `[4]int`\n"
+        "a:5:13: index -1 is out of range for `[4]int`; `xs[xs.len - 1]` is the last element\n"
         "fn counts(s: []int, i: u32, k: int) -> int\n",
     },
     {
@@ -1950,7 +1955,7 @@ static const Case ERRORS[] = {
         "    return 0\n"
         "}\n",
         "a:2:13: `[]u8` doesn't support `+=`\n"
-        "a:3:13: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
+        "a:3:13: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
         "a:4:15: `[]u32` and `[]u8` don't mix without a conversion\n"
         "a:6:11: `[]u8` and `[]u32` don't mix without a conversion\n"
         "a:7:15: 300 does not fit in `u8`\n"
@@ -2008,28 +2013,24 @@ static const Case ERRORS[] = {
         "    v.x += 1.5\n"
         "    return 0\n"
         "}\n",
-        "a:23:11: the type of this literal isn't known here; write it, as in "
-        "`Point.{ 1, 2 }`\n"
-        "a:24:10: wrong number of fields: expected 2, found 1\n"
+        "a:23:11: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+        "a:24:10: wrong number of fields: expected 2, found 1; named fields, as in `.{ .hp = 3 }`, may leave out those with a default\n"
         "a:25:10: name every field of this literal, or none\n"
         "a:26:27: `x` is already set at 26:19\n"
         "a:27:19: `Point` has no member `z`\n"
-        "a:28:5: `Node` has no zero value because of its field `next`, so this "
-        "needs a value\n"
-        "a:29:10: `next` has no zero value, so this literal needs a value for "
-        "it\n"
-        "a:30:5: `Paint` has no zero value because of its field `c`, so this "
-        "needs a value\n"
+        "a:28:5: `Node` has no zero value because of its field `next`, so this needs a value\n"
+        "a:29:10: `next` has no zero value, so this literal needs a value for it\n"
+        "a:30:5: `Paint` has no zero value because of its field `c`, so this needs a value\n"
         "a:32:10: `int` is not a struct, so a struct literal can't build it\n"
         "a:33:15: `int` is not a struct, so a struct literal can't build it\n"
         "a:35:7: `Point` has no member `z`\n"
         "a:36:9: `untyped integer` and `Point` don't mix without a conversion\n"
         "a:39:9: wrong number of fields: expected 2, found 3\n"
-        "a:43:18: 1.5 does not fit in `int`\n"
+        "a:43:18: 1.5 does not fit in `int`; a type such as `f32` takes fractions\n"
         "a:44:11: `int` has no member `foo`\n"
         "a:45:15: `take` has no parameter `x`, only `n`\n"
         "a:47:14: `int` has no member `foo`\n"
-        "a:49:9: 1.5 does not fit in `int`\n"
+        "a:49:9: 1.5 does not fit in `int`; convert the other side first, as in `f32(x)`\n"
         "struct Point { x: int, y: int = 7 }\n"
         "struct Node { next: *Node, v: int }\n"
         "enum Color: u8 { red = 1, green = 2 }\n"
@@ -2064,7 +2065,7 @@ static const Case ERRORS[] = {
         "    return z.kids.len + ps.len\n"
         "}\n",
         "a:3:19: unknown name `Missing`\n"
-        "a:6:10: `s` is a parameter, so `&` can't take its address\n"
+        "a:6:10: `s` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n"
         "a:9:14: `r` is a copy of the element, so `&` can't take its address; write `for &r in …` to get a pointer to the element\n"
         "a:10:9: `r` is a copy of the element, so it can't be assigned; write `for &r in …` to get a pointer to the element\n"
         "a:12:12: `[]u8` doesn't support `+=`\n"
@@ -2122,15 +2123,14 @@ static const Case ERRORS[] = {
         "fn untyped() {\n"
         "    return .{ 1, 2 }\n"
         "}\n",
-        "a:19:7: `p` is a parameter, so it can't be assigned\n"
-        "a:20:10: `p` is a parameter, so `&` can't take its address\n"
-        "a:21:12: `p` is a parameter, so `&` can't take its address\n"
+        "a:19:7: `p` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+        "a:20:10: `p` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n"
+        "a:21:12: `p` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n"
         "a:22:13: `untyped integer` and `P` don't mix without a conversion\n"
-        "a:23:13: `*P` and `P` don't mix without a conversion\n"
+        "a:23:13: `*P` and `P` don't mix without a conversion; `q.*` is what it points to\n"
         "a:26:5: this value is not used; discard it with `_ = ...`\n"
         "a:35:12: `Wide` and `P` don't mix without a conversion\n"
-        "a:44:13: the type of this literal isn't known here; write it, as in "
-        "`Point.{ 1, 2 }`\n"
+        "a:44:13: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
         "struct Wide { a: int, b: int, c: int }\n"
         "struct Five { a: f32, b: f32, c: f32, d: f32, e: f32 }\n"
         "struct P { x: i32, y: i32 }\n"
@@ -2200,7 +2200,7 @@ static const Case ERRORS[] = {
         "a:11:5: a call's result can't be assigned; copy it to a local to change it\n"
         "a:12:5: a call's result can't be assigned; copy it to a local to change it\n"
         "a:13:5: a call's result can't be assigned; copy it to a local to change it\n"
-        "a:14:5: `a` is a parameter, so it can't be assigned\n"
+        "a:14:5: `a` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
         "fn ok(a: [3]int) -> [3]int\n"
         "fn rows(a: [3]int) -> [2][3]int\n"
         "fn errs(a: [3]int, q: *[3]int) -> int\n",
@@ -2230,7 +2230,7 @@ static const Case ERRORS[] = {
         "}\n",
         "a:3:12: constants can't take more than 256 MB in all\n"
         "a:7:16: 300 does not fit in `u8`\n"
-        "a:8:25: 1.5 does not fit in `int`\n"
+        "a:8:25: 1.5 does not fit in `int`; a type such as `f32` takes fractions\n"
         "const A: [2]int = .[1, 1]\n"
         "const B: []u8 = \"\\u0001\\u0002\"\n"
         "const C = ?\n"
@@ -2266,10 +2266,10 @@ static const Case ERRORS[] = {
         "        _ = v\n"
         "    }\n"
         "}\n",
-        "a:8:5: `T` is a constant, so it can't be assigned\n"
-        "a:9:7: `P` is a constant, so it can't be assigned\n"
-        "a:10:5: `P` is a constant, so it can't be assigned\n"
-        "a:14:12: `p` is a parameter, so a slice can't point into it\n"
+        "a:8:5: `T` is a constant, so it can't be assigned; `T := …` makes a variable\n"
+        "a:9:7: `P` is a constant, so it can't be assigned; `P := …` makes a variable\n"
+        "a:10:5: `P` is a constant, so it can't be assigned; `P := …` makes a variable\n"
+        "a:14:12: `p` is a parameter, so a slice can't point into it; take a slice or a pointer instead, or copy it into a variable first\n"
         "const T: [3]u8 = .[1, 2, 3]\n"
         "const P: Point = .{ 1, 2 }\n"
         "struct Point { x: int, y: int }\n"
@@ -2292,7 +2292,7 @@ static const Case ERRORS[] = {
         "struct Node { next: *Node }\n",
         "a:2:12: expected a constant, but `counter` is a variable\n"
         "a:3:9: expected a constant, but `counter` is a variable\n"
-        "a:4:5: expected a constant, but `counter` is a variable\n"
+        "a:4:5: expected a constant, but `counter` is a variable; `const counter := …` makes a constant, and a list such as `[..]int` takes any number of elements\n"
         "a:5:1: `*int` is never nil, so this needs a value\n"
         "a:7:1: `Mode` has no member with the value 0, so this needs a value\n"
         "a:8:1: `Node` has no zero value because of its field `next`, so this needs a value\n"
@@ -2379,13 +2379,13 @@ static const Case ERRORS[] = {
         "a:5:15: C has no `[16]u8`, so an `extern fn` can't pass or return it\n"
         "a:6:14: C has no `[16]u8`, so an `export fn` can't pass or return it\n"
         "a:15:17: `[3]u8` and `[16]u8` don't mix without a conversion\n"
-        "a:16:18: `[16]u8` is not a struct, so a struct literal can't build it\n"
+        "a:16:18: `[16]u8` is not a struct, so a struct literal can't build it; its values stand in brackets, as in `.[1, 2, 3]`\n"
         "a:22:12: shift count 8 is out of range\n"
         "a:25:12: `[16]u8` and `[8]u16` don't mix without a conversion\n"
         "a:26:12: `u32` and `[16]u8` don't mix without a conversion\n"
         "a:27:13: operators work in the type of their operands, so this `u8` doesn't widen to `u16`; convert an operand first, as in `u16(a) * b`\n"
         "a:28:12: 300 does not fit in `u8`\n"
-        "a:29:12: 1.5 does not fit in `u8`\n"
+        "a:29:12: 1.5 does not fit in `u8`; convert the other side first, as in `f32(x)`\n"
         "a:31:10: expected `bool`, found `[16]u8`\n"
         "a:32:12: index 16 is out of range for `[16]u8`\n"
         "a:35:12: `[16]u8` has no member `x`\n"
@@ -2527,7 +2527,7 @@ static const Case ERRORS[] = {
         "a:22:28: `mem.unaligned_store` reads and writes numbers and 16-byte and 64-byte arrays of integers, found `S`\n"
         "a:23:28: `mem.unaligned_store` reads and writes numbers and 16-byte and 64-byte arrays of integers, found `[]u8`\n"
         "a:24:28: expected a value\n"
-        "a:25:14: expected a value\n"
+        "a:25:14: this call has no value, because its function returns nothing\n"
         "a:27:16: wrong number of arguments: expected 2, found 1\n"
         "a:28:16: `simd.lookup` takes a `[16]u8` table and `[16]u8` or `[64]u8` indexes, or the same in `i8`, found `[8]u16` and `[8]u16`\n"
         "a:29:16: `simd.lookup` takes a `[16]u8` table and `[16]u8` or `[64]u8` indexes, or the same in `i8`, found `[16]u8` and `untyped integer`\n"
@@ -2537,7 +2537,7 @@ static const Case ERRORS[] = {
         "a:33:25: `simd.top_bits` takes an array of up to 64 integers, found `u32`\n"
         "a:34:25: `simd.top_bits` takes an array of up to 64 integers, found `untyped integer`\n"
         "a:35:25: expected a value\n"
-        "a:36:19: `u16` and `u8` don't mix without a conversion\n"
+        "a:36:19: `u16` and `u8` don't mix without a conversion, as in `u8(x)`\n"
         "a:37:25: `simd.top_bits` takes an array of up to 64 integers, found `S`\n"
         "a:40:31: `mem.unaligned_load` reads and writes numbers and 16-byte and 64-byte arrays of integers, found `[3]u8`\n"
         "a:41:32: `mem.unaligned_load` reads and writes numbers and 16-byte and 64-byte arrays of integers, found `[2]u128`\n"
@@ -2554,7 +2554,7 @@ static const Case ERRORS[] = {
         "a:54:16: `eq` is a function, so it can't be used here\n"
         "a:57:16: `simd.lookup` takes a `[16]u8` table and `[16]u8` or `[64]u8` indexes, or the same in `i8`, found `[64]u8` and `[64]u8`\n"
         "a:58:16: `simd.lookup` takes a `[16]u8` table and `[16]u8` or `[64]u8` indexes, or the same in `i8`, found `[16]u8` and `[64]i8`\n"
-        "a:63:20: `u64` and `u8` don't mix without a conversion\n"
+        "a:63:20: `u64` and `u8` don't mix without a conversion, as in `u8(x)`\n"
         "a:66:31: `mem.unaligned_load` reads and writes numbers and 16-byte and 64-byte arrays of integers, found `[32]u8`\n"
         "a:67:17: `[64]u8` and `[16]u8` don't mix without a conversion\n"
         "a:69:11: `[64]u8` and `[16]u8` differ in size, so `bitcast` can't change one into the other\n"
@@ -2584,7 +2584,7 @@ static const Case ERRORS[] = {
         "a:11:18: `mem.prefetch` takes a pointer, found `u32`\n"
         "a:12:18: `mem.prefetch` takes a pointer, found `untyped integer`\n"
         "a:13:18: `mem.prefetch` takes a pointer, found `S`\n"
-        "a:14:14: expected a value\n"
+        "a:14:14: this call has no value, because its function returns nothing\n"
         "a:15:5: `prefetch` is in the package `mem`; write `mem.prefetch` after `import \"std/mem\"`\n"
         "struct S { a: int }\n"
         "fn f(p: [*]u8, q: *u8, o: ?*u8, s: []u8, x: u32, st: S) -> void\n",
@@ -2828,9 +2828,9 @@ static const Case ERRORS[] = {
         "    return nil\n"
         "}\n",
         "a:3:10: `nil` needs a type here, as in `p: ?*T = nil`\n"
-        "a:4:16: `*Node` is never nil\n"
+        "a:4:16: `*Node` is never nil; a `?*Node` may be\n"
         "a:6:14: `nil` needs a type here, as in `p: ?*T = nil`\n"
-        "a:7:12: `*Node` is never nil\n"
+        "a:7:12: `*Node` is never nil; a `?*Node` may be\n"
         "a:8:16: `?*Node` may be nil, so it needs `!!`, `?\?` or a check against `nil` first\n"
         "a:9:12: `?*Node` may be nil, so it needs `!!`, `?\?` or a check against `nil` first\n"
         "a:10:11: `?*Node` may be nil, so it needs `!!`, `?\?` or a check against `nil` first\n"
@@ -2842,7 +2842,7 @@ static const Case ERRORS[] = {
         "a:16:13: `nil` needs a type here, as in `p: ?*T = nil`\n"
         "a:17:12: `?*Node` doesn't support `<`\n"
         "a:19:21: this is always `nil`, so `!!` always traps\n"
-        "a:20:5: `q` is a parameter, so it can't be assigned\n"
+        "a:20:5: `q` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
         "a:21:10: `?[*]u8` may be nil, so it needs `!!`, `?\?` or a check against `nil` first\n"
         "a:23:7: `int` is never nil, so `?\?=` does nothing\n"
         "a:26:5: only a variable, a field, an element or `p.*` can be assigned to\n"
@@ -2852,7 +2852,7 @@ static const Case ERRORS[] = {
         "a:31:13: `?*Node` is not a struct, so a struct literal can't build it\n"
         "a:32:13: `?*Node` is not an enum, so `.A` can't be one of its values\n"
         "a:33:5: only a variable, a field, an element or `p.*` can be assigned to\n"
-        "a:37:12: `*Node` is never nil\n"
+        "a:37:12: `*Node` is never nil; a `?*Node` may be\n"
         "struct Node { next: ?*Node, v: int }\n"
         "fn f(p: ?*Node, q: *Node, n: int, m: ?[*]u8, a4: *[4]u8) -> int\n"
         "fn g(p: ?*Node) -> *Node\n",
@@ -3222,16 +3222,16 @@ static const Case ERRORS[] = {
         "    return 0\n"
         "}\n",
         "a:10:14: `untyped string` and `int` don't mix without a conversion\n"
-        "a:11:14: `untyped string` doesn't support `+`\n"
+        "a:11:14: `untyped string` doesn't support `+`; `format(\"{}{}\", a, b)` joins texts\n"
         "a:12:12: `?[*]u8` and `untyped string` don't mix without a conversion\n"
         "a:13:12: `[*]u8` and `untyped string` don't mix without a conversion\n"
-        "a:15:8: expected `bool`, found `untyped string`\n"
+        "a:15:8: expected `bool`, found `untyped string`; compare its length, as in `x.len != 0`\n"
         "a:16:15: `untyped string` is never nil, so `!!` does nothing\n"
         "a:17:16: `untyped string` is never nil, so `?\?` does nothing\n"
         "a:18:25: `bitcast` changes numbers, pointers, and structs and arrays of numbers, not `untyped string`\n"
         "a:19:15: `untyped string` and `*u16` don't mix without a conversion\n"
         "a:20:5: this value is not used; discard it with `_ = ...`\n"
-        "a:21:14: `untyped string` and `u8` don't mix without a conversion\n"
+        "a:21:14: `untyped string` and `u8` don't mix without a conversion; a single character stands in single quotes, as in `'a'`\n"
         "a:22:14: `untyped string` can't be converted to `int`\n"
         "a:23:11: `\\uD800` to `\\uDFFF` must come in pairs, as in `\\uD83D\\uDE00`\n"
         "a:24:11: `\\uD800` to `\\uDFFF` must come in pairs, as in `\\uD83D\\uDE00`\n"
@@ -3260,10 +3260,10 @@ static const Case ERRORS[] = {
         "a:1:23: `untyped string` and `i32` don't mix without a conversion\n"
         "a:3:27: `untyped string` and `[*]u16` don't mix without a conversion\n"
         "a:3:32: `untyped string` and `[*]u16` don't mix without a conversion\n"
-        "a:4:23: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
-        "a:5:28: `[*]u8` is never nil\n"
-        "a:7:14: `untyped string` and `u8` don't mix without a conversion\n"
-        "a:7:19: `untyped string` and `u8` don't mix without a conversion\n"
+        "a:4:23: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
+        "a:5:28: `[*]u8` is never nil; a `?[*]u8` may be\n"
+        "a:7:14: `untyped string` and `u8` don't mix without a conversion; a single character stands in single quotes, as in `'a'`\n"
+        "a:7:19: `untyped string` and `u8` don't mix without a conversion; a single character stands in single quotes, as in `'a'`\n"
         "const BAD = ?\n"
         "const P: [*]u8 = \"a\"\n"
         "const WIDE = ?\n"
@@ -3299,9 +3299,9 @@ static const Case ERRORS[] = {
         "    return if c then x else true\n"
         "}\n"
         "fn g() {}\n",
-        "a:3:15: expected `bool`, found `untyped integer`\n"
-        "a:5:13: expected `bool`, found `i32`\n"
-        "a:6:27: `u64` and `i32` don't mix without a conversion\n"
+        "a:3:15: expected `bool`, found `untyped integer`; a `bool` is `true` or `false`\n"
+        "a:5:13: expected `bool`, found `i32`; compare it, as in `x != 0`\n"
+        "a:6:27: `u64` and `i32` don't mix without a conversion, as in `i32(y)`\n"
         "a:7:21: the enum of `.a` isn't known here; write its name, as in `Name.a`\n"
         "a:9:31: the enum of `.b` isn't known here; write its name, as in `Name.b`\n"
         "a:11:27: `untyped integer` and `P` don't mix without a conversion\n"
@@ -3309,9 +3309,9 @@ static const Case ERRORS[] = {
         "a:15:23: 300 does not fit in `u8`\n"
         "a:16:27: 256 does not fit in `u8`\n"
         "a:17:35: -1 does not fit in `u8`\n"
-        "a:18:9: expected `bool`, found `int`\n"
+        "a:18:9: expected `bool`, found `int`; compare it, as in `x != 0`\n"
         "a:21:15: `?*Node` may be nil, so it needs `!!`, `?\?` or a check against `nil` first\n"
-        "a:22:29: `bool` and `int` don't mix without a conversion\n"
+        "a:22:29: `bool` and `int` don't mix without a conversion, as in `int(x)`\n"
         "struct Node { next: ?*Node, v: int }\n"
         "struct P { x: int, y: int }\n"
         "const C = ?\n"
@@ -3340,7 +3340,7 @@ static const Case ERRORS[] = {
         "a:6:22: `P` and `Q` don't mix without a conversion\n"
         "a:7:20: unknown name `missing`\n"
         "a:8:27: unknown name `missing`\n"
-        "a:10:21: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+        "a:10:21: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
         "a:11:27: `Q` and `P` don't mix without a conversion\n"
         "a:12:27: `Q` and `P` don't mix without a conversion\n"
         "a:13:27: `Q` and `P` don't mix without a conversion\n"
@@ -3378,7 +3378,7 @@ static const Case ERRORS[] = {
         "a:11:12: `?extern fn(i32) -> void` has no member `n`\n"
         "a:12:12: `?extern fn(i32) -> void` doesn't support `+`\n"
         "a:14:11: `extern fn(i32) -> void` is never nil, so `!!` does nothing\n"
-        "a:15:25: `extern fn(i32) -> void` is never nil\n"
+        "a:15:25: `extern fn(i32) -> void` is never nil; a `?extern fn(i32) -> void` may be\n"
         "a:16:10: `?extern fn(i32) -> void` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
         "a:17:10: `i32` and `?extern fn(i32) -> void` differ in size, so `bitcast` can't change one into the other\n"
         "a:18:12: `extern fn(i32) -> void` is never nil, so `??` does nothing\n"
@@ -3413,11 +3413,11 @@ static const Case ERRORS[] = {
         "a:2:21: C has no `[]u8`, so an `extern fn` can't pass or return it\n"
         "a:3:13: C has no `[]i32`, so an `export fn` can't pass or return it\n"
         "a:5:6: a function with a `..` parameter can't have defaults\n"
-        "a:11:9: wrong number of arguments: expected at least 2, found 1\n"
-        "a:12:17: `bool` and `i32` don't mix without a conversion\n"
-        "a:13:20: 4.5 does not fit in `i32`\n"
-        "a:14:20: `int` and `i32` don't mix without a conversion\n"
-        "a:15:17: `*i32` and `i32` don't mix without a conversion\n"
+        "a:11:9: `f` needs a value for `b`, which has no default\n"
+        "a:12:17: `bool` and `i32` don't mix without a conversion, as in `i32(x)`\n"
+        "a:13:20: 4.5 does not fit in `i32`; a type such as `f32` takes fractions\n"
+        "a:14:20: `int` and `i32` don't mix without a conversion, as in `i32(x)`\n"
+        "a:15:17: `*i32` and `i32` don't mix without a conversion; `p.*` is what it points to\n"
         "a:16:18: `i32` is not an array, so an array literal can't build it\n"
         "a:17:10: `fn(i32, i32, []i32) -> i32` and `extern fn(i32) -> void` don't mix without a conversion\n"
         "a:18:10: `fn([]i32) -> void` and `extern fn(i32) -> void` don't mix without a conversion\n"
@@ -3452,8 +3452,8 @@ static const Case ERRORS[] = {
         "    _ = f(.[1, true], 2)\n"
         "    x: u8 = g(1, true)\n"
         "}\n",
-        "a:4:16: `bool` and `int` don't mix without a conversion\n"
-        "a:5:18: `bool` and `int` don't mix without a conversion\n"
+        "a:4:16: `bool` and `int` don't mix without a conversion, as in `int(x)`\n"
+        "a:5:18: `bool` and `int` don't mix without a conversion, as in `int(x)`\n"
         "fn f(xs: []int) -> int\n"
         "fn g(xs: ..int) -> int\n"
         "export fn h() -> void\n",
@@ -3585,24 +3585,24 @@ static const Case ERRORS[] = {
         "}\n",
         "a:3:17: C has no `string`, so an `extern fn` can't pass or return it\n"
         "a:4:19: C has no `string`, so an `extern fn` can't pass or return it\n"
-        "a:12:5: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
-        "a:13:5: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
-        "a:14:11: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
-        "a:15:15: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
-        "a:16:15: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
-        "a:17:16: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
-        "a:18:16: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
+        "a:12:5: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
+        "a:13:5: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
+        "a:14:11: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
+        "a:15:15: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
+        "a:16:15: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
+        "a:17:16: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
+        "a:18:16: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
         "a:19:19: `[]int` and `string` don't mix without a conversion\n"
         "a:20:20: `[]int` and `string` don't mix without a conversion\n"
-        "a:25:13: `string` is never nil\n"
+        "a:25:13: `string` is never nil; a `?string` may be\n"
         "a:26:13: `string` and `bool` don't mix without a conversion\n"
-        "a:27:12: `string` doesn't support `+`\n"
+        "a:27:12: `string` doesn't support `+`; `format(\"{}{}\", a, b)` joins texts\n"
         "a:30:10: `cstring` can't be indexed\n"
         "a:31:10: `cstring` can't be indexed\n"
         "a:32:12: `cstring` doesn't support `==`\n"
-        "a:33:12: `untyped integer` and `cstring` don't mix without a conversion\n"
+        "a:33:12: `untyped integer` and `cstring` don't mix without a conversion; `format(\"{}{}\", a, b)` joins texts\n"
         "a:34:18: `[*]u8` and `cstring` don't mix without a conversion\n"
-        "a:35:17: `cstring` and `string` don't mix without a conversion\n"
+        "a:35:17: `cstring` and `string` don't mix without a conversion; `[*]u8(c)[0:n]` is a text of its first `n` bytes\n"
         "a:36:19: `cstring` and `[*]u16` don't mix without a conversion\n"
         "a:37:19: `[*]u16` can't be converted to `cstring`\n"
         "a:38:18: `*u8` and `cstring` don't mix without a conversion\n"
@@ -3657,7 +3657,7 @@ static const Case ERRORS[] = {
         "a:4:14: this slice starts at 2, after its end\n"
         "a:5:14: `string` has no member `nope`\n"
         "a:6:14: `string` has no member `nope`\n"
-        "a:8:7: `untyped integer` and `string` don't mix without a conversion\n"
+        "a:8:7: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
         "a:12:12: index 5 is out of range for `string`\n"
         "a:13:16: this slice starts at 2, after its end\n"
         "a:14:16: `string` has no member `nope`\n"
@@ -3761,23 +3761,23 @@ static const Case ERRORS[] = {
         "a:15:10: wrong number of values: expected 2, found 3\n"
         "a:16:10: wrong number of values: expected 2, found 3\n"
         "a:17:13: wrong number of values: expected 3, found 2\n"
-        "a:18:13: expected a value\n"
+        "a:18:13: this call has no value, because its function returns nothing\n"
         "a:19:8: `l` is already a local at 19:5\n"
         "a:20:13: expected a value\n"
-        "a:21:5: `n` is a parameter, so it can't be assigned\n"
-        "a:21:8: `K` is a constant, so it can't be assigned\n"
+        "a:21:5: `n` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+        "a:21:8: `K` is a constant, so it can't be assigned; `K := …` makes a variable\n"
         "a:22:17: `(int, bool)` has no member `x`\n"
         "a:23:27: `(int, bool)` has no member `x`\n"
         "a:24:25: `(*int, bool)` has no zero value because of its `*int`, so this needs a value\n"
         "a:25:13: `(int, bool)` doesn't support `==`, because its fields aren't all of one number type\n"
-        "a:26:14: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+        "a:26:14: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
         "a:27:5: unknown name `w`\n"
         "a:27:8: unknown name `x`\n"
         "a:28:5: `s` is already a local at 13:25\n"
         "a:29:5: `(*int, bool)` has no zero value because of its `*int`, so this needs a value\n"
         "a:31:12: wrong number of values: expected 2, found 3\n"
-        "a:32:14: `bool` and `int` don't mix without a conversion\n"
-        "a:32:14: `int` and `bool` don't mix without a conversion\n"
+        "a:32:14: `bool` and `int` don't mix without a conversion, as in `int(x)`\n"
+        "a:32:14: `int` and `bool` don't mix without a conversion; compare it, as in `x != 0`\n"
         "a:39:13: wrong number of values: expected 2, found 3\n"
         "a:41:8: `Bad` depends on itself\n"
         "a:42:8: `Bad2` depends on itself\n"
@@ -3898,8 +3898,8 @@ static const Case ERRORS[] = {
         "a:22:1: the function can reach its end without returning a value of type `(int, int)`\n"
         "a:23:16: unknown name `Nope`\n"
         "a:28:25: `return` needs a value of type `(int, int)`\n"
-        "a:29:38: `untyped integer` and `(int, int)` don't mix without a conversion\n"
-        "a:30:31: `int` is not a struct, so a struct literal can't build it\n"
+        "a:29:38: `untyped integer` and `(int, int)` don't mix without a conversion; several values stand side by side, as in `return a, b`\n"
+        "a:30:31: several values don't make one `int`; a result such as `-> (int, int)` takes them\n"
         "a:31:16: `void` holds no data, so this can't have that type yet; leave it out, or use `bool`\n"
         "a:32:16: C has no `(i32, i32)`, so an `extern fn` can't pass or return it\n"
         "a:33:16: C has no `(i32, i32)`, so an `export fn` can't pass or return it\n"
@@ -4102,7 +4102,7 @@ static const Case ERRORS[] = {
         "a:2:13: this is always `nil`, so `!!` always traps\n"
         "a:3:14: this constant is `nil`, so it needs `??` or a `$if` around the code that uses it\n"
         "a:4:7: 256 does not fit in `u8`\n"
-        "a:5:7: 1.5 does not fit in `int`\n"
+        "a:5:7: 1.5 does not fit in `int`; a type such as `f32` takes fractions\n"
         "a:6:7: `?int` and `?i32` don't mix without a conversion\n"
         "a:8:25: `?int` and `?f32` don't mix without a conversion\n"
         "const K: ?int = nil\n"
@@ -4226,16 +4226,16 @@ static const Case ERRORS[] = {
         "a:8:36: `untyped integer` and `V` don't mix without a conversion\n"
         "a:9:38: `W` and `V` don't mix without a conversion\n"
         "a:9:47: `untyped integer` and `V` don't mix without a conversion\n"
-        "a:12:26: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+        "a:12:26: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
         "a:23:22: `V` is not an array, so an array literal can't build it\n"
-        "a:29:45: `untyped integer` and `string` don't mix without a conversion\n"
-        "a:30:36: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
+        "a:29:45: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
+        "a:30:36: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
         "a:31:27: `?int` and `?i32` don't mix without a conversion\n"
-        "a:33:45: `untyped integer` and `string` don't mix without a conversion\n"
-        "a:33:54: `string` is never nil\n"
+        "a:33:45: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
+        "a:33:54: `string` is never nil; a `?string` may be\n"
         "a:41:5: `!int` can fail, so it needs `try` or `catch` first; to keep an error in `a`, write its type: `a: !int = …`\n"
         "a:42:80: the switch doesn't handle `error.none`, which comes from a:42:61; add an arm for it or a `_` arm\n"
-        "a:46:41: 1.5 does not fit in `int`\n"
+        "a:46:41: 1.5 does not fit in `int`; a type such as `f32` takes fractions\n"
         "a:46:52: `string` and `int` don't mix without a conversion\n"
         "a:47:44: expected the length of `[4]u32`, found 3 elements\n"
         "struct V { x: int, y: int }\n"
@@ -5152,7 +5152,7 @@ static const Case ERRORS[] = {
         "a:81:13: `try` can't leave a `defer`\n"
         "a:86:12: `error.{ nine }` can't hold `error.negative`, which comes from a:3:22\n"
         "a:89:29: the switch doesn't handle `error.nine`, which comes from a:6:22; add an arm for it or a `_` arm\n"
-        "a:98:12: `untyped integer` and `bool` don't mix without a conversion\n"
+        "a:98:12: `untyped integer` and `bool` don't mix without a conversion; a `bool` is `true` or `false`\n"
         "a:112:4: `k19` depends on itself, and its result type comes from its body; write the type, as in `-> int`\n"
         "a:127:13: the enum of `.red` isn't known here; write its name, as in `Name.red`\n"
         "a:149:39: the switch doesn't handle `error.c`, which comes from a:140:26; add an arm for it or a `_` arm\n"
@@ -5339,11 +5339,11 @@ static const Case ERRORS[] = {
       "    v := .{.a} in .{.a}\n"
       "}\n",
       "a:4:22: `K` has no member `nope`\n"
-      "a:5:15: `untyped integer` and `K` don't mix without a conversion\n"
-      "a:5:19: `untyped integer` and `K` don't mix without a conversion\n"
+      "a:5:15: `untyped integer` and `K` don't mix without a conversion; write the name of the value, as in `.a`\n"
+      "a:5:19: `untyped integer` and `K` don't mix without a conversion; write the name of the value, as in `.a`\n"
       "a:7:16: `int` is not an enum, so `.a` can't be one of its values\n"
       "a:7:21: `int` is not an enum, so `.b` can't be one of its values\n"
-      "a:8:11: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:8:11: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "enum K: u8 { a = 0, b = 1, c = 2 }\n"
       "fn f(k: K, n: int, s: string, a: [2]int) -> void\n" },
     { "struct P { a: [2]int, b: int }\n"
@@ -5378,8 +5378,8 @@ static const Case ERRORS[] = {
       "a:18:11: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:19:28: `int` is not a struct, so a struct literal can't build it\n"
       "a:20:10: wrong number of fields: expected 2, found 3\n"
-      "a:20:27: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:21:10: wrong number of arguments: expected 1, found 2\n"
+      "a:20:27: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:21:10: `one` takes no argument after `a`\n"
       "struct P { a: [2]int, b: int }\n"
       "struct Q { a: ?, b: int }\n"
       "glob = ?\n"
@@ -5441,7 +5441,7 @@ static const Case ERRORS[] = {
       "a:20:14: unknown name `nope5`\n"
       "a:23:8: unknown name `Nope6`\n"
       "a:33:15: the enum of `.slow` isn't known here; write its name, as in `Name.slow`\n"
-      "a:38:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:38:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:44:17: unknown name `nope7`\n"
       "enum Mode: u8 { fast = 0, slow = 1 }\n"
       "struct Pair { a: [2]int, b: int }\n"
@@ -5508,9 +5508,9 @@ static const Case ERRORS[] = {
       "a:4:34: a packed struct's field is a `bool`, an integer, an enum with a backing type or a packed struct, not `string`\n"
       "a:5:17: unknown name `Nope3`\n"
       "a:11:12: `int` is not an enum, so `.fast` can't be one of its values\n"
-      "a:12:12: `int` is never nil\n"
+      "a:12:12: `int` is never nil; a `?int` may be\n"
       "a:13:21: `f32` is not an enum, so `.fast` can't be one of its values\n"
-      "a:13:27: `f32` is never nil\n"
+      "a:13:27: `f32` is never nil; a `?f32` may be\n"
       "a:14:15: `int` is not an enum, so `.slow` can't be one of its values\n"
       "a:23:20: `untyped integer` and `type` don't mix without a conversion\n"
       "a:24:20: expected a constant\n"
@@ -5569,8 +5569,8 @@ static const Case ERRORS[] = {
       "a:8:13: a field of a packed struct has no address\n"
       "a:10:7: `Ok` has no member `y`\n"
       "a:11:11: 70 does not fit in `u6`\n"
-      "a:12:11: `untyped integer` and `Mode` don't mix without a conversion\n"
-      "a:13:7: `o` is a parameter, so it can't be assigned\n"
+      "a:12:11: `untyped integer` and `Mode` don't mix without a conversion; write the name of the value, as in `.off`\n"
+      "a:13:7: `o` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
       "a:14:14: `u6` has no member `z`\n"
       "enum Mode: u2 { off = 0, on = 1 }\n"
       "enum Big: u8 { a = 0 }\n"
@@ -5614,11 +5614,11 @@ static const Case ERRORS[] = {
       "    }\n"
       "    return int(!(t & 2)) + int(!n)\n"
       "}\n",
-      "a:2:8: expected `bool`, found `int`\n"
+      "a:2:8: expected `bool`, found `int`; compare it, as in `n != 0`\n"
       "a:5:8: `?int` can't be a condition, because `nil` and 0 would look alike; compare it with `nil`, as in `x != nil`\n"
-      "a:8:10: expected `bool`, found `u32`\n"
+      "a:8:10: expected `bool`, found `u32`; compare it, as in `x != 0`\n"
       "a:11:8: `?bool` can't be a condition, because `nil` and `false` would look alike; compare it with `nil`, or write `x ?? false`\n"
-      "a:14:32: expected `bool`, found `int`\n"
+      "a:14:32: expected `bool`, found `int`; compare it, as in `x != 0`\n"
       "fn f(n: int, o: ?int, t: u32, b: ?bool) -> int\n" },
     { "struct Foe {\n"
       "    hp: int,\n"
@@ -5850,7 +5850,7 @@ static const Case ERRORS[] = {
       "a:20:14: operators work in the type of their operands, so this `i8` doesn't widen to `f32`; convert an operand first, as in `f32(a) * b`\n"
       "a:21:14: operators work in the type of their operands, so this `u32` doesn't widen to `int`; convert an operand first, as in `int(a) * b`\n"
       "a:24:7: operators work in the type of their operands, so this `u8` doesn't widen to `int`; convert an operand first, as in `int(a) * b`\n"
-      "a:26:30: `int` and `u8` don't mix without a conversion\n"
+      "a:26:30: `int` and `u8` don't mix without a conversion, as in `u8(x)`\n"
       "struct Box { area: int }\n"
       "fn put(n: int) -> void\n"
       "fn area(w: u32, n: int, v: [4]int) -> int\n"
@@ -5866,9 +5866,9 @@ static const Case ERRORS[] = {
       "    e: bool = b\n"
       "    g: bool = c\n"
       "}\n",
-      "a:5:15: `u32` and `bool` don't mix without a conversion\n"
-      "a:6:15: `u32` and `bool` don't mix without a conversion\n"
-      "a:7:15: `int` and `bool` don't mix without a conversion\n"
+      "a:5:15: `u32` and `bool` don't mix without a conversion; compare it, as in `a != 0`\n"
+      "a:6:15: `u32` and `bool` don't mix without a conversion; compare it, as in `b != 0`\n"
+      "a:7:15: `int` and `bool` don't mix without a conversion; compare it, as in `c != 0`\n"
       "fn f(x: u32, r: u32) -> void\n" },
     { "struct Pair: u8 { lo: u4, hi: i4 }\n"
       "const P := Pair.{ .lo = 3, .hi = -2 }\n"
@@ -6538,7 +6538,7 @@ static const Case ERRORS[] = {
       "}\n"
       "const X := .{ 3, 4 }\n"
       "$assert(K == 3)\n",
-      "a:8:13: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:8:13: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "struct P { x: int, y: int }\n"
       "struct Q { p: P, n: int }\n"
       "const K = ?\n"
@@ -6553,7 +6553,7 @@ static const Case ERRORS[] = {
       "    return q.p.x\n"
       "}\n"
       "$assert(K == 3)\n",
-      "a:3:13: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:3:13: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "struct P { x: int, y: int }\n"
       "struct Q { p: P, n: int }\n"
       "const X = ?\n"
@@ -6778,8 +6778,8 @@ static const Case ERRORS[] = {
       "}\n",
       "a:6:19: `switch` needs an integer, an enum or `bool`, found `string`\n"
       "a:13:20: `switch` needs an integer, an enum or `bool`, found `Point`\n"
-      "a:20:19: `untyped integer` and `string` don't mix without a conversion\n"
-      "a:24:22: `int` and `untyped string` don't mix without a conversion\n"
+      "a:20:19: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
+      "a:24:22: `int` and `untyped string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
       "a:28:18: `bool` doesn't support `..`\n"
       "struct Point { x: int }\n"
       "fn word(s: string) -> int\n"
@@ -6935,7 +6935,7 @@ static const Case ERRORS[] = {
       "    g: @soa [2]P = .[.{ 1 }, .{ 2 }]\n"
       "}\n",
       "a:3:10: `?P` is not a struct, so a struct literal can't build it\n"
-      "a:5:10: `[..]int` is not a struct, so a struct literal can't build it\n"
+      "a:5:10: `[..]int` is not a struct, so a struct literal can't build it; its values stand in brackets, as in `.[1, 2, 3]`\n"
       "a:6:10: `@soa [4]P` is not a struct, so a struct literal can't build it\n"
       "a:7:22: `@soa [2]P` is not a struct, so a struct literal can't build it\n"
       "a:7:30: `@soa [2]P` is not a struct, so a struct literal can't build it\n"
@@ -6998,7 +6998,7 @@ static const Case ERRORS[] = {
       "a:4:7: expected a value\n"
       "a:6:5: expected a value\n"
       "a:7:5: expected a value\n"
-      "a:8:10: expected a value\n"
+      "a:8:10: this call has no value, because its function returns nothing\n"
       "fn nothing() -> void\n"
       "extern fn exit(code: i32) -> void\n"
       "const K = ?\n"
@@ -7074,8 +7074,8 @@ static const Case ERRORS[] = {
       "a:6:15: `int` has no member `nope`\n"
       "a:7:15: `Q` has no member `nope`\n"
       "a:9:17: index 9 is out of range for `[4]int`\n"
-      "a:10:16: `int` and `u8` don't mix without a conversion\n"
-      "a:11:8: `PT` is a constant, so it can't be assigned\n"
+      "a:10:16: `int` and `u8` don't mix without a conversion, as in `u8(x)`\n"
+      "a:11:8: `PT` is a constant, so it can't be assigned; `PT := …` makes a variable\n"
       "a:12:15: division by zero\n"
       "struct Q { n: u8, list: [3]int }\n"
       "struct P { x: int, q: Q, name: string }\n"
@@ -7091,7 +7091,7 @@ static const Case ERRORS[] = {
       "const K: PT.x = 3\n",
       "a:4:15: 70000 does not fit in `u16`\n"
       "a:5:11: expected a type\n"
-      "a:6:8: `PT` is a constant, so it can't be assigned\n"
+      "a:6:8: `PT` is a constant, so it can't be assigned; `PT := …` makes a variable\n"
       "a:8:7: expected a type\n"
       "struct P { x: int, T: type }\n"
       "const PT: P = .{ 3, u16 }\n"
@@ -7184,10 +7184,10 @@ static const Case ERRORS[] = {
       "    _ = first(true) + first(1.5) + first(\"a\") + first(u8(1)) + first(u16(1)) + first(Color.red)\n"
       "}\n"
       "enum Color { red }\n",
-      "a:1:33: `bool` and `int` don't mix without a conversion\n"
-      "a:1:33: `f32` and `int` don't mix without a conversion\n"
+      "a:1:33: `bool` and `int` don't mix without a conversion, as in `int(x)`\n"
+      "a:1:33: `f32` and `int` don't mix without a conversion, as in `int(x)`\n"
       "a:1:33: `string` and `int` don't mix without a conversion\n"
-      "a:1:33: `Color` and `int` don't mix without a conversion\n"
+      "a:1:33: `Color` and `int` don't mix without a conversion, as in `int(x)`\n"
       "a:3:9: this call makes `first($T = bool)`, which has errors\n"
       "a:3:23: this call makes `first($T = f32)`, which has errors\n"
       "a:3:36: this call makes `first($T = string)`, which has errors\n"
@@ -7245,13 +7245,13 @@ static const Case ERRORS[] = {
       "a:3:17: `f32` is not a struct, so a struct literal can't build it\n"
       "a:3:17: `f64` is not a struct, so a struct literal can't build it\n"
       "a:3:17: other copies of this code have more errors like this: 2\n"
-      "a:4:20: `bool` is never nil\n"
-      "a:4:20: `f32` is never nil\n"
-      "a:4:20: `f64` is never nil\n"
+      "a:4:20: `bool` is never nil; a `?bool` may be\n"
+      "a:4:20: `f32` is never nil; a `?f32` may be\n"
+      "a:4:20: `f64` is never nil; a `?f64` may be\n"
       "a:4:20: other copies of this code have more errors like this: 2\n"
-      "a:8:59: `untyped integer` and `bool` don't mix without a conversion\n"
-      "a:8:59: `untyped integer` and `string` don't mix without a conversion\n"
-      "a:8:59: `untyped integer` and `cstring` don't mix without a conversion\n"
+      "a:8:59: `untyped integer` and `bool` don't mix without a conversion; compare it, as in `x != 0`\n"
+      "a:8:59: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
+      "a:8:59: `untyped integer` and `cstring` don't mix without a conversion; `cstring(format(\"{}\\0\", x).ptr)` makes a text for C\n"
       "fn g() -> void\n"
       "struct S { x0: bool = undefined, x1: f32 = 97, x2: f64 = 97, x3: string = undefined, x4: cstring = undefined }\n" },
     { "struct P { x: nope, len: i32 }\n"
@@ -7287,8 +7287,8 @@ static const Case ERRORS[] = {
       "fn k(cb: ?string = 9) {}\n"
       "struct X { cb: fn(int) -> u8 = nil }\n",
       "a:1:6: `untyped integer` and `fn(int) -> u8` don't mix without a conversion\n"
-      "a:2:6: `untyped integer` and `string` don't mix without a conversion\n"
-      "a:3:12: `fn(int) -> u8` is never nil\n"
+      "a:2:6: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
+      "a:3:12: `fn(int) -> u8` is never nil; a `?fn(int) -> u8` may be\n"
       "fn g(cb: fn(int) -> u8 = undefined) -> ?\n"
       "fn k(cb: ?string = undefined) -> ?\n"
       "struct X { cb: fn(int) -> u8 = undefined }\n" },
@@ -7375,8 +7375,8 @@ static const Case ERRORS[] = {
       "a:9:20: `P` has no member `z`\n"
       "a:10:17: `P` is not an array, so an array literal can't build it\n"
       "a:11:16: `Q` and `P` don't mix without a conversion\n"
-      "a:14:12: wrong number of arguments: expected 2, found 1\n"
-      "a:15:22: `bool` and `int` don't mix without a conversion\n"
+      "a:14:12: `add` needs a value for `q`, which has no default\n"
+      "a:15:22: `bool` and `int` don't mix without a conversion, as in `int(x)`\n"
       "a:16:12: `P` has no member `nope`\n"
       "a:17:17: `?Q` and `P` don't mix without a conversion\n"
       "a:20:15: `Q` and `P` don't mix without a conversion\n"
@@ -7426,7 +7426,7 @@ static const Case ERRORS[] = {
       "a:10:14: this fills the slice with one `u8`; to copy the items of a `[3]u8`, take a slice of it, as in `x[0..]`\n"
       "a:11:14: this fills the slice with one `u8`; to copy the items of a `[3]u8`, take a slice of it, as in `x[0..]`\n"
       "a:12:19: this fills the slice with one `u8`; to copy the items of a `[..]u8`, take a slice of it, as in `x[0..]`\n"
-      "a:13:14: `cstring` and `u8` don't mix without a conversion\n"
+      "a:13:14: `cstring` and `u8` don't mix without a conversion; a single character stands in single quotes, as in `'a'`\n"
       "a:14:15: `u8` is not an array, so an array literal can't build it\n"
       "a:17:14: this fills the slice with one `P`; to copy the items of a `@soa []P`, take a slice of it, as in `x[0..]`\n"
       "a:18:14: this fills the slice with one `P`; to copy the items of a `@soa []P`, take a slice of it, as in `x[0..]`\n"
@@ -7593,7 +7593,7 @@ static const Case ERRORS[] = {
       "a:21:17: `untyped integer` and `V.union` don't mix without a conversion\n"
       "a:22:19: `untyped string` and `int` don't mix without a conversion\n"
       "a:26:15: `N.union` is a union, so its literal names one member, as in `.{ .name = value }`\n"
-      "a:27:19: `untyped integer` and `E` don't mix without a conversion\n"
+      "a:27:19: `untyped integer` and `E` don't mix without a conversion; write the name of the value, as in `.one`\n"
       "struct V { k: u8, union { struct { x: f32, y: f32 }, v: [2]f32, p: *u8 } }\n"
       "struct W { union { p: *u8, q: *u16 }, n: int }\n"
       "struct N { union { i: int, f: f64 } }\n"
@@ -7624,11 +7624,11 @@ static const Case ERRORS[] = {
       "a:4:13: a field of a packed struct has no address\n"
       "a:7:13: `i` is inside an unnamed member of `P`, so it has no column of its own; read it from one element\n"
       "a:8:13: `x` is inside an unnamed member of `P`, so it has no column of its own; read it from one element\n"
-      "a:9:7: `K` is a constant, so it can't be assigned\n"
+      "a:9:7: `K` is a constant, so it can't be assigned; `K := …` makes a variable\n"
       "a:10:12: 70000 does not fit in `u16`\n"
-      "a:11:14: `int` and `u16` don't mix without a conversion\n"
+      "a:11:14: `int` and `u16` don't mix without a conversion, as in `u16(x)`\n"
       "a:12:7: `P` has no member `union`\n"
-      "a:13:14: `f64` and `int` don't mix without a conversion\n"
+      "a:13:14: `f64` and `int` don't mix without a conversion, as in `f64(x)`\n"
       "a:14:45: wrong number of fields: expected 2, found 3\n"
       "a:15:10: wrong number of fields: expected 4, found 5\n"
       "a:16:10: name every field of this literal, or none\n"
@@ -8754,13 +8754,13 @@ static const Case ERRORS[] = {
       "    armor := foe.armor\n"
       "    q := &armor\n"
       "}\n",
-      "a:11:16: `box` is a parameter, so it can't be assigned\n"
-      "a:12:16: `box` is a parameter, so `&` can't take its address\n"
-      "a:13:35: `box` is a parameter, so it can't be assigned\n"
-      "a:14:35: `box` is a parameter, so `&` can't take its address\n"
-      "a:15:43: `box` is a parameter, so it can't be assigned\n"
-      "a:18:11: `foe` is a parameter, so `&` can't take its address\n"
-      "a:19:25: `foe` is a parameter, so it can't be assigned\n"
+      "a:11:16: `box` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+      "a:12:16: `box` is a parameter, so `wipe` can't get a pointer to it; take a pointer instead, or copy it into a variable first\n"
+      "a:13:35: `box` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+      "a:14:35: `box` is a parameter, so `wipe` can't get a pointer to it; take a pointer instead, or copy it into a variable first\n"
+      "a:15:43: `box` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+      "a:18:11: `foe` is a parameter, so `wipe` can't get a pointer to it; take a pointer instead, or copy it into a variable first\n"
+      "a:19:25: `foe` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
       "a:31:32: `?*Foe` may be nil again, because the call to `wipe` at 27:14 may change it at a:6:26; check it again, or copy the value to a local before the call\n"
       "a:41:21: `?*Foe` may be nil again, because the call to `forget` at 40:16 may change it at a:7:25; check it again, or copy the value to a local before the call\n"
       "a:44:18: `?Vec` may be nil again, because the call to `clear` at 43:13 may change it at a:8:22; check it again, or copy the value to a local before the call\n"
@@ -9296,8 +9296,8 @@ static const Case ERRORS[] = {
       "a:12:13: `other` is never nil, because the value it got at 11:5 was already checked; declare it there as `other: ?P` to let it be nil\n"
       "a:14:13: `third` is never nil, because the value it got at 13:5 was already checked; declare it there as `third: ?*int` to let it be nil\n"
       "a:17:20: `copy` is never nil, because the value it got at 6:5 was already checked; declare it there as `copy: ?int` to let it be nil\n"
-      "a:22:14: `int` is never nil\n"
-      "a:24:13: `int` is never nil\n"
+      "a:22:14: `int` is never nil; a `?int` may be\n"
+      "a:24:13: `int` is never nil; a `?int` may be\n"
       "a:25:7: `score` is already a local at 19:10\n"
       "a:25:26: `copy` is never nil, because the value it got at 21:5 was already checked; declare it there as `copy: ?int` to let it be nil\n"
       "struct P { x: int }\n"
@@ -9797,7 +9797,7 @@ static const Case ERRORS[] = {
       "    m.same()\n"
       "    m.add(1)\n"
       "}\n",
-      "a:12:7: `n` is a parameter, so `&` can't take its address\n"
+      "a:12:7: `n` is a parameter, so `add` can't get a pointer to it; take a pointer instead, or copy it into a variable first\n"
       "a:13:12: only a variable, a field, an element or `p.*` has an address\n"
       "a:14:13: only a variable, a field, an element or `p.*` has an address\n"
       "a:15:7: only a variable, a field, an element or `p.*` has an address\n"
@@ -9987,7 +9987,7 @@ static const Case ERRORS[] = {
       "fn j() { i(\"text\") }\n",
       "a:1:6: `nil` needs a type here, as in `p: ?*T = nil`\n"
       "a:2:6: the enum of `.red` isn't known here; write its name, as in `Name.red`\n"
-      "a:3:12: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:3:12: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:4:12: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:5:11: unknown name `missing`\n"
       "a:6:11: this place needs a constant; put `$` before the call, which makes it at compile time\n"
@@ -10305,15 +10305,15 @@ static const Case ERRORS[] = {
       "a:28:18: unknown name `LATER`\n"
       "a:35:15: `A` is already a local at 33:11\n"
       "a:42:16: unknown name `B`\n"
-      "a:49:5: only a variable, a field, an element or `p.*` can be assigned to\n"
-      "a:50:5: only a variable, a field, an element or `p.*` can be assigned to\n"
+      "a:49:5: `N` is a constant, so it can't be assigned; `N := …` makes a variable\n"
+      "a:50:5: `N` is a constant, so it can't be assigned; `N := …` makes a variable\n"
       "a:51:5: this lies in constant data, so it can't be assigned\n"
       "a:52:7: this lies in constant data, so it can't be assigned\n"
       "a:53:11: only a variable, a field, an element or `p.*` has an address\n"
       "a:54:9: an array's length must be known while compiling; put `$` before a call that computes it, or use a list, as in `xs: [..]T`\n"
       "a:55:19: expected the length of `[3]int`, found 2 elements\n"
       "a:59:11: 300 does not fit in `u8`\n"
-      "a:60:11: `untyped integer` and `string` don't mix without a conversion\n"
+      "a:60:11: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
       "a:61:14: unknown name `Nope`\n"
       "a:62:16: unknown name `nope`\n"
       "a:63:11: `error!int` can fail, so it needs `try` or `catch` first; to keep an error in `E`, write its type: `E: error!int = …`\n"
@@ -10433,7 +10433,7 @@ static const Case ERRORS[] = {
       "a:12:11: `[2][2]int` and `[2]int` don't mix without a conversion\n"
       "a:13:11: `[]string` and `[2]string` don't mix without a conversion\n"
       "a:14:11: `[2]string` doesn't support `<`\n"
-      "a:15:11: `[2]string` and `nil` don't mix without a conversion\n"
+      "a:15:11: `[2]string` and `nil` don't mix without a conversion; only an optional such as `?[2]string` can be `nil`\n"
       "struct P { x: int, y: f32 }\n"
       "struct L { xs: [..]int }\n"
       "union U: u8 { a: int, b: f32 }\n"
@@ -10467,7 +10467,7 @@ static const Case ERRORS[] = {
       "a:12:11: `@soa [4]P` doesn't support `+`\n"
       "a:13:11: `@soa *P` doesn't support `<`\n"
       "a:14:13: `[..]int` and `untyped integer` don't mix without a conversion\n"
-      "a:15:16: `untyped integer` and `string` don't mix without a conversion\n"
+      "a:15:16: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
       "a:16:15: expected the length of `[4]P`, found 1 elements\n"
       "a:17:10: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "struct P { x: f32, y: f32 }\n"
@@ -10830,7 +10830,7 @@ static const Case ERRORS[] = {
       "a:7:14: `f32` has no member `speed`\n"
       "a:7:14: `Foe` has no member `speed`\n"
       "a:10:5: `break` is only allowed inside a loop\n"
-      "a:15:5: `x` is already a local at 14:5\n"
+      "a:15:5: `x` is already a local at 14:5; `x = …` assigns to it\n"
       "a:18:55: this call makes `total($T = f32)`, which has errors\n"
       "a:20:12: this call makes `total($T = Foe)`, which has errors\n"
       "a:20:30: this call makes `total($T = int)`, which has errors\n"
@@ -11060,11 +11060,11 @@ static const Case ERRORS[] = {
       "a:44:19: `bitcast` can't make `[4]u7`, because not every bit pattern is a valid `u7`; use a number of that size there, and convert it by itself\n"
       "a:45:11: `[4]u8` and `u64` differ in size, so `bitcast` can't change one into the other\n"
       "a:46:11: `[4]u8` and `[3]u8` differ in size, so `bitcast` can't change one into the other\n"
-      "a:47:25: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:47:25: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:48:19: unknown name `Missing`\n"
       "a:49:5: this value is not used; discard it with `_ = ...`\n"
       "a:50:5: this value is temporary, so a change to it would be lost; copy it to a local first\n"
-      "a:53:31: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:53:31: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:54:24: `bitcast` reads every bit of `Bits`, and nothing sets those in the gap after `high`; fill it with a field, as in `pad: [3]u8`\n"
       "a:55:19: `bitcast` can't make `Reg`, because not every bit pattern is a valid `Mode`; use a number of that size there, and convert it by itself\n"
       "a:56:19: `bitcast` can't make `[4]Reg`, because not every bit pattern is a valid `Mode`; use a number of that size there, and convert it by itself\n"
@@ -12366,8 +12366,8 @@ static const Case BODIES[] = {
         "const MAX := 5\n",
         "a:3:16: operators work in the type of their operands, so this `i32` doesn't widen to `int`; convert an operand first, as in `int(a) * b`\n"
         "a:4:5: `x` is already a local at 1:8\n"
-        "a:5:14: 0.5 does not fit in `i32`\n"
-        "a:6:8: expected `bool`, found `i32`\n"
+        "a:5:14: 0.5 does not fit in `i32`; convert the other side first, as in `f32(x)`\n"
+        "a:6:8: expected `bool`, found `i32`; compare it, as in `x != 0`\n"
         "a:8:5: this value is not used; discard it with `_ = ...`\n"
         "a:9:5: `break` is only allowed inside a loop\n"
         "a:10:5: `return` needs a value of type `int`\n"
@@ -12375,14 +12375,14 @@ static const Case BODIES[] = {
         "a:21:1: the function can reach its end without returning a value of "
         "type `int`\n"
         "a:23:4: `cyc` depends on itself, and its result type comes from its body; write the type, as in `-> int`\n"
-        "a:26:5: wrong number of arguments: expected 1, found 2\n"
-        "a:28:5: `MAX` is a constant, so it can't be assigned\n"
+        "a:26:5: `bad` takes no argument after `x`\n"
+        "a:28:5: `MAX` is a constant, so it can't be assigned; `MAX := …` makes a variable\n"
         "a:29:5: expected a function or a type, but this is a value of type `untyped integer`\n"
         "a:30:13: 300 does not fit in `u8`\n"
-        "a:31:14: 2.5 does not fit in `int`\n"
+        "a:31:14: 2.5 does not fit in `int`; a type such as `f32` takes fractions\n"
         "a:32:13: -1 does not fit in `u8`\n"
         "a:33:12: an integer constant must fit in 512 bits\n"
-        "a:34:15: `untyped integer` and `bool` don't mix without a conversion\n"
+        "a:34:15: `untyped integer` and `bool` don't mix without a conversion, as in `int(x)`\n"
         "a:36:17: `untyped float` doesn't support `..`\n"
         "fn bad(x: i32) -> int\n"
         "    slots: x: i32, y: i32, z: int, x: int, w: ?\n"
@@ -12553,10 +12553,10 @@ static const Case BODIES[] = {
         "    _ = rules(1, true, false)\n"
         "    return n\n"
         "}\n",
-        "a:2:5: `n` is a parameter, so it can't be assigned\n"
-        "a:3:5: `n` is a parameter, so it can't be assigned\n"
-        "a:5:9: `i` is a loop variable, so it can't be assigned\n"
-        "a:6:9: `i` is a loop variable, so it can't be assigned\n"
+        "a:2:5: `n` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+        "a:3:5: `n` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+        "a:5:9: `i` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n"
+        "a:6:9: `i` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n"
         "a:12:5: `_` can only discard a value, as in `_ = f()`\n"
         "a:13:10: `_` can only discard a value, as in `_ = f()`\n"
         "a:14:5: `_` can only discard a value, as in `_ = f()`\n"
@@ -12758,9 +12758,9 @@ static const Case BODIES[] = {
         "    z := r: { if a > 0 { break r 1.5 }; break r c }\n"
         "    return 0\n"
         "}\n",
-        "a:2:47: `u8` and `i8` don't mix without a conversion\n"
+        "a:2:47: `u8` and `i8` don't mix without a conversion, as in `i8(b)`\n"
         "a:3:36: operators work in the type of their operands, so this `i8` doesn't widen to `i32`; convert an operand first, as in `i32(a) * b`\n"
-        "a:4:34: 1.5 does not fit in `i32`\n"
+        "a:4:34: 1.5 does not fit in `i32`; a type such as `f32` takes fractions\n"
         "fn h(a: i8, b: u8, c: i32) -> int\n"
         "    slots: a: i8, b: u8, c: i32, x: ?, y: ?, z: ?\n"
         "    block @0\n"
@@ -13046,7 +13046,7 @@ static const Case BODIES[] = {
         "    x := take(0, t: { if c { break t 300 }; break t a })\n"
         "    return x + take(s: { if c { break s a }; break s 2 } + 1, 0)\n"
         "}\n",
-        "a:7:12: `i8` and `u8` don't mix without a conversion\n"
+        "a:7:12: `i8` and `u8` don't mix without a conversion, as in `u8(b)`\n"
         "a:11:12: `return` needs a value of type `int`\n"
         "a:16:38: 300 does not fit in `u8`\n"
         "a:17:58: operators work in the type of their operands, so this `u8` doesn't widen to `i32`; convert an operand first, as in `i32(a) * b`\n"
@@ -13431,28 +13431,23 @@ static const Case BODIES[] = {
         "fn f8(c: Color) -> int {\n"
         "    return switch c { .red => 1, _ => return 2 }\n"
         "}\n",
-        "a:4:5: the switch doesn't handle `.green`; add an arm for it or a `_` "
-        "arm\n"
+        "a:4:5: the switch doesn't handle `.green`; add an arm for it or a `_` arm\n"
         "a:10:5: the switch doesn't handle 10; add an arm for it or a `_` arm\n"
         "a:12:9: this value is already handled at 11:10\n"
-        "a:18:5: the switch doesn't handle false; add an arm for it or a `_` "
-        "arm\n"
-        "a:24:11: the enum of `.red` isn't known here; write its name, as in "
-        "`Name.red`\n"
+        "a:18:5: the switch doesn't handle false; add an arm for it or a `_` arm\n"
+        "a:24:11: the enum of `.red` isn't known here; write its name, as in `Name.red`\n"
         "a:25:16: `Color` has no member `purple`\n"
         "a:26:5: `One` has no member with the value 0, so this needs a value\n"
         "a:27:31: this arm can reach its end without a value\n"
         "a:28:12: `switch` needs an integer, an enum or `bool`, found `f32`\n"
         "a:29:17: this range is empty\n"
         "a:29:37: this value is already handled at 29:28\n"
-        "a:32:16: `untyped integer` and `Color` don't mix without a "
-        "conversion\n"
+        "a:32:16: `untyped integer` and `Color` don't mix without a conversion; write the name of the value, as in `.red`\n"
         "a:33:17: expected an integer type\n"
         "a:34:14: 0 is not the value of a member of `One`\n"
         "a:35:19: `Color` has no member `purple`\n"
         "a:36:12: `u8` is not an enum, so `.red` can't be one of its values\n"
-        "a:37:15: the enum of `.red` isn't known here; write its name, as in "
-        "`Name.red`\n"
+        "a:37:15: the enum of `.red` isn't known here; write its name, as in `Name.red`\n"
         "fn f1(c: Color) -> int\n"
         "    slots: c: Color\n"
         "    %0 = load Color c\n"
@@ -13627,14 +13622,14 @@ static const Case BODIES[] = {
         "    _ = k < k\n"
         "    return k == &k.*\n"
         "}\n",
-        "a:5:14: `i` is a loop variable, so `&` can't take its address\n"
-        "a:7:10: `p` is a parameter, so `&` can't take its address\n"
+        "a:5:14: `i` is a loop variable, so `&` can't take its address; copy it into a variable first\n"
+        "a:7:10: `p` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n"
         "a:8:10: only a variable, a field, an element or `p.*` has an address\n"
         "a:9:10: `int` is not a pointer, so `.*` can't follow it\n"
         "a:10:5: `*int` is never nil, so this needs a value\n"
         "a:12:6: `int` is not a pointer, so `.*` can't follow it\n"
         "a:13:13: only a variable, a field, an element or `p.*` has an address\n"
-        "a:14:11: `bool` and `int` don't mix without a conversion\n"
+        "a:14:11: `bool` and `int` don't mix without a conversion, as in `int(x)`\n"
         "a:16:11: `*int` doesn't support `<`\n"
         "fn errs(p: int, k: *int, s: *Point) -> bool\n"
         "    slots: p: int, k: *int, s: *Point, i: int, $4: int, x: *int, y: "
@@ -20986,7 +20981,7 @@ static const Case FN_VALUES[] = {
       "a:17:7: `fn(int, []int) -> int` and `fn(int) -> int` don't mix without a conversion\n"
       "a:19:7: `tick` is a function; call it with `tick()`\n"
       "a:20:7: `untyped integer` and `fn(int) -> int` don't mix without a conversion\n"
-      "a:21:7: `fn(int) -> int` is never nil\n"
+      "a:21:7: `fn(int) -> int` is never nil; a `?fn(int) -> int` may be\n"
       "a:24:7: `fn(int, int) -> int` and `fn(int) -> int` don't mix without a conversion\n"
       "a:28:32: `fn() -> int` and `fn(int) -> int` don't mix without a conversion\n"
       "a:30:7: `fn(int) -> int` and `fn(int) -> void` don't mix without a conversion\n"
@@ -21075,13 +21070,13 @@ static const Case FN_VALUES[] = {
       "}\n",
       "a:7:5: wrong number of arguments: expected 1, found 0\n"
       "a:8:9: wrong number of arguments: expected 1, found 2\n"
-      "a:9:11: 2.5 does not fit in `int`\n"
+      "a:9:11: 2.5 does not fit in `int`; a type such as `f32` takes fractions\n"
       "a:10:9: `?fn(int) -> int` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:11:11: `?fn(int) -> int` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:12:11: `fn(int) -> int` doesn't support `+`\n"
       "a:13:11: `fn(int) -> int` doesn't support `<`\n"
       "a:14:11: `fn(int) -> int` and `fn() -> int` don't mix without a conversion\n"
-      "a:15:11: `fn(int) -> int` is never nil\n"
+      "a:15:11: `fn(int) -> int` is never nil; a `?fn(int) -> int` may be\n"
       "a:16:11: `fn(int) -> int` and `int` don't mix without a conversion\n"
       "a:17:9: expected `bool`, found `fn(int) -> int`\n"
       "a:18:9: `fn(int) -> int` doesn't support `-`\n"
@@ -21094,7 +21089,7 @@ static const Case FN_VALUES[] = {
       "a:25:11: `tick` is a function; call it with `tick()`\n"
       "a:26:11: `int` and `fn(int) -> int` don't mix without a conversion\n"
       "a:27:17: `tick` is a function; call it with `tick()`\n"
-      "a:28:5: `f` is a parameter, so it can't be assigned\n"
+      "a:28:5: `f` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
       "a:29:5: only a variable, a field, an element or `p.*` can be assigned to\n"
       "a:30:14: `tick` is a function; call it with `tick()`\n"
       "a:31:16: `fn() -> int` and `fn(int) -> int` don't mix without a conversion\n"
@@ -21268,7 +21263,7 @@ static const Case FN_VALUES[] = {
       "a:10:7: `LOOP` depends on itself\n"
       "a:11:7: `LEFT` depends on itself through `RIGHT`\n"
       "a:13:21: `tick` is a function; call it with `tick()`\n"
-      "a:15:14: wrong number of arguments: expected 0, found 1\n"
+      "a:15:14: `TICK` takes no arguments\n"
       "a:17:20: this is always `nil`, so `!!` always traps\n"
       "a:18:16: this constant is `nil`, so it needs `??` or a `$if` around the code that uses it\n"
       "const Unary = fn(int) -> int\n"
@@ -22484,13 +22479,13 @@ static const Case FN_LITERALS[] = {
       "a:9:24: a function literal can't be generic; declare it with `fn name(…)`\n"
       "a:10:21: a function literal can't be generic; declare it with `fn name(…)`\n"
       "a:12:25: the function can reach its end without returning a value of type `int`\n"
-      "a:13:27: 2.5 does not fit in `int`\n"
+      "a:13:27: 2.5 does not fit in `int`; a type such as `f32` takes fractions\n"
       "a:14:26: this function returns nothing, so `=>` takes no value\n"
       "a:16:7: `fn(f32) -> int` and `fn(int) -> int` don't mix without a conversion\n"
       "a:18:19: nothing here gives `x` a type; write one, as in `x: int`\n"
       "a:21:10: unknown name `Missing`\n"
       "a:22:27: unknown name `y`\n"
-      "a:24:23: `fn(int) -> int` is never nil\n"
+      "a:24:23: `fn(int) -> int` is never nil; a `?fn(int) -> int` may be\n"
       "a:25:112: unknown name `c`; did you mean `C`?\n"
       "a:28:10: `x` needs a type, as in `x: int`\n"
       "a:29:10: `x` needs a type, as in `x: int`\n"
@@ -22583,7 +22578,7 @@ static const Case FN_LITERALS[] = {
       "a:8:40: `total` is a local of `go`, so only a `$` parameter of a function can take this literal; a function value has no room for locals\n"
       "a:9:31: `total` is a local of `go`, so only a `$` parameter of a function can take this literal; a function value has no room for locals\n"
       "a:10:25: `damage` is already a local at 4:7\n"
-      "a:12:9: `total` is already a local at 5:5\n"
+      "a:12:9: `total` is already a local at 5:5; `total = …` assigns to it\n"
       "a:16:37: `x` is a local of `go`, so only a `$` parameter of a function can take this literal; a function value has no room for locals\n"
       "a:18:17: `i` is already a local at 15:12\n"
       "a:23:37: `p` is a local of `go.fn8`, so only a `$` parameter of a function can take this literal; a function value has no room for locals\n"
@@ -22769,10 +22764,10 @@ static const Case FN_LITERALS[] = {
       "a:28:5: nothing in this call sets `$U`\n"
       "a:29:13: `nil` needs a type here, as in `p: ?*T = nil`\n"
       "a:33:14: wrong number of parameters: expected 2, found 1\n"
-      "a:34:28: `int` and `bool` don't mix without a conversion\n"
+      "a:34:28: `int` and `bool` don't mix without a conversion, as in `int(x)`\n"
       "a:35:14: `fn(int) -> int` and `fn(int, int) -> bool` don't mix without a conversion\n"
       "a:36:14: `untyped integer` and `fn(int, int) -> bool` don't mix without a conversion\n"
-      "a:37:14: `fn(int, int) -> bool` is never nil\n"
+      "a:37:14: `fn(int, int) -> bool` is never nil; a `?fn(int, int) -> bool` may be\n"
       "a:38:15: `$f` takes a constant integer, `bool`, enum member or function\n"
       "a:39:15: `fn(i32) -> i32` and `fn(int) -> int` don't mix without a conversion\n"
       "a:41:15: `untyped integer` and `?fn(int) -> int` don't mix without a conversion\n"
@@ -22784,7 +22779,7 @@ static const Case FN_LITERALS[] = {
       "a:48:17: nothing here gives `x` a type; write one, as in `x: int`\n"
       "a:50:16: `$N` takes a constant `int`\n"
       "a:51:18: nothing here gives `x` a type; write one, as in `x: int`\n"
-      "a:53:9: wrong number of arguments: expected 2, found 3\n"
+      "a:53:9: `apply` takes no argument after `x`\n"
       "fn map is generic\n"
       "fn sort is generic\n"
       "fn apply is generic\n"
@@ -22864,9 +22859,9 @@ static const Case FN_LITERALS[] = {
       "a:10:18: `$K` takes a type\n"
       "a:11:18: `$K` takes a type\n"
       "a:12:23: wrong number of parameters: expected 1, found 2\n"
-      "a:13:12: wrong number of arguments: expected 2, found 3\n"
-      "a:14:12: wrong number of arguments: expected 2, found 3\n"
-      "a:16:34: `bool` and `u64` don't mix without a conversion\n"
+      "a:13:12: `Table` takes no argument after `hash`\n"
+      "a:14:12: `Table` takes no argument after `hash`\n"
+      "a:16:34: `bool` and `u64` don't mix without a conversion, as in `u64(x)`\n"
       "struct Table is generic\n"
       "struct Odd is generic\n"
       "fn key_hash is generic\n"
@@ -23183,10 +23178,10 @@ static const Case FN_LITERALS[] = {
       "m := all(3, fn(x) => x > 1)\n",
       "a:13:6: nothing in this call sets `$T`\n"
       "a:13:6: nothing in this call sets `$U`\n"
-      "a:14:20: `bool` and `f32` don't mix without a conversion\n"
+      "a:14:20: `bool` and `f32` don't mix without a conversion; `if b then 1.0 else 0.0` makes a number of it\n"
       "a:22:6: nothing in this call sets `$T`\n"
       "a:22:6: nothing in this call sets `$U`\n"
-      "a:24:24: `bool` and `int` don't mix without a conversion\n"
+      "a:24:24: `bool` and `int` don't mix without a conversion, as in `int(x)`\n"
       "fn named is generic\n"
       "fn to_c is generic\n"
       "fn later is generic\n"
@@ -23402,7 +23397,7 @@ static const Case FN_LITERALS[] = {
       "a:4:9: `$T` takes a type\n"
       "a:5:14: `$n` takes a constant `int`\n"
       "a:6:17: `untyped integer` and `?fn(*int) -> void` don't mix without a conversion\n"
-      "a:7:4: wrong number of arguments: expected 3, found 4\n"
+      "a:7:4: `Pool` takes no argument after `free`\n"
       "a:8:14: unknown name `nope`\n"
       "a:9:14: unknown name `nope`\n"
       "a:10:31: unknown name `nope`\n"
@@ -23844,11 +23839,11 @@ static const Case FN_LITERALS[] = {
       "a:27:10: this call makes `runs($f = go.fn15)`, which has errors\n"
       "a:28:29: a `const` and a `$` expression run while compiling, so they can't use the local `n`\n"
       "a:29:31: a `const` and a `$` expression run while compiling, so they can't use the local `n`\n"
-      "a:31:26: `scale` is a parameter, so it can't be assigned\n"
-      "a:31:38: `v` is a loop variable, so it can't be assigned\n"
-      "a:31:45: `xs` is a parameter, so it can't be assigned\n"
-      "a:32:31: `scale` is a parameter, so `&` can't take its address\n"
-      "a:32:43: `v` is a loop variable, so `&` can't take its address\n"
+      "a:31:26: `scale` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+      "a:31:38: `v` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n"
+      "a:31:45: `xs` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+      "a:32:31: `scale` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n"
+      "a:32:43: `v` is a loop variable, so `&` can't take its address; copy it into a variable first\n"
       "a:34:25: an array's length must be known while compiling; put `$` before a call that computes it, or use a list, as in `xs: [..]T`\n"
       "a:35:21: `n` is a local of `go`, so a literal's parameters and result can't use it\n"
       "a:36:24: `n` is a local of `go`, so a literal's parameters and result can't use it\n"
@@ -24204,7 +24199,7 @@ static const Case FN_LITERALS[] = {
       "    f := fn(x: int) { $counted($code(xs), $code(n)) }\n"
       "    return n\n"
       "}\n",
-      "a:15:89: `xs` is a parameter, so it can't be assigned\n"
+      "a:15:89: `xs` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
       "a:45:42: `?*Vec` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:46:30: unknown name `m`\n"
       "a:48:38: `xs` is a local of `wrong`, so only a `$` parameter of a function can take this literal; a function value has no room for locals\n"
@@ -25177,7 +25172,7 @@ static const Case FN_LITERALS[] = {
       "a:23:42: a `const` and a `$` expression run while compiling, so they can't use the local `n`\n"
       "a:24:49: a `const` and a `$` expression run while compiling, so they can't use the local `n`\n"
       "a:27:40: `Empty` holds no data, so this can't have that type yet; leave it out, or use `bool`\n"
-      "a:28:57: `row` is a loop variable, so a slice can't point into it\n"
+      "a:28:57: `row` is a loop variable, so a slice can't point into it; copy it into a variable first\n"
       "a:33:10: unknown name `nothing`\n"
       "struct Empty {}\n"
       "struct Vec { x: int, y: int }\n"
@@ -28129,7 +28124,7 @@ TEST_CASE(top_level_errors)
         "a:6:5: `os` is a package, so it can't be used here\n"
         "a:7:8: the package `os` has no member `nope`\n"
         "a:8:5: `args` is in the package `os`; write `os.args` after `import \"std/os\"`\n"
-        "a:10:12: `int` and `i32` don't mix without a conversion\n"
+        "a:10:12: `int` and `i32` don't mix without a conversion, as in `i32(local)`\n"
         "a:12:8: `untyped string` and `i32` don't mix without a conversion\n"
         "b:2:11: the program starts with the code at the top level of `a`, so it can't declare `main`\n"
         "const K = ?\n"
@@ -29880,8 +29875,8 @@ static const char ASSERT_ERRORS[] =
 
 static const char ASSERT_ERRORS_IR[] =
     "a:2:5: wrong number of arguments: expected 1, found 2\n"
-    "a:3:12: expected `bool`, found `int`\n"
-    "a:4:18: expected `bool`, found `int`\n"
+    "a:3:12: expected `bool`, found `int`; compare it, as in `x != 0`\n"
+    "a:4:18: expected `bool`, found `int`; compare it, as in `x != 0`\n"
     "a:5:12: expected a value\n"
     "a:6:12: unknown name `missing`\n"
     "fn f(x: int, b: bool) -> void\n"
@@ -30291,7 +30286,7 @@ static const Case LANES[] = {
       "a:8:11: `Vec2` and `Cell` don't mix without a conversion\n"
       "a:9:11: `[3]f32` and `[3]i32` don't mix without a conversion\n"
       "a:10:11: `[3]f32` and `i32` don't mix without a conversion\n"
-      "a:11:11: 1.5 does not fit in `i32`\n"
+      "a:11:11: 1.5 does not fit in `i32`; convert the other side first, as in `f32(x)`\n"
       "a:12:11: 300 does not fit in `u8`\n"
       "a:13:13: 256 does not fit in `u8`\n"
       "a:14:11: `[3]f32` doesn't support `%`\n"
@@ -30378,10 +30373,10 @@ static const Case LANES[] = {
       "a:16:13: expected the length of `[2]f32`, found 3 elements\n"
       "a:17:12: `[3]f32` and `[2]f32` don't mix without a conversion\n"
       "a:19:10: `[2]f32` and `[3]f32` don't mix without a conversion\n"
-      "a:20:11: `param` is a parameter, so it can't be assigned\n"
-      "a:21:11: `param` is a parameter, so it can't be assigned\n"
-      "a:22:7: `K` is a constant, so it can't be assigned\n"
-      "a:23:7: `K` is a constant, so it can't be assigned\n"
+      "a:20:11: `param` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+      "a:21:11: `param` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+      "a:22:7: `K` is a constant, so it can't be assigned; `K := …` makes a variable\n"
+      "a:23:7: `K` is a constant, so it can't be assigned; `K := …` makes a variable\n"
       "a:24:13: this value is temporary, so a change to it would be lost; copy it to a local first\n"
       "a:25:13: this value is temporary, so a change to it would be lost; copy it to a local first\n"
       "a:26:8: this value is temporary, so a change to it would be lost; copy it to a local first\n"
@@ -30431,18 +30426,18 @@ static const Case LANES[] = {
       "a:10:18: `untyped integer` and `[2]bool` don't mix without a conversion\n"
       "a:11:20: `untyped float` and `[2][2]f32` don't mix without a conversion\n"
       "a:12:16: 300 does not fit in `u8`\n"
-      "a:13:17: 1.5 does not fit in `i32`\n"
+      "a:13:17: 1.5 does not fit in `i32`; a type such as `f32` takes fractions\n"
       "a:14:17: `[3]i32` and `[3]f32` don't mix without a conversion\n"
       "a:16:17: `i32` and `[3]f32` don't mix without a conversion\n"
       "a:17:18: `untyped integer` and `[2]Kind` don't mix without a conversion\n"
       "a:18:16: `[2]f32` can't be converted to `[3]f32`\n"
       "a:19:16: `Vec2` can't be converted to `[3]f32`\n"
-      "a:20:14: `[3]f32` can't be converted to `Vec2`\n"
-      "a:21:14: `Cell` can't be converted to `Vec2`\n"
-      "a:22:14: `[2]f32` can't be converted to `Cell`\n"
+      "a:20:14: `[3]f32` can't be converted to `Vec2`; `Vec2.{ … }` makes one\n"
+      "a:21:14: `Cell` can't be converted to `Vec2`; `Vec2.{ … }` makes one\n"
+      "a:22:14: `[2]f32` can't be converted to `Cell`; `Cell.{ … }` makes one\n"
       "a:25:16: `Vec2` can't be converted to `[2]i32`\n"
-      "a:26:15: `untyped float` can't be converted to `Mixed`\n"
-      "a:27:15: `Vec2` can't be converted to `Mixed`\n"
+      "a:26:15: `untyped float` can't be converted to `Mixed`; `Mixed.{ … }` makes one\n"
+      "a:27:15: `Vec2` can't be converted to `Mixed`; `Mixed.{ … }` makes one\n"
       "a:28:17: `untyped integer` can't be converted to `[2]bool`\n"
       "a:29:16: `[]f32` can't be converted to `[3]f32`\n"
       "a:30:16: `untyped string` can't be converted to `[3]f32`\n"
@@ -30482,14 +30477,14 @@ static const Case LANES[] = {
       "a:3:14: `(f32, f32)` doesn't support `*`, because its fields aren't named `x y z w` or `r g b a`; use its fields, or convert it to `[2]f32`\n"
       "a:6:14: expected the length of `[3]f32`, found 2 elements\n"
       "a:7:10: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
-      "a:8:14: wrong number of fields: expected 2, found 1\n"
+      "a:8:14: wrong number of fields: expected 2, found 1; named fields, as in `.{ .hp = 3 }`, may leave out those with a default\n"
       "a:9:14: wrong number of fields: expected 2, found 3\n"
       "a:10:27: `Vec2` has no member `z`\n"
       "a:11:14: `Vec2` is not an array, so an array literal can't build it\n"
-      "a:12:14: `[3]f32` is not a struct, so a struct literal can't build it\n"
+      "a:12:14: `[3]f32` is not a struct, so a struct literal can't build it; its values stand in brackets, as in `.[1, 2, 3]`\n"
       "a:13:22: `untyped string` and `f32` don't mix without a conversion\n"
       "a:14:14: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
-      "a:15:33: wrong number of fields: expected 2, found 1\n"
+      "a:15:33: wrong number of fields: expected 2, found 1; named fields, as in `.{ .hp = 3 }`, may leave out those with a default\n"
       "a:17:18: expected the length of `[3]f32`, found 2 elements\n"
       "a:19:9: this call makes `scale($T = (f32, f32))`, which has errors\n"
       "a:20:9: this call makes `scale($T = string)`, which has errors\n"
@@ -30527,7 +30522,7 @@ static const Case LANES[] = {
       "a:17:21: `[3]f32` and `[2]int` don't mix without a conversion\n"
       "a:18:18: `[3]f32` doesn't compare lane by lane with `<`; use `simd.lt`\n"
       "a:19:20: `[3]f32` has no member `w`\n"
-      "a:21:10: `STEP` is a constant, so it can't be assigned\n"
+      "a:21:10: `STEP` is a constant, so it can't be assigned; `STEP := …` makes a variable\n"
       "struct Vec2 { x: f32, y: f32 }\n"
       "struct Pair { a: u8, b: u8 }\n"
       "const STEP: [3]f32 = .[0.5, 0.25, 0.125]\n"
@@ -30613,7 +30608,7 @@ static const Case LANES[] = {
       "a:21:12: `Id` doesn't support `<<`, because its fields aren't named `x y z w` or `r g b a`; use its fields, or convert it to `[2]u32`\n"
       "a:22:12: `Id` doesn't support `<`\n"
       "a:23:12: `Id` and `untyped integer` don't mix without a conversion\n"
-      "a:24:12: `untyped integer` can't be converted to `Id`\n"
+      "a:24:12: `untyped integer` can't be converted to `Id`; `Id.{ … }` makes one\n"
       "a:25:16: `length` takes a float, an array of floats, or a struct of floats named `x y z w` or `r g b a`, found `Turn`\n"
       "a:26:13: `min` takes a number, an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `Id`\n"
       "a:27:19: `normalize` takes a float, an array of floats, or a struct of floats named `x y z w` or `r g b a`, found `Rect`\n"
@@ -30755,7 +30750,7 @@ static const Case LANE_CHOICES[] = {
       "a:17:17: `simd.lt` takes an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `f32`\n"
       "a:18:14: wrong number of arguments: expected 2, found 1\n"
       "a:19:14: wrong number of arguments: expected 2, found 3\n"
-      "a:20:20: 1.5 does not fit in `i32`\n"
+      "a:20:20: 1.5 does not fit in `i32`; a type such as `f32` takes fractions\n"
       "a:21:20: `simd.lt` takes an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `untyped string`\n"
       "a:22:20: `simd.lt` takes an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `bool`\n"
       "a:23:22: `simd.lt` takes an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `bool`\n"
@@ -30767,9 +30762,9 @@ static const Case LANE_CHOICES[] = {
       "a:29:22: `[3]i32` and `[3]u32` don't mix without a conversion\n"
       "a:30:14: expected `bool`, found `[3]u32`\n"
       "a:31:13: expected `bool`, found `[3]u32`\n"
-      "a:33:21: `[3]f32` is not a struct, so a struct literal can't build it\n"
+      "a:33:21: `[3]f32` is not a struct, so a struct literal can't build it; its values stand in brackets, as in `.[1, 2, 3]`\n"
       "a:34:21: expected the length of `[3]f32`, found 2 elements\n"
-      "a:35:21: wrong number of fields: expected 3, found 1\n"
+      "a:35:21: wrong number of fields: expected 3, found 1; named fields, as in `.{ .hp = 3 }`, may leave out those with a default\n"
       "a:36:17: expected a value\n"
       "a:37:11: `[3]f32` doesn't compare lane by lane with `<`; use `simd.lt`\n"
       "a:38:11: `Vec3` doesn't compare lane by lane with `>=`; use `simd.ge`\n"
@@ -30842,7 +30837,7 @@ static const Case LANE_CHOICES[] = {
       "a:20:28: `simd.select` takes an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `untyped string`\n"
       "a:21:25: `simd.select` takes an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `untyped string`\n"
       "a:22:14: `[3]f32` and `[3]i32` don't mix without a conversion\n"
-      "a:23:28: 1.5 does not fit in `i32`\n"
+      "a:23:28: 1.5 does not fit in `i32`; a type such as `f32` takes fractions\n"
       "a:24:30: `simd.select` takes an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `bool`\n"
       "a:25:21: `?[3]f32` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:26:25: `?[3]f32` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
@@ -30850,11 +30845,11 @@ static const Case LANE_CHOICES[] = {
       "a:28:14: `select` is a function, so it can't be used here\n"
       "a:29:22: `[3]f32` and `[3]i32` don't mix without a conversion\n"
       "a:30:22: `[3]f32` and `[3]u32` don't mix without a conversion\n"
-      "a:31:26: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:31:26: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:32:26: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:33:29: expected the length of `[3]f32`, found 2 elements\n"
       "a:35:21: `simd.select` takes a `[3]u32` mask for these values, found `[3]u64`\n"
-      "a:36:14: `i32` and `f32` don't mix without a conversion\n"
+      "a:36:14: `i32` and `f32` don't mix without a conversion, as in `f32(x)`\n"
       "a:37:21: `simd.select` takes a `[3]u32` mask for these values, found `[3]i16`\n"
       "a:38:22: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:39:25: expected a value\n"
@@ -30906,7 +30901,7 @@ static const Case LANE_CHOICES[] = {
       "a:12:24: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:13:23: expected a value\n"
       "a:14:14: wrong number of arguments: expected 1, found 2\n"
-      "a:15:18: `u16` and `u8` don't mix without a conversion\n"
+      "a:15:18: `u16` and `u8` don't mix without a conversion, as in `u8(x)`\n"
       "a:17:10: this value is not used; discard it with `_ = ...`\n"
       "a:23:28: `?*int` may be nil again, because the assignment at 22:9 may have changed it; check it again, or copy the value to a local before the assignment\n"
       "a:30:36: `?*int` may be nil again, because the assignment at 29:14 may have changed it; check it again, or copy the value to a local before the assignment\n"
@@ -31511,14 +31506,14 @@ static const Case MATH[] = {
       "a:15:13: `abs` takes a number, an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `untyped string`\n"
       "a:16:13: `abs` takes a number, an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `nil`\n"
       "a:17:13: expected a value\n"
-      "a:18:13: expected a value\n"
+      "a:18:13: this call has no value, because its function returns nothing\n"
       "a:19:13: `error!f32` can fail, so it needs `try` or `catch` first\n"
       "a:20:13: `?f32` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:21:13: `?Vec2` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
-      "a:22:14: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:23:16: 1.5 does not fit in `int`\n"
+      "a:22:14: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:23:16: 1.5 does not fit in `int`; a type such as `f32` takes fractions\n"
       "a:24:16: 300 does not fit in `u8`\n"
-      "a:25:16: `int` and `f32` don't mix without a conversion\n"
+      "a:25:16: `int` and `f32` don't mix without a conversion, as in `f32(x)`\n"
       "a:27:9: wrong number of arguments: expected 2, found 1\n"
       "a:28:9: wrong number of arguments: expected 2, found 3\n"
       "a:29:9: wrong number of arguments: expected 3, found 2\n"
@@ -31539,8 +31534,8 @@ static const Case MATH[] = {
       "a:45:16: `[3]f32` and `Vec2` don't mix without a conversion\n"
       "a:46:16: `Vec2` and `[2]f32` don't mix without a conversion\n"
       "a:47:16: `[3]f32` and `i32` don't mix without a conversion\n"
-      "a:48:16: 1.5 does not fit in `i32`\n"
-      "a:49:13: 1.5 does not fit in `i32`\n"
+      "a:48:16: 1.5 does not fit in `i32`; a type such as `f32` takes fractions\n"
+      "a:49:13: 1.5 does not fit in `i32`; a type such as `f32` takes fractions\n"
       "a:50:17: expected the length of `[3]f32`, found 2 elements\n"
       "a:51:16: `min` takes a number, an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `untyped string`\n"
       "a:52:13: `dot` takes an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `f32`\n"
@@ -31688,8 +31683,8 @@ static const Case MATH[] = {
       "}\n",
       "a:13:33: `f32` has no member `name`\n"
       "a:45:9: expected a function or a type, but this is a value of type `int`\n"
-      "a:46:14: `untyped float` can't be converted to `sign`\n"
-      "a:47:13: `f32` and `int` don't mix without a conversion\n"
+      "a:46:14: `untyped float` can't be converted to `sign`; `sign.{ … }` makes one\n"
+      "a:47:13: `f32` and `int` don't mix without a conversion, as in `int(x)`\n"
       "a:48:13: `string` and `int` don't mix without a conversion\n"
       "a:49:9: no `distance` takes these arguments\n"
       "a:49:9: a candidate: the `distance` at a:10:4\n"
@@ -31851,13 +31846,13 @@ static const Case MATH[] = {
       "    _ = clamp(p, .{ 0.0, 0.0 }, .[1.0, 1.0])\n"
       "}\n",
       "a:20:14: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
-      "a:21:20: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:22:16: `int` and `u8` don't mix without a conversion\n"
+      "a:21:20: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:22:16: `int` and `u8` don't mix without a conversion, as in `u8(x)`\n"
       "a:23:23: `untyped string` and `f32` don't mix without a conversion\n"
-      "a:24:16: wrong number of fields: expected 2, found 1\n"
+      "a:24:16: wrong number of fields: expected 2, found 1; named fields, as in `.{ .hp = 3 }`, may leave out those with a default\n"
       "a:25:34: `Vec2` and `untyped float` don't mix without a conversion\n"
       "a:26:11: `Vec2` and `string` don't mix without a conversion\n"
-      "a:27:16: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:27:16: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:28:14: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:29:34: `Vec2` is not an array, so an array literal can't build it\n"
       "struct Vec2 { x: f32, y: f32 }\n"
@@ -31990,8 +31985,8 @@ static const Case MATH[] = {
       "a:15:9: wrong number of arguments: expected 2, found 3\n"
       "a:16:11: wrong number of arguments: expected 2, found 3\n"
       "a:17:19: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
-      "a:18:22: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:19:15: `int` and `f32` don't mix without a conversion\n"
+      "a:18:22: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:19:15: `int` and `f32` don't mix without a conversion, as in `f32(n)`\n"
       "a:20:11: `Cell` and `f32` don't mix without a conversion\n"
       "struct Vec2 { x: f32, y: f32 }\n"
       "struct Cell { x: i32, y: i32 }\n"
@@ -33051,7 +33046,7 @@ static const Case FAILURES[] = {
       "a:73:16: `untyped integer` and `Foe` don't mix without a conversion\n"
       "a:76:9: `return` needs a value of type `!Foe`\n"
       "a:79:16: `!string` and `!Foe` don't mix without a conversion\n"
-      "a:82:16: `Foe` is never nil\n"
+      "a:82:16: `Foe` is never nil; a `?Foe` may be\n"
       "a:88:16: `!Foe` can fail, so it needs `try` or `catch` first\n"
       "a:90:12: the function returns `Foe`, which can't fail, so `try` can't pass an error up\n"
       "struct Foe { hp: int, name: string }\n"
@@ -33112,7 +33107,7 @@ static const Case FAILURES[] = {
       "    }\n"
       "    return c + (d ?? 0) + foe.hp + head.len + tail.len\n"
       "}\n",
-      "a:28:16: `untyped integer` and `(int, int)` don't mix without a conversion\n"
+      "a:28:16: `untyped integer` and `(int, int)` don't mix without a conversion; several values stand side by side, as in `return a, b`\n"
       "a:31:17: wrong number of values: expected 2, found 3\n"
       "a:34:19: `untyped string` and `int` don't mix without a conversion\n"
       "a:36:1: the function can reach its end without returning a value of type `!(int, int)`\n"
@@ -33311,7 +33306,7 @@ static const Case FAILURES[] = {
       "a:51:25: `!int` and `Foe` don't mix without a conversion\n"
       "a:52:27: `!Foe` and `int` don't mix without a conversion\n"
       "a:53:27: `!void` and `int` don't mix without a conversion\n"
-      "a:54:26: 3.5 does not fit in `int`\n"
+      "a:54:26: 3.5 does not fit in `int`; a type such as `f32` takes fractions\n"
       "a:55:50: `untyped string` and `int` don't mix without a conversion\n"
       "a:56:48: `untyped integer` and `Foe` don't mix without a conversion\n"
       "a:57:19: `!int` and `void` don't mix without a conversion\n"
@@ -33321,11 +33316,11 @@ static const Case FAILURES[] = {
       "a:61:19: this value is not used; discard it with `_ = ...`\n"
       "a:62:22: `!int` can fail, so it needs `try` or `catch` first\n"
       "a:65:25: `nil` needs a type here, as in `p: ?*T = nil`\n"
-      "a:68:20: `error` and `nil` don't mix without a conversion\n"
+      "a:68:20: `error` and `nil` don't mix without a conversion; only an optional such as `?error` can be `nil`\n"
       "a:70:26: the enum of `.imp` isn't known here; write its name, as in `Name.imp`\n"
-      "a:74:14: `int` is never nil\n"
-      "a:76:49: expected a value\n"
-      "a:77:40: `error` and `type` don't mix without a conversion\n"
+      "a:74:14: `int` is never nil; a `?int` may be\n"
+      "a:76:49: this call has no value, because its function returns nothing\n"
+      "a:77:40: `error` and `type` don't mix without a conversion; the result of a function that can fail starts with `!`, as in `-> !type`\n"
       "a:79:14: `untyped integer` and `!string` don't mix without a conversion\n"
       "a:84:23: `?Kind` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "struct Foe { hp: int, name: string }\n"
@@ -34443,7 +34438,7 @@ static const Case WIDE_OPTIONALS[] = {
       "a:16:33: `?string` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:17:5: `?[]int` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:18:20: `?string` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
-      "a:19:18: `untyped integer` and `string` don't mix without a conversion\n"
+      "a:19:18: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
       "a:21:21: `?string` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:23:16: `?[]int` and `int` don't mix without a conversion\n"
       "a:28:20: `?string` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
@@ -34504,14 +34499,14 @@ static const Case WIDE_OPTIONALS[] = {
       "a:10:12: `?i128` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:11:8: `?i128` can't be a condition, because `nil` and 0 would look alike; compare it with `nil`, as in `x != nil`\n"
       "a:14:8: `?i128` can't be a condition, because `nil` and 0 would look alike; compare it with `nil`, as in `x != nil`\n"
-      "a:20:12: `i128` and `int` don't mix without a conversion\n"
+      "a:20:12: `i128` and `int` don't mix without a conversion, as in `int(x)`\n"
       "a:24:12: `?Flags` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:25:12: `?Flags` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:27:11: `?Flags` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:28:17: `?error` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:32:14: `?error` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:33:13: `?Flags` can't be converted to `u8`\n"
-      "a:40:16: `error` and `int` don't mix without a conversion\n"
+      "a:40:16: `error` and `int` don't mix without a conversion; the result of a function that can fail starts with `!`, as in `-> !int`\n"
       "a:42:12: `?Flags` and `int` don't mix without a conversion\n"
       "struct Flags: u8 { on: bool, rest: u7 }\n"
       "fn wide(x: ?i128, y: ?u128) -> int\n"
@@ -34608,14 +34603,14 @@ static const Case WIDE_OPTIONALS[] = {
       "    o: ?u128 = -1\n"
       "    return title(k)\n"
       "}\n",
-      "a:20:18: `untyped integer` and `string` don't mix without a conversion\n"
+      "a:20:18: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
       "a:21:16: `untyped string` and `i128` don't mix without a conversion\n"
       "a:22:18: `Foe` and `string` don't mix without a conversion\n"
       "a:24:16: `[2]int` and `[]u8` don't mix without a conversion\n"
       "a:26:14: `?[3]int` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:27:17: `?[3]int` and `?[]int` don't mix without a conversion\n"
       "a:28:17: `untyped integer` and `error` don't mix without a conversion\n"
-      "a:29:16: 1.5 does not fit in `i128`\n"
+      "a:29:16: 1.5 does not fit in `i128`; a type such as `f32` takes fractions\n"
       "a:34:16: -1 does not fit in `u128`\n"
       "a:35:12: `?string` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "struct Foe { hp: int }\n"
@@ -34732,15 +34727,15 @@ static const Case WIDE_OPTIONALS[] = {
       "    }\n"
       "    return title(k)\n"
       "}\n",
-      "a:18:35: `untyped integer` and `string` don't mix without a conversion\n"
-      "a:22:14: `untyped integer` and `string` don't mix without a conversion\n"
+      "a:18:35: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
+      "a:22:14: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
       "a:24:24: `nil` needs a type here, as in `p: ?*T = nil`\n"
-      "a:25:24: `untyped integer` and `string` don't mix without a conversion\n"
+      "a:25:24: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
       "a:26:39: `nil` needs a type here, as in `p: ?*T = nil`\n"
-      "a:30:14: `int` and `i128` don't mix without a conversion\n"
-      "a:32:24: `untyped integer` and `string` don't mix without a conversion\n"
+      "a:30:14: `int` and `i128` don't mix without a conversion, as in `i128(k)`\n"
+      "a:32:24: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
       "a:37:16: `nil` needs a type here, as in `p: ?*T = nil`\n"
-      "a:47:16: `untyped integer` and `string` don't mix without a conversion\n"
+      "a:47:16: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
       "struct Foe { hp: int, name: ?string }\n"
       "fn title(k: int) -> ?string\n"
       "fn load(k: int) -> error.{ missing }!string\n"
@@ -35304,8 +35299,8 @@ static const Case WIDE_OPTIONALS[] = {
       "a:39:16: `?int` may be nil again, because the assignment at 38:10 may have changed it; check it again, or copy the value to a local before the assignment\n"
       "a:46:7: `?int` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:53:17: `?int` may be nil again, because the call to `put` at 52:9 may change it at a:3:30; check it again, or copy the value to a local before the call\n"
-      "a:61:6: `x` is a parameter, so `&` can't take its address\n"
-      "a:62:10: `x` is a parameter, so `&` can't take its address\n"
+      "a:61:6: `x` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n"
+      "a:62:10: `x` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n"
       "a:63:5: only a variable, a field, an element or `p.*` can be assigned to\n"
       "a:64:5: only a variable, a field, an element or `p.*` can be assigned to\n"
       "a:65:15: `?int` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
@@ -37404,7 +37399,7 @@ static const Case KEPT_FAILURES[] = {
       "a:40:14: `error.{ missing, broken }!Foe` can fail, so it needs `try` or `catch` first\n"
       "a:41:19: `error.{ missing, broken }!int` can fail, so it needs `try` or `catch` first\n"
       "a:44:17: `error.{ missing, broken }` can't hold `error.late`\n"
-      "a:45:11: `int` is never nil\n"
+      "a:45:11: `int` is never nil; a `?int` may be\n"
       "a:46:11: `untyped string` and `int` don't mix without a conversion\n"
       "a:47:14: `error.{ missing }` can't hold `error.broken`\n"
       "a:49:19: `error.{ missing }` can't hold `error.broken`\n"
@@ -37980,8 +37975,8 @@ static const Case TAGGED_UNIONS[] = {
       "}\n",
       "a:13:14: `wait` holds no value, so it stands alone, as in `.wait`\n"
       "a:14:14: `wait` holds no value, so it stands alone, as in `.wait`\n"
-      "a:15:21: `int` is never nil\n"
-      "a:16:16: `Action` is never nil\n"
+      "a:15:21: `int` is never nil; a `?int` may be\n"
+      "a:16:16: `Action` is never nil; a `?Action` may be\n"
       "a:18:17: `hit` needs a value of type `Hit`, as in `.{ .hit = … }`\n"
       "a:19:17: `walk` needs a value of type `int`, as in `.{ .walk = … }`\n"
       "a:20:17: `Action` has no member `nope`\n"
@@ -37992,9 +37987,9 @@ static const Case TAGGED_UNIONS[] = {
       "a:26:17: `Action` is a union, so its literal names one member, as in `.{ .name = value }`\n"
       "a:27:27: `untyped string` and `int` don't mix without a conversion\n"
       "a:28:16: `untyped integer` and `Action` don't mix without a conversion\n"
-      "a:29:11: `given` is a parameter, so it can't be assigned\n"
-      "a:30:5: `given` is a parameter, so it can't be assigned\n"
-      "a:31:11: `FIRST` is a constant, so it can't be assigned\n"
+      "a:29:11: `given` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+      "a:30:5: `given` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+      "a:31:11: `FIRST` is a constant, so it can't be assigned; `FIRST := …` makes a variable\n"
       "a:32:14: `?Action` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:37:14: another member than `hit` may be live again, because the assignment at 15:14 may have changed it; check it again, or copy the value to a local before the assignment\n"
       "a:38:38: another member than `count` may be live again, because the assignment at 37:35 may have changed it; check it again, or copy the value to a local before the assignment\n"
@@ -38134,12 +38129,12 @@ static const Case TAGGED_UNIONS[] = {
       "a:13:10: `Action` is a union, so `==` can't compare it; ask for its live member with `is`, as in `x is .name`\n"
       "a:14:10: `Action` is a union, so `==` can't compare it; ask for its live member with `is`, as in `x is .name`\n"
       "a:15:10: `Action` is a union, so `==` can't compare it; ask for its live member with `is`, as in `x is .name`\n"
-      "a:16:10: `Action` is never nil\n"
+      "a:16:10: `Action` is never nil; a `?Action` may be\n"
       "a:17:17: `?Action` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:18:12: `?Action` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:20:12: `is` asks which member of a union is live, and `*Foe` is not a tagged union; compare it with `==`\n"
       "a:21:21: `Action` has no member `nope`\n"
-      "a:23:20: `untyped integer` and `ActionKind` don't mix without a conversion\n"
+      "a:23:20: `untyped integer` and `ActionKind` don't mix without a conversion; write the name of the value, as in `.wait`\n"
       "a:24:15: `is` asks which member of a union is live, and `int` is not a tagged union; compare it with `==`\n"
       "a:25:13: `is` asks which member of a union is live, and `ActionKind` is not a tagged union; compare it with `==`\n"
       "a:26:8: `!Action` can fail, so it needs `try` or `catch` first\n"
@@ -38241,7 +38236,7 @@ static const Case TAGGED_UNIONS[] = {
       "struct Unit { order: Order, hp: int }\n"
       "\n"
       "unit := Unit.{ .hp = 3 }\n",
-      "a:28:14: `foes` is a parameter, so `&` can't take its address\n"
+      "a:28:14: `foes` is a parameter, so `push` can't change it; take a pointer instead, or copy it into a variable first\n"
       "a:35:33: `walk` is not the live member of this constant\n"
       "a:35:48: `hit` is not the live member of this constant\n"
       "a:38:33: another member than `walk` may be live, so test it first, as in `if … is .walk`, or use a `switch`\n"
@@ -39295,7 +39290,7 @@ static const Case NAMED_ARGUMENTS[] = {
       "a:26:15: `foe` already takes the value before the dot\n"
       "a:27:18: `by` is already set at 27:14\n"
       "a:28:15: `hurt` has no parameter `damage`, only `foe` and `by`\n"
-      "a:29:9: wrong number of arguments: expected 2, found 1\n"
+      "a:29:9: `hurt` needs a value for `by`, which has no default\n"
       "a:30:15: unknown name `nope`\n"
       "a:31:5: unknown name `missing`\n"
       "struct Vec2 { x: f32, y: f32 }\n"
@@ -39434,7 +39429,7 @@ static const Case NAMED_ARGUMENTS[] = {
       "a:10:27: `untyped integer` and `Vec` don't mix without a conversion\n"
       "a:12:14: `untyped string` and `Vec` don't mix without a conversion\n"
       "a:13:19: `untyped string` and `Vec` don't mix without a conversion\n"
-      "a:15:22: `untyped integer` and `bool` don't mix without a conversion\n"
+      "a:15:22: `untyped integer` and `bool` don't mix without a conversion; a `bool` is `true` or `false`\n"
       "a:16:15: `max` is built in and takes its arguments without names\n"
       "struct Vec { x: f32, y: f32 }\n"
       "fn min(a: Vec, b: Vec) -> Vec\n"
@@ -40052,23 +40047,23 @@ static const Case UNNAMED_STRUCTS[] = {
       "a:6:40: `gate` is already set at 6:18\n"
       "a:7:15: name every field of this literal, or none\n"
       "a:8:15: name every field of this literal, or none\n"
-      "a:9:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:10:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:9:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:10:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:11:25: `nil` needs a type here, as in `p: ?*T = nil`\n"
       "a:12:26: the enum of `.orc` isn't known here; write its name, as in `Name.orc`\n"
       "a:13:25: unknown name `nope`; did you mean `nop`?\n"
-      "a:14:25: expected a value\n"
-      "a:15:17: expected a value\n"
+      "a:14:25: this call has no value, because its function returns nothing\n"
+      "a:15:17: this call has no value, because its function returns nothing\n"
       "a:17:25: `!int` can fail, so it needs `try` or `catch` first\n"
       "a:18:27: `int` and `untyped string` don't mix without a conversion\n"
       "a:18:42: unknown name `nope`; did you mean `nop`?\n"
       "a:19:26: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:20:28: nothing here gives `x` a type; write one, as in `x: int`\n"
       "a:23:30: unknown name `nope`; did you mean `nop`?\n"
-      "a:24:23: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:25:23: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:24:23: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:25:23: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:26:34: `b` is already set at 26:26\n"
-      "a:27:27: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:27:27: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:28:22: `nil` needs a type here, as in `p: ?*T = nil`\n"
       "a:28:40: unknown name `nope`; did you mean `nop`?\n"
       "enum Kind: u8 { orc = 0, imp = 1 }\n"
@@ -40115,30 +40110,30 @@ static const Case UNNAMED_STRUCTS[] = {
       "fn made(flag: bool) => .{ .a = 1 }\n"
       "const P := .{ .x = 1, .y = 2 }\n"
       "w := .{ .x = 1, .y = 2 }\n",
-      "a:12:11: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:13:10: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:14:28: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:15:19: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:17:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:17:30: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:18:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:19:16: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:20:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:21:23: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:12:11: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:13:10: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:14:28: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:15:19: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:17:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:17:30: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:18:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:19:16: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:20:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:21:23: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:22:15: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:23:15: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:24:15: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
-      "a:25:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:26:14: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:27:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:28:16: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:25:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:26:14: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:27:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:28:16: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:29:16: `$x` takes a constant integer, `bool`, enum member or function\n"
       "a:30:19: `Vec` has no member `a`\n"
-      "a:31:20: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:32:14: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:34:25: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:35:13: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
-      "a:36:7: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:31:20: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:32:14: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:34:25: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:35:13: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a:36:7: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "struct Vec { x: f32, y: f32 }\n"
       "struct Box is generic\n"
       "fn show is generic\n"
@@ -40182,13 +40177,13 @@ static const Case UNNAMED_STRUCTS[] = {
       "    _ = scale(.{ .x = 1.0, .y = 2.0 }, 3.0)\n"
       "    _ = scale(.{ .left = 1.0, .right = 2.0 }, 3.0)\n"
       "}\n",
-      "a:4:29: `string` and `int` don't mix without a conversion\n"
+      "a:4:29: `string` and `int` don't mix without a conversion; `format(\"{}{}\", a, b)` joins texts\n"
       "a:4:33: `struct { a: int, b: f32 }` has no member `c`\n"
       "a:5:36: `struct { left: f32, right: f32 }` doesn't support `*`, because its fields aren't named `x y z w` or `r g b a`; use its fields, or convert it to `[2]f32`\n"
       "a:7:39: `Vec` and `struct { x: f32, y: f32 }` don't mix without a conversion\n"
-      "a:8:29: `Vec` and `(f32, f32)` don't mix without a conversion\n"
+      "a:8:29: `Vec` and `(f32, f32)` don't mix without a conversion; several values stand side by side, as in `return a, b`\n"
       "a:11:47: `struct { a: int, b: int }` has no member `c`\n"
-      "a:12:35: 2.5 does not fit in `int`\n"
+      "a:12:35: 2.5 does not fit in `int`; a type such as `f32` takes fractions\n"
       "a:13:26: wrong number of fields: expected 2, found 3\n"
       "a:15:9: `struct { b: int, a: int }` and `struct { a: int, b: int }` don't mix without a conversion\n"
       "a:16:9: `(int, int)` and `struct { a: int, b: int }` don't mix without a conversion\n"
@@ -40825,17 +40820,17 @@ static const Case SORTS[] = {
       "a:24:10: this is constant data, which is read-only, so `sort` can't change it; copy it to a variable first\n"
       "a:25:7: this is constant data, which is read-only, so `sort` can't change it; copy it to a variable first\n"
       "a:26:10: this is constant data, which is read-only, so `sort` can't change it; copy it to a variable first\n"
-      "a:27:10: `given` is a parameter, so a slice can't point into it\n"
-      "a:28:5: wrong number of arguments: expected 2, found 0\n"
-      "a:29:5: wrong number of arguments: expected 2, found 3\n"
+      "a:27:10: `given` is a parameter, so a slice can't point into it; take a slice or a pointer instead, or copy it into a variable first\n"
+      "a:28:5: `sort` needs a value for `xs`, which has no default\n"
+      "a:29:5: `sort` takes no argument after `less`\n"
       "a:30:16: wrong number of parameters: expected 2, found 1\n"
-      "a:31:33: `int` and `bool` don't mix without a conversion\n"
-      "a:32:16: `fn(Foe, Foe) -> bool` is never nil\n"
+      "a:31:33: `int` and `bool` don't mix without a conversion, as in `int(x)`\n"
+      "a:32:16: `fn(Foe, Foe) -> bool` is never nil; a `?fn(Foe, Foe) -> bool` may be\n"
       "a:33:16: `$less` takes a constant integer, `bool`, enum member or function\n"
       "a:34:16: `fn([]Foe) -> Foe` and `fn(Foe, Foe) -> bool` don't mix without a conversion\n"
       "a:35:11: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:36:10: unknown name `unknown`\n"
-      "a:37:10: expected a value\n"
+      "a:37:10: this call has no value, because its function returns nothing\n"
       "a:38:15: `[]Foe` has no member `sort`; the function `sort` needs a call, as in `.sort()`\n"
       "a:39:10: `sort` is generic; give this place a function type, which picks a copy\n"
       "a:41:21: no `sort` has the type `fn(int) -> void`\n"
@@ -40942,7 +40937,7 @@ static const Case SORTS[] = {
       "struct sort_ { sort: int, run: fn(x: int) -> int }\n"
       "fn fields(s: sort_, sort: int) -> int { return s.sort + sort + s.run(sort) }\n",
       "a:13:14: wrong number of parameters: expected 2, found 3\n"
-      "a:14:5: wrong number of arguments: expected 2, found 1\n"
+      "a:14:5: `sort` needs a value for `key`, which has no default\n"
       "struct Foe { hp: int, id: int }\n"
       "fn sort is generic\n"
       "fn keyed is generic\n"
@@ -41288,7 +41283,7 @@ static const Case STORED_TYPES[] = {
       "a:28:13: `type` and `int` don't mix without a conversion\n"
       "a:29:11: `untyped integer` and `type` don't mix without a conversion\n"
       "a:30:13: `type` is not an enum, so `.left` can't be one of its values\n"
-      "a:31:13: `type` is never nil\n"
+      "a:31:13: `type` is never nil; a `?type` may be\n"
       "a:32:13: expected a value\n"
       "const Lost = error.{ none, other }\n"
       "struct Foe { hp: int }\n"
@@ -41329,7 +41324,7 @@ static const Case STORED_TYPES[] = {
       "}\n",
       "a:6:14: wrong number of arguments: expected 1, found 0\n"
       "a:7:14: wrong number of arguments: expected 1, found 2\n"
-      "a:8:19: `int` and `u64` don't mix without a conversion\n"
+      "a:8:19: `int` and `u64` don't mix without a conversion, as in `u64(n)`\n"
       "a:9:19: -1 does not fit in `u64`\n"
       "a:10:19: `string` and `u64` don't mix without a conversion\n"
       "a:11:19: expected a value\n"
@@ -41342,7 +41337,7 @@ static const Case STORED_TYPES[] = {
       "a:18:16: `error.{ none, other }!type` can fail, so it needs `try` or `catch` first\n"
       "a:19:17: expected a type\n"
       "a:20:14: wrong number of arguments: expected 1, found 2\n"
-      "a:21:19: `Kind` and `int` don't mix without a conversion\n"
+      "a:21:19: `Kind` and `int` don't mix without a conversion, as in `int(x)`\n"
       "a:22:19: `?type` and `int` don't mix without a conversion\n"
       "struct Foe { hp: int }\n"
       "const Lost = error.{ none, other }\n"
@@ -41780,16 +41775,16 @@ static const Case ANY_VALUES[] = {
       "a:15:7: `nil` needs a type here, as in `p: ?*T = nil`\n"
       "a:16:8: the enum of `.left` isn't known here; write its name, as in `Name.left`\n"
       "a:17:8: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
-      "a:18:7: expected a value\n"
+      "a:18:7: this call has no value, because its function returns nothing\n"
       "a:19:7: `error!int` can fail, so it needs `try` or `catch` first\n"
       "a:20:7: `?any` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
-      "a:21:5: wrong number of arguments: expected 1, found 0\n"
-      "a:22:5: wrong number of arguments: expected 1, found 2\n"
+      "a:21:5: `f` needs a value for `v`, which has no default\n"
+      "a:22:5: `f` takes no argument after `v`\n"
       "a:23:7: unknown name `nope`\n"
       "a:24:12: `nil` needs a type here, as in `p: ?*T = nil`\n"
       "a:24:18: the enum of `.left` isn't known here; write its name, as in `Name.left`\n"
       "a:24:24: `?any` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
-      "a:25:5: wrong number of arguments: expected 2, found 1\n"
+      "a:25:5: `generic` needs a value for `x`, which has no default\n"
       "a:26:14: a value becomes an `any` only as an argument; elsewhere, write its address and its type, as in `any.{ .ptr = &x, .type = int }`\n"
       "a:27:14: a value becomes an `any` only as an argument; elsewhere, write its address and its type, as in `any.{ .ptr = &x, .type = int }`\n"
       "a:29:9: a value becomes an `any` only as an argument; elsewhere, write its address and its type, as in `any.{ .ptr = &x, .type = int }`\n"
@@ -41805,7 +41800,7 @@ static const Case ANY_VALUES[] = {
       "a:39:13: expected `bool`, found `any`\n"
       "a:40:12: `any` has no member `len`\n"
       "a:41:10: `any` can't be indexed\n"
-      "a:42:7: `v` is a parameter, so it can't be assigned\n"
+      "a:42:7: `v` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
       "a:43:20: expected a type; an `any` keeps its type in `.type`\n"
       "a:44:17: expected a type; an `any` keeps its type in `.type`\n"
       "a:45:14: `any` can't be looped over; a `for` goes over a range such as `0..n`, an array, a slice, a list or a string\n"
@@ -41855,23 +41850,23 @@ static const Case ANY_VALUES[] = {
       "    meta.member(v).name\n"
       "}\n",
       "a:4:22: `$T` takes a type\n"
-      "a:5:14: wrong number of arguments: expected 2, found 1\n"
+      "a:5:14: `pointer` needs a value for `v`, which has no default\n"
       "a:6:22: `$T` takes a type known before this code runs; an unnamed type needs a name first, as in `const Row := struct { x: int }`\n"
       "a:7:22: unknown name `nope`\n"
       "a:9:27: `?any` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:10:23: `untyped string` and `Field` don't mix without a conversion\n"
-      "a:11:14: wrong number of arguments: expected 2, found 1\n"
+      "a:11:14: `field` needs a value for `f`, which has no default\n"
       "a:12:20: `?any` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:13:22: `untyped string` and `int` don't mix without a conversion\n"
-      "a:14:14: wrong number of arguments: expected 2, found 1\n"
-      "a:15:14: wrong number of arguments: expected 1, found 0\n"
+      "a:14:14: `item` needs a value for `i`, which has no default\n"
+      "a:15:14: `count` needs a value for `v`, which has no default\n"
       "a:16:24: `int` and `Field` don't mix without a conversion\n"
-      "a:17:14: wrong number of arguments: expected 1, found 3\n"
-      "a:18:10: wrong number of arguments: expected 2, found 1\n"
-      "a:19:24: 2.5 does not fit in `int`\n"
+      "a:17:14: `number` takes no argument after `v`\n"
+      "a:18:10: `set_number` needs a value for `n`, which has no default\n"
+      "a:19:24: 2.5 does not fit in `int`; a type such as `f32` takes fractions\n"
       "a:20:24: `Field` and `int` don't mix without a conversion\n"
       "a:21:31: `untyped string` and `int` don't mix without a conversion\n"
-      "a:22:14: expected a value\n"
+      "a:22:14: this call has no value, because its function returns nothing\n"
       "a:23:10: this value is not used; discard it with `_ = ...`\n"
       "a:24:10: only a variable, a field, an element or `p.*` can be assigned to\n"
       "a:25:19: `?any` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
@@ -42256,7 +42251,7 @@ static const Case PASSED_LISTS[] = {
       "a:40:29: `..` passes on the values of an array, a slice or a list, found `int`\n"
       "a:40:40: `..` passes on the values of an array, a slice or a list, found `bool`\n"
       "a:40:56: `..` passes on the values of an array, a slice or a list, found `fn([]int) -> int`\n"
-      "a:40:71: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
+      "a:40:71: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
       "a:41:30: `nil` needs a type here, as in `p: ?*T = nil`\n"
       "a:41:43: `..` passes on the values of an array, a slice or a list, found `type`\n"
       "a:41:58: `nil` needs a type here, as in `p: ?*T = nil`\n"
@@ -42595,12 +42590,12 @@ static const Case PRINTED[] = {
       "a:39:19: the text has no mark, such as `{}`, for this value\n"
       "a:40:25: the text has no mark, such as `{}`, for this value\n"
       "a:41:27: the text has no mark, such as `{}`, for this value\n"
-      "a:42:5: wrong number of arguments: expected at least 1, found 0\n"
-      "a:43:10: wrong number of arguments: expected at least 2, found 1\n"
+      "a:42:5: `print` needs a text\n"
+      "a:43:10: `print` needs a text\n"
       "a:44:13: `println` takes a text first, as in `println(\"{}\", x)`, and `int` isn't one\n"
       "a:45:13: `println` takes a text first, as in `println(\"{}\", x)`, and `int` isn't one\n"
       "a:46:18: `println` takes a text first, as in `println(\"{}\", x)`, and `Foe` isn't one\n"
-      "a:48:22: expected a value\n"
+      "a:48:22: this call has no value, because its function returns nothing\n"
       "a:49:22: `nil` needs a type here, as in `p: ?*T = nil`\n"
       "a:53:22: `{:08}` puts zeros in front of a number, and `string` isn't one\n"
       "a:54:22: `{:04}` puts zeros in front of a number, and `Mood` isn't one\n"
@@ -42674,8 +42669,8 @@ static const Case PRINTED[] = {
       "    _ = format(n)\n"
       "}\n"
       "fn nothing() {}\n",
-      "a:5:10: wrong number of arguments: expected 2, found 1\n"
-      "a:6:10: wrong number of arguments: expected at least 2, found 1\n"
+      "a:5:10: `push` needs a value for `v`, which has no default\n"
+      "a:6:10: `print` needs a text\n"
       "a:7:13: `println` takes a text first, as in `println(\"{}\", x)`, and `int` isn't one\n"
       "a:8:13: `println` takes a text first, as in `println(\"{}\", x)`, and `f32` isn't one\n"
       "a:9:13: `println` takes a text first, as in `println(\"{}\", x)`, and `bool` isn't one\n"
@@ -42683,7 +42678,7 @@ static const Case PRINTED[] = {
       "a:11:13: `?string` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:13:13: `println` takes a text first, as in `println(\"{}\", x)`, and `cstring` isn't one\n"
       "a:14:13: `*[..]u8` and `string` don't mix without a conversion\n"
-      "a:15:13: `z` is a parameter, so a slice can't point into it\n"
+      "a:15:13: `z` is a parameter, so a slice can't point into it; take a slice or a pointer instead, or copy it into a variable first\n"
       "a:16:13: `println` takes a text first, as in `println(\"{}\", x)`, and `error` isn't one\n"
       "a:17:13: `println` takes a text first, as in `println(\"{}\", x)`, and `*Foe` isn't one\n"
       "a:18:13: `println` takes a text first, as in `println(\"{}\", x)`, and `?int` isn't one\n"
@@ -42847,14 +42842,14 @@ static const Case STRING_COMPARISONS[] = {
       "a:6:11: `?string` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "a:7:11: `[]u8` doesn't support `<`\n"
       "a:8:11: `cstring` doesn't support `<`\n"
-      "a:9:11: `cstring` and `string` don't mix without a conversion\n"
+      "a:9:11: `cstring` and `string` don't mix without a conversion; `[*]u8(x)[0:n]` is a text of its first `n` bytes\n"
       "a:10:17: `string` doesn't support `..`\n"
       "a:11:13: `max` takes a number, an array of numbers, or a struct of numbers named `x y z w` or `r g b a`, found `string`\n"
       "a:12:11: `untyped integer` and `string` don't mix without a conversion\n"
       "a:13:13: `untyped integer` and `untyped string` don't mix without a conversion\n"
-      "a:14:11: `string` is never nil\n"
-      "a:15:13: `string` is never nil\n"
-      "a:16:11: `string` doesn't support `+`\n"
+      "a:14:11: `string` is never nil; a `?string` may be\n"
+      "a:15:13: `string` is never nil; a `?string` may be\n"
+      "a:16:11: `string` doesn't support `+`; `format(\"{}{}\", a, b)` joins texts\n"
       "a:17:9: `string` doesn't support `-`\n"
       "a:18:11: `[]u8` doesn't support `+`\n"
       "a:19:17: `Foe` doesn't support `<`\n"
@@ -44842,14 +44837,14 @@ static const Case ELEMENTS[] = {
       "a:13:11: `f` is a copy of the element, so it can't be assigned; write `for &f in …` to get a pointer to the element\n"
       "a:14:15: `f` is a copy of the element, so a slice can't point into it; write `for &f in …` to get a pointer to the element\n"
       "a:15:16: `f` is a copy of the element, so `&` can't take its address; write `for &f in …` to get a pointer to the element\n"
-      "a:16:9: `i` is a loop variable, so it can't be assigned\n"
-      "a:17:14: `i` is a loop variable, so `&` can't take its address\n"
-      "a:20:9: `i` is a loop variable, so it can't be assigned\n"
-      "a:21:14: `i` is a loop variable, so `&` can't take its address\n"
-      "a:24:9: `i` is a loop variable, so it can't be assigned\n"
-      "a:25:9: `k` is a loop variable, so it can't be assigned\n"
-      "a:28:9: `x` is a loop variable, so it can't be assigned\n"
-      "a:29:9: `i` is a loop variable, so it can't be assigned\n"
+      "a:16:9: `i` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n"
+      "a:17:14: `i` is a loop variable, so `&` can't take its address; copy it into a variable first\n"
+      "a:20:9: `i` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n"
+      "a:21:14: `i` is a loop variable, so `&` can't take its address; copy it into a variable first\n"
+      "a:24:9: `i` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n"
+      "a:25:9: `k` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n"
+      "a:28:9: `x` is a loop variable, so it can't be assigned; `x.* = …` changes what it points to\n"
+      "a:29:9: `i` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n"
       "struct Foe { hp: int, name: [4]u8 }\n"
       "fn copies(foes: *[..]Foe, xs: []int) -> void\n" },
     { "struct Hit {\n"
@@ -44920,11 +44915,11 @@ static const Case ELEMENTS[] = {
       "    }\n"
       "}\n",
       "a:21:15: `a` is a copy, so it can't be assigned; write `switch &a in …` to get a pointer to the member\n"
-      "a:22:15: `a` is a copy, so `&` can't take its address; write `switch &a in …` to get a pointer to the member\n"
+      "a:22:15: `a` is a copy, so `worse` can't get a pointer to it; write `switch &a in …` to get a pointer to the member\n"
       "a:23:20: `a` is a copy, so `&` can't take its address; write `switch &a in …` to get a pointer to the member\n"
       "a:26:13: `a` is a copy, so it can't be assigned; write `switch &a in …` to get a pointer to the member\n"
       "a:27:18: `a` is a copy, so `&` can't take its address; write `switch &a in …` to get a pointer to the member\n"
-      "a:30:15: `a` is a copy, so `&` can't take its address; write `switch &a in …` to get a pointer to the member\n"
+      "a:30:15: `a` is a copy, so `push` can't change it; write `switch &a in …` to get a pointer to the member\n"
       "a:33:13: `a` is a copy, so it can't be assigned; write `switch &a in …` to get a pointer to the member\n"
       "a:34:17: `a` is a copy, so a slice can't point into it; write `switch &a in …` to get a pointer to the member\n"
       "a:35:23: `a` is a copy, so `&` can't take its address; write `switch &a in …` to get a pointer to the member\n"
@@ -45004,10 +44999,10 @@ static const Case ELEMENTS[] = {
       "        for &c in f.name {}\n"
       "    }\n"
       "}\n",
-      "a:7:15: `p` is a parameter, so `&` can't take its address\n"
-      "a:10:15: `v` is a parameter, so `&` can't take its address\n"
-      "a:11:15: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
-      "a:12:15: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
+      "a:7:15: `p` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n"
+      "a:10:15: `v` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n"
+      "a:11:15: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
+      "a:12:15: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
       "a:13:10: a range has no elements to point to, so write `for i in …` without the `&`\n"
       "a:14:10: a range has no elements to point to, so write `for i in …` without the `&`\n"
       "a:15:15: `int` can't be looped over; a `for` goes over a range such as `0..n`, an array, a slice, a list or a string\n"
@@ -45049,15 +45044,15 @@ static const Case ELEMENTS[] = {
       "    }\n"
       "}\n",
       "a:8:15: `untyped float` and `*Foe` don't mix without a conversion\n"
-      "a:10:19: `untyped float` and `*int` don't mix without a conversion\n"
-      "a:11:19: 1.5 does not fit in `int`\n"
-      "a:14:19: `untyped float` and `*int` don't mix without a conversion\n"
+      "a:10:19: `untyped float` and `*int` don't mix without a conversion; `p.*` is the value that a pointer `p` leads to\n"
+      "a:11:19: 1.5 does not fit in `int`; convert the other side first, as in `f32(x)`\n"
+      "a:14:19: `untyped float` and `*int` don't mix without a conversion; `p.*` is the value that a pointer `p` leads to\n"
       "a:18:15: `@soa *Foe` doesn't support `+`\n"
-      "a:20:19: `untyped float` and `*int` don't mix without a conversion\n"
+      "a:20:19: `untyped float` and `*int` don't mix without a conversion; `p.*` is the value that a pointer `p` leads to\n"
       "a:24:17: `untyped float` and `*[3]int` don't mix without a conversion\n"
-      "a:26:22: `untyped float` and `*int` don't mix without a conversion\n"
-      "a:30:15: 1.5 does not fit in `u8`\n"
-      "a:31:15: 1.5 does not fit in `int`\n"
+      "a:26:22: `untyped float` and `*int` don't mix without a conversion; `p.*` is the value that a pointer `p` leads to\n"
+      "a:30:15: 1.5 does not fit in `u8`; convert the other side first, as in `f32(x)`\n"
+      "a:31:15: 1.5 does not fit in `int`; convert the other side first, as in `f32(x)`\n"
       "struct Foe { hp: int, kids: [..]int }\n"
       "fn kinds(foes: *[..]Foe, table: *@soa [..]Foe, grid: *[2][3]int) -> void\n" },
     { "struct Foe {\n"
@@ -48644,7 +48639,7 @@ static const Case CONTEXTS[] = {
       "fn g() -> int => context.b + \"x\"\n"
       "fn h(c: Context) -> int => c.a2\n",
       "a:2:15: unknown name `NOTHING`\n"
-      "a:6:28: `int` and `untyped string` don't mix without a conversion\n"
+      "a:6:28: `int` and `untyped string` don't mix without a conversion; `format(\"{}{}\", a, b)` joins texts\n"
       "fn f() -> int\n"
       "fn g() -> int\n"
       "fn h(c: Context) -> int\n"
@@ -48654,7 +48649,7 @@ static const Case CONTEXTS[] = {
       "context { b: int = 5 }\n"
       "fn f() -> int => context.a + context.b\n"
       "fn g() -> int => context.b + \"x\"\n",
-      "a:4:28: `int` and `untyped string` don't mix without a conversion\n"
+      "a:4:28: `int` and `untyped string` don't mix without a conversion; `format(\"{}{}\", a, b)` joins texts\n"
       "a-parse-1:1:1: a `context` block stands at the top level of a file, not in `$if`, `$for` or inserted code; put those inside the block, around its fields\n"
       "fn f() -> int\n"
       "fn g() -> int\n"
@@ -48684,7 +48679,7 @@ static const Case CONTEXTS[] = {
       "}\n",
       "a:4:15: `untyped integer` and `Context` don't mix without a conversion\n"
       "a:5:17: `untyped string` and `int` don't mix without a conversion\n"
-      "a:6:17: `untyped integer` and `?*int` don't mix without a conversion\n"
+      "a:6:17: `untyped integer` and `?*int` don't mix without a conversion; `p.*` is the value that a pointer `p` leads to\n"
       "a:7:15: `int` has no member `x`\n"
       "a:8:13: `Context` doesn't support `+=`, because its fields aren't all of one number type\n"
       "fn f() -> int\n"
@@ -50513,7 +50508,7 @@ static const Case ADDRESSES[] = {
       "    xs[0..k] = 5\n"
       "    xs[k..] = ROW.own[k..]\n"
       "}\n",
-      "a:12:9: `ROW` is a constant, so it can't be assigned\n"
+      "a:12:9: `ROW` is a constant, so it can't be assigned; `ROW := …` makes a variable\n"
       "a:13:9: this lies in constant data, so it can't be assigned\n"
       "a:14:9: this lies in constant data, so it can't be assigned\n"
       "a:15:14: this lies in constant data, so it can't be assigned\n"
@@ -50523,15 +50518,15 @@ static const Case ADDRESSES[] = {
       "a:19:12: this lies in constant data, so it can't be assigned\n"
       "a:20:13: this lies in constant data, so it can't be assigned\n"
       "a:21:7: this lies in constant data, so it can't be assigned\n"
-      "a:24:5: `SPOTS` is a constant, so it can't be assigned\n"
-      "a:25:5: `MID` is a constant, so it can't be assigned\n"
-      "a:26:5: `P` is a constant, so it can't be assigned\n"
-      "a:27:5: `N` is a constant, so it can't be assigned\n"
-      "a:28:5: `O` is a constant, so it can't be assigned\n"
-      "a:29:5: `O` is a constant, so it can't be assigned\n"
-      "a:31:8: `N` is a constant, so it can't be assigned\n"
-      "a:34:9: `ROW` is a constant, so it can't be assigned\n"
-      "a:35:9: `ROW` is a constant, so it can't be assigned\n"
+      "a:24:5: `SPOTS` is a constant, so it can't be assigned; `SPOTS := …` makes a variable\n"
+      "a:25:5: `MID` is a constant, so it can't be assigned; `MID := …` makes a variable\n"
+      "a:26:5: `P` is a constant, so it can't be assigned; `P := …` makes a variable\n"
+      "a:27:5: `N` is a constant, so it can't be assigned; `N := …` makes a variable\n"
+      "a:28:5: `O` is a constant, so it can't be assigned; `O := …` makes a variable\n"
+      "a:29:5: `O` is a constant, so it can't be assigned; `O := …` makes a variable\n"
+      "a:31:8: `N` is a constant, so it can't be assigned; `N := …` makes a variable\n"
+      "a:34:9: `ROW` is a constant, so it can't be assigned; `ROW := …` makes a variable\n"
+      "a:35:9: `ROW` is a constant, so it can't be assigned; `ROW := …` makes a variable\n"
       "a:36:9: this lies in constant data, so it can't be assigned\n"
       "a:37:7: this lies in constant data, so it can't be assigned\n"
       "a:38:5: this lies in constant data, so it can't be assigned\n"
@@ -50922,9 +50917,9 @@ static const Case ADDRESSES[] = {
       "a:5:13: `untyped integer` is not a pointer, so `.*` can't follow it\n"
       "a:6:17: `[*]int` points at many items, so write `p[0]`, not `p.*`\n"
       "a:8:7: `[]int` is never nil, so `??` does nothing\n"
-      "a:9:5: `N` is a constant, so it can't be assigned\n"
-      "a:10:5: `N` is a constant, so it can't be assigned\n"
-      "a:11:5: `S` is a constant, so it can't be assigned\n"
+      "a:9:5: `N` is a constant, so it can't be assigned; `N := …` makes a variable\n"
+      "a:10:5: `N` is a constant, so it can't be assigned; `N := …` makes a variable\n"
+      "a:11:5: `S` is a constant, so it can't be assigned; `S := …` makes a variable\n"
       "const S: []int = .[1, 2]\n"
       "const N = 3\n"
       "const T = ?\n"
@@ -51053,11 +51048,11 @@ static const Case ADDRESSES[] = {
       "a:13:16: index 4 is out of range for `[4]i32`\n"
       "a:14:18: index 5 is out of range for `[4]i32`\n"
       "a:22:12: `*int` doesn't support `-`\n"
-      "a:23:15: `untyped integer` and `*int` don't mix without a conversion\n"
+      "a:23:15: `untyped integer` and `*int` don't mix without a conversion; `p.*` is the value that a pointer `p` leads to\n"
       "a:24:23: `*int` can't be converted to `u64`\n"
       "a:25:21: expected a constant, but `a` is a variable\n"
-      "a:25:28: expected a constant, but `a` is a variable\n"
-      "a:26:7: `*int` is never nil\n"
+      "a:25:28: expected a constant, but `a` is a variable; `const a := …` makes a constant, and a list such as `[..]int` takes any number of elements\n"
+      "a:26:7: `*int` is never nil; a `?*int` may be\n"
       "xs: [4]i32 = .[1, 2, 3, 4]\n"
       "ys: [2]i32 = .[1, 2]\n"
       "a: int = 1\n"
@@ -51247,8 +51242,8 @@ static const Case ADDRESSES[] = {
       "    if A == &x and B.p == A { return 1 }\n"
       "    return C.*.*\n"
       "}\n",
-      "a:12:5: `A` is a constant, so it can't be assigned\n"
-      "a:13:7: `B` is a constant, so it can't be assigned\n"
+      "a:12:5: `A` is a constant, so it can't be assigned; `A := …` makes a variable\n"
+      "a:13:7: `B` is a constant, so it can't be assigned; `B := …` makes a variable\n"
       "a:14:6: this lies in constant data, so it can't be assigned\n"
       "x: int = 3\n"
       "struct T { p: *int }\n"
@@ -51420,7 +51415,7 @@ static const Case ADDRESSES[] = {
       "const LIST := *Slider.[ &SPEED, &SPEED ]\n"
       "fn deep(i: int) { LIST[i].target.* = 4 }\n"
       "fn shallow(i: int) { ROWS[i].items[0] = 4 }\n",
-      "a:10:30: `ROWS` is a constant, so it can't be assigned\n"
+      "a:10:30: `ROWS` is a constant, so it can't be assigned; `ROWS := …` makes a variable\n"
       "struct Slider { on: fn(int) -> int = same, target: *int }\n"
       "struct Row { on: fn(int) -> int = same, items: []int }\n"
       "fn same(x: int) -> int\n"
@@ -51832,9 +51827,9 @@ TEST_CASE(constant_addresses)
         REQUIRE(checks_to(&ADDRESSES[i].src, 1, 1, ADDRESSES[i].want));
     }
     static const char *const FIRST = "N = 5\nconst N := 3\n";
-    REQUIRE(checks_to(&FIRST, 1, 0, "a:1:1: `N` is a constant, so it can't be assigned\n"
-      "const N = 3\n"
-      "export fn main(argc: i32, argv: [*]cstring) -> i32\n"));
+    REQUIRE(checks_to(&FIRST, 1, 0, "a:1:1: `N` is a constant, so it can't be assigned; `N := …` makes a variable\n"
+        "const N = 3\n"
+        "export fn main(argc: i32, argv: [*]cstring) -> i32\n"));
     return true;
 }
 
@@ -52033,7 +52028,7 @@ static const Case ENTRY_ADDRESSES[] = {
       "a:19:7: this address is only sure to be a multiple of 4, and `*u64` needs more, while computing `J` at a:19:7\n"
       "a:20:19: `*i32` and `*f32` don't mix without a conversion\n"
       "a:21:19: `*f32` doesn't support `<`\n"
-      "a:22:6: expected a constant, but `level` is a variable\n"
+      "a:22:6: expected a constant, but `level` is a variable; `const level := …` makes a constant, and a list such as `[..]int` takes any number of elements\n"
       "a:23:21: expected a constant, but `level` is a variable\n"
       "a:24:15: expected a constant, but `level` is a variable\n"
       "a:24:31: expected a constant, but `level` is a variable\n"
@@ -52086,9 +52081,9 @@ static const Case ENTRY_ADDRESSES[] = {
       "_ = A\n",
       "a:7:4: unknown name `Nope`\n"
       "a:8:6: `nil` needs a type here, as in `p: ?*T = nil`\n"
-      "a:9:7: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:9:7: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:10:6: unknown name `nope`\n"
-      "a:12:10: `untyped integer` and `untyped string` don't mix without a conversion\n"
+      "a:12:10: `untyped integer` and `untyped string` don't mix without a conversion; `format(\"{}{}\", a, b)` joins texts\n"
       "const A = ?\n"
       "const B = ?\n"
       "const C = ?\n"
@@ -54291,7 +54286,7 @@ static const Case CONTEXT_STARTS[] = {
       "a:3:5: no `context` block has a field `scal`; to add one, give it a type, as in `scal: T = ...`\n"
       "a:5:5: the context's field `scale` already gets a starting value at a:4:5\n"
       "a:6:5: `untyped string` and `int` don't mix without a conversion\n"
-      "a:7:5: `*Allocator` is never nil\n"
+      "a:7:5: `*Allocator` is never nil; a `?*Allocator` may be\n"
       "a:9:11: the context's field `scale` already gets a starting value at a:4:5\n"
       "fn see() -> f32\n"
       "struct Context { struct { scale: f32 = 4, depth: int = undefined, window: *i32 }, struct { allocator: *Allocator = undefined } }\n"
@@ -55010,9 +55005,9 @@ static const Case ENTRY_STARTS[] = {
       "a:11:9: `try` can't leave a `defer`\n"
       "a:15:12: `untyped string` and `i32` don't mix without a conversion\n"
       "a:18:12: `!void` and `!i32` don't mix without a conversion\n"
-      "a:21:12: `i32` is never nil\n"
+      "a:21:12: `i32` is never nil; a `?i32` may be\n"
       "a:24:5: `!i32` can fail, so it needs `try` or `catch` first\n"
-      "a:27:8: `int` and `i32` don't mix without a conversion\n"
+      "a:27:8: `int` and `i32` don't mix without a conversion, as in `i32(m)`\n"
       "fn load(n: i32) -> error.{ missing }!i32\n"
       "fn check(n: i32) -> error.{ empty }!void\n"
       "n: i32\n"
@@ -55036,6 +55031,442 @@ TEST_CASE(entry_starts)
 {
     for (size_t i = 0; i < sizeof ENTRY_STARTS / sizeof ENTRY_STARTS[0]; i++) {
         REQUIRE(checks_to(&ENTRY_STARTS[i].src, 1, 0, ENTRY_STARTS[i].want));
+    }
+    return true;
+}
+
+static const Case ADVICE[] = {
+    { "fn f() -> int { return 3, 4 }\n",
+      "a:1:25: several values don't make one `int`; a result such as `-> (int, int)` takes them\n" },
+    { "struct Foe { hp: int }\n"
+      "fn f(a: *Foe, b: *Foe) { b = a }\n",
+      "a:2:26: `b` is a parameter, so it can't be assigned; `b.* = …` changes what it points to\n" },
+    { "fn heal(foe: int, by: int = 1) {}\n"
+      "heal()\n",
+      "a:2:1: `heal` needs a value for `foe`, which has no default\n" },
+    { "fn heal(foe: int, by: int = 1) {}\n"
+      "heal(1, 2, 3)\n",
+      "a:2:1: `heal` takes no argument after `by`\n" },
+    { "fn f(a: int) -> int {\n"
+      "    switch a {\n"
+      "        1 => 2\n"
+      "        _ => { 3 }\n"
+      "    }\n"
+      "}\n",
+      "a:3:14: this value is not used; `return` gives it to the caller\n"
+      "a:4:16: this value is not used; `return` gives it to the caller\n" },
+    { "fn f(a: int) -> int {\n"
+      "    if a > 0 {\n"
+      "        return a\n"
+      "    } else {\n"
+      "        -a\n"
+      "    }\n"
+      "}\n",
+      "a:5:9: this value is not used; `return` gives it to the caller\n" },
+    { "fn f() { y = 3 }\n",
+      "a:1:10: unknown name `y`; `y := …` declares a variable\n" },
+    { "struct Foe { hp: int }\n"
+      "fn f(foe: Foe) { Foe *q = &foe }\n",
+      "a:2:23: unknown name `q`; the type comes after the name, as in `q: *Foe = …`\n"
+      "a:2:28: `foe` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n" },
+    { "struct Foe { hp: int }\n"
+      "fn g() {}\n"
+      "fn f(p: *int) {\n"
+      "    g()\n"
+      "    *p = 3\n"
+      "}\n",
+      "a:5:5: this call has no value, because its function returns nothing; a line that starts with `*` goes on with the line before, and `p.*` dereferences\n" },
+    { "xs: [..]int = .{}\n",
+      "a:1:16: `[..]int` is not a struct, so a struct literal can't build it; an empty one is `.[]`\n" },
+    { "xs: []int = .{}\n",
+      "a:1:14: `[]int` is not a struct, so a struct literal can't build it; an empty one is `.[]`\n" },
+    { "xs: [3]int = .{}\n",
+      "a:1:15: `[3]int` is not a struct, so a struct literal can't build it; without a value its elements start at zero\n" },
+    { "xs: [3]int = .{1, 2, 3}\n",
+      "a:1:15: `[3]int` is not a struct, so a struct literal can't build it; its values stand in brackets, as in `.[1, 2, 3]`\n" },
+    { "xs: [..]int = .{1, 2, 3}\n",
+      "a:1:16: `[..]int` is not a struct, so a struct literal can't build it; its values stand in brackets, as in `.[1, 2, 3]`\n" },
+    { "s := \"a\" + \"b\"\n",
+      "a:1:10: `untyped string` doesn't support `+`; `format(\"{}{}\", a, b)` joins texts\n" },
+    { "hp := 3\n"
+      "s := \"hp: \" + hp\n",
+      "a:2:13: `untyped string` and `int` don't mix without a conversion; `format(\"{}{}\", a, b)` joins texts\n" },
+    { "s: string = \"a\"\n"
+      "s += \"b\"\n",
+      "a:2:3: `string` doesn't support `+=`; `format(\"{}{}\", a, b)` joins texts\n" },
+    { "s: string = \"a\"\n"
+      "t := s + \"b\"\n",
+      "a:2:8: `string` doesn't support `+`; `format(\"{}{}\", a, b)` joins texts\n" },
+    { "i: int = 3.7\n",
+      "a:1:10: 3.7 does not fit in `int`; a type such as `f32` takes fractions\n" },
+    { "f: f32 = 1.5\n"
+      "i: int = f\n",
+      "a:2:10: `f32` and `int` don't mix without a conversion, as in `int(f)`\n" },
+    { "i := 3\n"
+      "f := i * 0.5\n",
+      "a:2:8: 0.5 does not fit in `int`; convert the other side first, as in `f32(x)`\n" },
+    { "n := 3\n"
+      "if n { n = 2 }\n",
+      "a:2:4: expected `bool`, found `int`; compare it, as in `n != 0`\n" },
+    { "while 1 { break }\n",
+      "a:1:7: expected `bool`, found `untyped integer`; a `bool` is `true` or `false`\n" },
+    { "for i in range(10) { _ = i }\n",
+      "a:1:10: unknown name `range`; a range is `0..n`, as in `for i in 0..n`\n" },
+    { "xs: [..]int\n"
+      "n := len(xs)\n",
+      "a:2:6: unknown name `len`; the length of `xs` is `xs.len`\n" },
+    { "hp := 3\n"
+      "s := str(hp)\n",
+      "a:2:6: unknown name `str`; `format(\"{}\", x)` makes a text of a value\n" },
+    { "hp := 3\n"
+      "s := hp.to_string()\n",
+      "a:2:9: `int` has no member `to_string`; `format(\"{}\", x)` makes a text of a value\n" },
+    { "hp := 3\n"
+      "s := string(hp)\n",
+      "a:2:13: `int` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n" },
+    { "struct Foe { hp: int }\n"
+      "foe := Foe()\n",
+      "a:2:8: `Foe` is a struct, not a function; `Foe.{ … }` makes one\n" },
+    { "struct Foe { hp: int }\n"
+      "foe := Foe(3)\n",
+      "a:2:12: `untyped integer` can't be converted to `Foe`; `Foe.{ … }` makes one\n" },
+    { "struct Foe { hp: int }\n"
+      "foe := new(Foe)\n",
+      "a:2:8: unknown name `new`; `c_heap.new(Foe)` makes one `Foe`, and `c_heap.alloc(int, 100)` a hundred `int`s\n" },
+    { "struct Foe { hp: int }\n"
+      "foe := Foe.new()\n",
+      "a:2:12: `Foe` has no member `new`; `Foe.{ … }` makes a value, and `c_heap.new(…)` a place for one\n" },
+    { "struct Foe { hp: int }\n"
+      "foe: *Foe = nil\n",
+      "a:2:13: `*Foe` is never nil; a `?*Foe` may be\n" },
+    { "struct Foe { hp: int }\n"
+      "foe := c_heap.new(Foe)\n"
+      "free(foe)\n",
+      "a:3:1: unknown name `free`; `c_heap.free(p)` gives back what `c_heap` made\n" },
+    { "struct Foe { hp: int }\n"
+      "fn heal(self: *Foe) { this.hp = 3 }\n",
+      "a:2:23: unknown name `this`; a function names the struct that it works on, as in `fn heal(foe: *Foe)`\n" },
+    { "x: f32 = 2\n"
+      "y := math.sqrt(x)\n",
+      "a:2:6: unknown name `math`; `sqrt`, `sin`, `min` and the other math functions need no package\n" },
+    { "x := 5 % 2.0\n",
+      "a:1:8: `untyped float` doesn't support `%`; `x - floor(x / y) * y` is the rest\n" },
+    { "s := \"abc\"\n"
+      "if s[0] == \"a\" { }\n",
+      "a:2:9: `u8` and `untyped string` don't mix without a conversion; a single character stands in single quotes, as in `'a'`\n" },
+    { "c: u8 = \"a\"\n",
+      "a:1:9: `untyped string` and `u8` don't mix without a conversion; a single character stands in single quotes, as in `'a'`\n" },
+    { "s: string = 'a'\n",
+      "a:1:13: `untyped integer` and `string` don't mix without a conversion; a text stands in double quotes\n" },
+    { "s := \"abc\"\n"
+      "if strcmp(s, \"abc\") == 0 { }\n",
+      "a:2:4: unknown name `strcmp`; `a == b` compares two texts\n" },
+    { "a: [4]int\n"
+      "memset(&a, 0, sizeof(a))\n",
+      "a:2:1: unknown name `memset`; `xs[0..] = 0` sets every element\n"
+      "a:2:22: expected a type\n" },
+    { "a: [4]int\n"
+      "b: [4]int\n"
+      "memcpy(&a, &b, sizeof(a))\n",
+      "a:3:1: unknown name `memcpy`; `a[0..] = b[0..]` copies the elements, and `a = b` a whole array or struct\n"
+      "a:3:23: expected a type\n" },
+    { "xs := int.[1, 2, 3]\n"
+      "y := xs[-1]\n",
+      "a:2:9: index -1 is out of range for `[3]int`; `xs[xs.len - 1]` is the last element\n" },
+    { "n := 2\n"
+      "if n == 1 or 2 { }\n",
+      "a:2:14: expected `bool`, found `untyped integer`; compare on both sides, as in `n == 1 or n == 2`\n" },
+    { "enum Kind { slime, bat }\n"
+      "k: Kind = .bat\n"
+      "if k == 1 { }\n",
+      "a:3:6: `untyped integer` and `Kind` don't mix without a conversion; write the name of the value, as in `.slime`\n" },
+    { "enum Kind { slime, bat }\n"
+      "k: Kind = bat\n",
+      "a:2:11: unknown name `bat`; did you mean `.bat`?\n" },
+    { "struct Foe { hp: int }\n"
+      "foe: Foe\n"
+      "if foe == nil { }\n",
+      "a:3:8: `Foe` and `nil` don't mix without a conversion; only an optional such as `?Foe` can be `nil`\n" },
+    { "struct Foe { hp: int }\n"
+      "foe: Foe\n"
+      "foe.hp = nil\n",
+      "a:3:10: `int` is never nil; a `?int` may be\n" },
+    { "struct Foe { hp: int }\n"
+      "fn hit(foe: *Foe) { foe.hp -= 1 }\n"
+      "foe: Foe\n"
+      "hit(foe)\n",
+      "a:4:5: `Foe` and `*Foe` don't mix without a conversion; `&foe` points to it\n" },
+    { "struct Foe { hp: int }\n"
+      "fn hit(foe: Foe) { foe.hp -= 1 }\n",
+      "a:2:24: `foe` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n" },
+    { "const SPEED := 3\n"
+      "SPEED = 4\n",
+      "a:2:1: `SPEED` is a constant, so it can't be assigned; `SPEED := …` makes a variable\n" },
+    { "const KIND := int\n"
+      "fn f() {\n"
+      "    const LIMIT: u8 = 4\n"
+      "    LIMIT += 5\n"
+      "    KIND = u8\n"
+      "}\n"
+      "f()\n",
+      "a:4:5: `LIMIT` is a constant, so it can't be assigned; `LIMIT := …` makes a variable\n"
+      "a:5:5: `KIND` is a constant, so it can't be assigned\n" },
+    { "fn take(xs: [..]f32) {}\n"
+      "zs: [4]f32\n"
+      "ys: [..]f32\n"
+      "take(zs)\n"
+      "ys = zs[0..]\n",
+      "a:4:6: `[4]f32` and `[..]f32` don't mix without a conversion; `xs.push_all(ys)` copies elements into a list, and a parameter `[]f32` takes arrays and lists alike\n"
+      "a:5:6: `[]f32` and `[..]f32` don't mix without a conversion; `xs.push_all(ys)` copies elements into a list, and a parameter `[]f32` takes arrays and lists alike\n" },
+    { "n := 2\n"
+      "xs: [2]int = if n > 1 then .{ 1, 2 } else .{}\n",
+      "a:2:29: `[2]int` is not a struct, so a struct literal can't build it; its values stand in brackets, as in `.[1, 2, 3]`\n"
+      "a:2:44: `[2]int` is not a struct, so a struct literal can't build it; without a value its elements start at zero\n" },
+    { "fn f() { $parse(\"a := 3; a := 4\") }\n"
+      "f()\n",
+      "a-parse-1:1:9: `a` is already a local at 1:1; `a = …` assigns to it\n" },
+    { "fn double(n: code) -> code => $code { $for r in int.[1, 2] { x := $r * 2; $n += x } }\n"
+      "fn f() {\n"
+      "    n := 0\n"
+      "    $double(n)\n"
+      "}\n"
+      "f()\n",
+      "a:1:62: `x` is already a local at 1:62; this code is placed more than once, and braces around it keep the copies apart\n" },
+    { "fn f() { $parse(\"extern { fn abs(n: i32) -> i32 }; x := abs(3)\") }\n"
+      "fn g() { $parse(\"$if true { extern \\\"C\\\" { fn abs(n: i32) -> i32 } }\") }\n"
+      "fn h() { $parse(\"context { depth: int = 3 }\") }\n"
+      "fn i() { $parse(\".{ .hp = 3 }\") }\n"
+      "fn j() { $parse(\"package foes\") }\n"
+      "f()\n"
+      "g()\n"
+      "h()\n"
+      "i()\n"
+      "j()\n",
+      "a-parse-1:1:1: `extern` belongs at the top level of a file, outside every function\n"
+      "a-parse-2:1:12: `extern` belongs at the top level of a file, outside every function\n"
+      "a-parse-3:1:1: `context` belongs at the top level of a file, outside every function\n"
+      "a-parse-4:1:2: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
+      "a-parse-5:1:1: `package` belongs at the top level of a file, outside every function\n" },
+    { "fn leave() -> code => $code { return nope }\n"
+      "fn f() -> int { $leave() }\n"
+      "_ = f()\n",
+      "a:1:38: unknown name `nope`\n" },
+    { "a := 3\n"
+      "a := 4\n",
+      "a:2:1: `a` is already declared at a:1:1; `a = …` assigns to it\n" },
+    { "xs: [..]int\n"
+      "xs += 3\n",
+      "a:2:4: `[..]int` doesn't support `+=`; `xs.push(x)` adds an element\n" },
+    { "b: bool = 1\n",
+      "a:1:11: `untyped integer` and `bool` don't mix without a conversion; a `bool` is `true` or `false`\n" },
+    { "n := true + 1\n",
+      "a:1:11: `untyped integer` and `bool` don't mix without a conversion, as in `int(x)`\n" },
+    { "fn sum(xs: *[..]int) { xs.push(3) }\n"
+      "xs: [..]int\n"
+      "sum(xs)\n",
+      "a:3:5: `[..]int` and `*[..]int` don't mix without a conversion; `&xs` points to it\n" },
+    { "fn sum(xs: [*]int) { }\n"
+      "xs: [3]int\n"
+      "sum(xs)\n",
+      "a:3:5: `[3]int` and `[*]int` don't mix without a conversion; `&xs` points to the first element\n" },
+    { "fn sum(xs: [*]int) { }\n"
+      "xs: []int\n"
+      "sum(xs)\n",
+      "a:3:5: `[]int` and `[*]int` don't mix without a conversion; `xs.ptr` points to the first element\n" },
+    { "fn open(path: cstring) { }\n"
+      "name: string = \"a\"\n"
+      "open(name)\n",
+      "a:3:6: `string` and `cstring` don't mix without a conversion; C looks for a zero at the end, as in `cstring(format(\"{}\\0\", name).ptr)`\n" },
+    { "fn open(path: string) { }\n"
+      "name: cstring = \"a\"\n"
+      "open(name)\n",
+      "a:3:6: `cstring` and `string` don't mix without a conversion; `[*]u8(name)[0:n]` is a text of its first `n` bytes\n" },
+    { "struct Foe { hp: int }\n"
+      "foes: [..]Foe\n"
+      "for foe in foes { hit(foe) }\n"
+      "fn hit(foe: *Foe) { foe.hp -= 1 }\n",
+      "a:3:23: `Foe` and `*Foe` don't mix without a conversion; `for &foe in …` gives pointers to the elements\n" },
+    { "struct Foe { hp: int }\n"
+      "foe: *Foe = Foe.{ 3 }\n",
+      "a:2:13: `Foe` and `*Foe` don't mix without a conversion; `c_heap.new(…)` makes a place for it and points there\n" },
+    { "struct Foe { hp: int }\n"
+      "foe: *Foe = .{ 3 }\n",
+      "a:2:14: `*Foe` is not a struct, so a struct literal can't build it; `c_heap.new(…)` makes a place for a value and points there\n" },
+    { "struct Foe { hp: int, name: string }\n"
+      "foe := Foe.{ 3 }\n",
+      "a:2:8: wrong number of fields: expected 2, found 1; named fields, as in `.{ .hp = 3 }`, may leave out those with a default\n" },
+    { "fn f() { }\n"
+      "n := f()\n",
+      "a:2:6: this call has no value, because its function returns nothing\n" },
+    { "switch 3 { 1 => { } }\n",
+      "a:1:1: the switch doesn't handle every `int`; add a `_` arm for the rest\n" },
+    { "n := 3\n"
+      "x := if n == 3 then 1 else \"a\"\n",
+      "a:2:21: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n" },
+    { "xs := .{ 1, 2, 3 }\n"
+      "for x in xs { }\n",
+      "a:1:8: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n" },
+    { "n := 3\n"
+      "p: *int = &n\n"
+      "p = 4\n",
+      "a:3:5: `untyped integer` and `*int` don't mix without a conversion; `p.*` is the value that a pointer `p` leads to\n" },
+    { "N := 3\n"
+      "xs: [N]int\n",
+      "a:2:6: expected a constant, but `N` is a variable; `const N := …` makes a constant, and a list such as `[..]int` takes any number of elements\n" },
+    { "fn f() -> (int, int) { return 3 }\n",
+      "a:1:31: `untyped integer` and `(int, int)` don't mix without a conversion; several values stand side by side, as in `return a, b`\n" },
+    { "fn f(xs: [..]int) { xs.push(3) }\n",
+      "a:1:24: `xs` is a parameter, so `push` can't change it; take a pointer instead, or copy it into a variable first\n" },
+    { "struct Foe { items: [..]int }\n"
+      "foes: [..]Foe\n"
+      "for foe in foes { foe.items.push(3) }\n",
+      "a:3:29: `foe` is a copy of the element, so `push` can't change it; write `for &foe in …` to get a pointer to the element\n" },
+    { "struct Foe { hp: int }\n"
+      "fn hit(foe: *Foe) { foe.hp -= 1 }\n"
+      "foes: [..]Foe\n"
+      "for foe in foes { foe.hit() }\n",
+      "a:4:23: `foe` is a copy of the element, so `hit` can't get a pointer to it; write `for &foe in …` to get a pointer to the element\n" },
+    { "struct Foe { hp: int }\n"
+      "fn hit(foe: *Foe) { foe.hp -= 1 }\n"
+      "fn f(foe: Foe) { foe.hit() }\n",
+      "a:3:22: `foe` is a parameter, so `hit` can't get a pointer to it; take a pointer instead, or copy it into a variable first\n" },
+    { "struct Foe { hp: int }\n"
+      "fn hit(foe: *Foe) { foe.hp -= 1 }\n"
+      "fn f(foe: Foe) { hit(&foe) }\n",
+      "a:3:23: `foe` is a parameter, so `&` can't take its address; take a pointer instead, or copy it into a variable first\n" },
+    { "fn add(n: *int) { n.* += 1 }\n"
+      "for i in 0..3 { i.add() }\n",
+      "a:2:19: `i` is a loop variable, so `add` can't get a pointer to it; copy it into a variable first\n" },
+    { "fn f() { a := 3\n"
+      " b := 4\n"
+      " a, b := 5, 6 }\n",
+      "a:3:2: `a` is already a local at 1:10\n"
+      "a:3:5: `b` is already a local at 2:2; `b = …` assigns to it\n" },
+    { "struct Foe { hp: int }\n"
+      "fn hit(f: *Foe) -> bool { f.hp = 0; return true }\n"
+      "fn g(f: *Foe) { f.hp == 0 }\n",
+      "a:3:22: this value is not used; `a = b` assigns\n" },
+    { "fn f(b: bool) -> f32 { return b }\n",
+      "a:1:31: `bool` and `f32` don't mix without a conversion; `if b then 1.0 else 0.0` makes a number of it\n" },
+    { "fn f(b: bool) -> f32 { return 2.0 * b }\n",
+      "a:1:35: `untyped float` and `bool` don't mix without a conversion; `if b then 1.0 else 0.0` makes a number of it\n" },
+    { "extern fn puts(s: cstring) -> i32\n"
+      "fn f(n: int) { _ = puts(n) }\n",
+      "a:2:25: `int` and `cstring` don't mix without a conversion; `cstring(format(\"{}\\0\", x).ptr)` makes a text for C\n" },
+    { "fn big(a: int, b: int) -> int { if a > 0 { a } else { b; a } }\n",
+      "a:1:44: this value is not used; `return` gives it to the caller\n"
+      "a:1:55: this value is not used; discard it with `_ = ...`\n"
+      "a:1:58: this value is not used; `return` gives it to the caller\n" },
+    { "fn big(a: int, b: int) -> int { if a > 0 { a; b } else { b; a } }\n",
+      "a:1:44: this value is not used; discard it with `_ = ...`\n"
+      "a:1:47: this value is not used; `return` gives it to the caller\n"
+      "a:1:58: this value is not used; discard it with `_ = ...`\n"
+      "a:1:61: this value is not used; `return` gives it to the caller\n" },
+    { "fn f(a: *int) { n := 3\n"
+      " n += a }\n",
+      "a:2:4: `int` and `*int` don't mix without a conversion; `p.*` is the value that a pointer `p` leads to\n" },
+    { "fn f(s: string) { if \"b\" { println(\"x\") } }\n",
+      "a:1:22: expected `bool`, found `untyped string`; compare its length, as in `x.len != 0`\n" },
+    { "fn f() -> [2]int { return 3, 4 }\n",
+      "a:1:28: several values don't make one `[2]int`; a result such as `-> (int, int)` takes them\n" },
+    { "fn f() -> ?int { return 3, 4 }\n",
+      "a:1:26: several values don't make one `?int`; a result such as `-> (int, int)` takes them\n" },
+    { "fn f() -> *int { return 3, 4 }\n",
+      "a:1:26: several values don't make one `*int`; a result such as `-> (int, int)` takes them\n" },
+    { "println()\n",
+      "a:1:1: `println` needs a text; `println(\"\")` ends the line\n" },
+    { "print()\n",
+      "a:1:1: `print` needs a text\n" },
+    { "fn f(s: string) { s[0] = 'a' }\n",
+      "a:1:19: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n" },
+    { "fn f() -> int { return error.late }\n",
+      "a:1:30: `error` and `int` don't mix without a conversion; the result of a function that can fail starts with `!`, as in `-> !int`\n" },
+    { "fn f(n: int) -> []int { return error.late }\n",
+      "a:1:38: `error` and `[]int` don't mix without a conversion; the result of a function that can fail starts with `!`, as in `-> ![]int`\n" },
+    { "struct Foe { hp: int }\n"
+      "fn f(foe: *Foe) { foe.hp = 0 }\n"
+      "fn g(foes: []Foe) { f(foes[0]) }\n",
+      "a:3:23: `Foe` and `*Foe` don't mix without a conversion; `&` before it makes a pointer to it\n" },
+    { "struct Foe { hp: int }\n"
+      "fn f(foe: *Foe) { foe.hp = 0 }\n"
+      "fn g(foe: Foe) { f(foe) }\n",
+      "a:3:20: `Foe` and `*Foe` don't mix without a conversion; a parameter `foe: *Foe` points to the caller's value\n" },
+    { "struct Foe { hp: int }\n"
+      "fn f(foe: ?*Foe) { }\n"
+      "fn g(boss: Foe) { f(boss) }\n",
+      "a:3:21: `Foe` and `?*Foe` don't mix without a conversion; a parameter `boss: ?*Foe` points to the caller's value\n" },
+    { "struct Hit { foe: int }\n"
+      "union State: u8 { idle, hit: Hit }\n"
+      "fn f(h: *Hit) {}\n"
+      "fn g(s: *State) { switch a in s.* { .idle => {}, .hit => f(a) } }\n",
+      "a:4:60: `Hit` and `*Hit` don't mix without a conversion; `switch &a in …` gives a pointer to the member\n" },
+    { "fn bump(n: *int) { n.* += 1 }\n"
+      "fn g(xs: []int) { bump(3) }\n",
+      "a:2:24: `untyped integer` and `*int` don't mix without a conversion; a pointer leads to a place such as a variable `n`, as in `&n`\n" },
+    { "fn bump(n: *int) { n.* += 1 }\n"
+      "fn g(xs: []int) { for i in 0..3 { bump(i) } }\n",
+      "a:2:40: `int` and `*int` don't mix without a conversion; only a variable has an address, so copy it into one first\n" },
+    { "fn g(xs: [3]int) { ys := xs[0..] }\n",
+      "a:1:26: `xs` is a parameter, so a slice can't point into it; take a slice or a pointer instead, or copy it into a variable first\n" },
+    { "fn g() { for i in 0..3 { i += 1 } }\n",
+      "a:1:26: `i` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n" },
+    { "fn heal(foe: *int) {}\n"
+      "fn g(foe: int) { heal($parse(\"foe\")) }\n",
+      "a:2:23: `int` and `*int` don't mix without a conversion; a pointer leads to a place such as a variable `n`, as in `&n`\n" },
+    { "fn heal(foe: bool) {}\n"
+      "fn g(foe: int) { heal($parse(\"foe\")) }\n",
+      "a:2:23: `int` and `bool` don't mix without a conversion; compare it, as in `x != 0`\n" },
+    { "fn g(foe: int) { if $parse(\"3\") { } }\n",
+      "a:1:21: expected `bool`, found `untyped integer`; compare it, as in `x != 0`\n" },
+    { "fn g(foe: []int) { if $parse(\"foe\") { } }\n",
+      "a:1:23: expected `bool`, found `[]int`; compare its length, as in `x.len != 0`\n" },
+    { "fn f(xs: []int) { for &x in xs { x = 3 } }\n",
+      "a:1:34: `x` is a loop variable, so it can't be assigned; `x.* = …` changes what it points to\n" },
+    { "fn f(xs: []int) { for &x, i in xs { x = 3; i = 2 } }\n",
+      "a:1:37: `x` is a loop variable, so it can't be assigned; `x.* = …` changes what it points to\n"
+      "a:1:44: `i` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n" },
+    { "fn bump(n: *int) {}\n"
+      "fn f(xs: []int) { for &x in xs { bump(x); bump(&x) } }\n",
+      "a:2:49: `x` is a loop variable, so `&` can't take its address; copy it into a variable first\n" },
+    { "fn bump(n: **int) {}\n"
+      "fn f(xs: []int) { for &x in xs { bump(x) } }\n",
+      "a:2:39: `*int` and `**int` don't mix without a conversion; only a variable has an address, so copy it into one first\n" },
+    { "struct Hit { foe: int }\n"
+      "union State: u8 { idle, hit: Hit, walk: int }\n"
+      "fn hurt(h: *Hit) {}\n"
+      "fn g(s: *State) { switch a in s.* { .hit => { a.hurt() }, _ => { a = .idle } } }\n",
+      "a:4:49: `a` is a copy, so `hurt` can't get a pointer to it; write `switch &a in …` to get a pointer to the member\n"
+      "a:4:66: `a` is a copy, so it can't be assigned; write `switch &a in …` to get a pointer to the member\n" },
+    { "union Box: u8 { items: [..]int, spots: [3]int, none }\n"
+      "fn g(s: *Box) { switch a in s.* { .items => { a.push(3) }, .spots => { a[0] = 3; b := a[0..]; for &x in a { x.* = 1 } }, .none => {} } }\n",
+      "a:2:49: `a` is a copy, so `push` can't change it; write `switch &a in …` to get a pointer to the member\n"
+      "a:2:72: `a` is a copy, so it can't be assigned; write `switch &a in …` to get a pointer to the member\n"
+      "a:2:87: `a` is a copy, so a slice can't point into it; write `switch &a in …` to get a pointer to the member\n"
+      "a:2:105: `a` is a copy, so `&` can't take its address; write `switch &a in …` to get a pointer to the member\n" },
+};
+
+static char *
+messages_of(const char *text)
+{
+    Arena arena;
+    Lexer lx;
+    Checker c;
+    ParsedFile *files = check_texts(&c, &arena, &lx, &text, 1, 0, false, NULL, false);
+    char *got = NULL;
+    size_t got_len = 0;
+    FILE *out = open_memstream(&got, &got_len);
+    check_print_diagnostics(out, &c);
+    fclose(out);
+    check_free(&c);
+    free(files);
+    arena_free(&arena);
+    return got;
+}
+
+TEST_CASE(advice)
+{
+    for (size_t i = 0; i < sizeof ADVICE / sizeof ADVICE[0]; i++) {
+        REQUIRE(is_text(ADVICE[i].src, messages_of(ADVICE[i].src), ADVICE[i].want));
     }
     return true;
 }
@@ -55260,9 +55691,9 @@ static const Case ALLOCATORS[] = {
       "    xs.allocator = 3\n"
       "    xs.allocator += a\n"
       "}\n",
-      "a:3:8: `xs` is a parameter, so it can't be assigned\n"
-      "a:6:10: `NONE` is a constant, so it can't be assigned\n"
-      "a:10:20: `Allocator` and `?*Allocator` don't mix without a conversion\n"
+      "a:3:8: `xs` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
+      "a:6:10: `NONE` is a constant, so it can't be assigned; `NONE := …` makes a variable\n"
+      "a:10:20: `Allocator` and `?*Allocator` don't mix without a conversion; a parameter `b: ?*Allocator` points to the caller's value\n"
       "a:11:20: `untyped integer` and `?*Allocator` don't mix without a conversion\n"
       "a:12:18: `?*Allocator` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
       "const NONE: [..]int = .{ 0, 0, 0, nil }\n"
@@ -55334,8 +55765,8 @@ static const Case ALLOCATORS[] = {
       "}\n",
       "a:2:23: `alloc` and `alloc_undefined` take a count of zero or more, not -3\n"
       "a:3:33: `alloc` and `alloc_undefined` take a count of zero or more, not -1\n"
-      "a:4:23: 1.5 does not fit in `int`\n"
-      "a:8:23: `bool` and `int` don't mix without a conversion\n"
+      "a:4:23: 1.5 does not fit in `int`; a type such as `f32` takes fractions\n"
+      "a:8:23: `bool` and `int` don't mix without a conversion, as in `int(x)`\n"
       "a:9:25: 9223372036854775808 does not fit in `int`\n"
       "fn counts(a: *Allocator, n: int) -> void\n" },
     { "fn wrong(a: *Allocator, n: int, p: ?*int, xs: [..]int) {\n"
@@ -55358,10 +55789,10 @@ static const Case ALLOCATORS[] = {
       "a:3:12: no `Allocator.new` takes these arguments\n"
       "a:3:12: a candidate: `fn new(a: *Allocator, $T: type) -> *T`\n"
       "a:3:12: a candidate: `fn new(a: *Allocator, value: $T) -> *T`\n"
-      "a:4:12: wrong number of arguments: expected 3, found 2\n"
+      "a:4:12: `alloc` needs a value for `n`, which has no default\n"
       "a:5:18: `$T` takes a type\n"
       "a:6:18: `$T` takes a type\n"
-      "a:7:12: wrong number of arguments: expected 2, found 3\n"
+      "a:7:12: `array` takes no argument after `T`\n"
       "a:8:7: no `Allocator.free` takes these arguments\n"
       "a:8:7: a candidate: `fn free(a: *Allocator, p: *$T)`\n"
       "a:8:7: a candidate: `fn free(a: *Allocator, items: []$T)`\n"
@@ -56500,12 +56931,12 @@ static const Case ARENAS[] = {
       "a:7:12: no `Arena.new` takes these arguments\n"
       "a:7:12: a candidate: `fn new(a: *Arena, $T: type) -> *T`\n"
       "a:7:12: a candidate: `fn new(a: *Arena, value: $T) -> *T`\n"
-      "a:8:7: wrong number of arguments: expected 1, found 2\n"
-      "a:9:7: wrong number of arguments: expected 2, found 1\n"
+      "a:8:7: `mark` takes no argument after `a`\n"
+      "a:9:7: `restore` needs a value for `m`, which has no default\n"
       "a:10:15: `untyped integer` and `ArenaMark` don't mix without a conversion\n"
       "a:11:12: `Arena` has no member `reset`; the function `reset` needs a call, as in `.reset()`\n"
       "a:12:7: `Arena` has no member `grow`\n"
-      "a:14:12: expected a value\n"
+      "a:14:12: this call has no value, because its function returns nothing\n"
       "a:15:7: this value is not used; discard it with `_ = ...`\n"
       "a:16:7: this value is not used; discard it with `_ = ...`\n"
       "struct Node { next: *Node, n: int }\n"
@@ -56520,7 +56951,7 @@ static const Case ARENAS[] = {
       "context { scratch: Arena }\n"
       "fn h() -> *int => context.scratch.new(int)\n",
       "a:1:26: `?*Arena` may be nil, so it needs `!!`, `??` or a check against `nil` first\n"
-      "a:2:24: `m` is a parameter, so `&` can't take its address\n"
+      "a:2:24: `m` is a parameter, so `new` can't get a pointer to it; take a pointer instead, or copy it into a variable first\n"
       "a:3:21: expected a function or a type, but this is a value of type `u64`\n"
       "a:9:35: the context changes only by assignment, so `&` can't point into it; copy the value to a local first, or make the field a pointer\n"
       "fn a(m: ?*Arena) -> void\n"
@@ -58094,7 +58525,7 @@ static const Case REPEATED_SWITCHES[] = {
       "    }\n"
       "}\n",
       "a:7:31: `State` has no member `run`\n"
-      "a:8:30: `untyped integer` and `State` don't mix without a conversion\n"
+      "a:8:30: `untyped integer` and `State` don't mix without a conversion; write the name of the value, as in `.idle`\n"
       "a:9:29: `go` labels a `switch`, so `continue go` needs the value to go on with; it runs the arm for that value\n"
       "a:15:18: `go` labels a loop, and only a `switch` goes on with a value; write `continue go`\n"
       "a:18:18: `hit` labels a block, so `continue` can't go to it\n"
@@ -58561,7 +58992,7 @@ static const Case TAIL_RETURNS[] = {
       "a:74:5: `@tail` jumps to a function with the same parameters and result as this one: the call is a `fn(int) -> int`, and this function a `fn(int) -> !int`\n"
       "a:78:5: `@tail` jumps to a function with the same parameters and result as this one: the call is a `fn(int) -> int`, and this function a `fn(int) -> void`\n"
       "a:82:5: a `Big` is over 16 bytes, so it comes back through memory, which GCC refuses for `@tail`; write it through a pointer parameter\n"
-      "a:87:16: 4.5 does not fit in `i32`\n"
+      "a:87:16: 4.5 does not fit in `i32`; a type such as `f32` takes fractions\n"
       "a:96:5: `@tail` jumps to a function with the same parameters and result as this one: the call is a `fn(int) -> int`, and this function a `fn(int) -> !int`\n"
       "extern \"abs\" fn c_abs(n: i32) -> i32\n"
       "struct Big { a: [5]int }\n"
@@ -59574,10 +60005,10 @@ static const char TARGET_ERRORS[] =
 static const char TARGET_ERRORS_IR[] =
     "a:2:18: `TargetOs` has no member `armm64`\n"
     "a:5:18: `TargetOs` and `TargetArch` don't mix without a conversion\n"
-    "a:8:10: unknown name `linux`\n"
+    "a:8:10: unknown name `linux`; did you mean `.linux`?\n"
     "a:9:10: expected a function or a type, but this is a value of type `TargetOs`\n"
     "a:10:5: only a variable, a field, an element or `p.*` can be assigned to\n"
-    "a:11:19: `untyped integer` and `TargetOs` don't mix without a conversion\n"
+    "a:11:19: `untyped integer` and `TargetOs` don't mix without a conversion; write the name of the value, as in `.linux`\n"
     "a:12:12: the switch doesn't handle `.x86_64`; add an arm for it or a `_` arm\n"
     "fn f(x: int) -> int\n"
     "    slots: x: int, y: ?, z: ?, w: TargetOs\n"
@@ -60194,7 +60625,7 @@ static const Case COMPILE_TIME[] = {
       "h: u8 = u8(twice(100))\n"
       "k: f64 = f64(twice(3)) / 4.0\n"
       "n: u8 = twice(200)\n",
-      "a:7:9: `int` and `u8` don't mix without a conversion\n"
+      "a:7:9: `int` and `u8` don't mix without a conversion, as in `u8(x)`\n"
       "fn twice(x: int) -> int\ng: int = 42\nh: u8 = 200\nk: f64 = 1.5\nn = ?\n" },
     { "fn big(x: i32) -> i32 {\n"
       "    return x * 1000000\n"
@@ -60322,7 +60753,7 @@ static const Case COMPILE_TIME[] = {
       "    $if x > 1 {\n"
       "    }\n"
       "}\n",
-      "a:2:9: expected `bool`, found `untyped integer`\n"
+      "a:2:9: expected `bool`, found `untyped integer`; a `bool` is `true` or `false`\n"
       "a:4:9: a `const` and a `$` expression run while compiling, so they can't use the local `x`\n"
       "fn f(x: int) -> void\n" },
     { "enum E { a, b, c }\n"
@@ -61395,7 +61826,7 @@ static const Case COMPILE_TIME[] = {
       "    c := $scaled(3) + $scaled(a, b) + $scaled(true, b) + $scaled(2, c)\n"
       "    return c + $show(a, b) + $show(1, 2, a) + $show() + $pick(a) + $pick(a, b)\n"
       "}\n",
-      "a:7:11: wrong number of arguments: expected 2, found 1\n"
+      "a:7:11: `scaled` needs a value for `x`, which has no default\n"
       "a:7:31: a `const` and a `$` expression run while compiling, so they can't use the local `a`\n"
       "a:7:47: `$N` takes a constant `int`\n"
       "a:7:69: unknown name `c`\n"
@@ -62351,7 +62782,7 @@ static const Case GENERICS[] = {
       "    r := top(p, p)\n"
       "    return top(1, 2) + odd(3) + plain(4)\n"
       "}\n",
-      "a:9:26: expected `bool`, found `untyped integer`\n"
+      "a:9:26: expected `bool`, found `untyped integer`; a `bool` is `true` or `false`\n"
       "a:12:25: this `where` clause is false\n"
       "a:19:10: this call makes `top($T = Point)`, but its `where` clause is false\n"
       "a:20:10: this call makes `top($T = Point)`, but its `where` clause is false\n"
@@ -62434,7 +62865,7 @@ static const Case GENERICS[] = {
       "a:18:10: this call makes `max($T = Point)`, which has errors\n"
       "a:19:10: `max` is generic; give this place a function type, which picks a copy\n"
       "a:20:17: `$T` takes a type\n"
-      "a:20:25: wrong number of arguments: expected 2, found 0\n"
+      "a:20:25: `make` needs a value for `T`, which has no default\n"
       "a:20:39: `$N` takes a constant integer, `bool`, enum member or function\n"
       "struct Point { x: f32, y: f32 }\n"
       "fn max is generic\n"
@@ -62491,13 +62922,13 @@ static const Case GENERICS[] = {
       "    t := pair(1) + pair(1, 2, 3) + typed(int) + typed(int, 1, 2)\n"
       "    return t + tail() + tail(1, 2, 3) + opt() + opt(1) + 4.pair()\n"
       "}\n",
-      "a:14:10: wrong number of arguments: expected 2, found 1\n"
-      "a:14:20: wrong number of arguments: expected 2, found 3\n"
-      "a:14:36: wrong number of arguments: expected 2, found 1\n"
-      "a:14:49: wrong number of arguments: expected 2, found 3\n"
-      "a:15:16: wrong number of arguments: expected at least 1, found 0\n"
-      "a:15:41: wrong number of arguments: expected 2, found 0\n"
-      "a:15:60: wrong number of arguments: expected 2, found 1\n"
+      "a:14:10: `pair` needs a value for `b`, which has no default\n"
+      "a:14:20: `pair` takes no argument after `b`\n"
+      "a:14:36: `typed` needs a value for `x`, which has no default\n"
+      "a:14:49: `typed` takes no argument after `x`\n"
+      "a:15:16: `tail` needs a value for `a`, which has no default\n"
+      "a:15:41: `opt` needs a value for `a`, which has no default\n"
+      "a:15:60: `pair` needs a value for `b`, which has no default\n"
       "fn pair is generic\n"
       "fn typed is generic\n"
       "fn tail is generic\n"
@@ -62548,14 +62979,14 @@ static const Case GENERICS[] = {
       "    t := total(x, y) + total(1, \"a\") + total() + total(d, 300)\n"
       "    return t + total(.red, .green) + total(nil) + count(s, r) + total(p, d)\n"
       "}\n",
-      "a:9:19: `u64` and `i32` don't mix without a conversion\n"
-      "a:9:30: `untyped integer` and `string` don't mix without a conversion\n"
+      "a:9:19: `u64` and `i32` don't mix without a conversion, as in `i32(y)`\n"
+      "a:9:30: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
       "a:9:40: nothing in this call sets `$T`\n"
       "a:9:59: 300 does not fit in `u8`\n"
       "a:10:23: the enum of `.red` isn't known here; write its name, as in `Name.red`\n"
       "a:10:44: `nil` needs a type here, as in `p: ?*T = nil`\n"
       "a:10:60: `[]i32` and `[]int` don't mix without a conversion\n"
-      "a:10:74: `u8` and `i8` don't mix without a conversion\n"
+      "a:10:74: `u8` and `i8` don't mix without a conversion, as in `i8(d)`\n"
       "enum Color: u8 { red = 0, green = 1 }\n"
       "fn total is generic\n"
       "fn count is generic\n"
@@ -62716,9 +63147,9 @@ static const Case GENERICS[] = {
       "fn use(x: Gen(*Gen(int))) -> int => pattern(x)\n",
       "a:6:16: `$T` takes a type\n"
       "a:7:11: `Gen` is a generic type, so it needs arguments, as in `Gen(int)`\n"
-      "a:8:13: wrong number of arguments: expected 1, found 2\n"
+      "a:8:13: `Gen` takes no argument after `T`\n"
       "a:9:15: `$T` takes a type\n"
-      "a:10:17: wrong number of arguments: expected 1, found 0\n"
+      "a:10:17: `Gen` needs a value for `T`, which has no default\n"
       "a:11:11: unknown name `Nope`\n"
       "a:12:21: `[]u8` and `[]Gen(int)` don't mix without a conversion\n"
       "a:13:11: `size` is generic; give this place a function type, which picks a copy\n"
@@ -63164,17 +63595,17 @@ static const Case LITERAL_ARGS[] = {
       "    _ = min(missing, .{ 1 })\n"
       "    _ = abs(.{ 1, 2 })\n"
       "}\n",
-      "a:35:14: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:35:14: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:36:17: wrong number of fields: expected 1, found 2\n"
       "a:37:17: wrong number of fields: expected 1, found 2\n"
-      "a:38:19: wrong number of fields: expected 3, found 2\n"
-      "a:39:9: wrong number of arguments: expected 2, found 4\n"
+      "a:38:19: wrong number of fields: expected 3, found 2; named fields, as in `.{ .hp = 3 }`, may leave out those with a default\n"
+      "a:39:9: `clamp` takes no argument after `by`\n"
       "a:40:30: `Color` is not an array, so an array literal can't build it\n"
       "a:41:17: wrong number of fields: expected 1, found 2\n"
       "a:42:18: `Color` is not an array, so an array literal can't build it\n"
       "a:43:13: unknown name `missing`\n"
       "a:44:13: unknown name `missing`\n"
-      "a:45:14: `[]int` is not a struct, so a struct literal can't build it\n"
+      "a:45:14: `[]int` is not a struct, so a struct literal can't build it; its values stand in brackets, as in `.[1, 2, 3]`\n"
       "struct Vec2 { x: f32, y: f32 }\n"
       "struct Color { r: f32, g: f32, b: f32 }\n"
       "struct Money { cents: int }\n"
@@ -63322,19 +63753,19 @@ static const Case LITERAL_ARGS[] = {
       "a:11:23: unknown name `M`\n"
       "a:17:14: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:18:14: `nil` needs a type here, as in `p: ?*T = nil`\n"
-      "a:21:15: `untyped integer` and `string` don't mix without a conversion\n"
-      "a:22:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:21:15: `untyped integer` and `string` don't mix without a conversion; `format(\"{}\", x)` makes a text of a value\n"
+      "a:22:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:23:9: this call makes `never($T = int)`, but its `where` clause is false\n"
       "a:24:15: `$N` takes a constant integer, `bool`, enum member or function\n"
-      "a:26:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:26:15: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:27:18: `int` is not a struct, so a struct literal can't build it\n"
       "a:28:18: `Vec2` is not an array, so an array literal can't build it\n"
-      "a:29:18: wrong number of fields: expected 2, found 1\n"
-      "a:30:9: wrong number of arguments: expected 2, found 3\n"
-      "a:31:9: wrong number of arguments: expected 1, found 2\n"
-      "a:31:37: wrong number of arguments: expected 2, found 3\n"
-      "a:32:33: wrong number of fields: expected 2, found 1\n"
-      "a:33:9: wrong number of arguments: expected 1, found 2\n"
+      "a:29:18: wrong number of fields: expected 2, found 1; named fields, as in `.{ .hp = 3 }`, may leave out those with a default\n"
+      "a:30:9: `draw` takes no argument after `at`\n"
+      "a:31:9: `plain` takes no argument after `x`\n"
+      "a:31:37: `draw` takes no argument after `at`\n"
+      "a:32:33: wrong number of fields: expected 2, found 1; named fields, as in `.{ .hp = 3 }`, may leave out those with a default\n"
+      "a:33:9: `sinf` takes no argument after `x`\n"
       "a:34:28: `untyped float` and `Vec2` don't mix without a conversion\n"
       "a:35:14: unknown name `missing`\n"
       "struct Vec2 { x: f32, y: f32 }\n"
@@ -63401,7 +63832,7 @@ static const Case LITERAL_ARGS[] = {
       "a:20:9: no `area` takes these arguments\n"
       "a:20:9: a candidate: the `area` at a:3:4\n"
       "a:20:9: a candidate: the `area` at a:4:4\n"
-      "a:21:26: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`\n"
+      "a:21:26: the type of this literal isn't known here; write it, as in `Point.{ 1, 2 }`, or `int.[1, 2]` for a list\n"
       "a:22:9: no `cut` takes these arguments\n"
       "a:22:9: a candidate: the `cut` at a:5:4\n"
       "a:22:9: a candidate: the `cut` at a:6:4\n"
@@ -63411,7 +63842,7 @@ static const Case LITERAL_ARGS[] = {
       "a:24:9: no `cut` takes these arguments\n"
       "a:24:9: a candidate: the `cut` at a:5:4\n"
       "a:24:9: a candidate: the `cut` at a:6:4\n"
-      "a:25:17: wrong number of fields: expected 2, found 1\n"
+      "a:25:17: wrong number of fields: expected 2, found 1; named fields, as in `.{ .hp = 3 }`, may leave out those with a default\n"
       "a:26:14: `fit` takes `[2]f32` or `[3]f32` here; write the type of this literal\n"
       "a:29:18: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
       "a:31:18: the type of this literal isn't known here; write it, as in `u8.[1, 2]`\n"
@@ -63482,7 +63913,7 @@ static const Case SOA[] = {
       "    s: @soa []P = b2\n"
       "}\n"
       "struct Box { inner: @soa [2]Box }\n",
-      "a:4:10: `a` is a parameter, so it can't be assigned\n"
+      "a:4:10: `a` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
       "a:8:8: `@soa` stores a struct's fields apart, so it takes `[N]T`, `[]T`, `[*]T`, `[..]T` or `*T` of a struct `T`, not `[]int`\n"
       "a:10:7: index 4 is out of range for `@soa [4]P`\n"
       "a:11:10: `P` has no member `nope`\n"
@@ -63686,10 +64117,10 @@ static const Case GROWABLE[] = {
       "a:10:15: `resize`, `reserve` and `extend` take a count of zero or more, not -1\n"
       "a:11:16: `resize`, `reserve` and `extend` take a count of zero or more, not -2\n"
       "a:12:19: `resize`, `reserve` and `extend` take a count of zero or more, not -3\n"
-      "a:13:19: index -1 is out of range for `[..]i32`\n"
-      "a:14:15: index -1 is out of range for `[..]i32`\n"
+      "a:13:19: index -1 is out of range for `[..]i32`; `xs[xs.len - 1]` is the last element\n"
+      "a:14:15: index -1 is out of range for `[..]i32`; `xs[xs.len - 1]` is the last element\n"
       "a:15:21: this slice starts at 3, after its end\n"
-      "a:16:21: index -1 is out of range for `[..]i32`\n"
+      "a:16:21: index -1 is out of range for `[..]i32`; `xs[xs.len - 1]` is the last element\n"
       "a:17:24: `untyped string` and `int` don't mix without a conversion\n"
       "a:18:18: `[1]i32` and `[..]int` don't mix without a conversion\n"
       "a:19:34: 300 does not fit in `u8`\n"
@@ -63797,11 +64228,11 @@ static const Case GROWABLE[] = {
       "a:18:19: `string` and `[]int` don't mix without a conversion\n"
       "a:19:19: `untyped string` and `[]int` don't mix without a conversion\n"
       "a:20:19: `string` and `[]Row` don't mix without a conversion\n"
-      "a:21:10: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
-      "a:22:10: a `string` is read-only, so its bytes can't be assigned or pointed to\n"
+      "a:21:10: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
+      "a:22:10: a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change\n"
       "a:23:17: `string` and `[]int` don't mix without a conversion\n"
       "a:24:18: `untyped integer` and `[]u8` don't mix without a conversion\n"
-      "a:25:14: `string` and `u8` don't mix without a conversion\n"
+      "a:25:14: `string` and `u8` don't mix without a conversion; a single character stands in single quotes, as in `'a'`\n"
       "struct Row { a: int }\n"
       "struct Foe { name: string }\n"
       "out: [..]u8\n"
@@ -63919,8 +64350,8 @@ static const Case GROWABLE[] = {
       "a:11:28: a constant or a default can hold only an empty `[..]int`, since its elements would sit in read-only memory, which can't grow or be freed; make it a variable, or declare an array and copy that in with `push_all`\n"
       "a:12:38: a constant or a default can hold only an empty `[..]int`, since its elements would sit in read-only memory, which can't grow or be freed; make it a variable, or declare an array and copy that in with `push_all`\n"
       "a:13:32: a constant or a default can hold only an empty `@soa [..]P`, since its elements would sit in read-only memory, which can't grow or be freed; make it a variable, or declare an array and copy that in with `push_all`\n"
-      "a:21:5: `NONE` is a constant, so it can't be assigned\n"
-      "a:22:11: `RS` is a constant, so it can't be assigned\n"
+      "a:21:5: `NONE` is a constant, so it can't be assigned; `NONE := …` makes a variable\n"
+      "a:22:11: `RS` is a constant, so it can't be assigned; `RS := …` makes a variable\n"
       "struct Row { n: int, tags: [..]int }\n"
       "struct P { x: f32, y: f32 }\n"
       "struct D { xs: [..]int = undefined }\n"
@@ -64210,7 +64641,7 @@ static const Case GROWABLE[] = {
       "    return out\n"
       "}\n",
       "a:7:22: `untyped string` and `int` don't mix without a conversion\n"
-      "a:8:34: 2.5 does not fit in `int`\n"
+      "a:8:34: 2.5 does not fit in `int`; a type such as `f32` takes fractions\n"
       "a:10:15: expected a constant, but `xs` is a variable\n"
       "a:11:7: a constant can't hold a `[..]int` that compile-time code filled, since its elements would sit in read-only memory, which can't grow or be freed; make it a variable, or return its elements as a slice, as in `xs[0..]`\n"
       "struct Row { x: int, y: f32 }\n"
@@ -64297,7 +64728,7 @@ static const Case QUOTES[] = {
       "a:6:52: `code` and `int` don't mix without a conversion\n"
       "a:19:26: a `const` and a `$` expression run while compiling, so they can't use the local `y`\n"
       "a:20:25: a `const` and a `$` expression run while compiling, so they can't use the local `x`\n"
-      "a:22:19: wrong number of arguments: expected 2, found 1\n"
+      "a:22:19: `larger` needs a value for `y`, which has no default\n"
       "a:23:19: unknown name `nothing`\n"
       "a:23:27: a `const` and a `$` expression run while compiling, so they can't use the local `x`\n"
       "a:25:46: a `const` and a `$` expression run while compiling, so they can't use the local `x`\n"
@@ -64605,7 +65036,6 @@ static const Case QUOTES[] = {
       "a:7:18: `x` is a local of the function building this code; write `$x` to use its value\n"
       "a:8:20: `x` is a local of the function building this code; write `$x` to use its value\n"
       "a:12:23: this call makes `make($T = u16)`, which has errors\n"
-      "a:12:36: the function can reach its end without returning a value of type `int`\n"
       "struct Gen is generic\n"
       "fn size is generic\n"
       "fn make is generic\n"
@@ -65215,13 +65645,13 @@ TEST_CASE(compile_time)
         "}\n",
     };
     static const char *const placed_wants[] = {
-        ("a:4:9: `p` is a parameter, so it can't be assigned\n"
+        ("a:4:9: `p` is a parameter, so it can't be assigned; copy it into a variable, or take a pointer to change the caller's value\n"
          "fn swap(a: code, b: code) -> code\nfn count(body: code) -> code\nfn run(p: int) -> int\n"),
         ("b:4:5: `tmp` is already a local, declared in another file\n"
          "fn swap(a: code, b: code) -> code\nfn count(body: code) -> code\nfn run() -> int\n"),
         ("a:3:9: `tmp` is already a local, declared in another file\n"
          "fn swap(a: code, b: code) -> code\nfn count(body: code) -> code\nfn run() -> int\n"),
-        ("a:11:13: `k` is a loop variable, so it can't be assigned\n"
+        ("a:11:13: `k` is a loop variable, so it can't be assigned; a `while` loop with its own variable can skip ahead\n"
          "fn swap(a: code, b: code) -> code\nfn count(body: code) -> code\nfn run() -> int\n"),
     };
     for (size_t i = 0; i < sizeof placed_uses / sizeof placed_uses[0]; i++) {
@@ -65551,6 +65981,7 @@ TEST_SUITE(check_tests)
     RUN_TEST_CASE(context_starts);
     RUN_TEST_CASE(thread_entries);
     RUN_TEST_CASE(entry_starts);
+    RUN_TEST_CASE(advice);
     RUN_TEST_CASE(reports_what_may_fail);
     RUN_TEST_CASE(allocators);
     RUN_TEST_CASE(allocator_bodies);

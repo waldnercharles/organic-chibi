@@ -503,6 +503,13 @@ typedef struct
 
 typedef struct
 {
+    u32 first;
+    u32 past;
+    u32 file;
+} SlotFile;
+
+typedef struct
+{
     Operand value;
     u32 owner;
     u32 node;
@@ -1267,7 +1274,7 @@ typedef struct
     u32 placing;
     u32 place_depth;
     u32 quotes;
-    GROWABLE(u32) slot_points;
+    GROWABLE(SlotFile) slot_files;
     u32 callbacks[16];
     u32 meta_types[2];
     GROWABLE(GenericArg) generic_args;

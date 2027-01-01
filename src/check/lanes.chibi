@@ -169,7 +169,7 @@ fn spelled_type(c: *Checker, o: Operand) -> TypeId {
     if !is_value_type(type) {
         return .none
     }
-    return if is_vector(c, type) then lane_array(c, type) else type
+    return as_array(c, type)
 }
 
 fn lane_type(c: *Checker, o: Operand, kind: NodeKind = .none) -> TypeId {

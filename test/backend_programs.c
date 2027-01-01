@@ -25143,6 +25143,44 @@ const char BRIEF_LOCALS[] =
     "}\n"
     "fn copies(a: int, b: int) -> int => mirrored(a, b, 7, 9) +% mirrored(b, a, a ^ b, -3) *% 5\n";
 
+const char GENERATED_BODIES[] =
+    "struct GbFoe { hp: i32, at: [3]f32, next: int }\n"
+    "\n"
+    "const GB_ROUNDS := \"sum := 0\\n$for i in 0..5 {\\n    const TWICE := i * 2\\n    if a & 7 == i { continue }\\n    if b & 7 == i { break }\\n    defer sum += 100\\n    sum = sum * 3 + TWICE\\n}\\n$for T, k in type.[u8, i32, int] {\\n    const Box := struct { value: T, left: int }\\n    $if sizeof(T) == 4 { const SIZE := 40 } else { const SIZE := k }\\n    box := Box.{ 3, SIZE }\\n    sum += int(box.value) * SIZE + box.left\\n}\\nreturn sum\"\n"
+    "\n"
+    "fn gb_rounds(a: int, b: int) -> int { $parse(GB_ROUNDS) }\n"
+    "\n"
+    "fn gb_branches(a: int, b: int) -> int {\n"
+    "    $parse(\"$if sizeof(int) == 8 { const WIDE := 64; const HALF: int = WIDE / 2 } else { const WIDE := 32; const HALF := 3 }\\n$switch WIDE { 32 => { const g := fn(x: int) -> int { return x } }; _ => { const g := fn(x: int) -> int { return x * 3 } } }\")\n"
+    "    $parse(\"return g(a & 15) + HALF * (b & 3) + WIDE\")\n"
+    "}\n"
+    "\n"
+    "fn gb_parts(a: int, b: int) -> (q: int, r: int) {\n"
+    "    q = a & 31\n"
+    "    $parse(\"if b & 1 == 0 { return }\")\n"
+    "    r = b & 15\n"
+    "    $parse(\"r += 1; return\")\n"
+    "}\n"
+    "\n"
+    "fn gb_single(a: int) -> (left: int) {\n"
+    "    left = a & 7\n"
+    "    $parse(\"if left > 3 { return }\")\n"
+    "    left += 50\n"
+    "    return\n"
+    "}\n"
+    "\n"
+    "fn gb_results(a: int, b: int) -> int {\n"
+    "    q, r := gb_parts(a, b)\n"
+    "    return q * 100 + r + gb_single(a) * 10000\n"
+    "}\n"
+    "\n"
+    "fn gb_copies(a: int, b: int) -> int {\n"
+    "    foes: @soa [4]GbFoe\n"
+    "    for &foe, i in foes { foe.hp = i32(i + (a & 3)); foe.next = i }\n"
+    "    $parse(\"sum := 0\\nfor foe, i in foes {\\n    copy := foe\\n    copy.hp += i32(b & 3)\\n    copy.at[i % 3] = 2.5\\n    if copy.hp > 3 { copy.next += 10 }\\n    foes[i] = copy\\n    sum += int(copy.hp) + copy.next\\n}\\nlast := foes[3]\\nlast.next *= 2\")\n"
+    "    return sum * 100 + last.next + int(foes[1].at[1] * 2)\n"
+    "}\n";
+
 const char *const BACKEND_PROGRAMS[] = {
     ARITHMETIC,
     CONTROL,
@@ -25248,6 +25286,7 @@ const char *const BACKEND_PROGRAMS[] = {
     JUMPING_CALLS,
     JUMPING_ARGUMENTS,
     BRIEF_LOCALS,
+    GENERATED_BODIES,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];

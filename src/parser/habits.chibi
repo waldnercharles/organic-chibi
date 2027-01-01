@@ -312,6 +312,9 @@ fn type_habit(m: *Mistake) -> string {
             return if before == .in then IN else "a list of values is `.[1, 2, 3]` where its type is known, and `int.[1, 2, 3]` elsewhere"
         }
     }
+    if next == .range and kind_at(m, 1) == .period and kind_at(m, 2) == .rparen {
+        return "a C function with more arguments ends in `..`, as in `extern fn printf(format: cstring, ..) -> i32`"
+    }
     if next == .lt and ends_type(m) {
         return "a generic type takes its types in parentheses, as in `Table(int)`; a list is `[..]int`"
     }

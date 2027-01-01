@@ -1106,6 +1106,7 @@ static const struct
     { "y := n !== 3", "a:1:10: use `!=` instead of `!==`" },
     { "if n = 3 { }", "a:1:6: use `==` to compare; `=` assigns" },
     { "y := if n = 3 then 1 else 2", "a:1:11: use `==` to compare; `=` assigns" },
+    { "extern fn printf(format: cstring, ...) -> i32", "a:1:35: a C function with more arguments ends in `..`, as in `extern fn printf(format: cstring, ..) -> i32`" },
     { "n := 3\n*p = n", "a:2:4: use `.*` to dereference, as in `p.* = 3`" },
     { "n = 4\n*p = n", "a:2:4: use `.*` to dereference, as in `p.* = 3`" },
     { "y := foe->hp", "a:1:9: use `.` instead of `->`; it reaches through a pointer as well" },
