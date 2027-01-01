@@ -121,6 +121,7 @@ const PEER_NIL := REF_NONNIL
 const PEER_MAYBE := 1
 const PEER_UNHANDLED := 2
 const PEER_FAILS := 4
+const PEER_EMPTY := 8
 
 const OPERAND_MEMBER := TypeId(0xFFFFFE00)
 const OPERAND_RETURN := TypeId(0xFFFFFE01)
@@ -655,6 +656,7 @@ struct Loop {
     broken_at: u32,
     continued_at: u32,
     marks: u32,
+    nothing: bool,
 }
 
 struct Break {
@@ -6846,7 +6848,7 @@ fn given_type(c: *Checker, target: ?*Loop) -> TypeId {
     if target.peer and is_vector(c, target.peers.type) {
         return lane_array(c, target.peers.type)
     }
-    return target.type
+    return if target.peers.result & PEER_EMPTY != 0 then void_struct(c) else target.type
 }
 
 fn left_type(c: *Checker, m: int) -> TypeId {
@@ -7069,6 +7071,8 @@ fn compared_type(c: *Checker, o: Operand) -> TypeId {
             open := type == .none or Hint(c.stack[then_ - 1].token) == .literals
             if open and kind == .value_if_else and is_place(c.stack[m - 1].operand) {
                 type = place_type(c, c.stack[m - 1].operand)
+            } else if kind == .value_if_else and c.stack[m - 1].operand.type == .void {
+                type = void_struct(c)
             }
             return if depth != 0 then element_of(c, type, depth) else type
         }
@@ -20129,7 +20133,7 @@ fn opened_type(c: *Checker, type: TypeId, v: Operand) -> TypeId {
         return
     }
     if returns_nothing(ret) {
-        if is_void(c, v) {
+        if v.type == OPERAND_NEVER or is_void(c, v) {
             drop_place(c, v)
             emit(c, .ret, ret)
         } else if v.type != .none {
@@ -20819,12 +20823,60 @@ fn fitted(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -> Opera
     return if fits then convert(c, file, token, v, type) else v
 }
 
+fn is_real(c: *Checker, type: TypeId) -> bool {
+    if !is_value_type(type) {
+        return !(type in .{.none, .void, OPERAND_NEVER})
+    }
+    inside := if is_outcome(c, type) then outcome_value(c, type) else success_type(c, type)
+    return c.types[type].kind != .error and as_written(c, inside) != .void
+}
+
+@cold fn exit_empty(c: *Checker, file: u32, token: u32, target: *Loop, missing: DiagnosticKind) {
+    peers := &target.peers
+    if is_real(c, peers.type) {
+        k := peers.first
+        while target.type != .none and !is_real(c, c.breaks[k - 1].value.type) {
+            k = c.breaks[k - 1].next
+        }
+        if target.type != .none {
+            report(c, file, c.breaks[k - 1].token, .unused)
+        } else {
+            report(c, file, token, missing)
+        }
+        target.refused = true
+        return
+    }
+    at := check_emit(c, .exit, .a = target.loop)
+    add_peer(c, peers, Break.{ .value = Operand.{ .type = .void, .ref = 0 }, .token = token, .exit = at, .next = 0 })
+    peers.result |= PEER_EMPTY
+}
+
+@cold fn accepts_value(c: *Checker, file: u32, token: u32, target: *Loop, v: Operand) -> bool {
+    if target.refused {
+        return false
+    }
+    if v.type == .void or is_void(c, v) {
+        drop_place(c, v)
+        exit_empty(c, file, token, target, .no_value)
+        return false
+    }
+    if target.peers.result & PEER_EMPTY != 0 and is_real(c, type_of(c, v)) {
+        report(c, file, token, .unused)
+        target.refused = true
+        return false
+    }
+    return true
+}
+
 fn give(c: *Checker, file: u32, token: u32, target: *Loop, v_in: Operand, reaches: bool) {
     if v_in.type == OPERAND_NEVER {
         return
     }
     target.broken = target.broken or reaches
-    given := if v_in.type == .void then given_void(c, file, token, v_in) else if c.failures.traced then trace_arm(c, v_in) else v_in
+    if target.nothing and !accepts_value(c, file, token, target, v_in) {
+        return
+    }
+    given := if v_in.type == .void then given_void(c, file, token, v_in, target.type) else if c.failures.traced then trace_arm(c, v_in) else v_in
     v := fitted(c, file, token, given, if target.peer and !target.lent then target.type else .none)
     if target.peer and can_fail(c, v) {
         v = if target.slot == NO_SLOT then opened_copy(c, v) else opened(c, v)
@@ -20865,6 +20917,19 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v_in: Operand, reache
     }
 }
 
+@cold fn end_empty(c: *Checker, file: u32, token: u32, target: *Loop, missing: DiagnosticKind) {
+    if target.nothing and target.refused {
+        return
+    }
+    if target.nothing {
+        exit_empty(c, file, token, target, missing)
+    } else if holds_void(c, target.type) {
+        give(c, file, token, target, Operand.{ .type = .void, .ref = 0 }, false)
+    } else {
+        report(c, file, token, missing)
+    }
+}
+
 @cold fn leave_loops(c: *Checker, file: u32, token: u32, target: *Loop, v_token: u32, v_in: Operand) -> Operand {
     v := v_in
     if target.dispatch and is_place(v) and switches_union(c, v) {
@@ -20872,7 +20937,7 @@ fn give(c: *Checker, file: u32, token: u32, target: *Loop, v_in: Operand, reache
         run_defers(c, target.defers, token, LEAVE_OK, 0)
         return kept_place(c, kept, v)
     }
-    if target.value and !target.peer and v.type != OPERAND_NEVER {
+    if target.value and !target.peer and !(v.type in .{.none, OPERAND_NEVER}) {
         v = convert(c, file, v_token, v, target.type)
     }
     known := holds_value(c, v)
@@ -21003,7 +21068,7 @@ fn exit_join(target: *Loop) -> u32 {
     if form == 2 {
         report(c, file, token, .break_value)
     } else if target.value {
-        report(c, file, token, .break_empty)
+        end_empty(c, file, token, target, .break_empty)
     } else {
         emit(c, .exit, .a = target.loop)
     }
@@ -21062,7 +21127,8 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int) -> TypeId {
                 break
             }
         }
-        return TypeId(c.stack[m - 1].operand.ref)
+        empty := next == .value_if and c.stack[m + 1].operand.type == .void
+        return if empty then .void else TypeId(c.stack[m - 1].operand.ref)
     }
     if kinds.operator_classes[next] != .none {
         o := c.stack[c.stack.len - own - 1].operand
@@ -21074,22 +21140,44 @@ fn result_type(c: *Checker, file: u32, end: u32, own: int) -> TypeId {
 fn carried_type(c: *Checker, file: u32, end: u32, own: int) -> TypeId {
     type := result_type(c, file, end, own)
     if type == .void {
-        return .none
+        return void_struct(c)
     }
     vector := if in_body(c) then lane_vector(c, type) else .none
     return if vector != .none then vector else type
 }
 
-enum Hint: u32 { none, values, literals }
+enum Hint: u32 { none, values, literals, nothing }
 
 fn loop_hint(target: *Loop) -> Hint {
-    return if target.lent then .literals else if target.peer then .values else .none
+    return if target.lent and !target.nothing then .literals else if target.peer then .values else .none
+}
+
+fn needs_nothing(c: *Checker, file: u32, end: u32, base: int) -> bool {
+    next := c.body.kinds[end + 1]
+    if next in .{.try, .catch_left} {
+        after := if next == .try then end + 1 else closing_node(c.body.kinds, end + 1, .catch_left, .catch, .catch_named)
+        return holds_void(c, carried_type(c, file, after, c.stack.len - base)) or needs_nothing(c, file, after, base)
+    }
+    if next == .return_value {
+        return c.body.ret == .inferred
+    }
+    if next == .case {
+        return c.loops[top_switch(c).loop].nothing
+    }
+    if next == .break_value {
+        target := break_target(c, file, end + 1)
+        return target != nil and target.nothing
+    }
+    if next in .{.value_if_else, .value_if} {
+        return Hint(c.stack[base - (if next == .value_if_else then 2 else 4)].token) == .nothing
+    }
+    return next == .expr_stmt
 }
 
 fn hint_of(c: *Checker, file: u32, end: u32, base: int, type: TypeId) -> Hint {
     next := c.body.kinds[end + 1]
-    if type == .none {
-        return .none
+    if type in .{.none, c.void_struct} {
+        return if type != .none or needs_nothing(c, file, end, base) then .nothing else .none
     }
     if c.types[type].kind == .struct and kinds.operator_classes[next] != .none {
         return .literals
@@ -21135,7 +21223,7 @@ fn open_labeled_block(c: *Checker, file: u32, node: u32) {
         end := closing_node(c.files[file].nodes.kinds, node, .value_label_start, .labeled_value)
         expected = carried_type(c, file, end, 1)
         hint = hint_of(c, file, end, c.stack.len - 1, expected)
-        slot = value_slot(c, file, end, c.stack.len - 1, if hint == .literals then .none else expected)
+        slot = value_slot(c, file, end, c.stack.len - 1, if hint >= .literals then .none else expected)
     }
     target := Loop.{
         .loop = check_emit(c, .block),
@@ -21144,10 +21232,11 @@ fn open_labeled_block(c: *Checker, file: u32, node: u32) {
         .block = true,
         .value = value,
         .peer = value and expected == .none or hint != .none,
-        .lent = hint == .literals,
+        .lent = hint >= .literals,
         .label = label.ref,
         .type = expected,
         .marker = u32(c.stack.len),
+        .nothing = hint == .nothing,
     }
     push_loop(c, target)
 }
@@ -21329,6 +21418,11 @@ fn settle_peers(c: *Checker, file: u32, peers: Peers) -> TypeId {
         if slot != NO_SLOT and wrap_return(c, b, type, slot) {
             continue
         }
+        if b.value.type == .void and is_error_void(c, type) {
+            set_result(code, at, ir_const(c, type, 0))
+            code.ops[at].type = type
+            continue
+        }
         if b.value.type == .void {
             report(c, file, b.token, .return_empty, .arg2 = u32(type))
             failed = true
@@ -21472,6 +21566,7 @@ fn peers_mark(peers: Peers) -> u32 {
 
     e := poison
     mixed := false
+    empty := peers.result & PEER_EMPTY != 0
     k := peers.first
     while k != 0 {
         v := c.breaks[k - 1].value
@@ -21481,8 +21576,8 @@ fn peers_mark(peers: Peers) -> u32 {
             e = v
         }
     }
-    if c.types[peers.type].kind != .error {
-        value := if target.slot != NO_SLOT then slot_at(c, target.slot).type else peers.type
+    if empty or c.types[peers.type].kind != .error {
+        value := if empty then TypeId.void else if target.slot != NO_SLOT then slot_at(c, target.slot).type else peers.type
         peers.type = union_beside(c, value, if mixed then Operand.{ .type = .error, .ref = exact.ZERO } else e)
         return
     }
@@ -21522,6 +21617,10 @@ fn peers_mark(peers: Peers) -> u32 {
 }
 
 fn close_value(c: *Checker, file: u32, target: *Loop) -> Operand {
+    if target.peers.result & PEER_EMPTY != 0 and target.peers.type == .none {
+        emit(c, .end)
+        return if target.refused or target.peers.result & PEER_FAILED != 0 then poison else Operand.{ .type = .void, .ref = 0 }
+    }
     if target.fails and target.slot != NO_SLOT and c.types[bare_type(c, slot_at(c, target.slot).type)].kind == .error {
         target.fails = false
     }
@@ -21597,7 +21696,7 @@ fn close_labeled_block(c: *Checker, file: u32, token: u32) -> Operand {
     joins := (target.broken or target.value) and c.facts.len != target.facts
     reaches := c.body.reachable
     if reaches and target.value {
-        report(c, file, token, .block_end)
+        end_empty(c, file, token, &target, .block_end)
         target.broken = true
     }
     c.body.reachable = reaches or target.broken
@@ -21636,7 +21735,7 @@ fn top_switch(c: *Checker) -> *Switch {
         end := closing_node(c.files[file].nodes.kinds, node, .value_switch_start, .value_switch)
         expected := carried_type(c, file, end, 0)
         hint := hint_of(c, file, end, c.stack.len, expected)
-        slot := value_slot(c, file, end, c.stack.len, if hint == .literals then .none else expected)
+        slot := value_slot(c, file, end, c.stack.len, if hint >= .literals then .none else expected)
         s.loop = u32(c.loops.len)
         push_loop(c, Loop.{
             .loop = check_emit(c, .block),
@@ -21645,9 +21744,10 @@ fn top_switch(c: *Checker) -> *Switch {
             .block = true,
             .value = true,
             .peer = expected == .none or hint != .none,
-            .lent = hint == .literals,
+            .lent = hint >= .literals,
             .type = expected,
             .marker = u32(c.stack.len) + 1,
+            .nothing = hint == .nothing,
         })
     }
     c.switches.push(s)
@@ -21915,7 +22015,7 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand) -> ?u64 {
     if s.value and v.type != OPERAND_STMT {
         give(c, file, v_token, &c.loops[s.loop], v, c.body.reachable)
     } else if s.value and c.body.reachable {
-        report(c, file, token, .arm_end)
+        end_empty(c, file, token, &c.loops[s.loop], .arm_end)
         c.loops[s.loop].broken = true
     }
     if c.facts.len != s.facts {
@@ -22417,6 +22517,7 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     c.stack[c.stack.len - 1].operand = cond
     end := closing_node(c.files[file].nodes.kinds, node, .value_if_then, .value_if)
     expected := carried_type(c, file, end, 1)
+    hint := hint_of(c, file, end, c.stack.len - 1, expected)
     mark := u32(c.facts.len)
     pending: u32 = 0
     mode: u32 = SHORT_FOLD
@@ -22433,10 +22534,9 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     } else {
         assert(in_body(c))
         pending = if c.body.narrows then narrow_then(c, cond) else 0
-        mode = check_emit(c, .if, expected, value_of(cond))
+        mode = check_emit(c, .if, if hint == .nothing then .none else expected, value_of(cond))
     }
     shared := enclosing_slot(c, file, end, c.stack.len - 1)
-    hint := hint_of(c, file, end, c.stack.len - 1, expected)
 
     _ = pop(c)
     push(c, cond_token, OPERAND_STMT, shared)
@@ -22446,7 +22546,10 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     push_branch(c, .value_if_then, mode)
 }
 
-@cold fn given_void(c: *Checker, file: u32, token: u32, v: Operand) -> Operand {
+@cold fn given_void(c: *Checker, file: u32, token: u32, v: Operand, expected: TypeId = .none) -> Operand {
+    if v.type == .void and holds_void(c, expected) {
+        return convert_nothing(c, file, token, v, expected)
+    }
     if v.type == .void and current_copy(c) != 0 {
         return void_value(c, file, token)
     }
@@ -22454,9 +22557,13 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     return poison
 }
 
-@noinline fn value_if_branch(c: *Checker, file: u32, token: u32, v: Operand) -> Operand {
+@noinline fn value_if_branch(c: *Checker, file: u32, token: u32, v: Operand, expected: TypeId, hint: Hint) -> Operand {
     if v.type in .{.none, OPERAND_NEVER} {
         return v
+    }
+    if hint == .nothing and (v.type == .void or is_void(c, v)) {
+        drop_place(c, v)
+        return Operand.{ .type = .void, .ref = 0 }
     }
     if is_place(v) and in_body(c) and is_aggregate(c, place_type(c, v)) {
         return v
@@ -22469,7 +22576,7 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
         return poison
     }
     if !is_value_type(v.type) {
-        return if v.type == .type then convert(c, file, token, v, .type_value) else given_void(c, file, token, v)
+        return if v.type == .type then convert(c, file, token, v, .type_value) else given_void(c, file, token, v, expected)
     }
     return if c.failures.traced and in_body(c) then trace_arm(c, v) else v
 }
@@ -22518,11 +22625,11 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
 
 @noinline fn value_if_else(c: *Checker, file: u32, node: u32, token: u32) {
     a_token := c.stack[c.stack.len - 1].token
-    a := value_if_branch(c, file, a_token, pop(c))
+    hint := Hint(c.stack[c.stack.len - 3].token)
+    expected := TypeId(c.stack[c.stack.len - 3].operand.ref)
+    a := value_if_branch(c, file, a_token, pop(c), expected, hint)
     mode := c.stack[c.stack.len - 1].operand.ref
-    hint := Hint(c.stack[c.stack.len - 2].token)
-    expected := TypeId(c.stack[c.stack.len - 2].operand.ref)
-    if hint == .literals or hint == .values and outgrows(c, a, expected) {
+    if hint >= .literals or hint == .values and outgrows(c, a, expected) {
         expected = .none
     }
     pending := c.stack[c.stack.len - 3].operand.ref
@@ -22802,6 +22909,25 @@ fn elem_beside(c: *Checker, v: Operand, other: Operand) -> TypeId {
     return if fails_apart(c, type) then convert_into(c, file, token, b, type, NO_SLOT) else convert(c, file, token, b, type)
 }
 
+@cold fn join_empty(c: *Checker, file: u32, type: TypeId, a: *Operand, a_token: u32, b: *Operand, b_token: u32) {
+    empty := if a.type == .void then a else b
+    other := if a.type == .void then b else a
+    if other.type in .{.none, .void, OPERAND_NEVER} {
+        return
+    }
+    given := type_of(c, other.*)
+    if !is_real(c, given) {
+        fails := if is_error(c, other.*) then union_beside(c, .void, other.*) else if is_outcome(c, given) then c.types[given].outcome else given
+        empty.* = Operand.{ .type = fails, .ref = exact.ZERO }
+        return
+    }
+    if type != .none or other == b {
+        report(c, file, if other == b then b_token else a_token, .unused)
+    } else {
+        report(c, file, b_token, .no_value)
+    }
+}
+
 @noinline fn join_values(c: *Checker, file: u32, mode: u32, at: u32, a_token: u32, a_in: Operand, b_token: u32, b_in: Operand, expected: TypeId) -> Operand {
     a := a_in
     b := b_in
@@ -22827,6 +22953,10 @@ fn elem_beside(c: *Checker, v: Operand, other: Operand) -> TypeId {
     if a.type == OPERAND_NEVER or b.type == OPERAND_NEVER {
         emit(c, .end)
         return if a.type == OPERAND_NEVER then b else a
+    }
+    if a.type == .void or b.type == .void {
+        emit(c, .end)
+        return if a.type == b.type then a else poison
     }
     if expected == .none and is_error(c, a) != is_error(c, b) {
         b = beside_error(c, file, a, b_token, b)
@@ -22913,19 +23043,23 @@ fn elem_beside(c: *Checker, v: Operand, other: Operand) -> TypeId {
 
 @noinline fn value_if(c: *Checker, file: u32) -> Operand {
     b_token := c.stack[c.stack.len - 1].token
-    b := value_if_branch(c, file, b_token, pop(c))
+    hint := Hint(c.stack[c.stack.len - 5].token)
+    expected := TypeId(c.stack[c.stack.len - 5].operand.ref)
+    b := value_if_branch(c, file, b_token, pop(c), expected, hint)
     b_reaches := c.body.reachable
     a_reaches := c.stack[c.stack.len - 1].token != 0
     at := pop(c).ref
     a_token := c.stack[c.stack.len - 1].token
     a := pop(c)
     mode := pop_branch(c, a_reaches or b_reaches)
-    hint := Hint(c.stack[c.stack.len - 1].token)
-    expected := TypeId(pop(c).ref)
+    _ = pop(c)
+    if hint == .nothing and (a.type == .void or b.type == .void) {
+        join_empty(c, file, expected, &a, a_token, &b, b_token)
+    }
     if hint == .values and outgrows(c, a, expected) {
         b = fitted(c, file, b_token, b, expected)
     }
-    if hint == .literals or hint == .values and (outgrows(c, a, expected) or outgrows(c, b, expected)) {
+    if hint >= .literals or hint == .values and (outgrows(c, a, expected) or outgrows(c, b, expected)) {
         expected = .none
     }
     if expected == .none and mode < SHORT_TESTED and can_fail(c, b) {
@@ -23065,7 +23199,7 @@ fn catch_runs(c: *Checker, file: u32, token: u32) -> bool {
         return
     }
     type := type_of(c, o)
-    if is_value_type(type) {
+    if type == .void or is_value_type(type) {
         report(c, file, token, .cant_fail, u32(type))
     } else {
         refuse_non_value(c, file, token, o)

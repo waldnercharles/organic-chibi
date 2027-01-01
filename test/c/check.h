@@ -727,6 +727,7 @@ typedef struct
     u32 broken_at;
     u32 continued_at;
     u32 marks;
+    bool nothing;
 } Loop;
 
 typedef struct

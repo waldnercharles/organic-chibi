@@ -14013,6 +14013,72 @@ TEST_CASE(void_values)
     return true;
 }
 
+static const char *const EMPTY_ARM_FUNCTIONS[] = { "arms_without_values", "arms_that_fail", "arms_tried", "arms_kept", "arms_of_literals", "arms_in_copies", "arms_known" };
+
+static const CallCase EMPTY_ARM_CASES[] = {
+    { "arms_without_values", 0, 0, 0, 0 },
+    { "arms_without_values", 1, 2, 32, 0 },
+    { "arms_without_values", 5, 7, 5899, 0 },
+    { "arms_without_values", 6, -3, 0, 0 },
+    { "arms_without_values", 15, 14, 9, 0 },
+    { "arms_without_values", INT64_MAX, INT64_MIN, -9223372036854775530, 0 },
+    { "arms_that_fail", 0, 0, 0, 0 },
+    { "arms_that_fail", 1, 2, 202, 0 },
+    { "arms_that_fail", 5, 7, 1003, 0 },
+    { "arms_that_fail", 6, -3, 43, 0 },
+    { "arms_that_fail", 15, 14, 1054, 0 },
+    { "arms_that_fail", INT64_MAX, INT64_MIN, 30905, 0 },
+    { "arms_tried", 0, 0, 1200578600, 0 },
+    { "arms_tried", 1, 2, 1288350757002, 0 },
+    { "arms_tried", 5, 7, 39987540349700, 0 },
+    { "arms_tried", 6, -3, 582415641600, 0 },
+    { "arms_tried", 15, 14, 44553936000, 0 },
+    { "arms_tried", INT64_MAX, INT64_MIN, -9223370655729119008, 0 },
+    { "arms_kept", 0, 0, 1027120, 0 },
+    { "arms_kept", 1, 2, 65222, 0 },
+    { "arms_kept", 5, 7, 110, 0 },
+    { "arms_kept", 6, -3, 6210, 0 },
+    { "arms_kept", 15, 14, 14480220, 0 },
+    { "arms_kept", INT64_MAX, INT64_MIN, -28880, 0 },
+    { "arms_of_literals", 0, 0, 64, 0 },
+    { "arms_of_literals", 1, 2, 1986, 0 },
+    { "arms_of_literals", 5, 7, 993, 0 },
+    { "arms_of_literals", 6, -3, 30816, 0 },
+    { "arms_of_literals", 15, 14, 45199, 0 },
+    { "arms_of_literals", INT64_MAX, INT64_MIN, -9223372036854745953, 0 },
+    { "arms_in_copies", 0, 0, 55, 0 },
+    { "arms_in_copies", 1, 2, 55, 0 },
+    { "arms_in_copies", 5, 7, 50290, 0 },
+    { "arms_in_copies", 6, -3, 1915, 0 },
+    { "arms_in_copies", 15, 14, 148630, 0 },
+    { "arms_in_copies", INT64_MAX, INT64_MIN, -255, 0 },
+    { "arms_known", 0, 0, 90, 0 },
+    { "arms_known", 1, 2, 192, 0 },
+    { "arms_known", 5, 7, 684, 0 },
+    { "arms_known", 6, -3, 365, 0 },
+    { "arms_known", 15, 14, 1716, 0 },
+    { "arms_known", INT64_MAX, INT64_MIN, -9223372036854775746, 0 },
+};
+
+TEST_CASE(empty_arms)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, EMPTY_ARMS));
+    for (size_t k = 0; k < sizeof EMPTY_ARM_CASES / sizeof EMPTY_ARM_CASES[0]; k++) {
+        CallCase t = EMPTY_ARM_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, EMPTY_ARM_FUNCTIONS, sizeof EMPTY_ARM_FUNCTIONS / sizeof EMPTY_ARM_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -14148,6 +14214,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(empty_arms);
     RUN_TEST_CASE(void_values);
     RUN_TEST_CASE(runs_converted);
     RUN_TEST_CASE(runs_commas);
