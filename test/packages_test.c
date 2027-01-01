@@ -3281,6 +3281,43 @@ static const Project PRINTS[] = {
       "main.chibi:2:10: the mark `{}` has no value; the call gives only 1\n"
       "main.chibi:3:22: `{:x}` prints a whole number in another base, and `f32` isn't one\n"
       "main.chibi:4:19: the text has no mark, such as `{}`, for this value\n" },
+    { "own names the library uses", "run main.chibi", 0, true,
+      "-- main.chibi\n"
+      "struct Foe { hp: int, speed: f32 }\n"
+      "\n"
+      "type := 3\n"
+      "min := 1\n"
+      "const max := 9\n"
+      "\n"
+      "foes: [..]Foe\n"
+      "foes.push(.{ 30, 0.1 })\n"
+      "arena: Arena\n"
+      "near := arena.alloc(f32, 2)\n"
+      "near[0] = 2.5\n"
+      "scores := int.[5, 1, 4]\n"
+      "sort(scores[0..])\n"
+      "println(\"{} {} {}\", type, min, max)\n"
+      "println(\"{} {} {}\", foes, near, scores)\n"
+      "arena.free()\n"
+      "foes.free()\n",
+      "3 1 9\n"
+      "[{ .hp = 30, .speed = 0.1 }] [2.5, 0] [1, 4, 5]\n" },
+    { "own names the library uses, in packages", "run main.chibi", 0, true,
+      "-- shapes/shapes.chibi\n"
+      "package shapes\n"
+      "\n"
+      "pub fn type(corners: int) -> string => if corners == 4 then \"square\" else \"line\"\n"
+      "-- main.chibi\n"
+      "import \"shapes\"\n"
+      "\n"
+      "$for name, i in string.[\"min\", \"max\"] {\n"
+      "    const $(name) := 2 * i + 3\n"
+      "}\n"
+      "\n"
+      "sizes := int.[5, 1, 4]\n"
+      "sort(sizes[0..])\n"
+      "println(\"{} {} {} {}\", sizes, min, max, shapes.type(4))\n",
+      "[1, 4, 5] 3 5 square\n" },
 };
 
 TEST_CASE(prints_in_packages)

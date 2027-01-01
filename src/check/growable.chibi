@@ -10,6 +10,7 @@ const GROWABLE_PATH := "<[..]T>"
 const GROWABLE_PREFIX := "[..]."
 const SOA_PREFIX := "[..].soa_"
 const NGROWABLE_METHODS: u32 = 13
+const LIBRARY_SCOPE: u32 = 0xFFFFFFFE
 
 enum ArrayHelper: u8 {
     literal,
@@ -530,6 +531,19 @@ pub fn hide_package(tokens: lexer.Tokens, ntokens: u32, name: NameId) {
     }
 }
 
+fn hide_builtins(c: *Checker, tokens: lexer.Tokens, ntokens: u32) {
+    for k in 1..ntokens {
+        if tokens.kinds[k] != .ident or tokens.kinds[k - 1] == .period {
+            continue
+        }
+        name := NameId(tokens.ids[k])
+        after := tokens.kinds[k + 1]
+        if name == .type and after != .colon or is_fallback_fn(name) and after == .lparen {
+            tokens.ids[k] = u32(c.names.scoped(name, LIBRARY_SCOPE))
+        }
+    }
+}
+
 @cold pub fn add_own_file(c: *Checker, path: string, prefix: string, lines: []string) -> u32 {
     n: u64 = 0
     for line in lines {
@@ -568,6 +582,7 @@ pub fn hide_package(tokens: lexer.Tokens, ntokens: u32, name: NameId) {
     hide_shared_names(tokens, u32(ntokens))
     hide_own_names(c, file, prefix)
     hide_package(tokens, u32(ntokens), .meta)
+    hide_builtins(c, tokens, u32(ntokens))
     grow_named(c)
     c.decls.reserve(p.top_count)
     return file

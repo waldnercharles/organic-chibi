@@ -25230,6 +25230,9 @@ fn unknown_cause(c: *Checker, file: u32, id: u32) -> Cause {
     if plain == .type {
         return Operand.{ .type = .type, .ref = u32(TypeId.type_value) }
     }
+    if c.files[file].own and is_fallback_name(plain) {
+        return resolve_fallback(c, file, node, token, plain)
+    }
     imported := std_import(c, id)
     if imported != NO_COUNT and c.imports[file * NPACKAGES + imported] != 0 {
         return package_member(c, file, node, imported)
