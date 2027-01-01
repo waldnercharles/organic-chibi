@@ -1931,9 +1931,14 @@ fn eval_write_value(e: *Evaluator, w: *Writer, type: TypeId, p: [*]u8) {
     }
 }
 
-@noinline fn eval_call_name(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8) -> NameId {
+@noinline fn eval_type_name(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, naming: NameId) -> NameId {
     c := e.c
     d := &c.decls
+    by_call := naming == NAME_BY_CALL
+    if naming == .none or !by_call and !(d[f.decl].kind == .fn and d[f.decl].flags.instance) {
+        return naming
+    }
+
     text: ?*u8 = nil
     size: u64 = 0
     stream := libc.open_memstream(bitcast(?*?*u8, &text), &size)
@@ -1945,13 +1950,16 @@ fn eval_write_value(e: *Evaluator, w: *Writer, type: TypeId, p: [*]u8) {
     slot: u32 = 0
     first := d[f.decl].members
     room: [16]u8 = undefined
-    for i in 0..d[f.decl].member_count {
+    for i in 0..if by_call then d[f.decl].member_count else 0 {
         type := c.members[first + i].type
         w.write(if i != 0 or shown then ", " else "")
         eval_write_value(e, &w, type, slot_value(c, m, frame, slot, type, room[0..].ptr))
         slot += u32(is_pair_type(c, type)) + 1
     }
-    w.write_byte(')')
+    w.write(if by_call then ")" else ").")
+    if !by_call {
+        print_name(&w, c, naming)
+    }
     w.flush()
     _ = libc.fclose(stream)
     name := kept_text(c, bitcast([*]u8, text!!), size)
@@ -2052,7 +2060,7 @@ fn captured(c: *Checker, m: *EvalMaps, frame: [*]u8, cap: Capture, room: [*]u8) 
     return if cap.lent then bitcast(*[*]u8, at).* else if cap.anchored then at else slot_value(c, m, frame, cap.slot, cap.type, room)
 }
 
-fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site: TypeSite, token: u32) -> u32 {
+fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site: TypeSite) -> u32 {
     c := e.c
     d := &c.decls
     inst := u32(d.len)
@@ -2093,12 +2101,8 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
 
     d[inst].copy = copy
     d[inst].link = f.decl
-    d[inst].name = if site.naming == NAME_BY_CALL then eval_call_name(e, f, m, frame) else if site.naming != 0 then d[site.naming].name else .none
+    d[inst].name = eval_type_name(e, f, m, frame, site.naming)
     d[inst].phase = PHASE_DECLARED
-    need(c, inst, site.file, token)
-    if d[inst].name == .none {
-        d[inst].name = shape_name(c, inst)
-    }
     return inst
 }
 
@@ -2107,7 +2111,7 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
     token := x[0]
     site := c.type_sites[x[1]]
     base := u32(c.generic_args.len)
-    add_generic_arg(c, GenericArg.{ .value = u64(f.decl), .kind = GENERIC_CAPTURE })
+    add_generic_arg(c, GenericArg.{ .value = u64(site.file) << 32 | u64(f.decl), .kind = GENERIC_CAPTURE })
     room: [16]u8 = undefined
     for k in site.first..site.first + site.count {
         cap := c.captures[k]
@@ -2115,24 +2119,31 @@ fn make_type_expr(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, frame: [*]u8, site:
         add_generic_arg(c, GenericArg.{ .value = value, .node = cap.node, .kind = GENERIC_CAPTURE })
     }
     n := u32(c.generic_args.len) - base
-    gen := 0x80000000 | x[1]
+    gen := 0x80000000 | site.node
     hash := instance_hash(c, gen, base, n)
     inst := find_instance(c, gen, base, n, hash)
     if inst != 0 {
         c.generic_args.resize(base)
     } else {
-        ndiags := c.diags.len
-        inst = make_type_expr(e, f, m, frame, site, token)
-        if inst != 0 and (c.diags.len == ndiags or !drops_errors(c)) {
-            _ = add_instance(c, hash, Instance.{ .decl = inst, .generic = gen, .args = base, .nargs = n, .file = site.file, .token = token })
-        } else {
-            c.generic_args.resize(base)
-        }
+        inst = make_type_expr(e, f, m, frame, site)
         if inst == 0 {
+            c.generic_args.resize(base)
             return EVAL_REPORTED
         }
+        _ = add_instance(c, hash, Instance.{ .decl = inst, .generic = gen, .args = base, .nargs = n, .file = site.file, .token = token })
     }
-    out.* = type_id(c, site.file, token, c.decls[inst].type)
+
+    d := &c.decls
+    if d[inst].flags.broken or d[inst].phase < PHASE_RESOLVED and !in_progress(c, inst) {
+        if site.naming == .none {
+            d[inst].name = short_name(c, inst)
+        }
+        _ = settle_instance(c, site.file, token, inst)
+        if site.naming == .none {
+            d[inst].name = shape_name(c, inst)
+        }
+    }
+    out.* = type_id(c, site.file, token, d[inst].type)
     return 0
 }
 

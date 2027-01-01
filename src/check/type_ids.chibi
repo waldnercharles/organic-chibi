@@ -120,6 +120,15 @@ fn path_package(c: *Checker, h: u64, package_: u32) -> u64 {
     return h
 }
 
+fn path_place(c: *Checker, h: u64, file: u32, node: u32) -> u64 {
+    package_ := c.files[file].package
+    if package_ == 0 {
+        return path_word(h, u64(file) << 32 | u64(node))
+    }
+    path := c.files[file].path
+    return path_word(path_text(path_package(c, h, package_), last_part(path[0:libc.strlen(path)])), u64(node))
+}
+
 fn types_before(c: *Checker, decl: u32, root: u32) -> u64 {
     d := &c.decls[decl]
     kinds := c.files[d.file].nodes.kinds
@@ -141,19 +150,18 @@ fn path_decl(c: *Checker, h_in: u64, decl: u32) -> u64 {
     made := d.flags.instance and d.link != 0
     h := h_in
     if made {
-        h = path_word(path_decl(c, h, d.link), types_before(c, d.link, d.root))
+        around := c.decls[d.link]
+        h = path_decl(c, h, d.link)
+        inside := d.file == around.file and d.first in around.first..around.root
+        h = if inside then path_word(h, types_before(c, d.link, d.root)) else path_place(c, h, d.file, d.first)
     } else if d.flags.instance {
         h = path_decl(c, h, c.copies[d.copy].gen)
     } else if d.flags.imported {
         h = path_c_name(c, h, decl)
     } else if literal_of(c, decl) != 0 {
         h = path_name(c, path_decl(c, h, literal_home(c, decl)), d.name)
-    } else if d.name == .none and c.files[d.file].package != 0 {
-        path := c.files[d.file].path
-        h = path_text(path_package(c, h, c.files[d.file].package), last_part(path[0:libc.strlen(path)]))
-        h = path_word(h, u64(d.first))
     } else if d.name == .none {
-        h = path_word(h, u64(d.file) << 32 | u64(d.first))
+        h = path_place(c, h, d.file, d.first)
     } else if d.root == 0 {
         h = path_name(c, path_text(h, "std/"), d.name)
     } else if c.files[d.file].path[0] == '<' {

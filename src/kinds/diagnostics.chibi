@@ -463,6 +463,7 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "code_empty", "this code is empty, so it can't stand where a value goes" },
     .{ "code_top", "code placed at the top level can't be an expression" },
     .{ "code_depth", "code places code more than %C deep" },
+    .{ "code_in_type", "a `$` can't stand inside this type, because the code is placed in a function; make the type before the `$code` and place it whole, as in `x: $T`" },
     .{ "code_struct_members", "this code holds a struct's members, so it can stand only among a struct's members" },
     .{ "code_enum_members", "this code holds an enum's members, so it can stand only among an enum's members" },
     .{ "code_union_members", "this code holds a union's members, so it can stand only among a union's members" },

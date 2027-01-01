@@ -328,7 +328,7 @@ struct TypeSite {
     end: u32,
     first: u32,
     count: u32,
-    naming: u32,
+    naming: NameId,
 }
 
 struct Capture {
@@ -1297,7 +1297,7 @@ fn refuses_operand(kind: DiagnosticKind) -> bool {
 
 @cold fn name_generated(c: *Checker, decl: u32) {
     d := &c.diags[c.diags.len - 1]
-    if d.name != .none {
+    if d.name != .none or c.files[d.file].nodes.kinds[c.decls[decl].root + 1] == .type_expr {
         d.name = c.decls[decl].name
     }
 }
@@ -24919,11 +24919,29 @@ fn is_captured(c: *Checker, file: u32, first: u32, name: NameId) -> bool {
     return false
 }
 
+fn code_around(c: *Checker, decl: u32) -> u32 {
+    copy := c.decls[decl].copy
+    while copy != 0 and c.copies[copy].code == 0 {
+        copy = c.copies[copy].parent
+    }
+    return c.copies[copy].code
+}
+
 @cold fn type_expr(c: *Checker, node: u32) -> u32 {
     file := c.body.file
     kinds := c.files[file].nodes.kinds
     token := c.files[file].nodes.tokens[node]
     end := closing_node(kinds, node, .type_expr_start, .type_expr)
+    if c.placing != code_around(c, c.body.decl) and placed(c, node) {
+        for i in node + 1..end {
+            if kinds[i] in .{.comptime_start, .hole_start} {
+                report(c, file, c.files[file].nodes.tokens[i], .code_in_type)
+                push_operand(c, token, poison)
+                return end
+            }
+        }
+    }
+
     first := u32(c.captures.len)
     for i in node + 1..end {
         if kinds[i] != .name {

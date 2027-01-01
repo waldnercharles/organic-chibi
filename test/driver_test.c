@@ -6449,6 +6449,84 @@ TEST_CASE(prints_values)
     return true;
 }
 
+static const char NAMED_TYPES[] =
+    "import \"std/meta\"\n"
+    "\n"
+    "fn tree($T: type) -> type {\n"
+    "    return struct { kids: []branch(T), value: T }\n"
+    "}\n"
+    "\n"
+    "fn branch($T: type) -> type {\n"
+    "    return struct { node: *tree(T), weight: f32 }\n"
+    "}\n"
+    "\n"
+    "fn shape($T: type) -> type {\n"
+    "    return union: u8 { leaf: T, pair: [2]*shape(T) }\n"
+    "}\n"
+    "\n"
+    "fn list($T: type) -> type {\n"
+    "    made := struct { next: ?*list(T), value: T }\n"
+    "    return made\n"
+    "}\n"
+    "\n"
+    "fn kept(value: code) -> code {\n"
+    "    return $code {\n"
+    "        {\n"
+    "            const Kept := struct { value: int }\n"
+    "            println(\"{} {}\", meta.type_name(Kept), Kept.{ $value })\n"
+    "        }\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "fn names($T: type) {\n"
+    "    const Pair := struct { a: T, b: T }\n"
+    "    println(\"{} {}\", meta.type_name(Pair), Pair.{ 1, 2 })\n"
+    "}\n"
+    "\n"
+    "fn sizes() {\n"
+    "    $for T in type.[u8, int] {\n"
+    "        const Box := struct { value: T }\n"
+    "        println(\"{} {}\", meta.type_name(Box), sizeof(Box))\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "leaf := tree(int).{ .value = 7 }\n"
+    "root := tree(int).{ .[.{ &leaf, 0.5 }], 1 }\n"
+    "println(\"{}\", root.kids[0].node.value)\n"
+    "\n"
+    "one := shape(int).{ .leaf = 4 }\n"
+    "two := shape(int).{ .pair = .[&one, &one] }\n"
+    "if two is .pair {\n"
+    "    println(\"{}\", two.pair[1].*)\n"
+    "}\n"
+    "\n"
+    "last := list(u8).{ nil, 1 }\n"
+    "first := list(u8).{ &last, 2 }\n"
+    "println(\"{} {}\", first.next!!.value, meta.type_name(list(u8)))\n"
+    "\n"
+    "$kept(5)\n"
+    "$kept(6)\n"
+    "names(int)\n"
+    "names(f32)\n"
+    "sizes()\n";
+
+TEST_CASE(names_made_types)
+{
+    static const char *const RUNS[] = {
+        "7\n"
+        "{ .leaf = 4 }\n"
+        "1 struct { next: ?*struct { … }, value: u8 }\n"
+        "Kept { .value = 5 }\n"
+        "Kept { .value = 6 }\n"
+        "names(int).Pair { .a = 1, .b = 2 }\n"
+        "names(f32).Pair { .a = 1, .b = 2 }\n"
+        "Box 1\n"
+        "Box 8\n",
+    };
+    REQUIRE(runs_alike(NAMED_TYPES, RUNS, sizeof RUNS / sizeof RUNS[0]));
+    return true;
+}
+
 static const char LEAVES_WITH_ERRORS[] =
     "import \"std/os\"\n"
     "\n"
@@ -7037,6 +7115,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(inspects_types);
     RUN_TEST_CASE(shows_any_value);
     RUN_TEST_CASE(prints_values);
+    RUN_TEST_CASE(names_made_types);
     RUN_TEST_CASE(leaves_with_an_error);
     RUN_TEST_CASE(traces_an_error);
     RUN_TEST_CASE(imports_c_bodies);
