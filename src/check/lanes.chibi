@@ -891,7 +891,9 @@ fn lane_result(c: *Checker, w: *LaneWork, type: TypeId) -> Operand {
         report(c, file, token, .can_fail, u32(if can_fail(c, a) then left else right))
         return
     }
-    report(c, file, token, .mismatch, u32(left), u32(right))
+    if !refuse_result(c, file, token, a, lanes_of(c, right).elem) and !refuse_result(c, file, token, b, lanes_of(c, left).elem) {
+        report(c, file, token, .mismatch, u32(left), u32(right))
+    }
 }
 
 fn lacks_value(s: LaneSide) -> bool {

@@ -147,7 +147,9 @@ fn mixed_type(c: *Checker, file: u32, name: NameId, first_arg: int, nargs: int) 
         o := c.stack[first_arg + i].operand
         from := number_type(c, o)
         if !(is_untyped(from) or from == type or o.ref & REF_RESULT == 0 and widens(c, from, type)) {
-            report(c, file, c.stack[first_arg + i].token, .mismatch, u32(type), u32(from))
+            if !refuse_result(c, file, c.stack[first_arg + i].token, o, type) {
+                report(c, file, c.stack[first_arg + i].token, .mismatch, u32(type), u32(from))
+            }
             return .none
         }
         constant = constant and is_constant(o)

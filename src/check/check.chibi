@@ -3958,13 +3958,17 @@ fn narrowed_value(c: *Checker, o: Operand) -> Operand {
     return Operand.{ .type = TypeId(c.types[o.type].arg0), .ref = o.ref & ~u32(REF_NONNIL) }
 }
 
-@noinline fn unflag(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
+fn sure_value(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
     if !is_place(o) and o.ref & REF_NONNIL != 0 {
         return present_value(c, o)
     }
-    late := late_value(c, file, token, o)
-    if late.type != .none {
-        return late
+    return late_value(c, file, token, o)
+}
+
+@noinline fn unflag(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
+    v := sure_value(c, file, token, o)
+    if v.type != .none {
+        return v
     }
     report(c, file, token, .maybe_nil, u32(type_of(c, o)))
     explain_nil(c, file, o)
@@ -4543,10 +4547,24 @@ fn in_body(c: *Checker) -> bool {
     return c.body.owner != 0
 }
 
+@cold fn refuse_result(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> bool {
+    if !is_value_type(o.type) or o.ref & REF_RESULT == 0 or !widens(c, o.type, to) {
+        return false
+    }
+    report(c, file, token, .result_widens, u32(o.type), u32(to))
+    return true
+}
+
+@cold fn refuse_number(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId, whole: TypeId) {
+    if !refuse_result(c, file, token, o, to) {
+        report(c, file, token, .mismatch, u32(o.type), u32(whole))
+    }
+}
+
 fn splat(c: *Checker, file: u32, token: u32, o: Operand, to: TypeId) -> Operand {
     elem := TypeId(c.types[to].arg0)
     if !is_untyped(o.type) and o.type != elem and (o.ref & REF_RESULT != 0 or !widens(c, o.type, elem)) {
-        report(c, file, token, .mismatch, u32(o.type), u32(to))
+        refuse_number(c, file, token, o, elem, to)
         return poison
     }
     if !in_body(c) {
@@ -5756,7 +5774,7 @@ fn views_rows(c: *Checker, to: TypeId, rows: TypeId) -> bool {
     if is_constant(o) and is_growable(c, from) and views(c, from, to) {
         return Operand.{ .type = to, .ref = o.ref }
     }
-    if !refuse_uncalled(c, file, token, o, to) {
+    if !refuse_uncalled(c, file, token, o, to) and !refuse_result(c, file, token, o, to) {
         report_mismatch(c, file, token, from, to)
     }
     return poison
@@ -6155,7 +6173,9 @@ fn arm_type(c: *Checker, a: TypeId, b: TypeId) -> TypeId {
         if can_fail(c, a.*) or can_fail(c, b.*) {
             refuse_failure(c, file, token, if can_fail(c, a.*) then a.* else b.*)
         } else if !refuse_uncalled(c, file, token, a.*, b.type) and !refuse_uncalled(c, file, token, b.*, a.type) {
-            report(c, file, token, .mismatch, u32(a.type), u32(b.type))
+            if !refuse_result(c, file, token, a.*, b.type) and !refuse_result(c, file, token, b.*, a.type) {
+                report(c, file, token, .mismatch, u32(a.type), u32(b.type))
+            }
         }
         return .none
     }
@@ -8047,13 +8067,62 @@ fn is_tested(c: *Checker, type: TypeId) -> bool {
     return elem != type and tests_presence(c, elem)
 }
 
+fn optional_present(c: *Checker, o: Operand) -> Operand {
+    type := place_type(c, o)
+    decl := c.types[type].arg0
+    c.body.narrows = true
+    flag := check_emit(c, .field, pointer_type(c, .bool), place_address(c, o), field_layout(c, decl, c.decls[decl].members + 1))
+    return emit_value(c, .load_at, .bool, flag)
+}
+
+@cold fn ask_presence(c: *Checker, file: u32, token: u32, o_in: Operand) -> Operand {
+    o := if is_checked(c, o_in) then checked_optional(c, o_in) else o_in
+    type := type_of(c, o)
+    if without_nil(c, type) == .bool {
+        report(c, file, token, .maybe_nil, u32(type))
+        explain_nil(c, file, o)
+        d := &c.diags[c.diags.len - 1]
+        if d.kind != .maybe_nil {
+            return poison
+        }
+        d.kind = .bool_condition
+    } else {
+        report(c, file, token, .number_condition, u32(type))
+    }
+    return if is_place(o) then optional_present(c, o) else check_binary(c, file, token, .ne, o, Operand.{ .type = .nil, .ref = 0 })
+}
+
+@noinline fn not_bool(c: *Checker, file: u32, token: u32, o: Operand) -> Operand {
+    if o.type == OPERAND_NEVER {
+        return never_bool(c)
+    }
+
+    type := type_of(c, o)
+    elem := without_nil(c, type)
+    if elem == .bool and elem != type {
+        v := sure_value(c, file, token, o)
+        if v.type != .none {
+            return v
+        }
+    }
+    unclear := if elem != type then !tests_presence(c, elem) else is_number(c, elem) and is_checked(c, o)
+    if unclear {
+        return ask_presence(c, file, token, o)
+    }
+
+    diag: DiagnosticKind = if !is_value_type(type) then DiagnosticKind.not_value else if can_fail(c, o) then DiagnosticKind.can_fail else if is_memory_optional(c, type) then DiagnosticKind.maybe_nil else DiagnosticKind.not_bool
+    report(c, file, token, diag, u32(type))
+    return poison
+}
+
 @noinline fn unary_place(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operand) -> Operand {
     a := if kind == .not then tested_operand(c, a_in) else a_in
     type := place_type(c, a)
     if kind == .not and is_tested(c, type) {
         return emit_value(c, .not, .bool, value_of(optional_present(c, a)))
     }
-    late := late_part(c, file, token, a)
+    asks := kind == .not and is_number(c, without_nil(c, type))
+    late := if asks then ask_presence(c, file, token, a) else late_part(c, file, token, a)
     if late.type != a.type or late.ref != a.ref {
         return check_unary(c, file, token, kind, late)
     }
@@ -8077,33 +8146,21 @@ fn is_tested(c: *Checker, type: TypeId) -> bool {
     if !is_flagged(c, a) and lane_type(c, a) != .none {
         return lane_unary(c, file, token, kind, a)
     }
-    if !is_flagged(c, a) and kind == .not {
-        report(c, file, token, .not_bool, u32(a.type))
-        return poison
-    }
-    if !is_flagged(c, a) {
+    if kind == .not {
+        a = not_bool(c, file, token, a)
+    } else if is_flagged(c, a) {
+        a = unflag(c, file, token, a)
+    } else {
         refuse_operator(c, file, token, kind, a.type)
-        return poison
-    }
-    a = unflag(c, file, token, a)
-    if a.type == .none {
         return poison
     }
     return check_unary(c, file, token, kind, a)
 }
 
-fn optional_present(c: *Checker, o: Operand) -> Operand {
-    type := place_type(c, o)
-    decl := c.types[type].arg0
-    c.body.narrows = true
-    flag := check_emit(c, .field, pointer_type(c, .bool), place_address(c, o), field_layout(c, decl, c.decls[decl].members + 1))
-    return emit_value(c, .load_at, .bool, flag)
-}
-
 @noinline fn as_condition(c: *Checker, file: u32, node: u32, token: u32, o_in: Operand) -> Operand {
     o := tested_operand(c, o_in)
     if is_place(o) {
-        return if is_tested(c, place_type(c, o)) then optional_present(c, o) else o
+        return if is_tested(c, place_type(c, o)) then optional_present(c, o) else not_bool(c, file, token, o)
     }
     if c.files[file].nodes.kinds[node - 1] == .bit_and and is_int(c, o.type) {
         return check_binary(c, file, token, .ne, o, Operand.{ .type = .untyped_int, .ref = exact.ZERO })
@@ -8111,7 +8168,7 @@ fn optional_present(c: *Checker, o: Operand) -> Operand {
     if is_tested(c, o.type) {
         return check_binary(c, file, token, .ne, o, Operand.{ .type = .nil, .ref = 0 })
     }
-    return o
+    return not_bool(c, file, token, o)
 }
 
 fn condition_of(c: *Checker, file: u32, node: u32, token: u32, o: Operand) -> Operand {
@@ -9879,23 +9936,6 @@ fn begin_loop(c: *Checker) {
     }
     c.moment += 1
     c.body.loop = u32(c.loops.len)
-}
-
-@noinline fn not_bool(c: *Checker, file: u32, token: u32, o_in: Operand) -> Operand {
-    o := o_in
-    if o.type == OPERAND_NEVER {
-        return never_bool(c)
-    }
-    if is_flagged(c, o) {
-        o = unflag(c, file, token, o)
-        if o.type in .{.none, .bool} {
-            return o
-        }
-    }
-    type := type_of(c, o)
-    diag: DiagnosticKind = if !is_value_type(type) then DiagnosticKind.not_value else if can_fail(c, o) then DiagnosticKind.can_fail else if is_memory_optional(c, type) then DiagnosticKind.maybe_nil else DiagnosticKind.not_bool
-    report(c, file, token, diag, u32(type))
-    return poison
 }
 
 fn condition(c: *Checker, file: u32, token: u32, cond_in: Operand) -> u32 {
@@ -20909,7 +20949,7 @@ fn settle_peers(c: *Checker, file: u32, peers: Peers) -> TypeId {
             v := value_of(b.value)
             if !holds_same(c, b.value.type, value) {
                 if !may_widen(c, b.value) or !widens(c, b.value.type, value) {
-                    report(c, file, b.token, .mismatch, u32(b.value.type), u32(type))
+                    refuse_number(c, file, b.token, b.value, value, type)
                     code.ops[at].kind = .nop
                     failed = true
                     continue
@@ -22217,7 +22257,7 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
         }
     } else if a.type != value and !(is_optional_pointer(c, value) and present_type(c, value) == a.type) {
         if !may_widen(c, a) or !widens(c, a.type, value) {
-            report(c, file, a_token, .mismatch, u32(a.type), u32(type))
+            refuse_number(c, file, a_token, a, value, type)
             return .none
         }
         code.ops[to - 1] = IrOp.{ .kind = .convert, .type = value, .a = value_of(a) }
@@ -26423,7 +26463,7 @@ fn code_init(code: *ir.IrCode) {
         } else {
             if !holds_same(c, b.value.type, value) {
                 if !may_widen(c, b.value) or !widens(c, b.value.type, value) {
-                    report(c, file, b.token, .mismatch, u32(b.value.type), u32(type))
+                    refuse_number(c, file, b.token, b.value, value, type)
                     code.ops[at].kind = .nop
                     continue
                 }
@@ -26453,7 +26493,7 @@ fn store_peer(c: *Checker, file: u32, b: Break, type: TypeId) {
     elem := if is_flag_optional(c, value) then TypeId(c.types[value].arg0) else value
     widened := !whole and v.type != elem and may_widen(c, v) and widens(c, v.type, elem)
     if v.type != value and !widened and (whole or v.type != elem and !is_constant(v)) {
-        report(c, file, b.token, .mismatch, u32(v.type), u32(type))
+        refuse_number(c, file, b.token, v, elem, type)
         return
     }
 
