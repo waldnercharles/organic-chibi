@@ -309,6 +309,7 @@ struct Diagnostic {
     copy: u32,
     guess: NameId,
     placed: u32,
+    decl: u32,
 }
 
 pub struct Member {
@@ -1401,6 +1402,7 @@ fn place_of(c: *Checker, file: u32, token: u32) -> u32 {
         .copy = current_copy(c),
         .cause = if c.body.narrowing_lost and shows_wide_type(c, kind, arg, arg2) then Cause.other else Cause.own,
         .placed = place_of(c, file, token),
+        .decl = c.body.decl,
     })
 }
 
@@ -20095,14 +20097,24 @@ fn opened_type(c: *Checker, type: TypeId, v: Operand) -> TypeId {
     emit_return(c, file, token, named_results(c, file, token, ret), ret)
 }
 
+fn is_real(c: *Checker, type: TypeId) -> bool {
+    if !is_value_type(type) {
+        return !(type in .{.none, .void, OPERAND_NEVER})
+    }
+    inside := if is_outcome(c, type) then outcome_value(c, type) else success_type(c, type)
+    return c.types[type].kind != .error and as_written(c, inside) != .void
+}
+
 @cold fn refuse_returned(c: *Checker, file: u32, token: u32, v: Operand) {
     d := c.decls[c.body.decl]
     type := settled_type(c, v)
     written := literal_of(c, c.body.decl) != 0 or !(c.files[d.file].nodes.kinds[d.body - 1] in .{.fn_start, .param, .param_type, .param_init, .param_type_init})
     if !written and is_value_type(type) and !is_error(c, v) and !(type in .{.nil, .undefined, .enum_literal}) {
         report_name(c, file, token, .result_unwritten, node_name(c, d.file, d.root), u32(type))
+    } else if is_failing_type(c, type) and !is_real(c, type) {
+        report(c, file, token, .try_result, .arg2 = u32(TypeId.void))
     } else {
-        report(c, file, token, .return_value)
+        report(c, file, token, .return_value, u32(type))
     }
 }
 
@@ -20821,14 +20833,6 @@ fn meets_lanes(c: *Checker, target: *Loop, v: Operand) -> bool {
 fn fitted(c: *Checker, file: u32, token: u32, v: Operand, type: TypeId) -> Operand {
     fits := type != .none and !is_place(v) and !(v.type in .{.none, OPERAND_NEVER}) and !outgrows(c, v, type)
     return if fits then convert(c, file, token, v, type) else v
-}
-
-fn is_real(c: *Checker, type: TypeId) -> bool {
-    if !is_value_type(type) {
-        return !(type in .{.none, .void, OPERAND_NEVER})
-    }
-    inside := if is_outcome(c, type) then outcome_value(c, type) else success_type(c, type)
-    return c.types[type].kind != .error and as_written(c, inside) != .void
 }
 
 @cold fn exit_empty(c: *Checker, file: u32, token: u32, target: *Loop, missing: DiagnosticKind) {
@@ -23555,7 +23559,13 @@ fn handled_value(c: *Checker, file: u32, token: u32, a: Operand, h_token: u32, h
         if block and reaches and value != .void {
             report(c, file, token, .handler_end, .arg2 = u32(value))
         } else if !block and !(h.type in .{.none, .void, OPERAND_NEVER}) and !is_void(c, h) {
-            report(c, file, h_token, if h.type == .type then DiagnosticKind.not_value else DiagnosticKind.unused)
+            if h.type == .type {
+                report(c, file, h_token, .not_value)
+            } else {
+                report(c, file, h_token, .handler_value, u32(a.type))
+            }
+            emit(c, .end)
+            return poison
         }
         emit(c, .end)
         return value_of_failable(c, a)

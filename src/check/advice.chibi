@@ -406,7 +406,20 @@ fn advise_condition(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, type:
     }
 }
 
-fn advise_mix(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to_in: TypeId) {
+fn may_return_error(c: *Checker, decl: u32) -> bool {
+    return c.decls[decl].kind == .fn and literal_of(c, decl) == 0 and !c.decls[decl].flags.exported
+}
+
+fn advise_result(out: *Writer, c: *Checker, decl: u32, type: TypeId) {
+    ret := if may_return_error(c, decl) then return_type(c, c.decls[decl].type) else .none
+    if ret != .none and type in .{ret, without_nil(c, ret)} {
+        out.write("; the result of a function that can fail starts with `!`, as in `-> !")
+        print_user_type(out, c, ret)
+        out.write("`")
+    }
+}
+
+fn advise_mix(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to_in: TypeId, decl: u32) {
     kind := f.tokens.kinds[token]
     to := if joins(kind) then to_in else without_nil(c, to_in)
     if is_text(from) != is_text(to) and (is_number(c, from) or is_number(c, to)) {
@@ -436,9 +449,11 @@ fn advise_mix(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeI
     } else if c.types[from].kind == .error and is_text(to) and !is_result(f, token) {
         out.write(MAKES_TEXT)
     } else if c.types[from].kind == .error and to != .type and !joins(kind) {
-        out.write("; the result of a function that can fail starts with `!`, as in `-> !")
-        print_user_type(out, c, to_in)
-        out.write("`")
+        advise_result(out, c, decl, to_in)
+    } else if is_failing_type(c, to) and !is_real(c, to) and !joins(kind) {
+        out.write("; `")
+        print_user_type(out, c, to)
+        out.write("` holds an error or nothing")
     } else if is_tuple(c, to) {
         out.write("; several values stand side by side, as in `return a, b`")
     } else if is_storable(c, from) and is_storable(c, to) and same_parts(c, from, to) and (!joins(kind) or vector_lanes(c, from).elem != .none) {
@@ -801,12 +816,32 @@ fn write_hindrance(out: *Writer, c: *Checker, f: *ParsedFile, token: u32) {
     out.write(if fills then "` can't change it" else "` can't get a pointer to it")
 }
 
+fn advise_failure(out: *Writer, c: *Checker, d: *Diagnostic) {
+    if may_return_error(c, d.decl) {
+        out.write("; put `!` before its result")
+        if d.copy == 0 {
+            out.write(", as in `-> !")
+            print_user_type(out, c, TypeId(d.arg2))
+            out.write("`")
+        }
+        out.write(", or handle the error with `catch`")
+    } else {
+        out.write("; handle the error with `catch`")
+    }
+}
+
 fn write_advice(out: *Writer, c: *Checker, d: *Diagnostic) {
     f := c.files[d.file]
     kinds := f.tokens.kinds
     token := d.token
     switch d.kind {
-        .mismatch => advise_mix(out, c, f, token, as_array(c, TypeId(d.arg)), as_array(c, TypeId(d.arg2)))
+        .mismatch => advise_mix(out, c, f, token, as_array(c, TypeId(d.arg)), as_array(c, TypeId(d.arg2)), d.decl)
+        .try_result => advise_failure(out, c, d)
+        .return_value => {
+            if is_value_type(TypeId(d.arg)) and c.types[d.arg].kind == .error {
+                advise_result(out, c, d.decl, .void)
+            }
+        }
         .unused => out.write(if kinds[token] == .eqeq then "; `a = b` assigns" else "; discard it with `_ = ...`")
         .bad_operator => advise_operator(out, c, f, token, TypeId(d.arg))
         .not_bool => advise_condition(out, c, f, token, TypeId(d.arg))

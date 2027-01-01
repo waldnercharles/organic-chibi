@@ -299,6 +299,7 @@ typedef struct
     u32 copy;
     u32 guess;
     u32 placed;
+    u32 decl;
 } Diagnostic;
 
 enum

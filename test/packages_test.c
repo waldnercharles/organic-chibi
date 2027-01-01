@@ -2641,7 +2641,7 @@ static const Project MESSAGES[] = {
       "main.chibi:9:5: `add` has no `->`, so it returns nothing; with `-> i32` it returns this value\n"
       "main.chibi:12:5: `first` has no `->`, so it returns nothing; with `-> int` it returns this value\n"
       "main.chibi:15:5: `reads` has no `->`, so it returns nothing; with `-> error.{ low }!int` it returns this value\n"
-      "main.chibi:18:5: this function returns nothing, so `return` takes no value\n"
+      "main.chibi:18:5: this function returns nothing, so `return` takes no value; the result of a function that can fail starts with `!`, as in `-> !void`\n"
       "main.chibi:21:5: this function returns nothing, so `return` takes no value\n"
       "main.chibi:24:5: this function returns nothing, so `return` takes no value\n"
       "main.chibi:30:18: this call makes `first($T = int)`, which has errors\n" },
