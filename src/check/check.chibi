@@ -646,7 +646,7 @@ struct Defer {
     name: u32,
     outer_slots: u32,
     open: bool,
-    reachable: bool,
+    dead: bool,
     ends: bool,
     catches: bool,
     change: u32,
@@ -1107,6 +1107,7 @@ pub struct Checker {
     tried: [..]u32,
     eval_maps: [..]?*void,
     struct_bits: [..]u8,
+    dead_parts: [..]u32,
 }
 
 struct LineBlock {
@@ -3447,15 +3448,15 @@ fn open_region(c: *Checker, top: int) -> bool {
             continue
         }
 
-        if kind == .or_else_left and item.token == BRANCH_REACHED {
-            item.token = BRANCH_OPENED
+        if kind == .or_else_left and item.token & BRANCH_OPENED == 0 {
+            item.token |= BRANCH_OPENED
             push_fact(c, FACT_REGION)
         } else if kind != .or_else_left and item.operand.ref in .{SHORT_VALUE, SHORT_SKIP} {
             item.operand.ref = if item.operand.ref == SHORT_VALUE then SHORT_TESTED else SHORT_SKIP_TESTED
             push_fact(c, FACT_REGION)
         }
         c.body.narrows = true
-        return if kind == .or_else_left then item.token != 0 else item.operand.ref != SHORT_FOLD
+        return kind == .or_else_left or item.operand.ref != SHORT_FOLD
     }
     return true
 }
@@ -9818,9 +9819,33 @@ fn pending_label(c: *Checker, below: int) -> u32 {
     return if label then o.ref else 0
 }
 
+@cold fn enter_dead(c: *Checker) {
+    c.body.reachable = true
+    c.dead_parts.push(u32(c.loops.len))
+}
+
+fn enter_part(c: *Checker) -> bool {
+    before := c.body.reachable
+    if !before {
+        enter_dead(c)
+    }
+    return before
+}
+
+@cold fn leave_dead(c: *Checker) {
+    c.body.reachable = false
+    _ = c.dead_parts.pop()
+}
+
+fn leave_part(c: *Checker, before: bool) {
+    if !before {
+        leave_dead(c)
+    }
+}
+
 fn push_loop(c: *Checker, loop_in: Loop) {
     loop := loop_in
-    loop.before = c.body.reachable
+    loop.before = enter_part(c)
     loop.facts = u32(c.facts.len)
     loop.paths = u32(c.paths.len)
     loop.defers = u32(c.defers.len)
@@ -14280,12 +14305,13 @@ fn carry_lasting(c: *Checker, x: u32, when: u32, at: u32) {
 }
 
 fn push_branch(c: *Checker, kind: NodeKind, mode: u32) {
-    push(c, u32(c.body.reachable), TypeId(OPERAND_MARKER + u32(kind)), mode)
+    push(c, u32(enter_part(c)), TypeId(OPERAND_MARKER + u32(kind)), mode)
 }
 
-fn pop_branch(c: *Checker) -> u32 {
+fn pop_branch(c: *Checker, reaches: bool = true) -> u32 {
     branch := c.stack.pop()
-    c.body.reachable = branch.token != 0
+    c.body.reachable = reaches
+    leave_part(c, branch.token & BRANCH_REACHED != 0)
     return branch.operand.ref
 }
 
@@ -14877,13 +14903,13 @@ fn take_optional(c: *Checker, to: Operand, o: Operand) -> u32 {
     b_token := c.stack[c.stack.len - 1].token
     b := pop(c)
     reaches := c.body.reachable
-    opened := c.stack[c.stack.len - 1].token == BRANCH_OPENED
+    opened := c.stack[c.stack.len - 1].token & BRANCH_OPENED != 0
     mode := pop_branch(c)
     key := c.stack[c.stack.len - 1].token
     a := pop(c)
 
     r := value_or_else(c, file, a, b_token, b, mode)
-    if opened or !reaches and c.body.reachable {
+    if opened or !reaches {
         join_or_else(c, key, opened, reaches)
     }
     if c.failures.traced and in_body(c) and is_value_type(r.type) and holds_error(c, r) {
@@ -20018,6 +20044,11 @@ fn forget_deferred(c: *Checker, d: *Defer) {
     if c.body.context != 0 {
         end_changes(c, k)
     }
+    for &d in c.defers[k..] {
+        if d.dead {
+            leave_dead(c)
+        }
+    }
     c.defers.resize(k)
     c.defer_code.ops.resize(if k > 0 then c.defers[k - 1].first + c.defers[k - 1].count else 0)
     c.defer_code.lines.resize(if k > 0 then c.defers[k - 1].first_line + c.defers[k - 1].nlines else 0)
@@ -20426,6 +20457,16 @@ fn exit_join(target: *Loop) -> u32 {
     emit(c, .repeat, .a = target.loop, .b = ir.REPEAT_SWITCH)
 }
 
+@cold fn leaves_part(c: *Checker, target: *Loop) -> bool {
+    first := c.dead_parts[c.dead_parts.len - 1]
+    for &loop in c.loops[first..] {
+        if loop == target {
+            return false
+        }
+    }
+    return true
+}
+
 @noinline fn jump(c: *Checker, file: u32, token: u32, kind: NodeKind) {
     is_break := kind <= .break_value
     form := u32(kind) - u32(if is_break then NodeKind.break else NodeKind.continue)
@@ -20443,6 +20484,9 @@ fn exit_join(target: *Loop) -> u32 {
             report(c, file, token, .outside_loop)
         }
         return
+    }
+    if c.dead_parts.len != 0 and leaves_part(c, target) {
+        reaches = false
     }
     if target.dispatch and !is_break {
         v = next_subject(c, file, v_token, target, v)
@@ -21089,7 +21133,8 @@ fn close_labeled_block(c: *Checker, file: u32, token: u32) -> Operand {
         report(c, file, token, .block_end)
         target.broken = true
     }
-    c.body.reachable = target.before and (reaches or target.broken)
+    c.body.reachable = reaches or target.broken
+    leave_part(c, target.before)
 
     r := Operand.{ .type = OPERAND_STMT, .ref = 0 }
     if target.value {
@@ -21220,13 +21265,13 @@ fn repeats(c: *Checker, file: u32, s: *Switch) -> bool {
     }
     v = if type != .none then convert(c, file, token, v, type) else poison
     s.type = v.type
+    s.before = enter_part(c)
     repeated := s.label != 0 and s.type != .none and repeats(c, file, s)
     if repeated {
         v = open_repeated(c, file, s, v)
     }
     s.facts = u32(c.facts.len)
     s.paths = u32(c.paths.len)
-    s.before = c.body.reachable
     if s.type != .none {
         if k == .error and !repeated {
             find_subject(c, file, s)
@@ -21589,7 +21634,8 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64) -> ?u64
     c.cases.resize(s.first_case)
     if !s.value {
         loop := if s.label != 0 then c.loops.pop() else Loop.{ .loop = s.at, .facts = s.facts, .paths = s.paths }
-        c.body.reachable = s.before and (s.reaches or loop.broken)
+        c.body.reachable = s.reaches or loop.broken
+        leave_part(c, s.before)
         if loop.loop != s.at {
             emit(c, .exit, .a = loop.loop)
             end_loop(c, loop.loop)
@@ -21605,7 +21651,9 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64) -> ?u64
     }
 
     target := c.loops.pop()
-    c.body.reachable = target.before and target.broken
+    c.body.reachable = target.broken
+    leave_part(c, s.before)
+    leave_part(c, target.before)
     r := close_value(c, file, &target)
     if c.paths.len != c.body.paths {
         settle_value(c, s.at, s.facts, s.paths, c.stack.len)
@@ -21666,10 +21714,6 @@ fn reach_if(c: *Checker, m: int) {
 
 @noinline fn settle_if(c: *Checker, m: int, state: u32) {
     mark := c.stack[m + 1].operand.ref
-    if state & IF_BEFORE == 0 {
-        settle_join(c, JOIN_IF | u32(m), mark, if_paths(c, m))
-        return
-    }
     if state & IF_ELSE == 0 {
         then_ := c.stack.len - 2
         if c.body.reachable and state & IF_ANY == 0 and c.stack[then_].operand.ref == 0 and c.stack[then_ - 1].operand.ref == mark {
@@ -21690,7 +21734,7 @@ fn reach_if(c: *Checker, m: int) {
 fn close_if(c: *Checker, token: u32) {
     m := list_start(c, .if_start)
     state := c.stack[m].operand.ref
-    any := state & IF_ANY or c.body.reachable or !(state & IF_ELSE) and state & IF_BEFORE
+    any := state & IF_ANY or c.body.reachable or !(state & IF_ELSE)
     n := state / IF_OPENED
     while n > 0 {
         emit(c, .end)
@@ -21700,6 +21744,7 @@ fn close_if(c: *Checker, token: u32) {
         settle_if(c, m, state)
     }
     c.body.reachable = any
+    leave_part(c, state & IF_BEFORE != 0)
     pop_to(c, m)
     push(c, token, OPERAND_STMT, 0)
 }
@@ -21741,7 +21786,8 @@ fn close_while(c: *Checker, token: u32) {
     }
 
     forever := c.stack[m + 2].operand.ref & 1 != 0
-    c.body.reachable = loop.before and (!forever or loop.broken)
+    c.body.reachable = !forever or loop.broken
+    leave_part(c, loop.before)
     pop_to(c, m)
     push(c, token, OPERAND_STMT, 0)
 }
@@ -21892,7 +21938,8 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     }
 
     unbind_to(c, c.stack[m].operand.ref)
-    c.body.reachable = loop.before
+    c.body.reachable = true
+    leave_part(c, loop.before)
     pop_to(c, m)
     push(c, token, OPERAND_STMT, 0)
 }
@@ -22064,8 +22111,8 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
         narrow_else(c, mark, pending)
     }
     push(c, a_token, a.type, a.ref)
-    push_branch(c, .value_if_else, at)
-    c.body.reachable = c.stack[c.stack.len - 3].token != 0
+    push(c, u32(c.body.reachable), TypeId(OPERAND_MARKER + u32(NodeKind.value_if_else)), at)
+    c.body.reachable = true
 }
 
 @cold fn join_never(c: *Checker, at: u32, a: *Operand, b: *Operand) {
@@ -22397,12 +22444,11 @@ fn elem_beside(c: *Checker, v: Operand, other: Operand) -> TypeId {
     b_token := c.stack[c.stack.len - 1].token
     b := value_if_branch(c, file, b_token, pop(c))
     b_reaches := c.body.reachable
-    at := pop_branch(c)
-    a_reaches := c.body.reachable
-    c.body.reachable = a_reaches or b_reaches
+    a_reaches := c.stack[c.stack.len - 1].token != 0
+    at := pop(c).ref
     a_token := c.stack[c.stack.len - 1].token
     a := pop(c)
-    mode := pop(c).ref
+    mode := pop_branch(c, a_reaches or b_reaches)
     hint := Hint(c.stack[c.stack.len - 1].token)
     expected := TypeId(pop(c).ref)
     if hint == .values and outgrows(c, a, expected) {
@@ -22446,7 +22492,7 @@ fn elem_beside(c: *Checker, v: Operand, other: Operand) -> TypeId {
         .name = NO_SLOT,
         .outer_slots = c.body.outer_slots,
         .open = true,
-        .reachable = c.body.reachable,
+        .dead = !enter_part(c),
         .marks = u32(c.marks.len),
         .first_mark = u32(c.defer_marks.len),
     })
@@ -22533,9 +22579,10 @@ fn catch_runs(c: *Checker, file: u32, token: u32) -> bool {
     code.lines.resize(d.lines)
     c.marks.resize(d.marks)
     c.body.marked = d.marked
-    c.body.reachable = d.reachable
+    c.body.reachable = true
     c.body.outer_slots = d.outer_slots
     if !keep {
+        leave_part(c, !d.dead)
         _ = c.defers.pop()
     }
     pop_to(c, m)
@@ -22600,7 +22647,7 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
     test := check_emit(c, .ne, .error, code, ir_const(c, .error, 0))
     emit(c, .if, .a = test)
     mark := u32(c.facts.len)
-    reachable := c.body.reachable
+    before := enter_part(c)
     chain: u32 = if is_value_type(o_in.type) then NO_SLOT else NEW_CHAIN
     if c.defers.len != c.body.defers and defers_code(c, c.body.defers) {
         if c.failures.traced and chain == NO_SLOT {
@@ -22632,7 +22679,8 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
         }
     }
     emit(c, .end)
-    c.body.reachable = reachable
+    c.body.reachable = true
+    leave_part(c, before)
     if c.facts.len != mark {
         rewind_facts(c, mark)
     }
@@ -22674,7 +22722,7 @@ fn value_of_failable(c: *Checker, o: Operand) -> Operand {
         c.failures.handlers.push(NO_SLOT)
     }
     push(c, token, OPERAND_STMT, u32(c.facts.len))
-    push(c, token, OPERAND_STMT, u32(c.body.reachable))
+    push(c, token, OPERAND_STMT, u32(enter_part(c)))
     push(c, token, OPERAND_STMT, u32(block))
     push(c, token, OPERAND_STMT, held)
     push(c, token, TypeId(OPERAND_MARKER + u32(NodeKind.catch_left)), mode)
@@ -22946,7 +22994,8 @@ fn handled_value(c: *Checker, file: u32, token: u32, a: Operand, h_token: u32, h
     mark := pop(c).ref
     a := pop(c)
     reaches := c.body.reachable
-    c.body.reachable = reachable
+    c.body.reachable = true
+    leave_part(c, reachable)
 
     if c.failures.traced {
         h = close_handler(c, h, reaches)
@@ -23576,7 +23625,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) ->
             return node
         }
         .if_start => {
-            push(c, token, TypeId(OPERAND_MARKER + u32(kind)), if c.body.reachable then IF_BEFORE else 0)
+            push(c, token, TypeId(OPERAND_MARKER + u32(kind)), u32(enter_part(c)))
             return node
         }
         .if_then => {
@@ -23599,7 +23648,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) ->
             }
             start.ref |= if c.body.reachable then u32(IF_ANY) else 0
             start.ref |= if kind == .else then u32(IF_ELSE) else 0
-            c.body.reachable = start.ref & IF_BEFORE != 0
+            c.body.reachable = true
             pop_to(c, m + 2)
             emit(c, .else)
         }
@@ -23654,7 +23703,7 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) ->
                 emit(c, .case, .a = s.arms)
             }
             s.arms += 1
-            c.body.reachable = s.before
+            c.body.reachable = true
             push(c, token, TypeId(OPERAND_MARKER + u32(kind)), u32(c.scope.len))
             if s.tagged | s.binding != 0 {
                 open_arm(c, file, token)
@@ -27411,6 +27460,7 @@ fn close_copies(c: *Checker, reachable: bool) {
         }
     }
     c.body.reachable = c.body.reachable or l.broken
+    leave_part(c, l.before)
 }
 
 @noinline fn comptime_for(c: *Checker, decl: u32, node: u32) -> u32 {
@@ -29998,6 +30048,7 @@ pub fn check_as_written(c: *Checker) {
     if c.ir.funcs.len > c.flushed {
         flush_deferred(c)
     }
+    assert(c.dead_parts.len == 0)
     if c.context != 0 and c.ir.callbacks.len != 0 and c.diags.len == 0 {
         enter_threads(c)
     }
@@ -31397,6 +31448,7 @@ pub fn free(c: *Checker) {
     c.tried.free()
     free_eval_maps(c)
     c.struct_bits.free()
+    c.dead_parts.free()
     c.captures.free()
     c.context_blocks.free()
     c.context_starts.free()

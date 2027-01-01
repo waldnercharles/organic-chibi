@@ -678,7 +678,7 @@ fn keep_temp(c: *Checker, node: u32) {
     change.file = c.body.file
     change.token = token
     change.errors = u32(c.diags.len)
-    change.used = c.placing != 0 or !c.body.reachable
+    change.used = c.placing != 0
     return moved_place(c, target, root, change.slot)
 }
 

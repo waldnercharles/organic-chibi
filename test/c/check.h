@@ -728,7 +728,7 @@ typedef struct
     u32 name;
     u32 outer_slots;
     bool open;
-    bool reachable;
+    bool dead;
     bool ends;
     bool catches;
     u32 change;
@@ -1391,6 +1391,7 @@ typedef struct
     GROWABLE(u32) tried;
     GROWABLE(void *) eval_maps;
     GROWABLE(u8) struct_bits;
+    GROWABLE(u32) dead_parts;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);
