@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #ifdef __aarch64__
@@ -35,6 +36,11 @@ TEST_SUITE(c_source_tests);
 TEST_SUITE(driver_tests);
 TEST_SUITE(packages_tests);
 
+#define RUN(suite)                                                             \
+    if (argc < 2 || strcmp(argv[1], #suite) == 0) {                            \
+        RUN_TEST_SUITE(suite);                                                 \
+    }
+
 static unsigned alarm_seconds = 30;
 
 static void
@@ -44,7 +50,7 @@ restart_alarm(void)
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
     const char *seconds = getenv("CHIBI_TEST_SECONDS");
     if (seconds) {
@@ -59,15 +65,15 @@ main(void)
     }
     pu_display_quiet(!ci);
 
-    RUN_TEST_SUITE(lexer_tests);
-    RUN_TEST_SUITE(parser_tests);
-    RUN_TEST_SUITE(check_tests);
-    RUN_TEST_SUITE(exact_tests);
-    RUN_TEST_SUITE(jit_tests);
-    RUN_TEST_SUITE(symfile_tests);
-    RUN_TEST_SUITE(c_source_tests);
-    RUN_TEST_SUITE(driver_tests);
-    RUN_TEST_SUITE(packages_tests);
+    RUN(lexer_tests)
+    RUN(parser_tests)
+    RUN(check_tests)
+    RUN(exact_tests)
+    RUN(jit_tests)
+    RUN(symfile_tests)
+    RUN(c_source_tests)
+    RUN(driver_tests)
+    RUN(packages_tests)
 
     printf("test: %s (" ARCH SIMD PATH ")\n", pu_test_failed() ? "FAILED" : "passed");
     return pu_test_failed();

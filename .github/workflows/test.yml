@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev llvm-18 gdb lldb-18 qemu-user-static binutils-aarch64-linux-gnu libgcc-13-dev-arm64-cross libc6-dev-arm64-cross
+          sudo apt-get install -y --no-install-recommends clang gcc libclang-rt-18-dev llvm-18 gdb lldb-18 qemu-user-static binutils-aarch64-linux-gnu libgcc-13-dev-arm64-cross libc6-dev-arm64-cross
           sudo sysctl vm.mmap_rnd_bits=28
 
       - name: Install tools (arm64 Linux)
@@ -39,7 +39,7 @@ jobs:
         run: |
           sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev gdb lldb-18
+          sudo apt-get install -y --no-install-recommends clang gcc libclang-rt-18-dev gdb lldb-18
           sudo sysctl vm.mmap_rnd_bits=28
 
       - name: Install Rosetta (macOS)
@@ -51,6 +51,10 @@ jobs:
 
       - name: make test
         run: make test
+
+      - name: C of GCC (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: make test-gcc
 
       - name: SDL3 layouts
         if: ${{ !cancelled() }}

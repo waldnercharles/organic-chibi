@@ -1099,6 +1099,13 @@ enum
     GRID_FUNCTIONS = 1254,
 };
 
+static const char *
+test_cc(void)
+{
+    const char *cc = getenv("CHIBI_TEST_CC");
+    return cc ? cc : CHIBI_TEST_CC;
+}
+
 typedef struct
 {
     char dir[32];
@@ -2077,7 +2084,7 @@ finish_build(Build *b, const char *flags)
     for (u32 j = 0; j < b->jobs; j++) {
         n += snprintf(command + n, sizeof command - (size_t)n, " p%u", j);
     }
-    snprintf(command + n, sizeof command - (size_t)n, " | xargs -P %u -I{} " CHIBI_TEST_CC TARGET " " FLAGS "%s -c -o {}.o {}.c && " CHIBI_TEST_CC TARGET " -shared" LINK " -fsanitize=undefined -o programs.so p*.o", b->jobs, flags);
+    snprintf(command + n, sizeof command - (size_t)n, " | xargs -P %u -I{} %s" TARGET " " FLAGS "%s -c -o {}.o {}.c && %s" TARGET " -shared" LINK " -fsanitize=undefined -o programs.so p*.o", b->jobs, test_cc(), flags, test_cc());
     if (system(command) != 0) {
         fprintf(stderr, "c_source test: `%s` failed\n", command);
         return false;
@@ -3033,7 +3040,7 @@ TEST_CASE(refuses_other_targets)
     char source[64], log[64], command[256];
     snprintf(source, sizeof source, "%s/t.c", dir);
     snprintf(log, sizeof log, "%s/t.log", dir);
-    snprintf(command, sizeof command, CHIBI_TEST_CC TARGET " -std=c11 -fsyntax-only '%s' 2> '%s'", source, log);
+    snprintf(command, sizeof command, "%s" TARGET " -std=c11 -fsyntax-only '%s' 2> '%s'", test_cc(), source, log);
 
     FILE *out = fopen(source, "w");
     assert(out);
@@ -3090,7 +3097,7 @@ TEST_CASE(layouts_catch_drift)
     snprintf(header, sizeof header, "%s/t.h", dir);
     snprintf(source, sizeof source, "%s/t.c", dir);
     snprintf(log, sizeof log, "%s/t.log", dir);
-    snprintf(command, sizeof command, CHIBI_TEST_CC TARGET " -std=c11 -Wall -Wextra -Werror -fsyntax-only -include '%s' '%s' 2> '%s'", header, source, log);
+    snprintf(command, sizeof command, "%s" TARGET " -std=c11 -Wall -Wextra -Werror -fsyntax-only -include '%s' '%s' 2> '%s'", test_cc(), header, source, log);
 
     char *text = layouts_of(LAYOUT_WALK);
     bool ok = text != NULL;

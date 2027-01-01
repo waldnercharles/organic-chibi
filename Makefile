@@ -99,6 +99,9 @@ ifneq ($(QEMU),)
 	@CHIBI_TEST_SECONDS=180 QEMU_LD_PREFIX=/usr/aarch64-linux-gnu $(QEMU) build/test-arm64
 endif
 
+test-gcc:
+	@CHIBI_TEST_CC="gcc -w -fno-semantic-interposition" build/test c_source_tests
+
 self-build: build/chibi
 	@build/chibi c -o build/chibi.2.c src
 	@$(CC) $(SAFE) -w -o build/chibi-2 build/chibi.2.c -lm
@@ -149,4 +152,4 @@ bench: build/chibi0 build/kinds.h
 clean:
 	rm -rf build
 
-.PHONY: run test self-build translator bench clean
+.PHONY: run test test-gcc self-build translator bench clean
