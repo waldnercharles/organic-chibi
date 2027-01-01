@@ -121,6 +121,7 @@ extern const char JUMPING_ARGUMENTS[];
 extern const char BRIEF_LOCALS[];
 extern const char GENERATED_BODIES[];
 extern const char FOLLOWED_CHECKS[];
+extern const char COMMA_PROGRAM[];
 extern const u32 NBACKEND_PROGRAMS;
 
 #endif

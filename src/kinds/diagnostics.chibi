@@ -257,7 +257,7 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "not_in_set_from", "`%U` can't hold `error.%n`, which comes from %o" },
     .{ "any_error_from", "`%U` can't hold any error, which comes from %o" },
     .{ "not_indexable", "`%T` can't be indexed" },
-    .{ "one_index", "`%T` takes one index at a time; `x[a][b]` is an element of an element, and `x[a:n]` a slice of `n` elements" },
+    .{ "one_index", "`x[a, b]` is `x[a][b]`, and `%T` has no elements; `x[a:n]` is a slice of `n` elements" },
     .{ "not_iterable", "`%T` can't be looped over; a `for` goes over a range such as `0..n`, an array, a slice, a list or a string" },
     .{ "ref_range", "a range has no elements to point to, so write `for %n in …` without the `&`" },
     .{ "string_read_only", "a `string` is read-only, so its bytes can't be assigned or pointed to; `bytes: [..]u8` and `bytes.push_all(s)` make a copy that can change" },

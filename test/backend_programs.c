@@ -25267,6 +25267,77 @@ const char FOLLOWED_CHECKS[] =
     "    return sum +% x\n"
     "}\n";
 
+const char COMMA_PROGRAM[] =
+    "struct Tile { kind: i32, height: f32 }\n"
+    "\n"
+    "fn indexes(a: int, b: int) -> int {\n"
+    "    m: [2, 3]int = .[.[1, 2, 3], .[4, 5, 6]]\n"
+    "    m[a & 1, b & 1] = a\n"
+    "    m[1, 2] = m[1, 2] +% b\n"
+    "    m[0, 0], m[1, 1] = m[1, 1], m[0, 0]\n"
+    "    sum := 0\n"
+    "    for i in 0..2 {\n"
+    "        for j in 0..3 {\n"
+    "            sum = sum *% 7 +% m[i, j]\n"
+    "        }\n"
+    "    }\n"
+    "    return sum\n"
+    "}\n"
+    "\n"
+    "fn columns(a: int, b: int) -> int {\n"
+    "    m: [2, 4]int\n"
+    "    m[a & 1, 0..] = b\n"
+    "    part := m[a & 1, 1..]\n"
+    "    pair := m[b & 1, 2:2]\n"
+    "    return part.len * 10 + pair.len +% part[a & 1] +% m[0, 0] *% 3\n"
+    "}\n"
+    "\n"
+    "fn corner(a: int, b: int) -> int {\n"
+    "    c: [2, 3, 4]i32\n"
+    "    c[a & 1, b & 1, 3] = 9\n"
+    "    c[1][2, 3] = 4\n"
+    "    c[0, 1][2] = 5\n"
+    "    same: [2][3][4]i32 = c\n"
+    "    sum: i32 = 0\n"
+    "    for plane in same {\n"
+    "        for row in plane {\n"
+    "            for x in row {\n"
+    "                sum = sum *% 3 +% x\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "    return int(sum) + int(same == c)\n"
+    "}\n"
+    "\n"
+    "fn tiles(a: int, b: int) -> int {\n"
+    "    map: [2, 2]Tile\n"
+    "    map[a & 1, b & 1] = .{ 7, 1.5 }\n"
+    "    p := &map[1, b & 1]\n"
+    "    p.kind += 2\n"
+    "    return int(map[1, 0].kind) * 100 + int(map[1, 1].kind) * 10 + int(map[a & 1, b & 1].height * 2.0)\n"
+    "}\n"
+    "\n"
+    "fn far(a: int, b: int) -> int {\n"
+    "    m: [2, 3]int = .[.[1, 2, 3], .[4, 5, 6]]\n"
+    "    return m[a, b]\n"
+    "}\n"
+    "\n"
+    "fn turned(m: [$C, $R]$T) -> [R, C]T {\n"
+    "    out: [R, C]T\n"
+    "    for i in 0..C {\n"
+    "        for j in 0..R {\n"
+    "            out[j, i] = m[i, j]\n"
+    "        }\n"
+    "    }\n"
+    "    return out\n"
+    "}\n"
+    "\n"
+    "fn turns(a: int, b: int) -> int {\n"
+    "    m: [3, 2]int = .[.[a, 1], .[b, 2], .[5, 3]]\n"
+    "    t := turned(m)\n"
+    "    return t[0, 0] +% t[0, 1] *% 3 +% t[1, 2] *% 7 +% t.len\n"
+    "}\n";
+
 const char *const BACKEND_PROGRAMS[] = {
     ARITHMETIC,
     CONTROL,
@@ -25374,6 +25445,7 @@ const char *const BACKEND_PROGRAMS[] = {
     BRIEF_LOCALS,
     GENERATED_BODIES,
     FOLLOWED_CHECKS,
+    COMMA_PROGRAM,
 };
 
 const u32 NBACKEND_PROGRAMS = sizeof BACKEND_PROGRAMS / sizeof BACKEND_PROGRAMS[0];

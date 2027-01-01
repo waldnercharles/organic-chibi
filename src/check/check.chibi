@@ -16210,8 +16210,10 @@ fn indexes_inside(c: *Checker, type: TypeId) -> bool {
     return read_at(c, elem, value_of(o), token)
 }
 
-@noinline fn refuse_index(c: *Checker, file: u32, token: u32, type: TypeId, base: Operand) {
-    report(c, file, token, if is_optional_pointer(c, type) or indexes_inside(c, type) then DiagnosticKind.maybe_nil else .not_indexable, u32(type))
+@noinline fn refuse_index(c: *Checker, file: u32, token: u32, type: TypeId, base: Operand, index_token: u32 = 1) {
+    needs_check := is_optional_pointer(c, type) or indexes_inside(c, type)
+    further := c.files[file].tokens.kinds[index_token - 1] == .comma
+    report(c, file, token, if needs_check then DiagnosticKind.maybe_nil else if further then DiagnosticKind.one_index else .not_indexable, u32(type))
     explain_nil(c, file, base)
 }
 
@@ -16321,7 +16323,7 @@ fn is_open_enum(c: *Checker, type: TypeId) -> bool {
         if late.type != .none {
             return index_place(c, file, token, late, index, index_token, next)
         }
-        refuse_index(c, file, token, type, base)
+        refuse_index(c, file, token, type, base, index_token)
         return poison
     }
     if type == .string and (takes_place[next] or next == .field) {
@@ -23055,28 +23057,13 @@ fn follows_poison(c: *Checker, first: int) -> bool {
     return false
 }
 
-@cold fn refuse_indexes(c: *Checker, file: u32, first: u32) {
-    base := c.stack[first].operand
-    token := c.stack[first].token
-    type := if base.type == .untyped_string then TypeId.string else type_of(c, base)
-    if !is_value_type(type) {
-        refuse_non_value(c, file, token, base)
-    } else if indexes_through(c, bare_type(c, type)) or is_vector(c, type) {
-        report(c, file, c.stack[first + 2].token, .one_index, u32(type))
-    } else {
-        refuse_index(c, file, token, type, base)
-    }
-}
-
 @cold fn unsupported(c: *Checker, file: u32, node: u32) {
     f := c.files[file]
     kind := f.nodes.kinds[node]
     list := list_starts[kind] != .none
     m := if list then list_start(c, list_starts[kind]) else c.stack.len - int(node_arity[kind])
     quiet := follows_poison(c, m)
-    if !quiet and kind in .{.index2, .index3, .index4} {
-        refuse_indexes(c, file, u32(m))
-    } else if !quiet {
+    if !quiet {
         to_range := kind in .{.range, .range_inclusive} and f.nodes.kinds[node + 1] == .for_ref
         refused: DiagnosticKind = if kind in .{.import, .import_decl} then .import_inside else if kind in .{.pub, .export, .extern, .context, .package} then .mark_inside else if in_body(c) then .unsupported else .needs_code
         report(c, file, f.nodes.tokens[node + u32(to_range)] - u32(kind == .package), if to_range then DiagnosticKind.ref_range else refused, if to_range then f.tokens.ids[f.nodes.tokens[node + 1]] else 0)
@@ -23335,7 +23322,7 @@ fn list_end(kinds: [*]NodeKind, node: u32) -> u32 {
 }
 
 @cold fn takes_address(kinds: [*]NodeKind, node: u32) -> bool {
-    most := u32(node_arity[NodeKind.index4])
+    most := u32(node_arity[NodeKind.value_if])
     i := node
     above: u32 = 0
     while true {
@@ -23358,7 +23345,7 @@ fn list_end(kinds: [*]NodeKind, node: u32) -> u32 {
         if kind == .addr or kind in NodeKind.slice..=NodeKind.slice_count {
             return true
         }
-        if !(kind == .field or kind in NodeKind.index..=NodeKind.index4) {
+        if !(kind in .{.field, .index}) {
             return false
         }
         above = 0
@@ -26950,7 +26937,7 @@ fn mentions_aggregate(c: *Checker, file: u32, first: u32, root: u32) -> bool {
     f := c.files[file]
     kinds := f.nodes.kinds
     for node in first..root {
-        if kinds[node] in .{.array_type, .array2_type, .array3_type, .array4_type, .literal, .array_literal, .field} {
+        if kinds[node] in .{.array_type, .literal, .array_literal, .field} {
             return true
         }
         if kinds[node] != .name or kinds[node + 1] in .{.pointer_type, .many_type} {

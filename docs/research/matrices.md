@@ -1,8 +1,8 @@
 # Matrices
 
-Written 2027-01-01 for the owner's decision. The memory layout was decided on 2026-11-10: a matrix `[C, R]f32` has `C` columns of `R` rows, `m[i, j]` is column `i`, row `j`, and a `[4, 4]f32` uploads to a GPU's `mat4x4<f32>` unchanged. What `*` means was left open. Nothing of it is built: `m: [4, 4]f32` is an error today, while `[4][4]f32` works as an array of arrays without operators.
+Written 2027-01-01 for the owner's decision. The memory layout was decided on 2026-11-10: a matrix `[C, R]f32` has `C` columns of `R` rows, `m[i, j]` is column `i`, row `j`, and a `[4, 4]f32` uploads to a GPU's `mat4x4<f32>` unchanged. What `*` means was left open. The type and the index were built the day this was written, as section 5 recommends; the operators wait for the answer.
 
-**Recommendation:** `[4, 4]f32` is another spelling of `[4][4]f32`, and `m[i, j]` of `m[i][j]`. `*` between two matrices is the product of mathematics, as in GLSL, WGSL and Odin. That changes what I recommended in November, element by element; section 2 says why.
+**Recommendation:** `*` between two matrices is the product of mathematics, as in GLSL, WGSL and Odin. That changes what I recommended in November, element by element; section 2 says why.
 
 ## 1. A worked example
 
@@ -74,15 +74,15 @@ const MOVE := transpose(([4]f32).[
 
 16 numbers without inner lists stay an error, as today ("expected the length of `[4][4]f32`, found 16 elements"), because Odin and HLSL read such a list by rows and GLSL by columns.
 
-One thing should change. A number fills an array wherever one is expected (2026-12-28), and that includes the items of a literal: `m: [2][2]f32 = .[1.0, 2.0]` gives `[[1, 1], [2, 2]]` without a word. I ran into it myself while writing this sheet: `T.[…]` takes the type of one element, so `([4][4]f32).[…]` with four columns is an array of four matrices, each filled from single numbers. In the list of an array of arrays a bare number should be an error that says to write the column, `.[1.0, 1.0]`.
+One thing should change with the operators. A number fills an array wherever one is expected (2026-12-28), and that includes the items of a literal: `m: [2][2]f32 = .[1.0, 2.0]` gives `[[1, 1], [2, 2]]` without a word. I ran into it myself while writing this sheet: `T.[…]` takes the type of one element, so `([4][4]f32).[…]` with four columns is an array of four matrices, each filled from single numbers. In the list of an array of arrays a bare number should be an error that says to write the column, `.[1.0, 1.0]`.
 
 ## 5. One type or two
 
-**A. `[4, 4]f32` is `[4][4]f32`.** Then everything that arrays can do works without new rules: `m[3].xyz = position`, `for column in m`, `m.len`, `==`, printing, generic functions such as `fn transpose(m: [$C][$R]$T) -> [R][C]T`, and C's `float view[4][4]` from a header. All of these run today.
+**A. `[4, 4]f32` is `[4][4]f32`.** Then everything that arrays can do works without new rules: `m[3].xyz = position`, `for column in m`, `m.len`, `==`, printing, generic functions such as `fn transpose(m: [$C][$R]$T) -> [R][C]T`, and C's `float view[4][4]` from a header. All of these run today. The parser writes `m[i, j]` as `m[i][j]`, so the checker and the back ends have no extra case.
 
 **B. A type of its own,** as Odin's `matrix[4, 4]f32`, which needs conversions to and from arrays of arrays. It keeps the product away from an array of four points, `[4][2]f32`. With A, `points * 2.0` scales all four points, which is useful, and `points * points` is an error, because the shapes don't fit.
 
-**Recommendation: A.**
+**Recommendation: A, as built.** An own type later would break only programs that mix both spellings.
 
 ## 6. What follows, as my choices
 
@@ -107,4 +107,4 @@ The product written as a function with `a[0] * b[i].x + a[1] * b[i].y + …` tak
 
 ## 8. The question
 
-Should `*` between two matrices be the product (B, with the limit of section 2), element by element (A), or an error (C)? The rest of this sheet follows from B and can be changed later without breaking programs, except for section 5.
+Should `*` between two matrices be the product (B, with the limit of section 2), element by element (A), or an error (C)? The rest of this sheet follows from B and can be changed later without breaking programs, except for section 5, where programs could come to mix both spellings.

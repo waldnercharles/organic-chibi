@@ -13809,6 +13809,53 @@ TEST_CASE(followed_checks)
     return true;
 }
 
+static const char *const COMMA_PROGRAM_FUNCTIONS[] = { "indexes", "columns", "corner", "tiles", "far", "turns" };
+
+static const CallCase COMMA_PROGRAM_CASES[] = {
+    { "indexes", 0, 0, 90068, 0 },
+    { "indexes", 1, 1, 22848, 0 },
+    { "indexes", -5, 8, 89642, 0 },
+    { "indexes", 3, -7, 56454, 0 },
+    { "columns", 0, 4, 48, 0 },
+    { "columns", 1, 9, 41, 0 },
+    { "columns", 3, -2, 30, 0 },
+    { "corner", 0, 0, 1961989357, 0 },
+    { "corner", 1, 1, 645701549, 0 },
+    { "corner", 1, 0, 645759869, 0 },
+    { "tiles", 0, 0, 203, 0 },
+    { "tiles", 1, 0, 903, 0 },
+    { "tiles", 1, 1, 93, 0 },
+    { "tiles", 0, 1, 23, 0 },
+    { "far", 0, 0, 1, 0 },
+    { "far", 1, 2, 6, 0 },
+    { "far", 0, 2, 3, 0 },
+    { "far", 2, 0, 0, TRAP_BOUNDS },
+    { "far", 0, 3, 0, TRAP_BOUNDS },
+    { "far", -1, 0, 0, TRAP_BOUNDS },
+    { "far", 1, -1, 0, TRAP_BOUNDS },
+    { "turns", 2, 4, 37, 0 },
+    { "turns", -1, 10, 52, 0 },
+};
+
+TEST_CASE(runs_commas)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, COMMA_PROGRAM));
+    for (size_t k = 0; k < sizeof COMMA_PROGRAM_CASES / sizeof COMMA_PROGRAM_CASES[0]; k++) {
+        CallCase t = COMMA_PROGRAM_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, COMMA_PROGRAM_FUNCTIONS, sizeof COMMA_PROGRAM_FUNCTIONS / sizeof COMMA_PROGRAM_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -13944,6 +13991,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(runs_commas);
     RUN_TEST_CASE(followed_checks);
     RUN_TEST_CASE(generated_bodies);
     RUN_TEST_CASE(brief_locals);

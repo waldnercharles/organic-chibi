@@ -181,25 +181,6 @@ fn parse_literal(p: *Parser, node: NodeKind, start: NodeKind, close: TokenKind) 
     emit(p, node, pos_old2)
 }
 
-fn parse_indices(p: *Parser) -> i32 {
-    const MOST := 4
-
-    n: i32 = 0
-    while true {
-        parse_binary(p, PREC_OR)
-        n += 1
-
-        if p.tokens.kinds[p.pos] != .comma {
-            return n
-        }
-        if n == MOST {
-            fail(p, "at most 4 dimensions")
-            return n
-        }
-        p.pos += 1
-    }
-}
-
 @noinline fn parse_slice(p: *Parser, at: i32, has_start: bool = false) -> void {
     inclusive := p.tokens.kinds[p.pos] == .range_inclusive
     p.pos += 1
@@ -403,18 +384,26 @@ fn parse_postfix(p: *Parser) -> void {
                 if first in .{.range, .range_inclusive} {
                     parse_slice(p, at)
                 } else {
-                    n := parse_indices(p)
+                    open := at
+                    parse_binary(p, PREC_OR)
+                    while p.tokens.kinds[p.pos] == .comma {
+                        emit(p, .index, open)
+                        open = p.pos
+                        p.pos += 1
+                        parse_binary(p, PREC_OR)
+                    }
+
                     kind2 := p.tokens.kinds[p.pos]
                     if kind2 == .rbrack {
                         p.pos += 1
-                        emit(p, NodeKind(i32(NodeKind.index) - 1 + n), at)
-                    } else if n == 1 and kind2 in .{.range, .range_inclusive} {
-                        parse_slice(p, at, .has_start = true)
-                    } else if n == 1 and kind2 == .colon {
+                        emit(p, .index, open)
+                    } else if kind2 in .{.range, .range_inclusive} {
+                        parse_slice(p, open, .has_start = true)
+                    } else if kind2 == .colon {
                         p.pos += 1
                         parse_binary(p, PREC_OR)
                         expect(p, .rbrack, "expected `]`")
-                        emit(p, .slice_count, at)
+                        emit(p, .slice_count, open)
                     } else {
                         fail(p, "expected `]`")
                     }
@@ -1134,6 +1123,24 @@ fn parse_union_type(p: *Parser, at: i32) {
     p.depth -= 1
 }
 
+fn parse_lengths(p: *Parser, at: i32) {
+    parse_binary(p, PREC_OR)
+    if p.tokens.kinds[p.pos] == .comma {
+        if !descend(p) {
+            return
+        }
+        comma := p.pos
+        p.pos += 1
+        parse_lengths(p, comma)
+        p.depth -= 1
+    } else {
+        p.brackets -= 1
+        expect(p, .rbrack, "expected `]`")
+        parse_type(p)
+    }
+    emit(p, .array_type, at)
+}
+
 fn parse_composite_type(p: *Parser) -> void {
     at := p.pos
     kind := p.tokens.kinds[at]
@@ -1241,17 +1248,7 @@ fn parse_composite_type(p: *Parser) -> void {
     } else {
         p.pos += 1
         p.brackets += 1
-        n := parse_indices(p)
-        p.brackets -= 1
-        if p.tokens.kinds[p.pos] != .rbrack {
-            fail(p, "expected `]`")
-            return
-        }
-        p.pos += 1
-        parse_type(p)
-
-        const nodes: [5]NodeKind = .[.none, .array_type, .array2_type, .array3_type, .array4_type]
-        emit(p, nodes[n], at)
+        parse_lengths(p, at)
     }
     p.depth -= 1
 }
@@ -1334,7 +1331,7 @@ fn parse_binding(p: *Parser, nodes: BindingNodes) {
     while true {
         root := p.out.kinds[p.count - 1]
         token := bitcast(i32, p.out.tokens[p.count - 1])
-        if !(root in .{.name, .field, .deref}) and !(root in .index..=.index4) {
+        if !(root in .{.name, .field, .deref, .index}) {
             p.pos = at
             fail(p, "expected a name, a field, an element or `p.*`")
             return
