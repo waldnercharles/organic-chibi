@@ -2992,6 +2992,7 @@ enum
     WORD_SAVE_CONTEXT = 0xF9000BA0u,
     WORD_LOAD_CONTEXT = 0xF9400BA0u,
     WORD_PUSH_CONTEXT_FRAME = 0xA9BE7BFDu,
+    WORD_PUSH_FRAME = 0xA9BF7BFDu,
     WORD_POP_CONTEXT_FRAME = 0xA8C27BFDu,
     WORD_MOV_X = 0xAA0003E0u,
     MOV_REGS = 0x001F001Fu,
@@ -13028,6 +13029,401 @@ TEST_CASE(repeated_arms)
     return true;
 }
 
+static const char *const JUMPING_CALL_FUNCTIONS[] = { "chained", "parity", "turned", "stacked", "kept", "found", "failed", "emptied", "widened", "branched", "dived", "inlined", "valued", "paired", "generic", "pending" };
+
+static const CallCase JUMPING_CALL_CASES[] = {
+    { "chained", 0, 0, 38, 0 },
+    { "chained", 1, 2, 75, 0 },
+    { "chained", 2, 7, 1675, 0 },
+    { "chained", 3, 5, 973, 0 },
+    { "chained", 4, 1, 211, 0 },
+    { "chained", 5, 9, 437, 0 },
+    { "chained", 6, 3, 355, 0 },
+    { "chained", 7, 12, 947, 0 },
+    { "chained", 299993, 1, 1499962, 0 },
+    { "chained", 300003, 2, 4500076, 0 },
+    { "chained", -1, 6, -68, 0 },
+    { "chained", INT64_MIN, 3, -9223372036854774989, 0 },
+    { "chained", 9223372036854775807, 1, 9223372036854774037, 0 },
+    { "chained", 255, 1000, 582159, 0 },
+    { "chained", 13, -2, 1115, 0 },
+    { "parity", 0, 0, 21, 0 },
+    { "parity", 1, 2, 22, 0 },
+    { "parity", 2, 7, 11, 0 },
+    { "parity", 3, 5, 12, 0 },
+    { "parity", 4, 1, 11, 0 },
+    { "parity", 5, 9, 12, 0 },
+    { "parity", 6, 3, 11, 0 },
+    { "parity", 7, 12, 22, 0 },
+    { "parity", 299993, 1, 12, 0 },
+    { "parity", 300003, 2, 22, 0 },
+    { "parity", -1, 6, 22, 0 },
+    { "parity", INT64_MIN, 3, 11, 0 },
+    { "parity", 9223372036854775807, 1, 12, 0 },
+    { "parity", 255, 1000, 22, 0 },
+    { "parity", 13, -2, 22, 0 },
+    { "turned", 0, 0, 102, 0 },
+    { "turned", 1, 2, 22, 0 },
+    { "turned", 2, 7, 81, 0 },
+    { "turned", 3, 5, 43, 0 },
+    { "turned", 4, 1, 122, 0 },
+    { "turned", 5, 9, 58, 0 },
+    { "turned", 6, 3, 65, 0 },
+    { "turned", 7, 12, 13, 0 },
+    { "turned", 299993, 1, 2994454, 0 },
+    { "turned", 300003, 2, 2398393, 0 },
+    { "turned", -1, 6, -107, 0 },
+    { "turned", INT64_MIN, 3, 122, 0 },
+    { "turned", 9223372036854775807, 1, -99, 0 },
+    { "turned", 255, 1000, 3009, 0 },
+    { "turned", 13, -2, -68, 0 },
+    { "stacked", 0, 0, 68162, 0 },
+    { "stacked", 1, 2, 67987, 0 },
+    { "stacked", 2, 7, 2257, 0 },
+    { "stacked", 3, 5, 67836, 0 },
+    { "stacked", 4, 1, 68059, 0 },
+    { "stacked", 5, 9, 2201, 0 },
+    { "stacked", 6, 3, 67929, 0 },
+    { "stacked", 7, 12, 2060, 0 },
+    { "stacked", 299993, 1, 3967916, 0 },
+    { "stacked", 300003, 2, 3368009, 0 },
+    { "stacked", -1, 6, 2316, 0 },
+    { "stacked", INT64_MIN, 3, -9223372036854707921, 0 },
+    { "stacked", 9223372036854775807, 1, -9223372036854707814, 0 },
+    { "stacked", 255, 1000, 6498, 0 },
+    { "stacked", 13, -2, 1963, 0 },
+    { "kept", 0, 0, 22, 0 },
+    { "kept", 1, 2, 29, 0 },
+    { "kept", 2, 7, 12, 0 },
+    { "kept", 3, 5, 49, 0 },
+    { "kept", 4, 1, 37, 0 },
+    { "kept", 5, 9, 54, 0 },
+    { "kept", 6, 3, 36, 0 },
+    { "kept", 7, 12, 26, 0 },
+    { "kept", 299993, 1, 299870, 0 },
+    { "kept", 300003, 2, 299980, 0 },
+    { "kept", -1, 6, 224, 0 },
+    { "kept", INT64_MIN, 3, -9223372036854775781, 0 },
+    { "kept", 9223372036854775807, 1, -9223372036854775571, 0 },
+    { "kept", 255, 1000, 1478, 0 },
+    { "kept", 13, -2, 65, 0 },
+    { "found", 0, 0, -701, 0 },
+    { "found", 1, 2, 101, 0 },
+    { "found", 2, 7, 6000102, 0 },
+    { "found", 3, 5, 303, 0 },
+    { "found", 4, 1, 104, 0 },
+    { "found", 5, 9, 505, 0 },
+    { "found", 6, 3, 18000306, 0 },
+    { "found", 7, 12, 24000699, 0 },
+    { "found", 299993, 1, -691, 0 },
+    { "found", 300003, 2, -697, 0 },
+    { "found", -1, 6, 1999299, 0 },
+    { "found", INT64_MIN, 3, 17999299, 0 },
+    { "found", 9223372036854775807, 1, -701, 0 },
+    { "found", 255, 1000, 25499, 0 },
+    { "found", 13, -2, 25001299, 0 },
+    { "failed", 0, 0, 317, 0 },
+    { "failed", 1, 2, 18, 0 },
+    { "failed", 2, 7, 105, 0 },
+    { "failed", 3, 5, 162, 0 },
+    { "failed", 4, 1, 119, 0 },
+    { "failed", 5, 9, 886, 0 },
+    { "failed", 6, 3, 1435, 0 },
+    { "failed", 7, 12, 3678, 0 },
+    { "failed", 299993, 1, 60958396, 0 },
+    { "failed", 300003, 2, 276, 0 },
+    { "failed", -1, 6, 2711944450, 0 },
+    { "failed", INT64_MIN, 3, -9223372036854775505, 0 },
+    { "failed", 9223372036854775807, 1, 9223372034788534216, 0 },
+    { "failed", 255, 1000, 131077267402, 0 },
+    { "failed", 13, -2, 26284, 0 },
+    { "emptied", 0, 0, 0, 0 },
+    { "emptied", 1, 2, 180, 0 },
+    { "emptied", 2, 7, 1440430, 0 },
+    { "emptied", 3, 5, 65430, 0 },
+    { "emptied", 4, 1, 105, 0 },
+    { "emptied", 5, 9, 70190430, 0 },
+    { "emptied", 6, 3, 4180, 0 },
+    { "emptied", 7, 12, 12130737305, 0 },
+    { "emptied", 299993, 1, 7499830, 0 },
+    { "emptied", 300003, 2, 37500430, 0 },
+    { "emptied", -1, 6, 34180, 0 },
+    { "emptied", INT64_MIN, 3, -9223372036854775378, 0 },
+    { "emptied", 9223372036854775807, 1, 9223372036854775788, 0 },
+    { "emptied", 255, 1000, -7389350839215658401, 0 },
+    { "emptied", 13, -2, 7125756932017328214, 0 },
+    { "widened", 0, 0, 9, 0 },
+    { "widened", 1, 2, 7, 0 },
+    { "widened", 2, 7, 49, 0 },
+    { "widened", 3, 5, 129, 0 },
+    { "widened", 4, 1, 508, 0 },
+    { "widened", 5, 9, 1788, 0 },
+    { "widened", 6, 3, 6351, 0 },
+    { "widened", 7, 12, 22438, 0 },
+    { "widened", 299993, 1, 254191031098099594, 0 },
+    { "widened", 300003, 2, 8100126, 0 },
+    { "widened", -1, 6, 8801845897046260, 0 },
+    { "widened", INT64_MIN, 3, 4294967283, 0 },
+    { "widened", 9223372036854775807, 1, 8801847601012218, 0 },
+    { "widened", 255, 1000, 166926235345737686, 0 },
+    { "widened", 13, -2, 30690733, 0 },
+    { "branched", 0, 0, 0, 0 },
+    { "branched", 1, 2, 17, 0 },
+    { "branched", 2, 7, 49, 0 },
+    { "branched", 3, 5, 3, 0 },
+    { "branched", 4, 1, 73, 0 },
+    { "branched", 5, 9, 1225, 0 },
+    { "branched", 6, 3, 1873, 0 },
+    { "branched", 7, 12, 6694, 0 },
+    { "branched", 299993, 1, 1683015235149169, 0 },
+    { "branched", 300003, 2, 67163528602644193, 0 },
+    { "branched", -1, 6, -4022348796763774295, 0 },
+    { "branched", INT64_MIN, 3, 3, 0 },
+    { "branched", 9223372036854775807, 1, 4822027155132683320, 0 },
+    { "branched", 255, 1000, -8190611525798884119, 0 },
+    { "branched", 13, -2, 1364617, 0 },
+    { "dived", 0, 0, 1, 0 },
+    { "dived", 1, 2, 12, 0 },
+    { "dived", 2, 7, 4375, 0 },
+    { "dived", 3, 5, 605, 0 },
+    { "dived", 4, 1, 3, 0 },
+    { "dived", 5, 9, 68893, 0 },
+    { "dived", 6, 3, 111, 0 },
+    { "dived", 7, 12, 2391486, 0 },
+    { "dived", 299993, 1, 5, 0 },
+    { "dived", 300003, 2, 1498230, 0 },
+    { "dived", -1, 6, -366, 0 },
+    { "dived", INT64_MIN, 3, 27, 0 },
+    { "dived", 9223372036854775807, 1, -3, 0 },
+    { "dived", 255, 1000, 842798, 0 },
+    { "dived", 13, -2, 1544183490709864, 0 },
+    { "inlined", 0, 0, 33, 0 },
+    { "inlined", 1, 2, 196135, 0 },
+    { "inlined", 2, 7, 11975, 0 },
+    { "inlined", 3, 5, 1281027, 0 },
+    { "inlined", 4, 1, 29, 0 },
+    { "inlined", 5, 9, 14836394, 0 },
+    { "inlined", 6, 3, 1070649, 0 },
+    { "inlined", 7, 12, 74051, 0 },
+    { "inlined", 299993, 1, 2269656, 0 },
+    { "inlined", 300003, 2, 62561362272, 0 },
+    { "inlined", -1, 6, -160, 0 },
+    { "inlined", INT64_MIN, 3, -9223372036854120376, 0 },
+    { "inlined", 9223372036854775807, 1, 9223372036854775613, 0 },
+    { "inlined", 255, 1000, 11045, 0 },
+    { "inlined", 13, -2, -87325, 0 },
+    { "valued", 0, 0, 0, 0 },
+    { "valued", 1, 2, 5767, 0 },
+    { "valued", 2, 7, 147, 0 },
+    { "valued", 3, 5, 315, 0 },
+    { "valued", 4, 1, 29824, 0 },
+    { "valued", 5, 9, 17129858, 0 },
+    { "valued", 6, 3, 63, 0 },
+    { "valued", 7, 12, 756, 0 },
+    { "valued", 299993, 1, 60544, 0 },
+    { "valued", 300003, 2, 126, 0 },
+    { "valued", -1, 6, 378, 0 },
+    { "valued", INT64_MIN, 3, 89406, 0 },
+    { "valued", 9223372036854775807, 1, 63, 0 },
+    { "valued", 255, 1000, 63000, 0 },
+    { "valued", 13, -2, -121085, 0 },
+    { "paired", 0, 0, 5, 0 },
+    { "paired", 1, 2, 327699, 0 },
+    { "paired", 2, 7, 535772, 0 },
+    { "paired", 3, 5, 394491, 0 },
+    { "paired", 4, 1, -196620, 0 },
+    { "paired", 5, 9, 378680, 0 },
+    { "paired", 6, 3, 393420, 0 },
+    { "paired", 7, 12, -7300177, 0 },
+    { "paired", 299993, 1, 1883010, 0 },
+    { "paired", 300003, 2, 3093254, 0 },
+    { "paired", -1, 6, 1311978, 0 },
+    { "paired", INT64_MIN, 3, -9223372036854579161, 0 },
+    { "paired", 9223372036854775807, 1, 9223372036853465071, 0 },
+    { "paired", 255, 1000, -910467, 0 },
+    { "paired", 13, -2, 5713478916019723, 0 },
+    { "generic", 0, 0, 121, 0 },
+    { "generic", 1, 2, 358, 0 },
+    { "generic", 2, 7, 583, 0 },
+    { "generic", 3, 5, 916, 0 },
+    { "generic", 4, 1, 1073, 0 },
+    { "generic", 5, 9, 3292, 0 },
+    { "generic", 6, 3, 3955, 0 },
+    { "generic", 7, 12, 27992, 0 },
+    { "generic", 299993, 1, -1270932924404, 0 },
+    { "generic", 300003, 2, -20402, 0 },
+    { "generic", -1, 6, -4014877075834622, 0 },
+    { "generic", INT64_MIN, 3, 119, 0 },
+    { "generic", 9223372036854775807, 1, -926510094429128, 0 },
+    { "generic", 255, 1000, -617982232982085724, 0 },
+    { "generic", 13, -2, -2388398, 0 },
+    { "pending", 0, 0, 45, 0 },
+    { "pending", 1, 2, 10, 0 },
+    { "pending", 2, 7, 76, 0 },
+    { "pending", 3, 5, 36, 0 },
+    { "pending", 4, 1, 93, 0 },
+    { "pending", 5, 9, 26, 0 },
+    { "pending", 6, 3, 28, 0 },
+    { "pending", 7, 12, 188, 0 },
+    { "pending", 299993, 1, 1199953, 0 },
+    { "pending", 300003, 2, 2099988, 0 },
+    { "pending", -1, 6, -124, 0 },
+    { "pending", INT64_MIN, 3, -9223372036854775713, 0 },
+    { "pending", 9223372036854775807, 1, 60, 0 },
+    { "pending", 255, 1000, 9660, 0 },
+    { "pending", 13, -2, 37, 0 },
+};
+
+TEST_CASE(jumping_calls)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, JUMPING_CALLS));
+    for (size_t k = 0; k < sizeof JUMPING_CALL_CASES / sizeof JUMPING_CALL_CASES[0]; k++) {
+        CallCase t = JUMPING_CALL_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, JUMPING_CALL_FUNCTIONS, sizeof JUMPING_CALL_FUNCTIONS / sizeof JUMPING_CALL_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
+static u32
+count_frames(Program *p, const char *name)
+{
+#if defined(__aarch64__)
+    return count_words(p, name, WORD_PUSH_FRAME, 0) + count_words(p, name, WORD_PUSH_CONTEXT_FRAME, 0);
+#else
+    return count_pairs(p, name, 0x55, 0x48);
+#endif
+}
+
+TEST_CASE(long_chains)
+{
+    const char *text = "struct Ins { op: u8, n: i32 }\n"
+                       "const HANDLERS: [2]fn(ip: [*]Ins, left: int, sum: int) -> int = .[op_add, op_back]\n"
+                       "fn op_add(ip: [*]Ins, left: int, sum: int) -> int {\n"
+                       "    @tail return HANDLERS[ip[1].op](ip + 1, left, sum +% int(ip[0].n))\n"
+                       "}\n"
+                       "fn op_back(ip: [*]Ins, left: int, sum: int) -> int {\n"
+                       "    if left == 0 {\n"
+                       "        return sum\n"
+                       "    }\n"
+                       "    @tail return HANDLERS[0](ip - 1, left - 1, sum)\n"
+                       "}\n"
+                       "fn handled(a: int, b: int) -> int {\n"
+                       "    code := Ins.[.{ 0, 3 }, .{ 1, 0 }]\n"
+                       "    return op_add(code[0..].ptr, a, b)\n"
+                       "}\n"
+                       "fn spread(left: int, a: int, b: int, c: int, d: int, e: int, f: int, g: int, x: f64, text: string) -> int {\n"
+                       "    if left == 0 {\n"
+                       "        return a +% 2 *% b +% 3 *% c +% 5 *% d +% 7 *% e +% 11 *% f +% 13 *% g +% int(x) +% text.len\n"
+                       "    }\n"
+                       "    half := half_of(left)\n"
+                       "    @tail return spread(left - 1, b, c, d, e, f, g, a +% half, x + 1.0, text)\n"
+                       "}\n"
+                       "@noinline fn half_of(n: int) -> int => n / 2\n"
+                       "fn stacked(a: int, b: int) -> int => spread(a, b, 1, 2, 3, 4, 5, 6, 0.5, \"text\")\n";
+    Program p;
+    REQUIRE(build(&p, text));
+    REQUIRE(count_frames(&p, "op_add") == 0);
+    REQUIRE(count_frames(&p, "op_back") == 0);
+    REQUIRE(count_frames(&p, "handled") == 1);
+    REQUIRE(((I2 *)fn(&p, "handled"))(CONTEXT, 5000000, 1) == 15000004);
+    REQUIRE(((I2 *)fn(&p, "stacked"))(CONTEXT, 3000000, 1) == 13500010071533);
+    release_program(&p);
+    return true;
+}
+
+static const char *const JUMPING_ARGUMENT_FUNCTIONS[] = { "marched", "stepped", "hopped", "sunk", "sparsely" };
+
+static const CallCase JUMPING_ARGUMENT_CASES[] = {
+    { "marched", 0, 0, 20, 0 },
+    { "marched", 1, 2, 75, 0 },
+    { "marched", -1, 1, 29, 0 },
+    { "marched", 5, 13, 14246709, 0 },
+    { "marched", -7, 30, 45867463, 0 },
+    { "marched", 1000, -1000, -197655, 0 },
+    { "marched", 12345678901, 987, 8219809, 0 },
+    { "marched", 4611686018427387904, 3, 245, 0 },
+    { "marched", INT64_MIN, 9223372036854775807, -9223372036734281767, 0 },
+    { "marched", 31, 63, 155814425, 0 },
+    { "marched", 14, 15, 129324137, 0 },
+    { "marched", 77, -12, 651, 0 },
+    { "stepped", 0, 0, -12, 0 },
+    { "stepped", 1, 2, -52, 0 },
+    { "stepped", -1, 1, -1, 0 },
+    { "stepped", 5, 13, -63, 0 },
+    { "stepped", -7, 30, -210, 0 },
+    { "stepped", 1000, -1000, -5054, 0 },
+    { "stepped", 12345678901, 987, -81065149955, 0 },
+    { "stepped", 4611686018427387904, 3, 4611686018427387950, 0 },
+    { "stepped", INT64_MIN, 9223372036854775807, 54, 0 },
+    { "stepped", 31, 63, 287, 0 },
+    { "stepped", 14, 15, 85, 0 },
+    { "stepped", 77, -12, 695, 0 },
+    { "hopped", 0, 0, 0, 0 },
+    { "hopped", 1, 2, 7, 0 },
+    { "hopped", -1, 1, 17626601, 0 },
+    { "hopped", 5, 13, -2050, 0 },
+    { "hopped", -7, 30, 342774, 0 },
+    { "hopped", 1000, -1000, 2017883, 0 },
+    { "hopped", 12345678901, 987, -133528, 0 },
+    { "hopped", 4611686018427387904, 3, 3, 0 },
+    { "hopped", INT64_MIN, 9223372036854775807, 9223372036854775807, 0 },
+    { "hopped", 31, 63, 158532071, 0 },
+    { "hopped", 14, 15, -9690010, 0 },
+    { "hopped", 77, -12, -932567, 0 },
+    { "sunk", 0, 0, 12709749, 0 },
+    { "sunk", 1, 2, 169485266839, 0 },
+    { "sunk", -1, 1, 9171731955081, 0 },
+    { "sunk", 5, 13, -7807903372483368136, 0 },
+    { "sunk", -7, 30, -6449163540897034297, 0 },
+    { "sunk", 1000, -1000, 8046354993273472347, 0 },
+    { "sunk", 12345678901, 987, -2924316791830685473, 0 },
+    { "sunk", 4611686018427387904, 3, -4611686018427384210, 0 },
+    { "sunk", INT64_MIN, 9223372036854775807, 6491169655382257539, 0 },
+    { "sunk", 31, 63, -928519273039220303, 0 },
+    { "sunk", 14, 15, -5669185909953712691, 0 },
+    { "sunk", 77, -12, 6018233243852087963, 0 },
+    { "sparsely", 0, 0, 19, 0 },
+    { "sparsely", 1, 2, -30, 0 },
+    { "sparsely", -1, 1, -21, 0 },
+    { "sparsely", 5, 13, 39, 0 },
+    { "sparsely", -7, 30, 358, 0 },
+    { "sparsely", 1000, -1000, -938, 0 },
+    { "sparsely", 12345678901, 987, 37037038672, 0 },
+    { "sparsely", 4611686018427387904, 3, 4611686018427387877, 0 },
+    { "sparsely", INT64_MIN, 9223372036854775807, -9223372036854775797, 0 },
+    { "sparsely", 31, 63, 394, 0 },
+    { "sparsely", 14, 15, 181, 0 },
+    { "sparsely", 77, -12, 42, 0 },
+};
+
+TEST_CASE(jumping_arguments)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, JUMPING_ARGUMENTS));
+    for (size_t k = 0; k < sizeof JUMPING_ARGUMENT_CASES / sizeof JUMPING_ARGUMENT_CASES[0]; k++) {
+        CallCase t = JUMPING_ARGUMENT_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, JUMPING_ARGUMENT_FUNCTIONS, sizeof JUMPING_ARGUMENT_FUNCTIONS / sizeof JUMPING_ARGUMENT_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -13163,6 +13559,9 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(jumping_arguments);
+    RUN_TEST_CASE(jumping_calls);
+    RUN_TEST_CASE(long_chains);
     RUN_TEST_CASE(repeated_arms);
     RUN_TEST_CASE(jumps_between_arms);
     RUN_TEST_CASE(undefined_marks);

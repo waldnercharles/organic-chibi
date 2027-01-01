@@ -829,6 +829,54 @@ TEST_CASE(marks_undefined_memory_with_checks)
     return true;
 }
 
+TEST_CASE(jumping_returns)
+{
+    const char *source = "struct Pair { a: int, b: u8 }\n"
+                         "struct Big { a: [4]int }\n"
+                         "const HANDLERS: [1]fn(n: int, p: Pair, b: Big) -> int = .[step]\n"
+                         "fn step(n: int, p: Pair, b: Big) -> int {\n"
+                         "    if n == 0 {\n"
+                         "        return p.a\n"
+                         "    }\n"
+                         "    if n > 9 {\n"
+                         "        @tail return HANDLERS[0](n - 1, p, b)\n"
+                         "    }\n"
+                         "    @tail return last(n, p, b)\n"
+                         "}\n"
+                         "@inline fn last(n: int, p: Pair, b: Big) -> int {\n"
+                         "    return n + plain(b)\n"
+                         "}\n"
+                         "fn plain(b: Big) -> int {\n"
+                         "    return b.a[1]\n"
+                         "}\n"
+                         "export fn run(n: int) -> int {\n"
+                         "    return step(n, .{ 1, 2 }, .{ .[1, 2, 3, 4] })\n"
+                         "}\n";
+    for (int release_fast = 0; release_fast < 2; release_fast++) {
+        REQUIRE(count_in_c(source, release_fast, "CHIBI_TAIL return ") == 2);
+        REQUIRE(count_in_c(source, release_fast, "CHIBI_UNKNOWN(f_);") == 1);
+        REQUIRE(count_in_c(source, release_fast, "CHIBI_PLAIN_RETURN; return ") == 2);
+        REQUIRE(count_in_c(source, release_fast, "CHIBI_FN CHIBI_JUMPS ") == 2);
+        REQUIRE(count_in_c(source, release_fast, "CHIBI_LEND(struct b_Big, ") == 2);
+    }
+
+    const char *apart = "struct Three { a: u8, b: u8, c: u8 }\n"
+                        "export fn step(a: int, b: int, c: int, d: int, t: Three) -> int {\n"
+                        "    if a == 0 {\n"
+                        "        return t.a\n"
+                        "    }\n"
+                        "    @tail return step(a - 1, b, c, d, .{ t.b, t.c, t.a })\n"
+                        "}\n"
+                        "export fn few(a: int, t: Three) -> int {\n"
+                        "    if a == 0 {\n"
+                        "        return t.a\n"
+                        "    }\n"
+                        "    @tail return few(a - 1, .{ t.b, t.c, t.a })\n"
+                        "}\n";
+    REQUIRE(count_in_c(apart, false, "CHIBI_APART(a") == 1);
+    return true;
+}
+
 TEST_CASE(jumps_from_arm_to_arm)
 {
     const char *known = "enum Op: u8 { add, sub, twice, stop }\n"
@@ -1168,7 +1216,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 1319,
+    GRID_FUNCTIONS = 1340,
 };
 
 static const char *
@@ -3219,6 +3267,7 @@ TEST_SUITE(c_source_tests)
     RUN_TEST_CASE(writes_enum_constants);
     RUN_TEST_CASE(writes_zero_padding);
     RUN_TEST_CASE(marks_undefined_memory_with_checks);
+    RUN_TEST_CASE(jumping_returns);
     RUN_TEST_CASE(jumps_from_arm_to_arm);
     RUN_TEST_CASE(drops_bounds_in_release_fast);
     RUN_TEST_CASE(drops_checks_in_release_fast);

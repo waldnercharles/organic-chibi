@@ -2556,6 +2556,88 @@ fn store_arg(e: *Emit, at: u32, x: u32, info: Info, word: u32) {
     move_reg(&e.as, d, if t.is_float() then 0 else RAX, t.is_float())
 }
 
+@noinline fn clear_arguments(e: *Emit, plan: [*]u32, args: [*]u32) -> u32 {
+    entries := plan + PLAN_HEAD
+    ints: u32 = 0
+    floats: u32 = 0
+    for j in u32(1)..=plan[PLAN_NAMED] {
+        p := entries[j - 1]
+        cls := p >> PLAN_CLASS
+        at := p & PLAN_AT
+        if cls == ARG_STRUCT {
+            words := struct_class(e, e.ir.ops[e.fn.first + args[j]].type)
+            i := at & 255
+            f := at >> 8
+            for k in 0..words & CLASS_WORDS {
+                if word_is_int(words, k) {
+                    ints |= 1 << u32(INT_ARG_REGS[i])
+                    i += 1
+                } else {
+                    floats |= 1 << f
+                    f += 1
+                }
+            }
+            e.stand_aside(args[j], ints, floats)
+            continue
+        }
+        if p & STACK_ARG {
+            continue
+        }
+
+        e.stand_aside(args[j], ints, floats)
+        if cls == ARG_FLOAT {
+            floats |= 1 << at
+            continue
+        }
+        ints |= 1 << u32(INT_ARG_REGS[at])
+        if cls == ARG_WIDE {
+            ints |= 1 << u32(INT_ARG_REGS[at + 1])
+        }
+    }
+    return ints
+}
+
+@noinline pub fn select_tail(e: *Emit, i: u32, n: *jit.Native) -> u32 {
+    call := e.ir.ops[e.fn.first + i + 1]
+    args := e.ir.extra.ptr + e.fn.first_extra + call.b
+    plan := plan_of(e, e.callee_type(i + 1))
+    hidden := plan[PLAN_HIDDEN]
+    named := call.kind == .call
+
+    e.copied = 0
+    e.callee = if named then call.a else 0
+    if plan[PLAN_STACK] != 0 {
+        select_store_args(e, plan, args)
+    }
+    ints := clear_arguments(e, plan, args)
+    if !named {
+        e.stand_aside(call.a, ints | 1 << RDI | 1 << RSI, 0)
+    }
+    _ = pass_args(e, plan, args)
+    assert(e.copied == 0)
+
+    if e.c.changes_context and !e.keeps_context() {
+        rm(&e.as, OP_MOV_R_RM, 1, if hidden != 0 then RSI else RDI, RBP, -8)
+        e.context_saved = true
+    } else if e.c.changes_context and hidden != 0 {
+        mov_rr(&e.as, 1, RSI, RDI)
+    }
+    if hidden != 0 {
+        rm(&e.as, OP_MOV_R_RM, 1, RDI, RSP, bitcast(i32, e.result_at))
+    }
+    reg := if named then NO_VALUE else e.jump_register(call.a, SCRATCH)
+    for w in 0..plan[PLAN_STACK] {
+        rm(&e.as, OP_MOV_R_RM, 1, SCRATCH2, RSP, bitcast(i32, 8 * w))
+        rm(&e.as, OP_MOV_RM_R, 1, SCRATCH2, RBP, bitcast(i32, 16 + 8 * w))
+    }
+
+    e.jumps.push(.{ .at = here(&e.as), .decl = call.a, .reg = reg })
+    e.as.at[0:JUMP_BYTES] = OP_INT3
+    e.as.at += JUMP_BYTES
+
+    return ir.return_after(e.ir.ops[e.fn.first..], i)
+}
+
 @noinline fn load_pair(e: *Emit, i: u32, p: u32, at: i32, t: Info) {
     d0 := half_result(e, i, 0, t)
     d1 := half_result(e, i, 1, e.info[TypeId.i64])
@@ -2779,7 +2861,7 @@ pub fn pin_locals(e: *Emit) {
     e.saved_float = 0
     e.slots = e.function_slots()
 
-    cheap: u32 = if fn_.calls == 0 then 128 else 0
+    cheap: u32 = if fn_.calls == 0 and (fn_.tails == 0 or !e.c.changes_context) then 1 << RDI else 0
     kept := if fn_.calls == 0 then keep_params(e) else 0
     lists: [2][]u32 = undefined
     counted: [2]u32 = .[0, 0]
@@ -2902,7 +2984,7 @@ pub fn begin_function(e: *Emit, code: [*]u8) {
     hidden := u32(e.result_at != NO_VALUE)
     if hidden != 0 {
         rm(&e.as, OP_MOV_RM_R, 1, RDI, RSP, bitcast(i32, e.result_at))
-        if fn_.calls != 0 {
+        if fn_.calls + fn_.tails != 0 {
             mov_rr(&e.as, 1, RDI, RSI)
         }
     }
@@ -4322,19 +4404,8 @@ fn take_signs(e: *Emit) {
     leave_routine(as, R8, R9, RDX)
 }
 
-pub fn finish_function(e: *Emit, code: [*]u8) -> u32 {
-    fn_ := e.fn
-    nsaves := u32(bits.count_ones(e.saved_int))
-    frame := e.locals + e.spill_max
-    if frame == 0 and nsaves & 1 != 0 {
-        e.context_saved = true
-    }
-    pushes := nsaves + u32(e.context_saved)
-    frame += (16 - (frame + 8 * pushes) % 16) % 16
-    record := fn_.calls != 0 or frame != 0 or pushes != 0 or e.wide_record
-
-    jit.patch(&e.as, e.epilogue, here(&e.as))
-    if nsaves != 0 and frame != 0 {
+@inline fn leave_frame(e: *Emit, frame: u32, pushes: u32, record: bool) {
+    if e.saved_int != 0 and frame != 0 {
         lea(&e.as, RSP, RBP, -bitcast(i32, 8 * pushes))
     }
     for k in u32(0)..16 {
@@ -4346,6 +4417,39 @@ pub fn finish_function(e: *Emit, code: [*]u8) -> u32 {
     if record {
         put(&e.as, OP_LEAVE)
     }
+}
+
+@noinline fn place_jumps(e: *Emit, n: *jit.Native, frame: u32, pushes: u32, record: bool) {
+    end := e.as.at
+    for jump in e.jumps {
+        e.as.at = e.as.code + jump.at
+        leave_frame(e, frame, pushes, record)
+        if jump.reg != NO_VALUE {
+            jump_reg(&e.as, jump.reg)
+        } else {
+            branch_through(&e.as, GROUP5_JUMP, bitcast(u64, n.entries + jump.decl))
+        }
+        assert(here(&e.as) <= jump.at + JUMP_BYTES)
+    }
+    e.as.at = end
+}
+
+pub fn finish_function(e: *Emit, code: [*]u8, n: *jit.Native) -> u32 {
+    fn_ := e.fn
+    nsaves := u32(bits.count_ones(e.saved_int))
+    frame := e.locals + e.spill_max
+    if frame == 0 and nsaves & 1 != 0 {
+        e.context_saved = true
+    }
+    pushes := nsaves + u32(e.context_saved)
+    frame += (16 - (frame + 8 * pushes) % 16) % 16
+    record := fn_.calls != 0 or frame != 0 or pushes != 0 or e.wide_record
+
+    if e.jumps.len != 0 {
+        place_jumps(e, n, frame, pushes, record)
+    }
+    jit.patch(&e.as, e.epilogue, here(&e.as))
+    leave_frame(e, frame, pushes, record)
     e.popped = here(&e.as)
     put(&e.as, OP_RET)
     if e.products != 0 {

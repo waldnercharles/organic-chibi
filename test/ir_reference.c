@@ -1500,6 +1500,7 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                 continue;
             case IR_REPEAT: i = a + 1; continue;
             case IR_NOP:
+            case IR_TAIL:
             case IR_SET_CONTEXT: break;
             case IR_SWITCH: {
                 const u32 *x = ir->extra.ptr + fn->first_extra + b;

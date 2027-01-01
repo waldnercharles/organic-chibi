@@ -1212,7 +1212,7 @@ fn end_before_literal(c: *Checker, file: u32, first: u32, last: u32) {
         next := kinds[i + 1]
         loops += u32(kind in .{.while, .for})
         loops -= u32(kind in .{.while_start, .for_start})
-        leaves := kind == .block and (kinds[i - 1] in .{.return, .return_value} or kinds[i - 1] == .break and loops == 0)
+        leaves := kind == .block and (kinds[i - 1] in .{.return, .return_value, .return_tail} or kinds[i - 1] == .break and loops == 0)
         if leaves or kind == .fn_literal {
             first := opening_node(kinds, i)
             if kind == .fn_literal {

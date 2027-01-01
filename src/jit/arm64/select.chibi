@@ -1905,7 +1905,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
     memory(&e.as, store_op(info, r), scale, r, place & ~u32(check.PLACE_STACK), X16)
 }
 
-@noinline fn pass_args(e: *Emit, args: [*]u32, ints: u32, named: u32) {
+@noinline fn pass_args(e: *Emit, args: [*]u32, ints: u32, named: u32) -> u32 {
     at := check.ArgCursor.{ .ints = ints, .floats = 0, .stack = 0 }
     e.copied = 0
     for j in u32(1)..=named {
@@ -1932,6 +1932,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
         stack_arg(e, args[j], e.operand_info(args[j]), &at, check.PLACE_APPLE | check.PLACE_VARIADIC)
     }
     assert(at.stack <= e.fn.stack_args)
+    return at.stack
 }
 
 @noinline pub fn by_pointer(e: *Emit, type: TypeId) -> u32 {
@@ -2015,7 +2016,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
         named = e.c.lists[e.c.types[fn_].arg0]
     }
     e.callee = if kind == .call then a else 0
-    pass_args(e, args, ints, named)
+    _ = pass_args(e, args, ints, named)
     e.save_for_call(~e.free_int & INT_POOL)
     e.save_for_call(~e.free_float & FLOAT_POOL, .fl = true)
     if t.memory or e.c.fails_apart(type) {
@@ -2034,9 +2035,7 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
         put(&e.as, Jump.{ .op = .blr, .rn = e.fetch(a, X16) })
         e.release(a)
     } else {
-        entry := bitcast(u64, n.entries + a)
-        adrp(&e.as, X16, entry)
-        put(&e.as, LoadStore.{ .op = .ldrx, .rt = X16, .rn = X16, .offset = u12((entry & 4095) >> 3) })
+        load_entry(e, n, a)
         put(&e.as, Jump.{ .op = .blr, .rn = X16 })
     }
 
@@ -2059,6 +2058,70 @@ fn move_lanes(e: *Emit, d: u5, x: u32) {
             mov(&e.as, true, d, 0)
         }
     }
+}
+
+fn load_entry(e: *Emit, n: *jit.Native, decl: u32) {
+    entry := bitcast(u64, n.entries + decl)
+    adrp(&e.as, X16, entry)
+    put(&e.as, LoadStore.{ .op = .ldrx, .rt = X16, .rn = X16, .offset = u12((entry & 4095) >> 3) })
+}
+
+@noinline fn clear_arguments(e: *Emit, args: [*]u32) -> u32 {
+    used: [2]u32 = .[check.FIRST_INT_ARG, 0]
+    taken: [2]u32 = .[0, 0]
+    for j in u32(1)..=args[0] {
+        info := e.operand_info(args[j])
+        if !info.memory {
+            e.stand_aside(args[j], taken[0], taken[1])
+        }
+        fl := int(info.is_float())
+        count: u32 = 1
+        if info.memory and !info.is_vector() {
+            regs := e.c.struct_regs(e.ir.ops[e.fn.first + args[j]].type)
+            fl = int(regs.float)
+            count = u32(regs.count)
+        }
+        taken[fl] |= ((1 << count) - 1) << min(used[fl], 8) & ARGUMENTS
+        used[fl] += count
+        if info.memory {
+            e.stand_aside(args[j], taken[0], taken[1])
+        }
+    }
+    return taken[0]
+}
+
+@noinline pub fn select_tail(e: *Emit, i: u32, n: *jit.Native) -> u32 {
+    call := e.ir.ops[e.fn.first + i + 1]
+    args := e.ir.extra.ptr + e.fn.first_extra + call.b
+    named := call.kind == .call
+
+    e.callee = if named then call.a else 0
+    ints := clear_arguments(e, args)
+    if !named {
+        e.stand_aside(call.a, ints | 1, 0)
+    }
+    bytes := pass_args(e, args, check.FIRST_INT_ARG, args[0])
+    assert(e.copied == 0)
+    e.wide_record = e.wide_record or bytes != 0
+    for w in 0..(bytes + 7) / 8 {
+        memory(&e.as, .ldrx, 3, X17, 8 * w, X17)
+        memory_at(&e.as, .strx, 3, X17, X29, 32 + 8 * w, X8)
+    }
+
+    if e.result_at != NO_VALUE {
+        memory(&e.as, .ldrx, 3, X8, e.result_at, X8)
+    }
+    if e.c.changes_context and !e.keeps_context() {
+        put(&e.as, LoadStore.{ .op = .ldrx, .rt = 0, .rn = X29, .offset = 2 })
+        e.context_saved = true
+    }
+    reg := if named then NO_VALUE else e.jump_register(call.a, X16)
+
+    e.jumps.push(.{ .at = here(&e.as), .decl = call.a, .reg = reg })
+    e.as.at[0:JUMP_WORDS] = 0
+    e.as.at += JUMP_WORDS
+
+    return ir.return_after(e.ir.ops[e.fn.first..], i)
 }
 
 fn pair_memory(e: *Emit, op: PairOp, first: u5, second: u5, base: u5, offset: u32) {
@@ -2247,7 +2310,7 @@ pub fn pin_locals(e: *Emit) {
     cheap: [2]u32 = .[0, 0]
     first: u32 = 0
     if fn_.calls == 0 {
-        cheap[0] = ARGUMENTS
+        cheap[0] = if fn_.tails != 0 and e.c.changes_context then ARGUMENTS & ~u32(1) else ARGUMENTS
         cheap[1] = ARGUMENTS
         used: [2]u32 = .[check.FIRST_INT_ARG, 0]
         for p in 0..fn_.nparams {
@@ -3698,15 +3761,7 @@ pub fn select_return_value(e: *Emit, type: TypeId, a: u32, b: u32) {
     as.at = as.code + singles + (as.literals.len - wide)
 }
 
-pub fn finish_function(e: *Emit, code: [*]u32) -> u32 {
-    fn_ := e.fn
-    saves: [13]u32 = undefined
-    nsaves := callee_words(saves[0..].ptr, false, e.saved_int, e.saved_float)
-    frame := (16 * nsaves + e.locals + e.spill_max + 15) & ~u32(15)
-    record := fn_.calls != 0 or frame != 0 or e.wide_record
-    assert(frame != 0 or e.divisions | e.products == 0)
-    wide := e.context_saved or e.wide_record
-    jit.patch(&e.as, e.epilogue, here(&e.as))
+@inline fn leave_frame(e: *Emit, frame: u32, record: bool, wide: bool) {
     e.as.at = e.as.at + callee_words(e.as.at, true, e.saved_int, e.saved_float)
     if record {
         if frame != 0 {
@@ -3714,6 +3769,35 @@ pub fn finish_function(e: *Emit, code: [*]u32) -> u32 {
         }
         put(&e.as, if wide then POP_CONTEXT_FRAME else POP_FRAME)
     }
+}
+
+@noinline fn place_jumps(e: *Emit, n: *jit.Native, frame: u32, record: bool, wide: bool) {
+    end := e.as.at
+    for jump in e.jumps {
+        e.as.at = e.as.code + jump.at
+        leave_frame(e, frame, record, wide)
+        if jump.reg == NO_VALUE {
+            load_entry(e, n, jump.decl)
+        }
+        put(&e.as, Jump.{ .op = .br, .rn = if jump.reg != NO_VALUE then u5(jump.reg) else X16 })
+        assert(here(&e.as) <= jump.at + JUMP_WORDS)
+    }
+    e.as.at = end
+}
+
+pub fn finish_function(e: *Emit, code: [*]u32, n: *jit.Native) -> u32 {
+    fn_ := e.fn
+    saves: [13]u32 = undefined
+    nsaves := callee_words(saves[0..].ptr, false, e.saved_int, e.saved_float)
+    frame := (16 * nsaves + e.locals + e.spill_max + 15) & ~u32(15)
+    record := fn_.calls != 0 or frame != 0 or e.wide_record
+    assert(frame != 0 or e.divisions | e.products == 0)
+    wide := e.context_saved or e.wide_record
+    if e.jumps.len != 0 {
+        place_jumps(e, n, frame, record, wide)
+    }
+    jit.patch(&e.as, e.epilogue, here(&e.as))
+    leave_frame(e, frame, record, wide)
     e.popped = here(&e.as)
     put(&e.as, RET)
     e.stubs = here(&e.as)

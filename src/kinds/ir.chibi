@@ -116,6 +116,7 @@ pub const IR_ROWS := IrRow.[
     .{ .name = "exit", .uses = USES_TARGET | USES_LEAVE },
     .{ .name = "repeat", .uses = USES_TARGET },
     .{ .name = "nop" },
+    .{ .name = "tail" },
     .{ .name = "set_context" },
     .{ .name = "switch", .uses = USES_A },
     .{ .name = "case" },

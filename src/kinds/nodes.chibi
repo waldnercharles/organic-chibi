@@ -198,6 +198,7 @@ pub const NODE_ROWS := NodeRow.[
     .{ .name = "while", .shape = .node, .arity = 4, .label = "while" },
     .{ .name = "return", .shape = .node },
     .{ .name = "return_value", .shape = .node, .arity = 2, .label = "return" },
+    .{ .name = "return_tail", .shape = .node, .arity = 2, .label = "@tail return" },
     .{ .name = "break", .shape = .node },
     .{ .name = "break_label", .shape = .node, .label = "break", .shows_name = true, .scoped = true },
     .{ .name = "break_value", .shape = .node, .arity = 2, .label = "break", .shows_name = true, .scoped = true },

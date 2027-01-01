@@ -7117,7 +7117,7 @@ fn c_add_members(c: *Checker, k: u32, bound: []CBound) {
         text[0:n.len] = n.text[0:n.len]
         args: [3]u64 = .[bitcast(u64, text), u64(n.len), u64(u8(item.kind))]
         e.steps = 0
-        failure = e.eval_run(f, maps, args[0..].ptr, result[0..].ptr)
+        failure = e.eval_chain(f, maps, args[0..].ptr, result[0..].ptr)
     }
 
     kind: kinds.DiagnosticKind = .c_naming

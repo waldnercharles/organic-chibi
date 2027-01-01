@@ -138,6 +138,7 @@ typedef struct
     bool indirect;
     u8 writes;
     u32 fixed_ops;
+    u32 tails;
 } IrFunc;
 
 typedef struct

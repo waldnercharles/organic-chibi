@@ -770,7 +770,7 @@ fn op_add(m: *Machine, pc: int) -> Status {
 **The calling convention.** Section 6.1 measured 8–20% more cycles per operation without `preserve_none`. CPython marks its handlers with it. Odin (2026) and Zig 0.17 let programs do the same, with `"preserve/none"` and with `x86_64_preserve_none` and `aarch64_preserve_none`. [adopt-or-settle.md](adopt-or-settle.md) 2.7 recommends the C convention for every chibi function, so that any function can be a C callback. A handler would need one opt-in exception. Every vendor still calls `preserve_none`'s rules unstable.
 
 **Recommendation:**
-- Adopt guaranteed tail calls, spelled `@tail return f(x)` (option C), with rules 1–4. The owner agreed to the spelling on 2026-11-12; the rules are still open (question 8). `@tail` is the first attribute, and the rest of the attribute design is open ([adopt-or-settle.md](adopt-or-settle.md) 3.8).
+- Adopt guaranteed tail calls, spelled `@tail return f(x)` (option C), with rules 1–4. The owner agreed to the spelling on 2026-11-12. **Built 2027-01-01** with these rules and a few stricter ones ([../decisions.md](../decisions.md)). `@tail` is the first attribute, and the rest of the attribute design is open ([adopt-or-settle.md](adopt-or-settle.md) 3.8).
 - Add an opt-in register-heavy convention for handlers, spelled once the attribute syntax is decided.
 - Debug builds keep the guarantee, because an interpreter needs it to run at all. Their stack traces lose the frames that tail calls replaced, as Lua and Rust's RFC document.
 
@@ -1661,7 +1661,7 @@ The work goes in this order, and each step is measured before the next starts (t
          - Only a function with a body takes a mark, because an `extern fn`'s body is C's to compile, and only one mark, because the two contradict each other.
          - The C backend doesn't write C's `inline` beside `always_inline`. GCC warns that such a function "might not be inlinable", which `chibi build` hides with `-w`, but with `-DCHIBI_FN=`, as the tests compile, a C `inline` definition would give no symbol to the functions that clang can't inline, such as a recursive one. Since 2026-12-22 an `@inline` function whose calls to `@inline` functions lead back to itself is written without `always_inline`, because GCC refuses such a call ("inlining failed in call to 'always_inline'"), so the program didn't build with it. The functions around it still inline up to that one call.
        - Hand-off: no IR change. `NODE_INLINE` and `NODE_NOINLINE` follow `NODE_EXTERN`, so the node kinds after them shift by two, and the builtin names after `tail` shift by two.
-       - Not built yet: `@tail` and its rules (question 8), attributes with arguments, such as `@align(16)`, and attributes on blocks, other declarations and statements.
+       - Not built yet: attributes with arguments, such as `@align(16)`, and attributes on blocks, other declarations and statements.
      - **3k.11 Release-fast builds: built 2026-11-22,** as the Integer overflow row and the Casts row of 2026-11-10 decided, for the translator: the compiler's C has no overflow, shift, range or alignment checks, and the translated compiler ran them in every build ([translator.md](translator.md#speed-of-the-translated-compiler)).
        - What works: `chibi build --release-fast` and `chibi c --release-fast`. The flag sets `release_fast` in the checker, which then writes the unchecked form of each operation that has one, so the IR says what runs and the backends don't change. In a release-fast build:
          - `+`, `-`, `*` and prefix `-` on integers, with their assignment forms, become `+%`, `-%`, `*%` and `-%`, the IR's `add-wrap`, `sub-wrap`, `mul-wrap` and `neg-wrap`. Floats don't change, and a constant expression that overflows is still an error.
@@ -2101,7 +2101,7 @@ Decided by the owner on 2026-11-12, and recorded in decisions.md:
 - **3. Shadowing** (section 2.2): option C, the rule of D, C# and Java. A local may not hide another local or parameter of the same function, may reuse package and predeclared names, and builtin type names such as `int` stay reserved.
 - **4. Order of checking** (section 3): each phase of a declaration claimed on demand, with declaration jobs queued before bodies and no barrier.
 - **5. The IR's shape** (sections 5 and 5.5): explicit operands in program order, locals in slots, and every value used once.
-- **8. Guaranteed tail calls** (section 6.2): written `@tail return f(x)`. Their rules are still open (question 8 below).
+- **8. Guaranteed tail calls** (section 6.2): written `@tail return f(x)`. Built 2027-01-01 with the rules of question 8 below; the convention for handlers is still open.
 - **10. Lengths** (section 4.4): arrays, slices and strings have a read-only `.len` field, and there is no predeclared `len`.
 
 Decided by the owner on 2026-11-15 ("All of the recommendations look great"), and recorded in decisions.md: questions 11 to 16 below, each as recommended.

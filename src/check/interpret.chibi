@@ -44,6 +44,7 @@ const EVAL_POINTER_STACK := 122
 const EVAL_POINTER_EXIT := 123
 const EVAL_POINTER_STOP := 124
 pub const EVAL_REPORTED := 125
+const EVAL_TAIL := 126
 const EVAL_C_INTS := 6
 const LARGEST_C_FRAME := 16777216
 const EVAL_C_FLOATS := 8
@@ -149,6 +150,12 @@ struct EvalCall {
     list: u32,
 }
 
+struct EvalJump {
+    index: u32,
+    at: u64,
+    size: u64,
+}
+
 pub struct Evaluator {
     c: *Checker,
     memory: [*]u8 = undefined,
@@ -196,6 +203,7 @@ pub struct Evaluator {
     fail_type: TypeId,
     ended: EvalFunc = undefined,
     sees_locals: bool,
+    jump: EvalJump,
 }
 
 const EVAL_SIGNALS := i32.[libc.SIGINT, libc.SIGILL, libc.SIGTRAP, libc.SIGABRT, libc.SIGBUS, libc.SIGFPE, libc.SIGSEGV, libc.SIGTERM]
@@ -722,7 +730,7 @@ fn eval_wide_operand(c: *Checker, f: *EvalFunc, x: u32) -> bool {
 
 fn eval_wide_step(c: *Checker, f: *EvalFunc, op: IrOp) -> bool {
     if c.types[op.type].kind == .vector or is_int128(op.type) {
-        return !(op.kind in .{.call, .ret, .if, .drop, .block, .loop, .nop, .repeat})
+        return !(op.kind in .{.call, .call_value, .ret, .if, .drop, .block, .loop, .nop, .repeat})
     }
     if op.kind == .sum {
         return true
@@ -1482,6 +1490,36 @@ fn eval_called(c: *Checker, word: u64) -> u32 {
     return eval_call_real(e, f, vals, type, 0, address, b, out)
 }
 
+@noinline fn eval_jumps(e: *Evaluator, result: [*]u64) -> u32 {
+    c := e.c
+    frames := e.memory + EVAL_DATA
+    mark := e.top
+    failure: u32 = EVAL_TAIL
+    while failure == EVAL_TAIL {
+        jump := e.jump
+        e.top = mark
+        at := eval_alloc(e, jump.size)
+        frames[at:jump.size] = frames[jump.at:jump.size]
+
+        callee := eval_func(c, jump.index)
+        args := bitcast([*]u64, frames + at)
+        for p in 0..callee.nparams {
+            type := callee.code.slots[callee.first_slot + p].type
+            if is_aggregate(c, type) or is_int128(type) {
+                args[p] -= jump.at - at
+            }
+        }
+        failure = eval_run(e, &callee, eval_maps_of(c, jump.index, &callee), args, result)
+    }
+    e.top = mark
+    return failure
+}
+
+pub fn eval_chain(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]u64) -> u32 {
+    failure := eval_run(e, f, m, args, result)
+    return if failure == EVAL_TAIL then eval_jumps(e, result) else failure
+}
+
 @noinline fn eval_enter(k: u32, x: [*]u64, d: [*]f64) -> u64 {
     call := eval_c_running
     if !call or call.e.failure != 0 or libc.pthread_self() != eval_thread {
@@ -1514,7 +1552,7 @@ fn eval_called(c: *Checker, word: u64) -> u32 {
     e.context = 0
     out: [8]u64 = undefined
     out[0..8] = 0
-    failure := eval_run(e, &f, maps, args[0..].ptr, out[0..].ptr)
+    failure := eval_chain(e, &f, maps, args[0..].ptr, out[0..].ptr)
     e.context = context
     return if failure == 0 then out[0] else 0
 }
@@ -2723,6 +2761,77 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
     return 0
 }
 
+@inline fn eval_ready(c: *Checker, called: u32) -> bool {
+    if c.decls[called].func == 0 {
+        need_body(c, called, c.decls[called].file, c.files[c.decls[called].file].nodes.tokens[c.decls[called].root])
+    }
+    return c.decls[called].func != 0 and !c.ir.funcs[c.decls[called].func - 1].failed
+}
+
+@inline fn eval_arguments(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, callee: *EvalFunc, vals: [*]u64, wide: [*]u8, list: [*]u32) -> u64 {
+    nargs := list[0]
+    args_at := eval_alloc(e, u64(nargs) * 8)
+    if args_at == EVAL_NONE {
+        return EVAL_NONE
+    }
+
+    frames := e.memory + EVAL_DATA
+    args := bitcast([*]u64, frames + args_at)
+    for k in 0..nargs {
+        args[k] = eval_operand(f, vals, list[1 + k])
+        if is_int128(callee.code.slots[callee.first_slot + k].type) {
+            lanes_at := eval_alloc(e, 64)
+            if lanes_at == EVAL_NONE {
+                return EVAL_NONE
+            }
+            eval_lanes(e.c, f, m, vals, wide, list[1 + k], bitcast([*]u64, frames + lanes_at))
+            args[k] = bitcast(u64, frames + lanes_at)
+        }
+    }
+    return args_at
+}
+
+@noinline fn eval_tail(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8, i: u32) -> u32 {
+    c := e.c
+    op := f.code.ops[f.first + i]
+    called := if op.kind == .call then op.a else eval_called(c, eval_operand(f, vals, op.a))
+    if called == 0 {
+        value: u64 = 0
+        return eval_call_value(e, f, vals, op.a, op.b, &value)
+    }
+    if !eval_ready(c, called) {
+        return EVAL_REPORTED
+    }
+
+    index := c.decls[called].func - 1
+    callee := eval_func(c, index)
+    at := eval_arguments(e, f, m, &callee, vals, wide, f.code.extra.ptr + f.first_extra + op.b)
+    if at == EVAL_NONE {
+        return EVAL_MEMORY
+    }
+
+    frames := e.memory + EVAL_DATA
+    args := bitcast([*]u64, frames + at)
+    for p in 0..callee.nparams {
+        type := callee.code.slots[callee.first_slot + p].type
+        if !is_aggregate(c, type) {
+            continue
+        }
+        size := type_size(c, type)
+        if !eval_valid(e, args[p], size) {
+            return EVAL_ACCESS
+        }
+        copy := eval_alloc(e, size)
+        if copy == EVAL_NONE {
+            return EVAL_MEMORY
+        }
+        frames[copy:size] = bitcast([*]u8, args[p])[0:size]
+        args[p] = bitcast(u64, frames + copy)
+    }
+    e.jump = EvalJump.{ .index = index, .at = at, .size = e.top - at }
+    return EVAL_TAIL
+}
+
 @noinline fn eval_call(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, vals: [*]u64, wide: [*]u8, i: u32, value: *u64) -> u32 {
     c := e.c
     op := f.code.ops[f.first + i]
@@ -2734,10 +2843,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
         value.* = 0
         return 0
     }
-    if c.decls[called].func == 0 {
-        need_body(c, called, c.decls[called].file, c.files[c.decls[called].file].nodes.tokens[c.decls[called].root])
-    }
-    if c.decls[called].func == 0 or c.ir.funcs[c.decls[called].func - 1].failed {
+    if !eval_ready(c, called) {
         return EVAL_REPORTED
     }
 
@@ -2747,23 +2853,9 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
     callee_maps := eval_maps_of(c, index, &callee)
     nargs := list[0]
     below := e.top
-    args_at := eval_alloc(e, u64(nargs) * 8)
+    args_at := eval_arguments(e, f, m, &callee, vals, wide, list)
     if args_at == EVAL_NONE {
         return EVAL_MEMORY
-    }
-
-    frames := e.memory + EVAL_DATA
-    call_args := bitcast([*]u64, frames + args_at)
-    for k in 0..nargs {
-        call_args[k] = eval_operand(f, vals, list[1 + k])
-        if is_int128(callee.code.slots[callee.first_slot + k].type) {
-            lanes_at := eval_alloc(e, 64)
-            if lanes_at == EVAL_NONE {
-                return EVAL_MEMORY
-            }
-            eval_lanes(c, f, m, vals, wide, list[1 + k], bitcast([*]u64, frames + lanes_at))
-            call_args[k] = bitcast(u64, frames + lanes_at)
-        }
     }
 
     out: [8]u64 = undefined
@@ -2779,7 +2871,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
     if m.ends[i] != 0 {
         e.context = f.at + m.offsets[m.ends[i] - 1]
     }
-    failure := eval_run(e, &callee, callee_maps, call_args, to)
+    failure := eval_chain(e, &callee, callee_maps, bitcast([*]u64, e.memory + EVAL_DATA + args_at), to)
     e.context = context
     e.top = below
     c.eval_used = below
@@ -2906,7 +2998,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
     return 0
 }
 
-pub fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]u64) -> u32 {
+fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result: [*]u64) -> u32 {
     c := e.c
     if e.depth == EVAL_DEPTH {
         return eval_fail(e, f, 0, EVAL_DEPTH_OUT)
@@ -3165,6 +3257,13 @@ pub fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result:
                 }
                 .call_c => {
                     fail = eval_call_c(e, f, vals, type, a, b, &v)
+                }
+                .tail => {
+                    e.steps += u64(i - start) + 1
+                    fail = eval_tail(e, f, m, vals, wide, i + 1)
+                    if fail == EVAL_TAIL {
+                        return fail
+                    }
                 }
                 .callback => {
                     v = ir.SLOT_FN | ir.SLOT_C | u64(b)

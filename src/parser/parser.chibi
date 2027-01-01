@@ -2740,12 +2740,35 @@ fn parse_extern_block(p: *Parser, at: i32) {
     emit(p, .pub, at)
 }
 
+@noinline fn parse_tail(p: *Parser) {
+    p.pos += 2
+    at := p.pos
+    if p.tokens.kinds[at] != .return {
+        fail(p, "`@tail` must come before a `return`, as in `@tail return step(m)`")
+        return
+    }
+
+    p.pos += 1
+    if ends_statement(p) {
+        fail(p, "`@tail return` needs a call, as in `@tail return step(m)`")
+        return
+    }
+
+    emit(p, .return_start, at)
+    parse_binary(p, PREC_OR)
+    emit(p, .return_tail, at)
+}
+
 @noinline fn parse_attribute(p: *Parser) -> void {
     at := p.pos
     name := if p.tokens.kinds[at + 1] == .ident then kinds.NameId(p.tokens.ids[at + 1]) else .none
+    if name == .tail {
+        parse_tail(p)
+        return
+    }
     if !(name in .{.inline, .noinline, .cold}) {
         p.pos += 1
-        fail(p, "expected `@inline`, `@noinline` or `@cold`")
+        fail(p, "expected `@inline`, `@noinline`, `@cold` or `@tail`")
         return
     }
 

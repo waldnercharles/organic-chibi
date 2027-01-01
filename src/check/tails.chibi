@@ -1,0 +1,285 @@
+package check
+
+import "../ir"
+
+fn called_slot(c: *Checker, op: ir.IrOp) -> u32 {
+    list := c.body.code.extra[c.body.first_extra + op.b..]
+    return if fails_apart(c, op.type) or op.type != .void and is_aggregate(c, op.type) then list[list[0] + 1] else NO_SLOT
+}
+
+fn last_call(c: *Checker) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    n := u32(ops.len)
+    n -= u32(n != 0 and ops[n - 1].kind == .second)
+    return if n != 0 and ops[n - 1].kind in .call..=.call_value then n - 1 else NO_SLOT
+}
+
+fn is_result_of(c: *Checker, v: Operand, i: u32) -> bool {
+    op := c.body.code.ops[c.body.first + i]
+    if v.type == OPERAND_LOCAL {
+        return v.ref == called_slot(c, op) and slot_at(c, v.ref).name == .none
+    }
+    if v.type != op.type or v.type == .void {
+        return v.type == op.type
+    }
+    if is_pair(c, v) or fails_apart(c, v.type) {
+        p := pair_of(c, v)
+        return p.first == i or p.second == i
+    }
+    return !is_constant(v) and value_of(v) == i
+}
+
+fn same_result(c: *Checker, a: TypeId, b: TypeId) -> bool {
+    fail := c.types[a].kind == .error_union and c.types[b].kind == .error_union
+    return a == b or fail and c.types[a].arg0 == c.types[b].arg0
+}
+
+fn address_start(c: *Checker, v: u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    x := v
+    while x & IR_CONST == 0 and ops[x].kind in .{.field, .index, .index_len, .slice, .slice_from, .bitcast, .check_nil, .check_align} {
+        x = ops[x].a
+    }
+    return x
+}
+
+fn opened_at(c: *Checker, end: u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    depth := 1
+    i := end
+    while depth > 0 {
+        i -= 1
+        depth += int(ops[i].kind == .end) - int(ops[i].kind in .{.block, .loop, .if, .switch})
+    }
+    return i
+}
+
+fn ended_slot(c: *Checker, end: u32, left: *u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    extra := c.body.code.extra[c.body.first_extra..]
+    start := opened_at(c, end)
+    joins := ops[start].kind == .if
+    depth := 0
+    for i in start + 1..=end {
+        op := ops[i]
+        arm := joins and depth == 0 and op.kind in .{.else, .end}
+        depth += int(op.kind in .{.block, .loop, .if, .switch}) - int(op.kind == .end)
+        if op.type == .none or !arm and (op.kind != .exit or op.a != start) {
+            continue
+        }
+
+        slot := frame_slot(c, if arm then op.a else if is_pair_type(c, op.type) then extra[op.b] else op.b, left)
+        if slot != NO_SLOT {
+            return slot
+        }
+    }
+    return NO_SLOT
+}
+
+fn loaded_slot(c: *Checker, v: u32, left: *u32) -> u32 {
+    op := c.body.code.ops[c.body.first + v]
+    followed := slot_at(c, op.a).weight != ir.WEIGHT_ADDRESSED and binding_kind(c, op.a) != .param and may_hold_address(c, op.type)
+    return if followed then frame_slot(c, stored_in(c, v, op.a), left) else NO_SLOT
+}
+
+fn frame_slot(c: *Checker, v: u32, left: *u32) -> u32 {
+    x := address_start(c, v)
+    if x & IR_CONST != 0 or left.* == 0 {
+        return NO_SLOT
+    }
+
+    left.* -= 1
+    op := c.body.code.ops[c.body.first + x]
+    return switch op.kind {
+        .addr => op.a
+        .end => ended_slot(c, x, left)
+        .load => loaded_slot(c, x, left)
+        _ => NO_SLOT
+    }
+}
+
+fn is_lent_whole(c: *Checker, op: ir.IrOp) -> bool {
+    return op.kind == .load_at and is_aggregate(c, op.type) and type_size(c, op.type) > 16
+}
+
+fn hidden_start(c: *Checker, v: u32) -> u32 {
+    x := address_start(c, v)
+    if x & IR_CONST != 0 {
+        return NO_SLOT
+    }
+    op := c.body.code.ops[c.body.first + x]
+    return if op.kind == .addr and slot_at(c, op.a).name == .none then op.a else NO_SLOT
+}
+
+fn passes_slot(c: *Checker, args: []u32, slot: u32) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    for x in args {
+        if x & IR_CONST == 0 and ops[x].kind == .load_at and hidden_start(c, ops[x].a) == slot {
+            return true
+        }
+    }
+    return false
+}
+
+fn stored_slot(c: *Checker, args: []u32, end: u32, left: *u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    extra := c.body.code.extra[c.body.first_extra..]
+    for i in max(end, CELL_WINDOW) - CELL_WINDOW..end {
+        kind := ops[i].kind
+        to := if kind in .{.store_at, .store_pair} then hidden_start(c, ops[i].a) else NO_SLOT
+        if to == NO_SLOT or !passes_slot(c, args, to) {
+            continue
+        }
+
+        b := ops[i].b
+        slot := frame_slot(c, if kind == .store_pair then extra[b] else b, left)
+        if slot != NO_SLOT {
+            return slot
+        }
+    }
+    return NO_SLOT
+}
+
+fn refuse_frame(c: *Checker, file: u32, token: u32, slot: u32) {
+    name := slot_at(c, slot).name
+    if name == .none {
+        report(c, file, token, .tail_hidden)
+    } else {
+        report_name(c, file, token, .tail_local, name)
+    }
+}
+
+fn takes_args(c: *Checker, file: u32, token: u32, i: u32) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    list := c.body.code.extra[c.body.first_extra + ops[i].b..]
+    args := list[1:list[0]]
+    left: u32 = CELL_WINDOW
+    hidden := 0
+    for x in args {
+        if x & IR_CONST {
+            continue
+        }
+
+        root := ops[x].b
+        if is_lent_whole(c, ops[x]) {
+            if root == ir.DATA_ROOT or root < ir.CONTEXT_ROOT and binding_kind(c, root) == .param {
+                continue
+            }
+            report(c, file, token, .tail_large, u32(ops[x].type))
+            return false
+        }
+
+        slot := frame_slot(c, x, &left)
+        if slot != NO_SLOT {
+            refuse_frame(c, file, token, slot)
+            return false
+        }
+        hidden += int(ops[x].kind == .load_at and hidden_start(c, ops[x].a) != NO_SLOT)
+    }
+
+    slot := if hidden != 0 then stored_slot(c, args, i, &left) else NO_SLOT
+    if slot != NO_SLOT {
+        refuse_frame(c, file, token, slot)
+    }
+    return slot == NO_SLOT
+}
+
+fn can_jump(c: *Checker, file: u32, token: u32, v: Operand, i: u32) -> bool {
+    if c.body.decl == c.entry {
+        report(c, file, token, .tail_outside)
+        return false
+    }
+    if i == NO_SLOT or !is_result_of(c, v, i) {
+        report(c, file, token, .tail_value)
+        return false
+    }
+
+    op := c.body.code.ops[c.body.first + i]
+    callee := if op.kind == .call then op.a else 0
+    fn_ := if op.kind == .call_value then fn_part(c, ir_type(c, op.a)) else c.decls[op.a].type
+    if op.kind == .call_c or is_c_fn(c, fn_) {
+        report(c, file, token, .tail_c)
+        return false
+    }
+
+    decl := c.body.decl
+    if c.decls[decl].flags.cold or c.decls[callee].flags.cold {
+        report(c, file, token, .tail_cold)
+        return false
+    }
+    if carrier_of(c, decl) != 0 or carrier_of(c, callee) != 0 {
+        report(c, file, token, .tail_outer)
+        return false
+    }
+
+    ret := if c.body.ret != .inferred then c.body.ret else if c.body.tail != .none then return_type(c, c.body.tail) else op.type
+    if !same_params(c, fn_, c.decls[decl].type) or !same_result(c, op.type, ret) {
+        report(c, file, token, .tail_type, u32(fn_), u32(c.decls[decl].type))
+        return false
+    }
+    if op.type != .void and is_aggregate(c, op.type) and type_size(c, op.type) > 16 {
+        report(c, file, token, .tail_result, u32(op.type))
+        return false
+    }
+
+    if in_defer(c, c.body.defers) {
+        report(c, file, token + 2, .defer_exit)
+        return false
+    }
+    if defers_code(c, c.body.defers) {
+        report(c, file, token, .tail_defer)
+        return false
+    }
+    if c.body.context != 0 {
+        report(c, file, token, .tail_context)
+        return false
+    }
+    return takes_args(c, file, token, i)
+}
+
+fn mark_tail(c: *Checker, token: u32, i: u32) -> Operand {
+    ops := &c.body.code.ops
+    call := ops[c.body.first + i]
+    ops.resize(int(c.body.first + i))
+    emit(c, .tail)
+    c.body.tails += 1
+    at := check_emit(c, call.kind, call.type, call.a, call.b)
+
+    if c.body.ret == .inferred and c.body.tail == .none {
+        c.body.tail = if call.kind == .call_value then fn_part(c, ir_type(c, call.a)) else c.decls[call.a].type
+        c.body.tail_token = token
+    }
+    return called_result(c, call.type, called_slot(c, call), at)
+}
+
+@noinline fn return_by_tail(c: *Checker, file: u32, token: u32) {
+    v_token := c.stack[c.stack.len - 1].token
+    v := pop(c)
+    _ = pop(c)
+    push(c, token, OPERAND_STMT, 0)
+    c.body.reachable = false
+
+    if c.body.evaluated {
+        report(c, file, token, .value_return)
+        return
+    }
+
+    i := last_call(c)
+    if v.type != .none {
+        v = if can_jump(c, file, token - 2, v, i) then mark_tail(c, token - 2, i) else poison
+    }
+    if is_place(v) and is_outcome(c, place_type(c, v)) and returns_opened(c, v) {
+        v = open_outcome(c, v)
+    }
+    give_result(c, file, token, v_token, v, .has_value = v.type != .void, .chain = NO_SLOT)
+}
+
+fn check_tails(c: *Checker, file: u32) {
+    if c.body.tail == .none or c.body.ret == .none or same_result(c, return_type(c, c.body.tail), c.body.ret) {
+        return
+    }
+
+    fn_ := c.types[c.decls[c.body.decl].type]
+    own := intern_type(c, .fn, fn_.arg0, u64(c.body.ret) | fn_.arg1 & ~u64(0xFFFFFFFF))
+    report(c, file, c.body.tail_token, .tail_type, u32(c.body.tail), u32(own))
+}

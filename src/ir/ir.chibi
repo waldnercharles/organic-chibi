@@ -129,6 +129,7 @@ pub struct IrFunc {
     indirect: bool,
     writes: Writes,
     fixed_ops: u32,
+    tails: u32,
 }
 
 pub struct Ir {
@@ -149,6 +150,14 @@ pub fn is_own_place(ops: @soa []IrOp, address: u32) -> bool {
         x = ops[x].a
     }
     return x & IR_CONST == 0 and ops[x].kind in .{.addr, .result}
+}
+
+pub fn return_after(ops: @soa []IrOp, tail: u32) -> u32 {
+    i := tail
+    while ops[i].kind != .ret {
+        i += 1
+    }
+    return i
 }
 
 pub fn repeated_switch(ops: @soa []IrOp, loop: u32) -> u32 {

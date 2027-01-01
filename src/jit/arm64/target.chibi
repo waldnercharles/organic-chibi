@@ -37,6 +37,7 @@ pub const CALLEE_INT := reg_span(19, 28)
 pub const CALLEE_FLOAT := reg_span(8, 15)
 const ARGUMENTS := reg_span(0, 7)
 const PROLOGUE_WORDS := 13
+const JUMP_WORDS := 15
 const PROBE_INTERVAL := 4096
 pub const FRAME_LIMIT := 16777216
 const UNROLLED_BYTES := 64

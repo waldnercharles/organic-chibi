@@ -937,6 +937,9 @@ typedef struct
     u32 casts;
     u32 places;
     u32 handlers;
+    u32 tail;
+    u32 tail_token;
+    u32 tails;
 } Body;
 
 #define CELL_HEADS 1024

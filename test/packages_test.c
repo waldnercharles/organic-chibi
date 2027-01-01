@@ -1408,6 +1408,21 @@ static const Project DOT_CALLS[] = {
       "    return if name == \"INT_MAX\" then \"biggest\" else name\n"
       "}\n",
       "2147483647 2147483647\n" },
+    { "a naming function that jumps", "run main.chibi", 0, false,
+      "-- main.chibi\n"
+      "import \"std/c\"\n"
+      "fn cut(name: string, kind: c.Kind) -> string {\n"
+      "    if name.len < 4 or name[0..4] != \"INT_\" {\n"
+      "        return name\n"
+      "    }\n"
+      "    @tail return short(name[4..], kind)\n"
+      "}\n"
+      "fn short(name: string, kind: c.Kind) -> string {\n"
+      "    return if name == \"MAX\" then \"most\" else name\n"
+      "}\n"
+      "const limits := import(\"limits.h\", .name = cut)\n"
+      "println(\"{} {}\", limits.most, limits.MIN)\n",
+      "2147483647 -2147483648\n" },
     { "a constant that is no naming function", "run main.chibi", 1, false,
       "-- main.chibi\n"
       "const wrong := 3\n"

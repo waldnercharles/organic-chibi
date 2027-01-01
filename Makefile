@@ -100,7 +100,7 @@ ifneq ($(QEMU),)
 endif
 
 test-gcc:
-	@CHIBI_TEST_CC="gcc -w -fno-semantic-interposition" build/test c_source_tests
+	@CHIBI_TEST_CC="gcc -w -fno-semantic-interposition $(if $(filter 0,$(shell echo '__has_attribute(musttail)' | gcc -E -P -x c -)),-DCHIBI_TAIL=)" build/test c_source_tests
 
 self-build: build/chibi
 	@build/chibi c -o build/chibi.2.c src
