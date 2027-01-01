@@ -35,7 +35,7 @@ QUICK  := -std=c23 -O0 -w $(HOST)
 LIB    := -w -Dchibi_trap=chibi_trap_lib
 
 SOURCES := $(wildcard src/*.chibi src/*/*.chibi src/*/*/*.chibi)
-TESTS   := test/*.c test/random/*.c
+TESTS   := test/*.c
 
 COMPILER   := $(or $(shell grep -xE '[0-9a-f]{40}' compiler.txt),$(error compiler.txt names no commit))
 CACHE      := $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/chibi/compilers

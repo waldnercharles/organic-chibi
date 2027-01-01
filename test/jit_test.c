@@ -5,7 +5,6 @@
 #include "../vendor/pico_unit/pico_unit.h"
 #include "backend_programs.h"
 #include "ir_reference.h"
-#include "random/program.h"
 #include "vectors.h"
 
 #include <assert.h>
@@ -2210,12 +2209,10 @@ TEST_CASE(differential)
     const char *seed_text = getenv("CHIBI_DIFFERENTIAL_SEED");
     int programs = env ? atoi(env) : 150;
     catch_traps();
-    char *text = malloc(PROGRAM_SIZE);
     u64 rng = seed_text ? strtoull(seed_text, NULL, 10) : 0x5EED;
     for (int k = 0; k < programs; k++) {
         u64 seed = rng;
-        size_t len = random_typed_program(&rng, text);
-        text[len] = 0;
+        char *text = random_typed_program(&rng);
         Program p;
         if (!build(&p, text)) {
             fprintf(stderr, "differential: seed %llu\n%s", (unsigned long long)seed, text);
@@ -2275,8 +2272,8 @@ TEST_CASE(differential)
         release_text(&written);
         native_free(&described);
         release_program(&p);
+        free(text);
     }
-    free(text);
     return true;
 }
 

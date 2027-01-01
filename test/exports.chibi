@@ -303,3 +303,17 @@ export fn random_code(rng: *u64, words: *random.Vocabulary, size: i64) -> [*]u8 
     text.push(0)
     return text.ptr
 }
+
+export fn random_typed_program(rng: *u64) -> [*]u8 {
+    text := random.program(rng)
+    text.push(0)
+    return text.ptr
+}
+
+export fn random_argument(rng: *u64) -> i64 {
+    return random.argument(rng)
+}
+
+export fn random_float_argument(rng: *u64) -> f64 {
+    return random.float_argument(rng)
+}

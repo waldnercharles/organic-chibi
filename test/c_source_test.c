@@ -1,10 +1,10 @@
 #define _DEFAULT_SOURCE
 
 #include "c/c_source.h"
+#include "c/random.h"
 #include "../vendor/pico_unit/pico_unit.h"
 #include "backend_programs.h"
 #include "ir_reference.h"
-#include "random/program.h"
 #include "vectors.h"
 
 #include <assert.h>
@@ -2295,7 +2295,6 @@ TEST_CASE(agrees_with_reference)
     Build b;
     REQUIRE(open_build(&b, 0));
 
-    char *text = malloc(PROGRAM_SIZE);
     u64 *seeds = malloc((programs + 1) * sizeof *seeds);
     u32 grid = NBACKEND_PROGRAMS + (u32)(sizeof C_PROGRAMS / sizeof C_PROGRAMS[0]);
     bool ok = true;
@@ -2304,9 +2303,9 @@ TEST_CASE(agrees_with_reference)
     }
     for (u32 k = 0; ok && k < programs; k++) {
         seeds[k] = rng;
-        size_t len = random_typed_program(&rng, text);
-        text[len] = 0;
+        char *text = random_typed_program(&rng);
         ok = add_package(&b, k, text, 'p', false);
+        free(text);
     }
     ok = ok && finish_build(&b, "");
 
@@ -2324,14 +2323,13 @@ TEST_CASE(agrees_with_reference)
     u64 args = rng;
     for (u32 k = 0; ok && k < programs; k++) {
         u64 r = seeds[k];
-        size_t len = random_typed_program(&r, text);
-        text[len] = 0;
+        char *text = random_typed_program(&r);
         Translated p;
         ok = check_as_reference(&p, text) && agree_on_random(&b, &p, k, seeds[k], &args, text);
         release(&p);
+        free(text);
     }
     free(seeds);
-    free(text);
     close_build(&b, ok);
     REQUIRE(ok);
     return true;

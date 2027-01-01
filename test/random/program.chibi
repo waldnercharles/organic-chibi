@@ -1,0 +1,3412 @@
+package random
+
+pub const PROGRAM_ENTRIES := 4
+
+const NHELPERS := 6
+const MOST_PARAMS := 3
+const MOST_VARS := 128
+const MOST_RECORD_VARS := 32
+const MOST_TABLES := 8
+const MOST_LABELS := 16
+const MOST_ARMS := 6
+const NENUMS := 2
+const MOST_MEMBERS := 8
+const MOST_RECORDS := 3
+const MOST_FIELDS := 5
+const LONGEST_LITERAL := 8
+const LONGEST_LOOP := 100
+const ANY_LENGTH := 0xFFFF
+const NO_ENUM := -1
+const NO_RECORD := -1
+
+enum Type: u8 {
+    i8,
+    i16,
+    i32,
+    int,
+    u8,
+    u16,
+    u32,
+    u64,
+    f32,
+    f64,
+    bool,
+    any,
+}
+
+const SAME_SIZE: [10]Type = .[.u8, .u16, .u32, .u64, .i8, .i16, .i32, .int, .u32, .u64]
+const BACKINGS: [8]Type = .[.any, .any, .u8, .i8, .u16, .i32, .int, .u64]
+
+const INT_LITERALS: [15]u64 = .[1, 2, 3, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256]
+const FLOAT_LITERALS: [13]string = .[
+    "0.0", "1.0", "1.5", "0.25", "2.0", "10.5", "(-0.5)", "(-3.25)", "100000.0", "0.1", "3.0", "(-1.0)",
+    "1000000000000.0",
+]
+const LONG_LENGTHS: [6]int = .[9, 16, 33, 100, 700, 4100]
+const LABEL_EDGES: [11]int = .[127, 128, 255, 256, -128, -129, 32767, 65535, 1000, -1000, 100000]
+
+const COMPARISONS: [6]string = .["<", "<=", ">", ">=", "==", "!="]
+const FLOAT_OPS: [4]string = .["+", "-", "*", "/"]
+const SAFE_INT_OPS: [9]string = .["+", "-", "*", "+%", "-%", "*%", "&", "|", "^"]
+const INT_OPS: [16]string = .["+", "-", "*", "/", "%", "+%", "-%", "*%", "+%", "-%", "*%", "&", "|", "^", "&", "^"]
+const INT_UNARY: [3]string = .["-", "-%", "~"]
+const FLOAT_UPDATES: [4]string = .["+=", "-=", "*=", "/="]
+const INT_UPDATES: [13]string = .["+=", "-=", "*=", "+%=", "-%=", "*%=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]
+const FIRST_DIVISION := 6
+const FIRST_SHIFT := 11
+
+const MATH: [17]string = .[
+    "abs", "sign", "floor", "ceil", "round", "trunc", "fract", "saturate", "sqrt",
+    "min", "max", "step", "min", "max",
+    "clamp", "smoothstep", "lerp",
+]
+const MATH_OF_TWO := 9
+const MATH_OF_THREE := 14
+const INT_MATH: [7]u8 = .[0, 1, 9, 10, 12, 13, 14]
+
+struct Span {
+    first: int,
+    last: int,
+}
+
+struct Enum {
+    values: [MOST_MEMBERS]int,
+    count: int,
+}
+
+struct Cases {
+    of: int,
+    type: Type,
+    spans: [MOST_ARMS]Span,
+    count: int,
+    next: int,
+    exhaustive: bool,
+}
+
+struct Label {
+    name: int,
+    type: Type,
+    given: bool,
+    narrowed: bool,
+    typed: bool,
+}
+
+struct Choice {
+    name: int,
+    arms: int,
+    block: bool,
+}
+
+struct Var {
+    index: int,
+    name: string,
+    type: Type,
+    length: int,
+    inner: int,
+    limit: int,
+    assignable: bool,
+    pointer: bool,
+    slice: bool,
+    escapes: bool,
+}
+
+struct Bound {
+    name: string,
+    length: int,
+}
+
+struct Field {
+    number: int,
+    type: Type,
+    record: int,
+    length: int,
+    slice: bool,
+}
+
+struct Record {
+    fields: [..]Field,
+    size: int,
+    align: int,
+    leaf: Type,
+    float_registers: int,
+}
+
+struct RecordVar {
+    name: string,
+    record: int,
+    length: int,
+    limit: int,
+    assignable: bool,
+    pointer: bool,
+}
+
+struct Leaf {
+    holder: *RecordVar,
+    type: Type,
+}
+
+struct Table {
+    name: string,
+    type: Type,
+    length: int,
+    inner: int,
+    limit: int,
+    slice: bool,
+}
+
+struct Param {
+    type: Type,
+    record: int,
+    length: int,
+    pointer: bool,
+    slice: bool,
+}
+
+struct Result {
+    type: Type,
+    record: int,
+    length: int,
+    slice: bool,
+}
+
+struct Helper {
+    number: int,
+    level: int,
+    params: [..]Param,
+    result: Result,
+}
+
+struct Scope {
+    vars: int,
+    record_vars: int,
+    tables: int,
+    bounds: int,
+}
+
+struct Program {
+    rng: *u64,
+    memory: Arena,
+    out: [..]u8,
+    indent: int,
+
+    enums: [NENUMS]Enum,
+    records: [..]Record,
+    helpers: [..]Helper,
+
+    level: int,
+    result: Result,
+    returned: Label,
+    most_loops: int,
+
+    names: int,
+    vars: [..]Var,
+    record_vars: [..]RecordVar,
+    tables: [..]Table,
+    bounds: [..]Bound,
+
+    values: [..]Label,
+    loops: [..]int,
+    blocks: [..]int,
+    loops_outside: int,
+    blocks_outside: int,
+    in_defer: bool,
+    nesting: int,
+    in_path: int,
+}
+
+fn is_int(t: Type) -> bool {
+    return t <= .u64
+}
+
+fn is_signed(t: Type) -> bool {
+    return t <= .int
+}
+
+fn is_float(t: Type) -> bool {
+    return t in .{.f32, .f64}
+}
+
+fn bits(t: Type) -> int {
+    return switch t {
+        .i8, .u8, .bool => 8
+        .i16, .u16 => 16
+        .i32, .u32, .f32 => 32
+        .int, .u64, .f64, .any => 64
+    }
+}
+
+fn magnitude_bits(t: Type) -> int {
+    return bits(t) - int(is_signed(t))
+}
+
+fn max_of(t: Type) -> u64 {
+    return ~u64(0) >> (64 - magnitude_bits(t))
+}
+
+fn fits(t: Type, value: int) -> bool {
+    if value < 0 {
+        return is_signed(t) and u64(~value) <= max_of(t)
+    }
+    return u64(value) <= max_of(t)
+}
+
+fn holds_every(t: Type, from: Type) -> bool {
+    if is_signed(from) == is_signed(t) {
+        return bits(from) <= bits(t)
+    }
+    return !is_signed(from) and bits(from) < bits(t)
+}
+
+fn widens(from: Type, to: Type) -> bool {
+    if from == to or from == .bool or to == .bool {
+        return false
+    }
+    if !is_float(to) {
+        return !is_float(from) and holds_every(to, from)
+    }
+    if is_float(from) {
+        return bits(from) < bits(to)
+    }
+    return magnitude_bits(from) <= (if to == .f32 then 24 else 53)
+}
+
+fn has(items: []$T, $wanted: fn(item: *T) -> bool) -> bool {
+    for &item in items {
+        if wanted(item) {
+            return true
+        }
+    }
+    return false
+}
+
+fn below(g: *Program, n: int) -> int {
+    return below(g.rng, n)
+}
+
+fn chance(g: *Program, percent: int) -> bool {
+    return chance(g.rng, percent)
+}
+
+fn pick_from(g: *Program, items: []$T, $wanted: fn(item: *T) -> bool) -> ?*T {
+    n := 0
+    for &item in items {
+        if wanted(item) {
+            n += 1
+        }
+    }
+    if n == 0 {
+        return nil
+    }
+
+    left := g.below(n)
+    for &item in items {
+        if wanted(item) {
+            if left == 0 {
+                return item
+            }
+            left -= 1
+        }
+    }
+    return nil
+}
+
+fn pick_type(g: *Program) -> Type {
+    return Type(g.below(int(Type.any)))
+}
+
+fn pick_number_type(g: *Program) -> Type {
+    return Type(g.below(int(Type.bool)))
+}
+
+fn pick_int_type(g: *Program) -> Type {
+    return Type(g.below(int(Type.f32)))
+}
+
+fn pick_index_type(g: *Program, length: int) -> Type {
+    t := int(Type.u8) + g.below(4)
+    while max_of(Type(t)) < u64(length) {
+        t += 1
+    }
+    return Type(t)
+}
+
+fn pick_comparison(g: *Program, t: Type) -> string {
+    return COMPARISONS[if t == .bool then 4 + g.below(2) else g.below(6)]
+}
+
+fn put(g: *Program, text: string) {
+    g.out.push_all(text)
+}
+
+fn put_line(g: *Program) {
+    g.put("\n")
+    for _ in 0..g.indent {
+        g.put("    ")
+    }
+}
+
+fn open_lines(g: *Program) {
+    g.indent += 1
+    g.put_line()
+}
+
+fn close_lines(g: *Program) {
+    g.indent -= 1
+    g.put_line()
+    g.put("}")
+}
+
+fn cut(g: *Program, start: int) -> string {
+    text := g.memory.array(u8)
+    text.push_all(g.out[start..])
+    g.out.remove_range(start, g.out.len)
+    return text[0..]
+}
+
+fn next_name(g: *Program) -> int {
+    g.names += 1
+    return g.names - 1
+}
+
+fn spell(g: *Program, prefix: u8, number: int) -> string {
+    name := g.memory.array(u8)
+    name.print("{:c}{}", prefix, number)
+    return name[0..]
+}
+
+fn declare(g: *Program, prefix: u8, number: int, t: Type, assignable: bool = false) -> *Var {
+    assert(g.vars.len < MOST_VARS)
+    index := g.vars.len
+    g.vars.push(.{ .index = index, .name = g.spell(prefix, number), .type = t, .assignable = assignable })
+    return &g.vars[index]
+}
+
+fn declare_record(g: *Program, prefix: u8, number: int, r: int) -> *RecordVar {
+    assert(g.record_vars.len < MOST_RECORD_VARS)
+    g.record_vars.push(.{
+        .name = g.spell(prefix, number),
+        .record = r,
+        .limit = g.vars.len,
+        .assignable = true,
+    })
+    return &g.record_vars[g.record_vars.len - 1]
+}
+
+fn declare_table(g: *Program, number: int, t: Type, length: int) -> *Table {
+    assert(g.tables.len < MOST_TABLES)
+    g.tables.push(.{ .name = g.spell('z', number), .type = t, .length = length, .limit = g.vars.len })
+    return &g.tables[g.tables.len - 1]
+}
+
+fn scope(g: *Program) -> Scope {
+    return .{ g.vars.len, g.record_vars.len, g.tables.len, g.bounds.len }
+}
+
+fn leave(g: *Program, outer: Scope) {
+    g.vars.remove_range(outer.vars, g.vars.len)
+    g.record_vars.remove_range(outer.record_vars, g.record_vars.len)
+    g.tables.remove_range(outer.tables, g.tables.len)
+    g.bounds.remove_range(outer.bounds, g.bounds.len)
+}
+
+fn is_scalar(v: *Var, t: Type, assignable: bool, pointer: bool) -> bool {
+    return (t == .any or v.type == t) and v.pointer == pointer and !v.slice and v.length == 0 and
+        (!assignable or v.assignable)
+}
+
+fn pick_var(g: *Program, t: Type, assignable: bool = false) -> ?*Var {
+    return g.pick_from(g.vars, fn(v) => v.is_scalar(t, assignable, false))
+}
+
+fn pick_pointer(g: *Program, t: Type) -> ?*Var {
+    return g.pick_from(g.vars, fn(v) => v.is_scalar(t, false, true))
+}
+
+fn pick_number(g: *Program) -> *Var {
+    return g.pick_from(g.vars, fn(v) => v.type != .bool and v.is_scalar(.any, false, false))!!
+}
+
+fn is_array(v: *Var, t: Type, length: int, inner: int, writable: bool) -> bool {
+    return v.length != 0 and !v.slice and (t == .any or v.type == t) and
+        (length == ANY_LENGTH or v.length == length) and (inner == ANY_LENGTH or v.inner == inner) and
+        (!writable or v.assignable or v.pointer)
+}
+
+fn has_array(g: *Program, t: Type, length: int, inner: int, writable: bool) -> bool {
+    return has(g.vars, fn(v) => v.is_array(t, length, inner, writable))
+}
+
+fn pick_array(
+    g: *Program,
+    t: Type = .any,
+    length: int = ANY_LENGTH,
+    inner: int = ANY_LENGTH,
+    writable: bool = false,
+) -> ?*Var {
+    return g.pick_from(g.vars, fn(v) => v.is_array(t, length, inner, writable))
+}
+
+fn has_shape(g: *Program, t: Type, length: int, inner: int, writable: bool = false) -> bool {
+    return g.has_array(t, length, inner, writable) or
+        inner == 0 and g.has_array(t, ANY_LENGTH, length, writable)
+}
+
+fn longest_slice(v: *Var, t: Type, inner: int) -> int {
+    whole := v.slice or v.length != 0 and (v.assignable or v.pointer)
+    if v.type != t or !whole {
+        return -1
+    }
+    if v.inner == inner {
+        return v.length
+    }
+    return if inner == 0 and v.length != 0 then v.inner else -1
+}
+
+fn is_source(v: *Var, t: Type, length: int, inner: int, escaping: bool) -> bool {
+    return (!escaping or v.escapes) and v.longest_slice(t, inner) >= length
+}
+
+fn has_source(
+    g: *Program,
+    t: Type,
+    length: int,
+    limit: int,
+    inner: int = 0,
+    escaping: bool = false,
+) -> bool {
+    return has(g.vars[0..limit], fn(v) => v.is_source(t, length, inner, escaping))
+}
+
+fn pick_source(g: *Program, t: Type, length: int, limit: int, inner: int, escaping: bool) -> *Var {
+    return g.pick_from(g.vars[0..limit], fn(v) => v.is_source(t, length, inner, escaping))!!
+}
+
+fn pick_view(g: *Program, longest: int = ANY_LENGTH) -> ?*Var {
+    return g.pick_from(g.vars, fn(v) => v.longest_slice(v.type, v.inner) >= 0 and v.length <= longest)
+}
+
+fn pick_slice(g: *Program, t: Type, length: int) -> ?*Var {
+    return g.pick_from(g.vars, fn(v) => v.slice and (t == .any or v.type == t) and v.length >= length)
+}
+
+fn pick_table(g: *Program, t: Type = .any, inner: int = 0, limit: int = MOST_VARS) -> ?*Table {
+    return g.pick_from(
+        g.tables,
+        fn(z) => (t == .any or z.type == t) and z.inner >= inner and z.limit <= limit,
+    )
+}
+
+fn has_leaf(g: *Program, r: int, t: Type, slice: bool = false) -> bool {
+    return has(g.records[r].fields, fn(it) => g.leads_to(it, t, slice))
+}
+
+fn leads_to(g: *Program, f: *Field, t: Type, slice: bool) -> bool {
+    if f.record != NO_RECORD {
+        return g.has_leaf(f.record, t, slice)
+    }
+    return f.type == t and f.slice == slice
+}
+
+fn reads_leaf(g: *Program, v: *RecordVar, t: Type, writable: bool, slice: bool) -> bool {
+    return g.has_leaf(v.record, t, slice) and (!writable or v.assignable or v.pointer)
+}
+
+fn pick_leaf_holder(g: *Program, t: Type, slice: bool = false) -> ?*RecordVar {
+    return g.pick_from(g.record_vars, fn(v) => g.reads_leaf(v, t, false, slice))
+}
+
+fn pick_slice_leaf(g: *Program) -> ?Leaf {
+    for _ in 0..4 {
+        t := g.pick_type()
+        holder := g.pick_leaf_holder(t, true)
+        if holder != nil {
+            return .{ holder, t }
+        }
+    }
+    return nil
+}
+
+fn holds_record(g: *Program, outer: int, r: int) -> bool {
+    return has(g.records[outer].fields, fn(it) => g.reaches(it, r))
+}
+
+fn reaches(g: *Program, f: *Field, r: int) -> bool {
+    return f.record != NO_RECORD and (f.record == r or g.holds_record(f.record, r))
+}
+
+fn holds_slices(g: *Program, r: int) -> bool {
+    return has(g.records[r].fields, fn(it) => it.slice or it.record != NO_RECORD and g.holds_slices(it.record))
+}
+
+fn is_place(g: *Program, v: *RecordVar, r: int, writable: bool, limit: int) -> bool {
+    return (v.record == r or g.holds_record(v.record, r)) and
+        (!writable or v.assignable or v.pointer) and
+        (v.limit <= limit or !g.holds_slices(r))
+}
+
+fn has_place(g: *Program, r: int, writable: bool, limit: int) -> bool {
+    return has(g.record_vars, fn(v) => g.is_place(v, r, writable, limit))
+}
+
+fn has_argument(g: *Program, p: *Param, keep: bool) -> bool {
+    if p.slice {
+        return !keep and p.length != 0 or g.has_source(p.type, p.length, g.vars.len)
+    }
+    if p.record != NO_RECORD {
+        return !p.pointer or g.has_place(p.record, true, MOST_VARS)
+    }
+    if p.length != 0 {
+        return g.has_shape(p.type, p.length, 0, true)
+    }
+    return !p.pointer or has(g.vars, fn(v) => v.is_scalar(p.type, true, false) or v.is_scalar(p.type, false, true)) or
+        g.has_array(p.type, ANY_LENGTH, ANY_LENGTH, true)
+}
+
+fn can_call(g: *Program, h: *Helper, keep: bool = false) -> bool {
+    return h.level < g.level and !has(h.params, fn(p) => !g.has_argument(p, keep))
+}
+
+fn can_give(g: *Program, h: *Helper, t: Type) -> bool {
+    return (t == .any or h.result.type == t and !h.result.slice and h.result.record == NO_RECORD) and g.can_call(h)
+}
+
+fn can_give_slice(g: *Program, h: *Helper, t: Type, length: int) -> bool {
+    return h.result.slice and (t == .any or h.result.type == t) and h.result.length >= length and g.can_call(h, true)
+}
+
+fn pick_slice_call(g: *Program, t: Type, length: int) -> ?*Helper {
+    return g.pick_from(g.helpers, fn(h) => g.can_give_slice(h, t, length))
+}
+
+fn can_give_record(g: *Program, h: *Helper, r: int, t: Type) -> bool {
+    if h.result.record == NO_RECORD or !g.can_call(h) {
+        return false
+    }
+    return if r == NO_RECORD then g.has_leaf(h.result.record, t) else h.result.record == r
+}
+
+fn pick_record_call(g: *Program, r: int, t: Type = .any) -> ?*Helper {
+    if g.nesting >= 2 {
+        return nil
+    }
+    return g.pick_from(g.helpers, fn(h) => g.can_give_record(h, r, t))
+}
+
+fn put_type(g: *Program, t: Type) {
+    g.out.print("{}", t)
+}
+
+fn put_number(g: *Program, value: int) {
+    if value < 0 {
+        g.out.print("({})", value)
+    } else {
+        g.out.print("{}", value)
+    }
+}
+
+fn put_int_literal(g: *Program, t: Type, nonzero: bool) {
+    signed := is_signed(t)
+    top := max_of(t) + u64(signed)
+    while true {
+        m: u64
+        negative := false
+        form := g.below(10)
+        if form < 6 {
+            m = u64(g.below(10))
+            negative = signed and g.chance(30)
+        } else if form < 8 {
+            m = INT_LITERALS[g.below(INT_LITERALS.len)]
+            negative = signed and g.chance(40)
+        } else if form < 9 {
+            m = top - u64(g.below(2))
+            negative = signed and g.chance(50)
+        } else {
+            m = u64(g.below(1 << 20)) * 977
+            negative = signed and g.chance(50)
+        }
+
+        if m <= (if negative then top else max_of(t)) and (m != 0 or !nonzero) {
+            g.out.print("{}{}{}", if negative then "(-" else "", m, if negative then ")" else "")
+            return
+        }
+    }
+}
+
+fn put_literal(g: *Program, t: Type, nonzero: bool = false) {
+    if t == .bool {
+        g.put(if g.chance(50) then "true" else "false")
+    } else if is_float(t) {
+        g.put(FLOAT_LITERALS[g.below(FLOAT_LITERALS.len)])
+    } else {
+        g.put_int_literal(t, nonzero)
+    }
+}
+
+fn put_converted(g: *Program, t: Type, from: Type, operand: string) {
+    if is_int(t) and is_int(from) and !holds_every(t, from) and g.chance(95) {
+        g.out.print("{}(({} & {}))", t, operand, min(max_of(t), max_of(from)))
+    } else {
+        g.out.print("{}({})", t, operand)
+    }
+}
+
+fn put_bitcast(g: *Program, t: Type, depth: int) {
+    if is_float(t) {
+        from: Type = if t == .f32 then .i32 else .int
+        if g.chance(50) {
+            from = SAME_SIZE[int(t)]
+        }
+        g.out.print("bitcast({}, (", t)
+        g.put_nonliteral(from, depth - 1)
+        g.put(if t == .f32 then " & 1073741823))" else " & 4611686018427387903))")
+        return
+    }
+
+    if bits(t) >= 32 and g.chance(30) {
+        g.out.print("bitcast({}, {}(", t, if bits(t) == 32 then "f32" else "f64")
+        g.put_nonliteral(g.pick_int_type(), depth - 1)
+        g.put("))")
+        return
+    }
+
+    g.out.print("bitcast({}, ", t)
+    g.put_nonliteral(SAME_SIZE[int(t)], depth - 1)
+    g.put(")")
+}
+
+fn put_math(g: *Program, t: Type, depth: int) {
+    k := if is_float(t) then g.below(MATH.len) else int(INT_MATH[g.below(INT_MATH.len)])
+    params := 1 + int(k >= MATH_OF_TWO) + int(k >= MATH_OF_THREE)
+    inner := depth - (if params == 3 then 2 else 1)
+
+    g.out.print("{}(", MATH[k])
+    constant := params > 1
+    for p in 0..params {
+        if p > 0 {
+            g.put(", ")
+        }
+        if constant and p < params - 1 {
+            constant = g.put_maybe_constant(t, inner)
+        } else if constant or params == 1 {
+            g.put_nonliteral(t, inner)
+        } else {
+            g.put_expr(t, inner)
+        }
+    }
+    g.put(")")
+}
+
+fn put_conversion(g: *Program, t: Type, depth: int) {
+    if t != .bool and g.chance(15) {
+        g.put_bitcast(t, depth)
+        return
+    }
+
+    from := g.pick_number_type()
+    if is_float(from) and is_int(t) and !g.chance(8) {
+        from = g.pick_int_type()
+    }
+    start := g.out.len
+    g.put_nonliteral(from, depth - 1)
+    g.put_converted(t, from, g.cut(start))
+}
+
+fn mask_below(length: int) -> u64 {
+    m := 1
+    while m * 2 <= length {
+        m *= 2
+    }
+    return u64(m - 1)
+}
+
+fn put_subscript(g: *Program, length: int, depth: int = 0) {
+    bound := g.pick_from(g.bounds, fn(b) => b.length <= length)
+
+    g.put("[")
+    r := g.below(100)
+    if r < 25 {
+        k := if g.chance(50) then g.below(length) else length - 1 - g.below(min(length, 8))
+        g.out.print("{}", k)
+    } else if r < 40 and bound != nil {
+        g.put(bound.name)
+    } else if r < 70 {
+        g.put("(")
+        g.put_nonliteral(g.pick_index_type(length), depth)
+        g.out.print(" % {})", length)
+    } else if r < 98 {
+        t := g.pick_int_type()
+        g.put("(")
+        g.put_nonliteral(t, depth)
+        g.out.print(" & {})", min(mask_below(length), max_of(t)))
+    } else {
+        g.put_nonliteral(g.pick_int_type(), depth)
+    }
+    g.put("]")
+}
+
+fn put_base(g: *Program, v: *Var) {
+    g.put(v.name)
+    if v.pointer {
+        g.put(".*")
+    }
+}
+
+fn put_element(g: *Program, v: *Var, depth: int = 0) {
+    g.put_base(v)
+    g.put_subscript(v.length, depth)
+    if v.inner != 0 {
+        g.put_subscript(v.inner, depth)
+    }
+}
+
+fn put_row(g: *Program, z: *Table, depth: int = 0) {
+    g.put(z.name)
+    g.put_subscript(z.length, depth)
+}
+
+fn put_shaped(g: *Program, t: Type, length: int, inner: int, writable: bool = false) {
+    whole := g.pick_array(t, length, inner, writable)
+    rows := if inner == 0 then g.pick_array(t, ANY_LENGTH, length, writable) else nil
+    if whole != nil and (rows == nil or g.chance(60)) {
+        g.put_base(whole)
+        return
+    }
+    g.put_base(rows!!)
+    g.put_subscript(rows!!.length)
+}
+
+fn put_field(g: *Program, f: *Field) {
+    g.out.print(".f{}", f.number)
+    if f.length != 0 {
+        g.put_subscript(f.length)
+    }
+}
+
+fn put_leaf_path(g: *Program, r: int, t: Type, slice: bool) {
+    f := g.pick_from(g.records[r].fields, fn(it) => g.leads_to(it, t, slice))!!
+    g.put_field(f)
+    if f.record != NO_RECORD {
+        g.put_leaf_path(f.record, t, slice)
+    }
+}
+
+fn put_record_path(g: *Program, outer: int, r: int) {
+    f := g.pick_from(g.records[outer].fields, fn(it) => g.reaches(it, r))!!
+    g.put_field(f)
+    if f.record != r or g.holds_record(f.record, r) and g.chance(50) {
+        g.put_record_path(f.record, r)
+    }
+}
+
+fn put_holder(g: *Program, v: *RecordVar) {
+    g.put(v.name)
+    if v.length != 0 {
+        g.put_subscript(v.length)
+    }
+}
+
+fn put_leaf(g: *Program, v: *RecordVar, t: Type, slice: bool = false) {
+    g.in_path += 1
+    g.put_holder(v)
+    g.put_leaf_path(v.record, t, slice)
+    g.in_path -= 1
+}
+
+fn put_place_in(g: *Program, v: *RecordVar, r: int) {
+    g.in_path += 1
+    g.put_holder(v)
+    if v.record != r {
+        g.put_record_path(v.record, r)
+    } else if v.pointer {
+        g.put(".*")
+    }
+    g.in_path -= 1
+}
+
+fn put_place(g: *Program, r: int, writable: bool, limit: int) {
+    g.put_place_in(g.pick_from(g.record_vars, fn(v) => g.is_place(v, r, writable, limit))!!, r)
+}
+
+fn put_slice_base(g: *Program, v: *Var, inner: int) -> int {
+    g.put_base(v)
+    if v.inner == inner {
+        return v.length
+    }
+    g.put_subscript(v.length)
+    return v.inner
+}
+
+fn put_moving_slice(g: *Program, v: *Var, inner: int) {
+    length := g.put_slice_base(v, inner)
+    half := length / 2
+    t := g.pick_index_type(length + 1)
+    g.put("[(")
+    g.put_nonliteral(t)
+    g.out.print(" % {})..", half + 1)
+
+    inclusive := length != 0 and g.chance(50)
+    g.out.print("{}({} + (", if inclusive then "=" else "", half)
+    g.put_nonliteral(t)
+    g.out.print(" % {}))]", length - half + int(!inclusive))
+}
+
+fn put_items(g: *Program, t: Type, length: int, inner: int = 0) {
+    g.put("[")
+    for k in 0..length {
+        if k > 0 {
+            g.put(", ")
+        }
+        if inner == 0 {
+            g.put_typed_expr(t, if g.nesting > 0 then 0 else (if g.chance(20) then 2 else 1))
+        } else if g.chance(25) and g.has_shape(t, inner, 0) {
+            g.put_shaped(t, inner, 0)
+        } else {
+            if g.chance(30) {
+                g.put_type(t)
+            }
+            g.put(".")
+            g.put_items(t, inner)
+        }
+    }
+    g.put("]")
+}
+
+fn put_slice_argument(g: *Program, p: *Param, keep: bool) {
+    if !keep and p.length != 0 and (!g.has_source(p.type, p.length, g.vars.len) or g.chance(20)) {
+        if g.chance(30) {
+            g.put_type(p.type)
+        }
+        g.put(".")
+        g.nesting += 1
+        g.put_items(p.type, p.length)
+        g.nesting -= 1
+        return
+    }
+    g.put_slice(p.type, p.length, g.vars.len)
+}
+
+fn put_pointer_argument(g: *Program, p: *Param) {
+    if p.length != 0 {
+        g.put("&")
+        g.put_shaped(p.type, p.length, 0, true)
+        return
+    }
+
+    pointer := g.pick_pointer(p.type)
+    v := g.pick_var(p.type, true)
+    array := g.pick_array(p.type, .writable = true)
+    if array != nil and (pointer == nil and v == nil or g.chance(30)) {
+        g.put("&")
+        g.put_element(array)
+    } else if pointer != nil and (v == nil or g.chance(50)) {
+        g.put(pointer.name)
+    } else {
+        g.out.print("&{}", v!!.name)
+    }
+}
+
+fn put_call(g: *Program, h: *Helper, depth: int, keep: bool = false) {
+    shared := NO_RECORD
+    shared_from := 0
+    shared_to := 0
+    g.out.print("h{}(", h.number)
+    for &p, i in h.params {
+        if i > 0 {
+            g.put(", ")
+        }
+        r := p.record
+        if r != NO_RECORD and p.pointer {
+            call := if g.chance(15) then g.pick_record_call(r) else nil
+            g.put("&")
+            if call != nil {
+                g.put_record_call(call)
+            } else {
+                shared = r
+                shared_from = g.out.len
+                g.put_place(r, true, MOST_VARS)
+                shared_to = g.out.len
+            }
+        } else if r != NO_RECORD and r == shared and g.chance(60) {
+            g.out.push_all(g.out[shared_from..shared_to])
+        } else if r != NO_RECORD and g.has_place(r, false, g.vars.len) and g.chance(50) {
+            g.put_place(r, false, g.vars.len)
+        } else if r != NO_RECORD {
+            g.nesting += 1
+            g.put_record(r, g.vars.len)
+            g.nesting -= 1
+        } else if p.slice {
+            g.put_slice_argument(p, keep)
+        } else if p.pointer {
+            g.put_pointer_argument(p)
+        } else {
+            g.put_typed_expr(p.type, depth - 1)
+        }
+    }
+    g.put(")")
+}
+
+fn put_any_call(g: *Program, t: Type, depth: int) -> bool {
+    h := g.pick_from(g.helpers, fn(it) => g.can_give(it, t))
+    if h == nil {
+        return false
+    }
+    g.put_call(h, depth)
+    return true
+}
+
+fn put_record_call(g: *Program, h: *Helper) {
+    g.nesting += 1
+    g.put_call(h, 2)
+    g.nesting -= 1
+}
+
+fn put_leaf_of_call(g: *Program, t: Type) -> bool {
+    h := g.pick_record_call(NO_RECORD, t)
+    if h == nil {
+        return false
+    }
+    g.put_record_call(h)
+    g.in_path += 1
+    g.put_leaf_path(h.result.record, t, false)
+    g.in_path -= 1
+    return true
+}
+
+fn open_choice(g: *Program) -> Choice {
+    c := Choice.{ .arms = 2 + g.below(2), .block = g.chance(50) }
+    g.nesting += 1
+    if c.block {
+        c.name = g.next_name()
+        g.out.print("(b{}: {{ ", c.name)
+    } else {
+        g.put("(switch ")
+        g.put_nonliteral(.u8)
+        g.put(" & 3 { ")
+    }
+    return c
+}
+
+fn open_arm(g: *Program, c: *Choice, arm: int) {
+    last := arm + 1 == c.arms
+    if c.block and !last {
+        g.put("if ")
+        g.put_expr(.bool, 1)
+        g.out.print(" {{ break b{} ", c.name)
+    } else if c.block {
+        g.out.print("break b{} ", c.name)
+    } else if last {
+        g.put("_ => ")
+    } else {
+        g.out.print("{} => ", arm)
+    }
+}
+
+fn close_arm(g: *Program, c: *Choice, arm: int) {
+    if arm + 1 == c.arms {
+        g.put(" })")
+        g.nesting -= 1
+    } else {
+        g.put(if c.block then " }; " else ", ")
+    }
+}
+
+fn put_slice_from(
+    g: *Program,
+    t: Type,
+    length: int,
+    limit: int,
+    inner: int,
+    escaping: bool,
+    typed: bool,
+) -> bool {
+    if g.nesting < 2 and g.chance(12) {
+        escapes := true
+        c := g.open_choice()
+        for arm in 0..c.arms {
+            g.open_arm(&c, arm)
+            if !g.put_slice_from(t, length, limit, inner, escaping, typed) {
+                escapes = false
+            }
+            g.close_arm(&c, arm)
+        }
+        return escapes
+    }
+
+    call: ?*Helper = nil
+    if limit == g.vars.len and !escaping and inner == 0 and g.nesting < 2 and
+        (!g.has_source(t, length, limit) or g.chance(15)) {
+        call = g.pick_slice_call(t, length)
+    }
+
+    had: int
+    view := true
+    escapes := false
+    if call != nil {
+        g.nesting += 1
+        g.put_call(call, 2, true)
+        g.nesting -= 1
+        had = call.result.length
+    } else {
+        v := g.pick_source(t, length, limit, inner, escaping)
+        view = v.slice and v.inner == inner
+        escapes = v.escapes
+        had = g.put_slice_base(v, inner)
+    }
+    if had == length and g.chance(if view then 25 else (if typed then 40 else 0)) {
+        return escapes
+    }
+
+    room := had - length
+    form := g.below(10)
+    if form < 2 {
+        k := g.below(room + 1)
+        g.out.print("[{}..{}]", k, k + length)
+    } else if form < 3 and length != 0 {
+        k := g.below(room + 1)
+        g.out.print("[{}..={}]", k, k + length - 1)
+    } else if form < 4 {
+        g.out.print("[{}..]", room)
+    } else if form < 5 and length != 0 {
+        g.out.print("[..={}]", length - 1)
+    } else if form < 6 {
+        g.out.print("[..{}]", length)
+    } else {
+        most := room + 1 + int(g.chance(3))
+        g.put("[(")
+        g.put_nonliteral(g.pick_index_type(most))
+        g.out.print(" % {})..][..{}]", most, length)
+    }
+    return escapes
+}
+
+fn put_slice(
+    g: *Program,
+    t: Type,
+    length: int,
+    limit: int,
+    inner: int = 0,
+    escaping: bool = false,
+    typed: bool = true,
+) {
+    _ = g.put_slice_from(t, length, limit, inner, escaping, typed)
+}
+
+fn put_operation(g: *Program, t: Type, depth: int) {
+    form := g.below(5)
+    if form == 0 and g.in_path == 0 and g.chance(30) and g.put_leaf_of_call(t) {
+        return
+    }
+
+    if t == .bool {
+        compared := g.pick_type()
+        op := g.pick_comparison(compared)
+        g.put("(")
+        g.put_nonliteral(compared, depth - 1)
+        g.out.print(" {} ", op)
+        g.put_expr(compared, depth - 1)
+        g.put(")")
+        return
+    }
+
+    if form == 0 and g.put_any_call(t, depth) {
+        return
+    }
+    if form == 1 {
+        g.put_conversion(t, depth)
+        return
+    }
+    if form == 2 {
+        g.put_math(t, depth)
+        return
+    }
+
+    g.put("(")
+    g.put_nonliteral(t, depth - 1)
+    g.out.print(" {} ", if is_float(t) then FLOAT_OPS[g.below(4)] else SAFE_INT_OPS[g.below(9)])
+    g.put_expr(t, depth - 1)
+    g.put(")")
+}
+
+fn put_nonliteral(g: *Program, t: Type, depth: int = 0) {
+    if depth > 0 and g.chance(40) {
+        g.put_operation(t, depth)
+        return
+    }
+
+    pointer := if g.chance(25) then g.pick_pointer(t) else nil
+    if pointer != nil {
+        if g.chance(15) {
+            g.out.print("bitcast(*{}, bitcast({}, {})).*", t, if g.chance(50) then "uintptr" else "*u8", pointer.name)
+        } else {
+            g.out.print("{}.*", pointer.name)
+        }
+        return
+    }
+
+    array := if g.chance(20) then g.pick_array(t) else nil
+    if array != nil {
+        g.put_element(array)
+        return
+    }
+
+    slice := if g.chance(15) then g.pick_slice(t, 1) else nil
+    if slice != nil {
+        g.put_element(slice)
+        return
+    }
+
+    table := if g.tables.len > 0 and g.chance(10) then g.pick_table(t, 1) else nil
+    if table != nil {
+        g.put_row(table)
+        g.put_subscript(table.inner)
+        return
+    }
+
+    view := if t == .int and g.chance(6) then g.pick_view() else nil
+    if view != nil {
+        if view.slice and g.chance(50) {
+            g.put(view.name)
+        } else {
+            g.put_moving_slice(view, if view.inner != 0 and view.length != 0 and g.chance(40) then 0 else view.inner)
+        }
+        g.put(".len")
+        return
+    }
+
+    rows := if t == .int and g.tables.len > 0 and g.chance(6) then g.pick_table() else nil
+    if rows != nil {
+        if !rows.slice or g.chance(60) {
+            g.put_row(rows)
+        } else {
+            g.put(rows.name)
+        }
+        g.put(".len")
+        return
+    }
+
+    holder := if g.in_path == 0 and g.chance(20) then g.pick_leaf_holder(t) else nil
+    if holder != nil {
+        g.put_leaf(holder, t)
+        return
+    }
+
+    leaf := if t == .int and g.in_path == 0 and g.record_vars.len > 0 and g.chance(8) then g.pick_slice_leaf() else nil
+    if leaf != nil {
+        g.put_leaf(leaf.holder, leaf.type, true)
+        g.put(".len")
+        return
+    }
+
+    v := g.pick_var(t)
+    if v != nil {
+        g.put(v.name)
+        return
+    }
+
+    n := g.pick_number()
+    if t == .bool {
+        g.out.print("({} < ", n.name)
+        g.put_literal(n.type)
+        g.put(")")
+        return
+    }
+    for _ in 0..3 {
+        if !is_int(t) or !is_float(n.type) or g.chance(8) {
+            break
+        }
+        n = g.pick_number()
+    }
+    g.put_converted(t, n.type, n.name)
+}
+
+fn put_plain_value(g: *Program, t: Type, depth: int) {
+    v := g.pick_var(t)
+    if v != nil and g.chance(60) {
+        g.put(v.name)
+    } else {
+        g.put_conversion(t, depth)
+    }
+}
+
+fn put_plain_block(g: *Program, t: Type, depth: int) {
+    name := g.next_name()
+    g.out.print("(b{}: {{ if ", name)
+    g.put_expr(.bool, 1)
+    g.out.print(" {{ break b{} ", name)
+    g.put_plain_value(t, depth - 1)
+    g.out.print(" }}; break b{} ", name)
+    g.put_plain_value(t, depth - 1)
+    g.put(" })")
+}
+
+fn put_break_value(g: *Program, to: *Label, depth: int) {
+    if g.values.len < MOST_LABELS and depth > 1 and g.chance(8) {
+        g.put_value_block(to.type, depth, to.typed)
+        to.given = true
+        return
+    }
+
+    narrower: [int(Type.any)]Type
+    n := 0
+    for k in 0..int(Type.any) {
+        if widens(Type(k), to.type) {
+            narrower[n] = Type(k)
+            n += 1
+        }
+    }
+    if n == 0 or !g.chance(30) {
+        if !g.put_maybe_constant(to.type, depth) {
+            to.given = true
+        }
+        return
+    }
+
+    t := narrower[g.below(n)]
+    to.narrowed = true
+    if depth > 1 and g.chance(20) {
+        g.put_plain_block(t, depth)
+        return
+    }
+    v := g.pick_var(t)
+    if v != nil {
+        g.put(v.name)
+    } else {
+        g.put_conversion(t, depth)
+    }
+}
+
+fn put_last_value(g: *Program, to: *Label, depth: int) {
+    if to.typed and g.chance(30) {
+        g.put_literal(to.type)
+    } else if to.typed or to.given {
+        g.put_break_value(to, depth)
+    } else if to.type in .{.int, .f32, .bool} and !to.narrowed and g.chance(30) {
+        g.put_literal(to.type)
+    } else {
+        g.put_nonliteral(to.type, depth)
+    }
+}
+
+fn put_value_block(g: *Program, t: Type, depth: int, typed: bool) {
+    own := g.values.len
+    name := g.next_name()
+    g.values.push(.{ .name = name, .type = t, .typed = typed })
+    g.out.print("(b{}: {{ ", name)
+    for _ in 0..g.below(3) {
+        g.put("if ")
+        g.put_expr(.bool, depth - 1)
+        to := &g.values[if g.chance(70) then own else g.below(own + 1)]
+        g.out.print(" {{ break b{} ", to.name)
+        g.put_break_value(to, depth - 1)
+        g.put(" }; ")
+    }
+    g.out.print("break b{} ", name)
+    g.put_last_value(&g.values[own], depth - 1)
+    g.put(" })")
+    _ = g.values.pop()
+}
+
+fn add_span(cases: *Cases, first: int, last: int) {
+    cases.spans[cases.count] = .{ first, last }
+    cases.count += 1
+}
+
+fn choose_spans(g: *Program, cases: *Cases, most: int) {
+    values: [2 * MOST_ARMS]int
+    n := 0
+    for _ in 0..2 * most {
+        value := if g.chance(70) then g.below(41) - 20 else LABEL_EDGES[g.below(LABEL_EDGES.len)]
+        if fits(cases.type, value) {
+            values[n] = value
+            n += 1
+        }
+    }
+    sort(values[0..n])
+
+    k := 0
+    while k < n and cases.count < most {
+        first := values[k]
+        k += 1
+        if k > 1 and first == values[k - 2] {
+            continue
+        }
+        last := first
+        if k < n and values[k] > first and g.chance(25) {
+            last = values[k]
+            k += 1
+        }
+        cases.add_span(first, last)
+    }
+}
+
+fn cover_with_spans(g: *Program, cases: *Cases) {
+    first := if cases.type == .i8 then -128 else 0
+    last := int(max_of(cases.type))
+    for _ in 0..3 {
+        if first < last {
+            to := first + g.below(last - first)
+            cases.add_span(first, to)
+            first = to + 1
+        }
+    }
+    if first <= last {
+        cases.add_span(first, last)
+    }
+}
+
+fn put_span(g: *Program, t: Type, span: Span) {
+    g.put_number(span.first)
+    if span.last == span.first {
+        return
+    }
+    if fits(t, span.last + 1) and g.chance(30) {
+        g.put("..")
+        g.put_number(span.last + 1)
+    } else {
+        g.put("..=")
+        g.put_number(span.last)
+    }
+}
+
+fn put_member(g: *Program, e: int, m: int) {
+    if g.chance(60) {
+        g.out.print(".m{}", m)
+    } else {
+        g.out.print("E{}.m{}", e, m)
+    }
+}
+
+fn put_enum_value(g: *Program, e: int, depth: int) -> bool {
+    of := &g.enums[e]
+    r := g.below(100)
+    if r < 35 or depth <= 0 {
+        g.out.print("E{}.m{}", e, g.below(of.count))
+        return true
+    }
+
+    if r < 55 {
+        g.out.print("E{}(", e)
+        g.put_number(of.values[g.below(of.count)])
+        g.put(")")
+        return true
+    }
+
+    if r < 92 {
+        g.put("(switch (")
+        g.put_nonliteral(g.pick_int_type(), depth - 1)
+        g.put(" & 3) { ")
+        for k in 0..3 {
+            g.out.print("{} => ", k)
+            g.put_member(e, g.below(of.count))
+            g.put(", ")
+        }
+        g.out.print("_ => E{}.m{} }})", e, g.below(of.count))
+        return false
+    }
+
+    g.out.print("E{}(", e)
+    g.put_nonliteral(g.pick_int_type(), depth - 1)
+    g.put(")")
+    return false
+}
+
+fn put_enum_as_int(g: *Program, t: Type, depth: int) -> bool {
+    e := g.below(NENUMS)
+    of := &g.enums[e]
+    fit := !has(of.values[0..of.count], fn(value) => !fits(t, value.*))
+
+    start := g.out.len
+    g.put("int(")
+    constant := g.put_enum_value(e, depth - 1)
+    g.put(")")
+    number := g.cut(start)
+
+    if t == .int or (fit or !constant) and g.chance(20) {
+        g.out.print("{}{}", t, number[3..])
+    } else if constant {
+        g.out.print("{}(({} & {}))", t, number, min(max_of(t), max_of(.int)))
+    } else {
+        g.put_converted(t, .int, number)
+    }
+    return constant
+}
+
+fn put_enum_comparison(g: *Program, depth: int) {
+    e := g.below(NENUMS)
+    g.put("(")
+    _ = g.put_enum_value(e, depth - 1)
+    g.put(if g.chance(50) then " == " else " != ")
+    g.put_member(e, g.below(g.enums[e].count))
+    g.put(")")
+}
+
+fn put_scrutinee(g: *Program, depth: int) -> Cases {
+    if g.chance(35) {
+        e := g.below(NENUMS)
+        _ = g.put_enum_value(e, depth)
+        cases := Cases.{ .of = e, .exhaustive = g.chance(50), .count = g.enums[e].count }
+        if !cases.exhaustive {
+            cases.count = 1 + g.below(cases.count)
+        }
+        return cases
+    }
+
+    cases := Cases.{ .of = NO_ENUM, .exhaustive = g.chance(30) }
+    if !cases.exhaustive {
+        cases.type = g.pick_int_type()
+    } else {
+        cases.type = if g.chance(50) then .i8 else .u8
+        if g.chance(30) {
+            cases.type = .bool
+        }
+    }
+
+    if cases.type == .bool {
+        g.put_expr(.bool, depth)
+        cases.add_span(0, 0)
+        cases.add_span(1, 1)
+        return cases
+    }
+
+    g.put_nonliteral(cases.type, depth)
+    if cases.exhaustive {
+        g.cover_with_spans(&cases)
+    } else {
+        g.choose_spans(&cases, 1 + g.below(MOST_ARMS))
+    }
+    return cases
+}
+
+fn put_labels(g: *Program, cases: *Cases) {
+    first := cases.next
+    left := cases.count - first
+    cases.next += if cases.exhaustive and left <= 2 then left else min(1 + g.below(2), left)
+    for at in first..cases.next {
+        if at > first {
+            g.put(", ")
+        }
+        if cases.of != NO_ENUM {
+            g.put_member(cases.of, at)
+        } else if cases.type == .bool {
+            g.put(if cases.spans[at].first == 0 then "false" else "true")
+        } else {
+            g.put_span(cases.type, cases.spans[at])
+        }
+    }
+}
+
+fn put_switch_value(g: *Program, t: Type, depth: int, typed: bool) {
+    own := Label.{ .type = t, .typed = typed }
+    g.put("(switch ")
+    cases := g.put_scrutinee(depth - 1)
+    g.put(" { ")
+    while cases.next < cases.count {
+        g.put_labels(&cases)
+        g.put(" => ")
+        if cases.exhaustive and cases.next == cases.count {
+            g.put_last_value(&own, depth - 1)
+        } else {
+            g.put_break_value(&own, depth - 1)
+            g.put(", ")
+        }
+    }
+    if !cases.exhaustive {
+        g.put("_ => ")
+        g.put_last_value(&own, depth - 1)
+    }
+    g.put(" })")
+}
+
+fn put_typed_expr(g: *Program, t: Type, depth: int) {
+    if g.values.len < MOST_LABELS and depth > 1 and g.chance(8) {
+        g.put_value_block(t, depth, true)
+    } else if depth > 1 and g.chance(5) {
+        g.put_switch_value(t, depth, true)
+    } else {
+        g.put_expr(t, depth)
+    }
+}
+
+fn put_simple(g: *Program, t: Type) -> bool {
+    if !g.chance(30) {
+        g.put_nonliteral(t)
+        return false
+    }
+
+    array := if t == .int and g.chance(20) then g.pick_array() else nil
+    if array == nil {
+        g.put_literal(t)
+        return true
+    }
+    g.put_base(array)
+    if array.inner != 0 and g.chance(30) {
+        g.put_subscript(array.length)
+    }
+    g.put(".len")
+    return true
+}
+
+fn put_condition(g: *Program, depth: int) {
+    form := g.below(7)
+    if form < 3 {
+        t := g.pick_type()
+        op := g.pick_comparison(t)
+        g.put("(")
+        constant := g.put_maybe_constant(t, depth - 1)
+        g.out.print(" {} ", op)
+        if constant {
+            g.put_nonliteral(t, depth - 1)
+        } else {
+            g.put_expr(t, depth - 1)
+        }
+        g.put(")")
+    } else if form < 5 {
+        g.put("(")
+        g.put_expr(.bool, depth - 1)
+        g.put(if form == 3 then " and " else " or ")
+        g.put_expr(.bool, depth - 1)
+        g.put(")")
+    } else if form < 6 {
+        g.put("!")
+        g.put_nonliteral(.bool, depth - 1)
+    } else {
+        t := g.pick_int_type()
+        g.put("((")
+        g.put_nonliteral(t, depth - 1)
+        g.put(if g.chance(50) then " & " else " % ")
+        g.put_literal(t, true)
+        g.put(if g.chance(50) then ") == 0)" else ") != 0)")
+    }
+}
+
+fn put_arithmetic(g: *Program, t: Type, depth: int) {
+    op := if is_float(t) then FLOAT_OPS[g.below(4)] else INT_OPS[g.below(16)]
+    divides := is_int(t) and op[0] in .{'/', '%'}
+    g.put("(")
+    constant := g.put_maybe_constant(t, depth - 1)
+    g.out.print(" {} ", op)
+    if constant or divides and g.chance(50) {
+        g.put_nonliteral(t, depth - 1)
+    } else if divides {
+        g.put_literal(t, true)
+    } else {
+        g.put_expr(t, depth - 1)
+    }
+    g.put(")")
+}
+
+fn put_shift(g: *Program, t: Type, depth: int) {
+    g.put("(")
+    g.put_nonliteral(t, depth - 1)
+    g.put(if g.chance(50) then " << " else " >> ")
+    if g.chance(50) {
+        g.out.print("{}", g.below(bits(t)))
+    } else {
+        g.put("(")
+        g.put_nonliteral(g.pick_int_type(), depth - 1)
+        g.out.print(" & {})", if g.chance(90) then bits(t) - 1 else 127)
+    }
+    g.put(")")
+}
+
+fn put_unary(g: *Program, t: Type, depth: int) {
+    k := if is_signed(t) then g.below(3) else 1 + g.below(2)
+    if is_float(t) or g.chance(3) {
+        k = 0
+    }
+    g.put(INT_UNARY[k])
+    g.put_nonliteral(t, depth - 1)
+}
+
+fn put_maybe_constant(g: *Program, t: Type, depth: int) -> bool {
+    if depth <= 0 or g.chance(25) {
+        return g.put_simple(t)
+    }
+
+    if g.values.len < MOST_LABELS and depth > 1 and g.chance(6) {
+        g.put_value_block(t, depth, false)
+        return false
+    }
+    if depth > 1 and g.chance(4) {
+        g.put_switch_value(t, depth, false)
+        return false
+    }
+    if is_int(t) and g.chance(5) {
+        return g.put_enum_as_int(t, depth)
+    }
+
+    if t == .bool {
+        if g.chance(6) {
+            g.put_enum_comparison(depth)
+        } else {
+            g.put_condition(depth)
+        }
+        return false
+    }
+
+    form := g.below(13)
+    if form < 6 {
+        g.put_arithmetic(t, depth)
+    } else if form < 7 and is_int(t) {
+        g.put_shift(t, depth)
+    } else if form < 9 {
+        g.put_unary(t, depth)
+    } else if form < 11 {
+        g.put_conversion(t, depth)
+    } else if form < 12 {
+        g.put_math(t, depth)
+    } else if !g.put_any_call(t, depth) {
+        g.put_nonliteral(t, depth - 1)
+    }
+    return false
+}
+
+fn put_expr(g: *Program, t: Type, depth: int) {
+    _ = g.put_maybe_constant(t, depth)
+}
+
+fn put_assignment(g: *Program, t: Type) {
+    if t == .bool or g.chance(40) {
+        g.put(" = ")
+        g.put_expr(t, 3)
+        return
+    }
+    if is_float(t) {
+        g.out.print(" {} ", FLOAT_UPDATES[g.below(FLOAT_UPDATES.len)])
+        g.put_expr(t, 2)
+        return
+    }
+
+    op := g.below(INT_UPDATES.len)
+    g.out.print(" {} ", INT_UPDATES[op])
+    if op >= FIRST_SHIFT {
+        g.put("(")
+        g.put_nonliteral(g.pick_int_type(), 1)
+        g.out.print(" & {})", bits(t) - 1)
+    } else if op < FIRST_DIVISION or op >= FIRST_DIVISION + 2 {
+        g.put_expr(t, 2)
+    } else if g.chance(50) {
+        g.put_literal(t, true)
+    } else {
+        g.put_nonliteral(t, 2)
+    }
+}
+
+fn open_loop(g: *Program) {
+    label := 0
+    if g.chance(40) {
+        label = g.next_name()
+        g.out.print("l{}: ", label)
+    }
+    g.loops.push(label)
+}
+
+fn can_loop(g: *Program, depth: int) -> bool {
+    return depth > 0 and g.loops.len < g.most_loops
+}
+
+fn put_loop_body(g: *Program, depth: int, outer: Scope) {
+    g.put_block(depth - 1, 1 + g.below(3))
+    _ = g.loops.pop()
+    g.leave(outer)
+    g.put_line()
+    g.put("}")
+}
+
+fn put_pointer_statement(g: *Program) {
+    pointer := g.pick_pointer(.any)
+    if pointer == nil or g.chance(25) {
+        v := g.pick_var(.any, true)
+        if v == nil or g.vars.len == MOST_VARS {
+            return
+        }
+        n := g.next_name()
+        g.put_line()
+        g.out.print("q{} := &{}", n, v.name)
+        g.declare('q', n, v.type).pointer = true
+        return
+    }
+
+    g.put_line()
+    if g.chance(15) {
+        g.out.print("bitcast(*{}, bitcast(uintptr, {})).*", pointer.type, pointer.name)
+    } else {
+        g.out.print("{}.*", pointer.name)
+    }
+    g.put_assignment(pointer.type)
+}
+
+fn put_shape(g: *Program, t: Type, length: int, inner: int) {
+    g.out.print("[{}]", length)
+    if inner != 0 {
+        g.out.print("[{}]", inner)
+    }
+    g.put_type(t)
+}
+
+fn put_typed_literal(g: *Program, t: Type, length: int, inner: int = 0) {
+    if inner != 0 {
+        g.out.print("[{}]", inner)
+    }
+    g.out.print("{}.", t)
+    g.put_items(t, length, inner)
+}
+
+fn pick_length(g: *Program) -> int {
+    if g.chance(10) {
+        return LONG_LENGTHS[g.below(LONG_LENGTHS.len)]
+    }
+    return 1 + g.below(6)
+}
+
+fn take_shape_of_param(g: *Program, t: *Type, length: *int) {
+    params := g.memory.array(Param)
+    for &h in g.helpers {
+        for p in h.params {
+            if h.level < g.level and p.length != 0 {
+                params.push(p)
+            }
+        }
+    }
+    if params.len > 0 {
+        p := params[g.below(params.len)]
+        t.* = p.type
+        length.* = p.length
+    }
+}
+
+fn take_type_of_field(g: *Program, t: *Type) {
+    types := g.memory.array(Type)
+    for &r in g.records {
+        for f in r.fields {
+            if f.slice {
+                types.push(f.type)
+            }
+        }
+    }
+    if types.len > 0 {
+        t.* = types[g.below(types.len)]
+    }
+}
+
+fn put_array(g: *Program) {
+    if g.vars.len == MOST_VARS {
+        return
+    }
+
+    t := g.pick_type()
+    length := g.pick_length()
+    inner := 0
+    like := if g.chance(40) then g.pick_array() else nil
+    if like != nil {
+        t = like.type
+        length = like.length
+        inner = like.inner
+    } else if g.chance(15) {
+        length = 1 + g.below(4)
+        inner = 1 + g.below(4)
+    } else if g.chance(40) {
+        g.take_shape_of_param(&t, &length)
+    } else if g.chance(50) {
+        g.take_type_of_field(&t)
+    }
+
+    n := g.next_name()
+    has_source := g.has_shape(t, length, inner)
+    small := length <= LONGEST_LITERAL
+    form := g.below(10)
+    g.put_line()
+    g.out.print("a{}", n)
+    if form < 3 or !has_source and !small {
+        g.put(": ")
+        g.put_shape(t, length, inner)
+    } else if form < 6 and small {
+        g.put(": ")
+        g.put_shape(t, length, inner)
+        g.put(" = .")
+        g.put_items(t, length, inner)
+    } else {
+        if g.chance(50) {
+            g.put(" := ")
+        } else {
+            g.put(": ")
+            g.put_shape(t, length, inner)
+            g.put(" = ")
+        }
+        if has_source and (!small or g.chance(50)) {
+            g.put_shaped(t, length, inner)
+        } else {
+            g.put_typed_literal(t, length, inner)
+        }
+    }
+
+    v := g.declare('a', n, t, true)
+    v.length = length
+    v.inner = inner
+}
+
+fn put_array_value(g: *Program, t: Type, length: int, inner: int) {
+    form := g.below(10)
+    if length > LONGEST_LITERAL or form < 4 {
+        g.put_shaped(t, length, inner)
+    } else if form < 7 {
+        g.put(".")
+        g.put_items(t, length, inner)
+    } else {
+        g.put_typed_literal(t, length, inner)
+    }
+}
+
+fn put_array_loop(g: *Program, v: *Var, depth: int) {
+    if g.vars.len + 2 > MOST_VARS or v.length > LONGEST_LOOP {
+        return
+    }
+
+    t := v.type
+    length := v.length
+    inner := v.inner
+    g.put_line()
+    g.open_loop()
+    x := g.next_name()
+    j := g.next_name()
+    indexed := g.chance(50)
+    unnamed := indexed and g.chance(20)
+    if unnamed {
+        g.put("for _")
+    } else {
+        g.out.print("for x{}", x)
+    }
+    if indexed {
+        g.out.print(", j{}", j)
+    }
+    g.put(" in ")
+    g.put_base(v)
+    if inner != 0 and length != 0 and g.chance(40) {
+        g.put_subscript(length)
+        length = inner
+        inner = 0
+    }
+    g.put(" {")
+
+    outer := g.scope()
+    if !unnamed {
+        g.declare('x', x, t).length = inner
+    }
+    if indexed {
+        g.bounds.push(.{ g.declare('j', j, .int).name, length })
+    }
+    g.put_loop_body(depth, outer)
+}
+
+fn put_array_pointer(g: *Program, v: *Var) {
+    n := g.next_name()
+    g.put_line()
+    if g.chance(50) {
+        g.out.print("q{} := &", n)
+        g.put_element(v, 1)
+        g.declare('q', n, v.type).pointer = true
+        return
+    }
+
+    length := v.length
+    inner := v.inner
+    g.out.print("r{} := &", n)
+    g.put_base(v)
+    if inner != 0 and g.chance(40) {
+        g.put_subscript(length, 1)
+        length = inner
+        inner = 0
+    }
+    r := g.declare('r', n, v.type)
+    r.pointer = true
+    r.escapes = v.escapes
+    r.length = length
+    r.inner = inner
+}
+
+fn put_fill_value(g: *Program, t: Type, n: int) {
+    if t != .bool {
+        g.out.print("{}", t)
+    }
+    g.out.print("(((n{} ^ ", n)
+    g.put_nonliteral(.int)
+    if t == .bool {
+        g.put(") & 1) == 0)")
+    } else {
+        g.out.print(") & {}))", if is_float(t) then 65535 else min(max_of(t), max_of(.int)))
+    }
+}
+
+fn put_fill(g: *Program, t: Type, place: string, n: int) {
+    g.out.print("for n{} in 0..{}.len {{", n, place)
+    g.open_lines()
+    g.out.print("{}[n{}] = ", place, n)
+    g.put_fill_value(t, n)
+    g.close_lines()
+}
+
+fn put_array_fill(g: *Program, v: *Var) {
+    n := g.next_name()
+    start := g.out.len
+    g.put_base(v)
+    g.put_fill(v.type, g.cut(start), n)
+}
+
+fn put_array_statement(g: *Program, depth: int) {
+    v := g.pick_array(.writable = true)
+    form := g.below(12)
+    if v == nil or form < 3 {
+        g.put_array()
+        return
+    }
+    if form < 5 and g.can_loop(depth) {
+        g.put_array_loop(g.pick_array()!!, depth)
+        return
+    }
+    if form < 6 and g.vars.len < MOST_VARS {
+        g.put_array_pointer(v)
+        return
+    }
+
+    g.put_line()
+    if form == 9 and v.inner == 0 {
+        g.put_array_fill(v)
+        return
+    }
+    if form < 10 {
+        g.put_element(v, 1)
+        g.put_assignment(v.type)
+        return
+    }
+
+    length := v.length
+    inner := v.inner
+    g.put_base(v)
+    if inner != 0 and g.chance(50) {
+        g.put_subscript(length, 1)
+        length = inner
+        inner = 0
+    }
+    g.put(" = ")
+    g.put_array_value(v.type, length, inner)
+}
+
+struct Slice {
+    type: Type,
+    length: int,
+    inner: int,
+}
+
+fn pick_slice_of_var(g: *Program, longest: int = ANY_LENGTH) -> ?Slice {
+    v := g.pick_view(longest)
+    if v == nil {
+        return nil
+    }
+    s := Slice.{ .type = v.type, .inner = v.inner }
+    if v.inner != 0 and v.length != 0 and g.chance(40) {
+        s.inner = 0
+    }
+    s.length = g.below(v.longest_slice(s.type, s.inner) + 1)
+    return s
+}
+
+fn pick_slice_of_call(g: *Program) -> ?Slice {
+    if g.nesting > 0 or !g.chance(30) {
+        return nil
+    }
+    h := g.pick_slice_call(.any, 0)
+    if h == nil {
+        return nil
+    }
+    return .{ .type = h.result.type, .length = g.below(h.result.length + 1) }
+}
+
+fn put_slice_variable(g: *Program) {
+    if g.vars.len == MOST_VARS {
+        return
+    }
+    s := g.pick_slice_of_call()
+    if s == nil {
+        s = g.pick_slice_of_var()
+    }
+    if s == nil {
+        return
+    }
+
+    n := g.next_name()
+    typed := g.chance(50)
+    g.put_line()
+    if typed {
+        g.out.print("s{}: []", n)
+        if s.inner != 0 {
+            g.out.print("[{}]", s.inner)
+        }
+        g.out.print("{} = ", s.type)
+    } else {
+        g.out.print("s{} := ", n)
+    }
+    escapes := g.put_slice_from(s.type, s.length, g.vars.len, s.inner, false, typed)
+
+    v := g.declare('s', n, s.type, true)
+    v.slice = true
+    v.escapes = escapes
+    v.length = s.length
+    v.inner = s.inner
+}
+
+fn put_shrinking_loop(g: *Program, depth: int) {
+    if g.vars.len == MOST_VARS {
+        return
+    }
+    s := g.pick_slice_of_var(LONGEST_LOOP)
+    if s == nil {
+        return
+    }
+
+    w := g.next_name()
+    x := g.next_name()
+    g.put_line()
+    g.out.print("w{} := ", w)
+    g.put_slice(s.type, s.length, g.vars.len, s.inner, .typed = false)
+    g.put_line()
+    g.open_loop()
+    g.out.print("while w{}.len > 0 {{", w)
+    g.open_lines()
+    g.out.print("x{} := w{}[0]", x, w)
+    g.put_line()
+    g.out.print("w{} = w{}[1..]", w, w)
+    g.indent -= 1
+
+    outer := g.scope()
+    g.declare('x', x, s.type).length = s.inner
+    g.put_loop_body(depth, outer)
+}
+
+fn put_slice_loop(g: *Program, depth: int) {
+    s := g.pick_slice_of_call()
+    v := if s == nil then g.pick_view(LONGEST_LOOP) else nil
+    if s == nil and v == nil or g.vars.len + 2 > MOST_VARS {
+        return
+    }
+
+    t := if s != nil then s.type else v!!.type
+    flat := v == nil or v.inner != 0 and v.length != 0 and g.chance(40)
+    inner := if flat then 0 else v!!.inner
+    x := g.next_name()
+    j := g.next_name()
+    indexed := g.chance(30)
+    g.put_line()
+    g.open_loop()
+    g.out.print("for x{}", x)
+    if indexed {
+        g.out.print(", j{}", j)
+    }
+    g.put(" in ")
+    if s != nil {
+        g.put_slice(t, s.length, g.vars.len, .typed = false)
+    } else {
+        g.put_moving_slice(v!!, inner)
+    }
+    g.put(" {")
+
+    outer := g.scope()
+    g.declare('x', x, t).length = inner
+    if indexed {
+        _ = g.declare('j', j, .int)
+    }
+    g.put_loop_body(depth, outer)
+}
+
+fn put_slice_pointer(g: *Program) {
+    pointer := g.pick_from(g.vars, fn(it) => it.slice and it.pointer)
+    if pointer == nil or g.chance(40) {
+        v := g.pick_from(g.vars, fn(it) => it.slice and !it.pointer and it.assignable)
+        if v == nil or g.vars.len == MOST_VARS {
+            return
+        }
+        n := g.next_name()
+        g.put_line()
+        g.out.print("q{} := &{}", n, v.name)
+        made := g.declare('q', n, v.type)
+        made.pointer = true
+        made.slice = true
+        made.escapes = v.escapes
+        made.length = v.length
+        made.inner = v.inner
+        made.limit = v.index + 1
+        return
+    }
+
+    if !g.has_source(pointer.type, pointer.length, pointer.limit, pointer.inner, pointer.escapes) {
+        return
+    }
+    g.put_line()
+    g.out.print("{}.* = ", pointer.name)
+    g.put_slice(pointer.type, pointer.length, pointer.limit, pointer.inner, pointer.escapes)
+}
+
+fn put_slice_statement(g: *Program, depth: int) {
+    v := g.pick_slice(.any, 0)
+    form := g.below(14)
+    if form >= 12 {
+        g.put_slice_pointer()
+        return
+    }
+    if v == nil or form < 3 {
+        g.put_slice_variable()
+        return
+    }
+    if form < 7 and g.can_loop(depth) {
+        if form < 5 {
+            g.put_array_loop(v, depth)
+        } else if form < 6 {
+            g.put_shrinking_loop(depth)
+        } else {
+            g.put_slice_loop(depth)
+        }
+        return
+    }
+
+    if form < 8 and v.assignable {
+        g.put_line()
+        g.out.print("{} = ", v.name)
+        g.put_slice(v.type, v.length, v.index + 1, v.inner, v.escapes)
+    } else if form < 9 and v.inner == 0 {
+        g.put_line()
+        g.put_array_fill(v)
+    } else if v.length != 0 {
+        g.put_line()
+        g.put_element(v, 1)
+        g.put_assignment(v.type)
+    }
+}
+
+fn put_named_record(g: *Program, r: int, limit: int, typed: bool) {
+    call := if g.chance(20) then g.pick_record_call(r) else nil
+    if call != nil {
+        g.put_record_call(call)
+        return
+    }
+    if g.has_place(r, false, limit) and g.chance(30) {
+        g.put_place(r, false, limit)
+        return
+    }
+    if !typed or g.chance(30) {
+        g.out.print("R{}", r)
+    }
+    g.put(".")
+    g.put_record_literal(r, limit)
+}
+
+fn put_record_choice(g: *Program, r: int, limit: int, typed: bool) {
+    c := g.open_choice()
+    for arm in 0..c.arms {
+        g.open_arm(&c, arm)
+        if g.nesting < 2 and g.chance(20) {
+            g.put_record_choice(r, limit, typed or arm > 0)
+        } else {
+            g.put_named_record(r, limit, typed or arm > 0)
+        }
+        g.close_arm(&c, arm)
+    }
+}
+
+fn put_record(g: *Program, r: int, limit: int) {
+    if g.nesting < 2 and g.chance(12) {
+        g.put_record_choice(r, limit, true)
+    } else {
+        g.put_named_record(r, limit, true)
+    }
+}
+
+fn put_records(g: *Program, r: int, limit: int, length: int) {
+    g.put("[")
+    for k in 0..length {
+        if k > 0 {
+            g.put(", ")
+        }
+        g.put_record(r, limit)
+    }
+    g.put("]")
+}
+
+fn put_any_slice(g: *Program, t: Type, limit: int) {
+    longest := g.pick_source(t, 0, limit, 0, false).longest_slice(t, 0)
+    g.put_slice(t, g.below(longest + 1), limit)
+}
+
+fn can_fill(g: *Program, f: *Field, limit: int) -> bool {
+    return !f.slice or g.has_source(f.type, 0, limit)
+}
+
+fn put_field_value(g: *Program, f: *Field, limit: int) {
+    if f.slice {
+        g.put_any_slice(f.type, limit)
+    } else if f.record == NO_RECORD and f.length == 0 {
+        g.put_expr(f.type, if g.nesting > 0 then 0 else 1)
+    } else if f.record == NO_RECORD {
+        if g.chance(30) {
+            g.put_type(f.type)
+        }
+        g.put(".")
+        g.put_items(f.type, f.length)
+    } else if f.length != 0 {
+        if g.chance(30) {
+            g.out.print("R{}", f.record)
+        }
+        g.put(".")
+        g.put_records(f.record, limit, f.length)
+    } else {
+        g.put_record(f.record, limit)
+    }
+}
+
+fn put_record_literal(g: *Program, r: int, limit: int) {
+    fields := g.records[r].fields[0..]
+    if !has(fields, fn(it) => !g.can_fill(it, limit)) and g.chance(50) {
+        g.put("{ ")
+        for &f, k in fields {
+            if k > 0 {
+                g.put(", ")
+            }
+            g.put_field_value(f, limit)
+        }
+        g.put(" }")
+        return
+    }
+
+    order: [MOST_FIELDS]int
+    for k in 0..fields.len {
+        order[k] = k
+    }
+    k := fields.len
+    while k > 1 {
+        j := g.below(k)
+        k -= 1
+        order[k], order[j] = order[j], order[k]
+    }
+
+    named := 0
+    for at in 0..g.below(fields.len + 1) {
+        f := &fields[order[at]]
+        if g.can_fill(f, limit) {
+            order[named] = order[at]
+            named += 1
+        }
+    }
+    if named == 0 {
+        g.put("{}")
+        return
+    }
+    g.put("{ ")
+    for number, at in order[0..named] {
+        g.out.print("{}.f{} = ", if at > 0 then ", " else "", number)
+        g.put_field_value(&fields[number], limit)
+    }
+    g.put(" }")
+}
+
+fn put_backing_array(g: *Program, t: Type) {
+    length := 1 + g.below(6)
+    n := g.next_name()
+    g.put_line()
+    if g.chance(30) {
+        g.out.print("a{}: [{}]{}", n, length, t)
+    } else {
+        g.out.print("a{} := ", n)
+        g.put_typed_literal(t, length)
+    }
+    g.declare('a', n, t, true).length = length
+}
+
+fn put_record_variable(g: *Program) {
+    if g.records.len == 0 or g.record_vars.len == MOST_RECORD_VARS {
+        return
+    }
+
+    r := g.below(g.records.len)
+    for &f in g.records[r].fields {
+        if g.vars.len < MOST_VARS and !g.can_fill(f, g.vars.len) and !g.chance(30) {
+            g.put_backing_array(f.type)
+        }
+    }
+
+    length := if g.chance(25) then 1 + g.below(4) else 0
+    n := g.next_name()
+    form := g.below(10)
+    call := if length == 0 and form == 7 then g.pick_record_call(r) else nil
+    limit := g.vars.len
+    g.put_line()
+    g.out.print("o{}", n)
+    if length != 0 {
+        if form < 7 {
+            g.out.print(": [{}]R{}", length, r)
+        } else {
+            g.out.print(" := R{}.", r)
+        }
+        if form >= 4 {
+            if form < 7 {
+                g.put(" = .")
+            }
+            g.put_records(r, limit, length)
+        }
+    } else if form < 3 {
+        g.out.print(": R{}", r)
+    } else if form < 6 {
+        g.out.print(": R{} = ", r)
+        g.put_record(r, limit)
+    } else {
+        g.put(" := ")
+        if form < 7 and g.has_place(r, false, limit) {
+            g.put_place(r, false, limit)
+        } else if call != nil {
+            g.put_record_call(call)
+        } else if form == 8 {
+            g.put_record_choice(r, limit, false)
+        } else {
+            g.out.print("R{}.", r)
+            g.put_record_literal(r, limit)
+        }
+    }
+    g.declare_record('o', n, r).length = length
+}
+
+fn pick_held_record(g: *Program, v: *RecordVar) -> int {
+    held: [MOST_RECORDS]int
+    n := 0
+    for r in 0..g.records.len {
+        if r == v.record or g.holds_record(v.record, r) {
+            held[n] = r
+            n += 1
+        }
+    }
+    return held[g.below(n)]
+}
+
+fn put_record_loop(g: *Program, depth: int) {
+    if g.record_vars.len == MOST_RECORD_VARS {
+        return
+    }
+    of := g.pick_from(g.record_vars, fn(it) => it.length != 0)
+    if of == nil {
+        return
+    }
+
+    g.put_line()
+    g.open_loop()
+    x := g.next_name()
+    g.out.print("for x{} in {} {{", x, of.name)
+
+    outer := g.scope()
+    v := g.declare_record('x', x, of.record)
+    v.limit = of.limit
+    v.assignable = false
+    g.put_loop_body(depth, outer)
+}
+
+fn stores_slice(g: *Program, v: *RecordVar, t: Type) -> bool {
+    return g.reads_leaf(v, t, true, true) and g.has_source(t, 0, v.limit)
+}
+
+fn pick_stored_leaf(g: *Program) -> ?Leaf {
+    leaves := g.memory.array(Leaf)
+    for &v in g.record_vars {
+        for k in 0..int(Type.any) {
+            if g.stores_slice(v, Type(k)) {
+                leaves.push(.{ v, Type(k) })
+            }
+        }
+    }
+    return if leaves.len > 0 then leaves[g.below(leaves.len)] else nil
+}
+
+fn put_leaf_fill(g: *Program, leaf: Leaf) {
+    n := g.next_name()
+    start := g.out.len
+    g.put_leaf(leaf.holder, leaf.type, true)
+    g.put_fill(leaf.type, g.cut(start), n)
+}
+
+fn put_leaf_loop(g: *Program, leaf: Leaf, depth: int) {
+    x := g.next_name()
+    g.put_line()
+    g.open_loop()
+    g.out.print("for x{} in ", x)
+    g.put_leaf(leaf.holder, leaf.type, true)
+    g.put(" {")
+
+    outer := g.scope()
+    _ = g.declare('x', x, leaf.type)
+    g.put_loop_body(depth, outer)
+}
+
+fn put_leaf_statement(g: *Program, depth: int) -> bool {
+    form := g.below(4)
+    stored := if form == 0 then g.pick_stored_leaf() else nil
+    if stored != nil {
+        g.put_line()
+        g.put_leaf(stored.holder, stored.type, true)
+        g.put(" = ")
+        g.put_any_slice(stored.type, stored.holder.limit)
+        return true
+    }
+
+    leaf := g.pick_slice_leaf()
+    if leaf == nil {
+        return false
+    }
+    if form == 1 and (leaf.holder.assignable or leaf.holder.pointer) {
+        g.put_line()
+        g.put_leaf_fill(leaf)
+    } else if form < 3 and g.can_loop(depth) and g.vars.len < MOST_VARS {
+        g.put_leaf_loop(leaf, depth)
+    } else if g.vars.len < MOST_VARS {
+        n := g.next_name()
+        g.put_line()
+        g.out.print("w{} := ", n)
+        g.put_leaf(leaf.holder, leaf.type, true)
+        g.declare('w', n, leaf.type, true).slice = true
+    }
+    return true
+}
+
+fn put_record_statement(g: *Program, depth: int) {
+    v := g.pick_from(g.record_vars, fn(it) => it.assignable or it.pointer)
+    form := g.below(12)
+    if v == nil or form < 3 {
+        g.put_record_variable()
+        return
+    }
+    if form < 4 and g.can_loop(depth) {
+        g.put_record_loop(depth)
+        return
+    }
+
+    if form < 5 and g.record_vars.len < MOST_RECORD_VARS {
+        r := g.pick_held_record(v)
+        n := g.next_name()
+        g.put_line()
+        g.out.print("q{} := &", n)
+        g.put_place_in(v, r)
+
+        pointer := g.declare_record('q', n, r)
+        pointer.limit = v.limit
+        pointer.pointer = true
+        pointer.assignable = false
+        return
+    }
+
+    if form < 7 {
+        r := g.pick_held_record(v)
+        g.put_line()
+        g.put_place_in(v, r)
+        g.put(" = ")
+        g.put_record(r, v.limit)
+        return
+    }
+    if form < 11 and g.put_leaf_statement(depth) {
+        return
+    }
+
+    t := g.pick_type()
+    for _ in 0..4 {
+        if !g.has_leaf(v.record, t) {
+            t = g.pick_type()
+        }
+    }
+    if g.has_leaf(v.record, t) {
+        g.put_line()
+        g.put_leaf(v, t)
+        g.put_assignment(t)
+    }
+}
+
+fn put_table_view(g: *Program, from: *Table) {
+    n := g.next_name()
+    length := from.length
+    form := g.below(4)
+    g.put_line()
+    if form == 0 and !from.slice {
+        g.out.print("z{}: [][]{} = {}", n, from.type, from.name)
+    } else if form < 2 {
+        k := g.below(length)
+        g.out.print("z{} := {}[{}..]", n, from.name, k)
+        length -= k
+    } else if form < 3 {
+        length = 1 + g.below(length)
+        g.out.print("z{} := {}[..{}]", n, from.name, length)
+    } else {
+        k := g.below(length)
+        length = 1 + g.below(length - k)
+        g.out.print("z{} := {}[{}..{}]", n, from.name, k, k + length)
+    }
+
+    z := g.declare_table(n, from.type, length)
+    z.inner = from.inner
+    z.limit = from.limit
+    z.slice = true
+}
+
+fn put_table(g: *Program) {
+    if g.tables.len == MOST_TABLES {
+        return
+    }
+    from := if g.chance(50) then g.pick_table() else nil
+    if from != nil {
+        g.put_table_view(from)
+        return
+    }
+
+    v := if g.chance(85) then g.pick_view() else nil
+    t := if v != nil then v.type else g.pick_type()
+    length := 1 + g.below(4)
+    inner := g.below(3)
+    while inner > 0 and !g.has_source(t, inner, g.vars.len) {
+        inner -= 1
+    }
+
+    n := g.next_name()
+    form := g.below(4)
+    filled := form != 0 and g.has_source(t, inner, g.vars.len)
+    g.put_line()
+    g.out.print("z{}", n)
+    if form != 2 or !filled {
+        g.out.print(": [{}][]{}", length, t)
+    }
+    if !filled {
+        inner = 0
+    } else {
+        g.put(if form == 1 then " = .[" else (if form == 2 then " := []" else " = []"))
+        if form > 1 {
+            g.out.print("{}.[", t)
+        }
+        for k in 0..length {
+            if k > 0 {
+                g.put(", ")
+            }
+            g.put_slice(t, inner, g.vars.len)
+        }
+        g.put("]")
+    }
+    g.declare_table(n, t, length).inner = inner
+}
+
+fn put_table_loop(g: *Program, z: *Table, depth: int) {
+    y := g.next_name()
+    j := g.next_name()
+    of_row := g.chance(40)
+    indexed := g.chance(30)
+    letter: u8 = if of_row then 'x' else 'y'
+    g.put_line()
+    g.open_loop()
+    g.out.print("for {:c}{}", letter, y)
+    if indexed {
+        g.out.print(", j{}", j)
+    }
+    g.put(" in ")
+    if of_row {
+        g.put_row(z)
+    } else {
+        g.put(z.name)
+    }
+    g.put(" {")
+
+    outer := g.scope()
+    v := g.declare(letter, y, z.type)
+    v.slice = !of_row
+    v.length = if of_row then 0 else z.inner
+    if indexed {
+        name := g.declare('j', j, .int).name
+        if !of_row {
+            g.bounds.push(.{ name, z.length })
+        }
+    }
+    g.put_loop_body(depth, outer)
+}
+
+fn put_table_statement(g: *Program, depth: int) {
+    z := g.pick_table()
+    form := g.below(12)
+    if z == nil or form < 2 {
+        g.put_table()
+        return
+    }
+    if form < 4 and g.can_loop(depth) and g.vars.len + 2 <= MOST_VARS {
+        g.put_table_loop(z, depth)
+        return
+    }
+
+    if form < 6 and g.vars.len < MOST_VARS {
+        n := g.next_name()
+        pointer := g.chance(50)
+        letter: u8 = if pointer then 'q' else 'w'
+        g.put_line()
+        g.out.print("{:c}{} := {}", letter, n, if pointer then "&" else "")
+        g.put_row(z, 1)
+
+        v := g.declare(letter, n, z.type, !pointer)
+        v.pointer = pointer
+        v.slice = true
+        v.length = z.inner
+        v.limit = z.limit
+        return
+    }
+
+    if form < 8 and z.inner != 0 {
+        g.put_line()
+        g.put_row(z, 1)
+        g.put_subscript(z.inner, 1)
+        g.put_assignment(z.type)
+        return
+    }
+
+    from := g.pick_table(z.type, z.inner, z.limit)
+    if form < 9 and from != nil and !z.slice and !from.slice and from.length == z.length {
+        g.put_line()
+        g.out.print("{} = {}", z.name, from.name)
+    } else if form < 10 and from != nil {
+        g.put_line()
+        g.put_row(z, 1)
+        g.put(" = ")
+        g.put_row(from, 1)
+    } else if g.has_source(z.type, z.inner, z.limit) {
+        g.put_line()
+        g.put_row(z, 1)
+        g.put(" = ")
+        g.put_slice(z.type, z.inner, z.limit)
+    }
+}
+
+fn put_inner_block(g: *Program, depth: int) {
+    g.put("{")
+    g.put_block(depth - 1, 1 + g.below(3))
+    g.put_line()
+    g.put("}")
+}
+
+fn put_defer(g: *Program, depth: int) {
+    loops := g.loops_outside
+    blocks := g.blocks_outside
+    in_defer := g.in_defer
+    g.loops_outside = g.loops.len
+    g.blocks_outside = g.blocks.len
+    g.in_defer = true
+
+    t := g.pick_type()
+    v := if g.chance(50) then g.pick_var(t, true) else nil
+    g.put_line()
+    g.put("defer ")
+    if v != nil {
+        g.put(v.name)
+        g.put_assignment(v.type)
+    } else {
+        g.put_inner_block(depth)
+    }
+
+    g.loops_outside = loops
+    g.blocks_outside = blocks
+    g.in_defer = in_defer
+}
+
+fn put_record_result(g: *Program) {
+    r := g.result.record
+    if g.returned.typed {
+        g.put_record(r, g.vars.len)
+    } else if g.chance(15) {
+        g.put_record_choice(r, g.vars.len, false)
+    } else {
+        g.put_named_record(r, g.vars.len, false)
+    }
+}
+
+fn put_return(g: *Program, depth: int, last: bool = false) {
+    g.put("return ")
+    if g.result.record != NO_RECORD {
+        g.put_record_result()
+    } else if g.result.slice {
+        g.put_slice(g.result.type, g.result.length, g.vars.len, .escaping = true, .typed = g.returned.typed)
+    } else if last {
+        g.put_last_value(&g.returned, depth)
+    } else {
+        g.put_break_value(&g.returned, depth)
+    }
+}
+
+fn put_switch(g: *Program, depth: int) {
+    label := 0
+    g.put_line()
+    if g.blocks.len < MOST_LABELS and g.chance(25) {
+        label = g.next_name()
+        g.out.print("d{}: ", label)
+    }
+    g.put("switch ")
+    cases := g.put_scrutinee(2)
+    g.put(" {")
+    if label != 0 {
+        g.blocks.push(label)
+    }
+
+    g.indent += 1
+    covered := cases.exhaustive
+    while cases.next < cases.count or !covered {
+        g.put_line()
+        if cases.next < cases.count {
+            g.put_labels(&cases)
+        } else {
+            g.put("_")
+            covered = true
+        }
+        if !covered and cases.next == cases.count and g.chance(40) {
+            g.put(", _")
+            covered = true
+        }
+        g.put(" => ")
+        if !g.in_defer and g.chance(25) {
+            g.put_return(2)
+        } else {
+            g.put("{")
+            g.indent += 1
+            g.put_block(depth - 1, 1 + g.below(2))
+            g.close_lines()
+        }
+    }
+    g.close_lines()
+    if label != 0 {
+        _ = g.blocks.pop()
+    }
+}
+
+fn put_variable(g: *Program) {
+    t := g.pick_type()
+    n := g.next_name()
+    g.put_line()
+    g.out.print("v{}: {} = ", n, t)
+    g.put_typed_expr(t, 3)
+    _ = g.declare('v', n, t, true)
+}
+
+fn put_update(g: *Program) {
+    v := g.pick_var(g.pick_type(), true)
+    if v != nil {
+        g.put_line()
+        g.put(v.name)
+        g.put_assignment(v.type)
+    }
+}
+
+fn put_if(g: *Program, depth: int) {
+    g.put_line()
+    g.put("if ")
+    g.put_expr(.bool, 3)
+    g.put(" ")
+    g.put_inner_block(depth)
+    if g.chance(50) {
+        g.put(" else ")
+        g.put_inner_block(depth)
+    }
+}
+
+fn put_while(g: *Program, depth: int) {
+    name := g.declare('k', g.next_name(), .int).name
+    g.put_line()
+    g.out.print("{}: int = 0", name)
+    g.put_line()
+    g.open_loop()
+    g.out.print("while {} < {}", name, 1 + g.below(3))
+    if g.chance(30) {
+        g.put(" and ")
+        g.put_expr(.bool, 2)
+    }
+    g.put(" {")
+    g.open_lines()
+    g.out.print("{} += 1", name)
+    g.indent -= 1
+    g.put_loop_body(depth, g.scope())
+}
+
+fn put_counting_loop(g: *Program, depth: int) {
+    g.put_line()
+    g.open_loop()
+    outer := g.scope()
+    array := if g.chance(30) then g.pick_array() else nil
+    if array != nil and array.length <= LONGEST_LOOP {
+        n := g.declare('n', g.next_name(), .int)
+        g.out.print("for {} in 0..", n.name)
+        g.put_base(array)
+        g.put(".len {")
+        g.bounds.push(.{ n.name, array.length })
+    } else if g.chance(50) {
+        n := g.declare('n', g.next_name(), .int)
+        end := g.below(4)
+        g.out.print("for {} in 0..{} {{", n.name, end)
+        g.bounds.push(.{ n.name, end })
+    } else {
+        t := g.pick_int_type()
+        from := g.pick_var(t)
+        if from == nil {
+            n := g.declare('n', g.next_name(), .int)
+            last := g.below(3)
+            g.out.print("for {} in 1..={} {{", n.name, last)
+            g.bounds.push(.{ n.name, last + 1 })
+        } else {
+            n := g.declare('n', g.next_name(), t)
+            dots := if g.chance(50) then "..=" else ".."
+            g.out.print("for {0} in {1}{2}({1} +% {3}) {{", n.name, from.name, dots, g.below(3))
+        }
+    }
+    g.put_loop_body(depth, outer)
+}
+
+fn open_if(g: *Program) {
+    g.put_line()
+    g.put("if ")
+    g.put_expr(.bool, 2)
+    g.put(" {")
+    g.open_lines()
+}
+
+fn put_jump(g: *Program) {
+    loops := g.loops[g.loops_outside..]
+    blocks := g.blocks[g.blocks_outside..]
+    g.open_if()
+    jump := if g.chance(60) then "break" else "continue"
+    if blocks.len > 0 and (loops.len == 0 or g.chance(25)) {
+        g.out.print("break d{}", blocks[g.below(blocks.len)])
+    } else if has(loops, fn(label) => label.* != 0) and g.chance(50) {
+        g.out.print("{} l{}", jump, g.pick_from(loops, fn(label) => label.* != 0)!!.*)
+    } else {
+        g.put(jump)
+    }
+    g.close_lines()
+}
+
+fn put_labeled_block(g: *Program, depth: int) {
+    label := g.next_name()
+    g.put_line()
+    g.out.print("d{}: ", label)
+    g.blocks.push(label)
+    g.put_inner_block(depth)
+    _ = g.blocks.pop()
+}
+
+fn put_early_return(g: *Program) {
+    g.open_if()
+    g.put_return(3)
+    g.close_lines()
+}
+
+fn put_plain_statement(g: *Program, depth: int) {
+    form := g.below(22)
+    if form < 5 {
+        g.put_variable()
+    } else if form < 10 {
+        g.put_update()
+    } else if form < 13 and depth > 0 {
+        g.put_if(depth)
+    } else if form < 15 and g.can_loop(depth) {
+        g.put_while(depth)
+    } else if form < 17 and g.can_loop(depth) {
+        g.put_counting_loop(depth)
+    } else if form < 18 {
+        if has(g.helpers, fn(h) => g.can_give(h, .any)) {
+            g.put_line()
+            g.put("_ = ")
+            _ = g.put_any_call(.any, 3)
+        }
+    } else if form < 19 and (g.loops.len > g.loops_outside or g.blocks.len > g.blocks_outside) {
+        g.put_jump()
+    } else if form < 20 and depth > 0 and g.blocks.len < MOST_LABELS and g.chance(40) {
+        g.put_labeled_block(depth)
+    } else if form < 20 and !g.in_defer {
+        g.put_early_return()
+    } else if depth > 0 {
+        g.put_switch(depth)
+    }
+}
+
+fn put_statement(g: *Program, depth: int) {
+    if depth > 0 and g.chance(5) {
+        g.put_defer(depth)
+    } else if g.records.len > 0 and g.chance(12) {
+        g.put_record_statement(depth)
+    } else if g.chance(12) {
+        g.put_pointer_statement()
+    } else if g.chance(15) {
+        g.put_array_statement(depth)
+    } else if g.chance(10) {
+        g.put_slice_statement(depth)
+    } else if g.chance(6) {
+        g.put_table_statement(depth)
+    } else {
+        g.put_plain_statement(depth)
+    }
+}
+
+fn put_block(g: *Program, depth: int, count: int) {
+    outer := g.scope()
+    g.indent += 1
+    for _ in 0..count {
+        g.put_statement(depth)
+    }
+    g.indent -= 1
+    g.leave(outer)
+}
+
+fn put_digest(g: *Program, sum: string, x: string, t: Type) {
+    if t == .bool {
+        g.out.print("if {1} {{ {0} +%= 1 }}; {0} *%= 31", sum, x)
+    } else if is_float(t) {
+        g.out.print("if {1} < 0.0 {{ {0} +%= 1 }}; if {1} > 0.0 {{ {0} +%= 2 }}; {0} *%= 31", sum, x)
+    } else if t == .u64 {
+        g.out.print("{0} = {0} *% 31 +% int(({1} & {2}))", sum, x, max_of(.int))
+    } else {
+        g.out.print("{0} = {0} *% 31 +% int({1})", sum, x)
+    }
+}
+
+fn put_array_digest(g: *Program, sum: string, v: *Var) {
+    y := g.next_name()
+    x := g.spell('x', g.next_name())
+    g.put_line()
+    if v.inner != 0 {
+        g.out.print("for y{0} in {1} {{ for {2} in y{0} {{ ", y, v.name, x)
+    } else {
+        g.out.print("for {} in {} {{ ", x, v.name)
+    }
+    g.put_digest(sum, x, v.type)
+    g.put(if v.inner != 0 then " } }" else " }")
+}
+
+fn spell_field(g: *Program, path: string, number: int) -> string {
+    place := g.memory.array(u8)
+    place.print("{}.f{}", path, number)
+    return place[0..]
+}
+
+fn put_record_digest(g: *Program, sum: string, path: string, r: int) {
+    for &f in g.records[r].fields {
+        place := g.spell_field(path, f.number)
+        if f.length == 0 and f.record != NO_RECORD {
+            g.put_record_digest(sum, place, f.record)
+            continue
+        }
+        g.put_line()
+        if f.length == 0 and !f.slice {
+            g.put_digest(sum, place, f.type)
+            continue
+        }
+
+        if f.slice {
+            g.out.print("{0} = {0} *% 31 +% {1}.len", sum, place)
+            g.put_line()
+        }
+        x := g.spell('x', g.next_name())
+        g.out.print("for {} in {} {{", x, place)
+        g.indent += 1
+        if f.record != NO_RECORD {
+            g.put_record_digest(sum, x, f.record)
+        } else {
+            g.put_line()
+            g.put_digest(sum, x, f.type)
+        }
+        g.close_lines()
+    }
+}
+
+fn put_record_var_digest(g: *Program, sum: string, v: *RecordVar) {
+    if v.length == 0 {
+        g.put_record_digest(sum, v.name, v.record)
+        return
+    }
+    x := g.spell('x', g.next_name())
+    g.put_line()
+    g.out.print("for {} in {} {{", x, v.name)
+    g.indent += 1
+    g.put_record_digest(sum, x, v.record)
+    g.close_lines()
+}
+
+fn put_table_digest(g: *Program, sum: string, z: *Table) {
+    y := g.spell('y', g.next_name())
+    x := g.spell('x', g.next_name())
+    g.put_line()
+    g.out.print("for {} in {} {{", y, z.name)
+    g.open_lines()
+    g.out.print("{0} = {0} *% 31 +% {1}.len", sum, y)
+    g.put_line()
+    g.out.print("for {} in {} {{", x, y)
+    g.open_lines()
+    g.put_digest(sum, x, z.type)
+    g.close_lines()
+    g.close_lines()
+}
+
+fn put_digested_return(g: *Program) {
+    sum := g.spell('s', g.next_name())
+    g.put_line()
+    g.out.print("{}: int = 0", sum)
+    for &v in g.vars {
+        if v.length != 0 and !v.pointer and !v.slice {
+            g.put_array_digest(sum, v)
+        }
+    }
+    for &v in g.record_vars {
+        if !v.pointer {
+            g.put_record_var_digest(sum, v)
+        }
+    }
+    for &z in g.tables {
+        if !z.slice {
+            g.put_table_digest(sum, z)
+        }
+    }
+
+    result := g.next_name()
+    g.put_line()
+    g.out.print("t{}: int = ", result)
+    g.put_last_value(&g.returned, 4)
+    g.put_line()
+    g.out.print("return {} +% t{}", sum, result)
+}
+
+fn can_digest(g: *Program) -> bool {
+    return has(g.vars, fn(v) => v.length != 0 and !v.pointer and !v.slice) or
+        has(g.record_vars, fn(v) => !v.pointer) or
+        has(g.tables, fn(z) => !z.slice)
+}
+
+fn put_body(g: *Program, count: int, digests: bool) {
+    g.indent = 1
+    for _ in 0..count {
+        g.put_statement(2)
+    }
+    if digests and g.can_digest() and g.chance(50) {
+        g.put_digested_return()
+    } else {
+        g.put_line()
+        g.put_return(4, .last = true)
+    }
+    g.put("\n}\n")
+    g.indent = 0
+}
+
+fn put_enums(g: *Program) {
+    for &e, k in g.enums {
+        backing := BACKINGS[g.below(BACKINGS.len)]
+        value := if (backing == .any or is_signed(backing)) and g.chance(30) then -g.below(130) else g.below(4)
+        want := 1 + g.below(MOST_MEMBERS)
+        g.out.print("enum E{}", k)
+        if backing != .any {
+            g.out.print(": {}", backing)
+        }
+        g.put(" {")
+
+        counted := value == 0
+        while e.count < want and fits(if backing == .any then .i16 else backing, value) {
+            g.out.print("{} m{}", if e.count > 0 then "," else "", e.count)
+            if !counted {
+                g.put(" = ")
+                g.put_number(value)
+            }
+            e.values[e.count] = value
+            e.count += 1
+            counted = g.chance(60)
+            value += if counted then 1 else 2 + g.below(60)
+        }
+        if e.count == 0 {
+            g.put(" m0 = 0")
+            e.count = 1
+        }
+        g.put(" }\n")
+    }
+}
+
+fn lay_out(g: *Program, r: *Record) {
+    size := 0
+    align := 1
+    for &f, k in r.fields {
+        bytes := bits(f.type) / 8
+        most := bytes
+        leaf: Type = if is_float(f.type) then f.type else .any
+        if f.slice {
+            bytes = 16
+            most = 8
+            leaf = .any
+        } else if f.record != NO_RECORD {
+            inner := &g.records[f.record]
+            bytes = inner.size
+            most = inner.align
+            leaf = inner.leaf
+        }
+        size = (size + most - 1) / most * most + bytes * max(f.length, 1)
+        align = max(align, most)
+        r.leaf = if k == 0 or leaf == r.leaf then leaf else .any
+    }
+    r.size = (size + align - 1) / align * align
+    r.align = align
+
+    if r.leaf != .any and r.size <= 4 * bits(r.leaf) / 8 {
+        r.float_registers = r.size / (bits(r.leaf) / 8)
+    }
+}
+
+fn pick_field(g: *Program, number: int, uniform: Type) -> Field {
+    form := g.below(100)
+    f := Field.{ .number = number, .type = uniform, .record = NO_RECORD }
+    if uniform == .any {
+        f.type = g.pick_type()
+        f.slice = form >= 35 and form < 55
+    }
+    if g.records.len > 0 and form >= 70 {
+        r := g.below(g.records.len)
+        if uniform == .any or g.records[r].leaf == uniform {
+            f.record = r
+        }
+    }
+    if form >= 55 and form < 70 or form >= 90 {
+        f.length = 1 + g.below(4)
+    }
+    return f
+}
+
+fn put_record_types(g: *Program) {
+    if !g.chance(60) {
+        return
+    }
+    for number in 0..1 + g.below(MOST_RECORDS) {
+        r := Record.{ .fields = g.memory.array(Field) }
+        count := 1 + g.below(MOST_FIELDS)
+        uniform: Type = .any
+        if g.chance(15) {
+            uniform = if g.chance(50) then .f32 else .f64
+        }
+
+        g.out.print("struct R{} {{", number)
+        for k in 0..count {
+            f := g.pick_field(k, uniform)
+            plain := f.record == NO_RECORD and f.length == 0 and !f.slice
+            given := plain and g.chance(35)
+            g.out.print("{} f{}: ", if k > 0 then "," else "", k)
+            if f.length != 0 {
+                g.out.print("[{}]", f.length)
+            } else if f.slice {
+                g.put("[]")
+            }
+            if f.record != NO_RECORD {
+                g.out.print("R{}", f.record)
+            } else {
+                g.put_type(f.type)
+            }
+            if given {
+                g.put(" = ")
+                g.put_literal(f.type)
+            }
+            r.fields.push(f)
+        }
+        g.put(" }\n")
+
+        g.lay_out(&r)
+        g.records.push(r)
+    }
+}
+
+fn begin_function(g: *Program, level: int, result: Result, typed: bool, most_loops: int) {
+    g.leave(.{})
+    g.names = 0
+    g.level = level
+    g.result = result
+    g.returned = .{ .type = result.type, .typed = typed }
+    g.most_loops = most_loops
+}
+
+fn pick_result(g: *Program) -> Result {
+    result := Result.{ .type = g.pick_type(), .record = NO_RECORD, .slice = g.chance(20) }
+    if g.records.len > 0 {
+        r := g.below(g.records.len)
+        if !result.slice and !g.holds_slices(r) and g.chance(30) {
+            result.record = r
+        }
+    }
+    result.length = g.below(5)
+    return result
+}
+
+fn put_record_param(g: *Program, r: int, pointer: bool) -> Param {
+    v := g.declare_record('p', g.next_name(), r)
+    v.pointer = pointer
+    v.assignable = false
+    v.limit = 0
+    g.out.print(", {}: {}R{}", v.name, if pointer then "*" else "", r)
+    return .{ .record = r, .pointer = pointer }
+}
+
+fn put_param(g: *Program, k: int) -> Param {
+    source := g.result.slice and k == 1
+    p := Param.{ .type = g.result.type, .record = NO_RECORD }
+    if !source {
+        p.type = if k == 0 then g.pick_number_type() else g.pick_type()
+        p.pointer = k > 0 and g.chance(30)
+    }
+    p.slice = source or k > 0 and !p.pointer and g.chance(25)
+    if p.pointer and g.chance(40) {
+        p.length = 1 + g.below(6)
+    } else if source {
+        p.length = g.result.length + g.below(3)
+    } else if p.slice {
+        p.length = g.below(7)
+    }
+
+    v := g.declare('p', g.next_name(), p.type)
+    v.pointer = p.pointer
+    v.slice = p.slice
+    v.escapes = p.pointer or p.slice
+    v.length = p.length
+
+    g.out.print("{}{}: {}", if k > 0 then ", " else "", v.name, if p.pointer then "*" else "")
+    if p.slice {
+        g.put("[]")
+    } else if p.length != 0 {
+        g.out.print("[{}]", p.length)
+    }
+    g.put_type(p.type)
+    return p
+}
+
+fn put_helper(g: *Program, number: int) {
+    h := Helper.{ .number = number, .level = number / 2, .params = g.memory.array(Param), .result = g.pick_result() }
+    count := 1 + g.below(MOST_PARAMS)
+    if h.result.slice {
+        count = max(count, 2)
+    }
+    g.begin_function(h.level, h.result, g.chance(50), 1)
+
+    g.out.print("fn h{}(", number)
+    floats := 0
+    pointed := NO_RECORD
+    for k in 0..count {
+        alias := pointed != NO_RECORD and g.chance(70)
+        r := if alias then pointed else (if g.records.len > 0 then g.below(g.records.len) else NO_RECORD)
+        registers := if r != NO_RECORD then g.records[r].float_registers else 0
+        by_value := floats + registers <= 8 and (alias or g.chance(50))
+        if k == 0 or r == NO_RECORD or h.result.slice and k == 1 or !g.chance(if alias then 80 else 20) or
+            !by_value and g.holds_slices(r) {
+            p := g.put_param(k)
+            h.params.push(p)
+            floats += int(is_float(p.type) and !p.pointer and !p.slice)
+            continue
+        }
+
+        h.params.push(g.put_record_param(r, !by_value))
+        if by_value {
+            floats += registers
+        } else {
+            pointed = r
+        }
+    }
+
+    g.put(")")
+    if g.returned.typed {
+        if h.result.record != NO_RECORD {
+            g.out.print(" -> R{}", h.result.record)
+        } else {
+            g.out.print(" -> {}{}", if h.result.slice then "[]" else "", h.result.type)
+        }
+    }
+    g.put(" {")
+    g.put_body(2 + g.below(4), false)
+    g.helpers.push(h)
+}
+
+fn put_entry(g: *Program, number: int) {
+    g.begin_function(NHELPERS, .{ .type = .int, .record = NO_RECORD }, true, 2)
+    g.out.print("fn e{}(a: int, b: int, c: int, d: f64) -> int {{", number)
+    g.declare('a', g.next_name(), .int).name = "a"
+    g.declare('b', g.next_name(), .int).name = "b"
+    g.declare('c', g.next_name(), .int).name = "c"
+    g.declare('d', g.next_name(), .f64).name = "d"
+
+    g.indent = 1
+    floats := if g.chance(20) then 9 + g.below(4) else 0
+    for k in 0..floats + 3 {
+        t: Type
+        if k >= floats {
+            t = g.pick_type()
+        } else {
+            t = if g.chance(50) then .f64 else .f32
+        }
+        n := g.next_name()
+        g.put_line()
+        g.out.print("v{}: {} = ", n, t)
+        if k >= floats {
+            g.put_nonliteral(t, 1)
+        } else {
+            g.put_expr(t, 1)
+        }
+        _ = g.declare('v', n, t, true)
+    }
+    if g.chance(50) {
+        g.put_array()
+    }
+    if g.chance(40) {
+        g.put_slice_variable()
+    }
+    if g.chance(50) {
+        g.put_record_variable()
+    }
+    g.put_body(3 + g.below(6), true)
+}
+
+pub fn program(rng: *u64) -> [..]u8 {
+    g := Program.{ .rng = rng }
+    g.records = g.memory.array(Record)
+    g.helpers = g.memory.array(Helper)
+    g.vars = g.memory.array(Var)
+    g.record_vars = g.memory.array(RecordVar)
+    g.tables = g.memory.array(Table)
+    g.bounds = g.memory.array(Bound)
+    g.values = g.memory.array(Label)
+    g.loops = g.memory.array(int)
+    g.blocks = g.memory.array(int)
+    g.vars.reserve(MOST_VARS)
+    g.record_vars.reserve(MOST_RECORD_VARS)
+    g.tables.reserve(MOST_TABLES)
+    g.values.reserve(MOST_LABELS)
+
+    g.put_enums()
+    g.put_record_types()
+    for k in 0..NHELPERS {
+        g.put_helper(k)
+    }
+    for k in 0..PROGRAM_ENTRIES {
+        g.put_entry(k)
+    }
+
+    g.memory.free()
+    return g.out
+}
+
+pub fn argument(rng: *u64) -> int {
+    edges: [20]int = .[
+        0, 1, -1, 127, 128, -128, -129, 255, 256, 32767, -32768, 65535, 65536, 2147483647, -2147483648, 4294967295,
+        0x7FFFFFFFFFFFFFFF, -0x8000000000000000, 1000003, -999983,
+    ]
+    form := below(rng, 10)
+    if form < 6 {
+        return below(rng, 41) - 20
+    }
+    if form < 8 {
+        return below(rng, 2001) - 1000
+    }
+    return edges[below(rng, edges.len)]
+}
+
+pub fn float_argument(rng: *u64) -> f64 {
+    edges: [10]f64 = .[
+        0, bitcast(f64, u64(1) << 63), 0.5, -2.75, 1e18, -1e19, 3e9, 1e300,
+        bitcast(f64, u64(0x7FF8000000000000)), bitcast(f64, u64(0x7FF0000000000000)),
+    ]
+    if below(rng, 4) == 0 {
+        return edges[below(rng, edges.len)]
+    }
+    return f64(below(rng, 4001) - 2000) / 8
+}

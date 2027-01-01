@@ -3,8 +3,8 @@
 #include "../../test/c/jit.h"
 #include "../../test/c/lexer.h"
 #include "../../test/c/parser.h"
+#include "../../test/c/random.h"
 #include "../../test/backend_programs.h"
-#include "../../test/random/program.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -152,12 +152,11 @@ main(int argc, char **argv)
     run_text("wide", 0, wide);
     free(wide);
 
-    char *text = malloc(PROGRAM_SIZE);
     u64 rng = 0x5EED;
     for (int k = 0; k < randoms; k++) {
-        size_t len = random_typed_program(&rng, text);
-        text[len] = 0;
+        char *text = random_typed_program(&rng);
         run_text("random", (u32)k, text);
+        free(text);
     }
 
     size_t len;
