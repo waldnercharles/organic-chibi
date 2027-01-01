@@ -12447,6 +12447,120 @@ TEST_CASE(local_constants)
     return true;
 }
 
+static const char *const EQUAL_ARRAY_FUNCTIONS[] = { "ae1", "ae2", "ae3", "ae4", "ae5", "ae6", "ae7", "ae8", "ae9", "ae10" };
+
+static const CallCase EQUAL_ARRAY_CASES[] = {
+    { "ae1", 0, 0, 13, 0 },
+    { "ae1", 1, 1, 9, 0 },
+    { "ae1", 1, 0, 2, 0 },
+    { "ae1", 2, 3, 2, 0 },
+    { "ae1", 7, 7, 9, 0 },
+    { "ae1", 8, 15, 6, 0 },
+    { "ae1", 12, 4, 13, 0 },
+    { "ae1", -1, -1, 9, 0 },
+    { "ae1", -3, 5, 9, 0 },
+    { "ae2", 0, 0, 13, 0 },
+    { "ae2", 1, 1, 13, 0 },
+    { "ae2", 1, 0, 6, 0 },
+    { "ae2", 2, 3, 6, 0 },
+    { "ae2", 7, 7, 13, 0 },
+    { "ae2", 8, 15, 6, 0 },
+    { "ae2", 12, 4, 10, 0 },
+    { "ae2", -1, -1, 13, 0 },
+    { "ae2", -3, 5, 10, 0 },
+    { "ae3", 0, 0, 13, 0 },
+    { "ae3", 1, 1, 13, 0 },
+    { "ae3", 1, 0, 6, 0 },
+    { "ae3", 2, 3, 6, 0 },
+    { "ae3", 7, 7, 13, 0 },
+    { "ae3", 8, 15, 2, 0 },
+    { "ae3", 12, 4, 2, 0 },
+    { "ae3", -1, -1, 13, 0 },
+    { "ae3", -3, 5, 2, 0 },
+    { "ae4", 0, 0, 13, 0 },
+    { "ae4", 1, 1, 13, 0 },
+    { "ae4", 1, 0, 10, 0 },
+    { "ae4", 2, 3, 10, 0 },
+    { "ae4", 7, 7, 14, 0 },
+    { "ae4", 8, 15, 10, 0 },
+    { "ae4", 12, 4, 14, 0 },
+    { "ae4", -1, -1, 14, 0 },
+    { "ae4", -3, 5, 14, 0 },
+    { "ae5", 0, 0, 13, 0 },
+    { "ae5", 1, 1, 5, 0 },
+    { "ae5", 1, 0, 6, 0 },
+    { "ae5", 2, 3, 14, 0 },
+    { "ae5", 7, 7, 5, 0 },
+    { "ae5", 8, 15, 2, 0 },
+    { "ae5", 12, 4, 13, 0 },
+    { "ae5", -1, -1, 5, 0 },
+    { "ae5", -3, 5, 5, 0 },
+    { "ae6", 0, 0, 7, 0 },
+    { "ae6", 1, 1, 7, 0 },
+    { "ae6", 1, 0, 4, 0 },
+    { "ae6", 2, 3, 4, 0 },
+    { "ae6", 7, 7, 7, 0 },
+    { "ae6", 8, 15, 8, 0 },
+    { "ae6", 12, 4, 7, 0 },
+    { "ae6", -1, -1, 7, 0 },
+    { "ae6", -3, 5, 7, 0 },
+    { "ae7", 0, 0, 13, 0 },
+    { "ae7", 1, 1, 13, 0 },
+    { "ae7", 1, 0, 1, 0 },
+    { "ae7", 2, 3, 1, 0 },
+    { "ae7", 7, 7, 13, 0 },
+    { "ae7", 8, 15, 1, 0 },
+    { "ae7", 12, 4, 13, 0 },
+    { "ae7", -1, -1, 13, 0 },
+    { "ae7", -3, 5, 13, 0 },
+    { "ae8", 0, 0, 13, 0 },
+    { "ae8", 1, 1, 13, 0 },
+    { "ae8", 1, 0, 2, 0 },
+    { "ae8", 2, 3, 2, 0 },
+    { "ae8", 7, 7, 13, 0 },
+    { "ae8", 8, 15, 2, 0 },
+    { "ae8", 12, 4, 13, 0 },
+    { "ae8", -1, -1, 13, 0 },
+    { "ae8", -3, 5, 13, 0 },
+    { "ae9", 0, 0, 5, 0 },
+    { "ae9", 1, 1, 5, 0 },
+    { "ae9", 1, 0, 6, 0 },
+    { "ae9", 2, 3, 14, 0 },
+    { "ae9", 7, 7, 13, 0 },
+    { "ae9", 8, 15, 2, 0 },
+    { "ae9", 12, 4, 5, 0 },
+    { "ae9", -1, -1, 9, 0 },
+    { "ae9", -3, 5, 5, 0 },
+    { "ae10", 0, 0, 9, 0 },
+    { "ae10", 1, 1, 9, 0 },
+    { "ae10", 1, 0, 2, 0 },
+    { "ae10", 2, 3, 2, 0 },
+    { "ae10", 7, 7, 9, 0 },
+    { "ae10", 8, 15, 2, 0 },
+    { "ae10", 12, 4, 9, 0 },
+    { "ae10", -1, -1, 9, 0 },
+    { "ae10", -3, 5, 9, 0 },
+};
+
+TEST_CASE(equal_arrays)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, EQUAL_ARRAYS));
+    for (size_t k = 0; k < sizeof EQUAL_ARRAY_CASES / sizeof EQUAL_ARRAY_CASES[0]; k++) {
+        CallCase t = EQUAL_ARRAY_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, EQUAL_ARRAY_FUNCTIONS, sizeof EQUAL_ARRAY_FUNCTIONS / sizeof EQUAL_ARRAY_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -12582,6 +12696,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(equal_arrays);
     RUN_TEST_CASE(local_constants);
     RUN_TEST_CASE(wide_error_codes);
     RUN_TEST_CASE(narrow_parameters);

@@ -241,7 +241,7 @@ The same change stores a struct literal of up to 8 numbers straight where it goe
 **Holes:**
 - Field names decide, not meanings. raylib's `Quaternion` is its `Vector4` by another name, so `q * r` multiplies element by element, where `rl.QuaternionMultiply(q, r)` gives the rotation. libpng's color `{ red, green, blue }` and a `Size { w, h }` take no operators, though they could: `[2]f32` in place of the struct does, and so does a conversion there and back.
 - The result of an operator on a long array lies on the stack until it is stored, so `big = big + 1.0` on 16 MB overflows it. `big += 1.0` works in place.
-- `==` on arrays of strings, optionals, structs or arrays still says "the checker doesn't support this yet", and so does `==` on a struct with other fields than numbers of one type.
+- `==` on a struct with other fields than numbers of one type is an error that says so. Arrays of strings, optionals, structs of numbers and arrays compare since 2026-12-31.
 - `i8.[100, 1] << 3` drops bits in a function and is an error in a constant, as `i8(100) << 3` is.
 
 **Checks.** Random programs compare every operator, component and conversion with the same thing written element by element, on 13 integer and 2 float types, in the JIT, as C with clang and GCC, in release-fast and at compile time; more than 1,700 of them agree. Two older mistakes came up on the way and are fixed: `bitcast` between odd integers kept high bits in C, and a constant that reads a 128-bit field of another constant crashed the compiler.

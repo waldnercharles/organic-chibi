@@ -283,12 +283,13 @@ fn close_count(c: *Checker, loop: CountLoop) {
     end_loop(c, loop.start)
 }
 
-fn lane_pointer(c: *Checker, elem: TypeId, place: Operand) -> LaneSide {
+fn items_pointer(c: *Checker, elem: TypeId, place: Operand) -> u32 {
     many := intern_type(c, .many, u32(elem), 0)
-    first := check_emit(c, .index, many, place_address(c, place), ir_const(c, .i64, 0))
-    slot := temp_slot(c, many)
-    store_local(c, slot, Operand.{ .type = many, .ref = REF_VALUE | first })
-    return LaneSide.{ .elem = elem, .from = .{ .pointer = slot } }
+    return hold_value(c, check_emit(c, .index, many, place_address(c, place), ir_const(c, .i64, 0)))
+}
+
+fn lane_pointer(c: *Checker, elem: TypeId, place: Operand) -> LaneSide {
+    return LaneSide.{ .elem = elem, .from = .{ .pointer = items_pointer(c, elem, place) } }
 }
 
 fn place_side(c: *Checker, elem: TypeId, place: Operand) -> LaneSide {
@@ -686,6 +687,16 @@ fn fresh_side(elem: TypeId, value: u32) -> LaneSide {
     return LaneSide.{ .elem = elem, .from = .{ .fresh = values } }
 }
 
+fn read_early(c: *Checker, at: int, o: Operand, type: TypeId) -> Operand {
+    block := if c.unread.len != 0 then early_block(c, at, o) else NO_SLOT
+    if block == NO_SLOT {
+        return o
+    }
+    copy := temp_slot(c, type)
+    fill_block(c, block, copy, .nop, type, o)
+    return Operand.{ .type = OPERAND_LOCAL, .ref = copy }
+}
+
 fn lane_side(c: *Checker, w: *LaneWork, at: int, o_in: Operand, type: TypeId, elem: TypeId) -> LaneSide {
     o := constant_place(c, o_in)
     if !is_place(o) and is_vector(c, o.type) {
@@ -699,12 +710,7 @@ fn lane_side(c: *Checker, w: *LaneWork, at: int, o_in: Operand, type: TypeId, el
         return side
     }
 
-    block := if c.unread.len != 0 then early_block(c, at, o) else NO_SLOT
-    if block != NO_SLOT {
-        copy := temp_slot(c, type)
-        fill_block(c, block, copy, .nop, type, o)
-        o = Operand.{ .type = OPERAND_LOCAL, .ref = copy }
-    }
+    o = read_early(c, at, o, type)
     if fits_pack(w) {
         ahead := read_lane(c, w, LaneSide.{ .elem = elem, .from = .{ .place = o } }, 0)
         return fresh_side(elem, value_of(ahead))

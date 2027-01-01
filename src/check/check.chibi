@@ -6631,11 +6631,27 @@ fn whole_type(c: *Checker, o: Operand) -> TypeId {
     return if is_value_type(type) and (is_aggregate(c, type) or is_vector(c, type)) then type else .none
 }
 
+fn list_slice(c: *Checker, type: TypeId) -> TypeId {
+    plain := slice_type(c, growable_row(c, type))
+    return if is_soa(c, type) then c.types[plain].soa else plain
+}
+
+fn compared_type(c: *Checker, o: Operand) -> TypeId {
+    type := type_of(c, o)
+    if !is_value_type(type) {
+        return .none
+    }
+    if is_growable(c, type) {
+        return list_slice(c, type)
+    }
+    return if is_slice(c, type) and type != .string then type else whole_type(c, o)
+}
+
 @noinline fn operand_beside(c: *Checker, m: int, token: u32) -> Beside {
     top := m
     first := token - 1
     while top > 0 and u32(c.stack[top - 1].operand.type) < OPERAND_MARKER and follows_operator(c, first) {
-        type := whole_type(c, c.stack[top - 1].operand)
+        type := compared_type(c, c.stack[top - 1].operand)
         if type != .none {
             return Beside.{ type, top }
         }
@@ -7205,10 +7221,9 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
         report(c, file, token, .union_equal, u32(type))
         return
     }
-    if !is_struct(c, type) or c.decls[c.types[type].arg0].kind != .struct or c.decls[c.types[type].arg0].member_count == 0 or kind == .not or cls == .compare {
-        whole := type == .string or is_array(c, type)
+    if !is_struct(c, type) or c.decls[c.types[type].arg0].kind != .struct or c.decls[c.types[type].arg0].member_count == 0 or is_growable(c, type) or is_soa(c, type) or kind == .not or cls == .compare {
         ordered := is_memory_optional(c, type) and (is_number(c, optional_elem(c, type)) or cls == .compare and optional_elem(c, type) == .string)
-        diag: DiagnosticKind = if type == .nil then .nil_type else if ordered then .maybe_nil else if whole and cls == .equality then .unsupported else .bad_operator
+        diag: DiagnosticKind = if type == .nil then .nil_type else if ordered then .maybe_nil else .bad_operator
         report(c, file, token, diag, u32(type))
         return
     }
@@ -7224,12 +7239,53 @@ fn negated_offset(c: *Checker, n: Operand) -> u32 {
     report(c, file, token, .struct_names, u32(type), u32(intern_type(c, .array, u32(lanes.elem), lanes.count)))
 }
 
+@cold fn equal_constant_optionals(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    if holds_present(c, a) and holds_present(c, b) {
+        return check_binary(c, file, token, kind, unwrap_constant(c, file, token, a), unwrap_constant(c, file, token, b))
+    }
+    same := holds_present(c, a) == holds_present(c, b)
+    return Operand.{ .type = .bool, .ref = if same == (kind == .eq) then exact.ONE else exact.ZERO }
+}
+
+@cold fn equal_constant_items(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    if b.type != a.type {
+        refuse_lanes(c, file, token, a, b)
+        return poison
+    }
+    if !is_array(c, a.type) {
+        report(c, file, token, .not_constant)
+        return poison
+    }
+
+    elem := TypeId(c.types[a.type].arg0)
+    size := type_size(c, elem)
+    same := true
+    k: u64 = 0
+    while same and k < c.types[a.type].arg1 {
+        x := data_constant(c, file, token, elem, u64(a.ref) + k * size)
+        y := data_constant(c, file, token, elem, u64(b.ref) + k * size)
+        differs := check_binary(c, file, token, .ne, x, y)
+        if differs.type == .none {
+            return poison
+        }
+        same = differs.ref == exact.ZERO
+        k += 1
+    }
+    return Operand.{ .type = .bool, .ref = if same == (kind == .eq) then exact.ONE else exact.ZERO }
+}
+
 @noinline fn lanewise(c: *Checker, file: u32, token: u32, kind: NodeKind, type: TypeId, a: Operand, b: Operand) -> Operand {
     if type == .nil and a.type != b.type {
         return compare_nil(c, file, token, kind, a, b)
     }
     if takes_lanes(c, kind, a, b) {
         return lane_binary(c, file, token, kind, a, b)
+    }
+    if !in_body(c) and kinds.operator_classes[kind] == .equality and a.type == b.type and is_memory_optional(c, type) {
+        return equal_constant_optionals(c, file, token, kind, a, b)
+    }
+    if !in_body(c) and kinds.operator_classes[kind] == .equality and (holds_items(c, a) or holds_items(c, b)) {
+        return equal_constant_items(c, file, token, kind, a, b)
     }
     if kinds.operator_classes[kind] == .equality and is_optional_pointer(c, type) and (is_constant(a) or is_constant(b)) {
         if is_constant(a) and is_constant(b) {
@@ -7308,6 +7364,12 @@ fn is_unopened(c: *Checker, o: Operand) -> bool {
     return is_place(o) and is_memory_optional(c, place_type(c, o)) and !is_checked(c, o)
 }
 
+@cold fn beside_optional(c: *Checker, file: u32, token: u32, optional: TypeId, o: Operand) -> Operand {
+    type := optional_elem(c, optional)
+    pointer := is_soa(c, type) and c.types[c.types[type].soa].kind in .{.pointer, .many}
+    return if pointer and type_of(c, o) == type then convert(c, file, token, o, optional) else o
+}
+
 @noinline fn equal_optionals(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
     p := keep_address(c, a)
     q := keep_address(c, b)
@@ -7333,6 +7395,139 @@ fn is_unopened(c: *Checker, o: Operand) -> bool {
     return if kind == .ne then bool_not(c, result) else result
 }
 
+fn element_at(c: *Checker, items: u32, elem: TypeId, index: u32) -> u32 {
+    return check_emit(c, .index, pointer_type(c, elem), value_of(load_local(c, items)), value_of(load_local(c, index)))
+}
+
+fn held_row(c: *Checker, columns: u32, index: u32) -> SoaElem {
+    type := TypeId(c.types[slot_at(c, columns).type].arg0)
+    return SoaElem.{ .base = poison, .pointer = columns, .index = 0, .held = index, .index_type = .i64, .type = type }
+}
+
+fn read_item(c: *Checker, token: u32, items: u32, elem: TypeId, index: u32) -> Operand {
+    if c.types[slot_at(c, items).type].kind == .pointer {
+        row := held_row(c, items, index)
+        slot := temp_slot(c, elem)
+        gather_soa(c, &row, slot)
+        return Operand.{ .type = OPERAND_LOCAL, .ref = slot }
+    }
+    address := element_at(c, items, elem, index)
+    return if is_aggregate(c, elem) then Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address } else read_at(c, elem, address, token)
+}
+
+fn compare_items(c: *Checker, file: u32, token: u32, p: u32, q: u32, elem: TypeId, count: Operand, same: u32) -> bool {
+    if !lets_hold(c, file, token, elem) {
+        return false
+    }
+    loop := open_count(c, count)
+    x := read_item(c, token, p, elem, loop.index)
+    y := read_item(c, token, q, elem, loop.index)
+    differs := check_binary(c, file, token, .ne, x, y)
+    if differs.type != .none {
+        emit(c, .if, .a = operand_ir(c, differs))
+        store_local(c, same, Operand.{ .type = .bool, .ref = exact.ZERO })
+        emit(c, .exit, .a = loop.start)
+        emit(c, .end)
+    }
+    close_count(c, loop)
+    return differs.type != .none
+}
+
+fn is_list(c: *Checker, o: Operand) -> bool {
+    type := type_of(c, o)
+    return is_value_type(type) and is_growable(c, type)
+}
+
+fn holds_items(c: *Checker, o: Operand) -> bool {
+    type := type_of(c, o)
+    return is_value_type(type) and (is_array(c, type) or is_growable(c, type) or is_soa(c, type))
+}
+
+fn sliced_row(c: *Checker, o: Operand) -> TypeId {
+    type := if o.type == .untyped_string then TypeId.string else type_of(c, o)
+    if !is_value_type(type) {
+        return .none
+    }
+    if is_growable(c, type) {
+        return growable_row(c, type)
+    }
+    plain := if is_soa(c, type) then c.types[type].soa else type
+    return if is_slice(c, plain) then TypeId(c.types[plain].arg0) else .none
+}
+
+fn list_items(c: *Checker, o: Operand) -> Operand {
+    if !is_list(c, o) {
+        return o
+    }
+    place := constant_place(c, o)
+    type := place_type(c, place)
+    return if is_soa(c, type) then soa_view(c, place, .slice, type) else growable_view(c, place, type)
+}
+
+fn row_address(c: *Checker, o: Operand) -> u32 {
+    decl := c.types[place_type(c, o)].arg0
+    member := c.decls[decl].members
+    last := member + c.decls[decl].member_count - 1
+    while member < last and type_size(c, TypeId(c.types[c.members[member].type].arg0)) == 0 {
+        member += 1
+    }
+    column := c.members[member].type
+    return check_emit(c, .load_at, column, check_emit(c, .field, pointer_type(c, column), place_address(c, o), field_layout(c, decl, member)))
+}
+
+fn hold_items(c: *Checker, place: Operand, elem: TypeId) -> u32 {
+    type := place_type(c, place)
+    if !is_soa(c, type) {
+        return items_pointer(c, elem, place)
+    }
+    pointer := pointer_type(c, type)
+    slot := temp_slot(c, pointer)
+    store_local(c, slot, Operand.{ .type = pointer, .ref = REF_VALUE | place_address(c, place) })
+    return slot
+}
+
+@cold fn equal_items(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
+    row := sliced_row(c, a)
+    if (is_list(c, a) or is_list(c, b)) and row != .none and row == sliced_row(c, b) {
+        items := list_items(c, a)
+        return check_binary(c, file, token, kind, items, list_items(c, b))
+    }
+    type := type_of(c, a)
+    if type_of(c, b) != type {
+        refuse_lanes(c, file, token, a, b)
+        return poison
+    }
+
+    x := read_early(c, c.stack.len, constant_place(c, a), type)
+    y := read_early(c, c.stack.len + 1, constant_place(c, b), type)
+    plain := if is_soa(c, type) then c.types[type].soa else type
+    if !(c.types[plain].kind in .{.array, .slice}) {
+        address := row_address(c, x)
+        column := c.body.code.ops[c.body.first + address].type
+        return Operand.{ .type = .bool, .ref = REF_VALUE | REF_RESULT | check_emit(c, kinds.binary_irs[kind], column, address, row_address(c, y)) }
+    }
+
+    elem := TypeId(c.types[plain].arg0)
+    p := hold_items(c, x, elem)
+    q := hold_items(c, y, elem)
+    same := temp_slot(c, .bool)
+    if is_array(c, plain) {
+        store_local(c, same, Operand.{ .type = .bool, .ref = exact.ONE })
+        compared := compare_items(c, file, token, p, q, elem, exact_count(c, c.types[plain].arg1), same)
+        return if compared then equality(c, kind, same) else poison
+    }
+
+    left := held_row(c, p, NO_SLOT)
+    right := held_row(c, q, NO_SLOT)
+    count := hold_value(c, soa_len(c, &left))
+    lengths := check_emit(c, .eq, .i64, value_of(load_local(c, count)), soa_len(c, &right))
+    store_local(c, same, Operand.{ .type = .bool, .ref = REF_VALUE | lengths })
+    emit(c, .if, .a = value_of(load_local(c, same)))
+    compared := compare_items(c, file, token, p, q, elem, Operand.{ .type = OPERAND_LOCAL, .ref = count }, same)
+    emit(c, .end)
+    return if compared then equality(c, kind, same) else poison
+}
+
 @noinline fn binary_places(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
     if (a.type == OPERAND_NEVER) != (b.type == OPERAND_NEVER) {
         never := a.type == OPERAND_NEVER
@@ -7356,6 +7551,11 @@ fn is_unopened(c: *Checker, o: Operand) -> bool {
     } else if kind in .{.eq, .ne} {
         x := if is_checked(c, a) and is_unopened(c, b) then checked_optional(c, a) else a
         y := if is_checked(c, b) and is_unopened(c, a) then checked_optional(c, b) else b
+        if is_unopened(c, x) and !is_unopened(c, y) {
+            y = beside_optional(c, file, token, place_type(c, x), y)
+        } else if is_unopened(c, y) and !is_unopened(c, x) {
+            x = beside_optional(c, file, token, place_type(c, y), x)
+        }
         if is_unopened(c, x) and is_unopened(c, y) and place_type(c, x) == place_type(c, y) {
             return equal_optionals(c, file, token, kind, x, y)
         }
@@ -7372,6 +7572,9 @@ fn is_unopened(c: *Checker, o: Operand) -> bool {
     }
     if kinds.operator_classes[kind] == .compare and is_ordered_text(c, a, b) {
         return order_strings(c, file, token, kind, a, b)
+    }
+    if kinds.operator_classes[kind] == .equality and (holds_items(c, a) or holds_items(c, b)) {
+        return equal_items(c, file, token, kind, a, b)
     }
     ops: [2]Operand = .[
         a,
@@ -7569,10 +7772,6 @@ fn slice_home(c: *Checker, file: u32, token: u32, o: Operand) -> u32 {
     return slice_slot(c, 0, slice_value(c, file, token, o))
 }
 
-fn element_at(c: *Checker, slice: u32, elem: TypeId, index: u32) -> u32 {
-    return check_emit(c, .index, pointer_type(c, elem), value_of(load_local(c, slice)), value_of(load_local(c, index)))
-}
-
 fn count_from(c: *Checker, node: u32, start: Operand) -> u32 {
     index := add_slot(c, .i64, node)
     store_local(c, index, start)
@@ -7620,17 +7819,6 @@ fn constant_bytes(c: *Checker, o: Operand) -> []u8 {
     return compare_constants(c, file, token, kind, a, b)
 }
 
-fn compare_items(c: *Checker, p: u32, q: u32, elem: TypeId, same: u32) {
-    loop := open_count(c, Operand.{ .type = OPERAND_LOCAL, .ref = p + 1 })
-    left := load_at(c, elem, element_at(c, p, elem, loop.index))
-    right := load_at(c, elem, element_at(c, q, elem, loop.index))
-    emit(c, .if, .a = check_emit(c, .ne, scalar_type(c, elem), value_of(left), value_of(right)))
-    store_local(c, same, Operand.{ .type = .bool, .ref = exact.ZERO })
-    emit(c, .exit, .a = loop.start)
-    emit(c, .end)
-    close_count(c, loop)
-}
-
 @noinline fn equal_slices(c: *Checker, file: u32, token: u32, kind: NodeKind, a: Operand, b: Operand) -> Operand {
     constant := if a.type == .untyped_string then a else b
     other := if a.type == .untyped_string then b else a
@@ -7651,25 +7839,20 @@ fn compare_items(c: *Checker, p: u32, q: u32, elem: TypeId, same: u32) {
         report(c, file, token, .mismatch, u32(x), u32(y))
         return poison
     }
-    if !bitwise_comparable(c, elem) {
-        report(c, file, token, .bad_operator, u32(x))
-        return poison
-    }
-
     p := slice_home(c, file, token, a)
     q := slice_home(c, file, token, b)
     same := add_slot(c, .bool, 0)
     lengths := check_emit(c, .eq, .i64, value_of(load_local(c, p + 1)), value_of(load_local(c, q + 1)))
     store_local(c, same, Operand.{ .type = .bool, .ref = REF_VALUE | lengths })
     emit(c, .if, .a = value_of(load_local(c, same)))
-    if is_odd_int(c, elem) {
-        compare_items(c, p, q, elem, same)
-    } else {
+    bytes := bitwise_comparable(c, elem) and !is_odd_int(c, elem)
+    if bytes {
         order := compare_memory(c, file, token, p, q, byte_count(c, p, elem))
         store_local(c, same, Operand.{ .type = .bool, .ref = REF_VALUE | check_emit(c, .eq, .i32, order, ir_const(c, .i32, 0)) })
     }
+    compared := bytes or compare_items(c, file, token, p, q, elem, Operand.{ .type = OPERAND_LOCAL, .ref = p + 1 }, same)
     emit(c, .end)
-    return equality(c, kind, same)
+    return if compared then equality(c, kind, same) else poison
 }
 
 fn check_binary(c: *Checker, file: u32, token: u32, kind: NodeKind, a_in: Operand, b_in: Operand) -> Operand {
@@ -17064,12 +17247,11 @@ fn array_literal_type(c: *Checker, file: u32, m: int, base: int, typed: bool, wh
         whole.* = type
         type = intern_type(c, .array, u32(growable_row(c, type)), u64(n))
     }
-    if type != .none and is_soa(c, type) {
-        type = c.types[type].soa
-    }
-    if type != .none and is_slice(c, type) {
-        whole.* = if c.stack[m].operand.ref == PASSED_EXACTLY then type else .none
-        type = intern_type(c, .array, c.types[type].arg0, u64(n))
+    if type != .none and (is_soa(c, type) or is_slice(c, type)) {
+        exact := c.stack[m].operand.ref == PASSED_EXACTLY or operand_beside(c, m, token).type != .none
+        whole.* = if exact then type else .none
+        plain := if is_soa(c, type) then c.types[type].soa else type
+        type = if is_slice(c, plain) then intern_type(c, .array, c.types[plain].arg0, u64(n)) else plain
     }
     if type != .none and is_vector(c, type) {
         type = lane_array(c, type)
@@ -18251,7 +18433,7 @@ fn ends_in_float(c: *Checker) -> bool {
     type := array_literal_type(c, file, m, base, typed, &target)
 
     ok := type != .none
-    if ok and target != .none and !is_slice(c, target) {
+    if ok and target != .none and is_growable(c, target) {
         array := growable_literal(c, file, node, token, m + 1, n, base, type, target)
         pop_to(c, base)
         drop_unread(c, base)
