@@ -279,10 +279,7 @@ const ANY_FUNCTIONS := AnyFunction.[
         add_any(c)
     }
     lines := ANY_FUNCTIONS_SOURCE
-    if c.release_fast {
-        lines[0] = "const CHECKS := false"
-    }
-    c.any_functions = declare_own_file(c, ANY_FUNCTIONS_PATH, ANY_PREFIX, lines[0..])
+    c.any_functions = declare_checked_file(c, ANY_FUNCTIONS_PATH, ANY_PREFIX, lines[0..])
 }
 
 fn is_any(c: *Checker, type: TypeId) -> bool {

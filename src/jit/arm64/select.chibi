@@ -1490,32 +1490,32 @@ fn fetch_near(e: *Emit, x: u32, scratch: u5, offset: *u32, near: u32) -> u5 {
     return scratch
 }
 
-fn store_zeros(e: *Emit, p: u5, size_in: u64, at: u32) {
+fn store_words(e: *Emit, p: u5, size_in: u64, at: u32, word: u5) {
     size := size_in
     k := at
     while size >= 16 {
-        put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = ZR, .rn = p, .rt2 = ZR, .offset = i7(k / 8) })
+        put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = word, .rn = p, .rt2 = word, .offset = i7(k / 8) })
         size -= 16
         k += 16
     }
     if size & 8 {
-        put(&e.as, LoadStore.{ .op = .strx, .rt = ZR, .rn = p, .offset = u12(k / 8) })
+        put(&e.as, LoadStore.{ .op = .strx, .rt = word, .rn = p, .offset = u12(k / 8) })
         k += 8
     }
     if size & 4 {
-        put(&e.as, LoadStore.{ .op = .strw, .rt = ZR, .rn = p, .offset = u12(k / 4) })
+        put(&e.as, LoadStore.{ .op = .strw, .rt = word, .rn = p, .offset = u12(k / 4) })
         k += 4
     }
     if size & 2 {
-        put(&e.as, LoadStore.{ .op = .strh, .rt = ZR, .rn = p, .offset = u12(k / 2) })
+        put(&e.as, LoadStore.{ .op = .strh, .rt = word, .rn = p, .offset = u12(k / 2) })
         k += 2
     }
     if size & 1 {
-        put(&e.as, LoadStore.{ .op = .strb, .rt = ZR, .rn = p, .offset = u12(k) })
+        put(&e.as, LoadStore.{ .op = .strb, .rt = word, .rn = p, .offset = u12(k) })
     }
 }
 
-pub fn zero_memory(e: *Emit, type: TypeId, a: u32) {
+fn fill_memory(e: *Emit, type: TypeId, a: u32, word: u5) {
     size := e.c.type_size(type)
     offset: u32 = undefined
     p := fetch_near(e, a, X16, &offset, NEAR_ZERO)
@@ -1525,13 +1525,22 @@ pub fn zero_memory(e: *Emit, type: TypeId, a: u32) {
         p = X16
         offset = 0
         mov_imm(&e.as, X17, size / 32, true)
-        put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = ZR, .rn = X16, .rt2 = ZR, .offset = 2 })
-        put(&e.as, LoadStorePair.{ .op = .stp_x_post, .rt = ZR, .rn = X16, .rt2 = ZR, .offset = 4 })
+        put(&e.as, LoadStorePair.{ .op = .stp_x, .rt = word, .rn = X16, .rt2 = word, .offset = 2 })
+        put(&e.as, LoadStorePair.{ .op = .stp_x_post, .rt = word, .rn = X16, .rt2 = word, .offset = 4 })
         put(&e.as, AddImm.{ .op = .subs, .sf = true, .rd = X17, .rn = X17, .imm = .{ .value = 1 } })
         put(&e.as, BranchIf.{ .cond = .ne, .offset = -3 })
         size %= 32
     }
-    store_zeros(e, p, size, offset)
+    store_words(e, p, size, offset, word)
+}
+
+pub fn unset_memory(e: *Emit, type: TypeId, a: u32) {
+    mov_imm(&e.as, X8, e.c.undefined_bits(.u64), true)
+    fill_memory(e, type, a, X8)
+}
+
+pub fn zero_memory(e: *Emit, type: TypeId, a: u32) {
+    fill_memory(e, type, a, ZR)
 }
 
 fn small_piece(store: bool, size: u32) -> LoadStoreOp {

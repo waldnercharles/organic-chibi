@@ -708,7 +708,7 @@ TEST_CASE(writes_zero_padding)
 }
 
 static u32
-bounds_checks(const char *source, bool release_fast)
+count_in_c(const char *source, bool release_fast, const char *sought)
 {
     char *text = NULL;
     size_t len = 0;
@@ -720,11 +720,17 @@ bounds_checks(const char *source, bool release_fast)
     release(&p);
     fclose(out);
 
-    char trap[32];
-    snprintf(trap, sizeof trap, "chibi_trap(%d, ", TRAP_BOUNDS);
-    u32 n = ok ? count_text(text, trap) : 1000;
+    u32 n = ok ? count_text(text, sought) : 1000;
     free(text);
     return n;
+}
+
+static u32
+bounds_checks(const char *source, bool release_fast)
+{
+    char trap[32];
+    snprintf(trap, sizeof trap, "chibi_trap(%d, ", TRAP_BOUNDS);
+    return count_in_c(source, release_fast, trap);
 }
 
 static u32
@@ -797,6 +803,29 @@ TEST_CASE(drops_checks_in_release_fast)
                          "}\n";
     REQUIRE(traps(source, false) > 10);
     REQUIRE(traps(source, true) == 0);
+    return true;
+}
+
+TEST_CASE(marks_undefined_memory_with_checks)
+{
+    const char *source = "struct Foe { hp: int, next: [9]int = undefined, name: [3]u8 = undefined }\n"
+                         "export fn hp(a: int) -> int {\n"
+                         "    foe := Foe.{ .hp = a }\n"
+                         "    return foe.hp\n"
+                         "}\n"
+                         "export fn room(a: int) -> u8 {\n"
+                         "    bytes: [32]u8 = undefined\n"
+                         "    return bytes[a]\n"
+                         "}\n";
+    REQUIRE(count_in_c(source, false, ", 126u, ") == 3);
+    REQUIRE(count_in_c(source, true, ", 126u, ") == 0);
+
+    const char *number = "export fn count(a: int) -> int {\n"
+                         "    n: int = undefined\n"
+                         "    return n\n"
+                         "}\n";
+    REQUIRE(count_in_c(number, false, "9114861777597660798") == 1);
+    REQUIRE(count_in_c(number, true, "9114861777597660798") == 0);
     return true;
 }
 
@@ -1096,7 +1125,7 @@ TEST_CASE(writes_layouts)
 enum
 {
     MAX_JOBS = 8,
-    GRID_FUNCTIONS = 1289,
+    GRID_FUNCTIONS = 1304,
 };
 
 static const char *
@@ -3146,6 +3175,7 @@ TEST_SUITE(c_source_tests)
     RUN_TEST_CASE(writes_assumptions);
     RUN_TEST_CASE(writes_enum_constants);
     RUN_TEST_CASE(writes_zero_padding);
+    RUN_TEST_CASE(marks_undefined_memory_with_checks);
     RUN_TEST_CASE(drops_bounds_in_release_fast);
     RUN_TEST_CASE(drops_checks_in_release_fast);
     RUN_TEST_CASE(writes_128_bit_forms);

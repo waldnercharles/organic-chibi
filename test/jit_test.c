@@ -12667,6 +12667,72 @@ TEST_CASE(whole_bitcasts)
     return true;
 }
 
+static const char *const UNDEFINED_MARK_FUNCTIONS[] = { "um_int", "um_loop", "um_numbers", "um_floats", "um_pairs", "um_addressed", "um_struct", "um_copied", "um_small", "um_kept", "um_again", "um_rooms", "um_locals", "um_heap", "um_arena" };
+
+static const CallCase UNDEFINED_MARK_CASES[] = {
+    { "um_int", 3, 2, 3, 0 },
+    { "um_int", 2, 3, 9114861777597660798, 0 },
+    { "um_loop", 1, 7, 8897841259083430785, 0 },
+    { "um_numbers", 0, 5, 126, 0 },
+    { "um_numbers", 1, 5, 32382, 0 },
+    { "um_numbers", 2, 5, 2, 0 },
+    { "um_numbers", 3, 5, 30, 0 },
+    { "um_numbers", 4, 5, 1, 0 },
+    { "um_numbers", 5, 5, 126, 0 },
+    { "um_numbers", 6, 5, 32382, 0 },
+    { "um_numbers", 7, 5, 5, 0 },
+    { "um_floats", 0, 0, 2122219134, 0 },
+    { "um_floats", 1, 0, 9114861777597660798, 0 },
+    { "um_floats", 2, 3, 2122219134, 0 },
+    { "um_pairs", 0, 5, 9114861777597660798, 0 },
+    { "um_pairs", 1, 5, 9114861777597660798, 0 },
+    { "um_pairs", 2, 5, 9114861777597660798, 0 },
+    { "um_pairs", 3, 5, 9114861777597660798, 0 },
+    { "um_pairs", 4, 5, 9114861777597660798, 0 },
+    { "um_pairs", 5, 5, 9114861777597660798, 0 },
+    { "um_pairs", 6, 5, 9114861777597660798, 0 },
+    { "um_pairs", 7, 5, 5, 0 },
+    { "um_addressed", 3, 5, 0, 0 },
+    { "um_addressed", 0, 5, 5, 0 },
+    { "um_addressed", 1, 5, 9114861777597660797, 0 },
+    { "um_addressed", 2, 5, -9114861777597660793, 0 },
+    { "um_struct", 7, 1, 8897841261205650038, 0 },
+    { "um_struct", 0, 1, 9114861778675597056, 0 },
+    { "um_copied", 0, 7, 9114861777597660805, 0 },
+    { "um_copied", 1, 7, -217020518514230013, 0 },
+    { "um_small", 1, 1, -217020516392010880, 0 },
+    { "um_small", 1, 2, 9114861779719879940, 0 },
+    { "um_kept", 4, 2, 4244438544, 0 },
+    { "um_kept", 4, 3, 4244438669, 0 },
+    { "um_again", 4, 1, 2122219264, 0 },
+    { "um_rooms", 0, 0, 0, 0 },
+    { "um_locals", 5, 0, 630, 0 },
+    { "um_heap", 0, 0, 32382, 0 },
+    { "um_heap", 31, 31, 32382, 0 },
+    { "um_heap", 5, 3, -1, 0 },
+    { "um_arena", 1, 63, 8065, 0 },
+    { "um_arena", 0, 4, 630, 0 },
+};
+
+TEST_CASE(undefined_marks)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, UNDEFINED_MARKS));
+    for (size_t k = 0; k < sizeof UNDEFINED_MARK_CASES / sizeof UNDEFINED_MARK_CASES[0]; k++) {
+        CallCase t = UNDEFINED_MARK_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, UNDEFINED_MARK_FUNCTIONS, sizeof UNDEFINED_MARK_FUNCTIONS / sizeof UNDEFINED_MARK_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -12802,6 +12868,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(undefined_marks);
     RUN_TEST_CASE(whole_bitcasts);
     RUN_TEST_CASE(equal_arrays);
     RUN_TEST_CASE(local_constants);

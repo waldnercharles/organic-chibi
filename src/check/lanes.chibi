@@ -586,7 +586,7 @@ fn chunk_end(size: u64, at: u64) -> u64 {
         i -= 1
         op := ops[i]
         lanes := op.kind == .store_at and (op.type == elem or is_vector(c, op.type))
-        if !lanes and !(op.kind in .{.copy, .zero}) {
+        if !lanes and !(op.kind in .{.copy, .unset, .zero}) {
             continue
         }
 

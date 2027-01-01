@@ -1615,6 +1615,18 @@ fn move_part(e: *Emit, to: u32, from: u32) {
     }
 }
 
+fn unset_part(e: *Emit, slot: u32) {
+    type := e.slots[slot].type
+    t := e.info[type]
+    r := part_register(e, slot)
+    if is_pack(t) {
+        target.lane_constant(e, r, t, e.c.undefined_bits(type))
+    } else {
+        e.as.load_immediate(r, e.c.undefined_bits(type), t)
+    }
+    store_home_part(e, slot, r)
+}
+
 fn clear_part(e: *Emit, slot: u32) {
     t := e.info[e.slots[slot].type]
     if is_pack(t) {
@@ -1640,9 +1652,13 @@ fn end_part_aliases(e: *Emit, parts: [*]u32) {
 fn load_parts(e: *Emit, a: u32, parts: [*]u32) {
     n := parts[0]
     end_part_aliases(e, parts)
-    if a == IR_CONST {
+    if a in .{ir.ZERO_PARTS, ir.UNSET_PARTS} {
         for k in 0..n {
-            clear_part(e, parts[1 + 2 * k])
+            if a == ir.ZERO_PARTS {
+                clear_part(e, parts[1 + 2 * k])
+            } else {
+                unset_part(e, parts[1 + 2 * k])
+            }
         }
         return
     }
@@ -1854,6 +1870,9 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
                 .second => {}
                 .copy => {
                     target.copy_memory(e, type, a, b)
+                }
+                .unset => {
+                    target.unset_memory(e, type, a)
                 }
                 .zero => {
                     target.zero_memory(e, type, a)

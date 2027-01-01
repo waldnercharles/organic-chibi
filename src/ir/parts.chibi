@@ -334,7 +334,7 @@ fn note_use(s: *Split, local: u32, at: u32, from: u32, offset: u32, held: bool) 
         .copy => {
             use = if op.a == from then .fill else .copy
         }
-        .zero => {
+        .unset, .zero => {
             use = .clear
         }
         .ret => {
@@ -895,7 +895,7 @@ fn rewrite_use(s: *Split, u: PartUse) {
     words: [MOST_WORDS]PartWord = undefined
     n := words_of(s, u, op.type, &words)
     list := add_words(s, words[..n], 0, u.weight)
-    address := if u.use == .fill then op.b else if u.use == .clear then IR_CONST else op.a
+    address := if u.use == .fill then op.b else if op.kind == .zero then ZERO_PARTS else if op.kind == .unset then UNSET_PARTS else op.a
     ops[u.at] = IrOp.{ .kind = if u.use == .copy then .put else .take, .type = op.type, .a = address, .b = list }
 }
 

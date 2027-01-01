@@ -1,0 +1,58 @@
+package check
+
+const UNDEFINED_WORD: u64 = 0x7E7E7E7E7E7E7E7E
+
+fn marks_undefined(c: *Checker, file: u32) -> bool {
+    return !c.release_fast and !c.files[file].own
+}
+
+fn marks_fields(c: *Checker, decl: u32) -> bool {
+    return c.decls[decl].kind == .struct and marks_undefined(c, c.decls[decl].file)
+}
+
+pub fn undefined_bits(c: *Checker, type: TypeId) -> u64 {
+    t := c.types[type]
+    if t.kind == .bool {
+        return 1
+    }
+    if t.kind == .int {
+        return UNDEFINED_WORD & field_mask(min(t.arg0, 64) - u32(t.arg1))
+    }
+    if t.kind in .{.enum, .packed} {
+        return undefined_bits(c, TypeId(t.arg1))
+    }
+    if is_flag_optional(c, type) or is_error_pair(c, type) or t.kind == .vector {
+        return undefined_bits(c, TypeId(t.arg0))
+    }
+    return UNDEFINED_WORD & field_mask(8 * u32(min(type_size(c, type), 8)))
+}
+
+fn undefined_value(c: *Checker, type: TypeId) -> u32 {
+    bits := undefined_bits(c, type)
+    if is_int128(type) {
+        return ir_const_128(c, type, UNDEFINED_WORD, bits)
+    }
+    if is_vector(c, type) {
+        return check_emit(c, .splat, type, ir_const(c, TypeId(c.types[type].arg0), bits))
+    }
+    return ir_const(c, type, bits)
+}
+
+@noinline fn mark_undefined(c: *Checker, file: u32, slot: u32) {
+    type := slot_at(c, slot).type
+    if type == .none or c.types[type].kind in .{.type, .code} or !marks_undefined(c, file) {
+        return
+    }
+    if is_aggregate(c, type) {
+        emit(c, .unset, type, place_address(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot }))
+        return
+    }
+
+    weigh(c, slot)
+    emit(c, .store, type, slot, undefined_value(c, type))
+    if is_pair_type(c, type) {
+        second := second_type(c, type)
+        weigh(c, slot + 1)
+        emit(c, .store, second, slot + 1, undefined_value(c, second))
+    }
+}

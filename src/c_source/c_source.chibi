@@ -1223,7 +1223,7 @@ fn mark_cold_call(s: *Source, open: u32, last: u32) {
         if kind < .call {
             continue
         }
-        if unconsumed != 0 and kind in .{.call, .call_c, .call_value, .store_at, .store_pair, .copy, .zero, .ret, .block, .loop, .if, .else, .end, .exit, .repeat, .switch, .case} {
+        if unconsumed != 0 and kind in .{.call, .call_c, .call_value, .store_at, .store_pair, .copy, .unset, .zero, .ret, .block, .loop, .if, .else, .end, .exit, .repeat, .switch, .case} {
             unconsumed -= invalidate(s, npending, NONE)
         }
 
@@ -2035,6 +2035,9 @@ fn put_instruction(s: *Source, i: u32) {
         }
         .copy => {
             put_line(s, "__builtin_memmove(%o, %o, %U);", u64(a), u64(b), c.type_size(type))
+        }
+        .unset => {
+            put_line(s, "__builtin_memset(%o, %U, %U);", u64(a), c.undefined_bits(.u8), c.type_size(type))
         }
         .zero => {
             put_line(s, "__builtin_memset(%o, 0, %U);", u64(a), c.type_size(type))

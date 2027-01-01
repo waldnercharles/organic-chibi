@@ -3619,7 +3619,7 @@ TEST_CASE(runs_own_allocators)
         "0 0\n"
         "4224 544 19 2 5\n"
         "288 107 1\n"
-        "<allocators>:24: trap: out of memory: an allocator returned nil\n",
+        "<allocators>:28: trap: out of memory: an allocator returned nil\n",
     };
     REQUIRE(runs_alike(ALLOCATED, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;
@@ -3752,7 +3752,7 @@ TEST_CASE(runs_arenas)
         "1038123 149999 7 658080\n"
         "dddddddddddddddd 1 10\n"
         "748 bat 1\n"
-        "<arena>:69: trap: out of memory: an allocator returned nil\n",
+        "<arena>:70: trap: out of memory: an allocator returned nil\n",
     };
     REQUIRE(runs_alike(LEVEL_MEMORY, RUNS, sizeof RUNS / sizeof RUNS[0]));
     return true;

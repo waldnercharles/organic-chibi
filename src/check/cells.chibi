@@ -273,7 +273,7 @@ fn stays(c: *Checker, v: u32, reach: u8, slot: u32 = NO_SLOT) -> bool {
             }
             c.body.passed = min(c.body.passed, v)
         }
-        if kind == .store and ops[i].a == slot or (shared or slot == NO_SLOT) and kind in .{.store_at, .store_pair, .copy, .zero} and !writes_temporary(c, ops[i].a) {
+        if kind == .store and ops[i].a == slot or (shared or slot == NO_SLOT) and kind in .{.store_at, .store_pair, .copy, .unset, .zero} and !writes_temporary(c, ops[i].a) {
             c.body.rewritten = true
             return passes
         }
@@ -1064,7 +1064,7 @@ fn note_local(c: *Checker, slot: u32) {
             end_written(c, address_cell(c, ops[target].a), .by = .deferred)
         } else if op.kind in .{.call, .call_c, .call_value} and !(op.kind == .call_c and is_c_reader(c, op.a)) {
             end_called(c, c.writing, .deferred)
-        } else if op.kind in .{.store_at, .store_pair, .copy, .zero} {
+        } else if op.kind in .{.store_at, .store_pair, .copy, .unset, .zero} {
             whole := whole_around(c, op)
             end_written(c, address_cell(c, if whole != NO_SLOT then whole else op.a), .by = .deferred)
         } else if op.kind == .store {

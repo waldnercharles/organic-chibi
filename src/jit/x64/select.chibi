@@ -1705,7 +1705,7 @@ fn subtract_from(e: *Emit, d: u32, r: u32, k: u64) {
     e.release(hi)
 }
 
-fn zero_bytes(e: *Emit, p: u32, at: i32, size_in: u64, zero: u32) {
+fn fill_bytes(e: *Emit, p: u32, at: i32, size_in: u64, scratch: u32, word: u64) {
     size := size_in
     k := at
     while size >= 16 {
@@ -1721,26 +1721,32 @@ fn zero_bytes(e: *Emit, p: u32, at: i32, size_in: u64, zero: u32) {
         rm(&e.as, OP_MOVSD_STORE, 0, XMM15, p, k, .prefix = PREFIX_SINGLE)
         k += 4
     }
-    if size & 3 {
-        alu_rr(&e.as, ALU_XOR, 0, zero, zero)
+    if size & 3 and word == 0 {
+        alu_rr(&e.as, ALU_XOR, 0, scratch, scratch)
+    } else if size & 3 {
+        mov_imm(&e.as, scratch, word, 0)
     }
     if size & 2 {
-        rm(&e.as, OP_MOV_RM_R, 0, zero, p, k, .prefix = PREFIX_16)
+        rm(&e.as, OP_MOV_RM_R, 0, scratch, p, k, .prefix = PREFIX_16)
         k += 2
     }
     if size & 1 {
-        rm(&e.as, OP_MOV_RM_R8, 0, zero, p, k, .force = byte_reg(zero))
+        rm(&e.as, OP_MOV_RM_R8, 0, scratch, p, k, .force = byte_reg(scratch))
     }
 }
 
-@noinline pub fn zero_memory(e: *Emit, type: TypeId, a: u32) {
+@noinline fn fill_memory(e: *Emit, type: TypeId, a: u32, word: u64) {
     size := e.c.type_size(type)
     offset: u32 = undefined
     p := e.fetch_address(a, &offset)
     e.release(a)
-    rr(&e.as, OP_XORPS, 0, XMM15, XMM15)
+    if word == 0 {
+        rr(&e.as, OP_XORPS, 0, XMM15, XMM15)
+    } else {
+        load_literal(&e.as, XMM15, word, true, OP_MOVDDUP)
+    }
     if size <= UNROLLED_BYTES {
-        zero_bytes(e, p, bitcast(i32, offset), size, SCRATCH2)
+        fill_bytes(e, p, bitcast(i32, offset), size, SCRATCH2, word)
         return
     }
     address_at(&e.as, SCRATCH2, p, offset)
@@ -1751,7 +1757,15 @@ fn zero_bytes(e: *Emit, p: u32, at: i32, size_in: u64, zero: u32) {
     alu_imm(&e.as, ALU_ADD, 1, SCRATCH2, 32)
     rr(&e.as, OP_GROUP5, 1, 1, SCRATCH)
     jump_back_if(&e.as, loop, CC_NE)
-    zero_bytes(e, SCRATCH2, 0, size % 32, SCRATCH)
+    fill_bytes(e, SCRATCH2, 0, size % 32, SCRATCH, word)
+}
+
+pub fn unset_memory(e: *Emit, type: TypeId, a: u32) {
+    fill_memory(e, type, a, e.c.undefined_bits(.u64))
+}
+
+pub fn zero_memory(e: *Emit, type: TypeId, a: u32) {
+    fill_memory(e, type, a, 0)
 }
 
 fn move_small(e: *Emit, store: bool, size: u32, r: u32, base: u32, at: i32) {

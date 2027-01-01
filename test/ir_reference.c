@@ -1047,13 +1047,14 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
             case IR_PUT: {
                 const u32 *x = ir->extra.ptr + fn->first_extra + b;
                 bool zeros = kind == IR_TAKE && a == IR_CONST;
-                u8 *p = kind == IR_HOME ? frame + offsets[a] : zeros ? NULL : (u8 *)(uintptr_t)OPERAND(a);
+                bool unset = kind == IR_TAKE && a == (IR_CONST | 1);
+                u8 *p = kind == IR_HOME ? frame + offsets[a] : zeros || unset ? NULL : (u8 *)(uintptr_t)OPERAND(a);
                 for (u32 k = 0; k < x[0]; k++) {
                     u32 held = ir->slots.ptr[fn->first_slot + x[1 + 2 * k]].type;
                     u64 size = check_type_size(c, held) / (types[held].pair ? 2 : 1);
                     u8 *part = frame + offsets[x[1 + 2 * k]];
-                    if (zeros) {
-                        memset(part, 0, size);
+                    if (zeros || unset) {
+                        memset(part, unset ? 0x7E : 0, size);
                     } else if (kind == IR_TAKE) {
                         memcpy(part, p + x[2 + 2 * k], size);
                     } else {
@@ -1116,8 +1117,9 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                     check_type_size(c, type)
                 );
                 break;
+            case IR_UNSET:
             case IR_ZERO:
-                memset((void *)(uintptr_t)OPERAND(a), 0, check_type_size(c, type));
+                memset((void *)(uintptr_t)OPERAND(a), kind == IR_UNSET ? 0x7E : 0, check_type_size(c, type));
                 break;
             case IR_LOAD_AT: {
                 if (is_aggregate(c, type)) {
@@ -1423,7 +1425,8 @@ run(IrReference *r, u32 f, const u8 *context, const u64 *args, u64 *result)
                     const void *other = (const void *)(uintptr_t)OPERAND(list[2]);
                     size_t bytes = (size_t)OPERAND(list[3]);
                     v = (u64)(bytes ? memcmp(p, other, bytes) : 0);
-                } else if (name.len == 14 && memcmp(name.text, "Arena.c_memset", 14) == 0) {
+                } else if ((name.len == 14 && memcmp(name.text, "Arena.c_memset", 14) == 0) ||
+                           (name.len == 18 && memcmp(name.text, "Allocator.c_memset", 18) == 0)) {
                     v = (u64)(uintptr_t)memset(p, (int)OPERAND(list[2]), (size_t)OPERAND(list[3]));
                 } else {
                     assert(false && "unknown C function");

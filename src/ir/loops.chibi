@@ -1036,7 +1036,7 @@ fn scan_loop(h: *Hoist) -> bool {
                     note_slot_write(h, slot, i)
                 }
             }
-            .store_at, .store_pair, .copy, .put, .zero => {
+            .store_at, .store_pair, .copy, .put, .unset, .zero => {
                 note_written(h, h.fn, i)
                 if a & IR_CONST == 0 and ops[a].kind == .addr {
                     note_slot_write(h, ops[a].a, i)

@@ -661,11 +661,15 @@ pub fn eval_valid(e: *Evaluator, p: u64, n: u64) -> bool {
     return if eval_in_data(e, p, n) then EVAL_CONSTANT else EVAL_ACCESS
 }
 
+fn eval_impossible(address: u64) -> bool {
+    return address >> 48 != 0
+}
+
 fn eval_foreign(e: *Evaluator, p: u64, n: u64) -> bool {
     base := bitcast(u64, e.memory)
     places := bitcast(u64, eval_places)
     end := p +% n
-    return p != 0 and end >= p and (end <= base or p >= base + EVAL_SIZE) and (places == 0 or end <= places or p >= places + EVAL_PLACES)
+    return p != 0 and end >= p and !eval_impossible(end) and (end <= base or p >= base + EVAL_SIZE) and (places == 0 or end <= places or p >= places + EVAL_PLACES)
 }
 
 pub fn eval_alloc(e: *Evaluator, n: u64) -> u64 {
@@ -1471,6 +1475,9 @@ fn eval_called(c: *Checker, word: u64) -> u32 {
     type := eval_operand_type(f, a)
     if ir.slot_fn(address) != 0 {
         return eval_call_c(e, f, vals, return_type(e.c, type), ir.slot_fn(address), b, out)
+    }
+    if eval_impossible(address) {
+        return EVAL_ACCESS
     }
     return eval_call_real(e, f, vals, type, 0, address, b, out)
 }
@@ -3057,6 +3064,7 @@ pub fn eval_run(e: *Evaluator, f: *EvalFunc, m: *EvalMaps, args: [*]u64, result:
                 .second => {
                     v = e.second
                 }
+                .unset => {}
                 .copy, .zero => {
                     to := eval_operand(f, vals, a)
                     size := type_size(c, type)

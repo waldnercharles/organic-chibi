@@ -13,8 +13,12 @@ const COUNTING_PREFIX := "CountingAllocator."
 const NOWN_NAMES := u32(NameId.context) - u32(NameId.own_context)
 
 const ALLOCATORS_SOURCE := string.[
+    "const CHECKS := true",
+    "const MOST_MARKED: u64 = 0x100000",
+    "",
     "extern \"realloc\" fn c_realloc(p: ?[*]u8, n: u64) -> ?[*]u8",
     "extern \"free\" fn c_free(p: ?[*]u8)",
+    "extern \"memset\" fn c_memset(p: ?[*]u8, value: i32, n: u64) -> ?[*]u8",
     "",
     "struct Allocator {",
     "    run: fn(a: *Allocator, old: ?[*]u8, had: u64, want: u64) -> ?[*]u8,",
@@ -52,7 +56,12 @@ const ALLOCATORS_SOURCE := string.[
     "        none: []T",
     "        return none",
     "    }",
-    "    return bitcast([*]T, (a.run)(a, nil, 0, u64(n) * sizeof(T))!!)[0..n]",
+    "    size := u64(n) * sizeof(T)",
+    "    p := (a.run)(a, nil, 0, size)!!",
+    "    if CHECKS and bitcast(u64, run_c_heap) >> 48 == 0 {",
+    "        _ = c_memset(p, 0x7E, min(size, MOST_MARKED))",
+    "    }",
+    "    return bitcast([*]T, p)[0..n]",
     "}",
     "",
     "fn alloc(a: *Allocator, $T: type, n: i64) -> []T {",
@@ -83,6 +92,7 @@ const ALLOCATORS_SOURCE := string.[
 const ARENA_SOURCE := string.[
     "const CHECKS := true",
     "const HEADER: u64 = 32",
+    "const MOST_MARKED: u64 = 0x100000",
     "",
     "extern \"memcpy\" fn c_memcpy(to: ?[*]u8, from: ?[*]u8, n: u64) -> ?[*]u8",
     "extern \"memset\" fn c_memset(p: ?[*]u8, value: i32, n: u64) -> ?[*]u8",
@@ -199,7 +209,12 @@ const ARENA_SOURCE := string.[
     "        none: []T",
     "        return none",
     "    }",
-    "    return bitcast([*]T, take(a, u64(n) * sizeof(T)))[0..n]",
+    "    size := u64(n) * sizeof(T)",
+    "    p := take(a, size)",
+    "    if CHECKS and bitcast(u64, run_arena) >> 48 == 0 {",
+    "        _ = c_memset(p, 0x7E, min(size, MOST_MARKED))",
+    "    }",
+    "    return bitcast([*]T, p)[0..n]",
     "}",
     "",
     "fn alloc(a: *Arena, $T: type, n: i64) -> []T {",
@@ -315,7 +330,8 @@ fn show_own_names(c: *Checker, first: NameId, last: NameId) {
 }
 
 @cold fn add_allocators(c: *Checker) {
-    _ = declare_own_file(c, ALLOCATORS_PATH, ALLOCATORS_PREFIX, ALLOCATORS_SOURCE[0..])
+    lines := ALLOCATORS_SOURCE
+    _ = declare_checked_file(c, ALLOCATORS_PATH, ALLOCATORS_PREFIX, lines[0..])
     c.allocator = c.named[NameId.own_allocator].decl
     c.kept_allocator = optional_type(c, pointer_type(c, c.decls[c.allocator].type))
     show_own_names(c, .own_allocator, .own_c_heap)
@@ -327,10 +343,7 @@ fn show_own_names(c: *Checker, first: NameId, last: NameId) {
 
 fn add_arena(c: *Checker) {
     lines := ARENA_SOURCE
-    if c.release_fast {
-        lines[0] = "const CHECKS := false"
-    }
-    _ = declare_own_file(c, ARENA_PATH, ARENA_PREFIX, lines[0..])
+    _ = declare_checked_file(c, ARENA_PATH, ARENA_PREFIX, lines[0..])
     c.arena = c.named[NameId.own_arena].decl
     show_own_names(c, .own_arena, .own_arena_mark)
     for k in 0..NARENA_METHODS {

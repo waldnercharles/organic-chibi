@@ -8599,8 +8599,11 @@ fn keeps_undefined(c: *Checker, type: TypeId) -> bool {
     return is_struct(c, type) and c.decls[c.types[type].arg0].flags.keeps_undefined
 }
 
-fn skips_zero(c: *Checker, m: Member) -> bool {
-    return m.value == MEMBER_UNDEFINED and type_size(c, m.type) >= UNDEFINED_SKIP or keeps_undefined(c, m.type)
+fn skips_zero(c: *Checker, decl: u32, m: Member) -> bool {
+    if m.value != MEMBER_UNDEFINED {
+        return keeps_undefined(c, m.type)
+    }
+    return type_size(c, m.type) >= UNDEFINED_SKIP or marks_fields(c, decl)
 }
 
 fn layout_list(c: *Checker, decl: u32) -> u32 {
@@ -8666,7 +8669,7 @@ fn lay_out_struct(c: *Checker, decl: u32) -> void {
         stored = stored and has_layout(c, m.type)
         defaults = defaults or sets_default(c, m)
         no_zero = no_zero or m.value == MEMBER_NONE and !has_zero(c, m.type)
-        undefined_ = undefined_ or skips_zero(c, m)
+        undefined_ = undefined_ or skips_zero(c, decl, m)
 
         a := max(type_align(c, m.type), 1)
         align = max(align, a)
@@ -17444,13 +17447,15 @@ fn zero_defined(c: *Checker, node: u32, base: u32, type: TypeId, indirect: bool 
     run := first
     for k in first..end {
         m := c.members[k]
-        if !skips_zero(c, m) {
+        if !skips_zero(c, decl, m) {
             continue
         }
         zero_run(c, base, indirect, decl, run, member_offset(c, decl, k) - member_offset(c, decl, run))
-        if keeps_undefined(c, m.type) {
+        if m.value != MEMBER_UNDEFINED {
             at := check_emit(c, .field, pointer_type(c, m.type), base_address(c, base, indirect), field_layout(c, decl, k))
             zero_defined(c, node, hold_address(c, node, m.type, at), m.type, .indirect = true)
+        } else if marks_fields(c, decl) {
+            emit(c, .unset, m.type, check_emit(c, .field, pointer_type(c, m.type), base_address(c, base, indirect), field_layout(c, decl, k)))
         }
         run = k + 1
     }
@@ -25599,8 +25604,10 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     global := entry_var(c, file, i)
                     if global != 0 {
                         init_entry_var(c, file, i, token, global, t, v, v_token)
+                    } else if v.type == .undefined {
+                        mark_undefined(c, file, declare_local(c, file, i, t, v))
                     } else {
-                        _ = declare_local(c, file, i, t, if v.type == .undefined then v else convert(c, file, v_token, v, t))
+                        _ = declare_local(c, file, i, t, convert(c, file, v_token, v, t))
                     }
                     mark_line(c, token)
                     push(c, token, OPERAND_STMT, 0)
@@ -30911,8 +30918,10 @@ fn print_function(out: *Writer, c: *Checker, fn_: *ir.IrFunc) {
                 out.write_byte(' ')
                 if kind == .home {
                     print_slot(out, c, fn_, a)
-                } else if a == IR_CONST {
+                } else if a == ir.ZERO_PARTS {
                     out.write("zeros")
+                } else if a == ir.UNSET_PARTS {
+                    out.write("unset")
                 } else {
                     print_operand(out, c, fn_, a)
                 }
@@ -30990,7 +30999,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *ir.IrFunc) {
                     out.write(", apart")
                 }
             }
-            .zero, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .abs, .sqrt, .floor, .ceil, .trunc, .round, .convert, .narrow, .truncate, .bitcast, .splat, .top_bits => {
+            .unset, .zero, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .abs, .sqrt, .floor, .ceil, .trunc, .round, .convert, .narrow, .truncate, .bitcast, .splat, .top_bits => {
                 out.write_byte(' ')
                 print_type(out, c, type)
                 out.write_byte(' ')

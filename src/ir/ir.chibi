@@ -54,6 +54,8 @@ pub const PART_OFFSET: u32 = 0x3FFFFFFF
 pub const DATA_ROOT := 0xFFFFFFFE
 pub const CONTEXT_ROOT := 0xFFFFFFFD
 pub const COLUMN_VIEW: u32 = 1
+pub const ZERO_PARTS := IR_CONST
+pub const UNSET_PARTS := IR_CONST | 1
 
 pub struct IrSlot {
     name: kinds.NameId,

@@ -103,6 +103,7 @@ pub const IR_ROWS := IrRow.[
     .{ .name = "store_pair", .uses = USES_A | USES_LIST },
     .{ .name = "copy", .uses = USES_BOTH },
     .{ .name = "put", .uses = USES_A },
+    .{ .name = "unset", .uses = USES_A },
     .{ .name = "zero", .uses = USES_A },
     .{ .name = "prefetch", .uses = USES_A },
     .{ .name = "drop", .uses = USES_A },

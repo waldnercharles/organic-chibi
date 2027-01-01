@@ -587,6 +587,13 @@ pub fn hide_package(tokens: lexer.Tokens, ntokens: u32, name: NameId) {
     return file
 }
 
+@cold fn declare_checked_file(c: *Checker, path: string, prefix: string, lines: []string) -> u32 {
+    if c.release_fast {
+        lines[0] = "const CHECKS := false"
+    }
+    return declare_own_file(c, path, prefix, lines)
+}
+
 @cold fn add_runtime(c: *Checker) {
     c.runtime_file = declare_own_file(c, GROWABLE_PATH, GROWABLE_PREFIX, GROWABLE_SOURCE[0..])
     for m in 0..NGROWABLE_METHODS {
