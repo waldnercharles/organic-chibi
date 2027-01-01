@@ -6373,6 +6373,11 @@ pub fn global_align(c: *Checker, type: TypeId) -> u32 {
         }
         return Operand.{ .type = to, .ref = o.ref & ~u32(REF_RESULT) }
     }
+    closed := if c.types[to].kind == .packed then closed_part(c, to) else TypeId.none
+    if closed != .none {
+        report(c, file, type_token, .bitcast_pattern, u32(closed), u32(to))
+        return poison
+    }
     called := fn_part(c, from)
     if called != .none and !is_c_fn(c, called) and !is_own_file(c, file) {
         c.casts_functions = true

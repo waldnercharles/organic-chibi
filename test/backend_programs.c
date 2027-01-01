@@ -11770,7 +11770,7 @@ const char ODD_WIDTHS[] =
     "}\n";
 
 const char PACKED_STRUCTS[] =
-    "enum PkCond: u4 { eq, ne, lt = 11, gt = 12 }\n"
+    "enum PkCond: u4 { eq, ne, lt = 11, gt = 12, _ }\n"
     "struct PkInfo: u8 { scale: u2, float: bool, signed: bool, small: bool, unsupported: bool, memory: bool, pair: bool }\n"
     "struct PkWord: u32 { rd: u5, rn: u5, imm: u12, cond: PkCond, sign: i6 }\n"
     "struct PkOuter: u16 { info: PkInfo, low: u3 = 5, high: i5 }\n"
