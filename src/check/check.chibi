@@ -14657,15 +14657,21 @@ fn narrow_tests(c: *Checker, count: u32, when: u32, at: u32, carries: bool = fal
     c.tests.resize(first)
 }
 
+fn narrow_right(c: *Checker, kind: NodeKind, count: u32) {
+    first := u32(c.marks.len)
+    narrow_tests(c, count, u32(kind == .and_left), before_op(next_op(c)), .carries = true)
+    c.stack[c.stack.len - 1] = StackItem.{ .operand = Operand.{ .type = OPERAND_STMT, .ref = first + 1 }, .token = u32(c.marks.len) }
+}
+
 @noinline fn narrow_left(c: *Checker, kind: NodeKind, a: Operand) -> u32 {
     count := cond_tests(c, a)
     if count == 0 {
         return SHORT_VALUE
     }
     push_fact(c, FACT_REGION)
-    now := next_op(c)
-    _ = pend_tests(c, count, u32(kind == .or_left), if kind == .and_left then past_if(now - 1) else before_op(now - 1))
-    narrow_tests(c, count, u32(kind == .and_left), before_op(now), .carries = true)
+    opened := next_op(c) - 1
+    _ = pend_tests(c, count, u32(kind == .or_left), if kind == .and_left then past_if(opened) else before_op(opened))
+    narrow_right(c, kind, count)
     return SHORT_TESTED
 }
 
@@ -14712,7 +14718,7 @@ fn carry_lasting(c: *Checker, x: u32, when: u32, at: u32) {
     }
 }
 
-@noinline fn narrow_logical(c: *Checker, kind: NodeKind, b: Operand, r: Operand, tested: bool, reaches: bool) {
+@noinline fn narrow_logical(c: *Checker, kind: NodeKind, left: StackItem, b: Operand, r: Operand, tested: bool, reaches: bool) {
     when := u32(kind == .and)
     decided := is_constant(r)
     last := if decided then next_op(c) else value_of(r) - when
@@ -14746,7 +14752,12 @@ fn carry_lasting(c: *Checker, x: u32, when: u32, at: u32) {
                 carry_lasting(c, key & FACT_INDEX, when, before_op(last))
             }
         }
+
+        unread := left.operand.type == OPERAND_STMT and left.operand.ref != 0 and c.marks.len == int(left.token)
         join_logical(c, mark, reaches)
+        if unread {
+            c.marks.resize(int(left.operand.ref) - 1)
+        }
     }
     if c.tests.len == first {
         return
@@ -14773,7 +14784,7 @@ fn pop_branch(c: *Checker, reaches: bool = true) -> u32 {
         return SHORT_SKIP
     }
     push_fact(c, FACT_REGION)
-    narrow_tests(c, count, u32(kind == .and_left), before_op(next_op(c)), .carries = true)
+    narrow_right(c, kind, count)
     return SHORT_SKIP_TESTED
 }
 
@@ -14795,8 +14806,8 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
             if kind == .or_left {
                 emit(c, .else, .bool, ir_const(c, .bool, 1))
             }
-            mode = if c.body.narrows then narrow_left(c, kind, a) else SHORT_VALUE
             c.stack[c.stack.len - 1].operand = Operand.{ .type = OPERAND_STMT, .ref = 0 }
+            mode = if c.body.narrows then narrow_left(c, kind, a) else SHORT_VALUE
         }
     } else if a.type == .none {
         lose_narrowing(c, file, token)
@@ -14804,13 +14815,14 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     push_branch(c, kind, mode)
 }
 
-@noinline fn decided_logical(c: *Checker, kind: NodeKind, mode: u32, a: Operand, b: Operand, reaches: bool) -> Operand {
+@noinline fn decided_logical(c: *Checker, kind: NodeKind, mode: u32, left: StackItem, b: Operand, reaches: bool) -> Operand {
     if mode == SHORT_PASS {
         return b
     }
     if mode >= SHORT_SKIP {
+        r := Operand.{ .type = .bool, .ref = if kind == .and then exact.ZERO else exact.ONE }
         if c.body.narrows {
-            narrow_logical(c, kind, b, a, mode == SHORT_SKIP_TESTED, reaches)
+            narrow_logical(c, kind, left, b, r, mode == SHORT_SKIP_TESTED, reaches)
         }
         if b.type != .none and !is_constant(b) {
             emit(c, .drop, .a = value_of(b))
@@ -14820,9 +14832,10 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
         if n != int(c.body.tests) and c.tests[n - 1] == TESTS_DECIDED {
             c.tests[n - 1] |= next_op(c)
         }
-        return a
+        return r
     }
 
+    a := left.operand
     if a.type == .none or b.type == .none {
         return poison
     }
@@ -14834,7 +14847,7 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     return Operand.{ .type = .bool, .ref = if r then exact.ONE else exact.ZERO }
 }
 
-@inline fn close_logical(c: *Checker, kind: NodeKind, mode: u32, b: Operand, right: u32, reaches: bool) -> Operand {
+@inline fn close_logical(c: *Checker, kind: NodeKind, mode: u32, left: StackItem, b: Operand, right: u32, reaches: bool) -> Operand {
     v := right
     if kind == .and {
         emit(c, .else, .bool, v)
@@ -14842,13 +14855,13 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     }
     r := emit_value(c, .end, .bool, v)
     if c.body.narrows {
-        narrow_logical(c, kind, b, r, mode == SHORT_TESTED, reaches)
+        narrow_logical(c, kind, left, b, r, mode == SHORT_TESTED, reaches)
     }
     return r
 }
 
-@cold fn failed_logical(c: *Checker, file: u32, node: u32, kind: NodeKind, mode: u32, reaches: bool) -> Operand {
-    r := close_logical(c, kind, mode, poison, ir_const(c, .bool, 0), reaches)
+@cold fn failed_logical(c: *Checker, file: u32, node: u32, kind: NodeKind, mode: u32, left: StackItem, reaches: bool) -> Operand {
+    r := close_logical(c, kind, mode, left, poison, ir_const(c, .bool, 0), reaches)
     next := c.files[file].nodes.kinds[node + 1]
     stored := next in .{.var_init, .var_type_init, .const_init, .const_type_init, .assign, .return_value}
     tested := next in .{.not, .and, .or, .and_left, .or_left, .if_then, .value_if_then, .while_body}
@@ -14860,21 +14873,21 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     b := condition_of(c, file, node, b_token, pop(c))
     reaches := c.body.reachable
     mode := pop_branch(c)
-    a := pop(c)
+    left := c.stack.pop()
     if b.type != .bool {
         b = if b.type != .none then not_bool(c, file, b_token, b) else b
         if b.type == .none {
             lose_narrowing(c, file, b_token)
             if mode < SHORT_FOLD {
-                return failed_logical(c, file, node, kind, mode, reaches)
+                return failed_logical(c, file, node, kind, mode, left, reaches)
             }
         }
     }
 
     if mode >= SHORT_FOLD {
-        return decided_logical(c, kind, mode, a, b, reaches)
+        return decided_logical(c, kind, mode, left, b, reaches)
     }
-    return close_logical(c, kind, mode, b, operand_ir(c, b), reaches)
+    return close_logical(c, kind, mode, left, b, operand_ir(c, b), reaches)
 }
 
 fn join_bools(c: *Checker, kind: IrKind, a: Operand, b: Operand) -> Operand {
