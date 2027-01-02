@@ -2634,6 +2634,57 @@ static const char BRACKETS_ERR[] =
     "chibi: left out `bk_four`: it uses a vector or a mode attribute\n"
     "chibi: left out `bk_abi`: it uses a calling convention chibi lacks\n";
 
+static const char ALTERED_H[] =
+    "enum __attribute__((mode(HI))) al_short { AL_SHORT = 1 };\n"
+    "typedef enum { AL_WIDE } __attribute__((aligned(16))) al_wide;\n"
+    "enum al_odd { AL_ODD } __attribute__((aligned(AL_UNKNOWN)));\n"
+    "struct al_holds { char a; enum al_short b; };\n"
+    "enum al_short al_next(enum al_short kind);\n"
+    "enum al_small { AL_SMALL = 200 } __attribute__((packed));\n"
+    "struct al_bits { char a; unsigned b : 30 __attribute__((packed)); char c; };\n"
+    "struct al_star { char a; int *__attribute__((packed)) b; int c[2] __attribute__((aligned(16))); };\n"
+    "struct __declspec(novtable) al_slot { int a; };\n"
+    "typedef void (__attribute__((cdecl)) *al_hook)(int code);\n";
+
+static const char ALTERED_OUT[] =
+    "// chibi c-header --target x86_64-linux %s/altered.h\n"
+    "\n"
+    "const AL_SHORT := 1\n"
+    "\n"
+    "const AL_WIDE := 0\n"
+    "const AL_ODD := 0\n"
+    "\n"
+    "struct al_holds\n"
+    "\n"
+    "const al_small := u8\n"
+    "const AL_SMALL := 200\n"
+    "\n"
+    "struct al_bits {\n"
+    "    a: u8,\n"
+    "    pad_0: [4]u8,\n"
+    "    c: u8,\n"
+    "}\n"
+    "\n"
+    "struct al_star {\n"
+    "    a: u8,\n"
+    "    b: [8]u8,\n"
+    "    pad_0: [7]u8,\n"
+    "    c: [2]i32,\n"
+    "    align_1: [0]u128,\n"
+    "}\n"
+    "\n"
+    "struct al_slot {\n"
+    "    a: i32,\n"
+    "}\n"
+    "\n"
+    "const al_hook := ?extern fn(i32)\n";
+
+static const char ALTERED_ERR[] =
+    "chibi: wrote 10 of 14 declarations\n"
+    "chibi: left out `al_short` and 1 more: it uses a vector or a mode attribute\n"
+    "chibi: left out `al_wide` and 1 more: it needs an alignment chibi can't give it\n"
+    "chibi: left out the fields of `al_holds`: it uses a vector or a mode attribute\n";
+
 static const char CACHED_H[] =
     "#include \"depth.h\"\n"
     "static inline int cached_next(int x) { return x + 1; }\n";
@@ -7686,6 +7737,24 @@ TEST_CASE(reads_bracket_attributes)
     return true;
 }
 
+TEST_CASE(leaves_out_altered_enums)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char header[64], want[1024];
+    snprintf(header, sizeof header, "%s/altered.h", dir);
+    snprintf(want, sizeof want, ALTERED_OUT, dir);
+    bool ok = write_file(dir, "altered.h", ALTERED_H);
+    ok = ok && drives_to((char *[]){ "chibi", "c-header", "--target", "x86_64-linux", header, NULL }, 0, want, ALTERED_ERR);
+
+    static const char *const files[] = { "altered.h" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(writes_c_headers)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -7913,6 +7982,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(passes_nil_to_c);
     RUN_TEST_CASE(ends_in_c);
     RUN_TEST_CASE(reads_bracket_attributes);
+    RUN_TEST_CASE(leaves_out_altered_enums);
     RUN_TEST_CASE(writes_c_headers);
     RUN_TEST_CASE(caches_c_imports);
 #endif

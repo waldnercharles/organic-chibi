@@ -2503,6 +2503,9 @@ fn c_enum(r: *CReader) -> !u32 {
         attrs |= c_attribute(r)
     }
     r.enums[i].int_type = if fixed != NO_COUNT then fixed else c_enum_int(negative, low, high, attrs & A_PACKED != 0)
+    if attrs & (A_VECTOR | A_UNKNOWN) != 0 or attrs >> A_SHIFT != 0 {
+        r.enums[i].type = T_STUBS + u32(if attrs & A_VECTOR != 0 then STUB_VECTOR else STUB_ALIGN)
+    }
     return r.enums[i].type
 }
 
@@ -5091,6 +5094,7 @@ fn c_emit_enum(r: *CReader, w: *Writer, i: u32) {
         .text = en.name,
         .spelling = if tag then en.name else en.typedef_name,
         .fallback = if tag then en.name else .none,
+        .stub = if r.types[en.type].kind == TY_STUB then u8(r.types[en.type].arg0) else 0,
         .tag = tag,
     })
 }
