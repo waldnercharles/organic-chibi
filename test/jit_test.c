@@ -14643,6 +14643,58 @@ TEST_CASE(deferred_reads)
     return true;
 }
 
+static const char *const CHECKED_ARGUMENT_FUNCTIONS[] = { "lt_overload", "lt_smallest", "lt_kinds", "lt_slices", "lt_seen", "lt_ended", "lt_nested" };
+
+static const CallCase CHECKED_ARGUMENT_CASES[] = {
+    { "lt_overload", 1, 0, 0, 0 }, { "lt_overload", 1, 1, 30, 0 }, { "lt_overload", 1, 2, 3120, 0 },
+    { "lt_overload", 1, 3, 312120, 0 }, { "lt_overload", 2, 0, 0, 0 }, { "lt_overload", 2, 1, 30, 0 },
+    { "lt_overload", 2, 2, 3060, 0 }, { "lt_overload", 2, 3, 306120, 0 }, { "lt_overload", 3, 0, 0, 0 },
+    { "lt_overload", 3, 1, 30, 0 }, { "lt_overload", 3, 2, 3060, 0 }, { "lt_overload", 3, 3, 306090, 0 },
+    { "lt_smallest", 1, 0, 3, 0 }, { "lt_smallest", 1, 1, 7, 0 }, { "lt_smallest", 1, 2, 7, 0 },
+    { "lt_smallest", 1, 3, 7, 0 }, { "lt_smallest", 2, 0, -1, 0 }, { "lt_smallest", 2, 1, -1, 0 },
+    { "lt_smallest", 2, 2, -1, 0 }, { "lt_smallest", 2, 3, -1, 0 }, { "lt_smallest", 3, 0, 7, 0 },
+    { "lt_smallest", 3, 1, 7, 0 }, { "lt_smallest", 3, 2, 7, 0 }, { "lt_smallest", 3, 3, 7, 0 },
+    { "lt_kinds", 1, 0, 0, 0 }, { "lt_kinds", 1, 1, 1332, 0 }, { "lt_kinds", 1, 2, 13332, 0 },
+    { "lt_kinds", 1, 3, 13332, 0 }, { "lt_kinds", 2, 0, 0, 0 }, { "lt_kinds", 2, 1, 1332, 0 },
+    { "lt_kinds", 2, 2, 13332, 0 }, { "lt_kinds", 2, 3, 13332, 0 }, { "lt_kinds", 3, 0, 0, 0 },
+    { "lt_kinds", 3, 1, 1332, 0 }, { "lt_kinds", 3, 2, 13332, 0 }, { "lt_kinds", 3, 3, 13332, 0 },
+    { "lt_slices", 1, 0, 48, 0 }, { "lt_slices", 1, 1, 46, 0 }, { "lt_slices", 1, 2, 48, 0 },
+    { "lt_slices", 1, 3, 46, 0 }, { "lt_slices", 2, 0, 2445, 0 }, { "lt_slices", 2, 1, 2344, 0 },
+    { "lt_slices", 2, 2, 2445, 0 }, { "lt_slices", 2, 3, 2344, 0 }, { "lt_slices", 3, 0, 122270, 0 },
+    { "lt_slices", 3, 1, 117239, 0 }, { "lt_slices", 3, 2, 122270, 0 }, { "lt_slices", 3, 3, 117239, 0 },
+    { "lt_seen", 1, 0, 1, 0 }, { "lt_seen", 1, 1, 15, 0 }, { "lt_seen", 1, 2, 155, 0 },
+    { "lt_seen", 1, 3, 1555, 0 }, { "lt_seen", 2, 0, 1, 0 }, { "lt_seen", 2, 1, 15, 0 },
+    { "lt_seen", 2, 2, 155, 0 }, { "lt_seen", 2, 3, 1555, 0 }, { "lt_seen", 3, 0, 1, 0 },
+    { "lt_seen", 3, 1, 15, 0 }, { "lt_seen", 3, 2, 155, 0 }, { "lt_seen", 3, 3, 1555, 0 },
+    { "lt_ended", 1, 0, -11, 0 }, { "lt_ended", 1, 1, -11, 0 }, { "lt_ended", 1, 2, -11, 0 },
+    { "lt_ended", 1, 3, -11, 0 }, { "lt_ended", 2, 0, -1121, 0 }, { "lt_ended", 2, 1, -1121, 0 },
+    { "lt_ended", 2, 2, -1121, 0 }, { "lt_ended", 2, 3, -1121, 0 }, { "lt_ended", 3, 0, -112131, 0 },
+    { "lt_ended", 3, 1, -112131, 0 }, { "lt_ended", 3, 2, -112131, 0 }, { "lt_ended", 3, 3, -112131, 0 },
+    { "lt_nested", 1, 0, 19, 0 }, { "lt_nested", 1, 1, 19, 0 }, { "lt_nested", 1, 2, 19, 0 },
+    { "lt_nested", 1, 3, 19, 0 }, { "lt_nested", 2, 0, 209, 0 }, { "lt_nested", 2, 1, 219, 0 },
+    { "lt_nested", 2, 2, 239, 0 }, { "lt_nested", 2, 3, 239, 0 }, { "lt_nested", 3, 0, 2109, 0 },
+    { "lt_nested", 3, 1, 2229, 0 }, { "lt_nested", 3, 2, 2339, 0 }, { "lt_nested", 3, 3, 2439, 0 },
+};
+
+TEST_CASE(checked_arguments)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, CHECKED_ARGUMENTS));
+    for (size_t k = 0; k < sizeof CHECKED_ARGUMENT_CASES / sizeof CHECKED_ARGUMENT_CASES[0]; k++) {
+        CallCase t = CHECKED_ARGUMENT_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, CHECKED_ARGUMENT_FUNCTIONS, sizeof CHECKED_ARGUMENT_FUNCTIONS / sizeof CHECKED_ARGUMENT_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -14778,6 +14830,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(checked_arguments);
     RUN_TEST_CASE(deferred_reads);
     RUN_TEST_CASE(named_checks);
     RUN_TEST_CASE(never_returns);

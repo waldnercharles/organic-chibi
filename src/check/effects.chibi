@@ -1214,8 +1214,8 @@ fn apply_step(e: *Effects, s: *FlowStep, at: u32, state: u64) -> u64 {
         }
         .given, .taken, .named => {
             s.moved = s.moved or e.traced == 0 and handed & s.from != 0
-            stays := s.mark == .given and (e.traced == 0 or state != ALIVE)
-            return if s.moved and stays then state else state & ~bits | (if s.moved then hurt else 0)
+            stays := s.moved and s.mark == .given
+            return if stays then state else state & ~bits | (if s.moved then hurt else 0)
         }
         .forgotten => {
             return if e.traced == 0 or state == ALIVE then state | hurt else state

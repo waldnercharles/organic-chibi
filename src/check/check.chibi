@@ -11980,7 +11980,7 @@ fn open_type(c: *Checker, file: u32, token: u32, inst: u32, called: bool) {
         type := if k >= n - 1 and c.types[fn_].arg1 & FN_REST != 0 then TypeId(c.types[param].arg0) else param
         target := bare_type(c, type)
         whole := c.types[target].kind == .pointer and TypeId(c.types[target].arg0) == type_of(c, item.operand)
-        if whole or is_optional(c, type) {
+        if whole or is_optional(c, type) or is_any(c, type) {
             continue
         }
         block := if is_place(item.operand) then early_block(c, first_arg + k, item.operand) else NO_SLOT
@@ -12390,7 +12390,7 @@ fn overload_key(c: *Checker, file: u32, token: u32, m: u32, first_arg: int, narg
         o := c.stack[first_arg + k].operand
         given[k] = o
         if !drops_errors(c) and o.type != OPERAND_FIELD and is_unchecked(c, o) {
-            first = min(first, u32(k))
+            first = if is_late(c, o) then first else min(first, u32(k))
             v := if is_place(o) then optional_value(c, o) else narrowed_value(c, o)
             c.stack[first_arg + k].operand = Operand.{ .type = v.type, .ref = if is_place(o) then v.ref else v.ref | REF_NONNIL }
         }

@@ -1393,6 +1393,12 @@ fn loop_relies(c: *Checker, x: u32) -> bool {
     return k != 0
 }
 
+fn is_followed(c: *Checker, x: u32) -> bool {
+    slot := c.cells[x].a
+    followed := c.cells[x].kind == .slot and narrow_state(c, slot).* == NARROW_FOLLOWED
+    return followed and !is_hidden(c, slot) and !is_hidden(c, FACT_CELL | x)
+}
+
 @noinline fn enter_loop(c: *Checker) {
     commit_read(c)
     first := first_known(c)
@@ -1694,22 +1700,8 @@ fn late_cell(c: *Checker, o: Operand) -> u32 {
     return if k != NO_CELL then c.marks[k].cell else NO_CELL
 }
 
-fn is_followed(c: *Checker, x_in: u32) -> bool {
-    x := x_in
-    while c.cells[x].kind == .copied {
-        x = c.marks[find_read(c, c.cells[x].b)].cell
-    }
-    slot := c.cells[x].a
-    followed := c.cells[x].kind == .slot and narrow_state(c, slot).* == NARROW_FOLLOWED
-    return followed and !is_hidden(c, slot) and !is_hidden(c, FACT_CELL | x)
-}
-
 fn is_late(c: *Checker, o: Operand) -> bool {
-    if c.body.lasting | c.body.late == 0 or !is_unchecked(c, o) {
-        return false
-    }
-    x := late_cell(c, o)
-    return x != NO_CELL and !is_followed(c, x)
+    return c.body.lasting | c.body.late != 0 and is_unchecked(c, o) and late_cell(c, o) != NO_CELL
 }
 
 fn points_inside(c: *Checker, from: TypeId, to: TypeId) -> bool {
