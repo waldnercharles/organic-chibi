@@ -377,7 +377,7 @@ fn chain_of(c: *Checker, v: Operand) -> u32 {
     if !is_value_type(v.type) or is_constant(v) {
         return NEW_CHAIN
     }
-    if c.types[v.type].kind == .error_union {
+    if c.types[v.type].kind != .error {
         return NO_SLOT
     }
 

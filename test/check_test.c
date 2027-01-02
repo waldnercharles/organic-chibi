@@ -34838,6 +34838,22 @@ static const Case FAILURES[] = {
       "fn chained(k: int) -> error.{ gone }!int\n"
       "fn handled(k: int) -> int\n"
       "fn beside(k: int) -> int\n" },
+    { "fn maybe(k: int) -> error.{ odd }!?int {\n"
+      "    return k\n"
+      "}\n"
+      "\n"
+      "fn uses(name: string, k: int) -> int {\n"
+      "    a := name[1..] == \"a\" or name[1..] == \"b\" or name[1..] == \"c\" or name[1..] == \"d\" or name[1..] == \"e\" or name[1..] == \"f\" or name[1..] == \"g\"\n"
+      "    return pick(k)\n"
+      "}\n"
+      "\n"
+      "fn pick(k: int) {\n"
+      "    return maybe(k) ?? 3\n"
+      "}\n",
+      "a:11:21: `error.{ odd }!?int` can fail, so it needs `try` or `catch` first\n"
+      "fn maybe(k: int) -> error.{ odd }!?int\n"
+      "fn uses(name: string, k: int) -> int\n"
+      "fn pick(k: int) -> ?\n" },
 };
 
 TEST_CASE(failures)
@@ -58288,7 +58304,8 @@ static const char TOP_LEVEL_FUNCTIONS[] =
     "fn play(n: int) -> i32 {\n"
     "    return load(n) catch 7\n"
     "}\n"
-    "fn guess(n: int) => load(n) catch 7\n";
+    "fn guess(n: int) => load(n) catch 7\n"
+    "fn half(s: string) => s[0..s.len / 2]\n";
 
 static const struct {
     const char *end;
@@ -58316,6 +58333,11 @@ static const struct {
     { "return load(9) catch load(8)\n", true, true },
     { "return load(9) catch {\n    return load(8)\n}\n", true, true },
     { "_ = try load(1)\nreturn play(9)\n", true, true },
+    { "_ = try load(1)\n"
+      "name := \"axe\"\n"
+      "_ = name == \"a\" or name == \"b\" or name == \"c\" or name == \"d\" or name == \"e\" or name == \"f\" or name == \"g\"\n"
+      "return i32(half(name).len)\n",
+      true, true },
 };
 
 TEST_CASE(reports_what_may_fail)

@@ -15245,7 +15245,8 @@ fn guard_unread(c: *Checker, r: Operand) -> Operand {
         a = checked_optional(c, a)
         c.stack[c.stack.len - 1].operand = a
     }
-    key := if is_value_type(a.type) or is_place(a) then read_from(c, a) else NO_SLOT
+    typed := is_value_type(a.type) or is_place(a)
+    key := if typed and is_optional(c, type_of(c, a)) then read_from(c, a) else NO_SLOT
     if a.type == .nil {
         report(c, file, a_token, .nil_type)
     } else if is_place(a) and is_memory_optional(c, place_type(c, a)) {
