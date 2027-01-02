@@ -1556,20 +1556,6 @@ fn add_slots(h: *Hoist) {
     }
 }
 
-fn line_of(h: *Hoist, i: u32) -> u32 {
-    lo := h.fn.first_line
-    hi := lo + h.fn.nlines - 1
-    while lo < hi {
-        middle := (lo + hi) / 2
-        if h.code.lines[middle].end <= i {
-            lo = middle + 1
-        } else {
-            hi = middle
-        }
-    }
-    return lo
-}
-
 fn end_line(h: *Hoist, token: u32) {
     if h.count != h.line_start {
         h.code.lines.push(IrLine.{ .end = h.count, .token = token })
@@ -1643,7 +1629,7 @@ fn hoist_value(h: *Hoist, x_in: u32) -> u32 {
         h.code.extra.push_all(words[..n])
     }
     if h.traps {
-        set_line(h, h.code.lines[line_of(h, x)].token)
+        set_line(h, line_token(h.code, h.fn, x))
     }
     i := add_op(h, op.kind, op.type, a, b)
     if x + 1 < h.fn.count and h.ops[x + 1].kind == .second {
@@ -1776,7 +1762,7 @@ fn move_rest(h: *Hoist, moved: []u32, i: u32) {
     h.count = start
 
     first_line := u32(code.lines.len)
-    next := line_of(h, start)
+    next := line_at(h.code, h.fn, start)
     code.lines.push_all(code.lines[fn_.first_line..next])
     h.line_start = if next != fn_.first_line then code.lines[next - 1].end else 0
 

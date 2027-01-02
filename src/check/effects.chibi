@@ -1426,7 +1426,7 @@ fn helper_root(c: *Checker, helper: ArrayHelper) -> u32 {
     return c.decls[c.named[c.array_helpers[helper]].decl].root
 }
 
-fn makes_list(c: *Checker, op: IrOp) -> bool {
+pub fn makes_list(c: *Checker, op: IrOp) -> bool {
     if op.kind != .call or c.runtime_file == 0 or c.decls[op.a].file != c.runtime_file {
         return false
     }

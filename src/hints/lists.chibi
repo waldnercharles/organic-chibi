@@ -1,0 +1,391 @@
+package hints
+
+import "../check"
+import "../ir"
+import "../kinds"
+
+const HOT: f64 = 64
+const GROWN_BLOCK: f64 = 1500
+const FIRST_BLOCK: f64 = 300
+const EMPTIED_LIST: f64 = 100
+const KEPT_BLOCK: f64 = 600
+const LIGHT_ROUND: f64 = 1000
+const OPERATION_COST := 4
+
+enum ListStep: u8 {
+    read,
+    start,
+    fill,
+    push,
+    push_all,
+    size,
+    move,
+    leave,
+    free,
+}
+
+enum Remedy: u8 {
+    sized_array,
+    list_before_loop,
+    list_between_calls,
+    clear_here,
+}
+
+struct ListUse {
+    step: ListStep,
+    pushes: f64,
+    batch: f64,
+}
+
+struct ListEvent {
+    slot: u32,
+    at: u32,
+    loop: u32,
+    around: u32,
+    share: f64,
+    use: ListUse,
+}
+
+struct Renewal {
+    file: u32,
+    token: u32,
+    func: u32,
+    at: u32,
+    slot: u32,
+    remedy: Remedy,
+    worth: bool,
+    times: f64,
+    cost: f64,
+}
+
+fn list_slot(s: *Scan, v: u32) -> u32 {
+    x := stored_once(s, v)
+    if x & IR_CONST != 0 or !(s.ops[x].kind in .{.addr, .load}) {
+        return NO_SLOT
+    }
+    slot := s.ops[x].a
+    type := s.code.slots[s.fn.first_slot + slot].type
+    if s.ops[x].kind == .load {
+        if slot >= s.fn.nparams or s.c.types[type].kind != .pointer {
+            return NO_SLOT
+        }
+        type = TypeId(s.c.types[type].arg0)
+    }
+    return if s.c.is_growable(type) then slot else NO_SLOT
+}
+
+fn method_of(c: *Checker, decl: u32) -> NameId {
+    for method, k in c.array_methods {
+        if c.decls[decl].root == c.decls[c.named[method].decl].root {
+            return NameId(u32(NameId.push) + u32(k) % (c.array_methods.len / 2))
+        }
+    }
+    return .none
+}
+
+fn added_at_once(s: *Scan, op: IrOp) -> ListUse {
+    args := list_at(s, op.b)
+    count := args[args[0]]
+    if count & IR_CONST == 0 {
+        return .{ .push_all, 1, 0 }
+    }
+
+    n := f64(constant_bits(s, count))
+    return .{ .push, n, n }
+}
+
+fn use_of(s: *Scan, op: IrOp, argument: u32) -> ListUse {
+    c := s.c
+    d := &c.decls[op.a]
+    if d.file != c.runtime_file {
+        return s.lent[c.ir.funcs[d.func - 1].first_slot + argument]
+    }
+    if c.makes_list(op) {
+        return .{ .fill, 0, 0 }
+    }
+    return switch method_of(c, op.a) {
+        .free => .{ .free, 0, 0 }
+        .push, .insert => .{ .push, 1, 1 }
+        .push_all, .extend => added_at_once(s, op)
+        .resize, .reserve => .{ .size, 0, 0 }
+        _ => .{ .read, 0, 0 }
+    }
+}
+
+fn note_step(s: *Scan, i: u32, address: u32, step: ListStep) {
+    slot := list_slot(s, address)
+    if slot != NO_SLOT {
+        s.events.push(.{ slot, i, s.loop_at[i], s.loop_at[i], s.share, .{ step, 0, 0 } })
+    }
+}
+
+fn sets_allocator(s: *Scan, address: u32) -> bool {
+    c := s.c
+    if address & IR_CONST != 0 or s.ops[address].kind != .field {
+        return false
+    }
+    base := c.types[c.types[type_at(s, s.ops[address].a)].arg0]
+    return base.kind == .struct and base.arg0 == c.context and c.members[c.field_member(c.context, s.ops[address].b)].name == .allocator
+}
+
+fn find_allocator(s: *Scan) {
+    for start in s.c.context_starts {
+        s.own_allocator = s.own_allocator or start.name == .allocator
+    }
+}
+
+fn note_lists(s: *Scan, i: u32) {
+    c := s.c
+    op := s.ops[i]
+    switch op.kind {
+        .call => {
+            args := list_at(s, op.b)
+            for x, k in args[1:args[0]] {
+                slot := list_slot(s, x)
+                if slot != NO_SLOT {
+                    s.events.push(.{ slot, i, s.loop_at[i], s.loop_at[i], s.share, use_of(s, op, u32(k)) })
+                }
+            }
+        }
+        .call_value => {
+            args := list_at(s, op.b)
+            for x in args[1:args[0]] { note_step(s, i, x, .leave) }
+        }
+        .bitcast => note_step(s, i, op.a, .leave)
+        .load_at, .ret => if c.is_growable(op.type) { note_step(s, i, op.a, .leave) }
+        .copy => if c.is_growable(op.type) {
+            note_step(s, i, op.a, .leave)
+            note_step(s, i, op.b, if list_slot(s, op.a) == NO_SLOT then .leave else .move)
+        }
+        .zero => if c.is_growable(op.type) { note_step(s, i, op.a, .start) }
+        .field => if c.types[c.types[op.type].arg0].kind == .optional { note_step(s, i, op.a, .leave) }
+        .store_at => if sets_allocator(s, op.a) and !is_own(c, s.f) { s.own_allocator = true }
+        _ => {}
+    }
+}
+
+fn note_way_out(s: *Scan, i: u32) {
+    op := s.ops[i]
+    around: u32 = if op.kind == .ret then 0 else if op.kind == .exit then s.loop_at[op.a] else s.loop_at[op.a + 1]
+    if around == s.loop_at[i] {
+        return
+    }
+
+    first := i
+    while first > 0 and !(s.ops[first - 1].kind in .{.if, .else, .switch, .case, .end}) {
+        first -= 1
+    }
+    k := s.events.len
+    while k > 0 and s.events[k - 1].at >= first {
+        k -= 1
+        s.events[k].around = around
+    }
+}
+
+fn list_elem(c: *Checker, list: TypeId) -> TypeId {
+    return if c.is_soa(list) then c.soa_row(list) else c.growable_elem(list)
+}
+
+fn first_room(size: u64) -> f64 {
+    return if size == 1 then 8 else if size <= 1024 then 4 else 1
+}
+
+fn times_of(s: *Scan, e: ListEvent) -> f64 {
+    return min(s.loops[e.loop].rounds * e.share, s.loops[e.around].rounds)
+}
+
+fn filling_rounds(s: *Scan, e: ListEvent, around: u32) -> f64 {
+    k := e.around
+    entered := times_of(s, e)
+    while k != around and k != 0 {
+        entered = s.loops[k].rounds / max(s.loops[k].turns, 1)
+        k = s.loops[k].outer
+    }
+    return entered
+}
+
+fn repeats_itself(s: *Scan) -> bool {
+    x := s.functions[s.f]
+    for call in s.calls[x.first_call..x.first_call + x.ncalls] {
+        if call.to == s.f {
+            return true
+        }
+    }
+    return x.cyclic
+}
+
+fn add_renewal(a: *Advisor, e: ListEvent, remedy: Remedy, slot: u32, token: u32, times: f64, cost: f64) {
+    s := &a.scan
+    l := s.loops[e.around]
+    worth := cost >= WORTH_SHOWING * l.work * OPERATION_COST * l.rounds
+    a.renewals.push(.{ s.c.decls[s.fn.decl].file, token, s.f, e.at, slot, remedy, worth, times, cost })
+}
+
+fn settle_literals(a: *Advisor, events: []ListEvent) {
+    s := &a.scan
+    for e in events {
+        if e.use.step == .fill {
+            times := times_of(s, e)
+            add_renewal(a, e, .sized_array, NO_SLOT, ir.line_token(s.code, s.fn, e.at), times, times * KEPT_BLOCK)
+        }
+    }
+}
+
+fn settle_list(a: *Advisor, events: []ListEvent) {
+    s := &a.scan
+    c := s.c
+    slot := s.code.slots[s.fn.first_slot + events[0].slot]
+    list := if c.types[slot.type].kind == .pointer then TypeId(c.types[slot.type].arg0) else slot.type
+    size := c.type_size(list_elem(c, list))
+    least := first_room(size)
+
+    runs: [ListStep]f64
+    pushes: f64 = 0
+    room := least
+    freed := events[0]
+    frees: f64 = 0
+    for e in events {
+        times := times_of(s, e)
+        runs[e.use.step] += times
+        pushes += times * e.use.pushes * (if e.use.step == .push_all then least / 2 else 1)
+        room = max(room, e.use.batch)
+        if e.use.step == .free and times >= frees {
+            freed = e
+            frees = times
+        }
+    }
+    if events[0].slot < s.fn.nparams {
+        step: ListStep = if runs[.leave] + runs[.move] + runs[.free] != 0 then .leave else if runs[.size] >= 0.5 then .size else .push
+        s.lent[s.fn.first_slot + events[0].slot] = .{ step, pushes, room }
+        return
+    }
+
+    if size != 0 and runs[.free] + runs[.move] == 0 {
+        settle_literals(a, events)
+    }
+    if size == 0 or runs[.leave] + runs[.move] != 0 or !(events[0].use.step in .{.start, .fill}) {
+        return
+    }
+
+    filled: f64 = 0
+    for e in events {
+        if e.use.step in .{.push, .push_all, .size} {
+            filled += filling_rounds(s, e, freed.around)
+        }
+    }
+    if s.counts.len != 0 {
+        frees = runs[.free]
+    }
+    times := min(frees, filled)
+    if times == 0 or freed.around == 0 and repeats_itself(s) {
+        return
+    }
+
+    l := s.loops[freed.around]
+    grown := pushes > times * room and runs[.size] < times / 2
+    if !grown and l.work * OPERATION_COST * l.rounds > times * LIGHT_ROUND {
+        return
+    }
+
+    assert(slot.name != .none)
+    remedy: Remedy = if freed.around == 0 then .list_between_calls else if events[0].at > l.first then .list_before_loop else .clear_here
+    token := if remedy == .clear_here then ir.line_token(s.code, s.fn, freed.at) else c.files[c.decls[s.fn.decl].file].nodes.tokens[slot.node]
+    add_renewal(a, freed, remedy, events[0].slot, token, times, times * (if grown then GROWN_BLOCK else FIRST_BLOCK) - frees * EMPTIED_LIST)
+}
+
+fn settle_lists(a: *Advisor) {
+    s := &a.scan
+    s.events.sort(fn(x, y) => x.slot < y.slot)
+    first := 0
+    for k in 1..=s.events.len {
+        if k == s.events.len or s.events[k].slot != s.events[first].slot {
+            settle_list(a, s.events[first..k])
+            first = k
+        }
+    }
+    s.events.clear()
+}
+
+fn join_renewals(a: *Advisor) {
+    s := &a.scan
+    for &x in a.renewals {
+        x.times *= s.functions[x.func].runs
+        x.cost *= s.functions[x.func].runs
+    }
+
+    a.renewals.sort(fn(x, y) => x.file < y.file or x.file == y.file and x.token < y.token)
+    n := 0
+    for x in a.renewals {
+        if n == 0 or a.renewals[n - 1].file != x.file or a.renewals[n - 1].token != x.token {
+            a.renewals[n] = x
+            n += 1
+        } else {
+            to := &a.renewals[n - 1]
+            to.worth = to.worth or x.worth
+            to.times += x.times
+            to.cost += x.cost
+        }
+    }
+    a.renewals.resize(n)
+}
+
+fn write_renewal(out: *Writer, a: *Advisor, x: Renewal) {
+    c := a.scan.c
+    code := a.scan.code
+    f := &c.ir.funcs[x.func]
+    write_place(out, c, x.file, x.token)
+    if x.remedy != .sized_array {
+        out.write(switch x.remedy {
+            .list_before_loop => "try to declare `"
+            .list_between_calls => "try to keep `"
+            _ => "try to empty `"
+        })
+        check.print_name(out, c, code.slots[f.first_slot + x.slot].name)
+        out.write(switch x.remedy {
+            .list_before_loop => "` before the loop and to empty it with `clear`, since it allocates memory in every round"
+            .list_between_calls => "` between calls and to empty it with `clear`, since it allocates memory in every call"
+            _ => "` with `clear` here and to free it after the loop, since it allocates memory in every round"
+        })
+    } else {
+        args := code.extra[f.first_extra + code.ops[f.first + x.at].b..]
+        list := TypeId(c.types[code.ops[f.first + args[1]].type].arg0)
+        out.write(if c.is_soa(list) then "try `@soa [" else "try `[")
+        out.write_u64(code.consts[f.first_const + (args[2] & ~u32(IR_CONST))].bits)
+        out.write("]")
+        check.print_user_type(out, c, list_elem(c, list))
+        out.write("` for this literal, since `")
+        check.print_user_type(out, c, list)
+        out.write("` allocates memory each time")
+    }
+    if a.scan.counts.len != 0 {
+        out.write(if x.remedy == .sized_array then "; that happened " else "; that happened up to ")
+        write_number(out, u64(x.times + 0.5))
+        out.write(" times")
+    }
+    out.write("\n")
+}
+
+fn write_renewals(out: *Writer, a: *Advisor) {
+    s := &a.scan
+    join_renewals(a)
+    n := 0
+    for x in a.renewals {
+        if x.remedy == .sized_array and s.own_allocator {
+            continue
+        }
+        if x.times >= HOT and (if s.counts.len == 0 then x.worth else x.cost >= WORTH_TELLING * s.spent) {
+            a.renewals[n] = x
+            n += 1
+        }
+    }
+    a.renewals.resize(n)
+    a.renewals.sort(fn(x, y) => x.cost > y.cost)
+
+    shown := min(n, MOST_HINTS)
+    for x in a.renewals[0..shown] {
+        write_renewal(out, a, x)
+    }
+    if shown != n {
+        write_rest(out, n - shown, " allocates too", " allocate too")
+    }
+}

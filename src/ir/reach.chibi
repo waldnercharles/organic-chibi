@@ -152,14 +152,22 @@ fn first_op(code: *IrCode, f: *IrFunc, kind: IrKind) -> u32 {
     return NO_SLOT
 }
 
-pub fn line_token(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
-    for k in 0..f.nlines {
-        line := code.lines[f.first_line + k]
-        if i < line.end {
-            return line.token
+fn line_at(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
+    lo := f.first_line
+    hi := lo + f.nlines - 1
+    while lo < hi {
+        middle := (lo + hi) / 2
+        if code.lines[middle].end <= i {
+            lo = middle + 1
+        } else {
+            hi = middle
         }
     }
-    return code.lines[f.first_line + f.nlines - 1].token
+    return lo
+}
+
+pub fn line_token(code: *IrCode, f: *IrFunc, i: u32) -> u32 {
+    return code.lines[line_at(code, f, i)].token
 }
 
 pub fn reach_free(r: *Reach) {

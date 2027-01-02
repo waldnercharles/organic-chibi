@@ -166,6 +166,7 @@ struct Scanned {
     ntouches: u32,
     work: f64,
     easy: bool,
+    cyclic: bool,
     runs: f64,
 }
 
@@ -201,6 +202,9 @@ struct Scan {
     copied: [..]f64,
     fixed: [..]bool,
     emptied: [..]bool,
+    events: [..]ListEvent,
+    lent: [..]ListUse,
+    own_allocator: bool,
     first_member: u32,
     first_decl: u32,
     spent: f64,
@@ -1100,7 +1104,9 @@ fn judge_op(s: *Scan, i: u32) {
     loop := s.loop_at[i]
     late := s.late_from < s.open.len
     l := &s.loops[loop]
+    note_lists(s, i)
     if op.kind in .{.exit, .repeat, .ret} {
+        note_way_out(s, i)
         leave_parts(s, op, loop)
         leave_code(s, op, loop, late)
         return
@@ -1269,4 +1275,6 @@ fn free_scan(s: *Scan) {
     s.copied.free()
     s.fixed.free()
     s.emptied.free()
+    s.events.free()
+    s.lent.free()
 }

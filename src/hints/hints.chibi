@@ -79,6 +79,7 @@ struct Advisor {
     evidence: [..]Evidence,
     links: [..]Flow,
     hints: [..]Hint,
+    renewals: [..]Renewal,
 }
 
 fn next_call(s: *Scan, at: []u32, f: u32) -> u32 {
@@ -101,7 +102,10 @@ fn order_functions(a: *Advisor) {
     walk.visits.resize(n)
     at.resize(n)
     for f in 0..u32(n) {
-        check.visit_components(&walk, f, fn(v) {}, fn(v) => next_call(s, at, v), fn(part) { a.order.push_all(part) })
+        check.visit_components(&walk, f, fn(v) {}, fn(v) => next_call(s, at, v), fn(part) {
+            a.order.push_all(part)
+            for v in part { s.functions[v].cyclic = part.len > 1 }
+        })
     }
     check.free_components(&walk)
     at.free()
@@ -598,9 +602,11 @@ fn write_hint(out: *Writer, a: *Advisor, h: Hint) {
     }
 }
 
-fn write_rest(out: *Writer, count: int) {
+fn write_rest(out: *Writer, count: int, one: string, more: string) {
     out.write_int(count)
-    out.write(if count == 1 then " more list could gain too\n" else " more lists could gain too\n")
+    out.write(if count == 1 then " more list" else " more lists")
+    out.write(if count == 1 then one else more)
+    out.write("\n")
 }
 
 fn free_advisor(a: *Advisor) {
@@ -610,6 +616,7 @@ fn free_advisor(a: *Advisor) {
     a.evidence.free()
     a.links.free()
     a.hints.free()
+    a.renewals.free()
 }
 
 pub fn write_hints(out: *Writer, c: *Checker, counts: []u64 = .[]) {
@@ -626,15 +633,18 @@ pub fn write_hints(out: *Writer, c: *Checker, counts: []u64 = .[]) {
     nodes := s.first_decl + u32(c.decls.len)
     s.fields.resize(s.first_member)
     s.copied.resize(s.first_member)
+    s.lent.resize(s.first_member)
     s.fixed.resize(nodes)
     s.functions.resize(n)
     a.places.resize(nodes)
     find_emptied(s)
+    find_allocator(s)
 
     order_functions(&a)
     for f in a.order {
         scan_function(s, f)
         settle_function(&a, f)
+        settle_lists(&a)
     }
     k := n
     while k > 0 {
@@ -654,6 +664,7 @@ pub fn write_hints(out: *Writer, c: *Checker, counts: []u64 = .[]) {
         write_hint(out, &a, h)
     }
     if shown != a.hints.len {
-        write_rest(out, a.hints.len - shown)
+        write_rest(out, a.hints.len - shown, " could gain too", " could gain too")
     }
+    write_renewals(out, &a)
 }
