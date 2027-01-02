@@ -186,6 +186,7 @@ pub struct Emit {
     jumps: [..]TailJump,
     runs: [..]SlotRun,
     lends: bool,
+    counts: ?[*]u64,
 }
 
 struct Cfa {
@@ -1030,6 +1031,10 @@ pub fn inside_loop(e: *Emit) -> bool {
     return false
 }
 
+@cold pub fn count_run(e: *Emit, at: u32) {
+    e.as.count_up(bitcast(u64, e.counts!! + at))
+}
+
 pub fn open_if(e: *Emit, i: u32, a: u32) {
     skip: u32 = 0
     if e.fused == a {
@@ -1043,13 +1048,19 @@ pub fn open_if(e: *Emit, i: u32, a: u32) {
         e.as.skip_if_zero(&skip, r)
     }
     e.open.push(.{ .target = i, .result = NO_REG, .form = .{ .if = .{ .skip = skip } } })
+    if e.counts {
+        count_run(e, e.fn.first + i)
+    }
 }
 
-pub fn start_else(e: *Emit, o: *Open) {
+pub fn start_else(e: *Emit, i: u32, o: *Open) {
     assert(o.form is .if)
     e.as.jump_later(&o.ends)
     patch(&e.as, o.form.if.skip, e.as.here())
     o.form.if.skip = 0
+    if e.counts {
+        count_run(e, e.fn.first + i)
+    }
 }
 
 pub fn leave_open(e: *Emit, i: u32, o: *Open) {
@@ -1108,6 +1119,20 @@ pub fn patch_arms(e: *Emit, owner: u32, first: u32, arms: []u32) {
     } else {
         e.as.jump_back(start)
     }
+}
+
+@noinline fn repeat_loop(e: *Emit, i: u32, loop: u32, kind: u32) {
+    if e.counts {
+        count_run(e, e.fn.first + i)
+    }
+    if kind == ir.REPEAT_SWITCH {
+        repeat_switch(e, i, loop)
+        return
+    }
+
+    o := find_open(e, loop)
+    assert(o.form is .loop)
+    e.as.jump_back(o.form.loop)
 }
 
 fn arm_end(e: *Emit, i: u32) -> u32 {
@@ -1562,6 +1587,9 @@ fn start_arm(e: *Emit, i: u32) {
         e.as.jump_later(&innermost(e).ends)
     }
     e.arm_at.push(e.as.here())
+    if e.counts {
+        count_run(e, e.fn.first + i)
+    }
 }
 
 fn hand_over(e: *Emit, o: *Open, type: TypeId, v: u32) {
@@ -1944,6 +1972,13 @@ fn load_parts(e: *Emit, a: u32, parts: [*]u32) {
     }
 }
 
+@noinline fn start_code(e: *Emit) {
+    target.begin_function(e, e.as.code)
+    if e.counts {
+        count_run(e, u32(e.ir.ops.len) + e.c.decls[e.fn.decl].func - 1)
+    }
+}
+
 fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
     body := e.ir
     e.fn = fn_
@@ -1982,7 +2017,7 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
     }
     target.pin_locals(e)
     lay_out_frame(e)
-    target.begin_function(e, code)
+    start_code(e)
     ints := e.free_int
     floats := e.free_float
 
@@ -2190,6 +2225,9 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
                         assert(type == .none)
                         if constant_bits(e, a) != 0 {
                             e.open.push(.{ .target = i, .form = .{ .if = .{ .dead_else = true } } })
+                            if e.counts {
+                                count_run(e, at)
+                            }
                             break op
                         }
                         i = arm_end(e, i)
@@ -2220,7 +2258,7 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
                     } else if type != .none {
                         hand_over(e, o, type, a)
                     }
-                    start_else(e, o)
+                    start_else(e, i, o)
                 }
                 .end => {
                     o := e.open.pop()
@@ -2260,15 +2298,7 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
                     }
                     leave_open(e, i, o)
                 }
-                .repeat => {
-                    if b == ir.REPEAT_SWITCH {
-                        repeat_switch(e, i, a)
-                        break op
-                    }
-                    o := find_open(e, a)
-                    assert(o.form is .loop)
-                    e.as.jump_back(o.form.loop)
-                }
+                .repeat => repeat_loop(e, i, a, b)
                 .nop => {}
                 .switch => {
                     target.select_open_switch(e, i, type, a, b)
@@ -2343,7 +2373,7 @@ fn place_functions(e: *Emit, n: *Native, image: [*]u8, relocs: []u32) {
     }
 }
 
-pub fn compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
+pub fn compile(n: *Native, c: *Checker, convention: u32, flags: u32, counts: ?[*]u64 = nil) -> bool {
     ir := &c.ir
     units: u64 = 0
     for &fn_ in ir.funcs {
@@ -2383,6 +2413,7 @@ pub fn compile(n: *Native, c: *Checker, convention: u32, flags: u32) -> bool {
         .slots = ir.code.slots.ptr,
         .place = if convention == CONVENTION_APPLE then check.PLACE_APPLE else 0,
         .features = if flags & BASELINE then 0 else target.cpu_features(n.code),
+        .counts = counts,
     }
     e.plan_at[0:c.types.len] = 0xFFFFFFFF
     symfile := Symfile.{}

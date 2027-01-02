@@ -11,6 +11,7 @@ const TRACE_ENDS := 8
 
 trap_program: ?*Program = nil
 trap_native: ?*jit.Native = nil
+run_counts: [..]u64
 
 fn decode_trap(at: [*]u8) -> u32 {
     if target_arch == .x86_64 {

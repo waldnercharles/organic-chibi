@@ -60,7 +60,7 @@ struct Program {
     header: c_import.CFile,
 }
 
-const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] source... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] source...\n       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n       chibi run source [arguments...]\n       chibi hints [--target arch-os] source...\n       chibi tokens file.chibi\nA source is a .chibi file or a folder of them.\n"
+const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] source... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] source...\n       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n       chibi run source [arguments...]\n       chibi hints [--target arch-os] source...\n       chibi hints --run source [arguments...]\n       chibi tokens file.chibi\nA source is a .chibi file or a folder of them.\n"
 
 fn refuse_file(err: *Writer, path: [*]u8, msg: string) -> error {
     err.write("chibi: ")
@@ -511,7 +511,14 @@ fn write_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, command:
     err.write("` isn't in libc or libm, the only libraries that `chibi run` loads; `chibi build` links others, as in `-- -lname`\n")
 }
 
-fn run_program(err: *Writer, argc: i32, argv: [*][*]u8, ends: bool) -> !i32 {
+fn write_run_hints() {
+    err := Writer.{ .file = libc.c_stderr() }
+    _ = libc.fflush(libc.c_stdout())
+    hints.write_hints(&err, &trap_program!!.c, run_counts[0..])
+    err.flush()
+}
+
+fn run_program(err: *Writer, argc: i32, argv: [*][*]u8, ends: bool, counted: bool = false) -> !i32 {
     p: Program = undefined
     p.arena = .{ .from = &HEAP }
     p.checked = false
@@ -520,14 +527,19 @@ fn run_program(err: *Writer, argc: i32, argv: [*][*]u8, ends: bool) -> !i32 {
     p.release_fast = false
     p.layouts = false
     p.makes_c = false
-    p.as_written = false
+    p.as_written = counted
     defer free_program(&p)
     try check_program(err, &p, argv[2:1])
     main := try main_of(err, &p)
 
+    defer run_counts.free()
+    if counted {
+        run_counts.resize(p.c.ir.code.ops.len + p.c.ir.funcs.len)
+    }
+
     n := jit.Native.{}
     defer n.free()
-    if !n.compile(&p.c, if target_os == .macos and target_arch == .arm64 then jit.CONVENTION_APPLE else 0, jit.LINES) {
+    if !n.compile(&p.c, if target_os == .macos and target_arch == .arm64 then jit.CONVENTION_APPLE else 0, jit.LINES, if counted then run_counts[0..].ptr else nil) {
         if n.unloaded != 0 {
             write_unloaded(err, &p.c, n.unloaded)
         } else {
@@ -547,9 +559,15 @@ fn run_program(err: *Writer, argc: i32, argv: [*][*]u8, ends: bool) -> !i32 {
     }
     catch_traps()
     err.flush()
+    if counted and ends {
+        _ = libc.atexit(write_run_hints)
+    }
     status := entry(argc - 2, argv + 2)
     if ends {
         libc.exit(status)
+    }
+    if counted {
+        write_run_hints()
     }
     return status
 }
@@ -577,6 +595,9 @@ fn run_command(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, ends: bool
             return 0
         }
         "hints" => {
+            if argc >= 4 and text_of(argv[2]) == "--run" {
+                return run_program(err, argc - 1, argv + 1, ends, .counted = true)
+            }
             try write_program(out, err, argc, argv, .hints)
             return 0
         }

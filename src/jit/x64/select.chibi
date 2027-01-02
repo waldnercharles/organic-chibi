@@ -2781,6 +2781,9 @@ fn jump_through(e: *Emit, w: u32, r: u32, x: [*]u32) -> u32 {
 
     e.arm_at.push(here(&e.as))
     e.open.push(.{ .target = i, .result = NO_REG, .form = .{ .switch = s } })
+    if e.counts {
+        e.count_run(e.fn.first + i)
+    }
 }
 
 @noinline pub fn finish_switch(e: *Emit, target: u32, s: *jit.OpenSwitch) {
@@ -3781,7 +3784,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
         }
         .else => {
             copy_quarters(e, e.transfer_home(), a)
-            e.start_else(e.innermost())
+            e.start_else(i, e.innermost())
             return
         }
         .exit => {
@@ -4135,7 +4138,7 @@ pub fn sum_pack(e: *Emit, t: Info, d: u32, r_in: u32, count: u32) {
         }
         .else => {
             move_lanes(e, LANES, a)
-            e.start_else(e.innermost())
+            e.start_else(i, e.innermost())
             return
         }
         .exit => {

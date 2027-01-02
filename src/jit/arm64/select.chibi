@@ -2284,6 +2284,9 @@ pub fn select_open_switch(e: *Emit, i: u32, type: TypeId, a: u32, b: u32) {
 
     e.arm_at.push(here(&e.as))
     e.open.push(.{ .target = i, .result = NO_REG, .form = .{ .switch = s } })
+    if e.counts {
+        e.count_run(e.fn.first + i)
+    }
 }
 
 pub fn finish_switch(e: *Emit, target: u32, s: *jit.OpenSwitch) {
@@ -3105,7 +3108,7 @@ fn binary_quarters(e: *Emit, kind: IrKind, t: Info, a: u32, b: u32, home: u32) {
         }
         .else => {
             copy_quarters(e, e.transfer_home(), a)
-            e.start_else(e.innermost())
+            e.start_else(i, e.innermost())
             return
         }
         .exit => {
@@ -3433,7 +3436,7 @@ pub fn sum_pack(e: *Emit, t: Info, d: u5, r: u5, count: u32) {
         }
         .else => {
             move_lanes(e, V29, a)
-            e.start_else(e.innermost())
+            e.start_else(i, e.innermost())
             return
         }
         .exit => {

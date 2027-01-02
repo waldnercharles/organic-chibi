@@ -33,6 +33,7 @@ const THEN_SHARE: f64 = 1.0 / 3
 const ELSE_SHARE: f64 = 2.0 / 3
 const ONCE_SHARE: f64 = 1.0 / 16
 const LEAVING_SHARE: f64 = 1.0 / 64
+const ALIAS: f64 = -1
 
 enum Held: u8 {
     nothing,
@@ -72,12 +73,17 @@ struct Loop {
     work: f64,
     share: f64,
     rounds: f64,
+    entries: f64,
+    repeats: f64,
+    passes: f64,
+    turns: f64,
     late_around: u32,
     gone_around: u32,
     scalar: bool,
     exits: bool,
     writes: bool,
     long: bool,
+    idle: bool,
 }
 
 struct SlotStore {
@@ -119,6 +125,10 @@ struct Use {
     work: f64,
     gain: f64,
     loss: f64,
+    times: f64,
+    rounds: f64,
+    lines: f64,
+    bytes: f64,
 }
 
 struct Hold {
@@ -162,6 +172,7 @@ struct Scanned {
 struct Scan {
     c: *Checker,
     code: *ir.IrCode,
+    counts: []u64,
     f: u32,
     fn: *IrFunc,
     ops: @soa []IrOp,
@@ -192,6 +203,7 @@ struct Scan {
     emptied: [..]bool,
     first_member: u32,
     first_decl: u32,
+    spent: f64,
 }
 
 fn is_own(c: *Checker, f: u32) -> bool {
@@ -251,15 +263,23 @@ fn list_at(s: *Scan, at: u32) -> []u32 {
     return s.code.extra[s.fn.first_extra + at..]
 }
 
+fn counted(s: *Scan, at: u32) -> f64 {
+    return if s.counts.len == 0 then f64(0) else f64(s.counts[s.fn.first + at])
+}
+
 fn add_store(s: *Scan, slot: u32, at: u32) {
     s.stores.push(.{ at, s.first_store[slot], if s.open.len != 0 then s.open[s.open.len - 1].at else NO_SLOT })
     s.first_store[slot] = u32(s.stores.len) - 1
 }
 
+fn leaves_loop(s: *Scan, op: IrOp, loop: u32) -> bool {
+    first := s.loops[loop].first
+    return loop != 0 and (op.kind == .ret or op.kind == .exit and op.a <= first or op.kind == .repeat and op.a < first)
+}
+
 fn end_part(s: *Scan, end: u32, loop: u32) {
     x := s.open[s.open.len - 1]
-    last := s.ops[end - 1]
-    s.leaves[x.part] = loop != 0 and s.ops[x.at].kind == .if and (last.kind == .ret or last.kind == .exit and last.a <= s.loops[loop].first)
+    s.leaves[x.part] = s.ops[x.at].kind == .if and leaves_loop(s, s.ops[end - 1], loop)
 }
 
 fn stored_once(s: *Scan, v: u32) -> u32 {
@@ -279,10 +299,36 @@ fn own_slot(s: *Scan, address: u32) -> u32 {
     return if x & IR_CONST == 0 and s.ops[x].kind == .addr then s.ops[x].a else NO_SLOT
 }
 
+fn constant_bits(s: *Scan, v: u32) -> u64 {
+    return s.code.consts[s.fn.first_const + (v & ~u32(IR_CONST))].bits
+}
+
+fn next_op(s: *Scan, i: u32) -> u32 {
+    k := i + 1
+    if !(s.ops[i].kind in .{.if, .else}) {
+        return k
+    }
+    test := s.ops[s.open[s.open.len - 1].at].a
+    if test & IR_CONST == 0 or (constant_bits(s, test) != 0) == (s.ops[i].kind == .if) {
+        return k
+    }
+
+    depth := 0
+    while depth != 0 or !(s.ops[k].kind in .{.else, .end}) {
+        if s.ops[k].kind in .{.block, .loop, .if, .switch} {
+            depth += 1
+        } else if s.ops[k].kind == .end {
+            depth -= 1
+        }
+        k += 1
+    }
+    return k
+}
+
 fn find_loops(s: *Scan) {
     n := s.fn.count
     s.loops.clear()
-    s.loops.push(.{ .end = n, .rounds = 1 })
+    s.loops.push(.{ .end = n, .rounds = 1, .passes = if s.counts.len == 0 then f64(1) else f64(s.counts[u32(s.code.ops.len) + s.f]) })
     s.loop_at.resize(n)
     s.leaves.clear()
     s.leaves.resize(n)
@@ -293,7 +339,9 @@ fn find_loops(s: *Scan) {
     s.open.clear()
 
     loop: u32 = 0
-    for i in 0..n {
+    closed: u32 = 0
+    i: u32 = 0
+    while i < n {
         op := s.ops[i]
         s.loop_at[i] = loop
         if op.kind in .{.block, .loop, .if, .switch} {
@@ -304,15 +352,25 @@ fn find_loops(s: *Scan) {
                 loop = u32(s.loops.len) - 1
             }
         } else if op.kind == .repeat {
-            s.loops[loop].gate = s.open[s.open.len - 1].at
+            l := loop
+            while s.loops[l].first != op.a {
+                l = s.loops[l].outer
+            }
+            s.loops[l].repeats += counted(s, i)
         } else if op.kind == .else {
             end_part(s, i, loop)
             s.open[s.open.len - 1].part = i
         } else if op.kind == .end {
             end_part(s, i, loop)
-            if s.ops[s.open.pop().at].kind == .loop {
-                s.loops[loop].end = i
-                loop = s.loops[loop].outer
+            last := closed
+            closed = s.open.pop().at
+            if s.ops[closed].kind == .loop {
+                l := &s.loops[loop]
+                l.end = i
+                if s.ops[i - 1].kind == .end {
+                    l.gate = last
+                }
+                loop = l.outer
             }
         } else if op.kind in .{.store, .set_pair} {
             add_store(s, op.a, i)
@@ -336,6 +394,7 @@ fn find_loops(s: *Scan) {
                 add_store(s, args[args[0] + 1], i)
             }
         }
+        i = next_op(s, i)
     }
 }
 
@@ -528,7 +587,10 @@ fn use_element(s: *Scan, list: u32, row: TypeId, index: u32, at: u32, order: Val
         k -= 1
         u := &s.uses[k]
         if u.list == list and u.loop == order.loop and u.key == key and u.row == row {
-            u.share = max(u.share, s.share)
+            if s.share > u.share {
+                u.share = s.share
+                u.at = at
+            }
             return .{ .held = .element, .id = u32(k) }
         }
     }
@@ -549,7 +611,7 @@ fn use_fields(s: *Scan, v: Value, fields: u64, copied: f64 = 0) {
     }
 }
 
-fn add_flow(s: *Scan, from: u32, to: u32, at: u32, share: f64 = 0) {
+fn add_flow(s: *Scan, from: u32, to: u32, at: u32, share: f64 = ALIAS) {
     if from != to {
         s.flows.push(.{ from, to, s.f, at, share })
     }
@@ -626,7 +688,7 @@ fn pass_argument(s: *Scan, op: IrOp, at: u32, v: Value, k: u32) {
 
     to := c.ir.funcs[f - 1].first_slot + k
     if v.held == .list {
-        add_flow(s, v.id, to, at, s.share * (if happens_once(s, op.a, v.id) then ONCE_SHARE else 1))
+        add_flow(s, v.id, to, at, s.share * (if s.counts.len == 0 and happens_once(s, op.a, v.id) then ONCE_SHARE else 1))
     } else {
         use_fields(s, v, s.fields[to], s.copied[to] * s.share)
     }
@@ -726,7 +788,7 @@ fn held_by(s: *Scan, i: u32, order: Value) -> Value {
             if v.held == .list {
                 add_flow(s, v.id, s.first_decl + s.fn.decl, i)
             } else {
-                use_fields(s, v, ALL_FIELDS | ADDRESS_KEPT)
+                use_fields(s, v, ALL_FIELDS | (if is_row(c, op.type) then 0 else ADDRESS_KEPT))
             }
         }
         _ => {}
@@ -906,13 +968,61 @@ fn close_loop(s: *Scan, loop: u32) {
     s.changed.clear()
 }
 
+fn always_runs(op: IrOp) -> bool {
+    return op.kind == .block or op.kind == .if and op.a & IR_CONST != 0
+}
+
+fn ends_by_count(s: *Scan, loop: u32) -> bool {
+    l := s.loops[loop]
+    test := s.ops[s.open[s.open.len - 1].at]
+    if test.a & IR_CONST != 0 or !(s.ops[test.a].kind in .eq..=.ge) {
+        return false
+    }
+
+    k := s.open.len - 2
+    while always_runs(s.ops[s.open[k].at]) or s.open[k].at == l.gate and l.gate != l.first {
+        k -= 1
+    }
+    v := join_orders(s, value_at(s, s.ops[test.a].a), value_at(s, s.ops[test.a].b))
+    return s.open[k].at == l.first and v.order == .steps and v.loop == loop
+}
+
+fn leave_parts(s: *Scan, op: IrOp, loop: u32) {
+    if s.counts.len == 0 {
+        return
+    }
+
+    runs := s.share * s.loops[loop].passes
+    first := if op.kind == .ret then u32(1) else find_open(s, op.a) + 1
+    for &x in s.open[first..] {
+        x.share -= runs / max(s.loops[s.loop_at[x.at]].passes, 1)
+    }
+}
+
 fn leave_code(s: *Scan, op: IrOp, loop: u32, late: bool) {
-    l := &s.loops[loop]
-    if loop != 0 and (op.kind == .ret or op.a <= l.first) {
-        l.exits = true
+    if leaves_loop(s, op, loop) {
+        s.loops[loop].exits = s.loops[loop].exits or !ends_by_count(s, loop)
     } else if late {
         s.late_from = min(s.late_from, if op.kind == .ret then 0 else find_open(s, op.a))
     }
+}
+
+fn share_of(s: *Scan, at: u32, guess: f64) -> f64 {
+    return if s.counts.len == 0 then guess else counted(s, at) / max(s.loops[s.loop_at[at]].passes, 1)
+}
+
+fn enter_loop(s: *Scan, l: *Loop) -> f64 {
+    l.share = s.share
+    if s.counts.len == 0 {
+        return 1
+    }
+
+    l.entries = round(s.share * s.loops[l.outer].passes)
+    tests := l.entries + l.repeats
+    rounds := if l.gate == l.first then tests else counted(s, l.gate)
+    l.idle = rounds == 0
+    l.passes = if l.idle then tests else rounds
+    return tests / max(l.passes, 1)
 }
 
 fn open_code(s: *Scan, at: u32, share: f64) {
@@ -923,7 +1033,7 @@ fn open_code(s: *Scan, at: u32, share: f64) {
 fn start_part(s: *Scan, at: u32, share: f64) {
     top := u32(s.open.len) - 1
     s.late_from = min(s.late_from, top)
-    s.share = s.open[top].share * (if s.leaves[at] then LEAVING_SHARE else share)
+    s.share = share_of(s, at, s.open[top].share * (if s.leaves[at] then LEAVING_SHARE else share))
     if s.leaves[at] {
         s.gone_from = min(s.gone_from, top)
     } else if s.gone_from == top {
@@ -942,24 +1052,28 @@ fn judge_shape(s: *Scan, i: u32) {
             inner := &s.loops[s.loop_at[i + 1]]
             inner.late_around = s.late_from
             inner.gone_around = s.gone_from
-            inner.share = s.share
             s.late_from = NO_SLOT
             s.gone_from = NO_SLOT
-            open_code(s, i, 1)
+            open_code(s, i, enter_loop(s, inner))
         }
         .block => open_code(s, i, s.share)
         .if => {
             open_code(s, i, s.share)
-            if loop == 0 or l.gate != i {
+            if loop != 0 and l.gate == i {
+                s.share = share_of(s, i, s.share)
+            } else if !always_runs(s.ops[i]) {
                 start_part(s, i, THEN_SHARE)
             }
         }
-        .else => start_part(s, i, if s.gone_from == s.open.len - 1 then 1 else ELSE_SHARE)
+        .else => if !always_runs(s.ops[s.open[s.open.len - 1].at]) {
+            start_part(s, i, if s.gone_from == s.open.len - 1 then 1 else ELSE_SHARE)
+        }
         .switch => {
             l.scalar = l.scalar or s.gone_from >= s.open.len
             open_code(s, i, s.share)
             start_part(s, i, THEN_SHARE)
         }
+        .case => s.share = share_of(s, i, s.share)
         .end => {
             x := s.open.pop()
             s.share = x.share
@@ -986,8 +1100,10 @@ fn judge_op(s: *Scan, i: u32) {
     loop := s.loop_at[i]
     late := s.late_from < s.open.len
     l := &s.loops[loop]
-    if op.kind in .{.exit, .ret} {
-        return leave_code(s, op, loop, late)
+    if op.kind in .{.exit, .repeat, .ret} {
+        leave_parts(s, op, loop)
+        leave_code(s, op, loop, late)
+        return
     }
     if s.gone_from < s.open.len {
         return
@@ -1014,26 +1130,32 @@ fn work_of(s: *Scan, op: IrOp) -> f64 {
         .load_at, .copy, .zero => return 1 + f64(min(s.c.type_size(op.type) / 16, 1000))
         .div, .rem, .sqrt => return 5
         .call_c, .call_value => return UNKNOWN_WORK
-        .call => {
-            f := s.c.decls[op.a].func
-            return CALL_WORK + (if f == 0 then f64(UNKNOWN_WORK) else s.functions[f - 1].work)
-        }
+        .call => return if s.c.decls[op.a].func == 0 then CALL_WORK + UNKNOWN_WORK else CALL_WORK
         .index, .index_len, .slice, .slice_from, .add, .sub, .store_at, .store_pair, .assert => return 1
         _ => {}
     }
     return f64(u32(op.kind in .mul..=.mul_overflows or op.kind in .{.narrow, .truncate, .lookup, .pack, .shuffle, .sum}))
 }
 
-fn rounds_of(s: *Scan, l: Loop) -> u32 {
+fn work_inside(s: *Scan, op: IrOp) -> f64 {
+    f: u32 = if op.kind == .call then s.c.decls[op.a].func else 0
+    return if f == 0 then f64(0) else s.functions[f - 1].work
+}
+
+fn rounds_of(s: *Scan, l: Loop) -> f64 {
+    if s.counts.len != 0 {
+        return l.passes / max(l.entries, 1)
+    }
+
     i := l.first + 1
     while s.ops[i].kind in .load..=.mul_overflows {
         end := if s.ops[i].kind in .{.lt, .le} then stored_once(s, s.ops[i].b) else 0
         if end & IR_CONST != 0 {
-            return u32(min(s.code.consts[s.fn.first_const + (end & ~u32(IR_CONST))].bits, MOST_BOUND))
+            return f64(min(constant_bits(s, end), MOST_BOUND))
         }
         i += 1
     }
-    return if l.long then LIST_ROUNDS else ROUNDS
+    return f64(if l.long then LIST_ROUNDS else ROUNDS)
 }
 
 fn weigh_loops(s: *Scan) -> f64 {
@@ -1044,10 +1166,11 @@ fn weigh_loops(s: *Scan) -> f64 {
         s.loops[u.loop].long = s.loops[u.loop].long or u.order != .fixed
     }
     for &l in s.loops[1..] {
-        l.rounds = min(s.loops[l.outer].rounds * l.share * f64(rounds_of(s, l.*)), MOST_RUNS)
+        l.turns = rounds_of(s, l.*)
+        l.rounds = min(s.loops[l.outer].rounds * l.share * l.turns, MOST_RUNS)
     }
     for &w in s.flows[s.functions[s.f].first_flow..] {
-        w.rounds = if w.rounds == 0 then 1 else w.rounds * s.loops[s.loop_at[w.at]].rounds
+        w.rounds = if w.rounds == ALIAS then 1 else w.rounds * s.loops[s.loop_at[w.at]].rounds
     }
     for &w in s.calls[s.functions[s.f].first_call..] {
         w.rounds *= s.loops[s.loop_at[w.at]].rounds
@@ -1057,7 +1180,7 @@ fn weigh_loops(s: *Scan) -> f64 {
     while k > 0 {
         l := s.loops[k]
         outer := &s.loops[l.outer]
-        outer.work = min(outer.work + l.work * l.share * f64(rounds_of(s, l)), MOST_RUNS)
+        outer.work = min(outer.work + l.work * l.share * l.turns, MOST_RUNS)
         k -= 1
     }
     return s.loops[0].work
@@ -1087,21 +1210,27 @@ fn scan_function(s: *Scan, f: u32) {
     s.gone_from = NO_SLOT
     s.values.clear()
     s.values.resize(s.fn.count)
-    for i in 0..s.fn.count {
+    i: u32 = 0
+    while i < s.fn.count {
         order := order_of(s, i)
         v := held_by(s, i, order)
         s.values[i] = .{ v.held, order.order, order.loop, v.id, order.direct, order.through }
-        s.loops[s.loop_at[i]].work += s.share * work_of(s, s.ops[i])
-        if s.ops[i].kind in .{.block, .loop, .if, .else, .switch, .end} {
+        loop := &s.loops[s.loop_at[i]]
+        work := work_of(s, s.ops[i])
+        loop.work += s.share * (work + work_inside(s, s.ops[i]))
+        s.spent += s.share * loop.passes * work
+        if s.ops[i].kind in .{.block, .loop, .if, .else, .switch, .case, .end} {
             judge_shape(s, i)
         } else {
             judge_op(s, i)
         }
+        i = next_op(s, i)
     }
 
     x.nuses = u32(s.uses.len) - x.first_use
     x.nflows = u32(s.flows.len) - x.first_flow
     x.ncalls = u32(s.calls.len) - x.first_call
+    x.runs = if s.counts.len == 0 then f64(0) else s.loops[0].passes
     x.work = weigh_loops(s)
     x.easy = !s.loops[0].scalar and s.fn.count < MOST_EASY and s.fn.nparams <= MOST_PARAMS
 

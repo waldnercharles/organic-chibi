@@ -63,6 +63,7 @@ const OP_MOV_RM_IMM8 := 198
 const OP_MOV_RM_IMM := 199
 const OP_UNARY := 247
 const OP_GROUP5 := 255
+const GROUP5_ADD_ONE := 0
 const GROUP5_CALL := 2
 const GROUP5_JUMP := 4
 const OP_PUSH := 80
@@ -798,6 +799,11 @@ pub fn align_loop(as: *Assembler) {
     pad := u32(-%bitcast(u64, as.at) & 15)
     as.at[0:16] = align_loop_nops[pad][0:16]
     as.at = as.at + pad
+}
+
+pub fn count_up(as: *Assembler, address: u64) {
+    mov_imm(as, SCRATCH, address, 1)
+    rm(as, OP_GROUP5, 1, GROUP5_ADD_ONE, SCRATCH, 0)
 }
 
 pub fn address_at(as: *Assembler, d: u32, base: u32, offset: u32) {

@@ -16,17 +16,28 @@ const MOST_SHOWN := 3
 const MARGIN: f64 = 1.5
 const WORTH_SHOWING: f64 = 0.1
 const WORTH_TRYING: f64 = 0.2
+const WORTH_TELLING: f64 = 0.04
 const WALK_GAIN := 20
 const MOST_GAIN: f64 = 200
 const WALK_LOSS := 6
+const SHORT_WALK := 8
 const JUMP_LOSS := 10
 const COPY_LOSS := 80
 const COPY_FIELD_LOSS := 14
 const SMALL_ROW := 16
 const SMALL_LIST := 32
+const NEAR_BYTES: f64 = 1 << 20
+const FAR_BYTES: f64 = 1 << 25
+const NEAR_LINE: f64 = 50
+const FAR_LINE: f64 = 100
+const LINE_BYTES := 64
+const MOST_LINES := 2
+const WORK_COST := 6
 
 struct Shown {
     amount: f64,
+    times: f64,
+    rounds: f64,
     func: u32,
     at: u32,
     row: TypeId,
@@ -38,8 +49,11 @@ struct Evidence {
     work: f64,
     gain: f64,
     loss: f64,
+    lines: f64,
+    jumps: f64,
+    bytes: f64,
     best: [MOST_KEPT]Shown,
-    worst: Shown,
+    worst: [MOST_KEPT]Shown,
 }
 
 struct Items {
@@ -97,26 +111,55 @@ fn column_count(c: *Checker, row: TypeId, fields: u64) -> u32 {
     return min(u32(bits.count_ones(fields & ALL_FIELDS)), c.decls[c.types[row].arg0].member_count)
 }
 
+fn field_bytes(c: *Checker, row: TypeId, fields: u64) -> u64 {
+    d := &c.decls[c.types[row].arg0]
+    total: u64 = 0
+    for k in 0..d.member_count {
+        if fields >> min(k, OTHER_FIELDS) & 1 != 0 {
+            total += c.type_size(c.members[d.members + k].type)
+        }
+    }
+    return total
+}
+
+fn line_gain(l: Loop, bytes: f64, size: u64, used: u64) -> f64 {
+    if bytes < NEAR_BYTES {
+        return 0
+    }
+
+    cost := (if bytes < FAR_BYTES then NEAR_LINE else FAR_LINE) / LINE_BYTES
+    return max(cost * f64(min(size, MOST_LINES * LINE_BYTES)) - max(cost * f64(used), l.work * WORK_COST), 0)
+}
+
 fn weigh_use(s: *Scan, u: *Use) {
     c := s.c
     l := s.loops[u.loop]
     members := c.decls[c.types[u.row].arg0].member_count
     columns := column_count(c, u.row, u.fields)
-    small := columns == members and c.type_size(u.row) <= SMALL_ROW
+    size := c.type_size(u.row)
 
     if u.fields & COPIED != 0 {
         u.loss = l.rounds * u.copied * f64(COPY_LOSS + members * COPY_FIELD_LOSS)
     } else if u.order != .steps {
         u.loss = l.rounds * u.share * f64((max(columns, 1) - 1) * JUMP_LOSS)
-    } else if !small and l.scalar {
-        u.loss = l.rounds * WALK_LOSS
-    } else if !small {
-        u.gain = l.rounds * (WALK_GAIN + min(l.work, MOST_GAIN) / 2) / f64(l.lists)
+    } else if !l.idle and (columns != members or size > SMALL_ROW) {
+        u.bytes = if is_own(c, s.f) then f64(0) else l.turns * f64(size)
+        u.lines = l.rounds * line_gain(l, u.bytes, size, field_bytes(c, u.row, u.fields))
+        u.gain = u.lines
+        if !l.scalar {
+            long := if s.counts.len == 0 then f64(1) else max(l.turns - SHORT_WALK, 0) / max(l.turns, 1)
+            u.gain += l.rounds * long * (WALK_GAIN + min(l.work, MOST_GAIN) / 2) / f64(l.lists)
+        } else if u.gain == 0 {
+            u.loss = l.rounds * WALK_LOSS
+        }
     }
 
+    u.times = l.rounds * u.share
     if u.order == .steps {
         u.at = l.first
         u.work = l.rounds * l.work / f64(l.lists)
+        u.times = if l.turns == 0 then f64(0) else l.rounds / l.turns
+        u.rounds = l.rounds * u.share
     }
 }
 
@@ -132,24 +175,19 @@ fn goes_before(x: Shown, y: Shown) -> bool {
     return x.amount > y.amount or x.amount == y.amount and (x.func < y.func or x.func == y.func and x.at < y.at)
 }
 
-fn show_gain(e: *Evidence, x_in: Shown) {
+fn show(lines: *[MOST_KEPT]Shown, x_in: Shown) {
     x := x_in
-    for &y in e.best {
+    for &y in lines {
         if y.func == x.func and y.at == x.at {
             x.amount += y.amount
+            x.fields |= y.fields
             y.amount = 0
         }
     }
-    for &y in e.best {
+    for &y in lines {
         if goes_before(x, y.*) {
             y.*, x = x, y.*
         }
-    }
-}
-
-fn show_loss(e: *Evidence, x: Shown) {
-    if x.amount > e.worst.amount {
-        e.worst = x
     }
 }
 
@@ -159,23 +197,29 @@ fn add_use(a: *Advisor, f: u32, u: Use, runs: f64) {
     }
 
     e := evidence_of(a, u.list)
+    total := a.scan.functions[f].runs
     e.work += u.work * runs
     e.gain += u.gain * runs
     e.loss += u.loss * runs
-    x := Shown.{ .amount = max(u.gain, u.loss) * runs, .func = f, .at = u.at, .row = u.row, .fields = u.fields, .walks = u.order == .steps }
-    if u.gain != 0 {
-        show_gain(e, x)
-    } else {
-        show_loss(e, x)
+    e.lines += u.lines * runs
+    e.bytes = max(e.bytes, u.bytes)
+    if u.order != .steps and u.fields <= ALL_FIELDS {
+        e.jumps += u.loss * runs
     }
+    x := Shown.{ .amount = max(u.gain, u.loss) * runs, .times = u.times * total, .rounds = u.rounds * total, .func = f, .at = u.at, .row = u.row, .fields = u.fields, .walks = u.order == .steps }
+    show(if u.gain != 0 then &e.best else &e.worst, x)
 }
 
 fn scale(e: *Evidence, runs: f64) {
     e.work *= runs
     e.gain *= runs
     e.loss *= runs
-    e.worst.amount *= runs
+    e.lines *= runs
+    e.jumps *= runs
     for &x in e.best {
+        x.amount *= runs
+    }
+    for &x in e.worst {
         x.amount *= runs
     }
 }
@@ -184,18 +228,26 @@ fn join(e: *Evidence, from: Evidence) {
     e.work += from.work
     e.gain += from.gain
     e.loss += from.loss
-    show_loss(e, from.worst)
+    e.lines += from.lines
+    e.jumps += from.jumps
+    e.bytes = max(e.bytes, from.bytes)
     for x in from.best {
         if x.amount != 0 {
-            show_gain(e, x)
+            show(&e.best, x)
+        }
+    }
+    for x in from.worst {
+        if x.amount != 0 {
+            show(&e.worst, x)
         }
     }
 }
 
-fn name_caller(c: *Checker, x: *Shown, flow: Flow) {
-    if is_own(c, x.func) {
+fn name_caller(s: *Scan, x: *Shown, flow: Flow) {
+    if is_own(s.c, x.func) {
         x.func = flow.func
         x.at = flow.at
+        x.times = flow.rounds * s.functions[flow.func].runs
         x.walks = false
     }
 }
@@ -209,9 +261,8 @@ fn follow_flow(a: *Advisor, flow: Flow, runs: f64) {
 
     e := a.evidence[a.places[flow.to] - 1]
     scale(&e, runs * flow.rounds)
-    name_caller(s.c, &e.worst, flow)
-    for &x in e.best {
-        name_caller(s.c, x, flow)
+    for &x in e.worst {
+        name_caller(s, x, flow)
     }
     join(evidence_of(a, flow.from), e)
 }
@@ -238,10 +289,11 @@ fn settle_function(a: *Advisor, f: u32) {
 fn settle_runs(a: *Advisor, f: u32) {
     s := &a.scan
     x := &s.functions[f]
-    x.runs = clamp(x.runs, 1, MOST_RUNS)
-
-    for call in s.calls[x.first_call..x.first_call + x.ncalls] {
-        s.functions[call.to].runs += x.runs * call.rounds
+    if s.counts.len == 0 {
+        x.runs = clamp(x.runs, 1, MOST_RUNS)
+        for call in s.calls[x.first_call..x.first_call + x.ncalls] {
+            s.functions[call.to].runs += x.runs * call.rounds
+        }
     }
     for u in s.uses[x.first_use..x.first_use + x.nuses] {
         if u.list >= s.first_member {
@@ -342,14 +394,28 @@ fn join_copies(a: *Advisor) {
     a.hints.resize(n)
 }
 
+fn forget_jumps(e: *Evidence) {
+    e.loss -= e.jumps
+    e.jumps = 0
+    for &x in e.worst {
+        if !x.walks and x.fields <= ALL_FIELDS {
+            x.amount = 0
+        }
+    }
+}
+
 fn keep_best(a: *Advisor) {
+    least := if a.scan.counts.len == 0 then f64(0) else WORTH_TELLING * a.scan.spent
     n := 0
     for h in a.hints {
         if h.refused or h.place == 0 {
             continue
         }
         e := &a.evidence[h.place - 1]
-        if e.gain != 0 and e.gain >= MARGIN * e.loss and e.gain >= WORTH_TRYING * e.work {
+        if e.bytes >= NEAR_BYTES {
+            forget_jumps(e)
+        }
+        if e.gain != 0 and e.gain >= max(max(MARGIN * e.loss, WORTH_TRYING * e.work), least) {
             a.hints[n] = h
             n += 1
         }
@@ -390,27 +456,51 @@ fn write_row(out: *Writer, c: *Checker, row: TypeId) {
     out.write("`")
 }
 
-fn field_bytes(c: *Checker, row: TypeId, fields: u64) -> u64 {
-    d := &c.decls[c.types[row].arg0]
-    total: u64 = 0
-    for k in 0..d.member_count {
-        if fields >> min(k, OTHER_FIELDS) & 1 != 0 {
-            total += c.type_size(c.members[d.members + k].type)
-        }
-    }
-    return total
-}
-
 fn write_line(out: *Writer, a: *Advisor, x: Shown) {
     c := a.scan.c
     fn_ := &c.ir.funcs[x.func]
     write_place(out, c, c.decls[fn_.decl].file, ir.line_token(a.scan.code, fn_, x.at))
 }
 
+fn write_number(out: *Writer, n: u64) -> void {
+    if n < 1000 {
+        out.write_u64(n)
+        return
+    }
+
+    write_number(out, n / 1000)
+    out.write(",")
+    for unit in u64.[100, 10, 1] {
+        out.write_byte(u8('0' + n / unit % 10))
+    }
+}
+
+fn write_times(out: *Writer, a: *Advisor, x: Shown) {
+    if a.scan.counts.len == 0 {
+        return
+    }
+
+    once := x.times < 1.5
+    if once {
+        out.write("; it ran once")
+    } else {
+        out.write("; it ran ")
+        write_number(out, u64(x.times + 0.5))
+        out.write(" times")
+    }
+    if x.walks {
+        elements := u64(x.rounds / x.times + 0.5)
+        out.write(if once then " over " else ", over ")
+        write_number(out, elements)
+        out.write(if elements == 1 then " element" else " elements")
+        out.write(if once then "" else " on average")
+    }
+}
+
 fn write_gain(out: *Writer, a: *Advisor, x: Shown) {
     c := a.scan.c
     write_line(out, a, x)
-    out.write(if x.walks then "this loop uses " else "this call uses ")
+    out.write("this loop uses ")
     if column_count(c, x.row, x.fields) < c.decls[c.types[x.row].arg0].member_count {
         out.write_u64(field_bytes(c, x.row, x.fields))
         out.write(" of the ")
@@ -420,6 +510,7 @@ fn write_gain(out: *Writer, a: *Advisor, x: Shown) {
     out.write_u64(c.type_size(x.row))
     out.write(" bytes of each ")
     write_row(out, c, x.row)
+    write_times(out, a, x)
     out.write("\n")
 }
 
@@ -430,33 +521,45 @@ fn write_loss(out: *Writer, a: *Advisor, x: Shown) {
     if x.fields & COPIED != 0 {
         out.write(if x.walks then "copies each " else "copies a ")
         write_row(out, c, x.row)
-        out.write(" as a whole, and would have to gather its fields first\n")
+        out.write(" as a whole, and would have to gather its fields first")
     } else if x.fields & ADDRESS_KEPT != 0 {
         out.write(if x.walks then "passes on a pointer to each " else "passes on a pointer to a ")
         write_row(out, c, x.row)
         out.write(", whose type would become `@soa *")
         check.print_user_type(out, c, x.row)
-        out.write("`\n")
+        out.write("`")
     } else {
         out.write("uses ")
         out.write_u64(column_count(c, x.row, x.fields))
         out.write(if x.walks then " fields of each " else " fields of one ")
         write_row(out, c, x.row)
-        out.write(", which would then lie apart\n")
+        out.write(", which would then lie apart")
     }
+    write_times(out, a, x)
+    out.write("\n")
 }
 
-fn is_repeated(a: *Advisor, e: *Evidence, k: int) -> bool {
+fn same_line(a: *Advisor, x: Shown, y: Shown) -> bool {
     c := a.scan.c
-    x := e.best[k]
-    for y in e.best[0..k] {
-        f := &c.ir.funcs[x.func]
-        g := &c.ir.funcs[y.func]
-        if x.row == y.row and c.decls[f.decl].file == c.decls[g.decl].file and ir.line_token(a.scan.code, f, x.at) == ir.line_token(a.scan.code, g, y.at) {
-            return true
+    f := &c.ir.funcs[x.func]
+    g := &c.ir.funcs[y.func]
+    return x.row == y.row and c.decls[f.decl].file == c.decls[g.decl].file and ir.line_token(a.scan.code, f, x.at) == ir.line_token(a.scan.code, g, y.at)
+}
+
+fn join_lines(a: *Advisor, lines: *[MOST_KEPT]Shown) {
+    for &x, k in lines {
+        for &y in lines[k + 1..] {
+            if x.amount != 0 and y.amount != 0 and same_line(a, x.*, y.*) {
+                x.amount += y.amount
+                x.fields |= y.fields
+                y.amount = 0
+                if y.func != x.func {
+                    x.times += y.times
+                    x.rounds += y.rounds
+                }
+            }
         }
     }
-    return false
 }
 
 fn write_hint(out: *Writer, a: *Advisor, h: Hint) {
@@ -471,19 +574,27 @@ fn write_hint(out: *Writer, a: *Advisor, h: Hint) {
     }
     out.write("` for `")
     check.print_name(out, c, h.name)
-    out.write("`, so that loops can handle several elements at once\n")
+    out.write(if e.lines * 2 > e.gain then "`, so that loops load only the fields they use\n" else "`, so that loops can handle several elements at once\n")
+
+    join_lines(a, &e.best)
+    join_lines(a, &e.worst)
 
     shown := 0
-    for x, k in e.best {
-        if x.amount != 0 and shown < MOST_SHOWN and !is_repeated(a, e, k) {
+    for x in e.best {
+        if x.amount != 0 and shown < MOST_SHOWN {
             write_gain(out, a, x)
             shown += 1
         }
     }
 
-    x := e.worst
-    if x.amount >= WORTH_SHOWING * e.gain and (x.fields > ALL_FIELDS or column_count(c, x.row, x.fields) > 1) {
-        write_loss(out, a, x)
+    worst := Shown.{}
+    for x in e.worst {
+        if x.amount > worst.amount and (x.fields > ALL_FIELDS or column_count(c, x.row, x.fields) > 1) {
+            worst = x
+        }
+    }
+    if worst.amount >= WORTH_SHOWING * e.gain {
+        write_loss(out, a, worst)
     }
 }
 
@@ -501,13 +612,13 @@ fn free_advisor(a: *Advisor) {
     a.hints.free()
 }
 
-pub fn write_hints(out: *Writer, c: *Checker) {
+pub fn write_hints(out: *Writer, c: *Checker, counts: []u64 = .[]) {
     n := u32(c.ir.funcs.len)
     if n == 0 {
         return
     }
 
-    a := Advisor.{ .scan = .{ .c = c, .code = &c.ir.code, .fn = &c.ir.funcs[0], .ops = c.ir.code.ops[0..] } }
+    a := Advisor.{ .scan = .{ .c = c, .code = &c.ir.code, .fn = &c.ir.funcs[0], .counts = counts, .ops = c.ir.code.ops[0..] } }
     defer free_advisor(&a)
     s := &a.scan
     s.first_member = u32(c.ir.code.slots.len)

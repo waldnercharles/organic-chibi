@@ -940,3 +940,10 @@ pub fn align_loop(as: *Assembler) {
         put(as, NOP)
     }
 }
+
+pub fn count_up(as: *Assembler, address: u64) {
+    mov_imm(as, SCRATCH, address, true)
+    put(as, LoadStore.{ .op = .ldrx, .rt = SCRATCH2, .rn = SCRATCH })
+    put(as, AddImm.{ .op = .add, .sf = true, .rd = SCRATCH2, .rn = SCRATCH2, .imm = .{ .value = 1 } })
+    put(as, LoadStore.{ .op = .strx, .rt = SCRATCH2, .rn = SCRATCH })
+}
