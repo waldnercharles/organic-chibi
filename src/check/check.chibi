@@ -20355,6 +20355,9 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
 fn copy_marks(c: *Checker, d: *Defer, shift: u32) {
     for k in d.first_mark..d.first_mark + d.nmarks {
         mark := c.defer_marks[k]
+        if mark.kind == .forgotten and c.cells[mark.cell].lasting {
+            continue
+        }
         mark.at += 2 * shift
         c.marks.push(mark)
     }
