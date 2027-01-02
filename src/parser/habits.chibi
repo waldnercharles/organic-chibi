@@ -405,6 +405,9 @@ fn word_habit(m: *Mistake) -> string {
     if word_at(m, 0) == "not" and kind_at(m, 1) == .in {
         return "`!(…)` turns a whole test around, as in `!(n in 1..=3)`"
     }
+    if word_at(m, 0) == "noreturn" and kind_at(m, -1) == .at {
+        return "leave `@noreturn` out: a function whose last statement is `exit(1)` or `assert(false)` never returns"
+    }
     if word_at(m, -1) == "not" {
         return if kind_at(m, -2) == .is then "use `!=` to compare, as in `foe != nil`" else "use `!` instead of `not`"
     }
@@ -456,6 +459,12 @@ fn type_habit(m: *Mistake) -> string {
     }
     if m.message == BODY and next == .comma {
         return "several results stand in parentheses, as in `-> (int, int)`"
+    }
+    if m.message == "expected a type" and last == .lparen and kind_at(m, -2) == .not and kind_at(m, -3) == .ident and touches(m, -2, u32(word_at(m, -3).len)) {
+        return "a call needs no `!`, as in `println(\"heal\")`"
+    }
+    if next == .not and last == .arrow and kind_at(m, 1) in .{.lbrace, .fat_arrow} {
+        return "a type follows `!`, as in `-> !void`; a function that never returns has no result, and ends in a call such as `exit(1)`"
     }
     if m.message == BODY and (next == .colon or last == .rparen and next in .{.ident, .star, .lbrack, .question, .not}) and (ahead(m, .lbrace) or ahead(m, .fat_arrow)) {
         return "the type of the result comes after `->`, as in `fn heal(foe: *Foe, hp: int) -> int`"

@@ -2308,6 +2308,198 @@ static const char BAD_NILS_ERRORS[] =
     "%1$s/bad_nils.chibi:19:20: `*sh_point` is never nil; a `?*sh_point` may be\n"
     "%1$s/bad_nils.chibi:20:19: `?cstring` may be nil, so it needs `!!`, `??` or a check against `nil` first; `?? nil` passes it as it is\n";
 
+WITH_TEXT(ENDS_H,
+    _Noreturn void en_one(int code);
+    void en_two(int code) __attribute__((noreturn));
+    extern __attribute__((__noreturn__)) void en_three(int code);
+    void en_four(int code);
+    void en_four(int code) __attribute__((__noreturn__));
+    void en_five(int code);
+    __attribute__((unused)) static inline void en_six(int code) { en_one(code + 1); }
+    __attribute__((unused, noreturn)) static inline void en_seven(int code) { for (;;) { if (code > 3) { en_two(code); } code++; } }
+)
+
+WITH_TEXT(ENDS_C,
+    void en_one(int code) { printf("one\n"); exit(code); }
+    void en_two(int code) { printf("two\n"); exit(code); }
+    void en_three(int code) { printf("three\n"); exit(code); }
+    void en_four(int code) { printf("four\n"); exit(code); }
+    void en_five(int code) { printf("five %d\n", code); }
+)
+
+static const char ENDS[] =
+    "const en := import \"ends.h\"\n"
+    "\n"
+    "extern fn printf(format: cstring, ..) -> i32\n"
+    "\n"
+    "fn find(n: i32) -> ?i32 {\n"
+    "    if n > 2 {\n"
+    "        return nil\n"
+    "    }\n"
+    "    return n\n"
+    "}\n"
+    "\n"
+    "fn stop(n: i32) {\n"
+    "    _ = printf(\"stop %d\\n\", n)\n"
+    "    en.en_four(n)\n"
+    "}\n"
+    "\n"
+    "fn asked(n: i32) -> i32 {\n"
+    "    a := find(n) ?? en.en_one(1)\n"
+    "    b := find(a) ?? en.en_two(2)\n"
+    "    c := find(b) ?? en.en_three(3)\n"
+    "    d := find(c) ?? en.en_six(4)\n"
+    "    e := find(d) ?? en.en_seven(0)\n"
+    "    if e < 2 {\n"
+    "        en.en_five(e)\n"
+    "        return e\n"
+    "    }\n"
+    "    stop(e + 3)\n"
+    "}\n"
+    "\n"
+    "_ = printf(\"%d\\n\", asked(1))\n"
+    "_ = printf(\"%d\\n\", asked(2))\n";
+
+static const char BAD_ENDS[] =
+    "const en := import \"ends.h\"\n"
+    "const lost := import \"lost.h\"\n"
+    "\n"
+    "fn find(n: i32) -> ?i32 {\n"
+    "    return if n > 2 then nil else n\n"
+    "}\n"
+    "\n"
+    "fn asked(n: i32) -> i32 {\n"
+    "    x := find(n) ?? en.en_five(1)\n"
+    "    if x > 1 {\n"
+    "        return x\n"
+    "    }\n"
+    "    en.en_five(x)\n"
+    "}\n"
+    "\n"
+    "struct Ends { en_one: fn(i32) }\n"
+    "\n"
+    "fn given(en: Ends, n: i32) {\n"
+    "    en.en_one(n)\n"
+    "}\n"
+    "\n"
+    "fn uses(en: Ends, n: i32) -> i32 {\n"
+    "    given(en, n)\n"
+    "}\n"
+    "\n"
+    "fn misspelled(n: i32) {\n"
+    "    en.en_tow(n)\n"
+    "}\n"
+    "\n"
+    "fn calls(n: i32) -> i32 {\n"
+    "    misspelled(n)\n"
+    "}\n";
+
+static const char BAD_ENDS_ERRORS[] =
+    "%1$s/bad_ends.chibi:9:24: this call has no value, because its function returns nothing; a call that never returns, such as `exit(1)`, could stand here\n"
+    "%1$s/bad_ends.chibi:14:1: the function can reach its end without returning a value of type `i32`; `assert(false)` marks an end that nothing reaches\n"
+    "%1$s/bad_ends.chibi:24:1: the function can reach its end without returning a value of type `i32`\n"
+    "%1$s/bad_ends.chibi:27:8: the package `en` has no member `en_tow`; did you mean `en_two`?\n";
+
+static const char LOST_H[] =
+    "static inline _Noreturn void en_lost(int *n) { *n += 1; }\n";
+
+static const char LOST[] =
+    "const en := import \"lost.h\"\n"
+    "\n"
+    "n: i32 = 3\n"
+    "en.en_lost(&n)\n"
+    "println(\"{}\", n)\n";
+
+static const char CUT_H[] =
+    "_Noreturn void ct_stop(int n);\n"
+    "void ct_go(int n);\n"
+    "void ct_log(long double x);\n";
+
+static const char CUT[] =
+    "import \"std/c\"\n"
+    "const ct := import(\"cut.h\", .name = cut)\n"
+    "const SIZE := size(3)\n"
+    "\n"
+    "fn cut(name: string, kind: c.Kind) -> string {\n"
+    "    if name.len > 99 {\n"
+    "        go(1)\n"
+    "    }\n"
+    "    return name[3..]\n"
+    "}\n"
+    "\n"
+    "fn size(n: i32) -> i32 {\n"
+    "    if n < 5 {\n"
+    "        return n\n"
+    "    }\n"
+    "    stop(2)\n"
+    "}\n"
+    "\n"
+    "fn stop(n: i32) {\n"
+    "    ct.stop(n)\n"
+    "}\n"
+    "\n"
+    "fn go(n: i32) {\n"
+    "    ct.go(n)\n"
+    "}\n"
+    "\n"
+    "fn after(n: i32) -> i32 {\n"
+    "    go(n)\n"
+    "}\n";
+
+static const char NO_ENDS[] =
+    "const no := import \"nowhere.h\"\n"
+    "const ct := import(\"cut.h\", .name = cut)\n"
+    "const all := import \"cut.h\"\n"
+    "\n"
+    "fn cut(name: string) -> string {\n"
+    "    return name\n"
+    "}\n"
+    "\n"
+    "fn leave(n: i32) {\n"
+    "    no.leave(n)\n"
+    "}\n"
+    "\n"
+    "fn stop(n: i32) {\n"
+    "    ct.stop(n)\n"
+    "}\n"
+    "\n"
+    "fn log(n: i32) {\n"
+    "    all.ct_log(n)\n"
+    "}\n"
+    "\n"
+    "fn first(n: i32) -> i32 {\n"
+    "    leave(n)\n"
+    "}\n"
+    "\n"
+    "fn second(n: i32) -> i32 {\n"
+    "    stop(n)\n"
+    "}\n"
+    "\n"
+    "fn third(n: i32) -> i32 {\n"
+    "    log(n)\n"
+    "}\n";
+
+static const char NO_ENDS_ERRORS[] =
+    "%1$s/no_ends.chibi:1:20: can't import \"nowhere.h\": 'nowhere.h' file not found\n"
+    "%1$s/no_ends.chibi:2:37: `.name` needs a function that takes a `string` and a `c.Kind` from `std/c` and returns a `string`, and `cut` isn't one\n"
+    "%1$s/no_ends.chibi:18:9: `ct_log` can't be imported from C yet: it uses `long double`\n";
+
+static const char BACK_C[] =
+    "#include <stdio.h>\n"
+    "void thrd_exit(int code) { printf(\"asked %d\\n\", code); fflush(stdout); }\n";
+
+static const char BACK[] =
+    "extern fn thrd_exit(code: i32)\n"
+    "\n"
+    "fn leave(code: i32) {\n"
+    "    thrd_exit(code)\n"
+    "}\n"
+    "\n"
+    "fn pick(n: i32) -> i32 => if n > 4 then leave(n) else n\n"
+    "\n"
+    "println(\"{}\", pick(3))\n"
+    "println(\"{}\", pick(5))\n";
+
 static const char CACHED_H[] =
     "#include \"depth.h\"\n"
     "static inline int cached_next(int x) { return x + 1; }\n";
@@ -7289,6 +7481,53 @@ TEST_CASE(passes_nil_to_c)
     return true;
 }
 
+TEST_CASE(ends_in_c)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char ends[64], ends_c[64], bad[64], lost[64], back[64], back_c[64], program[64], want[1024], trap[128], asked[128];
+    char cut[64], none[64], want_cut[256], want_none[1024];
+    snprintf(ends, sizeof ends, "%s/ends.chibi", dir);
+    snprintf(ends_c, sizeof ends_c, "%s/ends.c", dir);
+    snprintf(bad, sizeof bad, "%s/bad_ends.chibi", dir);
+    snprintf(lost, sizeof lost, "%s/lost.chibi", dir);
+    snprintf(back, sizeof back, "%s/back.chibi", dir);
+    snprintf(back_c, sizeof back_c, "%s/back.c", dir);
+    snprintf(program, sizeof program, "%s/ends", dir);
+    snprintf(want, sizeof want, BAD_ENDS_ERRORS, dir);
+    snprintf(trap, sizeof trap, "%s/lost.chibi:4: trap: unreachable code reached\n", dir);
+    snprintf(cut, sizeof cut, "%s/cut.chibi", dir);
+    snprintf(none, sizeof none, "%s/no_ends.chibi", dir);
+    snprintf(want_cut, sizeof want_cut, "%s:29:1: the function can reach its end without returning a value of type `i32`\n", cut);
+    snprintf(want_none, sizeof want_none, NO_ENDS_ERRORS, dir);
+    snprintf(asked, sizeof asked, "3\nasked 5\n%s/back.chibi:4: trap: unreachable code reached\n", dir);
+    bool ok = write_file(dir, "ends.h", ENDS_H) && write_file(dir, "lib.h", ENDS_C) && write_file(dir, "ends.chibi", ENDS) && write_file(dir, "bad_ends.chibi", BAD_ENDS) &&
+              write_file(dir, "lost.h", LOST_H) && write_file(dir, "lost.chibi", LOST) && write_file(dir, "back.c", BACK_C) && write_file(dir, "back.chibi", BACK) &&
+              write_file(dir, "cut.h", CUT_H) && write_file(dir, "cut.chibi", CUT) && write_file(dir, "no_ends.chibi", NO_ENDS) &&
+              write_file(dir, "ends.c", "#include <stdio.h>\n#include <stdlib.h>\n#include \"ends.h\"\n#include \"lib.h\"\n");
+
+    static const char ENDS_OUT[] = "five 1\n1\nstop 5\nfour\n";
+    ok = ok && finishes_as((char *[]){ "chibi", "run", ends, NULL }, true, ENDS_OUT, 5, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, ends, "--", ends_c, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, ENDS_OUT, 5, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "build", "--release-fast", "-o", program, ends, "--", ends_c, "-O2", NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, ENDS_OUT, 5, 0);
+    ok = ok && drives_to((char *[]){ "chibi", "c", bad, NULL }, 1, "", want);
+    ok = ok && drives_to((char *[]){ "chibi", "c", cut, NULL }, 1, "", want_cut);
+    ok = ok && drives_to((char *[]){ "chibi", "c", none, NULL }, 1, "", want_none);
+    ok = ok && aborts_with((char *[]){ "chibi", "run", lost, NULL }, trap);
+
+    ok = ok && drives_to((char *[]){ "chibi", "build", "-o", program, back, "--", back_c, NULL }, 0, "", "");
+    ok = ok && runs_to((char *[]){ program, NULL }, asked, 0, SIGABRT);
+
+    static const char *const files[] = { "ends.h", "lib.h", "ends.c", "ends.chibi", "ends", "bad_ends.chibi", "lost.h", "lost.chibi", "back.c", "back.chibi", "cut.h", "cut.chibi", "no_ends.chibi" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(writes_c_headers)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -7514,6 +7753,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(imports_c_bodies);
     RUN_TEST_CASE(passes_c_chars);
     RUN_TEST_CASE(passes_nil_to_c);
+    RUN_TEST_CASE(ends_in_c);
     RUN_TEST_CASE(writes_c_headers);
     RUN_TEST_CASE(caches_c_imports);
 #endif

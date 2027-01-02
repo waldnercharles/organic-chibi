@@ -14121,6 +14121,116 @@ TEST_CASE(logged_errors)
     return true;
 }
 
+static const char *const NEVER_RETURN_FUNCTIONS[] = { "ends_beside_nil", "ends_in_handlers", "ends_in_arms", "ends_late", "ends_after_checks", "ends_in_copies", "ends_known" };
+
+static const CallCase NEVER_RETURN_CASES[] = {
+    { "ends_beside_nil", 0, 0, 3, 0 },
+    { "ends_beside_nil", 1, 2, 16, 0 },
+    { "ends_beside_nil", 3, 3, 0, TRAP_ASSERT },
+    { "ends_beside_nil", 5, 7, 63, 0 },
+    { "ends_beside_nil", 2, 6, 31, 0 },
+    { "ends_beside_nil", 6, 1, 0, TRAP_ASSERT },
+    { "ends_beside_nil", 2, 1, 26, 0 },
+    { "ends_beside_nil", 13, 9, 155, 0 },
+    { "ends_beside_nil", 4, 8, 55, 0 },
+    { "ends_beside_nil", -3, 4, -26, 0 },
+    { "ends_beside_nil", 101, 0, 1114, 0 },
+    { "ends_beside_nil", INT64_MAX, INT64_MIN, 0, TRAP_ASSERT },
+    { "ends_in_handlers", 0, 0, 5, 0 },
+    { "ends_in_handlers", 1, 2, 15, 0 },
+    { "ends_in_handlers", 3, 3, 17, 0 },
+    { "ends_in_handlers", 5, 7, 0, TRAP_ASSERT },
+    { "ends_in_handlers", 2, 6, 29, 0 },
+    { "ends_in_handlers", 6, 1, 0, TRAP_ASSERT },
+    { "ends_in_handlers", 2, 1, 13, 0 },
+    { "ends_in_handlers", 13, 9, 0, TRAP_ASSERT },
+    { "ends_in_handlers", 4, 8, 45, 0 },
+    { "ends_in_handlers", -3, 4, 0, TRAP_ASSERT },
+    { "ends_in_handlers", 101, 0, 0, TRAP_ASSERT },
+    { "ends_in_handlers", INT64_MAX, INT64_MIN, 0, TRAP_ASSERT },
+    { "ends_in_arms", 0, 0, 5, 0 },
+    { "ends_in_arms", 1, 2, 0, TRAP_ASSERT },
+    { "ends_in_arms", 3, 3, 0, TRAP_ASSERT },
+    { "ends_in_arms", 5, 7, 0, TRAP_ASSERT },
+    { "ends_in_arms", 2, 6, 0, TRAP_ASSERT },
+    { "ends_in_arms", 6, 1, 0, TRAP_ASSERT },
+    { "ends_in_arms", 2, 1, 0, TRAP_ASSERT },
+    { "ends_in_arms", 13, 9, 0, TRAP_ASSERT },
+    { "ends_in_arms", 4, 8, 33, 0 },
+    { "ends_in_arms", -3, 4, 0, TRAP_ASSERT },
+    { "ends_in_arms", 101, 0, 0, TRAP_ASSERT },
+    { "ends_in_arms", INT64_MAX, INT64_MIN, 0, TRAP_ASSERT },
+    { "ends_in_arms", 4, 2, 32, 0 },
+    { "ends_in_arms", 7, 4, 33, 0 },
+    { "ends_late", 0, 0, 2, 0 },
+    { "ends_late", 1, 2, 2, 0 },
+    { "ends_late", 3, 3, 0, TRAP_ASSERT },
+    { "ends_late", 5, 7, 7, 0 },
+    { "ends_late", 2, 6, 7, 0 },
+    { "ends_late", 6, 1, 0, TRAP_ASSERT },
+    { "ends_late", 2, 1, 0, TRAP_ASSERT },
+    { "ends_late", 13, 9, 9, 0 },
+    { "ends_late", 4, 8, 6, 0 },
+    { "ends_late", -3, 4, 4, 0 },
+    { "ends_late", 101, 0, 0, 0 },
+    { "ends_late", INT64_MAX, INT64_MIN, 0, TRAP_ASSERT },
+    { "ends_after_checks", 0, 0, 0, 0 },
+    { "ends_after_checks", 1, 2, 5, 0 },
+    { "ends_after_checks", 3, 3, 0, TRAP_ASSERT },
+    { "ends_after_checks", 5, 7, 0, TRAP_ASSERT },
+    { "ends_after_checks", 2, 6, 0, TRAP_ASSERT },
+    { "ends_after_checks", 6, 1, 13, 0 },
+    { "ends_after_checks", 2, 1, 5, 0 },
+    { "ends_after_checks", 13, 9, 9, 0 },
+    { "ends_after_checks", 4, 8, 44, 0 },
+    { "ends_after_checks", -3, 4, 4, 0 },
+    { "ends_after_checks", 101, 0, 0, 0 },
+    { "ends_after_checks", INT64_MAX, INT64_MIN, 0, TRAP_ASSERT },
+    { "ends_in_copies", 0, 0, 0, 0 },
+    { "ends_in_copies", 1, 2, 6, 0 },
+    { "ends_in_copies", 3, 3, 0, TRAP_ASSERT },
+    { "ends_in_copies", 5, 7, 0, TRAP_ASSERT },
+    { "ends_in_copies", 2, 6, 0, TRAP_ASSERT },
+    { "ends_in_copies", 6, 1, 0, TRAP_ASSERT },
+    { "ends_in_copies", 2, 1, 0, TRAP_ASSERT },
+    { "ends_in_copies", 13, 9, 0, TRAP_ASSERT },
+    { "ends_in_copies", 4, 8, 24, 0 },
+    { "ends_in_copies", -3, 4, -8, 0 },
+    { "ends_in_copies", 101, 0, 404, 0 },
+    { "ends_in_copies", INT64_MAX, INT64_MIN, 0, TRAP_ASSERT },
+    { "ends_known", 0, 0, 0, TRAP_ASSERT },
+    { "ends_known", 1, 2, 0, TRAP_ASSERT },
+    { "ends_known", 3, 3, 0, TRAP_ASSERT },
+    { "ends_known", 5, 7, 109, 0 },
+    { "ends_known", 2, 6, 50, 0 },
+    { "ends_known", 6, 1, 119, 0 },
+    { "ends_known", 2, 1, 43, 0 },
+    { "ends_known", 13, 9, 252, 0 },
+    { "ends_known", 4, 8, 0, TRAP_ASSERT },
+    { "ends_known", -3, 4, -49, 0 },
+    { "ends_known", 101, 0, 0, TRAP_ASSERT },
+    { "ends_known", INT64_MAX, INT64_MIN, 0, TRAP_ASSERT },
+};
+
+TEST_CASE(never_returns)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, NEVER_RETURNS));
+    for (size_t k = 0; k < sizeof NEVER_RETURN_CASES / sizeof NEVER_RETURN_CASES[0]; k++) {
+        CallCase t = NEVER_RETURN_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, NEVER_RETURN_FUNCTIONS, sizeof NEVER_RETURN_FUNCTIONS / sizeof NEVER_RETURN_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -14256,6 +14366,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(never_returns);
     RUN_TEST_CASE(logged_errors);
     RUN_TEST_CASE(empty_arms);
     RUN_TEST_CASE(void_values);

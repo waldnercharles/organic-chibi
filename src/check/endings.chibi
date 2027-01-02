@@ -1,0 +1,332 @@
+package check
+
+import "../c_import"
+import "../ir"
+import "../kinds"
+import "../names"
+
+const MAX_ENDINGS := 1000
+const FROM_CALL := 1
+
+enum Ending: u8 {
+    unknown,
+    returns,
+    never,
+}
+
+fn is_c_exit(name: string) -> bool {
+    return name in .{"_Exit", "_exit", "_longjmp", "abort", "exit", "longjmp", "pthread_exit", "quick_exit", "siglongjmp", "thrd_exit"}
+}
+
+fn rely_on(c: *Checker, file: u32, node: u32) {
+    f := c.files[file]
+    c.relied.push(u64(f.tokens.ids[f.nodes.tokens[node]]) << 32 | u64(node))
+}
+
+fn is_unknown(c: *Checker, file: u32, node: u32) -> bool {
+    f := c.files[file]
+    if !c.globals_placed or f.nodes.kinds[node] != .name {
+        return false
+    }
+    id := f.tokens.ids[f.nodes.tokens[node]]
+    unknown := !names.is_fixed_name(c.names.plain_name(NameId(id))) and !is_named(c, file, id) and c_import.named(c, file, id) == NO_COUNT
+    if unknown {
+        rely_on(c, file, node)
+    }
+    return unknown
+}
+
+fn member_never(c: *Checker, file: u32, node: u32, left: int) -> bool {
+    f := c.files[file]
+    decl := c_import.quiet_member(c, file, node)
+    never := decl == NO_COUNT or decl != 0 and never_returns(c, decl, left)
+    if decl == 0 {
+        package_ := f.tokens.ids[f.nodes.tokens[node - 1]]
+        member := f.tokens.ids[f.nodes.tokens[node]]
+        never = std_import(c, package_) != NO_COUNT and c.named[package_].decl == 0 and is_c_exit(name_text(c, NameId(member)))
+    }
+    if never {
+        rely_on(c, file, node - 1)
+    }
+    return never
+}
+
+fn branches_never(c: *Checker, head: u32, left: int) -> bool {
+    d := &c.decls
+    decl := head
+    while decl != 0 {
+        waits := d[branch_gen(c, d[decl].guard)].phase != PHASE_CHECKED
+        if (waits or compiled(c, decl)) and !never_returns(c, decl, left) {
+            return false
+        }
+        decl = d[decl].link
+    }
+    return true
+}
+
+fn name_never(c: *Checker, file: u32, node: u32, left: int) -> bool {
+    f := c.files[file]
+    name := f.tokens.ids[f.nodes.tokens[node]]
+    decl := c.named[name].decl
+    guarded := c.named[name].guarded
+    never := decl != 0 and never_returns(c, decl, left)
+    if decl == 0 and guarded != 0 and !is_fallback_name(c.names.plain_name(NameId(name))) {
+        never = branches_never(c, guarded, left)
+    }
+    if never {
+        rely_on(c, file, node)
+    }
+    return never
+}
+
+fn names_never(c: *Checker, file: u32, node: u32, left: int) -> bool {
+    kinds := c.files[file].nodes.kinds
+    if is_unknown(c, file, subtree_first(kinds, node)) {
+        return true
+    }
+    if kinds[node] == .name {
+        return left != 0 and name_never(c, file, node, left)
+    }
+    return kinds[node] == .field and kinds[node - 1] == .name and member_never(c, file, node, left)
+}
+
+fn fails_always(c: *Checker, file: u32, call: u32) -> bool {
+    f := c.files[file]
+    nodes := f.nodes
+    if nodes.kinds[call - 1] != .false or nodes.kinds[call - 2] != .call_args or nodes.kinds[call - 3] != .name {
+        return false
+    }
+
+    name := f.tokens.ids[nodes.tokens[call - 3]]
+    rely_on(c, file, call - 3)
+    return c.names.plain_name(NameId(name)) == .assert and c.named[name].decl == 0 and c.named[name].guarded == 0
+}
+
+fn holds_break(kinds: [*]NodeKind, begin: u32, end: u32) -> bool {
+    depth := 0
+    for i in begin..end {
+        kind := kinds[i]
+        if kind == .break and depth == 0 {
+            return true
+        }
+        depth += int(kind in .{.while_start, .for_start, .comptime_for_start}) - int(kind in .{.while, .for, .comptime_for})
+    }
+    return false
+}
+
+fn leaves_label(c: *Checker, file: u32, labeled: u32) -> bool {
+    f := c.files[file]
+    nodes := f.nodes
+    label := f.tokens.ids[nodes.tokens[labeled]]
+    for i in opening_node(nodes.kinds, labeled)..labeled {
+        if nodes.kinds[i] in .{.break_label, .break_value} and f.tokens.ids[nodes.tokens[i]] == label {
+            return true
+        }
+    }
+    return false
+}
+
+fn arms_never_end(c: *Checker, file: u32, if_: u32, left: int) -> bool {
+    kinds := c.files[file].nodes.kinds
+    arm := if_ - 1
+    first := opening_node(kinds, arm)
+    if kinds[first - 1] != .else {
+        return false
+    }
+
+    while never_ends(c, file, arm, left) {
+        if kinds[first - 1] == .else {
+            arm = first - 2
+        } else {
+            cond := subtree_first(kinds, first - 2)
+            if kinds[cond - 1] == .if_start {
+                return true
+            }
+            arm = cond - 2
+        }
+        first = opening_node(kinds, arm)
+    }
+    return false
+}
+
+fn cases_never_end(c: *Checker, file: u32, switch_: u32, left: int) -> bool {
+    kinds := c.files[file].nodes.kinds
+    at := switch_ - 1
+    while kinds[at] == .case {
+        if !never_ends(c, file, at - 1, left) {
+            return false
+        }
+        at = opening_node(kinds, at) - 1
+    }
+    return true
+}
+
+fn never_ends(c: *Checker, file: u32, end: u32, left: int) -> bool {
+    kinds := c.files[file].nodes.kinds
+    if left == 0 {
+        return false
+    }
+    switch kinds[end] {
+        .expr_stmt, .return_value => {
+            return never_ends(c, file, end - 1, left - 1)
+        }
+        .name => {
+            return is_unknown(c, file, end)
+        }
+        .call => {
+            return fails_always(c, file, end) or names_never(c, file, opening_node(kinds, end) - 1, left - 1)
+        }
+        .block => {
+            return never_ends(c, file, end - 1, left - 1)
+        }
+        .while => {
+            body := opening_node(kinds, end - 1)
+            return kinds[body - 2] == .true and kinds[body - 3] == .while_start and !holds_break(kinds, body, end)
+        }
+        .labeled, .labeled_value => {
+            return never_ends(c, file, end - 1, left - 1) and !leaves_label(c, file, end)
+        }
+        .if => {
+            return arms_never_end(c, file, end, left - 1)
+        }
+        .value_if => {
+            return never_ends(c, file, end - 1, left - 1) and never_ends(c, file, subtree_first(kinds, end - 1) - 2, left - 1)
+        }
+        .switch, .value_switch => {
+            return cases_never_end(c, file, end, left - 1)
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+fn may_return(c: *Checker, decl: u32, left: int) -> bool {
+    file := c.decls[decl].file
+    kinds := c.files[file].nodes.kinds
+    depth := 0
+    i := c.decls[decl].root - 1
+    while depth != 0 or kinds[i] != .fn_body {
+        switch kinds[i] {
+            .fn, .fn_literal, .fn_type => {
+                depth += 1
+            }
+            .fn_start => {
+                depth -= 1
+            }
+            .return, .return_tail, .comptime => {
+                if depth == 0 {
+                    return true
+                }
+            }
+            .return_value => {
+                if depth == 0 and !never_ends(c, file, i, left) {
+                    return true
+                }
+            }
+            _ => {}
+        }
+        i -= 1
+    }
+    return false
+}
+
+fn hides_relied(c: *Checker, file: u32, end: u32, first: int) -> bool {
+    f := c.files[file]
+    nodes := f.nodes
+    relied := c.relied[first..]
+    sort(relied)
+
+    item := item_after(nodes.top_ends, 0, f.top_count, end)
+    for i in (if item == 0 then 0 else nodes.top_ends[item - 1])..end {
+        declares := if nodes.kinds[i] == .name then is_bare_dollar(c, file, i + 1) else kinds.in_scope[nodes.kinds[i]]
+        if !declares {
+            continue
+        }
+        name := u64(f.tokens.ids[nodes.tokens[i]])
+        at := lower_bound(relied, name << 32 | u64(i))
+        if at != relied.len and relied[at] >> 32 == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn in_for_copy(c: *Checker, decl: u32) -> bool {
+    copy := c.decls[decl].copy
+    while copy != 0 and c.decls[c.copies[copy].gen].kind != .for {
+        copy = c.copies[copy].parent
+    }
+    return copy != 0
+}
+
+fn judge_ending(c: *Checker, decl: u32, left: int) -> bool {
+    d := &c.decls
+    if in_for_copy(c, decl) {
+        return false
+    }
+    if d[decl].flags.overloaded {
+        m := d[decl].value
+        while m != 0 {
+            if !never_returns(c, m, left) {
+                return false
+            }
+            m = d[m].next
+        }
+        return true
+    }
+    if d[decl].kind == .const {
+        return names_never(c, d[decl].file, d[decl].root - 1, left - 1)
+    }
+    if d[decl].kind != .fn {
+        return false
+    }
+    if d[decl].body == NO_BODY {
+        return is_c_exit(name_text(c, symbol_name(c, decl)))
+    }
+    file := d[decl].file
+    root := d[decl].root
+    first := c.relied.len
+    return never_ends(c, file, root - 1, left) and !may_return(c, decl, left) and !hides_relied(c, file, root, first)
+}
+
+fn never_returns(c: *Checker, decl: u32, left: int = MAX_ENDINGS) -> bool {
+    d := &c.decls
+    if d[decl].ending == .unknown {
+        d[decl].ending = .returns
+        relied := c.relied.len
+        never := judge_ending(c, decl, left)
+        c.relied.resize(relied)
+        d[decl].ending = if never then .never else if c.globals_placed then .returns else .unknown
+    }
+    return d[decl].ending == .never
+}
+
+fn is_ending_call(o: Operand) -> bool {
+    return o.type == OPERAND_NEVER and o.ref == FROM_CALL
+}
+
+fn stop_path(c: *Checker, trap: u32) -> Operand {
+    emit(c, if c.release_fast then IrKind.assume else IrKind.assert, .a = ir_const(c, .bool, 0), .b = trap)
+    c.body.reachable = false
+    c.body.stops = true
+    return Operand.{ .type = OPERAND_NEVER, .ref = FROM_CALL }
+}
+
+@noinline fn called_nothing(c: *Checker, node: u32, decl: u32) -> Operand {
+    if c.body.kinds[node + 1] == .return_tail or !never_returns(c, decl) {
+        return Operand.{ .type = .void, .ref = 0 }
+    }
+    return stop_path(c, ir.TRAP_UNREACHABLE)
+}
+
+fn meant_to_end(c: *Checker, file: u32, node: u32, token: u32) -> bool {
+    kinds := c.files[file].nodes.kinds
+    if kinds[node] != .call {
+        return names_value(c.files[file], token)
+    }
+    first := c.relied.len
+    never := names_never(c, file, opening_node(kinds, node) - 1, MAX_ENDINGS) and !hides_relied(c, file, node, first)
+    c.relied.resize(first)
+    return never
+}

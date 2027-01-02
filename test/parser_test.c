@@ -1328,6 +1328,12 @@ static const struct
     { "y if c then 1 else 3", "a:1:3: expected `;` or a new line" },
     { "[i].hp = 3", "a:1:4: expected a type" },
     { ".left => 3", "a:1:7: expected `;` or a new line" },
+    { "fn save() -> ! {}", "a:1:14: a type follows `!`, as in `-> !void`; a function that never returns has no result, and ends in a call such as `exit(1)`" },
+    { "fn save() -> ! => stop()", "a:1:14: a type follows `!`, as in `-> !void`; a function that never returns has no result, and ends in a call such as `exit(1)`" },
+    { "@noreturn fn stop() {}", "a:1:2: leave `@noreturn` out: a function whose last statement is `exit(1)` or `assert(false)` never returns" },
+    { "println!(\"a\")", "a:1:10: a call needs no `!`, as in `println(\"heal\")`" },
+    { "x := format!(\"{}\", 3)", "a:1:14: a call needs no `!`, as in `println(\"heal\")`" },
+    { "x := y !(3)", "a:1:10: expected a type" },
 };
 // clang-format on
 

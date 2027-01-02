@@ -32,6 +32,7 @@ const WRITES := "; `println(\"{} hp\", hp)` prints"
 const BOTH_SIDES := "; compare on both sides, as in `n == 1 or n == 2`"
 const LISTS := "; an arm lists its values with commas, as in `.left, .right => …`"
 const WHOLE_TEST := "; `!(…)` turns a whole test around, as in `!(n in 1..=3)`"
+const EXIT := "; `extern fn exit(status: i32)` takes it from C"
 
 const FOREIGN := Foreign.[
     .{ "range", .lparen, "; a range is `0..n`, as in `for i in 0..n`" },
@@ -60,6 +61,10 @@ const FOREIGN := Foreign.[
     .{ "System", .period, WRITES },
     .{ "cout", .shl, WRITES },
     .{ "not", .period, WHOLE_TEST },
+    .{ "exit", .lparen, EXIT },
+    .{ "abort", .lparen, "; `extern fn abort()` takes it from C" },
+    .{ "panic", .lparen, "; print the text and call C's `exit(1)`, which `extern fn exit(status: i32)` declares" },
+    .{ "unreachable", .eof, "; `assert(false)` marks a place that nothing reaches" },
 ]
 
 fn changes_left(kind: TokenKind) -> bool {
@@ -371,13 +376,25 @@ fn chain_start(f: *ParsedFile, token: u32) -> u32 {
     return at
 }
 
+fn behind_value(f: *ParsedFile, token: u32) -> u32 {
+    kinds := f.tokens.kinds
+    depth := 0
+    at := token + 1
+    while at - token < MAX_STEPS and (depth != 0 or kinds[at] in .{.lparen, .lbrack}) {
+        depth += int(kinds[at] in .{.lparen, .lbrack}) - int(kinds[at] in .{.rparen, .rbrack})
+        at += 1
+    }
+    return at
+}
+
 fn is_given(f: *ParsedFile, token: u32) -> bool {
     return kind_before(f, chain_start(f, token)) in .{.dassign, .eq, .return}
 }
 
 fn replaces_nil(f: *ParsedFile, token: u32) -> bool {
     kinds := f.tokens.kinds
-    return kinds[token + 1] == .or and (is_given(f, token) or kinds[token + 2] in .{.int, .float, .string, .char})
+    joint := behind_value(f, token)
+    return kinds[joint] == .or and (is_given(f, token) or kinds[joint + 1] in .{.int, .float, .string, .char})
 }
 
 fn advise_condition(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, type: TypeId) {
@@ -477,10 +494,11 @@ fn advise_nil(out: *Writer, c: *Checker, f: *ParsedFile, token: u32) {
         return
     }
     out.write(" ?? ")
-    if f.tokens.kinds[token + 2] == .ident {
+    other := behind_value(f, token) + 1
+    if f.tokens.kinds[other] == .ident {
         out.write("y")
     } else {
-        print_token(out, c, f, token + 2)
+        print_token(out, c, f, other)
     }
     out.write("` replaces `nil`")
 }
@@ -591,10 +609,14 @@ fn advise_name(out: *Writer, c: *Checker, d: *Diagnostic) {
     id := NameId(f.tokens.ids[token])
     word := name_text(c, id)
     for row in FOREIGN {
-        if row.next == next and row.word == word {
+        if row.next in .{next, .eof} and row.word == word {
             out.write(row.advice)
             return
         }
+    }
+    if kind_before(f, token) == .arrow and word in .{"noreturn", "never", "Never", "NoReturn", "Nothing"} {
+        out.write("; leave the result out: a function whose last statement is `exit(1)` or `assert(false)` never returns")
+        return
     }
     if token > 1 and kinds[token - 1] == .star and kinds[token - 2] == .ident and next == .eq {
         out.write("; the type comes after the name, as in `")
@@ -830,6 +852,18 @@ fn advise_failure(out: *Writer, c: *Checker, d: *Diagnostic) {
     }
 }
 
+fn returns_elsewhere(c: *Checker, decl: u32) -> bool {
+    kinds := c.files[c.decls[decl].file].nodes.kinds
+    depth := 0
+    for i in c.decls[decl].first..c.decls[decl].root {
+        depth += int(kinds[i] == .fn_start) - int(kinds[i] in .{.fn, .fn_literal, .fn_type})
+        if depth == 1 and kinds[i] == .return_value {
+            return true
+        }
+    }
+    return false
+}
+
 fn write_advice(out: *Writer, c: *Checker, d: *Diagnostic) {
     f := c.files[d.file]
     kinds := f.tokens.kinds
@@ -955,6 +989,25 @@ fn write_advice(out: *Writer, c: *Checker, d: *Diagnostic) {
         .no_value => {
             if kinds[token] == .star {
                 out.write("; a line that starts with `*` goes on with the line before, and `p.*` dereferences")
+            } else if kind_before(f, chain_start(f, token)) in .{.or_else, .catch, .else, .fat_arrow} {
+                out.write("; a call that never returns, such as `exit(1)`, could stand here")
+            }
+        }
+        .never_value => {
+            value := if kinds[token + 1] == .dassign then token + 2 else token
+            called := kinds[value] == .ident and kinds[value + 1] == .lparen
+            out.write(if called then "this call never returns, so it gives no value" else "every path through this leaves before it gives a value")
+        }
+        .missing_return => {
+            if returns_elsewhere(c, d.decl) {
+                out.write("; `assert(false)` marks an end that nothing reaches")
+            }
+        }
+        .no_package_member => {
+            if kinds[token + 1] == .lparen and name_text(c, NameId(f.tokens.ids[token])) == "exit" {
+                out.write(EXIT)
+            } else {
+                write_guess(out, c, d.guess)
             }
         }
         _ => assert(false)

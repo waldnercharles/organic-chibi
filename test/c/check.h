@@ -419,6 +419,7 @@ typedef struct
     bool changed;
     bool tag;
     bool unshared;
+    bool noreturn;
 } CItem;
 
 typedef struct
@@ -977,6 +978,7 @@ typedef struct
     u32 tail;
     u32 tail_token;
     u32 tails;
+    bool stops;
 } Body;
 
 #define CELL_HEADS 1024
@@ -1135,6 +1137,7 @@ typedef struct
     u32 *copy;
     u32 *extra;
     u32 *next;
+    u8 *ending;
     int64_t len;
     int64_t cap;
     void *allocator;
@@ -1439,6 +1442,7 @@ typedef struct
     GROWABLE(Place) places;
     GROWABLE(u32) part_twins;
     u32 void_struct;
+    GROWABLE(u64) relied;
 } Checker;
 
 bool check_is_flag_optional(const Checker *c, u32 type);

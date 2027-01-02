@@ -859,6 +859,7 @@ struct Body {
     tail: TypeId,
     tail_token: u32,
     tails: u32,
+    stops: bool,
 }
 
 struct HoleName {
@@ -887,6 +888,7 @@ struct Decl {
     copy: u32,
     extra: u32,
     next: u32,
+    ending: Ending,
 }
 
 struct Type {
@@ -1161,6 +1163,7 @@ pub struct Checker {
     places: [..]Place,
     part_twins: [..]TypeId,
     void_struct: TypeId,
+    relied: [..]u64,
 }
 
 struct LineBlock {
@@ -8766,7 +8769,7 @@ fn inferred_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
     if v.type == .type {
         return .type_value
     }
-    if v.type == .void and current_copy(c) != 0 {
+    if (v.type == .void or is_ending_call(v)) and current_copy(c) != 0 {
         return void_struct(c)
     }
     refuse_non_value(c, file, token, v)
@@ -10599,6 +10602,9 @@ fn fill_array(c: *Checker, file: u32, first: int, n: int, slot: u32, elem: TypeI
     note_call(c, token)
     c.body.indirect = c.body.indirect or kind == .call_value
     drop_unread(c, first_arg - 2)
+    if ret == .void and kind != .call_value {
+        return called_nothing(c, node, callee)
+    }
     return called_result(c, ret, slot, i)
 }
 
@@ -13387,10 +13393,10 @@ fn call_gathered(c: *Checker, file: u32, node: u32, token: u32, decl: u32, first
     c.body.calls += 1
     note_call(c, token)
     c.body.most_words = max(c.body.most_words, words)
-    return if ret == .void then Operand.{ .type = .void, .ref = 0 } else Operand.{
-        .type = ret,
-        .ref = REF_VALUE | i,
+    if ret == .void {
+        return called_nothing(c, node, decl)
     }
+    return Operand.{ .type = ret, .ref = REF_VALUE | i }
 }
 
 @cold fn is_dot_call(c: *Checker, file: u32, token: u32, holder: TypeId) -> bool {
@@ -13886,8 +13892,10 @@ fn layout_value(c: *Checker, file: u32, token: u32, type: TypeId, size: bool) ->
 }
 
 @noinline fn call_assert(c: *Checker, file: u32, token: u32, first_arg: int, nargs: int) -> Operand {
+    fails := nargs != 0 and c.files[file].tokens.kinds[c.stack[first_arg].token] == .false
     if nargs != 1 {
         report(c, file, token, .arg_count, 1, u32(nargs))
+        c.body.reachable = c.body.reachable and !fails
         return poison
     }
     a := c.stack[first_arg].operand
@@ -13904,11 +13912,16 @@ fn layout_value(c: *Checker, file: u32, token: u32, type: TypeId, size: bool) ->
     type := type_of(c, a)
     if type != .bool {
         report(c, file, a_token, if is_value_type(type) then .not_bool else missing_value(type), u32(type))
+        c.body.reachable = c.body.reachable and type != .untyped_int
         return poison
     }
     if !in_body(c) {
         report(c, file, token, .not_constant)
         return poison
+    }
+
+    if fails {
+        return stop_path(c, ir.TRAP_ASSERT)
     }
 
     a = convert(c, file, a_token, a, .bool)
@@ -14755,10 +14768,6 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     return Operand.{ .type = .bool, .ref = if r then exact.ONE else exact.ZERO }
 }
 
-fn keeps_result(c: *Checker, file: u32, node: u32) -> bool {
-    return c.files[file].nodes.kinds[node + 1] in .{.var_init, .var_type_init, .const_init, .const_type_init, .assign, .return_value}
-}
-
 @inline fn close_logical(c: *Checker, kind: NodeKind, mode: u32, b: Operand, right: u32, reaches: bool) -> Operand {
     v := right
     if kind == .and {
@@ -14774,7 +14783,10 @@ fn keeps_result(c: *Checker, file: u32, node: u32) -> bool {
 
 @cold fn failed_logical(c: *Checker, file: u32, node: u32, kind: NodeKind, mode: u32, reaches: bool) -> Operand {
     r := close_logical(c, kind, mode, poison, ir_const(c, .bool, 0), reaches)
-    return if keeps_result(c, file, node) then poison else r
+    next := c.files[file].nodes.kinds[node + 1]
+    stored := next in .{.var_init, .var_type_init, .const_init, .const_type_init, .assign, .return_value}
+    tested := next in .{.not, .and, .or, .and_left, .or_left, .if_then, .value_if_then, .while_body}
+    return if stored or kind == .or and !tested then poison else r
 }
 
 @noinline fn logical(c: *Checker, file: u32, node: u32, kind: NodeKind) -> Operand {
@@ -16097,8 +16109,9 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     emit(c, .end)
 }
 
-@cold fn refuse_statement(c: *Checker, file: u32, token: u32, v: Operand) {
+@cold fn refuse_statement(c: *Checker, file: u32, node: u32, token: u32, v: Operand) {
     if v.type == .none {
+        c.body.reachable = c.body.reachable and !meant_to_end(c, file, node, token)
         note_poison(c, file, token)
         return
     }
@@ -16109,12 +16122,12 @@ fn assign(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     report(c, file, token, if v.type == .type then DiagnosticKind.not_value else .unused, u32(v.type))
 }
 
-fn expression_statement(c: *Checker, file: u32, token: u32) {
+fn expression_statement(c: *Checker, file: u32, node: u32, token: u32) {
     v_token := c.stack[c.stack.len - 1].token
     v := pop(c)
     push(c, token, OPERAND_STMT, 0)
-    if v.type != .void {
-        refuse_statement(c, file, v_token, v)
+    if !(v.type in .{.void, OPERAND_NEVER}) {
+        refuse_statement(c, file, node - 1, v_token, v)
     }
 }
 
@@ -22555,7 +22568,7 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
     if v.type == .void and holds_void(c, expected) {
         return convert_nothing(c, file, token, v, expected)
     }
-    if v.type == .void and current_copy(c) != 0 {
+    if (v.type == .void or is_ending_call(v)) and current_copy(c) != 0 {
         return void_value(c, file, token)
     }
     refuse_non_value(c, file, token, v)
@@ -26448,7 +26461,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     mark_line(c, token)
                 }
                 .expr_stmt => {
-                    expression_statement(c, file, token)
+                    expression_statement(c, file, i, token)
                     mark_line(c, token)
                 }
                 .return, .return_value => {
@@ -27382,7 +27395,7 @@ fn needs_interpreter(c: *Checker, decl: u32, first: u32, root: u32) -> bool {
         if math and kinds[at - 1] == .field {
             return true
         }
-        own := name == .sort or kinds[at - 1] == .field and name in NameId.push..=NameId.reset
+        own := name in .{.sort, .assert} or kinds[at - 1] == .field and name in NameId.push..=NameId.reset
         if callee == 0 and !math and !(name in NameId.trailing_zeros..NameId.assert) and (own or c.named[id].guarded != 0 or c.gens_done < c.gens.len or c.names.is_outside(NameId(id))) {
             return true
         }
@@ -27571,8 +27584,11 @@ fn named_place(c: *Checker, address: u32) -> u64 {
 fn evaluate_value(c: *Checker, token: u32, v_in: Operand, ndiags: u32, effects: bool = false) -> Operand {
     v := v_in
     file := c.body.file
-    run := effects and v.type == .void
-    if v.type == .void and !run and c.diags.len == ndiags {
+    kept := c.body.stops and is_constant(v) and !is_place(v) and !(v.type in .{.none, .void, OPERAND_NEVER})
+    run := kept or effects and (v.type == .void or is_ending_call(v))
+    if run {
+        v = Operand.{ .type = .void, .ref = 0 }
+    } else if v.type == .void and c.diags.len == ndiags {
         v = given_void(c, file, token, v)
     }
     place := is_place(v)
@@ -27662,6 +27678,10 @@ fn evaluate_value(c: *Checker, token: u32, v_in: Operand, ndiags: u32, effects: 
         }
     }
     eval_release(&e)
+    if kept and k.type != .none {
+        c.body.stops = false
+        return evaluate_value(c, token, v_in, ndiags)
+    }
     return k
 }
 
@@ -30292,13 +30312,13 @@ fn has_unwritten_result(c: *Checker) -> bool {
 }
 
 fn repeats_operand(c: *Checker, d: Diagnostic, left: Diagnostic) -> bool {
-    if d.kind != .not_bool or !(left.kind in .{.not_bool, .number_condition, .bool_condition}) or left.file != d.file {
+    if !(d.kind in .{.not_bool, .number_condition}) or !(left.kind in .{.not_bool, .number_condition, .bool_condition}) or left.file != d.file {
         return false
     }
     f := c.files[d.file]
     start := chain_start(f, d.token)
     bare := f.tokens.kinds[d.token] in .{.int, .float, .char, .string} or kind_before(f, d.token) == .period and start == d.token - 1
-    return start > 1 and left.token + 2 == start and kind_before(f, start) in .{.or, .and} and (bare or replaces_nil(f, left.token))
+    return start > 1 and behind_value(f, left.token) + 1 == start and kind_before(f, start) in .{.or, .and} and (bare or replaces_nil(f, left.token))
 }
 
 fn scope_end(f: *ParsedFile, token: u32) -> u32 {
@@ -32389,6 +32409,7 @@ pub fn free(c: *Checker) {
     c.dead_parts.free()
     c.sites.free()
     c.places.free()
+    c.relied.free()
     c.captures.free()
     c.context_blocks.free()
     c.context_starts.free()
