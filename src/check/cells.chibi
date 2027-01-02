@@ -519,7 +519,7 @@ fn cell_of(c: *Checker, v: u32, left: *u32) -> u32 {
         .neg, .neg_wrap, .bit_not, .convert, .narrow, .truncate, .check_align => {
             return add_cell(c, .value, op.type, cell_of(c, op.a, left), .op = op.kind)
         }
-        .add, .sub, .mul, .div, .rem, .add_wrap, .sub_wrap, .mul_wrap, .shl, .shr, .and, .or, .xor, .min, .max => {
+        .add..=.max => {
             a := cell_of(c, op.a, left)
             return add_cell(c, .value, op.type, a, cell_of(c, op.b, left), op.kind)
         }

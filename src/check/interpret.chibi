@@ -2396,7 +2396,7 @@ fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, 
             .bit_not => v = ~p
             .add, .sub, .mul, .div => v = eval_float_op(kind, p, q, t)
             .neg => v = p ^ (if t.bits == 32 then u64(MINUS_ZERO_32) else MINUS_ZERO_64)
-            .min, .max, .abs, .sqrt, .floor, .ceil, .trunc, .round => v = eval_math(kind, p, q, t)
+            .min, .max, .abs..=.round => v = eval_math(kind, p, q, t)
             _ => v = if eval_compare(kind, p, q, t) then ~u64(0) else 0
         }
         eval_put_lane(r, k, t.bits, v)
@@ -2457,11 +2457,11 @@ fn eval_lanewise(c: *Checker, kind: IrKind, type: TypeId, x: [*]u64, y: [*]u64, 
             eval_lanes(c, f, m, vals, wide, a, xs)
             fail = eval_lanewise(c, kind, type, xs, xs, eval_shift_count(f, m, vals, wide, b), outs)
         }
-        .neg_wrap, .bit_not, .neg, .abs, .sqrt, .floor, .ceil, .trunc, .round => {
+        .neg, .neg_wrap, .bit_not, .abs..=.round => {
             eval_lanes(c, f, m, vals, wide, a, xs)
             fail = eval_lanewise(c, kind, type, xs, xs, 0, outs)
         }
-        .add_wrap, .sub_wrap, .mul_wrap, .and, .or, .xor, .eq, .ne, .lt, .le, .gt, .ge, .add, .sub, .mul, .div, .min, .max => {
+        .add..=.div, .add_wrap..=.mul_wrap, .and..=.max, .eq..=.ge => {
             eval_lanes(c, f, m, vals, wide, a, xs)
             eval_lanes(c, f, m, vals, wide, b, ys)
             fail = eval_lanewise(c, kind, type, xs, ys, 0, outs)
@@ -2693,7 +2693,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
         .neg_wrap => r = 0 -% p
         .bit_not => r = ~p
         .trailing_zeros, .leading_zeros, .count_ones => r = u128(eval_count_128(kind, xs))
-        .eq, .ne, .lt, .le, .gt, .ge => {
+        .eq..=.ge => {
             vals[i] = u64(eval_compare_128(kind, p, q, t.signed))
             at.* = i + 1
             return 0
@@ -2981,7 +2981,7 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
     y := if kind in .neg..=.round then u64(0) else eval_operand(f, vals, b)
     v: u64 = 0
     switch kind {
-        .add, .sub, .mul, .div, .rem => {
+        .add..=.rem => {
             return eval_arith(kind, x, y, t, to)
         }
         .add_wrap => {
@@ -3029,10 +3029,10 @@ fn eval_count_128(kind: IrKind, w: [*]u64) -> u64 {
         .trailing_zeros, .leading_zeros, .count_ones => {
             v = eval_count(kind, x, eval_ty(c, eval_operand_type(f, a)).bits)
         }
-        .min, .max, .abs, .sqrt, .floor, .ceil, .trunc, .round => {
+        .min, .max, .abs..=.round => {
             v = eval_math(kind, x, y, t)
         }
-        .eq, .ne, .lt, .le, .gt, .ge => {
+        .eq..=.ge => {
             v = u64(eval_compare(kind, x, y, t))
         }
         .add_overflows, .sub_overflows, .mul_overflows => {

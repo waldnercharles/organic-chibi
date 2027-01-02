@@ -252,7 +252,7 @@ fn c_is_current(bytes: []u8, cache: *CCache, e: *CEntry) -> bool {
         return false
     }
     p := c_packed_at(bytes.ptr)
-    if p.key[0..head.key] != e.key[0..] {
+    if p.key[0..head.key] != e.key {
         return false
     }
     for file in p.checked[0..head.checked] {
@@ -370,7 +370,7 @@ fn c_check_searched(e: *CEntry, log: []u8, name: []u8, header: ?[]u8) {
         at += n + 1
 
         dir: ?[]u8 = nil
-        if n > C_MISSING_FOLDER.len and line[0..C_MISSING_FOLDER.len] == C_MISSING_FOLDER[0..] {
+        if n > C_MISSING_FOLDER.len and line[0..C_MISSING_FOLDER.len] == C_MISSING_FOLDER {
             dir = line[C_MISSING_FOLDER.len..n - 1]
         } else if listed and line[0] == ' ' {
             dir = line[1..]
@@ -386,7 +386,7 @@ fn c_check_searched(e: *CEntry, log: []u8, name: []u8, header: ?[]u8) {
         path.push_all(dir)
         path.push('/')
         path.push_all(name)
-        if header and path[0..] == header {
+        if header and path == header {
             break
         }
         c_check_file(e, path[0..])

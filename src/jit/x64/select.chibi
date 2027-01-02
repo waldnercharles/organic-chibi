@@ -3752,7 +3752,7 @@ fn convert_to_wide(e: *Emit, i: u32, kind: IrKind, t: Info, a: u32) {
         .neg, .neg_wrap => {
             negate_wide(e, i, kind, t, a)
         }
-        .eq, .ne, .lt, .le, .gt, .ge => {
+        .eq..=.ge => {
             compare_wide(e, i, kind, t, a, b)
         }
         .add_overflows, .sub_overflows, .mul_overflows => {

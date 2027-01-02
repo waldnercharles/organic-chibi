@@ -860,7 +860,7 @@ fn c_ex_builtin(r: *CReader, id: NameId) -> u32 {
     n := r.names.get(id)
     text := n.text[0:n.len]
     word := if n.len > 10 then text[10..] else text[0..0]
-    if r.code.object != NO_COUNT and (text == "__func__" or text == "__FUNCTION__" or text == "__PRETTY_FUNCTION__") {
+    if r.code.object != NO_COUNT and text in .{"__func__", "__FUNCTION__", "__PRETTY_FUNCTION__"} {
         name := r.names.get(r.objects[r.code.object].name)
         quoted := r.names.arena.alloc_undefined(u8, int(name.len) + 2)
         quoted[0] = '"'
@@ -872,38 +872,39 @@ fn c_ex_builtin(r: *CReader, id: NameId) -> u32 {
         return c_unknown_name(r, id)
     }
 
-    inf := word == "inff" or word == "inf" or word == "huge_valf" or word == "huge_val"
-    empty := r.kinds[r.pos] == '(' and r.kinds[r.pos + 1] == CT_STRING and r.src[r.starts[r.pos + 1] + 1] == '"' and r.kinds[r.pos + 2] == ')'
-    if inf and r.kinds[r.pos] == '(' and r.kinds[r.pos + 1] == ')' or empty and (word == "nanf" or word == "nan") {
+    opens := r.kinds[r.pos] == '('
+    inf := word in .{"inf", "inff", "huge_val", "huge_valf"}
+    empty := opens and r.kinds[r.pos + 1] == CT_STRING and r.src[r.starts[r.pos + 1] + 1] == '"' and r.kinds[r.pos + 2] == ')'
+    if inf and opens and r.kinds[r.pos + 1] == ')' or empty and word in .{"nan", "nanf"} {
         r.pos += if inf then 2 else 3
-        single := word == "inff" or word == "huge_valf" or word == "nanf"
+        single := word in .{"inff", "huge_valf", "nanf"}
         exact: u64 = if single then (if inf then 0x7F800000 else 0x7FC00000) else if inf then 0x7FF0000000000000 else 0x7FF8000000000000
         return c_ex_typed(r, N_EXACT, if single then T_F32 else T_F64, c_ex_value(r, CValue.{ .bits = exact, .ctype = if single then CI_UINT else CI_ULONG }, SPELL_HEX))
     }
+    if !opens {
+        return c_unknown_name(r, id)
+    }
     helped := c_find_helped(text)
-    if helped != u32(C_HELPED.len) and r.kinds[r.pos] == '(' {
+    if helped != u32(C_HELPED.len) {
         a := c_ex_unary(r)
         return if a == 0 or !c_ex_number(r, a) then c_ex_fail(r) else c_ex_typed(r, N_HELPED, c_kind_type(C_HELPED[helped].tk), a, .op = u8(C_HELPED[helped].helper))
     }
     stem := r.names.intern(n.text + 10, n.len - 10)
     e := if int(stem) < r.ordinary.len then r.ordinary[stem] else 0
-    if e & E_KIND == E_OBJECT and r.objects[e & E_INDEX].is_fn and r.kinds[r.pos] == '(' {
+    if e & E_KIND == E_OBJECT and r.objects[e & E_INDEX].is_fn {
         return c_ex_call(r, e & E_INDEX)
     }
-    if word == "offsetof" and r.kinds[r.pos] == '(' {
-        return c_ex_offset_of(r)
-    }
-    if word == "constant_p" and r.kinds[r.pos] == '(' {
-        return c_ex_value(r, c_constant_p(r))
-    }
-    if (word == "prefetch" or word == "assume") and r.kinds[r.pos] == '(' {
-        return c_ex_ignored(r)
+    switch word {
+        "offsetof" => return c_ex_offset_of(r)
+        "constant_p" => return c_ex_value(r, c_constant_p(r))
+        "prefetch", "assume" => return c_ex_ignored(r)
+        _ => {}
     }
     k := 0
     while k < C_BUILTINS.len and C_BUILTINS[k].name != word {
         k += 1
     }
-    if k == C_BUILTINS.len or r.kinds[r.pos] != '(' {
+    if k == C_BUILTINS.len {
         return c_unknown_name(r, id)
     }
     x := C_BUILTINS[k]

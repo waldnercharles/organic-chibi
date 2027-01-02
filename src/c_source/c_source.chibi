@@ -2100,7 +2100,7 @@ fn put_instruction(s: *Source, i: u32) {
         .sqrt => {
             put_line(s, if scalar_of(c, type).bits == 64 then "v%u = sqrt(%o);" else "v%u = sqrtf(%o);", u64(i), u64(a))
         }
-        .eq, .ne, .lt, .le, .gt, .ge => {
+        .eq..=.ge => {
             if is_vector64(c, type) {
                 part := vector_name(c, type, .part = true)
                 put_line(s, "{ const %t a_ = %o, b_ = %o; v%u = CHIBI_COMPARE64(%t, %c, a_, %c, b_); }", u64(type), u64(a), u64(b), u64(i), u64(type), bitcast(u64, part.ptr), bitcast(u64, kinds.operators[kind]))

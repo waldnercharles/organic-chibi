@@ -906,14 +906,15 @@ fn c_pragma_pack(r: *CReader, from: u64, k: u32) {
             j += 1
         }
         word := (src + start)[0..j - start]
-        if word == "push" {
-            pushes = true
-        } else if word == "pop" {
-            pops = true
-        } else if word == "16" or word.len == 1 and (word[0] in .{'0', '1', '2', '4', '8'}) {
-            value = if word.len == 2 then 16 else u32(word[0] - '0')
-        } else if word.len != 0 and word != "show" and C_CLASSES[word[0]] & CC_DIGIT == 0 {
-            label = r.names.intern(word.ptr, u32(word.len))
+        switch word {
+            "push" => pushes = true
+            "pop" => pops = true
+            "0", "1", "2", "4", "8" => value = u32(word[0] - '0')
+            "16" => value = 16
+            "", "show" => {}
+            _ => if C_CLASSES[word[0]] & CC_DIGIT == 0 {
+                label = r.names.intern(word.ptr, u32(word.len))
+            }
         }
         words += u32(word.len != 0)
         j = c_skip_spaces(src, j)

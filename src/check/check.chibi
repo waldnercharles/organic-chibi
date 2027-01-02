@@ -2923,7 +2923,7 @@ fn binding_kind(c: *Checker, slot: u32) -> NodeKind {
         .for_value, .for_ref, .for_index => .for_value
         .switch_value => .switch_value
         .fn_body => .fn_body
-        .assign, .add_assign, .sub_assign, .mul_assign, .add_wrap_assign, .sub_wrap_assign, .mul_wrap_assign, .div_assign, .mod_assign, .bit_and_assign, .bit_or_assign, .bit_xor_assign, .shl_assign, .shr_assign, .or_else_target, .destructure_assign => if slot_at(c, slot).name != .none then .context else .none
+        .assign..=.shr_assign, .or_else_target, .destructure_assign => if slot_at(c, slot).name != .none then .context else .none
         _ => .none
     }
 }
@@ -6526,22 +6526,11 @@ fn unify(c: *Checker, file: u32, token: u32, a: *Operand, b: *Operand) -> TypeId
     return unify_vector(c, file, token, a, b)
 }
 
-fn applies(c: *Checker, cls: kinds.OpClass, type: TypeId) -> bool {
-    switch cls {
-        .arith, .compare => {
-            return is_number(c, type)
-        }
-        .int, .shift => {
-            return is_int(c, type)
-        }
-        .equality => {
-            return is_scalar(c, type) and type != .cstring and type != c.types[TypeId.cstring].optional
-        }
-        _ => {
-            assert(false)
-            return false
-        }
-    }
+fn applies(c: *Checker, cls: kinds.OpClass, type: TypeId) -> bool => switch cls {
+    .arith, .compare => is_number(c, type)
+    .int, .shift => is_int(c, type)
+    .equality => is_scalar(c, type) and type != .cstring and type != c.types[TypeId.cstring].optional
+    _ => assert(false)
 }
 
 fn wrap(c: *Checker, v: u32, type: TypeId) -> u32 {
@@ -14384,7 +14373,7 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
         .top_bits => {
             return call_top_bits(c, file, token, first_arg, nargs)
         }
-        .eq, .ne, .lt, .le, .gt, .ge => {
+        .eq..=.ge => {
             return compare_lanes(c, file, token, name, first_arg, nargs)
         }
         .select => {
@@ -14399,7 +14388,7 @@ fn insert_receiver(c: *Checker, file: u32, node: u32, r: Receiver, first_arg: in
         .parse => {
             return call_parse(c, file, token, first_arg, nargs)
         }
-        .fields, .kind, .type_name, .elem, .find, .ident, .number_form, .fixed_count => {
+        .fields..=.fixed_count => {
             return call_meta(c, file, node, token, name, first_arg, nargs)
         }
         _ => {}
@@ -24848,10 +24837,7 @@ fn same_param_types(c: *Checker, a: TypeId, b: TypeId) -> bool {
         .var => {
             return global_place(c, file, node, decl)
         }
-        _ => {
-            assert(false)
-            return poison
-        }
+        _ => assert(false)
     }
 }
 
@@ -26130,7 +26116,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         outside_value(c, decl, file, i)
                     }
                 }
-                .slice, .slice_inclusive, .slice_from, .slice_to, .slice_to_inclusive, .slice_count => {
+                .slice..=.slice_count => {
                     if inside {
                         base_token := c.stack[c.stack.len - u32(node_arity[kind])].token
                         v := slice_range(c, file, i, kind)
@@ -26243,7 +26229,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                         outside_value(c, decl, file, i)
                     }
                 }
-                .mul, .mul_wrap, .div, .mod, .shl, .shr, .bit_and, .add, .sub, .add_wrap, .sub_wrap, .bit_or, .bit_xor, .eq, .ne, .lt, .le, .gt, .ge => {
+                .mul..=.bit_xor, .eq..=.ge => {
                     b := pop(c)
                     a := pop(c)
                     if kind in .{.shl, .shr} and a.type == .untyped_int and !is_constant(b) {
@@ -26477,7 +26463,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     mark_line(c, token)
                     push(c, token, OPERAND_STMT, 0)
                 }
-                .assign, .add_assign, .sub_assign, .mul_assign, .add_wrap_assign, .sub_wrap_assign, .mul_wrap_assign, .div_assign, .mod_assign, .bit_and_assign, .bit_or_assign, .bit_xor_assign, .shl_assign, .shr_assign => {
+                .assign..=.shr_assign => {
                     assign(c, file, i, token, kind)
                     mark_line(c, token)
                 }
@@ -26497,7 +26483,7 @@ fn walk(c: *Checker, decl: u32, begin: u32, end: u32) {
                     return_by_tail(c, file, token)
                     mark_line(c, token)
                 }
-                .break, .break_label, .break_value, .continue, .continue_label, .continue_value => {
+                .break..=.continue_value => {
                     jump(c, file, token, kind)
                     mark_line(c, token)
                 }
@@ -30126,7 +30112,6 @@ fn holds_inputs(c: *Checker, g: *SetGraph, members: [*]u32, n: u32, components: 
         }
     }
     assert(false)
-    return c.set_inputs[0]
 }
 
 @noinline fn check_set_fit(c: *Checker, file: u32, token: u32, g: *SetGraph, fit: SetFit) {
@@ -32162,7 +32147,7 @@ fn print_function(out: *Writer, c: *Checker, fn_: *ir.IrFunc) {
                     out.write(", apart")
                 }
             }
-            .unset, .zero, .neg, .neg_wrap, .not, .bit_not, .trailing_zeros, .leading_zeros, .count_ones, .abs, .sqrt, .floor, .ceil, .trunc, .round, .convert, .narrow, .truncate, .bitcast, .splat, .top_bits => {
+            .unset, .zero, .neg..=.round, .convert..=.bitcast, .splat, .top_bits => {
                 out.write_byte(' ')
                 print_type(out, c, type)
                 out.write_byte(' ')

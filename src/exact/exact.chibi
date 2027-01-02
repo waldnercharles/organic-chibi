@@ -789,10 +789,7 @@ fn bitwise(r: *Mag, op: kinds.ExactOp, a: *Mag, as: bool, b: *Mag, bs: bool) -> 
                 mag_add(&rn, &y, &one)
             }
         }
-        _ => {
-            assert(false)
-            return ZERO
-        }
+        _ => assert(false)
     }
 
     return finish(e, &rn, &rd, rs, limit, status)

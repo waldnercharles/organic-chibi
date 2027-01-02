@@ -1360,7 +1360,7 @@ fn fetch_part(e: *Emit, x: u32, scratch: u5) -> u5 {
             release_pack(e, a)
             target.top_bits_kernel(e, u32(t.scale), r, result(e, i, e.info[e.c.top_bits_type(type)]))
         }
-        .add, .sub, .mul, .div, .min, .max, .and, .or, .xor, .eq, .ne, .lt, .le, .gt, .ge => {
+        .add..=.div, .and..=.max, .eq..=.ge => {
             ra := fetch_pack(e, a, target.FLOAT_SCRATCH)
             rb := fetch_pack(e, b, target.FLOAT_SCRATCH2)
             release_pack(e, a)
@@ -2125,10 +2125,10 @@ fn emit_function(e: *Emit, fn_: *ir.IrFunc, n: *Native) -> u32 {
                 .trailing_zeros, .leading_zeros, .count_ones => {
                     target.count_bits(e, i, kind, type, a)
                 }
-                .abs, .sqrt, .floor, .ceil, .trunc, .round => {
+                .abs..=.round => {
                     target.select_float_unary(e, i, kind, type, a)
                 }
-                .eq, .ne, .lt, .le, .gt, .ge => {
+                .eq..=.ge => {
                     target.compare(e, i, kind, type, a, b)
                 }
                 .add_overflows, .sub_overflows, .mul_overflows => {
