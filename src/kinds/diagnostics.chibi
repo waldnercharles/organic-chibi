@@ -564,6 +564,9 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "arm_range", "a range in an arm takes integers or members of an enum, not `%U`%h" },
     .{ "arm_constant", "an arm takes only constants; compare with other values in an `if`, as in `if x == y { … }`" },
     .{ "nil_renamed", "%q here, because the assignment at %l may change the flag that stands for the check; check it again here" },
+    .{ "nil_later_call_at", "%q when this deferred code runs, because the call to `%L` at %l may change it at %o; check it here, or copy the value to a local before the `defer`" },
+    .{ "nil_later_call", "%q when this deferred code runs, because the call to `%O` at %l may have changed it; check it here, or copy the value to a local before the `defer`" },
+    .{ "nil_later_assign", "%q when this deferred code runs, because the assignment at %l may have changed it; check it here, or copy the value to a local before the `defer`" },
 ]
 
 pub enum DiagnosticKind: u16 {

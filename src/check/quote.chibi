@@ -448,14 +448,14 @@ fn code_entry(c: *Checker, handle: u32, node: u32) -> u32 {
     return if lo < v.first + v.count and c.code_entries[lo].node == node then lo else NO_SLOT
 }
 
-fn is_hidden(c: *Checker, slot: u32) -> bool {
+fn is_hidden(c: *Checker, key: u32) -> bool {
     for k in c.body.defers..c.defers.len {
         if !c.defers[k].open {
             continue
         }
         for i in c.defers[k].facts..c.facts.len {
-            if c.facts[i] & ~u32(FACT_DROPPED) == slot {
-                return c.facts[i] != slot
+            if c.facts[i] & ~u32(FACT_DROPPED) == key {
+                return c.facts[i] != key
             }
         }
         return false
@@ -488,13 +488,13 @@ fn is_hidden(c: *Checker, slot: u32) -> bool {
         }
         state := narrow_state(c, slot)
         if next == .addr {
-            if state.* == NARROW_ON or c.body.depth != 0 and state.* in .{NARROW_WAS, NARROW_FOLLOWED} {
+            loops := c.body.depth != 0 and state.* in .{NARROW_WAS, NARROW_FOLLOWED}
+            if state.* == NARROW_ON or loops or state.* < NARROW_NEVER and deferred_relies(c, slot) {
                 report(c, file, f.nodes.tokens[i - 1], .code_address, u32(slot_at(c, slot).name))
-            } else {
-                state.* = NARROW_NEVER
             }
+            state.* = NARROW_NEVER
         } else if c.body.depth != 0 {
-            relied := if state.* == NARROW_FOLLOWED then loop_relies(c, slot_cell(c, slot)) else state.* == NARROW_ON or is_hidden(c, slot)
+            relied := state.* == NARROW_ON or is_hidden(c, slot) or state.* == NARROW_FOLLOWED and loop_relies(c, slot_cell(c, slot))
             if relied {
                 report_name(c, file, f.nodes.tokens[i - 1], .code_narrowed, slot_at(c, slot).name)
             }
@@ -585,11 +585,6 @@ fn is_parsed(c: *Checker) -> bool {
     label := c.body.placed_label
     placing := c.placing
     after := if v.kind == .expr and parent != 0 then kinds[parent] else NodeKind.none
-    if in_body(c) {
-        check_placed_writes(c, v.file, v.begin, v.end, after)
-        scan_placed(c, v.file, v.begin, v.end)
-    }
-
     foreign := v.file != file and in_body(c)
     if foreign {
         mark_slot_file(c, v.file)
@@ -601,6 +596,11 @@ fn is_parsed(c: *Checker) -> bool {
     c.codes[handle - 1].outer = placing
     c.sites.push(Site.{ .file = file, .token = token, .last = last, .code = handle, .owner = root_owner(&c.body) })
     c.place_depth += 1
+    if in_body(c) {
+        check_placed_writes(c, v.file, v.begin, v.end, after)
+        scan_placed(c, v.file, v.begin, v.end)
+    }
+
     enter_file(c, v.file)
     if v.kind == .expr {
         c.body.kinds = placed_kinds(c, v, after)

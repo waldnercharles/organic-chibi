@@ -1556,6 +1556,25 @@ fn lose_outside(c: *Checker, start: u32, first: u32, n: u32) {
     c.body.exposes = true
 }
 
+fn deferred_relies(c: *Checker, slot: u32) -> bool {
+    for &d in c.defers[c.body.defers..] {
+        read := false
+        changed := false
+
+        for op in c.defer_code.ops[d.first:d.count] {
+            if op.kind in .{.load, .addr, .store} and op.a == slot {
+                if changed {
+                    return true
+                }
+                read = true
+            }
+            writes := op.kind in .store_at..=.zero or op.kind in .{.call, .call_c, .call_value, .loop}
+            changed = changed or read and writes
+        }
+    }
+    return false
+}
+
 fn expose_slot(c: *Checker, slot: u32, token: u32, whole: bool = false) {
     type := slot_at(c, slot).type
     inside := is_memory_optional(c, type)
@@ -1563,8 +1582,9 @@ fn expose_slot(c: *Checker, slot: u32, token: u32, whole: bool = false) {
     slot_at(c, slot).weight = ir.WEIGHT_ADDRESSED
     if whole and (inside or c.types[type].kind == .optional) {
         state := narrow_state(c, slot)
-        if state.* == NARROW_ON or state.* < NARROW_FOLLOWED and c.body.depth != 0 and is_hidden(c, slot) {
-            report_name(c, c.body.file, token, .code_narrowed, slot_at(c, slot).name)
+        hidden := state.* < NARROW_NEVER and c.body.depth != 0 and is_hidden(c, slot)
+        if state.* == NARROW_ON or hidden or state.* < NARROW_NEVER and deferred_relies(c, slot) {
+            report(c, c.body.file, token, .code_address, u32(slot_at(c, slot).name))
         }
         first = state.* != NARROW_SHARED
         state.* = NARROW_SHARED
@@ -1679,7 +1699,9 @@ fn is_followed(c: *Checker, x_in: u32) -> bool {
     while c.cells[x].kind == .copied {
         x = c.marks[find_read(c, c.cells[x].b)].cell
     }
-    return c.cells[x].kind == .slot and narrow_state(c, c.cells[x].a).* == NARROW_FOLLOWED
+    slot := c.cells[x].a
+    followed := c.cells[x].kind == .slot and narrow_state(c, slot).* == NARROW_FOLLOWED
+    return followed and !is_hidden(c, slot) and !is_hidden(c, FACT_CELL | x)
 }
 
 fn is_late(c: *Checker, o: Operand) -> bool {

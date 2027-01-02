@@ -3748,11 +3748,34 @@ fn learn_value(c: *Checker, key: u32) {
 }
 
 @noinline fn hide_facts(c: *Checker) {
-    for k in c.body.facts..c.facts.len {
-        if c.facts[k] < FACT_DROPPED {
-            drop_narrow(c, c.facts[k])
+    k := u32(c.facts.len)
+    while k > c.body.facts {
+        k -= 1
+        key := c.facts[k]
+        plain := key < FACT_CELL
+        if key >= FACT_DROPPED or is_lasting(key) or !is_narrowed(c, key) {
+            continue
+        }
+
+        drop_narrow(c, key)
+        full := c.body.lasting >= MOST_KNOWN
+        if plain and !full {
+            narrow_state(c, key).* = NARROW_FOLLOWED
+            narrow(c, FACT_CELL | FACT_LASTING | slot_cell(c, key))
+        } else if full and !plain {
+            drop_narrow(c, lasting_key(key))
         }
     }
+}
+
+@noinline fn show_facts(c: *Checker, mark: u32) {
+    for fact in c.facts[mark..] {
+        slot := fact & ~u32(FACT_DROPPED)
+        if slot < FACT_CELL and narrow_state(c, slot).* == NARROW_FOLLOWED {
+            narrow_state(c, slot).* = NARROW_OFF
+        }
+    }
+    rewind_facts(c, mark)
 }
 
 @noinline fn rely_shared(c: *Checker, slot: u32, flagged: bool, at: u32, token: u32) {
@@ -20402,13 +20425,31 @@ fn copy_list(c: *Checker, d: *Defer, shift: u32, list: u32, n: u32, lo: u32, hi:
     return to - c.body.first_extra
 }
 
+fn hand_over(c: *Checker, x: u32, at: u32) {
+    cell := &c.cells[x]
+    if cell.kind != .slot or narrow_state(c, cell.a).* >= NARROW_FOLLOWED {
+        keep_certain(c, x, at)
+    } else if is_narrowed(c, cell.a) {
+        add_mark(c, .checked, x, at)
+    } else {
+        add_mark(c, .forgotten, x, at, if cell.ended_file == c.body.file then cell.ended_token else 0, cell.ended_by)
+    }
+}
+
 fn copy_marks(c: *Checker, d: *Defer, shift: u32) {
+    for mark in c.defer_marks[d.first_mark:d.nmarks] {
+        if mark.kind == .used {
+            hand_over(c, mark.cell, before_op(d.origin + shift))
+        }
+    }
+
     for k in d.first_mark..d.first_mark + d.nmarks {
         mark := c.defer_marks[k]
         if mark.kind == .forgotten and c.cells[mark.cell].lasting {
             continue
         }
         mark.at += 2 * shift
+        mark.by = if mark.kind == .used then .deferred else mark.by
         c.marks.push(mark)
     }
 }
@@ -20549,7 +20590,7 @@ fn store_caught(c: *Checker, d: *Defer, code: u32) {
 
 fn forget_deferred(c: *Checker, d: *Defer) {
     for mark in c.defer_marks[d.first_mark:d.nmarks] {
-        if mark.kind in .{.checked, .restored, .stored, .taken, .named} {
+        if mark.kind in .{.checked, .restored, .stored, .given, .taken, .named} {
             forget_place(c, mark.cell)
         }
     }
@@ -23285,7 +23326,7 @@ fn catch_runs(c: *Checker, file: u32, token: u32) -> bool {
     c.tests.resize(d.tests)
     d.ndrops = u32(c.defer_drops.len) - d.drops
     if c.facts.len != d.facts {
-        rewind_facts(c, d.facts)
+        show_facts(c, d.facts)
     }
 
     root := c.files[file].nodes.kinds[node - 1]

@@ -1521,6 +1521,19 @@ fn trace_read(e: *Effects, x: Chunk, f: u32, at: u32) -> u32 {
     return u32(bits.trailing_zeros(place))
 }
 
+@cold fn explain_later(d: *Diagnostic) {
+    if d.arg2 <= d.token {
+        return
+    }
+    if d.kind in .{.nil_call_at, .nil_call_at_loop} {
+        d.kind = .nil_later_call_at
+    } else if d.kind in .{.nil_call, .nil_call_loop} {
+        d.kind = .nil_later_call
+    } else if d.kind in .{.nil_assign, .nil_assign_loop, .nil_defer, .nil_defer_loop} {
+        d.kind = .nil_later_assign
+    }
+}
+
 @noinline fn report_changed(e: *Effects, x: Chunk, f: u32, at: u32) {
     c := e.c
     body := c.watched.bodies[x.body]
@@ -1544,6 +1557,9 @@ fn trace_read(e: *Effects, x: Chunk, f: u32, at: u32) -> u32 {
 
     e.explained += 1
     explain_changed(e, x, f, trace_read(e, x, f, at))
+    if m.by == .deferred {
+        explain_later(&c.diags[c.diags.len - 1])
+    }
 }
 
 fn judge_chunk(e: *Effects, x: Chunk) {

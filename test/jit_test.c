@@ -14600,6 +14600,49 @@ TEST_CASE(named_checks)
     return true;
 }
 
+static const char *const DEFERRED_READ_FUNCTIONS[] = { "dc_plain", "dc_number", "dc_pair", "dc_list", "dc_field", "dc_union", "dc_overload", "dc_loop", "dc_walk", "dc_placed", "dc_failed", "dc_exits", "dc_followed" };
+
+static const CallCase DEFERRED_READ_CASES[] = {
+    { "dc_plain", 1, 3, 3972, 0 }, { "dc_plain", 0, 3, 2050, 0 }, { "dc_plain", 1, 2, 3940, 0 },
+    { "dc_plain", 1, 4, 3908, 0 }, { "dc_number", 1, 3, 102, 0 }, { "dc_number", 0, 3, 0, 0 },
+    { "dc_number", 1, 2, 68, 0 }, { "dc_number", 1, 4, 12, 0 }, { "dc_pair", 1, 3, 89, 0 },
+    { "dc_pair", 1, 2, 57, 0 }, { "dc_pair", 1, 4, 121, 0 }, { "dc_pair", 1, 1, 0, 0 },
+    { "dc_list", 1, 3, 62628, 0 }, { "dc_list", 1, 2, 115502756, 0 }, { "dc_list", 1, 4, 63590, 0 },
+    { "dc_list", -1, 3, 0, 0 }, { "dc_field", 1, 3, 37, 0 }, { "dc_field", 1, 2, 101, 0 },
+    { "dc_field", -1, 3, 0, 0 }, { "dc_field", 0, 2, 69, 0 }, { "dc_union", 1, 3, 132, 0 },
+    { "dc_union", 0, 3, 0, 0 }, { "dc_union", 1, 2, 99, 0 }, { "dc_union", 1, 4, 165, 0 },
+    { "dc_overload", 1, 3, 2961312, 0 }, { "dc_overload", 0, 3, 2960320, 0 },
+    { "dc_overload", 2, 3, 2962304, 0 }, { "dc_overload", -1, 3, 99, 0 }, { "dc_loop", 1, 3, 1115786, 0 },
+    { "dc_loop", 0, 3, 88780113037, 0 }, { "dc_loop", 2, 3, 3, 0 }, { "dc_loop", 1, 1, 35993, 0 },
+    { "dc_walk", 1, 3, 2096, 0 }, { "dc_walk", 0, 3, 31887, 0 }, { "dc_walk", 1, 2, 3057, 0 },
+    { "dc_walk", 1, 4, 2065, 0 }, { "dc_placed", 1, 3, 121400, 0 }, { "dc_placed", 1, 2, 91608, 0 },
+    { "dc_placed", 1, 4, 0, 0 }, { "dc_placed", 1, 1, 61816, 0 }, { "dc_failed", 1, 3, 748, 0 },
+    { "dc_failed", 1, 2, 716, 0 }, { "dc_failed", 1, 4, 21699, 0 }, { "dc_failed", -1, 3, 1099511627775, 0 },
+    { "dc_exits", 1, 3, 460027029556, 0 }, { "dc_exits", 0, 3, 729694860077, 0 },
+    { "dc_exits", 1, 2, 85775815753, 0 }, { "dc_exits", 2, 3, 291538014957, 0 },
+    { "dc_followed", 1, 3, 1879131, 0 }, { "dc_followed", 0, 3, 955610, 0 },
+    { "dc_followed", 1, 2, 1888741, 0 }, { "dc_followed", 1, 4, 58244664, 0 },
+};
+
+TEST_CASE(deferred_reads)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, DEFERRED_READS));
+    for (size_t k = 0; k < sizeof DEFERRED_READ_CASES / sizeof DEFERRED_READ_CASES[0]; k++) {
+        CallCase t = DEFERRED_READ_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, DEFERRED_READ_FUNCTIONS, sizeof DEFERRED_READ_FUNCTIONS / sizeof DEFERRED_READ_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -14735,6 +14778,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(deferred_reads);
     RUN_TEST_CASE(named_checks);
     RUN_TEST_CASE(never_returns);
     RUN_TEST_CASE(text_arms);
