@@ -200,6 +200,7 @@ const FACT_REGION := 0xFFFFFFFF
 
 const PATH_ENDED := 0x80000000
 const NO_TEST := 0xFFFFFFFF
+const TESTS_DECIDED := 0x80000000
 
 const LOCAL_ADDRESSED := 0x80000000
 const LOCAL_INSIDE := 0x40000000
@@ -14533,9 +14534,26 @@ fn push_leaf(c: *Checker, test: u32, flip: u32) -> u32 {
     return 2
 }
 
-fn cond_tests(c: *Checker, cond: Operand) -> u32 {
-    if cond.type != .bool or is_constant(cond) {
+@noinline fn decided_tests(c: *Checker, cond: Operand, at: u32) -> u32 {
+    n := u32(c.tests.len)
+    if n < c.body.tests + 2 or c.tests[n - 1] != TESTS_DECIDED | at {
         return 0
+    }
+
+    count := c.tests[n - 2]
+    never := u32(c.exacts.sign(value_of(cond)) == 0)
+    for &test in c.tests[n - 2 - count:count] {
+        test.* = test.* & ~u32(1) | never
+    }
+    return count
+}
+
+fn cond_tests(c: *Checker, cond: Operand) -> u32 {
+    if cond.type != .bool {
+        return 0
+    }
+    if is_constant(cond) {
+        return decided_tests(c, cond, next_op(c))
     }
     code := c.body.code
     at := value_of(cond)
@@ -14567,6 +14585,9 @@ fn tests_cell(key: u32) -> bool {
 
 fn mark_test(c: *Checker, key: u32, at: u32) -> bool {
     checks := key >= FACT_CELL and !is_lasting(key) and (key & FACT_SURE != 0 or !takes_sure(c, key))
+    if at == NO_SLOT {
+        return checks
+    }
     if checks or is_lasting(key) {
         add_mark(c, if checks then MarkKind.checked else .restored, key & FACT_INDEX, at)
     }
@@ -14647,6 +14668,17 @@ fn known_left(c: *Checker, mark: u32, key: u32) -> bool {
     join_right(c, mark, first, reaches)
 }
 
+fn checks_again(c: *Checker, x: u32, when: u32, first: u32, count: u32) -> bool {
+    certain := FACT_CELL | x | (if takes_sure(c, FACT_CELL | x) then u32(FACT_SURE) else 0)
+    lasting := FACT_CELL | FACT_LASTING | x
+    for test in c.tests[first:count] {
+        if test == certain << 1 | when or test == lasting << 1 | when {
+            return true
+        }
+    }
+    return false
+}
+
 fn carry_lasting(c: *Checker, x: u32, when: u32, at: u32) {
     key := FACT_CELL | FACT_LASTING | x
     if is_narrowed(c, key) and !is_certain(c, x) {
@@ -14657,7 +14689,9 @@ fn carry_lasting(c: *Checker, x: u32, when: u32, at: u32) {
 
 @noinline fn narrow_logical(c: *Checker, kind: NodeKind, b: Operand, r: Operand, tested: bool, reaches: bool) {
     when := u32(kind == .and)
-    count := cond_tests(c, b)
+    decided := is_constant(r)
+    last := if decided then next_op(c) else value_of(r) - when
+    count := if is_constant(b) then decided_tests(c, b, last) else cond_tests(c, b)
     first := if count != 0 then u32(c.tests.len) - 2 - count else u32(c.tests.len)
     mark := if tested then last_region(c) else u32(c.facts.len)
     n := first
@@ -14670,9 +14704,10 @@ fn carry_lasting(c: *Checker, x: u32, when: u32, at: u32) {
     c.tests.resize(n)
 
     if tested {
+        checked := n - first
         for k in mark..c.facts.len {
             key := c.facts[k]
-            if key >= FACT_DROPPED {
+            if key >= FACT_DROPPED or key >= FACT_CELL and checks_again(c, key & FACT_INDEX, when, first, checked) {
                 continue
             }
             if key < FACT_CELL or key & FACT_LASTING == 0 {
@@ -14683,7 +14718,7 @@ fn carry_lasting(c: *Checker, x: u32, when: u32, at: u32) {
                 }
             }
             if tests_cell(key) or key >= FACT_CELL and key & FACT_LASTING != 0 and c.facts[k - 1] != key ^ FACT_LASTING {
-                carry_lasting(c, key & FACT_INDEX, when, before_op(value_of(r) - when))
+                carry_lasting(c, key & FACT_INDEX, when, before_op(last))
             }
         }
         join_logical(c, mark, reaches)
@@ -14692,7 +14727,7 @@ fn carry_lasting(c: *Checker, x: u32, when: u32, at: u32) {
         return
     }
     push_test(c, u32(c.tests.len) - first)
-    push_test(c, value_of(r))
+    push_test(c, if decided then TESTS_DECIDED else value_of(r))
 }
 
 fn push_branch(c: *Checker, kind: NodeKind, mode: u32) {
@@ -14704,6 +14739,17 @@ fn pop_branch(c: *Checker, reaches: bool = true) -> u32 {
     c.body.reachable = reaches
     leave_part(c, branch.token & BRANCH_REACHED != 0)
     return branch.operand.ref
+}
+
+@noinline fn skip_right(c: *Checker, kind: NodeKind, a: Operand) -> u32 {
+    count := if c.body.narrows then cond_tests(c, a) else 0
+    emit(c, .if, .a = ir_const(c, .bool, 0))
+    if count == 0 {
+        return SHORT_SKIP
+    }
+    push_fact(c, FACT_REGION)
+    narrow_tests(c, count, u32(kind == .and_left), before_op(next_op(c)))
+    return SHORT_SKIP_TESTED
 }
 
 fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
@@ -14718,10 +14764,7 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
     if a.type == .bool and in_body(c) {
         if is_constant(a) {
             decides := (c.exacts.sign(value_of(a)) == 0) == (kind == .and_left)
-            mode = if decides then SHORT_SKIP else SHORT_PASS
-            if decides {
-                emit(c, .if, .a = ir_const(c, .bool, 0))
-            }
+            mode = if decides then skip_right(c, kind, a) else SHORT_PASS
         } else {
             emit(c, .if, .bool, value_of(a))
             if kind == .or_left {
@@ -14741,12 +14784,16 @@ fn logical_left(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind) {
         return b
     }
     if mode >= SHORT_SKIP {
+        if c.body.narrows {
+            narrow_logical(c, kind, b, a, mode == SHORT_SKIP_TESTED, reaches)
+        }
         if b.type != .none and !is_constant(b) {
             emit(c, .drop, .a = value_of(b))
         }
         emit(c, .end)
-        if mode == SHORT_SKIP_TESTED {
-            join_right(c, last_region(c), u32(c.paths.len), reaches)
+        n := c.tests.len
+        if n != int(c.body.tests) and c.tests[n - 1] == TESTS_DECIDED {
+            c.tests[n - 1] |= next_op(c)
         }
         return a
     }
@@ -22259,14 +22306,14 @@ fn write_case(list: [*]u32, k: u32, lo: u64, hi: u64, arm: u32) {
     return r
 }
 
-@noinline fn narrow_then(c: *Checker, cond: Operand) -> u32 {
+@noinline fn narrow_then(c: *Checker, cond: Operand, always: bool = false) -> u32 {
     count := cond_tests(c, cond)
     if count == 0 {
         return 0
     }
 
     if_ := next_op(c)
-    pending := pend_tests(c, count, 0, past_if(if_))
+    pending := pend_tests(c, count, 0, if always then NO_SLOT else past_if(if_))
     narrow_tests(c, count, 1, before_op(if_ + 1))
     return pending
 }
@@ -22558,6 +22605,7 @@ fn for_value(c: *Checker, file: u32, node: u32, token: u32, inclusive: bool) {
         lose_narrowing(c, file, cond_token)
     } else if is_constant(cond) {
         mode = if c.exacts.sign(value_of(cond)) != 0 then SHORT_SKIP else SHORT_PASS
+        pending = if c.body.narrows then narrow_then(c, cond, mode == SHORT_SKIP) else 0
         if mode == SHORT_PASS and in_body(c) {
             emit(c, .if, .a = ir_const(c, .bool, 0), .b = u32(ir.Runs.never))
         }
