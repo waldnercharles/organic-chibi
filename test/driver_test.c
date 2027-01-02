@@ -2413,7 +2413,7 @@ static const char LOST[] =
 static const char CUT_H[] =
     "_Noreturn void ct_stop(int n);\n"
     "void ct_go(int n);\n"
-    "void ct_log(long double x);\n";
+    "void ct_log(_Complex double x);\n";
 
 static const char CUT[] =
     "import \"std/c\"\n"
@@ -2482,7 +2482,7 @@ static const char NO_ENDS[] =
 static const char NO_ENDS_ERRORS[] =
     "%1$s/no_ends.chibi:1:20: can't import \"nowhere.h\": 'nowhere.h' file not found\n"
     "%1$s/no_ends.chibi:2:37: `.name` needs a function that takes a `string` and a `c.Kind` from `std/c` and returns a `string`, and `cut` isn't one\n"
-    "%1$s/no_ends.chibi:18:9: `ct_log` can't be imported from C yet: it uses `long double`\n";
+    "%1$s/no_ends.chibi:18:9: `ct_log` can't be imported from C yet: it uses a complex number\n";
 
 static const char BACK_C[] =
     "#include <stdio.h>\n"
