@@ -332,6 +332,7 @@ typedef struct
     u32 file;
     u32 token;
     u32 place;
+    u32 copy;
 } Instance;
 
 typedef struct

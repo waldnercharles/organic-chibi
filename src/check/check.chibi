@@ -333,6 +333,7 @@ struct Instance {
     file: u32,
     token: u32,
     place: u32,
+    copy: u32,
 }
 
 struct Waiting {
@@ -11831,7 +11832,7 @@ fn instance_of(c: *Checker, gen: u32, base: u32, file: u32, token: u32, first_ar
 
     depth := c.copies[maker_copy(c)].depth + 1
     inst := open_instance(c, gen)
-    s := Instance.{ .decl = inst, .generic = gen, .args = base, .nargs = n, .file = file, .token = token, .place = place_of(c, file, token) }
+    s := Instance.{ .decl = inst, .generic = gen, .args = base, .nargs = n, .file = file, .token = token, .place = place_of(c, file, token), .copy = maker_copy(c) }
     given := add_instance(c, hash, s)
     open := n != 0 and c.generic_args[base + n - 1].kind == GENERIC_OPEN
     if !open and needs_settling(c, gen, first_arg, nargs) {
@@ -28427,9 +28428,23 @@ fn live(c: *Checker, decl: u32) -> bool {
     return holds(c, d[decl].guard, d[decl].file, c.files[d[decl].file].nodes.tokens[d[decl].root])
 }
 
-@cold fn lose_names(c: *Checker, gen: u32) {
-    if !makes_names(c, gen) {
+fn runs_void(c: *Checker, gen: u32) -> bool {
+    d := &c.decls
+    f := c.files[d[gen].file]
+    token := f.nodes.tokens[d[gen].first + 1]
+    if d[gen].kind != .run or !lexer.kind_has_id(f.tokens.kinds[token]) {
+        return false
+    }
+    callee := c.named[f.tokens.ids[token]].decl
+    return d[callee].kind == .fn and d[callee].type != c.generic_fn and return_type(c, d[callee].type) == .void
+}
+
+@cold fn lose_names(c: *Checker, gen: u32, ndiags: int) {
+    if !makes_names(c, gen) or runs_void(c, gen) {
         return
+    }
+    for &d in c.diags[ndiags..c.diags.len] {
+        d.cause = if c.lost_to == 0 and d.cause == .computed then .own else d.cause
     }
     if !c.blocked {
         c.lost_to = LOST
@@ -28449,6 +28464,7 @@ fn live(c: *Checker, decl: u32) -> bool {
         return
     }
 
+    ndiags := c.diags.len
     frame := open_frame(c, gen)
     holes := c.hole_names.len
     if d[gen].copy != 0 {
@@ -28482,7 +28498,7 @@ fn live(c: *Checker, decl: u32) -> bool {
         }
     }
     if failed or c.body.names_lost {
-        lose_names(c, gen)
+        lose_names(c, gen, ndiags)
     }
     c.blocked = blocked
     restore_holes(c, holes)
@@ -30358,17 +30374,14 @@ fn keep_notes(kept: *[..]bool, open: *[..]u32, copy: u32) {
         least = if d.cause < least then d.cause else least
     }
 
-    holds: [..]bool
     notes: [..]u32
     next: [..]u32
     open: [..]u32
     defer {
-        holds.free()
         notes.free()
         next.free()
         open.free()
     }
-    holds.resize(c.copies.len)
     notes.resize(c.copies.len)
     next.resize(c.diags.len)
 
@@ -30387,11 +30400,6 @@ fn keep_notes(kept: *[..]bool, open: *[..]u32, copy: u32) {
             continue
         }
 
-        at := d.copy
-        while !holds[at] {
-            holds[at] = true
-            at = c.copies[at].parent
-        }
         if note {
             next[k] = notes[d.arg2]
             notes[d.arg2] = u32(k) + 1
@@ -30400,11 +30408,6 @@ fn keep_notes(kept: *[..]bool, open: *[..]u32, copy: u32) {
         }
     }
 
-    for first, copy in notes {
-        if first != 0 and !holds[copy] {
-            keep_notes(kept, &open, u32(copy))
-        }
-    }
     while open.len != 0 {
         copy := open.pop()
         keep_notes(kept, &open, c.copies[copy].parent)
@@ -30786,7 +30789,9 @@ fn has_failed(c: *Checker, decl: u32) -> bool {
     for s in c.instances {
         if s.decl != 0 and has_failed(c, s.decl) {
             report(c, s.file, s.token, .instance_errors, u32(d[s.decl].name), d[s.decl].copy)
-            c.diags[c.diags.len - 1].placed = s.place
+            note := &c.diags[c.diags.len - 1]
+            note.placed = s.place
+            note.copy = s.copy
         }
     }
 }
