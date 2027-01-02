@@ -966,8 +966,8 @@ fn leave_region(h: *Hoist, i: u32) {
 }
 
 fn jump_out(h: *Hoist, target: u32) {
-    k := u32(h.open.len)
-    while k > 0 and h.open[k - 1].opener != target {
+    k := min(h.blocked, u32(h.open.len))
+    while k > 0 and h.open[k - 1].opener > target {
         k -= 1
     }
     h.blocked = min(h.blocked, k)

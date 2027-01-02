@@ -395,7 +395,7 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "unknown_enum", "the enum of `.%n` isn't known here%h" },
     .{ "not_enum_value", "%v is not the value of a member of `%U`" },
     .{ "no_zero_member", "`%U` has no member with the value 0, so this needs a value" },
-    .{ "switch_type", "`switch` needs an integer, an enum or `bool`, found `%T`%h" },
+    .{ "switch_type", "`switch` takes an integer, a text, an enum, a union, an error, a type or a `bool`, not `%T`%h" },
     .{ "case_twice", "this value is already handled at %l" },
     .{ "empty_range", "this range is empty" },
     .{ "missing_case", "the switch doesn't handle %w; add an arm for it or a `_` arm" },
@@ -561,6 +561,8 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "placed_error_far", "the code that this `$` places has an error at %o" },
     .{ "placed_errors_far", "the code that this `$` places has %c errors, the first at %o" },
     .{ "placed_often", "other `$`s place this code with the same error: %c" },
+    .{ "arm_range", "a range in an arm takes integers or members of an enum, not `%U`%h" },
+    .{ "arm_constant", "an arm takes only constants; compare with other values in an `if`, as in `if x == y { … }`" },
 ]
 
 pub enum DiagnosticKind: u16 {

@@ -247,6 +247,12 @@ fn write_value(out: *Writer, c: *Checker, f: *ParsedFile, token: u32) {
     }
 }
 
+fn write_target(out: *Writer, c: *Checker, f: *ParsedFile, pointer: u32) {
+    out.write("; `")
+    print_token(out, c, f, pointer)
+    out.write(".*` is what it points to")
+}
+
 fn write_cast(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, type: TypeId) {
     out.write(", as in `")
     print_type(out, c, type)
@@ -262,7 +268,7 @@ fn advise_text(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: Type
         out.write("; `format(\"{}{}\", a, b)` joins texts")
     } else if other == .u8 {
         out.write("; a single character stands in single quotes, as in `'a'`")
-    } else if kind == .char {
+    } else if kind == .char or is_text(to) and names_arm(f, token) {
         out.write("; a text stands in double quotes")
     } else if to == .cstring and !joins(kind) {
         out.write("; `cstring(format(\"{}\\0\", x).ptr)` makes a text for C")
@@ -322,9 +328,7 @@ fn advise_pointer(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: T
     } else if leads_to == from and is_struct(c, from) {
         out.write("; `c_heap.new(…)` makes a place for it and points there")
     } else if comes_from == to and named {
-        out.write("; `")
-        print_token(out, c, f, token)
-        out.write(".*` is what it points to")
+        write_target(out, c, f, token)
     } else if is_number(c, from) and is_number(c, leads_to) and !joins(kinds[token]) and kind_before(f, token) != .eq {
         out.write("; a pointer leads to a place such as a variable `n`, as in `&n`")
     } else if is_number(c, from) and is_number(c, leads_to) or is_number(c, to) and is_number(c, comes_from) {
@@ -436,6 +440,12 @@ fn advise_result(out: *Writer, c: *Checker, decl: u32, type: TypeId) {
     }
 }
 
+fn write_c_text(out: *Writer, c: *Checker, f: *ParsedFile, token: u32) {
+    out.write("; `[*]u8(")
+    write_value(out, c, f, token)
+    out.write(")[0:n]` is a text of its first `n` bytes")
+}
+
 fn advise_mix(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to_in: TypeId, decl: u32) {
     kind := f.tokens.kinds[token]
     to := if joins(kind) then to_in else without_nil(c, to_in)
@@ -446,9 +456,7 @@ fn advise_mix(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeI
         write_value(out, c, f, token)
         out.write(").ptr)`")
     } else if to == .string and from == .cstring {
-        out.write("; `[*]u8(")
-        write_value(out, c, f, token)
-        out.write(")[0:n]` is a text of its first `n` bytes")
+        write_c_text(out, c, f, token)
     } else if c.types[to].kind == .enum or c.types[from].kind == .enum {
         advise_enum(out, c, f, token, from, to)
     } else if to == .bool and is_number(c, from) and !joins(kind) {
@@ -772,9 +780,7 @@ fn explain_parts(out: *Writer, c: *Checker, from_in: TypeId, to_in: TypeId) -> b
 fn advise_conversion(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, from: TypeId, to: TypeId) {
     points_to := if c.types[from].kind == .pointer then TypeId(c.types[from].arg0) else .none
     if points_to != .none and names_value(f, token) and is_storable(c, points_to) and same_parts(c, points_to, to) {
-        out.write("; `")
-        print_token(out, c, f, token)
-        out.write(".*` is what it points to")
+        write_target(out, c, f, token)
     } else if c.types[from].kind == .enum and c.types[to].kind == .enum {
         out.write("; `")
         print_user_type(out, c, to)
@@ -864,6 +870,18 @@ fn returns_elsewhere(c: *Checker, decl: u32) -> bool {
     return false
 }
 
+fn advise_subject(out: *Writer, c: *Checker, f: *ParsedFile, token: u32, type: TypeId) {
+    if type == .cstring {
+        write_c_text(out, c, f, token)
+    } else if c.types[type].kind == .pointer and names_value(f, token) and chooses_arm(c, TypeId(c.types[type].arg0)) {
+        write_target(out, c, f, token)
+    } else if is_float(c, type) {
+        out.write("; compare it in an `if`, as in `if ")
+        write_value(out, c, f, token)
+        out.write(" < 1 { … }`")
+    }
+}
+
 fn write_advice(out: *Writer, c: *Checker, d: *Diagnostic) {
     f := c.files[d.file]
     kinds := f.tokens.kinds
@@ -894,9 +912,10 @@ fn write_advice(out: *Writer, c: *Checker, d: *Diagnostic) {
             }
         }
         .number_condition => advise_nil(out, c, f, token)
-        .switch_type => {
-            if is_text(TypeId(d.arg)) {
-                out.write("; compare texts with `==`, as in `if word == \"heal\" { … } else if …`")
+        .switch_type => advise_subject(out, c, f, token, TypeId(d.arg))
+        .arm_range => {
+            if TypeId(d.arg2) == .string {
+                out.write("; list the texts, as in `\"axe\", \"bow\" => …`")
             }
         }
         .member_value => advise_member_value(out, c, f, token, NameId(d.arg))

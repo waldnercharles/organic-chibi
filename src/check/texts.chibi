@@ -1,0 +1,241 @@
+package check
+
+import "../ir"
+import "../kinds"
+
+const WORD_BYTES: i64 = 8
+
+fn text_of(c: *Checker, label: CaseRange) -> []u8 {
+    return constant_bytes(c, Operand.{ .type = .untyped_string, .ref = u32(label.lo) })
+}
+
+@noinline fn add_text(c: *Checker, file: u32, token: u32, o: Operand) {
+    s := top_switch(c)
+    x := if o.type == .untyped_string then o else convert(c, file, token, o, .string)
+    if x.type != .none and x.type != .untyped_string {
+        report(c, file, token, .arm_constant)
+        x = poison
+    }
+    if x.type == .none {
+        s.skipped = true
+        return
+    }
+    add_case(c, u64(x.ref), u64(c.strings[x.ref].length), token)
+}
+
+fn text_before(c: *Checker, a: CaseRange, b: CaseRange) -> bool {
+    return a.hi < b.hi or a.hi == b.hi and order_bytes(text_of(c, a), text_of(c, b)) < 0
+}
+
+@noinline fn check_texts(c: *Checker, file: u32) {
+    s := top_switch(c)
+    labels := c.cases[s.first_case..]
+    sort(labels, fn(a, b) => text_before(c, a, b))
+
+    first := 0
+    twice := false
+    for k in 1..labels.len {
+        if text_of(c, labels[k]) != text_of(c, labels[first]) {
+            first = k
+            continue
+        }
+        report(c, file, labels[k].token, .case_twice, .arg2 = labels[first].token)
+        twice = true
+    }
+    if !s.skipped and s.default_arm == NO_SLOT {
+        report(c, file, s.token, .missing_cases, .arg2 = u32(TypeId.string))
+        twice = true
+    }
+    s.skipped = s.skipped or twice
+}
+
+fn arm_for_text(c: *Checker, text: []u8) -> u32 {
+    s := top_switch(c)
+    for label in c.cases[s.first_case..] {
+        if text_of(c, label) == text {
+            return label.arm
+        }
+    }
+    return s.default_arm
+}
+
+fn open_cases(c: *Checker, v: Operand, n: u32) -> u32 {
+    code := c.body.code
+    list := u32(code.extra.len)
+    x := code.extra.extend(int(2 + 5 * n)).ptr
+    x[0] = n
+    x[1] = n
+    emit(c, .switch, v.type, value_of(v), list - c.body.first_extra)
+    return list
+}
+
+fn open_case(c: *Checker, list: u32, k: u32, value: u64) {
+    write_case(c.body.code.extra.ptr + list, k, value, value, k)
+    if k != 0 {
+        emit(c, .case, .a = k)
+    }
+}
+
+fn close_cases(c: *Checker, n: u32) {
+    emit(c, .case, .a = n)
+    emit(c, .end)
+}
+
+fn load_word(c: *Checker, p: u32, n: i64) -> Operand {
+    size := piece_size(n)
+    v := load_piece(c, p, 0, size)
+    if n == size {
+        return v
+    }
+    rest := if n == 3 then 1 else size
+    type: TypeId = if n == 3 then .u32 else .u64
+    low := check_emit(c, .convert, type, value_of(v))
+    high := check_emit(c, .convert, type, value_of(load_piece(c, p, n - rest, rest)))
+    return emit_value(c, .or, type, low, check_emit(c, .shl, type, high, ir_const(c, type, u64(8 * size))))
+}
+
+fn word_of(c: *Checker, label: CaseRange, at: i64) -> u64 {
+    text := text_of(c, label)
+    size := piece_size(text.len)
+    if text.len >= WORD_BYTES or text.len == size {
+        return word_at(text, at, size)
+    }
+    rest := if text.len == 3 then 1 else size
+    return word_at(text, 0, size) | word_at(text, text.len - rest, rest) << 8 * size
+}
+
+fn first_difference(c: *Checker, first: i64, last: i64, from: i64) -> i64 {
+    a := text_of(c, c.cases[first])
+    end := a.len
+    for k in first + 1..last {
+        b := text_of(c, c.cases[k])
+        at := from
+        while at < end and a[at] == b[at] {
+            at += 1
+        }
+        end = at
+    }
+    return end
+}
+
+fn rest_equals(c: *Checker, file: u32, token: u32, p: u32, label: CaseRange, from: i64) -> Operand {
+    text := text_of(c, label)
+    if text.len <= MOST_SPELLED_BYTES and from == text.len {
+        return piece_equals(c, p, text, 0, WORD_BYTES)
+    }
+    if text.len <= MOST_SPELLED_BYTES {
+        last := piece_equals(c, p, text, text.len - WORD_BYTES, WORD_BYTES)
+        return if from == WORD_BYTES then last else join_bools(c, .and, last, piece_equals(c, p, text, 0, WORD_BYTES))
+    }
+    q := pair_of(c, slice_value(c, file, token, Operand.{ .type = .untyped_string, .ref = u32(label.lo) })).first
+    order := compare_memory(c, file, token, value_of(load_local(c, p)), q, ir_const(c, .u64, u64(text.len)))
+    return emit_value(c, .eq, .i32, order, ir_const(c, .i32, 0))
+}
+
+@noinline fn match_texts(c: *Checker, file: u32, token: u32, p: u32, arms: u32, first: i64, last: i64, from: i64) {
+    n := i64(c.cases[first].hi)
+    if n == 0 {
+        emit(c, .exit, .a = arms - c.cases[first].arm)
+        return
+    }
+    if n > WORD_BYTES and last - first == 1 {
+        emit(c, .if, .a = value_of(rest_equals(c, file, token, p, c.cases[first], from)))
+        emit(c, .exit, .a = arms - c.cases[first].arm)
+        emit(c, .end)
+        return
+    }
+
+    at := if n <= WORD_BYTES then 0 else min(first_difference(c, first, last, from), n - WORD_BYTES)
+    sort(c.cases[first:last - first], fn(a, b) => word_of(c, a, at) < word_of(c, b, at))
+    words: u32 = 1
+    for k in first + 1..last {
+        words += u32(word_of(c, c.cases[k], at) != word_of(c, c.cases[k - 1], at))
+    }
+
+    list := open_cases(c, if n <= WORD_BYTES then load_word(c, p, n) else load_piece(c, p, at, WORD_BYTES), words)
+    begin := first
+    for k in 0..words {
+        word := word_of(c, c.cases[begin], at)
+        end := begin + 1
+        while end < last and word_of(c, c.cases[end], at) == word {
+            end += 1
+        }
+        open_case(c, list, k, word)
+        if n <= WORD_BYTES {
+            emit(c, .exit, .a = arms - c.cases[begin].arm)
+        } else {
+            match_texts(c, file, token, p, arms, begin, end, at + WORD_BYTES)
+        }
+        begin = end
+    }
+    close_cases(c, words)
+}
+
+fn match_sizes(c: *Checker, file: u32, token: u32, p: u32, arms: u32) {
+    first := i64(top_switch(c).first_case)
+    last := c.cases.len
+    sizes: u32 = 1
+    for k in first + 1..last {
+        sizes += u32(c.cases[k].hi != c.cases[k - 1].hi)
+    }
+
+    list := open_cases(c, load_local(c, p + 1), sizes)
+    begin := first
+    for k in 0..sizes {
+        size := c.cases[begin].hi
+        end := begin + 1
+        while end < last and c.cases[end].hi == size {
+            end += 1
+        }
+        open_case(c, list, k, size)
+        match_texts(c, file, token, p, arms, begin, end, 0)
+        begin = end
+    }
+    close_cases(c, sizes)
+}
+
+@noinline fn open_texts(c: *Checker, file: u32, token: u32, v: Operand) {
+    check_texts(c, file)
+    s := top_switch(c)
+    s.at = check_emit(c, .block)
+    for _ in 0..s.arms {
+        emit(c, .block)
+    }
+
+    arms := s.at + s.arms
+    if !s.skipped and v.type == .untyped_string {
+        emit(c, .exit, .a = arms - arm_for_text(c, constant_bytes(c, v)))
+    } else if !s.skipped {
+        other := s.default_arm
+        p := slice_home(c, file, token, v)
+        if c.cases.len != s.first_case {
+            match_sizes(c, file, token, p, arms)
+        }
+        emit(c, .exit, .a = arms - other)
+    }
+}
+
+fn open_arm_block(c: *Checker, s: *Switch) {
+    if !(c.body.code.ops[c.body.code.ops.len - 1].kind in .{.ret, .exit, .repeat}) {
+        emit(c, .exit, .a = s.at)
+    }
+    emit(c, .end)
+}
+
+@noinline fn read_labels(c: *Checker, file: u32, arm: u32, body: u32) {
+    c.stack.reserve(int(body - arm + 1))
+    push(c, c.files[file].nodes.tokens[arm], TypeId(OPERAND_MARKER + u32(NodeKind.case_start)), 0)
+    walk(c, c.body.decl, arm + 1, body)
+    case_labels(c, file)
+    _ = c.stack.pop()
+    top_switch(c).arms += 1
+}
+
+@noinline fn list_labels(c: *Checker, file: u32, first_arm: u32) {
+    kinds := c.files[file].nodes.kinds
+    arm := first_arm
+    while kinds[arm] == .case_start {
+        read_labels(c, file, arm, closing_node(kinds, arm, .case_start, .case_body))
+        arm = closing_node(kinds, arm, .case_start, .case) + 1
+    }
+}

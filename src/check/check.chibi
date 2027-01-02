@@ -3905,6 +3905,14 @@ fn store_local(c: *Checker, slot: u32, v: Operand) {
     emit(c, .store, second_type(c, type), slot + 1, p.second)
 }
 
+fn store_slot(c: *Checker, slot: u32, v: Operand) {
+    if is_pair_type(c, slot_at(c, slot).type) {
+        store_pair(c, slot, v)
+    } else {
+        store_local(c, slot, v)
+    }
+}
+
 fn store_at(c: *Checker, type: TypeId, address: u32, v: Operand) {
     note_write(c, address, type, !is_place(v) and is_nonnil(v))
     if is_place(v) {
@@ -8225,7 +8233,8 @@ fn constant_bytes(c: *Checker, o: Operand) -> []u8 {
     emit(c, .if, .a = value_of(load_local(c, same)))
     bytes := bitwise_comparable(c, elem) and !is_odd_int(c, elem)
     if bytes {
-        order := compare_memory(c, file, token, p, q, byte_count(c, p, elem))
+        size := byte_count(c, p, elem)
+        order := compare_memory(c, file, token, value_of(load_local(c, p)), value_of(load_local(c, q)), size)
         store_local(c, same, Operand.{ .type = .bool, .ref = REF_VALUE | check_emit(c, .eq, .i32, order, ir_const(c, .i32, 0)) })
     }
     compared := bytes or compare_items(c, file, token, p, q, elem, Operand.{ .type = OPERAND_LOCAL, .ref = p + 1 }, same)
@@ -13225,11 +13234,7 @@ fn take_back(c: *Checker, token: u32, entry: u32) {
     }
 
     at := lent_address(c, o)
-    if is_pair_type(c, o.type) {
-        store_pair(c, o.slot, load_at(c, o.type, at))
-    } else {
-        store_local(c, o.slot, load_at(c, o.type, at))
-    }
+    store_slot(c, o.slot, load_at(c, o.type, at))
 }
 
 fn drop_known(c: *Checker, carrier: Carrier, k: u32) {
@@ -15426,11 +15431,7 @@ fn assign_at(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
         return
     }
     late := late_read(c, converted)
-    if is_pair_type(c, type) {
-        store_pair(c, slot, converted)
-    } else {
-        store_local(c, slot, converted)
-    }
+    store_slot(c, slot, converted)
     note_local(c, slot)
     if is_nonnil(converted) {
         learn_known(c, local_key(c, slot))
@@ -21003,7 +21004,7 @@ fn exit_join(target: *Loop) -> u32 {
         return
     }
     s := switch_at(c, target.next)
-    store_local(c, target.slot, if s.tagged != 0 then read_again(c, file, token, s, v) else v)
+    store_slot(c, target.slot, if s.tagged != 0 then read_again(c, file, token, s, v) else v)
     emit(c, .repeat, .a = target.loop, .b = ir.REPEAT_SWITCH)
 }
 
@@ -21810,8 +21811,8 @@ fn repeats(c: *Checker, file: u32, s: *Switch) -> bool {
 }
 
 @noinline fn open_repeated(c: *Checker, file: u32, s: *Switch, v: Operand) -> Operand {
-    slot := add_slot(c, v.type, s.node)
-    store_local(c, slot, v)
+    slot := add_local(c, .none, v.type, s.node)
+    store_slot(c, slot, v)
     if c.facts.len != c.body.facts {
         drop_assigned(c, file, s.node, .switch_start, .switch)
     }
@@ -21826,10 +21827,14 @@ fn repeats(c: *Checker, file: u32, s: *Switch) -> bool {
         .type = v.type,
     })
     begin_loop(c)
-    return load_local(c, slot)
+    return if v.type == .string then Operand.{ .type = OPERAND_LOCAL, .ref = slot } else load_local(c, slot)
 }
 
-@noinline fn check_open_switch(c: *Checker, file: u32) {
+fn chooses_arm(c: *Checker, type: TypeId) -> bool {
+    return c.types[type].kind in .{.int, .uintptr, .enum, .error, .type} or type == .bool or is_text(c, type)
+}
+
+@noinline fn check_open_switch(c: *Checker, file: u32, first_arm: u32 = 0) {
     s := top_switch(c)
     token := c.stack[c.stack.len - 1].token
     v := pop(c)
@@ -21837,27 +21842,37 @@ fn repeats(c: *Checker, file: u32, s: *Switch) -> bool {
         v = unflag(c, file, token, v)
     } else if s.binding != 0 or switches_union(c, v) {
         v = union_subject(c, file, token, v)
+    } else if is_list(c, v) and sliced_row(c, v) == .u8 {
+        v = list_items(c, v)
     }
     type := if is_place(v) then place_type(c, v) else check_value_type(c, file, token, v)
     k := c.types[type].kind
-    if type != .none and !(k in .{.int, .uintptr, .enum, .error, .type}) and type != .bool {
-        report(c, file, token, .switch_type, u32(type))
+    text := is_text(c, type)
+    if type != .none and !chooses_arm(c, type) {
+        opens := is_optional(c, type) and chooses_arm(c, without_nil(c, type))
+        report(c, file, token, if opens then DiagnosticKind.maybe_nil else .switch_type, u32(type))
         type = .none
     }
     if is_int128(type) {
         report(c, file, token, .wide_number, u32(type))
         type = .none
     }
-    v = if type != .none then convert(c, file, token, v, type) else poison
-    s.type = v.type
+    if !text {
+        v = if type != .none then convert(c, file, token, v, type) else poison
+    }
+    s.type = if text then .string else v.type
     s.before = enter_part(c)
     repeated := s.label != 0 and s.type != .none and repeats(c, file, s)
     if repeated {
-        v = open_repeated(c, file, s, v)
+        v = open_repeated(c, file, s, if text then slice_value(c, file, token, v) else v)
     }
     s.facts = u32(c.facts.len)
     s.paths = u32(c.paths.len)
-    if s.type != .none {
+    if text {
+        list_labels(c, file, first_arm)
+        open_texts(c, file, token, v)
+        s = top_switch(c)
+    } else if s.type != .none {
         if k == .error and !repeated {
             find_subject(c, file, s)
         }
@@ -21911,7 +21926,7 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand) -> ?u64 {
     }
     x := if s.tagged != 0 then member_label(c, file, token, s.tagged, o) else convert(c, file, token, o, s.type)
     if x.type != .none and (!is_constant(x) or o.type == OPERAND_NEVER) {
-        report(c, file, token, .not_constant)
+        report(c, file, token, .arm_constant)
         x = poison
     }
     if x.type == .none {
@@ -21931,8 +21946,8 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand) -> ?u64 {
 
     s := top_switch(c)
     k := c.types[s.type].kind
-    if s.type != .none and k != .int and k != .uintptr {
-        report(c, file, token, .not_integer)
+    if s.type != .none and !(k in .{.int, .uintptr, .enum}) {
+        report(c, file, token, .arm_range, .arg2 = u32(s.type))
         s.skipped = true
         return
     }
@@ -21994,6 +22009,10 @@ fn case_value(c: *Checker, file: u32, token: u32, o: Operand) -> ?u64 {
                 s.default_arm = s.arms
                 s.default_token = token
             }
+            continue
+        }
+        if s.type == .string {
+            add_text(c, file, token, o)
             continue
         }
         key := case_value(c, file, token, o)
@@ -22181,6 +22200,15 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64) -> ?u64
     return n
 }
 
+fn write_case(list: [*]u32, k: u32, lo: u64, hi: u64, arm: u32) {
+    x := list + 2 + 5 * k
+    x[0] = u32(lo & 0xFFFFFFFF)
+    x[1] = u32(lo >> 32)
+    x[2] = u32(hi & 0xFFFFFFFF)
+    x[3] = u32(hi >> 32)
+    x[4] = arm
+}
+
 @noinline fn finish_cases(c: *Checker, file: u32) {
     n := check_cases(c, file)
     s := top_switch(c)
@@ -22196,14 +22224,7 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64) -> ?u64
     x[1] = s.default_arm
     flip := if s.type != .none then order_key(c, s.type) else 0
     for k in 0..n {
-        lo := cases[k].lo ^ flip
-        hi := cases[k].hi ^ flip
-        e := x + 2 + 5 * k
-        e[0] = u32(lo & 0xFFFFFFFF)
-        e[1] = u32(lo >> 32)
-        e[2] = u32(hi & 0xFFFFFFFF)
-        e[3] = u32(hi >> 32)
-        e[4] = cases[k].arm
+        write_case(x, k, cases[k].lo ^ flip, cases[k].hi ^ flip, cases[k].arm)
     }
 }
 
@@ -22212,7 +22233,9 @@ fn first_missing(cases: [*]CaseRange, n: u32, j: *u32, lo: u64, hi: u64) -> ?u64
         check_open_switch(c, file)
     }
     emit(c, .end)
-    finish_cases(c, file)
+    if top_switch(c).type != .string {
+        finish_cases(c, file)
+    }
     pop_to(c, list_start(c, if kind == .switch then NodeKind.switch_start else NodeKind.value_switch_start))
 
     s := c.switches.pop()
@@ -24342,15 +24365,17 @@ fn body_marker(c: *Checker, file: u32, node: u32, kind: NodeKind, token: u32) ->
         }
         .case_start => {
             if top_switch(c).at == NO_SLOT {
-                check_open_switch(c, file)
+                check_open_switch(c, file, node)
             }
             push(c, token, TypeId(OPERAND_MARKER + u32(kind)), 0)
-            return node
+            return if top_switch(c).type == .string then closing_node(c.files[file].nodes.kinds, node, .case_start, .case_body) - 1 else node
         }
         .case_body => {
             case_labels(c, file)
             s := top_switch(c)
-            if s.arms > 0 {
+            if s.type == .string {
+                open_arm_block(c, s)
+            } else if s.arms > 0 {
                 emit(c, .case, .a = s.arms)
             }
             s.arms += 1
@@ -27832,7 +27857,10 @@ fn site_target(c: *Checker) -> u32 {
 }
 
 fn subject_type(c: *Checker, file: u32, token: u32, v: Operand) -> TypeId {
-    type := check_value_type(c, file, token, v)
+    type := if is_place(v) and is_text(c, place_type(c, v)) then place_type(c, v) else check_value_type(c, file, token, v)
+    if is_text(c, type) {
+        return .string
+    }
     k := c.types[type].kind
     if type != .none and !(k in .{.int, .uintptr, .enum, .type}) and type != .bool or is_int128(type) {
         report(c, file, token, .switch_type, u32(type))
@@ -27849,6 +27877,15 @@ fn arm_of(c: *Checker, n: u32, key: u64) -> u32 {
         }
     }
     return s.default_arm
+}
+
+@noinline fn read_arms(c: *Checker, file: u32, node: u32) {
+    kinds := c.files[file].nodes.kinds
+    i := next_branch(kinds, node)
+    while kinds[i] == .comptime_case {
+        read_labels(c, file, i, choice_then(kinds, i))
+        i = next_branch(kinds, i)
+    }
 }
 
 @noinline fn choose_arm(c: *Checker, decl: u32, node: u32, branch: *u32) -> u32 {
@@ -27868,8 +27905,11 @@ fn arm_of(c: *Checker, n: u32, key: u64) -> u32 {
         branch.* = FAILED_BRANCH
         return end
     }
-    v = convert(c, file, tokens[node + 1], v, type)
-    key := order_key(c, type, c.exacts.low_bits(value_of(v)))
+    key: u64 = 0
+    if type != .string {
+        v = convert(c, file, tokens[node + 1], v, type)
+        key = order_key(c, type, c.exacts.low_bits(value_of(v)))
+    }
 
     outer := begin_dollar(c, decl)
     c.switches.push(Switch.{
@@ -27882,18 +27922,14 @@ fn arm_of(c: *Checker, n: u32, key: u64) -> u32 {
         .facts = u32(c.facts.len),
         .node = node,
     })
-    i := next_branch(kinds, node)
-    while kinds[i] == .comptime_case {
-        header := choice_then(kinds, i)
-        c.stack.reserve(int(header - i + 1))
-        push(c, tokens[i], TypeId(OPERAND_MARKER + u32(NodeKind.case_start)), 0)
-        walk(c, decl, i + 1, header)
-        case_labels(c, file)
-        _ = c.stack.pop()
-        top_switch(c).arms += 1
-        i = next_branch(kinds, i)
+    read_arms(c, file, node)
+    arm: u32 = undefined
+    if type == .string {
+        check_texts(c, file)
+        arm = arm_for_text(c, constant_bytes(c, v))
+    } else {
+        arm = arm_of(c, check_cases(c, file), key)
     }
-    arm := arm_of(c, check_cases(c, file), key)
     c.cases.resize(c.switches.pop().first_case)
     abandon_body(c, &outer)
 
@@ -27906,7 +27942,7 @@ fn arm_of(c: *Checker, n: u32, key: u64) -> u32 {
         return end
     }
     branch.* = arm
-    i = next_branch(kinds, node)
+    i := next_branch(kinds, node)
     for _ in 0..arm {
         i = next_branch(kinds, i)
     }

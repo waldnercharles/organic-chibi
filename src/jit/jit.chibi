@@ -21,6 +21,7 @@ const TypeId := kinds.TypeId
 
 pub const CONVENTION_APPLE := 1
 
+const MOST_SCANNED := 32
 const DEBUGGER := 1
 const PERF_MAP := 2
 const BASELINE := 4
@@ -1005,7 +1006,14 @@ pub fn innermost(e: *Emit) -> *Open {
     return &e.open[e.open.len - 1]
 }
 
+@cold fn find_outer(e: *Emit, target: u32) -> *Open {
+    return &e.open[check.lower_bound(e.open[0..], u64(target), fn(o) => u64(o.target))]
+}
+
 pub fn find_open(e: *Emit, target: u32) -> *Open {
+    if e.open.len > MOST_SCANNED {
+        return find_outer(e, target)
+    }
     k := e.open.len - 1
     while e.open[k].target != target {
         k -= 1

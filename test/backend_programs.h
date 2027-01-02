@@ -127,6 +127,7 @@ extern const char VOID_VALUES[];
 extern const char EMPTY_ARMS[];
 extern const char LOGGED_ERRORS[];
 extern const char NEVER_RETURNS[];
+extern const char TEXT_ARMS[];
 extern const u32 NBACKEND_PROGRAMS;
 
 #endif
