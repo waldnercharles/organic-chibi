@@ -2053,7 +2053,7 @@ fn c_st_range(r: *CReader, base: int, cond: u32, step: u32, body: u32, since: u3
 
 fn c_st_declares(r: *CReader) -> bool {
     k := r.kinds[r.pos]
-    return k >= K_TYPEDEF and k <= K_THREAD or k == K_ATTRIBUTE or k == K_ALIGNAS or k == K_EXTENSION and c_starts_type(r, r.pos + 1) or c_starts_type(r, r.pos) and r.kinds[r.pos + 1] != ':'
+    return k >= K_TYPEDEF and k <= K_THREAD or c_starts_attribute(r, r.pos) or k == K_ALIGNAS or k == K_EXTENSION and c_starts_type(r, r.pos + 1) or c_starts_type(r, r.pos) and r.kinds[r.pos + 1] != ':'
 }
 
 fn c_st_for(r: *CReader) -> bool {

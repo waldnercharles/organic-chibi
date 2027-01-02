@@ -2500,6 +2500,140 @@ static const char BACK[] =
     "println(\"{}\", pick(3))\n"
     "println(\"{}\", pick(5))\n";
 
+static const char BRACKETS_H[] =
+    "#define BK_CHECKED [[nodiscard]]\n"
+    "#define BK_ENDS(n) [[gnu::cold, noreturn]]\n"
+    "BK_CHECKED int bk_get(int n);\n"
+    "[[noreturn]] void bk_die(int code);\n"
+    "BK_ENDS(3) void bk_quit(int code);\n"
+    "[[gnu::noreturn]] extern void bk_stop(int code);\n"
+    "void bk_leave [[noreturn]] (int code);\n"
+    "[[deprecated(\"use bk_get\"), _Noreturn]] void bk_late(void);\n"
+    "[[msvc::noalias]] void bk_back(int code);\n"
+    "struct [[gnu::packed]] bk_tight { char a; int b; };\n"
+    "struct [[packed]] bk_loose { char a; int b; };\n"
+    "struct bk_fields { char a; [[gnu::aligned(16)]] int b; int c [[gnu::aligned(8)]]; unsigned d [[maybe_unused]] : 3; };\n"
+    "enum [[deprecated]] bk_kind { BK_ONE = 1, BK_TWO [[deprecated]] = 2, BK_THREE [[maybe_unused]] };\n"
+    "int bk_params([[maybe_unused]] int x, int y [[maybe_unused]], int xs[static 2]);\n"
+    "[[gnu::returns_nonnull]] int *bk_first([[maybe_unused]] int n);\n"
+    "int *[[gnu::returns_nonnull]] bk_maybe(int n);\n"
+    "void bk_end(int code) [[gnu::noreturn]];\n"
+    "struct bk_star { char a; int *[[gnu::packed]] b; };\n"
+    "struct bk_tail { char a; int b; } [[gnu::packed]] bk_tails[2];\n"
+    "struct bk_raised { char a; int b[2] [[gnu::aligned(16)]]; };\n"
+    "struct bk_guessed { char a; int b[2] [[gnu::aligned(BK_UNKNOWN)]]; };\n"
+    "struct bk_typed { char a; int [[gnu::aligned(16)]] b; };\n"
+    "struct bk_named { char a; struct bk_star [[gnu::aligned(16)]] b; };\n"
+    "enum [[deprecated]] [[gnu::packed]] bk_small { BK_SMALL };\n"
+    "enum bk_large { BK_LARGE } [[gnu::packed]];\n"
+    "typedef float [[gnu::vector_size(16)]] bk_four;\n"
+    "void bk_abi(int n) [[gnu::ms_abi]];\n"
+    "int bk_grid [[gnu::aligned(16)]] [3][2];\n"
+    "typedef int (*bk_call [[maybe_unused]])([[maybe_unused]] int);\n"
+    "[[nodiscard]] static inline int bk_twice([[maybe_unused]] int n) { [[maybe_unused]] int two = 2; int ys[2] = { 0, 1 }; int xs[2] = { 1, 2 }; return n * two + xs[ys[1]]; }\n"
+    "int bk_last(int n);\n";
+
+static const char BRACKETS[] =
+    "const bk := import \"brackets.h\"\n"
+    "\n"
+    "fn all(n: ?i32) -> i32 {\n"
+    "    a := n ?? bk.bk_die(1)\n"
+    "    b := n ?? bk.bk_quit(2)\n"
+    "    c := n ?? bk.bk_stop(3)\n"
+    "    d := n ?? bk.bk_leave(4)\n"
+    "    e := n ?? bk.bk_late()\n"
+    "    return a + b + c + d + e + bk.bk_first(a).* + bk.bk_twice(b)\n"
+    "}\n"
+    "\n"
+    "fn back(n: ?i32) -> i32 => n ?? bk.bk_back(1)\n"
+    "fn end(n: ?i32) -> i32 => n ?? bk.bk_end(1)\n";
+
+static const char BRACKETS_OUT[] =
+    "// chibi c-header --target x86_64-linux %s/brackets.h\n"
+    "\n"
+    "extern fn bk_get(n: i32) -> i32\n"
+    "extern fn bk_die(code: i32)\n"
+    "extern fn bk_quit(code: i32)\n"
+    "extern fn bk_stop(code: i32)\n"
+    "extern fn bk_leave(code: i32)\n"
+    "extern fn bk_late()\n"
+    "extern fn bk_back(code: i32)\n"
+    "\n"
+    "struct bk_tight {\n"
+    "    a: u8,\n"
+    "    b: [4]u8,\n"
+    "}\n"
+    "\n"
+    "struct bk_loose {\n"
+    "    a: u8,\n"
+    "    b: i32,\n"
+    "}\n"
+    "\n"
+    "struct bk_fields {\n"
+    "    a: u8,\n"
+    "    pad_0: [15]u8,\n"
+    "    b: i32,\n"
+    "    pad_1: [4]u8,\n"
+    "    c: i32,\n"
+    "    struct: u32 {\n"
+    "        d: u3,\n"
+    "        unused_2: u29,\n"
+    "    },\n"
+    "    align_3: [0]u128,\n"
+    "}\n"
+    "\n"
+    "const bk_kind := u32\n"
+    "const BK_ONE := 1\n"
+    "const BK_TWO := 2\n"
+    "const BK_THREE := 3\n"
+    "\n"
+    "extern fn bk_params(x: i32, y: i32, xs: [*]i32) -> i32\n"
+    "extern fn bk_first(n: i32) -> *i32\n"
+    "extern fn bk_maybe(n: i32) -> ?*i32\n"
+    "extern fn bk_end(code: i32)\n"
+    "\n"
+    "struct bk_star {\n"
+    "    a: u8,\n"
+    "    b: ?*i32,\n"
+    "}\n"
+    "\n"
+    "struct bk_tail {\n"
+    "    a: u8,\n"
+    "    b: i32,\n"
+    "}\n"
+    "\n"
+    "extern bk_tails: [2]bk_tail\n"
+    "\n"
+    "struct bk_raised\n"
+    "struct bk_guessed\n"
+    "struct bk_typed\n"
+    "struct bk_named\n"
+    "\n"
+    "const bk_small := u8\n"
+    "const BK_SMALL := 0\n"
+    "\n"
+    "const bk_large := u32\n"
+    "const BK_LARGE := 0\n"
+    "\n"
+    "extern bk_grid: [3][2]i32\n"
+    "\n"
+    "const bk_call := ?extern fn(i32) -> i32\n"
+    "\n"
+    "fn bk_twice(n: i32) -> i32 {\n"
+    "    two: i32 = 2\n"
+    "    ys: [2]i32 = .[0, 1]\n"
+    "    xs: [2]i32 = .[1, 2]\n"
+    "    return n * two + xs[ys[1]]\n"
+    "}\n"
+    "\n"
+    "extern fn bk_last(n: i32) -> i32\n";
+
+static const char BRACKETS_ERR[] =
+    "chibi: wrote 33 of 35 declarations\n"
+    "chibi: left out the fields of `bk_raised` and 3 more: it needs an alignment chibi can't give it\n"
+    "chibi: left out `bk_four`: it uses a vector or a mode attribute\n"
+    "chibi: left out `bk_abi`: it uses a calling convention chibi lacks\n";
+
 static const char CACHED_H[] =
     "#include \"depth.h\"\n"
     "static inline int cached_next(int x) { return x + 1; }\n";
@@ -7528,6 +7662,30 @@ TEST_CASE(ends_in_c)
     return true;
 }
 
+TEST_CASE(reads_bracket_attributes)
+{
+    char dir[] = "/tmp/chibi-d-XXXXXX";
+    REQUIRE(mkdtemp(dir));
+    setenv("CC", CHIBI_TEST_CC, 1);
+
+    char header[64], source[64], want[2048], error[512];
+    snprintf(header, sizeof header, "%s/brackets.h", dir);
+    snprintf(source, sizeof source, "%s/brackets.chibi", dir);
+    snprintf(want, sizeof want, BRACKETS_OUT, dir);
+    snprintf(error, sizeof error,
+             "%1$s:12:36: this call has no value, because its function returns nothing; a call that never returns, such as `exit(1)`, could stand here\n"
+             "%1$s:13:35: this call has no value, because its function returns nothing; a call that never returns, such as `exit(1)`, could stand here\n",
+             source);
+    bool ok = write_file(dir, "brackets.h", BRACKETS_H) && write_file(dir, "brackets.chibi", BRACKETS);
+    ok = ok && drives_to((char *[]){ "chibi", "c-header", "--target", "x86_64-linux", header, NULL }, 0, want, BRACKETS_ERR);
+    ok = ok && drives_to((char *[]){ "chibi", "c", source, NULL }, 1, "", error);
+
+    static const char *const files[] = { "brackets.h", "brackets.chibi" };
+    remove_files(dir, files, sizeof files / sizeof files[0]);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(writes_c_headers)
 {
     char dir[] = "/tmp/chibi-d-XXXXXX";
@@ -7754,6 +7912,7 @@ TEST_SUITE(driver_tests)
     RUN_TEST_CASE(passes_c_chars);
     RUN_TEST_CASE(passes_nil_to_c);
     RUN_TEST_CASE(ends_in_c);
+    RUN_TEST_CASE(reads_bracket_attributes);
     RUN_TEST_CASE(writes_c_headers);
     RUN_TEST_CASE(caches_c_imports);
 #endif

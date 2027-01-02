@@ -1729,19 +1729,24 @@ fn c_marked_params(r: *CReader) -> u32 {
     return mask
 }
 
+fn c_starts_attribute(r: *CReader, i: u32) -> bool {
+    return r.kinds[i] == K_ATTRIBUTE or r.kinds[i] == '[' and r.kinds[i + 1] == '['
+}
+
 fn c_attribute(r: *CReader) -> u32 {
-    r.pos += 1
+    bracketed := r.kinds[r.pos] == '['
+    r.pos += u32(!bracketed)
     flags: u32 = 0
     depth: u32 = 0
-    if r.kinds[r.pos] != '(' {
+    if !bracketed and r.kinds[r.pos] != '(' {
         return 0
     }
     while r.kinds[r.pos] != CT_END {
         k := r.kinds[r.pos]
         r.pos += 1
-        if k == '(' {
+        if k == '(' or k == '[' {
             depth += 1
-        } else if k == ')' {
+        } else if k == ')' or k == ']' {
             depth -= 1
             if depth == 0 {
                 return flags
@@ -1749,6 +1754,9 @@ fn c_attribute(r: *CReader) -> u32 {
         } else if depth == 2 and (k == CT_IDENT or k >= 128) {
             id := r.ids[r.pos - 1]
             flag := if id < r.nwords then u32(r.words[id] >> 8) else 0
+            if bracketed and r.kinds[r.pos - 2] != ':' {
+                flag &= A_NORETURN
+            }
             if flag == A_NONNULL {
                 r.nonnull |= c_marked_params(r)
             }
@@ -1762,6 +1770,24 @@ fn c_attribute(r: *CReader) -> u32 {
         }
     }
     return flags
+}
+
+fn c_attributes(r: *CReader) -> u32 {
+    flags: u32 = 0
+    while c_starts_attribute(r, r.pos) {
+        flags |= c_attribute(r)
+    }
+    return flags
+}
+
+fn c_type_attribute(r: *CReader) -> u32 {
+    bracketed := r.kinds[r.pos] == '['
+    flags := c_attribute(r)
+    if !bracketed {
+        return flags
+    }
+    aligned := flags & A_UNKNOWN != 0 or flags >> A_SHIFT != 0
+    return flags & (A_VECTOR | A_CALL) | (if aligned then A_UNKNOWN else 0)
 }
 
 fn c_has(mask: u32, k: u8) -> bool {
@@ -1869,6 +1895,8 @@ fn c_specifiers(r: *CReader) -> !CSpecs {
             s.inlined = s.inlined or k == K_INLINE
             s.attrs |= u32(r.words[r.ids[r.pos]] >> 8)
             r.pos += 1
+        } else if c_starts_attribute(r, r.pos) {
+            s.attrs |= if named == 0 and mask == 0 then c_attribute(r) else c_type_attribute(r)
         } else {
             break
         }
@@ -1918,7 +1946,7 @@ fn c_asm_label(r: *CReader) -> !NameId {
 
 fn c_suffixes(r: *CReader, type_in: u32) -> !u32 {
     base := r.stack.len
-    while r.kinds[r.pos] == '[' or r.kinds[r.pos] == '(' {
+    while r.kinds[r.pos] == '[' and r.kinds[r.pos + 1] != '[' or r.kinds[r.pos] == '(' {
         if r.kinds[r.pos] == '(' {
             list := try c_params(r)
             r.stack.push(u32(TY_FN))
@@ -1978,8 +2006,8 @@ fn c_declarator(r: *CReader, base: u32) -> !CDeclarator {
                 attrs |= A_VOLATILE
                 r.volatile = true
                 r.pos += 1
-            } else if k == K_ATTRIBUTE {
-                attrs |= c_attribute(r)
+            } else if c_starts_attribute(r, r.pos) {
+                attrs |= c_type_attribute(r)
             } else {
                 break
             }
@@ -1993,9 +2021,7 @@ fn c_declarator(r: *CReader, base: u32) -> !CDeclarator {
         t = try c_suffixes(r, t)
         after := r.pos
         r.pos = open + 1
-        while r.kinds[r.pos] == K_ATTRIBUTE {
-            attrs |= c_attribute(r)
-        }
+        attrs |= c_attributes(r)
         d = try c_declarator(r, t)
         try c_expect(r, ')')
         r.pos = after
@@ -2007,6 +2033,7 @@ fn c_declarator(r: *CReader, base: u32) -> !CDeclarator {
             }
             r.pos += 1
         }
+        attrs |= c_attributes(r)
         d.type = try c_suffixes(r, t)
     }
     d.attrs |= attrs
@@ -2015,8 +2042,8 @@ fn c_declarator(r: *CReader, base: u32) -> !CDeclarator {
         k := r.kinds[r.pos]
         if k == K_ASM {
             d.symbol = try c_asm_label(r)
-        } else if k == K_ATTRIBUTE {
-            d.attrs |= c_attribute(r)
+        } else if c_starts_attribute(r, r.pos) {
+            d.attrs |= c_type_attribute(r)
         } else {
             break
         }
@@ -2161,9 +2188,7 @@ fn c_fields(r: *CReader, rec: u32) -> !void {
                 if width > 128 {
                     return error.out_of_range
                 }
-                while r.kinds[r.pos] == K_ATTRIBUTE {
-                    d.attrs |= c_attribute(r)
-                }
+                d.attrs |= c_attributes(r)
             } else if d.name == .none {
                 return error.unexpected
             }
@@ -2327,12 +2352,12 @@ fn c_lay_out(r: *CReader, rec: u32, attrs: u32, pack: u32) {
 fn c_record(r: *CReader, is_union: bool) -> !u32 {
     r.pos += 1
     attrs: u32 = 0
-    while r.kinds[r.pos] == K_ATTRIBUTE or r.kinds[r.pos] == K_DECLSPEC {
-        if r.kinds[r.pos] == K_ATTRIBUTE {
-            attrs |= c_attribute(r)
-        } else {
+    while c_starts_attribute(r, r.pos) or r.kinds[r.pos] == K_DECLSPEC {
+        if r.kinds[r.pos] == K_DECLSPEC {
             r.pos += 1
             try c_skip_parens(r)
+        } else {
+            attrs |= c_attribute(r)
         }
     }
     tag := NameId.none
@@ -2398,10 +2423,7 @@ fn c_spells_hex(r: *CReader, t: u32) -> bool {
 
 fn c_enum(r: *CReader) -> !u32 {
     r.pos += 1
-    attrs: u32 = 0
-    while r.kinds[r.pos] == K_ATTRIBUTE {
-        attrs |= c_attribute(r)
-    }
+    attrs := c_attributes(r)
     tag := NameId.none
     if r.kinds[r.pos] == CT_IDENT {
         tag = NameId(r.ids[r.pos])
@@ -2445,9 +2467,7 @@ fn c_enum(r: *CReader) -> !u32 {
         }
         name := NameId(r.ids[r.pos])
         r.pos += 1
-        while r.kinds[r.pos] == K_ATTRIBUTE {
-            _ = c_attribute(r)
-        }
+        _ = c_attributes(r)
         v := next
         hex := false
         if r.kinds[r.pos] == '=' {
@@ -4315,7 +4335,7 @@ fn c_fn_macro(r: *CReader, d: u32, start: u32, end: u32) {
         return
     }
     k := r.kinds[start]
-    if k == K_ATTRIBUTE or k == K_DECLSPEC or k == K_ALIGNAS {
+    if c_starts_attribute(r, start) or k == K_DECLSPEC or k == K_ALIGNAS {
         return
     }
     statements := k == K_ASM or k == K_TYPEDEF or k == K_EXTERN or k == K_STATIC or k == K_STORAGE or k == K_THREAD or k == K_INLINE or k == K_STATIC_ASSERT
@@ -4553,7 +4573,7 @@ fn c_macro(r: *CReader, name: NameId, start: u32, end: u32) {
         return
     }
     k := r.kinds[start]
-    if k == K_ATTRIBUTE or k == K_DECLSPEC or k == K_ASM or k == K_TYPEDEF or k == K_EXTERN or k == K_STATIC or k == K_STORAGE or k == K_THREAD or k == K_INLINE or k == K_STATIC_ASSERT or k == K_ALIGNAS {
+    if c_starts_attribute(r, start) or k in .{K_DECLSPEC, K_ASM, K_TYPEDEF, K_EXTERN, K_STATIC, K_STORAGE, K_THREAD, K_INLINE, K_STATIC_ASSERT, K_ALIGNAS} {
         return
     }
     braces := false
