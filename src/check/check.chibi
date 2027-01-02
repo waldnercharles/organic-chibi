@@ -14616,13 +14616,16 @@ fn pend_tests(c: *Checker, count: u32, when: u32, at: u32) -> u32 {
     return u32(c.facts.len - before)
 }
 
-fn narrow_tests(c: *Checker, count: u32, when: u32, at: u32) {
+fn narrow_tests(c: *Checker, count: u32, when: u32, at: u32, carries: bool = false) {
     first := u32(c.tests.len) - 2 - count
     for k in first..first + count {
         key := c.tests[k] >> 1
         if c.tests[k] & 1 == when and is_lost(key) {
             push_fact(c, FACT_PENDING | key)
         } else if c.tests[k] & 1 == when {
+            if carries and is_lasting(key) {
+                drop_narrow(c, key)
+            }
             narrow(c, key)
             if mark_test(c, key, at) {
                 narrow(c, lasting_key(key))
@@ -14640,7 +14643,7 @@ fn narrow_tests(c: *Checker, count: u32, when: u32, at: u32) {
     push_fact(c, FACT_REGION)
     now := next_op(c)
     _ = pend_tests(c, count, u32(kind == .or_left), if kind == .and_left then past_if(now - 1) else before_op(now - 1))
-    narrow_tests(c, count, u32(kind == .and_left), before_op(now))
+    narrow_tests(c, count, u32(kind == .and_left), before_op(now), .carries = true)
     return SHORT_TESTED
 }
 
@@ -14748,7 +14751,7 @@ fn pop_branch(c: *Checker, reaches: bool = true) -> u32 {
         return SHORT_SKIP
     }
     push_fact(c, FACT_REGION)
-    narrow_tests(c, count, u32(kind == .and_left), before_op(next_op(c)))
+    narrow_tests(c, count, u32(kind == .and_left), before_op(next_op(c)), .carries = true)
     return SHORT_SKIP_TESTED
 }
 
