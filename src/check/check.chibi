@@ -3466,8 +3466,12 @@ fn drop_narrow(c: *Checker, key: u32) {
     push_fact(c, key | FACT_DROPPED)
 }
 
+fn is_exposed(c: *Checker, key: u32) -> bool {
+    return key < FACT_CELL and narrow_state(c, key).* >= NARROW_NEVER
+}
+
 fn claim_narrow(c: *Checker, key: u32) -> bool {
-    if is_narrowed(c, key) {
+    if is_narrowed(c, key) or is_exposed(c, key) {
         return false
     }
     if key < FACT_CELL {
@@ -3495,14 +3499,18 @@ fn takes_sure(c: *Checker, key: u32) -> bool {
     return key >= FACT_CELL and (c.body.depth != 0 or c.body.exposes)
 }
 
+fn learn_cell(c: *Checker, key: u32, at: u32) {
+    narrow(c, key | FACT_LASTING)
+    if takes_sure(c, key) {
+        narrow(c, key | FACT_SURE)
+    }
+    add_mark(c, .checked, key & FACT_INDEX, at)
+}
+
 fn learn_known(c: *Checker, key: u32) {
     narrow(c, key)
     if key >= FACT_CELL {
-        narrow(c, key | FACT_LASTING)
-        if takes_sure(c, key) {
-            narrow(c, key | FACT_SURE)
-        }
-        add_mark(c, .checked, key & FACT_INDEX, before_op(next_op(c)))
+        learn_cell(c, key, before_op(next_op(c)))
     }
     if c.body.conditions {
         keep_names(c, key_cell(c, key))
@@ -22413,18 +22421,49 @@ fn write_case(list: [*]u32, k: u32, lo: u64, hi: u64, arm: u32) {
     return pending
 }
 
-fn activate_pending(c: *Checker, from: u32, to: u32) {
+fn activate_pending(c: *Checker, from: u32, to: u32) -> bool {
+    exposed := false
     for k in from..to {
         key := c.facts[k] & ~u32(FACT_PENDING)
         if !is_lost(key) and claim_narrow(c, key) {
             c.facts[k] = key
+        } else {
+            exposed = exposed or is_exposed(c, key)
         }
+    }
+    return exposed
+}
+
+@noinline fn narrow_else(c: *Checker, mark: u32, pending: u32) -> bool {
+    rewind_facts(c, mark + pending)
+    return activate_pending(c, mark, mark + pending)
+}
+
+@cold fn past_gate(c: *Checker, closed: u32) -> u32 {
+    ops := c.body.code.ops[c.body.first..]
+    depth: u32 = 0
+    i := next_op(c)
+    while true {
+        i -= 1
+        opens := ops[i].kind in .{.block, .loop, .if, .switch}
+        if opens and depth == closed {
+            return past_if(i)
+        }
+        depth = depth + u32(ops[i].kind == .end) - u32(opens)
     }
 }
 
-@noinline fn narrow_else(c: *Checker, mark: u32, pending: u32) {
-    rewind_facts(c, mark + pending)
-    activate_pending(c, mark, mark + pending)
+@cold fn learn_exposed(c: *Checker, mark: u32, pending: u32, at: u32) {
+    for k in mark..mark + pending {
+        slot := c.facts[k] & ~u32(FACT_PENDING)
+        if !is_exposed(c, slot) {
+            continue
+        }
+
+        key := FACT_CELL | slot_cell(c, slot)
+        narrow(c, key)
+        learn_cell(c, key, at)
+    }
 }
 
 fn if_paths(c: *Checker, m: int) -> u32 {
@@ -22442,13 +22481,18 @@ fn reach_if(c: *Checker, m: int) {
     start.ref |= IF_ANY
 }
 
-@noinline fn next_path(c: *Checker, m: int) {
+@noinline fn next_path(c: *Checker, m: int, closed: u32 = 0) {
     then_ := c.stack.len - 2
     assert(c.stack[then_].operand.type == TypeId(OPERAND_MARKER + u32(NodeKind.if_then)))
     if c.body.reachable {
         reach_if(c, m)
     }
-    narrow_else(c, c.stack[then_ - 1].operand.ref, c.stack[then_].operand.ref)
+
+    mark := c.stack[then_ - 1].operand.ref
+    pending := c.stack[then_].operand.ref
+    if narrow_else(c, mark, pending) {
+        learn_exposed(c, mark, pending, past_gate(c, closed))
+    }
 }
 
 @noinline fn settle_if(c: *Checker, m: int, state: u32) {
@@ -22459,7 +22503,7 @@ fn reach_if(c: *Checker, m: int) {
             undo_facts(c, mark)
             return
         }
-        next_path(c, m)
+        next_path(c, m, state / IF_OPENED)
     }
     if c.stack[m].operand.ref & IF_ANY == 0 {
         return
@@ -22489,8 +22533,11 @@ fn close_if(c: *Checker, token: u32) {
 }
 
 @noinline fn leave_while(c: *Checker, m: int, loop: *Loop) {
+    mark := c.stack[m + 1].operand.ref
     end := c.stack[m + 2].operand.ref
-    narrow_else(c, c.stack[m + 1].operand.ref, end >> 1)
+    if narrow_else(c, mark, end >> 1) {
+        learn_exposed(c, mark, end >> 1, past_gate(c, 2))
+    }
     if !loop.broken {
         return
     }
@@ -22859,7 +22906,9 @@ fn outgrows(c: *Checker, v: Operand, type: TypeId) -> bool {
         if c.body.reachable {
             reach_join(c, JOIN_IF | u32(c.stack.len - 5), mark, c.stack[c.stack.len - 3].token)
         }
-        narrow_else(c, mark, pending)
+        if narrow_else(c, mark, pending) {
+            learn_exposed(c, mark, pending, before_op(next_op(c)))
+        }
     }
     push(c, a_token, a.type, a.ref)
     push(c, u32(c.body.reachable), TypeId(OPERAND_MARKER + u32(NodeKind.value_if_else)), at)
