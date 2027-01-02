@@ -144,6 +144,38 @@ TEST_CASE(emits_doubling_structs)
     return true;
 }
 
+TEST_CASE(indents_long_chains)
+{
+    enum
+    {
+        LINKS = 300,
+        MOST_SPACES = 64,
+    };
+    char text[LINKS * 64 + 128];
+    int n = snprintf(text, sizeof text, "fn pick(n: int) -> int {\n    if n == 0 {\n        return 7\n");
+    for (int k = 1; k < LINKS; k++) {
+        n += snprintf(text + n, sizeof text - (size_t)n, "    } else if n == %d {\n        return %d\n", k, k + 7);
+    }
+    snprintf(text + n, sizeof text - (size_t)n, "    }\n    return 0\n}\n");
+
+    char *c_text = NULL;
+    size_t len = 0;
+    FILE *out = open_memstream(&c_text, &len);
+    assert(out);
+    Translated p;
+    bool ok = check_source(&p, text) && c_source_package(out, &p.c, "l_", true) == NULL;
+    release(&p);
+    fclose(out);
+
+    char spaces[MOST_SPACES + 2];
+    memset(spaces, ' ', MOST_SPACES + 1);
+    spaces[MOST_SPACES + 1] = 0;
+    ok = ok && strstr(c_text, spaces + 1) && !strstr(c_text, spaces);
+    free(c_text);
+    REQUIRE(ok);
+    return true;
+}
+
 TEST_CASE(writes_inline_marks)
 {
     char *text = NULL;
@@ -3284,6 +3316,7 @@ TEST_SUITE(c_source_tests)
 {
     RUN_TEST_CASE(reports_unsupported);
     RUN_TEST_CASE(emits_doubling_structs);
+    RUN_TEST_CASE(indents_long_chains);
     RUN_TEST_CASE(writes_inline_marks);
     RUN_TEST_CASE(writes_only_reached);
     RUN_TEST_CASE(lends_and_marks);
