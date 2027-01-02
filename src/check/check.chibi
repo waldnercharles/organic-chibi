@@ -861,6 +861,7 @@ struct Body {
     tail_token: u32,
     tails: u32,
     stops: bool,
+    conditions: bool,
 }
 
 struct HoleName {
@@ -3492,14 +3493,16 @@ fn takes_sure(c: *Checker, key: u32) -> bool {
 
 fn learn_known(c: *Checker, key: u32) {
     narrow(c, key)
-    if key < FACT_CELL {
-        return
+    if key >= FACT_CELL {
+        narrow(c, key | FACT_LASTING)
+        if takes_sure(c, key) {
+            narrow(c, key | FACT_SURE)
+        }
+        add_mark(c, .checked, key & FACT_INDEX, before_op(next_op(c)))
     }
-    narrow(c, key | FACT_LASTING)
-    if takes_sure(c, key) {
-        narrow(c, key | FACT_SURE)
+    if c.body.conditions {
+        keep_names(c, key_cell(c, key))
     }
-    add_mark(c, .checked, key & FACT_INDEX, before_op(next_op(c)))
 }
 
 fn pop_facts(c: *Checker, mark: u32) {
@@ -10125,6 +10128,8 @@ fn declare_local(c: *Checker, file: u32, node: u32, type: TypeId, v: Operand) ->
             }
             learn_written(c, live)
             copy_late(c, slot, late)
+        } else if type == .bool and c.body.narrows and v.type == .bool {
+            store_condition(c, Operand.{ .type = OPERAND_LOCAL, .ref = slot }, v, .declares = true)
         } else if v.type != .undefined {
             store_local(c, slot, v)
         }
@@ -14571,7 +14576,10 @@ fn cond_tests(c: *Checker, cond: Operand) -> u32 {
         }
         return count
     }
-    count := if tests_tag(c, at) then push_tag_tests(c, at, flip) else push_leaf(c, leaf_test(c, at), flip)
+    count := if c.body.conditions then push_given(c, at, flip) else 0
+    if count == 0 {
+        count = if tests_tag(c, at) then push_tag_tests(c, at, flip) else push_leaf(c, leaf_test(c, at), flip)
+    }
     if count != 0 {
         push_test(c, count)
         push_test(c, at)
@@ -14583,13 +14591,25 @@ fn tests_cell(key: u32) -> bool {
     return key & (FACT_CELL | FACT_SURE | FACT_LASTING) == FACT_CELL
 }
 
+fn proves(c: *Checker, key: u32) -> bool {
+    return key < FACT_CELL or !is_lasting(key) and (key & FACT_SURE != 0 or !takes_sure(c, key))
+}
+
 fn mark_test(c: *Checker, key: u32, at: u32) -> bool {
-    checks := key >= FACT_CELL and !is_lasting(key) and (key & FACT_SURE != 0 or !takes_sure(c, key))
+    checks := key >= FACT_CELL and proves(c, key)
     if at == NO_SLOT {
         return checks
     }
+    if is_lasting(key) and c.cells[key & FACT_INDEX].kind == .given {
+        x := c.cells[key & FACT_INDEX].a
+        hand_state(c, x, key & FACT_INDEX, at)
+        return false
+    }
     if checks or is_lasting(key) {
         add_mark(c, if checks then MarkKind.checked else .restored, key & FACT_INDEX, at)
+    }
+    if c.body.conditions and (checks or is_lasting(key) or key < FACT_CELL) {
+        mark_names(c, key_cell(c, key), at, .certain = !is_lasting(key))
     }
     return checks
 }
@@ -14602,7 +14622,7 @@ fn pend_tests(c: *Checker, count: u32, when: u32, at: u32) -> u32 {
         key := c.tests[k] >> 1
         lost += u32(c.tests[k] & 1 == when and is_lost(key))
         if c.tests[k] & 1 == when and !is_lost(key) {
-            push_fact(c, FACT_PENDING | key)
+            push_fact(c, FACT_PENDING | tested_key(c, key))
             if mark_test(c, key, at) {
                 push_fact(c, FACT_PENDING | lasting_key(key))
             }
@@ -14623,11 +14643,13 @@ fn narrow_tests(c: *Checker, count: u32, when: u32, at: u32, carries: bool = fal
         if c.tests[k] & 1 == when and is_lost(key) {
             push_fact(c, FACT_PENDING | key)
         } else if c.tests[k] & 1 == when {
-            if carries and is_lasting(key) {
-                drop_narrow(c, key)
+            checks := mark_test(c, key, at)
+            known := tested_key(c, key)
+            if carries and is_lasting(known) {
+                drop_narrow(c, known)
             }
-            narrow(c, key)
-            if mark_test(c, key, at) {
+            narrow(c, known)
+            if checks {
                 narrow(c, lasting_key(key))
             }
         }
@@ -15419,6 +15441,10 @@ fn assign_at(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, targ
     } else if is_list_allocator(c, type, address) and !c.release_fast and !is_own_file(c, file) {
         address = check_no_memory(c, node, address)
     }
+    if type == .bool and c.body.narrows {
+        store_condition(c, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }, converted)
+        return
+    }
     fills := is_nonnil(converted) and c.types[type].kind == .optional
     key := if fills then filled_key(c, Operand.{ .type = OPERAND_ADDRESS, .ref = REF_VALUE | address }) else NO_SLOT
     store_at(c, type, address, converted)
@@ -15979,8 +16005,12 @@ fn assign_aggregate(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKin
         v_token = token
     }
     v = convert(c, file, v_token, v, type)
-    note_local(c, slot)
-    store_local(c, slot, v)
+    if type == .bool and c.body.narrows and v.type == .bool {
+        store_condition(c, target, v)
+    } else {
+        note_local(c, slot)
+        store_local(c, slot, v)
+    }
 }
 
 fn assign_to(c: *Checker, file: u32, node: u32, token: u32, kind: NodeKind, target_in: Operand, target_token: u32, v_in: Operand, v_token_in: u32) {
@@ -20502,7 +20532,7 @@ fn store_caught(c: *Checker, d: *Defer, code: u32) {
 
 fn forget_deferred(c: *Checker, d: *Defer) {
     for mark in c.defer_marks[d.first_mark:d.nmarks] {
-        if mark.kind in .{.checked, .restored, .stored} {
+        if mark.kind in .{.checked, .restored, .stored, .taken, .named} {
             forget_place(c, mark.cell)
         }
     }

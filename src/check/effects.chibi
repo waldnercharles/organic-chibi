@@ -17,6 +17,7 @@ const STEP_INSIDE := 0x80000003
 const KEPT_OPS := 64
 const BATCH_BITS := 6
 const MOST_JUDGED := 63
+const MOST_HANDED := 8
 const MOST_EXPLAINED := 256
 const ALIVE: u64 = 1 << 63
 const BEFORE_READ: u64 = 1 << 40
@@ -164,6 +165,7 @@ struct FlowStep {
     source: u32,
     opener: u32,
     bits: u64,
+    from: u64,
     state: u64,
     out: u64,
     back: u64,
@@ -340,7 +342,7 @@ fn watch_cell(c: *Checker, x: u32, first: u32, params: u32) {
     if cell.kind == .route {
         watch_path(c, cell.a, params)
     } else if cell.kind != .copied {
-        watch_place(c, x, .nil_write, params)
+        watch_place(c, given_place(c, x), .nil_write, params)
         watch_path(c, x, params)
     }
     w.places.push(Watch.{ .shown = shown_cell(c, x), .first = part, .count = u32(w.parts.len) - part, .from = NO_SLOT })
@@ -397,12 +399,18 @@ fn cover(c: *Checker, type: TypeId, cast: u32, base: u32) -> void {
             continue
         }
         route := c.cells[m.cell].route
-        if route != 0 and (u32(w.places.len) - first) % MOST_JUDGED == MOST_JUDGED - 1 {
+        givers := count_givers(c, m.cell, MOST_JUDGED - 1 - u32(route != 0))
+        while (u32(w.places.len) - first) % MOST_JUDGED + 1 + u32(route != 0) + givers > MOST_JUDGED {
             w.places.push(Watch.{ .from = NO_SLOT })
         }
         watch_cell(c, m.cell, first, params)
         if route != 0 {
             watch_cell(c, route - 1, first, params)
+        }
+        k := next_giver(c, m.cell)
+        for _ in 0..givers {
+            watch_cell(c, k - 1, first, params)
+            k = next_giver(c, k - 1)
         }
     }
     if u32(c.casts.len) != c.body.casts {
@@ -419,8 +427,17 @@ fn cover(c: *Checker, type: TypeId, cast: u32, base: u32) -> void {
         if m.kind in .{.read, .relied} or watch == 0 {
             continue
         }
+        from := if hands_over(m.kind) then c.cells[m.place].watch else 0
+        if m.kind == .given and from == 0 {
+            continue
+        }
         kept := m
         kept.cell = watch - 1
+        if hands_over(m.kind) {
+            kept.place = from -% 1
+            kept.kind = if from != 0 then m.kind else .changed
+            kept.by = if from != 0 then m.by else .limit
+        }
         w.marks.push(kept)
         x := &w.places[first + watch - 1]
         x.from = min(x.from, m.at)
@@ -1065,6 +1082,7 @@ fn add_marks(e: *Effects, x: Chunk, marks: []Mark, first: u32, at: u32, opener: 
             s := &e.steps[e.steps.len - 1]
             s.mark = m.kind
             s.bits = u64(1) << (m.cell - x.first)
+            s.from = if hands_over(m.kind) then u64(1) << (m.place - x.first) else 0
         }
         k += 1
     }
@@ -1161,6 +1179,10 @@ fn join_states(e: *Effects, a: u64, b: u64) -> u64 {
 }
 
 fn apply_step(e: *Effects, s: *FlowStep, at: u32, state: u64) -> u64 {
+    handed := if s.mark == .named then e.saved else state
+    if e.traced != 0 and at == e.failing and s.from & e.traced != 0 {
+        e.culprit = max(e.culprit, handed & ~ALIVE)
+    }
     if state == 0 or e.traced != 0 and s.bits & e.traced == 0 {
         return state
     }
@@ -1189,6 +1211,11 @@ fn apply_step(e: *Effects, s: *FlowStep, at: u32, state: u64) -> u64 {
             }
             s.moved = s.moved or (state >> 1) & bits != 0
             return state & ~bits | (state >> 1) & bits
+        }
+        .given, .taken, .named => {
+            s.moved = s.moved or e.traced == 0 and handed & s.from != 0
+            stays := s.mark == .given and (e.traced == 0 or state != ALIVE)
+            return if s.moved and stays then state else state & ~bits | (if s.moved then hurt else 0)
         }
         .forgotten => {
             return if e.traced == 0 or state == ALIVE then state | hurt else state
@@ -1423,7 +1450,7 @@ fn is_read_of(d: Diagnostic, m: Mark) -> bool {
     }
 }
 
-@noinline fn explain_changed(e: *Effects, x: Chunk, f: u32, read: Mark) {
+@noinline fn explain_changed(e: *Effects, x: Chunk, f: u32, place: u32) {
     c := e.c
     d := &c.diags[c.diags.len - 1]
     if e.culprit == 0 {
@@ -1452,8 +1479,8 @@ fn is_read_of(d: Diagnostic, m: Mark) -> bool {
         return
     }
     blame_token(d, .call, call, token)
-    p := c.watched.places[c.watched.bodies[x.body].first + read.cell]
-    found := find_write(e, f, s.source, e.wants[read.cell - x.first], d)
+    p := c.watched.places[c.watched.bodies[x.body].first + x.first + place]
+    found := find_write(e, f, s.source, e.wants[place], d)
     if !found and p.cast_token != 0 {
         d.origin_file = p.cast_file
         d.origin_token = p.cast_token
@@ -1465,6 +1492,33 @@ fn is_read_of(d: Diagnostic, m: Mark) -> bool {
     if makes_list(c, c.body.code.ops[c.body.first + s.source]) {
         d.kind = .nil_list_at
     }
+}
+
+fn find_culprit(e: *Effects, x: Chunk, f: u32, place: u64, at: u32) {
+    e.traced = place
+    e.failing = at
+    e.culprit = 0
+    run_steps(e, x, f)
+    e.traced = 0
+}
+
+fn trace_read(e: *Effects, x: Chunk, f: u32, at: u32) -> u32 {
+    place := e.steps[at].bits
+    find_culprit(e, x, f, place, at)
+    for _ in 0..MOST_HANDED {
+        last := e.culprit
+        k := u32(last & (BEFORE_READ - 1)) -% 1
+        if last == 0 or e.steps[k].from == 0 {
+            break
+        }
+        find_culprit(e, x, f, e.steps[k].from, k)
+        if e.culprit == 0 {
+            e.culprit = last
+            break
+        }
+        place = e.steps[k].from
+    }
+    return u32(bits.trailing_zeros(place))
 }
 
 @noinline fn report_changed(e: *Effects, x: Chunk, f: u32, at: u32) {
@@ -1489,12 +1543,7 @@ fn is_read_of(d: Diagnostic, m: Mark) -> bool {
     }
 
     e.explained += 1
-    e.traced = s.bits
-    e.failing = at
-    e.culprit = 0
-    run_steps(e, x, f)
-    e.traced = 0
-    explain_changed(e, x, f, m)
+    explain_changed(e, x, f, trace_read(e, x, f, at))
 }
 
 fn judge_chunk(e: *Effects, x: Chunk) {

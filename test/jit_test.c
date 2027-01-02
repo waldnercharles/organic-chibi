@@ -14480,6 +14480,126 @@ TEST_CASE(text_arms)
     return true;
 }
 
+static const char *const NAMED_CHECK_FUNCTIONS[] = { "named_locals", "named_fields", "named_rounds", "named_members", "named_globals", "named_lists", "checked_around", "checked_beside" };
+
+static const CallCase NAMED_CHECK_CASES[] = {
+    { "named_locals", 0, 0, 204, 0 },
+    { "named_locals", 1, 0, 15, 0 },
+    { "named_locals", 1, 1, 40, 0 },
+    { "named_locals", 2, 4, 204, 0 },
+    { "named_locals", 3, 3, 225, 0 },
+    { "named_locals", 3, 8, 204, 0 },
+    { "named_locals", 5, 7, 406, 0 },
+    { "named_locals", 6, 2, 204, 0 },
+    { "named_locals", 7, -1, 185, 0 },
+    { "named_locals", -1, 5, 245, 0 },
+    { "named_locals", 9223372036854775807, 9223372036854775807, 185, 0 },
+    { "named_locals", -9223372036854775807, 6, 177, 0 },
+    { "named_fields", 0, 0, 64, 0 },
+    { "named_fields", 1, 0, 65, 0 },
+    { "named_fields", 1, 1, 65, 0 },
+    { "named_fields", 2, 4, 57, 0 },
+    { "named_fields", 3, 3, 40, 0 },
+    { "named_fields", 3, 8, 100, 0 },
+    { "named_fields", 5, 7, 69, 0 },
+    { "named_fields", 6, 2, 31, 0 },
+    { "named_fields", 7, -1, 17, 0 },
+    { "named_fields", -1, 5, 63, 0 },
+    { "named_fields", 9223372036854775807, 9223372036854775807, 9, 0 },
+    { "named_fields", -9223372036854775807, 6, -9223372036854775743, 0 },
+    { "named_rounds", 0, 0, 1, 0 },
+    { "named_rounds", 1, 0, 126, 0 },
+    { "named_rounds", 1, 1, 166, 0 },
+    { "named_rounds", 2, 4, 893, 0 },
+    { "named_rounds", 3, 3, 2351, 0 },
+    { "named_rounds", 3, 8, 4171, 0 },
+    { "named_rounds", 5, 7, 34424, 0 },
+    { "named_rounds", 6, 2, 54109, 0 },
+    { "named_rounds", 7, -1, 73793, 0 },
+    { "named_rounds", -1, 5, 250937, 0 },
+    { "named_rounds", 9223372036854775807, 9223372036854775807, 73793, 0 },
+    { "named_rounds", -9223372036854775807, 6, 366, 0 },
+    { "named_members", 0, 0, 13, 0 },
+    { "named_members", 1, 0, 13, 0 },
+    { "named_members", 1, 1, 22, 0 },
+    { "named_members", 2, 4, 13, 0 },
+    { "named_members", 3, 3, 39, 0 },
+    { "named_members", 3, 8, 87, 0 },
+    { "named_members", 5, 7, 89, 0 },
+    { "named_members", 6, 2, 13, 0 },
+    { "named_members", 7, -1, -5, 0 },
+    { "named_members", -1, 5, 59, 0 },
+    { "named_members", 9223372036854775807, 9223372036854775807, 9223372036854775795, 0 },
+    { "named_members", -9223372036854775807, 6, -9223372036854775735, 0 },
+    { "named_globals", 0, 0, 2, 0 },
+    { "named_globals", 1, 0, 4, 0 },
+    { "named_globals", 1, 1, 8, 0 },
+    { "named_globals", 2, 4, 2, 0 },
+    { "named_globals", 3, 3, 16, 0 },
+    { "named_globals", 3, 8, 36, 0 },
+    { "named_globals", 5, 7, 32, 0 },
+    { "named_globals", 6, 2, 2, 0 },
+    { "named_globals", 7, -1, 0, 0 },
+    { "named_globals", -1, 5, 24, 0 },
+    { "named_globals", 9223372036854775807, 9223372036854775807, 0, 0 },
+    { "named_globals", -9223372036854775807, 6, 28, 0 },
+    { "named_lists", 0, 0, 35, 0 },
+    { "named_lists", 1, 0, 11, 0 },
+    { "named_lists", 1, 1, 9, 0 },
+    { "named_lists", 2, 4, 35, 0 },
+    { "named_lists", 3, 3, 21, 0 },
+    { "named_lists", 3, 8, 41, 0 },
+    { "named_lists", 5, 7, 39, 0 },
+    { "named_lists", 6, 2, 35, 0 },
+    { "named_lists", 7, -1, 21, 0 },
+    { "named_lists", -1, 5, 15, 0 },
+    { "named_lists", 9223372036854775807, 9223372036854775807, -3, 0 },
+    { "named_lists", -9223372036854775807, 6, -9223372036854775779, 0 },
+    { "checked_around", 0, 0, 1, 0 },
+    { "checked_around", 1, 0, 17, 0 },
+    { "checked_around", 1, 1, 314, 0 },
+    { "checked_around", 2, 4, 1, 0 },
+    { "checked_around", 3, 3, 575, 0 },
+    { "checked_around", 3, 8, 1520, 0 },
+    { "checked_around", 5, 7, 2096, 0 },
+    { "checked_around", 6, 2, 1, 0 },
+    { "checked_around", 7, -1, -181, 0 },
+    { "checked_around", -1, 5, 953, 0 },
+    { "checked_around", 9223372036854775807, 9223372036854775807, 9223372036854775627, 0 },
+    { "checked_around", -9223372036854775807, 6, 1799, 0 },
+    { "checked_beside", 0, 0, 4, 0 },
+    { "checked_beside", 1, 0, 7, 0 },
+    { "checked_beside", 1, 1, 19, 0 },
+    { "checked_beside", 2, 4, 4, 0 },
+    { "checked_beside", 3, 3, 13, 0 },
+    { "checked_beside", 3, 8, 28, 0 },
+    { "checked_beside", 5, 7, 25, 0 },
+    { "checked_beside", 6, 2, 4, 0 },
+    { "checked_beside", 7, -1, 1, 0 },
+    { "checked_beside", -1, 5, 19, 0 },
+    { "checked_beside", 9223372036854775807, 9223372036854775807, -9223372036854775807, 0 },
+    { "checked_beside", -9223372036854775807, 6, 79, 0 },
+};
+
+TEST_CASE(named_checks)
+{
+    catch_traps();
+    Program p;
+    REQUIRE(build(&p, NAMED_CHECKS));
+    for (size_t k = 0; k < sizeof NAMED_CHECK_CASES / sizeof NAMED_CHECK_CASES[0]; k++) {
+        CallCase t = NAMED_CHECK_CASES[k];
+        int64_t got = 0;
+        int trap = call_i2((I2 *)fn(&p, t.name), t.a, t.b, &got);
+        if (trap != t.trap || (!trap && got != t.want)) {
+            fprintf(stderr, "jit test: %s(%lld, %lld) gave %lld (trap %d)\n", t.name, (long long)t.a, (long long)t.b, (long long)got, trap);
+            REQUIRE(false);
+        }
+    }
+    REQUIRE(agree_on_grid(&p, NAMED_CHECK_FUNCTIONS, sizeof NAMED_CHECK_FUNCTIONS / sizeof NAMED_CHECK_FUNCTIONS[0]));
+    release_program(&p);
+    return true;
+}
+
 static const char *const WIDE_ERROR_FUNCTIONS[] = { "ew_test", "ew_steps" };
 
 static const CallCase WIDE_ERROR_CASES[] = {
@@ -14615,6 +14735,7 @@ TEST_SUITE(jit_tests)
     RUN_TEST_CASE(passed_lists);
     RUN_TEST_CASE(error_names);
     RUN_TEST_CASE(string_orders);
+    RUN_TEST_CASE(named_checks);
     RUN_TEST_CASE(never_returns);
     RUN_TEST_CASE(text_arms);
     RUN_TEST_CASE(logged_errors);

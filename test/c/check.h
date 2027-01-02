@@ -979,6 +979,7 @@ typedef struct
     u32 tail_token;
     u32 tails;
     bool stops;
+    bool conditions;
 } Body;
 
 #define CELL_HEADS 1024
@@ -1015,9 +1016,12 @@ typedef struct
     u32 ended_paths[3];
     u32 watch;
     bool lasting;
+    bool hands;
     u32 route;
     u32 member;
     u32 relied;
+    u32 given;
+    u32 giver;
 } Cell;
 
 typedef struct

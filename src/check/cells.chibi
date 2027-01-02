@@ -28,6 +28,7 @@ enum CellKind: u8 {
     element,
     load,
     value,
+    given,
 }
 
 enum MarkKind: u8 {
@@ -41,6 +42,9 @@ enum MarkKind: u8 {
     relied,
     used,
     called,
+    given,
+    taken,
+    named,
 }
 
 enum EndedBy: u8 {
@@ -50,6 +54,7 @@ enum EndedBy: u8 {
     address,
     limit,
     moved,
+    renamed,
 }
 
 struct Cell {
@@ -83,9 +88,12 @@ struct Cell {
     ended_paths: [3]u32,
     watch: u32,
     lasting: bool,
+    hands: bool,
     route: u32,
     member: NameId,
     relied: u32,
+    given: u32,
+    giver: u32,
 }
 
 struct Mark {
@@ -181,7 +189,7 @@ fn add_cell(c: *Checker, kind: CellKind, type: TypeId, a: u32, b: u32 = NO_CELL,
         cell.reads_outside = base.reads_outside or kind == .load and base.outside
         cell.loads = base.loads | (if kind == .load then loaded_bits(c, TypeId(c.types[base.type].arg0)) else 0)
     }
-    if kind in .{.element, .value} and b != NO_CELL {
+    if kind in .{.element, .value, .given} and b != NO_CELL {
         other := &c.cells[b]
         cell.loose = cell.loose or other.loose
         cell.reads_outside = cell.reads_outside or other.reads_outside
@@ -682,7 +690,7 @@ fn object_touch(c: *Checker, written: u32, x_in: u32, keeps: bool = false) -> u8
 }
 
 fn has_index(cell: *Cell) -> bool {
-    return cell.kind in .{.element, .value} and cell.b != NO_CELL
+    return cell.kind in .{.element, .value, .given} and cell.b != NO_CELL
 }
 
 fn read_touch(c: *Checker, written: u32, x: u32) -> u8 {
@@ -715,7 +723,7 @@ fn path_reach(c: *Checker, x: u32, whole: bool = false) -> u8 {
     if cell.kind < .field {
         return APART
     }
-    a := path_reach(c, cell.a)
+    a := path_reach(c, cell.a, whole and cell.kind == .given)
     b := if has_index(cell) then path_reach(c, cell.b) else APART
     return max(a, b)
 }
@@ -930,6 +938,9 @@ fn keep_certain(c: *Checker, x: u32, at: u32) {
 @cold fn record_call(c: *Checker, token: u32) {
     if any_known(c) and c.body.filling != .fresh {
         end_called(c, token, .call)
+        if c.body.conditions {
+            keep_called(c)
+        }
     } else if c.body.outer_slots != 0 {
         add_mark(c, .called, NO_CELL, before_op(next_op(c) - 1), token)
     }
@@ -987,7 +998,8 @@ fn holds_places(c: *Checker, type: TypeId) -> bool {
 }
 
 fn misses(c: *Checker, w: *Written, x: u32) -> bool {
-    other := w.field != NO_CELL and c.cells[x].kind == .field and c.cells[x].b != w.field
+    place := &c.cells[given_place(c, x)]
+    other := w.field != NO_CELL and place.kind == .field and place.b != w.field
     return (!w.holds or other) and c.cells[x].loads & w.loads == 0
 }
 
@@ -999,10 +1011,14 @@ fn misses(c: *Checker, w: *Written, x: u32) -> bool {
         cell := &c.cells[x]
         hit := cell.kind == .copied and c.cells[w.cell].kind == .slot and c.cells[w.cell].a == cell.a
         if cell.kind != .copied and x != w.apart and !misses(c, w, x) {
-            hit = max(path_touch(c, w.cell, x), object_touch(c, w.cell, x, w.keeps)) != APART
+            hit = max(path_touch(c, w.cell, x), object_touch(c, w.cell, given_place(c, x), w.keeps)) != APART
         }
         if hit {
-            lose_lasting(c, x, c.writing, w.by)
+            renamed := renames(c, x, w.cell, w.keeps)
+            lose_lasting(c, x, c.writing, if renamed then .renamed else w.by)
+            if renamed {
+                keep_given(c, x)
+            }
         }
     }
 }
@@ -1029,12 +1045,17 @@ fn misses(c: *Checker, w: *Written, x: u32) -> bool {
         }
         reach := path_touch(c, written, x)
         if reach < SHARED {
-            reach = max(reach, object_touch(c, written, x, keeps))
+            reach = max(reach, object_touch(c, written, given_place(c, x), keeps))
         }
+        renamed := reach != APART and renames(c, x, written, keeps)
+        ending := if renamed then EndedBy.renamed else by
         if reach == SHARED or reach == IF_EXPOSED and slot != NO_SLOT and !trust_slot(c, x, slot) {
-            end_cell(c, x, c.writing, by)
+            end_cell(c, x, c.writing, ending)
+            if renamed {
+                keep_given(c, x)
+            }
         } else if reach == IF_EXPOSED {
-            lose_lasting(c, x, c.writing, by)
+            lose_lasting(c, x, c.writing, ending)
             keep_cell(c, x)
         }
     }
@@ -1359,6 +1380,9 @@ fn learn_written(c: *Checker, key: u32) {
     }
     narrow(c, FACT_CELL | FACT_LASTING | x)
     add_mark(c, .stored, x, before_op(next_op(c)), c.writing, .moved)
+    if c.body.conditions {
+        keep_names(c, x)
+    }
 }
 
 fn loop_relies(c: *Checker, x: u32) -> bool {
@@ -1408,6 +1432,7 @@ fn blame_token(d: *Diagnostic, by: EndedBy, call: DiagnosticKind, token: u32) {
     d.kind = switch by {
         .address => DiagnosticKind.nil_address_loop
         .moved => DiagnosticKind.nil_moved
+        .renamed => DiagnosticKind.nil_renamed
         _ => DiagnosticKind(u16(call) + u16(by))
     }
     d.arg2 = token
@@ -1559,9 +1584,9 @@ fn expose_slot(c: *Checker, slot: u32, token: u32, whole: bool = false) {
 }
 
 fn late_local(c: *Checker, slot: u32) -> u32 {
-    key := local_key(c, slot)
-    if key >= FACT_CELL and is_narrowed(c, key | FACT_LASTING) {
-        return key & FACT_INDEX
+    whole := key_cell(c, local_key(c, slot))
+    if c.cells[whole].lasting {
+        return whole
     }
     if narrow_state(c, slot).* >= NARROW_NEVER {
         return NO_CELL

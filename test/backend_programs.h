@@ -128,6 +128,7 @@ extern const char EMPTY_ARMS[];
 extern const char LOGGED_ERRORS[];
 extern const char NEVER_RETURNS[];
 extern const char TEXT_ARMS[];
+extern const char NAMED_CHECKS[];
 extern const u32 NBACKEND_PROGRAMS;
 
 #endif

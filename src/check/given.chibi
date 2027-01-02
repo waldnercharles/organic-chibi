@@ -1,0 +1,256 @@
+package check
+
+import "../ir"
+
+const MOST_GIVEN := 64
+
+fn given_place(c: *Checker, x: u32) -> u32 {
+    return if c.cells[x].kind == .given then c.cells[x].a else x
+}
+
+fn place_key(c: *Checker, x: u32) -> u32 {
+    return if c.cells[x].kind == .slot then local_key(c, c.cells[x].a) else FACT_CELL | x
+}
+
+fn renames(c: *Checker, x: u32, written: u32, keeps: bool) -> bool {
+    place := c.cells[x].a
+    return c.cells[x].kind == .given and max(path_touch(c, written, place), object_touch(c, written, place, keeps)) == APART
+}
+
+fn given_when(c: *Checker, g: u32) -> u32 {
+    return u32(c.cells[g].op == .nop)
+}
+
+fn hand_state(c: *Checker, to: u32, from: u32, at: u32, token: u32 = 0, saved: bool = false) {
+    kind := if saved then MarkKind.named else if c.cells[to].lasting then MarkKind.given else .taken
+    c.cells[from].hands = true
+    _ = place_mark(c, Mark.{ .at = at, .cell = to, .file = c.body.file, .token = token, .kind = kind, .by = .renamed, .place = from })
+}
+
+fn hands_over(kind: MarkKind) -> bool {
+    return kind in MarkKind.given..=MarkKind.named
+}
+
+fn next_giver(c: *Checker, x: u32) -> u32 {
+    k := c.cells[x].giver
+    while k != 0 and !c.cells[k - 1].hands {
+        k = c.cells[k - 1].giver
+    }
+    return k
+}
+
+fn count_givers(c: *Checker, x: u32, most: u32) -> u32 {
+    n: u32 = 0
+    k := next_giver(c, x)
+    while k != 0 and n < most {
+        k = next_giver(c, k - 1)
+        n += 1
+    }
+    return n
+}
+
+fn tested_key(c: *Checker, key: u32) -> u32 {
+    x := key & FACT_INDEX
+    return if is_lasting(key) and c.cells[x].kind == .given then FACT_CELL | FACT_LASTING | c.cells[x].a else key
+}
+
+fn test_given(c: *Checker, g: u32, flip: u32) -> u32 {
+    name := &c.cells[g]
+    key := place_key(c, name.a)
+    test := key << 1 | given_when(c, g) ^ flip
+    if is_certain(c, g) {
+        return push_leaf(c, test, 0)
+    }
+    if is_narrowed(c, key) or !name.lasting and name.ended_by == .call {
+        return 0
+    }
+
+    if name.ended_token != 0 {
+        place := &c.cells[name.a]
+        place.ended_by = name.ended_by
+        place.ended = name.ended
+        place.ended_file = name.ended_file
+        place.ended_token = name.ended_token
+    }
+    push_test(c, test | FACT_DROPPED << 1)
+    if !name.lasting {
+        return 1
+    }
+    push_test(c, (FACT_CELL | FACT_LASTING | g) << 1 | test & 1)
+    return 2
+}
+
+@noinline fn push_given(c: *Checker, at: u32, flip: u32) -> u32 {
+    left: u32 = CELL_OPS
+    k := c.cells[cell_of(c, at, &left)].given
+    count: u32 = 0
+    for _ in 0..MOST_GIVEN {
+        if k == 0 {
+            break
+        }
+        count += test_given(c, k - 1, flip)
+        k = c.cells[k - 1].given
+    }
+    return count
+}
+
+fn has_room(c: *Checker) -> bool {
+    return c.body.known + c.body.lasting < MOST_KNOWN / 2
+}
+
+fn given_cell(c: *Checker, x: u32, name: u32, when: u32) -> u32 {
+    before := c.cells.len
+    g := add_cell(c, .given, .none, x, name, if when != 0 then IrKind.nop else .not)
+    if c.cells.len != before {
+        c.cells[g].given = c.cells[name].given
+        c.cells[name].given = g + 1
+        c.cells[g].giver = c.cells[x].giver
+        c.cells[x].giver = g + 1
+    }
+    return g
+}
+
+fn learn_given(c: *Checker, name: u32, test: u32) {
+    key := test >> 1
+    certain := proves(c, key)
+    if is_lost(key) or !certain and !is_lasting(key) {
+        return
+    }
+
+    from := key_cell(c, key)
+    x := given_place(c, from)
+    place := c.cells[name].a
+    if max(path_touch(c, place, x), object_touch(c, place, x)) != APART or !has_room(c) {
+        return
+    }
+
+    g := given_cell(c, x, name, test & 1)
+    if certain {
+        learn_known(c, FACT_CELL | g)
+    } else {
+        hand_state(c, g, from, before_op(next_op(c)), .saved = from == x)
+        narrow(c, FACT_CELL | FACT_LASTING | g)
+    }
+}
+
+fn keep_given(c: *Checker, g: u32) {
+    x := c.cells[g].a
+    key := place_key(c, x)
+    if is_narrowed(c, key) and (key < FACT_CELL or is_certain(c, x)) {
+        learn_known(c, FACT_CELL | g)
+    } else if c.cells[x].lasting {
+        hand_state(c, g, x, before_op(next_op(c)), c.writing)
+        narrow(c, FACT_CELL | FACT_LASTING | g)
+    }
+}
+
+@noinline fn keep_called(c: *Checker) {
+    k := u32(c.lasting.len)
+    first := max(first_lasting(c), k - min(k, MOST_GIVEN))
+    while k > first {
+        k -= 1
+        g := c.lasting[k]
+        if c.cells[g].kind == .given and call_reach(c, c.cells[g].b) == SHARED {
+            keep_given(c, g)
+        }
+    }
+}
+
+@noinline fn keep_names(c: *Checker, x: u32) {
+    k := if c.cells[x].kind != .given then c.cells[x].giver else 0
+    for _ in 0..MOST_GIVEN {
+        if k == 0 {
+            break
+        }
+        if !is_certain(c, k - 1) and has_room(c) {
+            keep_given(c, k - 1)
+        }
+        k = c.cells[k - 1].giver
+    }
+}
+
+@noinline fn mark_names(c: *Checker, x: u32, at: u32, certain: bool) {
+    k := c.cells[x].giver
+    for _ in 0..MOST_GIVEN {
+        if k == 0 {
+            break
+        }
+        g := k - 1
+        k = c.cells[g].giver
+        if certain and c.cells[g].lasting {
+            add_mark(c, .checked, g, at)
+        } else if c.cells[g].lasting {
+            hand_state(c, g, x, at)
+        }
+    }
+}
+
+fn is_latest(c: *Checker, v: Operand) -> bool {
+    ops := c.body.code.ops[c.body.first..]
+    last := u32(ops.len)
+    while last != 0 and ops[last - 1].kind in .{.addr, .global, .field, .drop} {
+        last -= 1
+    }
+    return value_of(v) + 1 == last
+}
+
+fn name_condition(c: *Checker, place: u32, v: Operand, first: u32, count: u32) {
+    name := add_cell(c, .load, .bool, place)
+    for k in first..first + count {
+        learn_given(c, name, c.tests[k])
+    }
+
+    never: u32 = if is_constant(v) then u32(c.exacts.sign(value_of(v)) == 0) else NO_SLOT
+    k := c.cells[name].given
+    for _ in 0..MOST_GIVEN {
+        if k == 0 {
+            break
+        }
+        g := k - 1
+        k = c.cells[g].given
+        if given_when(c, g) == never and has_room(c) {
+            learn_known(c, FACT_CELL | g)
+        } else if !c.cells[g].lasting and has_room(c) {
+            keep_given(c, g)
+        }
+    }
+}
+
+fn holds_already(c: *Checker, place: u32, v: Operand) -> bool {
+    left: u32 = CELL_OPS
+    return !is_constant(v) and cell_of(c, value_of(v), &left) == add_cell(c, .load, .bool, place)
+}
+
+@noinline fn store_condition(c: *Checker, target: Operand, v: Operand, declares: bool = false) {
+    local := target.type == OPERAND_LOCAL
+    count := if is_constant(v) or is_latest(c, v) then cond_tests(c, v) else 0
+    names := count != 0 or c.body.conditions
+    place := if !names then NO_CELL else if local then slot_cell(c, target.ref) else address_cell(c, value_of(target))
+    if count != 0 and holds_already(c, place, v) {
+        emit(c, .drop, .a = value_of(v))
+        if !local {
+            emit(c, .drop, .a = value_of(target))
+        }
+        c.tests.resize(c.tests.len - count - 2)
+        return
+    }
+
+    if local {
+        if !declares {
+            note_local(c, target.ref)
+        }
+        store_local(c, target.ref, v)
+    } else {
+        store_at(c, .bool, value_of(target), v)
+    }
+    if !names {
+        return
+    }
+
+    first := u32(c.tests.len) - (if count != 0 then count + 2 else 0)
+    if !c.cells[place].loose and path_touch(c, place, place) == APART {
+        c.body.conditions = true
+        name_condition(c, place, v, first, count)
+    }
+    c.tests.resize(first)
+}

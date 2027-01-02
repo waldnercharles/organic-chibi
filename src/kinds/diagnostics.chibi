@@ -241,7 +241,7 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "nil_defer_loop", "%q here, because the deferred statement at %l in the loop may change it; check it inside the loop, or copy the value to a local before the loop" },
     .{ "nil_address_loop", "%q here, because the address taken at %l in the loop lets its calls and assignments change it; check it again here, or copy the value to a local before the loop" },
     .{ "nil_moved", "%q here, because the assignment at %l read the pointers to it before it computed the value, which may have changed them; put the value in a local first, then assign that" },
-    .{ "nil_limit", "%q here, because the checker keeps at most 4096 checks at a time and dropped the one on it; check it again here, or copy the value to a local after the check" },
+    .{ "nil_limit", "%q here, because too many checks hold at this point and the checker dropped the one on it; check it again, or copy the value to a local after the check" },
     .{ "not_optional", "`%T` is never nil, so `%t` does nothing" },
     .{ "always_nil", "this is always `nil`, so `!!` always traps" },
     .{ "nil_constant", "this constant is `nil`, so it needs `??` or a `$if` around the code that uses it" },
@@ -563,6 +563,7 @@ pub const DIAGNOSTIC_ROWS := DiagnosticRow.[
     .{ "placed_often", "other `$`s place this code with the same error: %c" },
     .{ "arm_range", "a range in an arm takes integers or members of an enum, not `%U`%h" },
     .{ "arm_constant", "an arm takes only constants; compare with other values in an `if`, as in `if x == y { … }`" },
+    .{ "nil_renamed", "%q here, because the assignment at %l may change the flag that stands for the check; check it again here" },
 ]
 
 pub enum DiagnosticKind: u16 {
