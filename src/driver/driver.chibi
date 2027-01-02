@@ -3,6 +3,7 @@ package driver
 import "../c_import"
 import "../c_source"
 import "../check"
+import "../hints"
 import "../ir"
 import "../jit"
 import "../kinds"
@@ -29,6 +30,7 @@ enum Command: u8 {
     build
     source
     header
+    hints
 }
 
 struct Options {
@@ -54,10 +56,11 @@ struct Program {
     release_fast: bool,
     layouts: bool,
     makes_c: bool,
+    as_written: bool,
     header: c_import.CFile,
 }
 
-const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] source... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] source...\n       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n       chibi run source [arguments...]\n       chibi tokens file.chibi\nA source is a .chibi file or a folder of them.\n"
+const USAGE := "usage: chibi build [--release-fast] [--target arch-os] [-o program] source... [-- C compiler arguments]\n       chibi c [--release-fast] [--target arch-os] [--layouts] [-o program.c] source...\n       chibi c-header [--target arch-os] [-o file.chibi] header.h... [name...]\n       chibi run source [arguments...]\n       chibi hints [--target arch-os] source...\n       chibi tokens file.chibi\nA source is a .chibi file or a folder of them.\n"
 
 fn refuse_file(err: *Writer, path: [*]u8, msg: string) -> error {
     err.write("chibi: ")
@@ -142,14 +145,14 @@ fn parse_options(err: *Writer, argc: i32, argv: [*][*]u8, command: Command) -> !
     i: i32 = 2
     while i < argc {
         word := text_of(argv[i])
-        if word == "-o" {
+        if command != .hints and word == "-o" {
             if i + 1 == argc {
                 err.write("chibi: -o needs a file name\n")
                 return error.reported
             }
             i += 1
             o.output = argv[i]
-        } else if command != .header and word == "--release-fast" {
+        } else if command in .{.build, .source} and word == "--release-fast" {
             o.release_fast = true
         } else if command == .source and word == "--layouts" {
             o.layouts = true
@@ -291,7 +294,11 @@ fn check_program(err: *Writer, p: *Program, words: [][*]u8) -> !void {
     p.c.release_fast = p.release_fast
     p.c.check_imports = p.layouts
     p.c.makes_c = p.makes_c
-    p.c.check_package()
+    if p.as_written {
+        p.c.check_as_written()
+    } else {
+        p.c.check_package()
+    }
     if p.c.diags.len != 0 {
         _ = libc.fflush(libc.c_stdout())
         check.write_diagnostics(err, &p.c)
@@ -465,6 +472,7 @@ fn write_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, command:
     p.release_fast = o.release_fast
     p.layouts = o.layouts
     p.makes_c = true
+    p.as_written = command == .hints
     defer free_program(&p)
 
     if command == .header {
@@ -473,6 +481,9 @@ fn write_program(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, command:
     }
 
     try check_program(err, &p, o.files[0:o.nfiles])
+    if command == .hints {
+        return hints.write_hints(out, &p.c)
+    }
     unsupported := c_source.unsupported(&p.c)
     if unsupported {
         err.write("chibi: ")
@@ -509,6 +520,7 @@ fn run_program(err: *Writer, argc: i32, argv: [*][*]u8, ends: bool) -> !i32 {
     p.release_fast = false
     p.layouts = false
     p.makes_c = false
+    p.as_written = false
     defer free_program(&p)
     try check_program(err, &p, argv[2:1])
     main := try main_of(err, &p)
@@ -562,6 +574,10 @@ fn run_command(out: *Writer, err: *Writer, argc: i32, argv: [*][*]u8, ends: bool
         }
         "c-header" => {
             try write_program(out, err, argc, argv, .header)
+            return 0
+        }
+        "hints" => {
+            try write_program(out, err, argc, argv, .hints)
             return 0
         }
         _ => {}

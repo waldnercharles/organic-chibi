@@ -1,0 +1,1143 @@
+package hints
+
+import "../check"
+import "../ir"
+import "../kinds"
+
+const Checker := check.Checker
+const IrFunc := ir.IrFunc
+const IrKind := kinds.IrKind
+const IrOp := ir.IrOp
+const NameId := kinds.NameId
+const TypeId := kinds.TypeId
+const IR_CONST := ir.IR_CONST
+const NO_SLOT := ir.NO_SLOT
+
+const OTHER_FIELDS := 61
+const ALL_FIELDS: u64 = 0x3FFFFFFFFFFFFFFF
+const ADDRESS_KEPT: u64 = 0x4000000000000000
+const COPIED: u64 = 0x8000000000000000
+const ROUNDS := 8
+const LIST_ROUNDS := 64
+const CALL_WORK := 5
+const UNKNOWN_WORK := 30
+const MOST_EASY := 80
+const MOST_STORES := 16
+const MOST_MERGED := 32
+const MOST_READS := 64
+const MOST_TOUCHED := 16
+const MOST_PARAMS := 32
+const MOST_BOUND := 64
+const MOST_RUNS: f64 = 1000000000000000
+const THEN_SHARE: f64 = 1.0 / 3
+const ELSE_SHARE: f64 = 2.0 / 3
+const ONCE_SHARE: f64 = 1.0 / 16
+const LEAVING_SHARE: f64 = 1.0 / 64
+
+enum Held: u8 {
+    nothing,
+    list,
+    element,
+    local,
+}
+
+enum Order: u8 {
+    fixed,
+    steps,
+    jumps,
+}
+
+struct Value {
+    held: Held,
+    order: Order,
+    loop: u32,
+    id: u32,
+    direct: u32,
+    through: u32,
+}
+
+struct Opened {
+    at: u32,
+    part: u32,
+    share: f64,
+}
+
+struct Loop {
+    first: u32,
+    end: u32,
+    outer: u32,
+    depth: u32,
+    gate: u32,
+    lists: u32,
+    work: f64,
+    share: f64,
+    rounds: f64,
+    late_around: u32,
+    gone_around: u32,
+    scalar: bool,
+    exits: bool,
+    writes: bool,
+    long: bool,
+}
+
+struct SlotStore {
+    at: u32,
+    next: u32,
+    within: u32,
+}
+
+struct Carried {
+    loop: u32,
+    loads: u32,
+    folds: u32,
+    written: bool,
+    read: bool,
+}
+
+struct FieldRead {
+    held: Held,
+    id: u32,
+    field: u32,
+}
+
+struct Touch {
+    direct: u32,
+    through: u32,
+    writes: bool,
+}
+
+struct Use {
+    list: u32,
+    row: TypeId,
+    at: u32,
+    loop: u32,
+    key: u32,
+    order: Order,
+    fields: u64,
+    share: f64,
+    copied: f64,
+    work: f64,
+    gain: f64,
+    loss: f64,
+}
+
+struct Hold {
+    use: u32,
+    slot: u32,
+}
+
+struct SlotCopy {
+    from: u32,
+    to: u32,
+}
+
+struct Flow {
+    from: u32,
+    to: u32,
+    func: u32,
+    at: u32,
+    rounds: f64,
+}
+
+struct Call {
+    to: u32,
+    at: u32,
+    rounds: f64,
+}
+
+struct Scanned {
+    first_use: u32,
+    nuses: u32,
+    first_flow: u32,
+    nflows: u32,
+    first_call: u32,
+    ncalls: u32,
+    first_touch: u32,
+    ntouches: u32,
+    work: f64,
+    easy: bool,
+    runs: f64,
+}
+
+struct Scan {
+    c: *Checker,
+    code: *ir.IrCode,
+    f: u32,
+    fn: *IrFunc,
+    ops: @soa []IrOp,
+    values: [..]Value,
+    loops: [..]Loop,
+    loop_at: [..]u32,
+    leaves: [..]bool,
+    open: [..]Opened,
+    share: f64,
+    late_from: u32,
+    gone_from: u32,
+    stores: [..]SlotStore,
+    first_store: [..]u32,
+    carried: [..]Carried,
+    changed: [..]u32,
+    reads: [..]FieldRead,
+    holds: [..]Hold,
+    copies: [..]SlotCopy,
+
+    uses: [..]Use,
+    flows: [..]Flow,
+    calls: [..]Call,
+    touched: [..]Touch,
+    functions: [..]Scanned,
+    fields: [..]u64,
+    copied: [..]f64,
+    fixed: [..]bool,
+    emptied: [..]bool,
+    first_member: u32,
+    first_decl: u32,
+}
+
+fn is_own(c: *Checker, f: u32) -> bool {
+    return c.files[c.decls[c.ir.funcs[f].decl].file].own
+}
+
+fn is_row(c: *Checker, type: TypeId) -> bool {
+    return c.can_split(type) and c.decls[c.types[type].arg0].member_count > 1 and c.type_size(type) != 0
+}
+
+fn row_of(c: *Checker, type_in: TypeId) -> TypeId {
+    type := type_in
+    lists := false
+    while true {
+        kind := c.types[type].kind
+        if kind in .{.slice, .many, .array} {
+            lists = true
+            type = TypeId(c.types[type].arg0)
+        } else if kind in .{.pointer, .optional} {
+            if lists {
+                return .none
+            }
+            type = TypeId(c.types[type].arg0)
+        } else if c.is_growable(type) and !c.is_soa(type) {
+            lists = true
+            type = c.growable_elem(type)
+        } else {
+            return if lists and is_row(c, type) then type else .none
+        }
+    }
+}
+
+fn leads_to_row(c: *Checker, type_in: TypeId) -> bool {
+    type := type_in
+    if c.types[type].kind == .optional {
+        type = TypeId(c.types[type].arg0)
+    }
+    if c.types[type].kind == .pointer {
+        type = TypeId(c.types[type].arg0)
+    }
+    return is_row(c, type)
+}
+
+fn is_real(c: *Checker, type: TypeId) -> bool {
+    return c.types[type].kind in .{.float, .vector}
+}
+
+fn type_at(s: *Scan, v: u32) -> TypeId {
+    return if v & IR_CONST != 0 then s.code.consts[s.fn.first_const + (v & ~u32(IR_CONST))].type else s.ops[v].type
+}
+
+fn value_at(s: *Scan, v: u32) -> Value {
+    return if v & IR_CONST != 0 then Value.{} else s.values[v]
+}
+
+fn list_at(s: *Scan, at: u32) -> []u32 {
+    return s.code.extra[s.fn.first_extra + at..]
+}
+
+fn add_store(s: *Scan, slot: u32, at: u32) {
+    s.stores.push(.{ at, s.first_store[slot], if s.open.len != 0 then s.open[s.open.len - 1].at else NO_SLOT })
+    s.first_store[slot] = u32(s.stores.len) - 1
+}
+
+fn end_part(s: *Scan, end: u32, loop: u32) {
+    x := s.open[s.open.len - 1]
+    last := s.ops[end - 1]
+    s.leaves[x.part] = loop != 0 and s.ops[x.at].kind == .if and (last.kind == .ret or last.kind == .exit and last.a <= s.loops[loop].first)
+}
+
+fn stored_once(s: *Scan, v: u32) -> u32 {
+    if v & IR_CONST != 0 or s.ops[v].kind != .load {
+        return v
+    }
+    x := s.stores[s.first_store[s.ops[v].a]]
+    op := s.ops[x.at]
+    return if x.next == 0 and x.at < v and op.kind == .store and op.a == s.ops[v].a then op.b else v
+}
+
+fn own_slot(s: *Scan, address: u32) -> u32 {
+    x := stored_once(s, address)
+    while x & IR_CONST == 0 and s.ops[x].kind in .{.field, .index, .index_len} {
+        x = s.ops[x].a
+    }
+    return if x & IR_CONST == 0 and s.ops[x].kind == .addr then s.ops[x].a else NO_SLOT
+}
+
+fn find_loops(s: *Scan) {
+    n := s.fn.count
+    s.loops.clear()
+    s.loops.push(.{ .end = n, .rounds = 1 })
+    s.loop_at.resize(n)
+    s.leaves.clear()
+    s.leaves.resize(n)
+    s.stores.clear()
+    s.stores.push(.{})
+    s.first_store.clear()
+    s.first_store.resize(s.fn.nslots)
+    s.open.clear()
+
+    loop: u32 = 0
+    for i in 0..n {
+        op := s.ops[i]
+        s.loop_at[i] = loop
+        if op.kind in .{.block, .loop, .if, .switch} {
+            s.open.push(.{ .at = i, .part = i })
+            if op.kind == .loop {
+                outer := s.loops[loop]
+                s.loops.push(.{ .first = i, .end = n, .outer = loop, .depth = outer.depth + 1, .gate = i })
+                loop = u32(s.loops.len) - 1
+            }
+        } else if op.kind == .repeat {
+            s.loops[loop].gate = s.open[s.open.len - 1].at
+        } else if op.kind == .else {
+            end_part(s, i, loop)
+            s.open[s.open.len - 1].part = i
+        } else if op.kind == .end {
+            end_part(s, i, loop)
+            if s.ops[s.open.pop().at].kind == .loop {
+                s.loops[loop].end = i
+                loop = s.loops[loop].outer
+            }
+        } else if op.kind in .{.store, .set_pair} {
+            add_store(s, op.a, i)
+            if op.kind == .set_pair {
+                add_store(s, op.a + 1, i)
+            }
+        } else if op.kind in .{.copy, .store_at, .store_pair, .zero} {
+            slot := own_slot(s, op.a)
+            if slot != NO_SLOT {
+                add_store(s, slot, i)
+            }
+        } else if op.kind in .call..=.call_value {
+            args := list_at(s, op.b)
+            for x in args[1:args[0]] {
+                slot := own_slot(s, x)
+                if slot != NO_SLOT {
+                    add_store(s, slot, i)
+                }
+            }
+            if s.c.returns_in_memory(op.type) and args[args[0] + 1] < s.fn.nslots {
+                add_store(s, args[args[0] + 1], i)
+            }
+        }
+    }
+}
+
+fn common_loop(s: *Scan, a_in: u32, b_in: u32) -> u32 {
+    a := a_in
+    b := b_in
+    while a != b {
+        if s.loops[a].depth >= s.loops[b].depth {
+            a = s.loops[a].outer
+        } else {
+            b = s.loops[b].outer
+        }
+    }
+    return a
+}
+
+fn is_load_of(s: *Scan, slot: u32, v_in: u32) -> bool {
+    v := v_in
+    while v & IR_CONST == 0 and s.ops[v].kind in .{.convert, .narrow, .truncate, .bitcast} {
+        v = s.ops[v].a
+    }
+    if v & IR_CONST != 0 {
+        return false
+    }
+    op := s.ops[v]
+    return op.kind == .load and op.a == slot or op.kind == .load_at and own_slot(s, op.a) == slot
+}
+
+fn is_step(s: *Scan, slot: u32, at: u32) -> bool {
+    op := s.ops[at]
+    if op.kind != .store or op.b & IR_CONST != 0 {
+        return false
+    }
+    sum := s.ops[op.b]
+    return sum.kind in .{.add, .sub, .add_wrap, .sub_wrap} and sum.b & IR_CONST != 0 and is_load_of(s, slot, sum.a)
+}
+
+fn is_fold(s: *Scan, slot: u32, v: u32) -> bool {
+    if v & IR_CONST != 0 {
+        return false
+    }
+    op := s.ops[v]
+    return op.kind in .{.add, .sub, .add_wrap, .sub_wrap, .min, .max, .and, .or, .xor} and (is_load_of(s, slot, op.a) or is_load_of(s, slot, op.b))
+}
+
+fn find_open(s: *Scan, at: u32) -> u32 {
+    first: u32 = 1
+    last := u32(s.open.len)
+    while first < last {
+        middle := (first + last) / 2
+        if s.open[middle].at < at {
+            first = middle + 1
+        } else {
+            last = middle
+        }
+    }
+    return if first < s.open.len and s.open[first].at == at then first else 0
+}
+
+fn join_orders(s: *Scan, a: Value, b: Value) -> Value {
+    x := if a.order == .fixed then b else if b.order == .fixed then a else if s.loops[a.loop].depth > s.loops[b.loop].depth then a else b
+    jumps := a.order == .jumps and a.loop == x.loop or b.order == .jumps and b.loop == x.loop
+    return .{ .order = if jumps then Order.jumps else x.order, .loop = x.loop, .direct = a.direct | b.direct, .through = a.through | b.through }
+}
+
+fn scattered(v: Value) -> Value {
+    return .{ .order = if v.order == .fixed then v.order else Order.jumps, .loop = v.loop, .through = v.direct | v.through }
+}
+
+fn joined_stores(s: *Scan, slot: u32, at: u32) -> Value {
+    v := Value.{ .direct = if slot < min(s.fn.nparams, MOST_PARAMS) then u32(1) << slot else 0 }
+    n := 0
+    k := s.first_store[slot]
+    while k != 0 {
+        x := s.stores[k]
+        n += 1
+        if n > MOST_STORES {
+            return .{ .order = .jumps }
+        }
+        if x.at < at {
+            v = join_orders(s, v, s.values[x.at])
+        }
+        k = x.next
+    }
+    return v
+}
+
+fn slot_order(s: *Scan, slot: u32, at: u32) -> Value {
+    if s.loops.len == 1 {
+        return joined_stores(s, slot, at)
+    }
+
+    within := s.loop_at[at]
+    loop: u32 = 0
+    n := 0
+    k := s.first_store[slot]
+    while k != 0 {
+        n += 1
+        if n > MOST_STORES {
+            return .{ .order = .jumps, .loop = within }
+        }
+        shared := common_loop(s, s.loop_at[s.stores[k].at], within)
+        if s.loops[shared].depth > s.loops[loop].depth {
+            loop = shared
+        }
+        k = s.stores[k].next
+    }
+    if loop == 0 {
+        return .{}
+    }
+
+    l := s.loops[loop]
+    steps := true
+    count := 0
+    last: SlotStore
+    k = s.first_store[slot]
+    while k != 0 {
+        x := s.stores[k]
+        if x.at > l.first and x.at < l.end {
+            count += 1
+            last = x
+            steps = steps and s.loop_at[x.at] == loop and is_step(s, slot, x.at)
+        }
+        k = x.next
+    }
+    if steps {
+        return .{ .order = .steps, .loop = loop }
+    }
+    if count == 1 and last.at < at and s.loop_at[last.at] == loop and (last.within == NO_SLOT or find_open(s, last.within) != 0) {
+        return .{ .order = s.values[last.at].order, .loop = s.values[last.at].loop }
+    }
+    return .{ .order = .jumps, .loop = loop }
+}
+
+fn order_alone(v: Value) -> Value {
+    return .{ .order = v.order, .loop = v.loop, .direct = v.direct, .through = v.through }
+}
+
+fn order_of(s: *Scan, i: u32) -> Value {
+    op := s.ops[i]
+    kind := op.kind
+    if kind == .load {
+        return slot_order(s, op.a, i)
+    }
+    if kind in .{.field, .check_nil, .check_align, .convert, .bitcast, .narrow, .truncate} {
+        return order_alone(value_at(s, op.a))
+    }
+    if kind in .{.store, .set_pair} {
+        return order_alone(value_at(s, if kind == .store then op.b else list_at(s, op.b)[0]))
+    }
+    if kind in .{.add, .sub, .add_wrap, .sub_wrap, .index} {
+        return join_orders(s, value_at(s, op.a), value_at(s, op.b))
+    }
+    if kind == .index_len {
+        return join_orders(s, value_at(s, op.a), value_at(s, list_at(s, op.b)[1]))
+    }
+    if kind in .{.slice, .slice_from} {
+        return join_orders(s, value_at(s, op.a), value_at(s, list_at(s, op.b)[0]))
+    }
+    if kind in .mul..=.max or kind in .eq..=.mul_overflows {
+        return scattered(join_orders(s, value_at(s, op.a), value_at(s, op.b)))
+    }
+    if kind == .load_at {
+        slot := own_slot(s, op.a)
+        v := scattered(value_at(s, op.a))
+        return if slot == NO_SLOT then v else join_orders(s, v, slot_order(s, slot, i))
+    }
+    if kind in .neg..=.round or kind == .splat {
+        return scattered(value_at(s, op.a))
+    }
+    if kind in .{.addr, .data, .context, .result, .second, .global, .c_global, .callback, .function} {
+        return .{}
+    }
+    return .{ .order = .jumps, .loop = s.loop_at[i] }
+}
+
+fn local_value(s: *Scan, slot: u32) -> Value {
+    type := s.code.slots[s.fn.first_slot + slot].type
+    if row_of(s.c, type) != .none {
+        return .{ .held = .list, .id = s.fn.first_slot + slot }
+    }
+    return if leads_to_row(s.c, type) then Value.{ .held = .local, .id = slot } else Value.{}
+}
+
+fn use_element(s: *Scan, list: u32, row: TypeId, index: u32, at: u32, order: Value) -> Value {
+    key := if index & IR_CONST != 0 then index else if order.order == .steps then NO_SLOT else if s.ops[index].kind == .load then s.ops[index].a else NO_SLOT - 1 - at
+    first := max(int(s.functions[s.f].first_use), s.uses.len - min(s.uses.len, MOST_MERGED))
+    k := s.uses.len
+    while k > first {
+        k -= 1
+        u := &s.uses[k]
+        if u.list == list and u.loop == order.loop and u.key == key and u.row == row {
+            u.share = max(u.share, s.share)
+            return .{ .held = .element, .id = u32(k) }
+        }
+    }
+
+    s.uses.push(.{ .list = list, .row = row, .at = at, .loop = order.loop, .key = key, .order = order.order, .share = s.share })
+    return .{ .held = .element, .id = u32(s.uses.len) - 1 }
+}
+
+fn use_fields(s: *Scan, v: Value, fields: u64, copied: f64 = 0) {
+    if v.held == .element {
+        u := &s.uses[v.id]
+        u.fields |= fields
+        u.copied = max(u.copied, copied)
+    } else if v.held == .local {
+        slot := s.fn.first_slot + v.id
+        s.fields[slot] |= fields
+        s.copied[slot] = max(s.copied[slot], copied)
+    }
+}
+
+fn add_flow(s: *Scan, from: u32, to: u32, at: u32, share: f64 = 0) {
+    if from != to {
+        s.flows.push(.{ from, to, s.f, at, share })
+    }
+}
+
+fn put_in_slot(s: *Scan, slot: u32, v: Value, at: u32) {
+    if v.held == .list {
+        add_flow(s, v.id, s.fn.first_slot + slot, at)
+    } else if v.held == .element {
+        s.holds.push(.{ v.id, slot })
+    } else if v.held == .local and v.id != slot {
+        s.copies.push(.{ v.id, slot })
+    }
+}
+
+fn put_in_memory(s: *Scan, address: u32, v: Value, at: u32) {
+    to := value_at(s, address)
+    if v.held == .list and to.held == .list {
+        add_flow(s, v.id, to.id, at)
+    } else if to.held == .local and address & IR_CONST == 0 and s.ops[address].kind == .addr {
+        put_in_slot(s, to.id, v, at)
+    } else {
+        same := v.held == .element and to.held == .element and s.uses[v.id].list == s.uses[to.id].list
+        how := if same then 0 else if is_row(s.c, s.ops[at].type) then COPIED else ADDRESS_KEPT
+        use_fields(s, v, ALL_FIELDS | how, if how == COPIED then s.share else 0)
+        use_fields(s, to, ALL_FIELDS)
+    }
+}
+
+fn fix_list(s: *Scan, list: u32) {
+    s.fixed[list] = s.fixed[list] or !is_own(s.c, s.f)
+}
+
+fn is_method(c: *Checker, decl: u32, methods: []NameId) -> bool {
+    if c.runtime_file == 0 or c.decls[decl].file != c.runtime_file {
+        return false
+    }
+    for method in methods {
+        if c.decls[decl].root == c.decls[c.named[c.array_methods[u32(method) - u32(NameId.push)]].decl].root {
+            return true
+        }
+    }
+    return false
+}
+
+fn find_emptied(s: *Scan) {
+    c := s.c
+    s.emptied.resize(c.types.len)
+    for fn_ in c.ir.funcs {
+        if is_method(c, fn_.decl, .[.clear]) {
+            s.emptied[row_of(c, s.code.slots[fn_.first_slot].type)] = true
+        }
+    }
+}
+
+fn happens_once(s: *Scan, decl: u32, list: u32) -> bool {
+    if is_method(s.c, decl, .[.pop, .remove, .swap_remove]) {
+        return true
+    }
+    first := s.fn.first_slot + s.fn.nparams
+    local := list >= first and list < s.fn.first_slot + s.fn.nslots
+    return !local and is_method(s.c, decl, .[.push, .push_reserved, .insert]) and !s.emptied[row_of(s.c, s.code.slots[s.c.ir.funcs[s.c.decls[decl].func - 1].first_slot].type)]
+}
+
+fn pass_argument(s: *Scan, op: IrOp, at: u32, v: Value, k: u32) {
+    c := s.c
+    f: u32 = if op.kind == .call then c.decls[op.a].func else 0
+    if f == 0 {
+        if v.held == .list {
+            fix_list(s, v.id)
+        }
+        return use_fields(s, v, ALL_FIELDS | COPIED, s.share)
+    }
+
+    to := c.ir.funcs[f - 1].first_slot + k
+    if v.held == .list {
+        add_flow(s, v.id, to, at, s.share * (if happens_once(s, op.a, v.id) then ONCE_SHARE else 1))
+    } else {
+        use_fields(s, v, s.fields[to], s.copied[to] * s.share)
+    }
+}
+
+fn scan_call(s: *Scan, i: u32) -> Value {
+    op := s.ops[i]
+    args := list_at(s, op.b)
+    for k in 0..args[0] {
+        v := value_at(s, args[k + 1])
+        if v.held != .nothing {
+            pass_argument(s, op, i, v, k)
+        }
+    }
+    if op.kind != .call {
+        return .{}
+    }
+
+    f := s.c.decls[op.a].func
+    if f != 0 {
+        s.calls.push(.{ f - 1, i, s.share })
+    }
+    if row_of(s.c, op.type) == .none {
+        return .{}
+    }
+    if s.c.returns_in_memory(op.type) {
+        slot := args[args[0] + 1]
+        if slot < s.fn.nslots {
+            add_flow(s, s.first_decl + op.a, s.fn.first_slot + slot, i)
+        }
+        return .{}
+    }
+    return .{ .held = .list, .id = s.first_decl + op.a }
+}
+
+fn held_by(s: *Scan, i: u32, order: Value) -> Value {
+    c := s.c
+    op := s.ops[i]
+    switch op.kind {
+        .addr, .load => return local_value(s, op.a)
+        .global => return if row_of(c, op.type) != .none then Value.{ .held = .list, .id = s.first_decl + op.b } else Value.{}
+        .result => return if row_of(c, op.type) != .none then Value.{ .held = .list, .id = s.first_decl + s.fn.decl } else Value.{}
+        .slice, .slice_from, .check_nil, .check_align, .convert => return value_at(s, op.a)
+        .call, .call_c, .call_value => return scan_call(s, i)
+        .field => {
+            base := value_at(s, op.a)
+            holder := TypeId(c.types[type_at(s, op.a)].arg0)
+            if !c.is_struct(holder) or c.is_soa(holder) {
+                return .{}
+            }
+            if c.is_growable(holder) {
+                return base
+            }
+            member := c.field_member(c.types[holder].arg0, op.b)
+            use_fields(s, base, u64(1) << min(member - c.decls[c.types[holder].arg0].members, OTHER_FIELDS))
+            return if row_of(c, op.type) != .none then Value.{ .held = .list, .id = s.first_member + member } else Value.{}
+        }
+        .load_at => {
+            base := value_at(s, op.a)
+            if base.held != .list and !is_row(c, op.type) {
+                use_fields(s, base, ALL_FIELDS)
+                return .{}
+            }
+            return if base.held == .list and row_of(c, op.type) == .none then Value.{} else base
+        }
+        .index, .index_len => {
+            base := value_at(s, op.a)
+            elem := TypeId(c.types[op.type].arg0)
+            if base.held != .list {
+                use_fields(s, base, ALL_FIELDS)
+                return .{}
+            }
+            if c.types[op.type].kind == .many {
+                return base
+            }
+            if !is_row(c, elem) {
+                return if row_of(c, elem) != .none then base else Value.{}
+            }
+            return use_element(s, base.id, elem, if op.kind == .index then op.b else list_at(s, op.b)[1], i, order)
+        }
+        .bitcast => {
+            base := value_at(s, op.a)
+            if row_of(c, op.type) != .none or leads_to_row(c, op.type) {
+                return base
+            }
+            if base.held == .list {
+                fix_list(s, base.id)
+            }
+            use_fields(s, base, ALL_FIELDS)
+        }
+        .store => put_in_slot(s, op.a, value_at(s, op.b), i)
+        .set_pair => put_in_slot(s, op.a, value_at(s, list_at(s, op.b)[0]), i)
+        .store_at, .copy => put_in_memory(s, op.a, value_at(s, op.b), i)
+        .store_pair => put_in_memory(s, op.a, value_at(s, list_at(s, op.b)[0]), i)
+        .ret => if !(op.type in .{.void, .none}) {
+            v := value_at(s, op.a)
+            if v.held == .list {
+                add_flow(s, v.id, s.first_decl + s.fn.decl, i)
+            } else {
+                use_fields(s, v, ALL_FIELDS | ADDRESS_KEPT)
+            }
+        }
+        _ => {}
+    }
+    return .{}
+}
+
+fn order_within(v: Value, loop: u32) -> Order {
+    return if v.loop == loop or v.order == .fixed then v.order else .fixed
+}
+
+fn known_field(s: *Scan, address_in: u32) -> FieldRead {
+    address := stored_once(s, address_in)
+    if address & IR_CONST != 0 {
+        return .{}
+    }
+
+    op := s.ops[address]
+    base := if op.kind == .field then value_at(s, op.a) else s.values[address]
+    return .{ base.held, base.id, if op.kind == .field then op.b else NO_SLOT }
+}
+
+fn carried_slot(s: *Scan, slot: u32, loop: u32) -> *Carried {
+    x := &s.carried[slot]
+    if x.loop != loop {
+        x.* = .{ .loop = loop }
+        s.changed.push(slot)
+    }
+    return x
+}
+
+fn note_load(s: *Scan, slot: u32, loop: u32) {
+    if loop == 0 {
+        return
+    }
+
+    x := carried_slot(s, slot, loop)
+    x.loads += 1
+    x.read = x.read or !x.written
+}
+
+fn note_store(s: *Scan, slot: u32, i: u32, loop: u32, late: bool) {
+    if loop == 0 {
+        return
+    }
+
+    op := s.ops[i]
+    x := carried_slot(s, slot, loop)
+    if x.read and (late or !is_step(s, slot, i)) {
+        folds := op.kind in .{.store, .store_at} and is_fold(s, slot, op.b)
+        x.folds += u32(folds)
+        s.loops[loop].scalar = s.loops[loop].scalar or !folds or is_real(s.c, op.type)
+    }
+    x.written = x.written or !late and (op.kind == .store or op.kind != .call and s.ops[op.a].kind == .addr)
+}
+
+fn add_touch(s: *Scan, v: Value, writes: bool) {
+    x := &s.functions[s.f]
+    if s.loops.len > 1 or s.loops[0].scalar or v.direct | v.through == 0 and !writes {
+        return
+    }
+    for t in s.touched[x.first_touch..] {
+        if t.direct == v.direct and t.through == v.through and t.writes == writes {
+            return
+        }
+    }
+    if x.ntouches == MOST_TOUCHED {
+        s.loops[0].scalar = true
+        return
+    }
+
+    s.touched.push(.{ v.direct, v.through, writes })
+    x.ntouches += 1
+}
+
+fn note_read(s: *Scan, address: u32, loop: u32, late: bool) {
+    if address & IR_CONST != 0 {
+        return
+    }
+
+    order := order_within(s.values[address], loop)
+    slot := own_slot(s, address)
+    if slot != NO_SLOT {
+        s.loops[loop].scalar = s.loops[loop].scalar or order == .jumps
+        return note_load(s, slot, loop)
+    }
+    if ir.is_own_place(s.ops, address) {
+        return
+    }
+
+    add_touch(s, s.values[address], false)
+    field := known_field(s, address)
+    if !late and order != .jumps {
+        if field.held != .nothing and s.reads.len < MOST_READS {
+            s.reads.push(field)
+        }
+        return
+    }
+    if order == .fixed and loop != 0 {
+        return
+    }
+    for x in s.reads {
+        if order != .jumps and x.held == field.held and x.id == field.id and x.field in .{field.field, NO_SLOT} {
+            return
+        }
+    }
+    s.loops[loop].scalar = true
+}
+
+fn note_write(s: *Scan, i: u32, loop: u32, late: bool) {
+    op := s.ops[i]
+    l := &s.loops[loop]
+    order := order_within(value_at(s, op.a), loop)
+    slot := own_slot(s, op.a)
+    if slot != NO_SLOT {
+        l.scalar = l.scalar or order == .jumps
+        return note_store(s, slot, i, loop, late)
+    }
+    if op.a & IR_CONST == 0 and ir.is_own_place(s.ops, op.a) {
+        return
+    }
+
+    add_touch(s, value_at(s, op.a), true)
+    l.writes = true
+    l.scalar = l.scalar or late or order == .jumps or order == .fixed and loop != 0 or is_row(s.c, op.type)
+}
+
+fn touched_place(s: *Scan, args: []u32, t: Touch) -> (place: Value, slot: u32) {
+    slot = NO_SLOT
+    for k in 0..args.len {
+        v := value_at(s, args[k])
+        if t.direct >> k & 1 != 0 {
+            place = join_orders(s, place, v)
+            slot = min(slot, own_slot(s, args[k]))
+        }
+        if t.through >> k & 1 != 0 {
+            place = join_orders(s, place, scattered(v))
+        }
+    }
+    return place, slot
+}
+
+fn judge_call(s: *Scan, i: u32, loop: u32, late: bool) {
+    l := &s.loops[loop]
+    f := s.c.decls[s.ops[i].a].func
+    if f == 0 or !s.functions[f - 1].easy {
+        l.scalar = true
+        return
+    }
+
+    x := s.functions[f - 1]
+    args := list_at(s, s.ops[i].b)
+    for k in x.first_touch..x.first_touch + x.ntouches {
+        t := s.touched[k]
+        place, slot := touched_place(s, args[1:args[0]], t)
+        order := order_within(place, loop)
+        l.scalar = l.scalar or order == .jumps
+        if slot != NO_SLOT and t.writes {
+            note_store(s, slot, i, loop, late)
+        } else if slot != NO_SLOT {
+            note_load(s, slot, loop)
+        } else {
+            add_touch(s, place, t.writes)
+            l.writes = l.writes or t.writes
+            l.scalar = l.scalar or late and (t.writes or loop == 0 or order != .fixed) or t.writes and order == .fixed and loop != 0
+        }
+    }
+}
+
+fn close_loop(s: *Scan, loop: u32) {
+    l := &s.loops[loop]
+    for slot in s.changed {
+        x := s.carried[slot]
+        l.scalar = l.scalar or x.loop == loop and x.folds != 0 and x.loads > x.folds
+    }
+    l.scalar = l.scalar or l.exits and l.writes
+    s.changed.clear()
+}
+
+fn leave_code(s: *Scan, op: IrOp, loop: u32, late: bool) {
+    l := &s.loops[loop]
+    if loop != 0 and (op.kind == .ret or op.a <= l.first) {
+        l.exits = true
+    } else if late {
+        s.late_from = min(s.late_from, if op.kind == .ret then 0 else find_open(s, op.a))
+    }
+}
+
+fn open_code(s: *Scan, at: u32, share: f64) {
+    s.open.push(.{ .at = at, .share = s.share })
+    s.share = share
+}
+
+fn start_part(s: *Scan, at: u32, share: f64) {
+    top := u32(s.open.len) - 1
+    s.late_from = min(s.late_from, top)
+    s.share = s.open[top].share * (if s.leaves[at] then LEAVING_SHARE else share)
+    if s.leaves[at] {
+        s.gone_from = min(s.gone_from, top)
+    } else if s.gone_from == top {
+        s.gone_from = NO_SLOT
+    }
+}
+
+fn judge_shape(s: *Scan, i: u32) {
+    loop := s.loop_at[i]
+    l := &s.loops[loop]
+    switch s.ops[i].kind {
+        .loop => {
+            l.scalar = l.scalar or s.gone_from >= s.open.len
+            s.reads.clear()
+            s.changed.clear()
+            inner := &s.loops[s.loop_at[i + 1]]
+            inner.late_around = s.late_from
+            inner.gone_around = s.gone_from
+            inner.share = s.share
+            s.late_from = NO_SLOT
+            s.gone_from = NO_SLOT
+            open_code(s, i, 1)
+        }
+        .block => open_code(s, i, s.share)
+        .if => {
+            open_code(s, i, s.share)
+            if loop == 0 or l.gate != i {
+                start_part(s, i, THEN_SHARE)
+            }
+        }
+        .else => start_part(s, i, if s.gone_from == s.open.len - 1 then 1 else ELSE_SHARE)
+        .switch => {
+            l.scalar = l.scalar or s.gone_from >= s.open.len
+            open_code(s, i, s.share)
+            start_part(s, i, THEN_SHARE)
+        }
+        .end => {
+            x := s.open.pop()
+            s.share = x.share
+            if s.ops[x.at].kind == .loop {
+                close_loop(s, loop)
+                s.late_from = l.late_around
+                s.gone_from = l.gone_around
+                return
+            }
+            if s.late_from == s.open.len {
+                s.late_from = NO_SLOT
+            }
+            if s.gone_from == s.open.len {
+                s.gone_from = NO_SLOT
+            }
+        }
+        _ => {}
+    }
+}
+
+fn judge_op(s: *Scan, i: u32) {
+    c := s.c
+    op := s.ops[i]
+    loop := s.loop_at[i]
+    late := s.late_from < s.open.len
+    l := &s.loops[loop]
+    if op.kind in .{.exit, .ret} {
+        return leave_code(s, op, loop, late)
+    }
+    if s.gone_from < s.open.len {
+        return
+    }
+
+    switch op.kind {
+        .call => judge_call(s, i, loop, late)
+        .call_c, .call_value => l.scalar = true
+        .div, .rem => l.scalar = l.scalar or !is_real(c, op.type) and op.b & IR_CONST == 0
+        .load_at => note_read(s, op.a, loop, late)
+        .store_at, .store_pair, .zero => note_write(s, i, loop, late)
+        .copy => {
+            note_read(s, op.b, loop, late)
+            note_write(s, i, loop, late)
+        }
+        .load => note_load(s, op.a, loop)
+        .store => note_store(s, op.a, i, loop, late)
+        _ => {}
+    }
+}
+
+fn work_of(s: *Scan, op: IrOp) -> f64 {
+    switch op.kind {
+        .load_at, .copy, .zero => return 1 + f64(min(s.c.type_size(op.type) / 16, 1000))
+        .div, .rem, .sqrt => return 5
+        .call_c, .call_value => return UNKNOWN_WORK
+        .call => {
+            f := s.c.decls[op.a].func
+            return CALL_WORK + (if f == 0 then f64(UNKNOWN_WORK) else s.functions[f - 1].work)
+        }
+        .index, .index_len, .slice, .slice_from, .add, .sub, .store_at, .store_pair, .assert => return 1
+        _ => {}
+    }
+    return f64(u32(op.kind in .mul..=.mul_overflows or op.kind in .{.narrow, .truncate, .lookup, .pack, .shuffle, .sum}))
+}
+
+fn rounds_of(s: *Scan, l: Loop) -> u32 {
+    i := l.first + 1
+    while s.ops[i].kind in .load..=.mul_overflows {
+        end := if s.ops[i].kind in .{.lt, .le} then stored_once(s, s.ops[i].b) else 0
+        if end & IR_CONST != 0 {
+            return u32(min(s.code.consts[s.fn.first_const + (end & ~u32(IR_CONST))].bits, MOST_BOUND))
+        }
+        i += 1
+    }
+    return if l.long then LIST_ROUNDS else ROUNDS
+}
+
+fn weigh_loops(s: *Scan) -> f64 {
+    for &u in s.uses[s.functions[s.f].first_use..] {
+        if u.order == .steps {
+            s.loops[u.loop].lists += 1
+        }
+        s.loops[u.loop].long = s.loops[u.loop].long or u.order != .fixed
+    }
+    for &l in s.loops[1..] {
+        l.rounds = min(s.loops[l.outer].rounds * l.share * f64(rounds_of(s, l.*)), MOST_RUNS)
+    }
+    for &w in s.flows[s.functions[s.f].first_flow..] {
+        w.rounds = if w.rounds == 0 then 1 else w.rounds * s.loops[s.loop_at[w.at]].rounds
+    }
+    for &w in s.calls[s.functions[s.f].first_call..] {
+        w.rounds *= s.loops[s.loop_at[w.at]].rounds
+    }
+
+    k := s.loops.len - 1
+    while k > 0 {
+        l := s.loops[k]
+        outer := &s.loops[l.outer]
+        outer.work = min(outer.work + l.work * l.share * f64(rounds_of(s, l)), MOST_RUNS)
+        k -= 1
+    }
+    return s.loops[0].work
+}
+
+fn scan_function(s: *Scan, f: u32) {
+    s.f = f
+    s.fn = &s.c.ir.funcs[f]
+    s.ops = s.code.ops[s.fn.first..s.fn.first + s.fn.count]
+    x := &s.functions[f]
+    x.first_use = u32(s.uses.len)
+    x.first_flow = u32(s.flows.len)
+    x.first_call = u32(s.calls.len)
+    x.first_touch = u32(s.touched.len)
+    find_loops(s)
+
+    s.carried.clear()
+    s.carried.resize(s.fn.nslots)
+    s.changed.clear()
+    s.reads.clear()
+    s.holds.clear()
+    s.copies.clear()
+    s.open.clear()
+    s.open.push(.{ .at = NO_SLOT })
+    s.share = 1
+    s.late_from = NO_SLOT
+    s.gone_from = NO_SLOT
+    s.values.clear()
+    s.values.resize(s.fn.count)
+    for i in 0..s.fn.count {
+        order := order_of(s, i)
+        v := held_by(s, i, order)
+        s.values[i] = .{ v.held, order.order, order.loop, v.id, order.direct, order.through }
+        s.loops[s.loop_at[i]].work += s.share * work_of(s, s.ops[i])
+        if s.ops[i].kind in .{.block, .loop, .if, .else, .switch, .end} {
+            judge_shape(s, i)
+        } else {
+            judge_op(s, i)
+        }
+    }
+
+    x.nuses = u32(s.uses.len) - x.first_use
+    x.nflows = u32(s.flows.len) - x.first_flow
+    x.ncalls = u32(s.calls.len) - x.first_call
+    x.work = weigh_loops(s)
+    x.easy = !s.loops[0].scalar and s.fn.count < MOST_EASY and s.fn.nparams <= MOST_PARAMS
+
+    k := s.copies.len
+    while k > 0 {
+        k -= 1
+        from := Value.{ .held = .local, .id = s.copies[k].from }
+        to := s.fn.first_slot + s.copies[k].to
+        use_fields(s, from, s.fields[to], s.copied[to])
+    }
+    for h in s.holds {
+        slot := s.fn.first_slot + h.slot
+        use_fields(s, .{ .held = .element, .id = h.use }, s.fields[slot], s.copied[slot])
+    }
+}
+
+fn free_scan(s: *Scan) {
+    s.values.free()
+    s.loops.free()
+    s.loop_at.free()
+    s.leaves.free()
+    s.open.free()
+    s.stores.free()
+    s.first_store.free()
+    s.carried.free()
+    s.changed.free()
+    s.reads.free()
+    s.holds.free()
+    s.copies.free()
+    s.uses.free()
+    s.flows.free()
+    s.calls.free()
+    s.touched.free()
+    s.functions.free()
+    s.fields.free()
+    s.copied.free()
+    s.fixed.free()
+    s.emptied.free()
+}

@@ -2048,6 +2048,10 @@ fn is_tagged_union(c: *Checker, type: TypeId) -> bool {
     return is_struct(c, type) and c.decls[c.types[type].arg0].kind == .tagged
 }
 
+pub fn can_split(c: *Checker, type: TypeId) -> bool {
+    return is_struct(c, type) and !is_tuple(c, type) and !is_hidden(c, type) and !is_growable(c, type) and !is_soa(c, type) and !is_untagged_union(c, type) and !is_tagged_union(c, type)
+}
+
 fn is_payload(c: *Checker, decl: u32) -> bool {
     d := &c.decls[decl]
     return d.kind == .union and c.decls[d.link].kind == .tagged and c.decls[d.link].root == d.root
@@ -9674,7 +9678,7 @@ fn takes_soa_row(c: *Checker, list: u32) -> bool {
     growable := is_growable(c, plain) and !is_soa(c, plain)
     row := if growable then growable_elem(c, plain) else TypeId(t[plain].arg0)
     ok := growable or form in .{.array, .slice, .many, .pointer} and !(plain in .{.string, .cstring}) and t[plain].index == 0
-    if !ok or !is_struct(c, row) or is_tuple(c, row) or is_hidden(c, row) or is_growable(c, row) or is_soa(c, row) or is_untagged_union(c, row) or is_tagged_union(c, row) {
+    if !ok or !can_split(c, row) {
         report(c, file, token, .soa_elem, u32(plain))
         return .none
     }
@@ -31362,7 +31366,7 @@ fn print_type(out: *Writer, c: *Checker, type: TypeId) {
     write_type(out, c, type, &room)
 }
 
-fn print_user_type(out: *Writer, c: *Checker, type_in: TypeId) {
+pub fn print_user_type(out: *Writer, c: *Checker, type_in: TypeId) {
     type := type_in
     if is_vector(c, type) {
         out.write("[")
