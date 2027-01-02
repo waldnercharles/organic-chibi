@@ -768,7 +768,7 @@ fn put_shaped(g: *Program, t: Type, length: int, inner: int, writable: bool = fa
         return
     }
     g.put_base(rows!!)
-    g.put_subscript(rows!!.length)
+    g.put_subscript(rows.length)
 }
 
 fn put_field(g: *Program, f: *Field) {
@@ -2092,7 +2092,7 @@ fn put_slice_loop(g: *Program, depth: int) {
 
     t := if s != nil then s.type else v!!.type
     flat := v == nil or v.inner != 0 and v.length != 0 and g.chance(40)
-    inner := if flat then 0 else v!!.inner
+    inner := if flat then 0 else v.inner
     x := g.next_name()
     j := g.next_name()
     indexed := g.chance(30)
